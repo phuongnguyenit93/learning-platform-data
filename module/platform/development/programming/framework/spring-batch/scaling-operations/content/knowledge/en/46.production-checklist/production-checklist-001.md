@@ -1,130 +1,130 @@
-# Đã đo baseline trước scaling — Checklist production cho Spring Batch
+# Baseline Measured Before Scaling — Spring Batch Production Checklist
 
-## 1. Vì sao phải có baseline trước khi mở rộng?
+## 1. Why Must You Establish a Baseline Before Scaling?
 
-**Baseline** là tập số đo có thể lặp lại của job trong cấu hình hiện tại, trên một workload và môi trường được mô tả rõ ràng. Đây là mốc để xác định job đang chậm ở đâu, có cần mở rộng hay không và một thay đổi scaling thật sự cải thiện được bao nhiêu. Nếu chỉ nhìn thời gian chạy cuối cùng mà không biết khối lượng dữ liệu, tình trạng database, số lần retry hoặc tải nền, một lần chạy nhanh hơn chưa chắc là do kiến trúc tốt hơn.
+A **baseline** is a repeatable set of measurements for a job under its current configuration, running against a clearly described workload and environment. It serves as the reference point to determine where the job is slow, whether scaling is actually needed, and how much a scaling change genuinely improves performance. If you only look at the final runtime without knowing the data volume, database state, retry count, or background load, a faster run does not necessarily mean a better architecture.
 
-Trong module `SPRING_BATCH_SCALING_OPERATIONS`, ta học mở rộng Spring Batch bằng **multi-threaded step, parallel steps, partitioning, remote chunking và remote partitioning**. Mỗi mô hình sử dụng tài nguyên theo cách khác nhau. Đo baseline trước khi chọn mô hình giúp tránh trường hợp tăng worker trong khi nút thắt thực sự là một câu SQL chậm, connection pool đã cạn hoặc hệ thống đích giới hạn tốc độ ghi.
+In the `SPRING_BATCH_SCALING_OPERATIONS` module, we learn to scale Spring Batch using **multi-threaded steps, parallel steps, partitioning, remote chunking, and remote partitioning**. Each model consumes resources differently. Measuring a baseline before choosing a model helps avoid adding workers when the real bottleneck is a slow SQL query, an exhausted connection pool, or a write-rate limit on the target system.
 
-Ví dụ: một job xử lý 3 triệu giao dịch trong 40 phút. Yêu cầu nghiệp vụ là hoàn tất trong 25 phút. Ý tưởng đầu tiên có thể là thêm tám worker, nhưng nếu 70% thời gian job nằm ở truy vấn database và database đã dùng gần hết I/O, thêm worker dễ làm query chậm hơn. Baseline phải trả lời **cái gì đang chậm, chậm bao nhiêu, ở tài nguyên nào và khi thay đổi thì đo thành công bằng cách nào**.
+For example, suppose a job processes 3 million transactions in 40 minutes, while the business requirement is to finish within 25 minutes. The first instinct might be to add eight workers, but if 70% of the job time is spent in database queries and the database is already near its I/O limit, adding workers can easily make queries even slower. A baseline must answer **what is slow, how slow it is, on which resource, and how success will be measured when changes are made**.
 
-> **Điều kiện chấp nhận trước scaling:** Có một kết quả baseline gắn với phiên bản ứng dụng, workload, cấu hình concurrency, thời gian bắt đầu/kết thúc, số lượng bản ghi, chỉ số lỗi và tài nguyên hạ tầng; có thể chạy lại, đối soát tính đúng đắn và so sánh công bằng với phương án scaling.
+> **Pre-scaling acceptance condition:** You have a baseline result tied to an application version, workload, concurrency configuration, start/end timestamps, record counts, error metrics, and infrastructure resources; it can be re-run, reconciled for correctness, and fairly compared against a scaling approach.
 
-## 2. Phân biệt baseline, benchmark và SLA/SLO
+## 2. Distinguishing Baseline, Benchmark, and SLA/SLO
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Baseline** | Kết quả đo của cấu hình hiện tại trong điều kiện kiểm thử xác định. | 3.000.000 giao dịch, 1 worker, median runtime 2.410 giây. |
-| **Benchmark** | Quy trình/thí nghiệm dùng để so sánh các cấu hình bằng cùng quy tắc đo. | So sánh 1/2/4/8 worker trên cùng tập input và cùng giới hạn tài nguyên. |
-| **SLA** | Cam kết dịch vụ với bên sử dụng/khách hàng, thường gắn thời hạn và hậu quả nếu vi phạm. | File kết quả phải sẵn sàng trước 06:00. |
-| **SLO** | Mục tiêu vận hành có thể đo và quản lý nội bộ. | Ít nhất 99% các lần chạy ngày thường hoàn tất trong 25 phút. |
-| **Guardrail** | Điều kiện không được vượt khi tối ưu hiệu năng. | DB CPU duy trì dưới ngưỡng đã thỏa thuận, không phát sinh dữ liệu trùng, error rate không tăng. |
+| **Baseline** | Measurement result of the current configuration under defined test conditions. | 3,000,000 transactions, 1 worker, median runtime 2,410 seconds. |
+| **Benchmark** | Process/experiment used to compare configurations using the same measurement rules. | Comparing 1/2/4/8 workers on the same input dataset and resource limits. |
+| **SLA** | Service commitment to consumers/customers, usually tied to a deadline and consequences if violated. | The output file must be ready before 06:00. |
+| **SLO** | Operational target that can be measured and managed internally. | At least 99% of weekday runs complete within 25 minutes. |
+| **Guardrail** | Condition that must not be violated while optimizing performance. | DB CPU stays below the agreed threshold, no duplicate data is produced, error rate does not increase. |
 
-Khi đo, cần ghi **thời gian chờ trước khi job bắt đầu** tách khỏi **thời gian JobExecution thực thi**. Với một lịch batch có deadline, cả hai có thể quan trọng, nhưng chỉ tối ưu phần chạy step không giải quyết được việc scheduler khởi chạy quá trễ.
+When measuring, record **queue/wait time before the job starts** separately from **JobExecution runtime**. For a scheduled batch job with a deadline, both can matter, because optimizing step execution alone will not fix a scheduler that triggers the job too late.
 
-Các chỉ số nền:
+Core metrics:
 
 ```text
-Job duration (giây) = thời điểm kết thúc - thời điểm bắt đầu
+Job duration (seconds) = end time - start time
 
-Job throughput (item/giây) =
-    số item đầu vào xử lý thành công theo định nghĩa nghiệp vụ / thời gian đo (giây)
+Job throughput (items/second) =
+    number of input items successfully processed per business definition / measurement duration (seconds)
 
 Speedup(N) = T_baseline / T_N
 
-Hiệu suất song song(N) = Speedup(N) / N
+Parallel efficiency(N) = Speedup(N) / N
 
-Error rate = số bản ghi thất bại theo định nghĩa / tổng số bản ghi được thử xử lý
+Error rate = number of failed records per definition / total number of records attempted
 
-SLA headroom = thời hạn cho phép - thời gian hoàn thành thực tế
+SLA headroom = allowed deadline - actual completion time
 ```
 
-**Chọn một mẫu số nhất quán.** `readCount`, `processSkipCount`, `writeCount` và số dòng đầu ra không luôn bằng nhau: processor có thể trả về `null` để lọc item; một writer có thể gộp nhiều bản ghi nguồn thành một kết quả. Phải ghi rõ throughput tính theo **số bản ghi nguồn đã đọc**, **số bản ghi đã xử lý hợp lệ** hay **số đầu ra nghiệp vụ**. Không dùng lại cùng tên "throughput" cho các đại lượng khác nhau.
+**Choose one consistent denominator.** `readCount`, `processSkipCount`, `writeCount`, and the number of output rows are not always equal: a processor may return `null` to filter an item, and a writer may aggregate multiple source records into a single output. Clearly state whether throughput is calculated by **source records read**, **valid records processed**, or **business outputs produced**. Do not reuse the same "throughput" label for different quantities.
 
-## 3. Chốt điều kiện thí nghiệm để baseline so sánh được
+## 3. Locking Down Experimental Conditions So Baselines Remain Comparable
 
-Trước khi chạy phép đo, ghi rõ các yếu tố ảnh hưởng hiệu năng.
+Before running measurements, document the factors that affect performance.
 
-| Nhóm điều kiện | Phải lưu lại | Nếu không lưu sẽ gây nhầm lẫn gì? |
+| Condition Group | Must Be Recorded | What Confusion Occurs If Omitted? |
 | --- | --- | --- |
-| Phần mềm | Git commit/build ID, Java/Spring Batch/Spring Boot version, JVM flags, phiên bản JDBC driver. | Thay đổi code hoặc runtime bị nhầm thành lợi ích của scaling. |
-| Workload | Số bản ghi, khoảng thời gian dữ liệu, phân bố theo partition/key, cỡ payload, tỷ lệ item lỗi/lọc, dữ liệu lệch. | Job mới nhanh hơn chỉ vì dữ liệu ít hơn hoặc dễ xử lý hơn. |
-| Job | Job name/JobInstance, tham số đầu vào, chunk size, page/fetch size, retry/skip/backoff, transaction isolation. | Thay đổi phạm vi hay ngữ nghĩa xử lý làm thời gian không còn tương đương. |
-| Concurrency | Thread pool, `gridSize`, số worker replica, số listener consumer, queue prefetch. | Không biết tài nguyên song song thực tế đã sử dụng. |
-| Database | Loại/phiên bản DB, index, thống kê, kích thước bảng, connection pool, replication, cache warm/cold. | Query plan khác hoặc DB đang bận làm lệch kết quả. |
-| Hạ tầng | CPU/memory limit, disk/IOPS, network, broker, autoscaling, các workload chạy chung. | Thí nghiệm thiếu tài nguyên hoặc được ưu tiên tài nguyên khác. |
-| Hệ thống phụ thuộc | Rate limit dịch vụ ngoài, thời gian đáp ứng API, độ trễ mạng, tình trạng cache. | Nghẽn phía downstream bị quy nhầm cho Spring Batch. |
-| Cách đo | Đồng hồ, dashboard, sampling interval, khoảng warm-up, cách xác nhận hoàn tất. | So sánh lệch cửa sổ thời gian hoặc bỏ sót lỗi. |
+| Software | Git commit/build ID, Java/Spring Batch/Spring Boot versions, JVM flags, JDBC driver version. | Code or runtime changes are mistaken for scaling gains. |
+| Workload | Record count, data time range, distribution across partitions/keys, payload size, error/filter item ratio, data skew. | A new run looks faster simply because there is less or simpler data. |
+| Job | Job name/JobInstance, input parameters, chunk size, page/fetch size, retry/skip/backoff, transaction isolation. | Changes in scope or processing semantics make runtimes incomparable. |
+| Concurrency | Thread pool, `gridSize`, number of worker replicas, listener consumers, queue prefetch. | You do not know how much parallel capacity was actually used. |
+| Database | DB type/version, indexes, statistics, table size, connection pool, replication, warm/cold cache state. | Different query plans or a busy DB skew the results. |
+| Infrastructure | CPU/memory limits, disk/IOPS, network, broker, autoscaling, co-located workloads. | The experiment lacks resources or gets different resource priority. |
+| Dependent Systems | External service rate limits, API response time, network latency, cache state. | Downstream bottlenecks are wrongly blamed on Spring Batch. |
+| Measurement Method | Clocks, dashboards, sampling interval, warm-up period, completion verification method. | Misaligned time windows or missed errors during comparison. |
 
-Nếu job ghi dữ liệu, mỗi lần benchmark cần **khôi phục dataset/staging hoặc dùng run ID và output tách biệt**; không chạy lại vô điều kiện lên production nếu tác động nghiệp vụ có thể trùng. Khi chuyển sang dữ liệu production, ưu tiên quan sát các lần chạy có sẵn và thiết kế phép thử có kiểm soát theo chính sách vận hành.
+If the job writes data, each benchmark run should **restore the staging dataset or use isolated run IDs and outputs**; never blindly re-run against production if business side effects could be duplicated. When working with production data, prefer observing existing scheduled runs and designing controlled tests in accordance with operational policy.
 
-### Quy tắc để một baseline đáng tin
+### Rules for a Trustworthy Baseline
 
-1. **Giữ workload đại diện:** gồm bản ghi nhỏ/lớn, dữ liệu lỗi, partition lớn/nhỏ, tác vụ gọi API và mùa cao điểm nếu có.
-2. **Giữ cấu hình hiện tại làm đối chứng:** ghi rõ job chạy một worker hay đã song song; "trước scaling" không đồng nghĩa mặc định một thread.
-3. **Tách warm-up:** JVM JIT, connection pool và DB cache có thể khác nhau giữa lần chạy đầu và các lần sau. Ghi cả cold-start khi cold-start là một phần SLA.
-4. **Chạy nhiều lần đủ để thấy biến thiên:** ví dụ 3–5 lần với workload tái lập, hoặc dùng nhiều lần chạy lịch thực tế. Median giúp bớt ảnh hưởng outlier; p95/p99 của thời gian **mỗi job** cần nhiều quan sát hơn để có ý nghĩa.
-5. **Ghi nhận tải nền:** đặc biệt khi DB, broker và API dùng chung với dịch vụ khác.
-6. **Đối soát độ đúng:** throughput tăng mà mất hoặc trùng item không đạt yêu cầu.
+1. **Keep the workload representative:** include small/large records, bad records, large/small partitions, API calls, and peak-season data if applicable.
+2. **Use the current configuration as the control:** state clearly whether the job runs with a single worker or already uses parallelism; "before scaling" does not automatically mean single-threaded.
+3. **Separate warm-up:** JVM JIT, connection pools, and DB caches can behave differently between the first run and subsequent runs. Also record cold-start performance when cold-start is part of the SLA.
+4. **Run enough repetitions to see variance:** e.g., 3–5 runs on a reproducible workload, or multiple actual scheduled runs. The median reduces outlier distortion; p95/p99 of **per-job** runtime requires more observations to be meaningful.
+5. **Record background load:** especially when the DB, broker, and APIs are shared with other services.
+6. **Reconcile correctness:** higher throughput with lost or duplicated items does not meet requirements.
 
-## 4. Đo những gì, ở đâu?
+## 4. What to Measure, and Where?
 
-### 4.1. Tầng Job và Step của Spring Batch
+### 4.1. Spring Batch Job and Step Layer
 
-`JobRepository` lưu metadata của `JobExecution` và `StepExecution`. Dữ liệu này hữu ích cho baseline, nhưng cần ghép với số liệu tài nguyên vì một step chậm có thể đang chờ DB, broker, mạng hoặc downstream.
+`JobRepository` stores metadata for `JobExecution` and `StepExecution`. This data is useful for a baseline, but it must be combined with resource metrics because a slow step may simply be waiting on the DB, broker, network, or downstream services.
 
-| Metric | Nguồn đo khả dụng | Câu hỏi cần trả lời |
+| Metric | Available Measurement Source | Question to Answer |
 | --- | --- | --- |
-| Job start/end/duration, trạng thái kết thúc | `JobExecution`, scheduler, logs | Job đạt SLA không? Có chờ trước lúc chạy không? |
-| Step duration và phân bổ thời gian | `StepExecution`, timer/observation, logs | Step nào chiếm nhiều thời gian nhất? |
-| `readCount`, `writeCount` | `StepExecution` | Đã đọc/ghi bao nhiêu item theo counters Spring Batch? |
-| `filterCount`, các skip count | `StepExecution` | Item bị lọc/bỏ qua theo chính sách có phù hợp kỳ vọng không? |
-| `commitCount`, `rollbackCount` | `StepExecution` | Transaction có rollback hoặc commit quá thường xuyên không? |
-| Lỗi, retry, timeout | Listener, logs có cấu trúc, client/DB metrics | Lỗi xuất hiện ở đọc, xử lý, ghi hay phụ thuộc bên ngoài? |
-| Chunk/item latency p50/p95/p99 | Timer của chunk/item qua Micrometer hoặc instrument phù hợp | Độ trễ cao nhất nằm ở giai đoạn nào? |
-| Số partition hoàn tất/thất bại, phân bố runtime | Metadata từng worker `StepExecution` | Có một partition kéo dài làm cả job chờ không? |
+| Job start/end/duration, exit status | `JobExecution`, scheduler, logs | Does the job meet its SLA? Was there wait time before starting? |
+| Step duration and time breakdown | `StepExecution`, timers/observations, logs | Which step takes the most time? |
+| `readCount`, `writeCount` | `StepExecution` | How many items were read/written according to Spring Batch counters? |
+| `filterCount`, skip counts | `StepExecution` | Do filtered/skipped items match policy expectations? |
+| `commitCount`, `rollbackCount` | `StepExecution` | Are transactions rolling back or committing too frequently? |
+| Errors, retries, timeouts | Listeners, structured logs, client/DB metrics | Do failures happen during reading, processing, writing, or external dependencies? |
+| Chunk/item latency p50/p95/p99 | Chunk/item timers via Micrometer or suitable instrumentation | Which stage has the highest latency? |
+| Completed/failed partitions, runtime distribution | Metadata per worker `StepExecution` | Is one slow partition making the entire job wait? |
 
-**Chú ý cách hiểu counter:** `readCount` không phải tất cả số dòng SQL driver fetch; `writeCount` không nhất thiết là số dòng DB thực sự bị thay đổi; `commitCount` không luôn bằng số chunk dữ liệu thành công theo cách tính đơn giản, vì còn transaction/metadata/reader đặc thù. Retry có thể làm gọi processor/writer nhiều lần nhưng không tương ứng với cùng số item thành công.
+**Note on interpreting counters:** `readCount` is not necessarily the total rows fetched by the SQL driver; `writeCount` is not always the actual number of DB rows modified; `commitCount` does not always equal a simple count of successful data chunks because of transaction/metadata/reader specifics. Retries can invoke the processor or writer multiple times without corresponding to the same number of successful items.
 
-Trong các ứng dụng có Micrometer/Spring Boot Actuator, có thể quan sát một phần metric Spring Batch có sẵn; **tên metric, tag và mức tự động instrument phụ thuộc phiên bản Spring Batch, Spring Boot và cấu hình**. Hãy kiểm tra registry thực đang xuất metric gì. Nếu thiếu thời gian đọc/ghi riêng, thêm listener hoặc instrumentation có kiểm soát; không kết luận "xử lý chậm" chỉ từ tổng duration của step.
+In applications with Micrometer/Spring Boot Actuator, some built-in Spring Batch metrics can be observed; **metric names, tags, and auto-instrumentation coverage depend on the Spring Batch version, Spring Boot version, and configuration**. Check which metrics your registry actually exports. If per-stage read/write timings are missing, add a listener or controlled instrumentation; do not conclude "processing is slow" solely from total step duration.
 
-### 4.2. JVM, hệ điều hành và container
+### 4.2. JVM, Operating System, and Containers
 
-| Metric | Dấu hiệu cần nhìn | Ảnh hưởng tới quyết định |
+| Metric | Signals to Watch | Impact on Decisions |
 | --- | --- | --- |
-| CPU usage/throttling | CPU liên tục cao hoặc container bị throttling. | Processor có thể cần thêm core/worker hoặc giảm contention. |
-| Heap, allocation rate, GC pauses | Heap tăng, pause dài, OOM, allocation quá cao. | Chunk/page lớn hoặc buffering quá mức; thêm thread có thể làm xấu hơn. |
-| Runnable/blocking threads | Nhiều thread BLOCKED/WAITING, executor queue tăng. | Lock, thread starvation hoặc tài nguyên downstream là nút thắt. |
-| I/O disk/network | Băng thông sát giới hạn, latency tăng. | Tăng parallel read có thể chỉ tăng cạnh tranh. |
-| File descriptors / socket / connection | Tăng gần trần hoặc leak theo thời gian. | Cần sửa rò rỉ và giới hạn pool trước khi scale. |
+| CPU usage/throttling | Sustained high CPU or container CPU throttling. | The processor may need more cores/workers or reduced contention. |
+| Heap, allocation rate, GC pauses | Growing heap, long pauses, OOM, excessive allocation rate. | Chunk/page size is too large or buffering is excessive; adding threads may worsen it. |
+| Runnable/blocking threads | Many BLOCKED/WAITING threads, growing executor queues. | Locks, thread starvation, or downstream resources are the bottleneck. |
+| Disk/network I/O | Bandwidth near limits, rising latency. | Increasing parallel reads may only increase contention. |
+| File descriptors / sockets / connections | Approaching caps or leaking over time. | Fix leaks and pool limits before scaling. |
 
-Các chỉ số sử dụng tài nguyên cần gắn với **thời điểm job chạy**. Lấy CPU trung bình cả ngày có thể che mất spike 15 phút dẫn tới job trễ.
+Resource usage metrics must align with the **job execution window**. Averaging CPU over a full day can hide a 15-minute spike that causes the job to miss its deadline.
 
-### 4.3. Database nguồn và đích
+### 4.3. Source and Target Databases
 
-- **Query latency p50/p95/p99**, số query/giây, số dòng quét so với số dòng trả về, execution plan và index usage.
-- **Connection pool:** số kết nối active/idle/pending, thời gian đợi connection, timeout và trần kết nối toàn database.
-- **DB CPU, IOPS, disk latency, memory/cache hit**, lock wait, deadlock, slow query, log/WAL pressure và replica lag nếu có đọc từ replica.
-- **Read throughput/Write throughput** tại DB; tách DB nguồn và DB đích nếu chúng khác nhau.
-- **Transaction duration/rollback** khi tăng `chunkSize` hoặc số worker, vì batch lớn dễ giữ lock lâu hơn.
+- **Query latency p50/p95/p99**, queries/second, rows scanned vs. rows returned, execution plans, and index usage.
+- **Connection pool:** active/idle/pending connections, connection wait time, timeouts, and global database connection limits.
+- **DB CPU, IOPS, disk latency, memory/cache hit ratio**, lock waits, deadlocks, slow queries, log/WAL pressure, and replica lag if reading from a replica.
+- **Read throughput/Write throughput** at the DB; separate source and target DB metrics if they are different databases.
+- **Transaction duration/rollbacks** when increasing `chunkSize` or worker count, since larger batches tend to hold locks longer.
 
-Nên so sánh query plan và thời gian của một truy vấn đại diện trước khi thử parallel read. Một full table scan chạy tám lần đồng thời có thể gây tải nặng hơn rất nhiều so với tối ưu index/range trước.
+Compare query plans and execution times of a representative query before attempting parallel reads. Running a full table scan eight times concurrently can impose far heavier load than optimizing indexes or key-range queries first.
 
-### 4.4. Broker và remote workers nếu job phân tán
+### 4.4. Broker and Remote Workers for Distributed Jobs
 
-Với **remote chunking** hoặc **remote partitioning**, baseline phải bao gồm cả:
+For **remote chunking** or **remote partitioning**, the baseline must also include:
 
-- Queue depth, tuổi message cũ nhất, request publish/consume rate, reply rate và reply lag.
-- Số message bị redelivery, dead-letter, ack timeout, lỗi correlation.
-- Số worker hoạt động thực tế, concurrency mỗi worker, thời gian bận/chờ và độ lệch giữa các worker.
-- Round-trip time manager → broker → worker → broker → manager, khi có thể đo.
-- Network throughput, message payload size, serialize/deserialize latency và giới hạn broker.
+- Queue depth, oldest message age, request publish/consume rate, reply rate, and reply lag.
+- Message redeliveries, dead-letter messages, ack timeouts, and correlation errors.
+- Active worker count, per-worker concurrency, busy/idle time, and skew across workers.
+- Round-trip time manager → broker → worker → broker → manager, when measurable.
+- Network throughput, message payload size, serialization/deserialization latency, and broker limits.
 
-Chỉ đo CPU của manager rồi khẳng định job "không tốn CPU" sẽ bỏ sót phần tính toán đang diễn ra ở worker. Trong remote chunking, manager vẫn là nơi đọc nguồn; nếu reader là bottleneck, tăng remote worker không loại bỏ trần đó.
+Measuring only the manager's CPU and claiming the job "uses little CPU" misses the computation happening on workers. In remote chunking, the manager still performs the source read; if the reader is the bottleneck, adding remote workers will not remove that ceiling.
 
-## 5. Một cách instrument Spring Batch để lưu baseline
+## 5. One Way to Instrument Spring Batch for Baseline Capture
 
-Ví dụ dưới đây dùng API `StepExecutionListener` thường gặp ở **Spring Batch 5.x**, ghi một bản tóm tắt khi step kết thúc. Việc đo duration dùng `System.nanoTime()` trong cùng tiến trình để tránh lệch múi giờ hoặc đồng hồ hệ thống; một listener dùng lại cho nhiều partition bảo vệ dữ liệu thời gian bắt đầu bằng `ConcurrentHashMap`.
+The example below uses the `StepExecutionListener` API common in **Spring Batch 5.x**, logging a summary when the step finishes. Duration is measured with `System.nanoTime()` within the same process to avoid timezone or wall-clock drift; a listener shared across multiple partitions protects start timestamps with a `ConcurrentHashMap`.
 
 ```java
 import java.util.concurrent.ConcurrentHashMap;
@@ -184,136 +184,136 @@ public class BaselineStepListener implements StepExecutionListener {
             readRate
         );
 
-        return null; // Không thay đổi ExitStatus của step.
+        return null; // Do not change the step's ExitStatus.
     }
 }
 ```
 
-Đăng ký listener vào worker step (ví dụ `new StepBuilder(...).<Input,Output>chunk(...).reader(...).writer(...).listener(baselineStepListener).build()`). Trong local partitioning, mỗi `StepExecution` con có ID và counter riêng; trong remote chunking, cần quan sát cả manager và worker thay vì nghĩ một listener của manager phản ánh mọi thời gian remote.
+Register the listener on the worker step (e.g., `new StepBuilder(...).<Input,Output>chunk(...).reader(...).writer(...).listener(baselineStepListener).build()`). In local partitioning, each child `StepExecution` has its own ID and counters; in remote chunking, observe both the manager and workers rather than assuming a manager listener reflects all remote execution time.
 
-Giới hạn của ví dụ:
+Limitations of this example:
 
-- `elapsedSeconds` đo khoảng từ callback `beforeStep` tới `afterStep`; không bao gồm thời gian chờ scheduler, khởi động ứng dụng và có thể khác duration mà repository ghi cho step.
-- `readPerSecond` lấy readCount/chạy step, là một **tỷ lệ tổng hợp**. Nó không chỉ riêng thời gian thực thi SQL hay throughput nghiệp vụ sau lọc.
-- `System.nanoTime()` chỉ so sánh được trong cùng JVM. Không lấy nanoTime của manager trừ nanoTime của worker trên máy khác.
-- Cần thêm timer cho đọc/xử lý/ghi, query và API để thấy nút thắt sâu hơn. Với metrics có gắn tag, tránh dùng `jobExecutionId`/ID bản ghi làm **metric label** có cardinality không giới hạn; giữ ID chi tiết trong log hoặc trace.
+- `elapsedSeconds` measures the interval from `beforeStep` to `afterStep`; it excludes scheduler wait time and application startup, and may differ from the step duration persisted in the repository.
+- `readPerSecond` divides `readCount` by step runtime, which is an **aggregate rate**. It does not isolate SQL execution time or post-filter business throughput.
+- `System.nanoTime()` is only comparable within the same JVM. Do not subtract a manager's `nanoTime` from a worker's `nanoTime` on another machine.
+- Add timers for read/process/write, queries, and APIs to uncover deeper bottlenecks. For tagged metrics, avoid using `jobExecutionId` or record IDs as **metric labels** with unbounded cardinality; keep detailed IDs in logs or traces.
 
-Nếu framework phiên bản đang sử dụng đã cung cấp metrics tương ứng qua Micrometer, ưu tiên tận dụng chúng và chỉ instrument phần thực sự thiếu, tránh ghi trùng và làm tăng overhead.
+If your framework version already provides equivalent metrics via Micrometer, prefer leveraging them and only instrument what is genuinely missing to avoid duplicate recording and extra overhead.
 
-## 6. Quy trình lấy baseline có thể tái lập
+## 6. Reproducible Baseline Measurement Process
 
 ```mermaid
 flowchart TD
-    A["Chốt SLA/SLO, output và guardrail"] --> B["Cố định input, cấu hình và build ID"]
-    B --> C["Bật log/metrics/job metadata + DB/APM"]
-    C --> D["Chạy workload đại diện trong điều kiện kiểm soát"]
-    D --> E["Đối soát output, ghi trạng thái và lỗi"]
-    E --> F["Lặp nhiều lần, ghi median/biến thiên"]
-    F --> G{"Đã xác định nút thắt và giới hạn?"}
-    G -->|Chưa| H["Bổ sung truy vết/EXPLAIN và đo lại"]
+    A["Lock SLA/SLO, output, and guardrails"] --> B["Fix input, config, and build ID"]
+    B --> C["Enable logs/metrics/job metadata + DB/APM"]
+    C --> D["Run representative workload under controlled conditions"]
+    D --> E["Reconcile output, record status and errors"]
+    E --> F["Repeat runs, record median and variance"]
+    F --> G{"Bottleneck and limits identified?"}
+    G -->|No| H["Add tracing/EXPLAIN and re-measure"]
     H --> C
-    G -->|Rồi| I["Lưu baseline, giả thuyết scaling, tiêu chí so sánh"]
+    G -->|Yes| I["Save baseline, scaling hypothesis, and comparison criteria"]
 ```
 
-**Bước 1 — Chốt mục tiêu:** ghi SLA theo đồng hồ thực tế, ví dụ "chạy sau 02:00 và file hoàn tất trước 03:00"; xác định số lượng và tính đúng của output. Đồng thời chốt giới hạn an toàn của DB CPU/IO, replica lag, queue backlog, mức lỗi và quota API.
+**Step 1 — Lock targets:** record the wall-clock SLA, e.g., "starts after 02:00 and file completes before 03:00"; define output volume and correctness checks. Also lock safety guardrails for DB CPU/IO, replica lag, queue backlog, error rates, and API quotas.
 
-**Bước 2 — Ghi dữ liệu/cấu hình:** dùng input snapshot hoặc bộ fixture tái lập. Chụp thông số chunk/page/fetch, số thread/partition/replica, DB pool, phiên bản ứng dụng, SQL plan và số lượng item theo nhóm. Nếu thí nghiệm chạy trực tiếp trên production, ghi rõ các yếu tố không thể cố định, ví dụ load nền.
+**Step 2 — Record data/configuration:** use an input snapshot or reproducible fixture set. Capture chunk/page/fetch settings, thread/partition/replica counts, DB pool settings, application version, SQL plans, and item counts by category. If measuring directly in production, document variables that cannot be held constant, such as background load.
 
-**Bước 3 — Thiết lập quan sát:** metadata Job/Step, structured log, JVM/host, connection pool, DB slow queries, broker/worker nếu có, và timestamp cùng múi giờ thống nhất. Chọn khoảng lấy mẫu đủ nhỏ để thấy peak; tránh khiến monitoring tự trở thành nguồn tải đáng kể.
+**Step 3 — Set up observability:** Job/Step metadata, structured logs, JVM/host metrics, connection pools, DB slow queries, broker/worker metrics if applicable, and timestamps in a consistent timezone. Choose a sampling interval small enough to catch peaks without letting monitoring itself become a significant load source.
 
-**Bước 4 — Chạy baseline:** giữ cấu hình hiện tại. Ghi tổng duration, counters và phân bố latency theo bước; quan sát diễn biến tài nguyên theo thời gian, thay vì chỉ một ảnh chụp sau khi job hoàn tất.
+**Step 4 — Run the baseline:** keep the current configuration. Record total duration, counters, and latency distributions per stage; observe resource trends over time rather than taking a single snapshot after job completion.
 
-**Bước 5 — Đối soát kết quả:** so sánh số item kỳ vọng/đã đọc/đã ghi/bị lọc/bị skip; kiểm tra khóa trùng và kết quả nghiệp vụ. Lưu failure/skip reasons, không chỉ "COMPLETED" là coi như dữ liệu chính xác.
+**Step 5 — Reconcile results:** compare expected/read/written/filtered/skipped item counts; check for duplicate keys and validate business outputs. Save failure and skip reasons—do not treat `"COMPLETED"` alone as proof of data accuracy.
 
-**Bước 6 — Lặp và lưu bằng chứng:** ghi mỗi run thành một dòng, nêu rõ run nào cold/warm. Báo median và khoảng biến thiên; dùng p95/p99 cho latency item/chunk khi đủ mẫu. Gắn dashboard, log, commit hash và dữ liệu đầu vào với bản ghi thí nghiệm.
+**Step 6 — Repeat and store evidence:** log each run as one row, marking cold vs. warm runs. Report the median and range of variation; use p95/p99 for item/chunk latency when sample size is sufficient. Attach dashboards, logs, commit hashes, and input metadata to the experiment record.
 
-**Bước 7 — Ra quyết định:** chỉ thử một thay đổi chính mỗi lượt (ví dụ tăng thread, rồi chỉnh chunkSize), so sánh với cùng baseline và kiểm tra guardrail. Nếu cấu hình thay đổi đồng thời cả query, số worker và pool, sẽ rất khó biết yếu tố nào giúp hoặc gây hại.
+**Step 7 — Make a decision:** test only one primary change per iteration (e.g., increase threads, then tune `chunkSize`), compare against the same baseline, and check guardrails. If queries, worker count, and pool sizes are changed simultaneously, it becomes very hard to tell which factor helped or hurt.
 
-## 7. Ví dụ phân tích số liệu baseline
+## 7. Example Baseline Data Analysis
 
-Giả sử một job đọc và ghi **3.000.000 item** bằng một worker; cùng build, cùng dữ liệu snapshot, cùng hạ tầng. Ba lần chạy cho kết quả giả định:
+Suppose a job reads and writes **3,000,000 items** with one worker using the same build, snapshot dataset, and infrastructure. Three runs produce the following hypothetical results:
 
-| Lần đo | Thời gian (giây) | Throughput theo readCount | Read/write | Trạng thái |
+| Run | Duration (seconds) | Throughput by readCount | Read/Write | Status |
 | --- | ---: | ---: | --- | --- |
-| 1 | 2.420 | ~1.240 item/s | 3.000.000 / 3.000.000 | COMPLETED |
-| 2 | 2.390 | ~1.255 item/s | 3.000.000 / 3.000.000 | COMPLETED |
-| 3 | 2.410 | ~1.245 item/s | 3.000.000 / 3.000.000 | COMPLETED |
+| 1 | 2,420 | ~1,240 items/s | 3,000,000 / 3,000,000 | COMPLETED |
+| 2 | 2,390 | ~1,255 items/s | 3,000,000 / 3,000,000 | COMPLETED |
+| 3 | 2,410 | ~1,245 items/s | 3,000,000 / 3,000,000 | COMPLETED |
 
-Median runtime là **2.410 giây (40 phút 10 giây)**; throughput theo median xấp xỉ **1.245 item/giây**. Mục tiêu hoàn tất trong **25 phút (1.500 giây)**, tức cần ít nhất **2.000 item/giây**, tương đương tốc độ cao hơn khoảng **1,61 lần** baseline nếu số lượng input không đổi và không có overhead mới.
+The median runtime is **2,410 seconds (40 minutes 10 seconds)**; throughput at the median is roughly **1,245 items/second**. The goal is to finish within **25 minutes (1,500 seconds)**, which requires at least **2,000 items/second**—about **1.61x** the baseline speed assuming constant input volume and no new overhead.
 
-Giả sử dashboard còn cho thấy:
+Suppose the dashboard also shows:
 
-- CPU của JVM chỉ 35–45%, GC pause thấp.
-- DB nguồn dùng nhiều I/O, một số truy vấn read có p95 tăng mạnh theo tải.
-- Connection pool có lúc chờ lấy connection; writer ít khi phải đợi.
-- Ở đầu job, database query đáp ứng tốt; về cuối job, một câu phân trang theo OFFSET sâu chạy ngày càng chậm.
+- JVM CPU is only 35–45%, with low GC pauses.
+- The source DB uses heavy I/O, and some read queries show sharp p95 spikes under load.
+- The connection pool occasionally waits for connections; the writer rarely waits.
+- Early in the job, database queries respond quickly; toward the end, a deep-OFFSET pagination query gets progressively slower.
 
-**Giả thuyết đáng kiểm thử** lúc này là query/pagination và DB I/O đang giới hạn phần đọc. Việc tăng thread đơn thuần chưa phải lựa chọn đầu tiên: cần lấy `EXPLAIN`, xem index, sort key, phương pháp paging và đo riêng thời gian query. Nếu sau khi tối ưu query, DB có đủ headroom, có thể thử partitioning để nhiều reader đọc các range rời nhau.
+A **testable hypothesis** here is that query/pagination and DB I/O are limiting the read phase. Simply adding threads is not the right first move: run `EXPLAIN`, inspect indexes, sort keys, and pagination strategy, and measure query time separately. If the DB has sufficient headroom after query optimization, partitioning can then be tested so multiple readers scan disjoint ranges.
 
-Ngược lại, nếu database còn dư tài nguyên nhưng processor bận CPU tới giới hạn của một core, có thể cân nhắc multi-threaded step, parallel steps hoặc phân tán công việc tùy mức độc lập của dữ liệu. **Một chỉ số đơn lẻ không chứng minh nguyên nhân**: CPU thấp cũng có thể do lock, I/O, rate limit hoặc thread đang chờ.
+Conversely, if the database has spare capacity while the processor saturates a single CPU core, consider a multi-threaded step, parallel steps, or distributed processing depending on data independence. **A single metric does not prove root cause**: low CPU can also result from locks, I/O waits, rate limits, or waiting threads.
 
-### Đặt kỳ vọng bằng mô hình đơn giản
+### Setting Expectations with a Simple Model
 
-Nếu thực sự có một phần xử lý không thể song song chiếm tỷ lệ `s` trong tổng thời gian, định luật Amdahl cho giới hạn lý thuyết:
+If a genuinely non-parallelizable portion takes fraction `s` of total time, Amdahl's Law gives the theoretical upper bound:
 
 ```text
-Speedup tối đa theo N worker = 1 / (s + (1 - s) / N)
+Max speedup with N workers = 1 / (s + (1 - s) / N)
 
-Ví dụ: s = 0,35; N = 4
-Speedup tối đa = 1 / (0,35 + 0,65 / 4) ≈ 1,95
-Thời gian tốt nhất xấp xỉ = 2.410 / 1,95 ≈ 1.235 giây
+Example: s = 0.35, N = 4
+Max speedup = 1 / (0.35 + 0.65 / 4) ≈ 1.95
+Approximate best time = 2,410 / 1.95 ≈ 1,235 seconds
 ```
 
-Đây là ví dụ minh họa, giả định phần song song phân phối hoàn hảo và không có thêm overhead. Trong thực tế, broker, database contention, kết nối, lock và lệch partition có thể làm lợi ích thấp hơn. Không suy trực tiếp tỷ lệ `s` chỉ từ tỷ trọng thời gian SQL/processor mà chưa xem chúng chồng lấp và tranh chấp tài nguyên thế nào.
+This is an illustrative example assuming the parallel portion distributes evenly with zero extra overhead. In practice, brokers, database contention, connections, locks, and partition skew can yield smaller gains. Do not infer `s` directly from raw SQL/processor time shares without checking how they overlap and contend for resources.
 
-## 8. Từ baseline đến lựa chọn scaling phù hợp
+## 8. Moving from Baseline to the Right Scaling Approach
 
-| Dấu hiệu trong baseline | Cần xác minh tiếp | Hướng giải pháp đáng thử |
+| Signal in Baseline | Needs Further Verification | Scaling Direction Worth Testing |
 | --- | --- | --- |
-| Processor chiếm CPU, DB và I/O còn dư | Stateful processor? Thứ tự xử lý có bắt buộc? | Multi-threaded step, nhiều instance xử lý, hoặc remote chunking nếu cần scale ngoài JVM. |
-| Có nhiều nhóm nghiệp vụ/step độc lập | Phụ thuộc dữ liệu, transaction và lịch chạy của từng step | Parallel steps/flows. |
-| Reader SQL chậm nhưng DB còn khả năng phục vụ nhiều truy vấn | Có khóa phân vùng, index range, dữ liệu ổn định và partition cân tải? | Local/remote partitioning với reader riêng cho mỗi phân vùng. |
-| Manager remote chunking đọc chậm, worker rảnh | Request queue trống, read rate chạm trần? | Tối ưu reader hoặc đổi sang partitioning; tăng worker xử lý không mở rộng reader manager. |
-| Writer/DB đích chậm, lock nhiều | Batch write, index, isolation, transaction time và pool | Tối ưu writer/DB; giới hạn concurrency; chỉ scale nếu DB chịu được tải. |
-| Broker backlog tăng, worker CPU cao | Độ trễ reply, DLQ/redelivery, payload, worker quota | Tăng worker hợp lý và giới hạn outstanding requests. |
-| API ngoài bị 429/timeout | Rate limit, retry storm, latency p95/p99, quota | Rate limiting/backoff/bulkhead; không nhân worker vô hạn. |
-| GC, heap hoặc connection pool có dấu hiệu quá tải | Memory per chunk, retained objects, leak, concurrent requests | Giảm page/chunk/concurrency hoặc sửa quản lý tài nguyên trước khi scale. |
-| Một vài partition chạy lâu vượt trội | Phân bố item theo range, hot key, skew | Chia lại phân vùng, chọn partition key khác hoặc tăng độ mịn có kiểm soát. |
+| Processor is CPU-bound; DB and I/O have headroom | Stateful processor? Strict ordering required? | Multi-threaded step, multiple processing instances, or remote chunking if scaling beyond one JVM. |
+| Multiple independent business groups/steps | Data dependencies, transactions, and schedule of each step | Parallel steps/flows. |
+| SQL reader is slow, but DB can handle concurrent queries | Partition key, range index, stable data, and balanced partitions? | Local/remote partitioning with a dedicated reader per partition. |
+| Remote chunking manager reads slowly, workers idle | Request queue empty, read rate hitting ceiling? | Optimize reader or switch to partitioning; adding processing workers does not scale the manager reader. |
+| Writer/target DB is slow, heavy locking | Batch writes, indexes, isolation, transaction duration, and pool | Optimize writer/DB; cap concurrency; scale only if DB can absorb the load. |
+| Broker backlog growing, worker CPU high | Reply latency, DLQ/redelivery, payload size, worker quota | Increase workers appropriately and cap outstanding requests. |
+| External API returning 429/timeouts | Rate limits, retry storms, p95/p99 latency, quotas | Rate limiting/backoff/bulkhead; do not multiply workers blindly. |
+| Signs of GC, heap, or connection pool overload | Memory per chunk, retained objects, leaks, concurrent requests | Reduce page/chunk/concurrency or fix resource management before scaling. |
+| A few partitions run disproportionately long | Item distribution across ranges, hot keys, skew | Re-split partitions, choose a different partition key, or increase granularity carefully. |
 
-Trước mỗi thử nghiệm scaling, viết một giả thuyết có thể bác bỏ, chẳng hạn: "Tăng từ 1 lên 4 partition sẽ giảm median duration từ 2.410 xuống dưới 1.500 giây, không tăng số lỗi, không phát sinh duplicate và không làm p95 query latency quá ngưỡng vận hành". Nếu kết quả không đạt, quay lại bằng chứng thay vì tiếp tục tăng thread.
+Before each scaling experiment, write a falsifiable hypothesis, such as: "Increasing from 1 to 4 partitions will reduce median duration from 2,410 to under 1,500 seconds, without increasing errors, introducing duplicates, or pushing p95 query latency past operational thresholds." If the test fails, return to the evidence instead of blindly adding more threads.
 
-## 9. Checklist production: bằng chứng đã đo baseline
+## 9. Production Checklist: Baseline Evidence Captured
 
-Checklist dưới đây có thể đưa vào review trước khi triển khai thay đổi concurrency/partitioning. Cột "bằng chứng" nên là đường dẫn cụ thể tới dashboard, log, báo cáo SQL, pipeline hoặc tài liệu kiểm thử; tránh chỉ đánh dấu "đã xem".
+The checklist below can be used in reviews before deploying concurrency or partitioning changes. The "evidence" column should link directly to dashboards, logs, SQL reports, pipelines, or test docs; avoid simply checking off "reviewed".
 
-### 9.1. Định nghĩa mục tiêu và điều kiện
+### 9.1. Defining Targets and Conditions
 
-- [ ] Đã ghi **SLA/SLO**, deadline, đơn vị đo, timezone, cửa sổ chạy và khoảng thời gian scheduler chờ.
-- [ ] Đã chốt số item đầu vào kỳ vọng, chính sách filter/skip và cách xác nhận output đúng.
-- [ ] Đã ghi phiên bản code/dependency/JVM, job parameters và cấu hình concurrency/chunk/page/fetch hiện tại.
-- [ ] Đã mô tả input dataset, độ lệch dữ liệu, cutoff/snapshot và các hệ thống phụ thuộc.
-- [ ] Đã nêu giới hạn tài nguyên an toàn: DB CPU/IO/pool, broker, API quota, heap và thời gian rollback/recovery.
+- [ ] **SLA/SLO**, deadline, measurement units, timezone, run window, and scheduler wait time are recorded.
+- [ ] Expected input item count, filter/skip policies, and output verification methods are locked down.
+- [ ] Code/dependency/JVM versions, job parameters, and current concurrency/chunk/page/fetch configurations are recorded.
+- [ ] Input dataset, data skew, cutoff/snapshot, and dependent systems are described.
+- [ ] Safe resource limits are defined: DB CPU/IO/pool, broker, API quotas, heap, and rollback/recovery time.
 
-### 9.2. Đo hiệu năng và tính đúng
+### 9.2. Measuring Performance and Correctness
 
-- [ ] Đã đo job duration cùng các step duration; phân biệt phần chờ scheduler với phần xử lý.
-- [ ] Đã lưu `readCount`, `writeCount`, filter, skip, commit, rollback và trạng thái kết thúc.
-- [ ] Đã đo hoặc có bằng chứng xác định nút thắt tại reader, processor, writer, DB, API hay broker.
-- [ ] Đã quan sát JVM CPU/GC/heap, thread pool, connection pool, database query latency/locks/IO.
-- [ ] Với partitioning/remote worker: đã đo runtime từng partition, worker utilization, queue lag và redelivery nếu áp dụng.
-- [ ] Đã kiểm tra output không thiếu/trùng, biết cách xử lý retry và restart trong các lần chạy.
-- [ ] Đã đo đủ lần hoặc đủ lịch chạy để thấy biến thiên; ghi rõ cold/warm cache và tải nền.
+- [ ] Job duration and step durations are measured; scheduler wait time is separated from processing time.
+- [ ] `readCount`, `writeCount`, filter, skip, commit, rollback counts, and final status are saved.
+- [ ] Bottlenecks at reader, processor, writer, DB, API, or broker are measured or backed by evidence.
+- [ ] JVM CPU/GC/heap, thread pools, connection pools, and database query latency/locks/IO are observed.
+- [ ] For partitioning/remote workers: per-partition runtime, worker utilization, queue lag, and redeliveries (if applicable) are measured.
+- [ ] Output is verified for no missing or duplicate records; retry and restart behavior across runs is understood.
+- [ ] Enough runs or scheduled executions are measured to show variance; cold/warm cache state and background load are noted.
 
-### 9.3. Khả năng so sánh và quyết định
+### 9.3. Comparability and Decision Making
 
-- [ ] Đã lưu baseline theo run ID, build ID, dữ liệu, thời gian, dashboard/log và ghi chú lỗi.
-- [ ] Đã tính throughput cùng một định nghĩa giữa các lần chạy.
-- [ ] Đã ghi một hoặc vài giả thuyết bottleneck có số liệu hỗ trợ và bằng chứng truy vấn khi DB liên quan.
-- [ ] Đã chọn phương án scaling tương ứng với nút thắt, thay vì chọn theo số CPU/worker có sẵn.
-- [ ] Đã xác định tiêu chí **go/no-go**: runtime mục tiêu, correctness, retry/duplicate và các resource guardrail.
-- [ ] Đã có cách rollback cấu hình và quy trình xác minh sau deploy bằng cùng metric baseline.
+- [ ] Baselines are saved with run ID, build ID, dataset, timestamps, dashboards/logs, and error notes.
+- [ ] Throughput is calculated using the same definition across runs.
+- [ ] One or more data-backed bottleneck hypotheses are documented, including query evidence when the DB is involved.
+- [ ] Scaling strategy is chosen to match the bottleneck rather than available CPU/worker count.
+- [ ] **Go/no-go** criteria are defined: target runtime, correctness, retry/duplicate limits, and resource guardrails.
+- [ ] Configuration rollback plan and post-deploy verification procedure using the same baseline metrics are in place.
 
-**Mẫu báo cáo baseline tối thiểu:**
+**Minimal baseline report template:**
 
 ```yaml
 baseline:
@@ -348,46 +348,46 @@ baseline:
   decision: "baseline-recorded; scaling-test-pending"
 ```
 
-Đây là **mẫu minh họa**, không phải cấu hình Spring Batch. Những dấu `<...>` cần được thay bằng giá trị thật trong báo cáo; không đưa secrets, payload nhạy cảm hoặc thông tin kết nối vào tài liệu.
+This is an **illustrative template**, not a Spring Batch configuration. Replace `<...>` placeholders with real values in your report; never include secrets, sensitive payloads, or connection credentials in documentation.
 
-## 10. Những sai lầm khi tuyên bố "đã đo baseline"
+## 10. Common Mistakes When Claiming "Baseline Measured"
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why It Is Dangerous | How to Fix It |
 | --- | --- | --- |
-| Chỉ chụp màn hình runtime của một lần chạy | Không biết số dòng, biến thiên hoặc lỗi ẩn. | Ghi dataset, counters, môi trường và lặp lại số đo. |
-| So sánh hai tập dữ liệu khác nhau | Giảm thời gian do ít item, không do tăng concurrency. | Dùng snapshot/manifest và đối chiếu phân bố dữ liệu. |
-| Chỉ đo throughput, bỏ qua correctness | Xử lý nhanh nhưng có thể mất hoặc nhân đôi item. | Đối soát khóa/giá trị kết quả và skip/retry. |
-| Chỉ đo CPU ứng dụng | DB/broker/API có thể bão hòa trong khi JVM chờ. | Thu thập metric theo toàn đường dữ liệu. |
-| Đặt worker bằng số core mà không kiểm tra DB pool | Nhiều thread chờ connection và gây cascade timeout. | Đo active/pending connections, tải DB và giới hạn toàn cụm. |
-| Thấy một step chậm rồi kết luận processor chậm | Step gồm cả đọc, chờ, ghi, transaction và remote reply. | Đo thời gian thành phần và correlation giữa các hệ thống. |
-| Bỏ qua outlier, retry hoặc phần đuôi p99 | Production thất bại do các lần chạy chậm nhất dù median đẹp. | Theo dõi phân phối, lỗi, timeout và SLA window. |
-| Dùng baseline không có build/config ID | Không tái lập được kết quả hoặc phân biệt thay đổi. | Gắn experiment/run/build cùng cấu hình đã thực thi. |
-| Tăng cùng lúc workers, chunkSize và index | Không biết thay đổi nào có tác dụng. | Thử một yếu tố chính, có đối chứng và lưu bằng chứng. |
+| Taking a screenshot of a single run's runtime | Hides row counts, variance, and silent errors. | Record dataset, counters, environment, and repeat measurements. |
+| Comparing two different datasets | Shorter runtime comes from fewer items, not higher concurrency. | Use snapshots/manifests and compare data distributions. |
+| Measuring throughput while ignoring correctness | Fast processing may silently drop or duplicate items. | Reconcile result keys/values as well as skip/retry counts. |
+| Measuring only application CPU | DB/broker/API may be saturated while the JVM waits. | Collect metrics across the entire data pipeline. |
+| Setting workers equal to core count without checking DB pool | Many threads wait for connections and trigger cascade timeouts. | Measure active/pending connections, DB load, and cluster-wide limits. |
+| Seeing a slow step and assuming the processor is slow | A step includes reading, waiting, writing, transactions, and remote replies. | Measure per-stage timings and correlate across systems. |
+| Ignoring outliers, retries, or the p99 tail | Production misses SLAs on slowest runs even when the median looks good. | Track distributions, errors, timeouts, and the SLA window. |
+| Keeping a baseline without build/config IDs | Cannot reproduce results or distinguish changes. | Tag experiment/run/build alongside the exact executed configuration. |
+| Changing workers, `chunkSize`, and indexes all at once | Impossible to know which change actually worked. | Test one primary factor at a time with controls and saved evidence. |
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-Một hệ thống xử lý dữ liệu giá theo ngày có ba step:
+A daily pricing system runs three steps:
 
-- `extractStep`: đọc 8 triệu sản phẩm từ DB nguồn.
-- `pricingStep`: tính giá theo quy tắc và gọi một API tra cứu.
-- `publishStep`: ghi dữ liệu đã chuẩn hóa vào DB đích.
+- `extractStep`: reads 8 million products from the source DB.
+- `pricingStep`: calculates prices by rules and calls a lookup API.
+- `publishStep`: writes normalized data to the target DB.
 
-Job mất 58 phút, SLA 35 phút. Một engineer đề xuất chạy tám worker ngay. Nhóm vận hành đo baseline với các kết quả: `extractStep` 8 phút, `pricingStep` 43 phút, `publishStep` 7 phút; CPU job trung bình 30%, p95 API gần sát timeout và tỷ lệ HTTP 429 tăng mạnh vào giờ cao điểm.
+The job takes 58 minutes against a 35-minute SLA. An engineer proposes running eight workers immediately. Operations measures a baseline with these results: `extractStep` 8 minutes, `pricingStep` 43 minutes, `publishStep` 7 minutes; average job CPU is 30%, API p95 latency is close to timeout, and HTTP 429 rates spike during peak hours.
 
-Từ baseline, việc tăng worker tự do có nguy cơ tạo thêm 429 và retry storm. Giải pháp thử đầu tiên nên tập trung đo rate limit thực tế, thời gian chờ API, số request đồng thời cho phép, caching và retry/backoff. Nếu API chấp nhận concurrency bổ sung và CPU còn dư, có thể mở rộng `pricingStep` với **rate limiter tổng** và guardrail; nếu không, thêm worker sẽ không làm job nhanh tương ứng.
+Based on the baseline, freely increasing workers risks generating more 429 errors and a retry storm. The first experiment should focus on measuring actual rate limits, API wait times, allowed concurrent requests, caching, and retry/backoff. If the API tolerates extra concurrency and CPU has headroom, `pricingStep` can be scaled with a **global rate limiter** and guardrails; otherwise, adding workers will not proportionally speed up the job.
 
-**Bài tập tự kiểm tra:**
+**Self-check exercises:**
 
-1. Những bằng chứng nào còn thiếu trước khi chấp nhận baseline (ví dụ số item, error/skip count, API quota, data snapshot)?
-2. Nên đo p50/p95/p99 của cuộc gọi API, tổng số HTTP 429 và thời gian retry bằng công cụ nào?
-3. Nếu tăng từ 1 lên 4 worker làm thời gian giảm còn 37 phút nhưng HTTP 429 gấp đôi, có nên triển khai production? Vì sao?
-4. Hãy viết tiêu chí chấp nhận có thể đo: runtime dưới 35 phút, số sản phẩm đúng bằng đầu vào hợp lệ, rate-limit/timeout không vượt ngưỡng và database giữ trong giới hạn tải.
+1. What evidence is still missing before accepting this baseline (e.g., item counts, error/skip counts, API quotas, data snapshot)?
+2. Which tools should be used to measure p50/p95/p99 API call latency, total HTTP 429s, and retry duration?
+3. If increasing from 1 to 4 workers drops runtime to 37 minutes but doubles HTTP 429s, should this be deployed to production? Why or why not?
+4. Write measurable acceptance criteria: runtime under 35 minutes, product count matching valid inputs, rate-limit/timeouts within thresholds, and database staying within load limits.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Trước khi scaling Spring Batch, phải có **baseline tái lập và có đối soát dữ liệu**, gồm thời gian chạy, throughput, lỗi, các counters Job/Step và tình trạng tài nguyên xuyên suốt database, JVM, broker, network, API. Baseline giúp xác định liệu nút thắt thuộc phần đọc, xử lý, ghi hay điều phối; từ đó mới chọn multi-threaded step, parallel steps, partitioning hoặc mô hình phân tán phù hợp. Một thay đổi scaling chỉ thành công khi cải thiện mục tiêu thời gian **đồng thời** giữ dữ liệu đúng, retry/restart an toàn và không vượt các giới hạn tài nguyên đã thống nhất.
+Before scaling Spring Batch, you must have a **reproducible, data-reconciled baseline** covering runtime, throughput, errors, Job/Step counters, and resource health across the database, JVM, broker, network, and APIs. A baseline reveals whether the bottleneck sits in reading, processing, writing, or coordination—allowing you to choose the right fit among multi-threaded steps, parallel steps, partitioning, or distributed models. A scaling change succeeds only when it meets the runtime target **while** keeping data accurate, retries/restarts safe, and agreed resource limits intact.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html)
 - [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html)

@@ -1,12 +1,12 @@
-# Đồng bộ strategy giữa verification và documentation
+# Synchronizing the Strategy Between Verification and Documentation
 
-Khi dùng custom `ApplicationModuleDetectionStrategy`, Spring Modulith phải nhận diện cùng một tập module ở mọi nơi sử dụng mô hình kiến trúc. Nếu verification dùng một strategy nhưng tài liệu được sinh từ một cấu hình khác, kết quả kiểm tra có thể không khớp với sơ đồ C4/UML hoặc Module Canvas mà nhóm công bố. Cách an toàn là đăng ký strategy thống nhất cho môi trường kiểm thử và tài liệu, tạo một `ApplicationModules` làm nguồn mô hình duy nhất, rồi dùng chính instance đó cho cả `verify()` và `Documenter`.
+When using a custom `ApplicationModuleDetectionStrategy`, Spring Modulith must recognize the exact same set of modules everywhere the architectural model is used. If verification uses one strategy while documentation is generated from a different configuration, the verification results may not match the C4/UML diagrams or Module Canvas that the team publishes. The safe approach is to register the strategy consistently for both testing and documentation environments, create a single `ApplicationModules` instance as the sole model source, and pass that exact instance to both `verify()` and `Documenter`.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, `ApplicationModules` là mô hình biểu diễn các ranh giới nghiệp vụ, API công khai và dependency giữa package trong ứng dụng Spring Boot. `ApplicationModules.verify()` kiểm tra các quy tắc kiến trúc trên mô hình; `Documenter` tạo sơ đồ và tài liệu từ mô hình đó. Vì vậy, chất lượng của cả hai kết quả phụ thuộc vào việc chúng được xây dựng từ cùng package gốc, cùng detection strategy và cùng các tùy chỉnh liên quan.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, `ApplicationModules` is the model representing business boundaries, public APIs, and package dependencies in a Spring Boot application. `ApplicationModules.verify()` validates architectural rules against the model; `Documenter` generates diagrams and documentation from that model. Therefore, the accuracy of both outputs depends on constructing them from the same root package, the same detection strategy, and the same related customizations.
 
-## 1. Vì sao verification và documentation phải đồng bộ?
+## 1. Why must verification and documentation stay synchronized?
 
-Giả sử ứng dụng có các package:
+Suppose an application has the following packages:
 
 ```text
 com.acme.shop
@@ -18,22 +18,22 @@ com.acme.shop
 └── shared
 ```
 
-Nhóm định nghĩa custom strategy để chỉ xem `orders`, `inventory`, `customers` và `shared` là application module; package `config` là hạ tầng chung và không phải module độc lập.
+The team defines a custom strategy to treat only `orders`, `inventory`, `customers`, and `shared` as application modules; the `config` package is shared infrastructure and not a standalone module.
 
-Nếu verification dùng custom strategy nhưng documentation lại tạo mô hình bằng default detection, hai kết quả có thể khác nhau:
+If verification uses the custom strategy while documentation constructs the model using default detection, the two outputs can diverge:
 
-| Verification | Documentation | Hệ quả |
+| Verification | Documentation | Consequence |
 |---|---|---|
-| Dùng custom strategy | Dùng default strategy | Test có thể bỏ qua `config`, nhưng sơ đồ lại hiển thị `config` như một module |
-| Dùng default strategy | Dùng custom strategy | Test có thể báo dependency tới `config`, trong khi tài liệu không có module này |
-| Dùng hai phiên bản strategy khác nhau | Mỗi bên tạo một module list | Ranh giới và dependency trong tài liệu không còn là mô hình đã được kiểm chứng |
-| Dùng cùng strategy và cùng tùy chỉnh | Dùng cùng `ApplicationModules` | Verification và documentation phản ánh cùng một cấu trúc |
+| Uses custom strategy | Uses default strategy | Tests may exclude `config`, yet the diagram shows `config` as a module |
+| Uses default strategy | Uses custom strategy | Tests may report dependencies on `config`, while documentation omits this module |
+| Uses two different strategy versions | Each side produces a different module list | Boundaries and dependencies in the documentation no longer reflect the verified model |
+| Uses the same strategy and customizations | Uses the same `ApplicationModules` | Verification and documentation reflect the exact same structure |
 
-Sự lệch nhau không chỉ ảnh hưởng số lượng module. Nó có thể làm thay đổi module ownership của package, named interfaces, dependency graph và kết quả phát hiện chu trình. Một sơ đồ đẹp nhưng được sinh từ mô hình khác không phải bằng chứng rằng cấu trúc trong sơ đồ đã vượt qua verification.
+A mismatch affects more than just the module count. It can alter package module ownership, named interfaces, the dependency graph, and cycle detection results. A clean diagram generated from a different model is not evidence that the structure shown in the diagram passed verification.
 
-## 2. Custom strategy là nguồn quy tắc phát hiện module
+## 2. The custom strategy as the source of module detection rules
 
-`ApplicationModuleDetectionStrategy` cho phép chọn package nào trở thành module base package. Strategy nhận package gốc của ứng dụng và trả về stream các package mô-đun:
+`ApplicationModuleDetectionStrategy` lets you choose which packages become module base packages. The strategy receives the application's root package and returns a stream of module packages:
 
 ```java
 package com.acme.shop.architecture;
@@ -61,9 +61,9 @@ public final class BusinessModuleDetectionStrategy
 }
 ```
 
-Ví dụ này bắt đầu từ chiến lược mặc định, sau đó loại các package kỹ thuật có tên nằm trong tập `TECHNICAL_PACKAGES`. Với dự án thực tế, có thể dùng allowlist các năng lực nghiệp vụ, quy ước package hoặc metadata. Hãy chọn quy tắc có thể giải thích và kiểm thử; blacklist cần được cập nhật khi xuất hiện package kỹ thuật mới.
+This example starts from the default strategy and then excludes technical packages whose names appear in `TECHNICAL_PACKAGES`. In a real project, you can use an allowlist of business capabilities, a package naming convention, or metadata. Choose a rule that is explainable and testable; a blocklist must be updated whenever a new technical package is introduced.
 
-Nếu strategy còn tùy chỉnh named interface, hãy thực hiện việc đó trong cùng implementation. Ví dụ, mọi package con tên `api` được công khai như named interface:
+If the strategy also customizes named interfaces, handle that inside the same implementation. For example, exposing every `api` subpackage as a named interface:
 
 ```java
 import org.springframework.modulith.core.ApplicationModuleInformation;
@@ -81,13 +81,13 @@ public NamedInterfaces detectNamedInterfaces(
 }
 ```
 
-Như vậy, cả việc chọn module base package lẫn việc phát hiện named interface đều nằm trong cùng strategy. Verification và documentation sẽ dùng cùng kết quả khám phá khi chúng dùng cùng mô hình `ApplicationModules`.
+That way, both module base package selection and named interface detection live in the same strategy. Verification and documentation will use the exact same discovery results when sharing the `ApplicationModules` model.
 
-## 3. Đăng ký strategy cho môi trường kiểm thử và tài liệu
+## 3. Registering the strategy for testing and documentation environments
 
-Spring Modulith nhận strategy qua thuộc tính `spring.modulith.detection-strategy`. Giá trị có thể là một trong các strategy dựng sẵn như `direct-sub-packages`, `explicitly-annotated`, hoặc tên đầy đủ của custom strategy.
+Spring Modulith picks up the strategy through the `spring.modulith.detection-strategy` property. Its value can be one of the built-in strategies such as `direct-sub-packages`, `explicitly-annotated`, or the fully qualified class name of a custom strategy.
 
-Ví dụ khi custom strategy chỉ phục vụ verification và documentation trong test, đặt class và cấu hình trong test sources:
+For example, when the custom strategy only serves verification and documentation in tests, place the class and configuration in test sources:
 
 ```text
 src
@@ -102,21 +102,21 @@ src
         └── application.properties
 ```
 
-Trong `src/test/resources/application.properties`:
+In `src/test/resources/application.properties`:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.BusinessModuleDetectionStrategy
 ```
 
-Spring Modulith yêu cầu custom strategy và phần đăng ký của nó có mặt trong test sources nếu strategy được dùng để kiểm chứng và tạo tài liệu. Nhờ đó, test tạo mô hình có thể nạp đúng implementation thay vì âm thầm quay về default detection.
+Spring Modulith requires the custom strategy and its registration to be present in test sources if the strategy is used for verification and documentation generation. This ensures model-building tests load the intended implementation rather than silently falling back to default detection.
 
-Nếu custom strategy cũng được dùng bởi runtime components như `ApplicationModuleInitializer`, actuator hoặc observability, strategy cần có mặt ở runtime classpath. Trong trường hợp đó, đặt implementation và cấu hình ở main sources, đồng thời khai báo `spring-modulith-core` như compile-time dependency theo yêu cầu của tài liệu Spring Modulith. Đừng chỉ đặt strategy trong test sources nếu runtime cũng cần dùng nó.
+If the custom strategy is also used by runtime components such as `ApplicationModuleInitializer`, actuator, or observability, the strategy must be on the runtime classpath. In that case, place the implementation and configuration in main sources, and declare `spring-modulith-core` as a compile-time dependency as required by Spring Modulith documentation. Do not place the strategy solely in test sources if runtime components also depend on it.
 
-Với các dự án đang dùng cơ chế đăng ký cũ qua `META-INF/spring.properties`, cần kiểm tra hướng dẫn của phiên bản Spring Modulith đang sử dụng; cơ chế này đã được đánh dấu deprecated trong API hiện hành. Ưu tiên thuộc tính `spring.modulith.detection-strategy` được tài liệu phiên bản dự án hỗ trợ.
+For projects still using the older `META-INF/spring.properties` registration mechanism, check the guide for your Spring Modulith version; that mechanism has been deprecated in current APIs. Prefer the `spring.modulith.detection-strategy` property supported by your project's version documentation.
 
-## 4. Tạo một ApplicationModules dùng chung
+## 4. Creating a single shared `ApplicationModules` instance
 
-Sau khi strategy đã được đăng ký, tạo mô hình một lần từ lớp ứng dụng:
+Once the strategy is registered, build the model once from the application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -124,13 +124,13 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-`ApplicationModules.of(ShopApplication.class)` đọc package gốc và các tùy chỉnh Modulith liên quan để xây dựng mô hình trong bộ nhớ. Tập module được nhận diện phụ thuộc vào package arrangement và detection strategy đang có hiệu lực.
+`ApplicationModules.of(ShopApplication.class)` reads the root package and related Modulith customizations to build the in-memory model. The detected set of modules depends on the package arrangement and the active detection strategy.
 
-Hãy dùng chính instance `modules` đó cho verification và documentation. Tránh tạo hai instance ở hai test class riêng với cấu hình hoặc classpath khác nhau rồi giả định chúng giống nhau.
+Use that same `modules` instance for both verification and documentation. Avoid creating two separate instances in two different test classes with different configurations or classpaths and assuming they match.
 
-## 5. Verification và Documenter dùng cùng mô hình
+## 5. Verification and `Documenter` sharing the same model
 
-Một test có thể kiểm chứng cấu trúc và sinh tài liệu từ cùng instance:
+A test class can verify the structure and generate documentation from the same instance:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -155,45 +155,45 @@ class ModuleArchitectureDocumentationTests {
 }
 ```
 
-`modules.verify()` kiểm tra các ràng buộc kiến trúc như chu trình dependency, truy cập vào package nội bộ và các dependency bị giới hạn bởi `allowedDependencies`. `new Documenter(modules)` nhận đúng mô hình đã tạo, rồi `writeDocumentation()` sinh tài liệu cho toàn bộ module arrangement.
+`modules.verify()` checks architectural constraints such as dependency cycles, access to internal packages, and dependencies restricted by `allowedDependencies`. `new Documenter(modules)` receives the exact constructed model, and `writeDocumentation()` generates documentation for the entire module arrangement.
 
-Tài liệu được sinh gồm:
+Generated documentation includes:
 
-- Sơ đồ component tổng quan của tất cả module.
-- Sơ đồ component riêng cho từng module cùng các module liên quan theo dependency.
-- Application Module Canvas cho từng module, mô tả package nền, Spring beans được expose, aggregate roots, event được publish/listen và configuration properties có metadata phù hợp.
-- Tài liệu Asciidoc tổng hợp khi gọi phương thức tạo aggregating document.
+- An overview component diagram of all modules.
+- Individual component diagrams for each module along with its related dependent modules.
+- An Application Module Canvas for each module, describing the base package, exposed Spring beans, aggregate roots, published/listened events, and configuration properties with matching metadata.
+- An aggregated AsciiDoc document when invoking the aggregating document generation method.
 
-Theo cấu hình mặc định, đầu ra nằm trong thư mục `spring-modulith-docs` bên dưới build directory. Hãy xem tài liệu được sinh là một artifact của chính mô hình `ApplicationModules`, không phải một phép quét package độc lập khác.
+By default, output is written to the `spring-modulith-docs` directory under the build directory. Treat the generated documentation as an artifact of the `ApplicationModules` model itself, not as an independent package scan.
 
-## 6. Vì sao nên truyền ApplicationModules vào Documenter?
+## 6. Why pass `ApplicationModules` directly to `Documenter`?
 
-Spring Modulith cung cấp các cách khởi tạo `Documenter`:
+Spring Modulith provides two ways to instantiate `Documenter`:
 
 ```java
 new Documenter(ShopApplication.class);
 ```
 
-hoặc:
+or:
 
 ```java
 new Documenter(modules);
 ```
 
-Constructor nhận class ứng dụng là cách tiện lợi vì `Documenter` tự tạo `ApplicationModules` cho class đó. Tuy nhiên, khi cần bảo đảm documentation dùng đúng mô hình vừa được verify, truyền trực tiếp instance `modules` là lựa chọn rõ ràng hơn.
+The constructor taking the application class is convenient because `Documenter` builds an `ApplicationModules` instance for that class internally. However, when you need to guarantee that documentation uses the exact model that was just verified, passing the `modules` instance directly is the clearer choice.
 
-Điều này đặc biệt quan trọng khi verification có thêm tùy chỉnh như:
+This is especially important when verification includes customizations such as:
 
-- Custom `ApplicationModuleDetectionStrategy`.
-- Predicate loại trừ một số class hoặc package.
-- Cấu hình root package hoặc additional packages.
-- Các metadata và quy tắc mô-đun được áp dụng trong một context kiểm thử cụ thể.
+- A custom `ApplicationModuleDetectionStrategy`.
+- A predicate excluding specific classes or packages.
+- Root package or additional packages configuration.
+- Module metadata and rules applied within a specific test context.
 
-Nếu tạo `Documenter` từ class ứng dụng ở một nơi khác, cần bảo đảm nó được khởi tạo với cùng cấu hình, strategy, classpath và các tùy chỉnh. Dùng chung một instance tránh phải dựa vào giả định đó.
+If you create `Documenter` from the application class elsewhere, you must ensure it is initialized with the same configuration, strategy, classpath, and customizations. Sharing a single instance eliminates reliance on that assumption.
 
-## 7. Kiểm tra model trước khi sinh tài liệu
+## 7. Checking the model before generating documentation
 
-Ngoài `verify()`, nên kiểm tra danh sách module và package nền mà strategy thực sự trả về. Ví dụ:
+In addition to `verify()`, check the list of modules and base packages that the strategy actually returns. For example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -226,99 +226,99 @@ class ModuleDetectionConsistencyTests {
 }
 ```
 
-Test đầu bảo vệ danh sách module mà custom strategy dự kiến tạo ra. Test thứ hai xác minh chính mô hình đó. Test sinh tài liệu cũng phải dùng field `modules` trong cùng fixture hoặc cùng cách khởi tạo để giữ nguồn dữ liệu thống nhất.
+The first test guards the list of modules the custom strategy is expected to produce. The second test verifies that exact model. Documentation tests should also use the `modules` field in the same fixture or identical initialization to preserve a single source of truth.
 
-Nếu strategy có quy tắc named interface riêng, hãy kiểm tra cả named interface của các module quan trọng. Một module xuất hiện đúng tên nhưng expose sai package vẫn có thể tạo ra tài liệu không phản ánh hợp đồng mà consumer được phép dùng.
+If the strategy defines custom named interface rules, verify the named interfaces of key modules as well. A module appearing with the right name but exposing the wrong package can still yield documentation that misrepresents the contracts consumers are permitted to use.
 
-## 8. Đồng bộ khi documentation được sinh ở một task riêng
+## 8. Synchronizing when documentation runs in a separate task
 
-Không phải dự án nào cũng sinh tài liệu trong cùng test class với verification. Có thể có một test task riêng, một build task hoặc pipeline CI chuyên tạo sơ đồ. Trong trường hợp đó, cần giữ các điều kiện sau giống nhau:
+Not every project generates documentation in the same test class as verification. There may be a separate test task, build task, or CI pipeline step dedicated to generating diagrams. In that situation, keep the following conditions identical:
 
-| Thành phần | Verification | Documentation |
+| Component | Verification | Documentation |
 |---|---|---|
-| Root application class/package | Cùng lớp hoặc package gốc | Cùng lớp hoặc package gốc |
-| Detection strategy | Cùng class và cùng phiên bản | Cùng class và cùng phiên bản |
-| Strategy registration | Có trên test/runtime classpath tương ứng | Có trên classpath sinh tài liệu |
-| Ignore predicate | Cùng phạm vi class/package bị loại | Cùng phạm vi class/package bị loại |
-| Modulith metadata | Cùng `@Modulithic`, additional packages và module metadata | Cùng `@Modulithic`, additional packages và module metadata |
-| Dependency configuration | Cùng `allowedDependencies` và named interfaces | Cùng `allowedDependencies` và named interfaces |
+| Root application class/package | Same root class or package | Same root class or package |
+| Detection strategy | Same class and same version | Same class and same version |
+| Strategy registration | Present on the corresponding test/runtime classpath | Present on the documentation generation classpath |
+| Ignore predicate | Same excluded class/package scope | Same excluded class/package scope |
+| Modulith metadata | Same `@Modulithic`, additional packages, and module metadata | Same `@Modulithic`, additional packages, and module metadata |
+| Dependency configuration | Same `allowedDependencies` and named interfaces | Same `allowedDependencies` and named interfaces |
 
-Nếu documentation task chạy trong một JVM khác, hãy cấu hình cùng property và bảo đảm custom strategy có mặt trong classpath của task đó. Không nên chỉ truyền tên class trong property nhưng quên thêm artifact chứa class strategy vào task runtime.
+If the documentation task runs in a separate JVM, configure the same properties and ensure the custom strategy is on that task's classpath. Do not pass the class name in the property while forgetting to add the artifact containing the strategy class to the task's runtime classpath.
 
-Nếu có thể, hãy gom việc tạo mô hình vào một helper hoặc fixture dùng chung trong test sources. Các test verification và documentation gọi helper đó để tránh hai nơi tự khai báo strategy hoặc package root theo cách khác nhau.
+Whenever possible, centralize model creation in a shared helper or fixture in test sources. Both verification and documentation tests call that helper so two places do not declare strategies or root packages differently.
 
-## 9. Đồng bộ tài liệu viết tay với mô hình được kiểm chứng
+## 9. Aligning hand-written documentation with the verified model
 
-`Documenter` sinh sơ đồ và Module Canvas từ `ApplicationModules`, nhưng nhóm vẫn có thể viết tài liệu kiến trúc bằng Markdown hoặc Asciidoc. Tài liệu viết tay nên lấy danh sách module, identifier, base package, API và dependency từ cùng mô hình đã verify.
+`Documenter` generates diagrams and Module Canvases from `ApplicationModules`, yet teams may still author architectural documentation in Markdown or AsciiDoc. Hand-written documentation should derive module lists, identifiers, base packages, APIs, and dependencies from the same verified model.
 
-Có thể in thông tin mô hình để đối chiếu với tài liệu:
+You can print model details to cross-check against documentation:
 
 ```java
 modules.forEach(System.out::println);
 ```
 
-Khi cập nhật tài liệu viết tay, hãy đối chiếu các tên module, package và mũi tên dependency với output hiện tại. Nếu nhóm quyết định tài liệu có thêm góc nhìn nghiệp vụ không được thể hiện trong model, hãy ghi rõ đó là mô tả nghiệp vụ bổ sung, tránh trình bày nó như dependency đã được Spring Modulith xác minh.
+When updating hand-written documentation, reconcile module names, packages, and dependency arrows against the current output. If the team decides to add a business perspective not represented in the model, state clearly that it is supplemental business context rather than presenting it as a dependency verified by Spring Modulith.
 
-Không nên duy trì một danh sách module thủ công ở nhiều nơi mà không có kiểm tra đối chiếu. Danh sách cũ dễ tồn tại sau khi module được đổi tên, gộp, tách hoặc chuyển sang named interface khác.
+Avoid maintaining manual module lists in multiple places without cross-checks. Stale lists linger easily after modules are renamed, merged, split, or migrated to different named interfaces.
 
-## 10. Những lỗi đồng bộ thường gặp
+## 10. Common synchronization pitfalls
 
-### Strategy chỉ có trong main sources
+### Strategy exists only in main sources
 
-Ứng dụng runtime biết custom strategy, nhưng test không có class hoặc registration tương ứng. Verification có thể dùng default strategy và báo kết quả khác với runtime.
+The runtime application knows about the custom strategy, but tests lack the corresponding class or registration. Verification may fall back to the default strategy and report results that differ from runtime.
 
-### Strategy chỉ có trong test sources dù runtime cũng cần dùng
+### Strategy exists only in test sources even though runtime needs it
 
-Verification và documentation chạy đúng, nhưng các runtime components như actuator hoặc observability không thể sử dụng strategy vì class không có trên runtime classpath. Đưa implementation vào main sources và khai báo dependency cần thiết nếu runtime thực sự dùng nó.
+Verification and documentation succeed, yet runtime components such as actuator or observability cannot use the strategy because the class is absent from the runtime classpath. Move the implementation to main sources and declare the required dependency if runtime genuinely uses it.
 
-### Documenter tạo mô hình riêng với cấu hình khác
+### `Documenter` builds a separate model with different configuration
 
-Verification dùng `ApplicationModules` đã tùy chỉnh, còn `Documenter(ShopApplication.class)` tạo mô hình từ một cấu hình khác. Truyền instance `ApplicationModules` đã verify vào `Documenter` để loại bỏ nguồn lệch này.
+Verification uses a customized `ApplicationModules`, while `Documenter(ShopApplication.class)` builds a model from a different configuration. Pass the verified `ApplicationModules` instance into `Documenter` to eliminate this divergence.
 
-### Hai strategy có cùng tên nhưng logic khác nhau
+### Two strategies share the same name but have different logic
 
-Nếu strategy được copy giữa main và test sources, hai bản có thể dần khác logic. Hãy dùng chung một implementation hoặc đảm bảo cùng artifact/version được dùng ở cả hai classpath.
+If a strategy is copied between main and test sources, the two copies can drift apart over time. Share a single implementation or guarantee the exact same artifact/version is present on both classpaths.
 
-### Documentation không được sinh lại sau khi đổi ranh giới
+### Documentation is not regenerated after boundary changes
 
-Test verification có thể đã pass sau khi module được thêm, đổi tên hoặc thay dependency, nhưng sơ đồ trong tài liệu vẫn là artifact cũ. Gắn bước sinh tài liệu vào pipeline kiểm tra phù hợp và cập nhật artifact được công bố khi mô hình thay đổi.
+Verification tests may pass after modules are added, renamed, or have dependencies changed, while diagrams in the documentation remain stale artifacts. Wire documentation generation into the appropriate validation pipeline and update published artifacts when the model changes.
 
-### Nhầm verification với chất lượng tài liệu
+### Confusing verification with documentation quality
 
-`verify()` kiểm tra các quy tắc cấu trúc và dependency mà Spring Modulith hỗ trợ. Nó không xác nhận mô tả nghiệp vụ, tên hiển thị, nội dung giải thích hoặc sơ đồ viết tay đã đầy đủ và dễ hiểu. Tài liệu cần được rà soát nội dung riêng sau khi sinh từ mô hình đúng.
+`verify()` checks structural and dependency rules supported by Spring Modulith. It does not confirm that business descriptions, display names, explanatory text, or hand-drawn diagrams are complete and clear. Documentation content still needs separate review after generation from a sound model.
 
-## 11. Quy trình triển khai đồng bộ
+## 11. Synchronized implementation workflow
 
-Khi đưa custom detection vào dự án, có thể làm theo thứ tự:
+When introducing custom detection to a project, follow this order:
 
-1. **Chốt quy tắc phát hiện.** Xác định rõ package nào là module base package, package nào là phần nội bộ và named interface nào được expose.
-2. **Viết một custom strategy.** Đặt logic phát hiện và named interface (nếu tùy chỉnh) trong một implementation có thể tái sử dụng.
-3. **Đăng ký strategy.** Cấu hình `spring.modulith.detection-strategy` và bảo đảm implementation cùng registration có mặt trong test sources; thêm vào runtime sources nếu runtime components cần sử dụng.
-4. **Tạo model dùng chung.** Khởi tạo `ApplicationModules.of(ShopApplication.class)` trong fixture hoặc helper chung.
-5. **Kiểm tra module list.** Assertion các module identifier, base package và named interface quan trọng.
-6. **Verify model.** Gọi `modules.verify()` trên chính instance đó.
-7. **Sinh documentation.** Truyền cùng `modules` vào `new Documenter(modules)` và gọi `writeDocumentation()` hoặc các phương thức sinh sơ đồ/canvas cần thiết.
-8. **Đối chiếu tài liệu viết tay.** Cập nhật danh sách module và dependency theo model đã kiểm chứng.
-9. **Tích hợp CI.** Chạy verification và documentation generation với cùng classpath, property và version strategy; kiểm tra artifact sinh ra khi cấu trúc thay đổi.
+1. **Finalize detection rules.** Clearly specify which packages are module base packages, which are internal, and which named interfaces are exposed.
+2. **Write a single custom strategy.** Place detection logic and named interface rules (if customized) in one reusable implementation.
+3. **Register the strategy.** Configure `spring.modulith.detection-strategy` and ensure both the implementation and registration exist in test sources; add to runtime sources if runtime components require it.
+4. **Create a shared model.** Initialize `ApplicationModules.of(ShopApplication.class)` in a shared fixture or helper.
+5. **Check the module list.** Assert module identifiers, base packages, and critical named interfaces.
+6. **Verify the model.** Call `modules.verify()` on that exact instance.
+7. **Generate documentation.** Pass the same `modules` to `new Documenter(modules)` and invoke `writeDocumentation()` or the needed diagram/canvas generation methods.
+8. **Reconcile hand-written docs.** Update module lists and dependencies according to the verified model.
+9. **Integrate into CI.** Run verification and documentation generation with identical classpaths, properties, and strategy versions; check generated artifacts whenever structure changes.
 
-## 12. Checklist trước khi phát hành sơ đồ kiến trúc
+## 12. Checklist before publishing architecture diagrams
 
-- [ ] Verification và documentation dùng cùng root application class/package.
-- [ ] Custom `ApplicationModuleDetectionStrategy` có cùng implementation và phiên bản.
-- [ ] Strategy registration có mặt trong test sources và classpath sinh tài liệu.
-- [ ] Runtime components có strategy trên runtime classpath nếu chúng cần dùng.
-- [ ] Cùng ignore predicate, additional packages và Modulith metadata được áp dụng.
-- [ ] Danh sách module và named interface được assertion trong test.
-- [ ] `ApplicationModules.verify()` chạy trên model được dùng để sinh tài liệu.
-- [ ] `Documenter` nhận trực tiếp instance `ApplicationModules` đó.
-- [ ] Sơ đồ và Module Canvas được sinh lại sau thay đổi package hoặc dependency.
-- [ ] Tài liệu viết tay được đối chiếu với module list và dependency hiện tại.
+- [ ] Verification and documentation use the same root application class/package.
+- [ ] The custom `ApplicationModuleDetectionStrategy` has the same implementation and version.
+- [ ] Strategy registration is present in test sources and on the documentation generation classpath.
+- [ ] Runtime components have the strategy on the runtime classpath if they require it.
+- [ ] The same ignore predicate, additional packages, and Modulith metadata are applied.
+- [ ] The list of modules and named interfaces is asserted in tests.
+- [ ] `ApplicationModules.verify()` runs on the exact model used to generate documentation.
+- [ ] `Documenter` receives that `ApplicationModules` instance directly.
+- [ ] Diagrams and Module Canvases are regenerated after package or dependency changes.
+- [ ] Hand-written documentation is reconciled against the current module list and dependencies.
 
-## Kết luận
+## Conclusion
 
-Verification và documentation cần phản ánh cùng một module arrangement. Với custom detection, hãy đăng ký strategy trong môi trường test dùng để kiểm chứng và sinh tài liệu, tạo một `ApplicationModules` làm nguồn mô hình duy nhất, gọi `verify()` trên instance đó và truyền chính instance đó vào `Documenter`. Khi documentation được sinh ở task riêng, giữ đồng nhất root package, strategy, classpath, ignore rules và metadata. Cách làm này giúp sơ đồ C4/UML, Module Canvas và tài liệu kiến trúc mô tả đúng cấu trúc mà Spring Modulith đã kiểm tra.
+Verification and documentation must reflect the same module arrangement. With custom detection, register the strategy in the test environment used for both verification and documentation, build a single `ApplicationModules` instance as the single source of truth, invoke `verify()` on it, and pass that exact instance to `Documenter`. When documentation runs in a separate task, keep the root package, strategy, classpath, ignore rules, and metadata identical. Doing so ensures C4/UML diagrams, Module Canvases, and architectural documentation accurately describe the structure verified by Spring Modulith.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.customizing-detection)
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)

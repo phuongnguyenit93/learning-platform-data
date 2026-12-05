@@ -1,23 +1,23 @@
-# Thiết kế API root
+# Designing the API Root
 
-Trong dự án thực hành này, bạn sẽ xây dựng điểm vào cho một REST API quản lý đơn hàng bằng Spring HATEOAS. Client chỉ cần biết URI khởi đầu /api; từ API root, client khám phá collection đơn hàng, collection khách hàng, rồi theo các link của từng resource để tiếp tục điều hướng.
+In this hands-on project, you will build the entry point for an order management REST API using Spring HATEOAS. Clients only need to know the initial URI `/api`; from the API root, clients discover the orders collection, the customers collection, and then follow links on each resource to continue navigating.
 
-API root là một resource hypermedia đóng vai trò điểm bắt đầu của API. Nó mô tả những entry point mà client có thể truy cập và tạo nền tảng để server thay đổi URI nội bộ mà không buộc client phải hardcode toàn bộ đường dẫn. API root không phải trang liệt kê mọi endpoint hoặc bản sao của OpenAPI document. Nó nên nhỏ, ổn định và tập trung vào các quan hệ điều hướng cấp cao.
+The API root is a hypermedia resource that serves as the starting point of the API. It describes the entry points clients can access and lays the foundation for the server to change internal URIs without forcing clients to hardcode every path. The API root is not a page listing every endpoint or a duplicate of an OpenAPI document. It should be small, stable, and focused on high-level navigation relations.
 
-## Kết quả cần đạt
+## Expected Outcomes
 
-Sau khi hoàn thành, API phải đáp ứng các yêu cầu:
+After completion, the API must satisfy these requirements:
 
-1. GET /api trả HAL JSON và có link self.
-2. API root công bố link orders và customers.
-3. Client theo link orders để tải collection đơn hàng.
-4. Collection đơn hàng có link self, up và các item trong _embedded.orders.
-5. Mỗi đơn hàng có link self và link customer.
-6. Client có thể theo link customer để tải representation khách hàng.
-7. Collection khách hàng cũng có link self và up.
-8. Test chứng minh client điều hướng bằng href nhận được từ response.
+1. GET /api returns HAL JSON and includes a self link.
+2. The API root exposes orders and customers links.
+3. Clients follow the orders link to load the orders collection.
+4. The orders collection has self and up links, and items in _embedded.orders.
+5. Each order has a self link and a customer link.
+6. Clients can follow the customer link to load the customer representation.
+7. The customers collection also has self and up links.
+8. Tests prove clients navigate using the href received from responses.
 
-Luồng điều hướng mục tiêu:
+Target navigation flow:
 
 ~~~mermaid
 flowchart TD
@@ -30,11 +30,11 @@ flowchart TD
     D -->|up| B
 ~~~
 
-Các relation orders, customers, customer và up là một phần hợp đồng hypermedia. Giữ tên relation ổn định và mô tả chúng trong tài liệu API. Với API công khai cần khả năng liên kết giữa nhiều tổ chức, cân nhắc relation URI hoặc CURIE thay vì dựa vào tên ngắn chỉ có ý nghĩa trong phạm vi một API.
+The relations orders, customers, customer, and up are part of the hypermedia contract. Keep relation names stable and document them in the API documentation. For public APIs requiring cross-organization interoperability, consider relation URIs or CURIEs instead of relying on short names meaningful only within a single API.
 
-## Bước 1: Tạo project và thêm Spring HATEOAS
+## Step 1: Create the Project and Add Spring HATEOAS
 
-Tạo ứng dụng Spring Boot với Spring Web và Spring HATEOAS. Nếu dùng Maven, thêm dependency sau; phiên bản được quản lý bởi Spring Boot dependency management:
+Create a Spring Boot application with Spring Web and Spring HATEOAS. If using Maven, add the following dependency; the version is managed by Spring Boot dependency management:
 
 ~~~xml
 <dependency>
@@ -43,15 +43,15 @@ Tạo ứng dụng Spring Boot với Spring Web và Spring HATEOAS. Nếu dùng 
 </dependency>
 ~~~
 
-Nếu dùng Gradle:
+If using Gradle:
 
 ~~~groovy
 implementation 'org.springframework.boot:spring-boot-starter-hateoas'
 ~~~
 
-Spring Boot tự cấu hình các thành phần hypermedia cần thiết khi starter được thêm vào. Với ứng dụng Spring MVC không dùng Spring Boot auto-configuration, cần đăng ký hỗ trợ hypermedia phù hợp với media type được chọn.
+Spring Boot automatically configures the necessary hypermedia components when the starter is added. For a Spring MVC application without Spring Boot auto-configuration, register hypermedia support matching the chosen media type.
 
-Để chạy integration test ở bước sau, thêm test starter nếu project chưa có:
+To run integration tests in a later step, add the test starter if the project does not already have it:
 
 ~~~xml
 <dependency>
@@ -65,7 +65,7 @@ Spring Boot tự cấu hình các thành phần hypermedia cần thiết khi sta
 testImplementation 'org.springframework.boot:spring-boot-starter-test'
 ~~~
 
-Có thể tổ chức source theo cấu trúc:
+You can organize the source code using this structure:
 
 ~~~text
 src/main/java/com/example/orders/
@@ -83,7 +83,7 @@ src/test/java/com/example/orders/
   ApiRootIntegrationTests.java
 ~~~
 
-Đặt package `com.example.orders;` ở đầu mỗi file Java trong cấu trúc trên. Mỗi top-level type trong các đoạn code tiếp theo nằm trong file riêng tương ứng; vì các type cùng package nên không cần import class nội bộ của project. Lớp khởi động tối thiểu:
+Put `package com.example.orders;` at the top of each Java file in the structure above. Each top-level type in the following code snippets resides in its own corresponding file; since the types share the same package, no imports are needed for internal project classes. Minimal startup class:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -98,27 +98,27 @@ public class OrdersApiApplication {
 }
 ~~~
 
-Trong dự án này, API trả HAL JSON với media type application/hal+json. Các endpoint khai báo produces = MediaTypes.HAL_JSON_VALUE, còn client gửi Accept: application/hal+json.
+In this project, the API returns HAL JSON with the media type application/hal+json. Endpoints declare produces = MediaTypes.HAL_JSON_VALUE, and clients send Accept: application/hal+json.
 
-## Bước 2: Xác định hợp đồng API trước khi viết controller
+## Step 2: Define the API Contract Before Writing Controllers
 
-Thiết kế URI và relation dự kiến:
+Planned URI and relation design:
 
-| Resource | URI trong ví dụ | Relation từ resource cha | Nội dung chính |
+| Resource | URI in example | Relation from parent resource | Main content |
 | --- | --- | --- | --- |
-| API root | /api | Điểm khởi đầu | Link tới các collection |
-| Orders collection | /api/orders | orders | Các đơn hàng |
-| Order item | /api/orders/{id} | self trong item | Trạng thái, tổng tiền |
-| Customer collection | /api/customers | customers | Các khách hàng |
-| Customer item | /api/customers/{id} | customer từ đơn hàng | Tên hiển thị |
+| API root | /api | Starting point | Links to collections |
+| Orders collection | /api/orders | orders | Orders |
+| Order item | /api/orders/{id} | self on item | Status, total amount |
+| Customer collection | /api/customers | customers | Customers |
+| Customer item | /api/customers/{id} | customer from order | Display name |
 
-URI trên là mapping ban đầu của ứng dụng. Client chỉ cần biết URI root đã được cấu hình; những URI còn lại được khám phá qua link. Nếu sau này collection đơn hàng chuyển sang /api/sales/orders, server có thể đổi mapping và link builder sẽ phát ra href mới mà client không phải sửa đường dẫn hardcode.
+The URIs above are the application's initial mappings. Clients only need to know the configured root URI; the remaining URIs are discovered via links. If the orders collection later moves to /api/sales/orders, the server can change the mapping and the link builder will emit the new href without clients having to fix hardcoded paths.
 
-API root chỉ công bố collection entry point. Nó không nhúng toàn bộ đơn hàng hoặc khách hàng. Collection chịu trách nhiệm trả item và link tới resource liên quan.
+The API root only exposes collection entry points. It does not embed all orders or customers. Collections are responsible for returning items and links to related resources.
 
-## Bước 3: Tạo DTO cho representation
+## Step 3: Create DTOs for Representations
 
-Không trả JPA entity hoặc domain aggregate trực tiếp. Định nghĩa DTO nhỏ cho nội dung API:
+Do not return JPA entities or domain aggregates directly. Define small DTOs for API payloads:
 
 ~~~java
 import java.math.BigDecimal;
@@ -152,13 +152,13 @@ public record CustomerRepresentation(
 ) {}
 ~~~
 
-OrderView và CustomerView là dữ liệu đầu vào cho tầng trình bày. OrderRepresentation và CustomerRepresentation là cấu trúc body được công bố ra HTTP. Annotation @Relation đặt tên relation cho item và collection, nhờ vậy HAL collection có _embedded.orders và _embedded.customers ổn định thay vì phụ thuộc tên class hoặc tên biến Java.
+OrderView and CustomerView are input data for the presentation layer. OrderRepresentation and CustomerRepresentation are the body structures exposed over HTTP. The @Relation annotation sets relation names for item and collection, ensuring HAL collections have stable _embedded.orders and _embedded.customers keys rather than depending on Java class or variable names.
 
-Nếu dùng Java phiên bản chưa hỗ trợ record, thay các record bằng class bất biến có constructor và accessor tương ứng. Annotation @Relation đặt trên class representation.
+If using a Java version that does not support records, replace the records with immutable classes that have corresponding constructors and accessors. Place the @Relation annotation on the representation class.
 
-## Bước 4: Tạo dữ liệu mẫu và read service
+## Step 4: Create Sample Data and Read Service
 
-Để tập trung vào API root, project dùng dữ liệu trong bộ nhớ. Trong ứng dụng thật, thay phần này bằng repository và query service; contract hypermedia vẫn giữ nguyên.
+To stay focused on the API root, the project uses in-memory data. In a real application, replace this part with repositories and query services; the hypermedia contract remains unchanged.
 
 ~~~java
 import java.math.BigDecimal;
@@ -178,8 +178,8 @@ public class DemoCatalog {
         UUID.fromString("22222222-2222-4222-8222-222222222222");
 
     private final List<CustomerView> customers = List.of(
-        new CustomerView(CUSTOMER_A, "Nguyễn An"),
-        new CustomerView(CUSTOMER_B, "Trần Bình")
+        new CustomerView(CUSTOMER_A, "Nguyen An"),
+        new CustomerView(CUSTOMER_B, "Tran Binh")
     );
 
     private final List<OrderView> orders = List.of(
@@ -223,11 +223,11 @@ public class DemoCatalog {
 }
 ~~~
 
-Dữ liệu mẫu dùng UUID cố định để request và test có kết quả lặp lại. requireOrder và requireCustomer trả 404 nếu resource không tồn tại. Ở ứng dụng thật, query phải giới hạn tenant và quyền truy cập trước khi trả dữ liệu.
+The sample data uses fixed UUIDs so requests and tests produce repeatable results. requireOrder and requireCustomer return 404 if the resource does not exist. In a real application, queries must enforce tenant and access permissions before returning data.
 
-## Bước 5: Tạo assembler cho đơn hàng
+## Step 5: Create the Assembler for Orders
 
-Assembler chuyển OrderView thành EntityModel<OrderRepresentation> và thêm link tới chính đơn hàng cùng khách hàng:
+The assembler converts OrderView into EntityModel<OrderRepresentation> and adds links to the order itself and the customer:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -262,13 +262,13 @@ public class OrderModelAssembler implements
 }
 ~~~
 
-methodOn(...) tạo proxy để Spring HATEOAS đọc mapping của method controller và dựng URI tương ứng. Method được gọi trên proxy chỉ dùng để mô tả mapping; logic controller không được thực thi tại thời điểm tạo link.
+methodOn(...) creates a proxy so Spring HATEOAS can inspect the controller method mapping and build the corresponding URI. The method invoked on the proxy only describes the mapping; controller logic is not executed at link-building time.
 
-Assembler không tự gọi repository. Nó nhận đủ dữ liệu qua OrderView, tạo body và link. Khi resource có nhiều trạng thái và hành động, có thể thêm action link theo điều kiện nghiệp vụ đã được tính trước; endpoint thực thi vẫn phải xác minh quyền và trạng thái lần nữa.
+The assembler does not call repositories itself. It receives all required data via OrderView, builds the body, and adds links. When a resource has multiple states and actions, action links can be added based on precomputed business conditions; the executing endpoint must still verify permissions and state again.
 
-## Bước 6: Tạo controller cho API root
+## Step 6: Create the Controller for the API Root
 
-API root là một RepresentationModel không cần body nghiệp vụ. Nó chứa self và link tới hai collection:
+The API root is a RepresentationModel that needs no business body. It contains self and links to the two collections:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -303,9 +303,9 @@ public class ApiRootController {
 }
 ~~~
 
-Điểm quan trọng là link được dựng từ controller mapping. Tránh nối chuỗi /api/orders trong nhiều nơi vì khi URI thay đổi, các chuỗi hardcode dễ bị bỏ sót. API root chỉ cần biết method đại diện cho collection; nó không cần biết dữ liệu của collection.
+The key point is that links are constructed from controller mappings. Avoid concatenating strings like `/api/orders` in multiple places because when URIs change, hardcoded strings are easily missed. The API root only needs to know the method representing the collection; it does not need to know the collection's data.
 
-Response dự kiến có hình dạng:
+The expected response has the following shape:
 
 ~~~json
 {
@@ -323,11 +323,11 @@ Response dự kiến có hình dạng:
 }
 ~~~
 
-Host và scheme trong href được tạo theo request và cấu hình forwarded headers của ứng dụng. Trong production sau reverse proxy, cấu hình proxy/header forwarding đúng để Spring dựng public URL chính xác.
+The host and scheme in href are generated from the request and the application's forwarded headers configuration. In production behind a reverse proxy, configure proxy/header forwarding properly so Spring constructs accurate public URLs.
 
-## Bước 7: Tạo collection và item controller cho đơn hàng
+## Step 7: Create Collection and Item Controller for Orders
 
-Controller dùng base mapping /api/orders. Collection trả CollectionModel với link self và up; mỗi item được chuyển qua assembler:
+The controller uses the base mapping /api/orders. The collection returns a CollectionModel with self and up links; each item is converted through the assembler:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -380,11 +380,11 @@ public class OrderController {
 }
 ~~~
 
-Collection relation được đặt tên là orders nhờ @Relation trên OrderRepresentation. Mỗi item có self và customer. up là link điều hướng ngược về API root, giúp client không cần tự suy ra parent URI.
+The collection relation is named orders thanks to @Relation on OrderRepresentation. Each item has self and customer. up is a navigation link back to the API root, helping clients avoid inferring the parent URI themselves.
 
-## Bước 8: Tạo controller cho khách hàng
+## Step 8: Create the Controller for Customers
 
-Customer collection và item hoàn tất đường điều hướng từ order tới customer:
+The customer collection and item complete the navigation path from order to customer:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -449,23 +449,23 @@ public class CustomerController {
 }
 ~~~
 
-Customer item có link self. Client đã đi theo relation customer từ order thì không cần biết customer URI được tạo theo quy tắc nào.
+The customer item has a self link. Clients that followed the customer relation from an order do not need to know the rules used to construct the customer URI.
 
-## Bước 9: Kiểm tra bằng trình duyệt hoặc curl
+## Step 9: Verify with a Browser or curl
 
-Khởi động ứng dụng rồi gọi API root:
+Start the application and call the API root:
 
 ~~~bash
 curl -H "Accept: application/hal+json" http://localhost:8080/api
 ~~~
 
-Đọc href của relation orders, rồi gọi URI đó:
+Read the href of the orders relation, then call that URI:
 
 ~~~bash
 curl -H "Accept: application/hal+json" http://localhost:8080/api/orders
 ~~~
 
-Response collection dự kiến có dạng:
+The expected collection response looks like:
 
 ~~~json
 {
@@ -497,13 +497,13 @@ Response collection dự kiến có dạng:
 }
 ~~~
 
-Các giá trị href thực tế được dựng theo request. Response minh họa chỉ thể hiện cấu trúc và relation cần có.
+Actual href values are generated based on the request. The sample response only illustrates the required structure and relations.
 
-Tiếp theo, lấy href từ relation customer của item và gọi URI đó. Client nhận representation khách hàng cùng link self. Hãy thử thay đổi class-level mapping của OrderController rồi kiểm tra link orders ở API root và link self của item tự cập nhật theo mapping mới.
+Next, extract the href from the item's customer relation and call that URI. The client receives the customer representation along with its self link. Try changing the class-level mapping of OrderController and verify that the orders link at the API root and the item's self link automatically update to the new mapping.
 
-## Bước 10: Viết integration test cho luồng khám phá
+## Step 10: Write Integration Tests for the Discovery Flow
 
-Test không nên chỉ kiểm tra một href hardcode. Hãy lấy link từ response trước rồi theo link đó trong request tiếp theo:
+Tests should not only assert a hardcoded href. Extract links from the previous response and follow those links in subsequent requests:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -583,59 +583,59 @@ class ApiRootIntegrationTests {
 }
 ~~~
 
-Test dùng @SpringBootTest để xác minh cả mapping, assembler, serialization HAL và link builder trong một luồng. Dependency spring-boot-starter-test cung cấp MockMvc và test framework; JsonPath được dùng để đọc href do server trả về.
+The test uses @SpringBootTest to verify mappings, assemblers, HAL serialization, and link builders in a single flow. The spring-boot-starter-test dependency provides MockMvc and the testing framework; JsonPath is used to read hrefs returned by the server.
 
-Nếu ứng dụng bật Spring Security, cấu hình test principal hoặc CSRF phù hợp với endpoint; GET trong ví dụ không cần CSRF token. Với API có xác thực, test cần gửi credential và xác nhận root chỉ công bố những link phù hợp với principal.
+If the application enables Spring Security, configure a test principal or CSRF appropriately for the endpoints; GET requests in the example do not require a CSRF token. For authenticated APIs, tests need to send credentials and verify that the root only exposes links appropriate for the principal.
 
-## Bước 11: Tiêu chí nghiệm thu
+## Step 11: Acceptance Criteria
 
-| Tiêu chí | Cách xác minh |
+| Criterion | How to verify |
 | --- | --- |
-| API root có thể truy cập | GET /api trả 200 |
-| Đúng media type | Content-Type tương thích application/hal+json |
-| Root có self | Có _links.self.href |
-| Root có collection links | Có _links.orders.href và _links.customers.href |
-| Root không phình thành object graph | Không có _embedded trong root |
-| Orders collection có điều hướng | Có self, up và _embedded.orders |
-| Order item có quan hệ | Có self và customer |
-| Customer resource có thể theo link | GET href customer trả 200 và self |
-| Client không phải hardcode URI con | Test đọc href rồi gọi chính href đó |
-| Mapping có thể thay đổi | Link được dựng từ controller mapping, không nối chuỗi thủ công |
+| API root is accessible | GET /api returns 200 |
+| Correct media type | Content-Type is compatible with application/hal+json |
+| Root has self | Contains _links.self.href |
+| Root has collection links | Contains _links.orders.href and _links.customers.href |
+| Root does not bloat into an object graph | No _embedded in root |
+| Orders collection has navigation | Contains self, up, and _embedded.orders |
+| Order item has relationships | Contains self and customer |
+| Customer resource can be followed by link | GET customer href returns 200 and self |
+| Clients do not need to hardcode child URIs | Test reads href and calls that exact href |
+| Mappings can change | Links are built from controller mappings, not manual string concatenation |
 
-## Bài tập mở rộng
+## Extension Exercises
 
-Sau khi hoàn thành luồng cơ bản, mở rộng project theo từng yêu cầu:
+After completing the basic flow, extend the project for each requirement:
 
-1. Thêm relation search ở API root, trỏ tới endpoint tìm đơn hàng theo trạng thái.
-2. Thêm pagination cho orders collection và công bố link first, prev, self, next, last khi phù hợp.
-3. Thêm link cancel cho đơn hàng PENDING; bỏ link khi trạng thái không cho phép hủy.
-4. Thêm profile hoặc describedby link để client tìm tài liệu hợp đồng API.
-5. Tách relation custom thành URI relation và thêm CURIE nếu cần nhóm nhiều relation.
-6. Bảo vệ collection theo tenant và xác nhận root không công bố resource mà principal không được truy cập.
-7. Viết test đổi URI mapping để chứng minh client vẫn hoạt động khi theo href.
+1. Add a search relation at the API root pointing to an endpoint for finding orders by status.
+2. Add pagination to the orders collection and expose first, prev, self, next, and last links when appropriate.
+3. Add a cancel link for PENDING orders; omit the link when the status does not allow cancellation.
+4. Add a profile or describedby link so clients can locate the API contract documentation.
+5. Extract custom relations into relation URIs and add CURIEs if grouping multiple relations is needed.
+6. Secure collections by tenant and verify that the root does not expose resources the principal is not allowed to access.
+7. Write a test that changes URI mappings to prove clients continue working when following hrefs.
 
-Với action link, nhớ rằng việc link xuất hiện chỉ mô tả khả năng tại thời điểm representation được tạo. Endpoint thực thi vẫn phải kiểm tra authorization và trạng thái nghiệp vụ để xử lý request cạnh tranh hoặc link đã cũ.
+For action links, remember that the presence of a link only describes capability at the time the representation was generated. The executing endpoint must still verify authorization and business state to handle concurrent requests or stale links.
 
-## Những lỗi cần tránh trong project
+## Mistakes to Avoid in the Project
 
-- **API root chứa mọi item:** root nên công bố collection entry point, không thay thế collection.
-- **Client hardcode URI con:** client chỉ cấu hình root URI rồi theo relation/href.
-- **Nối chuỗi URL trong assembler:** dùng WebMvcLinkBuilder để bám theo mapping.
-- **Dùng tên Java làm relation vô tình:** định nghĩa relation ổn định bằng @Relation hoặc relation URI.
-- **Collection thiếu self/up:** client khó làm mới collection hoặc quay về root.
-- **Link trỏ tới endpoint chưa tồn tại:** mọi relation công bố phải có đích hoạt động và được kiểm thử.
-- **Dùng entity làm response:** DTO giúp kiểm soát trường và tránh lazy loading.
-- **Coi link là cơ chế authorization:** endpoint đích luôn phải xác minh quyền.
-- **Không kiểm tra Accept:** test cần xác nhận media type HAL và content negotiation.
-- **Chỉ assert href tĩnh:** test khám phá phải lấy href từ response trước đó.
+- **API root contains all items:** the root should expose collection entry points, not replace collections.
+- **Clients hardcode child URIs:** clients only configure the root URI and follow relations/hrefs.
+- **Concatenating URL strings in assemblers:** use WebMvcLinkBuilder to stay aligned with mappings.
+- **Unintentionally using Java names as relations:** define stable relations with @Relation or relation URIs.
+- **Collections missing self/up:** clients struggle to refresh the collection or navigate back to the root.
+- **Links pointing to non-existent endpoints:** every published relation must have a working, tested target.
+- **Using entities as responses:** DTOs help control exposed fields and avoid lazy loading issues.
+- **Treating links as an authorization mechanism:** target endpoints must always verify permissions.
+- **Not checking Accept:** tests should verify HAL media types and content negotiation.
+- **Only asserting static hrefs:** discovery tests must extract hrefs from prior responses.
 
-## Tổng kết dự án
+## Project Summary
 
-API root là hợp đồng điều hướng cấp cao của REST API. Trong project này, /api cung cấp link orders và customers; collection orders cung cấp link tới từng order; order cung cấp link customer; client đi qua các href thay vì tự ghép URI. Spring HATEOAS hỗ trợ cách làm này bằng RepresentationModel, CollectionModel, EntityModel, RepresentationModelAssembler và WebMvcLinkBuilder.
+The API root is the high-level navigation contract of a REST API. In this project, /api provides orders and customers links; the orders collection provides links to each order; each order provides a customer link; clients traverse hrefs instead of assembling URIs themselves. Spring HATEOAS supports this approach with RepresentationModel, CollectionModel, EntityModel, RepresentationModelAssembler, and WebMvcLinkBuilder.
 
-Khi hoàn tất, bạn có một API nhỏ nhưng có luồng khám phá rõ ràng, relation ổn định và test chứng minh client có thể bắt đầu từ một URI duy nhất. Đây là nền tảng để bổ sung pagination, search, action links, bảo mật theo quyền và tài liệu API trong các bước tiếp theo.
+Once complete, you have a small API with a clear discovery flow, stable relations, and tests proving clients can start from a single URI. This provides the foundation for adding pagination, search, action links, permission-based security, and API documentation in subsequent steps.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS – Building links with Spring MVC](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-builder)

@@ -1,33 +1,33 @@
-# Dependency cycle và tác động đến thay đổi
+# Dependency Cycles and Their Impact on Change
 
-**Dependency cycle** (vòng phụ thuộc) xuất hiện khi có thể bắt đầu từ một application module, đi theo các cạnh phụ thuộc qua một hoặc nhiều module và cuối cùng quay lại đúng module ban đầu. Chẳng hạn `orders → inventory → pricing → orders` là một vòng. Các module trong vòng này khó thay đổi độc lập vì một thay đổi hợp đồng ở một nơi có thể gây ảnh hưởng dây chuyền đến những nơi khác, rồi quay ngược về module ban đầu.
+A **dependency cycle** occurs when you can start at an application module, follow dependency edges through one or more modules, and eventually return to the starting module. For example, `orders → inventory → pricing → orders` is a cycle. Modules inside a cycle are hard to change independently because a contract change in one place can trigger cascading effects elsewhere and circle back to the original module.
 
-Trong Spring Modulith, kiểm chứng vòng phụ thuộc thuộc nhóm **Dependency rules** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và các quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, kết hợp quality gate CI để ngăn phụ thuộc sai và hồi quy. Bài này đi sâu vào **ý nghĩa của vòng phụ thuộc giữa application module, tác động khi thay đổi mã, cách phá vòng và cách tự động ngăn vòng tái xuất hiện**.
+In Spring Modulith, checking for dependency cycles belongs to the **Dependency rules** group of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module's goal is verifying architectural boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event testing, database testing, and integration testing, combined with CI quality gates to prevent invalid dependencies and regressions. This lesson dives into **what a dependency cycle between application modules means, its impact when modifying code, how to break cycles, and how to automatically prevent cycles from reappearing**.
 
-## 1. Nhắc lại: cạnh phụ thuộc giữa hai module có nghĩa gì?
+## 1. Recap: What Does a Dependency Edge Between Two Modules Mean?
 
-Trong một ứng dụng Spring Boot được chia thành application module, ký hiệu **A → B** nghĩa là mã nguồn/bytecode trong A tham chiếu đến những kiểu hoặc thành viên do B sở hữu. Ví dụ, A sử dụng kiểu B trong constructor, field, tham số, giá trị trả về, `extends`/`implements`, hoặc gọi một phương thức trên class thuộc B.
+In a Spring Boot application split into application modules, the notation **A → B** means source code/bytecode in A references types or members owned by B. For instance, A uses a type from B in a constructor, field, parameter, return type, `extends`/`implements`, or calls a method on a class belonging to B.
 
 ```mermaid
 flowchart LR
-    A["Module A (consumer)"] -->|"dùng kiểu/API"| B["Module B (provider)"]
+    A["Module A (consumer)"] -->|"uses type/API"| B["Module B (provider)"]
 ```
 
-Một cạnh có hướng **không tự tạo ra vòng**. Nếu chỉ có `orders → inventory`, module `inventory` không vì thế phụ thuộc lại `orders`. Để tạo vòng, phải tồn tại một đường đi có hướng từ `inventory` quay lại `orders`.
+A single directed edge **does not by itself create a cycle**. If only `orders → inventory` exists, the `inventory` module does not thereby depend back on `orders`. To form a cycle, there must be a directed path from `inventory` back to `orders`.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Phụ thuộc trực tiếp** | `orders → inventory` | Có tham chiếu mã Java từ `orders` đến `inventory` |
-| **Đường phụ thuộc bắc cầu** | `orders → inventory → pricing` | Thay đổi ở `pricing` có thể ảnh hưởng gián tiếp đến `orders` qua `inventory` |
-| **Vòng phụ thuộc** | `orders → inventory → pricing → orders` | Từ `orders` đi theo hướng phụ thuộc và quay lại `orders` |
+| **Direct dependency** | `orders → inventory` | Java code references exist from `orders` to `inventory` |
+| **Transitive dependency path** | `orders → inventory → pricing` | Changes in `pricing` can indirectly affect `orders` via `inventory` |
+| **Dependency cycle** | `orders → inventory → pricing → orders` | Following dependency directions from `orders` leads back to `orders` |
 
-Một đường bắc cầu **không có nghĩa** `orders` đã trực tiếp import một kiểu của `pricing`. Tuy nhiên, tính phụ thuộc gián tiếp làm phạm vi ảnh hưởng của thay đổi có thể rộng hơn từng cạnh trực tiếp.
+A transitive path **does not mean** `orders` directly imported a type from `pricing`. However, indirect dependency makes the blast radius of a change potentially wider than individual direct edges.
 
-## 2. Vòng hai module và vòng nhiều module
+## 2. Two-Module Cycles and Multi-Module Cycles
 
-### 2.1. Vòng trực tiếp: A ↔ B
+### 2.1. Direct Cycle: A ↔ B
 
 ```mermaid
 flowchart LR
@@ -35,14 +35,14 @@ flowchart LR
     I --> O
 ```
 
-Ví dụ:
+Example:
 
-- `orders` dùng `inventory.StockLookup` để kiểm tra tồn kho.
-- `inventory` lại dùng `orders.OrderSummary` để lập báo cáo tồn kho sau khi bán.
+- `orders` uses `inventory.StockLookup` to check stock availability.
+- `inventory` in turn uses `orders.OrderSummary` to build post-sale inventory reports.
 
-Hai tham chiếu Java trên tạo các cạnh `orders → inventory` và `inventory → orders`. Đây là **vòng trực tiếp**, cho dù Spring vẫn có thể khởi tạo các bean liên quan.
+The two Java references create the edges `orders → inventory` and `inventory → orders`. This is a **direct cycle**, even if Spring can still instantiate the involved beans.
 
-### 2.2. Vòng gián tiếp: A → B → C → A
+### 2.2. Indirect Cycle: A → B → C → A
 
 ```mermaid
 flowchart LR
@@ -51,13 +51,13 @@ flowchart LR
     P -->|OrderTag| O
 ```
 
-Mỗi cặp module có thể có **chỉ một chiều phụ thuộc**, nhưng toàn đồ thị vẫn có vòng. Nếu chỉ kiểm tra từng cặp để tìm `A ↔ B`, bạn sẽ bỏ sót vòng ba module. Bởi vậy, cần kiểm tra **toàn bộ đồ thị phụ thuộc có hướng**.
+Each pair of modules may have **only a one-way dependency**, yet the overall graph still contains a cycle. If you only check pairs to look for `A ↔ B`, you will miss three-module cycles. Therefore, you must check **the entire directed dependency graph**.
 
-Một ứng dụng còn có thể chứa nhiều vòng chồng nhau, ví dụ `A → B → A` và `B → C → B`. Không nên cho rằng sửa một import ở một nơi là đã giải quyết mọi vòng.
+An application can also contain multiple overlapping cycles, such as `A → B → A` and `B → C → B`. Never assume fixing one import in one spot resolves all cycles.
 
-## 3. Ví dụ cụ thể bằng Java: chu trình `orders → inventory → pricing → orders`
+## 3. Concrete Java Example: The `orders → inventory → pricing → orders` Cycle
 
-Giả sử cấu trúc mặc định của một ứng dụng Spring Boot:
+Suppose a Spring Boot application uses the default layout:
 
 ```text
 com.example.shop
@@ -75,9 +75,9 @@ com.example.shop
     └── DiscountCalculator.java
 ```
 
-Theo cách phát hiện module mặc định, `orders`, `inventory` và `pricing` là ba application module. Với module đóng thông thường, các kiểu trong package gốc của mỗi module là API mặc định, còn package con như `orders.internal` là phần nội bộ chưa được công bố.
+Under default module detection, `orders`, `inventory`, and `pricing` are three application modules. Under the typical closed-module setup, types in each module's root package form its default API, while sub-packages like `orders.internal` are unexposed internals.
 
-### 3.1. `orders` cần `inventory`
+### 3.1. `orders` Needs `inventory`
 
 ```java
 // com/example/shop/inventory/StockLookup.java
@@ -109,9 +109,9 @@ public class OrderService {
 }
 ```
 
-`OrderService` nhận `StockLookup` từ module `inventory`. Hướng phụ thuộc là **`orders → inventory`**.
+`OrderService` receives `StockLookup` from the `inventory` module. The dependency direction is **`orders → inventory`**.
 
-### 3.2. `inventory` dùng `pricing` để định giá tồn kho
+### 3.2. `inventory` Uses `pricing` to Value Stock
 
 ```java
 // com/example/shop/pricing/PriceCatalog.java
@@ -146,9 +146,9 @@ public class InventoryValuation {
 }
 ```
 
-`InventoryValuation` tham chiếu `PriceCatalog`, tạo **`inventory → pricing`**. Đến đây đồ thị vẫn **chưa có vòng**.
+`InventoryValuation` references `PriceCatalog`, creating **`inventory → pricing`**. Up to this point, the graph still **has no cycle**.
 
-### 3.3. `pricing` phụ thuộc ngược vào `orders`
+### 3.3. `pricing` Depends Back on `orders`
 
 ```java
 // com/example/shop/orders/OrderTag.java
@@ -175,48 +175,48 @@ public class DiscountCalculator {
 }
 ```
 
-Chỉ riêng **tham số `OrderTag`** và phép so sánh với `OrderTag.VIP` trong module `pricing` đã tạo **`pricing → orders`**. Như vậy, ba cạnh hợp lại thành vòng **`orders → inventory → pricing → orders`**.
+Simply **the `OrderTag` parameter** and comparison against `OrderTag.VIP` in the `pricing` module creates **`pricing → orders`**. Together, the three edges form the cycle **`orders → inventory → pricing → orders`**.
 
-Đây là ví dụ minh họa về quan hệ Java. Các interface `StockLookup`, `PriceCatalog` cần implementation bean phù hợp để một context tích hợp chạy được, nhưng **sự tồn tại của vòng kiến trúc không phụ thuộc vào việc context có khởi động thành công hay không**.
+This example illustrates Java relationships. The `StockLookup` and `PriceCatalog` interfaces need implementing beans for an integration context to run, yet **the existence of the architectural cycle does not depend on whether the context starts up successfully**.
 
-## 4. Vì sao dependency cycle gây khó khăn khi thay đổi?
+## 4. Why Do Dependency Cycles Make Change Difficult?
 
-### 4.1. Thay đổi hợp đồng lan qua nhiều module
+### 4.1. Contract Changes Ripple Across Multiple Modules
 
-Giả sử bộ phận định giá cần mở rộng `OrderTag` từ `STANDARD`, `VIP` thành nhiều mức ưu đãi. `OrderTag` đang thuộc `orders`, nên `pricing.DiscountCalculator` phải quan tâm đến thay đổi này. Nếu `pricing` đổi quy tắc và phương thức định giá, `inventory.InventoryValuation` có thể cần sửa theo. Sau đó `orders`, nơi tiêu thụ chức năng tồn kho, có thể cần kiểm thử lại những luồng nghiệp vụ phụ thuộc kết quả từ `inventory`.
+Suppose the pricing team needs to expand `OrderTag` from `STANDARD` and `VIP` into multiple discount tiers. Because `OrderTag` currently belongs to `orders`, `pricing.DiscountCalculator` must care about this change. If `pricing` modifies pricing rules and valuation methods, `inventory.InventoryValuation` may need updates as well. Then `orders`, which consumes inventory functionality, may need to retest business flows relying on results from `inventory`.
 
 ```mermaid
 flowchart LR
-    O["orders<br/>đổi OrderTag"] -->|"ảnh hưởng người dùng kiểu"| P["pricing<br/>sửa DiscountCalculator"]
-    P -->|"ảnh hưởng consumer API"| I["inventory<br/>kiểm thử định giá"]
-    I -->|"ảnh hưởng consumer API"| O
+    O["orders<br/>changes OrderTag"] -->|"affects type consumer"| P["pricing<br/>updates DiscountCalculator"]
+    P -->|"affects API consumer"| I["inventory<br/>retests valuation"]
+    I -->|"affects API consumer"| O
 ```
 
-Đây là **đường lan truyền rủi ro**, không phải lời khẳng định mọi thay đổi đều bắt buộc sửa cả ba module. Nếu hợp đồng tương thích ngược và được thiết kế ổn định, các consumer có thể không cần sửa mã. Điểm bất lợi là một vòng tạo ra khả năng ảnh hưởng lẫn nhau và làm việc cô lập khó được bảo đảm.
+This is a **risk propagation path**, not a claim that every change forces edits across all three modules. If contracts are backward-compatible and stably designed, consumers may not need code edits. The downside is that a cycle introduces mutual impact potential and makes isolated work harder to guarantee.
 
-### 4.2. Mất khả năng hiểu và kiểm thử module độc lập
+### 4.2. Loss of Independent Module Comprehension and Testing
 
-Để hiểu hành vi của `orders`, developer phải hiểu `inventory`; để hiểu `inventory` lại phải hiểu `pricing`; và `pricing` quay lại dùng kiểu của `orders`. Phạm vi cần đọc và kiểm tra trở nên lớn hơn.
+To understand `orders`'s behavior, a developer must understand `inventory`; to understand `inventory`, they must understand `pricing`; and `pricing` circles back to using types from `orders`. The reading and verification surface grows larger.
 
-Trong test tích hợp, tập phụ thuộc trực tiếp hoặc bắc cầu của một module có thể kéo theo nhiều module khác. Vòng là tín hiệu ranh giới chưa rõ, khiến việc thiết kế một test context cô lập dễ phát sinh nhu cầu mock, bean wiring hoặc dữ liệu ngoài dự kiến.
+In integration tests, a module's direct or transitive dependency set can drag in many other modules. A cycle signals blurred boundaries, causing isolated test contexts to easily require unexpected mocks, bean wiring, or test data.
 
-### 4.3. Thay đổi có vẻ cục bộ trở thành thay đổi kiến trúc
+### 4.3. Seemingly Local Changes Become Architectural Changes
 
-Ví dụ, developer muốn chuyển một enum `OrderTag` sang package `orders.internal` để “dọn API”. Khi `pricing` vẫn import enum đó, thay đổi có thể làm lộ vi phạm **API nội bộ**. Hoặc developer thêm `@Import` trỏ đến cấu hình module đối diện và vô tình bổ sung cạnh ngược. Vấn đề phát sinh ngay ở cấu trúc Java, trước khi nghiệp vụ chạy.
+For example, a developer wants to move the `OrderTag` enum into `orders.internal` to "clean up the API". Since `pricing` still imports that enum, the change exposes an **internal API** violation. Or a developer adds `@Import` pointing to the opposite module's configuration and inadvertently adds a reverse edge. The issue arises immediately in the Java structure, before any business logic executes.
 
-### 4.4. Cần phân biệt ba loại vòng
+### 4.4. Distinguish Three Kinds of Cycles
 
-| Loại vòng | Ví dụ | Cách xác nhận |
+| Cycle kind | Example | How to confirm |
 | --- | --- | --- |
-| **Application-module dependency cycle** | `orders → inventory → pricing → orders` | Phân tích đồ thị module bằng `ApplicationModules.verify()` |
-| **Spring bean dependency cycle** | Bean `OrderService` inject `InventoryService`, bean kia inject ngược `OrderService` | Spring context bootstrap/integration test |
-| **Vòng gọi hàm hoặc deadlock runtime** | `a()` gọi `b()` rồi `b()` gọi lại `a()` không có điều kiện dừng; hai transaction khóa chéo | Unit/integration test, log, phân tích luồng chạy |
+| **Application-module dependency cycle** | `orders → inventory → pricing → orders` | Module graph analysis via `ApplicationModules.verify()` |
+| **Spring bean dependency cycle** | Bean `OrderService` injects `InventoryService`, which injects `OrderService` back | Spring context bootstrap/integration test |
+| **Call recursion or runtime deadlock** | `a()` calls `b()` and `b()` calls `a()` without a base case; two transactions cross-lock | Unit/integration tests, logs, runtime flow analysis |
 
-Chúng **có thể liên quan nhưng không đồng nhất**. Một vòng ở cấp application module có thể xuất hiện từ enum và interface mà không hề có vòng inject bean. Ngược lại, lỗi bean cycle bên trong **cùng một application module** không nhất thiết tạo vòng phụ thuộc **giữa các module**. Và vòng module không tự động gây vô hạn đệ quy hoặc deadlock.
+They **can be related, yet are not identical**. An application-module cycle can arise purely from enums and interfaces with zero bean injection cycles. Conversely, a bean cycle inside **the same application module** does not necessarily create a dependency cycle **between modules**. Nor does a module cycle automatically cause infinite recursion or deadlock.
 
-## 5. Kiểm chứng vòng bằng `ApplicationModules.verify()`
+## 5. Verifying Cycles with `ApplicationModules.verify()`
 
-Một bài kiểm tra JUnit có thể chạy trong bộ test của dự án:
+A JUnit test can run within the project's test suite:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -234,15 +234,15 @@ class ModularityTests {
 }
 ```
 
-Với các module được Spring Modulith nhận diện đúng, `verify()` kiểm tra các quy tắc kiến trúc mặc định, bao gồm **đồ thị application module không có chu trình**, **không truy cập package nội bộ của module khác ngoài API được công bố**, và **tôn trọng `allowedDependencies` khi được khai báo**.
+With modules properly detected by Spring Modulith, `verify()` checks the default architectural rules, including **the application module graph is acyclic**, **no accessing another module's internal packages outside published APIs**, and **respecting `allowedDependencies` when declared**.
 
-Trong ví dụ `orders → inventory → pricing → orders`, phép kiểm chứng phải được kỳ vọng **thất bại vì có vòng**. Không cần khởi động ba service, chèn dữ liệu test hoặc đợi chức năng bán hàng chạy mới xác định vòng kiến trúc.
+In the `orders → inventory → pricing → orders` example, verification should be expected to **fail due to a cycle**. There is no need to start three services, insert test data, or wait for sales features to run in order to identify the architectural cycle.
 
-Khi thấy lỗi, cần đọc đầy đủ **đường vòng** mà thông báo phân tích đưa ra và đối chiếu class/phương thức gây từng cạnh. Không sửa vội những lời gọi nghiệp vụ tùy ý: vòng có thể do một field, annotation, kiểu trả về, `extends`, `implements` hoặc tham chiếu `Class` trong metadata.
+When a failure occurs, read the full **cycle path** reported by the analyzer and trace the exact class/method producing each edge. Do not arbitrarily tweak business calls: a cycle can stem from a field, annotation, return type, `extends`, `implements`, or a `Class` reference in metadata.
 
-### Phân biệt `verify()` với test chạy Spring context
+### Distinguishing `verify()` from Spring Context Tests
 
-`ApplicationModules.verify()` xác minh ràng buộc cấu trúc. Ngược lại, `@ApplicationModuleTest` khởi tạo Spring context giới hạn theo module để kiểm tra **wiring và hành vi runtime**.
+`ApplicationModules.verify()` checks structural constraints. In contrast, `@ApplicationModuleTest` boots a module-scoped Spring context to verify **wiring and runtime behavior**.
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTests.java
@@ -258,18 +258,18 @@ class OrdersModuleTests {
 
     @Test
     void startsWithItsDirectDependencies() {
-        // Bổ sung assertion bean và luồng nghiệp vụ thật của orders.
+        // Add assertions for beans and real business flows of orders.
     }
 }
 ```
 
-`DIRECT_DEPENDENCIES` nhằm mở rộng phạm vi test theo các module phụ thuộc trực tiếp được mô hình nhận diện; `STANDALONE` giới hạn hơn, còn `ALL_DEPENDENCIES` thêm phụ thuộc bắc cầu. Không sử dụng việc thay `STANDALONE` thành `ALL_DEPENDENCIES` như cách “sửa” một vòng kiến trúc. Việc một test Spring context PASS **không đồng nghĩa** đồ thị application module không có vòng; phải chạy bài test kiểm chứng cấu trúc riêng.
+`DIRECT_DEPENDENCIES` widens the test scope to direct dependency modules recognized by the model; `STANDALONE` is narrower, while `ALL_DEPENDENCIES` adds transitive dependencies. Do not switch `STANDALONE` to `ALL_DEPENDENCIES` as a way to "fix" an architectural cycle. Passing a Spring context test **does not mean** the application module graph is cycle-free; you must run the dedicated structural verification test.
 
-## 6. Phá vòng bằng việc chuyển đúng quyền sở hữu hợp đồng
+## 6. Breaking Cycles by Assigning Proper Contract Ownership
 
-Trong ví dụ ban đầu, `pricing` phụ thuộc `orders.OrderTag`. Hãy hỏi **mức ưu đãi thuộc trách nhiệm nào?** Nếu thực chất đó là mức quyền lợi khách hàng, nó có thể thuộc một module `customers` công bố `CustomerTier`, thay vì là một enum do `orders` sở hữu.
+In the initial example, `pricing` depended on `orders.OrderTag`. Ask: **whose responsibility is the discount tier?** If it is actually a customer loyalty tier, it may belong in a `customers` module exposing `CustomerTier`, rather than an enum owned by `orders`.
 
-### 6.1. Tách khái niệm ổn định sang module sở hữu phù hợp
+### 6.1. Extract Stable Concepts to the Right Owning Module
 
 ```java
 // com/example/shop/customers/CustomerTier.java
@@ -280,7 +280,7 @@ public enum CustomerTier {
 }
 ```
 
-`pricing` dùng kiểu do `customers` công bố:
+`pricing` uses the type exposed by `customers`:
 
 ```java
 // com/example/shop/pricing/DiscountCalculator.java
@@ -298,7 +298,7 @@ public class DiscountCalculator {
 }
 ```
 
-Sau khi loại bỏ **mọi tham chiếu còn sót** từ `pricing` sang `orders`, đồ thị ví dụ trở thành:
+After removing **all remaining references** from `pricing` to `orders`, the example graph becomes:
 
 ```mermaid
 flowchart LR
@@ -307,13 +307,13 @@ flowchart LR
     P --> C[customers]
 ```
 
-Không còn đường đi có hướng từ `customers` hoặc `pricing` quay về `orders`, nên **vòng đã được phá**. Thay đổi này có ý nghĩa nếu `CustomerTier` thực sự thuộc trách nhiệm của `customers`, được công bố thành hợp đồng ổn định và không tạo thêm cạnh ngược khác.
+There is no longer a directed path from `customers` or `pricing` back to `orders`, so **the cycle is broken**. This change makes sense if `CustomerTier` genuinely belongs to `customers`'s responsibility, is published as a stable contract, and introduces no other reverse edges.
 
-**Không tạo một module `common` chỉ để chứa mọi DTO/enums bị vướng vòng.** Một module “dùng chung tất cả” dễ thành nơi tập hợp trách nhiệm không rõ, làm giảm tính gắn kết. Hãy chọn module sở hữu khái niệm theo nghiệp vụ; nếu là hợp đồng dùng chung, cần xác định ai có quyền thay đổi và những consumer nào phụ thuộc vào nó.
+**Do not create a `common` module just to dump every DTO/enum caught in a cycle.** An "everything shared" module easily becomes a dumping ground of unclear responsibilities, eroding cohesion. Pick the module owning the concept by domain responsibility; if it is a shared contract, clarify who has authority to change it and which consumers depend on it.
 
-### 6.2. Chuyển đổi dữ liệu ở ranh giới
+### 6.2. Translating Data at the Boundary
 
-Một hướng khác là `orders` giữ `OrderTag` cho nghiệp vụ đặt hàng, còn `pricing` chỉ nhận **đầu vào cần thiết của chính nó**, chẳng hạn một `DiscountContext` ở API của `pricing`:
+Another approach is for `orders` to keep `OrderTag` for order business logic, while `pricing` accepts only **the input it actually needs**, such as a `DiscountContext` in `pricing`'s API:
 
 ```java
 // com/example/shop/pricing/DiscountContext.java
@@ -337,15 +337,15 @@ public class DiscountCalculator {
 }
 ```
 
-Các consumer có thể chuyển trạng thái khách hàng hoặc đơn hàng sang `DiscountContext` trước khi gọi API của `pricing`. Khi chính `pricing` **không còn import `orders.OrderTag`**, cạnh `pricing → orders` bị loại bỏ.
+Consumers can translate customer or order state into `DiscountContext` before calling `pricing`'s API. Once `pricing` itself **no longer imports `orders.OrderTag`**, the `pricing → orders` edge is eliminated.
 
-Ưu điểm của cách này là `pricing` sở hữu hợp đồng đầu vào của nó, giảm ảnh hưởng khi enum hoặc mô hình đơn hàng thay đổi. Hạn chế là cần xác định rõ ai tính `eligibleForVipDiscount` và không sao chép các quy tắc quan trọng ra nhiều module. Một DTO thuộc đúng module sở hữu hợp đồng thường có giá trị hơn việc lặp lại hàng loạt kiểu nghiệp vụ lớn.
+The advantage here is that `pricing` owns its input contract, reducing blast radius when order enums or models change. The trade-off is clarifying who computes `eligibleForVipDiscount` and avoiding duplicating critical rules across modules. A focused DTO owned by the right contract module is usually better than duplicating large domain models.
 
-## 7. Phá vòng bằng sự kiện: đúng hướng phụ thuộc kiểu
+## 7. Breaking Cycles with Events: Getting Type Dependency Direction Right
 
-Một nguyên nhân vòng phổ biến là **module phát sự kiện đồng thời gọi trực tiếp module nhận**, còn module nhận lại import kiểu sự kiện của module phát.
+A common cause of cycles is **the event-publishing module simultaneously calling the receiving module directly**, while the receiving module imports the publisher's event type.
 
-Giả sử `orders` phát `OrderPlaced` do chính `orders` định nghĩa, `inventory` lắng nghe:
+Suppose `orders` publishes `OrderPlaced`, defined by `orders` itself, and `inventory` listens to it:
 
 ```java
 // com/example/shop/orders/OrderPlaced.java
@@ -367,20 +367,20 @@ class OrderPlacedHandler {
 
     @EventListener
     void on(OrderPlaced event) {
-        // Xử lý tồn kho theo một giao ước sự kiện đã định nghĩa.
+        // Process inventory according to a defined event protocol.
     }
 }
 ```
 
-Listener có tham số kiểu `orders.OrderPlaced`, nên tạo **`inventory → orders`**. Nếu `orders` đồng thời inject `inventory.StockLookup`, hệ thống có thêm **`orders → inventory`** và trở thành vòng.
+The listener has a parameter of type `orders.OrderPlaced`, creating **`inventory → orders`**. If `orders` simultaneously injects `inventory.StockLookup`, the system also has **`orders → inventory`**, forming a cycle.
 
-**Sự kiện không tự loại bỏ mọi phụ thuộc.** Spring chuyển thông điệp từ `orders` sang `inventory` ở runtime, nhưng listener vẫn cần biết **kiểu `OrderPlaced`** và do đó phụ thuộc mã nguồn theo chiều `inventory → orders`.
+**Events do not automatically eliminate all dependencies.** Spring delivers the message from `orders` to `inventory` at runtime, yet the listener still must know **the `OrderPlaced` type** and thus has a source-code dependency in the direction `inventory → orders`.
 
-### Hai hướng thiết kế, phải chọn theo nghiệp vụ
+### Two Design Directions, Chosen by Business Semantics
 
-**Hướng A — Giao tiếp chủ yếu bằng sự kiện:** `orders` phát `OrderPlaced` và không gọi trực tiếp kiểu `inventory` trong quy trình này. Khi đó `inventory → orders` có thể là chiều phụ thuộc duy nhất giữa hai module. Đổi lại, phản ứng của `inventory` xảy ra qua sự kiện, nên cần quyết định rõ thời điểm xử lý, khả năng thất bại và tính nhất quán. Không áp dụng tùy tiện nếu nghiệp vụ bắt buộc phải xác nhận đủ tồn kho *trước khi* chấp nhận đơn.
+**Approach A — Primarily event-driven communication:** `orders` publishes `OrderPlaced` and does not directly call `inventory` types in this workflow. Then `inventory → orders` can be the sole dependency direction between the two modules. In exchange, `inventory`'s reaction happens via events, requiring clear decisions on timing, failure handling, and consistency. Do not apply this arbitrarily if business rules require confirming stock *before* accepting an order.
 
-**Hướng B — Giao tiếp đồng bộ chủ yếu một chiều:** `orders` dùng API `inventory.StockReservation` để đặt giữ hàng. `inventory` có thể phát `StockReserved` do **`inventory` sở hữu**, `orders` lắng nghe để tiếp tục trạng thái đơn; cả nơi gọi API và listener đều phụ thuộc theo chiều **`orders → inventory`**. Module `inventory` không cần import kiểu trong `orders`:
+**Approach B — Primarily one-way synchronous communication:** `orders` uses `inventory.StockReservation` APIs to reserve items. `inventory` can publish `StockReserved` **owned by `inventory`**, and `orders` listens to advance order status; both the API caller and the listener depend in the direction **`orders → inventory`**. The `inventory` module never needs to import any type in `orders`:
 
 ```java
 // com/example/shop/inventory/StockReserved.java
@@ -402,32 +402,32 @@ class StockReservedHandler {
 
     @EventListener
     void on(StockReserved event) {
-        // Cập nhật trạng thái đơn từ sự kiện giữ hàng.
+        // Update order status from the stock-reserved event.
     }
 }
 ```
 
-Hướng B phù hợp khi `inventory` sở hữu sự kiện giữ hàng; vẫn phải đảm bảo hợp đồng định danh (`reservationId`, `sku`), tính idempotent và hành vi giao dịch phù hợp. **Không phải mọi vòng đều nên chữa bằng event.** Nếu hai module phụ thuộc nhau do phân chia trách nhiệm sai, sửa lại quyền sở hữu mô hình thường là cách đơn giản hơn.
+Approach B fits when `inventory` owns the reservation event; you still need to ensure identifier contracts (`reservationId`, `sku`), idempotency, and appropriate transactional behavior. **Not every cycle should be fixed with events.** If two modules depend on each other due to split responsibilities, fixing model ownership is often simpler.
 
-## 8. Phụ thuộc vòng có thể xuất hiện ở những nơi nào?
+## 8. Where Can Dependency Cycles Arise?
 
-Không chỉ một lời gọi service trực tiếp mới tạo vòng. Cần xem toàn bộ các tham chiếu kiểu Java:
+Direct service calls are not the only source of cycles. Inspect all Java type references:
 
-| Cơ chế trong A | Ví dụ A → B | Nếu B đã phụ thuộc A thì sao? |
+| Mechanism in A | Example A → B | What if B already depends on A? |
 | --- | --- | --- |
-| Kiểu trường hoặc constructor | `private final BService service;` | Có thể đóng vòng |
-| Tham số / kiểu trả về | `BResult handle(BCommand command)` | Có thể đóng vòng |
-| Kế thừa/triển khai | `class AImpl implements BPort` | Có thể đóng vòng |
-| Gọi phương thức tĩnh | `BUtils.calculate(...)` | Có thể đóng vòng |
-| Annotation chứa class literal | `@Import(BConfiguration.class)` | Có thể đóng vòng |
-| Event listener có tham số kiểu B | `void on(BEvent event)` | Có thể đóng vòng |
-| Tên bean hoặc reflection qua chuỗi | `getBean("bService")`; `Class.forName("...")` | Có thể gây ghép nối runtime nhưng chưa chắc được nhận diện thành cạnh kiểu |
+| Field or constructor type | `private final BService service;` | Can close a cycle |
+| Parameter / return type | `BResult handle(BCommand command)` | Can close a cycle |
+| Inheritance / implementation | `class AImpl implements BPort` | Can close a cycle |
+| Static method call | `BUtils.calculate(...)` | Can close a cycle |
+| Annotation containing class literal | `@Import(BConfiguration.class)` | Can close a cycle |
+| Event listener with parameter type from B | `void on(BEvent event)` | Can close a cycle |
+| Bean name or reflection via string | `getBean("bService")`; `Class.forName("...")` | Can cause runtime coupling yet may not be recognized as a type edge |
 
-Vòng phụ thuộc **ở mức hành vi** cũng có thể tồn tại qua database, HTTP, topic hoặc đường dẫn cấu hình mà phân tích phụ thuộc Java tĩnh không suy ra được toàn bộ. `ApplicationModules.verify()` kiểm tra những quan hệ cấu trúc thuộc phạm vi nhận diện, không thay thế phân tích luồng dữ liệu và tích hợp runtime.
+Cycles at the **behavioral level** can also exist via databases, HTTP, topics, or configuration paths that static Java dependency analysis cannot fully deduce. `ApplicationModules.verify()` checks structural relationships within its detection scope; it does not replace data-flow and runtime integration analysis.
 
-## 9. `allowedDependencies` và named interface có ngăn được vòng không?
+## 9. Do `allowedDependencies` and Named Interfaces Prevent Cycles?
 
-Ví dụ khai báo cho `orders`:
+Example declaration for `orders`:
 
 ```java
 // com/example/shop/orders/package-info.java
@@ -437,7 +437,7 @@ Ví dụ khai báo cho `orders`:
 package com.example.shop.orders;
 ```
 
-Và cho `inventory`:
+And for `inventory`:
 
 ```java
 // com/example/shop/inventory/package-info.java
@@ -447,11 +447,11 @@ Và cho `inventory`:
 package com.example.shop.inventory;
 ```
 
-Các khai báo này quy định **những module được phép tham chiếu**, nhưng **không tạo cạnh thực tế** nếu không có tham chiếu Java. Quan trọng hơn, chúng **không hợp thức hóa vòng**. Dù mỗi cạnh trong vòng đều có tên trong `allowedDependencies` của nơi gọi, `verify()` vẫn cần đảm bảo quy tắc **không có chu trình**.
+These declarations specify **which modules may be referenced**, yet **create no actual edges** without Java references. More importantly, they **do not legitimize cycles**. Even if every edge in a cycle appears in its caller's `allowedDependencies`, `verify()` still enforces the **acyclic** rule.
 
-Nếu module B công bố các kiểu qua `@NamedInterface`, A có thể dùng cú pháp như `allowedDependencies = "inventory::api"` để giới hạn chính xác phần API được phép. Việc công bố named interface giúp bảo vệ chi tiết nội bộ, nhưng **không tự phá một vòng** nếu B vẫn tham chiếu ngược A. Cần sửa **hướng các tham chiếu thực tế** để đồ thị trở nên không có chu trình.
+If module B exposes types via `@NamedInterface`, A can use syntax like `allowedDependencies = "inventory::api"` to narrow the permitted API slice. Exposing a named interface protects internal details, but **does not automatically break a cycle** if B still references A back. You must fix **the direction of actual references** so the graph becomes acyclic.
 
-Sau khi phá vòng, có thể khai báo giới hạn minh bạch:
+Once a cycle is broken, you can declare explicit limits:
 
 ```java
 // com/example/shop/pricing/package-info.java
@@ -461,20 +461,20 @@ Sau khi phá vòng, có thể khai báo giới hạn minh bạch:
 package com.example.shop.pricing;
 ```
 
-Theo ví dụ refactor `pricing → customers`, danh sách này ngăn `pricing` vô tình đưa thêm tham chiếu `orders` và tái tạo vòng. Cũng cần kiểm tra các phụ thuộc thực tế khác của `pricing` trước khi áp danh sách giới hạn để tránh cấm những cạnh đang được thiết kế hợp lệ.
+Following the `pricing → customers` refactoring example, this list prevents `pricing` from accidentally reintroducing a reference to `orders` and recreating the cycle. Check `pricing`'s other real dependencies before applying the allowlist so you do not block intentionally designed edges.
 
-## 10. Ảnh hưởng đến test, database và giao dịch
+## 10. Impact on Tests, Databases, and Transactions
 
-### 10.1. Thử thay đổi theo biên module
+### 10.1. Testing Changes Along Module Boundaries
 
-Sau khi loại bỏ vòng, có thể xây dựng một lớp kiểm thử:
+Once cycles are removed, you can layer your tests:
 
-1. **Kiểm chứng tĩnh:** `ApplicationModules.verify()` để phát hiện cạnh sai, chu trình và truy cập nội bộ.
-2. **Unit test:** test tính toán của `pricing`, trạng thái đơn ở `orders`, tính tồn kho ở `inventory` trong các đơn vị chức năng nhỏ.
-3. **`@ApplicationModuleTest`:** kiểm thử wiring, dịch vụ công khai và sự kiện trong phạm vi module/phụ thuộc xác định.
-4. **Integration test:** kiểm thử các trường hợp cần cơ sở dữ liệu, giao dịch, migration, broker hoặc tương tác nhiều module; xác nhận đường đi nghiệp vụ thực tế.
+1. **Static verification:** `ApplicationModules.verify()` to catch invalid edges, cycles, and internal access.
+2. **Unit tests:** test `pricing` calculations, `orders` order states, and `inventory` stock math in small functional units.
+3. **`@ApplicationModuleTest`:** verify wiring, public services, and events within defined module/dependency scopes.
+4. **Integration tests:** verify scenarios requiring databases, transactions, migrations, brokers, or multi-module collaboration; confirm real business paths.
 
-Một module test có thể ghi rõ phạm vi:
+A module test can specify its scope explicitly:
 
 ```java
 // src/test/java/com/example/shop/inventory/InventoryModuleTests.java
@@ -490,26 +490,26 @@ class InventoryModuleTests {
 
     @Test
     void startsWithDirectDependencies() {
-        // Thêm assertions cho hợp đồng tồn kho và bean wiring.
+        // Add assertions for inventory contract and bean wiring.
     }
 }
 ```
 
-Đừng kết luận vòng đã biến mất chỉ vì `@ApplicationModuleTest` khởi động thành công; hãy chạy bài `verify()` riêng. Ngược lại, `verify()` PASS không chứng minh transaction, repository, test database hay listener đều xử lý đúng trong runtime.
+Do not conclude a cycle is gone just because `@ApplicationModuleTest` boots cleanly; run `verify()` separately. Conversely, `verify()` passing does not prove transactions, repositories, test databases, or listeners work properly at runtime.
 
-### 10.2. Database và event có thể tạo ghép nối khó thấy
+### 10.2. Databases and Events Can Create Hard-to-See Coupling
 
-Giả sử `orders` và `inventory` cùng truy cập bảng `inventory_stock` bằng câu SQL dạng chuỗi. Thay đổi schema có thể làm cả hai module hỏng, dù Java import giữa chúng không đổi. Hoặc `orders` publish event theo tên topic string, `inventory` subscribe tên đó: hệ thống có hợp đồng thông điệp runtime mà phân tích kiểu Java không nhất thiết thấy toàn bộ.
+Suppose `orders` and `inventory` both query the `inventory_stock` table using SQL strings. Schema changes can break both modules even when Java imports between them never change. Or `orders` publishes events by string topic name and `inventory` subscribes to that name: the system has a runtime messaging contract that Java type analysis will not necessarily capture completely.
 
-Khi vòng mã nguồn được tháo, vẫn nên **xác định module sở hữu dữ liệu** và **hợp đồng tương tác**. Nếu `inventory` sở hữu bảng tồn kho, hãy cân nhắc để module khác dùng API được công bố, thay vì truy cập nội bộ schema của `inventory`. Đối với sự kiện, cần kiểm tra ít nhất payload, producer/consumer, idempotency, retry, thời điểm commit và phản ứng khi xử lý thất bại.
+Once source-code cycles are untangled, still **identify the data-owning module** and **interaction contracts**. If `inventory` owns the stock table, consider letting other modules use a published API rather than reaching into `inventory`'s internal schema. For events, verify at minimum payload, producer/consumer, idempotency, retries, commit timing, and failure reactions.
 
-Phá vòng ở đồ thị Java là điều kiện kiến trúc quan trọng, nhưng **chưa đủ để loại bỏ mọi phụ thuộc vận hành**.
+Breaking cycles in the Java graph is an essential architectural condition, yet **not sufficient on its own to eliminate all operational dependencies**.
 
-## 11. Cách phân tích tác động thay đổi bằng đồ thị
+## 11. Analyzing Change Impact Using the Graph
 
-Đồ thị phụ thuộc dùng hướng **consumer → provider**. Vì vậy, nếu API của **provider B** thay đổi, muốn tìm các module *có nguy cơ* bị ảnh hưởng, hãy lần theo **các cạnh đi ngược** từ B đến những consumer.
+The dependency graph uses the **consumer → provider** direction. Thus, if **provider B**'s API changes, to find modules *at risk* of being affected, follow **incoming edges backward** from B to its consumers.
 
-Ví dụ đồ thị sau refactor:
+Example graph after refactoring:
 
 ```mermaid
 flowchart LR
@@ -518,76 +518,76 @@ flowchart LR
     P --> C[customers]
 ```
 
-Nếu `customers.CustomerTier` thay đổi, `pricing` là consumer trực tiếp; `inventory` và `orders` là consumer gián tiếp qua đường phụ thuộc. **Đây là phạm vi cần ưu tiên đánh giá**, không có nghĩa tất cả sẽ chắc chắn phải sửa.
+If `customers.CustomerTier` changes, `pricing` is a direct consumer; `inventory` and `orders` are indirect consumers along the dependency path. **This is the priority evaluation scope**, not a guarantee that all of them will have to change code.
 
-Trong đồ thị có vòng, việc đi ngược từ bất kỳ module nào trong vòng đều có thể quay về module ban đầu. Điều đó phản ánh một nhóm module phụ thuộc qua lại, khó xác định điểm ranh giới rõ ràng.
+In a cyclic graph, traversing backward from any module in the cycle can loop back to the starting module. That reflects a mutually coupled cluster of modules with no clean boundary cut.
 
-Khi review pull request có sửa public API:
+When reviewing a pull request that modifies a public API:
 
-- Xác định module sở hữu kiểu/hợp đồng được sửa.
-- Tìm những module trực tiếp tham chiếu nó.
-- Xem consumer gián tiếp có bị ảnh hưởng bởi thay đổi hành vi hoặc hợp đồng được chuyển tiếp không.
-- Xem có cạnh mới làm xuất hiện đường quay về module ban đầu không.
-- Bổ sung test phù hợp ở nơi thay đổi và các consumer thực sự chịu ảnh hưởng.
+- Identify the module owning the modified type/contract.
+- Find modules directly referencing it.
+- Check whether indirect consumers are affected by behavioral changes or forwarded contracts.
+- Check whether any new edge introduces a path back to the originating module.
+- Add appropriate tests at the change site and genuinely impacted consumers.
 
-Nếu thay đổi chỉ ở **implementation nội bộ** của một module đóng và các consumer dùng đúng API, số nơi cần sửa lý tưởng sẽ nhỏ hơn. Đây là lợi ích của ranh giới module và hợp đồng ổn định.
+If a change stays inside the **internal implementation** of a closed module and consumers adhere to the API, ideally far fewer places need changes. That is the payoff of module boundaries and stable contracts.
 
-## 12. Quality gate trong CI để ngăn vòng quay trở lại
+## 12. CI Quality Gates to Prevent Cycles from Returning
 
-Một chuỗi kiểm tra minh họa cho pull request:
+An illustrative verification sequence for pull requests:
 
 ```text
-Thay đổi trong pull request
+Changes in pull request
     ↓
-Biên dịch mã ứng dụng và test
+Compile application and test code
     ↓
 ModularityTests: ApplicationModules.verify()
-    ├── Không có dependency cycle?
-    ├── Không truy cập package nội bộ?
-    └── Có tuân thủ allowedDependencies?
+    ├── No dependency cycles?
+    ├── No access to internal packages?
+    └── Adheres to allowedDependencies?
     ↓
-Unit test / @ApplicationModuleTest
+Unit tests / @ApplicationModuleTest
     ↓
-Integration test quan trọng về DB, event, transaction
+Critical integration tests for DB, events, transactions
     ↓
-Chỉ merge khi tất cả gate bắt buộc PASS
+Merge only when all required gates PASS
 ```
 
-Trong dự án dùng Maven, JUnit test `ModularityTests` có thể được chạy cùng lệnh test thông thường, ví dụ:
+In a Maven project, the JUnit test `ModularityTests` can run with the standard test command, for example:
 
 ```bash
 mvn test
 ```
 
-Trong dự án dùng Gradle:
+In a Gradle project:
 
 ```bash
 ./gradlew test
 ```
 
-Hai lệnh trên chỉ là **ví dụ cách chạy test**; phải điều chỉnh theo build tool và cấu hình thực tế của dự án. Bảo đảm CI **không bỏ qua test**, và lớp `ModularityTests` thực sự được test runner thu thập. Một test `verify()` không chạy thì không bảo vệ được PR khỏi vòng phụ thuộc mới.
+These two commands are only **examples of running tests**; adjust them to your project's build tool and configuration. Ensure CI **does not skip tests**, and that `ModularityTests` is actually picked up by the test runner. A `verify()` test that never executes cannot guard PRs against new dependency cycles.
 
-Để quality gate có giá trị, hãy giữ lại test kiến trúc sau refactor. Nếu xóa `verify()` chỉ để pipeline xanh, vòng sẽ có thể xuất hiện trở lại khi ai đó thêm một tham số, annotation hoặc lời gọi xuyên module.
+For the quality gate to remain valuable, keep the architectural test after refactoring. Deleting `verify()` just to get a green pipeline invites cycles back as soon as someone adds a cross-module parameter, annotation, or call.
 
-## 13. Quy trình xử lý khi test báo dependency cycle
+## 13. Workflow When Tests Report a Dependency Cycle
 
-Khi `ApplicationModules.verify()` thất bại vì có vòng:
+When `ApplicationModules.verify()` fails due to a cycle:
 
-1. **Đọc đường đi của vòng:** ví dụ `orders → inventory → pricing → orders`. Chú ý chiều mỗi cạnh.
-2. **Tìm từng tham chiếu Java tạo cạnh:** field, constructor, method signature, interface, static call, annotation hay kiểu event; phân biệt với lời gọi runtime bằng chuỗi.
-3. **Xác định trách nhiệm sai lệch:** vì sao `pricing` cần `orders.OrderTag`? `OrderTag` thuộc đơn hàng hay là khái niệm về khách hàng/định giá?
-4. **Chọn cạnh nên loại bỏ:** thay hợp đồng, chuyển quyền sở hữu kiểu, chuyển đổi DTO ở biên hoặc thay đổi cách cộng tác theo nghiệp vụ.
-5. **Sửa toàn bộ các tham chiếu còn sót:** xóa một import nhưng còn field hoặc annotation thì cạnh vẫn còn; không thay Java import bằng reflection để “né” kiểm chứng.
-6. **Chạy lại `verify()`**, rồi test hành vi liên quan và test DB/event nếu cách cộng tác đã thay đổi.
-7. **Giữ test trong CI** và bổ sung giới hạn `allowedDependencies` cho các module cần bảo vệ hướng phụ thuộc.
+1. **Read the cycle path:** e.g., `orders → inventory → pricing → orders`. Pay attention to each edge's direction.
+2. **Locate every Java reference creating an edge:** fields, constructors, method signatures, interfaces, static calls, annotations, or event types; distinguish from string-based runtime lookups.
+3. **Identify misplaced responsibility:** why does `pricing` need `orders.OrderTag`? Does `OrderTag` belong to orders, or is it a customer/pricing concept?
+4. **Pick the edge to eliminate:** replace the contract, move type ownership, translate DTOs at the boundary, or redesign collaboration per business semantics.
+5. **Fix all remaining references:** deleting an import while leaving a field or annotation keeps the edge intact; never replace a Java import with reflection to "dodge" verification.
+6. **Re-run `verify()`**, then run relevant behavioral and DB/event tests if collaboration changed.
+7. **Keep the test in CI** and add `allowedDependencies` restrictions on modules whose dependency direction needs protection.
 
-Nên ưu tiên cách sửa **ít làm thay đổi ngữ nghĩa nghiệp vụ nhất** mà vẫn loại bỏ đường vòng. Chẳng hạn, chuyển một enum về đúng module sở hữu và chuyển dữ liệu ở ranh giới thường đơn giản hơn viết lại toàn bộ luồng xử lý đồng bộ thành bất đồng bộ.
+Prefer fixes that **alter business semantics the least** while removing the cycle. For instance, moving an enum to its rightful owning module and translating data at the boundary is usually simpler than rewriting an entire synchronous flow into an asynchronous one.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài 1 — Nhận diện vòng
+### Exercise 1 — Identifying a Cycle
 
-Cho đồ thị:
+Given the graph:
 
 ```text
 orders -> inventory
@@ -596,11 +596,11 @@ pricing -> customers
 customers -> orders
 ```
 
-**Hỏi:** Có dependency cycle không? Nếu có, ghi đầy đủ đường đi.
+**Question:** Is there a dependency cycle? If so, write out the full path.
 
-**Đáp án:** Có: `orders → inventory → pricing → customers → orders`. Không cần hai module bất kỳ phụ thuộc trực tiếp qua lại mới tạo vòng.
+**Answer:** Yes: `orders → inventory → pricing → customers → orders`. No two modules need to depend directly on each other back-and-forth to form a cycle.
 
-### Bài 2 — Đường phụ thuộc không có vòng
+### Exercise 2 — Acyclic Dependency Paths
 
 ```text
 orders -> inventory
@@ -609,41 +609,41 @@ inventory -> pricing
 payments -> pricing
 ```
 
-**Hỏi:** Có vòng không? Nếu `pricing` đổi một API dùng chung, ai nên được xem xét?
+**Question:** Is there a cycle? If `pricing` changes a shared API, who should be reviewed?
 
-**Đáp án:** Không có vòng; không tồn tại đường đi quay về module xuất phát. `inventory` và `payments` là những consumer trực tiếp của `pricing`; `orders` là consumer gián tiếp qua hai đường. Cần đánh giá tác động thực tế của thay đổi API đối với các consumer, không mặc định chúng đều phải sửa mã.
+**Answer:** No cycle; there is no directed path returning to any starting module. `inventory` and `payments` are direct consumers of `pricing`; `orders` is an indirect consumer along both paths. Assess the actual impact of the API change on consumers rather than assuming all of them must modify code.
 
-### Bài 3 — Sự kiện có tự loại bỏ vòng?
+### Exercise 3 — Do Events Automatically Remove Cycles?
 
-`orders` nhận `inventory.StockLookup` trong constructor. `inventory` đăng ký `@EventListener` với tham số kiểu `orders.OrderPlaced`.
+`orders` takes `inventory.StockLookup` in its constructor. `inventory` registers an `@EventListener` with a parameter of type `orders.OrderPlaced`.
 
-**Hỏi:** Đồ thị có vòng không? Nếu chỉ đổi method listener thành bất đồng bộ thì vòng có biến mất không?
+**Question:** Does the graph have a cycle? If the listener method is simply made asynchronous, does the cycle vanish?
 
-**Đáp án:** Có: constructor tạo `orders → inventory`, tham số event listener tạo `inventory → orders`. Chuyển listener sang bất đồng bộ chỉ ảnh hưởng thời điểm runtime; kiểu `OrderPlaced` vẫn thuộc `orders` nên cạnh phụ thuộc tĩnh **không đổi**. Muốn phá vòng phải thay đổi hướng tham chiếu kiểu hoặc thiết kế cộng tác.
+**Answer:** Yes: the constructor creates `orders → inventory`, and the event listener parameter creates `inventory → orders`. Making the listener asynchronous only affects runtime timing; `OrderPlaced` still belongs to `orders`, so the static dependency edge **does not change**. Breaking the cycle requires changing type reference direction or collaboration design.
 
-### Bài 4 — Có nên chỉ thêm `allowedDependencies`?
+### Exercise 4 — Is Adding `allowedDependencies` Enough?
 
-Module `orders` phụ thuộc `inventory`, `inventory` phụ thuộc `pricing`, `pricing` phụ thuộc `orders`. Cả ba module đều khai báo `allowedDependencies` cho phép module kế tiếp trong vòng.
+Module `orders` depends on `inventory`, `inventory` depends on `pricing`, and `pricing` depends on `orders`. All three modules declare `allowedDependencies` permitting the next module in the cycle.
 
-**Hỏi:** `verify()` có coi vòng đó hợp lệ vì mọi cạnh đều được liệt kê không?
+**Question:** Does `verify()` consider that cycle valid because every edge is listed?
 
-**Đáp án:** Không. `allowedDependencies` kiểm tra **cạnh nào được phép**, còn quy tắc **không có chu trình** kiểm tra hình dạng của **toàn đồ thị**. Cho phép từng cạnh không làm mất vòng.
+**Answer:** No. `allowedDependencies` checks **which individual edges are permitted**, while the **acyclic** rule checks the shape of **the entire graph**. Permitting each edge does not eliminate the cycle.
 
-### Bài 5 — Phân biệt vòng module với vòng bean
+### Exercise 5 — Distinguishing Module Cycles from Bean Cycles
 
-Hai Spring bean `AService` và `BService` inject nhau, nhưng cả hai class đều nằm trong cùng application module `orders`; không class nào tham chiếu module khác.
+Two Spring beans `AService` and `BService` inject each other, yet both classes live inside the same `orders` application module; neither class references another module.
 
-**Hỏi:** Điều này có tự tạo dependency cycle giữa application module không?
+**Question:** Does this automatically create a dependency cycle between application modules?
 
-**Đáp án:** Không. Đây là khả năng **vòng phụ thuộc bean trong `orders`**, cần xử lý bằng thiết kế và kiểm thử Spring context, nhưng không tự tạo vòng **giữa application module**. Ngược lại, một vòng kiểu Java giữa ba module có thể tồn tại dù không có một bean cycle nào.
+**Answer:** No. This is a potential **bean dependency cycle inside `orders`**, to be handled via design and Spring context tests, not a cycle **between application modules**. Conversely, a Java-type cycle across three modules can exist even with zero bean cycles.
 
-## 15. Ghi nhớ khi review và refactor
+## 15. Takeaways for Review and Refactoring
 
-Một vòng phụ thuộc không phải chỉ là “hai class gọi nhau”. Nó là **một đường đi có hướng khép kín trong đồ thị application module**. Vòng khiến việc thay đổi hợp đồng, phân tích tác động, kiểm thử cô lập và giữ ranh giới trở nên khó dự đoán hơn.
+A dependency cycle is not just "two classes calling each other". It is **a closed directed path in the application module graph**. Cycles make contract changes, impact analysis, isolated testing, and boundary enforcement harder to predict.
 
-Trong Spring Modulith, cách xử lý đáng tin cậy là **xác định nơi sở hữu hợp đồng, loại bỏ cạnh phụ thuộc sai hướng, rồi dùng `ApplicationModules.verify()` bảo vệ kiến trúc**. Sau đó dùng `@ApplicationModuleTest` và integration test để xác minh wiring, sự kiện, cơ sở dữ liệu và hành vi nghiệp vụ. Quality gate CI cần chạy những test này thường xuyên để vòng đã gỡ không xuất hiện trở lại.
+In Spring Modulith, the reliable approach is to **establish proper contract ownership, remove backward dependency edges, and guard the architecture with `ApplicationModules.verify()`**. Then use `@ApplicationModuleTest` and integration tests to verify wiring, events, databases, and business behavior. CI quality gates must run these tests consistently so resolved cycles do not sneak back in.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules, APIs and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

@@ -1,20 +1,20 @@
-# Kiểm thử confirm, mandatory return và exchange không tồn tại
+# Testing Confirms, Mandatory Returns, and Nonexistent Exchanges
 
-Khi ứng dụng dùng **Spring AMQP** gọi `RabbitTemplate.convertAndSend(...)`, việc phương thức trả về bình thường **không đồng nghĩa** message đã đến queue mong muốn. Đường publish qua RabbitMQ (AMQP 0-9-1) có ít nhất ba kết quả khác nhau cần kiểm thử riêng:
+When an application using **Spring AMQP** calls `RabbitTemplate.convertAndSend(...)`, the method returning normally **does not mean** the message reached the intended queue. Publishing through RabbitMQ (AMQP 0-9-1) has at least three distinct outcomes that must be tested separately:
 
-1. Broker **nhận và định tuyến được** message tới queue: publisher thường nhận **confirm ACK**.
-2. Broker **nhận publish vào exchange tồn tại nhưng không tìm được queue phù hợp**: nếu bật `mandatory`, broker trả **`basic.return` / `NO_ROUTE`**, sau đó vẫn có thể gửi **confirm ACK**.
-3. Publish tới **exchange không tồn tại**: broker gửi **channel exception `404 NOT_FOUND`** và **đóng channel**; đây **không phải** `basic.return`.
+1. The broker **accepts and routes** the message to a queue: the publisher typically receives a **confirm ACK**.
+2. The broker **accepts the publish into an existing exchange, yet finds no matching queue**: if `mandatory` is enabled, the broker sends **`basic.return` / `NO_ROUTE`**, and may still send a **confirm ACK** afterward.
+3. Publishing to a **nonexistent exchange**: the broker sends a **channel exception `404 NOT_FOUND`** and **closes the channel**; this is **not** a `basic.return`.
 
-Bài thuộc chương **Kiểm thử** của module **SPRING_AMQP**. Ta sẽ kiểm tra ba trường hợp bằng **RabbitMQ thật**, `RabbitTemplate`, `CorrelationData`, publisher confirms/returns, topology exchange–queue–binding, quan sát lỗi channel, và cách viết assertions bất đồng bộ để không tạo test chập chờn (*flaky test*). Những kiến thức này liên quan trực tiếp tới xử lý retry, dead-letter, độ tin cậy đầu cuối và quan sát hệ thống.
+This lesson belongs to the **Testing** chapter of the `SPRING_AMQP` module. We test all three cases using **real RabbitMQ**, `RabbitTemplate`, `CorrelationData`, publisher confirms/returns, exchange–queue–binding topology, channel error observation, and asynchronous assertions that avoid *flaky tests*. These concepts connect directly to retries, dead-lettering, end-to-end reliability, and observability.
 
-> Phạm vi ví dụ: Java 17+, Spring Boot 3.x, Spring AMQP 3.x, JUnit Jupiter, AssertJ và Testcontainers 1.x. Khi dùng Spring Boot 4/Spring AMQP 4 hoặc Testcontainers 2, cần đối chiếu thay đổi package và dependency của bản đang dùng. Các ví dụ là tài liệu học tập; không chạy build/test trong bước viết bài này.
+> Example scope: Java 17+, Spring Boot 3.x, Spring AMQP 3.x, JUnit Jupiter, AssertJ, and Testcontainers 1.x. When using Spring Boot 4/Spring AMQP 4 or Testcontainers 2, check package and dependency changes for your version. These examples are educational materials; no build/test run was executed while authoring this guide.
 
-## 1. Ba tín hiệu thường bị nhầm lẫn
+## 1. Three Signals Commonly Confused
 
-### 1.1. Publisher confirm là xác nhận của broker đối với publisher
+### 1.1. Publisher Confirm Is the Broker's Acknowledgement to the Publisher
 
-**Publisher confirms** là cơ chế broker trả lại kết quả đối với một lần publish trên channel đã bật confirm mode. Trong Spring AMQP, một `CorrelationData` có ID riêng gắn publish với `CompletableFuture<CorrelationData.Confirm>`:
+**Publisher confirms** are the mechanism by which the broker reports the outcome of a publish on a confirm-enabled channel. In Spring AMQP, a `CorrelationData` with a unique ID pairs a publish with a `CompletableFuture<CorrelationData.Confirm>`:
 
 ```java
 CorrelationData correlation = new CorrelationData("evt-100");
@@ -29,106 +29,106 @@ boolean brokerAck = confirm.isAck();
 String failureReason = confirm.getReason();
 ```
 
-- `ack=true`: broker xác nhận publish theo ranh giới của publisher confirms.
-- `ack=false`: NACK hoặc thất bại được framework phản ánh dưới dạng negative confirm; reason **có thể rỗng** với broker-generated NACK.
-- `get(10, SECONDS)` có thể **timeout**: kết quả **chưa biết**, không phải bằng chứng publish đã thất bại.
-- Confirm ACK **không xác nhận** consumer đã nhận, ACK hay commit database.
+- `ack=true`: the broker acknowledged the publish within publisher-confirm boundaries.
+- `ack=false`: NACK or a failure represented by the framework as a negative confirm; `reason` **may be empty** for broker-generated NACKs.
+- `get(10, SECONDS)` may **time out**: the outcome is **unknown**, not proof that the publish failed.
+- Confirm ACK **does not verify** that a consumer received, ACKed, or committed to the database.
 
-Với durable queue và persistent message, confirm có ý nghĩa liên quan tới việc các queue liên quan đã chấp nhận message theo semantics lưu trữ của RabbitMQ. Nhưng đó vẫn là **phía broker**, không phải kết quả nghiệp vụ cuối cùng.
+For durable queues and persistent messages, confirms relate to the target queues accepting the message under RabbitMQ's persistence semantics. Even then, that remains **broker-side**, not the final business outcome.
 
-### 1.2. Mandatory return cho biết message không được định tuyến
+### 1.2. Mandatory Return Indicates the Message Was Unroutable
 
-Khi publish vào exchange **tồn tại**, broker có thể không tìm thấy queue nào khớp routing key. Nếu publisher đặt cờ `mandatory=true`, message sẽ được trả về theo `basic.return`.
+When publishing to an **existing** exchange, the broker may find no queue matching the routing key. If the publisher sets `mandatory=true`, the message is returned via `basic.return`.
 
 ```text
 RabbitTemplate ---- basic.publish(mandatory=true) ----> RabbitMQ
-                        exchange tồn tại
+                        exchange exists
                                  |
                                  v
-                          không có binding khớp
+                          no matching binding
                                  |
                        basic.return NO_ROUTE
                                  |
                         publisher confirm ACK
                                  |
                                  v
-                      Cần xem cả hai kết quả!
+                      Must inspect BOTH outcomes!
 ```
 
-Mã trả về điển hình của RabbitMQ AMQP 0-9-1 cho unroutable publish là **312 `NO_ROUTE`**. Spring AMQP cung cấp `ReturnedMessage`/`CorrelationData.getReturn()` với `replyCode`, `replyText`, `exchange`, `routingKey` và message gốc.
+RabbitMQ's standard AMQP 0-9-1 return code for an unroutable publish is **312 `NO_ROUTE`**. Spring AMQP exposes `ReturnedMessage`/`CorrelationData.getReturn()` with `replyCode`, `replyText`, `exchange`, `routingKey`, and the original message.
 
-**Trường hợp quan trọng:** `confirm.isAck() == true` **và** `correlation.getReturn() != null` có thể đồng thời đúng. Nếu ứng dụng chỉ test ACK, message không đến queue nào vẫn bị đánh dấu là “gửi thành công”.
+**Critical case:** `confirm.isAck() == true` **and** `correlation.getReturn() != null` can both be true at the same time. If the application checks only ACK, messages that reached no queue are falsely marked "published successfully".
 
-### 1.3. Exchange không tồn tại là protocol/channel error
+### 1.3. Nonexistent Exchange Is a Protocol/Channel Error
 
-Nếu publisher gửi tới `exchange="orders.unknown"` nhưng exchange này **không được khai báo**, RabbitMQ trả channel exception `404 NOT_FOUND` và đóng channel đó. Message không được định tuyến; RabbitMQ **không phát `basic.return` cho tình huống này**.
+If a publisher sends to `exchange="orders.unknown"` when that exchange **has not been declared**, RabbitMQ returns channel exception `404 NOT_FOUND` and closes that channel. The message is not routed; RabbitMQ **does not emit `basic.return` in this case**.
 
 ```text
 RabbitTemplate ------------ basic.publish ------------> RabbitMQ
                                   |
-                            exchange KHÔNG tồn tại
+                           exchange DOES NOT exist
                                   |
                            channel.close 404
                                   |
-                    channel không còn dùng để publish
+                    channel can no longer publish
                                   |
-                    framework/client xử lý shutdown
+                    framework/client handles shutdown
                                   |
-                  send exception hoặc negative confirm
+                  send exception or negative confirm
 ```
 
-Vì publish không đồng bộ, cách lỗi xuất hiện trong ứng dụng có thể thay đổi theo version, tình trạng channel cache và thời điểm server đóng channel:
+Because publishing is asynchronous, how the failure surfaces in the application varies with library version, channel cache state, and when the server closes the channel:
 
-- `convertAndSend` có thể ném `AmqpException`.
-- Lời gọi có thể **trả về trước** khi server đóng channel; lỗi sau đó được ghi log, báo qua connection/channel shutdown listener hoặc phản ánh bằng negative confirm có reason.
-- Nếu connection/channel bị đóng trong khi publish đang outstanding, trạng thái kết quả có thể trở nên **không chắc chắn**, đòi hỏi timeout policy và retry.
-- Không được viết test khẳng định exchange không tồn tại **phải** kích hoạt `ReturnsCallback` hoặc **phải** tạo đúng một exception đồng bộ trên thread gửi.
+- `convertAndSend` may throw `AmqpException`.
+- The call may **return before** the server closes the channel; the error is later logged, reported to a connection/channel shutdown listener, or surfaced as a negative confirm with a reason.
+- If the connection/channel closes while publishes are outstanding, the outcome becomes **indeterminate**, requiring timeout policies and retries.
+- Never write a test asserting that a missing exchange **must** trigger `ReturnsCallback` or **must** throw a synchronous exception on the sending thread.
 
-## 2. Ma trận hành vi cần kiểm thử
+## 2. Behavior Matrix to Test
 
-| Kịch bản | Exchange tồn tại? | Binding tới queue? | `mandatory` | Confirm mong đợi | Return mong đợi | Kết quả chính |
+| Scenario | Exchange Exists? | Binding to Queue? | `mandatory` | Expected Confirm | Expected Return | Key Outcome |
 |---|---|---|---|---|---|---|
-| A. Gửi hợp lệ | Có | Có | `true` | ACK | Không | Message xuất hiện trong queue |
-| B. Routing key không khớp | Có | Không khớp | `true` | **ACK** | **312 NO_ROUTE** | Không vào queue đích |
-| C. Exchange không tồn tại | **Không** | Không áp dụng | `true` | Gửi lỗi hoặc negative confirm/channel failure | **Không** | Broker đóng channel với `404 NOT_FOUND` |
-| D. Unroutable nhưng không mandatory | Có | Không khớp | `false` | ACK | Không | Bị drop nếu không có alternate exchange |
-| E. Publish không chắc chắn vì mất kết nối | Có thể | Có thể | Tùy | Có thể timeout/exception | Không chắc | Cần retry + idempotency |
+| A. Valid send | Yes | Yes | `true` | ACK | None | Message appears in queue |
+| B. Unmatched routing key | Yes | No match | `true` | **ACK** | **312 NO_ROUTE** | Does not enter target queue |
+| C. Nonexistent exchange | **No** | N/A | `true` | Send error or negative confirm/channel failure | **None** | Broker closes channel with `404 NOT_FOUND` |
+| D. Unroutable without mandatory | Yes | No match | `false` | ACK | None | Dropped unless an alternate exchange exists |
+| E. Uncertain publish on disconnect | Maybe | Maybe | Varies | May timeout/exception | Uncertain | Requires retry + idempotency |
 
-Bảng giả định **exchange direct bình thường, không cấu hình alternate exchange**. Nếu exchange có **alternate exchange** và fallback route được tới queue khác, hành vi `mandatory return` có thể khác: message không nhất thiết bị trả về dù routing key không khớp binding chính. Vì vậy test phải tự tạo topology tối giản và cô lập.
+This table assumes a **standard direct exchange without an alternate exchange**. If an exchange has an **alternate exchange** that routes to a fallback queue, `mandatory return` behavior changes: the message is not necessarily returned even though the routing key misses primary bindings. Therefore, tests must create minimal, isolated topologies.
 
-**Exchange mặc định `""` là một exchange có sẵn** trong RabbitMQ, không phải “exchange không tồn tại”. Với default exchange, routing key là tên queue; test exchange không tồn tại phải dùng một **tên khác, duy nhất** chưa được khai báo.
+**The default exchange `""` is a built-in exchange** in RabbitMQ, not a "missing exchange". With the default exchange, the routing key is the queue name; tests for a nonexistent exchange must use a **distinct, undeclared exchange name**.
 
-## 3. Chuẩn bị môi trường test đáng tin cậy
+## 3. Setting Up a Reliable Test Environment
 
-### 3.1. Vì sao cần broker thật?
+### 3.1. Why Do You Need a Real Broker?
 
-Kiểm thử service bằng Mockito phù hợp để xác minh application đã gọi `RabbitTemplate` với exchange/routing key đúng. Nhưng mock **không thể tái hiện** chính xác:
+Testing services with Mockito is great for verifying that the application called `RabbitTemplate` with the expected exchange/routing key. However, mocks **cannot reproduce**:
 
-- `basic.return` được broker gửi **trước** confirm.
-- Confirm ACK cho publish unroutable.
-- `channel.close 404 NOT_FOUND` khi exchange không tồn tại.
-- Tính bất đồng bộ của channel shutdown, connection recovery.
-- Khác biệt giữa publisher confirm và consumer acknowledgment.
+- `basic.return` sent by the broker **before** the confirm.
+- Confirm ACK for an unroutable publish.
+- `channel.close 404 NOT_FOUND` when an exchange does not exist.
+- Asynchronous channel shutdown and connection recovery.
+- The distinction between publisher confirms and consumer acknowledgements.
 
-`TestRabbitTemplate` trong `spring-rabbit-test` có ích để test logic listener trực tiếp **không qua broker**, nhưng không thay thế bài kiểm thử protocol trong chủ đề này. Dùng **Testcontainers với RabbitMQ thật** hoặc một RabbitMQ integration-test broker có vòng đời được kiểm soát.
+`TestRabbitTemplate` in `spring-rabbit-test` helps test listener logic directly **without a broker**, but cannot replace protocol tests for this topic. Use **Testcontainers with real RabbitMQ** or a RabbitMQ integration-test broker with a controlled lifecycle.
 
-### 3.2. Thư viện cần có
+### 3.2. Required Libraries
 
-Với Maven/Gradle, nhóm dependency kiểm thử thường gồm:
+With Maven/Gradle, the test dependency set typically includes:
 
-| Dependency | Vai trò |
+| Dependency | Role |
 |---|---|
 | `spring-boot-starter-amqp` | Spring Rabbit, `RabbitTemplate`, `RabbitAdmin` |
 | `spring-boot-starter-test` | JUnit Jupiter, AssertJ, Spring Boot Test |
-| `org.testcontainers:junit-jupiter` | Tích hợp lifecycle Testcontainers với JUnit 5 |
-| `org.testcontainers:rabbitmq` | Container RabbitMQ; package class có thể khác ở Testcontainers 2.x |
-| `org.awaitility:awaitility` (tùy chọn) | Chờ điều kiện bất đồng bộ khi thực sự cần; không dùng `Thread.sleep` để “đồng bộ” test |
+| `org.testcontainers:junit-jupiter` | JUnit 5 lifecycle integration for Testcontainers |
+| `org.testcontainers:rabbitmq` | RabbitMQ container; class package differs in Testcontainers 2.x |
+| `org.awaitility:awaitility` (optional) | Wait on async conditions when truly needed; never use `Thread.sleep` to "sync" tests |
 
-Không cần đưa RabbitMQ test broker vào production. Các ví dụ sử dụng image minh họa `rabbitmq:4.1-management`; pin image/version phù hợp CI của tổ chức. Testcontainers cần Docker hoặc container runtime tương thích và một image có thể được tải ở môi trường kiểm thử.
+Never ship a RabbitMQ test broker to production. Examples use illustrative image `rabbitmq:4.1-management`; pin an image/version suitable for your organization's CI. Testcontainers requires Docker or a compatible container runtime and a pullable image in the test environment.
 
-### 3.3. Bật correlated publisher confirms và returns
+### 3.3. Enabling Correlated Publisher Confirms and Returns
 
-Với Spring Boot, cấu hình kiểm thử:
+With Spring Boot, test configuration:
 
 ```yaml
 spring:
@@ -139,13 +139,13 @@ spring:
       mandatory: true
 ```
 
-Ba thuộc tính có vai trò riêng:
+Each of the three properties has a distinct job:
 
-1. `publisher-confirm-type: correlated`: bật confirm mode và hạ tầng gắn kết quả với `CorrelationData`.
-2. `publisher-returns: true`: bật khả năng nhận returned messages ở `CachingConnectionFactory`.
-3. `template.mandatory: true`: yêu cầu broker trả message unroutable. Chỉ bật returns trên factory mà không bật mandatory thì **không** làm broker gửi `basic.return`.
+1. `publisher-confirm-type: correlated`: enables confirm mode and infrastructure binding outcomes to `CorrelationData`.
+2. `publisher-returns: true`: enables receiving returned messages on `CachingConnectionFactory`.
+3. `template.mandatory: true`: tells the broker to return unroutable messages. Enabling returns on the factory without `mandatory` will **not** cause the broker to send `basic.return`.
 
-Cấu hình Java tương đương:
+Equivalent Java configuration:
 
 ```java
 CachingConnectionFactory factory =
@@ -158,13 +158,13 @@ RabbitTemplate template = new RabbitTemplate(factory);
 template.setMandatory(true);
 ```
 
-Đây là minh họa **manual configuration**; nếu dùng Spring Boot auto-configuration, nên dùng các thuộc tính YAML phía trên hoặc cấu hình customizer nhất quán, **không** tạo thêm một template không được bean test sử dụng.
+This illustrates **manual configuration**; if using Spring Boot auto-configuration, use the YAML properties above or a consistent customizer—**do not** instantiate a second template unused by the test beans.
 
-**Không bật `channelTransacted=true` trên cùng publisher channel dùng confirms** để “chắc chắn hơn”: AMQP transaction mode và publisher confirm mode là hai cơ chế khác nhau, không dùng cùng channel. Test hiện tại tập trung vào confirms/returns.
+**Never enable `channelTransacted=true` on the same publisher channel used for confirms** to "be extra safe": AMQP transaction mode and publisher confirm mode are separate mechanisms and cannot share a channel. These tests focus on confirms/returns.
 
-### 3.4. Thực hành khai báo topology chính xác
+### 3.4. Declaring the Exact Test Topology
 
-Test sẽ tạo:
+The test creates:
 
 ```text
 RabbitMQ test broker
@@ -181,13 +181,13 @@ Publish:
   exchange=it.missing.<random>, routingKey="ok"      -> 404 NOT_FOUND
 ```
 
-Sử dụng một hậu tố ngẫu nhiên cho mỗi test để không đụng kết quả từ lần chạy khác. Không tạo queue có tên `absent` hoặc bất kỳ binding ngầm nào cho routing key `absent`. Không cấu hình alternate exchange trên exchange này.
+Use a random suffix per test to avoid collisions with other runs. Do not create a queue named `absent` or any implicit binding for routing key `absent`. Do not configure an alternate exchange on this exchange.
 
-## 4. Integration test có thể dùng làm khung tham khảo
+## 4. Reference Integration Test Skeleton
 
-Phần dưới trình bày một file kiểm thử Java với Spring Boot 3.x và Testcontainers 1.x. Các import trong code chỉ đưa những kiểu chính; IDE có thể tự thêm import `org.junit.jupiter.api.*`, `org.springframework.*`, `org.testcontainers.*` và `org.assertj.core.api.Assertions.assertThat`.
+Below is a Java test file using Spring Boot 3.x and Testcontainers 1.x. Imports cover key types; your IDE can auto-import `org.junit.jupiter.api.*`, `org.springframework.*`, `org.testcontainers.*`, and `org.assertj.core.api.Assertions.assertThat`.
 
-### 4.1. Bootstrap ứng dụng test và RabbitMQContainer
+### 4.1. Bootstrapping the Test App and RabbitMQContainer
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -244,8 +244,8 @@ class PublisherSignalsIT {
     @SpringBootConfiguration
     @EnableAutoConfiguration
     static class Bootstrap {
-        // Spring Boot tạo ConnectionFactory, RabbitTemplate,
-        // RabbitAdmin theo auto-configuration.
+        // Spring Boot creates ConnectionFactory, RabbitTemplate,
+        // and RabbitAdmin via auto-configuration.
     }
 
     @Autowired RabbitTemplate template;
@@ -293,23 +293,23 @@ class PublisherSignalsIT {
         return cd.getFuture().get(10, TimeUnit.SECONDS);
     }
 
-    // Test methods ở các mục tiếp theo nằm trong class này.
+    // Test methods in the following sections belong inside this class.
 }
 ```
 
-Điểm đáng chú ý:
+Key details:
 
-- `@DynamicPropertySource` lấy **host và mapped AMQP port** thực tế do Testcontainers cấp; không hard-code cổng localhost của container.
-- `RabbitAdmin.declareExchange/declarQueue/declareBinding` chạy trước publish. Không dùng auto-declared `@Bean DirectExchange` cho exchange đang muốn kiểm tra là “không tồn tại”.
-- `@AfterEach` chỉ dọn **queue/exchange do test sở hữu**. Với hệ thống CI chạy song song, suffix riêng giảm va chạm.
-- Chỉ tạo **một** `RabbitTemplate` được Boot cấu hình correlated confirms/returns. Không thay đổi global callback hay `mandatory` của template trong từng test vì các test có thể chạy song song.
-- `RabbitAdmin` tồn tại khi Rabbit auto-configuration và auto-declaration được bật. Nếu dự án tắt `spring.rabbitmq.dynamic` hoặc thay auto-configuration, hãy tạo/inject admin tường minh trong test.
+- `@DynamicPropertySource` retrieves the actual **host and mapped AMQP port** provided by Testcontainers; never hardcode localhost container ports.
+- `RabbitAdmin.declareExchange/declareQueue/declareBinding` runs before publishing. Never register an auto-declared `@Bean DirectExchange` for the exchange you intend to verify as "missing".
+- `@AfterEach` deletes only the **queue/exchange owned by the test**. In parallel CI runs, unique suffixes minimize collisions.
+- Create only **one** `RabbitTemplate` configured by Boot with correlated confirms/returns. Never mutate global callbacks or `mandatory` on the shared template inside individual tests, as tests may run concurrently.
+- `RabbitAdmin` exists when Rabbit auto-configuration and auto-declaration are enabled. If the project disables `spring.rabbitmq.dynamic` or replaces auto-configuration, declare/inject `RabbitAdmin` explicitly in the test.
 
-**Lưu ý Testcontainers phiên bản:** Import `org.testcontainers.containers.RabbitMQContainer` thuộc Testcontainers 1.x; ở Testcontainers 2.x container module/class đã có thay đổi package. Chọn một thế hệ Testcontainers nhất quán với phần dependency của dự án trước khi biên dịch.
+**Testcontainers version note:** `org.testcontainers.containers.RabbitMQContainer` belongs to Testcontainers 1.x; in Testcontainers 2.x, the module/class package changed. Align your Testcontainers major version with your project dependencies before compiling.
 
-### 4.2. Test A — exchange và routing key hợp lệ
+### 4.2. Test A — Valid Exchange and Routing Key
 
-Thêm vào `PublisherSignalsIT`:
+Add to `PublisherSignalsIT`:
 
 ```java
 @Test
@@ -326,17 +326,17 @@ void routablePublishGetsAckAndNoReturn() throws Exception {
 }
 ```
 
-Ba assertion độc lập:
+Three independent assertions:
 
-1. **ACK confirm**: broker đã xác nhận publish.
-2. **Không có return**: không bị broker trả lại do unroutable.
-3. **Nhận được message từ queue đích**: topology thực sự đưa message tới queue dự kiến.
+1. **Confirm ACK**: the broker confirmed the publish.
+2. **No return**: not returned by the broker as unroutable.
+3. **Message retrieved from target queue**: topology actually delivered the message to the expected queue.
 
-Nếu consumer ứng dụng khác cũng đang đọc cùng queue test, assertion số 3 có thể thất bại vì **consumer đã lấy message**. Do đó dùng queue riêng, không gắn `@RabbitListener` cạnh tranh, và không kiểm tra một production queue đang có consumer thật.
+If another application consumer also reads from the test queue, assertion 3 can fail because **that consumer stole the message**. Use isolated queues, attach no competing `@RabbitListener`, and never test against a production queue with active consumers.
 
-`receiveAndConvert(queue, 3_000)` là test-only pull để quan sát message. Nó không đại diện cho một consumer nghiệp vụ commit DB, và việc lấy message có thể ACK/loại message khỏi queue tùy API/configuration.
+`receiveAndConvert(queue, 3_000)` is a test-only pull for inspecting the message. It does not represent a business consumer committing a DB transaction, and pulling the message ACKs/removes it from the queue depending on API/config.
 
-### 4.3. Test B — mandatory return khi không có binding khớp
+### 4.3. Test B — Mandatory Return When No Binding Matches
 
 ```java
 @Test
@@ -346,10 +346,10 @@ void unroutableMandatoryGetsAckAndReturn() throws Exception {
 
     CorrelationData.Confirm confirm = awaitConfirm(cd);
 
-    // Broker đã xử lý publish, nên có thể ACK.
+    // Broker processed the publish, so it may ACK.
     assertThat(confirm.isAck()).isTrue();
 
-    // Nhưng không queue nào nhận message.
+    // Yet no queue received the message.
     var returned = cd.getReturn();
     assertThat(returned).isNotNull();
     assertThat(returned.getReplyCode()).isEqualTo(312);
@@ -357,16 +357,16 @@ void unroutableMandatoryGetsAckAndReturn() throws Exception {
     assertThat(returned.getExchange()).isEqualTo(exchange);
     assertThat(returned.getRoutingKey()).isEqualTo("absent");
 
-    // Queue chỉ có binding key "ok".
+    // Queue only has binding key "ok".
     assertThat(template.receive(queue, 200)).isNull();
 }
 ```
 
-**Vì sao test chờ confirm trước rồi mới đọc return?** Với **correlated confirms + returns** được cấu hình đúng, Spring AMQP bảo đảm `CorrelationData.getReturn()` được gắn **trước khi** confirm future hoàn thành với ACK cho message returned (miễn điều kiện callback được tuân thủ). Vì vậy `awaitConfirm(cd)` là một rào chờ hợp lệ; test không cần `Thread.sleep(1000)` để “cho return chạy kịp”.
+**Why does the test await the confirm first before reading the return?** With **correlated confirms + returns** properly configured, Spring AMQP ensures `CorrelationData.getReturn()` is populated **before** the confirm future completes with ACK for the returned message (provided callback rules are honored). Thus `awaitConfirm(cd)` is a valid barrier; the test does not need `Thread.sleep(1000)` to "let the return arrive".
 
-RabbitMQ quy định `basic.return` của message unroutable có `mandatory=true` được gửi **trước** publisher confirm. Một **confirm ACK vẫn hợp lệ** sau NO_ROUTE vì broker đã xác định publish không thể định tuyến.
+RabbitMQ specifies that `basic.return` for an unroutable message with `mandatory=true` is sent **before** the publisher confirm. A **confirm ACK remains valid** after `NO_ROUTE` because the broker processed the publish and determined it was unroutable.
 
-### 4.4. Test C — gửi tới exchange không tồn tại
+### 4.4. Test C — Sending to a Nonexistent Exchange
 
 ```java
 @Test
@@ -387,33 +387,33 @@ void missingExchangeCausesFailureNotMandatoryReturn() throws Exception {
     }
 
     if (!synchronousFailure) {
-        // Kết quả lỗi có thể đến bất đồng bộ khi broker đóng channel.
+        // Failure may arrive asynchronously when the broker closes the channel.
         CorrelationData.Confirm confirm =
                 cd.getFuture().get(10, TimeUnit.SECONDS);
         assertThat(confirm.isAck()).isFalse();
-        // getReason() có thể chứa thông tin channel closure
-        // nhưng không bắt buộc cùng một chuỗi ở mọi version.
+        // getReason() may contain channel closure details
+        // but is not guaranteed to be the exact same string across versions.
     }
 
-    // Thiếu exchange không phải trường hợp basic.return(NO_ROUTE).
+    // A missing exchange is not a basic.return(NO_ROUTE) case.
     assertThat(cd.getReturn()).isNull();
 }
 ```
 
-Tại RabbitMQ, exchange không tồn tại dẫn tới `404 NOT_FOUND` và đóng **channel** đang publish. Với Spring AMQP, negative confirm do framework tạo có thể mang `reason` mô tả channel close. Một số hoàn cảnh lỗi có thể ném exception đồng bộ; test trên cho phép cả hai hình thức trong môi trường đã định nghĩa.
+In RabbitMQ, a missing exchange triggers `404 NOT_FOUND` and closes the publishing **channel**. In Spring AMQP, the framework-generated negative confirm may include a `reason` describing the channel closure. Some conditions may throw synchronously; the test above accepts either form in a well-defined test environment.
 
-**Quan trọng:** Không nên catch mọi `Exception` rồi coi là “test đã pass”, vì như vậy cả lỗi kết nối, timeout do test sai cấu hình và lỗi code khác cũng bị che đi. Test cần phân biệt:
+**Important:** Never catch generic `Exception` and treat it as "test passed", as that masks connection errors, misconfigured test timeouts, and unrelated code bugs. Tests must distinguish:
 
-- Đường lỗi đồng bộ thuộc kiểu AMQP client failure.
-- Hoặc đường lỗi bất đồng bộ có negative confirm trong deadline hữu hạn.
-- **Không** có mandatory return.
-- Nếu test cần kiểm tra chính xác `404 NOT_FOUND`, quan sát shutdown signal hoặc server logs và kiểm tra `replyCode` của channel exception trong một integration test riêng.
+- Synchronous failure of an AMQP client error type.
+- Or asynchronous failure delivering a negative confirm within a bounded deadline.
+- **No** mandatory return.
+- If the test must assert exact `404 NOT_FOUND`, observe the shutdown signal or server logs and inspect `replyCode` on the channel exception in a dedicated integration test.
 
-Một số phiên bản client có thể làm kết quả của `CompletableFuture` hoàn tất theo cách riêng hoặc báo exception khi connection bị lỗi cùng lúc; hãy phân biệt tình huống đó với một exchange thực sự chưa khai báo thay vì nới lỏng assertion đến mức mọi lỗi đều được chấp nhận.
+Some client versions may complete the `CompletableFuture` differently or throw exceptions when the connection drops simultaneously; distinguish that from a genuinely undeclared exchange rather than loosening assertions to accept any failure.
 
-### 4.5. Test D — không bật mandatory: ACK có thể đi cùng message bị drop
+### 4.5. Test D — Without Mandatory: ACK Can Accompany a Dropped Message
 
-Vì `template` của test đang dùng `mandatory=true`, tạo **template thứ hai chỉ dùng trong test** để không thay đổi trạng thái toàn cục:
+Because the test `template` uses `mandatory=true`, create a **second test-only template** so global state is unchanged:
 
 ```java
 @Test
@@ -433,11 +433,11 @@ void unroutableWithoutMandatoryCanAckWithoutReturn() throws Exception {
 }
 ```
 
-Khi exchange tồn tại và không có binding phù hợp, RabbitMQ có thể **discard message** nếu `mandatory=false` và không có alternate exchange. Publisher confirm ACK vẫn không biểu thị đã vào một queue. Đây là một negative control giúp phát hiện cấu hình mandatory/returns bị thiếu trong ứng dụng.
+When an exchange exists with no matching binding, RabbitMQ can **discard the message** if `mandatory=false` and no alternate exchange exists. Publisher confirm ACK still does not mean it entered a queue. This serves as a negative control to catch missing `mandatory`/returns configuration in an application.
 
-### 4.6. Test E — template tiếp tục publish sau channel error
+### 4.6. Test E — Template Continues Publishing After a Channel Error
 
-Sau lỗi `404`, **channel cũ không thể tiếp tục sử dụng**. `CachingConnectionFactory` thường quản lý channel mới khi publish tiếp; ta có thể kiểm chứng rằng ứng dụng không bị “hỏng vĩnh viễn” chỉ vì một publish sai tên exchange.
+After a `404` error, **the old channel can no longer be used**. `CachingConnectionFactory` typically provisions a fresh channel on subsequent publishes; we can verify the application does not become "permanently wedged" just because one publish targeted a wrong exchange name.
 
 ```java
 @Test
@@ -450,7 +450,7 @@ void validPublishWorksAfterMissingExchangeFailure() throws Exception {
         template.convertAndSend(missing, "ok", "bad", bad);
         assertThat(awaitConfirm(bad).isAck()).isFalse();
     } catch (AmqpException expected) {
-        // Channel đã gặp lỗi giao thức.
+        // Channel hit a protocol error.
     }
 
     CorrelationData good =
@@ -463,55 +463,55 @@ void validPublishWorksAfterMissingExchangeFailure() throws Exception {
 }
 ```
 
-Không kiểm tra “cùng một physical channel vẫn hoạt động”, vì channel đã đóng theo protocol. Mục tiêu là **connection factory/template có thể phục hồi bằng channel phù hợp** và những lần gửi hợp lệ sau không bị lỗi dây chuyền.
+Do not assert that "the exact same physical channel still works", because the protocol closes that channel. The goal is verifying **the connection factory/template recovers using a valid channel** and subsequent valid sends do not suffer cascading failures.
 
-## 5. Quan sát lỗi 404 qua channel/connection shutdown
+## 5. Observing 404 Errors via Channel/Connection Shutdown
 
-`CorrelationData.Confirm.getReason()` có thể mô tả một NACK do Spring framework phát sinh sau channel shutdown, nhưng test không nên phụ thuộc vào một substring cố định như `"404 NOT_FOUND"` ở tất cả Spring/RabbitMQ versions.
+`CorrelationData.Confirm.getReason()` may describe a NACK synthesized by the Spring framework after channel shutdown, yet tests should not hardcode a fixed substring like `"404 NOT_FOUND"` across all Spring/RabbitMQ versions.
 
-Khi cần xác nhận **đúng mã lỗi protocol**, thêm observer chỉ dành cho test/diagnostics hoặc dùng log phía broker:
+When you need to verify the **exact protocol error code**, attach a test/diagnostics-only observer or inspect broker logs:
 
 ```java
-CachingConnectionFactory cf = /* Bean của application */;
+CachingConnectionFactory cf = /* Application bean */;
 cf.addConnectionListener(new ConnectionListener() {
     @Override
     public void onCreate(Connection connection) {
-        // Không thay đổi connection ở đây.
+        // Do not mutate connection here.
     }
 
     @Override
     public void onShutDown(ShutdownSignalException signal) {
-        // Ghi nhận structured signal: reply code, classId, methodId...
-        // Không block callback thread.
+        // Record structured signal: reply code, classId, methodId...
+        // Do not block the callback thread.
     }
 });
 ```
 
-Import minh họa: `org.springframework.amqp.rabbit.connection.CachingConnectionFactory`, `org.springframework.amqp.rabbit.connection.ConnectionListener`, `org.springframework.amqp.rabbit.connection.Connection` và `com.rabbitmq.client.ShutdownSignalException`.
+Illustrative imports: `org.springframework.amqp.rabbit.connection.CachingConnectionFactory`, `org.springframework.amqp.rabbit.connection.ConnectionListener`, `org.springframework.amqp.rabbit.connection.Connection`, and `com.rabbitmq.client.ShutdownSignalException`.
 
-**Phân biệt:** `ShutdownSignalException` là tín hiệu channel/connection đóng, không phải `ReturnedMessage`. Broker logs thường hiển thị **`NOT_FOUND - no exchange '...' in vhost '...'`** với channel error. Nếu ứng dụng cần assertion chặt về `404`, có thể dùng chính signal của RabbitMQ client và đối chiếu `AMQP.Channel.Close.replyCode` thay vì so sánh toàn bộ text thay đổi theo version.
+**Distinction:** `ShutdownSignalException` is a channel/connection closure signal, not a `ReturnedMessage`. Broker logs typically show **`NOT_FOUND - no exchange '...' in vhost '...'`** for the channel error. If your application needs strict assertions on `404`, inspect the RabbitMQ client's signal directly and match `AMQP.Channel.Close.replyCode` instead of comparing full text messages that vary across versions.
 
-Không biến test lỗi exchange thành bài test service restart: một channel bị đóng theo protocol **không nhất thiết đóng toàn bộ connection**. Các channel hợp lệ khác có thể tiếp tục hoạt động.
+Do not turn an exchange error test into a service-restart test: a channel closed by a protocol error **does not necessarily close the entire connection**. Other valid channels can keep operating.
 
-## 6. Thiết kế test không flaky: đồng bộ hóa bằng tín hiệu thật
+## 6. Designing Non-Flaky Tests: Synchronizing on Real Signals
 
-### 6.1. Đừng dùng Thread.sleep để chờ return
+### 6.1. Do Not Use Thread.sleep to Wait for Returns
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 rabbitTemplate.convertAndSend(exchange, "absent", payload, cd);
-Thread.sleep(500); // Hy vọng broker đã trả result
+Thread.sleep(500); // Hoping the broker already returned a result
 assertThat(cd.getReturn()).isNotNull();
 ```
 
-Máy CI chậm, mạng lag hoặc broker đang bận có thể khiến 500 ms không đủ; test thất bại không ổn định. Ngược lại, ngủ 5 giây cho mọi test làm suite rất chậm mà vẫn không có bảo đảm.
+Slow CI machines, network lag, or broker load can make 500 ms insufficient, causing intermittent failures. Conversely, sleeping 5 seconds in every test bloats the suite while still guaranteeing nothing.
 
-Dùng `cd.getFuture().get(timeout, unit)` để chờ publisher confirm, rồi kiểm tra return vì **có thứ tự return-before-confirm** trong cấu hình tương ứng. Với điều kiện khác không có correlation, dùng `CompletableFuture`/`CountDownLatch` cho callback hoặc `Awaitility` chờ điều kiện quan sát được.
+Use `cd.getFuture().get(timeout, unit)` to wait for the publisher confirm, then check the return because of the **return-before-confirm ordering** in this configuration. For uncorrelated conditions, use `CompletableFuture`/`CountDownLatch` in callbacks or `Awaitility` on observable state.
 
-### 6.2. CorrelationData ID phải độc lập cho mỗi publish
+### 6.2. CorrelationData ID Must Be Unique per Publish
 
-`CorrelationData` nên có ID riêng để phân biệt các publish cùng lúc:
+`CorrelationData` needs a distinct ID to differentiate concurrent publishes:
 
 ```java
 String publishId = UUID.randomUUID().toString();
@@ -522,49 +522,49 @@ CorrelationData.Confirm result = cd.getFuture()
         .get(10, TimeUnit.SECONDS);
 ```
 
-Không tạo lại cùng một `CorrelationData` object cho nhiều message đang outstanding. Với business retry của **cùng một sự kiện**, có thể giữ **business event ID** cố định nhưng tạo **publish attempt correlation ID** mới cho từng lần thử:
+Never reuse the same `CorrelationData` object across multiple outstanding messages. When retrying **the same business event**, keep the **business event ID** fixed while generating a new **publish attempt correlation ID** per attempt:
 
 ```text
-eventId:         order-123-event-7       (giữ nguyên qua retry)
-attemptId:       order-123-event-7/a1    (mỗi lần publish khác nhau)
+eventId:         order-123-event-7       (kept stable across retries)
+attemptId:       order-123-event-7/a1    (unique per publish attempt)
 attemptId:       order-123-event-7/a2
-RabbitMQ messageId/header eventId:       giữ eventId ổn định
+RabbitMQ messageId/header eventId:       keep eventId stable
 CorrelationData.id:                      attemptId
 ```
 
-Nhờ vậy logs và metrics có thể kết nối các lần publish mà không nhầm kết quả ACK/NACK của attempt cũ với attempt mới.
+Logs and metrics can then correlate retry attempts without confusing ACK/NACK results from an older attempt with a newer attempt.
 
-### 6.3. Không sửa shared RabbitTemplate giữa các test
+### 6.3. Do Not Mutate a Shared RabbitTemplate Between Tests
 
-`RabbitTemplate.setMandatory(...)` và `setReturnsCallback(...)` thay đổi cấu hình của bean. Nếu hai test chạy song song và cùng thay đổi template, một test đang chờ returned message có thể bị test khác tắt mandatory giữa chừng.
+`RabbitTemplate.setMandatory(...)` and `setReturnsCallback(...)` mutate bean configuration. If two tests run in parallel and mutate the same template, a test awaiting a returned message may have `mandatory` disabled underneath it by another test.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng template **bất biến về cấu hình trong suốt bài test**.
-- Nếu cần negative control, tạo template riêng với cùng `ConnectionFactory` như test D.
-- Mỗi test tự sở hữu exchange, queue, binding và ID.
-- Không dùng một queue chung có listener khác tiêu thụ message để chứng minh routing.
-- Không chạy `@DirtiesContext` vô cớ sau mỗi test; chỉ reset context khi test thực sự sửa hạ tầng Spring khó hoàn nguyên.
+- Keep template configuration **immutable throughout tests**.
+- If a negative control is needed, construct a separate template sharing the `ConnectionFactory`, as in Test D.
+- Let each test own its own exchange, queue, binding, and IDs.
+- Never share a queue consumed by another listener to prove routing.
+- Avoid gratuitous `@DirtiesContext` after every test; only reset the context when a test mutates Spring infrastructure in a way that cannot be isolated cleanly.
 
-### 6.4. Giới hạn timeout, tránh treo test
+### 6.4. Bound Timeouts to Prevent Hung Tests
 
-Một test có thể timeout vì broker down hoặc pipeline confirm chưa được cấu hình. Hãy dùng thời hạn hữu hạn (ví dụ 10 giây trong lab) và giữ diagnostic context: tên exchange, routing key, correlation ID, broker endpoint/vhost, connection/channel error và pending confirms.
+A test can time out if the broker is down or confirm wiring is misconfigured. Use bounded deadlines (e.g., 10 seconds in lab tests) and capture diagnostic context: exchange name, routing key, correlation ID, broker endpoint/vhost, connection/channel errors, and pending confirms.
 
-**Timeout không bằng negative confirm.** Không được viết:
+**Timeout does not equal negative confirm.** Never write:
 
 ```java
 try {
     cd.getFuture().get(10, TimeUnit.SECONDS);
 } catch (TimeoutException ignored) {
-    // Sai: coi timeout là broker NACK.
+    // Wrong: treating timeout as a broker NACK.
 }
 ```
 
-Thay vào đó, test phải **fail có diagnostic**; ứng dụng production thì chuyển publish sang trạng thái **UNKNOWN/RETRYABLE**, giữ event ID và xử lý bằng retry/idempotency.
+Instead, tests must **fail with diagnostics**; production applications transition the publish to **UNKNOWN/RETRYABLE**, preserve the event ID, and recover via retry/idempotency.
 
-## 7. ReturnsCallback và ConfirmCallback trong ứng dụng thật
+## 7. ReturnsCallback and ConfirmCallback in Real Applications
 
-Bên cạnh `CorrelationData.getFuture()` và `getReturn()`, `RabbitTemplate` còn có callbacks để ghi metrics và quan sát tập trung:
+Alongside `CorrelationData.getFuture()` and `getReturn()`, `RabbitTemplate` supports callbacks for centralized metrics and observability:
 
 ```java
 @Configuration
@@ -576,7 +576,7 @@ public class PublisherSignalLogging {
         template.setMandatory(true);
 
         template.setReturnsCallback(returned -> {
-            // Không block; ghi metric + log metadata an toàn.
+            // Do not block; record metric + log safe metadata.
             log.warn("unroutable exchange={} routingKey={} code={} reason={}",
                     returned.getExchange(),
                     returned.getRoutingKey(),
@@ -595,180 +595,179 @@ public class PublisherSignalLogging {
 }
 ```
 
-Trong ví dụ, `log` là SLF4J logger đã được khai báo trong class. Để dùng callbacks, vẫn phải bật `publisher-confirm-type=correlated`, `publisher-returns=true` trên connection factory và `mandatory=true` trên template. Mỗi template chỉ hỗ trợ **một** `ReturnsCallback` và **một** `ConfirmCallback`; nếu nhiều thành phần muốn quan sát, nên fan-out trong callback điều phối thay vì để từng service ghi đè callback.
+In this snippet, `log` is an SLF4J logger declared on the class. To use these callbacks, you still must enable `publisher-confirm-type=correlated` and `publisher-returns=true` on the connection factory, and `mandatory=true` on the template. Each template supports only **one** `ReturnsCallback` and **one** `ConfirmCallback`; if multiple components need notifications, fan out inside a coordinating callback rather than letting services overwrite each other.
 
-Callbacks **không nên thực hiện tác vụ chậm** như DB write blocking, network request hay chờ một publish confirm khác. Hành vi của returned-message sequencing còn phụ thuộc callback không bị block quá lâu; Spring AMQP có quy tắc xử lý callback (bao gồm giới hạn khoảng 60 giây trong tài liệu) để tránh confirm bị giữ vô hạn.
+Callbacks **must not perform slow operations** such as blocking DB writes, network calls, or waiting on another publish confirm. Returned-message sequencing also relies on callbacks not blocking for long; Spring AMQP applies callback timeout rules (including a ~60-second limit noted in docs) to avoid stalling confirms indefinitely.
 
-**Nguồn sự thật cho một publish attempt** nên được kết hợp:
+**Source of truth for a publish attempt** should combine signals:
 
 ```text
 send exception?
-    | yes  -> FAILED / UNKNOWN, phân loại loại lỗi
+    | yes  -> FAILED / UNKNOWN, classify error type
     | no
     v
-publisher confirm đến?
-    | no   -> UNKNOWN, retry có idempotency
-    | nack -> FAILED / retry theo reason
+publisher confirm arrived?
+    | no   -> UNKNOWN, retry with idempotency
+    | nack -> FAILED / retry per reason
     | ack
     v
-CorrelationData.getReturn() có message?
-    | yes  -> UNROUTABLE, không đánh dấu delivered
-    | no   -> ACCEPTED_BY_BROKER theo routing policy
+CorrelationData.getReturn() has message?
+    | yes  -> UNROUTABLE, do not mark delivered
+    | no   -> ACCEPTED_BY_BROKER per routing policy
 ```
 
-Không gọi trạng thái cuối `DELIVERED_TO_CONSUMER` nếu chỉ có publisher confirm. Broker đã nhận chưa có nghĩa `@RabbitListener` đã xử lý.
+Never assign a final state of `DELIVERED_TO_CONSUMER` from a publisher confirm alone. Broker acceptance does not mean `@RabbitListener` processed the message.
 
-## 8. Những tình huống bổ sung cần kiểm tra
+## 8. Additional Edge Cases to Verify
 
-### 8.1. Alternate exchange thay đổi kết quả mandatory
+### 8.1. Alternate Exchanges Change Mandatory Outcomes
 
-Một direct exchange có thể được cấu hình alternate exchange (AE). Khi routing key không khớp binding chính nhưng AE route được, message có thể vào **queue fallback**; lúc đó test “missing binding = NO_ROUTE” không còn đúng như topology tối giản.
+A direct exchange can be configured with an alternate exchange (AE). When a routing key misses primary bindings yet the AE routes it, the message enters a **fallback queue**; in that case, "missing binding = NO_ROUTE" no longer holds as in a minimal topology.
 
-Trong integration tests, hãy xác định AE có tồn tại hay không. Đừng gọi `NO_ROUTE` một cách máy móc chỉ vì không nhìn thấy binding ở exchange chính. Có thể viết test riêng cho fallback queue: confirm ACK, không return, message nằm ở fallback queue.
+In integration tests, know whether an AE is configured. Do not assume `NO_ROUTE` mechanically just because no binding appears on the primary exchange. Write a dedicated test for the fallback queue: confirm ACK, no return, and the message lands in the fallback queue.
 
-### 8.2. Không có consumer vẫn có thể publish thành công
+### 8.2. Publishing Can Succeed Even with Zero Consumers
 
-Một durable queue tồn tại và binding đúng dù **không có consumer online** vẫn có thể nhận message. Publisher confirm ACK không chờ `@RabbitListener` ACK message.
+A durable queue that exists with a valid binding can still accept messages even when **zero consumers are online**. Publisher confirm ACK does not wait for `@RabbitListener` to ACK the message.
 
 ```text
-exchange -> queue (ready=1, consumer=0)  vẫn có thể confirm ACK
+exchange -> queue (ready=1, consumer=0)  can still confirm ACK
 ```
 
-Test không nên dùng “không có listener” làm điều kiện để giả lập unroutable. **Unroutable** là không có **queue đích phù hợp**, không phải queue có consumer bị tắt.
+Tests must not use "no listener running" to simulate unroutable messages. **Unroutable** means no matching **destination queue**, not a queue whose consumers are offline.
 
-### 8.3. Không tìm thấy queue khác với không tìm thấy exchange
+### 8.3. Missing Queue Differs from Missing Exchange
 
-Khi publish tới **default exchange `""`**, routing key là tên queue. Nếu queue này không tồn tại, default exchange vẫn **tồn tại**, và với `mandatory=true` publish thường trở thành trường hợp **NO_ROUTE**.
+When publishing to the **default exchange `""`**, the routing key is the queue name. If that queue does not exist, the default exchange still **exists**, so with `mandatory=true` the publish normally becomes **`NO_ROUTE`**.
 
-Ngược lại, publish tới **tên exchange không tồn tại** gây channel exception. Phải dùng đúng đích để phân biệt hai trường hợp khi test.
+Conversely, publishing to a **nonexistent exchange name** triggers a channel exception. Target the right destination in tests to distinguish the two cases.
 
-### 8.4. Producer network outage có thể tạo unknown outcome
+### 8.4. Producer Network Outages Can Create Unknown Outcomes
 
-Nếu kết nối bị cắt sau khi broker đã nhận message nhưng trước khi publisher nhận confirm, message có thể đã đến queue mặc dù `getFuture()` timeout hoặc framework báo channel/connection failure. Khi retry, message có thể bị gửi **lần thứ hai**.
+If the connection drops after the broker accepted the message but before the publisher receives the confirm, the message may already be in the queue even though `getFuture()` times out or the framework reports a channel/connection failure. On retry, the message may be sent a **second time**.
 
-Do đó:
+Therefore:
 
-- Giữ business `eventId` ổn định.
-- Consumer idempotent bằng unique key/DB transaction.
-- Sử dụng outbox bền vững nếu ý định publish cần tồn tại qua process crash.
-- Không viết test “timeout chắc chắn không có message trong queue”; đó là một giả định không an toàn.
+- Keep the business `eventId` stable.
+- Make consumers idempotent via unique keys/DB transactions.
+- Use a durable outbox if publish intent must survive process crashes.
+- Never write tests asserting "a timeout guarantees no message entered the queue"; that assumption is unsafe.
 
-### 8.5. Test publisher NACK không giống test NO_ROUTE
+### 8.5. Testing Publisher NACK Is Not Testing NO_ROUTE
 
-Broker-generated publisher NACK là tình huống khác và thường hiếm hơn; không thể tạo nó một cách tin cậy chỉ bằng routing key không khớp. Với unroutable mandatory message, broker **thường vẫn confirm ACK** sau `basic.return`.
+Broker-generated publisher NACKs are a distinct and rarer condition; you cannot reliably trigger one simply with an unmatched routing key. For unroutable mandatory messages, the broker **still normally confirms ACK** after `basic.return`.
 
-Muốn test business logic khi NACK mà không cần gây hỏng broker thật, có thể **unit test hàm phân loại kết quả** bằng dữ liệu `Confirm(false, reason)` giả lập; song integration test vẫn cần kiểm tra các protocol cases thật.
+To test business logic for NACKs without breaking a real broker, you can **unit test the outcome classifier** using synthetic `Confirm(false, reason)` inputs, while still keeping integration tests for real protocol paths.
 
-## 9. Bài tập thực hành theo cấp độ
+## 9. Progressive Practice Exercises
 
-### Bài 1 — Xác minh broker ACK của publish hợp lệ
+### Exercise 1 — Verify Broker ACK for a Valid Publish
 
-Dùng exchange direct, queue và binding như mục 4. Publish với routing key `ok`. Chờ confirm bằng future, xác nhận `ack=true`, `return=null` và queue thực sự chứa payload. Không sử dụng listener cạnh tranh trên queue test.
+Use the direct exchange, queue, and binding from section 4. Publish with routing key `ok`. Await the confirm via future, assert `ack=true`, `return=null`, and the queue actually holds the payload. Attach no competing listener on the test queue.
 
-### Bài 2 — Chứng minh ACK không có nghĩa đã vào queue
+### Exercise 2 — Prove ACK Does Not Mean Queued
 
-Publish tới exchange đang tồn tại với routing key `absent` và `mandatory=true`. Assert **ACK và returned message đồng thời**; reply code `312`, text `NO_ROUTE`, queue đích rỗng.
+Publish to an existing exchange with routing key `absent` and `mandatory=true`. Assert **both ACK and returned message simultaneously**: reply code `312`, text `NO_ROUTE`, and empty target queue.
 
-### Bài 3 — Tắt mandatory
+### Exercise 3 — Disable Mandatory
 
-Dùng một `RabbitTemplate` riêng với `setMandatory(false)`, cùng exchange nhưng key không có binding. Chờ confirm, xác nhận ACK, không có return và queue không có message. Giải thích vì sao test này không được dùng để đánh dấu gửi thành công theo yêu cầu nghiệp vụ.
+Use a dedicated `RabbitTemplate` with `setMandatory(false)`, same exchange, and an unbound key. Await confirm, assert ACK, no return, and empty queue. Explain why this test must never be used to mark business delivery as successful.
 
-### Bài 4 — Exchange không tồn tại
+### Exercise 4 — Nonexistent Exchange
 
-Publish tới exchange có tên duy nhất chưa được khai báo. Xác minh thất bại đồng bộ hoặc negative confirm, không có returned message, server logs hoặc shutdown signal chỉ ra `404 NOT_FOUND`. Đừng kỳ vọng `NO_ROUTE`.
+Publish to a unique undeclared exchange name. Verify synchronous failure or negative confirm, no returned message, and server logs or shutdown signal indicating `404 NOT_FOUND`. Do not expect `NO_ROUTE`.
 
-### Bài 5 — Phục hồi sau channel close
+### Exercise 5 — Recovery After Channel Close
 
-Ngay sau bài 4, dùng cùng RabbitTemplate publish tới exchange hợp lệ. Xác nhận ACK và queue nhận message. Diễn giải rằng **channel mới** có thể được sử dụng; channel cũ đã đóng.
+Immediately after Exercise 4, use the same `RabbitTemplate` to publish to a valid exchange. Verify ACK and queue delivery. Explain that a **new channel** can be used while the old channel closed.
 
-### Bài 6 — Default exchange
+### Exercise 6 — Default Exchange
 
-Publish vào exchange `""` với routing key là tên queue tồn tại: phải route. Publish vào exchange `""` với routing key là tên queue không tồn tại và mandatory: kiểm tra NO_ROUTE, không phải exchange error.
+Publish to exchange `""` with a routing key matching an existing queue: must route. Publish to exchange `""` with a nonexistent queue name and `mandatory=true`: verify `NO_ROUTE`, not an exchange error.
 
-### Bài 7 — Alternate exchange
+### Exercise 7 — Alternate Exchange
 
-Tạo exchange chính có AE và fallback queue. Publish với routing key không khớp binding chính nhưng được AE định tuyến. Quan sát ACK, không return và message ở fallback queue; so sánh với bài 2.
+Declare a primary exchange with an AE and a fallback queue. Publish with a routing key missing primary bindings yet routed by the AE. Observe ACK, no return, and the message in the fallback queue; compare with Exercise 2.
 
-### Bài 8 — Timeout và idempotency
+### Exercise 8 — Timeout and Idempotency
 
-Trong lab cô lập, cắt kết nối hoặc chặn confirm sau publish để mô phỏng **unknown outcome**. Xác nhận ứng dụng không coi timeout là NACK; khi retry cùng event ID, consumer có cơ chế chống xử lý trùng.
+In an isolated lab, cut the connection or block confirms after publish to simulate an **unknown outcome**. Verify the application does not treat timeout as NACK; when retrying with the same event ID, the consumer prevents duplicate processing.
 
-### Bài 9 — Song song nhiều publish attempts
+### Exercise 9 — Concurrent Publish Attempts
 
-Gửi đồng thời 100 message với mỗi lần một `CorrelationData` riêng. Xác nhận kết quả được ghép theo correlation ID; không dùng một biến `lastConfirm` chung. Nếu có một vài routing key không hợp lệ, chỉ những correlation IDs tương ứng có returned message.
+Send 100 messages concurrently, each with its own `CorrelationData`. Verify results correlate by correlation ID rather than a shared `lastConfirm` variable. When a few routing keys are invalid, only those matching correlation IDs receive a returned message.
 
-### Bài 10 — Báo cáo quan sát hệ thống
+### Exercise 10 — System Observability Report
 
-Đếm `publisher_ack_total`, `publisher_nack_total`, `publisher_return_total`, `publisher_confirm_timeout_total`, `channel_close_404_total`; log exchange/routing key, correlation ID, broker/vhost và loại lỗi. So sánh metrics với queue ready, message counts và broker logs để chứng minh không trộn unroutable với missing exchange.
+Count `publisher_ack_total`, `publisher_nack_total`, `publisher_return_total`, `publisher_confirm_timeout_total`, and `channel_close_404_total`; log exchange/routing key, correlation ID, broker/vhost, and error type. Cross-check metrics against queue ready depth, message counts, and broker logs to prove unroutable messages and missing exchanges are never conflated.
 
-**Tiêu chí đạt:** Test có broker thật, từng kịch bản độc lập, không `sleep` cố định, phân biệt confirm với return và channel failure, không xem ACK là consumer success, và có đường retry/idempotency khi kết quả publish không chắc chắn.
+**Passing criteria:** Tests run against a real broker, scenarios are isolated, no fixed `sleep` calls are used, confirms are distinguished from returns and channel failures, ACKs are never treated as consumer success, and retry/idempotency covers indeterminate publish outcomes.
 
-## 10. Checklist cho pull request
+## 10. Pull Request Checklist
 
-Trước khi merge thay đổi liên quan publisher RabbitMQ, nên xác minh:
+Before merging changes involving RabbitMQ publishers, verify:
 
-- [ ] Có integration test **routable → ACK + no return + queue receives message**.
-- [ ] Có integration test **unroutable mandatory → ACK + NO_ROUTE**.
-- [ ] Có integration test **missing exchange → channel failure/404; không có return**.
-- [ ] Test dùng queue/exchange riêng và không có consumer cạnh tranh.
-- [ ] `publisher-confirm-type=correlated`, `publisher-returns=true`, `mandatory=true` được cấu hình trên bean thực tế.
-- [ ] Dùng `CorrelationData` riêng cho mỗi publish attempt.
-- [ ] Future/callback được chờ bằng signal và timeout hữu hạn, không `Thread.sleep`.
-- [ ] Khi confirm timeout, ứng dụng giữ trạng thái **UNKNOWN** và retry an toàn bằng event ID cố định.
-- [ ] Không nhầm publisher confirms với consumer ACK hoặc database commit.
-- [ ] Negative control `mandatory=false` và alternate exchange được đánh giá nếu topology dùng chúng.
-- [ ] Các callback không block, không ghi đè nhau và có logs/metrics đủ phân loại lỗi.
-- [ ] Khả năng phục hồi sau `channel.close` được kiểm tra, không dùng lại chính channel đã đóng.
+- [ ] Integration test exists for **routable → ACK + no return + queue receives message**.
+- [ ] Integration test exists for **unroutable mandatory → ACK + NO_ROUTE**.
+- [ ] Integration test exists for **missing exchange → channel failure/404; no return**.
+- [ ] Tests use dedicated queues/exchanges with no competing consumers.
+- [ ] `publisher-confirm-type=correlated`, `publisher-returns=true`, and `mandatory=true` are configured on the real beans.
+- [ ] Distinct `CorrelationData` per publish attempt.
+- [ ] Futures/callbacks awaited via signals and bounded timeouts, never `Thread.sleep`.
+- [ ] On confirm timeout, application retains **UNKNOWN** state and retries safely with a stable event ID.
+- [ ] Publisher confirms are never conflated with consumer ACKs or database commits.
+- [ ] Negative control `mandatory=false` and alternate exchanges are evaluated if topology uses them.
+- [ ] Callbacks are non-blocking, do not overwrite one another, and emit logs/metrics sufficient to classify failures.
+- [ ] Recovery after `channel.close` is verified without reusing the closed channel itself.
 
-## 11. Những ngộ nhận phổ biến
+## 11. Common Misconceptions
 
-| Nhận định sai | Điều đúng |
+| Misconception | Reality |
 |---|---|
-| “`convertAndSend` trả về bình thường là đã tới queue.” | Publish bất đồng bộ; cần confirm, return và kiểm tra routing. |
-| “Confirm ACK nghĩa là chắc chắn có queue nhận.” | Unroutable message có thể **ACK + return**. |
-| “Mandatory return nghĩa là broker NACK.” | Return và confirm là hai tín hiệu khác; unroutable thường ACK. |
-| “Exchange không tồn tại sẽ trả `NO_ROUTE`.” | Exchange thiếu gây channel exception `404 NOT_FOUND`, không phải `basic.return`. |
-| “Không có consumer thì message sẽ bị return.” | Queue/binding tồn tại vẫn có thể lưu message mà chưa có consumer. |
-| “Chỉ bật publisher-returns là đã nhận `basic.return`.” | Cần bật `mandatory` cho publish tương ứng và có hạ tầng nhận returns. |
-| “Timeout tức là broker không có message.” | Outcome không xác định; broker có thể đã nhận. |
-| “Dùng `Thread.sleep(1s)` là kiểm tra return an toàn.” | Phụ thuộc tốc độ môi trường; chờ confirm future hoặc tín hiệu callback. |
-| “Có publisher confirms nên không cần eventId.” | Có thể retry sau timeout và tạo duplicate; idempotency vẫn cần. |
-| “Channel close làm toàn bộ RabbitMQ connection hỏng.” | Protocol channel error thường đóng channel; connection có thể vẫn dùng channel khác. |
-| “Tăng timeout sẽ sửa được exchange không tồn tại.” | Đây là lỗi topology/cấu hình cần sửa, không phải độ trễ broker. |
+| "`convertAndSend` returning cleanly means it reached the queue." | Publishing is async; verify confirms, returns, and routing. |
+| "Confirm ACK means a queue definitely received it." | Unroutable messages can produce **ACK + return**. |
+| "Mandatory return means the broker NACKed." | Returns and confirms are separate signals; unroutable normally ACKs. |
+| "A missing exchange returns `NO_ROUTE`." | Missing exchanges cause channel exception `404 NOT_FOUND`, not `basic.return`. |
+| "Without a consumer, messages get returned." | Existing queues/bindings still buffer messages with zero consumers. |
+| "Enabling `publisher-returns` alone delivers `basic.return`." | You must also enable `mandatory` on the publish and have return handling wired. |
+| "Timeout means the broker does not have the message." | Outcome is indeterminate; the broker may already have it. |
+| "Using `Thread.sleep(1s)` safely checks returns." | Dependent on environment speed; await the confirm future or callback signal. |
+| "With publisher confirms, `eventId` is unnecessary." | Retries after timeouts can create duplicates; idempotency is still required. |
+| "Channel close breaks the entire RabbitMQ connection." | Protocol channel errors close only that channel; the connection can open other channels. |
+| "Increasing timeouts fixes a missing exchange." | That is a topology/config bug to fix, not broker latency. |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao `RabbitTemplate.convertAndSend` không ném exception vẫn chưa đủ để khẳng định message đến queue?
-2. Khi exchange tồn tại nhưng không có binding khớp, `mandatory=true` dẫn đến tín hiệu nào?
-3. Vì sao confirm ACK có thể xuất hiện cùng `NO_ROUTE`?
-4. Exchange không tồn tại làm broker trả `basic.return` hay đóng channel?
-5. Default exchange `""` có được tính là exchange không tồn tại không?
-6. `CorrelationData.getReturn()` nên được đọc vào lúc nào để tránh race trong mô hình correlated confirms/returns?
-7. Vì sao không thể tạo test publisher NACK đáng tin cậy chỉ bằng routing key không khớp?
-8. Nếu confirm timeout nhưng broker đã lưu message, retry có thể gây gì? Phương án nào giảm hậu quả?
-9. Testcontainers giải quyết điều gì mà `TestRabbitTemplate` hoặc Mockito không tái hiện được?
-10. Có nên đổi `setMandatory(false)` trên shared RabbitTemplate khi các test đang chạy song song?
-11. Khi exchange có alternate exchange, kết quả unroutable khác test direct exchange không AE như thế nào?
-12. Publisher confirm có liên hệ nguyên tử với `@RabbitListener` ACK/DB commit không?
+1. Why is `RabbitTemplate.convertAndSend` throwing no exception insufficient to prove a message reached the queue?
+2. When an exchange exists but no binding matches, what signal does `mandatory=true` trigger?
+3. Why can confirm ACK appear alongside `NO_ROUTE`?
+4. Does a nonexistent exchange cause the broker to send `basic.return` or close the channel?
+5. Is the default exchange `""` considered a nonexistent exchange?
+6. When should `CorrelationData.getReturn()` be read to avoid a race in correlated confirms/returns mode?
+7. Why can you not reliably trigger a publisher NACK test just by using an unmatched routing key?
+8. If a confirm times out yet the broker stored the message, what can a retry cause? How do you mitigate the impact?
+9. What does Testcontainers verify that `TestRabbitTemplate` or Mockito cannot reproduce?
+10. Should you call `setMandatory(false)` on a shared `RabbitTemplate` while tests run in parallel?
+11. When an exchange has an alternate exchange, how does an unroutable outcome differ from testing a direct exchange without an AE?
+12. Are publisher confirms atomically linked with `@RabbitListener` ACK/DB commit?
 
-**Đáp án gợi ý:** (1) publish bất đồng bộ; (2) `basic.return`, thường `312 NO_ROUTE` và sau đó confirm; (3) ACK xác nhận broker xử lý publish, không bảo đảm route; (4) đóng channel `404 NOT_FOUND`; (5) không; (6) sau future confirm ACK với cấu hình correlated confirms + returns; (7) NO_ROUTE vẫn có thể ACK; (8) duplicate, cần stable event ID/idempotent consumer/outbox; (9) hành vi protocol thật; (10) không, dùng template riêng; (11) fallback có thể route thành công nên không return; (12) không.
+**Suggested answers:** (1) publishing is async; (2) `basic.return`, typically `312 NO_ROUTE`, followed by confirm; (3) ACK confirms the broker processed the publish, not routing; (4) closes the channel with `404 NOT_FOUND`; (5) no; (6) after the confirm ACK future with correlated confirms + returns configured; (7) `NO_ROUTE` can still ACK; (8) duplicates, requiring stable event IDs/idempotent consumers/outbox; (9) real protocol behavior; (10) no, use a separate template; (11) fallback may route successfully so no return occurs; (12) no.
 
-## 13. Tổng kết
+## 13. Summary
 
-Kiểm thử publisher trong **Spring AMQP** phải tách **publisher confirm**, **mandatory return** và **lỗi giao thức khi exchange không tồn tại**:
+Publisher testing in **Spring AMQP** must separate **publisher confirms**, **mandatory returns**, and **protocol errors for nonexistent exchanges**:
 
-- **Routable:** broker có thể ACK, không return và message đến queue.
-- **Unroutable vào exchange tồn tại:** với `mandatory=true`, thường **ACK + `NO_ROUTE` return**; ACK không chứng minh định tuyến thành công.
-- **Exchange không tồn tại:** broker **đóng channel với `404 NOT_FOUND`**, không trả `basic.return`; client có thể nhận lỗi đồng bộ hoặc negative confirm bất đồng bộ.
+- **Routable:** the broker can ACK, emits no return, and the message reaches the queue.
+- **Unroutable into an existing exchange:** with `mandatory=true`, normally **ACK + `NO_ROUTE` return**; ACK does not prove successful routing.
+- **Nonexistent exchange:** the broker **closes the channel with `404 NOT_FOUND`**, without `basic.return`; the client observes either a synchronous exception or an asynchronous negative confirm.
 
-Dùng `CorrelationData.getFuture()` làm tín hiệu chờ, đọc `getReturn()` sau confirm khi cấu hình đúng, triển khai integration tests bằng RabbitMQ thật, cô lập topology và ID từng test. Với ứng dụng production, kết hợp kết quả confirm/return, retry an toàn khi timeout, event ID bền vững, consumer idempotent và observability để đạt độ tin cậy đầu cuối; không xem publish ACK là xử lý nghiệp vụ thành công.
+Use `CorrelationData.getFuture()` as the synchronization signal, inspect `getReturn()` after confirm when properly configured, run integration tests against real RabbitMQ, and isolate topology and IDs per test. In production applications, combine confirm/return outcomes, safe retries on timeout, durable event IDs, idempotent consumers, and observability to achieve end-to-end reliability; never treat publish ACK as business completion.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AMQP — RabbitTemplate, Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData`, future, returned message, lỗi exchange thiếu và callbacks.
-- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `TestRabbitTemplate` và lựa chọn integration testing.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): thứ tự `basic.return` trước confirm, semantics publisher ACK.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): unroutable message, mandatory và channel exception khi publish tới exchange không tồn tại.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): return listeners, exception và client publishing.
-- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): chạy RabbitMQ thật trong integration test.
-
+- [Spring AMQP — RabbitTemplate, Correlated Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `CorrelationData`, futures, returned messages, missing exchange errors, and callbacks.
+- [Spring AMQP — Testing Support](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `TestRabbitTemplate`, and integration testing choices.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basic.return`-before-confirm ordering and publisher ACK semantics.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): unroutable messages, `mandatory`, and channel exceptions when publishing to missing exchanges.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): return listeners, exceptions, and client publishing.
+- [Testcontainers — RabbitMQ Module](https://java.testcontainers.org/modules/rabbitmq/): running real RabbitMQ in integration tests.

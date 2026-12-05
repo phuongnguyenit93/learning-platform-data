@@ -1,24 +1,24 @@
-# Định danh spring.cloud.bus.id và lỗi trùng ID giữa các instance
+# The spring.cloud.bus.id Identifier and Duplicate ID Errors Across Instances
 
-Spring Cloud Bus kết nối nhiều instance của ứng dụng Spring Boot qua một message broker để phát tán sự kiện như refresh cấu hình. Mỗi instance cần một service ID để Bus nhận biết nguồn gửi, xác định đích nhận và tránh xử lý lại sự kiện do chính instance đó phát ra.
+Spring Cloud Bus connects multiple Spring Boot application instances via a message broker to distribute events such as configuration refreshes. Each instance needs a service ID so the Bus can identify the origin, determine target recipients, and avoid reprocessing events emitted by that instance itself.
 
-Thuộc tính `spring.cloud.bus.id` cho phép đặt định danh này. ID phải duy nhất giữa các instance cùng tham gia Bus. Nếu nhiều replica dùng cùng một ID, chúng có thể cùng nhận diện sự kiện là sự kiện do chính mình gửi và bỏ qua; kết quả là lệnh refresh được phát nhưng các instance đích không thực hiện xử lý như mong đợi.
+The `spring.cloud.bus.id` property lets you specify this identifier. The ID must be unique among instances participating in the Bus. If multiple replicas share the same ID, they can all treat an event as self-emitted and ignore it; as a result, the refresh command is published, yet target instances fail to process it as expected.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `spring.cloud.bus.id` trong nhận diện instance và định tuyến sự kiện.
-- Mô tả cấu trúc ID mặc định `app:index:id` và các nguồn môi trường dùng để tạo từng phần.
-- Phân biệt ID của ứng dụng với ID duy nhất của từng replica.
-- Nhận biết vì sao ID trùng khiến Bus bỏ qua sự kiện.
-- Cấu hình ID duy nhất khi chạy local, container, Kubernetes hoặc Cloud Foundry.
-- Dùng destination pattern để gửi sự kiện đến một instance hoặc mọi instance của một service.
-- Chẩn đoán lỗi trùng ID và xác minh ID thực tế của các instance.
+- Explain the role of `spring.cloud.bus.id` in instance identification and event routing.
+- Describe the default ID structure `app:index:id` and the environment sources used to construct each segment.
+- Distinguish an application's name from each replica's unique ID.
+- Recognize why duplicate IDs cause the Bus to ignore events.
+- Configure unique IDs when running locally, in containers, in Kubernetes, or on Cloud Foundry.
+- Use destination patterns to send events to a single instance or all instances of a service.
+- Diagnose duplicate ID errors and verify the effective IDs of running instances.
 
-## 2. Vì sao mỗi instance cần một Bus ID?
+## 2. Why Does Every Instance Need a Bus ID?
 
-Một service có thể chạy nhiều bản sao để tăng khả năng phục vụ. Ví dụ, hệ thống có ba replica `order-service`:
+A service may run multiple replicas to increase availability. For example, a system has three replicas of `order-service`:
 
 ```text
 order-service instance A
@@ -26,45 +26,45 @@ order-service instance B
 order-service instance C
 ```
 
-Cả ba cùng kết nối đến một broker và cùng nhận các sự kiện Bus. Khi một instance phát sự kiện refresh, message broker phân phối sự kiện đến các instance đang đăng ký nhận.
+All three connect to the same broker and subscribe to Bus events. When one instance publishes a refresh event, the message broker delivers it to subscribed instances.
 
-Bus cần biết:
+The Bus needs to know:
 
-- Instance nào đã phát sự kiện.
-- Instance nào là đích nhận nếu sự kiện được gửi có destination cụ thể.
-- Instance nào cần bỏ qua bản tin do chính nó phát ra để tránh xử lý lặp.
+- Which instance published the event.
+- Which instance is the intended recipient if the event specifies a target destination.
+- Which instance should ignore a message it emitted itself to avoid duplicate processing.
 
-`spring.cloud.bus.id` là service ID của một instance. Nó không đơn giản là tên service dùng chung cho mọi replica. Nếu tất cả replica cùng đặt `spring.cloud.bus.id=order-service`, Bus không còn phân biệt được từng instance.
+`spring.cloud.bus.id` is the service ID of a single instance. It is not simply a shared service name for all replicas. If every replica sets `spring.cloud.bus.id=order-service`, the Bus can no longer distinguish individual instances.
 
-## 3. Cấu trúc ID mặc định
+## 3. Default ID Structure
 
-Mỗi instance có một service ID. Có thể đặt trực tiếp bằng `spring.cloud.bus.id`. Nếu không đặt, Spring Cloud Bus tạo ID từ môi trường theo dạng:
+Each instance has a service ID. It can be set directly via `spring.cloud.bus.id`. If unset, Spring Cloud Bus constructs the ID from the environment in the form:
 
 ```text
 app:index:id
 ```
 
-Ba thành phần có ý nghĩa:
+The three segments mean:
 
-| Thành phần | Nguồn được ưu tiên | Ý nghĩa |
+| Segment | Preferred Source | Meaning |
 | --- | --- | --- |
-| `app` | `vcap.application.name`, nếu có; nếu không thì `spring.application.name` | Tên ứng dụng/service |
-| `index` | `vcap.application.instance_index`, `spring.application.index`, `local.server.port`, `server.port`, rồi `0` | Chỉ số hoặc cổng phân biệt instance |
-| `id` | `vcap.application.instance_id`, nếu có; nếu không thì giá trị ngẫu nhiên | Định danh bổ sung cho instance |
+| `app` | `vcap.application.name`, if present; otherwise `spring.application.name` | Application/service name |
+| `index` | `vcap.application.instance_index`, `spring.application.index`, `local.server.port`, `server.port`, then `0` | Index or port distinguishing the instance |
+| `id` | `vcap.application.instance_id`, if present; otherwise a random value | Additional instance identifier |
 
-Ví dụ ID được tạo có thể có dạng:
+A generated ID might look like:
 
 ```text
 orders:2:7f3a91
 ```
 
-Trong đó `orders` là application name, `2` là instance index và `7f3a91` đại diện cho phần định danh instance. Giá trị cụ thể phụ thuộc môi trường triển khai.
+Here `orders` is the application name, `2` is the instance index, and `7f3a91` represents the instance identifier segment. Exact values depend on the deployment environment.
 
-ID có thể được ghi đè bằng `spring.cloud.bus.id`. Giá trị này được kỳ vọng là danh sách định danh phân tách bằng dấu hai chấm (`:`), theo thứ tự từ ít cụ thể đến cụ thể hơn. Cấu trúc nhiều phần giúp destination pattern có thể nhắm đến một nhóm instance hoặc một instance cụ thể.
+The ID can be overridden using `spring.cloud.bus.id`. This value is expected to be a colon-separated (`:`) list of identifiers, ordered from least specific to most specific. The multi-segment structure allows destination patterns to target a group of instances or a single instance.
 
-## 4. Phân biệt application name và instance ID
+## 4. Distinguishing Application Name from Instance ID
 
-`spring.application.name` thường giống nhau giữa các replica của cùng một service:
+`spring.application.name` is normally identical across replicas of the same service:
 
 ```yaml
 spring:
@@ -72,31 +72,31 @@ spring:
     name: orders
 ```
 
-Điều đó là bình thường vì cả ba replica đều thuộc service `orders`. Tuy nhiên, ID của Bus cần phân biệt từng replica. Có thể hình dung:
+That is expected because all three replicas belong to the `orders` service. However, the Bus ID must differentiate each replica. You can visualize this as:
 
-| Replica | Application name | Instance index | Bus ID tùy chỉnh |
+| Replica | Application name | Instance index | Custom Bus ID |
 | --- | --- | --- | --- |
 | A | `orders` | `0` | `orders:0` |
 | B | `orders` | `1` | `orders:1` |
 | C | `orders` | `2` | `orders:2` |
 
-Tên ứng dụng giống nhau giúp nhóm instance được nhận diện như một service. Phần index hoặc ID cụ thể giúp Bus phân biệt từng thành viên.
+Sharing the same application name lets the group of instances be recognized as one service. The index or specific ID lets the Bus distinguish each member.
 
-Không đặt một giá trị tĩnh giống nhau cho `spring.cloud.bus.id` trong file cấu hình dùng chung nếu file đó được mọi replica nạp. Giá trị định danh riêng phải được cấp theo từng instance từ nền tảng triển khai.
+Do not set a single static value for `spring.cloud.bus.id` in a shared configuration file loaded by every replica. Each instance's unique identifier must be supplied per instance by the deployment platform.
 
-## 5. Điều gì xảy ra khi nhiều instance trùng ID?
+## 5. What Happens When Multiple Instances Share the Same ID?
 
-Spring Cloud Bus cần tránh một instance xử lý lại sự kiện do chính nó phát ra. Bus kiểm tra service ID của nguồn gửi với service ID của instance hiện tại. Việc kiểm tra này được dùng để loại bỏ xử lý lặp ở cả sự kiện ứng dụng ban đầu và bản tin nhận lại từ broker.
+Spring Cloud Bus must prevent an instance from reprocessing an event it published itself. The Bus checks the sender's service ID against the current instance's service ID. This check prevents duplicate processing for both the initial application event and messages received back from the broker.
 
-Nếu nhiều instance có cùng ID, vấn đề xảy ra như sau:
+If multiple instances share the same ID, the problem unfolds as follows:
 
-1. Instance A phát sự kiện Bus với source ID là `orders:0`.
-2. Broker chuyển bản tin đến các instance đang đăng ký.
-3. Instance A so sánh source ID với ID của chính nó và bỏ qua sự kiện do đây là sự kiện của mình.
-4. Instance B cũng có ID `orders:0`, nên nó cũng nhận diện sự kiện là do chính mình phát và bỏ qua.
-5. Instance C nếu có cùng ID cũng bỏ qua.
+1. Instance A publishes a Bus event with source ID `orders:0`.
+2. The broker delivers the message to subscribed instances.
+3. Instance A compares the source ID with its own ID and ignores the event because it originated from itself.
+4. Instance B also has ID `orders:0`, so it likewise thinks the event was emitted by itself and ignores it.
+5. Instance C, if sharing the same ID, ignores it as well.
 
-Kết quả là sự kiện có thể đã được publish và broker đã phân phối, nhưng không có replica nào thực hiện xử lý refresh mong muốn.
+As a result, the event was published and distributed by the broker, yet no replica performs the expected refresh.
 
 ```mermaid
 sequenceDiagram
@@ -106,20 +106,20 @@ sequenceDiagram
     participant C as Instance C (orders:0)
     A->>Broker: Publish event (origin=orders:0)
     Broker-->>A: Deliver event
-    A->>A: ID trùng origin, bỏ qua event của chính mình
+    A->>A: ID matches origin, ignore own event
     Broker-->>B: Deliver event
-    B->>B: ID trùng origin, nhầm là event của mình và bỏ qua
+    B->>B: ID matches origin, mistakes for own event and ignores
     Broker-->>C: Deliver event
-    C->>C: ID trùng origin, nhầm là event của mình và bỏ qua
+    C->>C: ID matches origin, mistakes for own event and ignores
 ```
 
-Đây là lý do lỗi trùng ID có thể gây ra hiện tượng khó hiểu: log publish không báo lỗi, broker vẫn hoạt động, nhưng refresh không lan đến các replica.
+This is why duplicate IDs produce confusing symptoms: publishing logs show no error, the broker is healthy, yet refreshes never reach the replicas.
 
-## 6. Cấu hình ID duy nhất bằng `spring.application.index`
+## 6. Configuring Unique IDs with `spring.application.index`
 
-Tài liệu Spring Cloud Bus khuyến nghị đặt `spring.application.index` thành giá trị duy nhất cho mỗi instance khi chạy ngoài Cloud Foundry. Đây là cách phù hợp để phân biệt replica theo một chỉ số được nền tảng cấp.
+The Spring Cloud Bus documentation recommends setting `spring.application.index` to a unique value per instance when running outside Cloud Foundry. This is a clean way to distinguish replicas using a platform-provided index.
 
-Ví dụ cấu hình chung:
+Shared configuration example:
 
 ```yaml
 spring:
@@ -128,7 +128,7 @@ spring:
     index: ${INSTANCE_INDEX}
 ```
 
-Nếu không tự đặt `spring.cloud.bus.id`, Bus có thể sử dụng `spring.application.index` khi tạo phần `index` của ID mặc định. Nếu muốn ID tường minh và dễ đọc, có thể đặt:
+If you do not set `spring.cloud.bus.id` manually, the Bus can use `spring.application.index` when building the `index` segment of the default ID. If you want an explicit, readable ID, you can set:
 
 ```yaml
 spring:
@@ -140,15 +140,15 @@ spring:
       id: ${spring.application.name}:${spring.application.index}
 ```
 
-Trong ví dụ, `INSTANCE_INDEX` phải khác nhau giữa các replica. Không đặt cùng một giá trị như `0` trong ConfigMap hoặc file cấu hình được dùng chung bởi mọi Pod.
+In this example, `INSTANCE_INDEX` must differ between replicas. Do not set a shared constant like `0` in a ConfigMap or configuration file used by all Pods.
 
-Nếu custom ID chỉ gồm `application name` và `index`, chính `index` phải duy nhất. Nếu dùng thêm phần định danh instance, hãy bảo đảm phần đó cũng khác nhau giữa các replica. Không đưa dấu `:` vào bên trong một segment nếu không muốn nó bị hiểu là ranh giới giữa các phần ID.
+If your custom ID contains only `application name` and `index`, then `index` itself must be unique. If you include an additional instance identifier segment, ensure that segment also differs across replicas. Do not place `:` inside a segment unless you want it interpreted as a delimiter between ID parts.
 
-## 7. Cấu hình trong các môi trường triển khai
+## 7. Configuration Across Deployment Environments
 
-### Chạy nhiều instance trên máy local
+### Running Multiple Instances Locally
 
-Khi chạy nhiều tiến trình trên cùng máy, có thể cấp index khác nhau:
+When running multiple processes on the same machine, pass different indexes:
 
 ```bash
 java -jar orders.jar --server.port=8081 --spring.application.index=local-a
@@ -158,13 +158,13 @@ java -jar orders.jar --server.port=8081 --spring.application.index=local-a
 java -jar orders.jar --server.port=8082 --spring.application.index=local-b
 ```
 
-Hai tiến trình có application name giống nhau nhưng instance index khác nhau. Nếu dùng custom ID theo `app:index`, chúng sẽ có ID `orders:local-a` và `orders:local-b`.
+Both processes share the same application name but have distinct instance indexes. With a custom ID formatted as `app:index`, they get IDs `orders:local-a` and `orders:local-b`.
 
-Port khác nhau cũng là một nguồn phân biệt trong cách tạo ID mặc định. Tuy nhiên, không nên dựa vào port khi các replica chạy trong các container riêng và cùng lắng nghe một port nội bộ, chẳng hạn tất cả đều dùng `8080`.
+Different ports are also a source of distinction in default ID generation. However, do not rely on ports when replicas run in separate containers and all listen on the same internal port, such as `8080`.
 
-### Docker hoặc container platform
+### Docker or Container Platforms
 
-Có thể truyền index qua biến môi trường riêng cho từng container:
+You can pass a separate index via environment variables for each container:
 
 ```yaml
 services:
@@ -181,11 +181,11 @@ services:
       SPRING_APPLICATION_INDEX: orders-b
 ```
 
-Ví dụ này minh họa hai container có index khác nhau. Khi dùng orchestrator để scale replica, hãy dùng metadata hoặc biến môi trường riêng theo từng instance thay vì một giá trị hard-code chung.
+This example shows two containers with different indexes. When using an orchestrator to scale replicas, use per-instance metadata or environment variables instead of a shared hard-coded value.
 
 ### Kubernetes
 
-Trong Kubernetes, Pod name có thể được đưa vào container qua Downward API. Pod name duy nhất trong namespace tại một thời điểm và có thể dùng làm instance index:
+In Kubernetes, the Pod name can be injected into the container via the Downward API. A Pod name is unique within a namespace at any point in time and can serve as the instance index:
 
 ```yaml
 env:
@@ -195,9 +195,9 @@ env:
         fieldPath: metadata.name
 ```
 
-Kubernetes gán trực tiếp tên Pod vào `SPRING_APPLICATION_INDEX`. Ứng dụng đọc biến này vào `spring.application.index`.
+Kubernetes assigns the Pod name directly to `SPRING_APPLICATION_INDEX`. The application reads this variable into `spring.application.index`.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -209,21 +209,21 @@ spring:
       id: ${spring.application.name}:${spring.application.index}
 ```
 
-Nếu manifest dùng cú pháp tham chiếu biến môi trường trong cùng danh sách `env`, hãy xác minh thứ tự khai báo và cơ chế mở rộng của Kubernetes. Một cách đơn giản hơn là đặt trực tiếp `SPRING_APPLICATION_INDEX` bằng `fieldRef` cho `metadata.name` rồi để Spring đọc biến đó.
+If a manifest uses environment variable substitution syntax within the same `env` list, verify declaration ordering and Kubernetes expansion behavior. A simpler approach is to set `SPRING_APPLICATION_INDEX` directly via `fieldRef` for `metadata.name` and let Spring read that variable.
 
-Không dùng một biến `INSTANCE_INDEX=0` chung cho Deployment nhiều replica khi `spring.cloud.bus.id` được ghép trực tiếp từ application name và index. Tất cả Pod khi đó sẽ có cùng Bus ID.
+Do not set a shared `INSTANCE_INDEX=0` variable across a multi-replica Deployment when `spring.cloud.bus.id` is composed directly from application name and index. All Pods would then share the same Bus ID.
 
 ### Cloud Foundry
 
-Cloud Foundry cung cấp các biến `vcap.application.name`, `vcap.application.instance_index` và `vcap.application.instance_id`. Spring Cloud Bus có thể dùng các giá trị này để tạo ID mặc định, vì vậy thông thường không cần tự tạo index thủ công nếu metadata nền tảng đã được cấp đúng.
+Cloud Foundry provides `vcap.application.name`, `vcap.application.instance_index`, and `vcap.application.instance_id`. Spring Cloud Bus can use these values to build the default ID, so manual index configuration is usually unnecessary when platform metadata is properly supplied.
 
-Khi chạy trên nền tảng khác, cần cung cấp một giá trị riêng cho mỗi instance. Đừng giả định biến môi trường đặc thù Cloud Foundry tồn tại trong Docker hoặc Kubernetes.
+When running on other platforms, you must provide a distinct value per instance. Never assume Cloud Foundry-specific environment variables exist in Docker or Kubernetes.
 
-## 8. Định tuyến sự kiện bằng destination
+## 8. Routing Events with Destinations
 
-Các endpoint của Spring Cloud Bus có thể nhận destination để giới hạn instance xử lý sự kiện. Destination được so khớp bằng `PathMatcher` với dấu hai chấm (`:`) làm dấu phân cách.
+Spring Cloud Bus endpoints can accept a destination to limit which instances handle an event. Destinations are matched using a `PathMatcher` with a colon (`:`) as the delimiter.
 
-Ví dụ các ID:
+Example IDs:
 
 ```text
 orders:0
@@ -232,27 +232,27 @@ orders:2
 payments:0
 ```
 
-Một destination như `orders:1` nhắm đến instance có ID chính xác đó. Destination `orders:**` có thể nhắm đến tất cả instance thuộc service `orders`, bất kể phần ID phía sau.
+A destination like `orders:1` targets the instance with that exact ID. The destination `orders:**` can target all instances belonging to the `orders` service, regardless of trailing ID segments.
 
-Ví dụ gửi refresh đến tất cả instance `orders`:
+Example sending refresh to all `orders` instances:
 
 ```bash
 curl -X POST "http://localhost:8080/actuator/busrefresh/orders:**"
 ```
 
-Ví dụ nhắm một instance:
+Example targeting a single instance:
 
 ```bash
 curl -X POST "http://localhost:8080/actuator/busrefresh/orders:1"
 ```
 
-Đường dẫn cụ thể cần khớp với endpoint và cấu hình management port của ứng dụng. Chỉ expose `busrefresh` khi cần và bảo vệ bằng xác thực, phân quyền và giới hạn mạng.
+The exact path must match the application's endpoint and management port configuration. Expose `busrefresh` only when necessary and protect it with authentication, authorization, and network restrictions.
 
-Nếu ID trùng nhau, destination cụ thể cũng có thể khớp nhiều instance ngoài dự kiến. Vì vậy, uniqueness vừa cần cho self-origin filtering vừa cần cho định tuyến đúng một replica.
+If IDs collide, even a specific destination can match multiple instances unexpectedly. Therefore, uniqueness is required both for self-origin filtering and for accurately routing to a single replica.
 
-## 9. Ví dụ lỗi trùng ID trong production
+## 9. Example of a Duplicate ID Bug in Production
 
-Giả sử Deployment `orders` có ba Pod. Nhóm đặt trong ConfigMap:
+Suppose an `orders` Deployment has three Pods. The team places the following in a ConfigMap:
 
 ```yaml
 spring:
@@ -263,81 +263,81 @@ spring:
       id: orders:0
 ```
 
-ConfigMap được mount cho cả ba Pod, nên tất cả đều có ID `orders:0`. Khi Pod đầu tiên gửi `busrefresh`, mọi Pod nhận message có source ID giống ID cục bộ và có thể bỏ qua.
+The ConfigMap is mounted into all three Pods, so every Pod gets ID `orders:0`. When the first Pod sends `busrefresh`, all Pods receive a message whose source ID matches their local ID and can ignore it.
 
-Biểu hiện thường thấy:
+Typical symptoms:
 
-- Endpoint `/actuator/busrefresh` trả phản hồi thành công ở Pod phát lệnh.
-- Broker có message được publish và không báo lỗi kết nối.
-- Log của các replica không cho thấy refresh target hoặc rebind như mong đợi.
-- Gửi sự kiện nhiều lần vẫn không làm các replica cập nhật.
+- The `/actuator/busrefresh` endpoint returns success on the issuing Pod.
+- The broker shows a published message and reports no connection errors.
+- Replica logs show no expected target refreshes or rebinds.
+- Sending the event repeatedly still does not update the replicas.
 
-Cách sửa:
+How to fix:
 
-1. Bỏ giá trị Bus ID tĩnh dùng chung.
-2. Cấp index riêng cho từng Pod, ví dụ dùng Pod name.
-3. Ghép ID từ application name và index duy nhất, hoặc để Bus tạo ID mặc định từ môi trường.
-4. Restart các Pod để chúng khởi tạo lại ID.
-5. Xác minh ID của từng instance trước khi thử lại refresh.
+1. Remove the shared static Bus ID value.
+2. Provide a unique index per Pod, such as the Pod name.
+3. Build the ID from the application name and unique index, or let the Bus generate a default ID from the environment.
+4. Restart the Pods so they reinitialize their IDs.
+5. Verify each instance's ID before retrying the refresh.
 
-## 10. Cách kiểm tra ID thực tế của từng instance
+## 10. How to Check the Effective ID of Each Instance
 
-Khi điều tra, cần thu thập ID của tất cả replica thay vì chỉ xem cấu hình trong file. Giá trị hiệu lực có thể bị ghi đè bởi biến môi trường, tham số dòng lệnh hoặc cấu hình nền tảng.
+When investigating, collect the ID of every replica rather than only reading config files. Effective values may be overridden by environment variables, command-line arguments, or platform configuration.
 
-Các cách kiểm tra:
+Ways to inspect:
 
-- Kiểm tra cấu hình `spring.cloud.bus.id`, `spring.application.name` và `spring.application.index` trong từng instance.
-- Xem biến môi trường mà tiến trình nhận được, nhưng không in hoặc ghi log các secret khác trong cùng môi trường.
-- Kiểm tra metadata instance của nền tảng như Pod name, container ID hoặc instance index.
-- Dùng log khởi động hoặc log Bus ở mức phù hợp nếu phiên bản và cấu hình có ghi service ID.
-- Gửi một sự kiện có destination chính xác trong môi trường kiểm thử và xác nhận chỉ instance mong muốn xử lý.
+- Check `spring.cloud.bus.id`, `spring.application.name`, and `spring.application.index` in each instance.
+- Inspect environment variables received by the process, while avoiding printing or logging other secrets in the same environment.
+- Check platform instance metadata such as Pod name, container ID, or instance index.
+- Use startup logs or Bus logs at an appropriate level if your version and configuration log the service ID.
+- Send an event with an exact destination in a test environment and confirm only the intended instance handles it.
 
-Nếu Actuator `env` được bật để xem giá trị hiệu lực, endpoint này phải được bảo vệ vì có thể tiết lộ cấu hình nhạy cảm. Không expose endpoint chẩn đoán công khai chỉ để tìm Bus ID.
+If Actuator `env` is enabled to view effective values, that endpoint must be protected because it can expose sensitive configuration. Do not expose diagnostic endpoints publicly just to look up a Bus ID.
 
-Một bảng kiểm tra có thể dùng khi triển khai:
+A verification table you can use during deployment:
 
-| Instance | `spring.application.name` | `spring.application.index` | `spring.cloud.bus.id` hiệu lực | Duy nhất? |
+| Instance | `spring.application.name` | `spring.application.index` | Effective `spring.cloud.bus.id` | Unique? |
 | --- | --- | --- | --- | --- |
-| Pod A | `orders` | `orders-7f9c` | `orders:orders-7f9c` | Có |
-| Pod B | `orders` | `orders-a12d` | `orders:orders-a12d` | Có |
-| Pod C | `orders` | `orders-c831` | `orders:orders-c831` | Có |
+| Pod A | `orders` | `orders-7f9c` | `orders:orders-7f9c` | Yes |
+| Pod B | `orders` | `orders-a12d` | `orders:orders-a12d` | Yes |
+| Pod C | `orders` | `orders-c831` | `orders:orders-c831` | Yes |
 
-## 11. Những nguyên nhân gây trùng ID thường gặp
+## 11. Common Causes of Duplicate IDs
 
-| Nguyên nhân | Vì sao trùng | Cách khắc phục |
+| Cause | Why It Collides | Remediation |
 | --- | --- | --- |
-| Hard-code `spring.cloud.bus.id` trong ConfigMap chung | Mọi replica nhận cùng chuỗi | Tạo ID theo metadata riêng của từng instance |
-| Đặt `spring.application.index=0` cho mọi replica | Phần index không còn phân biệt instance; nếu custom ID chỉ dùng app:index thì sẽ trùng | Cấp index duy nhất cho từng replica |
-| Dùng cùng file `.env` cho nhiều container | Biến instance ID có cùng giá trị | Inject biến riêng theo container hoặc orchestrator |
-| Dùng `server.port` làm index trong các container riêng | Các container thường cùng port nội bộ | Dùng Pod name, instance index hoặc ID do nền tảng cấp |
-| Clone cùng cấu hình cho nhiều môi trường mà không thay ID | Nhiều instance trên cùng Bus dùng chung tên và ID | Tạo namespace/segment phân biệt môi trường nếu cùng broker và cần tách đích |
-| Cấu hình ID tĩnh ở remote config | Các client cùng nhận một giá trị từ Config Server | Giữ ID instance-specific ở nguồn triển khai cục bộ, không đặt một giá trị chung từ xa |
-| Nâng cấp hoặc đổi cơ chế tạo ID nhưng không kiểm tra replica cũ | Một số instance giữ ID cũ, một số instance dùng ID mới | Rollout đồng bộ và xác minh danh sách ID sau triển khai |
+| Hard-coding `spring.cloud.bus.id` in a shared ConfigMap | Every replica receives the same string | Build IDs from per-instance metadata |
+| Setting `spring.application.index=0` for all replicas | The index no longer distinguishes instances; if custom ID only uses app:index, they collide | Supply a unique index per replica |
+| Using the same `.env` file for multiple containers | Instance ID variable holds the same value | Inject per-container or orchestrator-provided variables |
+| Relying on `server.port` as index across separate containers | Containers typically listen on the same internal port | Use Pod name, instance index, or platform-assigned ID |
+| Cloning the same config across environments without changing IDs | Multiple instances on the same Bus share name and ID | Add a namespace/segment distinguishing environments if sharing a broker and separating targets |
+| Configuring a static ID in remote config | Clients receive the same value from Config Server | Keep instance-specific IDs in local deployment sources, not a shared remote value |
+| Upgrading or changing ID generation without checking old replicas | Some instances retain old IDs while others use new ones | Perform a coherent rollout and verify the ID list post-deployment |
 
-Lưu ý: ID mặc định có thể có phần `id` ngẫu nhiên khi nền tảng không cung cấp `vcap.application.instance_id`. Tuy nhiên, với các hệ thống cần định tuyến ổn định và dễ quan sát, nên đặt `spring.application.index` duy nhất theo từng instance như tài liệu Spring Cloud Bus khuyến nghị.
+Note: the default ID may contain a random `id` segment when the platform does not supply `vcap.application.instance_id`. However, for systems needing predictable routing and clear observability, set a unique `spring.application.index` per instance as recommended by the Spring Cloud Bus documentation.
 
-## 12. Quy trình sửa lỗi trùng ID
+## 12. Procedure for Resolving Duplicate IDs
 
-1. **Liệt kê instance:** lấy danh sách mọi replica đang kết nối tới cùng Bus/broker.
-2. **Thu thập ID hiệu lực:** kiểm tra `spring.cloud.bus.id` hoặc các thành phần tạo ID mặc định.
-3. **Tìm giá trị trùng:** so sánh ID đầy đủ, không chỉ application name.
-4. **Xác định nguồn cấu hình:** tìm xem ID được đặt trong ConfigMap, biến môi trường, file cục bộ, tham số khởi động hay remote configuration.
-5. **Thiết kế ID riêng:** chọn index hoặc instance ID ổn định trong vòng đời replica và duy nhất giữa các instance tham gia Bus.
-6. **Cập nhật deployment:** cấp giá trị riêng theo instance; tránh đặt một chuỗi cố định cho cả Deployment.
-7. **Restart/rollout:** bảo đảm mọi instance đang chạy dùng ID mới.
-8. **Xác minh:** kiểm tra ID sau khởi động, gửi sự kiện refresh đến một instance và đến toàn service.
-9. **Theo dõi:** xác nhận mọi replica nhận và xử lý sự kiện; kiểm tra log và trạng thái cấu hình sau refresh.
-10. **Tài liệu hóa:** ghi quy tắc tạo ID, nguồn cấp index và cách kiểm tra khi scale up/down.
+1. **List instances:** gather every replica connected to the same Bus/broker.
+2. **Collect effective IDs:** inspect `spring.cloud.bus.id` or the components used to generate the default ID.
+3. **Find duplicates:** compare full IDs, not just application names.
+4. **Identify configuration source:** find whether the ID is set in a ConfigMap, environment variable, local file, startup flag, or remote configuration.
+5. **Design unique IDs:** pick an index or instance ID that is stable over the replica's lifecycle and unique among all instances on the Bus.
+6. **Update deployment:** inject per-instance values; avoid setting one fixed string for the entire Deployment.
+7. **Restart/rollout:** ensure all running instances adopt the new IDs.
+8. **Verify:** check IDs after startup, send a refresh event to one instance and to the whole service.
+9. **Monitor:** confirm every replica receives and processes events; inspect logs and post-refresh config state.
+10. **Document:** record the ID generation convention, index source, and how to verify during scale-up/scale-down.
 
-## 13. Nguyên tắc thiết kế ID trong hệ thống nhiều môi trường
+## 13. ID Design Principles in Multi-Environment Systems
 
-Khi nhiều môi trường dùng chung một broker, ID nên thể hiện đủ phạm vi để không đụng nhau và để destination pattern dễ đọc. Có thể tổ chức các segment như:
+When multiple environments share a broker, IDs should express enough scope to avoid collisions and keep destination patterns readable. Segments can be structured like:
 
 ```text
 <service>:<environment>:<instance>
 ```
 
-Ví dụ:
+Example:
 
 ```text
 orders:prod:orders-7f9c
@@ -345,31 +345,31 @@ orders:prod:orders-a12d
 orders:staging:orders-31bc
 ```
 
-Nếu môi trường đã được tách broker hoặc destination, không nhất thiết phải lặp lại mọi thông tin trong ID. Điều quan trọng là các ID phải duy nhất trong phạm vi Bus mà chúng tham gia và destination pattern phải khớp đúng cấu trúc đã chọn.
+If environments already use separate brokers or destinations, repeating everything in the ID is not strictly required. What matters is that IDs are unique within the Bus scope they join and destination patterns match the chosen structure.
 
-Các nguyên tắc:
+Guidelines:
 
-- Giữ application/service segment ổn định để có thể target cả service bằng wildcard.
-- Dùng instance segment duy nhất cho từng replica.
-- Dùng environment segment nếu nhiều môi trường dùng chung broker và cần tách destination.
-- Tránh segment chứa dấu `:` vì dấu này là separator của ID.
-- Không để giá trị instance-specific trong một file cấu hình dùng chung nếu mọi replica đều nạp file đó.
-- Khi Pod/container được tạo lại, bảo đảm ID mới không trùng với các instance đang hoạt động.
+- Keep the application/service segment stable so an entire service can be targeted with a wildcard.
+- Use a unique instance segment for each replica.
+- Include an environment segment if multiple environments share a broker and require destination separation.
+- Avoid `:` inside any segment because it serves as the ID delimiter.
+- Do not place instance-specific values in a shared configuration file loaded by all replicas.
+- When a Pod/container is recreated, ensure the new ID does not collide with active instances.
 
-## 14. Checklist trước khi triển khai Spring Cloud Bus
+## 14. Pre-Deployment Checklist for Spring Cloud Bus
 
-- [ ] Mỗi instance có `spring.cloud.bus.id` duy nhất trong phạm vi Bus.
-- [ ] Nếu dùng ID mặc định, đã hiểu nguồn tạo `app`, `index` và `id`.
-- [ ] Nếu custom ID, các segment được phân tách bằng `:` và không bị lặp giữa các replica.
-- [ ] `spring.application.index` được cấp riêng cho từng instance nếu cần định danh ổn định.
-- [ ] Không hard-code cùng một Bus ID trong ConfigMap hoặc file dùng chung cho mọi replica.
-- [ ] Không dựa vào `server.port` khi các container có cùng port nội bộ.
-- [ ] Destination pattern đã được kiểm thử cho một instance và toàn service.
-- [ ] Endpoint Bus được expose có chọn lọc và bảo vệ bằng security.
-- [ ] Đã thử refresh trên nhiều replica và xác nhận tất cả instance mong muốn xử lý sự kiện.
-- [ ] Đã có log/metric hoặc quy trình kiểm tra để phát hiện ID trùng khi scale.
+- [ ] Every instance has a unique `spring.cloud.bus.id` within the Bus scope.
+- [ ] If using the default ID, you understand how `app`, `index`, and `id` are populated.
+- [ ] If using a custom ID, segments are colon-delimited (`:`) and never duplicated across replicas.
+- [ ] `spring.application.index` is supplied per instance when stable identification is needed.
+- [ ] No single Bus ID is hard-coded in a ConfigMap or shared file for all replicas.
+- [ ] You do not rely on `server.port` when containers share the same internal port.
+- [ ] Destination patterns have been tested for both a single instance and a whole service.
+- [ ] Bus endpoints are selectively exposed and protected by security controls.
+- [ ] Refresh has been tested across multiple replicas and all intended instances processed the event.
+- [ ] Logs/metrics or checks exist to catch duplicate IDs during scaling.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html)
 - [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html)

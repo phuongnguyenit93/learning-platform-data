@@ -1,41 +1,41 @@
-# Khác biệt với JPA về ánh xạ, quan hệ, vòng đời entity và giao dịch
+# Differences from JPA in Mapping, Relationships, Entity Lifecycle, and Transactions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt tư duy **ánh xạ quan hệ và quản lý trạng thái đối tượng** của Spring Data JPA với tư duy **thiết kế bảng theo truy vấn** của Spring Data Cassandra.
-- Biết cách chuyển từ entity JPA có quan hệ sang các bảng Cassandra có partition key, clustering column và dữ liệu được nhân bản có chủ đích.
-- Giải thích vì sao việc sửa một đối tượng đã đọc từ Cassandra không tự động lưu thay đổi như cơ chế dirty checking của JPA.
-- Chọn đúng giữa thao tác ghi thông thường, batch và lightweight transaction (LWT); nhận diện những bảo đảm mà Cassandra **không** cung cấp tương đương giao dịch ACID của cơ sở dữ liệu quan hệ.
+- Contrast Spring Data JPA's **relational mapping and object-state management** mindset with Spring Data Cassandra's **query-driven table design** mindset.
+- Translate JPA entities with relationships into Cassandra tables using partition keys, clustering columns, and intentional data duplication.
+- Explain why mutating an object read from Cassandra does not automatically persist changes like JPA's dirty checking mechanism.
+- Choose appropriately among regular writes, batches, and lightweight transactions (LWT), and recognize which guarantees Cassandra **does not** provide compared to relational ACID transactions.
 
-Bài học nằm trong phạm vi **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra bằng Spring Data Cassandra thông qua entity mapping, repository, `CassandraTemplate` và CQL. Khi đối chiếu với JPA, cần luôn nhớ Cassandra là cơ sở dữ liệu phân tán dạng wide-column, được thiết kế để phục vụ các truy vấn đã biết và mở rộng theo nhiều nút.
+This lesson stays within the scope of **SPRING_DATA_CASSANDRA**: accessing Apache Cassandra via Spring Data Cassandra through entity mapping, repositories, `CassandraTemplate`, and CQL. When comparing against JPA, always remember that Cassandra is a distributed wide-column database designed to serve known queries and scale across multiple nodes.
 
-## 1. Hai mô hình tư duy khác nhau
+## 1. Two Different Mental Models
 
-Với **Spring Data JPA**, mô hình ứng dụng thường bắt đầu từ các thực thể nghiệp vụ như `Customer`, `Order`, `OrderItem`. Các đối tượng được ánh xạ tới bảng quan hệ; ứng dụng dùng khóa ngoại, phép `JOIN` và giao dịch để kết hợp dữ liệu, cập nhật nhiều bảng nhất quán.
+With **Spring Data JPA**, application modeling usually starts from domain entities such as `Customer`, `Order`, and `OrderItem`. Objects map to relational tables; applications use foreign keys, `JOIN`s, and transactions to combine data and update multiple tables consistently.
 
-Với **Spring Data Cassandra**, mô hình thường bắt đầu từ các câu hỏi mà ứng dụng cần trả lời: “Tìm một đơn hàng theo mã”, “Lấy 20 đơn gần nhất của khách hàng”, “Liệt kê đơn theo trạng thái ở một chi nhánh”. Mỗi kiểu truy cập có thể cần một bảng riêng với khóa phân vùng phù hợp. Các bảng có thể lặp lại cùng dữ liệu; ứng dụng chịu trách nhiệm cập nhật những bản sao đó.
+With **Spring Data Cassandra**, modeling usually starts from the questions the application must answer: "Find an order by ID", "Fetch a customer's 20 most recent orders", "List orders by status at a branch". Each access pattern may require its own table with an appropriate partition key. Tables may duplicate the same data; the application is responsible for updating those copies.
 
-| Khía cạnh | Spring Data JPA / RDBMS | Spring Data Cassandra |
+| Aspect | Spring Data JPA / RDBMS | Spring Data Cassandra |
 | --- | --- | --- |
-| Điểm xuất phát khi thiết kế | Thực thể, chuẩn hóa, quan hệ và ràng buộc | Truy vấn cụ thể, phân bố dữ liệu và partition key |
-| Ánh xạ | `@Entity`, `@Id`, `@JoinColumn`, `@ManyToOne`… | `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`… |
-| Khóa | Primary key; thường có foreign key giữa các bảng | Partition key và clustering column; không có foreign key quan hệ |
-| Kết hợp dữ liệu | `JOIN`, quan hệ ORM, lazy/eager loading | Đọc các bảng đã thiết kế cho truy vấn hoặc ghép dữ liệu ở ứng dụng |
-| Quản lý đối tượng | Persistence context; trạng thái managed/detached, dirty checking | Ánh xạ kết quả CQL thành đối tượng; không có JPA persistence context |
-| Ghi thay đổi | Có thể flush thay đổi của managed entity khi commit | Gọi `save`/`insert`/`update` hoặc thực thi CQL tường minh |
-| Giao dịch | Giao dịch RDBMS có commit/rollback, mức isolation tùy DB | Không có giao dịch ACID đa câu lệnh, đa bảng tương đương JPA |
-| Truy vấn và phân trang | JPQL/SQL, join, index, thường dùng offset/limit | CQL theo khóa truy cập; paging state, giới hạn theo partition |
-| Nhất quán | Tùy transaction isolation và cơ sở dữ liệu | Consistency level có thể cấu hình; bản sao dữ liệu giữa bảng không tự đồng bộ |
+| Design starting point | Entities, normalization, relationships, and constraints | Concrete queries, data distribution, and partition keys |
+| Mapping | `@Entity`, `@Id`, `@JoinColumn`, `@ManyToOne`… | `@Table`, `@PrimaryKey`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`… |
+| Keys | Primary key; often foreign keys across tables | Partition key and clustering columns; no relational foreign keys |
+| Combining data | `JOIN`s, ORM relationships, lazy/eager loading | Read query-designed tables or assemble data in application code |
+| Object management | Persistence context; managed/detached states, dirty checking | Maps CQL results to objects; no JPA persistence context |
+| Persisting changes | Can flush managed entity changes on commit | Explicit `save`/`insert`/`update` calls or CQL execution |
+| Transactions | RDBMS transactions with commit/rollback and DB-level isolation | No multi-statement, multi-table ACID transactions equivalent to JPA |
+| Querying and pagination | JPQL/SQL, joins, indexes, commonly offset/limit | CQL by access key; paging state, partition-scoped limits |
+| Consistency | Depends on transaction isolation and database | Configurable consistency levels; duplicated data across tables does not auto-sync |
 
-> **Ghi nhớ:** Cả hai đều có class Java được gọi là “entity”, nhưng một entity Cassandra **không** mặc nhiên có toàn bộ ngữ nghĩa của một managed JPA entity.
+> **Remember:** Both have Java classes called "entities", yet a Cassandra entity **does not** automatically carry the full semantics of a managed JPA entity.
 
-## 2. Ánh xạ entity: từ định danh nghiệp vụ sang khóa truy vấn
+## 2. Entity Mapping: From Business Identity to Query Keys
 
-### 2.1. Ví dụ JPA
+### 2.1. JPA Example
 
-Giả sử hệ thống bán hàng có khách hàng và đơn hàng. Trong mô hình quan hệ, đơn hàng có thể chứa tham chiếu đối tượng tới khách hàng:
+Suppose a sales system has customers and orders. In a relational model, an order may hold an object reference to a customer:
 
 ~~~java
 @Entity
@@ -52,24 +52,24 @@ public class JpaOrder {
     private String status;
     private BigDecimal amount;
 
-    // Constructor, getter, setter...
+    // Constructor, getters, setters...
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `@ManyToOne` diễn đạt quan hệ đối tượng. Cơ sở dữ liệu quan hệ có thể dùng foreign key `customer_id` để đảm bảo tính toàn vẹn, nếu schema được khai báo ràng buộc đó.
-- JPA/Hibernate có thể tải `customer` qua quan hệ khi cần; ứng dụng có thể dùng `JOIN` trong truy vấn.
-- `@Id` chủ yếu định danh một dòng; cách tổ chức khóa không nhất thiết quyết định toàn bộ khả năng truy vấn.
+- `@ManyToOne` expresses an object relationship. The relational database can enforce a `customer_id` foreign key for integrity if the schema declares that constraint.
+- JPA/Hibernate can load `customer` through the association when needed; the application can use `JOIN`s in queries.
+- `@Id` primarily identifies a row; key organization does not necessarily dictate all query capabilities.
 
-### 2.2. Cùng bài toán trong Cassandra
+### 2.2. The Same Problem in Cassandra
 
-Giả sử có hai truy vấn quan trọng:
+Suppose there are two critical queries:
 
-1. Tra cứu một đơn bằng `order_id`.
-2. Xem **20 đơn mới nhất** của một `customer_id`.
+1. Look up an order by `order_id`.
+2. View the **20 newest orders** for a `customer_id`.
 
-Nếu chỉ tạo một bảng theo `order_id`, truy vấn thứ hai sẽ không hiệu quả vì Cassandra không thể tự do quét và sắp xếp dữ liệu toàn cụm như một RDBMS. Vì vậy, tạo hai bảng dành cho hai đường đọc:
+If you create only a table keyed by `order_id`, the second query will be inefficient because Cassandra cannot freely scan and sort cluster-wide data like an RDBMS. Therefore, create two tables for the two read paths:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -91,24 +91,24 @@ CREATE TABLE orders_by_customer (
 ~~~
 
 ~~~sql
--- Một partition/row theo ID đơn hàng
+-- Single partition/row by order ID
 SELECT * FROM orders_by_id WHERE order_id = ?;
 
--- Đọc những đơn mới nhất trong partition của một khách hàng
+-- Read the newest orders within one customer's partition
 SELECT * FROM orders_by_customer
 WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-`orders_by_id` có partition key là `order_id`. Trong `orders_by_customer`, **partition key** là `customer_id`, còn `created_at` và `order_id` là **clustering columns**. Các dòng trong cùng partition được tổ chức theo thứ tự clustering đã định, giúp truy vấn “đơn mới nhất của khách” tận dụng cách lưu trữ.
+`orders_by_id` has partition key `order_id`. In `orders_by_customer`, the **partition key** is `customer_id`, while `created_at` and `order_id` are **clustering columns**. Rows inside the same partition are stored in the declared clustering order, allowing the "customer's newest orders" query to leverage storage ordering directly.
 
-Cùng một đơn xuất hiện ở hai bảng. Đây là **denormalization có mục đích**, khác với việc chuẩn hóa bảng và dùng `JOIN` trong JPA. Khi trạng thái của đơn thay đổi, chương trình phải xác định cách cập nhật cả hai nơi.
+The same order appears in both tables. This is **intentional denormalization**, unlike normalizing tables and joining them in JPA. When an order's status changes, the program must define how to update both places.
 
-> **Lưu ý hiệu năng:** Partition theo một khách hàng có thể phình rất lớn nếu khách hàng tạo cực nhiều đơn. Khi đó có thể dùng khóa ghép như `(customer_id, month_bucket)` và cho ứng dụng đọc các bucket cần thiết. Bucket cần được chọn theo tải thực tế; không nên dùng một partition vô hạn.
+> **Performance note:** A partition keyed by a single customer can grow huge if that customer creates extremely high order volumes. In that case, use a composite key like `(customer_id, month_bucket)` and have the application read the required buckets. Choose buckets based on actual load; avoid unbounded partitions.
 
-### 2.3. Java entity và khóa ghép trong Spring Data Cassandra
+### 2.3. Java Entities and Composite Keys in Spring Data Cassandra
 
-Entity cho truy vấn theo ID có thể ánh xạ đơn giản:
+The ID lookup entity maps straightforwardly:
 
 ~~~java
 @Table("orders_by_id")
@@ -129,11 +129,11 @@ public class OrderById {
     @Column("amount")
     private BigDecimal amount;
 
-    // Constructor, getter, setter...
+    // Constructor, getters, setters...
 }
 ~~~
 
-Với bảng theo khách hàng, entity có **khóa chính ghép**. Spring Data Cassandra dùng `@PrimaryKeyClass` và `@PrimaryKeyColumn` để thể hiện vai trò các thành phần khóa:
+For the customer-oriented table, the entity has a **composite primary key**. Spring Data Cassandra uses `@PrimaryKeyClass` and `@PrimaryKeyColumn` to represent key component roles:
 
 ~~~java
 @PrimaryKeyClass
@@ -162,7 +162,7 @@ public class OrderByCustomerKey implements Serializable {
     )
     private UUID orderId;
 
-    // No-arg constructor, getter, setter, equals() và hashCode()...
+    // No-arg constructor, getters, setters, equals(), and hashCode()...
 }
 
 @Table("orders_by_customer")
@@ -177,17 +177,17 @@ public class OrderByCustomer {
     @Column("amount")
     private BigDecimal amount;
 
-    // Constructor, getter, setter...
+    // Constructor, getters, setters...
 }
 ~~~
 
-*Ví dụ lược bỏ các dòng `import` và phương thức thông thường để tập trung vào ánh xạ.* Class khóa cần triển khai `equals()`/`hashCode()` nhất quán theo các thành phần khóa. Trong ứng dụng thực, nên xác nhận thứ tự clustering trong annotation khớp schema CQL đang triển khai.
+*Examples omit `import` statements and boilerplate methods to focus on mapping.* The key class must implement consistent `equals()`/`hashCode()` across key fields. In real applications, verify that clustering orders in annotations match the deployed CQL schema.
 
-Khác biệt quan trọng: trong Cassandra, **lựa chọn partition key ảnh hưởng trực tiếp đến việc dữ liệu nằm ở đâu và truy vấn nào được phục vụ hiệu quả**. Thêm annotation vào một class JPA hiện có không giải quyết được vấn đề thiết kế bảng.
+Crucial difference: in Cassandra, **partition key selection directly determines where data lives and which queries are served efficiently**. Adding annotations onto an existing JPA class does not solve table design.
 
-### 2.4. Repository, CassandraTemplate và CQL
+### 2.4. Repository, CassandraTemplate, and CQL
 
-Một repository Cassandra vẫn có phương thức quen thuộc như `findById` và `save`:
+Cassandra repositories still expose familiar methods like `findById` and `save`:
 
 ~~~java
 public interface OrderByIdRepository
@@ -199,10 +199,10 @@ public interface OrderByCustomerRepository
 }
 ~~~
 
-Với truy vấn cần kiểm soát điều kiện và giới hạn, có thể dùng `CassandraTemplate`:
+For queries needing explicit condition and limit control, use `CassandraTemplate`:
 
 ~~~java
-// Biến cassandraTemplate được inject qua constructor.
+// cassandraTemplate is injected via constructor.
 Query query = Query.query(
     Criteria.where("customer_id").is(customerId)
 ).limit(20);
@@ -211,74 +211,74 @@ List<OrderByCustomer> orders =
     cassandraTemplate.select(query, OrderByCustomer.class);
 ~~~
 
-Spring Data Cassandra giúp ánh xạ và xây dựng lệnh truy vấn, nhưng **không làm biến mất ràng buộc của CQL**: điều kiện truy cập phải phù hợp khóa và schema. Ví dụ, truy vấn `WHERE status = 'PAID'` trên toàn bộ `orders_by_customer` không tự trở nên hiệu quả nhờ repository; cần cân nhắc bảng khác theo access pattern, chỉ mục phù hợp hoặc điều chỉnh yêu cầu.
+Spring Data Cassandra assists with mapping and query construction, **but does not erase CQL constraints**: access conditions must fit keys and schema. For instance, `WHERE status = 'PAID'` across all of `orders_by_customer` does not magically become efficient via a repository; consider another table per access pattern, a suitable index, or adjusting the requirement.
 
-## 3. Quan hệ: không có JOIN và cascade kiểu JPA
+## 3. Relationships: No JPA-Style JOINs or Cascades
 
-### 3.1. Quan hệ đối tượng không tương đương với quan hệ dữ liệu
+### 3.1. Object References Are Not Data Relationships
 
-Trong JPA, một mô hình có thể khai báo:
+In JPA, a model can declare:
 
 ~~~java
 @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
 private List<JpaOrderItem> items;
 ~~~
 
-Khi gọi `save` hoặc xóa đơn hàng, hành vi cascade phụ thuộc mapping và trạng thái persistence context. Một câu truy vấn JPQL có thể dùng `JOIN FETCH` để lấy các bản ghi liên quan.
+When calling `save` or deleting an order, cascade behavior depends on the mapping and persistence context state. A JPQL query can use `JOIN FETCH` to load related records.
 
-Cassandra **không có foreign key, JOIN quan hệ, lazy proxy association hoặc cascade xóa/lưu theo kiểu JPA**. Nếu một entity Cassandra chứa trường `customerId` thì đó chỉ là giá trị dữ liệu; Spring Data không tự theo ID để nạp `Customer` hoặc tự xóa các bản ghi ở bảng khác.
+Cassandra **has no foreign keys, relational JOINs, lazy proxy associations, or JPA-style delete/save cascades**. If a Cassandra entity holds a `customerId` field, that is merely a data value; Spring Data does not follow the ID to load `Customer` or automatically delete rows in other tables.
 
-Ba cách phổ biến để biểu diễn nhu cầu “có liên quan”:
+Three common ways to model "related" needs:
 
-| Nhu cầu đọc | Thiết kế thường gặp | Đánh đổi cần kiểm soát |
+| Read Need | Common Design | Trade-off to Manage |
 | --- | --- | --- |
-| Hiển thị vài thông tin khách cùng đơn | Lưu `customer_name`/thông tin cần hiển thị vào bảng theo đơn | Dữ liệu lặp; cần cập nhật hoặc chấp nhận độ trễ đồng bộ |
-| Lấy nhiều món của một đơn | Bảng `items_by_order` với partition key `order_id` | Phải giới hạn kích thước partition; ghi/xóa ở bảng riêng |
-| Tra cứu cả chiều khách → đơn và đơn → khách | Hai bảng theo hai khóa truy vấn | Ghi nhiều nơi, xử lý thất bại từng phần và đối soát |
+| Display a few customer details alongside an order | Store `customer_name`/display fields in the order table | Duplicate data; must update or tolerate sync lag |
+| Fetch many line items of one order | `items_by_order` table with partition key `order_id` | Must bound partition size; write/delete in a separate table |
+| Look up both customer → order and order → customer | Two tables keyed for the two query paths | Multi-table writes, partial failures, and reconciliation |
 
-Không nên mặc định đưa **toàn bộ** danh sách quan hệ vào một collection của một row Cassandra. Collection phù hợp dữ liệu nhỏ, có giới hạn rõ ràng; một quan hệ một-nhiều phát triển không giới hạn dễ tạo row/partition quá lớn và chi phí cập nhật cao.
+Avoid putting an **entire** unbounded relationship list into a collection column inside one Cassandra row. Collections suit small, clearly bounded data; an unbounded one-to-many relationship easily produces oversized rows/partitions and high update costs.
 
-### 3.2. Luồng ghi khi một đối tượng có nhiều biểu diễn
+### 3.2. Write Flow When One Object Has Multiple Representations
 
-Ví dụ dịch vụ tạo đơn cần phục vụ cả hai truy vấn trên:
+Example of an order-creation service serving both queries above:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu tạo đơn + orderId"] --> B["Kiểm tra nghiệp vụ và idempotency"]
-    B --> C["Ghi orders_by_id"]
-    C --> D["Ghi orders_by_customer"]
-    D --> E["Xác nhận kết quả cho ứng dụng"]
-    C --> F["Nếu một bước lỗi: ghi nhận để retry/đối soát"]
+    A["Receive create-order request + orderId"] --> B["Validate business rules and idempotency"]
+    B --> C["Write orders_by_id"]
+    C --> D["Write orders_by_customer"]
+    D --> E["Confirm result to application"]
+    C --> F["If a step fails: record for retry/reconciliation"]
     D --> F
 ~~~
 
-Sơ đồ diễn tả **hai thao tác ghi logic**, không phải một transaction ACID. Nếu ghi bảng đầu thành công và bảng thứ hai thất bại, dữ liệu có thể tạm thời khác nhau. Giải pháp cần chọn theo yêu cầu nghiệp vụ: ghi bù có retry và khóa idempotency, xử lý sự kiện, hàng đợi và cơ chế đối soát. Khi thiết kế luồng ghi, cần nêu rõ bảng nào là nguồn dữ liệu chính cho từng nghiệp vụ và người đọc chấp nhận trễ đồng bộ đến mức nào.
+The diagram depicts **two logical write operations**, not one ACID transaction. If writing the first table succeeds and the second fails, data can temporarily diverge. Choose a mitigation matching business needs: compensating writes with retries and idempotency keys, event processing, queues, and reconciliation jobs. When designing write flows, explicitly document which table is the source of truth per business flow and how much synchronization lag readers tolerate.
 
-Trong trường hợp có thể tận dụng batch hoặc LWT, vẫn phải hiểu giới hạn ở phần giao dịch bên dưới.
+Even where batch or LWT can help, you must still understand the transaction limits covered next.
 
-## 4. Vòng đời entity: managed và detached khác hoàn toàn đối tượng Cassandra
+## 4. Entity Lifecycle: Managed and Detached Differ Completely from Cassandra Objects
 
-### 4.1. JPA có persistence context và dirty checking
+### 4.1. JPA Has a Persistence Context and Dirty Checking
 
-Một giao dịch JPA điển hình:
+A typical JPA transaction:
 
 ~~~java
 @Transactional
 public void markPaid(UUID orderId) {
     JpaOrder order = entityManager.find(JpaOrder.class, orderId);
     order.setStatus("PAID");
-    // Đối tượng đang managed: JPA phát hiện thay đổi
-    // và flush xuống DB khi phù hợp, thường trước/ở lúc commit.
+    // The object is managed: JPA detects changes
+    // and flushes to the DB when appropriate, usually before/at commit.
 }
 ~~~
 
-Trong phạm vi persistence context, JPA theo dõi entity đã được quản lý. Entity có thể chuyển qua trạng thái transient, managed, detached, removed. Hibernate thường tạo SQL `UPDATE` khi flush nếu phát hiện field cần ghi, ngay cả khi không gọi `save()` thêm lần nữa.
+Within a persistence context, JPA tracks managed entities. Entities transition across transient, managed, detached, and removed states. Hibernate typically emits an `UPDATE` SQL statement on flush if it detects dirty fields, even without calling `save()` again.
 
-Điều này phụ thuộc giao dịch và trạng thái entity: sửa đối tượng **detached** ở ngoài persistence context không đồng nghĩa tự cập nhật database.
+This relies on the transaction and entity state: modifying a **detached** object outside a persistence context does not automatically update the database.
 
-### 4.2. Cassandra không có cơ chế dirty checking của JPA
+### 4.2. Cassandra Does Not Have JPA-Style Dirty Checking
 
-Với repository Cassandra:
+With a Cassandra repository:
 
 ~~~java
 public void markPaid(UUID orderId) {
@@ -287,63 +287,63 @@ public void markPaid(UUID orderId) {
 
     order.setStatus("PAID");
 
-    // Bắt buộc phát lệnh ghi tường minh.
+    // Must issue an explicit write command.
     orderByIdRepository.save(order);
 
-    // Nếu hệ thống còn orders_by_customer:
-    // phải cập nhật biểu diễn đó theo chiến lược đồng bộ đã thiết kế.
+    // If the system also maintains orders_by_customer:
+    // update that representation using the designed sync strategy.
 }
 ~~~
 
-Thay đổi `order.setStatus(...)` chỉ đổi đối tượng trong bộ nhớ. Spring Data Cassandra **không giữ một persistence context để tự phát hiện và flush thay đổi** sau đó. Một lời gọi `save()` chủ động gửi thao tác ghi dựa trên mapping và khóa; nhiều thao tác Cassandra có ngữ nghĩa **upsert**. Không nên giả định `save()` luôn báo lỗi nếu dòng chưa tồn tại hoặc tự bảo vệ trước các ghi đồng thời.
+Calling `order.setStatus(...)` only mutates the in-memory object. Spring Data Cassandra **does not maintain a persistence context to detect and auto-flush changes** later. Calling `save()` explicitly sends a write operation based on mapping and keys; many Cassandra writes carry **upsert** semantics. Do not assume `save()` fails if a row does not exist or protects against concurrent writes automatically.
 
-Các điểm dễ nhầm khác:
+Other common points of confusion:
 
-- **Callback:** JPA có `@PrePersist`/`@PostLoad` và các sự kiện vòng đời. Spring Data Cassandra có cơ chế entity callback/event riêng, chẳng hạn `BeforeConvertCallback` và `BeforeSaveCallback`; không được mặc nhiên coi các callback này tương đương nhau.
-- **Khóa chính:** Cassandra yêu cầu đủ thành phần khóa để thao tác đúng row. “Sửa” giá trị thuộc primary key thực chất chỉ định một địa chỉ row khác; nếu cần đổi khóa logic, phải thiết kế bước tạo row mới và xóa row cũ.
-- **Lazy loading:** Truy xuất một entity Cassandra không tự kích hoạt proxy để lấy các entity liên quan. Ứng dụng phải truy vấn rõ ràng.
-- **Auditing/version:** Các tính năng hỗ trợ metadata hoặc khóa lạc quan phải được cấu hình và hiểu theo semantics Cassandra; không có toàn bộ vòng đời JPA chỉ vì cùng dùng annotation của Spring Data.
+- **Callbacks:** JPA has `@PrePersist`/`@PostLoad` and lifecycle listeners. Spring Data Cassandra has its own entity callbacks/events, such as `BeforeConvertCallback` and `BeforeSaveCallback`; do not assume they are equivalent.
+- **Primary keys:** Cassandra requires full key components to address the exact row. "Modifying" a primary-key field effectively addresses a different row; changing a logical key requires creating the new row and deleting the old one.
+- **Lazy loading:** Fetching a Cassandra entity does not trigger proxies to load related entities. The application must query explicitly.
+- **Auditing/versioning:** Metadata support or optimistic locking features must be configured and understood with Cassandra semantics; full JPA lifecycle behavior is not present simply because Spring Data annotations are shared.
 
-### 4.3. Thao tác xóa cũng không tự lan sang bảng khác
+### 4.3. Deletes Do Not Cascade Across Tables Either
 
-Trong JPA, có thể khai báo `CascadeType.REMOVE` hoặc `orphanRemoval = true` cho quan hệ phù hợp. Cassandra không tự xóa bản sao dữ liệu trong `orders_by_customer` khi `orders_by_id` bị xóa. Từng bảng phải có chiến lược xóa/TTL riêng.
+In JPA, you can declare `CascadeType.REMOVE` or `orphanRemoval = true` on eligible relationships. Cassandra does not automatically delete copies in `orders_by_customer` when `orders_by_id` is deleted. Each table needs its own deletion/TTL strategy.
 
-Xóa trong Cassandra còn tạo **tombstone** và được dọn theo cơ chế compaction. Xóa hàng loạt, dữ liệu TTL quá nhiều hoặc thường xuyên viết/xóa có thể gây áp lực đọc; vì vậy hành vi xóa không nên được sao chép máy móc từ thiết kế JPA.
+Deletes in Cassandra also generate **tombstones**, cleaned up during compaction. Bulk deletes, heavy TTL expiration, or frequent write/delete churn can put pressure on reads; therefore, delete behavior should never be copied mechanically from a JPA design.
 
-## 5. Giao dịch: @Transactional, batch và LWT khác nhau ở đâu?
+## 5. Transactions: How Do @Transactional, Batches, and LWT Differ?
 
-### 5.1. @Transactional không biến Cassandra thành RDBMS
+### 5.1. @Transactional Does Not Turn Cassandra Into an RDBMS
 
-Với JPA và một relational transaction manager, đoạn sau có thể chạy trong cùng giao dịch DB:
+With JPA and a relational transaction manager, the following can execute in a single DB transaction:
 
 ~~~java
 @Transactional
 public void payAndReserve(UUID orderId) {
     // UPDATE orders
     // UPDATE inventory
-    // Nếu có lỗi phù hợp, transaction có thể rollback cả hai.
+    // On an eligible error, the transaction can roll back both.
 }
 ~~~
 
-Với Cassandra, đặt `@Transactional` lên phương thức chứa hai lệnh `repository.save(...)` **không tự tạo** giao dịch ACID có thể rollback cả hai lệnh trên nhiều bảng/partition. Spring Data Cassandra không cung cấp persistence-context transaction giống JPA. Nếu ứng dụng còn có JPA transaction manager, annotation đó có thể điều phối phần RDBMS nhưng **không kéo các lệnh Cassandra vào cùng commit/rollback**.
+With Cassandra, placing `@Transactional` on a method containing two `repository.save(...)` calls **does not create** an ACID transaction that rolls back both writes across tables/partitions. Spring Data Cassandra does not provide a JPA-like persistence-context transaction. If the application also has a JPA transaction manager, that annotation may coordinate the RDBMS work **without pulling Cassandra statements into the same commit/rollback**.
 
-Một khi lệnh ghi Cassandra đã được hệ thống chấp nhận, ném exception sau đó không có nghĩa Cassandra sẽ hoàn tác dữ liệu đã ghi.
+Once a Cassandra write has been accepted by the cluster, throwing an exception afterward does not undo already-written data.
 
-### 5.2. Phân biệt các cơ chế ghi
+### 5.2. Distinguishing Write Mechanisms
 
-| Cơ chế | Bảo đảm chính | Không được suy diễn |
+| Mechanism | Primary Guarantee | What Not to Assume |
 | --- | --- | --- |
-| Ghi một row bằng CQL | Mutation của một row có tính nguyên tử ở mức row | Không phải transaction giữa các row/bảng |
-| Batch CQL cùng partition | Gom các mutation; thường hiệu quả cho dữ liệu cùng partition | Không có đầy đủ isolation/rollback kiểu RDBMS |
-| Logged batch nhiều partition | Batchlog giúp bảo đảm các mutation của batch cuối cùng đều được áp dụng khi hệ thống phục hồi | Không bảo đảm mọi thay đổi hiện ra đồng thời với reader; có overhead, không là công cụ tăng tốc bulk write |
-| Lightweight transaction (LWT) với `IF` | So sánh và ghi có điều kiện, giúp xử lý tranh chấp trên dữ liệu mục tiêu | Không thay thế giao dịch tổng quát trên nhiều bảng/partition |
-| Consistency level như `LOCAL_QUORUM` | Quy định số bản sao cần phản hồi cho từng phép đọc/ghi | Không cấp thêm rollback, foreign key hay isolation liên bảng |
+| Single-row CQL write | Mutations on a single row are atomic at the row level | Not a transaction across rows or tables |
+| Same-partition CQL batch | Groups mutations; often efficient for data in the same partition | No full RDBMS-style isolation or rollback |
+| Multi-partition logged batch | Batchlog helps ensure all mutations in the batch eventually apply on recovery | Does not guarantee atomic visibility to readers; adds overhead, not a bulk-write speedup tool |
+| Lightweight transaction (LWT) with `IF` | Conditional compare-and-set to handle contention on target data | Does not replace general multi-table/multi-partition transactions |
+| Consistency levels like `LOCAL_QUORUM` | Governs how many replicas must respond per read/write | Does not add rollback, foreign keys, or cross-table isolation |
 
-Cassandra có thể đảm bảo mức nguyên tử phù hợp cho những thao tác cụ thể, nhưng **không cung cấp mô hình “unit of work” với rollback toàn bộ như một transaction JPA**. Đặc biệt, logged batch giải quyết việc các mutation được áp dụng cuối cùng; nó không phải một chốt khóa ngăn người đọc nhìn thấy trạng thái trung gian.
+Cassandra provides appropriate atomicity for specific operations, **but does not offer a full-rollback "unit of work" like a JPA transaction**. In particular, a logged batch ensures mutations are eventually applied; it is not a lock preventing readers from seeing intermediate states.
 
-### 5.3. Ví dụ LWT để tránh ghi đè vô điều kiện
+### 5.3. LWT Example to Prevent Unconditional Overwrites
 
-Khi cần đảm bảo một `order_id` chỉ được tạo một lần, có thể dùng câu lệnh điều kiện:
+When you must guarantee an `order_id` is created only once, use a conditional statement:
 
 ~~~sql
 INSERT INTO orders_by_id (
@@ -352,7 +352,7 @@ INSERT INTO orders_by_id (
 IF NOT EXISTS;
 ~~~
 
-Hoặc chuyển trạng thái nếu điều kiện còn đúng:
+Or transition state only while a condition still holds:
 
 ~~~sql
 UPDATE orders_by_id
@@ -361,36 +361,36 @@ WHERE order_id = ?
 IF status = 'NEW';
 ~~~
 
-Ứng dụng phải đọc kết quả điều kiện (chẳng hạn cờ `[applied]` ở mức CQL/driver) trước khi thông báo thành công. LWT dùng giao thức đồng thuận nên có chi phí latency/throughput cao hơn ghi thông thường; chỉ dùng khi thực sự cần phối hợp tranh chấp. Một LWT trên `orders_by_id` không mặc nhiên cập nhật nguyên tử `orders_by_customer`.
+The application must inspect the conditional result (such as the `[applied]` flag at the CQL/driver level) before reporting success. LWT uses a consensus protocol, incurring higher latency/throughput cost than regular writes; use it only when contention coordination is genuinely needed. An LWT on `orders_by_id` does not automatically update `orders_by_customer` atomically.
 
-### 5.4. Nhất quán bản sao khác nhất quán nghiệp vụ
+### 5.4. Replica Consistency vs. Business Consistency
 
-Trong Cassandra, **consistency level** quy định yêu cầu phản hồi từ các replica của một thao tác đọc/ghi. Chọn mức phù hợp, chẳng hạn `LOCAL_QUORUM` trong môi trường nhiều replica, có thể cải thiện độ tin cậy của dữ liệu đọc được và ảnh hưởng độ trễ/sẵn sàng. Nó **không** đồng bộ tự động hai bảng ứng dụng chứa cùng `order_id`.
+In Cassandra, **consistency level** governs replica acknowledgment requirements for a single read/write operation. Choosing an appropriate level, such as `LOCAL_QUORUM` in a multi-replica setup, improves read freshness reliability while affecting latency and availability. It **does not** automatically keep two application tables holding the same `order_id` synchronized.
 
-Cần tách hai câu hỏi:
+Separate two questions:
 
-1. **Replica consistency:** Một thao tác đọc/ghi trên **một dữ liệu logic** chờ bao nhiêu replica?
-2. **Business consistency:** Khi đơn chuyển từ `NEW` sang `PAID`, bao lâu hai bảng `orders_by_id` và `orders_by_customer` phản ánh cùng trạng thái?
+1. **Replica consistency:** How many replicas does one read/write on **a single logical record** wait for?
+2. **Business consistency:** When an order transitions from `NEW` to `PAID`, how soon do both `orders_by_id` and `orders_by_customer` reflect the same state?
 
-Câu hỏi thứ hai cần thiết kế luồng ghi, retry, idempotency và đối soát ở tầng ứng dụng. Không thể giải chỉ bằng tăng consistency level.
+The second question requires application-level write orchestration, retries, idempotency, and reconciliation. Increasing consistency level alone cannot solve it.
 
-## 6. Hệ quả đối với query, paging và hiệu năng
+## 6. Impact on Queries, Paging, and Performance
 
-Trong JPA, ứng dụng quen với một repository có thể lọc theo nhiều field, thêm `JOIN` và sử dụng `PageRequest` theo kiểu offset. Với Cassandra, truy vấn chỉ hiệu quả khi điều kiện khớp mô hình khóa hoặc một cơ chế index được thiết kế, thử tải và chấp nhận chi phí.
+In JPA, applications are used to a repository filtering by arbitrary fields, adding `JOIN`s, and using offset-based `PageRequest`. In Cassandra, queries are only efficient when predicates align with the key model or an indexing mechanism specifically designed, load-tested, and cost-accepted.
 
-Đối với ví dụ này:
+For this example:
 
-- `WHERE order_id = ?` dùng `orders_by_id`.
-- `WHERE customer_id = ? LIMIT 20` dùng `orders_by_customer`.
-- `WHERE status = 'PAID'` trên toàn cụm chưa có đường truy cập tốt: cần định nghĩa phạm vi truy vấn thực tế (theo chi nhánh, ngày, trạng thái…), rồi thiết kế bảng theo partition key phù hợp.
-- `ALLOW FILTERING` không phải cách sửa mặc định cho một schema không đáp ứng truy vấn; có thể gây quét dữ liệu tốn kém.
-- Phân trang Cassandra dựa trên **paging state** do CQL/driver cung cấp; không mặc nhiên hỗ trợ nhảy đến trang sâu bằng `OFFSET` như SQL. Không nên suy diễn rằng `Page`, tổng số kết quả hay `COUNT(*)` toàn bảng luôn rẻ.
+- `WHERE order_id = ?` uses `orders_by_id`.
+- `WHERE customer_id = ? LIMIT 20` uses `orders_by_customer`.
+- `WHERE status = 'PAID'` cluster-wide has no good access path yet: define the practical query scope (by branch, date, status, etc.), then design a table with an appropriate partition key.
+- `ALLOW FILTERING` is not the default fix for a schema that does not fit the query; it can cause expensive data scans.
+- Cassandra pagination relies on **paging state** provided by CQL/driver; it does not support jumping to deep pages via SQL-style `OFFSET`. Do not assume `Page`, total counts, or full-table `COUNT(*)` are cheap.
 
-Một ứng dụng có danh sách đơn theo khách nên giới hạn kích thước trang và có chiến lược lưu/truyền paging state phù hợp API. Với danh sách rất dài, cần theo dõi kích thước partition, số tombstone, phân bố tải theo partition key, thời gian đọc và số lần retry.
+An application serving customer order lists should bound page sizes and adopt an API-appropriate strategy for storing/passing paging state. For very long lists, monitor partition sizes, tombstone counts, load distribution across partition keys, read durations, and retry rates.
 
-## 7. Tình huống chuyển đổi: bỏ JPA không chỉ là đổi annotation
+## 7. Migration Scenario: Leaving JPA Is More Than Swapping Annotations
 
-Giả sử ứng dụng hiện tại làm như sau:
+Suppose an existing application does this:
 
 ~~~java
 @Transactional
@@ -399,57 +399,57 @@ public void payOrder(UUID orderId) {
         .orElseThrow();
     order.setStatus("PAID");
     order.getCustomer().increaseLoyaltyPoints(10);
-    // JPA dirty checking + transaction database quan hệ.
+    // JPA dirty checking + relational database transaction.
 }
 ~~~
 
-Không thể chuyển máy móc sang Cassandra bằng cách thay `@Entity` thành `@Table` và thay `JpaRepository` thành `CassandraRepository`: hệ thống sẽ mất cơ chế tự tải quan hệ, dirty checking, cascade và atomic commit của transaction quan hệ.
+You cannot mechanically port this to Cassandra by swapping `@Entity` for `@Table` and `JpaRepository` for `CassandraRepository`: the system would lose automatic association loading, dirty checking, cascades, and relational atomic commits.
 
-Cách phân tích đúng bắt đầu từ nghiệp vụ:
+Proper analysis starts from business requirements:
 
-1. **Liệt kê truy vấn cần hỗ trợ.** Ai đọc đơn theo ID, theo khách, theo ngày? Có cần truy vấn điểm thưởng khách theo ID không?
-2. **Thiết kế bảng theo từng access pattern.** Quyết định partition key, clustering, giới hạn kích thước partition và dữ liệu nào phải nhân bản.
-3. **Xác định bất biến nghiệp vụ.** Trạng thái đơn có bắt buộc chuyển theo thứ tự `NEW → PAID`? Hai lần yêu cầu thanh toán trùng nhau có được phép không?
-4. **Chọn cơ chế điều phối.** Dùng LWT khi cần ghi có điều kiện trên row; dùng retry idempotent và đối soát cho nhiều bảng; nếu cần transaction ACID bao trùm cập nhật đơn và điểm thưởng, cân nhắc giữ phần đó trong hệ thống giao dịch phù hợp hoặc thiết kế lại quy trình với nhất quán cuối cùng.
-5. **Đo và kiểm thử tải.** Xác minh truy vấn CQL đúng khóa, paging hoạt động, dữ liệu không tạo hotspot, và hành vi khi một trong các bước ghi thất bại.
+1. **List supported queries.** Who reads orders by ID, by customer, by day? Do we need to query customer loyalty points by ID?
+2. **Design tables per access pattern.** Decide partition keys, clustering, partition size limits, and which data must be duplicated.
+3. **Identify business invariants.** Must order status transition strictly `NEW → PAID`? Are duplicate payment requests allowed?
+4. **Choose coordination mechanisms.** Use LWT for conditional row writes; use idempotent retries and reconciliation across tables; if an ACID transaction spanning both order update and loyalty points is strictly required, consider keeping that part in a transactional store or redesigning the workflow for eventual consistency.
+5. **Measure and load-test.** Verify CQL queries hit exact keys, pagination works, data avoids hotspots, and failure modes are handled when any write step fails.
 
-Ví dụ, nếu một yêu cầu thanh toán cập nhật đơn và cộng điểm ở hai bảng Cassandra, cần có mã yêu cầu duy nhất và cách phát hiện “đã xử lý” để retry không cộng điểm hai lần. Việc thao tác `save` hai lần trong một method không cung cấp sự bảo đảm đó.
+For example, if a payment request updates an order and adds points across two Cassandra tables, you need a unique request ID and a way to detect "already processed" so retries do not double-credit points. Simply calling `save` twice in one method does not provide that guarantee.
 
-## 8. Các ngộ nhận cần tránh
+## 8. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Entity Cassandra giống hệt JPA entity.” | Giống ở hình thức class ánh xạ; khác về khóa, quan hệ, trạng thái và lifecycle. |
-| “Có `@ManyToOne` nên Cassandra tự JOIN.” | Cassandra không hỗ trợ quan hệ ORM kiểu đó; phải thiết kế đường đọc. |
-| “Sửa object là tự flush.” | Cần chủ động phát lệnh ghi hoặc CQL. |
-| “`save()` là update có kiểm tra dòng tồn tại.” | Nhiều thao tác Cassandra mang tính upsert; kiểm tra tồn tại/điều kiện cần xử lý riêng. |
-| “`@Transactional` rollback được nhiều lệnh Cassandra.” | Không có ACID transaction Cassandra đa bảng tương đương JPA. |
-| “Logged batch tương đương SQL transaction.” | Batch có mục đích và giới hạn riêng; không mang isolation/rollback RDBMS. |
-| “Dùng `LOCAL_QUORUM` thì các bảng nhân bản luôn đồng bộ.” | Consistency level xử lý replica của từng thao tác, không đồng bộ mô hình dữ liệu ứng dụng. |
-| “Thiếu index thì dùng `ALLOW FILTERING`.” | Phải xem lại access pattern và thiết kế partition trước tiên. |
+| "A Cassandra entity is just like a JPA entity." | Similar as a mapping class; differs in keys, relationships, state, and lifecycle. |
+| "Adding `@ManyToOne` makes Cassandra auto-JOIN." | Cassandra does not support ORM relationships like that; design read paths explicitly. |
+| "Mutating an object auto-flushes." | Must issue explicit write calls or CQL statements. |
+| "`save()` is an update that checks row existence." | Many Cassandra operations are upserts; existence/conditional checks require explicit handling. |
+| "`@Transactional` rolls back multiple Cassandra statements." | No multi-table Cassandra ACID transactions equivalent to JPA. |
+| "Logged batch equals a SQL transaction." | Batches have specific purposes and limits; they lack RDBMS isolation/rollback. |
+| "Using `LOCAL_QUORUM` keeps duplicated tables always in sync." | Consistency levels govern replicas per operation, not application-level data copies. |
+| "Missing an index? Just use `ALLOW FILTERING`." | Revisit access patterns and partition design first. |
 
-## 9. Tự kiểm tra hiểu bài
+## 9. Self-Check
 
-**Câu 1.** Một trang cần lấy 20 đơn mới nhất theo khách hàng. Chỉ có bảng `orders_by_id` với `order_id` làm primary key. Có nên viết một repository method `findByCustomerId` và kỳ vọng Cassandra tự tối ưu không?
+**Question 1.** A page needs the 20 newest orders for a customer. Only `orders_by_id` keyed by `order_id` exists. Should you add a `findByCustomerId` repository method and expect Cassandra to optimize it automatically?
 
-*Gợi ý:* Không. Cần bảng hoặc đường truy cập được thiết kế theo `customer_id`, có clustering để phục vụ thứ tự thời gian; kiểm soát kích thước partition.
+*Hint:* No. You need a table or access path designed around `customer_id`, with clustering for chronological ordering and bounded partition size.
 
-**Câu 2.** Trong một method, chương trình tìm `OrderById`, gọi `setStatus("PAID")` rồi trả về mà không `save()`. Database có đổi không?
+**Question 2.** Inside a method, code loads `OrderById`, calls `setStatus("PAID")`, and returns without calling `save()`. Does the database change?
 
-*Gợi ý:* Không có dirty checking kiểu JPA; thay đổi chỉ nằm trong đối tượng Java trừ khi có thao tác ghi tường minh ở nơi khác.
+*Hint:* There is no JPA-style dirty checking; changes remain only in the Java object unless an explicit write occurs elsewhere.
 
-**Câu 3.** Sau khi ghi thành công `orders_by_id`, ghi `orders_by_customer` thất bại. Thêm `@Transactional` có giải quyết triệt để không?
+**Question 3.** After successfully writing `orders_by_id`, writing `orders_by_customer` fails. Does adding `@Transactional` completely solve this?
 
-*Gợi ý:* Không. Cần thiết kế retry idempotent, cơ chế đối soát và ngữ nghĩa nhất quán có thể chấp nhận được; cân nhắc ràng buộc giao dịch của nghiệp vụ.
+*Hint:* No. You need idempotent retries, reconciliation mechanisms, and acceptable consistency semantics; evaluate business transaction boundaries.
 
-**Câu 4.** Hai yêu cầu cùng cố đổi trạng thái `NEW` sang `PAID`. Làm sao tránh cả hai cùng coi thao tác là “lần chuyển thành công” trên một row?
+**Question 4.** Two requests concurrently try to transition status from `NEW` to `PAID`. How do you prevent both from treating their operation as "the successful transition" on a single row?
 
-*Gợi ý:* Có thể dùng CQL conditional update `IF status = 'NEW'` (LWT), kiểm tra `[applied]` và đánh giá chi phí tranh chấp.
+*Hint:* Use a CQL conditional update `IF status = 'NEW'` (LWT), check `[applied]`, and evaluate contention overhead.
 
-**Câu 5.** Vì sao `SELECT ... WHERE customer_id = ? LIMIT 20` có thể hiệu quả trên `orders_by_customer`, nhưng `SELECT ... WHERE status = 'PAID'` chưa chắc hiệu quả?
+**Question 5.** Why can `SELECT ... WHERE customer_id = ? LIMIT 20` be efficient on `orders_by_customer`, whereas `SELECT ... WHERE status = 'PAID'` is not necessarily efficient?
 
-*Gợi ý:* Truy vấn đầu xác định partition key và tận dụng clustering; truy vấn thứ hai không chỉ ra partition key tương ứng.
+*Hint:* The first query specifies the partition key and leverages clustering; the second does not specify a matching partition key.
 
-## Kết luận
+## Conclusion
 
-Spring Data Cassandra vẫn hỗ trợ entity, repository và template giống phong cách Spring Data, nhưng **không kế thừa các bảo đảm của JPA**. Khi dùng Cassandra, câu hỏi ưu tiên là: “Ứng dụng sẽ truy vấn dữ liệu này bằng khóa nào, dữ liệu được phân bố ra sao, và những bản sao của cùng thông tin sẽ được đồng bộ thế nào?”. Trả lời được các câu hỏi đó trước khi viết annotation giúp tránh schema khó truy vấn, partition quá lớn, cập nhật thiếu nhất quán và các kỳ vọng sai về giao dịch.
+Spring Data Cassandra supports Spring Data-style entities, repositories, and templates, **but does not inherit JPA's guarantees**. When using Cassandra, the priority questions are: "Which keys will the application query this data by, how is the data distributed, and how will copies of the same information stay synchronized?". Answering these questions before writing annotations prevents hard-to-query schemas, oversized partitions, inconsistent updates, and false transaction assumptions.

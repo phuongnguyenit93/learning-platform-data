@@ -1,67 +1,67 @@
-# Cô lập listener lỗi
+# Isolating Failing Listeners
 
-Một application event trong Spring Modulith có thể được nhiều module lắng nghe. Ví dụ, sau khi đơn hàng được tạo, module kho giữ hàng, module thanh toán chuẩn bị thu tiền và module thông báo gửi email. Nếu một listener gặp lỗi, hệ thống cần giới hạn ảnh hưởng vào đúng công việc đó để các phản ứng độc lập vẫn có thể tiếp tục.
+An application event in Spring Modulith can be observed by multiple modules. For example, after an order is created, the inventory module reserves stock, the billing module prepares payment capture, and the notification module sends an email. If one listener fails, the system needs to contain the impact to that specific work so independent reactions can still proceed.
 
-Cô lập listener lỗi là cách tổ chức transaction, executor, retry và trạng thái publication sao cho một listener thất bại không làm mất event, không buộc các listener đã hoàn tất chạy lại và không làm cạn tài nguyên của toàn bộ ứng dụng. Spring Modulith cung cấp các cơ chế nền tảng như `@ApplicationModuleListener` và Event Publication Registry; ứng dụng vẫn phải thiết kế cách phân loại lỗi, xử lý lại và quan sát phù hợp.
+Isolating failing listeners means organizing transactions, executors, retries, and publication states so that one failing listener does not drop the event, force already-completed listeners to re-run, or exhaust resources across the entire application. Spring Modulith provides foundational building blocks such as `@ApplicationModuleListener` and the Event Publication Registry; the application must still design appropriate error classification, reprocessing, and observability.
 
-## 1. Vì sao cần cô lập theo listener?
+## 1. Why Isolate by Listener?
 
-Giả sử module `orders` phát `OrderPlaced` và có ba listener:
+Suppose the `orders` module emits `OrderPlaced` and three listeners subscribe:
 
-- `InventoryOnOrderPlaced` giữ hàng trong kho.
-- `BillingOnOrderPlaced` tạo yêu cầu thanh toán.
-- `NotificationOnOrderPlaced` gửi email xác nhận.
+- `InventoryOnOrderPlaced` reserves stock in inventory.
+- `BillingOnOrderPlaced` creates a payment request.
+- `NotificationOnOrderPlaced` sends a confirmation email.
 
-Nếu dịch vụ email tạm thời ngừng hoạt động, việc gửi email có thể thất bại. Lỗi đó không nên làm mất việc giữ hàng hoặc ngăn module thanh toán hoàn thành công việc của nó. Ngược lại, nếu listener kho thất bại, hệ thống cần giữ lại trạng thái chưa hoàn tất của listener kho để xử lý sau.
+If the email service is temporarily down, sending the email may fail. That failure should not undo stock reservation or prevent the billing module from finishing its work. Conversely, if the inventory listener fails, the system must retain the inventory listener's incomplete state for later handling.
 
-Một thiết kế không cô lập có thể gây ra các vấn đề:
+An unisolated design can cause several problems:
 
-- Listener lỗi làm gián đoạn luồng phát event hoặc các listener khác.
-- Retry toàn bộ event khiến listener đã thành công thực hiện lại tác dụng phụ.
-- Một dịch vụ phụ thuộc chậm chiếm hết thread, làm các listener không liên quan bị đói tài nguyên.
-- Exception bị bắt rồi bỏ qua khiến hệ thống tưởng publication đã hoàn tất.
-- Không có dấu vết cho biết listener nào lỗi, lỗi bao lâu và cần khôi phục công việc nào.
+- A failing listener disrupts the event-emitting flow or other listeners.
+- Retrying the entire event causes listeners that already succeeded to repeat side effects.
+- A slow dependent service ties up all threads, starving unrelated listeners.
+- Exceptions get caught and ignored, making the system believe the publication completed.
+- No trace exists showing which listener failed, for how long, or what work needs recovery.
 
-Mục tiêu là theo dõi và khôi phục từng lần giao event tới từng listener, đồng thời giữ cho lỗi ở một nhánh không lan rộng sang các nhánh độc lập.
+The goal is to track and recover each event delivery to each listener individually while preventing a failure in one branch from spreading to independent branches.
 
-## 2. Hiểu ranh giới lỗi của application event
+## 2. Understanding Error Boundaries for Application Events
 
-Một application event có thể được phát trong transaction của module nguồn. Với listener thông thường chạy đồng bộ, listener có thể được gọi ngay trong luồng phát event. Nếu listener ném exception, exception có thể quay trở lại caller và ảnh hưởng luồng xử lý đang phát event.
+An application event can be emitted inside the source module's transaction. With an ordinary synchronous listener, the listener may run inline in the publishing flow. If the listener throws an exception, the exception can propagate back to the caller and affect the publishing flow.
 
-Đối với công việc cần xử lý sau khi transaction nguồn commit, Spring Modulith cung cấp `@ApplicationModuleListener`. Annotation này là lựa chọn thuận tiện cho listener bất đồng bộ, được gọi sau commit và chạy trong transaction riêng theo cơ chế của Spring Modulith.
+For work that should run after the source transaction commits, Spring Modulith provides `@ApplicationModuleListener`. This annotation is a convenient choice for asynchronous listeners invoked after commit and executed in a separate transaction under Spring Modulith's mechanics.
 
 ```mermaid
 flowchart TD
-    A[Orders module] --> B[Transaction lưu đơn hàng]
+    A[Orders module] --> B[Transaction saves order]
     B --> C[Commit]
     C --> D[Event publication registry]
     D --> E[Inventory listener]
     D --> F[Billing listener]
     D --> G[Notification listener]
-    E --> H[Transaction kho]
-    F --> I[Transaction thanh toán]
-    G --> J[Transaction thông báo]
+    E --> H[Inventory transaction]
+    F --> I[Billing transaction]
+    G --> J[Notification transaction]
 ```
 
-Với transactional listener được registry theo dõi, Spring Modulith quản lý publication riêng cho từng listener. Một event có ba transactional listener có thể tương ứng với ba publication độc lập. Khi listener thông báo thất bại, trạng thái của publication thông báo có thể còn dang dở trong khi publication kho và thanh toán đã hoàn tất.
+For transactional listeners tracked by the registry, Spring Modulith manages a separate publication per listener. One event with three transactional listeners can correspond to three independent publications. When the notification listener fails, the notification publication can remain incomplete while the inventory and billing publications have completed.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-| Thành phần | Ranh giới trách nhiệm |
+| Component | Responsibility Boundary |
 | --- | --- |
-| Transaction nguồn | Lưu thay đổi nghiệp vụ và đăng ký publication trong cùng transaction. |
-| Transaction listener | Bao quanh tác dụng phụ nội bộ của một listener. |
-| Event Publication Registry | Theo dõi trạng thái publication theo listener. |
-| Executor | Cung cấp thread để chạy listener bất đồng bộ; giới hạn tài nguyên thực thi. |
-| Retry/recovery | Đưa publication chưa hoàn tất trở lại luồng xử lý theo chính sách ứng dụng. |
+| Source transaction | Persists business changes and registers publications in the same transaction. |
+| Listener transaction | Encloses the internal side effects of a single listener. |
+| Event Publication Registry | Tracks publication status per listener. |
+| Executor | Supplies threads for asynchronous listeners; bounds execution resources. |
+| Retry/recovery | Returns incomplete publications to processing per application policy. |
 
-Việc có transaction riêng không tự động cô lập mọi tài nguyên. Các listener vẫn có thể dùng chung executor, connection pool, CPU, database hoặc dịch vụ ngoài. Muốn giới hạn ảnh hưởng khi một nhóm listener quá tải, cần thiết kế bulkhead và capacity riêng ở những nơi có nguy cơ cạnh tranh.
+Having separate transactions does not automatically isolate all resources. Listeners may still share executors, connection pools, CPU, databases, or external services. To limit blast radius when one listener group is overloaded, design dedicated bulkheads and capacities wherever contention risk exists.
 
-## 3. Dùng `@ApplicationModuleListener` cho listener độc lập
+## 3. Using `@ApplicationModuleListener` for Independent Listeners
 
-Hãy đặt listener trong module sở hữu phản ứng nghiệp vụ. Mỗi listener nên có một trách nhiệm rõ ràng và nhận dữ liệu event đủ để thực hiện công việc mà không phải gọi ngược module nguồn để thay đổi trạng thái của nó.
+Place each listener in the module that owns the business reaction. Each listener should have a single clear responsibility and receive enough event data to perform its work without calling back into the source module to mutate its state.
 
-Event minh họa:
+Illustrative event:
 
 ```java
 import java.time.Instant;
@@ -74,7 +74,7 @@ public record OrderPlaced(
 }
 ```
 
-Module nguồn phát event trong transaction:
+Source module emitting the event inside a transaction:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -104,9 +104,9 @@ class OrderApplicationService {
 }
 ```
 
-Các kiểu `Order`, `OrderRepository` và `OrderRequest` thuộc mô hình nghiệp vụ minh họa. Trong ứng dụng thực tế, event ID cần được tạo một lần cho lần phát logic và giữ ổn định trong suốt quá trình xử lý lại.
+Types like `Order`, `OrderRepository`, and `OrderRequest` belong to the illustrative domain model. In a real application, the event ID must be generated once per logical emission and remain stable across reprocessing.
 
-Listener kho:
+Inventory listener:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -128,7 +128,7 @@ class InventoryOnOrderPlaced {
 }
 ```
 
-Listener thông báo:
+Notification listener:
 
 ```java
 @Component
@@ -147,13 +147,13 @@ class NotificationOnOrderPlaced {
 }
 ```
 
-Hai listener có publication riêng. Lỗi khi gửi thông báo không nên khiến listener kho phải chạy lại nếu publication kho đã được đánh dấu hoàn tất. Việc thực thi vẫn phụ thuộc executor và cấu hình runtime, vì vậy cần theo dõi cả trạng thái publication lẫn sức khỏe tài nguyên dùng chung.
+Both listeners have separate publications. Failure while sending notifications should not force the inventory listener to run again if the inventory publication is already marked completed. Execution still depends on executors and runtime configuration, so monitor both publication status and the health of shared resources.
 
-## 4. Không để exception bị nuốt
+## 4. Never Let Exceptions Be Swallowed
 
-Event Publication Registry chỉ có thể nhận biết listener thất bại nếu lỗi được truyền ra khỏi lần gọi listener theo cơ chế xử lý của framework. Nếu listener bắt exception rồi kết thúc bình thường, framework có thể xem lần gọi là thành công và đánh dấu publication hoàn tất.
+The Event Publication Registry can only detect a listener failure if the error propagates out of the listener call according to the framework's handling mechanism. If the listener catches an exception and exits normally, the framework may treat the invocation as successful and mark the publication complete.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 @ApplicationModuleListener
@@ -162,12 +162,12 @@ void sendConfirmation(OrderPlaced event) {
         notifications.sendOrderConfirmation(event.orderId());
     } catch (RuntimeException ex) {
         log.error("Cannot send order confirmation", ex);
-        // Kết thúc bình thường: framework có thể coi listener đã thành công.
+        // Normal return: the framework may treat the listener as succeeded.
     }
 }
 ```
 
-Nếu muốn ghi log hoặc bổ sung metadata, hãy ghi nhận rồi ném lại exception khi công việc thực sự chưa hoàn tất:
+If you want to log or attach metadata, record it and rethrow the exception whenever work is genuinely incomplete:
 
 ```java
 @ApplicationModuleListener
@@ -181,29 +181,29 @@ void sendConfirmation(OrderPlaced event) {
 }
 ```
 
-Chỉ bắt và không ném lại khi ứng dụng đã xử lý xong lỗi theo một quy trình được xác định rõ, ví dụ đã ghi một trạng thái nghiệp vụ thay thế và việc gửi thông báo không còn là điều kiện phải hoàn tất. Khi đó, hãy ghi lại kết quả xử lý để operator và hệ thống quan sát hiểu vì sao listener được xem là hoàn tất.
+Catch without rethrowing only when the application has finished handling the error via a well-defined workflow—for example, persisting an alternative business state where sending the notification is no longer a condition for completion. Even then, record the handling outcome so operators and observability systems understand why the listener was considered complete.
 
-Không nên dùng một `catch (Exception)` chung để biến mọi lỗi thành thành công. Cần phân biệt lỗi có thể thử lại, lỗi dữ liệu không thể tự khắc phục và lỗi đã được xử lý có chủ đích.
+Do not use a blanket `catch (Exception)` to turn every failure into success. Distinguish retryable errors, unrecoverable data errors, and deliberately handled errors.
 
-## 5. Phân loại lỗi trước khi retry
+## 5. Classify Errors Before Retrying
 
-Không phải mọi exception đều cần retry. Retry một lỗi dữ liệu vĩnh viễn chỉ làm tăng tải và kéo dài backlog. Ngược lại, bỏ qua lỗi timeout tạm thời có thể khiến một tác vụ hợp lệ không bao giờ hoàn tất.
+Not every exception should be retried. Retrying a permanent data error only increases load and lengthens the backlog. Conversely, ignoring a transient timeout can leave valid work unfinished forever.
 
-| Loại lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Direction |
 | --- | --- | --- |
-| Tạm thời | Timeout, connection reset, dịch vụ phụ thuộc quá tải. | Retry có backoff và giới hạn số lần/thời gian. |
-| Có thể khắc phục bằng cấu hình | Credential hết hạn, endpoint sai, quota bị giới hạn. | Sửa cấu hình hoặc quyền, sau đó retry có kiểm soát. |
-| Dữ liệu không hợp lệ | Thiếu mã nghiệp vụ, enum không được hỗ trợ, payload sai schema. | Đưa vào luồng điều tra hoặc xử lý thủ công; không retry vô hạn. |
-| Vi phạm quy tắc nghiệp vụ | Đơn hàng đã hủy, tài khoản bị khóa, tồn kho không đủ. | Ghi nhận kết quả nghiệp vụ hoặc phát hành hành động bù trừ phù hợp. |
-| Lỗi lập trình | Null dereference, mapping sai, invariant bị vi phạm. | Sửa lỗi và triển khai bản vá; sau đó đánh giá retry các publication bị ảnh hưởng. |
+| Transient | Timeout, connection reset, overloaded dependency. | Retry with backoff and attempt/time limits. |
+| Fixable via configuration | Expired credentials, wrong endpoint, rate-limit quota. | Fix configuration or permissions, then retry cleanly. |
+| Invalid data | Missing business code, unsupported enum, malformed payload schema. | Route to investigation or manual handling; no infinite retries. |
+| Business rule violation | Order cancelled, account locked, insufficient inventory. | Record business outcome or emit appropriate compensation. |
+| Programming bug | Null dereference, wrong mapping, violated invariant. | Fix code and deploy patch; then evaluate retrying affected publications. |
 
-Một lỗi có thể đổi loại theo thời gian. Ví dụ, lỗi xác thực ban đầu là lỗi cấu hình; sau khi credential được sửa, publication có thể xử lý thành công. Vì vậy, trạng thái lỗi cần lưu đủ thông tin để điều tra nhưng không nên gắn cứng mọi lỗi vào một nhãn không thể cập nhật.
+An error can change category over time. For example, an authentication failure starts as a configuration error; after credentials are fixed, the publication can succeed. Thus, error state should retain enough details for investigation without permanently locking every error into an un-updatable label.
 
-## 6. Retry đúng listener đang lỗi
+## 6. Retry Only the Failing Listener
 
-Với Event Publication Registry, trạng thái publication được theo dõi theo từng transactional listener. Khi một listener thất bại, hãy phục hồi publication đó thay vì phát lại toàn bộ event nguồn.
+With the Event Publication Registry, publication status is tracked per transactional listener. When one listener fails, recover that specific publication rather than re-emitting the entire source event.
 
-Spring Modulith cung cấp API `IncompleteEventPublications` trong các phiên bản có hỗ trợ để truy vấn và gửi lại publication chưa hoàn tất. Ví dụ dưới đây minh họa thao tác chọn publication theo loại event và mã đơn hàng:
+Spring Modulith provides the `IncompleteEventPublications` API in supported versions to query and resubmit incomplete publications. The example below illustrates selecting publications by event type and order ID:
 
 ```java
 import java.util.UUID;
@@ -228,68 +228,68 @@ class OrderPublicationRecovery {
 }
 ```
 
-Đây là ví dụ minh họa API; cần xác nhận tên phương thức và khả năng lọc theo phiên bản Spring Modulith của dự án. Trong công cụ vận hành, nên hiển thị listener đích, publication ID, event type, thời điểm phát và mã nghiệp vụ trước khi cho phép retry.
+This is an illustrative API example; verify exact method names and filtering capabilities for your project's Spring Modulith version. In operational tooling, display the target listener, publication ID, event type, emission timestamp, and business key before allowing a retry.
 
-Một số nguyên tắc khi phục hồi:
+Recovery guidelines:
 
-- Chỉ chọn publication còn dang dở và đúng listener cần xử lý.
-- Xác nhận nguyên nhân lỗi đã được khắc phục trước khi gửi lại.
-- Giới hạn số publication được gửi lại trong một đợt.
-- Theo dõi kết quả sau retry và giữ nguyên dấu vết của lần lỗi trước.
-- Không cập nhật trực tiếp cột completion trong database để ép publication thành công.
+- Select only incomplete publications and the specific listener needing processing.
+- Confirm the root cause is resolved before resubmitting.
+- Cap the batch size of publications resubmitted in one pass.
+- Monitor post-retry outcomes and preserve traces of prior failures.
+- Never update the completion column directly in the database to force a publication complete.
 
-API phục hồi không thay thế chính sách retry tự động. Ứng dụng cần xác định phần nào được thử lại tự động, phần nào cần operator can thiệp và cách giới hạn tốc độ xử lý lại.
+Recovery APIs do not replace automated retry policies. The application must define what is retried automatically, what requires operator intervention, and how reprocessing rates are throttled.
 
-## 7. Cô lập tài nguyên bằng executor và bulkhead
+## 7. Isolate Resources with Executors and Bulkheads
 
-`@ApplicationModuleListener` cho phép thực thi bất đồng bộ, nhưng các listener có thể dùng chung executor. Nếu một listener gọi dịch vụ ngoài chậm và chiếm hết thread, các listener khác vẫn có thể bị trì hoãn dù publication của chúng độc lập.
+`@ApplicationModuleListener` allows asynchronous execution, yet listeners can share an executor. If one listener calls a slow external service and consumes every thread, other listeners can still be delayed even though their publications are independent.
 
-Hãy xem xét các biện pháp sau khi có nguy cơ tranh chấp tài nguyên:
+Consider these measures when resource contention risks exist:
 
-- Giới hạn số thread và queue capacity của executor.
-- Dùng executor riêng cho nhóm listener có đặc tính tải khác nhau nếu cơ chế cấu hình của ứng dụng hỗ trợ.
-- Giới hạn số lời gọi đồng thời tới một dịch vụ phụ thuộc bằng semaphore hoặc bulkhead.
-- Đặt timeout cho lời gọi I/O để thread không bị giữ vô thời hạn.
-- Từ chối hoặc làm chậm công việc mới khi queue đầy thay vì tích lũy vô hạn.
-- Theo dõi queue depth, active thread, rejection count và thời gian chờ.
+- Bound the executor's thread count and queue capacity.
+- Assign separate executors to listener groups with different load profiles if your application's configuration mechanism supports it.
+- Cap concurrent calls to a dependent service with a semaphore or bulkhead.
+- Set timeouts on I/O calls so threads are never held indefinitely.
+- Reject or slow down new work when queues fill rather than accumulating unboundedly.
+- Monitor queue depth, active threads, rejection counts, and wait times.
 
-Một cấu hình executor cần cân bằng throughput, số connection database và năng lực dịch vụ phụ thuộc. Tăng thread count không tự tăng năng lực xử lý nếu database pool hoặc API ngoài đã là nút thắt.
+An executor configuration must balance throughput, database connection count, and downstream service capacity. Raising thread counts will not increase throughput if the database pool or an external API is already the bottleneck.
 
-Nếu dùng nhiều executor, hãy kiểm tra rõ listener nào chạy ở executor nào và cách Spring Modulith cấu hình việc dispatch. Không tạo một `ApplicationEventMulticaster` bất đồng bộ toàn cục một cách tùy tiện: thay đổi đó có thể ảnh hưởng mọi listener, ngữ nghĩa transaction, thứ tự và cách exception được truyền. Ưu tiên cơ chế cấu hình được hỗ trợ bởi phiên bản Spring Modulith/Spring đang dùng.
+If using multiple executors, explicitly verify which listener runs on which executor and how Spring Modulith configures dispatch. Do not arbitrarily create a global asynchronous `ApplicationEventMulticaster`: that change can affect every listener, transaction semantics, ordering, and exception propagation. Prefer configuration mechanisms supported by your Spring Modulith/Spring version.
 
-## 8. Dùng timeout và circuit breaker cho dịch vụ phụ thuộc
+## 8. Use Timeouts and Circuit Breakers for Dependent Services
 
-Một listener có thể thất bại vì dịch vụ ngoài không phản hồi. Nếu mỗi lần retry đều gọi vào dịch vụ đang hỏng, hệ thống có thể tạo thêm tải và làm chậm cả các luồng khác.
+A listener can fail because an external service stops responding. If every retry hammers an impaired service, the system can generate extra load and slow down unrelated flows.
 
-Timeout giới hạn thời gian một lời gọi được phép chờ. Circuit breaker tạm ngăn lời gọi mới khi tỷ lệ lỗi vượt ngưỡng, cho hệ thống phụ thuộc thời gian phục hồi. Bulkhead giới hạn số lời gọi đồng thời để một dịch vụ không chiếm hết tài nguyên của ứng dụng.
+Timeouts cap how long a single call may wait. Circuit breakers temporarily block new calls when failure rates cross a threshold, giving the dependency time to recover. Bulkheads cap concurrent calls so one dependency cannot consume all application resources.
 
-Các cơ chế này có vai trò khác nhau:
+These mechanisms have distinct effects:
 
-| Cơ chế | Tác dụng |
+| Mechanism | Effect |
 | --- | --- |
-| Timeout | Giới hạn thời gian chờ của một lời gọi. |
-| Retry | Thử lại thao tác sau lỗi có thể phục hồi. |
-| Backoff và jitter | Giãn thời điểm retry và tránh nhiều instance retry cùng lúc. |
-| Circuit breaker | Tạm ngừng gọi dịch vụ đang có dấu hiệu lỗi kéo dài. |
-| Bulkhead | Giới hạn tài nguyên dành cho một nhóm công việc hoặc dependency. |
+| Timeout | Bounds the wait duration of a single call. |
+| Retry | Re-attempts an operation after a recoverable error. |
+| Backoff and jitter | Spaces out retry timestamps and prevents multiple instances retrying in lockstep. |
+| Circuit breaker | Temporarily halts calls to a service showing sustained failure. |
+| Bulkhead | Caps resources allocated to a task group or dependency. |
 
-Không nên retry nhanh bên trong listener rồi tiếp tục để listener retry toàn bộ publication mà không có kế hoạch tổng thể. Hai lớp retry có thể nhân số lần gọi lên rất lớn. Hãy xác định retry budget, timeout tổng và nơi chịu trách nhiệm cho từng lần thử.
+Do not retry rapidly inside a listener and also let the listener retry the whole publication without an overarching plan. Two retry layers can multiply call counts drastically. Define an overall retry budget, total timeout, and clear ownership for each attempt.
 
-## 9. Idempotency để retry không nhân đôi tác dụng phụ
+## 9. Idempotency So Retries Do Not Duplicate Side Effects
 
-Một listener có thể đã hoàn thành tác dụng phụ nhưng tiến trình dừng trước khi registry ghi nhận publication hoàn tất. Khi publication được gửi lại, listener có thể thực hiện cùng thao tác lần nữa.
+A listener may finish its side effect and then the process terminates before the registry marks the publication complete. When the publication is resubmitted, the listener may execute the same operation again.
 
-Vì vậy, listener cần idempotent. Cùng một event được xử lý nhiều lần phải dẫn tới một kết quả nghiệp vụ đúng.
+Therefore, listeners must be idempotent. Processing the same event multiple times must yield a single correct business outcome.
 
-Các cách thường dùng:
+Common techniques:
 
-- Dùng `eventId` ổn định làm idempotency key.
-- Lưu event ID đã xử lý cùng transaction với thay đổi dữ liệu của listener.
-- Đặt unique constraint cho reservation, payment operation hoặc notification delivery.
-- Truyền idempotency key khi gọi API ngoài nếu nhà cung cấp hỗ trợ.
-- Kiểm tra trạng thái nghiệp vụ trước khi chuyển đổi và cập nhật bằng transaction có điều kiện.
+- Use a stable `eventId` as an idempotency key.
+- Persist the processed event ID in the same transaction as the listener's data change.
+- Enforce unique constraints on reservations, payment operations, or notification deliveries.
+- Pass an idempotency key when calling external APIs if the provider supports it.
+- Check business state before transitioning and update conditionally inside a transaction.
 
-Ví dụ bảng inbox do module sở hữu:
+Example module-owned inbox table:
 
 ```sql
 CREATE TABLE processed_event (
@@ -300,156 +300,156 @@ CREATE TABLE processed_event (
 );
 ```
 
-Ghi nhận event ID và cập nhật dữ liệu projection hoặc nghiệp vụ trong cùng transaction. Nếu unique constraint cho biết event đã được xử lý, listener có thể kết thúc theo quy tắc duplicate đã định nghĩa. Không ghi inbox thành công trước rồi thực hiện tác dụng phụ ở transaction khác nếu điều đó có thể để lại dấu đã xử lý trong khi công việc thực tế chưa hoàn tất.
+Record the event ID and update projection or business data in the same transaction. If the unique constraint indicates the event was already processed, the listener can exit according to the defined duplicate rule. Never record inbox success first and perform side effects in another transaction if that could leave a processed marker when actual work failed.
 
-Với API bên ngoài, idempotency key cần ổn định qua mọi lần retry của cùng một thao tác. Một event ID mới cho mỗi lần gửi lại sẽ làm hệ thống đích tưởng đó là các yêu cầu độc lập.
+For external APIs, the idempotency key must stay stable across every retry of the same operation. Generating a new event ID on each redelivery makes the target system treat them as separate requests.
 
-## 10. Xử lý poison event và lỗi không thể tự phục hồi
+## 10. Handling Poison Events and Unrecoverable Errors
 
-Poison event là event luôn làm listener thất bại, thường do payload không hợp lệ, schema không tương thích hoặc dữ liệu nghiệp vụ không thể xử lý. Retry vô hạn một poison event khiến publication tồn tại mãi và có thể tiêu tốn tài nguyên.
+A poison event is an event that consistently causes a listener to fail, typically due to invalid payload, incompatible schema, or unprocessable business data. Retrying a poison event infinitely keeps the publication alive forever and wastes resources.
 
-Một quy trình xử lý phù hợp:
+A suitable handling workflow:
 
-1. Nhận diện lỗi lặp lại theo event type, listener ID và nguyên nhân.
-2. Giữ nguyên payload cùng metadata cần điều tra.
-3. Đưa publication vào trạng thái cần can thiệp theo quy trình vận hành của ứng dụng; không tự ý đánh dấu hoàn tất.
-4. Phân loại lỗi: sửa dữ liệu, triển khai code tương thích, phát event thay thế hoặc thực hiện compensation.
-5. Sau khi có phương án, retry đúng publication hoặc xử lý theo một command nghiệp vụ mới.
-6. Ghi lại kết quả và nguyên nhân gốc để ngăn lỗi tương tự.
+1. Detect repeated failures by event type, listener ID, and root cause.
+2. Preserve the original payload and metadata needed for investigation.
+3. Move the publication into a requires-intervention state per application operations workflow; never arbitrarily mark it complete.
+4. Classify the failure: fix data, deploy compatible code, emit a replacement event, or execute compensation.
+5. Once resolved, retry the specific publication or process it via a new business command.
+6. Record the outcome and root cause to prevent recurrence.
 
-Không phải ứng dụng nào cũng cần dead-letter table riêng cho listener nội bộ. Nếu tạo bảng hoặc queue lỗi, hãy xác định ai sở hữu nó, payload được giữ bao lâu, cách bảo vệ dữ liệu và cách liên kết nó với publication gốc. Tránh tạo hai nguồn trạng thái mâu thuẫn giữa registry và hệ thống dead-letter tự xây dựng.
+Not every application needs a separate dead-letter table for internal listeners. If you create an error table or queue, define who owns it, how long payloads are retained, how data is protected, and how it links back to the original publication. Avoid creating two conflicting sources of truth between the registry and a custom dead-letter system.
 
-## 11. Một listener lỗi không nên làm retry các listener đã thành công
+## 11. One Failing Listener Must Not Re-trigger Succeeded Listeners
 
-Giả sử `OrderPlaced` có ba publication:
+Suppose `OrderPlaced` has three publications:
 
-| Listener | Trạng thái | Hành động |
+| Listener | Status | Action |
 | --- | --- | --- |
-| Inventory | Hoàn tất | Không cần gửi lại. |
-| Billing | Hoàn tất | Không cần gửi lại. |
-| Notification | Chưa hoàn tất | Điều tra và retry publication này. |
+| Inventory | Completed | No need to resend. |
+| Billing | Completed | No need to resend. |
+| Notification | Incomplete | Investigate and retry this publication. |
 
-Nếu ứng dụng phát lại `OrderPlaced` như một event mới để sửa lỗi email, listener kho có thể giữ hàng lần nữa và listener thanh toán có thể tạo thao tác thanh toán trùng. Điều đó tạo ra tác dụng phụ ngoài phạm vi lỗi ban đầu.
+If the application re-emits `OrderPlaced` as a new event to fix the email error, the inventory listener may reserve stock again and the billing listener may create a duplicate payment action. That introduces side effects outside the original failure scope.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Retry publication:** gửi lại cùng công việc tới listener đang lỗi.
-- **Republish event:** phát một event mới, có thể kích hoạt lại mọi listener đăng ký.
-- **Compensation:** phát một hành động nghiệp vụ mới để bù lại tác động đã xảy ra.
+- **Retry publication:** redeliver the same work solely to the failing listener.
+- **Republish event:** emit a new event, potentially triggering every registered listener again.
+- **Compensation:** issue a new business action to offset an effect that already occurred.
 
-Khi mục tiêu là khôi phục một listener, dùng cơ chế retry publication phù hợp. Chỉ phát event mới khi nghiệp vụ thực sự đã thay đổi hoặc cần một thông báo mới với định danh và ý nghĩa riêng.
+When the goal is to recover one listener, use the targeted publication-retry mechanism. Emit a new event only when the business state has genuinely changed or a new notification with its own identifier and meaning is needed.
 
-## 12. Quan sát listener và backlog
+## 12. Observing Listeners and Backlogs
 
-Để phát hiện lỗi sớm, cần quan sát theo listener thay vì chỉ đếm tổng event đã phát.
+To detect failures early, observe per listener instead of counting only total emitted events.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Publication chưa hoàn tất theo listener | Xác định module hoặc listener đang có backlog. |
-| Tuổi publication cũ nhất | Phát hiện công việc bị kẹt lâu hơn ngưỡng nghiệp vụ. |
-| Listener processing duration | Tìm listener chậm hoặc dependency có latency cao. |
-| Listener error rate | Phát hiện tỷ lệ lỗi tăng theo listener/event type. |
-| Executor active threads và queue depth | Nhận biết cạn tài nguyên hoặc queue tăng. |
-| Retry count và recovery result | Theo dõi việc xử lý lại có thành công không. |
-| Circuit breaker state | Biết dependency nào đang bị ngắt tạm thời. |
+| Incomplete publications per listener | Identifies which module or listener has a backlog. |
+| Age of oldest incomplete publication | Detects work stuck longer than business thresholds. |
+| Listener processing duration | Finds slow listeners or high-latency dependencies. |
+| Listener error rate | Detects rising failure rates per listener/event type. |
+| Executor active threads and queue depth | Spots resource exhaustion or queue growth. |
+| Retry count and recovery result | Tracks whether reprocessing succeeds. |
+| Circuit breaker state | Shows which dependencies are temporarily tripped. |
 
-Log và trace nên mang các metadata sau:
+Logs and traces should carry this metadata:
 
-- Event ID và event type.
-- Publication ID và listener ID nếu có.
-- Aggregate/business ID và correlation ID.
-- Thời điểm phát, thời điểm listener bắt đầu và kết thúc.
-- Lần thử, loại lỗi và dependency liên quan.
+- Event ID and event type.
+- Publication ID and listener ID if available.
+- Aggregate/business ID and correlation ID.
+- Emission timestamp, listener start time, and finish time.
+- Attempt number, error type, and involved dependency.
 
-Không ghi toàn bộ payload nếu chỉ metadata là đủ để điều tra. Event có thể chứa dữ liệu khách hàng, thông tin thanh toán hoặc dữ liệu nội bộ; cần masking, giới hạn quyền truy cập và retention log phù hợp.
+Do not log full payloads if metadata alone suffices for investigation. Events may contain customer details, payment info, or internal data; apply masking, access restrictions, and log retention policies.
 
-Một cảnh báo hữu ích thường dựa trên tuổi publication chưa hoàn tất, xu hướng backlog hoặc tỷ lệ lỗi kéo dài. Không cảnh báo chỉ vì có một publication mới chưa hoàn tất trong vài mili giây, vì listener bất đồng bộ cần thời gian để chạy bình thường.
+Useful alerts typically trigger on incomplete publication age, backlog trends, or sustained error rates. Do not alert just because a brand-new publication is incomplete for a few milliseconds, since asynchronous listeners naturally take time to run.
 
-## 13. Kiểm thử khả năng cô lập listener
+## 13. Testing Listener Isolation
 
-Unit test cho từng listener giúp kiểm tra logic riêng, nhưng cần integration test để xác nhận registry, transaction và dispatch hoạt động đúng.
+Unit tests for individual listeners verify isolated logic, while integration tests are required to confirm the registry, transactions, and dispatch work properly.
 
-Các kịch bản quan trọng:
+Important scenarios:
 
-- **Một listener thất bại:** phát event có nhiều transactional listener; làm một listener ném exception và xác nhận publication của listener đó chưa hoàn tất.
-- **Listener khác vẫn hoàn tất:** xác nhận publication của các listener độc lập vẫn được xử lý và giữ trạng thái hoàn tất.
-- **Retry chọn lọc:** khôi phục publication lỗi và xác nhận listener đã thành công không bị gọi lại ngoài ý muốn.
-- **Exception propagation:** xác nhận exception không bị bắt rồi nuốt khiến publication bị đánh dấu thành công sai.
-- **Transaction nguồn rollback:** xác nhận publication không được commit khi transaction nguồn rollback.
-- **Listener transaction rollback:** xác nhận thay đổi dữ liệu của listener rollback khi listener thất bại.
-- **Duplicate delivery:** gửi lại cùng event và xác nhận idempotency ngăn tác dụng phụ trùng.
-- **Executor saturation:** mô phỏng listener chậm và xác nhận giới hạn tài nguyên, queue và rejection được quan sát.
-- **Dependency outage:** làm dịch vụ ngoài timeout hoặc trả lỗi và xác nhận retry/circuit breaker hoạt động theo chính sách.
-- **Poison event:** xác nhận lỗi dữ liệu không bị retry vô hạn và có đường điều tra.
+- **One listener fails:** publish an event with multiple transactional listeners; make one throw an exception and assert its publication remains incomplete.
+- **Other listeners still complete:** confirm publications for independent listeners are processed and marked complete.
+- **Selective retry:** recover the failed publication and verify already-succeeded listeners are not unexpectedly re-invoked.
+- **Exception propagation:** verify exceptions are not caught and swallowed causing false completion.
+- **Source transaction rollback:** verify publications are not committed when the source transaction rolls back.
+- **Listener transaction rollback:** verify listener data mutations roll back when the listener fails.
+- **Duplicate delivery:** redeliver the same event and verify idempotency prevents duplicate side effects.
+- **Executor saturation:** simulate a slow listener and verify resource caps, queueing, and rejections are observable.
+- **Dependency outage:** make an external service time out or fail and verify retry/circuit breaker behavior follows policy.
+- **Poison event:** verify data errors do not retry infinitely and have an investigation path.
 
-Với listener after-commit, test bị bọc trong transaction rồi rollback có thể không kích hoạt listener như khi chạy thật. Hãy tạo transaction boundary rõ ràng và xác nhận transaction nguồn thực sự commit trước khi kiểm tra trạng thái publication hoặc dữ liệu listener.
+For after-commit listeners, tests wrapped in a transaction that rolls back may not fire the listener as in production. Establish clear transaction boundaries and ensure the source transaction actually commits before inspecting publication status or listener data.
 
-## 14. Runbook khi một listener bị lỗi
+## 14. Runbook When a Listener Fails
 
-Một runbook ngắn giúp operator xử lý đúng phạm vi và tránh làm lại các tác dụng phụ đã thành công.
+A concise runbook helps operators act within the right scope and avoid repeating already-succeeded side effects.
 
-### Bước 1: Xác định listener và publication
+### Step 1: Identify the Listener and Publication
 
-- Tìm publication chưa hoàn tất vượt ngưỡng cảnh báo.
-- Ghi lại publication ID, listener ID, event type, event ID và business reference.
-- Kiểm tra trạng thái các listener khác của cùng event.
+- Locate incomplete publications exceeding the alert threshold.
+- Record publication ID, listener ID, event type, event ID, and business reference.
+- Check the status of other listeners for the same event.
 
-### Bước 2: Phân loại nguyên nhân
+### Step 2: Classify the Root Cause
 
-- Đọc exception và trace liên quan.
-- Kiểm tra database, executor và dependency ngoài.
-- Xác định lỗi tạm thời, cấu hình, dữ liệu hay logic nghiệp vụ.
-- Kiểm tra tác dụng phụ có thể đã xảy ra trước khi tiến trình dừng.
+- Read related exceptions and traces.
+- Check databases, executors, and external dependencies.
+- Determine whether the cause is transient, configuration, data, or business logic.
+- Check whether side effects may have occurred before the process stopped.
 
-### Bước 3: Chọn cách khôi phục
+### Step 3: Choose a Recovery Path
 
-- Sửa dependency/cấu hình rồi retry nếu lỗi có thể phục hồi.
-- Sửa code hoặc schema rồi retry nếu listener thất bại do lỗi triển khai.
-- Chuyển sang xử lý thủ công hoặc compensation nếu event không còn hợp lệ.
-- Chuyển cấp xử lý nếu không xác định được tác dụng phụ đã xảy ra.
+- Fix dependency/configuration and retry if recoverable.
+- Fix code or schema and retry if the listener failed due to a deployment bug.
+- Move to manual handling or compensation if the event is no longer valid.
+- Escalate if it is unclear whether side effects already happened.
 
-### Bước 4: Retry có giới hạn
+### Step 4: Bounded Retry
 
-- Chọn đúng publication và listener.
-- Giới hạn số lượng mỗi đợt và theo dõi executor.
-- Giữ nguyên event ID/idempotency key.
-- Không phát lại event nguồn nếu chỉ một listener bị lỗi.
+- Target the exact publication and listener.
+- Cap batch sizes and watch the executor.
+- Keep the original event ID/idempotency key.
+- Never re-emit the source event if only one listener failed.
 
-### Bước 5: Xác minh và đóng sự cố
+### Step 5: Verify and Close the Incident
 
-- Kiểm tra publication được đánh dấu hoàn tất sau khi listener thực sự thành công.
-- Kiểm tra trạng thái nghiệp vụ và tác dụng phụ tại dependency.
-- Ghi lại operator, thời điểm, lý do và kết quả phục hồi.
-- Bổ sung cảnh báo hoặc kiểm thử nếu nguyên nhân có thể tái diễn.
+- Confirm the publication is marked complete after the listener genuinely succeeds.
+- Verify business state and side effects at the dependency.
+- Record the operator, timestamp, reason, and recovery result.
+- Add alerts or tests if the root cause can recur.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Pitfalls
 
-- Dùng listener đồng bộ cho công việc lâu hoặc phụ thuộc dịch vụ ngoài mà không đánh giá tác động tới transaction nguồn.
-- Bắt exception rồi kết thúc bình thường khiến registry tưởng listener thành công.
-- Retry toàn bộ event khi chỉ một listener thất bại.
-- Cho rằng transaction riêng đồng nghĩa executor và mọi tài nguyên đã được cô lập.
-- Dùng chung một executor không giới hạn cho mọi nhóm listener.
-- Retry nhanh và vô hạn khi dependency đang ngừng hoạt động.
-- Không thiết kế idempotency cho tác dụng phụ bên ngoài.
-- Cập nhật trực tiếp trạng thái publication trong database để xóa backlog.
-- Xem Event Publication Registry là event store hoặc dead-letter queue tổng quát.
-- Không quan sát tuổi publication và backlog theo listener.
+- Using synchronous listeners for slow work or external calls without evaluating impact on the source transaction.
+- Catching exceptions and returning normally so the registry thinks the listener succeeded.
+- Retrying the entire event when only one listener failed.
+- Assuming separate transactions mean executors and all resources are isolated.
+- Sharing a single unbounded executor across all listener groups.
+- Retrying fast and infinitely while a dependency is down.
+- Failing to design idempotency for external side effects.
+- Updating publication status directly in the database to clear backlogs.
+- Treating the Event Publication Registry as a general event store or dead-letter queue.
+- Failing to monitor publication age and backlog per listener.
 
-## Checklist thiết kế
+## Design Checklist
 
-- [ ] Listener có một trách nhiệm nghiệp vụ rõ ràng và thuộc module sở hữu công việc đó.
-- [ ] Công việc sau commit dùng transactional listener phù hợp, chẳng hạn `@ApplicationModuleListener`.
-- [ ] Mỗi listener được theo dõi publication độc lập khi cần recovery.
-- [ ] Exception chưa được xử lý được truyền ra để registry nhận biết thất bại.
-- [ ] Lỗi được phân loại trước khi retry.
-- [ ] Retry chỉ nhắm tới publication đang lỗi và có giới hạn.
-- [ ] Listener idempotent và giữ event ID ổn định qua retry.
-- [ ] Executor, queue và dependency có giới hạn tài nguyên phù hợp.
-- [ ] Có timeout, backoff và circuit breaker khi gọi dịch vụ ngoài.
-- [ ] Có quy trình cho poison event và xử lý thủ công.
-- [ ] Có metric/log theo listener, publication, event và correlation ID.
-- [ ] Integration test xác nhận listener lỗi không làm mất trạng thái các listener độc lập.
+- [ ] Each listener has one clear business responsibility and belongs to the module owning that work.
+- [ ] Post-commit work uses an appropriate transactional listener, such as `@ApplicationModuleListener`.
+- [ ] Each listener has independent publication tracking when recovery is needed.
+- [ ] Unhandled exceptions propagate out so the registry detects failure.
+- [ ] Errors are classified before retrying.
+- [ ] Retries target only the failing publication and are bounded.
+- [ ] Listeners are idempotent and preserve a stable event ID across retries.
+- [ ] Executors, queues, and dependencies have appropriate resource limits.
+- [ ] Timeouts, backoff, and circuit breakers protect external service calls.
+- [ ] Procedures exist for poison events and manual handling.
+- [ ] Metrics/logs include listener, publication, event, and correlation IDs.
+- [ ] Integration tests verify a failing listener does not corrupt independent listeners' state.
 
-Cô lập listener lỗi giúp ứng dụng giới hạn phạm vi sự cố và phục hồi từng công việc một cách có kiểm soát. Khi transaction, publication registry, executor, retry và idempotency được thiết kế cùng nhau, một listener gặp lỗi có thể được điều tra và xử lý lại mà không làm lặp các tác dụng phụ đã hoàn tất ở những module khác.
+Isolating failing listeners lets applications contain blast radius and recover individual pieces of work in a controlled way. When transactions, the publication registry, executors, retries, and idempotency are designed together, a failing listener can be investigated and reprocessed without repeating side effects already completed in other modules.

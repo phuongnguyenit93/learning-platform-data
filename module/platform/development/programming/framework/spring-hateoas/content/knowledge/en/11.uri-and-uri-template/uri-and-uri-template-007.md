@@ -1,63 +1,63 @@
-# Template và query parameter
+# Templates and Query Parameters
 
-Trong REST API, URI template mô tả một URI có các biến chưa được điền giá trị. Ví dụ `/orders{?status,page,size}` biểu thị một đường dẫn tới collection đơn hàng cùng các query parameter tùy chọn để lọc và phân trang. Client có thể mở rộng template bằng các giá trị phù hợp để tạo URI hoàn chỉnh.
+In REST APIs, a URI template describes a URI containing variables whose values have not yet been filled in. For example, `/orders{?status,page,size}` represents a path to an orders collection along with optional query parameters for filtering and pagination. Clients can expand the template with appropriate values to produce a complete URI.
 
-Spring HATEOAS có thể công bố URI template dưới dạng một hypermedia link. Khi serialize thành HAL JSON, link có template được biểu diễn với `templated: true`. Nhờ vậy client khám phá được các tham số mà API hỗ trợ thay vì tự đoán query parameter hoặc ghép URL theo quy ước nội bộ.
+Spring HATEOAS can publish a URI template as a hypermedia link. When serialized to HAL JSON, a templated link is represented with `templated: true`. This enables clients to discover the parameters supported by the API instead of guessing query parameters or constructing URLs by internal convention.
 
-## Cấu trúc URI và query parameter
+## URI Structure and Query Parameters
 
-Một URI thường có các thành phần: scheme, authority, path, query và fragment. Ví dụ:
+A URI typically has the following components: scheme, authority, path, query, and fragment. Example:
 
 ```text
 https://api.example.com/orders/42?expand=customer#summary
 ```
 
-- `https` là scheme.
-- `api.example.com` là authority/host.
-- `/orders/42` là path, thường nhận diện tài nguyên đơn hàng `42`.
-- `expand=customer` là query, bổ sung tham số cho request.
-- `summary` là fragment, được xử lý ở phía client và không được gửi trong HTTP request tới server.
+- `https` is the scheme.
+- `api.example.com` is the authority/host.
+- `/orders/42` is the path, typically identifying order resource `42`.
+- `expand=customer` is the query, supplying an additional parameter for the request.
+- `summary` is the fragment, processed on the client side and not sent in the HTTP request to the server.
 
-**Path parameter** thường xác định tài nguyên hoặc một phần của đường dẫn, ví dụ `/orders/42`. **Query parameter** thường chọn tập con, sắp xếp, phân trang hoặc điều chỉnh cách server trả representation, ví dụ `/orders?status=PENDING&page=0&size=20`.
+A **path parameter** usually identifies a resource or part of a path hierarchy, such as `/orders/42`. A **query parameter** usually selects a subset, sorts, paginates, or adjusts how the server returns the representation, such as `/orders?status=PENDING&page=0&size=20`.
 
-Query parameter không tự động mang một ý nghĩa cố định trong REST. Ý nghĩa của `status`, `page`, `size`, `sort` hoặc `expand` do hợp đồng API định nghĩa. Server cần công bố tên, kiểu dữ liệu, giá trị mặc định, giới hạn và cách kết hợp các tham số.
+Query parameters do not automatically carry fixed meanings in REST. The semantics of `status`, `page`, `size`, `sort`, or `expand` are defined by the API contract. The server needs to document parameter names, data types, default values, limits, and how parameters combine.
 
-## URI template và RFC 6570
+## URI Templates and RFC 6570
 
-URI Template được đặc tả trong RFC 6570. Một template kết hợp URI cơ sở với các biểu thức biến. Biểu thức có dấu ngoặc nhọn `{...}` cho biết vị trí và cách mở rộng biến. Một số dạng thường gặp:
+URI Templates are specified in RFC 6570. A template combines a base URI with variable expressions. Expressions in curly braces `{...}` indicate where and how variables are expanded. Common forms:
 
-| Cú pháp | Ý nghĩa | Kết quả minh họa |
+| Syntax | Meaning | Example Result |
 | --- | --- | --- |
-| `/orders{/id}` | Mở rộng biến thành một path segment | `/orders/42` |
-| `/orders{?status}` | Thêm query parameter `status` | `/orders?status=PENDING` |
-| `/orders{?status,page,size}` | Thêm nhiều query parameter | `/orders?status=PENDING&page=0&size=20` |
-| `/orders{&sort}` | Thêm query parameter vào query đã có | `/orders?page=0&sort=createdAt` |
-| `/orders{?tag*}` | Mở rộng danh sách thành các tham số lặp | `/orders?tag=java&tag=spring` |
+| `/orders{/id}` | Expands variable as a path segment | `/orders/42` |
+| `/orders{?status}` | Adds query parameter `status` | `/orders?status=PENDING` |
+| `/orders{?status,page,size}` | Adds multiple query parameters | `/orders?status=PENDING&page=0&size=20` |
+| `/orders{&sort}` | Appends query parameter to existing query | `/orders?page=0&sort=createdAt` |
+| `/orders{?tag*}` | Expands a list into repeated parameters | `/orders?tag=java&tag=spring` |
 
-Toán tử `?` bắt đầu phần query; toán tử `&` bổ sung tham số vào query hiện có; `{/...}` mở rộng biến trong path. Dấu `*` (explode modifier) cho phép một danh sách được mở rộng thành nhiều cặp tên/giá trị, hữu ích khi API chấp nhận query parameter lặp.
+The `?` operator starts the query section; the `&` operator appends parameters to an existing query; `{/...}` expands variables in the path. The `*` (explode modifier) allows a list to be expanded into multiple name/value pairs, useful when the API accepts repeated query parameters.
 
-Một template không phải URI hoàn chỉnh. Client cần điền các biến theo cú pháp của template trước khi gửi request. Nếu biến tùy chọn không có giá trị, biểu thức tương ứng có thể bị bỏ qua khi mở rộng. Client không nên tự thay dấu ngoặc nhọn bằng chuỗi tùy ý hoặc nối query string bằng tay.
+A template is not a complete URI. The client must populate variables according to the template syntax before sending a request. If an optional variable has no value, its corresponding expression can be omitted during expansion. Clients should not replace curly braces with arbitrary strings or concatenate query strings by hand.
 
-## Template cho query parameter tùy chọn
+## Templates for Optional Query Parameters
 
-Giả sử API có endpoint tìm kiếm đơn hàng với các tham số:
+Suppose an API has an order search endpoint with these parameters:
 
-| Tham số | Kiểu/giá trị | Ý nghĩa |
+| Parameter | Type/Values | Meaning |
 | --- | --- | --- |
-| `status` | Chuỗi hoặc không có | Lọc theo trạng thái đơn hàng |
-| `page` | Số nguyên, mặc định `0` | Chỉ số trang, bắt đầu từ `0` |
-| `size` | Số nguyên dương, có giới hạn | Số phần tử tối đa trên một trang |
-| `sort` | Một hoặc nhiều quy tắc sắp xếp | Trường và chiều sắp xếp, ví dụ `createdAt,desc` |
+| `status` | String or absent | Filter by order status |
+| `page` | Integer, default `0` | Zero-based page index |
+| `size` | Positive integer, bounded | Maximum items per page |
+| `sort` | One or more sort rules | Field and sort direction, e.g. `createdAt,desc` |
 
-Link template có thể là:
+The template link might be:
 
 ```text
 /orders{?status,page,size,sort}
 ```
 
-Client có thể mở rộng chỉ với `status`, hoặc truyền thêm `page`, `size` và `sort`. Nếu không có `status`, tham số đó được bỏ qua. Server vẫn áp dụng giá trị mặc định cho `page` và `size` theo hợp đồng của endpoint.
+Clients can expand only `status`, or also pass `page`, `size`, and `sort`. If `status` is absent, that parameter is omitted. The server still applies default values for `page` and `size` according to the endpoint contract.
 
-Ví dụ một số URI sau có thể được tạo từ cùng template:
+Examples of URIs generated from the same template:
 
 ```text
 /orders
@@ -66,11 +66,11 @@ Ví dụ một số URI sau có thể được tạo từ cùng template:
 /orders?page=2&size=50&sort=createdAt,desc
 ```
 
-Template giúp client biết những biến có thể được cung cấp. Nó không có nghĩa mọi biến đều bắt buộc hoặc mọi tổ hợp giá trị đều hợp lệ; server vẫn xác thực và áp dụng quy tắc nghiệp vụ cho từng request.
+The template tells clients which variables can be provided. It does not mean every variable is required or every combination of values is valid; the server still validates and enforces business rules on each request.
 
-## Tạo templated link bằng Spring HATEOAS
+## Creating Templated Links with Spring HATEOAS
 
-Spring HATEOAS cho phép tạo `Link` với URI template. `search` là relation chuẩn trong IANA Link Relation Registry, có thể dùng để client nhận biết link tìm kiếm:
+Spring HATEOAS allows creating a `Link` with a URI template. `search` is a standard relation in the IANA Link Relation Registry that clients can use to recognize search links:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -87,9 +87,9 @@ class OrderLinks {
 }
 ```
 
-Khi `Link` chứa biểu thức template, Spring HATEOAS nhận biết đây là templated link. Nếu response được serialize theo HAL JSON, link sẽ có thuộc tính `templated: true` để client biết cần mở rộng URI trước khi sử dụng.
+When `Link` contains template expressions, Spring HATEOAS recognizes it as a templated link. If the response is serialized as HAL JSON, the link will include `templated: true` so clients know to expand the URI before using it.
 
-Có thể gắn link template vào collection model:
+You can attach a template link to a collection model:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -113,13 +113,13 @@ CollectionModel<EntityModel<OrderRepresentation>> toCollectionModel(
 }
 ```
 
-`OrderRepresentation` và `OrderController` là các kiểu thuộc ứng dụng. `self` ở đây là URI cụ thể của một lần truy cập collection với các đối số đã truyền. `search` là template để client có thể lựa chọn các query parameter. Hai link phục vụ hai mục đích khác nhau: một link nhận diện view hiện tại, một link mô tả cách tạo các URI tìm kiếm khác.
+`OrderRepresentation` and `OrderController` are application-specific types. Here `self` is a concrete URI for a single collection access with the passed arguments. `search` is a template allowing clients to choose query parameters. The two links serve different purposes: one identifies the current view, and the other describes how to construct other search URIs.
 
-Nếu ứng dụng có context path, reverse proxy hoặc prefix phiên bản API, hãy tạo template dựa trên URI gốc phù hợp với cấu hình triển khai. Không mặc định một đường dẫn tương đối bắt đầu bằng `/` luôn đúng trong mọi môi trường nếu API được triển khai dưới một base path khác.
+If the application has a context path, reverse proxy, or API version prefix, build templates from a base URI matching the deployment configuration. Do not assume a relative path starting with `/` works in every environment if the API is deployed under a different base path.
 
-## Khai báo query parameter trên controller
+## Declaring Query Parameters on the Controller
 
-Các tham số trong template nên khớp với tên và ngữ nghĩa mà controller nhận. Ví dụ:
+Parameters in the template should match the names and semantics accepted by the controller. Example:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -144,19 +144,19 @@ class OrderController {
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String sort) {
 
-        // Chuyển tham số thành tiêu chí truy vấn và trả collection model.
+        // Convert parameters into query criteria and return a collection model.
         return orderQueryService.search(status, page, size, sort);
     }
 }
 ```
 
-`@RequestParam` liên kết query parameter với tham số phương thức. Tên mặc định được suy ra từ tên tham số Java nếu biên dịch có metadata tên tham số; có thể chỉ định rõ `name` để hợp đồng không phụ thuộc cấu hình biên dịch. Ví dụ trên giả định `orderQueryService.search(...)` thực hiện truy vấn, kiểm tra đầu vào và tạo representation.
+`@RequestParam` binds query parameters to method parameters. Default names are inferred from Java parameter names if compiled with parameter-name metadata; you can specify `name` explicitly so the contract does not depend on compiler settings. The example assumes `orderQueryService.search(...)` performs the query, validates input, and builds the representation.
 
-`WebMvcLinkBuilder` kết hợp `linkTo(methodOn(...))` có thể tạo URI từ mapping và các giá trị đối số cụ thể. Ví dụ `methodOn(OrderController.class).list("PENDING", 0, 20, "createdAt,desc")` tạo link cho một lần tìm kiếm cụ thể. Nếu muốn công bố các biến query chưa được chọn để client tự điền, hãy dùng một URI template rõ ràng như `Link.of("/orders{?status,page,size,sort}", SEARCH)`.
+`WebMvcLinkBuilder` combined with `linkTo(methodOn(...))` can build a URI from a mapping and concrete argument values. For instance, `methodOn(OrderController.class).list("PENDING", 0, 20, "createdAt,desc")` produces a link for one specific search call. When you want to publish unselected query variables for clients to fill in, use an explicit URI template like `Link.of("/orders{?status,page,size,sort}", SEARCH)`.
 
-## Mở rộng template bằng UriTemplate
+## Expanding Templates with UriTemplate
 
-Spring HATEOAS cung cấp `UriTemplate` để làm việc với URI template ở phía Java. Có thể mở rộng template bằng một map tên biến/giá trị:
+Spring HATEOAS provides `UriTemplate` for working with URI templates in Java. You can expand a template with a map of variable names and values:
 
 ```java
 import java.net.URI;
@@ -172,30 +172,30 @@ URI uri = template.expand(Map.of(
     "size", 20
 ));
 
-// URI được mở rộng thành /orders?status=PENDING&page=1&size=20
+// The URI expands to /orders?status=PENDING&page=1&size=20
 ```
 
-Map dùng tên biến khớp với template. Với giá trị chuỗi chứa khoảng trắng, dấu `&`, `?`, dấu tiếng Việt hoặc ký tự dành riêng khác, quá trình mở rộng cần percent-encode theo quy tắc URI Template để các ký tự đó được hiểu là dữ liệu của giá trị, không bị diễn giải thành cấu trúc URI.
+The map uses variable names matching the template. For string values containing spaces, `&`, `?`, non-ASCII characters, or other reserved characters, expansion must percent-encode them per URI Template rules so those characters are treated as value data rather than URI structure.
 
-Không tự nối chuỗi như `"?status=" + status + "&page=" + page` khi giá trị có thể chứa ký tự đặc biệt. Cách nối thủ công dễ tạo URI sai hoặc làm lộ lỗi khi giá trị có dấu cách, dấu `&`, dấu `#` hay Unicode. Dùng `UriTemplate` hoặc URI builder của Spring để xử lý mã hóa và cấu trúc URI.
+Do not manually concatenate strings like `"?status=" + status + "&page=" + page` when values may contain special characters. Manual concatenation easily creates broken URIs or exposes bugs when values contain spaces, `&`, `#`, or Unicode characters. Use `UriTemplate` or Spring's URI builders to handle encoding and URI structure.
 
-## Danh sách và query parameter lặp
+## Lists and Repeated Query Parameters
 
-Một số API cho phép nhiều giá trị cho cùng một query parameter, ví dụ lọc theo nhiều nhãn:
+Some APIs allow multiple values for the same query parameter, such as filtering by multiple tags:
 
 ```text
 /orders{?tag*}
 ```
 
-Nếu client mở rộng `tag` với danh sách `java` và `spring`, kết quả có thể là:
+If the client expands `tag` with a list of `java` and `spring`, the result can be:
 
 ```text
 /orders?tag=java&tag=spring
 ```
 
-Đây là cách biểu diễn khác với một tham số duy nhất chứa chuỗi phân tách bằng dấu phẩy như `tag=java,spring`. API cần quy định rõ cách nhận danh sách và server phải xử lý các giá trị lặp nhất quán. Không nên để client tự lựa chọn giữa hai cách nếu hợp đồng chưa mô tả chúng.
+This representation differs from a single parameter containing a comma-separated string like `tag=java,spring`. The API must clearly define how lists are received, and the server must handle repeated values consistently. Clients should not be left to choose between the two forms if the contract does not document them.
 
-Trong Spring MVC, tham số lặp có thể được nhận bằng collection:
+In Spring MVC, repeated parameters can be bound as a collection:
 
 ```java
 @GetMapping
@@ -205,11 +205,11 @@ CollectionModel<EntityModel<OrderRepresentation>> listByTags(
 }
 ```
 
-Ví dụ này giả định API định nghĩa `tag` là query parameter lặp và service xử lý danh sách. Cần quy định giới hạn số tag, cách xử lý giá trị trùng và hành vi khi danh sách rỗng.
+This example assumes the API defines `tag` as a repeated query parameter and the service processes the list. Define limits on the number of tags, how duplicates are handled, and behavior when the list is empty.
 
-## HAL JSON biểu diễn templated link
+## HAL JSON Representation of Templated Links
 
-Khi serialize link template thành HAL JSON, thuộc tính `templated` cho client biết `href` chưa phải URI cuối cùng:
+When serializing a template link to HAL JSON, the `templated` attribute tells the client that `href` is not yet the final URI:
 
 ```json
 {
@@ -225,11 +225,11 @@ Khi serialize link template thành HAL JSON, thuộc tính `templated` cho clien
 }
 ```
 
-`self` trỏ tới kết quả tìm kiếm hiện tại; `search` cung cấp cách tạo các URI tìm kiếm khác. Client cần đọc `templated: true`, mở rộng các biến theo RFC 6570 rồi mới gửi request. Nếu bỏ qua trạng thái templated và gửi nguyên `href`, server sẽ nhận chuỗi có dấu ngoặc nhọn thay vì một URI tìm kiếm hợp lệ.
+`self` points to the current search results; `search` provides a way to construct other search URIs. Clients must read `templated: true`, expand variables per RFC 6570, and only then send the request. Ignoring the templated flag and sending `href` verbatim sends curly braces to the server instead of a valid search URI.
 
-## Kiểm thử URI template và query parameter
+## Testing URI Templates and Query Parameters
 
-Nên kiểm tra cả template ở mức Java lẫn response HTTP đã serialize. Ví dụ kiểm tra link model:
+You should test both the template at the Java level and the serialized HTTP response. Example testing the link model:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -242,7 +242,7 @@ assertThat(search.isTemplated()).isTrue();
 assertThat(search.getHref()).contains("{?status,page,size,sort}");
 ```
 
-Với MockMvc, xác nhận HAL JSON công bố đúng href và cờ `templated`:
+With MockMvc, verify that HAL JSON exposes the expected `href` and `templated` flag:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -259,17 +259,17 @@ mockMvc.perform(get("/orders").accept(MediaTypes.HAL_JSON))
         .value(containsString("{?status,page,size,sort}")));
 ```
 
-Trong test mở rộng template, kiểm tra trường hợp không truyền biến tùy chọn, truyền đủ biến, giá trị có dấu cách hoặc ký tự Unicode, danh sách lặp và giá trị không hợp lệ. Đồng thời xác nhận server xử lý default, giới hạn `size`, sort field cho phép và quyền truy cập đúng như hợp đồng.
+In template expansion tests, verify omitting optional variables, supplying all variables, values with spaces or Unicode characters, repeated lists, and invalid values. Also confirm the server enforces defaults, `size` limits, allowed sort fields, and access permissions according to the contract.
 
-## Nguyên tắc thiết kế
+## Design Principles
 
-- **Chỉ công bố biến có ý nghĩa:** mỗi biến trong template phải được endpoint hỗ trợ và tài liệu hóa.
-- **Tên biến khớp query parameter:** tránh template khai báo `state` nhưng controller nhận `status`.
-- **Phân biệt URI cụ thể và URI template:** link `self` thường nhận diện request hiện tại; link `search` thường mô tả các lựa chọn truy vấn.
-- **Dùng đúng toán tử:** `?` bắt đầu query, `&` nối thêm query và `{/var}` mở rộng path.
-- **Để thư viện mã hóa URI:** không tự ghép hoặc encode nhiều lần các giá trị đầu vào.
-- **Kiểm soát giá trị:** validate page, size, sort và filter; giới hạn kích thước và độ phức tạp truy vấn.
-- **Giữ relation ổn định:** relation như `search` giúp client nhận biết mục đích link, còn template và `href` mô tả cách sử dụng hiện tại.
-- **Không xem template là bảo mật:** client có thể tự sửa query parameter; server luôn phải kiểm tra quyền và dữ liệu đầu vào.
+- **Only publish meaningful variables:** every variable in the template must be supported and documented by the endpoint.
+- **Match variable names to query parameters:** avoid declaring `state` in the template while the controller accepts `status`.
+- **Distinguish concrete URIs from URI templates:** `self` links typically identify the current request; `search` links typically describe query options.
+- **Use the right operators:** `?` starts a query, `&` appends to a query, and `{/var}` expands a path segment.
+- **Let the library encode URIs:** do not manually assemble or double-encode input values.
+- **Validate values:** validate `page`, `size`, `sort`, and filters; cap query size and complexity.
+- **Keep relations stable:** relations like `search` help clients recognize link purpose, while the template and `href` describe current usage.
+- **Do not treat templates as security:** clients can alter query parameters directly; the server must always enforce authorization and input validation.
 
-URI template giúp Spring HATEOAS công bố khả năng tìm kiếm, lọc và phân trang theo một hợp đồng có thể khám phá. Khi chọn đúng biến, dùng cú pháp RFC 6570, tạo link bằng `Link`/`UriTemplate`, xử lý encoding và kiểm thử HAL response, client có thể xây URI hợp lệ mà ít phụ thuộc vào cấu trúc URL nội bộ của server.
+URI templates help Spring HATEOAS advertise search, filtering, and pagination capabilities under a discoverable contract. By choosing the right variables, using RFC 6570 syntax, building links with `Link`/`UriTemplate`, handling encoding, and testing HAL responses, clients can construct valid URIs with minimal coupling to the server's internal URL structure.

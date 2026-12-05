@@ -1,78 +1,78 @@
-# Tập header mặc định trên phiên bản sử dụng
+# Default Header Set on the Version in Use
 
-## 1. Câu hỏi cần trả lời trước khi cấu hình thêm header
+## 1. Questions to Answer Before Configuring Additional Headers
 
-Trong **Kiến trúc HTTP header** của module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security có thể tự thêm một số **HTTP response security headers** khi request đi qua chuỗi bảo mật. Những header này bảo vệ trình duyệt trước các tình huống như MIME sniffing, nhúng trang trái phép, sử dụng kết nối không mã hóa hoặc lưu cache nội dung nhạy cảm. Chúng bổ sung cho CSRF, CORS, CSP, HSTS, HTTP firewall và bảo vệ session, nhưng không thay thế các lớp kiểm soát đó.
+In the **HTTP Header Architecture** topic of the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security can automatically add several **HTTP response security headers** when a request passes through the security chain. These headers protect the browser against scenarios such as MIME sniffing, unauthorized page framing, unencrypted connections, or caching sensitive content. They complement CSRF, CORS, CSP, HSTS, the HTTP firewall, and session protection, but do not replace those control layers.
 
-Đề bài **“Tập header mặc định trên phiên bản sử dụng”** đòi hỏi trả lời chính xác bốn câu hỏi:
+The topic **"Default Header Set on the Version in Use"** requires accurately answering four questions:
 
-1. Ứng dụng đang **nạp phiên bản Spring Security nào** khi chạy?
-2. Stack nào xử lý request: **Servlet** (`SecurityFilterChain`) hay **Reactive/WebFlux** (`SecurityWebFilterChain`)?
-3. Response được quan sát có thực sự đi qua security chain và qua **HTTP hay HTTPS**?
-4. Tập header nhận được là **mặc định của phiên bản**, do ứng dụng tùy biến, hay do reverse proxy/CDN thêm vào?
+1. Which **Spring Security version** does the application actually load at runtime?
+2. Which stack handles requests: **Servlet** (`SecurityFilterChain`) or **Reactive/WebFlux** (`SecurityWebFilterChain`)?
+3. Does the observed response actually pass through the security chain, and over **HTTP or HTTPS**?
+4. Is the received header set the **version's default**, customized by the application, or added by a reverse proxy/CDN?
 
-`SERVICE_NAME_DESCRIBE` của module bao gồm cả Servlet và Reactive, cũng như kiểm thử tình huống tấn công và chẩn đoán xung đột khi triển khai. Vì vậy bài học dùng **một quy trình kiểm tra áp dụng được cho cả hai stack**, kèm bảng tham chiếu những header thường gặp trong Spring Security 6.x. **Phiên bản thực tế của dự án chưa được cung cấp trong đề bài**; không được coi bảng tham chiếu là bằng chứng rằng chính phiên bản đang dùng chắc chắn phát mọi header đó.
+`SERVICE_NAME_DESCRIBE` of the module covers both Servlet and Reactive, as well as attack scenario testing and deployment conflict diagnostics. Therefore, this lesson uses **one verification process applicable to both stacks**, along with a reference table of common headers in Spring Security 6.x. **The project's actual version is not provided in the prompt**; do not treat the reference table as proof that your exact version definitely emits all of those headers.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Truy vết phiên bản Spring Security từ dependency được resolve, phân biệt với phiên bản Spring Boot.
-- Liệt kê được header thường bật mặc định, điều kiện xuất hiện và nhóm header thường phải tự khai báo.
-- Dùng HTTP client, trình duyệt, MockMvc và WebTestClient để kiểm chứng response của Servlet/WebFlux.
-- Xác định nguyên nhân khi header thiếu, khác giá trị hoặc xuất hiện hai lần do cấu hình và hạ tầng.
-- Ghi lại một **baseline có phiên bản, môi trường và bằng chứng** trước khi tùy biến chính sách.
+- Trace the Spring Security version from resolved dependencies, distinguishing it from the Spring Boot version.
+- List headers commonly enabled by default, their appearance conditions, and the group of headers that usually must be declared explicitly.
+- Use HTTP clients, browsers, MockMvc, and WebTestClient to verify Servlet/WebFlux responses.
+- Identify root causes when headers are missing, have different values, or appear twice due to configuration and infrastructure.
+- Record a **baseline with version, environment, and evidence** before customizing policies.
 
-## 2. “Mặc định” nghĩa là gì?
+## 2. What Does "Default" Mean?
 
-Tập header mặc định là các header do **cấu hình Spring Security áp dụng khi request đi qua security filter chain tương ứng mà ứng dụng chưa thay đổi chính sách đó**. Đây không phải danh sách bất biến theo tên framework. Kết quả phụ thuộc phiên bản thư viện, loại ứng dụng và đường đi thực tế của response.
+The default header set consists of the headers applied by **Spring Security's configuration when a request passes through the corresponding security filter chain and the application has not altered that policy**. This is not an immutable list tied solely to the framework name. The outcome depends on the library version, application type, and actual response path.
 
 ```mermaid
 flowchart TD
-    A[Request vào ứng dụng] --> B{Đi qua Spring Security chain?}
-    B -- Không --> C[Không thể mặc định có header của chain này]
-    B -- Có --> D[Header writers của phiên bản + cấu hình hiện hành]
-    D --> E{Kết nối được nhận diện là HTTPS?}
-    E -- Có --> F[HSTS có thể được phát]
-    E -- Không --> G[Thông thường không phát HSTS]
-    F --> H[Controller / tài nguyên / response]
+    A[Request enters application] --> B{Passes through Spring Security chain?}
+    B -- No --> C[Cannot rely on this chain's default headers]
+    B -- Yes --> D[Version's header writers + current configuration]
+    D --> E{Connection recognized as HTTPS?}
+    E -- Yes --> F[HSTS may be emitted]
+    E -- No --> G[Normally HSTS is not emitted]
+    F --> H[Controller / resource / response]
     G --> H
-    H --> I[Gateway / reverse proxy / CDN nếu có]
-    I --> J[Response thực tế đến client]
-    J --> K[Trình duyệt xử lý header được hỗ trợ]
+    H --> I[Gateway / reverse proxy / CDN if present]
+    I --> J[Actual response reaching client]
+    J --> K[Browser processes supported headers]
 ```
 
-Các điểm dễ nhầm:
+Common points of confusion:
 
-- **Mặc định của thư viện** khác với **mặc định khi chạy Spring Boot**: Spring Boot có thể tạo security chain tự động nếu người lập trình chưa khai báo chain riêng; khi đã khai báo chain, hành vi phụ thuộc cấu hình đó.
-- **Có dependency Spring Security** không bảo đảm mọi request đều chạy qua security chain. Đường dẫn được `WebSecurityCustomizer` bỏ qua, route do gateway/ứng dụng khác phục vụ hoặc một chain khác có thể cho kết quả khác.
-- **Header được server gửi** khác với **chính sách được browser thực thi**. `curl` xác minh giá trị response; DevTools và thử nghiệm hành vi mới xác minh browser áp dụng CSP, HSTS, frame policy…
-- **Header có mặt trong response public** không nhất thiết do Spring Security sinh ra. Web server, CDN hoặc reverse proxy có thể tự đặt hoặc thay thế header.
-- **Một header không có trong response** chưa chứng minh Spring Security đã tắt nó. Ví dụ HSTS thường chỉ xuất hiện với request được nhận diện là HTTPS; cache headers có thể được ứng dụng đặt tường minh.
+- **Library defaults** differ from **Spring Boot runtime defaults**: Spring Boot can auto-configure a security chain if the developer has not declared a custom chain; once a chain is declared, behavior depends on that configuration.
+- **Having the Spring Security dependency** does not guarantee every request runs through a security chain. Paths ignored by `WebSecurityCustomizer`, routes served by a gateway/another application, or a different chain can produce different results.
+- **Headers sent by the server** differ from **policies enforced by the browser**. `curl` verifies response values; DevTools and behavioral testing verify that the browser enforces CSP, HSTS, frame policy, etc.
+- **A header present in the public response** was not necessarily generated by Spring Security. A web server, CDN, or reverse proxy may set or replace headers on its own.
+- **A missing header in a response** does not prove Spring Security disabled it. For example, HSTS normally appears only on requests recognized as HTTPS; cache headers may be set explicitly by the application.
 
-## 3. Xác định phiên bản Spring Security thực sự được dùng
+## 3. Determining the Spring Security Version Actually in Use
 
-Nên ghi nhận phiên bản của các artifact liên quan, đặc biệt `spring-security-web` và `spring-security-config`. Nếu dùng Spring Boot, số phiên bản Spring Boot **không phải** số phiên bản Spring Security. Dependency management của Boot thường chọn phiên bản tương thích; override hoặc dependency transitively resolved có thể khiến phiên bản khác dự kiến.
+You should record the versions of the relevant artifacts, especially `spring-security-web` and `spring-security-config`. When using Spring Boot, the Spring Boot version number is **not** the Spring Security version number. Boot's dependency management usually selects a compatible version; overrides or transitively resolved dependencies can result in a different version than expected.
 
-### 3.1. Dự án Maven
+### 3.1. Maven Projects
 
 ```bash
-# Liệt kê phiên bản dependency Spring Security được chọn
+# List the resolved Spring Security dependency versions
 mvn dependency:tree -Dincludes=org.springframework.security
 ```
 
-Trong một số shell, cách chuyển tham số `-Dincludes` có thể cần điều chỉnh quoting. Nếu muốn biết dependency management đến từ đâu, xem `mvn help:effective-pom` trong môi trường dự án. Đối chiếu các artifact `spring-security-core`, `spring-security-web`, `spring-security-config` và `spring-security-test` (nếu có): tránh để module runtime trộn các bản không tương thích.
+In some shells, passing `-Dincludes` may require adjusting quoting. To see where dependency management comes from, inspect `mvn help:effective-pom` in the project environment. Cross-check `spring-security-core`, `spring-security-web`, `spring-security-config`, and `spring-security-test` (if present): avoid letting runtime modules mix incompatible versions.
 
-### 3.2. Dự án Gradle
+### 3.2. Gradle Projects
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-security-web --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency spring-security-config --configuration runtimeClasspath
 ```
 
-Trên Windows, chạy `gradlew.bat` hoặc `./gradlew.bat` tùy terminal thay cho script Unix. `dependencyInsight` thể hiện phiên bản được **resolve**, các phiên bản từng được yêu cầu và lý do chọn dependency. Nếu dự án nhiều module, hãy chạy lệnh đối với **module ứng dụng** đang khởi động, ví dụ thông qua cú pháp `:app:dependencyInsight` khi phù hợp.
+On Windows, run `gradlew.bat` or `./gradlew.bat` depending on your terminal instead of the Unix script. `dependencyInsight` shows the **resolved** version, requested versions, and the dependency selection reason. In a multi-module project, run the command against the **application module** that boots up, for example using `:app:dependencyInsight` when appropriate.
 
-### 3.3. Kiểm tra tại runtime nếu cần
+### 3.3. Checking at Runtime if Needed
 
-Một cách bổ trợ là in phiên bản `spring-security-core`:
+A complementary check is printing the `spring-security-core` version:
 
 ```java
 import org.springframework.security.core.SpringSecurityCoreVersion;
@@ -81,25 +81,25 @@ System.out.println("Spring Security Core: "
     + SpringSecurityCoreVersion.getVersion());
 ```
 
-Giá trị này hữu ích để đối chiếu, nhưng **không thay thế** việc xem artifact `spring-security-web` thực sự có trong runtime classpath. Với ứng dụng đóng gói container, cần chắc chắn bản image đang deploy là bản mới được build; báo cáo từ máy lập trình chưa chắc phản ánh container production.
+This value is useful for cross-referencing, but **does not replace** checking the `spring-security-web` artifact actually on the runtime classpath. For containerized applications, ensure the deployed image is the newly built one; a report from a developer machine may not reflect the production container.
 
-**Cách lưu bằng chứng phù hợp:** ghi `Spring Boot version` (nếu dùng), `spring-security-web/config` version, Servlet hay WebFlux, môi trường, đường dẫn cần kiểm chứng, host public, HTTPS termination và thời điểm quan sát. Từ đó chọn **documentation theo đúng version** ở trang Spring Security, thay vì mặc định tài liệu “current” luôn khớp thư viện đang chạy.
+**Proper way to record evidence:** note the `Spring Boot version` (if used), `spring-security-web/config` version, Servlet vs. WebFlux, environment, verified path, public host, HTTPS termination, and observation timestamp. Then select the **exact version documentation** on the Spring Security site, rather than assuming the "current" docs always match the running library.
 
-## 4. Tập header thường có trong cấu hình mặc định Spring Security 6.x
+## 4. Common Headers in Spring Security 6.x Default Configuration
 
-Bảng sau là **baseline tham khảo cho các bản Spring Security 6.x phổ biến** khi HTTP security headers vẫn được bật. Tập chính xác phải được đối chiếu với tài liệu của phiên bản đã xác định ở mục 3 và với response thực tế.
+The following table is a **reference baseline for common Spring Security 6.x releases** when HTTP security headers remain enabled. The exact set must be cross-checked against the documentation for the version identified in section 3 and against actual responses.
 
-| HTTP response header | Giá trị thường gặp | Mục đích | Điều kiện/cách hiểu |
+| HTTP response header | Typical value | Purpose | Condition/interpretation |
 | --- | --- | --- | --- |
-| `Cache-Control` | `no-cache, no-store, max-age=0, must-revalidate` | Hạn chế cache nội dung phản hồi | Có thể khác nếu ứng dụng tự cấu hình cache cho response. |
-| `Pragma` | `no-cache` | Tương thích với các cache/client cũ | Không thay thế `Cache-Control` hiện đại. |
-| `Expires` | `0` | Hạn chế dùng cache qua thời điểm hết hạn | Là phần bổ trợ trong nhóm cache headers. |
-| `X-Content-Type-Options` | `nosniff` | Giảm MIME sniffing, đặc biệt khi tải script/style | Không sửa được `Content-Type` bị server khai báo sai. |
-| `X-Frame-Options` | `DENY` | Ngăn trang được nhúng trong iframe/frame | Có thể xung đột với nhu cầu nhúng dashboard nội bộ. |
-| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | Yêu cầu trình duyệt dùng HTTPS trong tương lai | **Chỉ gửi khi Spring Security nhận diện request là HTTPS** theo cấu hình mặc định. |
-| `X-XSS-Protection` | `0` ở các bản hiện đại có mặc định này | Tắt bộ lọc XSS Auditor cũ trên trình duyệt còn hỗ trợ | Có thay đổi qua lịch sử phiên bản; không thay CSP hay output encoding. |
+| `Cache-Control` | `no-cache, no-store, max-age=0, must-revalidate` | Limits caching of response content | May differ if the application sets its own cache control for a response. |
+| `Pragma` | `no-cache` | Compatibility with legacy caches/clients | Does not replace modern `Cache-Control`. |
+| `Expires` | `0` | Prevents using cached responses past expiration | Complementary part of the cache header group. |
+| `X-Content-Type-Options` | `nosniff` | Reduces MIME sniffing, especially when loading scripts/styles | Cannot fix an incorrect `Content-Type` declared by the server. |
+| `X-Frame-Options` | `DENY` | Prevents the page from being embedded in an iframe/frame | May conflict with internal dashboard embedding needs. |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | Instructs the browser to use HTTPS in the future | **Only sent when Spring Security recognizes the request as HTTPS** in default configuration. |
+| `X-XSS-Protection` | `0` in modern releases that include this default | Disables legacy XSS Auditor filters on browsers that still support it | Has changed across version history; does not replace CSP or output encoding. |
 
-Ví dụ một response được bảo vệ (thứ tự header trên mạng có thể thay đổi):
+Example of a protected response (wire header order may vary):
 
 ```http
 HTTP/1.1 200 OK
@@ -112,86 +112,86 @@ X-Frame-Options: DENY
 X-XSS-Protection: 0
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 
-<html lang="vi">...</html>
+<html lang="en">...</html>
 ```
 
-Đây là **minh họa**, không phải ảnh chụp từ một phiên bản hoặc ứng dụng cụ thể. `X-XSS-Protection` từng có các giá trị và cách cấu hình khác nhau giữa các đời Spring Security, nên nếu đang bảo trì ứng dụng cũ hãy tra cứu đúng tài liệu version. Việc `X-XSS-Protection: 0` xuất hiện không có nghĩa là hệ thống đã mất khả năng phòng XSS: những phòng vệ hiện đại quan trọng là encode/escape đầu ra, tránh DOM sink không an toàn và cấu hình CSP thích hợp.
+This is an **illustration**, not a capture from a specific version or application. `X-XSS-Protection` has had different values and configuration methods across Spring Security generations, so if maintaining an older app, look up the exact version documentation. Seeing `X-XSS-Protection: 0` does not mean the system has lost XSS protection: the important modern defenses are output encoding/escaping, avoiding unsafe DOM sinks, and configuring an appropriate CSP.
 
-### 4.1. Tại sao `Cache-Control` xuất hiện mặc định?
+### 4.1. Why Does `Cache-Control` Appear by Default?
 
-Nội dung tài khoản, thông tin đơn hàng, trang sau đăng nhập hay response mang dữ liệu cá nhân cần tránh bị lưu vào những cache không mong muốn. `no-store` là chỉ thị quan trọng trong trường hợp này. Tuy nhiên JS/CSS/ảnh tĩnh có tên file theo hash thường cần cache dài hạn để tăng hiệu năng. Ứng dụng có thể tự đặt chính sách cache riêng cho tài nguyên công khai; không nên ép mọi asset thành `no-store` chỉ vì thấy đó là giá trị mặc định trong response động.
+Account pages, order details, post-login views, or responses carrying personal data should avoid being stored in unwanted caches. `no-store` is a key directive here. However, hashed static JS/CSS/image files typically need long-term caching for performance. An application can set its own cache policy for public resources; do not force every asset to `no-store` just because it is the default value for dynamic responses.
 
-### 4.2. Tại sao HSTS vắng mặt trên HTTP?
+### 4.2. Why Is HSTS Absent Over HTTP?
 
-HSTS buộc trình duyệt ghi nhớ yêu cầu kết nối HTTPS trong một khoảng thời gian; trình duyệt chỉ tin chính sách nhận qua HTTPS hợp lệ. Spring Security mặc định chỉ tạo HSTS cho **secure request**. Vì thế khi xem `http://localhost:8080`, việc thiếu `Strict-Transport-Security` là kết quả thường gặp, không tự động là lỗi cấu hình. Ngược lại, nếu HTTPS được terminate tại proxy nhưng backend nhận HTTP, cần xác minh cách ứng dụng xác định scheme qua cấu hình forwarding headers đáng tin cậy.
+HSTS tells the browser to remember an HTTPS connection requirement for a period of time; browsers only trust policies received over valid HTTPS. By default, Spring Security only generates HSTS for a **secure request**. Therefore, when inspecting `http://localhost:8080`, the absence of `Strict-Transport-Security` is expected behavior, not automatically a configuration error. Conversely, if HTTPS terminates at a proxy while the backend receives HTTP, verify how the application determines the scheme via trusted forwarding headers configuration.
 
-### 4.3. Tại sao `X-Frame-Options: DENY` làm hỏng một số giao diện?
+### 4.3. Why Does `X-Frame-Options: DENY` Break Some UIs?
 
-`DENY` ngăn trang bị nhúng trong iframe bất kể cùng hay khác origin, giúp giảm rủi ro **clickjacking**. Nếu một portal phải nhúng report từ cùng origin, có thể cần `SAMEORIGIN` hoặc CSP `frame-ancestors` tùy yêu cầu. Thay đổi phải có lý do rõ ràng và được kiểm thử trên trình duyệt; không vô hiệu toàn bộ header mặc định chỉ để cho một iframe chạy được.
+`DENY` prevents the page from being embedded in an iframe regardless of same or cross origin, helping reduce **clickjacking** risk. If a portal must embed reports from the same origin, `SAMEORIGIN` or CSP `frame-ancestors` may be needed depending on requirements. Changes must have a clear rationale and be tested in a browser; do not disable all default headers just to make one iframe work.
 
-## 5. Những header quan trọng **không nên tự giả định là mặc định**
+## 5. Important Headers You Should **Not Assume Are Default**
 
-Spring Security không thể đoán policy ứng dụng, danh sách CDN, nơi gửi form, quyền camera hay domain API được phép truy cập. Các nhóm dưới đây thường cần quyết định và cấu hình riêng:
+Spring Security cannot guess your application's policy, CDN list, form targets, camera permissions, or allowed API domains. The groups below generally require explicit decisions and configuration:
 
-| Nhóm | Ví dụ | Lý do không nên tự giả định |
+| Group | Example | Why not assume it as default |
 | --- | --- | --- |
-| Content Security Policy | `Content-Security-Policy: default-src 'self'; script-src 'self'` | Mỗi ứng dụng dùng nguồn script/style/API khác nhau; policy quá chặt có thể làm trang lỗi. |
-| CSP dạng quan sát | `Content-Security-Policy-Report-Only` | Chỉ dùng khi muốn thu thập vi phạm trước khi thực thi policy. |
-| Referrer | `Referrer-Policy: strict-origin-when-cross-origin` | Cần chọn mức chia sẻ URL hợp yêu cầu riêng tư và tích hợp. |
-| Quyền trình duyệt | `Permissions-Policy: camera=(), microphone=()` | Cần xét tính năng nào ứng dụng thật sự dùng. |
-| Cô lập cross-origin | `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`, `Cross-Origin-Resource-Policy` | Có thể ảnh hưởng popup đăng nhập, tài nguyên ngoài origin, CDN. |
-| Xóa dữ liệu duyệt web theo sự kiện | `Clear-Site-Data` | Thường dùng cho luồng logout/xóa dữ liệu có chủ đích, không nên áp trên mọi response. |
-| CORS | `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Credentials` | Phụ thuộc origin, method, credential và preflight; cần cấu hình CORS riêng. |
-| Cookie/session | `Set-Cookie` với `Secure`, `HttpOnly`, `SameSite` | Do cơ chế session/cookie và hạ tầng phát cookie quyết định, không phải hệ quả tất yếu của danh sách header security mặc định. |
+| Content Security Policy | `Content-Security-Policy: default-src 'self'; script-src 'self'` | Each application uses different script/style/API sources; an overly strict policy can break pages. |
+| Observation-mode CSP | `Content-Security-Policy-Report-Only` | Used only when collecting violations before enforcing a policy. |
+| Referrer | `Referrer-Policy: strict-origin-when-cross-origin` | Requires choosing a URL sharing level suitable for privacy and integration needs. |
+| Browser permissions | `Permissions-Policy: camera=(), microphone=()` | Requires evaluating which features the application actually uses. |
+| Cross-origin isolation | `Cross-Origin-Opener-Policy`, `Cross-Origin-Embedder-Policy`, `Cross-Origin-Resource-Policy` | Can affect login popups, cross-origin resources, and CDNs. |
+| Event-based browsing data clearing | `Clear-Site-Data` | Typically used for intentional logout/data-clearing flows, not applied to every response. |
+| CORS | `Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Credentials` | Depends on origins, methods, credentials, and preflight; requires separate CORS configuration. |
+| Cookie/session | `Set-Cookie` with `Secure`, `HttpOnly`, `SameSite` | Determined by session/cookie mechanisms and cookie-issuing infrastructure, not an automatic consequence of the default security header list. |
 
-**Lưu ý phân biệt:** CSP không thay thế CORS; CORS không phải cơ chế chứng thực hoặc chống CSRF; CSRF token không phải HTTP security header mặc định. HSTS không có khả năng cấp chứng chỉ TLS. `X-Frame-Options` và CSP `frame-ancestors` chỉ hướng tới kiểm soát **trang bị nhúng**, còn CSP `frame-src` xác định **nguồn iframe mà trang có thể nhúng**.
+**Key distinctions:** CSP does not replace CORS; CORS is not an authentication or CSRF-protection mechanism; a CSRF token is not a default HTTP security header. HSTS cannot issue TLS certificates. `X-Frame-Options` and CSP `frame-ancestors` only control **framing of your page**, whereas CSP `frame-src` specifies **which iframe sources your page may embed**.
 
-## 6. Cách quan sát header chính xác ở Servlet và Reactive
+## 6. How to Observe Headers Accurately in Servlet and Reactive
 
-### 6.1. Kiểm tra từ HTTP client
+### 6.1. Inspecting from an HTTP Client
 
-Ưu tiên yêu cầu `GET` thực tế đến một URL chắc chắn thuộc security chain. Dùng `-D -` để in header, `-o` để bỏ body. Trên macOS/Linux:
+Prefer an actual `GET` request to a URL guaranteed to belong to the security chain. Use `-D -` to print headers and `-o` to discard the body. On macOS/Linux:
 
 ```bash
 curl -sS -D - -o /dev/null https://app.example.test/account
 curl -sS -D - -o /dev/null http://localhost:8080/account
 ```
 
-Trên Windows PowerShell, gọi `curl.exe` để tránh alias cũ và dùng `NUL` làm đích bỏ body:
+On Windows PowerShell, invoke `curl.exe` to avoid the legacy alias and use `NUL` to discard the body:
 
 ```powershell
 curl.exe -sS -D - -o NUL https://app.example.test/account
 curl.exe -sS -D - -o NUL http://localhost:8080/account
 ```
 
-Thay tên host và đường dẫn bằng hệ thống thử nghiệm thực. Không dùng `-k` để suy ra HSTS được trình duyệt tin: bỏ kiểm chứng chứng chỉ chỉ giúp HTTP client đọc được header từ môi trường test, không chứng minh trình duyệt chấp nhận chính sách HSTS đó.
+Replace the host name and path with your real test system. Do not use `-k` to infer that a browser will trust HSTS: skipping certificate verification only lets an HTTP client read headers from a test environment, not prove that a browser will accept that HSTS policy.
 
-**Nên ghi lại cho mỗi request:** URL, scheme, status (`200`, `302`, `401`, `403`...), header xuất hiện và giá trị chính xác. So sánh kết quả **trực tiếp vào backend** với **qua proxy/CDN** nếu hai điểm truy cập đều được phép. Header trên `200 OK` không đủ để suy ra header cũng có trên redirect, trang lỗi hoặc tài nguyên tĩnh.
+**Record for each request:** URL, scheme, status (`200`, `302`, `401`, `403`, ...), emitted headers, and exact values. Compare results **directly against the backend** versus **through the proxy/CDN** if both endpoints are accessible. Headers on `200 OK` are not enough to infer that headers are also present on redirects, error pages, or static resources.
 
-### 6.2. Tạo ma trận kiểm chứng để tránh kết luận từ một endpoint
+### 6.2. Building a Verification Matrix to Avoid Concluding from One Endpoint
 
-| Tình huống | Điều cần kiểm tra | Cách diễn giải |
+| Scenario | What to check | How to interpret |
 | --- | --- | --- |
-| `GET` trang công khai qua HTTPS | `nosniff`, frame, cache, HSTS và giá trị do chain quyết định | Baseline cho request secure đã đi qua Spring Security. |
-| `GET` trang công khai qua HTTP | Các header còn lại; HSTS thường vắng mặt | Khác biệt HSTS có thể đúng theo thiết kế. |
-| Endpoint yêu cầu đăng nhập | Response `302`/`401` có được thêm header? | Header writer thường nằm trong chain, không chỉ ở controller `200`. |
-| Request không có quyền/CSRF không hợp lệ | Response `403` và header thực nhận | Điều tra thứ tự xử lý và handler nếu header bị thiếu. |
-| Static asset công khai | Có/không có cache header tùy chỉnh; chain có chạy không? | `permitAll` vẫn qua chain, `web.ignoring` bỏ qua chain. |
-| Đường dẫn qua gateway/CDN | Header bị thêm, bỏ, thay hoặc lặp không? | Tập header mà browser thấy có thể khác tập Spring phát. |
+| `GET` public page over HTTPS | `nosniff`, frame, cache, HSTS, and chain-determined values | Baseline for a secure request that passed through Spring Security. |
+| `GET` public page over HTTP | Remaining headers; HSTS normally absent | HSTS difference may be by design. |
+| Endpoint requiring login | Do `302`/`401` responses include headers? | Header writers usually live in the chain, not just on `200` controllers. |
+| Unauthorized request / invalid CSRF | `403` response and actual received headers | Investigate processing order and handlers if headers are missing. |
+| Public static asset | Presence/absence of custom cache headers; did the chain run? | `permitAll` still passes through the chain; `web.ignoring` bypasses the chain. |
+| Path through gateway/CDN | Are headers added, removed, replaced, or duplicated? | The header set the browser sees may differ from what Spring emits. |
 
-Với HSTS, cần nhớ URL **HTTPS có chứng chỉ hợp lệ** và host đúng mục tiêu. Nếu server chỉ redirect HTTP → HTTPS, hãy kiểm tra **cả** response redirect HTTP và response HTTPS sau chuyển hướng. Không suy ra có HSTS chỉ vì URL cuối là HTTPS.
+For HSTS, remember to use an **HTTPS URL with a valid certificate** and the exact target host. If the server only redirects HTTP → HTTPS, inspect **both** the HTTP redirect response and the post-redirect HTTPS response. Do not assume HSTS is present simply because the final URL is HTTPS.
 
-### 6.3. Xác minh trên trình duyệt
+### 6.3. Verifying in the Browser
 
-Mở **Developer Tools → Network**, bật Preserve log nếu cần xem redirect, tải lại trang và chọn từng request. Đọc **Response Headers** ở response cuối cùng. Khi thấy CSP/frame policy, thử một tình huống có hoặc không có quyền nhúng để kiểm tra browser áp dụng chính sách; khi muốn kiểm chứng HSTS, lưu ý trạng thái HSTS có thể đã được trình duyệt ghi nhớ từ những lần truy cập trước. Các trình duyệt và client khác nhau có thể hỗ trợ security headers không giống nhau.
+Open **Developer Tools → Network**, enable Preserve log if needed to inspect redirects, reload the page, and select each request. Read **Response Headers** on the final response. When seeing CSP/frame policies, test an allowed and disallowed framing case to verify the browser enforces the policy; when verifying HSTS, note that HSTS state may already be cached by the browser from previous visits. Different browsers and clients may support security headers differently.
 
-> Quy tắc chứng cứ: Network panel chứng minh **header đã đến browser**; Console và hành vi thực tế chứng minh **browser đã áp dụng chỉ thị được hỗ trợ**. Một bài kiểm tra `curl` thành công không tự động chứng minh khả năng chống clickjacking hoặc XSS.
+> Evidence rule: the Network panel proves **the header reached the browser**; the Console and actual runtime behavior prove **the browser enforced the supported directive**. A successful `curl` check does not automatically prove protection against clickjacking or XSS.
 
-## 7. Kiểm thử với Servlet: xác minh header mặc định trên chain đang chạy
+## 7. Testing with Servlet: Verifying Default Headers on the Running Chain
 
-Giả sử ứng dụng Spring Boot 3.x Servlet có endpoint `/public/ping` trả `200` và được xử lý bởi Spring Security. Nếu đang sử dụng cấu hình `SecurityFilterChain` hiện có, **không tạo một chain `permitAll` mới chỉ để chạy kiểm thử**: nhiều chain cùng matcher dễ khiến kết quả không đại diện production.
+Suppose a Spring Boot 3.x Servlet application has a `/public/ping` endpoint returning `200` and handled by Spring Security. If you are using an existing `SecurityFilterChain` configuration, **do not create a new `permitAll` chain solely to run tests**: multiple chains with overlapping matchers easily make test results unrepresentative of production.
 
-Ví dụ kiểm tra bằng MockMvc (phù hợp khi bản Spring Boot đang dùng còn cung cấp các package test sau):
+Example test using MockMvc (applicable when the Spring Boot version in use provides the following test packages):
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -228,26 +228,26 @@ class DefaultSecurityHeadersServletTest {
 }
 ```
 
-**Điều kiện áp dụng:** những kỳ vọng trên mô tả baseline tham khảo, chỉ nên giữ nguyên khi đã xác minh phiên bản và chain của ứng dụng **không** tùy chỉnh frame/caching/HSTS. Nếu application có policy riêng, sửa expected headers theo **hợp đồng bảo mật đã chọn**, chứ không thay code production để chiều theo test. `secure(true)` mô phỏng HTTPS ở tầng request của MockMvc; nó không kiểm chứng chứng chỉ, TLS hoặc proxy forwarding thật. Nếu endpoint khác được auth bảo vệ, có thể dùng một endpoint test đi qua chain đúng hoặc bổ sung identity/matcher phù hợp để phản ánh hành vi mong muốn.
+**Applicability conditions:** the expectations above describe a reference baseline and should only be kept as-is after verifying that the application's version and chain do **not** customize framing/caching/HSTS. If the application has its own policy, update the expected headers to match the **chosen security contract** rather than changing production code to appease the test. `secure(true)` simulates HTTPS at MockMvc's request layer; it does not verify certificates, TLS, or real proxy forwarding. If other endpoints are protected by auth, use a test endpoint routed through the right chain or add an appropriate identity/matcher to reflect desired behavior.
 
-### Khi thay đổi một mặc định trên Servlet
+### When Changing a Default on Servlet
 
-Ví dụ ứng dụng cần một trang báo cáo được **nhúng cùng origin**, nhưng mặc định `X-Frame-Options: DENY` chặn iframe. Trong **chain đã tồn tại**, có thể sửa riêng frame policy:
+For example, an application needs a report page to be **embedded by the same origin**, but the default `X-Frame-Options: DENY` blocks the iframe. Inside the **existing chain**, modify only the frame policy:
 
 ```java
-// Đặt bên trong cấu hình HttpSecurity đang có:
+// Place inside the existing HttpSecurity configuration:
 http.headers(headers -> headers
     .frameOptions(frame -> frame.sameOrigin())
 );
 ```
 
-Sau thay đổi, expected header là `X-Frame-Options: SAMEORIGIN` cho các response thuộc chain đó. Nếu ứng dụng cũng phát CSP `frame-ancestors`, policy này cần được phối hợp nhất quán. Đừng tắt toàn bộ HTTP headers chỉ để giải quyết xung đột iframe.
+After this change, the expected header is `X-Frame-Options: SAMEORIGIN` for responses belonging to that chain. If the application also emits CSP `frame-ancestors`, that policy must be coordinated consistently. Do not disable all HTTP headers just to resolve an iframe conflict.
 
-## 8. Kiểm thử với Reactive/WebFlux
+## 8. Testing with Reactive/WebFlux
 
-Trong WebFlux, security chain là `SecurityWebFilterChain` từ `ServerHttpSecurity`; logic thêm security headers thuộc tầng WebFilter thay vì Servlet filter. Tuy nhiên **đầu ra HTTP cuối cùng** vẫn có thể được kiểm tra bằng HTTP client và `WebTestClient`.
+In WebFlux, the security chain is `SecurityWebFilterChain` built from `ServerHttpSecurity`; the logic adding security headers lives at the WebFilter layer instead of Servlet filters. However, **the final HTTP output** can still be verified with an HTTP client and `WebTestClient`.
 
-Giả sử test setup đã cấu hình `WebTestClient` đi qua WebFlux application và một route `/public/ping` qua security chain. Đoạn kiểm tra sau có thể đặt trong một test class đang có `@Autowired WebTestClient webTestClient`:
+Suppose the test setup configures `WebTestClient` against the WebFlux application and a `/public/ping` route passes through the security chain. The following test can be placed in a test class with `@Autowired WebTestClient webTestClient`:
 
 ```java
 @Test
@@ -260,9 +260,9 @@ void reactiveChainAddsBaselineHeaders() {
 }
 ```
 
-Nếu ứng dụng có custom frame policy, hãy cập nhật expected `DENY` cho đúng. Với HSTS, `WebTestClient` gắn vào mock server có thể xử lý request theo scheme khác so với deployment HTTPS public. Cần kiểm chứng riêng bằng HTTPS thực hoặc setup request secure phù hợp với phiên bản test đang dùng; đừng cho rằng không thấy HSTS trong test HTTP nghĩa là WebFlux không hỗ trợ HSTS.
+If the application has a custom frame policy, update the expected `DENY` accordingly. For HSTS, `WebTestClient` bound to a mock server may handle request schemes differently from a public HTTPS deployment. Verify separately over real HTTPS or configure a secure request setup appropriate for the test version in use; do not assume the absence of HSTS in an HTTP test means WebFlux does not support HSTS.
 
-Một config minh họa **giữ cơ chế header hiện hành** của WebFlux, trong khi bổ sung security rules của ứng dụng, có dạng:
+An illustrative configuration that **preserves WebFlux's current header mechanism** while adding application security rules looks like:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -279,89 +279,89 @@ SecurityWebFilterChain securityWebFilterChain(ServerHttpSecurity http) {
 }
 ```
 
-Ví dụ này giúp test được endpoint public trên WebFlux; chỉ dùng trong bối cảnh phù hợp với authorization hiện có. Không thay thế chain production nếu hệ thống đang có xác thực, route matcher và cơ chế CSRF/session đặc thù. **Trước khi thêm API tùy chỉnh header** vào `ServerHttpSecurity`, tra tài liệu Reactive của đúng Spring Security version vì tên và cách cấu hình DSL giữa các đời framework có thể thay đổi.
+This example helps test a public endpoint on WebFlux; use it only in a context compatible with existing authorization rules. Do not replace a production chain if the system already has specific authentication, route matchers, and CSRF/session mechanisms. **Before adding header customization APIs** to `ServerHttpSecurity`, check the Reactive documentation for the exact Spring Security version because DSL names and configuration methods can vary across framework generations.
 
-## 9. Phân biệt mặc định với cấu hình ứng dụng và hạ tầng
+## 9. Distinguishing Defaults from Application Config and Infrastructure
 
-Một ứng dụng có thể đồng thời có các nguồn phát header:
+An application can simultaneously have multiple header sources:
 
 ```mermaid
 flowchart LR
-    A[Spring Security<br/>header writers] --> D[Response từ backend]
+    A[Spring Security<br/>header writers] --> D[Response from backend]
     B[Controller / filter<br/>custom response headers] --> D
     D --> E[Gateway / reverse proxy]
     C[CDN / web server<br/>header rules] --> E
-    E --> F[Header client quan sát]
+    E --> F[Headers observed by client]
 ```
 
-Ví dụ backend tạo `X-Frame-Options: DENY` nhưng proxy cấu hình `SAMEORIGIN`. Kết quả có thể là một giá trị bị ghi đè hoặc có nhiều dòng header, tùy công nghệ và cấu hình. Cần xác định **đúng thành phần đang phát** header thay vì giả định cứ thấy giá trị trong DevTools thì đó là mặc định Spring Security. Nhiều CSP policy có thể cùng có hiệu lực; trình duyệt thường áp dụng các hạn chế kết hợp, không tự chọn policy thuận tiện nhất.
+For example, the backend emits `X-Frame-Options: DENY` while the proxy configures `SAMEORIGIN`. The outcome may be an overwritten value or multiple header lines, depending on the technology and configuration. You must identify **which exact component is emitting** the header rather than assuming any value seen in DevTools is a Spring Security default. Multiple CSP policies can be active simultaneously; browsers generally enforce the combined restrictions rather than picking the most convenient policy.
 
-| Hiện tượng | Kiểm tra trước | Hướng xử lý |
+| Symptom | Check first | Resolution |
 | --- | --- | --- |
-| Thiếu `X-Frame-Options` ở một route | Route khớp chain nào? Có `headers(...disable())`, filter bỏ qua hoặc proxy? | Đưa route qua chain mong muốn; bật/tùy chỉnh riêng policy phù hợp. |
-| Có frame header nhưng nội dung vẫn không được nhúng | Xem thêm CSP `frame-ancestors` trên response | Đồng bộ chính sách nhúng và kiểm tra trong browser. |
-| Thiếu HSTS trên localhost hoặc sau proxy | Request được nhận diện là HTTPS? Proxy có chuyển scheme đáng tin cậy? | Kiểm thử HTTPS thực, cấu hình forwarding an toàn và nơi phát HSTS. |
-| Browser báo CSP vi phạm trong khi nghĩ chỉ dùng mặc định | CSP có thể do chain tùy chỉnh hoặc CDN thêm vào | Truy nguồn cấu hình, đối chiếu response public, Console, report-only. |
-| `Cache-Control` khác bảng tham chiếu | Controller hoặc tài nguyên static đã tự đặt caching? | Phân loại response nhạy cảm và tài nguyên công khai, chọn policy cụ thể. |
-| Header khác nhau giữa `401`, `403` và `200` | Xử lý lỗi ở filter/exception handler nào? Request có bị firewall chặn rất sớm? | Đọc response cho từng tình huống và xem chain thực sự chạy đến đâu. |
-| Phát hai giá trị HSTS/CSP ở backend và proxy | Cả hai lớp cùng cấu hình header | Chọn chủ sở hữu cấu hình rõ ràng; kiểm tra lại response sau proxy. |
-| Test chạy nhưng production thiếu header | Artifact được deploy khác phiên bản; route/proxy/TLS khác | So runtime dependency, deployment và URL public trước khi sửa test. |
+| Missing `X-Frame-Options` on a route | Which chain matches the route? Is there `headers(...disable())`, bypassed filter, or proxy? | Route through the intended chain; enable/customize the specific policy appropriately. |
+| Frame header present but content still fails to embed | Also check CSP `frame-ancestors` on the response | Synchronize embedding policies and test in the browser. |
+| Missing HSTS on localhost or behind proxy | Is the request recognized as HTTPS? Does the proxy forward scheme reliably? | Test real HTTPS, configure safe forwarding, and align where HSTS is emitted. |
+| Browser reports CSP violation when expecting only defaults | CSP may be added by a custom chain or CDN | Trace configuration sources, compare public responses, Console, and report-only. |
+| `Cache-Control` differs from the reference table | Did a controller or static resource handler set caching explicitly? | Classify sensitive responses and public assets, and choose specific policies. |
+| Headers differ among `401`, `403`, and `200` | Which filter/exception handler handles the error? Did the firewall reject very early? | Inspect responses for each scenario and see how far the chain actually executes. |
+| Duplicate HSTS/CSP values from backend and proxy | Both layers configure the header | Establish a single clear owner for the configuration; re-verify the post-proxy response. |
+| Tests pass but production lacks headers | Deployed artifact version differs; routes/proxy/TLS differ | Compare runtime dependencies, deployment, and public URLs before editing tests. |
 
-### Chẩn đoán bằng cấu hình security chain
+### Diagnosing via Security Chain Configuration
 
-**Servlet:** kiểm tra có nhiều bean `SecurityFilterChain` hay không, matcher và `@Order` nào chọn chain. `requestMatchers(...).permitAll()` cho phép truy cập **nhưng vẫn đi qua filter chain**; cơ chế bỏ qua chain qua `WebSecurityCustomizer` có thể làm mất security headers trên URL đó. Đặc biệt xem security header đã bị `.headers(headers -> headers.disable())` hoặc thay riêng writer hay chưa.
+**Servlet:** check whether there are multiple `SecurityFilterChain` beans and which matcher and `@Order` select the chain. `requestMatchers(...).permitAll()` allows access **while still passing through the filter chain**; bypassing the chain via `WebSecurityCustomizer` can drop security headers on those URLs. Specifically inspect whether security headers were disabled with `.headers(headers -> headers.disable())` or whether custom writers replaced defaults.
 
-**Reactive:** kiểm tra các `SecurityWebFilterChain` và `securityMatcher`/thứ tự chain, cùng cấu hình `ServerHttpSecurity.headers`. Việc một `WebFilter`/gateway tùy biến response có thể làm giá trị khác dự kiến. Đừng sao chép API `HttpSecurity` của Servlet sang WebFlux vì cấu trúc filter/DSL không giống nhau.
+**Reactive:** inspect `SecurityWebFilterChain` beans, `securityMatcher`/chain ordering, and `ServerHttpSecurity.headers` configuration. A custom `WebFilter`/gateway modifying responses can cause unexpected values. Do not copy Servlet `HttpSecurity` APIs into WebFlux because the filter/DSL structures are different.
 
-**HTTP firewall:** có request bị từ chối rất sớm do request URL/encoding bất thường trước khi được xử lý theo luồng response thông thường. Không dùng một response bị firewall chặn để kết luận “tất cả endpoint đều không có security headers”. Hãy thử thêm một request hợp lệ cùng route và xác định lớp nào tạo response lỗi.
+**HTTP firewall:** some requests are rejected very early due to malformed URLs/encodings before normal response flow handling. Do not use a firewall-rejected response to conclude that "no endpoints have security headers." Test a valid request on the same route as well and identify which layer produces the error response.
 
-## 10. Lập bảng baseline cho chính phiên bản của dự án
+## 10. Building a Baseline Table for Your Project's Exact Version
 
-Sau khi xác định runtime và thực hiện GET trên một số URL đại diện, lập bảng sau trong tài liệu nội bộ hoặc test report. **Điền giá trị đo được, không điền theo trí nhớ**.
+After identifying the runtime and performing GET requests on several representative URLs, create the following table in internal docs or a test report. **Fill in measured values, not values from memory**.
 
-| Trường cần ghi | Ví dụ minh họa (phải thay theo dự án) |
+| Field to record | Illustrative example (must be replaced for your project) |
 | --- | --- |
 | Build/runtime version | `spring-security-web 6.x.y`, `spring-security-config 6.x.y` |
-| Stack / chain | `Servlet – SecurityFilterChain web` hoặc `WebFlux – SecurityWebFilterChain` |
-| Môi trường và đường dẫn | `staging`, `GET https://app.example.test/account` |
-| Proxy/TLS | `HTTPS tại gateway → HTTP nội bộ`, có chính sách forwarding rõ ràng |
-| `Cache-Control` | Giá trị thực tế / thiếu / do controller đặt riêng |
-| `X-Content-Type-Options` | Giá trị thực tế / thiếu |
-| `X-Frame-Options` | Giá trị thực tế / thiếu |
-| `Strict-Transport-Security` | Giá trị thực tế trên HTTPS; so với HTTP |
-| `X-XSS-Protection` | Giá trị thực tế / thiếu; so với tài liệu version |
-| CSP/Referrer/Permissions | Giá trị thực tế; ghi rõ do app/proxy tự cấu hình nếu có |
-| Nguồn bằng chứng | Dependency tree, response headers, test và phiên bản browser |
+| Stack / chain | `Servlet – SecurityFilterChain web` or `WebFlux – SecurityWebFilterChain` |
+| Environment and path | `staging`, `GET https://app.example.test/account` |
+| Proxy/TLS | `HTTPS at gateway → internal HTTP`, with explicit forwarding policy |
+| `Cache-Control` | Actual value / missing / explicitly set by controller |
+| `X-Content-Type-Options` | Actual value / missing |
+| `X-Frame-Options` | Actual value / missing |
+| `Strict-Transport-Security` | Actual value over HTTPS; compared with HTTP |
+| `X-XSS-Protection` | Actual value / missing; compared with version documentation |
+| CSP/Referrer/Permissions | Actual values; note if configured by app/proxy |
+| Evidence sources | Dependency tree, response headers, tests, and browser version |
 
-Sau đó chốt hợp đồng bảo mật theo nhu cầu thực: ví dụ một ứng dụng có thể yêu cầu `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, HTTPS có HSTS, cache nhạy cảm không lưu, đồng thời tự thêm CSP và `Referrer-Policy`. **Test nên bám yêu cầu bảo mật đã được quyết định**, có ghi version, thay vì bắt mọi hệ thống phát đúng một bản sao bảng tham chiếu.
+Then lock in the security contract based on actual requirements: for instance, an application might require `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, HSTS over HTTPS, no-store for sensitive caches, plus custom CSP and `Referrer-Policy`. **Tests should follow the decided security requirements**, with version recorded, rather than forcing every system to emit an identical copy of the reference table.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercises
 
-**Bài 1 — Hai môi trường khác HSTS.** `curl` trên `http://localhost:8080` không có HSTS, trong khi HTTPS staging có `max-age=31536000; includeSubDomains`. Hãy trả lời: đây có nhất thiết là lỗi không? **Gợi ý:** không; phải kiểm tra secure request, certificate, reverse proxy và cơ chế xác định scheme trước khi kết luận.
+**Exercise 1 — Two environments with different HSTS.** `curl` on `http://localhost:8080` has no HSTS, while HTTPS staging returns `max-age=31536000; includeSubDomains`. Answer: is this necessarily a bug? **Hint:** no; inspect secure request status, certificates, reverse proxy, and scheme detection before concluding.
 
-**Bài 2 — Security dependency đã nâng cấp.** Pull request nâng Spring Boot nhưng không sửa `headers(...)`. Một snapshot test header thay đổi. Hãy xác định: cần đọc dependency tree runtime và tài liệu Spring Security version mới, kiểm tra request mẫu và phân biệt thay đổi mặc định với proxy/config nội bộ; không sửa expected test tùy tiện.
+**Exercise 2 — Security dependency upgraded.** A pull request upgrades Spring Boot without modifying `headers(...)`. A header snapshot test changes. Determine what to do: inspect the runtime dependency tree and the new Spring Security version's documentation, check sample requests, and distinguish default changes from proxy/internal config; do not arbitrarily edit test expectations.
 
-**Bài 3 — Public asset thiếu `nosniff`.** `/public/ping` có `nosniff`, `/assets/app.js` không có. Kiểm tra route asset đi qua Spring Security hay bị bỏ qua bằng `web.ignoring`; đối chiếu MIME `Content-Type`. Nếu cần security headers cho asset, hãy xem xét để asset qua chain với `permitAll` hoặc cấu hình ở lớp HTTP chịu trách nhiệm phát asset.
+**Exercise 3 — Public asset missing `nosniff`.** `/public/ping` has `nosniff`, while `/assets/app.js` does not. Check whether the asset route passes through Spring Security or is bypassed via `web.ignoring`; compare the MIME `Content-Type`. If assets need security headers, consider routing them through the chain with `permitAll` or configuring them at the HTTP layer serving the assets.
 
-**Bài 4 — CORS bị từ chối dù mọi header mặc định đều hiện diện.** Frontend khác origin gửi credential và nhận lỗi CORS. Hãy giải thích vì sao: `nosniff`, X-Frame-Options, HSTS và cache headers không tạo CORS allowlist; cần kiểm tra cấu hình CORS và preflight, sau đó xem lại CSRF/authentication riêng.
+**Exercise 4 — CORS rejected despite all default headers being present.** A cross-origin frontend sends credentials and receives a CORS error. Explain why: `nosniff`, `X-Frame-Options`, HSTS, and cache headers do not create a CORS allowlist; inspect CORS configuration and preflight handling, then review CSRF/authentication separately.
 
-**Bài 5 — iframe nội bộ cần hoạt động.** Mặc định `X-Frame-Options: DENY`, nhưng trang reporting cùng origin phải được nhúng. Hãy xây dựng thay đổi nhỏ nhất: dùng `SAMEORIGIN` hoặc `frame-ancestors 'self'` phù hợp kiến trúc, xử lý các policy đồng thời, rồi kiểm tra iframe thật từ origin được phép và không được phép.
+**Exercise 5 — Internal iframe needs to work.** The default is `X-Frame-Options: DENY`, but a same-origin reporting page must be embedded. Craft the minimal change: use `SAMEORIGIN` or `frame-ancestors 'self'` suited to the architecture, reconcile concurrent policies, and verify a real iframe from both allowed and disallowed origins.
 
-**Bài 6 — Kết quả test và browser khác nhau.** MockMvc thấy `X-Frame-Options: DENY`, nhưng browser thấy `SAMEORIGIN` và thêm CSP. Hãy kiểm tra các lớp phát header giữa backend và browser (proxy/CDN), chứng minh điểm thay đổi bằng response từ hai phía và xác định nguồn cấu hình duy nhất trước khi điều chỉnh.
+**Exercise 6 — Test and browser results differ.** MockMvc sees `X-Frame-Options: DENY`, while the browser sees `SAMEORIGIN` and an added CSP. Inspect the header-emitting layers between backend and browser (proxy/CDN), prove where the change happens using responses from both sides, and establish a single source of truth before adjusting.
 
-## 12. Những nguyên tắc cần ghi nhớ
+## 12. Key Principles to Remember
 
-1. **Xác định phiên bản đang chạy trước khi liệt kê mặc định.** Bảng tham chiếu Spring Security 6.x chỉ là điểm bắt đầu.
-2. **Kiểm tra trên request đi qua đúng chain.** `permitAll` khác với bỏ qua filter; HTTP khác HTTPS; Servlet khác WebFlux.
-3. **Phân biệt “thường mặc định” với “phải tự khai báo”.** CSP, Referrer-Policy, Permissions-Policy và CORS cần quyết định riêng theo ứng dụng.
-4. **Đo response đến client, kể cả proxy/CDN.** Header bị ghi đè hoặc thiếu ở redirect/error path có thể làm môi trường production khác test.
-5. **Bảo tồn các mặc định hữu ích và thay đổi có chủ đích.** Khi cần điều chỉnh một header, sửa riêng header đó rồi kiểm thử lại; không tắt mọi header chỉ để xử lý một sự cố.
+1. **Identify the running version before listing defaults.** The Spring Security 6.x reference table is only a starting point.
+2. **Test on requests passing through the right chain.** `permitAll` differs from bypassing filters; HTTP differs from HTTPS; Servlet differs from WebFlux.
+3. **Distinguish "commonly default" from "must be explicitly declared".** CSP, Referrer-Policy, Permissions-Policy, and CORS require application-specific decisions.
+4. **Measure the response reaching the client, including proxy/CDN.** Overwritten or missing headers on redirect/error paths can make production behave differently from tests.
+5. **Preserve helpful defaults and make intentional changes.** When a header needs adjustment, modify that specific header and re-test; do not disable all headers just to work around a single issue.
 
-### Tài liệu tham khảo theo phiên bản
+### Version-Specific References
 
-- [Spring Security Reference — HTTP Response Headers (tổng quan)](https://docs.spring.io/spring-security/reference/features/exploits/headers.html)
+- [Spring Security Reference — HTTP Response Headers (Overview)](https://docs.spring.io/spring-security/reference/features/exploits/headers.html)
 - [Spring Security Reference — Servlet: Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html)
 - [Spring Security Reference — Reactive: Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
-- [Spring Security — tài liệu phiên bản đã phát hành](https://docs.spring.io/spring-security/reference/index.html) — chọn đúng phiên bản tương ứng runtime đang dùng.
+- [Spring Security — Released Version Documentation](https://docs.spring.io/spring-security/reference/index.html) — select the exact version matching your runtime.
 - [MDN — HTTP response headers](https://developer.mozilla.org/en-US/docs/Glossary/Response_header)
 - [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security)

@@ -1,32 +1,32 @@
-﻿# PRIMARY_ID, SESSION_ID và ý nghĩa của từng định danh
+﻿# PRIMARY_ID, SESSION_ID, and the Meaning of Each Identifier
 
-Trong Spring Session JDBC, một phiên thường được biểu diễn bằng hai định danh khác nhau trong bảng **SPRING_SESSION**: **PRIMARY_ID** và **SESSION_ID**. Hai cột này không trùng vai trò. **PRIMARY_ID** là khóa chính nội bộ của bản ghi phiên trong cơ sở dữ liệu; **SESSION_ID** là định danh phiên mà client gửi trong cookie hoặc HTTP header để server tìm lại phiên ở request tiếp theo.
+In Spring Session JDBC, a session is typically represented by two distinct identifiers in the **SPRING_SESSION** table: **PRIMARY_ID** and **SESSION_ID**. These two columns do not share the same role. **PRIMARY_ID** is the internal primary key of the session record in the database; **SESSION_ID** is the session identifier that the client sends in a cookie or HTTP header so the server can locate the session on subsequent requests.
 
-Việc tách hai định danh giúp Spring Session duy trì quan hệ dữ liệu ổn định trong JDBC, đặc biệt khi session ID được thay đổi sau xác thực để bảo vệ khỏi session fixation. Nếu hiểu nhầm hai cột, ứng dụng có thể thiết kế sai khóa ngoại, truy vấn nhầm bản ghi, làm hỏng liên kết thuộc tính phiên hoặc vô tình để lộ định danh nội bộ.
+Separating these two identifiers helps Spring Session maintain stable data relationships in JDBC, especially when the session ID is rotated after authentication to protect against session fixation. Misunderstanding the two columns can cause an application to design foreign keys incorrectly, query the wrong record, break session attribute links, or inadvertently expose internal identifiers.
 
-Bài học tập trung vào **JdbcIndexedSessionRepository** và schema JDBC tiêu chuẩn của Spring Session. Tên bảng, kiểu dữ liệu và câu SQL có thể được tùy chỉnh theo hệ quản trị cơ sở dữ liệu và phiên bản, nhưng sự khác nhau về vai trò giữa khóa chính nội bộ và session ID vẫn là nguyên tắc cần nắm.
+This lesson focuses on **JdbcIndexedSessionRepository** and Spring Session's standard JDBC schema. Table names, data types, and SQL statements can be customized by database management system and version, yet the distinction between the internal primary key and the session ID remains an essential principle to grasp.
 
-## 1. Hai định danh giải quyết hai nhu cầu khác nhau
+## 1. Two Identifiers Solve Two Different Needs
 
-Một request HTTP cần mang theo một giá trị để server nhận biết phiên của client. Trong cấu hình cookie, trình duyệt gửi session ID trong cookie; với resolver dùng header, client gửi ID trong header. Spring Session lấy giá trị đó và tìm bản ghi phiên trong repository.
+An HTTP request needs to carry a value so the server can recognize the client's session. In cookie configuration, the browser sends the session ID in a cookie; with a header resolver, the client sends the ID in a header. Spring Session takes that value and looks up the session record in the repository.
 
-Ở phía JDBC, cơ sở dữ liệu cũng cần một khóa ổn định để nhận diện bản ghi phiên và liên kết các bảng con. Đó là vai trò của **PRIMARY_ID**.
+On the JDBC side, the database also needs a stable key to identify the session record and link child tables. That is the role of **PRIMARY_ID**.
 
-| Định danh | Vai trò chính | Nơi sử dụng | Có được gửi cho client? |
+| Identifier | Primary role | Where used | Sent to client? |
 |---|---|---|---|
-| **PRIMARY_ID** | Khóa chính nội bộ của một bản ghi phiên trong JDBC | Khóa chính bảng **SPRING_SESSION**, khóa ngoại từ bảng thuộc tính | Không |
-| **SESSION_ID** | Định danh phiên trong giao thức trao đổi giữa client và server | Cookie/header và điều kiện tìm phiên trong repository | Có, dưới dạng credential cần bảo vệ |
-| User ID / principal name | Danh tính người dùng hoặc tài khoản trong nghiệp vụ | Spring Security, truy vấn phiên theo principal, nghiệp vụ tài khoản | Không thay thế hai ID trên |
+| **PRIMARY_ID** | Internal primary key of a session record in JDBC | Primary key of **SPRING_SESSION**, foreign key from attributes table | No |
+| **SESSION_ID** | Session identifier in the client–server exchange protocol | Cookie/header and lookup condition in the repository | Yes, as a credential to protect |
+| User ID / principal name | User or account identity in business logic | Spring Security, per-principal session lookup, account logic | Does not replace the two IDs above |
 
-Có thể hình dung:
+You can picture it as:
 
     Client
       |
-      | Cookie / Header chứa SESSION_ID
+      | Cookie / Header containing SESSION_ID
       v
     Spring Session
       |
-      | Tìm bản ghi theo SESSION_ID
+      | Look up record by SESSION_ID
       v
     SPRING_SESSION
       |
@@ -34,13 +34,13 @@ Có thể hình dung:
       v
     SPRING_SESSION_ATTRIBUTES
 
-**SESSION_ID** giúp định vị phiên từ request. Sau khi tìm được bản ghi, **PRIMARY_ID** giúp cơ sở dữ liệu liên kết bản ghi phiên với các thuộc tính được lưu trong bảng con.
+**SESSION_ID** locates the session from the request. Once the record is found, **PRIMARY_ID** lets the database link the session record with attributes stored in the child table.
 
-## 2. SESSION_ID: định danh trao đổi với client
+## 2. SESSION_ID: The Client-Facing Exchange Identifier
 
-**SESSION_ID** là giá trị đại diện cho phiên trong các request HTTP. Client nhận ID từ response, thường qua cookie **SESSION** hoặc header do **HttpSessionIdResolver** cấu hình, rồi gửi lại ở các request tiếp theo.
+**SESSION_ID** is the value representing the session across HTTP requests. The client receives the ID from the response—usually via a **SESSION** cookie or a header configured by **HttpSessionIdResolver**—and sends it back on subsequent requests.
 
-Ví dụ request dùng cookie:
+Example request using a cookie:
 
 ~~~http
 GET /account HTTP/1.1
@@ -48,7 +48,7 @@ Host: app.example.test
 Cookie: SESSION=<session-id>
 ~~~
 
-Ví dụ request dùng header:
+Example request using a header:
 
 ~~~http
 GET /account HTTP/1.1
@@ -56,23 +56,23 @@ Host: api.example.test
 X-Auth-Token: <session-id>
 ~~~
 
-Giá trị **<session-id>** là placeholder. ID thực tế do Spring Session tạo và quản lý. Khi repository nhận request, nó dùng session ID để tìm phiên tương ứng.
+The **<session-id>** value is a placeholder. The actual ID is generated and managed by Spring Session. When the repository receives a request, it uses the session ID to find the matching session.
 
-Những đặc điểm cần nhớ:
+Key characteristics to remember:
 
-- Session ID gắn với một phiên cụ thể, không phải tài khoản người dùng.
-- Một principal có thể có nhiều session ID trên nhiều thiết bị.
-- Session ID có thể được thay đổi theo chính sách bảo vệ session fixation.
-- Khi phiên bị invalidate hoặc hết hạn, ID cũ không còn được dùng để khôi phục phiên hợp lệ.
-- Session ID là thông tin nhạy cảm; người có ID còn hiệu lực có thể chiếm quyền sử dụng phiên.
+- A session ID is tied to a specific session, not a user account.
+- One principal can hold multiple session IDs across multiple devices.
+- A session ID may be rotated under session fixation protection policies.
+- Once a session is invalidated or expired, the old ID can no longer restore a valid session.
+- A session ID is sensitive information; anyone holding a valid ID can hijack the session.
 
-Không đưa session ID vào URL, log, mã theo dõi hoặc thông báo lỗi. Khi kiểm tra request, chỉ cần xác nhận header/cookie có được gửi và server có khôi phục được phiên, không cần in toàn bộ giá trị ID.
+Never place session IDs in URLs, logs, trace tags, or error messages. When verifying requests, only confirm that the header/cookie was sent and the server restored the session without printing the full ID value.
 
-## 3. PRIMARY_ID: khóa chính nội bộ của bản ghi JDBC
+## 3. PRIMARY_ID: Internal Primary Key of the JDBC Record
 
-Trong schema tiêu chuẩn, **PRIMARY_ID** là khóa chính của bảng **SPRING_SESSION**. Cột này được dùng để nhận diện ổn định một hàng trong cơ sở dữ liệu và làm đích tham chiếu cho các bản ghi thuộc tính phiên.
+In the standard schema, **PRIMARY_ID** is the primary key of the **SPRING_SESSION** table. This column is used to stably identify a row in the database and serve as the reference target for session attribute records.
 
-Ví dụ cấu trúc khái quát:
+Conceptual structure example:
 
 ~~~sql
 CREATE TABLE SPRING_SESSION (
@@ -87,22 +87,22 @@ CREATE TABLE SPRING_SESSION (
 );
 ~~~
 
-Trong schema tiêu chuẩn, **PRIMARY_ID** thường có dạng UUID được lưu dưới dạng chuỗi 36 ký tự. Nó là định danh lưu trữ do Spring Session quản lý, không phải số tự tăng hoặc ID tài khoản. Schema tùy chỉnh có thể dùng kiểu dữ liệu khác nếu repository và câu SQL được cấu hình tương ứng.
+In the standard schema, **PRIMARY_ID** is typically a UUID stored as a 36-character string. It is a storage identifier managed by Spring Session, not an auto-increment number or account ID. Custom schemas may use a different data type if the repository and SQL statements are configured accordingly.
 
-Vai trò của **PRIMARY_ID**:
+Roles of **PRIMARY_ID**:
 
-1. Xác định duy nhất một hàng phiên trong **SPRING_SESSION**.
-2. Làm khóa tham chiếu từ bảng **SPRING_SESSION_ATTRIBUTES**.
-3. Giữ quan hệ giữa phiên và thuộc tính ổn định khi **SESSION_ID** thay đổi.
-4. Cho phép repository cập nhật hoặc xóa dữ liệu phiên theo định danh lưu trữ nội bộ.
+1. Uniquely identifies a session row in **SPRING_SESSION**.
+2. Acts as the referenced key from the **SPRING_SESSION_ATTRIBUTES** table.
+3. Keeps the relationship between a session and its attributes stable when **SESSION_ID** changes.
+4. Allows the repository to update or delete session data by its internal storage identifier.
 
-Ứng dụng nghiệp vụ thông thường không cần biết **PRIMARY_ID**. Khi làm việc qua **HttpSession**, **SessionRepository** hoặc Spring Security, code sử dụng session ID và API tương ứng. Không nên tự truy vấn **PRIMARY_ID** rồi gửi giá trị đó cho client.
+Regular business code does not need to know **PRIMARY_ID**. When working through **HttpSession**, **SessionRepository**, or Spring Security, code uses the session ID and corresponding APIs. Do not query **PRIMARY_ID** yourself and send that value to clients.
 
-## 4. Quan hệ giữa hai bảng JDBC
+## 4. Relationship Between the Two JDBC Tables
 
-Spring Session JDBC tiêu chuẩn thường lưu metadata phiên trong **SPRING_SESSION** và các thuộc tính trong **SPRING_SESSION_ATTRIBUTES**.
+Standard Spring Session JDBC typically stores session metadata in **SPRING_SESSION** and attributes in **SPRING_SESSION_ATTRIBUTES**.
 
-Bảng thuộc tính có cấu trúc khái quát:
+The attributes table has the general structure:
 
 ~~~sql
 CREATE TABLE SPRING_SESSION_ATTRIBUTES (
@@ -118,63 +118,63 @@ CREATE TABLE SPRING_SESSION_ATTRIBUTES (
 );
 ~~~
 
-Kiểu **BLOB** trong ví dụ phù hợp với một số hệ quản trị; PostgreSQL thường dùng **BYTEA**. Hãy dùng schema script đi kèm đúng module và dialect của dự án. Không sao chép nguyên kiểu dữ liệu từ ví dụ sang mọi database.
+The **BLOB** type in this example fits certain database engines; PostgreSQL typically uses **BYTEA**. Use the schema script bundled with your exact module and project dialect. Do not copy column types verbatim from an example into every database.
 
-Quan hệ chính:
+Primary relationships:
 
-- **SPRING_SESSION.PRIMARY_ID** là khóa chính của phiên.
-- **SPRING_SESSION_ATTRIBUTES.SESSION_PRIMARY_ID** là khóa ngoại trỏ đến **PRIMARY_ID**.
-- Một phiên có thể có nhiều thuộc tính, mỗi thuộc tính được nhận diện bằng cặp **SESSION_PRIMARY_ID** và **ATTRIBUTE_NAME**.
-- Khi hàng phiên bị xóa, **ON DELETE CASCADE** trong schema tương ứng có thể xóa các hàng thuộc tính liên quan.
+- **SPRING_SESSION.PRIMARY_ID** is the session's primary key.
+- **SPRING_SESSION_ATTRIBUTES.SESSION_PRIMARY_ID** is the foreign key pointing to **PRIMARY_ID**.
+- A session can have many attributes, each identified by the pair **SESSION_PRIMARY_ID** and **ATTRIBUTE_NAME**.
+- When a session row is deleted, **ON DELETE CASCADE** in the matching schema can delete related attribute rows.
 
-Vì khóa ngoại tham chiếu **PRIMARY_ID**, các hàng thuộc tính không cần tham chiếu trực tiếp **SESSION_ID**. Đây là điểm quan trọng khi session ID được xoay vòng: quan hệ giữa bản ghi phiên và các thuộc tính vẫn dựa trên khóa chính nội bộ.
+Because the foreign key references **PRIMARY_ID**, attribute rows do not need to reference **SESSION_ID** directly. This is important when the session ID is rotated: the relationship between the session record and its attributes remains anchored on the internal primary key.
 
-## 5. Vì sao không dùng SESSION_ID làm khóa chính?
+## 5. Why Not Use SESSION_ID as the Primary Key?
 
-Thoạt nhìn, dùng **SESSION_ID** làm khóa chính có vẻ đơn giản vì client đã gửi giá trị này trong mọi request. Nhưng session ID có thể được thay đổi trong vòng đời phiên, chẳng hạn sau khi người dùng đăng nhập thành công.
+At first glance, using **SESSION_ID** as the primary key looks simpler because the client already sends this value on every request. However, the session ID can change during a session's lifecycle, such as right after a user logs in successfully.
 
-Nếu khóa chính đồng thời là ID được thay đổi, việc xoay vòng ID có thể kéo theo cập nhật khóa ngoại trong bảng thuộc tính và các bảng phụ. Điều này làm quan hệ dữ liệu phức tạp hơn và tăng rủi ro cập nhật không đồng bộ.
+If the primary key were also the rotating ID, rotating the ID could force foreign key updates across the attributes table and auxiliary tables. That complicates data relationships and increases the risk of inconsistent updates.
 
-Tách **PRIMARY_ID** và **SESSION_ID** giải quyết vấn đề:
+Separating **PRIMARY_ID** and **SESSION_ID** solves this:
 
-- **PRIMARY_ID** giữ ổn định quan hệ nội bộ trong database.
-- **SESSION_ID** có thể được thay thế khi cần đổi định danh phía client.
-- Bảng thuộc tính tiếp tục tham chiếu cùng **PRIMARY_ID**.
-- Các truy vấn từ client vẫn dùng **SESSION_ID**, không cần biết khóa chính nội bộ.
+- **PRIMARY_ID** keeps internal database relationships stable.
+- **SESSION_ID** can be replaced whenever the client-facing identifier needs rotation.
+- The attributes table continues referencing the same **PRIMARY_ID**.
+- Client-driven lookups still use **SESSION_ID**, without needing to know the internal primary key.
 
-Ví dụ trước khi đổi session ID:
+Example before changing the session ID:
 
-| Cột | Giá trị minh họa |
+| Column | Illustrative value |
 |---|---|
 | **PRIMARY_ID** | **p-7f21...** |
 | **SESSION_ID** | **s-a111...** |
 
-Sau khi Spring Security yêu cầu đổi session ID:
+After Spring Security requests a session ID change:
 
-| Cột | Giá trị minh họa |
+| Column | Illustrative value |
 |---|---|
 | **PRIMARY_ID** | **p-7f21...** |
 | **SESSION_ID** | **s-b222...** |
 
-**PRIMARY_ID** không đổi trong cùng vòng đời bản ghi; **SESSION_ID** được thay bằng giá trị mới. Bản ghi thuộc tính vẫn liên kết với **p-7f21...**.
+**PRIMARY_ID** does not change over the record's lifecycle; **SESSION_ID** is replaced with a new value. Attribute records remain linked to **p-7f21...**.
 
-Các giá trị trên chỉ minh họa quan hệ, không phải format ID cố định mà ứng dụng nên tự tạo.
+The values above merely illustrate the relationship, not a fixed ID format that applications should generate manually.
 
-## 6. Quy trình tạo phiên và lưu thuộc tính
+## 6. Flow for Creating a Session and Saving Attributes
 
-Khi ứng dụng tạo một phiên mới, Spring Session JDBC cần tạo định danh cho bản ghi nội bộ và session ID. Repository lưu metadata phiên vào **SPRING_SESSION**, sau đó lưu các thuộc tính vào **SPRING_SESSION_ATTRIBUTES** gắn với **PRIMARY_ID**.
+When an application creates a new session, Spring Session JDBC must generate identifiers for the internal record and the session ID. The repository saves session metadata into **SPRING_SESSION**, then saves attributes into **SPRING_SESSION_ATTRIBUTES** linked to **PRIMARY_ID**.
 
-Luồng khái quát:
+High-level flow:
 
-1. Controller hoặc Spring Security gọi **request.getSession()** và tạo phiên mới.
-2. Spring Session tạo **SESSION_ID** để client có thể nhận diện phiên.
-3. Repository có **PRIMARY_ID** để nhận diện hàng phiên trong JDBC.
-4. Metadata được lưu vào **SPRING_SESSION**.
-5. Các thuộc tính như **cart**, **locale** hoặc **SPRING_SECURITY_CONTEXT** được serialize và lưu vào **SPRING_SESSION_ATTRIBUTES**.
-6. **SESSION_PRIMARY_ID** của từng thuộc tính nhận giá trị **PRIMARY_ID** của hàng cha.
-7. Response gửi **SESSION_ID** cho client qua cookie hoặc header.
+1. A controller or Spring Security calls **request.getSession()** and creates a new session.
+2. Spring Session generates **SESSION_ID** so the client can identify the session.
+3. The repository has **PRIMARY_ID** to identify the session row in JDBC.
+4. Metadata is saved into **SPRING_SESSION**.
+5. Attributes such as **cart**, **locale**, or **SPRING_SECURITY_CONTEXT** are serialized and stored in **SPRING_SESSION_ATTRIBUTES**.
+6. **SESSION_PRIMARY_ID** on each attribute receives the parent row's **PRIMARY_ID**.
+7. The response sends **SESSION_ID** to the client via a cookie or header.
 
-Ví dụ controller không cần biết hai định danh nội bộ:
+Example of a controller needing no knowledge of the two internal identifiers:
 
 ~~~java
 @PostMapping("/cart")
@@ -186,21 +186,21 @@ public ResponseEntity<Void> saveCart(HttpServletRequest request) {
 }
 ~~~
 
-Controller chỉ thao tác với **HttpSession**. Spring Session đảm nhiệm việc lưu metadata, ID và thuộc tính theo schema JDBC. Không tự tạo **PRIMARY_ID** hoặc ghi hai bảng bằng JDBC trong controller.
+The controller only interacts with **HttpSession**. Spring Session handles saving metadata, IDs, and attributes according to the JDBC schema. Do not manually generate **PRIMARY_ID** or write to both tables with JDBC inside a controller.
 
-## 7. Quy trình tìm phiên từ một request
+## 7. Flow for Looking Up a Session from a Request
 
-Khi client gửi lại **SESSION_ID**, Spring Session dùng ID đó để tìm bản ghi tương ứng. Ở mức khái niệm, quá trình gồm:
+When the client sends back **SESSION_ID**, Spring Session uses that ID to look up the matching record. Conceptually, the process consists of:
 
-1. **HttpSessionIdResolver** đọc session ID từ cookie hoặc header.
-2. **SessionRepositoryFilter** chuyển ID cho repository.
-3. JDBC repository tìm hàng trong **SPRING_SESSION** theo **SESSION_ID**.
-4. Từ hàng tìm được, repository có **PRIMARY_ID**.
-5. Repository dùng **PRIMARY_ID** để tải các hàng thuộc tính từ **SPRING_SESSION_ATTRIBUTES**.
-6. Các byte thuộc tính được deserialize thành object trong JVM.
-7. Ứng dụng tiếp tục xử lý request với **HttpSession** đã khôi phục.
+1. **HttpSessionIdResolver** reads the session ID from the cookie or header.
+2. **SessionRepositoryFilter** passes the ID to the repository.
+3. The JDBC repository locates the row in **SPRING_SESSION** by **SESSION_ID**.
+4. From the located row, the repository obtains **PRIMARY_ID**.
+5. The repository uses **PRIMARY_ID** to load attribute rows from **SPRING_SESSION_ATTRIBUTES**.
+6. Attribute bytes are deserialized into objects in the JVM.
+7. The application continues processing the request with the restored **HttpSession**.
 
-Ví dụ truy vấn minh họa:
+Illustrative lookup query example:
 
 ~~~sql
 SELECT PRIMARY_ID, SESSION_ID, CREATION_TIME,
@@ -210,7 +210,7 @@ FROM SPRING_SESSION
 WHERE SESSION_ID = ?;
 ~~~
 
-Sau khi có **PRIMARY_ID**, repository có thể tải thuộc tính:
+Once **PRIMARY_ID** is obtained, the repository can load attributes:
 
 ~~~sql
 SELECT ATTRIBUTE_NAME, ATTRIBUTE_BYTES
@@ -218,109 +218,109 @@ FROM SPRING_SESSION_ATTRIBUTES
 WHERE SESSION_PRIMARY_ID = ?;
 ~~~
 
-Đây là SQL minh họa để giải thích quan hệ dữ liệu. Câu truy vấn thực tế, cách cập nhật last access time, xử lý hết hạn và chiến lược batch phụ thuộc repository và phiên bản. Không nên tự thay câu SQL nội bộ của repository nếu chưa hiểu hợp đồng của implementation.
+This SQL is illustrative to explain the data relationship. Actual queries, how last access time is updated, expiration handling, and batching strategies depend on the repository and version. Do not replace the repository's internal SQL statements without understanding the implementation's contract.
 
-## 8. Điều gì xảy ra khi session ID được thay đổi?
+## 8. What Happens When the Session ID Is Changed?
 
-Spring Security có các chiến lược bảo vệ session fixation. Sau xác thực thành công, một chiến lược có thể yêu cầu thay đổi session ID để kẻ tấn công không thể tiếp tục sử dụng ID đã biết trước khi đăng nhập.
+Spring Security provides session fixation protection strategies. After successful authentication, a strategy may request changing the session ID so an attacker cannot keep using an ID known before login.
 
-Với Spring Session JDBC, thao tác này liên quan đến **SESSION_ID**. Repository cập nhật ID trao đổi với client trên hàng phiên hiện tại. **PRIMARY_ID** vẫn là khóa chính nội bộ, do đó các hàng thuộc tính tiếp tục tham chiếu cùng bản ghi cha.
+With Spring Session JDBC, this operation involves **SESSION_ID**. The repository updates the client-exchanged ID on the current session row. **PRIMARY_ID** remains the internal primary key, so attribute rows continue referencing the same parent record.
 
-Luồng khái quát:
+High-level flow:
 
-    Trước xác thực:
+    Before authentication:
       PRIMARY_ID = P-1
       SESSION_ID = S-OLD
       ATTRIBUTES -> SESSION_PRIMARY_ID = P-1
 
-    Sau khi đổi session ID:
+    After session ID change:
       PRIMARY_ID = P-1
       SESSION_ID = S-NEW
       ATTRIBUTES -> SESSION_PRIMARY_ID = P-1
 
-Client cần nhận ID mới trong response và thay thế ID cũ. Request tiếp theo gửi **S-NEW**; repository tìm hàng theo **SESSION_ID** mới, sau đó tải thuộc tính theo **PRIMARY_ID** hiện tại.
+The client must receive the new ID in the response and replace the old ID. The next request sends **S-NEW**; the repository finds the row by the new **SESSION_ID**, then loads attributes by the existing **PRIMARY_ID**.
 
-Không tự thay **SESSION_ID** bằng SQL trong khi ứng dụng đang hoạt động. Thao tác trực tiếp có thể không cập nhật response cookie/header, cache nội bộ, sự kiện hoặc các cấu trúc phụ trợ khác. Hãy để Spring Security và Spring Session thực hiện đổi ID qua API được hỗ trợ.
+Do not change **SESSION_ID** via direct SQL while the application is running. Direct modification may fail to update the response cookie/header, internal caches, events, or other auxiliary structures. Let Spring Security and Spring Session perform ID rotation through supported APIs.
 
-## 9. Xóa phiên và xóa thuộc tính liên quan
+## 9. Deleting a Session and Deleting Related Attributes
 
-Khi người dùng logout hoặc ứng dụng gọi **session.invalidate()**, repository cần xóa phiên. Về mặt dữ liệu quan hệ, việc xóa hàng cha trong **SPRING_SESSION** phải xử lý các hàng thuộc tính con.
+When a user logs out or the application calls **session.invalidate()**, the repository must delete the session. From a relational data standpoint, deleting the parent row in **SPRING_SESSION** must handle child attribute rows.
 
-Nếu schema có khóa ngoại **ON DELETE CASCADE**, database xóa các hàng **SPRING_SESSION_ATTRIBUTES** tham chiếu **PRIMARY_ID** tương ứng. Nếu schema tùy chỉnh không có cascade, câu lệnh hoặc quy trình xóa phải xử lý bảng con trước hoặc theo đúng chiến lược repository hỗ trợ.
+If the schema has an **ON DELETE CASCADE** foreign key, the database deletes the **SPRING_SESSION_ATTRIBUTES** rows referencing the corresponding **PRIMARY_ID**. If a custom schema lacks cascade delete, deletion statements or workflows must handle the child table first or follow the strategy supported by the repository.
 
-Điều cần kiểm tra:
+Items to verify:
 
-- Khóa ngoại trỏ đến đúng **SPRING_SESSION.PRIMARY_ID**.
-- Kiểu dữ liệu của **SESSION_PRIMARY_ID** tương thích với **PRIMARY_ID**.
-- Tên bảng/cột khớp với SQL schema được repository sử dụng.
-- Xóa phiên qua repository làm mất cả metadata lẫn thuộc tính.
-- Bản ghi phiên hết hạn được dọn theo tác vụ cleanup tương ứng.
+- The foreign key points to the exact **SPRING_SESSION.PRIMARY_ID**.
+- The data type of **SESSION_PRIMARY_ID** is compatible with **PRIMARY_ID**.
+- Table/column names match the SQL schema used by the repository.
+- Deleting a session through the repository removes both metadata and attributes.
+- Expired session records are cleaned up by the corresponding cleanup task.
 
-Không xóa riêng hàng **SPRING_SESSION** bằng SQL tùy tiện rồi bỏ lại thuộc tính mồ côi nếu database không có cascade. Ngược lại, cũng không xóa bảng **SPRING_SESSION_ATTRIBUTES** theo **SESSION_ID**, vì bảng con liên kết bằng **SESSION_PRIMARY_ID**.
+Do not arbitrarily delete only the **SPRING_SESSION** row with SQL and leave orphaned attributes behind if the database lacks cascading. Conversely, do not delete from **SPRING_SESSION_ATTRIBUTES** by **SESSION_ID**, because the child table links via **SESSION_PRIMARY_ID**.
 
-## 10. Các ràng buộc và chỉ mục quan trọng
+## 10. Important Constraints and Indexes
 
-Schema JDBC tiêu chuẩn dùng các ràng buộc để bảo vệ quan hệ giữa hai định danh:
+The standard JDBC schema uses constraints to protect the relationship between the two identifiers:
 
-| Ràng buộc / chỉ mục | Mục đích |
+| Constraint / index | Purpose |
 |---|---|
-| Primary key trên **PRIMARY_ID** | Bảo đảm mỗi hàng phiên có khóa nội bộ duy nhất |
-| Unique constraint/index trên **SESSION_ID** | Không cho hai hàng phiên dùng cùng một ID client |
-| Index trên **EXPIRY_TIME** | Hỗ trợ tìm và dọn phiên hết hạn |
-| Index trên **PRINCIPAL_NAME** (nếu schema hỗ trợ) | Hỗ trợ truy vấn phiên theo principal |
-| Primary key trên (**SESSION_PRIMARY_ID**, **ATTRIBUTE_NAME**) | Mỗi tên thuộc tính chỉ có một hàng trong một phiên |
-| Foreign key từ **SESSION_PRIMARY_ID** đến **PRIMARY_ID** | Bảo đảm thuộc tính thuộc về một hàng phiên hợp lệ |
+| Primary key on **PRIMARY_ID** | Guarantees every session row has a unique internal key |
+| Unique constraint/index on **SESSION_ID** | Prevents two session rows from sharing the same client ID |
+| Index on **EXPIRY_TIME** | Supports finding and cleaning up expired sessions |
+| Index on **PRINCIPAL_NAME** (if supported by schema) | Supports querying sessions by principal |
+| Primary key on (**SESSION_PRIMARY_ID**, **ATTRIBUTE_NAME**) | Each attribute name appears only once per session |
+| Foreign key from **SESSION_PRIMARY_ID** to **PRIMARY_ID** | Ensures attributes belong to a valid session row |
 
-**SESSION_ID** cần unique vì repository tìm phiên từ giá trị client gửi. Nếu có hai hàng cùng **SESSION_ID**, truy vấn không còn xác định được một phiên duy nhất và có thể dẫn đến lỗi dữ liệu hoặc hành vi không dự đoán.
+**SESSION_ID** must be unique because the repository looks up sessions from the value sent by the client. If two rows shared the same **SESSION_ID**, lookups could no longer identify a unique session, leading to data errors or unpredictable behavior.
 
-**PRIMARY_ID** cần là khóa chính vì mọi hàng thuộc tính dựa vào nó. Không nên loại bỏ hoặc thay đổi ràng buộc này chỉ vì ứng dụng không truy vấn trực tiếp cột đó.
+**PRIMARY_ID** must remain the primary key because all attribute rows depend on it. Do not drop or alter this constraint merely because application code does not query that column directly.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-| Nhầm lẫn | Hệ quả | Cách hiểu đúng |
+| Misconception | Consequence | Correct understanding |
 |---|---|---|
-| Cho rằng **PRIMARY_ID** chính là cookie session ID | Ứng dụng có thể gửi nhầm khóa nội bộ ra client | Client trao đổi **SESSION_ID** |
-| Cho rằng **SESSION_ID** là khóa chính của bảng | Thiết kế khóa ngoại và ID rotation dễ bị sai | **PRIMARY_ID** là PK; **SESSION_ID** thường có unique constraint |
-| Dùng user ID thay cho **SESSION_ID** | Nhiều phiên của cùng người dùng bị nhập làm một | Một user có thể có nhiều session ID |
-| Liên kết bảng thuộc tính bằng **SESSION_ID** | Đổi session ID có thể làm phức tạp hoặc phá liên kết | **SESSION_PRIMARY_ID** tham chiếu **PRIMARY_ID** |
-| Tự sửa hai ID bằng SQL | Có thể bỏ qua logic repository và cập nhật response | Dùng API Spring Session/Spring Security |
-| Xóa hàng cha mà không xử lý hàng con | Có thể để lại thuộc tính mồ côi nếu không có cascade | Giữ đúng foreign key và chính sách xóa |
-| Ghi **PRIMARY_ID** vào log hoặc API | Làm lộ chi tiết nội bộ và tăng phụ thuộc schema | Giữ ID nội bộ trong tầng lưu trữ |
+| Thinking **PRIMARY_ID** is the cookie session ID | Application might mistakenly send the internal key to clients | Clients exchange **SESSION_ID** |
+| Thinking **SESSION_ID** is the table's primary key | Foreign key design and ID rotation are easily broken | **PRIMARY_ID** is the PK; **SESSION_ID** normally has a unique constraint |
+| Using user ID in place of **SESSION_ID** | Multiple sessions of the same user collapse into one | One user can have many session IDs |
+| Linking the attributes table using **SESSION_ID** | Changing the session ID complicates or breaks links | **SESSION_PRIMARY_ID** references **PRIMARY_ID** |
+| Manually editing both IDs via SQL | May bypass repository logic and response updates | Use Spring Session/Spring Security APIs |
+| Deleting parent row without handling child rows | May leave orphaned attributes if cascade is absent | Keep proper foreign keys and deletion policies |
+| Logging **PRIMARY_ID** or exposing it in APIs | Leaks internal details and increases schema coupling | Keep internal IDs inside the persistence layer |
 
-Một điểm quan trọng nữa: **PRIMARY_ID** không phải khóa bí mật xác thực. Nhưng việc nó không được gửi cho client không có nghĩa có thể tùy tiện công khai trong log hoặc API. Giữ nó trong phạm vi persistence giúp giảm phụ thuộc và tránh làm lộ chi tiết nội bộ.
+Another key point: **PRIMARY_ID** is not an authentication secret. However, not sending it to clients does not mean it can be casually exposed in logs or APIs. Keeping it confined to the persistence layer reduces coupling and avoids leaking internal details.
 
-## 12. Tùy chỉnh schema và migration
+## 12. Schema Customization and Migrations
 
-Spring Session cung cấp schema script theo các hệ quản trị cơ sở dữ liệu được hỗ trợ. Khi dùng schema mặc định, hãy khởi tạo đúng script của dialect đang chạy. Nếu tổ chức cần đổi tên bảng, đổi kiểu dữ liệu hoặc thêm ràng buộc, phải bảo đảm câu SQL của repository được tùy chỉnh tương ứng.
+Spring Session provides schema scripts for supported database management systems. When using the default schema, initialize with the exact script for the running dialect. If an organization needs to rename tables, change data types, or add constraints, the repository's SQL statements must be customized accordingly.
 
-Khi migration schema:
+During schema migrations:
 
-- Giữ **PRIMARY_ID** là khóa chính ổn định.
-- Giữ **SESSION_ID** unique để repository tìm phiên không mơ hồ.
-- Giữ khóa ngoại từ **SESSION_PRIMARY_ID** đến **PRIMARY_ID**.
-- Bảo đảm kiểu dữ liệu hai phía của khóa ngoại tương thích.
-- Giữ các index cần thiết cho expiry và principal lookup.
-- Kiểm tra **ON DELETE CASCADE** hoặc cơ chế xóa thuộc tính tương đương.
-- Thực hiện migration trên bản sao dữ liệu trước khi áp dụng production.
-- Kiểm tra rollback nếu thay đổi kiểu cột hoặc tên cột.
+- Keep **PRIMARY_ID** as a stable primary key.
+- Keep **SESSION_ID** unique so repository lookups remain unambiguous.
+- Keep the foreign key from **SESSION_PRIMARY_ID** to **PRIMARY_ID**.
+- Ensure compatible data types on both sides of the foreign key.
+- Keep necessary indexes for expiration and principal lookups.
+- Verify **ON DELETE CASCADE** or an equivalent attribute deletion mechanism.
+- Run migrations on a data copy before applying to production.
+- Check rollback plans if altering column types or column names.
 
-Không đổi tên **PRIMARY_ID** hoặc **SESSION_ID** chỉ để đồng nhất với quy ước nội bộ của ứng dụng mà không cập nhật SQL repository. Tên cột là một phần của hợp đồng giữa repository và schema. Nếu cần schema riêng, hãy dùng cơ chế tùy chỉnh được Spring Session hỗ trợ và kiểm thử với đúng database.
+Do not rename **PRIMARY_ID** or **SESSION_ID** solely to match internal application naming conventions without updating the repository SQL. Column names are part of the contract between the repository and the schema. If a custom schema is required, use the customization mechanism supported by Spring Session and test against the actual database.
 
-## 13. Chẩn đoán lỗi dựa trên hai định danh
+## 13. Diagnosing Errors Using the Two Identifiers
 
-Khi session không khôi phục được, hãy xác định lỗi nằm ở bước tìm phiên hay bước tải thuộc tính.
+When a session cannot be restored, determine whether the failure occurs at the session lookup step or the attribute loading step.
 
-| Triệu chứng | Khu vực cần kiểm tra |
+| Symptom | Area to inspect |
 |---|---|
-| Request gửi cookie/header nhưng repository không tìm thấy phiên | Giá trị **SESSION_ID**, cookie path/domain, resolver và hàng **SPRING_SESSION** |
-| Truy vấn theo **SESSION_ID** không trả về hàng | Phiên đã hết hạn/xóa, ID sai hoặc dữ liệu bị mất |
-| Hàng phiên tồn tại nhưng không tải được thuộc tính | **PRIMARY_ID**, khóa ngoại và bảng **SPRING_SESSION_ATTRIBUTES** |
-| Vi phạm unique constraint khi ghi phiên | **SESSION_ID** trùng hoặc dữ liệu cạnh tranh/cũ chưa được dọn đúng |
-| Vi phạm foreign key khi lưu thuộc tính | **SESSION_PRIMARY_ID** không trỏ đến **PRIMARY_ID** hiện có |
-| Đổi session ID xong request tiếp theo mất phiên | Client chưa nhận/gửi ID mới hoặc thao tác đổi ID không hoàn tất |
-| Xóa phiên nhưng còn hàng thuộc tính | Thiếu cascade hoặc quy trình cleanup không xóa bảng con |
+| Request sends cookie/header but repository finds no session | **SESSION_ID** value, cookie path/domain, resolver, and **SPRING_SESSION** row |
+| Query by **SESSION_ID** returns no row | Session expired/deleted, wrong ID, or lost data |
+| Session row exists but attributes fail to load | **PRIMARY_ID**, foreign key, and **SPRING_SESSION_ATTRIBUTES** table |
+| Unique constraint violation when writing session | Duplicate **SESSION_ID** or competing/stale data not properly cleaned |
+| Foreign key violation when saving attributes | **SESSION_PRIMARY_ID** does not point to an existing **PRIMARY_ID** |
+| Session lost on next request after session ID change | Client has not received/sent new ID or rotation did not complete |
+| Session deleted but attribute rows remain | Missing cascade or cleanup process fails to delete child table |
 
-Có thể dùng truy vấn chỉ đọc để kiểm tra quan hệ:
+You can use read-only queries to inspect the relationship:
 
 ~~~sql
 SELECT PRIMARY_ID, SESSION_ID, EXPIRY_TIME
@@ -328,7 +328,7 @@ FROM SPRING_SESSION
 WHERE SESSION_ID = ?;
 ~~~
 
-Sau đó dùng **PRIMARY_ID** vừa tìm được:
+Then use the **PRIMARY_ID** found:
 
 ~~~sql
 SELECT SESSION_PRIMARY_ID, ATTRIBUTE_NAME
@@ -336,43 +336,43 @@ FROM SPRING_SESSION_ATTRIBUTES
 WHERE SESSION_PRIMARY_ID = ?;
 ~~~
 
-Trong production, các truy vấn chẩn đoán cần được giới hạn quyền, tránh chọn hoặc in **ATTRIBUTE_BYTES** vì dữ liệu đó có thể chứa SecurityContext và thông tin nhạy cảm. Không đưa session ID đầy đủ vào ticket hoặc log; dùng mã đã che hoặc hash khi cần đối chiếu.
+In production, diagnostic queries should be tightly permissioned, avoiding selecting or printing **ATTRIBUTE_BYTES** because that data may contain `SecurityContext` and sensitive details. Do not place full session IDs in tickets or logs; use masked values or hashes when cross-referencing is needed.
 
-## 14. Kiểm thử hành vi của PRIMARY_ID và SESSION_ID
+## 14. Testing PRIMARY_ID and SESSION_ID Behavior
 
-Nên kiểm thử với database thật hoặc môi trường tích hợp tương thích với dialect production. Mock repository không xác minh được ràng buộc, khóa ngoại và câu SQL thực tế.
+Test against a real database or an integration environment compatible with the production dialect. A mock repository cannot verify constraints, foreign keys, and real SQL queries.
 
-Các trường hợp nên có:
+Cases to include:
 
-1. Tạo một phiên qua **HttpSession**, xác nhận có hàng trong **SPRING_SESSION**.
-2. Xác nhận **PRIMARY_ID** là duy nhất và **SESSION_ID** có unique constraint.
-3. Ghi một thuộc tính phiên, xác nhận hàng thuộc tính tham chiếu **PRIMARY_ID** của hàng cha.
-4. Gửi request tiếp theo với **SESSION_ID**, xác nhận repository tìm đúng phiên và tải được thuộc tính.
-5. Đổi session ID sau xác thực, xác nhận **SESSION_ID** thay đổi còn **PRIMARY_ID** và liên kết thuộc tính vẫn ổn định.
-6. Gửi ID cũ sau khi đổi, xác nhận ID cũ không còn khôi phục phiên.
-7. Invalidate phiên, xác nhận hàng cha và các hàng thuộc tính được xóa theo schema.
-8. Để phiên hết hạn, xác nhận cleanup xử lý đúng hàng cha và hàng con.
-9. Thử tạo dữ liệu trùng **SESSION_ID**, xác nhận unique constraint từ chối.
-10. Kiểm tra migration schema trên bản sao dữ liệu đang có trước khi rollout.
+1. Create a session via **HttpSession**, confirm a row exists in **SPRING_SESSION**.
+2. Confirm **PRIMARY_ID** is unique and **SESSION_ID** has a unique constraint.
+3. Write a session attribute, confirm the attribute row references the parent row's **PRIMARY_ID**.
+4. Send a follow-up request with **SESSION_ID**, confirm the repository locates the right session and loads the attribute.
+5. Rotate the session ID after authentication, confirm **SESSION_ID** changes while **PRIMARY_ID** and attribute links remain stable.
+6. Send the old ID after rotation, confirm the old ID no longer restores the session.
+7. Invalidate the session, confirm the parent row and attribute rows are deleted per the schema.
+8. Let a session expire, confirm cleanup properly handles parent and child rows.
+9. Attempt to insert duplicate **SESSION_ID** data, confirm the unique constraint rejects it.
+10. Test schema migrations on a copy of existing data before rollout.
 
-Ngoài kiểm thử database, hãy kiểm thử HTTP end-to-end qua **SessionRepositoryFilter**. Điều đó xác nhận cookie hoặc header mang **SESSION_ID**, còn **PRIMARY_ID** được giữ hoàn toàn trong tầng lưu trữ.
+In addition to database tests, run end-to-end HTTP tests through **SessionRepositoryFilter**. That confirms the cookie or header carries **SESSION_ID**, while **PRIMARY_ID** remains completely inside the storage layer.
 
-## 15. Quy tắc thiết kế và vận hành
+## 15. Design and Operational Rules
 
-Khi làm việc với Spring Session JDBC, giữ một số nguyên tắc sau:
+When working with Spring Session JDBC, follow these principles:
 
-- Dùng **SESSION_ID** cho việc nhận diện phiên từ request và API repository.
-- Giữ **PRIMARY_ID** làm khóa nội bộ ổn định cho hàng phiên.
-- Dùng **SESSION_PRIMARY_ID** để liên kết thuộc tính với hàng cha.
-- Không gửi **PRIMARY_ID** cho client và không dùng nó thay session ID.
-- Không dùng user ID làm một trong hai định danh persistence này.
-- Không tự sửa hoặc xóa các hàng bằng SQL trong luồng nghiệp vụ thông thường.
-- Giữ unique constraint, primary key, foreign key và index đúng với schema repository.
-- Bảo vệ session ID như credential và giới hạn quyền đọc dữ liệu phiên.
-- Kiểm thử ID rotation, expiration, invalidate và migration schema.
+- Use **SESSION_ID** for session identification from requests and repository APIs.
+- Keep **PRIMARY_ID** as the stable internal key for the session row.
+- Use **SESSION_PRIMARY_ID** to link attributes to the parent row.
+- Never send **PRIMARY_ID** to clients and never use it in place of the session ID.
+- Never use a user ID as either of these persistence identifiers.
+- Never manually edit or delete rows with SQL during normal business flows.
+- Keep unique constraints, primary keys, foreign keys, and indexes aligned with the repository schema.
+- Protect the session ID like a credential and restrict permissions to read session data.
+- Test ID rotation, expiration, invalidation, and schema migrations.
 
-Trong môi trường nhiều instance, mọi instance cần dùng cùng database hoặc cụm database phiên và cùng cách hiểu schema. Nếu một instance dùng schema khác, nó có thể không tìm được hàng theo **SESSION_ID**, không tải được thuộc tính theo **PRIMARY_ID** hoặc ghi thất bại vì ràng buộc không tương thích. Schema migration cần được triển khai theo trình tự an toàn trước khi các phiên bản ứng dụng cùng truy cập.
+In multi-instance environments, all instances must use the same session database or cluster and the same schema interpretation. If one instance uses a different schema, it may fail to find rows by **SESSION_ID**, fail to load attributes by **PRIMARY_ID**, or fail writes due to incompatible constraints. Schema migrations must be rolled out in a safe order before different application versions access them concurrently.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Session JDBC, **SESSION_ID** là định danh phiên được client gửi qua cookie hoặc header để repository tìm lại phiên. **PRIMARY_ID** là khóa chính nội bộ ổn định của hàng **SPRING_SESSION**, đồng thời là khóa được bảng **SPRING_SESSION_ATTRIBUTES** tham chiếu qua **SESSION_PRIMARY_ID**. Việc tách hai định danh cho phép session ID được xoay vòng mà quan hệ giữa phiên và các thuộc tính vẫn giữ nguyên. Hãy dùng API Spring Session để tạo, tìm, đổi ID và xóa phiên; giữ nguyên các ràng buộc schema; không gửi **PRIMARY_ID** cho client; và kiểm thử cả luồng HTTP lẫn quan hệ JDBC khi triển khai nhiều instance.
+In Spring Session JDBC, **SESSION_ID** is the session identifier sent by the client via cookie or header so the repository can locate the session. **PRIMARY_ID** is the stable internal primary key of the **SPRING_SESSION** row, and also the key referenced by **SPRING_SESSION_ATTRIBUTES** via **SESSION_PRIMARY_ID**. Separating these two identifiers allows the session ID to rotate while keeping the relationship between the session and its attributes intact. Use Spring Session APIs to create, look up, rotate, and delete sessions; preserve schema constraints; never send **PRIMARY_ID** to clients; and test both the HTTP flow and JDBC relationships when deploying across multiple instances.

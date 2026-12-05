@@ -1,10 +1,10 @@
-# Biểu thức SpEL và phân biệt với tham số truy vấn trong Spring Data Couchbase
+# SpEL Expressions and Distinguishing Them From Query Parameters in Spring Data Couchbase
 
-> **Mục tiêu bài học:** Nhận diện ba lớp khác nhau trong một `@Query`: chuỗi truy vấn Java, biểu thức **Spring Expression Language (SpEL)** viết dạng `#{...}` và **tham số giá trị SQL++** viết dạng `$1` hoặc `$name`. Sử dụng đúng `#n1ql.selectEntity`, `#n1ql.filter`, các biến hỗ trợ keyspace, tránh đưa dữ liệu người dùng vào cấu trúc câu lệnh và giải thích được vì sao `#{[0]}` không tương đương với `$1`.
+> **Lesson Goal:** Identify the three distinct layers inside a `@Query`: the Java query string, **Spring Expression Language (SpEL)** written as `#{...}`, and **SQL++ value parameters** written as `$1` or `$name`. Properly use `#n1ql.selectEntity`, `#n1ql.filter`, and keyspace helper variables, avoid injecting user input into statement structure, and explain why `#{[0]}` is not equivalent to `$1`.
 
-Trong module **SPRING_DATA_COUCHBASE**, Spring Data ánh xạ đối tượng Java vào document JSON trong **bucket/scope/collection** và cung cấp Repository, `CouchbaseTemplate`, API reactive cùng các cơ chế truy cập Key/Value. Khi tìm kiếm theo thuộc tính, Query Service của Couchbase thực thi **SQL++** (trước đây gọi là **N1QL**).
+In the **SPRING_DATA_COUCHBASE** module, Spring Data maps Java objects to JSON documents across **bucket/scope/collection** and provides Repositories, `CouchbaseTemplate`, reactive APIs, and Key/Value access mechanisms. When searching by attributes, Couchbase's Query Service executes **SQL++** (formerly called **N1QL**).
 
-Trong một phương thức Repository gắn `@Query`, ta có thể thấy:
+Inside a Repository method annotated with `@Query`, you may see:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -16,37 +16,37 @@ List<Product> findByCriteria(
 );
 ```
 
-Hai nhóm ký hiệu có bề ngoài gần giống nhưng có vai trò hoàn toàn khác:
+Two groups of symbols look somewhat similar on the surface, yet serve completely different roles:
 
-| Ký hiệu | Hệ thống xử lý | Kết quả |
+| Symbol | Processed By | Result |
 | --- | --- | --- |
-| `#{#n1ql.selectEntity}` | Spring Data đánh giá **SpEL** | Sinh phần `SELECT ... FROM ...` cho ánh xạ entity |
-| `#{#n1ql.filter}` | Spring Data đánh giá **SpEL** | Sinh điều kiện lọc kiểu document của entity |
-| `$category`, `$maxPrice` | Spring Data/SDK ràng buộc **giá trị truy vấn SQL++** | Truyền chuỗi, số... mà không thay cấu trúc SQL++ |
-| `@Param("category")` | Spring Data đọc annotation tham số phương thức | Liên kết tên Java với `$category` |
+| `#{#n1ql.selectEntity}` | Spring Data evaluates **SpEL** | Generates `SELECT ... FROM ...` for entity mapping |
+| `#{#n1ql.filter}` | Spring Data evaluates **SpEL** | Generates the entity's document type filter condition |
+| `$category`, `$maxPrice` | Spring Data/SDK binds **SQL++ query values** | Passes strings, numbers, etc. without altering SQL++ structure |
+| `@Param("category")` | Spring Data reads method parameter annotation | Links the Java parameter name to `$category` |
 
-**Ghi nhớ ngay từ đầu:** **SpEL tạo hoặc thay thế nội dung câu truy vấn**, còn **binding SQL++ truyền giá trị cho câu truy vấn đã xác định cấu trúc**. Dùng nhầm hai kỹ thuật này có thể gây lỗi ánh xạ, logic sai hoặc mở đường cho injection.
+**Remember from the start:** **SpEL generates or substitutes query text**, whereas **SQL++ binding passes values into a query whose structure is already fixed**. Misusing these two techniques can cause mapping bugs, broken logic, or injection vulnerabilities.
 
-## 1. Dữ liệu mẫu và entity để theo dõi ví dụ
+## 1. Sample Data and Entity for Following Examples
 
-Giả sử ứng dụng thương mại điện tử dùng:
+Suppose an e-commerce application uses:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
 | Bucket | `catalog` |
 | Scope | `commerce` |
 | Collection | `products` |
-| Entity Java | `Product` |
+| Java Entity | `Product` |
 | Repository | `ProductRepository` |
 
-Ba document minh họa, mỗi document có ID bên ngoài JSON body.
+Three illustrative documents, each with an ID outside the JSON body.
 
 **Document ID: `product::KB-100`**
 
 ```json
 {
   "sku": "KB-100",
-  "name": "Bàn phím cơ TKL",
+  "name": "TKL Mechanical Keyboard",
   "category": "keyboard",
   "price": 1500000,
   "active": true,
@@ -60,7 +60,7 @@ Ba document minh họa, mỗi document có ID bên ngoài JSON body.
 ```json
 {
   "sku": "KB-200",
-  "name": "Bàn phím không dây",
+  "name": "Wireless Keyboard",
   "category": "keyboard",
   "price": 1900000,
   "active": true,
@@ -74,7 +74,7 @@ Ba document minh họa, mỗi document có ID bên ngoài JSON body.
 ```json
 {
   "sku": "MS-100",
-  "name": "Chuột không dây",
+  "name": "Wireless Mouse",
   "category": "mouse",
   "price": 450000,
   "active": false,
@@ -83,9 +83,9 @@ Ba document minh họa, mỗi document có ID bên ngoài JSON body.
 }
 ```
 
-Các JSON trên chỉ minh họa **trường nghiệp vụ**. Với Spring Data Couchbase, cơ chế mapping có thể ghi thêm discriminator phân biệt kiểu, thường là trường `_class`. Nếu tự chèn các JSON thuần bằng Workbench/SDK mà không có discriminator phù hợp, truy vấn có `#{#n1ql.filter}` có thể không tìm thấy document dù `SELECT` SQL++ thuần tìm được.
+These JSON objects show **business fields** only. With Spring Data Couchbase, the mapper may also write a type discriminator field, typically `_class`. If you manually insert plain JSON via Workbench/SDK without a matching discriminator, queries containing `#{#n1ql.filter}` may fail to find those documents even though pure SQL++ `SELECT` queries find them.
 
-Định nghĩa entity:
+Entity definition:
 
 ```java
 import java.util.List;
@@ -115,17 +115,17 @@ public class Product {
         public Specs() {}
     }
 
-    // Bổ sung constructor, getter/setter theo convention của dự án.
+    // Add constructors and getters/setters per project convention.
 }
 ```
 
-`@Id` ánh xạ ID của document do Couchbase quản lý, không bắt buộc có một trường `id` trong JSON body. `@Scope` và `@Collection` quy định nơi lưu tài liệu; bucket `catalog` được chọn qua cấu hình Spring Data. Chọn đúng keyspace và metadata entity là điều kiện tiên quyết cho các câu `@Query` sau.
+`@Id` maps the Couchbase-managed document ID without requiring an `id` field inside the JSON body. `@Scope` and `@Collection` specify where the document resides; bucket `catalog` is selected via Spring Data configuration. Picking the exact keyspace and entity metadata is a prerequisite for the `@Query` examples below.
 
-## 2. SpEL là gì và được đánh giá ở đâu?
+## 2. What Is SpEL and Where Is It Evaluated?
 
-**Spring Expression Language** là ngôn ngữ biểu thức của hệ sinh thái Spring. Trong chuỗi `@Query`, đoạn được bọc bởi `#{...}` là phần **SpEL** mà Spring Data xử lý để thay thành nội dung của truy vấn SQL++ trước khi chuyển tới Couchbase SDK/Query Service.
+**Spring Expression Language** is the expression language of the Spring ecosystem. Inside a `@Query` string, anything wrapped in `#{...}` is a **SpEL** section processed by Spring Data to substitute text into the SQL++ query before sending it to the Couchbase SDK/Query Service.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -141,49 +141,49 @@ public interface ProductRepository
 }
 ```
 
-Ở đây có **hai biểu thức SpEL**: `#{#n1ql.selectEntity}` và `#{#n1ql.filter}`. Dấu `$1` trong cùng chuỗi **không thuộc SpEL**; nó là placeholder giá trị SQL++. Người gọi có thể truyền `"keyboard"` mà không sửa cấu trúc truy vấn.
+Here there are **two SpEL expressions**: `#{#n1ql.selectEntity}` and `#{#n1ql.filter}`. The `$1` in the same string **is not SpEL**; it is a SQL++ value placeholder. Callers can pass `"keyboard"` without modifying query structure.
 
-### Luồng xử lý: từ Java đến Query Service
+### Processing Flow: From Java to Query Service
 
 ```mermaid
 flowchart TD
-    A["Gọi ProductRepository.findInCategory"] --> B["Spring Data nhận @Query"]
-    B --> C["Phân giải SpEL: selectEntity, filter"]
-    C --> D["SQL++ còn các placeholder $1, $name"]
-    D --> E["Ràng buộc giá trị Java vào query parameters"]
-    E --> F["Couchbase Java SDK và Query Service"]
-    F --> G["Rows JSON, metadata"]
-    G --> H["Spring Data ánh xạ thành Product"]
+    A["Call ProductRepository.findInCategory"] --> B["Spring Data reads @Query"]
+    B --> C["Resolve SpEL: selectEntity, filter"]
+    C --> D["SQL++ with $1, $name placeholders"]
+    D --> E["Bind Java values into query parameters"]
+    E --> F["Couchbase Java SDK and Query Service"]
+    F --> G["JSON rows, metadata"]
+    G --> H["Spring Data maps into Product"]
 ```
 
-Query Service chỉ biết câu SQL++ cuối cùng và tham số đã ràng buộc; nó **không biết gì về Java annotation `@Query` hay cú pháp SpEL `#{...}`**. Vì vậy, không thể dán nguyên chuỗi `#{#n1ql.selectEntity} WHERE ...` vào Couchbase Query Workbench để chạy.
+The Query Service only knows about the final SQL++ statement and bound parameters; it **knows nothing about the Java `@Query` annotation or SpEL `#{...}` syntax**. Therefore, you cannot paste `#{#n1ql.selectEntity} WHERE ...` directly into Couchbase Query Workbench to run it.
 
-### Phân biệt ba thời điểm xử lý
+### Distinguishing Three Processing Phases
 
-1. **Thời điểm Spring Data chuẩn bị truy vấn:** phân tích chuỗi annotation, metadata entity và biểu thức SpEL.
-2. **Thời điểm binding tham số:** gắn giá trị method arguments với placeholder `$1`/`$name` bằng cơ chế phù hợp.
-3. **Thời điểm máy chủ thực thi:** Query Service đánh giá SQL++ trên JSON document, dùng index và trả hàng kết quả.
+1. **When Spring Data prepares the query:** parses the annotation string, entity metadata, and SpEL expressions.
+2. **When parameters are bound:** attaches method argument values to `$1`/`$name` placeholders using the proper binding mechanism.
+3. **When the server executes:** the Query Service evaluates SQL++ over JSON documents, uses indexes, and returns result rows.
 
-Đây là mô hình logic cần nắm, không phải một cam kết về từng lời gọi hàm hoặc thời điểm cache/parse nội bộ trong mọi phiên bản Spring Data.
+This is a logical mental model to understand, not a guarantee about exact internal call counts or parse/cache timing across every Spring Data version.
 
-## 3. Các biến SpEL `#n1ql` thường gặp
+## 3. Common `#n1ql` SpEL Variables
 
-Spring Data Couchbase cung cấp một số giá trị đặc biệt dưới tên biến `#n1ql` trong `@Query`:
+Spring Data Couchbase exposes several special values under the `#n1ql` variable inside `@Query`:
 
-| Biểu thức | Ý nghĩa | Khi nên dùng |
+| Expression | Meaning | When to Use |
 | --- | --- | --- |
-| `#{#n1ql.selectEntity}` | Sinh phần `SELECT ... FROM ...` đủ thông tin dựng entity (bao gồm ID và CAS) | Truy vấn trả **full entity** |
-| `#{#n1ql.filter}` | Tạo điều kiện lọc discriminator của loại entity | Phần `WHERE` của truy vấn entity |
-| `#{#n1ql.fields}` | Sinh danh sách trường cần thiết cho entity trong `SELECT` | Khi tự bố trí câu `SELECT/FROM` có kiểm soát |
-| `#{#n1ql.bucket}` | Tên bucket tương ứng mapping, được quote làm định danh | Khi viết keyspace tường minh phù hợp API/version |
-| `#{#n1ql.scope}` | Tên scope tương ứng mapping, được quote | Truy vấn cần dùng scope |
-| `#{#n1ql.collection}` | Tên collection tương ứng mapping, được quote | Truy vấn cần dùng collection |
+| `#{#n1ql.selectEntity}` | Generates `SELECT ... FROM ...` with enough info to build the entity (including ID and CAS) | Queries returning **full entities** |
+| `#{#n1ql.filter}` | Generates the entity type discriminator filter condition | `WHERE` clause of entity queries |
+| `#{#n1ql.fields}` | Generates the field list needed for the entity in `SELECT` | When manually assembling a controlled `SELECT/FROM` |
+| `#{#n1ql.bucket}` | Bucket name from mapping, quoted as an identifier | When writing explicit keyspaces per API/version |
+| `#{#n1ql.scope}` | Scope name from mapping, quoted | Queries referencing scope |
+| `#{#n1ql.collection}` | Collection name from mapping, quoted | Queries referencing collection |
 
-Một số phiên bản còn có biến cho truy vấn xóa/trả kết quả (chẳng hạn `#n1ql.delete`, `#n1ql.returning`); **bài này tập trung vào truy vấn đọc**. Không suy đoán rằng mọi biến SpEL của mọi phiên bản đều có cùng cách sử dụng; đối chiếu Spring Data Couchbase và Couchbase SDK đang chạy.
+Some versions also provide variables for delete/returning queries (such as `#n1ql.delete`, `#n1ql.returning`); **this lesson focuses on read queries**. Do not assume every SpEL variable works identically across all versions; verify against your running Spring Data Couchbase and Couchbase SDK versions.
 
-### Vì sao tên vẫn là `#n1ql`?
+### Why Is It Still Named `#n1ql`?
 
-N1QL là tên cũ của ngôn ngữ truy vấn Couchbase. SQL++ là tên hiện dùng nhưng **đổi tên ngôn ngữ không có nghĩa đổi tên toàn bộ API**. Vì vậy:
+N1QL is the legacy name of the Couchbase query language. SQL++ is the current name, yet **renaming the language does not mean renaming the entire API**. Therefore:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -191,18 +191,18 @@ N1QL là tên cũ của ngôn ngữ truy vấn Couchbase. SQL++ là tên hiện 
 List<Product> findActiveProducts();
 ```
 
-là cú pháp hợp lý. Không tự thay `#n1ql` bằng `#sqlpp` trừ khi tài liệu của phiên bản đang dùng cung cấp một biến như vậy.
+is valid syntax. Do not replace `#n1ql` with `#sqlpp` unless your active version's documentation explicitly provides such a variable.
 
-## 4. Dùng `selectEntity` và `filter` đúng với full entity
+## 4. Using `selectEntity` and `filter` Properly for Full Entities
 
-Để lấy các sản phẩm thuộc một danh mục và không vượt giá tối đa:
+To retrieve products in a category up to a maximum price:
 
 ```java
 import java.util.List;
 import org.springframework.data.couchbase.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-// Phương thức này nằm trong ProductRepository.
+// This method belongs inside ProductRepository.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $category "
      + "AND price <= $maxPrice")
@@ -212,7 +212,7 @@ List<Product> findByCategoryAndPrice(
 );
 ```
 
-Gọi:
+Call:
 
 ```java
 List<Product> items = repository.findByCategoryAndPrice(
@@ -220,28 +220,28 @@ List<Product> items = repository.findByCategoryAndPrice(
 );
 ```
 
-Với document mẫu, kết quả nghiệp vụ là KB-100. `$category` và `$maxPrice` được binding từ Java; Spring Data sinh phần truy vấn phù hợp với `Product` và chọn đúng collection `catalog.commerce.products` theo cấu hình.
+With the sample documents, the business result is KB-100. `$category` and `$maxPrice` are bound from Java; Spring Data generates the `Product`-appropriate query prefix and targets the configured `catalog.commerce.products` collection.
 
-### `selectEntity` không tương đương `SELECT *`
+### `selectEntity` Is Not Equivalent to `SELECT *`
 
-Trong Couchbase SQL++, `SELECT *` với alias `p` có thể trả về một object được bọc dưới khóa `p`. Một câu `SELECT p.sku, p.price` chỉ có hai field. **Cả hai đều không mặc nhiên chứa metadata mà Spring Data cần để dựng entity đầy đủ.**
+In Couchbase SQL++, `SELECT *` with alias `p` can return an object wrapped under key `p`. A query `SELECT p.sku, p.price` yields only two fields. **Neither automatically includes the metadata Spring Data needs to hydrate a full entity.**
 
 ```sql
--- Phép chiếu thuần: phù hợp cho kết quả tùy chỉnh hơn là full entity.
+-- Pure projection: better suited for custom results than full entities.
 SELECT p.sku, p.price
 FROM `catalog`.`commerce`.`products` AS p
 WHERE p.category = "keyboard";
 ```
 
-Ngược lại, `#{#n1ql.selectEntity}` tạo phép chiếu có thể bao gồm document ID, CAS và các trường mà mapper cần. Trong một ứng dụng dùng Spring Data entity, nên ưu tiên biểu thức này khi phương thức trả `List<Product>`, `Product` hoặc `Optional<Product>`.
+By contrast, `#{#n1ql.selectEntity}` produces a projection that can include document ID, CAS, and fields required by the mapper. In an application using Spring Data entities, prefer this expression whenever a method returns `List<Product>`, `Product`, or `Optional<Product>`.
 
-**Không tự giả lập chính xác chuỗi SQL++ mà `selectEntity` sinh ra** nếu chưa kiểm tra version, tên trường mapping và keyspace thực tế. Alias, đường dẫn và metadata có thể khác giữa các phiên bản hoặc cấu hình scope/collection.
+**Do not try to guess or hand-mimic the exact SQL++ string `selectEntity` generates** without checking your version, mapped field names, and actual keyspace. Aliases, paths, and metadata can vary across versions or scope/collection configurations.
 
-### `filter` không phải phép thay thế cho điều kiện nghiệp vụ
+### `filter` Is Not a Substitute for Business Predicates
 
-`#{#n1ql.filter}` phục vụ **type discriminator**, chẳng hạn xác định document nào thuộc loại entity `Product` trong collection dùng chung. Nó không tự lọc `category`, `price`, `active` hay quyền truy cập của người dùng.
+`#{#n1ql.filter}` serves **type discrimination**, such as identifying which documents belong to the `Product` entity in a shared collection. It does not filter `category`, `price`, `active`, or user authorization.
 
-Đây là lý do mẫu phổ biến có cấu trúc:
+That is why the common pattern has the form:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -249,13 +249,13 @@ Ngược lại, `#{#n1ql.selectEntity}` tạo phép chiếu có thể bao gồm 
 List<Product> findAvailable();
 ```
 
-`WHERE` được viết **một lần**, sau đó kết hợp điều kiện loại entity và điều kiện nghiệp vụ bằng `AND`. Nếu bỏ `WHERE`, đặt `AND` sai vị trí hoặc dùng `#{#n1ql.filter}` bên ngoài `WHERE`, câu SQL++ cuối cùng có thể sai cú pháp.
+`WHERE` appears **once**, followed by combining the entity type condition and business conditions with `AND`. Omitting `WHERE`, misplacing `AND`, or placing `#{#n1ql.filter}` outside `WHERE` can produce invalid SQL++ syntax.
 
-Đặc biệt, nếu Spring Data dùng `_class` để nhận diện loại document thì việc một JSON không có `_class` có thể khiến truy vấn `filter` không tìm thấy document, ngay cả khi tất cả trường nghiệp vụ đều khớp.
+In particular, if Spring Data relies on `_class` to identify document types, any JSON document lacking `_class` may be missed by the `filter` query even if every business field matches.
 
-### `#n1ql.bucket`, `scope`, `collection` dùng để làm gì?
+### What Are `#n1ql.bucket`, `scope`, and `collection` Used For?
 
-Với một câu SQL++ tự viết, đường dẫn collection có dạng:
+In a hand-written SQL++ statement, the collection path looks like:
 
 ```sql
 SELECT p.sku
@@ -263,26 +263,26 @@ FROM `catalog`.`commerce`.`products` AS p
 WHERE p.active = true;
 ```
 
-Các biến SpEL về bucket/scope/collection lấy **định danh từ metadata Spring Data**, thay vì cố định trực tiếp tên trong mã. Tuy nhiên, cách ghép thành đường dẫn `FROM` còn phụ thuộc query context và quy tắc keyspace của phiên bản; không nên tự giả định `#n1ql.bucket` luôn là tên đầy đủ của collection. Khi trả về full entity, **`#n1ql.selectEntity` là lựa chọn đơn giản và an toàn hơn** so với tự ghép `fields`, `bucket`, `scope`, `collection`.
+The bucket/scope/collection SpEL variables pull **identifiers from Spring Data metadata** instead of hardcoding names in code. However, assembling them into a `FROM` path also depends on query context and version-specific keyspace rules; do not assume `#n1ql.bucket` always equals the full collection path. When returning full entities, **`#n1ql.selectEntity` is simpler and safer** than manually stitching together `fields`, `bucket`, `scope`, and `collection`.
 
-Nếu tự định nghĩa câu `SELECT/FROM` vì projection đặc biệt, cần kiểm tra:
+If you hand-write `SELECT/FROM` for a special projection, verify:
 
-- Định danh bucket/scope/collection được resolve đúng với entity và cấu hình.
-- Các định danh được quote đúng; backtick của SQL++ không giống dấu nháy dùng cho chuỗi giá trị.
-- Phép chiếu phù hợp với kiểu Java trả về và có metadata khi cần full entity.
-- Discriminator được áp dụng khi collection chứa nhiều loại document.
+- Bucket/scope/collection identifiers resolve accurately for the entity and configuration.
+- Identifiers are quoted properly; SQL++ backticks are not string-literal quotes.
+- The projection matches the Java return type and includes metadata if full entities are needed.
+- Type discrimination is applied whenever a collection holds multiple document types.
 
-## 5. Binding giá trị: `$1` và `$name` không phải SpEL
+## 5. Value Binding: `$1` and `$name` Are Not SpEL
 
-Với cùng một mục tiêu nghiệp vụ, có thể dùng một trong hai kiểu binding:
+For the same business goal, either binding style can be used:
 
 ```java
-// Vị trí: $1 là tham số đầu tiên, $2 là tham số thứ hai.
+// Positional: $1 is the first parameter, $2 is the second.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $1 AND price <= $2")
 List<Product> findByPosition(String category, long maxPrice);
 
-// Có tên: placeholder được nối với @Param.
+// Named: placeholders are linked with @Param.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $category AND price <= $maxPrice")
 List<Product> findByName(
@@ -291,30 +291,30 @@ List<Product> findByName(
 );
 ```
 
-| Đặc điểm | SpEL `#{...}` | Parameter `$1` hoặc `$name` |
+| Characteristic | SpEL `#{...}` | Parameter `$1` or `$name` |
 | --- | --- | --- |
-| Thực chất | Biểu thức Spring được đánh giá để sinh/chèn nội dung truy vấn | Placeholder giá trị của SQL++ |
-| Phạm vi sử dụng | Metadata entity, các biểu thức Spring được hỗ trợ | Giá trị chuỗi, số, Boolean, array, giá trị tham số khác |
-| Thời điểm xử lý | Spring Data chuẩn bị câu lệnh | Spring Data/SDK gắn giá trị để thực thi |
-| Có thể làm thay đổi cấu trúc SQL++? | **Có thể**, do chèn nội dung biểu thức | **Không**, nếu dùng đúng binding |
-| Khi truyền dữ liệu người dùng | Không nên dùng để chèn trực tiếp vào cú pháp | **Nên dùng** cho các giá trị |
-| Tên biến từ lịch sử API | `#n1ql` | `$1`/`$name` là cú pháp placeholder SQL++ |
+| Nature | Spring expression evaluated to generate/insert query text | SQL++ value placeholder |
+| Scope of use | Entity metadata, supported Spring expressions | Strings, numbers, Booleans, arrays, other parameter values |
+| Processing time | Spring Data prepares the statement | Spring Data/SDK binds values for execution |
+| Can it alter SQL++ structure? | **Yes**, by inserting expression output | **No**, when bound properly |
+| When passing user input | Should not be used to inject directly into syntax | **Should be used** for values |
+| Historical API naming | `#n1ql` | `$1`/`$name` is SQL++ placeholder syntax |
 
-**Không đặt placeholder trong dấu nháy:**
+**Do not wrap placeholders in quotes:**
 
 ```java
-// Sai: "$category" trở thành một literal, không còn là placeholder giá trị.
+// Wrong: "$category" becomes a literal, no longer a value placeholder.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = '$category'")
 List<Product> wrongQuotedParameter(@Param("category") String category);
 
-// Đúng: binder tự xử lý chuỗi "keyboard", ký tự nháy và loại dữ liệu.
+// Right: the binder handles the "keyboard" string, quotes, and data type.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = $category")
 List<Product> correctParameter(@Param("category") String category);
 ```
 
-### Nhiều tham số
+### Multiple Parameters
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -330,11 +330,11 @@ List<Product> findWithRange(
 );
 ```
 
-Trong trường hợp này, đặt tên giúp đọc điều kiện dễ hơn là sử dụng `$1`, `$2`, `$3`, `$4`. Tên trong `@Param("minimum")` phải khớp `$minimum` trong chuỗi SQL++; tên biến Java `minPrice` không bắt buộc phải trùng với tên đó.
+Here, named parameters make the conditions much easier to read than `$1`, `$2`, `$3`, `$4`. The name in `@Param("minimum")` must match `$minimum` in the SQL++ string; the Java parameter name `minPrice` does not have to match it.
 
-Tài liệu Spring Data Couchbase khuyến cáo không **pha trộn placeholder vị trí và placeholder có tên trong cùng một câu query**. Việc có SpEL và một kiểu placeholder SQL++ trong cùng một câu query là bình thường; đó **không phải** sự pha trộn hai kiểu parameter binding.
+Spring Data Couchbase documentation advises against **mixing positional and named placeholders in the same query**. Combining SpEL with one style of SQL++ placeholder in the same query is completely normal; that is **not** mixing two parameter binding styles.
 
-### Truyền array vào `IN`
+### Passing an Array Into `IN`
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -350,11 +350,11 @@ List<Product> result = repository.findInCategories(
 );
 ```
 
-Danh sách được truyền như một **giá trị dạng array**, không cần tạo chuỗi `'keyboard','mouse'` bằng phép nối. Bộ lọc trả về KB-100, KB-200, MS-100 trong dữ liệu mẫu. Với danh sách rỗng, `IN []` không khớp bản ghi; ứng dụng phải xác định rõ liệu rỗng nghĩa là “không chọn gì” hay “không áp dụng bộ lọc”.
+The list is passed as an **array value**, without building `'keyboard','mouse'` via string concatenation. The filter returns KB-100, KB-200, and MS-100 in the sample data. With an empty list, `IN []` matches no records; the application must define clearly whether empty means "match nothing" or "omit filter".
 
-## 6. Trường hợp nâng cao: SpEL `#{[0]}` và placeholder `$2`
+## 6. Advanced Case: SpEL `#{[0]}` and Placeholder `$2`
 
-Trong một số phiên bản tài liệu Spring Data Couchbase, ta gặp ví dụ:
+In some versions of the Spring Data Couchbase documentation, you may see an example like:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -362,7 +362,7 @@ Trong một số phiên bản tài liệu Spring Data Couchbase, ta gặp ví d�
 List<Product> findByTrustedField(String fieldName, Object expectedValue);
 ```
 
-Biểu thức này **không tương đương** với:
+This expression is **not equivalent** to:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -370,30 +370,30 @@ Biểu thức này **không tương đương** với:
 List<Product> findByTwoValues(String firstValue, Object secondValue);
 ```
 
-Hai dòng khác nhau về bản chất:
+These two lines differ fundamentally:
 
-- **`#{[0]}`**: biểu thức SpEL lấy đối số phương thức Java ở **chỉ số 0** (tức `fieldName`) để chèn vào **văn bản truy vấn** khi Spring Data đánh giá SpEL.
-- **`$2`**: placeholder giá trị SQL++ nhận đối số Java **thứ hai** (tức `expectedValue`).
-- **`$1`**: placeholder nhận **giá trị** của đối số đầu tiên; nó **không được hiểu là tên trường JSON**.
+- **`#{[0]}`**: a SpEL expression reading the Java method argument at **index 0** (`fieldName`) to insert into **the query text** when Spring Data evaluates SpEL.
+- **`$2`**: a SQL++ value placeholder receiving the **second** Java argument (`expectedValue`).
+- **`$1`**: a placeholder receiving the **value** of the first argument; it **is not interpreted as a JSON field name**.
 
-Đó là một khác biệt quan trọng giữa **chỉ số đối số SpEL** và **số thứ tự placeholder SQL++**:
+This highlights an important distinction between **SpEL argument index** and **SQL++ placeholder index**:
 
-| Tham chiếu | Chỉ số/đếm từ đâu? | Giá trị trong ví dụ |
+| Reference | Indexing Base | Value in Example |
 | --- | --- | --- |
-| `#{[0]}` | SpEL truy cập danh sách đối số **bắt đầu từ 0** | `fieldName` |
-| `#{[1]}` | SpEL truy cập đối số thứ hai | `expectedValue` |
-| `$1` | Tham số SQL++ theo vị trí **bắt đầu từ 1** | Giá trị Java thứ nhất |
-| `$2` | Tham số SQL++ theo vị trí **bắt đầu từ 1** | Giá trị Java thứ hai |
+| `#{[0]}` | SpEL accesses arguments **0-indexed** | `fieldName` |
+| `#{[1]}` | SpEL accesses the second argument | `expectedValue` |
+| `$1` | Positional SQL++ parameter **1-indexed** | First Java value |
+| `$2` | Positional SQL++ parameter **1-indexed** | Second Java value |
 
-### Tại sao mẫu `#{[0]} = $2` cần đặc biệt thận trọng?
+### Why Does `#{[0]} = $2` Require Special Caution?
 
-Nếu truyền `fieldName = "category"`, kết quả sau khi đánh giá SpEL có thể trở thành điều kiện `category = $2`. Nhưng nếu `fieldName` lấy trực tiếp từ HTTP query parameter hoặc đầu vào không đáng tin cậy, người dùng có thể tác động vào **cú pháp SQL++**, vì `#{[0]}` không phải cơ chế binding giá trị an toàn.
+If you pass `fieldName = "category"`, after SpEL evaluation the condition can become `category = $2`. However, if `fieldName` comes straight from an HTTP query parameter or untrusted input, a user can influence **SQL++ syntax**, because `#{[0]}` is not a safe value-binding mechanism.
 
-Do đó, không đưa trực tiếp một chuỗi do người dùng nhập vào vị trí dùng để sinh trường, toán tử, `ORDER BY`, đường dẫn collection hoặc biểu thức `WHERE`. Dù vẫn binding đúng `$2`, toàn bộ câu truy vấn có thể không an toàn nếu phần `#{[0]}` không được kiểm soát.
+Therefore, never pass raw user-supplied strings into slots that generate field names, operators, `ORDER BY`, collection paths, or `WHERE` expressions. Even when `$2` is bound safely, the overall query can become unsafe if `#{[0]}` is left unchecked.
 
-### Ví dụ giới hạn tập trường trước khi dùng SpEL động
+### Example: Restricting Fields Before Using Dynamic SpEL
 
-Ở tầng service, chỉ chấp nhận một tập trường định trước:
+In the service layer, accept only a predefined set of fields:
 
 ```java
 public enum ProductSearchField {
@@ -413,26 +413,26 @@ public final class ProductQueryFields {
 }
 ```
 
-Sau đó:
+Then:
 
 ```java
 String field = ProductQueryFields.toSqlppField(
     ProductSearchField.CATEGORY
 );
 
-// field chỉ có thể là một trong các hằng định danh đã kiểm soát.
+// field can only be one of the allowlisted identifier constants.
 List<Product> matches = repository.findByTrustedField(
     field, "keyboard"
 );
 ```
 
-Mẫu trên dùng `switch` của Java hiện đại để ánh xạ **enum tin cậy → định danh cố định**. Ngay cả khi API của người dùng nhận một tên trường dạng chuỗi, cần chuyển nó qua tập cho phép trước khi đưa vào biểu thức sinh cú pháp. Không có nhánh “trường nào cũng được” và không nối phần SQL++ tùy ý từ request.
+This pattern uses a modern Java `switch` to map **trusted enum → fixed identifier**. Even when a user-facing API accepts a field name as a string, map it through an allowlist before passing it into any syntax-generating expression. Have no "any field goes" branch and never append arbitrary SQL++ fragments from requests.
 
-**Với số lượng trường tìm kiếm cố định và ít**, một lựa chọn đơn giản hơn là định nghĩa hai phương thức tĩnh như `findByCategory(...)` và `findBySku(...)`, mỗi phương thức có `@Query` riêng hoặc dùng derived query. Không cần SpEL động chỉ để tiết kiệm một vài dòng mã.
+**When the set of searchable fields is small and fixed**, a simpler option is declaring two static methods like `findByCategory(...)` and `findBySku(...)`, each with its own `@Query` or as derived queries. There is no need for dynamic SpEL just to save a few lines of code.
 
-### Phân biệt `#{[0]}` với `@Param` và tham số có tên
+### Distinguishing `#{[0]}` From `@Param` and Named Parameters
 
-Giả sử phương thức:
+Consider the method:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -440,11 +440,11 @@ Giả sử phương thức:
 List<Product> byCategory(@Param("category") String category);
 ```
 
-Đây là **binding giá trị**; chuỗi `"keyboard"` dù chứa dấu nháy hoặc các ký tự đặc biệt vẫn là một giá trị chuỗi SQL++. Trong khi đó, `#{[0]}` là **nội suy kết quả biểu thức SpEL vào văn bản SQL++**. Với tên trường do người dùng quyết định, kỹ thuật thứ hai đòi hỏi biện pháp kiểm soát độc lập.
+This is **value binding**; even if `"keyboard"` contained quotes or special characters, it remains a SQL++ string value. By contrast, `#{[0]}` is **interpolating a SpEL expression result into SQL++ text**. When field selection comes from user choice, the second technique demands independent safeguards.
 
-## 7. Khi nào kết hợp SpEL và parameter binding trong cùng `@Query`?
+## 7. When Should You Combine SpEL and Parameter Binding in `@Query`?
 
-Đây là mẫu **nên dùng** và rất phổ biến:
+This is the **recommended** and very common pattern:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -456,21 +456,21 @@ List<Product> findActiveByConnection(
 );
 ```
 
-Gọi `findActiveByConnection(true, "wireless")` lấy KB-200; MS-100 bị loại vì `active = false`.
+Calling `findActiveByConnection(true, "wireless")` retrieves KB-200; MS-100 is excluded because `active = false`.
 
-Trong cùng câu query:
+Within the same query:
 
-1. SpEL `selectEntity` sinh phép chiếu/keyspace theo entity.
-2. SpEL `filter` sinh điều kiện phân biệt kiểu document.
-3. `$enabled` nhận giá trị Boolean.
-4. `$connection` nhận giá trị chuỗi.
-5. SQL++ xử lý đường dẫn object lồng nhau `specs.connection`.
+1. SpEL `selectEntity` generates entity projection/keyspace.
+2. SpEL `filter` generates the document type discriminator condition.
+3. `$enabled` receives the Boolean value.
+4. `$connection` receives the string value.
+5. SQL++ evaluates the nested object path `specs.connection`.
 
-**Lưu ý:** dùng SpEL cùng placeholder có tên hoặc vị trí **được phép**; hạn chế là **không trộn placeholder có tên và placeholder vị trí** trong cùng một `@Query` ở các phiên bản được tài liệu hóa.
+**Note:** combining SpEL with named or positional placeholders **is supported**; the restriction in documented versions is **not mixing named and positional placeholders** in the same `@Query`.
 
-### Mảng JSON: SpEL không thay cho `ANY`
+### JSON Arrays: SpEL Does Not Replace `ANY`
 
-`ANY` là cú pháp SQL++ để kiểm tra một phần tử mảng thỏa điều kiện. Biểu thức SpEL không cần thiết để duyệt mảng:
+`ANY` is SQL++ syntax to check whether an array element satisfies a condition. SpEL expressions are unnecessary for traversing arrays:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -479,13 +479,13 @@ Trong cùng câu query:
 List<Product> findActiveWithTag(@Param("tag") String tag);
 ```
 
-Gọi `findActiveWithTag("wireless")` trả KB-200. Trong biểu thức `ANY t IN tags ...`, `t` là biến cục bộ **của SQL++**, không phải biến SpEL; `$tag` là tham số giá trị được binding từ Java.
+Calling `findActiveWithTag("wireless")` returns KB-200. In `ANY t IN tags ...`, `t` is a **SQL++** local variable, not a SpEL variable; `$tag` is the value parameter bound from Java.
 
-Không viết một đoạn SpEL để tự thay thế tên mảng hoặc toàn bộ điều kiện `SATISFIES` chỉ vì bộ lọc nhận dữ liệu từ người dùng. Khi cấu trúc SQL++ đã cố định, hãy giữ toàn bộ điều kiện trong query và chỉ binding những giá trị cần tìm.
+Do not write SpEL to dynamically replace array names or whole `SATISFIES` predicates simply because a filter takes user input. When SQL++ structure is fixed, keep the entire predicate in the query and bind only the search values.
 
-### `NULL` và `MISSING` cũng không được giải quyết bằng SpEL
+### `NULL` and `MISSING` Are Not Solved by SpEL Either
 
-Ví dụ điều kiện tìm document chưa có trường `discount`:
+Example predicate finding documents lacking the `discount` field:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -493,35 +493,35 @@ Ví dụ điều kiện tìm document chưa có trường `discount`:
 List<Product> findMissingDiscount();
 ```
 
-`MISSING` là trạng thái JSON **không có trường**; Java `null` khi binding (trong những API chấp nhận null) biểu diễn `NULL`, **không biến thành điều kiện `IS MISSING`**. Nếu muốn phân biệt:
+`MISSING` is the JSON state where **a field is absent**; binding Java `null` (in APIs that allow null) represents `NULL`, **not turning into an `IS MISSING` check**. To distinguish them:
 
 ```sql
--- Document có trường discount chứa giá trị null:
+-- Document has discount field containing null value:
 WHERE discount IS NULL
 
--- Document hoàn toàn không có trường discount:
+-- Document completely lacks the discount field:
 WHERE discount IS MISSING
 
--- Có trường discount và giá trị khác cả NULL và MISSING:
+-- Has discount field with value other than NULL and MISSING:
 WHERE discount IS VALUED
 ```
 
-Những điều kiện này thuộc về **SQL++**, không phải SpEL. Nếu một bộ lọc có thể áp dụng hoặc bỏ qua tùy lựa chọn người dùng, cân nhắc các phương thức Repository riêng hoặc cách xây điều kiện động ở `CouchbaseTemplate` phù hợp với phiên bản, thay vì dùng SpEL để nối cú pháp không kiểm soát.
+These predicates belong to **SQL++**, not SpEL. If a filter can be toggled on or off by the user, consider separate Repository methods or version-appropriate dynamic query building in `CouchbaseTemplate` instead of using SpEL for uncontrolled syntax concatenation.
 
-## 8. Vì sao SpEL không được dùng để “binding an toàn” giá trị người dùng?
+## 8. Why Shouldn't SpEL Be Used to "Safely Bind" User Input?
 
-Một cách viết nguy hiểm về mặt ý tưởng là nội suy trực tiếp giá trị do người dùng gửi:
+A conceptually dangerous style is interpolating user-supplied values directly:
 
 ```java
-// KHÔNG khuyến nghị: đưa giá trị bên ngoài thành văn bản câu SQL++.
+// NOT recommended: embedding external input into the SQL++ query text.
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
      + "AND category = '#{[0]}'")
 List<Product> unsafeCategory(String userSuppliedCategory);
 ```
 
-Câu truy vấn trên có thể tạo văn bản SQL++ phụ thuộc nội dung của đối số. Nó không tương đương binding một chuỗi đã được SDK xử lý đúng kiểu; các dấu nháy hay ký tự có ý nghĩa đặc biệt có thể tác động cú pháp hoặc khiến query lỗi.
+That query constructs SQL++ text from the argument's content. It is not equivalent to type-safe SDK binding; quotes or special characters can alter syntax or break the query.
 
-**Cách viết đúng khi giá trị thay đổi theo request:**
+**Correct way when values vary per request:**
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -529,24 +529,24 @@ Câu truy vấn trên có thể tạo văn bản SQL++ phụ thuộc nội dung 
 List<Product> safeCategory(String category);
 ```
 
-Nếu category được truyền là một chuỗi chứa dấu nháy, dấu chấm phẩy hoặc ký tự lạ, nó vẫn là một **giá trị chuỗi** thay vì một đoạn cú pháp. Parameter binding là biện pháp nền tảng giảm rủi ro SQL++ injection.
+If the passed category contains quotes, semicolons, or unusual characters, it remains a **string value** rather than syntax. Parameter binding is a foundational safeguard against SQL++ injection.
 
-**Nhưng binding không tự giải quyết mọi loại tấn công logic:** ví dụ tham số `LIKE` nhận mẫu `"%"` thì `%` vẫn là wildcard SQL++ có thể khớp rất rộng. Với yêu cầu tìm theo tiền tố đúng nghĩa, cần xử lý/escape wildcard, giới hạn độ dài tìm kiếm và lựa chọn chỉ mục phù hợp.
+**However, binding alone does not solve all logic abuse:** for example, if a `LIKE` parameter receives `"%"`, `%` remains a SQL++ wildcard that can match very broadly. For true prefix searches, escape wildcards, bound search length, and select suitable indexes.
 
-### Đối chiếu với `@Query` của JPA
+### Comparing With JPA `@Query`
 
-Các ví dụ trong bài dùng:
+The examples in this lesson use:
 
 ```java
 import org.springframework.data.couchbase.repository.Query;
 import org.springframework.data.repository.query.Param;
 ```
 
-Không dùng `org.springframework.data.jpa.repository.Query` chỉ vì annotation có cùng tên. Một số ví dụ JPA dùng ký pháp `:name` hoặc `?1`; cú pháp placeholder SQL++ của Spring Data Couchbase trong bài là **`$name` và `$1`**. Hãy theo đúng tài liệu của module và phiên bản, tránh sao chép nguyên một truy vấn JPA sang Couchbase.
+Do not use `org.springframework.data.jpa.repository.Query` merely because the annotation shares the same name. Some JPA examples use `:name` or `?1` notation; Spring Data Couchbase SQL++ placeholder syntax in this module uses **`$name` and `$1`**. Follow the module and version documentation rather than copying a JPA query directly into Couchbase.
 
-## 9. SpEL, entity mapping và các loại kết quả truy vấn
+## 9. SpEL, Entity Mapping, and Query Result Types
 
-Một phương thức có kiểu trả về `List<Product>` thường cần khôi phục một **entity document đầy đủ**, bao gồm metadata để theo dõi document ID và CAS. Vì thế `#{#n1ql.selectEntity}` phù hợp với:
+A method returning `List<Product>` typically needs to hydrate a **full entity document**, including metadata for tracking document ID and CAS. That is why `#{#n1ql.selectEntity}` fits:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -554,7 +554,7 @@ Một phương thức có kiểu trả về `List<Product>` thường cần khô
 List<Product> findFullEntities(String category);
 ```
 
-Ngược lại, một báo cáo:
+Conversely, a report:
 
 ```sql
 SELECT p.category AS category,
@@ -563,30 +563,30 @@ FROM `catalog`.`commerce`.`products` AS p
 GROUP BY p.category;
 ```
 
-trả về **một hàng thống kê cho mỗi danh mục**, không phải một document `Product`. Ghép `#{#n1ql.selectEntity}` vào phần `SELECT COUNT(*)` sẽ làm sai mục đích và có thể tạo câu SQL++ không hợp lệ.
+returns **one summary row per category**, not a `Product` document. Combining `#{#n1ql.selectEntity}` with `SELECT COUNT(*)` breaks intent and can yield invalid SQL++.
 
-| Loại kết quả | Phép chiếu thích hợp | Kiểu Java phù hợp |
+| Result Type | Appropriate Projection | Appropriate Java Type |
 | --- | --- | --- |
-| Toàn bộ document sản phẩm | `#{#n1ql.selectEntity}` và `WHERE #{#n1ql.filter}` | `Product`, `List<Product>`, `Optional<Product>` |
-| Một vài thuộc tính | `SELECT p.sku, p.name` với alias đúng | Projection/DTO được hỗ trợ bởi version, hoặc map thủ công |
-| Tổng hợp nhiều nhóm | `SELECT p.category, COUNT(*) ... GROUP BY ...` | Projection/DTO báo cáo hoặc JSON row từ SDK |
-| Một giá trị aggregate | `SELECT RAW COUNT(*) ...` hoặc phép chiếu phù hợp API | Kiểu số đơn giản, sau khi xác minh mapping |
+| Full product document | `#{#n1ql.selectEntity}` and `WHERE #{#n1ql.filter}` | `Product`, `List<Product>`, `Optional<Product>` |
+| Subset of attributes | `SELECT p.sku, p.name` with matching aliases | Version-supported Projection/DTO, or manual mapping |
+| Multi-group aggregation | `SELECT p.category, COUNT(*) ... GROUP BY ...` | Reporting Projection/DTO or JSON rows from SDK |
+| Single aggregate scalar | `SELECT RAW COUNT(*) ...` or API-compatible projection | Simple numeric type, after verifying mapping |
 
-Với Spring Data Couchbase, khả năng tự ánh xạ DTO/projection từ `@Query` có thể khác theo version. Hãy thử trực tiếp với converter hiện dùng; nếu không khớp hình dạng kết quả, dùng API SDK để đọc JSON row và map DTO rõ ràng. **SpEL không tự chuyển một phép chiếu thiếu field thành entity đầy đủ.**
+In Spring Data Couchbase, DTO/projection auto-mapping from `@Query` can vary by version. Test directly with your active converters; if result shapes do not align, use the SDK API to read JSON rows and map DTOs explicitly. **SpEL cannot turn a partial field projection into a complete entity.**
 
-### Mối liên hệ với TTL, CAS và optimistic locking
+### Relationship to TTL, CAS, and Optimistic Locking
 
-Document ID, CAS và expiry (TTL) do Couchbase quản lý ngoài một số trường nghiệp vụ JSON. `#n1ql.selectEntity` cung cấp phép chiếu phù hợp với metadata mà entity mapping cần. Tuy nhiên, **nhận CAS trong kết quả không đồng nghĩa truy vấn `@Query` tự cung cấp cập nhật có kiểm soát xung đột**.
+Document ID, CAS, and expiry (TTL) are managed by Couchbase outside ordinary JSON business fields. `#n1ql.selectEntity` supplies a projection matching the metadata entity mapping needs. However, **receiving CAS in a query result does not mean `@Query` automatically provides conflict-checked updates**.
 
-- **CAS** phục vụ phát hiện version cũ trong cập nhật đồng thời; hành vi lưu cần đúng cơ chế optimistic locking.
-- **TTL** quy định thời hạn sống document, ảnh hưởng tài liệu nào còn tồn tại và xuất hiện trong kết quả.
-- **Transactions** quy định ranh giới nhóm thao tác; một `@Query` tìm kiếm không tự tạo giao dịch nhiều bước.
+- **CAS** detects stale versions during concurrent updates; saving requires proper optimistic locking configuration.
+- **TTL** governs document lifetime, affecting which documents still exist and appear in results.
+- **Transactions** define boundaries for groups of operations; a search `@Query` does not create a multi-step transaction on its own.
 
-SpEL là kỹ thuật dựng truy vấn; nó **không thay thế** các cơ chế nhất quán hay đồng thời của Couchbase. Đối với một document đã biết ID, API Key/Value như `findById(id)` vẫn thường phù hợp hơn truy vấn SQL++ để tìm lại đúng document đó.
+SpEL is a query-building technique; it **does not replace** Couchbase's consistency or concurrency mechanisms. For a document whose ID is already known, a Key/Value API such as `findById(id)` is still usually preferable to running a SQL++ query to look up that single document.
 
-## 10. Sắp xếp, phân trang và các biểu thức động
+## 10. Sorting, Pagination, and Dynamic Expressions
 
-Trong câu SQL++ cố định, truyền `LIMIT` và `OFFSET` bằng placeholder giá trị là cách tiếp cận hợp lý:
+In a static SQL++ statement, passing `LIMIT` and `OFFSET` via value placeholders is reasonable:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -600,31 +600,31 @@ List<Product> findPageByCategory(
 );
 ```
 
-Ở đây `$pageSize` và `$startAt` là **giá trị số**, nên có thể binding. Tầng service phải bảo đảm giới hạn hợp lệ (`pageSize > 0`, giới hạn tối đa và `startAt >= 0`). `ORDER BY sku ASC` tạo thứ tự có ý nghĩa; nếu `sku` không duy nhất thì cần khóa sắp xếp phụ.
+Here `$pageSize` and `$startAt` are **numeric values**, so they can be bound. The service layer must enforce valid bounds (`pageSize > 0`, maximum cap, and `startAt >= 0`). `ORDER BY sku ASC` establishes a meaningful order; if `sku` is not unique, add a secondary sort key.
 
-Trái lại, không thể binding hướng sắp xếp thành `ORDER BY sku $direction` rồi chờ `$direction = "DESC"` trở thành từ khóa `DESC`. Đây là vấn đề **cú pháp**, không phải giá trị:
+By contrast, you cannot bind sort direction like `ORDER BY sku $direction` expecting `$direction = "DESC"` to become the `DESC` keyword. That is **syntax**, not a value:
 
 ```sql
--- Không đúng ý nghĩa dynamic ORDER BY.
+-- Invalid dynamic ORDER BY semantics.
 ORDER BY sku $direction
 ```
 
-Nếu chỉ cho phép `price` hoặc `sku` và `ASC`/`DESC`, lập danh sách lựa chọn cố định tại tầng ứng dụng, sau đó chọn một truy vấn tĩnh phù hợp hoặc dùng API `Sort/Pageable` đúng phiên bản Spring Data. Không dùng SpEL để chèn nguyên chuỗi `ORDER BY` do người dùng cung cấp.
+If only `price` or `sku` and `ASC`/`DESC` are allowed, define a fixed option list in application code, then choose an appropriate static query or use the Spring Data version's `Sort/Pageable` API. Never use SpEL to inject a raw user-provided `ORDER BY` string.
 
-**Chú ý về `Pageable`:** phương thức `@Query` có `LIMIT/OFFSET` tự khai báo là phân trang thủ công. Khi kết hợp tham số đặc biệt `Pageable`/`Sort`, cần xác minh cách Spring Data tự áp dụng phân trang/sắp xếp trong phiên bản dự án; tránh cộng hai cơ chế làm sai vị trí các hàng.
+**Note on `Pageable`:** a `@Query` method declaring `LIMIT/OFFSET` explicitly is manual pagination. When adding Spring Data's special `Pageable`/`Sort` parameters, verify how Spring Data applies pagination/sorting in your project version; avoid combining both mechanisms and shifting row offsets.
 
-## 11. Chỉ mục và độ mới dữ liệu: SpEL không quyết định hiệu năng
+## 11. Indexes and Data Freshness: SpEL Does Not Determine Performance
 
-SpEL `selectEntity`/`filter` giúp sinh câu query đúng mapping, còn việc **lọc nhanh hay chậm** vẫn phụ thuộc index và điều kiện SQL++ sau khi các biểu thức được thay thế.
+SpEL `selectEntity`/`filter` ensures the generated query matches entity mapping, while **how fast or slow filtering runs** still depends on indexes and SQL++ conditions after expression substitution.
 
-Với truy vấn `category = $category AND price <= $maxPrice`, có thể đánh giá một chỉ mục thứ cấp:
+For the query `category = $category AND price <= $maxPrice`, you can evaluate a secondary index:
 
 ```sql
 CREATE INDEX idx_products_category_price
 ON `catalog`.`commerce`.`products`(category, price);
 ```
 
-Kiểm tra kế hoạch:
+Inspect the plan:
 
 ```sql
 EXPLAIN
@@ -634,25 +634,25 @@ WHERE p.category = "keyboard"
   AND p.price <= 1600000;
 ```
 
-**Chỉ mục trên là ví dụ**, không phải cấu hình tối ưu cho mọi workload. Khi đo query thật của Repository, cần tính đến các điều kiện do `#n1ql.filter` thêm vào, phép chiếu từ `#n1ql.selectEntity`, `ORDER BY`, độ chọn lọc dữ liệu và truy vấn mảng cần array index. Câu `EXPLAIN` dùng phép chiếu thuần ở trên có thể cho kế hoạch khác truy vấn được Spring Data sinh ra đầy đủ.
+**This index is an example**, not guaranteed optimal for every workload. When measuring actual Repository queries, account for predicates added by `#n1ql.filter`, projections from `#n1ql.selectEntity`, `ORDER BY`, data selectivity, and array queries needing array indexes. An `EXPLAIN` over a simplified projection above may produce a different plan from the full query generated by Spring Data.
 
-### `NOT_BOUNDED` và `REQUEST_PLUS`
+### `NOT_BOUNDED` and `REQUEST_PLUS`
 
-Sau khi ứng dụng lưu một document bằng Key/Value, chỉ mục phục vụ SQL++ có thể chưa phản ánh ghi mới ngay lập tức:
+After saving a document via Key/Value, the SQL++ index may not reflect the new write immediately:
 
 ```java
 repository.save(product);
-repository.findById(productId);          // Thường đọc qua KV.
+repository.findById(productId);          // Usually reads via KV.
 repository.findInCategory("keyboard");  // Query/Index Service.
 ```
 
-Với scan consistency `NOT_BOUNDED`, `@Query` có thể tạm thời chưa nhìn thấy document vừa lưu. `REQUEST_PLUS` yêu cầu đợi index bắt kịp các ghi trước thời điểm truy vấn, đổi lại có thể tăng độ trễ. Các lựa chọn này thuộc cơ chế scan consistency của SDK/Spring Data; **không phải tác dụng của SpEL hay placeholder binding**.
+With `NOT_BOUNDED` scan consistency, `@Query` may temporarily miss the newly saved document. `REQUEST_PLUS` waits for the index to catch up with writes made prior to the query, at the cost of higher latency. These options belong to SDK/Spring Data scan consistency; **they are not effects of SpEL or placeholder binding**.
 
-Nếu luồng nghiệp vụ cần read-after-write theo ID, ưu tiên API KV phù hợp. Nếu cần tìm mới theo thuộc tính, lựa chọn scan consistency theo SLA của ứng dụng. Bảng báo cáo có thể chấp nhận độ trễ nhỏ; quy trình kiểm soát tồn kho hoặc quyền truy cập có thể đòi hỏi cách xử lý nhất quán khác.
+If a business flow requires read-after-write by ID, prefer the appropriate KV API. If fresh attribute-based searches are needed, select scan consistency per application SLA. Reporting dashboards can tolerate slight lag; inventory or access-control flows may require different consistency handling.
 
-### Reactive API vẫn giữ nguyên ranh giới
+### Reactive APIs Keep the Same Boundaries
 
-`ReactiveCouchbaseRepository` dùng `Flux`/`Mono` cho kết quả reactive:
+`ReactiveCouchbaseRepository` uses `Flux`/`Mono` for reactive results:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -672,48 +672,48 @@ public interface ReactiveProductRepository
 }
 ```
 
-SpEL và placeholder SQL++ mang **cùng ý nghĩa** trong reactive repository. Sự khác biệt nằm ở cách lập trình luồng, không phải cách sinh `SELECT` hoặc binding giá trị. Reactive cũng không tự tạo index hay đảm bảo rằng các ghi trước đó đã xuất hiện trong Query Service.
+SpEL and SQL++ placeholders carry **the exact same meaning** in reactive repositories. The difference lies in reactive stream programming, not in `SELECT` generation or value binding. Reactivity also does not create indexes automatically or guarantee prior writes are immediately visible in the Query Service.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Workbench báo lỗi khi dán `#{#n1ql.selectEntity}` | Workbench hiểu SQL++, không hiểu SpEL | Chạy câu SQL++ thuần; để Spring Data phân giải SpEL trong `@Query` |
-| `@Query` khai báo nhưng không được nhận | Import annotation của JPA hoặc thư viện khác | Dùng `org.springframework.data.couchbase.repository.Query` |
-| Không tìm thấy tham số `$category` | Thiếu hoặc sai tên trong `@Param` | Đối chiếu `$category` với `@Param("category")` |
-| `WHERE name = '$name'` trả kết quả bất ngờ | Placeholder nằm trong dấu nháy | Viết `name = $name` để binder gắn giá trị |
-| Nhầm `#{[0]}` với `$1` | SpEL đánh chỉ số từ 0, placeholder vị trí từ 1 | Kiểm tra vai trò sinh cú pháp và vai trò binding giá trị |
-| Truyền thẳng tên trường từ HTTP vào `#{[0]}` | Nội suy vào văn bản SQL++ có thể không an toàn | Whitelist trường, toán tử và cấu trúc; ưu tiên query tĩnh |
-| Trộn `$1` với `$category` trong một query | Hai kiểu placeholder không nên pha trộn | Chọn một kiểu binding theo vị trí hoặc tên |
-| Entity bị thiếu ID hoặc CAS | Dùng `SELECT *` hay phép chiếu thiếu metadata | Dùng `#n1ql.selectEntity` khi trả về full entity |
-| Workbench tìm được document nhưng Repository không tìm thấy | `#n1ql.filter` lọc theo discriminator, hoặc sai keyspace | Kiểm tra dữ liệu được Spring Data lưu và mapping collection |
-| Dùng `#n1ql.bucket` nhưng truy vấn không đúng collection | Bucket không đồng nghĩa với đường dẫn scope/collection đầy đủ | Kiểm tra query context và đường dẫn; ưu tiên `selectEntity` |
-| Một truy vấn báo cáo `COUNT` không ánh xạ được `Product` | Hàng aggregate không phải entity document | Dùng kiểu số/projection/DTO hoặc SDK JSON row phù hợp |
-| `LIKE` có tham số nhưng vẫn khớp quá nhiều | `%` và `_` vẫn là wildcard trong giá trị mẫu | Escape mẫu khi cần tìm literal; cân nhắc Search Service |
-| Truy vấn có điều kiện đúng nhưng chậm | Chỉ mục chưa phù hợp hoặc thiếu index mảng | Dùng `EXPLAIN` trên câu SQL++ thực tế |
-| Vừa lưu mà `@Query` chưa tìm thấy | Chỉ mục Query Service cập nhật bất đồng bộ | Đọc KV theo ID hoặc cân nhắc `REQUEST_PLUS` |
-| `#n1ql.filter` được xem như kiểm tra quyền | Type discriminator không phải cơ chế authorization | Kiểm soát quyền theo tenant/người dùng ở thiết kế truy vấn và hệ thống |
+| Workbench errors when pasting `#{#n1ql.selectEntity}` | Workbench understands SQL++, not SpEL | Run pure SQL++; let Spring Data resolve SpEL inside `@Query` |
+| `@Query` is declared but ignored | Imported annotation from JPA or another library | Use `org.springframework.data.couchbase.repository.Query` |
+| Parameter `$category` not found | Missing or mismatched name in `@Param` | Match `$category` with `@Param("category")` |
+| `WHERE name = '$name'` gives unexpected results | Placeholder is inside quotes | Write `name = $name` so the binder attaches the value |
+| Confusing `#{[0]}` with `$1` | SpEL is 0-indexed, positional SQL++ parameters are 1-indexed | Distinguish syntax generation from value binding |
+| Passing an HTTP field name straight into `#{[0]}` | Interpolating into SQL++ text can be unsafe | Allowlist fields, operators, and structure; prefer static queries |
+| Mixing `$1` and `$category` in one query | Two placeholder styles should not be mixed | Pick either positional or named binding consistently |
+| Entity lacks ID or CAS | Used `SELECT *` or a projection missing metadata | Use `#n1ql.selectEntity` when returning full entities |
+| Workbench finds documents but Repository does not | `#n1ql.filter` checks discriminator, or wrong keyspace | Check documents saved by Spring Data and collection mapping |
+| Using `#n1ql.bucket` targets wrong collection | Bucket alone is not the full scope/collection path | Check query context and path; prefer `selectEntity` |
+| A `COUNT` report query fails to map to `Product` | Summary rows are not entity documents | Use numeric type/projection/DTO or SDK JSON rows |
+| Parameterized `LIKE` still matches too broadly | `%` and `_` remain wildcards inside the pattern value | Escape patterns for literal searches; consider Search Service |
+| Query has valid conditions yet runs slowly | Missing index or missing array index | Run `EXPLAIN` on the actual SQL++ statement |
+| Saved just now, `@Query` misses document | Query Service index updates asynchronously | Read KV by ID or evaluate `REQUEST_PLUS` |
+| Treating `#n1ql.filter` as an authorization check | Type discriminator is not an access-control mechanism | Enforce tenant/user permissions in query design and app logic |
 
-### Quy trình rà soát từng lớp
+### Layer-by-Layer Review Workflow
 
-Khi một phương thức `@Query` không trả kết quả mong đợi, hãy phân tách vấn đề:
+When a `@Query` method does not return expected results, isolate the issue:
 
-1. **Metadata và keyspace:** xác minh bucket, scope, collection, entity mapping, ID và type discriminator.
-2. **SpEL:** kiểm tra `#{#n1ql.selectEntity}` có ở đầu truy vấn entity, `WHERE #{#n1ql.filter}` có đúng vị trí không và có đoạn `#{...}` nào chèn cú pháp từ đối số người dùng không.
-3. **Parameter binding:** kiểm tra `$1`/`$2`, `@Param`, tên placeholder, thứ tự đối số và kiểu dữ liệu.
-4. **SQL++ sau khi dựng:** xem câu query được sinh ra bằng logging/tracing có kiểm soát, hoặc thử một câu SQL++ thuần tương đương với dữ liệu mẫu trong Workbench.
-5. **Mapping kết quả:** liệu phương thức trả entity, projection, hàng aggregate hay một kiểu số đơn giản?
-6. **Vận hành:** chỉ mục, `EXPLAIN`, scan consistency, độ trễ và kích thước kết quả.
+1. **Metadata and keyspace:** verify bucket, scope, collection, entity mapping, ID, and type discriminator.
+2. **SpEL:** verify `#{#n1ql.selectEntity}` leads entity queries, `WHERE #{#n1ql.filter}` is placed right, and no `#{...}` inserts syntax from user arguments.
+3. **Parameter binding:** verify `$1`/`$2`, `@Param`, placeholder names, argument order, and types.
+4. **Generated SQL++:** inspect the produced query via controlled logging/tracing, or test an equivalent pure SQL++ query against sample data in Workbench.
+5. **Result mapping:** should the method return entities, projections, aggregate rows, or a simple scalar type?
+6. **Operations:** indexes, `EXPLAIN`, scan consistency, latency, and result size.
 
-Không bật logging nhạy cảm một cách tùy tiện; các tham số giá trị có thể chứa dữ liệu người dùng hoặc thông tin riêng tư. Chỉ ghi thông tin được phép và ẩn các giá trị nhạy cảm khi chẩn đoán.
+Do not enable sensitive logging carelessly; parameter values can contain user data or private info. Only log permitted details and mask sensitive values when diagnosing.
 
-## 13. Bài thực hành và đáp án
+## 13. Practice Exercises and Answers
 
-Giả sử các document mẫu ở phần 1 đã được lưu bằng Spring Data và một secondary index phù hợp đã được tạo.
+Assume the sample documents from Section 1 have been saved using Spring Data and an appropriate secondary index exists.
 
-### Bài 1 — Xác định đâu là SpEL, đâu là tham số SQL++
+### Exercise 1 — Identify What Is SpEL vs. SQL++ Parameters
 
-Cho phương thức:
+Given the method:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -724,13 +724,13 @@ List<Product> search(
 );
 ```
 
-**Yêu cầu:** Phân loại bốn thành phần.
+**Requirement:** Classify the four components.
 
-**Đáp án:** `#{#n1ql.selectEntity}` và `#{#n1ql.filter}` là SpEL để sinh cú pháp truy vấn và điều kiện kiểu entity. `$category` và `$maxPrice` là tham số giá trị SQL++; chúng được binding theo hai annotation `@Param`.
+**Answer:** `#{#n1ql.selectEntity}` and `#{#n1ql.filter}` are SpEL expressions that generate query syntax and the entity type predicate. `$category` and `$maxPrice` are SQL++ value parameters; they are bound via the two `@Param` annotations.
 
-### Bài 2 — Chuyển tham số vị trí thành tham số có tên
+### Exercise 2 — Convert Positional Parameters to Named Parameters
 
-Ban đầu:
+Original:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -738,7 +738,7 @@ Ban đầu:
 List<Product> original(String category, long limitPrice);
 ```
 
-**Đáp án tham khảo:**
+**Reference Answer:**
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -749,11 +749,11 @@ List<Product> converted(
 );
 ```
 
-Khi gọi `converted("keyboard", 1600000)`, kết quả nghiệp vụ là KB-100. `limitPrice` là tên biến Java; `maxPrice` là tên binding xác định bởi `@Param`.
+When calling `converted("keyboard", 1600000)`, the business result is KB-100. `limitPrice` is the Java variable name; `maxPrice` is the binding name defined by `@Param`.
 
-### Bài 3 — Vì sao `#{[0]}` và `$1` không hoán đổi được?
+### Exercise 3 — Why Aren't `#{[0]}` and `$1` Interchangeable?
 
-Cho:
+Given:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -761,17 +761,17 @@ Cho:
 List<Product> dynamicField(String field, Object expected);
 ```
 
-Nếu `field = "category"` và `expected = "keyboard"`:
+If `field = "category"` and `expected = "keyboard"`:
 
-- `#{[0]}` là SpEL, chèn **định danh trường** vào văn bản truy vấn.
-- `$2` là tham số SQL++, binding **giá trị** `"keyboard"`.
-- `$1` nếu dùng sẽ binding chuỗi `"category"` như một **giá trị**, không biến nó thành tên field.
+- `#{[0]}` is SpEL, inserting a **field identifier** into the query text.
+- `$2` is a SQL++ parameter, binding the **value** `"keyboard"`.
+- `$1`, if used, would bind the string `"category"` as a **value**, not turn it into a field name.
 
-**Đáp án an toàn:** không nhận trực tiếp `field` chưa kiểm soát từ request; chuyển lựa chọn trường qua enum/whitelist, hoặc tạo riêng các phương thức cho từng trường được phép.
+**Safe Answer:** never accept an unvalidated `field` straight from a request; map field selection through an enum/allowlist, or create dedicated methods for each permitted field.
 
-### Bài 4 — Sửa một `@Query` có nguy cơ injection
+### Exercise 4 — Fix an Injection-Prone `@Query`
 
-Đoạn cần sửa:
+Snippet to fix:
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -779,7 +779,7 @@ Nếu `field = "category"` và `expected = "keyboard"`:
 List<Product> unsafeByCategory(String category);
 ```
 
-**Đáp án:**
+**Answer:**
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -787,9 +787,9 @@ List<Product> unsafeByCategory(String category);
 List<Product> safeByCategory(String category);
 ```
 
-Giá trị đầu vào phải được binding, không phải nội suy thành nội dung một literal SQL++ bằng SpEL.
+Input values must be bound, not interpolated into the contents of a SQL++ literal using SpEL.
 
-### Bài 5 — Dự đoán kết quả truy vấn mảng
+### Exercise 5 — Predict the Output of an Array Query
 
 ```java
 @Query("#{#n1ql.selectEntity} WHERE #{#n1ql.filter} "
@@ -798,25 +798,25 @@ Giá trị đầu vào phải được binding, không phải nội suy thành n
 List<Product> activeWithTag(@Param("tag") String tag);
 ```
 
-Gọi `activeWithTag("wireless")`.
+Call `activeWithTag("wireless")`.
 
-**Đáp án:** KB-200. MS-100 cũng chứa tag `wireless` nhưng không thỏa điều kiện `active = true`. `ANY` là cú pháp SQL++ xử lý mảng, không phải SpEL.
+**Answer:** KB-200. MS-100 also contains the `wireless` tag, but fails `active = true`. `ANY` is SQL++ array-handling syntax, not SpEL.
 
-### Bài 6 — Chọn cách xây dynamic sorting
+### Exercise 6 — Choose How to Build Dynamic Sorting
 
-API HTTP cho phép `sortBy = "price"` hoặc `sortBy = "sku"`. Có nên ghép trực tiếp chuỗi `sortBy` vào `#{[0]}` hoặc `ORDER BY`?
+An HTTP API allows `sortBy = "price"` or `sortBy = "sku"`. Should you interpolate the `sortBy` string directly into `#{[0]}` or `ORDER BY`?
 
-**Đáp án:** Không. Dùng enum hoặc danh sách cho phép để biến giá trị request thành một trong hai định danh đã kiểm soát, rồi dùng query tĩnh hoặc API `Sort`/`Pageable` đã được Spring Data hỗ trợ. Với `category`, `priceLimit` và những dữ liệu cần so sánh, vẫn sử dụng binding `$name` hay `$1`.
+**Answer:** No. Use an enum or allowlist to convert the request value into one of the two controlled identifiers, then use static queries or Spring Data's supported `Sort`/`Pageable` API. For `category`, `priceLimit`, and comparison data, keep using `$name` or `$1` binding.
 
-### Bài 7 — Truy vấn theo ID hay theo thuộc tính sau khi ghi?
+### Exercise 7 — Query by ID or by Attribute After Writing?
 
-Vừa lưu sản phẩm vào Couchbase. Ứng dụng cần đọc lại **đúng ID vừa lưu** và sau đó cập nhật một dashboard tìm theo category.
+You just saved a product to Couchbase. The application needs to read back **that exact newly saved ID** and later update a dashboard that searches by category.
 
-**Đáp án:** Với ID đã biết, đọc theo Key/Value, ví dụ `findById(id)`. Dashboard dùng SQL++/Query Service và chỉ mục, nên cân nhắc scan consistency nếu cần thấy ghi mới ngay. SpEL và tham số ràng buộc không làm index tự đồng bộ tức thời.
+**Answer:** When the ID is known, read via Key/Value, such as `findById(id)`. The dashboard uses SQL++/Query Service and indexes, so consider scan consistency if immediate visibility of new writes is required. Neither SpEL nor parameter binding makes indexes synchronize instantaneously.
 
-### Bài 8 — Phân biệt phép chiếu entity với báo cáo
+### Exercise 8 — Distinguish Entity Projections From Reports
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT p.category AS category,
@@ -825,31 +825,31 @@ FROM `catalog`.`commerce`.`products` AS p
 GROUP BY p.category;
 ```
 
-Nên trả về `List<Product>` và dùng `#{#n1ql.selectEntity}` hay một kiểu dữ liệu báo cáo?
+Should you return `List<Product>` and use `#{#n1ql.selectEntity}` or a reporting type?
 
-**Đáp án:** Dùng projection/DTO báo cáo hoặc đọc JSON row bằng SDK. Mỗi hàng không còn là một document `Product`, không có metadata ID/CAS riêng của sản phẩm; `selectEntity` không làm một hàng tổng hợp trở thành full entity.
+**Answer:** Use a reporting projection/DTO or read JSON rows with the SDK. Each row is no longer a `Product` document and lacks a product's own ID/CAS metadata; `selectEntity` cannot turn an aggregate row into a full entity.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **SpEL trong `@Query` được nhận diện thế nào?** Bằng dấu `#{...}` và được Spring Data đánh giá trước khi SQL++ thực thi.
-2. **`$category` có phải một biểu thức SpEL không?** Không, đó là placeholder giá trị SQL++.
-3. **Vì sao dùng `#{#n1ql.selectEntity}` khi trả về `Product`?** Để có phần `SELECT/FROM` và metadata thích hợp cho việc dựng full entity.
-4. **`#{#n1ql.filter}` có thay kiểm tra quyền truy cập người dùng không?** Không; nó lọc kiểu entity/discriminator, không tự kiểm soát authorization.
-5. **Vì sao `#{[0]}` có thể nguy hiểm?** Kết quả SpEL được chèn vào văn bản truy vấn, nên đối số không tin cậy có thể làm thay đổi cấu trúc SQL++.
-6. **`#{[0]}` tương ứng tham số Java nào?** Tham số đầu tiên (SpEL đánh số từ 0).
-7. **`$2` tương ứng tham số Java nào?** Tham số thứ hai (placeholder vị trí SQL++ đánh số từ 1).
-8. **Có thể kết hợp SpEL và `$name` trong một câu `@Query` không?** Có; đây là hai lớp xử lý khác nhau.
-9. **Có nên trộn `$1` và `$name` trong một câu query?** Không; chọn một cơ chế binding tham số SQL++ nhất quán.
-10. **SpEL có giúp query tự dùng index và thấy ngay ghi mới không?** Không. Đó là các mối quan tâm về index và scan consistency của Couchbase.
+1. **How is SpEL identified inside `@Query`?** By `#{...}` delimiters, and it is evaluated by Spring Data before SQL++ executes.
+2. **Is `$category` a SpEL expression?** No, it is a SQL++ value placeholder.
+3. **Why use `#{#n1ql.selectEntity}` when returning `Product`?** To obtain the `SELECT/FROM` clause and metadata needed for full entity hydration.
+4. **Does `#{#n1ql.filter}` replace user access checks?** No; it filters entity type/discriminator, not user authorization.
+5. **Why can `#{[0]}` be dangerous?** SpEL output is inserted into query text, so untrusted arguments can alter SQL++ structure.
+6. **Which Java parameter does `#{[0]}` refer to?** The first parameter (SpEL is 0-indexed).
+7. **Which Java parameter does `$2` refer to?** The second parameter (SQL++ positional placeholders are 1-indexed).
+8. **Can SpEL and `$name` be combined in one `@Query`?** Yes; they are two separate processing layers.
+9. **Should `$1` and `$name` be mixed in one query?** No; pick one consistent SQL++ parameter binding style.
+10. **Does SpEL automatically make queries use indexes and see new writes right away?** No. Those belong to Couchbase indexing and scan consistency.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Repositories (5.5)](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/repository.html): `@Query`, SpEL `#n1ql`, placeholder vị trí/có tên và ví dụ kết hợp `#{[0]}` với `$2`.
-- [Spring Data Couchbase — API StringBasedN1qlQueryParser](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/repository/query/StringBasedN1qlQueryParser.html): ý nghĩa các biến SpEL dành cho entity, keyspace và điều kiện.
-- [Spring Data Couchbase — Query Annotation API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html): annotation `@Query` và các thuộc tính liên quan.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): truyền tham số và thực thi SQL++ từ Java.
-- [Couchbase SQL++ — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): truy vấn JSON, `WHERE`, `ORDER BY` và `LIMIT`.
-- [Couchbase SQL++ — Collection Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/collectionops.html): `ANY` và biểu thức trên mảng.
-- [Couchbase SQL++ — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): thiết kế chỉ mục và phân tích `EXPLAIN`.
+- [Spring Data Couchbase — Repositories (5.5)](https://docs.spring.io/spring-data/couchbase/reference/5.5/couchbase/repository.html): `@Query`, SpEL `#n1ql`, positional/named placeholders, and combining `#{[0]}` with `$2`.
+- [Spring Data Couchbase — API StringBasedN1qlQueryParser](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/repository/query/StringBasedN1qlQueryParser.html): meaning of SpEL variables for entity, keyspace, and predicates.
+- [Spring Data Couchbase — Query Annotation API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/Query.html): `@Query` annotation and related attributes.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html): passing parameters and executing SQL++ from Java.
+- [Couchbase SQL++ — SELECT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/selectintro.html): querying JSON, `WHERE`, `ORDER BY`, and `LIMIT`.
+- [Couchbase SQL++ — Collection Operators](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/collectionops.html): `ANY` and array expressions.
+- [Couchbase SQL++ — Indexing](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/indexing.html): index design and `EXPLAIN` analysis.
 
-**Ghi nhớ:** **`#{...}` là SpEL** để Spring Data sinh/chèn văn bản truy vấn; **`$1` và `$name` là placeholder giá trị SQL++** dùng cho parameter binding. Đối với full entity, ưu tiên `#{#n1ql.selectEntity} WHERE #{#n1ql.filter}` và bổ sung điều kiện nghiệp vụ bằng placeholder. Nếu cần định danh động, chỉ dùng giá trị do ứng dụng kiểm soát qua whitelist; không nội suy chuỗi người dùng vào cú pháp SQL++. Sự an toàn và hiệu năng cuối cùng còn phụ thuộc entity mapping, index, consistency và cách chọn Repository, Template hay API reactive.
+**Remember:** **`#{...}` is SpEL** for Spring Data to generate/insert query text; **`$1` and `$name` are SQL++ value placeholders** for parameter binding. For full entities, prefer `#{#n1ql.selectEntity} WHERE #{#n1ql.filter}` and add business predicates with placeholders. If dynamic identifiers are required, use only application-controlled allowlisted values; never interpolate user strings into SQL++ syntax. Ultimate safety and performance also depend on entity mapping, indexes, consistency, and choosing among Repositories, Template, or reactive APIs.

@@ -1,14 +1,14 @@
-# Kiểm thử logic nghiệp vụ độc lập với bộ lọc và kho phiên
+# Testing Business Logic Independently of Filters and Session Stores
 
-Một ứng dụng Servlet dùng Spring Session thường có nhiều thành phần chạy quanh một request: Servlet filters, Spring Security, `SessionRepositoryFilter`, controller, service nghiệp vụ và Redis/JDBC session repository. Khi kiểm thử quy tắc nghiệp vụ, việc khởi động toàn bộ filter chain và datastore làm test chậm, khó cô lập nguyên nhân lỗi và khiến test phụ thuộc hạ tầng. Phần lớn logic nghiệp vụ không cần biết request đi qua filter nào hoặc session được lưu ở Redis hay JDBC; nó chỉ cần các dữ liệu đầu vào đã được xác thực và các cổng truy cập dữ liệu nghiệp vụ.
+A Servlet application using Spring Session typically has many components running around a request: Servlet filters, Spring Security, `SessionRepositoryFilter`, controllers, business services, and a Redis/JDBC session repository. When testing business rules, starting the entire filter chain and datastore slows down tests, makes it harder to isolate the root cause of failures, and ties tests to infrastructure. Most business logic does not need to know which filter a request went through or whether the session is stored in Redis or JDBC; it only needs authenticated inputs and business data access ports.
 
-Vì vậy, nên tách ranh giới: lớp web lấy principal, session attributes và request data; lớp application/service nhận các giá trị có kiểu rõ ràng và thực hiện quy tắc; repository nghiệp vụ đọc/ghi dữ liệu nghiệp vụ. Unit test của service có thể chạy bằng JUnit và Mockito mà không dựng Servlet container, Spring Security filter chain hoặc Spring Session store. Các test filter, session persistence và Redis/JDBC được thực hiện ở những tầng riêng với mục tiêu cụ thể.
+Therefore, you should separate the boundaries: the web layer extracts the principal, session attributes, and request data; the application/service layer receives strongly typed values and executes rules; and the business repository reads/writes business data. Service unit tests can run with JUnit and Mockito without starting a Servlet container, Spring Security filter chain, or Spring Session store. Filter, session persistence, and Redis/JDBC tests are carried out in separate layers with specific goals.
 
-Trong `SPRING_SESSION`, cách tách này giúp kiểm thử nhanh và ổn định, đồng thời tránh nhầm `MockHttpSession` với session được lưu qua Spring Session. Bài học tập trung vào thiết kế service độc lập với Servlet/session, các kỹ thuật kiểm thử từng lớp và cách bổ sung integration test khi cần xác minh filter hoặc kho phiên thật.
+In `SPRING_SESSION`, this separation keeps tests fast and reliable while avoiding confusing `MockHttpSession` with sessions persisted through Spring Session. This lesson focuses on designing services independent of Servlet/session APIs, testing techniques for each layer, and how to add integration tests when you need to verify filters or a real session store.
 
-## 1. Phân biệt các lớp trong một request Servlet
+## 1. Distinguishing layers in a Servlet request
 
-Một request có thể đi qua chuỗi thành phần như sau:
+A request can pass through a chain of components like this:
 
 ```mermaid
 flowchart TD
@@ -22,32 +22,32 @@ flowchart TD
     D --> I[Spring Session Redis/JDBC repository]
 ```
 
-Thứ tự thực tế giữa các filter phụ thuộc cấu hình; sơ đồ thể hiện các trách nhiệm ở mức khái quát. `SessionRepositoryFilter` bọc request/response để `HttpSession` làm việc với Spring Session repository. Spring Security xác thực và đặt `Authentication` vào security context. Controller đọc thông tin request/session rồi gọi service. Service thực hiện quy tắc nghiệp vụ và truy cập kho dữ liệu nghiệp vụ.
+The actual order among filters depends on configuration; the diagram shows responsibilities at a high level. `SessionRepositoryFilter` wraps the request/response so `HttpSession` works with the Spring Session repository. Spring Security authenticates and places `Authentication` into the security context. The controller reads request/session information and calls the service. The service enforces business rules and accesses the business data store.
 
-Không phải mọi lớp đều cần được dựng trong mọi test:
+Not every layer needs to be instantiated in every test:
 
-| Lớp | Trách nhiệm | Test phù hợp |
+| Layer | Responsibility | Appropriate test |
 |---|---|---|
-| Domain/service | Quy tắc nghiệp vụ, kiểm tra điều kiện, quyết định kết quả | Unit test JUnit, mock repository nghiệp vụ |
-| Controller | Mapping HTTP, validation, chuyển dữ liệu web thành command | MVC slice hoặc `MockMvc` standalone |
-| Security/filter chain | Authentication, authorization, CSRF, session fixation | Security integration test với filters bật |
-| Spring Session repository | Tạo/đọc/lưu/xóa session, TTL, serialization | Repository integration test với Redis/JDBC |
-| Toàn ứng dụng | Cấu hình, filter order, cookie và tương tác end-to-end | `@SpringBootTest` và datastore test |
+| Domain/service | Business rules, condition checks, outcome decisions | JUnit unit tests, mocked business repository |
+| Controller | HTTP mapping, validation, converting web data into commands | MVC slice or standalone `MockMvc` |
+| Security/filter chain | Authentication, authorization, CSRF, session fixation | Security integration tests with filters enabled |
+| Spring Session repository | Creating/reading/saving/deleting sessions, TTL, serialization | Repository integration tests with Redis/JDBC |
+| Whole application | Configuration, filter order, cookies, and end-to-end interaction | `@SpringBootTest` and datastore tests |
 
-Một test service không chạy filter chain là đúng với mục tiêu của nó. Test đó không chứng minh endpoint được bảo vệ đúng hoặc session được persist; những điều đó cần test khác.
+A service test that does not run the filter chain is right for its purpose. That test does not prove the endpoint is properly protected or the session is persisted; those require other tests.
 
-## 2. Thiết kế service không phụ thuộc HttpServletRequest hoặc HttpSession
+## 2. Designing services independent of HttpServletRequest or HttpSession
 
-Service nghiệp vụ nên nhận dữ liệu mà nó cần, ví dụ `userId`, `cartId`, `workflowId` hoặc một command object. Tránh để service tự đọc:
+A business service should receive the data it needs, such as `userId`, `cartId`, `workflowId`, or a command object. Avoid letting the service directly read:
 
-- `HttpServletRequest`, `HttpServletResponse` hoặc `HttpSession`.
-- `SecurityContextHolder` hoặc `RequestContextHolder` theo cách tĩnh.
-- Cookie name, session ID hoặc request headers.
-- `SessionRepository` nếu nghiệp vụ không thực sự quản lý session lifecycle.
+- `HttpServletRequest`, `HttpServletResponse`, or `HttpSession`.
+- `SecurityContextHolder` or `RequestContextHolder` statically.
+- Cookie names, session IDs, or request headers.
+- `SessionRepository` if the business logic does not actually manage the session lifecycle.
 
-Các dependency này làm service phụ thuộc môi trường web và khiến unit test phải dựng thêm context. Thay vào đó, adapter web lấy dữ liệu từ principal/session rồi truyền các giá trị cần thiết vào service.
+These dependencies couple the service to the web environment and force unit tests to build extra context. Instead, the web adapter extracts data from the principal/session and passes the required values into the service.
 
-Ví dụ một giỏ hàng tạm có `cartId` được giữ trong session. Controller có thể lấy `cartId` bằng `@SessionAttribute`, còn service chỉ nhận user ID và cart ID:
+For example, a temporary shopping cart has a `cartId` kept in the session. The controller can retrieve `cartId` using `@SessionAttribute`, while the service only accepts the user ID and cart ID:
 
 ```java
 @RestController
@@ -75,7 +75,7 @@ public class CartController {
 }
 ```
 
-Các kiểu request/response minh họa có thể được khai báo như sau:
+The illustrative request/response types can be declared as follows:
 
 ```java
 public record AddItemRequest(
@@ -93,18 +93,18 @@ public record CartView(UUID cartId, int totalItems) {
 }
 ```
 
-Controller là ranh giới chuyển đổi: principal trở thành định danh người dùng, session attribute trở thành `cartId`, request body trở thành tham số service. Service không cần biết `cartId` đến từ session, URL hay một workflow khác. Trong ứng dụng thực tế, `principal.getName()` phải được ánh xạ tới định danh canonical đáng tin cậy; không dùng username do client tự gửi.
+The controller is the translation boundary: the principal becomes the user identifier, the session attribute becomes `cartId`, and the request body becomes service parameters. The service does not need to know whether `cartId` came from a session, a URL, or another workflow. In a real application, `principal.getName()` must be mapped to a trusted canonical identifier; never use a username supplied by the client.
 
-### 2.1. Tách session context thành kiểu dữ liệu rõ ràng
+### 2.1. Extracting session context into an explicit data type
 
-Nếu nhiều endpoint cần cùng một nhóm thông tin từ session, có thể tạo một value object ở tầng application:
+If multiple endpoints need the same group of information from the session, you can create a value object in the application layer:
 
 ```java
 public record CartContext(String userId, UUID cartId) {
 }
 ```
 
-Controller hoặc một adapter/resolver tạo `CartContext` từ authentication và session. Service nhận context đó:
+The controller or an adapter/resolver creates `CartContext` from authentication and the session. The service accepts that context:
 
 ```java
 public CartView getCart(CartContext context) {
@@ -115,19 +115,19 @@ public CartView getCart(CartContext context) {
 }
 ```
 
-`CartContext` không nên chứa `HttpSession`, cookie hoặc toàn bộ `Authentication`. Nó chỉ chứa dữ liệu cần cho use case. Điều này làm API service dễ hiểu và dễ test.
+`CartContext` should not contain `HttpSession`, cookies, or the full `Authentication`. It only contains the data needed for the use case. This makes the service API easy to understand and easy to test.
 
-### 2.2. Không dùng session làm kho dữ liệu nghiệp vụ chính
+### 2.2. Do not use the session as the primary business data store
 
-Session có thể giữ ID tham chiếu, bước hiện tại của wizard hoặc tùy chọn giao diện. Dữ liệu như đơn hàng, số dư, tồn kho, phê duyệt và quyền sở hữu phải được lưu ở kho nghiệp vụ có transaction/consistency phù hợp. Nếu service chỉ thao tác repository nghiệp vụ, unit test không cần Spring Session repository.
+The session can hold a reference ID, the current step of a wizard, or UI preferences. Data such as orders, balances, inventory, approvals, and ownership must be stored in a business datastore with appropriate transaction/consistency guarantees. If the service only interacts with a business repository, unit tests do not need a Spring Session repository.
 
-Nếu use case thực sự quản lý stateful workflow trong session, hãy mô hình hóa trạng thái thành một đối tượng thuần, ví dụ `CheckoutState`, rồi test các chuyển trạng thái của đối tượng đó độc lập. Việc serialize/deserialize đối tượng vào `HttpSession` được test riêng ở adapter/persistence layer.
+If a use case genuinely manages a stateful workflow in the session, model the state as a plain object, such as `CheckoutState`, and test its state transitions independently. Serializing/deserializing that object into `HttpSession` is tested separately in the adapter/persistence layer.
 
-## 3. Unit test service bằng JUnit và Mockito
+## 3. Unit testing services with JUnit and Mockito
 
-Unit test service chỉ dựng đối tượng cần kiểm thử cùng dependency trực tiếp. Không cần `@SpringBootTest`, không cần khởi động Redis, không cần `MockHttpSession` và không cần chạy filter chain.
+Service unit tests instantiate only the object under test and its direct dependencies. They do not need `@SpringBootTest`, starting Redis, `MockHttpSession`, or running the filter chain.
 
-Ví dụ domain và repository:
+Example domain and repository:
 
 ```java
 public record Cart(
@@ -137,10 +137,10 @@ public record Cart(
 
     public Cart add(String sku, int quantity) {
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
 
         Map<String, Integer> updated = new HashMap<>(quantities);
@@ -157,7 +157,7 @@ public interface CartRepository {
 }
 ```
 
-Service chỉ làm việc với các kiểu Java và repository nghiệp vụ:
+The service works only with Java types and the business repository:
 
 ```java
 @Service
@@ -173,7 +173,7 @@ public class CartService {
             String ownerId, UUID cartId, String sku, int quantity) {
 
         if (ownerId == null || ownerId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu người dùng");
+            throw new IllegalArgumentException("Missing user");
         }
 
         Cart current = cartRepository
@@ -187,19 +187,19 @@ public class CartService {
 }
 ```
 
-Exception nghiệp vụ có thể là một kiểu runtime exception nhỏ:
+The business exception can be a small runtime exception type:
 
 ```java
 public class CartNotFoundException extends RuntimeException {
     public CartNotFoundException() {
-        super("Không tìm thấy giỏ hàng");
+        super("Cart not found");
     }
 }
 ```
 
-`findByIdAndOwnerId` đưa điều kiện ownership vào truy vấn repository, tránh đọc cart theo ID rồi quên kiểm tra chủ sở hữu. Service không biết `ownerId` lấy từ OIDC principal, session hay test fixture.
+`findByIdAndOwnerId` pushes the ownership condition into the repository query, preventing reading a cart by ID and forgetting to check its owner. The service does not know whether `ownerId` came from an OIDC principal, a session, or a test fixture.
 
-### 3.1. Test đường đi thành công
+### 3.1. Testing the happy path
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -231,9 +231,9 @@ class CartServiceTest {
 }
 ```
 
-Test này kiểm tra quy tắc thêm sản phẩm và tương tác với repository nghiệp vụ. Nó không cần tạo Spring application context. `MockitoExtension` khởi tạo mock và inject dependency cho test.
+This test verifies the rule for adding an item and the interaction with the business repository. It does not need to create a Spring application context. `MockitoExtension` initializes the mock and injects dependencies for the test.
 
-### 3.2. Test quyền sở hữu và input không hợp lệ
+### 3.2. Testing ownership and invalid input
 
 ```java
 @Test
@@ -264,32 +264,32 @@ void rejectsNonPositiveQuantity() {
 }
 ```
 
-Test ownership nên xác minh truy vấn được gọi với đúng user ID. Nếu hệ thống trả `404` cho cả tài nguyên không tồn tại và không thuộc người gọi, test cần xác minh cả hai trường hợp không làm lộ sự tồn tại của tài nguyên.
+Ownership tests should verify that the query is called with the exact user ID. If the system returns `404` for both non-existent resources and resources not owned by the caller, tests must verify that neither case leaks the existence of the resource.
 
-## 4. Unit test không cần mock Spring Session repository
+## 4. Unit tests do not need to mock Spring Session repositories
 
-Một lỗi thiết kế phổ biến là đưa `SessionRepository` vào mọi service chỉ vì ứng dụng có Spring Session. Điều này khiến service phụ thuộc cách lưu session dù use case chỉ cần `userId` hoặc `cartId`.
+A common design mistake is injecting `SessionRepository` into every service simply because the application uses Spring Session. This couples services to how sessions are stored even when the use case only needs `userId` or `cartId`.
 
-Không nên viết service như sau nếu mục tiêu chỉ là xử lý giỏ hàng:
+You should not write a service like this if the goal is simply processing a cart:
 
 ```java
 public Cart addItem(HttpServletRequest request, String sku, int quantity) {
     HttpSession session = request.getSession(false);
     String userId = (String) session.getAttribute("userId");
-    // Quy tắc nghiệp vụ bị trộn với cách lấy session.
+    // Business rules are mixed with how the session is retrieved.
     ...
 }
 ```
 
-Thiết kế này buộc unit test phải tạo request/session hoặc mock static context. Nó cũng làm service khó tái sử dụng từ message consumer, scheduler hoặc REST API stateless.
+This design forces unit tests to create a request/session or mock static context. It also makes the service hard to reuse from a message consumer, scheduler, or stateless REST API.
 
-Hãy chuyển việc lấy user/cart context lên web adapter. Nếu một service thật sự phải thao tác session, tách thành một component có trách nhiệm rõ ràng, ví dụ `CheckoutSessionStore`, rồi test component đó riêng bằng fake repository hoặc integration test. Không để mọi quy tắc nghiệp vụ biết về Spring Session.
+Move retrieving the user/cart context up to the web adapter. If a service genuinely must manipulate the session, extract that into a component with a clear responsibility, such as `CheckoutSessionStore`, and test that component separately with a fake repository or an integration test. Do not let every business rule know about Spring Session.
 
-## 5. Test controller độc lập với filter chain
+## 5. Testing controllers independently of the filter chain
 
-Sau khi service đã được unit test, có thể kiểm tra controller mapping riêng. `MockMvcBuilders.standaloneSetup(...)` dựng controller và MVC infrastructure cần thiết mà không tự đăng ký toàn bộ Spring Security filter chain hoặc Spring Session filter.
+Once the service is unit tested, you can test controller mappings separately. `MockMvcBuilders.standaloneSetup(...)` sets up the controller and required MVC infrastructure without automatically registering the entire Spring Security filter chain or Spring Session filter.
 
-Ví dụ controller ở trên nhận `Principal` và `@SessionAttribute`. Một test standalone có thể cung cấp principal và session attribute trực tiếp:
+The controller example above accepts `Principal` and `@SessionAttribute`. A standalone test can supply the principal and session attribute directly:
 
 ```java
 @Test
@@ -316,15 +316,15 @@ void mapsSessionContextToServiceArguments() throws Exception {
 }
 ```
 
-Test này xác minh controller nhận được principal, lấy đúng session attribute, parse request body và gọi service với tham số đã chuyển đổi. Nó không xác minh user đã thực sự đăng nhập, CSRF hợp lệ hay session attribute được lưu ở Redis.
+This test verifies that the controller receives the principal, extracts the right session attribute, parses the request body, and calls the service with the converted arguments. It does not verify that the user actually logged in, that CSRF is valid, or that the session attribute is stored in Redis.
 
-`standaloneSetup` phù hợp khi controller có dependency rõ ràng và cần test mapping nhanh. Với validation, exception advice, converter hoặc MVC configuration tùy chỉnh, có thể cần đăng ký các thành phần tương ứng vào standalone setup hoặc dùng `@WebMvcTest` để kiểm tra cấu hình MVC slice.
+`standaloneSetup` fits well when the controller has explicit dependencies and you need fast mapping tests. For validation, exception advice, converters, or custom MVC configuration, you may need to register those components in standalone setup or use `@WebMvcTest` to test the MVC slice configuration.
 
-## 6. MockMvc session và MockHttpSession dùng để làm gì?
+## 6. What are MockMvc sessions and MockHttpSession for?
 
-`MockHttpSession` là đối tượng session trong bộ nhớ phục vụ test Servlet. Nó cho phép gắn attributes vào request mà không cần khởi chạy session repository thật.
+`MockHttpSession` is an in-memory session object for Servlet testing. It lets you attach attributes to a request without starting a real session repository.
 
-Ví dụ:
+Example:
 
 ```java
 MockHttpSession session = new MockHttpSession();
@@ -336,83 +336,83 @@ mvc.perform(get("/api/cart")
     .andExpect(status().isOk());
 ```
 
-Hoặc dùng `.sessionAttr("app.cart.id", cartId)` để thêm attribute vào session do MockMvc quản lý.
+Or use `.sessionAttr("app.cart.id", cartId)` to add an attribute to the session managed by MockMvc.
 
-Những test này hữu ích để xác minh controller/argument resolver xử lý session attribute. Tuy nhiên:
+These tests are useful for verifying how controllers/argument resolvers handle session attributes. However:
 
-- `MockHttpSession` không ghi session vào Redis hoặc JDBC.
-- Nó không kiểm tra `SessionRepositoryFilter` có được đăng ký đúng thứ tự không.
-- Nó không kiểm tra cookie serializer, cookie name, domain, path hoặc SameSite.
-- Nó không kiểm tra TTL, expiration event hoặc session sharing giữa các instance.
-- Việc dùng `.session(mockSession)` giữ đối tượng mock trong test; không tương đương browser gửi cookie session ID và server khôi phục session từ repository.
+- `MockHttpSession` does not write sessions to Redis or JDBC.
+- It does not check whether `SessionRepositoryFilter` is registered in the correct order.
+- It does not check cookie serializer settings, cookie name, domain, path, or SameSite.
+- It does not check TTL, expiration events, or session sharing across instances.
+- Using `.session(mockSession)` keeps the mock object inside the test; it is not equivalent to a browser sending a session ID cookie and the server restoring the session from a repository.
 
-Đừng dùng test `MockHttpSession` để kết luận Spring Session Redis/JDBC đã hoạt động. Dùng đúng loại test theo điều cần chứng minh.
+Do not use a `MockHttpSession` test to conclude that Spring Session Redis/JDBC is working. Use the right kind of test for what needs to be proven.
 
-## 7. Khi nào dùng @WebMvcTest?
+## 7. When to use @WebMvcTest?
 
-`@WebMvcTest` tạo MVC slice với controller, MVC converters, validation và các thành phần web được chọn. Nó không nạp toàn bộ application context và thường mock service dependencies.
+`@WebMvcTest` creates an MVC slice with selected controllers, MVC converters, validation, and web components. It does not load the full application context and usually mocks service dependencies.
 
-Có hai hướng test khác nhau:
+There are two different testing approaches:
 
-### 7.1. Chỉ kiểm tra MVC, không chạy filters
+### 7.1. Testing MVC only, without running filters
 
-Nếu mục tiêu là route mapping, JSON serialization, validation và chuyển đổi dữ liệu, có thể dùng:
+If the goal is route mapping, JSON serialization, validation, and data conversion, you can use:
 
 ```java
 @WebMvcTest(CartController.class)
 @AutoConfigureMockMvc(addFilters = false)
 class CartControllerMvcTest {
-    // Mock CartService và kiểm tra mapping/validation.
+    // Mock CartService and test mapping/validation.
 }
 ```
 
-`addFilters = false` loại các filter khỏi MockMvc test. Điều này giúp cô lập controller nhưng đồng nghĩa test không xác minh authentication, authorization, CSRF, session fixation, `SessionRepositoryFilter` hoặc các filter khác. Không được coi test này là security test.
+`addFilters = false` removes filters from the MockMvc test. This isolates the controller, but it means the test does not verify authentication, authorization, CSRF, session fixation, `SessionRepositoryFilter`, or other filters. Do not treat this test as a security test.
 
-### 7.2. Kiểm tra security filter chain
+### 7.2. Testing the security filter chain
 
-Khi cần xác minh bảo mật endpoint, giữ filters bật và cung cấp cấu hình security cần thiết:
+When you need to verify endpoint security, keep filters enabled and provide the required security configuration:
 
 ```java
 @WebMvcTest(CartController.class)
 @Import(SecurityConfiguration.class)
 class CartControllerSecurityTest {
-    // Mock service, bật Spring Security filters.
+    // Mock service, enable Spring Security filters.
 }
 ```
 
-Có thể dùng Spring Security test support như `@WithMockUser`, `user(...)` và `csrf()` để tạo request test. Ví dụ với endpoint POST dùng cookie/session authentication, test nên xác minh:
+You can use Spring Security test support such as `@WithMockUser`, `user(...)`, and `csrf()` to construct test requests. For example, with a POST endpoint using cookie/session authentication, tests should verify:
 
-- Anonymous request bị từ chối hoặc chuyển tới login theo policy.
-- User đã xác thực có thể gọi endpoint được phép.
-- User thiếu authority không truy cập được chức năng bị giới hạn.
-- POST thiếu CSRF token bị từ chối khi CSRF được bật.
-- POST có CSRF token hợp lệ tiếp tục tới controller.
-- Session fixation protection và logout được kiểm tra ở integration test phù hợp.
+- Anonymous requests are rejected or redirected to login according to policy.
+- Authenticated users can call allowed endpoints.
+- Users lacking the required authority cannot access restricted functionality.
+- POST requests without a CSRF token are rejected when CSRF is enabled.
+- POST requests with a valid CSRF token proceed to the controller.
+- Session fixation protection and logout are verified in appropriate integration tests.
 
-Các test này vẫn có thể mock service và không cần Redis. Mục tiêu là kiểm tra filter/security behavior, không phải persistence session.
+These tests can still mock the service and do not require Redis. The goal is to test filter/security behavior, not session persistence.
 
-## 8. Phân biệt test filter với test logic nghiệp vụ
+## 8. Distinguishing filter tests from business logic tests
 
-Một endpoint có thể bị từ chối trước khi controller được gọi. Nếu test chỉ muốn kiểm tra quy tắc tính toán, không cần dựng security filters. Nếu test muốn chứng minh request anonymous bị chặn, phải chạy filters.
+An endpoint can be rejected before the controller is invoked. If a test only wants to check calculation rules, there is no need to set up security filters. If a test wants to prove that anonymous requests are blocked, filters must run.
 
-| Câu hỏi kiểm thử | Filters | Spring Session store thật | Nên dùng |
+| Testing question | Filters | Real Spring Session store | Recommended approach |
 |---|---:|---:|---|
-| Công thức tính tổng giỏ hàng đúng không? | Không | Không | Unit test service/domain |
-| User không sở hữu cart có bị từ chối không? | Không bắt buộc nếu service nhận user ID và repository kiểm tra ownership | Không | Unit test service + repository behavior |
-| Controller lấy đúng cart ID từ session attribute không? | Không | Không | Standalone MockMvc hoặc MVC slice |
-| Anonymous không truy cập endpoint được bảo vệ? | Có | Không nhất thiết | Security MockMvc test |
-| CSRF filter từ chối POST thiếu token? | Có | Không nhất thiết | Security MockMvc test |
-| `HttpSession` được lưu trong Redis? | Có filter Spring Session | Có | Integration test với Redis |
-| Session được chia sẻ giữa hai instance? | Có | Có | Multi-instance integration test |
-| TTL và expiration event hoạt động? | Có session integration | Có | Redis/JDBC repository integration test |
+| Is the cart total formula correct? | No | No | Service/domain unit test |
+| Is a user who does not own the cart rejected? | Not required if service accepts user ID and repository checks ownership | No | Service unit test + repository behavior |
+| Does the controller extract the right cart ID from the session attribute? | No | No | Standalone MockMvc or MVC slice |
+| Are anonymous users prevented from accessing protected endpoints? | Yes | Not necessarily | Security MockMvc test |
+| Does the CSRF filter reject POST without a token? | Yes | Not necessarily | Security MockMvc test |
+| Is `HttpSession` persisted in Redis? | Spring Session filter enabled | Yes | Integration test with Redis |
+| Is the session shared between two instances? | Yes | Yes | Multi-instance integration test |
+| Do TTL and expiration events work? | Session integration enabled | Yes | Redis/JDBC repository integration test |
 
-Đừng thêm Redis container vào mọi unit test. Ngược lại, đừng mock session repository trong test rồi tuyên bố TTL hoặc cross-instance behavior đã được xác minh.
+Do not add a Redis container to every unit test. Conversely, do not mock the session repository in a test and claim that TTL or cross-instance behavior has been verified.
 
-## 9. Test Spring Session repository ở một tầng riêng
+## 9. Testing the Spring Session repository in a separate layer
 
-Khi mục tiêu là xác minh session persistence, tạo integration test với repository thật. Có thể dùng Redis Testcontainers hoặc database test phù hợp với JDBC repository. Test nên kiểm tra các thao tác repository trực tiếp hoặc request qua filter chain tùy phạm vi.
+When the goal is to verify session persistence, create an integration test with a real repository. You can use Redis Testcontainers or a database test suitable for a JDBC repository. Tests should check repository operations directly or send requests through the filter chain depending on scope.
 
-Với `SessionRepository` đồng bộ, có thể kiểm tra contract cơ bản:
+With a synchronous `SessionRepository`, you can check the basic contract:
 
 ```java
 @SpringBootTest
@@ -440,23 +440,23 @@ class SessionRepositoryIntegrationTest {
 }
 ```
 
-Kiểu generic và API inject có thể cần điều chỉnh theo repository/version cụ thể. Với Redis, dùng namespace test riêng; với JDBC, dùng schema test và cleanup dữ liệu sau test. Không chạy test repository trên datastore production.
+Generic types and injected APIs may need to be adjusted for the specific repository/version. For Redis, use a dedicated test namespace; for JDBC, use a test schema and clean up data after the test. Never run repository tests against a production datastore.
 
-Một test contract repository có thể xác minh create/find/save/delete, attributes, max inactive interval và expiration behavior. Nếu test cần chứng minh cookie và filter integration, hãy gửi HTTP request qua MockMvc với filters Spring Session được đăng ký.
+A repository contract test can verify create/find/save/delete, attributes, max inactive interval, and expiration behavior. If a test needs to prove cookie and filter integration, send HTTP requests through MockMvc with the Spring Session filters registered.
 
-## 10. Test qua Spring Session filter và cookie thật trong MockMvc
+## 10. Testing through the Spring Session filter and real cookies in MockMvc
 
-Để kiểm tra request đầu tạo session, response phát cookie và request sau khôi phục session từ repository, test phải dùng filter chain có `SessionRepositoryFilter` và một session repository thật.
+To test that the first request creates a session, the response issues a cookie, and the next request restores the session from the repository, the test must use a filter chain containing `SessionRepositoryFilter` and a real session repository.
 
-Luồng khái quát:
+High-level flow:
 
-1. Gửi request tới endpoint tạo session attribute.
-2. Lấy session cookie từ response theo cookie name đã cấu hình.
-3. Gửi request thứ hai chỉ với cookie đó, không truyền `MockHttpSession`.
-4. Xác minh endpoint đọc lại được attribute từ repository.
-5. Nếu chạy hai instance, gửi request đầu tới instance A và request sau tới B.
+1. Send a request to an endpoint that creates a session attribute.
+2. Extract the session cookie from the response using the configured cookie name.
+3. Send a second request with only that cookie, without passing `MockHttpSession`.
+4. Verify that the endpoint reads back the attribute from the repository.
+5. If running two instances, send the first request to instance A and the second request to B.
 
-Ví dụ khung test:
+Example test skeleton:
 
 ```java
 @SpringBootTest
@@ -474,7 +474,7 @@ class SpringSessionHttpIntegrationTest {
                 .andReturn();
 
         Cookie sessionCookie = created.getResponse()
-                .getCookie("SESSION"); // thay bằng cookie name của ứng dụng
+                .getCookie("SESSION"); // replace with the application's cookie name
 
         assertThat(sessionCookie).isNotNull();
 
@@ -486,20 +486,20 @@ class SpringSessionHttpIntegrationTest {
 }
 ```
 
-Đây là khung minh họa; endpoint test, security credentials và cookie name cần được cấu hình cho dự án. Nếu endpoint POST yêu cầu authentication, cung cấp test user hoặc thực hiện login test theo filter chain. Không thêm `.session(mockHttpSession)` vào request thứ hai vì điều đó bỏ qua mục tiêu kiểm tra cookie/repository.
+This is an illustrative skeleton; the test endpoint, security credentials, and cookie name must be configured for the project. If the POST endpoint requires authentication, supply a test user or perform a test login through the filter chain. Do not add `.session(mockHttpSession)` to the second request, because doing so defeats the purpose of testing the cookie/repository.
 
-Nếu response không phát cookie, hãy kiểm tra endpoint có thực sự tạo session, cookie serializer, filter order và session save lifecycle. Nếu cookie có nhưng request sau không thấy attribute, kiểm tra namespace, repository, serializer và datastore connection.
+If the response does not issue a cookie, check whether the endpoint actually creates a session, the cookie serializer, filter order, and the session save lifecycle. If the cookie is present but the next request does not see the attribute, check the namespace, repository, serializer, and datastore connection.
 
-## 11. Tách kiểm thử logic khỏi kiểm thử filter bằng kiến trúc port/adapter
+## 11. Separating logic testing from filter testing with a port/adapter architecture
 
-Một thiết kế dễ test có thể chia thành:
+A testable design can be structured into:
 
-- **Web adapter:** đọc `Principal`, `@SessionAttribute`, path/query/body và validation.
-- **Application service:** điều phối use case bằng kiểu dữ liệu thuần.
-- **Domain model:** thực thi quy tắc và bất biến nghiệp vụ.
-- **Business repository port:** giao diện đọc/ghi dữ liệu nghiệp vụ.
-- **Infrastructure adapter:** triển khai repository bằng JDBC/JPA hoặc API ngoài.
-- **Session adapter:** lấy/lưu session state khi use case thực sự cần.
+- **Web adapter:** reads `Principal`, `@SessionAttribute`, path/query/body, and validation.
+- **Application service:** orchestrates the use case using plain data types.
+- **Domain model:** enforces business rules and invariants.
+- **Business repository port:** interface for reading/writing business data.
+- **Infrastructure adapter:** implements the repository using JDBC/JPA or external APIs.
+- **Session adapter:** reads/saves session state when the use case genuinely requires it.
 
 ```mermaid
 flowchart LR
@@ -512,13 +512,13 @@ flowchart LR
     P --> DB[(Business database)]
 ```
 
-Unit test có thể tạo service và mock `Business repository port`. Test adapter kiểm tra cách `HttpSession` hoặc Spring Session được chuyển đổi. Integration test kiểm tra repository thật. Cách phân lớp này giúp lỗi nghiệp vụ không bị nhầm với lỗi cookie, filter hoặc Redis.
+Unit tests can instantiate the service and mock `Business repository port`. Adapter tests check how `HttpSession` or Spring Session is converted. Integration tests verify the real repository. This layering prevents business bugs from being confused with cookie, filter, or Redis issues.
 
-Không cần tạo nhiều interface chỉ để mock. Hãy tạo abstraction khi nó thể hiện ranh giới có ý nghĩa: repository nghiệp vụ, session context provider hoặc external identity provider. Nếu service chỉ cần một `String userId`, truyền trực tiếp giá trị đó thường đơn giản hơn tạo một `SessionService` tổng quát.
+You do not need to create many interfaces just to mock them. Create an abstraction when it represents a meaningful boundary: a business repository, a session context provider, or an external identity provider. If a service only needs a `String userId`, passing that value directly is usually simpler than creating a generic `SessionService`.
 
-## 12. Kiểm thử các use case có trạng thái trong session
+## 12. Testing use cases with state in the session
 
-Một số nghiệp vụ có state tạm trong session, ví dụ wizard nhiều bước:
+Some business flows keep temporary state in the session, such as a multi-step wizard:
 
 ```java
 public record CheckoutState(
@@ -528,14 +528,14 @@ public record CheckoutState(
 
     public CheckoutState confirmAddress() {
         if (currentStep < 2) {
-            throw new IllegalStateException("Chưa hoàn tất bước địa chỉ");
+            throw new IllegalStateException("Address step has not been completed");
         }
         return new CheckoutState(cartId, currentStep, true);
     }
 }
 ```
 
-Quy tắc `confirmAddress()` có thể được unit test mà không cần `HttpSession`:
+The `confirmAddress()` rule can be unit tested without `HttpSession`:
 
 ```java
 @Test
@@ -548,132 +548,132 @@ void confirmsAddressOnlyAfterAddressStep() {
 }
 ```
 
-Sau đó test riêng adapter đọc `CheckoutState` từ session, thay đổi state và ghi lại. Với `SaveMode.ON_SET_ATTRIBUTE`, thay object mới vào session giúp repository nhận biết thay đổi rõ ràng hơn so với sửa một object mutable bên trong.
+Then separately test the adapter that reads `CheckoutState` from the session, updates the state, and writes it back. With `SaveMode.ON_SET_ATTRIBUTE`, replacing the attribute with a new object in the session helps the repository detect the change more reliably than mutating an object in place.
 
-Nếu hai request có thể cùng cập nhật workflow state, unit test state transition không đủ. Cần concurrency test để xác minh lost update, version hoặc quy tắc xử lý xung đột. Không lưu một quy trình nghiệp vụ quan trọng duy nhất trong session nếu cần durability và consistency mạnh.
+If two requests can update the workflow state concurrently, unit testing the state transition is not enough. You need concurrency tests to verify lost updates, versioning, or conflict-handling rules. Do not store the sole copy of a critical business process in the session if strong durability and consistency are required.
 
-## 13. Kiểm thử lỗi và exception mapping
+## 13. Testing errors and exception mapping
 
-Service unit test nên kiểm tra các lỗi nghiệp vụ như:
+Service unit tests should verify business errors such as:
 
-- Cart hoặc workflow không tồn tại.
-- User không sở hữu tài nguyên.
-- Input không hợp lệ.
-- Trạng thái hiện tại không cho phép chuyển bước.
-- Version conflict ở repository nghiệp vụ.
+- Cart or workflow does not exist.
+- User does not own the resource.
+- Invalid input.
+- Current state does not allow the transition.
+- Version conflict in the business repository.
 
-Controller test kiểm tra exception được ánh xạ thành HTTP status/body phù hợp qua `@ControllerAdvice`. Filter test kiểm tra lỗi authentication/authorization. Session repository integration test kiểm tra lỗi Redis/JDBC, serialization hoặc timeout.
+Controller tests verify that exceptions are mapped to appropriate HTTP statuses/bodies via `@ControllerAdvice`. Filter tests verify authentication/authorization errors. Session repository integration tests verify Redis/JDBC failures, serialization errors, or timeouts.
 
-Không chuyển lỗi datastore thành “session không tồn tại” nếu chưa xác minh repository trả `null`/empty theo contract. Lỗi kết nối Redis/JDBC khác với session hết hạn. Trong unit test service, mock repository có thể phát exception để kiểm tra service không nuốt lỗi; trong integration test, mô phỏng datastore outage để kiểm tra error handling của toàn đường request.
+Do not turn datastore errors into "session does not exist" unless you have verified that the repository returns `null`/empty according to its contract. A Redis/JDBC connection error is different from an expired session. In service unit tests, a mock repository can throw an exception to verify the service does not swallow errors; in integration tests, simulate a datastore outage to check error handling across the full request path.
 
-## 14. Dùng `@Transactional` trong test đúng phạm vi
+## 14. Using `@Transactional` in tests within the right scope
 
-`@Transactional` trên test thường rollback các thay đổi trong database transaction do test quản lý. Nó không tự rollback Redis, message broker, file hoặc side effect bên ngoài transaction.
+`@Transactional` on a test normally rolls back changes within the database transaction managed by the test. It does not automatically roll back Redis, message brokers, files, or side effects outside the transaction.
 
-Vì vậy:
+Therefore:
 
-- Unit test mock repository không cần `@Transactional`.
-- JPA repository test có thể dùng transaction rollback nếu phù hợp.
-- Spring Session Redis test cần xóa session/key tạo ra hoặc dùng namespace test riêng.
-- JDBC session test phải xác minh transaction manager/schema và cleanup đúng bảng.
-- Nếu service gọi nhiều resource, không giả định rollback một database sẽ đảo ngược mọi side effect.
+- Unit tests with mocked repositories do not need `@Transactional`.
+- JPA repository tests can use transaction rollback when appropriate.
+- Spring Session Redis tests must delete the sessions/keys created or use a dedicated test namespace.
+- JDBC session tests must verify the transaction manager/schema and clean up the right tables.
+- If a service calls multiple resources, do not assume rolling back one database reverses every side effect.
 
-Không dựa vào `@Transactional` để cleanup Spring Session Redis. Dùng session ID được tạo trong test và gọi repository delete, hoặc tạo keyspace/namespace riêng cho test run.
+Do not rely on `@Transactional` to clean up Spring Session Redis. Use the session ID created in the test and call repository delete, or create an isolated keyspace/namespace per test run.
 
-## 15. Kiểm thử song song và tránh dữ liệu test dùng chung
+## 15. Parallel testing and avoiding shared test data
 
-Khi JUnit chạy test song song, test có thể đụng cùng session ID, user ID hoặc Redis namespace nếu fixture cố định. Điều đó tạo flaky tests và khiến một test xóa session của test khác.
+When JUnit runs tests in parallel, tests can collide on the same session ID, user ID, or Redis namespace if fixtures are hardcoded. That creates flaky tests and causes one test to delete another test's session.
 
-Thực hành tốt:
+Best practices:
 
-1. Tạo UUID riêng cho cart, user test hoặc session mỗi test.
-2. Dùng namespace Redis riêng theo test suite/build run nếu cần.
-3. Cleanup session/key sau test, kể cả khi assertion thất bại.
-4. Không dùng chung `MockHttpSession` mutable giữa test methods.
-5. Không dựa vào thứ tự chạy test.
-6. Khi test concurrency, dùng barrier/latch để điều phối rõ thời điểm đọc và ghi.
-7. Phân biệt lỗi do race thực tế với nhiễu do fixture dùng chung.
+1. Generate a unique UUID for the cart, test user, or session per test.
+2. Use a separate Redis namespace per test suite/build run if needed.
+3. Clean up sessions/keys after the test, even if an assertion fails.
+4. Do not share mutable `MockHttpSession` instances across test methods.
+5. Do not depend on test execution order.
+6. When testing concurrency, use barriers/latches to explicitly coordinate read and write timing.
+7. Distinguish real race-condition failures from interference caused by shared fixtures.
 
-Nếu test cần chứng minh hai request cùng session, chỉ chia sẻ cookie/session fixture trong test đó. Các test khác phải dùng session độc lập.
+If a test needs to prove two requests share the same session, share the cookie/session fixture only within that test. All other tests must use independent sessions.
 
-## 16. Kiểm thử security mà vẫn không cần Redis
+## 16. Testing security while still avoiding Redis
 
-Spring Security filter chain có thể được kiểm thử với MockMvc và mock service. `@WithMockUser`, request postprocessor `user(...)` và `csrf()` giúp tạo authentication/CSRF state cho test. Các test này có thể dùng Spring Security filters thật nhưng không cần Spring Session Redis nếu mục tiêu chỉ là xác minh authorization/CSRF.
+The Spring Security filter chain can be tested with MockMvc and mocked services. `@WithMockUser`, the `user(...)` request post-processor, and `csrf()` help create authentication/CSRF state for tests. These tests can run real Spring Security filters without needing Spring Session Redis if the goal is only to verify authorization/CSRF.
 
-Ví dụ ma trận:
+Example matrix:
 
-| Request | Cấu hình | Kết quả mong đợi |
+| Request | Configuration | Expected result |
 |---|---|---|
-| GET protected endpoint anonymous | Filters bật | Redirect login hoặc 401 theo entry point |
-| POST không có CSRF token | User đã xác thực, CSRF bật | 403 |
-| POST có CSRF token | User có quyền | Controller được gọi |
-| POST user thiếu authority | CSRF hợp lệ | 403 từ authorization layer |
-| POST user hợp lệ | CSRF hợp lệ | Service được gọi đúng một lần |
-| Request không có session attribute cần thiết | User hợp lệ | Lỗi input/session context được ánh xạ theo policy |
+| GET protected endpoint anonymously | Filters enabled | Redirect to login or 401 depending on entry point |
+| POST without CSRF token | Authenticated user, CSRF enabled | 403 |
+| POST with CSRF token | Authorized user | Controller is invoked |
+| POST by user lacking authority | Valid CSRF | 403 from authorization layer |
+| POST by valid user | Valid CSRF | Service is invoked exactly once |
+| Request missing required session attribute | Valid user | Input/session context error mapped per policy |
 
-Mock authentication không chứng minh OIDC login flow hoặc `SecurityContext` được persist qua Spring Session. Nó chỉ cung cấp authentication cho request test. Nếu cần kiểm tra session-based login persistence, thực hiện integration test qua login flow/cookie với repository thật.
+Mock authentication does not prove the OIDC login flow or that `SecurityContext` is persisted through Spring Session. It only provides authentication for the test request. If you need to verify session-based login persistence, write an integration test through the login flow/cookie with a real repository.
 
-## 17. Những điều không nên assert trong unit test nghiệp vụ
+## 17. Things you should not assert in business unit tests
 
-Unit test service không nên kiểm tra:
+Service unit tests should not check:
 
-- Session cookie tên gì hoặc có `HttpOnly` không.
-- Filter nào chạy trước filter nào.
-- Redis TTL có đúng 30 phút không.
-- `SessionExpiredEvent` có được phát không.
-- Session ID có đổi sau login không.
-- Request từ instance B có đọc session của instance A không.
-- Spring Security có khôi phục `SecurityContext` từ cookie không.
+- What the session cookie is named or whether it has `HttpOnly`.
+- Which filter runs before which filter.
+- Whether the Redis TTL is exactly 30 minutes.
+- Whether `SessionExpiredEvent` is published.
+- Whether the session ID changes after login.
+- Whether a request on instance B reads instance A's session.
+- Whether Spring Security restores `SecurityContext` from a cookie.
 
-Đó là hành vi của web/security/session infrastructure. Nếu đưa các assertion này vào unit test service, test sẽ phải dựng sai tầng hoặc mock quá nhiều đến mức không còn xác minh được hành vi thật.
+Those are behaviors of the web/security/session infrastructure. Putting these assertions into service unit tests forces the test to set up the wrong layer or mock so heavily that it no longer verifies real behavior.
 
-Ngược lại, integration test session không nên lặp lại mọi nhánh tính toán nghiệp vụ. Hãy kiểm tra một số luồng tích hợp đại diện và giữ toàn bộ ma trận quy tắc trong unit tests nhanh.
+Conversely, session integration tests should not repeat every branch of business calculation. Test a few representative integration flows and keep the full rule matrix in fast unit tests.
 
-## 18. Ma trận lựa chọn test theo mục tiêu
+## 18. Test selection matrix by goal
 
-| Mục tiêu | Công cụ/annotation | Khởi động datastore? | Chạy filter chain? |
+| Goal | Tool/annotation | Start datastore? | Run filter chain? |
 |---|---|---:|---:|
-| Quy tắc domain | JUnit, AssertJ | Không | Không |
-| Service và repository port | JUnit, Mockito | Không | Không |
-| Controller mapping | `MockMvcBuilders.standaloneSetup` | Không | Không |
-| MVC slice | `@WebMvcTest` | Không | Tùy cấu hình |
-| Security authorization/CSRF | MockMvc + Spring Security test | Không nhất thiết | Có |
-| Spring Session repository contract | `@SpringBootTest` hoặc test cấu hình repository | Có, Redis/JDBC test | Không nhất thiết |
-| Cookie và `SessionRepositoryFilter` | `@SpringBootTest` + MockMvc | Có | Có |
-| Nhiều instance chia sẻ session | Hai app nodes + Redis/JDBC chung | Có | Có |
-| TTL/expiration events | Repository integration test | Có | Không nhất thiết |
-| Race condition session | Concurrent integration test | Có | Tùy mục tiêu |
+| Domain rules | JUnit, AssertJ | No | No |
+| Service and repository port | JUnit, Mockito | No | No |
+| Controller mapping | `MockMvcBuilders.standaloneSetup` | No | No |
+| MVC slice | `@WebMvcTest` | No | Depends on configuration |
+| Security authorization/CSRF | MockMvc + Spring Security test | Not necessarily | Yes |
+| Spring Session repository contract | `@SpringBootTest` or repository test configuration | Yes, test Redis/JDBC | Not necessarily |
+| Cookie and `SessionRepositoryFilter` | `@SpringBootTest` + MockMvc | Yes | Yes |
+| Multiple instances sharing sessions | Two app nodes + shared Redis/JDBC | Yes | Yes |
+| TTL/expiration events | Repository integration test | Yes | Not necessarily |
+| Session race conditions | Concurrent integration test | Yes | Depends on goal |
 
-Một test suite cân bằng thường có nhiều unit test, một số MVC/security slice tests và ít hơn các integration tests chạy với Redis/JDBC. Cấu trúc này vừa giữ phản hồi nhanh vừa xác minh được các ranh giới hạ tầng quan trọng.
+A balanced test suite typically has many unit tests, several MVC/security slice tests, and fewer integration tests running against Redis/JDBC. This structure keeps feedback fast while verifying critical infrastructure boundaries.
 
-## 19. Lỗi thường gặp và cách khắc phục
+## 19. Common mistakes and how to fix them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Unit test cần khởi động Redis | Service phụ thuộc trực tiếp `SessionRepository` hoặc `HttpSession` | Chuyển session lookup ra web/session adapter; truyền context thuần vào service |
-| Test service thất bại vì SecurityContext rỗng | Service đọc `SecurityContextHolder` tĩnh | Truyền user ID/principal đã ánh xạ qua tham số service |
-| Test `MockHttpSession` pass nhưng production mất session | Test không chạy Spring Session filter/repository thật | Thêm integration test qua cookie với Redis/JDBC |
-| `addFilters=false` làm test pass nhưng endpoint production bị 403 | Test đã bỏ security filters | Thêm security test với filters bật và CSRF/user postprocessor |
-| `@Transactional` không dọn Redis | Redis không tham gia JDBC transaction của test | Xóa session/key tường minh hoặc dùng namespace test riêng |
-| Controller test phải dựng quá nhiều bean | Dùng full application context cho mapping đơn giản | Dùng standalone MockMvc hoặc `@WebMvcTest` |
-| Integration test chậm và khó xác định lỗi | Trộn unit, security, Redis và business assertions trong một test | Tách test theo ranh giới và mục tiêu |
-| Test song song xóa session của nhau | Dùng chung session ID/namespace | Dùng UUID riêng, namespace riêng và cleanup |
-| Test không xác minh session cookie | Truyền `.session(mockSession)` ở mọi request | Lấy cookie từ response rồi gửi lại trong request tiếp theo |
-| Test security dùng `user()` nhưng tưởng đã test login | Mock user bypasses authentication flow | Test OIDC/form login riêng nếu cần xác minh authentication protocol |
+| Unit test needs to start Redis | Service depends directly on `SessionRepository` or `HttpSession` | Move session lookup to a web/session adapter; pass plain context to the service |
+| Service test fails due to empty SecurityContext | Service reads `SecurityContextHolder` statically | Pass the mapped user ID/principal as a service parameter |
+| `MockHttpSession` test passes but production loses sessions | Test does not run the real Spring Session filter/repository | Add a cookie-based integration test with Redis/JDBC |
+| `addFilters=false` makes tests pass but production endpoint returns 403 | Test skipped security filters | Add security tests with filters enabled and CSRF/user post-processors |
+| `@Transactional` does not clean up Redis | Redis does not participate in the test's JDBC transaction | Delete sessions/keys explicitly or use a dedicated test namespace |
+| Controller test instantiates too many beans | Using full application context for simple mappings | Use standalone MockMvc or `@WebMvcTest` |
+| Integration tests are slow and hard to diagnose | Mixing unit, security, Redis, and business assertions in one test | Separate tests by boundary and goal |
+| Parallel tests delete each other's sessions | Sharing session ID/namespace | Use unique UUIDs, isolated namespaces, and cleanup |
+| Test does not verify the session cookie | Passing `.session(mockSession)` on every request | Extract the cookie from the response and send it in the next request |
+| Security test uses `user()` and assumes login is tested | Mock user bypasses the authentication flow | Test OIDC/form login separately if you need to verify the authentication protocol |
 
-## 20. Quy trình tổ chức test cho ứng dụng Spring Session
+## 20. Workflow for organizing tests in a Spring Session application
 
-Khi xây hoặc bảo trì ứng dụng Servlet dùng Spring Session, có thể tổ chức theo thứ tự:
+When building or maintaining a Servlet application using Spring Session, you can organize testing in this order:
 
-1. Đưa quy tắc nghiệp vụ vào domain/service không phụ thuộc Servlet API hoặc session repository.
-2. Truyền user ID, session-derived context và command vào service qua kiểu dữ liệu rõ ràng.
-3. Viết unit tests cho thành công, validation, ownership, state transition và business errors bằng JUnit/Mockito.
-4. Viết controller tests để xác minh request mapping, validation, `Principal`, `@SessionAttribute` và response DTO.
-5. Viết security tests riêng với filters bật để kiểm tra authentication, authorization và CSRF.
-6. Viết repository integration tests với Redis/JDBC để kiểm tra create/find/save/delete, serialization và TTL.
-7. Viết HTTP integration tests qua cookie để xác minh `SessionRepositoryFilter` và session persistence giữa các request.
-8. Nếu triển khai nhiều instance, gửi request liên tiếp tới các node khác nhau bằng cùng cookie.
-9. Dùng namespace/user/session ID riêng và cleanup rõ ràng để test có thể chạy song song.
-10. Chỉ dùng full `@SpringBootTest` khi cần xác minh wiring hoặc tương tác nhiều thành phần; không dùng nó cho mọi quy tắc service.
+1. Put business rules in a domain/service that does not depend on the Servlet API or session repository.
+2. Pass the user ID, session-derived context, and commands to the service using explicit data types.
+3. Write unit tests for success, validation, ownership, state transitions, and business errors with JUnit/Mockito.
+4. Write controller tests to verify request mapping, validation, `Principal`, `@SessionAttribute`, and response DTOs.
+5. Write separate security tests with filters enabled to check authentication, authorization, and CSRF.
+6. Write repository integration tests with Redis/JDBC to check create/find/save/delete, serialization, and TTL.
+7. Write HTTP integration tests via cookies to verify `SessionRepositoryFilter` and session persistence across requests.
+8. If deploying multiple instances, send consecutive requests to different nodes using the same cookie.
+9. Use isolated namespaces/users/session IDs and explicit cleanup so tests can run in parallel.
+10. Use full `@SpringBootTest` only when you need to verify wiring or multi-component interactions; do not use it for every service rule.
 
-Kiểm thử logic nghiệp vụ độc lập với filter và kho phiên không làm giảm độ bao phủ hệ thống; nó đặt mỗi assertion vào đúng tầng. Service được test nhanh bằng dữ liệu thuần và mock repository nghiệp vụ, controller được test bằng MockMvc, security filters được test với filter chain bật, còn Spring Session Redis/JDBC được xác minh bằng integration tests có datastore thật. Tách rõ các tầng giúp biết chính xác lỗi nằm ở quy tắc nghiệp vụ, HTTP/security hay persistence, đồng thời giữ bộ test đủ nhanh để chạy thường xuyên.
+Testing business logic independently of filters and session stores does not reduce system coverage; it puts each assertion in the right layer. Services are tested quickly with plain data and mocked business repositories, controllers are tested with MockMvc, security filters are tested with the filter chain enabled, and Spring Session Redis/JDBC is verified by integration tests with a real datastore. Separating layers clearly helps pinpoint whether a failure lies in business rules, HTTP/security, or persistence, while keeping the test suite fast enough to run frequently.

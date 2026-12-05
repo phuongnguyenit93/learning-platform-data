@@ -1,31 +1,31 @@
-# page, slice, scroll và stream theo phiên bản hỗ trợ
+# page, slice, scroll, and stream by Supported Version
 
-Fluent query cho phép giữ cùng một điều kiện tìm kiếm nhưng chọn cách nhận kết quả phù hợp: một trang có tổng số phần tử, một lát cắt chỉ cần biết còn dữ liệu hay không, một cửa sổ tiếp nối bằng vị trí hoặc một luồng cần được đóng sau khi sử dụng.
+Fluent queries let you keep the same search criteria while choosing the right way to receive results: a page with a total element count, a slice that only checks whether more data exists, a window that resumes from a position, or a stream that must be closed after use.
 
-Bài học thuộc chương **Fluent query** của **SPRING_DATA_COMMONS**. Trọng tâm là cách dùng các abstraction dùng chung này qua repository, đồng thời nhận biết giới hạn theo phiên bản Spring Data và khả năng của từng module lưu trữ.
+This lesson belongs to the **Fluent query** chapter of **SPRING_DATA_COMMONS**. The focus is on using these shared abstractions through a repository while recognizing limits imposed by the Spring Data version and each storage module's capabilities.
 
-Không nên chọn kiểu kết quả chỉ vì API có tên quen thuộc. Mỗi lựa chọn kéo theo hợp đồng khác nhau về tổng số phần tử, điều hướng, thứ tự, chi phí truy vấn và vòng đời tài nguyên.
+You should not choose a result type merely because an API name looks familiar. Each option carries a different contract regarding total counts, navigation, ordering, query cost, and resource lifecycle.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `Page<T>`, `Slice<T>`, `Window<T>` và `Stream<T>`.
-- Dùng các terminal operation tương ứng trong fluent query khi phiên bản hỗ trợ.
-- Duyệt scroll đúng vị trí, phân biệt offset với keyset.
-- Tiêu thụ và đóng stream trong phạm vi tài nguyên hợp lệ.
-- Chọn cách đọc kết quả theo nhu cầu giao diện hoặc xử lý dữ liệu lớn.
+- Distinguish `Page<T>`, `Slice<T>`, `Window<T>`, and `Stream<T>`.
+- Use the corresponding terminal operations in a fluent query when supported by your version.
+- Traverse a scroll at the right position, distinguishing offset from keyset.
+- Consume and close a stream within a valid resource scope.
+- Choose how to read results based on UI requirements or large-data processing needs.
 
-## 1. Đặt fluent query trong ngữ cảnh repository
+## 1. Placing Fluent Queries in Repository Context
 
-Bài dùng Query by Example làm nguồn điều kiện. Giả sử `Customer` là kiểu miền được store ánh xạ hợp lệ, có các thuộc tính:
+This lesson uses Query by Example as the criteria source. Assume `Customer` is a domain type validly mapped by the store, with these properties:
 
-| Thuộc tính | Kiểu Java | Vai trò |
+| Property | Java Type | Role |
 |---|---|---|
-| `id` | `Long` | Khóa định danh duy nhất |
-| `displayName` | `String` | Tên hiển thị |
-| `active` | `Boolean` | Bộ lọc trạng thái |
-| `createdAt` | `Instant` | Khóa sắp xếp không null trong ví dụ scroll |
+| `id` | `Long` | Unique identifier key |
+| `displayName` | `String` | Display name |
+| `active` | `Boolean` | Status filter |
+| `createdAt` | `Instant` | Non-null sort key in scroll examples |
 
-Các đoạn mã giả định lớp có getter/setter và constructor không tự thêm các giá trị lọc ngoài ý muốn.
+The code snippets assume the class has getters/setters and a constructor that does not introduce unintended filter values.
 
 ~~~java
 import org.springframework.data.domain.Example;
@@ -41,7 +41,7 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Customer> example = Example.of(probe, matcher);
 ~~~
 
-Ví dụ chọn khách hàng đang hoạt động. Với ứng dụng dùng Spring Data JPA, repository có thể là:
+This example selects active customers. For an application using Spring Data JPA, the repository can be:
 
 ~~~java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -51,58 +51,58 @@ public interface CustomerRepository
 }
 ~~~
 
-`Customer` phải là entity JPA hợp lệ. Với store khác, chọn repository và ánh xạ tương ứng; không chỉ thay tên dependency rồi giả định toàn bộ hành vi giữ nguyên.
+`Customer` must be a valid JPA entity. With another store, choose the corresponding repository and mapping; do not simply swap dependencies and assume all behavior stays the same.
 
-Dạng gọi chung là:
+The general call form is:
 
 ~~~java
-repository.findBy(example, query -> /* cấu hình rồi lấy kết quả */);
+repository.findBy(example, query -> /* configure then fetch results */);
 ~~~
 
-Đối với API QBE đồng bộ, callback làm việc với `FluentQuery.FetchableFluentQuery`. Nó mô tả cách lấy kết quả cho lần thực thi đó. Đừng trả chính đối tượng fluent query ra ngoài callback để lưu lại và thực thi về sau.
+For synchronous QBE APIs, the callback works with `FluentQuery.FetchableFluentQuery`. It describes how to retrieve results for that execution. Do not return the fluent query object itself out of the callback to store and execute later.
 
-Bài này không dùng API reactive. `Stream<T>` của Java không có cùng hợp đồng với `Flux<T>` và không tự có cơ chế backpressure của Reactive Streams.
+This lesson does not use reactive APIs. Java's `Stream<T>` does not share the same contract as `Flux<T>` and does not inherently provide Reactive Streams backpressure.
 
-## 2. Bốn kiểu kết quả trả lời bốn câu hỏi khác nhau
+## 2. Four Result Types Answer Four Different Questions
 
-| Kiểu | Câu hỏi chính | Có tổng số phần tử? | Cách đi tiếp |
+| Type | Primary Question | Includes Total Element Count? | How to Continue |
 |---|---|---|---|
-| `Page<T>` | Trang này là gì trong toàn bộ tập kết quả? | Có | `Pageable` của trang kế tiếp hoặc số trang |
-| `Slice<T>` | Lấy một phần kết quả; còn phần sau không? | Không yêu cầu tổng số | `nextPageable()` |
-| `Window<T>` | Lấy một cửa sổ từ một vị trí tiếp nối | Không | `ScrollPosition` lấy từ phần tử trong cửa sổ |
-| `Stream<T>` | Tiêu thụ lần lượt kết quả trong một phạm vi xử lý | Không | Duyệt luồng đến khi kết thúc hoặc dừng |
+| `Page<T>` | Where does this page sit within the entire result set? | Yes | Next page's `Pageable` or page number |
+| `Slice<T>` | Fetch a portion of results; is there a next portion? | Does not require total count | `nextPageable()` |
+| `Window<T>` | Fetch a window starting from a continuation position | No | `ScrollPosition` obtained from an element in the window |
+| `Stream<T>` | Consume results sequentially inside a processing scope | No | Iterate the stream until completion or early stop |
 
-`Page` kế thừa `Slice`, nhưng việc gán một `Page` vào biến kiểu `Slice` không loại bỏ truy vấn đếm đã được thực hiện.
+`Page` extends `Slice`, but assigning a `Page` to a `Slice`-typed variable does not eliminate a count query that was already executed.
 
-`Window` là kết quả của scrolling, không phải một số trang được đổi tên. `Stream` là một đối tượng cần quản lý vòng đời, không phải danh sách có thể giữ lại tùy ý.
+`Window` is the result of scrolling, not a renamed page number. `Stream` is an object requiring lifecycle management, not a list that can be retained arbitrarily.
 
-## 3. Kiểm tra hỗ trợ theo phiên bản ở đúng lớp
+## 3. Checking Version Support at the Right Layer
 
-Không có một kết luận chung kiểu “Spring Data hỗ trợ phân trang nên mọi fluent query đều có đủ page, slice, scroll và stream”.
+There is no blanket conclusion like “Spring Data supports pagination, so every fluent query has `page`, `slice`, `scroll`, and `stream`”.
 
-Cần phân biệt ba mức:
+Three levels must be distinguished:
 
-1. **API đang biên dịch:** `FetchableFluentQuery` của phiên bản dependency có phương thức cần gọi không?
-2. **Implementation của module:** module store có triển khai phương thức và tối ưu tương ứng không?
-3. **Khả năng thực thi:** loại truy vấn, ánh xạ, driver và store có đáp ứng cách đọc đó không?
+1. **Compile-time API:** Does `FetchableFluentQuery` in your dependency version have the method you want to call?
+2. **Module implementation:** Does the store module implement that method and its corresponding optimizations?
+3. **Runtime capability:** Do the query type, mapping, driver, and store support that read pattern?
 
-Các API `page(Pageable)` và `stream()` có trong các dòng fluent query sớm hơn; `scroll(ScrollPosition)`, khả năng `limit(int)` và terminal operation `slice(Pageable)` cần được kiểm tra riêng ở phiên bản đang dùng. Việc `Slice` hoặc `Window` tồn tại trong dependency không chứng minh callback fluent query của phiên bản đó có terminal operation tương ứng.
+APIs like `page(Pageable)` and `stream()` appeared in earlier fluent query releases; `scroll(ScrollPosition)`, `limit(int)`, and the `slice(Pageable)` terminal operation must be checked specifically in the version you use. The mere existence of `Slice` or `Window` in your dependencies does not prove that version's fluent query callback exposes the matching terminal operation.
 
-Bảng kiểm tra khi áp dụng:
+Checklist when applying these operations:
 
-| Muốn dùng | Chữ ký cần xác nhận trong fluent API | Hỗ trợ cần xác nhận thêm |
+| Intended Feature | Signature to Confirm in Fluent API | Additional Support to Confirm |
 |---|---|---|
-| Page | `page(Pageable)` | Truy vấn dữ liệu, cách tính tổng |
-| Slice | `slice(Pageable)` | Cách triển khai có tránh count hay chỉ ủy quyền sang page |
-| Scroll | `scroll(ScrollPosition)` | Loại vị trí được hỗ trợ và cách tạo cửa sổ |
-| Giới hạn cửa sổ | `limit(int)` | Implementation có áp dụng giới hạn ở store không |
-| Stream | `stream()` | Cách đọc, tài nguyên và cấu hình driver |
+| Page | `page(Pageable)` | Data query and how total count is computed |
+| Slice | `slice(Pageable)` | Whether implementation avoids count or delegates to page |
+| Scroll | `scroll(ScrollPosition)` | Supported position kinds and how windows are built |
+| Window limit | `limit(int)` | Whether implementation applies the limit in the store |
+| Stream | `stream()` | Reading strategy, resources, and driver settings |
 
-Khi đối chiếu phiên bản, xem mục `Since` của **đúng artifact đang dùng**, rồi kiểm tra khả năng của module cùng dòng phiên bản. Đừng dùng Javadoc của một dòng mới để khẳng định mã sẽ biên dịch trên một dòng cũ.
+When checking versions, inspect the `Since` metadata of **the exact artifact in use**, then verify the module's capabilities in that same version line. Do not use Javadoc from a newer release line to assert that code will compile on an older line.
 
-Các ví dụ `slice`, `scroll` và `limit` trong bài chỉ áp dụng khi đủ các điều kiện này. Nếu phương thức chưa tồn tại, hãy chọn API repository được phiên bản đó hỗ trợ hoặc nâng cấp đồng bộ các dependency Spring Data. Tránh chép riêng một interface mới vào dự án cũ để “bổ sung” phương thức.
+The `slice`, `scroll`, and `limit` examples in this lesson apply only when these conditions are met. If a method does not yet exist, choose a repository API supported by that version or upgrade Spring Data dependencies together. Avoid copying a new interface manually into an older project to “patch in” missing methods.
 
-## 4. page: khi cần tổng số phần tử và tổng số trang
+## 4. page: When Total Elements and Total Pages Are Needed
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -122,12 +122,12 @@ Page<Customer> page = repository.findBy(
 );
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Số trang bắt đầu từ `0`.
-- Kích thước trang là `20`.
-- `createdAt` xác định thứ tự chính, `id` phân biệt các bản ghi trùng thời điểm.
-- Kết quả có nội dung trang và thông tin về toàn bộ tập kết quả.
+- Page numbering starts at `0`.
+- Page size is `20`.
+- `createdAt` defines the primary order, and `id` distinguishes records with identical timestamps.
+- The result provides both the page content and information about the entire result set.
 
 ~~~java
 long totalElements = page.getTotalElements();
@@ -135,25 +135,25 @@ int totalPages = page.getTotalPages();
 boolean hasNext = page.hasNext();
 ~~~
 
-### 4.1. Chi phí của tổng số phần tử
+### 4.1. Cost of Total Element Count
 
-Để cung cấp tổng số, implementation có thể phải thực hiện thêm truy vấn đếm. Một số trường hợp có thể suy ra tổng từ nội dung trả về và bỏ qua count. Vì vậy, không khẳng định rằng mọi lời gọi `page` luôn chạy đúng hai câu truy vấn.
+To supply the total count, the implementation may need to run an additional count query. Some cases can infer the total from the returned content and skip the count. Therefore, do not assert that every `page` call always executes exactly two queries.
 
-Tuy nhiên, nếu giao diện cần hiển thị “1.234 kết quả, 62 trang”, chi phí tính tổng là một phần của yêu cầu. Hãy đánh giá chi phí đó với điều kiện lọc và chỉ mục thực tế.
+Still, if the UI must display “1,234 results, 62 pages”, the cost of computing the total is part of the requirement. Evaluate that cost against your actual filter criteria and indexes.
 
-### 4.2. Trang sâu và dữ liệu đang thay đổi
+### 4.2. Deep Pages and Changing Data
 
-Phân trang theo offset có thể phải bỏ qua nhiều bản ghi trước khi trả trang ở xa. Chỉ giảm kích thước trang không giải quyết hoàn toàn chi phí offset sâu.
+Offset-based pagination may have to skip many records before returning a distant page. Simply reducing the page size does not fully solve deep-offset cost.
 
-Nếu dữ liệu được thêm hoặc xóa giữa hai lần lấy trang, vị trí các bản ghi có thể thay đổi. Một thứ tự có khóa duy nhất giúp xác định thứ tự trên tập dữ liệu cố định, nhưng không tạo snapshot xuyên suốt nhiều request.
+If records are inserted or deleted between two page fetches, record positions can shift. Ordering with a unique key makes order deterministic on a fixed dataset, but does not create a snapshot across multiple requests.
 
-### 4.3. Đặt sort rõ ràng trong Pageable
+### 4.3. Placing Sort Explicitly in Pageable
 
-Khi dùng `page` hoặc `slice`, các ví dụ đặt thứ tự ngay trong `Pageable`. Nếu đồng thời dùng `sortBy(...)`, hãy kiểm tra quy tắc kết hợp hoặc ưu tiên của phiên bản API; không tự giả định hai nguồn sort sẽ được nối theo ý muốn.
+When using `page` or `slice`, the examples place ordering directly inside `Pageable`. If you also call `sortBy(...)`, check the combination or precedence rules of your API version; do not assume two sort sources will be merged as you expect.
 
-## 5. slice: khi chỉ cần biết còn kết quả hay không
+## 5. slice: When You Only Need to Know Whether More Results Exist
 
-Nếu phiên bản và module hỗ trợ terminal operation tương ứng:
+When supported by the version and module's terminal operation:
 
 ~~~java
 import org.springframework.data.domain.Slice;
@@ -166,17 +166,17 @@ Slice<Customer> slice = repository.findBy(
 boolean hasNext = slice.hasNext();
 ~~~
 
-`Slice` cung cấp nội dung và khả năng điều hướng, nhưng không có hợp đồng cung cấp `getTotalElements()` hoặc `getTotalPages()`.
+`Slice` provides content and navigation capability, without promising `getTotalElements()` or `getTotalPages()`.
 
-Nó phù hợp với nút “Tải thêm”, danh sách có “Trang sau”, hoặc luồng giao diện không cần biết toàn bộ có bao nhiêu bản ghi.
+It fits “Load more” buttons, lists with a “Next page” control, or UI flows that do not need to know the total record count.
 
-### 5.1. Không suy ra tối ưu chỉ từ kiểu trả về
+### 5.1. Do Not Infer Optimization Solely from Return Type
 
-Một implementation chuyên biệt có thể đọc tối đa `pageSize + 1` bản ghi để xác định `hasNext`, rồi chỉ trả tối đa `pageSize` phần tử.
+A specialized implementation can read up to `pageSize + 1` records to determine `hasNext`, and then return at most `pageSize` elements.
 
-Đó là một chiến lược phổ biến, không phải bằng chứng rằng mọi lời gọi trả `Slice` đều tránh count. Một phương thức mặc định hoặc adapter có thể triển khai slice bằng cách dùng page.
+That is a common strategy, not proof that every call returning `Slice` avoids counting. A default method or adapter may implement slice by delegating to page.
 
-Ví dụ sau vẫn tạo page trước:
+The following example still creates a page first:
 
 ~~~java
 Slice<Customer> result = repository.findBy(
@@ -185,9 +185,9 @@ Slice<Customer> result = repository.findBy(
 );
 ~~~
 
-Kiểu biến `Slice<Customer>` không thay đổi cách truy vấn đã thực thi. Nếu mục tiêu là tránh count, cần dùng terminal operation và implementation phù hợp, rồi xác nhận bằng hành vi truy vấn thực tế.
+The variable type `Slice<Customer>` does not alter how the query was executed. If the goal is avoiding a count, use the appropriate terminal operation and implementation, and confirm with actual query behavior.
 
-### 5.2. Lấy lát cắt kế tiếp
+### 5.2. Fetching the Next Slice
 
 ~~~java
 if (slice.hasNext()) {
@@ -196,17 +196,17 @@ if (slice.hasNext()) {
         query -> query.slice(slice.nextPageable())
     );
 
-    // Dùng next.getContent() cho lượt tải tiếp theo.
+    // Use next.getContent() for the next load.
 }
 ~~~
 
-Ví dụ giả định `slice` ban đầu không bị gán lại trong phạm vi lambda. Nếu viết vòng lặp cập nhật biến slice, cần tạo biến cục bộ effectively final cho `Pageable` trước mỗi callback.
+This example assumes the initial `slice` is not reassigned within the lambda's scope. If writing a loop that updates the slice variable, store `Pageable` in an effectively final local variable before each callback.
 
-Slice vẫn có thể sử dụng offset. Vì vậy, nó giải quyết nhu cầu không cần tổng số, nhưng không mặc nhiên loại bỏ mọi hạn chế của offset sâu.
+A slice can still use offsets. Therefore, it removes the need for a total count, but does not inherently eliminate all limitations of deep offsets.
 
-## 6. scroll: đọc theo từng cửa sổ và vị trí tiếp nối
+## 6. scroll: Reading by Windows and Continuation Positions
 
-Khi API hỗ trợ, `scroll` trả về `Window<T>`. Mỗi cửa sổ chứa một nhóm kết quả và cho phép lấy vị trí tiếp nối từ phần tử đã đọc.
+When supported by the API, `scroll` returns `Window<T>`. Each window contains a batch of results and lets you obtain the continuation position from a read element.
 
 ~~~java
 import org.springframework.data.domain.ScrollPosition;
@@ -225,29 +225,29 @@ Window<Customer> window = repository.findBy(
 );
 ~~~
 
-Ở đây `limit(100)` mô tả kích thước tối đa mong muốn cho một cửa sổ trong implementation hỗ trợ cách dùng này. Nó không phải số thứ tự trang và không giới hạn tổng số phần tử của toàn bộ vòng duyệt.
+Here `limit(100)` specifies the desired maximum size for one window in implementations supporting this usage. It is not a page number and does not cap the total number of elements across the entire traversal loop.
 
-Một implementation có thể đọc thêm dữ liệu để xác định `hasNext`. Không suy ra số hàng store đã đọc chỉ từ `window.size()`.
+An implementation may read extra data to determine `hasNext`. Do not infer the exact number of rows read by the store from `window.size()` alone.
 
-### 6.1. Vị trí là điểm tiếp tục, không phải số trang
+### 6.1. A Position Is a Continuation Point, Not a Page Number
 
-Điểm quan trọng của scrolling là **vị trí được loại trừ**: lần tiếp theo bắt đầu sau vị trí đã cung cấp.
+The key characteristic of scrolling is **exclusive positioning**: the next fetch starts after the provided position.
 
-Để bắt đầu từ trước phần tử đầu tiên với offset scrolling, dùng:
+To start before the first element with offset scrolling, use:
 
 ~~~java
 ScrollPosition initial = ScrollPosition.offset();
 ~~~
 
-Không thay tùy tiện bằng:
+Do not arbitrarily substitute:
 
 ~~~java
 ScrollPosition afterOffsetZero = ScrollPosition.offset(0L);
 ~~~
 
-Hai giá trị không cùng nghĩa. `offset()` là vị trí ban đầu; `offset(0L)` biểu diễn vị trí của phần tử tại offset 0 và lượt đọc tiếp bắt đầu sau vị trí đó. Dùng giá trị thứ hai như điểm khởi đầu có thể bỏ qua phần tử đầu tiên.
+These two values do not mean the same thing. `offset()` is the initial position; `offset(0L)` represents the position of the element at offset 0, so the next read starts after that position. Using the second as a starting point can skip the first element.
 
-### 6.2. Lấy vị trí sau phần tử cuối cùng đã xử lý
+### 6.2. Getting the Position After the Last Processed Element
 
 ~~~java
 if (!window.isEmpty() && window.hasNext()) {
@@ -264,27 +264,27 @@ if (!window.isEmpty() && window.hasNext()) {
 }
 ~~~
 
-`positionAt(...)` nhận chỉ số phần tử trong cửa sổ. Không gọi `positionAt(window.size())`, vì chỉ số đó nằm ngoài danh sách.
+`positionAt(...)` takes the index of an element in the window. Do not call `positionAt(window.size())`, as that index is out of bounds.
 
-Không tự cộng một kích thước batch vào vị trí nếu API đã cung cấp vị trí từ kết quả. Cách tính đó vừa dễ lệch một phần tử, vừa không phù hợp với keyset.
+Do not manually add a batch size to a position when the API already provides positions from results. Manual arithmetic is prone to off-by-one errors and does not work for keysets.
 
-## 7. Offset scrolling và keyset scrolling
+## 7. Offset Scrolling and Keyset Scrolling
 
-### 7.1. Offset scrolling
+### 7.1. Offset Scrolling
 
-Offset scrolling tiếp tục theo số phần tử đã đi qua. Nó dễ hiểu nhưng store vẫn có thể phải xử lý phần dữ liệu đứng trước vị trí cần đọc.
+Offset scrolling resumes based on the number of elements already traversed. It is simple to understand, but the store may still have to scan through preceding data before reaching the target position.
 
 ~~~java
 ScrollPosition position = ScrollPosition.offset();
 ~~~
 
-Ưu điểm là mô hình vị trí đơn giản. Hạn chế là chi phí có thể tăng khi đi sâu, và việc thêm/xóa dữ liệu trước vị trí hiện tại có thể làm thay đổi phần tử được gặp ở lượt sau.
+The advantage is a simple position model. The drawback is that cost can grow as you go deeper, and insertions or deletions before the current position can shift which elements appear on the next fetch.
 
-Một `Window` sử dụng offset không tự có đặc tính hiệu năng của keyset chỉ vì tên API là scroll.
+A `Window` using offset does not automatically gain keyset performance characteristics just because the API is called scroll.
 
-### 7.2. Keyset scrolling
+### 7.2. Keyset Scrolling
 
-Keyset scrolling tiếp tục dựa trên giá trị các khóa sắp xếp của phần tử trước đó.
+Keyset scrolling resumes based on the sort key values of the preceding element.
 
 ~~~java
 Window<Customer> firstWindow = repository.findBy(
@@ -296,13 +296,13 @@ Window<Customer> firstWindow = repository.findBy(
 );
 ~~~
 
-Với thứ tự:
+With the order:
 
 ~~~text
 createdAt ASC, id ASC
 ~~~
 
-ý tưởng tiếp tục theo hướng tiến có thể hình dung là:
+the forward continuation idea can be pictured as:
 
 ~~~text
 createdAt > lastCreatedAt
@@ -310,28 +310,28 @@ OR
 (createdAt = lastCreatedAt AND id > lastId)
 ~~~
 
-Đây là mô tả ý tưởng với hai khóa tăng dần, không phải câu truy vấn được bảo đảm sinh ra. Sort giảm dần, sort hỗn hợp và cách store xử lý từng kiểu dữ liệu cần cách diễn giải tương ứng.
+This is a conceptual description for two ascending keys, not a guaranteed generated query. Descending sorts, mixed sorts, and how a store handles each data type require corresponding interpretations.
 
-Keyset có thể giúp tránh phải bỏ qua toàn bộ các hàng trước offset, khi store và chỉ mục phù hợp. Nó không phải cam kết rằng mọi truy vấn keyset đều nhanh bất kể điều kiện lọc.
+Keysets can help avoid skipping all rows preceding an offset when the store and indexes align. It is not a promise that every keyset query is fast regardless of filter predicates.
 
-### 7.3. Điều kiện để dùng keyset đáng tin cậy
+### 7.3. Conditions for Reliable Keyset Scrolling
 
-Cần chú ý:
+Pay attention to:
 
-- **Thứ tự xác định:** có khóa phân biệt các bản ghi trùng giá trị sort chính. Ví dụ dùng `id` sau `createdAt`.
-- **Giá trị sort không null:** keyset cần so sánh các giá trị khóa; trường nullable có thể không được hỗ trợ hoặc không cho hành vi mong muốn.
-- **Khả năng lấy khóa:** các thuộc tính cần tạo vị trí phải có sẵn trong kết quả theo yêu cầu của implementation.
-- **Chỉ mục phù hợp:** đánh giá đồng thời điều kiện lọc và chuỗi khóa sắp xếp.
-- **Khóa ít thay đổi:** nếu khóa sort bị sửa trong khi duyệt, bản ghi có thể di chuyển qua ranh giới đã đọc.
-- **Store hỗ trợ loại vị trí:** có `scroll` không đồng nghĩa mọi module hỗ trợ cả offset và keyset.
+- **Deterministic ordering:** Include a key that distinguishes records with equal primary sort values, such as `id` after `createdAt`.
+- **Non-null sort values:** Keysets need to compare key values; nullable fields may not be supported or may not behave as expected.
+- **Key availability:** Properties needed to construct the position must be present in the results as required by the implementation.
+- **Appropriate indexes:** Evaluate both the filter criteria and the sequence of sort keys together.
+- **Infrequently mutated keys:** If a sort key is modified during traversal, a record may move across the read boundary.
+- **Store support for the position kind:** Having `scroll` does not mean every module supports both offset and keyset.
 
-Một số implementation bổ sung định danh vào thứ tự keyset. Dù vậy, khai báo rõ thứ tự nghiệp vụ và khóa phân biệt trong mã giúp hợp đồng dễ hiểu hơn.
+Some implementations append an identifier to the keyset order automatically. Even so, explicitly declaring the business order and tie-breaker key in code makes the contract easier to understand.
 
-Không dùng một trường nullable như `displayName` làm khóa keyset mà chưa có chính sách dữ liệu và hỗ trợ store phù hợp.
+Do not use a nullable field such as `displayName` as a keyset key without an appropriate data policy and store support.
 
-## 8. Vòng lặp scroll đúng và dễ kiểm tra
+## 8. A Correct and Testable Scroll Loop
 
-Đoạn mã sau minh họa đọc khách hàng đang hoạt động theo batch. Nó giả định phiên bản và store hỗ trợ `sortBy`, `limit` và keyset scrolling.
+The following snippet illustrates reading active customers in batches. It assumes the version and store support `sortBy`, `limit`, and keyset scrolling.
 
 ~~~java
 import java.util.function.Consumer;
@@ -351,7 +351,7 @@ public void visitCustomers(
     ScrollPosition position = ScrollPosition.keyset();
 
     while (true) {
-        // Lambda cần biến cục bộ không bị gán lại.
+        // Lambda requires an effectively final local variable.
         ScrollPosition currentPosition = position;
 
         Window<Customer> window = repository.findBy(
@@ -379,46 +379,46 @@ public void visitCustomers(
 }
 ~~~
 
-Có bốn quyết định quan trọng trong vòng lặp:
+There are four important decisions in this loop:
 
-1. Mọi lượt dùng cùng bộ lọc và cùng thứ tự.
-2. Xử lý cửa sổ trước khi chuyển vị trí.
-3. Không lấy vị trí từ cửa sổ rỗng.
-4. Chỉ cập nhật vị trí khi còn lượt tiếp theo.
+1. Every iteration uses the same filter and the same order.
+2. Process the window before advancing the position.
+3. Never read a position from an empty window.
+4. Only update the position when a next iteration exists.
 
-Nếu mỗi vòng lại dùng `ScrollPosition.keyset()`, truy vấn sẽ bắt đầu lại thay vì tiếp tục, có thể tạo vòng lặp đọc lặp dữ liệu.
+If every iteration reused `ScrollPosition.keyset()`, the query would restart from the beginning rather than continuing, potentially creating an infinite loop reading duplicate data.
 
-Nếu cần offset scrolling, điểm bắt đầu có thể đổi thành `ScrollPosition.offset()` khi implementation hỗ trợ; phần tiếp tục vẫn nên dùng vị trí lấy từ cửa sổ.
+If offset scrolling is needed, the starting point can be changed to `ScrollPosition.offset()` when supported by the implementation; subsequent iterations should still use the position obtained from the window.
 
-### 8.1. Scroll không tự cung cấp snapshot
+### 8.1. Scroll Does Not Automatically Provide a Snapshot
 
-Giữ cùng thứ tự không đóng băng tập dữ liệu. Trong lúc duyệt, dữ liệu có thể được tạo, xóa hoặc sửa.
+Keeping the same sort order does not freeze the dataset. During traversal, records can be created, deleted, or updated.
 
-Ví dụ, nếu `createdAt` thực tế được cho phép sửa, một bản ghi có thể di chuyển sang phía trước hoặc phía sau vị trí đã đọc. Offset cũng chịu tác động khi số phần tử phía trước thay đổi.
+For instance, if `createdAt` can actually be modified, a record could move ahead of or behind the read boundary. Offset scrolling is also affected when the count of preceding elements changes.
 
-Với tác vụ yêu cầu một tập dữ liệu xác định, cần thiết kế thêm chính sách nhất quán: mốc chặn thời gian, tập định danh cố định, snapshot hoặc giao dịch phù hợp với store và quy mô tác vụ. Một mốc thời gian đơn lẻ cũng không giải quyết mọi trường hợp sửa dữ liệu; nó phải phù hợp với cách dữ liệu được cập nhật.
+For jobs requiring a fixed dataset, design an explicit consistency policy: a cutoff timestamp, a fixed set of identifiers, a snapshot, or transactions suited to the store and job scale. A single timestamp cutoff does not solve every update case either; it must match how data is updated.
 
-### 8.2. Checkpoint phải đi cùng kết quả xử lý
+### 8.2. Checkpoints Must Align with Processing Outcomes
 
-Nếu dùng scroll cho xử lý nền và lưu checkpoint:
+If using scroll for background processing and saving checkpoints:
 
-- Lưu sau khi đã xử lý thành công phần dữ liệu tương ứng.
-- Khi khởi động lại, dùng cùng bộ lọc và cùng thứ tự.
-- Thiết kế xử lý lặp an toàn nếu có thể xảy ra lỗi giữa việc xử lý và ghi checkpoint.
+- Save after successfully processing the corresponding chunk of data.
+- On restart, reuse the same filter and the same order.
+- Design idempotent or safe-to-repeat processing in case a failure occurs between processing and writing the checkpoint.
 
-Scroll chỉ cung cấp cơ chế điều hướng. Nó không tạo cam kết “mỗi bản ghi được xử lý đúng một lần” cho các tác động bên ngoài.
+Scroll only provides a navigation mechanism. It does not guarantee “exactly-once processing per record” for external side effects.
 
-### 8.3. Vị trí nội bộ không phải hợp đồng token công khai sẵn có
+### 8.3. Internal Positions Are Not Ready-Made Public Token Contracts
 
-Không coi `ScrollPosition.toString()` là định dạng token API ổn định.
+Do not treat `ScrollPosition.toString()` as a stable API token format.
 
-Nếu giao diện cần truyền continuation token giữa nhiều request, ứng dụng phải xác định cách mã hóa vị trí, hướng duyệt, bộ lọc, thứ tự và phiên bản token. Khi người dùng thay bộ lọc hoặc thứ tự, vị trí cũ có thể không còn ý nghĩa.
+If a UI needs to pass a continuation token across multiple requests, the application must define how to encode the position, direction, filter, sort order, and token version. When a user changes the filter or sort order, an old position may no longer be meaningful.
 
-## 9. Projection và khóa sắp xếp khi scroll
+## 9. Projections and Sort Keys When Scrolling
 
-Fluent query có thể chọn kiểu kết quả bằng `as(...)` nếu module hỗ trợ projection tương ứng.
+A fluent query can choose a result type with `as(...)` if the module supports that projection.
 
-Ví dụ projection có đủ các trường cần thiết:
+Example of a projection containing all necessary fields:
 
 ~~~java
 import java.time.Instant;
@@ -441,15 +441,15 @@ Window<CustomerRow> rows = repository.findBy(
 );
 ~~~
 
-Ví dụ giả định implementation hỗ trợ kết hợp interface projection với keyset scroll và ánh xạ được các thuộc tính trên.
+This example assumes the implementation supports combining an interface projection with keyset scrolling and can map the properties above.
 
-Nếu bỏ `createdAt` hoặc `id` khỏi kết quả, module có thể không tạo được vị trí tiếp nối tùy cách triển khai. Vì vậy, tối ưu projection phải đi cùng yêu cầu tạo keyset; không chỉ giữ các trường nhìn thấy trên giao diện.
+If `createdAt` or `id` is omitted from the result, the module may be unable to construct a continuation position depending on the implementation. Therefore, optimizing projections must align with keyset construction requirements rather than keeping only fields visible in the UI.
 
-Projection cũng không tự chứng minh rằng store chỉ đọc đúng những cột hoặc trường được khai báo. Hãy kiểm tra cách module ánh xạ và thực thi.
+A projection also does not prove that the store reads only the declared columns or fields. Check how the module maps and executes the query.
 
-## 10. stream: tiêu thụ trong phạm vi tài nguyên hợp lệ
+## 10. stream: Consuming Within a Valid Resource Scope
 
-Khi terminal operation được hỗ trợ:
+When the terminal operation is supported:
 
 ~~~java
 import java.util.stream.Stream;
@@ -462,13 +462,13 @@ try (Stream<Customer> rows = repository.findBy(
 }
 ~~~
 
-`Stream` có thể được gắn với tài nguyên store như cursor hoặc kết quả truy vấn đang mở. Vì vậy, dùng try-with-resources là cách thể hiện rõ trách nhiệm đóng luồng, kể cả khi có ngoại lệ.
+`Stream` may be backed by store resources such as an open cursor or query result. Therefore, using try-with-resources makes the responsibility to close the stream explicit, even if an exception occurs.
 
-Các ví dụ giả định `handleCustomer` là hàm xử lý của ứng dụng. Không giữ tham chiếu tới stream để dùng sau khi khối try đã kết thúc.
+These examples assume `handleCustomer` is an application handler method. Do not retain a reference to the stream for use after the try block finishes.
 
-### 10.1. Giao dịch phải bao trùm lúc tiêu thụ, khi store yêu cầu
+### 10.1. Transactions Must Enclose Consumption When Required by the Store
 
-Với một ứng dụng JPA có truy vấn stream dựa trên tài nguyên persistence, cách đặt phạm vi thường là:
+In a JPA application where a stream query relies on persistence resources, the typical scoping pattern is:
 
 ~~~java
 import java.util.function.Consumer;
@@ -502,49 +502,49 @@ public void processActiveCustomers(Consumer<Customer> sink) {
 }
 ~~~
 
-Đoạn mã nằm trong một Spring bean và cần được gọi theo cơ chế áp dụng giao dịch của ứng dụng, thường qua Spring proxy. Chỉ thêm annotation rồi tự gọi nội bộ không phải lúc nào cũng mở được giao dịch mới.
+This code resides inside a Spring bean and must be invoked through the application's transaction mechanism, usually via a Spring proxy. Simply adding the annotation and calling it internally on `this` does not always open a new transaction.
 
-Phạm vi giao dịch trong ví dụ bao trùm cả việc tạo stream và tiêu thụ nó. Nếu hàm chỉ trả stream ra ngoài rồi kết thúc giao dịch, caller có thể duyệt khi tài nguyên cần thiết đã đóng.
+The transaction scope in this example covers both creating and consuming the stream. If a method merely returns the stream and ends the transaction, the caller may iterate after required resources have already closed.
 
-Yêu cầu cụ thể khác nhau theo module. Với store khác JPA, cần xác định cách mở/đóng cursor và phạm vi đọc tương ứng thay vì sao chép mọi cấu hình giao dịch.
+Exact requirements vary by module. For stores other than JPA, determine how cursors are opened/closed and what read scope applies instead of copying every transaction setting blindly.
 
-### 10.2. Trả Stream ra ngoài cần một hợp đồng vòng đời rõ ràng
+### 10.2. Returning a Stream Requires an Explicit Lifecycle Contract
 
-Một phương thức trả `Stream<Customer>` có thể là thiết kế hợp lệ nếu caller biết rõ:
+A method returning `Stream<Customer>` can be a valid design if callers clearly understand:
 
-- Ai giữ phạm vi tài nguyên hoặc giao dịch cần thiết?
-- Ai tiêu thụ dữ liệu?
-- Ai đóng stream khi hoàn tất, dừng sớm hoặc gặp lỗi?
+- Who holds the required resource or transaction scope?
+- Who consumes the data?
+- Who closes the stream upon completion, early termination, or error?
 
-Nếu các câu trả lời không rõ, xử lý bên trong service thường dễ kiểm soát hơn.
+If those answers are unclear, consuming inside the service is usually easier to control.
 
-Không trả stream vào response JSON và kỳ vọng framework tự duy trì cursor, giao dịch và xử lý lỗi theo đúng ý ứng dụng.
+Do not return a stream as a JSON response expecting the framework to keep cursors, transactions, and error handling alive the way your application needs.
 
-### 10.3. Stream không đồng nghĩa bộ nhớ hằng số
+### 10.3. Stream Does Not Mean Constant Memory
 
-API Java trả stream không tự bảo đảm store hoặc driver gửi dữ liệu từng phần nhỏ.
+A Java API returning a stream does not automatically guarantee that the store or driver delivers data in small chunks.
 
-Hành vi phụ thuộc:
+Actual behavior depends on:
 
-- Driver và cấu hình fetch size.
-- Implementation của module.
-- Cách store cung cấp kết quả.
-- Việc entity có được giữ trong persistence context không.
-- Các thao tác tiếp theo trên stream.
+- The driver and fetch size configuration.
+- The module's implementation.
+- How the store serves results.
+- Whether entities are retained in a persistence context.
+- Downstream operations applied to the stream.
 
-Ví dụ:
+For example:
 
 ~~~java
 List<Customer> allRows = rows.collect(Collectors.toList());
 ~~~
 
-lại tập hợp toàn bộ dữ liệu vào bộ nhớ ứng dụng. Một số thao tác như `sorted()` trên Java Stream cũng có thể cần giữ nhiều phần tử trước khi trả kết quả.
+collects the entire dataset back into application memory. Some operations such as `sorted()` on a Java `Stream` may also need to buffer many elements before emitting results.
 
-Nếu mục tiêu là giảm bộ nhớ, hãy chọn đúng adapter, projection và cách tiêu thụ. Với entity được quản lý trong JPA, cần đánh giá cả persistence context; đóng stream không biến toàn bộ quá trình thành đọc thuần không giữ trạng thái.
+If the goal is reducing memory footprint, choose the right adapter, projection, and consumption pattern. With managed entities in JPA, evaluate the persistence context as well; closing the stream does not turn the entire process into a stateless read.
 
-### 10.4. Giới hạn ở query khác giới hạn ở Java Stream
+### 10.4. Query-Level Limit Differs from Java Stream Limit
 
-Hai biểu thức sau không có cùng cam kết thực thi:
+These two expressions do not share the same execution guarantees:
 
 ~~~java
 query.limit(100).stream()
@@ -554,132 +554,132 @@ query.limit(100).stream()
 query.stream().limit(100)
 ~~~
 
-Biểu thức thứ nhất yêu cầu giới hạn ở fluent query, khi API và implementation hỗ trợ. Biểu thức thứ hai giới hạn số phần tử được Java Stream chuyển tới bước sau; nó không chứng minh truy vấn gốc đã mang giới hạn tại store.
+The first requests a limit on the fluent query when supported by the API and implementation. The second limits how many elements the Java `Stream` forwards downstream; it does not prove the underlying query carried a limit at the store.
 
-Dù dừng sớm bằng `limit`, `findFirst` hoặc một thao tác khác, stream vẫn cần được đóng. Terminal operation không tự thay thế trách nhiệm gọi `close()` trên stream tài nguyên.
+Even when stopping early with `limit`, `findFirst`, or another short-circuiting operation, the stream still needs to be closed. A terminal operation does not replace the responsibility to call `close()` on a resource-backed stream.
 
-### 10.5. Không tự biến stream store thành xử lý song song
+### 10.5. Do Not Turn a Store Stream into Parallel Processing
 
-Gọi `parallel()` không biến driver hoặc persistence context thành tài nguyên an toàn cho nhiều luồng.
+Calling `parallel()` does not make a driver or persistence context thread-safe.
 
-Nếu cần xử lý song song, hãy thiết kế ranh giới tách dữ liệu và tác vụ rõ ràng, chẳng hạn đọc từng batch thành dữ liệu độc lập rồi giao cho cơ chế xử lý phù hợp. Đừng chia sẻ một stream gắn với phiên truy cập store và các entity đang được quản lý giữa các luồng một cách mặc định.
+If parallel processing is needed, design clear boundaries separating data fetching and work execution—for example, reading independent batches of detached data and dispatching them to an appropriate executor. Do not share a single stream bound to a store session and managed entities across threads by default.
 
-## 11. Chọn phương án theo nhu cầu
+## 11. Choosing an Approach by Requirement
 
-| Nhu cầu | Lựa chọn thường phù hợp | Điều cần xác nhận |
+| Requirement | Typical Choice | What to Verify |
 |---|---|---|
-| Bảng quản trị hiển thị tổng số và số trang | `page` | Chi phí count, thứ tự và offset sâu |
-| Nút “Tải thêm”, không cần tổng số | `slice` | Terminal operation có trong phiên bản, implementation tránh count nếu đó là mục tiêu |
-| Xử lý nhiều batch và cần tiếp tục từ vị trí | `scroll` | Hỗ trợ loại vị trí, khóa sort, checkpoint và dữ liệu thay đổi |
-| Đọc tuần tự trong một phạm vi xử lý | `stream` | Cursor, giao dịch, đóng tài nguyên, driver và bộ nhớ |
-| Chỉ cần một số lượng nhỏ tối đa | `limit` kết hợp terminal phù hợp | API và implementation hỗ trợ giới hạn tại store |
-| Cần tiêu thụ bất đồng bộ có backpressure | API reactive phù hợp | Module reactive và hợp đồng đọc tương ứng |
+| Admin table showing total count and page count | `page` | Count cost, sort order, and deep offsets |
+| “Load more” button, no total count needed | `slice` | Terminal operation exists in version; implementation avoids count if that is the goal |
+| Multi-batch processing needing continuation from a position | `scroll` | Support for position kind, sort keys, checkpoints, and mutating data |
+| Sequential reading inside one processing scope | `stream` | Cursor, transaction, resource closing, driver, and memory |
+| Only a small bounded number of results needed | `limit` with suitable terminal operation | API and implementation support for store-level limiting |
+| Asynchronous consumption with backpressure | Appropriate reactive API | Reactive module and corresponding read contract |
 
-Những cặp lựa chọn dễ nhầm:
+Commonly confused pairs:
 
-- **Slice và keyset scroll:** cùng không cần tổng số, nhưng slice có thể vẫn dùng offset; keyset dùng giá trị khóa để tiếp tục.
-- **Scroll và stream:** scroll thường trả từng cửa sổ có vị trí; stream cung cấp luồng tiêu thụ với vòng đời tài nguyên cần kiểm soát.
-- **Page và slice:** page có thêm tổng số; đổi kiểu biến không làm mất chi phí tính tổng.
-- **Stream và danh sách:** stream có thể lười và giữ tài nguyên; danh sách thường đã có toàn bộ nội dung trong bộ nhớ.
+- **Slice vs. keyset scroll:** Both avoid requiring a total count, yet a slice may still use offsets, whereas keyset uses key values to continue.
+- **Scroll vs. stream:** Scroll returns positioned windows; stream supplies a consumption pipeline whose resource lifecycle must be managed.
+- **Page vs. slice:** Page includes a total count; changing the variable type does not remove the cost of computing that total.
+- **Stream vs. list:** A stream may be lazy and hold open resources; a list typically already holds all content in memory.
 
-## 12. Khi phiên bản chưa hỗ trợ một terminal operation
+## 12. When a Version Does Not Yet Support a Terminal Operation
 
-### 12.1. Chưa có slice trong callback fluent query
+### 12.1. No slice in the Fluent Query Callback
 
-Có thể chọn API repository khác mà phiên bản và module hỗ trợ trả `Slice`, nếu nó diễn đạt đúng điều kiện cần tìm.
+You can pick another repository API supported by your version and module that returns `Slice`, provided it expresses the needed criteria accurately.
 
-Dùng `page` rồi xem nó như `Slice` chỉ là một cách dùng kiểu kết quả. Không coi đó là cách đảm bảo bỏ count.
+Using `page` and treating it as a `Slice` is only a typing choice. Do not treat it as a guarantee of skipping the count query.
 
-Nếu tự thiết kế truy vấn đọc thêm một phần tử, phải xử lý đúng giới hạn, offset, thứ tự và `hasNext`. Đây là một truy vấn riêng cần được duy trì, không phải thao tác đổi kiểu đơn giản.
+If you manually design a query reading one extra element, you must handle limits, offsets, sorting, and `hasNext` properly. That is a custom query to maintain, not a simple type change.
 
-### 12.2. Chưa có scroll hoặc không hỗ trợ keyset
+### 12.2. No scroll or No Keyset Support
 
-Có thể dùng phân trang hoặc batch theo API được module hỗ trợ. Nhưng cần chấp nhận và đo đặc tính của cách đọc đó, đặc biệt ở offset sâu.
+You can use pagination or batching through APIs supported by the module. However, accept and measure the characteristics of that read pattern, especially at deep offsets.
 
-Nếu yêu cầu là keyset, phải triển khai hoặc sử dụng truy vấn có điều kiện tiếp nối theo khóa. Không truyền số trang vào một token rồi gọi đó là keyset.
+If keyset behavior is required, implement or use a query with key-based continuation predicates. Do not stuff a page number into a token and call it a keyset.
 
-### 12.3. Có Stream nhưng implementation không đọc dần như mong muốn
+### 12.3. Stream Exists, but Implementation Does Not Stream Incrementally as Desired
 
-Nếu driver hoặc adapter vẫn tải lượng dữ liệu quá lớn, cân nhắc:
+If the driver or adapter still loads excessive data, consider:
 
-- Cấu hình đọc phù hợp với driver.
-- Giảm kích thước dữ liệu qua projection được hỗ trợ.
-- Đọc theo các cửa sổ hoặc batch có giới hạn rõ.
-- Đổi cơ chế truy vấn nếu API hiện tại không cung cấp cách tiêu thụ cần thiết.
+- Configuring appropriate fetch behavior on the driver.
+- Shrinking payload size through supported projections.
+- Reading in bounded windows or batches.
+- Switching query mechanisms if the current API does not provide the needed consumption pattern.
 
-Không khẳng định giải pháp đúng chỉ từ việc kiểu trả về là `Stream`.
+Do not conclude a solution is efficient merely because the return type is `Stream`.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể gặp | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không biên dịch được `slice(...)` | Phiên bản fluent API chưa có phương thức | Kiểm tra artifact và chọn API tương thích |
-| Có phương thức nhưng thực thi báo không hỗ trợ | Module hoặc loại truy vấn chưa triển khai khả năng đó | Xác nhận hỗ trợ ở store, chọn cơ chế khác |
-| Dùng slice nhưng vẫn thấy count | Implementation ủy quyền sang page hoặc đang gọi page | Kiểm tra terminal operation và truy vấn thực tế |
-| Scroll bỏ qua phần tử đầu | Dùng `offset(0)` như vị trí ban đầu | Dùng `ScrollPosition.offset()` để bắt đầu |
-| Scroll đọc lặp batch đầu | Khởi tạo lại vị trí mỗi vòng | Lấy vị trí từ cửa sổ vừa xử lý |
-| Lỗi chỉ số khi lấy vị trí | Dùng `positionAt(size())` hoặc cửa sổ rỗng | Kiểm tra rỗng và dùng chỉ số hợp lệ |
-| Keyset không tiếp tục được | Thiếu khóa sort trong kết quả hoặc khóa null | Rà soát dữ liệu, projection và hỗ trợ module |
-| Kết quả giữa các lượt bị lặp hoặc thiếu | Sort không xác định hoặc dữ liệu thay đổi | Thêm khóa phân biệt, thiết kế chính sách nhất quán |
-| Stream báo tài nguyên đã đóng | Tiêu thụ ngoài phạm vi phiên/giao dịch cần thiết | Bao trùm lúc tiêu thụ bằng phạm vi phù hợp |
-| Dùng stream nhưng vẫn nhiều bộ nhớ | Driver tải nhiều, context giữ entity hoặc collect toàn bộ | Kiểm tra toàn bộ đường đọc và cách tiêu thụ |
-| Dừng đọc sớm nhưng tài nguyên còn giữ | Chưa đóng stream | Dùng try-with-resources |
-| Export chậm dù mỗi batch nhỏ | Count, offset sâu, thiếu chỉ mục hoặc xử lý từng bản ghi tốn kém | Đo truy vấn và phần xử lý riêng |
+| `slice(...)` fails to compile | Fluent API version lacks that method | Check artifacts and choose a compatible API |
+| Method exists, but runtime throws unsupported error | Module or query kind has not implemented that capability | Verify store support and pick another mechanism |
+| Using slice, yet count still runs | Implementation delegates to page or `page` is being called | Inspect terminal operation and actual queries |
+| Scroll skips the first element | Passed `offset(0)` as the initial position | Use `ScrollPosition.offset()` to begin |
+| Scroll repeatedly reads the first batch | Reinitialized position on every loop iteration | Extract position from the window just processed |
+| Index error when retrieving position | Called `positionAt(size())` or used an empty window | Check emptiness and pass a valid index |
+| Keyset fails to continue | Missing sort keys in result or null keys | Review data, projection, and module support |
+| Results duplicate or skip across batches | Non-deterministic sort or mutating data | Add tie-breaker key and design consistency policy |
+| Stream reports closed resource | Consumed outside required session/transaction scope | Enclose consumption in the proper scope |
+| Using stream, yet memory usage remains high | Driver preloads too much, context retains entities, or full `collect` | Inspect the entire read path and consumption logic |
+| Stopped reading early, yet resources remain held | Stream was never closed | Use try-with-resources |
+| Export is slow despite small batches | Count, deep offset, missing indexes, or costly per-record processing | Measure query execution and processing separately |
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-### 14.1. Chuẩn bị dữ liệu có ranh giới rõ
+### 14.1. Prepare Data with Clear Boundaries
 
-Tạo 7 khách hàng có `id` duy nhất và `createdAt` không null. Trong đó có 5 khách hàng đang hoạt động. Đặt ít nhất hai người có cùng `createdAt` để kiểm tra vai trò của khóa `id`.
+Create 7 customers with unique `id` and non-null `createdAt`, of which 5 are active. Give at least two active customers the exact same `createdAt` to test the role of the `id` key.
 
-Dùng cùng một `Example` chọn `active = true` và cùng thứ tự:
+Use the same `Example` selecting `active = true` and the same sort order:
 
 ~~~text
 createdAt ASC, id ASC
 ~~~
 
-Kích thước mỗi lần đọc là `2`.
+Set each read size to `2`.
 
-### 14.2. Kiểm tra page
+### 14.2. Verify page
 
-- Đọc trang đầu và xác nhận tối đa 2 phần tử.
-- Xác nhận tổng số phần tử là 5 trên tập dữ liệu cố định.
-- Xác nhận số trang là 3.
-- Quan sát truy vấn dữ liệu và việc count có thực sự được gọi không.
+- Read the first page and verify at most 2 elements.
+- Verify the total element count is 5 on the fixed dataset.
+- Verify the total page count is 3.
+- Observe the data query and whether a count query is actually executed.
 
-Không viết kỳ vọng “luôn có hai câu truy vấn” nếu implementation có tối ưu bỏ count trong một số trường hợp.
+Do not write an expectation of “always two queries” if the implementation optimizes away the count in certain cases.
 
-### 14.3. Kiểm tra slice khi được hỗ trợ
+### 14.3. Verify slice When Supported
 
-- Đọc lần lượt các lát cắt với kích thước 2.
-- Kỳ vọng nội dung có số phần tử lần lượt là 2, 2 và 1.
-- Kỳ vọng `hasNext` lần lượt là true, true và false.
-- Quan sát implementation có thực hiện count hay không.
+- Read slices sequentially with size 2.
+- Expect content sizes of 2, 2, and 1 respectively.
+- Expect `hasNext` to be `true`, `true`, and `false` respectively.
+- Observe whether the implementation runs a count query.
 
-### 14.4. Kiểm tra offset và keyset scroll
+### 14.4. Verify offset and keyset scroll
 
-- Với offset, bắt đầu bằng `ScrollPosition.offset()`.
-- Với keyset, bắt đầu bằng `ScrollPosition.keyset()`, nếu store hỗ trợ.
-- Tiếp tục bằng vị trí phần tử cuối cửa sổ vừa xử lý.
-- Trên tập dữ liệu không thay đổi, xác nhận cả 5 định danh được gặp, không lặp và không thiếu.
-- Chạy một tình huống sai có chủ đích với `offset(0)` để quan sát khác biệt so với vị trí ban đầu.
-- Nếu dùng projection, thử kiểm tra yêu cầu về các khóa tạo vị trí.
+- For offset, start with `ScrollPosition.offset()`.
+- For keyset, start with `ScrollPosition.keyset()`, if supported by the store.
+- Continue using the position of the last element in the window just processed.
+- On an unchanging dataset, verify all 5 identifiers are visited with no duplicates and no omissions.
+- Run an intentionally incorrect case with `offset(0)` to observe the difference from the initial position.
+- If using a projection, verify the requirements on keys needed to build positions.
 
-### 14.5. Kiểm tra stream
+### 14.5. Verify stream
 
-- Tiêu thụ 5 kết quả trong khối try-with-resources.
-- Thử dừng sớm sau 2 phần tử và xác nhận tài nguyên vẫn được đóng.
-- Thử một lỗi từ hàm xử lý để kiểm tra luồng đóng tài nguyên.
-- Với store yêu cầu phạm vi giao dịch khi đọc, xác nhận phạm vi đó bao trùm cả lúc tiêu thụ.
+- Consume all 5 results inside a try-with-resources block.
+- Try stopping early after 2 elements and confirm resources are still closed.
+- Trigger an error from the handler function to verify resource cleanup on failure.
+- For a store requiring a transaction scope during reads, confirm that scope encloses consumption.
 
-### 14.6. Ghi lại khả năng của môi trường đang dùng
+### 14.6. Record Your Environment's Capabilities
 
-| Khả năng | Phiên bản API có phương thức? | Module thực thi được? | Hành vi quan sát |
+| Capability | API Version Has Method? | Module Executes It? | Observed Behavior |
 |---|---|---|---|
-| `page` | Có/Không | Có/Không | Nội dung, tổng số, count |
-| `slice` | Có/Không | Có/Không | `hasNext`, có/không count |
-| Offset scroll | Có/Không | Có/Không | Vị trí đầu và vị trí tiếp theo |
-| Keyset scroll | Có/Không | Có/Không | Khóa sort và truy vấn tiếp nối |
-| `stream` | Có/Không | Có/Không | Phạm vi đọc, đóng tài nguyên, bộ nhớ |
+| `page` | Yes/No | Yes/No | Content, total, count |
+| `slice` | Yes/No | Yes/No | `hasNext`, count present or absent |
+| Offset scroll | Yes/No | Yes/No | Initial position and next position |
+| Keyset scroll | Yes/No | Yes/No | Sort keys and continuation query |
+| `stream` | Yes/No | Yes/No | Read scope, resource cleanup, memory |
 
-Lựa chọn đúng bắt đầu từ câu hỏi mà ứng dụng cần trả lời: cần tổng số thì dùng page; chỉ cần biết còn phần sau thì cân nhắc slice; cần các batch có vị trí tiếp nối thì đánh giá scroll; cần tiêu thụ trong một phạm vi tài nguyên thì xem xét stream. Sau đó mới đối chiếu phiên bản, implementation và store để bảo đảm cách đọc thực tế đáp ứng yêu cầu.
+Making the right choice begins with the question your application needs answered: if you need a total count, use `page`; if you only need to know whether more items follow, consider `slice`; if you need batches with continuation positions, evaluate `scroll`; if you need sequential consumption within a resource scope, consider `stream`. Only then verify the version, implementation, and store to ensure actual read behavior meets requirements.

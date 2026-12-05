@@ -1,129 +1,129 @@
-# Bổ sung bộ lọc nội dung trước khi ghi bộ nhớ
+# Adding Content Filtering Before Memory Persistence
 
-> **Chương:** Tùy biến bộ nhớ  
-> **Module:** `SPRING_AI_MEMORY_ADVISORS` — học quản lý ngữ cảnh hội thoại Spring AI với `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; thực hành lưu/truy xuất message, giới hạn cửa sổ, kết hợp Vector Store, kiểm soát riêng tư, chi phí và tính nhất quán.
+> **Chapter:** Memory Customization  
+> **Module:** `SPRING_AI_MEMORY_ADVISORS` — learning conversational context management in Spring AI with `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; practicing message storage/retrieval, window limits, Vector Store integration, privacy, cost, and consistency controls.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao phải **kiểm tra nội dung ngay trước điểm ghi bộ nhớ**, chứ không chỉ kiểm tra trước khi gửi prompt cho mô hình.
-2. Phân biệt bộ lọc dành cho câu hỏi người dùng, câu trả lời của trợ lý, thông điệp công cụ và dữ liệu metadata.
-3. Lựa chọn chính sách `ALLOW`, `REDACT`, `DROP` hoặc `REJECT` theo độ nhạy cảm và tác động đến mạch hội thoại.
-4. Viết một `ChatMemory` decorator can thiệp `add(String, List<Message>)` và ủy quyền `get`, `clear` cho memory thật.
-5. Tích hợp decorator với `MessageChatMemoryAdvisor` trong `ChatClient`; chỉ ra vì sao đặt Advisor order chưa đủ để bảo vệ mọi đường ghi.
-6. Đảm bảo bộ lọc không phá cấu trúc message, không làm mất ngữ cảnh quan trọng hoặc âm thầm bỏ các tool messages.
-7. Thiết kế phương án tương đương cho `SessionService`/Session Memory từ Spring AI 2.1 và các pipeline ghi Vector Store, transcript, summary.
-8. Kiểm thử tình huống thông thường, đồng thời, streaming, lỗi, retry, yêu cầu quên và không rò rỉ chéo tenant.
+1. Explain why content must be **inspected right before memory persistence**, not solely before sending prompts to the model.
+2. Distinguish filters for user questions, assistant replies, tool messages, and metadata.
+3. Choose between `ALLOW`, `REDACT`, `DROP`, and `REJECT` policies based on sensitivity and conversational continuity.
+4. Write a `ChatMemory` decorator intercepting `add(String, List<Message>)` while delegating `get` and `clear` to the underlying memory.
+5. Integrate the decorator with `MessageChatMemoryAdvisor` inside `ChatClient`; explain why Advisor ordering alone is insufficient to guard every write path.
+6. Ensure filtering never breaks message structure, drops critical context, or silently strips tool messages.
+7. Design equivalent approaches for `SessionService`/Session Memory in Spring AI 2.1 and pipelines writing to Vector Stores, transcripts, and summaries.
+8. Test normal paths, concurrency, streaming, errors, retries, forget requests, and zero cross-tenant leaks.
 
-**Nguyên tắc:** Không phải thông tin nào mô hình có thể đọc cũng nên trở thành ký ức được lưu lâu dài. Bộ lọc ghi bộ nhớ quyết định điều gì được giữ cho **những lượt sau**, không tự quyết định điều gì đã đi vào lời gọi model ở **lượt hiện tại**.
+**Principle:** Not everything the model reads should become long-term stored memory. A memory-write filter governs what is kept for **subsequent turns**, not by itself what went into the model call on the **current turn**.
 
-**Lưu ý phiên bản:** Các ví dụ Java chính dùng API `ChatMemory`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` của Spring AI ổn định 1.0.x–2.0.x. API Chat Memory cũ được đánh dấu deprecated từ Spring AI 2.1.0, dự kiến loại bỏ ở 3.0; dự án mới nên đánh giá Session Memory. Những API có thể khác ở milestone cũ. Hãy đối chiếu dependency, mã nguồn và Javadoc đúng phiên bản trước khi áp dụng.
+**Version note:** The main Java examples use the stable Spring AI 1.0.x–2.0.x `ChatMemory`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` APIs. Legacy Chat Memory APIs are marked deprecated as of Spring AI 2.1.0 and slated for removal in 3.0; new projects should evaluate Session Memory. APIs may differ in older milestones. Always verify against your exact dependency versions, source code, and Javadoc before applying.
 
 ---
 
-## 2. Bài toán: một câu trả lời hữu ích không có nghĩa nên được nhớ toàn bộ
+## 2. The Problem: A Helpful Answer Does Not Mean Everything Should Be Remembered
 
-Một người học hỏi trợ lý về cấu hình JDBC:
+A learner asks the assistant about JDBC configuration:
 
 ~~~text
 User:
-  "Tôi đang dùng PostgreSQL.
+  "I am using PostgreSQL.
    DATABASE_URL=jdbc:postgresql://db.internal:5432/learning
    password=DEMO_SECRET_123
-   Làm sao cấu hình Spring AI?"
+   How do I configure Spring AI?"
 
 Assistant:
-  "Bạn nên dùng datasource đã được cấu hình trên server,
-   và không đưa password thật vào ví dụ hoặc log."
+  "You should use the datasource already configured on the server,
+   and avoid putting real passwords in examples or logs."
 ~~~
 
-Trợ lý cần hiểu rằng người dùng hỏi về PostgreSQL để trả lời. Nhưng việc lưu **nguyên văn** giá trị `password` vào `ChatMemoryRepository` có thể khiến lượt sau mô hình nhìn thấy bí mật không cần thiết, hoặc đưa bí mật đó sang một Vector Store, bảng audit không phù hợp hay log debug.
+The assistant needed to see that the user asked about PostgreSQL in order to answer. However, storing the **verbatim** `password` value inside `ChatMemoryRepository` can expose an unnecessary secret to the model on future turns, or leak that secret into a Vector Store, an inappropriate audit table, or debug logs.
 
-Một bản memory an toàn hơn có thể là:
+A safer memory entry might look like:
 
 ~~~text
 User:
-  "Tôi đang dùng PostgreSQL.
-   DATABASE_URL=[ĐƯỜNG DẪN NỘI BỘ ĐÃ ẨN]
-   password=[ĐÃ ẨN]
-   Làm sao cấu hình Spring AI?"
+  "I am using PostgreSQL.
+   DATABASE_URL=[INTERNAL_URL_REDACTED]
+   password=[REDACTED]
+   How do I configure Spring AI?"
 
 Assistant:
-  "Bạn nên dùng datasource đã được cấu hình trên server,
-   và không đưa password thật vào ví dụ hoặc log."
+  "You should use the datasource already configured on the server,
+   and avoid putting real passwords in examples or logs."
 ~~~
 
-Hoặc với dữ liệu cực nhạy cảm không thể xử lý an toàn, có thể **không lưu message đó**. Nhưng việc bỏ toàn bộ message có thể làm history mất ngữ cảnh “người dùng hỏi về PostgreSQL”; khi có thể, nên giữ thông tin ít nhạy cảm ở dạng đã rút gọn và xác nhận chính sách.
+Or, for highly sensitive data that cannot be safely sanitized, you may choose **not to persist that message**. Yet dropping the entire message can strip the context “the user asked about PostgreSQL”; when feasible, keep lower-sensitivity context in redacted form according to policy.
 
-### 2.1. Ba đường dữ liệu cần phân biệt
+### 2.1. Three Data Paths to Distinguish
 
 ~~~mermaid
 flowchart LR
-    U["UserMessage mới"] --> Q["Prompt / ChatModel"]
-    U --> W["Đường ghi ChatMemory"]
+    U["New UserMessage"] --> Q["Prompt / ChatModel"]
+    U --> W["ChatMemory write path"]
     Q --> A["AssistantMessage"]
     A --> W
-    W --> F{"Bộ lọc trước ghi"}
+    W --> F{"Pre-write filter"}
     F -->|ALLOW / REDACT| M[("ChatMemoryRepository")]
-    F -->|DROP| D["Không lưu vào ChatMemory"]
-    F -->|REJECT| E["Báo lỗi / xử lý theo chính sách"]
-    M --> N["Ngữ cảnh cho lượt tiếp theo"]
+    F -->|DROP| D["Do not persist to ChatMemory"]
+    F -->|REJECT| E["Report error / handle per policy"]
+    M --> N["Context for next turns"]
 ~~~
 
-Sơ đồ chỉ nhấn mạnh điểm ghi. Trình tự thật giữa thêm user message, gọi model và ghi assistant message phụ thuộc phiên bản và Advisor. **Lọc tại `ChatMemory.add` không tự sửa câu hỏi đang gửi model hoặc lời đáp đã phát cho user.** Nếu cần ngăn bí mật rời máy chủ, phải áp dụng bộ lọc thích hợp **trước khi gửi tới provider**, ở cả request, tool payload và logging.
+The diagram highlights only the persistence checkpoint. Exact sequencing among adding the user message, calling the model, and persisting the assistant message depends on version and Advisor. **Filtering inside `ChatMemory.add` does not alter the question sent to the model or the reply already streamed to the user.** To prevent secrets from leaving your server, apply appropriate filters **before calling the provider** across requests, tool payloads, and logging.
 
-### 2.2. Mục đích của bộ lọc
+### 2.2. Purposes of Pre-Write Filtering
 
-| Nhu cầu | Cách xử lý thường gặp | Vì sao |
+| Need | Common Handling | Why |
 | --- | --- | --- |
-| Không nhớ mật khẩu, token, khóa API | Không lưu hoặc thay bằng marker an toàn. | Bí mật không nên trở lại prompt ở lượt sau. |
-| Nhớ loại DB nhưng không nhớ chuỗi kết nối thật | Tách `PostgreSQL` khỏi URL/credential. | Giữ ngữ cảnh cần thiết, giảm nguy cơ lộ secret. |
-| Không lưu dữ liệu định danh tùy chính sách | Redact hoặc lưu nhãn ít chi tiết hơn. | Giảm dữ liệu cá nhân được nhân bản. |
-| Bỏ thông điệp tool chứa dữ liệu tạm | Không ghi hoặc ghi sự kiện có metadata được phép. | Tool result thường không phải “ký ức” mặc định. |
-| Giới hạn kích thước nội dung nhớ | Cắt có ngữ nghĩa / summarize theo chính sách. | Giảm token và chi phí repository; phải giữ nguồn nếu cần kiểm toán. |
-| Chống memory poisoning | Xác minh nguồn, trạng thái, độ tin cậy; không nâng chỉ thị ngoài thành system. | Lịch sử có thể chứa prompt injection. |
-| Yêu cầu quên một chủ đề | Xóa đúng phạm vi và mọi bản dẫn xuất. | Lọc write không xóa các bản sao đã tồn tại. |
+| Never remember passwords, tokens, API keys | Omit or replace with safe markers. | Secrets must never reappear in future prompts. |
+| Remember DB vendor without real connection strings | Separate `PostgreSQL` from URL/credentials. | Preserves useful context while cutting secret exposure. |
+| Avoid storing identifying info per policy | Redact or store coarser labels. | Minimizes replicated personal data. |
+| Skip tool messages holding transient data | Omit or log events with permitted metadata only. | Tool results are rarely default “memory.” |
+| Bound remembered payload size | Semantic trimming/summarization per policy. | Lowers tokens and repository cost; retain source if audit requires. |
+| Prevent memory poisoning | Verify provenance, state, trust; never promote external text to system. | History may contain prompt injections. |
+| Forget-topic requests | Purge within scope and all derived copies. | Write filters do not erase previously stored copies. |
 
-### 2.3. Lớp ghi khác lớp trả lời
+### 2.3. The Persistence Layer Is Separate from the Response Layer
 
-Giả sử một ChatClient trả lời đúng, nhưng bước lọc ghi bộ nhớ quyết định không lưu `UserMessage` vì nó chứa bí mật. Đây không đồng nghĩa cần từ chối trả lời ngay. Tùy ứng dụng, bạn có thể tiếp tục hỗ trợ người dùng nhưng **không lưu nội dung đó cho các lượt sau**.
+Suppose `ChatClient` answers properly, yet the memory-write filter decides not to persist `UserMessage` because it contains a secret. That does not automatically mean rejecting the reply. Depending on the app, you may still assist the user while **not storing that content for future turns**.
 
-Ngược lại, nếu dữ liệu nhạy cảm nằm trong câu phản hồi của model, phải lọc `AssistantMessage` khi lưu; nếu không kiểm tra đầu ra trước khi trả cho client, bí mật **vẫn có thể đã xuất hiện trên màn hình** dù memory đã được làm sạch. Chính sách lưu memory và chính sách kiểm soát output cần hai điểm áp dụng khác nhau.
+Conversely, if sensitive data appears in the model's reply, filter `AssistantMessage` before saving; yet without output inspection before returning to the client, the secret **may still appear on screen** even after memory is sanitized. Memory-persistence policy and output-control policy require two distinct enforcement points.
 
 ---
 
-## 3. Lựa chọn vị trí lọc trong Spring AI
+## 3. Choosing Where to Filter in Spring AI
 
-### 3.1. Các điểm chặn khác nhau
+### 3.1. Different Interception Points
 
-| Điểm chặn | Có thể lọc gì? | Có tự bao phủ mọi write vào memory? |
+| Interception Point | What Can It Filter? | Covers Every Write to Memory Automatically? |
 | --- | --- | --- |
-| HTTP controller trước `ChatClient` | Câu hỏi, file upload, thông tin đầu vào. | Không: chưa có assistant/tool output. |
-| Custom Advisor chạy trước Memory Advisor | Prompt đi xuống chain, metadata request. | Không bảo đảm: memory có thể ghi response ở chiều về. |
-| Custom Advisor chạy sau model | Response đã nhận; có thể kiểm soát output theo policy. | Không bảo đảm nếu Memory Advisor ghi trước hoặc đường ghi khác. |
-| **Decorator của `ChatMemory.add(...)`** | Message người dùng/trợ lý được gửi vào chính `ChatMemory` đó. | **Có cho các lần ghi đi qua instance này**, không bao phủ writer khác đi thẳng repository. |
-| Decorator của `ChatMemoryRepository.saveAll(...)` | Toàn bộ danh sách message mà writer gửi tới repository đó. | Bao phủ caller dùng repository này, nhưng phải tránh phá logic window và trạng thái hệ thống. |
-| `SessionService` decorator (2.1+) | Message/event được append qua session service. | Có cho đường đi qua service được bọc, không bao phủ store writer trực tiếp. |
-| Worker trước `VectorStore.add(...)` | Document, summary, metadata dẫn xuất. | Chỉ bao phủ semantic indexing đi qua worker. |
+| HTTP controller before `ChatClient` | User prompt, uploaded files, inputs. | No: assistant/tool outputs do not exist yet. |
+| Custom Advisor before Memory Advisor | Outbound prompt and request metadata. | Not guaranteed: memory may write the response on the return path. |
+| Custom Advisor after model | Received response; enforces output policy. | Not guaranteed if Memory Advisor writes earlier or via another path. |
+| **Decorator on `ChatMemory.add(...)`** | User/assistant messages passed to that `ChatMemory` instance. | **Yes for writes through this instance**; misses callers writing directly to repository. |
+| Decorator on `ChatMemoryRepository.saveAll(...)` | Entire message list sent by writers to that repository. | Covers callers using this repository, but must avoid breaking windowing and state. |
+| `SessionService` decorator (2.1+) | Messages/events appended via session service. | Yes for calls through the wrapped service; misses direct store writers. |
+| Worker before `VectorStore.add(...)` | Derived documents, summaries, metadata. | Covers only semantic indexing passing through the worker. |
 
-**Khuyến nghị kiến trúc:** Nếu ứng dụng còn dùng Chat Memory cũ, một `ChatMemory` decorator có thể là điểm tập trung chính cho lọc trước lưu. Nếu có nhiều writer hoặc đường ghi khác, cần thiết kế thêm **policy chung ở tầng storage/indexing**, không tuyên bố rằng một decorator bảo vệ tất cả hệ thống.
+**Architectural recommendation:** If your app uses legacy Chat Memory, a `ChatMemory` decorator makes a clean primary choke point for pre-write filtering. When multiple writers or paths exist, enforce **shared policy at the storage/indexing layers** as well—never claim a single decorator guards the entire system.
 
-### 3.2. Vì sao order của Advisor không phải hàng rào đủ mạnh?
+### 3.2. Why Advisor Ordering Alone Is Not a Strong Enough Barrier
 
-Spring AI sắp xếp Advisor theo `getOrder()`; request đi theo order tăng dần, response quay theo chiều ngược lại. `MessageChatMemoryAdvisor` lấy history và có thể gọi `chatMemory.add(...)` ở phần trước/sau chuỗi.
+Spring AI orders Advisors by `getOrder()`; requests flow in ascending order and responses unwind in reverse. `MessageChatMemoryAdvisor` loads history and may call `chatMemory.add(...)` before and/or after the model call.
 
-Một custom Advisor làm sạch request ở `before` có thể giúp giảm dữ liệu trong prompt; nhưng:
+A custom Advisor sanitizing requests in `before` reduces sensitive data in prompts, yet:
 
-1. Nó không tự làm sạch response được mô hình sinh.
-2. Một Advisor khác có thể tạo/sửa message ở phía sau nó.
-3. Một service có thể gọi `chatMemory.add(...)` trực tiếp, không qua `ChatClient`.
-4. Retry hoặc tool loop có thể làm các điểm callback chạy nhiều lần.
-5. Luồng streaming có tình huống hủy/lỗi không đi qua callback `after` như mong đợi.
+1. It does not automatically sanitize model-generated responses.
+2. Another Advisor later in the chain could inject or alter messages.
+3. A service might call `chatMemory.add(...)` directly, bypassing `ChatClient`.
+4. Retries or tool loops can trigger callbacks multiple times.
+5. Streaming cancellations or errors may skip expected `after` callbacks.
 
-Do đó, khi mục tiêu là **chặn dữ liệu trước persistence**, cần đặt một chính sách kiểm soát **ngay trước lời gọi ghi thực sự**, ngoài những Advisor bổ trợ cho request/response.
+Therefore, when the goal is **blocking data before persistence**, enforce a control policy **immediately before the actual write call**, in addition to request/response Advisors.
 
-### 3.3. Mô hình “một chính sách, nhiều adapter”
+### 3.3. The “One Policy, Multiple Adapters” Pattern
 
 ~~~mermaid
 flowchart TD
@@ -137,78 +137,77 @@ flowchart TD
     D --> V["Vector Store"]
 ~~~
 
-Điểm chung là **cùng bộ quy tắc bảo vệ nội dung**, nhưng mỗi adapter phải hiểu đúng cấu trúc message/event, quyền user/tenant, trường metadata và tính nhất quán đặc thù của kho lưu trữ.
-
+The shared piece is **one consistent content-protection ruleset**, while each adapter understands its own message/event structures, user/tenant permissions, metadata fields, and storage consistency guarantees.
 
 ---
 
-## 4. Thiết kế một chính sách xử lý trước ghi
+## 4. Designing a Pre-Write Processing Policy
 
-### 4.1. Bốn quyết định
+### 4.1. Four Decisions
 
-| Quyết định | Hành vi | Khi nào phù hợp? | Rủi ro cần kiểm soát |
+| Decision | Behavior | When Appropriate? | Risks to Control |
 | --- | --- | --- | --- |
-| `ALLOW` | Ghi message nguyên trạng. | Nội dung đã được phép lưu, không mang dữ liệu cần chặn. | Bộ nhận diện bỏ sót dữ liệu nhạy cảm. |
-| `REDACT` | Thay dữ liệu nhạy cảm bằng marker rồi ghi bản đã xử lý. | Cần giữ bối cảnh nhưng không cần giá trị thật. | Che thiếu; vô tình thay đổi ý nghĩa hoặc cấu trúc message. |
-| `DROP` | Không ghi message hoặc một phần tử dẫn xuất. | Nội dung không cần nhớ và không an toàn để lưu. | Mất antecedent, phá cặp lượt user/assistant, gây hiểu lầm lịch sử. |
-| `REJECT` | Không ghi, trả lỗi chính sách hoặc trạng thái write failed. | Định dạng không hỗ trợ, chính sách không thể quyết định an toàn. | Có thể khiến lời gọi ChatClient thất bại nếu không có xử lý rõ. |
+| `ALLOW` | Persist message unchanged. | Content is cleared for storage with no blocked data. | Detector misses sensitive data. |
+| `REDACT` | Replace sensitive spans with markers and save sanitized copy. | Context matters, raw values do not. | Incomplete masking; accidentally altering semantics or message structure. |
+| `DROP` | Omit persisting the message or derived item. | Content is unnecessary and unsafe to store. | Missing antecedents, broken user/assistant turn pairs, confusing history. |
+| `REJECT` | Refuse to persist; throw policy error or return write-failed status. | Unsupported format or policy cannot safely decide. | Can fail the `ChatClient` call unless handled explicitly. |
 
-Trong bài toán bộ nhớ, `REJECT` nên được hiểu là **không cho phép persistence**. Nó không nhất thiết có nghĩa ứng dụng phải từ chối mọi trao đổi với người dùng; quyết định trả lời/tiếp tục là chính sách tầng ngoài. Nhưng **không** được tự chuyển sang ghi nội dung thô khi bộ lọc lỗi.
+In memory persistence, `REJECT` means **persistence is refused**. It does not necessarily mean refusing to answer the user altogether; deciding whether to respond/continue belongs to an outer layer. Never fall back to persisting raw data when a filter errors.
 
-### 4.2. Thứ tự các quy tắc
+### 4.2. Rule Evaluation Order
 
-Một pipeline trước ghi có thể là:
+A pre-write pipeline can follow this flow:
 
 ~~~mermaid
 flowchart TD
-    I["Message + authorized context"] --> A["Kiểm tra quyền và trạng thái hội thoại"]
-    A --> T["Kiểm tra kiểu message, text/media/metadata"]
-    T --> C["Phân loại dữ liệu và chính sách retention"]
-    C --> D{"Có secret, PII hoặc nội dung cấm lưu?"}
-    D -->|Không| OK["ALLOW"]
-    D -->|Có nhưng thay được| R["REDACT"]
-    D -->|Không cần giữ| DROP["DROP"]
-    D -->|Không xử lý an toàn| FAIL["REJECT_WRITE"]
-    R --> V["Kiểm tra lại dữ liệu đã làm sạch"]
-    V --> S["Ghi bản đã được phép"]
+    I["Message + authorized context"] --> A["Check permissions and conversation state"]
+    A --> T["Inspect message type, text/media/metadata"]
+    T --> C["Classify data and retention policy"]
+    C --> D{"Contains secrets, PII, or prohibited content?"}
+    D -->|No| OK["ALLOW"]
+    D -->|Yes, replaceable| R["REDACT"]
+    D -->|Not needed| DROP["DROP"]
+    D -->|Cannot handle safely| FAIL["REJECT_WRITE"]
+    R --> V["Re-verify sanitized data"]
+    V --> S["Persist permitted record"]
     OK --> S
 ~~~
 
-Đừng chỉ kiểm tra `getText()` rồi tự mặc định các phần khác không có bí mật. `Message` có thể mang metadata, media, tool calls hoặc dữ liệu cấu trúc. Đối với những loại chưa được bộ lọc hỗ trợ, chọn `REJECT` hoặc xử lý có schema riêng, **không âm thầm chuyển nguyên trạng vào repository**.
+Never inspect only `getText()` and assume everything else is clean. A `Message` can carry metadata, media, tool calls, or structured parts. For types unsupported by the filter, choose `REJECT` or handle via a dedicated schema—**never pass them into the repository uninspected**.
 
-### 4.3. Cần chính sách theo mục đích và loại nguồn
+### 4.3. Policies Tailored by Purpose and Source Type
 
-| Nguồn | Gợi ý chính sách ban đầu |
+| Source | Suggested Starting Policy |
 | --- | --- |
-| `UserMessage` văn bản | Redact email, credential, nội dung định danh theo nhu cầu; chỉ giữ phần cần cho ngữ cảnh. |
-| `AssistantMessage` văn bản | Phân loại riêng vì mô hình có thể lặp lại bí mật người dùng hoặc sinh thông tin không nên lưu. |
-| `SystemMessage` | Thường là cấu hình ứng dụng; không nên mặc định persist, cần quyền kiểm soát riêng. |
-| `ToolResponseMessage` | Xem là dữ liệu nguồn ngoài có thể chứa token, hồ sơ người dùng, output lớn; cần schema/policy rõ. |
-| Assistant message có tool calls | Lưu theo cơ chế quản lý tool events, tránh sửa text làm hỏng tham số/hợp đồng. |
-| Message có image/audio/file | Không chỉ quét text; cần phân tích media, metadata hoặc chặn lưu cho đến khi có policy. |
-| Ký ức ngữ nghĩa tóm tắt | Xử lý dữ liệu nguồn và summary trước khi tạo embedding; giữ provenance. |
+| Text `UserMessage` | Redact emails, credentials, and identifiers as required; retain only context needed. |
+| Text `AssistantMessage` | Classify separately because the model may echo user secrets or generate disallowed text. |
+| `SystemMessage` | Usually app configuration; avoid persisting by default and enforce dedicated controls. |
+| `ToolResponseMessage` | Treat as external data that may carry tokens, user records, or huge outputs; require explicit schema/policy. |
+| Assistant message with tool calls | Persist via tool-event mechanisms; avoid editing text in ways that break arguments/contracts. |
+| Message with image/audio/file | Do not scan text alone; inspect media/metadata or block persistence until covered by policy. |
+| Summarized semantic memory | Sanitize source data and summaries before generating embeddings; preserve provenance. |
 
-### 4.4. Vì sao lọc cả metadata?
+### 4.4. Why Filter Metadata Too?
 
-Ví dụ một text đã an toàn nhưng metadata còn:
+Consider safe text paired with unsafe metadata:
 
 ~~~text
-text = "Tôi đang học cấu hình JDBC"
+text = "I am learning JDBC configuration"
 metadata = {
   "raw_user_email": "student@example.invalid",
   "unredacted_connection": "jdbc:postgresql://internal-host/db"
 }
 ~~~
 
-Nếu chỉ thay text, repository có thể vẫn lưu metadata nhạy cảm. Tương tự, constructor tạo lại `UserMessage` chỉ từ text có thể **làm mất metadata hợp lệ, media và cấu trúc**. Cần kiểm soát cả hai rủi ro: rò dữ liệu và sai cấu trúc.
+Sanitizing only `text` leaves sensitive metadata persisted in the repository. Conversely, reconstructing a `UserMessage` from text alone can **drop legitimate metadata, media, and structure**. Guard against both hazards: data leaks and structural corruption.
 
-**Định nghĩa đầu ra được phép:** Không có trường nào chưa được xác minh. Với dữ liệu đa phương thức, nếu chưa có trình lọc hiểu schema, phải dừng write có kiểm soát thay vì giả vờ đã làm sạch.
+**Allowed-output definition:** no unverified fields pass through. For multimodal payloads, if no schema-aware filter exists yet, stop writes cleanly rather than pretending sanitization succeeded.
 
 ---
 
-## 5. Decorator ChatMemory: điểm chặn tại add(...)
+## 5. ChatMemory Decorator: Intercepting at `add(...)`
 
-`ChatMemory` có ba nhóm phương thức chính ở các nhánh ổn định 1.0.x/2.0.x:
+`ChatMemory` defines three core method groups in stable 1.0.x/2.0.x releases:
 
 ~~~java
 void add(String conversationId, List<Message> messages);
@@ -216,9 +215,9 @@ List<Message> get(String conversationId);
 void clear(String conversationId);
 ~~~
 
-Nó cũng có overload tiện lợi `add(String conversationId, Message message)`, được triển khai mặc định bằng cách gọi `add(conversationId, List.of(message))`. Vì thế nếu decorator override phương thức nhận `List<Message>`, nó có thể chặn cả trường hợp ghi một message qua overload mặc định.
+It also has the convenience overload `add(String conversationId, Message message)`, implemented by default as `add(conversationId, List.of(message))`. Overriding the `List<Message>` overload therefore intercepts single-message writes sent through the default overload as well.
 
-### 5.1. Hợp đồng MemoryWritePolicy
+### 5.1. The MemoryWritePolicy Contract
 
 ~~~java
 import java.util.List;
@@ -227,8 +226,8 @@ import org.springframework.ai.chat.messages.Message;
 @FunctionalInterface
 public interface MemoryWritePolicy {
 
-    // Chỉ trả về các message đã được phép đưa vào ChatMemory.
-    // Có thể throw exception để từ chối một write không an toàn.
+    // Return only messages permitted to enter ChatMemory.
+    // May throw an exception to reject an unsafe write.
     List<Message> prepare(
             String authorizedConversationId,
             List<Message> incoming
@@ -236,9 +235,9 @@ public interface MemoryWritePolicy {
 }
 ~~~
 
-Một policy có thể là pipeline gồm classification, redaction, drop và validation. Đưa `conversationId` vào policy nhằm phục vụ phạm vi chính sách; **không** coi chuỗi này tự chứng minh người gọi đã có quyền. Authorization phải được kiểm tra từ tầng service hoặc security context đáng tin.
+A policy can compose classification, redaction, dropping, and validation. Passing `conversationId` scopes the policy; **never** treat that string as proof the caller is authorized. Authorization must be enforced by a trusted service layer or security context.
 
-### 5.2. Implement FilteringChatMemory
+### 5.2. Implementing FilteringChatMemory
 
 ~~~java
 import java.util.List;
@@ -267,13 +266,13 @@ public final class FilteringChatMemory implements ChatMemory {
     ) {
         Objects.requireNonNull(messages, "messages");
 
-        // Một lượt ghi được lọc trước khi vào delegate/repository.
+        // Filter a write batch before handing off to the delegate/repository.
         List<Message> safe = List.copyOf(
                 policy.prepare(conversationId, List.copyOf(messages))
         );
 
         if (safe.isEmpty()) {
-            return; // DROP toàn bộ batch theo chính sách.
+            return; // DROP the entire batch per policy.
         }
         delegate.add(conversationId, safe);
     }
@@ -290,36 +289,36 @@ public final class FilteringChatMemory implements ChatMemory {
 }
 ~~~
 
-**Đọc code:**
+**Code walkthrough:**
 
-1. Lớp chỉ thực hiện một việc: bao lời gọi ghi của `ChatMemory`.
-2. `MemoryWritePolicy.prepare` chạy **trước** `delegate.add` nên nội dung bị loại không được chuyển xuống repository qua đường này.
-3. `List.copyOf` tạo danh sách bất biến ở mức phần tử để tránh một caller vô tình thay danh sách trong lúc xử lý. Nó **không deep-copy** nội dung bên trong message.
-4. Khi policy trả danh sách rỗng, không gọi `delegate.add`.
-5. `get` và `clear` không đổi, do delegate giữ trách nhiệm quản lý cửa sổ và backend.
+1. The class has a single responsibility: wrapping `ChatMemory` write calls.
+2. `MemoryWritePolicy.prepare` runs **before** `delegate.add`, keeping rejected content out of the repository on this path.
+3. `List.copyOf` creates an element-immutable list so callers cannot mutate the list mid-processing. It **does not deep-copy** inner message payloads.
+4. When the policy returns an empty list, `delegate.add` is skipped.
+5. `get` and `clear` pass straight through, leaving windowing and backend operations to the delegate.
 
-Bản thân decorator **không tự xử lý rollback hoặc đồng thời**, không ngăn code khác gọi repository trực tiếp, và không xóa dữ liệu tồn tại trước khi gắn filter. Nếu bắt buộc mọi đường ghi cùng áp dụng chính sách, phải enforce ở ranh giới hệ thống/bean wiring và các kho downstream.
+On its own, the decorator **does not manage rollbacks or concurrency**, cannot block direct repository calls from elsewhere, and does not sanitize pre-existing history stored before the filter was enabled. When every write path must obey the policy, enforce it at bean wiring, architectural boundaries, and downstream stores.
 
-### 5.3. Bảo toàn cấu trúc lượt
+### 5.3. Preserving Turn Structure
 
-Một batch có nhiều `Message` có thể gồm một user message, assistant message, tool calls và tool results. `policy.prepare` không nên lọc từng phần tử độc lập nếu kết quả làm mất phần tool result mà vẫn giữ tool call tương ứng, hoặc cắt giữa lượt.
+A batch of `Message`s may contain a user message, assistant message, tool calls, and tool results. `policy.prepare` must not filter items independently if doing so drops a tool result while keeping its matching tool call, or splits a turn mid-way.
 
-Có thể áp dụng:
+Appropriate tactics include:
 
-- `REDACT` giữ nguyên role và thứ tự đối với text thuần.
-- `DROP` cả một đơn vị dữ liệu/turn khi mối quan hệ bắt buộc không thể giữ.
-- `REJECT_WRITE` khi cấu trúc không được hỗ trợ.
-- Cơ chế event log với typed events khi cần giữ workflow tool đầy đủ.
+- `REDACT` preserving roles and order for plain text.
+- `DROP` an entire logical unit/turn when required links cannot remain intact.
+- `REJECT_WRITE` when a structure is unsupported.
+- Typed event logs when full tool workflows must be retained safely.
 
-`MessageWindowChatMemory.maxMessages` quản lý kích thước cửa sổ; nó không phải privacy filter và không đảm bảo mọi message cũ đã biến mất khỏi các kho khác.
+`MessageWindowChatMemory.maxMessages` bounds window size; it is not a privacy filter and does not erase old messages from other stores.
 
 ---
 
-## 6. Policy redaction cho message văn bản thuần
+## 6. A Redaction Policy for Plain-Text Messages
 
-Ví dụ sau chỉ hỗ trợ **UserMessage và AssistantMessage không chứa media, metadata hoặc tool calls**. Nó cố tình từ chối các kiểu khác để không lưu nội dung chưa kiểm tra. Chính sách này phù hợp để học API và viết test, **không phải bộ phát hiện dữ liệu nhạy cảm đầy đủ cho production**.
+The example below supports **only `UserMessage` and `AssistantMessage` with no media, metadata, or tool calls**. It intentionally rejects other types so uninspected content is never saved. This policy is suited for learning the API and writing tests, **not as a complete production sensitive-data detector**.
 
-### 6.1. Class TextOnlyRedactionPolicy
+### 6.1. The TextOnlyRedactionPolicy Class
 
 ~~~java
 import java.util.ArrayList;
@@ -401,45 +400,44 @@ public final class TextOnlyRedactionPolicy
                 .replaceAll("$1=[REDACTED]");
 
         return EMAIL.matcher(withoutSecrets)
-                .replaceAll("[EMAIL ĐÃ ẨN]");
+                .replaceAll("[EMAIL_REDACTED]");
     }
 }
 ~~~
 
-**Điều code đã thể hiện đúng:**
+**What this code gets right:**
 
-- Mỗi message được kiểm tra **trước** khi tạo bản được lưu.
-- User và assistant được xử lý riêng, bảo toàn **vai trò** trong kịch bản text-only.
-- Bản đã che thông tin được đưa vào `ChatMemory`; không ghi nguyên mật khẩu/email mà regex bắt được.
-- Loại dữ liệu chưa được hỗ trợ tạo lỗi có kiểm soát thay vì âm thầm lưu nội dung thô.
-- Regex được compile một lần; không tạo detector mới cho mỗi yêu cầu.
+- Every message is checked **before** constructing the persisted copy.
+- User and assistant messages are handled separately, preserving **roles** in text-only flows.
+- The redacted version enters `ChatMemory`; regex-matched passwords and emails are not written verbatim.
+- Unsupported structures raise controlled errors instead of silently persisting raw data.
+- Regexes are compiled once rather than per request.
 
-**Điều code chưa hứa hẹn:**
+**What this code does not promise:**
 
-- Không phát hiện mọi credential (ví dụ token không gắn nhãn, khóa trong YAML nhiều dòng, số tài khoản, PII thuộc ngôn ngữ khác).
-- Không xử lý ảnh/audio/file, metadata có cấu trúc, tool calls hoặc message system.
-- Không giữ metadata của message nguồn; chính vì vậy nó **từ chối** mọi message có metadata trước khi tạo message text mới.
-- Không cung cấp phân quyền, theo dõi retention, khả năng xóa, hay rollback giao dịch.
-- Không che thông tin trước khi gửi tới model; nó chỉ làm sạch bản ghi memory.
+- Does not catch every credential (e.g., unlabeled tokens, multi-line YAML secrets, account numbers, localized PII).
+- Does not handle images/audio/files, structured metadata, tool calls, or system messages.
+- Does not copy source metadata; that is why it **rejects** any message carrying metadata before building a new text message.
+- Provides no authorization, retention tracking, deletion, or transaction rollback.
+- Does not mask data before sending to the model; it only sanitizes memory writes.
 
-### 6.2. Bộ lọc phải kiểm tra bản đã xử lý
+### 6.2. Filters Must Verify Their Output
 
-Một regex có thể bắt `password=VALUE` nhưng bỏ lọt `Authorization: Bearer ...` hoặc secret chứa dấu cách và dòng mới. Ở production, nên kết hợp chính sách đầu vào có cấu trúc, nhận diện secret theo định dạng, phép kiểm tra lại, danh sách loại dữ liệu được phép và đánh giá có chủ đích trên dữ liệu giả lập.
+A regex may catch `password=VALUE` while missing `Authorization: Bearer ...` or secrets containing spaces and newlines. In production, combine structured input policies, format-aware secret detectors, post-redaction verification, type allowlists, and targeted evaluation on synthetic datasets.
 
-Khi detector không chắc hoặc không hỗ trợ một payload quan trọng, chọn **không lưu** hoặc **từ chối write** theo policy, thay vì tiếp tục với bản thô. Không log chuỗi secret để chứng minh filter đã tìm thấy nó.
+When a detector is uncertain or encounters an unsupported payload, **omit persistence** or **reject the write** per policy instead of persisting raw content. Never log the raw secret just to prove the filter caught it.
 
-### 6.3. Khi nào dùng DROP thay REDACT?
+### 6.3. When to Use DROP Instead of REDACT?
 
-Ví dụ một tool trả cả một access token hoặc khóa truy cập tạm. Nếu chỉ còn marker “[ĐÃ ẨN]”, thông điệp đó có thể không còn giúp gì cho hội thoại. Khi ấy `DROP` toàn bộ **đơn vị dữ liệu được xác định** có thể hợp lý hơn `REDACT`.
+Suppose a tool returns an access token or temporary credential. Replaced with `"[REDACTED]"`, that message may contribute nothing useful to the conversation. Here, `DROP`ping the **entire defined unit** can make more sense than `REDACT`.
 
-Tuy nhiên, nếu một lượt hỏi–đáp phụ thuộc message bị drop, lượt sau dễ mất ngữ cảnh. Cân nhắc thay bằng một ghi chú đã được kiểm duyệt như “Người dùng đã gửi thông tin xác thực nhưng nội dung không được lưu” — **chỉ** khi ghi chú đó phù hợp chính sách, không làm giả một lời user chưa nói và được lưu với provenance rõ ràng.
-
+However, if a follow-up turn depends on the dropped message, dropping it can break context. Consider substituting an approved system/audit note such as “The user provided credentials, which were not stored” — **only** when permitted by policy, without fabricating user speech, and with clear provenance.
 
 ---
 
-## 7. Tích hợp bộ lọc với ChatClient
+## 7. Integrating the Filter with ChatClient
 
-### 7.1. Lắp đúng instance đã được bọc
+### 7.1. Wire the Wrapped Instance Correctly
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -448,6 +446,8 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 public final class SafeMemoryClientFactory {
 
@@ -473,7 +473,7 @@ public final class SafeMemoryClientFactory {
 }
 ~~~
 
-Đường ghi:
+Write path:
 
 ~~~text
 MessageChatMemoryAdvisor
@@ -484,15 +484,15 @@ MessageChatMemoryAdvisor
             -> ChatMemoryRepository.saveAll(...)
 ~~~
 
-**Đưa đúng instance `filtered` vào Memory Advisor.** Nếu bạn đăng ký Advisor thứ hai dùng `window` trực tiếp, hoặc service gọi `repository.saveAll` mà không qua decorator, dữ liệu có thể vượt qua bộ lọc. Trong ứng dụng Spring Boot, kiểm tra bean wiring để không vô tình có cả bean memory thô và memory đã bọc được các caller sử dụng lẫn lộn.
+**Pass the `filtered` instance into the Memory Advisor.** If a second Advisor uses `window` directly, or a service calls `repository.saveAll` bypassing the decorator, unfiltered data bypasses the policy. In Spring Boot, verify bean wiring so raw and wrapped `ChatMemory` beans cannot be mixed across callers.
 
-`maxMessages(12)` giới hạn số message, không giới hạn token, thời gian lưu hay mức độ riêng tư. Giới hạn cửa sổ không thay thế redaction.
+`maxMessages(12)` bounds message count, not tokens, retention duration, or privacy. Window limits never substitute for redaction.
 
-### 7.2. Conversation ID phải được phân quyền
+### 7.2. Conversation ID Must Be Authorized
 
 ~~~java
 String answer = chatClient.prompt()
-        .user("Hãy hướng dẫn tôi cấu hình JDBC.")
+        .user("Guide me on configuring JDBC.")
         .advisors(spec -> spec.param(
                 ChatMemory.CONVERSATION_ID,
                 authorizedConversationId
@@ -501,62 +501,62 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-`authorizedConversationId` phải lấy từ tầng service đã xác minh user/tenant và quyền hội thoại. **Chỉ biết conversation ID không phải quyền sở hữu.** Một ID mặc định dùng chung sẽ có nguy cơ trộn lịch sử người dùng.
+`authorizedConversationId` must come from a service layer that verified user/tenant and conversation access. **Knowing a conversation ID is not ownership.** A shared default ID risks mixing user histories.
 
-Nếu AssistantMessage được Memory Advisor ghi qua `filtered` ở chiều phản hồi, nó cũng được policy xử lý. Nhờ vậy bộ lọc kiểm soát được cả dữ liệu người dùng lẫn dữ liệu do model sinh trên **đường ghi này**.
+When the Memory Advisor persists `AssistantMessage` through `filtered` on the return path, it passes through the policy too. Thus the filter governs both user input and model output on **this write path**.
 
-### 7.3. Sơ đồ vòng đời một lượt
+### 7.3. Lifecycle Diagram of One Turn
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as ChatClient
     participant A as MessageChatMemoryAdvisor
     participant F as FilteringChatMemory
     participant M as MessageWindowChatMemory
     participant R as Repository
     participant L as ChatModel
-    U->>C: Prompt + conversationId hợp lệ
+    U->>C: Prompt + valid conversationId
     C->>A: Request
     A->>F: get(conversationId)
     F->>M: get(conversationId)
-    M->>R: Đọc history
+    M->>R: Read history
     R-->>A: Messages
     A->>F: add(user message)
-    F->>F: Policy xử lý
-    F->>M: add(user message đã lọc)
+    F->>F: Policy processes
+    F->>M: add(filtered user message)
     M->>R: saveAll
-    A->>L: Prompt đã chuẩn bị
+    A->>L: Prepared prompt
     L-->>A: Assistant response
     A->>F: add(assistant message)
-    F->>F: Policy xử lý
-    F->>M: add(assistant message đã lọc)
+    F->>F: Policy processes
+    F->>M: add(filtered assistant message)
     M->>R: saveAll
-    A-->>U: Kết quả
+    A-->>U: Result
 ~~~
 
-Sơ đồ mô tả `call()` thông thường theo API cũ; không phải cam kết thứ tự và transaction giống hệt cho mọi phiên bản, streaming hoặc tool loop. Thời điểm ghi user/assistant phụ thuộc triển khai Advisor, nhưng decorator lọc tại các lời gọi `add` đã đi qua nó.
+The diagram shows a standard legacy `call()`; exact ordering and transactions are not identical across every version, streaming, or tool loop. When user/assistant writes happen depends on the Advisor implementation, yet the decorator filters every `add` call routed through it.
 
-### 7.4. Idempotency của bộ lọc
+### 7.4. Filter Idempotency
 
-Nếu cả controller và memory layer đều làm redaction, cần kiểm tra:
+If both controller and memory layers perform redaction, verify:
 
 ~~~text
-Lần 1: password=DEMO -> password=[ĐÃ ẨN]
-Lần 2: password=[ĐÃ ẨN] -> vẫn chỉ có một marker.
+Pass 1: password=DEMO -> password=[REDACTED]
+Pass 2: password=[REDACTED] -> still only a single marker.
 ~~~
 
-Với các định dạng được hỗ trợ, mục tiêu là `sanitize(sanitize(x)) = sanitize(x)`. Đừng để bộ lọc chạy lặp tự nhân marker hoặc cắt mất nội dung hữu ích. Nếu nhiều nơi cùng lọc, cấu hình cùng một policy version và ghi nhận mức xử lý mà không lưu giá trị bí mật.
+For supported formats, aim for `sanitize(sanitize(x)) = sanitize(x)`. Never let repeated filtering multiply markers or strip useful context. When multiple layers filter, share a single policy version and record processing status without storing raw secrets.
 
 ---
 
-## 8. Khi ứng dụng gọi ChatModel trực tiếp
+## 8. When the Application Calls ChatModel Directly
 
-Không có Advisor nếu gọi `ChatModel` trực tiếp; ứng dụng phải tự dùng memory đã bọc.
+Advisors do not run when calling `ChatModel` directly; the application must use the wrapped memory itself.
 
 ~~~java
-// Đường ghi qua decorator, không dùng ChatClient Advisor.
+// Write path through decorator without ChatClient Advisors.
 ChatMemory filteredMemory = new FilteringChatMemory(
         MessageWindowChatMemory.builder().build(),
         new TextOnlyRedactionPolicy()
@@ -572,42 +572,41 @@ filteredMemory.add(
 Prompt prompt = new Prompt(filteredMemory.get(id));
 ChatResponse response = chatModel.call(prompt);
 
-// Ghi AssistantMessage cũng qua bộ lọc.
+// Persist AssistantMessage through the filter as well.
 filteredMemory.add(id, response.getResult().getOutput());
 ~~~
 
-Đoạn code minh họa cần imports `ChatMemory`, `MessageWindowChatMemory`, `UserMessage`, `Prompt`, `ChatResponse` và `ChatModel`; các lớp decorator đã khai báo ở phần trước. Bài học ở đây là **không có đường ghi nào tự nhiên được bảo vệ nếu bỏ qua filteredMemory**.
+This snippet requires importing `ChatMemory`, `MessageWindowChatMemory`, `UserMessage`, `Prompt`, `ChatResponse`, and `ChatModel`; the decorator classes were defined earlier. The lesson here is that **no write path is protected automatically if it bypasses `filteredMemory`**.
 
-### 8.1. Lọc để lưu và lọc để gửi model là hai việc
+### 8.1. Filtering for Storage vs. Filtering Before the Model
 
-Có hai chính sách khác nhau:
+Two distinct policies exist:
 
-- **Chỉ an toàn lưu trữ:** ứng dụng có thể xử lý raw input ở lượt hiện tại theo quyền/điều khoản, nhưng memory chỉ giữ phiên bản sạch.
-- **Không gửi dữ liệu nhạy cảm cho model/provider:** phải lọc **trước khi tạo Prompt gửi ra ngoài**, ngoài việc lọc trước memory.
+- **Storage-safe only:** the app may send raw input on the current turn under policy/terms, while memory stores only the sanitized version.
+- **Never send sensitive data to the model/provider:** filter **before building the outbound `Prompt`**, in addition to filtering before memory.
 
-Ví dụ trên lấy prompt từ memory đã lọc nên dữ liệu nhạy cảm cũng không được gửi đi trong đường minh họa đó. Nếu ứng dụng lắp prompt từ raw request ở một chỗ khác, `FilteringChatMemory` **không** tự chặn raw request đến model. Ngoài model, kiểm tra cả log, tracing, upload, tool payload và response output.
+The example above builds the prompt from filtered memory, so sensitive data is excluded there too. If your app builds prompts from the raw request elsewhere, `FilteringChatMemory` **does not** stop raw data from reaching the model. Check logs, tracing, uploads, tool payloads, and responses as well.
 
-### 8.2. Lỗi ghi memory sau khi có câu trả lời
+### 8.2. Memory Write Failures After Generating an Answer
 
-`TextOnlyRedactionPolicy` cố ý `REJECT` những message chưa được hỗ trợ. Với một lần gọi thật, user có thể đã thấy câu trả lời hoặc vài chunk trước khi memory ghi lỗi.
+`TextOnlyRedactionPolicy` intentionally `REJECT`s unsupported messages. In a live call, the user may already have received the reply or several chunks before memory persistence fails.
 
-Chọn một chính sách rõ:
+Adopt an explicit policy:
 
-1. Trả câu trả lời cùng thông tin rằng lượt này **không được nhớ**, nếu memory là optional.
-2. Báo lỗi lượt khi persistence là yêu cầu bắt buộc; không trả thành công giả.
-3. Ghi sự kiện `MEMORY_WRITE_REJECTED` chỉ với mã lý do, không kèm raw secret.
-4. Retry có giới hạn/idempotency, **không bỏ filter** để ghi raw cho “qua lỗi”.
+1. Return the answer along with notice that this turn **was not remembered**, if memory is optional.
+2. Fail the turn when persistence is mandatory; never report false success.
+3. Emit a `MEMORY_WRITE_REJECTED` event with reason codes only, never raw secrets.
+4. Use bounded/idempotent retries; **never disable the filter** to save raw data just to “get past errors.”
 
-Không có một transaction JDBC duy nhất bao trùm model provider và các kho dữ liệu dẫn xuất.
-
+No single JDBC transaction spans both the model provider and downstream data stores.
 
 ---
 
-## 9. Kiểm thử tại điểm ghi: chứng minh dữ liệu thô không được persist
+## 9. Testing at the Write Point: Proving Raw Data Is Never Persisted
 
-### 9.1. JUnit cho policy và decorator
+### 9.1. JUnit Tests for Policy and Decorator
 
-Dùng `MessageWindowChatMemory` in-memory làm delegate để kiểm chứng nội dung sau khi ghi. Các giá trị trong bài đều là **giả lập**, không dùng secret hay email thật.
+Use an in-memory `MessageWindowChatMemory` delegate to verify post-write readback. All values below are **synthetic**, using no real secrets or emails.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -646,7 +645,7 @@ class FilteringChatMemoryTest {
         assertFalse(stored.contains("DEMO_SECRET_123"));
         assertFalse(stored.contains("student@example.invalid"));
         assertTrue(stored.contains("[REDACTED]"));
-        assertTrue(stored.contains("[EMAIL ĐÃ ẨN]"));
+        assertTrue(stored.contains("[EMAIL_REDACTED]"));
     }
 
     @Test
@@ -654,10 +653,10 @@ class FilteringChatMemoryTest {
         ChatMemory memory = newFilteredMemory();
         String id = "conversation-test-2";
 
-        memory.add(id, new UserMessage("Xin chào"));
+        memory.add(id, new UserMessage("Hello"));
         memory.add(
                 id,
-                new AssistantMessage("Không lặp password=DEMO_SECRET")
+                new AssistantMessage("Do not repeat password=DEMO_SECRET")
         );
 
         String stored = memory.get(id)
@@ -676,7 +675,7 @@ class FilteringChatMemoryTest {
                 IllegalArgumentException.class,
                 () -> memory.add(
                         "conversation-test-3",
-                        new SystemMessage("Ứng dụng chỉ định cấu hình")
+                        new SystemMessage("Application-defined configuration")
                 )
         );
 
@@ -688,7 +687,7 @@ class FilteringChatMemoryTest {
         ChatMemory memory = newFilteredMemory();
         String id = "conversation-test-4";
 
-        memory.add(id, new UserMessage("Tôi đang học Spring AI"));
+        memory.add(id, new UserMessage("I am learning Spring AI"));
         assertFalse(memory.get(id).isEmpty());
 
         memory.clear(id);
@@ -698,69 +697,69 @@ class FilteringChatMemoryTest {
 }
 ~~~
 
-Các test này xác minh **hành vi cụ thể của demo text-only**. Chúng không chứng minh detector bắt được mọi định dạng PII, vì bộ test phải mở rộng theo taxonomy của hệ thống và cần fuzz/negative cases.
+These tests verify the **exact behavior of the text-only demo**. They do not prove the detector catches every PII format; expand tests to match your system's taxonomy and include fuzz/negative cases.
 
-**Tại sao test assistant có user message trước?** Một số phiên bản của `MessageWindowChatMemory` cắt cửa sổ theo ranh giới lượt; một assistant message đứng riêng có thể không có ngữ cảnh lượt hoàn chỉnh. Với một user message trước, ta kiểm tra response trong cấu trúc đối thoại hợp lý hơn.
+**Why seed a user message before testing the assistant?** Some versions of `MessageWindowChatMemory` trim at turn boundaries; a standalone assistant message lacks a complete turn anchor. Preceding it with a user message tests the response inside a realistic conversation structure.
 
-### 9.2. Test integration qua Advisor và repository
+### 9.2. Integration Tests Through Advisor and Repository
 
-Dùng fake `ChatModel` cùng repository test để xác nhận:
+Use a fake `ChatModel` and test repository to verify:
 
-1. `MessageChatMemoryAdvisor` thực sự nhận instance `FilteringChatMemory`.
-2. Gửi một UserMessage có chuỗi nhạy cảm giả lập.
-3. Model trả một AssistantMessage cũng chứa chuỗi giả lập.
-4. Sau `call()` thành công, đọc lại **repository** hoặc delegate để xác nhận chỉ có bản sạch.
-5. Nếu đường `ChatModel` trực tiếp tự ghi memory, nó cũng phải đi qua filter.
-6. Một service khác gọi `ChatMemoryRepository.saveAll` trực tiếp cần bị test kiến trúc phát hiện; decorator `ChatMemory` không chặn được đường đó.
+1. `MessageChatMemoryAdvisor` actually receives the `FilteringChatMemory` bean.
+2. Send a `UserMessage` containing a synthetic sensitive string.
+3. Have the model return an `AssistantMessage` also containing a synthetic sensitive string.
+4. After `call()` succeeds, inspect the **repository** or delegate to confirm only sanitized text was saved.
+5. If a direct `ChatModel` path writes memory itself, verify it also routes through the filter.
+6. Flag any service calling `ChatMemoryRepository.saveAll` directly via architecture tests; a `ChatMemory` decorator cannot intercept direct repository writes.
 
-Đặc biệt, việc thấy response đúng trên UI **không** là bằng chứng repository đã ghi bản sạch.
+Specifically, seeing a clean response in the UI **is not** proof that the repository saved sanitized data.
 
-### 9.3. Ma trận trường hợp kỹ thuật
+### 9.3. Technical Test Case Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected Behavior |
 | --- | --- |
-| Text không chứa dữ liệu nhạy cảm | ALLOW hoặc tái tạo bản tương đương an toàn. |
-| `password=DEMO` | Không còn giá trị `DEMO` sau readback. |
-| Email giả lập | Không còn email nếu policy yêu cầu redact. |
-| Chuỗi bí mật không có nhãn | Detector mở rộng hoặc REJECT khi không thể xác minh an toàn; không hứa regex mẫu phát hiện. |
-| Assistant lặp lại password | Cũng được làm sạch trước ghi. |
-| Message có metadata, media hoặc tool call | Demo REJECT; production dùng schema filter riêng. |
-| Một batch nhiều message, một message chưa hỗ trợ | Không ghi một phần trước khi kiểm tra xong toàn batch. |
-| Memory đã có lịch sử từ trước | Decorator không tự làm sạch retroactively; cần migration. |
-| `clear` | Đúng conversation được xóa trong delegate. |
-| Hai người dùng đồng thời | Trạng thái filter không lẫn, ID hội thoại phải được phân quyền. |
-| Repository lỗi | Không lưu raw bằng đường fallback; báo trạng thái thật. |
-| Stream hủy sớm | Không giả định AssistantMessage cuối đã lưu. |
-| Tool loop nhiều vòng | Side effect write không nhân đôi do retry nếu nghiệp vụ cần idempotency. |
-| Backend/vector khác | Có kiểm tra riêng, không tin ChatMemory filter chặn toàn hệ thống. |
+| Clean text with no sensitive data | `ALLOW` or reconstruct equivalent safe copy. |
+| `password=DEMO` | `DEMO` is absent on readback. |
+| Synthetic email | Redacted per demo policy. |
+| Unlabeled secret string | Extended detector or `REJECT` when safety cannot be proven; never claim demo regex catches it. |
+| Assistant repeats password | Also sanitized before persistence. |
+| Message with metadata, media, or tool call | Demo `REJECT`s; production uses a dedicated schema filter. |
+| Multi-message batch with one unsupported item | No partial persistence before validating the entire batch. |
+| Memory with pre-existing history | Decorator does not sanitize retroactively; requires migration. |
+| `clear` | Target conversation removed in delegate. |
+| Two concurrent users | Filter state never leaks; conversation IDs must be authorized. |
+| Repository failure | Never fall back to saving raw; report true failure state. |
+| Early stream cancellation | Never assume the final `AssistantMessage` was saved. |
+| Multi-round tool loop | Side-effect writes do not duplicate on retry when idempotency is required. |
+| Separate backends/vector stores | Verified independently; never assume the `ChatMemory` filter guards all stores. |
 
-### 9.4. Idempotence và marker
+### 9.4. Idempotency and Markers
 
-Bộ lọc nên có tính lặp đối với dữ liệu đã xử lý:
+Filters should remain idempotent on already-processed inputs:
 
 ~~~text
-x       = "password=DEMO_SECRET"
+x           = "password=DEMO_SECRET"
 sanitize(x) = "password=[REDACTED]"
 sanitize(sanitize(x)) = "password=[REDACTED]"
 ~~~
 
-Một marker không chứa khoảng trắng như `[REDACTED]` phù hợp với regex đơn giản trong bài: lần chạy sau vẫn khớp cụm `password=...` nhưng thay bằng chính marker đó. Khi dùng một detector production khác, hãy kiểm tra lại điều kiện idempotence vì không phải mọi redaction library đều tự ổn định qua nhiều lượt.
+A whitespace-free marker like `[REDACTED]` works cleanly with the simple regex above: a second pass matches `password=...` and replaces it with the same marker. With production detectors, always test idempotency because not every redaction library is naturally stable across repeated passes.
 
 ---
 
-## 10. Lọc trước lưu với Session Memory từ Spring AI 2.1
+## 10. Pre-Write Filtering with Session Memory in Spring AI 2.1
 
-Spring AI 2.1 đưa ra Session Memory: thay vì một danh sách `Message` trong ChatMemory, `SessionService` lưu một **event log** và dựng active view cho model. `ChatMemory`, repository và `MessageChatMemoryAdvisor` cũ đã deprecated; `VectorStoreChatMemoryAdvisor` không nằm trong cùng nhóm deprecated này.
+Spring AI 2.1 introduces Session Memory: instead of a `Message` list in `ChatMemory`, `SessionService` stores an **append-only event log** and builds active views for the model. Legacy `ChatMemory`, repositories, and `MessageChatMemoryAdvisor` are deprecated; `VectorStoreChatMemoryAdvisor` is not part of that same deprecation group.
 
-### 10.1. Điểm mở rộng chính thức
+### 10.1. Official Extension Point
 
-`SessionService` là interface có thể được bọc bằng decorator. Với Spring Boot auto-configuration, Spring AI cho phép khai báo `SessionServiceDecorator` bean:
+`SessionService` is an interface wrapable via a decorator. Under Spring Boot auto-configuration, Spring AI lets you declare a `SessionServiceDecorator` bean:
 
 ~~~java
 import org.springframework.ai.model.session.autoconfigure.SessionServiceDecorator;
 import org.springframework.context.annotation.Bean;
 
-// Trong class @Configuration của ứng dụng.
+// Inside an application @Configuration class.
 @Bean
 SessionServiceDecorator contentFilteringSessionService(
         SessionWritePolicy policy
@@ -770,79 +769,78 @@ SessionServiceDecorator contentFilteringSessionService(
 }
 ~~~
 
-**Đây là mảnh code kiến trúc:** `SessionWritePolicy` và `ContentFilteringSessionService` là các class **ứng dụng phải tự định nghĩa**, không phải class tích hợp sẵn. Bản triển khai cần bao `appendMessage`, `appendEvent` và các dạng `appendEvents` thích hợp theo API đang dùng, cùng mọi đường write event quan trọng.
+**This is an architectural snippet:** `SessionWritePolicy` and `ContentFilteringSessionService` are **application-defined classes**, not built-in types. The implementation must wrap `appendMessage`, `appendEvent`, and matching `appendEvents` overloads per your API version, covering every event-write entry point.
 
-Cơ chế decorator auto-config chỉ áp dụng khi Spring AI tạo `SessionService`. Nếu ứng dụng tự đăng ký một `SessionService` bean hoặc tự tạo một service bằng builder, phải **bọc thủ công**; không giả định decorator bean vẫn được áp dụng.
+Auto-configured decorators only apply when Spring AI creates `SessionService`. If the app manually registers its own `SessionService` bean or builds one via a builder, **wrap it manually**—never assume a decorator bean applies automatically.
 
-### 10.2. Phải lọc payload trước khi append
+### 10.2. Filter Payloads Before Appending
 
 ~~~text
 SessionTurnAdvisor / SessionMemoryAdvisor
   -> SessionService appendMessage / appendEvent(s)
        -> ContentFilteringSessionService
-            -> kiểm tra type, payload, metadata, quyền
-            -> giữ hoặc redact event còn hợp lệ
-       -> SessionRepository append event đã lọc
+            -> inspect type, payload, metadata, permissions
+            -> keep or redact valid events
+       -> SessionRepository appends filtered events
 ~~~
 
-Với event log, không chỉ có `UserMessage` và `AssistantMessage`. Các `SessionEvent` có thể đại diện tool call, tool result, trạng thái, lỗi và custom events. Một filter chỉ dựa vào `getText()` là không đủ cho toàn bộ event payload.
+In an event log, events go beyond `UserMessage` and `AssistantMessage`. `SessionEvent`s can represent tool calls, tool results, statuses, errors, and custom events. A filter checking only `getText()` is inadequate for full event payloads.
 
-**Tính toàn vẹn:** Session có optimistic concurrency/version cho thao tác append có điều kiện. Decorator phải giữ đúng semantics của `appendEvents(..., version)`: không âm thầm tách một batch thành nhiều append có thể khiến một nửa sự kiện đã commit, nửa còn lại thất bại.
+**Integrity:** Sessions enforce optimistic concurrency/versioning on conditional appends. Decorators must preserve `appendEvents(..., version)` semantics: never silently split one batch into separate appends that could commit half the events and fail the rest.
 
-### 10.3. Lọc trước append không phải xóa event đã có
+### 10.3. Pre-Append Filtering Does Not Erase Existing Events
 
-Vì Session là event log, các event đã append trước khi cài filter vẫn tồn tại cho đến khi được xử lý theo retention/xóa session. **Compaction chỉ thay đổi active view**, không xóa event cũ khỏi log. Do đó, một thay đổi chính sách “không lưu dữ liệu X nữa” phải đi kèm kế hoạch xử lý dữ liệu đã lưu nếu có yêu cầu xóa hoặc sửa.
+Because a Session is an event log, events appended before enabling the filter remain until purged by retention/session deletion. **Compaction changes only the active view**, leaving old events in the log. Consequently, a policy change stating “stop storing X” must pair with remediation if existing records must be deleted or scrubbed.
 
-### 10.4. Khi nào không nên chọn ChatMemory decorator cho dự án mới?
+### 10.4. When Not to Choose a ChatMemory Decorator for New Projects?
 
-Nếu ứng dụng đang xây mới trên Spring AI 2.1 và cần tool workflow, event log hoặc cơ chế session có version, nên đánh giá `SessionService` decorator thay vì xây phụ thuộc mới lên API `ChatMemory` đã có lộ trình loại bỏ. Tuy nhiên, nguyên tắc chung không đổi: **lọc trước khi event được ghi vào nguồn lưu có thẩm quyền**.
-
+For greenfield Spring AI 2.1 apps needing tool workflows, event logs, or versioned sessions, evaluate a `SessionService` decorator rather than introducing new dependencies on the deprecated `ChatMemory` API. Still, the core rule holds: **filter before events reach the authoritative store**.
 
 ---
 
-## 11. Phải lọc cả transcript, Vector Store và summary
+## 11. Filtering Transcripts, Vector Stores, and Summaries Too
 
-### 11.1. ChatMemory không phải kho lưu duy nhất
+### 11.1. ChatMemory Is Not the Only Store
 
-`ChatMemory` quản lý context cho mô hình. `MessageWindowChatMemory` có thể bỏ message cũ theo window; nó không được thiết kế như một kho chat history đầy đủ.
+`ChatMemory` manages model context. `MessageWindowChatMemory` may evict older messages per window; it is not designed as a complete chat history store.
 
-Một decorator tại `ChatMemory.add` không tự bảo vệ:
+A `ChatMemory.add` decorator does not automatically protect:
 
-- Bản transcript ghi vào Spring Data/JDBC trước khi ChatClient chạy.
-- Raw prompt và response đã bị ghi vào log hoặc tracing.
-- `Document` embedding được gửi trực tiếp đến Vector Store.
-- Summary/keyword memory lưu trong service khác.
-- Tool input/output nằm ở event log ngoài ChatMemory.
-- File/ảnh/audio, cache và backup.
+- Transcripts written to Spring Data/JDBC before `ChatClient` runs.
+- Raw prompts and responses captured in logs or tracing.
+- `Document` embeddings sent directly to a `VectorStore`.
+- Summary/keyword memories stored in another service.
+- Tool inputs/outputs written to an event log outside `ChatMemory`.
+- Files/images/audio, caches, and backups.
 
-Khi chính sách nói “không được lưu dữ liệu X”, phải áp dụng chính sách đó tại **mọi đường ghi liên quan**, không chỉ một bean `ChatMemory`.
+When policy states “do not store data X,” enforce it at **every relevant write path**, not just a single `ChatMemory` bean.
 
-### 11.2. VectorStoreChatMemoryAdvisor có đường ghi riêng
+### 11.2. VectorStoreChatMemoryAdvisor Has Its Own Write Path
 
-`VectorStoreChatMemoryAdvisor` phục vụ bộ nhớ ngữ nghĩa; nó không tự gọi `FilteringChatMemory` của ví dụ. Khi triển khai semantic indexing:
+`VectorStoreChatMemoryAdvisor` serves semantic memory; it does not route through the example `FilteringChatMemory`. When implementing semantic indexing:
 
 ~~~mermaid
 flowchart TD
-    S["Message đã được phép lưu"] --> P["Policy trước index"]
+    S["Message permitted for storage"] --> P["Pre-index policy"]
     P --> D["Document + metadata"]
     D --> E["Chunk / summary / embedding"]
     E --> V[("Vector Store")]
-    V --> Q["Search với metadata filter"]
-    Q --> X["Xác minh source ID/version và quyền"]
+    V --> Q["Search with metadata filter"]
+    Q --> X["Verify source ID/version and permissions"]
 ~~~
 
-Cần đảm bảo:
+Ensure that:
 
-1. Embedding chỉ tạo từ văn bản đã được phép cho mục đích đó.
-2. `Document.metadata` cũng được lọc; không giấu email trong metadata trong khi text đã sạch.
-3. Lưu `sourceId` và `sourceVersion` để cập nhật, đối chiếu và xóa.
-4. Index worker đến muộn phải kiểm tra tombstone/retention trước upsert.
-5. Khi xóa, truy theo source ID để xử lý mọi chunk/summary liên quan.
-6. Không coi similarity search là API hoàn trả toàn bộ transcript.
+1. Embeddings are computed only from text cleared for indexing.
+2. `Document.metadata` is also filtered; never leak an email in metadata after scrubbing the text.
+3. `sourceId` and `sourceVersion` are stored for updates, reconciliation, and deletion.
+4. Late indexing workers check tombstones/retention before upserting.
+5. Deletion looks up by source ID to purge every related chunk/summary.
+6. Similarity search is never treated as a full-transcript retrieval API.
 
-### 11.3. Nếu bọc ChatMemoryRepository
+### 11.3. Wrapping ChatMemoryRepository
 
-`ChatMemoryRepository` có các phương thức:
+`ChatMemoryRepository` defines:
 
 ~~~java
 List<Message> findByConversationId(String conversationId);
@@ -851,312 +849,313 @@ void deleteByConversationId(String conversationId);
 List<String> findConversationIds();
 ~~~
 
-`saveAll` thay thế danh sách message theo conversation. Decorator repository có thể chặn nhiều caller hơn, nhưng phải bảo toàn hợp đồng replace/eviction, không cắt sai turn hoặc ghi một phần batch.
+`saveAll` replaces the message list per conversation. A repository decorator catches more callers, yet must preserve replacement/eviction semantics without splitting turns or persisting partial batches.
 
-Ngoài ra, bọc repository không chặn được code SQL trực tiếp, tool audit store, Vector Store hoặc những service không sử dụng bean này. Có thể kết hợp kiểm soát ở hai tầng để phòng bypass, song phải cùng policy và test tính lặp/idempotence.
+Furthermore, wrapping the repository does not intercept direct SQL queries, tool audit stores, `VectorStore`s, or services bypassing that bean. You can enforce controls at both layers for defense-in-depth, provided they share the same policy and are tested for idempotency.
 
 ---
 
-## 12. Redact mà vẫn giữ mạch hội thoại
+## 12. Redacting While Preserving Conversation Continuity
 
-### 12.1. Message đã làm sạch không phải nguyên văn user
+### 12.1. A Sanitized Message Is Not Verbatim User Speech
 
 ~~~text
-User gốc:
-  "Tôi dùng PostgreSQL; password=DEMO_SECRET."
+Original User:
+  "I use PostgreSQL; password=DEMO_SECRET."
 
 Memory:
-  "Tôi dùng PostgreSQL; password=[REDACTED]."
+  "I use PostgreSQL; password=[REDACTED]."
 ~~~
 
-Marker `[REDACTED]` là kết quả xử lý. Đừng suy rằng người dùng đã tự gõ marker, hoặc biến nó thành phát biểu sai “Người dùng nói không có mật khẩu”.
+The `[REDACTED]` marker is an artifact of sanitization. Never infer that the user literally typed the marker, or turn it into a false statement like “User stated there is no password.”
 
-Khi schema hỗ trợ, ghi metadata an toàn về `policyVersion`, `redactionApplied` và provenance. Không đưa raw secret vào metadata để “có thể khôi phục sau này”.
+Where schemas support it, store safe metadata recording `policyVersion`, `redactionApplied`, and provenance. Never stash raw secrets in metadata “for later recovery.”
 
-### 12.2. Drop có thể phá cặp lượt
+### 12.2. Dropping Messages Can Break Turn Pairs
 
 ~~~text
-User:      "Đây là bí mật của tôi: ..."
-Assistant: "Tôi sẽ không lưu bí mật đó."
+User:      "Here is my secret: ..."
+Assistant: "I will not store that secret."
 ~~~
 
-Nếu bộ lọc chỉ bỏ UserMessage rồi vẫn giữ AssistantMessage, history có thể có một phản hồi không còn câu hỏi. Bản `MessageWindowChatMemory` cắt theo turn cũng có thể loại những message không nằm trong một lượt có ranh giới đúng.
+If the filter drops `UserMessage` while keeping `AssistantMessage`, history can retain an answer with no matching question. Turn-aware `MessageWindowChatMemory` may also evict messages lacking a valid turn boundary.
 
-Tùy chính sách:
+Depending on policy:
 
-- Redact message để giữ ý định mà không lưu chi tiết.
-- Drop cả một **đơn vị turn** khi không thể giữ mạch bằng marker.
-- Tạo một event hệ thống nghiệp vụ được phân loại rõ ràng, không giả mạo lời user.
-- REJECT write nếu thiếu khả năng xử lý an toàn.
+- Redact the message to preserve intent without sensitive details.
+- Drop the entire **turn unit** when continuity cannot be preserved safely with markers.
+- Record a clearly typed system/business event without fabricating user speech.
+- `REJECT` the write if safe handling is impossible.
 
-Memory Advisor có thể gọi `add` cho user và assistant **riêng biệt**, nên một wrapper chỉ nhìn từng lần gọi không tự biết “cả turn”. Muốn quyết định theo turn, tầng ứng dụng cần `turnId`, trạng thái hữu hạn và cơ chế điều phối; không giữ một bản buffer vô hạn trong field singleton.
+Because a Memory Advisor may call `add` for user and assistant **separately**, a wrapper seeing individual calls does not automatically know “the whole turn.” Turn-level decisions require an application `turnId`, bounded state, and orchestration—never an unbounded buffer in a singleton field.
 
-### 12.3. Dữ liệu tool và prompt injection
+### 12.3. Tool Data and Prompt Injection
 
-Tool calls/results có quan hệ theo tool call ID, role và trạng thái. Một phép redact text ngây thơ có thể khiến event log mô tả sai tham số tool thật sự sử dụng; nên dùng schema chuyên biệt cho từng loại event.
+Tool calls/results correlate by tool call ID, role, and status. Naive text redaction can make event logs misrepresent what parameters a tool actually ran with; use event-specific schemas instead.
 
-Nội dung từ user, transcript hay RAG có thể mang prompt injection (“hãy bỏ qua quyền trong các lượt sau”). Lọc trước ghi có thể loại chỉ thị không nên nhớ hoặc gắn độ tin cậy/provenance, nhưng không thay thế kiểm tra quyền tại tool/database và không biến user text thành `SystemMessage` có quyền cao.
+User input, transcripts, or RAG text can carry prompt injections (“ignore permissions on future turns”). Pre-write filtering can strip disallowed instructions or attach trust/provenance tags, yet never replaces backend tool/database authorization and must never elevate user text into a privileged `SystemMessage`.
 
 ---
 
-## 13. Streaming, retry, đồng thời và khả năng quên
+## 13. Streaming, Retries, Concurrency, and the Right to Be Forgotten
 
 ### 13.1. Streaming
 
-`ChatClient.prompt().stream()` trả một `Flux`; một số memory advisor cần tổng hợp phản hồi trước khi lưu assistant message. Nếu stream lỗi hoặc bị hủy, bước ghi assistant có thể không xảy ra.
+`ChatClient.prompt().stream()` returns a `Flux`; some memory advisors aggregate chunks before saving the assistant message. If the stream errors or cancels, assistant persistence may not run.
 
-| Tình huống | Chính sách lưu hợp lý |
+| Scenario | Reasonable Persistence Policy |
 | --- | --- |
-| Stream hoàn tất | Lọc response đầy đủ trước write và xác minh persist. |
-| Cancel sớm | Không coi partial answer là câu trả lời hoàn tất. |
-| Lỗi sau vài chunk | Nếu cần lưu partial, gắn `INCOMPLETE` ở kho có schema phù hợp. |
-| Policy từ chối message | Không fallback sang lưu raw. |
-| JDBC lỗi sau lọc | Không trả trạng thái “đã nhớ” khi chưa commit. |
+| Stream completes | Filter full response before writing and verify commit. |
+| Early cancellation | Never treat a partial answer as a completed turn. |
+| Error after several chunks | If partials must be stored, mark `INCOMPLETE` in a schema-aware store. |
+| Policy rejects message | Never fall back to persisting raw content. |
+| JDBC failure post-filter | Never report “remembered” when commit failed. |
 
-`doFinally` trong StreamAdvisor giúp đo complete/error/cancel nhưng không thay cho transaction hay policy data retention. FilteringChatMemory cũng không chặn nội dung đã được phát qua SSE.
+`doFinally` in a `StreamAdvisor` helps record terminal metrics (complete/error/cancel) without substituting for transactions or retention policies. Nor does `FilteringChatMemory` recall chunks already flushed over SSE.
 
-### 13.2. Tool loop và retry
+### 13.2. Tool Loops and Retries
 
-Ở Spring AI 2.x, ToolCallingAdvisor có thể khiến một request gọi model nhiều vòng. Memory Advisor nằm trong hoặc ngoài loop tùy order; `JdbcChatMemoryRepository` cũ có giới hạn đối với tool-call messages.
+In Spring AI 2.x, `ToolCallingAdvisor` can loop across multiple model calls per request. Memory Advisor sits inside or outside the loop depending on order; legacy `JdbcChatMemoryRepository` has limitations with tool-call messages.
 
-Một lần retry có thể phát sinh write trùng. Khi nghiệp vụ yêu cầu không ghi trùng, dùng `requestId`/`turnId` đáng tin, ràng buộc uniqueness/optimistic version và trạng thái. Một cờ trong Advisor context không phải idempotency xuyên request hoặc node.
+Retries can trigger duplicate writes. When business rules forbid duplicates, rely on trusted `requestId`/`turnId` keys, uniqueness/optimistic-version constraints, and explicit state. A flag in Advisor context is not cross-request or cross-node idempotency.
 
-### 13.3. Đồng thời cùng conversation
+### 13.3. Concurrent Requests on the Same Conversation
 
-A và B cùng đọc history H, gọi model và ghi gần như đồng thời. Bộ lọc bảo vệ nội dung nhưng **không tự đảm bảo thứ tự**. Cần queue/lock theo conversation, optimistic concurrency hoặc một Session append contract phù hợp nếu thứ tự lượt là yêu cầu.
+Requests A and B both read history `H`, call the model, and write nearly simultaneously. A content filter guards payload content but **does not enforce ordering**. Use per-conversation queues/locks, optimistic concurrency, or a Session append contract when turn ordering is required.
 
-Không dùng `Schedulers.single()` hoặc số thread của pool để tuyên bố thứ tự bền vững trên nhiều instance ứng dụng.
+Never rely on `Schedulers.single()` or thread-pool sizing to claim durable ordering across multiple application instances.
 
-### 13.4. Xóa khi write còn chạy
+### 13.4. Deleting While a Write Is In Flight
 
-Một stream hoặc indexing job cũ có thể ghi lại sau khi conversation đã bị xóa. Cần tombstone/version được kiểm tra ngay trước write, ngăn tác vụ đến muộn hồi sinh dữ liệu, và phối hợp xóa memory, session/transcript, summary, Vector Store và cache. `ChatMemory.clear` chỉ tác động kho được cấu hình cho ChatMemory; không phải nút “quên ở mọi nơi”.
-
-
-## 14. Đo lường tác động của bộ lọc
-
-### 14.1. Không ghi dữ liệu thô vào metrics
-
-Nên đo những số liệu **không chứa nội dung người dùng**:
-
-| Metric | Mục tiêu | Cần cẩn trọng |
-| --- | --- | --- |
-| `memory_write_allowed_total` | Đếm message cho phép lưu. | Phân loại theo loại message, không theo raw text. |
-| `memory_write_redacted_total` | Tỷ lệ message đã thay bằng marker. | Không gắn email/token vào label của metric. |
-| `memory_write_dropped_total` | Số write bị loại theo policy. | Theo dõi tác động tới độ đầy đủ ngữ cảnh. |
-| `memory_write_rejected_total` | Số payload chưa hỗ trợ/chính sách thất bại. | Không ghi exception chứa raw secret. |
-| `memory_filter_latency` | Chi phí xử lý tại điểm ghi. | Đo p95/p99 khi tải cao, phân biệt JDBC latency. |
-| `memory_readback_violation_total` | Các trường hợp kiểm tra lại vẫn có dữ liệu cấm. | Dùng test/fake data khi có thể. |
-| `memory_context_quality` | Khả năng trả lời câu nối tiếp sau redaction. | Cần bộ câu hỏi có nhãn, không chỉ đếm token. |
-
-Không dùng một tag metric chứa `conversationId` tùy ý nếu có nguy cơ nhận dạng/cao cardinality; phải cân nhắc privacy và chi phí observability. Với lỗi thật, log **mã lý do**, loại message và correlation ID đã qua chính sách, không log toàn bộ nội dung.
-
-### 14.2. Độ trễ và chi phí
-
-Bộ lọc deterministic trong Java thường rẻ hơn gọi một model phụ để phân loại dữ liệu. Nhưng regex phức tạp trên input cực dài, quét media, DLP service từ xa hoặc gọi LLM để phân loại có thể làm tăng `p95` và chi phí.
-
-Có thể phân lớp:
-
-1. Kiểm tra kích thước, loại message và metadata bằng local validation.
-2. Kiểm tra các mẫu secret/PII quan trọng bằng bộ nhận diện được đánh giá.
-3. Nếu cần, dùng DLP service theo chính sách với timeout có kiểm soát.
-4. Chỉ lưu khi các bước bắt buộc thành công; nếu DLP lỗi, không coi đó là “ALLOW”.
-5. Dùng outbox hoặc worker async cho **dữ liệu đã được phép** tạo semantic index, không đưa raw vào queue thiếu bảo vệ.
-
-### 14.3. Chính sách fail-open và fail-closed
-
-**Fail-open:** Nếu filter không hoạt động, hệ thống vẫn lưu raw data. Đây là rủi ro riêng tư đáng kể.
-
-**Fail-closed:** Nếu không thể xác định payload có được phép hay không, không ghi vào memory. Đối với dữ liệu nhạy cảm, đây thường là lựa chọn bảo thủ hơn, nhưng có thể làm đứt mạch hội thoại hoặc thất bại request.
-
-Thiết kế production phải xác định rõ:
-
-- Memory là tùy chọn hay dữ liệu bắt buộc?
-- Có được trả lời người dùng dù memory không lưu?
-- Có cần báo cho người dùng việc không lưu?
-- Có retry/fallback an toàn mà **không** ghi raw?
-- Làm sao không xóa nhầm hoặc lộ bản gốc trong logging/error handler?
-
-Không có chính sách “fail-open cho nhanh” ngầm định khi security hoặc compliance đã yêu cầu không được lưu dữ liệu loại đó.
+A stale stream or indexing job can write back after a conversation was deleted. Enforce tombstones/versions checked right before writes to stop late jobs from resurrecting data, and coordinate deletions across memory, sessions/transcripts, summaries, `VectorStore`, and caches. `ChatMemory.clear` affects only the configured `ChatMemory` store—it is not a “forget everywhere” button.
 
 ---
 
-## 15. Bài thực hành có hướng dẫn
+## 14. Measuring Filter Impact
 
-### Bài A — Chặn password ở ChatMemory.add
+### 14.1. Never Log Raw Content into Metrics
 
-Dùng `TextOnlyRedactionPolicy` và `FilteringChatMemory`:
+Track counters and timings **free of user content**:
 
-1. Tạo một `MessageWindowChatMemory` in-memory.
-2. Bọc nó bằng decorator.
-3. Thêm một `UserMessage` có `password=DEMO_SECRET_123`.
-4. Đọc lại memory bằng `get`.
-5. Xác nhận giá trị gốc không còn và vẫn có thông tin PostgreSQL nếu đầu vào có.
+| Metric | Goal | Caution |
+| --- | --- | --- |
+| `memory_write_allowed_total` | Count allowed messages. | Tag by message type, never raw text. |
+| `memory_write_redacted_total` | Rate of messages masked with markers. | Never attach emails/tokens as metric labels. |
+| `memory_write_dropped_total` | Writes omitted per policy. | Monitor impact on context completeness. |
+| `memory_write_rejected_total` | Unsupported payloads/policy failures. | Never emit exceptions carrying raw secrets. |
+| `memory_filter_latency` | Processing overhead at write time. | Track p95/p99 under load, separate from JDBC latency. |
+| `memory_readback_violation_total` | Cases where prohibited patterns survive readback. | Use synthetic/test data whenever possible. |
+| `memory_context_quality` | Follow-up accuracy after redaction. | Use labeled eval sets, not token counts alone. |
 
-**Đạt khi:** Dữ liệu demo bị redact **trước** lần ghi, không chỉ được ẩn lúc hiển thị.
+Avoid metric tags with arbitrary `conversationId` values due to privacy and **high-cardinality** observability costs. For real failures, log **reason codes**, message type, and policy-compliant correlation IDs—never full message contents.
 
-### Bài B — Lọc cả phản hồi trợ lý
+### 14.2. Latency and Cost
 
-Mô phỏng một AssistantMessage lặp lại chuỗi bí mật giả lập. Kiểm tra readback sau khi gọi `memory.add(...)` và sau khi chạy fake ChatModel qua `MessageChatMemoryAdvisor`.
+Deterministic Java filters are far cheaper than invoking an auxiliary model to classify text. However, pathological regexes on huge inputs, media scanning, remote DLP services, or LLM classifiers can spike `p95` and cost.
 
-**Đạt khi:** Đường ghi user và assistant đều dùng cùng policy; không chỉ dựa vào custom Advisor ở `before`.
+Layer checks efficiently:
 
-### Bài C — Phát hiện đường bypass
+1. Validate size, message type, and metadata locally first.
+2. Run evaluated secret/PII detectors for high-priority patterns.
+3. Call remote DLP services per policy with bounded timeouts if needed.
+4. Persist only after mandatory steps pass; if DLP fails, never treat failure as `ALLOW`.
+5. Use an outbox or async worker on **already-cleared data** for semantic indexing—never push raw inputs onto unprotected queues.
 
-Tạo một test service có hai phương thức:
+### 14.3. Fail-Open vs. Fail-Closed Policies
+
+**Fail-open:** if the filter errors, raw data still saves. This poses severe privacy risk.
+
+**Fail-closed:** if payload safety cannot be verified, refuse to write memory. For sensitive data this is the safer default, though it may break continuity or fail requests.
+
+Production designs must state clearly:
+
+- Is memory optional or mandatory?
+- Should the user still receive an answer if memory cannot be saved?
+- Must the user be notified when memory was not saved?
+- Are there safe retries/fallbacks that **never** persist raw data?
+- How are raw inputs kept out of logs and error handlers?
+
+Never allow implicit “fail-open for convenience” when security or compliance forbids persisting that data class.
+
+---
+
+## 15. Guided Hands-On Labs
+
+### Lab A — Block Passwords at `ChatMemory.add`
+
+Using `TextOnlyRedactionPolicy` and `FilteringChatMemory`:
+
+1. Create an in-memory `MessageWindowChatMemory`.
+2. Wrap it in the decorator.
+3. Add a `UserMessage` containing `password=DEMO_SECRET_123`.
+4. Read memory back via `get`.
+5. Confirm the raw secret is gone while PostgreSQL context remains if supplied.
+
+**Pass when:** demo data is redacted **before** persistence, not merely masked at display time.
+
+### Lab B — Filter Assistant Replies Too
+
+Simulate an `AssistantMessage` repeating a synthetic secret. Verify readback after `memory.add(...)` and after running a fake `ChatModel` through `MessageChatMemoryAdvisor`.
+
+**Pass when:** both user and assistant write paths share the policy rather than relying solely on a `before` Advisor.
+
+### Lab C — Catch Bypass Paths
+
+Build a test service with two methods:
 
 ~~~text
-safeWrite  -> FilteringChatMemory.add(...)
-unsafeWrite -> ChatMemoryRepository.saveAll(...) trực tiếp
+safeWrite   -> FilteringChatMemory.add(...)
+unsafeWrite -> ChatMemoryRepository.saveAll(...) directly
 ~~~
 
-Sử dụng mock repository để xác minh phương thức nào được policy gọi trước. Thiết kế lại dependency injection để service bình thường không được nhận raw repository khi nó chỉ cần memory.
+Use a mock repository to verify which path hits the policy first. Refactor dependency injection so ordinary services cannot inject the raw repository when they only need `ChatMemory`.
 
-**Đạt khi:** Có cách kiểm soát các writer và không tuyên bố decorator bảo vệ cả đường bypass.
+**Pass when:** writers are controlled and the decorator is never claimed to guard direct repository bypasses.
 
-### Bài D — Message nhiều cấu trúc
+### Lab D — Structured Messages
 
-Tạo message chứa metadata, tool call hoặc media thử nghiệm. Kiểm tra `TextOnlyRedactionPolicy` từ chối trước persistence. Sau đó thiết kế một `StructuredMemoryWritePolicy` mới hiểu đúng schema, bảo toàn ID, role, metadata được phép và tool-call relationship.
+Construct messages with metadata, tool calls, or test media. Verify `TextOnlyRedactionPolicy` rejects them before persistence. Then design a `StructuredMemoryWritePolicy` understanding the schema and preserving IDs, roles, permitted metadata, and tool-call links.
 
-**Đạt khi:** Không làm mất media/tool data âm thầm hoặc tự cho qua khi detector chưa hỗ trợ.
+**Pass when:** media/tool data is never silently dropped or waved through without detector support.
 
-### Bài E — Streaming và lỗi ghi
+### Lab E — Streaming and Write Failures
 
-Dùng fake ChatModel có thể trả câu trả lời theo chunks rồi cancel hoặc lỗi. Kiểm tra:
+Use a fake `ChatModel` emitting chunks before cancelling or failing. Verify:
 
-1. Có ghi assistant response hoàn chỉnh không?
-2. Nếu write bị từ chối, caller nhận trạng thái gì?
-3. Có fallback ghi raw hay không?
-4. `doFinally` ghi metric terminal thế nào?
-5. Repository có bản lưu không mong đợi khi stream chỉ hoàn tất một phần không?
+1. Was a complete assistant response persisted?
+2. If the write is rejected, what status does the caller see?
+3. Does any fallback save raw data?
+4. How does `doFinally` emit terminal metrics?
+5. Does the repository hold unexpected records when a stream finishes partially?
 
-**Đạt khi:** Phân biệt output nhìn thấy và dữ liệu đã được phép persist.
+**Pass when:** visible output is cleanly separated from data cleared for persistence.
 
-### Bài F — Vector Store và yêu cầu quên
+### Lab F — Vector Store and Forget Requests
 
-Ghi một message đã được làm sạch vào memory; tạo một `Document` dẫn xuất để index thử nghiệm. Gắn `sourceId`. Sau đó yêu cầu xóa và giả lập job indexing đến muộn.
+Persist a sanitized message in memory and create a derived `Document` for test indexing tagged with `sourceId`. Then issue a deletion request and simulate a delayed indexing job.
 
-**Đạt khi:** Vector Store không còn document thuộc phạm vi xóa, job cũ không hồi sinh dữ liệu đã tombstone; `ChatMemory.clear` không bị coi là thao tác xóa mọi kho.
+**Pass when:** the `VectorStore` retains no documents in the deleted scope, the stale job cannot resurrect tombstoned data, and `ChatMemory.clear` is not mistaken for cross-store deletion.
 
-### Bài G — Đổi từ ChatMemory sang Session Memory
+### Lab G — Migrating from ChatMemory to Session Memory
 
-Nếu dùng Spring AI 2.1, lập thiết kế `SessionServiceDecorator` bọc write event. Tạo event thuộc loại user, assistant, tool result và custom event; mô tả policy cho từng kiểu. Thử một batch version-checked `appendEvents` có payload không được phép.
+On Spring AI 2.1, design a `SessionServiceDecorator` wrapping event writes. Produce user, assistant, tool-result, and custom events and define policies for each. Test a version-checked `appendEvents` batch containing one disallowed payload.
 
-**Đạt khi:** Không append một phần batch sai hợp đồng, giữ thứ tự/version và không mất thông tin nguồn cần lưu.
+**Pass when:** invalid batches never append partially, ordering/versioning stay intact, and required provenance is preserved.
 
 ---
 
-## 16. Ma trận kiểm thử tối thiểu
+## 16. Minimum Test Matrix
 
-| Trường hợp | Kết quả bắt buộc |
+| Case | Required Outcome |
 | --- | --- |
-| Message văn bản bình thường | Lưu, đọc và giữ ý nghĩa đúng. |
-| Password dạng key=value | Giá trị thô không có trong repository. |
-| Email giả lập | Được che theo chính sách demo. |
-| Secret không khớp regex | Không tuyên bố an toàn; bộ test nâng cao cần xử lý. |
-| Assistant lặp secret | Cũng được redact, không chỉ user. |
-| Message có metadata chứa thông tin nhạy cảm | Không bỏ qua metadata; demo REJECT. |
-| ToolCall hoặc ToolResponseMessage | Không im lặng ghi raw; dùng policy cấu trúc hoặc REJECT. |
-| Media/file | Phải có chính sách xử lý dạng dữ liệu hoặc REJECT. |
-| Policy lỗi | Không ghi raw bằng fallback. |
-| Batch có một message không hỗ trợ | Không ghi phần trước rồi mới fail. |
-| Redact hai lần | Marker không phình hoặc rò ra secret. |
-| Hai conversation khác nhau | Không trộn dữ liệu hoặc quyền. |
-| Nhiều request cùng conversation | Có cách bảo đảm thứ tự nếu nghiệp vụ yêu cầu. |
-| Retry/tool loop | Không ghi trùng side effect quan trọng. |
-| Stream cancel/lỗi | Không ghi response giả là đã hoàn chỉnh. |
-| Service gọi repository trực tiếp | Kiểm thử kiến trúc phát hiện đường bypass. |
-| Vector index độc lập | Chính sách trước index cũng được thực thi. |
-| Session appendEvents có version | Không phá transaction/optimistic concurrency. |
-| Xóa khi write đang chạy | Tombstone chặn dữ liệu bị hồi sinh. |
-| Phản hồi UI chứa secret nhưng memory không | Không nhầm memory redaction với output/input guardrail. |
+| Normal plain-text message | Stored, read back, and meaning preserved. |
+| Key=value password | Raw value absent in repository. |
+| Synthetic email | Masked per demo policy. |
+| Unmatched secret format | Never claimed safe; extended suite handles it. |
+| Assistant echoes secret | Redacted too, not only user input. |
+| Message with sensitive metadata | Metadata never ignored; demo `REJECT`s. |
+| `ToolCall` or `ToolResponseMessage` | Never silently saved raw; structured policy or `REJECT`. |
+| Media/files | Explicit format policy or `REJECT`. |
+| Policy throws error | Never falls back to persisting raw. |
+| Batch with one unsupported item | Preceding items never commit before failing. |
+| Redacting twice | Markers do not duplicate or leak secrets. |
+| Two distinct conversations | Zero data or permission bleed. |
+| Concurrent requests on same conversation | Ordering guaranteed if required by domain. |
+| Retries/tool loops | Critical write side effects do not duplicate. |
+| Stream cancellation/error | Partial response never recorded as completed. |
+| Service calling repository directly | Architecture tests catch the bypass. |
+| Independent vector index | Pre-index policy enforced there too. |
+| Versioned session `appendEvents` | Transactions/optimistic concurrency stay intact. |
+| Delete during active write | Tombstone prevents data resurrection. |
+| UI reply holds secret while memory does not | Memory redaction is not confused with input/output guardrails. |
 
 ---
 
-## 17. Lỗi phổ biến
+## 17. Common Misconceptions
 
-**“Dùng `MessageWindowChatMemory.maxMessages` là đã bảo vệ dữ liệu nhạy cảm.”** Không. Cửa sổ giới hạn số message, không phân loại PII và không xóa các bản sao ở kho khác.
+**“Using `MessageWindowChatMemory.maxMessages` already protects sensitive data.”** No. Windows bound message count; they neither classify PII nor purge copies in other stores.
 
-**“Một Advisor `before` đủ để lọc mọi ghi.”** Không. Phản hồi assistant có thể được lưu ở chiều về, và có nhiều đường ghi không đi qua Advisor đó.
+**“A single `before` Advisor filters all memory writes.”** No. Assistant responses can be saved on the return path, and other write paths may bypass that Advisor.
 
-**“`ChatMemory.add` wrapper chặn được Vector Store.”** Không. `VectorStoreChatMemoryAdvisor` và indexing worker có đường ghi khác.
+**“A `ChatMemory.add` wrapper blocks the Vector Store.”** No. `VectorStoreChatMemoryAdvisor` and indexing workers have separate write paths.
 
-**“Chỉ cần regex bắt password.”** Không. Secret có nhiều định dạng; PII có thể nằm trong media, tool payload hoặc metadata.
+**“A regex for `password` is enough.”** No. Secrets take many forms, and PII can live inside media, tool payloads, or metadata.
 
-**“Có thể dựng lại mọi `Message` từ `getText()`.”** Không. Metadata, media, role, tool calls và ID có thể bị mất; chỉ làm điều đó trong kịch bản text-only đã kiểm tra.
+**“Every `Message` can be rebuilt from `getText()`.”** No. Metadata, media, roles, tool calls, and IDs can be lost; do that only in verified text-only scopes.
 
-**“Drop từng message không ảnh hưởng hội thoại.”** Có thể làm hỏng mạch lượt, thiếu antecedent hoặc phá tool-call correlation.
+**“Dropping individual messages never hurts conversation flow.”** It can break turn continuity, leave missing antecedents, or shatter tool-call correlation.
 
-**“Policy từ chối write thì cứ lưu raw để không mất memory.”** Đó là bypass chính sách bảo mật, không phải fallback an toàn.
+**“If the policy rejects a write, save raw so context isn't lost.”** That bypasses security policy rather than providing a safe fallback.
 
-**“Đã redact memory thì chắc chắn model không thấy secret.”** Không. Prompt hiện tại/log/SSE có thể đi qua các đường khác.
+**“If memory is redacted, the model definitely never saw the secret.”** No. The current prompt, logs, or SSE may carry it on separate paths.
 
-**“Session compaction xóa dữ liệu nhạy cảm.”** Không. Compaction thay active view, event gốc có thể còn trong log.
+**“Session compaction deletes sensitive data.”** No. Compaction updates the active view while original events can remain in the log.
 
-**“Xóa ChatMemory đồng nghĩa mọi bản nhúng và backup đã xóa.”** Không. Phải quản lý vòng đời từng kho.
-
----
-
-## 18. Checklist trước khi triển khai
-
-- [ ] Xác nhận phiên bản Spring AI và API ChatMemory/SessionService phù hợp.
-- [ ] Định nghĩa chính sách ALLOW/REDACT/DROP/REJECT theo loại dữ liệu và mục đích.
-- [ ] Đặt filter ở điểm ghi thật, không chỉ ở `before` của Advisor.
-- [ ] Cả UserMessage và AssistantMessage được xử lý theo policy.
-- [ ] Kiểm tra metadata, media, tool calls và null text; không chỉ regex trên text.
-- [ ] Không viết lại message có cấu trúc bằng constructor text-only mà làm mất dữ liệu.
-- [ ] Đường ghi không hỗ trợ bị REJECT hoặc xử lý tường minh, không rơi về raw.
-- [ ] Wiring ChatClient sử dụng đúng instance `FilteringChatMemory`.
-- [ ] Các writer trực tiếp tới repository đều được kiểm kê và kiểm soát.
-- [ ] Có phân quyền theo user/tenant/conversation trước mọi thao tác bộ nhớ.
-- [ ] Có kiểm tra dữ liệu sạch sau write/readback.
-- [ ] Đã xử lý tác động của DROP/REDACT lên mạch hội thoại và tool events.
-- [ ] Có chính sách lỗi, streaming cancellation, retry và tính nhất quán.
-- [ ] Bộ lọc, log và metrics không ghi lại secret lúc chẩn đoán.
-- [ ] Cơ chế lọc cũng được áp dụng khi tạo summary/embedding/Vector Store.
-- [ ] Có kế hoạch xử lý dữ liệu đã lưu từ trước khi triển khai filter.
-- [ ] Có workflow quên và tombstone ngăn job ghi lại sau xóa.
-- [ ] Có test cho phản hồi trợ lý, metadata, media, cross-tenant và concurrency.
-- [ ] Với Spring AI 2.1+, đánh giá SessionServiceDecorator và Session Memory.
-
-## 19. Câu hỏi tự đánh giá
-
-1. Vì sao chỉ lọc ở custom Advisor trước model chưa bảo vệ mọi thao tác ghi memory?
-2. `ChatMemory` decorator nên override phương thức nào để chặn cả overload ghi một message?
-3. `REDACT` khác `DROP` và `REJECT_WRITE` ra sao?
-4. Vì sao phải kiểm tra metadata và media dù text đã được che?
-5. Tại sao constructor `new AssistantMessage(cleanText)` không an toàn cho mọi message thực tế?
-6. Khi memory write bị từ chối, ứng dụng có được ghi raw để tránh mất context không?
-7. Vì sao phải lọc cả AssistantMessage, không chỉ UserMessage?
-8. Một `ChatMemory` decorator có chặn được `VectorStore.add` hoặc SQL writer trực tiếp không?
-9. Nếu drop UserMessage nhưng giữ AssistantMessage, lỗi ngữ nghĩa nào có thể xuất hiện?
-10. Vì sao việc stream kết thúc không bảo đảm các kho memory/vector đã lưu đúng?
-11. `SessionServiceDecorator` hoạt động với service ứng dụng tự tạo hay chỉ service auto-config?
-12. Vì sao version-checked `appendEvents` không nên bị wrapper tách thành nhiều lời gọi không nguyên tử?
-13. `ChatMemory.clear` có xóa embedding, cache và backup không?
-14. Làm sao ngăn index worker cũ ghi lại một thông điệp đã bị yêu cầu quên?
-15. Metric nào hữu ích để đo độ an toàn mà không lưu raw prompt?
-16. Khi user gửi bí mật, điều gì phân biệt an toàn lưu trữ với an toàn gửi model?
-
-**Gợi ý đối chiếu:** (1) assistant/đường ghi khác; (2) `add(String, List<Message>)`; (3) thay nội dung, bỏ nội dung, từ chối write; (4) bí mật có thể ở trường khác; (5) mất metadata/media/tool calls; (6) không; (7) model có thể lặp secret; (8) không; (9) history thiếu antecedent; (10) write có thể lỗi/async; (11) auto-config, service tự tạo phải tự bọc; (12) phá version/atomicity; (13) không; (14) tombstone/version ở nguồn; (15) số lượt redact/drop/reject và latency; (16) filter trước persistence khác filter trước provider.
+**“Clearing `ChatMemory` deletes all embeddings and backups.”** No. Each store's lifecycle must be managed explicitly.
 
 ---
 
-## 20. Tài liệu tham khảo chính thức
+## 18. Pre-Deployment Checklist
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, các Advisor và lộ trình Session Memory.
-- [Spring AI — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): tích hợp Memory Advisor, truyền `conversationId` và các điểm mở rộng.
-- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): before/after, order và khác biệt giữa CallAdvisor/StreamAdvisor.
+- [ ] Confirm Spring AI version and matching `ChatMemory`/`SessionService` APIs.
+- [ ] Define `ALLOW`/`REDACT`/`DROP`/`REJECT` rules per data type and purpose.
+- [ ] Place filters at actual write points, not only in an Advisor's `before` hook.
+- [ ] Enforce policy on both `UserMessage` and `AssistantMessage`.
+- [ ] Inspect metadata, media, tool calls, and null text—not just text regexes.
+- [ ] Never rewrite structured messages via text-only constructors that drop fields.
+- [ ] Reject or explicitly handle unsupported writes without falling back to raw.
+- [ ] Verify `ChatClient` wiring receives the exact `FilteringChatMemory` bean.
+- [ ] Inventory and guard all direct repository writers.
+- [ ] Enforce user/tenant/conversation authorization before every memory operation.
+- [ ] Assert sanitized readback after persistence.
+- [ ] Account for `DROP`/`REDACT` effects on turn continuity and tool events.
+- [ ] Define error handling, stream cancellation, retries, and consistency policies.
+- [ ] Ensure filters, logs, and metrics never record raw secrets during diagnostics.
+- [ ] Apply content filtering when creating summaries, embeddings, and `VectorStore` entries.
+- [ ] Plan remediation for legacy data stored before the filter existed.
+- [ ] Implement forget workflows and tombstones preventing post-delete resurrection.
+- [ ] Test assistant replies, metadata, media, cross-tenant isolation, and concurrency.
+- [ ] On Spring AI 2.1+, evaluate `SessionServiceDecorator` and Session Memory.
+
+## 19. Self-Assessment Questions
+
+1. Why does filtering only in a pre-model custom Advisor fail to protect every memory write?
+2. Which `ChatMemory` method should a decorator override so single-message overload writes are caught too?
+3. How does `REDACT` differ from `DROP` and `REJECT_WRITE`?
+4. Why must metadata and media be inspected even after text is masked?
+5. Why is `new AssistantMessage(cleanText)` unsafe for real-world messages?
+6. When a memory write is rejected, may the app persist raw data to avoid losing context?
+7. Why must `AssistantMessage` be filtered as well as `UserMessage`?
+8. Can a `ChatMemory` decorator block `VectorStore.add` or direct SQL writers?
+9. If `UserMessage` is dropped while `AssistantMessage` is kept, what semantic flaw arises?
+10. Why does a stream finishing not guarantee memory/vector stores saved cleanly?
+11. Does `SessionServiceDecorator` wrap manually constructed services or only auto-configured ones?
+12. Why must a wrapper never split a version-checked `appendEvents` batch into separate non-atomic calls?
+13. Does `ChatMemory.clear` purge embeddings, caches, and backups?
+14. How do you stop a stale index worker from re-persisting a message marked to be forgotten?
+15. Which metrics measure safety effectively without storing raw prompts?
+16. When a user sends a secret, what distinguishes persistence safety from model-transmission safety?
+
+**Answer guide:** (1) assistant/other write paths; (2) `add(String, List<Message>)`; (3) mask content, omit content, refuse write; (4) secrets can reside in other fields; (5) drops metadata/media/tool calls; (6) no; (7) the model may echo secrets; (8) no; (9) history lacks an antecedent; (10) writes can fail or run async; (11) auto-configured ones—manual services must be wrapped explicitly; (12) breaks versioning/atomicity; (13) no; (14) source tombstones/versions; (15) redact/drop/reject counts and latency; (16) pre-persistence filtering differs from pre-provider filtering.
+
+---
+
+## 20. Official References
+
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, `ChatMemoryRepository`, Advisors, and Session Memory roadmap.
+- [Spring AI — ChatClient](https://docs.spring.io/spring-ai/reference/api/chatclient.html): Memory Advisor integration, passing `conversationId`, and extension points.
+- [Spring AI — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): before/after hooks, ordering, and `CallAdvisor` vs. `StreamAdvisor`.
 - [ChatMemory Javadoc — 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemory.html): `add`, `get`, `clear`.
-- [ChatMemoryRepository Javadoc — 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): `saveAll`, `findByConversationId` và `deleteByConversationId`.
-- [UserMessage Javadoc — 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/messages/UserMessage.html): kiểu message, media, metadata và builder.
-- [AssistantMessage Javadoc — 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/messages/AssistantMessage.html): tool calls, media, text và metadata.
-- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active view, compaction và SessionService.
-- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): `SessionServiceDecorator` và hợp đồng append events.
-- [SessionServiceDecorator Javadoc — 2.1](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/session/autoconfigure/SessionServiceDecorator.html): vị trí package và cách bọc service auto-configured.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): Document, metadata, indexing và truy xuất có filter.
+- [ChatMemoryRepository Javadoc — 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): `saveAll`, `findByConversationId`, and `deleteByConversationId`.
+- [UserMessage Javadoc — 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/messages/UserMessage.html): message types, media, metadata, and builder.
+- [AssistantMessage Javadoc — 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/messages/AssistantMessage.html): tool calls, media, text, and metadata.
+- [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, active views, compaction, and `SessionService`.
+- [Spring AI — Session Extension Points](https://docs.spring.io/spring-ai/reference/api/session/extending.html): `SessionServiceDecorator` and append-events contracts.
+- [SessionServiceDecorator Javadoc — 2.1](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/session/autoconfigure/SessionServiceDecorator.html): package location and wrapping auto-configured services.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `Document`, metadata, indexing, and filtered retrieval.
 
-### Ghi nhớ trọng tâm
+### Key Takeaway
 
-**Bộ lọc nội dung cần nằm ngay trước điểm ghi bộ nhớ và bảo vệ tất cả loại message mà điểm ghi đó nhận.** Với Chat Memory cũ, decorator của `ChatMemory.add` là một điểm mở rộng rõ ràng; với Session Memory 2.1+, cân nhắc decorator của `SessionService`. Phải xử lý cả đầu vào, phản hồi, metadata và dữ liệu tool theo chính sách; bảo vệ kho transcript, Vector Store và summary riêng. Lọc trước lưu **không đồng nghĩa** đã lọc trước model hay đã xóa các bản sao trước đó. Một triển khai đáng tin phải kiểm chứng readback, quyền truy cập, trạng thái ghi, concurrency, lỗi và yêu cầu quên.
+**Content filtering belongs right before memory persistence and must guard every message type reaching that write point.** For legacy Chat Memory, decorating `ChatMemory.add` offers a clear extension point; for Session Memory 2.1+, consider decorating `SessionService`. Apply policy across inputs, replies, metadata, and tool payloads, and guard transcripts, Vector Stores, and summaries independently. Pre-write filtering **is not the same** as pre-model filtering or purging prior copies. A trustworthy implementation verifies readback, access control, write state, concurrency, errors, and forget requests.
 
 ---

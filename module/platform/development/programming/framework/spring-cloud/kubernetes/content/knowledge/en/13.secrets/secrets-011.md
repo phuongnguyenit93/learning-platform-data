@@ -1,168 +1,168 @@
-# Luân chuyển mật khẩu, token và chứng chỉ
+# Rotating Passwords, Tokens, and Certificates
 
-Trong chương **Secret** của module **SPRING_CLOUD_KUBERNETES**, luân chuyển credential là quá trình thay đổi dữ liệu xác thực đang được hệ thống sử dụng. Việc sửa một đối tượng Secret mới chỉ hoàn thành một đoạn của quá trình đó.
+In the **Secret** chapter of the **SPRING_CLOUD_KUBERNETES** module, credential rotation is the process of changing the authentication data actively used by a system. Modifying a Secret object completes only one segment of that process.
 
-Ứng dụng Spring có thể đã đọc mật khẩu vào connection pool, giữ token trong HTTP client hoặc tạo `SSLContext` từ một cặp chứng chỉ và khóa riêng. Những đối tượng này không nhất thiết thay đổi ngay khi Secret được cập nhật.
+A Spring application may have already read a password into a connection pool, retained a token inside an HTTP client, or built an `SSLContext` from a certificate and private key pair. These objects do not necessarily change immediately when a Secret is updated.
 
-Bài này trình bày cách phối hợp nơi phát hành credential, Kubernetes, ứng dụng và hệ thống đích. Ví dụ chính dùng `payments-service` trong namespace `payments`. Các giá trị minh họa đều là dữ liệu giả; các lệnh là hướng dẫn thực hành, không phải kết quả thao tác trên cluster.
+This lesson explains how to coordinate the credential issuer, Kubernetes, the application, and the target system. The main example uses `payments-service` in the `payments` namespace. All illustrative values are dummy data; commands are practice guidelines, not outputs from a live cluster.
 
-## 1. Một lần luân chuyển phải đi qua những lớp nào?
+## 1. Which Layers Must a Rotation Pass Through?
 
-Có thể mô hình hóa đường đi như sau:
+The path can be modeled as follows:
 
 ```mermaid
 flowchart LR
-    A["Hệ thống phát hành tạo credential mới"] --> B["Kubernetes Secret nhận dữ liệu"]
-    B --> C["Pod nhận qua API, volume hoặc biến môi trường"]
-    C --> D["Spring nạp cấu hình"]
-    D --> E["Pool, client hoặc TLS connector sử dụng bản mới"]
-    E --> F["Hệ thống đích chấp nhận bản mới"]
-    F --> G["Thu hồi bản cũ theo kế hoạch"]
+    A["Issuing system creates new credential"] --> B["Kubernetes Secret receives data"]
+    B --> C["Pod receives via API, volume, or environment variable"]
+    C --> D["Spring loads configuration"]
+    D --> E["Pool, client, or TLS connector uses new version"]
+    E --> F["Target system accepts new version"]
+    F --> G["Revoke old version per plan"]
 ```
 
-Mỗi mũi tên cần một cơ chế và bằng chứng riêng. Ví dụ:
+Each arrow needs its own mechanism and evidence. For example:
 
-- Secret đã có dữ liệu mới nhưng container đang chạy vẫn giữ biến môi trường cũ.
-- File trong volume đã đổi nhưng ứng dụng chỉ đọc file một lần khi khởi động.
-- `Environment` đã đổi nhưng HTTP client vẫn giữ header authorization được tạo trước đó.
-- Pool vẫn thực hiện query thành công qua kết nối đã xác thực từ trước, trong khi kết nối mới dùng mật khẩu sai.
-- File chứng chỉ đã đổi nhưng một TLS connector vẫn phục vụ chứng chỉ cũ.
+- The Secret has new data, yet the running container keeps old environment variables.
+- A file in a volume changed, yet the application only read the file once at startup.
+- `Environment` changed, yet the HTTP client still holds a previously constructed authorization header.
+- A pool still succeeds on queries over previously authenticated connections, while new connections use the wrong password.
+- Certificate files changed, yet a TLS connector still serves the old certificate.
 
-Do đó, “Secret đã cập nhật”, “Pod đã Ready” và “credential mới đã được sử dụng thành công” là ba nhận định cần được kiểm chứng riêng.
+Therefore, “Secret updated,” “Pod is Ready,” and “new credential is used successfully” are three statements that must be verified separately.
 
-### Phân biệt phiên bản dữ liệu với phiên bản đối tượng Kubernetes
+### Distinguishing Data Versions from Kubernetes Object Versions
 
-Có thể dùng nhãn như `v2` hoặc một mã phát hành không bí mật để theo dõi lần chuyển đổi. `metadata.resourceVersion` phục vụ cơ chế phiên bản và đồng bộ của Kubernetes; không dùng nó như số thứ tự credential nghiệp vụ hoặc bằng chứng rằng một client đã dùng dữ liệu mới.
+Labels like `v2` or a non-secret release identifier can be used to track a transition. `metadata.resourceVersion` serves Kubernetes versioning and synchronization mechanisms; do not use it as a business credential sequence number or proof that a client is using new data.
 
-Một nhãn phiên bản trên Pod cũng chỉ cho biết cấu hình dự kiến của Pod. Nó không thay thế phép thử xác thực thực tế.
+A version label on a Pod also indicates only the Pod's intended configuration. It does not replace an actual authentication test.
 
-## 2. Mật khẩu, token và chứng chỉ có vòng đời khác nhau
+## 2. Passwords, Tokens, and Certificates Have Different Lifecycles
 
-| Loại dữ liệu | Nơi quyết định hiệu lực | Thành phần ứng dụng thường giữ trạng thái | Điều cần xác minh |
+| Data Type | Where Validity Is Decided | Application Component Usually Holding State | What Must Be Verified |
 | --- | --- | --- | --- |
-| Mật khẩu database | Database hoặc hệ thống quản lý tài khoản | DataSource, connection pool | Một kết nối mới đăng nhập được bằng tài khoản mới |
-| API token | Nhà cung cấp API | HTTP client, interceptor, bộ nhớ đệm | Request mới được chấp nhận bằng token mới |
-| OAuth access/refresh token | Authorization server và resource server | OAuth client, kho token | Cấp lại, hết hạn và thu hồi hoạt động đúng giao thức |
-| Chứng chỉ và private key | CA cùng các bên kiểm tra TLS | TLS connector, SSLContext, client TLS | Handshake mới dùng đúng chứng chỉ và chuỗi tin cậy |
+| Database password | Database or account management system | `DataSource`, connection pool | A new connection can log in with the new account |
+| API token | API provider | HTTP client, interceptor, cache | New requests are accepted using the new token |
+| OAuth access/refresh token | Authorization server and resource server | OAuth client, token store | Re-issuance, expiration, and revocation follow the protocol |
+| Certificate and private key | CA and TLS verifying peers | TLS connector, `SSLContext`, TLS client | New handshakes use the right certificate and trust chain |
 
-Kubernetes Secret lưu và phân phối dữ liệu. Nó không tự đổi mật khẩu trong database, phát hành API key, gia hạn chứng chỉ hay thu hồi token tại nhà cung cấp.
+Kubernetes Secrets store and distribute data. They do not automatically change passwords in a database, issue API keys, renew certificates, or revoke tokens at a provider.
 
-Ví dụ, thay chuỗi `old-password` thành `new-password` trong Secret mà database chưa chấp nhận mật khẩu mới sẽ làm những lần đăng nhập tiếp theo thất bại.
+For example, changing `old-password` to `new-password` in a Secret before the database accepts the new password will cause subsequent logins to fail.
 
-Cũng cần phân biệt token nghiệp vụ với token ServiceAccount dùng để gọi Kubernetes API. Luân chuyển một token thanh toán không đồng nghĩa thay token danh tính Kubernetes của Pod.
+Also distinguish business tokens from the ServiceAccount token used to call the Kubernetes API. Rotating a payment token does not mean changing the Pod's Kubernetes identity token.
 
-## 3. Chọn cơ chế đưa bản mới đến ứng dụng
+## 3. Choosing How to Deliver the New Version to the Application
 
-| Đường nhận Secret | Điều xảy ra khi Secret thay đổi | Việc ứng dụng cần làm |
+| Secret Delivery Path | What Happens When the Secret Changes | What the Application Must Do |
 | --- | --- | --- |
-| `env` hoặc `envFrom` | Biến môi trường của container đang chạy không tự được thay mới | Tạo lại container/Pod theo kế hoạch |
-| Secret volume thông thường | Kubernetes cập nhật file theo cơ chế nhất quán cuối cùng | Đọc lại file và cập nhật thành phần sử dụng |
-| Secret được mount bằng `subPath` | Không nhận cập nhật Secret tự động qua mount đó | Thiết kế lại mount hoặc tạo lại Pod |
-| Spring Cloud Kubernetes đọc API lúc khởi động | Bản đã nạp không tự trở thành một cơ chế theo dõi liên tục | Nạp lại có hỗ trợ hoặc khởi động lại |
-| Configuration Watcher | Có thể phát thông báo refresh khi được cấu hình phù hợp | Nhận thông báo, nạp nguồn và thay đổi client/bean phù hợp |
+| `env` or `envFrom` | Environment variables of a running container do not update automatically | Recreate container/Pod per plan |
+| Regular Secret volume | Kubernetes updates files with eventual consistency | Re-read files and update consuming components |
+| Secret mounted via `subPath` | Does not receive automatic Secret updates through that mount | Redesign mount or recreate Pod |
+| Spring Cloud Kubernetes reading API at startup | Loaded values do not automatically become a continuous watch mechanism | Supported reload or restart |
+| Configuration Watcher | Can emit refresh notifications when properly configured | Receive notifications, reload source, and update eligible clients/beans |
 
-Kubernetes mô tả độ trễ cập nhật volume và giới hạn `subPath` trong [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod). Việc dùng Secret làm biến môi trường được trình bày trong [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+Kubernetes documents volume update delay and `subPath` limits in [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod). Using Secrets as environment variables is presented in [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-Không chọn một con số như “đợi 10 giây” rồi xem đó là bảo đảm rằng mọi Pod đã nhận bản mới. Độ trễ và đường cập nhật phải được đo, quan sát và kiểm chứng theo môi trường.
+Do not pick a number like “wait 10 seconds” and treat it as a guarantee that every Pod has received the new version. Latency and update paths must be measured, observed, and verified for each environment.
 
-### Đọc lại file không chỉ là mở một đường dẫn
+### Re-reading Files Is Not Just Opening a Path
 
-Một file có thể đã thay đổi nhưng ứng dụng còn giữ giá trị cũ trong bộ nhớ. Nếu triển khai nạp lại động, cần xác định:
+A file may have changed while the application still holds the old value in memory. If implementing dynamic reload, determine:
 
-1. Tín hiệu nào báo dữ liệu thay đổi.
-2. Lần đọc mới lấy toàn bộ tập dữ liệu cần thiết ở đâu.
-3. Cách kiểm tra dữ liệu mới trước khi kích hoạt.
-4. Cách thay client/pool mà không làm hỏng request đang xử lý.
-5. Hành vi khi dữ liệu mới không hợp lệ.
+1. Which signal indicates data changed.
+2. Where the fresh read obtains the complete required dataset.
+3. How to validate new data before activation.
+4. How to swap clients/pools without breaking in-flight requests.
+5. Behavior when new data is invalid.
 
-Các khóa có quan hệ với nhau, chẳng hạn username/password hoặc certificate/private key, cần được xử lý như một bộ tương thích. Không xây dựng cơ chế có thể kích hoạt username mới cùng password cũ do đọc và áp dụng từng giá trị rời rạc.
+Related keys—such as username/password or certificate/private key—must be handled as a compatible set. Do not build a mechanism that could activate a new username with an old password by reading and applying values piecemeal.
 
-## 4. Quy trình có khoảng chồng lấn giữa bản cũ và bản mới
+## 4. Process with an Overlap Window Between Old and New Versions
 
-Với hệ thống cho phép hai credential cùng có hiệu lực trong một khoảng thời gian, có thể dùng quy trình sau:
+For systems allowing two credentials to be valid simultaneously during a window, use the following process:
 
-| Giai đoạn | Hoạt động | Điều kiện để đi tiếp |
+| Stage | Activity | Gate to Proceed |
 | --- | --- | --- |
-| Chuẩn bị | Kiểm kê tất cả bên sử dụng, đường nạp và kế hoạch phục hồi | Không bỏ sót Job, consumer hay dịch vụ ngoài Deployment chính |
-| Phát hành | Tạo bản mới tại hệ thống đích, giữ bản cũ tạm thời | Bản mới có đúng phạm vi quyền và đã có hiệu lực |
-| Phân phối | Đưa bản mới vào Secret | Đúng namespace, tên và khóa |
-| Chuyển đổi | Rollout hoặc nạp lại các thành phần sử dụng | Các instance cần thiết đã nhận cấu hình mới |
-| Xác minh | Tạo request, kết nối hoặc handshake mới | Có bằng chứng bản mới hoạt động |
-| Thu hồi | Vô hiệu hóa bản cũ tại nơi quyết định hiệu lực | Không còn bên hợp lệ cần bản cũ |
-| Dọn dẹp | Loại bỏ tham chiếu, Secret và quyền thừa theo chính sách | Không làm mất dữ liệu còn cần cho vận hành |
+| Preparation | Inventory all consumers, loading paths, and rollback plan | No overlooked Jobs, consumers, or services outside the main Deployment |
+| Issuance | Create new version at target system, keep old temporarily | New version has exact permission scope and is already active |
+| Distribution | Put new version into Secret | Exact namespace, name, and keys |
+| Transition | Roll out or reload consuming components | Required instances have received new configuration |
+| Verification | Make new requests, connections, or handshakes | Evidence exists that the new version works |
+| Revocation | Disable old version at the authority deciding validity | No legitimate consumer still needs the old version |
+| Cleanup | Remove leftover references, Secrets, and permissions per policy | Do not remove data still needed by operations |
 
-Khoảng chồng lấn phải đủ cho các bước phân phối, chuyển đổi, hoàn tất công việc đang chạy và xác minh. Có thể lập ngân sách bảo thủ:
+The overlap window must cover distribution, transition, completion of in-flight work, and verification. You can plan a conservative budget:
 
 ```text
-T_overlap cần bao phủ:
-  thời gian phân phối
-  + thời gian nạp lại hoặc rollout
-  + thời gian hoàn tất công việc/kết nối cũ cần giữ
-  + thời gian xác minh
-  + dự phòng
+T_overlap must cover:
+  distribution time
+  + reload or rollout time
+  + time to finish old work/connections that must drain
+  + verification time
+  + buffer
 ```
 
-Đây là khung lập kế hoạch, không phải công thức chứng minh một giới hạn thời gian cứng. Một Job chạy dài hoặc một hệ thống ngoài cluster bị bỏ sót có thể phá vỡ giả định của kế hoạch.
+This is a planning framework, not a formula proving a hard time bound. A long-running Job or an overlooked external system can invalidate the plan's assumptions.
 
-### Nếu nhà cung cấp chỉ chấp nhận một bản
+### If the Provider Accepts Only One Version
 
-Không phải database, API hay hệ thống định danh nào cũng hỗ trợ hai credential đồng thời. Khi không có khoảng chồng lấn, cần chọn cơ chế được hệ thống đích hỗ trợ, chẳng hạn tài khoản thứ hai, credential thứ hai, chuyển đổi có phối hợp hoặc một khoảng bảo trì.
+Not every database, API, or identity system supports two concurrent credentials. Without an overlap window, choose a mechanism supported by the target system, such as a second account, second credential, coordinated cutover, or a maintenance window.
 
-Không hứa “không gián đoạn” chỉ dựa vào việc Kubernetes có rolling update.
+Do not promise “zero downtime” solely because Kubernetes has rolling updates.
 
-### Nếu bản cũ bị lộ
+### If the Old Version Is Compromised
 
-Luân chuyển định kỳ ưu tiên chuyển đổi có kiểm soát. Khi xử lý credential bị lộ, có thể phải thu hồi bản cũ sớm hơn và chấp nhận gián đoạn để giảm thời gian bị khai thác.
+Routine rotation prioritizes controlled transition. When responding to an exposed credential, you may have to revoke the old version earlier and accept disruption to shorten the exposure window.
 
-Trong trường hợp đó, kế hoạch phục hồi phải tránh đưa credential đã lộ quay lại sử dụng.
+In that case, the recovery plan must prevent bringing the compromised credential back into use.
 
-## 5. Luân chuyển mật khẩu database và xử lý connection pool
+## 5. Rotating Database Passwords and Handling Connection Pools
 
-Giả sử `billing-service` sử dụng tài khoản database `billing_app_v1`. Một phương án khi database và chính sách cho phép là:
+Suppose `billing-service` uses database account `billing_app_v1`. One approach when database and policy allow it is:
 
-1. Tạo `billing_app_v2` với quyền nghiệp vụ tương đương và được giới hạn đúng nhu cầu.
-2. Cung cấp username/password mới qua Secret mới.
-3. Chuyển các instance sang tài khoản mới.
-4. Thử mở kết nối mới và thực hiện thao tác nghiệp vụ được phép.
-5. Chờ hoặc xử lý các phiên cũ theo chính sách.
-6. Vô hiệu hóa tài khoản cũ.
+1. Create `billing_app_v2` with equivalent business privileges scoped strictly to need.
+2. Deliver the new username/password via a new Secret.
+3. Transition instances to the new account.
+4. Open a new connection and perform an authorized business operation.
+5. Wait for or handle old sessions per policy.
+6. Disable the old account.
 
-Đây là phương án minh họa dùng hai tài khoản. Nó khác với đổi mật khẩu tại chỗ của một tài khoản, vốn có thể khiến client cũ không mở thêm được kết nối.
+This is an illustrative approach using two accounts. It differs from changing a single account's password in place, which can prevent existing clients from opening additional connections.
 
-### Vì sao query thành công chưa đủ?
+### Why Is a Successful Query Not Enough?
 
-Một pool có thể trả về kết nối đã xác thực trước khi đổi mật khẩu. Query thành công trên kết nối ấy không chứng minh mật khẩu mới đúng.
+A pool can return a connection authenticated before the password change. A query succeeding over that connection does not prove the new password is right.
 
-Cần phân biệt:
+Distinguish between:
 
-- Kết nối đang tồn tại tiếp tục hoạt động.
-- Pool có thể mở kết nối mới bằng cấu hình mới.
-- Các instance mới khởi động có thể tạo pool.
-- Quyền nghiệp vụ của tài khoản mới đáp ứng nhu cầu.
+- Existing connections continuing to work.
+- The pool being able to open new connections with the new configuration.
+- Newly started instances being able to create pools.
+- Business privileges of the new account meeting requirements.
 
-Việc đổi mật khẩu hoặc khóa tài khoản có chấm dứt ngay các phiên đang mở hay không phụ thuộc database. Kế hoạch cần kiểm tra riêng hành vi đó.
+Whether changing a password or locking an account immediately terminates open sessions depends on the database. The plan must verify that behavior separately.
 
-### Refresh cấu hình không bảo đảm refresh DataSource
+### Refreshing Configuration Does Not Guarantee Refreshing `DataSource`
 
-Không áp dụng `@RefreshScope` như một công tắc chung cho mọi pool. Tài liệu Spring Cloud Context nêu `HikariDataSource` nằm trong nhóm không refresh theo cơ chế mặc định; xem [Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+Do not apply `@RefreshScope` as a universal switch for every pool. Spring Cloud Context documentation notes that `HikariDataSource` is among the types not refreshed by the default mechanism; see [Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Nếu chưa có cơ chế thay pool được thiết kế và xác minh, rolling restart có kiểm soát thường tạo ra ranh giới dễ hiểu hơn: Pod mới khởi tạo pool bằng credential mới, Pod cũ hoàn tất công việc theo chính sách dừng.
+Without a designed and verified pool-replacement mechanism, a controlled rolling restart usually creates a clearer boundary: new Pods initialize pools with new credentials, and old Pods finish work per termination policy.
 
-Ứng dụng vẫn phải cấu hình thời gian dừng, transaction và connection timeout phù hợp. Thay pool giữa lúc đang có transaction không phải chỉ là thay một thuộc tính trong `Environment`.
+The application must still configure appropriate graceful shutdown, transaction, and connection timeouts. Swapping a pool mid-transaction is not simply changing a property in `Environment`.
 
-## 6. Ví dụ luân chuyển API token bằng Secret có tên phiên bản
+## 6. Example: Rotating an API Token Using Version-Named Secrets
 
-Ví dụ sau giả định nhà cung cấp API cho phép `token-v1` và `token-v2` cùng có hiệu lực trong khoảng chuyển đổi. Hai tên này là định danh phiên bản; không phải giá trị token thật.
+The following example assumes the API provider allows `token-v1` and `token-v2` to remain valid together during a transition window. These two names are version identifiers, not real token values.
 
-Hiện tại `payments-service` đọc token qua `secretKeyRef` từ `payments-api-credentials-v1`. Ta chọn Secret mới và rolling update để mỗi container mới nhận một bộ dữ liệu xác định.
+Currently `payments-service` reads the token via `secretKeyRef` from `payments-api-credentials-v1`. We pick a new Secret and rolling update so each new container receives a deterministic dataset.
 
-### Bước 1: phát hành token mới tại nhà cung cấp
+### Step 1: Issue the New Token at the Provider
 
-Tạo token mới với đúng scope, đối tượng sử dụng và thời hạn theo chính sách. Xác minh token đã có hiệu lực bằng công cụ được phép; không đưa giá trị token vào log triển khai.
+Create the new token with exact scope, audience, and expiration per policy. Verify the token is active using an authorized tool; do not put the token value in deployment logs.
 
-Nếu token mới chỉ được tạo trong Secret mà chưa tồn tại ở nhà cung cấp, chưa hoàn thành bước phát hành.
+If the new token exists only in the Secret and not yet at the provider, the issuance step is incomplete.
 
-### Bước 2: tạo Secret mới
+### Step 2: Create the New Secret
 
 ```yaml
 apiVersion: v1
@@ -176,13 +176,13 @@ stringData:
   payments.api.token: DEMO_ONLY_NOT_A_REAL_TOKEN_V2
 ```
 
-Giá trị giả trên chỉ minh họa cấu trúc. Trong môi trường thật, pipeline hoặc hệ thống quản lý bí mật được phép cung cấp dữ liệu; không commit token thật vào manifest.
+The dummy value above only illustrates structure. In real environments, an authorized pipeline or secret management system supplies the data; do not commit real tokens into manifests.
 
-`immutable: true` khiến lần thay đổi dữ liệu tiếp theo cần một đối tượng mới thay vì sửa dữ liệu của đối tượng này. Nó giúp giữ một tên gắn với một bộ dữ liệu trong ví dụ, nhưng không thay thế RBAC hay cơ chế thu hồi tại nhà cung cấp. Xem [Immutable Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#immutable-secrets).
+`immutable: true` ensures the next data change requires a new object rather than modifying this object's data. It helps bind one name to one dataset in the example, but does not replace RBAC or revocation at the provider. See [Immutable Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#immutable-secrets).
 
-### Bước 3: đổi tham chiếu trong Pod template
+### Step 3: Update the Reference in the Pod Template
 
-Phần cấu hình bổ sung cho Deployment đã có:
+Configuration addition for the existing Deployment:
 
 ```yaml
 spec:
@@ -207,80 +207,80 @@ spec:
                   key: payments.api.token
 ```
 
-Đây là fragment để tích hợp vào manifest hiện hữu, không phải Deployment hoàn chỉnh. Cần giữ các trường image, selector, probe, resource và cấu hình khác phù hợp của Deployment.
+This is a fragment to merge into an existing manifest, not a complete Deployment. Retain appropriate image, selector, probe, resource, and other Deployment fields.
 
-Đổi tham chiếu Secret trong Pod template tạo ra thay đổi triển khai. `maxUnavailable: 0` và `maxSurge: 1` thể hiện ý định giữ số replica sẵn sàng trong lúc tăng thêm tối đa một Pod; cluster phải có tài nguyên và các điều kiện liên quan để rollout tiến triển. Cơ chế này được mô tả trong [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+Changing the Secret reference in the Pod template creates a deployment change. `maxUnavailable: 0` and `maxSurge: 1` express the intent to keep all desired replicas available while adding at most one extra Pod; the cluster must have resources and conditions to let the rollout advance. This mechanism is described in [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Ứng dụng phải thực sự sử dụng `PAYMENTS_API_TOKEN` theo hợp đồng cấu hình của nó. Nếu còn một giá trị khác có ưu tiên cao hơn hoặc client đang đọc một tên thuộc tính khác, Pod mới vẫn có thể không dùng token dự kiến.
+The application must actually consume `PAYMENTS_API_TOKEN` according to its configuration contract. If a higher-precedence value remains or the client reads another property name, new Pods may still fail to use the intended token.
 
-### Bước 4: quan sát rollout và kiểm tra nghiệp vụ
+### Step 4: Observe the Rollout and Perform Business Verification
 
-Sau khi thay đổi Deployment đã được áp dụng theo quy trình môi trường:
+After the Deployment change is applied per environment procedures:
 
 ```powershell
 kubectl -n payments rollout status deployment/payments-service --timeout=180s
 kubectl -n payments get pods -l app=payments-service
 ```
 
-Selector `app=payments-service` là giả định của ví dụ; dùng selector thực tế khi triển khai. Timeout của lệnh là giới hạn chờ của người vận hành, không phải bằng chứng rollout chắc chắn hoàn tất trong ba phút.
+The `app=payments-service` selector is an assumption of the example; use your actual selector when deploying. The command timeout is an operator wait limit, not a guarantee the rollout will finish within three minutes.
 
-Tiếp tục kiểm tra một request mới từ các instance đã chuyển đổi đến API đích, ưu tiên thao tác kiểm tra không tạo giao dịch thật. Có thể dùng định danh credential do nhà cung cấp cung cấp để đối chiếu mà không in token.
+Next, test a new request from the transitioned instances to the target API, preferring a check operation that does not create real transactions. You can use a provider-supplied credential ID for cross-checking without printing the token.
 
-Readiness và kết quả rollout cần đi cùng bằng chứng xác thực. Một health endpoint chỉ kiểm tra tiến trình sống không chứng minh token mới được chấp nhận.
+Readiness and rollout results must be paired with authentication evidence. A health endpoint that only checks process liveness does not prove the new token is accepted.
 
-### Bước 5: thu hồi token cũ và dọn dẹp
+### Step 5: Revoke the Old Token and Clean Up
 
-Chỉ thu hồi `token-v1` sau khi đã kiểm tra các bên sử dụng, kể cả worker, Job chạy dài và hệ thống ngoài Deployment chính.
+Revoke `token-v1` only after checking all consumers, including workers, long-running Jobs, and systems outside the main Deployment.
 
-Sau thu hồi, xác minh bản mới vẫn hoạt động và bản cũ bị từ chối bằng công cụ được phép. Cuối cùng loại bỏ tham chiếu và Secret cũ theo chính sách lưu giữ.
+After revocation, verify the new version still works and the old version is rejected using authorized tools. Finally, remove old references and Secrets per retention policy.
 
-Xóa `payments-api-credentials-v1` khỏi Kubernetes không tự vô hiệu hóa token-v1 tại nhà cung cấp. Token đã bị sao chép ra ngoài cluster vẫn có thể có hiệu lực nếu chưa được thu hồi hoặc hết hạn.
+Deleting `payments-api-credentials-v1` from Kubernetes does not automatically invalidate `token-v1` at the provider. A token copied outside the cluster can remain valid if it has not been revoked or expired.
 
-Nếu một ứng dụng khác đọc Secret qua API với Role giới hạn `resourceNames`, cần cấp quyền cho tên phiên bản mới trước khi chuyển ứng dụng và thu hồi quyền đối với tên cũ khi kết thúc. Đường `secretKeyRef` trong ví dụ này không yêu cầu cấp quyền Secret API trực tiếp cho tiến trình ứng dụng.
+If another application reads Secrets via the API using a Role restricted by `resourceNames`, grant permission for the new version name before switching the application and revoke permission for the old name when finished. The `secretKeyRef` path in this example does not require granting Secret API permissions directly to the application process.
 
-## 7. Token OAuth cần cơ chế của giao thức, không chỉ thay Secret
+## 7. OAuth Tokens Need Protocol Mechanisms, Not Just Swapping Secrets
 
-Một access token ngắn hạn thường cần được OAuth client lấy lại theo luồng được hệ thống định danh hỗ trợ. Nếu ứng dụng nhận một token tĩnh qua Secret rồi giữ vô thời hạn, việc token có thời hạn ngắn không tự tạo thành cơ chế gia hạn.
+A short-lived access token usually needs to be re-acquired by an OAuth client via a flow supported by the identity system. If an application receives a static token via a Secret and holds it indefinitely, having a short token lifetime does not automatically create a renewal mechanism.
 
-Cần phân biệt ba thao tác:
+Distinguish three operations:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| Cấp token mới | Authorization server phát hành credential mới |
-| Refresh token hoặc lấy lại token theo grant phù hợp | Client nhận access token tiếp theo theo giao thức |
-| Revoke token | Yêu cầu vô hiệu hóa token theo khả năng của authorization server |
+| Issue new token | Authorization server issues a new credential |
+| Refresh token or re-acquire via appropriate grant | Client receives the next access token per protocol |
+| Revoke token | Request invalidation of a token according to authorization server capabilities |
 
-[RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html) định nghĩa endpoint thu hồi OAuth token. Khả năng thu hồi và tác động đến các token liên quan phải được đối chiếu với nhà cung cấp đang sử dụng.
+[RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html) defines the OAuth token revocation endpoint. Revocation capability and impact on related tokens must be verified with the provider in use.
 
-Không suy rằng sửa hoặc xóa Secret chứa một JWT sẽ khiến mọi resource server ngừng chấp nhận JWT ấy ngay lập tức. Nơi kiểm tra token, cơ chế xác minh và chính sách thu hồi quyết định hiệu lực thực tế.
+Do not assume editing or deleting a Secret containing a JWT will make every resource server stop accepting that JWT immediately. Where tokens are validated, verification mechanisms, and revocation policies determine effective validity.
 
-Nếu cần luân chuyển `client_secret` dùng để lấy token, đó là credential khác với access token. Phải chuyển các OAuth client sang client secret mới, sau đó mới thu hồi bản cũ theo khả năng của nhà cung cấp.
+If you need to rotate the `client_secret` used to obtain tokens, that is a separate credential from the access token. Transition OAuth clients to the new client secret first, and only then revoke the old one per provider capabilities.
 
-Trong lúc chuyển đổi, lỗi xác thực cần được phân biệt với lỗi scope, audience, đồng hồ hoặc quyền nghiệp vụ. Việc thử lại một giao dịch thanh toán còn phải tuân theo hợp đồng idempotency; không dùng vòng retry vô hạn để che lỗi credential.
+During transition, authentication errors must be distinguished from scope, audience, clock-skew, or business-permission errors. Retrying a payment transaction must also obey idempotency contracts; do not use infinite retry loops to mask credential errors.
 
-## 8. Luân chuyển chứng chỉ: vật liệu khóa và chuỗi tin cậy
+## 8. Certificate Rotation: Key Material and Trust Chains
 
-Đối với TLS, cần xác định nơi kết thúc kết nối:
+For TLS, identify where connections terminate:
 
-- Nếu TLS kết thúc tại Ingress hoặc gateway, thành phần đó cần nhận và nạp lại chứng chỉ.
-- Nếu TLS kết thúc trong ứng dụng Spring, web server của ứng dụng là bên sử dụng vật liệu khóa.
-- Nếu ứng dụng dùng mTLS để gọi dịch vụ khác, còn có client certificate, private key và trust material phía client.
+- If TLS terminates at an Ingress or gateway, that component must receive and reload the certificate.
+- If TLS terminates inside the Spring application, the application's web server consumes the key material.
+- If the application uses mTLS to call another service, there are also client certificates, private keys, and client-side trust material.
 
-Cập nhật chứng chỉ tại một nơi không tự cập nhật mọi nơi còn lại.
+Updating a certificate in one place does not automatically update every other place.
 
-### Gia hạn chứng chỉ cùng CA
+### Renewing Certificates Under the Same CA
 
-Khi CA tin cậy không thay đổi, quá trình thường tập trung vào chứng chỉ mới, chuỗi chứng chỉ phù hợp và private key tương ứng.
+When the trusted CA does not change, the process typically centers on the new certificate, matching certificate chain, and corresponding private key.
 
-Cần kiểm tra hostname/SAN, thời gian hiệu lực, mục đích sử dụng, cặp khóa và nơi sử dụng trước khi kích hoạt. “Chứng chỉ mới có ngày hết hạn xa hơn” chưa đủ để kết luận nó dùng được cho endpoint hiện tại.
+Verify hostname/SAN, validity period, key usage, key pair match, and deployment target before activation. “The new certificate has a later expiration date” is not enough to conclude it works for the current endpoint.
 
-Nếu private key cũ bị lộ, chỉ gia hạn chứng chỉ mà tiếp tục dùng chính khóa ấy không xử lý hết sự cố. Cần phát hành với khóa mới và xử lý việc thu hồi hoặc loại bỏ tin cậy theo chính sách PKI.
+If the old private key was compromised, merely renewing the certificate while reusing the same key does not resolve the incident. Re-issue with a new key and handle revocation or untrusting per PKI policy.
 
-### Ví dụ nạp lại PEM SSL bundle trong Spring Boot
+### Example: Reloading a PEM SSL Bundle in Spring Boot
 
-Ví dụ cấu hình này dành cho cơ chế được tài liệu **Spring Boot 4.0** mô tả. Nó không khẳng định dự án của người học đang dùng phiên bản đó; cần đối chiếu với BOM và runtime thực tế.
+This configuration example is for the mechanism described in **Spring Boot 4.0** documentation. It does not claim the learner's project runs that version; cross-check against your actual BOM and runtime.
 
-Giả sử Secret `payments-tls` đã được hệ thống phát hành chứng chỉ cung cấp với `tls.crt` và `tls.key` hợp lệ. Mount cả thư mục vào container:
+Suppose Secret `payments-tls` has been provisioned by a certificate issuance system with valid `tls.crt` and `tls.key`. Mount the entire directory into the container:
 
 ```yaml
 spec:
@@ -298,9 +298,9 @@ spec:
             secretName: payments-tls
 ```
 
-Đây là fragment của Deployment, không phải manifest hoàn chỉnh. Không dùng `subPath` trong ví dụ cần nhận cập nhật file này.
+This is a Deployment fragment, not a complete manifest. Do not use `subPath` in this example that needs to receive file updates.
 
-Cấu hình ứng dụng:
+Application configuration:
 
 ```yaml
 spring:
@@ -319,125 +319,125 @@ server:
     bundle: inbound
 ```
 
-Cơ chế yêu cầu bên sử dụng bundle hỗ trợ nạp lại. Tài liệu 4.0 nêu Tomcat và Netty web server là các bên tương thích; xem [Reloading SSL bundles](https://docs.spring.io/spring-boot/4.0/reference/features/ssl.html#features.ssl.reloading).
+The mechanism requires the bundle consumer to support reloading. The 4.0 documentation lists Tomcat and Netty web servers as compatible consumers; see [Reloading SSL bundles](https://docs.spring.io/spring-boot/4.0/reference/features/ssl.html#features.ssl.reloading).
 
-Đừng suy rằng một HTTP client tự tạo `SSLContext` một lần sẽ tự thay đổi chỉ vì bundle đã nạp lại. Với client đó, cần cơ chế cập nhật riêng hoặc tạo lại tiến trình.
+Do not assume an HTTP client that manually builds an `SSLContext` once will automatically update just because the bundle reloaded. For that client, provide a dedicated update mechanism or recreate the process.
 
-Cấu hình trên cũng không tự xin hay gia hạn chứng chỉ. Nó xử lý bước sử dụng file mới sau khi hệ thống phát hành đã cập nhật chúng.
+The configuration above also does not request or renew certificates automatically. It handles consuming the new files once the issuance system updates them.
 
-### Phát hành tự động vẫn cần phía sử dụng nạp lại
+### Automated Issuance Still Requires Consumer Reloading
 
-Nếu môi trường dùng cert-manager, cần xác định chính sách khóa riêng, thời điểm gia hạn và hành vi ứng dụng khi Secret đổi. Có thể khai báo rõ `spec.privateKey.rotationPolicy: Always` theo phiên bản hỗ trợ để thể hiện ý định thay khóa khi cấp lại; xem [Certificate resource](https://cert-manager.io/docs/usage/certificate/#issuance-behavior-rotation-of-the-private-key).
+If the environment uses cert-manager, establish the private key policy, renewal timing, and application behavior when the Secret changes. You can explicitly set `spec.privateKey.rotationPolicy: Always` on supported versions to state the intent to rotate keys upon re-issuance; see [Certificate resource](https://cert-manager.io/docs/usage/certificate/#issuance-behavior-rotation-of-the-private-key).
 
-Cert-manager ghi dữ liệu mới vào Secret không đồng nghĩa một ứng dụng chỉ đọc lúc khởi động đã phục vụ chứng chỉ mới.
+cert-manager writing new data into a Secret does not mean an application that reads only at startup is already serving the new certificate.
 
-### Khi chuyển sang CA mới
+### When Migrating to a New CA
 
-Thay CA đòi hỏi phối hợp phía tin cậy và phía trình bày chứng chỉ. Một thứ tự có khoảng chồng lấn là:
+Changing CAs requires coordinating trusters and certificate presenters. One overlap sequence is:
 
-1. Phân phối trust bundle có cả CA cũ và CA mới cho các bên cần xác minh.
-2. Xác nhận các bên đó đã nạp trust bundle mới.
-3. Chuyển server hoặc client mTLS sang chứng chỉ được CA mới phát hành.
-4. Thực hiện handshake mới từ những đường kết nối đại diện.
-5. Khi không còn thành phần hợp lệ phụ thuộc CA cũ, loại bỏ CA cũ theo kế hoạch.
+1. Distribute a trust bundle containing both the old CA and the new CA to verifying peers.
+2. Confirm those peers have loaded the new trust bundle.
+3. Switch servers or mTLS clients to certificates issued by the new CA.
+4. Perform new handshakes across representative connection paths.
+5. Once no legitimate component depends on the old CA, remove the old CA per plan.
 
-Tài liệu [trust-manager về certificate rotation](https://cert-manager.io/docs/trust/trust-manager/#cert-manager-integration-intentionally-copying-ca-certificates) giải thích nhu cầu giữ cả hai root trong giai đoạn chuyển đổi.
+The [trust-manager certificate rotation guide](https://cert-manager.io/docs/trust/trust-manager/#cert-manager-integration-intentionally-copying-ca-certificates) explains the need to keep both roots during the transition period.
 
-Không phân phối private key của CA trong trust bundle. Cũng không dùng tùy chọn bỏ kiểm tra TLS để vượt qua lỗi khi chuyển CA; điều đó làm mất bằng chứng rằng chuỗi tin cậy mới hoạt động đúng.
+Never distribute a CA's private key inside a trust bundle. Also never disable TLS verification to bypass errors during a CA transition; doing so removes evidence that the new trust chain works properly.
 
-## 9. Configuration Watcher giúp ở bước nào?
+## 9. Where Does Configuration Watcher Help?
 
-Configuration Watcher có thể thông báo refresh qua HTTP hoặc Spring Cloud Bus khi được triển khai phù hợp. Theo tài liệu Spring Cloud Kubernetes 5.1, theo dõi Secret cần được bật riêng và các Secret đích cần label phù hợp; xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can trigger refresh notifications via HTTP or Spring Cloud Bus when properly deployed. According to Spring Cloud Kubernetes 5.1 documentation, watching Secrets must be enabled explicitly and target Secrets need matching labels; see [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Đường nạp lại có thể được hình dung như sau:
+The reload path can be visualized as:
 
 ```text
-Sự kiện thay đổi
-  -> chọn đúng ứng dụng nhận thông báo
-  -> nạp lại đúng nguồn
-  -> cập nhật bean/client được hỗ trợ
-  -> xác thực thành công với hệ thống đích
+Change event
+  -> select the right applications to notify
+  -> reload the right sources
+  -> update supported beans/clients
+  -> authenticate successfully with target system
 ```
 
-Nếu dùng file mount, thông báo refresh đến quá sớm có thể khiến ứng dụng đọc lại file chưa được cập nhật. Khoảng trì hoãn của watcher cần phù hợp với môi trường và đi cùng bằng chứng rằng bản mới đã được áp dụng.
+If using file mounts, a refresh notification arriving too early can cause the application to re-read files that have not yet updated. The watcher delay must suit the environment and be paired with evidence that the new version was applied.
 
-Không coi response thành công từ `/actuator/refresh` là bằng chứng toàn bộ credential của mọi replica đã được thay. Cần kiểm tra số replica được thông báo và các thành phần sử dụng dữ liệu.
+Do not treat a successful response from `/actuator/refresh` as proof that credentials across all replicas have switched. Verify how many replicas were notified and check the components consuming the data.
 
-Nếu bật endpoint refresh, thiết kế quyền gọi và đường mạng của nó. Watcher có thể cần quyền quan sát Secret; không vì vậy mà cấp `list/watch` rộng cho mọi Pod ứng dụng.
+If enabling refresh endpoints, design their access controls and network path. The watcher may need permission to watch Secrets; do not grant broad `list/watch` permissions to every application Pod because of that.
 
-DiscoveryClient và Spring Cloud LoadBalancer phục vụ khám phá hoặc chọn instance. Chúng không thay credential trong pool, client hay TLS connector thay cho ứng dụng. Chỉ bật các thành phần cần cho thiết kế luân chuyển đã chọn.
+DiscoveryClient and Spring Cloud LoadBalancer serve instance discovery or selection. They do not swap credentials inside pools, clients, or TLS connectors on behalf of the application. Enable only the components needed for your chosen rotation design.
 
-## 10. Khôi phục khi chuyển đổi thất bại
+## 10. Recovering When a Transition Fails
 
-Cần xác định “quay lại” nghĩa là quay lại image, Pod template, Secret hay trạng thái tại hệ thống đích. Các trạng thái này không nhất thiết thay đổi cùng nhau.
+Clarify whether “rolling back” means reverting the image, Pod template, Secret, or state at the target system. These states do not necessarily change together.
 
-### Bản cũ còn an toàn và còn hiệu lực
+### Old Version Is Still Safe and Valid
 
-Nếu dùng Secret có tên phiên bản, có thể đưa Deployment về tham chiếu bản cũ theo quy trình triển khai, với điều kiện:
+If using version-named Secrets, you can revert the Deployment to reference the old version per deployment procedures, provided:
 
-- Credential cũ chưa bị thu hồi, chưa hết hạn và không bị đánh giá là đã lộ.
-- Secret cũ còn tồn tại và quyền truy cập cần thiết còn phù hợp.
-- Phiên bản ứng dụng được phục hồi tương thích với cấu hình cũ.
-- Việc phục hồi không làm mất dữ liệu hoặc tạo lại giao dịch không an toàn.
+- The old credential has not been revoked, has not expired, and is not assessed as compromised.
+- The old Secret still exists and required access permissions remain appropriate.
+- The restored application version is compatible with the old configuration.
+- Reverting does not cause data loss or unsafe duplicate transactions.
 
-`kubectl rollout undo` có thể khôi phục Pod template của một revision, nhưng không khôi phục hiệu lực token ở nhà cung cấp hay mật khẩu đã đổi trong database.
+`kubectl rollout undo` can restore a revision's Pod template, yet it cannot restore token validity at a provider or a password already changed in a database.
 
-### Bản cũ đã bị thu hồi hoặc bị lộ
+### Old Version Has Been Revoked or Compromised
 
-Không đưa bản cũ vào sử dụng lại chỉ để hết lỗi. Cần sửa đường nạp bản mới hoặc phát hành một bản mới tiếp theo, chẳng hạn `v3`.
+Do not reintroduce the old version just to clear errors. Fix the loading path for the new version or issue a subsequent new version, such as `v3`.
 
-Nếu đã thay dữ liệu tại chỗ trong một Secret dùng chung, quay về revision Deployment trước đó cũng có thể vẫn đọc dữ liệu mới tại cùng tên Secret. Đây là một lý do cần quyết định chiến lược phiên bản từ trước.
+If data was modified in place inside a shared Secret, rolling back to a previous Deployment revision can still read the new data from the same Secret name. This is one reason to decide your versioning strategy upfront.
 
-### Hành vi khi dữ liệu mới không hợp lệ
+### Behavior When New Data Is Invalid
 
-Với nạp lại động, cần định nghĩa rõ có giữ bản đang hoạt động, từ chối bản mới hay dừng phục vụ. Giữ bản cũ chỉ có ý nghĩa khi bản đó còn hợp lệ và chính sách cho phép.
+For dynamic reloading, define clearly whether to keep the currently active version, reject the new version, or stop serving. Keeping the old version makes sense only when it remains valid and policy permits it.
 
-Theo dõi lỗi nạp lại, lỗi xác thực và thời hạn còn lại để tránh tình trạng ứng dụng âm thầm giữ credential sắp hết hạn trong thời gian dài.
+Monitor reload errors, authentication errors, and remaining lifetime to avoid an application silently holding onto an expiring credential for a long period.
 
-## 11. Bằng chứng hoàn thành và các lỗi thường gặp
+## 11. Completion Evidence and Common Errors
 
-Bằng chứng nên cho biết trạng thái luân chuyển mà không chứa giá trị bí mật.
+Evidence should show rotation status without containing secret values.
 
-| Lớp kiểm tra | Bằng chứng phù hợp | Điều chưa thể suy ra chỉ từ bằng chứng đó |
+| Check Layer | Appropriate Evidence | What Cannot Be Inferred from That Evidence Alone |
 | --- | --- | --- |
-| Nơi phát hành | Định danh credential/chứng chỉ mới và trạng thái có hiệu lực | Mọi Pod đã sử dụng bản mới |
-| Kubernetes | Secret đích và Pod template tham chiếu đúng phiên bản | Client đang dùng đúng giá trị |
-| Rollout | Replica mới sẵn sàng, replica cũ đã rời phục vụ theo kế hoạch | Request đến hệ thống đích đã xác thực thành công |
-| Database | Kết nối mới bằng tài khoản mới thực hiện thao tác được phép | Mọi phiên cũ đã kết thúc |
-| API token | Request mới thành công, đối chiếu credential ID nếu hệ thống hỗ trợ | Token cũ đã bị thu hồi |
-| TLS | Handshake mới thấy đúng chứng chỉ và xác minh chuỗi/hostname thành công | Mọi client hoặc gateway đều đã chuyển |
-| Thu hồi | Bản cũ bị từ chối ở hệ thống quyết định hiệu lực | Không còn bản sao dữ liệu cũ ở log hoặc nơi lưu khác |
+| Issuer | New credential/certificate ID and active status | All Pods are already using the new version |
+| Kubernetes | Target Secret and Pod template reference the right version | Clients are using the right value |
+| Rollout | New replicas ready, old replicas drained per plan | Requests to the target system authenticated successfully |
+| Database | New connection using new account runs authorized operation | All old sessions have terminated |
+| API token | New request succeeds; cross-check credential ID if supported | Old token has been revoked |
+| TLS | New handshake shows right certificate and passes chain/hostname check | Every client or gateway has switched |
+| Revocation | Old version rejected at the validity-deciding system | No copies of old data remain in logs or other stores |
 
-Đối với chứng chỉ công khai, serial, thời gian hiệu lực hoặc fingerprint có thể hỗ trợ đối chiếu. Tuy nhiên, đọc metadata của file chứng chỉ trong container vẫn chưa chứng minh endpoint mạng đang phục vụ chính chứng chỉ ấy.
+For public certificates, serial numbers, validity periods, or fingerprints can aid cross-checking. However, reading certificate file metadata inside a container still does not prove the network endpoint is serving that exact certificate.
 
-Cần kiểm tra handshake qua đúng hostname/SNI và đúng đường TLS thực tế. Một kết nối TLS cũ hoặc một kết nối HTTP trong pool có thể không tạo handshake mới trong lần gọi đang quan sát.
+Verify handshakes over the actual hostname/SNI and real TLS path. An existing TLS connection or an HTTP connection in a pool might not perform a new handshake during the observed call.
 
-Mẫu báo cáo cho ví dụ token:
+Sample report template for the token example:
 
 ```text
-Ứng dụng: payments-service
-Phiên bản dự kiến: v2
-Các bên sử dụng đã chuyển: xác nhận theo danh sách kiểm kê
-Request mới với credential mới: PASS
-Credential cũ đã thu hồi tại nhà cung cấp: PASS
-Giá trị token trong báo cáo: không có
+Application: payments-service
+Expected version: v2
+Consumers transitioned: confirmed per inventory list
+New request with new credential: PASS
+Old credential revoked at provider: PASS
+Token value in report: none
 ```
 
-Đây là mẫu bằng chứng cần thu thập, không phải kết quả thực hành đã chạy.
+This is a template of evidence to collect, not results from an executed practice run.
 
-### Phân loại lỗi để sửa đúng lớp
+### Classifying Errors to Fix the Right Layer
 
-| Hiện tượng | Lớp cần kiểm tra trước |
+| Symptom | Layer to Check First |
 | --- | --- |
-| Secret đổi nhưng token trong ứng dụng vẫn cũ | Đường env/volume/API, nguồn ưu tiên và client cache |
-| File mới đã có nhưng ứng dụng chưa đổi | Cơ chế đọc lại, bean/client và lỗi nạp lại |
-| Pod mới không khởi động | Secret/khóa thiếu, namespace, quyền API nếu có, dữ liệu khởi tạo |
-| Database chỉ lỗi khi cần thêm connection | Credential dùng cho kết nối mới và cấu hình pool |
-| Một số replica còn lỗi xác thực | Rollout chưa hoàn tất, bỏ sót consumer hoặc refresh chưa đến tất cả instance |
-| TLS báo không tin cậy | Trust bundle, chuỗi trình bày và thứ tự chuyển CA |
-| TLS vẫn phục vụ chứng chỉ cũ | Điểm kết thúc TLS, connector, đường qua gateway và handshake mới |
-| Thu hồi bản cũ gây lỗi sau một thời gian | Job hoặc consumer bị bỏ sót, phiên dài hạn, cache và credential chưa chuyển |
+| Secret changed yet app still uses old token | `env`/volume/API path, source precedence, and client cache |
+| New file present yet app has not changed | Re-read mechanism, bean/client, and reload errors |
+| New Pod fails to start | Missing Secret/key, namespace, API permissions if applicable, startup data |
+| Database fails only when opening additional connections | Credential used for new connections and pool configuration |
+| Some replicas still fail authentication | Incomplete rollout, overlooked consumer, or refresh did not reach all instances |
+| TLS reports untrusted | Trust bundle, presented chain, and CA migration order |
+| TLS still serves old certificate | TLS termination point, connector, path through gateway, and new handshake |
+| Revoking old version causes errors after some time | Overlooked Job or consumer, long-lived sessions, caches, and un-transitioned credentials |
 
-Đừng đưa mật khẩu, token, private key hoặc toàn bộ Secret vào log để tìm nguyên nhân. Với request đã tạo tác động nghiệp vụ, việc thử lại phải theo chính sách của chính nghiệp vụ đó.
+Never put passwords, tokens, private keys, or entire Secrets into logs to investigate causes. For requests with business side effects, retries must follow that business domain's own policy.
 
-Luân chuyển thành công cần khép kín vòng đời: **phát hành bản mới, phân phối đúng, kích hoạt ở mọi bên sử dụng cần thiết, xác minh bằng hoạt động mới và thu hồi bản cũ tại nơi quyết định hiệu lực**. Kubernetes và Spring Cloud Kubernetes hỗ trợ các bước phân phối hoặc thông báo; thiết kế ứng dụng và quy trình vận hành phải nối các bước đó thành một quá trình có thể kiểm chứng.
+Successful rotation must close the full lifecycle: **issue the new version, distribute it properly, activate it in all required consumers, verify with fresh operations, and revoke the old version at the authority deciding validity**. Kubernetes and Spring Cloud Kubernetes support distribution or notification steps; application design and operational procedures must connect those steps into a verifiable process.

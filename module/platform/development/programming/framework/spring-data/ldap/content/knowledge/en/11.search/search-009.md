@@ -1,40 +1,40 @@
-# Duyệt kết quả bằng callback và kiểm soát bộ nhớ
+# Processing Results with Callbacks and Controlling Memory
 
-## 1. Vì sao một truy vấn LDAP lớn có thể làm ứng dụng thiếu bộ nhớ?
+## 1. Why Can a Large LDAP Query Exhaust Application Memory?
 
-Khi dùng **Spring Data LDAP**, ứng dụng có thể tìm entry bằng repository hoặc `LdapTemplate`. Các API trả về `List<T>` rất tiện khi kết quả nhỏ, nhưng chúng có một đặc điểm quan trọng: **mọi đối tượng được map sẽ được giữ trong danh sách cho tới khi phương thức trả về**.
+When using **Spring Data LDAP**, an application can search entries via repositories or `LdapTemplate`. APIs returning `List<T>` are convenient for small result sets, but they share an important characteristic: **every mapped object stays in the list until the method returns**.
 
-Giả sử một truy vấn trả về 100.000 người dùng, mỗi đối tượng Java sau khi map chiếm vài KB tính cả object, chuỗi và collection. Chỉ riêng kết quả có thể tiêu thụ hàng trăm MB heap, chưa tính bộ nhớ của ứng dụng, JNDI provider, cache và dữ liệu tạm.
+Suppose a query returns 100,000 users, and each mapped Java object takes several KB across objects, strings, and collections. The result list alone can consume hundreds of MB of heap, before accounting for baseline application memory, the JNDI provider, caches, and temporary buffers.
 
-Một cách xử lý phù hợp cho tập kết quả lớn là **callback**. Thay vì trả toàn bộ danh sách, `LdapTemplate` gọi handler một lần cho từng kết quả trong lúc duyệt `NamingEnumeration`. Ứng dụng có thể ánh xạ một entry, ghi vào batch nhỏ hoặc đưa vào hàng đợi có giới hạn rồi giải phóng tham chiếu.
+A suitable approach for large result sets is a **callback**. Instead of returning the entire list, `LdapTemplate` invokes a handler once per result while iterating the `NamingEnumeration`. The application can map an entry, write a small batch, or push onto a bounded queue and release references immediately.
 
-Bài học này tập trung vào:
+This lesson focuses on:
 
-- Khác biệt giữa `AttributesMapper`, `ContextMapper` và `NameClassPairCallbackHandler`.
-- Dùng `LdapTemplate.search(...)` với callback để xử lý từng `SearchResult`.
-- Giới hạn thuộc tính, scope, số lượng và thời gian tìm kiếm.
-- Giữ bộ nhớ ở mức ổn định bằng batch nhỏ hoặc bounded queue.
-- Kết hợp callback với LDAP paged results.
-- Xử lý lỗi callback, downstream chậm và kết quả Search bị cắt.
-- Đo bộ nhớ, throughput và kiểm thử trên directory có dữ liệu lớn.
+- Differences among `AttributesMapper`, `ContextMapper`, and `NameClassPairCallbackHandler`.
+- Using `LdapTemplate.search(...)` with a callback to process each `SearchResult`.
+- Limiting returning attributes, scope, result count, and search duration.
+- Keeping memory bounded with small batches or bounded queues.
+- Combining callbacks with LDAP paged results.
+- Handling callback failures, slow downstreams, and truncated Searches.
+- Measuring memory and throughput, and testing on large directories.
 
-Sau bài này, người học có thể chọn API tìm kiếm theo kích thước dữ liệu, triển khai callback an toàn và giải thích rõ giới hạn của mô hình streaming.
+After this lesson, you will be able to select search APIs based on dataset size, implement safe callbacks, and explain the limits of streaming-style consumption.
 
-> **Nguyên tắc:** Callback tránh tích lũy toàn bộ kết quả thành `List`, nhưng không tự tạo ra bộ nhớ vô hạn hay paging. Muốn kiểm soát tài nguyên, cần kết hợp callback với projection thuộc tính, batch/queue có giới hạn, Search controls và paging khi phù hợp.
+> **Principle:** Callbacks avoid accumulating all results into a `List`, but do not magically create infinite memory or paging. To control resources, combine callbacks with attribute projection, bounded batches/queues, Search controls, and paging when appropriate.
 
-## 2. Ba cách nhận kết quả trong Spring LDAP
+## 2. Three Ways to Receive Results in Spring LDAP
 
-Spring LDAP cung cấp các kiểu mapper và callback khác nhau. Cần chọn theo cách ứng dụng muốn tiêu thụ kết quả.
+Spring LDAP provides different mapper and callback interfaces. Choose based on how the application consumes results.
 
-| API | Đầu vào cho mỗi kết quả | Hình thức trả về | Đặc điểm bộ nhớ |
+| API | Input per result | Return form | Memory characteristics |
 | --- | --- | --- | --- |
-| `AttributesMapper<T>` | `Attributes` | `List<T>` | `LdapTemplate` tích lũy tất cả object được map |
-| `ContextMapper<T>` | Context/đối tượng context của entry | `List<T>` | `LdapTemplate` tích lũy tất cả object được map |
-| `NameClassPairCallbackHandler` | Một `NameClassPair` (với Search là `SearchResult`) | `void` | Handler tự xử lý từng entry; không có List kết quả tự động |
+| `AttributesMapper<T>` | `Attributes` | `List<T>` | `LdapTemplate` accumulates all mapped objects |
+| `ContextMapper<T>` | Entry context object | `List<T>` | `LdapTemplate` accumulates all mapped objects |
+| `NameClassPairCallbackHandler` | A `NameClassPair` (`SearchResult` for Search) | `void` | Handler processes each entry directly; no automatic result List |
 
-### 2.1. `AttributesMapper`: đơn giản khi chỉ cần attributes
+### 2.1. `AttributesMapper`: simple when only attributes are needed
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -51,20 +51,20 @@ List<String> names = ldapTemplate.search(
 );
 ~~~
 
-Mapper nhận `Attributes` của từng entry và tạo ra một giá trị `String`. Dù mỗi kết quả chỉ là một chuỗi nhỏ, phương thức vẫn phải tích lũy danh sách tất cả chuỗi trước khi trả về.
+The mapper receives each entry's `Attributes` and produces a `String`. Even though each result is a small string, the method must still accumulate the full list of strings before returning.
 
-Cách này phù hợp khi:
+This approach fits when:
 
-- Kết quả được giới hạn nhỏ và rõ ràng.
-- Caller thực sự cần toàn bộ danh sách.
-- Mỗi object sau mapping nhẹ.
-- Có giới hạn số lượng kết quả hợp lý.
+- Result sets are clearly bounded and small.
+- The caller genuinely needs the entire list.
+- Each mapped object is lightweight.
+- A reasonable result count limit is configured.
 
-Không nên đổi entity lớn thành DTO nhỏ rồi cho rằng đã giải quyết mọi vấn đề bộ nhớ: nếu kết quả có hàng triệu phần tử, `List<DTO>` vẫn tăng theo tổng số phần tử.
+Do not swap a large entity for a tiny DTO and assume all memory issues are solved: if millions of entries match, `List<DTO>` still grows linearly with total element count.
 
-### 2.2. `ContextMapper`: cần ngữ cảnh entry hoặc ODM
+### 2.2. `ContextMapper`: when entry context or ODM is needed
 
-`ContextMapper<T>` nhận context của entry, hữu ích khi cần DN, thuộc tính qua `DirContextOperations` hoặc mapping ODM:
+`ContextMapper<T>` receives the entry's context, useful when needing the DN, attributes via `DirContextOperations`, or ODM mapping:
 
 ~~~java
 import java.util.List;
@@ -87,13 +87,13 @@ List<PersonSummary> people = ldapTemplate.search(
 );
 ~~~
 
-Đoạn này cũng trả về `List<PersonSummary>`. Nó thuận tiện khi muốn map entry theo kiểu Spring LDAP, nhưng không phải callback streaming.
+This snippet also returns `List<PersonSummary>`. It is convenient for Spring LDAP-style entry mapping, not a streaming callback.
 
-Nếu muốn map entity ODM đầy đủ qua `ObjectDirectoryMapper`, có thể dùng các API Spring LDAP phù hợp. Hãy cân nhắc kích thước kết quả trước khi dùng overload trả về `List<T>`.
+If you want full ODM entity mapping via `ObjectDirectoryMapper`, use the appropriate Spring LDAP APIs. Consider result size before calling overloads that return `List<T>`.
 
-### 2.3. `NameClassPairCallbackHandler`: xử lý từng SearchResult
+### 2.3. `NameClassPairCallbackHandler`: processing each SearchResult
 
-Callback API có dạng:
+The callback API has the signature:
 
 ~~~java
 void search(
@@ -104,26 +104,26 @@ void search(
 );
 ~~~
 
-Handler có một phương thức:
+The handler has a single method:
 
 ~~~java
 void handleNameClassPair(NameClassPair nameClassPair)
     throws NamingException;
 ~~~
 
-Với thao tác Search, đối tượng callback thường là `javax.naming.directory.SearchResult`, một lớp kế thừa `NameClassPair`. `SearchResult` cung cấp `Attributes` của entry.
+For Search operations, the callback argument is typically `javax.naming.directory.SearchResult`, a subclass of `NameClassPair`. `SearchResult` exposes the entry's `Attributes`.
 
-Điểm khác biệt quan trọng:
+Key differences:
 
-- Callback được gọi cho từng kết quả.
-- `LdapTemplate` không tạo `List<T>` kết quả thay cho ứng dụng.
-- Handler có thể chuyển kết quả thành DTO, ghi batch hoặc chuyển vào queue.
-- `LdapTemplate` quản lý vòng đời `NamingEnumeration` và LDAP context cho lời gọi Search.
-- Nếu callback ném lỗi, Search có thể dừng; kết quả chưa được duyệt hết không được coi là hoàn tất.
+- The callback is invoked once per result.
+- `LdapTemplate` does not build a `List<T>` on the application's behalf.
+- The handler can convert results into DTOs, write batches, or enqueue items.
+- `LdapTemplate` manages the lifecycle of `NamingEnumeration` and the LDAP context for the Search call.
+- If the callback throws an exception, the Search aborts; unvisited results must not be treated as complete.
 
-`NameClassPairCallbackHandler` **không nhận trực tiếp `DirContextOperations`**. Nếu cần `Attributes`, hãy kiểm tra `SearchResult` và gọi `getAttributes()`. Nếu cần object được bind, phải hiểu `returningObjFlag` và API mapping tương ứng; không giả định callback có cùng chữ ký với `ContextMapper`.
+`NameClassPairCallbackHandler` **does not directly receive `DirContextOperations`**. When `Attributes` are needed, verify `SearchResult` and call `getAttributes()`. If bound objects are needed, understand `returningObjFlag` and the corresponding mapping APIs; do not assume the callback shares the same contract as `ContextMapper`.
 
-## 3. Đường đi của một callback Search
+## 3. Execution Flow of a Callback Search
 
 ~~~mermaid
 sequenceDiagram
@@ -134,49 +134,49 @@ sequenceDiagram
     participant H as NameClassPairCallbackHandler
     participant W as Batch / downstream sink
     S->>T: search(base, filter, controls, handler)
-    T->>C: Lấy read-only DirContext
+    T->>C: Obtain read-only DirContext
     C->>D: LDAP SearchRequest
     D-->>T: SearchResult entries
-    loop Từng entry trong NamingEnumeration
+    loop Each entry in NamingEnumeration
         T->>H: handleNameClassPair(SearchResult)
-        H->>H: Đọc Attributes, map DTO
-        H->>W: Thêm vào batch / xử lý
+        H->>H: Read Attributes, map DTO
+        H->>W: Add to batch / process
     end
-    T->>T: Đóng NamingEnumeration và context
-    T-->>S: Search hoàn tất
+    T->>T: Close NamingEnumeration and context
+    T-->>S: Search complete
 ~~~
 
-Đây là luồng đồng bộ: callback chạy trong quá trình `LdapTemplate` duyệt kết quả trên thread gọi Search. Nó không tự tạo thread mới hoặc biến truy vấn thành reactive stream.
+This is a synchronous flow: the callback runs while `LdapTemplate` iterates results on the thread calling Search. It does not spawn new threads or turn the query into a reactive stream.
 
-Trong quá trình duyệt:
+During iteration:
 
-1. `LdapTemplate` lấy context từ `ContextSource`.
-2. Search được gửi tới LDAP server với base, filter và controls.
-3. Mỗi `SearchResult` được chuyển cho handler.
-4. Handler đọc những thuộc tính đã yêu cầu và xử lý entry.
-5. Khi enumeration kết thúc, `LdapTemplate` đóng enumeration và giải phóng context theo cơ chế của nó.
+1. `LdapTemplate` acquires a context from `ContextSource`.
+2. The Search is sent to the LDAP server with base, filter, and controls.
+3. Each `SearchResult` is passed to the handler.
+4. The handler reads requested attributes and processes the entry.
+5. When the enumeration finishes, `LdapTemplate` closes the enumeration and releases the context under its lifecycle rules.
 
-Ứng dụng **không tự đóng** `SearchResult`, `Attributes` hoặc context của `LdapTemplate` trong callback. Không giữ `SearchResult` hoặc object gắn với context lâu dài; hãy chuyển dữ liệu cần thiết thành DTO độc lập.
+The application **must not close** `SearchResult`, `Attributes`, or `LdapTemplate`'s context inside the callback. Do not retain `SearchResult` or context-bound objects long-term; copy needed data into standalone DTOs.
 
-## 4. Giới hạn dữ liệu ngay từ Search
+## 4. Limiting Data Right at the Search Layer
 
-Callback giảm việc tích lũy kết quả ở client. Nhưng nếu server phải tìm toàn bộ directory hoặc trả về tất cả thuộc tính của mỗi entry, chi phí mạng và server vẫn lớn.
+Callbacks prevent accumulating results on the client. Yet if the server still has to scan the entire directory or return every attribute of every entry, network and server costs remain high.
 
-### 4.1. Chọn base DN và scope hẹp nhất
+### 4.1. Choose the narrowest base DN and scope
 
-Ba scope thông dụng:
+Three common scopes:
 
-| Scope | Hành vi | Ví dụ |
+| Scope | Behavior | Example |
 | --- | --- | --- |
-| `OBJECT_SCOPE` | Chỉ entry tại base DN | Đọc đúng một OU/entry |
-| `ONELEVEL_SCOPE` | Các child trực tiếp của base | Danh sách user nằm trực tiếp trong OU |
-| `SUBTREE_SCOPE` | Base và toàn bộ descendants | Tìm user trong các OU con |
+| `OBJECT_SCOPE` | Only the entry at the base DN | Reading one exact OU or entry |
+| `ONELEVEL_SCOPE` | Direct children of the base | Users placed directly inside an OU |
+| `SUBTREE_SCOPE` | Base and all descendants | Searching users across nested child OUs |
 
-Nếu user nằm trực tiếp trong `ou=people`, `ONELEVEL_SCOPE` có thể đủ. Dùng `SUBTREE_SCOPE` khi nghiệp vụ thực sự cần tìm xuyên các OU con.
+If users sit directly under `ou=people`, `ONELEVEL_SCOPE` may suffice. Use `SUBTREE_SCOPE` when business logic genuinely requires searching across child OUs.
 
-### 4.2. Chỉ yêu cầu thuộc tính cần dùng
+### 4.2. Request only required attributes
 
-Không yêu cầu toàn bộ attributes nếu handler chỉ cần `uid`, `cn` và `entryUUID`.
+Do not request all attributes if the handler only needs `uid`, `cn`, and `entryUUID`.
 
 ~~~java
 SearchControls controls = new SearchControls();
@@ -189,18 +189,18 @@ controls.setTimeLimit(5_000);
 controls.setCountLimit(10_000);
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `setReturningAttributes(...)` giới hạn projection của Search.
-- `setReturningObjFlag(false)` không yêu cầu JNDI provider trả bound object trong kết quả; callback ở ví dụ tiếp theo chỉ cần `SearchResult` và attributes.
-- `setTimeLimit(5_000)` đặt giới hạn thời gian Search ở mức JNDI SearchControls, tính bằng mili giây.
-- `setCountLimit(10_000)` giới hạn số kết quả được trả về cho Search này.
+- `setReturningAttributes(...)` narrows the Search projection.
+- `setReturningObjFlag(false)` tells the JNDI provider not to return bound objects; the callback in the next example only needs `SearchResult` and attributes.
+- `setTimeLimit(5_000)` sets the JNDI `SearchControls` search time limit, in milliseconds.
+- `setCountLimit(10_000)` caps the number of results returned for this Search.
 
-**Count limit không phải page size.** Nếu truy vấn có thể vượt 10.000 entry, kết quả có thể bị giới hạn và Search có thể phát sinh `SizeLimitExceededException`. Không đánh dấu scan hoàn tất nếu giới hạn khiến dữ liệu chưa được đọc hết. Với tập lớn, dùng paged results và vẫn tôn trọng giới hạn phía server.
+**Count limit is not page size.** If a query could exceed 10,000 entries, results may be truncated and Search may throw `SizeLimitExceededException`. Never mark a scan complete if limits prevented reading all data. For large datasets, use paged results while still respecting server limits.
 
-Một số thuộc tính như `entryUUID` là operational attribute và có thể cần được yêu cầu rõ ràng. Directory khác nhau có thể cung cấp stable ID khác nhau; Active Directory thường dùng `objectGUID` dạng binary.
+Some attributes such as `entryUUID` are operational attributes and may need to be requested explicitly. Different directories expose different stable IDs; Active Directory commonly uses binary `objectGUID`.
 
-### 4.3. Dùng filter builder thay vì nối chuỗi input
+### 4.3. Use a filter builder instead of string concatenation
 
 ~~~java
 import org.springframework.ldap.filter.AndFilter;
@@ -213,20 +213,20 @@ filter.and(new EqualsFilter("departmentNumber", departmentNumber));
 String encodedFilter = filter.encode();
 ~~~
 
-Dùng `EqualsFilter` để encode giá trị assertion theo cú pháp LDAP filter. Không làm như sau:
+Use `EqualsFilter` to encode assertion values per LDAP filter syntax. Never write:
 
 ~~~java
-// KHÔNG AN TOÀN: input có thể thay đổi cấu trúc filter.
+// UNSAFE: input can alter the filter structure.
 String filter = "(departmentNumber=" + departmentNumber + ")";
 ~~~
 
-Escape LDAP filter theo RFC 4515 khác với escape DN theo RFC 4514. Callback không làm filter trở nên an toàn; filter phải được xây dựng đúng trước khi gọi Search.
+LDAP filter escaping (RFC 4515) differs from DN escaping (RFC 4514). Callbacks do not make filters safe; construct safe filters before invoking Search.
 
-## 5. Ví dụ callback xử lý từng entry
+## 5. Callback Example Processing Entry by Entry
 
-Giả sử ứng dụng cần duyệt nhân viên trong `ou=people`, chỉ lấy DN, `uid` và `cn`, rồi ghi theo batch nhỏ.
+Suppose an application needs to iterate employees under `ou=people`, fetch only DN, `uid`, and `cn`, and write in small batches.
 
-### 5.1. DTO và sink
+### 5.1. DTO and sinks
 
 ~~~java
 import java.util.List;
@@ -246,9 +246,9 @@ public interface QuarantineSink {
 }
 ~~~
 
-`PersonSink` nên thực hiện upsert idempotent theo stable identifier nếu directory cung cấp. `QuarantineSink` cần ghi lỗi bền vững. Hai interface là abstraction của ứng dụng, không phải class Spring LDAP có sẵn.
+`PersonSink` should perform idempotent upserts keyed by a stable identifier if the directory provides one. `QuarantineSink` should persist error records durably. Both interfaces are application abstractions, not built-in Spring LDAP classes.
 
-### 5.2. Callback có batch giới hạn
+### 5.2. Callback with bounded batching
 
 ~~~java
 import java.util.ArrayList;
@@ -285,7 +285,7 @@ public final class PersonBatchHandler
 
         if (!(pair instanceof SearchResult)) {
             throw new NamingException(
-                "Search callback không trả về SearchResult"
+                "Search callback did not receive SearchResult"
             );
         }
 
@@ -313,7 +313,7 @@ public final class PersonBatchHandler
             return;
         }
 
-        // Sink nhận bản sao bất biến; buffer chỉ được xóa khi ghi thành công.
+        // Sink receives an immutable copy; buffer is cleared only after a successful write.
         sink.upsertBatch(List.copyOf(buffer));
         buffer.clear();
     }
@@ -330,19 +330,19 @@ public final class PersonBatchHandler
 }
 ~~~
 
-Một số điểm cần hiểu:
+Key points to note:
 
-- `NameClassPairCallbackHandler` nhận `NameClassPair`; với Search, code kiểm tra và cast sang `SearchResult`.
-- `SearchResult.getAttributes()` chỉ chứa các thuộc tính mà Search trả về.
-- `getNameInNamespace()` lấy tên đầy đủ nếu JNDI provider hỗ trợ. Nếu provider không hỗ trợ tên đầy đủ, cần ghép tên tương đối với search base bằng API `LdapName`/`LdapNameBuilder`, không tự `split(",")` hoặc nối chuỗi DN.
-- Handler chỉ giữ tối đa `BATCH_SIZE` DTO trước khi gọi sink.
-- `List.copyOf(buffer)` chuyển batch sang một danh sách độc lập để sink sử dụng.
-- Buffer chỉ được xóa sau khi sink ghi thành công; lỗi downstream sẽ làm callback dừng và lỗi được truyền lên caller.
-- Entry thiếu `uid` được ghi vào quarantine. Nếu ghi quarantine thất bại, exception cần truyền lên để Search không bị coi là hoàn tất.
+- `NameClassPairCallbackHandler` receives `NameClassPair`; for Search, code checks and casts to `SearchResult`.
+- `SearchResult.getAttributes()` contains only the attributes returned by the Search.
+- `getNameInNamespace()` retrieves the full name if supported by the JNDI provider. If the provider does not support full names, combine the relative name with the search base using `LdapName`/`LdapNameBuilder` rather than `split(",")` or string concatenation.
+- The handler holds at most `BATCH_SIZE` DTOs before invoking the sink.
+- `List.copyOf(buffer)` passes an independent list to the sink.
+- The buffer is cleared only after the sink succeeds; a downstream error halts the callback and propagates to the caller.
+- Entries missing `uid` are recorded in quarantine. If writing to quarantine fails, the exception must propagate so the Search is not treated as complete.
 
-Ví dụ đọc `String.valueOf(attribute.get())` giả định thuộc tính là một giá trị chuỗi. Với attribute đa trị, cần duyệt `NamingEnumeration<?>`; với binary attribute như `objectGUID` hoặc ảnh, cần xử lý `byte[]` theo đúng schema, không chuyển thành chuỗi bằng `String.valueOf`.
+Reading `String.valueOf(attribute.get())` assumes the attribute is a single string value. For multi-valued attributes, iterate `NamingEnumeration<?>`; for binary attributes such as `objectGUID` or photos, handle `byte[]` per schema rather than converting with `String.valueOf`.
 
-### 5.3. Gọi Search với callback
+### 5.3. Invoking Search with the callback
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -373,7 +373,7 @@ public void exportPeople(
     PersonBatchHandler handler =
         new PersonBatchHandler(sink, quarantine);
 
-    // Mỗi kết quả được chuyển vào handler, không tạo List kết quả.
+    // Each result is passed to the handler; no result List is built.
     ldapTemplate.search(
         "ou=people",
         filter.encode(),
@@ -381,72 +381,72 @@ public void exportPeople(
         handler
     );
 
-    // Chỉ flush batch cuối sau khi Search kết thúc thành công.
+    // Flush the final batch only after the Search completes successfully.
     handler.flush();
 }
 ~~~
 
-Đây là callback Search đồng bộ. Các batch đầy đủ có thể đã được ghi trong lúc enumeration đang chạy. Batch cuối nhỏ hơn 250 chỉ được ghi sau khi Search kết thúc bình thường.
+This is a synchronous callback Search. Full batches may already have been written while the enumeration ran. The final partial batch smaller than 250 is written only after Search completes normally.
 
-Nếu Search ném lỗi trước khi kết thúc:
+If Search throws an exception before finishing:
 
-- Các batch đã được sink ghi thành công vẫn có thể tồn tại.
-- Buffer cuối chưa được flush.
-- Không được đánh dấu toàn bộ export là hoàn tất.
-- Lần chạy lại có thể đọc lại các entry đã ghi; sink phải idempotent để không tạo bản ghi trùng.
-- Nếu cần resume chính xác, lưu tiến độ theo stable ID/page hoặc run manifest thay vì chỉ dựa vào biến đếm trong RAM.
+- Batches already written successfully by the sink may remain persisted.
+- The final buffer has not been flushed.
+- The overall export must not be marked complete.
+- A re-run may re-read previously written entries; the sink must be idempotent to avoid creating duplicates.
+- If exact resume is required, persist progress by stable ID/page or run manifest rather than relying solely on an in-memory counter.
 
-## 6. Callback không đồng nghĩa với O(1) memory
+## 6. Callbacks Do Not Automatically Mean O(1) Memory
 
-Callback giúp tránh một `List` chứa toàn bộ kết quả, nhưng bộ nhớ thực tế vẫn phụ thuộc nhiều yếu tố:
+Callbacks avoid holding a `List` of all results, yet actual memory still depends on several factors:
 
 ~~~text
-Tổng bộ nhớ tiến trình
-  = bộ nhớ ứng dụng nền
-  + SearchResult/Attributes hiện tại
-  + buffer của callback
-  + queue downstream
-  + buffer JNDI/provider và network
-  + object tạm do mapping/logging
+Total process memory
+  = baseline application memory
+  + current SearchResult/Attributes
+  + callback buffer
+  + downstream queue
+  + JNDI/provider and network buffers
+  + temporary objects from mapping/logging
 ~~~
 
-Nếu callback chỉ giữ một DTO rồi ghi ngay, bộ nhớ phía ứng dụng có thể gần như không tăng theo tổng số kết quả. Nếu giữ batch 250 phần tử, bộ nhớ phụ thuộc batch size và kích thước DTO. Nếu queue không giới hạn, callback có thể đẩy toàn bộ kết quả vào queue và vấn đề bộ nhớ quay trở lại.
+If a callback holds only one DTO and writes immediately, application-side memory stays nearly flat with respect to total result count. If it buffers batches of 250 items, memory scales with batch size and DTO size. If an unbounded queue is used, the callback can push every result into the queue and bring the memory problem right back.
 
-### 6.1. So sánh cách giữ kết quả
+### 6.1. Comparing result retention strategies
 
-Giả sử Search trả về 200.000 entry:
+Suppose Search returns 200,000 entries:
 
-| Cách xử lý | Bộ nhớ ứng dụng | Khi phù hợp |
+| Processing style | Application memory | When appropriate |
 | --- | --- | --- |
-| `search(..., AttributesMapper)` trả `List<T>` | Tăng theo toàn bộ kết quả | Tập nhỏ, caller cần toàn bộ List |
-| `search(..., ContextMapper)` trả `List<T>` | Tăng theo toàn bộ object được map | Cần mapping context/ODM và tập có giới hạn |
-| Callback ghi từng entry | Không giữ toàn bộ List; phụ thuộc object hiện tại và sink | Export/ETL hoặc xử lý lần lượt |
-| Callback + batch 250 | Tăng theo tối đa batch đang giữ | Ghi database theo lô |
-| Callback + bounded queue | Tăng theo capacity queue và batch worker | Tách producer/consumer với backpressure |
-| Callback + queue không giới hạn | Có thể tăng theo tổng kết quả | Không nên dùng cho tập không biết trước kích thước |
+| `search(..., AttributesMapper)` returning `List<T>` | Grows with full result set | Small sets where caller needs the entire List |
+| `search(..., ContextMapper)` returning `List<T>` | Grows with all mapped objects | Context/ODM mapping needed and bounded set |
+| Callback writing entry by entry | No full List retained; bounded by current object and sink | Export/ETL or sequential processing |
+| Callback + batch of 250 | Bounded by active batch size | Batch database writes |
+| Callback + bounded queue | Bounded by queue capacity and worker batches | Decoupling producer/consumer with backpressure |
+| Callback + unbounded queue | Can grow with total result set | Never use for unbounded/unknown sizes |
 
-Không dùng từ “constant memory” như một bảo đảm tuyệt đối. JNDI provider, LDAP server, TLS buffer, driver và downstream đều có thể giữ dữ liệu tạm. Mục tiêu là **giới hạn được phần bộ nhớ do ứng dụng chủ động tích lũy**.
+Do not use "constant memory" as an absolute guarantee. The JNDI provider, LDAP server, TLS buffers, drivers, and downstream layers may retain temporary buffers. The goal is to **bound the memory actively accumulated by the application**.
 
-### 6.2. Batch size là một trade-off
+### 6.2. Batch size is a trade-off
 
-Batch quá nhỏ:
+Too small a batch:
 
-- Nhiều lần gọi database hoặc HTTP.
-- Overhead transaction lớn.
-- Throughput có thể thấp.
+- Many database or HTTP calls.
+- High transaction overhead.
+- Potentially lower throughput.
 
-Batch quá lớn:
+Too large a batch:
 
-- Giữ nhiều DTO trong heap.
-- Transaction lâu hơn.
-- Retry một batch thất bại tốn nhiều công hơn.
-- Tăng độ trễ trước khi dữ liệu được ghi.
+- Holds many DTOs in heap.
+- Longer transactions.
+- Retrying a failed batch wastes more work.
+- Higher latency before data is persisted.
 
-Hãy đo theo kích thước DTO, latency sink, số worker và giới hạn database. Bắt đầu với batch vừa phải, sau đó đo throughput và heap thay vì chọn một con số cố định cho mọi hệ thống.
+Measure according to DTO size, sink latency, worker count, and database limits. Start with a moderate batch size, then measure throughput and heap rather than picking one fixed magic number for every system.
 
-## 7. Dùng bounded queue để tách Search và downstream
+## 7. Using a Bounded Queue to Decouple Search from Downstream
 
-Nếu xử lý database trong callback làm LDAP context bị giữ quá lâu, có thể tách callback thành producer đưa DTO vào queue và worker xử lý queue.
+If database work inside the callback holds the LDAP context open too long, you can split the callback into a producer pushing DTOs onto a queue and workers draining the queue.
 
 ~~~mermaid
 flowchart LR
@@ -460,7 +460,7 @@ flowchart LR
     F --> G
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -470,39 +470,39 @@ BlockingQueue<PersonSummary> queue =
     new ArrayBlockingQueue<>(500);
 ~~~
 
-Trong callback:
+Inside the callback:
 
 ~~~java
 queue.put(summary);
 ~~~
 
-Khi queue đầy, producer phải chờ cho đến khi worker giải phóng chỗ. Đây là **backpressure**: tốc độ đọc từ LDAP tự giảm theo tốc độ downstream.
+When the queue is full, the producer blocks until workers free space. That provides **backpressure**: the LDAP read pace naturally slows down to match downstream throughput.
 
-Cần lưu ý:
+Keep in mind:
 
-- `put` có thể block callback, nên LDAP Search và context vẫn đang mở trong thời gian chờ.
-- Queue phải có capacity hữu hạn; `LinkedBlockingQueue` không giới hạn có thể gây OOM.
-- Nếu worker lỗi, cần một chính sách retry/poison message và cách dừng producer.
-- Không bỏ entry khi `offer` trả `false`; phải retry enqueue hoặc làm Search thất bại.
-- Nếu worker cần gọi lại LDAP để lấy từng entry, có thể mượn thêm context trong lúc callback vẫn giữ một context. Pool nhỏ có thể cạn hoặc deadlock. Hãy đưa đủ dữ liệu cần thiết vào DTO hoặc điều phối Search theo batch.
-- Nếu process crash, queue trong RAM mất dữ liệu; cần manifest/checkpoint hoặc durable queue khi yêu cầu resume.
+- `put` can block the callback, keeping the LDAP Search and context open while waiting.
+- The queue must have finite capacity; an unbounded `LinkedBlockingQueue` can cause OOM.
+- If a worker fails, you need a retry/poison-message policy and a way to stop the producer.
+- Never drop entries when `offer` returns `false`; retry enqueueing or fail the Search.
+- If workers call back into LDAP per entry, they borrow additional contexts while the callback still holds one. Small pools can exhaust or deadlock. Include all needed fields in the DTO or orchestrate follow-up Searches in batches.
+- If the process crashes, an in-memory queue loses queued items; use a manifest/checkpoint or durable queue if resume is required.
 
-Với export đơn giản, callback ghi batch đồng bộ có thể dễ vận hành hơn. Bounded queue chỉ nên thêm khi đo được lợi ích từ việc tách producer/consumer.
+For simple exports, synchronous batch writes in the callback are easier to operate. Introduce a bounded queue only when measurements show clear benefit from decoupling producer and consumers.
 
-## 8. Paged results: giới hạn dữ liệu server trả về mỗi lượt
+## 8. Paged Results: Bounding How Much the Server Returns Per Round Trip
 
-Callback giúp ứng dụng không tích lũy một `List` lớn. Tuy nhiên, Search có thể vẫn yêu cầu server trả về hàng trăm nghìn entry trong một operation. **Paged Results Control** (RFC 2696) yêu cầu server trả từng trang, ví dụ 500 entry mỗi trang.
+Callbacks prevent the application from accumulating a huge `List`. Still, a Search may ask the server to return hundreds of thousands of entries in a single operation. **Paged Results Control** (RFC 2696) asks the server to return pages one at a time, e.g., 500 entries per page.
 
-Hai cơ chế giải quyết hai vấn đề khác nhau:
+The two mechanisms solve two distinct problems:
 
-- **Callback:** kiểm soát cách ứng dụng tiêu thụ từng kết quả, không tạo List lớn.
-- **Paging:** kiểm soát số kết quả server trả về trong mỗi lần Search.
+- **Callback:** controls how the application consumes each result without building a large List.
+- **Paging:** controls how many results the server sends per Search round trip.
 
-Có thể kết hợp cả hai.
+Both can be combined.
 
-### 8.1. Ví dụ paging với callback trên Spring LDAP 4.1+
+### 8.1. Paging with a callback on Spring LDAP 4.1+
 
-Spring LDAP 4.1+ cung cấp `PagedResultsControlExchangeDirContextProcessor`. Paged results cần **cùng underlying LDAP connection** giữa các trang. Dùng `SingleContextSource.doWithSingleContext(...)` để giữ cùng connection trong chuỗi paging.
+Spring LDAP 4.1+ provides `PagedResultsControlExchangeDirContextProcessor`. Paged results require **the same underlying LDAP connection** across pages. Use `SingleContextSource.doWithSingleContext(...)` to pin the same connection throughout the paging loop.
 
 ~~~java
 import javax.naming.directory.SearchControls;
@@ -543,68 +543,68 @@ public void exportPaged(
 
             return null;
         },
-        true,  // Dùng read-only context cho Search.
-        false, // Không bỏ qua PartialResultException.
-        false  // Không bỏ qua NameNotFoundException.
+        true,  // Use a read-only context for Search.
+        false, // Do not ignore PartialResultException.
+        false  // Do not ignore NameNotFoundException.
     );
 
-    // Flush batch cuối sau khi toàn bộ trang hoàn tất.
+    // Flush the final batch after all pages complete.
     handler.flush();
 }
 ~~~
 
-Ví dụ này giả định `LdapTemplate` và `ContextSource` được cấu hình cho cùng directory, và `encodedFilter` đã được xây an toàn. Có thể gọi `operations.search(...)` với callback và `DirContextProcessor` để gắn request/response control vào Search.
+This example assumes `LdapTemplate` and `ContextSource` target the same directory and `encodedFilter` was safely constructed. You can invoke `operations.search(...)` with a callback and a `DirContextProcessor` to attach request/response controls to the Search.
 
-**Không bỏ `SingleContextSource`** trong chuỗi paging chỉ vì mỗi lần gọi `search` đã dùng cùng processor. Nếu connection thay đổi giữa các trang, cookie có thể không còn hợp lệ. Spring LDAP cũng hỗ trợ giữ context trong transaction phù hợp, nhưng không nên tự mở transaction dài chỉ để thay thế cơ chế connection scope nếu chưa hiểu tác động.
+**Do not omit `SingleContextSource`** in a paging loop just because every `search` call reuses the same processor. If the connection changes between pages, the cookie may become invalid. Spring LDAP also supports holding a context in an appropriate transaction, but do not open long transactions solely to replace connection scoping without understanding the consequences.
 
-`PagedResultsControlExchangeDirContextProcessor` được giới thiệu trong Spring LDAP 4.1. Với phiên bản cũ hơn, API thường gặp là `PagedResultsDirContextProcessor`; hãy kiểm tra version và tài liệu tương ứng. Trong API hiện hành, class cũ đã được thay thế bằng processor mới.
+`PagedResultsControlExchangeDirContextProcessor` was introduced in Spring LDAP 4.1. In older versions, the common API is `PagedResultsDirContextProcessor`; check your installed version and documentation. In current APIs, the older class has been superseded by the new processor.
 
-### 8.2. Cookie paging không phải checkpoint bền vững
+### 8.2. A paging cookie is not a durable checkpoint
 
-Cookie của RFC 2696 dùng để tiếp tục một chuỗi paged Search. Nó không chứng minh các entry đã được ghi vào database đích và không phải cursor đồng bộ lâu dài.
+An RFC 2696 cookie resumes an active paged Search sequence. It does not prove entries were persisted in the destination database and is not a long-lived sync cursor.
 
-Nếu process chết giữa các trang:
+If the process dies mid-paging:
 
-- Những batch đã ghi có thể tồn tại.
-- Trang đang xử lý có thể chưa hoàn tất.
-- Cookie có thể không còn hợp lệ nếu connection/server thay đổi.
-- Cần chạy lại Search theo cửa sổ an toàn hoặc cơ chế resume được directory hỗ trợ.
-- Sink cần idempotent để xử lý candidate trùng.
+- Already-written batches may exist.
+- The in-flight page may be incomplete.
+- The cookie may become invalid if the connection or server changes.
+- You must re-run the Search within a safe window or use a directory-supported resume mechanism.
+- The sink must be idempotent to handle duplicate candidates.
 
-Không lưu cookie rồi dùng lại vô thời hạn sau deploy, failover hoặc reconnect. Nếu yêu cầu theo dõi thay đổi lâu dài, phân biệt paging control với LDAP Content Synchronization (RFC 4533) hoặc changelog/DirSync của vendor.
+Do not persist cookies and reuse them indefinitely across deployments, failovers, or reconnects. When long-term change tracking is required, distinguish paging controls from LDAP Content Synchronization (RFC 4533) or vendor changelogs/DirSync.
 
-### 8.3. Page size và callback batch size là hai thông số riêng
+### 8.3. Page size and callback batch size are two separate settings
 
-| Thông số | Điều khiển | Ví dụ |
+| Setting | What it controls | Example |
 | --- | --- | --- |
-| LDAP page size | Số entry server trả cho một page | 500 |
-| Callback batch size | Số DTO ứng dụng gom trước khi ghi sink | 250 |
-| Queue capacity | Số DTO chờ worker xử lý | 500 |
-| Worker concurrency | Số consumer chạy song song | 4 |
+| LDAP page size | Entries the server returns per page | 500 |
+| Callback batch size | DTOs the application buffers before writing to sink | 250 |
+| Queue capacity | DTOs waiting for workers | 500 |
+| Worker concurrency | Consumers running in parallel | 4 |
 
-Page size 500 không có nghĩa callback sẽ tích lũy 500 object. Callback có thể flush mỗi 250 entry trong một trang. Ngược lại, nếu callback không flush và giữ toàn bộ page, memory sẽ tăng theo page size.
+A page size of 500 does not mean the callback accumulates 500 objects. The callback can flush every 250 entries within a page. Conversely, if the callback never flushes and retains the entire page, memory grows with page size.
 
-## 9. Scope, count limit, time limit và kết quả không đầy đủ
+## 9. Scope, Count Limit, Time Limit, and Incomplete Results
 
-Callback có thể xử lý các entry đã nhận trước khi server báo lỗi. Điều đó không có nghĩa toàn bộ Search đã hoàn tất.
+A callback may process entries received before the server reports an error. That does not mean the overall Search succeeded.
 
-### 9.1. Những giới hạn thường gặp
+### 9.1. Common limits and failures
 
-| Tình huống | Ý nghĩa | Hành động |
+| Situation | Meaning | Action |
 | --- | --- | --- |
-| `SizeLimitExceededException` | Server/client giới hạn số kết quả | Không đánh dấu scan hoàn tất; dùng paging hoặc điều chỉnh phạm vi/quyền |
-| `TimeLimitExceededException` | Search vượt thời gian server cho phép | Thu hẹp filter/base, tối ưu index hoặc chia phạm vi |
-| `CommunicationException` | Kết nối bị gián đoạn | Giữ checkpoint, resume/re-scan theo policy |
-| `PartialResultException` | Có kết quả một phần, thường liên quan referral/provider | Xử lý referral hoặc đánh dấu scan chưa đầy đủ |
-| `NameNotFoundException` ở base | Search base không tồn tại/không nhìn thấy | Kiểm tra base DN và ACL; không tự coi như empty hợp lệ trong mọi ngữ cảnh |
-| Cookie paging lỗi | Chuỗi page không tiếp tục được | Hủy chuỗi và khởi động lại từ cửa sổ an toàn |
-| Callback ném exception | Handler không xử lý được entry hoặc downstream lỗi | Search dừng; ghi trạng thái và không commit scan complete |
+| `SizeLimitExceededException` | Server/client capped result count | Do not mark scan complete; use paging or adjust scope/permissions |
+| `TimeLimitExceededException` | Search exceeded server time allowance | Narrow filter/base, tune indexes, or partition scope |
+| `CommunicationException` | Connection dropped | Keep checkpoint, resume/re-scan per policy |
+| `PartialResultException` | Partial results, often tied to referrals/provider | Handle referrals or mark scan incomplete |
+| `NameNotFoundException` at base | Search base missing or invisible | Check base DN and ACLs; never blindly treat as valid empty |
+| Invalid paging cookie | Page sequence cannot continue | Abort sequence and restart from a safe window |
+| Callback throws exception | Handler failed on an entry or downstream failed | Search stops; record status and do not commit scan complete |
 
-Một số cấu hình `LdapTemplate` có thể bỏ qua một số exception như `NameNotFoundException` hoặc `PartialResultException` theo policy. Hãy hiểu cấu hình thực tế trước khi kết luận rằng Search hoàn tất bình thường.
+Some `LdapTemplate` configurations can ignore exceptions like `NameNotFoundException` or `PartialResultException` per policy. Know your active configuration before concluding a Search completed normally.
 
-### 9.2. Đếm số kết quả không đồng nghĩa với biết tổng số
+### 9.2. Counting results does not equal knowing the true total
 
-Có thể dùng callback để đếm:
+You can use a callback to count:
 
 ~~~java
 import java.util.concurrent.atomic.LongAdder;
@@ -622,13 +622,13 @@ ldapTemplate.search(
 );
 ~~~
 
-Đây là đếm số kết quả callback đã nhận. Nó không nhất thiết là tổng số entry trong directory nếu Search bị giới hạn, lỗi, referral chưa xử lý hoặc server trả partial result.
+This counts the results received by the callback. It is not necessarily the total number of entries in the directory if the Search hit limits, errors, unhandled referrals, or partial results.
 
-Một số server có thể cung cấp estimated result size qua paged response control, nhưng giá trị này có thể không có hoặc không chính xác tuyệt đối. Đừng dùng count estimate làm bằng chứng scan đầy đủ.
+Some servers provide an estimated result size via the paged response control, yet that estimate may be absent or approximate. Never use an estimated count as proof of a complete scan.
 
-### 9.3. Không đánh dấu hoàn tất trước khi callback Search trả về bình thường
+### 9.3. Never mark completion before the callback Search returns normally
 
-Mẫu an toàn:
+Safe pattern:
 
 ~~~java
 boolean completed = false;
@@ -639,19 +639,19 @@ try {
     completed = true;
 } finally {
     if (!completed) {
-        // Ghi trạng thái scan chưa hoàn tất.
-        // Các batch đã commit vẫn được giữ và sẽ được dedupe khi chạy lại.
+        // Record incomplete scan status.
+        // Already committed batches are kept and will be deduplicated on re-run.
     }
 }
 ~~~
 
-Trong hệ thống thực, `completed` cần được lưu bền vững trong run manifest, không chỉ là biến local. Nếu `flush()` cuối cùng lỗi, Search có thể đã đọc hết nhưng downstream chưa hoàn tất; run vẫn chưa được coi là thành công.
+In a real system, `completed` must be persisted durably in a run manifest, not merely kept in a local variable. If the final `flush()` fails, the Search may have finished reading while the downstream has not finished persisting; the run must not be considered successful.
 
-## 10. Xử lý lỗi trong callback
+## 10. Error Handling Inside Callbacks
 
-### 10.1. Lỗi dữ liệu của một entry
+### 10.1. Data error on a single entry
 
-Ví dụ một entry thiếu `uid` hoặc giá trị không phù hợp mapping. Nếu có thể xác định DN và lỗi là riêng entry, handler có thể ghi quarantine rồi tiếp tục:
+For example, an entry lacks `uid` or has a value incompatible with mapping. If the DN can be identified and the error is isolated to that entry, the handler can record it to quarantine and continue:
 
 ~~~java
 if (uid == null || uid.isBlank()) {
@@ -660,39 +660,39 @@ if (uid == null || uid.isBlank()) {
 }
 ~~~
 
-Điều kiện quan trọng: ghi quarantine phải thành công và bền vững. Nếu quarantine store đang lỗi, không thể âm thầm bỏ entry rồi đánh dấu Search hoàn tất.
+Crucial condition: quarantine persistence must succeed durably. If the quarantine store is failing, never silently drop entries and mark the Search complete.
 
-### 10.2. Lỗi hạ tầng/downstream
+### 10.2. Infrastructure/downstream errors
 
-Nếu database đích timeout, queue bị lỗi hoặc sink không còn khả dụng, callback nên dừng Search bằng cách truyền exception lên caller. Tiếp tục đọc LDAP trong khi không thể ghi dữ liệu sẽ làm tăng buffer hoặc tạo một scan không có đầu ra bền vững.
+If the destination database times out, the queue breaks, or the sink becomes unavailable, the callback should abort the Search by letting the exception propagate to the caller. Continuing to read from LDAP while unable to persist data grows buffers or produces a scan with no durable output.
 
-Một callback không nên bắt mọi `RuntimeException` rồi tiếp tục. Cần phân biệt:
+A callback should not catch every `RuntimeException` and keep going. Distinguish:
 
-- **Lỗi entry có thể cách ly:** malformed attribute, thiếu trường nghiệp vụ, mapping không hợp lệ.
-- **Lỗi hệ thống:** DB outage, queue full không thể phục hồi, credential/connection lỗi, sink không khả dụng.
-- **Lỗi không rõ:** dừng scan, giữ trạng thái chưa hoàn tất và điều tra.
+- **Isolatable entry errors:** malformed attributes, missing business fields, invalid mapping.
+- **System failures:** DB outage, unrecoverably full queue, credential/connection failures, sink unavailable.
+- **Unknown errors:** stop the scan, keep incomplete status, and investigate.
 
-### 10.3. Callback có thể ném `NamingException`
+### 10.3. Callbacks may throw `NamingException`
 
-`NameClassPairCallbackHandler.handleNameClassPair(...)` khai báo `throws NamingException`. Nếu thao tác đọc attribute hoặc xử lý JNDI gặp lỗi, có thể truyền lỗi lên. `LdapTemplate` quản lý việc kết thúc enumeration/context và chuyển đổi exception theo cơ chế của Spring LDAP.
+`NameClassPairCallbackHandler.handleNameClassPair(...)` declares `throws NamingException`. If reading attributes or JNDI processing fails, propagate the error. `LdapTemplate` handles closing the enumeration/context and translates exceptions per Spring LDAP's mechanism.
 
-Nếu callback ném unchecked exception do sink thất bại, exception cũng làm lời gọi Search kết thúc. Đừng nuốt exception rồi trả về như thể toàn bộ kết quả đã được xử lý.
+If the callback throws an unchecked exception because the sink failed, that exception also terminates the Search call. Never swallow exceptions and return as though all results were processed.
 
-### 10.4. Không gọi LDAP lồng nhau cho mỗi callback nếu không cần
+### 10.4. Avoid nested LDAP Searches per callback unless necessary
 
-Trong callback, `LdapTemplate` đang duyệt Search và giữ context của operation đó. Nếu mỗi callback lại gọi một Search khác qua cùng pool:
+During a callback, `LdapTemplate` is iterating the Search and holding that operation's context. If each callback invocation fires another Search through the same pool:
 
-- Số context đang mượn tăng.
-- Pool nhỏ có thể cạn.
-- Latency tăng do N+1 Search.
-- Callback giữ connection lâu hơn.
-- Có nguy cơ deadlock nếu callback chờ worker mà worker cần mượn connection nhưng pool đã bị giữ.
+- Borrowed contexts increase.
+- Small pools can exhaust.
+- Latency spikes due to N+1 Searches.
+- The callback holds its connection open longer.
+- Deadlocks can occur if the callback waits on workers that need to borrow connections while the pool is already saturated.
 
-Ưu tiên lấy đủ projection attributes trong Search đầu tiên. Nếu cần fetch thêm dữ liệu, hãy cân nhắc batch theo DN hoặc xử lý ở worker sau khi callback đã kết thúc, với concurrency được giới hạn.
+Prefer fetching all required projection attributes in the initial Search. If extra lookups are needed, batch by DN or run them in workers after the callback completes, with bounded concurrency.
 
-## 11. Callback và Spring Data LDAP Repository
+## 11. Callbacks and Spring Data LDAP Repositories
 
-Repository phù hợp với truy vấn miền và thao tác CRUD có kết quả vừa phải:
+Repositories fit domain queries and CRUD operations with moderate result sizes:
 
 ~~~java
 public interface PersonRepository
@@ -702,24 +702,24 @@ public interface PersonRepository
 }
 ~~~
 
-Method trả `List<PersonEntry>` tích lũy kết quả trong bộ nhớ. Nếu nghiệp vụ cần duyệt một tập rất lớn, có thể dùng `LdapTemplate.search(...)` với callback thay vì kỳ vọng repository tự trả một Java Stream không giới hạn.
+Methods returning `List<PersonEntry>` accumulate results in memory. When business logic must scan a very large dataset, use `LdapTemplate.search(...)` with a callback instead of expecting repositories to return an unbounded Java Stream automatically.
 
-Một cách phân chia hợp lý:
+A sensible split:
 
-| Nhu cầu | API |
+| Need | API |
 | --- | --- |
-| Lấy một entry theo DN | `findById(Name)` hoặc `LdapTemplate.lookup` |
-| Tìm một số lượng nhỏ theo thuộc tính | Repository query hoặc `LdapTemplate.search` trả List |
-| Tìm một kết quả duy nhất | `searchForObject`/repository method phù hợp |
-| Export hàng chục nghìn entry | `LdapTemplate.search` callback |
-| Đọc từng trang server-side | Callback + paged results control |
-| Lấy thuộc tính đặc biệt hoặc controls | `LdapTemplate` và `DirContextProcessor` |
+| Fetch one entry by DN | `findById(Name)` or `LdapTemplate.lookup` |
+| Find a small set by attribute | Repository query or `LdapTemplate.search` returning `List` |
+| Find one unique result | `searchForObject` / appropriate repository method |
+| Export tens of thousands of entries | `LdapTemplate.search` callback |
+| Read server-side pages | Callback + paged results control |
+| Fetch special attributes or controls | `LdapTemplate` and `DirContextProcessor` |
 
-Callback API nằm ở Spring LDAP core. Nó không phải một method của `LdapRepository`; vì vậy service có thể inject `LdapTemplate` khi cần kiểm soát cách duyệt Search.
+The callback API belongs to Spring LDAP core. It is not a method on `LdapRepository`; therefore a service can inject `LdapTemplate` when it needs fine-grained control over Search iteration.
 
-## 12. Kiểm thử callback và bộ nhớ
+## 12. Testing Callbacks and Memory Behavior
 
-### 12.1. Kiểm tra mỗi entry được callback đúng một lần trong fixture nhỏ
+### 12.1. Verifying the callback runs once per entry in a small fixture
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -764,159 +764,159 @@ class LdapCallbackIntegrationTest {
 }
 ~~~
 
-Fixture test cần có đúng ba entry phù hợp filter. Test này chứng minh callback được gọi theo số entry trả về trong directory test; nó không chứng minh bộ nhớ production sẽ không tăng.
+The test fixture must contain exactly three entries matching the filter. This test verifies the callback is invoked once per returned entry in the test directory; it does not prove production memory will stay flat.
 
-### 12.2. Kiểm tra batch luôn nằm trong giới hạn
+### 12.2. Verifying batches stay within limits
 
-Với `PersonBatchHandler`, thêm metric hoặc test sink để ghi nhận kích thước batch:
+For `PersonBatchHandler`, add metrics or a test sink to assert batch sizes:
 
 ~~~java
 public void upsertBatch(List<PersonSummary> people) {
     if (people.size() > 250) {
-        throw new IllegalStateException("batch vượt giới hạn");
+        throw new IllegalStateException("batch exceeded limit");
     }
 
-    // Upsert idempotent theo stable ID.
+    // Idempotent upsert by stable ID.
 }
 ~~~
 
-Test với nhiều fixture để xác minh:
+Test with multiple fixtures to verify:
 
-- Mỗi batch không vượt `BATCH_SIZE`.
-- Batch cuối có thể nhỏ hơn.
-- Khi sink ném lỗi, buffer không bị xóa.
-- Khi Search lỗi giữa chừng, scan không được đánh dấu hoàn tất.
-- Khi chạy lại, sink không tạo duplicate.
+- Every batch stays at or below `BATCH_SIZE`.
+- The final batch can be smaller.
+- When the sink throws an error, the buffer is not cleared.
+- When Search fails mid-way, the scan is not marked complete.
+- On re-run, the sink creates no duplicates.
 
-### 12.3. Kiểm tra lỗi giữa enumeration
+### 12.3. Testing failures mid-enumeration
 
-Mô phỏng sink thất bại sau batch thứ hai:
+Simulate a sink failure after the second batch:
 
 ~~~text
-Page/search bắt đầu
+Page/search starts
   Batch 1 -> SUCCESS
   Batch 2 -> SUCCESS
   Batch 3 -> downstream timeout
-Search bị dừng
+Search aborted
 Scan status = INCOMPLETE
-Batch 1 và 2 vẫn tồn tại
-Lần chạy lại -> upsert idempotent, xử lý lại candidate
+Batches 1 and 2 remain persisted
+Re-run -> idempotent upsert, reprocess candidates
 ~~~
 
-Không yêu cầu callback phải tiếp tục khi downstream không còn khả dụng. Mục tiêu là giữ dữ liệu đã commit, giữ trạng thái scan chưa hoàn tất và có thể chạy lại an toàn.
+Do not expect the callback to continue once the downstream is unavailable. The goal is preserving already-committed batches, keeping incomplete scan status, and enabling safe re-runs.
 
-### 12.4. Đo heap và throughput
+### 12.4. Measuring heap and throughput
 
-Đo trong môi trường test có kích thước directory tương tự production:
+Measure in a test environment with a directory size comparable to production:
 
-- Heap trước và sau Search.
-- Peak heap trong khi callback chạy.
-- Số DTO trong buffer/queue.
-- Thời gian Search và thời gian sink.
-- Số context LDAP đang active.
-- Số entry mỗi giây.
-- GC pause và allocation rate.
+- Heap before and after Search.
+- Peak heap while the callback executes.
+- Number of DTOs in buffers/queues.
+- Search duration and sink duration.
+- Active LDAP context count.
+- Entries per second.
+- GC pauses and allocation rate.
 
-So sánh ba trường hợp:
+Compare three setups:
 
-1. `search(..., AttributesMapper)` trả List.
-2. Callback xử lý từng entry.
-3. Callback + batch có giới hạn.
+1. `search(..., AttributesMapper)` returning `List`.
+2. Entry-by-entry callback processing.
+3. Callback + bounded batching.
 
-Dùng cùng filter, scope, projection, server và sink để so sánh công bằng. Một callback có sink chậm vẫn có thể giữ connection lâu và giảm throughput; giảm heap không đồng nghĩa mọi chỉ số hiệu năng đều tốt hơn.
+Use the exact same filter, scope, projection, server, and sink for a fair comparison. A callback with a slow sink can still hold a connection open longer and reduce throughput; lower heap does not automatically improve every performance metric.
 
-## 13. Những lỗi triển khai thường gặp
+## 13. Common Implementation Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct approach |
 | --- | --- | --- |
-| Dùng `AttributesMapper` rồi trả List cho hàng triệu entry | Heap tăng theo số kết quả | Callback hoặc paging |
-| Nghĩ `ContextMapper` tự streaming | Vẫn tích lũy `List<T>` | Dùng `NameClassPairCallbackHandler` |
-| Callback đưa mọi object vào List nội bộ | Vấn đề bộ nhớ vẫn còn | Batch/queue có giới hạn |
-| Dùng queue không giới hạn | OOM khi downstream chậm | Bounded queue và backpressure |
-| Yêu cầu mọi attributes | Tăng network, heap và thời gian mapping | Projection đúng nhu cầu |
-| Search `SUBTREE_SCOPE` trên root không cần thiết | Server phải duyệt quá rộng | Thu hẹp base/scope/filter |
-| Không đặt count/time limit | Search có thể chạy quá lâu hoặc trả quá nhiều | Chọn controls và xử lý limit |
-| Coi page size là callback batch size | Tích lũy không đúng mức dự kiến | Điều chỉnh hai thông số riêng |
-| Dùng callback như reactive stream | Hiểu sai threading/lifecycle | Callback chạy đồng bộ trong Search |
-| Giữ `SearchResult` sau callback | Giữ dữ liệu JNDI không cần thiết | Map sang DTO độc lập |
-| Gọi Search lồng nhau trong mỗi callback | N+1, pool exhaustion | Projection đủ hoặc batch fetch sau |
-| Bắt mọi exception rồi tiếp tục | Mất dữ liệu và báo scan thành công giả | Phân loại entry/system failure |
-| Flush batch cuối trong `finally` vô điều kiện | Có thể ghi dữ liệu sau Search lỗi mà không có policy | Flush cuối sau Search thành công; checkpoint riêng |
-| Dùng paging cookie qua connection khác | Cookie có thể không hợp lệ | Giữ cùng connection bằng `SingleContextSource` |
-| Đánh dấu export hoàn tất khi đã nhận một số callback | Bỏ kết quả sau lỗi/page limit | Chỉ hoàn tất sau Search/paging kết thúc hợp lệ |
+| Using `AttributesMapper` returning `List` for millions of entries | Heap grows with total results | Callback or paging |
+| Thinking `ContextMapper` streams automatically | Still accumulates `List<T>` | Use `NameClassPairCallbackHandler` |
+| Callback pushes every object into an internal `List` | Memory problem persists | Bounded batch or bounded queue |
+| Using an unbounded queue | OOM when downstream slows down | Bounded queue with backpressure |
+| Requesting all attributes | Higher network, heap, and mapping cost | Project only needed attributes |
+| Unnecessary `SUBTREE_SCOPE` at root | Server scans too broadly | Narrow base/scope/filter |
+| Omitting count/time limits | Search can run too long or return too much | Set controls and handle limits |
+| Treating page size as callback batch size | Unexpected memory accumulation | Tune the two parameters separately |
+| Treating callbacks as reactive streams | Misunderstands threading/lifecycle | Callback runs synchronously inside Search |
+| Retaining `SearchResult` past callback | Keeps unnecessary JNDI state | Map to standalone DTOs |
+| Firing nested Searches inside every callback | N+1 queries, pool exhaustion | Project enough upfront or batch fetch afterward |
+| Catching all exceptions and continuing | Lost data and false scan success | Classify entry vs. system failures |
+| Unconditionally flushing final batch in `finally` | May persist data after failed Search without policy | Flush final batch after Search succeeds; checkpoint separately |
+| Reusing paging cookie on a different connection | Cookie may become invalid | Pin the same connection via `SingleContextSource` |
+| Marking export complete after receiving some callbacks | Drops results after errors/page limits | Complete only after Search/paging finishes cleanly |
 
-## 14. Checklist trước khi đưa callback Search lên production
+## 14. Pre-Production Checklist for Callback Searches
 
-**Truy vấn và dữ liệu**
+**Queries and data**
 
-- [ ] Base DN và scope nhỏ nhất đáp ứng nghiệp vụ.
-- [ ] Filter được tạo bằng builder/encoder.
-- [ ] Chỉ yêu cầu các attributes cần thiết.
-- [ ] Binary và multivalued attributes được xử lý đúng.
-- [ ] Count/time limit phù hợp; biết cách nhận biết kết quả bị giới hạn.
-- [ ] Referral và partial result có chính sách rõ.
+- [ ] Smallest base DN and scope satisfying business requirements.
+- [ ] Filters constructed via builders/encoders.
+- [ ] Only required attributes requested.
+- [ ] Binary and multi-valued attributes handled properly.
+- [ ] Appropriate count/time limits; truncated results are detected cleanly.
+- [ ] Clear policies for referrals and partial results.
 
-**Bộ nhớ và throughput**
+**Memory and throughput**
 
-- [ ] Callback không giữ toàn bộ kết quả.
-- [ ] Batch size hoặc queue capacity có giới hạn.
-- [ ] Downstream có backpressure.
-- [ ] Callback không thực hiện N+1 LDAP Search.
-- [ ] Search context không bị giữ lâu hơn cần thiết.
-- [ ] Có metric heap, batch size, queue depth và latency.
+- [ ] Callback does not retain the full result set.
+- [ ] Batch size or queue capacity is bounded.
+- [ ] Downstream applies backpressure.
+- [ ] Callback does not trigger N+1 LDAP Searches.
+- [ ] Search contexts are not held open longer than necessary.
+- [ ] Metrics exist for heap, batch size, queue depth, and latency.
 
-**Độ tin cậy**
+**Reliability**
 
-- [ ] Sink idempotent.
-- [ ] Batch đã commit có thể replay an toàn.
-- [ ] Search lỗi giữa chừng không đánh dấu scan hoàn tất.
-- [ ] Paging dùng cùng connection khi server yêu cầu.
-- [ ] Resume/re-scan có chiến lược dedupe.
-- [ ] Quarantine và retry không âm thầm bỏ entry.
+- [ ] Sink is idempotent.
+- [ ] Committed batches can be safely replayed.
+- [ ] Mid-Search errors never mark the scan complete.
+- [ ] Paging reuses the same connection when required by the server.
+- [ ] Resume/re-scan has a deduplication strategy.
+- [ ] Quarantine and retries never silently drop entries.
 
-**Bảo mật**
+**Security**
 
-- [ ] Bind account chỉ có quyền đọc cần thiết.
-- [ ] TLS xác minh certificate/hostname.
-- [ ] Log không chứa mật khẩu hoặc toàn bộ entry nhạy cảm.
-- [ ] Filter và DN được encode theo đúng cú pháp riêng.
+- [ ] Bind account has only required read permissions.
+- [ ] TLS verifies certificates/hostnames.
+- [ ] Logs contain no passwords or full sensitive entries.
+- [ ] Filters and DNs are encoded under their respective syntaxes.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao `AttributesMapper` trả `List<T>` vẫn có thể tiêu thụ nhiều heap dù DTO rất nhỏ?
-2. `ContextMapper` khác `NameClassPairCallbackHandler` như thế nào về kiểu đầu vào và cách trả kết quả?
-3. Callback Search nhận loại object nào trong `handleNameClassPair`?
-4. Vì sao không nên giả định callback nhận trực tiếp `DirContextOperations`?
-5. `LdapTemplate` quản lý `NamingEnumeration` và LDAP context như thế nào?
-6. Vì sao callback là xử lý đồng bộ chứ không phải reactive stream?
-7. `SearchControls.setReturningAttributes` giảm chi phí nào?
-8. `setCountLimit` khác page size như thế nào?
-9. Khi `SizeLimitExceededException` xảy ra sau một số callback, scan có được coi là hoàn tất không?
-10. Vì sao callback + unbounded queue vẫn có thể gây OOM?
-11. Bounded queue tạo backpressure ra sao và ảnh hưởng thế nào tới thời gian giữ LDAP context?
-12. Vì sao gọi một Search khác trong mỗi callback có thể gây N+1 hoặc pool exhaustion?
-13. Tại sao cần dùng `LdapQueryBuilder`, `AndFilter` hoặc `EqualsFilter` cho input động?
-14. Vì sao DN escaping và filter escaping là hai việc khác nhau?
-15. Page size và batch size ở callback điều khiển những phần nào?
-16. Vì sao paged results cần giữ cùng underlying LDAP connection?
-17. `SingleContextSource` giải quyết vấn đề gì?
-18. Cookie RFC 2696 có phải checkpoint đồng bộ bền vững không?
-19. Nếu sink lỗi sau khi một số batch đã ghi, lần chạy sau cần điều kiện gì để không tạo duplicate?
-20. Khi nào nên quarantine entry và khi nào phải dừng toàn bộ Search?
-21. Làm sao xác minh callback đã nhận đủ kết quả khi có referral hoặc partial result?
-22. Vì sao không flush batch cuối một cách vô điều kiện trong `finally`?
-23. Khi nào repository query phù hợp hơn callback?
-24. Những metric nào giúp xác định bottleneck nằm ở LDAP Search, callback hay downstream?
+1. Why can `AttributesMapper` returning `List<T>` still consume substantial heap even when the DTO is very small?
+2. How does `ContextMapper` differ from `NameClassPairCallbackHandler` in input type and return behavior?
+3. Which object type does a Search callback receive in `handleNameClassPair`?
+4. Why should you never assume a callback receives `DirContextOperations` directly?
+5. How does `LdapTemplate` manage `NamingEnumeration` and the LDAP context?
+6. Why is a callback synchronous processing rather than a reactive stream?
+7. What costs does `SearchControls.setReturningAttributes` reduce?
+8. How does `setCountLimit` differ from page size?
+9. When `SizeLimitExceededException` occurs after several callbacks, can the scan be considered complete?
+10. Why can a callback + unbounded queue still cause an OOM?
+11. How does a bounded queue create backpressure, and how does it affect how long the LDAP context stays open?
+12. Why can calling another Search per callback cause N+1 queries or pool exhaustion?
+13. Why must dynamic inputs use `LdapQueryBuilder`, `AndFilter`, or `EqualsFilter`?
+14. Why are DN escaping and filter escaping two separate concerns?
+15. What do page size and callback batch size each control?
+16. Why do paged results require keeping the same underlying LDAP connection?
+17. What problem does `SingleContextSource` solve?
+18. Is an RFC 2696 cookie a durable sync checkpoint?
+19. If a sink fails after some batches are written, what property must the next run have to avoid duplicates?
+20. When should an entry be quarantined, and when should the entire Search abort?
+21. How do you confirm a callback received all results when referrals or partial results occur?
+22. Why should the final batch not be flushed unconditionally inside `finally`?
+23. When is a repository query more appropriate than a callback?
+24. Which metrics help pinpoint whether a bottleneck lies in LDAP Search, the callback, or the downstream?
 
-## 16. Tổng kết
+## 16. Summary
 
-`AttributesMapper` và `ContextMapper` rất tiện cho các truy vấn có kết quả vừa phải, nhưng các overload Search trả `List<T>` tích lũy toàn bộ object được map. Khi cần duyệt tập kết quả lớn, `NameClassPairCallbackHandler` cho phép `LdapTemplate` chuyển từng `SearchResult` đến ứng dụng trong lúc duyệt enumeration, không tạo List kết quả tự động.
+`AttributesMapper` and `ContextMapper` are convenient for moderate query results, but Search overloads returning `List<T>` accumulate every mapped object. When iterating large result sets, `NameClassPairCallbackHandler` lets `LdapTemplate` pass each `SearchResult` to the application as the enumeration advances, without building an automatic result `List`.
 
-Để kiểm soát bộ nhớ thực sự, callback nên đọc projection attributes tối thiểu, map sang DTO độc lập và ghi theo batch hoặc bounded queue. Callback chạy đồng bộ trong Search; xử lý quá lâu sẽ giữ LDAP context lâu hơn, còn queue không giới hạn chỉ chuyển vấn đề bộ nhớ sang một nơi khác. Search controls giới hạn scope, thuộc tính, số lượng và thời gian; paged results giới hạn số entry server trả mỗi lượt. Hai cơ chế có thể kết hợp và paging phải giữ đúng connection/cookie theo yêu cầu server.
+To genuinely bound memory, callbacks should request minimal projected attributes, map to standalone DTOs, and write via bounded batches or bounded queues. Callbacks execute synchronously inside Search; slow processing holds LDAP contexts open longer, while unbounded queues merely relocate memory growth. Search controls bound scope, attributes, count, and time; paged results bound how many entries the server sends per turn. Both mechanisms compose well, and paging must preserve connection/cookie affinity per server requirements.
 
-Cuối cùng, callback có thể đã xử lý một phần kết quả trước khi Search lỗi. Chỉ đánh dấu scan hoàn tất sau khi enumeration và mọi trang kết thúc hợp lệ, sink đã commit và trạng thái downstream được xác minh. Với idempotent sink, batch giới hạn, retry và resume, ứng dụng có thể duyệt directory lớn mà không phải giữ toàn bộ kết quả trong heap.
+Finally, a callback may already have processed partial results before Search fails. Mark a scan complete only after enumeration and all pages finish cleanly, the sink commits, and downstream status is verified. With idempotent sinks, bounded batches, retries, and resume support, applications can scan large directories without holding the entire result set in heap.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring LDAP API — `NameClassPairCallbackHandler`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/NameClassPairCallbackHandler.html).
 - [Spring LDAP API — `LdapTemplate`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html).

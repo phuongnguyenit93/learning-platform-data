@@ -1,38 +1,38 @@
-# Tổ chức project mẫu và kiểm thử tích hợp
+# Organize the Sample Project and Integration Tests
 
-Một project thực hành Spring Data Commons cần làm rõ hai điều: mã nào đang học các abstraction dùng chung, và thành phần nào giúp các abstraction đó thực sự truy cập dữ liệu. Nếu chỉ viết interface repository rồi mock mọi lời gọi, ta chưa biết derived query có hợp lệ, mapping có ghi được dữ liệu hoặc phân trang có hoạt động với store đã chọn hay không.
+A Spring Data Commons practice project should make two things clear: which code is exercising the shared abstractions, and which components enable those abstractions to actually access data. If you only write a repository interface and mock every call, you still do not know whether a derived query is valid, whether the mapping can persist data, or whether pagination works with the chosen store.
 
-Trong chương **Khởi tạo thực hành** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này tổ chức một project mẫu nhỏ và xây dựng kiểm thử tích hợp theo hai phạm vi: **repository với store thật trong môi trường test**, và **ca sử dụng qua service cùng ranh giới giao dịch**. Ví dụ chọn Spring Data JPA với H2 để có đường chạy cụ thể; các interface repository và kiểu truy vấn vẫn ưu tiên abstraction của Commons.
+In the **Setup Practice** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson organizes a small sample project and builds integration tests across two scopes: **repositories against a real store in a test environment**, and **use cases through a service with transaction boundaries**. The example chooses Spring Data JPA with H2 for a concrete execution path; repository interfaces and query types still prioritize Commons abstractions.
 
-Mục tiêu không phải tạo một bộ khung nhiều tầng cho mọi ứng dụng. Ta cần đủ cấu trúc để thêm dần CRUD, derived query, phân trang, sắp xếp, projection, Query by Example và auditing mà vẫn biết một phép kiểm tra chứng minh điều gì.
+The goal is not to build a multi-layer scaffold for every application. We need just enough structure to incrementally add CRUD, derived queries, pagination, sorting, projections, Query by Example, and auditing while still knowing what each test proves.
 
-## 1. Xác định phạm vi của từng kiểu kiểm thử
+## 1. Define the Scope of Each Test Type
 
-| Phạm vi | Thành phần tham gia | Chứng minh được điều gì? |
+| Scope | Participating Components | What Can It Prove? |
 | --- | --- | --- |
-| Unit test cho hành vi miền | Đối tượng Java, không cần Spring hoặc database | Quy tắc và chuyển trạng thái của đối tượng với các đầu vào cụ thể. |
-| Kiểm thử tích hợp repository | Repository proxy, mapping, hạ tầng truy vấn và database test | Chữ ký repository có thực thi đúng với module store và dữ liệu kiểm tra hay không. |
-| Kiểm thử tích hợp ca sử dụng | Spring context, service, repository và database test | Wiring, ranh giới giao dịch và kết quả phối hợp qua nhiều thao tác. |
-| Kiểm thử với database đích | Những thành phần liên quan và đúng loại database cần triển khai | Những hành vi phụ thuộc database như kiểu dữ liệu, SQL hoặc transaction. |
+| Unit test for domain behavior | Java objects, no Spring or database | Rules and state transitions of objects for specific inputs. |
+| Repository integration test | Repository proxy, mapping, query infrastructure, and test database | Whether repository signatures execute properly with the store module and test data. |
+| Use-case integration test | Spring context, service, repository, and test database | Wiring, transaction boundaries, and coordinated outcomes across multiple operations. |
+| Testing with the target database | Relevant components and the actual deployment database engine | Database-dependent behavior such as data types, SQL, or transactions. |
 
-Mock `LearningTaskRepository` có thể hữu ích trong unit test của một bộ điều phối. Nhưng một mock trả sẵn hai đối tượng không chứng minh rằng Spring Data phân tích được `findByStatus`, sinh đúng truy vấn hoặc ghi enum đúng cách.
+Mocking `LearningTaskRepository` can be useful in unit tests of an orchestrator. However, a mock returning two canned objects does not prove that Spring Data can parse `findByStatus`, generate the right query, or persist enums correctly.
 
-Ngược lại, một kiểm thử repository thành công cũng chưa chứng minh ca sử dụng đã đặt đúng giao dịch. Cần chọn phạm vi kiểm tra theo hành vi có thể hỏng.
+Conversely, a passing repository test does not prove that a use case configured transactions properly. Choose the test scope according to the behavior that could break.
 
 ```mermaid
 flowchart TD
     RT[Repository integration test] --> RP[Repository proxy]
-    FT[Use-case integration test] --> SV[Service và transaction proxy]
+    FT[Use-case integration test] --> SV[Service and transaction proxy]
     SV --> RP
-    RP --> ST[Spring Data JPA và JPA provider]
-    ST --> DB[(Database test)]
-    RT --> MP[Mapping entity]
+    RP --> ST[Spring Data JPA and JPA provider]
+    ST --> DB[(Test database)]
+    RT --> MP[Entity mapping]
     MP --> ST
 ```
 
-## 2. Tổ chức project theo một tính năng nhỏ
+## 2. Organize the Project Around a Small Feature
 
-Ta dùng tính năng quản lý công việc học tập. Cấu trúc ví dụ:
+We use a learning task management feature. Example structure:
 
 ```text
 commons-testing-lab/
@@ -51,28 +51,28 @@ commons-testing-lab/
     └── application-test.yml
 ```
 
-Các đường dẫn trong cây là file của ứng dụng minh họa mà người học tạo. Project này tập trung chạy kiểm thử; cấu hình database bên ngoài phạm vi test có thể được bổ sung khi cần chạy ứng dụng như một dịch vụ.
+The paths in the tree represent the files of the illustrative application created by the learner. This project focuses on running tests; database configuration outside the test scope can be added when you need to run the application as a service.
 
-Vai trò từng phần:
+Role of each part:
 
-- `CommonsLabApplication` nằm ở package gốc để Boot nhận diện cấu hình ứng dụng và quét các thành phần bên dưới.
-- `task` chứa mô hình, repository và service của cùng một tính năng, giúp đọc một luồng dữ liệu mà không đi qua nhiều thư mục không cần thiết.
-- Test dùng cùng package tính năng để dễ tìm mã tương ứng, nhưng nằm ở source set test.
-- Cấu hình test nằm trong `src/test/resources`, không được coi là cấu hình database mặc định cho ứng dụng triển khai.
+- `CommonsLabApplication` sits in the root package so Boot discovers application configuration and scans components underneath.
+- `task` contains the model, repository, and service for the same feature, letting you read one data flow without traversing unnecessary directories.
+- Tests use the same feature package so matching code is easy to locate, while residing in the test source set.
+- Test configuration lives in `src/test/resources` and is not treated as the default database configuration for deployed applications.
 
-Entity trong mẫu mang annotation JPA. Đây là lựa chọn đơn giản cho bài thực hành, không phải một mô hình miền độc lập hoàn toàn với persistence. Nếu về sau tách domain model và persistence model, cần thêm mapping giữa hai mô hình có chủ đích; không cần tạo sự tách biệt đó chỉ để tăng số lớp trong bài đầu.
+The entity in the sample carries JPA annotations. That is a simple choice for the practice exercise, not a domain model completely decoupled from persistence. If you later split the domain model and persistence model, add intentional mapping between the two; do not introduce that separation just to increase class count in an introductory lesson.
 
-Không tạo một base repository tùy biến chỉ để bọc lại từng phương thức `save` hoặc `findById`. Bắt đầu với hợp đồng đã có, rồi thêm fragment hoặc abstraction riêng khi có hành vi thật cần dùng chung.
+Do not create a custom base repository just to wrap every `save` or `findById` method. Start with existing contracts, then add fragments or custom abstractions when there is genuine shared behavior needed.
 
-## 3. Chuẩn bị dependency và môi trường test
+## 3. Prepare Dependencies and Test Environment
 
-### 3.1. Phạm vi phiên bản của mã minh họa
+### 3.1. Version Scope of the Illustrative Code
 
-Ví dụ Java và các import test bên dưới dùng **Spring Boot 3.x, Jakarta Persistence, JUnit Jupiter và AssertJ**. Chọn một phiên bản Boot 3.x cụ thể được dự án chấp nhận và JDK đáp ứng yêu cầu của phiên bản đó. Mã Java chỉ dùng các tính năng có trong Java 17.
+The Java examples and test imports below use **Spring Boot 3.x, Jakarta Persistence, JUnit Jupiter, and AssertJ**. Choose a specific Boot 3.x version accepted by your project and a JDK meeting that version's requirements. The Java code uses only features available in Java 17.
 
-`BOOT_3_VERSION_DA_XAC_NHAN` trong POM là giá trị thay thế, không phải version artifact có thật. Khi dùng một major Boot khác, cần đối chiếu lại module dependency và package annotation test thay vì chỉ đổi chuỗi version rồi giả định mọi import giữ nguyên.
+`CONFIRMED_BOOT_3_VERSION` in the POM is a placeholder value, not a real artifact version. When using a different Boot major line, re-verify module dependencies and test annotation packages rather than just changing the version string and assuming all imports remain valid.
 
-### 3.2. POM cho project kiểm thử
+### 3.2. POM for the Testing Project
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -83,7 +83,7 @@ Ví dụ Java và các import test bên dưới dùng **Spring Boot 3.x, Jakarta
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>BOOT_3_VERSION_DA_XAC_NHAN</version>
+        <version>CONFIRMED_BOOT_3_VERSION</version>
         <relativePath/>
     </parent>
 
@@ -114,13 +114,13 @@ Ví dụ Java và các import test bên dưới dùng **Spring Boot 3.x, Jakarta
 </project>
 ```
 
-Boot parent quản lý tập dependency, nên mẫu không ghim version riêng cho Commons, JPA, H2 hoặc các thư viện test đã được quản lý.
+The Boot parent manages the dependency set, so the sample does not pin separate versions for Commons, JPA, H2, or managed test libraries.
 
-H2 có scope `test` vì ở đây nó chỉ phục vụ kiểm thử. Chạy ứng dụng ngoài test cần driver và cấu hình dữ liệu thích hợp cho môi trường chạy đó. Việc test khởi động được không chứng minh cấu hình triển khai đã đầy đủ.
+H2 has `test` scope because here it serves only tests. Running the application outside tests requires an appropriate driver and data configuration for that runtime environment. Passing tests does not prove deployment configuration is complete.
 
-Không cần web starter hoặc server HTTP để kiểm tra repository và service trong ví dụ này. Cũng không cần plugin đóng gói ứng dụng Boot chỉ để chạy lifecycle `test` của Maven.
+No web starter or HTTP server is needed to test repositories and services in this example. Nor is the Boot repackaging plugin needed just to run Maven's `test` lifecycle.
 
-### 3.3. Cấu hình test riêng
+### 3.3. Dedicated Test Configuration
 
 `application-test.yml`:
 
@@ -134,17 +134,17 @@ spring:
     open-in-view: false
 ```
 
-Không khai báo URL database bên ngoài trong profile này. Với H2 có trên test classpath và không có cấu hình datasource khác ghi đè, Boot có thể cấu hình database nhúng cho full-context test.
+No external database URL is declared in this profile. With H2 on the test classpath and no overriding datasource configuration, Boot can auto-configure an embedded database for full-context tests.
 
-`generate-unique-name` giúp datasource nhúng do Boot tự cấu hình không mặc định dùng chung một tên cố định giữa những context khác nhau. Nó không tạo database mới cho mỗi test method, không thay cơ chế cô lập dữ liệu và không vô hiệu hóa một URL đã được chỉ định từ nơi khác.
+`generate-unique-name` keeps Boot's auto-configured embedded datasource from sharing one fixed default name across different contexts. It does not create a brand-new database per test method, does not replace data isolation mechanisms, and does not override an explicit URL specified elsewhere.
 
-`create-drop` phục vụ schema test có thể tạo lại. Profile test phải thực sự kết nối đúng môi trường thử nghiệm trước khi áp dụng chính sách này. Không dùng database chứa dữ liệu cần giữ làm nơi chạy bộ mẫu.
+`create-drop` serves a test schema that can be recreated. The test profile must genuinely connect to an appropriate testing environment before applying this policy. Do not run this sample suite against a database containing data you need to keep.
 
-Với `@DataJpaTest`, cơ chế thay datasource phục vụ test có thể tạo một database nhúng riêng. Vì vậy, cần phân biệt datasource được auto-configure trong full-context test với datasource được test slice thay thế. Cả hai đều là môi trường test, nhưng không mặc định chúng là cùng một database.
+With `@DataJpaTest`, test datasource replacement may create a separate embedded database. Therefore, distinguish the datasource auto-configured in a full-context test from the datasource replaced by a test slice. Both are test environments, yet do not assume they are the exact same database.
 
-## 4. Mã ứng dụng tối thiểu
+## 4. Minimal Application Code
 
-### 4.1. Lớp cấu hình gốc
+### 4.1. Root Configuration Class
 
 `CommonsLabApplication.java`:
 
@@ -163,9 +163,9 @@ public class CommonsLabApplication {
 }
 ```
 
-Đặt test trong package con `com.example.commonslab.task` giúp Boot tìm cấu hình gốc theo quy ước. Nếu cấu trúc package thay đổi, phải kiểm tra lại phạm vi quét thay vì thêm nhiều annotation quét chồng lên nhau.
+Placing tests in subpackage `com.example.commonslab.task` allows Boot to find the root configuration by convention. If package structure changes, re-examine scan scopes instead of piling up overlapping scan annotations.
 
-### 4.2. Trạng thái và entity
+### 4.2. Status and Entity
 
 `TaskStatus.java`:
 
@@ -213,7 +213,7 @@ public class LearningTask {
 
     public LearningTask(String title, TaskStatus status) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không được rỗng");
+            throw new IllegalArgumentException("Title must not be blank");
         }
         this.title = title.strip();
         this.status = Objects.requireNonNull(status, "status");
@@ -237,9 +237,9 @@ public class LearningTask {
 }
 ```
 
-Định danh dùng `Long` để biểu diễn được trạng thái chưa cấp ID. Annotation `Id` ở đây thuộc `jakarta.persistence`, phù hợp đường JPA; nó không thay thế annotation định danh của mọi store khác.
+The identifier uses `Long` so an unassigned ID state can be represented. The `Id` annotation here belongs to `jakarta.persistence`, matching the JPA path; it does not substitute for identifier annotations in all other stores.
 
-### 4.3. Repository dùng các hợp đồng Commons
+### 4.3. Repository Using Commons Contracts
 
 `LearningTaskRepository.java`:
 
@@ -261,11 +261,11 @@ public interface LearningTaskRepository
 }
 ```
 
-Ba interface dùng chung mở các nhóm khả năng cần kiểm tra: CRUD, phân trang/sắp xếp và Query by Example. Module JPA thực thi những hợp đồng tương ứng. Không suy ra một module khác sẽ hỗ trợ mọi executor chỉ vì interface đó có trong dependency Commons.
+The three shared interfaces expose the capability groups to test: CRUD, pagination/sorting, and Query by Example. The JPA module implements these corresponding contracts. Do not assume another module supports every executor simply because the interface exists in the Commons dependency.
 
-Tên `findByStatus` dựa trên thuộc tính Java `status`. Kiểu `Page` biểu diễn kết quả có metadata tổng số; việc thực thi có thể cần truy vấn đếm tùy trường hợp và module.
+The name `findByStatus` is based on the Java property `status`. The `Page` type represents results with total count metadata; execution may require a count query depending on the case and module.
 
-### 4.4. Service với một ranh giới giao dịch có ý nghĩa
+### 4.4. Service With a Meaningful Transaction Boundary
 
 `TaskService.java`:
 
@@ -295,7 +295,7 @@ public class TaskService {
         for (Long id : ids) {
             LearningTask task = tasks.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException(
-                    "Không tìm thấy công việc: " + id
+                    "Task not found: " + id
                 ));
             task.markDone();
             tasks.save(task);
@@ -304,17 +304,17 @@ public class TaskService {
 }
 ```
 
-Yêu cầu của `completeAll` là hoàn thành cả nhóm trong một giao dịch của ca sử dụng. Nếu một ID không tồn tại, `IllegalArgumentException` phải làm các thay đổi trước đó trong cùng lời gọi bị rollback theo chính sách mặc định của giao dịch Spring đang dùng.
+The requirement for `completeAll` is to complete the entire group within one use-case transaction. If one ID does not exist, `IllegalArgumentException` must cause earlier changes in the same call to roll back under Spring's default transaction policy.
 
-Mẫu gọi `save` rõ ràng sau khi thay đổi. Trong JPA, entity đang được quản lý còn có cơ chế dirty checking; khả năng ấy thuộc persistence context của JPA, không phải hành vi giống nhau ở mọi store.
+The sample calls `save` explicitly after modifying. In JPA, managed entities also have dirty checking; that capability belongs to JPA's persistence context, not identical behavior across every store.
 
-Giao dịch ở đây được áp dụng khi gọi service qua bean do Spring quản lý. Tự khởi tạo bằng `new TaskService(...)` hoặc thay đổi đường gọi theo cách bỏ qua proxy có thể làm mất ranh giới giao dịch dự định.
+Transactions here take effect when calling the service through a Spring-managed bean. Manually instantiating via `new TaskService(...)` or routing calls in a way that bypasses the proxy can lose the intended transaction boundary.
 
-## 5. Kiểm thử repository bằng test slice
+## 5. Test the Repository With a Test Slice
 
-`@DataJpaTest` tải phạm vi cấu hình tập trung vào JPA, entity và repository; nó không có mục tiêu tải mọi service của ứng dụng. Các test trong phạm vi này thường chạy trong giao dịch test và được rollback sau mỗi method theo hành vi mặc định của annotation.
+`@DataJpaTest` loads a configuration slice focused on JPA, entities, and repositories; it does not aim to load every application service. Tests in this scope normally run inside a test transaction and roll back after each method by default behavior of the annotation.
 
-Ta dùng repository thật, database nhúng thật và `EntityManager` thật của context test. Không mock repository đang cần kiểm tra.
+We use the real repository, real embedded database, and real `EntityManager` of the test context. Do not mock the repository under test.
 
 `LearningTaskRepositoryTest.java`:
 
@@ -349,7 +349,7 @@ class LearningTaskRepositoryTest {
     @Test
     void storesMappedStateAndReadsItAgain() {
         LearningTask saved = tasks.save(
-            new LearningTask("Học Commons", TaskStatus.TODO)
+            new LearningTask("Learn Commons", TaskStatus.TODO)
         );
 
         entityManager.flush();
@@ -360,7 +360,7 @@ class LearningTaskRepositoryTest {
 
         assertThat(id).isNotNull();
         assertThat(found.getId()).isEqualTo(id);
-        assertThat(found.getTitle()).isEqualTo("Học Commons");
+        assertThat(found.getTitle()).isEqualTo("Learn Commons");
         assertThat(found.getStatus()).isEqualTo(TaskStatus.TODO);
     }
 
@@ -410,7 +410,7 @@ class LearningTaskRepositoryTest {
         entityManager.clear();
 
         LearningTask probe = new LearningTask(
-            "Không dùng tiêu đề này để lọc",
+            "Do not use this title to filter",
             TaskStatus.DONE
         );
         ExampleMatcher matcher = ExampleMatcher.matching()
@@ -425,7 +425,7 @@ class LearningTaskRepositoryTest {
     @Test
     void deletionIsVisibleAfterFlushingAndClearing() {
         LearningTask saved = tasks.save(
-            new LearningTask("Công việc sẽ xóa", TaskStatus.TODO)
+            new LearningTask("Task to be deleted", TaskStatus.TODO)
         );
         entityManager.flush();
         Long id = saved.getId();
@@ -440,36 +440,36 @@ class LearningTaskRepositoryTest {
 }
 ```
 
-Các test tự tạo fixture cần thiết. Chúng không phụ thuộc một runner tự thêm dữ liệu khi ứng dụng khởi động, không giả định ID bắt đầu từ `1` và không yêu cầu test trước phải chạy thành công.
+Tests create their own fixtures. They do not depend on a startup runner inserting data, do not assume IDs start at `1`, and do not require an earlier test to succeed first.
 
-### 5.1. Vì sao `flush` rồi `clear`?
+### 5.1. Why `flush` Then `clear`?
 
-Trong JPA, trạng thái entity có thể đang nằm trong persistence context. Một lần đọc theo ID có thể lấy lại đối tượng đang được quản lý thay vì buộc nạp lại trạng thái từ database.
+In JPA, entity state may reside in the persistence context. An ID lookup may return the already-managed object instead of forcing state to reload from the database.
 
-- `flush()` yêu cầu đồng bộ thay đổi đang chờ với database trong giao dịch hiện tại, giúp lỗi SQL hoặc ràng buộc có cơ hội xuất hiện ngay ở điểm test cần quan sát.
-- `clear()` loại các entity đang được quản lý khỏi persistence context, để lần đọc tiếp theo không chỉ dựa vào chính instance đã sửa trong bộ nhớ.
+- `flush()` forces pending changes to synchronize with the database within the current transaction, allowing SQL or constraint errors to surface right at the point the test observes.
+- `clear()` detaches managed entities from the persistence context so the subsequent read does not merely rely on the exact instance mutated in memory.
 
-Phải flush trước khi clear nếu muốn giữ các thay đổi đang chờ. Clear không thay thế flush.
+You must flush before clearing if you want pending changes preserved. Clearing does not replace flushing.
 
-Hai thao tác này không phải commit và không bảo đảm vô hiệu hóa mọi dạng cache có thể được cấu hình. Bộ ví dụ không bật cache cấp hai tùy biến. Đây là cách giảm việc test vô tình chỉ kiểm tra trạng thái trong bộ nhớ, không phải kỹ thuật chung cho mọi module Spring Data.
+These two operations are not a commit and do not guarantee invalidating every type of cache that might be configured. The example suite does not enable a custom second-level cache. This is a way to reduce tests accidentally verifying only in-memory state, not a general technique for all Spring Data modules.
 
-### 5.2. Vì sao không khẳng định số câu SQL?
+### 5.2. Why Not Assert the Number of SQL Statements?
 
-Test trang kiểm tra nội dung, thứ tự và metadata tổng số. Nó không khẳng định mỗi `Page` luôn chạy đúng hai câu truy vấn. Triển khai có thể cần truy vấn đếm hoặc tối ưu nó trong những trường hợp cụ thể.
+The pagination test checks content, ordering, and total metadata. It does not assert that every `Page` always executes exactly two queries. Implementations may require a count query or optimize it away in specific cases.
 
-Nếu hiệu năng và số truy vấn là yêu cầu của ứng dụng, cần một phép kiểm tra riêng với công cụ quan sát phù hợp và dữ liệu đại diện. Không trộn giả định về SQL nội bộ vào test hợp đồng mà không có lý do.
+If performance and query count are application requirements, use a dedicated check with appropriate observation tools and representative data. Do not mix internal SQL assumptions into contract tests without reason.
 
-### 5.3. Probe trong Query by Example có ý nghĩa gì?
+### 5.3. What Is the Purpose of the Probe in Query by Example?
 
-Constructor của mô hình yêu cầu tiêu đề hợp lệ, nên probe vẫn có một `title`. Matcher chủ đích bỏ qua `id` và `title`, chỉ để trạng thái tham gia điều kiện trong ví dụ này.
+The model's constructor requires a valid title, so the probe still carries a `title`. The matcher intentionally ignores `id` and `title`, leaving only status in the filter condition for this example.
 
-Nếu quên ignore `title`, probe có thể lọc thêm một tiêu đề không tồn tại và trả về rỗng. Test này kiểm tra một rủi ro sử dụng API thực tế, không chỉ xác nhận một phương thức được gọi.
+If you forget to ignore `title`, the probe may filter by a non-existent title and return empty results. This test guards against a practical API usage pitfall rather than merely confirming a method was called.
 
-## 6. Kiểm thử ca sử dụng với full context
+## 6. Test the Use Case With Full Context
 
-Repository slice không tự tải `TaskService`. Để kiểm tra service thật và transaction proxy, dùng `@SpringBootTest`.
+The repository slice does not load `TaskService`. To test the real service and transaction proxy, use `@SpringBootTest`.
 
-Điểm quan trọng: **không đặt `@Transactional` lên test rollback của ca sử dụng bên dưới**. Ta muốn lời gọi service tự mở và kết thúc giao dịch của nó, thay vì được một giao dịch test bao ngoài che phủ.
+Crucial point: **do not place `@Transactional` on the use-case rollback test below**. We want the service call to open and finish its own transaction rather than being masked by an enclosing test transaction.
 
 `TaskFlowTest.java`:
 
@@ -503,7 +503,7 @@ class TaskFlowTest {
 
     @Test
     void completesAStoredTaskThroughTheService() {
-        Long id = service.create("Hoàn thành bài Commons");
+        Long id = service.create("Complete Commons lesson");
 
         service.completeAll(List.of(id));
 
@@ -513,8 +513,8 @@ class TaskFlowTest {
 
     @Test
     void rollsBackEarlierChangesWhenALaterTaskIsMissing() {
-        Long firstId = service.create("Công việc đầu");
-        Long removedId = service.create("Công việc đã bị xóa");
+        Long firstId = service.create("First task");
+        Long removedId = service.create("Deleted task");
         tasks.deleteById(removedId);
 
         assertThatThrownBy(() ->
@@ -527,72 +527,72 @@ class TaskFlowTest {
 }
 ```
 
-### 6.1. Test rollback phát hiện được lỗi nào?
+### 6.1. What Bug Does the Rollback Test Catch?
 
-Trong ca thất bại:
+In the failure case:
 
-1. Hai lời gọi `create` đã kết thúc giao dịch riêng, nên có dữ liệu nền trước thao tác cần kiểm tra.
-2. Một công việc bị xóa để tạo ra ID chắc chắn không tồn tại, không cần đoán một ID tùy ý.
-3. `completeAll` sửa công việc đầu rồi gặp ID thiếu.
-4. Ngoại lệ làm giao dịch của cả nhóm rollback.
-5. Lần đọc qua repository sau khi service trả lỗi phải thấy công việc đầu vẫn là `TODO`.
+1. Two `create` calls finish their own transactions, establishing baseline data before the operation under test.
+2. One task is deleted to produce a guaranteed non-existent ID without guessing an arbitrary ID.
+3. `completeAll` modifies the first task and then encounters the missing ID.
+4. The exception causes the whole group's transaction to roll back.
+5. Reading through the repository after the service throws must find the first task still in `TODO`.
 
-Nếu bỏ ranh giới giao dịch ở service, các lời gọi repository riêng lẻ có thể kết thúc giao dịch riêng của chúng; thay đổi của công việc đầu có thể đã được lưu trước lỗi ở công việc sau. Test sẽ phát hiện trạng thái `DONE` không mong muốn.
+If you remove the transaction boundary on the service, individual repository calls can commit their own transactions; the update to the first task may already be persisted before the later failure occurs. The test will catch the unwanted `DONE` state.
 
-Nếu đặt giao dịch test bao ngoài, test có thể vô tình cung cấp ranh giới mà mã service đang thiếu. Vì vậy, kiểm tra này chủ đích không dùng `@Transactional` trên test.
+If you wrap the test in an enclosing transaction, the test itself can accidentally supply the boundary the service code is missing. Therefore, this test intentionally omits `@Transactional` on the test class or method.
 
-### 6.2. Vì sao phải dọn dữ liệu riêng?
+### 6.2. Why Clean Up Data Separately?
 
-Full-context test này không có giao dịch test tự rollback bao ngoài. Các thao tác thành công đã commit, nên `@AfterEach` dọn dữ liệu bằng repository trên database test dùng riêng cho bộ mẫu.
+This full-context test has no auto-rolling-back enclosing test transaction. Successful operations commit, so `@AfterEach` cleans up data via the repository on the sample suite's dedicated test database.
 
-Việc dùng `deleteAll` ở đây dựa trên giả định không có dữ liệu cần giữ và không có test khác đang thao tác đồng thời trên cùng database. Khi chạy song song hoặc khi có nhiều bộ dữ liệu dùng chung, cần tách database/schema hoặc thiết kế cleanup theo fixture tương ứng.
+Using `deleteAll` here assumes there is no pre-existing data to preserve and no other test running concurrently against the same database. When running in parallel or sharing datasets, isolate databases/schemas or design cleanup per fixture accordingly.
 
-Không thêm `@DirtiesContext` cho mọi method chỉ để xóa dữ liệu. Annotation đó phục vụ việc đánh dấu context cần tạo lại, không phải cách dọn dữ liệu mặc định cho mọi bài test.
+Do not add `@DirtiesContext` to every method just to wipe data. That annotation marks the context as needing recreation, not a default data cleanup strategy for every test.
 
-## 7. Chạy bộ kiểm thử và đọc kết quả
+## 7. Run the Test Suite and Read Results
 
-Sau khi tạo đủ các file minh họa, thay version Boot và chọn JDK phù hợp, người học có thể chạy từ thư mục project:
+After creating all illustrative files, replacing the Boot version, and selecting an appropriate JDK, you can run from the project directory:
 
 ```shell
 mvn test
 ```
 
-Hoặc chạy một lớp khi đang điều tra một phạm vi lỗi:
+Or run a single class while investigating a specific failure scope:
 
 ```shell
 mvn "-Dtest=LearningTaskRepositoryTest" test
 ```
 
-Dùng Maven Wrapper nếu project cung cấp wrapper. Đây là lệnh hướng dẫn cho dự án minh họa, không phải bằng chứng rằng code đã được chạy trong một môi trường cụ thể.
+Use the Maven Wrapper if the project provides one. These are command instructions for the illustrative project, not proof that the code has already been executed in a specific environment.
 
-Mẫu có bốn test repository và hai test ca sử dụng. Một lần chạy thành công cần thể hiện không có failure hoặc error ở các test đã được phát hiện. Chỉ thấy Spring context khởi động được chưa đủ để kết luận các test đã được chạy đúng.
+The sample includes four repository tests and two use-case tests. A successful run must show zero failures or errors among discovered tests. Seeing that the Spring context starts is not enough to conclude the tests ran properly.
 
-Tên lớp kết thúc bằng `Test` phù hợp với quy ước phát hiện test thông thường của Maven Surefire trong cấu hình này. Nếu đổi sang hậu tố `IT` và tách integration test sang Maven Failsafe, phải cấu hình lifecycle tương ứng; không giả định `mvn test` tự chạy mọi lớp có tên tùy ý.
+Class names ending in `Test` follow Maven Surefire's conventional test discovery in this configuration. If you switch to an `IT` suffix and separate integration tests into Maven Failsafe, configure the lifecycle accordingly; do not assume `mvn test` automatically runs classes with arbitrary names.
 
-Khi báo cáo kết quả kiểm tra, nên ghi đủ:
+When reporting test results, record enough context:
 
-| Thông tin | Vì sao cần? |
+| Information | Why Needed? |
 | --- | --- |
-| Phạm vi chạy | Toàn bộ test hay chỉ một lớp/method. |
-| Module store | JPA, JDBC, MongoDB hoặc lựa chọn khác. |
-| Database thực tế | H2 nhúng hay database đích; version/configuration khi có ảnh hưởng. |
-| Profile và cấu hình test | Tránh hiểu nhầm test đã chạy với một môi trường khác. |
-| Kết quả test | Số test được phát hiện, failure/error và trường hợp bị bỏ qua. |
+| Run scope | Entire test suite or just one class/method. |
+| Store module | JPA, JDBC, MongoDB, or another choice. |
+| Actual database | Embedded H2 or target database; version/configuration when relevant. |
+| Profile and test configuration | Avoid misunderstanding that tests ran against a different environment. |
+| Test results | Number of discovered tests, failures/errors, and skipped cases. |
 
-Không gọi H2 là database giả chỉ vì nó nằm trong bộ nhớ. Các thao tác ở đây đi qua engine database thật, nhưng engine đó khác database đích có thể dùng khi triển khai.
+Do not call H2 a fake database merely because it runs in memory. Operations here execute through a real database engine, though that engine differs from the target database you may deploy against.
 
-## 8. Khi cần kiểm thử với database đích
+## 8. When You Need to Test With the Target Database
 
-H2 giúp vòng lặp học tập ngắn. Nó không bảo đảm tương đương với PostgreSQL, MySQL hoặc một store khác về:
+H2 keeps the learning feedback loop short. It does not guarantee equivalence with PostgreSQL, MySQL, or another store regarding:
 
-- Cú pháp SQL, tên hoặc kiểu cột và hàm được sử dụng.
-- Cách so sánh chuỗi, phân biệt chữ hoa/thường và giá trị null.
-- Khóa, isolation, ràng buộc hoặc thời điểm lỗi xuất hiện.
-- Index, chiến lược truy vấn và hiệu năng với dữ liệu lớn.
+- SQL syntax, column names or types, and functions used.
+- String comparison, case sensitivity, and null handling.
+- Locking, isolation, constraints, or when errors surface.
+- Indexes, query plans, and performance with large datasets.
 
-Khi tính đúng đắn phụ thuộc những yếu tố này, thêm một bộ test dùng đúng loại database, chẳng hạn một instance dành riêng cho test hoặc container do công cụ kiểm thử quản lý.
+When correctness depends on these factors, add a test suite using the real database type, such as a dedicated test instance or a container managed by a testing tool.
 
-Với JPA slice trên database ngoài, cần kiểm soát việc test tự thay datasource. Một cấu hình thường cần xem xét là:
+For a JPA slice on an external database, control test datasource replacement. A setting often needed is:
 
 ```java
 @AutoConfigureTestDatabase(
@@ -600,95 +600,95 @@ Với JPA slice trên database ngoài, cần kiểm soát việc test tự thay 
 )
 ```
 
-Trong bố cục Boot của ví dụ, annotation nằm ở package `org.springframework.boot.test.autoconfigure.jdbc`. Cấu hình này chỉ ngăn cơ chế thay database của test; nó không tự khởi tạo server, không cấp URL hoặc credential và không bảo đảm profile đã trỏ đúng môi trường.
+In this example's Boot layout, the annotation resides in package `org.springframework.boot.test.autoconfigure.jdbc`. This configuration only prevents the test's database replacement mechanism; it does not start a server, provide URLs or credentials, or ensure profiles point to the right environment.
 
-Nếu dùng Testcontainers hoặc cơ chế tương tự, tổ chức rõ vòng đời database, cách đưa thông tin kết nối vào Spring và cách chuẩn bị schema. Không sao chép một phiên bản driver/container bất kỳ rồi coi đó là database đích của mọi dự án.
+If using Testcontainers or a similar mechanism, clearly organize database lifecycle, how connection details reach Spring, and how the schema is prepared. Do not copy an arbitrary driver/container version and treat it as every project's target database.
 
-Chính sách schema cũng cần thống nhất: bộ test học mapping có thể dùng schema do Hibernate tạo, còn bộ test migration phải kiểm tra migration mà ứng dụng thật sẽ sử dụng. Chạy thành công trên schema tự sinh không tự chứng minh migration đã đúng.
+Schema policies must also align: a mapping-focused test suite may use Hibernate-generated schemas, whereas a migration test suite must verify the actual migrations the application will run. Passing on an auto-generated schema does not automatically prove migrations are correct.
 
-## 9. Mở rộng bộ test theo khả năng Commons thực sự dùng
+## 9. Expand the Test Suite Based on Commons Capabilities Actually Used
 
-Không cần thêm tất cả tính năng vào lần đầu. Khi mở rộng ứng dụng, bổ sung test tại nơi rủi ro mới xuất hiện.
+You do not need to add every feature upfront. As the application grows, add tests wherever new risk appears.
 
-| Khả năng | Tình huống tích hợp đáng kiểm tra | Lưu ý về phạm vi |
+| Capability | Integration Scenarios Worth Testing | Scope Notes |
 | --- | --- | --- |
-| CRUD | Đọc lại trạng thái sau ghi, xóa và trường hợp không tồn tại. | Không chỉ kiểm tra object đã thay đổi trong bộ nhớ. |
-| Derived query | Điều kiện kết hợp, đường dẫn thuộc tính, dữ liệu không khớp. | Từ khóa và kiểu trả về phải phù hợp module. |
-| Phân trang và sắp xếp | Trang đầu/cuối, tổng số hoặc cờ còn trang, thứ tự rõ ràng. | `Page` và `Slice` có metadata khác nhau. |
-| Projection | Những thuộc tính cần hiển thị được dựng đúng từ truy vấn. | Không mặc định projection là entity có thể dùng để ghi. |
-| Query by Example | Null, thuộc tính bị ignore, matcher chuỗi và phạm vi điều kiện. | Probe có dữ liệu ngoài ý định có thể làm lọc sai. |
-| Auditing | Thời điểm/người tạo khi insert, thời điểm/người sửa khi update. | Cần bật auditing đúng module và cung cấp nguồn auditor nếu dùng. |
-| Mapping metadata | ID, converter, enum, tên lưu trữ và khởi tạo đối tượng. | Annotation và cơ chế mapping phụ thuộc store. |
-| Repository fragment | Hành vi tùy biến đi qua đúng triển khai và đúng giao dịch. | Không thay kiểm tra bằng việc xác nhận mock đã được gọi. |
+| CRUD | Read state back after write, delete, and missing-record cases. | Do not verify only in-memory object mutations. |
+| Derived query | Combined predicates, property paths, non-matching data. | Keywords and return types must fit the module. |
+| Pagination and sorting | First/last page, total count or has-next flag, explicit order. | `Page` and `Slice` carry different metadata. |
+| Projection | Display properties are constructed properly from the query. | Do not assume a projection is a writable entity. |
+| Query by Example | Nulls, ignored paths, string matchers, and condition scope. | Probes with unintended data can cause wrong filters. |
+| Auditing | Creator/created time on insert, modifier/modified time on update. | Must enable auditing per module and provide an auditor source if used. |
+| Mapping metadata | IDs, converters, enums, storage names, and object instantiation. | Annotations and mapping mechanics depend on the store. |
+| Repository fragment | Custom behavior passes through the right implementation and transaction. | Do not replace verification by merely checking a mock was called. |
 
-Với auditing, nên điều khiển nguồn thời gian hoặc auditor trong test khi cần kết quả xác định. Không dùng khoảng chờ tùy ý rồi so sánh timestamp như thể tốc độ máy và độ phân giải database luôn giống nhau.
+For auditing, control the clock or auditor source in tests when deterministic results are required. Do not insert arbitrary sleep intervals and compare timestamps as though machine speed and database resolution were always identical.
 
-Với phân trang, không chỉ kiểm tra `content.size()` nếu yêu cầu còn bao gồm tổng số hoặc thứ tự. Một truy vấn thiếu điều kiện lọc vẫn có thể trả đúng kích thước trang.
+For pagination, do not assert only `content.size()` if requirements include total count or ordering. A query missing a filter predicate can still return the right page size.
 
-Với projection hoặc QBE, test phải chạy qua module thực thi. Chỉ tạo một DTO thủ công hoặc một `ExampleMatcher` rồi kiểm tra getter chưa xác nhận truy vấn đã dùng chúng đúng.
+For projections or QBE, tests must execute through the store module. Constructing a DTO by hand or building an `ExampleMatcher` and testing getters does not confirm the query actually used them properly.
 
-## 10. Giữ test độc lập và dễ chẩn đoán
+## 10. Keep Tests Independent and Easy to Diagnose
 
-### 10.1. Fixture thuộc về từng test
+### 10.1. Fixtures Belong to Each Test
 
-Mỗi test nên tạo đúng dữ liệu cần cho điều kiện đang kiểm tra. Không dùng một bộ seed lớn cho mọi test rồi phụ thuộc vào những con số khó giải thích.
+Each test should create the exact data needed for the condition under test. Do not use one large seed dataset for every test and rely on hard-to-explain counts.
 
-Mẫu phân trang tạo ba `DONE` và một `TODO` để chứng minh cả lọc lẫn chia trang. Tiêu đề có tiền tố số giúp kỳ vọng thứ tự rõ ràng trong môi trường mẫu; ID là thuộc tính phân định bổ sung.
+The pagination sample creates three `DONE` and one `TODO` tasks to prove both filtering and paging. Number-prefixed titles make ordering expectations clear in the sample environment; ID acts as the secondary tie-breaker property.
 
-### 10.2. Không dùng thứ tự test để xây kịch bản
+### 10.2. Do Not Use Test Execution Order to Build Scenarios
 
-Một test tạo dữ liệu, test sau sửa, test cuối xóa sẽ làm cả bộ phụ thuộc thứ tự chạy. Khi chạy riêng hoặc song song, nó dễ thất bại vì lý do không thuộc hành vi cần kiểm tra.
+One test creating data, the next updating it, and the last deleting it makes the entire suite order-dependent. When run individually or in parallel, tests will fail for reasons unrelated to the behavior under test.
 
-Nếu cần kiểm tra một luồng nhiều bước, đặt các bước trong cùng một test với fixture tự tạo, như `rollsBackEarlierChangesWhenALaterTaskIsMissing`.
+When testing a multi-step flow, place the steps inside a single test with self-created fixtures, like `rollsBackEarlierChangesWhenALaterTaskIsMissing`.
 
-### 10.3. Context cache và dữ liệu là hai vấn đề khác nhau
+### 10.3. Context Caching and Data Are Two Separate Concerns
 
-Spring có thể tái sử dụng test context phù hợp để giảm thời gian khởi động. Không nên giả định mỗi method luôn có một context hoặc database mới.
+Spring can reuse compatible test contexts to reduce startup time. Do not assume each method always gets a brand-new context or database.
 
-Rollback trong repository slice và cleanup trong full-context test là những lựa chọn cô lập dữ liệu. Chúng không dựa vào việc context luôn bị tạo lại.
+Rollback in repository slices and cleanup in full-context tests are data isolation choices. They do not rely on recreating the context every time.
 
-Nếu bật thực thi song song, cần thiết kế lại cách chia sẻ database và fixture. Bộ mẫu giả định các test không chạy đồng thời trên cùng một database theo cách gây tranh chấp cleanup.
+If enabling parallel execution, redesign how databases and fixtures are shared. The sample suite assumes tests do not run concurrently against the same database in a way that causes cleanup conflicts.
 
-### 10.4. Đọc lỗi theo tầng
+### 10.4. Read Errors by Layer
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Không tìm được cấu hình Boot | Vị trí lớp cấu hình gốc và package của test. |
-| Repository slice không có service bean | Phạm vi slice; dùng full context khi thực sự cần service. |
-| Không tạo được datasource | Test dependency, profile và cấu hình kết nối đang có hiệu lực. |
-| `Not a managed type` | Mapping JPA, import annotation và phạm vi quét entity. |
-| Lỗi thuộc tính khi tạo query | Chữ ký derived query so với mô hình Java. |
-| Test ghi thành công nhưng lỗi chỉ xuất hiện sau đó | Thời điểm flush, commit và ràng buộc database. |
-| Test rollback vượt qua dù service thiếu giao dịch | Có giao dịch test bao ngoài đang che phạm vi service không? |
-| Test chạy riêng thành công, chạy cùng bộ thất bại | Dữ liệu chia sẻ, thứ tự test, profile hoặc tài nguyên dùng chung. |
-| Không có test nào được chạy | Naming, test engine, source set và cấu hình lifecycle. |
+| Cannot find Boot configuration | Location of the root configuration class and test package. |
+| Repository slice missing service bean | Slice scope; use full context when services are actually needed. |
+| Cannot create datasource | Test dependencies, active profiles, and effective connection configuration. |
+| `Not a managed type` | JPA mapping, annotation imports, and entity scan scope. |
+| Property error when creating query | Derived query signature versus the Java model. |
+| Write succeeds in test but error appears only later | Flush timing, commit timing, and database constraints. |
+| Rollback test passes even when service lacks transaction | Is an enclosing test transaction masking the service boundary? |
+| Test passes alone, fails with full suite | Shared data, test ordering, profiles, or shared resources. |
+| No tests executed | Naming, test engine, source set, and lifecycle configuration. |
 
-Không sửa thiếu bảng bằng cách mock repository. Làm vậy thay phạm vi kiểm tra và có thể khiến lỗi thật không còn được quan sát.
+Do not fix a missing table by mocking the repository. Doing so alters test scope and can hide real bugs from observation.
 
-## 11. Bài tập áp dụng
+## 11. Applied Exercises
 
-### Bài 1: thêm projection
+### Exercise 1: Add a Projection
 
-Tạo một interface chỉ đọc gồm ID và tiêu đề, thêm query method trả projection cho các công việc `DONE`. Viết test tạo cả `TODO` và `DONE`, rồi kiểm tra đúng nội dung projection.
+Create a read-only interface containing ID and title, and add a query method returning that projection for `DONE` tasks. Write a test creating both `TODO` and `DONE` tasks, then verify the exact projection contents.
 
-**Điểm cần suy nghĩ:** kết quả projection có chứng minh mọi thuộc tính entity đã được tải hay không? Có cần điều đó cho yêu cầu hiển thị không?
+**Point to consider:** Does the projection result prove all entity properties were loaded? Is that needed for the display requirement?
 
-### Bài 2: mở rộng test phân trang
+### Exercise 2: Expand Pagination Tests
 
-Thêm trường hợp không có phần tử khớp và trường hợp tổng số đúng bằng kích thước trang. Giữ thứ tự rõ ràng và kiểm tra metadata mà giao diện thực sự dùng.
+Add cases with zero matching elements and with total count equal to page size. Keep ordering explicit and verify the metadata the UI actually consumes.
 
-**Điểm cần suy nghĩ:** nếu đổi kiểu trả về sang `Slice`, những assertion nào không còn thuộc hợp đồng kết quả?
+**Point to consider:** If you switch the return type to `Slice`, which assertions no longer belong to the result contract?
 
-### Bài 3: tìm một cấu hình test có thể che lỗi
+### Exercise 3: Find a Test Configuration That Can Mask Bugs
 
-Trong một bản sao thực hành, thử xem xét ảnh hưởng của việc bỏ `@Transactional` ở `completeAll`, rồi so sánh test ca sử dụng có và không có giao dịch test bao ngoài.
+In a practice copy, examine the effect of removing `@Transactional` from `completeAll`, then compare the use-case test with and without an enclosing test transaction.
 
-**Điểm cần suy nghĩ:** ai đang cung cấp tính nguyên tử mà ca sử dụng yêu cầu? Assertion nào phát hiện việc công việc đầu đã bị lưu dù lời gọi thất bại?
+**Point to consider:** Who supplies the atomicity the use case requires? Which assertion detects that the first task was persisted despite the call failing?
 
-### Bài 4: chuyển một bộ test sang store khác
+### Exercise 4: Port a Test Suite to Another Store
 
-Chọn một module hỗ trợ những hợp đồng cần dùng. Giữ lại ý nghĩa fixture và kỳ vọng nghiệp vụ, nhưng thay mapping, cấu hình test và cách quản lý môi trường tương ứng.
+Choose a module supporting the needed contracts. Keep the fixture intent and business expectations, while replacing mapping, test configuration, and environment management accordingly.
 
-**Điểm cần suy nghĩ:** `EntityManager.flush/clear` và `@DataJpaTest` thuộc JPA, nên không thể mang nguyên dạng sang MongoDB hoặc JDBC. Những abstraction Commons nào thật sự còn phù hợp?
+**Point to consider:** `EntityManager.flush/clear` and `@DataJpaTest` belong to JPA, so they cannot be carried verbatim to MongoDB or JDBC. Which Commons abstractions genuinely remain applicable?
 
-Một project mẫu được tổ chức tốt cho phép nhìn từ ca sử dụng đến repository, mapping và database, rồi quay lại một assertion có ý nghĩa. Kiểm thử tích hợp hữu ích khi nó kiểm tra được ranh giới có thể hỏng: truy vấn được thực thi, trạng thái được lưu hoặc giao dịch được rollback, với phạm vi và giới hạn của store đã chọn được nêu rõ.
+A well-organized sample project lets you trace from a use case down to the repository, mapping, and database, and back to a meaningful assertion. Integration tests are valuable when they verify boundaries that can break: queries executed, state persisted, or transactions rolled back, with the scope and limitations of the chosen store clearly stated.

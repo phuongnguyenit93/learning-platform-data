@@ -1,65 +1,65 @@
-# Hợp đồng cho phép, từ chối và tác dụng phụ cần quan sát
+# Contracts for Allow, Deny, and Observable Side Effects
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một bài kiểm thử phân quyền không hoàn chỉnh nếu chỉ khẳng định request nhận `200 OK` hoặc `403 Forbidden`. Với thao tác nhạy cảm như duyệt đơn hàng, ta còn phải chứng minh người có quyền thực hiện đúng hành động, người thiếu quyền bị từ chối, dữ liệu không bị thay đổi ngoài ý muốn và hệ thống bên ngoài không nhận lệnh trái phép.
+An authorization test is incomplete if it only asserts that a request returns `200 OK` or `403 Forbidden`. For a sensitive operation like approving an order, we must also prove that authorized users perform the intended action, unauthorized users are rejected, data is not unintentionally modified, and external systems do not receive unauthorized commands.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả chính sách dưới dạng hợp đồng **ai – hành động – tài nguyên – điều kiện – kết quả**.
-- Thiết kế cặp kiểm thử cho phép và từ chối theo role, authority, scope, trạng thái tài nguyên và quyền sở hữu.
-- Kiểm tra HTTP status, response body, headers và dữ liệu không được tiết lộ.
-- Quan sát tác dụng phụ ở database, event/outbox, message broker và dịch vụ bên ngoài.
-- Phân biệt tác dụng phụ nghiệp vụ cần bị ngăn với security audit event có thể được phép ghi lại.
-- Dùng `MockMvc`, `WebTestClient`, `@WithMockUser` và JWT/OAuth2/OIDC mock để kiểm chứng hợp đồng trên Servlet và Reactive.
+- Express policies as a **who – action – resource – condition – outcome** contract.
+- Design allow/deny test pairs by role, authority, scope, resource state, and ownership.
+- Verify HTTP status codes, response bodies, headers, and non-disclosure of sensitive data.
+- Observe side effects in the database, events/outbox, message brokers, and external services.
+- Distinguish business side effects that must be prevented from security audit events that may legitimately be recorded.
+- Use `MockMvc`, `WebTestClient`, `@WithMockUser`, and mock JWT/OAuth2/OIDC to verify contracts in Servlet and Reactive apps.
 
-Bài này thuộc module **SPRING_SECURITY_TESTING**, nơi người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive.
+This lesson belongs to the **SPRING_SECURITY_TESTING** module, where learners verify real authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications.
 
-## 1. Hợp đồng bảo mật phải mô tả cả kết quả lẫn tác động
+## 1. A Security Contract Must Describe Both Outcomes and Side Effects
 
-Giả sử ứng dụng quản lý đơn hàng có endpoint `POST /api/orders/{id}/approve`. Chỉ nhân viên có authority `orders:approve` mới được duyệt đơn đang ở trạng thái `PENDING_REVIEW`.
+Suppose an order-management application exposes `POST /api/orders/{id}/approve`. Only employees with the `orders:approve` authority may approve an order in the `PENDING_REVIEW` state.
 
-Nếu chỉ viết test rằng quản trị viên nhận `200`, ta chưa biết người dùng thường có thể gọi endpoint hay không. Nếu test người dùng thường nhận `403` nhưng đơn hàng vẫn chuyển trạng thái hoặc email xác nhận đã được gửi, hệ thống vẫn có lỗi nghiêm trọng.
+If you only write a test checking that an administrator receives `200`, you do not yet know whether a regular user can call the endpoint. If a test confirms a regular user receives `403`, yet the order still changes state or a confirmation email is sent, the system still has a serious bug.
 
-Một hợp đồng bảo mật đầy đủ cần trả lời:
+A complete security contract answers:
 
-1. **Ai?** Người chưa xác thực, người dùng thường, người duyệt, quản trị viên hay service account?
-2. **Làm gì?** Đọc, tạo, sửa, duyệt, hủy hay xuất dữ liệu?
-3. **Trên tài nguyên nào?** Đơn hàng của mình, đơn của người khác, báo cáo quản trị hay tài nguyên đã bị khóa?
-4. **Trong điều kiện nào?** Role/scope, trạng thái tài nguyên, tenant, chủ sở hữu, CSRF token hoặc trạng thái tài khoản?
-5. **Kết quả quan sát được là gì?** HTTP status, response body, headers, thay đổi dữ liệu và các lời gọi ra ngoài?
+1. **Who?** Unauthenticated caller, regular user, approver, administrator, or service account?
+2. **What action?** Read, create, update, approve, cancel, or export data?
+3. **On which resource?** Own order, someone else's order, admin report, or locked resource?
+4. **Under what conditions?** Role/scope, resource state, tenant, owner, CSRF token, or account status?
+5. **What is the observable outcome?** HTTP status, response body, headers, data changes, and external calls?
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
-| Chủ thể (subject) | `linh` với `ROLE_USER` hoặc `mai` với `orders:approve`. |
-| Hành động (action) | `approve`. |
-| Tài nguyên (resource) | Đơn hàng `ORD-42` thuộc tenant `store-a`. |
-| Điều kiện (condition) | Đơn đang `PENDING_REVIEW` và người duyệt thuộc đúng tenant. |
-| Quyết định (decision) | Cho phép hoặc từ chối. |
-| Kết quả HTTP | `200`, `401`, `403` hoặc mã được quy định trong API. |
-| Tác động nghiệp vụ | Trạng thái đơn, bản ghi lịch sử, outbox event, lời gọi thanh toán/email. |
+| Subject | `linh` with `ROLE_USER` or `mai` with `orders:approve`. |
+| Action | `approve`. |
+| Resource | Order `ORD-42` belonging to tenant `store-a`. |
+| Condition | Order is `PENDING_REVIEW` and the approver belongs to the right tenant. |
+| Decision | Allow or deny. |
+| HTTP outcome | `200`, `401`, `403`, or another status defined by the API contract. |
+| Business impact | Order state, history record, outbox event, payment/email calls. |
 
-### 1.1. Ba lớp kết quả cần quan sát
+### 1.1. Three Layers of Observable Outcomes
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| Quyết định bảo mật | Request được phép đi tiếp không? | User thiếu authority bị chặn. |
-| Phản hồi giao thức | Client quan sát được điều gì? | Status, JSON error, WWW-Authenticate, correlation ID. |
-| Tác động hệ thống | Điều gì đã thay đổi hoặc được kích hoạt? | Database update, message, email, payment request. |
+| Security decision | Is the request allowed to proceed? | User lacking authority is blocked. |
+| Protocol response | What does the client observe? | Status, JSON error, `WWW-Authenticate`, correlation ID. |
+| System impact | What changed or was triggered? | Database update, message, email, payment request. |
 
-Một request bị từ chối có thể có phản hồi đúng nhưng tác động hệ thống sai. Vì vậy, test phải quan sát đủ các lớp phù hợp với rủi ro.
+A rejected request can return the right response while causing wrong system side effects. Therefore, tests must observe all layers relevant to the risk.
 
-### 1.2. Luồng xử lý và các điểm cần quan sát
+### 1.2. Processing Flow and Observation Points
 
 ~~~mermaid
 flowchart TD
     R["HTTP request"] --> A["Authentication"]
-    A -->|Không hợp lệ| X["401 / entry point"]
-    A -->|Hợp lệ| Z["Authorization"]
-    Z -->|Thiếu quyền| Y["403 / access denied"]
-    Z -->|Được phép| V["Validate nghiệp vụ"]
-    V -->|Không hợp lệ| B["4xx theo hợp đồng"]
-    V -->|Hợp lệ| T["Transaction / service"]
+    A -->|Invalid| X["401 / entry point"]
+    A -->|Valid| Z["Authorization"]
+    Z -->|Lacks permission| Y["403 / access denied"]
+    Z -->|Allowed| V["Business validation"]
+    V -->|Invalid| B["4xx per contract"]
+    V -->|Valid| T["Transaction / service"]
     T --> D["Database state"]
     T --> O["Outbox / domain event"]
     O --> E["Consumer / email / downstream"]
@@ -70,53 +70,53 @@ flowchart TD
     E --> OBS
 ~~~
 
-Sơ đồ là mô hình khái niệm. Trong ứng dụng thực, filter, method interceptor, transaction boundary và event publisher có thể nằm ở các thành phần khác nhau. Test cần xác định tác dụng nào có thể xảy ra trước hoặc sau điểm từ chối.
+The diagram is a conceptual model. In real applications, filters, method interceptors, transaction boundaries, and event publishers can reside in different components. Tests must identify which side effects might occur before or after the rejection point.
 
-## 2. Ma trận cho phép và từ chối
+## 2. Allow and Deny Matrix
 
-Với thao tác duyệt đơn hàng, hãy chuyển chính sách thành các trường hợp có thể kiểm tra:
+For order approval, translate the policy into testable cases:
 
-| Chủ thể và điều kiện | Kỳ vọng | Vì sao |
+| Subject and Conditions | Expected | Why |
 | --- | --- | --- |
-| Chưa đăng nhập | `401` hoặc redirect theo entry point | Chưa có danh tính được xác thực. |
-| User đã đăng nhập, chỉ có `orders:read` | `403` | Có danh tính nhưng thiếu quyền duyệt. |
-| Có `orders:approve`, đúng tenant, đơn đang chờ duyệt | Thành công | Đủ quyền và điều kiện tài nguyên. |
-| Có quyền nhưng đơn thuộc tenant khác | `403` hoặc `404` theo chính sách | Không được thao tác ngoài phạm vi tenant. |
-| Có quyền nhưng đơn đã được duyệt | `409 Conflict` hoặc lỗi nghiệp vụ quy định | Quyền không làm mất hiệu lực của quy tắc trạng thái. |
-| Request POST thiếu CSRF token khi CSRF bật | `403` | Bị chặn ở lớp bảo vệ HTTP. |
-| JWT không hợp lệ hoặc hết hạn | Thường `401` | Token không tạo được authentication hợp lệ. |
+| Unauthenticated | `401` or redirect per entry point | No authenticated identity yet. |
+| Logged-in user with only `orders:read` | `403` | Has identity but lacks approval authority. |
+| Has `orders:approve`, right tenant, order pending review | Success | Meets authority and resource conditions. |
+| Has authority, but order belongs to another tenant | `403` or `404` per policy | Cannot act outside tenant scope. |
+| Has authority, but order is already approved | `409 Conflict` or defined business error | Permission does not override state rules. |
+| POST request missing CSRF token while CSRF enabled | `403` | Blocked at the HTTP protection layer. |
+| Invalid or expired JWT | Typically `401` | Token cannot produce a valid authentication. |
 
-Không mặc định mọi ứng dụng phải dùng đúng các mã trên. Ví dụ, API có thể cố ý trả `404` để không tiết lộ tài nguyên có tồn tại hay không; form login có thể redirect; exception handler có thể chuẩn hóa lỗi theo hợp đồng riêng. Test phải khớp chính sách đã chọn.
+Do not assume every application must use these exact status codes. For example, an API may intentionally return `404` to hide whether a resource exists; form login may redirect; an exception handler may normalize errors to a custom contract. Tests must match the chosen policy.
 
-### 2.1. Test từ chối phải chứng minh bị từ chối vì đúng lý do
+### 2.1. Denial Tests Must Prove Denial Happened for the Right Reason
 
-Một test POST không có CSRF token có thể nhận `403` trước khi kiểm tra authority. Nếu mục tiêu là chứng minh user thiếu `orders:approve`, phải cung cấp CSRF token hợp lệ trong test đó.
+A POST test without a CSRF token may receive `403` before authority is ever checked. If the goal is to prove a user lacking `orders:approve` is blocked, supply a valid CSRF token in that test.
 
-Tương tự, nếu endpoint yêu cầu JWT scope, test dùng `jwt().authorities(...)` có thể bỏ qua converter. Muốn kiểm tra converter, cần test riêng mapping claim và thêm test tích hợp khi cần.
+Similarly, if an endpoint requires a JWT scope, a test using `jwt().authorities(...)` may bypass the converter. To test the converter, write a separate claim-mapping test and add integration tests when needed.
 
-Quy tắc thực hành:
+Practical rule:
 
-- Test xác thực: thay credential/token, giữ chính sách quyền ổn định.
-- Test phân quyền: giữ authentication hợp lệ và các điều kiện khác hợp lệ, chỉ thay authority/role.
-- Test CSRF: giữ danh tính và quyền, chỉ thay token CSRF.
-- Test tenant/ownership: giữ danh tính và authority, thay tài nguyên hoặc chủ sở hữu.
-- Test trạng thái nghiệp vụ: giữ quyền, thay trạng thái tài nguyên.
+- Authentication tests: vary credentials/tokens, keep permission policy fixed.
+- Authorization tests: keep valid authentication and other conditions valid, vary only authority/role.
+- CSRF tests: keep identity and permissions fixed, vary only the CSRF token.
+- Tenant/ownership tests: keep identity and authority fixed, vary the resource or owner.
+- Business state tests: keep permissions fixed, vary the resource state.
 
-Khi mỗi test chỉ thay đổi một điều kiện trọng yếu, kết quả có nguyên nhân rõ ràng.
+When each test changes only one critical condition, outcomes have a clear cause.
 
-## 3. Hợp đồng thành công: không chỉ kiểm tra status 200
+## 3. Success Contract: Go Beyond Checking Status 200
 
-Khi request được phép, nên kiểm tra các đầu ra liên quan đến hành động:
+When a request is allowed, verify the outputs tied to the action:
 
-- HTTP status và kiểu nội dung đúng, ví dụ `200 OK` hoặc `204 No Content` theo hợp đồng.
-- Response chỉ trả các trường mà caller được phép xem.
-- Trạng thái tài nguyên thay đổi chính xác một lần.
-- Lịch sử/audit nghiệp vụ có actor và thời điểm đúng.
-- Event hoặc outbox record được tạo theo thiết kế.
-- Downstream call chỉ diễn ra khi hành động được commit hoặc đạt điều kiện đã định.
-- Không phát sinh tác động trùng lặp ngoài dự kiến.
+- Correct HTTP status and content type, such as `200 OK` or `204 No Content` per contract.
+- Response exposes only fields the caller is permitted to see.
+- Resource state transitions exactly once.
+- Business history/audit records the right actor and timestamp.
+- Events or outbox records are created as designed.
+- Downstream calls occur only when the action commits or meets defined conditions.
+- No unexpected duplicate side effects occur.
 
-Ví dụ, API duyệt đơn trả JSON:
+For example, the order-approval API returns JSON:
 
 ~~~json
 {
@@ -126,11 +126,11 @@ Ví dụ, API duyệt đơn trả JSON:
 }
 ~~~
 
-Test thành công không nên dừng ở `status().isOk()`. Cần kiểm tra body, database state và các sự kiện quan trọng.
+A success test should not stop at `status().isOk()`. Verify the body, database state, and key events.
 
-### 3.1. Ví dụ kiểm tra response và trạng thái lưu
+### 3.1. Example Checking Response and Persisted State
 
-Giả sử có controller và service đã cấu hình security phù hợp, repository có thể đọc lại đơn hàng sau request. Ví dụ dưới đây tập trung vào assertion của hợp đồng:
+Assuming a controller and service with proper security configuration and a repository able to reload the order after the request, the example below focuses on contract assertions:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -180,22 +180,22 @@ class ApproveOrderContractTest {
 }
 ~~~
 
-Ví dụ giả định có các kiểu `Order`, `OrderRepository`, `OrderStatus`, factory `Order.pending(...)` và endpoint trả response như trên. Dự án thực tế cần thay bằng fixture, transaction và repository tương ứng.
+This example assumes types `Order`, `OrderRepository`, `OrderStatus`, factory `Order.pending(...)`, and an endpoint returning the response above. In a real project, substitute your actual fixtures, transactions, and repository.
 
-Nếu test chạy trong transaction được rollback sau mỗi test, việc đọc repository trong cùng transaction vẫn có thể quan sát thay đổi chưa commit. Nếu hệ thống phát event sau commit, cần kiểm tra ở đúng ranh giới transaction hoặc dùng test phù hợp với cơ chế outbox.
+If tests run in a transaction rolled back after each test, reading the repository inside the same transaction can still observe uncommitted changes. If the system publishes events after commit, verify at the right transaction boundary or use tests suited to the outbox mechanism.
 
-## 4. Hợp đồng từ chối: kiểm tra không có tác dụng phụ nghiệp vụ
+## 4. Denial Contract: Verifying Zero Business Side Effects
 
-Khi user thiếu quyền, điều quan trọng không chỉ là trả `403` mà còn là:
+When a user lacks permissions, it is important not only to return `403`, but also that:
 
-- Trạng thái đơn hàng không đổi.
-- Không tạo bản ghi duyệt hoặc lịch sử nghiệp vụ giả.
-- Không phát domain event `OrderApproved`.
-- Không gọi dịch vụ thanh toán, email hoặc downstream API.
-- Không tăng số lần xử lý hoặc tiêu thụ quota theo logic chỉ dành cho thao tác thành công.
-- Không trả dữ liệu nhạy cảm trong response.
+- Order state does not change.
+- No approval record or bogus business history is created.
+- No `OrderApproved` domain event is published.
+- No payment, email, or downstream API call is made.
+- Processing counters or quotas meant only for successful operations are not incremented.
+- No sensitive data is returned in the response.
 
-Ví dụ test từ chối với user chỉ có quyền đọc:
+Example denial test for a user with only read permission:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -239,11 +239,11 @@ class DeniedApprovalContractTest {
 }
 ~~~
 
-CSRF token được cung cấp để test thực sự đi tới quy tắc phân quyền. Nếu bỏ `.with(csrf())`, test có thể vẫn nhận `403` nhưng chưa chứng minh authority đã được kiểm tra.
+The CSRF token is provided so the test actually reaches the authorization rule. Without `.with(csrf())`, the test could still get `403` without proving that the authority was checked.
 
-### 4.1. Không có side effect cũng phải được đo bằng bằng chứng
+### 4.1. Absence of Side Effects Must Also Be Measured with Evidence
 
-Để kiểm tra không có event hoặc lời gọi bên ngoài, có thể thay collaborator bằng mock/spy trong test context rồi xác minh không được gọi:
+To verify no events or external calls occurred, replace collaborators with mocks/spies in the test context and assert they were never called:
 
 ~~~java
 verify(orderEventPublisher, never())
@@ -253,50 +253,50 @@ verify(notificationClient, never())
     .sendApproval(any());
 ~~~
 
-Các lời gọi trên là ví dụ Mockito. Trong Spring Boot phiên bản hỗ trợ, có thể dùng `@MockitoBean` để thay bean trong context; dự án cũ hơn có thể đang dùng `@MockBean`. Chọn API phù hợp với phiên bản dự án.
+The calls above are Mockito examples. In supported Spring Boot versions, use `@MockitoBean` to replace beans in the context; older projects may use `@MockBean`. Choose the API matching your project version.
 
-Với database, đọc lại trạng thái và số lượng bản ghi liên quan. Với message broker hoặc outbox, kiểm tra không có event nghiệp vụ được tạo. Không chỉ verify mock nếu ứng dụng có thể ghi side effect qua một đường khác.
+For databases, re-read the state and related record counts. For message brokers or outboxes, verify no business event was created. Do not rely solely on verifying mocks if the application could write side effects through another channel.
 
-### 4.2. Phân biệt business side effect và security audit
+### 4.2. Distinguishing Business Side Effects from Security Audits
 
-Một request bị từ chối có thể được ghi vào security audit log hoặc phát một sự kiện bảo mật như `AccessDeniedRecorded`. Đây có thể là hành vi mong muốn.
+A rejected request may be recorded in a security audit log or emit a security event such as `AccessDeniedRecorded`. That may be intended behavior.
 
-| Tác động khi bị từ chối | Kỳ vọng thường gặp |
+| Impact When Rejected | Typical Expectation |
 | --- | --- |
-| Cập nhật trạng thái đơn hàng | Không xảy ra. |
-| Tạo lịch sử duyệt nghiệp vụ | Không xảy ra. |
-| Gửi email xác nhận đơn được duyệt | Không xảy ra. |
-| Gọi cổng thanh toán | Không xảy ra. |
-| Ghi security audit về lần truy cập bị từ chối | Có thể xảy ra theo chính sách. |
-| Tăng metric/đếm request bị từ chối | Có thể xảy ra. |
-| Ghi log chẩn đoán không chứa secret | Có thể xảy ra. |
+| Update order status | Must not happen. |
+| Create business approval history | Must not happen. |
+| Send order-approved confirmation email | Must not happen. |
+| Call payment gateway | Must not happen. |
+| Record security audit of denied access | May happen per policy. |
+| Increment denied-request metrics/counters | May happen. |
+| Write diagnostic logs without secrets | May happen. |
 
-Không nên assert “không có bất kỳ event nào” nếu hệ thống được thiết kế để phát security audit event. Hãy phân biệt loại event và mục đích của nó.
+Do not assert "zero events of any kind" if the system is designed to emit security audit events. Distinguish event types and their purpose.
 
-## 5. Xác minh response error không làm lộ dữ liệu
+## 5. Verifying Error Responses Do Not Leak Data
 
-Response từ chối cũng là một phần của hợp đồng bảo mật. Một lỗi `403` có thể vô tình trả về tên chủ tài nguyên, địa chỉ, thông tin thanh toán hoặc nội dung exception nội bộ.
+Denial responses are also part of the security contract. A `403` error could accidentally return the resource owner's name, address, payment details, or internal exception contents.
 
-Ví dụ response lỗi đã chuẩn hóa:
+Example normalized error response:
 
 ~~~json
 {
   "code": "ACCESS_DENIED",
-  "message": "Bạn không có quyền thực hiện thao tác này",
+  "message": "You do not have permission to perform this action",
   "traceId": "req-7f21"
 }
 ~~~
 
-Các assertion phù hợp:
+Appropriate assertions:
 
-- Status đúng theo hợp đồng.
-- Content type là JSON nếu API chuẩn hóa lỗi JSON.
-- Mã lỗi ổn định để client xử lý.
-- Message không chứa stack trace, SQL, secret, token hoặc dữ liệu riêng của tài nguyên.
-- Response không chứa những trường chỉ caller được phép xem.
-- Có trace/correlation ID nếu hệ thống quy định.
+- Status matches contract.
+- Content type is JSON if the API standardizes JSON errors.
+- Error code is stable for clients to handle.
+- Message contains no stack traces, SQL, secrets, tokens, or private resource data.
+- Response omits fields only authorized callers may see.
+- Includes trace/correlation ID if required by the system.
 
-Ví dụ:
+Example:
 
 ~~~java
 mvc.perform(post("/api/orders/ORD-42/approve")
@@ -308,28 +308,28 @@ mvc.perform(post("/api/orders/ORD-42/approve")
     .andExpect(jsonPath("$.paymentDetails").doesNotExist());
 ~~~
 
-Nếu API chủ ý trả `404` để che sự tồn tại của tài nguyên ngoài tenant, hãy assert đúng mã đó và bảo đảm body không phân biệt được tài nguyên có tồn tại hay không theo mức thông tin mà chính sách cho phép.
+If the API intentionally returns `404` to hide the existence of cross-tenant resources, assert that exact status and ensure the body does not distinguish whether the resource exists beyond what policy permits.
 
-## 6. Phân biệt lỗi bảo mật và lỗi nghiệp vụ
+## 6. Distinguishing Security Errors from Business Errors
 
-Một user có quyền vẫn có thể không thực hiện được hành động vì trạng thái tài nguyên không phù hợp. Đây không nhất thiết là lỗi phân quyền.
+An authorized user can still fail to perform an action if the resource state is unsuitable. That is not necessarily an authorization error.
 
-| Tình huống | Phân loại | Kết quả gợi ý |
+| Scenario | Classification | Suggested Outcome |
 | --- | --- | --- |
-| Không có authentication | Lỗi xác thực | `401` hoặc redirect. |
-| Đã xác thực nhưng thiếu `orders:approve` | Lỗi phân quyền | `403`. |
-| Đúng quyền nhưng đơn đã bị hủy | Xung đột trạng thái nghiệp vụ | `409`. |
-| Đúng quyền nhưng payload sai định dạng | Lỗi validation | `400` hoặc `422` theo hợp đồng. |
-| Đơn không tồn tại | Không tìm thấy tài nguyên | `404`. |
-| Đơn ở tenant khác | Chính sách cô lập dữ liệu | `403` hoặc `404` tùy thiết kế. |
+| No authentication | Authentication error | `401` or redirect. |
+| Authenticated but missing `orders:approve` | Authorization error | `403`. |
+| Has permission, but order is already canceled | Business state conflict | `409`. |
+| Has permission, but payload is malformed | Validation error | `400` or `422` per contract. |
+| Order does not exist | Resource not found | `404`. |
+| Order belongs to another tenant | Data isolation policy | `403` or `404` depending on design. |
 
-Test nên tách riêng các điều kiện. Nếu một user thiếu quyền gửi payload sai định dạng, framework có thể trả lỗi validation trước hoặc sau bước authorization tùy kiến trúc. Muốn kiểm tra quyền, dùng payload hợp lệ và dữ liệu tài nguyên hợp lệ; muốn kiểm tra validation, dùng user đủ quyền để tránh quyền truy cập che mất lỗi cần quan sát.
+Tests should keep these conditions separate. If an unauthorized user sends a malformed payload, the framework may return a validation error before or after authorization depending on architecture. When testing permissions, use a valid payload and valid resource state; when testing validation, use an authorized user so access denial does not mask the validation error under observation.
 
-## 7. Test theo tầng HTTP với MockMvc và WebTestClient
+## 7. HTTP-Layer Testing with MockMvc and WebTestClient
 
-### 7.1. Servlet: kiểm tra allow/deny và response
+### 7.1. Servlet: Testing Allow/Deny and Responses
 
-Với Servlet, `MockMvc` gửi request qua Spring MVC và filter chain được tích hợp trong test context. Cặp test cho phép/từ chối nên dùng cùng endpoint, payload và fixture, chỉ thay danh tính hoặc quyền.
+With Servlet apps, `MockMvc` sends requests through Spring MVC and the filter chain integrated into the test context. Allow/deny test pairs should use the same endpoint, payload, and fixtures, varying only the identity or authority.
 
 ~~~java
 @Test
@@ -349,13 +349,13 @@ void readerIsDenied() throws Exception {
 }
 ~~~
 
-Hai test này giả định order ở trạng thái có thể duyệt và endpoint có cấu hình CSRF mặc định. Nếu không có CSRF trong test từ chối, kết quả có thể không đến từ authority.
+These two tests assume the order is in an approvable state and the endpoint uses default CSRF settings. Without CSRF in the denial test, the result might not come from the authority check.
 
-Có thể dùng `.with(jwt())` để thử scope giả lập hoặc `.with(opaqueToken())` cho principal opaque giả lập. Các helper này thiết lập authentication để kiểm tra downstream authorization; muốn kiểm tra chữ ký JWT hay introspection thực, hãy gửi bearer token qua header và để decoder/introspector thực thi.
+You can use `.with(jwt())` for mock scopes or `.with(opaqueToken())` for mock opaque principals. These helpers establish authentication to test downstream authorization; to verify JWT signatures or real introspection, send a bearer token in the header and let the decoder/introspector execute.
 
-### 7.2. Reactive: kiểm tra response và dữ liệu sau request
+### 7.2. Reactive: Verifying Responses and Post-Request Data
 
-Với ứng dụng WebFlux, dùng `WebTestClient` gắn application context và áp dụng Spring Security configurer. Ví dụ:
+For WebFlux applications, use `WebTestClient` bound to the application context with the Spring Security configurer applied. Example:
 
 ~~~java
 client.mutateWith(mockUser("mai").authorities(
@@ -373,52 +373,52 @@ client.mutateWith(mockUser("linh").authorities(
     .expectStatus().isForbidden();
 ~~~
 
-Đây là ví dụ cho client mock server của WebFlux. Để xác minh tác dụng phụ, cần đọc lại repository/reactive store sau khi request hoàn tất hoặc kiểm tra publisher/event sink tương ứng.
+This example uses the WebFlux mock-server client. To verify side effects, re-read the repository/reactive store after the request completes or inspect the corresponding publisher/event sink.
 
-### 7.3. Test trực tiếp service không thay thế test HTTP
+### 7.3. Calling the Service Directly Does Not Replace HTTP Tests
 
-Nếu gọi service trực tiếp với `@WithMockUser`, bạn có thể xác minh method security. Nhưng test đó không chứng minh:
+If you call a service directly with `@WithMockUser`, you can verify method security. However, that test does not prove:
 
-- URL matcher bảo vệ đúng đường dẫn.
-- CSRF được áp dụng đúng.
-- Exception handler tạo response đúng.
-- Controller không vô tình trả thêm trường nhạy cảm.
-- Filter chain đã được gắn vào MockMvc/WebTestClient.
+- URL matchers protect the right routes.
+- CSRF is enforced properly.
+- Exception handlers build the right responses.
+- Controllers do not accidentally serialize extra sensitive fields.
+- The filter chain is wired into `MockMvc`/`WebTestClient`.
 
-Do đó, service test và HTTP test bổ sung cho nhau. Dùng test service để cô lập quy tắc phương thức; dùng test HTTP để xác minh hợp đồng mà client bên ngoài quan sát được.
+Therefore, service tests and HTTP tests complement each other. Use service tests to isolate method rules; use HTTP tests to verify the contract observed by external clients.
 
-## 8. Tác dụng phụ trong transaction, event và hệ thống phân tán
+## 8. Side Effects Across Transactions, Events, and Distributed Systems
 
-Kiểm tra side effect cần tính đến transaction boundary và cách ứng dụng phát sự kiện.
+Verifying side effects must account for transaction boundaries and how the application emits events.
 
-### 8.1. Database transaction
+### 8.1. Database Transactions
 
-Nếu kiểm tra quyền xảy ra trước khi service cập nhật dữ liệu, request bị từ chối phải giữ nguyên trạng thái. Nhưng nếu ứng dụng ghi dữ liệu trước rồi mới phát hiện lỗi, test chỉ kiểm tra status có thể bỏ sót lỗi.
+If authorization checks occur before the service updates data, a rejected request must preserve the original state. But if the application writes data first and only hits an error afterward, a test checking only HTTP status will miss the bug.
 
-Với thao tác nhạy cảm, hãy kiểm tra:
+For sensitive operations, verify:
 
-- Bản ghi chính có thay đổi không.
-- Bảng lịch sử có thêm dòng không.
-- Outbox có thêm event nghiệp vụ không.
-- Số dư, quota hoặc bộ đếm có thay đổi không.
-- Transaction rollback có thực sự hoàn tác mọi ghi nhận trong cùng transaction không.
+- Whether the primary record changed.
+- Whether history tables gained rows.
+- Whether the outbox gained a business event.
+- Whether balances, quotas, or counters changed.
+- Whether transaction rollback actually reverts every write within the same transaction.
 
-Nếu test được chạy trong transaction riêng của framework test và rollback sau mỗi test, cần phân biệt rollback của **test transaction** với transaction của request. Với async processing hoặc request chạy ở thread/transaction khác, assertion phải quan sát đúng transaction boundary.
+If tests run in a test-framework transaction rolled back after each test, distinguish **test transaction** rollback from the request's transaction. With async processing or requests running on another thread/transaction, assertions must observe the right transaction boundary.
 
-### 8.2. Domain event và outbox
+### 8.2. Domain Events and Outbox
 
-Nhiều ứng dụng dùng event để thông báo đơn đã được duyệt. Một hợp đồng thành công có thể yêu cầu:
+Many applications use events to announce an approved order. A success contract may require:
 
-- Trạng thái đơn thành `APPROVED`.
-- Một event `OrderApproved` được ghi vào outbox.
-- Event chỉ được publish sau khi transaction commit hoặc được relay từ outbox.
-- Event chứa actor và ID đơn hàng, không chứa secret hoặc dữ liệu không cần thiết.
+- Order state becomes `APPROVED`.
+- An `OrderApproved` event is written to the outbox.
+- The event is published only after transaction commit or relayed from the outbox.
+- The event contains the actor and order ID, without secrets or unnecessary data.
 
-Hợp đồng từ chối có thể yêu cầu không có `OrderApproved`. Nếu hệ thống phát security audit event, đó là loại event khác và có thể được phép.
+A denial contract may require zero `OrderApproved` events. If the system emits a security audit event, that is a distinct event type and may be permitted.
 
-### 8.3. Downstream call
+### 8.3. Downstream Calls
 
-Ví dụ duyệt đơn kích hoạt dịch vụ email hoặc thanh toán. Trong test, thay client bên ngoài bằng mock để kiểm tra lời gọi:
+For instance, order approval triggers an email or payment service. In tests, replace external clients with mocks to verify calls:
 
 ~~~java
 verify(notificationClient, times(1))
@@ -428,122 +428,122 @@ verify(notificationClient, never())
     .sendApproval(eq("ORD-42"), eq("linh"));
 ~~~
 
-Đây là assertion minh họa. Nếu hệ thống dùng message broker/outbox thay vì gọi trực tiếp, hãy kiểm tra event/outbox tương ứng; verify một mock client không thể chứng minh broker thật đã nhận hoặc xử lý message.
+These are illustrative assertions. If the system uses a message broker/outbox instead of direct calls, inspect the corresponding event/outbox; verifying a mock client cannot prove a real broker received or processed a message.
 
-### 8.4. Retry và idempotency
+### 8.4. Retries and Idempotency
 
-Một request được phép có thể bị gửi lại do client retry hoặc mạng không ổn định. Hợp đồng cần nêu rõ việc lặp lại có tạo hai lần duyệt, hai email hay hai payment request không.
+An allowed request may be resent due to client retries or unstable networks. The contract should clarify whether repeating it causes two approvals, two emails, or two payment requests.
 
-Test nên bao gồm:
+Tests should cover:
 
-- Hai request liên tiếp cùng idempotency key.
-- Hai request đồng thời nếu thao tác có nguy cơ race condition.
-- Trạng thái đơn đã được cập nhật sau lần đầu.
-- Chỉ một event nghiệp vụ hoặc downstream action được tạo theo thiết kế.
+- Two consecutive requests with the same idempotency key.
+- Two concurrent requests if the operation risks race conditions.
+- Order state updated after the first call.
+- Only one business event or downstream action created per design.
 
-Đối với request bị từ chối, retry không được tạo tác động nghiệp vụ về sau nếu quyền vẫn chưa được cấp.
+For rejected requests, retries must not produce future business side effects while permissions remain absent.
 
-## 9. Quyền theo tenant và chủ sở hữu: kiểm tra dữ liệu bị cô lập
+## 9. Tenant and Ownership Permissions: Testing Isolated Data
 
-Role giống nhau không có nghĩa người dùng nhìn thấy cùng dữ liệu. Ví dụ hai user đều có `ROLE_USER`, nhưng chỉ được truy cập đơn thuộc tenant hoặc sở hữu của mình.
+Holding the same role does not mean users can view the same data. For example, two users both hold `ROLE_USER`, yet may only access orders belonging to their own tenant or themselves.
 
-| Caller | Tài nguyên | Kết quả |
+| Caller | Resource | Outcome |
 | --- | --- | --- |
-| `linh`, tenant A | Đơn tenant A do linh sở hữu | Cho phép nếu policy cho phép. |
-| `linh`, tenant A | Đơn tenant A của mai | Từ chối nếu cần kiểm tra owner. |
-| `linh`, tenant A | Đơn tenant B | Từ chối hoặc ẩn bằng 404 theo policy. |
-| `mai`, tenant B | Đơn tenant B | Cho phép nếu đủ điều kiện. |
+| `linh`, tenant A | Tenant A order owned by `linh` | Allowed if policy permits. |
+| `linh`, tenant A | Tenant A order owned by `mai` | Denied if ownership is enforced. |
+| `linh`, tenant A | Tenant B order | Denied or hidden via `404` per policy. |
+| `mai`, tenant B | Tenant B order | Allowed if conditions are met. |
 
-Khi test từ chối, kiểm tra cả:
+In denial tests, verify:
 
-- Response không trả dữ liệu đơn hàng ngoài phạm vi.
-- Không thay đổi trạng thái hoặc tạo lịch sử.
-- Không gọi downstream service cho đơn hàng đó.
-- Không làm lộ sự tồn tại của tài nguyên nếu chính sách yêu cầu ẩn.
+- Response returns no out-of-scope order data.
+- State does not change and no history is created.
+- Downstream services are not called for that order.
+- Resource existence is not leaked if policy requires hiding it.
 
-Một lỗi phổ biến là kiểm tra role ở URL nhưng truy vấn repository không ràng buộc tenant. Cặp test với hai tenant khác nhau có thể phát hiện lỗi mà test role đơn giản không tìm ra.
+A common bug is enforcing roles on URLs while repository queries omit tenant constraints. A test pair across two tenants catches bugs that simple role tests miss.
 
-## 10. Bộ dữ liệu kiểm thử phải cô lập và có ý nghĩa
+## 10. Test Datasets Must Be Isolated and Meaningful
 
-Một test contract dễ tin cậy khi fixture xác định rõ:
+A contract test is trustworthy when its fixtures clearly specify:
 
-- User, authority, tenant và trạng thái tài khoản.
-- Tài nguyên và chủ sở hữu.
-- Trạng thái trước request.
-- Payload hợp lệ.
-- Event/outbox hoặc mock collaborator quan sát được.
-- Kết quả kỳ vọng sau request.
+- Users, authorities, tenants, and account states.
+- Resources and owners.
+- Pre-request state.
+- Valid payloads.
+- Observable events/outbox records or mock collaborators.
+- Expected post-request outcomes.
 
-Không dùng dữ liệu ngẫu nhiên khó tái hiện nếu không cần thiết. Nếu ID được sinh động, lưu lại giá trị trong test và dùng nhất quán ở request lẫn assertion.
+Avoid unnecessary random data that is hard to reproduce. If IDs are generated dynamically, store them in the test and use them consistently across requests and assertions.
 
-Dùng dữ liệu riêng cho mỗi test hoặc dọn sạch giữa các test để test chạy độc lập. Với database dùng chung hoặc test song song, tránh giả định một bảng luôn rỗng; assert theo ID fixture cụ thể hoặc tạo namespace riêng.
+Use isolated data per test or clean up between tests so tests stay independent. With shared databases or parallel execution, avoid assuming a table is empty; assert on specific fixture IDs or create separate namespaces.
 
-## 11. Những lỗi khiến test bảo mật xanh giả
+## 11. Bugs That Make Security Tests "False Green"
 
-### 11.1. Chỉ assert 403
+### 11.1. Asserting Only 403
 
-403 có thể đến từ CSRF, method security, URL matcher hoặc exception handler. Xác định điểm từ chối bằng cách giữ các điều kiện khác hợp lệ và kiểm tra side effect.
+A `403` can come from CSRF, method security, URL matchers, or an exception handler. Pinpoint the rejection point by keeping other conditions valid and verifying side effects.
 
-### 11.2. Không kiểm tra dữ liệu sau request bị từ chối
+### 11.2. Not Checking Data After a Rejected Request
 
-Status có thể đúng nhưng database đã thay đổi trước khi exception xảy ra. Đọc lại trạng thái, audit nghiệp vụ, outbox và các mock collaborator.
+The status code may look right even if the database mutated before the exception was thrown. Re-read state, business audit records, outbox entries, and mock collaborators.
 
-### 11.3. Chỉ verify mock downstream
+### 11.3. Verifying Only Downstream Mocks
 
-Ứng dụng có thể có đường gọi khác không đi qua mock đó. Kết hợp verify collaborator với kiểm tra database/event/outbox nếu đó là các kênh tác động thực tế.
+The application might have another code path bypassing that mock. Combine collaborator verification with database/event/outbox checks when those are actual side-effect channels.
 
-### 11.4. Nhầm security audit với event nghiệp vụ
+### 11.4. Confusing Security Audits with Business Events
 
-Request bị từ chối có thể được ghi vào security log. Không assert rằng hệ thống tuyệt đối không ghi gì; hãy assert rằng không có tác động nghiệp vụ trái phép và audit event đúng chính sách.
+Rejected requests may be written to a security log. Do not assert the system logs nothing at all; assert that no unauthorized business side effects occurred and audit events match policy.
 
-### 11.5. Dùng user mock để kết luận token thật hợp lệ
+### 11.5. Using Mock Users to Conclude Real Tokens Are Valid
 
-`@WithMockUser`, `jwt()` và `mockJwt()` thiết lập danh tính giả lập. Chúng không xác minh password, chữ ký JWT, introspection hay OAuth2/OIDC protocol.
+`@WithMockUser`, `jwt()`, and `mockJwt()` establish mock identities. They do not verify passwords, JWT signatures, introspection, or OAuth2/OIDC protocols.
 
-### 11.6. Không kiểm tra response body
+### 11.6. Not Checking Response Bodies
 
-Một lỗi `403` có thể trả dữ liệu nhạy cảm. Assert các trường được phép tồn tại và trường nhạy cảm không xuất hiện; kiểm tra không có stack trace hoặc secret.
+A `403` error could still leak sensitive data. Assert allowed fields are present and sensitive fields are absent; verify no stack traces or secrets appear.
 
-### 11.7. Test dữ liệu sai trong khi muốn test quyền
+### 11.7. Testing Bad Data When Intending to Test Permissions
 
-Validation có thể làm request dừng trước hoặc sau bước authorization tùy thiết kế. Dùng payload hợp lệ khi kiểm tra quyền; dùng user đủ quyền khi kiểm tra validation.
+Validation may stop a request before or after authorization depending on design. Use a valid payload when testing permissions; use an authorized user when testing validation.
 
-## 12. Checklist thiết kế một security contract test
+## 12. Checklist for Designing a Security Contract Test
 
-Trước khi viết test cho một endpoint nhạy cảm, trả lời các câu hỏi sau:
+Before writing tests for a sensitive endpoint, answer these questions:
 
-- Chủ thể là ai, đã xác thực chưa, có role/authority/scope nào?
-- Hành động và tài nguyên cụ thể là gì?
-- Điều kiện tenant, owner và trạng thái tài nguyên là gì?
-- Điều kiện HTTP như CSRF hoặc content type có hợp lệ không?
-- Ca cho phép phải trả status/body/header nào?
-- Ca từ chối phải trả status/body/header nào?
-- Khi thành công, database/event/downstream nào phải thay đổi?
-- Khi bị từ chối, những tác động nghiệp vụ nào tuyệt đối không được xảy ra?
-- Security audit/metric nào vẫn được phép ghi?
-- Test đang dùng principal mock hay credential/token thật?
-- Có cần test thêm ở tầng method hoặc component để xác định nguyên nhân không?
+- Who is the subject, are they authenticated, and what roles/authorities/scopes do they hold?
+- What are the exact action and resource?
+- What are the tenant, owner, and resource state conditions?
+- Are HTTP preconditions such as CSRF or content type valid?
+- Which status/body/headers must the allowed case return?
+- Which status/body/headers must the denied case return?
+- On success, which database records/events/downstream calls must change?
+- On denial, which business side effects must strictly not occur?
+- Which security audits/metrics are still allowed to be recorded?
+- Is the test using a mock principal or real credentials/tokens?
+- Are additional method-layer or component-layer tests needed to isolate causes?
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Hands-On Exercise
 
-Xây dựng endpoint `POST /api/orders/{id}/approve` và hoàn thành các yêu cầu:
+Build `POST /api/orders/{id}/approve` and complete these tasks:
 
-1. Tạo ma trận cho `anonymous`, `ROLE_USER`, authority `orders:approve` và người dùng thuộc tenant khác.
-2. Viết test cho phép: approver duyệt đơn `PENDING_REVIEW`, nhận response thành công, trạng thái thành `APPROVED` và có đúng một event nghiệp vụ.
-3. Viết test từ chối: user chỉ có `orders:read` nhận lỗi đúng hợp đồng; trạng thái đơn, lịch sử duyệt, outbox và downstream call không thay đổi.
-4. Thêm test thiếu CSRF token và token hợp lệ để phân biệt lỗi CSRF với lỗi phân quyền.
-5. Thêm test tài nguyên thuộc tenant khác; xác minh response không làm lộ dữ liệu và không tạo side effect.
-6. Thử đơn đã bị hủy nhưng caller vẫn có quyền duyệt; phân biệt lỗi trạng thái nghiệp vụ với lỗi phân quyền.
-7. Nếu dùng event hoặc email, mock/spy collaborator hoặc đọc outbox để kiểm tra số lần phát hành.
-8. Viết một nhóm test tương đương bằng `WebTestClient` cho ứng dụng Reactive.
-9. Ghi lại test nào dùng `@WithMockUser`/JWT mock và test nào gửi credential/token qua xác thực thật.
+1. Create a matrix covering `anonymous`, `ROLE_USER`, `orders:approve` authority, and a user from another tenant.
+2. Write an allow test: an approver approves a `PENDING_REVIEW` order, receives a success response, the state becomes `APPROVED`, and exactly one business event is created.
+3. Write a denial test: a user with only `orders:read` receives the contract error; order state, approval history, outbox, and downstream calls remain unchanged.
+4. Add missing-CSRF and valid-CSRF tests to separate CSRF errors from authorization errors.
+5. Add a cross-tenant resource test; verify the response leaks no data and creates no side effects.
+6. Test an already-canceled order when the caller has approval authority; distinguish business-state errors from authorization errors.
+7. If using events or email, mock/spy the collaborator or inspect the outbox to verify emission counts.
+8. Write an equivalent test group using `WebTestClient` for a Reactive application.
+9. Document which tests use `@WithMockUser`/mock JWT and which send credentials/tokens through real authentication.
 
-**Tiêu chí hoàn thành:** có ít nhất một ca được phép và một ca bị từ chối; cả hai kiểm tra response và trạng thái hệ thống; ca từ chối chứng minh không có tác động nghiệp vụ trái phép.
+**Completion criteria:** there is at least one allowed case and one denied case; both check responses and system state; the denial case proves zero unauthorized business side effects.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Một security contract test tốt mô tả đầy đủ chủ thể, hành động, tài nguyên và điều kiện. Khi được phép, hệ thống phải trả phản hồi đúng và tạo đúng tác động nghiệp vụ. Khi bị từ chối, hệ thống phải trả lỗi theo hợp đồng, không tiết lộ dữ liệu và không thực hiện tác động nghiệp vụ trái phép.
+A good security contract test fully specifies subject, action, resource, and conditions. When allowed, the system must return the right response and produce the right business side effects. When denied, the system must return the contracted error, disclose no sensitive data, and perform zero unauthorized business side effects.
 
-Dùng `MockMvc` hoặc `WebTestClient` để quan sát hành vi HTTP; dùng `@WithMockUser`, JWT/OAuth2/OIDC mock để thiết lập danh tính khi kiểm tra phân quyền; kết hợp kiểm tra database, outbox, event và downstream calls để chứng minh tác động thực tế. Hãy phân biệt security audit event được phép ghi với event nghiệp vụ không được phát khi request bị từ chối.
+Use `MockMvc` or `WebTestClient` to observe HTTP behavior; use `@WithMockUser` and mock JWT/OAuth2/OIDC to set up identities when testing authorization; combine database, outbox, event, and downstream call checks to prove actual impact. Distinguish permitted security audit events from business events that must not fire on rejected requests.
 
-Kết quả cần trả lời được hai điều: **request có được phép không, và hệ thống đã hoặc chưa làm gì vì request đó?**
+The results must answer two questions: **was the request allowed, and what did or did not happen in the system because of that request?**

@@ -1,34 +1,34 @@
-# Tính không lũy đẳng khi thử lại cập nhật counter
+# Non-Idempotency When Retrying Counter Updates
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **counter** trong Apache Cassandra là loại dữ liệu đặc biệt dùng cho phép **tăng/giảm** và khác cột `bigint` thông thường.
-- Chứng minh bằng ví dụ vì sao `UPDATE ... SET views = views + 1` **không lũy đẳng (non-idempotent)**: gửi hai lần có thể tăng hai đơn vị.
-- Phân tích **timeout có kết quả không rõ**: request có thể đã được replica áp dụng dù client không nhận được xác nhận; retry mù có thể đếm đôi.
-- Phân biệt retry ở **HTTP client, gateway, Spring service, Java Driver, message consumer và batch job**, đồng thời kiểm soát speculative execution.
-- Biết cách đánh dấu `setIdempotent(false)` cho counter mutation bằng Apache Cassandra Java Driver 4.x và không hiểu sai ý nghĩa của flag này.
-- Hiểu tác động của **consistency level, replication factor, node failure** tới mức xác nhận ghi, nhưng không nhầm consistency với cơ chế khử trùng lệnh tăng.
-- Sử dụng đúng CQL cho counter, ràng buộc của bảng counter, prepared statement, `CqlSession` và vai trò của Spring Data Cassandra repository/`CassandraTemplate`.
-- Chọn kiến trúc phù hợp: counter native cho số liệu chấp nhận sai lệch nhỏ; event log + deduplication + projection có thể xây dựng lại cho yêu cầu đếm theo event; `bigint` + LWT cho bất biến mạnh.
-- Thiết kế kiểm thử timeout sau commit, retry ở nhiều tầng, broker redelivery, deduplication không nguyên tử, hot partition và hoạt động đa DC.
-- Có checklist vận hành về p95/p99, counter drift, throughput, repair/compaction, lỗi và reconciliation.
+- Explain why **counter** in Apache Cassandra is a special data type for **increments/decrements** and differs from regular `bigint` columns.
+- Prove by example why `UPDATE ... SET views = views + 1` is **non-idempotent**: sending it twice can increment by two units.
+- Analyze **timeouts with unknown outcomes**: a request may have already been applied by replicas even if the client receives no confirmation; blind retries can double-count.
+- Distinguish retries across **HTTP clients, gateways, Spring services, the Java Driver, message consumers, and batch jobs**, while controlling speculative execution.
+- Know how to mark `setIdempotent(false)` for counter mutations in Apache Cassandra Java Driver 4.x without misunderstanding what that flag means.
+- Understand the impact of **consistency level, replication factor, and node failures** on write acknowledgment, without confusing consistency with deduplication of increment commands.
+- Use proper CQL for counters, counter table constraints, prepared statements, `CqlSession`, and the role of Spring Data Cassandra repositories/`CassandraTemplate`.
+- Choose the right architecture: native counters for metrics tolerating small drift; event log + deduplication + rebuildable projection for event-accurate counting; `bigint` + LWT for strong invariants.
+- Design tests for post-commit timeouts, multi-layer retries, broker redeliveries, non-atomic deduplication, hot partitions, and multi-DC operation.
+- Maintain an operations checklist covering p95/p99, counter drift, throughput, repair/compaction, errors, and reconciliation.
 
-Bài thuộc chương **Bộ đếm** của **SPRING_DATA_CASSANDRA**, mô-đun truy cập Apache Cassandra qua entity mapping, repository, `CassandraTemplate` và truy vấn CQL. Thiết kế bảng theo truy vấn, partition key, consistency, paging và hiệu năng vẫn là nền tảng: counter không thay thế được việc giới hạn kích thước partition, phân tán tải hay quản lý event trùng trong một hệ thống phân tán.
+This lesson belongs to the **Counters** chapter of **SPRING_DATA_CASSANDRA**, the module covering Apache Cassandra access via entity mapping, repositories, `CassandraTemplate`, and CQL queries. Query-driven table design, partition keys, consistency, paging, and performance remain foundational: counters do not replace bounding partition sizes, distributing load, or managing duplicate events in a distributed system.
 
-> **Ghi nhớ:** `counter = counter + 1` là **một hiệu ứng cộng thêm**, không phải gán giá trị cố định. Nếu cùng một thao tác được thực hiện hai lần, kết quả có thể tăng hai lần. **Prepared statement, LOCAL_QUORUM, retry policy và idempotency key riêng lẻ không tự biến counter thành exactly-once.**
+> **Remember:** `counter = counter + 1` is **an additive side effect**, not setting a fixed value. If the same operation executes twice, the result can increase twice. **Prepared statements, LOCAL_QUORUM, retry policies, and standalone idempotency keys do not automatically turn counters into exactly-once.**
 
-## 1. Counter là gì và dùng khi nào?
+## 1. What Is a Counter and When Should You Use It?
 
-Cassandra có kiểu dữ liệu đặc biệt `counter` để lưu số được thay đổi bằng phép cộng/trừ. Một số ví dụ:
+Cassandra has a special `counter` data type to store numbers modified via addition/subtraction. Examples include:
 
-- Tổng lượt xem của một trang theo ngày.
-- Số lần một API endpoint được gọi trong một khoảng quan sát.
-- Tổng số thao tác đã thực hiện, khi dashboard **chấp nhận độ sai lệch** do retry, thất bại hoặc đồng bộ trễ.
-- Bộ đếm mang tính thống kê/tham khảo, không quyết định chuyển tiền, định giá hay phân phối hàng tồn kho.
+- Total page views per day.
+- Number of times an API endpoint was invoked during an observation window.
+- Total processed operations, when a dashboard **tolerates drift** caused by retries, failures, or delayed synchronization.
+- Statistical/informational counts that do not govern money transfers, pricing, or inventory allocation.
 
-Ví dụ bảng:
+Example table:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS metrics
@@ -45,9 +45,9 @@ CREATE TABLE IF NOT EXISTS metrics.page_views_by_day (
 );
 ~~~
 
-`dc1` và RF=3 chỉ để minh họa. Trong production, tên DC và replication phải tương ứng topology thật. Partition key `(page_id, day_bucket)` giúp giới hạn dữ liệu theo ngày và cho phép lookup một counter cụ thể; tuy nhiên **một trang rất nổi tiếng** vẫn có thể biến partition đó thành hot key.
+`dc1` and RF=3 are illustrative. In production, DC names and replication must match the real topology. Partition key `(page_id, day_bucket)` bounds data by day and enables looking up a specific counter; however, **a very popular page** can still turn that partition into a hot key.
 
-Câu cập nhật:
+Update statement:
 
 ~~~sql
 UPDATE metrics.page_views_by_day
@@ -56,7 +56,7 @@ WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND day_bucket = '2026-11-25';
 ~~~
 
-Đọc lại:
+Reading back:
 
 ~~~sql
 SELECT views
@@ -65,43 +65,43 @@ WHERE page_id = 11111111-1111-4111-8111-111111111111
   AND day_bucket = '2026-11-25';
 ~~~
 
-Trong bảng counter, `views` không phải một cột `bigint` để gán tùy ý bằng `SET views = 100`. CQL counter dành cho **thay đổi tương đối**: `views = views + delta` hoặc `views = views - delta`.
+In a counter table, `views` is not a `bigint` column to assign arbitrarily via `SET views = 100`. CQL counters are for **relative changes**: `views = views + delta` or `views = views - delta`.
 
-### 1.1. Phân biệt counter với bigint
+### 1.1. Distinguishing counter from bigint
 
-| Tiêu chí | CQL `counter` | CQL `bigint` |
+| Criterion | CQL `counter` | CQL `bigint` |
 | --- | --- | --- |
-| Mục tiêu | Tăng/giảm bằng delta | Lưu một giá trị số nguyên 64-bit |
-| Ghi thông thường | `UPDATE SET views = views + 1` | `INSERT/UPDATE SET views = 123` |
-| Gửi lại cùng lệnh | **Có thể tăng thêm lần nữa** | Gán cùng giá trị thường có kết quả cuối giống nhau trong điều kiện nhất định |
-| Điều kiện CAS theo version | Không áp dụng LWT trực tiếp trên counter | Có thể dùng `UPDATE ... IF version = ?` trên bảng thường |
-| Dữ liệu khác trong cùng bảng | Bảng counter có ràng buộc đặc biệt | Có thể có các cột thường khác |
-| TTL / custom write timestamp | Không dùng như với cột thường | Có hỗ trợ tùy mutation/điều kiện |
-| Phù hợp chính xác tài chính/inventory | Thường không | Có thể, nếu kèm đồng thuận/version và business invariant |
+| Purpose | Increment/decrement by delta | Store a 64-bit integer value |
+| Typical write | `UPDATE SET views = views + 1` | `INSERT/UPDATE SET views = 123` |
+| Resending the same command | **Can increment again** | Assigning the same value often yields the same final state under certain conditions |
+| CAS condition by version | Direct LWT is not applicable on counters | Can use `UPDATE ... IF version = ?` on regular tables |
+| Other data in the same table | Counter tables have special constraints | Can include other regular columns |
+| TTL / custom write timestamp | Not usable like regular columns | Supported depending on mutation/conditions |
+| Suitable for financial/inventory exactness | Typically no | Potentially yes, with consensus/versioning and business invariants |
 
-Từ “counter” trong một DTO Java không quyết định ngữ nghĩa lưu trữ. Một `long viewCount` map tới cột CQL `counter` chịu ràng buộc khác hẳn `long viewCount` map tới `bigint`.
+The word "counter" in a Java DTO does not determine storage semantics. A `long viewCount` mapped to CQL `counter` has vastly different constraints from a `long viewCount` mapped to `bigint`.
 
-### 1.2. Lũy đẳng (idempotency) là gì?
+### 1.2. What Is Idempotency?
 
-Một thao tác `f` được gọi là lũy đẳng nếu lặp lại thao tác với cùng đầu vào không tạo hiệu ứng bổ sung so với thực hiện một lần, trong những giả định đang xét:
+An operation `f` is idempotent if repeating the operation with the same input produces no additional effect beyond executing it once, under the assumptions being evaluated:
 
 ~~~text
 f(f(x)) = f(x)
 ~~~
 
-Hai phép biến đổi:
+Two transformations:
 
 ~~~text
-Gán tuyệt đối:
+Absolute assignment:
   f(x) = 100
   f(f(42)) = 100 = f(42)
 
-Tăng tương đối:
+Relative increment:
   g(x) = x + 1
   g(g(42)) = 44 ≠ 43 = g(42)
 ~~~
 
-Đối với counter:
+For counters:
 
 ~~~sql
 UPDATE metrics.page_views_by_day
@@ -109,49 +109,49 @@ SET views = views + 1
 WHERE page_id = ? AND day_bucket = ?;
 ~~~
 
-Nếu database thực thi thành công hai lần thì số đếm thay đổi hai lần. Điều này đúng **dù hai lần gửi sử dụng cùng prepared statement, cùng partition key, cùng delta và cùng nội dung request**.
+If the database executes it successfully twice, the count changes twice. This holds **even when both submissions use the exact same prepared statement, partition key, delta, and request payload**.
 
-### 1.3. Những bài toán không nên dùng counter native
+### 1.3. Problems Unsuitable for Native Counters
 
-Nếu yêu cầu là:
+If the requirement is:
 
-- “Không được bán vượt quá 10 sản phẩm còn kho.”
-- “Một giao dịch thanh toán chỉ được trừ tiền **đúng một lần**.”
-- “Một voucher chỉ được sử dụng tối đa N lần, chống mọi request cạnh tranh.”
-- “Báo cáo kế toán phải đối soát được chính xác theo giao dịch.”
-- “Mỗi event ID chỉ được tính vào tổng **đúng một lần**, kể cả khi broker phát lại.”
+- "Never sell beyond the 10 items remaining in stock."
+- "Each payment transaction deducts funds **exactly once**."
+- "A voucher can be redeemed at most N times, safe against all concurrent requests."
+- "Accounting reports must reconcile precisely per transaction."
+- "Each event ID is counted into the total **exactly once**, even on broker redelivery."
 
-thì counter native đơn lẻ thường **không đáp ứng**. Bạn cần dữ liệu nguồn có ID ổn định, cơ chế conditional/coordination hoặc công cụ giao dịch thích hợp; phần 10–12 bàn về các lựa chọn này.
+then a standalone native counter typically **does not suffice**. You need source data with stable IDs, conditional/coordination mechanisms, or appropriate transactional tools; sections 10–12 discuss those options.
 
-## 2. Cú pháp CQL và các hạn chế quan trọng
+## 2. CQL Syntax and Key Restrictions
 
-### 2.1. Tăng, giảm và đọc
+### 2.1. Incrementing, Decrementing, and Reading
 
 ~~~sql
--- Tăng ba lượt:
+-- Add three views:
 UPDATE metrics.page_views_by_day
 SET views = views + 3
 WHERE page_id = ? AND day_bucket = ?;
 
--- Giảm một lượt:
+-- Subtract one view:
 UPDATE metrics.page_views_by_day
 SET views = views - 1
 WHERE page_id = ? AND day_bucket = ?;
 
--- Đọc một bucket:
+-- Read a bucket:
 SELECT views
 FROM metrics.page_views_by_day
 WHERE page_id = ? AND day_bucket = ?;
 ~~~
 
-Mỗi lệnh tăng/giảm là một mutation có side effect. `views - 1` không có tính lũy đẳng hơn `views + 1`: retry có thể trừ hai lần.
+Each increment/decrement is a mutation with a side effect. `views - 1` is no more idempotent than `views + 1`: retrying can subtract twice.
 
-### 2.2. Bảng counter phải tuân thủ schema riêng
+### 2.2. Counter Tables Must Follow Dedicated Schema Rules
 
-Không nên tạo bảng như:
+Do not create tables like:
 
 ~~~sql
--- Không hợp lệ về mô hình counter:
+-- Invalid under the counter model:
 CREATE TABLE page_views_invalid (
     page_id uuid PRIMARY KEY,
     views counter,
@@ -159,21 +159,21 @@ CREATE TABLE page_views_invalid (
 );
 ~~~
 
-Trong bảng có counter, các **cột không phải primary key** phải thuộc kiểu counter theo những ràng buộc của Cassandra. Bạn không thể trộn `views counter` và `page_title text` như các cột thông thường; hãy lưu metadata trang ở bảng riêng, chẳng hạn `pages_by_id`.
+In a table with counters, **non-primary-key columns** must be of type counter under Cassandra's rules. You cannot mix `views counter` and `page_title text` as regular columns; store page metadata in a separate table, such as `pages_by_id`.
 
-Các thao tác thông thường cũng bị giới hạn:
+Regular operations are also restricted:
 
-- Không gán counter bằng `INSERT INTO ... VALUES (100)` như cột số thường.
-- Không dùng `UPDATE SET views = 100` để “reset”.
-- Không gắn `USING TTL` hay `USING TIMESTAMP` cho counter mutation theo cách của bảng thường.
-- Không sử dụng `IF version = ?`, `IF EXISTS` hoặc `IF NOT EXISTS` trực tiếp để biến phép tăng counter thành LWT/CAS.
-- Không trộn counter mutation với regular mutation trong cùng một batch để tạo giao dịch nguyên tử.
+- Do not assign counters via `INSERT INTO ... VALUES (100)` like regular numeric columns.
+- Do not use `UPDATE SET views = 100` to "reset".
+- Do not attach `USING TTL` or `USING TIMESTAMP` to counter mutations like regular tables.
+- Do not use `IF version = ?`, `IF EXISTS`, or `IF NOT EXISTS` directly to turn a counter increment into LWT/CAS.
+- Do not mix counter mutations with regular mutations in the same batch to create an atomic transaction.
 
-Những hạn chế là lý do cần lựa chọn mô hình dữ liệu từ yêu cầu nghiệp vụ, không phải chỉ thay `bigint` bằng `counter` trong schema hiện tại.
+These restrictions are why you must choose the data model from business requirements, not merely swap `bigint` for `counter` in an existing schema.
 
-### 2.3. COUNTER BATCH không biến thành exactly-once
+### 2.3. COUNTER BATCH Does Not Become Exactly-Once
 
-Cassandra hỗ trợ cú pháp batch dành cho counter:
+Cassandra supports dedicated batch syntax for counters:
 
 ~~~sql
 BEGIN COUNTER BATCH
@@ -189,13 +189,13 @@ BEGIN COUNTER BATCH
 APPLY BATCH;
 ~~~
 
-**Không hiểu nhầm:** `COUNTER BATCH` không phải transaction với ID duy nhất để khử trùng lần gửi lại. Khi một batch đã được áp dụng nhưng phản hồi mất, retry **cả batch** vẫn có thể cộng lại những counter được xử lý. Batch nhiều partition còn có chi phí điều phối, không phải cách thay thế event ledger hay exactly-once processing.
+**Do not misunderstand:** `COUNTER BATCH` is not a transaction with a unique ID that deduplicates resends. When a batch was applied but its response was lost, retrying **the whole batch** can still add the processed counters again. Multi-partition batches also incur coordination overhead and do not replace event ledgers or exactly-once processing.
 
-Trong một workload, phải xem xét có cần batch thật hay chỉ cần những cập nhật đơn lẻ theo partition; đừng gom hàng nghìn counter mutations vào một batch chỉ để “tăng hiệu năng”.
+In a workload, evaluate whether batching is genuinely needed or if single-partition updates suffice; never stuff thousands of counter mutations into one batch just to "boost throughput".
 
-## 3. Tình huống lỗi: counter tăng nhưng phản hồi bị mất
+## 3. Failure Scenario: Counter Incremented, Response Lost
 
-Giả sử số lượt xem trang đang là 100. Browser gửi event `view-123`, service cập nhật:
+Suppose page views are currently 100. The browser sends event `view-123`, and the service executes:
 
 ~~~sql
 UPDATE metrics.page_views_by_day
@@ -203,7 +203,7 @@ SET views = views + 1
 WHERE page_id = ? AND day_bucket = ?;
 ~~~
 
-Dòng thời gian:
+Timeline:
 
 ~~~mermaid
 sequenceDiagram
@@ -213,61 +213,61 @@ sequenceDiagram
     participant C as Cassandra
     B->>A: POST view event-123
     A->>D: UPDATE views = views + 1
-    D->>C: Gửi counter mutation
-    C->>C: Đã áp dụng phép cộng
-    C--xD: Phản hồi bị mất/chậm
+    D->>C: Send counter mutation
+    C->>C: Applied addition
+    C--xD: Response lost/delayed
     D-->>A: Timeout
     A-->>B: HTTP 503 / unknown outcome
-    B->>A: Retry cùng event-123
+    B->>A: Retry same event-123
     A->>D: UPDATE views = views + 1
-    D->>C: Gửi mutation lần thứ hai
-    C->>C: Áp dụng phép cộng thêm
-    Note over A,C: Có thể đếm 102 thay vì 101
+    D->>C: Send mutation a second time
+    C->>C: Applied extra addition
+    Note over A,C: Can count 102 instead of 101
 ~~~
 
-Cassandra có thể **đã áp dụng** update nhưng client timeout do network, coordinator chậm, driver request deadline hoặc phản hồi mất. Không thể suy từ một timeout rằng “database chắc chắn chưa tăng”.
+Cassandra may **already have applied** the update while the client timed out due to network issues, a slow coordinator, a driver request deadline, or a dropped response. Never infer from a timeout that "the database definitely did not increment".
 
-### 3.1. Ba trạng thái khi client gửi counter update
+### 3.1. Three States When a Client Sends a Counter Update
 
-| Điều client thấy | Điều có thể kết luận | Cách xử lý |
+| What the Client Sees | What Can Be Concluded | How to Handle |
 | --- | --- | --- |
-| Request thành công theo CL | Cassandra đã phản hồi theo ngưỡng đã chọn | Cập nhật được xác nhận, nhưng đây vẫn không phải event deduplication |
-| Server/driver timeout | Kết quả **không rõ**; có thể đã áp dụng toàn bộ, một phần hoặc chưa áp dụng | Không retry mù nếu cần chính xác; đối soát bằng event ID/dữ liệu nguồn |
-| Network disconnect | Không biết server đã nhận/chạy chưa | Không coi lỗi kết nối là bằng chứng thao tác chưa xảy ra |
+| Request succeeded per CL | Cassandra responded per chosen threshold | Update is acknowledged, yet this is still not event deduplication |
+| Server/driver timeout | **Unknown** outcome; may be fully applied, partially applied, or unapplied | Do not retry blindly if accuracy matters; reconcile using event ID/source data |
+| Network disconnect | Unknown whether server received/executed it | Do not treat connection errors as proof the operation did not run |
 
-Một số request lỗi có thể là unavailable trước khi coordinator thực hiện mutation; nhưng **không phải mọi loại lỗi** đều an toàn để thử lại. Phải phân loại lỗi theo driver/server, và quan trọng hơn là định nghĩa yêu cầu chính xác nghiệp vụ.
+Some failures may be unavailable errors before the coordinator executes the mutation; however, **not every error type** is safe to retry. Classify errors by driver/server semantics, and more importantly, define business accuracy requirements.
 
-### 3.2. Bảng ví dụ hai kết cục cùng một timeout
+### 3.2. Example Comparing Two Outcomes of the Same Timeout
 
 ~~~text
-Bắt đầu: views=100
+Start: views=100
 
-Trường hợp A — lần đầu chưa được áp dụng:
-  UPDATE #1 -> timeout trước khi thực thi
+Case A — first attempt was not applied:
+  UPDATE #1 -> timed out before execution
   UPDATE #2 -> +1
-  Giá trị cuối có thể là 101
+  Final value may be 101
 
-Trường hợp B — lần đầu đã được áp dụng:
-  UPDATE #1 -> +1, phản hồi mất
+Case B — first attempt was already applied:
+  UPDATE #1 -> +1, response lost
   UPDATE #2 -> +1
-  Giá trị cuối có thể là 102
+  Final value may be 102
 ~~~
 
-Từ góc nhìn service sau timeout, hai trường hợp có thể không phân biệt được chỉ bằng trạng thái response. **Đọc lại số tổng không đủ** nếu nhiều request khác cũng đang tăng, bởi bạn không biết thay đổi nào thuộc `event-123`.
+From the service's perspective after a timeout, the two cases can be indistinguishable from the response status alone. **Re-reading the total is insufficient** if other requests are also incrementing concurrently, because you cannot tell which change came from `event-123`.
 
-### 3.3. Vì sao đọc lại counter cũng chưa chắc giải quyết được?
+### 3.3. Why Re-Reading the Counter Still May Not Resolve It
 
-Giả sử sau timeout API đọc `views=101`. Bạn vẫn không biết:
+Suppose after a timeout the API reads `views=101`. You still do not know:
 
-- 101 là do event hiện tại được áp dụng;
-- hay do một event khác từ người dùng khác;
-- hoặc có hai event được áp dụng nhưng một lần trừ hay sai lệch từ trước.
+- Whether 101 resulted from the current event applying;
+- Or from another user's event;
+- Or whether two events applied alongside an earlier decrement or discrepancy.
 
-Counter chỉ lưu **giá trị tổng**, không lưu ánh xạ từ `event_id` đến việc tổng đã được cộng hay chưa. Nếu cần kết luận theo event, phải có **nguồn dữ liệu/sổ sự kiện** mang danh tính từng thao tác.
+Counters store only **an aggregate value**, not a mapping from `event_id` to whether the total included it. If per-event conclusions are needed, maintain an **event source/ledger** carrying the identity of each operation.
 
-## 4. Retry có thể xảy ra ở những tầng nào?
+## 4. At Which Layers Can Retries Happen?
 
-Một ứng dụng thường có nhiều lớp retry cùng lúc:
+An application often has multiple retry layers active simultaneously:
 
 ~~~mermaid
 flowchart TD
@@ -279,41 +279,41 @@ flowchart TD
     G["Scheduler/backfill replay"] --> C
 ~~~
 
-| Tầng | Tình huống phát lại | Nguy cơ |
+| Layer | Replay Situation | Risk |
 | --- | --- | --- |
-| Browser/mobile | HTTP 5xx, mạng yếu, user bấm lại | Một event logic thành nhiều HTTP requests |
-| Load balancer/gateway | Upstream timeout/retry policy | Service xử lý cùng request nhiều lần |
-| Spring Retry / Resilience4j | Retry exception ở method tăng | Đếm đôi nếu lần đầu đã ghi |
-| Java Driver | Retry policy hoặc speculative attempt được cho phép | Có thể phát thêm CQL attempts |
-| Message broker consumer | Ack mất, consumer crash trước commit offset | Event đã ghi counter nhưng được nhận lại |
-| Batch job/replay | Re-run công việc sau failure hoặc backfill | Một sự kiện có thể được cộng lại |
-| Manual operation | Operator phát lại script để sửa lỗi | Không biết mutation nào đã thành công |
+| Browser/mobile | HTTP 5xx, weak network, user double-tap | One logical event becomes multiple HTTP requests |
+| Load balancer/gateway | Upstream timeout/retry policy | Service processes the same request multiple times |
+| Spring Retry / Resilience4j | Retrying exceptions in increment method | Double-counts if the first attempt wrote |
+| Java Driver | Allowed retry policy or speculative attempt | May issue extra CQL attempts |
+| Message broker consumer | Lost ACK, consumer crash before offset commit | Event already updated counter yet is redelivered |
+| Batch job/replay | Rerunning job after failure or backfill | Same event can be added again |
+| Manual operation | Operator replays a script to fix errors | Unknown which mutations already succeeded |
 
-**Không có một flag tại tầng driver nào kiểm soát toàn bộ chuỗi này.** Kể cả khi driver không tự retry counter, API, broker hoặc người vận hành vẫn có thể phát lại cùng ý định nghiệp vụ.
+**No single driver-level flag controls this entire chain.** Even if the driver never retries counters, the API, broker, or operators can still replay the same business intent.
 
-### 4.1. Retry ở nhiều tầng làm tăng độ khó dự báo
+### 4.1. Multi-Layer Retries Compound Unpredictability
 
-Ví dụ:
+Example:
 
 ~~~text
-Client gửi 1 request.
-Gateway có thể thử tối đa 2 lần.
-Spring retry mỗi attempt tối đa 3 lần.
-Driver cũng có policy riêng.
-Broker có thể giao lại message sau crash.
+Client sends 1 request.
+Gateway may attempt up to 2 times.
+Spring retries each attempt up to 3 times.
+Driver also has its own policy.
+Broker may redeliver the message after a crash.
 ~~~
 
-Không nên nhân các con số này rồi tuyên bố có đúng N mutations, vì các tầng có điều kiện retry, timeout và concurrency khác nhau. Nhưng rủi ro tổng quát là **một event có nhiều cơ hội thực thi**. Phải kiểm toán policy ở **mọi tầng** và xác định nơi nào sở hữu quyết định thử lại.
+Do not multiply these numbers and claim there are exactly N mutations, since layers differ in retry conditions, timeouts, and concurrency. The overarching risk is that **one event gets multiple execution chances**. Audit policies across **every layer** and determine where retry decisions are owned.
 
-### 4.2. Timeout không phải lệnh hủy mutation
+### 4.2. Timeout Is Not a Mutation Cancellation Command
 
-`setTimeout(Duration.ofSeconds(2))` ở Java Driver giới hạn thời gian client chờ request. Khi timeout, coordinator/replicas có thể vẫn đang xử lý, hoặc một số replica đã nhận mutation. Không viết code dựa trên giả định hễ client nhận exception thì server tự rollback counter increment.
+`setTimeout(Duration.ofSeconds(2))` in the Java Driver bounds how long the client waits for a request. On timeout, the coordinator/replicas may still be processing, or some replicas may already have received the mutation. Never write code assuming the server automatically rolls back a counter increment whenever the client catches an exception.
 
-Ngay cả khi hủy HTTP request phía caller, các side effects đã được gửi tới Cassandra có thể không đảo ngược.
+Even canceling an HTTP request on the caller side does not revert side effects already sent to Cassandra.
 
-## 5. Java Driver 4.x: prepared statement không khử trùng counter
+## 5. Java Driver 4.x: Prepared Statements Do Not Deduplicate Counters
 
-Dùng `PreparedStatement` để bind giá trị và tái sử dụng CQL là cách đúng, nhưng đây chỉ là tối ưu/đúng kiểu tham số, **không** thêm tính lũy đẳng.
+Using `PreparedStatement` to bind values and reuse CQL is good practice, but it only optimizes execution and enforces parameter types—it **does not** add idempotency.
 
 ~~~java
 import java.time.Duration;
@@ -356,17 +356,17 @@ public final class PageViewCounterDao {
 }
 ~~~
 
-**Giải thích từng điểm:**
+**Point-by-point explanation:**
 
-1. `prepare` một lần cho query cố định; `bind` theo thứ tự tham số.
-2. `delta` kiểu Java `long` phù hợp phép tăng counter.
-3. `pageId` và `day` ràng buộc đầy đủ partition key.
-4. `LOCAL_QUORUM` là lựa chọn minh họa theo RF/local DC, không phải “chế độ exactly-once”.
-5. `setTimeout` đặt deadline phía driver, không tạo rollback.
-6. `setIdempotent(false)` **khai báo thao tác không lũy đẳng** để driver/policy không tùy tiện coi nó an toàn cho retry/speculative execution.
-7. **Không** tự động gọi lại `addViews` khi bắt `DriverTimeoutException` nếu business không cho phép đếm trùng.
+1. `prepare` once for a fixed query; `bind` in parameter order.
+2. Java `long` `delta` matches counter increment types.
+3. `pageId` and `day` bind the full partition key.
+4. `LOCAL_QUORUM` is an illustrative setting per RF/local DC, not an "exactly-once mode".
+5. `setTimeout` sets a driver-side deadline, not a rollback.
+6. `setIdempotent(false)` **declares the operation non-idempotent** so driver/policies do not mistakenly treat it as safe for retries or speculative executions.
+7. **Do not** automatically call `addViews` again when catching `DriverTimeoutException` if the business forbids double-counting.
 
-### 5.1. Đánh dấu idempotent là metadata, không phải phép biến đổi
+### 5.1. Marking Idempotence Is Metadata, Not a Transformation
 
 ~~~java
 BoundStatement statement = increment
@@ -374,36 +374,36 @@ BoundStatement statement = increment
     .setIdempotent(false);
 ~~~
 
-`setIdempotent(Boolean)` thông báo cho Java Driver về tính an toàn của việc lặp attempt. Driver có thể dựa vào cờ này khi retry/speculation, tùy policy và loại lỗi.
+`setIdempotent(Boolean)` informs the Java Driver about the safety of repeating attempts. The driver can consult this flag during retries/speculation depending on policy and error type.
 
-**Sai về mặt ngữ nghĩa:**
+**Semantically wrong:**
 
 ~~~java
 BoundStatement unsafe = increment
     .bind(1L, pageId, day)
-    .setIdempotent(true); // KHÔNG làm UPDATE trở thành idempotent.
+    .setIdempotent(true); // DOES NOT make UPDATE idempotent.
 ~~~
 
-Đặt `true` không khiến Cassandra nhận ra request ID và bỏ qua delta đã được cộng. Nếu muốn tự động retry qua driver, phải có bằng chứng thật rằng mutation **không tạo side effect thêm** — điều mà counter increment thông thường không đáp ứng.
+Setting `true` does not make Cassandra recognize a request ID and skip an already-applied delta. To allow automatic driver retries, you must have real proof that the mutation **produces no extra side effect**—which regular counter increments do not satisfy.
 
-### 5.2. Statement của Driver 4.x mang tính immutable
+### 5.2. Driver 4.x Statements Are Immutable
 
-Một lỗi khác:
+Another mistake:
 
 ~~~java
 BoundStatement original = increment.bind(1L, pageId, day);
 
-// Đừng bỏ giá trị trả về:
+// Do not discard the return value:
 original.setIdempotent(false);
 
-// Dùng statement được trả về:
+// Use the returned statement:
 BoundStatement configured = original.setIdempotent(false);
 session.execute(configured);
 ~~~
 
-Các setter trên `BoundStatement` trả một statement mới theo API immutable. Không chia sẻ một builder mutable cho nhiều request đồng thời. Mỗi HTTP event nên có bound statement của riêng nó, nhưng **sự riêng biệt của object Java cũng không khử trùng cùng event nghiệp vụ**.
+Setters on `BoundStatement` return a new statement per the immutable API. Never share a mutable builder across concurrent requests. Each HTTP event should build its own bound statement, though **distinct Java objects still do not deduplicate the same business event**.
 
-### 5.3. Đọc counter an toàn
+### 5.3. Reading Counters Safely
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.Row;
@@ -420,48 +420,48 @@ Long views = row == null || row.isNull("views")
     : row.getLong("views");
 ~~~
 
-Phân biệt “chưa có row” và “counter có giá trị bằng 0” theo contract. Không tự suy rằng row null nghĩa là một counter được ghi có giá trị zero. Việc tạo/khởi tạo counter cũng phải tuân quy tắc CQL riêng; với dữ liệu chưa tồn tại, API có thể quy ước hiển thị 0 nhưng nên nói rõ đó là **quy ước ứng dụng**.
+Distinguish "no row yet" from "counter with value 0" per your contract. Never assume a null row means a counter was written with value zero. Creating/initializing counters also follows CQL rules; for non-existent data, the API may adopt a convention to display 0, while noting it is an **application convention**.
 
-## 6. Consistency level không tạo idempotency
+## 6. Consistency Level Does Not Create Idempotency
 
-Giả sử keyspace `metrics` dùng RF=3 trong một DC:
+Suppose keyspace `metrics` uses RF=3 in a single DC:
 
-| Consistency level | Ngưỡng phản hồi điển hình | Có khử trùng retry counter? |
+| Consistency level | Typical Response Threshold | Deduplicates Retried Counters? |
 | --- | --- | --- |
-| `LOCAL_ONE` | Một replica tại DC cục bộ | **Không** |
-| `LOCAL_QUORUM` | Hai trong ba replica cục bộ | **Không** |
-| `QUORUM` | Hai trong ba replica ở ví dụ một DC | **Không** |
-| `ALL` | Cả ba replica | **Không** |
+| `LOCAL_ONE` | One replica in local DC | **No** |
+| `LOCAL_QUORUM` | Two of three local replicas | **No** |
+| `QUORUM` | Two of three replicas in single-DC example | **No** |
+| `ALL` | All three replicas | **No** |
 
-Một lệnh tăng counter có thể được coordinator áp dụng nhưng response không tới được client ở **bất kỳ** CL nào. Nếu client thử lại, đó là một mutation cộng thêm mới; regular CL không dựa trên event ID để quyết định “đã xử lý rồi”.
+A counter increment can be applied by the coordinator while the response fails to reach the client at **any** CL. If the client retries, it is a brand-new additive mutation; regular CLs do not inspect event IDs to decide "already processed".
 
-### 6.1. Vì sao LOCAL_QUORUM vẫn hữu ích?
+### 6.1. Why Is LOCAL_QUORUM Still Useful?
 
-`LOCAL_QUORUM` giúp ràng buộc ngưỡng replica phản hồi theo chính sách của keyspace trong DC hiện tại. Nó có thể hữu ích cho SLA và cách ứng dụng nhìn thấy dữ liệu. Tuy nhiên:
+`LOCAL_QUORUM` enforces a replica response quorum per keyspace policy in the local DC. It helps meet SLAs and shapes data visibility. However:
 
-- Không tạo giao dịch exactly-once.
-- Không chống double increment khi retry.
-- Không thay thế việc xử lý network partition, unavailable và timeout.
-- Không tự đồng bộ read model ở các bảng khác.
-- Không bảo đảm counter là “số sự kiện duy nhất được xử lý”, vì schema counter không chứa event ID.
+- It does not create an exactly-once transaction.
+- It does not prevent double increments on retries.
+- It does not eliminate the need to handle network partitions, unavailable errors, and timeouts.
+- It does not automatically sync read models in other tables.
+- It does not guarantee the counter reflects "unique events processed", because the counter schema has no event IDs.
 
-### 6.2. Multi-DC và khả năng quan sát
+### 6.2. Multi-DC and Visibility
 
-Nếu keyspace dùng `dc1:3` và `dc2:3`, một writer ở `dc1` chọn `LOCAL_QUORUM` sẽ chỉ yêu cầu quorum trong `dc1` theo chính sách. Reader ở `dc2` dùng `LOCAL_ONE` có thể thấy giá trị trễ. Độ trễ đó là vấn đề **read visibility/replication**, khác với việc một event bị cộng hai lần.
+If a keyspace uses `dc1:3` and `dc2:3`, a writer in `dc1` using `LOCAL_QUORUM` only requires a quorum within `dc1` per policy. A reader in `dc2` using `LOCAL_ONE` may observe stale values. That lag is a **read visibility/replication** issue, distinct from a single event being added twice.
 
-Khi đo độ chính xác, cần phân biệt:
+When measuring accuracy, distinguish:
 
-- **Drift do retry trùng**: event logic có nhiều mutations.
-- **Read lag do replica/DC**: event đã được cộng nhưng một reader chưa thấy ngay.
-- **Event loss ở upstream**: event không được gửi hoặc không được xử lý.
-- **Projection lag**: bảng tổng hợp khác chưa cập nhật.
-- **Đếm theo thời điểm**: hai request đang đồng thời cập nhật/đọc không tạo snapshot toàn hệ thống.
+- **Drift from duplicate retries:** one logical event produced multiple mutations.
+- **Read lag from replicas/DCs:** the event was added, yet a reader has not seen it yet.
+- **Upstream event loss:** the event was never sent or was dropped.
+- **Projection lag:** another summary table has not updated yet.
+- **Point-in-time reads:** concurrent updates/reads do not form a system-wide snapshot.
 
-Tăng consistency không giải quyết mọi nguyên nhân trong danh sách trên.
+Raising consistency does not solve every cause in the list above.
 
-## 7. Idempotency key ở HTTP chưa đủ nếu mutation không đi cùng giao dịch
+## 7. An HTTP Idempotency Key Is Insufficient Without Shared Transactions
 
-Giả sử API nhận:
+Suppose an API receives:
 
 ~~~http
 POST /pages/{pageId}/views
@@ -471,65 +471,65 @@ Content-Type: application/json
 {"occurredAt":"2026-11-25T10:00:00Z"}
 ~~~
 
-Ý tưởng đầu tiên là lưu `event-123` rồi chỉ tăng counter nếu đây là event mới. Nhưng hai thao tác riêng không thể được coi như một giao dịch atomic với counter.
+The first instinct is to store `event-123` and only increment the counter if the event is new. However, two separate operations cannot be treated as an atomic transaction with a counter.
 
-### 7.1. Thứ tự A — ghi marker trước, rồi tăng counter
+### 7.1. Order A — Write Marker First, Then Increment Counter
 
 ~~~text
 1. INSERT event-123 IF NOT EXISTS -> applied=true.
-2. Service bị crash trước khi UPDATE counter += 1.
-3. Broker/client retry event-123.
-4. INSERT marker -> applied=false, service bỏ qua.
-5. Counter bị THIẾU một đơn vị vĩnh viễn nếu không có reconciliation.
+2. Service crashes before UPDATE counter += 1.
+3. Broker/client retries event-123.
+4. INSERT marker -> applied=false, service skips.
+5. Counter is permanently SHORT by one unit without reconciliation.
 ~~~
 
-LWT trên bảng marker giúp xác định event ID, nhưng không tự đảm bảo **cộng đã xảy ra**.
+LWT on the marker table tracks the event ID, yet does not guarantee **the increment happened**.
 
-### 7.2. Thứ tự B — tăng counter trước, rồi ghi marker
+### 7.2. Order B — Increment Counter First, Then Write Marker
 
 ~~~text
-1. UPDATE counter += 1 được áp dụng.
-2. Service crash trước khi lưu marker event-123.
-3. Broker/client retry event-123.
-4. Không thấy marker nên UPDATE counter += 1 lần nữa.
-5. Counter bị THỪA một đơn vị.
+1. UPDATE counter += 1 is applied.
+2. Service crashes before saving marker event-123.
+3. Broker/client retries event-123.
+4. Marker not found, so UPDATE counter += 1 runs again.
+5. Counter is OVER by one unit.
 ~~~
 
-Không có thứ tự đơn giản nào tự làm hai bước trên atomic.
+No simple ordering makes those two steps atomic.
 
-### 7.3. COUNTER BATCH hoặc logged batch có cứu được không?
+### 7.3. Can COUNTER BATCH or Logged Batches Save It?
 
-Không. Counter updates có semantic riêng và không được gộp tùy ý với regular/LWT marker writes trong một giao dịch trên nhiều bảng. Một `COUNTER BATCH` vẫn có rủi ro khi retry. Logged batch cũng không biến `INSERT IF NOT EXISTS` marker + counter increment thành một cross-table exactly-once transaction.
+No. Counter updates have separate semantics and cannot be arbitrarily combined with regular/LWT marker writes into a cross-table transaction. A `COUNTER BATCH` still carries risks on retry. Logged batches also cannot turn `INSERT IF NOT EXISTS` marker + counter increment into a cross-table exactly-once transaction.
 
-**Bài học:** Một event ledger có ID là nền tảng tốt, nhưng phải thiết kế **đường tổng hợp có thể replay/reconcile** hoặc lựa chọn cơ sở dữ liệu/cơ chế giao dịch có bảo đảm phù hợp. Không dừng lại ở pseudo-code “if unseen then increment”.
+**Lesson:** An event ledger with IDs is a solid foundation, but you must design a **replayable/reconcilable aggregation path** or choose a database/transactional mechanism with matching guarantees. Do not stop at pseudo-code "if unseen then increment".
 
-## 8. Ba chiến lược kiến trúc theo yêu cầu độ chính xác
+## 8. Three Architectural Strategies Based on Accuracy Requirements
 
-Trước khi tối ưu CQL, cần hỏi: **một event bị tính hai lần hoặc bị bỏ sót có được chấp nhận hay không, và có thể tính lại tổng từ dữ liệu nguồn không?**
+Before optimizing CQL, ask: **is double-counting or dropping an occasional event acceptable, and can totals be recomputed from source data?**
 
-| Chiến lược | Khi phù hợp | Lợi ích | Giới hạn |
+| Strategy | When Suitable | Benefits | Limitations |
 | --- | --- | --- | --- |
-| **A. Native counter** | Metric tham khảo, sai lệch nhỏ được chấp nhận | CQL tăng/giảm đơn giản | Retry không idempotent, không truy vết từng event |
-| **B. Immutable event log + derived total** | Audit, cần dedup theo event ID, rebuild/đối soát | Có nguồn sự thật để tái tổng hợp | Thêm storage/pipeline; tổng có thể cập nhật trễ |
-| **C. Bigint + LWT/CAS** | Ràng buộc bất biến ở một row, như tồn kho không âm | Kiểm tra version/state trước mutation | Chi phí Paxos, contention, không atomic với hệ thống ngoài |
+| **A. Native counter** | Informational metrics, small drift acceptable | Simple CQL increment/decrement | Non-idempotent retries, no per-event traceability |
+| **B. Immutable event log + derived total** | Audits, per-event dedup needed, rebuild/reconciliation | Source of truth for re-aggregation | Extra storage/pipeline; totals may update with delay |
+| **C. Bigint + LWT/CAS** | Single-row invariants, such as non-negative inventory | Checks version/state before mutation | Paxos cost, contention, not atomic with external systems |
 
-Một dashboard hiển thị “khoảng 2,3 triệu lượt xem” có thể chọn **A** với hợp đồng về độ trễ/sai số. Một báo cáo doanh thu hay giới hạn quota thường đòi **B/C** hoặc hệ thống giao dịch có semantics mạnh hơn.
+A dashboard displaying "about 2.3 million views" may pick **A** with a documented latency/error contract. A revenue report or strict quota limit usually demands **B/C** or a transactional system with stronger semantics.
 
-### 8.1. Counter gần đúng cũng phải quản trị
+### 8.1. Even Approximate Counters Need Governance
 
-Ngay cả khi có thể chấp nhận một số lỗi đếm:
+Even when some counting error is acceptable:
 
-- Định nghĩa độ sai lệch chấp nhận được theo thời gian, theo ngày và theo sản phẩm.
-- Giám sát timeout, retries, request rate, hot partitions.
-- Không bật speculative execution hoặc tự retry mù counter.
-- Có chiến lược reconciliation lấy mẫu hoặc nguồn quan sát độc lập.
-- Tách số ước lượng dùng trong UI khỏi số chính thức dùng để thanh toán.
+- Define acceptable drift thresholds over time, per day, and per product.
+- Monitor timeouts, retries, request rates, and hot partitions.
+- Never enable speculative execution or blind retries on counters.
+- Maintain a sampling reconciliation strategy or an independent observation source.
+- Separate estimated UI numbers from official billing numbers.
 
-Không dùng tên cột `transactionCount` hay annotation Java để thay đổi semantics của CQL `counter`.
+Never rely on column names like `transactionCount` or Java annotations to alter CQL `counter` semantics.
 
-## 9. Dùng event log bất biến làm nguồn dữ liệu
+## 9. Using an Immutable Event Log as the Source of Data
 
-Nếu mỗi lượt xem có `event_id` ổn định, lưu event riêng trước khi tính tổng:
+If every view has a stable `event_id`, persist the event separately before computing totals:
 
 ~~~sql
 CREATE TABLE metrics.view_events_by_page_day_shard (
@@ -543,9 +543,9 @@ CREATE TABLE metrics.view_events_by_page_day_shard (
 );
 ~~~
 
-`shard_id` phải được tính ổn định từ `event_id` (theo thuật toán đã định nghĩa và version hóa). Cùng event bị phát lại phải tới **cùng partition và primary key**; nếu chọn shard ngẫu nhiên mỗi attempt, hệ thống sẽ không nhận ra duplicate.
+`shard_id` must be computed deterministically from `event_id` (using a defined, versioned algorithm). Redelivered events must land in the **exact same partition and primary key**; choosing a random shard per attempt prevents duplicate detection.
 
-### 9.1. Lưu một event có điều kiện
+### 9.1. Storing an Event Conditionally
 
 ~~~sql
 INSERT INTO metrics.view_events_by_page_day_shard (
@@ -555,53 +555,53 @@ VALUES (?, ?, ?, ?, ?, ?)
 IF NOT EXISTS;
 ~~~
 
-Đây là **LWT trên bảng dữ liệu thường**, không phải phép cập nhật counter. Trong phạm vi khóa và serial consistency đã được thiết kế đúng, event ID có thể được bảo vệ khỏi tạo thêm row cùng khóa.
+This is **LWT on a regular data table**, not a counter update. Within properly designed keys and serial consistency, an event ID can be protected against creating duplicate rows for the same key.
 
-- `[applied]=true`: event row vừa được chấp nhận.
-- `[applied]=false`: row đã tồn tại; cần đối chiếu payload/source để phân biệt retry hợp lệ với reuse ID sai.
-- Timeout: trạng thái chưa rõ; đọc/đối soát theo primary key và request ID, không suy từ exception.
+- `[applied]=true`: the event row was just accepted.
+- `[applied]=false`: row already exists; compare payload/source to distinguish valid retries from accidental ID reuse.
+- Timeout: status unknown; read/reconcile by primary key and request ID instead of guessing from the exception.
 
-Nếu nhiều data center cùng có quyền ghi sự kiện trùng, lựa chọn `SERIAL` / `LOCAL_SERIAL` phải khớp phạm vi uniqueness cần bảo vệ. Một local serial ở hai vùng khác nhau không tự bảo đảm tính duy nhất toàn cầu.
+If multiple datacenters can write duplicate events, `SERIAL` / `LOCAL_SERIAL` must match the uniqueness scope being protected. Local serial independently in two regions does not automatically guarantee global uniqueness.
 
-### 9.2. Rebuild được mới là khác biệt quan trọng
+### 9.2. Rebuildability Is the Key Difference
 
-Với event source có ID, định nghĩa tổng:
+With an identified event source, define the total:
 
 ~~~text
 totalViews(page, day)
-  = số event_id hợp lệ và duy nhất
-    trong các shard thuộc page và day.
+  = count of valid, unique event_ids
+    across shards belonging to page and day.
 ~~~
 
-Projector có thể đọc từng partition và tổng hợp. Nếu projector crash, nó có thể **tính lại từ đầu hoặc từ một checkpoint được chứng minh an toàn**. Không cần đoán một phép `counter + 1` trước đó đã được áp dụng hay chưa.
+A projector can read partitions and aggregate. If the projector crashes, it can **recompute from scratch or from a proven-safe checkpoint**. There is no need to guess whether an earlier `counter + 1` was applied.
 
-Đừng chạy `COUNT(*)` qua hàng triệu events cho mỗi HTTP request. Việc tính tổng có thể là job/stream riêng, sử dụng paging, backpressure, checkpoint và giới hạn tài nguyên.
+Never run `COUNT(*)` across millions of events on every HTTP request. Aggregation belongs in a separate job/stream using paging, backpressure, checkpoints, and resource limits.
 
-### 9.3. Sharding là đánh đổi để phân tán hot partition
+### 9.3. Sharding Trade-offs for Distributing Hot Partitions
 
-Đối với trang có rất nhiều lượt xem, một partition theo `(page_id, day_bucket)` có thể lớn/nóng. Thêm `shard_id` giúp phân tán tải nhưng phải đọc nhiều shards để tổng hợp. Quy tắc shard ổn định đảm bảo một event có đúng một địa chỉ nguồn; không tự bảo đảm projector exactly-once nếu projector vẫn dùng counter increment không idempotent.
+For a page with huge view counts, a `(page_id, day_bucket)` partition can grow large/hot. Adding `shard_id` spreads load, yet requires reading multiple shards to aggregate. Deterministic sharding ensures an event has one canonical source address; it does not make a projector exactly-once if the projector still uses non-idempotent counter increments.
 
-### 9.4. Broker redelivery sau khi ghi event
+### 9.4. Broker Redelivery After Writing an Event
 
 ~~~mermaid
 flowchart TD
-    A["Broker phát Event E123"] --> B["INSERT E123 IF NOT EXISTS"]
-    B --> C{"Kết quả?"}
-    C -->|true| D["Event row đã lưu"]
-    C -->|false| E["Kiểm tra cùng ID/payload"]
-    C -->|timeout| F["Đối soát theo event key"]
-    D --> G["Ack theo ingest contract"]
+    A["Broker delivers Event E123"] --> B["INSERT E123 IF NOT EXISTS"]
+    B --> C{"Result?"}
+    C -->|true| D["Event row saved"]
+    C -->|false| E["Check same ID/payload"]
+    C -->|timeout| F["Reconcile by event key"]
+    D --> G["Ack per ingest contract"]
     E --> G
     F --> G
-    G --> H["Projector đọc immutable events"]
-    H --> I["Tính total theo generation"]
+    G --> H["Projector reads immutable events"]
+    H --> I["Compute total by generation"]
 ~~~
 
-Nếu consumer crash trước ack, broker có thể phát lại, nhưng row event có ID ổn định giúp phân biệt retry. Việc ghi Cassandra và commit broker offset vẫn không mặc định là một transaction xuyên hai hệ thống.
+If the consumer crashes before acking, the broker may redeliver, and the event row with a stable ID enables distinguishing retries. Writing to Cassandra and committing broker offsets still do not form a cross-system transaction by default.
 
-## 10. Ghi tổng tuyệt đối bằng bigint và generation
+## 10. Writing Absolute Totals with bigint and Generation
 
-Tổng được tính từ event source nên lưu trong **bảng thường**, tránh phép cộng mù:
+Totals derived from an event source should live in a **regular table**, avoiding blind additions:
 
 ~~~sql
 CREATE TABLE metrics.page_view_totals_by_day (
@@ -614,7 +614,7 @@ CREATE TABLE metrics.page_view_totals_by_day (
 );
 ~~~
 
-Một projector đã tính toàn bộ source snapshot có thể ghi giá trị tuyệt đối:
+A projector that computed a full source snapshot can write an absolute value:
 
 ~~~sql
 UPDATE metrics.page_view_totals_by_day
@@ -623,20 +623,20 @@ SET total_views = ?,
 WHERE page_id = ? AND day_bucket = ?;
 ~~~
 
-Lặp lại phép gán cùng giá trị trong điều kiện không có writer cạnh tranh thường không nhân đôi số tổng. Tuy nhiên vẫn phải giải quyết **job cũ ghi sau job mới**.
+Repeating the same assignment without concurrent writers generally does not double the total. However, you still must prevent **an older job overwriting a newer job**.
 
-### 10.1. Vì sao cần version/generation?
+### 10.1. Why Is Version/Generation Needed?
 
 ~~~text
-Job A: đọc snapshot đời 10, tổng = 100.
-Job B: đọc snapshot đời 11, tổng = 110.
+Job A: reads snapshot generation 10, total = 100.
+Job B: reads snapshot generation 11, total = 110.
 
-B ghi 110 thành công.
-A bị timeout, retry muộn và ghi 100 với write timestamp mới.
-Nếu UPDATE vô điều kiện, tổng có thể lùi về 100.
+B writes 110 successfully.
+A times out, retries late, and writes 100 with a newer write timestamp.
+With an unconditional UPDATE, total can regress to 100.
 ~~~
 
-Dùng CAS khi row có `generation=10`:
+Use CAS when the row currently has `generation=10`:
 
 ~~~sql
 UPDATE metrics.page_view_totals_by_day
@@ -648,25 +648,25 @@ WHERE page_id = ?
 IF generation = 10;
 ~~~
 
-Khi row chưa tồn tại, dùng `INSERT ... IF NOT EXISTS` hoặc một quy tắc khởi tạo nhất quán. Nếu CAS thất bại, đọc lại generation rồi quyết định liệu dữ liệu tính toán còn hợp lệ không. **Cassandra không tự ưu tiên generation lớn hơn** nếu không có điều kiện/writer ordering.
+When the row does not yet exist, use `INSERT ... IF NOT EXISTS` or a consistent initialization rule. If CAS fails, re-read the generation and check whether the computed data is still valid. **Cassandra does not automatically prefer higher generation numbers** without explicit conditions or writer ordering.
 
-### 10.2. Vì sao marker + counter vẫn không đủ?
+### 10.2. Why Marker + Counter Is Still Not Enough
 
-Hai cách xử lý ngây thơ đều có cửa sổ lỗi:
+Both naive approaches retain failure windows:
 
 ~~~text
-A. Ghi marker(E123) rồi counter += 1:
-   crash sau marker trước counter -> thiếu đếm
+A. Write marker(E123) then counter += 1:
+   crash after marker before counter -> undercount
 
-B. Counter += 1 rồi ghi marker(E123):
-   crash sau counter trước marker -> retry -> đếm đôi
+B. Counter += 1 then write marker(E123):
+   crash after counter before marker -> retry -> double-count
 ~~~
 
-Ngay cả một LWT để tạo marker cũng không thể làm hai mutation **marker và counter** tự trở thành atomic. Thay đổi kiến trúc là dùng marker/event row làm **nguồn sự thật**, còn total được **tái tính** và ghi tuyệt đối theo generation hoặc chủ thể điều phối.
+Even using LWT to write the marker cannot make the two mutations **marker and counter** atomic together. The architectural shift is to treat the marker/event row as the **source of truth**, while the total is **recomputed** and written as an absolute value under generation control or a single coordinator.
 
-### 10.3. Số nhanh và số đối soát là hai contract
+### 10.3. Fast Numbers and Reconciled Numbers Are Two Contracts
 
-Một hệ thống có thể trả:
+A system can return:
 
 ~~~json
 {
@@ -677,22 +677,22 @@ Một hệ thống có thể trả:
 }
 ~~~
 
-Con số chỉ minh họa. `estimatedViews` có thể lấy từ counter native cho UI; `reconciledViews` lấy từ event log theo một checkpoint rõ ràng, dùng khi cần đối soát. Không âm thầm dùng số ước lượng để tính tiền hoặc enforce quota chính xác.
+Numbers are illustrative. `estimatedViews` can come from native counters for the UI; `reconciledViews` comes from the event log up to a clear checkpoint for auditing. Never silently use estimated numbers for billing or hard quota enforcement.
 
-## 11. Với tồn kho hoặc quota: dùng bigint + LWT thay counter
+## 11. For Inventory or Quotas: Use bigint + LWT Instead of Counters
 
-Bài toán: còn 10 sản phẩm, hai request cùng đặt 7. Nếu chỉ có counter:
+Problem: 10 items remain in stock, and two requests both order 7. With only a counter:
 
 ~~~sql
--- Không có bảo vệ remaining >= 0:
+-- No protection for remaining >= 0:
 UPDATE inventory_counter
 SET remaining = remaining - 7
 WHERE sku_id = ?;
 ~~~
 
-Hai mutation có thể làm số còn lại âm. Counter không cung cấp conditional decrement phù hợp để ràng buộc `remaining >= 7` theo cùng quy tắc LWT của cột thường.
+Two mutations can drive remaining stock negative. Counters do not offer conditional decrements to enforce `remaining >= 7` with LWT semantics like regular columns.
 
-Thay bằng bảng:
+Replace with a regular table:
 
 ~~~sql
 CREATE TABLE inventory_by_sku (
@@ -702,7 +702,7 @@ CREATE TABLE inventory_by_sku (
 );
 ~~~
 
-Writer đọc `remaining=10, version=5`, tính `remaining=3` rồi CAS:
+A writer reads `remaining=10, version=5`, computes `remaining=3`, and runs CAS:
 
 ~~~sql
 UPDATE inventory_by_sku
@@ -712,9 +712,9 @@ WHERE sku_id = ?
 IF version = 5;
 ~~~
 
-Một writer khác cũng nhìn version 5 sẽ không thể tự thắng điều kiện nếu version đã thay đổi. Service phải xem `[applied]` và kiểm tra lượng tồn kho còn phù hợp trước khi retry.
+Another writer also holding version 5 cannot win the condition once the version changes. The service must inspect `[applied]` and check remaining stock before retrying.
 
-### 11.1. Driver ví dụ
+### 11.1. Driver Example
 
 ~~~java
 import com.datastax.oss.driver.api.core.DefaultConsistencyLevel;
@@ -735,17 +735,17 @@ BoundStatement stmt = reserve.bind(3L, 6L, skuId, 5L)
 boolean applied = session.execute(stmt).wasApplied();
 
 if (!applied) {
-    // Đọc version và remaining hiện tại; xử lý 409/retry.
+    // Read current version and remaining; handle 409/retry.
 }
 ~~~
 
-`LOCAL_SERIAL` phù hợp khi những writers cùng tranh một key được điều phối trong DC có thẩm quyền. Nếu có writers cạnh tranh từ nhiều DC và yêu cầu invariant toàn cầu, xem xét `SERIAL` hoặc home-DC routing với failover kiểm soát. LWT có chi phí Paxos, contention và timeout có outcome không rõ; nó không tự đảm bảo charge/email và database write cùng một giao dịch.
+`LOCAL_SERIAL` fits when competing writers on a key are coordinated inside an authoritative DC. If writers compete across multiple DCs requiring global invariants, evaluate `SERIAL` or home-DC routing with controlled failover. LWT carries Paxos latency, contention, and unknown-outcome timeouts; it also does not make charging/emailing and the database write a single atomic transaction.
 
-## 12. Spring Data Cassandra: mapping không đổi semantics counter
+## 12. Spring Data Cassandra: Mapping Does Not Change Counter Semantics
 
-Spring Data Cassandra cung cấp `CassandraRepository`, `CassandraTemplate` và entity mapping. Nhưng `save(entity)` **không nên được xem là “increment counter”**: counter cần update có toán tử cộng/trừ và CQL có giới hạn đặc thù.
+Spring Data Cassandra provides `CassandraRepository`, `CassandraTemplate`, and entity mapping. Yet `save(entity)` **must not be treated as "increment counter"**: counters require addition/subtraction operators and obey specialized CQL constraints.
 
-### 12.1. Entity mô tả bảng để đọc
+### 12.1. Entity Describing the Table for Reads
 
 ~~~java
 import java.time.LocalDate;
@@ -777,9 +777,9 @@ public class PageViewByDay {
 }
 ~~~
 
-Property Java `Long` không biến cột CQL `counter` thành kiểu `bigint` có thể gán. Đường ghi phải tuân CQL counter; không gọi `save(new PageViewByDay(...,100L))` với kỳ vọng reset counter về 100. Kiểm tra mapper/version Spring Data và chỉ dùng API mà CQL sinh ra là **counter increment/decrement**.
+A Java `Long` property does not turn a CQL `counter` column into an assignable `bigint`. Write paths must follow counter CQL; never call `save(new PageViewByDay(...,100L))` expecting to reset the counter to 100. Verify your Spring Data mapper/version and only use APIs that emit proper **counter increment/decrement** CQL.
 
-### 12.2. Tạo adapter dùng CqlSession của Spring
+### 12.2. Building an Adapter Using Spring's CqlSession
 
 ~~~java
 import java.time.LocalDate;
@@ -819,40 +819,40 @@ public class CounterMutationRepository {
 }
 ~~~
 
-Trong triển khai thật, CL/timeout thường nằm ở execution profile hoặc statement, và lỗi phải được phân loại theo tính chính xác nghiệp vụ. Không tạo `CqlSession` cho từng HTTP request.
+In real deployments, CL/timeouts typically come from execution profiles or statements, and errors must be classified by business accuracy needs. Never instantiate `CqlSession` per HTTP request.
 
-`CassandraTemplate` có API update/options khác nhau theo version, nhưng nguyên tắc giữ nguyên: phải xác minh CQL sinh ra dùng toán tử counter đúng ý, không vô tình gán giá trị tuyệt đối. Khi cần kiểm soát rõ `setIdempotent(false)` và xử lý timeout, adapter `CqlSession` trực tiếp thường dễ kiểm tra hơn.
+`CassandraTemplate` exposes update/options APIs that vary across versions, but the rule remains: verify generated CQL uses counter operators as intended and never accidentally assigns absolute values. When explicit `setIdempotent(false)` and timeout handling matter, a direct `CqlSession` adapter is often easier to audit.
 
-### 12.3. @Version và @Transactional không làm counter thành CAS
+### 12.3. @Version and @Transactional Do Not Turn Counters into CAS
 
-Spring Data Cassandra hỗ trợ optimistic locking với `@Version` cho entity phù hợp bằng LWT/conditional statements. Nhưng **counter mutations không thể được biến thành LWT bằng cách thêm `@Version`**. Tương tự, `@Transactional` trong Spring không tự tạo cross-table atomic transaction cho “ghi event marker + tăng counter + commit broker offset”.
+Spring Data Cassandra supports optimistic locking via `@Version` on eligible entities using LWT/conditional statements. However, **counter mutations cannot be converted to LWT by adding `@Version`**. Similarly, Spring's `@Transactional` does not create a cross-table atomic transaction spanning "write event marker + increment counter + commit broker offset".
 
-Nếu cần CAS/version, dùng bảng thường `bigint` hoặc mô hình nguồn sự kiện có khả năng đối soát, thay vì cố ép counter table mang semantics giao dịch quan hệ.
+If CAS/versioning is needed, use a regular `bigint` table or a reconcilable event-source model instead of forcing relational transaction semantics onto a counter table.
 
-## 13. Spring Retry, HTTP retry và broker redelivery
+## 13. Spring Retry, HTTP Retries, and Broker Redelivery
 
-### 13.1. Không bọc counter mutation bằng @Retryable vô điều kiện
+### 13.1. Do Not Wrap Counter Mutations in Unconditional @Retryable
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ~~~java
-// Phản mẫu khi cần đếm chính xác.
+// Anti-pattern when accurate counting is needed.
 @Retryable
 public void recordView(UUID pageId, LocalDate day) {
     counterMutationRepository.record(pageId, day, 1);
 }
 ~~~
 
-Nếu Cassandra đã cộng nhưng response bị mất, `@Retryable` có thể chạy lại toàn bộ method và cộng thêm một lần. Annotation không biết outcome của mutation trước đó.
+If Cassandra applied the increment yet the response was lost, `@Retryable` can re-run the entire method and increment a second time. The annotation has no knowledge of the previous mutation's outcome.
 
-Trong một API, quyết định cần dựa trên hợp đồng:
+In an API, base decisions on the contract:
 
-- **Metric gần đúng:** có thể chấp nhận số liệu trễ hoặc sai lệch được đo và công bố.
-- **Event chính xác:** tiếp nhận event ID ổn định, lưu nguồn idempotent, xây tổng từ nguồn.
-- **Quota/inventory:** sử dụng CAS/writer coordination với kiểm tra điều kiện.
-- **Request lỗi không rõ kết quả:** báo trạng thái phù hợp và có đường đối soát, không tự khẳng định chưa ghi.
+- **Approximate metrics:** delayed or slightly drifted numbers may be acceptable if measured and documented.
+- **Exact events:** accept stable event IDs, store an idempotent source, and build totals from the source.
+- **Quotas/inventory:** use CAS/writer coordination with conditional checks.
+- **Unknown-outcome errors:** report an appropriate status and provide a reconciliation path rather than claiming it was not written.
 
-### 13.2. Broker redelivery sau counter write
+### 13.2. Broker Redelivery After a Counter Write
 
 ~~~mermaid
 sequenceDiagram
@@ -862,46 +862,46 @@ sequenceDiagram
     B->>C: Event E7
     C->>K: UPDATE views = views + 1
     K-->>C: Mutation acknowledged
-    Note over C: Crash trước ack broker
+    Note over C: Crash before broker ack
     B->>C: Redeliver E7
-    C->>K: UPDATE views = views + 1 lần hai
-    Note over K: Một event có thể bị đếm hai lần
+    C->>K: UPDATE views = views + 1 a second time
+    Note over K: One event may be counted twice
 ~~~
 
-Commit offset hoặc ack **sau** khi gọi `session.execute` không biến Cassandra counter write và broker acknowledgment thành một transaction. Ngay cả nếu broker có tính năng xử lý giao dịch riêng, phải xem tính năng đó **có bao phủ sink Cassandra hay không**; không mặc định.
+Committing an offset or acking **after** calling `session.execute` does not join the Cassandra counter write and broker acknowledgment into one transaction. Even if a broker provides transactional features, verify whether those features **actually cover the Cassandra sink**; never assume so.
 
-Các hướng phòng lỗi:
+Mitigation approaches:
 
-1. Lưu immutable events có ID nguồn tin cậy.
-2. Bảo vệ uniqueness tại nguồn khi cần; kiểm tra cùng ID/different payload.
-3. Tổng hợp có checkpoint, khả năng rebuild và version để tránh snapshot cũ ghi đè.
-4. Định nghĩa cách xử lý event muộn, correction/retraction và replay.
-5. Giới hạn retry và tránh speculative attempts trên counter.
-6. Có hệ thống đối soát thay vì dùng giá trị counter làm bằng chứng cuối cùng.
+1. Persist immutable events with trusted source IDs.
+2. Enforce uniqueness at the source where needed; check same-ID/different-payload mismatches.
+3. Aggregate with checkpoints, rebuildability, and versioning to stop stale snapshots from overwriting newer ones.
+4. Define rules for late events, corrections/retractions, and replays.
+5. Limit retries and avoid speculative execution on counters.
+6. Maintain a reconciliation system instead of treating counter values as final proof.
 
-### 13.3. Quy tắc HTTP response
+### 13.3. HTTP Response Rules
 
-| Kết quả bên trong | Gợi ý về API contract |
+| Internal Outcome | API Contract Guidance |
 | --- | --- |
-| Đã xác nhận CQL counter write | Success theo CL đã chọn, nhưng không hứa event uniqueness |
-| Event ID trùng, nguồn đã lưu cùng payload | Trả kết quả idempotent của ingest, không tạo event row mới |
-| Event ID trùng nhưng payload khác | Trả conflict rõ ràng |
-| Driver timeout sau mutation | Unknown outcome, có request ID để kiểm tra/đối soát |
-| Không đủ replica / unavailable | Phản hồi lỗi hạ tầng phù hợp, không giả định mọi loại retry an toàn |
+| CQL counter write acknowledged | Success per chosen CL, yet does not promise event uniqueness |
+| Duplicate event ID, source already has same payload | Return idempotent ingest result without creating a new event row |
+| Duplicate event ID, payload differs | Return a clear conflict error |
+| Driver timeout after mutation | Unknown outcome, include request ID for inspection/reconciliation |
+| Insufficient replicas / unavailable | Appropriate infrastructure error response; do not assume retries are safe |
 
-Không gửi raw Cassandra exception hoặc dữ liệu nhạy cảm không cần thiết ra client. Không thiết kế client kiểu nhận 500 là tự động gửi lại `+1` vô hạn.
+Never leak raw Cassandra exceptions or unnecessary sensitive data to clients. Never design clients that treat any HTTP 500 by automatically resending `+1` indefinitely.
 
-## 14. Sharded counters, bucket và hot partition
+## 14. Sharded Counters, Buckets, and Hot Partitions
 
-Một trang cực phổ biến có thể khiến mọi request cùng tranh một key:
+An extremely popular page can cause every request to contend on a single key:
 
 ~~~text
 page_id = popular-page
 day_bucket = today
-5.000 requests/second -> cùng một counter partition
+5,000 requests/second -> one counter partition
 ~~~
 
-Nếu throughput/p99 không đạt, có thể thử phân tán bằng sharded counters:
+If throughput/p99 falls short, test distributing load via sharded counters:
 
 ~~~sql
 CREATE TABLE metrics.page_view_shard_by_day (
@@ -913,83 +913,83 @@ CREATE TABLE metrics.page_view_shard_by_day (
 );
 ~~~
 
-Mỗi event được đưa vào một shard theo quy tắc được định nghĩa. Tổng là tổng của các shard, có thể cần nhiều đọc ở các partition khác nhau.
+Each event routes to a shard using a defined rule. The total is the sum of shards, potentially requiring multiple reads across different partitions.
 
-### 14.1. Sharding không khử trùng event
+### 14.1. Sharding Does Not Deduplicate Events
 
-Giả sử cùng event E42 bị retry:
+Suppose the same event E42 is retried:
 
-- Cả hai attempt vào shard 3: shard 3 tăng hai.
-- Attempt đầu vào shard 3, attempt sau vào shard 7: hai shard tăng một, tổng vẫn tăng hai.
-- Chọn shard ngẫu nhiên mỗi lần: càng khó tìm nguyên nhân drift.
+- Both attempts hit shard 3: shard 3 increments by two.
+- First attempt hits shard 3, second hits shard 7: both shards increment by one, total still increases by two.
+- Picking a random shard on every attempt makes root-causing drift even harder.
 
-Sharding giải quyết **phân phối tải**, không giải quyết **idempotency**. Muốn bảo vệ theo event ID phải có nguồn sự kiện hoặc cơ chế dedup riêng được thiết kế đúng.
+Sharding solves **load distribution**, not **idempotency**. Protecting by event ID requires a properly designed event source or deduplication mechanism.
 
-### 14.2. Tổng nhiều shard không có snapshot mặc định
+### 14.2. Multi-Shard Totals Have No Default Snapshot
 
-Nếu ứng dụng đọc shard 0 ở thời điểm T0 rồi shard 1 ở T1, trong lúc có writer tiếp tục tăng, kết quả là tổng từ **những thời điểm khác nhau**. Với UI gần đúng có thể chấp nhận. Với báo cáo chính thức, dùng một nguồn dữ liệu và mốc snapshot/checkpoint rõ.
+If the application reads shard 0 at T0 and shard 1 at T1 while writers continue incrementing, the sum combines values from **different points in time**. For approximate UIs this may be fine. For official reports, rely on a single data source and explicit snapshot/checkpoint markers.
 
-### 14.3. Bucket đúng thời gian và retention
+### 14.3. Accurate Time Bucketing and Retention
 
-`day_bucket date` giúp truy vấn và quản lý theo ngày, nhưng phải quy định ngày là UTC hay timezone nghiệp vụ. Một timestamp bị hiểu sai milliseconds/microseconds có thể làm event vào sai bucket. Counter không có TTL như regular cells; retention cần quy trình quản trị/xóa bucket có kiểm soát. Nếu cần truy vấn lịch sử chi tiết và paging, dùng bảng event riêng thay vì chỉ lưu một số tổng.
+`day_bucket date` helps query and manage data by day, but you must standardize whether dates use UTC or a business timezone. Misinterpreting milliseconds vs microseconds on a timestamp can place events in the wrong bucket. Counters lack regular-cell TTLs; retention requires controlled bucket management/deletion. For detailed history queries and paging, use a separate event table instead of storing only an aggregate count.
 
-## 15. Theo dõi drift, error budget và tài nguyên
+## 15. Monitoring Drift, Error Budgets, and Resources
 
-**Counter drift** là độ chênh giữa counter và một số chuẩn từ nguồn dữ liệu độc lập/đã đối soát, nếu nguồn đó tồn tại.
+**Counter drift** is the divergence between a counter and a baseline from an independent/reconciled data source, if one exists.
 
-| Nhóm | Chỉ số hữu ích | Câu hỏi |
+| Group | Useful Metrics | Questions |
 | --- | --- | --- |
-| Ingest | Incoming events, unique IDs, duplicate IDs | Một event được nhận bao nhiêu lần? |
-| HTTP/service | Retry attempts, unknown outcomes, timeouts | Có bao nhiêu lần có thể cộng trùng? |
-| Driver | Statement idempotence, retries, speculation, in-flight | Có nhiều CQL attempts hơn expected? |
-| Cassandra | Write latency, unavailable, timeout, dropped messages | Node/replica nào không khỏe? |
-| Topology | RF, DC, cross-DC lag, node health | Reader đang thấy dữ liệu trễ? |
-| Data | Native count vs unique event count | Drift xuất hiện ở partition/bucket nào? |
-| Projection | Snapshot generation, checkpoint age, rebuild failures | Tổng reconciled mới tới mốc nào? |
-| Capacity | CPU, disk I/O, compaction, hot partition QPS | Bị nghẽn bởi tải hay contention? |
+| Ingest | Incoming events, unique IDs, duplicate IDs | How many times is an event received? |
+| HTTP/service | Retry attempts, unknown outcomes, timeouts | How often could double-increments occur? |
+| Driver | Statement idempotence, retries, speculation, in-flight | Are more CQL attempts issued than expected? |
+| Cassandra | Write latency, unavailable, timeouts, dropped messages | Which node/replica is unhealthy? |
+| Topology | RF, DCs, cross-DC lag, node health | Are readers seeing stale data? |
+| Data | Native count vs unique event count | On which partition/bucket does drift appear? |
+| Projection | Snapshot generation, checkpoint age, rebuild failures | Up to what point is the reconciled total current? |
+| Capacity | CPU, disk I/O, compaction, hot partition QPS | Bottlenecked by load or contention? |
 
-Không bịa ngưỡng “drift 1% luôn an toàn” cho mọi sản phẩm; SLA phụ thuộc việc dùng số đó vào dashboard, tính phí hay enforce quota. Nếu số dư tài chính được tính từ counter, vấn đề là **mô hình dữ liệu không phù hợp**, không phải chỉ cần giám sát tốt hơn.
+Do not invent a rule like "1% drift is always safe" for every product; SLAs depend on whether numbers drive dashboards, billing, or hard quotas. If financial balances are computed from counters, the flaw is **the wrong data model**, not merely insufficient monitoring.
 
-### 15.1. Đừng chỉ nhìn giá trị tổng
+### 15.1. Do Not Watch Only the Total Value
 
-Giá trị `views=101` sau timeout không chứng minh event đang xử lý đã được cộng: một event khác có thể vừa tăng; cũng có thể một phép cộng trùng bị một lỗi khác che khuất. Đối soát cần source event IDs, request trace, hoặc một dữ liệu độc lập đáng tin cậy.
+Seeing `views=101` after a timeout does not prove the in-flight event was applied: another event may have just incremented it, or a duplicate increment may be masking an unrelated drop. Reconciliation requires source event IDs, request traces, or a reliable independent dataset.
 
-### 15.2. Phân biệt nguyên nhân tăng/thiếu
+### 15.2. Distinguishing Causes of Overcounts and Undercounts
 
-- **Thừa do retry:** cùng event được thực thi nhiều mutation.
-- **Thiếu do crash:** marker được lưu nhưng increment chưa chạy.
-- **Lag của read:** một replica/DC chưa trả trạng thái mong đợi ở thời điểm đọc.
-- **Upstream loss:** sự kiện không được gửi hoặc bị bỏ.
-- **Projection lag:** nguồn event đã có nhưng tổng dẫn xuất chưa theo kịp.
-- **Bucket mismatch:** event được ghi vào ngày/shard khác do timestamp hoặc hàm hash sai.
+- **Overcount from retries:** the same event executed multiple mutations.
+- **Undercount from crashes:** marker saved but increment never ran.
+- **Read lag:** a replica/DC had not converged to the expected state at read time.
+- **Upstream loss:** events were never sent or were dropped.
+- **Projection lag:** event source has data, yet the derived total has not caught up.
+- **Bucket mismatch:** events landed in another day/shard due to timestamp or hashing bugs.
 
-Mỗi nguyên nhân có cách xử lý khác. Nâng CL không sửa event loss; retry counter không sửa thiếu projection; đổi shard không tự khử trùng.
+Each cause requires a different fix. Raising CL does not fix event loss; retrying counters does not fix projection lag; changing shards does not deduplicate.
 
-## 16. Kiểm thử tính không lũy đẳng và fault injection
+## 16. Testing Non-Idempotency and Fault Injection
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test Matrix
 
-| Ca kiểm thử | Điều cần chứng minh |
+| Test Case | What Must Be Proven |
 | --- | --- |
-| Gửi một lệnh `+1` thành công | Đọc theo CL đã chọn thấy giá trị kỳ vọng |
-| Gửi hai lệnh `+1` liên tiếp | Có thể tăng hai, thể hiện non-idempotency |
-| Gửi lại lệnh `-1` | Có thể giảm thêm lần nữa |
-| Timeout **trước** khi server nhận mutation | Retry có thể tạo một hiệu ứng |
-| Timeout **sau** khi server áp dụng mutation | Retry có thể tạo hai hiệu ứng |
-| Statement có `setIdempotent(false)` | Driver policy không được mặc định coi mutation an toàn |
-| Spring `@Retryable` bọc increment | Có nguy cơ đếm đôi sau unknown outcome |
-| Broker redelivery E123 | Thiếu source dedup thì có nguy cơ cộng lại |
-| Marker rồi crash trước counter | Có thể thiếu count |
-| Counter rồi crash trước marker | Có thể thừa count |
-| Retry COUNTER BATCH | Mutation trong batch có thể bị lặp |
-| Event E123 `IF NOT EXISTS`, gửi lại | Nguồn event row không bị nhân đôi khi khóa/protocol đúng |
-| Projector replay cùng source snapshot | Total tính lại không tự tăng thêm |
-| Job generation 10 ghi muộn hơn generation 11 | CAS/writer ordering ngăn tổng bị lùi |
-| RF3, một replica down | Availability/latency theo CL thực tế |
-| Reader ở DC khác | Phân biệt lag với double increment |
-| Trang nổi tiếng với sharded counters | Đo throughput, tail latency và drift |
+| Send one `+1` successfully | Reading at chosen CL returns expected value |
+| Send two sequential `+1` commands | Can increase by two, demonstrating non-idempotency |
+| Resend a `-1` command | Can decrement again |
+| Timeout **before** server receives mutation | Retry can produce one effect |
+| Timeout **after** server applies mutation | Retry can produce two effects |
+| Statement with `setIdempotent(false)` | Driver policy must not treat mutation as safe by default |
+| Spring `@Retryable` wrapping increment | Risks double-counting after unknown outcome |
+| Broker redelivery of E123 | Without source dedup, risks re-adding |
+| Marker then crash before counter | Can undercount |
+| Counter then crash before marker | Can overcount |
+| Retry `COUNTER BATCH` | Mutations inside the batch can repeat |
+| Event E123 `IF NOT EXISTS`, resent | Event row is not duplicated when key/protocol match |
+| Projector replays same source snapshot | Recomputed total does not inflate |
+| Generation 10 job writes after generation 11 | CAS/writer ordering prevents total regression |
+| RF3, one replica down | Availability/latency matches real CL |
+| Reader in another DC | Distinguishes replication lag from double increment |
+| Viral page with sharded counters | Measures throughput, tail latency, and drift |
 
-### 16.2. JUnit integration test minh họa
+### 16.2. Illustrative JUnit Integration Test
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1015,51 +1015,51 @@ class CounterIntegrationTest {
     }
 
     private long readViews(UUID pageId, LocalDate day) {
-        // Cần implement query SELECT và kết nối keyspace test.
+        // Must implement SELECT query and test keyspace connection.
         throw new UnsupportedOperationException("test fixture");
     }
 }
 ~~~
 
-Đây là **skeleton integration test**: cần inject DAO, tạo fixture Cassandra test và triển khai `readViews` trước khi chạy. Không gọi vào production hoặc coi `UnsupportedOperationException` là kiểm thử thành công.
+This is an **integration test skeleton**: inject the DAO, provision a test Cassandra fixture, and implement `readViews` before running. Never target production or treat `UnsupportedOperationException` as a passing test.
 
-### 16.3. Mock ném lỗi trước khi gửi là chưa đủ
+### 16.3. Mocking Errors Before Sending Is Insufficient
 
-Một mock chỉ ném exception **trước** khi CQL được phát đi sẽ bỏ qua chính lỗi khó nhất: server đã cộng nhưng response mất. Bộ kiểm thử cần kiểm soát cả hai tình huống:
+A mock that only throws an exception **before** CQL is sent misses the hardest failure mode: the server already incremented, yet the response was lost. The test suite should cover both cases:
 
-1. **Before-apply:** mutation chưa tới server; retry có thể là lần thực thi duy nhất.
-2. **After-apply/response-loss:** mutation đã được áp dụng, nhưng client thấy timeout rồi gửi lại.
+1. **Before-apply:** mutation never reached the server; retry may be the sole execution.
+2. **After-apply/response-loss:** mutation applied, yet the client sees a timeout and resends.
 
-Có thể test logic API bằng adapter giả lập outcome và bổ sung fault injection lên cụm test. Một unit test thuần không chứng minh đầy đủ consistency, network failure hay hành vi coordinator/replicas.
+You can test API logic with an outcome-simulating adapter and complement it with fault injection on a test cluster. Pure unit tests cannot prove consistency, network faults, or coordinator/replica behavior.
 
-### 16.4. Kiểm thử độ chính xác của nguồn event
+### 16.4. Testing Event Source Accuracy
 
-Nếu dùng event log:
+When using an event log:
 
-- Hai requests cùng `event_id` phải đến cùng shard/primary key.
-- Cùng ID + cùng payload được xem là duplicate hợp lệ.
-- Cùng ID + payload khác được xem là lỗi/xung đột.
-- Projector có thể chạy lại sau crash mà không nhân đôi total.
-- Hai generation ghi theo thứ tự ngược không làm lùi tổng.
-- Event muộn hoặc retraction có quy tắc đối soát.
-- Không dùng `ALLOW FILTERING` để quét toàn bộ bảng trong một HTTP request.
+- Two requests with the same `event_id` must route to the same shard/primary key.
+- Same ID + same payload is treated as a valid duplicate.
+- Same ID + different payload is treated as an error/conflict.
+- The projector can rerun after a crash without doubling the total.
+- Two generations writing out of order do not regress the total.
+- Late events or retractions have reconciliation rules.
+- Never use `ALLOW FILTERING` to scan an entire table during an HTTP request.
 
-## 17. Runbook khi phát hiện bộ đếm bị lệch
+## 17. Runbook When Counter Drift Is Detected
 
-### 17.1. Khoanh vùng trước khi sửa
+### 17.1. Isolate Before Fixing
 
-1. Xác định table, `page_id`, bucket, shard (nếu có) và mốc thời gian.
-2. Kiểm tra có thay đổi gần đây ở gateway/Spring Retry/driver/broker không.
-3. Đối chiếu số request IDs và event IDs với số mutation quan sát được.
-4. Kiểm tra timeout sau khi CQL được gửi và sự cố coordinator/network.
-5. Kiểm tra RF, local DC, read CL để loại trừ lag.
-6. Tìm hot partitions và số attempt tăng bất thường.
-7. Nếu có event log, tính tổng event unique theo đúng phạm vi.
-8. Tắt nguồn phát retry không an toàn trước khi sửa dữ liệu.
+1. Identify the table, `page_id`, bucket, shard (if any), and time window.
+2. Check for recent changes in gateways, Spring Retry, driver config, or brokers.
+3. Compare request IDs and event IDs against observed mutation counts.
+4. Inspect post-send CQL timeouts and coordinator/network incidents.
+5. Check RF, local DC, and read CL to rule out replication lag.
+6. Look for hot partitions and abnormal attempt spikes.
+7. If an event log exists, sum unique events within the exact scope.
+8. Stop the unsafe retry source before fixing data.
 
-### 17.2. Không trừ ngược một cách mù quáng
+### 17.2. Do Not Blindly Subtract Back
 
-Giả sử counter là 1.002 nhưng tổng đối soát là 1.000:
+Suppose the counter reads 1,002 while the reconciled total is 1,000:
 
 ~~~sql
 UPDATE metrics.page_views_by_day
@@ -1067,127 +1067,127 @@ SET views = views - 2
 WHERE page_id = ? AND day_bucket = ?;
 ~~~
 
-Phép trừ này **cũng không idempotent**. Nếu response mất rồi operator thực thi lại, counter có thể xuống 998, thậm chí nguồn vẫn có writer tiếp tục tăng. Không đặt một script “sửa drift” tự retry như thể `views - 2` là gán lại giá trị.
+This subtraction **is also non-idempotent**. If the response drops and an operator runs it again, the counter can drop to 998, while active writers may still be incrementing. Never schedule a self-retrying "drift-fix" script as if `views - 2` were reassigning a value.
 
-Hướng phục hồi đáng tin cậy khi yêu cầu exact: xây lại **projection tuyệt đối `bigint`** từ nguồn event theo generation và công bố thời điểm snapshot. Nếu buộc phải điều chỉnh counter native, cần runbook với kiểm soát writer, theo dõi outcome, thử trên staging và kế hoạch rollback/đối soát.
+The reliable recovery approach when exactness is required: rebuild a **regular `bigint` absolute projection** from the event source by generation and publish the snapshot timestamp. If a native counter must be adjusted manually, follow a runbook controlling writers, tracking outcomes, validating in staging, and planning rollback/reconciliation.
 
-### 17.3. Retention/reset cần hiểu hệ phân tán
+### 17.3. Retention/Reset Requires Distributed Awareness
 
-Xóa row counter không xóa lịch sử event, cũng không làm broker ngừng redeliver. Việc reset hoặc xóa counter có thể có hệ quả tombstone/replication/repair và cạnh tranh với writer đang chạy. Không dùng reset thủ công trên production để “đưa counter về 0” nếu chưa hiểu lifecycle của counter trong phiên bản Cassandra đang dùng.
+Deleting a counter row does not erase event history, nor does it stop a broker from redelivering. Resetting or deleting counters introduces tombstone/replication/repair effects and races with active writers. Never run manual resets in production to "zero out a counter" without understanding counter lifecycle behavior in your Cassandra version.
 
-## 18. Những ngộ nhận thường gặp
+## 18. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Gửi lại `views + 1` không đổi dữ liệu vì câu CQL giống nhau.” | Mỗi lần thực thi có thể cộng thêm một. |
-| “Prepared statement chống duplicate.” | Prepare chỉ chuẩn bị query/bind types. |
-| “LOCAL_QUORUM bảo đảm exactly-once.” | CL không lưu ID của event. |
-| “Timeout nghĩa là chưa tăng.” | Kết quả có thể đã áp dụng. |
-| “Đọc lại giá trị tổng biết được event đã tính chưa.” | Tổng không chỉ ra nguồn của mỗi delta. |
-| “`setIdempotent(true)` làm phép cộng an toàn.” | Flag chỉ mô tả semantics, không sửa chúng. |
-| “Tắt retry driver là hết nguy cơ.” | HTTP, Spring, broker và người vận hành có thể phát lại. |
-| “COUNTER BATCH là transaction chống lặp.” | Retry batch vẫn có thể gây thêm hiệu ứng. |
-| “Marker IF NOT EXISTS rồi counter += 1 là atomic.” | Crash giữa hai mutation gây thiếu count. |
-| “Counter rồi marker cũng đủ.” | Crash giữa hai mutation gây thừa count. |
-| “`@Version` biến counter thành conditional update.” | Counter không có LWT trực tiếp như bigint thường. |
-| “`save(entity)` reset counter được.” | Counter dùng toán tử cộng/trừ, không gán tùy ý. |
-| “Sharding giải quyết duplicate.” | Chỉ giúp phân phối tải, vẫn có thể double count. |
-| “Total gán tuyệt đối không cần version.” | Job cũ có thể ghi đè snapshot mới. |
-| “Counter phù hợp enforce tồn kho không âm.” | Cần CAS/coordination có điều kiện phù hợp. |
-| “Sửa lệch bằng `views - 2` rồi retry an toàn.” | Phép trừ cũng không lũy đẳng. |
+| "Resending `views + 1` doesn't change data because the CQL is identical." | Each execution can increment by one more. |
+| "Prepared statements prevent duplicates." | Preparing only compiles the query shape and bind types. |
+| "LOCAL_QUORUM guarantees exactly-once." | CL does not track event IDs. |
+| "A timeout means it did not increment." | The mutation may already have applied. |
+| "Re-reading the total tells whether the event was counted." | A sum does not reveal which deltas contributed to it. |
+| "`setIdempotent(true)` makes addition safe." | The flag describes semantics; it does not change them. |
+| "Disabling driver retries removes all risk." | HTTP, Spring, brokers, and operators can still replay. |
+| "`COUNTER BATCH` is a deduplicating transaction." | Retrying a batch can still reapply effects. |
+| "Marker IF NOT EXISTS then counter += 1 is atomic." | Crashing between the two mutations undercounts. |
+| "Counter first then marker is enough." | Crashing between the two mutations double-counts. |
+| "`@Version` turns counters into conditional updates." | Counters lack direct LWT like regular `bigint`. |
+| "`save(entity)` can reset a counter." | Counters use add/subtract operators, not arbitrary assignment. |
+| "Sharding solves duplicates." | It only distributes load; double-counting still happens. |
+| "Absolute totals don't need versions." | Older jobs can overwrite newer snapshots. |
+| "Counters suit enforcing non-negative inventory." | Appropriate CAS/conditional coordination is needed. |
+| "Fixing drift with `views - 2` is safe to retry." | Subtraction is also non-idempotent. |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Vì sao `views = views + 1` không lũy đẳng?
+**Question 1.** Why is `views = views + 1` non-idempotent?
 
-*Đáp án:* Gửi hai lần có thể tăng hai, còn một lần tăng một.
+*Answer:* Executing it twice can increment by two, whereas executing once increments by one.
 
-**Câu 2.** Sau timeout, service có thể chắc chắn counter chưa tăng không?
+**Question 2.** After a timeout, can the service be certain the counter did not increment?
 
-*Đáp án:* Không; request có thể đã áp dụng nhưng response mất.
+*Answer:* No; the request may have applied while the response was lost.
 
-**Câu 3.** `setIdempotent(false)` bảo vệ được điều gì?
+**Question 3.** What does `setIdempotent(false)` protect against?
 
-*Gợi ý:* Không để policy driver coi phép cộng là an toàn cho attempt bổ sung, nhưng không chặn retry tầng khác.
+*Hint:* Prevents driver policies from treating the addition as safe for extra attempts, though it does not stop retries at other layers.
 
-**Câu 4.** Vì sao `LOCAL_QUORUM` không khử trùng?
+**Question 4.** Why doesn't `LOCAL_QUORUM` deduplicate?
 
-*Gợi ý:* Không có event ID hoặc deduplication logic.
+*Hint:* It has no event IDs or deduplication logic.
 
-**Câu 5.** Ghi marker trước rồi cộng có rủi ro gì?
+**Question 5.** What is the risk of writing a marker first and incrementing afterwards?
 
-*Gợi ý:* Crash giữa hai bước gây thiếu count.
+*Hint:* Crashing between the two steps causes an undercount.
 
-**Câu 6.** Cộng trước rồi lưu marker gây rủi ro gì?
+**Question 6.** What is the risk of incrementing first and saving a marker afterwards?
 
-*Gợi ý:* Crash giữa hai bước gây double count khi retry.
+*Hint:* Crashing between the two steps causes a double-count on retry.
 
-**Câu 7.** `COUNTER BATCH` có exactly-once khi gửi lại không?
+**Question 7.** Is `COUNTER BATCH` exactly-once when resent?
 
-*Đáp án:* Không.
+*Answer:* No.
 
-**Câu 8.** Vì sao cần immutable events nếu muốn báo cáo theo event chính xác?
+**Question 8.** Why are immutable events needed for accurate event-based reporting?
 
-*Gợi ý:* Có thể dedup theo ID và dựng lại total.
+*Hint:* Allows deduplication by ID and rebuilding totals.
 
-**Câu 9.** Sharding counter có chống event trùng không?
+**Question 9.** Does sharding counters prevent duplicate events?
 
-*Đáp án:* Không; chỉ phân phối tải.
+*Answer:* No; it only distributes load.
 
-**Câu 10.** Vì sao total bigint có thể bị ghi lùi?
+**Question 10.** Why can a `bigint` total regress?
 
-*Gợi ý:* Projector snapshot cũ ghi sau snapshot mới nếu thiếu CAS/generation.
+*Hint:* An older snapshot projector can write after a newer snapshot without CAS/generation checks.
 
-**Câu 11.** Muốn bảo vệ tồn kho không âm nên chọn gì?
+**Question 11.** What should you choose to protect non-negative inventory?
 
-*Gợi ý:* Bigint + LWT/CAS hoặc công cụ transactional phù hợp.
+*Hint:* `bigint` + LWT/CAS or an appropriate transactional tool.
 
-**Câu 12.** Vì sao broker commit offset sau counter update chưa đủ?
+**Question 12.** Why isn't committing the broker offset after a counter update sufficient?
 
-*Gợi ý:* Consumer crash trước ack làm broker phát lại.
+*Hint:* A consumer crash before ack causes the broker to redeliver.
 
-**Câu 13.** Thử nghiệm nào phát hiện unknown outcome?
+**Question 13.** What test uncovers unknown-outcome handling?
 
-*Gợi ý:* Server áp dụng mutation rồi cố tình làm mất response.
+*Hint:* Server applies the mutation and intentionally drops the response.
 
-**Câu 14.** `views = views - 2` có an toàn để retry không?
+**Question 14.** Is `views = views - 2` safe to retry?
 
-*Đáp án:* Không, phép trừ không lũy đẳng.
+*Answer:* No, subtraction is also non-idempotent.
 
-## 20. Checklist production
+## 20. Production Checklist
 
-- **Mô hình:** Chọn native counter chỉ khi business chấp nhận semantic của counter.
-- **Schema:** Chỉ counter columns ngoài primary key; partition/bucket theo access pattern.
-- **CQL:** Dùng increment/decrement, không giả định reset bằng gán, TTL hay LWT trực tiếp.
-- **Driver:** Prepare/bind đúng type; `setIdempotent(false)` cho counter mutation.
-- **Retries:** Rà soát client, gateway, Spring, Java Driver, broker, scheduler và manual replay.
-- **Unknown outcome:** Timeout không chứng minh chưa ghi; có hợp đồng lỗi/đối soát.
-- **CL/RF:** Chọn consistency cho SLA/visibility, không xem nó là event dedup.
-- **Nguồn sự thật:** Nếu cần exact, có event ID, primary key ổn định, lưu nguồn bất biến.
-- **Atomicity:** Không coi marker + counter là transaction đơn.
-- **Derived total:** Dùng absolute total và generation/CAS hoặc writer ordering.
-- **Invariant:** Đối với quota/inventory, dùng bảng thường và conditional protocol thích hợp.
-- **Hot key:** Giám sát per-partition QPS, p95/p99; sharding giúp tải, không giúp dedup.
-- **Retention:** Bucket theo timezone nhất quán, có chính sách xóa/đối soát.
-- **Observability:** Log request ID theo chính sách, metrics timeout/retry/drift/checkpoint.
-- **Testing:** Before-apply, after-apply response loss, broker redelivery, duplicate IDs, crash giữa hai writes.
-- **Vận hành:** Dừng nguồn duplicate trước, không trừ ngược mù khi counter lệch.
-- **QA:** Đây là STEP_4 tạo knowledge; chưa chạy vòng Content QA chuyên môn STEP_6.
+- **Model:** Choose native counters only when the business accepts counter semantics.
+- **Schema:** Only counter columns outside the primary key; partition/bucket by access pattern.
+- **CQL:** Use increment/decrement; never assume resets by assignment, TTL, or direct LWT.
+- **Driver:** Prepare/bind proper types; set `setIdempotent(false)` on counter mutations.
+- **Retries:** Audit client, gateway, Spring, Java Driver, broker, scheduler, and manual replays.
+- **Unknown outcomes:** Timeouts do not prove a write did not occur; define error/reconciliation contracts.
+- **CL/RF:** Choose consistency for SLAs/visibility, never treating it as event dedup.
+- **Source of truth:** When exactness is required, keep event IDs, stable primary keys, and an immutable source.
+- **Atomicity:** Do not treat marker + counter as a single transaction.
+- **Derived totals:** Use absolute totals with generation/CAS or writer ordering.
+- **Invariants:** For quotas/inventory, use regular tables and suitable conditional protocols.
+- **Hot keys:** Monitor per-partition QPS and p95/p99; sharding helps load, not dedup.
+- **Retention:** Bucket by consistent timezone, with deletion/reconciliation policies.
+- **Observability:** Log request IDs per policy; track timeout/retry/drift/checkpoint metrics.
+- **Testing:** Before-apply, after-apply response loss, broker redelivery, duplicate IDs, mid-write crashes.
+- **Operations:** Stop the duplicate source first; never blindly subtract back on counter drift.
+- **QA:** This is STEP_4 knowledge authoring; the specialized STEP_6 Content QA pass has not been run yet.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Types](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html): kiểu `counter` và ràng buộc bảng.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): `UPDATE`, phép cộng/trừ counter, batch và conditional CQL.
-- [Apache Cassandra — Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/): replication, ghi phân tán và consistency.
-- [Apache Cassandra Java Driver](https://apache.github.io/cassandra-java-driver/): `BoundStatement`, idempotency, retries và execution profiles.
-- [Spring Data Cassandra Reference](https://docs.spring.io/spring-data/cassandra/reference/): `CqlSession`, repository, `CassandraTemplate`, LWT và entity mapping.
-- [Spring Retry Reference](https://docs.spring.io/spring-retry/docs/current/apidocs/): đánh giá semantic của thao tác trước khi áp tự động retry.
+- [Apache Cassandra — CQL Types](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html): the `counter` type and table constraints.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): `UPDATE`, counter add/subtract, batches, and conditional CQL.
+- [Apache Cassandra — Architecture](https://cassandra.apache.org/doc/latest/cassandra/architecture/): replication, distributed writes, and consistency.
+- [Apache Cassandra Java Driver](https://apache.github.io/cassandra-java-driver/): `BoundStatement`, idempotency, retries, and execution profiles.
+- [Spring Data Cassandra Reference](https://docs.spring.io/spring-data/cassandra/reference/): `CqlSession`, repositories, `CassandraTemplate`, LWT, and entity mapping.
+- [Spring Retry Reference](https://docs.spring.io/spring-retry/docs/current/apidocs/): evaluating operation semantics before applying automatic retries.
 
-## Kết luận
+## Conclusion
 
-**Cassandra counter increment/decrement không lũy đẳng.** Nếu `views = views + 1` được áp dụng hai lần, số đếm có thể tăng hai lần; nếu response của lần đầu mất, client thường không biết kết quả cuối và một retry mù có thể đếm đôi. `PreparedStatement`, `LOCAL_QUORUM`, `setTimeout` và `setIdempotent(false)` có vai trò riêng nhưng không thể tạo bảo đảm exactly-once cho một event nghiệp vụ.
+**Cassandra counter increments/decrements are non-idempotent.** If `views = views + 1` applies twice, the count can rise by two; if the first response is lost, the client typically cannot tell the final outcome and a blind retry can double-count. `PreparedStatement`, `LOCAL_QUORUM`, `setTimeout`, and `setIdempotent(false)` each play a role, yet cannot create an exactly-once guarantee for a business event.
 
-Trong **SPRING_DATA_CASSANDRA**, hãy sử dụng counter native cho số liệu chấp nhận sai lệch và kiểm soát retry ở mọi tầng. Khi cần tổng chính xác và truy vết được, lưu nguồn event bất biến có ID ổn định, xử lý trùng tại nguồn, tổng hợp thành giá trị tuyệt đối có version và khả năng replay/reconcile. Nếu cần invariant như tồn kho không âm, chọn bảng `bigint` với CAS/LWT hoặc cơ chế giao dịch phù hợp. Chỉ kết hợp đúng access pattern, partition key, consistency, paging, quan sát tải và thử nghiệm sự cố thực tế mới giúp hệ thống Cassandra phân tán đếm một cách đáng tin cậy.
+In **SPRING_DATA_CASSANDRA**, use native counters for metrics that tolerate drift and control retries at every layer. When exact, auditable totals are needed, persist an immutable event source with stable IDs, deduplicate at the source, aggregate into versioned absolute totals, and support replay/reconciliation. For invariants like non-negative inventory, choose a `bigint` table with CAS/LWT or an appropriate transactional mechanism. Only combining the right access patterns, partition keys, consistency, paging, load observability, and real failure testing lets a distributed Cassandra system count reliably.
 
 
 

@@ -1,36 +1,36 @@
-# Kiểm tra khả năng native của đăng ký bằng annotation hoặc bằng mã
+# Verifying Native Support for Annotation-Based and Programmatic Registration
 
-Spring Shell hỗ trợ hai cách khai báo command: dùng annotation trên method của Spring bean hoặc tạo command object bằng code rồi đăng ký thành bean. Cả hai cách đều có thể được đưa vào GraalVM Native Image khi cấu trúc ứng dụng được Spring AOT nhận biết ở thời điểm build. Điểm cần kiểm tra là command có được phát hiện trước khi đóng gói, các thao tác reflection/resource có đủ runtime hints và binary native có thực thi được cả hai loại command hay không.
+Spring Shell supports two ways to declare commands: annotating methods on a Spring bean or constructing command objects in code and registering them as beans. Both approaches can be included in a GraalVM Native Image when the application structure is visible to Spring AOT at build time. What needs verification is whether commands are discovered before packaging, whether reflection/resource operations have sufficient runtime hints, and whether the native binary executes both types of commands properly.
 
-Bài viết dùng Spring Shell 4.x làm mốc API. Trọng tâm là kiểm tra khả năng native của command registration, phân biệt đăng ký tĩnh với đăng ký động, xây dựng AOT/native executable, bổ sung hints khi thật sự cần và kiểm tra kết quả trên binary. API của Spring Shell 3.x có khác biệt về package và annotation; không trộn ví dụ giữa hai major version.
+This article uses Spring Shell 4.x as the API baseline. The focus is on verifying native compatibility of command registration, distinguishing static from dynamic registration, building AOT/native executables, adding hints only when truly needed, and verifying behavior on the binary. Spring Shell 3.x APIs differ in packages and annotations; do not mix examples across the two major versions.
 
-## 1. “Native” có hai nghĩa cần phân biệt
+## 1. "Native" Has Two Distinct Meanings
 
-Trong tài liệu Spring Shell, từ native có thể xuất hiện ở hai ngữ cảnh:
+In Spring Shell documentation, the word "native" can appear in two contexts:
 
-| Khái niệm | Ý nghĩa | Kết quả |
+| Concept | Meaning | Outcome |
 |---|---|---|
-| GraalVM Native Image | Spring AOT chuẩn bị application context khi build, sau đó GraalVM biên dịch thành executable theo hệ điều hành/kiến trúc đích | File thực thi chạy trực tiếp, không cần JVM riêng |
-| JLine native terminal provider | JLine dùng thư viện native hoặc Foreign Function & Memory API để giao tiếp với terminal | Chọn cách truy cập terminal, không tự biến ứng dụng thành GraalVM executable |
+| GraalVM Native Image | Spring AOT prepares the application context at build time, then GraalVM compiles it into an executable for the target OS/architecture | Standalone executable running directly without a separate JVM |
+| JLine native terminal provider | JLine uses native libraries or the Foreign Function & Memory API to communicate with the terminal | Selects how the terminal is accessed; does not turn the app into a GraalVM executable |
 
-Ví dụ, chọn starter JLine `jansi`, `jni`, `jna` hoặc `ffm` liên quan đến terminal provider. Biên dịch Spring Shell thành GraalVM Native Image là một bước đóng gói khác. Một ứng dụng có thể dùng JLine native provider nhưng vẫn chạy trên JVM; ngược lại, native executable cũng cần kiểm tra provider terminal phù hợp với môi trường triển khai.
+For instance, selecting a JLine starter such as `jansi`, `jni`, `jna`, or `ffm` concerns the terminal provider. Compiling Spring Shell into a GraalVM Native Image is a separate packaging step. An application can use a JLine native provider while still running on the JVM; conversely, a native executable also needs an appropriate terminal provider verified for the target environment.
 
-## 2. Hai mô hình đăng ký command của Spring Shell 4
+## 2. Two Command Registration Models in Spring Shell 4
 
-Spring Shell 4 hỗ trợ hai mô hình:
+Spring Shell 4 supports two models:
 
-| Mô hình | Cách định nghĩa | Thành phần được Spring đăng ký |
+| Model | How It Is Defined | Component Registered by Spring |
 |---|---|---|
-| Annotation-based | `@Command` trên method của một Spring bean | Method command được adapter của Spring Shell phát hiện và chuyển thành command |
-| Programmatic | Tạo `Command` bằng `Command.builder()` hoặc `AbstractCommand`, sau đó khai báo thành `@Bean` | Command object được đưa vào application context |
+| Annotation-based | `@Command` on a method of a Spring bean | Command method discovered by Spring Shell's adapter and turned into a command |
+| Programmatic | Construct a `Command` via `Command.builder()` or `AbstractCommand`, then declare it as a `@Bean` | `Command` object added to the application context |
 
-Sau khi khởi tạo context, `CommandRegistry` chứa các command được khai báo trong application context. Registry cũng có API `registerCommand()` và `unregisterCommand()` để thay đổi danh sách command khi ứng dụng đang chạy.
+After context initialization, `CommandRegistry` holds the commands declared in the application context. The registry also provides `registerCommand()` and `unregisterCommand()` APIs to modify the command list while the application is running.
 
-Trong GraalVM Native Image, điểm quan trọng là classpath và bean graph được xác định khi build. Vì vậy, command được khai báo tĩnh trong cấu hình Spring là mô hình dễ kiểm tra AOT nhất. Một registry có thể thay đổi danh sách command ở runtime, nhưng việc đó không làm cho class mới hoặc plugin JAR bên ngoài tự xuất hiện trong native executable.
+In GraalVM Native Image, the key point is that the classpath and bean graph are fixed at build time. Therefore, statically declaring commands in Spring configuration is the easiest model to verify under AOT. A registry can mutate its command list at runtime, but doing so cannot magically make new classes or external plugin JARs appear inside a native executable.
 
-## 3. Đăng ký bằng annotation
+## 3. Annotation-Based Registration
 
-Trong Spring Shell 4.x, `@Command` đánh dấu một method là command. Class chứa method phải là Spring bean, thường được đánh dấu `@Component` và nằm trong vùng component scan.
+In Spring Shell 4.x, `@Command` marks a method as a command. The enclosing class must be a Spring bean, typically annotated with `@Component` and within the component scan scope.
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -47,9 +47,9 @@ public class DiagnosticCommands {
 }
 ```
 
-Trong ứng dụng Spring Boot dùng Spring Shell starter, auto-configuration sẽ đăng ký command target phù hợp. Class command vẫn phải được component scan tìm thấy. Nếu package chứa class bị loại khỏi component scan, method `@Command` sẽ không xuất hiện trong shell.
+In a Spring Boot application using the Spring Shell starter, auto-configuration registers suitable command targets. The command class still must be discovered by component scanning. If the package containing the class is excluded from component scanning, `@Command` methods will not appear in the shell.
 
-Với ứng dụng Spring không dùng Spring Boot auto-configuration, có thể bật các class command bằng `@EnableCommand`:
+For Spring applications not using Spring Boot auto-configuration, command classes can be enabled via `@EnableCommand`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -61,24 +61,24 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Không cần thêm `@EnableCommand` chỉ để lặp lại cơ chế auto-configuration trong ứng dụng Spring Boot. Hãy chọn một cấu hình đăng ký đúng với kiểu khởi tạo ứng dụng.
+Do not add `@EnableCommand` merely to duplicate auto-configuration in a Spring Boot application. Choose the registration setup matching how your application boots.
 
-### Vì sao annotation command có thể tham gia AOT?
+### Why Can Annotation Commands Participate in AOT?
 
-Trong API Spring Shell 4.0.x, annotation `@Command` được gắn `@Reflective`. Spring Framework dùng metadata này để nhận biết method cần được gọi qua reflection và tạo invocation hint trong quá trình AOT. Cơ chế này hỗ trợ native image mà không cần người dùng tự viết reflection hint cho mọi method `@Command`.
+In the Spring Shell 4.0.x API, the `@Command` annotation is meta-annotated with `@Reflective`. Spring Framework uses this metadata to recognize methods invoked via reflection and generate invocation hints during AOT processing. This mechanism supports native images without requiring users to hand-write reflection hints for every `@Command` method.
 
-Điều kiện để cơ chế đó có tác dụng:
+Conditions for this mechanism to take effect:
 
-1. Class command là Spring bean và được đưa vào application context.
-2. Method có `@Command` được Spring Shell nhận diện.
-3. Class không bị loại khỏi component scan hoặc cấu hình `@EnableCommand`.
-4. AOT được chạy trên đúng cấu hình và profile dùng để tạo native image.
+1. The command class is a Spring bean included in the application context.
+2. The `@Command`-annotated method is recognized by Spring Shell.
+3. The class is not excluded from component scanning or `@EnableCommand` configuration.
+4. AOT runs against the exact configuration and profile used to build the native image.
 
-`@Reflective` không có nghĩa mọi class, method hoặc thư viện mà command sử dụng đều tự động được đưa vào native image. Reflection tùy ý, resource được nạp theo tên động hoặc proxy do ứng dụng tự tạo vẫn có thể cần hint riêng.
+`@Reflective` does not mean every class, method, or library used inside a command is automatically included in the native image. Arbitrary reflection, dynamically named resources, or application-created proxies may still require explicit hints.
 
-## 4. Đăng ký bằng code qua Command bean
+## 4. Programmatic Registration via Command Beans
 
-Mô hình programmatic tạo một object `Command` bằng builder. Đây là một bean thông thường trong application context:
+The programmatic model builds a `Command` object using a builder. This is an ordinary bean in the application context:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -99,9 +99,9 @@ public class ProgrammaticCommandConfiguration {
 }
 ```
 
-`Command.builder()` tạo command với tên, mô tả và logic thực thi. Command object được khai báo bằng `@Bean`, nên Spring AOT có thể xử lý cấu hình này cùng application context. Logic `execute` là lời gọi trực tiếp đến code đã được biên dịch; không cần reflection chỉ để gọi lambda này.
+`Command.builder()` constructs a command with a name, description, and execution logic. Because the `Command` object is declared as a `@Bean`, Spring AOT can process this configuration alongside the application context. The `execute` logic is a direct call into compiled code; reflection is not needed merely to invoke that lambda.
 
-Có thể dùng `AbstractCommand` khi cần kiểm soát `ExitStatus`, help hoặc logic thực thi phức tạp hơn:
+You can use `AbstractCommand` when finer control over `ExitStatus`, help, or complex execution logic is required:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -128,56 +128,56 @@ public class AdvancedCommandConfiguration {
 }
 ```
 
-Đặt command thành bean ngay trong cấu hình Spring. Tránh tạo command trong một callback runtime không được AOT nhận biết hoặc đăng ký bean bằng `registerSingleton()` sau khi context đã khởi động. Với cấu hình phức tạp, hãy khai báo factory method/bean definition có kiểu cụ thể để AOT có thể phân tích.
+Declare commands as beans directly in Spring configuration. Avoid creating commands in runtime callbacks invisible to AOT or registering beans via `registerSingleton()` after the context has started. For complex configurations, declare concretely typed factory methods/bean definitions so AOT can analyze them.
 
-## 5. CommandRegistry và giới hạn của đăng ký động
+## 5. CommandRegistry and Limitations of Dynamic Registration
 
-`CommandRegistry` là danh mục command mà shell sử dụng để parse, hoàn thành và thực thi lệnh. Spring Shell tự nạp các command bean từ application context. Registry cũng cung cấp:
+`CommandRegistry` is the command catalog used by the shell to parse, complete, and execute commands. Spring Shell automatically loads command beans from the application context. The registry also exposes:
 
-- `getCommandByName(name)` để tìm command.
-- `getCommands()` để lấy danh sách command.
-- `registerCommand(command)` để thêm command object.
-- `unregisterCommand(command)` để gỡ command object.
+- `getCommandByName(name)` to look up a command.
+- `getCommands()` to retrieve all registered commands.
+- `registerCommand(command)` to add a command object.
+- `unregisterCommand(command)` to remove a command object.
 
-Có thể dùng đăng ký động để bật/tắt một command đã có trong binary, chẳng hạn command chỉ được mở sau khi người dùng kết nối tới một hệ thống khác. Nhưng phải phân biệt hai thao tác:
+Dynamic registration can be used to enable or disable a command already compiled into the binary—for instance, unlocking a command only after the user connects to a remote system. However, distinguish two operations:
 
-| Thao tác | Native Image |
+| Operation | Native Image |
 |---|---|
-| Đăng ký command bean được khai báo tĩnh trong `@Configuration` | Phù hợp với AOT |
-| Đăng ký một `Command` object có implementation đã được biên dịch và tham chiếu trong ứng dụng | Có thể dùng ở runtime; cần kiểm tra đường code và test native |
-| Nạp class command từ JAR plugin mới sau khi native executable đã build | Không phải mô hình native image thông thường; classpath đã cố định lúc build |
-| Quét classpath tùy ý để tìm class command ở runtime | Không thể dựa vào classpath scanning runtime như JVM thông thường |
-| Tạo bean bằng callback tùy ý hoặc `registerSingleton()` sau khi context chạy | Không được AOT xử lý đầy đủ như bean definition tĩnh |
+| Registering command beans statically declared in `@Configuration` | AOT-friendly |
+| Registering a `Command` object whose implementation is already compiled and referenced in the app | Usable at runtime; requires verifying code paths and native testing |
+| Loading command classes from a new plugin JAR after the native executable is built | Not supported by standard native image model; classpath is fixed at build time |
+| Arbitrarily scanning the classpath for command classes at runtime | Cannot rely on runtime classpath scanning as on a standard JVM |
+| Creating beans via arbitrary callbacks or `registerSingleton()` after context startup | Not fully processed by AOT like static bean definitions |
 
-GraalVM dùng giả định closed-world: code và classpath phải được biết khi build. Nếu cần plugin, hãy đóng gói các plugin đã biết vào artifact và đăng ký chúng bằng bean definition có thể được AOT xử lý; nếu cần nạp plugin thực sự từ bên ngoài sau khi triển khai, JVM thường phù hợp hơn.
+GraalVM operates under a closed-world assumption: code and classpath must be known at build time. If plugins are needed, package known plugins into the artifact and register them with AOT-processable bean definitions; if true post-deployment external plugin loading is required, the JVM is generally a better fit.
 
-### Profile và điều kiện tạo bean
+### Profiles and Bean Creation Conditions
 
-Các quyết định ảnh hưởng đến việc bean nào tồn tại được thực hiện ở build-time khi AOT. `@Profile` và các điều kiện như `@ConditionalOnProperty` có giới hạn: profile/condition được dùng để tạo AOT assets phải khớp môi trường native runtime. Không dựa vào việc đổi profile lúc chạy để tạo thêm command bean chưa được đưa vào native image.
+Decisions determining which beans exist happen at build time during AOT. `@Profile` and conditions like `@ConditionalOnProperty` have a constraint: the profiles/conditions used to generate AOT assets must match the native runtime environment. Do not rely on switching profiles at runtime to instantiate new command beans omitted from the native image.
 
-Nếu command cần thay đổi trạng thái sẵn sàng theo kết nối hoặc quyền, hãy cân nhắc `AvailabilityProvider` hoặc logic availability trên command thay vì tạo class command mới theo profile runtime.
+If a command's availability needs to change based on connections or permissions, consider `AvailabilityProvider` or command-level availability logic rather than creating new command classes per runtime profile.
 
-## 6. Spring Shell cung cấp native configuration nào?
+## 6. What Native Configuration Does Spring Shell Provide?
 
-Spring Shell xây dựng native support trên Spring Framework AOT và Spring Boot Native Image. Spring Shell cung cấp GraalVM configuration/hints cho các thành phần của chính framework. Điều này giảm nhu cầu khai báo thủ công các reflection/resource hints cho phần tích hợp đã được Spring Shell hỗ trợ.
+Spring Shell builds native support on Spring Framework AOT and Spring Boot Native Image. Spring Shell ships GraalVM configuration/hints for its own framework components. This reduces the need to manually declare reflection/resource hints for integrations already supported by Spring Shell.
 
-Tuy nhiên, ứng dụng có thể còn thư viện bên thứ ba hoặc logic riêng dùng:
+However, an application may still include third-party libraries or custom code that use:
 
-- Reflection để gọi method/constructor theo tên.
-- Resource được nạp bằng đường dẫn tạo động.
-- Java serialization hoặc JSON binding mà AOT không suy ra được.
-- JDK dynamic proxy hoặc JNI.
-- Plugin/driver cần file cấu hình native riêng.
+- Reflection to invoke methods/constructors by name.
+- Resources loaded via dynamically constructed paths.
+- Java serialization or JSON binding that AOT cannot infer.
+- JDK dynamic proxies or JNI.
+- Plugins/drivers requiring dedicated native configuration files.
 
-Spring Boot khuyến nghị dùng GraalVM Reachability Metadata Repository cho thư viện bên thứ ba chưa cung cấp đủ metadata. Native build có thể thành công nhưng một nhánh command chưa được chạy thử vẫn có thể lỗi khi thực thi do thiếu hint hoặc resource.
+Spring Boot recommends using the GraalVM Reachability Metadata Repository for third-party libraries that do not yet bundle complete metadata. A native build may succeed while an untested command branch still fails at runtime due to missing hints or resources.
 
-## 7. Cấu hình build GraalVM Native Image
+## 7. Configuring the GraalVM Native Image Build
 
-Để tạo native executable, cần GraalVM distribution có Native Image compiler hoặc build bằng Cloud Native Buildpacks. Phiên bản JDK/GraalVM phải tương thích với phiên bản Spring Boot, Spring Framework, Spring Shell và Native Build Tools của dự án. Không lấy version plugin từ một bài hướng dẫn cũ rồi ghép tùy ý với dependency hiện tại.
+To produce a native executable, you need a GraalVM distribution with the Native Image compiler or to build using Cloud Native Buildpacks. The JDK/GraalVM version must be compatible with your project's Spring Boot, Spring Framework, Spring Shell, and Native Build Tools versions. Do not grab plugin versions from outdated tutorials and mix them arbitrarily with current dependencies.
 
 ### Maven
 
-Nếu dùng `spring-boot-starter-parent`, parent quản lý native profile và version của Native Build Tools. Thêm plugin:
+If using `spring-boot-starter-parent`, the parent manages the `native` profile and Native Build Tools version. Add the plugin:
 
 ```xml
 <build>
@@ -190,17 +190,17 @@ Nếu dùng `spring-boot-starter-parent`, parent quản lý native profile và v
 </build>
 ```
 
-Khi cần tải metadata cho thư viện bên thứ ba, bật Reachability Metadata Repository trong cấu hình plugin theo hướng dẫn của Spring Boot/Spring Shell version đang dùng. Sau đó build:
+When metadata is needed for third-party libraries, enable the Reachability Metadata Repository in the plugin configuration following the instructions for your Spring Boot/Spring Shell version. Then build:
 
 ```bash
 ./mvnw -Pnative native:compile
 ```
 
-Native executable được tạo trong thư mục `target`. Nếu không dùng `spring-boot-starter-parent`, phải cấu hình các bước `process-aot` và `add-reachability-metadata` tương ứng; chỉ thêm native plugin không bảo đảm Spring AOT đã chạy.
+The native executable is generated under `target`. If not using `spring-boot-starter-parent`, you must configure the `process-aot` and `add-reachability-metadata` steps accordingly; adding the native plugin alone does not guarantee Spring AOT ran.
 
 ### Gradle
 
-Áp dụng Native Build Tools plugin với version tương thích do dự án quản lý:
+Apply the Native Build Tools plugin with a compatible version managed by the project:
 
 ```groovy
 plugins {
@@ -215,17 +215,17 @@ graalvmNative {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew nativeCompile
 ```
 
-Native executable được tạo trong `build/native/nativeCompile`. Spring Boot Gradle plugin cấu hình AOT tasks khi Native Image plugin được áp dụng.
+The native executable is generated in `build/native/nativeCompile`. The Spring Boot Gradle plugin configures AOT tasks when the Native Image plugin is applied.
 
-### Native container image
+### Native Container Image
 
-Nếu muốn phát hành container chứa native executable, có thể dùng Cloud Native Buildpacks:
+To distribute a container holding the native executable, you can use Cloud Native Buildpacks:
 
 ```bash
 # Maven
@@ -235,13 +235,13 @@ Nếu muốn phát hành container chứa native executable, có thể dùng Clo
 ./gradlew bootBuildImage
 ```
 
-Buildpacks cần Docker daemon và tài nguyên build phù hợp. Binary/container native là platform-specific; build cho Linux x64 không tự tạo executable chạy trên Windows ARM64.
+Buildpacks require a Docker daemon and sufficient build resources. Native binaries/containers are platform-specific; building on Linux x64 does not produce an executable for Windows ARM64.
 
-## 8. Kiểm tra AOT trên JVM trước khi compile native
+## 8. Testing AOT on the JVM Before Native Compilation
 
-Native Image compilation mất thời gian. Có thể kiểm tra AOT-generated initialization trên JVM trước để phát hiện lỗi bean definition hoặc code generation sớm hơn.
+Native Image compilation takes time. You can test AOT-generated initialization on the JVM first to catch bean definition or code generation errors earlier.
 
-Với Maven, tạo AOT assets qua native profile rồi chạy JAR với `spring.aot.enabled=true`:
+With Maven, generate AOT assets via the `native` profile and run the JAR with `spring.aot.enabled=true`:
 
 ```bash
 ./mvnw -Pnative package
@@ -249,13 +249,13 @@ SPRING_SHELL_INTERACTIVE_ENABLED=false java -Dspring.aot.enabled=true -jar targe
 SPRING_SHELL_INTERACTIVE_ENABLED=false java -Dspring.aot.enabled=true -jar target/catalog-cli.jar diagnostic-programmatic
 ```
 
-Điều chỉnh tên JAR theo artifact thực tế. Spring Shell 4 mặc định bật interactive mode ngay cả khi có command-line arguments; để thực thi command được truyền từ process arguments, cần đặt `spring.shell.interactive.enabled=false`. Ví dụ trên dùng biến môi trường `SPRING_SHELL_INTERACTIVE_ENABLED=false`. Nếu command được gọi từ một REPL đang chạy, nhập tên command trực tiếp thay vì thay đổi runner mode.
+Adjust the JAR name to match your actual artifact. Spring Shell 4 enables interactive mode by default even when command-line arguments are present; to execute a command passed via process arguments, set `spring.shell.interactive.enabled=false`. The example above uses the `SPRING_SHELL_INTERACTIVE_ENABLED=false` environment variable. If invoking commands from a running REPL, type the command name directly instead of changing runner mode.
 
-Chạy ở chế độ AOT trên JVM giúp kiểm tra các bean và command đã được chuẩn bị lúc build. Nó chưa chứng minh executable native chạy được; vẫn cần build và chạy native binary.
+Running in AOT mode on the JVM verifies that beans and commands were prepared at build time. It does not prove the native executable runs; you still need to build and run the native binary.
 
-## 9. Kiểm tra cả hai mô hình trong CommandRegistry
+## 9. Verifying Both Models in CommandRegistry
 
-Trước khi build native, viết integration test xác nhận cả command annotation và command programmatic đều có trong registry:
+Before building natively, write an integration test confirming that both annotation-based and programmatic commands exist in the registry:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -281,20 +281,20 @@ class CommandRegistrationTests {
 }
 ```
 
-Test này xác nhận cấu hình Spring/JVM đã đăng ký đúng command. Nó không thay thế native build. Khi test dùng profile hoặc condition, bảo đảm test dùng cùng cấu hình được chọn khi chạy AOT.
+This test confirms that Spring/JVM configuration registered the commands properly. It does not replace a native build. When tests use profiles or conditions, ensure tests use the same configuration selected for AOT.
 
-## 10. Kiểm tra native executable theo từng command
+## 10. Verifying the Native Executable Command by Command
 
-Sau khi build, chạy binary trực tiếp và kiểm tra các command đã đăng ký:
+After building, run the binary directly and verify the registered commands:
 
 ```bash
-# Linux/macOS, tên executable minh họa
+# Linux/macOS, illustrative executable name
 SPRING_SHELL_INTERACTIVE_ENABLED=false ./target/catalog-cli --help
 SPRING_SHELL_INTERACTIVE_ENABLED=false ./target/catalog-cli diagnostic-annotation
 SPRING_SHELL_INTERACTIVE_ENABLED=false ./target/catalog-cli diagnostic-programmatic
 ```
 
-Với Gradle, executable nằm trong `build/native/nativeCompile`. Trên PowerShell, dùng đường dẫn và quoting phù hợp, ví dụ:
+With Gradle, the executable is in `build/native/nativeCompile`. In PowerShell, use appropriate paths and quoting, for example:
 
 ```powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
@@ -303,26 +303,26 @@ $env:SPRING_SHELL_INTERACTIVE_ENABLED = "false"
 & .\build\native\nativeCompile\catalog-cli.exe diagnostic-programmatic
 ```
 
-Ma trận kiểm tra nên có:
+Verification matrix to cover:
 
-| Kiểm tra | Annotation command | Programmatic command |
+| Check | Annotation Command | Programmatic Command |
 |---|---:|---:|
-| Xuất hiện trong help/list command | Có | Có |
-| Lookup trong `CommandRegistry` | Có | Có |
-| Chạy trên JVM thông thường | Có | Có |
-| Chạy với AOT-generated code trên JVM | Có | Có |
-| Chạy từ native executable | Có | Có |
-| Argument/option và validation | Theo khai báo command | Theo `Command.Builder` |
-| Exit status và lỗi | Đúng chính sách | Đúng chính sách |
-| Availability/completion nếu có | Đã kiểm tra | Đã kiểm tra |
+| Appears in help/list commands | Yes | Yes |
+| Lookup in `CommandRegistry` | Yes | Yes |
+| Runs on standard JVM | Yes | Yes |
+| Runs with AOT-generated code on JVM | Yes | Yes |
+| Runs from native executable | Yes | Yes |
+| Arguments/options and validation | Per command declaration | Per `Command.Builder` |
+| Exit status and errors | Matches policy | Matches policy |
+| Availability/completion if present | Verified | Verified |
 
-Đừng chỉ xác nhận binary khởi động thành công. Cần gọi từng command, thử option hợp lệ/không hợp lệ, đường lỗi và các nhánh dùng reflection/resource. Command có thể được đăng ký nhưng vẫn thất bại khi thực thi một nhánh code chưa có runtime hint.
+Do not just verify that the binary starts up. Invoke every command, test valid/invalid options, error paths, and branches using reflection/resources. A command can be registered yet still fail when executing a branch lacking a runtime hint.
 
-## 11. Bổ sung RuntimeHints cho phần ứng dụng tự viết
+## 11. Adding RuntimeHints for Custom Application Code
 
-Nếu command đọc resource theo tên động, dùng reflection tùy ý hoặc tạo proxy, đăng ký hint gần với thành phần cần nó bằng `RuntimeHintsRegistrar` và `@ImportRuntimeHints`.
+If a command reads resources by dynamic names, uses custom reflection, or creates proxies, register hints close to the component needing them using `RuntimeHintsRegistrar` and `@ImportRuntimeHints`.
 
-Ví dụ command dùng file mẫu được đóng gói trong classpath:
+Example of a command using template files packaged on the classpath:
 
 ```java
 import org.springframework.aot.hint.RuntimeHints;
@@ -337,7 +337,7 @@ public class DiagnosticCommandRuntimeHints implements RuntimeHintsRegistrar {
 }
 ```
 
-Đăng ký hints:
+Register the hints:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -349,7 +349,7 @@ public class DiagnosticNativeConfiguration {
 }
 ```
 
-Nếu thật sự cần gọi một method qua reflection, có thể đăng ký invocation hint tường minh:
+If invoking a method via reflection is genuinely required, register an explicit invocation hint:
 
 ```java
 import java.lang.reflect.Method;
@@ -372,11 +372,11 @@ public class PluginHandlerRuntimeHints implements RuntimeHintsRegistrar {
 }
 ```
 
-Chỉ đăng ký hint cho thao tác thực sự cần thiết. Hạn chế bật reflection rộng cho mọi method/constructor vì nó làm tăng bề mặt native image và che giấu việc ứng dụng đang phụ thuộc vào truy cập động.
+Register hints only for operations that genuinely need them. Avoid broadly enabling reflection on all methods/constructors, as it enlarges the native image surface and obscures dynamic dependencies.
 
-### Kiểm thử custom hints
+### Testing Custom Hints
 
-`RuntimeHintsPredicates` có thể xác nhận registrar đã đăng ký resource hoặc reflection hint mong muốn. Ví dụ kiểm tra resource:
+`RuntimeHintsPredicates` can verify that a registrar registers the expected resource or reflection hints. Resource verification example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -400,11 +400,11 @@ class DiagnosticCommandRuntimeHintsTests {
 }
 ```
 
-Test hint chỉ chứng minh registrar khai báo đúng metadata. Nó không chứng minh command đã được đăng ký trong registry hoặc native executable chạy thành công. Cần giữ riêng ba lớp kiểm tra: registration test, hints test và native executable test.
+A hint test only proves the registrar declares the metadata correctly. It does not prove the command is registered in the registry or that the native executable runs cleanly. Keep three test layers distinct: registration tests, hint tests, and native executable tests.
 
-## 12. Dùng tracing agent khi thiếu hint
+## 12. Using the Tracing Agent When Hints Are Missing
 
-GraalVM Native Image tracing agent ghi nhận reflection, resource, serialization hoặc proxy usage khi chạy ứng dụng trên JVM. Có thể khởi động JAR đã AOT với agent:
+The GraalVM Native Image tracing agent records reflection, resource, serialization, or proxy usage while running the application on the JVM. You can launch the AOT-processed JAR with the agent:
 
 ```bash
 java \
@@ -413,84 +413,84 @@ java \
   -jar target/catalog-cli.jar
 ```
 
-Chạy lần lượt tất cả command và nhánh nghiệp vụ cần đóng gói, sau đó thoát ứng dụng để agent ghi metadata. Kiểm tra các file JSON được tạo trước khi đưa vào `src/main/resources/META-INF/native-image/`.
+Exercise every command and business branch to be packaged, then exit the application so the agent flushes metadata. Inspect the generated JSON files before placing them into `src/main/resources/META-INF/native-image/`.
 
-Agent chỉ ghi lại đường code đã chạy. Nếu chưa thử command programmatic, command annotation hoặc một nhánh lỗi, metadata sinh ra có thể thiếu thông tin cho nhánh đó. Khi chạy agent trên test suite, cần lọc các hint chỉ phục vụ test infrastructure để tránh đưa metadata không cần thiết vào artifact runtime.
+The agent only records code paths that were actually executed. If a programmatic command, annotation command, or error branch was never exercised, the generated metadata may miss entries for that branch. When running the agent on a test suite, filter out hints belonging solely to test infrastructure so unnecessary metadata is not shipped in the runtime artifact.
 
-## 13. Chạy native tests trong CI
+## 13. Running Native Tests in CI
 
-Spring Boot khuyến nghị phát triển và chạy phần lớn unit/integration test trên JVM để giữ vòng lặp phản hồi nhanh. Native test có thể chạy định kỳ hoặc trong CI để xác nhận các khác biệt chỉ xuất hiện trong GraalVM.
+Spring Boot recommends developing and running most unit/integration tests on the JVM for fast feedback loops. Native tests can run periodically or in CI to catch discrepancies specific to GraalVM.
 
-Với Maven, nếu dự án dùng `spring-boot-starter-parent` và đã cấu hình Native Build Tools, có thể bật native test profile:
+With Maven, if the project uses `spring-boot-starter-parent` and has Native Build Tools configured, you can activate the `nativeTest` profile:
 
 ```bash
 ./mvnw -PnativeTest test
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew nativeTest
 ```
 
-Native tests tạo executable chứa test engine và test đã được AOT xử lý; quá trình này thường tốn thời gian và tài nguyên hơn test JVM. Chọn một nhóm integration test tập trung vào command registration, parsing, resource/hints và các đường chạy quan trọng thay vì mặc định chuyển toàn bộ test suite sang native.
+Native tests build an executable containing the test engine and AOT-processed tests; this process usually consumes more time and resources than JVM tests. Select a focused set of integration tests covering command registration, parsing, resources/hints, and critical paths instead of defaulting to running the entire test suite natively.
 
-## 14. Phân biệt JLine native terminal provider
+## 14. Distinguishing JLine Native Terminal Providers
 
-Spring Shell có các starter lựa chọn JLine terminal provider như `jansi`, `jni`, `jna` và `ffm`. Những provider này liên quan đến cách terminal được truy cập. Native Image lại là cách biên dịch toàn ứng dụng thành executable.
+Spring Shell provides starters to select JLine terminal providers such as `jansi`, `jni`, `jna`, and `ffm`. These providers govern how the terminal is accessed. Native Image, by contrast, is about compiling the entire application into an executable.
 
-Từ Spring Shell 3.4.x, provider `ffm` được hỗ trợ và yêu cầu JDK 22 trở lên. FFM sử dụng native access của JDK; tùy runtime, có thể cần bật native access:
+Starting from Spring Shell 3.4.x, the `ffm` provider is supported and requires JDK 22 or later. FFM uses the JDK's native access; depending on the runtime, native access may need to be enabled:
 
 ```bash
 java --enable-native-access=ALL-UNNAMED -jar catalog-cli.jar
 ```
 
-Hoặc thêm thuộc tính manifest `Enable-Native-Access: ALL-UNNAMED` theo cách build của dự án. Cấu hình này không thay thế AOT, runtime hints hoặc native image compilation. Khi phát hành binary native, kiểm tra provider JLine trên từng OS/architecture mục tiêu.
+Or add the `Enable-Native-Access: ALL-UNNAMED` manifest attribute according to your project's build setup. This configuration does not replace AOT, runtime hints, or native image compilation. When releasing native binaries, verify the JLine provider on each target OS/architecture.
 
-## 15. Các lỗi thường gặp
+## 15. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Annotation command không xuất hiện trong help | Class không phải Spring bean hoặc bị loại khỏi component scan | Kiểm tra `@Component`, package scan và `@EnableCommand` nếu không dùng Boot |
-| Programmatic command không xuất hiện | `Command` object không được khai báo thành bean hoặc config không được nạp | Khai báo `@Bean Command` trong `@Configuration` được scan/import |
-| JVM chạy được nhưng native image không tìm thấy command | Cấu hình bean/target chỉ được tạo động lúc runtime | Đưa command vào cấu hình tĩnh được AOT xử lý |
-| Command có trong registry nhưng chạy lỗi reflection | Thiếu invocation/runtime hint cho code tùy chỉnh | Dùng `RuntimeHintsRegistrar`, `@Reflective` phù hợp hoặc tracing agent |
-| Resource có trên JVM nhưng thiếu trong native image | Resource được tạo tên động hoặc chưa đăng ký | Đăng ký resource pattern và kiểm tra file trong artifact |
-| Plugin JAR không được nạp trong native image | Native image có classpath cố định | Đóng gói plugin đã biết khi build hoặc chọn JVM nếu cần nạp plugin động |
-| Thay profile khi chạy nhưng command không xuất hiện | Bean graph đã được chọn trong AOT build | Build riêng cho profile cần phát hành hoặc dùng availability runtime |
-| Build native thất bại ở thư viện thứ ba | Thiếu reachability metadata hoặc thư viện chưa hỗ trợ | Bật metadata repository, kiểm tra version và cung cấp hints cần thiết |
-| Build thành công nhưng command chưa được kiểm tra | Chỉ thử startup hoặc help | Chạy từng command trên binary, kiểm tra option, error path và resource |
-| Native executable chạy trên máy build nhưng không chạy trên máy khác | Khác OS, CPU architecture hoặc system library | Build/test theo target platform và kiểm tra dependency native |
-| Nghĩ FFM/JNI đồng nghĩa GraalVM native | Nhầm terminal provider với native image | Kiểm tra riêng JLine provider và quy trình AOT/GraalVM |
+| Annotation command missing from help | Class is not a Spring bean or excluded from component scan | Check `@Component`, package scanning, and `@EnableCommand` if not using Boot |
+| Programmatic command missing | `Command` object not declared as a bean or configuration not loaded | Declare `@Bean Command` in a scanned/imported `@Configuration` |
+| Works on JVM, missing in native image | Bean/target configuration created dynamically at runtime | Move command declaration to static AOT-processed configuration |
+| Command in registry fails with reflection error | Missing invocation/runtime hint for custom code | Use `RuntimeHintsRegistrar`, appropriate `@Reflective`, or the tracing agent |
+| Resource exists on JVM, missing in native image | Resource name constructed dynamically or unregistered | Register resource pattern and verify file in artifact |
+| Plugin JAR fails to load in native image | Native image has a fixed classpath | Bundle known plugins at build time or stick to JVM if dynamic plugin loading is required |
+| Changing profile at runtime does not add command | Bean graph was selected during AOT build | Build per target release profile or use runtime availability |
+| Native build fails on third-party library | Missing reachability metadata or unsupported library | Enable metadata repository, verify versions, and supply needed hints |
+| Build succeeds yet commands are untested | Only tested startup or help | Run each command on the binary; test options, error paths, and resources |
+| Native executable runs on build machine but fails elsewhere | Different OS, CPU architecture, or system libraries | Build/test per target platform and verify native dependencies |
+| Assuming FFM/JNI means GraalVM native | Confusing terminal provider with native image | Verify JLine provider and AOT/GraalVM workflow separately |
 
-## 16. Checklist kiểm tra native command registration
+## 16. Checklist for Verifying Native Command Registration
 
-- [ ] Đã xác định đúng Spring Shell major version và dùng đúng package/API.
-- [ ] Annotation command là method trên Spring bean được phát hiện lúc build.
-- [ ] Nếu không dùng Spring Boot, đã cấu hình `@EnableCommand` cho target class.
-- [ ] Programmatic command được khai báo thành `@Bean Command` trong cấu hình Spring tĩnh.
-- [ ] Đã xác nhận cả hai command có trong `CommandRegistry` trên JVM.
-- [ ] Không dựa vào runtime classpath scan hoặc nạp plugin JAR mới.
-- [ ] Đã kiểm tra profile/condition được chọn khi chạy AOT.
-- [ ] Đã bật Spring AOT và Native Build Tools phù hợp với dependency version.
-- [ ] Đã bật Reachability Metadata Repository nếu cần cho thư viện bên thứ ba.
-- [ ] Đã kiểm tra custom reflection, resource, serialization và proxy hints.
-- [ ] Đã test custom `RuntimeHintsRegistrar` bằng `RuntimeHintsPredicates`.
-- [ ] Đã chạy JVM với `spring.aot.enabled=true`.
-- [ ] Đã build và chạy native executable.
-- [ ] Đã gọi từng command annotation/programmatic và kiểm tra option/error path.
-- [ ] Đã chạy native tests hoặc một nhóm native smoke tests trong CI.
-- [ ] Đã xác minh JLine terminal provider trên OS/architecture mục tiêu.
+- [ ] Identified the exact Spring Shell major version and used matching packages/APIs.
+- [ ] Annotation commands are methods on Spring beans discovered at build time.
+- [ ] If not using Spring Boot, configured `@EnableCommand` for target classes.
+- [ ] Programmatic commands are declared as `@Bean Command` in static Spring configuration.
+- [ ] Confirmed both command types appear in `CommandRegistry` on the JVM.
+- [ ] No reliance on runtime classpath scanning or loading new plugin JARs.
+- [ ] Verified profiles/conditions selected during AOT processing.
+- [ ] Enabled Spring AOT and Native Build Tools matching dependency versions.
+- [ ] Enabled Reachability Metadata Repository if needed for third-party libraries.
+- [ ] Audited custom reflection, resource, serialization, and proxy hints.
+- [ ] Tested custom `RuntimeHintsRegistrar` with `RuntimeHintsPredicates`.
+- [ ] Executed on the JVM with `spring.aot.enabled=true`.
+- [ ] Built and executed the native executable.
+- [ ] Invoked each annotation/programmatic command and tested options/error paths.
+- [ ] Ran native tests or a native smoke-test suite in CI.
+- [ ] Verified the JLine terminal provider on target OS/architectures.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Building](https://docs.spring.io/spring-shell/reference/building.html) – Native Support, Spring Shell GraalVM configuration, Reachability Metadata Repository và native build.
-2. [Spring Shell 4 – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) – annotation-based, programmatic registration và `CommandRegistry`.
-3. [Spring Shell 4 – `@Command` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html) – annotation đánh dấu command method và metadata reflection.
-4. [Spring Shell 4 – `Command` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html) và [`CommandRegistry` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html) – command object và đăng ký/gỡ command runtime.
-5. [Spring Boot – Introducing GraalVM Native Images](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html) – closed-world, AOT và các loại runtime hints.
-6. [Spring Boot – Advanced Native Images Topics](https://docs.spring.io/spring-boot/reference/packaging/native-image/advanced-topics.html) – tracing agent, `RuntimeHintsRegistrar`, JSON hints và kiểm thử hints.
-7. [Spring Boot – Testing GraalVM Native Images](https://docs.spring.io/spring-boot/how-to/native-image/testing-native-applications.html) – AOT trên JVM, native tests Maven/Gradle.
-8. [Spring Framework – Ahead-of-Time Optimizations](https://docs.spring.io/spring-framework/reference/core/aot.html) – `@Reflective`, fixed classpath, bean definitions và runtime hints.
+1. [Spring Shell 4 – Building](https://docs.spring.io/spring-shell/reference/building.html) – Native Support, Spring Shell GraalVM configuration, Reachability Metadata Repository, and native builds.
+2. [Spring Shell 4 – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) – annotation-based and programmatic registration, and `CommandRegistry`.
+3. [Spring Shell 4 – `@Command` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html) – annotation marking command methods and reflection metadata.
+4. [Spring Shell 4 – `Command` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html) and [`CommandRegistry` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html) – command objects and runtime registration/unregistration.
+5. [Spring Boot – Introducing GraalVM Native Images](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html) – closed-world model, AOT, and runtime hint types.
+6. [Spring Boot – Advanced Native Images Topics](https://docs.spring.io/spring-boot/reference/packaging/native-image/advanced-topics.html) – tracing agent, `RuntimeHintsRegistrar`, JSON hints, and hint testing.
+7. [Spring Boot – Testing GraalVM Native Images](https://docs.spring.io/spring-boot/how-to/native-image/testing-native-applications.html) – AOT on JVM, Maven/Gradle native tests.
+8. [Spring Framework – Ahead-of-Time Optimizations](https://docs.spring.io/spring-framework/reference/core/aot.html) – `@Reflective`, fixed classpath, bean definitions, and runtime hints.
 
-Khả năng native của đăng ký command phụ thuộc vào việc Spring AOT có nhìn thấy command target và cấu hình bean ngay lúc build hay không. Cả annotation-based và programmatic `Command` bean đều có thể được kiểm tra trong native image khi được khai báo tĩnh và các runtime hints cần thiết đã có. Hãy xác nhận command trong registry, chạy AOT trên JVM, build native executable và thực thi riêng từng command trên binary phát hành.
+Native support for command registration depends on whether Spring AOT sees the command targets and bean configuration at build time. Both annotation-based and programmatic `Command` beans can be verified in a native image when statically declared with the required runtime hints in place. Verify commands in the registry, run AOT on the JVM, build the native executable, and exercise each command individually on the released binary.

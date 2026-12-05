@@ -1,36 +1,36 @@
-# Lỗi state change không đạt predicate
+# State Change Failing Predicate Errors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** của học phần **Spring Modulith Verification & Testing**, kiểm thử bất đồng bộ không phải lúc nào cũng chờ một event kết quả. Nhiều listener chỉ cập nhật trạng thái đơn hàng, ghi database hoặc đánh dấu công việc hoàn tất. Khi đó, `Scenario` có thể chờ **state change** thông qua một hàm đọc trạng thái và một **predicate** mô tả điều kiện mong đợi.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, asynchronous tests do not always wait for an outcome event. Many listeners simply update an order's state, write to a database, or mark a job complete. In those cases, `Scenario` can wait for a **state change** via a state-reading function and a **predicate** describing the expected condition.
 
-Nếu điều kiện không bao giờ trở thành `true` trước thời hạn, test thất bại. Không nên kết luận ngay rằng Spring Modulith không hoạt động: sự cố có thể do **không có thay đổi trạng thái**, **đọc sai đối tượng**, **predicate sai**, **transaction chưa commit**, **listener chưa chạy** hoặc **dữ liệu chưa hiển thị với test**.
+If the condition never becomes `true` before the deadline, the test fails. Do not conclude immediately that Spring Modulith failed: the issue may be **no state change occurred**, **reading the wrong object**, **a faulty predicate**, **uncommitted transaction**, **listener not executed**, or **data not yet visible to the test**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cơ chế `Scenario.stimulate(…).andWaitForStateChange(…)` và vai trò của **state supplier** cùng **predicate**.
-- Phân biệt `null`/`Optional.empty()`, trạng thái trung gian `RECEIVED` và trạng thái đích `READY` hoặc `FAILED`.
-- Viết assertion chờ trạng thái theo `orderId` thay vì `Thread.sleep(…)` hoặc kiểm tra ngay sau `publishEvent(…)`.
-- Tách nguyên nhân tại publisher, listener, điều kiện truy vấn, transaction, database và chính predicate.
-- Phát hiện trạng thái lỗi `FAILED` sớm, không chỉ đợi `READY` đến hết timeout.
-- Phân biệt trạng thái trong bộ nhớ với trạng thái **đã commit trong database**.
-- Chẩn đoán vấn đề `@ApplicationModuleTest` bootstrap thiếu consumer, `@Async`, `@TransactionalEventListener(AFTER_COMMIT)` và `@ApplicationModuleListener`.
-- Kết hợp `ApplicationModules.verify()`, `PublishedEvents`, state assertions và quality gate trong CI.
+- Explain the mechanism of `Scenario.stimulate(…).andWaitForStateChange(…)` and the roles of the **state supplier** and **predicate**.
+- Distinguish `null`/`Optional.empty()`, the intermediate state `RECEIVED`, and terminal states `READY` or `FAILED`.
+- Write assertions waiting on state by `orderId` rather than `Thread.sleep(…)` or checking immediately after `publishEvent(…)`.
+- Isolate causes across publisher, listener, query conditions, transactions, database, and the predicate itself.
+- Detect the `FAILED` error state early rather than waiting for `READY` until timeout.
+- Distinguish in-memory state from **committed database state**.
+- Diagnose issues with `@ApplicationModuleTest` missing a consumer bootstrap, `@Async`, `@TransactionalEventListener(AFTER_COMMIT)`, and `@ApplicationModuleListener`.
+- Combine `ApplicationModules.verify()`, `PublishedEvents`, state assertions, and CI quality gates.
 
-## 1. “State change không đạt predicate” nghĩa là gì?
+## 1. What Does “State Change Failing Predicate” Mean?
 
-Giả sử module `orders` phát `OrderPlaced`. Module `notifications` nhận event đó rồi ghi trạng thái tạo thông báo:
+Suppose the `orders` module publishes `OrderPlaced`. The `notifications` module receives that event and records notification preparation state:
 
 ```text
-CHƯA CÓ BẢN GHI
+NO RECORD YET
       │
       ▼
-  RECEIVED  ────> READY     (chuẩn bị thành công)
+  RECEIVED  ────> READY     (preparation succeeded)
       │
-      └─────────> FAILED    (chuẩn bị thất bại)
+      └─────────> FAILED    (preparation failed)
 ```
 
-Một bài test muốn chờ đến khi trạng thái bằng `READY`:
+A test wants to wait until the status equals `READY`:
 
 ```java
 Predicate<NotificationState> isReady = state ->
@@ -38,68 +38,68 @@ Predicate<NotificationState> isReady = state ->
         && state.status() == PreparationStatus.READY;
 ```
 
-`Predicate<T>` là một hàm nhận một giá trị kiểu `T` và trả về `boolean`. Ở đây, `isReady.test(state)` trả `true` chỉ khi bản ghi tồn tại **và** trạng thái của nó là `READY`.
+`Predicate<T>` is a function accepting a value of type `T` and returning a `boolean`. Here, `isReady.test(state)` returns `true` only when the record exists **and** its status is `READY`.
 
-Nếu listener:
+If the listener:
 
-- Chưa tạo bản ghi → supplier trả `null` → predicate `false`.
-- Đang xử lý → trạng thái `RECEIVED` → predicate `false`.
-- Hoàn tất → trạng thái `READY` → predicate `true`.
-- Gặp lỗi → trạng thái `FAILED` → predicate vẫn `false`.
+- Has not created a record → supplier returns `null` → predicate `false`.
+- Is still processing → status `RECEIVED` → predicate `false`.
+- Completed → status `READY` → predicate `true`.
+- Encountered an error → status `FAILED` → predicate stays `false`.
 
-Nếu predicate chỉ chấp nhận `READY`, một trạng thái `FAILED` đã được ghi rõ ràng vẫn khiến test **chờ đến khi timeout**. Vì vậy khi phân tích lỗi cần biết **giá trị đang được quan sát** chứ không chỉ biết test đợi quá lâu.
+If the predicate only accepts `READY`, an explicitly recorded `FAILED` state still causes the test to **wait until timeout**. Therefore, when analyzing failures you need to know **what value is actually being observed**, not just that the test waited too long.
 
-### 1.1. Các thành phần của một phép chờ
+### 1.1. Components of a Wait Operation
 
-| Thành phần | Ví dụ | Trách nhiệm |
+| Component | Example | Responsibility |
 | --- | --- | --- |
-| **Stimulus** | Publish `OrderPlaced(orderId)` | Kích hoạt hành vi cần kiểm thử |
-| **Supplier** | `() -> store.findByOrderId(orderId).orElse(null)` | Đọc trạng thái **mới** mỗi lần được gọi |
-| **Predicate** | `state != null && state.status() == READY` | Định nghĩa khi nào xem là đạt mục tiêu |
-| **Verification** | Assert đúng `customerId`, template, trạng thái | Kiểm tra payload và dữ liệu tại điểm đạt |
-| **Timeout** | Giới hạn thời gian thực trong test | Chặn test treo nếu điều kiện không đạt |
+| **Stimulus** | Publish `OrderPlaced(orderId)` | Triggers the behavior under test |
+| **Supplier** | `() -> store.findByOrderId(orderId).orElse(null)` | Reads the **fresh** state each time it is called |
+| **Predicate** | `state != null && state.status() == READY` | Defines when the goal is considered met |
+| **Verification** | Assert right `customerId`, template, status | Verifies payload and data once met |
+| **Timeout** | Real time limit in the test | Prevents tests hanging if condition is never met |
 
-**Điểm cần nhớ:** Đọc được một giá trị khác không đồng nghĩa giá trị đó **thỏa predicate**. Ngược lại, predicate đúng nhưng supplier luôn trả snapshot cũ thì test cũng không hoàn tất.
+**Key takeaway:** Reading a non-null or updated value does not mean that value **satisfies the predicate**. Conversely, a valid predicate with a supplier always returning a stale snapshot will also never complete.
 
-## 2. Phân biệt lỗi chờ event và lỗi chờ state
+## 2. Distinguishing Event-Wait Errors from State-Wait Errors
 
-Trong Spring Modulith, `Scenario` hỗ trợ những cách chờ phù hợp với hợp đồng khác nhau:
+In Spring Modulith, `Scenario` supports wait styles matching different contracts:
 
-| Hợp đồng của consumer | Đối tượng quan sát phù hợp |
+| Consumer contract | Appropriate observation target |
 | --- | --- |
-| Listener publish `NotificationPrepared` | `andWaitForEventOfType(NotificationPrepared.class)` |
-| Listener cập nhật `NotificationState` mà không publish event kết quả | `andWaitForStateChange(…)` |
-| Listener ghi JPA entity sau commit | State/repository condition **đọc lại từ transaction độc lập** |
-| Listener gọi email gateway | Kiểm tra tương tác với gateway hoặc kết quả delivery thuộc hợp đồng |
+| Listener publishes `NotificationPrepared` | `andWaitForEventOfType(NotificationPrepared.class)` |
+| Listener updates `NotificationState` without emitting an outcome event | `andWaitForStateChange(…)` |
+| Listener persists a JPA entity after commit | State/repository condition **re-read from an independent transaction** |
+| Listener calls an email gateway | Verify gateway interaction or delivery outcome per contract |
 
-Không tự tạo một event `NotificationPrepared` **chỉ để khiến test dễ chờ** nếu domain không có sự kiện đó. Ngược lại, nếu contract thật sự là event kết quả, chỉ chờ một trạng thái trong bộ nhớ sẽ không chứng minh event đã được publish.
+Do not invent a `NotificationPrepared` event **solely to make testing easier to wait on** if the domain has no such event. Conversely, if the actual contract is an outcome event, waiting only on in-memory state will not prove the event was published.
 
-### 2.1. Sơ đồ tìm điểm đứt
+### 2.1. Diagram for Finding the Broken Link
 
 ```mermaid
 flowchart TD
-    A["Scenario.stimulate()"] --> B{"OrderPlaced đã publish?"}
-    B -->|"Không"| C["Kiểm tra publisher/nhánh nghiệp vụ"]
-    B -->|"Có"| D{"Listener trong test context?"}
-    D -->|"Không"| E["Kiểm tra module bootstrap/profile"]
-    D -->|"Có"| F{"Listener được kích hoạt và chạy?"}
-    F -->|"Không"| G["Kiểm tra async/transaction/event type"]
-    F -->|"Có"| H{"State đã được ghi/commit?"}
-    H -->|"Không"| I["Kiểm tra exception, DB và rollback"]
-    H -->|"Có"| J{"Supplier đọc đúng giá trị mới?"}
-    J -->|"Không"| K["Kiểm tra ID/query/cache/transaction"]
-    J -->|"Có"| L{"Predicate trả true?"}
-    L -->|"Không"| M["Kiểm tra trạng thái/predicate/kiểu dữ liệu"]
-    L -->|"Có"| N["Chạy assertion sau khi đạt điều kiện"]
+    A["Scenario.stimulate()"] --> B{"OrderPlaced published?"}
+    B -->|"No"| C["Check publisher/business branch"]
+    B -->|"Yes"| D{"Listener in test context?"}
+    D -->|"No"| E["Check module bootstrap/profile"]
+    D -->|"Yes"| F{"Listener triggered and running?"}
+    F -->|"No"| G["Check async/transaction/event type"]
+    F -->|"Yes"| H{"State written/committed?"}
+    H -->|"No"| I["Check exceptions, DB, and rollback"]
+    H -->|"Yes"| J{"Supplier reads fresh value?"}
+    J -->|"No"| K["Check ID/query/cache/transaction"]
+    J -->|"Yes"| L{"Predicate returns true?"}
+    L -->|"No"| M["Check status/predicate/data types"]
+    L -->|"Yes"| N["Run assertions once condition is met"]
 ```
 
-Quy trình này giúp tránh việc liên tục tăng timeout khi vấn đề là sai ID, wrong enum hoặc listener chưa được bootstrap.
+This workflow prevents repeatedly increasing timeouts when the issue is a wrong ID, wrong enum, or unbootstrapped listener.
 
-## 3. Ví dụ thực hành: notification state sau OrderPlaced
+## 3. Hands-On Example: Notification State After OrderPlaced
 
-Ta dùng Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter và AssertJ. Để tập trung vào điều kiện chờ, repository demo là một `ConcurrentHashMap`; phần sau sẽ giải thích khác biệt quan trọng khi thay bằng database.
+We use Java 17+, Spring Boot, Spring Modulith, JUnit Jupiter, and AssertJ. To focus on wait conditions, the demo repository is a `ConcurrentHashMap`; a later section explains the crucial differences when swapping in a database.
 
-Cấu trúc ví dụ:
+Example structure:
 
 ```text
 src/main/java/com/example/shop/
@@ -117,9 +117,9 @@ src/test/java/com/example/shop/notifications/
     └── NotificationStateScenarioTests.java
 ```
 
-Ở ví dụ này, test đặt trong **module nhận event** là `notifications`. Chỉ để một test `@ApplicationModuleTest` ở module `orders` và mong listener `notifications` tự khởi động không phải giả định an toàn.
+In this example, the test sits inside the **event-receiving module** `notifications`. Placing an `@ApplicationModuleTest` only in `orders` and expecting the `notifications` listener to start automatically is not a safe assumption.
 
-Dependency Maven minh họa:
+Illustrative Maven dependency:
 
 ```xml
 <dependency>
@@ -129,11 +129,11 @@ Dependency Maven minh họa:
 </dependency>
 ```
 
-Phiên bản Spring Modulith nên được quản lý bằng BOM phù hợp với Spring Boot của ứng dụng. Các API test được minh họa theo cách dùng `Scenario` của Spring Modulith; hãy kiểm tra chữ ký phương thức cụ thể nếu dự án dùng một phiên bản khác.
+The Spring Modulith version should be managed via a BOM matching the application's Spring Boot version. Test APIs are illustrated using Spring Modulith's `Scenario` usage; verify exact method signatures if your project uses a different version.
 
-### 3.1. Event nguồn thuộc orders
+### 3.1. Source Event from orders
 
-Tệp `src/main/java/com/example/shop/orders/OrderPlaced.java`:
+File `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
 ```java
 package com.example.shop.orders;
@@ -144,11 +144,11 @@ public record OrderPlaced(UUID orderId, UUID customerId) {
 }
 ```
 
-`OrderPlaced` là event công khai của module nguồn. Listener `notifications` import event này qua public API; tính hợp lệ của quan hệ module còn cần `ApplicationModules.verify()`.
+`OrderPlaced` is a public event of the source module. The `notifications` listener imports this event via the public API; module relationship validity also requires `ApplicationModules.verify()`.
 
-### 3.2. Trạng thái cần quan sát
+### 3.2. State to Observe
 
-Tệp `src/main/java/com/example/shop/notifications/PreparationStatus.java`:
+File `src/main/java/com/example/shop/notifications/PreparationStatus.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -160,7 +160,7 @@ public enum PreparationStatus {
 }
 ```
 
-Tệp `src/main/java/com/example/shop/notifications/NotificationState.java`:
+File `src/main/java/com/example/shop/notifications/NotificationState.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -175,11 +175,11 @@ public record NotificationState(
 }
 ```
 
-Đây là một snapshot bất biến. Khi trạng thái chuyển từ `RECEIVED` sang `READY`, store thay record cũ bằng record mới. Do đó, một biến giữ record cũ **không tự đổi trạng thái**; supplier cần thực hiện truy vấn mới mỗi lần quan sát.
+This is an immutable snapshot. When the status transitions from `RECEIVED` to `READY`, the store replaces the old record with a new record. Hence, a variable holding the old record **does not mutate its status**; the supplier must perform a fresh lookup on every observation.
 
-### 3.3. Store demo an toàn cho nhiều thread trong một JVM
+### 3.3. Thread-Safe Demo Store Within One JVM
 
-Tệp `src/main/java/com/example/shop/notifications/NotificationStore.java`:
+File `src/main/java/com/example/shop/notifications/NotificationStore.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -232,11 +232,11 @@ public class NotificationStore {
 }
 ```
 
-Store dùng `ConcurrentHashMap` để các thread nhìn thấy bản ghi qua các thao tác map an toàn trong **cùng process**. Đây là mô hình minh họa, không đảm bảo transaction hoặc consistency giữa nhiều application instances. Production có thể cần JPA repository, unique constraint theo `orderId` và chiến lược retry/idempotency riêng.
+The store uses `ConcurrentHashMap` so threads observe records via thread-safe map operations within the **same process**. This is an illustrative model and does not guarantee transactions or consistency across multiple application instances. Production may need a JPA repository, a unique constraint on `orderId`, and a dedicated retry/idempotency strategy.
 
-### 3.4. Listener thay đổi state bất đồng bộ
+### 3.4. Listener Updating State Asynchronously
 
-Tệp `src/main/java/com/example/shop/notifications/NotificationPreparationListener.java`:
+File `src/main/java/com/example/shop/notifications/NotificationPreparationListener.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -260,13 +260,13 @@ public class NotificationPreparationListener {
     public void on(OrderPlaced event) {
         store.markReceived(event.orderId(), event.customerId());
 
-        // Trong ứng dụng thật, bước này có thể tải template từ DB.
+        // In a real application, this step might load a template from the DB.
         store.markReady(event.orderId(), "ORDER_PLACED");
     }
 }
 ```
 
-Tệp `src/main/java/com/example/shop/notifications/NotificationAsyncConfiguration.java`:
+File `src/main/java/com/example/shop/notifications/NotificationAsyncConfiguration.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -280,13 +280,13 @@ class NotificationAsyncConfiguration {
 }
 ```
 
-Nhờ `@EnableAsync`, listener `@Async` có thể chạy trên executor khác thread test. `Scenario` không được giả định listener đã xong ngay sau khi gọi `publishEvent`.
+Thanks to `@EnableAsync`, the `@Async` listener can execute on an executor thread different from the test thread. `Scenario` must not assume the listener finished immediately after `publishEvent` returns.
 
-**Quan trọng:** Listener này **không phát event kết quả**. Vì thế test hợp đồng của consumer phải chờ **state**, không chờ `NotificationPrepared` vốn không được khai báo.
+**Important:** This listener **publishes no outcome event**. Therefore the consumer contract test must wait on **state**, not for an undeclared `NotificationPrepared`.
 
-## 4. Test chuẩn: state supplier mới và predicate rõ ràng
+## 4. Standard Test: Fresh State Supplier and Explicit Predicate
 
-Tệp `src/test/java/com/example/shop/notifications/NotificationStateScenarioTests.java`:
+File `src/test/java/com/example/shop/notifications/NotificationStateScenarioTests.java`:
 
 ```java
 package com.example.shop.notifications;
@@ -348,7 +348,7 @@ class NotificationStateScenarioTests {
 }
 ```
 
-### 4.1. Đọc từng phần của DSL
+### 4.1. Reading Each Part of the DSL
 
 ```java
 scenario.stimulate(() -> publisher.publishEvent(source))
@@ -358,26 +358,26 @@ scenario.stimulate(() -> publisher.publishEvent(source))
         .andVerify(state -> assertThat(state.orderId()).isEqualTo(orderId));
 ```
 
-Đoạn trên **rút gọn để minh họa**, giả định `source` và `READY` đã được khai báo hoặc static import. Mỗi thành phần mang một ý nghĩa:
+The snippet above is **abbreviated for illustration**, assuming `source` and `READY` are declared or statically imported. Each piece has a specific role:
 
-- `stimulate(…)`: đặt hành động **bên trong** cơ chế điều phối test.
-- Supplier `() -> store.findByOrderId(orderId).orElse(null)`: thực hiện **một lần đọc mới** mỗi khi được đánh giá.
-- Predicate: chỉ đạt khi tồn tại record và `status == READY`.
-- `andVerify(…)`: kiểm tra **nội dung** khi điều kiện đã được đáp ứng.
+- `stimulate(…)`: places the action **inside** the test orchestration mechanism.
+- Supplier `() -> store.findByOrderId(orderId).orElse(null)`: performs **a fresh read** each time it is evaluated.
+- Predicate: satisfied only when the record exists and `status == READY`.
+- `andVerify(…)`: verifies the **contents** once the condition has been met.
 
-Chữ ký API và cách cấu hình timeout có thể thay đổi giữa các phiên bản Spring Modulith; với phiên bản dùng DSL khác, hãy áp dụng đúng overload state/predicate được cung cấp. Ý nghĩa cần giữ nguyên là **chờ một điều kiện trên trạng thái được đọc lại**, không chỉ chờ supplier trả về bất cứ object nào.
+API signatures and timeout configuration can vary across Spring Modulith versions; if using a version with a different DSL, apply the matching state/predicate overload provided. The essential principle remains **waiting on a condition evaluated against freshly re-read state**, not merely waiting for the supplier to return any non-null object.
 
-### 4.2. Tại sao không đưa một Optional không lọc vào rồi assert sau?
+### 4.2. Why Not Pass an Unfiltered Optional and Assert Later?
 
-Một đoạn dễ gây lỗi ý nghĩa:
+A snippet prone to semantic errors:
 
 ```java
 .andWaitForStateChange(() -> store.findByOrderId(orderId))
-    // Không thể suy luận API coi Optional.empty() là đã đạt hay chưa,
-    // nếu chưa biết predicate/semantics mà bài test dùng.
+    // Cannot assume whether the API treats Optional.empty() as satisfied or not
+    // without knowing the exact predicate/semantics used by the test.
 ```
 
-`Optional.empty()` vẫn là **một object khác null**. Tùy API/predicate mặc định, việc quan sát một `Optional` có thể **không tương đương** với việc chờ “bản ghi đã tồn tại”. Cách rõ ràng hơn là:
+`Optional.empty()` is still **a non-null object**. Depending on the API/default predicate, observing an `Optional` may **not be equivalent** to waiting for "the record exists". The explicit approach is:
 
 ```java
 .andWaitForStateChange(
@@ -386,19 +386,19 @@ Một đoạn dễ gây lỗi ý nghĩa:
                 && state.status() == PreparationStatus.READY)
 ```
 
-Ở đây điều kiện thành công nằm ngay trong test, không phụ thuộc suy đoán `Optional.empty()` có được xem là “state đã thay đổi” hay không.
+Here the success condition lives explicitly in the test, independent of guessing whether `Optional.empty()` counts as "state changed".
 
-### 4.3. Vì sao kết hợp PublishedEvents?
+### 4.3. Why Combine with PublishedEvents?
 
-`Scenario` chờ state `READY` chỉ chứng minh **điều kiện state đã được quan sát**. Nếu test vô tình dùng dữ liệu tồn dư của lần trước, state có thể đã READY trước khi stimulus mới được xử lý. Sử dụng `orderId` ngẫu nhiên và `PublishedEvents` kiểm tra **event nguồn** giúp gắn test với đúng giao dịch.
+`Scenario` waiting for `READY` state only proves **the state condition was observed**. If a test accidentally reuses leftover data from a prior run, the state might already be `READY` before the new stimulus executes. Using a random `orderId` and `PublishedEvents` to verify the **source event** ties the test to the exact transaction.
 
-Tuy vậy, `PublishedEvents` thấy `OrderPlaced` chưa chứng minh listener xử lý thành công. Chính state predicate và verification bổ sung bằng chứng về consumer.
+Even so, `PublishedEvents` seeing `OrderPlaced` does not prove the listener succeeded. The state predicate and verification provide the complementary evidence about the consumer.
 
-## 5. Lỗi phổ biến: supplier giữ snapshot cũ
+## 5. Common Bug: Supplier Captures a Stale Snapshot
 
-Đây là lỗi đặc biệt dễ mắc khi state là immutable record hoặc DTO.
+This mistake is especially easy to make when state is an immutable record or DTO.
 
-**Sai:**
+**Wrong:**
 
 ```java
 NotificationState before =
@@ -411,9 +411,9 @@ scenario.stimulate(() -> publisher.publishEvent(source))
                         && state.status() == PreparationStatus.READY);
 ```
 
-Supplier `() -> before` **luôn trả cùng biến đã được lấy trước stimulus**, không đọc `store` lần nữa. Nếu `before == null`, điều kiện mãi sai; nếu là record `RECEIVED`, nó mãi ở RECEIVED dù map đã chứa bản ghi mới `READY`.
+The supplier `() -> before` **always returns the exact variable captured before the stimulus**, never reading `store` again. If `before == null`, the condition stays false forever; if it held `RECEIVED`, it stays `RECEIVED` even after the map contains the new `READY` record.
 
-**Đúng:**
+**Right:**
 
 ```java
 scenario.stimulate(() -> publisher.publishEvent(source))
@@ -423,42 +423,42 @@ scenario.stimulate(() -> publisher.publishEvent(source))
                         && state.status() == PreparationStatus.READY);
 ```
 
-Đoạn sai/đúng là mẫu minh họa một phần DSL; khi dùng trong test thực, nối tiếp `andVerify(…)` để xác minh giá trị. Quy tắc tổng quát:
+The wrong/right snippets illustrate part of the DSL; in a real test, chain `andVerify(…)` to verify values. General rule:
 
-> State supplier phải **đọc dữ liệu mới** mỗi lần polling, không đóng kín một snapshot cũ trong lambda.
+> The state supplier must **read fresh data** on every poll, never closing over an old snapshot inside the lambda.
 
-### 5.1. Supplier gọi service có cache cũng có thể trả state cũ
+### 5.1. A Supplier Calling a Cached Service Can Also Return Stale State
 
-Một supplier nhìn như đang gọi lại:
+A supplier that looks like it is re-querying:
 
 ```java
 () -> cachedView.getStatus(orderId)
 ```
 
-nhưng `cachedView` có thể lưu snapshot không được invalidated. Khi listener cập nhật database hoặc map phía sau, supplier vẫn trả giá trị cũ. Hãy xác định **nguồn dữ liệu đang được đọc** và cách cache được refresh.
+may still read from a `cachedView` holding an uninvalidated snapshot. When the listener updates the underlying database or map, the supplier keeps returning the stale value. Identify **which datastore is being queried** and how caches are refreshed.
 
-Với JPA, first-level persistence context, transaction test kéo dài hoặc cache tầng hai có thể làm đối tượng đã load không được làm mới như mong đợi. Không coi việc thêm polling là tự khắc phục caching.
+With JPA, a first-level persistence context, an overly long test transaction, or a second-level cache can stop loaded entities from refreshing as expected. Do not assume adding more polling automatically bypasses caching.
 
-## 6. Lỗi predicate luôn false dù state đã cập nhật
+## 6. Predicate Always False Even Though State Updated
 
-### 6.1. Nhầm trạng thái đích
+### 6.1. Wrong Target Status
 
-Listener thực tế chuyển:
+The listener actually transitions:
 
 ```text
 RECEIVED -> READY
 ```
 
-Nhưng predicate yêu cầu:
+Yet the predicate asks for:
 
 ```java
 state -> state != null
         && state.status() == PreparationStatus.FAILED
 ```
 
-Đây là **lỗi expectation**. Polling nhiều lần vẫn không giải quyết được. Cần đối chiếu contract của listener trước khi đổi predicate.
+This is an **expectation error**. Polling more times will never solve it. Cross-check the listener's contract before changing the predicate.
 
-### 6.2. So nhầm ID hoặc field
+### 6.2. Comparing the Wrong ID or Field
 
 ```java
 state -> state != null
@@ -466,28 +466,28 @@ state -> state != null
         && state.status() == PreparationStatus.READY
 ```
 
-Nếu `customerId` và `orderId` là hai UUID khác nhau, predicate sai ngay cả khi đúng state đã có. Hãy lọc record theo `orderId` rồi assert `customerId` ở `andVerify(…)` để dễ xác định lỗi dữ liệu.
+If `customerId` and `orderId` are two different UUIDs, the predicate fails even when the right state exists. Filter records by `orderId` and assert `customerId` inside `andVerify(…)` so data mismatches are easy to spot.
 
-### 6.3. So String bằng == thay vì equals
+### 6.3. Comparing Strings with == Instead of equals
 
-**Sai:**
+**Wrong:**
 
 ```java
 state -> state != null && state.templateCode() == "ORDER_PLACED"
 ```
 
-**Đúng:**
+**Right:**
 
 ```java
 state -> state != null
         && "ORDER_PLACED".equals(state.templateCode())
 ```
 
-Trong Java, `==` trên `String` so **reference identity**, không so nội dung. Với `enum`, dùng `==` như trong bài mẫu là phù hợp.
+In Java, `==` on `String` compares **reference identity**, not contents. For `enum` values, using `==` as in the sample is appropriate.
 
-### 6.4. Status ngoài ý muốn nhưng không được quan sát
+### 6.4. Unexpected Status That Goes Unobserved
 
-Nếu listener có đường lỗi:
+If the listener has a failure path:
 
 ```java
 try {
@@ -497,19 +497,19 @@ try {
 }
 ```
 
-thì predicate `status == READY` luôn sai khi trạng thái cuối là `FAILED`. Test sẽ đợi đến hết timeout, dù dữ liệu **đã thay đổi** từ RECEIVED sang FAILED.
+then `status == READY` remains false forever when the final status is `FAILED`. The test will wait until timeout, even though data **already changed** from `RECEIVED` to `FAILED`.
 
-Nên xác định rõ:
+Clarify:
 
-- `FAILED` có phải trạng thái cuối được nghiệp vụ công nhận không?
-- Khi FAILED, cần retry hay báo lỗi sớm?
-- Test đang kiểm tra “đã xử lý xong” hay “đã xử lý thành công”?
+- Is `FAILED` an officially recognized terminal status in business logic?
+- On `FAILED`, should the system retry or fail fast?
+- Is the test checking "processing finished" or "processing succeeded"?
 
-## 7. Phát hiện FAILED sớm bằng terminal-state predicate
+## 7. Detecting FAILED Early with a Terminal-State Predicate
 
-Một chiến lược hữu ích là tách **điều kiện kết thúc quá trình chờ** và **điều kiện thành công của assertion**.
+A useful strategy is separating the **wait termination condition** from the **assertion success condition**.
 
-Thay vì chỉ chờ `READY`, chờ **trạng thái terminal**:
+Instead of waiting solely for `READY`, wait for a **terminal status**:
 
 ```java
 scenario.stimulate(() ->
@@ -529,111 +529,111 @@ scenario.stimulate(() ->
         });
 ```
 
-Với cách này:
+With this pattern:
 
-- Nếu `READY` → chờ hoàn tất, assertion pass khi payload đúng.
-- Nếu `FAILED` → chờ hoàn tất **ngay khi state terminal có mặt**, assertion fail với thông báo rõ ràng.
-- Nếu mãi `RECEIVED` hoặc không có record → timeout còn mang ý nghĩa “không đạt mốc terminal”.
+- If `READY` → wait finishes, assertion passes when payload is valid.
+- If `FAILED` → wait finishes **as soon as the terminal state appears**, assertion fails with a clear message.
+- If stuck at `RECEIVED` or missing → timeout now meaningfully signals "never reached a terminal milestone".
 
-**Đây là một lựa chọn theo contract**, không phải quy tắc áp dụng cho mọi state machine. Nếu hệ thống có trạng thái terminal khác như `CANCELLED`, `EXPIRED` hoặc `SKIPPED`, cần đưa chúng vào predicate kết thúc theo semantics nghiệp vụ.
+**This is a contract-driven choice**, not a blanket rule for every state machine. If the system has other terminal states like `CANCELLED`, `EXPIRED`, or `SKIPPED`, include them in the termination predicate according to business semantics.
 
-### 7.1. Trạng thái transient có thể bị polling bỏ lỡ
+### 7.1. Transient States Can Be Missed by Polling
 
-Giả sử xử lý đi rất nhanh:
+Suppose processing advances very quickly:
 
 ```text
 RECEIVED -> READY -> SENT
 ```
 
-Nếu test polling theo khoảng thời gian và chỉ chấp nhận chính xác `READY`, nó có thể thấy `RECEIVED` ở lần đọc trước và `SENT` ở lần sau. Predicate `status == READY` không bao giờ `true` dù hệ thống đã **đi qua** READY.
+If a test polls periodically and only accepts `READY` literally, it might observe `RECEIVED` on one poll and `SENT` on the next. The predicate `status == READY` is never `true` even though the system **passed through** `READY`.
 
-Các hướng giải quyết:
+Ways to handle this:
 
-1. Nếu contract là “đạt trạng thái **ít nhất READY**”, định nghĩa transition/ordering rõ rồi chấp nhận `READY` hoặc `SENT`.
-2. Nếu bắt buộc chứng minh *transition READY đã xảy ra*, dùng một event/audit record/transition history bền vững thay vì chỉ đọc trạng thái hiện tại.
-3. Nếu chỉ cần kết quả cuối, chờ trạng thái cuối `SENT` theo nghiệp vụ.
+1. If the contract is "reached **at least `READY`**", define the state ordering explicitly and accept `READY` or `SENT`.
+2. If you must prove *the `READY` transition occurred*, use a durable event/audit record/transition history instead of reading only current state.
+3. If only the final outcome matters, wait for the final business state `SENT`.
 
-Đừng tăng tần suất polling vô hạn để bắt một trạng thái cực ngắn; đó không phải bằng chứng đáng tin cậy.
+Do not crank up polling frequency indefinitely to catch a fleeting state; that is unreliable evidence.
 
-## 8. Lỗi listener không nằm trong @ApplicationModuleTest context
+## 8. Error: Listener Not in @ApplicationModuleTest Context
 
-Một bài `@ApplicationModuleTest` của `orders` thường bootstrap chính module `orders`, trong khi listener nhận `OrderPlaced` thuộc `notifications`.
+An `@ApplicationModuleTest` for `orders` typically bootstraps only the `orders` module, while the listener handling `OrderPlaced` lives in `notifications`.
 
 ```text
-Test đặt tại orders:
-  OrderPlaced event source       [có thể đã publish]
-  NotificationPreparationListener [không chắc được bootstrap]
+Test placed in orders:
+  OrderPlaced source event        [may have published]
+  NotificationPreparationListener [unlikely bootstrapped]
 
-=> NotificationStore không có bản ghi
-=> supplier trả null
-=> predicate mãi false
+=> NotificationStore has no record
+=> supplier returns null
+=> predicate stays false
 ```
 
-Đây là **lỗi setup/scope** chứ không phải phép so status.
+This is a **setup/scope error**, not a status comparison bug.
 
-### 8.1. DIRECT_DEPENDENCIES không mặc định đưa consumer downstream vào context
+### 8.1. DIRECT_DEPENDENCIES Does Not Default to Pulling Downstream Consumers
 
-`@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` khởi động các module mà **module đang test phụ thuộc trực tiếp**. Nếu `notifications` import event public `orders.OrderPlaced`, static dependency có thể theo hướng:
+`@ApplicationModuleTest(mode = BootstrapMode.DIRECT_DEPENDENCIES)` starts modules that **the module under test directly depends on**. If `notifications` imports the public event `orders.OrderPlaced`, the static dependency direction is:
 
 ```text
 notifications -> orders
 ```
 
-Khi đó `notifications` là **dependent/consumer** của `orders`, không phải dependency của `orders`. Bật `DIRECT_DEPENDENCIES` từ test nằm trong `orders` không tự bảo đảm listener `notifications` được tải. `ALL_DEPENDENCIES` cũng không đồng nghĩa tải mọi module độc lập hoặc mọi consumer.
+Here `notifications` is a **dependent/consumer** of `orders`, not a dependency of `orders`. Setting `DIRECT_DEPENDENCIES` on a test inside `orders` does not guarantee the `notifications` listener is loaded. Nor does `ALL_DEPENDENCIES` load unrelated modules or downstream consumers.
 
-Lựa chọn:
+Options:
 
-- Test producer `orders` riêng, dùng `PublishedEvents` xác minh `OrderPlaced`.
-- Test consumer `notifications` riêng, kích hoạt public event làm stimulus rồi chờ state.
-- Dùng integration test bootstrap đủ producer và consumer khi mục tiêu là toàn luồng.
+- Test producer `orders` independently using `PublishedEvents` to verify `OrderPlaced`.
+- Test consumer `notifications` independently by firing the public event as stimulus and waiting on state.
+- Use an integration test bootstrapping both producer and consumer when testing the end-to-end flow.
 
-Nếu muốn test `NotificationStore` nhưng không có bean `NotificationPreparationListener` trong context, phải sửa phạm vi test hoặc registration trước, không sửa predicate để nó pass giả.
+If you want to test `NotificationStore` yet `NotificationPreparationListener` is absent from the context, fix the test scope or registration first — never alter the predicate to fake a pass.
 
-### 8.2. Kiểm tra listener registration
+### 8.2. Checking Listener Registration
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-1. Listener có annotation `@Component`/`@Service` và thuộc module đang bootstrap không?
-2. Method có `@EventListener`, `@TransactionalEventListener` hoặc `@ApplicationModuleListener` đúng loại event không?
-3. Bean có bị `@Profile`/`@ConditionalOnProperty` loại ra không?
-4. `@EnableAsync` có được bật nếu cần `@Async` không?
-5. Listener có được khởi tạo thành công với dependencies của nó không?
+1. Does the listener have `@Component`/`@Service` and reside in a bootstrapped module?
+2. Does the method have `@EventListener`, `@TransactionalEventListener`, or `@ApplicationModuleListener` matching the event type?
+3. Was the bean excluded by `@Profile`/`@ConditionalOnProperty`?
+4. Is `@EnableAsync` enabled if `@Async` is used?
+5. Did the listener instantiate cleanly with all of its dependencies?
 
-Không phải mọi listener vắng mặt đều gây `NoSuchBeanDefinitionException`: publisher có thể publish thành công mà không inject listener nào.
+Not every absent listener triggers `NoSuchBeanDefinitionException`: a publisher can publish events cleanly without injecting any listeners.
 
-## 9. Lỗi transaction: state chưa commit nên test không nhìn thấy
+## 9. Transaction Error: State Uncommitted so Test Cannot See It
 
-Đối với production dùng JPA, điều cần quan sát thường là **trạng thái đã commit**, không phải dữ liệu đang tồn tại trong persistence context của một transaction chưa hoàn tất.
+For production code using JPA, what you usually need to observe is **committed state**, not data living inside the persistence context of an unfinished transaction.
 
-### 9.1. Bốn trường hợp thời điểm
+### 9.1. Four Timing Cases
 
-| Tình huống | Event nguồn có thể đã publish? | Listener có chạy? | Test từ transaction khác thấy state? |
+| Situation | Could source event be published? | Does listener run? | Does test from another tx see state? |
 | --- | --- | --- | --- |
-| Event publish trong transaction đang mở | Có | `AFTER_COMMIT` chưa chạy | Chưa thấy thay đổi chưa commit |
-| Transaction nguồn commit | Có | Listener hậu commit có thể được kích hoạt | Chỉ thấy state sau khi listener commit phần ghi riêng |
-| Transaction nguồn rollback | Có thể được ghi nhận bởi `PublishedEvents` | `AFTER_COMMIT` không chạy | Không có side effect hậu commit |
-| Event publish ngoài transaction với `fallbackExecution = false` | Có | `@TransactionalEventListener` hậu commit không được kích hoạt | Không có ghi state từ listener đó |
+| Event published in open transaction | Yes | `AFTER_COMMIT` not yet run | Cannot see uncommitted changes |
+| Source transaction commits | Yes | Post-commit listener can trigger | Sees state only after listener commits its write |
+| Source transaction rolls back | May be recorded by `PublishedEvents` | `AFTER_COMMIT` does not run | No post-commit side effects |
+| Event published outside tx with `fallbackExecution = false` | Yes | Post-commit `@TransactionalEventListener` not triggered | No state written by that listener |
 
-`@TransactionalEventListener(phase = AFTER_COMMIT)` xử lý event khi transaction đã commit; nếu không có transaction active, cơ chế mặc định không tự thực thi callback hậu commit. `@ApplicationModuleListener` cũng cần được xem xét theo ngữ nghĩa transaction/async của phiên bản sử dụng.
+`@TransactionalEventListener(phase = AFTER_COMMIT)` processes events after the transaction commits; if there is no active transaction, the default mechanism does not execute post-commit callbacks. `@ApplicationModuleListener` must also be evaluated against the transaction/async semantics of your version.
 
-### 9.2. @Transactional test với rollback mặc định
+### 9.2. @Transactional Tests with Default Rollback
 
-Một trường hợp dễ gây timeout:
+A case prone to timeouts:
 
 ```java
 @Transactional
 @Test
 void waitsForAfterCommitState(Scenario scenario) {
-    // Nếu stimulus tham gia transaction của test,
-    // callback AFTER_COMMIT chưa có cơ hội chạy khi đang chờ.
+    // If the stimulus participates in the test's transaction,
+    // the AFTER_COMMIT callback has had no chance to run while waiting.
 }
 ```
 
-Trong Spring Test, transaction của phương thức test thường rollback sau khi test kết thúc. Chờ một listener `AFTER_COMMIT` **bên trong** transaction còn mở thường là sai setup.
+In Spring Test, a test method's transaction usually rolls back after the test ends. Waiting for an `AFTER_COMMIT` listener **inside** an open transaction is usually a setup flaw.
 
-### 9.3. Tách transaction commit của stimulus
+### 9.3. Separating Stimulus Transaction Commit
 
-Với integration test có `PlatformTransactionManager`:
+For integration tests with a `PlatformTransactionManager`:
 
 ```java
 TransactionTemplate tx = new TransactionTemplate(
@@ -653,25 +653,25 @@ scenario.stimulate(() ->
                         .isEqualTo(customerId));
 ```
 
-Đoạn này minh họa **thân một integration test**; `transactionManager`, `notificationRepository`, `publisher`, `scenario`, các ID và repository entity là những thành phần ứng dụng phải cung cấp. Cần import `TransactionTemplate`, AssertJ và enum. Không bọc toàn bộ test bằng một transaction khác rồi giả định `TransactionTemplate` với propagation `REQUIRED` luôn commit độc lập; mặc định nó có thể tham gia transaction hiện hữu.
+This snippet illustrates an **integration test body**; `transactionManager`, `notificationRepository`, `publisher`, `scenario`, IDs, and repository entities must be provided by your application. Import `TransactionTemplate`, AssertJ, and the enum. Do not wrap the entire test in another transaction and assume `TransactionTemplate` with `REQUIRED` propagation commits independently; by default it joins the existing transaction.
 
-Nếu listener ghi database trong transaction riêng, điều kiện chờ phải đọc sau khi listener commit. Đối với listener hậu commit, không nên viết dữ liệu dựa vào một transaction đã hoàn tất mà không hiểu resource/propagation; cần xác định transaction mới phù hợp cho thao tác ghi.
+If the listener writes to the database in its own transaction, the wait condition must read after the listener commits. For post-commit listeners, do not write data relying on the already-completed transaction without understanding resources/propagation; explicitly establish an appropriate new transaction for writes.
 
-### 9.4. Flush không đồng nghĩa commit
+### 9.4. Flush Does Not Mean Commit
 
-`entityManager.flush()` có thể đẩy câu lệnh SQL xuống database nhưng **không làm transaction commit**. Một thread test ở transaction khác có thể vẫn không thấy dữ liệu đó dưới isolation thông thường.
+`entityManager.flush()` pushes SQL statements to the database yet **does not commit the transaction**. A test thread in another transaction may still not see that data under standard isolation levels.
 
-Nếu supplier quan sát một repository đọc từ cùng persistence context bị cache, nó cũng có thể thấy bản ghi khác với snapshot của một reader mới. Vì vậy trước khi “sửa” predicate, hãy kiểm tra:
+If the supplier queries a repository reading from a cached persistence context, it might also observe records differing from a fresh reader's snapshot. So before "fixing" a predicate, check:
 
-- Transaction nào ghi dữ liệu?
-- Ghi có thành công và commit chưa?
-- Supplier đang dùng transaction/persistence context nào?
-- Độ cô lập (isolation), caching và thời điểm refresh là gì?
-- Có sử dụng ID/repository đúng hay không?
+- Which transaction writes the data?
+- Did the write succeed and commit?
+- Which transaction/persistence context is the supplier using?
+- What are the isolation level, caching, and refresh timing?
+- Are the right ID and repository being used?
 
-## 10. Lỗi trong worker thread: state dừng ở RECEIVED
+## 10. Error in Worker Thread: State Stuck at RECEIVED
 
-Khi `@Async` listener ném exception sau `markReceived` nhưng trước `markReady`, store vẫn có thể giữ `RECEIVED`.
+When an `@Async` listener throws an exception after `markReceived` but before `markReady`, the store may remain at `RECEIVED`.
 
 ```java
 @Async
@@ -679,7 +679,7 @@ Khi `@Async` listener ném exception sau `markReceived` nhưng trước `markRea
 public void on(OrderPlaced event) {
     store.markReceived(event.orderId(), event.customerId());
 
-    // Ví dụ lỗi do template thiếu.
+    // Example failure caused by a missing template.
     String template = templateService.requiredTemplate(
             "ORDER_PLACED");
 
@@ -687,38 +687,38 @@ public void on(OrderPlaced event) {
 }
 ```
 
-Đây là đoạn minh họa một listener có dependency `templateService`. Nếu `requiredTemplate(…)` ném exception:
+This snippet illustrates a listener with a `templateService` dependency. If `requiredTemplate(…)` throws:
 
-- `PublishedEvents` vẫn có thể thấy `OrderPlaced`.
-- State `RECEIVED` có mặt và supplier đọc được.
-- Predicate `status == READY` luôn `false`.
-- Test timeout dù nguyên nhân thực là exception trong listener.
+- `PublishedEvents` may still show `OrderPlaced`.
+- `RECEIVED` state is present and readable by the supplier.
+- Predicate `status == READY` stays `false`.
+- The test times out even though the true cause is an exception inside the listener.
 
-Với `void @Async` listener, exception không nhất thiết truyền về thread gọi `publishEvent`. Cần quan sát log, executor exception handler, publication registry hoặc trạng thái `FAILED` được thiết kế rõ ràng.
+With a `void @Async` listener, the exception does not necessarily propagate back to the thread calling `publishEvent`. You must inspect logs, executor exception handlers, publication registry, or an explicitly designed `FAILED` status.
 
-### 10.1. Ghi lại tiến trình theo khóa tương quan
+### 10.1. Logging Progress by Correlation Key
 
-Log tối thiểu nên cho biết:
+Minimum logs should show:
 
 ```text
-order.placed     orderId=<id> type=OrderPlaced
+order.placed       orderId=<id> type=OrderPlaced
 notification.start orderId=<id>
 notification.state orderId=<id> status=RECEIVED
 notification.error orderId=<id> reason=TemplateNotFound
 notification.state orderId=<id> status=FAILED
 ```
 
-Đây là **mẫu log gợi ý**, không phải output từ test thật. Dùng ID tương quan và thông tin kỹ thuật; không đưa dữ liệu cá nhân hoặc bí mật vào logs. Việc có log tiến trình giúp phân biệt thiếu listener với listener đã bắt đầu rồi thất bại.
+This is a **suggested log template**, not actual test output. Use correlation IDs and technical details; never put personal data or secrets in logs. Having progress logs distinguishes a missing listener from a listener that started and failed.
 
-### 10.2. Event Publication Registry không phải state của repository
+### 10.2. Event Publication Registry Is Not Repository State
 
-Khi dùng cơ chế Event Publication Registry của Spring Modulith, một event có thể có publication target được theo dõi theo listener. Record registry còn pending hay được hoàn tất là một bằng chứng về **vòng đời xử lý event** theo cơ chế registry, không đồng nghĩa `NotificationState` trong repository có status READY.
+When using Spring Modulith's Event Publication Registry, an event can have publication targets tracked per listener. A registry record being pending or completed is evidence about **the event processing lifecycle** per the registry mechanism, not that `NotificationState` in the repository holds `READY`.
 
-Đừng kết luận “registry completed nên database chắc đã commit READY” khi chưa biết thứ tự xử lý và transaction. Ngược lại, `NotificationState` READY không tự chứng minh một message đã được broker giao đến hệ thống ngoài.
+Do not conclude "registry completed so the database must have committed READY" without knowing the processing order and transactions. Conversely, `NotificationState` being `READY` does not on its own prove a broker delivered a message to an external system.
 
-## 11. Lỗi predicate do thời gian hệ thống và dữ liệu phụ
+## 11. Predicate Failures from System Time and Auxiliary Data
 
-Một predicate không chỉ kiểm tra enum có thể sai vì thời gian:
+A predicate checking more than an enum can fail due to time:
 
 ```java
 state -> state != null
@@ -726,20 +726,20 @@ state -> state != null
         && state.updatedAt().isAfter(Instant.now().minusSeconds(1))
 ```
 
-Đây là đoạn minh họa nếu `NotificationState` thực tế có `updatedAt`. Điều kiện phụ thuộc `Instant.now()` làm test dễ flaky: kết quả phụ thuộc độ trễ thread, CI và thời điểm đọc.
+This snippet illustrates what happens if `NotificationState` carries `updatedAt`. Conditions relying on `Instant.now()` make tests flaky: outcomes depend on thread latency, CI load, and read timing.
 
-Hướng sửa:
+Fixes:
 
-1. Chỉ kiểm tra `status == READY` nếu đó là hợp đồng cần chứng minh.
-2. Nếu timestamp là một phần hợp đồng, inject `java.time.Clock` vào producer/consumer và dùng `Clock.fixed` trong test.
-3. Nếu cần kiểm tra khoảng thời gian từ trạng thái nguồn tới đích, so quan hệ giữa hai timestamp **cùng ngữ nghĩa**.
-4. Không dùng `Thread.sleep` để khiến timestamp “đủ cũ” hoặc “đủ mới”.
+1. Check only `status == READY` if that is the contract to prove.
+2. If timestamps are part of the contract, inject `java.time.Clock` into producer/consumer and use `Clock.fixed` in tests.
+3. If checking duration between source and target states, compare two timestamps with the **same semantics**.
+4. Never use `Thread.sleep` to make timestamps "old enough" or "new enough".
 
-**Clock nghiệp vụ** và **timeout chờ state** là hai việc khác nhau: clock cố định không khiến scheduler hay worker thread tự chạy nhanh hơn.
+**Business clock** and **state-wait timeout** are two separate concerns: a fixed clock does not make schedulers or worker threads run faster.
 
-## 12. Dùng Awaitility để tách lỗi predicate khỏi Scenario
+## 12. Using Awaitility to Isolate Predicate Errors from Scenario
 
-Trong một số dự án, cần kiểm tra trạng thái repository không gắn trực tiếp với `Scenario`, hoặc phiên bản Spring Modulith có API state waiting khác. Có thể dùng Awaitility làm điều kiện chờ hữu hạn:
+In some projects, you may need to verify repository state outside `Scenario`, or a Spring Modulith version may offer a different state-waiting API. Awaitility can serve as a bounded wait condition:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -758,18 +758,18 @@ await()
         });
 ```
 
-Đây là **đoạn code trong test**, yêu cầu các biến `store`, `orderId` cùng dependency Awaitility phù hợp. Nếu chưa có dependency, dùng thư viện được starter/test environment hỗ trợ hoặc khai báo rõ ràng.
+This is a **test snippet** requiring `store`, `orderId`, and the appropriate Awaitility dependency. If not already on the classpath, use what your starter/test environment provides or declare it explicitly.
 
-Ưu điểm khi debug: assertion bị lặp lại theo thời gian và thông báo cuối thường có giá trị thực tế quan sát được (ví dụ expected READY nhưng was RECEIVED). Tuy vậy:
+Debugging advantage: the assertion repeats over time and the final failure message usually reports the actual observed value (e.g., expected `READY` but was `RECEIVED`). Still:
 
-- Đừng publish stimulus **trước** khi setup quan sát một cách có race nếu test thực sự cần đồng bộ hóa theo kết quả.
-- Đừng chờ một trạng thái mà nghiệp vụ không bao giờ tạo.
-- Đừng dùng Awaitility để thay thế kiểm tra ranh giới transaction nếu repository không có dữ liệu committed.
-- Phải giữ timeout hữu hạn và cô lập test data.
+- Do not publish the stimulus **before** setting up observation in a racy way if the test relies on synchronizing with the result.
+- Do not wait for a state that business logic never produces.
+- Do not use Awaitility to mask transaction boundary issues when the repository lacks committed data.
+- Keep timeouts finite and test data isolated.
 
-### 12.1. Kiểm thử riêng predicate như pure function
+### 12.1. Unit Testing the Predicate as a Pure Function
 
-Để tránh đợi nhiều giây mỗi khi điều kiện sai, có thể unit-test predicate:
+To avoid waiting multiple seconds whenever a condition is wrong, unit-test the predicate directly:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -809,76 +809,76 @@ class ReadyPredicateTests {
 }
 ```
 
-Unit test không xác minh event/async/transaction; nó chỉ chứng minh predicate logic **trả đúng boolean** cho những đầu vào được chọn. Kết hợp test predicate nhanh với một integration test chờ state để biết lỗi thuộc **điều kiện** hay **dữ liệu thực tế không bao giờ đạt điều kiện**.
+This unit test does not verify events/async/transactions; it only proves the predicate logic **returns the right boolean** for chosen inputs. Pairing fast predicate unit tests with a state-waiting integration test reveals whether the bug lies in the **condition** or in **actual data never reaching that condition**.
 
-## 13. Ma trận chẩn đoán: supplier, predicate hay listener?
+## 13. Diagnostic Matrix: Supplier, Predicate, or Listener?
 
-| Quan sát khi debug | Nguyên nhân ưu tiên | Hành động phù hợp |
+| Observation while debugging | Priority cause | Appropriate action |
 | --- | --- | --- |
-| Supplier luôn trả `null` | Không ghi record, sai ID, listener vắng mặt, rollback | Kiểm tra event nguồn, listener registration, truy vấn |
-| Supplier luôn trả `RECEIVED` | Listener dừng/lỗi trước READY, snapshot/cache cũ | Xem log/executor, supplier có đọc mới không |
-| Supplier thấy `FAILED` | Xử lý lỗi nghiệp vụ/technical, predicate chỉ chấp nhận READY | Chờ terminal state rồi fail rõ nguyên nhân |
-| Supplier thấy `READY` nhưng chờ vẫn timeout | Predicate sai ID/field/type hoặc đọc snapshot khác | Unit-test predicate, log kết quả đánh giá |
-| Có `READY` rất ngắn rồi `SENT` | Polling bỏ lỡ trạng thái transient | Chờ terminal state hoặc audit transition |
-| `PublishedEvents` không có `OrderPlaced` | Publisher không phát event | Sửa stimulus/nhánh nghiệp vụ |
-| Có event, listener không có trong context | Bootstrap test đặt sai module | Test consumer hoặc integration đủ module |
-| Listener `AFTER_COMMIT` không chạy | Test rollback/publish ngoài transaction | Tạo transaction commit thực |
-| Listener ghi DB nhưng test không nhìn thấy | Chưa commit/isolation/cache | Kiểm tra ranh giới đọc/ghi, fresh query |
-| `@Async` exception, publisher vẫn return | Lỗi trong worker không propagate vào test thread | Log, handler, state FAILED, registry |
-| Test pass trên laptop, fail trên CI | Race, timeout ngắn, dữ liệu shared, clock thực | ID duy nhất, điều kiện chờ, cô lập dữ liệu |
-| `ApplicationModules.verify()` fail | Dependency/named interface/cycle sai | Refactor kiến trúc, không chỉnh predicate |
+| Supplier always returns `null` | No record written, wrong ID, missing listener, rollback | Check source event, listener registration, query |
+| Supplier always returns `RECEIVED` | Listener stopped/failed before READY, stale snapshot/cache | Check logs/executor, verify supplier re-reads fresh data |
+| Supplier sees `FAILED` | Business/technical processing error, predicate only accepts READY | Wait for terminal state and fail with clear cause |
+| Supplier sees `READY` yet wait still times out | Predicate wrong ID/field/type or reading different snapshot | Unit-test predicate, log evaluation results |
+| Briefly `READY` then `SENT` | Polling missed transient state | Wait for terminal state or audit transition |
+| `PublishedEvents` lacks `OrderPlaced` | Publisher did not emit event | Fix stimulus/business branch |
+| Event exists, listener absent from context | Test placed in wrong module | Test consumer or multi-module integration |
+| `AFTER_COMMIT` listener never runs | Test rolled back / published outside transaction | Use real committed transaction |
+| Listener writes DB yet test cannot see it | Uncommitted / isolation / cache | Check read/write boundaries, fresh query |
+| `@Async` exception, publisher still returns | Worker error did not propagate to test thread | Logs, handler, FAILED state, registry |
+| Passes on laptop, fails in CI | Race, short timeout, shared data, wall clock | Unique IDs, wait conditions, data isolation |
+| `ApplicationModules.verify()` fails | Invalid dependency/named interface/cycle | Refactor architecture, do not edit predicate |
 
-### 13.1. Chú ý đến dữ liệu test được chia sẻ
+### 13.1. Watch Out for Shared Test Data
 
-`@ApplicationModuleTest` thường sử dụng cơ chế cache test context. Nếu `NotificationStore` là singleton trong context, các test có thể dùng cùng map. Chọn `orderId` riêng, cleanup theo ID và tránh để test song song thay đổi bản ghi của nhau.
+`@ApplicationModuleTest` typically caches test contexts. If `NotificationStore` is a singleton in the context, tests may share the same map. Choose unique `orderId`s, clean up by ID, and avoid letting parallel tests mutate each other's records.
 
-Trong ví dụ, `finally { store.remove(orderId); }` giúp cleanup sau khi điều kiện đã được quan sát hoặc thất bại. Tuy nhiên, nếu async listener vẫn chạy sau một timeout, nó **có thể ghi lại** trạng thái sau cleanup. Với production-grade tests, dùng scope/fixture cô lập, test database được reset phù hợp hoặc quản lý lifecycle của worker để tránh rò state giữa các test.
+In the example, `finally { store.remove(orderId); }` cleans up after the condition is observed or fails. However, if an async listener keeps running after a timeout, it **can re-insert** state after cleanup. For production-grade tests, use isolated scopes/fixtures, properly reset test databases, or manage worker lifecycles to prevent state leakage across tests.
 
-Không dựa vào thứ tự thực thi JUnit hoặc thời điểm scheduler chạy để làm test pass.
+Never rely on JUnit execution order or scheduler timing to make tests pass.
 
-## 14. Quy trình xử lý lỗi trong dự án và CI
+## 14. Debugging Workflow in Projects and CI
 
-### Bước 1 — Ghi đúng predicate và đối tượng quan sát
+### Step 1 — Record the Exact Predicate and Observed Target
 
-Ví dụ:
+For example:
 
 ```text
 Target entity: NotificationState
 Correlation key: orderId = <uuid>
 Supplier: findByOrderId(orderId) -> state/null
 Predicate: state != null && status == READY
-Observed value: RECEIVED (nếu có bằng chứng)
+Observed value: RECEIVED (if evidence exists)
 ```
 
-Đừng chỉ ghi “Scenario timeout”; thông tin trên cho biết **đang chờ cái gì**.
+Do not write only "Scenario timeout"; the information above states **what was being waited on**.
 
-### Bước 2 — Chứng minh publisher thực sự phát event
+### Step 2 — Prove the Publisher Actually Emits the Event
 
-Trong test publisher, dùng `PublishedEvents` để kiểm tra `OrderPlaced` theo `orderId`, payload và số lần publish. Nếu không có event, sửa nhánh nghiệp vụ trước.
+In a publisher test, use `PublishedEvents` to check `OrderPlaced` by `orderId`, payload, and publish count. If no event exists, fix the business branch first.
 
-### Bước 3 — Kiểm tra module và listener
+### Step 3 — Check Module and Listener
 
-Xem test nằm ở module nào; `NotificationPreparationListener` có nằm trong bootstrap scope không; bean có bị `@Profile`/`@Conditional` loại không; method có đúng event type không.
+Check which module the test sits in, whether `NotificationPreparationListener` is in bootstrap scope, whether `@Profile`/`@Conditional` excluded the bean, and whether the method accepts the exact event type.
 
-### Bước 4 — Xác minh state supplier đọc dữ liệu mới
+### Step 4 — Verify the State Supplier Reads Fresh Data
 
-Tránh snapshot lưu ngoài lambda, query không lọc `orderId` và cache không refresh. Nếu dùng JPA, kiểm tra transaction/isolation thay vì chỉ tăng polling.
+Avoid snapshots captured outside the lambda, queries missing `orderId` filters, and unrefreshed caches. If using JPA, inspect transactions/isolation rather than merely increasing polling.
 
-### Bước 5 — Unit-test predicate
+### Step 5 — Unit-Test the Predicate
 
-Đưa những đầu vào `null`, `RECEIVED`, `READY`, `FAILED` và ID sai vào predicate. Nếu logic mong đợi không đúng, sửa assertion/contract trước.
+Feed `null`, `RECEIVED`, `READY`, `FAILED`, and mismatched IDs into the predicate. If expected logic is wrong, fix the assertion/contract first.
 
-### Bước 6 — Quan sát exception và transaction
+### Step 6 — Inspect Exceptions and Transactions
 
-Kiểm tra log theo correlation ID; `@Async` có lỗi không, `AFTER_COMMIT` có commit không, DB đã commit trạng thái chưa. Nếu trạng thái `FAILED` tồn tại, coi đó là thông tin chẩn đoán chứ không đợi timeout một cách mù quáng.
+Search logs by correlation ID; check if `@Async` threw an error, whether `AFTER_COMMIT` committed, and whether the DB committed the state. If a `FAILED` state exists, treat it as diagnostic data rather than waiting blindly for timeout.
 
-### Bước 7 — Chọn đúng điểm chờ
+### Step 7 — Pick the Right Wait Point
 
-Nếu listener publish một event kết quả có ý nghĩa, chờ event. Nếu chỉ cập nhật state, chờ repository/store. Với trạng thái terminal `READY/FAILED`, chờ cả hai rồi assert outcome thành công.
+If the listener emits a meaningful outcome event, wait for the event. If it only updates state, wait on the repository/store. With `READY/FAILED` terminal states, wait for either and then assert the successful outcome.
 
-### Bước 8 — Rerun test nhỏ nhất và quality gate
+### Step 8 — Re-run the Smallest Test and Quality Gates
 
-Các lệnh sau dùng để tham khảo **khi được phép chạy trong dự án**, không phải kết quả đã thực thi trong bài:
+The commands below are for reference **when test execution is permitted in the project**, not results executed in this lesson:
 
 ```bash
 ./mvnw -Dtest=NotificationStateScenarioTests test
@@ -888,9 +888,9 @@ Các lệnh sau dùng để tham khảo **khi được phép chạy trong dự �
 ./gradlew test --tests "com.example.shop.notifications.NotificationStateScenarioTests" --stacktrace
 ```
 
-Sau khi sửa, chạy lại test kiến trúc `ApplicationModules.verify()` và integration test database/transaction nếu thay đổi liên quan đến chúng.
+After fixing, re-run `ApplicationModules.verify()` and database/transaction integration tests if changes touched them.
 
-### 14.1. Mẫu báo cáo lỗi
+### 14.1. Bug Report Template
 
 ```text
 Failure: state change did not satisfy predicate
@@ -903,16 +903,16 @@ Listener present/started: yes/no/unknown
 Latest observed state: null/RECEIVED/READY/FAILED
 Predicate expectation: status == READY
 Transaction commit: yes/no/not applicable/unknown
-Root cause: <đã xác minh hoặc còn là giả thuyết>
-Fix: <thay đổi tối thiểu>
-Validation: <test thực tế đã rerun, nếu có>
+Root cause: <verified or still a hypothesis>
+Fix: <minimal change>
+Validation: <actual re-run test results, if any>
 ```
 
-Một báo cáo tốt **không khẳng định đã xác minh** điều mà mới suy đoán. Nếu không có log trạng thái, ghi `unknown` và bổ sung quan sát ở nơi phù hợp.
+A good report **does not claim verified** for things that are still guesses. If state logs are unavailable, write `unknown` and add instrumentation in the right place.
 
-## 15. Phân biệt state assertion với kiến trúc module
+## 15. Distinguishing State Assertions from Module Architecture
 
-Spring Modulith xác minh ranh giới kiến trúc bằng `ApplicationModules.verify()`:
+Spring Modulith verifies architectural boundaries with `ApplicationModules.verify()`:
 
 ```java
 package com.example.shop;
@@ -929,125 +929,125 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` tại package gốc trong ứng dụng mẫu. Test trên không chờ state hoặc khởi động listener; nó kiểm tra đồ thị dependency và quy tắc API của module.
+`ShopApplication` is the root `@SpringBootApplication` class in the sample app. The test above does not wait on state or start listeners; it checks the dependency graph and module API rules.
 
-Đối với ví dụ `notifications` import `orders.OrderPlaced`:
+For the example where `notifications` imports `orders.OrderPlaced`:
 
-- `ApplicationModules.verify()`: kiểm tra phụ thuộc từ consumer tới public event có hợp lệ không và có tạo cycle không.
-- `@ApplicationModuleTest`: kiểm tra context có listener và dependency cần thiết.
-- `PublishedEvents`: kiểm tra publisher có phát event nguồn đúng không.
-- `Scenario` với state predicate: kiểm tra outcome được quan sát trong thời hạn.
-- Repository/integration tests: kiểm tra dữ liệu đã commit và xử lý đồng thời nếu hợp đồng cần.
+- `ApplicationModules.verify()`: checks whether the consumer's dependency on the public event is allowed and cycle-free.
+- `@ApplicationModuleTest`: checks that the context contains the listener and required dependencies.
+- `PublishedEvents`: checks that the publisher emits the source event properly.
+- `Scenario` with a state predicate: checks that the outcome is observed within the deadline.
+- Repository/integration tests: check committed data and concurrency if required by the contract.
 
-Một architecture test pass **không chứng minh** state sẽ READY; một state test pass cũng không chứng minh consumer không import internal class của module khác. Hai quality gate cần được duy trì.
+Passing an architecture test **does not prove** state will become `READY`; passing a state test does not prove the consumer avoids importing internal classes of another module. Both quality gates must be maintained.
 
-## 16. Những anti-pattern cần tránh
+## 16. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao có hại | Thay bằng |
+| Anti-pattern | Why it is harmful | Replace with |
 | --- | --- | --- |
-| `Thread.sleep(1000)` rồi assert state | Phụ thuộc tốc độ CI, race | Chờ điều kiện có timeout |
-| Supplier trả snapshot lấy trước stimulus | Không bao giờ thấy record mới | Query lại ở mỗi lần đánh giá |
-| Chờ Optional khác null | `Optional.empty()` không đồng nghĩa dữ liệu tồn tại | Predicate rõ theo entity/status |
-| Predicate dùng sai ID | State đúng vẫn bị loại | Khóa tương quan ổn định |
-| So `String` bằng `==` | So reference, không so nội dung | `Objects.equals` hoặc `String.equals` |
-| Chỉ chờ READY khi FAILED là terminal hợp lệ của processing | Timeout che lỗi cụ thể | Chờ READY/FAILED rồi assert READY |
-| Chờ trạng thái READY thoáng qua | Polling có thể bỏ lỡ | Chờ invariant/terminal state hoặc audit |
-| Tăng timeout vô hạn | Che lỗi listener/transaction | Tìm mắt xích đầu tiên thiếu |
-| `DIRECT_DEPENDENCIES` trên publisher để tải mọi consumer | Sai hướng dependency graph | Test ở consumer hoặc integration đủ module |
-| `@Transactional` test rollback nhưng chờ AFTER_COMMIT | Không có commit để kích hoạt callback | Commit stimulus đúng cách |
-| Tin `flush()` đồng nghĩa commit | Reader khác chưa thấy data | Kiểm tra commit/isolation |
-| Suy từ `PublishedEvents` rằng DB đã lưu | Publish không bảo đảm persistence | Chờ repository sau commit |
-| Mock chính listener đang kiểm tra | Test bỏ qua hành vi thật | Mock boundary ngoài phạm vi |
-| Bỏ `ApplicationModules.verify()` vì state test pass | Bỏ kiểm tra dependency sai | CI có cả hai gate |
+| `Thread.sleep(1000)` then asserting state | Depends on CI speed, racy | Condition wait with timeout |
+| Supplier returning snapshot captured before stimulus | Never sees new records | Re-query on every evaluation |
+| Waiting for Optional non-null | `Optional.empty()` does not mean data exists | Explicit entity/status predicate |
+| Predicate using wrong ID | Valid state gets rejected | Stable correlation key |
+| Comparing `String` with `==` | Compares references, not content | `Objects.equals` or `String.equals` |
+| Waiting only for READY when FAILED is a valid terminal state | Timeout hides specific failure | Wait for READY/FAILED then assert READY |
+| Waiting for fleeting READY state | Polling can miss it | Wait for invariant/terminal state or audit |
+| Raising timeout indefinitely | Masks listener/transaction bugs | Find the first missing link |
+| `DIRECT_DEPENDENCIES` on publisher to load all consumers | Wrong direction in dependency graph | Test in consumer or multi-module integration |
+| `@Transactional` rollback test waiting for AFTER_COMMIT | No commit to trigger callback | Commit stimulus properly |
+| Assuming `flush()` means commit | Other readers cannot see data yet | Check commit/isolation |
+| Inferring DB persistence from `PublishedEvents` | Publishing does not guarantee persistence | Poll repository post-commit |
+| Mocking the listener under test | Test bypasses real behavior | Mock boundaries outside scope |
+| Dropping `ApplicationModules.verify()` because state tests pass | Drops invalid dependency checks | Keep both gates in CI |
 
-## 17. Quality gate CI: từ kiến trúc tới state bền vững
+## 17. CI Quality Gates: From Architecture to Durable State
 
-Một pipeline trong học phần **Spring Modulith Verification & Testing** nên kiểm tra theo nhiều tầng:
+A pipeline in the **Spring Modulith Verification & Testing** module should verify across layers:
 
-| Gate | Điều bảo vệ | Ví dụ failure |
+| Gate | What it guards | Example failure |
 | --- | --- | --- |
-| **Architecture** | `ApplicationModules.of(…).verify()` | Cycle, truy cập API không expose, allowedDependencies |
-| **Publisher contract** | `@ApplicationModuleTest` + `PublishedEvents` | Thiếu hoặc trùng `OrderPlaced` |
-| **Predicate unit test** | Predicate của trạng thái | Sai null, enum, ID, String comparison |
-| **Consumer state test** | `Scenario.andWaitForStateChange(…)` | READY không đạt do listener/state |
-| **Transaction integration** | `AFTER_COMMIT`, rollback, transaction reader | Chưa commit hoặc state không visible |
-| **Database integration** | JPA/repository, migration, side effect | Record sai, chưa bền vững, constraint lỗi |
-| **End-to-end integration** | Publisher + consumer thật, hạ tầng ngoài nếu cần | Flow không hoàn tất đúng hợp đồng |
+| **Architecture** | `ApplicationModules.of(…).verify()` | Cycles, unexposed API access, allowedDependencies |
+| **Publisher contract** | `@ApplicationModuleTest` + `PublishedEvents` | Missing or duplicate `OrderPlaced` |
+| **Predicate unit test** | State predicate | Null, enum, ID, String comparison bugs |
+| **Consumer state test** | `Scenario.andWaitForStateChange(…)` | READY not reached due to listener/state |
+| **Transaction integration** | `AFTER_COMMIT`, rollback, transaction reader | Uncommitted or invisible state |
+| **Database integration** | JPA/repositories, migrations, side effects | Wrong record, non-durable, constraint error |
+| **End-to-end integration** | Real publisher + consumer, external infra if needed | Flow fails to complete per contract |
 
-Các thực hành hữu ích:
+Helpful practices:
 
-1. **Giữ test nhỏ:** predicate unit test chạy nhanh, consumer test chờ state có timeout hữu hạn.
-2. **Dùng correlation ID riêng:** tránh test nhận dữ liệu tồn dư hoặc của worker khác.
-3. **Cô lập test data:** đặc biệt khi Spring context được cache và listener chạy async.
-4. **Không phụ thuộc giờ hệ thống:** dùng `Clock` có thể điều khiển cho timestamp nghiệp vụ.
-5. **Chạy integration test đúng hạ tầng:** database, transaction manager và module scope tương ứng.
-6. **Giữ logs và exception đầy đủ:** khi timeout, phải xem state cuối đã quan sát được và lý do predicate false.
-7. **Không dập lỗi bằng cách bỏ assertion:** quality gate phải thể hiện hợp đồng nghiệp vụ thật.
+1. **Keep tests small:** predicate unit tests run fast; consumer tests wait on state with finite timeouts.
+2. **Use unique correlation IDs:** prevent tests from reading stale data or another worker's data.
+3. **Isolate test data:** especially when Spring contexts are cached and listeners run asynchronously.
+4. **Avoid wall-clock coupling:** use a controllable `Clock` for business timestamps.
+5. **Run integration tests with real infrastructure:** matching database, transaction manager, and module scope.
+6. **Preserve full logs and exceptions:** on timeout, check the last observed state and why the predicate returned false.
+7. **Never silence failures by removing assertions:** quality gates must enforce real business contracts.
 
-## 18. Bài thực hành
+## 18. Practice Exercises
 
-Sử dụng `OrderPlaced`, `NotificationPreparationListener` và `NotificationStateScenarioTests`:
+Using `OrderPlaced`, `NotificationPreparationListener`, and `NotificationStateScenarioTests`:
 
-1. **Đường đi chuẩn:** publish event với `orderId` mới, chờ `NotificationState.status == READY`, verify `customerId` và template.
-2. **Lỗi snapshot:** lấy một `NotificationState` trước stimulus rồi viết supplier chỉ trả biến đó. Giải thích vì sao polling không thấy map mới.
-3. **Sai predicate:** thay `READY` bằng `FAILED` và dự đoán test chờ đến timeout nếu listener luôn thành công.
-4. **So chuỗi sai:** tạo predicate dùng `templateCode() == "ORDER_PLACED"`. Giải thích vì sao không nên dựa vào String interning.
-5. **Chờ terminal:** đổi điều kiện thành `READY || FAILED`, rồi assert `READY`; mô phỏng đường lỗi tạo `FAILED` để test fail có thông báo sớm.
-6. **Trạng thái transient:** mở rộng enum với `SENT`, mô phỏng `RECEIVED → READY → SENT`; chứng minh việc chỉ polling `READY` có thể không thấy transition.
-7. **Thiếu listener:** bỏ `@Component` hoặc chuyển test sang `orders` `STANDALONE`, giải thích vì sao supplier trả `null`.
-8. **Listener lỗi async:** ném exception sau `markReceived`; quan sát state mắc ở `RECEIVED` và tìm exception trong worker logs.
-9. **AFTER_COMMIT:** đổi listener sang transactional event listener; thử stimulus publish ngoài transaction, rollback và commit thật. Phân biệt các kết quả.
-10. **Persistence:** thay `NotificationStore` bằng JPA repository; viết state predicate đọc bản ghi **sau commit**, lưu ý persistence context cache.
-11. **Hai đơn đồng thời:** tạo hai `orderId` khác nhau và đảm bảo supplier không đọc nhầm status của đơn còn lại.
-12. **Predicate unit test:** kiểm tra `null`, `RECEIVED`, `READY`, `FAILED` mà không khởi động Spring context.
-13. **Architecture gate:** chạy `ApplicationModules.verify()` và kiểm tra `notifications` chỉ import public event API của `orders`.
-14. **CI:** xây dựng ma trận chẩn đoán mỗi khi state wait timeout: publisher, listener, transaction, supplier, predicate, DB.
+1. **Happy path:** publish an event with a new `orderId`, wait for `NotificationState.status == READY`, and verify `customerId` and template.
+2. **Snapshot bug:** read a `NotificationState` before the stimulus and write a supplier returning only that variable. Explain why polling never sees the updated map.
+3. **Wrong predicate:** replace `READY` with `FAILED` and predict the test will wait until timeout if the listener always succeeds.
+4. **Wrong string comparison:** write a predicate using `templateCode() == "ORDER_PLACED"`. Explain why you must not rely on String interning.
+5. **Wait on terminal state:** change the condition to `READY || FAILED`, then assert `READY`; simulate a failure path producing `FAILED` so the test fails early with a clear message.
+6. **Transient state:** extend the enum with `SENT`, simulate `RECEIVED → READY → SENT`; show why polling only `READY` can miss the transition.
+7. **Missing listener:** remove `@Component` or move the test to `orders` `STANDALONE`, and explain why the supplier returns `null`.
+8. **Async listener failure:** throw an exception after `markReceived`; observe state stuck at `RECEIVED` and locate the exception in worker logs.
+9. **AFTER_COMMIT:** change the listener to a transactional event listener; test publishing outside a transaction, rollback, and real commit. Contrast the outcomes.
+10. **Persistence:** replace `NotificationStore` with a JPA repository; write a state predicate reading the record **post-commit**, accounting for the persistence context cache.
+11. **Two concurrent orders:** create two distinct `orderId`s and ensure the supplier never reads the other order's status by mistake.
+12. **Predicate unit test:** test `null`, `RECEIVED`, `READY`, `FAILED` without starting a Spring context.
+13. **Architecture gate:** run `ApplicationModules.verify()` and verify `notifications` only imports `orders`'s public event API.
+14. **CI:** build a diagnostic matrix for every state-wait timeout: publisher, listener, transaction, supplier, predicate, DB.
 
-**Tiêu chí hoàn thành:** người học có thể nêu chính xác *supplier đang đọc gì*, *predicate đang yêu cầu gì*, *state thực tế là gì*, và chứng minh vì sao chúng chưa khớp. Test tránh sleep tùy ý, nhận biết FAILED sớm và không lẫn state trong bộ nhớ với dữ liệu database đã commit.
+**Completion criteria:** the learner states accurately *what the supplier is reading*, *what the predicate requires*, *what the actual state is*, and explains why they do not match. Tests avoid arbitrary sleeps, detect `FAILED` early, and never confuse in-memory state with committed database data.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** `Scenario` chờ `status == READY` nhưng supplier luôn trả `null`. Cần sửa predicate thành `state == null` để test pass không?
+**Question 1.** `Scenario` waits for `status == READY`, yet the supplier always returns `null`. Should you change the predicate to `state == null` to pass the test?
 
-**Trả lời:** Không. Phải xác định vì sao không có state: publisher chưa phát, listener không nằm trong context, sai orderId, lỗi hoặc transaction chưa commit. Chỉ đổi predicate sẽ làm sai hợp đồng.
+**Answer:** No. You must determine why no state exists: publisher did not emit, listener is missing from context, wrong `orderId`, error, or uncommitted transaction. Changing the predicate breaks the contract.
 
-**Câu 2.** Lambda `() -> before` khác gì `() -> store.findByOrderId(orderId).orElse(null)`?
+**Question 2.** How does `() -> before` differ from `() -> store.findByOrderId(orderId).orElse(null)`?
 
-**Trả lời:** Lambda thứ nhất trả snapshot đã chụp, không refresh; lambda thứ hai đọc lại từ store mỗi lần đánh giá nên có thể thấy thay đổi.
+**Answer:** The first lambda returns a captured snapshot and never refreshes; the second re-reads from the store on every evaluation and can observe updates.
 
-**Câu 3.** Supplier trả `FAILED`, nhưng predicate chỉ nhận `READY`. Timeout có chứng minh listener không chạy không?
+**Question 3.** The supplier returns `FAILED`, yet the predicate only accepts `READY`. Does the timeout prove the listener did not run?
 
-**Trả lời:** Không. Listener có thể đã chạy và ghi FAILED. Có thể chờ trạng thái terminal rồi assert outcome thành công để fail sớm, rõ nguyên nhân.
+**Answer:** No. The listener likely ran and wrote `FAILED`. Wait for terminal states and assert the success outcome to fail fast with a clear cause.
 
-**Câu 4.** Vì sao `Optional.empty() != null` không đủ để kết luận repository đã có bản ghi?
+**Question 4.** Why is `Optional.empty() != null` insufficient to conclude a repository contains a record?
 
-**Trả lời:** `Optional.empty()` là một object không chứa giá trị. Predicate phải kiểm tra `isPresent()` và trạng thái bên trong, hoặc supplier chuyển absence thành `null` rồi kiểm tra tường minh.
+**Answer:** `Optional.empty()` is an object containing no value. The predicate must check `isPresent()` and the inner status, or the supplier must convert absence to `null` before explicit checks.
 
-**Câu 5.** Một state đi `RECEIVED → READY → SENT` rất nhanh. Test chỉ polling `READY` có thể timeout dù xử lý thành công không?
+**Question 5.** State transitions very quickly through `RECEIVED → READY → SENT`. Can a test polling only `READY` time out even when processing succeeded?
 
-**Trả lời:** Có. Polling có thể không nhìn thấy trạng thái trung gian ngắn. Chờ invariant hoặc terminal state, hoặc ghi nhận transition bằng event/audit nếu hợp đồng yêu cầu.
+**Answer:** Yes. Polling can miss a brief intermediate state. Wait on an invariant or terminal state, or record transitions via events/audits if required by the contract.
 
-**Câu 6.** `PublishedEvents` có một `OrderPlaced`, nhưng state vẫn RECEIVED. Điều đó chứng minh gì?
+**Question 6.** `PublishedEvents` has one `OrderPlaced`, yet state stays `RECEIVED`. What does that prove?
 
-**Trả lời:** Chỉ chứng minh event nguồn được publish; consumer có thể dừng trước khi READY, gặp exception hoặc dữ liệu hiển thị bị trễ. Cần kiểm tra listener và nguồn state.
+**Answer:** It only proves the source event published; the consumer may have stopped before `READY`, thrown an exception, or data visibility is delayed. Inspect the listener and state source.
 
-**Câu 7.** `entityManager.flush()` đã được gọi. Vì sao test từ transaction khác có thể vẫn không thấy READY?
+**Question 7.** `entityManager.flush()` was called. Why might a test from another transaction still not see `READY`?
 
-**Trả lời:** Flush chưa commit transaction; visibility còn phụ thuộc isolation và caching. Test cần quan sát dữ liệu sau commit theo contract.
+**Answer:** Flushing does not commit the transaction; visibility also depends on isolation and caching. Tests must observe post-commit data per contract.
 
-**Câu 8.** `ApplicationModules.verify()` pass thì state predicate có chắc đạt không?
+**Question 8.** If `ApplicationModules.verify()` passes, is the state predicate guaranteed to succeed?
 
-**Trả lời:** Không. Kiểm tra kiến trúc không xác minh listener runtime, transaction hay dữ liệu. Cần module/state/integration tests riêng.
+**Answer:** No. Architecture checks do not verify runtime listeners, transactions, or data. Dedicated module/state/integration tests are required.
 
-**Câu 9.** Vì sao không nên tăng timeout nếu supplier luôn truy vấn sai `orderId`?
+**Question 9.** Why shouldn't you raise the timeout if the supplier always queries the wrong `orderId`?
 
-**Trả lời:** Điều kiện không thể đạt vì test đọc nhầm bản ghi; đợi lâu hơn không thay đổi query hoặc correlation key.
+**Answer:** The condition can never be satisfied because the test is reading the wrong record; waiting longer does not fix the query or correlation key.
 
-## Kết luận
+## Conclusion
 
-**Lỗi state change không đạt predicate** cần được xử lý bằng cách tìm **mốc dữ liệu đầu tiên chưa thỏa hợp đồng**. Hãy kiểm tra event nguồn với `PublishedEvents`, xác nhận listener thuộc đúng `@ApplicationModuleTest` context và được kích hoạt, rồi tách hai câu hỏi: **supplier có đọc state mới không?** và **predicate có chấp nhận đúng state đích không?**. Với `@Async` và `AFTER_COMMIT`, phải xem exception, commit và visibility của database; khi state có kết quả `READY/FAILED`, nên chờ terminal rồi assert outcome để giảm timeout mơ hồ. Kết hợp `Scenario`, kiểm thử predicate độc lập, `ApplicationModules.verify()` và integration tests trong CI giúp phát hiện hồi quy xử lý sự kiện mà vẫn giữ đúng ranh giới kiến trúc Spring Modulith.
+**State change failing predicate errors** should be diagnosed by locating the **first data milestone not meeting the contract**. Check the source event with `PublishedEvents`, confirm the listener is in the right `@ApplicationModuleTest` context and triggered, then separate two questions: **is the supplier reading fresh state?** and **does the predicate accept the intended target state?**. With `@Async` and `AFTER_COMMIT`, inspect exceptions, commits, and database visibility; when state has `READY/FAILED` outcomes, wait on terminal states then assert success to reduce ambiguous timeouts. Combining `Scenario`, standalone predicate tests, `ApplicationModules.verify()`, and integration tests in CI catches event-processing regressions while preserving Spring Modulith architectural boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

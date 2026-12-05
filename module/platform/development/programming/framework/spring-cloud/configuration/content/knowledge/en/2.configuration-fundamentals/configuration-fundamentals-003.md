@@ -1,12 +1,12 @@
-# Binding kiểu dữ liệu, Duration, danh sách và cấu trúc lồng nhau
+# Binding Data Types, Duration, Lists, and Nested Structures
 
-Trong một hệ thống dùng Spring Cloud Config, cấu hình thường được lưu tập trung trong Git rồi phân phối đến nhiều ứng dụng Spring Boot. Config Client lấy các property source theo tên ứng dụng, profile và label; Spring Boot đưa chúng vào Environment. Bước binding chuyển các khóa trong Environment thành những đối tượng Java có kiểu rõ ràng để mã nghiệp vụ sử dụng.
+In a system using Spring Cloud Config, configuration is typically stored centrally in Git and then distributed to multiple Spring Boot applications. Config Client fetches property sources by application name, profile, and label; Spring Boot loads them into Environment. The binding step converts keys in Environment into strongly typed Java objects for business code to consume.
 
-Bài này tập trung vào bước binding: gom cấu hình thành nhóm có cấu trúc, chuyển chuỗi thành kiểu Java, biểu diễn thời lượng bằng Duration, khai báo danh sách và cấu trúc lồng nhau, sau đó kiểm tra dữ liệu trước khi ứng dụng sử dụng. Ví dụ dùng Spring Boot 3.x và Java 17 trở lên.
+This lesson focuses on the binding step: grouping configuration into structured classes, converting strings into Java types, representing time lengths with Duration, declaring lists and nested structures, and validating data before the application uses it. The examples use Spring Boot 3.x and Java 17 or later.
 
-## 1. Từ property key đến đối tượng Java
+## 1. From Property Keys to Java Objects
 
-Một file cấu hình có thể chứa các khóa đơn giản:
+A configuration file can contain simple keys:
 
 ```yaml
 orders:
@@ -15,19 +15,19 @@ orders:
   allowed-origins: https://shop.example.vn
 ```
 
-Nếu đọc từng giá trị bằng @Value, lớp cấu hình sẽ nhanh chóng có nhiều biểu thức rời rạc. Kiểu dữ liệu và quan hệ giữa các thuộc tính cũng khó nhìn thấy ở một nơi. Với nhóm cấu hình có cùng mục đích, nên dùng @ConfigurationProperties:
+If each value is read individually with @Value, configuration classes quickly accumulate scattered expressions. Data types and relationships among properties also become hard to see in one place. For a group of settings sharing a common purpose, use @ConfigurationProperties:
 
-- Có một prefix xác định phạm vi, chẳng hạn orders.
-- Các thuộc tính được bind vào field, setter hoặc constructor tương ứng.
-- Spring Boot thực hiện chuyển đổi kiểu dữ liệu từ các nguồn cấu hình.
-- Có thể kiểm tra dữ liệu bằng Jakarta Bean Validation.
-- Nhóm cấu hình trở thành một hợp đồng rõ ràng giữa cấu hình triển khai và mã ứng dụng.
+- Defines a prefix scoping the properties, such as orders.
+- Properties are bound into corresponding fields, setters, or constructors.
+- Spring Boot performs type conversion from configuration sources.
+- Data can be validated using Jakarta Bean Validation.
+- The configuration group becomes an explicit contract between deployment configuration and application code.
 
-@Value vẫn hữu ích cho một vài giá trị đơn lẻ. @ConfigurationProperties phù hợp hơn khi có nhiều thuộc tính liên quan, cấu trúc lồng nhau hoặc cần kiểm tra cấu hình một cách nhất quán.
+@Value remains useful for a few standalone values. @ConfigurationProperties is better suited when there are multiple related properties, nested structures, or a need for consistent configuration validation.
 
-## 2. Khai báo cấu hình có cấu trúc
+## 2. Declaring Structured Configuration
 
-Ví dụ dưới đây mô tả cấu hình cho dịch vụ đơn hàng. Cấu hình gồm chính sách retry, timeout HTTP, danh sách origin được phép và các endpoint có tên.
+The example below models configuration for an order service. It includes a retry policy, HTTP timeouts, an allowed-origins list, and named endpoints.
 
 ```yaml
 orders:
@@ -50,9 +50,9 @@ orders:
       timeout: 5s
 ```
 
-Dùng kebab-case trong YAML giúp tên khóa dễ đọc. Spring Boot hỗ trợ relaxed binding nên khóa orders.retry.max-attempts có thể bind vào thuộc tính maxAttempts trong Java. Khi chuyển tên thuộc tính sang biến môi trường, dấu chấm thành dấu gạch dưới, dấu gạch ngang bị loại bỏ và toàn bộ tên được viết hoa; ví dụ ORDERS_RETRY_MAXATTEMPTS.
+Using kebab-case in YAML makes key names easy to read. Spring Boot supports relaxed binding, so the key orders.retry.max-attempts can bind to the Java property maxAttempts. When converting property names to environment variables, dots become underscores, dashes are removed, and the entire name is uppercased; for example, ORDERS_RETRY_MAXATTEMPTS.
 
-Có thể biểu diễn cấu trúc đó bằng các record:
+This structure can be represented with records:
 
 ```java
 package com.example.orders.config;
@@ -108,7 +108,7 @@ public record OrdersProperties(
 }
 ```
 
-Đăng ký lớp cấu hình bằng @ConfigurationPropertiesScan trên lớp ứng dụng:
+Register the configuration class using @ConfigurationPropertiesScan on the application class:
 
 ```java
 @SpringBootApplication
@@ -120,27 +120,27 @@ public class OrdersApplication {
 }
 ```
 
-Một lựa chọn khác là khai báo @EnableConfigurationProperties(OrdersProperties.class) trên một lớp @Configuration. Chọn một cách đăng ký phù hợp với cấu trúc ứng dụng để Spring tạo bean cấu hình.
+Another option is declaring @EnableConfigurationProperties(OrdersProperties.class) on a @Configuration class. Choose the registration approach that fits your application structure so Spring creates the configuration bean.
 
-Với record có một constructor canonical, Spring Boot 3 hỗ trợ constructor binding mà không cần thêm @ConstructorBinding. Cấu trúc bất biến giúp các thành phần khác đọc cấu hình mà không vô tình thay đổi danh sách hoặc map. Compact constructor ở ví dụ trên chuẩn hóa giá trị thiếu thành collection rỗng và tạo bản sao không thể sửa đổi.
+For a record with a single canonical constructor, Spring Boot 3 supports constructor binding without requiring @ConstructorBinding. Immutable structures let other components read configuration without accidentally mutating lists or maps. The compact constructor in the example above normalizes missing values to empty collections and creates unmodifiable copies.
 
-Nếu dùng validation, thêm dependency spring-boot-starter-validation. @Validated bật kiểm tra cho lớp cấu hình; @Valid yêu cầu kiểm tra tiếp các đối tượng lồng nhau; @NotNull và @Min là các ràng buộc cụ thể. Hãy đặt ràng buộc theo yêu cầu thực tế: maxAttempts phải ít nhất là 1, còn retry và http phải tồn tại. Nếu một trường bắt buộc bị thiếu hoặc sai kiểu, ứng dụng nên thất bại ngay khi khởi động để lỗi được phát hiện trước khi nhận lưu lượng.
+If using validation, add the spring-boot-starter-validation dependency. @Validated enables validation on the configuration class; @Valid cascades validation to nested objects; @NotNull and @Min are concrete constraints. Define constraints according to real requirements: maxAttempts must be at least 1, and retry and http must be present. If a required field is missing or has the wrong type, the application should fail at startup so errors are caught before receiving traffic.
 
-## 3. Binding Duration và đơn vị thời gian
+## 3. Binding Duration and Time Units
 
-Timeout, thời gian chờ retry và khoảng nghỉ nên dùng java.time.Duration thay cho số nguyên không có đơn vị. Một giá trị Duration mang cả độ dài thời gian, nhờ vậy người đọc không phải đoán một số là mili giây, giây hay phút.
+Timeouts, retry delays, and backoff intervals should use java.time.Duration instead of unitless integers. A Duration value carries its time unit, so readers do not have to guess whether a number represents milliseconds, seconds, or minutes.
 
-Spring Boot hỗ trợ các dạng phổ biến:
+Spring Boot supports common formats:
 
-| Giá trị cấu hình | Ý nghĩa |
+| Configuration Value | Meaning |
 | --- | --- |
-| 500ms | 500 mili giây |
-| 30s | 30 giây |
-| 5m | 5 phút |
-| 2h | 2 giờ |
-| PT1M30S | 1 phút 30 giây theo ISO-8601 |
+| 500ms | 500 milliseconds |
+| 30s | 30 seconds |
+| 5m | 5 minutes |
+| 2h | 2 hours |
+| PT1M30S | 1 minute 30 seconds in ISO-8601 format |
 
-Ví dụ trong YAML:
+Example in YAML:
 
 ```yaml
 orders:
@@ -152,11 +152,11 @@ orders:
     max-delay: 1m
 ```
 
-Nếu dùng số thuần cho Duration, đơn vị mặc định là mili giây. Vì vậy giá trị 5 thường được hiểu là 5 mili giây, không phải 5 giây. Đây là lỗi cấu hình dễ bị bỏ qua vì ứng dụng vẫn có thể khởi động bình thường.
+If a plain number is used for Duration, the default unit is milliseconds. Therefore, the value 5 is normally interpreted as 5 milliseconds, not 5 seconds. This is a configuration mistake that is easy to overlook because the application can still start normally.
 
-Có thể đổi đơn vị mặc định cho một thuộc tính số bằng @DurationUnit. Trong record ở trên, initialDelay được đánh dấu @DurationUnit(ChronoUnit.SECONDS), vì vậy giá trị số 5 được hiểu là 5 giây. Giá trị có hậu tố như 500ms vẫn thể hiện đơn vị tường minh và dễ đọc hơn. Với cấu hình chia sẻ giữa nhiều nhóm, nên ưu tiên luôn ghi hậu tố thay vì dựa vào đơn vị mặc định.
+You can change the default unit for a numeric property using @DurationUnit. In the record above, initialDelay is annotated with @DurationUnit(ChronoUnit.SECONDS), so the numeric value 5 is interpreted as 5 seconds. Values with suffixes like 500ms still express the unit explicitly and are easier to read. For configuration shared across teams, prefer always writing explicit suffixes rather than relying on a default unit.
 
-Khi nhận Duration, mã ứng dụng có thể truyền trực tiếp vào API cần Duration hoặc đổi sang đơn vị phù hợp:
+Once a Duration is bound, application code can pass it directly to APIs expecting Duration or convert it to the desired unit:
 
 ```java
 Duration timeout = properties.http().connectTimeout();
@@ -165,20 +165,20 @@ httpClientBuilder.connectTimeout(timeout);
 long timeoutMillis = timeout.toMillis();
 ```
 
-Cần kiểm tra cả miền giá trị, không chỉ kiểu dữ liệu. Duration âm thường không hợp lệ cho timeout hoặc thời gian chờ; Duration bằng zero có ý nghĩa riêng tùy API. Jakarta Bean Validation không có sẵn một ràng buộc số dương áp dụng trực tiếp cho mọi Duration. Có thể kiểm tra trong constructor hoặc viết custom constraint:
+Validate value ranges as well, not just data types. Negative Durations are typically invalid for timeouts or wait intervals; a zero Duration has specific semantics depending on the API. Jakarta Bean Validation does not provide a single built-in positive-number constraint applicable directly to every Duration. You can check it in the constructor or write a custom constraint:
 
 ```java
 if (connectTimeout.isNegative() || connectTimeout.isZero()) {
     throw new IllegalArgumentException(
-            "orders.http.connect-timeout phải lớn hơn 0");
+            "orders.http.connect-timeout must be greater than 0");
 }
 ```
 
-Không nên giả định mọi thư viện xử lý timeout giống nhau. Hãy xác định rõ zero nghĩa là tắt timeout, không chờ, hay giá trị không hợp lệ theo API mà ứng dụng đang dùng.
+Do not assume every library handles timeouts the same way. Clearly verify whether zero means disabling the timeout, not waiting, or an invalid value according to the API your application uses.
 
-## 4. Binding danh sách
+## 4. Binding Lists
 
-Khi một thuộc tính có nhiều giá trị cùng loại, biểu diễn bằng YAML sequence và bind vào List có kiểu phần tử cụ thể:
+When a property holds multiple values of the same type, represent it as a YAML sequence and bind it to a List with a specific element type:
 
 ```yaml
 orders:
@@ -187,22 +187,22 @@ orders:
     - https://admin.example.vn
 ```
 
-Spring Boot chuyển từng phần tử thành URI khi bind vào List<URI>. Cách biểu diễn tương đương trong application.properties là:
+Spring Boot converts each element into a URI when binding to List<URI>. The equivalent representation in application.properties is:
 
 ```properties
 orders.allowed-origins[0]=https://shop.example.vn
 orders.allowed-origins[1]=https://admin.example.vn
 ```
 
-Danh sách có thể chứa kiểu đơn giản hoặc đối tượng có cấu trúc. Ví dụ, nếu mỗi route có name, path và timeout, có thể khai báo List<Route> với một record Route riêng. Khi đó YAML dùng các phần tử có các thuộc tính con tương ứng.
+Lists can hold simple types or structured objects. For example, if each route has name, path, and timeout, you can declare List<Route> with a separate Route record. In YAML, each list item then defines those nested properties.
 
-Một điểm quan trọng khi phối hợp nhiều nguồn cấu hình: danh sách ở property source có độ ưu tiên cao hơn thường thay thế toàn bộ danh sách ở nguồn thấp hơn, thay vì tự động nối thêm phần tử. Ví dụ, application.yml khai báo ba origin nhưng application-prod.yml chỉ khai báo một origin thì danh sách hiệu lực ở profile prod có thể chỉ còn phần tử được khai báo trong nguồn ưu tiên cao. Vì vậy, khi ghi đè danh sách trong profile hoặc cấu hình theo môi trường, hãy khai báo đầy đủ danh sách mong muốn.
+An important detail when combining multiple configuration sources: a list in a higher-precedence property source usually replaces the entire list from a lower-precedence source, rather than automatically appending elements. For example, if application.yml declares three origins while application-prod.yml declares only one origin, the effective list in the prod profile may contain only the element declared in the higher-precedence source. Therefore, when overriding a list in a profile or environment-specific configuration, declare the complete desired list.
 
-Đừng nhầm danh sách với map. List phù hợp khi thứ tự phần tử có ý nghĩa hoặc các phần tử là một tập hợp tuần tự. Nếu mỗi giá trị có một tên ổn định như catalog hay inventory, Map thường dễ quản trị hơn.
+Do not confuse lists with maps. Lists fit when element order matters or elements form a sequential collection. If each entry has a stable key name such as catalog or inventory, a Map is usually easier to govern.
 
-## 5. Binding map và cấu trúc lồng nhau
+## 5. Binding Maps and Nested Structures
 
-Map phù hợp với cấu hình có số lượng khóa thay đổi theo môi trường hoặc theo dịch vụ. Trong ví dụ, endpoints là Map<String, Endpoint>. Các khóa catalog và inventory trở thành key; mỗi key chứa một đối tượng Endpoint.
+Maps suit configuration whose number of keys varies by environment or service. In the example, endpoints is Map<String, Endpoint>. The keys catalog and inventory become map keys, and each key holds an Endpoint object.
 
 ```yaml
 orders:
@@ -215,7 +215,7 @@ orders:
       timeout: 5s
 ```
 
-Có thể truy cập cấu hình bằng key:
+You can access settings by key:
 
 ```java
 OrdersProperties.Endpoint catalog =
@@ -225,15 +225,15 @@ URI catalogUri = catalog.baseUrl();
 Duration catalogTimeout = catalog.timeout();
 ```
 
-Hãy kiểm tra key trước khi sử dụng nếu một endpoint có thể không được khai báo. Nếu endpoint là bắt buộc, kiểm tra sự tồn tại của key trong bước xác thực cấu hình hoặc khi khởi tạo thành phần phụ thuộc. Với map chứa đối tượng, có thể dùng @Valid trên kiểu giá trị để yêu cầu validation đi sâu vào từng phần tử.
+Check whether a key is present before using it if an endpoint is optional. If an endpoint is required, verify key existence during configuration validation or when initializing the dependent component. For a map containing objects, you can place @Valid on the value type to cascade validation to every entry.
 
-Các lớp hoặc record lồng nhau giúp phản ánh cấu trúc nghiệp vụ. Ví dụ, orders.retry.max-attempts được bind vào Retry.maxAttempts; orders.http.connect-timeout được bind vào Http.connectTimeout. Nên nhóm các thuộc tính theo trách nhiệm như retry, http, security hoặc endpoints. Cấu trúc rõ ràng giúp người vận hành tìm đúng phần cần sửa và giảm nguy cơ đặt nhầm khóa.
+Nested classes or records help reflect domain structure. For example, orders.retry.max-attempts binds to Retry.maxAttempts; orders.http.connect-timeout binds to Http.connectTimeout. Group properties by responsibility such as retry, http, security, or endpoints. Clear structure helps operators locate the right section to edit and reduces the risk of misplacing keys.
 
-Map có thể kết hợp với cấu trúc lồng nhau, nhưng tránh dùng Map<String, Object> cho mọi thứ. Kiểu Object làm mất hợp đồng kiểu dữ liệu, khiến lỗi chỉ xuất hiện khi mã đọc và ép kiểu giá trị. Hãy dùng record hoặc class cụ thể khi cấu trúc đã biết; dành map động cho những khóa thực sự do môi trường hoặc người vận hành quyết định.
+Maps can be combined with nested structures, but avoid using Map<String, Object> for everything. Object erases the type contract, causing errors to surface only when code reads and casts values. Use concrete records or classes when the structure is known; reserve dynamic maps for keys genuinely determined by the environment or operators.
 
-## 6. Đưa cấu hình vào Spring Cloud Config
+## 6. Putting Configuration into Spring Cloud Config
 
-Giả sử Config Server đang đọc một Git repository. Repository có thể chứa cấu hình dùng chung và cấu hình riêng cho từng ứng dụng, chẳng hạn:
+Suppose Config Server reads from a Git repository. The repository can contain shared configuration as well as application-specific configuration, such as:
 
 ```text
 application.yml
@@ -241,7 +241,7 @@ orders-service.yml
 orders-service-prod.yml
 ```
 
-Config Client khai báo tên ứng dụng và kết nối đến Config Server trong application.yml của chính ứng dụng:
+Config Client declares the application name and the connection to Config Server in the application's own application.yml:
 
 ```yaml
 spring:
@@ -251,46 +251,45 @@ spring:
     import: "configserver:http://localhost:8888"
 ```
 
-Tên ứng dụng giúp Config Server tìm cấu hình tương ứng. Profile chọn tập cấu hình theo môi trường như dev, staging hoặc prod. Label chọn nhánh, tag hoặc commit của repository theo cấu hình backend. Khi cần ghim ứng dụng vào một phiên bản cấu hình đã kiểm soát, hãy đặt label rõ ràng thay vì phụ thuộc vào nhánh mặc định.
+The application name lets Config Server locate the matching configuration. The profile selects environment-specific settings such as dev, staging, or prod. The label selects the repository branch, tag, or commit depending on backend configuration. When pinning an application to a controlled configuration version, specify an explicit label rather than relying on the default branch.
 
-Config Server trả về Environment gồm các property source phù hợp với application, profile và label. Spring Boot kết hợp chúng theo thứ tự ưu tiên của property source rồi binding prefix orders vào OrdersProperties. Vì vậy, nếu một giá trị không như mong đợi, cần kiểm tra cả tên khóa, profile đang chạy, label đang dùng và nguồn nào đang thắng theo precedence. Không nên kết luận rằng file YAML nhìn thấy trong Git chắc chắn là giá trị cuối cùng mà bean nhận được.
+Config Server returns an Environment containing property sources matching the application, profile, and label. Spring Boot combines them according to property source precedence and binds the orders prefix into OrdersProperties. Therefore, if a value differs from expectations, check the key name, active profile, label in use, and which source wins by precedence. Do not assume that a YAML file seen in Git is guaranteed to be the final value received by a bean.
 
-Có thể dùng endpoint Actuator như env và configprops trong môi trường phát triển để kiểm tra nguồn thuộc tính và kết quả binding. Các endpoint này có thể tiết lộ thông tin nhạy cảm; chỉ bật và cấp quyền truy cập có kiểm soát, đặc biệt ở production. Nếu cần cấu hình client tiếp tục khởi động khi Config Server tạm thời không truy cập được, có thể dùng optional:configserver: trong spring.config.import. Chỉ dùng optional khi ứng dụng thực sự có giá trị mặc định an toàn và chấp nhận chạy thiếu cấu hình từ xa.
+You can use Actuator endpoints such as env and configprops in development environments to inspect property sources and binding results. These endpoints can reveal sensitive information; enable them and grant access strictly under control, especially in production. If you need the client to continue starting when Config Server is temporarily unreachable, you can use optional:configserver: in spring.config.import. Use optional only when the application genuinely has safe defaults and can tolerate running without remote configuration.
 
-Việc lấy cấu hình lúc khởi động không đồng nghĩa bean sẽ tự thay đổi ngay khi Git được cập nhật. Với Spring Cloud Context, có thể kích hoạt refresh qua cơ chế refresh được cấu hình cho ứng dụng; Spring Cloud Bus có thể phát sự kiện refresh đến nhiều instance. Bean có trạng thái hoặc giữ bản sao cấu hình cần được kiểm tra kỹ về vòng đời và khả năng refresh. Đối với cấu hình ảnh hưởng đến hành vi quan trọng, hãy thử nghiệm refresh trên một instance trước khi phát tán đến toàn hệ thống.
+Fetching configuration at startup does not mean beans will automatically update as soon as Git changes. With Spring Cloud Context, refreshes can be triggered through a configured refresh mechanism; Spring Cloud Bus can broadcast refresh events to multiple instances. Stateful beans or beans caching copies of configuration values must be carefully reviewed for lifecycle and refresh behavior. For configuration affecting critical behavior, test refresh on a single instance before broadcasting to the entire system.
 
-## 7. Quản trị thay đổi và bảo vệ cấu hình
+## 7. Change Governance and Securing Configuration
 
-Cấu hình tập trung là một phần của vận hành hệ thống. Mỗi thay đổi trong Git nên có người chịu trách nhiệm, nội dung thay đổi dễ đọc và khả năng quay lại phiên bản trước. Có thể dùng pull request, review, nhánh hoặc tag để kiểm soát thay đổi; label của Config Client cần trỏ đến phiên bản đã được phê duyệt theo quy trình triển khai.
+Centralized configuration is part of system operations. Every change in Git should have an accountable owner, readable diffs, and the ability to roll back to a previous version. Pull requests, reviews, branches, or tags can be used to govern changes; a Config Client's label should point to a version approved by the deployment process.
 
-Không lưu mật khẩu, token, private key hoặc thông tin xác thực dạng rõ trong repository cấu hình. Dùng secret manager hoặc cơ chế mã hóa phù hợp; giới hạn quyền đọc repository và Config Server; bảo vệ endpoint quản trị và refresh bằng xác thực, phân quyền và mạng nội bộ. Giá trị đã mã hóa vẫn cần quản lý khóa giải mã an toàn. Tránh ghi secret vào log, thông báo lỗi hoặc endpoint chẩn đoán có quyền truy cập rộng.
+Do not store passwords, tokens, private keys, or credentials in plaintext inside the configuration repository. Use a secret manager or an appropriate encryption mechanism; restrict read permissions to the repository and Config Server; protect management and refresh endpoints using authentication, authorization, and internal networking. Encrypted values still require secure decryption key management. Avoid logging secrets in logs, error messages, or broadly accessible diagnostic endpoints.
 
-Khi rollout cấu hình, nên kiểm tra trước trên môi trường thử nghiệm, xác nhận ứng dụng bind và validate thành công, sau đó mới áp dụng cho production. Với thay đổi có thể làm tăng tải hoặc thay đổi hành vi retry, timeout, endpoint, cần theo dõi log, metric và lỗi kết nối sau refresh. Git history giúp truy vết ai thay đổi và có thể khôi phục nội dung, nhưng không thay thế việc kiểm tra tác động khi cấu hình được áp dụng.
+When rolling out configuration, test first in a staging/test environment, confirm that the application binds and validates successfully, and only then apply to production. For changes that may increase load or alter retry, timeout, or endpoint behavior, monitor logs, metrics, and connection errors after refresh. Git history helps trace who made a change and restore content, but it does not replace verifying runtime impact when configuration is applied.
 
-## 8. Lỗi thường gặp và cách chẩn đoán
+## 8. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Bean cấu hình không được tạo | Thiếu @ConfigurationPropertiesScan hoặc @EnableConfigurationProperties | Kiểm tra nơi đăng ký lớp cấu hình |
-| Thuộc tính luôn nhận null hoặc giá trị mặc định | Sai prefix, sai tên khóa hoặc file không thuộc application/profile/label đang chạy | Kiểm tra Environment và tên file trong Git |
-| Ứng dụng lỗi khi bind | Giá trị không chuyển đổi được sang kiểu Java hoặc YAML sai cấu trúc | Đọc lỗi binding, kiểm tra kiểu và thụt lề |
-| Timeout ngắn bất thường | Số thuần của Duration đang được hiểu là mili giây | Ghi đơn vị như 500ms hoặc 5s |
-| Danh sách thiếu phần tử sau khi đổi profile | Danh sách ở nguồn ưu tiên cao thay thế danh sách nguồn thấp | Khai báo đầy đủ danh sách cho profile đó |
-| Thuộc tính lồng nhau không được kiểm tra | Thiếu @Valid ở đối tượng lồng nhau hoặc thiếu dependency validation | Kiểm tra annotation và spring-boot-starter-validation |
-| Giá trị trong Git khác giá trị runtime | Profile, label hoặc precedence khiến property source khác thắng | Kiểm tra cấu hình client và nguồn thuộc tính hiệu lực |
-| Instance chưa nhận cấu hình mới | Chưa có refresh event hoặc bean không hỗ trợ cập nhật theo vòng đời hiện tại | Kiểm tra endpoint refresh/Bus và cách bean giữ cấu hình |
+| Configuration bean is not created | Missing @ConfigurationPropertiesScan or @EnableConfigurationProperties | Check where the configuration class is registered |
+| Property always receives null or default value | Wrong prefix, wrong key name, or file does not match running application/profile/label | Inspect Environment and file names in Git |
+| Application fails during binding | Value cannot convert to Java type or invalid YAML structure | Read binding error, check types and indentation |
+| Unusually short timeout | Plain number in Duration is interpreted as milliseconds | Specify an explicit unit such as 500ms or 5s |
+| List misses elements after switching profiles | List in a higher-precedence source replaces lower-precedence list | Declare the full list for that profile |
+| Nested properties are not validated | Missing @Valid on nested object or missing validation dependency | Check annotations and spring-boot-starter-validation |
+| Value in Git differs from runtime value | Profile, label, or precedence causes another property source to win | Check client settings and effective property sources |
+| Instance has not received new configuration | No refresh event triggered or bean does not support updates in its current lifecycle | Check refresh/Bus endpoints and how the bean holds configuration |
 
-## 9. Quy trình áp dụng cho một thuộc tính mới
+## 9. Workflow for Adding a New Property
 
-Khi thêm một cấu hình vào dịch vụ, có thể thực hiện theo trình tự sau:
+When adding a configuration setting to a service, you can follow this sequence:
 
-1. Xác định thuộc tính thuộc nhóm nào và đặt tên dưới prefix ổn định.
-2. Chọn kiểu Java thể hiện đúng ý nghĩa: Duration cho thời gian, URI cho địa chỉ, List cho tập hợp có thứ tự, Map cho tập hợp có khóa.
-3. Thêm thuộc tính vào file cấu hình chung hoặc file theo ứng dụng/profile trong Git.
-4. Bổ sung field hoặc record component tương ứng trong lớp @ConfigurationProperties.
-5. Thêm validation cho trường bắt buộc và miền giá trị hợp lệ.
-6. Kiểm tra binding với profile và label thực tế, gồm cả giá trị ghi đè từ các nguồn có ưu tiên cao hơn.
-7. Thử refresh và rollback nếu thuộc tính được cập nhật khi ứng dụng đang chạy.
+1. Determine which group the property belongs to and name it under a stable prefix.
+2. Choose a Java type that accurately expresses intent: Duration for time intervals, URI for addresses, List for ordered collections, Map for keyed collections.
+3. Add the property to the shared configuration file or application/profile-specific file in Git.
+4. Add the corresponding field or record component to the @ConfigurationProperties class.
+5. Add validation constraints for required fields and valid value ranges.
+6. Verify binding with the actual profile and label, including overrides from higher-precedence sources.
+7. Test refresh and rollback if the property can be updated while the application is running.
 
-Một lớp cấu hình có kiểu rõ ràng giúp lỗi được phát hiện sớm, tài liệu cấu hình dễ đọc và các môi trường triển khai giữ cùng một hợp đồng. Khi kết hợp đúng @ConfigurationProperties, Duration, collection, cấu trúc lồng nhau và validation, Spring Cloud Config có thể phân phối cấu hình tập trung mà từng ứng dụng vẫn sử dụng dữ liệu theo kiểu an toàn và dễ kiểm soát.
-
+A strongly typed configuration class catches errors early, keeps configuration documentation readable, and maintains a shared contract across deployment environments. When @ConfigurationProperties, Duration, collections, nested structures, and validation are combined properly, Spring Cloud Config can distribute centralized configuration while each application consumes data safely and predictably.

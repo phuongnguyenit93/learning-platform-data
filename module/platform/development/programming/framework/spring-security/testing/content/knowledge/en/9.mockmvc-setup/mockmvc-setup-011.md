@@ -1,42 +1,42 @@
-# Phát hiện filter được gắn hai lần hoặc cấu hình thiếu filter
+# Detecting Duplicate Filter Registration or Missing Filter Configuration
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong mô-đun **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài này tập trung vào **Servlet/Spring MVC với MockMvc**: chẩn đoán khi một filter bị đăng ký lặp hoặc không được đưa vào pipeline kiểm thử.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson focuses on **Servlet/Spring MVC with MockMvc**: diagnosing when a filter is registered twice or excluded from the test pipeline.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt bean filter tồn tại trong Spring context với filter thực sự được đăng ký trong MockMvc.
-2. Nhận ra hai cách tích hợp Spring Security thường dùng: Boot tự cấu hình và builder thủ công với `springSecurity()`.
-3. Tìm nguyên nhân filter bị thêm hai lần, filter bị bỏ qua hoặc request không khớp `SecurityFilterChain`.
-4. Dùng ca anonymous, thiếu role, đủ role và CSRF để xác minh hành vi thay vì chỉ kiểm tra bean.
-5. Đọc log filter chain và kiểm tra cấu hình theo đúng phạm vi của test.
+1. Distinguish a filter bean existing in the Spring context from a filter actually registered in MockMvc.
+2. Recognize the two common Spring Security integration paths: Boot auto-configuration and manual builder with `springSecurity()`.
+3. Find the root cause when a filter is added twice, skipped, or when requests match no `SecurityFilterChain`.
+4. Use anonymous, insufficient-role, authorized-role, and CSRF cases to verify behavior instead of checking beans alone.
+5. Read filter chain logs and inspect configuration within the test's exact scope.
 
-## 1. Hai lỗi ngược chiều
+## 1. Two Opposite Failure Modes
 
-Khi kiểm thử Spring Security bằng MockMvc, có hai vấn đề dễ bị nhầm:
+When testing Spring Security with MockMvc, two issues are easily confused:
 
-- **Thiếu filter:** request đi thẳng tới MVC/controller mà không chạy filter cần kiểm tra. Một endpoint đáng lẽ phải từ chối có thể trả 200.
-- **Filter bị đăng ký hai lần:** cùng một filter hoặc cùng chuỗi filter xuất hiện nhiều lần trong pipeline. Một số filter có thể xử lý request lặp, ghi log hoặc thực hiện side effect nhiều lần; các filter kế thừa `OncePerRequestFilter` có cơ chế đánh dấu để tránh xử lý lặp trong cùng request, nên hiện tượng có thể không biểu hiện giống nhau ở mọi filter.
+- **Missing filter:** requests go straight to MVC/controllers without executing the filters under test. An endpoint that ought to reject can return 200.
+- **Filter registered twice:** the same filter or filter chain appears multiple times in the pipeline. Some filters may process the request repeatedly, log twice, or trigger side effects multiple times; filters extending `OncePerRequestFilter` mark the request to avoid duplicate execution within the same request, so symptoms may not look identical across all filters.
 
 ~~~mermaid
 flowchart TB
-    A["MockMvc.perform(request)"] --> B{"Filter chain được gắn đúng?"}
-    B -->|Không có filter| C["DispatcherServlet / Controller<br/>bị gọi mà thiếu lớp bảo vệ"]
-    B -->|Một lần| D["Security filters chạy đúng"]
-    B -->|Trùng filter| E["Filter có thể chạy lặp<br/>hoặc tạo side effect"]
-    C --> F["Kết quả sai phạm vi test"]
-    D --> G["Kiểm tra authentication / authorization"]
-    E --> H["Kết quả khó đoán / xử lý trùng"]
+    A["MockMvc.perform(request)"] --> B{"Filter chain attached properly?"}
+    B -->|No filter| C["DispatcherServlet / Controller<br/>invoked without protection layer"]
+    B -->|Once| D["Security filters run properly"]
+    B -->|Duplicate filter| E["Filter may run twice<br/>or cause side effects"]
+    C --> F["Results outside test scope"]
+    D --> G["Authentication / authorization checks"]
+    E --> H["Unpredictable results / duplicate handling"]
 ~~~
 
-Mục tiêu là một pipeline có đúng các filter cần thiết, mỗi filter được đăng ký theo đúng cơ chế và thứ tự phù hợp.
+The goal is a pipeline containing the exact required filters, with each filter registered via the right mechanism and in the proper order.
 
-## 2. Hiểu hai cách cấu hình MockMvc
+## 2. Understanding the Two MockMvc Configuration Paths
 
-### 2.1. Spring Boot tự đăng ký filters
+### 2.1. Spring Boot Auto-Registers Filters
 
-Với Spring Boot:
+With Spring Boot:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -47,13 +47,13 @@ class ArticleSecurityTest {
 }
 ~~~
 
-`@AutoConfigureMockMvc` tạo MockMvc từ web application context. Mặc định `addFilters = true`, nên các servlet `Filter` được tìm thấy trong application context được đăng ký với MockMvc, bao gồm filter bảo mật nếu hạ tầng Spring Security đã được nạp.
+`@AutoConfigureMockMvc` creates MockMvc from the web application context. By default `addFilters = true`, so servlet `Filter`s found in the application context are registered with MockMvc, including security filters if Spring Security infrastructure is loaded.
 
-Khi Boot đã cấp MockMvc theo cách này, hãy sử dụng instance được inject. Không cần tự dựng một builder khác chỉ để gọi `springSecurity()` cho cùng mục đích.
+When Boot provides MockMvc this way, use the injected instance. Do not build another builder yourself just to call `springSecurity()` for the same purpose.
 
-### 2.2. Tự dựng MockMvc từ WebApplicationContext
+### 2.2. Manually Building MockMvc from WebApplicationContext
 
-Nếu không dùng MockMvc do Boot auto-configure, có thể tự tạo:
+If not using Boot auto-configured MockMvc, you can build it manually:
 
 ~~~java
 MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
@@ -61,34 +61,34 @@ MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
     .build();
 ~~~
 
-`SecurityMockMvcConfigurers.springSecurity()` kết nối filter đầu vào `springSecurityFilterChain` từ context và hỗ trợ test security context. Với cách này, không cần gọi thêm `.addFilters(securityFilterChain)` cho chính filter đó.
+`SecurityMockMvcConfigurers.springSecurity()` connects the `springSecurityFilterChain` entry filter from the context and enables test security context support. With this approach, do not additionally call `.addFilters(securityFilterChain)` for that same filter.
 
-### 2.3. Không trộn hai cách trên vào cùng một pipeline
+### 2.3. Do Not Mix Both Approaches into the Same Pipeline
 
-Một lỗi phổ biến là lấy filter bean rồi thêm thủ công, đồng thời gọi configurer vốn cũng đăng ký filter:
+A common mistake is retrieving the filter bean and adding it manually while also calling the configurer that registers it:
 
 ~~~java
 Filter securityFilter =
     context.getBean("springSecurityFilterChain", Filter.class);
 
-// Ví dụ minh họa cấu hình có nguy cơ thêm cùng filter hai lần:
+// Illustrative example of a configuration that risks adding the same filter twice:
 MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
     .addFilters(securityFilter)
     .apply(springSecurity())
     .build();
 ~~~
 
-Trong builder này, `.addFilters(securityFilter)` đã thêm filter, còn `springSecurity()` cũng đưa filter đầu vào của Spring Security vào pipeline. Không kết hợp hai thao tác cho cùng filter. Chọn một cách tích hợp:
+In this builder, `.addFilters(securityFilter)` already added the filter, while `springSecurity()` also inserts Spring Security's entry filter into the pipeline. Do not combine both operations for the same filter. Pick one integration path:
 
-- Dùng `.apply(springSecurity())` khi tự dựng từ `WebApplicationContext`.
-- Dùng `@AutoConfigureMockMvc` và inject MockMvc do Boot tạo.
-- Chỉ dùng `.addFilters(...)` trực tiếp khi bạn chủ động quản lý filter cụ thể và không đồng thời thêm cùng filter qua configurer.
+- Use `.apply(springSecurity())` when building manually from `WebApplicationContext`.
+- Use `@AutoConfigureMockMvc` and inject Boot's created MockMvc.
+- Only use `.addFilters(...)` directly when you intentionally manage a specific filter and are not adding the same filter via a configurer.
 
-Việc tạo hai **instance MockMvc khác nhau** không tự nó là đăng ký trùng. Vấn đề xảy ra khi cùng một filter được đưa nhiều lần vào **một pipeline**.
+Creating two **distinct MockMvc instances** is not in itself duplicate registration. The problem occurs when the same filter is inserted multiple times into **one pipeline**.
 
-## 3. Xác minh filter đã có trong context
+## 3. Verifying Filters Exist in the Context
 
-Trước hết, xác nhận Spring đã tạo các bean bảo mật mong đợi. Với cấu hình Spring Security kiểu bean:
+First, confirm Spring created the expected security beans. With bean-style Spring Security configuration:
 
 ~~~java
 @Configuration
@@ -107,7 +107,7 @@ class SecurityConfiguration {
 }
 ~~~
 
-Có thể kiểm tra bean trong test:
+You can check beans in a test:
 
 ~~~java
 @Autowired
@@ -123,29 +123,29 @@ void securityConfigurationIsLoaded() {
 }
 ~~~
 
-Các import cần thiết gồm `org.springframework.context.ApplicationContext`, `jakarta.servlet.Filter`, `org.springframework.security.web.SecurityFilterChain` và static `org.assertj.core.api.Assertions.assertThat`.
+Required imports include `org.springframework.context.ApplicationContext`, `jakarta.servlet.Filter`, `org.springframework.security.web.SecurityFilterChain`, and static `org.assertj.core.api.Assertions.assertThat`.
 
-Phép kiểm tra trên xác nhận:
+The check above confirms:
 
-1. Bean policy `applicationSecurity` đã được nạp.
-2. Bean đầu vào `springSecurityFilterChain` tồn tại và có kiểu `Filter`.
+1. The `applicationSecurity` policy bean was loaded.
+2. The `springSecurityFilterChain` entry bean exists and is of type `Filter`.
 
-Nhưng đây mới là **kiểm tra Spring context**. Nó chưa chứng minh MockMvc đang sử dụng filter đó. Ví dụ `@AutoConfigureMockMvc(addFilters = false)` vẫn có thể để các bean tồn tại trong context nhưng không đăng ký chúng với MockMvc.
+However, this is only a **Spring context check**. It does not yet prove MockMvc is using that filter. For instance, `@AutoConfigureMockMvc(addFilters = false)` can still leave the beans existing in the context while failing to register them with MockMvc.
 
-Không ép kiểu bean `springSecurityFilterChain` thành `FilterChainProxy` nếu chưa xác minh kiểu thực tế; bean có thể được bọc. Dùng giao diện `jakarta.servlet.Filter` cho việc kiểm tra và tích hợp tổng quát.
+Do not cast the `springSecurityFilterChain` bean to `FilterChainProxy` without verifying its actual runtime type; the bean may be wrapped. Use the `jakarta.servlet.Filter` interface for general inspection and integration.
 
-## 4. Xác minh filter thực sự chạy trên request
+## 4. Verifying Filters Actually Run on Requests
 
-Bằng chứng quan trọng nhất là hành vi request đi qua pipeline. Với policy ở mục 3:
+The strongest evidence is request behavior through the pipeline. With section 3's policy:
 
-| Request | Danh tính | Kết quả với HTTP Basic |
+| Request | Identity | Result with HTTP Basic |
 | --- | --- | --- |
 | `GET /api/public` | Anonymous | 200 |
 | `GET /api/admin` | Anonymous | 401 |
 | `GET /api/admin` | VIEWER | 403 |
 | `GET /api/admin` | ADMIN | 200 |
 
-Ví dụ test:
+Test example:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -176,13 +176,13 @@ class FilterRegistrationTest {
 }
 ~~~
 
-Các import cần thiết gồm JUnit `@Test`, `@Autowired`, `SpringBootTest`, `AutoConfigureMockMvc`, `WithMockUser`, `MockMvc` và static imports `get`, `status`.
+Required imports include JUnit `@Test`, `@Autowired`, `SpringBootTest`, `AutoConfigureMockMvc`, `WithMockUser`, `MockMvc`, and static imports `get`, `status`.
 
-Nếu anonymous nhận 401, VIEWER nhận 403 và ADMIN nhận 200 như mong đợi, đây là bằng chứng mạnh rằng policy URL đang được thực thi trên request. Nếu cả ba đều nhận 200, hãy kiểm tra filters và matcher. Nếu cả ba đều nhận 401, có thể test đang dùng default security chain hoặc danh tính giả lập không được áp dụng.
+When anonymous receives 401, VIEWER receives 403, and ADMIN receives 200 as expected, that is strong evidence the URL policy is enforced on requests. If all three return 200, inspect filters and matchers. If all three return 401, the test may be using the default security chain or mocked identities are not being applied.
 
-### CSRF là phép thử bổ sung
+### CSRF as a Complementary Check
 
-Với một endpoint POST có CSRF mặc định:
+For a POST endpoint with default CSRF enabled:
 
 ~~~java
 @Test
@@ -200,27 +200,27 @@ void postWithTokenIsAccepted() throws Exception {
 }
 ~~~
 
-Cần static imports `post`, `status` và `SecurityMockMvcRequestPostProcessors.csrf`. Nếu cả request có và không có token đều đi tới controller, có thể `CsrfFilter` chưa được đăng ký hoặc CSRF bị tắt trong policy. Hãy phân biệt hai nguyên nhân này trước khi kết luận.
+Static imports `post`, `status`, and `SecurityMockMvcRequestPostProcessors.csrf` are needed. If both requests with and without a token reach the controller, either `CsrfFilter` is not registered or CSRF was disabled in the policy. Distinguish these two causes before drawing conclusions.
 
-## 5. Chẩn đoán thiếu filter
+## 5. Diagnosing a Missing Filter
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Nguyên nhân | Dấu hiệu | Cách xử lý |
+| Cause | Symptom | How to resolve |
 | --- | --- | --- |
-| `@AutoConfigureMockMvc(addFilters = false)` | Bean filter tồn tại nhưng anonymous vẫn tới controller | Bỏ `addFilters = false` cho security tests |
-| Dùng `standaloneSetup(controller)` | Controller chạy nhưng filter ứng dụng không có | Dùng web context hoặc tích hợp filter có chủ đích |
-| Builder thủ công thiếu `springSecurity()` | Có web context nhưng request không đi qua security chain | Thêm `.apply(springSecurity())` một lần |
-| `@WebMvcTest` không nạp custom config | Default chain hoặc policy khác được áp dụng | Import đúng `SecurityConfiguration` |
-| URL không khớp chain nào | Filter proxy có thể được gọi nhưng không chọn security chain cho request | Kiểm tra `securityMatcher` và fallback chain |
-| Rule cho phép truy cập | Filter chạy nhưng request vẫn nhận 200 | Kiểm tra `permitAll`, `requestMatchers` và thứ tự rule |
-| Danh tính giả lập không đúng | Role test không tương ứng với authority policy | Kiểm tra `ROLE_` prefix, `@WithMockUser` và request processor |
+| `@AutoConfigureMockMvc(addFilters = false)` | Filter bean exists yet anonymous requests reach controller | Remove `addFilters = false` for security tests |
+| Using `standaloneSetup(controller)` | Controller runs but application filters are absent | Use web context or integrate filters intentionally |
+| Manual builder missing `springSecurity()` | Web context exists yet requests skip security chain | Add `.apply(springSecurity())` once |
+| `@WebMvcTest` did not load custom config | Default chain or different policy applies | Import the right `SecurityConfiguration` |
+| URL matches no chain | Filter proxy may run yet selects no security chain for the request | Check `securityMatcher` and fallback chain |
+| Rule permits access | Filters run yet request still returns 200 | Check `permitAll`, `requestMatchers`, and rule order |
+| Incorrect mock identity | Test role does not match policy authority | Check `ROLE_` prefix, `@WithMockUser`, and request processors |
 
-Đặc biệt, **filter được gọi không có nghĩa request chắc chắn bị chặn**. `FilterChainProxy` có thể chạy nhưng không có `SecurityFilterChain` nào khớp request. Hoặc chain được chọn có rule `permitAll`. Vì vậy, hãy kiểm tra cả cấu hình matcher và phản hồi của endpoint.
+In particular, **a filter being invoked does not mean the request is guaranteed to be blocked**. `FilterChainProxy` can run yet find no `SecurityFilterChain` matching the request. Or the selected chain has a `permitAll` rule. Therefore, inspect both matcher configuration and endpoint responses.
 
-### Kiểm tra khi dùng builder thủ công
+### Checking When Using a Manual Builder
 
-Đối với builder từ web context, cấu hình bảo mật thường cần:
+For a web-context builder, security setup normally requires:
 
 ~~~java
 MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
@@ -228,30 +228,30 @@ MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
     .build();
 ~~~
 
-Nếu dùng `standaloneSetup` cho một controller riêng, hãy hiểu rằng nó không tự thừa hưởng toàn bộ MVC config và filter bean của ứng dụng. Có thể truyền filter cụ thể vào configurer phù hợp, nhưng cần xác minh test đang kiểm tra đúng pipeline nào.
+If using `standaloneSetup` for an isolated controller, understand that it does not automatically inherit all application MVC configs and filter beans. A specific filter can be passed into the appropriate configurer, yet verify precisely which pipeline the test is exercising.
 
-## 6. Chẩn đoán filter bị đăng ký hai lần
+## 6. Diagnosing a Filter Registered Twice
 
-Filter trùng có thể đến từ những tình huống sau:
+Duplicate filters can arise from these scenarios:
 
-1. Dùng `@AutoConfigureMockMvc` (đã đăng ký các filter trong context), sau đó thêm lại một filter bằng custom `MockMvcBuilderCustomizer` hoặc builder tùy chỉnh.
-2. Gọi `.addFilters(securityFilter)` rồi đồng thời gọi `.apply(springSecurity())` cho cùng filter.
-3. Một filter tùy chỉnh được đăng ký qua nhiều cấu hình hoặc nhiều `FilterRegistrationBean`.
-4. Một cấu hình đăng ký filter bổ sung cùng filter đã được đăng ký ở nơi khác, ví dụ vừa khai báo filter bean để Boot tự thêm vào MockMvc vừa tạo thêm một registration thủ công cho cùng instance.
+1. Using `@AutoConfigureMockMvc` (which already registers context filters) and then adding a filter again via a custom `MockMvcBuilderCustomizer` or custom builder.
+2. Calling `.addFilters(securityFilter)` while also calling `.apply(springSecurity())` for the same filter.
+3. A custom filter registered via multiple configurations or multiple `FilterRegistrationBean`s.
+4. A configuration registering a filter additionally alongside another registration elsewhere—for instance, both declaring a filter bean for Boot to auto-add to MockMvc and creating an extra manual registration for the same instance.
 
-Chỉ import lại cùng một class cấu hình không mặc nhiên làm filter được đăng ký hai lần; cần tìm hai đường đăng ký thực tế hoặc hai lần thêm vào cùng builder.
+Merely importing the same configuration class does not inherently register a filter twice; look for two actual registration paths or two additions to the same builder.
 
-Các triệu chứng có thể gồm:
+Symptoms may include:
 
-- Một filter có side effect bị gọi nhiều lần, ví dụ ghi audit event hoặc tăng counter hai lần.
-- Log cho thấy cùng một filter xuất hiện lặp trong chuỗi.
-- Request bị xử lý hai lần ở một lớp filter tùy chỉnh.
-- Security context, response header hoặc request wrapper có hành vi khó giải thích.
-- Một số filter không thể chạy lặp do cơ chế once-per-request, nên lỗi đăng ký trùng không nhất thiết luôn làm response sai rõ rệt.
+- A filter with side effects gets invoked multiple times, such as logging audit events or incrementing counters twice.
+- Logs show the same filter appearing repeatedly in the chain.
+- Requests get processed twice in a custom filter layer.
+- Security context, response headers, or request wrappers behave unexpectedly.
+- Some filters cannot execute twice due to once-per-request tracking, so duplicate registration does not always produce an obvious response error.
 
-### Kiểm kê filter bean và registration bean
+### Inventorying Filter Beans and Registration Beans
 
-Có thể liệt kê các filter bean trong context:
+You can list filter beans in the context:
 
 ~~~java
 @Test
@@ -262,7 +262,7 @@ void listFilterBeans() {
 }
 ~~~
 
-Nếu ứng dụng dùng Spring Boot, có thể kiểm tra thêm các `FilterRegistrationBean` để hiểu filter nào được đăng ký với servlet context:
+If the application uses Spring Boot, you can additionally inspect `FilterRegistrationBean`s to understand which filters are registered with the servlet context:
 
 ~~~java
 Map<String, FilterRegistrationBean> registrations =
@@ -272,11 +272,11 @@ registrations.forEach((name, registration) ->
     System.out.println(name + " -> " + registration.getFilter().getClass().getName()));
 ~~~
 
-Đoạn này cần import `org.springframework.boot.web.servlet.FilterRegistrationBean`, `java.util.Map` và `jakarta.servlet.Filter`. Đây là bước chẩn đoán, không phải assertion cứng cho mọi ứng dụng: một số filter có thể được đăng ký bởi hạ tầng theo cách khác, và filter đầu vào của Spring Security có thể được bọc. Đừng kết luận trùng chỉ vì cùng loại filter xuất hiện ở hai danh sách; hãy kiểm tra **cùng instance/registration** và đường đi request.
+This requires importing `org.springframework.boot.web.servlet.FilterRegistrationBean`, `java.util.Map`, and `jakarta.servlet.Filter`. This is a diagnostic step, not a rigid assertion for every application: some filters may be registered by infrastructure in other ways, and Spring Security's entry filter may be wrapped. Do not conclude duplication solely because the same filter type appears in both lists; verify **the exact instance/registration** and request execution path.
 
-### Dùng filter đếm lần gọi để điều tra filter tùy chỉnh
+### Using an Invocation-Counting Filter to Investigate Custom Filters
 
-Nếu nghi một filter tự viết bị đăng ký hai lần, có thể dùng một filter chẩn đoán đơn giản trong test:
+If you suspect a custom filter is registered twice, you can use a simple diagnostic filter in a test:
 
 ~~~java
 AtomicInteger invocations = new AtomicInteger();
@@ -288,7 +288,7 @@ Filter countingFilter = (request, response, chain) -> {
 
 MockMvc mvc = MockMvcBuilders.webAppContextSetup(context)
     .addFilters(countingFilter)
-    .addFilters(countingFilter) // Cố ý thêm cùng filter hai lần để quan sát.
+    .addFilters(countingFilter) // Intentionally add the same filter twice to observe.
     .build();
 
 mvc.perform(get("/api/public"))
@@ -297,20 +297,20 @@ mvc.perform(get("/api/public"))
 assertThat(invocations.get()).isEqualTo(2);
 ~~~
 
-Ví dụ này minh họa rằng builder tích lũy các lần gọi `addFilters`; nó cố ý tạo cấu hình lỗi để quan sát, **không phải cấu hình dùng trong test suite thật**. Với `OncePerRequestFilter`, việc gọi hai lần có thể bị chặn bởi request marker, vì vậy không dùng bộ đếm loại này để suy ra mọi filter đều chạy hai lần.
+This example illustrates that the builder accumulates `addFilters` calls; it intentionally creates a broken configuration to observe behavior and is **not meant for real test suites**. With `OncePerRequestFilter`, a second invocation can be skipped by the request marker, so do not rely on this kind of counter to assume every filter executes twice.
 
-Ví dụ đếm lần gọi cần import `java.util.concurrent.atomic.AtomicInteger`, `jakarta.servlet.Filter`, `MockMvcBuilders` và static `get`. Trong một test thực tế, tạo `invocations` trước mỗi phép thử hoặc reset counter để kết quả không phụ thuộc lần chạy trước.
+The counting example requires importing `java.util.concurrent.atomic.AtomicInteger`, `jakarta.servlet.Filter`, `MockMvcBuilders`, and static `get`. In a real test, instantiate `invocations` before each check or reset the counter so results do not depend on prior runs.
 
-## 7. Quy tắc chọn một đường tích hợp
+## 7. Rule of Thumb: Pick One Integration Path
 
-| Cách dựng MockMvc | Cách đăng ký filter nên dùng | Tránh |
+| MockMvc setup style | Recommended filter registration | Avoid |
 | --- | --- | --- |
-| `@SpringBootTest` + `@AutoConfigureMockMvc` | Inject MockMvc do Boot tạo; để `addFilters = true` | Tự thêm lại filter đã được Boot đăng ký |
-| `webAppContextSetup(context)` | `.apply(springSecurity())` | Vừa gọi configurer vừa `.addFilters` cùng security filter |
-| `standaloneSetup(controller)` | Thêm filter/configurer có chủ đích nếu test cần filter | Giả định standalone tự tải toàn bộ application filters |
-| MVC test thuần không kiểm tra filter | Có thể cân nhắc tắt filters, ghi rõ phạm vi test | Dùng kết quả này làm bằng chứng authorization |
+| `@SpringBootTest` + `@AutoConfigureMockMvc` | Inject Boot-created MockMvc; keep `addFilters = true` | Manually re-adding filters already registered by Boot |
+| `webAppContextSetup(context)` | `.apply(springSecurity())` | Calling both configurer and `.addFilters` for the same security filter |
+| `standaloneSetup(controller)` | Add filters/configurers intentionally if the test needs filters | Assuming standalone loads all application filters |
+| Pure MVC test not testing filters | Consider disabling filters, explicitly documenting test scope | Using these results as authorization proof |
 
-Với Spring Boot, cấu hình thường nên là:
+With Spring Boot, the typical setup should be:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -321,7 +321,7 @@ class SecurityIntegrationTest {
 }
 ~~~
 
-Với builder thủ công, cấu hình thường nên là:
+With a manual builder, the typical setup should be:
 
 ~~~java
 MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
@@ -329,54 +329,54 @@ MockMvc mockMvc = MockMvcBuilders.webAppContextSetup(context)
     .build();
 ~~~
 
-Chọn một trong hai cách cho mỗi instance MockMvc. Không thêm lại security filter bằng một cơ chế thứ hai.
+Pick one of the two approaches per MockMvc instance. Never add the security filter a second time through a secondary mechanism.
 
-## 8. Log và quan sát FilterChainProxy
+## 8. Logging and Observing FilterChainProxy
 
-Khi cần xem request được chọn chuỗi nào, bật log trong cấu hình test:
+When you need to see which chain a request selects, enable logging in test config:
 
 ~~~properties
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
 ~~~
 
-Log giúp xác định:
+Logs help determine:
 
-- `FilterChainProxy` có nhận request hay không.
-- Chuỗi `SecurityFilterChain` nào được chọn.
-- Những security filters nào tham gia xử lý.
-- Request có bị dừng bởi authentication, authorization hoặc CSRF hay không.
+- Whether `FilterChainProxy` receives the request.
+- Which `SecurityFilterChain` is selected.
+- Which security filters participate in handling.
+- Whether the request is stopped by authentication, authorization, or CSRF.
 
-Nội dung log cụ thể thay đổi theo phiên bản. Không nên assert nguyên văn log trong test; dùng log để chẩn đoán và dùng status/header/body để xác minh hành vi.
+Exact log formatting varies across versions. Do not assert verbatim log text in tests; use logs for diagnosis and use status/headers/body to verify behavior.
 
-Nếu log không cho thấy `FilterChainProxy` nhận request, hãy kiểm tra cách MockMvc được dựng và filter registration. Nếu proxy có nhận request nhưng không có chain phù hợp, kiểm tra `securityMatcher` và fallback chain. Nếu chain đúng nhưng status sai, kiểm tra authorization rule, authentication và CSRF.
+If logs do not show `FilterChainProxy` receiving requests, check how MockMvc is constructed and how filters are registered. If the proxy receives requests yet matches no chain, check `securityMatcher` and fallback chains. If the right chain is chosen yet status codes are wrong, inspect authorization rules, authentication, and CSRF.
 
-## 9. Bảng triệu chứng và hướng xử lý
+## 9. Symptom and Troubleshooting Table
 
-| Triệu chứng | Khả năng | Bước kiểm tra đầu tiên |
+| Symptom | Possibilities | First check to perform |
 | --- | --- | --- |
-| Anonymous vào admin nhận 200 | Thiếu filter hoặc chain không khớp | Xác minh `addFilters`, `springSecurity()`, matcher |
-| Anonymous nhận 401 nhưng ADMIN cũng 401 | Mock user không được chuyển vào request hoặc chain mặc định khác | Kiểm tra `@WithMockUser` và custom chain |
-| Một filter tùy chỉnh ghi audit hai lần | Filter được thêm vào builder/registration hai lần | Kiểm kê bean, registration và builder customizer |
-| CSRF thiếu token vẫn được phép | `CsrfFilter` không chạy hoặc CSRF bị tắt | Kiểm tra filter chain và policy CSRF |
-| Header bảo mật xuất hiện hai lần | Filter/header writer hoặc registration trùng | Xem response headers và cấu hình filter |
-| Bean `springSecurityFilterChain` có nhưng MockMvc không bảo vệ | Filter bean không được đăng ký với instance MockMvc đó | Kiểm tra Boot auto-config hoặc `apply(springSecurity())` |
-| Log có chain nhưng endpoint vẫn 200 | Rule cho phép hoặc matcher/rule không đúng | Kiểm tra thứ tự matcher và `permitAll` |
-| Filter chạy lặp nhưng response không đổi | Filter có thể là `OncePerRequestFilter` hoặc idempotent | Đo side effect của filter cụ thể; không chỉ nhìn status |
+| Anonymous access to admin returns 200 | Missing filter or chain mismatch | Verify `addFilters`, `springSecurity()`, matchers |
+| Anonymous gets 401 yet ADMIN also gets 401 | Mock user not passed to request or different default chain | Check `@WithMockUser` and custom chain |
+| Custom filter logs audit twice | Filter added twice to builder/registration | Inventory beans, registrations, and builder customizers |
+| POST missing CSRF token still allowed | `CsrfFilter` not running or CSRF disabled | Inspect filter chain and CSRF policy |
+| Security header appears twice | Duplicate filter/header writer or duplicate registration | Inspect response headers and filter config |
+| `springSecurityFilterChain` bean exists yet MockMvc does not protect | Filter bean not registered with that MockMvc instance | Check Boot auto-config or `apply(springSecurity())` |
+| Logs show chain yet endpoint still returns 200 | Rule permits access or wrong matcher/rule | Check matcher ordering and `permitAll` |
+| Filter runs twice yet response unchanged | Filter may be `OncePerRequestFilter` or idempotent | Measure side effects of the specific filter; do not check status alone |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-**Bài 1 — Thiếu filter.** Tắt `addFilters` trong một test và gọi endpoint admin bằng anonymous. Quan sát response; sau đó bật lại filters và viết assertion 401.
+**Exercise 1 — Missing filter.** Disable `addFilters` in a test and call the admin endpoint anonymously. Observe the response; then re-enable filters and write a 401 assertion.
 
-**Bài 2 — Đăng ký trùng.** Dùng filter đếm lần gọi, thêm cùng filter hai lần bằng `addFilters` và quan sát counter. Sau đó loại bỏ lần đăng ký dư và xác nhận filter chỉ chạy một lần.
+**Exercise 2 — Duplicate registration.** Using a counting filter, add the same filter twice via `addFilters` and observe the counter. Then remove the duplicate registration and confirm the filter runs once.
 
-**Bài 3 — Trộn hai cơ chế.** Tạo builder vừa `addFilters(securityFilter)` vừa `apply(springSecurity())`. Xác định vì sao cấu hình này có nguy cơ thêm filter lặp và sửa thành một đường tích hợp.
+**Exercise 3 — Mixing two mechanisms.** Build a builder calling both `addFilters(securityFilter)` and `apply(springSecurity())`. Identify why this configuration risks adding the filter twice and fix it to use a single integration path.
 
-**Bài 4 — Kiểm tra matcher.** Tạo hai `SecurityFilterChain` với `@Order` và `securityMatcher` khác nhau. Viết test cho URL thuộc từng chain và một URL không thuộc chain nào.
+**Exercise 4 — Checking matchers.** Create two `SecurityFilterChain`s with different `@Order` and `securityMatcher` values. Write tests for URLs belonging to each chain and a URL matching neither chain.
 
-**Bài 5 — Kiểm chứng đủ lớp.** Viết ca anonymous 401, VIEWER 403, ADMIN 200, POST thiếu CSRF 403 và POST có CSRF 201. Đối chiếu log `FilterChainProxy` với kết quả assertion.
+**Exercise 5 — Full-layer verification.** Write cases for anonymous 401, VIEWER 403, ADMIN 200, POST without CSRF 403, and POST with CSRF 201. Cross-check `FilterChainProxy` logs with assertion outcomes.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-**Thiếu filter và đăng ký trùng filter là hai lỗi khác nhau.** Bean `springSecurityFilterChain` có trong context không có nghĩa MockMvc đã dùng nó; ngược lại, một filter có thể được thêm nhiều lần nếu vừa dùng auto-registration vừa thêm thủ công.
+**Missing filters and duplicate filter registration are two distinct errors.** Having the `springSecurityFilterChain` bean in the context does not mean MockMvc uses it; conversely, a filter can be added multiple times when mixing auto-registration and manual addition.
 
-Với MockMvc do Boot tạo, thường chỉ cần `@AutoConfigureMockMvc` mặc định và inject instance. Với builder thủ công từ web context, dùng `.apply(springSecurity())` một lần. Xác minh bằng cả ca được phép và bị từ chối, kiểm tra CSRF và quan sát `FilterChainProxy` khi cần. Đừng dựa vào một response 200 hoặc sự tồn tại của bean để kết luận filter được gắn đúng.
+With Boot-created MockMvc, the default `@AutoConfigureMockMvc` and injecting the instance are usually all you need. With a manual builder from a web context, call `.apply(springSecurity())` once. Verify using both allowed and denied cases, check CSRF, and inspect `FilterChainProxy` when needed. Never rely on a single 200 response or bean existence to conclude that filters are wired properly.

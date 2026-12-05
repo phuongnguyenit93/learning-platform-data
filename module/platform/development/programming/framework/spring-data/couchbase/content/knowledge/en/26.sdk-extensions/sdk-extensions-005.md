@@ -1,31 +1,31 @@
-# Full-Text Search: chỉ mục tìm kiếm và truy vấn qua SDK
+# Full-Text Search: Search Indexes and Querying via the SDK
 
-Trong **Spring Data Couchbase**, Repository và `CouchbaseTemplate` thuận tiện cho CRUD document, truy vấn có điều kiện và mapping entity. Tuy nhiên, khi sản phẩm cần **tìm kiếm văn bản tự nhiên**—tìm theo từ/cụm từ, độ liên quan, highlights, facets, autocomplete hoặc tìm đồng thời trên nhiều trường—một câu SQL++ `WHERE field LIKE ...` không nhất thiết là giải pháp phù hợp.
+In **Spring Data Couchbase**, Repository and `CouchbaseTemplate` are convenient for document CRUD, conditional queries, and entity mapping. However, when a product needs **natural-language text search**—searching by words/phrases, relevance ranking, highlights, facets, autocomplete, or searching across multiple fields simultaneously—a SQL++ `WHERE field LIKE ...` query is not necessarily the right solution.
 
-Couchbase cung cấp **Search Service**, thường gọi là **Full-Text Search (FTS)**, với **Search index** và API tìm kiếm riêng. Couchbase Java SDK cho phép gọi `Cluster.searchQuery(...)` / `Scope.searchQuery(...)` hoặc API `search(...)` nhận `SearchRequest`. Các kết quả là **search hits** có ID, score, highlights và metadata, **không mặc nhiên là một entity Spring Data hoàn chỉnh**.
+Couchbase provides the **Search Service**, commonly known as **Full-Text Search (FTS)**, with dedicated **Search indexes** and search APIs. The Couchbase Java SDK lets you call `Cluster.searchQuery(...)` / `Scope.searchQuery(...)` or the `search(...)` API accepting `SearchRequest`. The results are **search hits** with IDs, scores, highlights, and metadata—**not automatically complete Spring Data entities**.
 
-Bài thuộc chương **Mở rộng bằng SDK** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng document mapping, Repository, `CouchbaseTemplate` và SQL++; hiểu thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API với yêu cầu hiệu năng, tính nhất quán và vận hành.
+This lesson belongs to the **Extending with the SDK** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase data access layer with document mapping, Repository, `CouchbaseTemplate`, and SQL++; and understanding bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs under performance, consistency, and operational requirements.
 
-**Luận điểm quan trọng:** Search Service là một **đường đọc có chỉ mục chuyên dụng**. Kết quả khớp tìm kiếm có thể trễ so với document nguồn; điểm liên quan không phải thứ tự bất biến; nội dung highlight không phải dữ liệu đủ tin cậy để cập nhật hoặc cấp quyền. Hãy thiết kế **search query, mapping, bảo mật, hydration và freshness** như một hợp đồng riêng.
+**Key Thesis:** The Search Service is a **dedicated indexed read path**. Search matches can lag behind source documents; relevance scores are not immutable ordering; highlight fragments are not authoritative data for updates or authorization. Design **search queries, mapping, security, hydration, and freshness** as an explicit contract.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `KV get`, SQL++/GSI và Search Service/FTS theo mục đích sử dụng.
-2. Thiết kế một Search index có mapping cho scope, collection, trường văn bản, keyword, numeric và datetime.
-3. Hiểu analyzer/tokenization, field mapping, stored fields và doc values phục vụ full-text, highlighting, facets và sort.
-4. Sử dụng Couchbase Java SDK `SearchQuery.match`, `matchPhrase`, `prefix`, `conjuncts` và `queryString` đúng ngữ nghĩa.
-5. Phân biệt **global Search index** với **scoped Search index**, gọi đúng API `Cluster` hoặc `Scope`.
-6. Đọc `SearchResult`, `SearchRow`, ID, score, fragments, fields và search metadata, không ép thành entity.
-7. Giới hạn kết quả, làm facets, highlights, phân trang có ý thức về độ ổn định thứ tự và thay đổi dữ liệu.
-8. Giải thích consistency mặc định của Search index và sử dụng `MutationState`/`consistentWith(...)` cho read-your-own-writes khi áp dụng được.
-9. Dùng Search để tìm ID, sau đó KV/Repository hydrate DTO hoặc entity khi cần, có xử lý mismatch và authorization.
-10. Tạo SDK adapter đồng bộ/reactive, kiểm thử ranking, Unicode tiếng Việt, tenant isolation, lag và hiệu năng.
+1. Distinguish `KV get`, SQL++/GSI, and Search Service/FTS by use case.
+2. Design a Search index with mappings for scope, collection, text, keyword, numeric, and datetime fields.
+3. Understand analyzers/tokenization, field mappings, stored fields, and doc values for full-text search, highlighting, facets, and sorting.
+4. Use Couchbase Java SDK `SearchQuery.match`, `matchPhrase`, `prefix`, `conjuncts`, and `queryString` with proper semantics.
+5. Distinguish **global Search indexes** from **scoped Search indexes**, calling the right `Cluster` or `Scope` API.
+6. Read `SearchResult`, `SearchRow`, IDs, scores, fragments, fields, and search metadata without forcing them into entities.
+7. Limit results, build facets, highlights, and paginate with awareness of ranking stability and changing data.
+8. Explain default Search index consistency and use `MutationState`/`consistentWith(...)` for read-your-own-writes where applicable.
+9. Use Search to retrieve IDs, then hydrate DTOs or entities via KV/Repository when needed, handling mismatches and authorization.
+10. Build sync/reactive SDK adapters and test ranking, Vietnamese Unicode handling, tenant isolation, lag, and performance.
 
-## 2. Khi nào dùng FTS thay vì KV hoặc SQL++?
+## 2. When to Use FTS Instead of KV or SQL++?
 
-Một hệ thống bán hàng có collection `shop.catalog.products`, mỗi document:
+An e-commerce system has the collection `shop.catalog.products`, where each document looks like:
 
 ~~~json
 {
@@ -40,25 +40,25 @@ Một hệ thống bán hàng có collection `shop.catalog.products`, mỗi docu
 }
 ~~~
 
-Document key có thể là `product::sku-1001`. Sản phẩm yêu cầu:
+The document key may be `product::sku-1001`. Product requirements:
 
-- Người dùng nhập `"cà phê rang"` và thấy kết quả phù hợp, kể cả khi từ xuất hiện trong `name` hoặc `description`.
-- Xếp kết quả theo **relevance score**, có thể ưu tiên tên hơn mô tả.
-- Hiển thị đoạn văn bản được match.
-- Lọc theo tenant, trạng thái active và category; trả facets theo category.
-- Chỉ trả tối đa một số hits, có trang tiếp hoặc load more.
+- Users enter `"cà phê rang"` and see matching results whether the words appear in `name` or `description`.
+- Results are ordered by **relevance score**, optionally boosting name over description.
+- Matched text snippets are highlighted.
+- Filtering by tenant, active status, and category, plus returning category facets.
+- Returning at most a bounded number of hits, with next-page or load-more support.
 
-So sánh ba đường truy cập:
+Comparing the three access paths:
 
-| Đường | Truy vấn điển hình | Mạnh ở điểm nào | Giới hạn cần nhớ |
+| Path | Typical Query | Strengths | Limitations to Remember |
 | --- | --- | --- | --- |
-| **KV** | `collection.get("product::sku-1001")` | Đọc document khi biết key; CAS/TTL/expiry | Không tìm full-text theo nhiều key bất kỳ |
-| **SQL++ với GSI** | `SELECT ... WHERE category = ... ORDER BY price` | Predicate có cấu trúc, join, aggregate, paging | Không mặc định có analyzers, ranking, highlight như Search |
-| **Search Service/FTS** | `SearchQuery.match("cà phê").field("name")` | Token matching, scoring, facets, highlighting | Search index là dữ liệu suy diễn, có lag và mapping riêng |
+| **KV** | `collection.get("product::sku-1001")` | Reading a document by known key; CAS/TTL/expiry | Cannot run arbitrary multi-key full-text search |
+| **SQL++ with GSI** | `SELECT ... WHERE category = ... ORDER BY price` | Structured predicates, joins, aggregations, paging | No built-in linguistic analyzers, relevance ranking, or highlights like Search |
+| **Search Service/FTS** | `SearchQuery.match("cà phê").field("name")` | Token matching, scoring, facets, highlighting | Search index is derived data with lag and its own mapping |
 
-FTS **không thay thế toàn bộ SQL++**. Nếu bài toán là “tìm đúng ID”, KV thường đơn giản hơn. Nếu là “đếm chính xác số đơn PAID” hoặc join nghiệp vụ, SQL++/aggregation thường phù hợp hơn. Nếu là văn bản tự nhiên/ranking, Search là ứng viên cần đánh giá.
+FTS **does not replace all SQL++**. If the problem is "fetch an exact ID," KV is usually simpler. If it is "accurately count PAID orders" or business joins, SQL++/aggregation fits better. For natural text and relevance ranking, Search is the candidate to evaluate.
 
-## 3. Sơ đồ luồng dữ liệu
+## 3. Data Flow Diagram
 
 ~~~text
                            Couchbase Data Service
@@ -83,19 +83,19 @@ Application service ── SDK Search API ───> SearchResult
                           ProductSearchResponse
 ~~~
 
-Các ý quan trọng:
+Key takeaways:
 
-1. Document nguồn vẫn tồn tại trong **collection Couchbase**.
-2. Search index phải được **tạo và cấu hình**; SDK query không tự tạo index.
-3. Search Service lấy dữ liệu nguồn để xây index theo cấu hình mapping/analyzer.
-4. Index có thể **chưa bắt kịp** mutation mới.
-5. Search hit thường chứa ID, score, optional stored fields/highlight và metadata; không nhất thiết chứa toàn bộ document body.
-6. Nếu cần body cập nhật hơn, có thể đọc KV theo ID sau search, nhưng phải xử lý document đã bị xóa/sửa giữa hai bước.
-7. Search Service và GSI Index Service là **hai đường chỉ mục khác nhau**, với khả năng tối ưu và consistency khác nhau.
+1. Source documents still live inside the **Couchbase collection**.
+2. The Search index must be **created and configured** explicitly; SDK queries do not auto-create indexes.
+3. The Search Service ingests source data to build the index per mapping/analyzer rules.
+4. The index may **lag behind** recent mutations.
+5. Search hits typically carry ID, score, optional stored fields/highlights, and metadata—not necessarily the full document body.
+6. If fresher bodies are required, follow up with KV reads by ID after searching, while handling documents modified or deleted in between.
+7. The Search Service and GSI Index Service are **two distinct indexing paths** with different optimization capabilities and consistency models.
 
-## 4. Full-Text Search không phải phép `LIKE` có từ khóa
+## 4. Full-Text Search Is Not Keyword `LIKE`
 
-Ví dụ SQL++:
+Example SQL++:
 
 ~~~sql
 SELECT META(p).id AS id,
@@ -107,55 +107,55 @@ WHERE p.tenantId = $tenantId
 LIMIT 20;
 ~~~
 
-Câu này phụ thuộc so khớp chuỗi, Unicode, chuẩn hóa và kế hoạch/index SQL++. Nó không tự tạo một relevance score như FTS, cũng không tự cung cấp stemming, tokenization, phrase matching hay highlight.
+This query depends on string matching, Unicode handling, normalization, and SQL++ index/query plans. It does not produce an FTS relevance score, nor does it provide stemming, tokenization, phrase matching, or highlights out of the box.
 
-Một Search query có thể được viết:
+A Search query can be written as:
 
 ~~~java
 SearchQuery.match("cà phê")
         .field("name");
 ~~~
 
-Nhưng kết quả thực tế phụ thuộc **analyzer của field `name`**. Nếu analyzer không xử lý tiếng Việt, dấu, dấu cách, chữ hoa/thường như yêu cầu, người dùng nhập `"ca phe"` chưa chắc match `"cà phê"`. Full-text là **mô hình phân tích ngôn ngữ và chỉ mục**, không phải “LIKE nhưng nhanh hơn”.
+However, actual results depend on the **analyzer configured on `name`**. If the analyzer does not handle Vietnamese diacritics, whitespace, and casing as needed, a user typing `"ca phe"` may not match `"cà phê"`. Full-text search is a **linguistic analysis and indexing model**, not "faster `LIKE`."
 
-## 5. Chuẩn bị Search Service và index
+## 5. Preparing the Search Service and Index
 
-Trước khi gọi SDK, môi trường cần:
+Before calling the SDK, the environment requires:
 
-1. Couchbase deployment có **Search Service** theo topology và quyền truy cập phù hợp.
-2. Bucket `shop`, scope `catalog`, collection `products` đã tồn tại.
-3. Dữ liệu mẫu và field schema thống nhất.
-4. Search index được tạo ở **bucket/cluster level** hoặc **scope level**, tùy phiên bản và yêu cầu.
-5. Type mapping/collection mapping có chọn đúng `catalog.products`.
-6. Field mapping/analyzer phù hợp các truy vấn.
-7. Trạng thái index hoạt động, đã xử lý dữ liệu đủ để test.
-8. User/role có quyền thực thi tìm kiếm trên index/keyspace dự kiến.
+1. A Couchbase deployment running the **Search Service** with appropriate topology and access permissions.
+2. Existing bucket `shop`, scope `catalog`, and collection `products`.
+3. Sample data and a consistent field schema.
+4. A Search index created at the **bucket/cluster level** or **scope level**, depending on version and requirements.
+5. Type/collection mapping selecting `catalog.products` accurately.
+6. Field mappings/analyzers matching query needs.
+7. An active index state that has ingested enough data for testing.
+8. A user/role authorized to search the target index/keyspace.
 
-Trong Couchbase Web Console, có thể vào phần Search, tạo Search index, đặt tên, chọn bucket hoặc scope và cấu hình mapping. Để quản lý production, nên đưa **định nghĩa index vào quy trình triển khai/version control** bằng công cụ vận hành phù hợp thay vì sửa UI ngẫu hứng.
+In the Couchbase Web Console, you can navigate to Search, create a Search index, name it, select the bucket or scope, and configure mappings. For production governance, put **index definitions into deployment pipelines and version control** via proper operational tooling instead of ad hoc UI edits.
 
-### Vì sao chỉ tạo index có tên là chưa đủ?
+### Why Simply Creating a Named Index Is Not Enough
 
-Một index đặt tên `products-text` nhưng không chọn đúng collection hoặc field mapping có thể:
+An index named `products-text` without the right collection or field mappings can:
 
-- Không chứa document cần tìm.
-- Index toàn bộ bucket ngoài dự kiến.
-- Chứa cả dữ liệu loại document khác.
-- Không lưu field để trả trong `SearchRow.fieldsAs(...)`.
-- Không có doc values cần cho facets/sort.
-- Dùng analyzer sai khiến query match thất thường.
+- Omit the target documents altogether.
+- Accidentally index the entire bucket.
+- Include unrelated document types.
+- Fail to store fields requested via `SearchRow.fieldsAs(...)`.
+- Lack doc values needed for facets or sorting.
+- Use the wrong analyzer, causing erratic query matches.
 
-Một Search query chạy thành công nhưng trả 0 hits không tự chứng minh sản phẩm không tồn tại.
+A Search query succeeding with 0 hits does not prove no matching product exists.
 
-## 6. Global Search index và scoped Search index
+## 6. Global Search Indexes vs. Scoped Search Indexes
 
-Couchbase hỗ trợ **scoped Search index** từ **Server 7.6** bên cạnh global index truyền thống.
+Couchbase has supported **scoped Search indexes** since **Server 7.6** alongside traditional global indexes.
 
-| Kiểu index | Phạm vi danh tính | API truy vấn điển hình |
+| Index Type | Identity Scope | Typical Query API |
 | --- | --- | --- |
-| Global Search index | Index ở mức bucket/cluster với tên index toàn cục theo cách quản lý tương ứng | `cluster.searchQuery(indexName, query)` hoặc `cluster.search(indexName, request)` |
-| Scoped Search index | Index thuộc một scope | `scope.searchQuery(indexName, query)` hoặc `scope.search(indexName, request)` |
+| Global Search index | Bucket/cluster-level index with a globally managed index name | `cluster.searchQuery(indexName, query)` or `cluster.search(indexName, request)` |
+| Scoped Search index | Index belonging to a specific scope | `scope.searchQuery(indexName, query)` or `scope.search(indexName, request)` |
 
-Ví dụ với scoped index trong `shop.catalog`:
+Example using a scoped index in `shop.catalog`:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -172,47 +172,47 @@ SearchResult result = scope.search(
                 .field("name")));
 ~~~
 
-**Cần đối chiếu phiên bản:** `SearchRequest` và `search(...)` thuộc API Search mới hơn, được thiết kế cả cho truy vấn vector/hybrid; `searchQuery(...)` vẫn là đường truy vấn văn bản truyền thống. Chữ ký và khả năng scoped index phụ thuộc SDK/Server. Không dùng `Cluster.searchQuery(...)` cho một index scoped rồi mặc định nó tự tìm thấy index đó.
+**Version cross-check:** `SearchRequest` and `search(...)` belong to the newer Search API designed for both text and vector/hybrid queries; `searchQuery(...)` remains the traditional text-query path. Exact signatures and scoped-index support depend on SDK/Server versions. Never call `Cluster.searchQuery(...)` for a scoped index expecting it to locate the index automatically.
 
-### Đừng nhầm scope của index với collection được index
+### Do Not Confuse Index Scope with Indexed Collections
 
-Một scoped index thuộc `shop.catalog` có thể có mapping cho một hoặc nhiều collections trong phạm vi hỗ trợ. Việc index “ở catalog” **không đồng nghĩa** mọi collection đều được index và mọi field đều có thể search.
+A scoped index under `shop.catalog` can define mappings for one or more supported collections. Placing the index "in catalog" **does not mean** every collection is indexed or every field is searchable.
 
-Địa chỉ của keyspace và phạm vi của Search index là hai thông tin phải được cấu hình và kiểm thử độc lập.
+Keyspace addressing and Search index coverage must be configured and tested independently.
 
-## 7. Mapping nên bắt đầu từ nhu cầu tìm kiếm
+## 7. Mapping Should Start from Search Requirements
 
-Ví dụ đề xuất cho `products`:
+Suggested design for `products`:
 
-| Trường JSON | Kiểu trong Search index | Tác dụng |
+| JSON Field | Type in Search Index | Purpose |
 | --- | --- | --- |
-| `name` | text, analyzer chọn theo dữ liệu | Match/search, score, highlight |
-| `description` | text | Full-text bổ sung |
-| `category` | keyword/text không phân tách phù hợp | Lọc category và term facet |
-| `tenantId` | keyword/exact-match phù hợp | Lọc tenant bắt buộc |
-| `active` | boolean | Chỉ hiện sản phẩm active |
-| `priceCents` | number | Numeric range, facet/sort khi có doc values |
-| `createdAt` | datetime theo format chuẩn | Date range, sort |
+| `name` | text, analyzer chosen for the data | Match/search, scoring, highlights |
+| `description` | text | Secondary full-text search |
+| `category` | keyword / unsplit text as appropriate | Category filtering and term facets |
+| `tenantId` | keyword / exact-match appropriate | Mandatory tenant filtering |
+| `active` | boolean | Show active products only |
+| `priceCents` | number | Numeric ranges, facets/sorting with doc values |
+| `createdAt` | datetime in standard format | Date ranges, sorting |
 
-Đây là **đặc tả mapping mục tiêu**, không phải payload JSON cấu hình Search index đầy đủ. Trong index thực, việc thiết lập `type`, analyzer, `index`, `store`, `docvalues` và source type mapping cần được tạo theo schema Couchbase của phiên bản Server.
+This is a **target mapping specification**, not a complete Search index configuration JSON payload. In a real index, `type`, analyzer, `index`, `store`, `docvalues`, and source type mappings must follow your Server version's Couchbase schema.
 
-### Static hay dynamic mappings?
+### Static vs. Dynamic Mappings
 
-**Dynamic mapping** giúp index nhanh nhiều field nhưng dễ phình kích thước và vô tình index thông tin không cần tìm kiếm. **Static mapping** yêu cầu khai báo field, ít bất ngờ hơn và giúp kiểm soát chi phí/bảo mật.
+**Dynamic mapping** quickly indexes many fields, but easily bloats index size and accidentally indexes fields never meant to be searched. **Static mapping** requires declaring fields explicitly, yields fewer surprises, and helps control cost and security.
 
-Với sản phẩm có field nhạy cảm như `internalNotes`, `costPrice` hoặc thông tin định danh cá nhân, nên **chỉ index những trường cần tìm** và hạn chế stored fields. Phân quyền ứng dụng vẫn bắt buộc; “không store” không tự biến index thành cơ chế authorization.
+When products contain sensitive fields such as `internalNotes`, `costPrice`, or PII, **index only the fields required for search** and minimize stored fields. Application-level authorization remains mandatory; "not storing" a field does not turn an index into an authorization control.
 
-## 8. Analyzer và dữ liệu tiếng Việt
+## 8. Analyzers and Vietnamese Text Data
 
-Search Service sử dụng analyzer để biến chuỗi thành **tokens**. Một analyzer có thể bao gồm tokenizer, lowercase, char filters và token filters.
+The Search Service uses analyzers to turn strings into **tokens**. An analyzer can include a tokenizer, lowercase filter, char filters, and token filters.
 
-Ví dụ text:
+Example text:
 
 ~~~text
 Cà phê rang mộc Đà Lạt
 ~~~
 
-Người dùng có thể gõ:
+Users may type:
 
 ~~~text
 cà phê
@@ -223,46 +223,46 @@ rang moc
 da lat
 ~~~
 
-**Không suy ra** các chuỗi trên tự tương đương. Khi thiết kế phải kiểm tra:
+**Never assume** these strings match each other automatically. During design, verify:
 
-- Unicode normalization và cách lưu UTF-8.
-- Chữ hoa/thường.
-- Dấu tiếng Việt và yêu cầu tìm có/không dấu.
-- Phân tách từ tiếng Việt nhiều âm tiết.
-- Tokenization trên ký tự đặc biệt, dấu gạch ngang, SKU.
-- Stop words, stemming hoặc custom analyzer khi thật sự phù hợp.
-- Query-time analysis có nhất quán với index-time analysis không?
-- Có cần một **field chuẩn hóa phục vụ search** riêng, ví dụ `nameSearch`, được tạo bởi pipeline dữ liệu đáng tin cậy không?
+- Unicode normalization and UTF-8 storage format.
+- Case sensitivity.
+- Vietnamese diacritics and accented vs. unaccented search requirements.
+- Multi-syllable Vietnamese word segmentation.
+- Tokenization around special characters, hyphens, and SKUs.
+- Stop words, stemming, or custom analyzers where genuinely appropriate.
+- Whether query-time analysis aligns with index-time analysis.
+- Whether a dedicated **search-normalized field** such as `nameSearch`, produced by a reliable data pipeline, is needed.
 
-### Bài test analyzer tối thiểu
+### Minimal Analyzer Test Matrix
 
-| Document name | Query | Kỳ vọng nghiệp vụ cần xác nhận |
+| Document Name | Query | Expected Business Result |
 | --- | --- | --- |
 | Cà phê rang mộc | cà phê | Match |
-| Cà phê rang mộc | ca phe | Match nếu hỗ trợ bỏ dấu |
+| Cà phê rang mộc | ca phe | Match if accent-folding is supported |
 | Điện thoại thông minh | điện thoại | Match |
-| Áo sơ mi nam | áo sơ mi | Match theo cụm |
-| SKU-AB-123 | AB-123 | Match chính xác SKU nếu thiết kế field tương ứng |
+| Áo sơ mi nam | áo sơ mi | Phrase match |
+| SKU-AB-123 | AB-123 | Exact SKU match if field mapping is designed for it |
 
-Test phải chạy trên Search index thật, không chỉ unit-test Java query builder. Một analyzer tiếng Anh không phải lựa chọn mặc định đúng cho mọi tiếng Việt.
+Tests must run against a real Search index, not just unit-testing the Java query builder. An English analyzer is not a suitable default for all Vietnamese text.
 
-## 9. `index`, `store` và `docvalues` không đồng nghĩa
+## 9. `index`, `store`, and `docvalues` Are Not Synonyms
 
-Trong field mapping:
+In field mappings:
 
-- **`index`**: cho phép field tham gia tìm kiếm theo kiểu được cấu hình.
-- **`store`**: cho phép Search Service trả giá trị field trực tiếp trong hit khi request.
-- **`docvalues`**: cấu trúc hỗ trợ một số thao tác như facets và sorting.
-- **`analyzer`**: kiểm soát text được token hóa/chuẩn hóa như thế nào.
-- **`type`**: text, number, datetime, boolean, geopoint... tùy khả năng.
+- **`index`**: allows the field to be searched according to its configured type.
+- **`store`**: allows the Search Service to return the field value directly inside hits when requested.
+- **`docvalues`**: auxiliary data structures enabling operations such as facets and sorting.
+- **`analyzer`**: controls how text is tokenized and normalized.
+- **`type`**: text, number, datetime, boolean, geopoint, etc., as supported.
 
-Ví dụ `SearchOptions.fields("name")` **không tạo ra giá trị name** nếu field không được store trong Search index. Nếu không muốn lưu nhiều dữ liệu trong index, có thể chỉ lấy ID rồi hydrate bằng KV.
+For instance, `SearchOptions.fields("name")` **will not return the name value** if that field is not stored in the Search index. To avoid storing large data inside the index, you can fetch IDs only and hydrate via KV.
 
-Các lựa chọn index/store/docvalues ảnh hưởng dung lượng, chi phí index, độ trễ và privacy. Không bật mọi option trên mọi field nếu workload không cần.
+Choices around `index`, `store`, and `docvalues` impact storage footprint, indexing cost, latency, and privacy. Do not enable every option on every field unless the workload requires it.
 
-## 10. Tạo truy vấn text đơn giản với SDK
+## 10. Writing a Simple Text Query with the SDK
 
-Ví dụ global index tên `idx-products-text`:
+Example with a global index named `idx-products-text`:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -281,12 +281,12 @@ for (SearchRow row : result.rows()) {
 }
 ~~~
 
-API `Cluster.searchQuery` nhận tên **global Search index** và một `SearchQuery`. Nếu index được tạo scoped, chuyển sang `Scope` tương ứng.
+`Cluster.searchQuery` takes a **global Search index** name and a `SearchQuery`. If the index is scoped, switch to the corresponding `Scope`.
 
-Không lẫn với SQL++:
+Do not confuse with SQL++:
 
 ~~~java
-// SQL++ chạy Query Service:
+// SQL++ runs on the Query Service:
 cluster.query("SELECT ...");
 
 // Search Service:
@@ -294,25 +294,25 @@ cluster.searchQuery("idx-products-text",
         SearchQuery.match("cà phê"));
 ~~~
 
-Hai đường có ngôn ngữ truy vấn, index, result shape và consistency khác nhau.
+The two paths differ in query language, indexes, result shapes, and consistency.
 
-## 11. Các loại `SearchQuery` thường gặp
+## 11. Common `SearchQuery` Types
 
-| Query builder | Ý nghĩa | Ví dụ nhu cầu |
+| Query Builder | Meaning | Example Use Case |
 | --- | --- | --- |
-| `SearchQuery.match(text)` | Phân tích input, tìm token phù hợp | Tên/mô tả |
-| `SearchQuery.matchPhrase(text)` | Tìm cụm từ theo kết quả phân tích | Tên sản phẩm theo cụm |
-| `SearchQuery.term(term)` | Term-level match theo cách field được index | Mã/nhãn/tenant theo exact policy |
-| `SearchQuery.prefix(prefix)` | Tìm term có tiền tố | Gợi ý prefix trên field phù hợp |
-| `SearchQuery.wildcard(pattern)` | Pattern trên terms | Tìm theo mẫu có kiểm soát |
-| `SearchQuery.regexp(regex)` | Regular expression trên term index | Nhu cầu đặc biệt, giới hạn chi phí |
-| `SearchQuery.numericRange()` | Khoảng số | Giá, rating |
-| `SearchQuery.dateRange()` | Khoảng ngày | Sản phẩm mới |
-| `SearchQuery.conjuncts(...)` | AND nhiều truy vấn con | Text + tenant + active |
-| `SearchQuery.disjuncts(...)` | OR nhiều truy vấn con | Match name hoặc description |
-| `SearchQuery.queryString(text)` | Cú pháp query-string riêng | Chỉ dùng khi thực sự cần parser này |
+| `SearchQuery.match(text)` | Analyzes input and matches tokens | Name / description |
+| `SearchQuery.matchPhrase(text)` | Matches analyzed phrase in sequence | Phrase match on product names |
+| `SearchQuery.term(term)` | Term-level match per indexed representation | Exact codes / tags / tenant per exact policy |
+| `SearchQuery.prefix(prefix)` | Matches terms with prefix | Prefix suggestions on suitable fields |
+| `SearchQuery.wildcard(pattern)` | Pattern over indexed terms | Controlled wildcard searches |
+| `SearchQuery.regexp(regex)` | Regular expression over indexed terms | Special cases with cost bounds |
+| `SearchQuery.numericRange()` | Numeric interval | Price, rating |
+| `SearchQuery.dateRange()` | Date interval | New arrivals |
+| `SearchQuery.conjuncts(...)` | Logical AND of subqueries | Text + tenant + active |
+| `SearchQuery.disjuncts(...)` | Logical OR of subqueries | Match name or description |
+| `SearchQuery.queryString(text)` | Dedicated query-string syntax | Only when that parser is genuinely needed |
 
-Ví dụ tìm phrase:
+Phrase search example:
 
 ~~~java
 SearchQuery query = SearchQuery
@@ -320,7 +320,7 @@ SearchQuery query = SearchQuery
         .field("name");
 ~~~
 
-Ví dụ prefix trên text field:
+Prefix search on a text field:
 
 ~~~java
 SearchQuery query = SearchQuery
@@ -328,13 +328,13 @@ SearchQuery query = SearchQuery
         .field("name");
 ~~~
 
-**Cảnh báo:** prefix/wildcard/regexp làm việc trên **terms đã được index**, không mặc nhiên trên toàn chuỗi nguyên bản. Match theo SKU, barcode hoặc mã cố định thường cần mapping kiểu keyword/chính sách exact match riêng.
+**Warning:** prefix, wildcard, and regexp operate on **indexed terms**, not automatically on the raw unanalyzed string. Matching SKUs, barcodes, or fixed codes typically requires keyword mapping and a dedicated exact-match policy.
 
-Không cho client nhập regex hoặc wildcard quá rộng không giới hạn; chúng có thể làm query đắt hoặc tạo mức tải khó kiểm soát.
+Never allow clients to supply unbounded regular expressions or overly broad wildcards; they can make queries expensive or create unpredictable load.
 
-## 12. Kết hợp text, tenant và trạng thái trong cùng Search query
+## 12. Combining Text, Tenant, and Status in One Search Query
 
-Ví dụ business rule: chỉ tìm sản phẩm của `tenant-01` đang active, có từ khóa trong tên.
+Example business rule: search only active products of `tenant-01` matching keywords in the name.
 
 ~~~java
 SearchQuery query = SearchQuery.conjuncts(
@@ -344,15 +344,15 @@ SearchQuery query = SearchQuery.conjuncts(
 );
 ~~~
 
-Cấu hình index phải bảo đảm:
+Index configuration must ensure:
 
-- `tenantId` được index theo ngữ nghĩa **exact match**, tránh analyzer làm vỡ tenant token.
-- `active` có boolean field mapping phù hợp.
-- `name` dùng text analyzer đúng yêu cầu.
-- Không vô tình index toàn bộ tenant data với default mapping mà thiếu điều kiện quyền.
-- Mọi nhánh `OR` về text vẫn nằm **bên trong** điều kiện `AND tenant/active`.
+- `tenantId` is indexed with **exact-match** semantics so analyzers do not split tenant tokens.
+- `active` has an appropriate boolean field mapping.
+- `name` uses the required text analyzer.
+- Default mapping does not accidentally index all tenant data without permission checks.
+- Any `OR` branches over text stay **nested inside** the `AND tenant/active` condition.
 
-Có thể diễn giải điều kiện:
+Logical structure:
 
 ~~~text
 tenantId = authenticatedTenant
@@ -363,20 +363,20 @@ AND (
 )
 ~~~
 
-Khi muốn OR hai field, tạo `SearchQuery.disjuncts(...)` ở **bên trong** `SearchQuery.conjuncts(...)`; đừng đặt tenant filter thành một nhánh OR ngoài cùng.
+When OR-ing two fields, place `SearchQuery.disjuncts(...)` **inside** `SearchQuery.conjuncts(...)`; never place the tenant filter in a top-level OR branch.
 
-**Quy tắc bảo mật:** tenant lấy từ authentication/authorization context, không tin một parameter tự chọn của client. Nếu index bao gồm nhiều collection hoặc document types, cần filter phạm vi phù hợp và kiểm chứng toàn bộ hit ID trước khi hydrate/trả nội dung.
+**Security rule:** obtain the tenant from the authentication/authorization context—never trust a client-selected parameter. If an index spans multiple collections or document types, add appropriate scope filters and re-verify every hit ID before hydrating or returning content.
 
-## 13. `queryString(...)` có cú pháp riêng và rủi ro input
+## 13. `queryString(...)` Has Its Own Syntax and Input Risks
 
 ~~~java
 SearchQuery query = SearchQuery.queryString(
         "name:cafe AND category:COFFEE");
 ~~~
 
-`queryString(...)` có thể diễn giải operator, field và các cấu trúc theo parser Search, không phải chỉ một chuỗi literal cần match.
+`queryString(...)` interprets operators, field prefixes, and syntax rules of the Search parser rather than treating the input as a literal match string.
 
-Vì vậy, với ô tìm kiếm tự do của end-user, thường nên ưu tiên:
+Therefore, for end-user free-text search boxes, prefer:
 
 ~~~java
 SearchQuery query = SearchQuery
@@ -384,13 +384,13 @@ SearchQuery query = SearchQuery
         .field("name");
 ~~~
 
-kết hợp một cây truy vấn có **field allowlist và filter do server đặt**.
+combined with a query tree enforcing **server-side field allowlists and filters**.
 
-Nếu product yêu cầu “advanced search syntax”, hãy giới hạn độ dài, token complexity, những field được phép, escape/validate input và quota query. Không coi `queryString` tương đương một cách bind SQL++ parameter an toàn mặc định.
+If the product requires "advanced search syntax," bound input length, token complexity, allowed fields, input escaping/validation, and query quotas. Never treat `queryString` as equivalent to safe SQL++ parameter binding by default.
 
-## 14. Đọc `SearchResult` và `SearchRow`
+## 14. Reading `SearchResult` and `SearchRow`
 
-Ví dụ:
+Example:
 
 ~~~java
 SearchResult result = cluster.searchQuery(
@@ -413,23 +413,23 @@ long reportedTotal = result.metaData()
         .totalRows();
 ~~~
 
-Với `SearchRow`, những thông tin đáng biết:
+Useful `SearchRow` members:
 
-- `id()`: document ID của hit.
-- `index()`: Search index gắn với hit.
-- `score()`: điểm liên quan do Search Service tính.
-- `fieldsAs(...)`: giải mã các stored fields được yêu cầu.
-- `fragments()`: đoạn highlight nếu có.
-- `locations()`: vị trí các match theo cách Search Service cung cấp.
-- `explanation()`: thông tin giải thích score khi bật explain.
+- `id()`: document ID of the hit.
+- `index()`: Search index that produced the hit.
+- `score()`: relevance score calculated by the Search Service.
+- `fieldsAs(...)`: decodes requested stored fields.
+- `fragments()`: highlighted snippets if requested.
+- `locations()`: match positions as provided by the Search Service.
+- `explanation()`: score explanation details when explain is enabled.
 
-`SearchResult.metaData()` có metrics và **có thể chứa errors/partial failures** dù query đã trả một số hits. Nếu API cần kết quả **đầy đủ** thay vì best-effort, phải kiểm tra metadata errors theo SDK contract, không chỉ bắt exception.
+`SearchResult.metaData()` exposes metrics and **can contain errors or partial failures** even when some hits were returned. If an API requires **complete** results rather than best-effort, inspect metadata errors per the SDK contract instead of only catching exceptions.
 
-**Reported total** là thống kê Search tại thời điểm query/index state, không phải chứng cứ tất cả source documents đã được index hoặc một count bất biến xuyên request.
+**Reported total** is a Search statistic at the query/index state—it does not prove all source documents have been indexed or guarantee an invariant count across requests.
 
-## 15. Search hit không phải entity Spring Data Couchbase
+## 15. A Search Hit Is Not a Spring Data Couchbase Entity
 
-Một hit minh họa:
+Illustrative hit:
 
 ~~~json
 {
@@ -441,9 +441,9 @@ Một hit minh họa:
 }
 ~~~
 
-Đây là mô tả ý tưởng, **không phải JSON response chuẩn đầy đủ** của mọi phiên bản SDK. Những field được trả phụ thuộc `store` và `SearchOptions.fields(...)`.
+This is a conceptual illustration, **not the complete standard JSON response** across all SDK versions. Returned fields depend on `store` and `SearchOptions.fields(...)`.
 
-Một Spring Data entity có thể là:
+A Spring Data entity might look like:
 
 ~~~java
 @Document
@@ -464,9 +464,9 @@ public class Product {
 }
 ~~~
 
-Hit `id+score` không có đầy đủ body, metadata `@Version` hoặc CAS của document nguồn. Không tạo một partial `Product` từ Search hit rồi gọi `repository.save(...)`—nó có thể làm mất field hoặc ghi đè phiên bản.
+An `id+score` hit lacks the full body, `@Version` metadata, and source document CAS. Never construct a partial `Product` from a Search hit and pass it to `repository.save(...)`—that can drop fields or overwrite versions.
 
-Nên có read model:
+Use an explicit read model instead:
 
 ~~~java
 public record ProductHit(
@@ -475,11 +475,11 @@ public record ProductHit(
         String displayName) {}
 ~~~
 
-Nếu cần entity/current value, **hydrate** bằng KV hoặc Repository theo ID và xử lý sai lệch giữa index và source.
+If you need the full entity or current values, **hydrate** via KV or Repository by ID and handle discrepancies between the index and source data.
 
-## 16. Ví dụ SDK adapter tìm kiếm theo tên
+## 16. Example SDK Adapter for Searching by Name
 
-Dưới đây là custom read adapter cho **global Search index** đã cấu hình field `name` là searchable và stored:
+Below is a custom read adapter for a **global Search index** where `name` is configured as searchable and stored:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -534,21 +534,21 @@ public List<ProductHit> searchByName(
 }
 ~~~
 
-Trong thực tế, adapter cần thêm tenant/authorization filter, observability, timeout và error mapping. Ví dụ này **cố ý chỉ tập trung shape** và giả định `name` đã được store trong Search index. Nếu không stored, `fieldsAs(...)` có thể thiếu tên, phải có chính sách fallback/hydration thay vì tự tin gán null là tên sản phẩm.
+In practice, the adapter needs tenant/authorization filters, observability, timeouts, and error mapping. This example **intentionally focuses on shape** and assumes `name` is stored in the Search index. If not stored, `fieldsAs(...)` may miss `name`; define a fallback/hydration policy instead of blindly propagating null as the product name.
 
-Một adapter an toàn cho multi-tenant **không dùng** ví dụ unfiltered này nguyên trạng; áp dụng predicate tenant/active và kiểm tra quyền trước khi trả nội dung.
+A multi-tenant-safe adapter **must not use** this unfiltered snippet as-is; apply tenant/active predicates and verify permissions before returning content.
 
-### Vì sao giữ adapter thay vì SDK ở controller?
+### Why Keep an Adapter Instead of SDK Calls in Controllers?
 
-- Controller không cần biết tên Search index hoặc API thấp tầng.
-- Có thể đổi index alias/tên index mà không thay domain API.
-- Một nơi quản lý normalization, tenant filter và error policy.
-- Unit test mock port; integration test kiểm tra Search thực.
-- Dễ chuyển một phần sang SQL++ khi điều kiện nghiệp vụ thay đổi.
+- Controllers remain decoupled from Search index names and low-level APIs.
+- Index aliases/names can change without breaking domain APIs.
+- Normalization, tenant filters, and error policies live in one place.
+- Unit tests mock the port; integration tests verify real Search behavior.
+- Easy to swap or combine with SQL++ when business conditions evolve.
 
-## 17. Highlights và cách hiển thị an toàn
+## 17. Highlights and Safe Rendering
 
-Search Service có thể trả **highlight fragments** cho field được yêu cầu:
+The Search Service can return **highlight fragments** for requested fields:
 
 ~~~java
 import com.couchbase.client.java.search.HighlightStyle;
@@ -565,18 +565,18 @@ for (SearchRow row : result.rows()) {
 }
 ~~~
 
-**Cần tách rõ:**
+**Keep these distinctions clear:**
 
-1. Highlight fragments là dữ liệu phục vụ trình bày **match**, không phải body đầy đủ.
-2. Không suy ra chúng luôn có nếu field/mapping/query không phù hợp.
-3. Nếu trả HTML fragments cho UI, cần kiểm soát encoding/sanitization và cơ chế render an toàn. Nội dung được index có thể chứa chuỗi do người dùng nhập.
-4. Không đưa HTML highlight vào `innerHTML` không kiểm soát vì nguy cơ XSS. Có thể dùng style/format phù hợp và escape text.
-5. Highlighting không làm dữ liệu mới hơn; fragment vẫn phụ thuộc phiên bản index.
-6. Không lưu lại highlight như document nguồn hay dùng làm cơ sở sửa entity.
+1. Highlight fragments exist only for presenting **matches**, not as the full body.
+2. Do not assume they are always present if field/mapping/query settings differ.
+3. When returning HTML fragments to a UI, enforce encoding/sanitization and safe rendering. Indexed content may include user-supplied strings.
+4. Never inject highlight HTML into `innerHTML` unchecked due to XSS risk. Choose suitable highlight styles/formats and escape text properly.
+5. Highlighting does not make data fresher; fragments still reflect the index version.
+6. Never save highlights back as source documents or use them as the basis for entity edits.
 
-## 18. Facets: không phải SQL++ `GROUP BY` và không miễn phí
+## 18. Facets: Not SQL++ `GROUP BY` and Not Free
 
-Một cửa hàng có giao diện lọc kết quả theo `category`. Search Service hỗ trợ term facets:
+An online store UI filters results by `category`. The Search Service supports term facets:
 
 ~~~java
 import com.couchbase.client.java.search.SearchFacet;
@@ -593,23 +593,23 @@ SearchResult result = cluster.searchQuery(
                 .facets(facets));
 ~~~
 
-Facet cho phép UI hiển thị các nhóm/đếm được tính trong **ngữ cảnh Search query**, không phải một SQL++ query đếm toàn bộ collection theo arbitrary predicate.
+Facets let the UI display bucketed counts computed in **the context of the Search query**, rather than a SQL++ query counting the whole collection under arbitrary predicates.
 
-Điều kiện:
+Prerequisites:
 
-- `category` phải được index với mapping phù hợp facet.
-- Có thể cần `docvalues` theo cấu hình Search index.
-- Số bucket facet, kết quả và độ chính xác chịu chi phối query/index state và tính năng Server.
-- Nếu Search có partial errors hoặc index lag, facet count cũng có thể chưa phản ánh mọi document nguồn.
-- Không coi facet count là số liệu giao dịch/kế toán cần snapshot.
+- `category` must be indexed with facet-compatible mapping.
+- `docvalues` may be required depending on Search index configuration.
+- Facet bucket limits, results, and accuracy depend on query/index state and Server capabilities.
+- If Search encounters partial errors or index lag, facet counts may not reflect all source documents.
+- Never treat facet counts as transactional/accounting figures requiring a snapshot.
 
-Nếu UI cần thống kê định kỳ chính xác theo trạng thái nguồn, dùng SQL++ `GROUP BY` hoặc pipeline tổng hợp có consistency riêng.
+If the UI needs periodic exact counts over source state, use SQL++ `GROUP BY` or an aggregation pipeline with its own consistency contract.
 
-## 19. Ranking, score và thứ tự
+## 19. Ranking, Scores, and Ordering
 
-Theo mặc định, Search thường xếp hits theo **điểm liên quan giảm dần**. `row.score()` là score dùng cho ranking, không phải giá, ngày tạo, CAS hoặc một số thứ tự toàn cục.
+By default, Search orders hits by **descending relevance score**. `row.score()` is a ranking score, not price, creation time, CAS, or a global sequence number.
 
-Có thể tùy chỉnh sort:
+Sorting can be customized:
 
 ~~~java
 import com.couchbase.client.java.search.SearchSort;
@@ -622,22 +622,22 @@ SearchResult result = cluster.searchQuery(
                 SearchSort.byField("name")));
 ~~~
 
-Ý nghĩa sort phải kiểm tra theo API/mapping: trường dùng sort cần có cấu trúc index/docvalues phù hợp; quy tắc ASC/DESC cần cấu hình đúng. Không suy ra `byField("name")` sẽ hoạt động với mọi analyzed text field mà không cần mapping riêng.
+Verify sort behavior against the API and mapping: sorted fields need compatible index/docvalues structures, and ASC/DESC rules must be configured properly. Do not assume `byField("name")` works on any analyzed text field without dedicated mapping.
 
-### Score không phải khóa phân trang bất biến
+### Score Is Not an Immutable Pagination Cursor
 
-Nếu document mới được index, analyzer/index thay đổi hoặc từ khóa khác, score có thể đổi. Hai hits cùng score có thể đổi vị trí nếu thiếu tie-breaker ổn định.
+When new documents are indexed, analyzers/indexes change, or keywords vary, scores can shift. Two hits with identical scores can swap places without a deterministic tie-breaker.
 
-Do đó:
+Therefore:
 
-- Mặc định sort by relevance phù hợp tìm kiếm tương tác, nhưng có thể **lặp/bỏ sót** giữa nhiều trang trên dataset đang biến động.
-- Nếu cần sort theo field, cấu hình field có thứ tự rõ và một khóa phân xử duy nhất ở mức hit.
-- Không dùng CAS làm khóa phụ thời gian.
-- Nếu sản phẩm đòi snapshot export, phải thiết kế snapshot/result materialization riêng.
+- Default relevance sorting suits interactive search, but can **duplicate or skip** items across pages on changing datasets.
+- When sorting by field, configure a field with deterministic ordering plus a unique hit-level tie-breaker.
+- Never use CAS as a temporal tie-breaker.
+- If the product requires snapshot exports, design dedicated snapshots or result materialization.
 
-## 20. Limit, skip và chi phí trang sâu
+## 20. Limit, Skip, and Deep Pagination Cost
 
-Trong Java SDK:
+In the Java SDK:
 
 ~~~java
 SearchResult page = cluster.searchQuery(
@@ -648,52 +648,52 @@ SearchResult page = cluster.searchQuery(
                 .limit(10));
 ~~~
 
-- `limit(10)` giới hạn tối đa 10 hits của response.
-- `skip(20)` bỏ 20 hits đầu theo thứ tự Search.
-- Mặc định Search Service chỉ trả một số hits đầu (theo tài liệu SDK thường là **10**, từ offset 0).
-- `skip` sâu có thể làm server phải xử lý nhiều hits trước khi bỏ qua; không mặc định là O(1).
-- Search ranking và index có thể đổi giữa hai request, nên chuyển trang không tạo snapshot.
+- `limit(10)` caps the response at 10 hits.
+- `skip(20)` skips the first 20 hits in Search order.
+- By default, the Search Service returns only the top hits (per SDK documentation, typically **10** from offset 0).
+- Deep `skip` forces the server to process many hits before discarding them; do not assume O(1).
+- Search rankings and indexes can change between requests, so paging does not create a snapshot.
 
-### Có nên hiển thị `totalPages`?
+### Should You Display `totalPages`?
 
-Search metadata có total hits được báo cáo, nhưng:
+Search metadata includes a reported hit total, however:
 
-- Total thuộc trạng thái index/query, không nhất thiết cập nhật tức thời với source.
-- Search query có thể có errors/partial results.
-- Total/score có thể đổi ngay khi người dùng chuyển trang.
-- Không suy ra “trang 4 luôn có đúng 10 kết quả” từ một total cũ.
+- The total reflects the index/query state, not necessarily real-time source state.
+- Search queries may suffer errors or partial results.
+- Totals and scores can shift while the user navigates pages.
+- Never deduce "page 4 will always have 10 results" from an earlier total.
 
-Với sản phẩm chỉ cần “Xem thêm”, có thể lấy `pageSize+1` hits để xác định `hasNext` theo lần query hiện tại, nhưng vẫn không tạo snapshot hay tự sửa độ không ổn định của relevance order.
+For products that only need "Load more," you can request `pageSize + 1` hits to determine `hasNext` for the current query, though this still does not create a snapshot or eliminate relevance-order drift.
 
-### Deep pagination
+### Deep Pagination
 
-Khi số hits lớn, nên áp giới hạn skip/page tối đa, khuyến khích người dùng lọc cụ thể hơn và xem khả năng **search-after** hoặc phương án phân trang được Server/SDK phiên bản của dự án hỗ trợ. Không tự xây keyset trên `score` như thể nó bất biến.
+When hit counts are large, enforce a maximum skip/page cap, encourage narrower filters, and evaluate **search-after** or pagination features supported by your Server/SDK versions. Never build DIY keyset pagination on `score` as though it were immutable.
 
-## 21. Search consistency: mặc định nhìn trạng thái index
+## 21. Search Consistency: Viewing Current Index State by Default
 
-Một document mới có thể được KV `collection.upsert(...)` xác nhận, nhưng Search index chưa kịp nhận mutation.
+A new document may be acknowledged by KV `collection.upsert(...)` before the Search index ingests the mutation.
 
 ~~~text
-T0   Product chưa tồn tại
-T1   KV upsert(Product) thành công
-T2   Search query ngay lập tức
-T3   Search index chưa bắt kịp -> chưa có hit
-T4   Index bắt kịp -> hit xuất hiện
+T0   Product does not exist yet
+T1   KV upsert(Product) succeeds
+T2   Immediate Search query
+T3   Search index has not caught up yet -> no hits
+T4   Index catches up -> hit appears
 ~~~
 
-Đây là **indexing lag** có thể quan sát, không mặc nhiên là lỗi SDK hay Repository.
+This is observable **indexing lag**, not automatically an SDK or Repository bug.
 
-Theo tài liệu Search Java SDK:
+Per Couchbase Java SDK Search documentation:
 
-- Mặc định Search có ngữ nghĩa gần `NOT_BOUNDED`, dùng trạng thái index hiện có.
-- `SearchScanConsistency.NOT_BOUNDED` không bắt index chờ tất cả mutation.
-- Để phục vụ **read-your-own-writes (RYOW)**, có thể cung cấp `MutationState` từ token của các mutation đã biết và gọi `SearchOptions.consistentWith(...)`.
-- Chờ consistency có thể tăng latency và timeout under load.
-- Không dùng `QueryScanConsistency.REQUEST_PLUS` của **SQL++** rồi cho rằng Search query đã được cấu hình giống vậy.
+- Default Search semantics resemble `NOT_BOUNDED`, reading the current index state.
+- `SearchScanConsistency.NOT_BOUNDED` does not force the index to wait for all mutations.
+- To support **read-your-own-writes (RYOW)**, supply a `MutationState` built from known mutation tokens and call `SearchOptions.consistentWith(...)`.
+- Waiting for consistency can increase latency and risk timeouts under load.
+- Never set **SQL++** `QueryScanConsistency.REQUEST_PLUS` thinking it configures Search queries the same way.
 
-## 22. Ví dụ `consistentWith(MutationState)`
+## 22. Example: `consistentWith(MutationState)`
 
-SDK KV write trả `MutationResult` và có thể có mutation token:
+SDK KV writes return a `MutationResult` that can carry a mutation token:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -723,20 +723,20 @@ SearchResult result = cluster.searchQuery(
         searchOptions().consistentWith(state));
 ~~~
 
-Điểm phải hiểu:
+Points to understand:
 
-1. `MutationState` được xây từ token của **mutation thực sự đã thực hiện**.
-2. `consistentWith(state)` yêu cầu Search query đáp ứng consistency tương ứng trước khi trả kết quả, trong phạm vi khả năng Server/SDK.
-3. Nếu token không có sẵn, **không** tự tạo một token tưởng tượng; chọn chính sách khác.
-4. Request có thể chờ lâu hơn hoặc timeout nếu Search Service chậm.
-5. Điều này **không** đảm bảo các request sau nhìn cùng một snapshot, cũng không khóa document khỏi bị sửa/xóa sau đó.
-6. Với một UI vừa tạo sản phẩm và muốn tìm lại, đây là lựa chọn có cơ sở hơn `Thread.sleep(...)` cố định.
+1. `MutationState` is built from the token of an **actually executed mutation**.
+2. `consistentWith(state)` instructs the Search query to satisfy that consistency before returning results, within Server/SDK capabilities.
+3. If the token is unavailable, **never** fabricate a dummy token; pick another policy.
+4. Requests may wait longer or time out if the Search Service is slow.
+5. This does **not** guarantee subsequent requests see the same snapshot, nor does it lock the document against later edits/deletes.
+6. For a UI that just created a product and wants to search for it right away, this is a principled alternative to fixed `Thread.sleep(...)`.
 
-**Không nên áp dụng RYOW một cách không chọn lọc cho mọi Search request**: người dùng tìm kiếm chung thường chấp nhận index lag nhỏ, trong khi màn hình “vừa tạo xong” có thể cần hợp đồng mạnh hơn.
+**Do not enable RYOW indiscriminately on every Search request**: general search users tolerate minor index lag, whereas a "just created" screen may warrant the stronger contract.
 
-## 23. SQL++ scan consistency khác Search consistency
+## 23. SQL++ Scan Consistency Differs from Search Consistency
 
-Ví dụ SQL++:
+SQL++ example:
 
 ~~~java
 cluster.query(
@@ -745,7 +745,7 @@ cluster.query(
                 QueryScanConsistency.REQUEST_PLUS));
 ~~~
 
-Còn Search:
+Search example:
 
 ~~~java
 cluster.searchQuery(
@@ -754,62 +754,62 @@ cluster.searchQuery(
         searchOptions().consistentWith(mutationState));
 ~~~
 
-Chúng tương tác với **dịch vụ và index khác nhau**.
+They interact with **different services and indexes**.
 
-| Vấn đề | SQL++ | Search |
+| Aspect | SQL++ | Search |
 | --- | --- | --- |
-| Index thường dùng | GSI/Index Service | Search index/Search Service |
-| Query builder | SQL++ text + QueryOptions | SearchQuery/SearchRequest + SearchOptions |
-| Consistency phổ biến | `NOT_BOUNDED`, `REQUEST_PLUS` và mutation-state option theo SDK | Search `NOT_BOUNDED` và `consistentWith(MutationState)` |
-| Sort | `ORDER BY` theo giá trị | Score/relevance hoặc SearchSort |
-| Kết quả | SQL++ JSON rows | Search hits + score/metadata |
-| Index lag | Có thể xuất hiện | Có thể xuất hiện, cơ chế riêng |
-| Snapshot nhiều request | Không tự có | Không tự có |
+| Typical index | GSI / Index Service | Search index / Search Service |
+| Query builder | SQL++ text + `QueryOptions` | `SearchQuery`/`SearchRequest` + `SearchOptions` |
+| Common consistency | `NOT_BOUNDED`, `REQUEST_PLUS`, and SDK mutation-state options | Search `NOT_BOUNDED` and `consistentWith(MutationState)` |
+| Sorting | `ORDER BY` on values | Score/relevance or `SearchSort` |
+| Result | SQL++ JSON rows | Search hits + scores/metadata |
+| Index lag | Can occur | Can occur via its own pipeline |
+| Multi-request snapshot | Not automatic | Not automatic |
 
-Một Search hit không phản ánh mutation mới nhất có thể đến từ **Search indexing lag**; tăng SQL++ scan consistency **không sửa** Search index lag.
+A Search hit missing the latest mutation may stem from **Search indexing lag**; raising SQL++ scan consistency **does not fix** Search index lag.
 
-## 24. Hydration: Search tìm ID, KV đọc body hiện hành
+## 24. Hydration: Search Finds IDs, KV Reads the Current Body
 
-Search hit chủ yếu cung cấp document ID và metadata. Khi endpoint cần `priceCents` mới nhất hoặc field không store trong Search index, có thể:
+Search hits primarily give document IDs and metadata. When an endpoint needs the latest `priceCents` or fields not stored in the Search index, you can:
 
-1. Search để có một danh sách IDs có score.
-2. Dùng KV `get(id)` hoặc Repository `findById(...)` theo đúng collection.
-3. Ánh xạ entity/read model và bảo toàn thứ tự Search hit nếu UI xếp theo score.
-4. Re-check authorization, `active` và các điều kiện không được phép stale.
-5. Xử lý document không tồn tại, TTL hết hạn hoặc bị xóa giữa hai bước.
+1. Search to obtain a scored list of IDs.
+2. Use KV `get(id)` or Repository `findById(...)` in the matching collection.
+3. Map the entity/read model and preserve Search hit ordering if the UI sorts by relevance.
+4. Re-check authorization, `active`, and any conditions that must not be stale.
+5. Handle missing documents, expired TTLs, or deletes occurring between the two steps.
 
 ~~~text
 Search index:
   [product::1001(score=3.2), product::1010(score=2.8)]
                   |
-                  +-- KV get("product::1001") -> body mới
+                  +-- KV get("product::1001") -> fresh body
                   +-- KV get("product::1010") -> NotFound
                   |
                   v
-API response: một hit hiển thị, không giả vờ có đủ 2
+API response: one hit displayed, without pretending both exist
 ~~~
 
-### Tại sao hydrate xong vẫn cần kiểm tra?
+### Why Re-Check Conditions After Hydration?
 
-Một kết quả Search khớp `active=true` tại T0, nhưng sản phẩm có thể chuyển `active=false` ở T1 trước khi KV get. Nếu dữ liệu cần được ẩn khỏi UI, bước hydrate nên kiểm tra **trạng thái hiện tại** theo hợp đồng ứng dụng.
+A Search result may match `active=true` at T0, yet the product switches to `active=false` at T1 before KV get runs. If disabled items must stay hidden from the UI, the hydration step should enforce **current state** per application contract.
 
-Đặc biệt trong multi-tenant:
+Especially in multi-tenant setups:
 
-- Search query phải có tenant filter đúng.
-- KV get theo ID cũng phải được **authorize**, không chỉ tin ID do Search index trả về.
-- Không dùng raw stored fields của Search như nguồn quyết định quyền.
-- Khi Search index bao gồm nhiều collections, cần biết đúng collection của từng hit để hydrate; **document ID một mình không phân biệt keyspace**.
-- Nên dùng index chỉ chứa một collection cho ví dụ đơn giản, hoặc thiết kế hit metadata/routing rõ.
+- The Search query must enforce the right tenant filter.
+- KV gets by ID must also be **authorized**—never blindly trust IDs returned by the Search index.
+- Never use raw Search stored fields as the authority for access control.
+- When a Search index covers multiple collections, track each hit's collection for hydration; **a document ID alone does not distinguish keyspaces**.
+- Keep indexes single-collection for simpler flows, or design explicit hit metadata/routing.
 
-### N+1 reads và hiệu năng
+### N+1 Reads and Performance
 
-Hydrate 20 hits có thể tạo tới 20 KV gets. Có thể dùng SDK async/reactive, giới hạn concurrency và bảo toàn thứ tự hiển thị; tránh gửi hàng nghìn concurrent gets không giới hạn.
+Hydrating 20 hits can trigger up to 20 KV gets. Use async/reactive SDK calls with bounded concurrency while preserving display order; avoid firing thousands of unbounded concurrent gets.
 
-Nếu đa số UI chỉ cần tên và preview, cấu hình stored fields nhỏ đúng mục đích có thể giảm số KV reads—nhưng cần cân nhắc privacy, freshness và dung lượng index.
+If most UI views only need names and snippets, storing a minimal set of fields can reduce KV reads—just weigh privacy, freshness, and index size tradeoffs.
 
-## 25. Reactive Search không đồng nghĩa kết quả ít tốn hơn
+## 25. Reactive Search Does Not Mean Cheaper Results
 
-Java SDK có reactive Search API:
+The Java SDK offers a reactive Search API:
 
 ~~~java
 import com.couchbase.client.java.ReactiveCluster;
@@ -834,24 +834,24 @@ public Flux<ProductHit> searchReactive(
 }
 ~~~
 
-Ở đây class `ReactiveCluster` được lấy từ `cluster.reactive()` của **Spring-managed Cluster**, không tạo kết nối mới cho từng request.
+Here `ReactiveCluster` comes from `cluster.reactive()` on the **Spring-managed `Cluster`**, without creating a new connection per request.
 
-Reactive cho khả năng kết hợp publisher, hủy subscription và quản lý backpressure. Nhưng:
+Reactive gives composable publishers, subscription cancellation, and backpressure management. However:
 
-- Không biến query Search thành KV get.
-- Không tự hạn chế server chỉ xử lý 20 hits nếu thiếu `SearchOptions.limit(...)`.
-- `Flux.take(20)` ở downstream không tương đương một kế hoạch Search tối ưu.
-- Không thêm snapshot hoặc RYOW nếu chưa chọn consistency.
-- Không dùng `block()` trên event loop WebFlux.
-- Không gọi `subscribe()` trong service rồi trả một publisher khác nếu không chủ đích quản lý lifecycle riêng.
+- It does not turn a Search query into a KV get.
+- It does not limit the server to 20 hits unless `SearchOptions.limit(...)` is set.
+- Downstream `Flux.take(20)` is not equivalent to an optimized Search execution plan.
+- It does not add snapshots or RYOW unless consistency is explicitly configured.
+- Never call `block()` on the WebFlux event loop.
+- Never call `subscribe()` inside a service and return another publisher unless intentionally managing an isolated lifecycle.
 
-### Có cần `collectList()`?
+### Should You Use `collectList()`?
 
-Nếu API trả một response gồm `items` và `hasNext`, có thể thu tối đa `pageSize+1` hits vào `Mono<SearchWindow>`. Nhưng phải đặt **limit ở Search Service** trước, không collect một luồng không giới hạn rồi cắt ở Java.
+If an API returns an object with `items` and `hasNext`, collecting up to `pageSize + 1` hits into `Mono<SearchWindow>` is fine—as long as **server-side `limit` is enforced in the Search Service** first rather than collecting an unbounded stream and slicing in Java.
 
-## 26. Sự khác nhau giữa score ordering và async hydration
+## 26. Divergence Between Score Ordering and Async Hydration
 
-Nếu Search Service trả:
+If the Search Service returns:
 
 ~~~text
 1. product::A, score 4.0
@@ -859,21 +859,21 @@ Nếu Search Service trả:
 3. product::C, score 2.0
 ~~~
 
-và bạn dùng:
+and you write:
 
 ~~~java
 hits.flatMap(hit -> loadProductById(hit.id()))
 ~~~
 
-thì kết quả hydrate có thể hoàn thành theo thứ tự khác:
+hydration results can complete in a different order:
 
 ~~~text
 B -> C -> A
 ~~~
 
-Lúc đó UI vô tình **mất thứ tự relevance**.
+At that point the UI accidentally **loses relevance ordering**.
 
-Nếu cần giữ order, dùng `concatMap(...)` hoặc `flatMapSequential(...)` với concurrency/buffering có kiểm soát:
+When ordering must be preserved, use `concatMap(...)` or `flatMapSequential(...)` with bounded concurrency/buffering:
 
 ~~~java
 Flux<ProductCard> cards = hits.concatMap(hit ->
@@ -881,227 +881,227 @@ Flux<ProductCard> cards = hits.concatMap(hit ->
                 .map(card -> card.withScore(hit.score())));
 ~~~
 
-`loadProductCardReactive(...)` và `withScore(...)` là **hàm ứng dụng minh họa**, không phải API tự có của Spring Data/Couchbase SDK.
+`loadProductCardReactive(...)` and `withScore(...)` are **illustrative application functions**, not built-in Spring Data/Couchbase SDK APIs.
 
-Khi một ID không còn tồn tại, phải quyết định có bỏ qua, ghi nhận warning hay trả lỗi. Đừng biến lỗi quyền thành “skip item” để giấu dữ liệu không được phép nếu hợp đồng bảo mật cần chặn cả request.
+When an ID no longer exists, decide whether to skip, log a warning, or return an error. Never turn an authorization failure into "skip item" merely to hide unauthorized records if the security contract requires rejecting the entire request.
 
-## 27. Search index không tự thực thi authorization
+## 27. Search Indexes Do Not Enforce Authorization Automatically
 
-Giả sử Search index chứa nhiều tenant. Nếu truy vấn:
+Suppose a Search index holds data for multiple tenants. Querying:
 
 ~~~java
 SearchQuery.match("cà phê").field("name");
 ~~~
 
-mà không có tenant filter, Search có thể trả IDs thuộc nhiều tenant mà SDK credentials của service được phép đọc.
+without a tenant filter can return IDs from any tenant readable by the service's SDK credentials.
 
-Hệ thống cần:
+The system must:
 
-1. Lấy tenant từ token/principal đã xác thực, không tin query param tự nhận.
-2. Đặt **tenant filter** ở Search query và xác nhận mapping exact-match của field tenant.
-3. Lọc theo type discriminator/collection/active khi hợp đồng yêu cầu.
-4. Kiểm tra lại tenant/quyền khi hydrate bằng KV.
-5. Không cho client chọn Search index hoặc `SearchQuery.queryString` tùy ý nếu không có allowlist.
-6. Không trả stored fields, highlight, facets hoặc total counts của tenant khác.
-7. Hạn chế quyền Search Service và Data Service qua RBAC theo principle of least privilege.
-8. Tránh log query thô chứa PII, thông tin nhạy cảm hoặc từ khóa riêng tư.
+1. Obtain the tenant from the authenticated token/principal—never trust a self-asserted query parameter.
+2. Apply a **tenant filter** in the Search query and verify exact-match mapping on the tenant field.
+3. Filter by type discriminator/collection/active status when required by the contract.
+4. Re-verify tenant/permissions during KV hydration.
+5. Prevent clients from choosing arbitrary Search indexes or passing raw `SearchQuery.queryString` without an allowlist.
+6. Never expose stored fields, highlights, facets, or total counts from another tenant.
+7. Restrict Search Service and Data Service RBAC under the principle of least privilege.
+8. Avoid logging raw queries containing PII, sensitive data, or private keywords.
 
-**Search hit và facet count có thể làm lộ thông tin dù không trả document body.** Vì vậy security phải được áp dụng trước khi đọc metadata, không chỉ trước khi KV get.
+**Search hits and facet counts can leak information even without returning document bodies.** Security must be enforced before reading metadata, not only before KV get.
 
-## 28. TTL, CAS và transaction trong Search flow
+## 28. TTL, CAS, and Transactions in Search Flows
 
-Một document có TTL có thể hết hạn rồi biến mất khỏi Search index. Tùy lag, trong một cửa sổ ngắn query có thể còn thấy hit trong khi KV get không tìm thấy document.
+A document with TTL can expire and later disappear from the Search index. Depending on lag, a brief window may occur where Search still returns a hit while KV get returns not found.
 
 CAS:
 
-- `SearchRow` không phải một entity chứa CAS sẵn cho mutation.
-- Khi cần sửa Product, đọc body/current CAS từ KV hoặc Repository `@Version` phù hợp.
-- Không lấy `score`, `index` hay Search highlight làm CAS/version.
-- Không viết lại toàn document từ stored fields của Search index.
+- `SearchRow` is not an entity carrying a ready-to-use mutation CAS.
+- To update a `Product`, read the current body and CAS from KV or use Repository `@Version` appropriately.
+- Never use `score`, `index`, or Search highlights as a CAS/version token.
+- Never rewrite the entire document from Search index stored fields.
 
-Transaction:
+Transactions:
 
-- Một Search query **không biến** các hits và KV gets tiếp theo thành transaction/snapshot nhiều document.
-- Dữ liệu có thể đổi giữa Search query và từng lần hydrate.
-- Nếu nghiệp vụ cần báo cáo “as of T0”, thiết kế snapshot/versioned export hoặc materialized result riêng.
-- Không mở một transaction kéo dài qua nhiều HTTP request phân trang Search.
+- A Search query **does not turn** its hits and subsequent KV gets into a multi-document transaction or snapshot.
+- Data can change between the Search query and individual hydration reads.
+- If the business needs an "as of T0" report, build a dedicated snapshot/versioned export or materialized result.
+- Never hold a transaction open across multiple paginated Search HTTP requests.
 
-## 29. Vận hành Search index: dữ liệu, replicas và chi phí
+## 29. Operating Search Indexes: Data, Replicas, and Cost
 
-Một Search index có đời sống độc lập với GSI:
+A Search index has an independent operational lifecycle from GSI:
 
-- Index mapping/analyzers cần được version hóa.
-- Search nodes, partitions và index replicas là tài nguyên có chi phí.
-- Stored fields/docvalues tăng kích thước index.
-- Dynamic mapping có thể index dữ liệu thừa.
-- Indexing lag có thể tăng khi mutation throughput cao.
-- Rebalance/failover có thể ảnh hưởng query latency và availability.
-- Thay analyzer/mapping có thể yêu cầu rebuild/reindex và thời gian hội tụ.
-- Index alias (khi được hỗ trợ) có thể giúp quản lý phiên bản/chuyển index theo kế hoạch triển khai.
-- RBAC và network access tới Search Service phải được kiểm chứng.
+- Index mappings and analyzers need versioning.
+- Search nodes, partitions, and index replicas consume real infrastructure resources.
+- Stored fields and docvalues increase index size.
+- Dynamic mapping can bloat indexes with unnecessary fields.
+- Indexing lag can grow under high mutation throughput.
+- Rebalances and failovers can affect query latency and availability.
+- Changing analyzers or mappings may require rebuilding/reindexing and convergence time.
+- Index aliases (where supported) help manage index versioning and planned cutovers.
+- RBAC and network connectivity to the Search Service must be verified.
 
-### Chẩn đoán 0 hits
+### Diagnosing 0 Hits
 
-Đặt câu hỏi theo thứ tự:
+Check these questions in order:
 
-1. Index đúng tên và đúng cấp `Cluster`/`Scope` chưa?
-2. Index mapping có chứa đúng `catalog.products` không?
-3. Document có tồn tại trong collection không?
-4. Index đã ingest document chưa?
-5. Field `name` có được index đúng kiểu/analyzer không?
-6. Query `match` có phân tích text như mong muốn không?
-7. Tenant/active filter có loại hết hits không?
-8. Có lỗi Search Service hoặc partial results trong metadata không?
-9. Quyền SDK có cho phép query index không?
-10. Có schema migration làm thay tên field JSON không?
+1. Are the index name and `Cluster`/`Scope` level correct?
+2. Does the index mapping include `catalog.products`?
+3. Does the document exist in the collection?
+4. Has the index ingested the document yet?
+5. Is `name` indexed with the right type and analyzer?
+6. Does the `match` query analyze text as expected?
+7. Are tenant/active filters excluding all hits?
+8. Are there Search Service errors or partial results in metadata?
+9. Do SDK credentials have permission to query the index?
+10. Did a schema migration rename JSON fields?
 
-Không sửa bằng cách tắt tenant filter hoặc bật dynamic mapping toàn bucket trên production.
+Never "fix" 0 hits by turning off tenant filters or enabling bucket-wide dynamic mapping in production.
 
-## 30. Monitoring và benchmark
+## 30. Monitoring and Benchmarking
 
-Các chỉ số nên theo dõi:
+Metrics to track:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question Answered |
 | --- | --- |
-| Search p50/p95/p99 latency | Query text, facets, highlight có nhanh không? |
-| Search index lag | Sau write bao lâu hit mới được quan sát? |
-| Search result total và partial errors | Kết quả có đầy đủ theo yêu cầu không? |
-| Zero-hit rate | Query/mapping/analyzer có sai? |
-| Search Service CPU/memory/disk | Index có quá lớn hoặc query quá đắt? |
-| Indexing throughput/queue | Mutation stream có bị chậm? |
-| Facet/highlight overhead | Tính năng trình bày tăng chi phí bao nhiêu? |
-| Deep skip latency | Page sâu có vượt budget? |
-| Hydration KV get count/latency | N+1 reads có đáng kể? |
-| Tenant filter violations | Có hit metadata sai phạm vi không? |
-| Unicode accent match rate | Có đạt UX tìm kiếm tiếng Việt? |
+| Search p50/p95/p99 latency | Are text, facet, and highlight queries fast enough? |
+| Search index lag | How soon after a write do hits become visible? |
+| Search total rows and partial errors | Are results complete as required? |
+| Zero-hit rate | Are queries, mappings, or analyzers misconfigured? |
+| Search Service CPU/memory/disk | Is the index oversized or are queries too expensive? |
+| Indexing throughput/queue | Is the mutation stream falling behind? |
+| Facet/highlight overhead | How much cost do presentation features add? |
+| Deep skip latency | Do deep pages blow the latency budget? |
+| Hydration KV get count/latency | Is N+1 hydration overhead significant? |
+| Tenant filter violations | Is any hit metadata crossing boundaries? |
+| Unicode accent match rate | Does Vietnamese search UX meet expectations? |
 
-Đo trên corpus đại diện: các trường có dấu tiếng Việt, nhiều tên tương tự, tên dài, sản phẩm trùng từ khóa, và document thay đổi liên tục.
+Benchmark on a representative corpus: fields with Vietnamese diacritics, similar product names, long names, overlapping keywords, and continuous document updates.
 
-**Đừng chỉ benchmark latency**; còn phải xác nhận ranking đúng, bỏ qua field bí mật, tenant isolation và trạng thái dữ liệu sau cập nhật.
+**Do not benchmark latency alone**; also validate ranking quality, exclusion of sensitive fields, tenant isolation, and post-update data accuracy.
 
-## 31. Checklist kiểm thử tích hợp
+## 31. Integration Testing Checklist
 
-### A. Index/mapping
+### A. Index/Mapping
 
-- [ ] Có Search Service và index đúng tên/cấp.
-- [ ] Index đúng bucket/scope/collection; không vô tình chọn toàn bucket.
-- [ ] `name`/`description` là text theo analyzer đã chọn.
-- [ ] `tenantId` exact-match, `active` boolean và category facet đúng kiểu.
-- [ ] Field yêu cầu trả bằng `fields(...)` đã được store.
-- [ ] Field dùng sort/facet có doc values khi cần.
-- [ ] Tài liệu index được quản lý theo môi trường và version.
-- [ ] Test index sau lần sửa mapping/analyzer và reindex nếu cần.
+- [ ] Search Service is running and index name/level matches.
+- [ ] Index targets the exact bucket/scope/collection, not accidentally the whole bucket.
+- [ ] `name`/`description` use text mapping with the chosen analyzer.
+- [ ] `tenantId` uses exact-match, `active` uses boolean, and category facets use compatible types.
+- [ ] Any field requested via `fields(...)` is configured as stored.
+- [ ] Fields used for sorting/facets have doc values where needed.
+- [ ] Index definitions are environment- and version-controlled.
+- [ ] Index behavior is re-tested after mapping/analyzer changes and reindexed if needed.
 
-### B. Search query
+### B. Search Queries
 
-- [ ] `match`, `matchPhrase`, `prefix` có kết quả đúng theo analyzer.
-- [ ] Query có `AND tenant/active` không bị nhánh `OR` bỏ qua.
-- [ ] Query user input có giới hạn và field allowlist.
-- [ ] `limit`/`skip` hợp lý; response không chứa quá nhiều hits.
-- [ ] Score sort và tie-breaker (nếu có) đúng kỳ vọng.
-- [ ] Highlight không tạo XSS khi frontend hiển thị.
-- [ ] Facets phản ánh đúng query filter và không lộ tenant khác.
-- [ ] Metadata errors được xử lý theo yêu cầu đầy đủ/best-effort.
+- [ ] `match`, `matchPhrase`, and `prefix` return expected results under the analyzer.
+- [ ] Queries enforce `AND tenant/active` that cannot be bypassed by `OR` branches.
+- [ ] User-supplied query input enforces length limits and field allowlists.
+- [ ] `limit`/`skip` are bounded so responses never return excessive hits.
+- [ ] Score sorting and tie-breakers (if any) behave as expected.
+- [ ] Highlights cannot introduce XSS when rendered on the frontend.
+- [ ] Facets reflect active query filters without leaking other tenants.
+- [ ] Metadata errors are handled per completeness vs. best-effort requirements.
 
-### C. Độ mới và hydration
+### C. Freshness and Hydration
 
-- [ ] Khi KV write vừa xong, Search có thể chưa có hit nếu không yêu cầu consistency.
-- [ ] `consistentWith(MutationState)` hoạt động khi mutation token có sẵn.
-- [ ] TTL/delete giữa Search và KV get được xử lý.
-- [ ] Sản phẩm inactive/khác tenant không lọt qua bước hydrate.
-- [ ] Partial entity từ Search không được dùng để save.
-- [ ] CAS dùng cho edit lấy từ entity/KV hiện tại, không từ score.
-- [ ] Async hydration bảo toàn relevance order.
-- [ ] Search/SQL++ có consistency tách biệt đúng semantics.
+- [ ] Right after a KV write, Search may not yet show the hit without consistency options.
+- [ ] `consistentWith(MutationState)` works when a mutation token is available.
+- [ ] TTL/deletes between Search and KV get are handled gracefully.
+- [ ] Inactive or cross-tenant products never slip past hydration.
+- [ ] Partial entities built from Search hits are never saved via Repository.
+- [ ] Edit CAS is read from the current entity/KV record, never from score.
+- [ ] Async hydration preserves relevance order.
+- [ ] Search and SQL++ enforce distinct consistency semantics properly.
 
-### D. Reactive và vận hành
+### D. Reactive and Operations
 
-- [ ] WebFlux không gọi `block()` trên event-loop.
-- [ ] Search có server-side `limit` trước `collectList()`.
-- [ ] Query timeout/cancel/partial errors có chính sách.
-- [ ] Có đo search latency, indexing lag, CPU/disk và hydrate KV overhead.
-- [ ] Test multi-tenant và RBAC trên cluster thật.
-- [ ] Test unicode/vietnamese accent trên corpus gần production.
-- [ ] Test global vs scoped Search index với đúng SDK/Server version.
+- [ ] WebFlux never calls `block()` on the event loop.
+- [ ] Search enforces a server-side `limit` before `collectList()`.
+- [ ] Policies cover query timeouts, cancellations, and partial errors.
+- [ ] Search latency, indexing lag, CPU/disk, and KV hydration overhead are measured.
+- [ ] Multi-tenancy and RBAC are tested against a real cluster.
+- [ ] Unicode/Vietnamese diacritics are tested on a production-like corpus.
+- [ ] Global vs. scoped Search indexes are tested against the pinned SDK/Server versions.
 
-## 32. Bài tập thực hành
+## 32. Hands-On Exercise
 
-Xây API:
+Build the API:
 
 ~~~http
 GET /products/search?q=ca%20phe&category=COFFEE&page=0&size=20
 ~~~
 
-**Phần A — Index**
+**Part A — Index**
 
-1. Tạo collection `shop.catalog.products` và seed dữ liệu gồm tên sản phẩm tiếng Việt có dấu.
-2. Tạo Search index scoped `products-text` trong `shop.catalog` hoặc global index theo phiên bản.
-3. Chọn mapping cho `name`, `description`, `tenantId`, `active`, `category` và `priceCents`.
-4. Thử analyzer mặc định, đo trường hợp `"ca phe"`/`"cà phê"`; điều chỉnh theo yêu cầu.
-5. Quyết định field nào cần stored và docvalues, ghi lại tradeoff.
+1. Create collection `shop.catalog.products` and seed documents with accented Vietnamese product names.
+2. Create a scoped Search index `products-text` in `shop.catalog` (or a global index depending on version).
+3. Configure mappings for `name`, `description`, `tenantId`, `active`, `category`, and `priceCents`.
+4. Test the default analyzer with `"ca phe"` / `"cà phê"` and tune as required.
+5. Decide which fields need `store` and `docvalues` and document the tradeoffs.
 
-**Phần B — SDK Query**
+**Part B — SDK Query**
 
-1. Dùng `Scope.search(...)`/`Scope.searchQuery(...)` nếu là scoped index, `Cluster.searchQuery(...)` nếu global.
-2. Kết hợp text query với tenant và active filters theo exact mapping.
-3. Trả `ProductHit(id, score, displayName)`; không map trực tiếp sang entity đầy đủ.
-4. Dùng `limit(size)`, `skip(page*size)` với giới hạn tối đa.
-5. Thêm highlight trên `description`, render an toàn.
-6. Thêm term facet theo category và kiểm tra metadata.
-7. Thử keyword/regex quá dài và bảo đảm validation.
+1. Call `Scope.search(...)`/`Scope.searchQuery(...)` for a scoped index, or `Cluster.searchQuery(...)` for a global index.
+2. Combine the text query with exact-mapped tenant and active filters.
+3. Return `ProductHit(id, score, displayName)`; do not map straight to a full entity.
+4. Enforce `limit(size)` and `skip(page * size)` with strict upper bounds.
+5. Add highlights on `description` and render them safely.
+6. Add a term facet on `category` and inspect metadata.
+7. Test oversized keywords/regexes and verify validation rejects them.
 
-**Phần C — Consistency & Hydration**
+**Part C — Consistency & Hydration**
 
-1. Tạo Product mới bằng KV rồi search ngay; quan sát indexing lag.
-2. Lấy `MutationState` từ mutation token và thử `consistentWith(...)`.
-3. Đổi `active=false` sau khi hit xuất hiện; hydrate KV và kiểm tra chặn item cũ.
-4. Xóa/TTL một product giữa Search và KV get; ứng dụng phải xử lý not-found.
-5. Đảm bảo tenant khác không thể nhận hits, facets, highlights hoặc total.
-6. Dùng KV get hiện tại để lấy CAS khi bước tiếp theo là chỉnh sửa.
+1. Create a new `Product` via KV and search immediately; observe indexing lag.
+2. Capture `MutationState` from the mutation token and test `consistentWith(...)`.
+3. Flip `active=false` after a hit appears; hydrate via KV and confirm the inactive item is filtered out.
+4. Delete or expire a product via TTL between Search and KV get; ensure the app handles not-found cleanly.
+5. Verify another tenant cannot see hits, facets, highlights, or totals.
+6. Use a current KV get to obtain CAS when the next step edits the product.
 
-**Phần D — Reactive & Performance**
+**Part D — Reactive & Performance**
 
-1. Viết reactive Search dùng `cluster.reactive().searchQuery(...)`.
-2. Giới hạn kết quả ở Search Service, không chỉ `Flux.take(20)`.
-3. Nếu hydrate async nhiều ID, giữ thứ tự score.
-4. Đo p95 latency với/không facets, highlights, hydration.
-5. Kiểm tra Search Service resource và partial errors.
-6. Viết ADR chọn Search thay vì SQL++ `LIKE` dựa trên yêu cầu ranking/analyzer và kết quả benchmark.
+1. Implement reactive Search using `cluster.reactive().searchQuery(...)`.
+2. Bound results at the Search Service rather than relying solely on `Flux.take(20)`.
+3. When hydrating multiple IDs asynchronously, preserve score ordering.
+4. Measure p95 latency with and without facets, highlights, and hydration.
+5. Inspect Search Service resource usage and partial errors.
+6. Write an ADR justifying Search over SQL++ `LIKE` using ranking/analyzer requirements and benchmark evidence.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. FTS index khác GSI index của SQL++ ở điểm nào?
-2. Vì sao `WHERE name LIKE "%abc%"` không mặc nhiên thay được Search Service?
-3. Global Search index và scoped Search index nên gọi SDK ở cấp nào?
-4. Analyzer ảnh hưởng gì tới tìm có dấu/không dấu tiếng Việt?
-5. `index`, `store` và `docvalues` có giống nhau không?
-6. `SearchQuery.match` khác `term` và `queryString` như thế nào?
-7. Vì sao tenant filter cần nằm trong mọi truy vấn nhiều nhánh OR?
-8. `SearchRow.id()` và `score()` có đủ để tạo một entity `Product` hoàn chỉnh không?
-9. Có nên lấy CAS từ Search score để ghi điều kiện không?
-10. Vì sao `fields("name")` chưa chắc trả name?
-11. `getAllReplicas` có liên hệ trực tiếp với Search Service không?
-12. `SearchResult.metaData().metrics().totalRows()` có phải count tuyệt đối bất biến không?
-13. Vì sao index vừa ghi có thể chưa tìm thấy ngay?
-14. `consistentWith(MutationState)` giải quyết vấn đề gì và chưa tạo bảo đảm gì?
-15. `REQUEST_PLUS` của SQL++ có tự áp dụng cho `searchQuery` không?
-16. Vì sao hydration có thể trả ít items hơn hits Search ban đầu?
-17. Vì sao `flatMap` hydrate có thể phá relevance order?
-18. Khi nào cần materialized snapshot thay vì Search pagination?
+1. How does an FTS index differ from a SQL++ GSI index?
+2. Why cannot `WHERE name LIKE "%abc%"` automatically replace the Search Service?
+3. At what SDK level should global vs. scoped Search indexes be queried?
+4. How do analyzers affect accented vs. unaccented Vietnamese search?
+5. Do `index`, `store`, and `docvalues` mean the same thing?
+6. How do `SearchQuery.match`, `term`, and `queryString` differ?
+7. Why must the tenant filter wrap all multi-branch `OR` queries?
+8. Are `SearchRow.id()` and `score()` enough to build a complete `Product` entity?
+9. Should you use Search score as CAS for conditional writes?
+10. Why might `fields("name")` fail to return the name?
+11. Is `getAllReplicas` directly related to the Search Service?
+12. Is `SearchResult.metaData().metrics().totalRows()` an absolute, immutable count?
+13. Why might a newly written document not appear in Search immediately?
+14. What does `consistentWith(MutationState)` solve, and what does it not guarantee?
+15. Does SQL++ `REQUEST_PLUS` automatically apply to `searchQuery`?
+16. Why can hydration return fewer items than the initial Search hits?
+17. Why can `flatMap` hydration break relevance order?
+18. When is a materialized snapshot needed instead of Search pagination?
 
-## 33. Tài liệu chính thức và chú ý theo phiên bản
+## 33. Official Documentation and Version Notes
 
-- [Couchbase Java SDK — Search](https://docs.couchbase.com/java-sdk/current/howtos/full-text-searching-with-sdk.html): `SearchQuery`, `SearchResult`, `SearchRow`, scoped/global index, facets, highlights, consistency và reactive API.
-- [Couchbase Server — Search Index JSON Properties](https://docs.couchbase.com/server/current/search/search-index-params.html): index definitions, type mappings, analyzer, stored fields, docvalues và replicas.
-- [Couchbase Server — Customize a Search Index](https://docs.couchbase.com/server/current/search/customize-index.html): tạo cấu hình index, type mapping và analyzers.
-- [Couchbase Server — Document/Field Mappings](https://docs.couchbase.com/server/current/search/about-mappings.html): scope/collection type mappings và giới hạn schema.
-- [Couchbase Server — Search Request JSON Properties](https://docs.couchbase.com/server/current/search/search-request-params.html): cú pháp request, phân trang, sort và Search result.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): đọc current document/CAS, mutation token và expiry.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): khác biệt Query Service, scan consistency và SQL++ options.
-- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity mapping, Repository query và truy cập domain.
-- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): cấp thao tác thấp hơn Repository, mapping và lựa chọn SDK.
-- [Couchbase Java SDK — Reactive/Async APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive API, backpressure và non-blocking.
+- [Couchbase Java SDK — Search](https://docs.couchbase.com/java-sdk/current/howtos/full-text-searching-with-sdk.html): `SearchQuery`, `SearchResult`, `SearchRow`, scoped/global indexes, facets, highlights, consistency, and reactive APIs.
+- [Couchbase Server — Search Index JSON Properties](https://docs.couchbase.com/server/current/search/search-index-params.html): index definitions, type mappings, analyzers, stored fields, docvalues, and replicas.
+- [Couchbase Server — Customize a Search Index](https://docs.couchbase.com/server/current/search/customize-index.html): creating index configs, type mappings, and analyzers.
+- [Couchbase Server — Document/Field Mappings](https://docs.couchbase.com/server/current/search/about-mappings.html): scope/collection type mappings and schema boundaries.
+- [Couchbase Server — Search Request JSON Properties](https://docs.couchbase.com/server/current/search/search-request-params.html): request syntax, pagination, sorting, and Search results.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): reading current documents/CAS, mutation tokens, and expiry.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Query Service differences, scan consistency, and SQL++ options.
+- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity mapping, Repository queries, and domain access.
+- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): lower-level control than Repository, mapping, and SDK options.
+- [Couchbase Java SDK — Reactive/Async APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive APIs, backpressure, and non-blocking execution.
 
-**Lưu ý theo phiên bản:** Couchbase Server đã bổ sung scoped Search indexes và các khả năng vector/hybrid qua các thế hệ 7.6+. API `SearchRequest`, `Scope.search(...)`, field mapping, Search index options và tối ưu phân trang phụ thuộc **Couchbase Server/Java SDK/Spring Data Couchbase** đang khóa. Các ví dụ minh họa Spring-managed Cluster và Couchbase Java SDK 3.x; khi triển khai phải kiểm tra package/chữ ký API, cấu hình Search index, kết quả indexing và integration test. Bước viết Markdown này không thay thế vòng Content QA chuyên môn.
+**Version notes:** Couchbase Server added scoped Search indexes and vector/hybrid capabilities across 7.6+ releases. Exact `SearchRequest`, `Scope.search(...)`, field mappings, Search index options, and pagination features depend on your pinned **Couchbase Server/Java SDK/Spring Data Couchbase** versions. Examples illustrate a Spring-managed `Cluster` and Couchbase Java SDK 3.x; during implementation, verify package names, API signatures, Search index config, indexing results, and integration tests. This Markdown authoring step does not replace technical Content QA.
 
-> **Ghi nhớ:** Full-Text Search là **Search Service + Search index + analyzer + query/hit model**, không phải `LIKE` được tự động tối ưu. Hãy gọi đúng global/scoped index, chọn mapping tối thiểu, lọc tenant/permission an toàn, hiểu Search index lag và dùng `consistentWith` khi cần read-your-own-writes. Search hit chỉ là kết quả tìm kiếm; muốn thao tác trên entity hãy hydrate từ dữ liệu nguồn, kiểm tra trạng thái/CAS hiện hành và xử lý sai lệch giữa index với document.
+> **Key Takeaway:** Full-Text Search is **Search Service + Search index + analyzer + query/hit model**, not an auto-optimized `LIKE`. Query the right global or scoped index, choose minimal mappings, enforce tenant/permission filters safely, account for Search index lag, and use `consistentWith` when read-your-own-writes is required. Search hits are only search results; to operate on entities, hydrate from source data, inspect current state and CAS, and handle divergence between index and documents.

@@ -1,10 +1,10 @@
-# Token được gắn vào Pod và thời hạn sử dụng
+# Pod-Mounted Tokens and Expiration
 
-## 1. Token trong Pod dùng để làm gì?
+## 1. What Is the Token in a Pod Used For?
 
-Ứng dụng Spring trong `SPRING_CLOUD_KUBERNETES` có thể cần gọi Kubernetes API để discovery, đọc ConfigMap, đọc Secret hoặc theo dõi thay đổi. Khi chạy trong Pod, client thường xác thực bằng danh tính ServiceAccount. Kubernetes có thể cung cấp token cho Pod thông qua projected volume để client đọc token từ filesystem và gửi trong header `Authorization`.
+A Spring application in `SPRING_CLOUD_KUBERNETES` may need to call the Kubernetes API for discovery, reading ConfigMaps, reading Secrets, or watching for changes. When running inside a Pod, the client typically authenticates using a ServiceAccount identity. Kubernetes can supply a token to the Pod via a projected volume so the client can read the token from the filesystem and send it in the `Authorization` header.
 
-Token không phải danh tính riêng của container. Token đại diện cho ServiceAccount được gắn vào Pod; quyền thực tế còn phụ thuộc Role, RoleBinding, ClusterRole hoặc ClusterRoleBinding. Có token chỉ chứng minh client có credential, không có nghĩa client được phép đọc mọi resource.
+A token is not the container's own standalone identity. The token represents the ServiceAccount assigned to the Pod; actual permissions still depend on Roles, RoleBindings, ClusterRoles, or ClusterRoleBindings. Having a token only proves the client holds credentials; it does not mean the client is permitted to read every resource.
 
 ```mermaid
 flowchart LR
@@ -12,15 +12,15 @@ flowchart LR
     SA --> Token[Projected token file]
     Token --> Client[Kubernetes client]
     Client --> API[Kubernetes API server]
-    API --> RBAC[RBAC kiểm tra subject và quyền]
-    RBAC --> Result[Cho phép hoặc từ chối]
+    API --> RBAC[RBAC checks subject and permissions]
+    RBAC --> Result[Allow or Deny]
 ```
 
-Với token hiện đại được project vào Pod, cần quan tâm thời hạn, audience, rotation và cách client đọc lại file. Không nên coi token là một chuỗi tĩnh được tạo một lần rồi giữ mãi trong image hoặc Secret.
+With modern tokens projected into Pods, you must pay attention to expiration, audience, rotation, and how the client reloads the file. Never treat a token as a static string generated once and stored forever inside an image or Secret.
 
-## 2. ServiceAccount và projected token
+## 2. ServiceAccount and Projected Tokens
 
-Pod có thể khai báo `serviceAccountName` để chọn danh tính:
+A Pod can declare `serviceAccountName` to select an identity:
 
 ```yaml
 apiVersion: v1
@@ -44,60 +44,60 @@ spec:
           image: registry.example.invalid/team/order-service:replace-me
 ```
 
-Khi automount được bật theo chính sách cluster, token và thông tin CA/namespace có thể được cung cấp trong volume dành cho ServiceAccount. Đường dẫn thường được client trong cluster biết qua biến môi trường hoặc quy ước filesystem; ứng dụng không nên hard-code một đường dẫn chỉ vì thấy nó trong một môi trường cụ thể.
+When automount is enabled per cluster policy, the token along with CA/namespace info can be provided inside a ServiceAccount volume. The path is usually known to in-cluster clients through environment variables or filesystem conventions; applications should not hard-code a path simply because they saw it in one specific environment.
 
-Pod có thể tắt automount bằng `automountServiceAccountToken: false` khi ứng dụng không gọi Kubernetes API. Đây là lựa chọn giảm credential trong container. Nếu bật integration discovery hoặc ConfigMap API mà tắt automount, client sẽ không xác thực được trừ khi có cơ chế credential khác được thiết kế.
+A Pod can disable automount via `automountServiceAccountToken: false` when the application does not call the Kubernetes API. This is a good choice for reducing credentials inside containers. If you enable discovery or ConfigMap API integration while disabling automount, the client will fail to authenticate unless another credential mechanism is explicitly designed.
 
-## 3. Token có thời hạn và audience
+## 3. Token Expiration and Audience
 
-Projected ServiceAccount token là token có thời hạn sử dụng và có audience. Audience cho biết token được phát hành để dùng với resource server nào. Kubernetes API server kiểm tra token còn hạn, đúng audience và đại diện cho subject hợp lệ trước khi áp dụng RBAC.
+A projected ServiceAccount token has a limited lifetime and an audience. The audience indicates which resource server the token was issued for. The Kubernetes API server verifies that the token is unexpired, matches the expected audience, and represents a valid subject before evaluating RBAC.
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| Subject | ServiceAccount mà token đại diện |
-| Namespace | Phạm vi tên của ServiceAccount |
-| Expiration | Thời điểm token không còn hợp lệ |
-| Audience | Resource server dự kiến nhận token |
-| RBAC | Quyền subject được phép thực hiện |
+| Subject | ServiceAccount that the token represents |
+| Namespace | Namespace scope of the ServiceAccount |
+| Expiration | Time after which the token is no longer valid |
+| Audience | Intended resource server receiving the token |
+| RBAC | Actions the subject is permitted to perform |
 
-Audience không thay thế RBAC. Token đúng audience nhưng ServiceAccount không có quyền `get` ConfigMap vẫn nhận `403 Forbidden`. Token chưa hết hạn nhưng audience không khớp cũng có thể bị API server từ chối.
+Audience does not replace RBAC. A token with the right audience whose ServiceAccount lacks `get` permission on a ConfigMap still receives `403 Forbidden`. Conversely, an unexpired token with a mismatched audience can also be rejected by the API server.
 
-Thời hạn cụ thể phụ thuộc cấu hình cluster và cách token được yêu cầu. Ứng dụng không nên tự giả định một con số cố định; hãy xử lý token như credential ngắn hạn và sẵn sàng đọc token mới.
+Exact lifetimes depend on cluster configuration and how the token was requested. Applications should not assume a fixed duration; treat tokens as short-lived credentials and be prepared to read newly issued tokens.
 
-## 4. Rotation token trong Pod
+## 4. Token Rotation Inside a Pod
 
-Kubernetes có thể cập nhật projected token trước khi token cũ hết hạn. Cách cập nhật volume thường tạo nội dung mới thông qua cơ chế mount của kubelet. Client phải đọc token theo cách hỗ trợ rotation thay vì đọc một lần rồi giữ chuỗi mãi trong singleton.
+Kubernetes can refresh a projected token before the old one expires. Volume updates typically write new content via kubelet's mount mechanism. Clients must read the token in a way that supports rotation rather than reading it once and holding the string forever in a singleton.
 
-Đường đi khi rotation:
+Rotation flow:
 
-1. Token hiện tại được mount vào Pod.
-2. Kubelet hoặc cơ chế projection nhận token mới trước hạn.
-3. Nội dung volume được cập nhật theo semantics của projected volume.
-4. Request mới cần lấy token hiện hành.
-5. Kubernetes API xác thực token mới.
+1. The current token is mounted into the Pod.
+2. Kubelet or the projection mechanism obtains a new token before expiration.
+3. Volume contents are updated according to projected volume semantics.
+4. New requests retrieve the current token.
+5. The Kubernetes API authenticates the new token.
 
-Không nên tự ghi đè file token do kubelet quản lý. Ứng dụng chỉ đọc file qua client hoặc credential provider được hỗ trợ. Nếu client cache token trong memory đến hết process, request có thể bắt đầu nhận `401 Unauthorized` sau khi token hết hạn.
+Do not manually overwrite token files managed by kubelet. Applications should only read the file through a supported client or credential provider. If a client caches the token in memory for the lifetime of the process, requests may start receiving `401 Unauthorized` once the token expires.
 
-Rotation token khác với restart Pod. Pod có thể vẫn Running trong khi token file được cập nhật. Vì vậy readiness không nên chỉ kiểm tra token một lần lúc startup rồi coi credential luôn hợp lệ.
+Token rotation is different from a Pod restart. A Pod can remain `Running` while its token file updates. Therefore, readiness checks should not validate the token once at startup and assume credentials stay valid forever.
 
-## 5. Client cần xử lý token file đúng cách
+## 5. Proper Token File Handling by Clients
 
-Một Kubernetes client in-cluster thường cần biết API server endpoint, CA certificate, namespace và token. Các thông tin này thường được lấy từ môi trường và filesystem do cluster cung cấp. Spring Cloud Kubernetes hoặc client implementation có thể tự cấu hình theo quy ước in-cluster.
+An in-cluster Kubernetes client typically needs the API server endpoint, CA certificate, namespace, and token. This information is usually sourced from the cluster-provided environment and filesystem. Spring Cloud Kubernetes or the underlying client implementation can auto-configure itself using in-cluster conventions.
 
-Ứng dụng nên tránh:
+Applications should avoid:
 
-- Đọc token một lần rồi lưu vô thời hạn.
-- Ghi token vào log khi debug authentication.
-- Copy token vào image hoặc file cấu hình version control.
-- Dùng token của namespace khác trong Pod.
-- Coi token tồn tại là bằng chứng request được phép.
-- Tự retry vô hạn khi token hết hạn hoặc audience sai.
+- Reading the token once and caching it indefinitely.
+- Writing the token to logs when debugging authentication.
+- Copying the token into container images or version-controlled config files.
+- Using a token from a different namespace inside a Pod.
+- Treating the presence of a token as proof that requests are authorized.
+- Retrying infinitely when a token is expired or has the wrong audience.
 
-Nếu cần custom client, hãy dùng credential provider hoặc extension point của version đang dùng. Không tự mở file token trong business code nếu integration đã có cơ chế quản lý credential. Custom code phải có test rotation hoặc ít nhất test re-read khi credential thay đổi.
+If a custom client is required, use the credential provider or extension point of the version in use. Do not open token files directly inside business code when the integration already manages credentials. Custom code must include rotation tests or at least re-read tests when credentials change.
 
-## 6. RBAC quyết định quyền sau khi xác thực
+## 6. RBAC Determines Permissions After Authentication
 
-Ví dụ Role chỉ cho phép đọc một ConfigMap cụ thể:
+Example Role allowing only reading a specific ConfigMap:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -126,66 +126,66 @@ roleRef:
   name: order-settings-reader
 ```
 
-Token của `system:serviceaccount:orders-test:order-service` có thể xác thực nhưng chỉ được `get` resource trong phạm vi Role. Nếu Spring Cloud Kubernetes cần discovery Service, cần phân tích thêm resource và verb. Nếu Configuration Watcher cần theo dõi ConfigMap, có thể cần `watch` và cơ chế resync phù hợp.
+The token for `system:serviceaccount:orders-test:order-service` can authenticate, yet only perform `get` on the resources scoped by the Role. If Spring Cloud Kubernetes needs Service discovery, analyze the additional resources and verbs required. If Configuration Watcher needs to observe ConfigMaps, it may need `watch` and an appropriate resync mechanism.
 
-Không cấp `cluster-admin` để chữa lỗi `403`. Xác định request nào bị từ chối, resource namespaced hay cluster-scoped, namespace nào và ServiceAccount nào đang dùng.
+Never grant `cluster-admin` to fix a `403`. Identify which request was denied, whether the resource is namespaced or cluster-scoped, which namespace it targets, and which ServiceAccount is in use.
 
-## 7. Token, Secret và legacy token
+## 7. Tokens, Secrets, and Legacy Tokens
 
-Không nên đồng nhất projected token với một Secret token tĩnh. Các cluster có thể hỗ trợ cơ chế token khác nhau, nhưng token dài hạn tạo rủi ro lớn hơn khi bị lộ và khó rotation.
+Do not conflate projected tokens with static Secret tokens. Clusters may support different token mechanisms, but long-lived tokens create greater exposure risk if leaked and are harder to rotate.
 
-Token tĩnh trong Secret có thể tồn tại lâu hơn vòng đời Pod và thường không phù hợp làm credential mặc định cho ứng dụng. Nếu môi trường cần token ngoài Pod, dùng cơ chế cấp phát và lưu trữ được quản trị, scope hẹp, thời hạn phù hợp và quy trình thu hồi rõ.
+Static tokens stored in Secrets can outlive a Pod's lifecycle and are generally unsuitable as default application credentials. If an environment needs a token outside a Pod, use a managed issuance and storage mechanism with narrow scope, appropriate lifetime, and a clear revocation process.
 
-Projected token gắn với Pod và ServiceAccount theo cơ chế cluster. Khi Pod bị xóa hoặc ServiceAccount thay đổi, giả định về credential cũng thay đổi. Không đưa nội dung token vào ConfigMap, annotation, image layer hoặc error report.
+Projected tokens are tied to the Pod and ServiceAccount via cluster mechanisms. When a Pod is deleted or its ServiceAccount changes, credential assumptions change as well. Never place token contents inside ConfigMaps, annotations, image layers, or error reports.
 
-## 8. Audience và resource server
+## 8. Audience and Resource Server
 
-Token được cấp cho một audience cụ thể. Nếu client gọi Kubernetes API nhưng token được cấp cho resource server khác, API có thể từ chối dù subject và thời hạn có vẻ đúng.
+A token is issued for a specific audience. If a client calls the Kubernetes API using a token issued for a different resource server, the API can reject it even if the subject and expiration appear valid.
 
-Khi tùy biến projected token, cần xác định:
+When customizing projected tokens, verify:
 
-- API server endpoint thực tế.
-- Audience mà API server chấp nhận.
-- Expiration được phép theo policy.
-- ServiceAccount nào là subject.
-- Client có gửi đúng token cho đúng host không.
+- the actual API server endpoint;
+- the audience accepted by the API server;
+- the maximum lifetime allowed by policy;
+- which ServiceAccount is the subject;
+- whether the client sends the right token to the right host.
 
-Không dùng một token cho nhiều resource server chỉ vì tiện. Audience hẹp giúp giảm khả năng credential bị dùng sai nơi, nhưng phải khớp với client và server được thiết kế.
+Do not reuse one token across multiple resource servers just for convenience. A narrow audience reduces the chance of credential misuse across services, provided it matches the designed client and server.
 
-## 9. Namespace file và token file
+## 9. Namespace File and Token File
 
-Trong môi trường in-cluster, client thường cần cả token và namespace. Namespace file giúp client biết phạm vi mặc định, nhưng giá trị đó không tự cấp quyền. Nếu ứng dụng được cấu hình đọc một namespace khác, RBAC phải cho phép đúng namespace đó.
+In an in-cluster environment, clients typically need both the token and the namespace. The namespace file tells the client its default scope, though that value grants no permissions on its own. If the application is configured to read a different namespace, RBAC must permit access to that target namespace.
 
 ```text
 ServiceAccount identity → token
-Pod metadata          → namespace
-CA certificate        → trust Kubernetes API
-API server URL        → endpoint
-RBAC                  → quyền thực tế
+Pod metadata            → namespace
+CA certificate          → trust Kubernetes API
+API server URL          → endpoint
+RBAC                    → actual permissions
 ```
 
-Một lỗi phổ biến là token thuộc ServiceAccount ở `orders-test` nhưng client cấu hình đọc ConfigMap ở `orders-prod`. Kết quả có thể là `403` hoặc resource không tồn tại tùy quyền và tên. Log nên ghi namespace và loại resource ở mức an toàn để chẩn đoán, không ghi token.
+A common mistake is having a token belonging to a ServiceAccount in `orders-test` while the client is configured to read ConfigMaps in `orders-prod`. The result can be `403` or not found depending on permissions and names. Logs should record the namespace and resource type safely for diagnostics, never the token.
 
-## 10. Spring Cloud Kubernetes và token lifecycle
+## 10. Spring Cloud Kubernetes and Token Lifecycle
 
-Spring Cloud Kubernetes có thể tự dùng cấu hình in-cluster của client implementation. Khi ứng dụng dùng DiscoveryClient, ConfigMap, Secret hoặc Configuration Watcher, token lifecycle trở thành dependency runtime của integration.
+Spring Cloud Kubernetes can automatically use the client implementation's in-cluster configuration. When an application uses DiscoveryClient, ConfigMap, Secret, or Configuration Watcher, the token lifecycle becomes a runtime dependency of the integration.
 
-Trước khi chọn starter, xác định:
+Before selecting a starter, check:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 | --- | --- |
-| Starter dùng client nào? | Cách đọc token và hỗ trợ rotation |
-| Client có in-cluster mode không? | Cách lấy endpoint, CA và namespace |
-| Watcher chạy ở đâu? | ServiceAccount nào cần quyền watch |
-| Token hết hạn xử lý thế nào? | Re-read, refresh hoặc restart |
-| Local profile ra sao? | Không ép local dùng token Pod |
-| Version hỗ trợ property nào? | Tránh cấu hình bị bỏ qua |
+| Which client does the starter use? | How tokens are read and whether rotation is supported |
+| Does the client support in-cluster mode? | How endpoint, CA, and namespace are obtained |
+| Where does the watcher run? | Which ServiceAccount needs watch permissions |
+| How are expired tokens handled? | Re-read, refresh, or restart |
+| How is the local profile set up? | Avoid forcing local runs to expect Pod tokens |
+| Which properties does this version support? | Prevent configuration from being silently ignored |
 
-Không copy property token từ một bản phát hành khác. Nếu cần custom credential provider, dùng extension point được công bố trong đúng version. Kiểm tra startup condition và integration test trong cluster test.
+Do not copy token properties from another release. If a custom credential provider is needed, use the extension point documented for your exact version. Verify startup conditions and run integration tests in a test cluster.
 
-## 11. Tắt automount khi không cần API
+## 11. Disabling Automount When the API Is Not Needed
 
-Ứng dụng chỉ gọi Service DNS và không đọc Kubernetes API có thể tắt automount token:
+An application that only calls Service DNS and does not read the Kubernetes API can disable token automount:
 
 ```yaml
 apiVersion: apps/v1
@@ -202,11 +202,11 @@ spec:
           image: registry.example.invalid/team/static-client:replace-me
 ```
 
-Đây là quyết định theo nhu cầu. Nếu sau đó thêm DiscoveryClient hoặc ConfigMap API, cần bật credential và cấp RBAC tương ứng. Không bật automount cho mọi Pod theo thói quen, nhưng cũng không tắt mà không kiểm tra starter đang dùng.
+This is a requirement-driven choice. If you later add DiscoveryClient or ConfigMap API integration, re-enable credentials and grant the matching RBAC. Do not leave automount enabled on every Pod out of habit, and do not disable it without checking the starter in use.
 
-## 12. Kiểm thử token và quyền
+## 12. Testing Tokens and Permissions
 
-Unit test không cần token thật. Có thể mock abstraction để kiểm tra khi client trả `401`, `403`, timeout hoặc danh sách rỗng. Integration test trong namespace riêng nên kiểm tra identity và quyền thật.
+Unit tests do not need real tokens. You can mock abstractions to test behavior when the client returns `401`, `403`, timeouts, or empty lists. Integration tests in an isolated namespace should verify real identities and permissions.
 
 ```text
 kubectl auth can-i get configmap/order-settings \
@@ -214,140 +214,139 @@ kubectl auth can-i get configmap/order-settings \
   -n orders-test
 ```
 
-Test nên bao gồm:
+Tests should cover:
 
-- Pod dùng đúng `serviceAccountName`.
-- Client gọi đúng API server và namespace.
-- Token chưa hết hạn được chấp nhận.
-- Quyền thiếu trả lỗi rõ ràng.
-- Token rotation không làm request mới dùng token cũ vô hạn.
-- Shutdown đóng watcher và connection.
-- Log lỗi không chứa token hoặc Secret.
+- The Pod uses the exact `serviceAccountName`.
+- The client calls the right API server and namespace.
+- An unexpired token is accepted.
+- Missing permissions return a clear error.
+- Token rotation does not leave new requests using old tokens indefinitely.
+- Shutdown closes watchers and connections.
+- Error logs contain no tokens or Secrets.
 
-Không đưa token production vào CI log để kiểm thử. Dùng ServiceAccount và Role riêng trong namespace test. Dọn tài nguyên test sau run để token, RoleBinding và Pod cũ không ảnh hưởng lần sau.
+Never put production tokens into CI logs for testing. Use a dedicated ServiceAccount and Role in a test namespace. Clean up test resources after the run so old tokens, RoleBindings, and Pods do not affect subsequent runs.
 
-## 13. Xử lý lỗi authentication
+## 13. Handling Authentication Errors
 
-| Lỗi | Khả năng cần kiểm tra |
+| Error | Possibilities to Check |
 | --- | --- |
-| `401 Unauthorized` | Token hết hạn, sai audience, sai issuer hoặc client không đọc token mới |
-| `403 Forbidden` | Subject hợp lệ nhưng RBAC không cho phép resource/verb |
-| TLS handshake lỗi | CA, hostname, trust store hoặc proxy |
-| Connection timeout | API server URL, network policy, proxy và timeout |
-| Resource not found | Namespace, tên resource hoặc API group |
-| Discovery rỗng | Quyền list/watch, selector, readiness và namespace |
+| `401 Unauthorized` | Expired token, wrong audience, wrong issuer, or client failed to read new token |
+| `403 Forbidden` | Valid subject, but RBAC denies the resource/verb |
+| TLS handshake error | CA, hostname, truststore, or proxy |
+| Connection timeout | API server URL, network policy, proxy, and timeouts |
+| Resource not found | Namespace, resource name, or API group |
+| Empty discovery | `list`/`watch` permissions, selectors, readiness, and namespace |
 
-Không dùng retry vô hạn để che `401` hoặc `403`. Authentication lỗi cần refresh credential hoặc sửa identity; authorization lỗi cần sửa RBAC. Retry có thể phù hợp cho network tạm thời nhưng phải có backoff và giới hạn.
+Do not use infinite retries to mask `401` or `403`. Authentication errors require refreshing credentials or fixing identity; authorization errors require fixing RBAC. Retries may suit transient network glitches, provided they have backoff and limits.
 
-## 14. Token rotation và connection pool
+## 14. Token Rotation and Connection Pools
 
-Token rotation không chỉ là việc đọc lại một file. Client có thể giữ connection pool hoặc request header trong object đã tạo. Khi token mới xuất hiện, request mới phải dùng credential mới theo contract của client.
+Token rotation is not just about re-reading a file. A client may retain connection pools or cached request headers in pre-built objects. When a new token appears, new requests must use the updated credentials according to the client's contract.
 
-Kiểm tra trong integration test:
+Verify in integration tests:
 
-1. Xác định cách client load token.
-2. Mô phỏng token file thay đổi hoặc dùng cơ chế test được hỗ trợ.
-3. Gửi request sau thay đổi.
-4. Xác nhận header dùng credential hiện tại.
-5. Kiểm tra connection reuse không giữ authorization cũ trái với thiết kế.
+1. Identify how the client loads the token.
+2. Simulate a token file update or use a supported test mechanism.
+3. Send requests after the change.
+4. Confirm the header carries the current credentials.
+5. Verify connection reuse does not retain stale authorization headers contrary to design.
 
-Nếu client version không hỗ trợ rotation theo cách cần thiết, có thể phải restart Pod theo chu kỳ hoặc chọn implementation được hỗ trợ. Không tự chỉnh file mount để ép rotation vì kubelet quản lý volume projection.
+If the client version does not support rotation as required, periodic Pod restarts or switching to a supported implementation may be necessary. Never manually edit mounted files to force rotation, as kubelet owns projected volume management.
 
-## 15. Bảo vệ log và chẩn đoán
+## 15. Protecting Logs and Diagnostics
 
-Log có thể ghi:
+Logs may record:
 
-- ServiceAccount name ở mức cần thiết.
-- Namespace và resource type.
-- Mã lỗi HTTP.
-- Request correlation id.
-- Thời điểm retry và tổng số lần.
+- ServiceAccount name at the necessary level.
+- Namespace and resource type.
+- HTTP status codes.
+- Request correlation IDs.
+- Retry timestamps and total attempt counts.
 
-Log không nên ghi:
+Logs must not record:
 
-- Nội dung token.
-- Authorization header.
-- Secret value.
-- Toàn bộ response ConfigMap hoặc Secret.
-- Certificate private key.
+- Token contents.
+- `Authorization` headers.
+- Secret values.
+- Entire ConfigMap or Secret responses.
+- Certificate private keys.
 
-Trong môi trường debug, redaction phải được kiểm tra bằng test hoặc review cấu hình. Một exception từ HTTP client có thể chứa request headers; không trả nguyên exception đó ra API response.
+In debug environments, verify redaction through tests or config reviews. An HTTP client exception can include request headers; never return raw exceptions directly in API responses.
 
-## 16. Giới hạn theo bản phát hành
+## 16. Release-Specific Limitations
 
-Khả năng token lifecycle có thể khác giữa các version vì starter, client implementation và auto-configuration thay đổi. Trước khi nâng cấp, kiểm tra:
+Token lifecycle capabilities can vary between versions as starters, client implementations, and auto-configurations evolve. Before upgrading, verify:
 
-| Hạng mục | Việc cần làm |
+| Item | Action Required |
 | --- | --- |
-| Starter | Xác nhận artifact và module client |
-| Property | Đối chiếu configuration reference |
-| In-cluster mode | Kiểm tra cách lấy token, CA, namespace |
-| Rotation | Xác minh client có đọc credential mới |
-| Audience | Kiểm tra API server và token request |
-| RBAC | Cập nhật resource và verb cần thiết |
-| Watcher | Kiểm tra reconnect và shutdown |
-| Test | Chạy lại `401`, `403`, timeout và rollout |
+| Starter | Confirm artifact and client module |
+| Properties | Cross-check configuration reference |
+| In-cluster mode | Verify how token, CA, and namespace are loaded |
+| Rotation | Confirm the client picks up refreshed credentials |
+| Audience | Check API server and token request settings |
+| RBAC | Update required resources and verbs |
+| Watcher | Test reconnect and shutdown |
+| Tests | Re-run `401`, `403`, timeout, and rollout scenarios |
 
-Không lấy một property từ blog cũ làm contract. Nếu custom code truy cập class nội bộ để đọc token, nên thay bằng extension point hoặc adapter riêng.
+Do not treat a property from an old blog post as a contract. If custom code accesses internal classes to read tokens, replace it with a supported extension point or custom adapter.
 
-## 17. Quy trình thiết kế an toàn
+## 17. Safe Design Workflow
 
 ```mermaid
 flowchart LR
-    Need[Nhu cầu gọi API] --> SA[Chọn ServiceAccount]
-    SA --> Token[Projected token]
-    Token --> Client[Client đúng version]
-    Client --> Auth[Authentication và audience]
-    Auth --> RBAC[RBAC tối thiểu]
-    RBAC --> Test[Integration test]
-    Test --> Runtime[Quan sát rotation và lỗi]
+    Need[API Call Need] --> SA[Select ServiceAccount]
+    SA --> Token[Projected Token]
+    Token --> Client[Right Client Version]
+    Client --> Auth[Authentication & Audience]
+    Auth --> RBAC[Minimal RBAC]
+    RBAC --> Test[Integration Test]
+    Test --> Runtime[Monitor Rotation & Errors]
 ```
 
-Quy trình thực tế:
+Practical workflow:
 
-1. Xác định Pod có thật sự cần Kubernetes API không.
-2. Chọn ServiceAccount riêng cho workload nếu cần.
-3. Bật automount chỉ khi cần credential.
-4. Chọn starter và client implementation theo version.
-5. Xác định namespace, endpoint, CA và audience.
-6. Cấp Role/RoleBinding tối thiểu.
-7. Kiểm tra token hết hạn, rotation, `401` và `403`.
-8. Kiểm tra log redaction và shutdown.
-9. Chạy rollout trong namespace test trước.
+1. Determine whether the Pod genuinely needs the Kubernetes API.
+2. Assign a dedicated ServiceAccount to the workload if needed.
+3. Enable automount only when credentials are required.
+4. Pick the starter and client implementation matching your version.
+5. Define namespace, endpoint, CA, and audience.
+6. Grant minimal Role/RoleBinding permissions.
+7. Test token expiration, rotation, `401`, and `403`.
+8. Verify log redaction and graceful shutdown.
+9. Roll out in a test namespace first.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-### Token trong Pod đại diện cho ai?
+### Who does the token inside a Pod represent?
 
-Token đại diện cho ServiceAccount được gắn vào Pod. Quyền của token do RBAC quyết định.
+The token represents the ServiceAccount attached to the Pod. The token's permissions are determined by RBAC.
 
-### Token chưa hết hạn có chắc gọi được ConfigMap không?
+### Does an unexpired token guarantee a ConfigMap call will succeed?
 
-Không. Token còn hạn nhưng sai audience, sai endpoint hoặc thiếu RBAC vẫn có thể bị từ chối.
+No. An unexpired token with the wrong audience, wrong endpoint, or missing RBAC can still be rejected.
 
-### Có nên lưu token vào image không?
+### Should tokens be stored inside container images?
 
-Không. Token cần được cấp động, có thời hạn và được quản lý bởi cơ chế credential của Pod/client.
+No. Tokens must be dynamically provisioned, time-bound, and managed by the Pod/client credential lifecycle.
 
-### Đổi ConfigMap có đổi token không?
+### Does changing a ConfigMap change the token?
 
-Không. ConfigMap và ServiceAccount token là các cơ chế khác nhau. Token được project và rotation theo lifecycle credential.
+No. ConfigMaps and ServiceAccount tokens are separate mechanisms. Tokens are projected and rotated according to credential lifecycle rules.
 
-### Khi nào tắt automount?
+### When should automount be disabled?
 
-Khi Pod không cần gọi Kubernetes API. Nếu dùng discovery, ConfigMap API, Secret API hoặc watcher, phải kiểm tra lại nhu cầu credential.
+When the Pod does not need to call the Kubernetes API. If using discovery, ConfigMap API, Secret API, or watchers, re-evaluate credential needs.
 
-### Vì sao lỗi `403` không phải lỗi token hết hạn?
+### Why is `403` not an expired token error?
 
-`403` thường cho biết subject đã xác thực nhưng không có quyền thực hiện thao tác. Token hết hạn hoặc không hợp lệ thường thuộc nhóm authentication như `401`, dù chi tiết còn phụ thuộc API gateway và client.
+`403` generally indicates the subject authenticated successfully but lacks permission for the operation. Expired or invalid tokens usually fall under authentication errors such as `401`, though exact details depend on the API gateway and client.
 
-### Client phải làm gì khi token rotation?
+### What must a client do during token rotation?
 
-Client phải dùng cơ chế credential hỗ trợ đọc token hiện hành hoặc có chiến lược refresh/restart phù hợp. Không giữ token cũ vô hạn trong memory.
+The client must use a credential mechanism capable of reading the active token or follow an appropriate refresh/restart strategy. Never hold old tokens indefinitely in memory.
 
-## Kết luận
+## Conclusion
 
-Token được gắn vào Pod là credential của ServiceAccount, không phải quyền tự do trên Kubernetes. Projected token có thời hạn, audience và có thể được rotation; client cần dùng đúng lifecycle thay vì coi token là chuỗi tĩnh.
+A Pod-mounted token is a ServiceAccount credential, not unrestricted access to Kubernetes. Projected tokens have expiration times, audiences, and rotation lifecycles; clients must respect that lifecycle instead of treating tokens as static strings.
 
-Thiết kế an toàn kết hợp ServiceAccount riêng, automount có chủ đích, client đúng version, audience phù hợp, RBAC tối thiểu và test `401`, `403`, timeout, rotation. Khi ứng dụng `SPRING_CLOUD_KUBERNETES` dùng discovery, ConfigMap, Secret hoặc watcher, hãy kiểm tra cả cách client đọc token lẫn cách Pod được cấp quyền. Điều đó giúp kết nối Kubernetes API bền vững và giảm rủi ro credential.
-
+A secure design combines dedicated ServiceAccounts, intentional automounting, properly versioned clients, matching audiences, least-privilege RBAC, and tests covering `401`, `403`, timeouts, and rotation. When a `SPRING_CLOUD_KUBERNETES` application uses discovery, ConfigMap, Secret, or watchers, inspect both how the client reads tokens and how the Pod is authorized. Doing so keeps Kubernetes API connectivity resilient and minimizes credential risk.

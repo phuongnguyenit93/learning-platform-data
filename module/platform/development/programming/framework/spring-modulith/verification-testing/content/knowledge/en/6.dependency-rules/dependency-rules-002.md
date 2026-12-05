@@ -1,26 +1,26 @@
-# Phụ thuộc qua kiểu tham số, trường và kiểu trả về
+# Dependencies via Parameter, Field, and Return Types
 
-Khi kiểm chứng kiến trúc bằng **Spring Modulith**, không thể chỉ tìm những chỗ module A gọi phương thức của module B. **Chỉ cần A khai báo một kiểu thuộc B trong tham số, trường dữ liệu hoặc kiểu trả về, A đã hình thành phụ thuộc mã nguồn vào B.** Phụ thuộc đó tồn tại dù phương thức chưa từng chạy, dù trường là `private`, hoặc dù việc tiêm bean được Spring thực hiện tự động.
+When verifying architecture with **Spring Modulith**, you cannot only look for places where module A calls methods on module B. **Simply declaring a type belonging to B in a parameter, field, or return type causes A to form a source-code dependency on B.** That dependency exists even if the method never runs, even if the field is `private`, or even if bean injection is handled automatically by Spring.
 
-Bài học thuộc chương **Dependency rules** của `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của module học là rèn khả năng dùng `ApplicationModules` để kiểm chứng ranh giới kiến trúc, kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate CI nhằm ngăn phụ thuộc sai và hồi quy. Trong bài này, ta tập trung nhận diện chính xác ba nguồn phụ thuộc qua *kiểu Java* và cách chúng ảnh hưởng đến kết quả `ApplicationModules.verify()`.
+This lesson belongs to the **Dependency rules** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`. The goal of this learning module is to build the skill of using `ApplicationModules` to verify architectural boundaries, combined with `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent invalid dependencies and regressions. In this lesson, we focus on accurately identifying three sources of dependencies through *Java types* and how they affect `ApplicationModules.verify()` results.
 
-## 1. Trước hết, hiểu đúng chiều phụ thuộc
+## 1. First, Understand the Dependency Direction Correctly
 
-Giả sử ứng dụng có hai application module:
+Suppose an application has two application modules:
 
-- `orders`: quản lý đặt hàng, gọi là **module A**.
-- `inventory`: cung cấp khả năng xem tồn kho, gọi là **module B**.
+- `orders`: manages order placement, referred to as **module A**.
+- `inventory`: provides stock lookup capabilities, referred to as **module B**.
 
-Nếu một lớp trong `orders` tham chiếu đến `inventory.StockLookup`, chiều phụ thuộc là **`orders → inventory`**: mã của A cần biết một kiểu do B định nghĩa.
+If a class in `orders` references `inventory.StockLookup`, the dependency direction is **`orders → inventory`**: A's code needs to know about a type defined by B.
 
 ```mermaid
 flowchart LR
-    A[orders / module A] -->|tham chiếu kiểu StockLookup| B[inventory / module B]
+    A[orders / module A] -->|references StockLookup type| B[inventory / module B]
 ```
 
-Đây là **hướng phụ thuộc tĩnh của mã Java**, không nhất thiết là chiều dữ liệu chạy qua hệ thống. Chẳng hạn, B trả kết quả về cho A khi thực thi nhưng điều đó không biến cạnh thành `inventory → orders`. Một tham chiếu đến `String`, `List` hoặc `Instant` của thư viện chuẩn cũng không tự tạo cạnh giữa hai *application module* của ứng dụng.
+This is the **static dependency direction of the Java code**, not necessarily the runtime data flow through the system. For instance, B returns a result to A during execution, but that does not turn the edge into `inventory → orders`. A reference to standard library types such as `String`, `List`, or `Instant` also does not by itself create an edge between two *application modules* in the application.
 
-Với cách phát hiện module mặc định của Spring Modulith, các package con trực tiếp dưới package gốc ứng dụng là các module. Ví dụ:
+With Spring Modulith's default module detection, direct sub-packages beneath the application's root package are the modules. For example:
 
 ```text
 com.example.store
@@ -35,22 +35,22 @@ com.example.store
         └── JpaStockLookup.java
 ```
 
-`inventory` là một module, còn `inventory.internal` là package nội bộ trong module đó. Theo mô hình module đóng thông thường, các kiểu ở package gốc `inventory` thuộc API mặc định mà module khác có thể dùng; các kiểu trong `inventory.internal` không được tự ý truy cập xuyên ranh giới dù được khai báo `public` trong Java.
+`inventory` is a module, while `inventory.internal` is an internal package within that module. Under the standard closed-module model, types in the `inventory` root package belong to the default API that other modules may use; types in `inventory.internal` must not be accessed arbitrarily across boundaries even if declared `public` in Java.
 
-## 2. Ba vị trí khai báo có thể tạo cạnh A → B
+## 2. Three Declaration Sites That Can Create an A → B Edge
 
-Hãy xem bảng với giả định mọi đoạn mã nằm trong module `orders`, còn `StockLookup` và `StockStatus` được khai báo trong module `inventory`:
+Look at the table assuming all code resides in the `orders` module, while `StockLookup` and `StockStatus` are declared in the `inventory` module:
 
-| Vị trí | Khai báo trong A | Vì sao tạo `orders → inventory`? |
+| Site | Declaration in A | Why does it create `orders → inventory`? |
 | --- | --- | --- |
-| **Trường** (*field*) | `private StockLookup stockLookup;` | Kiểu của trạng thái đối tượng do B định nghĩa |
-| **Tham số constructor** | `OrderService(StockLookup lookup)` | Chữ ký khởi tạo phải biết kiểu của B |
-| **Tham số phương thức** | `void assess(StockStatus status)` | Đầu vào của phương thức có kiểu từ B |
-| **Kiểu trả về** | `StockStatus inspect(String sku)` | Đầu ra trong chữ ký phương thức dùng kiểu từ B |
+| **Field** | `private StockLookup stockLookup;` | The type of object state is defined by B |
+| **Constructor parameter** | `OrderService(StockLookup lookup)` | The initialization signature must know B's type |
+| **Method parameter** | `void assess(StockStatus status)` | The method input uses a type from B |
+| **Return type** | `StockStatus inspect(String sku)` | The output in the method signature uses a type from B |
 
-Một kiểu có thể xuất hiện ở **nhiều vị trí cùng lúc**, nhưng điều đó không tạo ra nhiều hướng phụ thuộc khác nhau: kết luận ở mức module vẫn là A phụ thuộc B. Các tham chiếu này được xác định từ cấu trúc kiểu Java; không cần chạy đường đi nghiệp vụ để chúng tồn tại.
+A type may appear in **multiple sites simultaneously**, but that does not create multiple different dependency directions: at the module level, the conclusion is still that A depends on B. These references are determined from Java type structure; no business path needs to execute for them to exist.
 
-### 2.1. Phụ thuộc qua trường dữ liệu
+### 2.1. Dependency via a Field
 
 ```java
 package com.example.store.orders;
@@ -62,11 +62,11 @@ class OrderService {
 }
 ```
 
-Ngay ở dòng `private StockLookup stockLookup;`, `OrderService` đã biết `StockLookup` của `inventory`. `private` chỉ hạn chế nơi được đọc trường trong Java, **không loại bỏ phụ thuộc kiến trúc**. Kể cả khi chưa gọi phương thức nào của `stockLookup`, cạnh `orders → inventory` vẫn tồn tại.
+Right at the line `private StockLookup stockLookup;`, `OrderService` already knows about `inventory`'s `StockLookup`. `private` only restricts where the field can be read in Java; **it does not eliminate the architectural dependency**. Even before any method on `stockLookup` is called, the `orders → inventory` edge already exists.
 
-Điều này cũng đúng với một trường `static`, `final` hoặc một trường có kiểu mảng như `StockStatus[]`, vì phần khai báo vẫn tham chiếu đến kiểu thuộc B.
+This also holds for a `static` field, a `final` field, or an array-typed field like `StockStatus[]`, because the declaration still references a type belonging to B.
 
-### 2.2. Phụ thuộc qua kiểu tham số
+### 2.2. Dependency via Parameter Types
 
 ```java
 package com.example.store.orders;
@@ -75,21 +75,21 @@ import com.example.store.inventory.StockLookup;
 import com.example.store.inventory.StockStatus;
 
 class OrderService {
-    OrderService(StockLookup lookup) {         // Tham số constructor
-        // Có thể chưa gọi lookup tại đây.
+    OrderService(StockLookup lookup) {         // Constructor parameter
+        // lookup may not be called here yet.
     }
 
-    void evaluate(StockStatus status) {       // Tham số phương thức
-        // Có thể chưa sử dụng status.
+    void evaluate(StockStatus status) {       // Method parameter
+        // status may not be used yet.
     }
 }
 ```
 
-Cả hai chữ ký đều kéo kiểu của B vào A. **Tiêm phụ thuộc qua constructor** là một kỹ thuật thiết kế tốt khi A sử dụng hợp đồng công khai của B, nhưng việc tiêm bằng Spring **không làm mất cạnh phụ thuộc tĩnh**: A vẫn nhắc đến tên kiểu của B.
+Both signatures pull B's types into A. **Constructor dependency injection** is a good design practice when A uses B's public contract, but Spring injection **does not remove the static dependency edge**: A still names B's type.
 
-Với tham số phương thức, ranh giới còn được thể hiện ở hợp đồng đầu vào. Nếu `evaluate(StockStatus status)` được công khai để nhiều module gọi, các bên gọi có thể phải biết thêm kiểu `StockStatus`. Đó là một dạng lan truyền ghép nối cần cân nhắc khi thiết kế API.
+For method parameters, the boundary is also reflected in the input contract. If `evaluate(StockStatus status)` is made public for multiple modules to call, callers may also need to know the `StockStatus` type. That is a form of coupling propagation to consider when designing APIs.
 
-### 2.3. Phụ thuộc qua kiểu trả về
+### 2.3. Dependency via Return Types
 
 ```java
 package com.example.store.orders;
@@ -98,18 +98,18 @@ import com.example.store.inventory.StockStatus;
 
 class OrderService {
     StockStatus previewRawStock(String sku) {
-        throw new UnsupportedOperationException("Ví dụ chữ ký phương thức");
+        throw new UnsupportedOperationException("Method signature example");
     }
 }
 ```
 
-Chỉ riêng `StockStatus` trước tên phương thức đã tạo tham chiếu từ `orders` đến `inventory`. Việc phương thức luôn ném exception trong ví dụ không ảnh hưởng đến quan hệ kiểu: **trình biên dịch vẫn cần biết `StockStatus`**.
+`StockStatus` before the method name alone creates a reference from `orders` to `inventory`. The fact that the method always throws an exception in the example does not affect the type relationship: **the compiler still needs to know `StockStatus`**.
 
-Nếu phương thức là `public`, kiểu B còn trở thành một phần của bề mặt API do A công bố. Tác động thực tế có thể vượt qua A: module C muốn làm việc với giá trị trả về cũng có thể phải nhập kiểu do B sở hữu.
+If the method is `public`, type B also becomes part of the API surface exposed by A. The practical impact can extend beyond A: a module C wanting to work with the return value may also have to import a type owned by B.
 
-## 3. Ví dụ xuyên suốt: một nghiệp vụ có cả ba dạng phụ thuộc
+## 3. End-to-End Example: One Business Feature with All Three Forms
 
-Module `inventory` công bố hai kiểu ở package gốc:
+The `inventory` module exposes two types in its root package:
 
 ```java
 // inventory/StockStatus.java
@@ -127,7 +127,7 @@ public interface StockLookup {
 }
 ```
 
-Module `orders` định nghĩa kiểu kết quả nghiệp vụ riêng:
+The `orders` module defines its own business result type:
 
 ```java
 // orders/OrderPreview.java
@@ -137,7 +137,7 @@ public record OrderPreview(String sku, int requestedQuantity,
                            boolean sufficientStock) {}
 ```
 
-Sau đó `orders` sử dụng API của `inventory`:
+Then `orders` uses `inventory`'s API:
 
 ```java
 // orders/OrderPreviewService.java
@@ -149,9 +149,9 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class OrderPreviewService {
-    private final StockLookup stockLookup;               // [1] Kiểu trường
+    private final StockLookup stockLookup;               // [1] Field type
 
-    public OrderPreviewService(StockLookup stockLookup) { // [2] Tham số constructor
+    public OrderPreviewService(StockLookup stockLookup) { // [2] Constructor parameter
         this.stockLookup = stockLookup;
     }
 
@@ -160,26 +160,26 @@ public class OrderPreviewService {
         return toPreview(stock, quantity);
     }
 
-    private OrderPreview toPreview(StockStatus stock, int quantity) { // [3] Tham số
+    private OrderPreview toPreview(StockStatus stock, int quantity) { // [3] Parameter
         return new OrderPreview(
                 stock.sku(), quantity,
                 stock.availableQuantity() >= quantity
         );
     }
 
-    public StockStatus inspectStock(String sku) {        // [4] Kiểu trả về
+    public StockStatus inspectStock(String sku) {        // [4] Return type
         return stockLookup.findBySku(sku);
     }
 }
 ```
 
-Từng vị trí đánh dấu `[1]` đến `[4]` đều sử dụng kiểu do `inventory` sở hữu. Chỉ cần một trong những vị trí đó tồn tại, đồ thị phụ thuộc đã có cạnh `orders → inventory`. Ở `[3]`, dù `toPreview` là `private`, phương thức vẫn tham chiếu đến kiểu B. Ở `[4]`, `inspectStock()` còn **đưa kiểu `StockStatus` ra API công khai** của `orders`.
+Each site marked `[1]` through `[4]` uses a type owned by `inventory`. As long as even one of those sites exists, the dependency graph contains the `orders → inventory` edge. At `[3]`, even though `toPreview` is `private`, the method still references type B. At `[4]`, `inspectStock()` also **exposes the `StockStatus` type on `orders`'s public API**.
 
-Phương thức `preview()` thể hiện một lựa chọn khác: A chuyển dữ liệu của B thành `OrderPreview`, kiểu do A sở hữu, trước khi trả về. Cách này giúp các module gọi API của `orders` không phải phụ thuộc vào cấu trúc `StockStatus` của `inventory`. Tuy nhiên, vì `orders` vẫn dùng `StockLookup` và `StockStatus` bên trong, **cạnh `orders → inventory` vẫn tồn tại**. Thiết kế API gọn hơn không đồng nghĩa đã xóa toàn bộ phụ thuộc bên trong.
+The `preview()` method demonstrates another option: A converts B's data into `OrderPreview`, a type owned by A, before returning. This spares modules calling `orders`'s API from having to depend on `inventory`'s `StockStatus` structure. However, because `orders` still uses `StockLookup` and `StockStatus` internally, **the `orders → inventory` edge still exists**. Cleaner API design does not mean all internal dependencies have been removed.
 
-## 4. Kiểu lồng trong collection và kiểu tổng quát (generic)
+## 4. Types Nested in Collections and Generic Types
 
-Không phải tham chiếu đến B lúc nào cũng xuất hiện trực tiếp ở đầu chữ ký. Ví dụ:
+References to B do not always appear directly at the top level of a signature. For example:
 
 ```java
 import com.example.store.inventory.StockStatus;
@@ -187,7 +187,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletionStage;
 
-// Các khai báo nằm trong một class thuộc module orders.
+// Declarations inside a class belonging to the orders module.
 private List<StockStatus> statuses;
 
 public Optional<StockStatus> findStock(String sku);
@@ -197,17 +197,17 @@ public void receive(List<StockStatus> updates);
 public CompletionStage<StockStatus> fetchAsync(String sku);
 ```
 
-`List`, `Optional` và `CompletionStage` là kiểu thư viện, nhưng **đối số generic `StockStatus` vẫn là một kiểu được nhắc đến trong hợp đồng Java**. Về mặt thiết kế, A đang phụ thuộc vào kiểu của B; generic không phải cơ chế che giấu ranh giới module.
+`List`, `Optional`, and `CompletionStage` are library types, but **the generic type argument `StockStatus` is still a type named in the Java contract**. In design terms, A depends on B's type; generics are not a mechanism for hiding module boundaries.
 
-Các dòng trên là **mẫu chữ ký độc lập để phân tích**, không phải một file Java hoàn chỉnh có thể biên dịch nguyên khối. Khi kiểm tra dự án cụ thể, cần dùng đúng phiên bản Spring Modulith/ArchUnit của dự án để xác nhận cách công cụ thu thập mọi dạng tham chiếu bytecode hoặc generic. Điều quan trọng trong review là phải xem cả kiểu nằm bên trong `<...>`, chứ không chỉ kiểu bao ngoài.
+The lines above are **standalone signature snippets for analysis**, not a complete Java file meant to compile as-is. When checking a specific project, use the project's actual Spring Modulith/ArchUnit version to confirm how the tool collects every form of bytecode or generic reference. What matters in code review is inspecting the types inside `<...>`, not only the outer wrapper type.
 
-## 5. Khi phụ thuộc trở thành vi phạm ranh giới
+## 5. When a Dependency Becomes a Boundary Violation
 
-Việc phát hiện A → B **chưa đủ để kết luận sai**. Phải kiểm tra thêm **A được phép phụ thuộc B hay không** và **kiểu mà A sử dụng có thuộc API B công bố hay không**.
+Detecting A → B is **not enough to conclude an error**. You must also check **whether A is allowed to depend on B** and **whether the type A uses belongs to the API exposed by B**.
 
-### 5.1. Dùng kiểu thuộc package nội bộ của B
+### 5.1. Using a Type in B's Internal Package
 
-Giả sử `inventory.internal.StockEntity` chỉ phục vụ lưu trữ. Đoạn mã sau đặt trong `orders`:
+Suppose `inventory.internal.StockEntity` is solely for persistence. The following code is placed in `orders`:
 
 ```java
 package com.example.store.orders;
@@ -215,25 +215,25 @@ package com.example.store.orders;
 import com.example.store.inventory.internal.StockEntity;
 
 class OrderService {
-    private StockEntity stock;                  // Field vượt ranh giới
+    private StockEntity stock;                  // Cross-boundary field
 
-    void reserve(StockEntity stock) {           // Parameter vượt ranh giới
+    void reserve(StockEntity stock) {           // Cross-boundary parameter
         this.stock = stock;
     }
 
-    StockEntity currentStock() {                // Return type vượt ranh giới
+    StockEntity currentStock() {                // Cross-boundary return type
         return stock;
     }
 }
 ```
 
-Nếu `inventory` là module đóng và package `internal` không được công bố, **cả ba khai báo** đều kéo implementation của B sang A. Dù `StockEntity` được đánh dấu `public`, Java vẫn cho phép biên dịch trong nhiều cấu hình classpath, nhưng quy tắc kiến trúc của Spring Modulith có thể từ chối cách sử dụng đó.
+If `inventory` is a closed module and the `internal` package is not exposed, **all three declarations** pull B's implementation into A. Even though `StockEntity` is marked `public`, Java allows it to compile under many classpath configurations, yet Spring Modulith's architectural rules may reject that usage.
 
-Cách sửa là đưa **hợp đồng thật sự được phép chia sẻ** về API của `inventory` (ví dụ `StockLookup` và `StockStatus` ở package gốc) rồi để `inventory.internal` tự xử lý entity. Không chuyển toàn bộ entity nội bộ ra API chỉ để qua được kiểm tra: điều đó làm ranh giới của B mất ý nghĩa.
+The fix is to place the **truly shareable contract** in `inventory`'s API (for example, `StockLookup` and `StockStatus` in the root package) and let `inventory.internal` handle the entity itself. Do not move the entire internal entity to the API just to pass verification: doing so renders B's boundary meaningless.
 
-### 5.2. Dùng module không có trong danh sách cho phép
+### 5.2. Using a Module Not in the Allowed List
 
-Module `orders` có thể khai báo chính sách phụ thuộc tại package gốc:
+The `orders` module can declare its dependency policy in its root package:
 
 ```java
 // com/example/store/orders/package-info.java
@@ -243,22 +243,22 @@ Module `orders` có thể khai báo chính sách phụ thuộc tại package g�
 package com.example.store.orders;
 ```
 
-Trong ví dụ này, `orders` được phép dùng API mặc định của `inventory`. Nếu thêm trường `private PaymentGateway paymentGateway;` với `PaymentGateway` thuộc module `payments`, hoặc thêm tham số/kiểu trả về thuộc `payments`, thì **`orders → payments`** có thể vi phạm `allowedDependencies` dù chẳng có lời gọi phương thức nào được thực thi.
+In this example, `orders` is allowed to use the default API of `inventory`. If you add a field `private PaymentGateway paymentGateway;` where `PaymentGateway` belongs to the `payments` module, or add a parameter/return type belonging to `payments`, then **`orders → payments`** can violate `allowedDependencies` even if no method call is ever executed.
 
-Với một *named interface* của B, có thể nêu chính xác phần API được phép bằng cú pháp `inventory::tenInterface` trong `allowedDependencies`, khi B đã công bố named interface đó bằng `@NamedInterface`. **Danh sách phụ thuộc được phép chỉ giới hạn những cạnh hợp lệ**; khai báo `allowedDependencies = "inventory"` không tự tạo ra phụ thuộc nếu mã `orders` chưa dùng kiểu nào của `inventory`.
+For a *named interface* of B, you can specify the exact permitted API subset using the `inventory::interfaceName` syntax in `allowedDependencies`, provided B has exposed that named interface with `@NamedInterface`. **The allowed-dependencies list only restricts which edges are valid**; declaring `allowedDependencies = "inventory"` does not by itself create a dependency if `orders` code does not yet use any type from `inventory`.
 
-### 5.3. Vòng phụ thuộc có thể xuất hiện ngay từ chữ ký
+### 5.3. Dependency Cycles Can Appear Right in Signatures
 
-Giả sử `orders` khai báo trường `StockLookup` thuộc `inventory`, tạo `orders → inventory`. Nếu `inventory` sau đó có phương thức:
+Suppose `orders` declares a `StockLookup` field belonging to `inventory`, creating `orders → inventory`. If `inventory` later adds a method:
 
 ```java
-// Trong package inventory
+// In package inventory
 public void acknowledge(com.example.store.orders.OrderPreview preview) {
-    // Chưa cần gọi phương thức nào của orders.
+    // No method on orders needs to be called yet.
 }
 ```
 
-Vì `OrderPreview` thuộc `orders`, chữ ký này tạo thêm cạnh `inventory → orders`. Đồ thị trở thành vòng phụ thuộc:
+Because `OrderPreview` belongs to `orders`, this signature adds the edge `inventory → orders`. The graph becomes a dependency cycle:
 
 ```mermaid
 flowchart LR
@@ -266,25 +266,25 @@ flowchart LR
     I -->|parameter OrderPreview| O
 ```
 
-Việc cả hai phía chỉ dùng kiểu dữ liệu không làm vòng phụ thuộc biến mất. Nên cân nhắc ai sở hữu hợp đồng và bên nào thực sự cần biết bên kia, hoặc thay đổi cách cộng tác giữa các module để tránh hai chiều tham chiếu.
+The fact that both sides only use data types does not make the dependency cycle disappear. Consider who owns the contract and which side genuinely needs to know about the other, or change how the modules collaborate to avoid bidirectional references.
 
-## 6. Phân biệt phụ thuộc mã nguồn với việc inject bean và chạy nghiệp vụ
+## 6. Distinguishing Source-Code Dependencies from Bean Injection and Runtime Execution
 
-Ba câu hỏi sau có ý nghĩa khác nhau:
+The following three questions have different meanings:
 
-| Câu hỏi | Ví dụ | Kiểm chứng phù hợp |
+| Question | Example | Appropriate verification |
 | --- | --- | --- |
-| Có cạnh phụ thuộc kiểu A → B không? | Constructor của A nhận `StockLookup` từ B | Phân tích cấu trúc module bằng `ApplicationModules` |
-| Cạnh đó có tuân thủ ranh giới không? | A chỉ được dùng API B, không được dùng `B.internal` | `ApplicationModules.verify()` |
-| Runtime có tạo đủ bean và xử lý đúng không? | Spring có bean triển khai `StockLookup`, kết quả tồn kho đúng không? | `@ApplicationModuleTest`, kiểm thử tích hợp và nghiệp vụ |
+| Does a type dependency edge A → B exist? | A's constructor takes `StockLookup` from B | Module structure analysis with `ApplicationModules` |
+| Does that edge respect boundaries? | A may only use B's API, not `B.internal` | `ApplicationModules.verify()` |
+| Does runtime create all required beans and behave properly? | Does Spring have a bean implementing `StockLookup`, and is the stock result accurate? | `@ApplicationModuleTest`, integration and business tests |
 
-Ví dụ, A nhận `StockLookup` trong constructor có thể **hợp lệ về kiến trúc** nhưng vẫn **khởi động thất bại** nếu Spring không tìm thấy bean triển khai. Ngược lại, Spring có thể inject thành công một class nội bộ của B trong cấu hình classpath thông thường, trong khi quy tắc ranh giới của Spring Modulith vẫn báo vi phạm.
+For example, A taking `StockLookup` in its constructor may be **architecturally valid** yet still **fail at startup** if Spring cannot find an implementing bean. Conversely, Spring can successfully inject an internal class of B under a standard classpath setup while Spring Modulith's boundary rules still report a violation.
 
-Khi sử dụng sự kiện, cũng cần đọc đúng chiều: nếu `notifications` có tham số listener kiểu `orders.OrderPlaced`, thì `notifications → orders` là phụ thuộc kiểu, mặc dù **dòng sự kiện runtime** đi từ nơi phát ở `orders` đến nơi nhận ở `notifications`. Không suy ra hướng phụ thuộc chỉ từ hướng thông điệp chạy.
+When using events, also read the direction accurately: if `notifications` has a listener parameter of type `orders.OrderPlaced`, then `notifications → orders` is the type dependency, even though **the runtime event flow** goes from the publisher in `orders` to the receiver in `notifications`. Do not infer dependency direction solely from runtime message flow.
 
-## 7. Đặt kiểm chứng tĩnh vào test và CI
+## 7. Putting Static Verification into Tests and CI
 
-Một bài kiểm tra cấu trúc module có thể được viết bằng JUnit:
+A module structure test can be written with JUnit:
 
 ```java
 package com.example.store;
@@ -300,11 +300,11 @@ class ModularityTests {
 }
 ```
 
-`verify()` phân tích các module đã được nhận diện và kiểm tra các quy tắc kiến trúc áp dụng, trong đó có **không tạo chu trình**, **không truy cập phần nội bộ của module khác**, và **tuân thủ `allowedDependencies` nếu được khai báo**. Khi một thay đổi làm xuất hiện kiểu bị cấm trong trường, tham số hoặc kiểu trả về, bài kiểm chứng kiến trúc có thể thất bại trước khi chức năng đó được chạy thật.
+`verify()` analyzes the detected modules and checks the applicable architectural rules, including **no cycles**, **no accessing internals of other modules**, and **adhering to `allowedDependencies` when declared**. When a change introduces a forbidden type in a field, parameter, or return type, the architecture test can fail before the feature is ever run for real.
 
-Vì vậy, hãy chạy bài test này như một phần của bộ test trong CI và yêu cầu pipeline pass trước khi merge. Điều này giúp phát hiện những lỗi kiểu “chỉ sửa chữ ký phương thức” nhưng vô tình phá vỡ ranh giới. Bài test này kiểm tra **cấu trúc**, không khẳng định tất cả cấu hình Spring, giao dịch, truy vấn cơ sở dữ liệu hay việc chuyển phát sự kiện đều hoạt động.
+Therefore, run this test as part of your CI test suite and require the pipeline to pass before merging. This catches "just changing a method signature" mistakes that inadvertently break boundaries. This test checks **structure**; it does not assert that all Spring configuration, transactions, database queries, or event delivery work properly.
 
-Để kiểm thử phần tích hợp của `orders`, có thể bổ sung một test riêng:
+To test the integration of `orders`, you can add a separate test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -316,45 +316,45 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 class OrdersModuleIntegrationTests {
     @Test
     void contextStartsWithDirectDependencies() {
-        // Có thể bổ sung assertion nghiệp vụ và bean wiring.
+        // Business assertions and bean wiring can be added.
     }
 }
 ```
 
-`DIRECT_DEPENDENCIES` mở rộng phạm vi khởi tạo sang các module phụ thuộc trực tiếp để kiểm thử tích hợp. Đây là phép kiểm bổ sung cho `ApplicationModules.verify()`, đặc biệt khi có wiring bean, dữ liệu hoặc sự kiện; không dùng nó thay cho việc kiểm tra hướng phụ thuộc tĩnh.
+`DIRECT_DEPENDENCIES` expands the bootstrap scope to direct dependency modules for integration testing. This is a complementary check to `ApplicationModules.verify()`, especially when bean wiring, data, or events are involved; do not use it as a substitute for checking static dependency direction.
 
-## 8. Cách review hoặc sửa một phụ thuộc sai
+## 8. How to Review or Fix an Invalid Dependency
 
-Khi thêm một field, tham số hoặc kiểu trả về trong module A, có thể tự kiểm theo trình tự sau:
+When adding a field, parameter, or return type in module A, you can self-check in this order:
 
-1. **Xác định chủ sở hữu của kiểu**: kiểu nằm trong package của A, package công khai B, package nội bộ B, hay thuộc thư viện ngoài?
-2. **Vẽ đúng chiều cạnh**: class của A dùng kiểu B nghĩa là A → B, bất kể ai gọi ai lúc chạy.
-3. **Kiểm tra chính sách**: `allowedDependencies` của A có cho phép B không? Kiểu B có được module B công bố qua API mặc định hoặc named interface không?
-4. **Kiểm tra API lộ ra ngoài**: một tham số hoặc kiểu trả về `public` có làm các module khác bị buộc phụ thuộc vào DTO/implementation của B không?
-5. **Kiểm tra chu trình**: B đã tham chiếu ngược về một kiểu của A chưa?
-6. **Chạy kiểm chứng**: `ApplicationModules.verify()` trước, sau đó chạy test module và integration test liên quan nếu thay đổi chạm wiring hoặc nghiệp vụ.
+1. **Identify the type's owner**: is the type in A's package, B's public package, B's internal package, or an external library?
+2. **Draw the edge direction accurately**: A's class using B's type means A → B, regardless of who calls whom at runtime.
+3. **Check the policy**: does A's `allowedDependencies` allow B? Is B's type exposed by module B via its default API or a named interface?
+4. **Check exposed APIs**: does a `public` parameter or return type force other modules to depend on B's DTO/implementation?
+5. **Check for cycles**: does B already reference any type in A?
+6. **Run verification**: run `ApplicationModules.verify()` first, then run relevant module and integration tests if the change touches wiring or business logic.
 
-Hướng sửa thường là **dùng interface/DTO công khai** của module sở hữu dữ liệu, chuyển đổi dữ liệu ở ranh giới, hoặc điều chỉnh phân công trách nhiệm để tránh phụ thuộc ngược. Nếu A chỉ cần một giá trị đơn giản, chẳng hạn `boolean sufficientStock`, cân nhắc giữ kiểu của B trong phần cài đặt A và trả về DTO của A cho người dùng API. Nhưng không nên cố biến mọi hợp đồng thành `Object`, `Map<String, Object>` hoặc chuỗi JSON để “qua kiểm tra”: mất an toàn kiểu sẽ làm hệ thống khó bảo trì hơn mà quan hệ nghiệp vụ vẫn còn.
+The usual fix is to **use public interfaces/DTOs** from the module that owns the data, translate data at the boundary, or adjust responsibility allocation to avoid reverse dependencies. If A only needs a simple value, such as `boolean sufficientStock`, consider keeping B's type inside A's implementation and returning A's DTO to API consumers. However, do not try to turn every contract into `Object`, `Map<String, Object>`, or JSON strings just to "pass the check": losing type safety makes the system harder to maintain while the underlying business coupling remains.
 
-## 9. Bài tập nhận diện phụ thuộc
+## 9. Exercise: Identifying Dependencies
 
-Giả sử các khai báo sau đều nằm trong lớp thuộc module `orders`; `inventory` có `StockLookup` và `StockStatus` trong API công khai, còn `inventory.internal.StockEntity` là kiểu nội bộ chưa được công bố:
+Suppose the following declarations all reside in a class belonging to the `orders` module; `inventory` has `StockLookup` and `StockStatus` in its public API, while `inventory.internal.StockEntity` is an unexposed internal type:
 
-| Mã trong `orders` | Có cạnh `orders → inventory`? | Có thể vi phạm ranh giới module? |
+| Code in `orders` | Is there an `orders → inventory` edge? | Could it violate module boundaries? |
 | --- | --- | --- |
-| `private StockLookup lookup;` | Có | Hợp lệ nếu `orders` được phép dùng API `inventory` |
-| `void reserve(StockStatus status)` | Có | Hợp lệ nếu dùng API được phép |
-| `StockStatus check(String sku)` | Có | Hợp lệ nếu dùng API được phép; chú ý lộ kiểu B ở chữ ký |
-| `private StockEntity entity;` | Có | Có, vì `StockEntity` thuộc `inventory.internal` |
-| `List<StockStatus> results()` | Có về mặt tham chiếu kiểu | Hợp lệ hay không tùy chính sách và cách API được công bố |
-| `OrderPreview preview(String sku)` | Không thể kết luận có cạnh đến `inventory` **chỉ từ chữ ký này** | Cần xem thân hàm, trường và những khai báo khác |
+| `private StockLookup lookup;` | Yes | Valid if `orders` is allowed to use `inventory`'s API |
+| `void reserve(StockStatus status)` | Yes | Valid if using an allowed API |
+| `StockStatus check(String sku)` | Yes | Valid if using an allowed API; watch out for leaking type B in the signature |
+| `private StockEntity entity;` | Yes | Yes, because `StockEntity` belongs to `inventory.internal` |
+| `List<StockStatus> results()` | Yes, in terms of type reference | Valid or not depends on policy and how the API is exposed |
+| `OrderPreview preview(String sku)` | Cannot conclude an edge to `inventory` **from this signature alone** | Must inspect the method body, fields, and other declarations |
 
-**Câu hỏi suy luận:** Nếu `OrderPreview preview(String sku)` bên trong gọi `inventory.StockLookup`, lời gọi có thể tạo thêm cạnh A → B dù chữ ký công khai chỉ dùng kiểu của A không? **Có.** Chủ đề bài này là ba vị trí khai báo thường bị bỏ sót, nhưng Spring Modulith còn xem xét những quan hệ kiểu và lời gọi khác trong mã; không nên kết luận toàn bộ đồ thị chỉ bằng việc xem chữ ký công khai.
+**Inference question:** If `OrderPreview preview(String sku)` internally calls `inventory.StockLookup`, can that call create an A → B edge even though the public signature only uses A's type? **Yes.** This lesson focuses on three commonly overlooked declaration sites, but Spring Modulith also inspects other type relationships and calls in the code; never conclude the entire graph solely by reading public signatures.
 
-Điểm cần ghi nhớ: **kiểu của trường, tham số và giá trị trả về đều là một phần của hợp đồng mã nguồn**. Mỗi nơi A nhắc đến kiểu của B là một vị trí cần đối chiếu với ranh giới module. Phân biệt được *có phụ thuộc*, *phụ thuộc có được phép*, và *runtime có hoạt động* sẽ giúp kiểm thử kiến trúc Spring Modulith chính xác hơn.
+Key takeaway: **field, parameter, and return types are all part of the source-code contract**. Every place A mentions B's type is a place to check against module boundaries. Being able to distinguish *having a dependency*, *whether the dependency is allowed*, and *whether runtime works* will help you perform Spring Modulith architectural testing more accurately.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces và Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals: Application Modules, Named Interfaces, and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

@@ -1,45 +1,45 @@
-# Quan hệ động bằng Map với khóa String hoặc enum
+# Dynamic Relationships Using a Map with String or Enum Keys
 
-Trong Neo4j, loại relationship là một phần của cấu trúc đồ thị. Một node `Person` có thể liên kết với các node khác qua nhiều loại cạnh như `FOLLOWS`, `MENTORS` hoặc `BLOCKS`. Khi tập loại quan hệ cần ánh xạ được xác định trong lúc chạy, Spring Data Neo4j hỗ trợ mô hình hóa chúng bằng `Map` có khóa `String` hoặc `enum`.
+In Neo4j, the relationship type is part of the graph structure. A `Person` node can connect to other nodes through multiple edge types such as `FOLLOWS`, `MENTORS`, or `BLOCKS`. When the set of relationship types to map is determined at runtime, Spring Data Neo4j supports modeling them using a `Map` with `String` or `enum` keys.
 
-Với `SPRING_DATA_NEO4J`, dynamic relationship map cho phép một thuộc tính Java đại diện nhiều loại relationship cùng nối đến một kiểu node đích đã biết. Khóa của map chính là loại relationship trong Neo4j; giá trị là entity ở đầu còn lại. Cách này hữu ích khi một loại node có nhiều vai trò liên kết khác nhau, nhưng cần hiểu rõ giới hạn của map, hướng cạnh và cách chọn kiểu khóa để tránh biến dữ liệu đầu vào thành cấu trúc schema không kiểm soát.
+With `SPRING_DATA_NEO4J`, a dynamic relationship map lets a single Java property represent multiple relationship types pointing to a known target node type. The map key is the relationship type in Neo4j; the value is the entity at the other end. This approach is useful when a node type has several distinct relationship roles, though you need to understand the limits of maps, edge direction, and key selection to avoid turning input data into an uncontrolled schema structure.
 
-## 1. Dynamic relationship là gì?
+## 1. What Is a Dynamic Relationship?
 
-Với relationship tĩnh, loại cạnh được khai báo cố định trong `@Relationship`:
+With a static relationship, the edge type is fixed in `@Relationship`:
 
 ```java
 @Relationship(type = "FOLLOWS")
 private Set<Person> following;
 ```
 
-Mọi phần tử trong collection trên đều được nối bằng relationship type `FOLLOWS`.
+Every element in the collection above is connected by the `FOLLOWS` relationship type.
 
-Với dynamic relationship, loại cạnh được quyết định bởi từng khóa của `Map`:
+With a dynamic relationship, the edge type is determined by each key of the `Map`:
 
 ```java
 @Relationship
 private Map<String, Person> relations;
 ```
 
-Ví dụ map có các entry:
+For example, if the map has entries:
 
-| Key của Map | Value | Relationship được biểu diễn |
+| Map Key | Value | Represented Relationship |
 |---|---|---|
-| `FOLLOWS` | `Person` có tên Bình | `(source)-[:FOLLOWS]->(Bình)` |
-| `MENTORS` | `Person` có tên Chi | `(source)-[:MENTORS]->(Chi)` |
-| `BLOCKS` | `Person` có tên Dũng | `(source)-[:BLOCKS]->(Dũng)` |
+| `FOLLOWS` | `Person` named Bình | `(source)-[:FOLLOWS]->(Bình)` |
+| `MENTORS` | `Person` named Chi | `(source)-[:MENTORS]->(Chi)` |
+| `BLOCKS` | `Person` named Dũng | `(source)-[:BLOCKS]->(Dũng)` |
 
-Spring Data Neo4j hỗ trợ hai dạng dynamic relationship map:
+Spring Data Neo4j supports two forms of dynamic relationship maps:
 
-- `Map<String, AnnotatedDomainClass>`: khóa chuỗi xác định relationship type.
-- `Map<Enum, AnnotatedDomainClass>`: khóa enum xác định relationship type.
+- `Map<String, AnnotatedDomainClass>`: string keys determine the relationship type.
+- `Map<Enum, AnnotatedDomainClass>`: enum keys determine the relationship type.
 
-Trong cả hai trường hợp, kiểu value là một domain class được ánh xạ thành node. Map không lưu các cặp key-value như property của node; nó mô tả những relationship nối node.
+In both cases, the value type is a domain class mapped to a node. The map does not store key-value pairs as node properties; it describes the relationships connecting the node.
 
-## 2. Ánh xạ bằng khóa String
+## 2. Mapping with String Keys
 
-Khai báo một entity `Person` có thể liên kết với một `Person` khác bằng nhiều loại relationship:
+Declare a `Person` entity that can connect to another `Person` through multiple relationship types:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -94,7 +94,7 @@ public class Person {
 }
 ```
 
-Repository dùng trong ví dụ:
+Repository used in the example:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -103,17 +103,17 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Điểm cần chú ý:
+Key points to note:
 
-- `Person` là node entity vì được đánh dấu `@Node`.
-- `relations` là relationship map vì trường được đánh dấu `@Relationship` và value là `Person`.
-- `@Relationship` không khai báo `type`. Relationship type được lấy từ key của từng entry trong map.
-- `direction = OUTGOING` mô tả cạnh đi từ `Person` hiện tại đến `Person` được lưu làm value. Đây cũng là hướng mặc định của Spring Data Neo4j nếu không ghi rõ.
-- `@Id @GeneratedValue` cung cấp định danh persistence cho node; nó không liên quan đến key của map hay tên relationship.
+- `Person` is a node entity because it is annotated with `@Node`.
+- `relations` is a relationship map because the field is annotated with `@Relationship` and the value type is `Person`.
+- `@Relationship` does not declare `type`. The relationship type is taken from the key of each entry in the map.
+- `direction = OUTGOING` describes an edge going from the current `Person` to the `Person` stored as the value. This is also Spring Data Neo4j's default direction if omitted.
+- `@Id @GeneratedValue` provides the persistence identifier for the node; it is unrelated to the map key or relationship name.
 
-Không khai báo `@Relationship(type = "RELATED")` cho dynamic map. Nếu gán một type cố định vào annotation, cấu hình đó mâu thuẫn với mục đích lấy type từ key. Có thể cấu hình `direction`, còn relationship type phải do map quyết định.
+Do not declare `@Relationship(type = "RELATED")` on a dynamic map. Assigning a fixed `type` to the annotation conflicts with deriving the type from the key. You can configure `direction`, while the relationship type must be determined by the map.
 
-### Tạo dữ liệu bằng map
+### Creating Data with the Map
 
 ```java
 Person an = new Person("An");
@@ -126,9 +126,9 @@ an.addRelation("MENTORS", chi);
 Person saved = personRepository.save(an);
 ```
 
-Khi lưu entity gốc qua repository, Spring Data Neo4j sử dụng map để tạo các relationship có type tương ứng. Nếu các node đích chưa được lưu và có định danh phù hợp cho trạng thái mới, chúng cũng nằm trong graph được lưu theo quy tắc mapping của framework.
+When saving the root entity through the repository, Spring Data Neo4j uses the map to create relationships with the corresponding types. If the target nodes have not yet been saved and have identifiers matching a new state, they are also included in the persisted graph according to the framework's mapping rules.
 
-Đồ thị tương ứng về mặt ý nghĩa:
+Conceptually, the corresponding graph looks like this:
 
 ```mermaid
 flowchart LR
@@ -136,7 +136,7 @@ flowchart LR
     A -->|MENTORS| C[Person: Chi]
 ```
 
-Ví dụ Cypher tương đương để hình dung cấu trúc đồ thị:
+Equivalent Cypher example to visualize the graph structure:
 
 ```cypher
 CREATE (an:Person {name: 'An'})
@@ -146,11 +146,11 @@ CREATE (an)-[:FOLLOWS]->(binh)
 CREATE (an)-[:MENTORS]->(chi);
 ```
 
-Đây là hình dạng dữ liệu mà map mô tả; câu Cypher cụ thể do Spring Data Neo4j phát ra có thể khác tùy trạng thái entity và phiên bản framework.
+This is the shape of the data described by the map; the exact Cypher query emitted by Spring Data Neo4j may vary depending on entity state and framework version.
 
-## 3. Ánh xạ bằng khóa enum
+## 3. Mapping with Enum Keys
 
-Nếu ứng dụng chỉ cho phép một tập relationship type đã biết, enum giúp giới hạn giá trị khóa ngay trong mã nguồn. Điều này giảm lỗi chính tả và làm rõ các loại liên kết hợp lệ.
+If the application only allows a known set of relationship types, an enum restricts key values directly in source code. This reduces typos and makes valid link types explicit.
 
 ```java
 public enum PersonRelationType {
@@ -160,7 +160,7 @@ public enum PersonRelationType {
 }
 ```
 
-Entity sử dụng enum làm khóa:
+Entity using the enum as the key:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Relationship;
@@ -168,36 +168,36 @@ import org.springframework.data.neo4j.core.schema.Relationship;
 import java.util.EnumMap;
 import java.util.Map;
 
-// Đặt các trường này bên trong node entity Person.
+// Place these fields inside the Person node entity.
 @Relationship(direction = Relationship.Direction.OUTGOING)
 private Map<PersonRelationType, Person> relations =
     new EnumMap<>(PersonRelationType.class);
 ```
 
-Thêm liên kết:
+Adding links:
 
 ```java
 person.getRelations().put(PersonRelationType.FOLLOWS, followedPerson);
 person.getRelations().put(PersonRelationType.MENTORS, menteeOrMentor);
 ```
 
-`EnumMap` là lựa chọn phù hợp khi toàn bộ khóa thuộc một enum: map chỉ nhận các hằng số của enum đó và không chấp nhận khóa `null`. Spring Data Neo4j hỗ trợ enum làm khóa dynamic relationship map. Hãy xem tên hằng enum là một phần của quy ước schema; đổi tên hằng có thể làm thay đổi loại relationship được ánh xạ, vì vậy cần phối hợp thay đổi mã với migration dữ liệu nếu graph đã tồn tại.
+`EnumMap` is a suitable choice when all keys belong to one enum: the map only accepts constants of that enum and rejects `null` keys. Spring Data Neo4j supports enums as dynamic relationship map keys. Treat enum constant names as part of your schema convention; renaming a constant can change the mapped relationship type, so code changes must be coordinated with data migration if a graph already exists.
 
-### Chọn String hay enum?
+### Choosing String or Enum?
 
-| Tiêu chí | `Map<String, Person>` | `Map<PersonRelationType, Person>` |
+| Criterion | `Map<String, Person>` | `Map<PersonRelationType, Person>` |
 |---|---|---|
-| Tập relationship type | Có thể thay đổi theo cấu hình hoặc dữ liệu đầu vào | Được giới hạn bởi các enum constant |
-| Kiểm tra hợp lệ | Ứng dụng phải xác thực chuỗi | Compiler giúp giới hạn giá trị khóa |
-| Tính linh hoạt | Cao hơn | Phù hợp với schema có danh sách type đã biết |
-| Rủi ro đổi tên | Thay chuỗi key có thể làm thay đổi type được ghi | Đổi tên enum constant cũng có thể làm thay đổi type |
-| Cách khởi tạo | `HashMap` hoặc implementation phù hợp | Thường dùng `EnumMap` |
+| Set of relationship types | Can vary by configuration or input data | Restricted to enum constants |
+| Validation | Application must validate strings | Compiler helps restrict key values |
+| Flexibility | Higher | Suitable for schemas with a known type list |
+| Renaming risk | Changing a string key changes the written type | Renaming an enum constant can also change the type |
+| Initialization | `HashMap` or an appropriate implementation | Usually `EnumMap` |
 
-Chọn `String` khi các relationship type được quản lý bằng cấu hình hoặc danh sách mở có kiểm soát. Chọn enum khi danh sách type thuộc domain cố định và cần compiler hỗ trợ kiểm tra.
+Choose `String` when relationship types are managed via configuration or a controlled open list. Choose an enum when the type list belongs to a fixed domain and you want compile-time checking.
 
-## 4. Đọc và kiểm tra dynamic relationships bằng Cypher
+## 4. Reading and Inspecting Dynamic Relationships with Cypher
 
-Khi cần kiểm tra các loại relationship thực tế của một node, có thể dùng `type(r)`:
+When you need to inspect the actual relationship types of a node, you can use `type(r)`:
 
 ```cypher
 MATCH (p:Person {name: $name})-[r]->(target:Person)
@@ -206,79 +206,79 @@ RETURN type(r) AS relationshipType,
 ORDER BY relationshipType;
 ```
 
-Kết quả cho biết mỗi relationship type và node đích. Đây cũng là cách kiểm tra các key mà dynamic map cần biểu diễn sau khi đọc graph.
+The result shows each relationship type and target node. This is also a way to check the keys that the dynamic map should represent after reading the graph.
 
-Muốn xem riêng một loại quan hệ đã biết:
+To inspect a single known relationship type:
 
 ```cypher
 MATCH (p:Person {name: $name})-[:FOLLOWS]->(target:Person)
 RETURN target;
 ```
 
-Hoặc kiểm tra toàn bộ relationship outgoing của node:
+Or inspect all outgoing relationships of the node:
 
 ```cypher
 MATCH (p:Person {name: $name})-[r]->(target)
 RETURN p, r, target;
 ```
 
-Nếu truy vấn tùy chỉnh được khai báo qua `@Query`, cần trả về đủ node và relationship mà kiểu entity cần ánh xạ. Nếu chỉ trả về một scalar như `type(r)` hoặc `target.name`, hãy khai báo kiểu trả về là projection/DTO phù hợp thay vì kỳ vọng framework dựng đầy đủ dynamic map từ một cột scalar.
+If a custom query is declared via `@Query`, it must return enough nodes and relationships for the target entity type to map. If you only return scalars like `type(r)` or `target.name`, declare an appropriate projection/DTO return type rather than expecting the framework to construct a full dynamic map from a scalar column.
 
-## 5. Hướng relationship và ý nghĩa của map
+## 5. Relationship Direction and Map Semantics
 
-Mặc định, relationship trong Spring Data Neo4j là `OUTGOING`. Khi khai báo:
+By default, relationships in Spring Data Neo4j are `OUTGOING`. When declared as:
 
 ```java
 @Relationship(direction = Relationship.Direction.OUTGOING)
 private Map<String, Person> relations;
 ```
 
-map thuộc về node nguồn. Mỗi entry mô tả một cạnh đi từ node đang chứa map đến node value.
+the map belongs to the source node. Each entry describes an edge pointing from the node holding the map to the value node.
 
-Nếu dùng `INCOMING`:
+If using `INCOMING`:
 
 ```java
 @Relationship(direction = Relationship.Direction.INCOMING)
 private Map<String, Person> incomingRelations;
 ```
 
-map mô tả các cạnh đi từ node value vào node hiện tại. Ví dụ, nếu `An` có cạnh `(An)-[:FOLLOWS]->(Bình)`, thì ở góc nhìn của `Bình`, đó là một relationship incoming từ `An`.
+the map describes edges pointing from the value node into the current node. For example, if `An` has the edge `(An)-[:FOLLOWS]->(Bình)`, then from `Bình`'s perspective, that is an incoming relationship from `An`.
 
-Không nên khai báo cùng một quan hệ động ở cả hai đầu node chỉ vì muốn truy cập thuận tiện. Spring Data Neo4j phân tích graph được mô hình hóa để tạo truy vấn; các mapping hai chiều hoặc tự tham chiếu có thể mở rộng phạm vi graph cần tải. Hãy xác định aggregate root và hướng sở hữu quan hệ theo use case, sau đó dùng projection hoặc truy vấn chuyên biệt nếu chỉ cần một phần dữ liệu.
+Avoid declaring the same dynamic relationship on both ends just for convenient access. Spring Data Neo4j analyzes the modeled graph to generate queries; bidirectional or self-referential mappings can expand the graph scope that gets loaded. Identify the aggregate root and relationship ownership direction by use case, then use projections or dedicated queries when only part of the data is needed.
 
-## 6. Giới hạn của Map dynamic relationships
+## 6. Limitations of Dynamic Relationship Maps
 
-Dynamic relationship map có hình dạng được tài liệu Spring Data Neo4j mô tả là `Map<String, AnnotatedDomainClass>` hoặc `Map<Enum, AnnotatedDomainClass>`. Điều đó dẫn đến một số giới hạn thiết kế:
+A dynamic relationship map has the shape described in Spring Data Neo4j documentation as `Map<String, AnnotatedDomainClass>` or `Map<Enum, AnnotatedDomainClass>`. That leads to several design constraints:
 
-1. **Value là một domain class đích đã biết.** Map key thay đổi relationship type; nó không làm kiểu node đích trở thành động.
-2. **Một key chỉ xuất hiện một lần trong Map.** Vì vậy, map không thể biểu diễn nhiều target node riêng biệt dưới cùng một relationship type bằng nhiều entry trùng key.
-3. **Không dùng map này để lưu property tùy ý.** `Map<String, Object>` không phải dynamic relationship map vì value không phải node entity.
-4. **Không cấu hình type cố định trên `@Relationship`.** Key đã là nguồn cung cấp relationship type.
-5. **Cần kiểm soát số lượng loại quan hệ.** Một map chứa nhiều type không có giới hạn nghiệp vụ có thể khiến mô hình khó đọc, truy vấn khó dự đoán và dữ liệu khó quản trị.
+1. **The value is a known target domain class.** The map key varies the relationship type; it does not make the target node type dynamic.
+2. **A key can appear only once in a Map.** Therefore, a map cannot represent multiple distinct target nodes under the same relationship type using duplicate-key entries.
+3. **Do not use this map to store arbitrary properties.** `Map<String, Object>` is not a dynamic relationship map because its values are not node entities.
+4. **Do not configure a fixed type on `@Relationship`.** The key already supplies the relationship type.
+5. **Control the number of relationship types.** A map holding many unconstrained types can make the model hard to read, queries unpredictable, and data difficult to govern.
 
-Nếu cần nhiều node đích cùng một relationship type, dùng collection với type cố định:
+If you need multiple target nodes under the same relationship type, use a collection with a fixed type:
 
 ```java
 @Relationship(type = "FOLLOWS", direction = Relationship.Direction.OUTGOING)
 private Set<Person> following = new HashSet<>();
 ```
 
-Nếu cần nhiều loại relationship và mỗi loại có nhiều node đích, hãy cân nhắc nhiều trường relationship tĩnh, một mô hình node trung gian hoặc một thiết kế domain khác có thể truy vấn và quản lý rõ ràng. Không tự giả định `Map<String, Set<Person>>` hoặc `Map<String, List<Person>>` được hỗ trợ như dynamic relationship map; dạng được tài liệu mô tả là map từ key String/enum đến một domain class.
+If you need multiple relationship types and each type has multiple target nodes, consider multiple static relationship fields, an intermediate node model, or another domain design that can be queried and managed clearly. Do not assume `Map<String, Set<Person>>` or `Map<String, List<Person>>` is supported as a dynamic relationship map; the documented form maps a String/enum key to a single domain class.
 
-### Dynamic relationship map khác Map property
+### Dynamic Relationship Maps vs. Property Maps
 
-Không nhầm hai kiểu Map sau:
+Do not confuse these two Map types:
 
-| Mục đích | Khai báo minh họa | Ý nghĩa |
+| Purpose | Illustrative Declaration | Meaning |
 |---|---|---|
-| Dynamic relationships | `@Relationship Map<String, Person> relations` | Key là relationship type, value là node đích |
-| Composite properties | `@CompositeProperty Map<String, Object> attributes` | Key/value được ánh xạ thành các property của node theo quy tắc composite mapping |
+| Dynamic relationships | `@Relationship Map<String, Person> relations` | Key is the relationship type, value is the target node |
+| Composite properties | `@CompositeProperty Map<String, Object> attributes` | Keys/values are mapped to node properties according to composite mapping rules |
 
-Một map có value là `Person` entity không được lưu như property map; một map chứa các giá trị đơn không tự tạo relationship. Annotation và kiểu value quyết định cách Spring Data Neo4j ánh xạ.
+A map whose values are `Person` entities is not stored as a property map; a map containing simple values does not automatically create relationships. The annotation and value type determine how Spring Data Neo4j maps the field.
 
-## 7. Relationship có thuộc tính riêng thì sao?
+## 7. What About Relationships with Their Own Properties?
 
-Dynamic relationship map ở trên biểu diễn loại cạnh và node đích. Nếu mỗi cạnh còn có property như `since`, `score`, `role` hoặc `createdAt`, cần mô hình hóa relationship properties bằng `@RelationshipProperties` và `@TargetNode`:
+The dynamic relationship map above represents edge types and target nodes. If each edge also carries properties such as `since`, `score`, `role`, or `createdAt`, you need to model relationship properties with `@RelationshipProperties` and `@TargetNode`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -300,52 +300,52 @@ public class FollowDetails {
 }
 ```
 
-Và trên node sở hữu quan hệ:
+And on the node owning the relationship:
 
 ```java
 @Relationship(type = "FOLLOWS", direction = Relationship.Direction.OUTGOING)
 private Set<FollowDetails> follows = new HashSet<>();
 ```
 
-Đây là mapping cho relationship type được khai báo cụ thể. Khi cần property riêng cho từng cạnh, không nên cố nhét đối tượng `FollowDetails` vào `Map<String, Person>` vì value của dynamic map là domain class đích, còn relationship properties có cấu trúc và annotation riêng. Nếu type vừa động vừa có nhiều property, hãy cân nhắc dùng Cypher/Neo4jClient cho thao tác chuyên biệt hoặc mô hình hóa loại liên kết thành node nghiệp vụ.
+This is mapping for a specifically declared relationship type. When per-edge properties are needed, do not try to force `FollowDetails` objects into a `Map<String, Person>`, because a dynamic map's value is the target domain class whereas relationship properties have their own structure and annotations. If both the type is dynamic and edges carry many properties, consider using Cypher/`Neo4jClient` for dedicated operations or modeling the link type as a business node.
 
-## 8. Quy tắc an toàn và bảo trì schema
+## 8. Safety and Schema Maintenance Rules
 
-- **Dùng danh sách cho phép với String key.** Không lấy trực tiếp chuỗi tùy ý từ request, message hoặc người dùng rồi dùng làm relationship type.
-- **Chuẩn hóa tên type.** Dùng tên ổn định, dễ đọc như `FOLLOWS`, `MENTORS`, `BLOCKS`; tránh khoảng trắng và ký tự không cần thiết.
-- **Giữ enum ổn định.** Nếu đổi tên enum constant, kiểm tra các relationship type hiện có và chuẩn bị migration tương ứng.
-- **Xác định hướng cạnh.** Ghi rõ `OUTGOING` hoặc `INCOMING` nếu hướng đó quan trọng với domain.
-- **Kiểm soát graph được tải.** Tránh mô hình hóa mọi relationship ở cả hai phía nếu use case chỉ cần một hướng; cân nhắc projection cho truy vấn đọc.
-- **Kiểm tra schema sau khi ghi.** Dùng `type(r)` để xác nhận key map trở thành đúng relationship type.
-- **Dùng đúng collection cho cardinality.** Map dynamic phù hợp với một target cho mỗi type key; collection relationship tĩnh phù hợp với nhiều target cùng một type.
-- **Quản lý thay đổi type như thay đổi schema.** Đổi key String hoặc enum có thể tạo một loại relationship khác; nếu muốn đổi tên type trong graph, cần cập nhật dữ liệu hiện có.
+- **Use an allow-list for String keys.** Never take arbitrary strings directly from requests, messages, or users and use them as relationship types.
+- **Standardize type names.** Use stable, readable names like `FOLLOWS`, `MENTORS`, `BLOCKS`; avoid whitespace and unnecessary characters.
+- **Keep enums stable.** If renaming an enum constant, check existing relationship types and prepare an appropriate migration.
+- **Specify edge direction.** Explicitly state `OUTGOING` or `INCOMING` when direction matters to the domain.
+- **Control the loaded graph.** Avoid modeling every relationship on both sides if the use case only needs one direction; consider projections for read queries.
+- **Verify the schema after writing.** Use `type(r)` to confirm map keys become the expected relationship types.
+- **Use the right collection for cardinality.** Dynamic maps suit one target per type key; static relationship collections suit multiple targets under one type.
+- **Manage type changes as schema changes.** Changing a String or enum key can create a different relationship type; to rename a type in the graph, update existing data as well.
 
-## 9. Các lỗi thường gặp
+## 9. Common Errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Map không được ánh xạ thành relationship | Value không phải domain class được quản lý hoặc thiếu `@Relationship` | Dùng `Map<String, NodeEntity>`/`Map<Enum, NodeEntity>` và khai báo `@Relationship` |
-| Mọi cạnh đều có cùng type cố định | Khai báo `type` trong `@Relationship` trên dynamic map | Bỏ `type`; để key của map quyết định relationship type |
-| Không thấy relationship khi đọc | Hướng `INCOMING`/`OUTGOING` không khớp với graph | Kiểm tra chiều cạnh bằng Cypher và sửa `direction` |
-| Mất một target khi thêm cùng type lần nữa | Map chỉ có một entry cho mỗi key | Dùng collection với type cố định hoặc mô hình hóa node trung gian |
-| Có relationship type sai hoặc phát sinh ngoài ý muốn | String key lấy từ dữ liệu không được xác thực | Dùng allow-list hoặc enum cho tập type hợp lệ |
-| Đổi enum khiến mapping không khớp dữ liệu cũ | Tên constant thay đổi nhưng relationship type trong graph chưa được migration | Giữ tên constant ổn định hoặc thực hiện migration có kiểm soát |
-| Truy vấn đọc kéo quá nhiều node | Dynamic relationship được ánh xạ qua graph tự tham chiếu hoặc mapping hai chiều | Thu hẹp mapping, dùng projection và truy vấn chỉ lấy phần graph cần thiết |
-| Dùng `Map<String, Object>` nhưng mong có relationship | Nhầm dynamic relationship map với map property | Dùng value là node entity cho relationship; dùng `@CompositeProperty` cho composite property |
+| Map is not mapped as relationships | Value is not a managed domain class or `@Relationship` is missing | Use `Map<String, NodeEntity>`/`Map<Enum, NodeEntity>` and declare `@Relationship` |
+| Every edge gets the same fixed type | `type` was declared in `@Relationship` on the dynamic map | Remove `type`; let the map key determine the relationship type |
+| Relationships missing on read | `INCOMING`/`OUTGOING` direction does not match the graph | Check edge direction with Cypher and fix `direction` |
+| Previous target lost when adding the same type again | Map holds only one entry per key | Use a collection with a fixed type or model an intermediate node |
+| Wrong or unexpected relationship types appear | String key comes from unvalidated input | Use an allow-list or enum for valid types |
+| Enum change breaks matching with old data | Constant name changed without migrating graph relationship types | Keep constant names stable or run a controlled migration |
+| Read queries pull in too many nodes | Dynamic relationship mapped over a self-referential graph or bidirectional mapping | Narrow the mapping, use projections, and query only the needed subgraph |
+| Using `Map<String, Object>` expecting relationships | Confusing a dynamic relationship map with a property map | Use node entity values for relationships; use `@CompositeProperty` for composite properties |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Trong `Map<String, Person> relations`, phần nào quyết định relationship type được ghi vào Neo4j?
-2. Vì sao không khai báo `@Relationship(type = "RELATED")` cho một dynamic relationship map?
-3. Khác biệt giữa `Map<String, Person>` và `Map<PersonRelationType, Person>` là gì?
-4. Nếu cần nối một người với nhiều người khác bằng cùng type `FOLLOWS`, nên dùng dynamic map hay collection relationship tĩnh?
-5. `direction = INCOMING` thay đổi cách diễn giải map như thế nào?
-6. Vì sao `Map<String, Object>` không tương đương với dynamic relationship map?
-7. Nếu mỗi relationship cần property `since`, nên cân nhắc mapping nào?
+1. In `Map<String, Person> relations`, what determines the relationship type written to Neo4j?
+2. Why should you not declare `@Relationship(type = "RELATED")` on a dynamic relationship map?
+3. What is the difference between `Map<String, Person>` and `Map<PersonRelationType, Person>`?
+4. If you need to connect one person to multiple other people using the same `FOLLOWS` type, should you use a dynamic map or a static relationship collection?
+5. How does `direction = INCOMING` change the interpretation of the map?
+6. Why is `Map<String, Object>` not equivalent to a dynamic relationship map?
+7. If each relationship needs a `since` property, which mapping should you consider?
 
-Dynamic relationship map hữu ích khi một node cần nhiều loại relationship đến cùng một kiểu entity đích và tập type được quyết định trong lúc chạy. Khóa `String` đem lại sự linh hoạt; khóa enum giúp giới hạn schema bằng mã nguồn. Trong Spring Data Neo4j, hãy để map key xác định relationship type, value giữ node đích, và chọn hướng cùng cardinality theo đúng mô hình nghiệp vụ.
+Dynamic relationship maps are useful when a node needs multiple relationship types to the same target entity type and the set of types is determined at runtime. `String` keys provide flexibility; `enum` keys help constrain the schema in source code. In Spring Data Neo4j, let the map key determine the relationship type, keep the target node as the value, and choose direction and cardinality to match your domain model.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Metadata-based Mapping: Connecting nodes with `@Relationship`](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)
 - [Spring Data Neo4j — `@Relationship` API](https://docs.spring.io/spring-data/neo4j/docs/current/api/org/springframework/data/neo4j/core/schema/Relationship.html)

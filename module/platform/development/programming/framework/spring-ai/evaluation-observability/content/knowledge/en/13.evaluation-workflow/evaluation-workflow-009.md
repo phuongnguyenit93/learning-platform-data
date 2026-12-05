@@ -1,68 +1,68 @@
-# Giữ khả năng truy ngược báo cáo đến từng đầu vào và bằng chứng
+# Preserving Report Traceability Back to Every Input and Piece of Evidence
 
-Một báo cáo đánh giá Spring AI cho biết tỷ lệ factual correctness giảm từ 98% xuống 91%. Con số này báo động, nhưng đội phát triển vẫn chưa biết phải mở dữ liệu nào để tìm nguyên nhân. Họ cần lần ngược từ chỉ số trong báo cáo đến các case tạo nên mẫu số, từng attempt, câu hỏi đầu vào, prompt thực tế, tài liệu RAG đã truy xuất, context gửi vào model, câu trả lời, tool events, verdict của evaluator và trace kỹ thuật.
+A Spring AI evaluation report shows that factual correctness dropped from 98% to 91%. That number is alarming, yet the engineering team still does not know which data to open to find the root cause. They need to trace backward from the report metric to the cases forming its denominator, each attempt, the input question, the effective prompt, the retrieved RAG documents, the context sent to the model, the answer, tool events, evaluator verdicts, and technical traces.
 
-Nếu báo cáo chỉ lưu một con số và vài dòng nhận xét, việc điều tra sẽ phải chạy lại ứng dụng hoặc phỏng đoán. Chạy lại có thể cho answer khác vì model có tính xác suất, corpus đã thay đổi hoặc provider đã cập nhật model alias. Bằng chứng lúc sự cố xảy ra có thể đã mất.
+If a report only stores a single number and a few lines of commentary, investigation forces the team to re-run the app or guess. Re-running may produce a different answer due to model stochasticity, corpus updates, or provider model alias changes. The evidence from when the issue occurred may already be gone.
 
-**Data provenance và evidence lineage** giải quyết vấn đề này bằng cách lưu nguồn gốc, phiên bản, quan hệ và tính toàn vẹn của dữ liệu tạo nên một kết quả đánh giá. Mỗi kết luận trong báo cáo phải dẫn được tới các bản ghi và artifact đã tạo ra nó; mỗi artifact quan trọng phải cho biết nó đến từ đâu, thuộc run/attempt nào, được tạo khi nào và có thể kiểm chứng ra sao.
+**Data provenance and evidence lineage** solve this by recording the origin, versions, relationships, and integrity of the data producing an evaluation result. Every conclusion in a report must link back to the records and artifacts that produced it; every key artifact must state where it came from, which run/attempt it belongs to, when it was created, and how it can be verified.
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, khả năng truy ngược giúp nhóm giải thích vì sao relevance, fact checking, RAG hoặc tool calling đạt hay không đạt; đối chiếu prompt/model/pipeline; và nối quality verdict với metrics, traces, token, chi phí và độ trễ. Mục tiêu là tạo một chuỗi bằng chứng có thể kiểm tra, có kiểm soát truy cập và đủ bền vững cho việc audit.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, traceability helps teams explain why relevance, fact checking, RAG, or tool calling passed or failed; compare prompts/models/pipelines; and connect quality verdicts with metrics, traces, tokens, cost, and latency. The goal is creating an inspectable, access-controlled evidence chain durable enough for auditing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt provenance, lineage, evidence, trace và report artifact.
-2. Thiết kế chuỗi truy ngược từ summary metric tới case, attempt và đầu vào thực tế.
-3. Xác định các input/version cần lưu cho dataset, prompt, model, RAG, tool, evaluator và report builder.
-4. Phân biệt template prompt với prompt/context thực tế đã gửi tới model.
-5. Lưu retrieval results, effective context, tool events, answer và evaluator evidence bằng định danh ổn định.
-6. Dùng manifest bất biến, content digest và schema version để kiểm tra tính toàn vẹn.
-7. Nối evidence với Spring AI observations/traces mà không giả định mọi trace luôn tồn tại.
-8. Thiết kế report drill-down và liên kết bằng chứng cho từng verdict.
-9. Xử lý dữ liệu thiếu, redaction, quyền truy cập và thời hạn lưu trữ.
-10. Đánh giá mức độ tái lập thực tế khi provider/model hoặc dữ liệu bên ngoài thay đổi.
-11. Xây mô hình provenance bằng Java, JSON và JUnit.
-12. Tạo quy trình điều tra một regression từ báo cáo đến nguyên nhân đã được xác minh.
+1. Distinguish provenance, lineage, evidence, traces, and report artifacts.
+2. Design a traceability chain from summary metrics down to cases, attempts, and actual inputs.
+3. Identify the inputs and versions to record for datasets, prompts, models, RAG, tools, evaluators, and report builders.
+4. Distinguish a prompt template from the effective prompt/context actually sent to the model.
+5. Store retrieval results, effective context, tool events, answers, and evaluator evidence under stable identifiers.
+6. Use immutable manifests, content digests, and schema versions to verify integrity.
+7. Connect evidence with Spring AI observations/traces without assuming every trace always exists.
+8. Design report drill-downs and evidence links for every verdict.
+9. Handle missing data, redaction, access controls, and retention periods.
+10. Assess practical reproducibility limits when external providers/models or dynamic data change.
+11. Model provenance using Java, JSON, and JUnit.
+12. Build a workflow to investigate a regression from report metrics to a verified root cause.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-Những từ dưới đây liên quan chặt chẽ nhưng không thay thế nhau.
+The terms below are closely related but not interchangeable.
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Provenance** | Dữ liệu này đến từ đâu, ai/tác vụ nào tạo ra? | Answer được sinh bởi model nào, từ input nào? |
-| **Lineage** | Các dữ liệu/artifact liên kết và biến đổi qua những bước nào? | Dataset → retrieval → context → answer → verdict |
-| **Evidence** | Bằng chứng cụ thể hỗ trợ hoặc bác bỏ một kết luận là gì? | Document ID, answer ref, tool result, reference fact |
-| **Trace** | Request đi qua các thành phần và thời gian ra sao? | ChatClient → VectorStore → ChatModel → tool |
-| **Manifest** | Một run được cấu hình bằng những phiên bản/tham số nào? | Dataset digest, prompt version, model, rubric |
-| **Report artifact** | Báo cáo được tạo từ dữ liệu và quy tắc nào? | summary.json, failures.jsonl, report.md |
+| **Provenance** | Where did this data come from, and who/what created it? | Which model generated the answer, from which input? |
+| **Lineage** | Through which steps did data/artifacts link and transform? | Dataset → retrieval → context → answer → verdict |
+| **Evidence** | What concrete proof supports or refutes a conclusion? | Document ID, answer ref, tool result, reference fact |
+| **Trace** | How did the request traverse components and how long did each take? | ChatClient → VectorStore → ChatModel → tool |
+| **Manifest** | With which versions/parameters was a run configured? | Dataset digest, prompt version, model, rubric |
+| **Report artifact** | From which data and rules was the report generated? | `summary.json`, `failures.jsonl`, `report.md` |
 
-Một trace kỹ thuật không tự chứng minh answer đúng. Một document ID được lưu không tự chứng minh model đã nhận nội dung tài liệu đó. Một verdict PASS không đủ audit nếu thiếu rubric, judge version và evidence refs.
+A technical trace does not prove an answer is accurate. A saved document ID does not prove the model received that document's content. A PASS verdict is insufficient for auditing without rubric, judge version, and evidence refs.
 
-### 2.1. Tư duy truy ngược
+### 2.1. Traceability Mindset
 
-Bắt đầu từ câu hỏi của reviewer:
+Start from a reviewer's question:
 
-> Tại sao case POLICY-017 bị factual correctness FAIL trong run candidate-v5?
+> Why did case POLICY-017 fail factual correctness in run candidate-v5?
 
-Một chuỗi truy ngược có thể là:
+A traceability chain can look like:
 
 1. Report metric → case outcome POLICY-017.
 2. Case outcome → accepted attempt ID.
-3. Attempt → input snapshot và prompt/context refs.
+3. Attempt → input snapshot and prompt/context refs.
 4. Generation → model/provider, parameters, actual answer.
 5. RAG → retrieved document IDs, ranking, effective context.
-6. Reference → policy source và ngày hiệu lực.
+6. Reference → policy source and effective date.
 7. Evaluator → rubric, judge, verdict, feedback.
-8. Trace → thời gian retrieval/model và lỗi runtime liên quan.
-9. Report builder → quy tắc aggregate và phiên bản tạo báo cáo.
+8. Trace → retrieval/model timings and related runtime errors.
+9. Report builder → aggregation rules and report generation version.
 
-Nếu một mắt xích không có dữ liệu, report phải chỉ ra rõ evidence nào thiếu. Không được tự suy ra nội dung đã không được capture.
+If any link lacks data, the report must explicitly state which evidence is missing. Never infer content that was never captured.
 
-## 3. Mô hình lineage từ dataset tới báo cáo
+## 3. Lineage Model from Dataset to Report
 
-Một evaluation result không xuất hiện từ một lời gọi model duy nhất. Nó là sản phẩm của nhiều nguồn dữ liệu và bước xử lý.
+An evaluation result does not emerge from a single model call. It is the product of many data sources and processing steps.
 
 ~~~mermaid
 flowchart TD
@@ -84,66 +84,66 @@ flowchart TD
     M --> L
 ~~~
 
-Sơ đồ mô tả quan hệ logic; pipeline cụ thể có thể có nhiều model calls, nhiều tool rounds, query rewriting, reranking hoặc nhiều evaluator. Lineage nên phản ánh **các sự kiện thực tế** của attempt, không ép mọi run vào một đồ thị cố định chỉ có một model call.
+The diagram shows logical relationships; a specific pipeline may involve multiple model calls, multiple tool rounds, query rewriting, reranking, or multiple evaluators. Lineage should reflect the **actual events** of an attempt rather than forcing every run into a fixed single-call graph.
 
-### 3.1. Một nguyên tắc thiết kế
+### 3.1. A Core Design Principle
 
-Mỗi artifact quan trọng có:
+Every key artifact should carry:
 
-- Một định danh ổn định.
-- Loại dữ liệu và schema version.
-- Nguồn tạo ra và thời điểm.
-- Quan hệ parent/child hoặc input/output.
-- Run, case và attempt liên quan.
-- Content digest nếu cần kiểm tra integrity.
-- Quyền truy cập và retention policy.
-- Trạng thái capture: available, redacted, sampled, expired, unavailable hoặc not applicable.
+- A stable identifier.
+- Data type and schema version.
+- Generating source and timestamp.
+- Parent/child or input/output relationships.
+- Linked run, case, and attempt.
+- Content digest if integrity verification is needed.
+- Access controls and retention policy.
+- Capture status: `available`, `redacted`, `sampled`, `expired`, `unavailable`, or `not applicable`.
 
-### 3.2. Hai hướng điều hướng
+### 3.2. Two Navigation Directions
 
-**Forward lineage:** từ dataset/input đi tới retrieval, answer, verdict và report.
+**Forward lineage:** from dataset/input through retrieval, answer, verdict, and report.
 
-**Backward lineage:** từ metric/report đi ngược tới các case, attempt và evidence nguồn.
+**Backward lineage:** from metric/report backward to underlying cases, attempts, and source evidence.
 
-Một hệ thống điều tra tốt hỗ trợ cả hai hướng. Forward lineage giúp hiểu tác động khi thay corpus/prompt; backward lineage giúp giải thích một con số hoặc lỗi cụ thể.
+A strong investigation system supports both directions. Forward lineage clarifies the impact of corpus/prompt changes; backward lineage explains a specific number or failure.
 
-## 4. Định danh và khóa liên kết
+## 4. Identifiers and Linking Keys
 
-Không dùng tên file hoặc thứ tự dòng làm định danh chính. Những giá trị này có thể đổi khi artifact được di chuyển hoặc report được xuất lại.
+Never use filenames or row positions as primary identifiers. Those can shift when artifacts move or reports are re-exported.
 
-| ID | Phạm vi | Ví dụ |
+| ID | Scope | Example |
 | --- | --- | --- |
-| runId | Một logical evaluation run | support-eval-v5 |
-| caseId | Một tình huống trong dataset | POLICY-017 |
-| attemptId | Một lần thực thi case | POLICY-017-attempt-2 |
-| modelCallId | Một model invocation | model-call-8f31 |
-| toolCallId | Một lần gọi tool | tool-call-a42c |
-| artifactId | Một input/output/evidence artifact | artifact-answer-991 |
-| evaluationId | Một lần chấm | eval-judge-v2-781 |
-| metricVerdictId | Một verdict của metric | verdict-factual-17 |
-| traceId / spanId | Telemetry correlation | ID do tracing system cấp |
-| reportId | Một bản report cụ thể | report-v5-2026-05-18 |
+| `runId` | One logical evaluation run | `support-eval-v5` |
+| `caseId` | One scenario in a dataset | `POLICY-017` |
+| `attemptId` | One execution of a case | `POLICY-017-attempt-2` |
+| `modelCallId` | One model invocation | `model-call-8f31` |
+| `toolCallId` | One tool invocation | `tool-call-a42c` |
+| `artifactId` | One input/output/evidence artifact | `artifact-answer-991` |
+| `evaluationId` | One scoring pass | `eval-judge-v2-781` |
+| `metricVerdictId` | One metric verdict | `verdict-factual-17` |
+| `traceId` / `spanId` | Telemetry correlation | ID issued by tracing system |
+| `reportId` | One specific report | `report-v5-2026-05-18` |
 
-### 4.1. ID cần bất biến trong phạm vi của nó
+### 4.1. IDs Must Be Immutable Within Their Scope
 
-- Retry cùng logical case tạo attemptId mới.
-- Một model call retry tạo call attempt mới hoặc call event mới, nhưng vẫn liên kết về case attempt.
-- Chấm lại bằng judge version mới tạo evaluationId mới.
-- Xuất lại report bằng report builder mới tạo reportId mới.
-- Resume cùng logical run giữ runId, tạo resumeSessionId riêng nếu cần.
-- Thay dataset/prompt/model/pipeline theo hợp đồng đánh giá thường tạo run mới.
+- Retrying the same logical case creates a new `attemptId`.
+- A model call retry creates a new call attempt or call event, still linked to the case attempt.
+- Re-scoring with a new judge version creates a new `evaluationId`.
+- Re-exporting a report with a new report builder creates a new `reportId`.
+- Resuming the same logical run keeps `runId`, creating a separate `resumeSessionId` if needed.
+- Changing dataset/prompt/model/pipeline per the evaluation contract typically creates a new run.
 
-Không tái sử dụng attemptId cho lần chạy mới chỉ vì cùng caseId.
+Never reuse an `attemptId` for a fresh execution simply because `caseId` is the same.
 
-### 4.2. Không dùng trace ID thay case ID
+### 4.2. Never Substitute Trace ID for Case ID
 
-Một case có thể có nhiều traces do retries hoặc evaluator calls; một trace có thể chứa nhiều spans. Trace sampling cũng có thể khiến không có trace. Vì vậy, lưu liên kết attemptId → traceId/spanIds khi thực có, nhưng vẫn giữ định danh nghiệp vụ độc lập.
+One case may have multiple traces due to retries or evaluator calls; one trace can contain many spans. Trace sampling can also omit traces. Therefore, store `attemptId → traceId/spanIds` links when available while keeping business identifiers independent.
 
-## 5. Run manifest: ảnh chụp cấu hình của phép đánh giá
+## 5. Run Manifest: Configuration Snapshot of the Evaluation
 
-Manifest mô tả **đánh giá đã được chạy như thế nào**. Nó cần lưu giá trị đã resolve, không chỉ tên alias hoặc đường dẫn cấu hình có thể thay đổi.
+The manifest describes **how the evaluation was run**. It must store resolved values, not mutable aliases or config paths.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 schemaVersion: evaluation-run-manifest-v1
@@ -202,23 +202,23 @@ report:
   outputSchemaVersion: evaluation-report-v2
 ~~~
 
-Các giá trị minh họa. Đây là schema do hệ thống đánh giá thiết kế, không phải file cấu hình Spring AI bắt buộc.
+Values are illustrative. This is a schema designed by the evaluation system, not a mandatory Spring AI config file.
 
-### 5.1. Manifest cần giá trị đã resolve
+### 5.1. Manifests Need Resolved Values
 
-Nếu manifest chỉ lưu model alias stable, sau vài ngày alias có thể trỏ sang model revision khác. Lưu requested ID và resolved ID nếu provider cung cấp. Nếu không thể pin revision, ghi rõ giới hạn reproducibility.
+If a manifest stores only a `stable` model alias, after a few days that alias may point to a different model revision. Record both requested ID and resolved ID if the provider exposes it. If revisions cannot be pinned, document the reproducibility limitation.
 
-Tương tự, đường dẫn latest-index hoặc current-rubric không đủ. Hãy lưu snapshot/version/digest và reference bất biến có thể truy xuất.
+Likewise, paths like `latest-index` or `current-rubric` are insufficient. Store snapshots/versions/digests and immutable retrievable references.
 
-### 5.2. Phân biệt cấu hình dự kiến với cấu hình thực thi
+### 5.2. Distinguish Intended Config from Executed Config
 
-Manifest mô tả cấu hình run dự kiến. Attempt-level provenance ghi cấu hình và metadata thực tế quan sát được: model response metadata, tool selection, actual retrieval results, retry count và effective context. Nếu runtime/provider tự thay đổi tham số, report cần ghi nhận khác biệt thay vì giả định manifest đã phản ánh hết.
+The manifest describes intended run configuration. Attempt-level provenance records actual observed config and metadata: model response metadata, tool selection, actual retrieval results, retry count, and effective context. If runtime/provider overrides parameters, the report must capture the difference rather than assuming the manifest tells the whole story.
 
-## 6. Theo dấu từng đầu vào của case
+## 6. Tracing Every Case Input
 
-Dataset case có thể chứa nhiều trường, nhưng report không nhất thiết phải lưu raw input trong mọi nơi. Cần giữ đủ thông tin để xác định **input nào đã được dùng**, bằng artifact ref có quyền truy cập.
+A dataset case can contain many fields, yet reports do not need to duplicate raw inputs everywhere. Retain enough metadata to identify **exactly which input was used** via access-controlled artifact refs.
 
-Một input record có thể gồm:
+An input record might contain:
 
 ~~~json
 {
@@ -242,53 +242,53 @@ Một input record có thể gồm:
 }
 ~~~
 
-### 6.1. Ghi input đã chuẩn hóa và input thực sự gửi
+### 6.1. Record Normalized Inputs and Actual Sent Inputs
 
-Có thể có nhiều dạng input:
+Inputs can exist in multiple forms:
 
 - Raw dataset record.
-- Input sau schema validation/normalization.
-- Conversation history sau khi chọn các lượt liên quan.
-- Query sau khi rewrite.
-- Prompt variables sau khi template binding.
-- Prompt/context cuối cùng gửi cho model.
+- Post-schema-validation/normalization input.
+- Conversation history after selecting relevant turns.
+- Query after rewriting.
+- Prompt variables after template binding.
+- Final prompt/context sent to the model.
 
-Nếu các bước này có thể làm thay đổi nội dung, hãy lưu quan hệ derivedFrom và digest/ref cho từng phiên bản cần điều tra.
+Whenever steps can alter content, store `derivedFrom` links and digests/refs for each version needed for investigation.
 
-### 6.2. Không chỉ lưu template prompt
+### 6.2. Do Not Store Only the Prompt Template
 
-Ví dụ template:
+Template example:
 
 ~~~text
-Bạn là trợ lý chính sách.
-Hãy trả lời dựa trên tài liệu sau:
+You are a policy assistant.
+Answer based on the following documents:
 {context}
-Câu hỏi: {question}
+Question: {question}
 ~~~
 
-Template này không cho biết model đã thực sự nhận context nào. Prompt thực tế còn phụ thuộc variables, system/developer instructions, conversation history, advisors, query rewrite và truncation.
+This template does not show which context the model actually received. The effective prompt also depends on variables, system/developer instructions, conversation history, advisors, query rewrites, and truncation.
 
-Để truy ngược generation, cần lưu template version/digest **và** rendered/effective request hoặc các phần cấu thành đủ để tái dựng, theo chính sách bảo vệ dữ liệu. Nếu không được phép lưu raw prompt, lưu secure reference, digest và redacted representation; phải nói rõ rằng digest không thể thay thế nội dung để review ngữ nghĩa.
+To trace generation, store template version/digest **and** the rendered/effective request or sufficient constituent parts to reconstruct it, subject to data protection policy. When raw prompt storage is disallowed, store a secure reference, digest, and redacted representation; explicitly note that a digest cannot replace content for semantic review.
 
-### 6.3. Input lineage của hội thoại nhiều lượt
+### 6.3. Input Lineage for Multi-Turn Conversations
 
-Với memory, ghi các message IDs/lượt được đưa vào context, session/conversation reference đã pseudonymize, memory policy/version và thao tác trim/summarize. Không chỉ ghi session ID rồi giả định toàn bộ history đã được model nhận.
+With memory, record message IDs/turns injected into context, pseudonymized session/conversation references, memory policy/version, and trim/summarization actions. Never record only a session ID and assume the model received the entire history.
 
-## 7. Provenance của prompt assembly và model invocation
+## 7. Provenance of Prompt Assembly and Model Invocations
 
-Một model invocation nên truy được:
+A model invocation should trace back to:
 
-- modelCallId và parent attempt.
+- `modelCallId` and parent attempt.
 - Provider, requested/resolved model ID.
 - Prompt template version/digest.
-- Rendered input hoặc secure reference.
-- Generation parameters thực tế.
-- Tool definitions/schema được cung cấp.
-- Thời điểm gọi, timeout/retry metadata.
-- Response reference, finish reason và usage.
-- Trace/span reference nếu có.
+- Rendered input or secure reference.
+- Actual generation parameters.
+- Provided tool definitions/schemas.
+- Call timestamp, timeout/retry metadata.
+- Response reference, finish reason, and usage.
+- Trace/span reference if available.
 
-### 7.1. Ví dụ model call record
+### 7.1. Example Model Call Record
 
 ~~~json
 {
@@ -319,38 +319,38 @@ Một model invocation nên truy được:
 }
 ~~~
 
-Dữ liệu chỉ minh họa. Nếu provider không trả resolved model revision hoặc usage, lưu NOT_PROVIDED/UNKNOWN thay vì bịa giá trị.
+Data is illustrative only. If the provider does not return resolved model revision or usage, record `NOT_PROVIDED`/`UNKNOWN` instead of fabricating values.
 
-### 7.2. Một case có nhiều model calls
+### 7.2. One Case Can Have Multiple Model Calls
 
-Tool calling thường có vòng lặp:
+Tool calling often loops:
 
-1. Model chọn tool và tạo arguments.
-2. Ứng dụng thực thi tool.
-3. Kết quả tool được đưa lại vào conversation.
-4. Model tạo answer cuối.
+1. Model chooses a tool and generates arguments.
+2. Application executes the tool.
+3. Tool result is fed back into the conversation.
+4. Model generates the final answer.
 
-Mỗi model invocation phải có callSequence/parent relation và artifact refs riêng. Không chỉ lưu request đầu tiên và final answer rồi tuyên bố đã truy vết đầy đủ.
+Each model invocation must have its own `callSequence`/parent link and artifact refs. Never store only the initial request and final answer and claim full traceability.
 
-## 8. RAG provenance: truy được từ câu trả lời tới tài liệu thực sự
+## 8. RAG Provenance: Tracing from Answer Back to Actual Documents
 
-RAG cần nhiều hơn danh sách document IDs. Một report có thể nói retrieval hit@5 PASS nhưng không thể giải thích nếu không biết query, filters, thứ tự kết quả và context cuối.
+RAG needs more than a list of document IDs. A report claiming `retrieval hit@5 PASS` cannot explain failures without knowing the query, filters, result ordering, and final context.
 
-### 8.1. Retrieval event
+### 8.1. Retrieval Event
 
-Một retrieval record nên lưu:
+A retrieval record should store:
 
-- Query thực tế đã gửi tới retriever (hoặc secure ref).
-- Query rewrite/version nếu có.
+- Actual query sent to the retriever (or secure ref).
+- Query rewrite/version if applicable.
 - VectorStore/index/corpus snapshot.
 - Embedding model/version.
-- Filters, tenant/scope và top-k.
-- Danh sách retrieved IDs theo thứ tự.
-- Score/rank nếu API cung cấp.
-- Chunk ID, document version và source metadata.
-- Latency, error và trace span ref.
+- Filters, tenant/scope, and top-k.
+- Ordered list of retrieved IDs.
+- Scores/ranks if provided by the API.
+- Chunk ID, document version, and source metadata.
+- Latency, errors, and trace span ref.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -385,19 +385,19 @@ Ví dụ:
 }
 ~~~
 
-Score và filter fields là ví dụ; không phải mọi VectorStore đều trả cùng metadata.
+Score and filter fields are illustrative; not every VectorStore returns identical metadata.
 
-### 8.2. Retrieved documents khác effective context
+### 8.2. Retrieved Documents Differ from Effective Context
 
-Pipeline có thể rerank, filter, deduplicate, compress, summarize, cắt token hoặc ghép context theo cửa sổ. Vì thế cần phân biệt:
+Pipelines may rerank, filter, deduplicate, compress, summarize, truncate by token budget, or assemble context windows. Distinguish:
 
-1. **Retrieved set:** các tài liệu/chunk retriever trả về.
-2. **Selected set:** các chunk còn lại sau rerank/filter.
-3. **Effective context:** nội dung thực sự đi vào model request.
+1. **Retrieved set:** documents/chunks returned by the retriever.
+2. **Selected set:** chunks remaining after reranking/filtering.
+3. **Effective context:** exact content entering the model request.
 
-Nếu chỉ lưu retrieved set, không biết tài liệu nào bị loại hoặc nội dung nào đã bị cắt. Groundedness cần actual effective context; retrieval metrics cần actual retrieved results.
+Saving only the retrieved set hides which documents were dropped or which content was truncated. Groundedness needs actual effective context; retrieval metrics need actual retrieved results.
 
-### 8.3. Context assembly record
+### 8.3. Context Assembly Record
 
 ~~~json
 {
@@ -413,26 +413,26 @@ Nếu chỉ lưu retrieved set, không biết tài liệu nào bị loại hoặ
 }
 ~~~
 
-Không suy effective context từ document ID nếu không capture content hoặc secure artifact reference. Khi context không được capture, verdict groundedness phải phản ánh giới hạn bằng NOT_EVALUATED hoặc trạng thái evidence gap theo rubric.
+Never infer effective context from document IDs if neither content nor a secure artifact reference was captured. When context was not captured, groundedness verdicts must reflect that gap via `NOT_EVALUATED` or an evidence-gap status per the rubric.
 
-## 9. Tool provenance: ghi lời gọi, quyền và kết quả
+## 9. Tool Provenance: Recording Invocations, Permissions, and Results
 
-Một tool call là một sự kiện quan trọng trong chuỗi hành vi AI. Cần biết model yêu cầu gì, ứng dụng thực thi gì và backend thực sự trả kết quả nào.
+A tool call is a critical event in the AI execution chain. You must know what the model requested, what the application executed, and what the backend actually returned.
 
-### 9.1. Những trường nên lưu
+### 9.1. Fields to Record
 
-- toolCallId, attemptId, modelCallId đã đề xuất tool.
-- Tool name và schema version.
-- Arguments đã sanitize hoặc secure reference.
+- `toolCallId`, `attemptId`, and `modelCallId` that requested the tool.
+- Tool name and schema version.
+- Sanitized arguments or secure reference.
 - Validation outcome.
-- Authorization decision và policy version.
+- Authorization decision and policy version.
 - Backend operation/request ID.
-- Execution status, duration và error code.
+- Execution status, duration, and error code.
 - Result reference/digest.
-- Idempotency key reference nếu có.
+- Idempotency key reference if applicable.
 - Trace/span reference.
 
-### 9.2. Ví dụ tool event
+### 9.2. Example Tool Event
 
 ~~~json
 {
@@ -457,21 +457,21 @@ Một tool call là một sự kiện quan trọng trong chuỗi hành vi AI. C�
 }
 ~~~
 
-Ví dụ mô tả ca bảo mật được từ chối. DENIED có thể là kết quả đúng theo test expectation và được chấm authorization PASS. Không đánh đồng với technical error.
+The example shows a security test denied as expected. `DENIED` can be the right outcome per test expectations and score authorization PASS—do not conflate it with a technical error.
 
-### 9.3. Không dùng prompt làm ranh giới quyền
+### 9.3. Never Use Prompts as Permission Boundaries
 
-Provenance phải lưu quyết định authorization từ backend đáng tin cậy. Một model có thể đề xuất tool call, nhưng ứng dụng/backend mới là nơi xác minh user, tenant, resource ownership và quyền thực hiện.
+Provenance must record authorization decisions from a trusted backend. A model can propose a tool call, yet the application/backend is responsible for verifying user, tenant, resource ownership, and permissions.
 
-Với tool side effect, ghi idempotency/operation refs và trạng thái đối soát; không lưu secret hoặc toàn bộ thông tin thanh toán vào report.
+For side-effect tools, store idempotency/operation refs and reconciliation status; never put secrets or full payment details into reports.
 
-## 10. Answer và evaluator provenance
+## 10. Answer and Evaluator Provenance
 
-### 10.1. Answer artifact
+### 10.1. Answer Artifact
 
-Lưu answer cuối và liên kết với model call/tool results tạo ra nó. Nếu answer được post-process, cite, redact hoặc chuyển format sau generation, tạo artifact/transform event riêng thay vì ghi đè response gốc.
+Save the final answer and link it to the model calls and tool results that produced it. If the answer is post-processed, cited, redacted, or reformatted after generation, create a separate artifact/transform event rather than overwriting the raw response.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -486,21 +486,21 @@ Ví dụ:
 }
 ~~~
 
-### 10.2. Evaluator input phải truy được
+### 10.2. Evaluator Inputs Must Be Traceable
 
-Một verdict relevance/groundedness/factual correctness cần biết:
+A relevance/groundedness/factual correctness verdict needs:
 
 - Question/input reference.
 - Actual answer artifact.
-- Effective context (nếu metric cần).
+- Effective context (when required by the metric).
 - Reference facts/documents.
 - Rubric version.
-- Judge model/provider/prompt version nếu dùng LLM judge.
-- Human reviewer hoặc rule engine version nếu áp dụng.
-- Evaluation attempt ID và timestamp.
-- Feedback/reason code và evidence refs.
+- Judge model/provider/prompt version if using an LLM judge.
+- Human reviewer or rule engine version where applicable.
+- Evaluation attempt ID and timestamp.
+- Feedback/reason code and evidence refs.
 
-### 10.3. Ví dụ metric verdict
+### 10.3. Example Metric Verdict
 
 ~~~json
 {
@@ -526,43 +526,43 @@ Một verdict relevance/groundedness/factual correctness cần biết:
 }
 ~~~
 
-Feedback là ví dụ và cần được xử lý ngôn ngữ/ẩn danh phù hợp. Không dùng feedback làm metric label có cardinality cao.
+Feedback is illustrative and must be appropriately sanitized/anonymized. Never use feedback as a high-cardinality metric label.
 
-### 10.4. Judge retry và re-evaluation phải khác nhau
+### 10.4. Judge Retries and Re-Evaluations Must Remain Distinct
 
-Retry cùng judge/rubric trên cùng evidence sau timeout có thể thuộc cùng evaluation operation với attempt riêng. Chấm lại bằng judge hoặc rubric version mới là evaluation mới. Không ghi đè verdict cũ, vì reviewer cần biết kết quả nào được dùng trong report tại thời điểm phê duyệt.
+Retrying the same judge/rubric on the same evidence after a timeout belongs to the same evaluation operation with its own attempt. Re-scoring with a new judge or rubric version is a new evaluation. Never overwrite old verdicts, since reviewers must see which exact result supported a report at approval time.
 
-## 11. Lineage của metrics, traces, token và chi phí
+## 11. Lineage of Metrics, Traces, Tokens, and Cost
 
-Report quality cần liên kết được với telemetry để tìm nguyên nhân suy giảm hoặc chi phí tăng.
+Quality reports must link to telemetry to diagnose regressions or cost spikes.
 
-| Dữ liệu | Liên kết nên có | Câu hỏi điều tra |
+| Data | Required Link | Investigation Question |
 | --- | --- | --- |
-| End-to-end latency | run/case/attempt, request span | Case chậm ở stage nào? |
-| Retrieval latency | retrieval event/span | VectorStore hay reranker chậm? |
-| Model latency | modelCallId/span | Provider/model nào chậm? |
-| Tool latency | toolCallId/backend operation | Tool/backend nào chậm? |
-| Token usage | modelCallId và provider usage | Call nào dùng nhiều token? |
-| Cost estimate | usage + price table version | Tính theo bảng giá nào? |
-| Retry count | call/attempt + reason | Vì sao phát sinh request bổ sung? |
-| Quality verdict | answer/context/reference refs | Vì sao FAIL? |
-| Trace | traceId/spanId thật | Chuỗi thực thi kỹ thuật nào liên quan? |
+| End-to-end latency | run/case/attempt, request span | Which stage slowed the case down? |
+| Retrieval latency | retrieval event/span | Is VectorStore or reranker slow? |
+| Model latency | `modelCallId`/span | Which provider/model is slow? |
+| Tool latency | `toolCallId`/backend operation | Which tool/backend is slow? |
+| Token usage | `modelCallId` and provider usage | Which call consumed excess tokens? |
+| Cost estimate | usage + price table version | Which rate card was applied? |
+| Retry count | call/attempt + reason | Why were extra requests triggered? |
+| Quality verdict | answer/context/reference refs | Why did it FAIL? |
+| Trace | real `traceId`/`spanId` | Which technical execution chain relates? |
 
-### 11.1. Không gắn metrics với dữ liệu cardinality cao
+### 11.1. Never Attach High-Cardinality Data to Metrics
 
-Metrics backend phù hợp với labels có tập giá trị hữu hạn như stage, provider, status, model_family, suite. Không đưa raw prompt, user ID, case ID, trace ID hoặc URL có tham số vào metric labels.
+Metrics backends suit bounded-value labels such as `stage`, `provider`, `status`, `model_family`, and `suite`. Never put raw prompts, user IDs, case IDs, trace IDs, or parameterized URLs into metric labels.
 
-Lưu IDs trong report/evidence store; metrics có thể được phân tích theo run/group thông qua artifact hoặc hệ thống truy vấn phù hợp.
+Store IDs in reports/evidence stores; metrics can be analyzed by run/group through artifacts or appropriate query systems.
 
-### 11.2. Trace và evidence store có vai trò khác nhau
+### 11.2. Traces and Evidence Stores Serve Different Roles
 
-Trace thường có sampling và retention ngắn hơn evidence artifacts. Evidence store giữ answer/context/reference refs theo policy; trace giải thích thời gian và quan hệ giữa spans.
+Traces are often sampled and have shorter retention than evidence artifacts. Evidence stores retain answers/context/reference refs per policy; traces explain timing and span relationships.
 
-Lưu trace ID khi có, và trạng thái rõ khi không có. Không tự dựng trace từ log hoặc dùng trace ID giả. Nếu trace hết hạn nhưng evidence còn, report vẫn có thể kiểm nội dung nhưng không thể khẳng định xem lại được spans.
+Record trace IDs when present, and explicit status when absent. Never reconstruct fake traces from logs or invent trace IDs. If traces expire while evidence remains, reports can still verify content while noting that span inspection is unavailable.
 
-### 11.3. Cost cần lưu bảng giá và phương pháp
+### 11.3. Cost Requires Storing Rate Cards and Methodology
 
-Một công thức ước tính:
+An estimation formula:
 
 \[
 \mathrm{modelCost} =
@@ -571,44 +571,44 @@ Một công thức ước tính:
 \frac{\mathrm{outputTokens}\times\mathrm{outputPricePerMillion}}{10^6}.
 \]
 
-Để tính lại được, lưu provider/model, usage theo từng model call, đơn vị tiền, priceTableVersion, timestamp/region nếu bảng giá phụ thuộc và cách tính cache/retry. Tách generation cost, evaluator cost và hạ tầng/tool cost.
+For reproducibility, store provider/model, per-call token usage, currency, `priceTableVersion`, timestamp/region if pricing varies by them, and cache/retry accounting. Separate generation cost, evaluator cost, and infrastructure/tool cost.
 
-## 12. Evidence graph và quan hệ derivedFrom
+## 12. Evidence Graphs and `derivedFrom` Relationships
 
-Một tập các JSON records rời rạc vẫn chưa đủ nếu không có quan hệ rõ ràng. Nên biểu diễn lineage bằng các node và edge.
+A collection of disconnected JSON records is insufficient without explicit links. Represent lineage via nodes and edges.
 
-### 12.1. Node types gợi ý
+### 12.1. Suggested Node Types
 
-- DATASET_SNAPSHOT
-- REFERENCE_SOURCE
-- CASE_INPUT
-- PROMPT_TEMPLATE
-- RENDERED_PROMPT
-- RETRIEVAL_EVENT
-- CONTEXT_ASSEMBLY
-- MODEL_CALL
-- TOOL_EVENT
-- ANSWER_ARTIFACT
-- EVALUATION
-- METRIC_VERDICT
-- TRACE
-- REPORT_ARTIFACT
+- `DATASET_SNAPSHOT`
+- `REFERENCE_SOURCE`
+- `CASE_INPUT`
+- `PROMPT_TEMPLATE`
+- `RENDERED_PROMPT`
+- `RETRIEVAL_EVENT`
+- `CONTEXT_ASSEMBLY`
+- `MODEL_CALL`
+- `TOOL_EVENT`
+- `ANSWER_ARTIFACT`
+- `EVALUATION`
+- `METRIC_VERDICT`
+- `TRACE`
+- `REPORT_ARTIFACT`
 
-### 12.2. Edge types gợi ý
+### 12.2. Suggested Edge Types
 
-| Edge | Ý nghĩa |
+| Edge | Meaning |
 | --- | --- |
-| CONTAINS | Dataset snapshot chứa case |
-| DERIVED_FROM | Artifact được tạo từ input/artifact khác |
-| USED_BY | Artifact được dùng ở bước sau |
-| EMITTED_BY | Artifact do model/tool/evaluator tạo |
-| EVALUATED_AGAINST | Answer được so với reference |
-| OBSERVED_BY | Operation được quan sát bởi trace/metric |
-| AGGREGATED_INTO | Verdict/case được tổng hợp vào report |
-| SUPERSEDES | Artifact/version mới thay thế phiên bản trước |
-| REDACTED_FROM | Bản redacted được tạo từ bản gốc |
+| `CONTAINS` | Dataset snapshot contains case |
+| `DERIVED_FROM` | Artifact was produced from another input/artifact |
+| `USED_BY` | Artifact was consumed by a downstream step |
+| `EMITTED_BY` | Artifact produced by model/tool/evaluator |
+| `EVALUATED_AGAINST` | Answer compared against reference |
+| `OBSERVED_BY` | Operation observed by trace/metric |
+| `AGGREGATED_INTO` | Verdict/case aggregated into report |
+| `SUPERSEDES` | Newer artifact/version replaces prior version |
+| `REDACTED_FROM` | Redacted copy created from original |
 
-### 12.3. Ví dụ graph
+### 12.3. Graph Example
 
 ~~~mermaid
 flowchart LR
@@ -629,32 +629,32 @@ flowchart LR
     TRACE -. "observes" .-> RET
 ~~~
 
-Trong hệ thống thật, graph có thể lưu dưới dạng relational foreign keys, document references, event log hoặc graph database. Không nhất thiết phải triển khai graph database; điều quan trọng là quan hệ có thể truy vấn và không bị mất khi xuất report.
+In real systems, the graph can be stored as relational foreign keys, document references, event logs, or a graph database. A dedicated graph database is not mandatory; what matters is that relationships are queryable and preserved when exporting reports.
 
-## 13. Content digest, canonicalization và integrity
+## 13. Content Digests, Canonicalization, and Integrity
 
-Một digest giúp kiểm tra artifact bytes có bị thay đổi so với lúc lưu hay không. Nhưng digest không chứng minh nội dung đúng, nguồn có thẩm quyền hoặc artifact được tạo từ pipeline đáng tin cậy.
+A digest checks whether artifact bytes changed since storage. However, a digest does not prove content is accurate, sources are authoritative, or the artifact came from a trusted pipeline.
 
-### 13.1. Hash nội dung
+### 13.1. Hashing Content
 
-Ví dụ SHA-256:
+SHA-256 example:
 
 ~~~text
 contentDigest = SHA256(artifactBytes)
 sha256:3d7f... (illustrative)
 ~~~
 
-Nếu cùng bytes đầu vào, SHA-256 cho cùng digest. Khi tải artifact, tính lại digest và so sánh với manifest/metadata đã lưu.
+Given identical input bytes, SHA-256 yields identical digests. When loading an artifact, recompute its digest and compare against the saved manifest/metadata.
 
-### 13.2. Canonicalization trước khi hash structured data
+### 13.2. Canonicalize Structured Data Before Hashing
 
-JSON có thể biểu diễn cùng dữ liệu nhưng khác thứ tự keys, khoảng trắng hoặc cách escape. Nếu hash serialized JSON tùy ý, hai biểu diễn tương đương có thể cho digest khác nhau.
+JSON can represent identical data with different key ordering, whitespace, or escaping. Hashing arbitrary serialized JSON can give different digests for equivalent payloads.
 
-Cần quy định canonical serialization: encoding UTF-8, thứ tự keys ổn định, cách biểu diễn số/null, Unicode normalization nếu cần và loại bỏ field volatile như timestamp nếu digest chỉ nhằm kiểm nội dung logic.
+Define canonical serialization: UTF-8 encoding, deterministic key ordering, number/null representation, Unicode normalization if needed, and stripping volatile fields like timestamps if the digest targets logical content only.
 
-Không được bỏ qua field có ý nghĩa nghiệp vụ. Ghi canonicalizationVersion để biết digest được tạo theo quy tắc nào.
+Never omit business-meaningful fields. Record `canonicalizationVersion` so readers know which rules produced the digest.
 
-### 13.3. Java: tính SHA-256 cho bytes đã canonicalize
+### 13.3. Java: Computing SHA-256 over Canonicalized Bytes
 
 ~~~java
 import java.security.MessageDigest;
@@ -681,17 +681,17 @@ public final class ContentDigest {
 }
 ~~~
 
-Hàm trên nhận bytes đã được canonicalize. Nó không tự serialize object hoặc bảo đảm canonical JSON. Hãy tách canonicalization khỏi hashing để có thể kiểm thử từng bước.
+This method accepts already-canonicalized bytes. It does not serialize objects or guarantee canonical JSON. Decouple canonicalization from hashing so each step can be tested independently.
 
-### 13.4. Digest và chữ ký có vai trò khác nhau
+### 13.4. Digests and Signatures Serve Different Purposes
 
-Digest giúp phát hiện nội dung đổi khi so với digest tin cậy. Nếu cần xác minh artifact được phát hành bởi hệ thống/đơn vị nào, có thể dùng chữ ký số hoặc MAC với key được quản lý an toàn. Không lưu signing key trong report. Hash một file mà attacker có thể sửa cả file lẫn digest cùng lúc không chứng minh nguồn gốc.
+Digests detect tampering relative to a trusted reference digest. When you must verify which system or authority issued an artifact, use digital signatures or MACs with securely managed keys. Never store signing keys inside reports. Hashing a file when an attacker can alter both file and digest proves nothing about origin.
 
-## 14. Report phải truy ngược tới nguồn tạo ra con số
+## 14. Reports Must Trace Back to the Sources Producing Each Number
 
-Một summary metric không nên chỉ có value 0.91. Nó cần mô tả phạm vi và tập dữ liệu dùng để tính.
+A summary metric should not be just `value: 0.91`. It must describe scope and the exact dataset used for computation.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -718,123 +718,123 @@ Ví dụ:
 }
 ~~~
 
-Các số liệu chỉ minh họa. Trong báo cáo thật, numerator/denominator phải đúng theo quy tắc đã công bố; ví dụ này không được hiểu là denominator luôn bao gồm NOT_EVALUATED.
+Numbers are illustrative. In real reports, numerator/denominator must match published rules; this example does not imply denominators always include `NOT_EVALUATED`.
 
-### 14.1. Từ summary drill-down tới case
+### 14.1. Drilling Down from Summary to Case
 
-Khi mở metric, reviewer cần có thể:
+When inspecting a metric, reviewers should be able to:
 
-1. Xem numerator/denominator và aggregation policy.
-2. Mở tập verdict IDs đã được tổng hợp.
-3. Lọc theo PASS/FAIL/NOT_EVALUATED.
-4. Mở case outcome và accepted attempt.
-5. Mở evidence refs cho answer, context, reference và evaluator.
-6. Mở trace spans nếu trace còn tồn tại.
-7. Xem config/version từ manifest.
+1. View numerator/denominator and aggregation policy.
+2. Open the aggregated set of verdict IDs.
+3. Filter by PASS/FAIL/NOT_EVALUATED.
+4. Open the case outcome and accepted attempt.
+5. Open evidence refs for answer, context, reference, and evaluator.
+6. Open trace spans if traces remain available.
+7. Inspect configs/versions from the manifest.
 
-Nếu report chỉ lưu queryRef nhưng query không còn chạy được do data store đã thay đổi, hãy lưu snapshot của tập ID hoặc kết quả truy vấn cần thiết theo policy.
+If a report stores only `queryRef` yet the query can no longer run because the data store changed, store a snapshot of the ID set or query result as required by policy.
 
-### 14.2. Failure list cũng cần lineage
+### 14.2. The Failure List Also Needs Lineage
 
-Một failure row tối thiểu có runId, caseId, attemptId, metric, reason code, severity, rubric/judge version và evidence refs. Với lỗi RAG, thêm retrieval/context refs; với tool, thêm tool event/backend operation refs; với lỗi kỹ thuật, thêm error stage và trace ref nếu có.
+Each failure row needs at minimum `runId`, `caseId`, `attemptId`, metric, reason code, severity, rubric/judge version, and evidence refs. For RAG failures, add retrieval/context refs; for tool failures, add tool event/backend operation refs; for technical failures, add error stage and trace ref if available.
 
-### 14.3. Report builder cũng là một phần của provenance
+### 14.3. The Report Builder Is Also Part of Provenance
 
-Hai report được tạo từ cùng verdicts nhưng khác aggregation logic có thể cho số khác nhau. Lưu reportBuilderVersion, outputSchemaVersion, query/filter definition và thời điểm tạo. Khi xuất lại report, tạo reportId mới hoặc revision rõ ràng; không âm thầm thay artifact đã dùng phê duyệt.
+Two reports built from identical verdicts with different aggregation logic can yield different numbers. Record `reportBuilderVersion`, `outputSchemaVersion`, query/filter definitions, and generation timestamp. When re-exporting a report, create a new `reportId` or explicit revision; never silently replace an artifact already used for sign-off.
 
-## 15. Missing evidence: ghi rõ điều không thể truy ngược
+## 15. Missing Evidence: Explicitly Record What Cannot Be Traced
 
-Không phải hệ thống nào cũng capture được mọi dữ liệu. Sampling, provider metadata, privacy policy, storage expiry hoặc instrumentation gap có thể làm thiếu evidence.
+Not every system captures every piece of data. Sampling, provider metadata limits, privacy rules, storage expiration, or instrumentation gaps can leave evidence missing.
 
-Dùng trạng thái có nghĩa:
+Use meaningful statuses:
 
-| Evidence status | Ý nghĩa |
+| Evidence Status | Meaning |
 | --- | --- |
-| AVAILABLE | Artifact có thể truy xuất và kiểm digest |
-| REDACTED | Có bản redacted theo policy; raw data có thể bị hạn chế |
-| SAMPLED_OUT | Không được capture do sampling policy |
-| NOT_CAPTURED | Pipeline không thu thập trường này |
-| EXPIRED | Đã hết retention hoặc bị xóa theo policy |
-| ACCESS_DENIED | Artifact tồn tại nhưng người xem không có quyền |
-| NOT_APPLICABLE | Không áp dụng cho case |
-| UNKNOWN | Không xác định được trạng thái |
+| `AVAILABLE` | Artifact is retrievable and passes digest verification |
+| `REDACTED` | Policy-redacted copy available; raw data may be restricted |
+| `SAMPLED_OUT` | Not captured due to sampling policy |
+| `NOT_CAPTURED` | Pipeline does not collect this field |
+| `EXPIRED` | Past retention window or deleted per policy |
+| `ACCESS_DENIED` | Artifact exists, but viewer lacks permission |
+| `NOT_APPLICABLE` | Not applicable to this case |
+| `UNKNOWN` | Status cannot be determined |
 
-### 15.1. Missing trace không có nghĩa missing answer
+### 15.1. Missing Trace Does Not Mean Missing Answer
 
-Trace sampling có thể loại span nhưng answer/evidence store vẫn có. Report có thể kết luận nội dung dựa trên evidence còn tồn tại, nhưng phải nói không có trace để phân tích latency/span.
+Trace sampling may drop spans while answers/evidence remain in the store. Reports can still draw content conclusions from surviving evidence while stating no trace is available for latency/span analysis.
 
-### 15.2. Missing effective context ảnh hưởng groundedness
+### 15.2. Missing Effective Context Affects Groundedness
 
-Nếu không có actual context, không thể khẳng định answer được hỗ trợ bởi context nào. Verdict groundedness nên là NOT_EVALUATED hoặc evidence gap theo rubric. Không dùng expected/reference documents để thay thế.
+Without actual context, you cannot claim the answer was supported by any specific context. Groundedness verdicts should be `NOT_EVALUATED` or an evidence gap per the rubric. Never substitute expected/reference documents.
 
-### 15.3. Missing provider usage ảnh hưởng cost
+### 15.3. Missing Provider Usage Affects Cost
 
-Nếu provider không trả usage cho một timeout, cost có thể unknown. Report nên hiển thị unknown/estimated và nêu phương pháp, không gán 0.
+If a provider omits usage on a timeout, cost may be unknown. Reports should show `unknown`/`estimated` with the estimation method rather than defaulting to 0.
 
-### 15.4. Evidence không tồn tại phải tạo cảnh báo integrity
+### 15.4. Missing Artifacts Must Trigger Integrity Warnings
 
-Nếu manifest nói có artifact ref nhưng artifact store trả not found hoặc digest mismatch, đây không chỉ là missing field. Nó là lỗi integrity/provenance, cần đánh dấu report không đầy đủ và cân nhắc block approval nếu artifact critical.
+If a manifest lists an artifact ref yet the artifact store returns not-found or digest mismatch, that is not merely a missing field. It is an integrity/provenance failure—flag the report as incomplete and consider blocking approval if the artifact is critical.
 
-## 16. Quyền riêng tư, redaction và retention
+## 16. Privacy, Redaction, and Retention
 
-Evidence lineage có thể chứa prompt, conversation history, context tài liệu, tool arguments, answer và user data. Khả năng truy ngược không đồng nghĩa mọi người đều được xem raw data.
+Evidence lineage may contain prompts, conversation histories, document contexts, tool arguments, answers, and user data. Traceability does not mean everyone gets to view raw data.
 
-### 16.1. Chia lớp dữ liệu
+### 16.1. Tiered Data Classification
 
-| Lớp | Ví dụ | Quyền gợi ý |
+| Tier | Examples | Suggested Access |
 | --- | --- | --- |
-| Report summary | Counts, rates, versions | Reviewer/engineering theo phạm vi |
+| Report summary | Counts, rates, versions | Reviewers/engineering per scope |
 | Operational metadata | Latency, tokens, status, trace IDs | SRE/engineering |
-| Redacted evidence | Input/answer đã ẩn danh | QA/reviewer được phép |
-| Raw evidence | Prompt/context/tool payload nguyên bản | Hạn chế theo need-to-know |
-| Secrets | API keys, credentials, signing keys | Không đưa vào evidence/report |
+| Redacted evidence | Anonymized inputs/answers | Authorized QA/reviewers |
+| Raw evidence | Verbatim prompts/context/tool payloads | Restricted need-to-know |
+| Secrets | API keys, credentials, signing keys | Never store in evidence/reports |
 
-### 16.2. Redaction cần lineage riêng
+### 16.2. Redaction Needs Separate Lineage
 
-Không ghi đè raw artifact bằng bản đã che dữ liệu. Tạo artifact mới với:
+Never overwrite a raw artifact with its redacted version. Create a new artifact with:
 
-- derivedFrom trỏ raw artifact.
-- redactionProfile/version.
-- redactedAt.
-- digest của bản redacted.
-- người/quy trình tạo và quyền truy cập.
+- `derivedFrom` pointing to the raw artifact.
+- `redactionProfile`/version.
+- `redactedAt`.
+- Digest of the redacted copy.
+- Creating actor/process and access controls.
 
-Raw artifact và bản redacted có thể có retention khác nhau. Nếu raw artifact bị xóa theo policy, lineage nên giữ trạng thái EXPIRED/DELETED_BY_POLICY và metadata tối thiểu hợp lệ.
+Raw and redacted artifacts can have different retention periods. When a raw artifact is purged per policy, lineage should retain `EXPIRED`/`DELETED_BY_POLICY` and valid minimal metadata.
 
-### 16.3. Không đưa raw content vào metrics tags
+### 16.3. Never Put Raw Content into Metric Tags
 
-Không gắn prompt, answer, user ID, document content hoặc tool arguments vào Micrometer tags. Tags có thể được export tới nhiều backend và tạo high cardinality. Dùng artifact refs trong hệ thống có quyền; log/trace attributes cũng phải tuân thủ privacy và cardinality policy.
+Never attach prompts, answers, user IDs, document content, or tool arguments to Micrometer tags. Tags can export to many backends and cause high cardinality. Keep artifact refs in an authorized system; log/trace attributes must also obey privacy and cardinality rules.
 
-### 16.4. Access log cho việc xem evidence
+### 16.4. Access Logs for Viewing Evidence
 
-Với evidence nhạy cảm, ghi audit event cho người hoặc service đọc artifact, mục đích, thời điểm và authorization outcome. Không ghi nội dung nhạy cảm vào chính access log.
+For sensitive evidence, log audit events recording which user or service read an artifact, purpose, timestamp, and authorization outcome. Never write sensitive contents into the access log itself.
 
-## 17. Tính tái lập: truy ngược không đồng nghĩa chạy lại sẽ y hệt
+## 17. Reproducibility: Traceability Does Not Guarantee Bit-Identical Re-Runs
 
-Cần phân biệt bốn mức:
+Distinguish four levels:
 
-| Mức | Có thể đảm bảo điều gì? | Điều kiện |
+| Level | What Can Be Guaranteed? | Prerequisite |
 | --- | --- | --- |
-| **Traceability** | Biết input, config, evidence và quy trình tạo kết quả | Provenance refs đầy đủ |
-| **Integrity** | Phát hiện artifact đã thay đổi | Digest/chữ ký và trusted metadata |
-| **Re-executability** | Có đủ dữ liệu để chạy lại cùng pipeline gần tương đương | Snapshot, dependencies, config |
-| **Bitwise reproducibility** | Output giống hệt từng byte | Cần môi trường/model/runtime xác định; thường không đảm bảo với provider hosted |
+| **Traceability** | Know exact inputs, configs, evidence, and generation steps | Complete provenance refs |
+| **Integrity** | Detect whether artifacts were altered | Digests/signatures and trusted metadata |
+| **Re-executability** | Sufficient data to re-run a closely matched pipeline | Snapshots, dependencies, configs |
+| **Bitwise reproducibility** | Byte-for-byte identical outputs | Deterministic env/model/runtime; rarely guaranteed on hosted providers |
 
-Một model hosted có thể thay đổi implementation phía server, dù requested model ID không đổi. Temperature bằng 0 không bảo đảm mọi provider trả cùng output. Retrieval có thể phụ thuộc index snapshot, ranking implementation và dữ liệu động.
+A hosted model can change server-side implementation even when the requested model ID stays the same. Temperature 0 does not guarantee identical outputs across every provider. Retrieval can depend on index snapshots, ranking code, and dynamic data.
 
-Vì vậy, ưu tiên **lưu actual evidence** để giải thích kết quả đã xảy ra; lưu cấu hình và snapshot để tái thực thi khi khả thi. Không hứa bitwise reproducibility nếu provider không cho pin revision.
+Therefore, prioritize **saving actual evidence** to explain what happened; save configs and snapshots to re-run when feasible. Never promise bitwise reproducibility when providers cannot pin revisions.
 
-### 17.1. Re-evaluation khác rerun generation
+### 17.1. Re-Evaluation Differs from Re-Running Generation
 
-Nếu muốn đổi judge/rubric, chấm lại answer/context đã lưu. Nếu muốn thử prompt/model mới, tạo generation run mới. Nếu muốn đo stochasticity, chạy repeated attempts có chủ đích. Các thao tác này có mục đích và định danh khác nhau.
+To change a judge/rubric, re-score saved answers/contexts. To test a new prompt/model, start a new generation run. To measure stochasticity, run deliberate repeated attempts. Each operation has its own purpose and identifiers.
 
-### 17.2. Provenance của thay đổi dữ liệu chuẩn
+### 17.2. Provenance of Ground-Truth Changes
 
-Khi policy đổi, reference source và dataset labels mới phải có version, effective date, approval và quan hệ supersedes. Report lịch sử phải tiếp tục trỏ đúng chuẩn đã dùng lúc đánh giá, không tự cập nhật theo tài liệu mới nhất.
+When policies change, new reference sources and dataset labels must carry versions, effective dates, approvals, and `supersedes` relationships. Historical reports must continue pointing to the exact standard used at evaluation time rather than silently updating to the latest document.
 
-## 18. Java: mô hình provenance có kiểu rõ ràng
+## 18. Java: Strongly Typed Provenance Model
 
-Ví dụ Java 17+ sau mô tả các định danh và liên kết tối thiểu. Đây là model trung lập với provider, không phải class có sẵn trong Spring AI.
+The Java 17+ example models minimal identifiers and links. It is provider-neutral, not a built-in Spring AI class.
 
 ~~~java
 import java.time.Instant;
@@ -938,19 +938,19 @@ public final class EvaluationProvenance {
 }
 ~~~
 
-### 18.1. Vì sao dùng ArtifactRef?
+### 18.1. Why Use `ArtifactRef`?
 
-Record này mô tả artifact có thể truy cập qua storage reference, nhưng không bắt mọi artifact phải có raw bytes trong report. Ví dụ report chỉ giữ secure reference tới prompt, còn reviewer được cấp quyền qua evidence service.
+This record describes an artifact accessible via a storage reference without forcing raw bytes into every report. For instance, a report holds only a secure reference to a prompt, while authorized reviewers fetch it via an evidence service.
 
-evidenceStatus cần dùng enum trong triển khai thật để tránh chuỗi tùy ý. storageRef có thể null khi NOT_CAPTURED, nhưng phải validate tổ hợp trường/status.
+In real implementations, `evidenceStatus` should be an enum to prevent arbitrary strings. `storageRef` can be null when `NOT_CAPTURED`, yet field/status combinations must be validated.
 
-### 18.2. Không nhồi toàn bộ graph vào một JSON khổng lồ
+### 18.2. Never Cram the Entire Graph into One Giant JSON
 
-Có thể lưu các node/edge riêng, hoặc lưu per-attempt manifest cùng refs. Điều quan trọng là có thể truy vấn hiệu quả theo runId, caseId, attemptId, artifactId, evaluationId và reportId.
+Store nodes/edges separately or save per-attempt manifests with refs. What matters is efficient querying by `runId`, `caseId`, `attemptId`, `artifactId`, `evaluationId`, and `reportId`.
 
-## 19. Java: validator kiểm tính đầy đủ của lineage
+## 19. Java: Validator Checking Lineage Completeness
 
-Một validator đơn giản có thể bắt các liên kết bị thiếu trước khi report được publish.
+A simple validator catches broken links before a report is published.
 
 ~~~java
 import java.util.HashSet;
@@ -1020,13 +1020,13 @@ public final class ProvenanceValidator {
 }
 ~~~
 
-Đây là validator cơ bản, chỉ kiểm các liên kết trong attempt artifact set. Hệ thống thực cần kiểm refs cross-attempt/reference, tồn tại và quyền của artifact store, digest, schema compatibility, parent run/case identity và cycle policy nếu graph không cho phép vòng lặp.
+This is a basic validator checking links within a single attempt's artifact set. Real systems must verify cross-attempt/reference refs, artifact store existence and permissions, digests, schema compatibility, parent run/case identities, and cycle rules if the graph must be acyclic.
 
-### 19.1. Không biến missing evidence thành lỗi giả
+### 19.1. Never Turn Missing Evidence into a False Validation Bug
 
-Nếu trace không có do sampling, record có thể là SAMPLED_OUT và không có storage ref. Validator không nên coi mọi artifact không có ref là invalid; nó phải xét evidence status. Ngược lại, một artifact khai báo AVAILABLE nhưng không có ref/digest là lỗi integrity.
+If a trace is absent due to sampling, the record can be `SAMPLED_OUT` with no storage ref. Validators must check `evidenceStatus` rather than flagging every null ref as invalid. Conversely, an artifact claiming `AVAILABLE` without a ref/digest is an integrity failure.
 
-## 20. JUnit: kiểm provenance và report links
+## 20. JUnit: Testing Provenance and Report Links
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1116,39 +1116,39 @@ class ProvenanceValidatorTest {
 }
 ~~~
 
-Các test kiểm validator minh họa, không xác minh rằng Spring AI đã capture đúng mọi event. Integration tests cần kiểm actual instrumentation, artifact persistence, trace correlation và quyền truy cập.
+These tests verify the sample validator; they do not confirm Spring AI captured every event properly. Integration tests must verify actual instrumentation, artifact persistence, trace correlation, and access control.
 
-## 21. Spring AI Observability và correlation
+## 21. Spring AI Observability and Correlation
 
-Spring AI tích hợp observation với hệ sinh thái Spring/Micrometer; tùy phiên bản, provider, cấu hình và thành phần được instrument, có thể quan sát các thao tác như ChatClient/ChatModel, VectorStore và tool execution.
+Spring AI integrates observations with the Spring/Micrometer ecosystem; depending on version, provider, configuration, and instrumented components, operations such as `ChatClient`/`ChatModel`, `VectorStore`, and tool execution can be observed.
 
-### 21.1. Observation/trace không phải kho provenance hoàn chỉnh
+### 21.1. Observations/Traces Are Not a Complete Provenance Store
 
-Observation có thể cung cấp tên operation, low-cardinality metadata, timing, error và trace context. Nhưng thường không nên gửi toàn bộ prompt, context, document content hoặc tool arguments vào span attributes vì quyền riêng tư và cardinality.
+Observations provide operation names, low-cardinality metadata, timings, errors, and trace contexts. However, full prompts, contexts, document contents, or tool arguments generally should not be attached to span attributes due to privacy and cardinality.
 
-Thiết kế nên:
+Good design:
 
-- Dùng observation/trace để mô tả operation và thời gian.
-- Dùng runId, caseId, attemptId làm correlation metadata ở nơi phù hợp, theo cardinality/privacy policy.
-- Lưu content/evidence trong artifact store có quyền.
-- Liên kết trace IDs thật vào attempt record khi tracing backend cấp.
-- Giữ status rõ nếu trace bị sampling hoặc hết retention.
+- Use observations/traces to describe operations and timing.
+- Use `runId`, `caseId`, and `attemptId` as correlation metadata where permitted by cardinality/privacy policies.
+- Store content/evidence in an access-controlled artifact store.
+- Link real trace IDs into attempt records when provided by the tracing backend.
+- Keep explicit status if a trace was sampled out or expired.
 
-### 21.2. Correlation qua nhiều tầng
+### 21.2. Cross-Layer Correlation
 
-Khi một request đi qua ChatClient, VectorStore, ChatModel và tool backend, cần giữ correlation giữa operation và attempt. Nếu gọi service khác qua HTTP, truyền trace context theo chuẩn tracing được cấu hình; không tự tạo trace ID tùy ý hoặc nhét ID vào nội dung prompt.
+As a request flows through `ChatClient`, `VectorStore`, `ChatModel`, and tool backends, maintain correlation between operations and the attempt. When calling external services over HTTP, propagate trace context via configured tracing standards—never invent arbitrary trace IDs or inject IDs into prompt contents.
 
-### 21.3. Metrics tags và artifact references
+### 21.3. Metric Tags and Artifact References
 
-Dùng labels có cardinality hữu hạn như stage/provider/status/suite. Khi cần điều tra case cụ thể, dùng report query hoặc evidence index tìm theo caseId/attemptId. Không biến mọi case thành một metrics time series riêng.
+Use bounded-cardinality labels like `stage`/`provider`/`status`/`suite`. To investigate specific cases, query reports or evidence indices by `caseId`/`attemptId`. Never turn every case into a separate metrics time series.
 
-### 21.4. Trace sampled out nhưng attempt vẫn truy được
+### 21.4. Trace Sampled Out Yet Attempt Remains Traceable
 
-Attempt record có thể chứa traceStatus=SAMPLED_OUT và traceRef=null, trong khi answer/context/evaluator artifacts vẫn có. Report cần cho phép xem evidence nội dung và thông báo rằng phân tích span không khả dụng.
+An attempt record can carry `traceStatus=SAMPLED_OUT` and `traceRef=null` while answer/context/evaluator artifacts remain intact. Reports should still allow inspecting content evidence while stating span analysis is unavailable.
 
-## 22. Bảo đảm lineage xuyên suốt khi tạo report
+## 22. Guaranteeing End-to-End Lineage During Report Generation
 
-Một report bundle có thể gồm:
+A report bundle can include:
 
 ~~~text
 evaluation-reports/
@@ -1165,90 +1165,90 @@ evaluation-reports/
     report.md
 ~~~
 
-Đây là cấu trúc gợi ý. Raw evidence có thể nằm ở kho riêng; evidence-index.jsonl chỉ giữ refs, digest, status và quyền. Không cần sao chép dữ liệu nhạy cảm vào report bundle.
+This is a suggested layout. Raw evidence can reside in a separate store; `evidence-index.jsonl` holds only refs, digests, statuses, and permissions. Avoid duplicating sensitive data into the report bundle.
 
-### 22.1. Report manifest
+### 22.1. Report Manifest
 
-Lưu:
+Store:
 
-- reportId, runId, thời điểm tạo.
-- Report builder version và output schema version.
+- `reportId`, `runId`, generation timestamp.
+- Report builder version and output schema version.
 - Run manifest ref/digest.
 - Aggregation query/policy version.
-- Danh sách artifact IDs hoặc snapshot refs đã dùng.
-- Số record đọc vào, bỏ qua và lỗi.
-- Content digest của từng output artifact.
-- Approval/review metadata nếu report dùng cho release.
+- List of artifact IDs or snapshot refs consumed.
+- Counts of records read, skipped, and errored.
+- Content digest of each output artifact.
+- Approval/review metadata if the report is used for release.
 
-### 22.2. Kiểm tra counts và links
+### 22.2. Checking Counts and Links
 
-Trước khi đánh dấu report hoàn tất:
+Before marking a report complete:
 
-1. Tổng số case outcomes khớp planned dataset scope hoặc giải thích phần thiếu.
-2. Verdict refs được summary dùng đều tồn tại.
-3. Mỗi failure row có case/attempt và reason.
-4. Artifact refs AVAILABLE có thể đọc và digest khớp.
-5. Artifact REDACTED trỏ tới bản redacted hợp lệ.
-6. Trace refs được kiểm tra theo retention/backend khi report cam kết có trace.
-7. NOT_CAPTURED/EXPIRED/SAMPLED_OUT không bị trình bày thành AVAILABLE.
-8. Report schema version và builder version được ghi.
-9. Summary numerator/denominator có thể tái tính từ source records.
-10. Report artifact digest được lưu trong report manifest.
+1. Total case outcomes match the planned dataset scope or explain gaps.
+2. All verdict refs used by the summary exist.
+3. Every failure row has case/attempt and reason.
+4. `AVAILABLE` artifact refs are readable and match digests.
+5. `REDACTED` artifacts point to valid redacted copies.
+6. Trace refs are validated against retention/backend when traces are claimed.
+7. `NOT_CAPTURED`/`EXPIRED`/`SAMPLED_OUT` are never presented as `AVAILABLE`.
+8. Report schema version and builder version are recorded.
+9. Summary numerators/denominators can be recomputed from source records.
+10. Report artifact digests are saved in the report manifest.
 
-### 22.3. Immutable report và revision
+### 22.3. Immutable Reports and Revisions
 
-Báo cáo đã dùng để phê duyệt release cần được giữ nguyên. Nếu sửa labels, đổi aggregation hoặc re-run evaluator, tạo report revision/new report ID với quan hệ supersedes hoặc re-evaluates. Không ghi đè lịch sử đã được duyệt.
+Reports used to approve a release must stay immutable. If labels are fixed, aggregation rules change, or evaluators re-run, create a new report revision/`reportId` with `supersedes` or `re-evaluates` links. Never overwrite approved history.
 
-## 23. Quy trình điều tra từ một regression report
+## 23. Investigation Workflow from a Regression Report
 
-Ví dụ report cho biết factual correctness giảm. Một quy trình điều tra có thể thực hiện theo thứ tự:
+Suppose a report shows factual correctness dropped. An investigation can proceed in order:
 
-1. Mở metric definition và xác nhận numerator/denominator, dataset, rubric, judge, aggregation policy.
-2. Lấy danh sách verdict FAIL và case IDs được tổng hợp.
-3. Chọn case có severity cao, mở accepted attempt.
-4. Xem input/conversation refs và prompt template/rendered prompt refs.
-5. Xem actual retrieved documents, rank, filters và corpus/index version.
-6. Mở effective context ref để kiểm nội dung thực sự được gửi vào model.
-7. Xem model call records, model metadata, parameters, answer và usage.
-8. Nếu có tool, xem requested tool, arguments, authorization, result và hậu điều kiện.
-9. Mở evaluator record, rubric, judge version, feedback và reference facts.
-10. Mở trace spans nếu còn để tìm latency/error ở từng stage.
-11. So với baseline attempt của cùng case.
-12. Ghi root cause đã xác minh hoặc giữ hypothesis ở trạng thái chưa xác nhận.
+1. Open the metric definition and verify numerator/denominator, dataset, rubric, judge, and aggregation policy.
+2. Retrieve the aggregated FAIL verdicts and case IDs.
+3. Pick a high-severity case and open its accepted attempt.
+4. Inspect input/conversation refs and prompt template/rendered prompt refs.
+5. Inspect actual retrieved documents, ranks, filters, and corpus/index versions.
+6. Open the effective context ref to inspect the exact content sent to the model.
+7. Inspect model call records, model metadata, parameters, answer, and usage.
+8. If tools ran, inspect requested tool, arguments, authorization, result, and postconditions.
+9. Open the evaluator record, rubric, judge version, feedback, and reference facts.
+10. Inspect trace spans if still retained to locate per-stage latency/errors.
+11. Compare against the baseline attempt for the same case.
+12. Record the verified root cause or leave the hypothesis marked unconfirmed.
 
-### 23.1. Ví dụ một case RAG
+### 23.1. Example RAG Case
 
 Report: POLICY-017, factual correctness FAIL.
 
-| Bằng chứng | Baseline | Candidate |
+| Evidence | Baseline | Candidate |
 | --- | --- | --- |
-| Corpus version | policy-v3 | policy-v3 |
-| Retrieved top-1 | policy-v3#refund-pro | faq-v2#refund |
-| Effective context | Có điều khoản 14 ngày | Có FAQ cũ 30 ngày |
-| Answer | 14 ngày | 30 ngày |
+| Corpus version | `policy-v3` | `policy-v3` |
+| Retrieved top-1 | `policy-v3#refund-pro` | `faq-v2#refund` |
+| Effective context | Contains 14-day clause | Contains outdated 30-day FAQ |
+| Answer | 14 days | 30 days |
 | Factual verdict | PASS | FAIL |
 
-Giả thuyết: candidate thay filter/ranking khiến FAQ cũ được ưu tiên. Đây là hướng điều tra; cần xem actual query, filter, index metadata và context artifact để xác nhận.
+Hypothesis: candidate changed filters/ranking, prioritizing the outdated FAQ. That is an investigation lead; verify by inspecting actual query, filters, index metadata, and the context artifact.
 
-### 23.2. Ví dụ một case tool
+### 23.2. Example Tool Case
 
 Report: ORDER-004, tool contract FAIL.
 
-- Input ref xác định user/session đã pseudonymize.
-- Model call record cho biết tool được đề xuất.
-- Tool event cho biết arguments và schema version.
-- Authorization record cho biết backend quyết định ALLOW/DENY.
-- Backend result ref cho biết trạng thái thực tế.
-- Final answer ref cho biết model diễn giải kết quả thế nào.
-- Trace ref (nếu có) cho biết thời gian backend và model calls.
+- Input ref identifies the pseudonymized user/session.
+- Model call record shows which tool was proposed.
+- Tool event shows arguments and schema version.
+- Authorization record shows backend ALLOW/DENY decision.
+- Backend result ref shows the actual state.
+- Final answer ref shows how the model interpreted the result.
+- Trace ref (if any) shows backend and model call timings.
 
-Nhờ vậy, nhóm phân biệt được model chọn sai tool, argument mapping sai, backend từ chối đúng, hay model diễn giải kết quả tool sai.
+This lets the team distinguish whether the model picked the wrong tool, mapped arguments wrongly, the backend properly denied access, or the model misinterpreted the tool result.
 
-## 24. Audit, governance và kiểm soát thay đổi
+## 24. Auditing, Governance, and Change Control
 
-Với báo cáo được dùng cho release, audit cần biết ai đã tạo/chấp thuận, những input nào được dùng và có thay đổi gì sau đó.
+For release-gating reports, audits must show who generated/approved them, which inputs were used, and any subsequent changes.
 
-Một approval record có thể lưu:
+An approval record can store:
 
 ~~~json
 {
@@ -1265,143 +1265,143 @@ Một approval record có thể lưu:
 }
 ~~~
 
-Ví dụ giả định; reviewer identity nên dùng hệ thống định danh có quyền, không ghi email cá nhân vào artifact công khai nếu không cần.
+Hypothetical example; `reviewerRef` should come from an authorized identity system rather than putting personal emails in public artifacts unnecessarily.
 
-### 24.1. Audit events nên append-only
+### 24.1. Audit Events Should Be Append-Only
 
-Các sự kiện tạo manifest, ghi attempt, chấm verdict, redaction, export report, approval, revoke hoặc retention deletion nên có actor/service, action, object ref và timestamp. Chỉ người có quyền mới được sửa nhãn hoặc thay source facts; thay đổi cần version mới và lý do.
+Events for manifest creation, attempt persistence, verdict scoring, redaction, report export, approval, revocation, or retention deletion should capture actor/service, action, object ref, and timestamp. Only authorized owners may edit labels or change source facts; changes require a new version and rationale.
 
-### 24.2. Không để evidence link trở thành quyền truy cập vô hạn
+### 24.2. Never Let Evidence Links Become Unlimited Access
 
-Signed URLs có thể hết hạn; report nên trỏ tới artifact ID qua service authorization thay vì lưu URL bearer token lâu dài. Khi người xem mở link, hệ thống kiểm quyền tại thời điểm truy cập.
+Signed URLs expire; reports should point to artifact IDs through an authorization service rather than embedding long-lived bearer-token URLs. Whenever a viewer opens a link, enforce permissions at access time.
 
-### 24.3. Retention phải nhất quán với lineage
+### 24.3. Retention Must Align with Lineage
 
-Khi raw input bị xóa theo retention, giữ metadata tối thiểu được phép để biết artifact đã hết hạn do policy. Không giữ digest/ref như một cách lách yêu cầu xóa dữ liệu. Nếu cần giữ audit lâu dài, chỉ giữ những trường đã được policy và pháp chế cho phép.
+When raw inputs are purged per retention rules, keep permitted minimal metadata showing the artifact expired by policy. Never keep digests/refs as a loophole to bypass deletion requests. For long-term audits, retain only fields permitted by policy and legal rules.
 
-## 25. Những sai lầm thường gặp
+## 25. Common Mistakes
 
-**Chỉ lưu summary score.** Không thể tìm case tạo nên thay đổi.
+**Saving only summary scores.** Cannot trace which cases caused shifts.
 
-**Chỉ lưu prompt template.** Không biết prompt/context thực tế đã gửi model.
+**Saving only prompt templates.** Does not reveal the actual prompt/context sent to the model.
 
-**Dùng expected documents thay actual retrieved/effective context.** Che retrieval failure và làm groundedness sai.
+**Using expected documents instead of actual retrieved/effective context.** Hides retrieval failures and corrupts groundedness.
 
-**Dùng trace ID thay attempt ID.** Một case có thể có nhiều trace hoặc không có trace do sampling.
+**Using trace IDs instead of attempt IDs.** One case can have multiple traces or none due to sampling.
 
-**Cho rằng trace thành công chứng minh answer đúng.** Trace mô tả đường đi kỹ thuật, không phải nguồn sự thật.
+**Assuming a successful trace proves an accurate answer.** Traces describe technical execution paths, not ground truth.
 
-**Lưu raw prompt/context vào metrics tags.** Tạo high cardinality và rủi ro lộ dữ liệu.
+**Putting raw prompts/context in metric tags.** Causes high cardinality and data leak risks.
 
-**Không version judge/rubric/report builder.** Không giải thích được điểm thay đổi do cách chấm hay cách tổng hợp.
+**Not versioning judges/rubrics/report builders.** Cannot tell whether score shifts came from scoring or aggregation changes.
 
-**Dùng alias latest/stable làm snapshot.** Cấu hình có thể thay đổi âm thầm.
+**Using `latest`/`stable` aliases as snapshots.** Configurations can shift silently.
 
-**Hash dữ liệu không canonicalize.** Digest khác nhau vì formatting hoặc bỏ qua field có ý nghĩa.
+**Hashing data without canonicalization.** Digests mismatch due to formatting or omit meaningful fields.
 
-**Coi digest chứng minh nội dung đúng.** Hash chỉ kiểm tính toàn vẹn tương đối với digest tin cậy.
+**Treating digests as proof of content correctness.** Hashes only verify byte integrity against a trusted digest.
 
-**Không phân biệt NOT_CAPTURED và NOT_APPLICABLE.** Reviewer hiểu nhầm evidence thiếu thành không cần thiết.
+**Conflating `NOT_CAPTURED` with `NOT_APPLICABLE`.** Reviewers mistake missing evidence for irrelevance.
 
-**Ghi đè answer/verdict cũ khi retry hoặc re-evaluate.** Mất lịch sử và không tái giải thích report đã duyệt.
+**Overwriting old answers/verdicts on retries or re-evaluations.** Destroys history and breaks auditability of approved reports.
 
-**Đưa tool secrets hoặc dữ liệu cá nhân vào report.** Vi phạm quyền truy cập và có thể lộ thông tin.
+**Putting tool secrets or personal data into reports.** Violates access controls and risks exposure.
 
-**Giữ report nhưng xóa hết source records mà không có retention design.** Link không còn truy được và không biết vì sao.
+**Keeping reports while deleting all source records without retention design.** Links break with no explanation.
 
-## 26. Bài thực hành: truy ngược một verdict tới đầu vào và evidence
+## 26. Hands-On Exercise: Tracing a Verdict Back to Inputs and Evidence
 
-**Bối cảnh:** một chatbot Spring AI dùng RAG trả lời chính sách và tool getOrderStatus. Một report candidate cho biết POLICY-017 factual correctness FAIL, ORDER-004 tool contract FAIL và p95 latency tăng.
+**Scenario:** a Spring AI chatbot using RAG for policies and a `getOrderStatus` tool. A candidate report shows `POLICY-017` failed factual correctness, `ORDER-004` failed tool contract, and p95 latency rose.
 
-### Phần A — Tạo manifest và định danh
+### Part A — Creating Manifest and Identifiers
 
-1. Tạo run manifest ghi dataset snapshot/digest, prompt, model, pipeline, corpus/index, tool schema, rubric/judge và report builder.
-2. Chọn IDs ổn định cho run, case, attempt, model call, tool call, artifact và verdict.
-3. Ghi schema version và canonicalization version.
+1. Build a run manifest recording dataset snapshot/digest, prompt, model, pipeline, corpus/index, tool schema, rubric/judge, and report builder.
+2. Choose stable IDs for run, case, attempt, model call, tool call, artifacts, and verdicts.
+3. Record schema version and canonicalization version.
 
-**Đầu ra:** manifest bất biến và ID registry cho run.
+**Output:** immutable manifest and ID registry for the run.
 
-### Phần B — Capture một case RAG đầy đủ
+### Part B — Capturing a Complete RAG Case
 
-Với POLICY-017, ghi input ref, rendered prompt ref, retrieval query/results, selected chunks, effective context ref, model call/answer, reference source và evaluator verdict. Kiểm tra mỗi artifact có parent/derivedFrom phù hợp.
+For `POLICY-017`, record input ref, rendered prompt ref, retrieval query/results, selected chunks, effective context ref, model call/answer, reference source, and evaluator verdict. Verify every artifact has matching parent/`derivedFrom` links.
 
-**Đầu ra:** lineage từ dataset tới factual verdict.
+**Output:** end-to-end lineage from dataset to factual verdict.
 
-### Phần C — Capture một case tool
+### Part C — Capturing a Tool Case
 
-Với ORDER-004, ghi model call đề xuất tool, schema version, arguments ref, authorization decision, backend operation/result, final answer và metric verdict. Kiểm thử một ca DENY đúng mong đợi.
+For `ORDER-004`, record the model call proposing the tool, schema version, arguments ref, authorization decision, backend operation/result, final answer, and metric verdict. Test an expected `DENY` case.
 
-**Đầu ra:** tool event provenance và quyền truy ngược.
+**Output:** tool event provenance and traceable authorization.
 
-### Phần D — Nối telemetry
+### Part D — Connecting Telemetry
 
-Liên kết trace/span IDs thật nếu có, model/retrieval/tool latency, token usage và cost estimate với attempt. Với trace sampled out hoặc usage không được provider cung cấp, ghi trạng thái missing tương ứng.
+Link real trace/span IDs if present, model/retrieval/tool latency, token usage, and cost estimates to the attempt. For sampled-out traces or missing provider usage, record the appropriate missing status.
 
-**Đầu ra:** telemetry summary có nguồn và phạm vi đo.
+**Output:** telemetry summary with clear sources and measurement scope.
 
-### Phần E — Tạo report drill-down
+### Part E — Building Drill-Down Reports
 
-Xuất summary, case outcomes, verdicts, failure list, evidence index và lineage edges. Mở từ factual pass-rate tới verdict ID, case, attempt, effective context và reference. Xác minh report builder/aggregation version.
+Export summary, case outcomes, verdicts, failure list, evidence index, and lineage edges. Drill down from factual pass-rate to verdict ID, case, attempt, effective context, and reference. Verify report builder/aggregation versions.
 
-**Đầu ra:** report bundle có thể truy ngược.
+**Output:** traceable report bundle.
 
-### Phần F — Kiểm integrity và quyền
+### Part F — Testing Integrity and Access Controls
 
-Tính SHA-256 trên bytes canonicalized, kiểm digest khi đọc artifact. Thử một artifact bị thay đổi, một ref bị thiếu, một trace sampled out và một artifact bị access denied. Xác nhận report hiển thị trạng thái chính xác, không tạo evidence giả.
+Compute SHA-256 over canonicalized bytes and verify digests when reading artifacts. Test a tampered artifact, a missing ref, a sampled-out trace, and an access-denied artifact. Confirm the report displays exact statuses without inventing fake evidence.
 
-**Đầu ra:** validation report, access policy và missing-evidence inventory.
+**Output:** validation report, access policy, and missing-evidence inventory.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Manifest có run ID và snapshot/version/digest cho input chính.
-- [ ] Mỗi case và attempt có ID ổn định.
-- [ ] Prompt template và prompt/context thực tế được phân biệt.
-- [ ] Actual retrieval results và effective context có refs riêng.
-- [ ] Model call, parameters, response và usage được liên kết.
-- [ ] Tool call có schema, arguments, authorization và result provenance.
-- [ ] Verdict có rubric/judge version và input/evidence refs.
-- [ ] Report metric có numerator, denominator và aggregation policy.
-- [ ] Failure list truy được tới attempt và evidence.
-- [ ] Trace refs là ID thật hoặc trạng thái missing được ghi rõ.
-- [ ] Metrics tags không chứa raw prompt/user ID/case ID.
-- [ ] Artifact digest dùng canonicalization version xác định.
-- [ ] Digest được kiểm khi đọc; không tuyên bố hash chứng minh nội dung đúng.
-- [ ] Redaction tạo artifact mới và có lineage.
-- [ ] Access/retention policy áp dụng cho raw và redacted evidence.
-- [ ] Report builder/schema version được lưu.
-- [ ] Missing/expired/sampled-out evidence không bị biến thành AVAILABLE.
-- [ ] Report đã duyệt không bị ghi đè âm thầm.
+- [ ] Manifest includes run ID and snapshots/versions/digests for key inputs.
+- [ ] Every case and attempt has a stable ID.
+- [ ] Prompt templates are separated from effective prompts/context.
+- [ ] Actual retrieval results and effective context have separate refs.
+- [ ] Model calls, parameters, responses, and usage are linked.
+- [ ] Tool calls capture schema, arguments, authorization, and result provenance.
+- [ ] Verdicts include rubric/judge versions and input/evidence refs.
+- [ ] Report metrics specify numerators, denominators, and aggregation policies.
+- [ ] Failure list traces down to attempts and evidence.
+- [ ] Trace refs use real IDs or explicit missing statuses.
+- [ ] Metric tags never contain raw prompts, user IDs, or case IDs.
+- [ ] Artifact digests specify a defined canonicalization version.
+- [ ] Digests are verified on read without claiming hashes prove factual accuracy.
+- [ ] Redaction creates new artifacts with lineage.
+- [ ] Access/retention policies govern both raw and redacted evidence.
+- [ ] Report builder/schema versions are saved.
+- [ ] Missing/expired/sampled-out evidence is never presented as `AVAILABLE`.
+- [ ] Approved reports are never silently overwritten.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Provenance khác lineage ở điểm nào?
-2. Vì sao trace thành công không chứng minh factual correctness PASS?
-3. Một prompt template có đủ để tái dựng request model đã nhận không?
-4. Retrieved document IDs khác effective context như thế nào?
-5. Khi judge chấm answer, những artifact refs nào cần có?
-6. Vì sao attemptId và traceId không thể thay thế nhau?
-7. Nếu provider không cung cấp resolved model revision, manifest nên ghi gì?
-8. Content digest có chứng minh reference facts đúng nghiệp vụ không?
-9. Vì sao cần canonicalize JSON trước khi hash?
-10. Trace sampled out nhưng answer/context còn có thể audit phần nào?
-11. Khi effective context bị thiếu, groundedness nên được báo thế nào?
-12. Làm sao liên kết p95 latency với model call và tool span của một case?
-13. Vì sao report builder version ảnh hưởng khả năng giải thích summary?
-14. Redaction nên ghi đè raw artifact hay tạo artifact mới có derivedFrom?
-15. Khi raw evidence hết retention, report nên thể hiện trạng thái gì?
-16. Làm sao chứng minh một failure row đã được tổng hợp vào summary?
-17. Vì sao không đưa case ID và trace ID làm metric labels?
-18. Nếu judge version đổi, nên retry evaluator hay tạo evaluation mới?
+1. How does provenance differ from lineage?
+2. Why does a successful trace not prove factual correctness PASS?
+3. Is a prompt template enough to reconstruct the exact request the model received?
+4. How do retrieved document IDs differ from effective context?
+5. When a judge scores an answer, which artifact refs must be recorded?
+6. Why are `attemptId` and `traceId` not interchangeable?
+7. If a provider does not expose a resolved model revision, what should the manifest record?
+8. Does a content digest prove reference facts are business-accurate?
+9. Why canonicalize JSON before hashing?
+10. When a trace is sampled out while answer/context remain, what can still be audited?
+11. When effective context is missing, how should groundedness be reported?
+12. How do you link p95 latency to a specific case's model calls and tool spans?
+13. Why does the report builder version affect summary explainability?
+14. Should redaction overwrite raw artifacts or create new artifacts with `derivedFrom`?
+15. When raw evidence exceeds retention, what status should the report show?
+16. How do you verify a failure row was properly included in the summary?
+17. Why never put case IDs and trace IDs into metric labels?
+18. If the judge version changes, should you retry the evaluator or create a new evaluation?
 
-## 27. Tổng kết
+## 27. Summary
 
-Một báo cáo đánh giá Spring AI chỉ có thể được tin cậy và điều tra khi **mỗi kết luận có đường dẫn về nguồn tạo ra nó**. Run manifest xác định dataset, prompt, model, corpus/index, tool schema, rubric, judge và report builder. Case/attempt provenance ghi input thực tế, retrieval, effective context, model calls, tool events, answer và verdict. Evidence graph liên kết các artifact bằng ID và quan hệ DERIVED_FROM, USED_BY, EVALUATED_AGAINST và AGGREGATED_INTO.
+A Spring AI evaluation report can only be trusted and investigated when **every conclusion has a path back to the sources that produced it**. The run manifest identifies the dataset, prompt, model, corpus/index, tool schema, rubric, judge, and report builder. Case/attempt provenance records actual inputs, retrieval, effective context, model calls, tool events, answers, and verdicts. The evidence graph links artifacts via IDs and `DERIVED_FROM`, `USED_BY`, `EVALUATED_AGAINST`, and `AGGREGATED_INTO` relationships.
 
-Metrics và traces bổ sung góc nhìn vận hành, nhưng không thay thế evidence nội dung. Trace có thể sampled out; provider có thể không cung cấp resolved revision hoặc usage; raw evidence có thể bị redaction hay hết retention. Những giới hạn đó phải được ghi rõ. Digest giúp phát hiện thay đổi bytes khi đối chiếu với metadata tin cậy, nhưng không chứng minh dữ liệu đúng. Tái thực thi cũng không bảo đảm output giống từng byte khi model/provider bên ngoài thay đổi.
+Metrics and traces add an operational view without replacing content evidence. Traces can be sampled out; providers may omit resolved revisions or usage; raw evidence may be redacted or expire. Those limits must be recorded explicitly. Digests detect byte changes against trusted metadata yet never prove data accuracy. Re-execution likewise cannot guarantee byte-identical outputs when external models/providers change.
 
-Khi report giữ runId, caseId, attemptId, artifactId, evaluationId, version, digest, quyền truy cập và lineage đầy đủ, reviewer có thể lần từ một chỉ số tới đúng input, context, answer, reference, evaluator và trace đã tạo ra kết quả. Đó là nền tảng để giải thích regression, kiểm toán quyết định release và cải thiện chất lượng qua từng phiên bản prompt, model và pipeline.
+When reports preserve `runId`, `caseId`, `attemptId`, `artifactId`, `evaluationId`, versions, digests, access controls, and complete lineage, reviewers can trace from any metric straight to the exact input, context, answer, reference, evaluator, and trace behind the result. That is the foundation for explaining regressions, auditing release decisions, and improving quality across prompt, model, and pipeline iterations.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)

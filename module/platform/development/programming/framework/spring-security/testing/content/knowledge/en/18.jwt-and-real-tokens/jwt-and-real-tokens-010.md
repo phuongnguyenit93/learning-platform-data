@@ -1,14 +1,14 @@
-# Tách lỗi tải khóa từ xa với lỗi giá trị token
+# Separating Remote Key Fetch Failures from Token Value Errors
 
-Một API dùng JWT Bearer có thể từ chối cùng một request vì **không lấy được khóa công khai từ JWKS endpoint** hoặc vì **token thật sự không hợp lệ**. Hai tình huống có thể cùng biểu hiện thành `401 Unauthorized`, một exception từ `JwtDecoder` hoặc thông báo “invalid token”, nhưng cách xử lý và cách kiểm thử phải khác nhau. Nếu hệ thống quản lý khóa đang gián đoạn mà test kết luận “JWT sai chữ ký”, người vận hành sẽ tìm lỗi sai chỗ. Ngược lại, nếu một JWT bị sửa nội dung mà ứng dụng chỉ dựa vào lỗi tải JWKS để giải thích, bài kiểm thử đã bỏ qua yêu cầu xác minh tính toàn vẹn token.
+An API using JWT Bearer tokens can reject the exact same request because it **could not retrieve the public key from the JWKS endpoint** or because **the token itself is genuinely invalid**. Both situations may surface as `401 Unauthorized`, an exception from `JwtDecoder`, or an "invalid token" message, yet troubleshooting and testing strategies must treat them differently. If the key-management service is experiencing an outage and a test concludes "invalid JWT signature," operators will look in the wrong place. Conversely, if a tampered JWT is only explained away as a JWKS fetch issue, the test missed the token integrity verification requirement.
 
-Trong chương **JWT và token thực** của **SPRING_SECURITY_TESTING**, chúng ta kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên **Servlet** và **Reactive**. Bài học đi từ `MockMvc`/`WebTestClient` đến `JwtDecoder` và `ReactiveJwtDecoder`, giải thích giới hạn của JWT giả lập so với token có chữ ký thật, và thiết kế test phân biệt **lỗi tải khóa từ xa** với **lỗi giá trị token**.
+In the **JWT and Real Tokens** chapter of **SPRING_SECURITY_TESTING**, we verify real authentication, authorization, and HTTP protection using `spring-security-test` on **Servlet** and **Reactive**. This lesson moves from `MockMvc`/`WebTestClient` to `JwtDecoder` and `ReactiveJwtDecoder`, explains the limits of mocked JWTs versus real signed tokens, and designs tests that separate **remote key fetch errors** from **token value errors**.
 
-## 1. Hiểu đúng hai trục lỗi
+## 1. Understanding the Two Failure Axes
 
-JWT ký bất đối xứng thường chứa ba thành phần `header.payload.signature`. Header có thể ghi `alg` (thuật toán ký) và `kid` (định danh khóa). Resource Server cần khóa **công khai** tương ứng để kiểm tra chữ ký; nhiều ứng dụng lấy khóa công khai từ địa chỉ **JWKS (JSON Web Key Set)** của nhà phát hành token.
+An asymmetrically signed JWT typically contains three segments: `header.payload.signature`. The header may declare `alg` (signing algorithm) and `kid` (key identifier). The Resource Server needs the matching **public** key to verify the signature; many applications fetch public keys from the token issuer's **JWKS (JSON Web Key Set)** URL.
 
-Ví dụ một JWT header và một phản hồi JWKS (chỉ để minh họa cấu trúc):
+Example JWT header and JWKS response (structural illustration only):
 
 ```json
 {
@@ -33,65 +33,65 @@ Ví dụ một JWT header và một phản hồi JWKS (chỉ để minh họa c�
 }
 ```
 
-Giá trị `n` ở trên là placeholder, **không phải JWKS có thể dùng để xác minh chữ ký**. Trong bài test thật, hãy xuất `n` và `e` từ một cặp khóa RSA dùng riêng cho test. Khóa riêng chỉ nằm ở phía ký token; JWKS công bố khóa công khai.
+The `n` value above is a placeholder, **not a JWKS usable for signature verification**. In real tests, export `n` and `e` from an RSA key pair dedicated to tests. The private key stays strictly on the signing side; the JWKS publishes only the public key.
 
-Có ít nhất hai điều kiện độc lập:
+There are at least two independent requirements:
 
-1. **Nguồn khóa có sẵn và đáng tin cậy:** có thể truy cập JWKS endpoint hoặc sử dụng bản cache hợp lệ; dữ liệu JWKS đúng cú pháp, có key phù hợp với thuật toán và `kid`.
-2. **Token hợp lệ theo chính sách ứng dụng:** định dạng đọc được, thuật toán được cho phép, chữ ký xác minh thành công, thời gian `exp`/`nbf` hợp lệ, `iss`/`aud` và các claim tùy biến đạt yêu cầu.
+1. **Key source is available and trusted:** the JWKS endpoint is reachable or a valid cached copy exists; the JWKS payload is well-formed and contains a key matching the algorithm and `kid`.
+2. **Token is valid under application policy:** format is parseable, algorithm is permitted, signature verifies, timestamps `exp`/`nbf` are valid, and `iss`/`aud` plus custom claims satisfy requirements.
 
-Mất mạng không làm JWT trước đó tự động sai chữ ký. Token có chữ ký sai không trở thành hợp lệ chỉ vì JWKS trả `200 OK`.
+A network outage does not make a previously valid JWT's signature invalid. Nor does a `200 OK` from the JWKS make a bad signature valid.
 
-| Nguồn khóa | Giá trị token | Kết quả nên suy ra |
+| Key Source | Token Value | Valid Conclusion |
 |---|---|---|
-| JWKS truy cập được, khóa đúng | Chữ ký và claims hợp lệ | JWT có thể được xác thực, sau đó mới kiểm tra quyền |
-| JWKS truy cập được, khóa đúng | Chữ ký sai/hết hạn/sai issuer | **Lỗi token hoặc validation policy** |
-| JWKS trả 200 nhưng không có khóa phù hợp | `kid`/thuật toán không khớp bộ khóa được công bố | **Không tìm được khóa phù hợp**; cần điều tra token, rotation và cấu hình, chưa đủ chứng minh mạng lỗi |
-| JWKS trả 503, timeout, DNS/TLS lỗi | Token có thể hợp lệ hoặc không | **Chưa có đủ khóa để kết luận chữ ký**; chỉ biết quá trình lấy khóa thất bại |
-| Đã có khóa đúng trong cache | Endpoint tạm mất kết nối | Decoder **có thể** tiếp tục xác minh được token tùy cách cache/refresh; không mặc định sẽ gửi HTTP request |
+| JWKS reachable, right key | Valid signature and claims | JWT can authenticate, then authorization runs |
+| JWKS reachable, right key | Bad signature / expired / wrong issuer | **Token or validation policy error** |
+| JWKS returns 200 without matching key | `kid`/algorithm does not match published key set | **No matching key found**; investigate token, rotation, and config—not enough to blame the network |
+| JWKS returns 503, timeout, DNS/TLS error | Token may or may not be valid | **Insufficient key material to judge signature**; only key retrieval is known to have failed |
+| Right key already cached | Endpoint temporarily unreachable | Decoder **may** continue verifying tokens depending on cache/refresh settings; never assume an HTTP request is always sent |
 
-Điểm quan trọng: một token sai `kid` có thể khiến thư viện thử tải lại JWKS. Việc nhìn thấy một HTTP request đến JWKS **không đủ** để kết luận lỗi nằm ở mạng; phải xem HTTP request đó đã trả về gì và khóa có phù hợp hay không.
+Important point: a token with a wrong `kid` may cause the library to try reloading the JWKS. Seeing an outbound HTTP request to the JWKS is **not enough** to conclude the network failed; check what that HTTP request returned and whether a suitable key was present.
 
-## 2. Theo dõi từng bước xử lý token
+## 2. Tracing Each Step of Token Processing
 
-Với Spring Security Resource Server dùng JWT, luồng thông thường trên Servlet là:
+For a Spring Security Resource Server using JWTs, the typical Servlet flow is:
 
 ```mermaid
 flowchart TD
     A["Authorization: Bearer <JWT>"] --> B["BearerTokenAuthenticationFilter"]
-    B -->|"Thiếu / sai dạng bearer"| C["Bearer token resolution / entry point"]
-    B -->|"Nhận token"| D["JwtAuthenticationProvider"]
+    B -->|"Missing / malformed bearer"| C["Bearer token resolution / entry point"]
+    B -->|"Token received"| D["JwtAuthenticationProvider"]
     D --> E["JwtDecoder / NimbusJwtDecoder"]
-    E --> F["Đọc header, alg, kid"]
-    F --> G{"Có khóa phù hợp trong cache?"}
-    G -->|"Chưa / cần refresh"| H["Tải JWKS qua HTTP"]
-    H -->|"DNS, TLS, timeout, 5xx..."| I["Lỗi nguồn khóa"]
-    H -->|"JWKS hợp lệ"| J["Chọn khóa"]
-    G -->|"Có"| J
-    J -->|"Không có khóa tương ứng"| K["Không xác minh được JWT"]
-    J -->|"Có khóa"| L["Kiểm tra chữ ký"]
-    L -->|"Sai chữ ký"| M["JWT không hợp lệ"]
-    L -->|"Đúng"| N["Kiểm tra exp / nbf / iss / aud / claims"]
-    N -->|"Không đạt"| M
-    N -->|"Đạt"| O["Tạo Authentication + authorities"]
+    E --> F["Read header, alg, kid"]
+    F --> G{"Matching key in cache?"}
+    G -->|"Not yet / refresh needed"| H["Fetch JWKS over HTTP"]
+    H -->|"DNS, TLS, timeout, 5xx..."| I["Remote key source failure"]
+    H -->|"Valid JWKS"| J["Select key"]
+    G -->|"Yes"| J
+    J -->|"No matching key"| K["Cannot verify JWT"]
+    J -->|"Key found"| L["Verify signature"]
+    L -->|"Invalid signature"| M["Invalid JWT"]
+    L -->|"Valid"| N["Validate exp / nbf / iss / aud / claims"]
+    N -->|"Failed"| M
+    N -->|"Passed"| O["Create Authentication + authorities"]
     O --> P["HTTP authorization / method security"]
-    P -->|"Thiếu quyền"| Q["403 thường gặp"]
-    P -->|"Đủ quyền"| R["Controller / handler"]
+    P -->|"Insufficient permission"| Q["Typically 403"]
+    P -->|"Sufficient permission"| R["Controller / handler"]
 ```
 
-Sơ đồ là mô hình chẩn đoán, không phải biểu đồ đầy đủ mọi nhánh xử lý của một phiên bản Spring Security/Nimbus. Ví dụ, lỗi cú pháp JWT có thể xảy ra trước khi thư viện cần bất kỳ khóa nào; thuật toán không hỗ trợ cũng có thể bị chặn trước tải khóa. Bộ nhớ cache, cơ chế refresh, loại key selector và cách ứng dụng cấu hình decoder có thể thay đổi thứ tự quan sát được.
+This diagram is a diagnostic model, not an exhaustive flowchart of every internal branch in a specific Spring Security/Nimbus version. For instance, JWT syntax errors may fail before the library needs any key; unsupported algorithms may also be blocked prior to fetching keys. Caching, refresh policies, key selectors, and decoder configuration can alter the exact observable order.
 
-### Spring Security xử lý lỗi ở đâu?
+### Where Does Spring Security Handle Errors?
 
-- **Servlet:** `BearerTokenAuthenticationFilter` trích Bearer token; `JwtAuthenticationProvider` dùng `JwtDecoder`; kết quả là `JwtAuthenticationToken` nếu xác thực thành công, rồi `AuthorizationFilter` và/hoặc method security xét quyền.
-- **Reactive:** `AuthenticationWebFilter`, authentication manager tương ứng và `ReactiveJwtDecoder` làm công việc tương đương theo luồng phản ứng; `WebFilterChainProxy` và `AuthorizationWebFilter` thực hiện security trên WebFlux.
-- **JWT giả lập trong test:** `jwt()` của MockMvc và `mockJwt()` của WebTestClient thường chèn `Authentication` đã dựng sẵn, do đó **không kiểm tra** việc gửi token thật qua HTTP, đọc JWKS, tải khóa hoặc xác minh chữ ký.
+- **Servlet:** `BearerTokenAuthenticationFilter` extracts the Bearer token; `JwtAuthenticationProvider` invokes `JwtDecoder`; if authentication succeeds, a `JwtAuthenticationToken` is produced, followed by `AuthorizationFilter` and/or method security checks.
+- **Reactive:** `AuthenticationWebFilter`, its corresponding authentication manager, and `ReactiveJwtDecoder` perform the reactive equivalent; `WebFilterChainProxy` and `AuthorizationWebFilter` enforce security on WebFlux.
+- **Mocked JWTs in tests:** MockMvc's `jwt()` and WebTestClient's `mockJwt()` typically insert a pre-built `Authentication`, so they **do not test** sending real tokens over HTTP, reading JWKS, fetching keys, or verifying signatures.
 
-Không suy ra nguyên nhân chỉ từ HTTP status. Tùy đường đi của exception và cấu hình entry point/error handler, lỗi nguồn khóa có thể xuất hiện dưới dạng phản hồi xác thực, phản hồi lỗi server, hoặc một exception nổi lên trong test. Cần xác định **exception cause + trạng thái JWKS endpoint + thời điểm decoder được gọi**.
+Never infer the root cause solely from the HTTP status. Depending on exception propagation and entry point/error handler configuration, a key-source failure may surface as an authentication response, a server error response, or an exception raised inside the test. Capture **exception cause + JWKS endpoint state + when the decoder was invoked**.
 
-## 3. JWKS, issuer discovery và các cấu hình dễ nhầm
+## 3. JWKS, Issuer Discovery, and Easily Confused Settings
 
-Spring Security OAuth2 Resource Server thường được cấu hình theo một trong các cách sau:
+Spring Security OAuth2 Resource Server is commonly configured in one of these ways:
 
 ```yaml
 spring:
@@ -102,7 +102,7 @@ spring:
           issuer-uri: https://identity.example.test/realms/demo
 ```
 
-Với `issuer-uri`, Resource Server phải biết các metadata của nhà phát hành, trong đó có thể gồm `jwks_uri`. Việc truy vấn **OIDC/OAuth2 metadata discovery** và việc truy vấn **JWKS** là hai loại truy vấn khác nhau. Tùy phiên bản và cách cấu hình, discovery có thể diễn ra khi khởi tạo decoder/application hoặc được trì hoãn đến lần cần sử dụng. Nếu lỗi khởi động xảy ra tại metadata URL, chưa thể nói đó là lỗi tải tập khóa JWKS.
+With `issuer-uri`, the Resource Server must obtain the provider's metadata, which may include `jwks_uri`. Querying **OIDC/OAuth2 metadata discovery** and querying **JWKS** are two distinct network calls. Depending on version and configuration, discovery can happen while creating the decoder/application or be deferred until first use. If startup fails at the metadata URL, you cannot call that a JWKS key-set download failure.
 
 ```yaml
 spring:
@@ -114,89 +114,89 @@ spring:
           jwk-set-uri: https://identity.example.test/realms/demo/protocol/openid-connect/certs
 ```
 
-Việc chỉ định `jwk-set-uri` có thể bỏ bước discovery cần mạng khi khởi động trong cách cấu hình Resource Server phù hợp, đồng thời `issuer-uri` vẫn được dùng để xác minh claim `iss`. Nếu chỉ cấu hình `jwk-set-uri`, đừng mặc định issuer sẽ được kiểm tra; hãy xác nhận bộ validators đang có.
+Specifying `jwk-set-uri` can skip the startup network discovery step in the appropriate Resource Server setup while still using `issuer-uri` to validate the `iss` claim. If you configure only `jwk-set-uri`, do not assume the issuer is checked automatically; verify the active validators.
 
-| Thành phần ngoài | Ví dụ địa chỉ | Khi lỗi, cần ghi nhận |
+| External Component | Example Path | When Failing, Record |
 |---|---|---|
-| Issuer metadata | `/.well-known/openid-configuration` hoặc endpoint metadata theo issuer | URL thật được gọi, HTTP status, cấu hình discovery, thời điểm gọi |
-| JWKS | `/protocol/openid-connect/certs`, `/.well-known/jwks.json` | HTTP status, timeout, chứng chỉ TLS, response format, `kid` có trong key set |
-| JWT | `Authorization: Bearer eyJ...` | Alg/`kid` và claims **đã giải mã an toàn để debug**, policy xác minh; không log token thật |
+| Issuer metadata | `/.well-known/openid-configuration` or issuer metadata endpoint | Actual URL called, HTTP status, discovery config, call timing |
+| JWKS | `/protocol/openid-connect/certs`, `/.well-known/jwks.json` | HTTP status, timeout, TLS certificate, response format, `kid` values in key set |
+| JWT | `Authorization: Bearer eyJ...` | Alg/`kid` and **safely decoded claims for debugging**, verification policy; never log raw tokens |
 
-**Cảnh báo phân loại:** `503` từ JWKS endpoint không đồng nghĩa API luôn phải trả `503`. Thư viện có thể biến một sự cố bên ngoài thành `JwtException` hoặc exception khác. Muốn API trả một status cụ thể cho tình huống này, cần thiết kế và kiểm thử chính sách xử lý lỗi đó; không tự giả định hành vi của Spring Security.
+**Classification warning:** A `503` from the JWKS endpoint does not mean the API will automatically return `503`. The library may wrap an external outage into a `JwtException` or another exception. If your API must return a specific status for this scenario, design and test that error-handling policy explicitly rather than assuming Spring Security's default behavior.
 
-## 4. Phân loại theo bằng chứng, không theo thông báo lỗi
+## 4. Classifying by Evidence, Not Error Messages
 
-### Nhóm A — Lỗi tải khóa từ xa
+### Group A — Remote Key Fetch Failures
 
-Các tình huống:
+Scenarios:
 
-- DNS không phân giải được hostname của JWKS endpoint.
-- TCP connect timeout hoặc socket/read timeout.
-- TLS handshake/certificate trust thất bại, lỗi mTLS hoặc proxy.
-- HTTP `500`/`502`/`503`/`504` từ nhà cung cấp khóa.
-- JWKS endpoint phản hồi sai định dạng JSON hoặc một body không phải JWK Set.
-- Endpoint yêu cầu xác thực/proxy cấu hình sai làm request nhận `401`/`403`; đây là lỗi **truy cập dịch vụ khóa**, khác với HTTP 401/403 mà API trả cho client của mình.
+- DNS fails to resolve the JWKS endpoint hostname.
+- TCP connect timeout or socket/read timeout.
+- TLS handshake/certificate trust failure, mTLS errors, or proxy errors.
+- HTTP `500`/`502`/`503`/`504` from the key provider.
+- JWKS endpoint returns malformed JSON or a body that is not a JWK Set.
+- Misconfigured authentication or proxy on the key endpoint yields `401`/`403`; this is a **key-service access error**, distinct from the HTTP 401/403 your API returns to its clients.
 
-Những lỗi này thuộc **đường lấy khóa hoặc parse phản hồi khóa**. Chúng có thể xuất hiện với một JWT hoàn toàn hợp lệ nếu decoder chưa cache khóa tương ứng.
+These errors belong to **key retrieval or key response parsing**. They can happen even with a completely valid JWT if the decoder has not cached the matching key yet.
 
-### Nhóm B — Lỗi giá trị token hoặc validation
+### Group B — Token Value or Validation Failures
 
-Các tình huống:
+Scenarios:
 
-- JWT sai dạng compact hoặc không có đủ ba đoạn.
-- `alg` khác thuật toán decoder cho phép; ví dụ token tự khai báo `none` trong khi API yêu cầu RS256.
-- Chữ ký không khớp với khóa công khai.
-- `kid` không khớp khóa đã công bố và nhà phát hành thực sự không ký bằng khóa đó.
-- `exp` đã qua, `nbf` còn ở tương lai; chênh lệch đồng hồ vượt ngưỡng cho phép.
-- `iss` không trùng issuer tin cậy, `aud` không bao gồm audience được yêu cầu.
-- Claim nghiệp vụ không hợp lệ theo `OAuth2TokenValidator<Jwt>` tùy chỉnh.
+- JWT has invalid compact syntax or lacks three segments.
+- `alg` differs from the algorithm allowed by the decoder; e.g., token declares `none` while the API requires RS256.
+- Signature does not match the public key.
+- `kid` does not match any published key and the issuer did not actually sign with that key.
+- `exp` has passed or `nbf` is still in the future; clock drift exceeds allowed leeway.
+- `iss` does not match the trusted issuer, or `aud` omits the required audience.
+- Business claims fail a custom `OAuth2TokenValidator<Jwt>`.
 
-Nhiều lỗi trong nhóm này có thể được xác minh bằng **JWKS trả 200 chứa đúng khóa**. Để chứng minh “token sai” một cách sạch sẽ, phải cố định nguồn khóa và chỉ thay đổi token.
+Many failures in this group can be verified with a **JWKS returning 200 containing the right key**. To prove cleanly that "the token is invalid," hold the key source constant and vary only the token.
 
-### Nhóm C — Không tìm được key phù hợp, cần phân định thêm
+### Group C — No Matching Key Found, Requiring Further Disambiguation
 
-`kid` trong token không có trong JWKS vừa tải được có thể đến từ:
+A token `kid` absent from the fetched JWKS could mean:
 
-- Token được phát hành bằng khóa cũ đã bị gỡ khỏi JWKS.
-- Token giả mạo sử dụng `kid` ngẫu nhiên.
-- Cấu hình Resource Server trỏ sai realm/tenant/issuer.
-- Khóa mới của issuer chưa kịp xuất hiện trên endpoint hoặc cache chưa refresh.
-- Thuật toán, loại khóa, `use`/`key_ops` không phù hợp, dù `kid` trùng.
+- The token was issued with an old key already removed from the JWKS.
+- A forged token uses an arbitrary `kid`.
+- Resource Server config points to the wrong realm/tenant/issuer.
+- The issuer's new key has not propagated to the endpoint yet, or the cache has not refreshed.
+- Algorithm, key type, or `use`/`key_ops` is incompatible even though `kid` matches.
 
-Nếu JWKS trả **200 hợp lệ nhưng thiếu khóa**, đây là bằng chứng **mismatch giữa token và key set**. Nếu thư viện cần refresh JWKS nhưng refresh gặp timeout, lúc đó mới có **bằng chứng tải khóa thất bại**. Hai nguyên nhân có thể cùng xuất hiện; không nên gộp vào một nhãn “JWT hỏng”.
+If the JWKS returns **a valid 200 missing the key**, that is evidence of a **mismatch between token and key set**. If the library attempts to refresh the JWKS and the refresh times out, then you have **evidence of a key-fetch failure**. Both causes can occur together; never collapse them into a single "broken JWT" label.
 
-## 5. Lập ma trận kiểm thử điều khiển hai biến
+## 5. Building a Two-Variable Controlled Test Matrix
 
-Thiết kế test tốt phải giữ ổn định token khi thay JWKS endpoint, và giữ ổn định JWKS endpoint khi thay token:
+Good test design keeps the token constant when varying the JWKS endpoint, and keeps the JWKS endpoint constant when varying the token:
 
-| Test | Phản hồi JWKS | Token gửi vào decoder | Khẳng định chính |
+| Test | JWKS Response | Token Sent to Decoder | Primary Assertion |
 |---|---|---|---|
-| Control A | `200`, public key A | JWT ký bằng private key A, chưa hết hạn | Decode thành công |
-| Control B | `200`, public key A | JWT ký bằng private key B nhưng cùng `kid` | Chữ ký sai dù JWKS hoạt động |
-| Control C | `200`, public key A | JWT ký A nhưng `exp` trong quá khứ | Token bị từ chối do thời gian |
-| Control D | `200`, public key A | JWT ký A nhưng `iss` không hợp lệ | Validator của issuer từ chối |
-| Failure E | `503` | **Cùng JWT hợp lệ ở A** | Decoder cần khóa mới và không lấy được khóa |
-| Failure F | Timeout | **Cùng JWT hợp lệ ở A** | Decoder gặp lỗi I/O trong lúc tìm khóa |
-| Failure G | `200`, public key B | JWT ký A, `kid` chỉ có ở A | Không tìm được key tương ứng dù JWKS sẵn sàng |
+| Control A | `200`, public key A | JWT signed with private key A, unexpired | Decode succeeds |
+| Control B | `200`, public key A | JWT signed with private key B sharing same `kid` | Invalid signature even though JWKS works |
+| Control C | `200`, public key A | JWT signed with A, `exp` in the past | Token rejected due to timestamp |
+| Control D | `200`, public key A | JWT signed with A, invalid `iss` | Rejected by issuer validator |
+| Failure E | `503` | **Same valid JWT from A** | Decoder needs the key and cannot fetch it |
+| Failure F | Timeout | **Same valid JWT from A** | Decoder hits I/O error while fetching key |
+| Failure G | `200`, public key B | JWT signed with A, `kid` present only in A | No matching key found even though JWKS is healthy |
 
-Đừng dùng một decoder đã lấy khóa ở Control A để kiểm thử E: cache có thể khiến nó không cần liên hệ JWKS lần nữa. Khi muốn kiểm tra đường tải khóa, dùng decoder **mới**, token có `kid` mới hoặc cấu hình cache có kiểm soát. Đồng thời kiểm tra rằng server JWKS giả lập **thực sự nhận request**. Nếu không có request ra ngoài, test không chứng minh tình huống mất kết nối.
+Do not reuse a decoder that already fetched the key in Control A to test Failure E: caching may keep it from contacting the JWKS again. To test the key-fetch path, use a **fresh** decoder, a token with a new `kid`, or an explicitly controlled cache configuration. Also verify that the mock JWKS server **actually received the request**. If no outbound request occurred, the test did not prove an outage scenario.
 
-## 6. Test trực tiếp JwtDecoder với JWKS giả lập
+## 6. Testing JwtDecoder Directly with a Mock JWKS
 
-Thay vì gọi nhà phát hành thật, có thể dựng một HTTP server cục bộ trong test để trả JWKS theo từng kịch bản. Ví dụ dưới đây sử dụng **OkHttp MockWebServer**, **Nimbus JOSE + JWT** và JUnit 5:
+Instead of calling a real issuer, stand up a local HTTP server in tests to serve JWKS responses per scenario. The example below uses **OkHttp MockWebServer**, **Nimbus JOSE + JWT**, and JUnit 5:
 
 ```kotlin
 dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.security:spring-security-test")
-    // Thêm MockWebServer tương thích với phiên bản OkHttp được dự án quản lý:
+    // Add MockWebServer compatible with the OkHttp version managed by your project:
     testImplementation("com.squareup.okhttp3:mockwebserver:<compatible-version>")
 }
 ```
 
-`<compatible-version>` là placeholder cần thay bằng version phù hợp với BOM của dự án. Các kiểu `com.nimbusds.jose.*`/`com.nimbusds.jwt.*` có trong dependency JOSE khi dùng Spring Security OAuth2 JWT.
+`<compatible-version>` is a placeholder to replace with a version compatible with your project's BOM. The `com.nimbusds.jose.*`/`com.nimbusds.jwt.*` types are included in the JOSE dependency when using Spring Security OAuth2 JWT.
 
-Trước hết, tạo một cặp khóa RSA cho test và ký JWT bằng **private key**; public key được đưa vào JWKS:
+First, generate a test RSA key pair and sign JWTs with the **private key**; only the public key goes into the JWKS:
 
 ```java
 import com.nimbusds.jose.JWSAlgorithm;
@@ -244,9 +244,9 @@ final class JwtFixtures {
 }
 ```
 
-Ở đây `kid` cố ý được truyền độc lập với key thực tế để có thể mô phỏng JWT ký bằng **khóa B** nhưng khai báo cùng `kid` với **khóa A**. Đó là một ca kiểm thử chữ ký sai có kiểm soát. Không sử dụng khóa production và không đưa private key vào JWKS.
+Here `kid` is intentionally passed independently of the actual key so we can simulate a JWT signed with **key B** while declaring the `kid` of **key A**. That provides a controlled invalid-signature test. Never use production keys and never place private keys in the JWKS.
 
-### 6.1. JWKS sẵn sàng, token đúng: đối chứng thành công
+### 6.1. JWKS Available, Valid Token: Positive Control
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -281,7 +281,7 @@ class DecoderRemoteJwksTest {
             var jwt = decoder.decode(token);
             assertEquals("alice", jwt.getSubject());
             var request = jwksServer.takeRequest(3, TimeUnit.SECONDS);
-            assertNotNull(request, "Decoder phải thực sự gọi JWKS");
+            assertNotNull(request, "Decoder must actually call JWKS");
             assertEquals("/jwks", request.getPath());
         } finally {
             jwksServer.shutdown();
@@ -290,9 +290,9 @@ class DecoderRemoteJwksTest {
 }
 ```
 
-Ví dụ này chỉ định trực tiếp `jwk-set-uri` nên không thực hiện issuer metadata discovery. Claim `iss` trong ví dụ chưa được kiểm chứng trừ khi ta cài thêm issuer validator; đây là phép thử **nạp khóa và xác minh chữ ký**, không phải toàn bộ chính sách token.
+This example sets `jwk-set-uri` directly so it performs no issuer metadata discovery. The `iss` claim in this example is not validated unless an issuer validator is added; this is a test of **key loading and signature verification**, not the entire token policy.
 
-### 6.2. JWKS trả 200 nhưng chữ ký token sai
+### 6.2. JWKS Returns 200 but Token Signature Is Invalid
 
 ```java
 @Test
@@ -317,16 +317,16 @@ void badSignatureIsTokenFailureNotJwksOutage() throws Exception {
 
         assertThrows(JwtException.class, () -> decoder.decode(forgedToken));
         assertNotNull(server.takeRequest(3, TimeUnit.SECONDS),
-                "JWKS phải truy cập được trong phép thử này");
+                "JWKS must be reachable in this test");
     } finally {
         server.shutdown();
     }
 }
 ```
 
-Trong test trên, `JwtException` là assertion đủ rộng cho lỗi xác thực JWT ở decoder. Không nên assert toàn bộ message phụ thuộc Nimbus/Spring Security vì nội dung có thể thay đổi theo version. Bằng chứng mạnh hơn là **JWKS phản hồi 200 với key A**, còn chữ ký được tạo bằng **private key B**.
+In the test above, `JwtException` is a sufficiently broad assertion for a decoder-level JWT verification error. Avoid asserting the full Nimbus/Spring Security error message, as wording can change across versions. The stronger evidence is that **the JWKS returned 200 with key A**, while the signature was generated with **private key B**.
 
-### 6.3. Token hợp lệ nhưng JWKS trả 503
+### 6.3. Valid Token, but JWKS Returns 503
 
 ```java
 @Test
@@ -336,7 +336,7 @@ void jwksUnavailableIsRemoteKeyFailure() throws Exception {
             correctKey, "kid-a", Instant.now().plusSeconds(300),
             "https://issuer.example.test");
 
-    // Đối chứng: CHÍNH token này giải mã được khi JWKS hoạt động.
+    // Positive control: THIS exact token decodes when JWKS works.
     var healthyServer = new MockWebServer();
     healthyServer.start();
     try {
@@ -366,7 +366,7 @@ void jwksUnavailableIsRemoteKeyFailure() throws Exception {
 
         assertThrows(JwtException.class, () -> decoder.decode(validToken));
         var request = server.takeRequest(3, TimeUnit.SECONDS);
-        assertNotNull(request, "Phải chứng minh có request tải JWKS");
+        assertNotNull(request, "Must prove a JWKS fetch request occurred");
         assertEquals("/jwks", request.getPath());
     } finally {
         server.shutdown();
@@ -374,11 +374,11 @@ void jwksUnavailableIsRemoteKeyFailure() throws Exception {
 }
 ```
 
-Ở đây JWT được ký đúng bằng `correctKey`; nguyên nhân decoder không thể xác thực là nguồn khóa trả lỗi. Khi cần kiểm tra cả **cause**, hãy lấy exception thực tế và kiểm tra chuỗi nguyên nhân từ HTTP client/remote JWK source phù hợp phiên bản thư viện, thay vì gán cứng một class lỗi nội bộ có thể thay đổi. Một vài cấu hình có thể retry hoặc cache nên số lần gọi JWKS không nhất thiết bằng một; test chỉ khẳng định đã đi tới endpoint giả lập.
+Here the JWT is validly signed with `correctKey`; the reason the decoder could not verify it is that the key source returned an error. When you also need to inspect the **cause**, capture the thrown exception and examine the cause chain from the HTTP client/remote JWK source matching your library version, rather than hardcoding an internal exception class that may change. Some configurations may retry or cache, so the JWKS call count is not necessarily one; the test simply verifies that the mock endpoint was contacted.
 
-> Các đoạn 6.2 và 6.3 là **phương thức bổ sung vào class test** của mục 6.1, dùng cùng imports và `JwtFixtures`. Cần thêm `import org.springframework.security.oauth2.jwt.JwtException;`. Không ghép nguyên các đoạn ở ngoài class Java.
+> Snippets 6.2 and 6.3 are **methods added to the test class** from section 6.1, sharing the same imports and `JwtFixtures`. Add `import org.springframework.security.oauth2.jwt.JwtException;`. Do not paste these methods standalone outside a Java class.
 
-### 6.4. JWKS vẫn khỏe, token đã hết hạn
+### 6.4. JWKS Is Healthy, Token Is Expired
 
 ```java
 @Test
@@ -409,11 +409,11 @@ void expiredTokenFailsAfterSuccessfulKeyRetrieval() throws Exception {
 }
 ```
 
-`JwtValidationException` cho thấy JWT vượt qua quá trình giải mã/xác minh chữ ký nhưng không đạt validators của Spring Security. Thêm import `org.springframework.security.oauth2.jwt.JwtValidationException`. Ngưỡng thời gian trong ví dụ lùi một giờ để tránh sự nhầm lẫn do clock skew nhỏ; không kiểm thử hết hạn bằng vài mili giây sát biên nếu mục tiêu là phân loại nguyên nhân.
+`JwtValidationException` shows that the JWT passed decoding and signature verification but failed Spring Security's validators. Add `import org.springframework.security.oauth2.jwt.JwtValidationException`. The timestamp in the example is shifted back one hour to avoid ambiguity from small clock skew; do not test expiration only a few milliseconds past the boundary when the goal is root-cause classification.
 
-## 7. Issuer và audience là lỗi claim, không phải lỗi JWKS
+## 7. Issuer and Audience Are Claim Errors, Not JWKS Errors
 
-Một token có chữ ký hợp lệ nhưng phát hành cho một issuer hoặc audience khác vẫn có thể bị từ chối. Việc JWKS có chứa key tương ứng **không tự làm token phù hợp với resource server**.
+A token with a valid signature that was issued for another issuer or audience must still be rejected. Having the matching key in the JWKS **does not automatically make a token valid for the resource server**.
 
 ```java
 String trustedIssuer = "https://issuer.example.test";
@@ -435,21 +435,21 @@ decoder.setJwtValidator(
         new DelegatingOAuth2TokenValidator<>(issuerAndTime, audience));
 ```
 
-Các kiểu trên thuộc `org.springframework.security.oauth2.core.*` và `org.springframework.security.oauth2.jwt.*`; đoạn này đặt sau khi tạo một `NimbusJwtDecoder` trong test hoặc cấu hình thực tế. `JwtValidators.createDefaultWithIssuer(...)` gồm các validator mặc định phù hợp cộng kiểm tra issuer; audience là policy riêng của API.
+These types belong to `org.springframework.security.oauth2.core.*` and `org.springframework.security.oauth2.jwt.*`; place this snippet after instantiating `NimbusJwtDecoder` in tests or production configuration. `JwtValidators.createDefaultWithIssuer(...)` includes appropriate default validators plus issuer validation; audience is an API-specific policy.
 
-Thiết kế ba test riêng:
+Design three separate tests:
 
-1. **JWT ký A, JWKS A, `iss` đúng, `aud` đúng** → decode thành công.
-2. **JWT ký A, JWKS A, `iss` sai, `aud` đúng** → lỗi issuer.
-3. **JWT ký A, JWKS A, `iss` đúng, `aud` sai** → lỗi audience.
+1. **JWT signed by A, JWKS A, valid `iss`, valid `aud`** -> decode succeeds.
+2. **JWT signed by A, JWKS A, wrong `iss`, valid `aud`** -> issuer error.
+3. **JWT signed by A, JWKS A, valid `iss`, wrong `aud`** -> audience error.
 
-Khi viết fixture cho các test này, thêm `.audience("api://reports")` hoặc giá trị khác vào `JWTClaimsSet.Builder`. Giữ nguyên khóa ký, `kid`, JWKS response, `exp` và `nbf`. Nếu token có nhiều lỗi đồng thời, thứ tự validator hoặc cách gom lỗi có thể khiến message đầu tiên không ổn định; chỉ nên thay một claim mỗi test.
+When building fixtures for these tests, add `.audience("api://reports")` or another value to `JWTClaimsSet.Builder`. Keep the signing key, `kid`, JWKS response, `exp`, and `nbf` constant. If a token violates multiple rules simultaneously, validator ordering or error aggregation may make the first reported message unstable; vary only one claim per test.
 
-## 8. MockMvc: đừng dùng jwt() để chứng minh JWKS hoạt động
+## 8. MockMvc: Never Use jwt() to Prove JWKS Works
 
-Hai test nhìn tương tự nhưng đo lường **hai cấp khác nhau**.
+Two tests may look similar yet measure **two different layers**.
 
-### Cấp 1: giả lập Authentication để kiểm tra authorization
+### Layer 1: Mocking Authentication to Test Authorization
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -466,9 +466,9 @@ void readScopeCanAccessReport() throws Exception {
 }
 ```
 
-Ca này phù hợp khi mục tiêu là `hasAuthority("SCOPE_reports.read")`, `@PreAuthorize` hoặc controller đọc principal. `jwt()` dựng authentication giả và **bỏ qua xác minh Bearer token thật qua JwtDecoder**. Không có bằng chứng nào cho thấy app đã tải JWKS hay từ chối một chữ ký sai.
+This case is appropriate when the goal is testing `hasAuthority("SCOPE_reports.read")`, `@PreAuthorize`, or a controller reading the principal. `jwt()` builds a mock authentication and **bypasses real Bearer token verification via JwtDecoder**. It offers zero proof that the app fetched the JWKS or rejected a bad signature.
 
-### Cấp 2: HTTP Authorization header chứa JWT ký thật
+### Layer 2: HTTP Authorization Header Containing a Real Signed JWT
 
 ```java
 @Test
@@ -485,9 +485,9 @@ void signedBearerTokenPassesRealDecoder() throws Exception {
 }
 ```
 
-Đây là **phần method test** cần được đặt trong `@SpringBootTest` với `@AutoConfigureMockMvc`, controller/rule HTTP có thật, một `testSigningKey` của fixture, decoder Resource Server dùng JWKS server giả lập, và body của mock server đã được cấu hình trước khi request đến. Không được thay bằng `.with(jwt())`, `@WithMockUser` hoặc mock `JwtDecoder` nếu chính mục tiêu test là đường xác minh JWT.
+This is a **test method snippet** meant for a `@SpringBootTest` with `@AutoConfigureMockMvc`, a real controller/HTTP security rule, a fixture `testSigningKey`, a Resource Server decoder pointing at the mock JWKS server, and the mock server response already queued before the request arrives. Never substitute `.with(jwt())`, `@WithMockUser`, or a mocked `JwtDecoder` when the goal is verifying the JWT validation path.
 
-Ví dụ thuộc tính test kết nối JWKS local qua `@DynamicPropertySource`:
+Example test property wiring a local JWKS via `@DynamicPropertySource`:
 
 ```java
 @DynamicPropertySource
@@ -498,23 +498,23 @@ static void jwtProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-`jwksServer` ở đây là mock server dùng chung cho **test class** và phải được khởi động **trước khi Spring tạo decoder**. Vì `@DynamicPropertySource` dùng static method nên server/fixture cần quản lý vòng đời phù hợp, không lấy instance `@BeforeEach` một cách ngẫu nhiên. Khi có nhiều test, tách mỗi kịch bản bằng decoder/context độc lập hoặc làm chủ cache và hàng đợi phản hồi của server.
+`jwksServer` here is a mock server shared by the **test class** and must be started **before Spring creates the decoder**. Because `@DynamicPropertySource` uses a static method, manage the server/fixture lifecycle accordingly rather than grabbing a `@BeforeEach` instance arbitrarily. When running multiple tests, isolate each scenario with its own decoder/context or carefully manage cache and queued server responses.
 
-Để tránh nhầm lỗi do security policy khác, ca kiểm tra khóa JWKS cần dùng **route có thật và đúng quyền**. Một JWT ký thành công nhưng chỉ có scope đọc có thể vẫn trả `403` ở endpoint yêu cầu scope ghi; đó là lỗi authorization, không phải lỗi xác minh chữ ký.
+To avoid confusion from unrelated security rules, JWKS verification tests should target **a real route with matching permissions**. A validly signed JWT carrying only a read scope may still return `403` on an endpoint requiring a write scope; that is an authorization denial, not a signature verification failure.
 
-### Đọc HTTP response cho đúng
+### Interpreting HTTP Responses Correctly
 
-| Kết quả HTTP | Có thể kết luận ngay? | Cần bằng chứng bổ sung |
+| HTTP Outcome | Can You Conclude Immediately? | Additional Evidence Needed |
 |---|---|---|
-| `401` khi chữ ký bị sửa | Chưa; có thể cũng là lỗi JWKS hoặc entry point | JWKS 200, khóa đúng, exception/validation tương ứng |
-| `401` khi JWKS 503 | Chưa; đó có thể là behavior hiện tại của decoder/filter | Server nhận request, status JWKS 503, decoder chưa có key trong cache |
-| `403` khi JWT hợp lệ | Có thể là thiếu authority hoặc method security | Authentication đã tạo, claim-to-authority converter, matcher |
-| `200` với `.with(jwt())` | Chỉ chứng minh test với Authentication giả lập | Thêm test Bearer header thật để chứng minh JWT verification |
-| `500`/`503` khi JWKS down | Chỉ chứng minh API đã trả lỗi theo cấu hình | Xem cause của exception và chính sách mapping lỗi trong app |
+| `401` on tampered signature | Not yet; could also be JWKS failure or entry point | JWKS 200, right key, matching validation exception |
+| `401` when JWKS returns 503 | Not yet; that may be current decoder/filter behavior | Server received request, JWKS status 503, decoder had no cached key |
+| `403` with valid JWT | Likely missing authority or method security | Created Authentication, claim-to-authority converter, matcher |
+| `200` with `.with(jwt())` | Only proves test with mocked Authentication | Add real Bearer header test to prove JWT verification |
+| `500`/`503` when JWKS is down | Only proves API returned an error per configuration | Inspect exception cause and app's error-mapping policy |
 
-## 9. Reactive: WebTestClient và ReactiveJwtDecoder
+## 9. Reactive: WebTestClient and ReactiveJwtDecoder
 
-Với WebFlux, `mockJwt()` là công cụ kiểm tra authorization ở cấp Authentication. Nó cũng không tải JWKS:
+With WebFlux, `mockJwt()` is an authorization test tool at the Authentication layer. It likewise does not fetch JWKS:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -530,7 +530,7 @@ void authorizedReactiveRequest() {
 }
 ```
 
-Để kiểm chứng decoder thật, có thể tách test trực tiếp cho `ReactiveJwtDecoder`:
+To verify the real decoder, you can write direct tests against `ReactiveJwtDecoder`:
 
 ```java
 var reactiveDecoder = NimbusReactiveJwtDecoder
@@ -542,7 +542,7 @@ StepVerifier.create(reactiveDecoder.decode(realSignedToken))
         .verifyComplete();
 ```
 
-Ví dụ này cần `reactor-test`, một JWKS server đang chạy và đã trả public key tương ứng; `realSignedToken` được ký bằng private key của test. Với lỗi khóa:
+This example requires `reactor-test`, a running JWKS server returning the corresponding public key, and `realSignedToken` signed with the test private key. For a key error:
 
 ```java
 StepVerifier.create(reactiveDecoder.decode(realSignedToken))
@@ -550,9 +550,9 @@ StepVerifier.create(reactiveDecoder.decode(realSignedToken))
         .verify();
 ```
 
-Phép thử lỗi phải dùng **decoder mới** hoặc bảo đảm cache chưa có key, đồng thời đổi JWKS server sang trả `503`/timeout trước khi subscribe. Tránh tái sử dụng chính `reactiveDecoder` vừa decode thành công, vì bản cache có thể khiến nhánh lỗi không được thực thi. Một case hết hạn có thể khẳng định `JwtValidationException` tương ứng khi JWKS vẫn trả 200.
+Failure tests must use a **fresh decoder** or guarantee the cache does not hold the key yet, while switching the JWKS server to return `503`/timeout before subscribing. Avoid reusing the same `reactiveDecoder` that just succeeded, because a cached key can keep the failure branch from executing. An expiration case can assert the matching `JwtValidationException` while the JWKS still returns 200.
 
-Ở cấp HTTP, `WebTestClient` gửi JWT ký thật qua header:
+At the HTTP layer, `WebTestClient` sends the real signed JWT via the header:
 
 ```java
 webTestClient.get()
@@ -562,11 +562,11 @@ webTestClient.get()
         .expectStatus().isOk();
 ```
 
-Phải bảo đảm test client được gắn vào WebFlux application context có **SecurityWebFilterChain** thực tế và decoder dùng JWKS local; ví dụ client tự tạo bằng `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).configureClient().build()` trong cấu hình test thích hợp. Nếu không cài security filters, status 200 không chứng minh JWT được xác thực. Với ứng dụng chạy trên cổng thật, `WebTestClient` bind đến server đang chạy cũng kiểm tra đường HTTP nhưng cần cấu hình test JWT tương ứng.
+Ensure the test client is bound to a WebFlux application context with a real **SecurityWebFilterChain** and a decoder pointing to the local JWKS—for example via `WebTestClient.bindToApplicationContext(context).apply(springSecurity()).configureClient().build()` in an appropriate test setup. Without security filters installed, a 200 status does not prove the JWT was verified. Against a live server port, `WebTestClient` bound to the server also tests the HTTP path, provided the matching JWT test configuration is active.
 
-## 10. Cache và key rotation: điểm hay làm test mất tính xác định
+## 10. Caching and Key Rotation: Common Sources of Flaky Tests
 
-Giả sử issuer phát hành JWT bằng `kid=key-01`. Resource Server đã tải JWKS và cache khóa này. Sau đó issuer rotate sang `kid=key-02`; token mới có thể khiến decoder tìm kiếm khóa mới:
+Suppose the issuer issues a JWT with `kid=key-01`. The Resource Server fetches the JWKS and caches this key. Later, the issuer rotates to `kid=key-02`; the new token can trigger the decoder to look up the new key:
 
 ```mermaid
 sequenceDiagram
@@ -575,104 +575,104 @@ sequenceDiagram
     participant Cache as JWKS cache
     participant IdP as JWKS endpoint
     Client->>API: JWT kid=key-01
-    API->>Cache: Tra key-01
-    Cache-->>API: Tìm thấy
-    API-->>Client: Verify và xét quyền
+    API->>Cache: Look up key-01
+    Cache-->>API: Found
+    API-->>Client: Verify and check permissions
     Client->>API: JWT kid=key-02
-    API->>Cache: Tra key-02
-    Cache-->>API: Không có
-    API->>IdP: Tải / refresh JWKS
-    alt JWKS 200 có key-02
-        IdP-->>API: JWKS mới
-        API-->>Client: Verify và xét quyền
+    API->>Cache: Look up key-02
+    Cache-->>API: Not found
+    API->>IdP: Fetch / refresh JWKS
+    alt JWKS 200 with key-02
+        IdP-->>API: Updated JWKS
+        API-->>Client: Verify and check permissions
     else JWKS 503 / timeout
-        IdP-->>API: Lỗi dịch vụ
-        API-->>Client: Phản hồi theo xử lý lỗi
-    else JWKS 200 thiếu key-02
-        IdP-->>API: JWKS không có key
-        API-->>Client: Không xác minh được JWT
+        IdP-->>API: Service error
+        API-->>Client: Respond per error handling
+    else JWKS 200 missing key-02
+        IdP-->>API: JWKS without key
+        API-->>Client: Unable to verify JWT
     end
 ```
 
-Giá trị TTL, cơ chế refresh, số lần thử lại, kích thước cache và việc tái sử dụng cache phụ thuộc decoder/HTTP client/configuration. **Không được giả định** request đầu tiên luôn gọi JWKS hoặc request thứ hai luôn lấy từ cache. Trong test cần:
+TTL values, refresh mechanisms, retry counts, cache sizes, and cache reuse depend on the decoder, HTTP client, and configuration. **Never assume** the first request always hits the JWKS or the second request always hits the cache. In tests:
 
-- Tạo decoder riêng cho mỗi kịch bản nguồn khóa hoặc chủ động quản lý cache được cấp cho decoder.
-- Dùng `kid` và key pair mới để kiểm tra rotation, tránh tình cờ trùng khóa đã cache.
-- Quan sát request thực sự đi đến JWKS server, response được trả và exception được tạo.
-- Không phụ thuộc thứ tự thực thi của các test nếu dùng mock HTTP server chung.
-- Không assert cứng “đúng một request JWKS” trừ khi test đang kiểm soát đầy đủ refresh/retry và phiên bản thư viện.
+- Create a dedicated decoder per key-source scenario or explicitly manage the cache supplied to the decoder.
+- Use fresh `kid` values and key pairs when testing rotation to avoid accidentally matching a cached key.
+- Observe actual requests arriving at the JWKS server, returned responses, and thrown exceptions.
+- Never depend on test execution order when sharing a mock HTTP server.
+- Do not hardcode "exactly one JWKS request" unless the test explicitly controls refresh/retry settings and the exact library version.
 
-Một ví dụ chẩn đoán sai phổ biến: test A vừa lấy key thành công, test B cho JWKS server trả 503, nhưng decoder ở test B có cache key từ A nên JWT vẫn hợp lệ. Đây là kết quả có thể đúng ở runtime, **không có nghĩa JWKS down đã được kiểm thử**.
+A common misdiagnosis example: test A just fetched the key successfully, test B makes the JWKS server return 503, yet test B's decoder still holds the cached key from A so the JWT succeeds. That may be completely valid runtime behavior, **not proof that JWKS outage handling was tested**.
 
-## 11. Quy tắc xử lý sự cố ở production
+## 11. Production Incident-Handling Rules
 
-Khi endpoint JWKS thật có vấn đề, nguyên tắc bảo mật là **không chấp nhận JWT chưa xác minh được**. Nếu cache vẫn chứa khóa công khai phù hợp và còn có thể dùng theo policy, decoder có thể tiếp tục xác minh JWT như bình thường. Nhưng việc tải khóa thất bại không được biến thành “bỏ qua signature verification” hay tự tạo Authentication tin cậy.
+When the real JWKS endpoint has issues, the security rule is **never accept an unverified JWT**. If the cache still holds a valid public key that remains usable per policy, the decoder may continue verifying JWTs normally. However, a key-fetch failure must never degrade into "skip signature verification" or fabricating a trusted Authentication.
 
-Một chính sách ứng dụng có thể phân biệt:
+An application policy can distinguish:
 
-| Loại vấn đề | Xử lý ưu tiên | Quan sát/metrics nên ghi |
+| Issue Type | Priority Handling | Observability / Metrics to Record |
 |---|---|---|
-| Chữ ký sai, token hết hạn, issuer/audience sai | Từ chối token theo authentication policy | Nhóm lỗi validation, issuer ID đã chuẩn hóa, clock skew |
-| JWKS endpoint timeout/5xx | Từ chối hoặc phản hồi lỗi tạm thời theo thiết kế API; cho phép cache hợp lệ nếu decoder hỗ trợ | Endpoint, timeout, HTTP status, số lần lỗi, thời điểm gần nhất lấy key thành công |
-| JWKS 200 không có `kid` | Kiểm tra key rotation, issuer, tenant và bộ khóa công bố | `kid`, danh sách key IDs (không chứa key private), thời gian refresh |
-| OAuth2/OIDC metadata discovery lỗi | Kiểm tra URL issuer/discovery và giai đoạn khởi tạo | Metadata URL, HTTP/TLS response, log khởi tạo decoder |
-| JWT hợp lệ nhưng thiếu scope | Từ chối truy cập theo authorization policy | Authorities sau khi chuyển đổi, resource/matcher được áp dụng |
+| Bad signature, expired token, wrong issuer/audience | Reject token per authentication policy | Validation error category, normalized issuer ID, clock skew |
+| JWKS endpoint timeout/5xx | Reject or return temporary error per API design; allow valid cache if supported by decoder | Endpoint, timeout, HTTP status, failure count, timestamp of last successful key fetch |
+| JWKS 200 missing `kid` | Check key rotation, issuer, tenant, and published key set | `kid`, list of key IDs (never private keys), refresh time |
+| OAuth2/OIDC metadata discovery failure | Check issuer/discovery URL and startup phase | Metadata URL, HTTP/TLS response, decoder initialization logs |
+| Valid JWT missing scope | Deny access per authorization policy | Converted authorities, applied resource/matcher |
 
-Không trả chi tiết “signature invalid”, “kid not found”, “JWK endpoint DNS failed” vào body công khai nếu chúng tiết lộ cấu hình nhạy cảm hoặc khiến hợp đồng lỗi dễ bị khai thác. Có thể dùng mã lỗi nội bộ và correlation ID để truy vết, với log và metrics giới hạn quyền truy cập. **Không log toàn bộ Bearer token**, refresh token hoặc private key; chỉ ghi các thông tin tối thiểu đủ chẩn đoán theo chính sách bảo mật của dự án.
+Never return details like "signature invalid," "kid not found," or "JWK endpoint DNS failed" in public response bodies if they expose sensitive configuration or make the error contract abusable. Use internal error codes and correlation IDs for tracing, with access-restricted logs and metrics. **Never log entire Bearer tokens**, refresh tokens, or private keys; log only the minimal diagnostic metadata permitted by your project's security policy.
 
-Nếu API cần trả `503 Service Unavailable` cho sự cố phụ thuộc JWKS, hãy viết xử lý lỗi có chủ đích và test lại trên Servlet/Reactive; không giả định mọi `JwtException` đều là network outage. `JwtException` cũng có thể đại diện cho lỗi token thật, nên mapping tất cả thành 503 vừa sai ý nghĩa vừa làm sai tín hiệu vận hành.
+If an API needs to return `503 Service Unavailable` for a JWKS dependency outage, write explicit error handling and test it on Servlet/Reactive; never assume every `JwtException` represents a network outage. `JwtException` can also represent genuine token errors, so mapping all of them to 503 is both semantically wrong and distorts operational signals.
 
-## 12. Checklist khắc phục một test JWT bị đỏ
+## 12. Checklist for Debugging a Failing JWT Test
 
-1. **Xác nhận test đang kiểm gì:** nếu dùng `jwt()`/`mockJwt()`, bạn đang kiểm authorization với principal giả; muốn kiểm JWK/decoder phải dùng token ký thật và decoder thật.
-2. **Kiểm tra đường HTTP của decoder:** `issuer-uri` có thể cần metadata discovery; `jwk-set-uri` là địa chỉ JWK Set. Ghi endpoint thật mà code đã gọi; không suy luận từ cấu hình dự kiến.
-3. **Đọc header JWT mà không tin nó:** `kid` và `alg` là dữ liệu do client/token cung cấp, chưa được xác thực. Chúng có thể định hướng chọn khóa theo decoder policy nhưng không được dùng để tự chấp nhận token.
-4. **Xác minh JWKS server:** server có nhận request không, trả 200/503/timeout, body là JWK Set hợp lệ không, khóa có `kid`/`alg` phù hợp không?
-5. **Tách chữ ký khỏi claims:** dùng cùng bộ khóa với token ký đúng rồi chỉ đổi signature; tiếp theo dùng token ký đúng nhưng hết hạn/sai `iss`/`aud` để định vị validator.
-6. **Kiểm soát cache:** dùng decoder mới cho test mất kết nối; quản lý TTL/refresh/kid để mỗi test có thể tái hiện.
-7. **Nhìn hai lớp exception và response:** exception decoder gốc chỉ ra đường lỗi; HTTP status chỉ ra cách ứng dụng đã chuyển exception thành phản hồi.
-8. **Kiểm tra authorization sau cùng:** một JWT hợp lệ vẫn có thể trả 403 do thiếu scope/role hoặc method security, hoặc 404 do routing.
+1. **Confirm what the test actually checks:** if using `jwt()`/`mockJwt()`, you are testing authorization with a mock principal; to test JWK/decoder behavior, use real signed tokens and a real decoder.
+2. **Trace the decoder's HTTP path:** `issuer-uri` may require metadata discovery; `jwk-set-uri` is the JWK Set address. Record the actual endpoint called by the code rather than assuming from intended configuration.
+3. **Inspect the JWT header without trusting it:** `kid` and `alg` are client/token-supplied data, not yet verified. They guide key selection per decoder policy, never automatic token acceptance.
+4. **Verify the JWKS server:** did the server receive a request, did it return 200/503/timeout, is the body a valid JWK Set, and does a key match `kid`/`alg`?
+5. **Separate signature from claims:** use the same key pair with a validly signed token and alter only the signature; next, keep the signature valid and expire the token or change `iss`/`aud` to pinpoint the validator.
+6. **Control caching:** use a fresh decoder for outage tests; manage TTL/refresh/`kid` so every test is reproducible.
+7. **Look at both the exception and response layers:** the underlying decoder exception indicates the failure path; the HTTP status shows how the application mapped that exception to a response.
+8. **Check authorization last:** a valid JWT can still return 403 due to missing scope/role or method security, or 404 due to routing.
 
-Một mẫu ghi nhận chứng cứ khi báo lỗi:
+An evidence template when reporting failures:
 
 ```text
 Test case       : jwksUnavailableIsRemoteKeyFailure
-Bearer input    : JWT ký bởi private key A, kid=kid-a, exp còn hạn
-Decoder         : NimbusJwtDecoder, JWK Set URI trỏ mock server cục bộ
-JWKS request    : GET /jwks, có request thực tế
+Bearer input    : JWT signed by private key A, kid=kid-a, unexpired exp
+Decoder         : NimbusJwtDecoder, JWK Set URI pointing to local mock server
+JWKS request    : GET /jwks, actual request observed
 JWKS response   : HTTP 503
-Decoder result  : JwtException (xem cause và message của phiên bản đang dùng)
+Decoder result  : JwtException (check cause and message for your library version)
 Classification  : REMOTE_KEY_FETCH_FAILED
-HTTP API status : Kiểm thử riêng theo contract endpoint / error handler
+HTTP API status : Tested separately per endpoint contract / error handler
 ```
 
-Và đối chứng có cùng định dạng:
+And a matching control in the same format:
 
 ```text
 Test case       : badSignatureIsTokenFailureNotJwksOutage
-Bearer input    : JWT ký bởi private key B, header kid=kid-a
-Decoder         : NimbusJwtDecoder, JWK Set URI trỏ mock server cục bộ
-JWKS request    : GET /jwks, có request thực tế
-JWKS response   : HTTP 200, public key A với kid=kid-a
-Decoder result  : JwtException (lỗi xác minh JWT)
+Bearer input    : JWT signed by private key B, header kid=kid-a
+Decoder         : NimbusJwtDecoder, JWK Set URI pointing to local mock server
+JWKS request    : GET /jwks, actual request observed
+JWKS response   : HTTP 200, public key A with kid=kid-a
+Decoder result  : JwtException (JWT verification error)
 Classification  : TOKEN_SIGNATURE_INVALID
-HTTP API status : Kiểm thử riêng theo contract endpoint / entry point
+HTTP API status : Tested separately per endpoint contract / entry point
 ```
 
-Các nhãn `REMOTE_KEY_FETCH_FAILED` và `TOKEN_SIGNATURE_INVALID` chỉ là **nhãn phân loại của báo cáo kiểm thử**, không phải mã exception mặc định của Spring Security.
+The labels `REMOTE_KEY_FETCH_FAILED` and `TOKEN_SIGNATURE_INVALID` are merely **test-report classification tags**, not default Spring Security exception codes.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercise
 
-Giả sử ứng dụng cho phép `GET /api/invoices/42` với authority `SCOPE_invoices.read`. Nhà phát hành tin cậy có issuer `https://id.example.test`, audience `api://invoices` và JWKS endpoint được thay bằng mock server cục bộ trong test.
+Suppose the application allows `GET /api/invoices/42` with authority `SCOPE_invoices.read`. The trusted issuer is `https://id.example.test`, audience is `api://invoices`, and the JWKS endpoint is replaced by a local mock server in tests.
 
-Hãy viết các bài kiểm thử độc lập:
+Write independent tests to:
 
-1. Tạo key A, publish public key A vào JWKS, ký JWT A có `kid`, `exp`, `iss`, `aud` và `scope` đúng. Gửi qua HTTP Bearer và xác nhận endpoint trả thành công.
-2. Giữ JWKS A trả 200, ký JWT bằng private key B nhưng khai báo `kid` của A. Chứng minh decoder từ chối chữ ký dù nguồn khóa hoạt động.
-3. Giữ JWT A ở câu 1, tạo decoder mới và đổi JWKS response thành 503. Xác nhận có HTTP request tới JWKS, decoder thất bại và ghi nhận nguyên nhân thuộc tải khóa.
-4. Cho JWKS trả 200 chứa key A, nhưng ký JWT đã hết hạn; khẳng định lỗi thời gian/validation mà không đổ lỗi cho mạng.
-5. Đổi duy nhất claim `aud` thành `api://other` với validator audience được cài đặt. Chứng minh chữ ký vẫn đúng nhưng policy từ chối.
-6. Với một JWT hợp lệ nhưng chỉ có `SCOPE_invoices.write`, xác nhận HTTP `403` do thiếu quyền `SCOPE_invoices.read`; không lẫn với hai nhóm lỗi decoder.
-7. Lặp lại thử nghiệm với `NimbusReactiveJwtDecoder` hoặc `WebTestClient` và giải thích vì sao `mockJwt()` không đủ để kiểm thử kết nối JWKS.
+1. Generate key A, publish public key A in the JWKS, and sign JWT A with valid `kid`, `exp`, `iss`, `aud`, and `scope`. Send via HTTP Bearer and verify the endpoint succeeds.
+2. Keep JWKS A returning 200, sign a JWT with private key B while declaring A's `kid`. Prove the decoder rejects the signature even though the key source is healthy.
+3. Keep JWT A from step 1, create a fresh decoder, and switch the JWKS response to 503. Verify an HTTP request hit the JWKS, the decoder failed, and record the cause as key retrieval.
+4. Have the JWKS return 200 with key A, but sign an expired JWT; confirm a timestamp/validation error without blaming the network.
+5. Change only the `aud` claim to `api://other` with an audience validator installed. Prove the signature remains valid while policy rejects it.
+6. With a valid JWT carrying only `SCOPE_invoices.write`, verify HTTP `403` due to missing `SCOPE_invoices.read`; keep it distinct from both decoder failure groups.
+7. Repeat the experiments with `NimbusReactiveJwtDecoder` or `WebTestClient` and explain why `mockJwt()` is insufficient for testing JWKS connectivity.
 
-**Tiêu chí hoàn thành:** Mỗi kết luận dựa trên ít nhất một **đối chứng thành công**, một **thay đổi đầu vào được kiểm soát**, và **bằng chứng về nguồn khóa** (response hoặc request log). Tài liệu test phân loại riêng lỗi lấy khóa, lỗi kiểm tra token và lỗi authorization; không nhận định nguồn lỗi chỉ bằng `401` hoặc một đoạn text của exception.
+**Completion criteria:** Every conclusion rests on at least one **positive control**, one **controlled input change**, and **evidence about the key source** (response or request log). Test documentation separates key-fetch errors, token-validation errors, and authorization errors—never diagnosing the root cause from `401` or an exception snippet alone.

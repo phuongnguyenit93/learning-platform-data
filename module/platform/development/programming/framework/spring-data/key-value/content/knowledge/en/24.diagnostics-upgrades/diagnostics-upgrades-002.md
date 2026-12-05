@@ -1,14 +1,14 @@
-# Thiếu hoặc trùng bean KeyValueOperations và sai keyValueTemplateRef
+# Missing or Duplicate KeyValueOperations Beans and Wrong keyValueTemplateRef
 
-Khi ứng dụng có một hoặc nhiều cấu hình Spring Data KeyValue, repository cần được nối với đúng bean KeyValueOperations (thường là một KeyValueTemplate). Ba lỗi thường gặp là không có bean template, có nhiều bean cùng kiểu khiến injection theo type bị mơ hồ, hoặc repository tham chiếu sai tên qua keyValueTemplateRef.
+When an application has one or more Spring Data KeyValue configurations, repositories must be wired to the right `KeyValueOperations` bean (typically a `KeyValueTemplate`). Three common errors are missing a template bean, having multiple beans of the same type so injection by type is ambiguous, or a repository referencing the wrong name via `keyValueTemplateRef`.
 
-Điểm cần phân biệt là **injection theo type** và **tham chiếu theo bean name** là hai cơ chế khác nhau. Constructor injection nhận KeyValueOperations thường cần một ứng viên phù hợp theo type; còn @EnableMapRepositories(keyValueTemplateRef = "...") chỉ rõ bean name mà repository infrastructure phải sử dụng. @Primary có thể giải quyết một số trường hợp injection theo type, nhưng không sửa một keyValueTemplateRef bị viết sai hoặc trỏ nhầm bean.
+The key distinction is that **injection by type** and **reference by bean name** are two different mechanisms. Constructor injection taking `KeyValueOperations` normally requires a single matching candidate by type; whereas `@EnableMapRepositories(keyValueTemplateRef = "...")` explicitly specifies the bean name that the repository infrastructure must use. `@Primary` can resolve some injection-by-type cases, but it will not fix a misspelled `keyValueTemplateRef` or one pointing to the wrong bean.
 
-## KeyValueOperations và KeyValueTemplate
+## KeyValueOperations and KeyValueTemplate
 
-KeyValueOperations là interface cung cấp các thao tác như đọc, ghi, xóa, tìm kiếm và lấy mapping context. KeyValueTemplate là implementation phổ biến, điều phối các thao tác đó xuống KeyValueAdapter.
+`KeyValueOperations` is the interface providing operations such as read, write, delete, search, and retrieving the mapping context. `KeyValueTemplate` is the common implementation, coordinating those operations down to `KeyValueAdapter`.
 
-Một cấu hình tối thiểu có một adapter và một template:
+A minimal configuration has one adapter and one template:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -41,45 +41,45 @@ public class KeyValueConfiguration {
 }
 ~~~
 
-Tên phương thức keyValueTemplate trở thành bean name mặc định vì không khai báo tên khác trong @Bean. @EnableMapRepositories mặc định tham chiếu template theo tên quy ước keyValueTemplate; có thể khai báo keyValueTemplateRef khi bean dùng tên khác hoặc khi ứng dụng có nhiều template.
+The method name `keyValueTemplate` becomes the default bean name because no other name is declared in `@Bean`. `@EnableMapRepositories` defaults to referencing the template by the conventional name `keyValueTemplate`; `keyValueTemplateRef` can be declared when the bean uses a different name or when the application has multiple templates.
 
-Kiểu trả về của factory method được khai báo là KeyValueOperations, còn object thực tế là KeyValueTemplate. Đây là cách khai báo phù hợp khi thành phần sử dụng chỉ cần interface. Có thể khai báo kiểu trả về là KeyValueTemplate nếu ứng dụng cần API cụ thể của implementation, nhưng không nên phụ thuộc implementation khi interface đã đủ.
+The return type of the factory method is declared as `KeyValueOperations`, while the actual object is `KeyValueTemplate`. This is the appropriate declaration when consuming components only need the interface. You can declare the return type as `KeyValueTemplate` if the application needs implementation-specific APIs, though you should not depend on the implementation when the interface suffices.
 
-## Phân biệt hai cách Spring tìm bean
+## Distinguishing Two Ways Spring Resolves Beans
 
-| Cơ chế | Ví dụ | Spring giải quyết bằng |
+| Mechanism | Example | How Spring Resolves It |
 |---|---|---|
-| Injection theo type | Constructor nhận KeyValueOperations | Kiểu bean, sau đó xét qualifier, primary và các quy tắc chọn ứng viên |
-| Injection theo qualifier | @Qualifier("catalogKeyValueTemplate") | Bean phù hợp với qualifier/name được chỉ định |
-| Repository template reference | keyValueTemplateRef = "catalogKeyValueTemplate" | Bean name được repository configuration tham chiếu |
-| Tên mặc định | @Bean keyValueTemplate(...) | Tên method keyValueTemplate |
+| Injection by type | Constructor receiving `KeyValueOperations` | Bean type, then qualifier, primary, and candidate selection rules |
+| Injection by qualifier | `@Qualifier("catalogKeyValueTemplate")` | Bean matching the specified qualifier/name |
+| Repository template reference | `keyValueTemplateRef = "catalogKeyValueTemplate"` | Bean name referenced by repository configuration |
+| Default name | `@Bean keyValueTemplate(...)` | Method name `keyValueTemplate` |
 
-keyValueTemplateRef cần trỏ tới bean triển khai KeyValueOperations. Không truyền tên của KeyValueAdapter vào thuộc tính này: adapter là dependency bên dưới template, không phải repository operations.
+`keyValueTemplateRef` must point to a bean implementing `KeyValueOperations`. Do not pass the name of `KeyValueAdapter` to this attribute: the adapter is an underlying dependency of the template, not repository operations.
 
-## Lỗi thiếu bean KeyValueOperations
+## Missing KeyValueOperations Bean Error
 
-Nếu Spring cần một bean KeyValueOperations nhưng application context không có bean phù hợp, quá trình khởi tạo có thể thất bại với NoSuchBeanDefinitionException hoặc một BeanCreationException bao ngoài. Các nguyên nhân thường gặp:
+If Spring needs a `KeyValueOperations` bean but the application context has no matching bean, startup may fail with `NoSuchBeanDefinitionException` or a wrapping `BeanCreationException`. Common causes include:
 
-- Chưa khai báo KeyValueTemplate hoặc bean KeyValueOperations.
-- Configuration class khai báo bean không được component scan.
-- @EnableMapRepositories nằm trong package không được import/scan.
-- Bean name được chỉ định trong keyValueTemplateRef không tồn tại.
-- Factory method bị profile hoặc condition loại khỏi application context.
-- Bean template được khai báo trong test configuration nhưng test không import cấu hình đó.
+- No `KeyValueTemplate` or `KeyValueOperations` bean is declared.
+- The configuration class declaring the bean is not component-scanned.
+- `@EnableMapRepositories` is in a package that is not imported/scanned.
+- The bean name specified in `keyValueTemplateRef` does not exist.
+- The factory method is excluded from the application context by a profile or condition.
+- The template bean is declared in a test configuration, but the test does not import that configuration.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Xác nhận cấu hình repository được nạp.
-2. Xác nhận có bean triển khai KeyValueOperations.
-3. Kiểm tra bean name thực tế, thường lấy từ tên method @Bean.
-4. Đối chiếu bean name với keyValueTemplateRef.
-5. Kiểm tra template được tạo với adapter dự kiến.
+1. Confirm the repository configuration is loaded.
+2. Confirm a bean implementing `KeyValueOperations` exists.
+3. Check the actual bean name, typically derived from the `@Bean` method name.
+4. Compare the bean name against `keyValueTemplateRef`.
+5. Check that the template is created with the expected adapter.
 
-Đừng sửa bằng cách tạo thêm một template mặc định nếu ứng dụng đã có template đúng nhưng configuration chưa được nạp. Trước hết xác định bean nào phải sở hữu repository đó.
+Do not fix this by creating an extra default template if the application already has the right template whose configuration simply wasn't loaded. First determine which bean should own that repository.
 
-## Lỗi nhiều bean KeyValueOperations cùng kiểu
+## Multiple KeyValueOperations Beans of the Same Type
 
-Nhiều template có thể là thiết kế hợp lệ, ví dụ catalog dùng một adapter và session dùng adapter khác. Lỗi xuất hiện khi một điểm injection theo type không chỉ rõ ứng viên:
+Multiple templates can be a valid design, for example catalog using one adapter and session using another. The error occurs when an injection point by type does not specify a candidate:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -95,9 +95,9 @@ public class CatalogInspector {
 }
 ~~~
 
-Nếu context có catalogKeyValueTemplate và sessionKeyValueTemplate, Spring có thể báo NoUniqueBeanDefinitionException vì có nhiều bean phù hợp với type KeyValueOperations.
+If the context has `catalogKeyValueTemplate` and `sessionKeyValueTemplate`, Spring may report `NoUniqueBeanDefinitionException` because multiple beans match the `KeyValueOperations` type.
 
-Giải pháp ưu tiên là chỉ rõ bean theo qualifier:
+The preferred solution is to specify the bean via a qualifier:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -117,11 +117,11 @@ public class CatalogInspector {
 }
 ~~~
 
-@Qualifier làm rõ dependency của class và tránh phụ thuộc vào bean nào được đánh dấu primary. Nếu ứng dụng có một template mặc định được dùng phổ biến, có thể đánh dấu nó bằng @Primary; tuy nhiên các service cần store khác vẫn nên dùng qualifier tường minh.
+`@Qualifier` clarifies the class's dependency and avoids relying on which bean is marked primary. If the application has a commonly used default template, it can be marked with `@Primary`; however, services that require a different store should still use an explicit qualifier.
 
-## Vai trò và giới hạn của @Primary
+## Role and Limits of @Primary
 
-@Primary đánh dấu một bean ưu tiên khi Spring phải chọn giữa nhiều ứng viên cùng type trong quá trình autowiring. Ví dụ:
+`@Primary` marks a preferred bean when Spring has to choose among multiple candidates of the same type during autowiring. Example:
 
 ~~~java
 @Bean
@@ -133,7 +133,7 @@ KeyValueOperations keyValueTemplate(
 }
 ~~~
 
-Khi constructor chỉ nhận KeyValueOperations mà không có qualifier, template primary có thể được chọn. Nhưng @Primary không đổi tên bean và không ghi đè giá trị keyValueTemplateRef. Nếu repository khai báo:
+When a constructor only takes `KeyValueOperations` without a qualifier, the primary template can be chosen. However, `@Primary` does not change the bean name and does not override the `keyValueTemplateRef` value. If a repository declares:
 
 ~~~java
 @EnableMapRepositories(
@@ -142,11 +142,11 @@ Khi constructor chỉ nhận KeyValueOperations mà không có qualifier, templa
 )
 ~~~
 
-repository vẫn tìm bean tên catalogKeyValueTemplate, dù một bean khác đang được đánh dấu @Primary. Nếu tên ref không tồn tại, cần sửa ref hoặc khai báo đúng bean name; thêm @Primary không giải quyết được.
+the repository still looks up the bean named `catalogKeyValueTemplate`, even if another bean is marked `@Primary`. If the ref name does not exist, you must fix the ref or declare the matching bean name; adding `@Primary` will not solve it.
 
-## Sai keyValueTemplateRef
+## Wrong keyValueTemplateRef
 
-keyValueTemplateRef là thuộc tính của @EnableMapRepositories, dùng để chỉ định bean KeyValueOperations mà các repository trong vùng scan sẽ sử dụng. Ví dụ:
+`keyValueTemplateRef` is an attribute of `@EnableMapRepositories`, used to specify the `KeyValueOperations` bean that repositories in the scan scope will use. Example:
 
 ~~~java
 @Configuration
@@ -158,21 +158,21 @@ public class CatalogRepositoryConfiguration {
 }
 ~~~
 
-Các lỗi cấu hình phổ biến:
+Common configuration mistakes:
 
-| Cấu hình | Hậu quả có thể gặp |
+| Configuration | Possible Consequence |
 |---|---|
-| Ref viết sai chính tả | Không tìm thấy bean được tham chiếu khi tạo repository |
-| Ref trỏ đến tên adapter | Bean tồn tại nhưng không có type KeyValueOperations |
-| Ref trỏ đến template của domain khác | Repository chạy trên adapter/store hoặc mapping context không mong muốn |
-| Bỏ ref trong khi bean không tên keyValueTemplate | Repository tìm tên mặc định và không tìm thấy |
-| Hai repository configuration scan cùng package | Repository có thể được đăng ký lặp hoặc cấu hình chồng lấn |
+| Misspelled ref | Referenced bean cannot be found when creating repository |
+| Ref points to adapter name | Bean exists but does not have type `KeyValueOperations` |
+| Ref points to another domain's template | Repository runs on an unintended adapter/store or mapping context |
+| Omitting ref when bean is not named `keyValueTemplate` | Repository looks for the default name and fails to find it |
+| Two repository configurations scan the same package | Repository may be registered repeatedly or have overlapping configuration |
 
-Khi ref trỏ tới một template hợp lệ nhưng sai store, ứng dụng có thể khởi động thành công. Lỗi chỉ xuất hiện khi đọc không thấy dữ liệu, ghi dữ liệu sang kho khác, hoặc keyspace được phân giải khác dự kiến. Đây là lỗi nguy hiểm hơn lỗi khởi động vì nó có thể trông giống dữ liệu bị mất.
+When the ref points to a valid template for the wrong store, the application may start successfully. The error only surfaces when reads fail to find data, writes go to another store, or keyspaces resolve differently than expected. This is more dangerous than a startup failure because it can look like lost data.
 
-## Cấu hình nhiều template có chủ đích
+## Intentionally Configuring Multiple Templates
 
-Nếu ứng dụng thực sự cần hai vùng lưu trữ, hãy đặt tên bean rõ ràng và chỉ định ref cho từng repository package. Ví dụ catalog và session dùng hai Map adapter độc lập:
+If the application genuinely needs two storage areas, name beans clearly and specify the ref for each repository package. For example, catalog and session using two independent Map adapters:
 
 ~~~java
 import java.util.concurrent.ConcurrentHashMap;
@@ -234,13 +234,13 @@ class SessionKeyValueConfiguration {
 }
 ~~~
 
-Hai cấu hình phải scan các package repository tách biệt. Các tên bean adapter cũng được qualifier tường minh để tránh constructor injection nhầm adapter khi có nhiều bean KeyValueAdapter. Nếu hai nhóm repository cần dùng chung một kho và cùng mapping context, có thể chia sẻ một template thay vì tạo hai store riêng.
+The two configurations must scan separate repository packages. Adapter bean names are also explicitly qualified to avoid constructor injection picking the wrong adapter when multiple `KeyValueAdapter` beans exist. If two repository groups need to share the same store and the same mapping context, they can share one template rather than creating two separate stores.
 
-Map adapter trong ví dụ giữ dữ liệu trong bộ nhớ của tiến trình. Hai adapter được tạo riêng sẽ có hai vùng Map riêng, không tự đồng bộ với nhau và không bền vững qua restart. Cấu hình này chỉ minh họa cách định tuyến repository tới template; backend thực tế cần được chọn theo yêu cầu durability và chia sẻ dữ liệu.
+The Map adapter in the example holds data in the process's memory. Two separately created adapters will have two separate Map regions, will not automatically synchronize with each other, and will not persist across restarts. This configuration only illustrates how to route repositories to templates; the actual backend should be chosen according to durability and data-sharing requirements.
 
-## Kiểm tra bean name và type trong ApplicationContext
+## Inspecting Bean Names and Types in ApplicationContext
 
-Khi chẩn đoán, kiểm tra cả tên và type của các bean:
+When diagnosing, inspect both the names and types of the beans:
 
 ~~~java
 import java.util.Map;
@@ -264,56 +264,56 @@ public class KeyValueBeanDiagnostics {
 }
 ~~~
 
-Kết quả giúp xác định:
+The output helps determine:
 
-- Không có bean nào: configuration tạo template chưa được nạp.
-- Có đúng một bean: kiểm tra bean đó có đúng adapter không.
-- Có nhiều bean: xác định service nào cần qualifier và repository nào cần ref riêng.
-- Tên bean khác ref: sửa keyValueTemplateRef hoặc đổi tên bean theo quy ước.
+- No beans: the configuration creating the template has not been loaded.
+- Exactly one bean: check whether that bean uses the right adapter.
+- Multiple beans: determine which service needs a qualifier and which repository needs a separate ref.
+- Bean name differs from ref: fix `keyValueTemplateRef` or rename the bean to follow the convention.
 
-Trong môi trường production, không nên in thông tin nhạy cảm hoặc dữ liệu entity; chỉ cần tên bean, implementation class và các metadata cấu hình cần thiết.
+In production environments, do not print sensitive information or entity data; only bean names, implementation classes, and necessary configuration metadata are needed.
 
-## Phân biệt duplicate bean name và nhiều bean cùng type
+## Distinguishing Duplicate Bean Names from Multiple Beans of the Same Type
 
-Hai tình huống này tạo ra lỗi khác nhau:
+These two situations produce different errors:
 
-| Tình huống | Ví dụ | Lỗi thường thấy |
+| Situation | Example | Common Error |
 |---|---|---|
-| Nhiều bean cùng type, khác name | catalogKeyValueTemplate, sessionKeyValueTemplate | NoUniqueBeanDefinitionException nếu injection không có qualifier/primary |
-| Nhiều definition cùng bean name | Hai cấu hình cùng đăng ký keyValueTemplate | Có thể gặp BeanDefinitionOverrideException khi override bị tắt |
-| Ref tới bean name không tồn tại | keyValueTemplateRef = "catalogTemplate" nhưng bean tên khác | Lỗi resolve bean/reference khi tạo repository |
-| Ref tới bean sai type | Tên trỏ đến KeyValueAdapter | Lỗi type khi repository infrastructure yêu cầu operations |
+| Multiple beans of same type, different names | `catalogKeyValueTemplate`, `sessionKeyValueTemplate` | `NoUniqueBeanDefinitionException` if injection lacks qualifier/primary |
+| Multiple definitions with same bean name | Two configurations both registering `keyValueTemplate` | May encounter `BeanDefinitionOverrideException` when overriding is disabled |
+| Ref to nonexistent bean name | `keyValueTemplateRef = "catalogTemplate"` while bean has a different name | Bean/reference resolution error when creating repository |
+| Ref to bean of wrong type | Name points to `KeyValueAdapter` | Type error when repository infrastructure expects operations |
 
-Không đổi tên bean hàng loạt để chữa lỗi injection mơ hồ. Trước tiên quyết định ứng dụng cần một template hay nhiều template; sau đó quy định tên, qualifier và repository reference theo vai trò.
+Do not rename beans wholesale to fix ambiguous injection errors. First decide whether the application needs one template or multiple templates; then define names, qualifiers, and repository references according to their roles.
 
-## Quy trình chẩn đoán theo triệu chứng
+## Symptom-Based Diagnostic Workflow
 
 ~~~mermaid
 flowchart TD
-    A["ApplicationContext khởi động lỗi hoặc repository dùng sai store"] --> B{"Có bean KeyValueOperations?"}
-    B -->|Không| C["Kiểm tra configuration scan, @Bean và profile"]
-    B -->|Có| D{"Có nhiều bean cùng type?"}
-    D -->|Có| E["Thêm @Qualifier cho injection; chọn @Primary nếu cần default"]
-    D -->|Không| F{"keyValueTemplateRef có đúng bean name?"}
+    A["ApplicationContext fails to start or repository uses wrong store"] --> B{"KeyValueOperations bean exists?"}
+    B -->|No| C["Check configuration scan, @Bean, and profile"]
+    B -->|Yes| D{"Multiple beans of same type?"}
+    D -->|Yes| E["Add @Qualifier to injection; set @Primary if default is needed"]
+    D -->|No| F{"Does keyValueTemplateRef match bean name?"}
     E --> F
-    F -->|Không| G["Sửa ref hoặc bean name; ref phải trỏ tới KeyValueOperations"]
-    F -->|Có| H{"Template dùng đúng adapter/store?"}
-    H -->|Không| I["Sửa dependency của template và kiểm tra mapping context"]
-    H -->|Có| J["Kiểm thử repository đọc/ghi theo domain và keyspace"]
+    F -->|No| G["Fix ref or bean name; ref must point to KeyValueOperations"]
+    F -->|Yes| H{"Template uses right adapter/store?"}
+    H -->|No| I["Fix template dependency and check mapping context"]
+    H -->|Yes| J["Test repository read/write by domain and keyspace"]
 ~~~
 
-Thực hiện lần lượt:
+Follow step by step:
 
-1. Đọc exception gốc bên trong BeanCreationException; xác định bean đang được tạo và dependency đang thiếu/mơ hồ.
-2. Liệt kê bean KeyValueOperations theo name và implementation type.
-3. Đọc giá trị keyValueTemplateRef trên cấu hình repository liên quan.
-4. Kiểm tra template được tạo từ adapter nào và mapping context nào.
-5. Kiểm tra package scan có chồng lấn hoặc repository được đăng ký bởi nhiều cấu hình không.
-6. Chạy integration test ghi rồi đọc lại một entity bằng repository cần kiểm tra.
+1. Read the root exception inside `BeanCreationException`; identify which bean is being created and which dependency is missing/ambiguous.
+2. List `KeyValueOperations` beans by name and implementation type.
+3. Read the `keyValueTemplateRef` value on the relevant repository configuration.
+4. Check which adapter and which mapping context the template was created from.
+5. Check whether package scans overlap or a repository is registered by multiple configurations.
+6. Run an integration test that writes and reads back an entity using the repository under investigation.
 
-## Kiểm thử cấu hình repository
+## Testing Repository Configuration
 
-Nên có kiểm thử application context hoặc integration test để xác nhận wiring:
+You should have application context or integration tests to verify wiring:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -346,29 +346,29 @@ class KeyValueConfigurationTest {
 }
 ~~~
 
-Test trên xác nhận bean name và qualifier trỏ tới cùng object. Cần thêm integration test qua repository để xác nhận repository registrar thực sự dùng template được tham chiếu:
+The test above confirms that the bean name and qualifier point to the same object. You should add an integration test through the repository to verify that the repository registrar actually uses the referenced template:
 
-1. Lưu một entity qua repository catalog.
-2. Đọc lại entity bằng cùng repository và xác nhận nội dung.
-3. Nếu có session store riêng, lưu một entity session và xác nhận nó không xuất hiện trong catalog store.
-4. Xác nhận repository package không bị đăng ký hai lần.
-5. Khởi tạo context với cấu hình ref sai trong một test âm để kiểm tra lỗi được phát hiện sớm.
+1. Save an entity through the catalog repository.
+2. Read the entity back using the same repository and verify its contents.
+3. If there is a separate session store, save a session entity and verify it does not appear in the catalog store.
+4. Confirm the repository package is not registered twice.
+5. Start a context with a wrong ref configuration in a negative test to verify the error is caught early.
 
-Không chỉ kiểm tra context khởi động thành công. Nếu ref trỏ đến một template hợp lệ nhưng sai adapter, context vẫn có thể khởi động; test đọc/ghi theo repository mới phát hiện được định tuyến sai.
+Do not only check that the context starts successfully. If the ref points to a valid template with the wrong adapter, the context can still start; only repository read/write tests catch misrouting.
 
-## Checklist trước khi nâng cấp hoặc thêm adapter
+## Checklist Before Upgrading or Adding an Adapter
 
-- Mỗi repository package được một cấu hình repository quản lý rõ ràng.
-- Mỗi keyValueTemplateRef trỏ tới bean name tồn tại.
-- Bean được tham chiếu triển khai KeyValueOperations.
-- Mọi injection theo type có một ứng viên duy nhất, qualifier hoặc primary có chủ đích.
-- Adapter dependency của từng template được qualifier đúng nếu có nhiều adapter.
-- Không có hai cấu hình đăng ký trùng tên bean ngoài ý muốn.
-- Repository package scan không chồng lấn.
-- Mapping context và keyspace resolver phù hợp với domain.
-- Integration test chứng minh repository đọc/ghi đúng store.
-- Không nhầm @Primary với việc sửa một bean reference tường minh.
+- Each repository package is clearly managed by one repository configuration.
+- Every `keyValueTemplateRef` points to an existing bean name.
+- The referenced bean implements `KeyValueOperations`.
+- Every injection by type has a single candidate, a qualifier, or an intentional `@Primary`.
+- Each template's adapter dependency is properly qualified if multiple adapters exist.
+- No two configurations accidentally register duplicate bean names.
+- Repository package scans do not overlap.
+- The mapping context and keyspace resolver match the domain.
+- Integration tests prove the repository reads/writes the right store.
+- `@Primary` is not confused with fixing an explicit bean reference.
 
-## Kết luận
+## Conclusion
 
-Lỗi bean KeyValueOperations cần được chẩn đoán bằng cách kiểm tra riêng **bean name**, **bean type** và **adapter mà template đang sử dụng**. Injection theo type có thể mơ hồ khi có nhiều template; dùng @Qualifier cho dependency cần store cụ thể và @Primary chỉ cho lựa chọn mặc định có chủ đích. Repository dùng keyValueTemplateRef để chọn bean theo tên, nên ref phải trỏ đúng một bean triển khai KeyValueOperations. Khi có nhiều store, tách package scan, đặt tên bean rõ ràng và kiểm thử repository đọc/ghi đúng adapter.
+`KeyValueOperations` bean errors should be diagnosed by separately checking **bean name**, **bean type**, and **the adapter the template uses**. Injection by type can become ambiguous when multiple templates exist; use `@Qualifier` for dependencies requiring a specific store and `@Primary` only for an intentional default choice. Repositories use `keyValueTemplateRef` to select a bean by name, so the ref must point directly to a bean implementing `KeyValueOperations`. When multiple stores exist, separate package scans, name beans clearly, and test repositories reading/writing the right adapter.

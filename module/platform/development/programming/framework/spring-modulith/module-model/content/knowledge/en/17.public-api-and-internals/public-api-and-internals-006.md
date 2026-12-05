@@ -1,12 +1,12 @@
-# Trả về kiểu internal trong API public có rủi ro gì?
+# What Are the Risks of Returning Internal Types in a Public API?
 
-Một mô-đun có thể công khai service hoặc interface trong package API nhưng lại để phương thức trả về một kiểu nằm trong package `internal`. Mã nguồn vẫn có thể biên dịch nếu kiểu đó có modifier `public`, nhưng hợp đồng công khai đã để lộ chi tiết triển khai. Mô-đun tiêu thụ có thể bắt đầu sử dụng kiểu nội bộ đó, khiến ranh giới mà Spring Modulith bảo vệ bị suy yếu.
+A module might expose a service or interface in its API package while having a method return a type located in the `internal` package. The source code can still compile if that type has the `public` modifier, yet the public contract has leaked an implementation detail. Consuming modules may start using that internal type, weakening the boundary that Spring Modulith protects.
 
-Trong Spring Modulith, modifier `public` của Java và trạng thái API công khai của một package là hai khái niệm khác nhau. Package gốc của mô-đun là API công khai mặc định; package con thường là nội bộ trừ khi được công khai có chủ đích, chẳng hạn bằng `@NamedInterface`. Vì vậy, một kiểu `public` trong `orders.internal` vẫn là kiểu nội bộ theo mô hình mô-đun.
+In Spring Modulith, Java's `public` modifier and a package's public API status are two different concepts. A module's root package is its default public API; subpackages are normally internal unless intentionally exposed, for example with `@NamedInterface`. Therefore, a `public` type in `orders.internal` is still an internal type according to the module model.
 
-## 1. Rủi ro bắt đầu từ chữ ký phương thức
+## 1. The Risk Starts in the Method Signature
 
-Giả sử mô-đun `orders` công khai interface `OrderLookup`, nhưng phương thức lại trả về `OrderView` nằm trong package nội bộ:
+Suppose the `orders` module exposes the `OrderLookup` interface, but its method returns `OrderView` located in the internal package:
 
 ```java
 package com.acme.shop.orders;
@@ -22,7 +22,7 @@ public interface OrderLookup {
 }
 ```
 
-Kiểu `OrderView` được khai báo `public` để có thể xuất hiện trong chữ ký:
+The `OrderView` type is declared `public` so it can appear in the signature:
 
 ```java
 package com.acme.shop.orders.internal;
@@ -36,67 +36,67 @@ public record OrderView(
 ) {}
 ```
 
-Vấn đề không nằm ở việc Java cho phép khai báo như vậy. Vấn đề là API của `orders` đã phụ thuộc vào một kiểu thuộc package triển khai nội bộ và buộc consumer phải hiểu kiểu đó nếu muốn sử dụng kết quả. Khi một mô-đun khác import hoặc thao tác với `OrderView`, nó tạo dependency tới package nội bộ của `orders`, vi phạm boundary của mô-đun.
+The issue is not that Java permits such a declaration. The issue is that `orders`'s API now depends on a type in an internal implementation package and forces consumers to understand that type if they want to use the result. When another module imports or interacts with `OrderView`, it creates a dependency on an internal package of `orders`, violating the module boundary.
 
-Chỉ đổi modifier của `OrderView` từ `public` thành package-private cũng không giải quyết được thiết kế. Khi đó, kiểu nội bộ không thể được sử dụng bình thường từ mô-đun khác, nhưng API công khai vẫn có chữ ký không phù hợp và consumer không thể làm việc với kết quả theo cách rõ ràng. Cần thay đổi hợp đồng trả về, không chỉ thay đổi modifier.
+Simply changing `OrderView`'s modifier from `public` to package-private does not fix the design either. Doing so makes the internal type unusable from other modules, yet the public API still has an unsuitable signature and consumers cannot work with the result cleanly. You need to change the returned contract, not just the visibility modifier.
 
-## 2. Những vị trí khác có thể làm rò rỉ kiểu internal
+## 2. Other Places Where Internal Types Can Leak
 
-Kiểu nội bộ có thể xuất hiện trong nhiều phần của hợp đồng công khai, không chỉ kiểu trả về trực tiếp:
+Internal types can appear in many parts of a public contract, not only as a direct return type:
 
-| Vị trí trong API | Ví dụ rò rỉ | Hệ quả |
+| Location in API | Leak example | Consequence |
 |---|---|---|
-| Kiểu trả về | `OrderView findById(UUID id)` | Consumer cần biết kiểu nội bộ để đọc kết quả |
-| Generic type | `List<OrderEntity> findAll()` | Kiểu nội bộ vẫn xuất hiện trong hợp đồng collection |
-| Wrapper | `Optional<OrderView>` hoặc `Page<OrderEntity>` | Wrapper không che giấu dependency tới kiểu phần tử |
-| Tham số đầu vào | `void update(OrderInternalCommand command)` | Consumer phải tạo hoặc tham chiếu kiểu nội bộ |
-| Checked exception | `throws InternalOrderException` | Kiểu lỗi nội bộ trở thành một phần chữ ký được công khai |
-| Kiểu cha hoặc interface | Public API kế thừa `InternalOrderOperations` | Hợp đồng công khai phụ thuộc vào abstraction nội bộ |
+| Return type | `OrderView findById(UUID id)` | Consumers must know the internal type to read the result |
+| Generic type | `List<OrderEntity> findAll()` | The internal type still appears in the collection contract |
+| Wrapper | `Optional<OrderView>` or `Page<OrderEntity>` | The wrapper does not hide the dependency on the element type |
+| Input parameter | `void update(OrderInternalCommand command)` | Consumers must instantiate or reference the internal type |
+| Checked exception | `throws InternalOrderException` | An internal error type becomes part of the exposed signature |
+| Superclass or interface | Public API extends `InternalOrderOperations` | The public contract depends on an internal abstraction |
 
-Các kiểu lồng nhau như `Map<String, OrderEntity>`, `Optional<OrderView>` hoặc `List<OrderView>` vẫn có thể làm lộ kiểu nội bộ. Việc đặt kiểu đó bên trong generic, wrapper hoặc collection không biến nó thành API công khai.
+Nested types such as `Map<String, OrderEntity>`, `Optional<OrderView>`, or `List<OrderView>` can still expose internal types. Placing a type inside a generic, wrapper, or collection does not turn it into a public API.
 
-Hãy xem xét toàn bộ chữ ký của public API: tham số, kiểu trả về, generic type, exception, kiểu cha, interface được triển khai và các kiểu công khai khác mà consumer cần tham chiếu. Một phương thức có vẻ nhỏ vẫn có thể tạo ra một hợp đồng phụ thuộc rất rộng.
+Examine the entire signature of a public API: parameters, return types, generic types, exceptions, superclasses, implemented interfaces, and other public types consumers must reference. A seemingly small method can still create a very wide dependency contract.
 
-## 3. Vì sao rò rỉ kiểu internal gây khó khăn?
+## 3. Why Do Internal Type Leaks Cause Problems?
 
-**Consumer bị gắn với chi tiết triển khai.** Khi consumer sử dụng `OrderView`, nó có thể bắt đầu dựa vào tên field, cấu trúc record hoặc cách biểu diễn trạng thái hiện tại. Nếu `orders` thay đổi cách đọc dữ liệu hoặc thay `OrderView` bằng một projection khác, consumer phải sửa theo.
+**Consumers become tied to implementation details.** Once a consumer uses `OrderView`, it can start relying on field names, record structure, or the current status representation. If `orders` changes how it reads data or replaces `OrderView` with another projection, consumers must change too.
 
-**Mô-đun mất quyền tự do refactor.** Package `internal` thường chứa entity, repository projection, persistence model hoặc đối tượng phục vụ một use case cụ thể. Khi các kiểu đó xuất hiện trong API, thay đổi nội bộ có thể trở thành thay đổi hợp đồng với mọi consumer.
+**The module loses the freedom to refactor.** The `internal` package often holds entities, repository projections, persistence models, or objects tailored to a specific use case. When those types appear in the API, internal changes can become breaking contract changes for every consumer.
 
-**Boundary bị vượt qua gián tiếp.** Một consumer có thể bắt đầu gọi phương thức, đọc thuộc tính hoặc truyền tiếp kiểu nội bộ sang mô-đun thứ ba. Dependency không còn dừng ở API được công khai mà lan sang package triển khai.
+**Boundaries are crossed indirectly.** A consumer can start invoking methods, reading properties, or forwarding the internal type to a third module. The dependency no longer stops at the exposed API and spreads into the implementation package.
 
-**Chi tiết persistence có thể thoát ra ngoài.** Nếu API trả về JPA entity, consumer có thể phụ thuộc vào quan hệ lazy, proxy, trạng thái persistence context hoặc cấu trúc bảng. Điều đó làm cho cách lưu trữ trở thành một phần của hợp đồng nghiệp vụ.
+**Persistence details can escape.** If an API returns a JPA entity, consumers may end up depending on lazy associations, proxies, persistence context state, or table structure. That turns the storage layout into part of the business contract.
 
-**Rủi ro serialization và bảo mật tăng lên.** Entity hoặc internal view có thể chứa field không dành cho consumer, quan hệ hai chiều, dữ liệu nhạy cảm hoặc cấu trúc không phù hợp để serialize. Một DTO công khai được thiết kế rõ ràng giúp kiểm soát chính xác dữ liệu được phép trao đổi.
+**Serialization and security risks increase.** Entities or internal views may contain fields not meant for consumers, bidirectional relationships, sensitive data, or structures unsuitable for serialization. A well-designed public DTO lets you control the exact data allowed across the boundary.
 
-## 4. Phân biệt public trong Java và public trong Spring Modulith
+## 4. Distinguishing `public` in Java from Public in Spring Modulith
 
-Xét các kiểu sau:
+Consider the following types:
 
 ```text
 com.acme.shop.orders
-├── OrderLookup.java              <- package API mặc định
+├── OrderLookup.java              <- default API package
 └── internal
-    ├── OrderView.java            <- package nội bộ
-    └── OrderRepository.java      <- package nội bộ
+    ├── OrderView.java            <- internal package
+    └── OrderRepository.java      <- internal package
 ```
 
-`OrderView` có thể khai báo `public` theo Java để nhiều lớp trong ứng dụng có thể tham chiếu về mặt ngôn ngữ. Nhưng package `com.acme.shop.orders.internal` vẫn là package nội bộ theo quy ước mô-đun.
+`OrderView` may be declared `public` in Java so multiple classes in the application can reference it at the language level. However, the package `com.acme.shop.orders.internal` remains an internal package under the module convention.
 
-Spring Modulith kiểm tra quan hệ giữa các mô-đun dựa trên package và dependency trong mã nguồn. Nếu consumer truy cập kiểu nội bộ, kiểm tra kiến trúc có thể báo vi phạm quyền truy cập package. `ApplicationModules.verify()` giúp phát hiện những quan hệ không được phép trong module graph.
+Spring Modulith checks relationships between modules based on packages and source dependencies. If a consumer accesses an internal type, architecture verification can report a package access violation. `ApplicationModules.verify()` helps detect disallowed relationships in the module graph.
 
-Một public API tốt chỉ tham chiếu kiểu thuộc package công khai của chính mô-đun hoặc các kiểu từ dependency đã được cho phép. Nếu một package con thực sự là hợp đồng cần chia sẻ, hãy công khai nó bằng Named Interface và quản lý dependency rõ ràng. Không đánh dấu `internal` thành Named Interface chỉ để hợp thức hóa việc trả kiểu triển khai ra ngoài.
+A well-designed public API only references types belonging to the module's own exposed packages or types from permitted dependencies. If a subpackage genuinely represents a contract that needs to be shared, expose it with a Named Interface and manage dependencies explicitly. Do not mark `internal` as a Named Interface merely to legitimize returning implementation types externally.
 
-## 5. Thiết kế lại bằng DTO thuộc public API
+## 5. Redesigning with a DTO in the Public API
 
-Thay vì trả `OrderView` từ package nội bộ, tạo một DTO ổn định trong Named Interface `orders::api`:
+Instead of returning `OrderView` from an internal package, create a stable DTO in the `orders::api` Named Interface:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
 package com.acme.shop.orders.api;
 ```
 
-DTO công khai chỉ chứa dữ liệu consumer cần:
+The public DTO contains only the data consumers need:
 
 ```java
 package com.acme.shop.orders.api;
@@ -110,7 +110,7 @@ public record OrderSummary(
 ) {}
 ```
 
-Interface công khai trả về DTO đó:
+The public interface returns that DTO:
 
 ```java
 package com.acme.shop.orders.api;
@@ -124,7 +124,7 @@ public interface OrderLookup {
 }
 ```
 
-Implementation có thể sử dụng entity hoặc projection nội bộ, sau đó chuyển đổi thành DTO trước khi trả kết quả:
+The implementation can use internal entities or projections, then convert them into the DTO before returning the result:
 
 ```java
 package com.acme.shop.orders.internal;
@@ -157,7 +157,7 @@ class OrderLookupService implements OrderLookup {
 }
 ```
 
-Consumer chỉ phụ thuộc vào Named Interface `orders::api`:
+The consumer depends only on the `orders::api` Named Interface:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -185,13 +185,13 @@ public class ShippingService {
 
     public void prepareShipment(UUID orderId) {
         orderLookup.findById(orderId).ifPresent(summary -> {
-            // Dùng status và shippingAddress để chuẩn bị giao hàng.
+            // Use status and shippingAddress to prepare shipment.
         });
     }
 }
 ```
 
-Đồ thị dependency thể hiện `shipping` phụ thuộc vào hợp đồng công khai của `orders`:
+The dependency graph shows `shipping` depending on the public contract of `orders`:
 
 ```mermaid
 flowchart LR
@@ -203,11 +203,11 @@ flowchart LR
     end
 ```
 
-`OrderLookupService` và `OrderRepository` có thể thay đổi bên trong `orders` mà không làm thay đổi kiểu mà `shipping` sử dụng. DTO công khai cũng cho phép mô-đun sở hữu quyết định field nào được chia sẻ.
+`OrderLookupService` and `OrderRepository` can evolve inside `orders` without changing the types `shipping` uses. A public DTO also lets the owning module decide which fields are shared.
 
-## 6. Khi nào nên dùng Named Interface?
+## 6. When Should You Use a Named Interface?
 
-Nếu một mô-đun chỉ có một API nhỏ, package gốc có thể đủ để làm public API. Named Interface hữu ích khi mô-đun có nhiều nhóm hợp đồng với consumer khác nhau, ví dụ:
+If a module has only a small API, the root package can suffice as the public API. Named Interfaces are useful when a module has multiple contract groups for different consumers, for example:
 
 ```text
 com.acme.shop.orders
@@ -221,7 +221,7 @@ com.acme.shop.orders
     └── OrderRepository.java
 ```
 
-Có thể công khai từng package hợp đồng bằng tên riêng:
+You can expose each contract package under its own name:
 
 ```java
 @org.springframework.modulith.NamedInterface("api")
@@ -233,11 +233,11 @@ package com.acme.shop.orders.api;
 package com.acme.shop.orders.events;
 ```
 
-Consumer chỉ cần API tra cứu có thể khai báo `allowedDependencies = "orders::api"`; consumer chỉ nhận event có thể dùng `orders::events`. Cách này giúp kiểm soát phạm vi hợp đồng và giữ package `internal` ở trạng thái nội bộ.
+A consumer needing only the lookup API can declare `allowedDependencies = "orders::api"`; a consumer only receiving events can use `orders::events`. This helps control contract scope and keeps the `internal` package internal.
 
-## 7. Kiểm chứng public API không rò rỉ internal type
+## 7. Verifying the Public API Does Not Leak Internal Types
 
-Tạo bài kiểm tra kiến trúc để xác minh các quy tắc module:
+Create an architecture test to verify module rules:
 
 ```java
 package com.acme.shop;
@@ -254,42 +254,42 @@ class ModularityTests {
 }
 ```
 
-Khi consumer tham chiếu một kiểu trong package nội bộ của mô-đun khác, `verify()` có thể phát hiện vi phạm dependency hoặc quyền truy cập package. Đọc thông báo để xác định consumer nào đang phụ thuộc vào package nội bộ, rồi lần ngược về chữ ký API đã làm lộ kiểu đó.
+When a consumer references a type in an internal package of another module, `verify()` can detect the dependency or package access violation. Read the message to identify which consumer depends on the internal package, then trace back to the API signature that exposed that type.
 
-Ngoài kiểm tra kiến trúc, hãy review public API theo một danh sách ngắn:
+Beyond architecture checks, review public APIs against a short checklist:
 
-1. Kiểu trả về và mọi generic type có thuộc package công khai không?
-2. Kiểu tham số, exception và interface cha có vô tình tham chiếu `internal` không?
-3. DTO có chỉ chứa dữ liệu mà consumer cần không?
-4. API có làm lộ entity, repository projection hoặc framework detail không cần thiết không?
-5. Consumer có thể sử dụng hợp đồng mà không import package nội bộ không?
+1. Do return types and all generic types belong to exposed packages?
+2. Do parameter types, exceptions, and superinterfaces accidentally reference `internal`?
+3. Does the DTO contain only the data consumers need?
+4. Does the API unnecessarily expose entities, repository projections, or framework details?
+5. Can consumers use the contract without importing internal packages?
 
-`ApplicationModules.verify()` kiểm tra boundary trong mô hình mã nguồn. Nó không tự đánh giá DTO có lộ dữ liệu nghiệp vụ không cần thiết hay API có ổn định về mặt sản phẩm không. Những điểm này vẫn cần được review và kiểm thử ở tầng hợp đồng.
+`ApplicationModules.verify()` checks boundaries in the source code model. It does not evaluate whether a DTO exposes unnecessary business data or whether an API is stable from a product perspective. Those aspects still require review and contract-level testing.
 
-## 8. Quy trình xử lý khi phát hiện internal type trong API
+## 8. Process for Resolving an Internal Type Found in an API
 
-Khi tìm thấy kiểu nội bộ trong public API, hãy xử lý theo trình tự:
+When you find an internal type in a public API, follow this sequence:
 
-1. Xác định kiểu nội bộ đang xuất hiện ở vị trí nào: return type, parameter, generic, exception hay kiểu cha.
-2. Tìm các consumer đang sử dụng kiểu đó và xác định chính xác dữ liệu hoặc hành vi họ cần.
-3. Thiết kế DTO hoặc interface công khai chỉ chứa hợp đồng cần thiết.
-4. Chuyển đổi kiểu nội bộ sang DTO trong implementation của mô-đun sở hữu.
-5. Cập nhật consumer để chỉ import package API hoặc Named Interface.
-6. Thu hẹp `allowedDependencies` theo đúng named interface mà consumer sử dụng.
-7. Chạy `ApplicationModules.verify()` và test hợp đồng để xác nhận boundary cùng hành vi vẫn đúng.
+1. Identify where the internal type appears: return type, parameter, generic, exception, or supertype.
+2. Find the consumers using that type and determine the exact data or behavior they need.
+3. Design a public DTO or interface containing only the required contract.
+4. Map the internal type to the DTO inside the owning module's implementation.
+5. Update consumers to import only the API package or Named Interface.
+6. Narrow `allowedDependencies` to the exact named interface the consumer uses.
+7. Run `ApplicationModules.verify()` and contract tests to confirm both boundaries and behavior remain intact.
 
-Nếu API đã được nhiều consumer sử dụng, hãy quản lý việc thay đổi hợp đồng theo phiên bản hoặc giai đoạn chuyển tiếp phù hợp. Không xóa kiểu cũ trước khi xác định các consumer cần được di chuyển.
+If an API is already used by multiple consumers, manage contract changes using appropriate versioning or a transition phase. Do not remove the old type before identifying all consumers that need to migrate.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Với mô-đun `orders`, hãy đánh giá các chữ ký sau:
+For the `orders` module, evaluate the following signatures:
 
-| Chữ ký API | Đánh giá | Lý do |
+| API signature | Evaluation | Reason |
 |---|---|---|
-| `Optional<OrderSummary> findById(UUID id)` với `OrderSummary` trong `orders::api` | Phù hợp | Kiểu trả về thuộc API được công khai |
-| `Optional<OrderView> findById(UUID id)` với `OrderView` trong `orders.internal` | Rò rỉ internal type | Consumer phải biết kiểu nội bộ để dùng kết quả |
-| `List<OrderEntity> findAll()` với `OrderEntity` là JPA entity nội bộ | Rủi ro cao | Lộ kiểu persistence và cấu trúc dữ liệu nội bộ |
-| `void update(InternalOrderCommand command)` | Rò rỉ qua tham số | Consumer phải tạo kiểu command nội bộ |
-| `Optional<OrderSummary> findById(UUID id)` và implementation map entity sang DTO | Phù hợp | Chi tiết lưu trữ được giữ trong mô-đun sở hữu |
+| `Optional<OrderSummary> findById(UUID id)` with `OrderSummary` in `orders::api` | Suitable | Return type belongs to an exposed API |
+| `Optional<OrderView> findById(UUID id)` with `OrderView` in `orders.internal` | Leaks internal type | Consumers must know an internal type to use the result |
+| `List<OrderEntity> findAll()` with `OrderEntity` as an internal JPA entity | High risk | Exposes persistence types and internal data structures |
+| `void update(InternalOrderCommand command)` | Leaks via parameter | Consumers must construct an internal command type |
+| `Optional<OrderSummary> findById(UUID id)` with implementation mapping entity to DTO | Suitable | Storage details remain inside the owning module |
 
-Hãy tìm một public method trong ví dụ của bạn có trả về kiểu từ package con. Xác định package đó đã được công khai hay vẫn là internal, sau đó thiết kế lại chữ ký để chỉ dùng hợp đồng ổn định. Cuối cùng, chạy `ApplicationModules.verify()` và kiểm tra consumer không còn import kiểu nội bộ.
+Find a public method in your own example that returns a type from a subpackage. Determine whether that package is exposed or still internal, then redesign the signature to use only stable contracts. Finally, run `ApplicationModules.verify()` and verify that consumers no longer import internal types.

@@ -1,26 +1,26 @@
-# Phân tích lỗi schema bằng object class và server log
+# Analyzing Schema Errors Using Object Classes and Server Logs
 
-Khi một thao tác `bind`, `modifyAttributes` hoặc `rename` thất bại trong **Spring LDAP**, thông báo “schema violation” chỉ là điểm bắt đầu. Muốn tìm nguyên nhân, người phát triển phải đối chiếu **object class của entry**, định nghĩa thuộc tính trong schema, DN đang thao tác, **LDAP result code** và thông tin tương ứng trong **log của máy chủ thư mục**. Sửa mã Java mà không biết server đang từ chối quy tắc nào dễ làm lỗi lặp lại hoặc khiến ứng dụng gửi dữ liệu sai.
+When a `bind`, `modifyAttributes`, or `rename` operation fails in **Spring LDAP**, a "schema violation" message is only the starting point. To find the root cause, developers must cross-check the **entry's object classes**, attribute definitions in the schema, the target DN, the **LDAP result code**, and corresponding entries in the **directory server logs**. Modifying Java code without knowing which rule the server rejected easily causes recurring errors or leads the application to send invalid data.
 
-Bài thuộc chương **Debugging** của module **SPRING_LDAP**. Người học dùng `LdapTemplate`, `LdapClient` hoặc ODM để truy cập directory, đồng thời áp dụng kiến thức về DN, schema, filter, `ContextSource`, TLS, quyền truy cập và kiểm thử. Trọng tâm là quy trình chẩn đoán **có bằng chứng**: tái hiện lỗi → xác định yêu cầu bị từ chối → đọc schema → đối chiếu server log → sửa đúng nguyên nhân → kiểm tra lại.
+This lesson belongs to the **Debugging** chapter of the **SPRING_LDAP** module. Learners use `LdapTemplate`, `LdapClient`, or ODM to access a directory, applying knowledge of DNs, schemas, filters, `ContextSource`, TLS, access permissions, and testing. The focus is an **evidence-based** diagnostic workflow: reproduce the error → identify the rejected request → inspect the schema → correlate server logs → fix the true root cause → verify again.
 
-> **Nguyên tắc:** Không được suy ra “thiếu object class” chỉ vì client thấy lỗi LDAP. Cùng một thao tác có thể thất bại do thuộc tính bắt buộc bị thiếu, thuộc tính không được phép, cú pháp sai, quyền truy cập, DN không hợp lệ hoặc quy tắc riêng của directory. Mã lỗi và log giúp phân biệt các trường hợp đó.
+> **Principle:** Never infer "missing object class" solely because the client sees an LDAP error. The same operation can fail due to a missing required attribute, a disallowed attribute, invalid syntax, access permissions, an invalid DN, or directory-specific rules. Result codes and logs distinguish those cases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích các thành phần của LDAP schema: `objectClasses`, `attributeTypes`, kế thừa `SUP`, `MUST`, `MAY`, loại structural/auxiliary/abstract và quy tắc bổ sung của directory.
-2. Phân biệt lỗi **thiếu thuộc tính bắt buộc**, **thuộc tính không được phép**, **sai cú pháp**, **không hợp lệ khi đổi object class** và **lỗi ACL/DN**.
-3. Đọc và đối chiếu LDAP result code như `objectClassViolation (65)`, `invalidAttributeSyntax (21)`, `undefinedAttributeType (17)`, `constraintViolation (19)` và `insufficientAccessRights (50)`.
-4. Truy vấn entry thực tế, tìm `subschemaSubentry`, xem định nghĩa schema và kiểm tra các object class kế thừa.
-5. Phân tích server log theo thời điểm, kết nối, operation ID, DN, loại lệnh, result code và thông báo schema.
-6. Tái hiện lỗi bằng Java và công cụ LDAP trên **môi trường kiểm thử**, sửa dữ liệu hoặc schema đúng cách và xác minh sau sửa.
-7. Giữ an toàn khi debug: kết nối TLS, quyền tối thiểu, không lộ bind password, bí mật và dữ liệu nhạy cảm trong log.
+1. Explain the components of an LDAP schema: `objectClasses`, `attributeTypes`, `SUP` inheritance, `MUST`, `MAY`, structural/auxiliary/abstract kinds, and directory-specific rules.
+2. Distinguish between **missing required attribute**, **disallowed attribute**, **invalid syntax**, **invalid object class modification**, and **ACL/DN errors**.
+3. Read and correlate LDAP result codes such as `objectClassViolation (65)`, `invalidAttributeSyntax (21)`, `undefinedAttributeType (17)`, `constraintViolation (19)`, and `insufficientAccessRights (50)`.
+4. Query actual entries, locate `subschemaSubentry`, inspect schema definitions, and trace inherited object classes.
+5. Analyze server logs by timestamp, connection, operation ID, DN, command type, result code, and schema message.
+6. Reproduce failures using Java and LDAP tools in a **test environment**, fix data or schema properly, and verify after the fix.
+7. Maintain safety while debugging: TLS connections, least privilege, and never exposing bind passwords, secrets, or sensitive data in logs.
 
-## 2. Schema quyết định entry hợp lệ như thế nào?
+## 2. How Does Schema Determine a Valid Entry?
 
-LDAP schema mô tả kiểu đối tượng và thuộc tính của directory. Một entry được xác định bằng **Distinguished Name (DN)**, ví dụ:
+An LDAP schema describes the object types and attributes of a directory. An entry is identified by a **Distinguished Name (DN)**, for example:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -35,7 +35,7 @@ displayName: Lan Tran
 mail: lan@example.org
 ```
 
-Entry này dùng chuỗi object class chuẩn thường gặp:
+This entry uses a standard, commonly seen object class chain:
 
 ```text
 top (ABSTRACT)
@@ -44,50 +44,50 @@ top (ABSTRACT)
               └── inetOrgPerson (STRUCTURAL)
 ```
 
-Khi một class kế thừa class cha, các yêu cầu thuộc tính của class cha vẫn áp dụng. Ví dụ, `person` yêu cầu `cn` và `sn`; do `inetOrgPerson` kế thừa từ `person` qua `organizationalPerson`, một entry `inetOrgPerson` cũng cần thỏa các yêu cầu này. Cấu trúc thực tế còn phụ thuộc cách schema được máy chủ tải, quy tắc đặt tên, DIT content rules và chính sách riêng.
+When a class inherits from a parent class, the parent class's attribute requirements still apply. For instance, `person` requires `cn` and `sn`; since `inetOrgPerson` inherits from `person` via `organizationalPerson`, an `inetOrgPerson` entry must satisfy those requirements as well. Actual behavior also depends on how the server loads schemas, naming rules, DIT content rules, and local policies.
 
-### Các khái niệm cần đọc đúng
+### Key Concepts to Read Accurately
 
-| Thành phần | Vai trò khi debug | Ví dụ |
+| Component | Role When Debugging | Example |
 |---|---|---|
-| `objectClass` | Cho biết entry đang thuộc các loại đối tượng nào | `person`, `inetOrgPerson` |
-| `SUP` | Class cha; mang theo các ràng buộc được kế thừa | `inetOrgPerson SUP organizationalPerson` |
-| `MUST` | Thuộc tính bắt buộc; xét cả class cha | `person MUST ( sn $ cn )` |
-| `MAY` | Thuộc tính được phép có, không bắt buộc | `mail`, `displayName` trong schema `inetOrgPerson` thông thường |
-| `STRUCTURAL` | Class mô tả loại entry cơ bản | `person` và lớp con |
-| `AUXILIARY` | Có thể mở rộng thuộc tính cho structural class nếu directory cho phép | Tùy schema triển khai |
-| `ABSTRACT` | Class dùng làm nền tảng cho kế thừa | `top` |
-| `attributeTypes` | Mô tả cú pháp, matching rule, cardinality và các đặc tính thuộc tính | `telephoneNumber`, `uid` |
-| `SINGLE-VALUE` | Thuộc tính chỉ nhận một giá trị theo schema | Phải kiểm tra định nghĩa cụ thể |
-| `subschemaSubentry` | DN của entry công bố schema áp dụng | Thường trỏ đến một subschema entry |
+| `objectClass` | Shows which object types the entry belongs to | `person`, `inetOrgPerson` |
+| `SUP` | Parent class; carries inherited constraints | `inetOrgPerson SUP organizationalPerson` |
+| `MUST` | Required attributes; includes parent classes | `person MUST ( sn $ cn )` |
+| `MAY` | Allowed attributes, not required | `mail`, `displayName` in a typical `inetOrgPerson` schema |
+| `STRUCTURAL` | Class describing the fundamental entry type | `person` and subclasses |
+| `AUXILIARY` | Can extend attributes for a structural class if the directory permits | Depends on deployment schema |
+| `ABSTRACT` | Class used as a base for inheritance | `top` |
+| `attributeTypes` | Describes syntax, matching rules, cardinality, and attribute properties | `telephoneNumber`, `uid` |
+| `SINGLE-VALUE` | Attribute accepts only one value per schema | Must check the exact definition |
+| `subschemaSubentry` | DN of the entry publishing the applicable schema | Usually points to a subschema entry |
 
-**Lưu ý:** `MAY` nghĩa là thuộc tính **được phép xuất hiện**, không có nghĩa bất kỳ chuỗi giá trị nào cũng hợp lệ. Giá trị vẫn phải tuân thủ syntax, matching rule, hạn chế kích thước, ACL và các quy tắc bổ sung.
+**Note:** `MAY` means an attribute is **allowed to appear**, not that any arbitrary string value is valid. Values must still comply with syntax, matching rules, size constraints, ACLs, and additional rules.
 
-### Quy trình đánh giá một entry
+### Entry Evaluation Flow
 
 ```mermaid
 flowchart TD
-    A["Nhận Add / Modify / ModifyDN"] --> B["Xác định entry và objectClass hiệu lực"]
-    B --> C["Đọc các class cha SUP"]
-    C --> D["Tổng hợp thuộc tính MUST và MAY"]
-    D --> E{"Đủ thuộc tính MUST?"}
-    E -->|Không| F["Kiểm tra objectClassViolation"]
-    E -->|Có| G{"Mọi thuộc tính được phép?"}
-    G -->|Không| F
-    G -->|Có| H{"Syntax, cardinality, DIT và naming hợp lệ?"}
-    H -->|Không| I["Kiểm tra mã lỗi tương ứng"]
-    H -->|Có| J{"ACL / policy cho phép?"}
-    J -->|Không| K["Kiểm tra quyền và result code"]
-    J -->|Có| L["Server tiếp tục xử lý yêu cầu"]
+    A["Receive Add / Modify / ModifyDN"] --> B["Determine entry and effective objectClass"]
+    B --> C["Read SUP parent classes"]
+    C --> D["Aggregate MUST and MAY attributes"]
+    D --> E{"All MUST attributes present?"}
+    E -->|No| F["Check objectClassViolation"]
+    E -->|Yes| G{"All attributes allowed?"}
+    G -->|No| F
+    G -->|Yes| H{"Syntax, cardinality, DIT, and naming valid?"}
+    H -->|No| I["Check corresponding error code"]
+    H -->|Yes| J{"ACL / policy permits?"}
+    J -->|No| K["Check permissions and result code"]
+    J -->|Yes| L["Server continues processing request"]
 ```
 
-Sơ đồ là **mô hình chẩn đoán**, không khẳng định server luôn kiểm tra các điều kiện đúng thứ tự này. Một máy chủ có thể phát hiện quyền truy cập trước khi kiểm tra schema, hoặc trả mã lỗi khác nhau tùy hành vi triển khai.
+This diagram is a **diagnostic model**, not an assertion that servers always check conditions in this exact order. A server may detect an access permission failure before validating schema, or return different error codes depending on implementation behavior.
 
-## 3. Các lỗi schema thường gặp và cách nhận diện
+## 3. Common Schema Errors and How to Identify Them
 
-### 3.1. Thiếu thuộc tính MUST
+### 3.1. Missing MUST Attribute
 
-Entry `person` thiếu `sn`:
+A `person` entry missing `sn`:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -97,90 +97,90 @@ objectClass: organizationalPerson
 objectClass: inetOrgPerson
 uid: lan
 cn: Lan Tran
-# Thiếu sn
+# Missing sn
 ```
 
-Một server thực thi schema phù hợp có thể từ chối thao tác Add với `objectClassViolation (65)` và thông báo tương tự “required attribute sn missing”. **Câu chữ cụ thể không được chuẩn hóa cho mọi server**.
+A server enforcing a standard schema may reject the Add operation with `objectClassViolation (65)` and a message similar to "required attribute sn missing". **Exact wording is not standardized across all servers**.
 
-**Cách sửa:** bổ sung `sn` với giá trị hợp lệ và xác minh schema thực tế. Không bỏ bớt object class một cách tùy tiện để lách yêu cầu nghiệp vụ.
+**How to fix:** supply `sn` with a valid value and verify against the actual schema. Do not arbitrarily strip object classes to bypass business requirements.
 
-### 3.2. Thuộc tính không được object class cho phép
+### 3.2. Attribute Not Allowed by Object Class
 
-Giả sử ứng dụng gửi thuộc tính tùy biến `teamCode` nhưng server chưa định nghĩa attribute type này. Máy chủ có thể trả `undefinedAttributeType (17)`. Nếu `teamCode` đã được định nghĩa nhưng **không xuất hiện trong MUST/MAY hiệu lực**, một server có thể trả `objectClassViolation (65)`.
+Suppose the application sends a custom attribute `teamCode`, but the server has not defined this attribute type yet. The server may return `undefinedAttributeType (17)`. If `teamCode` is already defined yet **does not appear in the effective MUST/MAY**, a server may return `objectClassViolation (65)`.
 
-Hai tình huống khác nhau:
+Two distinct situations:
 
-- **Không có attribute type:** cần đăng ký schema hợp lệ (nếu được phép), hoặc dùng thuộc tính chuẩn/thích hợp sẵn có.
-- **Có attribute type nhưng object class không cho phép:** cần chọn class/auxiliary class hoặc DIT content rule phù hợp với thiết kế directory.
+- **Attribute type does not exist:** register a valid schema definition (if permitted), or use an existing standard/appropriate attribute.
+- **Attribute type exists but object class does not allow it:** choose an appropriate class/auxiliary class or DIT content rule aligned with the directory design.
 
-Không nên cố giải quyết bằng cách gửi cùng thuộc tính với tên khác nếu chưa kiểm tra schema; LDAP hỗ trợ tên và OID, và cách đặt alias có quy tắc riêng.
+Do not try to work around this by sending the same data under another attribute name without checking the schema; LDAP supports names and OIDs, and aliasing follows specific rules.
 
-### 3.3. Giá trị sai cú pháp
+### 3.3. Invalid Value Syntax
 
-Ví dụ attribute type được khai báo theo cú pháp số nguyên nhưng client gửi chuỗi không thể phân tích thành số. Server có thể trả `invalidAttributeSyntax (21)`. Với thuộc tính giới hạn số giá trị hoặc độ dài, có thể nhận `constraintViolation (19)`, `objectClassViolation (65)` hoặc mã chuyên biệt tùy quy tắc và sản phẩm.
+For example, an attribute type is declared with integer syntax, yet the client sends a string that cannot be parsed as a number. The server may return `invalidAttributeSyntax (21)`. For attributes restricting value counts or lengths, you may receive `constraintViolation (19)`, `objectClassViolation (65)`, or a product-specific code depending on rules and vendor.
 
-**Cách sửa:** đọc định nghĩa `attributeTypes` của thuộc tính đó, kiểm tra `SYNTAX`, `SINGLE-VALUE`, ràng buộc độ dài và cơ chế chuẩn hóa. Không chỉ nhìn datatype Java: một giá trị là `String` trong Java không có nghĩa nó hợp lệ theo LDAP syntax.
+**How to fix:** read the `attributeTypes` definition of that attribute, checking `SYNTAX`, `SINGLE-VALUE`, length constraints, and normalization rules. Do not look only at the Java data type: a value being a Java `String` does not mean it is valid according to LDAP syntax.
 
-### 3.4. Thay đổi object class không hợp lệ
+### 3.4. Invalid Object Class Modification
 
-Một entry thường có một chuỗi structural class phù hợp. Thử ghép hai structural class không tương thích, chẳng hạn biến user `inetOrgPerson` thành đồng thời `groupOfNames` bằng một Modify, có thể bị từ chối bởi schema. Thay đổi structural object class sau khi entry được tạo cũng có thể bị directory cấm, có thể trả `objectClassModsProhibited (69)` hoặc lỗi khác.
+An entry typically has one coherent structural class chain. Attempting to combine two incompatible structural classes, such as turning an `inetOrgPerson` user into a `groupOfNames` at the same time via Modify, can be rejected by the schema. Changing the structural object class after an entry has been created may also be forbidden by the directory, potentially returning `objectClassModsProhibited (69)` or another error.
 
-**Cách sửa:** xác định loại entry cần tạo ngay từ đầu. Nếu yêu cầu thực tế là gán user vào nhóm, phải **Modify entry nhóm** (ví dụ thuộc tính `member`), thay vì thêm `groupOfNames` vào entry người dùng.
+**How to fix:** determine the entry type to create upfront. If the actual requirement is adding a user to a group, **Modify the group entry** (for example, the `member` attribute) instead of adding `groupOfNames` to the user entry.
 
-### 3.5. DN và quy tắc cây thư mục
+### 3.5. DN and Directory Tree Rules
 
-Ngay cả khi object class và thuộc tính hợp lệ, entry vẫn có thể bị từ chối do:
+Even when object classes and attributes are valid, an entry can still be rejected due to:
 
-- DN sai cú pháp: `invalidDNSyntax (34)`.
-- Parent DN không tồn tại: thường là `noSuchObject (32)`.
-- Vị trí trong cây hoặc naming rule không hợp lệ: `namingViolation (64)` hoặc mã khác.
-- RDN không phù hợp với yêu cầu đặt tên của server.
-- DIT structure rule/content rule giới hạn loại entry và thuộc tính theo nhánh.
+- Invalid DN syntax: `invalidDNSyntax (34)`.
+- Parent DN does not exist: typically `noSuchObject (32)`.
+- Invalid tree placement or naming rule: `namingViolation (64)` or another code.
+- RDN does not match the server's naming requirements.
+- DIT structure rules/content rules restricting entry types and attributes per branch.
 
-Không nên chữa mọi lỗi Add bằng cách thêm object class. Hãy kiểm tra **DN đầy đủ, parent DN và các quy tắc cấu trúc**.
+Do not fix every Add error by adding object classes. Check the **full DN, parent DN, and structural rules**.
 
-### 3.6. Quyền và chính sách server
+### 3.6. Server Permissions and Policies
 
-Nếu tài khoản ứng dụng không có quyền Add dưới OU hoặc không có quyền Modify thuộc tính, server có thể trả `insufficientAccessRights (50)`. Một số directory cố tình giảm độ chi tiết của lỗi để không tiết lộ schema hoặc sự tồn tại của entry cho tài khoản ít quyền. Tùy sản phẩm, kết quả có thể là `unwillingToPerform (53)` hoặc một thông báo tương tự.
+If the application account lacks permission to Add under an OU or Modify an attribute, the server may return `insufficientAccessRights (50)`. Some directories intentionally reduce error detail to avoid disclosing schema or entry existence to low-privilege accounts. Depending on the product, the result may be `unwillingToPerform (53)` or a similar message.
 
-**Cách sửa:** so sánh kết quả với tài khoản thử nghiệm có quyền được kiểm soát trên môi trường test; kiểm tra ACL, chính sách password và quyền trên parent/entry/attribute. Không tự mở rộng quyền service account trong production chỉ để “làm hết lỗi”.
+**How to fix:** compare results with a test account having controlled permissions in a test environment; inspect ACLs, password policies, and permissions on parent/entry/attribute. Do not broaden service account privileges in production just to "make errors go away".
 
-## 4. Bảng tra LDAP result code khi phân tích schema
+## 4. LDAP Result Code Reference for Schema Analysis
 
-| Result code | Tên LDAP | Hướng điều tra ban đầu |
+| Result Code | LDAP Name | Initial Investigation Direction |
 |---:|---|---|
-| **65** | `objectClassViolation` | Thiếu MUST, có thuộc tính không được MAY/MUST cho phép, class không tương thích, ràng buộc schema khác |
-| **21** | `invalidAttributeSyntax` | Giá trị không hợp syntax/matching rule của attribute type |
-| **17** | `undefinedAttributeType` | Thuộc tính chưa được schema định nghĩa hoặc tên/OID không nhận diện |
-| **19** | `constraintViolation` | Giới hạn khác của schema/policy, cardinality, giá trị hoặc server constraint |
-| **69** | `objectClassModsProhibited` | Cố sửa object class theo cách directory không cho phép |
-| **64** | `namingViolation` | Vị trí, tên hoặc quy tắc naming/DIT không hợp lệ |
-| **34** | `invalidDNSyntax` | DN không parse được theo cú pháp |
-| **32** | `noSuchObject` | Entry hoặc parent đích không tìm thấy tại endpoint được hỏi |
-| **50** | `insufficientAccessRights` | ACL không cho phép thao tác/thuộc tính |
-| **20** | `attributeOrValueExists` | Thêm giá trị đã tồn tại; thường gặp ở thao tác ADD |
-| **16** | `noSuchAttribute` | Thao tác yêu cầu thuộc tính/giá trị chưa có |
-| **53** | `unwillingToPerform` | Directory từ chối do chính sách hoặc điều kiện vận hành; cần log server |
+| **65** | `objectClassViolation` | Missing MUST, attribute disallowed by MAY/MUST, incompatible classes, other schema constraints |
+| **21** | `invalidAttributeSyntax` | Value does not match syntax/matching rule of attribute type |
+| **17** | `undefinedAttributeType` | Attribute not defined in schema or unrecognized name/OID |
+| **19** | `constraintViolation` | Other schema/policy limits, cardinality, value, or server constraints |
+| **69** | `objectClassModsProhibited` | Attempted to modify object class in a way the directory forbids |
+| **64** | `namingViolation` | Invalid placement, name, or naming/DIT rules |
+| **34** | `invalidDNSyntax` | DN cannot be parsed per syntax |
+| **32** | `noSuchObject` | Target entry or parent not found at the queried endpoint |
+| **50** | `insufficientAccessRights` | ACL does not permit the operation/attribute |
+| **20** | `attributeOrValueExists` | Adding a value that already exists; common in ADD operations |
+| **16** | `noSuchAttribute` | Operation targets an attribute/value that is not present |
+| **53** | `unwillingToPerform` | Directory refuses due to policy or operational condition; check server logs |
 
-**Không xem bảng như một ánh xạ tuyệt đối.** Cùng một dữ liệu có thể chạm nhiều quy tắc; server quyết định mã lỗi khi xử lý. Ưu tiên đọc **mã số**, thao tác, DN, trạng thái entry và thông báo server tương ứng. Nội dung exception của Spring LDAP không nhất thiết chứa toàn bộ chi tiết log phía server.
+**Do not treat this table as an absolute 1-to-1 mapping.** The same data can violate multiple rules; the server decides the error code during processing. Prioritize reading the **numeric code**, operation, DN, entry state, and corresponding server message. Spring LDAP exception messages do not necessarily contain all server-side log details.
 
-## 5. Thu thập bằng chứng từ phía Spring LDAP
+## 5. Collecting Evidence from Spring LDAP
 
-Khi một thao tác LDAP thất bại, hãy ghi nhận tối thiểu:
+When an LDAP operation fails, record at a minimum:
 
-1. **Tác vụ:** `Add`, `Modify`, `Delete`, `ModifyDN` hoặc `Search`.
-2. **Đích:** DN **tương đối** dùng trong `LdapTemplate` và base DN của `ContextSource`, từ đó suy ra DN đầy đủ.
-3. **Endpoint:** LDAP URL thực tế hoặc backend server nhận request, đặc biệt nếu có load balancer, replica hoặc failover.
-4. **Thời gian/correlation ID:** để tìm đúng dòng log server.
-5. **Schema liên quan:** các object class, tên thuộc tính, số lượng giá trị và sự có mặt của MUST; không cần ghi giá trị bí mật.
-6. **Exception:** tên class, chuỗi cause nếu được phép, LDAP result code có thể trích xuất từ provider hoặc log.
-7. **Trạng thái trước/sau:** đọc lại entry bằng một LDAP client độc lập nếu request có khả năng đã được áp dụng.
+1. **Operation:** `Add`, `Modify`, `Delete`, `ModifyDN`, or `Search`.
+2. **Target:** the **relative** DN used in `LdapTemplate` and the `ContextSource` base DN, from which the full DN is derived.
+3. **Endpoint:** the actual LDAP URL or backend server receiving the request, especially behind a load balancer, replica, or failover setup.
+4. **Timestamp/correlation ID:** to locate the exact server log lines.
+5. **Relevant schema:** object classes, attribute names, value counts, and presence of MUST attributes; no need to log secret values.
+6. **Exception:** class name, cause chain where permitted, and LDAP result code extractable from the provider or logs.
+7. **Before/after state:** re-read the entry using a standalone LDAP client if the request might have been applied.
 
-### Ngoại lệ trong Java
+### Exceptions in Java
 
-Với `LdapTemplate`, lỗi từ JNDI thường được chuyển thành các exception **unchecked** trong hệ thống exception của Spring LDAP; loại exception cụ thể và cách lấy mã kết quả phụ thuộc phiên bản Spring LDAP, JNDI provider và máy chủ. Ví dụ JNDI có `javax.naming.directory.SchemaViolationException`, nhưng đừng chỉ dựa vào tên exception client để kết luận server đang vi phạm chính xác quy tắc nào.
+With `LdapTemplate`, errors from JNDI are typically translated into **unchecked** exceptions in Spring LDAP's exception hierarchy; the exact exception type and how to extract the result code depend on the Spring LDAP version, JNDI provider, and server. For example, JNDI has `javax.naming.directory.SchemaViolationException`, but do not rely solely on the client exception name to conclude which exact rule the server rejected.
 
-Đoạn minh họa dưới đây tránh log dữ liệu nhạy cảm. Logger và `operationId` là hạ tầng ứng dụng cần cung cấp:
+The illustration below avoids logging sensitive data. The logger and `operationId` are infrastructure that the application should provide:
 
 ```java
 import org.springframework.ldap.core.LdapTemplate;
@@ -209,19 +209,19 @@ public class DirectoryWriteService {
                 "LDAP Add failed; operationId={}, exceptionType={}",
                 operationId, ex.getClass().getName());
 
-            // Để tầng xử lý lỗi quyết định mã phản hồi và đối soát.
-            // Không âm thầm bỏ qua exception.
+            // Let the error-handling layer decide response code and reconciliation.
+            // Do not silently swallow the exception.
             throw ex;
         }
     }
 }
 ```
 
-Với hệ thống cần chẩn đoán chi tiết, có thể lưu **mã result code, DN đã được lọc nhạy cảm và server ID** trong kênh log bảo mật có phân quyền. Không ghi toàn bộ `Attributes`, giá trị `userPassword`, mật khẩu bind, token hoặc stack trace chứa dữ liệu đầu vào nhạy cảm vào log công khai.
+For systems requiring detailed diagnostics, you can store the **result code, redacted DN, and server ID** in an access-controlled secure log channel. Do not write full `Attributes`, `userPassword` values, bind passwords, tokens, or stack traces containing sensitive input data into public logs.
 
-### Tìm sai khác giữa DN tương đối và DN đầy đủ
+### Spotting Mismatches Between Relative DN and Full DN
 
-Nếu `ContextSource` có base `dc=example,dc=org`:
+If `ContextSource` has base `dc=example,dc=org`:
 
 ```java
 Name relativeDn = LdapNameBuilder.newInstance("ou=people")
@@ -229,13 +229,13 @@ Name relativeDn = LdapNameBuilder.newInstance("ou=people")
         .build();
 ```
 
-thì `LdapTemplate` thao tác trên entry tương ứng bên dưới base. Không tự ghép base hai lần thành `uid=lan,ou=people,dc=example,dc=org,dc=example,dc=org`. Khi chẩn đoán `noSuchObject` hoặc `namingViolation`, cần xem DN đầy đủ mà server thực sự nhận, không chỉ đoạn DN xuất hiện trong mã Java.
+then `LdapTemplate` operates on the corresponding entry beneath that base. Do not concatenate the base twice into `uid=lan,ou=people,dc=example,dc=org,dc=example,dc=org`. When diagnosing `noSuchObject` or `namingViolation`, inspect the full DN the server actually receives, not just the DN fragment appearing in Java code.
 
-## 6. Đọc entry và schema từ directory
+## 6. Reading Entries and Schema from the Directory
 
-### 6.1. Đọc objectClass của entry thực tế
+### 6.1. Reading the Actual Entry's `objectClass`
 
-Với máy chủ hỗ trợ giao thức LDAP chuẩn và công cụ dòng lệnh `ldapsearch`, có thể truy vấn entry bằng DN chính xác. Ví dụ dùng **LDAPS** và yêu cầu nhập mật khẩu từ terminal:
+For servers supporting standard LDAP and the `ldapsearch` CLI tool, you can query the entry by exact DN. Example using **LDAPS** and prompting for the password from the terminal:
 
 ```bash
 ldapsearch -LLL -x \
@@ -245,19 +245,19 @@ ldapsearch -LLL -x \
   "(objectClass=*)" objectClass cn sn uid mail displayName
 ```
 
-Kiểm tra:
+Check:
 
-- `objectClass` thực tế có những giá trị nào?
-- Entry đã có thuộc tính MUST chưa, có giá trị đúng định dạng chưa?
-- Thuộc tính đang gây lỗi có tồn tại hoặc đã có giá trị trước đó chưa?
-- Có đúng server và đúng naming context không?
-- Tài khoản đọc có quyền thấy các thuộc tính cần điều tra không?
+- Which values does `objectClass` actually have?
+- Does the entry already have MUST attributes with properly formatted values?
+- Does the failing attribute already exist or have a prior value?
+- Are you targeting the right server and naming context?
+- Does the read account have permission to see the attributes under investigation?
 
-**Không thấy thuộc tính qua Search không nhất thiết chứng minh nó không tồn tại:** ACL có thể ẩn một số thuộc tính, và thuộc tính vận hành thường không tự xuất hiện trong danh sách thuộc tính mặc định.
+**Not seeing an attribute via Search does not necessarily prove it does not exist:** ACLs can hide certain attributes, and operational attributes usually do not appear automatically in the default attribute list.
 
-### 6.2. Tìm subschemaSubentry
+### 6.2. Locating `subschemaSubentry`
 
-Schema áp dụng cho entry có thể được công bố thông qua thuộc tính vận hành `subschemaSubentry`. Một bước khảo sát thường gặp là đọc root DSE:
+The schema governing an entry can be advertised via the operational attribute `subschemaSubentry`. A common inspection step is reading the root DSE:
 
 ```bash
 ldapsearch -LLL -x \
@@ -267,9 +267,9 @@ ldapsearch -LLL -x \
   subschemaSubentry namingContexts supportedFeatures
 ```
 
-Tùy triển khai, có thể cần đọc `subschemaSubentry` từ **entry cụ thể** vì những phần của directory có thể tham chiếu schema khác nhau. Không hardcode `cn=subschema` nếu chưa đọc được DN mà server công bố.
+Depending on deployment, you may need to read `subschemaSubentry` from a **specific entry**, as different parts of a directory can reference different schemas. Do not hardcode `cn=subschema` without reading the DN advertised by the server.
 
-Khi đã biết DN subschema (ví dụ minh họa `cn=Subschema`), truy vấn định nghĩa:
+Once you know the subschema DN (illustrative example `cn=Subschema`), query the definitions:
 
 ```bash
 ldapsearch -LLL -x \
@@ -279,11 +279,11 @@ ldapsearch -LLL -x \
   objectClasses attributeTypes dITContentRules
 ```
 
-Kết quả có thể dài. Trong môi trường có quyền và công cụ phù hợp, lọc định nghĩa theo **tên hoặc OID** của class/attribute đang điều tra. Nếu server không công bố schema theo cách này, phải dùng công cụ quản trị và tài liệu đúng sản phẩm, phiên bản đang chạy.
+The output can be long. In an environment with proper permissions and tools, filter definitions by the **name or OID** of the class/attribute being investigated. If the server does not publish schema this way, use the administrative tools and documentation for the exact product and version in use.
 
-### 6.3. Đọc định nghĩa object class
+### 6.3. Reading an Object Class Definition
 
-Một đoạn định nghĩa schema minh họa có thể có dạng:
+An illustrative schema definition snippet looks like:
 
 ```text
 ( 2.5.6.6 NAME 'person'
@@ -292,33 +292,33 @@ Một đoạn định nghĩa schema minh họa có thể có dạng:
   MAY ( userPassword $ telephoneNumber $ seeAlso $ description ) )
 ```
 
-Từ đó suy ra `person` yêu cầu `sn`, `cn` và cho phép một số thuộc tính tùy chọn. Khi class con có `SUP person` qua chuỗi kế thừa, những thuộc tính MUST đó vẫn bắt buộc.
+From this, `person` requires `sn`, `cn` and allows several optional attributes. When a subclass has `SUP person` through its inheritance chain, those MUST attributes remain mandatory.
 
-Đối với một lỗi bất kỳ, hãy:
+For any error:
 
-1. Tìm định nghĩa **class trực tiếp** được khai báo.
-2. Lần theo mọi `SUP` cần thiết.
-3. Lập tập hợp `MUST` và `MAY` hiệu lực.
-4. Đối chiếu với các thuộc tính của entry đang Add/Modify.
-5. Kiểm tra `attributeTypes` để biết syntax, `SINGLE-VALUE`, usage và đặc điểm của thuộc tính.
-6. Kiểm tra DIT content/structure/naming rule hoặc chính sách riêng nếu schema thông thường đã hợp lệ nhưng server vẫn từ chối.
+1. Find the definition of the **direct classes** declared.
+2. Follow all `SUP` chains as needed.
+3. Build the effective `MUST` and `MAY` sets.
+4. Compare against the attributes of the entry being Added/Modified.
+5. Inspect `attributeTypes` for syntax, `SINGLE-VALUE`, usage, and attribute traits.
+6. Check DIT content/structure/naming rules or custom policies if standard schema looks valid yet the server still rejects the operation.
 
-Đối với entry user chuẩn, `inetOrgPerson` thường kế thừa `organizationalPerson` và `person`. `uid` thường là thuộc tính được phép trong `inetOrgPerson`, nhưng không thay thế `cn`/`sn` bắt buộc từ `person`.
+For standard user entries, `inetOrgPerson` typically inherits `organizationalPerson` and `person`. `uid` is commonly an allowed attribute in `inetOrgPerson`, but it does not replace the mandatory `cn`/`sn` from `person`.
 
-## 7. Đọc server log và ghép đúng request
+## 7. Reading Server Logs and Correlating the Right Request
 
-Thông tin phía client cho biết **lệnh thất bại**, còn log phía server thường giúp xác định **vì sao server từ chối**. Cách mở log và mức chi tiết phụ thuộc hệ LDAP:
+Client-side details tell you **the command failed**, whereas server-side logs usually help pinpoint **why the server rejected it**. How logs are enabled and their verbosity depend on the LDAP system:
 
-| Hệ directory | Nguồn điều tra thường gặp | Ghi chú |
+| Directory System | Common Investigation Source | Notes |
 |---|---|---|
-| OpenLDAP `slapd` | Log service/journald/syslog theo cấu hình loglevel | Mức log và định dạng tùy triển khai |
-| 389 Directory Server | Access log, error log của instance directory | Nên ghép connection/operation ID trong access log với lỗi server |
-| Active Directory Domain Services | Event Viewer, log Directory Service và công cụ chẩn đoán AD phù hợp | Log không mặc nhiên ghi từng LDAP operation ở mức chi tiết; có thể cần cơ chế diagnostics được phê duyệt |
-| Directory thương mại/managed LDAP | Nhật ký truy cập, auditing và hệ thống quan sát của nhà cung cấp | Tên trường, result code và mức chi tiết khác nhau |
+| OpenLDAP `slapd` | Service logs/journald/syslog per `loglevel` config | Log level and format depend on deployment |
+| 389 Directory Server | Directory instance access log, error log | Correlate connection/operation ID in access log with server errors |
+| Active Directory Domain Services | Event Viewer, Directory Service logs, and appropriate AD diagnostic tools | Logs do not record every LDAP operation in detail by default; may require approved diagnostics mechanisms |
+| Commercial / managed LDAP directory | Provider access logs, auditing, and observability systems | Field names, result codes, and detail levels vary |
 
-Không bật chế độ log cực chi tiết trên production mà chưa đánh giá tác động hiệu năng và nguy cơ lộ dữ liệu. Khi cần tăng mức log để tái hiện, thực hiện trong thời gian giới hạn, có quyền phù hợp và hoàn nguyên cấu hình.
+Do not enable ultra-verbose logging in production without evaluating performance impact and data exposure risks. When increasing log levels to reproduce an issue, do so for a limited window, with proper authorization, and revert the configuration afterward.
 
-### Log minh họa (không phải mẫu chuẩn của một sản phẩm)
+### Illustrative Log (Not a Standard Template of Any Product)
 
 ```text
 2026-11-27T10:00:12Z server=ldap-a conn=217 op=14
@@ -327,33 +327,33 @@ Không bật chế độ log cực chi tiết trên production mà chưa đánh 
   RESULT err=65 detail="required attribute sn missing"
 ```
 
-Trong ví dụ **giả định** trên:
+In this **hypothetical** example:
 
-- `server=ldap-a` xác định endpoint xử lý.
-- `conn=217` và `op=14` ghép request với response trên server.
-- `ADD` và DN cho biết entry đích.
-- `err=65` là object class violation.
-- `detail` gợi ý quy tắc đang bị vi phạm: `sn` bắt buộc.
+- `server=ldap-a` identifies the handling endpoint.
+- `conn=217` and `op=14` pair the request with its response on the server.
+- `ADD` and the DN identify the target entry.
+- `err=65` is an object class violation.
+- `detail` hints at the violated rule: `sn` is required.
 
-Câu chữ và cấu trúc log thực tế có thể khác; một số log không hiện đầy đủ chi tiết vì chính sách bảo mật hoặc mức logging.
+Actual log wording and structure may vary; some logs omit full details due to security policies or logging levels.
 
-### Quy trình ghép log đáng tin cậy
+### Reliable Log Correlation Workflow
 
-1. **Xác định thời điểm lỗi** từ request application, kèm timezone; đồng bộ clock giữa các server bằng cơ chế vận hành phù hợp.
-2. **Xác định server thực** đang xử lý, nhất là khi `ContextSource` đi qua load balancer hoặc cấu hình nhiều URL.
-3. Tìm theo **connection ID, operation ID, DN, loại thao tác** hoặc correlation ID nếu hạ tầng có tích hợp.
-4. Xem **response/result code** và thông báo server, đồng thời đọc các log server liên quan đến schema/ACL trong cùng khoảng thời gian.
-5. Đối chiếu với **payload đã lọc bí mật** mà application gửi và trạng thái entry trước khi ghi.
-6. Tránh dùng một dòng log thuộc request khác hoặc server khác để kết luận lỗi của request đang điều tra.
-7. Tái hiện trên môi trường test sau khi đã tìm nguyên nhân giả định.
+1. **Determine the failure timestamp** from the application request, including timezone; keep server clocks synchronized via standard operational mechanisms.
+2. **Identify the actual server** handling the request, especially when `ContextSource` goes through a load balancer or multiple URLs.
+3. Search by **connection ID, operation ID, DN, operation type**, or correlation ID if integrated in infrastructure.
+4. Read the **response/result code** and server message, as well as server logs related to schema/ACLs in the same time window.
+5. Compare against the **secret-redacted payload** sent by the application and the entry's state prior to the write.
+6. Avoid using a log line belonging to a different request or server to diagnose the request under investigation.
+7. Reproduce in a test environment once a root-cause hypothesis is found.
 
-Một kết nối có thể xử lý nhiều request, và operation ID có thể chỉ có ý nghĩa trong phạm vi một connection hoặc server. Vì vậy, **ghép kết hợp server + connection + operation + timestamp**, không dùng operation ID đứng một mình.
+A single connection can handle multiple requests, and an operation ID may only be meaningful within the scope of one connection or server. Therefore, **correlate using server + connection + operation + timestamp**, never by operation ID alone.
 
-## 8. Ví dụ lỗi Spring LDAP: thiếu `sn` khi Add `inetOrgPerson`
+## 8. Spring LDAP Failure Example: Missing `sn` When Adding `inetOrgPerson`
 
-Ví dụ sau cố ý tạo entry sai schema. Để tránh ghi dữ liệu lỗi vào directory thật, chỉ chạy nó trong **môi trường kiểm thử** đã seed OU và account phù hợp.
+The following example intentionally creates a schema-invalid entry. To avoid writing bad data to a real directory, run it only in a **test environment** with pre-seeded OUs and appropriate test accounts.
 
-### 8.1. Phiên bản lỗi
+### 8.1. Failing Version
 
 ```java
 import javax.naming.Name;
@@ -389,16 +389,16 @@ public class DirectoryUserService {
         attrs.put(classes);
         attrs.put("uid", uid);
         attrs.put("cn", commonName);
-        // Cố ý thiếu "sn" dù person yêu cầu.
+        // Intentionally omit "sn" even though person requires it.
 
         ldapTemplate.bind(relativeDn, null, attrs);
     }
 }
 ```
 
-Với schema chuẩn của `person`, lỗi dự kiến là từ chối vì thiếu `sn`. Tuy vậy, **mã và thông điệp thực phải lấy từ LDAP server đang thử**; một số server có thể thêm kiểm tra khác nên lỗi đầu tiên được trả về không giống dự kiến.
+With a standard `person` schema, the expected failure is rejection due to missing `sn`. However, **actual error codes and messages must be observed from the target LDAP server**; some servers may enforce additional checks so the first error returned may differ from expectations.
 
-### 8.2. Phiên bản sửa đúng
+### 8.2. Fixed Version
 
 ```java
 public void createValidUser(String uid,
@@ -418,17 +418,17 @@ public void createValidUser(String uid,
     attrs.put(classes);
     attrs.put("uid", uid);
     attrs.put("cn", commonName);
-    attrs.put("sn", surname); // Bổ sung thuộc tính MUST.
+    attrs.put("sn", surname); // Add the MUST attribute.
 
     ldapTemplate.bind(relativeDn, null, attrs);
 }
 ```
 
-Hai phương thức minh họa chỉ khác một điểm có ý nghĩa: **giá trị thuộc tính bắt buộc**. Phương thức sửa đúng không có nghĩa mọi server chắc chắn chấp nhận: còn cần parent DN tồn tại, object classes được server hỗ trợ, ACL cho phép Add, RDN hợp lệ, dữ liệu không trùng và các ràng buộc bổ sung.
+The two illustrative methods differ in only one meaningful detail: **a required attribute value**. The fixed method does not guarantee every server will accept it: the parent DN must exist, object classes must be supported by the server, ACLs must allow Add, the RDN must be valid, data must not conflict, and additional constraints must hold.
 
-### 8.3. Khi sửa profile vẫn báo objectClassViolation
+### 8.3. When Profile Updates Still Report `objectClassViolation`
 
-Giả sử một entry hiện có đã hợp lệ nhưng code này bị từ chối:
+Suppose an existing entry is valid, yet this code is rejected:
 
 ```java
 ModificationItem change = new ModificationItem(
@@ -438,19 +438,19 @@ ldapTemplate.modifyAttributes(
     userDn, new ModificationItem[] { change });
 ```
 
-Cần phân biệt:
+Distinguish carefully:
 
-- `teamCode` **chưa được định nghĩa trong schema** → có thể nhận `undefinedAttributeType (17)`.
-- `teamCode` đã được định nghĩa nhưng **không được class hiệu lực cho phép** → có thể nhận `objectClassViolation (65)`.
-- `teamCode` có syntax giới hạn khác hoặc thuộc tính chỉ dành cho thao tác của server → có thể nhận lỗi syntax, constraint, operation not permitted hoặc policy tùy sản phẩm.
+- `teamCode` is **not defined in the schema** → may return `undefinedAttributeType (17)`.
+- `teamCode` is defined, yet **not permitted by effective classes** → may return `objectClassViolation (65)`.
+- `teamCode` has restricted syntax or is server-managed only → may return syntax, constraint, operation-not-permitted, or policy errors depending on product.
 
-Thay object class một cách tùy tiện để “mở khóa” thuộc tính có thể phá mô hình dữ liệu. Cần thảo luận với người quản trị schema và sử dụng class/attribute phù hợp với nghiệp vụ.
+Arbitrarily swapping object classes to "unlock" an attribute can break the directory data model. Discuss with schema administrators and use classes/attributes suited to the business domain.
 
-## 9. Debug schema bằng LDIF: tách lỗi Java khỏi lỗi server
+## 9. Debugging Schema with LDIF: Separating Java Bugs from Server Errors
 
-Nếu nghi ngờ cách `LdapTemplate` xây dựng `Attributes` sai, có thể tái hiện bằng LDIF trên **test directory**. Điều này giúp tách lỗi serialization của client khỏi quy tắc schema phía server.
+If you suspect `LdapTemplate` is constructing `Attributes` incorrectly, you can reproduce with LDIF on a **test directory**. This separates client serialization issues from server-side schema rules.
 
-### LDIF minh họa cố tình thiếu thuộc tính bắt buộc
+### Illustrative LDIF Intentionally Missing a Required Attribute
 
 ```ldif
 dn: uid=lan-test,ou=people,dc=example,dc=org
@@ -463,7 +463,7 @@ uid: lan-test
 cn: Lan Test
 ```
 
-Chạy qua một LDAP client hỗ trợ LDIF trên môi trường thử nghiệm, ví dụ:
+Run it through an LDIF-capable LDAP client in a test environment, for example:
 
 ```bash
 ldapmodify -x \
@@ -472,152 +472,152 @@ ldapmodify -x \
   -f missing-sn.ldif
 ```
 
-Nếu server từ chối vì thiếu `sn`, hãy **tạo LDIF hợp lệ khác** có thuộc tính:
+If the server rejects it for missing `sn`, **create another valid LDIF** containing the attribute:
 
 ```ldif
 sn: Test
 ```
 
-Đảm bảo UID/DN test chưa tồn tại trước khi chạy lại, hoặc chủ động dọn entry do test tạo. Nếu file đầu đã vô tình thành công vì máy chủ tắt kiểm tra schema, không được kết luận “`sn` không bắt buộc trên mọi LDAP server”. Kiểm tra xem schema validation có đang được kích hoạt và server có dùng đúng schema mong đợi không.
+Ensure the test UID/DN does not already exist before re-running, or proactively clean up entries created by the test. If the first file unexpectedly succeeds because the server has schema checking disabled, do not conclude "`sn` is optional on all LDAP servers". Verify that schema validation is enabled and the server is using the expected schema.
 
-**Không đem file LDIF chứa dữ liệu thật hoặc mật khẩu vào hệ thống log công khai.** Các ví dụ test nên sử dụng giá trị giả và tài khoản thử có quyền hạn hẹp.
+**Never put LDIF files containing real data or passwords into public logging systems.** Test examples should use synthetic values and narrow-privilege test accounts.
 
-## 10. Phân biệt lỗi client, schema server và ACL
+## 10. Distinguishing Client Errors, Server Schema, and ACLs
 
-Một lỗi báo về từ `LdapTemplate` có thể bắt nguồn từ nhiều tầng:
+An error reported from `LdapTemplate` can originate from multiple layers:
 
 ```mermaid
 flowchart TD
-    A["Spring LDAP thao tác lỗi"] --> B{"Request đã tới LDAP server?"}
-    B -->|Không| C["Kiểm tra DNS, TCP, TLS, bind, timeout"]
-    B -->|Có| D["Đọc LDAP result code"]
+    A["Spring LDAP operation fails"] --> B{"Did the request reach the LDAP server?"}
+    B -->|No| C["Check DNS, TCP, TLS, bind, timeout"]
+    B -->|Yes| D["Read LDAP result code"]
     D --> E{"err=65,17,21,19,69?"}
-    E -->|Có| F["Đọc objectClasses, attributeTypes, MUST/MAY"]
-    E -->|Không| G{"err=50,32,34,64?"}
-    G -->|Có| H["Đọc ACL, DN, parent và naming rules"]
-    G -->|Không| I["Tra result code khác + server log"]
-    F --> J["Đối chiếu log đúng conn/op"]
+    E -->|Yes| F["Inspect objectClasses, attributeTypes, MUST/MAY"]
+    E -->|No| G{"err=50,32,34,64?"}
+    G -->|Yes| H["Inspect ACL, DN, parent, and naming rules"]
+    G -->|No| I["Look up other result codes + server logs"]
+    F --> J["Correlate matching conn/op log"]
     H --> J
     I --> J
-    J --> K["Sửa nguyên nhân trên môi trường test"]
-    K --> L["Kiểm tra lại LDAP và nghiệp vụ"]
+    J --> K["Fix root cause in test environment"]
+    K --> L["Re-verify LDAP and business logic"]
 ```
 
-### Nếu không thấy request trong access log
+### If No Request Appears in the Access Log
 
-Đừng vội thay object class. Có thể client chưa kết nối tới server vì:
+Do not rush to change object classes. The client may not have reached the server because:
 
-- URL/port sai, DNS hoặc firewall chặn.
-- TLS handshake lỗi do truststore, hostname hoặc chứng chỉ.
-- Client bị bind thất bại trước khi gửi thao tác ghi.
-- ContextSource bị định tuyến đến server khác.
-- Timeout/network interruption hoặc mức logging chưa ghi lại operation.
+- Wrong URL/port, DNS issue, or firewall block.
+- TLS handshake failed due to truststore, hostname, or certificate mismatch.
+- Client failed to bind before sending the write operation.
+- `ContextSource` routed to a different server.
+- Timeout/network interruption, or logging level does not record the operation.
 
-Hãy kiểm tra lớp kết nối/bind với hạ tầng vận hành, rồi tìm lại **đúng endpoint**. Bật TLS đúng chuẩn là yêu cầu bảo mật; không tắt kiểm tra chứng chỉ chỉ để có log.
+Check connection/bind behavior with operations teams, then re-verify the **right endpoint**. Proper TLS validation is a security requirement; do not disable certificate checks just to get logs.
 
-### Nếu server trả `insufficientAccessRights (50)`
+### If the Server Returns `insufficientAccessRights (50)`
 
-Kiểm tra ACL theo:
+Check ACLs along:
 
-1. Bind identity thực sự sử dụng bởi `ContextSource`.
-2. Quyền trên parent DN khi Add hoặc Move.
-3. Quyền trên entry và thuộc tính khi Modify.
-4. Quy tắc đặc biệt cho operational attribute, password hoặc group membership.
-5. Quy tắc khác nhau giữa các server nếu có replication/failover.
+1. The actual bind identity used by `ContextSource`.
+2. Permissions on the parent DN when Adding or Moving.
+3. Permissions on the entry and attributes when Modifying.
+4. Special rules for operational attributes, passwords, or group memberships.
+5. Rule differences across servers if replication/failover is present.
 
-Tài khoản có quyền Search chưa chắc có quyền Add/Modify. Tài khoản admin test chạy thành công chỉ chứng minh **quyền và policy có vai trò**, không chứng minh schema của entry đã đúng cho principal sản xuất.
+An account with Search permission does not necessarily have Add/Modify permission. A test admin account succeeding only proves **permissions and policies matter**, not that the entry's schema is valid for the production principal.
 
-## 11. Rủi ro thường gặp khi dùng ODM và LdapClient
+## 11. Common Pitfalls with ODM and LdapClient
 
-### 11.1. LDAP ODM không tự sinh schema hợp lệ
+### 11.1. LDAP ODM Does Not Automatically Make Schema Valid
 
-Với Spring LDAP ODM, một class Java ánh xạ entry có thể dùng annotation như `@Entry`, `@Id`, `@Attribute`. Nhưng Java object **không tự chứng minh** server cho phép mọi thuộc tính mà mapper gửi.
+With Spring LDAP ODM, a Java class mapped to an entry may use annotations like `@Entry`, `@Id`, and `@Attribute`. However, a Java object **does not prove** the server allows every attribute the mapper sends.
 
-Ví dụ class Java khai báo một trường `teamCode` không làm thuộc tính đó xuất hiện trong `attributeTypes` hoặc `MAY` của LDAP server. Nếu không phù hợp schema, thao tác lưu vẫn bị từ chối.
+For example, declaring a `teamCode` field in a Java class does not make that attribute exist in the LDAP server's `attributeTypes` or `MAY`. If it does not conform to schema, saving will still be rejected.
 
-Hãy kiểm tra:
+Check:
 
-- Mapping object class thực của entry và các object class mapper yêu cầu.
-- Thuộc tính bắt buộc của class cha có được mapper gửi khi Add không.
-- Các giá trị null/rỗng được mapper biểu diễn ra sao.
-- Thao tác update có thay thế/xóa giá trị ảnh hưởng tới MUST không.
-- DN do mapper tạo có đúng base, RDN và các ký tự escape không.
+- Mapping between the entry's actual object classes and those required by the mapper.
+- Whether required attributes from parent classes are sent by the mapper on Add.
+- How null/empty values are represented by the mapper.
+- Whether update operations replace/remove values affecting MUST attributes.
+- Whether DNs constructed by the mapper have the right base, RDNs, and escaping.
 
-### 11.2. LdapClient vẫn phải tuân theo schema server
+### 11.2. LdapClient Must Still Comply with Server Schema
 
-`LdapClient` cung cấp API hướng fluent để thực hiện thao tác LDAP; việc đổi API từ `LdapTemplate` sang `LdapClient` không thay đổi quy tắc schema. Nếu server trả `objectClassViolation`, phải phân tích entry/object class/result code y như với JNDI hoặc LDAP CLI.
+`LdapClient` provides a fluent API for LDAP operations; switching APIs from `LdapTemplate` to `LdapClient` does not alter schema rules. If the server returns `objectClassViolation`, analyze entry/object classes/result codes just as with JNDI or LDAP CLI tools.
 
-### 11.3. Template sửa thuộc tính theo kiểu REPLACE hoặc REMOVE
+### 11.3. Template Modifying Attributes with REPLACE or REMOVE
 
-Một lệnh `REPLACE_ATTRIBUTE` có thể vô tình thay toàn bộ giá trị của thuộc tính bắt buộc bằng tập rỗng, hoặc `REMOVE_ATTRIBUTE` có thể loại bỏ thuộc tính MUST cuối cùng. Trong trường hợp đó, server có thể từ chối ngay một yêu cầu Modify dù entry đang hợp lệ trước khi gọi.
+A `REPLACE_ATTRIBUTE` operation can accidentally replace all values of a required attribute with an empty set, or `REMOVE_ATTRIBUTE` can remove the last MUST attribute. In such cases, the server may immediately reject a Modify request even though the entry was valid beforehand.
 
-Khi debug Modify, phải ghi lại **loại thao tác trên từng ModificationItem**:
+When debugging Modify, record the **operation type on each `ModificationItem`**:
 
-| Operation | Ngữ nghĩa cơ bản | Lỗi có thể gặp |
+| Operation | Basic Semantics | Potential Errors |
 |---|---|---|
-| `ADD_ATTRIBUTE` | Thêm giá trị/thuộc tính | Trùng giá trị, thuộc tính không được phép, syntax |
-| `REPLACE_ATTRIBUTE` | Thay tập giá trị của thuộc tính | Xóa tình cờ giá trị MUST, vi phạm SINGLE-VALUE, syntax |
-| `REMOVE_ATTRIBUTE` | Xóa thuộc tính hoặc giá trị | Xóa thuộc tính MUST, giá trị không tồn tại, ACL |
+| `ADD_ATTRIBUTE` | Add value/attribute | Duplicate value, disallowed attribute, syntax |
+| `REPLACE_ATTRIBUTE` | Replace attribute's value set | Accidentally clearing MUST value, SINGLE-VALUE violation, syntax |
+| `REMOVE_ATTRIBUTE` | Delete attribute or value | Deleting MUST attribute, non-existent value, ACL |
 
-Các tên hằng trên là cách biểu diễn từ API JNDI; mapping sang LDAP Modify operation tương ứng phải được kiểm tra theo hành vi client thực tế.
+These constant names represent the JNDI API view; mapping to the corresponding LDAP Modify operation must be verified against actual client behavior.
 
-## 12. Checklist xử lý sự cố theo thứ tự
+## 12. Ordered Troubleshooting Checklist
 
-Khi nhận một lỗi schema trong hệ thống đang chạy, thực hiện lần lượt:
+When receiving a schema error in a running system, proceed in order:
 
-1. **Khoanh vùng:** xác định môi trường, endpoint server, thời điểm, thao tác và DN đích.
-2. **Đảm bảo an toàn:** dùng tài khoản chẩn đoán được cấp quyền, kết nối TLS; ẩn giá trị cá nhân/secret trong log.
-3. **Lấy mã lỗi:** ghi LDAP result code và exception chain ở mức được phép; đừng chỉ ghi thông điệp Java tổng quát.
-4. **Ghép server log:** tìm đúng connection ID, operation ID, timestamp và DN; kiểm tra nguyên nhân cụ thể.
-5. **Đọc trạng thái entry:** xem objectClass, thuộc tính hiện có, parent DN và khả năng hiện diện của giá trị đang Add/Remove.
-6. **Đọc schema:** lấy `subschemaSubentry`, `objectClasses`, `attributeTypes` và theo dõi SUP/MUST/MAY.
-7. **Phân biệt tầng lỗi:** schema, syntax, ACL, naming, TLS/bind hay server policy.
-8. **Tái hiện trên test:** gửi request tối thiểu qua Java hoặc LDIF; không thử sửa schema trên production để chẩn đoán.
-9. **Sửa đúng nơi:** dữ liệu đầu vào, mapping, object class hợp lệ, DN, ACL hoặc schema extension đã được duyệt.
-10. **Kiểm tra lại:** đọc entry sau thao tác, xác minh thuộc tính bắt buộc, kiểm thử nghiệp vụ và ghi kết quả đối chiếu.
-11. **Phòng ngừa:** thêm kiểm tra dữ liệu đầu vào, fixture schema test và cảnh báo log theo result code.
+1. **Isolate:** identify environment, server endpoint, timestamp, operation, and target DN.
+2. **Stay safe:** use an authorized diagnostic account over TLS; redact personal values/secrets in logs.
+3. **Capture error codes:** record the LDAP result code and permitted exception chain; do not record only a generic Java message.
+4. **Correlate server logs:** find matching connection ID, operation ID, timestamp, and DN; inspect the concrete reason.
+5. **Read entry state:** check `objectClass`, existing attributes, parent DN, and presence of values being Added/Removed.
+6. **Read schema:** retrieve `subschemaSubentry`, `objectClasses`, `attributeTypes`, and trace `SUP`/`MUST`/`MAY`.
+7. **Separate error layers:** schema, syntax, ACL, naming, TLS/bind, or server policy.
+8. **Reproduce in test:** send a minimal request via Java or LDIF; do not test schema changes in production to diagnose.
+9. **Fix in the right place:** input data, mapping, valid object classes, DN, ACL, or an approved schema extension.
+10. **Verify again:** read the entry back after the operation, confirm required attributes, run business tests, and record reconciliation results.
+11. **Prevent recurrence:** add input validation, schema test fixtures, and result-code log alerts.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Quan sát | Hướng kiểm tra ưu tiên |
+| Observation | Priority Investigation Direction |
 |---|---|
-| Error 65 sau Add user | `cn`/`sn`, class cha, thuộc tính không cho phép |
-| Error 65 sau Modify | Có xóa MUST không, class/attribute hiện hành, content rules |
-| Error 17 với custom field | Attribute type có được định nghĩa trên server không |
-| Error 21 khi ghi giá trị | Syntax và chuẩn hóa giá trị theo attribute type |
-| Error 69 khi sửa objectClass | Structural object class và chính sách Modify |
-| Error 50 khi Add vào OU | Quyền trên parent DN và identity bind |
-| Error 32 khi Add | Parent DN, base DN và backend đúng chưa |
-| Error 34/64 | Cú pháp DN, RDN, quy tắc naming/DIT |
-| Không thấy request trong log | Đúng endpoint, TLS, bind, logging level và network chưa |
-| Lỗi chỉ ở một LDAP node | Schema/ACL/version/replication hoặc routing khác nhau giữa node |
+| Error 65 after Add user | `cn`/`sn`, parent classes, disallowed attributes |
+| Error 65 after Modify | Was a MUST attribute deleted, current classes/attributes, content rules |
+| Error 17 with custom field | Whether the attribute type is defined on the server |
+| Error 21 when writing a value | Syntax and value normalization per attribute type |
+| Error 69 when editing `objectClass` | Structural object class and Modify policies |
+| Error 50 when Adding to an OU | Permissions on parent DN and bind identity |
+| Error 32 on Add | Whether parent DN, base DN, and backend are right |
+| Error 34/64 | DN syntax, RDN, naming/DIT rules |
+| Request missing from logs | Right endpoint, TLS, bind, logging level, and network |
+| Fails only on one LDAP node | Schema/ACL/version/replication or routing differences across nodes |
 
-## 13. Kiểm thử tích hợp xác minh chẩn đoán
+## 13. Integration Tests to Verify Diagnostics
 
-Mock một `LdapTemplate` để ném `SchemaViolationException` chỉ cho biết code Java xử lý exception ra sao. Nó **không chứng minh** server thực sự kiểm tra schema hoặc báo lỗi đúng quy tắc. Cần dùng LDAP server dành cho integration test với schema validation được bật và entry fixture có cấu trúc thực tế.
+Mocking an `LdapTemplate` to throw `SchemaViolationException` only tests how Java code handles that exception. It **does not prove** the server actually enforces schema or rejects according to the right rule. Use an LDAP server intended for integration testing with schema validation enabled and realistic entry fixtures.
 
-### Bộ ca kiểm thử đề xuất
+### Recommended Test Cases
 
-| Ca kiểm thử | Thiết lập | Kết quả cần xác minh |
+| Test Case | Setup | What to Verify |
 |---|---|---|
-| Entry hợp lệ | `inetOrgPerson` có `cn`, `sn` và attribute syntax hợp lệ | Add thành công, đọc lại entry chính xác |
-| Thiếu MUST | Entry tương tự nhưng bỏ `sn` | Server từ chối; entry không được tạo |
-| Unknown attribute | Add/Modify attribute không được định nghĩa | Server trả lỗi thích hợp, không có ghi một phần |
-| Attribute không thuộc MAY/MUST | Attribute đã định nghĩa nhưng class không cho phép | Server từ chối theo schema |
-| Sai syntax | Gửi giá trị không hợp attribute type của fixture | Server từ chối đúng loại lỗi |
-| Xóa MUST | Remove `sn` khỏi entry `person` đang hợp lệ | Modify bị từ chối, `sn` cũ vẫn có |
-| Structural class không hợp lệ | Thử đổi class theo cấu trúc server cấm | Server từ chối, entry giữ trạng thái hợp lệ |
-| Thiếu quyền | Bind bằng principal không được phép Modify | Phân biệt ACL lỗi với schema lỗi |
-| DN sai | Gửi base/RDN sai hoặc parent không tồn tại | Phân biệt naming/noSuchObject |
-| Nhiều sửa đổi trong **cùng** ModifyRequest | Một phần sửa đúng, một phần vi phạm schema | Toàn bộ request bị từ chối, không áp dụng riêng phần sửa đúng |
+| Valid entry | `inetOrgPerson` with `cn`, `sn`, and valid attribute syntax | Add succeeds, reading entry back matches |
+| Missing MUST | Similar entry omitting `sn` | Server rejects; entry is not created |
+| Unknown attribute | Add/Modify an undefined attribute | Server returns appropriate error, no partial write |
+| Attribute outside MAY/MUST | Defined attribute disallowed by class | Server rejects per schema |
+| Invalid syntax | Send value invalid for fixture's attribute type | Server rejects with right error category |
+| Removing MUST | Remove `sn` from a valid `person` entry | Modify rejected, old `sn` remains |
+| Invalid structural class | Attempt class change prohibited by server | Server rejects, entry stays in valid state |
+| Insufficient rights | Bind with principal not allowed to Modify | Distinguish ACL error from schema error |
+| Invalid DN | Send wrong base/RDN or missing parent | Distinguish naming/`noSuchObject` |
+| Multiple changes in **one** ModifyRequest | One change valid, one violates schema | Entire request rejected, valid part not applied alone |
 
-Các test cần đọc lại trạng thái entry bằng một LDAP connection độc lập để xác minh. Với môi trường test in-memory, **kiểm tra schema validation đã bật**: một số cấu hình mặc định của server test có thể bỏ qua schema, khiến ca âm tính thành công sai.
+Tests should re-read entry state over an independent LDAP connection to verify. With in-memory test environments, **confirm schema validation is enabled**: some default test server configs skip schema checking, causing negative cases to falsely succeed.
 
-### Khung kiểm thử JUnit minh họa
+### Illustrative JUnit Test Skeleton
 
 ```java
-// Phác thảo: DirectoryUserService, directoryProbe và LDAP test server
-// phải được cấu hình cho integration test; không phải code độc lập.
+// Sketch: DirectoryUserService, directoryProbe, and LDAP test server
+// must be configured for integration testing; not standalone code.
 @Test
 void missingSurnameIsRejectedByDirectorySchema() {
     String uid = "schema-test-001";
@@ -627,71 +627,71 @@ void missingSurnameIsRejectedByDirectorySchema() {
         () -> directoryUserService.createUserWithoutSurname(
             uid, "Schema Test"));
 
-    // Kiểm tra bằng một ContextSource/connection độc lập.
+    // Verify using an independent ContextSource/connection.
     assertFalse(directoryProbe.exists(
         "uid=" + uid + ",ou=people,dc=example,dc=org"));
 }
 ```
 
-`assertThrows(RuntimeException.class)` chỉ minh họa hành vi lỗi và còn khá rộng. Trong dự án thực tế, nên kiểm tra **mã LDAP server trả về** hoặc loại exception ánh xạ đã xác nhận của phiên bản đang sử dụng, kết hợp log và assertion trạng thái. Để test không phụ thuộc vào thứ tự lỗi, fixture nên cố tình vi phạm **một ràng buộc duy nhất** tại mỗi ca.
+`assertThrows(RuntimeException.class)` only illustrates failure behavior and is quite broad. In real projects, check the **returned LDAP server code** or the verified mapped exception type for your version, alongside log and state assertions. To keep tests independent of check ordering, fixtures should intentionally violate **a single constraint** per case.
 
-### Kiểm thử log và quan sát
+### Testing Logs and Observability
 
-- Khởi tạo operation ID cho mỗi thao tác.
-- Tạo một lỗi schema chủ đích trên test server.
-- Xác định trong log dòng chứa DN/operation ID đúng với request.
-- Xác nhận mã lỗi, thời điểm và server nhận request.
-- Đánh giá log không chứa password/credential hoặc giá trị nhạy cảm.
-- Tắt mức log tăng cường sau khi test và lưu lại các dữ kiện cần thiết, không giữ bản dump dữ liệu cá nhân.
+- Generate an operation ID for each operation.
+- Trigger a deliberate schema error on the test server.
+- Locate log lines matching the request's DN/operation ID.
+- Confirm error code, timestamp, and handling server.
+- Audit logs to verify no passwords/credentials or sensitive values appear.
+- Disable elevated log levels after testing and retain necessary findings without keeping personal data dumps.
 
-## 14. Tối ưu cách thiết kế để ít lỗi schema
+## 14. Design Practices to Reduce Schema Errors
 
-### 14.1. Kiểm tra dữ liệu trước khi gửi LDAP
+### 14.1. Validate Data Before Sending to LDAP
 
-Khi chuẩn bị entry `inetOrgPerson`:
+When preparing an `inetOrgPerson` entry:
 
-- Bảo đảm những thuộc tính MUST phù hợp với class đã chọn có giá trị hợp lệ.
-- Không gửi trường thuộc tính tùy biến nếu schema hiện tại chưa hỗ trợ.
-- Phân biệt thuộc tính đơn trị và đa trị; tránh đưa nhiều giá trị vào thuộc tính `SINGLE-VALUE`.
-- Kiểm tra giá trị có phù hợp cú pháp, độ dài và policy riêng không.
-- Dựng DN bằng API tạo DN có escape đúng; không nối chuỗi đầu vào trực tiếp.
+- Ensure MUST attributes corresponding to the selected classes have valid values.
+- Do not send custom attribute fields if the current schema does not support them yet.
+- Distinguish single-valued from multi-valued attributes; avoid passing multiple values to a `SINGLE-VALUE` attribute.
+- Check values against syntax, length, and local policies.
+- Build DNs with a properly escaping DN API; do not concatenate raw input strings directly.
 
-Kiểm tra ở tầng application giúp trả thông báo dễ hiểu, nhưng **không thay thế validation phía server**, vì schema và ACL có thể thay đổi hoặc khác nhau giữa các endpoint.
+Application-layer validation helps return clear messages, but **does not replace server-side validation**, because schemas and ACLs can change or vary across endpoints.
 
-### 14.2. Kiểm soát thay đổi schema
+### 14.2. Govern Schema Changes
 
-Thêm custom attribute type hoặc auxiliary object class là thay đổi thuộc **hạ tầng directory**. Nên có quy trình:
+Adding a custom attribute type or auxiliary object class is a change to **directory infrastructure**. Follow a process:
 
-1. Xác định tên/OID và ý nghĩa nghiệp vụ không trùng định nghĩa đã có.
-2. Đánh giá syntax, matching rule, MUST/MAY và quan hệ SUP.
-3. Triển khai schema theo hướng dẫn nhà cung cấp lên các server liên quan.
-4. Kiểm thử tương thích ứng dụng hiện có, migration và replication.
-5. Có kế hoạch rollback schema/migration theo khả năng sản phẩm; không giả định mọi schema change đều dễ đảo ngược.
+1. Define a non-conflicting name/OID and business meaning.
+2. Review syntax, matching rules, MUST/MAY, and SUP relationships.
+3. Deploy schema per vendor guidelines across relevant servers.
+4. Test compatibility with existing apps, migrations, and replication.
+5. Have a schema/migration rollback plan matching product capabilities; do not assume every schema change is easily reversible.
 
-Không nên thay đổi object class của entry production chỉ để né một ngoại lệ từ Java. Chọn schema đúng từ mô hình dữ liệu và kiểm chứng trên test trước khi triển khai.
+Do not alter a production entry's object classes just to dodge a Java exception. Choose the right schema from the data model and verify in test before deploying.
 
-### 14.3. Nhất quán giữa nhiều server
+### 14.3. Consistency Across Multiple Servers
 
-Nếu lỗi “schema violation” chỉ xảy ra khi failover, có thể **server A và B đang có schema/version/ACL khác nhau**, hoặc request bị định tuyến vào naming context khác. Một replication data stream không nhất thiết tự đồng bộ mọi thiết lập schema hay policy tùy sản phẩm. Cần xem log ở server thực sự xử lý request và so sánh capability/configuration của các node.
+If a "schema violation" error happens only during failover, **server A and B may have differing schemas/versions/ACLs**, or requests may route into a different naming context. A data replication stream does not necessarily synchronize all schema or policy settings automatically depending on the product. Inspect logs on the server that actually processed the request and compare node capabilities/configurations.
 
-Một thay đổi thành công trên A không chứng minh B đã nhận cùng schema hoặc đã sao chép entry. Không được dùng một lần Search ở replica làm bằng chứng duy nhất cho thao tác Add vừa thực hiện trên writer.
+A successful write on A does not prove B has received the same schema or replicated the entry yet. Never use a single Search on a replica as sole proof of an Add just executed on a writer.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao `inetOrgPerson` vẫn cần `sn` dù bản định nghĩa class trực tiếp có thể không nhắc lại nó trong `MUST`?
-2. Khác biệt giữa “attribute type chưa tồn tại” và “attribute type có nhưng object class không cho phép” là gì?
-3. Nếu nhận mã 65 sau `modifyAttributes`, cần kiểm tra `ModificationItem` nào có khả năng làm mất thuộc tính MUST?
-4. Tại sao response phía client không thay thế được server log khi cần biết lý do từ chối cụ thể?
-5. Nếu log chỉ có `conn=10 op=3`, vì sao chưa đủ để ghép duy nhất với một request trong cụm nhiều server?
-6. Một tài khoản admin test thực hiện Add thành công nhưng application bind account bị từ chối với mã 50 cho biết điều gì?
-7. Nếu một test `inetOrgPerson` thiếu `sn` vẫn Add thành công, cần xác minh gì về server test trước khi sửa tài liệu schema?
-8. Vì sao `LdapClient` hay ODM không thể tự giải quyết lỗi `undefinedAttributeType` khi server chưa khai báo field?
-9. Trước khi tăng mức logging trên production, cần xem xét những rủi ro gì về dữ liệu, quyền và hiệu năng?
-10. Làm thế nào để kiểm chứng sau lỗi một yêu cầu Modify gồm nhiều thay đổi vẫn giữ tính nguyên tử ở cấp entry?
+1. Why does `inetOrgPerson` still require `sn` even though its direct class definition may not repeat it in `MUST`?
+2. What is the difference between "attribute type does not exist" and "attribute type exists but object class does not permit it"?
+3. If receiving code 65 after `modifyAttributes`, which `ModificationItem` could potentially remove a MUST attribute?
+4. Why cannot client-side responses replace server logs when needing the exact rejection reason?
+5. If a log only shows `conn=10 op=3`, why is that insufficient to uniquely match a request in a multi-server cluster?
+6. What does it indicate when an admin test account succeeds at Adding while the application bind account is rejected with code 50?
+7. If an `inetOrgPerson` test missing `sn` still Adds successfully, what must be verified about the test server before updating schema documentation?
+8. Why cannot `LdapClient` or ODM automatically resolve an `undefinedAttributeType` error when the server has not declared the field?
+9. Before increasing logging verbosity in production, what risks regarding data, permissions, and performance must be evaluated?
+10. After a failure, how can you verify that a Modify request containing multiple changes preserved atomicity at the entry level?
 
-## 16. Bài tập thực hành: tìm nguyên nhân từ log
+## 16. Hands-On Exercise: Finding Root Cause from Logs
 
-Giả sử một service onboarding dùng Spring LDAP gửi lệnh Add:
+Suppose an onboarding service using Spring LDAP sends an Add command:
 
 ```ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -704,7 +704,7 @@ cn: An Nguyen
 mail: an@example.org
 ```
 
-Application nhận một lỗi được bọc thành runtime exception. Ở server thử nghiệm có log:
+The application receives an error wrapped as a runtime exception. On the test server, the logs show:
 
 ```text
 server=ldap-test-1 conn=801 op=33 ADD
@@ -713,29 +713,29 @@ server=ldap-test-1 conn=801 op=33 RESULT err=65
   detail="object class person requires attribute sn"
 ```
 
-Thực hiện:
+Carry out:
 
-1. Xác định **mã lỗi**, object class liên quan và thuộc tính MUST bị thiếu.
-2. Đọc subschema của server để xác minh quan hệ `inetOrgPerson → organizationalPerson → person`.
-3. Sửa LDIF bằng cách thêm `sn: Nguyen`; chạy lại với DN test được chuẩn bị sạch.
-4. Thử thêm thuộc tính tùy biến chưa có trong `attributeTypes`; quan sát result code và so sánh với mã 65.
-5. Dùng `LdapTemplate` viết ca Modify trên một entry hợp lệ gồm hai `ModificationItem`, một sửa đổi sai schema; kiểm chứng không có thay đổi một phần.
-6. Đổi bind principal sang tài khoản chỉ được đọc, thử Modify và ghi lại mã lỗi quyền truy cập; giải thích vì sao không được chẩn đoán thành lỗi object class.
-7. Ghép log ứng dụng và server theo timestamp, connection/operation ID và endpoint; báo cáo kết quả **không** chứa mật khẩu, credential hay dữ liệu không cần thiết.
+1. Identify the **error code**, involved object class, and missing MUST attribute.
+2. Read the server's subschema to verify the `inetOrgPerson → organizationalPerson → person` chain.
+3. Fix the LDIF by adding `sn: Nguyen`; re-run with a cleanly prepared test DN.
+4. Try adding a custom attribute not yet in `attributeTypes`; observe the result code and compare with code 65.
+5. Using `LdapTemplate`, write a Modify case on a valid entry with two `ModificationItem`s where one change violates schema; verify no partial changes occur.
+6. Switch the bind principal to a read-only account, attempt Modify, and record the access-rights error code; explain why it must not be misdiagnosed as an object class error.
+7. Correlate application and server logs by timestamp, connection/operation ID, and endpoint; report results **without** passwords, credentials, or unnecessary data.
 
-Báo cáo nên có bảng **triệu chứng → LDAP result code → bằng chứng schema/log → nguyên nhân → thay đổi đã thực hiện → kết quả đọc lại**, và chỉ đánh dấu hoàn thành khi test xác nhận entry hợp lệ sau sửa.
+Your report should include a table of **symptom → LDAP result code → schema/log evidence → root cause → change made → read-back result**, and only mark complete once tests confirm the entry is valid after the fix.
 
-## 17. Ghi nhớ
+## 17. Takeaways
 
-Phân tích lỗi schema trong Spring LDAP phải xuất phát từ **trạng thái và luật của directory**, không chỉ từ tên exception Java. Đọc `objectClass` của entry, lần theo `SUP` để xác định `MUST/MAY` hiệu lực, kiểm tra `attributeTypes`/syntax và đối chiếu **LDAP result code cùng server log đúng request**. Phân biệt lỗi schema với lỗi DN, ACL, TLS và chính sách directory trước khi thay đổi mã.
+Analyzing schema errors in Spring LDAP must start from the **state and rules of the directory**, not just Java exception names. Inspect the entry's `objectClass`, follow `SUP` to determine effective `MUST/MAY`, verify `attributeTypes`/syntax, and correlate **LDAP result codes with the matching request's server logs**. Distinguish schema errors from DN, ACL, TLS, and directory policy errors before modifying code.
 
-Một lỗi được sửa đúng khi có **bằng chứng từ server**, thay đổi tối thiểu tương ứng với nguyên nhân và bài kiểm thử đọc lại dữ liệu thành công. Giữ các bước chẩn đoán trên môi trường thử nghiệm khi có thể, bảo vệ thông tin nhạy cảm và kiểm soát mọi thay đổi schema hoặc log trên hệ thống thực tế.
+A bug is fixed properly when backed by **server evidence**, a minimal change matching the root cause, and a successful read-back verification test. Keep diagnostic steps in test environments whenever possible, protect sensitive data, and control any schema or logging changes on live systems.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, object class, attribute type, schema, subschema và mô hình thông tin.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Add, Modify, Search và LDAP result codes.
-- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): cú pháp và matching rule của attribute.
-- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): `inetOrgPerson` và các thuộc tính liên quan.
-- [Spring LDAP — Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, LDAP client, ODM và xử lý exception.
-- Tài liệu vận hành **đúng phiên bản directory server** đang dùng (OpenLDAP, 389 Directory Server, Active Directory hoặc sản phẩm tương ứng): cách đọc schema, ACL, access/error log và mức logging hỗ trợ.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, object classes, attribute types, schema, subschema, and information models.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Add, Modify, Search, and LDAP result codes.
+- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): attribute syntaxes and matching rules.
+- [RFC 2798 — Definition of the inetOrgPerson LDAP Object Class](https://www.rfc-editor.org/rfc/rfc2798): `inetOrgPerson` and related attributes.
+- [Spring LDAP — Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, LDAP client, ODM, and exception handling.
+- Operational documentation for the **exact directory server version** in use (OpenLDAP, 389 Directory Server, Active Directory, or corresponding product): reading schema, ACLs, access/error logs, and supported logging levels.

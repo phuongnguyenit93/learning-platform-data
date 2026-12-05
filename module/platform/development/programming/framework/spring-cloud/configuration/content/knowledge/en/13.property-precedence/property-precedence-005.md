@@ -1,23 +1,23 @@
-# Tác động của server.overrides lên giá trị client nhận được
+# Impact of server.overrides on Values Received by Clients
 
-Spring Cloud Config Server có thể bổ sung một nhóm thuộc tính dùng chung cho mọi Config Client thông qua **spring.cloud.config.server.overrides**. Đây là cơ chế để người vận hành đặt các giá trị do nền tảng quản lý, chẳng hạn một mã môi trường, thông tin liên hệ vận hành hoặc một số thiết lập mặc định cần nhất quán giữa các ứng dụng.
+Spring Cloud Config Server can inject a shared group of properties for every Config Client via **spring.cloud.config.server.overrides**. This mechanism lets operators set platform-managed values, such as an environment code, operational contact information, or defaults that must remain consistent across applications.
 
-Các thuộc tính này được gửi cùng cấu hình của từng client và có độ ưu tiên cao theo mặc định. Vì vậy, nếu repository của ứng dụng hoặc file cấu hình local khai báo cùng một khóa, client thường nhận giá trị từ **server.overrides**. Có thể thay đổi cách ưu tiên để các ứng dụng được phép cung cấp giá trị riêng trong một số trường hợp.
+These properties are delivered alongside each client's configuration and have high precedence by default. Therefore, if an application's repository or local configuration file declares the same key, the client typically receives the value from **server.overrides**. You can adjust the precedence behavior so applications are allowed to provide their own values in certain cases.
 
-Bài học này tập trung vào tác động thực tế của **server.overrides**: giá trị nào được gửi đến client, khi nào nó thắng cấu hình khác, cách cho phép client thay thế giá trị, và giới hạn của cơ chế này.
+This lesson focuses on the practical impact of **server.overrides**: which values are sent to clients, when they beat other configurations, how to allow clients to replace values, and the limitations of this mechanism.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Khai báo bản đồ thuộc tính **spring.cloud.config.server.overrides** trên Config Server.
-- Giải thích vì sao cùng một giá trị override xuất hiện ở nhiều Config Client.
-- Dự đoán giá trị client nhận được khi khóa bị khai báo ở nhiều nguồn.
-- Dùng placeholder để tạo giá trị mặc định có thể tùy biến theo từng ứng dụng.
-- Phân biệt server overrides với các cờ điều khiển thứ tự ưu tiên của remote property sources.
-- Kiểm tra kết quả qua Config Server và Config Client, đồng thời tránh dùng overrides như một cơ chế bảo mật bắt buộc.
+- Declare the **spring.cloud.config.server.overrides** property map on Config Server.
+- Explain why the same override value appears across multiple Config Clients.
+- Predict the value a client receives when a key is declared across multiple sources.
+- Use placeholders to create default values customizable per application.
+- Distinguish server overrides from the flags controlling precedence of remote property sources.
+- Verify results on both Config Server and Config Client while avoiding treating overrides as an enforced security mechanism.
 
-## 1. server.overrides được khai báo ở đâu?
+## 1. Where Is server.overrides Declared?
 
-**server.overrides** là một tính năng của Config Server. Người vận hành khai báo một map gồm các cặp tên thuộc tính và giá trị trong cấu hình của chính Config Server:
+**server.overrides** is a Config Server feature. Operators declare a map of property name-value pairs in Config Server's own configuration:
 
 ~~~yaml
 spring:
@@ -31,7 +31,7 @@ spring:
           logging.level.root: INFO
 ~~~
 
-Khi Config Server trả cấu hình cho một ứng dụng bất kỳ, các thuộc tính trên được đưa vào Environment mà client nhận được. Ví dụ, cả **order-service**, **inventory-service** và **payment-service** đều nhận:
+When Config Server returns configuration for any application, those properties are included in the `Environment` the client receives. For example, **order-service**, **inventory-service**, and **payment-service** all receive:
 
 ~~~properties
 platform.company-code=ACME
@@ -40,20 +40,20 @@ feature.audit.enabled=true
 logging.level.root=INFO
 ~~~
 
-Tên application, profile hoặc label mà client yêu cầu không làm thay đổi phạm vi chung của map này. Nếu ba ứng dụng cùng kết nối đến một Config Server có cấu hình overrides như trên, chúng đều nhận các thuộc tính đó.
+The application name, profile, or label requested by the client does not alter the global scope of this map. If all three applications connect to a Config Server configured with the overrides above, they all receive those properties.
 
-Cần phân biệt hai nơi cấu hình:
+Distinguish two places of configuration:
 
-- **spring.cloud.config.server.overrides:** khai báo tại Config Server, áp dụng chung cho các Config Client mà server phục vụ.
-- **application.yml**, **order-service-prod.yml** hoặc file tương tự trong repository cấu hình: cung cấp giá trị dùng chung, theo ứng dụng hoặc theo profile từ nguồn cấu hình mà Config Server đọc.
+- **spring.cloud.config.server.overrides:** declared on Config Server, applied across all Config Clients served by that server.
+- **application.yml**, **order-service-prod.yml**, or similar files in the configuration repository: provide shared, application-specific, or profile-specific values from the configuration source that Config Server reads.
 
-Overrides là một cơ chế tập trung ở tầng server. Không cần sao chép cùng một thuộc tính vào từng file ứng dụng trong Git để mọi client nhận nó.
+Overrides are a centralized server-layer mechanism. You do not need to copy the same property into every application file in Git for all clients to receive it.
 
-## 2. Giá trị server.overrides ảnh hưởng đến client như thế nào?
+## 2. How Do server.overrides Values Affect Clients?
 
-Theo mặc định, các thuộc tính trong **server.overrides** được đặt ở vị trí ưu tiên cao đối với Config Client. Các cơ chế Spring Boot thông thường như file cấu hình local không thể vô tình ghi đè chúng.
+By default, properties in **server.overrides** are placed at a high-precedence position for Config Clients. Standard Spring Boot mechanisms such as local configuration files cannot accidentally override them.
 
-Giả sử Config Server có:
+Suppose Config Server has:
 
 ~~~yaml
 spring:
@@ -65,7 +65,7 @@ spring:
           platform.banner: "Managed by platform"
 ~~~
 
-Repository cấu hình của **order-service** có:
+The configuration repository for **order-service** has:
 
 ~~~yaml
 platform:
@@ -74,7 +74,7 @@ platform:
   timeout: 2s
 ~~~
 
-Và file **application.yml** tại client có:
+And the client's **application.yml** file has:
 
 ~~~yaml
 platform:
@@ -83,50 +83,50 @@ platform:
   timeout: 5s
 ~~~
 
-Với chính sách ưu tiên mặc định, client nhận kết quả:
+With the default precedence policy, the client receives:
 
-| Thuộc tính | Giá trị client nhận | Nguồn thắng |
+| Property | Value Received by Client | Winning Source |
 |---|---|---|
 | **platform.region** | **ap-southeast** | Config Server overrides |
 | **platform.banner** | **Managed by platform** | Config Server overrides |
-| **platform.timeout** | **2s** | Repository riêng của order-service |
+| **platform.timeout** | **2s** | order-service's own repository |
 
-Hai khóa có trong map overrides sẽ nhận giá trị do Config Server cung cấp. Khóa không có trong map tiếp tục được phân giải theo thứ tự ưu tiên bình thường giữa remote property sources và các nguồn local.
+The two keys present in the overrides map receive the values supplied by Config Server. Keys not present in the map continue to be resolved according to the normal precedence order between remote property sources and local sources.
 
-Điều này hữu ích khi tổ chức cần một số giá trị nhất quán giữa nhiều dịch vụ. Tuy nhiên, hãy chỉ đưa vào map các thuộc tính thực sự có phạm vi chung. Nếu đưa cả endpoint, timeout hoặc feature flag riêng của từng dịch vụ vào overrides, giá trị chung có thể che mất cấu hình được thiết kế riêng cho ứng dụng đó.
+This is helpful when an organization needs certain values to remain consistent across many services. However, only include properties in the map that genuinely have global scope. Placing service-specific endpoints, timeouts, or feature flags into overrides can mask configuration specifically designed for an individual application.
 
-## 3. Luồng phân phối giá trị override
+## 3. Delivery Flow of Override Values
 
-Có thể hình dung luồng xử lý như sau:
+You can visualize the processing flow as follows:
 
 ~~~mermaid
 flowchart TD
-    A["Cấu hình Config Server"] --> B["spring.cloud.config.server.overrides"]
-    R["Git / backend cấu hình"] --> C["Remote property sources"]
-    B --> D["Config Server tạo Environment"]
+    A["Config Server configuration"] --> B["spring.cloud.config.server.overrides"]
+    R["Git / configuration backend"] --> C["Remote property sources"]
+    B --> D["Config Server builds Environment"]
     C --> D
-    D --> E["Config Client nhận Environment"]
-    E --> F["Spring Environment hợp nhất property sources"]
+    D --> E["Config Client receives Environment"]
+    E --> F["Spring Environment merges property sources"]
     F --> G["@Value / @ConfigurationProperties / Environment"]
-    G --> H["Mã ứng dụng sử dụng giá trị"]
+    G --> H["Application code uses the value"]
 ~~~
 
-Config Server gửi thuộc tính override cùng Environment trả về. Client nhận các property sources và Spring phân giải giá trị theo thứ tự ưu tiên. Khi mã ứng dụng đọc một khóa bằng **Environment**, **@Value** hoặc **@ConfigurationProperties**, nó nhận giá trị đã thắng sau quá trình phân giải.
+Config Server sends override properties along with the returned `Environment`. The client receives the property sources and Spring resolves values according to precedence order. When application code reads a key via **Environment**, **@Value**, or **@ConfigurationProperties**, it receives the winning value after resolution.
 
-Có hai bước cần kiểm tra riêng:
+There are two separate steps to verify:
 
-1. Config Server có đưa khóa và giá trị override vào response hay không.
-2. Config Client có phân giải khóa thành giá trị mong đợi hay không.
+1. Whether Config Server included the override key and value in its response.
+2. Whether the Config Client resolved the key to the expected value.
 
-Nếu response từ Config Server đã chứa giá trị đúng nhưng ứng dụng vẫn hoạt động với giá trị khác, hãy kiểm tra Environment phía client và cách mã ứng dụng đọc hoặc sử dụng thuộc tính.
+If the response from Config Server already contains the right value but the application behaves with a different value, inspect the client-side `Environment` and how application code reads or consumes the property.
 
-## 4. Cho phép giá trị môi trường ghi đè server.overrides
+## 4. Allowing Environment Values to Override server.overrides
 
-Trong một số trường hợp, tổ chức muốn **server.overrides** đóng vai trò giá trị mặc định chung, còn từng môi trường triển khai được phép thay thế bằng biến môi trường hoặc system property.
+In some cases, an organization wants **server.overrides** to act as a shared default while allowing each deployment environment to replace values via environment variables or system properties.
 
-Tài liệu Spring Cloud Config cho phép thay đổi ưu tiên của các overrides bằng cách đặt **spring.cloud.config.overrideNone=true** trong remote repository. Mặc định thuộc tính này là **false**. Khi được áp dụng, các overrides có hành vi gần với giá trị mặc định hơn, cho phép ứng dụng cung cấp giá trị qua environment variables hoặc system properties.
+Spring Cloud Config documentation allows changing override precedence by setting **spring.cloud.config.overrideNone=true** in the remote repository. By default, this property is **false**. When applied, overrides behave more like default values, allowing applications to supply values through environment variables or system properties.
 
-Ví dụ trong repository cấu hình từ xa, chẳng hạn **application.yml**:
+For example, in the remote configuration repository, such as **application.yml**:
 
 ~~~yaml
 spring:
@@ -135,7 +135,7 @@ spring:
       override-none: true
 ~~~
 
-Config Server vẫn khai báo giá trị chung:
+Config Server still declares the shared value:
 
 ~~~yaml
 spring:
@@ -146,27 +146,27 @@ spring:
           platform.region: "default-region"
 ~~~
 
-Môi trường production có thể cấp biến:
+The production environment can supply the variable:
 
 ~~~text
 PLATFORM_REGION=ap-southeast
 ~~~
 
-Hoặc dùng JVM system property:
+Or use a JVM system property:
 
 ~~~bash
 java -Dplatform.region=ap-southeast -jar order-service.jar
 ~~~
 
-Khi cơ chế ưu tiên tương ứng có hiệu lực, client có thể nhận **ap-southeast** thay cho giá trị mặc định **default-region**.
+When the corresponding precedence mechanism is in effect, the client can receive **ap-southeast** instead of the default **default-region**.
 
-Cần nhớ rằng **spring.cloud.config.override-none** là một thiết lập được lấy từ remote repository, không phải một cờ có thể đặt tùy ý ở local để tự cấp quyền ghi đè. Hãy xác minh hành vi theo phiên bản Spring Cloud và cách client nạp cấu hình đang dùng, đặc biệt khi ứng dụng sử dụng Config Data import thay vì config-first bootstrap cũ.
+Remember that **spring.cloud.config.override-none** is a setting retrieved from the remote repository, not a flag you can set locally at will to grant override permission. Verify behavior against the Spring Cloud version and configuration loading mode in use, especially when the application uses Config Data import instead of legacy config-first bootstrap.
 
-## 5. Placeholder giúp tạo giá trị chung nhưng vẫn tùy biến
+## 5. Placeholders Create Shared Yet Customizable Values
 
-Không phải lúc nào tổ chức cũng muốn một giá trị cứng áp dụng cho tất cả ứng dụng. Có thể dùng placeholder để server cung cấp giá trị mặc định, trong khi client có quyền đưa vào giá trị riêng.
+An organization does not always want a hardcoded value applied to every application. You can use placeholders so the server supplies a default value while giving each client the ability to supply its own value.
 
-Ví dụ Config Server khai báo:
+For example, Config Server declares:
 
 ~~~yaml
 spring:
@@ -177,39 +177,39 @@ spring:
           platform.welcome-message: '\${app.welcome-message:Welcome from platform}'
 ~~~
 
-Dấu gạch chéo ngược trước placeholder của Spring giữ biểu thức để nó được phân giải ở phía client, thay vì bị xử lý ngay tại Config Server.
+The backslash before the Spring placeholder preserves the expression so it is resolved on the client side rather than evaluated prematurely on Config Server.
 
-Ứng dụng **order-service** có thể khai báo trong cấu hình riêng:
+The **order-service** application can declare in its own configuration:
 
 ~~~yaml
 app:
   welcome-message: "Welcome to order service"
 ~~~
 
-Khi client phân giải **platform.welcome-message**, placeholder đọc **app.welcome-message** từ Environment của client. Nếu ứng dụng không khai báo khóa đó, giá trị mặc định **Welcome from platform** được sử dụng.
+When the client resolves **platform.welcome-message**, the placeholder reads **app.welcome-message** from the client's `Environment`. If an application does not declare that key, the default **Welcome from platform** is used.
 
-| Client | app.welcome-message | platform.welcome-message sau phân giải |
+| Client | app.welcome-message | Resolved platform.welcome-message |
 |---|---|---|
 | order-service | Welcome to order service | Welcome to order service |
 | inventory-service | Welcome to inventory service | Welcome to inventory service |
-| payment-service | Không khai báo | Welcome from platform |
+| payment-service | Not declared | Welcome from platform |
 
-Đây là cách hữu ích để định nghĩa một hợp đồng cấu hình chung nhưng vẫn cho phép mỗi ứng dụng cung cấp dữ liệu riêng.
+This is a useful way to define a shared configuration contract while still letting each application supply its own data.
 
-Với YAML, có thể dùng scalar dạng single-quoted như ví dụ để giữ nguyên dấu gạch chéo ngược. Nếu khai báo overrides trong file properties, cần escape dấu gạch chéo ngược theo cú pháp properties để placeholder không bị xử lý sớm.
+In YAML, you can use a single-quoted scalar as in the example to preserve the backslash. If declaring overrides in a properties file, escape the backslash according to properties syntax so the placeholder is not resolved prematurely.
 
-## 6. Phân biệt server.overrides với allowOverride và các cờ precedence
+## 6. Distinguishing server.overrides from allowOverride and Precedence Flags
 
-Các thuộc tính có tên gần giống nhau nhưng giải quyết các vấn đề khác nhau. Cần tránh coi chúng là một công tắc duy nhất.
+These properties have similar names but solve different problems. Avoid treating them as a single switch.
 
-| Thuộc tính | Nơi khai báo | Vai trò |
+| Property | Where Declared | Role |
 |---|---|---|
-| **spring.cloud.config.server.overrides** | Cấu hình của Config Server | Tạo các giá trị chung gửi đến mọi Config Client |
-| **spring.cloud.config.override-none** | Remote repository | Điều chỉnh overrides theo hướng giống giá trị mặc định, cho phép các nguồn như environment variables hoặc system properties cung cấp giá trị riêng theo tài liệu Config Server |
-| **spring.cloud.config.allow-override** | Remote property source | Cấp quyền cho client ghi đè remote properties trong cơ chế config-first bootstrap |
-| **spring.cloud.config.override-system-properties** | Remote property source | Điều chỉnh việc system properties, environment variables và command-line arguments có thể đứng trước remote properties hay không |
+| **spring.cloud.config.server.overrides** | Config Server configuration | Creates shared values sent to all Config Clients |
+| **spring.cloud.config.override-none** | Remote repository | Adjusts overrides to act like defaults, allowing sources such as environment variables or system properties to supply their own values per Config Server docs |
+| **spring.cloud.config.allow-override** | Remote property source | Grants permission for clients to override remote properties in config-first bootstrap |
+| **spring.cloud.config.override-system-properties** | Remote property source | Controls whether system properties, environment variables, and command-line arguments can take precedence over remote properties |
 
-Trong cơ chế config-first bootstrap, remote property source mặc định có ưu tiên cao hơn local property sources. Nếu muốn ứng dụng ghi đè remote properties, remote property source phải cấp quyền bằng:
+In config-first bootstrap, remote property sources have higher precedence than local property sources by default. If you want the application to override remote properties, the remote property source must grant permission with:
 
 ~~~yaml
 spring:
@@ -218,131 +218,130 @@ spring:
       allow-override: true
 ~~~
 
-Khi **allow-override=true**, hai cờ sau quyết định vị trí tương đối của remote properties:
+When **allow-override=true**, the following two flags determine the relative position of remote properties:
 
-| Cấu hình | Kết quả trong config-first bootstrap |
+| Configuration | Outcome in config-first bootstrap |
 |---|---|
-| **override-none=true** | Remote properties có ưu tiên thấp nhất; các nguồn local, bao gồm file cấu hình, environment variables, system properties và command line, có thể ghi đè |
-| **override-none=false**, **override-system-properties=true** | System properties, environment variables và command line có thể ghi đè; local config files không ghi đè remote properties |
-| **override-none=false**, **override-system-properties=false** | System properties, environment variables và command line vẫn có thể ghi đè; local config files không ghi đè remote properties |
+| **override-none=true** | Remote properties have the lowest precedence; local sources, including config files, environment variables, system properties, and command line, can override them |
+| **override-none=false**, **override-system-properties=true** | System properties, environment variables, and command line can override; local config files do not override remote properties |
+| **override-none=false**, **override-system-properties=false** | System properties, environment variables, and command line can still override; local config files do not override remote properties |
 
-Các cờ **allow-override**, **override-none** và **override-system-properties** phải được đặt trong remote property source để điều khiển precedence theo cơ chế bootstrap. Đặt **allow-override** trong file local không cấp quyền ghi đè remote property source.
+The flags **allow-override**, **override-none**, and **override-system-properties** must be placed in the remote property source to control bootstrap precedence. Placing **allow-override** in a local file does not grant permission to override the remote property source.
 
-Đây là quy tắc của cơ chế config-first bootstrap được Spring Cloud mô tả. Với ứng dụng sử dụng Config Data import hiện đại, hãy kiểm tra tài liệu đúng phiên bản và thử nghiệm property source thực tế thay vì áp dụng nguyên xi mọi giả định của bootstrap cũ.
+These are the rules for config-first bootstrap as documented by Spring Cloud. For applications using modern Config Data import, check the documentation for your exact version and test actual property sources rather than applying all legacy bootstrap assumptions verbatim.
 
-## 7. server.overrides không phải cơ chế cưỡng chế bảo mật
+## 7. server.overrides Is Not a Security Enforcement Mechanism
 
-Tên gọi **overrides** có thể khiến người vận hành nghĩ rằng ứng dụng bắt buộc phải tuân theo giá trị do server đặt. Thực tế, Spring Cloud Config phân phối dữ liệu cấu hình; nó không thể buộc mã ứng dụng phải sử dụng dữ liệu đó.
+The name **overrides** may lead operators to assume applications are forced to obey values set by the server. In reality, Spring Cloud Config distributes configuration data; it cannot force application code to consume that data.
 
-Một Config Client có thể:
+A Config Client can:
 
-- Đọc khóa bằng Spring Environment và sử dụng giá trị đã phân giải.
-- Không đọc khóa đó và dùng một giá trị hard-code.
-- Tự ghi đè hoặc chuyển đổi giá trị trong logic ứng dụng.
-- Sử dụng một nguồn cấu hình riêng nằm ngoài Spring Environment.
+- Read the key via Spring `Environment` and use the resolved value.
+- Ignore that key and use a hardcoded value.
+- Override or transform the value in application logic.
+- Use a separate configuration source outside Spring `Environment`.
 
-Vì vậy, tài liệu chính thức lưu ý rằng overrides không thể được thực thi tuyệt đối. Chúng cung cấp hành vi mặc định hữu ích cho các Spring Cloud Config Client tuân theo cơ chế cấu hình chuẩn.
+Accordingly, the official documentation notes that overrides cannot be strictly enforced. They provide helpful default behavior for Spring Cloud Config Clients that follow standard configuration mechanisms.
 
-Không dùng **server.overrides** làm ranh giới bảo mật duy nhất cho các chính sách như xác thực bắt buộc, quyền truy cập dữ liệu, mã hóa hoặc giới hạn giao dịch. Những chính sách này cần được kiểm tra và cưỡng chế ở tầng ứng dụng, Spring Security, gateway hoặc hệ thống hạ tầng có trách nhiệm tương ứng.
+Do not use **server.overrides** as the sole security boundary for policies such as mandatory authentication, data access permissions, encryption, or transaction limits. Those policies must be verified and enforced at the application layer, Spring Security, gateway, or corresponding infrastructure layer.
 
-Cũng không nên dùng map overrides để phát tán mật khẩu, private key hoặc token. Vì map áp dụng cho mọi client, một giá trị bí mật có thể được phân phối rộng hơn phạm vi cần thiết. Hãy dùng secret manager và cơ chế cấp secret theo danh tính ứng dụng.
+Likewise, do not use the overrides map to distribute passwords, private keys, or tokens. Because the map applies to every client, a secret could be distributed more broadly than intended. Use a secret manager and identity-scoped secret injection mechanisms.
 
-## 8. Chọn thuộc tính nào để đưa vào overrides?
+## 8. Which Properties Belong in overrides?
 
-Một thuộc tính phù hợp với **server.overrides** thường có các đặc điểm:
+A property well suited for **server.overrides** typically has these characteristics:
 
-- Có ý nghĩa với hầu hết hoặc tất cả Config Client do Config Server phục vụ.
-- Có một owner ở cấp nền tảng hoặc vận hành.
-- Không phụ thuộc sâu vào nghiệp vụ riêng của một ứng dụng.
-- Không chứa secret hoặc dữ liệu cần giới hạn theo danh tính.
-- Có quy trình review và thông báo khi giá trị thay đổi.
+- Meaningful to most or all Config Clients served by the Config Server.
+- Has a platform-level or operations owner.
+- Not deeply tied to the business logic of a single application.
+- Contains no secrets or data requiring identity-based restriction.
+- Has a review and notification process when values change.
 
-Ví dụ có thể cân nhắc:
+Examples to consider:
 
-| Thuộc tính | Mức độ phù hợp | Lý do |
+| Property | Suitability | Reason |
 |---|---|---|
-| **platform.support-channel** | Phù hợp | Thông tin liên hệ vận hành dùng chung |
-| **platform.organization-code** | Phù hợp nếu toàn bộ client cùng tổ chức | Giá trị định danh chung |
-| **logging.pattern.correlation** | Có thể phù hợp | Chuẩn log tương quan nếu mọi ứng dụng hỗ trợ |
-| **order.payment.timeout** | Không phù hợp cho toàn bộ client | Chỉ thuộc miền order/payment |
-| **spring.datasource.password** | Không phù hợp | Secret phải được cấp theo ứng dụng |
-| **security.authentication.required** | Không nên chỉ dựa vào override | Chính sách bắt buộc phải được cưỡng chế ở tầng bảo mật |
+| **platform.support-channel** | Suitable | Shared operational contact info |
+| **platform.organization-code** | Suitable if all clients belong to the same organization | Shared identifier value |
+| **logging.pattern.correlation** | Potentially suitable | Standardized correlation logging if all apps support it |
+| **order.payment.timeout** | Not suitable for all clients | Belongs only to the order/payment domain |
+| **spring.datasource.password** | Not suitable | Secrets must be provisioned per application |
+| **security.authentication.required** | Should not rely solely on override | Mandatory policies must be enforced at the security layer |
 
-Nếu chỉ một số ứng dụng cần giá trị, hãy cân nhắc cấu hình theo application/profile trong repository thay vì đưa vào map global. Điều đó làm rõ phạm vi áp dụng và giảm nguy cơ thay đổi một khóa gây ảnh hưởng ngoài dự kiến.
+If only a subset of applications need a value, consider configuring it per application/profile in the repository instead of placing it in the global map. That clarifies scope and reduces the risk of a single key change causing unintended side effects.
 
-## 9. Kiểm tra giá trị mà client thực sự nhận
+## 9. Verifying What Clients Actually Receive
 
-Khi thêm một khóa vào **server.overrides**, hãy kiểm tra cả response của Config Server lẫn Environment phía client.
+When adding a key to **server.overrides**, verify both the Config Server response and the client-side `Environment`.
 
-Ví dụ gọi Config Server:
+Example Config Server call:
 
 ~~~bash
 curl --fail --show-error \
   "http://localhost:8888/order-service/prod/main"
 ~~~
 
-Trong response, tìm property source chứa các giá trị được server gửi và kiểm tra **platform.region**. Cấu trúc response có application, profile, label, version/state và danh sách property sources. Tên và thứ tự property sources giúp xác định nguồn nào đang cung cấp khóa.
+In the response, find the property source containing the values sent by the server and inspect **platform.region**. The response structure contains the application, profile, label, version/state, and the list of property sources. The names and order of property sources identify which source provides the key.
 
-Nếu Actuator được bật và bảo vệ, có thể kiểm tra riêng thuộc tính phía client:
+If Actuator is enabled and secured, you can inspect the individual property on the client side:
 
 ~~~text
 GET /actuator/env/platform.region
 ~~~
 
-Endpoint **env** có thể tiết lộ thông tin cấu hình, vì vậy chỉ expose trên mạng quản trị, yêu cầu xác thực và giới hạn quyền truy cập. Không bật endpoint công khai chỉ để debug.
+The **env** endpoint can expose configuration details, so only expose it on administrative networks, require authentication, and restrict access. Never enable the endpoint publicly just for debugging.
 
-Một bài kiểm thử hữu ích nên có ít nhất ba giá trị cạnh tranh cho cùng một khóa:
+A useful test should include at least three competing values for the same key:
 
-1. Giá trị trong **server.overrides**.
-2. Giá trị trong remote repository của ứng dụng.
-3. Giá trị trong file local hoặc environment variable của client.
+1. Value in **server.overrides**.
+2. Value in the application's remote repository.
+3. Value in the client's local file or environment variable.
 
-Chạy kiểm thử theo chính sách mặc định, sau đó bật cơ chế cho phép override và so sánh kết quả. Ghi lại phiên bản Spring Cloud, cách nạp cấu hình và property source cuối cùng để kết quả có thể tái lập.
+Run the test under the default policy, then enable the override mechanism and compare the outcomes. Record the Spring Cloud version, configuration loading mode, and final property source so results are reproducible.
 
-## 10. Thay đổi overrides trong môi trường nhiều Config Server
+## 10. Changing overrides in a Multi-Instance Config Server Setup
 
-Nếu Config Server chạy nhiều replica, tất cả replica cần dùng cùng một bộ **server.overrides**. Nếu mỗi instance có map khác nhau, cùng một Config Client có thể nhận giá trị khác nhau tùy instance mà request được định tuyến đến.
+If Config Server runs with multiple replicas, every replica must use the exact same **server.overrides** map. If instances have different maps, the same Config Client can receive different values depending on which instance serves the request.
 
-Hãy quản lý map overrides như một phần của cấu hình nền tảng:
+Manage the overrides map as part of platform configuration:
 
-1. Lưu thay đổi trong cấu hình triển khai có review.
-2. Xác định ứng dụng và môi trường chịu ảnh hưởng.
-3. Triển khai đồng nhất đến các Config Server replica.
-4. Gọi endpoint Config Server qua từng replica hoặc qua từng đường truy cập cần kiểm tra.
-5. Xác nhận các client nhận cùng giá trị.
-6. Theo dõi lỗi sau thay đổi và giữ bản cấu hình trước đó để rollback.
+1. Store changes in deployment configuration with review.
+2. Identify affected applications and environments.
+3. Deploy uniformly across all Config Server replicas.
+4. Query the Config Server endpoint through each replica or access path under test.
+5. Confirm clients receive identical values.
+6. Monitor for errors after the change and keep the previous configuration ready for rollback.
 
-Việc cập nhật map ở Config Server không tự bảo đảm mọi client đang chạy lập tức thay đổi giá trị trong bean. Client cần cơ chế nạp lại hoặc refresh phù hợp; các bean đã giữ giá trị tại thời điểm khởi tạo có thể cần được refresh hoặc restart theo thiết kế ứng dụng.
+Updating the map on Config Server does not guarantee that running clients immediately update values inside beans. Clients need an appropriate reload or refresh mechanism; beans that captured values at startup may require a refresh or restart depending on application design.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Client nào cũng nhận cùng một giá trị | Khóa nằm trong map **server.overrides** global | Xác nhận phạm vi global có đúng ý định không |
-| Local config không ghi đè được | Overrides đang có ưu tiên cao theo mặc định | Kiểm tra **overrideNone** trong remote repository và chế độ nạp cấu hình |
-| Đặt **allow-override** local nhưng vẫn không ghi đè được | Quyền phải được cấp trong remote property source ở config-first bootstrap | Đưa cờ vào remote repository và kiểm tra đúng bootstrap mode |
-| Placeholder bị thay thế ở Config Server | Thiếu dấu escape trước placeholder | Giữ placeholder bằng dấu gạch chéo ngược trước ký hiệu dollar để client phân giải |
-| Client nhận giá trị khác response server | Có property source hoặc logic ứng dụng khác tác động | Kiểm tra **/actuator/env** có bảo vệ và cách mã ứng dụng đọc giá trị |
-| Các replica Config Server trả giá trị khác nhau | Overrides không đồng nhất giữa các instance | Đồng bộ cấu hình triển khai và kiểm tra từng replica |
-| Thay override nhưng bean vẫn giữ giá trị cũ | Bean đã giữ giá trị lúc khởi tạo hoặc chưa refresh | Kiểm tra vòng đời bean, refresh scope và yêu cầu restart |
-| Nghĩ rằng override buộc ứng dụng tuân thủ chính sách | Coi dữ liệu cấu hình như cơ chế enforcement | Thực hiện kiểm tra bắt buộc ở ứng dụng hoặc tầng bảo mật |
+| Every client receives the same value | Key is in the global **server.overrides** map | Confirm whether global scope is intended |
+| Local config cannot override | Overrides have high precedence by default | Check **overrideNone** in the remote repository and the configuration loading mode |
+| Set **allow-override** locally but still cannot override | Permission must be granted in the remote property source for config-first bootstrap | Move the flag to the remote repository and verify the bootstrap mode |
+| Placeholder is substituted on Config Server | Missing escape before the placeholder | Preserve the placeholder with a backslash before the dollar sign for client resolution |
+| Client receives a different value than server response | Another property source or application logic interferes | Check secured **/actuator/env** and how app code reads the value |
+| Config Server replicas return different values | Overrides are inconsistent across instances | Synchronize deployment configuration and check each replica |
+| Changed override but bean keeps old value | Bean captured value at startup or has not refreshed | Check bean lifecycle, refresh scope, and restart requirements |
+| Assumed override forces apps to follow policy | Treating config data as an enforcement mechanism | Implement mandatory checks in the application or security layer |
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. **spring.cloud.config.server.overrides** được khai báo ở Config Server hay trong repository của từng ứng dụng?
-2. Vì sao một khóa trong server overrides có thể thắng giá trị cùng tên ở remote repository và local application.yml?
-3. Mặc định **spring.cloud.config.overrideNone** có giá trị gì và tác động của nó là gì?
-4. Vì sao cần escape placeholder của Spring khi khai báo trong server overrides?
-5. **allow-override** khác gì với **server.overrides**?
-6. Vì sao không nên dùng server overrides làm cơ chế cưỡng chế xác thực hoặc phân quyền?
-7. Nếu có ba Config Server replica, cần kiểm tra điều gì để bảo đảm client nhận giá trị nhất quán?
-8. Vì sao cần kiểm tra cả Config Server response và Environment phía client?
+1. Is **spring.cloud.config.server.overrides** declared on Config Server or in each application's repository?
+2. Why can a key in server overrides beat a same-named value in the remote repository and local `application.yml`?
+3. What is the default value of **spring.cloud.config.overrideNone**, and what is its effect?
+4. Why is it necessary to escape a Spring placeholder when declaring it in server overrides?
+5. How does **allow-override** differ from **server.overrides**?
+6. Why shouldn't server overrides be used to enforce authentication or authorization?
+7. If you have three Config Server replicas, what must you verify to ensure clients receive consistent values?
+8. Why should you check both the Config Server response and the client-side `Environment`?
 
-Hãy tạo một Config Server thử nghiệm với hai khóa trong **server.overrides**. Đặt cùng khóa trong file cấu hình remote và local của Config Client, rồi quan sát giá trị cuối cùng. Tiếp đó, thử cấu hình **override-none** trong remote repository và dùng environment variable để thay giá trị. Cuối cùng, thử placeholder có escape để mỗi client cung cấp thông điệp riêng. Ghi lại property source và kết quả trong từng lần chạy; thực hiện với dữ liệu giả lập và không dùng secret thật.
+Create a test Config Server with two keys in **server.overrides**. Place the same keys in the remote and local configuration files of a Config Client, then observe the final values. Next, try configuring **override-none** in the remote repository and use an environment variable to change the value. Finally, test an escaped placeholder so each client supplies its own message. Record the property sources and results in each run; use mock data and never real secrets.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Property Overrides](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/property-overrides.html)
 - [Spring Cloud Config — Using Bootstrap To Override Properties](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/using-bootstrap-to-override-properties.html)
 - [Spring Cloud Commons — Overriding the Values of Remote Properties](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
-

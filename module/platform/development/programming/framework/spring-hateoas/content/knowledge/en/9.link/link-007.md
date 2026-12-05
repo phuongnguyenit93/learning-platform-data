@@ -1,84 +1,84 @@
-# profile của link
+# Link profile
 
-Trong Spring HATEOAS, `Link` không chỉ chứa URI và relation. Một link còn có thể mang metadata giúp client hiểu rõ hơn về tài nguyên đích. Một thuộc tính như vậy là `profile`: nó cung cấp URI nhận diện profile ngữ nghĩa của tài nguyên mà link trỏ tới.
+In Spring HATEOAS, `Link` does not only contain a URI and a relation. A link can also carry metadata that helps the client better understand the target resource. One such attribute is `profile`: it provides a URI identifying the semantic profile of the resource the link points to.
 
-Profile mô tả những quy ước, ràng buộc hoặc phần mở rộng bổ sung áp dụng cho biểu diễn tài nguyên. Ví dụ, một API có thể công bố tài nguyên sách theo profile `book`, trong đó định nghĩa ý nghĩa của trường `isbn`, quy tắc chuẩn hóa tên tác giả và cách diễn giải trạng thái xuất bản. Client hiểu profile có thể xử lý biểu diễn theo các quy ước bổ sung đó; client chưa biết profile vẫn có thể xử lý tài nguyên theo ngữ nghĩa cơ bản của media type.
+A profile describes additional conventions, constraints, or extensions that apply to a resource representation. For example, an API may publish book resources under a `book` profile, defining the meaning of the `isbn` field, rules for normalizing author names, and how to interpret publication status. Clients that understand the profile can process the representation using those additional conventions; clients unfamiliar with the profile can still process the resource using the base semantics of the media type.
 
-Spring HATEOAS cung cấp `Link.withProfile(String)` để gắn profile vào link và `Link.getProfile()` để đọc giá trị này. Khi serialize theo HAL, profile của link được biểu diễn bằng thuộc tính `profile` trong Link Object. Cần phân biệt thuộc tính này với relation có tên `profile`: hai cơ chế có liên quan nhưng trả lời những câu hỏi khác nhau.
+Spring HATEOAS provides `Link.withProfile(String)` to attach a profile to a link and `Link.getProfile()` to read this value. When serialized as HAL, the link's profile is represented by the `profile` property inside the Link Object. Distinguish this attribute from the link relation named `profile`: the two mechanisms are related, but they answer different questions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích profile ngữ nghĩa là gì và nó bổ sung điều gì cho media type.
-- Phân biệt `Link.profile` với link relation `profile`.
-- Gắn profile vào link bằng `withProfile(...)` và đọc bằng `getProfile()`.
-- Tạo link có profile bằng Spring HATEOAS và kiểm tra kết quả HAL.
-- Thiết kế URI profile ổn định, mô tả rõ hợp đồng và hỗ trợ client chưa biết profile.
-- Tránh dùng profile thay cho relation, media type hoặc cơ chế phân quyền.
+- Explain what a semantic profile is and what it adds to a media type.
+- Distinguish `Link.profile` from the `profile` link relation.
+- Attach a profile to a link using `withProfile(...)` and read it using `getProfile()`.
+- Create links with profiles in Spring HATEOAS and verify the HAL output.
+- Design stable profile URIs, document contracts clearly, and support clients unfamiliar with the profile.
+- Avoid using profiles as a substitute for relations, media types, or authorization mechanisms.
 
-## 1. Profile trong hypermedia là gì?
+## 1. What is a profile in hypermedia?
 
-Media type mô tả định dạng và ngữ nghĩa cơ bản của một biểu diễn. Ví dụ:
+A media type describes the format and basic semantics of a representation. For example:
 
-- `application/json`: dữ liệu JSON.
-- `application/hal+json`: JSON theo quy ước hypermedia HAL.
+- `application/json`: JSON data.
+- `application/hal+json`: JSON following HAL hypermedia conventions.
 
-Tuy nhiên, media type không định nghĩa toàn bộ quy tắc của từng miền nghiệp vụ. Hai API cùng trả HAL JSON có thể dùng các trường và quy ước khác nhau. Profile giúp nhận diện phần ngữ nghĩa bổ sung đó mà không cần tạo một media type mới cho mọi biến thể.
+However, a media type does not define all the rules of each business domain. Two APIs both returning HAL JSON may use different fields and conventions. A profile helps identify those additional semantics without creating a new media type for every variant.
 
-Ví dụ, API thư viện có thể công bố một biểu diễn sách theo profile:
+For example, a library API can publish a book representation under a profile:
 
 ~~~text
 https://api.example.com/profiles/book
 ~~~
 
-Tài liệu profile có thể mô tả:
+The profile document can describe:
 
-- `isbn` là mã ISBN-13 đã chuẩn hóa.
-- `publicationDate` dùng ngày theo ISO 8601.
-- `status` chỉ nhận các giá trị DRAFT, PUBLISHED hoặc ARCHIVED.
-- `author` là quan hệ đến biểu diễn tác giả.
-- Các quy tắc bổ sung khi client hiển thị hoặc xử lý dữ liệu sách.
+- `isbn` is a normalized ISBN-13 code.
+- `publicationDate` uses ISO 8601 dates.
+- `status` only accepts the values DRAFT, PUBLISHED, or ARCHIVED.
+- `author` is a relation to the author representation.
+- Additional rules when clients display or process book data.
 
-Profile không thay đổi ý nghĩa cơ bản của media type. Nó bổ sung quy ước mà client hiểu profile có thể dùng để xử lý biểu diễn chính xác hơn. Một client không hiểu profile vẫn phải có khả năng xử lý biểu diễn theo hợp đồng cơ bản của media type.
+A profile does not change the base meaning of the media type. It adds conventions that profile-aware clients can use to process the representation more accurately. A client that does not understand the profile must still be able to process the representation according to the media type's base contract.
 
-### 1.1. Profile được nhận diện bằng URI
+### 1.1. Profiles are identified by URI
 
-Profile được nhận diện bằng URI. URI đó đóng vai trò định danh; nó không bắt buộc phải là một trang có thể truy cập bằng HTTP. Tuy nhiên, với API có client bên ngoài, nên cung cấp tài liệu tại URI profile để lập trình viên có thể tìm hiểu các quy ước.
+A profile is identified by a URI. That URI acts as an identifier; it does not have to be an HTTP-accessible page. However, for APIs with external clients, it is good practice to provide documentation at the profile URI so developers can learn the conventions.
 
-Một URI profile nên:
+A profile URI should:
 
-- Ổn định trong thời gian dài.
-- Có ý nghĩa rõ ràng và không tái sử dụng cho hợp đồng khác.
-- Mô tả những quy ước bổ sung một cách cụ thể.
-- Có thể được tài liệu hóa bằng HTML, JSON hoặc định dạng máy đọc được.
-- Được quản lý như một phần của hợp đồng API.
+- Be stable over the long term.
+- Have a clear meaning and not be reused for another contract.
+- Describe the additional conventions concretely.
+- Optionally be documented in HTML, JSON, or a machine-readable format.
+- Be managed as part of the API contract.
 
-Không nên dùng URI profile làm URI của từng bản ghi. Ví dụ, URI profile `https://api.example.com/profiles/book` nhận diện hợp đồng của biểu diễn sách; URI `https://api.example.com/books/42` nhận diện một cuốn sách cụ thể.
+Do not use a profile URI as the URI of an individual record. For example, the profile URI `https://api.example.com/profiles/book` identifies the contract of a book representation; the URI `https://api.example.com/books/42` identifies a specific book.
 
-### 1.2. Profile không thay thế media type
+### 1.2. A profile does not replace the media type
 
-Media type và profile có vai trò riêng:
+Media type and profile have distinct roles:
 
-| Thuộc tính | Câu hỏi được trả lời | Ví dụ |
+| Attribute | Question answered | Example |
 |---|---|---|
-| Media type | Biểu diễn được mã hóa theo định dạng nào? | `application/hal+json` |
-| Profile | Quy ước ngữ nghĩa bổ sung nào áp dụng? | `https://api.example.com/profiles/book` |
-| Relation | Tài nguyên đích liên quan với tài nguyên hiện tại như thế nào? | `author`, `self`, `reviews` |
-| href | Client truy cập URI nào? | `/books/42` |
+| Media type | In what format is the representation encoded? | `application/hal+json` |
+| Profile | Which additional semantic conventions apply? | `https://api.example.com/profiles/book` |
+| Relation | How does the target resource relate to the current resource? | `author`, `self`, `reviews` |
+| href | Which URI does the client access? | `/books/42` |
 
-Không dùng profile để nói rằng nội dung là JSON hay HAL. Đó là trách nhiệm của media type. Cũng không dùng profile để thay thế relation: relation cho biết lý do có liên kết, còn profile mô tả ngữ nghĩa của biểu diễn ở đích liên kết.
+Do not use a profile to state that content is JSON or HAL. That is the media type's responsibility. Nor should you use a profile to replace a relation: a relation tells why the link exists, whereas a profile describes the semantics of the representation at the link target.
 
-## 2. Thuộc tính profile của một Link
+## 2. The profile attribute of a Link
 
-Spring HATEOAS biểu diễn liên kết bằng lớp `org.springframework.hateoas.Link`. Ngoài href và rel, lớp này hỗ trợ các metadata như:
+Spring HATEOAS represents links with the `org.springframework.hateoas.Link` class. In addition to `href` and `rel`, this class supports metadata such as:
 
-- `type`: gợi ý media type của biểu diễn tại URI đích.
-- `title`: nhãn dễ đọc cho liên kết.
-- `hreflang`: ngôn ngữ của tài nguyên đích.
-- `name`: tên bổ sung để phân biệt các link cùng relation.
-- `deprecation`: URI cung cấp thông tin về việc link sẽ bị ngừng hỗ trợ.
-- `profile`: URI nhận diện profile của tài nguyên đích.
+- `type`: media type hint for the representation at the target URI.
+- `title`: human-readable label for the link.
+- `hreflang`: language of the target resource.
+- `name`: additional name to distinguish links with the same relation.
+- `deprecation`: URI providing information that the link will stop being supported.
+- `profile`: URI identifying the profile of the target resource.
 
-Ví dụ, một link đến tác giả có thể cho biết đích là HAL JSON theo profile tác giả:
+For example, a link to an author can indicate that the target is HAL JSON following the author profile:
 
 ~~~json
 {
@@ -87,19 +87,19 @@ Ví dụ, một link đến tác giả có thể cho biết đích là HAL JSON 
       "href": "https://api.example.com/authors/17",
       "type": "application/hal+json",
       "profile": "https://api.example.com/profiles/author",
-      "title": "Tác giả của cuốn sách"
+      "title": "Author of the book"
     }
   }
 }
 ~~~
 
-Client có thể đọc metadata trước khi truy cập URI. `type` gợi ý định dạng biểu diễn được mong đợi; `profile` gợi ý những quy ước bổ sung áp dụng cho biểu diễn của tác giả.
+Clients can read the metadata before accessing the URI. `type` hints at the expected representation format; `profile` hints at the additional conventions applying to the author representation.
 
-### 2.1. Profile của link mô tả tài nguyên đích
+### 2.1. A link's profile describes the target resource
 
-Đây là điểm quan trọng nhất: thuộc tính `profile` trong một Link Object mô tả profile của tài nguyên ở `href`.
+This is the most important point: the `profile` attribute in a Link Object describes the profile of the resource at `href`.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -114,9 +114,9 @@ Ví dụ:
 }
 ~~~
 
-Profile `author` áp dụng cho biểu diễn tại `/authors/17`. Nó không có nghĩa tài nguyên sách hiện tại tuân theo profile tác giả. Tài nguyên hiện tại là sách; link author trỏ đến một tài nguyên tác giả.
+The `author` profile applies to the representation at `/authors/17`. It does not mean the current book resource conforms to the author profile. The current resource is a book; the `author` link points to an author resource.
 
-Tương tự, nếu link self có profile:
+Similarly, if the `self` link has a profile:
 
 ~~~json
 {
@@ -131,25 +131,25 @@ Tương tự, nếu link self có profile:
 }
 ~~~
 
-Thì profile đó mô tả biểu diễn của chính tài nguyên sách tại URI self.
+Then that profile describes the representation of the book resource itself at the `self` URI.
 
-### 2.2. Profile là metadata tùy chọn
+### 2.2. Profile is optional metadata
 
-Không phải mọi link đều cần profile. Chỉ thêm profile khi nó giúp client hiểu hợp đồng của tài nguyên đích. Một link đến trang trợ giúp đơn giản có thể không cần profile. Một link đến một tài nguyên nghiệp vụ có cấu trúc và quy ước riêng có thể có profile hữu ích.
+Not every link needs a profile. Add a profile only when it helps clients understand the contract of the target resource. A link to a simple help page may not need a profile. A link to a business resource with specific structure and conventions can benefit from a profile.
 
-Không nên gắn một profile chỉ vì API có định nghĩa URI profile. Hãy bảo đảm profile đó thực sự áp dụng cho biểu diễn đích của link.
+Do not attach a profile merely because the API defines a profile URI. Ensure that the profile actually applies to the link's target representation.
 
-## 3. Gắn profile bằng Spring HATEOAS
+## 3. Attaching profile with Spring HATEOAS
 
-Spring HATEOAS cung cấp phương thức:
+Spring HATEOAS provides the method:
 
 ~~~java
 Link withProfile(@Nullable String profile)
 ~~~
 
-Phương thức nhận URI profile dạng chuỗi và trả về một `Link` mới với thuộc tính profile được cập nhật. `Link` là value object; các phương thức `with...` tạo bản sao có metadata mới. Vì vậy, cần gán kết quả trả về vào biến hoặc nối lời gọi tiếp theo.
+The method takes a profile URI string and returns a new `Link` with the updated profile attribute. `Link` is a value object; the `with...` methods create a copy with new metadata. Therefore, assign the returned result to a variable or chain the next call.
 
-### 3.1. Tạo Link với profile
+### 3.1. Creating a Link with a profile
 
 ~~~java
 private static final String AUTHOR_PROFILE =
@@ -158,17 +158,17 @@ private static final String AUTHOR_PROFILE =
 Link authorLink = Link.of("/authors/17", "author")
     .withType("application/hal+json")
     .withProfile(AUTHOR_PROFILE)
-    .withTitle("Tác giả của cuốn sách");
+    .withTitle("Author of the book");
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `Link.of(..., "author")` tạo link với relation author.
-- `withType(...)` mô tả media type dự kiến của tài nguyên đích.
-- `withProfile(...)` gắn profile của tài nguyên đích.
-- `withTitle(...)` thêm nhãn dễ đọc.
+- `Link.of(..., "author")` creates a link with the `author` relation.
+- `withType(...)` describes the expected media type of the target resource.
+- `withProfile(...)` attaches the profile of the target resource.
+- `withTitle(...)` adds a human-readable label.
 
-Có thể tạo link từ controller mapping thay vì ghi URI thủ công:
+You can generate links from controller mappings instead of writing URIs manually:
 
 ~~~java
 private static final String BOOK_PROFILE =
@@ -181,7 +181,7 @@ Link selfLink = linkTo(
  .withProfile(BOOK_PROFILE);
 ~~~
 
-Các import chính:
+Main imports:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -190,17 +190,17 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Lời gọi `methodOn` mô tả phương thức controller và tham số để Spring HATEOAS dựng URI theo mapping. Nó không thực thi logic nghiệp vụ của controller.
+The `methodOn` call describes the controller method and arguments so Spring HATEOAS can construct the URI from the mapping. It does not execute the controller's business logic.
 
-### 3.2. Đọc profile từ Link
+### 3.2. Reading profile from a Link
 
-Có thể lấy profile đã gắn bằng `getProfile()`:
+You can retrieve the attached profile using `getProfile()`:
 
 ~~~java
 String profile = authorLink.getProfile();
 ~~~
 
-Giá trị có thể là `null` nếu link không có profile. Vì vậy, khi xử lý link từ nguồn không hoàn toàn nằm trong quyền kiểm soát của ứng dụng, hãy kiểm tra giá trị trước khi dùng:
+The value may be `null` if the link has no profile. Therefore, when handling links from sources not fully under the application's control, check the value before using it:
 
 ~~~java
 String profile = authorLink.getProfile();
@@ -211,11 +211,11 @@ if (profile != null) {
 }
 ~~~
 
-Ví dụ giả định ứng dụng có `profileRegistry` để tra cứu các profile mà client biết. Không nên tải và thực thi tùy tiện mọi URI profile nhận được từ API. Profile URI là dữ liệu hợp đồng; client có thể so khớp với danh sách profile được hỗ trợ hoặc đọc tài liệu theo chính sách của ứng dụng.
+The example assumes the application has a `profileRegistry` to look up profiles known to the client. Do not arbitrarily download and execute every profile URI received from an API. A profile URI is contract data; the client can match it against a list of supported profiles or read documentation according to application policy.
 
-### 3.3. Cập nhật hoặc bỏ profile
+### 3.3. Updating or removing a profile
 
-Vì `withProfile` trả về Link mới, có thể thay profile bằng một giá trị khác:
+Because `withProfile` returns a new `Link`, you can replace the profile with another value:
 
 ~~~java
 Link revised = authorLink.withProfile(
@@ -223,23 +223,23 @@ Link revised = authorLink.withProfile(
 );
 ~~~
 
-Để xóa profile, API cho phép truyền `null`:
+To clear the profile, the API allows passing `null`:
 
 ~~~java
 Link withoutProfile = authorLink.withProfile(null);
 ~~~
 
-Khi thay đổi profile của một link đã công bố, cần xem đó là thay đổi hợp đồng. Client có thể dựa vào URI profile cũ để áp dụng quy tắc xử lý. Hãy duy trì profile cũ hoặc cung cấp lộ trình chuyển đổi nếu các client đang sử dụng nó.
+When changing the profile of a published link, treat it as a contract change. Clients may rely on the old profile URI to apply processing rules. Maintain the old profile or provide a migration path if clients are using it.
 
-## 4. Phân biệt Link.profile và relation profile
+## 4. Distinguishing Link.profile and the profile relation
 
-Spring HATEOAS cho phép tạo một link với relation bất kỳ, bao gồm relation có tên `profile`. Điều này liên quan đến RFC 6906, định nghĩa relation type `profile`. RFC 6906 là tài liệu Informational của RFC Series, không phải tiêu chuẩn Internet Standards Track.
+Spring HATEOAS allows creating a link with any relation, including the relation named `profile`. This relates to RFC 6906, which defines the `profile` link relation type. RFC 6906 is an Informational document of the RFC Series, not an Internet Standards Track specification.
 
-Hai trường hợp sau có ý nghĩa khác nhau.
+The following two cases have different meanings.
 
-### 4.1. Thuộc tính profile của link
+### 4.1. The profile attribute of a link
 
-Dùng `withProfile(...)` khi muốn nói rằng tài nguyên tại href tuân theo một profile:
+Use `withProfile(...)` when you want to state that the resource at `href` conforms to a profile:
 
 ~~~java
 Link author = Link.of("/authors/17", "author")
@@ -259,17 +259,17 @@ HAL:
 }
 ~~~
 
-Ở đây, `author` là relation; thuộc tính `profile` mô tả biểu diễn tại URI đích.
+Here, `author` is the relation; the `profile` attribute describes the representation at the target URI.
 
-### 4.2. Relation có tên profile
+### 4.2. The relation named profile
 
-Dùng relation `profile` khi muốn biểu diễn hiện tại công bố rằng nó tuân theo một profile:
+Use the `profile` relation when the current representation wants to advertise that it conforms to a profile:
 
 ~~~java
 Link profileDocumentation = Link.of(
     "https://api.example.com/profiles/book",
     "profile"
-).withTitle("Quy ước biểu diễn sách");
+).withTitle("Book representation conventions");
 
 model.add(profileDocumentation);
 ~~~
@@ -286,28 +286,28 @@ HAL:
     },
     "profile": {
       "href": "https://api.example.com/profiles/book",
-      "title": "Quy ước biểu diễn sách"
+      "title": "Book representation conventions"
     }
   }
 }
 ~~~
 
-Relation `profile` cho biết biểu diễn hiện tại tuân theo profile được nhận diện bởi URI đích. Theo RFC 6906, URI này chủ yếu là định danh; nó có thể trỏ đến tài liệu có thể truy cập, nhưng không bắt buộc phải dereference được.
+The `profile` relation indicates that the current representation conforms to the profile identified by the target URI. According to RFC 6906, this URI is primarily an identifier; it may point to an accessible document, though it is not required to be dereferenceable.
 
-### 4.3. So sánh nhanh
+### 4.3. Quick comparison
 
-| Cách khai báo | Câu hỏi được trả lời | Phạm vi profile |
+| Declaration | Question answered | Profile scope |
 |---|---|---|
-| `link.withProfile(uri)` | Tài nguyên ở href tuân theo profile nào? | Tài nguyên đích của link |
-| `Link.of(profileUri, "profile")` | Biểu diễn hiện tại tuân theo profile nào? | Biểu diễn chứa link |
-| `link.withRel("author")` | Tài nguyên đích là gì so với nguồn? | Không khai báo profile |
-| `link.withType("application/hal+json")` | Định dạng nào được mong đợi ở đích? | Không khai báo profile |
+| `link.withProfile(uri)` | Which profile does the resource at `href` conform to? | The link's target resource |
+| `Link.of(profileUri, "profile")` | Which profile does the current representation conform to? | The representation containing the link |
+| `link.withRel("author")` | What is the target resource relative to the source? | Does not declare a profile |
+| `link.withType("application/hal+json")` | What format is expected at the target? | Does not declare a profile |
 
-Không nên thay `withProfile(uri)` bằng `withRel("profile")` theo thói quen. Hãy xác định bạn đang mô tả profile của tài nguyên đích hay công bố profile của biểu diễn hiện tại.
+Do not replace `withProfile(uri)` with `withRel("profile")` out of habit. Determine whether you are describing the profile of the target resource or advertising the profile of the current representation.
 
-## 5. Tích hợp profile vào assembler
+## 5. Integrating profile into an assembler
 
-Giả sử API thư viện có DTO sách và tác giả. Profile sách và tác giả được định nghĩa riêng:
+Suppose a library API has book and author DTOs. Book and author profiles are defined separately:
 
 ~~~java
 public record BookRepresentation(
@@ -323,7 +323,7 @@ public record AuthorRepresentation(
 ) {}
 ~~~
 
-Assembler tạo link self cho sách và link author có profile riêng:
+The assembler creates a `self` link for the book and an `author` link with its own profile:
 
 ~~~java
 @Component
@@ -367,7 +367,7 @@ public class BookModelAssembler
 }
 ~~~
 
-Khi serialize HAL, mỗi link mang profile tương ứng với kiểu biểu diễn tại đích:
+When serialized as HAL, each link carries the profile corresponding to the representation type at its target:
 
 ~~~json
 {
@@ -390,65 +390,65 @@ Khi serialize HAL, mỗi link mang profile tương ứng với kiểu biểu di�
 }
 ~~~
 
-Profile của link self mô tả biểu diễn sách; profile của link author mô tả biểu diễn tác giả. Không dùng profile sách cho link tác giả chỉ vì link đó nằm trong biểu diễn sách.
+The profile on the `self` link describes the book representation; the profile on the `author` link describes the author representation. Do not use the book profile on the author link just because that link appears inside the book representation.
 
-Các kiểu `Book`, `BookController`, `AuthorController` và DTO là thành phần miền của ví dụ. Trong dự án thực tế, thay bằng kiểu và mapping tương ứng.
+The `Book`, `BookController`, `AuthorController`, and DTO types are domain components of the example. In a real project, substitute your corresponding types and mappings.
 
-## 6. Thiết kế tài liệu profile
+## 6. Designing profile documentation
 
-Một profile hữu ích cần nói rõ các quy ước bổ sung mà client có thể áp dụng. Ví dụ, tài liệu tại `https://api.example.com/profiles/book` có thể mô tả:
+A useful profile should state the additional conventions that clients can apply. For example, documentation at `https://api.example.com/profiles/book` might describe:
 
-| Thành phần | Quy ước |
+| Element | Convention |
 |---|---|
-| `id` | Định danh sách, dạng UUID |
-| `isbn` | ISBN-13 đã chuẩn hóa, không chứa dấu phân cách |
-| `title` | Tiêu đề hiển thị, không rỗng |
-| `status` | DRAFT, PUBLISHED hoặc ARCHIVED |
-| `author` | Link relation đến tài nguyên tác giả |
-| `reviews` | Link relation đến collection đánh giá |
+| `id` | Book identifier, UUID format |
+| `isbn` | Normalized ISBN-13, without separators |
+| `title` | Display title, non-empty |
+| `status` | DRAFT, PUBLISHED, or ARCHIVED |
+| `author` | Link relation to the author resource |
+| `reviews` | Link relation to the review collection |
 
-Profile có thể được công bố dưới dạng tài liệu HTML cho lập trình viên, JSON Schema hoặc một tài liệu máy đọc được khác. Định dạng tài liệu là quyết định của API; RFC 6906 không quy định một schema cụ thể cho nội dung profile.
+Profiles can be published as HTML documentation for developers, JSON Schema, or another machine-readable document. The document format is an API decision; RFC 6906 does not prescribe a specific schema for profile content.
 
-### 6.1. Profile không phải schema validation tự động
+### 6.1. Profile is not automatic schema validation
 
-Gắn URI profile vào link không làm Spring tự kiểm tra nội dung có tuân theo profile hay không. Spring HATEOAS chỉ lưu metadata và serialize nó. Việc xác thực dữ liệu phải được thực hiện ở các tầng phù hợp:
+Attaching a profile URI to a link does not cause Spring to automatically validate whether the content conforms to the profile. Spring HATEOAS only stores the metadata and serializes it. Data validation must be performed at the appropriate layers:
 
-- Bean Validation kiểm tra các ràng buộc dữ liệu đầu vào.
-- Service hoặc domain kiểm tra quy tắc nghiệp vụ.
-- JSON Schema hoặc công cụ hợp đồng có thể mô tả cấu trúc biểu diễn.
-- Contract test kiểm tra response thực tế phù hợp với profile đã công bố.
+- Bean Validation validates input data constraints.
+- Service or domain layers validate business rules.
+- JSON Schema or contract tools can describe the representation structure.
+- Contract tests verify that actual responses match the published profile.
 
-Profile giúp client nhận biết quy ước. Nó không tự thực thi các quy ước đó.
+A profile helps clients recognize conventions. It does not enforce those conventions itself.
 
-### 6.2. Có thể kết hợp nhiều profile
+### 6.2. Multiple profiles can be combined
 
-Một biểu diễn có thể tuân theo nhiều profile bổ sung. Ví dụ, một tài nguyên sách có thể tuân theo profile book cơ bản và profile digital-publication cho các trường liên quan đến xuất bản điện tử.
+A representation can conform to multiple additional profiles. For example, a book resource might follow a base `book` profile and a `digital-publication` profile for fields related to electronic publishing.
 
-Cần chọn cách công bố nhiều profile nhất quán với media type và định dạng hypermedia được dùng. RFC 6906 cho phép biểu diễn liên kết đến nhiều profile. Trong khi đó, `Link.withProfile(String)` nhận một chuỗi cho thuộc tính profile của một link. Không nên tự nối nhiều URI vào chuỗi này nếu hợp đồng media type không định nghĩa rõ cách phân tích danh sách.
+Choose a way to advertise multiple profiles consistent with the media type and hypermedia format in use. RFC 6906 allows expressing links to multiple profiles. Meanwhile, `Link.withProfile(String)` accepts a single string for a link's `profile` attribute. Do not manually concatenate multiple URIs into this string unless the media type contract explicitly defines how to parse lists.
 
-## 7. Profile và khả năng tiến hóa API
+## 7. Profile and API evolution
 
-Profile hữu ích khi API muốn bổ sung quy ước mà vẫn giữ media type và ngữ nghĩa cơ bản ổn định. Tuy nhiên, profile cũng là một phần hợp đồng mà client có thể phụ thuộc.
+Profiles are useful when an API wants to add conventions while keeping the media type and core semantics stable. However, a profile is also part of the contract that clients may depend on.
 
-Một số nguyên tắc thiết kế:
+Some design principles:
 
-1. Dùng URI riêng cho từng profile có ý nghĩa khác nhau.
-2. Không thay đổi âm thầm ngữ nghĩa của URI profile đã công bố.
-3. Nếu quy ước thay đổi không tương thích, tạo profile mới và xác định lộ trình chuyển đổi.
-4. Duy trì khả năng xử lý cơ bản cho client không hiểu profile.
-5. Không dùng profile làm cơ chế cấp quyền hoặc xác thực.
-6. Bảo đảm profile gắn với link mô tả đúng tài nguyên đích.
-7. Tài liệu hóa cách profile liên hệ với relation và media type.
+1. Use distinct URIs for profiles with different meanings.
+2. Do not silently change the semantics of a published profile URI.
+3. If conventions change incompatibly, create a new profile and define a migration path.
+4. Maintain baseline processing capability for clients that do not understand the profile.
+5. Do not use profiles as an authorization or authentication mechanism.
+6. Ensure a profile attached to a link accurately describes the target resource.
+7. Document how profiles relate to relations and media types.
 
-Ví dụ, khi profile book-v1 yêu cầu `status` chỉ có ba giá trị, việc thêm một trạng thái mới có thể ảnh hưởng client đã triển khai logic dựa trên profile đó. Nếu thay đổi có ý nghĩa không tương thích, nên phát hành profile book-v2 hoặc xác định rõ cách mở rộng để client cũ bỏ qua giá trị chưa biết.
+For example, when the `book-v1` profile specifies that `status` only has three values, adding a new status can affect clients that implemented logic based on that profile. If a change is breaking, release a `book-v2` profile or clearly define extensibility rules so older clients ignore unknown values.
 
-Không nên thay đổi nội dung tài liệu profile tại cùng URI theo cách làm client cũ diễn giải khác đi. URI profile nên giữ tính ổn định như một định danh của hợp đồng.
+Do not change the profile documentation content at the same URI in a way that causes older clients to interpret it differently. A profile URI should remain stable as a contract identifier.
 
-## 8. Kiểm thử profile trong phản hồi HAL
+## 8. Testing profile in HAL responses
 
-Kiểm thử nên xác nhận profile được gắn đúng vào link, không chỉ kiểm tra URI và relation.
+Tests should verify that profiles are attached to the right links, not only check URIs and relations.
 
-Ví dụ kiểm tra link self và author:
+Example testing `self` and `author` links:
 
 ~~~java
 @WebMvcTest(BookController.class)
@@ -478,7 +478,7 @@ class BookControllerTest {
 }
 ~~~
 
-Các import chính:
+Main imports:
 
 ~~~java
 import java.util.UUID;
@@ -498,16 +498,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ~~~
 
-Fixture `bookWithAuthor(id)` là hàm dựng dữ liệu kiểm thử của ứng dụng. Ngoài ví dụ trên, nên kiểm tra:
+The fixture `bookWithAuthor(id)` is a test-data helper function of the application. Beyond the example above, you should check:
 
-- Link không có profile không tự xuất hiện trường profile trong HAL.
-- Profile của link self mô tả đúng biểu diễn của tài nguyên hiện tại.
-- Profile của link quan hệ mô tả đúng kiểu tài nguyên đích.
-- Relation profile được serialize riêng khi API công bố profile của biểu diễn hiện tại.
-- Profile URI không bị nhầm với href của tài nguyên cụ thể.
-- Việc thay đổi profile được xem xét như thay đổi hợp đồng và có kiểm thử tương thích.
+- Links without a profile do not emit a `profile` field in HAL.
+- The `self` link's profile accurately describes the current resource's representation.
+- A relational link's profile accurately describes the target resource type.
+- The `profile` relation is serialized separately when the API advertises the profile of the current representation.
+- The profile URI is not confused with the `href` of a specific resource.
+- Profile changes are treated as contract changes and covered by compatibility tests.
 
-Có thể kiểm thử trực tiếp value object mà không cần chạy HTTP:
+You can test the value object directly without running HTTP:
 
 ~~~java
 Link link = Link.of("/authors/17", "author")
@@ -519,44 +519,43 @@ assertEquals(
 );
 ~~~
 
-MockMvc xác minh quá trình serialize link trong ứng dụng Spring MVC. Kiểm thử value object xác nhận metadata được tạo đúng trước khi serialize. Hai loại kiểm thử bổ sung cho nhau.
+MockMvc verifies link serialization in a Spring MVC application. Value object tests verify that metadata is created properly before serialization. The two kinds of tests complement each other.
 
-## 9. Lỗi thường gặp khi sử dụng profile
+## 9. Common mistakes when using profile
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nhầm profile với relation | Client không xác định được ý nghĩa của link | Phân biệt vai trò của rel và profile |
-| Gắn profile nguồn vào mọi link | Profile không khớp tài nguyên đích | Chọn profile theo kiểu biểu diễn tại href |
-| Dùng profile thay media type | Client không biết định dạng dữ liệu | Khai báo type và profile riêng |
-| Xem profile URI luôn là URL phải tải | Client có thể thực hiện request không cần thiết | Coi URI trước hết là định danh |
-| Cho rằng Spring tự validate profile | Dữ liệu sai quy ước vẫn có thể được trả về | Dùng validation và contract test |
-| Thay đổi nội dung profile cũ âm thầm | Client cũ có thể xử lý sai | Giữ profile ổn định hoặc phát hành profile mới |
-| Dùng profile như quyền truy cập | Tạo hiểu nhầm về bảo mật | Xác thực và phân quyền ở server |
-| Gắn cùng profile cho các loại đích khác nhau | Metadata gây hiểu nhầm | Kiểm tra profile theo từng target resource |
+| Confusing `profile` with `relation` | Clients cannot identify the link's meaning | Distinguish the roles of `rel` and `profile` |
+| Attaching the source profile to every link | Profile does not match the target resource | Choose the profile according to the representation type at `href` |
+| Using `profile` instead of media type | Clients do not know the data format | Declare `type` and `profile` separately |
+| Assuming a profile URI must always be downloaded | Clients may make unnecessary requests | Treat the URI primarily as an identifier |
+| Assuming Spring validates profiles automatically | Non-conforming data can still be returned | Use validation and contract tests |
+| Silently changing an old profile's content | Older clients may misprocess representations | Keep profiles stable or publish a new profile |
+| Using `profile` as access control | Creates security misconceptions | Perform authentication and authorization on the server |
+| Attaching the same profile to different target types | Misleading metadata | Verify the profile per target resource |
 
-## 10. Quy trình áp dụng profile cho Link
+## 10. Workflow for applying profile to a Link
 
-Khi thêm profile vào API Spring HATEOAS, có thể thực hiện theo trình tự:
+When adding profiles to a Spring HATEOAS API, you can follow this sequence:
 
-1. Xác định quy ước ngữ nghĩa bổ sung mà client cần biết.
-2. Định nghĩa URI profile ổn định và viết tài liệu cho nó.
-3. Xác định profile mô tả biểu diễn hiện tại hay tài nguyên đích của một link.
-4. Nếu mô tả đích, dùng `Link.withProfile(uri)`.
-5. Nếu công bố profile của biểu diễn hiện tại, thêm link với relation `profile`.
-6. Dùng `withType(...)` riêng nếu cần mô tả media type của đích.
-7. Kiểm tra profile không làm thay đổi ngữ nghĩa cơ bản của media type.
-8. Kiểm thử profile ở cấp Link và trong HAL response.
-9. Quản lý thay đổi profile như thay đổi hợp đồng API.
+1. Identify the additional semantic conventions that clients need to know.
+2. Define a stable profile URI and write documentation for it.
+3. Determine whether the profile describes the current representation or a link's target resource.
+4. If describing the target, use `Link.withProfile(uri)`.
+5. If advertising the current representation's profile, add a link with the `profile` relation.
+6. Use `withType(...)` separately if you need to describe the target's media type.
+7. Verify that the profile does not alter the base semantics of the media type.
+8. Test the profile at the `Link` level and in HAL responses.
+9. Manage profile changes as API contract changes.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Thuộc tính `profile` của Spring HATEOAS Link cung cấp URI nhận diện các quy ước ngữ nghĩa bổ sung của tài nguyên tại href. API dùng `withProfile(...)` để tạo metadata và `getProfile()` để đọc giá trị đó. Khi serialize theo HAL, thuộc tính profile xuất hiện trong Link Object và giúp client nhận diện profile của tài nguyên đích.
+The `profile` attribute of a Spring HATEOAS `Link` provides a URI identifying additional semantic conventions of the resource at `href`. The API uses `withProfile(...)` to set the metadata and `getProfile()` to read that value. When serialized as HAL, the `profile` attribute appears inside the Link Object and helps clients identify the target resource's profile.
 
-Cần phân biệt rõ thuộc tính `Link.profile` với relation `profile` theo RFC 6906. Thuộc tính profile mô tả target resource của link; relation profile công bố profile mà biểu diễn chứa link tuân theo. Khi URI profile ổn định, được tài liệu hóa và gắn đúng phạm vi, Spring HATEOAS có thể giúp API công bố hợp đồng ngữ nghĩa rõ ràng hơn mà vẫn giữ media type và khả năng tương thích cơ bản.
+Clearly distinguish the `Link.profile` attribute from the RFC 6906 `profile` relation. The `profile` attribute describes the link's target resource; the `profile` relation advertises the profile that the representation containing the link conforms to. When profile URIs are stable, documented, and applied with the proper scope, Spring HATEOAS helps APIs publish clearer semantic contracts while preserving media types and baseline compatibility.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS — Link API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html): các phương thức `withProfile` và `getProfile`.
-- [RFC 6906 — The 'profile' Link Relation Type](https://www.rfc-editor.org/rfc/rfc6906): khái niệm profile và relation `profile`.
-- [JSON Hypertext Application Language — HAL draft](https://datatracker.ietf.org/doc/html/draft-kelly-json-hal-09): thuộc tính profile của HAL Link Object.
-
+- [Spring HATEOAS — Link API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html): `withProfile` and `getProfile` methods.
+- [RFC 6906 — The 'profile' Link Relation Type](https://www.rfc-editor.org/rfc/rfc6906): profile concepts and the `profile` relation.
+- [JSON Hypertext Application Language — HAL draft](https://datatracker.ietf.org/doc/html/draft-kelly-json-hal-09): the `profile` attribute of a HAL Link Object.

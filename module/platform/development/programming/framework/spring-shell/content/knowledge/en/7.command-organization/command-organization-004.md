@@ -1,23 +1,23 @@
-# Bí danh lệnh và điều kiện hỗ trợ của API đang dùng
+# Command Aliases and Supported API Conditions
 
-Bí danh (alias) cho phép người dùng gọi cùng một command bằng nhiều tên. Ví dụ, một thao tác tìm khách hàng có thể được gọi bằng `customer find`, `customer get` hoặc `cust find`. Các tên này cùng dẫn tới một xử lý, nên người dùng có thể dùng tên ngắn hơn hoặc tiếp tục dùng cú pháp cũ trong thời gian ứng dụng đổi tên lệnh.
+An alias lets users invoke the same command by multiple names. For example, a customer lookup operation can be invoked as `customer find`, `customer get`, or `cust find`. These names all route to the same handler, allowing users to type a shorter name or continue using older syntax while the application renames commands.
 
-Spring Shell có nhiều mô hình đăng ký command. Cách khai báo bí danh phụ thuộc API mà dự án đang dùng: annotation legacy `@ShellMethod`, annotation mới `@Command` hoặc đăng ký programmatic bằng `CommandRegistration`. Các API này có cú pháp và quy tắc ghép tên khác nhau; cần đối chiếu phiên bản dependency trước khi sao chép ví dụ.
+Spring Shell provides several command registration models. How you declare aliases depends on the API your project uses: the legacy `@ShellMethod` annotation, the newer `@Command` annotation, or programmatic registration via `CommandRegistration`. These APIs have different syntax and name-composition rules; check your dependency version before copying examples.
 
-Spring Shell hỗ trợ xây dựng CLI bằng khai báo command, xử lý đối số, validation, trợ giúp và tự hoàn thành. Bài này tập trung vào cách đặt bí danh cho command, cách phân biệt bí danh command với bí danh option và những điều kiện phiên bản cần kiểm tra để chọn đúng API.
+Spring Shell supports building CLIs via command declarations, argument handling, validation, help, and completion. This article focuses on defining command aliases, distinguishing command aliases from option aliases, and the version conditions to check when choosing the right API.
 
-Sau bài này, bạn có thể:
+After this article, you will be able to:
 
-- Giải thích mục đích và cách thiết kế bí danh command.
-- Khai báo nhiều tên gọi bằng `@ShellMethod(key = ...)` trong mô hình legacy.
-- Khai báo alias bằng `@Command(alias = ...)` trong mô hình annotation mới của Spring Shell 3.x.
-- Đăng ký alias bằng `CommandRegistration.Builder.withAlias()` trong mô hình programmatic 3.x.
-- Nhận biết các khác biệt quan trọng giữa Spring Shell 2.x, 3.x và 4.x.
-- Kiểm tra alias, tránh xung đột tên và duy trì tương thích khi đổi tên command.
+- Explain the purpose and design of command aliases.
+- Declare multiple invocation names using `@ShellMethod(key = ...)` in the legacy model.
+- Declare aliases using `@Command(alias = ...)` in the new Spring Shell 3.x annotation model.
+- Register aliases using `CommandRegistration.Builder.withAlias()` in the 3.x programmatic model.
+- Recognize key differences between Spring Shell 2.x, 3.x, and 4.x.
+- Verify aliases, prevent name conflicts, and preserve compatibility when renaming commands.
 
-## 1. Bí danh command là gì?
+## 1. What is a command alias?
 
-Một command có một hành vi chính nhưng có thể được gọi bằng nhiều tên. Ví dụ:
+A command has one primary behavior but can be invoked using multiple names. For example:
 
 ```text
 customer find --id 42
@@ -25,32 +25,32 @@ customer get --id 42
 cust find --id 42
 ```
 
-Nếu ba cách gọi được khai báo làm bí danh của cùng command, Spring Shell chuyển chúng tới cùng target. Người dùng có thể chọn cách gõ phù hợp mà ứng dụng vẫn giữ một nơi triển khai nghiệp vụ.
+If all three invocations are declared as aliases of the same command, Spring Shell routes them to the same target. Users can choose whichever form is convenient while the application maintains a single business implementation.
 
-Bí danh thường hữu ích trong ba tình huống:
+Aliases are commonly useful in three situations:
 
-1. **Tên rút gọn:** cung cấp tên ngắn cho lệnh thường dùng, chẳng hạn `cust list`.
-2. **Tương thích ngược:** giữ tên cũ khi command được đổi tên, giúp script và thói quen của người dùng không bị gián đoạn ngay lập tức.
-3. **Từ đồng nghĩa dễ nhớ:** hỗ trợ các cách diễn đạt quen thuộc như `show`, `get` hoặc `view` cho cùng một thao tác đọc dữ liệu.
+1. **Shorthand names:** provide a short name for a frequently used command, such as `cust list`.
+2. **Backward compatibility:** keep the old name when a command is renamed, preventing immediate disruption to scripts and user habits.
+3. **Memorable synonyms:** support familiar phrasing such as `show`, `get`, or `view` for the same read operation.
 
-Không nên tạo quá nhiều alias. Danh sách tên gọi quá dài làm giao diện khó học, khó tài liệu hóa và tăng khả năng xung đột với command khác.
+Avoid creating too many aliases. An overly long list of names makes the interface harder to learn and document, and increases the chance of colliding with other commands.
 
-### Phân biệt bí danh command và bí danh option
+### Distinguishing command aliases from option aliases
 
-Hai loại bí danh này nằm ở hai cấp khác nhau:
+These two kinds of aliases operate at different levels:
 
-| Loại | Ví dụ | Ý nghĩa |
+| Type | Example | Meaning |
 |---|---|---|
-| Bí danh command | `customer find` và `customer get` | Hai tên command gọi cùng một thao tác. |
-| Bí danh option | `customer find -i 42` và `customer find --id 42` | Hai tên option truyền cùng một tham số. |
+| Command alias | `customer find` and `customer get` | Two command names invoking the same operation. |
+| Option alias | `customer find -i 42` and `customer find --id 42` | Two option names passing the same parameter. |
 
-Với API legacy, option có thể khai báo nhiều tên bằng `@ShellOption(value = {"-i", "--id"})`. Cấu hình này không tạo bí danh cho command `customer find`; nó chỉ cho phép hai cách viết của tham số `id`.
+In the legacy API, an option can declare multiple names via `@ShellOption(value = {"-i", "--id"})`. That configuration does not create an alias for the `customer find` command; it only allows two ways to write the `id` parameter.
 
-Ngoài ra, bí danh command trong Spring Shell là một phần của command catalog. Nó khác alias được định nghĩa trong Bash, PowerShell hoặc file profile của hệ điều hành. Alias của hệ điều hành không tự động trở thành command của Spring Shell và có thể không tồn tại khi command chạy trong script hoặc môi trường khác.
+Additionally, a Spring Shell command alias is part of the command catalog. It differs from aliases defined in Bash, PowerShell, or OS profile files. Operating system shell aliases do not automatically become Spring Shell commands and may not exist when the command runs in a script or another environment.
 
-## 2. Mô hình legacy: nhiều key trong `@ShellMethod`
+## 2. Legacy model: multiple keys in `@ShellMethod`
 
-Trong API legacy của Spring Shell 2.x và 3.x, lớp command được đánh dấu `@ShellComponent`, còn phương thức được đánh dấu `@ShellMethod`. Thuộc tính `key` nhận một hoặc nhiều tên command. Khi truyền nhiều key, mỗi key là một tên gọi riêng cho cùng phương thức.
+In the legacy API of Spring Shell 2.x and 3.x, command classes are annotated with `@ShellComponent`, and methods are annotated with `@ShellMethod`. The `key` attribute accepts one or more command names. When multiple keys are passed, each key is an independent invocation name for the same method.
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -61,16 +61,16 @@ import org.springframework.shell.standard.ShellOption;
 public class CustomerCommands {
 
     @ShellMethod(
-            value = "Tìm khách hàng theo mã.",
+            value = "Find a customer by ID.",
             key = {"customer find", "customer get", "cust find"})
     public String find(
             @ShellOption(value = {"-i", "--id"}) long id) {
-        return "Đang tìm khách hàng #" + id;
+        return "Finding customer #" + id;
     }
 }
 ```
 
-Ba key trên là ba tên command hoàn chỉnh. Người dùng có thể gọi:
+The three keys above are three complete command names. Users can run:
 
 ```text
 customer find --id 42
@@ -78,23 +78,23 @@ customer get --id 42
 cust find -i 42
 ```
 
-Trong cả ba trường hợp, Spring Shell gọi phương thức `find()` và ánh xạ `id` như nhau. Tên trong `key` có thể gồm nhiều từ; dấu cách phân chia các thành phần của command.
+In all three cases, Spring Shell invokes the `find()` method and maps `id` identically. Names in `key` can contain multiple words; spaces separate command segments.
 
-### Quy tắc cần nhớ của `key`
+### Key rules to remember for `key`
 
-- Nếu không khai báo `key`, Spring Shell suy ra tên từ tên phương thức, thường chuyển camelCase thành kebab-case.
-- Nếu `key` có một giá trị, đó là tên command được chỉ định rõ.
-- Nếu `key` có nhiều giá trị, từng giá trị là một tên gọi khác nhau của cùng phương thức.
-- Các key là tên đầy đủ. Không có cơ chế tự động lấy một phần của key đầu tiên làm tiền tố cho các key còn lại.
-- `@ShellMethod.value` vẫn là mô tả ngắn của command, không phải bí danh.
+- If `key` is omitted, Spring Shell derives the name from the method name, typically converting camelCase to kebab-case.
+- If `key` has one value, that is the explicitly specified command name.
+- If `key` has multiple values, each value is an alternative invocation name for the same method.
+- Keys are complete names. There is no mechanism that automatically takes part of the first key as a prefix for the remaining keys.
+- `@ShellMethod.value` remains the short command description, not an alias.
 
-Mô hình này phù hợp với ứng dụng đang sử dụng `@ShellComponent` và `@ShellMethod`. Nếu dự án đã chuyển sang annotation mới hoặc đăng ký programmatic, hãy dùng cơ chế tương ứng thay vì trộn hai mô hình trong cùng một command.
+This model suits applications already using `@ShellComponent` and `@ShellMethod`. If your project has migrated to the newer annotation model or programmatic registration, use the corresponding mechanism rather than mixing both models on the same command.
 
-## 3. Mô hình annotation mới trong Spring Shell 3.x: `@Command(alias = ...)`
+## 3. New annotation model in Spring Shell 3.x: `@Command(alias = ...)`
 
-Spring Shell bổ sung mô hình annotation mới từ dòng 3.1.x. Mô hình này dùng `@Command` thay cho cặp annotation legacy `@ShellComponent` và `@ShellMethod`. Trong Spring Shell 3.x, thuộc tính `command` xác định tên command, còn `alias` khai báo tên thay thế.
+Spring Shell added the new annotation model starting in the 3.1.x line. This model uses `@Command` in place of the legacy `@ShellComponent` and `@ShellMethod` annotations. In Spring Shell 3.x, the `command` attribute sets the command name, while `alias` declares alternative names.
 
-Ví dụ một command có nhiều alias:
+Example of a command with multiple aliases:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -104,18 +104,18 @@ public class CustomerCommands {
 
     @Command(command = "customer find",
             alias = {"customer get", "cust find"},
-            description = "Tìm khách hàng theo mã.")
+            description = "Find a customer by ID.")
     public String find() {
-        return "Đang tìm khách hàng.";
+        return "Finding customer.";
     }
 }
 ```
 
-Trong ví dụ, `customer find` là tên chính; `customer get` và `cust find` là hai alias. Mỗi phần tử của mảng `alias` là một tên thay thế. Với alias nhiều từ, có thể viết toàn bộ tên trong một chuỗi như ví dụ trên.
+In this example, `customer find` is the primary name; `customer get` and `cust find` are two aliases. Each element of the `alias` array is an alternative name. For multi-word aliases, you can write the full name in one string as shown above.
 
-### Dùng tiền tố ở cấp lớp
+### Using a class-level prefix
 
-Trong Spring Shell 3.x, `@Command` có thể được đặt ở cấp lớp để chia sẻ tiền tố và cấu hình với các phương thức command bên trong. Alias ở cấp lớp được dùng làm tiền tố cho alias ở cấp phương thức:
+In Spring Shell 3.x, `@Command` can be placed at the class level to share a prefix and configuration with the command methods inside. A class-level alias serves as a prefix for method-level aliases:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -124,20 +124,20 @@ import org.springframework.shell.command.annotation.Command;
 public class CustomerCommands {
 
     @Command(command = "find", alias = "get",
-            description = "Tìm khách hàng theo mã.")
+            description = "Find a customer by ID.")
     public String find() {
-        return "Đang tìm khách hàng.";
+        return "Finding customer.";
     }
 }
 ```
 
-Tên chính là `customer find`; alias được ghép thành `cust get`. Cấp lớp cung cấp phần tiền tố, còn cấp phương thức cung cấp phần lệnh con và alias tương ứng.
+The primary name is `customer find`; the alias resolves to `cust get`. The class level supplies the prefix, while the method level supplies the subcommand and corresponding alias.
 
-Có một quy tắc dễ bỏ sót: nếu chỉ khai báo alias ở cấp lớp nhưng phương thức không khai báo alias ở cấp phương thức, alias cấp lớp không tự tạo ra một tên thay thế cho mọi command. Alias cấp lớp đóng vai trò tiền tố khi alias cấp phương thức được khai báo. Hãy kiểm tra trường hợp này nếu `help` không hiển thị hoặc shell không nhận tên thay thế như mong đợi.
+There is an easy-to-miss rule: if you declare an alias only at the class level without declaring an alias on the method, the class-level alias does not automatically generate an alternative name for every command. The class-level alias acts as a prefix when a method-level alias is declared. Check this case if `help` does not show or the shell does not accept an alternative name as expected.
 
-### Bật đăng ký command trong mô hình annotation mới
+### Enabling command registration in the new annotation model
 
-Trong Spring Shell 3.x, chỉ đặt `@Command` lên lớp và phương thức chưa đủ để đăng ký target. Cần bật việc phát hiện command bằng `@EnableCommand` hoặc `@CommandScan`:
+In Spring Shell 3.x, placing `@Command` on classes and methods alone is not enough to register targets. You must enable command discovery with `@EnableCommand` or `@CommandScan`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -149,11 +149,11 @@ public class ShellCommandConfiguration {
 }
 ```
 
-Hoặc dùng `@CommandScan` trên cấu hình ứng dụng để quét các command target trong phạm vi package được chọn. Đây là điều kiện đăng ký của mô hình annotation mới trong Spring Shell 3.x. Nếu quên bước này, command và alias có thể không xuất hiện trong command catalog dù annotation đã được viết đúng.
+Or use `@CommandScan` on your application configuration to scan command targets within the selected package scope. This is a registration prerequisite for the new annotation model in Spring Shell 3.x. If you omit this step, commands and aliases may not appear in the command catalog even when annotations are written correctly.
 
-## 4. Mô hình programmatic trong Spring Shell 3.x: `withAlias()`
+## 4. Programmatic model in Spring Shell 3.x: `withAlias()`
 
-Khi đăng ký command bằng `CommandRegistration`, có thể tạo alias qua `withAlias()`. Mỗi lần gọi `withAlias()` mở một cấu hình alias; `command(...)` đặt tên alias và `and()` quay lại builder chính.
+When registering commands with `CommandRegistration`, aliases can be created through `withAlias()`. Each call to `withAlias()` opens an alias configuration; `command(...)` sets the alias name and `and()` returns to the main builder.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -167,7 +167,7 @@ public class CustomerCommandConfiguration {
     CommandRegistration customerFindCommand() {
         return CommandRegistration.builder()
                 .command("customer", "find")
-                .description("Tìm khách hàng theo mã.")
+                .description("Find a customer by ID.")
                 .withAlias()
                     .command("customer", "get")
                     .and()
@@ -175,55 +175,55 @@ public class CustomerCommandConfiguration {
                     .command("cust", "find")
                     .and()
                 .withTarget()
-                    .function(context -> "Đang tìm khách hàng.")
+                    .function(context -> "Finding customer.")
                     .and()
                 .build();
     }
 }
 ```
 
-Command chính là `customer find`; hai alias là `customer get` và `cust find`. Mỗi khối `withAlias()` tạo một alias riêng. Trong `AliasSpec`, các phần tử truyền vào `command(String...)` được ghép thành một tên nhiều từ. Vì vậy, `.command("cust", "find")` tạo một alias `cust find`, không phải hai alias đơn lẻ `cust` và `find`.
+The primary command is `customer find`; the two aliases are `customer get` and `cust find`. Each `withAlias()` block creates one distinct alias. In `AliasSpec`, the elements passed to `command(String...)` are joined into a single multi-word name. Therefore, `.command("cust", "find")` creates one alias `cust find`, not two single aliases `cust` and `find`.
 
-Nếu cần ba alias, khai báo ba khối `withAlias()`. Cách viết tường minh này giúp người đọc nhận biết chính xác tên nào được tạo ra và tránh nhầm lẫn giữa danh sách token của một tên nhiều từ với danh sách các alias.
+If you need three aliases, declare three `withAlias()` blocks. This explicit style helps readers see the exact names being created and avoids confusing the tokens of a multi-word name with a list of separate aliases.
 
-## 5. So sánh API và điều kiện hỗ trợ theo phiên bản
+## 5. Comparing APIs and version support conditions
 
-Không phải ví dụ alias nào cũng dùng được trong mọi phiên bản Spring Shell. Bảng sau giúp chọn đúng cách triển khai:
+Not every alias example works in every Spring Shell version. The following table helps choose the right implementation:
 
 | API | Spring Shell 2.x | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|---|---|
-| `@ShellMethod(key = {...})` | Có, là mô hình legacy | Có, nhưng thuộc mô hình legacy đã bị deprecated | Đã bị loại bỏ |
-| `@Command(command = ..., alias = ...)` | Không có trong mô hình 2.x | Có từ dòng 3.1.x; hỗ trợ alias ở cấp lớp và phương thức | `@Command(name = ..., alias = ...)` chỉ còn ở cấp phương thức; dùng `@CommandGroup` cho tiền tố/nhóm |
-| `CommandRegistration.withAlias()` | Không dùng API 3.x này | Có trong mô hình programmatic 3.x | Mô hình programmatic đã được thiết kế lại quanh `Command` và `CommandRegistry` |
+| `@ShellMethod(key = {...})` | Available, legacy model | Available, part of the deprecated legacy model | Removed |
+| `@Command(command = ..., alias = ...)` | Not in 2.x | Available from 3.1.x; supports class- and method-level aliases | `@Command(name = ..., alias = ...)` is method-level only; use `@CommandGroup` for prefix/group |
+| `CommandRegistration.withAlias()` | No 3.x API | Available in 3.x programmatic model | Programmatic model redesigned around `Command` and `CommandRegistry` |
 
-Các khác biệt quan trọng:
+Key differences:
 
-- **Spring Shell 2.x:** nếu dùng annotation, khai báo nhiều key trong `@ShellMethod`. Không sao chép `@Command(alias = ...)` của mô hình 3.x vào dự án 2.x.
-- **Spring Shell 3.x:** có cả API legacy và mô hình mới. `@ShellMethod` vẫn hoạt động trong các bản 3.x nhưng đã được đánh dấu legacy/deprecated; `@Command` và `CommandRegistration` là các lựa chọn mới hơn.
-- **Spring Shell 4.x:** các annotation legacy như `@ShellComponent`, `@ShellMethod` và `@ShellOption` đã bị loại bỏ. Annotation mới dùng package `org.springframework.shell.core.command.annotation`; thuộc tính `command` đổi thành `name`, và `@Command` không còn đặt ở cấp lớp. Dùng `@CommandGroup` khi cần tiền tố và nhóm chung.
-- **Programmatic 4.x:** API đăng ký command được thiết kế lại quanh `Command` và `CommandRegistry`; không giả định builder `CommandRegistration` của 3.x vẫn giữ nguyên.
+- **Spring Shell 2.x:** if using annotations, declare multiple keys in `@ShellMethod`. Do not copy 3.x `@Command(alias = ...)` into a 2.x project.
+- **Spring Shell 3.x:** both the legacy API and the new model exist. `@ShellMethod` still works in 3.x releases but is marked legacy/deprecated; `@Command` and `CommandRegistration` are the newer options.
+- **Spring Shell 4.x:** legacy annotations such as `@ShellComponent`, `@ShellMethod`, and `@ShellOption` have been removed. New annotations live in package `org.springframework.shell.core.command.annotation`; the `command` attribute changed to `name`, and `@Command` can no longer be placed at the class level. Use `@CommandGroup` when a shared prefix and group are needed.
+- **Programmatic 4.x:** the command registration API was redesigned around `Command` and `CommandRegistry`; do not assume the 3.x `CommandRegistration` builder remains unchanged.
 
-Trước khi chọn ví dụ, hãy kiểm tra phiên bản `spring-shell` thực tế trong Maven hoặc Gradle, package import mà IDE resolve và tài liệu API tương ứng. Không chỉ dựa vào phiên bản Spring Boot vì một dự án có thể quản lý Spring Shell qua BOM hoặc dependency management riêng.
+Before choosing an example, check the actual `spring-shell` version in Maven or Gradle, the package imports resolved by your IDE, and the matching API documentation. Do not rely solely on the Spring Boot version because a project may manage Spring Shell through a BOM or separate dependency management.
 
-## 6. Chọn một mô hình nhất quán cho dự án
+## 6. Choose a consistent model for your project
 
-Nếu code hiện tại dùng `@ShellComponent` và `@ShellMethod`, cách thay đổi ít nhất là thêm alias vào mảng `key`. Nếu dự án đã sử dụng mô hình `@Command` mới của Spring Shell 3.x, khai báo `alias` ở đúng cấp lớp hoặc phương thức. Nếu command được tạo bằng `CommandRegistration`, dùng `withAlias()`.
+If existing code uses `@ShellComponent` and `@ShellMethod`, the smallest change is adding aliases to the `key` array. If the project already uses Spring Shell 3.x's new `@Command` model, declare `alias` at the appropriate class or method level. If commands are created via `CommandRegistration`, use `withAlias()`.
 
-Không nên định nghĩa cùng một command trong nhiều mô hình chỉ để có thêm alias. Việc trộn nhiều registration path có thể làm command catalog có tên trùng, khiến người bảo trì khó xác định target nào được gọi. Chọn một cơ chế làm nguồn đăng ký cho command đó và kiểm tra kết quả sau khi Spring khởi tạo.
+Do not define the same command across multiple models just to add aliases. Mixing multiple registration paths can introduce duplicate names in the command catalog, making it hard for maintainers to determine which target gets invoked. Pick one mechanism as the registration source for that command and verify the result after Spring starts up.
 
-Một quy ước đặt tên hữu ích:
+A helpful naming convention:
 
-1. Giữ một tên chính theo cấu trúc nhất quán, ví dụ `customer find`.
-2. Chọn alias ngắn nhưng vẫn có nghĩa, ví dụ `cust find`.
-3. Khi đổi tên, giữ alias cũ trong thời gian chuyển tiếp nếu cần tương thích script.
-4. Ghi alias trong tài liệu CLI và ví dụ sử dụng.
-5. Đặt lịch loại bỏ alias cũ khi người dùng và script đã chuyển sang tên mới.
+1. Keep one canonical primary name following a consistent structure, such as `customer find`.
+2. Choose short aliases that remain meaningful, such as `cust find`.
+3. When renaming, keep the old name as an alias during a transition period if script compatibility is needed.
+4. Document aliases in CLI docs and usage examples.
+5. Schedule removal of old aliases once users and scripts have migrated to the new name.
 
-## 7. Kiểm tra alias sau khi đăng ký
+## 7. Verify aliases after registration
 
-Sau khi khởi động ứng dụng, chạy `help` để xác nhận command chính đã được đăng ký. Trợ giúp chi tiết giúp kiểm tra cú pháp và mô tả. Tuy nhiên, không nên mặc định mọi template trợ giúp sẽ hiển thị toàn bộ alias theo cùng một định dạng; hãy gọi trực tiếp từng tên để xác nhận hành vi.
+After starting the application, run `help` to confirm the primary command is registered. Detailed help lets you check syntax and descriptions. However, do not assume every help template renders all aliases in the same format; invoke each name directly to confirm behavior.
 
-Ví dụ kiểm tra thủ công:
+Example manual checks:
 
 ```text
 help
@@ -233,63 +233,63 @@ customer get --id 42
 cust find --id 42
 ```
 
-Với mô hình programmatic, có thể viết integration test để gọi từng tên qua test client hoặc test harness mà phiên bản Spring Shell đang dùng hỗ trợ. Mỗi tên phải dẫn tới cùng target và nhận tham số tương đương.
+With the programmatic model, you can write integration tests to invoke each name through the test client or test harness supported by your Spring Shell version. Every name should route to the same target and accept equivalent parameters.
 
-Các điểm cần kiểm tra:
+Items to verify:
 
-- Command chính gọi đúng target.
-- Từng alias gọi cùng target với command chính.
-- Alias nhiều từ được nhập đúng thứ tự token.
-- Option và alias option hoạt động giống nhau qua tất cả tên command.
-- Không có alias trùng với command khác hoặc alias của command khác.
-- Command được đăng ký đúng một lần, không có target trùng ngoài dự kiến.
-- Script đang dùng tên cũ vẫn chạy trong giai đoạn tương thích.
+- Primary command invokes the expected target.
+- Every alias invokes the same target as the primary command.
+- Multi-word aliases work with the expected token order.
+- Options and option aliases behave identically across all command names.
+- No alias collides with another command or another command's alias.
+- Each command is registered once, with no unintended duplicate targets.
+- Existing scripts using the old name continue working during the compatibility window.
 
-## 8. Xử lý xung đột và đổi tên command
+## 8. Handling conflicts and renaming commands
 
-Alias cần duy nhất trong phạm vi command catalog. Nếu hai command cùng nhận một tên, việc phân giải có thể trở nên mơ hồ hoặc gây lỗi đăng ký tùy cơ chế và phiên bản. Đừng dựa vào thứ tự khởi tạo bean để quyết định target nào thắng.
+Aliases must be unique across the command catalog. If two commands claim the same name, resolution can become ambiguous or fail registration depending on the mechanism and version. Do not rely on bean initialization order to determine which target wins.
 
-Khi đổi `customer search` thành `customer find`, có thể triển khai theo các bước:
+When renaming `customer search` to `customer find`, you can roll out the change in steps:
 
-1. Đặt `customer find` làm tên chính.
-2. Thêm `customer search` làm alias chuyển tiếp.
-3. Cập nhật tài liệu và ví dụ để ưu tiên tên mới.
-4. Ghi log hoặc thống kê nếu cần biết alias cũ còn được sử dụng hay không.
-5. Thông báo thời điểm loại bỏ alias cũ.
-6. Xóa alias sau khi các script và người dùng đã chuyển đổi.
+1. Make `customer find` the primary name.
+2. Add `customer search` as a transitional alias.
+3. Update documentation and examples to prefer the new name.
+4. Log or track usage if you need to know whether the old alias is still called.
+5. Announce when the old alias will be removed.
+6. Remove the alias once scripts and users have migrated.
 
-Không đổi target hoặc ý nghĩa nghiệp vụ chỉ vì thêm alias. Bí danh là một cách gọi khác của cùng thao tác; nếu hai tên cần hành vi khác nhau, hãy khai báo hai command riêng và tách logic tương ứng.
+Do not change the target or domain behavior simply because you added an alias. An alias is an alternative way to call the same operation; if two names require different behavior, declare two separate commands and separate their logic accordingly.
 
-## 9. Lỗi thường gặp
+## 9. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Alias trong `@ShellMethod` không chạy | Key chưa được khai báo trong mảng hoặc nhập sai tên nhiều từ | Kiểm tra toàn bộ giá trị `key` và gọi đúng chuỗi. |
-| `@Command(alias = ...)` không được đăng ký | Chưa bật `@EnableCommand` hoặc `@CommandScan` trong Spring Shell 3.x | Bổ sung cơ chế đăng ký target của mô hình annotation mới. |
-| Alias cấp lớp không hoạt động | Chỉ khai báo alias ở cấp lớp nhưng phương thức không có alias tương ứng | Khai báo alias ở cấp phương thức theo quy tắc ghép tiền tố. |
-| `withAlias()` tạo tên khác mong đợi | Nhầm các phần tử trong `command(String...)` là nhiều alias riêng | Dùng một khối `withAlias()` cho mỗi alias và truyền các token của tên nhiều từ vào cùng khối. |
-| Lỗi import sau khi nâng cấp lên 4.x | Package thay đổi và API legacy bị loại bỏ | Dùng annotation và package của Spring Shell 4.x; chuyển `command` sang `name`. |
-| Command chạy nhầm target | Tên chính hoặc alias bị trùng giữa các registration | Tìm và loại bỏ tên trùng trong command catalog. |
-| Alias chạy nhưng option không được nhận | Nhầm bí danh command với bí danh option hoặc cú pháp option không khớp | Kiểm tra riêng key/alias command và metadata của từng option. |
+| Alias in `@ShellMethod` does not run | Key is missing from the array or multi-word name was typed incorrectly | Check all `key` values and invoke the exact sequence. |
+| `@Command(alias = ...)` is not registered | `@EnableCommand` or `@CommandScan` is not enabled in Spring Shell 3.x | Add the target registration mechanism for the new annotation model. |
+| Class-level alias does not work | Alias declared only at class level while the method has no corresponding alias | Declare a method-level alias following prefix-composition rules. |
+| `withAlias()` produces unexpected names | Elements of `command(String...)` mistaken for multiple separate aliases | Use one `withAlias()` block per alias and pass multi-word tokens in that block. |
+| Import errors after upgrading to 4.x | Package changed and legacy API was removed | Use Spring Shell 4.x annotations and packages; change `command` to `name`. |
+| Command runs the wrong target | Primary name or alias duplicates across registrations | Find and remove duplicate names in the command catalog. |
+| Alias runs but options are not recognized | Confused command alias with option alias or option syntax mismatch | Verify command keys/aliases separately from each option's metadata. |
 
-## 10. Bài tập thực hành
+## 10. Hands-on exercise
 
-Tạo command quản lý khách hàng với tên chính `customer find`. Thực hiện bài tập theo API mà dự án đang sử dụng:
+Create a customer management command whose primary name is `customer find`. Complete the exercise using the API your project uses:
 
-1. Thêm alias `customer get` và `cust find`.
-2. Giữ option `--id` và bí danh `-i` cho mã khách hàng.
-3. Gọi cả ba tên với cùng một mã và xác nhận chúng chạy cùng xử lý.
-4. Kiểm tra `help` và trợ giúp chi tiết sau khi khởi động.
-5. Thử khai báo một alias trùng với tên command khác và quan sát cách ứng dụng phát hiện xung đột; sau đó loại bỏ xung đột.
-6. Đổi tên chính từ `customer find` sang `customer lookup`, giữ `customer find` làm alias tương thích.
-7. Ghi lại API, package import và phiên bản Spring Shell của dự án để giải thích vì sao cú pháp alias đó được hỗ trợ.
+1. Add aliases `customer get` and `cust find`.
+2. Keep the `--id` option and its `-i` alias for the customer identifier.
+3. Invoke all three names with the same ID and verify they run the same handler.
+4. Check `help` and detailed command help after startup.
+5. Try declaring an alias that collides with another command name and observe how the application detects the conflict; then remove the conflict.
+6. Rename the primary command from `customer find` to `customer lookup`, keeping `customer find` as a compatibility alias.
+7. Record the API, package imports, and Spring Shell version in your project to explain why that alias syntax is supported.
 
-Khi hoàn thành, bạn cần giải thích được bí danh command khác bí danh option ở điểm nào, mỗi API tạo alias ra sao và những thay đổi nào cần thực hiện khi nâng cấp phiên bản Spring Shell.
+Once finished, you should be able to explain how a command alias differs from an option alias, how each API defines aliases, and what changes are required when upgrading Spring Shell versions.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Alias](https://docs.spring.io/spring-shell/reference/3.3/commands/alias.html): khai báo alias bằng `CommandRegistration` và `@Command`.
-- [Spring Shell 3.3 – Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): nhiều key trong `@ShellMethod` và hành vi của API legacy.
-- [Spring Shell 3.3 – Annotation Registration](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/annotation.html): `@Command`, `@EnableCommand` và `@CommandScan`.
-- [CommandRegistration.AliasSpec API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandRegistration.AliasSpec.html): cấu hình alias trong mô hình programmatic 3.x.
-- [Spring Shell 4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): các thay đổi breaking khi chuyển từ 3.x lên 4.x.
+- [Spring Shell 3.3 – Alias](https://docs.spring.io/spring-shell/reference/3.3/commands/alias.html): declaring aliases with `CommandRegistration` and `@Command`.
+- [Spring Shell 3.3 – Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): multiple keys in `@ShellMethod` and legacy API behavior.
+- [Spring Shell 3.3 – Annotation Registration](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/annotation.html): `@Command`, `@EnableCommand`, and `@CommandScan`.
+- [CommandRegistration.AliasSpec API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandRegistration.AliasSpec.html): configuring aliases in the 3.x programmatic model.
+- [Spring Shell 4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): breaking changes when upgrading from 3.x to 4.x.

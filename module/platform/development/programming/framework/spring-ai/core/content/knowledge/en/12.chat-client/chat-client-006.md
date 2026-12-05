@@ -1,32 +1,32 @@
-# Ghi đè giá trị mặc định tại từng lời gọi
+# Overriding Default Values Per Call
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cấu hình mặc định ở `ChatClient.Builder` với cấu hình riêng của một request.
-- Đặt default system instruction, advisor và generation options cho một `ChatClient`.
-- Ghi đè các tùy chọn như model hoặc temperature tại từng lần gọi bằng API request-level.
-- Hiểu cách xử lý khi giá trị mặc định và giá trị riêng của request cùng xuất hiện.
-- Giới hạn những giá trị được phép ghi đè để bảo vệ chi phí, dữ liệu và chính sách của ứng dụng.
-- Kiểm thử để xác nhận request sử dụng đúng giá trị dự kiến.
+- Distinguish defaults configured on `ChatClient.Builder` from per-request configuration.
+- Set default system instructions, advisors, and generation options for a `ChatClient`.
+- Override options such as model or temperature on individual calls using the request-level API.
+- Understand what happens when both client defaults and request-level values are present.
+- Restrict which values may be overridden to protect costs, data, and application policies.
+- Write tests to verify that requests use the expected values.
 
-## 1. Vì sao cần giá trị mặc định và ghi đè theo request?
+## 1. Why Have Defaults and Per-Request Overrides?
 
-Một ứng dụng thường có nhiều tác vụ dùng chung một `ChatClient`, nhưng mỗi tác vụ có thể cần cách sinh khác nhau. Ví dụ, trợ lý hỗ trợ khách hàng cần câu trả lời ngắn, trong khi chức năng tóm tắt báo cáo cần nhiều chi tiết hơn. Nếu lặp lại toàn bộ cấu hình trong từng service, mã nguồn dễ trùng lặp và khó điều chỉnh.
+An application often has multiple tasks sharing a single `ChatClient`, yet each task may need different generation settings. For example, a customer support assistant needs short answers, while a report summarization feature requires more detail. Repeating the full configuration in every service leads to duplicate code that is hard to maintain.
 
-Spring AI `ChatClient.Builder` cho phép thiết lập các giá trị mặc định để mọi request tạo từ client dùng chung một cấu hình cơ sở. Khi một tác vụ cần hành vi khác, request có thể truyền giá trị riêng tại thời điểm gọi.
+Spring AI's `ChatClient.Builder` lets you configure default values so every request created from the client shares a baseline configuration. When a task requires different behavior, the request can supply its own values at call time.
 
-Có thể hình dung hai tầng:
+You can think of this as two layers:
 
-- **Default ở cấp client:** chính sách chung được thiết lập khi xây dựng `ChatClient`, ví dụ system instruction mặc định, model hoặc temperature mặc định, advisors mặc định.
-- **Override ở cấp request:** giá trị chỉ áp dụng cho một lần gọi, ví dụ model khác, temperature khác, system/user content riêng hoặc advisor bổ sung.
+- **Client-level defaults:** shared policies set when building `ChatClient`, such as default system instructions, default model or temperature, and default advisors.
+- **Request-level overrides:** values applied only to a single call, such as a different model, a different temperature, custom system/user content, or additional advisors.
 
-Việc ghi đè giúp tái sử dụng client mà vẫn linh hoạt theo tác vụ. Ứng dụng cần xác định rõ giá trị nào được phép thay đổi và ai có quyền quyết định chúng.
+Overriding allows reusing the client while staying flexible per task. The application must clearly define which values may change and who is permitted to decide them.
 
-## 2. Thiết lập default khi xây dựng ChatClient
+## 2. Setting Defaults When Building ChatClient
 
-Ví dụ cấu hình một client dùng chung cho trợ lý hỗ trợ:
+Example configuring a shared client for a support assistant:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -41,9 +41,9 @@ public class ChatClientConfiguration {
     ChatClient supportChatClient(ChatClient.Builder builder) {
         return builder
                 .defaultSystem("""
-                        Bạn là trợ lý hỗ trợ khách hàng.
-                        Trả lời bằng tiếng Việt, lịch sự và rõ ràng.
-                        Không suy đoán dữ kiện hoặc cam kết ngoài chính sách.
+                        You are a customer support assistant.
+                        Reply in English, politely and clearly.
+                        Do not guess facts or make commitments outside policy.
                         """)
                 .defaultOptions(OpenAiChatOptions.builder()
                         .model("gpt-4o-mini")
@@ -54,15 +54,15 @@ public class ChatClientConfiguration {
 }
 ```
 
-Trong ví dụ, `defaultSystem(...)` đặt chỉ dẫn hệ thống mặc định và `defaultOptions(...)` đặt các generation options mặc định cho client. Tên model chỉ là ví dụ; ứng dụng phải chọn model mà provider và tài khoản thực tế hỗ trợ.
+In this example, `defaultSystem(...)` sets the default system instruction and `defaultOptions(...)` sets the default generation options for the client. Model names are only examples; the application must select a model supported by the actual provider and account.
 
-`OpenAiChatOptions` là kiểu tùy chọn riêng của OpenAI integration. Nếu dùng provider khác, hãy dùng kiểu options của provider đó hoặc `ChatOptions` chung khi phù hợp. Các package và builder method có thể thay đổi theo phiên bản Spring AI, vì vậy cần đối chiếu API của dependency đang dùng.
+`OpenAiChatOptions` is the options type specific to the OpenAI integration. If you use a different provider, use that provider's options type or generic `ChatOptions` when appropriate. Package names and builder methods may vary across Spring AI versions, so check the API of the dependency in use.
 
-Không đặt dữ liệu theo từng người dùng, thông tin đơn hàng hoặc nội dung nhạy cảm vào default của singleton `ChatClient`. Default nên là chính sách ổn định; dữ liệu thay đổi theo request phải được truyền qua prompt của request đó.
+Do not place per-user data, order details, or sensitive content into defaults of a singleton `ChatClient`. Defaults should represent stable policies; request-specific data must be passed through that request's prompt.
 
-## 3. Ghi đè generation options tại từng request
+## 3. Overriding Generation Options Per Request
 
-Một request có thể truyền `ChatOptions` qua `.options(...)`. Ví dụ client có temperature mặc định là `0.2`, nhưng tác vụ viết nội dung sáng tạo muốn tăng độ đa dạng:
+A request can pass `ChatOptions` via `.options(...)`. For example, if a client defaults to temperature `0.2`, a creative writing task might increase diversity:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -80,7 +80,7 @@ public class ContentService {
 
     public String writeDraft(String topic) {
         return chatClient.prompt()
-                .user("Viết bản nháp ngắn về chủ đề: " + topic)
+                .user("Write a short draft on the topic: " + topic)
                 .options(OpenAiChatOptions.builder()
                         .temperature(0.7)
                         .build())
@@ -90,13 +90,13 @@ public class ContentService {
 }
 ```
 
-Ở lần gọi này, temperature được chỉ định ở request-level sẽ được dùng cho request theo cơ chế hợp nhất options của Spring AI/provider. Những thuộc tính không chỉ định có thể tiếp tục nhận giá trị mặc định, tùy quy tắc merge và phiên bản adapter. Khi cần chắc chắn về một field quan trọng như model, hãy đặt field đó rõ ràng hoặc kiểm thử request cuối cùng với provider đang dùng.
+On this call, the temperature specified at the request level is used for the request according to Spring AI/provider option-merging behavior. Unspecified fields may continue using default values, depending on merge rules and the adapter version. When you need certainty about an important field such as model, set that field explicitly or test the final request against the active provider.
 
-Ví dụ khác, một request có thể chọn model cụ thể:
+In another example, a request can select a specific model:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tóm tắt đoạn văn sau: " + text)
+        .user("Summarize the following paragraph: " + text)
         .options(OpenAiChatOptions.builder()
                 .model("gpt-4o")
                 .temperature(0.1)
@@ -105,31 +105,31 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Chỉ cho phép đổi model khi ứng dụng có danh sách model được phê duyệt. Không chuyển thẳng model ID do client bên ngoài gửi lên provider nếu điều đó có thể vượt giới hạn chi phí, quyền truy cập hoặc chính sách dữ liệu.
+Allow model switching only when the application maintains an approved model list. Never forward arbitrary model IDs sent by external clients directly to the provider if doing so could bypass cost limits, access permissions, or data policies.
 
-## 4. Phân biệt giá trị mặc định với nội dung prompt riêng
+## 4. Distinguishing Defaults from Request-Specific Prompt Content
 
-Default options và prompt content là hai khái niệm khác nhau. `defaultOptions(...)` thiết lập tham số gọi model; `.user(...)` và `.system(...)` cung cấp nội dung message cho một request.
+Default options and prompt content are two separate concepts. `defaultOptions(...)` configures model invocation parameters; `.user(...)` and `.system(...)` supply message content for a single request.
 
-Ví dụ, client có default system instruction về phong cách hỗ trợ, nhưng mỗi request có câu hỏi khác nhau:
+For example, the client has a default system instruction about support tone, while each request carries a different question:
 
 ```java
 String answer = chatClient.prompt()
         .user(user -> user
-                .text("Khách hàng hỏi: {question}\nMã đơn: {orderId}")
+                .text("Customer asks: {question}\nOrder ID: {orderId}")
                 .param("question", question)
                 .param("orderId", orderId))
         .call()
         .content();
 ```
 
-Nội dung `.user(...)` chỉ tồn tại trong request hiện tại. Nó không thay đổi default system instruction đã thiết lập trên builder.
+`.user(...)` content exists only for the current request. It does not alter the default system instruction configured on the builder.
 
-Nếu cần system instruction khác cho một tác vụ, có thể truyền `.system(...)` tại request-level. Tuy nhiên, không nên mặc định rằng system message riêng sẽ xóa hoặc thay thế hoàn toàn `defaultSystem(...)`; tùy API/version, chúng có thể được đưa vào prompt như các system message cùng tồn tại. Hãy kiểm tra thứ tự message thực tế. Nếu hai chỉ dẫn xung đột, thiết kế client riêng cho từng chính sách hoặc chỉ cấu hình một system instruction rõ ràng cho request đó.
+If a task needs a different system instruction, you can pass `.system(...)` at the request level. However, do not assume a request-level system message automatically deletes or completely replaces `defaultSystem(...)`; depending on the API/version, both may be placed into the prompt as coexisting system messages. Verify the actual message ordering. If two instructions conflict, design separate clients for each policy or configure only one explicit system instruction for that request.
 
-## 5. Ví dụ dùng default và override theo chế độ nghiệp vụ
+## 5. Example Using Defaults and Overrides by Business Mode
 
-Một service có thể xác định chế độ trả lời từ nghiệp vụ, rồi chọn options tương ứng. Không nên để người gọi API tùy ý truyền trực tiếp giá trị temperature hoặc model mà không kiểm tra.
+A service can determine the response mode from business rules and choose options accordingly. Never let API callers pass arbitrary temperature or model values directly without validation.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -150,10 +150,10 @@ public class SummaryService {
 
         return chatClient.prompt()
                 .user(user -> user
-                        .text("Tóm tắt tài liệu sau. {style}\n\n{document}")
+                        .text("Summarize the following document. {style}\n\n{document}")
                         .param("style", detailed
-                                ? "Nêu bối cảnh, ý chính và kết luận."
-                                : "Chỉ nêu các ý chính thật ngắn gọn.")
+                                ? "Include background, key points, and conclusion."
+                                : "State only the key points very concisely.")
                         .param("document", document))
                 .options(OpenAiChatOptions.builder()
                         .temperature(temperature)
@@ -164,57 +164,57 @@ public class SummaryService {
 }
 ```
 
-Trong ví dụ, service quyết định `temperature` và hướng dẫn theo một tham số nghiệp vụ `detailed`. Điều này giữ quyền kiểm soát ở server. Giá trị `0.0` không bảo đảm kết quả luôn giống nhau hoặc chính xác; nó chỉ làm chiến lược sinh ít biến thiên hơn trong những điều kiện hỗ trợ.
+In this example, the service determines `temperature` and guidance from a business parameter `detailed`. This keeps control on the server. A value of `0.0` does not guarantee identical or always-accurate results; it simply reduces sampling variance under supported conditions.
 
-## 6. Ghi đè advisors và tools
+## 6. Overriding Advisors and Tools
 
-Ngoài generation options, `ChatClient.Builder` còn hỗ trợ cấu hình các thành phần mặc định như advisors và tools tùy phiên bản Spring AI. Advisor có thể thêm chức năng như quản lý lịch sử hội thoại, quan sát request hoặc biến đổi prompt.
+Besides generation options, `ChatClient.Builder` also supports configuring defaults such as advisors and tools depending on the Spring AI version. Advisors can add capabilities like conversation history management, request observability, or prompt transformation.
 
-Một client có thể được cấu hình advisor mặc định ở builder, còn request có thể truyền tham số riêng cho advisor hoặc chọn cấu hình phù hợp với tác vụ. Ví dụ dạng gọi advisor theo request:
+A client can have default advisors configured on its builder, while a request passes per-request advisor parameters or selects task-appropriate configuration. Example passing advisor parameters per request:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Trả lời câu hỏi: " + question)
+        .user("Answer the question: " + question)
         .advisors(advisorSpec -> advisorSpec
                 .param("conversationId", conversationId))
         .call()
         .content();
 ```
 
-Đoạn mã minh họa truyền tham số cho advisor ở cấp request; advisor phải được đăng ký và hỗ trợ tham số đó. API cụ thể và cách hợp nhất advisors mặc định với advisors riêng phụ thuộc phiên bản. Hãy kiểm tra tài liệu của advisor đang sử dụng.
+This snippet illustrates passing parameters to an advisor at the request level; the advisor must be registered and support that parameter. Exact APIs and how default advisors merge with per-request advisors depend on the version. Check the documentation for the advisor in use.
 
-Với tools, chỉ cung cấp tool cần thiết cho tác vụ và kiểm tra quyền thực thi ở phía server. Không xem việc một request có thể thêm tool là lý do để cho phép client bên ngoài tự chọn bất kỳ hàm nào trong ứng dụng.
+For tools, provide only the tools needed for the task and enforce execution permissions on the server side. Do not treat the ability to attach tools per request as a reason to let external clients pick arbitrary functions in the application.
 
-## 7. Quy tắc ưu tiên và tránh xung đột
+## 7. Precedence Rules and Avoiding Conflicts
 
-Khi một thuộc tính xuất hiện ở cả cấp client và cấp request, request-level override được dùng cho lần gọi đó theo cơ chế của ChatClient và provider. Tuy nhiên, cách hợp nhất chi tiết có thể khác giữa các loại options và phiên bản.
+When a property appears at both the client level and the request level, the request-level override is used for that call according to `ChatClient` and provider rules. However, exact merging semantics can differ across option types and versions.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-- Chỉ đặt default cho các giá trị ổn định và dùng chung.
-- Chỉ ghi đè những field mà tác vụ thực sự cần thay đổi.
-- Dùng cùng loại options của provider cho default và request khi có thể.
-- Không giả định field bỏ trống trong request sẽ luôn xóa hoặc giữ default theo cùng một cách ở mọi adapter; xác minh hành vi merge.
-- Tránh cấu hình một giá trị ở nhiều tầng nếu không có lý do rõ ràng.
-- Tạo `ChatClient` riêng khi hai nhóm tác vụ có system policy, provider hoặc quyền truy cập khác nhau đáng kể.
+- Put only stable, shared values in defaults.
+- Override only the fields that the task genuinely needs to change.
+- Use the same provider options type for both defaults and requests whenever possible.
+- Do not assume omitted fields in a request always clear or preserve defaults identically across all adapters; verify merge behavior.
+- Avoid configuring the same value across multiple layers without a clear reason.
+- Create separate `ChatClient` beans when two task groups have substantially different system policies, providers, or access permissions.
 
-Ví dụ, nếu default options đặt model `gpt-4o-mini`, một request chỉ override temperature thì model mặc định thường vẫn được giữ lại. Nếu request cũng đặt model, model request-level sẽ được dùng cho lần gọi đó, miễn là provider hỗ trợ và tài khoản có quyền truy cập.
+For example, if default options set model `gpt-4o-mini` and a request overrides only temperature, the default model is usually preserved. If the request also sets a model, the request-level model is used for that call, provided the provider supports it and the account has access.
 
-## 8. Không thay đổi trạng thái dùng chung trong mỗi request
+## 8. Do Not Mutate Shared State Per Request
 
-`ChatClient` thường được chia sẻ như một bean singleton. Vì vậy, không nên thay đổi cấu hình builder hoặc biến dùng chung theo từng người dùng trong lúc ứng dụng đang xử lý đồng thời nhiều request.
+`ChatClient` is commonly shared as a singleton bean. Therefore, do not mutate builder configuration or shared per-user variables while the application processes concurrent requests.
 
-Không nên làm theo cách sau:
+Avoid doing the following:
 
 ```java
-// Không dùng: minh họa một builder bị thay đổi theo request.
+// Do not use: illustrates mutating a builder per request.
 sharedBuilder.defaultOptions(
         OpenAiChatOptions.builder().temperature(userTemperature).build());
 ```
 
-Nếu nhiều request đồng thời thay đổi default trên cùng builder hoặc cấu hình dùng chung, request có thể ảnh hưởng lẫn nhau và hành vi trở nên khó dự đoán.
+If concurrent requests modify defaults on the same builder or shared configuration, requests interfere with one another and behavior becomes unpredictable.
 
-Hãy tạo options cục bộ cho từng lần gọi:
+Create local options for each call instead:
 
 ```java
 OpenAiChatOptions requestOptions = OpenAiChatOptions.builder()
@@ -228,65 +228,65 @@ return chatClient.prompt()
         .content();
 ```
 
-Không lưu dữ liệu người dùng hoặc conversation ID vào field của singleton service. Truyền chúng qua tham số request hoặc context phù hợp.
+Do not store user data or conversation IDs in fields of a singleton service. Pass them via request parameters or appropriate context.
 
-## 9. Kiểm soát các giá trị override từ client bên ngoài
+## 9. Controlling Overrides from External Clients
 
-Nếu API của ứng dụng cho phép client chọn chế độ sinh, hãy chuyển giá trị tự do thành lựa chọn nghiệp vụ có giới hạn. Ví dụ, client có thể gửi `style=concise` hoặc `style=detailed`; server ánh xạ các giá trị này thành options đã được phê duyệt.
+If your application's API allows clients to select a generation mode, translate free-form values into bounded business choices. For example, a client can send `style=concise` or `style=detailed`; the server maps those values to approved options.
 
-Không nên công khai trực tiếp các trường sau nếu không có chính sách kiểm soát:
+Do not expose the following fields directly without strict control policies:
 
-- Base URL hoặc provider endpoint.
-- API key hoặc header xác thực.
-- Model ID tùy ý.
-- Temperature, top-p, giới hạn token hoặc số lần retry không giới hạn.
-- Tool name hoặc tool callback bất kỳ.
+- Base URL or provider endpoint.
+- API key or authentication headers.
+- Arbitrary model IDs.
+- Unbounded temperature, top-p, token limits, or retry counts.
+- Arbitrary tool names or tool callbacks.
 
-Các giá trị này có thể làm tăng chi phí, gây từ chối dịch vụ hoặc mở rộng quyền truy cập ngoài ý muốn. Hãy validate enum, đặt giới hạn số, kiểm tra model allowlist và áp dụng quota theo người dùng/tenant.
+These values can inflate costs, cause denial of service, or expand access beyond intended bounds. Validate enums, enforce numeric bounds, check model allowlists, and apply per-user/tenant quotas.
 
-## 10. Kiểm thử hành vi override
+## 10. Testing Override Behavior
 
-Kiểm thử cần xác nhận request thực sự dùng đúng options. Nên có ít nhất các trường hợp:
+Tests should verify that requests actually use the intended options. At minimum, include these cases:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Không truyền override | Request dùng default của client. |
-| Override một field | Field được chỉ định đổi theo request, các field khác tuân theo quy tắc merge đã xác định. |
-| Override model | Chỉ model nằm trong allowlist được chấp nhận. |
-| Giá trị không hợp lệ | Request bị từ chối trước khi gọi provider. |
-| Hai request đồng thời | Options của request A không ảnh hưởng request B. |
-| System instruction | Nội dung và thứ tự system message thực tế đúng với thiết kế. |
-| Advisor/tool | Chỉ advisor và tool được phép được áp dụng. |
+| No override passed | Request uses client defaults. |
+| Single field overridden | Specified field changes per request while remaining fields follow defined merge rules. |
+| Model override | Only models on the allowlist are accepted. |
+| Invalid values | Request is rejected before calling the provider. |
+| Two concurrent requests | Options from request A do not affect request B. |
+| System instruction | Actual system message content and order match design. |
+| Advisor/tool | Only authorized advisors and tools are applied. |
 
-Có thể dùng mock `ChatModel` hoặc test double cho lớp tích hợp để ghi nhận `Prompt` và `ChatOptions` nhận được. Với kiểm thử provider thật, dùng môi trường test, credential riêng và model đã được xác nhận hỗ trợ các options cần thiết.
+You can use a mock `ChatModel` or integration-layer test double to capture the `Prompt` and `ChatOptions` received. For real provider tests, use a test environment, dedicated credentials, and models confirmed to support the required options.
 
-Không so sánh toàn bộ câu trả lời do model sinh bằng một chuỗi cố định nếu mục tiêu kiểm thử là xác nhận cấu hình override. Hãy kiểm tra cấu trúc request, option được chọn, số lần gọi và các tiêu chí đầu ra ổn định hơn.
+Do not assert the entire generated response against a fixed string if the goal is to verify override configuration. Check request structure, selected options, call counts, and more stable output criteria instead.
 
-## 11. Chẩn đoán khi override không có tác dụng
+## 11. Diagnosing When Overrides Have No Effect
 
-Nếu thay đổi ở request-level không tạo ra hành vi mong đợi, kiểm tra theo thứ tự:
+If a request-level change does not produce the expected behavior, check in order:
 
-1. Xác nhận service đang dùng đúng `ChatClient` bean và đúng builder configuration.
-2. Xác nhận `.options(...)` được gọi trên đúng prompt trước `.call()` hoặc `.stream()`.
-3. Kiểm tra kiểu options có tương thích với provider/model đang dùng không.
-4. Xem provider có hỗ trợ field được override hay không; một số field có thể bị bỏ qua hoặc từ chối.
-5. Kiểm tra giá trị default và request-level có xung đột hay không.
-6. Kiểm tra request cuối cùng bằng log đã che dữ liệu nhạy cảm hoặc test double.
-7. Kiểm tra model ID, quyền truy cập, giới hạn token và phiên bản Spring AI.
+1. Verify the service uses the intended `ChatClient` bean and builder configuration.
+2. Verify `.options(...)` is called on the right prompt before `.call()` or `.stream()`.
+3. Check whether the options type is compatible with the active provider/model.
+4. Check whether the provider supports the overridden field; some fields may be ignored or rejected.
+5. Check whether default and request-level values conflict.
+6. Inspect the final request using redacted logs (sensitive data masked) or a test double.
+7. Verify model ID, access permissions, token limits, and Spring AI version.
 
-Nếu override system instruction không có tác dụng, kiểm tra xem client có default system message và request có đang thêm một system message thứ hai hay không. Khi cần chính sách khác biệt rõ ràng, dùng client riêng với system instruction được xác định từ đầu.
+If overriding system instructions has no effect, check whether the client has a default system message and whether the request is adding a second system message. When clearly distinct policies are needed, use separate clients with system instructions defined up front.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`ChatClient.Builder` cho phép thiết lập default system instruction, generation options và các thành phần hỗ trợ cho một client dùng chung. Mỗi request có thể truyền nội dung riêng và override những options cần thay đổi bằng API request-level như `.options(...)`.
+`ChatClient.Builder` lets you configure default system instructions, generation options, and supporting components for a shared client. Each request can pass its own content and override the options it needs via request-level APIs like `.options(...)`.
 
-Hãy giữ default ổn định, tạo override cục bộ cho từng request, kiểm soát giá trị do client gửi và xác minh semantics merge của provider/version đang dùng. Không sửa trạng thái builder hoặc cấu hình singleton trong lúc xử lý request đồng thời. Với chính sách hoặc system instruction khác nhau đáng kể, nên dùng `ChatClient` riêng và kiểm thử rõ ràng.
+Keep defaults stable, build local overrides per request, validate client-supplied values, and verify the merge semantics of your provider and version. Never mutate builder or singleton configuration state while serving concurrent requests. For significantly different policies or system instructions, use separate `ChatClient` beans and test explicitly.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. `defaultOptions(...)` và `.options(...)` khác nhau ở phạm vi áp dụng nào?
-2. Vì sao nên tạo options cục bộ thay vì thay đổi builder dùng chung theo từng request?
-3. Nếu chỉ override temperature, điều gì cần xác minh về các field default còn lại?
-4. Vì sao `.system(...)` ở request-level không nên mặc định được hiểu là xóa `defaultSystem(...)`?
-5. Những giá trị nào cần được allowlist hoặc giới hạn khi client bên ngoài có quyền chọn chế độ gọi model?
-6. Nên kiểm thử những trường hợp nào để phát hiện request override ảnh hưởng lẫn nhau?
+1. How do `defaultOptions(...)` and `.options(...)` differ in scope?
+2. Why should you create local options instead of mutating a shared builder per request?
+3. If only temperature is overridden, what must you verify regarding the remaining default fields?
+4. Why shouldn't request-level `.system(...)` be assumed by default to remove `defaultSystem(...)`?
+5. Which values need allowlisting or bounds when external clients can choose model invocation modes?
+6. Which test cases help detect request overrides bleeding into one another?

@@ -1,40 +1,40 @@
-# SingleItemSelector cho một lựa chọn
+# SingleItemSelector for Single Selection
 
-Khi command cần người dùng chọn đúng một mục trong danh sách, Spring Shell 3.x cung cấp `SingleItemSelector`. Thành phần này hiển thị các lựa chọn trong terminal, cho phép người dùng di chuyển đến mục mong muốn và xác nhận một lựa chọn. Command nhận lại item đã chọn qua `SingleItemSelectorContext` rồi tiếp tục xử lý nghiệp vụ.
+When a command needs the user to select exactly one item from a list, Spring Shell 3.x provides `SingleItemSelector`. This component renders options in the terminal, lets the user navigate to the desired item, and confirms a single selection. The command retrieves the selected item via `SingleItemSelectorContext` and continues business processing.
 
-Bài học thuộc chương **Thành phần tương tác 3.x**. Nội dung tập trung vào cách tạo danh sách `SelectorItem`, khởi tạo `SingleItemSelector`, hiển thị lựa chọn mặc định, vô hiệu hóa item, đọc kết quả và tùy chỉnh cách selector trình bày dữ liệu.
+This lesson belongs to the **Interactive Components 3.x** chapter. It focuses on creating a list of `SelectorItem`, initializing `SingleItemSelector`, displaying a default selection, disabling items, reading results, and customizing how the selector presents data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `SingleItemSelector` trong command tương tác.
-- Tạo lựa chọn bằng `SelectorItem.of(name, item)`.
-- Phân biệt tên hiển thị với giá trị nghiệp vụ được trả về.
-- Khởi tạo selector bằng terminal, danh sách item và comparator.
-- Đặt item mặc định và giới hạn số hàng hiển thị.
-- Đọc kết quả an toàn qua `Optional`.
-- Chuẩn bị selector cho terminal, template và môi trường kiểm thử.
+- Explain the role of `SingleItemSelector` in interactive commands.
+- Create choices with `SelectorItem.of(name, item)`.
+- Distinguish between the display label and the returned business value.
+- Initialize a selector with a terminal, item list, and comparator.
+- Set a default item and limit the number of displayed rows.
+- Read results safely via `Optional`.
+- Prepare a selector for terminals, templates, and test environments.
 
-## SingleItemSelector giải quyết vấn đề gì?
+## What problem does SingleItemSelector solve?
 
-Nếu một command yêu cầu người dùng nhập tên môi trường, tên vùng triển khai hoặc loại báo cáo bằng văn bản tự do, người dùng có thể nhập sai chính tả hoặc chọn một giá trị không hợp lệ. Selector thay thế bước nhập tự do bằng một danh sách lựa chọn có sẵn.
+If a command requires the user to type an environment name, deployment region, or report type as free text, users can make typos or enter invalid values. A selector replaces free-form input with a predefined list of choices.
 
-Ví dụ command triển khai cần chọn một môi trường:
+Example deployment command needing to choose an environment:
 
 ```text
-Chọn môi trường triển khai
+Select deployment environment
 
   > Development
     Staging
     Production
 ```
 
-Người dùng chọn đúng một mục. Command nhận giá trị tương ứng, ví dụ `dev`, `stage` hoặc `prod`, rồi truyền giá trị đó cho service triển khai.
+The user selects exactly one item. The command receives the corresponding value, such as `dev`, `stage`, or `prod`, and passes it to the deployment service.
 
-`SingleItemSelector<T, I>` là component chọn một item. `T` là kiểu dữ liệu nghiệp vụ của item; `I` là kiểu item hiển thị, phải triển khai các hợp đồng `Nameable`, `Matchable`, `Enableable`, `Selectable` và `Itemable<T>`. `SelectorItem<T>` là implementation có sẵn để tạo item nhanh.
+`SingleItemSelector<T, I>` is a single-item selection component. `T` is the business data type of the item; `I` is the display item type, which must implement the `Nameable`, `Matchable`, `Enableable`, `Selectable`, and `Itemable<T>` contracts. `SelectorItem<T>` is a built-in implementation for creating items quickly.
 
-## Dependency và môi trường chạy
+## Dependencies and runtime environment
 
-Trong ứng dụng Spring Boot dùng Spring Shell 3.3.x, dependency `spring-shell-starter` cung cấp các thành phần shell cần thiết, bao gồm terminal dựa trên JLine:
+In a Spring Boot application using Spring Shell 3.3.x, the `spring-shell-starter` dependency supplies the necessary shell components, including the JLine-based terminal:
 
 ```xml
 <dependency>
@@ -43,16 +43,16 @@ Trong ứng dụng Spring Boot dùng Spring Shell 3.3.x, dependency `spring-shel
 </dependency>
 ```
 
-Quản lý phiên bản bằng Spring Shell dependency BOM hoặc cấu hình phiên bản tương ứng với Spring Boot của dự án. `SingleItemSelector` cần terminal có khả năng đọc input tương tác; chạy component trong terminal thật khi kiểm tra hành vi bàn phím và render.
+Manage versions using the Spring Shell dependency BOM or configure a version matching your project's Spring Boot version. `SingleItemSelector` requires a terminal capable of reading interactive input; run the component in a real terminal when verifying keyboard behavior and rendering.
 
-## Tạo SelectorItem
+## Creating SelectorItem
 
-`SelectorItem.of(name, item)` tạo một lựa chọn gồm hai phần:
+`SelectorItem.of(name, item)` creates a choice consisting of two parts:
 
-- `name`: nhãn hiển thị trong danh sách.
-- `item`: giá trị thực tế mà command nhận sau khi người dùng chọn.
+- `name`: the label displayed in the list.
+- `item`: the actual value the command receives after the user selects it.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.component.support.SelectorItem;
@@ -67,11 +67,11 @@ SelectorItem<String> production =
     SelectorItem.of("Production", "prod");
 ```
 
-Tên hiển thị có thể thân thiện với người dùng, trong khi giá trị item giữ mã ổn định để service xử lý. Không nên dùng nhãn hiển thị làm khóa nghiệp vụ nếu nhãn có thể thay đổi theo ngôn ngữ hoặc cách trình bày.
+The display name can be user-friendly, while the item value holds a stable code for the service to process. Do not use the display label as a business key if the label might vary by language or formatting.
 
-### Trạng thái enabled và selected
+### Enabled and selected states
 
-`SelectorItem.of` có overload nhận thêm hai cờ:
+`SelectorItem.of` has an overload accepting two additional flags:
 
 ```java
 SelectorItem<String> production =
@@ -81,30 +81,30 @@ SelectorItem<String> maintenance =
     SelectorItem.of("Maintenance", "maintenance", false, false);
 ```
 
-Tham số thứ ba là `enabled`: `false` đánh dấu item không khả dụng để chọn. Tham số thứ tư là `selected`: biểu thị trạng thái được đánh dấu chọn ban đầu của item. Nếu muốn chủ động đưa một item lên vị trí được expose khi selector bắt đầu, có thể dùng `setDefaultExpose(...)` trên selector.
+The third parameter is `enabled`: `false` marks the item as unavailable for selection. The fourth parameter is `selected`: indicates the initial selected state of the item. If you want to explicitly expose an item in focus when the selector starts, you can use `setDefaultExpose(...)` on the selector.
 
-Chỉ vô hiệu hóa item khi có lý do nghiệp vụ rõ ràng, chẳng hạn môi trường đang bảo trì hoặc người dùng không có quyền triển khai. Service vẫn phải kiểm tra quyền và trạng thái trước khi thực hiện hành động; trạng thái disabled trong giao diện không thay thế kiểm tra ở tầng nghiệp vụ.
+Only disable an item when there is a clear business reason, such as an environment under maintenance or a user lacking deployment permissions. The service must still check permissions and state before executing the action; a disabled state in the UI does not replace business-layer checks.
 
-## Khởi tạo SingleItemSelector
+## Initializing SingleItemSelector
 
-Constructor nhận bốn tham số:
+The constructor takes four parameters:
 
 ```java
 new SingleItemSelector<>(terminal, items, name, comparator)
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `terminal` | JLine `Terminal` dùng để đọc phím và hiển thị component. |
-| `items` | Danh sách item có thể chọn. |
-| `name` | Tên component, dùng trong context/template. |
-| `comparator` | Comparator tùy chọn để sắp xếp item. |
+| `terminal` | JLine `Terminal` used to read keystrokes and render the component. |
+| `items` | List of selectable items. |
+| `name` | Component name, used in context/templates. |
+| `comparator` | Optional comparator to sort items. |
 
-Trong command Spring Shell 3.x, lớp command có thể kế thừa `AbstractShellComponent` để lấy các dependency cần thiết như terminal, resource loader và template executor.
+In a Spring Shell 3.x command, the command class can extend `AbstractShellComponent` to obtain necessary dependencies such as terminal, resource loader, and template executor.
 
-## Ví dụ hoàn chỉnh trong command
+## Complete example in a command
 
-Ví dụ sau tạo selector cho ba môi trường và trả về mã môi trường đã chọn:
+The following example creates a selector for three environments and returns the selected environment code:
 
 ```java
 import java.util.Arrays;
@@ -121,7 +121,7 @@ import org.springframework.shell.standard.ShellMethod;
 @ShellComponent
 public class DeploymentCommands extends AbstractShellComponent {
 
-    @ShellMethod(key = "deploy choose", value = "Chọn môi trường triển khai")
+    @ShellMethod(key = "deploy choose", value = "Select deployment environment")
     public String chooseEnvironment() {
         SelectorItem<String> development =
             SelectorItem.of("Development", "dev");
@@ -146,26 +146,26 @@ public class DeploymentCommands extends AbstractShellComponent {
             .map(SelectorItem::getItem);
 
         return selected
-            .map(value -> "Môi trường được chọn: " + value)
-            .orElse("Bạn chưa chọn môi trường");
+            .map(value -> "Selected environment: " + value)
+            .orElse("No environment selected");
     }
 }
 ```
 
-Khi gọi `deploy choose`, component bắt đầu vòng lặp đọc phím trên terminal. Sau khi người dùng xác nhận, `run(...)` trả về context chứa kết quả. `getResultItem()` trả về `Optional` của item được chọn; gọi `getItem()` trên item để lấy giá trị nghiệp vụ.
+When `deploy choose` is invoked, the component starts a key-reading loop on the terminal. After the user confirms, `run(...)` returns a context containing the result. `getResultItem()` returns an `Optional` of the selected item; call `getItem()` on the item to extract the business value.
 
-Trong ví dụ, `comparator` là `null`, nên ứng dụng không truyền comparator tùy chỉnh. Nếu cần sắp xếp theo tên hoặc quy tắc nghiệp vụ, hãy cung cấp comparator phù hợp.
+In the example, `comparator` is `null`, so the application does not pass a custom comparator. If sorting by name or business rules is needed, provide an appropriate comparator.
 
-## Đọc kết quả và xử lý trường hợp không chọn
+## Reading results and handling no selection
 
-`SingleItemSelectorContext` cung cấp hai cách đọc kết quả:
+`SingleItemSelectorContext` provides two ways to read the result:
 
-| Phương thức | Giá trị trả về | Khi sử dụng |
+| Method | Return Value | When to Use |
 | --- | --- | --- |
-| `getResultItem()` | `Optional<I>` | Cần truy cập cả item, nhãn và giá trị nghiệp vụ. |
-| `getValue()` | `Optional<String>` | Cần chuỗi kết quả được component ánh xạ. |
+| `getResultItem()` | `Optional<I>` | Need access to the item, its label, and its business value. |
+| `getValue()` | `Optional<String>` | Need the mapped string result produced by the component. |
 
-Ví dụ lấy item và giá trị:
+Example retrieving the item and values:
 
 ```java
 Optional<SelectorItem<String>> resultItem = context.getResultItem();
@@ -173,20 +173,20 @@ Optional<String> selectedValue = resultItem.map(SelectorItem::getItem);
 Optional<String> selectedName = resultItem.map(SelectorItem::getName);
 ```
 
-Không gọi `.get()` trên `Optional` khi chưa xác định có kết quả. Người dùng có thể thoát component hoặc không tạo ra lựa chọn hợp lệ. Hãy xử lý trường hợp rỗng bằng thông báo, giá trị mặc định hoặc nhánh nghiệp vụ phù hợp.
+Do not call `.get()` on the `Optional` without checking whether a result is present. The user might exit the component or produce no valid selection. Handle the empty case with a message, default value, or appropriate business branch.
 
-Ví dụ dùng `getValue()`:
+Example using `getValue()`:
 
 ```java
 String value = context.getValue()
     .orElse("not-selected");
 ```
 
-`getResultItem()` phù hợp khi cần lấy object đã chọn. `getValue()` phù hợp khi component đã cấu hình item mapper hoặc khi command chỉ cần chuỗi kết quả.
+`getResultItem()` is suitable when you need the selected object. `getValue()` is suitable when the component has configured an item mapper or when the command only needs the string result.
 
-## Đặt lựa chọn mặc định
+## Setting a default choice
 
-Nếu command có một lựa chọn thường dùng, có thể expose item đó khi selector khởi động. Người dùng chỉ cần xác nhận nếu lựa chọn mặc định là phù hợp.
+If a command has a commonly used choice, you can expose that item when the selector starts. The user only has to confirm if the default choice is appropriate.
 
 ```java
 SingleItemSelector<String, SelectorItem<String>> selector =
@@ -195,25 +195,25 @@ SingleItemSelector<String, SelectorItem<String>> selector =
 selector.setDefaultExpose(staging);
 ```
 
-Trong ví dụ, `staging` được đưa ra làm lựa chọn mặc định. Hãy chọn default theo chính sách an toàn. Với thao tác có tác động lớn như triển khai production hoặc xóa dữ liệu, không nên chọn mặc định một giá trị nguy hiểm chỉ để giảm số lần nhấn phím.
+In the example, `staging` is exposed as the default choice. Choose defaults according to a safety policy. For high-impact operations such as deploying to production or deleting data, do not default to a dangerous value just to save keystrokes.
 
-Có thể tạo item đã được đánh dấu selected bằng overload `SelectorItem.of(name, item, enabled, selected)`. `setDefaultExpose(...)` có mục đích rõ ràng hơn khi muốn chỉ định item mặc định được expose lúc component bắt đầu.
+You can also create an item already marked selected using the `SelectorItem.of(name, item, enabled, selected)` overload. `setDefaultExpose(...)` has a clearer intent when designating the default item exposed at component startup.
 
-## Giới hạn số item hiển thị
+## Limiting displayed items
 
-Khi danh sách dài, selector có thể giới hạn số hàng được hiển thị cùng lúc bằng `setMaxItems(int)`:
+When a list is long, the selector can limit the number of rows displayed at once using `setMaxItems(int)`:
 
 ```java
 selector.setMaxItems(6);
 ```
 
-Giới hạn này giúp giao diện không chiếm toàn bộ terminal. Người dùng vẫn thao tác trong danh sách item; component quản lý phần hiển thị theo giới hạn đã đặt.
+This limit prevents the UI from taking over the entire terminal. Users can still navigate through the item list; the component manages the visible window according to the configured limit.
 
-Chọn giá trị phù hợp với chiều cao terminal. Nếu có rất nhiều lựa chọn, hãy cân nhắc lọc danh sách trước khi tạo selector thay vì chỉ tăng số hàng hiển thị.
+Choose a value suited to the terminal height. If there are very many options, consider filtering the list before creating the selector instead of simply increasing the visible row count.
 
-## Sắp xếp và ánh xạ item
+## Sorting and mapping items
 
-Constructor nhận một `Comparator<I>` để xác định thứ tự item. Ví dụ, nếu muốn sắp xếp theo tên:
+The constructor accepts a `Comparator<I>` to determine item order. For example, if you want to sort by name:
 
 ```java
 import java.util.Comparator;
@@ -225,129 +225,129 @@ SingleItemSelector<String, SelectorItem<String>> selector =
     new SingleItemSelector<>(getTerminal(), items, "environment", byName);
 ```
 
-Nếu thứ tự nghiệp vụ đã được xác định sẵn, có thể truyền `null` như ví dụ cơ bản để không yêu cầu comparator riêng.
+If the business order is already predetermined, you can pass `null` as in the basic example so no separate comparator is needed.
 
-`setItemMapper(Function<T, String>)` cho phép cung cấp hàm ánh xạ giá trị item sang chuỗi. Sử dụng khi biểu diễn hoặc chuỗi dùng để so khớp cần được điều chỉnh so với `toString()` mặc định của giá trị. Ví dụ:
+`setItemMapper(Function<T, String>)` lets you supply a function mapping an item value to a string. Use it when the representation or matching string needs to differ from the value's default `toString()`. For example:
 
 ```java
 selector.setItemMapper(value -> value.toUpperCase());
 ```
 
-Chỉ dùng mapper khi cần một quy tắc biểu diễn nhất quán. Đừng biến mapper thành nơi thực hiện truy vấn hoặc thay đổi dữ liệu nghiệp vụ; hãy chuẩn bị item trước khi mở selector.
+Only use a mapper when a consistent representation rule is needed. Do not turn the mapper into a place to run queries or mutate business data; prepare items before opening the selector.
 
-## Tùy chỉnh template và renderer
+## Customizing templates and renderers
 
-`SingleItemSelector` kế thừa khả năng cấu hình template và renderer từ `AbstractComponent`. Trong ví dụ Spring Shell 3.x, cần cung cấp `ResourceLoader` và `TemplateExecutor` để component có thể tải và xử lý template:
+`SingleItemSelector` inherits template and renderer configuration capabilities from `AbstractComponent`. In Spring Shell 3.x examples, you must provide `ResourceLoader` and `TemplateExecutor` so the component can load and process templates:
 
 ```java
 selector.setResourceLoader(getResourceLoader());
 selector.setTemplateExecutor(getTemplateExecutor());
 ```
 
-Context của selector cung cấp các biến template:
+The selector's context provides template variables:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 | --- | --- |
-| `value` | Giá trị được trả về khi component có kết quả. |
-| `rows` | Các item đang hiển thị; mỗi hàng có thông tin tên và trạng thái chọn. |
-| `model` | Các biến context cha được kế thừa từ selector context. |
+| `value` | The value returned when the component produces a result. |
+| `rows` | Currently displayed items; each row holds name and selection state info. |
+| `model` | Parent context variables inherited from the selector context. |
 
-Có thể đặt template riêng bằng `setTemplateLocation(...)` hoặc đặt renderer bằng `setRenderer(...)`. Khi tùy chỉnh giao diện, cần giữ rõ trạng thái item hiện tại, trạng thái selected/disabled và hướng dẫn thao tác để người dùng hiểu cách chọn.
+You can set a custom template with `setTemplateLocation(...)` or set a renderer with `setRenderer(...)`. When customizing the UI, keep the current item focus, selected/disabled state, and navigation hints clear so users understand how to choose.
 
-## Vòng đời component và handler
+## Component lifecycle and handlers
 
-`AbstractComponent` cung cấp handler trước và sau khi component chạy:
+`AbstractComponent` provides handlers before and after the component runs:
 
 ```java
 selector.addPreRunHandler(context -> {
-    // Chuẩn bị dữ liệu hoặc ghi nhận thời điểm bắt đầu.
+    // Prepare data or record the start time.
 });
 
 selector.addPostRunHandler(context -> {
-    // Ghi nhận kết quả sau khi selector kết thúc.
+    // Record the result after the selector finishes.
 });
 ```
 
-Pre-run handler phù hợp để chuẩn bị context trước khi hiển thị; post-run handler phù hợp để ghi nhận kết quả hoặc dọn dẹp tài nguyên. Giữ handler ngắn và tránh thực hiện tác vụ mạng kéo dài trong lúc giao diện đang chờ người dùng.
+Pre-run handlers are suited for preparing the context before rendering; post-run handlers are suited for logging results or cleaning up resources. Keep handlers brief and avoid long network operations while the UI is waiting on the user.
 
-Lớp nền `AbstractComponent` có phương thức `hasTty()` ở mức `protected` để implementation component kiểm tra TTY. `SingleItemSelector` là thành phần tương tác cần đọc phím; vì vậy nên dùng trong phiên terminal có khả năng nhập liệu. Với script, CI hoặc môi trường không có TTY, hãy cung cấp lựa chọn qua command option, argument hoặc cấu hình thay vì chờ người dùng điều hướng selector.
+The base class `AbstractComponent` has a `protected` method `hasTty()` for component implementations to check TTY availability. `SingleItemSelector` is an interactive component requiring keyboard input; therefore it should be used in a terminal session capable of reading input. For scripts, CI, or environments without a TTY, supply the choice via a command option, argument, or configuration instead of waiting for the user to navigate a selector.
 
-## Trải nghiệm bàn phím
+## Keyboard experience
 
-Selector dùng JLine để đọc thao tác terminal. Các thao tác điều hướng, xác nhận và thoát được ánh xạ thành những operation riêng như `UP`, `DOWN`, `SELECT` và `EXIT` trong component API.
+The selector uses JLine to read terminal input. Navigation, confirmation, and exit actions are mapped to specific operations such as `UP`, `DOWN`, `SELECT`, and `EXIT` in the component API.
 
-Trong terminal thông thường, người dùng điều hướng bằng phím mũi tên, xác nhận lựa chọn bằng Enter và thoát bằng phím thoát được key map hỗ trợ. Cách ánh xạ cụ thể có thể phụ thuộc terminal và key map; hãy kiểm tra trong môi trường triển khai thực tế và cung cấp hướng dẫn thao tác trên màn hình.
+In a typical terminal, users navigate with arrow keys, confirm selection with Enter, and exit with the exit key supported by the key map. Exact mappings can depend on the terminal and key map; test in the actual target environment and display usage instructions on screen.
 
-Nếu phím điều hướng không hoạt động, hãy kiểm tra terminal/JLine có được khởi tạo đúng, phiên chạy có TTY và input không bị một tiến trình khác đọc trước component.
+If navigation keys do not work, verify that terminal/JLine is initialized properly, the session has a TTY, and input is not being consumed by another process before the component.
 
-## Khi nào nên dùng SingleItemSelector?
+## When should you use SingleItemSelector?
 
-| Tình huống | Có phù hợp? | Lý do |
+| Scenario | Suitable? | Reason |
 | --- | --- | --- |
-| Chọn một môi trường triển khai | Có | Người dùng chỉ được chọn một môi trường. |
-| Chọn một profile hoặc cấu hình | Có | Danh sách hữu hạn, một lựa chọn duy nhất. |
-| Chọn nhiều module cùng lúc | Không | Dùng `MultiItemSelector`. |
-| Chạy command tự động trong CI không có TTY | Không | Nên truyền giá trị bằng option hoặc cấu hình. |
-| Danh sách có hàng nghìn mục | Cần cân nhắc | Lọc hoặc tìm kiếm trước khi tạo danh sách hiển thị. |
+| Choosing a deployment environment | Yes | User must pick exactly one environment. |
+| Choosing a profile or configuration | Yes | Finite list, single unique selection. |
+| Choosing multiple modules at once | No | Use `MultiItemSelector`. |
+| Running automated commands in CI without a TTY | No | Should pass the value via an option or configuration. |
+| List with thousands of items | Needs consideration | Filter or search before building the displayed list. |
 
-Selector phù hợp với tương tác thủ công trong terminal. Nếu cần một command có thể chạy đồng nhất cả trong terminal lẫn script, hãy thiết kế option để bỏ qua bước tương tác:
+Selectors fit manual interaction in a terminal. If you need a command that runs consistently both in a terminal and in scripts, design an option to bypass the interactive step:
 
 ```text
 deploy choose --environment prod
 ```
 
-Khi không có option, ứng dụng có thể mở selector nếu đang chạy trong terminal tương tác. Khi có option, command dùng trực tiếp giá trị đã cung cấp và không cần hỏi người dùng.
+When the option is omitted, the application can open the selector if running in an interactive terminal. When the option is provided, the command uses the supplied value directly without prompting the user.
 
-## Kiểm thử SingleItemSelector
+## Testing SingleItemSelector
 
-Nên kiểm tra các phần độc lập:
+You should test each aspect independently:
 
-1. Danh sách item được tạo với đúng nhãn và giá trị nghiệp vụ.
-2. Item disabled không thể được chọn trong giao diện.
-3. Item mặc định được expose đúng khi gọi `setDefaultExpose(...)`.
-4. Kết quả xác nhận trả đúng item và `getItem()` trả đúng giá trị.
-5. Trường hợp người dùng thoát hoặc không có kết quả được xử lý an toàn.
-6. Danh sách dài tuân theo `setMaxItems(...)`.
-7. Template hoặc renderer tùy chỉnh hiển thị đúng tên và trạng thái item.
-8. Command có phương án non-interactive khi chạy trong CI hoặc script.
+1. The item list is created with the correct labels and business values.
+2. Disabled items cannot be selected in the UI.
+3. The default item is properly exposed when calling `setDefaultExpose(...)`.
+4. Confirming returns the right item and `getItem()` returns the right value.
+5. Cases where the user exits or produces no result are handled safely.
+6. Long lists respect `setMaxItems(...)`.
+7. Custom templates or renderers show item names and states accurately.
+8. The command has a non-interactive path when run in CI or scripts.
 
-Với kiểm thử tích hợp, dùng terminal kiểm thử/JLine test support để mô phỏng thao tác bàn phím và xác nhận kết quả context. Ngoài ra, kiểm tra command trong một terminal thật để phát hiện khác biệt về phím điều hướng, TTY và cách render.
+For integration testing, use a test terminal/JLine test support to simulate keyboard actions and verify context results. In addition, test the command in a real terminal to catch differences in navigation keys, TTY, and rendering.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| Không hiển thị selector | Terminal chưa được inject hoặc không có TTY phù hợp. | Kiểm tra `getTerminal()` và chạy trong terminal tương tác. |
-| `NullPointerException` khi render template | Chưa đặt `ResourceLoader` hoặc `TemplateExecutor`. | Gọi `setResourceLoader(...)` và `setTemplateExecutor(...)`. |
-| Nhận mã thay vì nhãn mong muốn | Command đọc `getItem()` trong khi cần `getName()`. | Chọn đúng trường: `getName()` cho nhãn, `getItem()` cho giá trị. |
-| `NoSuchElementException` khi đọc kết quả | Gọi `Optional.get()` mà không kiểm tra kết quả. | Dùng `map`, `orElse` hoặc `ifPresent`. |
-| Item không thể chọn | Item được tạo với `enabled=false`. | Kiểm tra trạng thái enabled trước khi thêm vào danh sách. |
-| Lựa chọn mặc định không xuất hiện | Chưa gọi `setDefaultExpose(...)` hoặc truyền item không thuộc danh sách. | Dùng đúng instance item có trong danh sách selector. |
-| Danh sách chiếm quá nhiều terminal | Không giới hạn số hàng hiển thị. | Dùng `setMaxItems(...)` và lọc dữ liệu trước khi tạo selector. |
-| Script/CI bị chờ nhập liệu | Command luôn gọi selector dù không có terminal. | Cung cấp option/argument và chỉ mở selector khi chạy tương tác. |
+| Selector is not displayed | Terminal not injected or no suitable TTY. | Check `getTerminal()` and run in an interactive terminal. |
+| `NullPointerException` when rendering template | `ResourceLoader` or `TemplateExecutor` not set. | Call `setResourceLoader(...)` and `setTemplateExecutor(...)`. |
+| Received code instead of desired label | Command reads `getItem()` when it wanted `getName()`. | Pick the right field: `getName()` for label, `getItem()` for value. |
+| `NoSuchElementException` when reading result | Calling `Optional.get()` without checking presence. | Use `map`, `orElse`, or `ifPresent`. |
+| Item cannot be selected | Item was created with `enabled=false`. | Check enabled state before adding to list. |
+| Default choice does not appear | Forgot `setDefaultExpose(...)` or passed an item not in the list. | Pass the exact item instance present in the selector list. |
+| List takes up too much terminal space | Visible row count not limited. | Use `setMaxItems(...)` and pre-filter data before creating the selector. |
+| Script/CI hangs waiting for input | Command always launches selector even without a terminal. | Provide an option/argument and only open the selector in interactive runs. |
 
-## Checklist trước khi phát hành command
+## Pre-release command checklist
 
-- [ ] Mỗi item có nhãn hiển thị dễ hiểu và giá trị nghiệp vụ ổn định.
-- [ ] Item disabled và selected được thiết lập đúng.
-- [ ] Default item phù hợp với chính sách nghiệp vụ.
-- [ ] `ResourceLoader` và `TemplateExecutor` đã được cấu hình.
-- [ ] Kết quả được đọc qua `Optional` và có xử lý trường hợp rỗng.
-- [ ] Danh sách dài có giới hạn hiển thị hoặc được lọc trước.
-- [ ] Terminal thực tế hỗ trợ nhập phím và hiển thị component.
-- [ ] Command có đường chạy non-interactive cho script/CI.
-- [ ] Service vẫn xác thực quyền và trạng thái trước khi thực hiện hành động.
+- [ ] Every item has a clear display label and a stable business value.
+- [ ] Disabled and selected states are configured properly.
+- [ ] Default item aligns with business safety policies.
+- [ ] `ResourceLoader` and `TemplateExecutor` are configured.
+- [ ] Results are read via `Optional` with empty-case handling.
+- [ ] Long lists have a display limit or are pre-filtered.
+- [ ] Real target terminals support key input and component rendering.
+- [ ] Command has a non-interactive path for scripts/CI.
+- [ ] Service still validates permissions and state before performing actions.
 
-## Ghi nhớ
+## Key takeaways
 
-`SingleItemSelector` trong Spring Shell 3.x hiển thị một danh sách để người dùng chọn đúng một item. `SelectorItem` tách nhãn hiển thị khỏi giá trị nghiệp vụ; `setDefaultExpose(...)` đặt item mặc định; `setMaxItems(...)` giới hạn số hàng; `SingleItemSelectorContext` trả kết quả qua `Optional`. Khi tích hợp vào command, lấy terminal, resource loader và template executor từ `AbstractShellComponent`, rồi xử lý trường hợp không có kết quả. Đây là component dành cho terminal tương tác; command dùng trong script hoặc CI nên có option để cung cấp lựa chọn trực tiếp.
+`SingleItemSelector` in Spring Shell 3.x displays a list for the user to choose exactly one item. `SelectorItem` separates the display label from the business value; `setDefaultExpose(...)` sets the default item; `setMaxItems(...)` limits the row count; `SingleItemSelectorContext` returns the result via `Optional`. When integrating into a command, retrieve terminal, resource loader, and template executor from `AbstractShellComponent`, and handle the no-result case. This component is meant for interactive terminals; commands used in scripts or CI should provide an option to pass the choice directly.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Single Select](https://docs.spring.io/spring-shell/reference/3.3/components/ui/singleselect.html): ví dụ chính thức, template variables và lựa chọn mặc định.
-- [Spring Shell 3.3.0 API — `SingleItemSelector`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/SingleItemSelector.html): constructor, `run` và các phương thức kế thừa.
-- [Spring Shell 3.3.0 API — `SelectorItem`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/SelectorItem.html): tạo item, nhãn, giá trị, trạng thái enabled và selected.
-- [Spring Shell 3.3.0 API — `SingleItemSelectorContext`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/SingleItemSelector.SingleItemSelectorContext.html): `getResultItem()`, `getValue()` và context.
-- [Spring Shell 3.3.0 API — `AbstractSelectorComponent`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/AbstractSelectorComponent.html): `setDefaultExpose`, `setMaxItems` và item mapper.
-- [Spring Shell 3.3.0 API — `AbstractShellComponent`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/AbstractShellComponent.html): truy cập terminal, resource loader và template executor.
-- [Spring Shell 3.3.0 API — `AbstractComponent`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/AbstractComponent.html): lifecycle, TTY, renderer, template và pre/post-run handler.
+- [Spring Shell 3.3.4 — Single Select](https://docs.spring.io/spring-shell/reference/3.3/components/ui/singleselect.html): official examples, template variables, and default selection.
+- [Spring Shell 3.3.0 API — `SingleItemSelector`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/SingleItemSelector.html): constructor, `run`, and inherited methods.
+- [Spring Shell 3.3.0 API — `SelectorItem`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/SelectorItem.html): creating items, labels, values, enabled and selected states.
+- [Spring Shell 3.3.0 API — `SingleItemSelectorContext`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/SingleItemSelector.SingleItemSelectorContext.html): `getResultItem()`, `getValue()`, and context.
+- [Spring Shell 3.3.0 API — `AbstractSelectorComponent`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/AbstractSelectorComponent.html): `setDefaultExpose`, `setMaxItems`, and item mapper.
+- [Spring Shell 3.3.0 API — `AbstractShellComponent`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/AbstractShellComponent.html): accessing terminal, resource loader, and template executor.
+- [Spring Shell 3.3.0 API — `AbstractComponent`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/support/AbstractComponent.html): lifecycle, TTY, renderer, template, and pre/post-run handlers.

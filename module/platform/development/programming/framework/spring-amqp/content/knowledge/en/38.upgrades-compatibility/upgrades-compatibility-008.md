@@ -1,46 +1,46 @@
-# Chuyển từ XML namespace sang Java/annotation khi có nhu cầu
+# Migrating from XML Namespace to Java/Annotations When Needed
 
-## 1. Tại sao chuyển cấu hình và khi nào không cần chuyển?
+## 1. Why Migrate Configuration and When You Do Not Need To
 
-Trong chương **Nâng cấp và tương thích** của module **SPRING_AMQP**, ta xây ứng dụng RabbitMQ bằng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, xác nhận giao nhận, retry, dead-letter, transaction và observability. Một ứng dụng Spring AMQP lâu năm có thể khai báo hầu hết những thành phần đó trong **XML namespace**:
+In the **Upgrades and Compatibility** chapter of the **SPRING_AMQP** module, we build RabbitMQ applications with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, delivery confirmations, retries, dead-lettering, transactions, and observability. A long-running Spring AMQP application may declare most of these components in the **XML namespace**:
 
-- `<rabbit:connection-factory>`, `<rabbit:admin>` và `<rabbit:template>`;
+- `<rabbit:connection-factory>`, `<rabbit:admin>`, and `<rabbit:template>`;
 - `<rabbit:queue>`, `<rabbit:direct-exchange>`, `<rabbit:bindings>`;
-- `<rabbit:listener-container>` và `<rabbit:listener>`;
-- Các bean `MessageConverter`, retry/error handler và transaction manager.
+- `<rabbit:listener-container>` and `<rabbit:listener>`;
+- `MessageConverter`, retry/error handler, and transaction manager beans.
 
-Trong ứng dụng mới, ta thường gặp `@Configuration`, `@Bean`, `@EnableRabbit`, `@RabbitListener` và cấu hình `application.yml` của Spring Boot.
+In newer applications, we commonly see `@Configuration`, `@Bean`, `@EnableRabbit`, `@RabbitListener`, and Spring Boot's `application.yml`.
 
-**Điểm cần nhớ:** XML namespace **vẫn là cách cấu hình được Spring AMQP hỗ trợ**. Chuyển sang Java/annotation là một quyết định kiến trúc/bảo trì, **không phải điều kiện bắt buộc để RabbitMQ hoạt động, cũng không đồng nghĩa nâng giao thức từ AMQP 0.9.1 lên AMQP 1.0**. Không cần sửa một hệ thống ổn định chỉ để mọi tệp có cùng định dạng.
+**Key point to remember:** The XML namespace **remains a supported way to configure Spring AMQP**. Moving to Java/annotations is an architectural/maintainability choice—**it is neither required for RabbitMQ to work nor equivalent to upgrading the protocol from AMQP 0.9.1 to AMQP 1.0**. Do not rewrite a stable system merely so every file shares the same format.
 
-Những lý do hợp lý để chuyển:
+Good reasons to migrate:
 
-1. Team chuẩn hóa cấu hình Java, code review, refactoring, type checking và dependency injection.
-2. Cần tùy biến listener container bằng API ít hoặc không có thuộc tính tương đương trong XML namespace.
-3. Muốn dùng `@RabbitListener` với tham số DTO, `@Header`, validation, `@RabbitHandler` hoặc endpoint ID rõ ràng.
-4. Chuyển sang Spring Boot auto-configuration để giảm bean infrastructure thủ công.
-5. Muốn tách cấu hình theo module, profile hoặc feature flag để migration từng bước.
-6. Có kiểm thử tích hợp đủ tốt để **đo sự tương đương hành vi** trước và sau.
+1. The team standardizes on Java config, code review, refactoring, type checking, and dependency injection.
+2. You need to customize listener containers with APIs that have limited or no XML namespace attributes.
+3. You want `@RabbitListener` with DTO parameters, `@Header`, validation, `@RabbitHandler`, or explicit endpoint IDs.
+4. You are moving to Spring Boot auto-configuration to reduce manual infrastructure beans.
+5. You want to split configuration by module, profile, or feature flag for incremental migration.
+6. You have solid integration tests to **measure behavioral equivalence** before and after.
 
-Lý do **chưa nên chuyển ngay**: XML chứa nhiều `RabbitAdmin`/virtual host, anonymous queue, retry advice, RPC reply container, conditional declaration, transaction policy hoặc các custom bean phức tạp chưa được inventory/test. Việc thay cấu hình quá nhanh có thể tạo thêm consumer cạnh tranh, làm thay đổi ACK/retry hoặc khai báo lại queue với arguments không tương thích.
+Reasons **not to migrate immediately**: the XML contains multiple `RabbitAdmin`s/virtual hosts, anonymous queues, retry advice, RPC reply containers, conditional declarations, transaction policies, or complex custom beans not yet inventoried/tested. Changing configuration too quickly can spin up competing consumers, alter ACK/retry behavior, or redeclare queues with incompatible arguments.
 
-> **Mục tiêu migration:** thay đổi **cách Spring tạo bean và quản lý endpoint**, giữ nguyên **hợp đồng message, tên exchange/queue/binding, consumer semantics, ACK/retry/DLQ, transaction và hiệu ứng nghiệp vụ** — trừ khi đã có yêu cầu thay đổi hành vi riêng và test riêng.
+> **Migration goal:** change **how Spring instantiates beans and manages endpoints**, while preserving **message contracts, exchange/queue/binding names, consumer semantics, ACK/retry/DLQ, transactions, and business effects** — unless a separate behavioral change and dedicated tests were requested.
 
-## 2. Hai trục nâng cấp phải tách biệt
+## 2. Two Upgrade Axes That Must Stay Separate
 
-Có hai loại thay đổi dễ bị trộn:
+Two kinds of changes are easily conflated:
 
-| Trục thay đổi | Ví dụ | Có bắt buộc đi cùng? |
-| --- | --- | --- |
-| **Cách cấu hình** | XML namespace → `@Configuration`, `@Bean`, `@RabbitListener` | Không cần thay Spring AMQP major version |
-| **Phiên bản framework/client** | Spring AMQP 2.x/3.x → 4.x, Spring Boot 3.x → 4.x | Không bắt buộc phải bỏ XML chỉ vì đổi version |
-| **Giao thức RabbitMQ** | AMQP 0.9.1 `spring-rabbit` → RabbitMQ-specific AMQP 1.0 `spring-rabbitmq-client` | Là migration giao thức riêng, API khác |
-| **Broker/queue semantics** | classic → quorum queue, thay DLX/TTL, broker cluster | Không phải nhiệm vụ của việc đổi XML sang annotation |
-| **Schema dữ liệu** | Java serialized payload → JSON/Protobuf; DTO version | Là thay đổi wire contract riêng |
+| Axis of Change | Example | Must They Happen Together? |
+|---|---|---|
+| **Configuration style** | XML namespace → `@Configuration`, `@Bean`, `@RabbitListener` | Does not require changing Spring AMQP major versions |
+| **Framework/client version** | Spring AMQP 2.x/3.x → 4.x, Spring Boot 3.x → 4.x | Does not require dropping XML just to bump versions |
+| **RabbitMQ protocol** | AMQP 0.9.1 `spring-rabbit` → RabbitMQ-specific AMQP 1.0 `spring-rabbitmq-client` | Separate protocol migration with different APIs |
+| **Broker/queue semantics** | classic → quorum queue, changing DLX/TTL, broker cluster | Not the job of XML-to-annotation conversion |
+| **Data schema** | Java serialized payloads → JSON/Protobuf; DTO versions | Separate wire-contract change |
 
-Mục tiêu của bài là **trục thứ nhất**: thay cách khai báo nhưng vẫn sử dụng **AMQP 0.9.1** với `CachingConnectionFactory`, `RabbitTemplate` và listener containers. Nếu đồng thời nâng Spring AMQP **4.x**, lưu ý Spring Framework 7, Jackson 3 và thay đổi retry API so với những bản cũ; hãy làm thành **hai đợt triển khai độc lập** nếu có thể.
+This lesson targets **the first axis**: changing declaration style while staying on **AMQP 0.9.1** with `CachingConnectionFactory`, `RabbitTemplate`, and listener containers. If simultaneously upgrading to Spring AMQP **4.x**, account for Spring Framework 7, Jackson 3, and retry API changes relative to older versions; split into **two independent deployments** if possible.
 
-### 2.1. Không nhầm các loại connection factory
+### 2.1. Do Not Confuse Connection Factory Types
 
 ```text
 AMQP 0.9.1:
@@ -56,33 +56,33 @@ RabbitMQ AMQP 1.0 (Spring AMQP 4.0+):
   RabbitAmqpListenerContainerFactory
 ```
 
-Dù `@RabbitListener` được dùng trong nhiều hoàn cảnh, đổi XML sang Java **không** tự thay protocol. Trong cùng JVM có thể có hai connection factory loại khác nhau, phải chọn đúng factory cho từng listener/template và kiểm thử riêng.
+Even though `@RabbitListener` is used in many contexts, switching from XML to Java **does not** automatically change protocols. Two different connection factory types can coexist in the same JVM; select the right factory for each listener/template and test separately.
 
-## 3. Đầu tiên lập bản đồ cấu hình cũ
+## 3. First, Map the Legacy Configuration
 
-Đừng bắt đầu bằng việc xóa `rabbit-context.xml`. Hãy lập **inventory** để biết chính xác XML đang điều khiển những gì.
+Do not start by deleting `rabbit-context.xml`. Build an **inventory** so you know exactly what the XML controls.
 
-| Mục cần ghi lại | Câu hỏi bắt buộc |
-| --- | --- |
+| Item to Record | Mandatory Questions |
+|---|---|
 | Connection factory | Host/addresses, port, vhost, credentials, SSL, heartbeat, channel cache, publisher confirm type? |
-| `RabbitAdmin` | Có bao nhiêu admin? Auto startup? Conditional declarations? Admin nào sở hữu topology nào? |
-| Exchange | Tên broker, loại, durable, auto-delete, internal, alternate exchange và arguments? |
-| Queue | Tên, durable, exclusive, auto-delete, classic/quorum, TTL, DLX, delivery limit, policy? |
-| Binding | Exchange, destination, routing key, binding arguments, headers exchange mapping? |
-| `RabbitTemplate` | Exchange/routing key mặc định, converter, reply timeout, mandatory, returns/confirm, transaction? |
-| Listener | Queue nào, handler ref/method, concurrency, prefetch, SMLC/DMLC, ack mode, auto-startup? |
-| Retry và DLQ | Advice chain, exception classification, backoff, recoverer, `defaultRequeueRejected`, DLX policy? |
+| `RabbitAdmin` | How many admins? Auto startup? Conditional declarations? Which admin owns which topology? |
+| Exchange | Broker name, type, durable, auto-delete, internal, alternate exchange, and arguments? |
+| Queue | Name, durable, exclusive, auto-delete, classic/quorum, TTL, DLX, delivery limit, policy? |
+| Binding | Exchange, destination, routing key, binding arguments, headers exchange mappings? |
+| `RabbitTemplate` | Default exchange/routing key, converter, reply timeout, mandatory, returns/confirms, transaction? |
+| Listener | Which queue, handler ref/method, concurrency, prefetch, SMLC/DMLC, ack mode, auto-startup? |
+| Retry and DLQ | Advice chain, exception classification, backoff, recoverer, `defaultRequeueRejected`, DLX policy? |
 | Message conversion | `SimpleMessageConverter`, Jackson JSON, trusted packages, type headers, encoding? |
 | Transaction | `channelTransacted`, `transactionManager`, DB commit boundary, manual ACK? |
 | RPC | Reply-to, Direct Reply-To, fixed reply queue, correlation, `@SendTo`/manual reply? |
 | Observability | Listener ID, idle events, consumer failed events, Micrometer tags, log context? |
 | Deployment | Replica count, multiple brokers, profile overrides, reload, graceful stop, Kubernetes probes? |
 
-**Đầu ra thực hành:** một bảng đối chiếu **XML cũ → bean Java hoặc property mới → test tương đương**. Nếu không biết một thuộc tính XML đang làm gì, tra tài liệu **đúng phiên bản đang chạy**. Không giả định mặc định hiện đại trùng mặc định của XML cũ; ví dụ `prefetchCount` đã thay đổi giá trị mặc định từ 1 lên 250 ở Spring AMQP 2.0.
+**Practical output:** a mapping table of **legacy XML → new Java bean or property → equivalence test**. If you do not know what an XML attribute does, check the documentation for **the exact version running**. Never assume modern defaults match legacy XML defaults; for instance, `prefetchCount` changed its default from 1 to 250 in Spring AMQP 2.0.
 
-## 4. Ví dụ XML namespace đang chạy
+## 4. Running XML Namespace Example
 
-Giả sử một service nhận sự kiện thanh toán qua routing key `payment.completed`. Bản XML minh họa sử dụng Spring AMQP hỗ trợ namespace rabbit; các placeholder được nạp từ cấu hình Spring của ứng dụng.
+Suppose a service receives payment events via routing key `payment.completed`. The illustrative XML uses Spring AMQP's rabbit namespace; placeholders are loaded from the app's Spring config.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -140,36 +140,36 @@ Giả sử một service nhận sự kiện thanh toán qua routing key `payment
 </beans>
 ```
 
-Giả định `PaymentHandler.handle(String paymentId)` thực hiện nghiệp vụ đồng bộ và ném exception khi không thể xử lý. Đây là **sample baseline**, không phải cấu hình production hoàn thiện: `guest/guest` chỉ dùng ở RabbitMQ local; chưa khai báo DLX, retry hay TLS. Trong bài migration thật, phải chuyển cả những phần đang tồn tại ở hệ thống thật, không cắt bỏ vì ví dụ đơn giản.
+Assume `PaymentHandler.handle(String paymentId)` executes synchronous business logic and throws when processing fails. This is a **sample baseline**, not a complete production config: `guest/guest` is only for local RabbitMQ, and DLX, retries, and TLS are omitted. In a real migration, translate everything present in the real system—do not drop features just because the example is simple.
 
-### 4.1. Đừng nhầm ID bean và tên tài nguyên broker
+### 4.1. Do Not Confuse Bean IDs with Broker Resource Names
 
-Trong XML:
+In XML:
 
 ```xml
 <rabbit:queue id="paymentQueue" name="payments.completed.q"/>
 ```
 
-- `paymentQueue` là **bean ID** dùng để tham chiếu trong Spring.
-- `payments.completed.q` là **queue name trong RabbitMQ**.
-- Nếu chuyển thành `@Bean Queue paymentQueue()` nhưng vô tình gọi `new Queue("paymentQueue")` thì đã **đổi tên queue broker**, không chỉ đổi cách cấu hình.
+- `paymentQueue` is the **bean ID** referenced inside Spring.
+- `payments.completed.q` is the **queue name in RabbitMQ**.
+- If you convert this to `@Bean Queue paymentQueue()` and accidentally call `new Queue("paymentQueue")`, you have **renamed the broker queue**, not just changed config syntax.
 
-Từ Spring AMQP 2.0, quy tắc alias bean ID/name của namespace đã thay đổi; khi di chuyển một ứng dụng cũ, đừng phụ thuộc vào alias tên broker như một bean name không được xác minh.
+Starting in Spring AMQP 2.0, bean ID/name aliasing rules in the namespace changed; when migrating an older app, do not rely on unverified broker-name bean aliases.
 
-### 4.2. Listener container XML không đồng nghĩa Java @RabbitListener
+### 4.2. XML Listener Container ≠ Java @RabbitListener
 
-`<rabbit:listener ref="paymentHandler" method="handle">` thường dùng adapter để gọi POJO method. Sau khi thêm `@RabbitListener` trên chính method đó, XML **vẫn còn** thì sẽ có thể tạo **hai consumer** cùng queue. Đó không phải một phép chuyển đổi “thêm annotation là xong”; phải **loại bỏ hoặc tắt endpoint XML cũ** tại bước cutover.
+`<rabbit:listener ref="paymentHandler" method="handle">` typically uses an adapter to invoke a POJO method. If you add `@RabbitListener` onto that same method while the XML **still remains**, you can end up creating **two consumers** on the same queue. Migration is not "just add the annotation"; you must **remove or disable the old XML endpoint** at cutover.
 
-## 5. Cấu hình Java tương đương: connection, admin, template, topology
+## 5. Equivalent Java Configuration: Connection, Admin, Template, Topology
 
-Có hai hướng:
+There are two approaches:
 
-1. **Spring Boot:** để Boot tạo connection factory/optional template/admin theo properties `spring.rabbitmq.*`; chỉ khai báo những bean custom cần thiết.
-2. **Spring Framework không dùng Boot:** tự tạo `CachingConnectionFactory`, `RabbitAdmin`, `RabbitTemplate` và listener factory trong `@Configuration`.
+1. **Spring Boot:** let Boot create the connection factory and optional template/admin from `spring.rabbitmq.*` properties; declare only custom beans as needed.
+2. **Spring Framework without Boot:** manually declare `CachingConnectionFactory`, `RabbitAdmin`, `RabbitTemplate`, and listener factories in `@Configuration`.
 
-Bản chính sau chọn **Spring Boot 3.x + Spring AMQP 3.x + Java 17+**, kết nối RabbitMQ AMQP **0.9.1** để so sánh với XML cũ. Cấu hình `spring.rabbitmq.*` thuộc Boot; nếu dùng Spring Framework thuần, những property đó không tự có hiệu lực trừ khi bạn tự bind.
+The primary example below uses **Spring Boot 3.x + Spring AMQP 3.x + Java 17+** over RabbitMQ AMQP **0.9.1** to compare against the legacy XML. `spring.rabbitmq.*` properties belong to Boot; in plain Spring Framework, those properties do nothing unless bound manually.
 
-### 5.1. application.yml quản lý kết nối
+### 5.1. application.yml Managing Connections
 
 ```yaml
 spring:
@@ -189,11 +189,11 @@ app:
     routing-key: payment.completed
 ```
 
-Cấu hình confirm/returns là **nâng cấp tính quan sát có chủ đích**, không có trong XML baseline. Nếu mục tiêu **strict parity** trước tiên, nên giữ cấu hình tương đương XML và bật thêm confirm/returns trong một thay đổi riêng kèm test. Đừng vô tình coi “sửa config” là nguyên nhân của khác biệt publisher behavior.
+Enabling confirms/returns is an **intentional observability upgrade** absent from the XML baseline. If your first goal is **strict parity**, keep settings identical to the XML and enable confirms/returns in a separate tested change. Never confuse an intentional config edit with a regression in publisher behavior.
 
-Nếu môi trường dùng TLS, multiple addresses hoặc virtual host riêng, ánh xạ đúng các giá trị từ XML. Không hardcode credential vào source/manifest production. Spring Boot auto-configure `CachingConnectionFactory` khi phù hợp; **đừng tạo thêm một `@Bean CachingConnectionFactory` thủ công** chỉ vì quen XML, trừ khi thật sự cần cấu hình khác mặc định.
+If the environment uses TLS, multiple addresses, or a dedicated virtual host, map the exact values from XML. Never hardcode credentials in production source or manifests. Spring Boot auto-configures `CachingConnectionFactory` when appropriate; **do not manually add another `@Bean CachingConnectionFactory`** out of XML habit unless you genuinely need non-default configuration.
 
-### 5.2. Java @Configuration khai báo exchange/queue/binding
+### 5.2. Java @Configuration Declaring Exchange/Queue/Binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -227,22 +227,22 @@ public class PaymentTopologyConfiguration {
 }
 ```
 
-Các mục đối chiếu:
+Mapping reference:
 
 | XML | Java |
-| --- | --- |
+|---|---|
 | `<rabbit:queue id="paymentQueue" name="payments.completed.q" durable="true"/>` | `@Bean Queue paymentQueue() { return QueueBuilder.durable("payments.completed.q").build(); }` |
 | `<rabbit:direct-exchange name="payments.x" durable="true">` | `@Bean DirectExchange paymentExchange() ...` |
 | `<rabbit:binding queue="paymentQueue" key="payment.completed"/>` | `BindingBuilder.bind(paymentQueue).to(paymentExchange).with("payment.completed")` |
-| `<rabbit:admin connection-factory="..."/>` | `RabbitAdmin` bean hoặc auto-configured admin của Boot |
-| `<rabbit:template ... exchange="payments.x" routing-key="payment.completed"/>` | `RabbitTemplate` đặt `exchange`/`routingKey` hoặc truyền khi gửi |
-| `<rabbit:listener-container ...>` | `SimpleRabbitListenerContainerFactory` + `@RabbitListener`, hoặc bean `SimpleMessageListenerContainer` |
-| `<rabbit:annotation-driven/>` | `@EnableRabbit` khi tự cấu hình |
-| `<rabbit:listener ref="..." method="handle">` | `@RabbitListener` trên method hoặc giữ `MessageListenerAdapter` |
+| `<rabbit:admin connection-factory="..."/>` | `RabbitAdmin` bean or Boot's auto-configured admin |
+| `<rabbit:template ... exchange="payments.x" routing-key="payment.completed"/>` | `RabbitTemplate` with `exchange`/`routingKey` set or passed on send |
+| `<rabbit:listener-container ...>` | `SimpleRabbitListenerContainerFactory` + `@RabbitListener`, or `SimpleMessageListenerContainer` bean |
+| `<rabbit:annotation-driven/>` | `@EnableRabbit` when self-configuring |
+| `<rabbit:listener ref="..." method="handle">` | `@RabbitListener` on the method, or keep `MessageListenerAdapter` |
 
-**Vai trò RabbitAdmin:** Spring AMQP khai báo `Queue`, `Exchange` và `Binding` beans vào broker khi một `RabbitAdmin` quản lý kết nối thích hợp, thường khi AMQP connection được mở. `@Bean` chỉ tạo mô tả trong ApplicationContext; **không** tự đồng nghĩa broker đã có topology. Với Boot auto-configuration mặc định, admin có thể đã được cung cấp; với ứng dụng non-Boot, tạo một `RabbitAdmin` riêng.
+**Role of `RabbitAdmin`:** Spring AMQP declares `Queue`, `Exchange`, and `Binding` beans on the broker when a `RabbitAdmin` managing the connection runs, typically when the AMQP connection opens. `@Bean` merely registers a descriptor in the `ApplicationContext`; it does **not** by itself create topology on the broker. Under Boot auto-configuration, an admin is usually provided; in non-Boot apps, declare a `RabbitAdmin` explicitly.
 
-### 5.3. Nếu không dùng Spring Boot: tạo infrastructure tường minh
+### 5.3. Without Spring Boot: Creating Infrastructure Explicitly
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -278,11 +278,11 @@ class StandaloneRabbitInfrastructure {
 }
 ```
 
-**Đây là phương án thay thế** Boot-managed infrastructure, **không phải cấu hình bổ sung phải chạy song song** với `spring.rabbitmq.*` auto-configuration. Ví dụ dùng `guest` chỉ phù hợp localhost; production phải tách credentials, TLS và cấu hình ngoài.
+**This is an alternative** to Boot-managed infrastructure, **not extra configuration to run alongside** `spring.rabbitmq.*` auto-configuration. `guest` is for localhost only; production must externalize credentials, TLS, and configuration.
 
-### 5.4. Nếu Boot auto-configure RabbitTemplate
+### 5.4. When Boot Auto-Configures RabbitTemplate
 
-Khi dùng Boot và không cần template custom, có thể:
+When using Boot without needing a custom template:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -302,11 +302,11 @@ class PaymentEventPublisher {
 }
 ```
 
-Ở đây exchange/routing key đã được truyền **tường minh** nên không phụ thuộc cấu hình default template. Nếu thay bằng `template.convertAndSend(paymentId)` như một số XML cũ, phải giữ đúng `exchange` và `routingKey` mặc định bằng Boot properties hoặc customizer, nếu không message có thể đi sai đường.
+Here exchange/routing key are passed **explicitly**, avoiding reliance on default template properties. If you use `template.convertAndSend(paymentId)` as in some legacy XML setups, preserve the default `exchange` and `routingKey` via Boot properties or a customizer, or messages may route elsewhere.
 
-## 6. Chuyển listener-container XML sang @RabbitListener
+## 6. Migrating XML listener-container to @RabbitListener
 
-### 6.1. Định nghĩa factory đúng cấu hình cũ
+### 6.1. Defining a Factory Matching the Legacy Configuration
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -337,13 +337,13 @@ class PaymentListenerConfiguration {
 }
 ```
 
-**SMLC:** `concurrentConsumers=2`, `maxConcurrentConsumers=4` là số consumer **trên mỗi application instance**. Với 3 Pod, tổng consumer có thể lên tới 12 khi tải tăng. `prefetch=10` là giới hạn delivery chưa ACK cho mỗi consumer, không phải số handler nghiệp vụ chạy song song.
+**SMLC:** `concurrentConsumers=2`, `maxConcurrentConsumers=4` are consumer counts **per application instance**. Across 3 Pods, total consumers can scale up to 12 under load. `prefetch=10` caps unacked deliveries per consumer, not concurrent business callbacks.
 
-`@EnableRabbit` bật nhận diện annotation trong Spring context tự cấu hình. Nếu Boot đã cung cấp infrastructure hỗ trợ, có thể không cần thêm annotation này, nhưng thêm ở cấu hình tự quản lý giúp minh họa ranh giới rõ ràng.
+`@EnableRabbit` enables annotation scanning in self-configured Spring contexts. When Boot provides the infrastructure, you may not need it, though adding it in self-managed config clarifies boundaries.
 
-### 6.2. Chuyển POJO handler sang annotated endpoint
+### 6.2. Migrating a POJO Handler to an Annotated Endpoint
 
-XML cũ:
+Legacy XML:
 
 ```xml
 <rabbit:listener-container connection-factory="rabbitConnectionFactory"
@@ -358,7 +358,7 @@ XML cũ:
 </rabbit:listener-container>
 ```
 
-Java mới:
+New Java:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -382,22 +382,22 @@ class PaymentHandler {
 }
 ```
 
-`PaymentAuditService` là service nghiệp vụ giả định, ghi DB theo khóa duy nhất để redelivery không tạo tác động hai lần. Đây là **thay thế** cho bean `paymentHandler` trong XML, không thêm một consumer thứ hai.
+`PaymentAuditService` is a hypothetical business service writing to DB with a unique constraint so redeliveries never duplicate effects. This **replaces** the `paymentHandler` bean in XML rather than adding a second consumer.
 
-**Cần xác minh converter:** đường XML `MessageListenerAdapter` và đường annotation có thể có bước chuyển đổi tham số khác nhau. Với `String` và content type dạng text, kết quả thường giống nhau; với JSON DTO, headers `__TypeId__`, method signature, type inference và converter có thể khác. Vì vậy phải test bằng **message bytes/properties thực** chứ không chỉ gọi thẳng Java method.
+**Verify converters:** the XML `MessageListenerAdapter` path and the annotation path can perform argument conversion differently. With `String` and text content types, results usually match; with JSON DTOs, `__TypeId__` headers, method signatures, type inference, and converters may differ. Always test with **real message bytes/properties** rather than invoking the Java method directly.
 
-### 6.3. Đặt tên factory mặc định hay factory riêng?
+### 6.3. Default Factory Name vs. Dedicated Factory Name
 
-Spring AMQP tìm bean có tên **`rabbitListenerContainerFactory`** làm factory mặc định cho `@RabbitListener` không chỉ định `containerFactory`.
+Spring AMQP looks for a bean named **`rabbitListenerContainerFactory`** as the default factory for `@RabbitListener` endpoints that omit `containerFactory`.
 
-- Nếu đặt tên `paymentListenerFactory` như ví dụ, **phải** khai báo `containerFactory = "paymentListenerFactory"` trên endpoint cần nó.
-- Nếu muốn dùng mặc định cho toàn ứng dụng, tạo bean có tên `rabbitListenerContainerFactory` và bảo đảm các endpoint khác chấp nhận cùng cấu hình.
-- Nếu nhiều loại container/factory, dùng tên rõ theo nghiệp vụ/protocol và tránh `@Primary` không cần thiết.
-- Với Boot, default factory có thể đã tồn tại và được cấu hình qua properties; đừng đăng ký một factory cùng tên mà vô tình ghi đè hoặc làm Boot back off.
+- If you name it `paymentListenerFactory` as shown, you **must** specify `containerFactory = "paymentListenerFactory"` on endpoints using it.
+- If you want an application-wide default, name the bean `rabbitListenerContainerFactory` and ensure all endpoints accept the same settings.
+- With multiple container/factory types, give clear business/protocol names and avoid unnecessary `@Primary`.
+- In Boot, a default factory may already exist configured via properties; do not register a bean with the same name and unintentionally override it or cause Boot to back off.
 
-### 6.4. Cấu hình concurrency trên annotation
+### 6.4. Setting Concurrency on the Annotation
 
-Nếu hệ thống cần một listener khác có độ đồng thời riêng:
+If the system needs another listener with its own concurrency:
 
 ```java
 @RabbitListener(
@@ -410,11 +410,11 @@ public void fastHandle(String paymentId) {
 }
 ```
 
-Với **SMLC**, `concurrency="2-4"` chỉ định khoảng min–max consumers cho endpoint, ghi đè cấu hình concurrency của factory. Với **DMLC**, chỉ dùng một số nguyên cho `consumersPerQueue`, không dùng `"2-4"`. Phân biệt hai loại trước khi copy XML.
+With **SMLC**, `concurrency="2-4"` sets a min–max consumer range for the endpoint, overriding the factory's concurrency. With **DMLC**, pass a single integer for `consumersPerQueue`, never `"2-4"`. Distinguish the two container types before copying XML settings.
 
-### 6.5. Phương án chuyển ít rủi ro: giữ listener-container Java trước
+### 6.5. Lower-Risk Option: Keep a Java Listener-Container Bean First
 
-Có thể chuyển XML thành **Java bean `SimpleMessageListenerContainer`**, vẫn dùng `MessageListenerAdapter` và POJO handler, **chưa đổi sang `@RabbitListener`**:
+You can first translate XML into a **Java `SimpleMessageListenerContainer` bean** still using `MessageListenerAdapter` and the POJO handler, **without switching to `@RabbitListener` yet**:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -443,38 +443,38 @@ SimpleMessageListenerContainer paymentLegacyContainer(
 }
 ```
 
-Cách này giữ nguyên cơ chế **adapter gọi POJO method** gần với XML nhất, dễ kiểm thử behavior parity. Khi đã ổn định mới thay bằng factory + `@RabbitListener`. Không chạy bean `paymentLegacyContainer` cùng XML listener và annotation listener trên một queue trong một instance.
+This keeps the **adapter invoking a POJO method** closest to XML, simplifying behavioral parity testing. Once stable, migrate to a factory + `@RabbitListener`. Never run `paymentLegacyContainer` alongside the XML listener and annotation listener on the same queue in one instance.
 
-**Lifecycle khác nhau:** bean container tạo thủ công là Spring bean; container do `@RabbitListener` tạo được quản lý qua `RabbitListenerEndpointRegistry`, không phải bean có thể autowire trực tiếp theo tên. Monitoring hoặc thao tác start/stop trước đây tìm container bằng bean ID phải đổi theo registry.
+**Different lifecycle:** a manually declared container bean is a Spring bean; a container created for `@RabbitListener` is managed by `RabbitListenerEndpointRegistry`, not a bean you can autowire directly by name. Monitoring or start/stop logic that previously looked up containers by bean ID must switch to the registry.
 
-## 7. Ánh xạ thuộc tính XML sang Java: đừng bỏ qua ngữ nghĩa
+## 7. Mapping XML Attributes to Java: Do Not Overlook Semantics
 
-| XML namespace (ví dụ) | Java / annotation tương đương | Cạm bẫy |
-| --- | --- | --- |
-| `type="simple"` | `SimpleRabbitListenerContainerFactory` | Không vô tình dùng DMLC |
-| `type="direct"` | `DirectRabbitListenerContainerFactory` | Concurrency dùng `consumersPerQueue` |
-| `concurrency="2"` | `setConcurrentConsumers(2)` | Per instance, không phải toàn cluster |
-| `max-concurrency="4"` | `setMaxConcurrentConsumers(4)` | Chỉ áp dụng SMLC |
-| `consumers-per-queue="2"` | `setConsumersPerQueue(2)` | Chỉ DMLC |
-| `prefetch="10"` | `setPrefetchCount(10)` | Không nhầm với số callback đồng thời |
-| `acknowledge="auto"` | `setAcknowledgeMode(AUTO)` | Spring AUTO là container ACK, không phải RabbitMQ autoack |
-| `acknowledge="manual"` | `setAcknowledgeMode(MANUAL)` hoặc `@RabbitListener(ackMode="MANUAL")` | Listener phải tự ACK/NACK đủ nhánh |
-| `acknowledge="none"` | `setAcknowledgeMode(NONE)` | RabbitMQ auto-ack; thay đổi mất an toàn nếu vô tình bật |
-| `channel-transacted="true"` | `setChannelTransacted(true)` trên container | Không tạo transaction nguyên tử RabbitMQ + database |
-| `transaction-manager="..."` | `setTransactionManager(...)` nếu API/container hỗ trợ | Giữ đúng transaction manager và ranh giới DB |
-| `auto-startup="false"` | `factory.setAutoStartup(false)` hoặc `@RabbitListener(autoStartup="false")` | Cutover phải chủ động start |
-| `task-executor="..."` | `factory.setTaskExecutor(...)` | Tên/threads có thể ảnh hưởng concurrency |
-| `receive-timeout="..."` | `setReceiveTimeout(...)` (SMLC) | Đơn vị thường milliseconds, không phải timeout nghiệp vụ |
-| `default-requeue-rejected="false"` | `setDefaultRequeueRejected(false)` nếu factory/version hỗ trợ | Tạo thay đổi DLQ/retry rất lớn |
-| `idle-event-interval="..."` | `setIdleEventInterval(...)` | Nếu bỏ có thể mất monitoring |
-| `recovery-interval="..."` | `setRecoveryInterval(...)` ở SMLC/factory phù hợp | DMLC dùng cơ chế monitor/recovery khác |
-| `missing-queues-fatal="..."` | `setMissingQueuesFatal(...)` | Ảnh hưởng startup/readiness |
-| `exclusive="true"` | `container.setExclusive(true)` hoặc endpoint tùy API | Không chạy nhiều consumers tranh exclusive |
-| `admin="..."` | `container.setRabbitAdmin(...)` hoặc declarable owner | Cần với conditional/auto-delete queues |
+| XML Namespace (Example) | Java / Annotation Equivalent | Pitfall |
+|---|---|---|
+| `type="simple"` | `SimpleRabbitListenerContainerFactory` | Do not accidentally switch to DMLC |
+| `type="direct"` | `DirectRabbitListenerContainerFactory` | Concurrency uses `consumersPerQueue` |
+| `concurrency="2"` | `setConcurrentConsumers(2)` | Per instance, not cluster-wide |
+| `max-concurrency="4"` | `setMaxConcurrentConsumers(4)` | Applies only to SMLC |
+| `consumers-per-queue="2"` | `setConsumersPerQueue(2)` | DMLC only |
+| `prefetch="10"` | `setPrefetchCount(10)` | Do not confuse with concurrent callbacks |
+| `acknowledge="auto"` | `setAcknowledgeMode(AUTO)` | Spring `AUTO` is container ACK, not RabbitMQ auto-ack |
+| `acknowledge="manual"` | `setAcknowledgeMode(MANUAL)` or `@RabbitListener(ackMode="MANUAL")` | Listener must explicitly ACK/NACK all paths |
+| `acknowledge="none"` | `setAcknowledgeMode(NONE)` | RabbitMQ auto-ack; unsafe if enabled accidentally |
+| `channel-transacted="true"` | `setChannelTransacted(true)` on container | Does not create atomic RabbitMQ + DB transactions |
+| `transaction-manager="..."` | `setTransactionManager(...)` if supported by API/container | Keep the right transaction manager and DB boundary |
+| `auto-startup="false"` | `factory.setAutoStartup(false)` or `@RabbitListener(autoStartup="false")` | Cutover must start it explicitly |
+| `task-executor="..."` | `factory.setTaskExecutor(...)` | Thread naming/sizing can impact concurrency |
+| `receive-timeout="..."` | `setReceiveTimeout(...)` (SMLC) | Typically in milliseconds, not a business timeout |
+| `default-requeue-rejected="false"` | `setDefaultRequeueRejected(false)` if supported | Causes major DLQ/retry behavior change |
+| `idle-event-interval="..."` | `setIdleEventInterval(...)` | Omitting may break monitoring |
+| `recovery-interval="..."` | `setRecoveryInterval(...)` on matching SMLC/factory | DMLC uses a different monitor/recovery mechanism |
+| `missing-queues-fatal="..."` | `setMissingQueuesFatal(...)` | Affects startup/readiness |
+| `exclusive="true"` | `container.setExclusive(true)` or endpoint per API | Do not run multiple replicas competing for exclusive |
+| `admin="..."` | `container.setRabbitAdmin(...)` or declarable owner | Required for conditional/auto-delete queues |
 
-Tài liệu chính thức có **bảng property ↔ namespace attribute** cho từng container và đánh dấu SMLC/DMLC. Có các thuộc tính **không được namespace biểu diễn trực tiếp**, cũng có khác biệt theo phiên bản. Không cố tạo mapping “tên XML đổi sang camelCase là đủ” nếu property thiếu ở factory; có thể cần `ContainerCustomizer` hoặc bean container thủ công.
+Official docs include **property ↔ namespace attribute tables** per container marked for SMLC/DMLC. Some properties **have no direct namespace attribute**, and versions differ. Never assume "converting XML attribute names to camelCase is enough" if a factory lacks a setter; you may need `ContainerCustomizer` or a manual container bean.
 
-### 7.1. DMLC ví dụ riêng
+### 7.1. Dedicated DMLC Example
 
 ```java
 import org.springframework.amqp.rabbit.config.DirectRabbitListenerContainerFactory;
@@ -493,13 +493,13 @@ DirectRabbitListenerContainerFactory directPaymentListenerFactory(
 }
 ```
 
-Chỉ dùng DMLC nếu XML cũ là `type="direct"` hoặc đã quyết định **đổi container type riêng**. DMLC sử dụng client thread model và recovery/monitoring khác SMLC. Một migration cú pháp thuần không nên âm thầm đổi cả container type và semantics.
+Use DMLC only if the legacy XML had `type="direct"` or you intentionally decided to **change container types separately**. DMLC has a different client thread model, recovery, and monitoring than SMLC. A pure syntax migration should never silently alter container types and semantics.
 
-## 8. @RabbitListener và cách khai báo topology bằng annotation
+## 8. @RabbitListener and Declaring Topology via Annotations
 
-Bạn có thể giữ `@Bean Queue/Exchange/Binding` tách khỏi listener, hoặc gói declarables ngay trên annotation.
+You can keep `@Bean Queue/Exchange/Binding` separate from listeners, or attach declarables directly to the annotation.
 
-### 8.1. Khai báo trực tiếp tại endpoint
+### 8.1. Declaring Directly on the Endpoint
 
 ```java
 import org.springframework.amqp.rabbit.annotation.Exchange;
@@ -523,37 +523,37 @@ class AnnotationPaymentListener {
                             durable = "true"),
                     key = "payment.completed"))
     public void onPayment(String paymentId) {
-        // Business service xử lý message.
+        // Business service processes message.
     }
 }
 ```
 
-Đây là **lựa chọn thay thế** phần `PaymentTopologyConfiguration` + listener đã dùng ở mục 5–6. **Không đăng ký đồng thời `AnnotationPaymentListener` và `PaymentHandler` trên cùng queue** trong test muốn chỉ một consumer nhận message.
+This is an **alternative** to `PaymentTopologyConfiguration` + the listener from Sections 5–6. **Do not register both `AnnotationPaymentListener` and `PaymentHandler` on the same queue** in tests expecting a single consumer.
 
-**Khi nào thích annotation bindings?** Khi endpoint và topology đơn giản, cùng một team sở hữu cả hai và các tham số không thay đổi thường xuyên.
+**When do annotation bindings fit?** When endpoint and topology are simple, owned by the same team, and parameters rarely change.
 
-**Khi nào nên dùng `@Bean` declarables?** Khi topology dùng chung nhiều listener/service, có DLX, quorum, queue arguments, multiple bindings, conditional admin, broker-named queue hoặc bạn muốn IaC quản lý topology. Annotations làm nổi bật địa chỉ listener, nhưng không thay thế mọi chính sách broker.
+**When should you use `@Bean` declarables?** When topology is shared across listeners/services, involves DLX, quorum queues, queue arguments, multiple bindings, conditional admins, broker-named queues, or IaC-managed topology. Annotations highlight listener addresses, not every broker policy.
 
-### 8.2. queues, queuesToDeclare và bindings khác nhau
+### 8.2. queues, queuesToDeclare, and bindings Differ
 
-| Cách viết | Ý nghĩa |
-| --- | --- |
-| `@RabbitListener(queues="payments.completed.q")` | **Nghe queue có tên đó**; queue phải tồn tại hoặc được quản lý khai báo bên ngoài |
-| `@RabbitListener(queuesToDeclare=@Queue(...))` | Khai báo queue theo annotation khi hạ tầng có `RabbitAdmin` |
-| `@RabbitListener(bindings=@QueueBinding(...))` | Khai báo queue/exchange/binding gắn với endpoint |
-| `@RabbitListener(queues="#{paymentQueue.name}")` | Dùng tên queue từ bean nếu cần bean/SpEL |
+| Syntax | Meaning |
+|---|---|
+| `@RabbitListener(queues="payments.completed.q")` | **Listen to an existing queue of that name**; queue must exist or be declared externally |
+| `@RabbitListener(queuesToDeclare=@Queue(...))` | Declare the queue via annotation when a `RabbitAdmin` exists |
+| `@RabbitListener(bindings=@QueueBinding(...))` | Declare queue/exchange/binding tied to the endpoint |
+| `@RabbitListener(queues="#{paymentQueue.name}")` | Resolve queue name from a bean when SpEL/bean reference is needed |
 
-**Sai lầm thường gặp:** chuyển XML `<rabbit:queue id="paymentQueue" name="payments.completed.q">` thành `@RabbitListener(queues="paymentQueue")`. Chuỗi ở `queues` là **broker queue name**, không phải tên `@Bean`; nếu Broker không có queue `paymentQueue`, listener có thể fail startup.
+**Common mistake:** turning XML `<rabbit:queue id="paymentQueue" name="payments.completed.q">` into `@RabbitListener(queues="paymentQueue")`. The `queues` string is the **broker queue name**, not the `@Bean` name; if the broker has no `paymentQueue`, listener startup can fail.
 
-### 8.3. Đừng dùng anonymous queue khi yêu cầu durability
+### 8.3. Never Use Anonymous Queues When Durability Is Required
 
-Ví dụ `@Queue` không đặt tên trong `@QueueBinding` có thể tạo **anonymous/exclusive/auto-delete queue**. Điều này phù hợp với một listener tạm kiểu pub/sub, nhưng **không** phù hợp queue công việc cần giữ message qua restart. Chuyển XML named durable queue thành anonymous queue là thay đổi semantics nghiêm trọng.
+An unnamed `@Queue` inside `@QueueBinding` can create an **anonymous/exclusive/auto-delete queue**. That works for transient pub/sub listeners, **not** work queues that must retain messages across restarts. Turning an XML named durable queue into an anonymous queue is a severe semantic regression.
 
-### 8.4. Queue arguments và migration bất biến
+### 8.4. Queue Arguments and Immutable Migrations
 
-Nếu XML cũ dùng `x-queue-type=quorum`, `x-dead-letter-exchange`, TTL, max length, priority hoặc các arguments khác, phải chuyển tương đương qua `QueueBuilder`/`@Argument` hoặc quản lý bằng RabbitMQ policy phù hợp. Đừng giữ đúng **tên queue** nhưng thay **arguments**: RabbitMQ thường từ chối re-declare không tương đương bằng `PRECONDITION_FAILED`.
+If the legacy XML used `x-queue-type=quorum`, `x-dead-letter-exchange`, TTL, max-length, priority, or other arguments, translate them equivalently via `QueueBuilder`/`@Argument` or manage them with RabbitMQ policies. Never keep the **same queue name** while changing **arguments**: RabbitMQ normally rejects inequivalent redeclarations with `PRECONDITION_FAILED`.
 
-Một ví dụ thay cho bean queue đơn giản:
+Example replacing a simple queue bean:
 
 ```java
 @Bean
@@ -566,30 +566,30 @@ Queue durableQuorumPaymentQueue() {
 }
 ```
 
-**Ví dụ này chỉ đúng nếu broker đang có queue quorum với arguments tương ứng hoặc đã có kế hoạch migration queue type riêng.** Không thay bean `paymentQueue()` ở mục 5 bằng snippet này trong môi trường queue đang là classic, vì không thể đổi classic → quorum tại chỗ chỉ bằng code. Nếu áp dụng DLX, phải tạo DLX, DLQ và binding của nó.
+**This example is valid only if the broker already has a matching quorum queue or a separate queue-type migration plan.** Never swap the `paymentQueue()` bean in Section 5 with this snippet where the queue is currently classic, because code cannot convert classic → quorum in place. If using DLX, you must also provision the DLX, DLQ, and its binding.
 
-## 9. Message converter: thay XML nhưng giữ nguyên wire format
+## 9. Message Converters: Change XML Without Changing Wire Format
 
-Một lỗi migration khó phát hiện: XML cũ dùng `SimpleMessageConverter` hoặc `Jackson2JsonMessageConverter`, Java listener mới dựa vào converter khác, nhận `String`/`byte[]`/JSON DTO không tương đương.
+A subtle migration bug: legacy XML used `SimpleMessageConverter` or `Jackson2JsonMessageConverter`, while the new Java listener picks up a different converter and receives mismatched `String`/`byte[]`/JSON DTOs.
 
-### 9.1. Hai tầng chuyển đổi của annotated method
+### 9.1. Two Conversion Layers on Annotated Methods
 
-Với `@RabbitListener` có thể có:
+With `@RabbitListener`, there may be:
 
 1. **AMQP `MessageConverter`:** body bytes + properties → Java payload.
-2. **Spring Messaging method argument conversion:** chọn/ép kiểu tham số cho method được annotation.
+2. **Spring Messaging argument conversion:** selects/coerces the argument for the annotated method.
 
-Trong khi đó, `MessageListenerAdapter` cũ thường gọi method POJO theo contract của adapter converter. Hai đường không nhất thiết suy luận cùng class từ headers/type inference.
+Meanwhile, legacy `MessageListenerAdapter` invoked POJO methods via the adapter's converter contract. The two paths do not always infer the same target class from headers/type inference.
 
-**Test bắt buộc**:
+**Mandatory checks:**
 
-- `contentType`/charset có đúng không?
-- Spring JSON type headers `__TypeId__`, `__ContentTypeId__`, `__KeyTypeId__` có còn được dùng như cũ không?
-- DTO interface/abstract có cần alias mapping không?
-- Lỗi parse có bị xử lý trước khi business method được gọi không?
-- Tên field JSON, enum, timestamps, null behavior có đổi không?
+- Are `contentType`/charset intact?
+- Are Spring JSON type headers `__TypeId__`, `__ContentTypeId__`, and `__KeyTypeId__` handled the same way?
+- Do interface/abstract DTOs need alias mappings?
+- Are parse failures caught before the business method runs?
+- Did JSON field names, enums, timestamps, or null handling change?
 
-### 9.2. Ví dụ Jackson JSON cho Spring AMQP 3.x
+### 9.2. Jackson JSON Example for Spring AMQP 3.x
 
 ```java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -617,27 +617,27 @@ SimpleRabbitListenerContainerFactory paymentJsonListenerFactory(
 }
 ```
 
-Converter ở đây chấp nhận type metadata cho package DTO đã định, nhưng phải kiểm tra constructor/`trustedPackages` behavior của **phiên bản đang dùng**, không bật wildcard `*` cho message không đáng tin cậy. Nếu publisher dùng một converter khác, cần gắn đúng vào `RabbitTemplate`.
+This converter accepts type metadata for the specified DTO package; check constructor/`trustedPackages` behavior for **your exact version**, and never enable wildcard `*` for untrusted messages. If publishers use a different converter, wire the matching converter into `RabbitTemplate` too.
 
-### 9.3. Spring AMQP 4.x: Jackson 3 là một thay đổi riêng
+### 9.3. Spring AMQP 4.x: Jackson 3 Is a Separate Change
 
-Spring AMQP **4.0** giới thiệu `JacksonJsonMessageConverter` và `DefaultJacksonJavaTypeMapper` dựa trên **Jackson 3** (package `tools.jackson.*`), trong khi các class Jackson 2 như `Jackson2JsonMessageConverter` được deprecated-for-removal ở 4.0. Spring AMQP 4.0 cũng yêu cầu **Spring Framework 7**. Đây là **migration thư viện**, không phải hậu quả tự động của đổi XML sang Java.
+Spring AMQP **4.0** introduces `JacksonJsonMessageConverter` and `DefaultJacksonJavaTypeMapper` based on **Jackson 3** (`tools.jackson.*` packages), while Jackson 2 classes such as `Jackson2JsonMessageConverter` are deprecated for removal in 4.0. Spring AMQP 4.0 also requires **Spring Framework 7**. This is a **library migration**, not an automatic consequence of moving from XML to Java.
 
-Nếu ứng dụng đang 3.x và muốn hạn chế rủi ro, chuyển XML → Java trước với **cùng version & converter**, kiểm thử thành công rồi mới nâng Boot/Spring AMQP/Jackson theo một lượt riêng. Tránh đổi hai chiều cùng lúc rồi không biết lỗi do type mapper, method signature hay framework version.
+If your app is on 3.x and you want to limit risk, migrate XML → Java first while keeping **the same version & converter**, verify tests pass, and upgrade Boot/Spring AMQP/Jackson in a separate pass. Avoid changing both axes at once so failures cannot hide among type mappers, method signatures, and framework upgrades.
 
-## 10. ACK, retry, DLQ và transaction: nhóm thuộc tính không được đổi ngầm
+## 10. ACK, Retry, DLQ, and Transactions: Settings Never to Alter Silently
 
-### 10.1. AUTO, MANUAL và NONE
+### 10.1. AUTO, MANUAL, and NONE
 
-| XML cũ | Java mới | Tác động |
-| --- | --- | --- |
-| `acknowledge="auto"` | `AcknowledgeMode.AUTO` | Spring ACK khi listener trả về bình thường, tùy error handler/transaction |
-| `acknowledge="manual"` | `AcknowledgeMode.MANUAL` | Method phải gọi `Channel.basicAck/basicNack/basicReject` |
-| `acknowledge="none"` | `AcknowledgeMode.NONE` | RabbitMQ tự coi delivery được ACK ngay, không đợi business commit |
+| Legacy XML | New Java | Impact |
+|---|---|---|
+| `acknowledge="auto"` | `AcknowledgeMode.AUTO` | Spring ACKs after listener returns normally, subject to error handler/transaction |
+| `acknowledge="manual"` | `AcknowledgeMode.MANUAL` | Method must call `Channel.basicAck/basicNack/basicReject` |
+| `acknowledge="none"` | `AcknowledgeMode.NONE` | RabbitMQ considers deliveries ACKed immediately without waiting for business commit |
 
-**Không nhầm Spring AUTO với RabbitMQ auto-ack.** Trong Spring, `NONE` mới tương ứng kiểu broker không chờ ACK. Đổi từ `AUTO` sang `NONE` trong migration có thể làm mất message khi handler bị lỗi.
+**Never confuse Spring `AUTO` with RabbitMQ auto-ack.** In Spring, `NONE` corresponds to broker no-ack. Accidentally switching `AUTO` to `NONE` during migration risks losing messages when handlers fail.
 
-Ví dụ listener manual (chỉ dùng khi factory/endpoint chọn MANUAL, không chạy song song với AUTO):
+Manual listener example (use only when factory/endpoint selects `MANUAL`; do not run concurrently with `AUTO`):
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -656,68 +656,68 @@ public void onManualPayment(Message message, Channel channel)
     long tag = message.getMessageProperties().getDeliveryTag();
 
     try {
-        // Xử lý đồng bộ và commit DB tại service nghiệp vụ.
+        // Process synchronously and commit DB in business service.
         paymentService.processOnce(message.getBody());
         channel.basicAck(tag, false);
     }
     catch (NonRetryablePaymentException ex) {
-        channel.basicReject(tag, false); // DLX nếu queue đã cấu hình.
+        channel.basicReject(tag, false); // DLX if queue is configured.
     }
     catch (RetryablePaymentException ex) {
-        channel.basicNack(tag, false, true); // Demo; cần backoff thực tế.
+        channel.basicNack(tag, false, true); // Demo; production needs backoff.
     }
 }
 ```
 
-`paymentService` và exception classes là thành phần ứng dụng giả định. Ví dụ này thể hiện **vị trí ACK**; trong production cần xét lỗi bất ngờ, lỗi ngay khi ACK và tránh vòng requeue nóng. Vì mã ví dụ đặt trên một method bên ngoài class, khi đưa vào dự án phải gắn trong Spring-managed component có inject service.
+`paymentService` and the exception classes are hypothetical application components. This illustrates **ACK placement**; production must guard against unexpected exceptions, failures during ACK, and hot requeue loops. Because the snippet shows a method outside a class, place it inside a Spring-managed component with injected services in a real project.
 
-### 10.2. Retry advice chain không tự được chuyển sang annotation
+### 10.2. Retry Advice Chains Do Not Carry Over Automatically to Annotations
 
-XML có thể khai báo retry interceptor qua `advice-chain`. Chỉ thêm `@RabbitListener` mà không gắn advice tương ứng vào factory sẽ đổi số lần retry và hành vi hết retry.
+XML may declare a retry interceptor via `advice-chain`. Simply adding `@RabbitListener` without attaching the matching advice to the factory changes attempt counts and exhaustion behavior.
 
-Phân biệt:
+Distinguish:
 
-- **Retry phía publisher:** `RabbitTemplate` và publisher confirms/returns; timeout/network outcome có thể không xác định.
-- **Retry phía consumer:** listener exception, backoff, advice chain, `defaultRequeueRejected`, DLQ.
-- **Redelivery từ broker:** khi consumer/channel mất trước ACK, có thể giao lại message dù listener đã commit DB.
+- **Publisher-side retry:** `RabbitTemplate` and publisher confirms/returns; timeouts/network failures may leave outcomes unknown.
+- **Consumer-side retry:** listener exceptions, backoff, advice chains, `defaultRequeueRejected`, DLQ.
+- **Broker redelivery:** when a consumer/channel drops before ACK, messages can redeliver even if the listener already committed to DB.
 
-Khi migrate:
+When migrating:
 
-1. Giữ nguyên policy retry/backoff/error classification trong vòng đầu tiên.
-2. Kiểm tra recoverer khi hết retry: reject, republish error exchange hoặc forward DLQ?
-3. Đừng tự động bật `defaultRequeueRejected=false` để “hết lỗi log”: có thể làm message mất nếu DLX chưa cấu hình.
-4. Đảm bảo consumer **idempotent** với business key, nhất là khi rollout có Pod XML cũ và Pod Java mới cùng nghe queue.
+1. Preserve the exact retry/backoff/error-classification policy in the first pass.
+2. Check the recoverer on exhaustion: reject, republish to an error exchange, or forward to DLQ?
+3. Never casually flip `defaultRequeueRejected=false` to "stop error log spam": messages can vanish if no DLX is configured.
+4. Keep consumers **idempotent** on business keys, especially during rollouts where old XML Pods and new Java Pods share a queue.
 
-### 10.3. Chú ý version API retry
+### 10.3. Watch Out for Retry API Versions
 
-Spring AMQP **4.0** chuyển các API retry dùng trong dự án sang Spring Core Retry thay cho dependency `spring-retry` ở các version trước. Nếu code XML cũ khai báo bean `RetryOperationsInterceptor`/`RetryTemplate` từ Spring Retry và trong cùng PR lại nâng Spring AMQP major version, cần **đối chiếu breaking changes riêng**. Không sao chép nguyên Java `RetryInterceptorBuilder` từ tài liệu 2.x/3.x sang 4.x mà không đọc migration guide.
+Spring AMQP **4.0** shifts project retry utilities to Spring Core Retry instead of the earlier `spring-retry` dependency. If legacy XML declares `RetryOperationsInterceptor`/`RetryTemplate` beans from Spring Retry and the same PR bumps Spring AMQP major versions, **review breaking changes separately**. Do not copy `RetryInterceptorBuilder` snippets from 2.x/3.x docs into 4.x without reading the migration guide.
 
-### 10.4. Transaction giữa DB và RabbitMQ
+### 10.4. Transactions Between DB and RabbitMQ
 
-`channelTransacted` là lựa chọn giao dịch của RabbitMQ channel. Dù có Spring DB `PlatformTransactionManager`, đồng bộ commit với RabbitMQ là **best-efforts one-phase**, không XA atomic DB+broker. Chuyển cấu hình không thay đổi giới hạn này.
+`channelTransacted` enables RabbitMQ channel transactions. Even with a Spring DB `PlatformTransactionManager`, synchronizing commits with RabbitMQ is **best-effort one-phase**, not an atomic XA DB+broker transaction. Changing config syntax does not remove this limitation.
 
-Nếu một consumer ghi DB rồi ACK thất lạc, message có thể redeliver. Nếu một publisher ghi DB rồi publish và crash giữa hai bước, có thể mất event. Với nghiệp vụ quan trọng, dùng **transactional outbox + idempotent inbox** thay vì coi `@Transactional` là giải pháp bao trùm.
+If a consumer commits DB and loses its ACK, the message can redeliver. If a producer commits DB and crashes before publishing, the event can be lost. For critical workflows, use **transactional outbox + idempotent inbox** instead of treating `@Transactional` as a silver bullet.
 
-## 11. Migrating RPC và reply queues cần kiểm thử riêng
+## 11. Migrating RPC and Reply Queues Requires Dedicated Testing
 
-Một số XML cũ cấu hình `<rabbit:template reply-queue="..." reply-address="...">` cùng `<rabbit:reply-listener/>`. Chuyển thành `new RabbitTemplate(connectionFactory)` mà bỏ reply listener có thể làm requester timeout dù worker đã trả lời.
+Some legacy XML configs define `<rabbit:template reply-queue="..." reply-address="...">` alongside `<rabbit:reply-listener/>`. Replacing it with `new RabbitTemplate(connectionFactory)` while forgetting the reply listener causes requesters to time out even though workers replied.
 
-| Trường hợp | Phải giữ gì khi đổi sang Java |
-| --- | --- |
-| Direct Reply-To mặc định | Không khai báo pseudo-queue `amq.rabbitmq.reply-to`; template quản lý reply container |
-| Fixed reply queue | `setReplyAddress(...)`, listener container có `setMessageListener(rabbitTemplate)`, queue tồn tại |
-| RPC timeout | `replyTimeout` và ngân sách HTTP/worker phù hợp |
-| Correlation custom | `correlationId`, `userCorrelationId`, `correlationKey` (nếu dùng legacy) |
-| Returns/confirm | `mandatory`, publisher returns, `CorrelationData` và callback ownership |
-| Nhiều requester Pod | Fixed reply queue riêng **cho mỗi requester instance/template**; không chia sẻ competing consumers |
+| Scenario | What to Preserve When Moving to Java |
+|---|---|
+| Default Direct Reply-To | Do not declare pseudo-queue `amq.rabbitmq.reply-to`; template manages its own reply container |
+| Fixed reply queue | `setReplyAddress(...)`, listener container with `setMessageListener(rabbitTemplate)`, queue exists |
+| RPC timeout | Matching `replyTimeout` and HTTP/worker time budgets |
+| Custom correlation | `correlationId`, `userCorrelationId`, `correlationKey` (if legacy) |
+| Returns/confirms | `mandatory`, publisher returns, `CorrelationData`, and callback ownership |
+| Multiple requester Pods | Dedicated fixed reply queue **per requester instance/template**; never share competing consumers |
 
-**Không gộp migration RPC với đổi sang AMQP 1.0**. `RabbitAmqpTemplate` của module mới có API async/settlement khác; đó là lộ trình riêng.
+**Do not bundle RPC migration with switching to AMQP 1.0.** The new module's `RabbitAmqpTemplate` has different async/settlement APIs and warrants its own migration.
 
-## 12. Chuyển một phần bằng @ImportResource: cách giữ ranh giới rõ
+## 12. Partial Migration with @ImportResource: Keeping Clear Boundaries
 
-Bạn **không cần chuyển toàn bộ XML trong một commit**. Spring hỗ trợ import cấu hình XML vào Java context.
+You **do not need to migrate all XML in one commit**. Spring supports importing XML configuration into a Java context.
 
-Ví dụ đang giữ nguyên connection factory và RabbitAdmin trong XML, nhưng chuyển topology/handler sang Java:
+For example, keeping connection factory and `RabbitAdmin` in XML while migrating topology/handlers to Java:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -728,63 +728,63 @@ import org.springframework.amqp.rabbit.annotation.EnableRabbit;
 @EnableRabbit
 @ImportResource("classpath:legacy-rabbit-infrastructure.xml")
 class HybridRabbitConfiguration {
-    // Bean Java mới được nạp trong cùng ApplicationContext.
+    // New Java beans load into the same ApplicationContext.
 }
 ```
 
-**Chỉ dùng hybrid khi đã xác minh nội dung XML còn lại:** nếu `legacy-rabbit-infrastructure.xml` vẫn khai báo `<rabbit:listener-container>` cũ, thêm `@RabbitListener` có thể tạo duplicate consumer. Cách giảm rủi ro là tách XML thành các phần có chủ sở hữu rõ:
+**Use hybrid mode only after auditing the remaining XML:** if `legacy-rabbit-infrastructure.xml` still declares the old `<rabbit:listener-container>`, adding `@RabbitListener` creates duplicate consumers. Lower risk by splitting XML into cleanly owned files:
 
 ```text
-legacy-rabbit-infrastructure.xml  -> CF/admin/template (còn giữ)
-legacy-rabbit-listeners.xml       -> listener container cũ (bật ở profile cũ)
-PaymentTopologyConfiguration     -> Queue/Exchange/Binding mới (sau cutover)
-PaymentListenerConfiguration     -> listener factory + annotation mới
+legacy-rabbit-infrastructure.xml  -> CF/admin/template (retained)
+legacy-rabbit-listeners.xml       -> old listener containers (old profile only)
+PaymentTopologyConfiguration      -> new Queue/Exchange/Binding (post-cutover)
+PaymentListenerConfiguration      -> new listener factory + annotations
 ```
 
-**Quy tắc chỉ một owner:** trong cùng ApplicationContext, mỗi bean name có một định nghĩa chủ đích; mỗi listener endpoint logic chỉ nên có **một cách đăng ký**. Có thể nhiều Pod cũ/mới cùng consume queue trong rolling update theo competing consumers, nhưng điều đó phải là **quyết định rollout**, không phải hậu quả bất ngờ của việc import trùng cấu hình.
+**Single-owner rule:** within one `ApplicationContext`, every bean name has one intentional definition, and every logical listener endpoint has **one registration**. Old and new Pods may share a queue as competing consumers during rolling updates, but that must be a **deliberate rollout choice**, not an accidental double import.
 
-### 12.1. Bean override bị che giấu
+### 12.1. Hidden Bean Overrides
 
-Nếu XML khai báo `paymentTemplate` và Java cũng có `@Bean("paymentTemplate")`, tùy Spring/Boot version có thể lỗi khởi động do trùng bean name hoặc override khi được phép. **Không bật bean overriding chỉ để migration chạy qua**; hãy xóa đúng bean XML, hoặc đặt tên bean Java tạm và inject bằng `@Qualifier` khi thử nghiệm.
+If XML declares `paymentTemplate` and Java also defines `@Bean("paymentTemplate")`, depending on Spring/Boot version you may hit startup bean-definition errors or silent overrides if allowed. **Do not enable bean overriding just to force a migration to start**; delete the matching XML bean, or give the new Java bean a temporary name and inject via `@Qualifier` during trials.
 
-### 12.2. RabbitAdmin có thể bị nhân đôi
+### 12.2. RabbitAdmin Can Be Duplicated
 
-Nếu XML và Java cùng tạo `RabbitAdmin`, hai admin có thể cùng khai báo tất cả `Queue`/`Exchange`/`Binding` beans do Spring thấy trong context. Với declarations tương đương có thể không lỗi, nhưng với **conditional ownership, multiple brokers hoặc arguments khác** có thể dẫn đến conflict.
+If both XML and Java create a `RabbitAdmin`, both admins may declare every `Queue`/`Exchange`/`Binding` bean visible in the Spring context. With identical declarations it may appear harmless, yet **conditional ownership, multiple brokers, or differing arguments** can trigger conflicts.
 
-Để giữ ownership:
+To keep ownership clean:
 
-- Xác minh số admin thực tế và connection factory của từng admin.
-- Dùng `Declarable.setAdminsThatShouldDeclare(...)` hoặc `explicitDeclarationsOnly` theo yêu cầu, hoặc phân quyền quản lý topology bên ngoài app.
-- Với exclusive/anonymous queues, cần đúng connection/admin owner.
-- Không chuyển namespace `declared-by` thành “tất cả admins đều khai báo” do quên mapping.
+- Verify the actual admin count and each admin's connection factory.
+- Use `Declarable.setAdminsThatShouldDeclare(...)` or `explicitDeclarationsOnly` as needed, or manage topology outside the app.
+- For exclusive/anonymous queues, ensure the right connection/admin owner.
+- Never turn namespace `declared-by` into "all admins declare everything" by forgetting the mapping.
 
-## 13. Cắt chuyển listener mà không chạy hai consumer ngoài ý muốn
+## 13. Cutting Over Listeners Without Accidentally Running Two Consumers
 
-### 13.1. Hai chế độ có thể kiểm soát được
+### 13.1. Two Controllable Modes
 
-**Chế độ legacy:**
+**Legacy mode:**
 
 ```text
 XML listener container = ENABLED
-Java @RabbitListener   = DISABLED / bean không được tạo
-Publisher              = Không thay đổi
-Topology owner         = XML/RabbitAdmin cũ
+Java @RabbitListener   = DISABLED / bean not created
+Publisher              = Unchanged
+Topology owner         = Legacy XML/RabbitAdmin
 ```
 
-**Chế độ Java:**
+**Java mode:**
 
 ```text
-XML listener container = DISABLED / không import
+XML listener container = DISABLED / not imported
 Java @RabbitListener   = ENABLED
-Publisher              = Không thay đổi
-Topology owner         = Quyền sở hữu đã chuyển rõ
+Publisher              = Unchanged
+Topology owner         = Ownership explicitly transferred
 ```
 
-Để thực hiện, có thể dùng `@Profile("rabbit-java-listener")` hoặc `@ConditionalOnProperty` cho **toàn bộ bean listener mới**, đồng thời chỉ import XML listener cũ ở profile còn lại. Đây là điều kiện app tự thiết kế, không có sẵn một property của Spring AMQP tự động “tắt listener XML khi có annotation”.
+To achieve this, use `@Profile("rabbit-java-listener")` or `@ConditionalOnProperty` on **all new listener beans**, while importing legacy listener XML only on the complementary profile. This is application-designed gating—Spring AMQP has no built-in property that automatically "disables XML listeners when annotations exist".
 
-### 13.2. Annotation trên method và bean điều kiện
+### 13.2. Annotated Methods and Conditional Beans
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -813,26 +813,26 @@ class NewPaymentListener {
 }
 ```
 
-**Đây là một cách thay thế `PaymentHandler` ở phần 6**, không thêm nó trong cùng app khi `PaymentHandler` cũng là annotated endpoint. Ngoài ra phải có **cơ chế tương ứng để không nạp XML listener** khi feature flag bật: annotation condition **không** tự tắt XML listener.
+**This replaces `PaymentHandler` from Section 6**; do not keep both active in the same app if `PaymentHandler` is also an annotated endpoint. Ensure you also have a **mechanism excluding the XML listener** when the feature flag is on: `@ConditionalOnProperty` on the Java bean **does not** disable the XML listener.
 
-Tránh đẩy business flag vào message để “một consumer nhận nhưng tự bỏ qua”: RabbitMQ đã giao delivery cho consumer đó, consumer khác sẽ không nhận cùng delivery chỉ vì handler quyết định skip. Tắt container/không tạo bean đúng cách mới là biện pháp migration.
+Never put a business flag inside messages so "one consumer receives and skips": RabbitMQ already delivered the message to that consumer, and another consumer will not receive the same delivery just because the handler skipped it. Disabling the container or omitting the bean is the proper migration control.
 
-### 13.3. Triển khai nhiều replica và rolling update
+### 13.3. Multiple Replicas and Rolling Updates
 
-Nếu trong rolling deployment một số Pod dùng XML listener và số khác dùng Java listener cùng queue, chúng là **competing consumers**. Đây có thể là rollout được phép khi:
+If during a rolling deploy some Pods run the XML listener and others run the Java listener on the same queue, they act as **competing consumers**. This rollout is valid when:
 
-- Wire contract, converter, ack, retry và idempotency **tương thích**.
-- Queue/topology không bị hai version re-declare với arguments khác.
-- Không có yêu cầu ordering mà hai version xử lý khác nhau.
-- Có rollback/stop drain, metrics theo `version` và quan sát hiệu ứng nghiệp vụ.
+- Wire contracts, converters, ACKs, retries, and idempotency are **compatible**.
+- Queues/topology are not redeclared with conflicting arguments across versions.
+- There are no ordering assumptions handled differently by the two versions.
+- Rollback/stop-drain procedures, per-`version` metrics, and business outcome checks are in place.
 
-Nếu cần so sánh hai phiên bản mà **không muốn Java worker thực sự xử lý message**, không chạy hai consumer cùng queue rồi “quan sát” kết quả: phải dùng **shadow queue khác** có binding phù hợp và bảo đảm shadow worker không thực hiện tác động nghiệp vụ thật.
+If you want to compare both versions **without letting the Java worker execute real work**, never run both consumers on the same queue and "watch" results: use a **separate shadow queue** with its own binding and ensure the shadow worker causes zero real business side effects.
 
-## 14. Kiểm soát vòng đời container sau khi chuyển
+## 14. Controlling Container Lifecycle After Migration
 
-### 14.1. XML bean container và annotation registry
+### 14.1. XML Container Beans vs. Annotation Registry
 
-Listener được khai báo bằng bean `SimpleMessageListenerContainer` hoặc namespace có thể quản lý theo bean/group phù hợp với cách parser tạo container. Với `@RabbitListener`, container do infrastructure tạo ra được giữ bởi `RabbitListenerEndpointRegistry`, **không phải Bean thông thường** để inject theo tên:
+Listeners declared via `SimpleMessageListenerContainer` beans or the namespace can be controlled as beans/groups per how the parser creates them. With `@RabbitListener`, containers created by infrastructure live in `RabbitListenerEndpointRegistry` and are **not regular Beans** injectable by name:
 
 ```java
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -866,98 +866,98 @@ class PaymentListenerControl {
 }
 ```
 
-Không gọi `start/stop` từ request public không xác thực. Nếu listener có nhiều replica, registry **chỉ quản lý container trong JVM cục bộ**, không điều khiển tất cả Pod của một Deployment.
+Never expose `start/stop` to unauthenticated public requests. Across multiple replicas, the registry **only controls containers inside the local JVM**, not all Pods in a Deployment.
 
-### 14.2. @RabbitListener id không phải Queue name
+### 14.2. @RabbitListener id Is Not the Queue Name
 
-`id="paymentListener"` giúp định danh endpoint trong registry và event/metrics; `queues="payments.completed.q"` là tên queue broker. Không dùng nhầm ID nội bộ khi gọi `getListenerContainer("payments.completed.q")`.
+`id="paymentListener"` identifies the endpoint in the registry and events/metrics; `queues="payments.completed.q"` is the broker queue name. Do not pass the queue name by mistake to `getListenerContainer("payments.completed.q")`.
 
-Nếu XML cũ dùng group container, khi chuyển cần kiểm tra cách gắn `group` tại `@RabbitListener` hoặc quản lý nhóm qua registry/scheduler tương đương. Không giả định mọi group bean XML cũ tồn tại dưới cùng tên trong annotation model.
+If legacy XML used container groups, verify how `group` is configured on `@RabbitListener` or manage groups via the registry/scheduler. Never assume legacy XML group beans exist under the same bean names in the annotation model.
 
-### 14.3. Graceful shutdown và prefetch
+### 14.3. Graceful Shutdown and Prefetch
 
-Khi tắt Pod listener:
+When shutting down a listener Pod:
 
-- SMLC/DMLC cố hoàn thành message đang xử lý trong `shutdownTimeout`, theo configuration và container type.
-- Nếu Pod bị kill/connection đóng trước ACK, RabbitMQ có thể redeliver.
-- `forceStop=true` ở phiên bản hỗ trợ dừng sau current message và requeue prefetched messages chưa xử lý.
-- Với `AUTO`, business DB commit rồi mất ACK vẫn có thể nhận lại message; dùng unique business key.
+- SMLC/DMLC attempt to finish in-flight messages within `shutdownTimeout`, per config and container type.
+- If the Pod is killed or the connection drops before ACK, RabbitMQ can redeliver.
+- `forceStop=true` (where supported) stops after the current message and requeues unprocessed prefetched messages.
+- With `AUTO`, committing DB before losing ACK can still trigger redelivery; rely on unique business keys.
 
-Một migration cấu hình “xanh” nhưng làm quá trình shutdown lâu hơn hoặc requeue nhiều hơn vẫn là thay đổi vận hành cần đo.
+A "green" config migration that lengthens shutdown or increases requeues is still an operational change worth measuring.
 
-## 15. Kịch bản nâng Spring Boot 3.x / Spring AMQP 3.x và 4.x
+## 15. Scenarios Involving Spring Boot 3.x / Spring AMQP 3.x and 4.x
 
-Không nên đặt bài toán “XML → Java” thành “phải dùng library mới nhất”. Có thể phân giai đoạn:
+Do not turn "XML → Java" into "must jump to the newest library at the same time". Stage it:
 
-| Giai đoạn | Spring/Boot | Nhiệm vụ | Acceptance |
-| --- | --- | --- | --- |
-| A. Baseline | Version cũ đang chạy | Snapshot cấu hình, metrics, behavior | Test request/reply, ack/DLQ, consumer count |
-| B. Chỉ cấu hình | **Giữ nguyên version** | XML → Java/annotation từng cụm | Contract và side effects không đổi |
-| C. Tách nâng library | Nâng theo BOM tương thích | Jackson, Retry API, JDK, Spring Framework | Compile/test + integration/chaos |
-| D. Tùy chọn nâng giao thức | Spring AMQP/RabbitMQ hỗ trợ AMQP 1.0 | Đổi client/protocol nếu thật sự cần | Migration riêng với test cross-protocol |
+| Stage | Spring/Boot | Tasks | Acceptance |
+|---|---|---|---|
+| A. Baseline | Current running version | Snapshot configs, metrics, behaviors | Request/reply, ack/DLQ, consumer counts verified |
+| B. Config only | **Same version** | XML → Java/annotations slice by slice | Contracts and side effects unchanged |
+| C. Separate library upgrade | Upgrade via compatible BOM | Jackson, Retry API, JDK, Spring Framework | Compile/tests + integration/chaos tests |
+| D. Optional protocol upgrade | Spring AMQP/RabbitMQ AMQP 1.0 support | Switch client/protocol only if genuinely needed | Separate migration with cross-protocol tests |
 
-Spring AMQP 4.0 đưa vào `spring-rabbitmq-client` (RabbitMQ AMQP 1.0 native) và API Jackson 3; **không** có nghĩa bản XML của AMQP 0.9.1 phải được thay hết mới nâng. Chọn BOM của Spring Boot phù hợp; không trộn dependency của 3.x/4.x chỉ vì cùng tên `spring-rabbit`.
+Spring AMQP 4.0 adds `spring-rabbitmq-client` (native RabbitMQ AMQP 1.0) and Jackson 3 APIs; this **does not** mean AMQP 0.9.1 XML must be rewritten before upgrading. Follow the matching Spring Boot BOM; never mix 3.x and 4.x dependencies just because both share the `spring-rabbit` name.
 
-Nếu tài liệu cũ đang dùng Spring Retry (`org.springframework.retry.*`), kiểm tra phần **“What's New 4.0”**: framework đã chuyển các tiện ích retry của dự án sang Spring Core Retry. Không dán nguyên code builder API cũ trong lộ trình nâng major version.
+If older configs use Spring Retry (`org.springframework.retry.*`), check **"What's New 4.0"**: the framework moved project retry utilities to Spring Core Retry. Never paste legacy builder code into a major upgrade without reviewing breaking changes.
 
-## 16. Kế hoạch migration từng bước
+## 16. Step-by-Step Migration Plan
 
-### Pha 0 — khóa hành vi và chuẩn bị rollback
+### Phase 0 — Lock Behavior and Prepare Rollback
 
-1. Xác nhận tất cả exchanges/queues/bindings, types/arguments/policies từ RabbitMQ Management hoặc IaC.
-2. Chốt phiên bản Spring AMQP/Boot, converter và retry library hiện tại.
-3. Đo baseline: queue ready/unacked, publish/ack rates, redelivery, DLQ, listener success/error, p95/p99.
-4. Chụp lại **đường đi message** và các lỗi đã biết như consumer retry, late reply, lost confirm.
-5. Tạo integration test có RabbitMQ thật và DB nếu nghiệp vụ thay đổi dữ liệu.
-6. Thiết kế feature flag/profile để có thể **quay lại XML listener** nếu cần.
+1. Confirm all exchanges/queues/bindings, types/arguments/policies from RabbitMQ Management or IaC.
+2. Record current Spring AMQP/Boot, converter, and retry library versions.
+3. Capture baseline: queue ready/unacked, publish/ack rates, redeliveries, DLQ, listener success/error rates, p95/p99.
+4. Document **message paths** and known edge cases such as consumer retries, late replies, and lost confirms.
+5. Build integration tests with real RabbitMQ and a DB when business state mutates.
+6. Design feature flags/profiles so you can **revert to XML listeners** if needed.
 
-### Pha 1 — chuyển topology và producer trước
+### Phase 1 — Migrate Topology and Producers First
 
-1. Chuyển queue/exchange/binding XML sang `@Bean` **giữ nguyên broker names và arguments**.
-2. Đảm bảo **một chủ sở hữu topology**; không tạo thêm admin không kiểm soát.
-3. Chuyển template XML sang bean Java/Boot properties; so sánh exchange, routing key, converter, mandatory, confirms/returns.
-4. Chưa chuyển listener; kiểm tra tất cả message vẫn route tới queue cũ.
-5. Canary và theo dõi publisher returns/errors; rollback nếu declaration mismatch.
+1. Convert XML queues/exchanges/bindings to `@Bean`s **preserving exact broker names and arguments**.
+2. Enforce **a single topology owner**; avoid creating uncontrolled admins.
+3. Convert XML templates to Java beans / Boot properties; compare exchange, routing key, converter, mandatory, confirms/returns.
+4. Leave listeners untouched first; verify all messages still route to the legacy queues.
+5. Canary and watch publisher returns/errors; roll back on declaration mismatches.
 
-### Pha 2 — chuyển listener với contract cố định
+### Phase 2 — Migrate Listeners with Fixed Contracts
 
-1. Tạo `SimpleRabbitListenerContainerFactory` tương đương XML (type, concurrency, prefetch, ACK, retry).
-2. Chuyển một POJO/adapter sang `@RabbitListener` **ở môi trường test/canary**.
-3. **Tắt/không import XML listener** cũ của endpoint đó, không chỉ thêm annotation.
-4. Gửi cùng tập payload đã kiểm thử: text, JSON, invalid, duplicate, delayed.
-5. Kiểm tra ACK/NACK/requeue/DLQ, DB commit, method argument converter và consumer count.
-6. Thực hiện rolling update có kiểm soát; giữ tương thích message schema giữa Pod cũ/mới.
+1. Create a `SimpleRabbitListenerContainerFactory` matching XML (type, concurrency, prefetch, ACK, retry).
+2. Migrate one POJO/adapter to `@RabbitListener` **in test/canary**.
+3. **Disable/do not import the old XML listener** for that endpoint—never merely add the annotation.
+4. Replay the exact test payload suite: text, JSON, invalid, duplicate, delayed.
+5. Verify ACK/NACK/requeue/DLQ, DB commits, argument conversion, and consumer counts.
+6. Perform controlled rolling updates while maintaining schema compatibility between old and new Pods.
 
-### Pha 3 — làm sạch sau khi đã ổn định
+### Phase 3 — Clean Up After Stabilization
 
-1. Gỡ XML bean/listener đã thay thế và import không cần thiết.
-2. Không gỡ các XML bean **chưa migrate** chỉ để giảm số dòng.
-3. Kiểm tra bean name collisions, số RabbitAdmin, registry ID và lifecycle control.
-4. Duy trì tài liệu mapping, runbook rollback, owner topology và kiểm thử.
-5. Sau khi hoàn tất cú pháp migration, mới cân nhắc refactor converter, retry, queue type hoặc nâng major version.
+1. Remove replaced XML beans/listeners and unused imports.
+2. Do not delete XML beans **not yet migrated** just to shrink files.
+3. Audit for bean name collisions, `RabbitAdmin` counts, registry IDs, and lifecycle controls.
+4. Maintain mapping docs, rollback runbooks, topology owners, and tests.
+5. Only after the syntax migration settles should you consider refactoring converters, retries, queue types, or major versions.
 
-## 17. Kiểm thử regression xác minh “cùng hành vi”
+## 17. Regression Testing to Verify "Identical Behavior"
 
-Một unit test `new PaymentHandler().handle(...)` không đủ: nó bỏ qua broker routing, message conversion, container ACK và auto declaration. Dùng nhiều cấp độ kiểm thử:
+A unit test `new PaymentHandler().handle(...)` is insufficient: it bypasses broker routing, message conversion, container ACKs, and auto-declarations. Test across multiple layers:
 
-| Test | Với XML cũ | Với Java mới | Điều cần bằng nhau |
-| --- | --- | --- | --- |
-| Bootstrapping | Nạp XML | Nạp Java config | Không có bean trùng, context startup |
-| Topology | Admin khai báo | Admin khai báo | Exchange type, queue args, bindings |
-| Publish | Template gửi | Template gửi | Exchange/key, contentType/headers, body |
-| Consumer count | Container XML | Annotation factory | Số consumer per replica theo cấu hình |
-| Happy path | Handler POJO | `@RabbitListener` | Nghiệp vụ được commit một lần |
-| Bad JSON/schema | Converter/adapter lỗi | Annotation converter lỗi | Không commit, retry/DLQ đúng |
-| Temporary DB error | Retry policy cũ | Retry policy mới | Attempt/backoff và ACK không thay đổi |
-| Crash sau commit | Broker redeliver | Broker redeliver | Idempotency, không side effect trùng |
-| RPC reply | XML template/reply listener | Java template/reply listener | Correlation/reply timeout giữ nguyên |
-| Startup queue thiếu | SMLC/DMLC config | Factory config | Fatal/recovery policy đúng |
-| Shutdown | XML container stop | Registry stop | Draining/requeue/trạng thái cuối |
-| Multiple replica | XML pods | Java pods | Queue load sharing, không xử lý trùng business |
+| Test | Legacy XML | New Java | What Must Match |
+|---|---|---|---|
+| Bootstrapping | Loads XML | Loads Java config | Zero bean conflicts; clean context startup |
+| Topology | Admin declares | Admin declares | Exchange types, queue args, bindings |
+| Publish | Template sends | Template sends | Exchange/key, contentType/headers, body |
+| Consumer count | XML container | Annotation factory | Consumers per replica match config |
+| Happy path | POJO handler | `@RabbitListener` | Business logic commits once |
+| Bad JSON/schema | Converter/adapter fails | Annotation converter fails | No commit; proper retry/DLQ |
+| Transient DB error | Legacy retry policy | New retry policy | Identical attempts/backoff and ACK |
+| Crash after commit | Broker redelivers | Broker redelivers | Idempotency prevents duplicate side effects |
+| RPC reply | XML template/reply listener | Java template/reply listener | Correlation/reply timeout preserved |
+| Missing queue on startup | SMLC/DMLC config | Factory config | Fatal/recovery policy preserved |
+| Shutdown | XML container stop | Registry stop | Draining/requeue/final state |
+| Multiple replicas | XML Pods | Java Pods | Queue load sharing, zero duplicate business runs |
 
-### 17.1. Testcontainers integration skeleton
+### 17.1. Testcontainers Integration Skeleton
 
-Bộ test dưới dùng Spring Boot 3.x/Spring AMQP 3.x, JUnit 5 và **Testcontainers 1.x** (package `org.testcontainers.containers.RabbitMQContainer`). Với Testcontainers 2.x, artifact/package thay đổi; đừng trộn phụ thuộc 1.x/2.x.
+The test suite below uses Spring Boot 3.x / Spring AMQP 3.x, JUnit 5, and **Testcontainers 1.x** (`org.testcontainers.containers.RabbitMQContainer` package). With Testcontainers 2.x, artifacts/packages change; never mix 1.x/2.x dependencies.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -993,14 +993,14 @@ class PaymentMessagingMigrationIT {
     @Test
     void contextHasPublisher() {
         assertNotNull(rabbitTemplate);
-        // Thêm assertions topology + send/consume thật theo business.
+        // Add topology + real send/consume assertions per business flow.
     }
 }
 ```
 
-Đây là **skeleton**: các beans cần nằm trong test application context, listener business service cần được cung cấp, không đồng thời kích hoạt hai endpoint cùng queue. Test thực tế nên dùng Awaitility để chờ DB/state commit; `@RabbitListenerTest`/`spring-rabbit-test` hữu ích cho test invocation, nhưng không thay thế broker thật khi muốn đo ACK/DLQ/confirm.
+This is a **skeleton**: beans must exist in the test application context, listener business services must be provided, and two endpoints must not listen on the same queue at once. Real tests should use Awaitility to await DB/state commits; `@RabbitListenerTest`/`spring-rabbit-test` helps test invocations, but cannot replace a real broker for ACK/DLQ/confirm checks.
 
-### 17.2. Kiểm tra số listener endpoint và factory thực
+### 17.2. Verifying Endpoint Count and Active Factory
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1025,110 +1025,110 @@ class PaymentListenerRegistrationTest {
 }
 ```
 
-Ví dụ trên chỉ kiểm tra **annotation registry** và cần chạy trong Spring test context; nó **không phát hiện** một XML container khác cũng đang subscribe cùng queue. Cần đọc thêm số active consumers từ broker/đếm beans listener hoặc test gửi message để chứng minh chỉ một endpoint đúng nghĩa. Trên Kubernetes, còn phải cộng consumers của các Pod cũ/new theo rollout.
+The snippet above only inspects the **annotation registry** inside a Spring test context; it **will not detect** another XML container subscribed to the same queue. Also query active consumer counts from the broker, count listener beans, or send messages to prove only one logical endpoint runs. On Kubernetes, sum consumers across old and new Pods during rollouts.
 
-### 17.3. Test lỗi chuyển đổi và DLQ
+### 17.3. Testing Conversion Errors and DLQ
 
-1. Gửi payload hợp lệ qua cùng exchange/key, xác minh handler mới nhận và DB commit.
-2. Gửi payload không hợp lệ (contentType/JSON/schema), xác minh không commit và DLX/DLQ hoạt động **theo policy cũ**.
-3. Cố tình lỗi DB rồi phục hồi, đo retry/ACK/redelivery và business idempotency.
-4. Gửi duplicate eventId/business key, không nhân đôi side effects.
-5. Kiểm tra publisher returned khi routing key sai nếu bật mandatory returns.
-6. Nếu có transaction DB, ngắt consumer sau commit trước ACK; assert redelivery vẫn lặp an toàn.
-7. Chạy với XML test profile và Java test profile trên **hai application context tách biệt**, so sánh kết quả.
+1. Send valid payloads via the same exchange/key; verify the new handler receives and commits DB.
+2. Send invalid payloads (contentType/JSON/schema); verify no commit and DLX/DLQ acts **per legacy policy**.
+3. Inject transient DB errors then recover; measure retries/ACKs/redeliveries and business idempotency.
+4. Send duplicate `eventId`/business keys; verify zero duplicate side effects.
+5. Verify publisher returns on invalid routing keys when mandatory returns are enabled.
+6. When DB transactions are used, drop the consumer after commit before ACK; assert redelivery replays safely.
+7. Run the XML test profile and Java test profile in **two separate application contexts** and compare outcomes.
 
-**Không chạy song song hai profile đang dùng cùng broker queue và cùng database trừ khi test đã chủ ý kiểm tra competing consumers.** Khi đo behavior parity, tách queue vhost/test containers để kết quả của phiên bản này không làm nhiễu phiên bản kia.
+**Never run both profiles simultaneously against the same broker queue and same database unless intentionally testing competing consumers.** When measuring behavioral parity, isolate vhosts/test containers so one version's runs do not pollute the other's results.
 
-## 18. Chẩn đoán sau migration
+## 18. Post-Migration Diagnostics
 
-| Triệu chứng | Nguyên nhân dễ gặp | Kiểm tra trước |
-| --- | --- | --- |
-| Hai lần xử lý mỗi event | Cả XML listener và `@RabbitListener` cùng tồn tại, hoặc publisher tạo duplicate | Bean/container count, eventId, inbox |
-| Consumer count tăng gấp đôi | Listener registration trùng hoặc rolling surge | XML import, registry IDs, Pod versions |
-| Lỗi `PRECONDITION_FAILED` khi startup | Queue arguments/type thay đổi | RabbitMQ queue properties vs `QueueBuilder` |
-| Không có message vào listener | Queue name nhầm bean ID, sai vhost/binding | `queues` broker name, topology |
-| Bean definition conflict | XML và Java định nghĩa cùng ID | Bean registry, `@ImportResource`, Boot overriding |
-| Chạy được nhưng JSON DTO lỗi | Converter/type mapper khác | ContentType, type headers, DTO signature |
-| Message bị requeue mãi | Advice/recoverer hoặc `defaultRequeueRejected` bị bỏ | Retry policy, exception types, DLX |
-| Message “biến mất” khi lỗi | Vô tình đổi `AUTO` → `NONE` hoặc reject không DLX | ACK mode, queue DLX, broker log |
-| Monitoring không còn thấy listener | Registry ID thay bean ID | `RabbitListenerEndpointRegistry` |
-| Startup lâu/consumer không active | `autoStartup`/`missingQueuesFatal` khác XML | Factory properties, broker queue existence |
-| DB API quá tải | Concurrency × replicas tăng | SMLC vs DMLC, prefetch, Hikari pool |
-| RPC timeout sau chuyển | Quên reply queue/container/correlation | `replyAddress`, reply listener, Direct Reply-To |
-| Không có topology mới | Chỉ tạo `Queue` bean, thiếu `RabbitAdmin`/permissions | Admin active, vhost, connect lifecycle |
-| Test chạy được nhưng production lỗi | Test không dùng broker thật hoặc Boot-specific config khác | Testcontainers, profiles, secrets |
-| Upgrade 4.x compilation lỗi | Spring Core Retry/Jackson 3 API khác | Version BOM/migration notes |
+| Symptom | Common Cause | Check First |
+|---|---|---|
+| Every event processed twice | Both XML listener and `@RabbitListener` active, or publisher duplicates | Bean/container counts, `eventId`, inbox |
+| Consumer count doubled | Duplicate listener registration or rolling surge | XML imports, registry IDs, Pod versions |
+| `PRECONDITION_FAILED` on startup | Queue arguments/type changed | RabbitMQ queue properties vs. `QueueBuilder` |
+| No messages reach listener | Queue name confused with bean ID, or wrong vhost/binding | Broker name in `queues`, topology |
+| Bean definition conflict | XML and Java define the same ID | Bean registry, `@ImportResource`, Boot overriding |
+| Starts fine, yet JSON DTO fails | Different converter/type mapper | ContentType, type headers, DTO signatures |
+| Messages requeue forever | Advice/recoverer or `defaultRequeueRejected` omitted | Retry policy, exception types, DLX |
+| Messages "vanish" on error | Accidentally switched `AUTO` → `NONE` or rejected without DLX | ACK mode, queue DLX, broker logs |
+| Monitoring loses listener | Registry ID differs from bean ID | `RabbitListenerEndpointRegistry` |
+| Slow startup / inactive consumer | `autoStartup`/`missingQueuesFatal` differs from XML | Factory properties, broker queue existence |
+| DB/API overloaded | Concurrency × replicas increased | SMLC vs. DMLC, prefetch, Hikari pool |
+| RPC timeouts after switch | Forgot reply queue/container/correlation | `replyAddress`, reply listener, Direct Reply-To |
+| Missing new topology | Created `Queue` bean without `RabbitAdmin`/permissions | Active admin, vhost, connection lifecycle |
+| Tests pass yet production fails | Tests lacked real broker or Boot-specific configs | Testcontainers, profiles, secrets |
+| 4.x upgrade fails to compile | Spring Core Retry / Jackson 3 API differences | BOM version / migration notes |
 
-### 18.1. Có thể kiểm tra runtime theo những câu hỏi nào?
+### 18.1. Runtime Diagnostic Questions to Ask
 
-- Có **bao nhiêu `RabbitAdmin`** và chúng kết nối broker/vhost nào?
-- Queue đang thuộc classic/quorum, durable, DLX arguments nào?
-- `RabbitListenerEndpointRegistry.getListenerContainerIds()` chứa những endpoint nào?
-- Số broker consumers trên `payments.completed.q` có tương ứng số Pod × concurrency?
-- Message header/contentType trước và sau migration có giống không?
-- Khi listener throw exception, broker nhìn thấy ACK, NACK, redelivery hay DLQ?
-- Publisher confirms/returns có được cấu hình trên template thực sự đang gửi không?
-- Khi shutdown, còn unacked hoặc DLQ tăng không?
+- How many **`RabbitAdmin`** beans exist, and which broker/vhost does each connect to?
+- Which queue type (classic/quorum), durability, and DLX arguments exist on the broker?
+- Which endpoints appear in `RabbitListenerEndpointRegistry.getListenerContainerIds()`?
+- Does the broker consumer count on `payments.completed.q` equal Pods × concurrency?
+- Do message headers/contentTypes match before and after migration?
+- When the listener throws, does the broker see ACK, NACK, redelivery, or DLQ?
+- Are publisher confirms/returns configured on the actual template sending messages?
+- During shutdown, do unacked counts linger or DLQ counts rise?
 
-## 19. Những anti-pattern trong chuyển đổi XML → Java
+## 19. Anti-Patterns in XML → Java Migration
 
-**Xóa XML rồi tự tạo lại topology theo tên Java method.** Bean name không phải broker name; thay queue/exchange names có thể làm message cũ bị kẹt.
+**Deleting XML and recreating topology from Java method names.** Bean names are not broker names; changing queue/exchange names strands existing messages.
 
-**Thêm @RabbitListener nhưng giữ nguyên <rabbit:listener-container>.** Hai consumer cạnh tranh trên cùng queue, dễ làm metric và test bị lệch.
+**Adding `@RabbitListener` while keeping `<rabbit:listener-container>`.** Two competing consumers share the queue, skewing metrics and tests.
 
-**Cùng lúc đổi SMLC sang DMLC và chỉnh concurrency.** Không còn là migration cú pháp; có thể thay thread model/recovery và độ song song.
+**Switching SMLC to DMLC and tuning concurrency at the same time.** That is no longer a syntax migration; it changes threading models, recovery, and parallelism.
 
-**Chuyển sang annotation bindings cho mọi topology phức tạp.** Có thể làm mất conditional admin, DLX hoặc resource ownership; `@Bean` và IaC vẫn có chỗ đứng.
+**Moving all complex topology into annotation bindings.** Risks losing conditional admins, DLX policies, or clear ownership; `@Bean` and IaC still belong here.
 
-**Tưởng Boot auto-configuration luôn áp cho bean custom.** Một factory/template tự tạo có thể không nhận toàn bộ `spring.rabbitmq.*` properties của factory mặc định; phải cấu hình/cài Boot configurer thích hợp.
+**Assuming Boot auto-configuration automatically configures custom beans.** Manually constructed factories/templates may miss `spring.rabbitmq.*` properties applied to Boot's default factory; use Boot configurers or configure explicitly.
 
-**Bật Bean overriding để bỏ qua trùng cấu hình.** Che giấu ownership conflict và khiến kết quả phụ thuộc thứ tự nạp configuration.
+**Enabling bean overriding to mask duplicate definitions.** Hides ownership conflicts and makes runtime behavior dependent on configuration load order.
 
-**Chuyển default Jackson converter mà không test type headers.** Thay đổi class được deserialize hoặc lỗi trước method listener, ảnh hưởng retry/DLQ.
+**Changing default Jackson converters without testing type headers.** Changes deserialized classes or fails before entering the listener method, affecting retry/DLQ.
 
-**Nâng Spring AMQP 4.x cùng PR với XML migration mà không tách rollback.** Khi lỗi, khó xác định do code config, Spring Framework 7, Jackson 3, Retry API hay client protocol.
+**Upgrading Spring AMQP 4.x in the same PR as XML migration without separate rollback.** When failures happen, it is hard to isolate config syntax vs. Spring Framework 7, Jackson 3, Retry API, or client protocol.
 
-**Giả định retry/requeue mặc định giữ nguyên.** Chỉ một `defaultRequeueRejected`/advice chain bị bỏ cũng đủ làm poison message loop hoặc mất message.
+**Assuming default retry/requeue stays identical.** Dropping one `defaultRequeueRejected` or advice chain can trigger poison loops or silent drops.
 
-**Chỉ unit test handler method.** Không thấy exchange binding, RabbitAdmin, converter, ACK, reply container, confirms và lifecycle thực tế.
+**Unit-testing only the handler method.** Misses exchange bindings, `RabbitAdmin`, converters, ACKs, reply containers, confirms, and real lifecycles.
 
-**Tự đổi queue classic sang quorum trong QueueBuilder khi “refactor”.** Queue type không đổi tại chỗ; có thể làm startup fail.
+**Switching classic to quorum inside `QueueBuilder` during a "refactor".** Queue types cannot convert in place; startup will fail.
 
-**Cắt XML nhưng quên auth/TLS/vhost/metrics.** Việc method annotate chạy được localhost không chứng minh production tương đương.
+**Cutting XML while forgetting auth/TLS/vhost/metrics.** Annotated methods running on localhost do not prove production equivalence.
 
-## 20. Checklist trước và sau cutover
+## 20. Pre- and Post-Cutover Checklist
 
-- [ ] Có lý do rõ ràng để migrate; nếu XML vẫn phù hợp, không ép chuyển toàn bộ?
-- [ ] Đã **inventory** connection factory, admin, template, topology, listeners, converter, ACK, retry, DLX, RPC, metrics và profiles?
-- [ ] Đã chốt đây là **thay cú pháp**, không đồng thời đổi major version, protocol hoặc queue type?
-- [ ] Mọi queue/exchange/binding giữ nguyên broker name, durability, arguments và routing keys?
-- [ ] Bean ID Java và broker resource name được đối chiếu tường minh?
-- [ ] Có đúng **một topology owner**; nhiều admin/conditional declarations đã xử lý?
-- [ ] Có đúng **một listener endpoint logic** mỗi app instance; không bật XML và annotation trùng?
-- [ ] Container type SMLC/DMLC, concurrency, prefetch, ACK, retry/backoff/recoverer, channel transaction và startup flag tương đương?
-- [ ] Message converter, contentType/charset, JSON type mapper và trusted packages được giữ đúng?
-- [ ] `RabbitTemplate` có exchange/routing key mặc định, mandatory, returns, confirms và RPC reply timeout/queue như cũ?
-- [ ] `@RabbitListener` có ID ổn định, containerFactory đúng, và registry/lifecycle management được điều chỉnh?
-- [ ] Spring Boot auto-configuration và bean custom có được kiểm tra để tránh chồng cấu hình?
-- [ ] Đã thử payload hợp lệ, lỗi converter, DB failure, retry/DLQ, redelivery, RPC và shutdown trên RabbitMQ thật?
-- [ ] Có dashboard so sánh throughput, p95/p99, queue ready/unacked, redelivery, DLQ, consumer counts và unique business effects?
-- [ ] Có kế hoạch feature flag/profile, rollback XML và dừng listener mới đúng cách?
-- [ ] Khi nâng Spring AMQP 4.x/Jackson 3/Spring Core Retry, có PR/test migration riêng?
-- [ ] Đã dọn XML cũ **chỉ sau** khi cutover ổn định, không xóa những bean vẫn được dùng?
+- [ ] Clear justification to migrate; if XML still works cleanly, avoid forced rewrites?
+- [ ] **Inventoried** connection factories, admins, templates, topology, listeners, converters, ACK, retry, DLX, RPC, metrics, and profiles?
+- [ ] Confirmed this is a **syntax migration**, without simultaneously changing major versions, protocols, or queue types?
+- [ ] All queues/exchanges/bindings keep identical broker names, durability, arguments, and routing keys?
+- [ ] Java bean IDs and broker resource names cross-checked explicitly?
+- [ ] Exactly **one topology owner**; multiple admins and conditional declarations handled?
+- [ ] Exactly **one logical listener endpoint** per app instance; XML and annotations never active together?
+- [ ] Container type SMLC/DMLC, concurrency, prefetch, ACK, retry/backoff/recoverer, channel transactions, and startup flags equivalent?
+- [ ] Message converters, `contentType`/charset, JSON type mappers, and trusted packages preserved accurately?
+- [ ] `RabbitTemplate` keeps default exchange/routing key, mandatory, returns, confirms, and RPC reply timeout/queue?
+- [ ] `@RabbitListener` has stable IDs, the right `containerFactory`, and updated registry/lifecycle controls?
+- [ ] Audited Spring Boot auto-configuration alongside custom beans to avoid overlapping definitions?
+- [ ] Tested valid payloads, converter errors, DB failures, retry/DLQ, redeliveries, RPC, and shutdown against a real RabbitMQ broker?
+- [ ] Dashboards compare throughput, p95/p99, ready/unacked, redeliveries, DLQ, consumer counts, and unique business effects?
+- [ ] Feature flags/profiles, XML rollback plan, and clean disablement of new listeners ready?
+- [ ] Separate PRs/migration tests planned if upgrading to Spring AMQP 4.x / Jackson 3 / Spring Core Retry?
+- [ ] Old XML deleted **only after** cutover stabilizes, without removing beans still in use?
 
-**Kết luận:** chuyển từ Spring AMQP XML namespace sang Java/annotation chỉ có giá trị khi giúp cấu hình rõ ràng và bảo trì tốt hơn **mà không làm thay đổi vô ý semantics của hệ thống message**. Hãy kiểm kê trước, chuyển từng lớp, giữ ownership topology và chỉ một listener đăng ký, đối chiếu converter/ACK/retry/transaction, chạy test broker thật và triển khai có rollback. `@Bean`, `@EnableRabbit` và `@RabbitListener` không thay thế được thiết kế publisher confirms, idempotency, retry/DLQ và observability — chúng chỉ là một cách biểu diễn cấu hình khác.
+**Conclusion:** migrating from the Spring AMQP XML namespace to Java/annotations is worthwhile only when it improves clarity and maintainability **without accidentally altering messaging semantics**. Inventory first, migrate layer by layer, keep single ownership for topology and listener registrations, cross-check converters/ACK/retry/transactions, test against a real broker, and deploy with a rollback path. `@Bean`, `@EnableRabbit`, and `@RabbitListener` do not replace publisher confirms, idempotency, retry/DLQ, and observability — they are simply another way to express configuration.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): XML namespace, `RabbitAdmin`, declarables, conditional declarations và mapping Java.
-- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `<rabbit:listener-container>`, `MessageListenerAdapter`, container types, consumer behavior.
-- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@EnableRabbit`, `rabbitListenerContainerFactory`, `@RabbitListener` và XML `<rabbit:annotation-driven/>`.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `queues`/`queuesToDeclare`/`bindings`, declaration annotation.
-- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): bảng property Java với namespace attributes, SMLC/DMLC, ACK/prefetch/retry/lifecycle.
-- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): `RabbitListenerEndpointRegistry`, start/stop và container ID.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): converter/type headers/serialization và phiên bản Jackson.
-- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, transaction synchronization và giới hạn XA.
-- [Spring AMQP — Template](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, publisher confirms/returns, retries và request–reply.
-- [Spring AMQP 4.0 — What's New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html): Spring Framework 7, Jackson 3, Spring Core Retry, RabbitMQ AMQP 1.0 module mới.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `spring.rabbitmq.*`, auto-configured connection/template/listener factory, custom configurer.
-- [Spring AMQP — Testing](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, test utilities và kiểm thử cùng broker.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): XML namespace, `RabbitAdmin`, declarables, conditional declarations, and Java mapping.
+- [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): `<rabbit:listener-container>`, `MessageListenerAdapter`, container types, and consumer behavior.
+- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@EnableRabbit`, `rabbitListenerContainerFactory`, `@RabbitListener`, and XML `<rabbit:annotation-driven/>`.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `queues`/`queuesToDeclare`/`bindings`, declaration annotations.
+- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): Java property vs. namespace attribute tables, SMLC/DMLC, ACK/prefetch/retry/lifecycle.
+- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): `RabbitListenerEndpointRegistry`, start/stop, and container IDs.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): converters, type headers, serialization, and Jackson versions.
+- [Spring AMQP — Transactions](https://docs.spring.io/spring-amqp/reference/amqp/transactions.html): `channelTransacted`, transaction synchronization, and XA limitations.
+- [Spring AMQP — Template](https://docs.spring.io/spring-amqp/reference/amqp/template.html): `RabbitTemplate`, publisher confirms/returns, retries, and request–reply.
+- [Spring AMQP 4.0 — What's New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html): Spring Framework 7, Jackson 3, Spring Core Retry, and the new RabbitMQ AMQP 1.0 module.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `spring.rabbitmq.*`, auto-configured connection/template/listener factories, custom configurers.
+- [Spring AMQP — Testing](https://docs.spring.io/spring-amqp/reference/testing.html): `spring-rabbit-test`, `@RabbitListenerTest`, test utilities, and testing with a broker.

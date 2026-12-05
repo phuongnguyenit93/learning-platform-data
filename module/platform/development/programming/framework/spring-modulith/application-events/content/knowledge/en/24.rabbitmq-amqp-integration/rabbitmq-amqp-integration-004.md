@@ -1,22 +1,22 @@
-# Binding và routing key
+# Bindings and Routing Keys
 
-*Định tuyến application event đến queue bằng RabbitMQ và AMQP*
+*Routing application events to queues with RabbitMQ and AMQP*
 
-Khi ứng dụng Spring Modulith gửi một application event ra RabbitMQ, broker cần biết queue nào sẽ nhận message đó. RabbitMQ thực hiện việc này thông qua **exchange**, **binding** và **routing key**. Producer gửi message đến exchange cùng routing key; binding nối exchange với queue và quy định message nào được chuyển vào queue đó.
+When a Spring Modulith application sends an application event out to RabbitMQ, the broker needs to know which queue will receive that message. RabbitMQ accomplishes this via **exchanges**, **bindings**, and **routing keys**. The producer sends a message to an exchange with a routing key; a binding connects an exchange to a queue and specifies which messages are routed into that queue.
 
-Ba thành phần này tách trách nhiệm phát sự kiện khỏi cấu trúc tiêu thụ. Module nghiệp vụ chỉ công bố một event có ý nghĩa; adapter AMQP chuyển event thành message; topology RabbitMQ quyết định queue nhận message. Nhờ vậy, có thể thêm nhóm consumer hoặc thay đổi cách định tuyến mà không buộc service nghiệp vụ phải biết tên từng queue.
+These three components decouple event emission from consumption structure. The business module simply publishes a meaningful event; the AMQP adapter translates the event into a message; and RabbitMQ topology determines which queues receive the message. As a result, consumer groups can be added or routing changed without forcing business services to know individual queue names.
 
-## 1. Vai trò của exchange, binding và routing key
+## 1. Roles of exchanges, bindings, and routing keys
 
-Trong AMQP 0-9-1, producer publish message vào exchange. Exchange không lưu message như queue; nó áp dụng loại exchange và các binding để định tuyến message đến queue phù hợp.
+In AMQP 0-9-1, producers publish messages to an exchange. Unlike a queue, an exchange does not store messages; it applies its exchange type and bindings to route messages to matching queues.
 
-- **Exchange** là điểm nhận message từ producer. Loại exchange quyết định cách xét routing key hoặc header.
-- **Queue** lưu message chờ consumer nhận và xử lý.
-- **Binding** là liên kết giữa exchange và queue, có thể kèm binding key hoặc điều kiện binding.
-- **Routing key** là chuỗi producer gắn vào message khi publish. Exchange so sánh routing key với binding theo quy tắc của loại exchange.
-- **Binding key** là giá trị hoặc pattern gắn với binding. Với direct exchange, nó thường phải khớp chính xác routing key; với topic exchange, nó là pattern có wildcard.
+- **Exchange** is the entry point receiving messages from producers. The exchange type determines how routing keys or headers are evaluated.
+- **Queue** stores messages waiting for consumers to receive and process.
+- **Binding** is the link between an exchange and a queue, optionally with a binding key or binding conditions.
+- **Routing key** is the string a producer attaches to a message when publishing. The exchange compares the routing key against bindings according to the exchange type's rules.
+- **Binding key** is the value or pattern attached to a binding. With a direct exchange, it usually must match the routing key exactly; with a topic exchange, it is a pattern with wildcards.
 
-Ví dụ, producer gửi `OrderCompleted` đến exchange `orders.events` với routing key `orders.completed`. Queue hóa đơn và queue phân tích có thể được bind với cùng điều kiện để mỗi nhóm nhận một bản message độc lập.
+For example, a producer sends `OrderCompleted` to exchange `orders.events` with routing key `orders.completed`. Both the billing queue and analytics queue can be bound with the same condition so each group receives an independent copy of the message.
 
 ```text
 Producer
@@ -33,64 +33,64 @@ Producer
        +--------------------------> Queue: analytics.order-events
 ```
 
-Binding được khai báo ở broker hoặc qua công cụ quản trị/API cấu hình. Producer không tự tạo queue chỉ bằng cách đặt routing key; exchange chỉ định tuyến đến queue đã tồn tại và có binding phù hợp.
+Bindings are declared on the broker or via management tools/configuration APIs. A producer does not automatically create a queue simply by setting a routing key; the exchange only routes to existing queues with matching bindings.
 
-## 2. Direct exchange: khớp chính xác
+## 2. Direct exchange: exact match
 
-Direct exchange chuyển message đến queue có binding key trùng chính xác với routing key. Đây là lựa chọn phù hợp khi muốn định tuyến theo một loại event hoặc một đích cụ thể.
+A direct exchange forwards messages to queues whose binding key matches the routing key exactly. This is suitable when you want to route by a specific event type or destination.
 
-Ví dụ:
+Example:
 
-| Routing key từ producer | Binding key của queue | Kết quả |
+| Routing key from producer | Queue binding key | Result |
 |---|---|---|
-| `orders.completed` | `orders.completed` | Khớp |
-| `orders.cancelled` | `orders.completed` | Không khớp |
-| `orders.completed.eu` | `orders.completed` | Không khớp |
+| `orders.completed` | `orders.completed` | Match |
+| `orders.cancelled` | `orders.completed` | No match |
+| `orders.completed.eu` | `orders.completed` | No match |
 
-Một exchange có thể có nhiều queue được bind cùng một key. Khi đó message được định tuyến đến các queue đó, mỗi queue có vòng đời tiêu thụ riêng. Direct exchange không có nghĩa là chỉ một queue được nhận message; nó chỉ quy định cách so khớp chính xác.
+An exchange can have multiple queues bound with the same key. In that case, the message is routed to all of those queues, each with its own consumption lifecycle. A direct exchange does not mean only one queue receives the message; it only defines exact matching.
 
-## 3. Topic exchange: định tuyến theo pattern
+## 3. Topic exchange: pattern-based routing
 
-Topic exchange so khớp routing key với binding key dạng pattern. Routing key thường gồm các đoạn từ (word) phân tách bằng dấu chấm, chẳng hạn `orders.payment.failed`.
+A topic exchange matches routing keys against pattern-based binding keys. Routing keys usually consist of dot-separated words, such as `orders.payment.failed`.
 
-Hai wildcard chính:
+Two primary wildcards:
 
-- `*` khớp đúng một đoạn.
-- `#` khớp không hoặc nhiều đoạn.
+- `*` matches exactly one segment.
+- `#` matches zero or more segments.
 
-Ví dụ:
+Example:
 
-| Binding key | Routing key | Khớp? | Giải thích |
+| Binding key | Routing key | Match? | Explanation |
 |---|---|---|---|
-| `orders.*` | `orders.completed` | Có | `*` khớp đoạn `completed` |
-| `orders.*` | `orders.payment.failed` | Không | Có hai đoạn sau `orders` |
-| `orders.#` | `orders.completed` | Có | `#` khớp một đoạn |
-| `orders.#` | `orders.payment.failed` | Có | `#` khớp nhiều đoạn |
-| `*.completed` | `orders.completed` | Có | Mỗi wildcard khớp một đoạn |
-| `*.completed` | `eu.orders.completed` | Không | Có thêm một đoạn ở đầu |
+| `orders.*` | `orders.completed` | Yes | `*` matches the `completed` segment |
+| `orders.*` | `orders.payment.failed` | No | There are two segments after `orders` |
+| `orders.#` | `orders.completed` | Yes | `#` matches one segment |
+| `orders.#` | `orders.payment.failed` | Yes | `#` matches multiple segments |
+| `*.completed` | `orders.completed` | Yes | Each wildcard matches one segment |
+| `*.completed` | `eu.orders.completed` | No | There is an extra segment at the beginning |
 
-Topic exchange phù hợp khi hệ thống có quy ước routing key phân cấp. Ví dụ `orders.completed`, `orders.cancelled`, `orders.payment.failed`; một queue kiểm toán có thể bind `orders.#`, trong khi queue hóa đơn chỉ bind `orders.completed`.
+Topic exchanges are well-suited when a system uses a hierarchical routing key convention. For example, `orders.completed`, `orders.cancelled`, `orders.payment.failed`; an audit queue can bind `orders.#`, while a billing queue binds only `orders.completed`.
 
-Hãy thống nhất quy ước đoạn từ trước khi tạo binding. Nếu routing key dùng dấu chấm không nhất quán, pattern sẽ khó hiểu và có thể nhận thừa hoặc bỏ sót message. Không đưa thông tin bí mật hoặc dữ liệu cá nhân vào routing key vì nó thường hiển thị trong công cụ quản trị và log broker.
+Establish a consistent segment convention before creating bindings. If routing keys use dots inconsistently, patterns become hard to understand and may over-receive or miss messages. Do not put secrets or personal data into routing keys, as they often appear in management tools and broker logs.
 
-## 4. Fanout và headers exchange
+## 4. Fanout and headers exchanges
 
-**Fanout exchange** bỏ qua routing key và gửi message đến mọi queue được bind với exchange. Mô hình này phù hợp khi mọi queue đăng ký đều cần nhận cùng một loại thông báo, ví dụ sự kiện vô hiệu hóa cache hoặc thông báo cấu hình.
+**Fanout exchange** ignores routing keys and sends messages to every queue bound to the exchange. This model works well when all subscribed queues need the same notification, such as cache invalidation events or configuration updates.
 
-**Headers exchange** xét header của message thay vì routing key. Binding có thể yêu cầu tất cả điều kiện khớp (`x-match=all`) hoặc chỉ cần một điều kiện khớp (`x-match=any`). Mô hình này hữu ích khi định tuyến dựa trên metadata có cấu trúc, nhưng thường phức tạp hơn topic exchange nếu chỉ cần phân loại theo chủ đề.
+**Headers exchange** inspects message headers instead of routing keys. Bindings can require all conditions to match (`x-match=all`) or just one condition (`x-match=any`). This model is useful when routing is based on structured metadata, though it is usually more complex than a topic exchange if you only need topic-based classification.
 
-| Loại exchange | Quy tắc chính | Khi nên dùng |
+| Exchange type | Primary rule | When to use |
 |---|---|---|
-| Direct | Routing key bằng binding key | Đích hoặc loại event có tên chính xác |
-| Topic | Routing key khớp pattern `*` và `#` | Chủ đề phân cấp và nhiều nhóm nhận |
-| Fanout | Gửi đến mọi queue được bind | Phát thông báo đến tất cả subscriber |
-| Headers | So khớp các header theo điều kiện | Định tuyến theo metadata nhiều thuộc tính |
+| Direct | Routing key equals binding key | Exact destination or event type names |
+| Topic | Routing key matches `*` and `#` patterns | Hierarchical topics and multiple receiver groups |
+| Fanout | Sends to all bound queues | Broadcasting notifications to all subscribers |
+| Headers | Matches headers by conditions | Routing by multi-attribute metadata |
 
-RabbitMQ cũng có default exchange không tên (`""`). Đây là direct exchange được broker cung cấp sẵn; mỗi queue tự động có binding với routing key bằng chính tên queue. Producer có thể publish đến default exchange và dùng tên queue làm routing key để gửi trực tiếp đến queue đó. Cách này tiện cho trường hợp đơn giản, nhưng làm producer biết tên queue và giảm mức tách biệt giữa producer với topology.
+RabbitMQ also has an unnamed default exchange (`""`). This is a built-in direct exchange provided by the broker; every queue automatically has a binding whose routing key equals the queue name itself. Producers can publish to the default exchange using the queue name as the routing key to send directly to that queue. This is convenient for simple cases, though it makes producers aware of queue names and reduces decoupling between producers and topology.
 
-## 5. Khai báo topology bằng Spring AMQP
+## 5. Declaring topology with Spring AMQP
 
-Trong Spring AMQP, có thể khai báo exchange, queue và binding bằng các bean. Ví dụ sau tạo topic exchange `orders.events`, queue hóa đơn và queue kiểm toán:
+In Spring AMQP, exchanges, queues, and bindings can be declared as beans. The following example creates a topic exchange `orders.events`, a billing queue, and an audit queue:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -139,13 +139,13 @@ class OrdersAmqpTopology {
 }
 ```
 
-Khi topology được khai báo qua Spring AMQP, các thành phần cấu hình có thể được khai báo lên broker khi ứng dụng khởi tạo, tùy cách cấu hình `RabbitAdmin` và môi trường. Cần bảo đảm tài khoản kết nối có quyền khai báo exchange, queue và binding; ở môi trường production, topology cũng có thể được quản lý bằng quy trình hạ tầng riêng.
+When topology is declared via Spring AMQP, configured components can be declared on the broker upon application startup, depending on `RabbitAdmin` configuration and the environment. Ensure the connection account has permissions to declare exchanges, queues, and bindings; in production environments, topology may also be managed via separate infrastructure workflows.
 
-Hai queue trong ví dụ là durable. Durability của queue và exchange giúp các thành phần topology tồn tại qua lần restart broker, nhưng không tự bảo đảm mọi message được lưu bền. Producer còn phải cấu hình message delivery mode phù hợp, broker phải xác nhận publish theo semantics mong muốn và consumer phải acknowledge đúng thời điểm.
+The two queues in the example are durable. Durability of queues and exchanges helps topology components survive broker restarts, but does not automatically guarantee every message is persisted. Producers must still configure appropriate message delivery modes, the broker must confirm publishes per desired semantics, and consumers must acknowledge at the right time.
 
-## 6. Gửi message với routing key
+## 6. Sending messages with routing keys
 
-Spring AMQP cung cấp `RabbitTemplate` để publish message. Ví dụ sau gửi payload đến exchange và routing key đã chọn:
+Spring AMQP provides `RabbitTemplate` to publish messages. The following example sends a payload to a chosen exchange and routing key:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -170,13 +170,13 @@ class OrderEventSender {
 }
 ```
 
-`convertAndSend` dùng message converter được cấu hình cho `RabbitTemplate` để chuyển object thành message. Với JSON, cần cấu hình converter tương ứng và thống nhất schema giữa producer với consumer. Nên đưa event ID, event type, content type, schema version và correlation metadata vào payload hoặc header theo hợp đồng đã chọn.
+`convertAndSend` uses the message converter configured on `RabbitTemplate` to convert the object into a message. For JSON, configure the corresponding converter and align schemas between producers and consumers. Include event ID, event type, content type, schema version, and correlation metadata in the payload or headers per the chosen contract.
 
-Ví dụ trên minh họa trực tiếp Spring AMQP. Trong ứng dụng dùng Spring Modulith, service nghiệp vụ thường phát application event và đánh dấu event cần externalize bằng `@Externalized`; adapter AMQP đảm nhiệm publish. Hãy cấu hình integration để target externalization được ánh xạ đến exchange và routing key mong muốn. Không gọi `RabbitTemplate` trực tiếp trong service nghiệp vụ nếu mục tiêu là giữ module phát độc lập với RabbitMQ.
+The example above illustrates Spring AMQP directly. In a Spring Modulith application, business services typically emit application events and mark events for externalization with `@Externalized`; the AMQP adapter handles publishing. Configure integration so the externalization target maps to the desired exchange and routing key. Do not call `RabbitTemplate` directly inside business services if the goal is to keep the emitting module independent of RabbitMQ.
 
-## 7. Consumer nhận message từ queue
+## 7. Consumers receiving messages from queues
 
-Consumer đăng ký lắng nghe queue cụ thể. Ví dụ:
+Consumers subscribe to listen to a specific queue. Example:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -198,39 +198,39 @@ class BillingOrderConsumer {
 }
 ```
 
-Một queue có thể có nhiều consumer cùng cạnh tranh nhận message. RabbitMQ phân phối message đến consumer theo trạng thái tải và prefetch; một message chưa được acknowledge có thể được giao lại nếu channel hoặc connection đóng. Nếu mỗi nhóm nghiệp vụ cần nhận một bản riêng, hãy tạo queue riêng cho nhóm đó và bind từng queue vào exchange. Không để nhiều nhóm nghiệp vụ dùng chung một queue nếu tất cả đều phải nhận mọi event.
+A queue can have multiple consumers competing to receive messages. RabbitMQ distributes messages to consumers based on load state and prefetch; an unacknowledged message can be redelivered if a channel or connection closes. If each business group needs its own copy, create a separate queue for that group and bind each queue to the exchange. Do not let multiple business groups share a single queue if all of them must receive every event.
 
-## 8. Định tuyến không thành công: mandatory, return và alternate exchange
+## 8. Unsuccessful routing: mandatory, returns, and alternate exchanges
 
-Message publish đến exchange nhưng không khớp binding nào được gọi là unroutable. Theo cấu hình mặc định, RabbitMQ có thể loại bỏ message không được định tuyến. Vì vậy, producer cần có chính sách phát hiện và xử lý trường hợp này.
+A message published to an exchange that matches no binding is called unroutable. By default, RabbitMQ may discard unrouted messages. Therefore, producers need a policy to detect and handle this scenario.
 
-Với cờ `mandatory`, broker trả lại message không thể định tuyến qua cơ chế publisher return. Ứng dụng có thể cấu hình callback trên `RabbitTemplate` để ghi nhận, cảnh báo hoặc chuyển xử lý. Publisher confirm và publisher return giải quyết hai vấn đề khác nhau:
+With the `mandatory` flag, the broker returns unroutable messages via the publisher return mechanism. Applications can configure a callback on `RabbitTemplate` to log, alert, or redirect handling. Publisher confirms and publisher returns address two distinct concerns:
 
-- **Publisher confirm** cho biết broker đã xử lý publish theo cơ chế confirm; nó không tự chứng minh message đã vào queue mong muốn.
-- **Publisher return** thông báo message mandatory không được định tuyến đến queue nào.
+- **Publisher confirm** indicates the broker processed the publish according to confirm mechanics; it does not prove the message entered the intended queue.
+- **Publisher return** notifies that a mandatory message was not routed to any queue.
 
-Có thể cấu hình alternate exchange làm đích dự phòng cho message không khớp binding của exchange chính. Alternate exchange cũng cần binding và queue nhận phù hợp; nó không thay thế việc giám sát và xử lý message lỗi.
+An alternate exchange can be configured as a fallback destination for messages that fail to match bindings on the primary exchange. The alternate exchange also needs appropriate bindings and a receiving queue; it does not replace monitoring and handling failed messages.
 
-Khi thiết kế fallback, hãy xác định ai chịu trách nhiệm xem xét message, thời gian lưu giữ và cách replay sau khi sửa topology. Không âm thầm bỏ message chỉ vì routing key sai chính tả hoặc queue chưa được khai báo.
+When designing a fallback, determine who is responsible for reviewing messages, retention duration, and how to replay them after fixing topology. Never silently drop messages just because of a typo in a routing key or an undeclared queue.
 
-## 9. Durability, acknowledgement, retry và dead-letter
+## 9. Durability, acknowledgements, retries, and dead-lettering
 
-Định tuyến đúng mới là một phần của giao sự kiện đáng tin cậy. Cần phối hợp durability của topology, độ bền message, publisher confirm, acknowledgement của consumer và chính sách retry.
+Proper routing is only part of reliable event delivery. You must coordinate topology durability, message persistence, publisher confirms, consumer acknowledgements, and retry policies.
 
-- **Durable exchange và queue:** topology được giữ qua restart broker.
-- **Persistent message:** message được đánh dấu để broker lưu bền theo cấu hình và semantics của broker.
-- **Publisher confirms:** producer nhận xác nhận broker đã xử lý publish.
-- **Consumer acknowledgement:** consumer báo message đã được xử lý; chỉ ack sau khi side effect nghiệp vụ đã hoàn tất theo transaction phù hợp.
-- **Prefetch:** giới hạn số message broker giao trước cho consumer chưa được acknowledge, giúp kiểm soát tải.
-- **Dead-letter exchange (DLX):** nhận message bị reject không requeue, hết TTL hoặc vượt giới hạn queue theo cấu hình.
+- **Durable exchanges and queues:** topology survives broker restarts.
+- **Persistent messages:** messages are marked for durable storage by the broker per broker configuration and semantics.
+- **Publisher confirms:** producers receive confirmation that the broker processed the publish.
+- **Consumer acknowledgement:** consumers report that a message was processed; only ack after business side effects have committed in the appropriate transaction.
+- **Prefetch:** limits the number of unacknowledged messages the broker delivers ahead to a consumer, helping control load.
+- **Dead-letter exchange (DLX):** receives messages rejected without requeue, expired by TTL, or exceeding queue limits per configuration.
 
-Retry có thể được thực hiện ở consumer, qua queue retry có TTL và dead-letter routing, hoặc bằng cơ chế retry khác của ứng dụng. Chọn một chính sách có backoff, giới hạn lần thử và cảnh báo; tránh requeue liên tục không có khoảng nghỉ vì có thể tạo vòng lặp nóng.
+Retries can be performed in the consumer, via retry queues with TTL and dead-letter routing, or through another application retry mechanism. Choose a policy with backoff, attempt limits, and alerts; avoid continuous requeuing without delay as it can create a hot loop.
 
-RabbitMQ có thể giao lại message trong một số tình huống lỗi. Consumer cần idempotent. Lưu `eventId` đã xử lý cùng transaction cập nhật dữ liệu nghiệp vụ và dùng unique constraint để ngăn hai worker áp dụng cùng event đồng thời. Nếu gọi hệ thống bên ngoài, truyền idempotency key hoặc dùng quy trình đối soát.
+RabbitMQ can redeliver messages in certain failure scenarios. Consumers must be idempotent. Save the processed `eventId` in the same transaction updating business data and use a unique constraint to prevent two workers from applying the same event concurrently. When calling external systems, pass an idempotency key or use a reconciliation process.
 
-## 10. Kết nối routing với Spring Modulith
+## 10. Connecting routing with Spring Modulith
 
-Trong Spring Modulith, event nội bộ mô tả sự kiện nghiệp vụ; `@Externalized` đánh dấu event cần được chuyển ra ngoài và cung cấp target identifier. Adapter AMQP kết nối target đó với cấu hình RabbitMQ.
+In Spring Modulith, internal events describe business occurrences; `@Externalized` marks events that need to be forwarded externally and supplies a target identifier. The AMQP adapter connects that target to the RabbitMQ configuration.
 
 ```java
 import java.time.Instant;
@@ -245,80 +245,80 @@ public record OrderCompleted(
 ) {}
 ```
 
-Target `orders.completed` là định danh logic của event externalization. Cách ánh xạ target thành exchange, routing key hoặc destination phụ thuộc integration module và cấu hình của ứng dụng. Không mặc định rằng chuỗi target luôn là tên exchange hay routing key; hãy kiểm tra contract của phiên bản Spring Modulith AMQP đang sử dụng hoặc viết adapter rõ ràng nếu cần mapping riêng.
+The `orders.completed` target is the logical identifier for event externalization. How the target maps to an exchange, routing key, or destination depends on the integration module and application configuration. Do not assume the target string is always an exchange name or routing key; verify the contract of the Spring Modulith AMQP version in use or write an explicit adapter if custom mapping is needed.
 
-Event publication registry theo dõi publication cho externalization target. Nếu transaction nghiệp vụ rollback, publication tương ứng không được xem là event đã commit để giao. Sau commit, adapter thực hiện publish; khi gửi lỗi, publication chưa hoàn tất có thể được phát hiện để retry hoặc resubmit theo chính sách ứng dụng. Nếu broker nhận message nhưng ứng dụng chưa ghi nhận kết quả, lần gửi lại có thể tạo duplicate; consumer phải xử lý lặp an toàn.
+The event publication registry tracks publications for the externalization target. If the business transaction rolls back, the corresponding publication is not treated as a committed event to deliver. After commit, the adapter performs the publish; when sending fails, incomplete publications can be detected for retry or resubmission per application policy. If the broker received the message before the application recorded the result, a retry may produce a duplicate; consumers must handle duplicates safely.
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart LR
-    A[Module nghiệp vụ] -->|publish event trong transaction| B[(Database và publication registry)]
-    B -->|sau commit| C[Spring Modulith AMQP adapter]
+    A[Business module] -->|publish event in transaction| B[(Database and publication registry)]
+    B -->|after commit| C[Spring Modulith AMQP adapter]
     C -->|exchange + routing key| D[(RabbitMQ exchange)]
-    D -->|binding| E[Queue hóa đơn]
-    D -->|binding| F[Queue kiểm toán]
+    D -->|binding| E[Billing queue]
+    D -->|binding| F[Audit queue]
     E --> G[Billing consumer]
     F --> H[Audit consumer]
 ```
 
-## 11. Quy ước routing key và tên queue
+## 11. Routing key and queue naming conventions
 
-Routing key nên mô tả chủ đề event, thường theo cấu trúc phân cấp như `<domain>.<aggregate>.<event>`. Ví dụ `orders.order.completed`, `orders.payment.failed` hoặc `customers.profile.updated`. Tên queue nên mô tả mục đích tiêu thụ, ví dụ `billing.order-completed`, `analytics.order-events`.
+Routing keys should describe the event topic, typically following a hierarchical structure such as `<domain>.<aggregate>.<event>`. For example, `orders.order.completed`, `orders.payment.failed`, or `customers.profile.updated`. Queue names should describe consumption purpose, such as `billing.order-completed`, `analytics.order-events`.
 
-Giữ nhất quán giữa:
+Maintain consistency across:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Event type | `OrderCompleted` | Hợp đồng nghiệp vụ |
-| Target logic | `orders.completed` | Đích externalization trong ứng dụng |
-| Exchange | `orders.events` | Điểm nhận message |
-| Routing key | `orders.order.completed` | Chủ đề message để so khớp binding |
-| Binding key | `orders.order.*` | Pattern queue đăng ký nhận |
-| Queue | `billing.order-completed` | Hàng đợi của consumer hóa đơn |
+| Event type | `OrderCompleted` | Business contract |
+| Logical target | `orders.completed` | Externalization target in the application |
+| Exchange | `orders.events` | Message entry point |
+| Routing key | `orders.order.completed` | Message topic for binding matching |
+| Binding key | `orders.order.*` | Pattern subscribed by the queue |
+| Queue | `billing.order-completed` | Queue for the billing consumer |
 
-Không đưa tên queue của mọi consumer vào event class. Việc thêm queue mới nên là thay đổi topology; producer chỉ cần tiếp tục phát event theo hợp đồng ổn định. Nếu target logic được dùng trực tiếp làm routing key, ghi rõ quy ước đó và kiểm thử mapping.
+Do not include every consumer's queue name in the event class. Adding a new queue should be a topology change; producers should simply keep emitting events against a stable contract. If the logical target is used directly as a routing key, document that convention explicitly and test the mapping.
 
-## 12. Kiểm thử binding và routing
+## 12. Testing bindings and routing
 
-Kiểm thử cần xác nhận message đến đúng queue, message không khớp được phát hiện và lỗi giao nhận có thể phục hồi. Các trường hợp nên có:
+Tests must confirm messages reach the right queues, unmatched messages are detected, and delivery errors can recover. Recommended test cases:
 
-1. **Direct binding:** routing key khớp chính xác thì queue nhận message; key khác không khớp.
-2. **Topic binding:** kiểm tra `*` khớp một đoạn và `#` khớp không hoặc nhiều đoạn.
-3. **Fanout/header:** xác nhận fanout gửi đến mọi queue đã bind hoặc headers exchange áp dụng đúng điều kiện.
-4. **Nhiều queue:** một event được route đến tất cả queue độc lập theo binding dự kiến.
-5. **Unroutable:** bật mandatory và xác nhận publisher return được xử lý; kiểm tra alternate exchange nếu sử dụng.
-6. **Durability và redelivery:** restart broker hoặc ngắt consumer để xác nhận message chưa ack được giao lại theo cấu hình.
-7. **Retry và DLX:** lỗi xử lý được thử lại có giới hạn và message hết retry được chuyển đến dead-letter destination.
-8. **Idempotency:** gửi cùng event ID nhiều lần nhưng side effect nghiệp vụ chỉ áp dụng một lần.
-9. **Spring Modulith:** transaction rollback không externalize event; publication lỗi có thể được retry/resubmit.
+1. **Direct binding:** exact routing key match delivers the message to the queue; other keys do not match.
+2. **Topic binding:** verify `*` matches one segment and `#` matches zero or more segments.
+3. **Fanout/header:** confirm fanout sends to all bound queues or headers exchange applies conditions properly.
+4. **Multiple queues:** a single event routes to all independent queues per expected bindings.
+5. **Unroutable:** enable mandatory and verify publisher returns are handled; test alternate exchange if used.
+6. **Durability and redelivery:** restart the broker or disconnect the consumer to verify unacked messages are redelivered per configuration.
+7. **Retry and DLX:** processing errors are retried with limits and messages exhausting retries move to the dead-letter destination.
+8. **Idempotency:** sending the same event ID multiple times applies business side effects only once.
+9. **Spring Modulith:** transaction rollbacks do not externalize events; failed publications can be retried/resubmitted.
 
-Unit test có thể kiểm tra quy tắc tạo routing key và mapping target. Integration test với RabbitMQ tương thích cần xác nhận exchange, queue, binding, converter, confirm/return, acknowledgement và dead-letter. Mock `RabbitTemplate` không chứng minh topology thực tế được khai báo đúng.
+Unit tests can verify routing key generation rules and target mapping. Integration tests against a compatible RabbitMQ broker must verify exchanges, queues, bindings, converters, confirms/returns, acknowledgements, and dead-lettering. Mocking `RabbitTemplate` does not prove real topology is declared properly.
 
-## 13. Quan sát và xử lý sự cố
+## 13. Observability and troubleshooting
 
-Khi consumer không nhận được event, kiểm tra theo đường đi:
+When a consumer does not receive events, trace along the path:
 
-1. Transaction nghiệp vụ đã commit và publication có được registry ghi nhận không?
-2. Adapter đã chọn đúng exchange và routing key chưa?
-3. Exchange có tồn tại và đúng loại không?
-4. Queue có tồn tại và binding key có khớp routing key không?
-5. Message có bị return vì unroutable hoặc được chuyển sang alternate exchange không?
-6. Queue có message ready hay unacknowledged? Consumer có kết nối, đủ quyền và lắng nghe đúng queue không?
-7. Message có bị reject, requeue hoặc dead-letter do lỗi deserialize/nghiệp vụ không?
+1. Did the business transaction commit and did the registry record the publication?
+2. Did the adapter select the right exchange and routing key?
+3. Does the exchange exist and have the correct type?
+4. Does the queue exist and does the binding key match the routing key?
+5. Was the message returned as unroutable or forwarded to an alternate exchange?
+6. Does the queue have ready or unacknowledged messages? Is the consumer connected, authorized, and listening on the right queue?
+7. Was the message rejected, requeued, or dead-lettered due to deserialization or business errors?
 
-Theo dõi queue depth, message ready, unacknowledged, redelivery, consumer count, publish/ack rate, publisher return, dead-letter count và tuổi message lâu nhất. Gắn event ID, correlation ID và trace ID để nối log từ module phát đến consumer. Không ghi toàn bộ payload vào log nếu chứa dữ liệu nhạy cảm.
+Monitor queue depth, ready messages, unacknowledged messages, redeliveries, consumer count, publish/ack rates, publisher returns, dead-letter count, and oldest message age. Attach event ID, correlation ID, and trace ID to link logs from the emitting module to consumers. Do not log full payloads if they contain sensitive data.
 
-Không purge queue hoặc xóa binding như bước khắc phục đầu tiên. Trước khi thay topology, xác định message nào bị ảnh hưởng và cách khôi phục. Khi replay message, giữ event ID để consumer nhận diện duplicate.
+Do not purge queues or delete bindings as a first-response fix. Before modifying topology, identify which messages are affected and how to recover them. When replaying messages, preserve event IDs so consumers recognize duplicates.
 
-## 14. Những điểm cần nhớ
+## 14. Key takeaways
 
-- Producer publish đến exchange với routing key; binding nối exchange với queue và xác định điều kiện nhận.
-- Direct exchange khớp chính xác, topic exchange dùng `*` và `#`, fanout gửi đến mọi queue bind, headers exchange xét metadata.
-- Một event có thể được route đến nhiều queue độc lập; một queue có thể có nhiều consumer cạnh tranh xử lý.
-- Spring AMQP có thể khai báo topology bằng `Exchange`, `Queue`, `Binding` và gửi message qua `RabbitTemplate`.
-- Spring Modulith `@Externalized` khai báo target logic; adapter AMQP ánh xạ target theo cấu hình của ứng dụng.
-- Durability, publisher confirms, mandatory returns, acknowledgement, retry và DLX cần được thiết kế cùng nhau.
-- Consumer phải idempotent vì redelivery và resubmission có thể tạo message trùng.
+- Producers publish to an exchange with a routing key; bindings connect exchanges to queues and define matching rules.
+- Direct exchanges match exactly, topic exchanges use `*` and `#`, fanout sends to all bound queues, and headers exchanges inspect metadata.
+- One event can be routed to multiple independent queues; one queue can have multiple competing consumers.
+- Spring AMQP can declare topology using `Exchange`, `Queue`, `Binding` and send messages via `RabbitTemplate`.
+- Spring Modulith `@Externalized` declares a logical target; the AMQP adapter maps the target according to application configuration.
+- Durability, publisher confirms, mandatory returns, acknowledgements, retries, and DLX must be designed together.
+- Consumers must be idempotent because redelivery and resubmission can produce duplicate messages.
 
-Khi quy ước routing key rõ ràng, binding phản ánh đúng nhóm consumer và adapter AMQP giữ module nghiệp vụ độc lập với RabbitMQ, ứng dụng Spring Modulith có thể mở rộng giao sự kiện qua nhiều queue với khả năng quan sát và phục hồi đáng tin cậy.
+When routing key conventions are clear, bindings reflect consumer groups accurately, and the AMQP adapter keeps business modules independent of RabbitMQ, a Spring Modulith application can scale event delivery across multiple queues with reliable observability and recovery.

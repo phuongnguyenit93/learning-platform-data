@@ -1,66 +1,66 @@
-# Kiểm thử tương thích khi cùng dùng entity Java và Kotlin
+# Compatibility Testing When Using Both Java and Kotlin Entities
 
-## 1. Cùng chạy trên JVM chưa đủ để bảo đảm tương thích dữ liệu
+## 1. Running on the Same JVM Is Not Enough to Guarantee Data Compatibility
 
-Trong chương **Kotlin và coroutine** của module **SPRING_DATA_COMMONS**, một ứng dụng có thể đồng thời chứa entity Java, entity Kotlin, repository reactive và các service coroutine. Những thành phần này có thể dùng chung các abstraction của Spring Data, nhưng không tự có cùng cách khởi tạo object, biểu diễn null hoặc so sánh giá trị.
+In the **Kotlin and Coroutines** chapter of the **SPRING_DATA_COMMONS** module, an application may simultaneously contain Java entities, Kotlin entities, reactive repositories, and coroutine services. These components can share Spring Data abstractions, yet do not automatically share the same object instantiation path, null representation, or equality semantics.
 
-Ví dụ, một Java entity có constructor không đối số và setter có thể đọc dữ liệu theo đường khác với một Kotlin data class dùng primary constructor và các property `val`.
+For example, a Java entity with a no-argument constructor and setters may read data along a different path than a Kotlin data class using a primary constructor and `val` properties.
 
-Kiểm thử tương thích cần trả lời các câu hỏi cụ thể:
+Compatibility testing must answer concrete questions:
 
-- Dữ liệu Java ghi có được Kotlin đọc đúng không?
-- Dữ liệu Kotlin ghi có được Java đọc đúng không?
-- Cả hai phía có nhận cùng ID, version và trạng thái nghiệp vụ không?
-- Query, sort, count và projection có giữ cùng ý nghĩa không?
-- Null, field thiếu và dữ liệu cũ được xử lý có đúng hợp đồng không?
-- Khi chuyển đường gọi sang coroutine, lỗi và transaction có còn được hiểu đúng không?
+- Can data written by Java be read accurately by Kotlin?
+- Can data written by Kotlin be read accurately by Java?
+- Do both sides receive the same ID, version, and business state?
+- Do queries, sorts, counts, and projections retain the same semantics?
+- Are nulls, missing fields, and legacy data handled per contract?
+- When moving call paths to coroutines, are errors and transactions still interpreted properly?
 
-Mục tiêu không phải làm hai class giống nhau về mọi chi tiết. Mục tiêu là chứng minh các đường đọc/ghi đang cùng tuân thủ hợp đồng dữ liệu mà ứng dụng cần.
+The goal is not to make both classes identical in every detail. The goal is to prove that the read/write paths jointly uphold the data contract the application requires.
 
-## 2. Xác định dạng “cùng dùng” trước khi viết test
+## 2. Define the Kind of "Coexistence" Before Writing Tests
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What Must Be Verified |
 | --- | --- |
-| Các entity Java và Kotlin thuộc các bảng hoặc collection khác nhau | Mỗi mapping chạy đúng và các quan hệ/tham chiếu liên quan tương thích |
-| Hai model Java và Kotlin cùng biểu diễn một schema | Đọc/ghi chéo không làm sai hoặc mất dữ liệu |
-| Chuyển một entity Java sang Kotlin | Dữ liệu cũ vẫn đọc được, dữ liệu mới vẫn phù hợp với các phiên bản ứng dụng còn hoạt động |
-| Java repository được gọi từ Kotlin | Nullability, getter/setter và kiểu generic được hiểu đúng tại điểm gọi |
-| Entity Kotlin đi qua repository reactive/coroutine | Materialization, kết quả lưu, lỗi và vòng đời thực thi phù hợp |
+| Java and Kotlin entities belong to different tables or collections | Each mapping runs properly and related references/relations are compatible |
+| Java and Kotlin models represent the same schema | Cross-reads/writes neither corrupt nor lose data |
+| Migrating a Java entity to Kotlin | Legacy data remains readable; new data remains compatible with active application versions |
+| Java repository called from Kotlin | Nullability, getters/setters, and generic types are understood accurately at call sites |
+| Kotlin entity passes through reactive/coroutine repositories | Materialization, save results, errors, and execution lifecycles align |
 
-Hai class cùng tồn tại trong một application context chưa chứng minh được khả năng đọc/ghi chéo. Một test chỉ lưu rồi đọc lại bằng chính repository vừa ghi cũng chưa bao phủ phía ngôn ngữ còn lại.
+Two classes coexisting in one application context do not prove cross-read/write capability. A test that only saves and reads back with the same repository that wrote it also fails to cover the other language side.
 
-### 2.1. So sánh hợp đồng dữ liệu, không so trực tiếp hai entity khác kiểu
+### 2.1. Compare Data Contracts, Not Two Different Entity Types Directly
 
-Không nên dùng:
+Avoid:
 
 ~~~kotlin
-// Không phải tiêu chí tương thích hợp lý giữa hai kiểu entity.
+// Not a reasonable compatibility criterion between two entity types.
 assertEquals(javaEntity, kotlinEntity)
 ~~~
 
-Java class có thể dùng identity equality; Kotlin data class thường có equality dựa trên property của primary constructor. Hai object còn có thể khác class dù biểu diễn cùng một row.
+Java classes may use identity equality; Kotlin data classes typically define equality based on primary constructor properties. Two objects can also belong to different classes even when representing the same row.
 
-Hãy so sánh một snapshot có chủ đích gồm ID, dữ liệu nghiệp vụ và metadata persistence cần thiết. Khi cần kiểm chứng mapping, đối chiếu thêm dữ liệu nguồn trong store.
+Compare an intentional snapshot containing the ID, business data, and required persistence metadata. When verifying mapping, cross-check the raw source data in the store as well.
 
-## 3. Giữ persistence stack ổn định khi đánh giá khác biệt ngôn ngữ
+## 3. Keep the Persistence Stack Stable When Evaluating Language Differences
 
-Nếu Java dùng JPA còn Kotlin dùng R2DBC, một khác biệt quan sát được có thể đến từ provider, transaction, converter hoặc driver, không chỉ từ ngôn ngữ.
+If Java uses JPA while Kotlin uses R2DBC, an observed difference may come from the provider, transaction handling, converters, or driver—not just the language.
 
-Để kiểm tra việc đổi model Java sang Kotlin, nên có một bộ test giữ nguyên:
+To test switching a model from Java to Kotlin, maintain a test suite that holds constant:
 
-- Loại store và schema.
-- Module Spring Data và đường mapping.
-- Các converter liên quan.
-- Quy tắc ID, version và auditing.
-- Bộ dữ liệu đầu vào.
+- Store type and schema.
+- Spring Data module and mapping path.
+- Relevant converters.
+- ID, version, and auditing rules.
+- Input dataset.
 
-Sau đó mới mở rộng sang các stack khác nếu ứng dụng thực sự sử dụng chúng.
+Only afterward expand to other stacks if the application actually uses them.
 
-Ví dụ chính trong bài chọn **Spring Data R2DBC** với hai kiểu entity cùng map một bảng SQL. Đây không phải một hướng dẫn khai báo hai JPA entity trùng mapping và cũng không phải một lời bảo đảm cho mọi module.
+The main example in this lesson selects **Spring Data R2DBC** with two entity types mapping the same SQL table. This is neither a recommendation to declare two duplicate-mapped JPA entities nor a guarantee for every module.
 
-## 4. Ví dụ schema dùng chung
+## 4. Shared Schema Example
 
-Một schema test theo dialect có cú pháp tương ứng:
+A dialect-appropriate test schema has matching syntax:
 
 ~~~sql
 CREATE TABLE catalog_product (
@@ -71,20 +71,20 @@ CREATE TABLE catalog_product (
 );
 ~~~
 
-Cú pháp tạo ID phải được điều chỉnh cho database được chọn. Không suy rằng cùng một DDL chạy nguyên vẹn trên mọi backend.
+ID-generation syntax must be adapted to the chosen database. Do not assume the exact same DDL runs unmodified on every backend.
 
-Trong ví dụ:
+In the example:
 
-- ID chưa được cấp được biểu diễn bằng null ở cả hai model.
-- Stock là dữ liệu bắt buộc, không dựa vào fallback để che dữ liệu thiếu.
-- Version dùng kiểu số nullable ở cả hai phía.
-- Tên column `display_name` được khai báo rõ để tránh phụ thuộc một giả định về tên property.
+- Unassigned IDs are represented as null in both models.
+- Stock is required data, without relying on fallbacks to mask missing data.
+- Version uses a nullable numeric type on both sides.
+- Column name `display_name` is explicitly declared to avoid relying on property-naming assumptions.
 
-Schema cần được khởi tạo trong database test cô lập trước khi chạy các đoạn kiểm thử phía sau.
+The schema must be initialized in an isolated test database before running the test snippets below.
 
-## 5. Model Java và Kotlin cùng một hợp đồng
+## 5. Java and Kotlin Models Sharing a Contract
 
-### 5.1. Java entity dùng constructor rỗng và accessor
+### 5.1. Java Entity Using an Empty Constructor and Accessors
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -148,7 +148,7 @@ public class JavaProduct {
 }
 ~~~
 
-### 5.2. Kotlin entity dùng primary constructor
+### 5.2. Kotlin Entity Using a Primary Constructor
 
 ~~~kotlin
 import org.springframework.data.annotation.Id
@@ -165,13 +165,13 @@ data class KotlinProduct(
 )
 ~~~
 
-Các annotation ở đây thuộc Spring Data và relational mapping, không phải annotation JPA từ `jakarta.persistence`.
+The annotations here belong to Spring Data and relational mapping, not JPA annotations from `jakarta.persistence`.
 
-`@field:` chỉ rõ use-site của annotation trên Kotlin property. Việc chỉ rõ vị trí giúp người đọc thấy annotation dự định áp vào field nào; không nên cho rằng mọi annotation đều có cùng target hoặc cùng quy tắc nhận diện.
+`@field:` specifies the annotation use-site target on the Kotlin property. Being explicit shows readers which field the annotation targets; do not assume all annotations share the same target or recognition rules.
 
-`displayName` và `stock` không có default trong Kotlin model. Nếu query không cung cấp đủ dữ liệu bắt buộc để tạo entity, test cần phát hiện thay vì để một giá trị giả làm kết quả trông hợp lệ.
+`displayName` and `stock` have no defaults in the Kotlin model. If a query fails to supply all required data to construct the entity, tests should surface that rather than letting fake defaults make results appear valid.
 
-### 5.3. Repository của hai model
+### 5.3. Repositories for Both Models
 
 ~~~java
 import org.springframework.data.domain.Sort;
@@ -208,15 +208,15 @@ interface KotlinProductRepository :
 }
 ~~~
 
-Hai repository cố ý dùng cùng mô hình reactive để trước hết tập trung kiểm tra entity mapping. Việc chuyển một API sang `CoroutineCrudRepository` có thể được kiểm chứng ở một lớp test khác, trong module hỗ trợ.
+Both repositories deliberately use the same reactive model to focus first on verifying entity mapping. Migrating an API to `CoroutineCrudRepository` can be verified in a separate test layer, in a supporting module.
 
-## 6. Kiểm thử tích hợp đọc/ghi chéo
+## 6. Cross-Read/Write Integration Testing
 
-Ví dụ sau dùng JUnit 5, Kotlin test assertion, `runTest` và các adapter Reactor/coroutine. Import test slice minh họa theo Spring Boot 3; dự án dùng cấu trúc package khác cần chọn annotation tương ứng.
+The following example uses JUnit 5, Kotlin test assertions, `runTest`, and Reactor/coroutine adapters. Test slice imports illustrate Spring Boot 3; projects using other package structures should choose corresponding annotations.
 
-Các class/entity/repository được đặt đúng vị trí quét của ứng dụng test. Database test phải được cấu hình và có bảng như trên. Đoạn code là tài liệu kiểm thử minh họa, không phải báo cáo đã chạy test.
+Classes/entities/repositories are placed in the test application's scan scope. The test database must be configured and contain the table above. The code snippet is illustrative test documentation, not a report of executed tests.
 
-### 6.1. Snapshot chung và fixture
+### 6.1. Shared Snapshot and Fixture
 
 ~~~kotlin
 import kotlinx.coroutines.reactor.awaitSingle
@@ -292,7 +292,7 @@ class ProductCompatibilityTest @Autowired constructor(
     @Test
     fun javaWriteCanBeReadByKotlin() = runTest {
         val saved = javaProducts.save(
-            JavaProduct("Sổ tay", 7)
+            JavaProduct("Notebook", 7)
         ).awaitSingle()
 
         val id = requireNotNull(saved.id)
@@ -306,7 +306,7 @@ class ProductCompatibilityTest @Autowired constructor(
     @Test
     fun kotlinWriteCanBeReadAndUpdatedByJava() = runTest {
         val saved = kotlinProducts.save(
-            KotlinProduct(displayName = "Bút chì", stock = 5)
+            KotlinProduct(displayName = "Pencil", stock = 5)
         ).awaitSingle()
 
         val id = requireNotNull(saved.id)
@@ -329,7 +329,7 @@ class ProductCompatibilityTest @Autowired constructor(
     @Test
     fun staleKotlinVersionCannotOverwriteJavaUpdate() = runTest {
         val initial = javaProducts.save(
-            JavaProduct("Hộp bút", 10)
+            JavaProduct("Pencil case", 10)
         ).awaitSingle()
 
         val id = requireNotNull(initial.id)
@@ -350,41 +350,41 @@ class ProductCompatibilityTest @Autowired constructor(
 }
 ~~~
 
-Fixture xóa dữ liệu chỉ dành cho database test cô lập. Nếu các test chạy song song và cùng dùng một bảng, thao tác dọn chung có thể gây nhiễu; cần tách database/schema hoặc điều phối thực thi phù hợp.
+The cleanup fixture is only for an isolated test database. If tests run in parallel against the same table, shared cleanup can cause interference; separate databases/schemas or coordinate execution appropriately.
 
-Không mặc định test slice sẽ tự rollback mọi reactive transaction. Cách tạo và dọn dữ liệu phải phù hợp với hạ tầng transaction thực tế của test.
+Do not assume a test slice automatically rolls back every reactive transaction. Data creation and cleanup must match the test's actual transaction infrastructure.
 
-### 6.2. Các kiểm chứng trong ví dụ có ý nghĩa gì?
+### 6.2. What Do the Verifications in the Example Mean?
 
-Test thứ nhất kiểm tra Java ghi, Kotlin materialize và dữ liệu lưu có cùng snapshot.
+The first test verifies that Java writes, Kotlin materialization, and stored data share the exact same snapshot.
 
-Test thứ hai kiểm tra chiều ngược lại, rồi tiếp tục cập nhật bằng Java và đọc lại bằng Kotlin. Nó không chỉ chứng minh hai model đọc được dữ liệu ban đầu.
+The second test verifies the reverse direction, then updates via Java and re-reads via Kotlin. It proves more than just that both models can read initial data.
 
-Test thứ ba kiểm tra version không bị mất khi đi qua model Kotlin và `copy()`. Một cập nhật bằng version cũ không được ghi đè thay đổi đã thành công ở phía Java theo hợp đồng optimistic locking của ví dụ.
+The third test verifies that `version` is not lost when passing through the Kotlin model and `copy()`. An update with a stale version must not overwrite the Java-side update under the example's optimistic locking contract.
 
-Không cần hard-code version đầu tiên phải bằng một giá trị chung cho mọi store. Điều quan trọng là version được cấp, được đọc đúng và thực sự tham gia kiểm soát cập nhật.
+There is no need to hard-code the initial version to a universal constant across all stores. What matters is that the version is assigned, read accurately, and actually participates in update control.
 
-## 7. Query, sort và count cũng cần được so sánh
+## 7. Queries, Sorting, and Counts Must Also Be Compared
 
-Đọc đúng một entity theo ID chưa bao phủ query derivation và mapping property.
+Reading a single entity by ID does not cover query derivation and property mapping.
 
-Với hai repository trên, có thể thêm một tình huống vào fixture test:
+With the two repositories above, a scenario can be added to the test fixture:
 
 ~~~kotlin
-javaProducts.save(JavaProduct("Nhóm A", 2)).awaitSingle()
+javaProducts.save(JavaProduct("Group A", 2)).awaitSingle()
 kotlinProducts.save(
-    KotlinProduct(displayName = "Nhóm A", stock = 1)
+    KotlinProduct(displayName = "Group A", stock = 1)
 ).awaitSingle()
 
 val sort = Sort.by(Sort.Direction.ASC, "stock")
     .and(Sort.by(Sort.Direction.ASC, "id"))
 
-val javaResult = javaProducts.findByDisplayName("Nhóm A", sort)
+val javaResult = javaProducts.findByDisplayName("Group A", sort)
     .map { it.snapshot() }
     .collectList()
     .awaitSingle()
 
-val kotlinResult = kotlinProducts.findByDisplayName("Nhóm A", sort)
+val kotlinResult = kotlinProducts.findByDisplayName("Group A", sort)
     .map { it.snapshot() }
     .collectList()
     .awaitSingle()
@@ -392,280 +392,280 @@ val kotlinResult = kotlinProducts.findByDisplayName("Nhóm A", sort)
 assertEquals(javaResult, kotlinResult)
 assertEquals(listOf(1, 2), kotlinResult.map { it.stock })
 assertEquals(
-    javaProducts.countByDisplayName("Nhóm A").awaitSingle(),
-    kotlinProducts.countByDisplayName("Nhóm A").awaitSingle()
+    javaProducts.countByDisplayName("Group A").awaitSingle(),
+    kotlinProducts.countByDisplayName("Group A").awaitSingle()
 )
 ~~~
 
-Đoạn này dùng thêm import `org.springframework.data.domain.Sort` và đặt trong ngữ cảnh test có các helper phía trước.
+This snippet also imports `org.springframework.data.domain.Sort` and sits inside the test context with the earlier helpers.
 
-Khóa `id` giúp phân biệt thứ tự khi stock bằng nhau. Cần kiểm chứng kết quả theo hợp đồng sort của backend, không dựa vào thứ tự insert ngẫu nhiên.
+The `id` tiebreaker distinguishes order when `stock` values are equal. Verify results against the backend's sort contract rather than relying on incidental insertion order.
 
-Nếu ứng dụng có derived query dùng nested property, projection, Query by Example hoặc phân trang, hãy chọn các đường thực sự được sử dụng để đưa vào ma trận tương thích. Không cần kiểm thử mọi tên method có thể tưởng tượng.
+If the application has derived queries using nested properties, projections, Query by Example, or pagination, select the paths actually used and include them in the compatibility matrix. There is no need to test every imaginable method name.
 
-### 7.1. Projection không phải entity đầy đủ
+### 7.1. Projections Are Not Full Entities
 
-Java projection và Kotlin DTO có thể có tên property, nullability hoặc constructor khác nhau. Kiểm thử cần xác nhận query cung cấp đủ dữ liệu cho kiểu kết quả đó.
+Java projections and Kotlin DTOs may differ in property names, nullability, or constructors. Tests must confirm the query supplies sufficient data for that result type.
 
-Không dùng default của Kotlin để che một projection thiếu field rồi xem object đó như toàn bộ state có thể lưu lại. Với API ghi thay thế, cách hiểu sai này có thể làm mất dữ liệu chưa được đọc.
+Do not use Kotlin defaults to mask a projection missing fields and then treat that object as complete state for saving back. With replacement write APIs, that misunderstanding can wipe unread data.
 
-## 8. Nullability và field thiếu là các trục kiểm thử riêng
+## 8. Nullability and Missing Fields Are Separate Testing Axes
 
-Java `String` không có annotation nullability được Kotlin nhìn nhận theo hợp đồng interop khác với một property Kotlin khai báo `String` rõ ràng.
+A Java `String` without nullability annotations is seen by Kotlin under a different interop contract than an explicitly declared Kotlin `String` property.
 
-Kiểm thử cần xét cả metadata nullability của dự án và dữ liệu thực tế:
+Testing must consider both the project's nullability metadata and actual data:
 
-| Trường hợp | Rủi ro cần phát hiện |
+| Case | Risk to Detect |
 | --- | --- |
-| Java field có thể null, Kotlin property không nullable | Java đọc được nhưng Kotlin creator không tạo được object hợp lệ |
-| Java primitive có giá trị khởi tạo 0 | Dữ liệu chưa được gán có thể trông giống một giá trị nghiệp vụ thật |
-| Kotlin property có default | Dữ liệu thiếu có thể bị fallback che đi |
-| Kotlin nullable property có default khác null | Không nên mặc định null nguồn luôn được giữ nguyên qua mọi mapper |
-| Query không chọn một column | Khác biệt giữa dữ liệu không được lấy và dữ liệu thực sự null |
-| Dữ liệu cũ thiếu field mới | Hai phiên bản model có thể diễn giải khác nhau |
+| Nullable Java field, non-nullable Kotlin property | Java can read it, but the Kotlin creator cannot construct a valid object |
+| Java primitive with default 0 initialization | Unassigned data may look like a real business value |
+| Kotlin property with default | Missing data may be masked by a fallback |
+| Nullable Kotlin property with non-null default | Do not assume source nulls are preserved unchanged across every mapper |
+| Query omits a column | Difference between unretrieved data and genuinely null data |
+| Legacy data missing new field | Two model versions may interpret it differently |
 
-Với Kotlin, nullable nói về miền giá trị; default argument nói về việc có thể bỏ đối số khi tạo object. Hai khái niệm không thay nhau.
+In Kotlin, nullable describes the value domain; default arguments govern whether an argument can be omitted during instantiation. These two concepts do not replace each other.
 
-### 8.1. Không trộn lỗi database với lỗi materialization
+### 8.1. Do Not Confuse Database Errors with Materialization Errors
 
-Trong schema ví dụ, `display_name` và `stock` là `NOT NULL`. Một thao tác ghi null có thể bị database từ chối trước khi có cơ hội đọc vào Kotlin model.
+In the example schema, `display_name` and `stock` are `NOT NULL`. Writing null may be rejected by the database before there is any chance to read it into the Kotlin model.
 
-Muốn đánh giá hành vi mapper với nguồn null hoặc thiếu field, cần một fixture/query/schema test thực sự tạo ra trường hợp đó theo mục tiêu kiểm thử. Không tuyên bố đã kiểm tra constructor null chỉ vì database chặn null ở bước insert.
+To evaluate mapper behavior with null or missing fields, use a test fixture/query/schema that actually produces that case per the test goal. Do not claim you tested constructor null handling merely because the database blocked null on insert.
 
-Ngược lại, việc constructor từ chối dữ liệu null không tự chứng minh database đã có ràng buộc tương ứng.
+Conversely, a constructor rejecting null data does not prove the database has a matching constraint.
 
-### 8.2. Annotation và compiler mode có tác động tại điểm gọi
+### 8.2. Annotations and Compiler Modes Affect Call Sites
 
-Nullability của API Java còn phụ thuộc bộ annotation và chế độ kiểm tra mà dự án đang sử dụng. Cần giữ chúng trong cấu hình kiểm thử tương thích và đánh giá lại khi nâng cấp toolchain.
+Java API nullability also depends on the annotation set and compiler checking mode used by the project. Keep them in compatibility test configurations and re-evaluate when upgrading the toolchain.
 
-Không dùng `!!` ở mọi điểm gọi chỉ để làm code biên dịch; nó có thể chuyển một hợp đồng chưa rõ thành lỗi runtime. Trong test, `requireNotNull` hoặc assertion nên thể hiện rõ field nào bắt buộc phải có sau khi lưu.
+Do not add `!!` at every call site just to make code compile; it can turn an unclear contract into a runtime failure. In tests, `requireNotNull` or assertions should explicitly express which fields are required after saving.
 
-## 9. Constructor, accessor và vị trí annotation
+## 9. Constructors, Accessors, and Annotation Placement
 
-Hai entity có thể có cùng tên property nhưng khác đường materialize:
+Two entities can share identical property names yet have different materialization paths:
 
-- Java bean có thể được tạo bằng constructor không đối số rồi population field hoặc setter.
-- Kotlin data class thường dùng primary constructor trong mapper hỗ trợ Kotlin.
-- Một creator được chỉ định hoặc một custom converter có thể thay đổi đường đi này.
-- JPA provider có cơ chế riêng, không đồng nhất với relational/document object mapping của Commons.
+- A Java bean may be instantiated via a no-argument constructor followed by field population or setters.
+- A Kotlin data class typically uses its primary constructor in Kotlin-aware mappers.
+- A designated creator or custom converter can alter this path.
+- JPA providers have their own mechanisms, distinct from Commons' relational/document object mapping.
 
-Các trường hợp cần có dữ liệu test phù hợp:
+Test cases should provide appropriate data for:
 
-1. Creator nhận được đầy đủ field bắt buộc.
-2. Tên property và tên column/document field được ánh xạ giống nhau.
-3. Annotation được đặt ở target mà mapper nhận diện.
-4. Getter/setter Java không làm thay đổi ý nghĩa dữ liệu ngoài dự kiến.
-5. Default hoặc initializer không che việc mapper bỏ sót một field.
+1. Creator receiving all required fields.
+2. Property names and column/document field names mapping identically.
+3. Annotations placed on targets recognized by the mapper.
+4. Java getters/setters not altering data semantics unexpectedly.
+5. Defaults or initializers not hiding a field skipped by the mapper.
 
-### 9.1. Boolean accessor và tên property
+### 9.1. Boolean Accessors and Property Names
 
-Một field Java có accessor dạng `isActive`, một Kotlin property tên `active` và một Kotlin property tên `isActive` không nên được xem là ba cách đặt tên luôn tương đương với mọi cơ chế introspection.
+A Java field with an `isActive` accessor, a Kotlin property named `active`, and a Kotlin property named `isActive` should not be assumed always equivalent across every introspection mechanism.
 
-Nếu model sử dụng các dạng này, hãy kiểm chứng mapping và derived query bằng tên property thực tế. Khi cần, dùng mapping tường minh thay vì suy từ cách gọi getter trên JVM.
+If models use these forms, verify mapping and derived queries using actual property names. When needed, use explicit mapping rather than inferring from JVM getter conventions.
 
-### 9.2. Không thêm no-arg chỉ để mọi test hết lỗi
+### 9.2. Do Not Add a No-Arg Constructor Just to Silence Test Errors
 
-Một lỗi constructor có thể đến từ dữ liệu thiếu, creator sai hoặc metadata không phù hợp. Thêm constructor rỗng có thể làm thay đổi đường mapping và che nguyên nhân bằng giá trị khởi tạo của field.
+A constructor error may stem from missing data, a wrong creator, or mismatched metadata. Adding an empty constructor can alter the mapping path and mask the root cause with field initializers.
 
-Nếu stack yêu cầu no-arg hoặc khả năng proxy, hãy đáp ứng đúng yêu cầu đó. Nếu mapper hỗ trợ constructor binding, hãy kiểm chứng constructor dự định dùng thay vì loại bỏ mọi invariant.
+If the stack requires a no-arg constructor or proxyability, satisfy that specific requirement properly. If the mapper supports constructor binding, verify the intended constructor instead of stripping away all invariants.
 
-## 10. ID và version phải có cùng ngữ nghĩa
+## 10. ID and Version Must Share the Same Semantics
 
-Các khác biệt nhỏ ở kiểu dữ liệu có thể ảnh hưởng nhận diện entity mới:
+Small data-type differences can affect new-entity detection:
 
-| Java | Kotlin | Điều cần kiểm tra |
+| Java | Kotlin | What to Check |
 | --- | --- | --- |
-| `Long id` nullable | `Long? = null` | Có biểu diễn cùng trạng thái chưa cấp ID không? |
-| `long id` mặc định 0 | `Long = 0` | Module có diễn giải 0 khác null không? |
-| `Long version` nullable | `Long? = null` | Version có tham gia đúng chiến lược is-new và optimistic locking không? |
-| ID được ứng dụng gán | ID được sinh trong constructor default | Có vô tình sinh ID mới khi đọc dữ liệu thiếu không? |
+| Nullable `Long id` | `Long? = null` | Do both represent the same unassigned-ID state? |
+| Primitive `long id` defaulting to 0 | `Long = 0` | Does the module interpret 0 differently from null? |
+| Nullable `Long version` | `Long? = null` | Does version participate properly in is-new strategy and optimistic locking? |
+| Application-assigned ID | ID generated in constructor default | Does reading missing data accidentally generate a new ID? |
 
-Không áp dụng một quy tắc is-new tự suy cho mọi module. Nếu dùng `Persistable` hoặc chiến lược tùy biến, cần kiểm thử chính chiến lược đó ở cả hai model.
+Do not apply a guessed is-new rule across every module. If using `Persistable` or a custom strategy, test that exact strategy on both models.
 
-### 10.1. Dùng kết quả save của model bất biến
+### 10.1. Use the Save Result for Immutable Models
 
-Với Kotlin data class có `val`, kết quả `save` có thể là instance mang ID hoặc version mới. Không chỉ kiểm tra object đầu vào rồi kết luận persistence không hoạt động.
+With a Kotlin data class using `val`, the `save` result may be a new instance carrying the generated ID or version. Do not inspect only the input object and conclude persistence failed.
 
-Luồng nên được kiểm chứng là:
+The flow to verify is:
 
 ~~~text
-Object trước save
-    → kết quả save
-    → dữ liệu store
-    → object đọc lại bằng ngôn ngữ còn lại
+Object before save
+    → save result
+    → store data
+    → object re-read in the other language
 ~~~
 
-Test phải so các mốc đúng ý nghĩa. Một property không đổi trên object đầu vào chưa tự là lỗi nếu hợp đồng module trả instance kết quả đã được cập nhật.
+Tests must compare meaningful checkpoints. An unchanged property on the input object is not automatically an error if the module contract returns an updated result instance.
 
-### 10.2. copy không tự làm entity thành mới
+### 10.2. copy Does Not Automatically Make an Entity New
 
-`copy()` thường giữ ID và version từ instance nguồn nếu không truyền giá trị khác. Nó không tự đặt lại vòng đời persistence.
+`copy()` normally preserves ID and version from the source instance unless different values are passed. It does not automatically reset the persistence lifecycle.
 
-Ngược lại, đặt ID/version về null để tạo bản ghi khác là một quyết định nghiệp vụ, không phải kỹ thuật sửa mọi lỗi lưu data class.
+Conversely, resetting ID/version to null to create another record is a business decision, not a fix-all trick for data class save errors.
 
-## 11. So sánh dữ liệu có chủ đích
+## 11. Intentional Data Comparison
 
-Các field khác stock hoặc String cũng cần quy tắc so sánh phù hợp:
+Fields beyond `stock` or `String` also require appropriate comparison rules:
 
-| Nhóm dữ liệu | Ví dụ cần kiểm chứng |
+| Data Group | Examples to Verify |
 | --- | --- |
-| Thời gian | Cùng ý nghĩa thời điểm, zone và độ chính xác được store bảo toàn |
-| Số thập phân | Giá trị, scale và quy tắc làm tròn theo nghiệp vụ |
-| Enum | Lưu tên hay mã riêng; không phụ thuộc nhầm ordinal |
-| Collection | Thứ tự có ý nghĩa không, null khác rỗng không, phần tử có bị mất không |
-| Embedded/value object | Creator, tên field và converter có tương thích không |
-| ID đặc thù | UUID, document ID hoặc kiểu wrapper có cùng representation không |
+| Temporal values | Same instant, zone, and precision preserved by the store |
+| Decimals | Value, scale, and rounding rules per business logic |
+| Enums | Stored by name or custom code; no accidental ordinal dependence |
+| Collections | Whether order matters, null vs. empty, whether elements are lost |
+| Embedded/value objects | Whether creators, field names, and converters are compatible |
+| Specialized IDs | Whether UUIDs, document IDs, or wrapper types share representations |
 
-Không chuẩn hóa mọi thứ quá rộng chỉ để assertion qua. Ví dụ, thêm sai số thời gian lớn có thể che việc mất zone hoặc dùng sai nguồn thời gian.
+Do not normalize everything too broadly just to make assertions pass. For instance, allowing a wide time tolerance can hide lost time zones or using the wrong time source.
 
-Với `BigDecimal`, equality và so sánh giá trị số có thể có ý nghĩa khác nhau khi scale khác nhau. Test nên chọn quy tắc đúng nghiệp vụ, đồng thời đối chiếu representation nếu schema yêu cầu scale cụ thể.
+With `BigDecimal`, equality and numeric value comparison can differ when scales differ. Tests should pick the business-appropriate rule while checking representation if the schema requires a specific scale.
 
-### 11.1. Equality và hashCode không phải giao thức persistence
+### 11.1. Equality and hashCode Are Not Persistence Protocols
 
-Kotlin data class sinh equality/hashCode từ các property trong primary constructor. Java entity có thể triển khai theo ID hoặc giữ behavior mặc định.
+Kotlin data classes generate `equals`/`hashCode` from primary constructor properties. Java entities may implement them by ID or retain default behavior.
 
-Nếu ID/version thay đổi sau khi lưu, một model có equality dựa trên các field đó còn có thể ảnh hưởng cách object được dùng trong hash-based collection. Cần kiểm soát cách dùng entity trong ứng dụng, không dùng tập hợp như một bằng chứng duy nhất rằng hai ngôn ngữ đã tương thích.
+If ID/version change after saving, a model whose equality relies on those fields can also affect how objects behave in hash-based collections. Control how entities are used in the application rather than treating sets as sole proof that both languages are compatible.
 
-Snapshot chung giúp test tránh phụ thuộc ngẫu nhiên vào các khác biệt này.
+A shared snapshot helps tests avoid accidental reliance on these differences.
 
-## 12. Coroutine và reactive adapter cần được kiểm chứng riêng
+## 12. Coroutine and Reactive Adapters Must Be Verified Separately
 
-Các test trước dùng `awaitSingle()` để chờ publisher trong coroutine. Điều này không thay đổi schema hoặc quy tắc constructor của entity.
+Earlier tests used `awaitSingle()` to await publishers in coroutines. This does not alter schema or entity constructor rules.
 
-Cần phân biệt:
+Distinguish between:
 
-- Publisher được tạo.
-- Publisher được subscribe khi adapter thực thi.
-- Query thành công và entity được materialize.
-- Query hoàn tất rỗng.
-- Query hoặc mapping phát sinh lỗi.
+- Publisher created.
+- Publisher subscribed when the adapter executes.
+- Query succeeds and entity is materialized.
+- Query completes empty.
+- Query or mapping raises an error.
 
-`awaitSingle()` phù hợp khi test kỳ vọng đúng một kết quả. Nếu hợp đồng cho phép không tìm thấy, cần dùng adapter phù hợp như `awaitSingleOrNull()` và kiểm tra null một cách tường minh.
+`awaitSingle()` suits tests expecting exactly one result. If the contract permits not-found, use an appropriate adapter like `awaitSingleOrNull()` and assert null explicitly.
 
-### 12.1. Không đổi mọi lỗi thành “không tìm thấy”
+### 12.1. Do Not Turn Every Error into "Not Found"
 
-Một lỗi tạo Kotlin entity vì thiếu field không phải là kết quả repository rỗng. Lỗi kết nối cũng không phải một bản ghi không tồn tại.
+A Kotlin entity instantiation error caused by a missing field is not an empty repository result. A connection failure is likewise not a nonexistent record.
 
-Tránh một catch quá rộng rồi trả null hoặc danh sách rỗng. Cách đó có thể làm test tương thích đi qua mà dữ liệu thực tế chưa bao giờ được materialize.
+Avoid overly broad catches returning null or empty lists. That can let compatibility tests pass while real data was never materialized.
 
-Cancellation cũng cần được truyền đúng theo hợp đồng coroutine, không bị nuốt như một lỗi business thông thường.
+Cancellation must also propagate properly per coroutine contracts rather than being swallowed as an ordinary business error.
 
-### 12.2. runTest không làm thời gian database trở thành thời gian ảo
+### 12.2. runTest Does Not Make Database Time Virtual
 
-`runTest` hỗ trợ kiểm thử coroutine, nhưng một driver kết nối database thật vẫn có I/O và scheduling thực tế. Virtual time của coroutine test không tự điều khiển database, `Instant.now()` hoặc mọi executor ngoài test scheduler.
+`runTest` assists coroutine testing, yet a real database driver still involves real I/O and scheduling. Coroutine test virtual time does not automatically control the database, `Instant.now()`, or arbitrary executors outside the test scheduler.
 
-Không dùng `delay` để “đợi chắc dữ liệu đã lưu” nếu đã có publisher biểu diễn completion. Hãy chờ đúng kết quả hoàn tất của thao tác và thiết kế timeout phù hợp ở ranh giới test.
+Do not use `delay` to "wait until data is surely saved" when a publisher already signals completion. Await the actual operation completion and configure appropriate timeouts at the test boundary.
 
-Với `Flow`, cần collect để quan sát cả dữ liệu lẫn lỗi mapping; chỉ gọi một method trả Flow chưa chứng minh truy vấn đã chạy.
+With `Flow`, collect it to observe both data and mapping errors; merely calling a method returning `Flow` does not prove the query ran.
 
-## 13. Transaction và auditing trong luồng hỗn hợp
+## 13. Transactions and Auditing in Mixed Flows
 
-Java hay Kotlin không tự quyết định loại transaction. Module, transaction manager và đường thực thi mới quyết định tài nguyên nào cùng tham gia.
+Java vs. Kotlin does not decide the transaction type. The module, transaction manager, and execution path decide which resources participate together.
 
-Nếu ứng dụng có cả blocking repository và reactive repository, không nên giả định một annotation transaction ở ngoài sẽ tự bao trùm mọi tài nguyên của cả hai phía.
+If an application has both blocking and reactive repositories, do not assume an outer transaction annotation automatically covers resources on both sides.
 
-Kiểm thử cần xác định:
+Tests should verify:
 
-- Transaction manager nào được dùng.
-- Các thao tác có nằm trong cùng pipeline/ngữ cảnh cần thiết không.
-- Khi một lần ghi lỗi, dữ liệu nào rollback và dữ liệu nào đã commit.
-- Có subscription hoặc coroutine tách rời làm thoát khỏi phạm vi cần kiểm soát không.
+- Which transaction manager is used.
+- Whether operations execute within the required pipeline/context.
+- When one write fails, which data rolls back and which already committed.
+- Whether a detached subscription or coroutine escapes the controlled scope.
 
-### 13.1. Auditing phải được so bằng hành vi
+### 13.1. Auditing Must Be Compared by Behavior
 
-Nếu cả hai entity có created/modified date hoặc auditor, nên dùng nguồn thời gian và actor xác định để kiểm tra:
+If both entities have created/modified dates or auditors, use deterministic time and actor sources to verify:
 
-- Java tạo, Kotlin đọc: metadata tương ứng có được giữ đúng không?
-- Kotlin sửa, Java đọc: created metadata có giữ nguyên và modified metadata có đổi đúng không?
-- Mọi field có được mapper/provider nhận diện ở đúng annotation target không?
+- Java creates, Kotlin reads: is the corresponding metadata preserved accurately?
+- Kotlin modifies, Java reads: does created metadata stay intact and modified metadata update properly?
+- Are all fields recognized by the mapper/provider on the right annotation targets?
 
-Không thay thời gian tạo bằng một default `Instant.now()` khi đọc chỉ để non-null assertion không lỗi. Giá trị như vậy có thể là thời gian materialize, không phải metadata lịch sử.
+Do not replace creation time with a read-time `Instant.now()` default just so non-null assertions do not fail. Such a value would be materialization time, not historical metadata.
 
-## 14. Ma trận dữ liệu nên phản ánh rủi ro thật
+## 14. Data Matrix Should Reflect Real Risks
 
-Một bộ fixture hữu ích có thể gồm:
+A useful fixture set may include:
 
-- Dữ liệu bình thường với đầy đủ field.
-- Chuỗi Unicode và chuỗi rỗng nếu hợp đồng cho phép.
-- Giá trị số biên nằm trong miền nghiệp vụ.
-- Field nullable thực sự null.
-- Dữ liệu cũ thiếu field mới nếu store hoặc query có thể tạo tình huống đó.
-- Nhiều bản ghi có cùng khóa sort chính.
-- Entity mới chưa có ID và entity đã có ID/version.
-- Hai bản sao cùng version để kiểm tra xung đột.
+- Normal data with all fields populated.
+- Unicode strings and empty strings if permitted by contract.
+- Boundary numeric values within the business domain.
+- Nullable fields actually set to null.
+- Legacy data missing new fields if the store or queries can produce that state.
+- Multiple records sharing the primary sort key.
+- New entities without IDs and existing entities with IDs/versions.
+- Two copies with the same version to test conflicts.
 
-Không cần tổ hợp mọi giá trị của mọi field. Chọn các trường hợp có thể làm hai đường mapping diễn giải khác nhau hoặc phá invariant quan trọng.
+You do not need every combination of every field value. Choose cases capable of causing the two mapping paths to interpret data differently or break critical invariants.
 
-### 14.1. Tách các lớp kiểm thử
+### 14.1. Separating Test Layers
 
-| Lớp kiểm thử | Chứng minh điều gì? |
+| Test Layer | What Does It Prove? |
 | --- | --- |
-| Unit test model | Constructor, validation, copy hoặc conversion thuần của ứng dụng |
-| Mapping test theo module | Dữ liệu nguồn được chuyển thành model đúng theo mapper |
-| Repository integration test | Query và ghi dữ liệu thực tế qua driver/module |
-| Compatibility test đọc/ghi chéo | Hai model hoặc hai phiên bản ứng dụng cùng giữ hợp đồng dữ liệu |
-| Migration test | Fixture của schema cũ đi qua bước chuyển đổi rồi được code mới đọc đúng |
+| Model unit tests | Constructors, validation, copy, or pure application conversions |
+| Module mapping tests | Source data converts to models accurately per mapper |
+| Repository integration tests | Actual queries and writes through driver/module |
+| Cross-read/write compatibility tests | Two models or two application versions uphold the data contract together |
+| Migration tests | Legacy schema fixtures pass through migration and are read accurately by new code |
 
-Một mock repository trả sẵn object Kotlin không chứng minh Java đã ghi đúng representation trong store. Ngược lại, test database không nhất thiết phải lặp lại mọi phép `copy()` thuần nếu chúng không tạo thêm bằng chứng cần thiết.
+A mock repository returning prebuilt Kotlin objects does not prove Java wrote the right representation into the store. Conversely, database tests need not repeat every pure `copy()` test if those add no new evidence.
 
-## 15. Khi chuyển dần từ Java sang Kotlin
+## 15. When Migrating Incrementally from Java to Kotlin
 
-Nếu hai phiên bản ứng dụng có thể hoạt động đồng thời, ma trận cần xét cả producer và consumer dữ liệu:
+If two application versions can run concurrently, the matrix must cover both data producers and consumers:
 
-| Writer | Reader | Câu hỏi |
+| Writer | Reader | Question |
 | --- | --- | --- |
-| Java cũ | Kotlin mới | Code mới có đọc được dữ liệu đã tồn tại không? |
-| Kotlin mới | Java cũ | Field/representation mới có làm code cũ lỗi hoặc hiểu sai không? |
-| Java cũ | Java cũ | Các ràng buộc schema mới có phá đường ghi còn hoạt động không? |
-| Kotlin mới | Kotlin mới | Model mới có làm việc đúng trong schema đích không? |
+| Old Java | New Kotlin | Can new code read existing data? |
+| New Kotlin | Old Java | Do new fields/representations cause old code to fail or misinterpret? |
+| Old Java | Old Java | Do new schema constraints break still-active write paths? |
+| New Kotlin | New Kotlin | Does the new model work properly in the target schema? |
 
-Với document hoặc thao tác ghi thay thế, cần kiểm tra writer cũ có làm mất field mới mà nó không biết hay không. Không chỉ kiểm tra khả năng reader bỏ qua field lạ.
+With documents or replacement writes, check whether the old writer drops new fields it does not know about. Do not check only whether readers ignore unknown fields.
 
-Việc đổi nullability, tên field, enum representation, ID hoặc default cần được xem là thay đổi hợp đồng dữ liệu. Chỉ đổi phần mở rộng file từ Java sang Kotlin không làm các thay đổi đó an toàn tự động.
+Changing nullability, field names, enum representations, IDs, or defaults must be treated as data contract changes. Merely changing the file extension from Java to Kotlin does not make those changes automatically safe.
 
-Khi nâng cấp Kotlin, compiler plugin, Spring Data hoặc provider, dùng lại các fixture đọc/ghi chéo quan trọng để phát hiện thay đổi ở constructor binding, annotation và conversion.
+When upgrading Kotlin, compiler plugins, Spring Data, or providers, rerun key cross-read/write fixtures to catch changes in constructor binding, annotations, and conversions.
 
-## 16. Chẩn đoán các lỗi thường gặp
+## 16. Diagnosing Common Errors
 
-| Biểu hiện | Khả năng cần xem xét | Hướng kiểm chứng |
+| Symptom | Possibilities to Examine | How to Verify |
 | --- | --- | --- |
-| Java đọc được nhưng Kotlin lỗi khởi tạo | Field nguồn null/thiếu so với tham số bắt buộc | Xem dữ liệu nguồn và creator được chọn |
-| Kotlin đọc được nhưng dữ liệu hiển thị thành default | Query thiếu field hoặc defaulting che dữ liệu cũ | Đối chiếu row/document thực tế |
-| Hai query cùng tên trả khác tập dữ liệu | Property mapping, predicate hoặc converter khác nhau | So query shape và fixture chung |
-| ID/version không xuất hiện trên object đầu vào Kotlin | Model bất biến, kết quả save là instance cần dùng | Kiểm tra kết quả save và dữ liệu đọc lại |
-| Cập nhật ghi đè thay đổi từ phía còn lại | Version không được map hoặc không đi qua đường kiểm soát đồng thời | Dùng hai bản sao cùng version để tái hiện |
-| Equals khác dù field giống nhau | Hai entity có equality khác hoặc khác class | So snapshot hợp đồng thay vì entity trực tiếp |
-| Test coroutine trả null khi dữ liệu hỏng | Lỗi mapping bị catch và đổi thành không tìm thấy | Giữ lỗi đúng loại, kiểm tra đường completion/error |
-| Test chạy riêng đúng, chạy chung sai | Fixture hoặc database test dùng chung, dọn dữ liệu chồng chéo | Cô lập state và ranh giới thực thi |
-| Chỉ khác sau khi đổi persistence stack | Provider, driver hoặc transaction khác nhau | Giữ cố định stack rồi đánh giá từng trục |
+| Java reads fine but Kotlin fails instantiation | Source field is null/missing relative to required parameter | Inspect source data and selected creator |
+| Kotlin reads fine but data shows default values | Query omits fields or defaulting masks legacy data | Cross-check actual row/document |
+| Two same-named queries return different datasets | Property mapping, predicates, or converters differ | Compare query shapes and shared fixtures |
+| ID/version absent on Kotlin input object | Immutable model; save result is the instance to use | Check save result and re-read data |
+| Update overwrites changes from the other side | Version not mapped or bypassed concurrency control | Reproduce using two copies with the same version |
+| Equals differs despite identical fields | Entities have different equality rules or different classes | Compare contract snapshots instead of entities directly |
+| Coroutine test returns null on corrupt data | Mapping error caught and converted to not-found | Preserve exact error types; verify completion/error path |
+| Tests pass alone, fail together | Shared fixtures or test database with overlapping cleanup | Isolate state and execution boundaries |
+| Differs only after changing persistence stack | Different provider, driver, or transaction handling | Hold stack constant and evaluate one axis at a time |
 
-Đừng sửa tất cả lỗi bằng constructor rỗng, nullable trên mọi field hoặc default tùy ý. Mỗi thay đổi như vậy đều có thể làm yếu hợp đồng mà test cần bảo vệ.
+Do not fix every failure with empty constructors, making every field nullable, or arbitrary defaults. Each such change can weaken the contracts tests are meant to protect.
 
-## 17. Điều kiện chấp nhận tương thích
+## 17. Compatibility Acceptance Criteria
 
-Một bộ bằng chứng đủ dùng cho phạm vi đã chọn nên thể hiện:
+A sufficient body of evidence for the chosen scope should demonstrate:
 
-1. Hai chiều đọc/ghi giữ đúng dữ liệu nghiệp vụ và representation quan trọng.
-2. ID, version và nhận diện entity mới có cùng ý nghĩa.
-3. Null, missing và default được xử lý theo hợp đồng đã công bố.
-4. Query, sort, count và projection đang dùng có kết quả đúng.
-5. Lỗi mapping không bị nhầm với không tìm thấy hoặc completion thành công.
-6. Transaction/auditing được kiểm chứng tại đúng module và đường thực thi.
-7. Dữ liệu của phiên bản cũ và mới tương thích trong giai đoạn cùng hoạt động nếu có yêu cầu đó.
+1. Bidirectional reads/writes preserve business data and key representations.
+2. IDs, versions, and new-entity detection share identical semantics.
+3. Nulls, missing values, and defaults are handled per published contracts.
+4. Queries, sorts, counts, and projections in use produce accurate results.
+5. Mapping errors are not confused with not-found or successful completion.
+6. Transactions/auditing are verified on the exact module and execution path.
+7. Old and new version data remain compatible during coexistence if required.
 
-Không nên dùng một con số “tất cả test xanh” mà thiếu phạm vi để tuyên bố tương thích với mọi store. Kết luận cần gắn với schema, module, cấu hình và những đường đọc/ghi đã thực sự được kiểm chứng.
+Do not cite "all tests green" without scope to claim compatibility across all stores. Conclusions must be tied to the schema, module, configuration, and read/write paths actually verified.
 
-Các đoạn code và ma trận trong bài là tài liệu minh họa cho việc thiết kế kiểm thử. Chúng không xác nhận một môi trường cụ thể đã chạy thành công hoặc đã hoàn tất migration.
+Code snippets and matrices in this lesson are illustrative materials for test design. They do not confirm that a specific environment succeeded or completed a migration.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-1. Vì sao không nên so trực tiếp một Java entity với một Kotlin data class để kết luận tương thích persistence?
-2. Một test Java lưu rồi Java đọc lại bỏ sót bằng chứng nào khi ứng dụng còn có Kotlin model?
-3. Tại sao cần so thêm row/document thực tế bên cạnh hai object đã materialize?
-4. Khi nào một default trong Kotlin làm dữ liệu cũ trông hợp lệ nhưng che sự khác biệt schema?
-5. Vì sao phải sử dụng và kiểm tra kết quả save của entity bất biến?
-6. Test optimistic locking đọc/ghi chéo phát hiện được lỗi nào mà một test findById đơn giản không phát hiện?
-7. Vì sao runTest hoặc suspend không làm một lỗi constructor trở thành kết quả không tìm thấy?
-8. Khi chuyển Java sang Kotlin cùng lúc với chuyển JPA sang R2DBC, cần tách những trục kiểm chứng nào để tìm đúng nguyên nhân khác biệt?
+1. Why should a Java entity not be compared directly against a Kotlin data class to conclude persistence compatibility?
+2. What evidence does a Java-save-then-Java-read test miss when the application also has Kotlin models?
+3. Why compare raw store rows/documents alongside both materialized objects?
+4. When does a Kotlin default make legacy data look valid while masking schema differences?
+5. Why must the save result of an immutable entity be used and checked?
+6. Which bug does a cross-read/write optimistic locking test catch that a simple `findById` test misses?
+7. Why do `runTest` or `suspend` not turn a constructor error into a not-found result?
+8. When migrating Java to Kotlin alongside JPA to R2DBC, which verification axes must be separated to pinpoint the real cause of differences?
 
-Tương thích Java–Kotlin trong Spring Data cần được chứng minh tại ranh giới dữ liệu và hành vi repository. Một snapshot nghiệp vụ rõ ràng, fixture đúng schema và các phép đọc/ghi chéo giúp phân biệt khác biệt ngôn ngữ với khác biệt mapping, transaction và khả năng của từng store.
+Java–Kotlin compatibility in Spring Data must be proven at data boundaries and repository behavior. A clear business snapshot, schema-accurate fixtures, and cross-read/write checks separate language differences from differences in mapping, transactions, and individual store capabilities.

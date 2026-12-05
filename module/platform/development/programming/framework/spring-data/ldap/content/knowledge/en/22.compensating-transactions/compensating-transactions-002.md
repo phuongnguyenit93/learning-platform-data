@@ -1,30 +1,30 @@
-# Phân biệt giao dịch bù trừ với giao dịch ACID ở cơ sở dữ liệu quan hệ
+# Distinguishing Compensating Transactions from ACID Transactions in Relational Databases
 
-## 1. Vấn đề: nhiều thao tác LDAP cùng phục vụ một nghiệp vụ
+## 1. The Problem: Multiple LDAP Operations Serving One Business Workflow
 
-Trong **Spring Data LDAP**, một repository hoặc `LdapTemplate` có thể đọc, tạo, sửa và xóa các entry trong directory, chẳng hạn nhân viên, nhóm và quyền truy cập. Dữ liệu được nhận diện bằng **DN** (*distinguished name*), tổ chức thành cây và phải tuân theo schema, `objectClass` cùng quyền truy cập của LDAP server.
+In **Spring Data LDAP**, a repository or `LdapTemplate` can read, create, update, and delete entries in a directory—such as employees, groups, and access permissions. Data is identified by a **DN** (*distinguished name*), organized into a tree, and must conform to the schema, `objectClass`, and access permissions of the LDAP server.
 
-Giả sử hệ thống cần cấp quyền truy cập cho nhân viên mới:
+Suppose the system needs to grant access to a new employee:
 
-1. Tạo entry `uid=linh,ou=people,dc=example,dc=org`.
-2. Thêm DN đó vào thuộc tính nhiều giá trị `member` của nhóm `cn=developers,ou=groups,dc=example,dc=org`.
-3. Ghi nhận nhân viên đã được cấp quyền trong một bảng nghiệp vụ của cơ sở dữ liệu quan hệ.
+1. Create the entry `uid=linh,ou=people,dc=example,dc=org`.
+2. Add that DN to the multi-valued `member` attribute of the group `cn=developers,ou=groups,dc=example,dc=org`.
+3. Record that the employee has been granted access in a business table in a relational database.
 
-Nếu bước 1 và 2 thành công nhưng bước 3 thất bại, thư mục LDAP có thể giữ lại người dùng và tư cách thành viên không mong muốn. Trong SQL, ta quen với `BEGIN → các câu lệnh → COMMIT/ROLLBACK`. Với LDAP, **không được mặc định xem nhiều request thêm/sửa/xóa entry như một transaction ACID thống nhất**.
+If steps 1 and 2 succeed but step 3 fails, the LDAP directory may retain an unwanted user and group membership. In SQL, we are used to `BEGIN -> statements -> COMMIT/ROLLBACK`. With LDAP, **you must not assume multiple add/modify/delete entry requests form a single unified ACID transaction**.
 
-Ở đây xuất hiện mô hình **giao dịch bù trừ** (*compensating transaction*): khi công việc đã được thực hiện một phần, hệ thống chạy **các thao tác mới nhằm đảo ngược tác động nghiệp vụ** của các bước đã hoàn thành. Bù trừ là cơ chế khôi phục có điều kiện, không phải phép quay ngược thời gian hay bảo đảm rollback nguyên tử.
+This is where the **compensating transaction** pattern comes in: when work has been partially executed, the system runs **new operations designed to reverse the business effect** of the completed steps. Compensation is a conditional recovery mechanism, not a time machine or a guarantee of atomic rollback.
 
-Sau bài học, bạn sẽ phân biệt được:
+After this lesson, you will be able to distinguish:
 
-- Các bảo đảm **Atomicity, Consistency, Isolation, Durability (ACID)** của transaction cơ sở dữ liệu quan hệ.
-- Tính nguyên tử của **một thao tác LDAP** và giới hạn khi ghép **nhiều thao tác LDAP**.
-- Bù trừ ở tầng Spring LDAP, Spring Data LDAP và workflow ứng dụng.
-- Vai trò thật sự của `@Transactional`, transaction manager, retry và kiểm thử lỗi.
-- Các giới hạn của việc hoàn tác entry, DN, `objectClass`, membership và dữ liệu đồng thời.
+- The **Atomicity, Consistency, Isolation, Durability (ACID)** guarantees of relational database transactions.
+- The atomicity of a **single LDAP operation** versus the limitations when combining **multiple LDAP operations**.
+- Compensation at the Spring LDAP, Spring Data LDAP, and application workflow layers.
+- The true role of `@Transactional`, transaction managers, retries, and failure testing.
+- The limitations of undoing entries, DNs, `objectClass`, memberships, and concurrent data changes.
 
-## 2. Nhắc lại ACID trong cơ sở dữ liệu quan hệ
+## 2. Reviewing ACID in Relational Databases
 
-Transaction SQL gói nhiều câu lệnh vào một đơn vị công việc. Ví dụ:
+A SQL transaction groups multiple statements into a single unit of work. For example:
 
 ```sql
 BEGIN;
@@ -36,29 +36,29 @@ INSERT INTO group_members(group_id, employee_id)
 VALUES (7, 101);
 
 COMMIT;
--- Nếu gặp lỗi trước COMMIT, ứng dụng có thể ROLLBACK.
+-- If an error occurs before COMMIT, the application can ROLLBACK.
 ```
 
-Các bảo đảm ACID được hiểu như sau:
+The ACID guarantees are understood as follows:
 
-| Thuộc tính | Ý nghĩa trong hệ quản trị cơ sở dữ liệu quan hệ | Điều không nên suy diễn |
+| Property | Meaning in a Relational DBMS | What Should Not Be Inferred |
 | --- | --- | --- |
-| **Atomicity** (nguyên tử) | Transaction cam kết tất cả thay đổi của nó hoặc không cam kết thay đổi nào khi rollback thành công. | Không có nghĩa mọi tác động ngoài DB như email, LDAP, HTTP cũng bị rollback. |
-| **Consistency** (nhất quán) | Transaction phải đưa DB từ trạng thái thỏa những ràng buộc được áp dụng sang trạng thái hợp lệ tiếp theo. | DB không tự hiểu mọi quy tắc nghiệp vụ nếu chúng chưa được thiết kế/thực thi. |
-| **Isolation** (cô lập) | Các transaction đồng thời có mức tách biệt theo isolation level đã chọn. | Không phải mọi mức cô lập đều cho kết quả tương đương `SERIALIZABLE`. |
-| **Durability** (bền vững) | Thay đổi đã commit được lưu giữ theo các bảo đảm về lưu trữ/phục hồi của hệ DB. | Không bảo đảm dịch vụ bên ngoài đã thực hiện một lệnh liên quan. |
+| **Atomicity** | The transaction commits all of its changes or none of them when rollback succeeds. | It does not mean external effects outside the DB—such as emails, LDAP, or HTTP—are also rolled back. |
+| **Consistency** | A transaction moves the DB from a state satisfying enforced constraints to the next valid state. | The DB does not automatically understand business rules unless they are designed and enforced there. |
+| **Isolation** | Concurrent transactions are separated according to the chosen isolation level. | Not every isolation level gives results equivalent to `SERIALIZABLE`. |
+| **Durability** | Committed changes are persisted according to the DB system's storage and recovery guarantees. | It does not guarantee that an external service executed a related command. |
 
-Trên một database với transaction manager phù hợp, khi câu lệnh thứ hai gặp lỗi trước commit, rollback có thể đưa cả hai thay đổi chưa commit trở về trạng thái trước transaction. Cơ sở dữ liệu quản lý log, cơ chế đồng thời và phục hồi cho việc này; lập trình viên thường không phải viết một câu `DELETE` đối nghịch cho từng `INSERT`.
+On a single database with an appropriate transaction manager, if the second statement fails before commit, a rollback can revert both uncommitted changes back to the pre-transaction state. The database manages the logs, concurrency control, and recovery for this; developers usually do not have to write a counter-`DELETE` statement for every `INSERT`.
 
-**Điều kiện quan trọng:** bảo đảm đó chỉ áp dụng cho những tài nguyên thực sự tham gia cùng transaction. Chỉ vì một phương thức Java được gắn `@Transactional` không có nghĩa một LDAP server, một SQL database và một HTTP API sẽ cùng rollback.
+**Important condition:** those guarantees only apply to resources actually participating in the same transaction. Simply annotating a Java method with `@Transactional` does not mean an LDAP server, a SQL database, and an HTTP API will roll back together.
 
-## 3. LDAP có những mức nguyên tử nào?
+## 3. What Levels of Atomicity Does LDAP Have?
 
-LDAP là giao thức để truy cập dịch vụ thư mục. Nó có các request như `Add`, `Modify`, `Delete`, `Modify DN` và `Search`. Đừng đánh đồng một LDAP request với chuỗi nhiều request.
+LDAP is a protocol for accessing directory services. It has requests such as `Add`, `Modify`, `Delete`, `Modify DN`, and `Search`. Do not equate a single LDAP request with a sequence of multiple requests.
 
-### 3.1. Một LDAP Modify có thể là thao tác nguyên tử
+### 3.1. A Single LDAP Modify Can Be an Atomic Operation
 
-Theo LDAPv3 (RFC 4511), **danh sách các sửa đổi trong một `ModifyRequest` được thực hiện như một thao tác nguyên tử và theo thứ tự**. Ví dụ, cập nhật `mail` và `telephoneNumber` của **cùng một entry** trong một `ModifyRequest`:
+According to LDAPv3 (RFC 4511), **the list of modifications in a single `ModifyRequest` is performed as an atomic operation and in order**. For example, updating `mail` and `telephoneNumber` of **the same entry** in one `ModifyRequest`:
 
 ```java
 import javax.naming.directory.BasicAttribute;
@@ -85,102 +85,102 @@ void updateContact(LdapTemplate ldapTemplate) {
 }
 ```
 
-Giả định `ContextSource` đã đặt base DN `dc=example,dc=org`, hai thay đổi cùng nhắm đến entry `uid=linh,ou=people,dc=example,dc=org`. Nếu server tuân theo LDAPv3 và trả lỗi do một thay đổi vi phạm schema, toàn bộ danh sách `Modify` phải được xử lý theo tính nguyên tử của request.
+Assuming `ContextSource` has a base DN of `dc=example,dc=org`, both changes target the entry `uid=linh,ou=people,dc=example,dc=org`. If the server conforms to LDAPv3 and returns an error because one modification violates the schema, the entire `Modify` list must be handled according to the request's atomicity.
 
-**Phạm vi bảo đảm chỉ là request này.** Một lần gọi `ldapTemplate.modifyAttributes(...)` không tạo ra transaction bao trùm các request LDAP khác hoặc các câu SQL trước/sau đó.
+**The scope of this guarantee is only this single request.** Calling `ldapTemplate.modifyAttributes(...)` once does not create a transaction spanning other LDAP requests or SQL statements before or after it.
 
-### 3.2. Nhiều request LDAP không mặc nhiên là một transaction ACID
+### 3.2. Multiple LDAP Requests Are Not Naturally an ACID Transaction
 
-Xét chuỗi:
+Consider the sequence:
 
 ```text
 T1  LDAP Add       uid=linh,ou=people              -> success
 T2  LDAP Modify    cn=developers,ou=groups         -> success
 T3  SQL Insert     employee_permission_audit      -> failure
 
-Kết quả tức thời:
-  LDAP: người dùng tồn tại, nhóm đã có member
-  SQL:  bản ghi audit chưa được ghi
+Immediate result:
+  LDAP: the user exists, and the group already has the member
+  SQL:  the audit record was not written
 ```
 
-LDAP server xử lý từng request theo ngữ nghĩa riêng. Khi request `T3` đến SQL thất bại, một LDAP server thông thường không biết cần tự động đảo ngược `T1` và `T2`. Transaction manager của SQL cũng không thể tự phát hành `LDAP Delete` hay `LDAP Modify` thay bạn.
+The LDAP server processes each request according to its own semantics. When request `T3` to SQL fails, a typical LDAP server has no idea it needs to automatically reverse `T1` and `T2`. Nor can the SQL transaction manager automatically issue an `LDAP Delete` or `LDAP Modify` on your behalf.
 
-LDAP có đặc tả **LDAP Transactions** (RFC 5805) dưới dạng mở rộng tùy chọn, nhưng khả năng hỗ trợ phụ thuộc vào directory server, client và cấu hình cụ thể. Không được giả định mọi LDAP server hoặc mọi cấu hình Spring LDAP đều triển khai chuẩn này. Bài này tập trung vào **compensating transaction**, một chiến lược khác với transaction nguyên tử do server cung cấp.
+LDAP has a specification for **LDAP Transactions** (RFC 5805) as an optional extension, but support depends on the specific directory server, client, and configuration. You must not assume every LDAP server or every Spring LDAP configuration implements this standard. This lesson focuses on **compensating transactions**, a strategy distinct from server-provided atomic transactions.
 
-## 4. Giao dịch bù trừ hoạt động như thế nào?
+## 4. How Do Compensating Transactions Work?
 
-Bù trừ chia một nghiệp vụ lớn thành các bước có thể quan sát:
+Compensation breaks a larger business operation into observable steps:
 
-- **Forward action:** thao tác tiến làm thay đổi trạng thái, ví dụ thêm entry, cập nhật thuộc tính, thêm membership.
-- **Compensating action:** thao tác hoàn tác tương ứng ở mức nghiệp vụ, ví dụ xóa entry vừa tạo hoặc phục hồi giá trị thuộc tính cũ.
-- **Recovery:** khi lỗi, thực hiện các compensating action theo thứ tự phù hợp, thường ngược thứ tự các bước đã xác nhận thành công.
-- **Reconciliation:** kiểm tra trạng thái thực tế và sửa sai lệch nếu bù trừ thất bại hoặc không xác định được request trước đó đã hoàn tất hay chưa.
+- **Forward action:** an advancing operation that changes state, such as adding an entry, updating an attribute, or adding a membership.
+- **Compensating action:** the corresponding business-level undo operation, such as deleting the newly created entry or restoring old attribute values.
+- **Recovery:** upon error, executing the compensating actions in an appropriate order, typically the reverse order of steps confirmed to have succeeded.
+- **Reconciliation:** checking actual state and fixing discrepancies if compensation fails or if it is unclear whether a previous request completed.
 
-Minh họa:
+Illustration:
 
 ```text
-                        LUỒNG THÀNH CÔNG
-  [A] Tạo user ----> [B] Thêm member ----> [C] Ghi DB ----> Hoàn tất
-       LDAP                LDAP                SQL
+                        HAPPY PATH
+  [A] Create user ----> [B] Add member ----> [C] Write DB ----> Done
+       LDAP                  LDAP                 SQL
 
-                        LUỒNG GẶP LỖI
-  [A] Tạo user ----> [B] Thêm member ----> [C] Ghi DB lỗi
-        |                   |
-        v                   v
-  [A'] Xóa user <---- [B'] Gỡ member
+                        FAILURE PATH
+  [A] Create user ----> [B] Add member ----> [C] DB write fails
+        |                     |
+        v                     v
+  [A'] Delete user <---- [B'] Remove member
 
-  Nếu B' hoặc A' lỗi: lưu trạng thái phục hồi, thử lại có kiểm soát,
-  kiểm tra trạng thái directory và chuyển xử lý thủ công khi cần.
+  If B' or A' fails: persist recovery state, retry in a controlled manner,
+  inspect directory state, and escalate to manual handling when needed.
 ```
 
-Điểm phân biệt quan trọng: `A'` không làm `A` biến mất khỏi lịch sử. Ví dụ, một hệ khác có thể đã đọc được entry trước khi bù trừ, server có thể đã ghi audit log, hoặc thông báo đã được gửi. Bù trừ chỉ cố gắng đưa **trạng thái hiện tại** trở về trạng thái phù hợp với quy tắc nghiệp vụ.
+An important distinction: `A'` does not erase `A` from history. For instance, another system might have already read the entry before compensation, the server might have written an audit log, or a notification might have been sent. Compensation only tries to bring the **current state** back to a state compliant with business rules.
 
-### 4.1. Bảng ánh xạ thao tác LDAP và bù trừ
+### 4.1. Mapping Table of LDAP Operations and Compensation
 
-| Forward action | Bù trừ có thể triển khai | Hạn chế cần phân tích |
+| Forward action | Possible compensation | Limitations to analyze |
 | --- | --- | --- |
-| `Add` entry mới | `Delete` entry vừa tạo. | Phải chắc chắn đúng entry do giao dịch tạo; có thể đã phát sinh tham chiếu từ nơi khác. |
-| `Modify` một hoặc nhiều attribute | Phục hồi **snapshot** giá trị cũ hoặc áp dụng thay đổi nghịch. | Cập nhật đồng thời có thể khiến restore ghi đè dữ liệu mới của người khác. |
-| Thêm DN vào `member` của nhóm | Xóa đúng giá trị `member` vừa thêm. | Group có thể đổi tên, bị xóa hoặc có consumer đã quan sát membership. |
-| `Delete` entry | Khôi phục entry từ snapshot hoặc đổi tên tạm trước khi hoàn tất xóa. | Không phải mọi thuộc tính operational và trạng thái ngoài entry đều khôi phục được. |
-| `Modify DN` (rename/move) | Đổi DN về giá trị trước đó. | DN cũ có thể bị chiếm, entry con/quan hệ tham chiếu có thể đã thay đổi. |
-| Ghi SQL cùng với sửa LDAP | Bù trừ ở hệ đã hoàn tất, hoặc tiếp tục công việc còn thiếu. | Cần kế hoạch phối hợp và xử lý crash xuyên hệ thống. |
+| `Add` a new entry | `Delete` the newly created entry. | Must be certain it is the exact entry created by the transaction; references from elsewhere may have already appeared. |
+| `Modify` one or more attributes | Restore a **snapshot** of old values or apply an inverse modification. | Concurrent updates can cause the restore to overwrite someone else's newer data. |
+| Add a DN to a group's `member` | Remove the exact `member` value that was added. | The group may have been renamed or deleted, or a consumer may have already observed the membership. |
+| `Delete` an entry | Restore the entry from a snapshot or temporarily rename it before finalizing deletion. | Not all operational attributes and external state outside the entry can be restored. |
+| `Modify DN` (rename/move) | Rename/move the DN back to its previous value. | The old DN might now be occupied, or child entries/referential relationships may have changed. |
+| SQL write alongside LDAP edit | Compensate in whichever system completed, or resume the missing work. | Requires cross-system coordination planning and crash handling. |
 
-Trong LDAP, DN là định danh có cấu trúc và `objectClass` ràng buộc entry hợp lệ. Vì vậy, “phục hồi từ snapshot” không đơn giản chỉ là chép lại object Java: schema có thể thay đổi, thuộc tính chỉ đọc có thể không được ghi lại, RDN/parent DN có thể biến mất và ACL có thể từ chối thao tác.
+In LDAP, a DN is a structured identifier and `objectClass` constrains valid entries. Therefore, "restoring from a snapshot" is not as simple as copying a Java object: the schema might change, read-only attributes cannot be rewritten, the RDN or parent DN might disappear, and ACLs might reject the operation.
 
-### 4.2. Bù trừ phải xem xét trước khi chạy bước tiến
+### 4.2. Compensation Must Be Considered Before Running Forward Steps
 
-Trước mỗi bước, cần biết:
+Before each step, you need to know:
 
-1. Trạng thái nào được coi là **đã thành công** và có thể kiểm tra lại?
-2. Muốn hoàn tác, cần lưu giá trị cũ hoặc DN nào?
-3. Nếu yêu cầu gửi thành công đến server nhưng phản hồi bị mất, xác định kết quả bằng cách nào?
-4. Nếu cùng lúc có request khác sửa entry, khi nào việc bù trừ còn an toàn?
-5. Nếu bù trừ thất bại, hệ thống lưu tiến độ ở đâu để khôi phục sau khi process khởi động lại?
+1. Which state counts as **succeeded** and can be verified again?
+2. To undo it, which old values or DNs must be saved?
+3. If a request was sent to the server successfully but the response was lost, how do you determine the outcome?
+4. If another request modifies the entry concurrently, when is compensation still safe?
+5. If compensation fails, where does the system persist progress so it can recover after a process restart?
 
-Những câu hỏi này thường quan trọng hơn một lệnh `try/catch` đơn giản.
+These questions are often more important than a simple `try/catch` block.
 
-## 5. So sánh ACID và bù trừ theo các thuộc tính cốt lõi
+## 5. Comparing ACID and Compensation Across Core Properties
 
-| Tiêu chí | Transaction ACID trong DB quan hệ | Giao dịch bù trừ cho LDAP/workflow |
+| Criterion | ACID Transaction in a Relational DB | Compensating Transaction for LDAP/Workflow |
 | --- | --- | --- |
-| Đơn vị kiểm soát | Transaction do DB engine quản lý trên tài nguyên tham gia. | Chuỗi các bước độc lập, do client/framework/workflow điều phối. |
-| Atomicity | Mọi thay đổi trong transaction cùng commit hoặc rollback theo bảo đảm của DB. | Không có atomicity tổng thể: có thể tồn tại trạng thái trung gian trước bù trừ. |
-| Consistency | Ràng buộc DB cùng logic nghiệp vụ được thực thi trong transaction. | Phải thiết kế invariant, điều kiện hoàn tác và reconciliation ở cấp ứng dụng. |
-| Isolation | DB cung cấp isolation level và cơ chế đồng thời. | Các thao tác LDAP khác có thể quan sát/cập nhật trạng thái trung gian. |
-| Durability | Sau commit, thay đổi bền vững theo bảo đảm của DB. | Mỗi bước đã thành công có thể tồn tại bền vững; việc bù trừ là thao tác mới có thể lỗi. |
-| Cơ chế rollback | Database khôi phục trạng thái trước transaction theo transaction log/MVCC. | Client chạy thao tác ngược hoặc hành động sửa sai; có thể chỉ phục hồi một phần. |
-| Khi tiến trình ứng dụng crash | DB tự xử lý transaction chưa hoàn tất theo cơ chế của nó. | Cần lưu log/checkpoint workflow để khôi phục những bước chưa xử lý. |
-| Phạm vi | Những bảng/tài nguyên nằm trong transaction do DB quản lý. | Có thể điều phối LDAP, DB và dịch vụ khác nhưng không bảo đảm một commit nguyên tử chung. |
-| Xung đột đồng thời | DB cung cấp lock/MVCC/isolation theo cấu hình. | Cần tự kiểm soát xung đột, xác minh trạng thái và tránh rollback đè thay đổi mới. |
-| Thời gian lộ trạng thái trung gian | Phụ thuộc isolation; giao dịch chưa commit thường không hiển thị như dữ liệu đã commit. | Các bước LDAP thành công có thể hiển thị ngay trước khi bù trừ. |
-| Cách xác nhận hoàn tất | `COMMIT` thành công theo contract của DB. | Tất cả bước được xác nhận; trạng thái khôi phục phải được theo dõi riêng nếu lỗi. |
+| Unit of control | A transaction managed by the DB engine over participating resources. | A sequence of independent steps coordinated by client/framework/workflow. |
+| Atomicity | All changes in the transaction commit or roll back together per DB guarantees. | No overall atomicity: intermediate states may exist before compensation. |
+| Consistency | DB constraints and business logic are enforced within the transaction. | Invariants, undo conditions, and reconciliation must be designed at the application level. |
+| Isolation | The DB provides isolation levels and concurrency control. | Other LDAP operations can observe or update intermediate states. |
+| Durability | After commit, changes are durable per DB guarantees. | Each succeeded step can persist durably; compensation is a new operation that can itself fail. |
+| Rollback mechanism | The database restores pre-transaction state using transaction logs/MVCC. | The client executes reverse operations or corrective actions; recovery may be partial. |
+| When the application process crashes | The DB handles incomplete transactions via its own recovery mechanisms. | Workflow logs/checkpoints are needed to recover unprocessed steps. |
+| Scope | Tables/resources within the transaction managed by the DB. | Can coordinate LDAP, DB, and other services, but does not guarantee a single atomic commit across all. |
+| Concurrency conflicts | The DB provides locks/MVCC/isolation as configured. | Must implement conflict control, state verification, and avoid overwriting newer changes during rollback. |
+| Intermediate state exposure window | Depends on isolation; uncommitted transactions are typically not visible as committed data. | Successful LDAP steps can become immediately visible prior to compensation. |
+| How completion is confirmed | `COMMIT` succeeds per the DB contract. | All steps are confirmed; recovery state must be tracked separately if errors occur. |
 
-Điểm cần nhớ là **giao dịch bù trừ thường hướng tới tính nhất quán cuối cùng** (*eventual consistency*) của workflow; không tạo lại ACID chỉ bằng việc đặt cùng tên “transaction”.
+The key takeaway is that **compensating transactions usually aim for eventual consistency** of a workflow; simply naming something a "transaction" does not recreate ACID.
 
-## 6. Tình huống cụ thể: tạo người dùng và cấp membership
+## 6. Concrete Scenario: Creating a User and Granting Membership
 
-Giả sử có:
+Suppose we have:
 
 ```text
 Base DN  : dc=example,dc=org
@@ -188,30 +188,30 @@ User DN  : uid=linh,ou=people,dc=example,dc=org
 Group DN : cn=developers,ou=groups,dc=example,dc=org
 
 User: objectClass=inetOrgPerson, uid=linh, cn=Linh Nguyen, sn=Nguyen
-Group: objectClass=groupOfNames, member=<DN người dùng>
+Group: objectClass=groupOfNames, member=<user DN>
 ```
 
-Với `groupOfNames`, thuộc tính `member` chứa DN đầy đủ, không phải nickname hay chỉ `uid`. Schema/ACL và cách xác định group thực tế khác nhau theo sản phẩm LDAP; hệ thống này giả định OU, group và các quyền phù hợp đã được cấu hình.
+With `groupOfNames`, the `member` attribute holds a full DN, not a nickname or just `uid`. Actual schemas/ACLs and group definitions vary by LDAP product; this setup assumes appropriate OUs, groups, and permissions are already configured.
 
-### 6.1. Phác thảo giao dịch nếu cả hai bảng là SQL
+### 6.1. Transaction Outline If Both Tables Were SQL
 
-Nếu cùng một relational database lưu `employees` và `memberships`:
+If the same relational database stored `employees` and `memberships`:
 
 ```java
 @Transactional(transactionManager = "jdbcTransactionManager")
 public void createEmployeeInDatabase(Employee employee) {
     employeeRepository.insert(employee);
     membershipRepository.add(employee.id(), "developers");
-    // Nếu lời gọi thứ hai ném exception trước commit,
-    // transaction manager có thể rollback cả hai thao tác SQL.
+    // If the second call throws an exception before commit,
+    // the transaction manager can roll back both SQL operations.
 }
 ```
 
-Đoạn trên là **mã minh họa**, giả định hai repository dùng chung tài nguyên transaction của SQL và loại lỗi được cấu hình để kích hoạt rollback. `@Transactional` là cơ chế khai báo ranh giới transaction của Spring; bản thân annotation không quyết định mọi hệ thống bên ngoài sẽ tham gia.
+The snippet above is **illustrative code**, assuming both repositories share the SQL transaction resource and the exception type is configured to trigger rollback. `@Transactional` is Spring's declarative transaction boundary mechanism; the annotation itself does not force every external system to participate.
 
-### 6.2. Ví dụ Spring LDAP tự bù trừ ở mức tối thiểu
+### 6.2. Minimal Manual Compensation Example in Spring LDAP
 
-Sau đây là ví dụ **minh họa cơ chế**, dùng `LdapTemplate` và chỉ bù trừ bước tạo user khi bước thêm vào nhóm thất bại:
+Below is an example **illustrating the mechanism**, using `LdapTemplate` and compensating only the user creation step if adding to the group fails:
 
 ```java
 package com.example.identity;
@@ -263,11 +263,11 @@ public class DirectoryEnrollmentService {
 
         boolean createAcknowledged = false;
         try {
-            // Bước A: tạo người dùng.
+            // Step A: create the user.
             ldap.bind(relativeUserDn, null, attributes);
             createAcknowledged = true;
 
-            // Bước B: thêm DN đầy đủ vào attribute member của nhóm.
+            // Step B: add the full DN to the group's member attribute.
             ModificationItem addMember = new ModificationItem(
                 DirContext.ADD_ATTRIBUTE,
                 new BasicAttribute("member", fullUserDn)
@@ -277,7 +277,7 @@ public class DirectoryEnrollmentService {
         } catch (RuntimeException originalError) {
             if (createAcknowledged) {
                 try {
-                    // Bù trừ A nếu B báo lỗi.
+                    // Compensate A if B reports an error.
                     ldap.unbind(relativeUserDn);
                 } catch (RuntimeException compensationError) {
                     originalError.addSuppressed(compensationError);
@@ -289,37 +289,37 @@ public class DirectoryEnrollmentService {
 }
 ```
 
-Ví dụ này chỉ để **hiểu nguyên tắc và giới hạn**. Nó cố ý giữ mã gọn, **chưa đủ tiêu chuẩn production**:
+This example is only meant to **explain the principle and its limits**. It deliberately keeps the code concise and is **not production-ready**:
 
-- `createAcknowledged` chỉ được đặt sau khi client nhận phản hồi thành công. Nếu server đã tạo entry nhưng kết nối đứt trước phản hồi, giá trị vẫn là `false`; hệ thống cần kiểm tra trạng thái thực tế trước khi quyết định bù trừ.
-- `ldap.modifyAttributes` có thể **đã thực hiện thành công ở server** nhưng client chỉ nhận exception do mất phản hồi. Khi đó, xóa user có thể để lại giá trị `member` tham chiếu đến DN đã xóa. Muốn phục hồi đúng, cần kiểm tra membership và bù trừ nó nếu đã được áp dụng.
-- Nếu nhiều request cùng dùng `uid`, không được xóa nhầm entry do người khác tạo trong một cuộc đua đồng thời. Cần cơ chế nhận dạng/correlation và chính sách duy nhất phù hợp.
-- Nếu `ldap.unbind` thất bại, exception được gắn `suppressed` để điều tra; hệ thống thực tế phải ghi nhận **công việc bù trừ còn dang dở** trong nơi lưu bền vững và có quy trình retry/reconciliation.
-- Không nên chuyển toàn bộ lỗi thành `Optional.empty()` hoặc âm thầm trả thành công. Cần phân biệt xung đột DN, lỗi schema, xác thực, ACL và kết nối.
+- `createAcknowledged` is only set after the client receives a successful response. If the server created the entry but the connection dropped before the response arrived, the flag stays `false`; the system must inspect the actual state before deciding how to compensate.
+- `ldap.modifyAttributes` may have **already succeeded on the server** while the client only sees an exception due to a lost response. In that case, deleting the user could leave a `member` value pointing to a deleted DN. To recover properly, you must check the membership and compensate it if it was applied.
+- If multiple requests use the same `uid`, you must not accidentally delete an entry created by someone else in a concurrent race. Proper identification/correlation and uniqueness policies are required.
+- If `ldap.unbind` fails, the exception is attached as `suppressed` for investigation; a real system must persist **pending compensation work** in durable storage and have a retry/reconciliation process.
+- You should not turn all errors into `Optional.empty()` or silently return success. You need to distinguish DN conflicts, schema errors, authentication errors, ACL issues, and connectivity failures.
 
-Đoạn code này dùng base DN của `ContextSource` là `dc=example,dc=org`; vì vậy DN của `bind`/`modifyAttributes`/`unbind` là **DN tương đối**, còn `member` là **giá trị DN đầy đủ** theo schema nhóm.
+This code assumes the `ContextSource` base DN is `dc=example,dc=org`; therefore the DNs passed to `bind`/`modifyAttributes`/`unbind` are **relative DNs**, while `member` holds the **full DN value** as required by the group schema.
 
-### 6.3. Mở rộng khi có bước SQL
+### 6.3. Extending When There Is a SQL Step
 
-Nếu bước thứ ba ghi SQL, việc tạo user và thêm membership đã hoàn tất trước đó. Khi SQL thất bại, bù trừ cần chạy **gỡ membership rồi xóa user**; chỉ xóa user là chưa đủ để bảo đảm toàn bộ trạng thái mong muốn.
+If a third step writes to SQL, user creation and membership addition have already completed beforehand. When SQL fails, compensation must **remove the membership and then delete the user**; deleting the user alone is not enough to guarantee the full desired state.
 
-Một orchestration phù hợp có thể mô tả bằng bảng trạng thái:
+A suitable orchestration can be described with a state table:
 
-| Bước | Hành động tiến | Hành động bù trừ | Trạng thái cần ghi |
+| Step | Forward action | Compensating action | State to persist |
 | --- | --- | --- | --- |
-| A | Tạo LDAP user. | Xóa đúng user do workflow tạo. | `USER_CREATED`. |
-| B | Thêm member vào nhóm. | Gỡ đúng DN khỏi nhóm. | `GROUP_UPDATED`. |
-| C | Ghi SQL audit/record. | Xóa/đánh dấu đảo nghiệp vụ theo chính sách SQL. | `DB_WRITTEN`. |
+| A | Create LDAP user. | Delete the exact user created by the workflow. | `USER_CREATED`. |
+| B | Add member to group. | Remove that exact DN from the group. | `GROUP_UPDATED`. |
+| C | Write SQL audit/record. | Delete or mark business reversal per SQL policy. | `DB_WRITTEN`. |
 
-Workflow phải lưu được bước nào **đã xác nhận**, bước nào **không rõ kết quả** và bước nào **đã bù trừ**. Khi ứng dụng crash giữa A và B, một cờ Boolean chỉ nằm trong bộ nhớ sẽ không giúp khôi phục.
+The workflow must persist which steps are **confirmed**, which have **unknown outcome**, and which have been **compensated**. If the application crashes between A and B, an in-memory boolean flag will not help with recovery.
 
-## 7. Vai trò của Spring @Transactional và transaction manager LDAP
+## 7. Role of Spring @Transactional and the LDAP Transaction Manager
 
-### 7.1. @Transactional không tự biến LDAP thành ACID
+### 7.1. @Transactional Does Not Automatically Turn LDAP into ACID
 
-Spring hỗ trợ khai báo transaction trên method bằng `@Transactional`, nhưng việc thực thi tùy thuộc **`PlatformTransactionManager` đang được chọn**, những tài nguyên nó quản lý và cách các thao tác truy cập dữ liệu đi qua những abstraction được hỗ trợ.
+Spring supports declarative transactions on methods using `@Transactional`, but execution depends on the **selected `PlatformTransactionManager`**, the resources it manages, and whether data-access operations pass through supported abstractions.
 
-Nếu ứng dụng chỉ cấu hình transaction manager JDBC/JPA:
+If the application only configures a JDBC/JPA transaction manager:
 
 ```java
 @Transactional(transactionManager = "jdbcTransactionManager")
@@ -329,25 +329,25 @@ public void register(Registration registration) {
 }
 ```
 
-Rollback của JDBC có thể đảo các thao tác SQL trong transaction, **không tự động đảo `ldapRepository.save(...)`**. Điều này đúng cả khi cả hai lệnh nằm trong một phương thức Java.
+A JDBC rollback can reverse SQL operations in the transaction, **but does not automatically reverse `ldapRepository.save(...)`**. This holds true even when both calls sit inside the same Java method.
 
-### 7.2. Spring LDAP có hỗ trợ giao dịch bù trừ ở phía client
+### 7.2. Spring LDAP Supports Client-Side Compensating Transactions
 
-Spring LDAP có cơ chế **client-side compensating transaction**, được giới thiệu qua các thành phần như `ContextSourceTransactionManager` trong những phiên bản hỗ trợ. Cơ chế này có thể theo dõi một số thao tác LDAP qua hạ tầng `ContextSource` liên quan và chuẩn bị hành động bù trừ khi rollback.
+Spring LDAP has a **client-side compensating transaction** mechanism, exposed through components like `ContextSourceTransactionManager` in supported versions. This mechanism can track certain LDAP operations via the associated `ContextSource` infrastructure and prepare compensating actions upon rollback.
 
-Khi sử dụng, cần kiểm tra tài liệu đúng **phiên bản Spring LDAP của ứng dụng** để xác minh:
+When using it, check the documentation for the exact **Spring LDAP version of your application** to verify:
 
-- Transaction manager nào đang được khai báo, được `@Transactional` chọn theo tên nào?
-- `ContextSource`/`LdapTemplate` và repository có đi qua đúng hạ tầng được transaction manager quản lý không?
-- Những loại thao tác LDAP nào được hỗ trợ bù trừ (ví dụ bind/unbind, modify, rename) và có giới hạn gì?
-- Bù trừ xóa entry được triển khai thế nào, có dùng tên tạm hoặc snapshot và có thể phục hồi mọi attribute không?
-- Khi đồng thời có JDBC/JPA, các bước được điều phối theo thứ tự nào và lỗi ở giai đoạn commit/rollback được báo như thế nào?
+- Which transaction manager is declared, and by what bean name `@Transactional` selects it?
+- Do `ContextSource`/`LdapTemplate` and repositories go through the exact infrastructure managed by the transaction manager?
+- Which types of LDAP operations support compensation (e.g., bind/unbind, modify, rename), and what are their limitations?
+- How is entry deletion compensation implemented—does it use a temporary name or snapshot, and can it restore every attribute?
+- When JDBC/JPA is also present, in what order are steps coordinated and how are errors during commit/rollback reported?
 
-Các triển khai/gói API thay đổi theo phiên bản. Không nên sao chép một cấu hình transaction manager của tài liệu cũ rồi giả định nó hỗ trợ mọi phiên bản Spring Data LDAP hiện tại. Dù bật được cơ chế bù trừ của Spring LDAP, **nó vẫn không cung cấp cùng bảo đảm ACID với transaction engine của relational database**.
+Implementations and API packages vary across versions. Do not copy a transaction manager configuration from old documentation and assume it supports all current Spring Data LDAP versions. Even with Spring LDAP's compensating mechanism enabled, **it still does not provide the same ACID guarantees as a relational database transaction engine**.
 
-### 7.3. @Transactional: ngoại lệ và rollback rule
+### 7.3. @Transactional: Exceptions and Rollback Rules
 
-Với Spring transaction thông thường, mặc định các exception kiểu `RuntimeException` và `Error` kích hoạt rollback; checked exception không tự động kích hoạt nếu không cấu hình `rollbackFor`. Tuy nhiên, **quy tắc kích hoạt rollback không nói lên chất lượng bù trừ**.
+With standard Spring transactions, exceptions of type `RuntimeException` and `Error` trigger rollback by default; checked exceptions do not automatically trigger rollback unless `rollbackFor` is configured. However, **rollback trigger rules say nothing about the quality of compensation**.
 
 ```java
 @Transactional(
@@ -355,69 +355,69 @@ Với Spring transaction thông thường, mặc định các exception kiểu `
     rollbackFor = Exception.class
 )
 public void updateDirectory() throws Exception {
-    // Chỉ có tác dụng như mong đợi nếu một LDAP transaction manager
-    // phù hợp đã được cấu hình và các LDAP operations được quản lý.
+    // Only works as expected if an appropriate LDAP transaction manager
+    // has been configured and LDAP operations are managed by it.
 }
 ```
 
-Ở đây `ldapTransactionManager` là **tên bean giả định**, không phải bean Spring Boot luôn tự cung cấp. Không nên đưa chú thích `@Transactional` vào LDAP service rồi kết luận hệ thống đã rollback được mọi entry khi lỗi.
+Here `ldapTransactionManager` is a **hypothetical bean name**, not a bean Spring Boot always provides automatically. Do not slap `@Transactional` onto an LDAP service and assume the system already rolls back every entry on failure.
 
-## 8. Khi nào bù trừ có thể thất bại hoặc gây tác dụng phụ?
+## 8. When Can Compensation Fail or Cause Side Effects?
 
-### 8.1. Không có isolation giống transaction SQL
+### 8.1. No Isolation Like SQL Transactions
 
-Giả sử hai workflow cùng sửa `mail` của một entry:
+Suppose two workflows edit an entry's `mail` simultaneously:
 
 ```text
-Ban đầu       mail=old@example.org
+Initial       mail=old@example.org
 
-Workflow A    đọc old; ghi mail=a@example.org
-Workflow B    đọc a;   ghi mail=b@example.org
-Workflow A    lỗi bước khác; bù trừ bằng mail=old@example.org
+Workflow A    reads old; writes mail=a@example.org
+Workflow B    reads a;   writes mail=b@example.org
+Workflow A    fails at another step; compensates with mail=old@example.org
 
-Kết quả: B bị mất thay đổi dù B không có lỗi.
+Result: B's change is lost even though B had no errors.
 ```
 
-Nếu A phục hồi snapshot cũ mà không kiểm tra thay đổi mới của B, bù trừ gây **lost update**. Cách hạn chế gồm tuần tự hóa các workflow cùng DN, sử dụng cơ chế kiểm tra phiên bản/điều kiện nếu LDAP server hỗ trợ, hoặc kiểm tra trạng thái hiện tại trước khi restore. Không nên giả định LDAP tự cung cấp isolation ngang với DB transaction.
+If A restores its old snapshot without checking B's newer change, compensation causes a **lost update**. Mitigations include serializing workflows on the same DN, using version/conditional checks if supported by the LDAP server, or checking current state before restoring. Do not assume LDAP automatically provides isolation comparable to a DB transaction.
 
-### 8.2. Mất phản hồi không đồng nghĩa request thất bại
+### 8.2. A Lost Response Does Not Mean the Request Failed
 
-Hai trường hợp có thể tạo cùng loại exception ở client:
+Two situations can produce the exact same exception on the client:
 
-1. Network đứt **trước** khi server nhận `Add`: entry chưa được tạo.
-2. Network đứt **sau** khi server thực hiện `Add` nhưng **trước** khi client nhận xác nhận: entry đã tồn tại.
+1. Network drops **before** the server receives `Add`: the entry was not created.
+2. Network drops **after** the server executes `Add` but **before** the client receives the acknowledgment: the entry already exists.
 
-Nếu chỉ dựa vào exception để chạy lại `Add`, trường hợp 2 có thể gặp lỗi trùng DN. Nếu mặc định rollback đã làm xong, hệ thống có thể bỏ lại dữ liệu. Vì thế cần thao tác kiểm tra trạng thái sau lỗi với quyền đọc phù hợp, kèm cơ chế lưu workflow ID và tiêu chí nhận dạng dữ liệu đã tạo.
+If you blindly retry `Add` based solely on the exception, case 2 can hit a duplicate DN error. If you assume rollback already cleaned up, the system can leave data behind. Therefore, you need a post-error state check with appropriate read permissions, along with storing a workflow ID and criteria to identify data created by the workflow.
 
-### 8.3. Hoàn tác Delete không chắc tái tạo được entry cũ
+### 8.3. Undoing a Delete May Not Recreate the Old Entry
 
-Khôi phục entry đã xóa có thể gặp các vấn đề:
+Restoring a deleted entry can run into several issues:
 
-- Một số thuộc tính **operational** do server quản lý, không thể ghi lại theo giá trị cũ.
-- DN cha đã bị xóa hoặc RDN cũ bị tái sử dụng.
-- Schema/ACL thay đổi giữa thời điểm xóa và khôi phục.
-- Entry có liên kết với nhóm, hệ thống khác hoặc audit log đã thấy sự kiện xóa.
-- Nếu có entry con, thao tác xóa và khôi phục toàn nhánh cần kế hoạch riêng.
+- Some **operational** attributes are server-managed and cannot be written back with their old values.
+- The parent DN has been deleted or the old RDN has been reused.
+- Schema or ACLs changed between deletion and restoration.
+- The entry is linked to groups or other systems, or an audit log already recorded the deletion event.
+- If there are child entries, deleting and restoring the entire branch requires a dedicated plan.
 
-Do đó, trong một số quy trình nên ưu tiên **đánh dấu trạng thái vô hiệu hóa**, **di chuyển entry sang vùng tạm** hoặc quy trình chờ xác nhận trước khi xóa cuối cùng, khi schema và yêu cầu bảo mật cho phép. Những cách đó cũng có đánh đổi; không có một chiến lược áp dụng được cho mọi server.
+Therefore, in some workflows it is preferable to **mark a disabled status**, **move the entry to a staging area**, or require a confirmation workflow before final deletion, when schema and security requirements allow. Those approaches have trade-offs too; no single strategy applies to every server.
 
-### 8.4. Bù trừ không thể thu hồi mọi tác động đã được quan sát
+### 8.4. Compensation Cannot Recall Every Effect Already Observed
 
-Một tài khoản được tạo trong directory có thể đã được dịch vụ khác đọc, dùng để đăng nhập, đồng bộ hoặc gửi thông báo. Sau khi xóa tài khoản, các sự kiện và cache đó không tự biến mất. Hệ thống phải định nghĩa rõ **invariant nghiệp vụ** (ví dụ “người dùng thất bại khi đăng ký không còn quyền truy cập”) và kiểm chứng cả các hệ tiêu thụ dữ liệu.
+An account created in the directory may have already been read by another service, used to log in, synchronized, or used to send notifications. After deleting the account, those events and caches do not disappear on their own. The system must clearly define **business invariants** (for example, "a user whose enrollment failed no longer has access") and verify downstream data-consuming systems as well.
 
-## 9. Thiết kế phục hồi an toàn và có thể vận hành
+## 9. Designing Safe and Operable Recovery
 
-Một quy trình bù trừ đáng tin cậy cần nhiều hơn `try/catch`:
+A reliable compensating workflow needs more than `try/catch`:
 
-1. **Định danh workflow duy nhất:** lưu `workflowId`, actor, DN đích và loại thao tác. Hạn chế lưu thuộc tính nhạy cảm không cần thiết.
-2. **Ghi trạng thái bền vững:** phân biệt `PENDING`, `APPLIED`, `COMPENSATING`, `COMPENSATED`, `UNKNOWN`, `NEEDS_REVIEW`; mọi chuyển trạng thái cần có dấu thời gian.
-3. **Lưu dữ liệu đủ cho compensation:** snapshot có chọn lọc, các DN trước/sau và giá trị attribute sẽ thay đổi; không lưu bind password.
-4. **Thiết kế thao tác lặp lại an toàn:** trước khi tạo/xóa/sửa, kiểm tra trạng thái thực tế. Với timeout hoặc mất kết nối, đừng giả định thao tác chưa được thực hiện.
-5. **Retry có giới hạn:** backoff và timeout chỉ dành cho lỗi có khả năng tạm thời như giao tiếp hoặc dịch vụ không sẵn sàng; không retry vô hạn với lỗi schema/ACL/credentials.
-6. **Reconciliation định kỳ:** so sánh trạng thái workflow với LDAP/SQL; sửa sai lệch hoặc chuyển người vận hành xử lý nếu không thể tự xác định.
-7. **Quan sát và cảnh báo:** đếm số bù trừ thất bại, số workflow ở trạng thái `UNKNOWN` và độ trễ phục hồi; ghi log an toàn theo `workflowId`.
+1. **Unique workflow identifier:** store `workflowId`, actor, target DN, and operation type. Avoid storing unnecessary sensitive attributes.
+2. **Durable state persistence:** distinguish `PENDING`, `APPLIED`, `COMPENSATING`, `COMPENSATED`, `UNKNOWN`, `NEEDS_REVIEW`; every state transition needs a timestamp.
+3. **Store enough data for compensation:** selective snapshots, before/after DNs, and attribute values to be modified; never store bind passwords.
+4. **Design idempotent-safe operations:** before creating/deleting/modifying, check actual state. On timeout or connection loss, never assume the operation was not executed.
+5. **Bounded retries:** backoff and timeouts are only for potentially transient errors such as network or service unavailability; do not retry indefinitely on schema/ACL/credential errors.
+6. **Periodic reconciliation:** compare workflow state against LDAP/SQL; fix discrepancies or route to operators when automatic resolution is impossible.
+7. **Observability and alerting:** count failed compensations, workflows in `UNKNOWN` state, and recovery latency; log safely keyed by `workflowId`.
 
-Ví dụ bản ghi khái niệm:
+Conceptual record example:
 
 ```json
 {
@@ -429,73 +429,73 @@ Ví dụ bản ghi khái niệm:
 }
 ```
 
-Khi server báo lỗi kết nối sau bước thêm member, trạng thái `UNKNOWN` là trung thực hơn `FAILED` nếu chưa biết server có hoàn thành thao tác hay chưa. Bộ phục hồi có thể đọc group, xác định DN đã xuất hiện trong `member` hay chưa, rồi thực hiện bước kế tiếp hoặc bù trừ theo quyết định nghiệp vụ.
+When the server reports a connection error after the add-member step, the `UNKNOWN` status is more honest than `FAILED` if it is not yet known whether the server completed the operation. The recovery component can read the group, determine whether the DN already appears in `member`, and then proceed to the next step or compensate according to business rules.
 
-Đối với luồng giao dịch trải qua LDAP và SQL, có thể triển khai **saga orchestration** để điều phối các bước/compensation. Khi cần phát thông báo từ DB, **transactional outbox** có thể giúp phát sự kiện đáng tin cậy sau commit SQL; outbox tự nó không biến thao tác LDAP thành phần của transaction SQL, nên vẫn cần đối soát.
+For workflows spanning LDAP and SQL, you can implement **saga orchestration** to coordinate steps and compensations. When events need to be published from the DB, a **transactional outbox** can help emit events reliably after SQL commit; the outbox by itself does not make LDAP operations part of the SQL transaction, so reconciliation is still required.
 
-## 10. Chọn phương án theo yêu cầu thực tế
+## 10. Choosing an Approach for Real-World Requirements
 
-| Yêu cầu | Cách tiếp cận phù hợp | Vì sao |
+| Requirement | Suitable Approach | Why |
 | --- | --- | --- |
-| Cập nhật nhiều attribute của **cùng một entry** | Một LDAP `ModifyRequest` với nhiều `ModificationItem`. | Tận dụng tính nguyên tử của một Modify theo LDAPv3, giảm bước bù trừ. |
-| Chỉ đọc/ghi một entry không kèm hệ thống khác | `LdapTemplate` hoặc Spring Data LDAP repository theo thao tác bình thường. | Không nhất thiết cần workflow bù trừ nhiều bước. |
-| Tạo entry và thêm thành viên nhóm | Thiết kế forward/compensation, kiểm tra trạng thái thực tế sau lỗi. | Hai LDAP request không mặc nhiên được commit cùng nhau. |
-| Xử lý LDAP và SQL trong một nghiệp vụ | Orchestration bù trừ, workflow lưu bền vững, hoặc thiết kế giảm phụ thuộc đồng thời. | JDBC transaction manager không tự điều khiển rollback LDAP. |
-| Muốn dùng cơ chế bù trừ của Spring LDAP | Xác minh transaction manager, phiên bản, operation support và thử lỗi thực. | Tự động hóa compensation chỉ nằm trong phạm vi framework hỗ trợ. |
-| Cần yêu cầu atomicity chặt chẽ xuyên nhiều entry | Đánh giá hỗ trợ giao dịch server cụ thể, hoặc thay đổi thiết kế/phân ranh tài nguyên. | Compensation không thể tự cung cấp isolation và atomic commit. |
-| Môi trường có cập nhật đồng thời cao | Cơ chế phát hiện xung đột/serialization, kiểm tra trước restore. | Ngăn bù trừ đè thay đổi hợp lệ của workflow khác. |
+| Updating multiple attributes on the **same entry** | A single LDAP `ModifyRequest` with multiple `ModificationItem`s. | Leverages the atomicity of a single Modify under LDAPv3, reducing compensation steps. |
+| Reading/writing a single entry with no other systems involved | `LdapTemplate` or Spring Data LDAP repository using normal operations. | Does not necessarily require a multi-step compensating workflow. |
+| Creating an entry and adding group membership | Design forward/compensation actions, verify actual state after errors. | Two LDAP requests are not inherently committed together. |
+| Handling LDAP and SQL in one business operation | Compensating orchestration, durably persisted workflow, or designs that reduce simultaneous coupling. | A JDBC transaction manager does not automatically control LDAP rollback. |
+| Wanting to use Spring LDAP's compensating mechanism | Verify transaction manager, version, operation support, and test real failures. | Automated compensation only works within what the framework supports. |
+| Requiring strict atomicity across multiple entries | Evaluate server-specific transaction support, or redesign/repartition resource boundaries. | Compensation cannot provide isolation and atomic commit on its own. |
+| High-concurrency update environment | Conflict detection/serialization mechanisms, pre-restore verification. | Prevents compensation from overwriting valid changes from another workflow. |
 
-Quy tắc thiết kế hữu ích là **giảm số bước cần đồng thời thành công**. Ví dụ, nếu schema cho phép, gom nhiều thay đổi thuộc tính của một entry vào một LDAP Modify; tránh tách thành hai request chỉ để thay hai attribute của cùng DN.
+A useful design rule is to **minimize the number of steps that must succeed together**. For example, if the schema permits, combine multiple attribute changes on one entry into a single LDAP Modify; avoid splitting them into two requests just to change two attributes on the same DN.
 
-## 11. Kiểm thử: chứng minh được cả lỗi và phục hồi
+## 11. Testing: Proving Both Failures and Recovery
 
-Kiểm thử một bài transaction bù trừ phải tập trung vào **trạng thái còn lại sau các điểm lỗi**, không chỉ việc method có ném exception hay không.
+Testing a compensating transaction must focus on the **remaining state after failure points**, not just whether the method throws an exception.
 
-| Ca kiểm thử | Cách tạo tình huống | Điều cần xác nhận |
+| Test Case | How to Trigger the Scenario | What to Verify |
 | --- | --- | --- |
-| Luồng thành công | LDAP test có OU/group hợp lệ, DB test sẵn sàng. | User có trong directory, group chứa DN, DB ở trạng thái hoàn tất. |
-| Lỗi trước `Add` | Không gửi request đầu tiên. | Không xuất hiện user mới hoặc membership mới. |
-| Lỗi khi `Add` bị từ chối | Tạo UID trùng hoặc schema không hợp lệ trong directory test. | Không chạy bước cấp membership; không xóa nhầm entry cũ. |
-| Lỗi khi `Modify` group | Bind account thiếu quyền sửa group. | User do workflow tạo được bù trừ hoặc có trạng thái cần phục hồi rõ ràng. |
-| Lỗi SQL sau khi đã sửa LDAP | Cho bước ghi DB bị lỗi có chủ đích. | Gỡ membership, xóa user hoặc ghi nhận công việc bù trừ còn dang dở. |
-| Mất kết nối sau server đã commit | Fault injection sau thao tác, trước khi trả response. | Workflow kiểm tra trạng thái thực tế trước khi retry/bù trừ. |
-| Bù trừ cũng lỗi | Tạm chặn ACL hoặc LDAP server trong bước undo. | Lỗi không bị nuốt; trạng thái `NEEDS_REVIEW`/`UNKNOWN` còn lại để khôi phục. |
-| Hai workflow cùng sửa attribute | Chạy A/B xen kẽ, kích hoạt A rollback muộn. | Không ghi đè update hợp lệ của B; phát hiện xung đột. |
-| Process crash giữa các bước | Dừng ứng dụng sau khi một bước thành công. | Sau khởi động lại, journal/recovery có thể tiếp tục hoặc bù trừ. |
+| Happy path | Test LDAP has valid OU/group, test DB is ready. | User exists in directory, group contains DN, DB is in completed state. |
+| Failure before `Add` | Do not send the first request. | No new user or new membership appears. |
+| Failure when `Add` is rejected | Create duplicate UID or invalid schema in test directory. | Membership grant step does not run; no existing entry is mistakenly deleted. |
+| Failure during group `Modify` | Bind account lacks permission to modify group. | User created by the workflow is compensated or clearly marked for recovery. |
+| SQL failure after LDAP already modified | Intentionally fail the DB write step. | Membership is removed, user is deleted, or pending compensation work is recorded. |
+| Connection loss after server commit | Fault injection after operation, before returning response. | Workflow inspects actual state before retrying/compensating. |
+| Compensation also fails | Temporarily block ACL or LDAP server during undo step. | Error is not swallowed; `NEEDS_REVIEW`/`UNKNOWN` state remains for recovery. |
+| Two workflows modify attribute concurrently | Interleave A/B runs, trigger A's late rollback. | Does not overwrite B's valid update; conflict is detected. |
+| Process crash between steps | Stop the application after one step succeeds. | After restart, journal/recovery can resume or compensate. |
 
-**Phân biệt unit test và integration test:** unit test với mock có thể kiểm tra **thứ tự gọi** và **quyết định bù trừ**, nhưng không chứng minh LDAP server bảo đảm atomic Modify, chuyển mã lỗi, áp schema/ACL hay xử lý rename đúng như mong muốn. Cần LDAP server thử nghiệm (embedded hoặc container) và DB test để xác minh trạng thái sau các kịch bản.
+**Distinguishing unit tests and integration tests:** unit tests with mocks can verify **call order** and **compensation decisions**, but they cannot prove that the LDAP server enforces atomic Modify, translates error codes, applies schema/ACLs, or handles renames as expected. You need a test LDAP server (embedded or containerized) and a test DB to verify state after these scenarios.
 
-Kiểm thử chỉ được chạy trên dữ liệu giả định và environment tách biệt. Không thực hiện kịch bản phá kết nối, xóa entry hay thay đổi quyền trên directory sản xuất.
+Tests must only run against dummy data in an isolated environment. Never run connection-disruption, entry-deletion, or permission-changing scenarios against a production directory.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “LDAP không có atomicity.” | Một LDAP ModifyRequest theo LDAPv3 có tính nguyên tử; giới hạn là **không có atomicity mặc định giữa nhiều request**. |
-| “Có `@Transactional` thì LDAP rollback giống SQL.” | Annotation chỉ hoạt động trong phạm vi transaction manager và tài nguyên được quản lý. |
-| “Bù trừ chính là rollback của DB.” | Bù trừ phát thao tác mới, có thể thất bại, bị quan sát và đụng dữ liệu đồng thời. |
-| “Lỗi timeout nghĩa là thao tác chưa thực hiện.” | Server có thể đã hoàn thành request trước khi mất phản hồi. |
-| “Delete rồi tạo lại entry sẽ chắc chắn giống hệt.” | Schema, DN, thuộc tính operational, ACL và hệ thống phụ thuộc có thể thay đổi. |
-| “Chạy lại `Add` luôn an toàn.” | Có thể gặp DN trùng hoặc tạo xung đột; phải kiểm tra trạng thái trước retry. |
-| “Nếu bù trừ thất bại, chỉ cần bỏ qua.” | Cần trạng thái phục hồi bền vững, cảnh báo và reconciliation. |
-| “SQL và LDAP ở cùng một method là cùng một transaction.” | Hai hệ cần cơ chế phối hợp rõ ràng; transaction manager SQL không tự bao phủ LDAP. |
-| “Khôi phục snapshot luôn an toàn.” | Có thể ghi đè thay đổi mới do request khác thực hiện sau snapshot. |
+| "LDAP has no atomicity." | A single LDAP ModifyRequest under LDAPv3 is atomic; the limitation is **no default atomicity across multiple requests**. |
+| "Adding `@Transactional` makes LDAP roll back like SQL." | The annotation only operates within the scope of the configured transaction manager and managed resources. |
+| "Compensation is the same as DB rollback." | Compensation issues new operations, which can fail, be observed externally, and collide with concurrent data changes. |
+| "A timeout error means the operation did not run." | The server may have completed the request before the response was lost. |
+| "Deleting and recreating an entry will definitely be identical." | Schema, DN, operational attributes, ACLs, and dependent systems may have changed. |
+| "Re-running `Add` is always safe." | It can hit a duplicate DN or cause conflicts; state must be checked before retrying. |
+| "If compensation fails, just ignore it." | Durable recovery state, alerts, and reconciliation are required. |
+| "SQL and LDAP in the same method share one transaction." | The two systems require explicit coordination; a SQL transaction manager does not cover LDAP automatically. |
+| "Restoring a snapshot is always safe." | It can overwrite newer changes made by another request after the snapshot was taken. |
 
-## 13. Bài tập tự luyện
+## 13. Self-Study Exercises
 
-1. Đặt cạnh nhau chuỗi SQL `BEGIN → INSERT A → INSERT B → ROLLBACK` và chuỗi LDAP `Add A → Modify B → bù trừ`. Chỉ ra thời điểm dữ liệu trung gian có thể được client khác quan sát.
-2. Với việc cấp quyền nhóm cho người dùng, lập bảng **forward action**, **compensating action**, dữ liệu cần lưu và trạng thái `UNKNOWN` cần kiểm tra lại.
-3. Dựa vào RFC 4511, giải thích vì sao một `ModifyRequest` có hai thay đổi trên cùng entry khác với hai lời gọi `modifyAttributes` riêng biệt.
-4. Một `ldapTemplate.bind(...)` ném `CommunicationException`; sau đó tra cứu thấy entry đã tồn tại. Có đủ dữ kiện để xóa entry không? Cần xác minh điều gì trước?
-5. Workflow A đổi `mail` từ `old` sang `a`; workflow B đổi từ `a` sang `b`; A thất bại. Đề xuất chiến lược tránh A rollback đè lên B.
-6. Thiết kế một integration test gây lỗi ở bước SQL sau khi LDAP đã cấp membership. Viết tiêu chí xác nhận directory đã được bù trừ hoặc workflow đã ghi nhận yêu cầu reconciliation.
-7. Một ứng dụng chỉ cấu hình `DataSourceTransactionManager` và gọi repository LDAP trong `@Transactional`. Giải thích phần dữ liệu nào được đảm bảo rollback và phần nào không.
+1. Place the SQL sequence `BEGIN -> INSERT A -> INSERT B -> ROLLBACK` side by side with the LDAP sequence `Add A -> Modify B -> compensate`. Point out when intermediate data can be observed by other clients.
+2. For granting group permissions to a user, build a table of **forward action**, **compensating action**, data to persist, and the `UNKNOWN` state to re-verify.
+3. Based on RFC 4511, explain why one `ModifyRequest` with two changes on the same entry differs from two separate `modifyAttributes` calls.
+4. An `ldapTemplate.bind(...)` call throws `CommunicationException`; a subsequent lookup shows the entry already exists. Is there enough information to delete the entry? What needs to be verified first?
+5. Workflow A changes `mail` from `old` to `a`; workflow B changes it from `a` to `b`; A fails. Propose a strategy to prevent A's rollback from overwriting B.
+6. Design an integration test that causes a failure in the SQL step after LDAP has already granted membership. Write the criteria to verify that the directory was compensated or the workflow recorded a reconciliation request.
+7. An application configures only `DataSourceTransactionManager` and calls an LDAP repository inside `@Transactional`. Explain which part of the data is guaranteed to roll back and which part is not.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `ContextSource`, thao tác directory và phần transaction support theo phiên bản.
-- [Spring Data LDAP Reference Documentation](https://docs.spring.io/spring-data/ldap/reference/): repository, ODM, CRUD và truy vấn LDAP.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional`, transaction manager, rollback rule và phạm vi tài nguyên.
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): thao tác LDAP và tính nguyên tử của ModifyRequest.
-- [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805): mở rộng LDAP Transactions tùy chọn; không đồng nhất với giao dịch bù trừ.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): mô hình entry, DN, attribute và schema.
+- [Spring LDAP Reference Documentation](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `ContextSource`, directory operations, and version-specific transaction support.
+- [Spring Data LDAP Reference Documentation](https://docs.spring.io/spring-data/ldap/reference/): repositories, ODM, CRUD, and LDAP queries.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional`, transaction managers, rollback rules, and resource scope.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): LDAP operations and ModifyRequest atomicity.
+- [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805): optional LDAP Transactions extension; not equivalent to compensating transactions.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, DN, attribute, and schema models.

@@ -1,24 +1,24 @@
-# gridSize và số partition trong Spring Batch
+# gridSize and Partition Count in Spring Batch
 
-> **Chương:** Partitioning
+> **Chapter:** Partitioning
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán phù hợp. Bài học làm rõ quan hệ giữa `gridSize`, số partition thực tế, số worker đồng thời và tài nguyên xử lý; từ đó lựa chọn cách chia tải an toàn, đo bottleneck và bảo đảm retry/restart.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads via multi-threaded steps, parallel steps, partitioning, and suitable distributed processing models. This lesson clarifies the relationship among `gridSize`, actual partition count, concurrent worker count, and processing resources, helping you choose safe load-splitting strategies, measure bottlenecks, and ensure retry/restart.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `gridSize` là **tham số hướng dẫn chia công việc**, không phải cam kết Spring Batch sẽ tạo đúng từng ấy partition hay từng ấy thread.
-2. Phân biệt **số partition logic**, **concurrency thực tế**, **số worker JVM**, **chunk size** và **kích thước dữ liệu mỗi partition**.
-3. Viết `Partitioner` tôn trọng `gridSize`, chia khoảng ID không chồng lấn và xử lý cả khi số partition lớn hơn số đơn vị dữ liệu.
-4. Cấu hình `gridSize` và `TaskExecutor` cho local partitioning, hiểu ràng buộc tương tự trong remote partitioning.
-5. Chọn mức chia theo benchmark, sự phân bố dữ liệu, khả năng database và yêu cầu restart; tránh đổi kế hoạch phân vùng tùy tiện giữa các lần chạy.
+1. Explain why `gridSize` is a **work-splitting hint**, not a guarantee that Spring Batch will create that exact number of partitions or threads.
+2. Distinguish **logical partition count**, **actual concurrency**, **worker JVM count**, **chunk size**, and **per-partition data size**.
+3. Implement a `Partitioner` that respects `gridSize`, splits non-overlapping ID ranges, and handles cases where the hint exceeds the number of data units.
+4. Configure `gridSize` and `TaskExecutor` for local partitioning, and understand the corresponding constraints in remote partitioning.
+5. Choose splitting granularity based on benchmarks, data distribution, database capacity, and restart requirements, avoiding arbitrary plan changes across runs.
 
-## 1. gridSize thực sự mang ý nghĩa gì?
+## 1. What Does gridSize Actually Mean?
 
-Trong Spring Batch, partitioning chia một **manager step** thành nhiều **worker StepExecution** độc lập. Mỗi worker đọc, xử lý và ghi một phần dữ liệu theo `ExecutionContext` riêng.
+In Spring Batch, partitioning splits a **manager step** into multiple independent **worker StepExecution**s. Each worker reads, processes, and writes one slice of data according to its own `ExecutionContext`.
 
-`gridSize` là một giá trị nguyên mà hạ tầng partitioning chuyển tới `StepExecutionSplitter` và `Partitioner` để **gợi ý số đơn vị công việc cần tạo**. Hợp đồng chính của partitioner là:
+`gridSize` is an integer that the partitioning infrastructure passes to `StepExecutionSplitter` and `Partitioner` to **suggest how many work units to create**. The core contract of a partitioner is:
 
 ~~~java
 public interface Partitioner {
@@ -26,9 +26,9 @@ public interface Partitioner {
 }
 ~~~
 
-Vì kết quả là một `Map`, **số partition logic được tạo bằng số phần tử thực tế trong map**, chứ không phải giá trị `gridSize`. Một partitioner có quyền tạo nhiều hoặc ít hơn số được gợi ý; ví dụ, chia theo danh sách 12 file cố định thì vẫn có thể trả về 12 partition khi `gridSize = 4`.
+Because the result is a `Map`, **the number of logical partitions created equals the actual number of entries in the map**, not the `gridSize` value. A partitioner is free to return more or fewer entries than suggested; for example, splitting a fixed list of 12 files can still return 12 partitions even when `gridSize = 4`.
 
-Trong cách cấu hình local phổ biến:
+In a common local configuration:
 
 ~~~java
 new StepBuilder("ordersManagerStep", jobRepository)
@@ -39,69 +39,69 @@ new StepBuilder("ordersManagerStep", jobRepository)
     .build();
 ~~~
 
-Ở đây, `gridSize(8)` đặt giá trị hướng dẫn trong cơ chế partitioning do builder cấu hình. Nó **không** tự tạo tám thread và **không** buộc `ordersPartitioner` phải trả đúng tám entry. Khả năng chạy đồng thời còn phụ thuộc `partitionExecutor` và worker step.
+Here, `gridSize(8)` sets the guidance value inside the builder-configured partitioning mechanism. It does **not** spawn eight threads on its own and does **not** force `ordersPartitioner` to return exactly eight entries. Actual concurrency also depends on `partitionExecutor` and the worker step.
 
-### Bốn con số dễ bị nhầm
+### Four Easily Confused Numbers
 
-| Đại lượng | Ví dụ | Ai quyết định? | Ý nghĩa |
+| Quantity | Example | Who Decides? | Meaning |
 | --- | ---: | --- | --- |
-| `gridSize` | 8 | Cấu hình manager/handler | Gợi ý độ chia khi yêu cầu splitter/partitioner tạo phần việc |
-| Số partition thực tế | 12 | `Partitioner` trả về `Map` 12 entry | Tổng số phần việc logic được nhận diện theo partition key |
-| Số worker đồng thời | 4 | Executor hoặc sức chứa worker remote | Số phần việc có thể chạy cùng lúc tại một thời điểm |
-| `chunkSize` | 500 | Cấu hình worker chunk step | Số item thường được gom vào một chu kỳ xử lý/transaction chunk |
+| `gridSize` | 8 | Manager/handler config | Splitting hint passed when asking splitter/partitioner to create work units |
+| Actual partition count | 12 | `Partitioner` returning a 12-entry `Map` | Total logical work units identified by partition key |
+| Concurrent workers | 4 | Executor or remote worker capacity | Number of work units that can run simultaneously at any moment |
+| `chunkSize` | 500 | Worker chunk step config | Number of items normally grouped into one processing/transaction chunk cycle |
 
-Nếu có **12 partition** và executor chạy tối đa **4 worker** đồng thời, hệ thống sẽ xử lý công việc theo nhiều đợt. Có thể hình dung 3 đợt × 4 worker *nếu* các partition có thời lượng tương đương; thực tế các worker kết thúc không đồng thời và việc cấp phát thường được thực hiện khi có slot trống.
+If there are **12 partitions** and the executor runs at most **4 workers** concurrently, the system processes work across multiple waves. You can picture 3 waves × 4 workers *if* partitions have similar durations; in reality, workers finish at different times and dispatch happens as slots open up.
 
 ~~~mermaid
 flowchart TB
     M["Manager step<br/>gridSize = 8"]
-    M --> P["Partitioner<br/>trả 12 partition"]
-    P --> S["StepExecutionSplitter<br/>tạo/chọn worker StepExecution"]
+    M --> P["Partitioner<br/>returns 12 partitions"]
+    P --> S["StepExecutionSplitter<br/>creates/selects worker StepExecutions"]
     S --> H["PartitionHandler"]
-    H --> E["TaskExecutor<br/>4 slot đồng thời"]
+    H --> E["TaskExecutor<br/>4 concurrent slots"]
     E --> W1["Worker slot 1"]
     E --> W2["Worker slot 2"]
     E --> W3["Worker slot 3"]
     E --> W4["Worker slot 4"]
-    P -. "12 phần việc xếp hàng theo tài nguyên" .-> E
+    P -. "12 work slices queued by capacity" .-> E
 ~~~
 
-Sơ đồ thể hiện ý tưởng điều phối. Số partition được splitter **chọn chạy** ở một lần restart có thể ít hơn tổng số partition do lịch sử những partition đã hoàn thành.
+The diagram conveys the coordination idea. The number of partitions **selected to run** by the splitter on a restart can be smaller than the total partition count due to the history of already-completed partitions.
 
-## 2. Tại sao gridSize không bằng số thread?
+## 2. Why Does gridSize Not Equal Thread Count?
 
-Một worker partition thường đại diện cho một **worker `StepExecution`**, không phải một thread cố định suốt vòng đời job. `PartitionHandler` tổ chức việc chạy worker:
+A worker partition normally represents a **worker `StepExecution`**, not a dedicated thread pinned for the job's lifetime. `PartitionHandler` orchestrates worker execution:
 
-- Với **local partitioning**, `TaskExecutorPartitionHandler` sử dụng `TaskExecutor`. Nếu pool có bốn thread xử lý, tại một thời điểm chỉ khoảng bốn worker thực sự hoạt động, dù partitioner tạo 20 phần việc.
-- Với **remote partitioning**, manager gửi yêu cầu tới các worker bên ngoài. Số phần việc chạy đồng thời phụ thuộc số tiến trình/container, số consumer/worker slot, giới hạn của broker và tài nguyên phía worker.
-- Với **parallel steps**, các step độc lập cũng có thể chạy đồng thời, nhưng đó là cơ chế điều phối khác. `gridSize` của partitioning không phải số lượng parallel steps.
-- Nếu bên trong từng worker còn dùng **multi-threaded chunk step**, số thread xử lý item lại là một tầng concurrency riêng; phải kiểm soát an toàn luồng và tổng số kết nối.
+- With **local partitioning**, `TaskExecutorPartitionHandler` uses a `TaskExecutor`. If the pool has four worker threads, only around four workers run simultaneously, even if the partitioner created 20 work slices.
+- With **remote partitioning**, the manager sends requests to external workers. Concurrent execution depends on process/container counts, consumer/worker slots, broker limits, and worker-side resources.
+- With **parallel steps**, independent steps can also run concurrently, but that is a different orchestration mechanism. Partitioning's `gridSize` is not the count of parallel steps.
+- If a worker itself uses a **multi-threaded chunk step**, the item-processing threads form a separate concurrency tier; thread safety and total connections must be controlled.
 
-### Ví dụ hai tầng concurrency
+### Example of Two Concurrency Tiers
 
-Giả sử có 8 partition, tối đa 4 worker chạy đồng thời, mỗi worker lại được cấu hình multi-threaded step có tối đa 3 thread. Khi đó số chunk đang xử lý đồng thời **có thể tiến gần 12** thay vì 4, tùy cách cấu hình và trạng thái runtime.
+Suppose there are 8 partitions, at most 4 concurrent workers, and each worker is configured as a multi-threaded step with up to 3 threads. Then the number of concurrently executing chunks **can approach 12** instead of 4, depending on configuration and runtime state.
 
-Điều này có thể vượt khả năng database pool hoặc khiến reader stateful bị chia sẻ giữa các thread trong **cùng một worker StepExecution**. `@StepScope` tạo bean theo **step execution**, không tạo một bản reader mới trên từng thread chunk. Trong đa số bài toán, nên bắt đầu bằng một tầng partitioning có ranh giới dữ liệu rõ ràng, rồi mới xem xét concurrency bên trong worker nếu số đo chứng minh cần thiết.
+This can exceed database pool capacity or cause a stateful reader to be shared across threads inside **the same worker StepExecution**. `@StepScope` creates a bean per **step execution**, not a fresh reader per chunk thread. For most workloads, start with a single partitioning tier with clean data boundaries, and only consider intra-worker concurrency if measurements prove it is needed.
 
-## 3. Partitioner có thể sinh ra bao nhiêu partition?
+## 3. How Many Partitions Can a Partitioner Produce?
 
-`gridSize` là đầu vào; cách tính số partition là quyết định của implementation.
+`gridSize` is an input; computing the partition count is the implementation's decision.
 
-| Cách viết Partitioner | `gridSize = 4` | Số partition thực tế | Vì sao |
+| Partitioner Strategy | `gridSize = 4` | Actual Partitions | Why |
 | --- | ---: | ---: | --- |
-| Chia tập ID thành tối đa `gridSize` range | 4 | 4 nếu đủ dải dữ liệu | Tôn trọng gợi ý |
-| Chia danh sách 12 file, mỗi file một partition | 4 | 12 | Đơn vị tự nhiên là file |
-| Chia ba tenant độc lập | 4 | 3 | Chỉ có ba phần việc hợp lệ |
-| Chia theo 100 shard cấu hình sẵn | 4 | 100 | `gridSize` không được dùng trong chiến lược chia |
-| Chia 2 ID thành tối đa bốn range không rỗng | 4 | 2 | Tránh partition rỗng |
+| Split ID set into at most `gridSize` ranges | 4 | 4 if range is wide enough | Respects the hint |
+| Split a list of 12 files, one file per partition | 4 | 12 | Natural unit is the file |
+| Split across three independent tenants | 4 | 3 | Only three valid work units exist |
+| Split across 100 preconfigured shards | 4 | 100 | `gridSize` is ignored by this splitting strategy |
+| Split 2 IDs into up to four non-empty ranges | 4 | 2 | Avoids empty partitions |
 
-Không có chiến lược nào đúng cho tất cả nguồn dữ liệu. Khi input là file lớn có thể chia theo byte range nhưng mỗi dòng dài biến động, partition theo số byte còn cần xử lý chính xác ranh giới bản ghi. Khi input là database, khoảng ID đơn giản nhưng **không bảo đảm số hàng trong mỗi partition cân bằng**, nhất là nếu ID thưa hoặc dữ liệu phân bố lệch.
+No single strategy fits every data source. When input is a large file split by byte range with variable line lengths, byte-range partitioning must also handle record boundaries accurately. When input is a database, ID ranges are simple yet **do not guarantee balanced row counts per partition**, especially with sparse IDs or skewed distributions.
 
-**Quy tắc:** Kế hoạch phải bảo đảm (1) tên partition duy nhất, (2) các tập input không chồng lấn, (3) bao phủ toàn bộ tập cần xử lý, (4) ổn định khi restart cùng một `JobInstance`. Việc trả đúng số entry bằng `gridSize` không đủ để đảm bảo bốn điều này.
+**Rule:** The plan must ensure (1) unique partition names, (2) non-overlapping input sets, (3) full coverage of target data, and (4) stability on restart of the same `JobInstance`. Returning exactly `gridSize` entries is not enough to satisfy these four criteria.
 
-## 4. Tính range từ gridSize: một ví dụ hoàn chỉnh
+## 4. Computing Ranges from gridSize: A Complete Example
 
-Giả sử bảng `orders` có các khóa ID hợp lệ trong khoảng nửa mở `[1, 101)`, tức tối đa 100 ID. Ta muốn chia thành nhiều range gần bằng nhau theo `gridSize`. Quy ước khoảng nửa mở giúp tránh đọc trùng ở ranh giới:
+Suppose the `orders` table has valid ID keys in the half-open interval `[1, 101)`, i.e., at most 100 IDs. We want to split it into nearly equal ranges guided by `gridSize`. Half-open interval conventions prevent duplicate reads at boundaries:
 
 ~~~sql
 SELECT id, order_code
@@ -111,19 +111,19 @@ WHERE id >= :minIdInclusive
 ORDER BY id;
 ~~~
 
-Với `gridSize = 3`:
+With `gridSize = 3`:
 
-| Partition key | min bao gồm | max loại trừ | Tập ID |
+| Partition key | min inclusive | max exclusive | ID Set |
 | --- | ---: | ---: | --- |
 | `range-0000` | 1 | 35 | 1–34 |
 | `range-0001` | 35 | 69 | 35–68 |
 | `range-0002` | 69 | 101 | 69–100 |
 
-Ba range có kích thước lần lượt 34, 34, 32; chúng không giao nhau và phủ đủ không gian khóa. Dù vậy, nếu bảng thực sự chỉ có 60 hàng vì một số ID bị xóa, **không thể dựa vào độ rộng range để kết luận khối lượng xử lý mỗi worker bằng nhau**.
+The three ranges have sizes 34, 34, and 32 respectively; they are disjoint and cover the full key space. Still, if the table actually holds only 60 rows because some IDs were deleted, **you cannot deduce equal per-worker workload solely from range widths**.
 
-### 4.1. Cài đặt Partitioner
+### 4.1. Implementing the Partitioner
 
-Mẫu dưới đây viết theo Spring Batch 5.x. `gridSize` có thể thay đổi từ 1 trở lên; số partition được giới hạn để không tạo range rỗng khi số ID ít hơn gợi ý.
+The sample below is written in Spring Batch 5.x style. `gridSize` can vary from 1 upward; partition count is capped so empty ranges are not created when there are fewer IDs than the hint.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -140,7 +140,7 @@ public final class IdRangePartitioner implements Partitioner {
 
     public IdRangePartitioner(long minInclusive, long maxExclusive) {
         if (minInclusive >= maxExclusive) {
-            throw new IllegalArgumentException("Dải ID phải không rỗng");
+            throw new IllegalArgumentException("ID range must not be empty");
         }
         this.minInclusive = minInclusive;
         this.maxExclusive = maxExclusive;
@@ -149,10 +149,10 @@ public final class IdRangePartitioner implements Partitioner {
     @Override
     public Map<String, ExecutionContext> partition(int gridSize) {
         if (gridSize <= 0) {
-            throw new IllegalArgumentException("gridSize phải > 0");
+            throw new IllegalArgumentException("gridSize must be > 0");
         }
 
-        // Ví dụ chỉ dành cho khoảng long đủ nhỏ để phép trừ/cộng an toàn.
+        // Example intended only for long ranges small enough for safe subtraction/addition.
         long total = maxExclusive - minInclusive;
         int count = (int) Math.min((long) gridSize, total);
         long width = total / count + (total % count == 0 ? 0 : 1);
@@ -172,7 +172,7 @@ public final class IdRangePartitioner implements Partitioner {
             context.putLong("maxIdExclusive", to);
 
             if (partitions.putIfAbsent(key, context) != null) {
-                throw new IllegalStateException("Trùng partition key: " + key);
+                throw new IllegalStateException("Duplicate partition key: " + key);
             }
         }
         return partitions;
@@ -180,16 +180,16 @@ public final class IdRangePartitioner implements Partitioner {
 }
 ~~~
 
-Ví dụ `new IdRangePartitioner(1L, 101L).partition(3)` sinh đúng ba entry như bảng. `partition(200)` sinh tối đa 100 partition, mỗi partition chứa một ID trong không gian khóa; việc tạo 100 worker cho bài toán nhỏ này có thể **tốn overhead nhiều hơn lợi ích tăng tốc**.
+For example, `new IdRangePartitioner(1L, 101L).partition(3)` generates the exact three entries in the table. `partition(200)` generates at most 100 partitions, each covering one ID in the key space; creating 100 workers for such a small workload can **cost more in overhead than it saves in speed**.
 
-**Giới hạn của ví dụ:** Công thức giả định dải `long` đủ nhỏ để tính `max - min` và `min + i * width` không bị tràn số. Khi dùng ID rất lớn hoặc nhiều dữ liệu hơn, cần tính toán an toàn tràn số và xác định ranh giới từ kế hoạch nguồn ổn định. Đặc biệt, `maxExclusive` không phải tự nhiên luôn bằng `MAX(id) + 1` nếu `MAX(id)` ở sát giới hạn của kiểu số.
+**Limits of the example:** The formula assumes the `long` span is small enough that `max - min` and `min + i * width` do not overflow. For very large IDs or larger datasets, use overflow-safe arithmetic and derive bounds from a stable source plan. In particular, `maxExclusive` is not automatically `MAX(id) + 1` if `MAX(id)` sits near the numeric type's upper bound.
 
-### 4.2. Kết nối với manager step và giới hạn concurrency
+### 4.2. Wiring to the Manager Step and Capping Concurrency
 
 ~~~java
 @Bean
 Partitioner ordersPartitioner() {
-    // Với hệ thống thật, cố định những biên này theo snapshot của JobInstance.
+    // In real systems, lock these bounds to the JobInstance snapshot.
     return new IdRangePartitioner(1L, 100_001L);
 }
 
@@ -220,15 +220,15 @@ Step ordersManagerStep(
 }
 ~~~
 
-Với cấu hình trên, partitioner tạo **8 partition logic** (vì dải có đủ khóa), còn executor được giới hạn ở **4 worker đồng thời**. `ordersWorkerStep` là bean chunk step được định nghĩa riêng với transaction manager, reader `@StepScope`, processor và writer. Các import Spring Batch tương ứng gồm `Step`, `StepBuilder`, `JobRepository`, `Partitioner`, `ThreadPoolTaskExecutor` và `Qualifier`.
+With this configuration, the partitioner creates **8 logical partitions** (since the range has enough keys), while the executor is capped at **4 concurrent workers**. `ordersWorkerStep` is a separately defined chunk step bean with a transaction manager, `@StepScope` reader, processor, and writer. Corresponding Spring Batch imports include `Step`, `StepBuilder`, `JobRepository`, `Partitioner`, `ThreadPoolTaskExecutor`, and `Qualifier`.
 
-**Lưu ý quan trọng:** Bean partitioner minh họa dùng range tĩnh; khi cần lấy từ database đang thay đổi, hãy xác định snapshot/watermark và lưu **kế hoạch chia** cho cùng `JobInstance`. Nếu sau khi một số partition đã hoàn tất bạn đổi `gridSize` từ 8 thành 16 mà vẫn restart cùng job, tên `range-0004` có thể chỉ tới một khoảng khác, dẫn đến sai checkpoint hoặc bỏ sót dữ liệu.
+**Important note:** The illustrative partitioner bean uses static bounds; when reading from a mutating database, establish a snapshot/watermark and persist the **splitting plan** for the same `JobInstance`. If after some partitions finish you change `gridSize` from 8 to 16 and still restart the same job, `range-0004` may point to a different range, leading to mismatched checkpoints or skipped data.
 
-### 4.3. Reader mỗi partition phải đọc đúng range
+### 4.3. Each Partition's Reader Must Read Only Its Assigned Range
 
-Khi manager tạo đúng tám partition, nếu reader ở cả tám worker cùng chạy `SELECT * FROM orders` thì hệ thống sẽ **đọc và ghi trùng** dù `gridSize` được cấu hình chuẩn.
+Even if the manager creates eight partitions cleanly, if all eight workers' readers run `SELECT * FROM orders`, the system will **read and write duplicates** despite a proper `gridSize`.
 
-Mỗi worker `StepExecution` cần lấy ranh giới trong `ExecutionContext` do partitioner cấp:
+Each worker `StepExecution` must pull boundaries from the `ExecutionContext` provided by the partitioner:
 
 ~~~java
 @Bean
@@ -254,168 +254,168 @@ JdbcPagingItemReader<OrderRow> ordersReader(
 }
 ~~~
 
-`OrderRow` là record/POJO nghiệp vụ. Các kiểu reader/builder/`Order` thuộc Spring Batch JDBC; `StepScope`, `Value`, `DataSource` và `Map` thuộc Spring Framework/Java tương ứng. Đây là cấu hình tập trung vào cơ chế chọn nguồn cho worker, chưa phải một job hoàn chỉnh.
+`OrderRow` is a business record/POJO. The reader/builder/`Order` types come from Spring Batch JDBC; `StepScope`, `Value`, `DataSource`, and `Map` come from Spring Framework/Java respectively. This snippet focuses on source selection for the worker, not a complete job configuration.
 
-Ở worker partitioning, `@StepScope` tạo reader theo **worker StepExecution**. Các partition có `ExecutionContext` và checkpoint riêng; việc này khác việc gắn `TaskExecutor` trực tiếp vào một step có nhiều thread cùng chia sẻ reader. Reader paging cũng cần sort key duy nhất, ổn định để đảm bảo tính đúng khi phân trang và restart.
+In worker partitioning, `@StepScope` instantiates the reader per **worker StepExecution**. Partitions have separate `ExecutionContext`s and checkpoints; this differs from attaching a `TaskExecutor` directly to a single step where multiple threads share one reader. Paging readers also require a unique, deterministic sort key to guarantee correctness during pagination and restarts.
 
-## 5. Grid size lớn hơn có luôn chạy nhanh hơn?
+## 5. Does a Larger gridSize Always Run Faster?
 
-Không. Tăng số partition có thể cân bằng tải tốt hơn và tăng khả năng tận dụng worker, nhưng cũng tăng chi phí lập kế hoạch, tạo `StepExecution`, mở reader/transaction, truy vấn database và giám sát.
+No. Increasing partition count can improve load balancing and worker utilization, but also increases planning overhead, `StepExecution` creation, opening readers/transactions, database queries, and monitoring overhead.
 
-Một mô hình ước lượng đơn giản:
+A simple estimation model:
 
 ~~~text
-Tổng thời gian
-  ≈ chi phí chuẩn bị partition
-    + thời gian xử lý của đợt worker chậm nhất
-    + chi phí commit/retry/điều phối
+Total runtime
+  ≈ partition preparation overhead
+    + processing time of the slowest worker wave
+    + commit/retry/coordination overhead
 
-Số worker đồng thời thực tế
-  ≤ min(slot của executor/worker, partition chưa hoàn thành, tài nguyên khả dụng)
+Actual concurrent workers
+  ≤ min(executor/worker slots, unfinished partitions, available resources)
 ~~~
 
-Đây là mô hình định hướng, không phải công thức dự đoán chính xác: các worker thực tế có thể khởi động và hoàn tất lệch nhau, còn database có các pha chờ khóa hoặc bão hòa I/O.
+This is a directional model, not an exact predictive formula: real workers can start and finish unevenly, and the database can experience lock waits or I/O saturation.
 
-### Ba kịch bản thường gặp
+### Three Common Scenarios
 
-**1. Grid size quá nhỏ.** Hai partition cho máy có tám core CPU, trong khi mỗi partition xử lý CPU nặng và độc lập, có thể làm nhiều core nhàn rỗi. Tăng từ 2 lên 8 partition rồi giữ concurrency phù hợp có thể cải thiện throughput nếu dữ liệu được chia cân bằng.
+**1. Grid size is too small.** Two partitions on an 8-core machine, when each partition is CPU-heavy and independent, can leave many cores idle. Raising from 2 to 8 partitions with matching concurrency can improve throughput if data is balanced.
 
-**2. Grid size lớn nhưng executor nhỏ.** Tạo 100 partition với executor bốn thread: vẫn chỉ có bốn worker chạy đồng thời. Có thể tăng cân bằng tải (partition nào xong thì slot nhận partition tiếp), nhưng chi phí metadata, mở reader và checkpoint nhiều hơn. Không mặc nhiên nhanh hơn bốn partition.
+**2. Large grid size with a small executor.** Creating 100 partitions for a 4-thread executor still runs only four workers simultaneously. Load balancing may improve (as soon as a partition finishes, the slot picks up the next one), yet metadata, reader-opening, and checkpoint costs increase. It is not automatically faster than four partitions.
 
-**3. Database đã bão hòa.** Tăng từ 8 lên 32 partition và tăng worker làm nhiều query đồng thời tranh chấp connection pool/lock. Throughput có thể giảm, rollback hoặc timeout tăng. Đó là dấu hiệu cần tối ưu câu SQL, index, writer, transaction hoặc giới hạn concurrency trước khi tăng `gridSize`.
+**3. Database is already saturated.** Scaling from 8 to 32 partitions and increasing workers creates more concurrent queries contending for connection pools and locks. Throughput may drop while rollbacks or timeouts climb. That signals a need to optimize SQL, indexes, writers, transactions, or cap concurrency before increasing `gridSize`.
 
-| Tình huống | Dấu hiệu đo được | Cách điều chỉnh |
+| Situation | Measurable Signal | How to Tune |
 | --- | --- | --- |
-| CPU còn rảnh, worker đang bận CPU | Throughput tăng gần tuyến tính khi thêm worker ban đầu | Tăng số partition/concurrency có kiểm soát |
-| Một partition kéo dài hơn phần còn lại | Worker cuối chạy rất lâu; dữ liệu phân bố lệch | Chia range nhỏ hơn hoặc chia theo số hàng/khóa tốt hơn |
-| DB pool gần cạn | Thời gian chờ connection và query tăng | Giảm concurrency hoặc tăng/tối ưu pool phù hợp DB |
-| Nhiều transaction nhỏ | Overhead commit/metadata cao | Cân đối partition count và chunk size; đo thời gian commit |
-| Reader tải một bảng với full scan mỗi worker | I/O tăng mạnh, index không được tận dụng | Kiểm tra range predicate, query plan và index |
-| Broker/remote worker có hàng đợi lớn | Message lag tăng, worker không xử lý kịp | Điều chỉnh worker slots và rate limit theo sức chứa |
+| CPU has headroom, workers are CPU-bound | Throughput scales nearly linearly as initial workers are added | Increase partition count/concurrency carefully |
+| One partition lags far behind the rest | Final worker runs very long; skewed data distribution | Split into smaller ranges or partition by row count/better key |
+| DB pool near exhaustion | Connection wait and query times climb | Reduce concurrency or tune/size pool within DB capacity |
+| Many small transactions | High commit/metadata overhead | Balance partition count and chunk size; measure commit time |
+| Each worker triggers a full table scan | Heavy I/O spike, indexes unused | Check range predicates, query plans, and indexes |
+| Broker/remote workers have deep queues | Rising message lag, workers falling behind | Tune worker slots and rate limits to capacity |
 
-**Lưu ý về tài nguyên:** Với 8 worker đồng thời, mỗi worker thường cần connection để đọc/ghi theo cách cấu hình của ứng dụng; tổng số connection có thể cao hơn 8 nếu reader và writer dùng nhiều kết nối. Không lấy `gridSize` làm kích thước database pool trực tiếp; hãy đo số kết nối đỉnh, truy vấn đồng thời, transaction và timeout.
+**Resource note:** With 8 concurrent workers, each worker typically needs connections for reading/writing depending on application configuration; total connection usage can exceed 8 if readers and writers open separate connections. Never copy `gridSize` directly as your database pool size; measure peak connections, concurrent queries, transactions, and timeouts.
 
-## 6. Cân bằng tải: nhiều partition nhỏ hay ít partition lớn?
+## 6. Load Balancing: Many Small Partitions vs. Fewer Large Partitions?
 
-Không phải mọi partition đều tốn thời gian như nhau. Ví dụ hai khoảng ID bằng độ rộng nhưng một khoảng có 10.000 hàng, khoảng kia có 2 triệu hàng. Nếu mỗi worker chỉ xử lý một khoảng, một worker có thể trở thành **đuôi dài** khiến toàn job hoàn thành muộn.
+Not every partition takes the same time. For example, two equal-width ID intervals may hold 10,000 rows in one and 2 million rows in the other. If each worker processes only one large interval, one worker becomes a **long tail** that delays job completion.
 
 ~~~mermaid
 flowchart LR
-    A["Chia 4 range lớn"] --> B["Một range nhiều hàng<br/>giữ worker lâu"]
-    C["Chia 16 range nhỏ"] --> D["Worker nhận phần việc tiếp<br/>khi có slot trống"]
-    D --> E["Cân bằng tải có thể tốt hơn"]
-    B --> F["Tail latency cao"]
+    A["Split into 4 large ranges"] --> B["One row-heavy range<br/>keeps worker busy long"]
+    C["Split into 16 small ranges"] --> D["Worker picks next slice<br/>as soon as a slot frees"]
+    D --> E["Load balancing can improve"]
+    B --> F["High tail latency"]
 ~~~
 
-Nếu nguồn có thể chia thành nhiều phần **độc lập, không giao nhau**, có thể tạo số partition **lớn hơn số worker slot** để mỗi slot tiếp tục xử lý phần việc kế tiếp. Nhưng partition quá nhỏ làm tăng overhead và số metadata entries; cần tìm điểm cân bằng bằng benchmark.
+When the source splits into many **independent, non-overlapping** slices, creating **more partitions than worker slots** lets idle slots pick up remaining slices. However, overly tiny partitions inflate overhead and metadata entries; find the sweet spot via benchmarking.
 
-Các cách chia thường dùng:
+Common splitting strategies:
 
-- **ID range:** Dễ checkpoint và dùng index trên cột ID, nhưng mất cân bằng khi ID thưa hoặc dữ liệu phân bố lệch.
-- **File/manifest:** Mỗi file hoặc nhóm file thành một partition; dùng key ổn định theo manifest. Cân đối file rất lớn và rất nhỏ bằng cách nhóm hợp lý.
-- **Tenant/shard:** Có ranh giới tự nhiên, nhưng tenant lớn có thể trở thành hotspot; cần cân nhắc chia nhỏ trong phạm vi tenant.
-- **Danh sách key đã khảo sát:** Tạo các bucket có số bản ghi gần nhau, lưu kế hoạch cố định cho job. Chi phí chuẩn bị cao hơn nhưng thường cân bằng hơn ID range thô.
+- **ID range:** Easy to checkpoint and leverage ID indexes, but unbalanced when IDs are sparse or skewed.
+- **File/manifest:** One file or file group per partition; use stable manifest keys. Balance giant and tiny files through smart grouping.
+- **Tenant/shard:** Natural boundaries, though huge tenants can become hotspots; consider sub-partitioning large tenants.
+- **Sampled key list:** Build buckets with roughly equal row counts and persist a fixed plan for the job. Higher prep cost, yet usually more balanced than raw ID ranges.
 
-Không đổi phân hoạch sau khi một phần job đã chạy chỉ để xử lý hotspot ngay trên **cùng kế hoạch restart**; có thể làm hỏng ánh xạ tên partition → phạm vi dữ liệu và checkpoint. Muốn tái chia, hãy thiết kế lượt xử lý mới với quy tắc chống ghi trùng.
+Do not change the partitioning after part of a job has run just to mitigate a hotspot on **the same restart plan**; doing so can break the partition-name → data-range mapping and checkpoints. To re-split, start a new run plan with explicit duplicate-prevention rules.
 
-## 7. Retry, restart và tính ổn định của gridSize
+## 7. Retry, Restart, and gridSize Stability
 
-Splitter và repository sử dụng tên partition/`StepExecution` cùng trạng thái đã lưu để chọn worker cần thực thi khi restart. Nếu lần đầu partitioner gán:
+The splitter and repository rely on partition names/`StepExecution`s and persisted state to pick which workers run on restart. If the first run assigns:
 
-| Key | Khi `gridSize=4` |
+| Key | When `gridSize=4` |
 | --- | --- |
 | `range-0000` | `[1, 25001)` |
 | `range-0001` | `[25001, 50001)` |
 | `range-0002` | `[50001, 75001)` |
 | `range-0003` | `[75001, 100001)` |
 
-Sau khi `range-0000` và `range-0001` hoàn tất, job lỗi ở `range-0002`. Nếu chạy lại cùng `JobInstance` với `gridSize=2`, các tên `range-0000`/`range-0001` có thể được gán khoảng mới `[1, 50001)`/`[50001, 100001)`. History và checkpoint bây giờ không còn đại diện cho đúng công việc: hệ thống có thể bỏ qua phần cần đọc hoặc xử lý lại phần đã hoàn tất.
+After `range-0000` and `range-0001` complete, the job fails on `range-0002`. If you restart the same `JobInstance` with `gridSize=2`, names `range-0000`/`range-0001` might get reassigned to `[1, 50001)`/`[50001, 100001)`. History and checkpoints now no longer represent the right work: the system may skip unread records or reprocess already-completed ones.
 
-**Cách tránh:** Chốt số partition và mọi ranh giới theo **JobInstance** hoặc một **partition plan ID** được lưu bền vững; khi restart phải tái sử dụng chính xác kế hoạch cũ. Có thể đưa tham số nhận diện kế hoạch vào identifying `JobParameters`, giữ file manifest, watermark, snapshot hoặc bảng metadata riêng để phục dựng đúng key/context.
+**How to avoid this:** Lock the partition count and all boundaries per **JobInstance** or a persisted **partition plan ID**; on restart, reuse the exact original plan. You can include a plan identifier in identifying `JobParameters`, or keep a manifest file, watermark, snapshot, or dedicated metadata table to reconstruct exact keys/contexts.
 
-### Phân biệt ba loại “chạy lại”
+### Distinguishing Three Types of "Reruns"
 
-| Tình huống | `gridSize` có thể thay đổi tùy ý? | Hướng xử lý |
+| Scenario | Can `gridSize` Change Freely? | Approach |
 | --- | --- | --- |
-| Retry một chunk trong worker | Không liên quan trực tiếp | Giữ partition/context; áp dụng retry và rollback của worker |
-| Restart cùng `JobInstance` sau job lỗi | **Không** đổi kế hoạch partition cũ | Giữ key→range/file, checkpoint và điều kiện đọc |
-| Chạy `JobInstance` mới với kế hoạch mới | Có thể chọn mức chia khác | Đảm bảo input và writer idempotent nếu tái xử lý dữ liệu cũ |
+| Retrying a chunk inside a worker | Not directly related | Keep partition/context; apply worker retry and rollback rules |
+| Restarting the same `JobInstance` after failure | **Do not** alter the existing partition plan | Preserve key→range/file, checkpoints, and read predicates |
+| Running a new `JobInstance` with a new plan | May choose a different split level | Ensure input and writer are idempotent if reprocessing old data |
 
-Trong remote partitioning, broker có thể giao lại request khi worker đã ghi một phần nhưng phản hồi bị mất. Thay đổi `gridSize` không khắc phục được việc phát lại; cần metadata nhất quán, kiểm soát worker chạy chồng và writer idempotent tại đích.
+In remote partitioning, the broker may redeliver a request when a worker partially wrote data but its reply was lost. Changing `gridSize` does not fix redeliveries; you need consistent metadata, overlap prevention across workers, and idempotent writers at the target.
 
-## 8. Chọn gridSize theo số đo thực tế
+## 8. Choosing gridSize from Real Measurements
 
-Hãy đo **baseline tuần tự** và các mức chia/concurrency có thể so sánh, thay vì chọn `gridSize` chỉ dựa trên số core CPU.
+Measure a **sequential baseline** and comparable split/concurrency levels rather than picking `gridSize` from CPU core counts alone.
 
-### Quy trình thử nghiệm
+### Testing Procedure
 
-1. **Cố định tập input:** Dùng cùng snapshot hoặc manifest có danh sách business key, cùng chỉ số lượng dữ liệu, cùng quy tắc lọc/skip.
-2. **Đo chạy tuần tự:** Thời gian job, item/giây, CPU, heap/GC, thời gian query và write, connection pool.
-3. **Chọn số worker thực thi:** Ví dụ 1 → 2 → 4 → 8 slot, luôn trong giới hạn của nguồn/đích.
-4. **Thử mức partition lớn hơn worker:** Ví dụ với 4 slot, so sánh 4, 8, 16 partition. Quan sát tail latency và chi phí metadata/chunk.
-5. **Đối soát kết quả:** Kiểm tra business ID duy nhất, số hàng insert/update/no-op, dữ liệu bị bỏ qua, checksum/tổng tiền khi phù hợp.
-6. **Kiểm tra phục hồi:** Gây lỗi một partition, restart bằng đúng kế hoạch và xác nhận không bỏ sót hoặc nhân đôi tác dụng phụ.
-7. **Chốt cấu hình theo môi trường:** Lưu kế hoạch cho JobInstance, đặt ngưỡng cảnh báo và đo lại khi khối lượng dữ liệu hoặc hạ tầng thay đổi.
+1. **Fix the input set:** Use the exact same snapshot or business-key manifest, same row counts, and same filter/skip rules.
+2. **Measure sequential run:** Job duration, items/sec, CPU, heap/GC, query and write latency, connection pool usage.
+3. **Vary active worker count:** E.g., 1 → 2 → 4 → 8 slots, always within source/target limits.
+4. **Test more partitions than workers:** E.g., with 4 slots, compare 4, 8, and 16 partitions. Observe tail latency and metadata/chunk overhead.
+5. **Reconcile outputs:** Check unique business IDs, inserted/updated/no-op row counts, skipped records, and checksums/totals where applicable.
+6. **Test recovery:** Fail a partition deliberately, restart with the exact same plan, and confirm zero missed records or duplicated side effects.
+7. **Lock per-environment config:** Persist the plan per JobInstance, set alert thresholds, and re-measure when data volume or infrastructure changes.
 
-### Ví dụ bảng kết quả benchmark (số minh họa)
+### Example Benchmark Results Table (Illustrative Numbers)
 
-| gridSize | Partition thực tế | Worker slot | Thời gian | Throughput | Nhận xét |
+| gridSize | Actual Partitions | Worker Slots | Duration | Throughput | Notes |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | 1 | 1 | 80 phút | 1.000 item/s | Baseline |
-| 4 | 4 | 4 | 27 phút | 2.963 item/s | Tận dụng thêm CPU |
-| 8 | 8 | 4 | 24 phút | 3.333 item/s | Cân bằng tải tốt hơn |
-| 32 | 32 | 4 | 25 phút | 3.200 item/s | Overhead nhiều hơn |
-| 32 | 32 | 8 | 29 phút | 2.759 item/s | DB bắt đầu nghẽn |
+| 1 | 1 | 1 | 80 min | 1,000 items/s | Baseline |
+| 4 | 4 | 4 | 27 min | 2,963 items/s | More CPU utilization |
+| 8 | 8 | 4 | 24 min | 3,333 items/s | Better load balance |
+| 32 | 32 | 4 | 25 min | 3,200 items/s | Higher overhead |
+| 32 | 32 | 8 | 29 min | 2,759 items/s | DB starts bottlenecking |
 
-Đây là **số liệu giả định** cho khoảng 4,8 triệu item, không phải benchmark chính thức của Spring Batch. Nó minh họa rằng `gridSize = 8` với 4 worker có thể phù hợp hơn mức 32 trong một hệ thống cụ thể. Kết quả thật cần dựa trên phép đo ở hạ tầng và dữ liệu của chính ứng dụng.
+These are **hypothetical figures** for ~4.8 million items, not an official Spring Batch benchmark. They illustrate how `gridSize = 8` with 4 workers can outperform 32 in a given system. Real choices must rely on measurements from your own infrastructure and dataset.
 
-### Nên ghi metric gì?
+### What Metrics Should You Record?
 
-| Tầng | Metric nên có | Mục tiêu |
+| Layer | Recommended Metrics | Purpose |
 | --- | --- | --- |
-| Manager | Số partition tạo ra/chọn chạy, thời gian lập kế hoạch, trạng thái chung | Tìm overhead chia việc hoặc lỗi dispatch |
-| Worker | Partition key, `StepExecutionId`, duration, `readCount`, `writeCount`, skip/rollback count | Phát hiện worker chậm, fail, mất cân bằng |
-| Executor | Active threads, queue depth, task latency | Xác định giới hạn concurrency local |
-| Remote | Worker slots, broker lag/ack, timeout, retry | Xác định bottleneck truyền nhận |
-| Dữ liệu | Rows inserted/updated/no-op, business key duy nhất | Xác minh hiệu ứng ghi đúng |
-| Hạ tầng | CPU, heap, GC, DB pool, lock wait, I/O/network | Chọn mức scale theo tài nguyên thực |
+| Manager | Created/selected partitions, planning duration, overall status | Spot splitting overhead or dispatch failures |
+| Worker | Partition key, `StepExecutionId`, duration, `readCount`, `writeCount`, skip/rollback counts | Detect slow, failing, or imbalanced workers |
+| Executor | Active threads, queue depth, task latency | Identify local concurrency limits |
+| Remote | Worker slots, broker lag/acks, timeouts, retries | Identify transport/delivery bottlenecks |
+| Data | Rows inserted/updated/no-op, unique business keys | Verify accurate write effects |
+| Infrastructure | CPU, heap, GC, DB pool, lock waits, I/O/network | Right-size scaling to actual resources |
 
-`readCount` và `writeCount` thuộc `StepExecution`, không đồng nghĩa số bản ghi duy nhất ở đích. Khi có restart, một partition logic có thể trải qua nhiều execution; dashboard cần phân biệt khối lượng item đã thử xử lý với kết quả cuối cùng.
+`readCount` and `writeCount` belong to `StepExecution`, not unique target records. Across restarts, one logical partition may span multiple executions; dashboards must distinguish attempted item volume from final business outcomes.
 
-## 9. Các lỗi cấu hình thường gặp
+## 9. Common Configuration Misconceptions
 
-**“Đặt gridSize(16) nghĩa là chạy 16 thread.”** Sai: số worker đồng thời bị giới hạn bởi `TaskExecutor`, worker slots và sức chứa hạ tầng. Một partitioner có thể tạo ít hơn 16 partition.
+**"Setting gridSize(16) means running 16 threads."** False: concurrent workers are bounded by `TaskExecutor`, worker slots, and infrastructure capacity. A partitioner may also return fewer than 16 partitions.
 
-**“Có 20 file thì đặt gridSize(4) sẽ tự chia thành bốn nhóm năm file.”** Không tự động. Nếu partitioner tạo một partition cho mỗi file, kết quả vẫn là 20 partition. Muốn gom file theo nhóm, phải viết logic gom nhóm và xác định ranh giới/identity ổn định.
+**"With 20 files, setting gridSize(4) automatically groups them into four batches of five."** Not automatically. If the partitioner emits one partition per file, the result is still 20 partitions. To group files, write grouping logic and define stable boundaries/identities.
 
-**“Tăng gridSize sẽ luôn giảm thời gian job.”** Không đúng khi tăng overhead hoặc database đã bão hòa. Nên đo độ lệch thời gian các partition và khả năng tiêu thụ tài nguyên thật.
+**"Increasing gridSize always shortens job duration."** False when overhead rises or the database is saturated. Measure per-partition duration skew and real resource consumption.
 
-**“Đổi gridSize khi restart không ảnh hưởng dữ liệu.”** Nguy hiểm nếu key cũ trỏ tới range mới. Phải giữ kế hoạch gắn với JobInstance hoặc chủ động tạo lượt xử lý mới.
+**"Changing gridSize on restart doesn't affect data."** Dangerous if old keys point to new ranges. Keep the plan tied to the JobInstance or deliberately start a new run.
 
-**“Cứ có key khác nhau là không trùng item.”** Sai: hai partition có thể có key duy nhất nhưng cùng câu SQL không lọc theo context. Cần đối soát tập đầu vào và bảo vệ idempotency của writer.
+**"Distinct keys guarantee zero duplicate items."** False: two partitions can have unique keys yet run identical SQL that ignores context filters. Reconcile input sets and enforce writer idempotency.
 
-**“gridSize bằng chunk size.”** Hai thứ thuộc hai tầng khác nhau: một cái định hướng số phần việc; cái còn lại quyết định kích thước chunk của worker trong mô hình read/process/write.
+**"gridSize equals chunk size."** The two belong to different layers: one guides the number of work slices; the other sets the worker's chunk batch size in the read/process/write loop.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1.** Manager cấu hình `gridSize=10`. Partitioner lấy từ manifest 6 file và trả 6 entry; `ThreadPoolTaskExecutor` có 3 thread. Hệ thống sẽ có bao nhiêu partition logic, tối đa bao nhiêu worker chạy đồng thời, và `gridSize=10` có nghĩa gì?
+**Exercise 1.** The manager sets `gridSize=10`. The partitioner reads a 6-file manifest and returns 6 entries; `ThreadPoolTaskExecutor` has 3 threads. How many logical partitions exist, at most how many workers run concurrently, and what does `gridSize=10` mean?
 
-**Bài 2.** Manager tạo 8 partition, pool có 4 worker, chunk size là 200. Người vận hành tăng `gridSize` từ 8 lên 16 nhưng giữ pool bằng 4. Hãy nêu hai tình huống tăng số partition có thể hữu ích, hai tình huống không cải thiện tốc độ, và cách kiểm chứng.
+**Exercise 2.** The manager creates 8 partitions, the pool has 4 workers, and chunk size is 200. An operator increases `gridSize` from 8 to 16 while keeping the pool at 4. Give two situations where increasing partitions can help, two where it will not speed things up, and how to verify.
 
-**Bài 3.** Job đầu tiên dùng bốn range. Hai range đã `COMPLETED` rồi job lỗi. Ở lần restart, bạn thấy một kỹ sư đổi `gridSize=2` vì “ít worker sẽ bớt áp lực DB”. Nên thay cấu hình theo cách nào để giảm concurrency **mà không đổi ánh xạ partition key → range**?
+**Exercise 3.** The initial job uses four ranges. Two ranges are `COMPLETED` before the job fails. On restart, you notice an engineer changed `gridSize=2` thinking "fewer workers will reduce DB pressure." How should configuration be changed to lower concurrency **without changing the partition key → range mapping**?
 
-**Định hướng trả lời:**
+**Answer guidance:**
 
-- Bài 1: Có **6 partition logic**, tối đa khoảng **3 worker đồng thời** khi executor cấp đủ thread; `gridSize=10` chỉ là gợi ý gửi tới splitter/partitioner.
-- Bài 2: Nhiều partition nhỏ có thể cải thiện cân bằng tải, lấp thời gian worker trống; không giúp nếu database đã nghẽn hoặc overhead mở/commit partition tăng. Cần đo throughput, tail latency, DB wait và đối soát business key.
-- Bài 3: Giữ nguyên kế hoạch 4 range và key đã chốt cho JobInstance; điều chỉnh **concurrency executor/worker slot** theo khả năng tài nguyên, đồng thời kiểm tra handler, queue và tình trạng worker cũ trước khi restart. Không tùy tiện dùng `gridSize` mới để tái chia cùng công việc logic.
+- Exercise 1: There are **6 logical partitions** and at most roughly **3 concurrent workers** when the executor supplies enough threads; `gridSize=10` is only a hint sent to the splitter/partitioner.
+- Exercise 2: More small partitions can improve load balancing and fill idle worker gaps; they will not help if the DB is already bottlenecked or partition open/commit overhead rises. Measure throughput, tail latency, DB waits, and reconcile business keys.
+- Exercise 3: Keep the 4-range plan and locked keys for the JobInstance unchanged; adjust **executor/worker-slot concurrency** to match resource capacity, while checking handler, queue, and old worker states before restarting. Never arbitrarily use a new `gridSize` to re-split the same logical work.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, `gridSize`, multi-threaded step và các hình thức scale.
-- [Spring Batch API — Partitioner](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/Partitioner.html): hợp đồng `partition(int gridSize)`.
-- [Spring Batch API — StepExecutionSplitter](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/StepExecutionSplitter.html): bước chọn worker executions.
-- [Spring Batch API — TaskExecutorPartitionHandler](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html): handler dùng executor để chạy worker.
-- [Spring Batch Reference — Step Scope and Late Binding](https://docs.spring.io/spring-batch/reference/step/late-binding.html): bind `stepExecutionContext` cho reader theo partition.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, `gridSize`, multi-threaded steps, and scaling modes.
+- [Spring Batch API — Partitioner](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/Partitioner.html): `partition(int gridSize)` contract.
+- [Spring Batch API — StepExecutionSplitter](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/StepExecutionSplitter.html): worker execution selection step.
+- [Spring Batch API — TaskExecutorPartitionHandler](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/TaskExecutorPartitionHandler.html): handler running workers via an executor.
+- [Spring Batch Reference — Step Scope and Late Binding](https://docs.spring.io/spring-batch/reference/step/late-binding.html): binding `stepExecutionContext` for per-partition readers.
 
-> **Ghi nhớ:** `gridSize` là **hướng dẫn chia việc**; `Partitioner` quyết định **có bao nhiêu partition**, còn `PartitionHandler` cùng executor hoặc remote workers quyết định **bao nhiêu phần việc được chạy đồng thời**. Hãy giữ kế hoạch phân vùng ổn định khi restart, bảo đảm dữ liệu không giao nhau và chọn cấu hình từ benchmark cùng khả năng thực tế của hệ thống.
+> **Takeaway:** `gridSize` is a **work-splitting hint**; `Partitioner` determines **how many partitions exist**, while `PartitionHandler` plus the executor or remote workers determine **how many slices run concurrently**. Keep partition plans stable across restarts, guarantee non-overlapping data, and choose settings from benchmarks and actual system capacity.

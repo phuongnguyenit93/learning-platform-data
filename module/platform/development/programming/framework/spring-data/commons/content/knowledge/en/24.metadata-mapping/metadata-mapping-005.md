@@ -1,63 +1,63 @@
-# PersistentPropertyAccessor cho truy cập thuộc tính
+# PersistentPropertyAccessor for Property Access
 
-## 1. Khi hạ tầng cần thao tác trên thuộc tính đã được ánh xạ
+## 1. When Infrastructure Needs to Operate on Mapped Properties
 
-Một thành phần hạ tầng có thể cần đọc giá trị thuộc tính mà không biết trước domain class cụ thể: lấy dữ liệu để hiển thị, điền giá trị sau khi tạo đối tượng hoặc xử lý một quy tắc cập nhật đã được ứng dụng cho phép. Nếu chỉ dùng tên field và reflection tự viết, thành phần đó phải tự giải quyết kế thừa, cách truy cập, kiểu dữ liệu và đối tượng bất biến.
+An infrastructure component may need to read property values without knowing the concrete domain class in advance: fetching data for display, populating values after creating an object, or applying an application-approved update rule. Using only field names and hand-written reflection forces that component to handle inheritance, access strategies, data types, and immutable objects on its own.
 
-Trong chương **Metadata ánh xạ** của module **SPRING_DATA_COMMONS**, `PersistentPropertyAccessor<T>` cung cấp điểm truy cập giá trị dựa trên `PersistentProperty<?>`. Accessor thường được lấy từ `PersistentEntity`, gắn với một đối tượng cụ thể và giữ đối tượng hiện hành sau các lần cập nhật. [API PersistentPropertyAccessor](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentPropertyAccessor.html).
+In the **Mapping Metadata** chapter of the **SPRING_DATA_COMMONS** module, `PersistentPropertyAccessor<T>` provides a value access point based on `PersistentProperty<?>`. The accessor is typically obtained from `PersistentEntity`, bound to a specific object, and holds the current object across updates. [PersistentPropertyAccessor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentPropertyAccessor.html).
 
-Ví dụ, metadata cho biết `Customer` có thuộc tính `displayName` kiểu `String`; accessor đọc hoặc gán giá trị của thuộc tính đó trên một khách hàng cụ thể. Việc ghi xuống kho dữ liệu, kiểm tra quyền sửa hồ sơ và bảo đảm tên hợp lệ thuộc các trách nhiệm khác trong ứng dụng.
+For example, metadata indicates that `Customer` has a `displayName` property of type `String`; the accessor reads or assigns the value of that property on a specific customer. Persisting to the data store, checking permissions to edit the profile, and validating the name belong to other responsibilities in the application.
 
-Mục tiêu của bài là sử dụng đúng chuỗi **mapping context → entity metadata → property metadata → accessor → đối tượng kết quả**. Kiến thức này giúp hiểu cơ chế hạ tầng dùng chung của Spring Data, đồng thời giữ đúng giới hạn của từng module lưu trữ.
+The goal of this lesson is to properly use the chain **mapping context → entity metadata → property metadata → accessor → result object**. This knowledge helps you understand Spring Data's shared infrastructure mechanism while respecting the boundaries of each storage module.
 
-## 2. Phân biệt metadata với đối tượng đang được truy cập
+## 2. Distinguishing Metadata from the Object Being Accessed
 
-| Thành phần | Câu hỏi mà thành phần trả lời |
+| Component | Question the Component Answers |
 | --- | --- |
-| `MappingContext` | Domain type này có metadata ánh xạ nào trong context đang dùng? |
-| `PersistentEntity` | Kiểu đối tượng này được mô tả ra sao và có những thuộc tính nào? |
-| `PersistentProperty` | Thuộc tính này thuộc entity nào, mang tên và kiểu gì? |
-| `PersistentPropertyAccessor<T>` | Giá trị thuộc tính trên đối tượng cụ thể này là gì; gán giá trị bằng cơ chế nào? |
+| `MappingContext` | What mapping metadata does this domain type have in the current context? |
+| `PersistentEntity` | How is this object type described and what properties does it have? |
+| `PersistentProperty` | Which entity does this property belong to, and what are its name and type? |
+| `PersistentPropertyAccessor<T>` | What is the property's value on this specific object, and by what mechanism is a value assigned? |
 
-`MappingContext` cung cấp `getRequiredPersistentEntity(type)` để lấy metadata bắt buộc và `getPersistentPropertyPath(...)` cho đường dẫn thuộc tính. Cần chọn context thực sự được module lưu trữ sử dụng, nhất là khi ứng dụng kết nối nhiều store. Một context của store khác có thể không mang cùng quy tắc mapping. [API MappingContext](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/context/MappingContext.html).
+`MappingContext` provides `getRequiredPersistentEntity(type)` for required metadata and `getPersistentPropertyPath(...)` for property paths. You must choose the context actually used by the storage module, especially when the application connects to multiple stores. A context from another store may not carry the same mapping rules. [MappingContext API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/context/MappingContext.html).
 
 ```mermaid
 flowchart TD
-    A[Domain type và đối tượng đầu vào] --> B[Chọn MappingContext phù hợp]
-    B --> C[Lấy PersistentEntity]
-    C --> D[Tra cứu PersistentProperty]
-    C --> E[Tạo accessor cho đối tượng]
-    D --> F[Đọc hoặc gán giá trị qua accessor]
+    A[Domain type and input object] --> B[Select appropriate MappingContext]
+    B --> C[Get PersistentEntity]
+    C --> D[Look up PersistentProperty]
+    C --> E[Create accessor for object]
+    D --> F[Read or set value via accessor]
     E --> F
-    F --> G[Lấy đối tượng hiện hành bằng getBean]
-    G --> H[Tiếp tục validation hoặc luồng lưu của ứng dụng]
+    F --> G[Get current object with getBean]
+    G --> H[Continue validation or application save flow]
 ```
 
-Metadata mô tả một kiểu; accessor giữ trạng thái của một lần thao tác trên đối tượng. Từ sự khác biệt này, một thiết kế hợp lý là tái sử dụng metadata thông qua mapping context và tạo accessor khi cần xử lý từng đối tượng. Không giữ một accessor dùng chung cho mọi khách hàng trong một singleton.
+Metadata describes a type; an accessor holds the state of an operation pass on an object. Given this difference, a sound design reuses metadata via the mapping context and creates an accessor when processing each object. Do not hold a single shared accessor for all customers inside a singleton.
 
-Property metadata cũng phải thuộc đúng entity. Hai kiểu `Customer` và `Employee` có thể cùng có thuộc tính tên `displayName`, nhưng không vì thế mà property lấy từ metadata của kiểu này dùng được với accessor của kiểu kia.
+Property metadata must also belong to the right entity. Both `Customer` and `Employee` might have a property named `displayName`, but that does not mean a property retrieved from one type's metadata can be used with an accessor for the other type.
 
-## 3. Hợp đồng cơ bản cần nhớ
+## 3. Core Contract to Remember
 
-Accessor có ba thao tác cốt lõi:
+An accessor has three core operations:
 
-| Thao tác | Cách sử dụng |
+| Operation | Usage |
 | --- | --- |
-| `getProperty(property)` | Đọc giá trị hiện tại; kết quả có kiểu khai báo `Object` và có thể là `null` |
-| `setProperty(property, value)` | Gán giá trị; bản thân lời gọi không trả entity mới |
-| `getBean()` | Lấy đối tượng hiện hành, có thể khác đối tượng ban đầu |
+| `getProperty(property)` | Reads the current value; declared return type is `Object` and may be `null` |
+| `setProperty(property, value)` | Assigns a value; the call itself does not return a new entity |
+| `getBean()` | Retrieves the current object, which may differ from the original object |
 
-`getBean()` đặc biệt quan trọng với dữ liệu bất biến: accessor có thể giữ một instance mới sau cập nhật. Vì thế, mẫu sử dụng an toàn là lấy lại đối tượng từ accessor sau khi hoàn thành các lần gán. [Hợp đồng accessor và đối tượng hiện hành](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentPropertyAccessor.html).
+`getBean()` is especially important with immutable data: the accessor may hold a new instance after an update. Therefore, the safe usage pattern is to retrieve the object back from the accessor after completing assignments. [Accessor and current bean contract](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentPropertyAccessor.html).
 
-Về tra cứu thuộc tính, `PersistentEntity.getPersistentProperty(name)` có thể trả `null`, trong khi `getRequiredPersistentProperty(name)` yêu cầu thuộc tính tồn tại và báo lỗi nếu thiếu. Dùng biến thể bắt buộc khi tên thuộc tính là một phần của cấu hình đã xác định; dùng biến thể có thể vắng mặt khi đang thăm dò metadata. [API PersistentEntity](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentEntity.html).
+Regarding property lookup, `PersistentEntity.getPersistentProperty(name)` can return `null`, whereas `getRequiredPersistentProperty(name)` requires the property to exist and throws an error if missing. Use the required variant when the property name is part of a fixed configuration; use the nullable variant when probing metadata. [PersistentEntity API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentEntity.html).
 
-Tên dùng để tra cứu là tên thuộc tính Java trong metadata. Nếu store ánh xạ `displayName` thành trường hoặc cột `display_name`, lời gọi vẫn là `getRequiredPersistentProperty("displayName")`. Tên lưu trữ được giải quyết trong lớp mapping của store.
+The name used for lookup is the Java property name in metadata. If the store maps `displayName` to a field or column named `display_name`, the call is still `getRequiredPersistentProperty("displayName")`. The storage name is resolved in the store's mapping layer.
 
-## 4. Ví dụ đọc và gán trên đối tượng có thể thay đổi
+## 4. Example of Reading and Setting on a Mutable Object
 
-Các đoạn mã sau dành cho ứng dụng đã cấu hình một module có mapping context phù hợp. Biến `mappingContext` là context đã được lựa chọn của ứng dụng; bài không tự tạo một context chung thay thế cấu hình store. Mỗi lớp `public` trong ví dụ được đặt ở tệp Java riêng khi thực hành.
+The following snippets target an application configured with a module that has an appropriate mapping context. The variable `mappingContext` is the application's chosen context; this lesson does not create a generic context to replace store configuration. Each `public` class in the examples should be placed in its own Java file when practicing.
 
-Domain class minh họa:
+Illustrative domain class:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -92,7 +92,7 @@ public class Customer {
 }
 ```
 
-Ví dụ không khai báo setter. Trong cấu hình field access phù hợp của Spring Data mapping, accessor vẫn có thể gán các field không bất biến. Việc có getter không tự buộc toàn bộ mapping phải đi qua property access.
+The example declares no setters. In an appropriate Spring Data mapping field-access configuration, the accessor can still set non-final fields. Having getters does not automatically force all mapping to go through property access.
 
 ```java
 import org.springframework.data.mapping.PersistentProperty;
@@ -108,35 +108,35 @@ PersistentPropertyAccessor<Customer> accessor =
         entity.getPropertyAccessor(original);
 
 Object before = accessor.getProperty(displayName);
-accessor.setProperty(displayName, "Lan Nguyễn");
+accessor.setProperty(displayName, "Lan Nguyen");
 Object after = accessor.getProperty(displayName);
 
 Customer updated = accessor.getBean();
 
 System.out.println(before);                   // Lan
-System.out.println(after);                    // Lan Nguyễn
-System.out.println(updated.getDisplayName()); // Lan Nguyễn
+System.out.println(after);                    // Lan Nguyen
+System.out.println(updated.getDisplayName()); // Lan Nguyen
 ```
 
-`displayName` lấy từ chính metadata dùng tạo accessor. Giá trị gán đã là `String`, phù hợp với kiểu thuộc tính. Với đối tượng có thể thay đổi theo cấu hình ví dụ, cập nhật có thể diễn ra trên instance ban đầu; mã sử dụng vẫn luôn lấy `updated` từ `getBean()` để không phụ thuộc giả định đó.
+`displayName` comes from the same metadata used to create the accessor. The assigned value is already a `String`, matching the property type. For a mutable object under the example's configuration, the update may happen on the original instance; calling code still always retrieves `updated` via `getBean()` so it does not rely on that assumption.
 
-Đến đây, ta mới thay đổi trạng thái đối tượng trong bộ nhớ. Không có lời gọi repository, không có câu lệnh cập nhật dữ liệu và không có một transaction mới được tạo chỉ vì đã dùng accessor.
+At this point, we have only changed object state in memory. No repository call, no data update statement, and no new transaction has been created merely by using the accessor.
 
-### Field access, property access và reflection
+### Field Access, Property Access, and Reflection
 
-Spring Data mapping lựa chọn cách truy cập theo metadata: có thể qua field, getter/setter hoặc cơ chế phù hợp cho giá trị bất biến. Trong luồng mapping được mô tả bởi Commons, field access là mặc định; property access có thể được cấu hình khi muốn đi qua phương thức truy cập. [Cơ chế population thuộc tính](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
+Spring Data mapping selects the access strategy based on metadata: via fields, getters/setters, or an appropriate mechanism for immutable values. In the mapping flow described by Commons, field access is the default; property access can be configured when you want to go through accessor methods. [Property population mechanism](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
 
-Nếu một setter chứa chuẩn hóa hoặc kiểm tra nghiệp vụ, đừng giả định accessor luôn gọi setter đó. Cần cấu hình cách truy cập đúng mục đích, hoặc thực hiện hành vi nghiệp vụ qua phương thức domain/application service. Accessor phục vụ hạ tầng mapping; tên của nó không bảo đảm mọi bất biến nghiệp vụ được thực thi.
+If a setter contains normalization or business checks, do not assume the accessor always invokes that setter. Configure the access strategy to match your intent, or execute business behavior through domain/application service methods. The accessor serves the mapping infrastructure; its name does not guarantee all business invariants are enforced.
 
-| Cách truy cập | Cơ sở lựa chọn thuộc tính |
+| Access Approach | Basis for Property Selection |
 | --- | --- |
-| Java reflection tự viết | Field hoặc method mà mã tự tìm |
-| `org.springframework.beans.BeanWrapper` | Mô hình truy cập bean của Spring Framework |
-| `PersistentPropertyAccessor` | Property metadata của Spring Data và cơ chế accessor được entity cung cấp |
+| Hand-written Java reflection | Fields or methods found manually by code |
+| `org.springframework.beans.BeanWrapper` | Spring Framework's JavaBean access model |
+| `PersistentPropertyAccessor` | Spring Data property metadata and entity-provided accessor mechanism |
 
-## 5. Đối tượng bất biến và vai trò của getBean()
+## 5. Immutable Objects and the Role of getBean()
 
-Một accessor có thể biểu diễn cập nhật bằng cách thay đối tượng mà nó đang giữ. Ví dụ sau cung cấp wither để tạo một khách hàng mới khi đổi tên:
+An accessor can represent an update by replacing the object it holds. The following example provides a wither to create a new customer when changing the name:
 
 ```java
 import java.beans.ConstructorProperties;
@@ -168,7 +168,7 @@ public final class ImmutableCustomer {
 }
 ```
 
-Một wither gắn với thuộc tính nhận giá trị mới và trả về instance mới của đối tượng. Metadata có thể mô tả phương thức này qua `getWither()`. [API PersistentProperty về wither](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentProperty.html).
+A wither attached to a property accepts the new value and returns a new instance of the object. Metadata can describe this method via `getWither()`. [PersistentProperty API for wither](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentProperty.html).
 
 ```java
 ImmutableCustomer original = new ImmutableCustomer(42L, "Lan");
@@ -176,25 +176,25 @@ var entity = mappingContext.getRequiredPersistentEntity(ImmutableCustomer.class)
 var displayName = entity.getRequiredPersistentProperty("displayName");
 var accessor = entity.getPropertyAccessor(original);
 
-accessor.setProperty(displayName, "Lan Nguyễn");
+accessor.setProperty(displayName, "Lan Nguyen");
 ImmutableCustomer updated = accessor.getBean();
 
 System.out.println(original.getDisplayName()); // Lan
-System.out.println(updated.getDisplayName());  // Lan Nguyễn
+System.out.println(updated.getDisplayName());  // Lan Nguyen
 System.out.println(original == updated);       // false
 ```
 
-Kết quả kỳ vọng dựa trên wither của ví dụ và việc context nhận diện đúng metadata. Nếu sau `setProperty(...)` mã tiếp tục trả `original`, thay đổi tên sẽ không đi theo kết quả trả về. Đây là một lỗi khó thấy khi trước đó chương trình chỉ xử lý các lớp có thể thay đổi trực tiếp.
+The expected result relies on the example's wither and the context recognizing the metadata properly. If after `setProperty(...)` the code continues returning `original`, the name change will not be reflected in the returned result. This is a subtle bug when the program previously only handled directly mutable classes.
 
-Với các kiểu bất biến phù hợp, hạ tầng còn có thể tạo lại instance qua persistence creator. `InstantiationAwarePropertyAccessor` là thành phần hỗ trợ cơ chế này. Nó cần creator và metadata đáp ứng yêu cầu; không thể suy ra rằng mọi field `final` của mọi lớp đều được cập nhật thành công. [API InstantiationAwarePropertyAccessor](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/InstantiationAwarePropertyAccessor.html).
+For suitable immutable types, the infrastructure can also recreate instances via a persistence creator. `InstantiationAwarePropertyAccessor` is the component that supports this mechanism. It requires a creator and metadata that meet its requirements; you cannot assume every `final` field of every class can be updated successfully. [InstantiationAwarePropertyAccessor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/InstantiationAwarePropertyAccessor.html).
 
-Khi thực hiện nhiều lần gán, hãy tiếp tục dùng cùng accessor trong lượt thao tác đó, rồi lấy `getBean()` ở cuối. Nếu tạo lại accessor từ `original` sau mỗi lần gán, một luồng cập nhật đối tượng bất biến có thể bỏ mất các giá trị đã thay ở lượt trước.
+When performing multiple assignments, keep using the same accessor within that operation pass, and call `getBean()` at the end. If you recreate the accessor from `original` after each assignment, an update flow on an immutable object can lose values changed in earlier steps.
 
-## 6. Chuyển đổi kiểu bằng ConvertingPropertyAccessor
+## 6. Type Conversion with ConvertingPropertyAccessor
 
-Dữ liệu từ biểu mẫu thường là chuỗi, trong khi thuộc tính domain có thể là `Integer`, `UUID` hoặc một value object. Khi cần chuyển đổi, dùng `ConvertingPropertyAccessor<T>` bọc accessor gốc và truyền `ConversionService` rõ ràng.
+Form data is often strings, whereas domain properties may be `Integer`, `UUID`, or a value object. When conversion is needed, wrap the original accessor with `ConvertingPropertyAccessor<T>` and pass an explicit `ConversionService`.
 
-Wrapper này chuyển giá trị đầu vào sang kiểu thuộc tính khi gán, đồng thời cung cấp biến thể `getProperty(property, targetType)` để đọc theo một kiểu đích có thể chuyển đổi. [API ConvertingPropertyAccessor](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/ConvertingPropertyAccessor.html).
+This wrapper converts the input value to the property type when setting, and provides the `getProperty(property, targetType)` overload to read in a convertible target type. [ConvertingPropertyAccessor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/ConvertingPropertyAccessor.html).
 
 ```java
 import org.springframework.core.convert.support.DefaultConversionService;
@@ -210,50 +210,50 @@ var accessor = new ConvertingPropertyAccessor<Customer>(
 
 accessor.setProperty(age, "29");
 
-Object domainValue = accessor.getProperty(age);       // Integer có giá trị 29
+Object domainValue = accessor.getProperty(age);       // Integer with value 29
 String textValue = accessor.getProperty(age, String.class); // "29"
 Customer updated = accessor.getBean();
 ```
 
-Ở đây, `DefaultConversionService` cung cấp chuyển đổi chuỗi và số phù hợp cho ví dụ. Với value object riêng như `CustomerCode`, hãy đăng ký converter mà ứng dụng cần vào đúng conversion service được truyền cho wrapper. Việc đã đăng ký converter trong cấu hình của một store hoặc trong Spring MVC không tự làm thay đổi instance `conversions` vừa tạo.
+Here, `DefaultConversionService` provides string-and-number conversions suited for the example. For custom value objects such as `CustomerCode`, register the converters your application needs in the exact conversion service passed to the wrapper. Having registered converters in a store's configuration or in Spring MVC does not automatically alter the newly created `conversions` instance.
 
-Việc chuyển sang `String` khi đọc chỉ thay hình thức kết quả đọc; nó không đổi kiểu thuộc tính `age` trong đối tượng thành chuỗi. Ngược lại, khi gán `"abc"` cho `Integer`, conversion phải báo lỗi thay vì âm thầm bỏ qua.
+Converting to `String` on read only changes the representation of the read result; it does not change the `age` property's type in the object to a string. Conversely, when assigning `"abc"` to an `Integer`, conversion must report an error rather than silently ignoring it.
 
-Mã nguồn wrapper thể hiện việc chuyển đổi dựa trên kiểu thuộc tính, giữ nguyên giá trị đã tương thích và chuyển tiếp `null`. Điều đó cũng có nghĩa đây không phải một bộ chuyển đổi toàn bộ cấu trúc JSON thành đồ thị domain hay bộ mapping đầy đủ của store. [Mã nguồn ConvertingPropertyAccessor](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/mapping/model/ConvertingPropertyAccessor.java).
+The wrapper's source code shows conversion based on property type, preserving already-compatible values, and forwarding `null`. This also means it is not a full JSON-to-domain-graph converter or a complete store mapper. [ConvertingPropertyAccessor source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/mapping/model/ConvertingPropertyAccessor.java).
 
-### Phân biệt null, thiếu thuộc tính và thiếu dữ liệu cập nhật
+### Distinguishing Null, Missing Property, and Missing Update Data
 
-| Tình huống | Ý nghĩa |
+| Situation | Meaning |
 | --- | --- |
-| Không tìm thấy property metadata | Tên thuộc tính không thuộc mô hình đang tra cứu |
-| Property tồn tại, `getProperty(...)` trả `null` | Thuộc tính hiện không có giá trị trên đối tượng |
-| Request không chứa khóa `age` | Có thể là yêu cầu giữ nguyên tuổi, tùy hợp đồng cập nhật |
-| Request có khóa `age` với giá trị `null` | Có thể là yêu cầu xóa tuổi, nếu ứng dụng cho phép |
+| Property metadata not found | The property name does not belong to the model being queried |
+| Property exists, `getProperty(...)` returns `null` | The property currently has no value on the object |
+| Request does not contain key `age` | May mean keep age unchanged, depending on update contract |
+| Request contains key `age` with value `null` | May mean clear age, if the application allows it |
 
-Đối với thuộc tính kiểu primitive như `int`, không có giá trị Java `null` để gán. Đối với `Integer`, việc có thể giữ `null` về mặt kiểu Java không có nghĩa các quy tắc nghiệp vụ hoặc ràng buộc dữ liệu đều chấp nhận nó.
+For primitive-typed properties such as `int`, there is no Java `null` value to assign. For `Integer`, being able to hold `null` at the Java type level does not mean business rules or data constraints accept it.
 
-Nếu đang xử lý bản cập nhật từng phần bằng map, dùng `containsKey` để phân biệt khóa vắng mặt với khóa có giá trị `null`. Không gọi `get(...)` rồi tự suy ra rằng mọi kết quả `null` đều có nghĩa “giữ nguyên”.
+If processing partial updates via a map, use `containsKey` to distinguish an absent key from a key with value `null`. Do not call `get(...)` and assume every `null` result means "leave unchanged."
 
-## 7. Thuộc tính lồng nhau cần property path
+## 7. Nested Properties Require a Property Path
 
-`PersistentPropertyAccessor` cơ bản nhận một `PersistentProperty`, không nhận chuỗi biểu thức tùy ý. `getRequiredPersistentProperty("address.city")` không phải cách duyệt hai cấp đối tượng.
+The basic `PersistentPropertyAccessor` accepts a `PersistentProperty`, not an arbitrary expression string. `getRequiredPersistentProperty("address.city")` is not how you traverse two object levels.
 
-Nếu một domain type có cấu trúc `address.city`, luồng truy cập đúng là:
+If a domain type has an `address.city` structure, the proper access flow is:
 
-1. Dùng `mappingContext.getPersistentPropertyPath("address.city", DomainType.class)` để lấy đường dẫn gồm các property metadata.
-2. Lấy accessor mở rộng bằng `entity.getPropertyPathAccessor(bean)`.
-3. Đọc hoặc gán qua overload nhận `PersistentPropertyPath`.
-4. Lấy lại đối tượng gốc hiện hành bằng `getBean()` sau cập nhật.
+1. Use `mappingContext.getPersistentPropertyPath("address.city", DomainType.class)` to obtain a path consisting of property metadata.
+2. Obtain the extended accessor via `entity.getPropertyPathAccessor(bean)`.
+3. Read or assign via the overload accepting `PersistentPropertyPath`.
+4. Retrieve the current root object via `getBean()` after the update.
 
-`PersistentPropertyPathAccessor<T>` mở rộng accessor cơ bản để hỗ trợ đường dẫn. Với overload gán thông thường, các đối tượng trung gian phải khác `null`; không có cam kết tự tạo `address` chỉ vì bạn muốn gán `address.city`. Các overload có `AccessOptions` cho phép cấu hình hành vi phù hợp với API tương ứng. [API PersistentPropertyPathAccessor](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentPropertyPathAccessor.html).
+`PersistentPropertyPathAccessor<T>` extends the basic accessor to support paths. With standard assignment overloads, intermediate objects must be non-`null`; there is no guarantee that `address` will be auto-created just because you want to set `address.city`. Overloads accepting `AccessOptions` allow configuring behavior per the corresponding API. [PersistentPropertyPathAccessor API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentPropertyPathAccessor.html).
 
-Ví dụ, nếu khách hàng chưa có địa chỉ, application service có thể yêu cầu tạo một `Address` hợp lệ trước rồi mới cập nhật thành phố. Việc tự tạo một đối tượng rỗng có thể vi phạm quy tắc bắt buộc mã quốc gia hoặc mã bưu chính.
+For example, if a customer does not yet have an address, an application service may require creating a valid `Address` first before updating the city. Auto-creating an empty object could violate rules requiring a country code or postal code.
 
-Với collection hoặc map, không suy ra rằng một chuỗi như `addresses[0].city` được hỗ trợ giống cú pháp binding của một framework khác. Hãy chọn API và chính sách duyệt rõ ràng, đồng thời xác định ứng dụng cho phép sửa phần tử nào.
+For collections or maps, do not assume a string like `addresses[0].city` is supported like binding syntax in another framework. Choose an explicit API and traversal policy, and define which elements the application permits modifying.
 
-## 8. Một helper truy cập có kiểm soát
+## 8. A Controlled Access Helper
 
-Ví dụ dưới đây minh họa việc giữ metadata, đối tượng và chuyển đổi trong cùng một luồng. `allowedProperties` là danh sách do ứng dụng cấu hình cho thao tác hiện tại; nó không phải danh sách tùy ý lấy từ request.
+The example below illustrates keeping metadata, object, and conversion in a single flow. `allowedProperties` is a list configured by the application for the current operation; it is not an arbitrary list taken from the request.
 
 ```java
 import java.util.Objects;
@@ -284,22 +284,22 @@ public final class MetadataPropertyEditor {
         Objects.requireNonNull(allowedProperties, "allowedProperties");
 
         if (!entity.getType().isInstance(bean)) {
-            throw new IllegalArgumentException("Metadata không khớp kiểu đối tượng");
+            throw new IllegalArgumentException("Metadata does not match object type");
         }
 
         if (!allowedProperties.contains(propertyName)) {
-            throw new IllegalArgumentException("Thuộc tính không được phép sửa");
+            throw new IllegalArgumentException("Property is not allowed to be modified");
         }
 
         PersistentProperty<?> property =
                 entity.getRequiredPersistentProperty(propertyName);
 
         if (entity.isIdProperty(property) || entity.isVersionProperty(property)) {
-            throw new IllegalArgumentException("Không sửa ID hoặc version tại đây");
+            throw new IllegalArgumentException("Do not modify ID or version here");
         }
 
         if (rawValue == null && property.getType().isPrimitive()) {
-            throw new IllegalArgumentException("Primitive không nhận giá trị null");
+            throw new IllegalArgumentException("Primitive cannot accept null value");
         }
 
         var accessor = new ConvertingPropertyAccessor<T>(
@@ -311,7 +311,7 @@ public final class MetadataPropertyEditor {
 }
 ```
 
-Ví dụ sử dụng với `Customer` và context đã cấu hình:
+Usage example with `Customer` and a configured context:
 
 ```java
 var editor = new MetadataPropertyEditor(new DefaultConversionService());
@@ -321,63 +321,63 @@ var editable = Set.of("displayName", "age");
 Customer updated = editor.assign(entity, customer, "age", "29", editable);
 ```
 
-Helper xử lý một thuộc tính trực tiếp và trả đối tượng hiện hành. Nó không thay thế validation giá trị tuổi, quyền sửa đúng khách hàng hoặc kiểm tra tenant. Quy tắc không sửa ID/version trong helper là chính sách minh họa của luồng cập nhật hồ sơ; các thành phần mapping chuyên biệt có thể có trách nhiệm khác với những thuộc tính này.
+The helper handles one direct property and returns the current object. It does not replace validating the age value, authorization to edit the specific customer, or tenant checks. The rule against modifying ID/version in the helper is an illustrative policy for a profile-update flow; specialized mapping components may have different responsibilities regarding those properties.
 
-Cũng không dùng riêng `PersistentProperty.isWritable()` làm điều kiện “người dùng được phép sửa”. Trong hợp đồng metadata, phương thức đó nói đến việc giá trị có được ghi ra datastore hay không. Quyền chỉnh sửa của ứng dụng cần chính sách riêng. [Ý nghĩa isWritable trong PersistentProperty](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentProperty.html).
+Also do not use `PersistentProperty.isWritable()` alone as the condition for "the user is allowed to edit." In the metadata contract, that method refers to whether the value is written to the datastore. Application edit permissions require their own policy. [Meaning of isWritable in PersistentProperty](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/PersistentProperty.html).
 
-Nếu ghép nhiều lần gán vào một thao tác, cần tính đến thất bại giữa chừng. Đối tượng mutable có thể đã nhận thay đổi thứ nhất trước khi thay đổi thứ hai lỗi. Accessor không cung cấp rollback trong bộ nhớ. Ứng dụng có thể chuẩn bị và kiểm tra dữ liệu trước, hoặc áp dụng cập nhật lên một bản sao/đối tượng mới phù hợp với mô hình domain.
+If combining multiple assignments into one operation, account for partial failure. A mutable object may have already received the first change before the second change fails. The accessor does not provide in-memory rollback. The application can prepare and validate data beforehand, or apply updates to a copy or new object fitting the domain model.
 
-## 9. Ranh giới với lưu trữ, auditing và tối ưu truy cập
+## 9. Boundaries with Storage, Auditing, and Access Optimization
 
-### 9.1. Truy cập thuộc tính chưa phải thao tác lưu
+### 9.1. Property Access Is Not Yet a Save Operation
 
-Sau `setProperty`, ứng dụng mới có trạng thái đối tượng đã thay đổi. Luồng lưu sau đó phải tuân theo module đang sử dụng: repository, converter, transaction và cơ chế theo dõi thay đổi nếu có.
+After `setProperty`, the application only has a modified object state. The subsequent save flow must follow the module in use: repository, converter, transaction, and change tracking if applicable.
 
-Không có bảo đảm chung rằng chỉ cần thay đổi một bean bất kỳ là dữ liệu trong store được cập nhật. Trong một ngữ cảnh quản lý đối tượng cụ thể, framework có thể phát hiện thay đổi khi giao dịch hoàn tất; hành vi đó đến từ ngữ cảnh persistence tương ứng, không đến từ hợp đồng accessor.
+There is no general guarantee that simply mutating an arbitrary bean updates data in the store. Within a specific object-managed context, the framework may detect changes when a transaction completes; that behavior comes from the corresponding persistence context, not from the accessor contract.
 
-Các nguyên tắc object mapping trong tài liệu Commons áp dụng cho những module tự triển khai mapping, chẳng hạn MongoDB, Redis, Cassandra và Relational. Spring Data JPA ủy quyền mapping cho JPA provider. Vì vậy, không dùng một ví dụ field access của Commons để suy ra chính xác cách provider JPA tải và cập nhật entity. [Phạm vi object mapping của Commons](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
+The object mapping principles in the Commons documentation apply to modules that implement mapping themselves, such as MongoDB, Redis, Cassandra, and Relational. Spring Data JPA delegates mapping to the JPA provider. Therefore, do not use a Commons field-access example to deduce the exact way a JPA provider loads and updates entities. [Commons object mapping scope](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
 
-### 9.2. Metadata không tự kích hoạt tính năng khác
+### 9.2. Metadata Does Not Automatically Trigger Other Features
 
-| Tính năng liên quan trong module | Điều cần cấu hình hoặc thực hiện riêng |
+| Related Module Feature | What Must Be Configured or Executed Separately |
 | --- | --- |
-| Auditing | Auditing infrastructure, thời điểm ghi và nguồn auditor của store |
-| Validation | Quy tắc giá trị và điểm gọi validation phù hợp với luồng cập nhật |
-| Optimistic locking | Cơ chế lưu và kiểm tra version của module dữ liệu |
-| Projection | Hợp đồng kết quả truy vấn hoặc tầng chuyển đổi đầu ra |
-| Derived query, QBE | Repository và executor truy vấn phù hợp; accessor không thực thi truy vấn |
+| Auditing | Auditing infrastructure, write timing, and the store's auditor source |
+| Validation | Value rules and validation invocation point fitting the update flow |
+| Optimistic locking | The data module's save and version-checking mechanism |
+| Projection | Query result contract or output conversion layer |
+| Derived query, QBE | Appropriate repository and query executor; accessor does not execute queries |
 
-Ví dụ, việc đọc được thuộc tính `lastModifiedDate` qua metadata không làm ngày sửa đổi tự thay khi gọi một setter. Tương tự, gán một giá trị vào `version` không tương đương với việc kho dữ liệu đã kiểm tra xung đột ghi.
+For example, being able to read `lastModifiedDate` via metadata does not automatically update the modification date when calling a setter. Similarly, setting a value on `version` is not equivalent to the data store checking for write conflicts.
 
-### 9.3. Không phụ thuộc implementation accessor
+### 9.3. Do Not Depend on Accessor Implementations
 
-Spring Data có factory sinh bytecode để tăng tốc truy cập thuộc tính. Cơ chế này có thể dùng method handle hoặc truy cập field/getter/setter tùy metadata và điều kiện hỗ trợ của runtime. [API ClassGeneratingPropertyAccessorFactory](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/ClassGeneratingPropertyAccessorFactory.html).
+Spring Data has a bytecode-generating factory to speed up property access. This mechanism can use method handles or field/getter/setter access depending on metadata and runtime support conditions. [ClassGeneratingPropertyAccessorFactory API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/model/ClassGeneratingPropertyAccessorFactory.html).
 
-Phần tích hợp thông thường nên gọi `entity.getPropertyAccessor(bean)` và làm việc với interface. Không ép kiểu accessor sang một lớp được sinh ra hay tự giả định mọi lần gọi đều sử dụng reflection. Khi cần đánh giá hiệu năng, đo trên domain class, JDK và cấu hình triển khai thực tế.
+Normal integration code should call `entity.getPropertyAccessor(bean)` and work against the interface. Do not cast the accessor to a generated class or assume every call uses reflection. When evaluating performance, benchmark on your actual domain classes, JDK, and deployment configuration.
 
-Về vòng đời, accessor giữ tham chiếu đối tượng hiện hành và có thể thay tham chiếu đó. Hãy tạo accessor theo lượt thao tác, không giả định có thể dùng chung an toàn giữa các request hoặc thread. Ngoài khả năng ghi chồng, việc giữ accessor quá lâu còn làm giữ lại đối tượng domain không cần thiết.
+Regarding lifecycle, an accessor holds a reference to the current object and can replace that reference. Create an accessor per operation pass; do not assume it can be safely shared across requests or threads. Besides potential overwrites, retaining an accessor for too long also keeps domain objects alive unnecessarily.
 
-## 10. Lỗi thường gặp và bài tập quan sát
+## 10. Common Errors and Observation Exercises
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Không tìm thấy thuộc tính | Tên Java property, domain type và mapping context đã chọn |
-| Đọc thuộc tính trả `null` | Phân biệt giá trị chưa có với metadata không tồn tại |
-| Gán chuỗi vào số thất bại | Có dùng converting wrapper và converter đúng hay chưa |
-| Thay đổi biến mất với immutable entity | Có lấy và sử dụng `getBean()` sau cập nhật không |
-| Thay đổi thứ hai làm mất thay đổi thứ nhất | Có tạo lại accessor từ instance cũ trong mỗi lượt không |
-| Setter không được gọi | Mapping đang dùng field access hay property access |
-| Gán được trong bộ nhớ nhưng store không đổi | Luồng lưu, transaction và ngữ cảnh persistence tương ứng |
-| Lỗi khi gán đường dẫn lồng nhau | Đúng path accessor chưa, đối tượng trung gian có `null` không |
+| Property not found | Java property name, domain type, and selected mapping context |
+| Reading property returns `null` | Distinguish absent value from non-existent metadata |
+| Assigning string to number fails | Whether the converting wrapper and right converter are used |
+| Changes disappear with immutable entity | Whether `getBean()` is retrieved and used after updating |
+| Second change loses first change | Whether the accessor is recreated from the old instance on each pass |
+| Setter is not called | Whether mapping is using field access or property access |
+| Assigned in memory but store unchanged | Corresponding save flow, transaction, and persistence context |
+| Error assigning nested path | Correct path accessor used, or whether intermediate object is `null` |
 
-Trong ứng dụng demo đã cấu hình store và mapping context, hãy thực hiện các tình huống sau:
+In a demo application with a configured store and mapping context, run through the following scenarios:
 
-1. Dùng `Customer` để đọc `displayName`, gán tên mới và lấy `getBean()`. Quan sát cả giá trị lẫn quan hệ tham chiếu giữa đầu vào và đầu ra.
-2. Lặp lại với `ImmutableCustomer`. Xác nhận tên trên `original` giữ nguyên và tên trên đối tượng trả từ accessor đã thay đổi.
-3. Dùng converting wrapper gán `"29"`, sau đó gán `"abc"` cho `age`. Phân biệt chuyển đổi thành công với lỗi định dạng, không nuốt lỗi thành giá trị cũ.
-4. So sánh property không tồn tại với property tồn tại có giá trị `null`. Sau đó so sánh bản cập nhật không chứa khóa `age` với bản cập nhật chứa khóa có giá trị `null`.
-5. Dùng helper với thuộc tính được phép, thuộc tính ngoài danh sách và ID/version nếu domain có khai báo. Giải thích đâu là metadata và đâu là chính sách của ứng dụng.
-6. Mở rộng một domain demo có `address.city`. Thử truy cập khi `address` tồn tại và khi `address` là `null`, rồi thiết kế cách tạo địa chỉ hợp lệ trước cập nhật.
-7. Sau khi thay đổi đối tượng, thực hiện luồng lưu của store và đọc lại để kiểm tra dữ liệu. Phân biệt rõ kết quả truy cập trong bộ nhớ với kết quả đã được lưu.
+1. Use `Customer` to read `displayName`, assign a new name, and call `getBean()`. Observe both the values and the reference relationship between input and output.
+2. Repeat with `ImmutableCustomer`. Confirm the name on `original` stays unchanged while the name on the object returned from the accessor has changed.
+3. Use the converting wrapper to assign `"29"`, then assign `"abc"` to `age`. Distinguish successful conversion from format errors rather than swallowing errors as the old value.
+4. Compare a non-existent property with an existing property holding `null`. Then compare an update omitting the `age` key with an update containing the key set to `null`.
+5. Use the helper with an allowed property, an unlisted property, and ID/version if declared by the domain. Explain what belongs to metadata and what belongs to application policy.
+6. Extend a demo domain with `address.city`. Try accessing when `address` exists and when `address` is `null`, then design how to create a valid address before updating.
+7. After modifying the object, execute the store's save flow and read it back to verify the data. Clearly distinguish in-memory access results from persisted results.
 
-Khi giải thích từng kết quả, nêu rõ metadata đến từ context nào, property thuộc entity nào, giá trị được chuyển kiểu ở đâu và đối tượng nào phải đi tiếp vào luồng xử lý. Đó là những thông tin giúp sử dụng `PersistentPropertyAccessor` đúng vai trò trong hạ tầng Spring Data.
+When explaining each result, state which context the metadata comes from, which entity the property belongs to, where the value is type-converted, and which object must proceed down the processing pipeline. Those details ensure `PersistentPropertyAccessor` is used in its proper role within Spring Data infrastructure.

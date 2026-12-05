@@ -1,93 +1,93 @@
-# LDAP bind authentication là gì?
+# What is LDAP bind authentication?
 
-Trong một ứng dụng dùng **Spring LDAP**, người dùng có thể đăng nhập bằng tài khoản được quản lý ở một dịch vụ thư mục như OpenLDAP hoặc Active Directory. Thay vì tự lưu và so khớp mật khẩu trong ứng dụng, backend yêu cầu máy chủ LDAP xác minh danh tính thông qua thao tác **bind**. Cơ chế này được gọi là **LDAP bind authentication**.
+In an application using **Spring LDAP**, users can log in with accounts managed in a directory service such as OpenLDAP or Active Directory. Instead of storing and matching passwords inside the application, the backend asks the LDAP server to verify identity through a **bind** operation. This mechanism is called **LDAP bind authentication**.
 
-Ví dụ: nhân viên nhập tên đăng nhập `lan` và mật khẩu trên trang nội bộ. Ứng dụng Spring tìm ra Distinguished Name (DN) của tài khoản `lan`, sau đó thử bind đến LDAP bằng DN và mật khẩu được cung cấp. Máy chủ LDAP quyết định bộ thông tin xác thực đó có hợp lệ hay không.
+For example: an employee enters the username `lan` and a password on an internal portal. The Spring application looks up the Distinguished Name (DN) of the `lan` account, then attempts to bind to LDAP using that DN and the provided password. The LDAP server decides whether those credentials are valid.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `bind`, `search` và kiểm tra quyền (authorization) trong LDAP.
-- Giải thích được hai cách đăng nhập phổ biến: **bind trực tiếp theo DN** và **tìm DN rồi bind**.
-- Mô tả vai trò của tài khoản dịch vụ, `ContextSource` và `LdapTemplate.authenticate(...)` trong Spring LDAP.
-- Nhận biết các rủi ro liên quan đến TLS, mật khẩu rỗng, LDAP filter injection, thông báo lỗi và vòng đời kết nối.
-- Triển khai một ví dụ xác thực căn bản, đồng thời xác định được các trường hợp cần kiểm thử.
+- Distinguish between `bind`, `search`, and authorization checks in LDAP.
+- Explain the two common login approaches: **direct bind by DN** and **search DN then bind**.
+- Describe the role of the service account, `ContextSource`, and `LdapTemplate.authenticate(...)` in Spring LDAP.
+- Recognize risks related to TLS, empty passwords, LDAP filter injection, error messages, and connection lifecycle.
+- Implement a basic authentication example while identifying the cases that need to be tested.
 
-## 1. Bind là thao tác gì trong LDAP?
+## 1. What is a Bind Operation in LDAP?
 
-LDAP là giao thức truy cập dịch vụ thư mục. Mỗi entry có một **DN** định danh vị trí trong cây thư mục, chẳng hạn:
+LDAP is a protocol for accessing directory services. Each entry has a **DN** identifying its location in the directory tree, for example:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Trong đó, `uid=lan` là Relative Distinguished Name (RDN) của entry; các thành phần `ou=people`, `dc=example` và `dc=org` tạo nên đường dẫn đến entry. Giá trị `uid` là một thuộc tính và **không tự động đồng nghĩa với DN đầy đủ**.
+Here, `uid=lan` is the Relative Distinguished Name (RDN) of the entry; the components `ou=people`, `dc=example`, and `dc=org` form the path to the entry. The value of `uid` is an attribute and **is not automatically synonymous with the full DN**.
 
-**Bind** là yêu cầu thiết lập danh tính xác thực cho một phiên làm việc LDAP. Ở kiểu **simple bind** thường gặp, client gửi DN (hoặc tên định danh được máy chủ chấp nhận) cùng mật khẩu đến máy chủ; máy chủ trả về kết quả thành công hoặc thất bại. Một số máy chủ cũng hỗ trợ bind qua **SASL** (ví dụ cơ chế dựa trên Kerberos), có quy trình trao đổi thông tin xác thực khác simple bind.
+**Bind** is a request to establish an authenticated identity for an LDAP session. In the common **simple bind** form, the client sends a DN (or an identifier accepted by the server) together with a password to the server; the server returns success or failure. Some servers also support binding via **SASL** (for example, Kerberos-based mechanisms), which uses a different credential exchange flow than simple bind.
 
-| Khái niệm | Chức năng | Ví dụ |
+| Concept | Function | Example |
 |---|---|---|
-| `Search` | Tìm entry thỏa điều kiện | Tìm tài khoản có `uid=lan` trong `ou=people` |
-| `Bind` | Xác lập danh tính trên kết nối LDAP | Bind bằng DN của Lan và mật khẩu vừa nhập |
-| `Compare` | Đối chiếu một giá trị thuộc tính theo quy tắc máy chủ | Kiểm tra một thuộc tính có giá trị chỉ định; không thay thế đầy đủ cho quy trình bind xác thực người dùng |
-| `Authorization` | Kiểm tra danh tính đã xác thực có quyền thực hiện hành động hay không | Xét nhóm hoặc quyền trước khi truy cập chức năng quản trị |
+| `Search` | Finds entries matching a condition | Find an account with `uid=lan` in `ou=people` |
+| `Bind` | Establishes identity on an LDAP connection | Bind using Lan's DN and the password just entered |
+| `Compare` | Compares an attribute value according to server rules | Check whether an attribute has a specified value; does not fully replace the user bind authentication flow |
+| `Authorization` | Checks whether the authenticated identity has permission to perform an action | Check groups or permissions before accessing administrative features |
 
-Khi bind thành công, máy chủ xác nhận thông tin xác thực theo chính sách của nó. **Bind thành công không đồng nghĩa với có mọi quyền**, cũng không tự tạo HTTP session, cookie hay JWT cho ứng dụng. Ứng dụng phải tự quyết định quy tắc phân quyền và cách duy trì phiên đăng nhập.
+When a bind succeeds, the server confirms the credentials according to its policy. **A successful bind does not mean having all permissions**, nor does it automatically create an HTTP session, cookie, or JWT for the application. The application must decide its own authorization rules and how to maintain the login session.
 
-> **Điểm mấu chốt:** Với bind authentication, ứng dụng không cần đọc thuộc tính `userPassword` để tự so sánh mật khẩu. Máy chủ LDAP thực hiện việc kiểm tra mật khẩu và chính sách tài khoản; cách lưu mật khẩu bên trong thư mục do máy chủ quản lý.
+> **Key takeaway:** With bind authentication, the application does not need to read the `userPassword` attribute to compare passwords itself. The LDAP server performs password verification and enforces account policies; how passwords are stored inside the directory is managed by the server.
 
-## 2. Luồng xác thực diễn ra như thế nào?
+## 2. How Does the Authentication Flow Work?
 
-Có hai chiến lược thường gặp, tùy ứng dụng đã biết DN người dùng hay chưa.
+There are two common strategies, depending on whether the application already knows the user's DN.
 
-### 2.1. Bind trực tiếp khi biết DN
+### 2.1. Direct Bind When the DN Is Known
 
-Giả sử tổ chức quy định mỗi người dùng đều nằm dưới `ou=people,dc=example,dc=org`, với RDN luôn là `uid=<tên đăng nhập>`. Ứng dụng có thể dựng DN từ tên đăng nhập rồi thử bind:
+Suppose the organization specifies that every user resides under `ou=people,dc=example,dc=org`, with the RDN always being `uid=<username>`. The application can construct the DN from the username and attempt to bind:
 
-1. Nhận `username=lan` và mật khẩu từ biểu mẫu đăng nhập.
-2. Tạo DN `uid=lan,ou=people,dc=example,dc=org` bằng API dựng DN an toàn.
-3. Mở ngữ cảnh LDAP và thử simple bind với DN cùng mật khẩu của người dùng.
-4. Nếu máy chủ chấp nhận, trả về kết quả xác thực thành công; nếu từ chối thì thất bại.
-5. Đóng ngữ cảnh xác thực sau khi hoàn thành.
+1. Receive `username=lan` and password from the login form.
+2. Construct the DN `uid=lan,ou=people,dc=example,dc=org` using a safe DN-building API.
+3. Open an LDAP context and attempt a simple bind with the user's DN and password.
+4. If the server accepts it, return an authentication success result; if rejected, return failure.
+5. Close the authentication context after completion.
 
-Ưu điểm là không cần tìm kiếm entry trước khi xác thực. Hạn chế là cách này **chỉ phù hợp khi quy tắc DN thực sự ổn định**. Trong thực tế, tài khoản có thể nằm ở các organizational unit (OU) khác nhau, bị chuyển OU hoặc dùng RDN là `cn` thay vì `uid`.
+The advantage is that no entry search is needed before authentication. The limitation is that this approach **is only suitable when the DN rule is truly stable**. In practice, accounts may reside in different organizational units (OUs), be moved between OUs, or use `cn` as the RDN instead of `uid`.
 
-Khi dựng DN từ đầu vào, phải escape giá trị RDN đúng chuẩn, ví dụ dùng `LdapNameBuilder` hoặc API `javax.naming.ldap.Rdn`. Nối chuỗi tùy ý từ dữ liệu người dùng có thể tạo DN sai hoặc gây lỗi về bảo mật.
+When building a DN from input, RDN values must be escaped according to standard rules—for example, using `LdapNameBuilder` or the `javax.naming.ldap.Rdn` API. Arbitrary string concatenation from user input can produce an invalid DN or introduce security vulnerabilities.
 
-### 2.2. Tìm DN rồi bind (search + bind)
+### 2.2. Search DN Then Bind (search + bind)
 
-Trong hệ thống thực tế, người dùng thường chỉ biết tên đăng nhập hoặc email, không biết DN. Khi đó, ứng dụng tìm tài khoản trước rồi mới kiểm tra mật khẩu.
+In real-world systems, users usually only know their username or email, not their DN. In that case, the application searches for the account first and then verifies the password.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
-    participant App as Ứng dụng Spring
-    participant Dir as Máy chủ LDAP
-    U->>App: Gửi username + password qua HTTPS
-    App->>Dir: Bind bằng tài khoản dịch vụ (cho phép tìm kiếm)
-    Dir-->>App: Thành công
-    App->>Dir: Search uid=lan trong ou=people
-    Dir-->>App: DN của entry khớp
-    App->>Dir: Bind riêng với DN người dùng + password
-    alt Thông tin xác thực hợp lệ
-        Dir-->>App: Bind thành công
-        App-->>U: Đăng nhập thành công theo chính sách ứng dụng
-    else Không hợp lệ
-        Dir-->>App: Bind thất bại
-        App-->>U: Thông báo đăng nhập không thành công
+    actor U as User
+    participant App as Spring Application
+    participant Dir as LDAP Server
+    U->>App: Send username + password over HTTPS
+    App->>Dir: Bind with service account (search permission)
+    Dir-->>App: Success
+    App->>Dir: Search uid=lan in ou=people
+    Dir-->>App: DN of matching entry
+    App->>Dir: Separate bind with user DN + password
+    alt Valid credentials
+        Dir-->>App: Bind succeeded
+        App-->>U: Login succeeded per application policy
+    else Invalid credentials
+        Dir-->>App: Bind failed
+        App-->>U: Login failed message
     end
 ~~~
 
-Chi tiết từng bước:
+Step-by-step details:
 
-1. **Service bind:** backend dùng tài khoản kỹ thuật có quyền tìm kiếm tối thiểu cần thiết (chẳng hạn `cn=svc-reader,ou=system,dc=example,dc=org`). Một số thư mục cho phép tìm kiếm ẩn danh, nhưng ứng dụng doanh nghiệp thường kiểm soát quyền tìm qua tài khoản dịch vụ.
-2. **Search:** tìm entry bằng bộ lọc LDAP, ví dụ `(&(objectClass=inetOrgPerson)(uid=lan))` với phạm vi tìm kiếm trong `ou=people`.
-3. **Lấy DN:** kết quả có thể là `uid=lan,ou=people,dc=example,dc=org`. Ứng dụng phải thiết kế để mỗi tên đăng nhập ánh xạ tới **đúng một danh tính**; hai entry cùng phù hợp là vấn đề cần xử lý, không nên mặc nhiên chọn ngẫu nhiên.
-4. **User bind:** tạo ngữ cảnh xác thực bằng **DN của người dùng** và mật khẩu vừa nhập. Kết quả bind là bằng chứng xác thực do LDAP trả về.
-5. **Đóng/ngắt kết nối phù hợp:** kết nối/ngữ cảnh dùng cho user bind không được vô tình trở thành kết nối có quyền dùng cho các thao tác quản trị tiếp theo.
+1. **Service bind:** the backend uses a technical account with the minimum required search permissions (for example, `cn=svc-reader,ou=system,dc=example,dc=org`). Some directories allow anonymous searches, but enterprise applications typically control search permissions through a service account.
+2. **Search:** locate the entry using an LDAP filter, such as `(&(objectClass=inetOrgPerson)(uid=lan))`, scoped to `ou=people`.
+3. **Retrieve DN:** the result may be `uid=lan,ou=people,dc=example,dc=org`. The application must be designed so that each username maps to **exactly one identity**; two matching entries is an error condition that must be handled rather than arbitrarily picking one.
+4. **User bind:** create an authentication context using the **user's DN** and the entered password. The bind result is the authentication proof returned by LDAP.
+5. **Close/disconnect properly:** the connection/context used for the user bind must not accidentally become a privileged connection reused for subsequent administrative operations.
 
-Một entry người dùng có thể có dạng (cố ý bỏ qua thuộc tính mật khẩu):
+A user entry might look like this (intentionally omitting the password attribute):
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -98,33 +98,33 @@ sn: Tran
 mail: lan@example.org
 ~~~
 
-Không cần lấy `userPassword` từ entry để xác thực. Việc tìm DN và thử bind cũng là hai bước khác nhau: tìm thấy người dùng **không có nghĩa** người đó đã được xác thực.
+There is no need to retrieve `userPassword` from the entry to authenticate. Finding the DN and attempting a bind are also two distinct steps: finding the user **does not mean** the user is authenticated.
 
-### 2.3. So sánh hai chiến lược
+### 2.3. Comparing the Two Strategies
 
-| Tiêu chí | Bind trực tiếp | Search rồi bind |
+| Criterion | Direct Bind | Search Then Bind |
 |---|---|---|
-| Đầu vào | Tên đăng nhập có thể suy ra DN theo quy tắc cố định | Tên đăng nhập/email; DN được tra cứu |
-| Search trước khi xác thực | Không bắt buộc | Có |
-| Tài khoản dịch vụ để tìm kiếm | Thường không cần | Thường cần nếu không cho search ẩn danh |
-| Dễ thích ứng khi di chuyển entry giữa các OU | Thấp | Cao hơn, nếu phạm vi tìm kiếm đủ rộng |
-| Rủi ro thiết kế | Suy DN sai, ghép DN không escape | Bộ lọc không escape, kết quả không duy nhất, quyền search quá rộng |
+| Input | Username from which DN can be derived by a fixed rule | Username/email; DN is looked up |
+| Search before authentication | Not required | Yes |
+| Service account for searching | Usually not needed | Usually needed if anonymous search is disallowed |
+| Adaptability when entries move across OUs | Low | Higher, if search scope is broad enough |
+| Design risks | Wrong DN derivation, unescaped DN concatenation | Unescaped filter, non-unique results, overly broad search permissions |
 
-## 3. LDAP bind authentication trong Spring LDAP
+## 3. LDAP Bind Authentication in Spring LDAP
 
-Spring LDAP xây dựng các API trên Java Naming and Directory Interface (JNDI), giúp ứng dụng làm việc với dịch vụ thư mục qua `ContextSource`, `LdapTemplate`, `LdapClient` và các tiện ích thao tác DN, filter. Đối với bài toán đăng nhập bằng bind:
+Spring LDAP builds APIs on top of Java Naming and Directory Interface (JNDI), helping applications interact with directory services via `ContextSource`, `LdapTemplate`, `LdapClient`, and utilities for manipulating DNs and filters. For bind-based login:
 
-- **`ContextSource`** quản lý cách tạo ngữ cảnh kết nối LDAP, gồm URL, base DN và thông tin xác thực cho hoạt động tra cứu.
-- **`LdapTemplate`** cung cấp phương thức `authenticate(...)` cho kịch bản tìm entry bằng filter rồi xác thực bằng mật khẩu người dùng.
-- **`LdapClient`** là một API hướng fluent cho nhiều thao tác LDAP; khi chọn API xác thực, cần kiểm tra chữ ký phương thức theo phiên bản Spring LDAP đang dùng.
-- **Spring Security LDAP** cung cấp thành phần xác thực cho hệ thống dùng Spring Security. Ví dụ `BindAuthenticator` có thể tham gia vào luồng xác thực bảo mật của web app; nó là một lớp tích hợp khác với việc gọi `LdapTemplate.authenticate(...)` thủ công.
+- **`ContextSource`** manages how LDAP connection contexts are created, including URLs, base DN, and credentials for lookup operations.
+- **`LdapTemplate`** provides the `authenticate(...)` method for finding an entry by filter and then authenticating with the user's password.
+- **`LdapClient`** is a fluent API for many LDAP operations; when choosing an authentication API, check the method signatures for the Spring LDAP version in use.
+- **Spring Security LDAP** provides authentication components for systems using Spring Security. For example, `BindAuthenticator` can participate in a web app's security authentication flow; it is a different integration layer compared to manually calling `LdapTemplate.authenticate(...)`.
 
-### 3.1. Ví dụ với Spring Boot và `LdapTemplate.authenticate(...)`
+### 3.1. Example with Spring Boot and `LdapTemplate.authenticate(...)`
 
-Giả định ứng dụng đã khai báo dependency Spring LDAP (chẳng hạn thông qua Spring Boot starter phù hợp) và có `LdapTemplate` được cấu hình. Cấu hình minh họa:
+Assume the application has declared the Spring LDAP dependency (for instance via an appropriate Spring Boot starter) and has a configured `LdapTemplate`. Illustrative configuration:
 
 ~~~yaml
-# application.yml - giá trị minh họa; đặt secret vào biến môi trường
+# application.yml - illustrative values; store secrets in environment variables
 spring:
   ldap:
     urls: ldaps://ldap.example.org:636
@@ -133,9 +133,9 @@ spring:
     password: ${LDAP_READER_PASSWORD}
 ~~~
 
-Trong cấu hình trên, `username` và `password` là thông tin của **tài khoản dịch vụ dùng để truy vấn**, không phải tài khoản người dùng cuối đăng nhập. Máy chủ cần cho phép tài khoản này tìm kiếm những entry phù hợp. Hãy lấy mật khẩu từ biến môi trường hoặc secret manager và cấp quyền đọc tối thiểu.
+In the configuration above, `username` and `password` belong to the **service account used for querying**, not the end user logging in. The server must allow this account to search the relevant entries. Retrieve the password from environment variables or a secret manager and grant least-privilege read access.
 
-Đoạn mã Java sau mô tả cách tìm DN qua `uid` và để LDAP kiểm tra mật khẩu:
+The following Java code illustrates looking up a DN by `uid` and letting LDAP verify the password:
 
 ~~~java
 import org.springframework.ldap.core.LdapTemplate;
@@ -153,7 +153,7 @@ public class LdapBindLoginService {
     }
 
     public boolean authenticate(String username, String password) {
-        // Tránh gửi yêu cầu bind với mật khẩu rỗng.
+        // Avoid sending a bind request with an empty password.
         if (username == null || username.isBlank()
                 || password == null || password.isEmpty()) {
             return false;
@@ -169,19 +169,19 @@ public class LdapBindLoginService {
 }
 ~~~
 
-**Giải thích các điểm quan trọng:**
+**Explanation of key points:**
 
-1. `base("ou=people")` giới hạn khu vực tìm kiếm tương đối với `spring.ldap.base`, do đó trong ví dụ này ứng dụng tìm dưới `ou=people,dc=example,dc=org`.
-2. `where(...).is(username)` dùng query builder để tạo filter với giá trị đầu vào được xử lý theo quy tắc escape LDAP filter. Không nên tự nối filter kiểu `"(uid=" + username + ")"`.
-3. `ldapTemplate.authenticate(userQuery, password)` thực hiện luồng xác thực dựa trên truy vấn: tìm DN phù hợp rồi thử xác thực mật khẩu với máy chủ LDAP. API trả về `boolean` cho kết quả xác thực.
-4. Ví dụ là **dịch vụ xác thực ở tầng ứng dụng**, chưa tự tạo `SecurityContext`, session, JWT, chính sách khóa tài khoản hay quyền truy cập endpoint. Với ứng dụng Spring Security, hãy tích hợp kết quả vào cơ chế xác thực/ủy quyền của Spring Security thay vì tự coi giá trị `true` là toàn bộ quy trình bảo mật.
-5. Nếu LDAP không kết nối được, TLS lỗi hoặc không đủ quyền tìm kiếm, cần coi đó là **sự cố hệ thống**; không nên tự động kết luận người dùng nhập sai mật khẩu. Phân biệt lỗi khi ghi log/giám sát, đồng thời trả phản hồi bên ngoài đủ trung tính.
+1. `base("ou=people")` restricts the search area relative to `spring.ldap.base`, so in this example the application searches under `ou=people,dc=example,dc=org`.
+2. `where(...).is(username)` uses the query builder to create a filter with the input value handled according to LDAP filter escaping rules. Do not manually concatenate filters like `"(uid=" + username + ")"`.
+3. `ldapTemplate.authenticate(userQuery, password)` executes the query-based authentication flow: finding a matching DN and then attempting to authenticate the password against the LDAP server. The API returns a `boolean` indicating the authentication result.
+4. This example is an **application-layer authentication service**; it does not yet create a `SecurityContext`, session, JWT, account lockout policy, or endpoint access permissions. For Spring Security applications, integrate the result into Spring Security's authentication/authorization mechanism instead of treating `true` as the entire security workflow.
+5. If LDAP is unreachable, TLS fails, or search permissions are insufficient, treat it as a **system incident**; do not automatically conclude that the user entered the wrong password. Distinguish errors when logging/monitoring while returning a sufficiently neutral external response.
 
-Đoạn ví dụ giả định dữ liệu thư mục tuân thủ quy tắc `uid` duy nhất trong phạm vi truy vấn. Nếu thiết kế thực tế cho phép nhiều entry cùng `uid`, phải có bước xác minh tính duy nhất/điều chỉnh mô hình định danh trước khi chấp nhận kết quả xác thực.
+This example assumes directory data enforces unique `uid` values within the query scope. If the actual design allows multiple entries with the same `uid`, a uniqueness check must be performed or the identity model adjusted before accepting the authentication result.
 
-### 3.2. Kiểm tra bind bên ngoài ứng dụng
+### 3.2. Testing Bind Outside the Application
 
-Với bộ công cụ dòng lệnh OpenLDAP, có thể thử một simple bind bằng tài khoản thử nghiệm:
+With the OpenLDAP command-line tools, you can test a simple bind using a test account:
 
 ~~~bash
 ldapwhoami -x \
@@ -190,85 +190,85 @@ ldapwhoami -x \
   -W
 ~~~
 
-Trong đó `-x` yêu cầu simple authentication, `-H` chỉ máy chủ LDAP qua TLS, `-D` là bind DN và `-W` yêu cầu nhập mật khẩu qua prompt thay vì ghi mật khẩu trực tiếp trong dòng lệnh. Kết quả bind thành công thường trả về danh tính hiện tại (ví dụ `dn:uid=lan,ou=people,dc=example,dc=org`). Với mật khẩu sai, máy chủ có thể trả mã `invalidCredentials (49)`.
+Here, `-x` requests simple authentication, `-H` specifies the LDAP server over TLS, `-D` is the bind DN, and `-W` prompts for the password instead of writing the password directly on the command line. A successful bind typically returns the current identity (for example, `dn:uid=lan,ou=people,dc=example,dc=org`). For a wrong password, the server may return code `invalidCredentials (49)`.
 
-Lệnh này kiểm tra trực tiếp hành vi của server và kết nối. Nó không chứng minh riêng phần search, phân quyền hay quản lý session trong ứng dụng Spring đã đúng.
+This command directly verifies server behavior and connectivity. It does not independently prove that the search, authorization, or session management logic in the Spring application is correct.
 
-## 4. Những trường hợp dễ nhầm lẫn
+## 4. Common Pitfalls and Misconceptions
 
-### Bind bằng tài khoản dịch vụ khác gì bind người dùng?
+### How is a service account bind different from a user bind?
 
-Tài khoản dịch vụ giúp ứng dụng **đọc thư mục** (search, lấy DN, lấy thông tin cho phép). Bind của người dùng giúp chứng minh **mật khẩu do người dùng nhập hợp lệ**. Nếu chỉ bind bằng tài khoản dịch vụ thành công rồi thấy entry của người dùng tồn tại, ứng dụng **chưa xác thực người dùng**.
+The service account allows the application to **read the directory** (search, retrieve DNs, fetch permitted attributes). The user bind proves that **the password entered by the user is valid**. If the application only succeeds in binding with the service account and sees that the user's entry exists, it **has not authenticated the user**.
 
-### Mật khẩu sai, không tìm thấy người dùng và LDAP mất kết nối có giống nhau?
+### Are wrong password, user not found, and LDAP disconnection the same?
 
-Không:
+No:
 
-| Tình huống | Ý nghĩa | Xử lý |
+| Situation | Meaning | Handling |
 |---|---|---|
-| Không thấy entry khớp `uid` | Không xác định được danh tính để thử bind | Thất bại xác thực; không tiết lộ tài khoản có tồn tại hay không |
-| User bind trả `invalidCredentials (49)` | Máy chủ từ chối thông tin xác thực; có thể còn liên quan chính sách của server | Thất bại xác thực; không ghi lại mật khẩu |
-| Search bị chặn do quyền hoặc base DN sai | Ứng dụng tra cứu không hợp lệ | Sửa cấu hình và ACL; ghi log kỹ thuật |
-| Lỗi DNS, kết nối, chứng chỉ hoặc TLS | Hạ tầng thư mục chưa sẵn sàng hoặc cấu hình kết nối sai | Phân loại là lỗi dịch vụ, theo dõi và xử lý riêng |
-| Có nhiều entry khớp định danh | Quy tắc ánh xạ tên đăng nhập không duy nhất | Từ chối trường hợp mơ hồ và sửa chính sách định danh |
-| Bind thành công nhưng không đủ quyền ứng dụng | Người dùng xác thực hợp lệ nhưng chưa được phép truy cập tính năng | Kiểm tra authorization sau authentication |
+| No entry matches `uid` | Cannot identify an identity to attempt bind | Authentication failure; do not reveal whether the account exists |
+| User bind returns `invalidCredentials (49)` | Server rejected credentials; may also involve server policies | Authentication failure; do not log the password |
+| Search blocked by permissions or wrong base DN | Application lookup is invalid | Fix configuration and ACLs; log technical error |
+| DNS, connection, certificate, or TLS error | Directory infrastructure unavailable or connection misconfigured | Classify as service error, monitor and handle separately |
+| Multiple entries match identifier | Username mapping rule is not unique | Reject ambiguous cases and fix identity policy |
+| Bind succeeded but lacks application permissions | User authenticated validly but is not allowed to access the feature | Check authorization after authentication |
 
-### Bind ẩn danh hoặc mật khẩu rỗng có nghĩa là đăng nhập thành công?
+### Do anonymous bind or empty password mean login succeeded?
 
-**Không.** LDAP có các trạng thái kết nối ẩn danh và một số triển khai hỗ trợ *unauthenticated simple bind*: gửi tên định danh khác rỗng với mật khẩu rỗng nhưng phiên vẫn được xem là ẩn danh. Vì vậy, ứng dụng phải từ chối mật khẩu rỗng trước khi gọi bind và phải kiểm tra danh tính được xác thực thực sự đúng yêu cầu. Không được coi một phản hồi bind thành công trong ngữ cảnh ẩn danh là bằng chứng người dùng đã đăng nhập.
+**No.** LDAP has anonymous connection states, and some implementations support *unauthenticated simple bind*: sending a non-empty identifier with an empty password still leaves the session considered anonymous. Therefore, the application must reject empty passwords before calling bind and must verify that the authenticated identity truly meets requirements. Never treat a successful bind response in an anonymous context as proof that a user has logged in.
 
-### Bind có đồng nghĩa với kiểm tra nhóm LDAP?
+### Is binding the same as checking LDAP groups?
 
-Không. Bind xác thực **ai đang đăng nhập**. Sau khi bind thành công, ứng dụng có thể đọc thuộc tính hoặc tra cứu nhóm (ví dụ quan hệ `member` / `memberOf`, tùy schema và máy chủ) để quyết định **được làm gì**. Sự hiện diện của `memberOf` không phải quy tắc chung bắt buộc với mọi LDAP server.
+No. Binding authenticates **who is logging in**. After a successful bind, the application can read attributes or look up groups (for example, `member` / `memberOf` relationships, depending on schema and server) to decide **what they are allowed to do**. The presence of `memberOf` is not a universal rule across all LDAP servers.
 
-## 5. Yêu cầu an toàn khi triển khai
+## 5. Security Requirements for Deployment
 
-1. **Bảo vệ đường truyền:** dùng LDAPS (thường cổng `636`) hoặc StartTLS (thường nâng cấp kết nối từ cổng `389`) **trước khi gửi thông tin xác thực**. HTTPS bảo vệ đoạn trình duyệt → backend, còn TLS/LDAPS bảo vệ đoạn backend → LDAP; cần cả hai khi có thông tin bí mật đi qua.
-2. **Xác minh máy chủ LDAP:** kiểm tra chuỗi chứng chỉ, tên máy chủ, truststore và thời hạn chứng chỉ. Không tắt kiểm tra TLS để chạy được trên môi trường production.
-3. **Không chấp nhận mật khẩu rỗng:** tránh vô tình nhầm bind ẩn danh với user bind hợp lệ. Không gửi mật khẩu qua URL, query string hoặc log.
-4. **Hạn chế quyền của tài khoản dịch vụ:** chỉ cấp quyền đọc vùng và thuộc tính cần thiết; không dùng tài khoản quản trị toàn thư mục cho xác thực hằng ngày.
-5. **Escape đầu vào đúng ngữ cảnh:** dùng query builder cho **LDAP filter**, dùng API dựng DN cho **RDN/DN**. Đây là hai quy tắc escape khác nhau; escape filter không thay thế cho escape DN.
-6. **Đảm bảo định danh duy nhất:** xác định phạm vi search rõ ràng, cố định quy tắc định danh và xử lý trường hợp nhiều entry khớp; với hệ thống nhiều miền/OU cần thiết kế thêm ánh xạ danh tính đáng tin cậy.
-7. **Kiểm soát lỗi và brute force:** giới hạn tốc độ đăng nhập, giám sát lỗi, tránh thông báo giúp dò tài khoản, áp dụng chính sách khóa tài khoản theo yêu cầu tổ chức. Không tự suy luận rằng mọi server LDAP có cùng chính sách khóa.
-8. **Quản lý ngữ cảnh/kết nối:** trả hoặc đóng đúng context sau mỗi thao tác; không tái sử dụng context đã bind bằng người dùng cho các thao tác cần danh tính tài khoản dịch vụ. Nếu bật pooling, phải hiểu chính sách pooling theo danh tính và bảo mật của cấu hình LDAP.
-9. **Tách authentication khỏi authorization:** chỉ cấp session/quyền sau khi bind thành công và các điều kiện bổ sung (nhóm, trạng thái tài khoản, chính sách nội bộ) đều đáp ứng.
+1. **Protect the transport:** use LDAPS (typically port `636`) or StartTLS (typically upgrading a connection from port `389`) **before sending credentials**. HTTPS protects the browser → backend leg, while TLS/LDAPS protects the backend → LDAP leg; both are required whenever secrets traverse the network.
+2. **Verify the LDAP server:** validate the certificate chain, hostname, truststore, and certificate expiration. Do not disable TLS verification just to make it run in production.
+3. **Reject empty passwords:** avoid accidentally mistaking an anonymous bind for a valid user bind. Never send passwords via URLs, query strings, or logs.
+4. **Restrict service account privileges:** grant read permissions only to the necessary subtrees and attributes; do not use a full directory administrator account for daily authentication.
+5. **Escape input according to context:** use the query builder for **LDAP filters**, and use a DN-building API for **RDNs/DNs**. These are two different escaping rules; filter escaping does not substitute for DN escaping.
+6. **Ensure unique identifiers:** define a clear search scope, standardize naming rules, and handle cases with multiple matching entries; for multi-domain/multi-OU systems, design reliable identity mapping.
+7. **Control errors and brute force:** rate-limit login attempts, monitor errors, avoid messages that aid account enumeration, and apply account lockout policies per organizational requirements. Do not assume every LDAP server shares the same lockout policy.
+8. **Manage contexts/connections:** return or close contexts properly after each operation; do not reuse a context bound as a user for operations requiring the service account identity. If pooling is enabled, understand identity-based pooling and security policies in the LDAP configuration.
+9. **Separate authentication from authorization:** issue sessions/permissions only after a successful bind and once all additional conditions (groups, account status, internal policies) are satisfied.
 
-## 6. Kịch bản thực hành và cách kiểm chứng
+## 6. Practice Scenario and Verification
 
-Giả sử môi trường thử nghiệm có hai tài khoản, `uid=lan` và `uid=minh`, dưới `ou=people,dc=example,dc=org`. Tài khoản dịch vụ có quyền search nhưng không có quyền sửa entry.
+Suppose the test environment has two accounts, `uid=lan` and `uid=minh`, under `ou=people,dc=example,dc=org`. The service account has search permission but no permission to modify entries.
 
-**Bước 1 — Chuẩn bị kết nối.** Cấu hình địa chỉ LDAPS, base DN, tài khoản dịch vụ và truststore. Xác nhận có thể truy vấn một entry thử nghiệm bằng tài khoản dịch vụ.
+**Step 1 — Prepare the connection.** Configure the LDAPS address, base DN, service account, and truststore. Confirm that a test entry can be queried using the service account.
 
-**Bước 2 — Thực hiện search + bind.** Gọi `LdapBindLoginService.authenticate("lan", <mật khẩu đúng>)` rồi lặp lại với mật khẩu sai. Bảo đảm code không đọc `userPassword` và không in mật khẩu trong log.
+**Step 2 — Perform search + bind.** Call `LdapBindLoginService.authenticate("lan", <correct password>)` and repeat with an incorrect password. Verify that the code does not read `userPassword` and does not print passwords in logs.
 
-**Bước 3 — Kiểm thử các nhánh khó.** Thử bảng tình huống sau:
+**Step 3 — Test edge cases.** Try the following matrix:
 
-| Đầu vào/điều kiện | Kết quả mong đợi |
+| Input/Condition | Expected Result |
 |---|---|
-| `lan` + mật khẩu đúng | Xác thực thành công |
-| `lan` + mật khẩu sai | Xác thực thất bại |
-| `khong-ton-tai` + mật khẩu bất kỳ | Xác thực thất bại, phản hồi không làm lộ sự tồn tại của tài khoản |
-| Mật khẩu rỗng hoặc `null` | Bị chặn trước khi gửi bind |
-| `uid` chứa ký tự đặc biệt như `*`, `(`, `)`, dấu `\` | Được mã hóa an toàn trong filter, không làm thay đổi điều kiện search ngoài ý muốn |
-| Chứng chỉ LDAP không đáng tin cậy | Kết nối TLS thất bại an toàn |
-| Tài khoản dịch vụ mất quyền tìm kiếm | Ghi nhận lỗi cấu hình/quyền truy cập để xử lý |
-| Hai entry cùng tên đăng nhập trong vùng search | Phát hiện định danh mơ hồ; không chấp nhận bất kỳ entry nào một cách tùy tiện |
-| User bind đúng nhưng không thuộc nhóm được phép dùng ứng dụng | Authentication thành công; authorization từ chối truy cập |
+| `lan` + correct password | Authentication succeeds |
+| `lan` + wrong password | Authentication fails |
+| `non-existent` + any password | Authentication fails, response does not leak account existence |
+| Empty or `null` password | Blocked before sending bind |
+| `uid` containing special characters like `*`, `(`, `)`, `\` | Safely encoded in filter, does not alter search condition unexpectedly |
+| Untrusted LDAP certificate | TLS connection fails safely |
+| Service account loses search permission | Configuration/access permission error recorded for handling |
+| Two entries with the same username in search scope | Ambiguous identity detected; do not arbitrarily accept either entry |
+| User bind succeeds but user is not in allowed application group | Authentication succeeds; authorization denies access |
 
-**Bước 4 — Kiểm tra vận hành.** Quan sát log với correlation ID, thời gian phản hồi, tỷ lệ lỗi bind và lỗi kết nối mà không chứa mật khẩu. Kiểm tra việc đóng context sau các nhánh thành công và lỗi.
+**Step 4 — Operational checks.** Observe logs with correlation IDs, response times, bind failure rates, and connection errors without containing passwords. Verify context closure across both success and failure branches.
 
-> **Giới hạn của ví dụ:** Đoạn code Spring ở trên minh họa đường xác thực bằng `LdapTemplate`, không triển khai toàn bộ các bước kiểm tra tính duy nhất, giới hạn tốc độ, session và chính sách phân quyền. Những phần đó cần được bổ sung tùy schema, chính sách tổ chức và tầng bảo mật của ứng dụng.
+> **Limitations of the example:** The Spring code above illustrates the authentication path using `LdapTemplate` and does not implement full uniqueness checks, rate limiting, sessions, or authorization policies. Those parts must be added based on your schema, organizational policies, and application security layer.
 
-## 7. Tự kiểm tra kiến thức
+## 7. Self-Check Questions
 
-1. Tại sao chỉ tìm thấy một entry có `uid=lan` chưa đủ để cho người dùng đăng nhập?
-2. Khi tên đăng nhập của một nhân viên giữ nguyên nhưng DN thay đổi do chuyển OU, chiến lược nào thuận tiện hơn: direct bind hay search + bind?
-3. Vì sao cần ngăn mật khẩu rỗng ngay từ tầng ứng dụng, dù máy chủ LDAP trả về kết quả bind?
-4. Khi `ldapTemplate.authenticate(...)` báo lỗi kết nối TLS, vì sao không nên ghi log rằng “người dùng nhập sai mật khẩu”?
-5. Một người dùng bind thành công nhưng không thuộc nhóm được quyền xem báo cáo nội bộ. Bước nào cần quyết định từ chối truy cập?
+1. Why is simply finding an entry with `uid=lan` insufficient to log a user in?
+2. When an employee's username stays the same but their DN changes due to an OU move, which strategy is more convenient: direct bind or search + bind?
+3. Why should empty passwords be prevented at the application layer, even though the LDAP server returns a bind result?
+4. When `ldapTemplate.authenticate(...)` reports a TLS connection error, why shouldn't you log that "the user entered the wrong password"?
+5. A user binds successfully but does not belong to the group authorized to view internal reports. Which step must decide to deny access?
 
-**Gợi ý trả lời:** (1) Search chỉ chứng minh entry tồn tại; cần user bind để kiểm chứng thông tin xác thực. (2) Search + bind linh hoạt với DN thay đổi. (3) Tránh rơi vào trạng thái anonymous/unauthenticated bind. (4) Đó là lỗi hạ tầng, không phải bằng chứng mật khẩu sai. (5) Authorization sau khi authentication thành công.
+**Answer hints:** (1) Search only proves the entry exists; user bind is needed to verify credentials. (2) Search + bind adapts flexibly to DN changes. (3) Avoids falling into an anonymous/unauthenticated bind state. (4) That is an infrastructure error, not evidence of an incorrect password. (5) Authorization after authentication succeeds.
 
-## Kết luận
+## Conclusion
 
-**LDAP bind authentication** là cách để máy chủ thư mục trực tiếp xác minh danh tính cho ứng dụng. Trong Spring LDAP, tình huống thông dụng là tìm DN qua `LdapTemplate` rồi xác thực bằng `authenticate(...)`; với DN đã biết, ứng dụng có thể thực hiện user bind trực tiếp. Một triển khai đúng cần bảo vệ mật khẩu bằng TLS, giới hạn phạm vi tìm kiếm và quyền tài khoản dịch vụ, từ chối mật khẩu rỗng, phân biệt lỗi xác thực với sự cố LDAP và thực hiện phân quyền riêng sau khi xác thực.
+**LDAP bind authentication** is a way for a directory server to directly verify identity for an application. In Spring LDAP, the common scenario is locating the DN via `LdapTemplate` and then authenticating with `authenticate(...)`; when the DN is already known, the application can perform a direct user bind. A proper implementation must protect passwords with TLS, restrict search scope and service account privileges, reject empty passwords, distinguish authentication errors from LDAP outages, and perform authorization separately after authentication.

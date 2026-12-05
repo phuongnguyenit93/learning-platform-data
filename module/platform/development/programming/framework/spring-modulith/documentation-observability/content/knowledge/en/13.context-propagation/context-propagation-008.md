@@ -1,76 +1,76 @@
-# Truyền trace context qua executor tùy chỉnh
+# Propagating Trace Context Across Custom Executors
 
-## 1. Vấn đề: trace bị đứt khi công việc đổi thread
+## 1. The Problem: Traces Break When Work Switches Threads
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, một request có thể đi qua module `order` rồi gửi một công việc sang executor để module `payment` xử lý ở thread khác. Trên request thread, Micrometer Tracing đang có một span hiện hành; khi công việc chạy trên worker thread, ngữ cảnh đó thường được lưu ở `ThreadLocal` của thread ban đầu và **không tự chuyển sang thread mới**.
+In a Spring Boot application using **Spring Modulith**, a request may pass through the `order` module and then submit a task to an executor so the `payment` module handles it on another thread. On the request thread, Micrometer Tracing holds an active span; when the work executes on a worker thread, that context is typically stored in the originating thread's `ThreadLocal` and **does not automatically move to the new thread**.
 
-Kết quả có thể là:
+The consequences can include:
 
-- Span của request và span module `payment` có hai trace ID khác nhau.
-- Span mới trở thành root span, không có quan hệ cha–con như mong đợi.
-- Log trên worker thread không có trace/span ID để liên kết với request.
-- Nếu dùng thread pool, dữ liệu context cũ có nguy cơ rò sang tác vụ tiếp theo nếu khôi phục/cleanup không đúng.
+- The request span and the `payment` module span get two different trace IDs.
+- The new span becomes a root span instead of having the expected parent–child relationship.
+- Logs on the worker thread lack trace/span IDs to correlate with the request.
+- With a thread pool, stale context data risks leaking into the next task if restoration/cleanup is done improperly.
 
-**Context propagation** giải quyết việc mang ngữ cảnh đang hoạt động qua ranh giới thực thi. Bài này tập trung vào executor do ứng dụng tự cấu hình, với **Micrometer Context Propagation** và `ContextPropagatingTaskDecorator` của Spring Framework. Đây là kỹ năng quan trọng trong chương **Context propagation** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: kết hợp module graph, Actuator, event metrics, tracing và context propagation để kiểm chứng tương tác giữa các application module khi hệ thống chạy.
+**Context propagation** solves carrying active context across execution boundaries. This lesson focuses on application-configured custom executors, using **Micrometer Context Propagation** and Spring Framework's `ContextPropagatingTaskDecorator`. This is an essential skill in the **Context propagation** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: combining the module graph, Actuator, event metrics, tracing, and context propagation to verify interactions across application modules at runtime.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao trace context dạng ThreadLocal không tự theo một task sang thread pool.
-2. Cấu hình `ThreadPoolTaskExecutor` có `ContextPropagatingTaskDecorator`.
-3. Dùng executor đó với `CompletableFuture` hoặc `@Async` để giữ trace context.
-4. Hiểu cơ chế capture, restore và cleanup của `ContextSnapshot`.
-5. Kiểm tra quan hệ span cha–con và chẩn đoán khi custom executor vẫn làm trace bị tách.
+1. Explain why `ThreadLocal`-based trace context does not automatically follow a task into a thread pool.
+2. Configure a `ThreadPoolTaskExecutor` with `ContextPropagatingTaskDecorator`.
+3. Use that executor with `CompletableFuture` or `@Async` to preserve trace context.
+4. Understand the capture, restore, and cleanup mechanics of `ContextSnapshot`.
+5. Verify parent–child span relationships and diagnose why a custom executor still splits traces.
 
-## 2. Trace context chứa những gì?
+## 2. What Does Trace Context Contain?
 
-Một trace thường chứa:
+A trace typically contains:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `traceId` | Định danh trace xuyên suốt một hành trình xử lý |
-| `spanId` | Định danh một đoạn công việc |
-| `parentSpanId` | Xác định span cha, nếu có |
-| Baggage | Dữ liệu ngữ cảnh được truyền cùng trace theo chính sách cấu hình |
-| Observation scope | Ngữ cảnh observation/span hiện hành trong đoạn code đang thực thi |
+| `traceId` | Trace identifier across an end-to-end processing journey |
+| `spanId` | Identifier for a single unit of work |
+| `parentSpanId` | Identifies the parent span, if any |
+| Baggage | Contextual data propagated with the trace according to configuration policy |
+| Observation scope | Active observation/span context inside the currently executing code |
 
-Micrometer Tracing tích hợp với Micrometer Observation. Khi một span được mở trong thread, bridge tracing giữ thông tin span hiện hành trong context phù hợp (thường có cơ chế ThreadLocal accessor). Các lời gọi đồng bộ tiếp theo có thể tạo span con từ context đó.
+Micrometer Tracing integrates with Micrometer Observation. When a span is opened on a thread, the tracing bridge keeps the active span info in the appropriate context (usually backed by a `ThreadLocal` accessor). Subsequent synchronous calls can create child spans from that context.
 
-Nhưng ThreadLocal thuộc **từng thread**:
+However, `ThreadLocal` is **per thread**:
 
 ```mermaid
 flowchart LR
     subgraph T1["Request thread"]
       A["HTTP span active"] --> B["Submit task"]
-      B --> C["ThreadLocal có trace context"]
+      B --> C["ThreadLocal holds trace context"]
     end
     subgraph T2["Worker thread"]
-      D["Nhận Runnable"] --> E["Không có context nếu không truyền"]
-      E --> F["Span mới có thể thành root"]
+      D["Receives Runnable"] --> E["No context if not propagated"]
+      E --> F["New span may become root"]
     end
     B -.-> D
 ```
 
-Một thread pool tái sử dụng worker thread cho nhiều task. Chỉ copy một vài giá trị ID vào biến toàn cục hoặc ThreadLocal tùy tiện không đủ: cần khôi phục context đúng lúc chạy và dọn context sau khi task kết thúc.
+A thread pool reuses worker threads across many tasks. Simply copying a few ID values into global variables or ad-hoc `ThreadLocal`s is not enough: context must be restored right when the task runs and cleaned up once the task finishes.
 
-## 3. Micrometer Context Propagation hoạt động ra sao?
+## 3. How Does Micrometer Context Propagation Work?
 
-Thư viện **Micrometer Context Propagation** cung cấp các thành phần:
+The **Micrometer Context Propagation** library provides these components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ThreadLocalAccessor` | Mô tả cách đọc, đặt và xóa một loại ThreadLocal context |
-| `ContextRegistry` | Đăng ký các accessor để thư viện biết context nào có thể capture/restore |
-| `ContextSnapshotFactory` | Tạo snapshot từ các context đã đăng ký |
-| `ContextSnapshot` | Lưu snapshot của context tại thời điểm capture và có thể áp dụng vào thread khác |
-| `ContextPropagatingTaskDecorator` | Spring decorator dùng cơ chế context propagation để bọc task được submit |
+| `ThreadLocalAccessor` | Describes how to read, set, and clear one type of `ThreadLocal` context |
+| `ContextRegistry` | Registers accessors so the library knows which contexts can be captured/restored |
+| `ContextSnapshotFactory` | Creates snapshots from registered contexts |
+| `ContextSnapshot` | Stores a snapshot of context at capture time and can apply it to another thread |
+| `ContextPropagatingTaskDecorator` | Spring decorator using context propagation to wrap submitted tasks |
 
-Quy trình:
+Workflow:
 
-1. **Capture:** tại thread submit, snapshot đọc context hiện hành thông qua các accessor đã đăng ký.
-2. **Schedule:** task được đưa vào executor.
-3. **Restore:** trước khi task chạy trên worker, snapshot đặt các context đã capture vào worker thread.
-4. **Execute:** code chạy với trace/observation context đã được khôi phục.
-5. **Cleanup:** khi task kết thúc, scope được đóng và trạng thái context trước đó của worker được phục hồi/xóa theo accessor.
+1. **Capture:** on the submitting thread, the snapshot reads the active context via registered accessors.
+2. **Schedule:** the task is placed into the executor.
+3. **Restore:** before the task runs on the worker, the snapshot sets captured contexts onto the worker thread.
+4. **Execute:** code runs with the restored trace/observation context.
+5. **Cleanup:** when the task finishes, the scope closes and the worker's previous context state is restored/cleared per the accessors.
 
 ```mermaid
 sequenceDiagram
@@ -80,19 +80,19 @@ sequenceDiagram
     participant W as Worker thread
     R->>D: submit Runnable
     D->>D: Capture ContextSnapshot
-    D->>Q: Đưa task đã bọc vào queue
-    Q->>W: Worker lấy task
-    W->>W: Restore snapshot vào scope
-    W->>W: Chạy task và tạo span con
-    W->>W: Đóng scope, cleanup context
-    W-->>R: Future hoàn tất (nếu có)
+    D->>Q: Enqueue wrapped task
+    Q->>W: Worker picks up task
+    W->>W: Restore snapshot into scope
+    W->>W: Run task and create child span
+    W->>W: Close scope, clean up context
+    W-->>R: Future completes (if any)
 ```
 
-**Không phải mọi ThreadLocal đều tự được truyền.** Chỉ những context có `ThreadLocalAccessor` đăng ký trong `ContextRegistry` (hoặc context được truyền qua cơ chế tương ứng) mới nằm trong snapshot. Tracing integration thường đăng ký accessor cần thiết cho trace context; context tự định nghĩa của ứng dụng phải được đăng ký rõ ràng. Việc truyền SecurityContext, locale hoặc MDC còn phụ thuộc integration/accessor tương ứng.
+**Not every `ThreadLocal` is propagated automatically.** Only contexts with a `ThreadLocalAccessor` registered in `ContextRegistry` (or contexts propagated through an equivalent mechanism) are included in the snapshot. Tracing integrations normally register the accessors required for trace context; application-defined contexts must be registered explicitly. Propagating `SecurityContext`, locale, or MDC also depends on their respective integrations/accessors.
 
-## 4. Cấu hình executor tùy chỉnh với Spring Framework
+## 4. Configuring a Custom Executor with Spring Framework
 
-`ContextPropagatingTaskDecorator` có trong **Spring Framework 6.1 trở lên**. Với Spring Boot 3.2+ (dùng Framework 6.1+) có thể cấu hình một `ThreadPoolTaskExecutor` riêng:
+`ContextPropagatingTaskDecorator` is available in **Spring Framework 6.1 and later**. With Spring Boot 3.2+ (using Framework 6.1+), you can configure a dedicated `ThreadPoolTaskExecutor`:
 
 ```java
 package com.example.shop.config;
@@ -118,20 +118,20 @@ class AsyncExecutorConfiguration {
 }
 ```
 
-Spring quản lý lifecycle của bean và khởi tạo `ThreadPoolTaskExecutor` sau khi cấu hình. Không cần gọi `initialize()` thủ công trong phương thức tạo bean.
+Spring manages the bean lifecycle and initializes `ThreadPoolTaskExecutor` after configuration. You do not need to call `initialize()` manually inside the `@Bean` method.
 
-Giải thích:
+Explanation:
 
-- `traceAwareExecutor` là tên bean để service có thể chọn đúng executor.
-- `corePoolSize`, `maxPoolSize` và `queueCapacity` là tham số vận hành của pool; cần chọn theo tải và khả năng của dependency.
-- `threadNamePrefix` giúp nhận diện worker thread trong log.
-- `ContextPropagatingTaskDecorator` bọc task để capture context khi submit và khôi phục nó khi thực thi.
+- `traceAwareExecutor` is the bean name so services can select the exact executor.
+- `corePoolSize`, `maxPoolSize`, and `queueCapacity` are pool sizing parameters; tune them for load and downstream capacity.
+- `threadNamePrefix` helps identify worker threads in logs.
+- `ContextPropagatingTaskDecorator` wraps tasks to capture context on submission and restore it during execution.
 
-**Chỉ những task thực sự đi qua executor này mới được decorator áp dụng.** Nếu ứng dụng còn dùng một executor khác, `ForkJoinPool.commonPool()`, `new Thread(...)` hoặc thư viện tự tạo thread, chúng không tự động được bao phủ bởi bean trên.
+**Only tasks that actually run through this executor receive the decorator.** If your application also uses another executor, `ForkJoinPool.commonPool()`, `new Thread(...)`, or library-managed threads, those are not automatically covered by this bean.
 
-### 4.1. Dùng với CompletableFuture
+### 4.1. Using with CompletableFuture
 
-Giả sử module `order` cần thực thi một thao tác ở module `payment` bằng worker thread:
+Suppose the `order` module needs to run an operation in the `payment` module on a worker thread:
 
 ```java
 package com.example.shop.order;
@@ -165,16 +165,16 @@ public class OrderWorkflow {
 }
 ```
 
-Vì `CompletableFuture.runAsync(..., traceAwareExecutor)` gọi executor đã cấu hình decorator, context được capture ở lúc submit và khôi phục trước khi lambda chạy. Lời gọi `payment.authorize(...)` vẫn đi qua Spring bean được inject, nên instrumentation module của Spring Modulith có thể tạo span tương ứng dưới context được truyền.
+Because `CompletableFuture.runAsync(..., traceAwareExecutor)` targets the decorated executor, context is captured at submission and restored before the lambda executes. The `payment.authorize(...)` call still passes through the injected Spring bean, so Spring Modulith's module instrumentation can create the corresponding span under the propagated context.
 
-Không bỏ đối số executor:
+Do not omit the executor argument:
 
 ```java
-// Không dùng executor trace-aware: task mặc định chạy trên common pool.
+// Does not use trace-aware executor: task runs on common pool by default.
 CompletableFuture.runAsync(() -> payment.authorize(orderId));
 ```
 
-Nếu chuỗi có bước async tiếp theo, cũng truyền executor tường minh:
+If the chain has subsequent async steps, pass the executor explicitly as well:
 
 ```java
 return CompletableFuture
@@ -182,11 +182,11 @@ return CompletableFuture
     .thenRunAsync(() -> inventory.reserve(orderId), traceAwareExecutor);
 ```
 
-Ở đây hai task có thể chạy trên hai worker khác nhau. Task thứ hai cần được capture/restore context từ nơi nó được schedule theo cách CompletableFuture thực thi continuation và executor được chỉ định; kiểm chứng trace thực tế thay vì giả định mọi continuation tự mang context.
+Here the two tasks may run on two different workers. The second task must capture/restore context from where it is scheduled according to how `CompletableFuture` executes continuations and the specified executor; verify the actual trace rather than assuming every continuation carries context automatically.
 
-### 4.2. Dùng với @Async
+### 4.2. Using with @Async
 
-Nếu muốn Spring proxy điều phối phương thức bất đồng bộ:
+If you want the Spring proxy to dispatch asynchronous methods:
 
 ```java
 package com.example.shop.config;
@@ -200,7 +200,7 @@ class AsyncConfiguration {
 }
 ```
 
-Phương thức async:
+Async method:
 
 ```java
 package com.example.shop.payment;
@@ -215,22 +215,22 @@ public class PaymentAsyncService {
 
     @Async("traceAwareExecutor")
     public CompletableFuture<Void> authorize(UUID orderId) {
-        // Xử lý thanh toán trên executor traceAwareExecutor.
+        // Process payment on traceAwareExecutor.
         return CompletableFuture.completedFuture(null);
     }
 }
 ```
 
-Các điều kiện quan trọng:
+Key requirements:
 
-- Phương thức phải được gọi qua Spring proxy (thường là public method trên bean khác).
-- Executor được chỉ định bằng `@Async("traceAwareExecutor")` phải là executor đã có decorator.
-- Không tự gọi `this.authorize(...)` trong cùng bean rồi mong @Async/proxy được áp dụng.
-- Nếu dùng `@Async` mà không chỉ định tên executor, Spring sẽ chọn executor theo quy tắc cấu hình; phải xác minh nó có phải executor được trang bị decorator hay không.
+- The method must be invoked through the Spring proxy (typically a public method on another bean).
+- The executor specified in `@Async("traceAwareExecutor")` must be the decorated executor.
+- Do not call `this.authorize(...)` inside the same bean and expect `@Async`/proxy interception to apply.
+- If using `@Async` without an executor name, Spring picks an executor according to configuration rules; verify whether it is equipped with the decorator.
 
-## 5. Cách truyền context tường minh bằng ContextSnapshot
+## 5. Explicit Context Propagation with ContextSnapshot
 
-Khi không sử dụng `ThreadPoolTaskExecutor` hoặc cần bọc một task cụ thể, có thể dùng trực tiếp API Micrometer Context Propagation:
+When not using `ThreadPoolTaskExecutor` or when wrapping a specific task, you can use the Micrometer Context Propagation API directly:
 
 ```java
 import io.micrometer.context.ContextSnapshot;
@@ -246,32 +246,32 @@ public void submitWithContext(Executor executor, Runnable task) {
 }
 ```
 
-Đoạn code:
+This code:
 
-1. Tạo factory dùng các accessor đã đăng ký.
-2. Capture context **trên thread hiện tại**, trước khi submit.
-3. `snapshot.wrap(task)` trả về task đã bọc; khi chạy sẽ áp dụng context vào thread thực thi và đóng scope sau khi hoàn thành.
+1. Creates a factory using registered accessors.
+2. Captures context **on the current thread**, before submission.
+3. `snapshot.wrap(task)` returns a wrapped task; when executed, it applies context to the executing thread and closes the scope upon completion.
 
-Factory có thể được tạo một lần và tái sử dụng thay vì tạo cho từng task. Trong Spring Boot, ưu tiên registry/context infrastructure do framework quản lý và chỉ tạo factory theo cấu hình tương thích với ứng dụng. Không tạo một `ContextRegistry` riêng trống rồi kỳ vọng nó biết trace context của Micrometer Tracing.
+The factory can be created once and reused rather than constructed per task. In Spring Boot, prefer framework-managed registry/context infrastructure and build factories with settings compatible with the application. Do not create a blank standalone `ContextRegistry` and expect it to know Micrometer Tracing's trace context.
 
-### 5.1. ContextSnapshot không tự khám phá mọi ThreadLocal
+### 5.1. ContextSnapshot Does Not Automatically Discover All ThreadLocals
 
-Nếu ứng dụng có context riêng:
+If the application has its own context:
 
 ```java
 private static final ThreadLocal<String> TENANT =
     new ThreadLocal<>();
 ```
 
-chỉ gọi `captureAll()` không bảo đảm `TENANT` được ghi nhận. Cần định nghĩa và đăng ký một `ThreadLocalAccessor<String>` với `ContextRegistry` mà snapshot factory sử dụng. Accessor phải mô tả chính xác cách lấy, đặt và **xóa** giá trị; cleanup đặc biệt quan trọng khi worker thread được tái sử dụng.
+calling `captureAll()` alone does not guarantee `TENANT` is recorded. You must define and register a `ThreadLocalAccessor<String>` with the `ContextRegistry` used by the snapshot factory. The accessor must accurately define how to get, set, and **clear** the value; cleanup is critical when worker threads are reused.
 
-Đừng đăng ký ThreadLocal chứa token bí mật, dữ liệu cá nhân hoặc toàn bộ request object nếu không thực sự cần truyền chúng. Context propagation có thể làm dữ liệu tồn tại lâu hơn và đi xa hơn dự kiến.
+Do not register `ThreadLocal`s holding secret tokens, personal data, or full request objects unless truly necessary. Context propagation can extend data lifetime and exposure further than intended.
 
-## 6. Kiểm tra trace context đã được truyền
+## 6. Verifying That Trace Context Was Propagated
 
-### 6.1. Cấu hình tracing để quan sát
+### 6.1. Configuring Tracing for Visibility
 
-Context propagation chỉ chuyển ngữ cảnh; để xem trace cần tracer, exporter và backend. Ví dụ cấu hình phát triển với Spring Boot 3.2+ dùng Micrometer Tracing và OTLP:
+Context propagation only carries context; viewing traces requires a tracer, exporter, and backend. Development configuration example with Spring Boot 3.2+ using Micrometer Tracing and OTLP:
 
 ```groovy
 dependencies {
@@ -281,7 +281,7 @@ dependencies {
 }
 ```
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -297,23 +297,23 @@ management:
       endpoint: http://localhost:4318/v1/traces
 ```
 
-Đây là cấu hình mẫu cho môi trường local với OTLP/HTTP và backend tương thích đang lắng nghe cổng 4318. Cấu hình endpoint/transport phụ thuộc exporter và backend; nếu dùng Zipkin hoặc cấu hình Boot khác, thay dependency/property theo tài liệu phiên bản đó. Sampling `1.0` chỉ nên dùng khi thử nghiệm; production cần sampling phù hợp lưu lượng và chi phí.
+This is a sample configuration for a local environment with OTLP/HTTP and a compatible backend listening on port 4318. Endpoint/transport settings depend on the exporter and backend; if using Zipkin or another Boot setup, adjust dependencies/properties per that version's docs. Sampling `1.0` should only be used during testing; production requires sampling tuned for traffic and cost.
 
-Nếu ứng dụng đã có tracing qua starter/observability stack của tổ chức, không thêm một bridge/exporter thứ hai trùng lặp. Spring Modulith Insight có thể bổ sung module instrumentation, còn Micrometer Tracing exporter vẫn là phần cấu hình riêng.
+If the application already includes tracing via an organization starter/observability stack, do not add a duplicate second bridge/exporter. Spring Modulith Insight can add module instrumentation, while the Micrometer Tracing exporter remains separate configuration.
 
-### 6.2. Trace trước và sau khi có decorator
+### 6.2. Traces Before and After Adding the Decorator
 
-Một kết quả **minh họa** khi không truyền context:
+An **illustrative** outcome without context propagation:
 
 ```text
 Trace A: HTTP POST /orders
 └── module order: OrderWorkflow.authorizeAsync
 
-Trace B: (root mới trên worker)
+Trace B: (new root on worker)
 └── module payment: PaymentService.authorize
 ```
 
-Sau khi dùng executor có `ContextPropagatingTaskDecorator`:
+After using an executor with `ContextPropagatingTaskDecorator`:
 
 ```text
 Trace A: HTTP POST /orders
@@ -321,46 +321,46 @@ Trace A: HTTP POST /orders
     └── module payment: PaymentService.authorize
 ```
 
-Trong kết quả mong đợi:
+In the expected outcome:
 
-- Span của module `payment` có cùng `traceId` với trace ban đầu.
-- `parentSpanId` trỏ tới span hiện hành được capture khi task được submit (hoặc span task trung gian nếu ứng dụng chủ động tạo một observation riêng).
-- `spanId` của payment là ID riêng.
-- Worker thread có tên như `trace-aware-1`, nhưng thread name không phải bằng chứng propagation thành công.
+- The `payment` module span shares the same `traceId` as the original trace.
+- `parentSpanId` points to the active span captured when the task was submitted (or an intermediate task span if the application explicitly created a separate observation).
+- The `payment` span has its own `spanId`.
+- The worker thread has a name like `trace-aware-1`, though thread name alone is not proof of successful propagation.
 
-Nếu task bắt đầu sau khi request/parent span đã kết thúc, child span có thể **bắt đầu sau thời điểm span cha đóng**. Trace ID và quan hệ cha vẫn có thể được giữ, nhưng thời gian parent không bao trùm task; không diễn giải parent duration là tổng thời gian xử lý async. Với công việc dài hạn, độc lập về thời gian, cân nhắc mô hình trace riêng và span link thay vì ép quan hệ cha–con không phản ánh đúng vòng đời nghiệp vụ.
+If the task starts after the request/parent span has already finished, the child span may **start after the parent span's end timestamp**. Trace ID and parent relationship can still be preserved, though parent duration will not encompass the task; do not interpret parent duration as total async processing time. For long-running, temporally independent jobs, consider separate traces with span links rather than forcing parent–child relationships that misrepresent business lifecycles.
 
-### 6.3. Một cách kiểm chứng có hệ thống
+### 6.3. A Systematic Verification Procedure
 
-1. Gọi một API tạo span gốc, sau đó submit task sang `traceAwareExecutor`.
-2. Từ worker, gọi một Spring bean API module đã được Modulith instrument.
-3. Tìm trace trong backend theo service và thời gian.
-4. Kiểm tra trace ID có giống giữa request và module span hay không.
-5. Kiểm tra span ID/parent span ID, thời gian bắt đầu/kết thúc và trạng thái lỗi.
-6. Gửi một task **không** qua executor decorated để đối chiếu kết quả.
-7. Chạy nhiều task liên tiếp trên cùng pool để chắc chắn context của task trước không rò sang task sau.
+1. Call an API that creates a root span, then submit a task to `traceAwareExecutor`.
+2. From the worker, invoke a Spring bean belonging to a Modulith-instrumented module API.
+3. Find the trace in the backend by service and timestamp.
+4. Check whether `traceId` matches between the request and the module span.
+5. Check `spanId`/`parentSpanId`, start/end timestamps, and error status.
+6. Submit a task **without** going through the decorated executor to compare outcomes.
+7. Run multiple consecutive tasks on the same pool to confirm context from the previous task does not leak into the next.
 
-Một kiểm thử log có thể in thông tin trace hiện hành ở đầu task để hỗ trợ điều tra, nhưng log không thay thế kiểm tra cây span tại backend.
+A diagnostic log test can print active trace info at the start of a task to aid investigation, but logs do not replace inspecting the span tree in the backend.
 
-## 7. Thread pool, context cleanup và các lỗi thường gặp
+## 7. Thread Pools, Context Cleanup, and Common Pitfalls
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Worker span thành trace mới | Task chạy trên executor không được decorate | Kiểm tra qualifier, tên executor, overload CompletableFuture |
-| Có traceId nhưng thiếu parent như mong đợi | Capture sai thời điểm hoặc context bị thay trong lúc schedule | Capture trên thread submit, xem span hiện hành khi submit |
-| Task đầu có trace, task kế thừa trace cũ | Accessor/decorator không restore hoặc cleanup đúng | Kiểm tra accessor, scope close và tái sử dụng cùng worker |
-| `@Async` không truyền context | Spring chọn executor khác hoặc self-invocation bỏ qua proxy | Kiểm tra executor resolution và lời gọi qua bean |
-| Một continuation mất trace | Dùng `thenApplyAsync`/`thenRunAsync` với common pool hoặc executor khác | Truyền decorated executor cho từng async continuation |
-| Custom ThreadLocal không được truyền | Chưa đăng ký `ThreadLocalAccessor` | Đăng ký accessor với đúng ContextRegistry |
-| Trace vẫn không thấy trên backend | Sampling, exporter endpoint, backend hoặc instrumentation lỗi | Kiểm tra log exporter và cấu hình tracing |
-| Async span kéo dài sau span cha | Task hoàn thành sau khi request đã kết thúc | Phân tích thời gian thực và cân nhắc span link/mô hình trace riêng |
+| Worker span becomes a new trace | Task runs on an undecorated executor | Check qualifier, executor name, `CompletableFuture` overload |
+| Same `traceId` yet missing expected parent | Captured at wrong time or context changed during scheduling | Capture on submitting thread, inspect active span at submit |
+| First task has trace, next task inherits old trace | Accessor/decorator fails to restore or clean up | Check accessor, scope close, and reuse of the same worker |
+| `@Async` does not propagate context | Spring selects another executor or self-invocation bypasses proxy | Check executor resolution and bean call path |
+| One continuation loses trace | Uses `thenApplyAsync`/`thenRunAsync` with common pool or another executor | Pass decorated executor to every async continuation |
+| Custom `ThreadLocal` is not propagated | Missing `ThreadLocalAccessor` registration | Register accessor with the right `ContextRegistry` |
+| Traces still missing in backend | Sampling, exporter endpoint, backend, or instrumentation issue | Check exporter logs and tracing config |
+| Async span extends beyond parent span | Task completes after request already finished | Analyze actual timing and consider span links / separate traces |
 
-### 7.1. Không dùng ThreadLocal thủ công để chép trace ID
+### 7.1. Do Not Manually Copy Trace ID via ThreadLocal
 
-Một cách làm sai thường gặp:
+A common mistake:
 
 ```java
-// KHÔNG NÊN: chỉ sao chép chuỗi ID, không khôi phục toàn bộ tracing scope.
+// AVOID: copies only the ID string without restoring the full tracing scope.
 String traceId = currentTraceId();
 executor.execute(() -> {
     TRACE_ID.set(traceId);
@@ -368,19 +368,19 @@ executor.execute(() -> {
 });
 ```
 
-Cách này không đảm bảo span hiện hành, parent span, baggage, sampling state hoặc cleanup được duy trì. Nó còn có thể để lại giá trị trên worker sau khi task kết thúc. Dùng Micrometer Context Propagation để truyền **context có cấu trúc**, không tự tạo một cơ chế trace riêng dựa trên một chuỗi ID.
+This does not preserve the active span, parent span, baggage, sampling state, or cleanup. It can also leave stale values on the worker after the task completes. Use Micrometer Context Propagation to transfer **structured context**, rather than rolling a custom trace mechanism around an ID string.
 
-### 7.2. Context propagation không đồng nghĩa với transaction propagation
+### 7.2. Context Propagation Does Not Mean Transaction Propagation
 
-Truyền trace context không mang transaction database sang worker thread. Một transaction Spring thường gắn với thread/transaction manager; task bất đồng bộ cần transaction riêng nếu cần. Với `@ApplicationModuleListener` của Spring Modulith, listener được thực thi theo ngữ nghĩa transaction riêng sau khi transaction phát event commit. Không giả định việc có cùng trace ID nghĩa là cùng transaction, cùng EntityManager hoặc cùng security context.
+Propagating trace context does not carry database transactions onto worker threads. A Spring transaction is typically bound to a thread/transaction manager; async tasks need their own transaction if required. With Spring Modulith's `@ApplicationModuleListener`, listeners execute with their own transactional semantics after the event-publishing transaction commits. Never assume having the same trace ID means sharing the same transaction, `EntityManager`, or security context.
 
-Tương tự, truyền trace context không tự truyền toàn bộ request scope, MDC, security principal hay locale. Mỗi loại context cần accessor/integration và chính sách riêng.
+Similarly, propagating trace context does not automatically propagate the entire request scope, MDC, security principal, or locale. Each context type requires its own accessor/integration and policy.
 
-## 8. Kết hợp với Spring Modulith và event listener
+## 8. Combining with Spring Modulith and Event Listeners
 
-Spring Modulith instrument lời gọi vào các Spring component thuộc API module. Nếu một module gửi công việc qua executor tùy chỉnh, decorator giúp trace context tiếp tục hiện diện khi worker gọi API module khác.
+Spring Modulith instruments calls into Spring components that belong to module APIs. When a module dispatches work through a custom executor, the decorator keeps trace context present when the worker calls another module's API.
 
-Với listener bất đồng bộ, ví dụ `@ApplicationModuleListener`:
+For async listeners, such as `@ApplicationModuleListener`:
 
 ```java
 package com.example.shop.inventory;
@@ -394,56 +394,56 @@ class InventoryOnOrderPlaced {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Xử lý giữ hàng sau khi transaction phát event commit.
+        // Process stock reservation after the event-publishing transaction commits.
     }
 }
 ```
 
-Để giữ trace context cho listener, cần xác định **executor thực tế** mà cơ chế async của listener sử dụng và bảo đảm executor đó được cấu hình propagation tương ứng. Việc chỉ khai báo `traceAwareExecutor` không có nghĩa mọi listener của Spring Modulith tự động chuyển sang dùng nó. Cách chọn executor và hook cấu hình phụ thuộc phiên bản Spring Modulith/Spring Framework; kiểm tra cấu hình event publication/async hiện tại trước khi thay đổi.
+To preserve trace context for the listener, identify the **actual executor** used by the listener's async mechanism and ensure that executor has propagation configured. Simply declaring `traceAwareExecutor` does not mean every Spring Modulith listener automatically switches to it. Executor selection and configuration hooks depend on the Spring Modulith/Spring Framework version; inspect current event publication/async settings before making changes.
 
-Nếu publisher và listener cách nhau một khoảng thời gian, publication được resubmit sau restart hoặc xử lý trên instance khác, context có thể được khôi phục theo trace propagation của transport/registry hoặc một trace mới. Không mặc định một lần retry nhiều phút sau luôn là child span đồng bộ của HTTP request ban đầu. Có thể dùng event ID trong log/trace có kiểm soát để tương quan các attempt.
+If publisher and listener are separated in time, a publication is resubmitted after restart, or it runs on another instance, context may be restored via transport/registry trace propagation or start a new trace. Do not assume a retry occurring minutes later will always be a synchronous child span of the original HTTP request. Controlled event IDs in logs/traces can correlate attempts.
 
-### 8.1. Executor nào được decorate?
+### 8.1. Which Executor Is Decorated?
 
-| Nơi chạy task | Có được bảo vệ bởi bean `traceAwareExecutor` ở ví dụ? | Cần làm gì |
+| Where the task runs | Protected by the example `traceAwareExecutor` bean? | What to do |
 | --- | --- | --- |
-| `CompletableFuture.runAsync(task, traceAwareExecutor)` | Có | Xác nhận task thật sự dùng bean đó |
-| `@Async("traceAwareExecutor")` | Có | Bật async và gọi qua Spring proxy |
-| `CompletableFuture.runAsync(task)` | Không | Truyền executor decorated |
-| `@Async` không chỉ định executor | Chưa chắc | Xác minh executor được Spring chọn |
-| `new Thread(task).start()` | Không | Tránh tự tạo thread; dùng executor được quản lý |
-| `ForkJoinPool.commonPool()` | Không | Cung cấp executor decorated cho async continuation |
-| Spring Modulith async event listener | Phụ thuộc cấu hình thực tế | Cấu hình executor mà listener thực sự sử dụng |
+| `CompletableFuture.runAsync(task, traceAwareExecutor)` | Yes | Confirm the task actually uses that bean |
+| `@Async("traceAwareExecutor")` | Yes | Enable async and invoke through Spring proxy |
+| `CompletableFuture.runAsync(task)` | No | Pass the decorated executor |
+| `@Async` without specifying an executor | Uncertain | Verify which executor Spring selects |
+| `new Thread(task).start()` | No | Avoid raw thread creation; use a managed executor |
+| `ForkJoinPool.commonPool()` | No | Supply a decorated executor to async continuations |
+| Spring Modulith async event listener | Depends on actual configuration | Configure the executor the listener actually uses |
 
-## 9. Bảo mật, hiệu năng và vận hành
+## 9. Security, Performance, and Operations
 
-- **Sampling:** propagation có thể đúng nhưng trace vẫn không được lưu nếu trace bị sampling loại. Sampling không phải là dấu hiệu propagation lỗi.
-- **Chi phí:** context snapshot và restore có chi phí nhỏ trên mỗi task; tránh tạo executor/snapshot factory mới không cần thiết cho từng request.
-- **Thread pool:** chọn queue và kích thước pool theo thời gian xử lý, độ trễ dependency và khả năng shutdown; queue quá lớn có thể giữ task/context lâu.
-- **Context tối thiểu:** chỉ truyền dữ liệu cần cho việc tracing/diagnostics; không truyền nguyên request, payload lớn hoặc credential.
-- **Cleanup:** luôn dùng cơ chế scope/wrapper có đóng tự động; không tự set ThreadLocal rồi quên remove.
-- **Log correlation:** trace ID/span ID hữu ích để nối log và trace, nhưng không nên đưa chúng vào Prometheus tag.
-- **Transaction:** quản lý riêng; propagation không tự chuyển transaction sang worker.
+- **Sampling:** propagation may be working while traces are still absent if sampling drops them. Sampling is not a propagation failure.
+- **Overhead:** context snapshotting and restoration carry small per-task overhead; avoid unnecessarily creating new executors or snapshot factories per request.
+- **Thread pools:** size queues and pools according to processing time, dependency latency, and graceful shutdown needs; oversized queues can hold tasks/contexts too long.
+- **Minimal context:** propagate only data needed for tracing/diagnostics; do not propagate full requests, large payloads, or credentials.
+- **Cleanup:** always use auto-closing scopes/wrappers; never manually set a `ThreadLocal` and forget to remove it.
+- **Log correlation:** trace ID/span ID are helpful for correlating logs and traces, but should not be used as Prometheus tags.
+- **Transactions:** manage separately; propagation does not transfer transactions to workers.
 
-## 10. Checklist thực hành
+## 10. Practice Checklist
 
-- [ ] Xác định đúng thread/executor nơi task được submit và nơi task thực thi.
-- [ ] Dùng Spring Framework 6.1+ có `ContextPropagatingTaskDecorator`.
-- [ ] Cấu hình `ThreadPoolTaskExecutor` và đặt decorator trước khi executor khởi tạo.
-- [ ] Dùng đúng bean executor qua `@Qualifier`, `@Async` hoặc tham số executor của `CompletableFuture`.
-- [ ] Hiểu capture xảy ra khi submit và restore/cleanup diễn ra quanh task trên worker.
-- [ ] Không giả định mọi ThreadLocal tự được truyền; custom context cần `ThreadLocalAccessor`.
-- [ ] Có tracing bridge, exporter và backend; sampling phù hợp khi thử nghiệm.
-- [ ] Kiểm tra cùng traceId, spanId riêng và parentSpanId hợp lý trên trace.
-- [ ] Chạy nhiều task trên cùng worker pool để kiểm tra context không rò sang task tiếp theo.
-- [ ] Phân biệt trace propagation với transaction, security context và event publication lifecycle.
-- [ ] Xác minh executor thật sự được Spring Modulith async listener sử dụng trước khi kết luận propagation đã áp dụng.
+- [ ] Identify the exact thread/executor where tasks are submitted and where they execute.
+- [ ] Use Spring Framework 6.1+ providing `ContextPropagatingTaskDecorator`.
+- [ ] Configure `ThreadPoolTaskExecutor` and attach the decorator before executor initialization.
+- [ ] Use the exact executor bean via `@Qualifier`, `@Async`, or the executor parameter of `CompletableFuture`.
+- [ ] Understand that capture happens at submit time and restore/cleanup wraps task execution on the worker.
+- [ ] Do not assume every `ThreadLocal` propagates automatically; custom contexts require a `ThreadLocalAccessor`.
+- [ ] Ensure tracing bridge, exporter, and backend are configured, with appropriate sampling during testing.
+- [ ] Verify matching `traceId`, distinct `spanId`, and sensible `parentSpanId` on traces.
+- [ ] Run multiple tasks on the same worker pool to ensure context does not leak to subsequent tasks.
+- [ ] Distinguish trace propagation from transactions, security context, and event publication lifecycles.
+- [ ] Verify the actual executor used by Spring Modulith async listeners before concluding propagation is active.
 
-## Tài liệu tham khảo
+## References
 
-- [Micrometer Context Propagation — Reference](https://docs.micrometer.io/context-propagation/reference/): `ContextRegistry`, `ThreadLocalAccessor`, `ContextSnapshot` và cách capture/restore.
-- [Spring Framework — ContextPropagatingTaskDecorator Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): decorator cho task execution.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `TaskExecutor`, `TaskDecorator`, `@Async` và executor configuration.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, propagation và exporter.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module invocation spans và observability.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, xử lý bất đồng bộ và publication registry.
+- [Micrometer Context Propagation — Reference](https://docs.micrometer.io/context-propagation/reference/): `ContextRegistry`, `ThreadLocalAccessor`, `ContextSnapshot`, and capture/restore.
+- [Spring Framework — ContextPropagatingTaskDecorator Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): decorator for task execution.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `TaskExecutor`, `TaskDecorator`, `@Async`, and executor configuration.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, propagation, and exporters.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module invocation spans and observability.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, async processing, and the publication registry.

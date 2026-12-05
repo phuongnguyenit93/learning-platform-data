@@ -1,12 +1,12 @@
-# Kiểm thử @Query, ánh xạ record, projection và phân trang
+# Testing @Query, Record Mapping, Projections, and Pagination
 
-Trong ứng dụng Spring Data Neo4j (SDN), một truy vấn tùy chỉnh có thể chạy đúng Cypher nhưng vẫn trả kết quả sai kiểu, thiếu relationship, ánh xạ nhầm alias hoặc phân trang sai tổng số phần tử. Vì vậy, kiểm thử không nên dừng ở việc xác nhận query không phát sinh exception. Cần kiểm tra dữ liệu graph đầu vào, tham số được bind, hình dạng record trả về, object/projection được tạo và metadata của trang.
+In a Spring Data Neo4j (SDN) application, a custom query may execute valid Cypher yet still return the wrong type, miss relationships, map the wrong alias, or miscalculate total elements during pagination. Therefore, testing should not stop at verifying that a query does not throw an exception. You need to verify the input graph data, bound parameters, returned record shape, constructed objects/projections, and page metadata.
 
-Bài học này tập trung vào integration test cho repository có `@Query`, ánh xạ kết quả bằng Neo4j Driver `Record` qua `Neo4jClient`, interface projection và Java record DTO, cùng phân trang `Page`/`Slice`. Các ví dụ dùng graph nhân viên và phòng ban để minh họa cách xác minh cả node lẫn relationship.
+This lesson focuses on integration tests for repositories with `@Query`, mapping results from Neo4j Driver `Record` via `Neo4jClient`, interface projections and Java record DTOs, and `Page`/`Slice` pagination. The examples use an employee-and-department graph to illustrate how to verify both nodes and relationships.
 
-## Mục tiêu và các lớp cần kiểm thử
+## Objectives and Layers to Test
 
-Một custom query thường đi qua các lớp sau:
+A custom query typically passes through the following layers:
 
 ~~~text
 JUnit test
@@ -31,24 +31,24 @@ Assertions
    +--> page content and count
 ~~~
 
-Mỗi lớp có một nhóm lỗi riêng:
+Each layer has its own failure modes:
 
-| Thành phần | Điều cần xác minh |
+| Component | What to Verify |
 |---|---|
-| `@Query` | Cypher đúng, tham số bind đúng, predicate và hướng relationship đúng |
-| Entity mapping | Property, ID và relationship được ánh xạ đầy đủ |
-| Driver `Record` | Alias, kiểu dữ liệu, null và collection được đọc đúng |
-| Java record DTO | Thứ tự/thành phần constructor và kiểu field khớp kết quả |
-| Interface projection | Accessor khớp property của aggregate root |
-| `Page` | Content, thứ tự, offset, total elements và total pages |
-| `Slice` | Content và cờ hasNext |
-| Test fixture | Dữ liệu độc lập, có đủ trường hợp biên và không phụ thuộc thứ tự test |
+| `@Query` | Valid Cypher, properly bound parameters, accurate predicates and relationship direction |
+| Entity mapping | Properties, IDs, and relationships are mapped completely |
+| Driver `Record` | Aliases, data types, nulls, and collections are read properly |
+| Java record DTO | Constructor component order/types and field types match the result |
+| Interface projection | Accessors match properties on the aggregate root |
+| `Page` | Content, ordering, offset, total elements, and total pages |
+| `Slice` | Content and `hasNext` flag |
+| Test fixture | Independent data, edge cases covered, and no test order dependency |
 
-Nên dùng Neo4j thật trong integration test. Mock repository chỉ kiểm tra cách service gọi repository; nó không kiểm tra Cypher, query planner, constraint, driver record hay mapping thực tế.
+Use a real Neo4j instance in integration tests. Mocking a repository only checks how a service invokes the repository; it does not test Cypher, the query planner, constraints, driver records, or real mapping.
 
-## Chuẩn bị domain và repository mẫu
+## Preparing Sample Domain and Repository
 
-Ví dụ domain có Person làm aggregate root và Department được nối bằng relationship `WORKS_IN`:
+The example domain has `Person` as the aggregate root and `Department` connected via a `WORKS_IN` relationship:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -130,7 +130,7 @@ public class Department {
 }
 ~~~
 
-Repository minh họa query tùy chỉnh:
+Repository demonstrating custom queries:
 
 ~~~java
 import java.util.List;
@@ -161,15 +161,15 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ~~~
 
-Query trả cả node Person và Department để SDN có dữ liệu ánh xạ relationship đã khai báo trong entity. Trong ví dụ đơn giản này relationship không có property riêng. Nếu domain dùng `@RelationshipProperties`, query cần trả cả relationship và các node liên quan để mapping có đủ dữ liệu.
+The query returns both the `Person` and `Department` nodes so SDN has the data needed to map the relationship declared in the entity. In this simple example, the relationship has no properties of its own. If the domain uses `@RelationshipProperties`, the query must return both the relationship and related nodes so mapping has complete data.
 
-Nếu chỉ trả `p`, SDN có thể ánh xạ Person nhưng không có đủ thông tin để dựng Department trong graph kết quả. Một entity được tải một phần có thể gây mất hoặc ghi đè dữ liệu nếu sau đó dùng lại làm đối tượng ghi. Với custom query chỉ phục vụ đọc, cân nhắc trả projection hoặc DTO thay vì một aggregate bị thiếu dữ liệu.
+If you return only `p`, SDN can map `Person` yet lacks sufficient information to populate `Department` in the resulting graph. A partially loaded entity can lose or overwrite data if later reused as a write object. For read-only custom queries, consider returning a projection or DTO instead of a partially populated aggregate.
 
-## Dùng @DataNeo4jTest và Testcontainers
+## Using @DataNeo4jTest and Testcontainers
 
-`@DataNeo4jTest` tạo Spring test slice tập trung vào repository, mapping và các thành phần SDN. Kết hợp Testcontainers để kiểm thử với Neo4j DBMS thực tế, dùng phiên bản gần với môi trường triển khai.
+`@DataNeo4jTest` creates a Spring test slice focused on repositories, mapping, and SDN components. Pair it with Testcontainers to test against a real Neo4j DBMS, using a version close to your deployment environment.
 
-Ví dụ cấu hình test:
+Test configuration example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -207,9 +207,9 @@ class PersonRepositoryIntegrationTest {
 }
 ~~~
 
-Hãy pin image tag theo phiên bản Neo4j được dự án hỗ trợ thay vì để test tự đổi phiên bản bất ngờ. Dependency test cần có module Testcontainers Neo4j, JUnit Jupiter integration và Spring Boot test support tương ứng với phiên bản Spring Boot đang dùng.
+Pin the image tag to the Neo4j version supported by your project instead of letting tests switch versions unexpectedly. Test dependencies need the Testcontainers Neo4j module, JUnit Jupiter integration, and Spring Boot test support matching your Spring Boot version.
 
-Với Testcontainers 2.x, các artifact module có tiền tố `testcontainers-`; ví dụ Maven dependencies khi đã quản lý version bằng Testcontainers BOM:
+With Testcontainers 2.x, module artifacts have the `testcontainers-` prefix; Maven dependencies example when versions are already managed by the Testcontainers BOM:
 
 ~~~xml
 <dependency>
@@ -229,23 +229,23 @@ Với Testcontainers 2.x, các artifact module có tiền tố `testcontainers-`
 </dependency>
 ~~~
 
-`@DataNeo4jTest` phù hợp khi cần kiểm tra repository và mapping. Test slice này cung cấp transaction manager, client, template và repository; nó cũng có transaction imperative ngầm định nên các thay đổi trong test được rollback khi test kết thúc. Transaction ngầm định đó không tự bao bọc reactive publisher; nếu kiểm thử reactive repository/service, dùng `TransactionalOperator` hoặc transaction reactive tương ứng.
+`@DataNeo4jTest` fits when verifying repositories and mapping. This test slice provides the transaction manager, client, template, and repositories; it also starts an implicit imperative transaction so changes made during a test roll back when the test finishes. That implicit transaction does not wrap reactive publishers automatically; when testing reactive repositories/services, use `TransactionalOperator` or the corresponding reactive transaction setup.
 
-Dùng `@SpringBootTest` khi test cần service, security, transaction orchestration hoặc cấu hình ứng dụng đầy đủ. Với Testcontainers 2.x, lớp container nằm trong package `org.testcontainers.neo4j`; các bản 1.x dùng package cũ `org.testcontainers.containers`. Hãy đồng bộ import và artifact theo major version của Testcontainers. Nếu dùng JUnit extension với static container và Spring context cache qua nhiều test class, chú ý vòng đời container: container có thể dừng sau class đầu trong khi context được tái sử dụng. Với suite lớn, cân nhắc quản lý container theo vòng đời Spring context.
+Use `@SpringBootTest` when tests need services, security, transaction orchestration, or full application configuration. With Testcontainers 2.x, the container class resides in `org.testcontainers.neo4j`; 1.x releases use the older `org.testcontainers.containers` package. Align imports and artifacts with your Testcontainers major version. If using the JUnit extension with a static container and Spring context caching across multiple test classes, mind the container lifecycle: the container may stop after the first class while the context gets reused. For large suites, consider managing the container alongside the Spring context lifecycle.
 
-Không dùng mock Driver trong bài test cần chứng minh Cypher thực sự chạy trên database.
+Do not mock the Driver in a test intended to prove that Cypher actually executes on the database.
 
-### Chuẩn bị fixture có thể lặp lại
+### Preparing Repeatable Fixtures
 
-Test fixture nên có dữ liệu đủ để phân biệt query đúng và query sai. Ví dụ:
+Test fixtures should include enough data to distinguish right queries from wrong ones. For example:
 
-- Department `D-PLATFORM` có ba Person đang làm việc.
-- Department `D-OPS` có hai Person.
-- Có ít nhất một Person inactive.
-- Có mã nhân viên và tên khác nhau để kiểm tra thứ tự.
-- Có thể tạo hai Person cùng tên nhưng khác employeeCode để phát hiện query vô tình group hoặc distinct theo tên.
+- Department `D-PLATFORM` has three working Persons.
+- Department `D-OPS` has two Persons.
+- At least one Person is inactive.
+- Distinct employee codes and names exist to verify ordering.
+- You can create two Persons with the same name but different `employeeCode` values to catch queries that accidentally group or distinct by name.
 
-Có thể tạo fixture bằng repository và `Neo4jClient`. Ví dụ Cypher setup:
+Fixtures can be created via repositories and `Neo4jClient`. Cypher setup example:
 
 ~~~java
 import java.util.List;
@@ -288,7 +288,7 @@ void createFixture() {
 }
 ~~~
 
-Helper tạo project cho test mapper:
+Helper to create projects for mapper tests:
 
 ~~~java
 void createProjectsFor(String employeeCode, int count) {
@@ -305,7 +305,7 @@ void createProjectsFor(String employeeCode, int count) {
 }
 ~~~
 
-Helper tạo thêm một relationship cùng type để kiểm tra query không đếm trùng root node:
+Helper to create an extra relationship of the same type to verify queries do not double-count root nodes:
 
 ~~~java
 void createDuplicateWorkRelationship(String employeeCode, String departmentCode) {
@@ -320,21 +320,21 @@ void createDuplicateWorkRelationship(String employeeCode, String departmentCode)
 }
 ~~~
 
-Đoạn setup dùng tham số thay cho nối chuỗi Cypher. Trong test thực tế, gọi fixture trước từng test hoặc tạo dữ liệu với UUID để không xung đột. Nếu test slice đã quản lý transaction rollback cho mỗi test, có thể tận dụng ranh giới đó; nếu test chạy ngoài transaction hoặc chia sẻ database, cần cleanup rõ ràng và không xóa dữ liệu của test khác.
+The setup uses parameters instead of concatenating Cypher strings. In real tests, invoke the fixture before each test or create data with UUIDs to prevent conflicts. If the test slice already manages transaction rollback per test, leverage that boundary; if tests run outside transactions or share a database, perform explicit cleanup and never delete data belonging to other tests.
 
-Không để một test phụ thuộc vào dữ liệu mà test khác tạo. Test phải chạy độc lập, chạy lại được và không phụ thuộc thứ tự JUnit thực thi.
+Never let one test depend on data created by another test. Tests must run independently, be repeatable, and not depend on JUnit execution order.
 
-## Kiểm thử custom @Query và parameter binding
+## Testing Custom @Query and Parameter Binding
 
-Một test cho repository query cần xác minh ít nhất:
+A test for a repository query should verify at least:
 
-1. Query chỉ trả Person thuộc Department được chỉ định.
-2. Tham số có giá trị khác nhau tạo kết quả tương ứng.
-3. Không có Department phù hợp thì kết quả rỗng.
-4. Kết quả có thứ tự ổn định nếu query cam kết sắp xếp.
-5. Relationship trong entity được ánh xạ đúng.
+1. The query returns only Persons belonging to the specified Department.
+2. Different parameter values yield corresponding results.
+3. No matching Department returns an empty result.
+4. Results maintain stable ordering if the query promises sorting.
+5. Relationships on the entity are mapped properly.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -356,7 +356,7 @@ void customQueryReturnsPeopleAndTheirDepartment() {
 }
 ~~~
 
-Test trường hợp không có kết quả:
+Testing the empty-result case:
 
 ~~~java
 @Test
@@ -368,11 +368,11 @@ void customQueryReturnsEmptyListWhenDepartmentDoesNotExist() {
 }
 ~~~
 
-### Kiểm tra named parameter
+### Checking Named Parameters
 
-Dùng named parameter như `$departmentCode` và gắn rõ tên bằng `@Param`. Điều này giúp query không phụ thuộc vào việc compiler có giữ tên tham số Java hay không.
+Use named parameters such as `$departmentCode` and bind names explicitly with `@Param`. This prevents queries from depending on whether the compiler preserves Java parameter names.
 
-Test nên truyền giá trị có dấu nháy, dấu gạch hoặc ký tự Unicode để xác nhận dữ liệu được bind như value, không bị ghép vào câu Cypher:
+Tests should pass values containing quotes, hyphens, or Unicode characters to verify data is bound as a value rather than concatenated into the Cypher string:
 
 ~~~java
 import java.util.UUID;
@@ -401,13 +401,13 @@ void queryBindsValueInsteadOfConcatenatingCypher() {
 }
 ~~~
 
-Không nối input vào chuỗi Cypher. Named parameter vừa giữ đúng kiểu dữ liệu, vừa tránh lỗi escaping và giảm nguy cơ Cypher injection.
+Never concatenate input into Cypher strings. Named parameters preserve data types, avoid escaping errors, and mitigate Cypher injection risks.
 
-### Kiểm tra mapping relationship
+### Checking Relationship Mapping
 
-Nếu query trả graph, hãy xác minh cả endpoint và relationship. Chỉ kiểm tra số lượng Person có thể bỏ sót trường hợp query trả đúng node nhưng không hydrate Department.
+If a query returns a graph, verify both endpoints and relationships. Checking only the count of `Person` nodes can miss cases where the query returns the right nodes yet fails to hydrate `Department`.
 
-Ví dụ assertion:
+Assertion example:
 
 ~~~java
 Person person = result.get(0);
@@ -419,13 +419,13 @@ assertThat(person.getDepartment().getName())
     .isEqualTo("Platform");
 ~~~
 
-Nếu relationship có property, chẳng hạn role hoặc assignedAt, hãy thêm entity `@RelationshipProperties` trong fixture và xác minh các property đó sau mapping. Nếu query chỉ trả một phần graph, không dùng entity đó để cập nhật aggregate trừ khi đã thiết kế rõ semantics của partial update.
+If the relationship carries properties such as `role` or `assignedAt`, add a `@RelationshipProperties` entity in the fixture and verify those properties after mapping. If a query returns only a partial graph, do not use that entity to update the aggregate unless partial-update semantics are explicitly designed.
 
-## Kiểm thử projection
+## Testing Projections
 
-Projection giới hạn dữ liệu cần đọc khi use case chỉ cần một phần thuộc tính. Với interface projection, accessor phải khớp property của aggregate root.
+Projections restrict the data read when a use case only needs a subset of properties. With interface projections, accessors must match properties on the aggregate root.
 
-Ví dụ projection:
+Projection example:
 
 ~~~java
 public interface PersonSummary {
@@ -436,13 +436,13 @@ public interface PersonSummary {
 }
 ~~~
 
-Thêm query method:
+Add the query method:
 
 ~~~java
 List<PersonSummary> findByActiveTrue();
 ~~~
 
-Test xác minh các accessor của projection trả đúng dữ liệu:
+Test verifying projection accessors return the expected data:
 
 ~~~java
 @Test
@@ -461,15 +461,15 @@ void interfaceProjectionReturnsOnlyTheRequestedView() {
 }
 ~~~
 
-Interface projection là proxy đọc từ aggregate root. Nó không phải entity độc lập có thể sửa rồi lưu như một Person đầy đủ. Hãy kiểm tra accessor, tên property và nullability. Nếu cần dữ liệu nested, tạo projection con cho relationship thay vì trả nguyên aggregate nếu không cần.
+An interface projection is a read proxy backed by the aggregate root. It is not an independent entity that can be mutated and saved like a full `Person`. Check accessors, property names, and nullability. When nested data is needed, create a nested projection for the relationship rather than returning the entire aggregate unnecessarily.
 
-Projection có accessor khớp trực tiếp với property của aggregate root được gọi là closed projection; SDN có thể tối ưu query vì biết chính xác những thuộc tính cần đọc. Nếu dùng accessor tính toán bằng `@Value` (open projection), framework không thể giới hạn dữ liệu theo cùng cách vì biểu thức có thể truy cập nhiều property. Với field nullable, có thể dùng `Optional<String>` làm kiểu trả về của accessor và kiểm tra cả trạng thái empty trong test.
+A projection whose accessors directly match aggregate root properties is called a closed projection; SDN can optimize the query because it knows exactly which properties to read. When using computed accessors with `@Value` (open projection), the framework cannot restrict fetched data the same way because the expression might access multiple properties. For nullable fields, you can use `Optional<String>` as the accessor return type and test the empty case as well.
 
-### DTO projection và Java record
+### DTO Projections and Java Records
 
-Class-based DTO projection phù hợp khi cần kiểu trả về rõ ràng và bất biến. Java record có thể dùng làm DTO nếu constructor component khớp với dữ liệu được SDN ánh xạ.
+Class-based DTO projections fit well when an explicit, immutable return type is desired. Java records can serve as DTOs if constructor components match the data mapped by SDN.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record PersonCard(
@@ -479,13 +479,13 @@ public record PersonCard(
 }
 ~~~
 
-Repository có thể khai báo một method trả DTO projection:
+The repository can declare a method returning the DTO projection:
 
 ~~~java
 List<PersonCard> findAllByActiveTrue();
 ~~~
 
-Test mapping các component của record:
+Test mapping the record components:
 
 ~~~java
 @Test
@@ -500,17 +500,17 @@ void recordDtoProjectionMapsConstructorComponents() {
 }
 ~~~
 
-Với DTO projection, hãy kiểm tra component names, kiểu dữ liệu và trường nullable. Một component sai tên hoặc kiểu có thể khiến mapping không thành công khi query được thực thi. DTO có thêm trường tùy chỉnh cần được query cung cấp đúng dữ liệu tương ứng; không giả định mọi property trong record tự tồn tại trong entity.
+With DTO projections, verify component names, data types, and nullable fields. A mismatched component name or type can cause mapping to fail at query execution time. DTOs with extra custom fields must be supplied with the corresponding data by the query; do not assume every property in the record automatically exists on the entity.
 
-Đối với kết quả tổng hợp phức tạp, chẳng hạn số project của từng Person, dùng `Neo4jClient` và mapping tường minh qua `Record` thường dễ kiểm soát hơn.
+For complex aggregated results, such as project counts per `Person`, using `Neo4jClient` with explicit `Record` mapping is often easier to control.
 
-## Ánh xạ Neo4j Driver Record thành Java record DTO
+## Mapping a Neo4j Driver Record to a Java Record DTO
 
-Neo4j Driver trả về mỗi hàng dưới dạng `org.neo4j.driver.Record`. Đây là record dữ liệu của Driver, khác với cú pháp Java `record` dùng khai báo DTO.
+The Neo4j Driver returns each row as an `org.neo4j.driver.Record`. This is the Driver's data record, distinct from Java's `record` syntax used to declare DTOs.
 
-`Neo4jClient` cung cấp `fetchAs` và `mappedBy` để ánh xạ mỗi Driver Record thành kiểu kết quả mong muốn. Mapper nhận `TypeSystem` và `Record`, do đó có thể đọc từng cột theo alias.
+`Neo4jClient` provides `fetchAs` and `mappedBy` to map each Driver `Record` into the target result type. The mapper receives `TypeSystem` and `Record`, allowing each column to be read by alias.
 
-DTO ví dụ:
+Example DTO:
 
 ~~~java
 public record PersonProjectSummary(
@@ -521,7 +521,7 @@ public record PersonProjectSummary(
 }
 ~~~
 
-Phương thức đọc:
+Query method:
 
 ~~~java
 import java.util.Optional;
@@ -559,9 +559,9 @@ public class PersonReadQueries {
 }
 ~~~
 
-Mapper phải đọc đúng alias trả về trong Cypher. Ví dụ nếu query đổi alias thành `code` nhưng mapper vẫn đọc `employeeCode`, test sẽ phát hiện ngay lỗi mapping.
+The mapper must read the exact aliases returned by Cypher. For instance, if the query renames the alias to `code` while the mapper still reads `employeeCode`, the test will immediately catch the mapping failure.
 
-Kiểm thử:
+Test:
 
 ~~~java
 @Test
@@ -578,7 +578,7 @@ void recordMapperConvertsAliasesAndNumericValues() {
 }
 ~~~
 
-Kiểm tra trường hợp `OPTIONAL MATCH` không tìm thấy project:
+Testing the case where `OPTIONAL MATCH` finds no projects:
 
 ~~~java
 @Test
@@ -594,9 +594,9 @@ void recordMapperReturnsZeroForPersonWithoutProjects() {
 }
 ~~~
 
-### Kiểm tra null và collection trong Record
+### Handling Nulls and Collections in Records
 
-Khi Cypher dùng `OPTIONAL MATCH`, một cột có thể là null. Không gọi trực tiếp `asString()` trên null nếu domain cho phép giá trị vắng mặt. Kiểm tra `Value.isNull()` trước:
+When Cypher uses `OPTIONAL MATCH`, a column can be null. Do not call `asString()` directly on null if the domain permits absent values. Check `Value.isNull()` first:
 
 ~~~java
 String nickname = record.get("nickname").isNull()
@@ -604,31 +604,31 @@ String nickname = record.get("nickname").isNull()
     : record.get("nickname").asString();
 ~~~
 
-Với collection, dùng conversion theo từng Value:
+For collections, convert each `Value` element:
 
 ~~~java
 List<String> projectNames = record.get("projectNames")
     .asList(value -> value.asString());
 ~~~
 
-Nếu cột là temporal, point, node hoặc relationship, dùng accessor tương ứng của Driver hoặc mapping function do SDN cung cấp. Không chuyển mọi giá trị sang String rồi parse lại nếu Driver đã có conversion type-safe.
+If a column holds a temporal, point, node, or relationship, use the corresponding Driver accessor or SDN-provided mapping function. Do not convert every value to String and re-parse it when the Driver already provides type-safe conversions.
 
-### Kiểm tra cardinality của kết quả
+### Verifying Result Cardinality
 
-Chọn API phù hợp với số hàng mà query dự kiến trả về:
+Choose the API matching the number of rows the query is expected to return:
 
-| API | Kết quả | Dùng khi |
+| API | Result | When to Use |
 |---|---|---|
-| `one()` | Optional cho tối đa một kết quả | Query theo business key hoặc ID |
-| `all()` | Collection các kết quả | Query có nhiều hàng |
+| `one()` | `Optional` for at most one result | Queries by business key or ID |
+| `all()` | Collection of results | Queries returning multiple rows |
 
-Với query dùng `one()`, test cả trường hợp không có kết quả và trường hợp query vô tình trả nhiều hàng. Nếu query theo ID hoặc business key mà có duplicate, không nên âm thầm chọn hàng đầu; cần phát hiện dữ liệu sai hoặc predicate thiếu điều kiện. Nếu nghiệp vụ chỉ cần một hàng trong nhiều kết quả, hãy định nghĩa `ORDER BY` và giới hạn rõ trong Cypher trước khi dùng API lấy một kết quả.
+For queries using `one()`, test both the empty-result case and the case where a query accidentally returns multiple rows. If querying by ID or business key encounters duplicates, do not silently pick the first row; detect invalid data or missing predicates instead. If business logic genuinely wants one row out of many, define an explicit `ORDER BY` and limit in Cypher before calling a single-result API.
 
-## Kiểm thử phân trang với Page và Slice
+## Testing Pagination with Page and Slice
 
-`Page<T>` cung cấp content và metadata như total elements, total pages, page number. Để tính tổng, Spring Data có thể chạy thêm count query. `Slice<T>` chỉ cần biết có phần tiếp theo hay không nên không cần count query riêng.
+`Page<T>` provides content alongside metadata such as total elements, total pages, and page number. To compute the total, Spring Data may run an extra count query. `Slice<T>` only needs to know whether a next slice exists, so it does not require a separate count query.
 
-Với derived query, SDN có thể áp dụng `Pageable`:
+With derived queries, SDN can apply `Pageable`:
 
 ~~~java
 Page<Person> findByActiveTrue(Pageable pageable);
@@ -653,9 +653,9 @@ void derivedQuerySupportsPageable() {
 }
 ~~~
 
-### Custom @Query trả Slice
+### Custom @Query Returning Slice
 
-Thêm method sau vào `PersonRepository` ở phần trên. Với custom query, Cypher phải nhận `$skip` và `$limit`. Nên đặt thứ tự ổn định trong query; SDN không tự chèn sort từ Pageable cho mẫu custom query này. Dùng Pageable unsorted:
+Add the following method to `PersonRepository` above. For custom queries, Cypher must accept `$skip` and `$limit`. Define a stable ordering inside the query; SDN does not automatically inject sorts from `Pageable` for this custom query pattern. Pass an unsorted `Pageable`:
 
 ~~~java
 @Query("""
@@ -671,9 +671,9 @@ Slice<Person> findSliceByDepartmentCode(
 );
 ~~~
 
-Query Slice ở đây chỉ trả root node Person để minh họa phân trang. Nó không hydrate Department trong entity; nếu cần relationship cho read model, hãy trả graph cần thiết hoặc dùng projection/DTO. Không dùng entity được tải một phần làm aggregate để ghi lại.
+This `Slice` query returns only the root `Person` node to illustrate pagination. It does not hydrate `Department` in the entity; if relationships are needed in the read model, return the required graph or use a projection/DTO. Never use a partially loaded entity as an aggregate to write back.
 
-Test kiểm tra content và hasNext:
+Test checking content and `hasNext`:
 
 ~~~java
 @Test
@@ -700,11 +700,11 @@ void customSliceUsesSkipLimitAndReportsNextSlice() {
 }
 ~~~
 
-Với custom query trả Slice, cung cấp thứ tự trong Cypher và truyền Pageable không sort. Nếu thiếu `$skip` hoặc `$limit`, SDN có thể cảnh báo và kết quả không theo page size mong muốn.
+For a custom query returning `Slice`, provide ordering in Cypher and pass an unsorted `Pageable`. If `$skip` or `$limit` is missing, SDN may log a warning and results will not respect the requested page size.
 
-### Custom @Query trả Page và countQuery
+### Custom @Query Returning Page and countQuery
 
-Thêm method sau vào `PersonRepository` ở phần trên. `Page` cần tổng số phần tử chính xác. Với custom query, khai báo thêm `countQuery`. Count query phải dùng cùng predicate nghiệp vụ với query lấy content.
+Add the following method to `PersonRepository` above. `Page` requires an accurate total element count. For custom queries, declare `countQuery`. The count query must use the exact same business predicates as the content query.
 
 ~~~java
 @Query(
@@ -727,11 +727,11 @@ Page<Person> findPageByDepartmentCode(
 );
 ~~~
 
-Query Page cũng chỉ trả Person root; áp dụng cùng lưu ý về partial mapping. Count query phải đếm root entity theo đúng predicate.
+This `Page` query also returns only the `Person` root; the same partial-mapping caveat applies. The count query must count root entities under the exact same predicate.
 
-Trong query có relationship, một Person có thể khớp nhiều hàng nếu graph có nhiều relationship cùng pattern. Vì vậy, query content dùng `DISTINCT p` thì count query cũng phải đếm `count(DISTINCT p)`. Nếu content đếm Person duy nhất nhưng count query đếm relationship rows, `totalElements` sẽ lớn hơn số entity thực tế.
+In queries involving relationships, one `Person` may match multiple rows if the graph contains multiple relationships following the same pattern. Therefore, if the content query uses `DISTINCT p`, the count query must also compute `count(DISTINCT p)`. If content returns unique Persons while the count query counts relationship rows, `totalElements` will exceed the actual entity count.
 
-Test các trang:
+Testing the pages:
 
 ~~~java
 @Test
@@ -762,30 +762,30 @@ void customPageReturnsCorrectContentAndTotalCount() {
 }
 ~~~
 
-Với custom query Page, truyền Pageable unsorted khi query đã định nghĩa ORDER BY. Nếu cần sort động, thiết kế query theo hướng SDN hỗ trợ sorting động hoặc dùng derived query. Không giả định Pageable sort sẽ tự thay thế ORDER BY cố định trong custom Cypher.
+For custom `Page` queries, pass an unsorted `Pageable` when the query already defines `ORDER BY`. If dynamic sorting is needed, design the query to follow SDN's dynamic sorting support or use a derived query. Do not assume `Pageable` sorting will automatically replace a fixed `ORDER BY` in custom Cypher.
 
-### Những trường hợp biên của pagination
+### Pagination Edge Cases
 
-Một test pagination đầy đủ nên kiểm tra:
+A thorough pagination test should verify:
 
-- Trang đầu có đủ page size khi còn đủ kết quả.
-- Trang cuối có ít phần tử hơn page size.
-- Trang vượt quá tổng số trang trả content rỗng.
-- Kết quả không lặp giữa hai trang liên tiếp.
-- Thứ tự ổn định khi nhiều Person có cùng fullName.
-- Total count khớp với predicate và DISTINCT của content query.
-- Page size và offset được áp dụng đúng.
-- Trường hợp không có kết quả trả totalElements bằng 0.
+- The first page contains a full page size when enough results exist.
+- The last page contains fewer items than the page size.
+- A page beyond the total page count returns empty content.
+- No items are duplicated across consecutive pages.
+- Stable ordering when multiple Persons share the same `fullName`.
+- Total count matches the predicates and `DISTINCT` of the content query.
+- Page size and offset are applied accurately.
+- Empty result sets return `totalElements` equal to 0.
 
-Luôn sắp xếp theo một khóa ổn định, thường là business key duy nhất. Chỉ ORDER BY fullName có thể không đủ nếu nhiều Person cùng tên; thêm employeeCode làm tie-breaker.
+Always sort by a stable key, typically a unique business key. Ordering solely by `fullName` can be unstable if multiple Persons share a name; add `employeeCode` as a tie-breaker.
 
-Offset pagination với SKIP lớn có thể chậm vì database phải bỏ qua nhiều hàng. Với tập dữ liệu rất lớn hoặc thay đổi liên tục, cân nhắc keyset pagination bằng cursor và property được index. Bài test keyset cần xác minh cursor trang trước không làm mất hoặc lặp phần tử ở trang sau.
+Offset pagination with large `SKIP` values can be slow because the database must skip over many rows. For very large or rapidly changing datasets, consider keyset pagination using a cursor and an indexed property. Keyset tests must verify that the previous page's cursor neither drops nor duplicates elements on the next page.
 
-## Kiểm thử custom query không trả domain entity
+## Testing Custom Queries Not Returning Domain Entities
 
-Không phải mọi kết quả Cypher đều là node entity. Một truy vấn có thể trả số lượng, tên relationship, điểm xếp hạng hoặc tổ hợp nhiều property. Không nên ép các kết quả này vào entity chỉ vì repository đang quản lý Person.
+Not every Cypher result is a node entity. A query can return counts, relationship names, ranking scores, or combinations of multiple properties. Do not force those results into an entity just because a repository manages `Person`.
 
-Ví dụ truy vấn trả tên Person và loại relationship:
+Example query returning a Person's name and relationship type:
 
 ~~~java
 public record RelationshipSummary(
@@ -795,7 +795,7 @@ public record RelationshipSummary(
 }
 ~~~
 
-Dùng Neo4jClient để ánh xạ rõ ràng:
+Use `Neo4jClient` for explicit mapping:
 
 ~~~java
 import java.util.List;
@@ -830,7 +830,7 @@ public class RelationshipQueries {
 }
 ~~~
 
-Test xác minh cả giá trị và số lượng:
+Test verifying both values and count:
 
 ~~~java
 @Test
@@ -847,22 +847,22 @@ void customRecordMappingReturnsRelationshipSummary() {
 }
 ~~~
 
-Nếu query trả aggregate, kiểm tra trường hợp không có relationship. `count(project)` trên kết quả `OPTIONAL MATCH` trả 0 khi không có project; `count(*)` trong trường hợp này vẫn đếm hàng được giữ lại. Property của node hoặc relationship không tồn tại có thể thành null. Fixture cần có cả trường hợp đó để mapper được kiểm thử đầy đủ.
+If a query returns aggregations, test the case with no relationships. `count(project)` on an `OPTIONAL MATCH` returns 0 when no projects exist; `count(*)` in that case still counts the retained row. Missing properties on nodes or relationships can become null. Fixtures must include those cases so the mapper is tested thoroughly.
 
-## Kiểm tra query và count query không bị lệch
+## Checking That Content Queries and Count Queries Do Not Drift
 
-Một lỗi phổ biến là query lấy content và count query có predicate khác nhau. Ví dụ content lọc active Person nhưng count query quên điều kiện active. Trang đầu vẫn trông hợp lý, song totalElements và totalPages sai.
+A common bug is having content queries and count queries use different predicates. For instance, content filters active Persons while the count query forgets the active condition. The first page looks reasonable, yet `totalElements` and `totalPages` are wrong.
 
-Để phát hiện:
+To catch this:
 
-1. Tạo fixture có cả active và inactive Person.
-2. Tạo nhiều Department để query filter theo mã.
-3. Tạo trường hợp có nhiều relationship để buộc dùng DISTINCT.
-4. Chạy Page và đối chiếu totalElements với kết quả độc lập từ count query.
-5. Chạy trang cuối để kiểm tra offset và giới hạn.
-6. Đổi tham số departmentCode và xác nhận content/count cùng thay đổi.
+1. Create fixtures with both active and inactive Persons.
+2. Create multiple Departments so the query filters by code.
+3. Create cases with multiple relationships to force `DISTINCT`.
+4. Run `Page` and compare `totalElements` against an independent count query result.
+5. Fetch the last page to check offset and limits.
+6. Change the `departmentCode` parameter and confirm content and count change together.
 
-Có thể kiểm tra count trực tiếp bằng Neo4jClient:
+You can check the count directly via `Neo4jClient`:
 
 ~~~java
 long expectedCount = client.query("""
@@ -878,73 +878,72 @@ long expectedCount = client.query("""
 assertThat(page.getTotalElements()).isEqualTo(expectedCount);
 ~~~
 
-Count query nên trả về một giá trị số. Không trả node hoặc nhiều hàng khi framework đang chờ một tổng số.
+A count query should return a single numeric value. Never return nodes or multiple rows when the framework expects a scalar total.
 
-## Các lỗi thường gặp khi kiểm thử
+## Common Testing Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chỉ kiểm tra query không ném exception | Có thể trả sai node hoặc thiếu relationship | Assert nội dung, thứ tự và graph mapping |
-| Không dùng dữ liệu fixture có phân biệt | Query sai vẫn có thể qua test | Tạo nhiều tenant/department, trạng thái và tên khác nhau |
-| Alias trong Cypher khác tên mapper | Record mapping lỗi hoặc lấy sai field | Dùng alias nhất quán và test từng field |
-| Gọi asString/asLong trên giá trị null | Runtime mapping exception | Kiểm tra isNull trước khi chuyển đổi |
-| Dùng một entity partial làm dữ liệu ghi | Có thể làm mất relationship/property không được query tải | Dùng projection/DTO cho read model hoặc tải đầy đủ aggregate |
-| Dùng interface projection với accessor sai tên | Proxy không đọc đúng property | Đối chiếu accessor với property của domain type |
-| Nhầm Driver Record với Java record | Thiết kế mapper và DTO không rõ ràng | Phân biệt Record của Driver với Java record DTO |
-| Dùng one() cho query có thể trả nhiều hàng | Lỗi cardinality hoặc kết quả không như dự kiến | Xác định query theo ID/key hoặc dùng all() |
-| Dùng first() mà không ORDER BY | Hàng được chọn không ổn định | Định nghĩa thứ tự rõ ràng |
-| Custom Page thiếu countQuery | Không tính được tổng số chính xác | Khai báo countQuery |
-| Custom Slice thiếu $skip hoặc $limit | Page size/offset không được áp dụng đúng | Đưa cả hai parameter vào Cypher |
-| Count query không dùng DISTINCT như content | totalElements bị đếm trùng | Đếm đúng root entity bằng count(DISTINCT p) |
-| Dùng Pageable sort nhưng query đã ORDER BY cố định | Sort truyền vào không có tác dụng như mong đợi | Dùng Pageable unsorted hoặc thiết kế sort động |
-| Dữ liệu test dùng ID cố định | Test chạy song song có thể xung đột | Dùng UUID hoặc database/container riêng |
-| Test phụ thuộc thứ tự chạy | Kết quả không ổn định trên CI | Fixture độc lập và cleanup có scope |
-| Mock Neo4j khi cần kiểm tra mapping | Không kiểm tra Cypher và driver conversion thật | Dùng Testcontainers hoặc Neo4j Test Harness |
+| Checking only that query throws no exception | Can return wrong nodes or miss relationships | Assert content, ordering, and graph mapping |
+| Not using distinguishing fixture data | Faulty queries can still pass | Create multiple tenants/departments, statuses, and distinct names |
+| Cypher alias differs from mapper name | Record mapping fails or reads wrong field | Use consistent aliases and test every field |
+| Calling `asString`/`asLong` on null values | Runtime mapping exception | Check `isNull` before converting |
+| Using a partial entity for writes | Can wipe relationships/properties not loaded by the query | Use projections/DTOs for read models or load the full aggregate |
+| Using interface projection with misspelled accessor | Proxy fails to read property | Match accessors against domain type properties |
+| Confusing Driver `Record` with Java `record` | Unclear mapper and DTO design | Distinguish Driver `Record` from Java `record` DTOs |
+| Using `one()` on queries that can return multiple rows | Cardinality errors or unexpected results | Filter by unique ID/key or use `all()` |
+| Using `first()` without `ORDER BY` | Selected row is non-deterministic | Define explicit ordering |
+| Custom `Page` missing `countQuery` | Cannot compute total count accurately | Declare `countQuery` |
+| Custom `Slice` missing `$skip` or `$limit` | Page size/offset not applied properly | Include both parameters in Cypher |
+| Count query omits `DISTINCT` used in content | `totalElements` double-counted | Count root entities properly with `count(DISTINCT p)` |
+| Passing `Pageable` sort when query has fixed `ORDER BY` | Passed sort has no effect as expected | Pass unsorted `Pageable` or design dynamic sorting |
+| Using fixed IDs in test data | Parallel tests can collide | Use UUIDs or separate databases/containers |
+| Order-dependent tests | Flaky results in CI | Independent fixtures and scoped cleanup |
+| Mocking Neo4j when testing mapping | Does not test real Cypher or driver conversions | Use Testcontainers or Neo4j Test Harness |
 
-## Quy trình viết một integration test hoàn chỉnh
+## Workflow for Writing a Complete Integration Test
 
-Khi thêm một repository query hoặc projection mới, hãy thực hiện:
+When adding a new repository query or projection, follow these steps:
 
-1. Xác định kiểu trả về: entity, projection, DTO hay scalar.
-2. Viết fixture có dữ liệu hợp lệ, thiếu dữ liệu và trường hợp trùng.
-3. Chạy query qua repository hoặc Neo4jClient với database test thật.
-4. Assert tham số, số hàng, property và relationship.
-5. Với Record mapper, assert từng alias và conversion type.
-6. Với projection, assert accessor và nullability.
-7. Với Page/Slice, assert content, thứ tự, hasNext và count.
-8. Chạy test với tham số không tồn tại và dữ liệu biên.
-9. Xác nhận cleanup hoặc rollback không để test khác bị ảnh hưởng.
-10. Chạy lại test độc lập và cùng toàn bộ test suite để phát hiện phụ thuộc fixture.
+1. Identify the return type: entity, projection, DTO, or scalar.
+2. Write fixtures with valid data, missing data, and duplicates.
+3. Run the query through the repository or `Neo4jClient` against a real test database.
+4. Assert parameters, row counts, properties, and relationships.
+5. For `Record` mappers, assert each alias and type conversion.
+6. For projections, assert accessors and nullability.
+7. For `Page`/`Slice`, assert content, ordering, `hasNext`, and counts.
+8. Test with non-existent parameters and boundary data.
+9. Verify cleanup or rollback leaves other tests unaffected.
+10. Re-run the test both standalone and with the full suite to detect fixture dependencies.
 
-Nên đặt tên test theo hành vi quan sát được, chẳng hạn `customQueryReturnsPeopleInDepartmentOrder`, `recordMapperHandlesNullableNickname` hoặc `pageCountMatchesDistinctPeople`. Tên rõ ràng giúp phân biệt lỗi Cypher, mapping và pagination khi CI báo thất bại.
+Name tests after observable behaviors, such as `customQueryReturnsPeopleInDepartmentOrder`, `recordMapperHandlesNullableNickname`, or `pageCountMatchesDistinctPeople`. Clear names help distinguish Cypher, mapping, and pagination bugs when CI reports failures.
 
-## Bài tập thực hành
+## Practice Exercises
 
-Với graph Person, Department và relationship WORKS_IN, hãy thực hiện:
+Using the `Person`, `Department`, and `WORKS_IN` graph, implement:
 
-1. Cấu hình `@DataNeo4jTest` với Testcontainers Neo4j.
-2. Tạo fixture gồm ít nhất hai Department, năm Person và một Person inactive.
-3. Viết `@Query` tìm Person theo departmentCode; kiểm tra named parameter và thứ tự.
-4. Trả Person cùng Department qua query và xác minh relationship mapping.
-5. Viết test trường hợp không có Department và kết quả rỗng.
-6. Tạo interface projection chỉ có employeeCode và fullName; kiểm tra các accessor.
-7. Tạo Java record DTO chứa employeeCode, fullName và projectCount.
-8. Dùng Neo4jClient `fetchAs`/`mappedBy` để map Driver Record thành DTO.
-9. Thêm OPTIONAL MATCH để kiểm tra projectCount bằng 0 và xử lý property null.
-10. Viết derived query trả Page và kiểm tra totalElements, totalPages, hasNext.
-11. Viết custom @Query trả Slice với SKIP/LIMIT và ORDER BY ổn định.
-12. Viết custom @Query trả Page với countQuery dùng count(DISTINCT p).
-13. Tạo dữ liệu có nhiều relationship để xác minh count không đếm trùng Person.
-14. Kiểm tra trang đầu, trang cuối, trang vượt phạm vi và trang rỗng.
-15. Chạy test độc lập và song song để xác nhận fixture không xung đột.
+1. Configure `@DataNeo4jTest` with Testcontainers Neo4j.
+2. Create fixtures containing at least two Departments, five Persons, and one inactive Person.
+3. Write a `@Query` finding Persons by `departmentCode`; verify named parameters and ordering.
+4. Return `Person` along with `Department` from the query and verify relationship mapping.
+5. Write a test for a missing Department and empty results.
+6. Create an interface projection with only `employeeCode` and `fullName`; test the accessors.
+7. Create a Java `record` DTO containing `employeeCode`, `fullName`, and `projectCount`.
+8. Use `Neo4jClient` `fetchAs`/`mappedBy` to map Driver `Record` to the DTO.
+9. Add an `OPTIONAL MATCH` to verify `projectCount` equals 0 and handle null properties.
+10. Write a derived query returning `Page` and verify `totalElements`, `totalPages`, and `hasNext`.
+11. Write a custom `@Query` returning `Slice` with `SKIP`/`LIMIT` and stable `ORDER BY`.
+12. Write a custom `@Query` returning `Page` with a `countQuery` using `count(DISTINCT p)`.
+13. Create data with multiple relationships to confirm the count does not double-count Persons.
+14. Test the first page, last page, out-of-range page, and empty pages.
+15. Run tests standalone and in parallel to verify fixtures do not conflict.
 
-Khi kiểm thử SDN, hãy xác minh toàn bộ hợp đồng của truy vấn: Cypher và parameter, graph được trả về, cách ánh xạ Record/projection, cùng metadata phân trang. Dùng Testcontainers để chạy trên Neo4j thật; dùng DTO và mapper tường minh cho kết quả tùy chỉnh; giữ count query đồng nhất với content query và sắp xếp ổn định để các test phản ánh đúng hành vi ứng dụng.
+When testing SDN, verify the entire query contract: Cypher and parameters, returned graph, `Record`/projection mapping, and pagination metadata. Use Testcontainers to run against real Neo4j; use DTOs and explicit mappers for custom results; keep count queries aligned with content queries and use stable sorting so tests accurately reflect application behavior.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
 - [Spring Data Neo4j - Reference Documentation](https://docs.spring.io/spring-data/neo4j/reference/)
 - [Spring Data Neo4j - Testing with Spring Boot and @DataNeo4jTest](https://docs.spring.io/spring-data/neo4j/reference/testing/testing-with-spring-boot.html)
 - [Spring Data Neo4j - FAQ for custom Page and Slice queries](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j - Projections](https://docs.spring.io/spring-data/neo4j/reference/repositories/projections.html)
 - [Testcontainers for Java - Neo4j module](https://java.testcontainers.org/modules/databases/neo4j/)
-

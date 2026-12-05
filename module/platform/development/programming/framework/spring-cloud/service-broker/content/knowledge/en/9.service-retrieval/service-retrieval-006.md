@@ -1,56 +1,56 @@
-# Xử lý instance không tồn tại hoặc tài nguyên bên ngoài đã bị xóa
+# Handling Nonexistent Instances or Deleted External Resources
 
-## 1. Bài toán truy xuất trạng thái thực của service instance
+## 1. The Problem of Retrieving Actual Service Instance State
 
-Một service broker thường lưu thông tin service instance trong database nội bộ, đồng thời tạo tài nguyên thật ở hệ thống bên ngoài như database, bucket, queue, namespace hoặc managed cluster. Hai nơi này có thể mất đồng bộ. Ví dụ, quản trị viên xóa database trực tiếp trên cloud provider, một Kubernetes namespace bị xóa ngoài luồng, hoặc tài khoản bên ngoài bị thu hồi mà broker chưa nhận được sự kiện.
+A service broker typically stores service instance information in an internal database while creating actual resources in an external system such as a database, bucket, queue, namespace, or managed cluster. These two places can drift out of sync. For example, an administrator deletes the database directly on the cloud provider, a Kubernetes namespace is removed out-of-band, or an external account is revoked without the broker receiving an event.
 
-Khi đó, database broker vẫn có thể ghi instance ở trạng thái `ACTIVE`, nhưng tài nguyên mà instance đại diện đã không còn tồn tại. Nếu broker chỉ trả lại dữ liệu đã cache, nền tảng sẽ tiếp tục tin rằng service đang hoạt động và có thể cho phép ứng dụng binding hoặc sử dụng một endpoint không còn hợp lệ.
+In such cases, the broker's database may still show the instance in `ACTIVE` state, even though the resource it represents no longer exists. If the broker merely returns cached data, the platform will continue believing the service is operational and may allow applications to bind or use an invalid endpoint.
 
-Open Service Broker API (OSB API) định nghĩa endpoint truy xuất service instance:
+The Open Service Broker API (OSB API) defines the service instance retrieval endpoint:
 
 ```http
 GET /v2/service_instances/{instance_id}
 ```
 
-Endpoint này cho phép nền tảng đọc lại thông tin của một instance đã provision thành công. Trong module `SPRING_CLOUD_SERVICE_BROKER`, Spring Cloud Open Service Broker ánh xạ endpoint tới phương thức `getServiceInstance()` của `ServiceInstanceService`. Broker phải đối chiếu bản ghi nội bộ với trạng thái tài nguyên ở provider, phân biệt tài nguyên thực sự đã mất với lỗi truy cập tạm thời và trả đúng kết quả theo hợp đồng.
+This endpoint allows the platform to read back information about a previously provisioned instance. In the `SPRING_CLOUD_SERVICE_BROKER` module, Spring Cloud Open Service Broker maps the endpoint to the `getServiceInstance()` method of `ServiceInstanceService`. The broker must reconcile its internal record with the resource state at the provider, distinguish genuinely missing resources from transient access failures, and return the proper result per contract.
 
-Điểm cốt lõi là xác định **instance có còn tồn tại về mặt nghiệp vụ hay không**. Một bản ghi database broker còn tồn tại chưa đủ để kết luận service instance vẫn hoạt động; ngược lại, một lỗi truy vấn provider cũng chưa đủ để kết luận tài nguyên đã bị xóa.
+The key is determining **whether the instance still exists from a business perspective**. A surviving broker database record alone does not prove the service instance is working; conversely, a provider query error alone does not prove the resource was deleted.
 
-## 2. Khi nào nền tảng gọi GET service instance?
+## 2. When Does the Platform Call GET Service Instance?
 
-Truy xuất service instance là khả năng tùy chọn của OSB API. Broker công bố khả năng này trong catalog bằng trường `instances_retrievable` ở cấp service offering:
+Service instance retrieval is an optional capability in the OSB API. A broker advertises this capability in its catalog using the `instances_retrievable` field at the service offering level:
 
 ```json
 {
   "id": "managed-database",
   "name": "Managed Database",
-  "description": "Cơ sở dữ liệu được quản lý",
+  "description": "Managed database",
   "bindable": true,
   "instances_retrievable": true,
   "plans": [
     {
       "id": "standard",
       "name": "Standard",
-      "description": "Gói tiêu chuẩn"
+      "description": "Standard plan"
     }
   ]
 }
 ```
 
-Khi `instances_retrievable` là `true`, broker phải hỗ trợ endpoint retrieve cho **tất cả plan** thuộc service offering đó. Endpoint phải sẵn sàng ngay sau khi nền tảng polling last operation nhận `state: succeeded` cho thao tác provisioning. Nếu broker không công bố khả năng này, nền tảng không nên gọi endpoint retrieve theo hợp đồng OSB API.
+When `instances_retrievable` is `true`, the broker must support the retrieve endpoint for **all plans** belonging to that service offering. The endpoint must be ready immediately after platform polling of last operation receives `state: succeeded` for provisioning. If the broker does not advertise this capability, the platform should not call the retrieve endpoint under the OSB API contract.
 
-Nền tảng có thể gọi GET để làm mới thông tin instance và phát hiện những thay đổi ngoài luồng, chẳng hạn:
+The platform may call GET to refresh instance information and detect out-of-band changes, such as:
 
-- Người vận hành thay đổi cấu hình hoặc tham số trực tiếp trên dashboard của provider.
-- Dashboard URL, thông tin bảo trì hoặc metadata của instance thay đổi.
-- Tài nguyên được di chuyển hoặc thay thế ở provider.
-- Tài nguyên chính bị xóa ngoài luồng và instance không còn tồn tại.
+- An operator modifies configuration or parameters directly on the provider dashboard.
+- The dashboard URL, maintenance information, or instance metadata changes.
+- The resource is migrated or replaced at the provider.
+- The primary resource was deleted out-of-band and the instance no longer exists.
 
-GET retrieve không phải một lịch health check bắt buộc. Nền tảng có thể chọn thời điểm gọi; vì vậy, nếu broker cần phát hiện tài nguyên bị xóa nhanh chóng, cần có reconciliation hoặc cơ chế giám sát riêng thay vì chỉ chờ request GET từ nền tảng.
+GET retrieve is not a mandatory scheduled health check. The platform chooses when to call it; therefore, if the broker needs to detect deleted resources promptly, it must have a dedicated reconciliation or monitoring mechanism rather than just waiting for GET requests from the platform.
 
-## 3. Hợp đồng request GET /v2/service_instances/{instance_id}
+## 3. Request Contract for GET /v2/service_instances/{instance_id}
 
-Request sử dụng HTTP `GET`, không có request body:
+The request uses HTTP `GET` with no request body:
 
 ```http
 GET /v2/service_instances/inst-1001?service_id=managed-database&plan_id=standard HTTP/1.1
@@ -60,35 +60,35 @@ X-Broker-API-Version: 2.17
 Accept: application/json
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `instance_id` | ID của service instance đã được provision trước đó. |
-| `service_id` | ID service offering; query parameter tùy chọn để broker đối chiếu. |
-| `plan_id` | ID service plan; query parameter tùy chọn để broker đối chiếu. |
-| `X-Broker-API-Version` | Phiên bản OSB API do nền tảng sử dụng. |
-| `Authorization` | Thông tin xác thực broker client theo cơ chế đã cấu hình. |
+| `instance_id` | ID of the previously provisioned service instance. |
+| `service_id` | Service offering ID; optional query parameter for broker verification. |
+| `plan_id` | Service plan ID; optional query parameter for broker verification. |
+| `X-Broker-API-Version` | OSB API version used by the platform. |
+| `Authorization` | Broker client authentication credentials per configured mechanism. |
 
-`service_id` và `plan_id` là thông tin gợi ý trong query string; nếu có, chúng phải là chuỗi không rỗng và phải khớp với instance tương ứng. Broker nên dùng `instance_id` cùng platform context để tìm bản ghi, sau đó kiểm tra service và plan. Không dùng `plan_id` do client gửi để tự chọn một provider resource khác.
+`service_id` and `plan_id` are hints in the query string; if present, they must be non-empty strings and match the corresponding instance. The broker should use `instance_id` along with platform context to locate the record, then verify the service and plan. Never use a client-supplied `plan_id` to look up a different provider resource.
 
-Header `X-Broker-API-Version` là bắt buộc theo OSB API. Giao tiếp giữa nền tảng và broker nên dùng TLS và xác thực. Nếu broker hỗ trợ nhiều platform, cần đưa platform instance ID hoặc path prefix vào phạm vi tra cứu để không nhầm hai instance có ID giống nhau ở hai platform khác nhau.
+The `X-Broker-API-Version` header is required by the OSB API. Communication between platform and broker should use TLS and authentication. If the broker serves multiple platforms, include the platform instance ID or path prefix in lookup scoping to avoid confusing two instances sharing the same ID across different platforms.
 
-## 4. Response hợp lệ và ý nghĩa của status code
+## 4. Valid Responses and Status Code Meanings
 
-Theo hợp đồng Fetching a Service Instance của OSB API v2.17, các status chính là:
+Per the Fetching a Service Instance contract of OSB API v2.17, the primary statuses are:
 
-| HTTP status | Khi sử dụng |
+| HTTP status | When Used |
 |---|---|
-| `200 OK` | Instance tồn tại và broker đọc được thông tin cần trả về. |
-| `404 Not Found` | Instance không tồn tại hoặc thao tác provisioning vẫn đang chạy. |
-| `422 Unprocessable Entity` | Instance đang được update nên chưa thể truy xuất; body phải có `error: ConcurrencyError`. |
+| `200 OK` | Instance exists and the broker can read the information to return. |
+| `404 Not Found` | Instance does not exist or provisioning is still in progress. |
+| `422 Unprocessable Entity` | Instance is being updated and cannot be retrieved yet; body must contain `error: ConcurrencyError`. |
 
-Các status khác được nền tảng xem là lỗi và nền tảng phải tiếp tục ghi nhớ service instance. Vì vậy, broker không nên trả một mã status tùy ý để diễn đạt trạng thái “đã mất” nếu hợp đồng đã định nghĩa `404`.
+Other statuses are treated by the platform as errors, and the platform must continue retaining the service instance. Therefore, the broker should not return an arbitrary status code to convey a "missing" state when the contract defines `404`.
 
-### 4.1. 200 OK: instance tồn tại
+### 4.1. 200 OK: Instance Exists
 
-Khi instance còn tồn tại và broker có thể xác minh trạng thái, trả `200 OK` cùng thông tin hiện tại:
+When the instance still exists and the broker can verify its state, return `200 OK` with current details:
 
 ```json
 {
@@ -108,22 +108,22 @@ Khi instance còn tồn tại và broker có thể xác minh trạng thái, tr�
 }
 ```
 
-Các trường response được OSB API định nghĩa gồm `service_id`, `plan_id`, `dashboard_url`, `parameters`, `maintenance_info` và `metadata`. Broker có thể không trả một số hoặc tất cả `parameters` nếu chúng chứa dữ liệu nhạy cảm. Không đưa password, token hoặc private key vào response retrieve.
+Response fields defined by the OSB API include `service_id`, `plan_id`, `dashboard_url`, `parameters`, `maintenance_info`, and `metadata`. The broker may omit some or all `parameters` if they contain sensitive data. Never include passwords, tokens, or private keys in a retrieve response.
 
-Nếu broker muốn trả `dashboard_url`, URL đó cũng phải được trả trong response provisioning ban đầu, kể cả provisioning bất đồng bộ. Retrieve có thể làm mới URL hiện tại nhưng không phải cách đầu tiên để nền tảng biết dashboard tồn tại.
+If the broker wants to return `dashboard_url`, that URL must also have been returned in the initial provisioning response, including for asynchronous provisioning. Retrieve can refresh the current URL, but it is not the first way the platform learns a dashboard exists.
 
-### 4.2. 404 Not Found: instance không tồn tại hoặc provisioning chưa xong
+### 4.2. 404 Not Found: Instance Does Not Exist or Provisioning Is Incomplete
 
-OSB API yêu cầu trả `404 Not Found` trong hai tình huống:
+The OSB API requires returning `404 Not Found` in two situations:
 
-- Broker không có service instance tương ứng với `instance_id`.
-- Provisioning vẫn đang tiến hành, instance chưa sẵn sàng để retrieve.
+- The broker has no service instance matching `instance_id`.
+- Provisioning is still in progress and the instance is not yet ready for retrieval.
 
-Nếu provider xác nhận tài nguyên chính của instance đã bị xóa ngoài luồng, broker cần xem instance đó là không còn tồn tại về mặt nghiệp vụ và trả `404 Not Found`. Không trả `200 OK` chỉ dựa trên bản ghi nội bộ cũ.
+If the provider confirms the instance's primary resource was deleted out-of-band, the broker must treat that instance as no longer existing from a business perspective and return `404 Not Found`. Do not return `200 OK` solely on the basis of a stale internal record.
 
-### 4.3. 422 Unprocessable Entity: instance đang được update
+### 4.3. 422 Unprocessable Entity: Instance Is Being Updated
 
-Nếu một update đang thay đổi plan hoặc cấu hình, GET có thể quan sát trạng thái trung gian. OSB API yêu cầu broker trả `422 Unprocessable Entity` với mã lỗi `ConcurrencyError`:
+If an update is modifying the plan or configuration, a GET might observe an intermediate state. The OSB API requires the broker to return `422 Unprocessable Entity` with error code `ConcurrencyError`:
 
 ```http
 HTTP/1.1 422 Unprocessable Entity
@@ -135,26 +135,26 @@ Content-Type: application/json
 }
 ```
 
-Nền tảng có thể thử lại sau khi thao tác update hoàn tất. Không dùng `404` cho một instance vẫn tồn tại nhưng đang update; `404` mang ý nghĩa instance không tồn tại hoặc provisioning chưa hoàn tất.
+The platform can retry after the update operation completes. Do not use `404` for an instance that still exists but is updating; `404` means the instance does not exist or provisioning has not finished.
 
-### 4.4. Không dùng 410 Gone cho GET retrieve
+### 4.4. Do Not Use 410 Gone for GET Retrieve
 
-`410 Gone` có ngữ nghĩa ở một số thao tác khác, ví dụ DELETE service instance khi instance không tồn tại hoặc polling last operation cho deprovision bất đồng bộ đã thành công. Endpoint GET retrieve định nghĩa `404` cho instance không tồn tại và không liệt kê `410` là response hợp lệ.
+`410 Gone` has semantics in certain other operations, such as DELETE service instance when the instance does not exist or polling last operation for a succeeded asynchronous deprovision. The GET retrieve endpoint defines `404` for a nonexistent instance and does not list `410` as a valid response.
 
-Vì vậy, khi tài nguyên provider bị xóa ngoài luồng và nền tảng gọi GET retrieve, broker trả `404 Not Found`. Không dùng `410 Gone` để thay thế `404` ở endpoint này. Đừng nhầm response GET với response DELETE hoặc last operation.
+Therefore, when a provider resource is deleted out-of-band and the platform calls GET retrieve, the broker returns `404 Not Found`. Do not substitute `410 Gone` for `404` on this endpoint. Do not confuse GET responses with DELETE or last operation responses.
 
-## 5. Phân biệt bản ghi broker và tài nguyên provider
+## 5. Distinguishing the Broker Record from the Provider Resource
 
-Một service instance thường có ít nhất hai lớp dữ liệu:
+A service instance typically has at least two data layers:
 
-1. **Broker record:** ID instance, service ID, plan ID, consumer context, trạng thái nội bộ và provider resource reference.
-2. **Provider resource:** database, bucket, queue, namespace, cluster hoặc tài nguyên thật mà instance đại diện.
+1. **Broker record:** instance ID, service ID, plan ID, consumer context, internal state, and provider resource reference.
+2. **Provider resource:** the actual database, bucket, queue, namespace, cluster, or resource represented by the instance.
 
-Broker record giúp tìm tài nguyên và quản lý vòng đời. Provider resource mới là đối tượng thực sự cung cấp năng lực dịch vụ. Nếu tài nguyên bị xóa trực tiếp ở provider, hai lớp dữ liệu không còn đồng bộ.
+The broker record enables locating the resource and managing its lifecycle. The provider resource is what actually delivers service capabilities. If the resource is deleted directly at the provider, the two layers are no longer synchronized.
 
 ```mermaid
 flowchart TD
-    Platform[Nền tảng]
+    Platform[Platform]
     Get[GET /v2/service_instances/{instance_id}]
     Broker[Service Broker]
     Record[(Broker instance record)]
@@ -163,62 +163,62 @@ flowchart TD
     Platform --> Get --> Broker
     Broker --> Record
     Broker --> Provider --> Resource
-    Record --> Decision{Đối chiếu trạng thái}
+    Record --> Decision{Reconcile state}
     Resource --> Decision
-    Decision -->|Tồn tại và sẵn sàng| OK[200 OK]
-    Decision -->|Không tồn tại thực sự| Missing[Đánh dấu MISSING nội bộ]
+    Decision -->|Exists and ready| OK[200 OK]
+    Decision -->|Actually does not exist| Missing[Mark MISSING internally]
     Missing --> NotFound[404 Not Found]
-    Decision -->|Provider không truy cập được| Error[5xx / lỗi dependency]
-    Decision -->|Instance đang update| Conflict[422 ConcurrencyError]
+    Decision -->|Provider unreachable| Error[5xx / dependency error]
+    Decision -->|Instance is updating| Conflict[422 ConcurrencyError]
 ```
 
-Ví dụ broker có bản ghi `inst-1001` trỏ tới provider resource `db-7821`. Người vận hành xóa `db-7821` trong cloud console. Database broker vẫn còn `inst-1001`, nhưng GET retrieve không thể tiếp tục trả thông tin như thể database vẫn hoạt động.
+For example, the broker holds record `inst-1001` pointing to provider resource `db-7821`. An operator deletes `db-7821` in the cloud console. The broker database still holds `inst-1001`, yet GET retrieve cannot continue returning details as if the database were still running.
 
-Broker cần giữ mapping giữa `instance_id` và provider resource ID, gồm provider account, region, tenant hoặc namespace liên quan. Thiếu thông tin phạm vi này, một phản hồi “not found” có thể bị hiểu nhầm khi tài nguyên thực tế nằm ở account hoặc region khác.
+The broker must maintain the mapping between `instance_id` and the provider resource ID, including the associated provider account, region, tenant, or namespace. Without this scoping data, a "not found" response could be misinterpreted when the actual resource resides in another account or region.
 
-## 6. Phân biệt resource đã bị xóa với lỗi truy cập provider
+## 6. Distinguishing a Deleted Resource from Provider Access Errors
 
-Đây là bước quan trọng nhất khi xử lý tài nguyên bên ngoài. Không phải mọi lỗi khi gọi provider đều có nghĩa tài nguyên đã bị xóa.
+This is the most critical step when handling external resources. Not every failure when calling the provider means the resource was deleted.
 
-| Kết quả từ provider | Cách hiểu | Hành động của broker |
+| Outcome from Provider | Interpretation | Broker Action |
 |---|---|---|
-| `200` và resource ID khớp | Tài nguyên tồn tại. | Cập nhật thông tin hiện tại và trả `200 OK`. |
-| `404` sau khi xác minh đúng account, region và resource ID | Tài nguyên không còn tồn tại. | Đánh dấu trạng thái nội bộ `MISSING`, giữ audit/tombstone và trả `404 Not Found`. |
-| `401` hoặc `403` | Credential provider hết hạn hoặc thiếu quyền. | Không kết luận tài nguyên đã mất; phát hiện lỗi cấu hình/quyền và trả lỗi server phù hợp. |
-| Timeout, DNS hoặc lỗi mạng | Chưa xác định được trạng thái tài nguyên. | Không đánh dấu `MISSING`; trả lỗi dependency phù hợp để có thể retry. |
-| `429` hoặc giới hạn quota API | Provider đang giới hạn request. | Áp dụng retry có backoff hoặc trả lỗi tạm thời. |
-| `5xx` từ provider | Provider gặp sự cố. | Không biến thành `404`; giữ trạng thái chưa xác định và trả lỗi server phù hợp. |
-| Resource ID thuộc account/region khác | Dữ liệu mapping hoặc cấu hình có thể sai. | Dừng xử lý, cảnh báo và kiểm tra mapping; không xóa bản ghi. |
+| `200` and resource ID matches | Resource exists. | Update current details and return `200 OK`. |
+| `404` after verifying account, region, and resource ID | Resource no longer exists. | Mark internal state `MISSING`, retain audit/tombstone, and return `404 Not Found`. |
+| `401` or `403` | Provider credentials expired or insufficient permissions. | Do not conclude resource is lost; surface config/permission error and return an appropriate server error. |
+| Timeout, DNS, or network error | Resource state cannot be determined. | Do not mark `MISSING`; return an appropriate dependency error so retries can occur. |
+| `429` or API quota limit | Provider is rate-limiting requests. | Apply backoff retry or return a transient error. |
+| `5xx` from provider | Provider outage. | Do not turn into `404`; retain indeterminate state and return an appropriate server error. |
+| Resource ID belongs to another account/region | Mapping data or configuration may be wrong. | Halt processing, alert, and inspect mapping; do not delete record. |
 
-Broker chỉ nên kết luận resource đã bị xóa khi nhận được bằng chứng đủ tin cậy. Với provider có eventual consistency, có thể thực hiện một lần xác minh có giới hạn hoặc tra cứu theo resource ID/tag trước khi chuyển instance sang `MISSING`. Không retry vô hạn trong request GET.
+The broker should only conclude a resource was deleted when backed by reliable evidence. For providers with eventual consistency, perform a bounded verification or lookup by resource ID/tag before transitioning the instance to `MISSING`. Never retry indefinitely inside a GET request.
 
-Nếu provider trả `403`, broker không được che giấu lỗi phân quyền bằng `404`. Làm như vậy sẽ biến lỗi vận hành thành trạng thái tài nguyên bị mất, khiến việc khắc phục và đối soát trở nên khó khăn.
+If the provider returns `403`, the broker must never mask an authorization error as `404`. Doing so turns an operational error into a lost-resource state, complicating remediation and reconciliation.
 
-## 7. Phân loại tài nguyên bị thiếu trong một instance phức hợp
+## 7. Classifying Missing Resources in a Composite Instance
 
-Một service instance có thể gồm nhiều tài nguyên: database chính, security group, backup policy, DNS record, monitoring agent và secret. Không phải tài nguyên phụ nào mất cũng đồng nghĩa toàn bộ service instance không còn tồn tại.
+A service instance can comprise multiple resources: primary database, security group, backup policy, DNS record, monitoring agent, and secrets. Losing a secondary resource does not necessarily mean the entire service instance ceases to exist.
 
-Hãy phân loại:
+Classify them as follows:
 
-- **Primary resource:** tài nguyên xác định service instance, ví dụ database chính hoặc cluster. Nếu tài nguyên này đã bị xóa và không còn cách sử dụng service, instance được xem là không tồn tại; GET trả `404`.
-- **Required dependency:** thành phần bắt buộc để service hoạt động, ví dụ encryption key hoặc network attachment. Nếu dependency mất nhưng primary resource còn, instance có thể vẫn tồn tại nhưng không usable. Broker cần phản ánh trạng thái degraded theo thiết kế service và xử lý repair; không tự động tuyên bố instance không tồn tại.
-- **Optional resource:** dashboard widget, metric exporter hoặc cấu hình phụ. Nếu mất, broker có thể trả `200` với thông tin hiện tại và ghi nhận việc cần sửa chữa.
-- **Binding-owned resource:** credential hoặc identity riêng consumer. Đây thuộc vòng đời binding; không xử lý bằng cách đánh dấu service instance missing chỉ vì một binding credential đã bị thu hồi.
+- **Primary resource:** the resource defining the service instance, such as the primary database or cluster. If this resource is deleted and the service is unusable, the instance is considered nonexistent; GET returns `404`.
+- **Required dependency:** a component mandatory for the service to function, such as an encryption key or network attachment. If the dependency is lost while the primary resource remains, the instance may still exist in an unusable state. The broker should reflect a degraded state per service design and trigger repair; do not automatically declare the instance nonexistent.
+- **Optional resource:** dashboard widget, metric exporter, or auxiliary configuration. If lost, the broker can return `200` with current details and record that repair is needed.
+- **Binding-owned resource:** consumer-specific credentials or identity. These belong to the binding lifecycle; never mark the service instance missing merely because a binding credential was revoked.
 
-Nếu instance vẫn tồn tại nhưng đang degraded, broker cần định nghĩa chính sách sửa chữa, thông báo và khả năng sử dụng. Không dùng `404` như một mã lỗi chung cho mọi dependency bị lỗi; mã này nói rằng chính service instance không tồn tại hoặc đang provisioning.
+If the instance still exists but is degraded, the broker must define repair, notification, and usability policies. Do not use `404` as a catch-all error code for every failing dependency; that status signifies that the service instance itself does not exist or is provisioning.
 
-## 8. Quy trình xử lý khi provider resource đã bị xóa ngoài luồng
+## 8. Handling Flow When a Provider Resource Was Deleted Out-of-Band
 
-Khi GET retrieve phát hiện tài nguyên chính đã biến mất, broker có thể xử lý theo quy trình sau:
+When GET retrieve discovers the primary resource has vanished, the broker can follow this flow:
 
-1. **Tra cứu broker record:** tìm instance theo platform context và `instance_id`.
-2. **Kiểm tra state machine:** xác định instance có đang provisioning hoặc updating không.
-3. **Đọc provider reference:** lấy resource ID, account, region, namespace và ownership tag từ bản ghi tin cậy.
-4. **Xác minh provider:** gọi API đọc trạng thái resource, phân biệt `NotFound` thực sự với lỗi quyền, timeout hoặc provider outage.
-5. **Đối chiếu ownership:** xác nhận resource ID thuộc đúng instance. Không đánh dấu missing chỉ vì một resource khác cùng tên không tìm thấy.
-6. **Ghi nhận drift:** chuyển trạng thái nội bộ sang `MISSING` hoặc `OUT_OF_BAND_DELETED`, lưu thời điểm, provider response code và request identity.
-7. **Trả GET response:** trả `404 Not Found` vì service instance không còn tồn tại về mặt nghiệp vụ.
-8. **Đưa vào reconciliation:** kiểm tra credential, binding, backup, reservation và tài nguyên phụ còn sót để phục hồi hoặc cleanup theo chính sách.
+1. **Look up broker record:** find the instance by platform context and `instance_id`.
+2. **Check state machine:** determine whether the instance is provisioning or updating.
+3. **Read provider reference:** extract resource ID, account, region, namespace, and ownership tags from the trusted record.
+4. **Verify at provider:** call the resource status API, distinguishing genuine `NotFound` from permission errors, timeouts, or provider outages.
+5. **Verify ownership:** confirm the resource ID belongs to that exact instance. Do not mark missing just because a different resource with the same name was not found.
+6. **Record drift:** transition internal state to `MISSING` or `OUT_OF_BAND_DELETED`, saving timestamp, provider response code, and request identity.
+7. **Return GET response:** return `404 Not Found` because the service instance no longer exists from a business perspective.
+8. **Enqueue reconciliation:** inspect lingering credentials, bindings, backups, reservations, and auxiliary resources for recovery or cleanup per policy.
 
 ```mermaid
 sequenceDiagram
@@ -237,53 +237,53 @@ sequenceDiagram
     B-->>P: 404 Not Found
 ```
 
-GET là thao tác đọc. Broker không nên tự tạo lại database, cluster hoặc bucket ngay trong request retrieve chỉ vì resource không còn tồn tại. Tự động recreate có thể làm mất dữ liệu, tạo resource ID mới, phát sinh chi phí hoặc khiến binding cũ trỏ tới sai tài nguyên. Việc repair cần một workflow có chủ đích, có kiểm tra dữ liệu và quyền rõ ràng.
+GET is a read operation. The broker should not silently recreate a database, cluster, or bucket inside a retrieve request just because the resource is gone. Automatic recreation can cause data loss, generate a new resource ID, incur unexpected costs, or leave existing bindings pointing to the wrong resource. Repair requires an intentional workflow with explicit data validation and authorization.
 
-## 9. Quản lý trạng thái nội bộ và tombstone
+## 9. Managing Internal State and Tombstones
 
-Broker nên có trạng thái đủ để phân biệt việc tài nguyên chưa sẵn sàng, đang được thay đổi và đã mất ngoài luồng.
+The broker should maintain enough states to distinguish unready resources, resources undergoing modification, and resources lost out-of-band.
 
-| Trạng thái nội bộ | Ý nghĩa | GET retrieve |
+| Internal State | Meaning | GET Retrieve |
 |---|---|---|
-| `PROVISIONING` | Provider đang tạo tài nguyên. | `404 Not Found` cho đến khi provisioning hoàn tất. |
-| `ACTIVE` | Tài nguyên đã được xác minh sẵn sàng. | `200 OK` nếu provider vẫn xác nhận tồn tại. |
-| `UPDATING` | Broker đang thay đổi plan hoặc cấu hình. | `422` với `ConcurrencyError`. |
-| `MISSING` | Tài nguyên chính đã được xác minh không còn tồn tại. | `404 Not Found`. |
-| `DEGRADED` | Instance còn tồn tại nhưng một dependency bắt buộc gặp vấn đề. | Trả thông tin phù hợp với khả năng retrieve; không mặc định coi là missing. |
-| `DEPROVISIONING` | Broker đang thu hồi instance. | Áp dụng concurrency/lifecycle policy và trả trạng thái phù hợp với sự tồn tại thực tế. |
-| `DEPROVISIONED` | Vòng đời instance đã kết thúc. | `404 Not Found` cho GET retrieve. |
+| `PROVISIONING` | Provider is creating the resource. | `404 Not Found` until provisioning finishes. |
+| `ACTIVE` | Resource has been verified ready. | `200 OK` if provider still confirms existence. |
+| `UPDATING` | Broker is changing plan or configuration. | `422` with `ConcurrencyError`. |
+| `MISSING` | Primary resource has been verified nonexistent. | `404 Not Found`. |
+| `DEGRADED` | Instance exists, but a mandatory dependency has an issue. | Return details appropriate to retrieval capabilities; do not assume missing by default. |
+| `DEPROVISIONING` | Broker is reclaiming the instance. | Apply concurrency/lifecycle policy and return status consistent with actual existence. |
+| `DEPROVISIONED` | Instance lifecycle has ended. | `404 Not Found` for GET retrieve. |
 
-Không nên xóa ngay broker record khi phát hiện provider resource đã mất. Hãy giữ tombstone hoặc bản ghi lịch sử đủ để:
+Do not immediately delete the broker record upon discovering the provider resource is gone. Retain a tombstone or historical record sufficient to:
 
-- Nhận diện request retry cho cùng `instance_id`.
-- Ngăn provisioning mới vô tình tái sử dụng ID cũ.
-- Cho phép DELETE/deprovision tiếp tục dọn tài nguyên phụ còn sót.
-- Đối soát binding, credential, backup và quota.
-- Lưu audit về việc resource bị xóa ngoài luồng.
+- Recognize retry requests for the same `instance_id`.
+- Prevent new provisioning from accidentally reusing an old ID.
+- Allow DELETE/deprovision to continue cleaning up lingering auxiliary resources.
+- Reconcile bindings, credentials, backups, and quotas.
+- Keep an audit trail of the out-of-band resource deletion.
 
-Tombstone cần có retention policy. Sau thời gian lưu giữ phù hợp và khi không còn operation hoặc dependency cần xử lý, broker có thể chuyển dữ liệu sang kho audit hoặc xóa theo chính sách.
+Tombstones need a retention policy. After an appropriate retention period and once no operations or dependencies remain to process, the broker can archive the data to an audit store or purge it per policy.
 
-## 10. GET retrieve không thay thế reconciliation
+## 10. GET Retrieve Does Not Replace Reconciliation
 
-Nền tảng có thể gọi GET retrieve để làm mới trạng thái, nhưng không có bảo đảm nó sẽ gọi ngay sau khi người vận hành xóa resource. Vì vậy, broker nên có một tiến trình reconciliation riêng nếu cần phát hiện drift chủ động.
+The platform may call GET retrieve to refresh state, yet there is no guarantee it will call immediately after an operator deletes a resource. Thus, the broker should run a separate reconciliation process if proactive drift detection is required.
 
-Một job reconciliation có thể:
+A reconciliation job can:
 
-1. Lấy danh sách broker record ở `ACTIVE` theo từng batch.
-2. Tra cứu provider resource theo ID hoặc tag, giới hạn concurrency để không vượt API quota.
-3. Đối chiếu kết quả với broker record.
-4. Đánh dấu `MISSING` khi provider xác nhận resource không còn tồn tại.
-5. Đánh dấu `PROVIDER_UNAVAILABLE` hoặc giữ trạng thái chưa xác định khi provider timeout/5xx.
-6. Ghi metric, audit và đưa các trường hợp cần repair vào hàng đợi xử lý.
-7. Khi nền tảng gọi GET sau đó, trả response dựa trên trạng thái đã xác minh và cập nhật mới nhất.
+1. Fetch broker records in `ACTIVE` state in batches.
+2. Look up provider resources by ID or tag, limiting concurrency to avoid exceeding API quotas.
+3. Reconcile results against broker records.
+4. Mark `MISSING` when the provider confirms the resource no longer exists.
+5. Mark `PROVIDER_UNAVAILABLE` or keep an indeterminate state on provider timeout/5xx.
+6. Emit metrics, audit logs, and enqueue cases needing repair into a processing queue.
+7. When the platform subsequently calls GET, return a response based on the latest verified and updated state.
 
-Không nên thực hiện một lượt quét toàn bộ provider trong mỗi request GET. Dùng cache có thời hạn hoặc reconciliation để giảm tải, nhưng cache phải có quy tắc hết hạn và không được trả dữ liệu `ACTIVE` cũ vô thời hạn sau khi resource đã mất.
+Avoid scanning the entire provider on every GET request. Use a time-bounded cache or background reconciliation to reduce load, ensuring the cache has strict expiration rules and never serves stale `ACTIVE` data indefinitely after a resource is gone.
 
-## 11. Triển khai getServiceInstance() bằng Spring Cloud
+## 11. Implementing getServiceInstance() with Spring Cloud
 
-Trong Spring Cloud Open Service Broker, nếu catalog khai báo `instances_retrievable: true`, ứng dụng phải cung cấp implementation của `getServiceInstance()` trong `ServiceInstanceService`. Framework chuyển request HTTP thành `GetServiceInstanceRequest` và gọi bean tương ứng.
+In Spring Cloud Open Service Broker, if the catalog declares `instances_retrievable: true`, the application must provide an implementation of `getServiceInstance()` in `ServiceInstanceService`. The framework converts the HTTP request into `GetServiceInstanceRequest` and invokes the corresponding bean.
 
-Ví dụ implementation rút gọn:
+Condensed implementation example:
 
 ```java
 import org.springframework.cloud.servicebroker.exception.ServiceInstanceDoesNotExistException;
@@ -316,124 +316,124 @@ public Mono<GetServiceInstanceResponse> getServiceInstance(
 }
 ```
 
-`ServiceInstanceRepository`, `ProviderResourceClient` và phương thức `markMissing()` là thành phần nội bộ minh họa. Provider client cần phân biệt kết quả not found với timeout, 401/403 và 5xx. Chỉ trường hợp resource thực sự không tồn tại mới được chuyển thành `Mono.empty()` trong ví dụ này. Lỗi provider chưa xác định phải được truyền thành lỗi server phù hợp, không được biến thành `ServiceInstanceDoesNotExistException`.
+`ServiceInstanceRepository`, `ProviderResourceClient`, and `markMissing()` are illustrative internal components. The provider client must distinguish not-found results from timeouts, 401/403, and 5xx. Only cases where the resource genuinely does not exist should translate into `Mono.empty()` in this example. Indeterminate provider errors must propagate as appropriate server errors, never turned into `ServiceInstanceDoesNotExistException`.
 
-Đoạn code là phần thân của phương thức trong bean triển khai `ServiceInstanceService`; nó không phải toàn bộ implementation của interface. Bean thực tế vẫn phải triển khai các phương thức vòng đời khác mà ứng dụng hỗ trợ, chẳng hạn create, delete, update hoặc last operation.
+The snippet shows the method body inside a bean implementing `ServiceInstanceService`; it is not the entire interface implementation. The actual bean must still implement the other lifecycle methods supported by the application, such as create, delete, update, or last operation.
 
-Spring Cloud Open Service Broker 4.4.1 ánh xạ `ServiceInstanceDoesNotExistException` thành HTTP `404 Not Found` khi được ném trong luồng retrieve. Cùng exception này được ánh xạ khác trong thao tác DELETE service instance: khi xóa một instance không tồn tại, framework trả `410 Gone`. Vì vậy, không suy luận status chỉ từ tên exception; hãy xét endpoint đang xử lý.
+Spring Cloud Open Service Broker 4.4.1 maps `ServiceInstanceDoesNotExistException` to HTTP `404 Not Found` when thrown in the retrieve flow. The same exception maps differently in DELETE service instance: when deleting a nonexistent instance, the framework returns `410 Gone`. Therefore, never infer status codes from exception names alone; consider the active endpoint.
 
-### 11.1. Xử lý trạng thái provisioning và updating
+### 11.1. Handling Provisioning and Updating States
 
-Ví dụ trên đã lược bỏ kiểm tra state để tập trung vào provider resource. Trong implementation đầy đủ, cần kiểm tra state trước khi gọi provider:
+The snippet above omitted state checks to focus on the provider resource. In a complete implementation, validate state before calling the provider:
 
-- Nếu instance đang `PROVISIONING`, trả `404 Not Found` theo hợp đồng retrieve.
-- Nếu instance đang `UPDATING`, trả `422 Unprocessable Entity` với `error: ConcurrencyError`.
-- Nếu instance đã `MISSING` hoặc `DEPROVISIONED`, trả `404 Not Found`.
-- Nếu instance `ACTIVE`, đọc provider để xác minh tài nguyên và lấy thông tin hiện tại.
+- If the instance is `PROVISIONING`, return `404 Not Found` per the retrieve contract.
+- If the instance is `UPDATING`, return `422 Unprocessable Entity` with `error: ConcurrencyError`.
+- If the instance is `MISSING` or `DEPROVISIONED`, return `404 Not Found`.
+- If the instance is `ACTIVE`, query the provider to verify the resource and retrieve current details.
 
-Phần ánh xạ lỗi concurrency cần dùng cơ chế exception/error response phù hợp với phiên bản Spring Cloud đang sử dụng. Không trả `404` cho instance vẫn tồn tại nhưng đang update.
+Concurrency error mapping should use the exception/error response mechanism matching the Spring Cloud version in use. Do not return `404` for an instance that still exists but is currently updating.
 
-## 12. Xử lý khi resource bị xóa nhưng broker record vẫn còn
+## 12. Handling Deleted Resources While the Broker Record Remains
 
-Khi provider resource đã bị xóa ngoài luồng, GET trả `404` nhưng broker record vẫn có thể cần thiết cho các thao tác tiếp theo. Ví dụ, instance có thể còn binding credential, secret reference, DNS record hoặc reservation chưa được dọn.
+When a provider resource has been deleted out-of-band, GET returns `404`, yet the broker record may still be required for subsequent operations. For instance, the instance might still have binding credentials, secret references, DNS records, or reservations awaiting cleanup.
 
-Broker cần giữ lại các thông tin cần thiết cho cleanup:
+The broker should retain information needed for cleanup:
 
-- Provider resource ID và thông tin account/region.
-- Binding ID liên quan và trạng thái binding.
-- Secret reference cần revoke.
-- Network, IAM, DNS hoặc quota allocation cần thu hồi.
-- Audit event và operation trước đó.
+- Provider resource ID and account/region details.
+- Associated binding IDs and binding states.
+- Secret references requiring revocation.
+- Network, IAM, DNS, or quota allocations requiring release.
+- Audit events and previous operations.
 
-Khi nền tảng gọi DELETE service instance sau đó, deprovision handler có thể phát hiện primary resource đã không còn, coi bước xóa resource đó đã hoàn tất sau khi xác minh ownership, rồi tiếp tục dọn các thành phần còn lại. Nếu instance không còn tồn tại trong broker theo hợp đồng, DELETE dùng response `410 Gone`; nếu request DELETE hoàn tất việc cleanup một instance vẫn được broker theo dõi, trả response thành công theo quy tắc deprovision.
+When the platform later calls DELETE service instance, the deprovision handler can detect that the primary resource is already gone, treat that resource deletion step as completed after verifying ownership, and proceed to clean up remaining components. If the instance no longer exists in the broker per contract, DELETE returns `410 Gone`; if the DELETE request completes cleanup of an instance still tracked by the broker, return a success response according to deprovision rules.
 
-Không để GET retrieve tự xóa hết broker record và secret reference. Nếu làm vậy, broker có thể mất thông tin để revoke credential hoặc cleanup những tài nguyên còn sót.
+Never let GET retrieve purge the entire broker record and secret references. Doing so can cause the broker to lose the details needed to revoke credentials or clean up leftover resources.
 
-## 13. Idempotency và xử lý race condition
+## 13. Idempotency and Race Condition Handling
 
-Tài nguyên có thể bị xóa ngoài luồng trong lúc broker đang phục vụ GET, update, bind hoặc deprovision. Broker cần xử lý những tình huống này một cách nhất quán.
+A resource can be deleted out-of-band while the broker is serving GET, update, bind, or deprovision. The broker must handle these situations consistently.
 
-- **Hai GET đồng thời:** cả hai có thể cùng phát hiện resource đã mất; thao tác đánh dấu `MISSING` phải idempotent.
-- **GET và DELETE đồng thời:** dùng version hoặc state transition có điều kiện để GET không ghi đè trạng thái `DEPROVISIONING` thành `ACTIVE`.
-- **GET và UPDATE đồng thời:** nếu update đang chạy, trả `422 ConcurrencyError` thay vì trả snapshot nửa cũ nửa mới.
-- **Provider xóa resource ngay sau GET:** response `200` chỉ phản ánh trạng thái tại thời điểm broker xác minh; không thể bảo đảm resource sẽ còn tồn tại mãi sau response.
-- **Provider trả not found lặp lại:** chỉ đánh dấu missing một lần và giữ audit event có thể truy vết.
-- **Provider timeout rồi trả not found ở lần sau:** chỉ kết luận missing khi có kết quả xác minh rõ ràng.
+- **Two concurrent GETs:** both may detect the lost resource simultaneously; marking `MISSING` must be idempotent.
+- **Concurrent GET and DELETE:** use versioning or conditional state transitions so GET does not overwrite `DEPROVISIONING` back to `ACTIVE`.
+- **Concurrent GET and UPDATE:** if an update is running, return `422 ConcurrencyError` instead of a half-old, half-new snapshot.
+- **Provider deletes resource right after GET:** a `200` response only reflects state at the moment the broker verified it; it cannot guarantee the resource persists indefinitely afterward.
+- **Repeated provider not-found responses:** mark missing only once and keep a traceable audit event.
+- **Provider times out, then returns not-found on the next call:** only conclude missing when a clear verification result is obtained.
 
-Nên dùng optimistic locking hoặc compare-and-set khi cập nhật state. Ví dụ, chỉ chuyển `ACTIVE` sang `MISSING` nếu version/state hiện tại chưa bị một thao tác deprovision hoặc update khác thay đổi.
+Use optimistic locking or compare-and-set when updating state. For example, only transition `ACTIVE` to `MISSING` if the current version/state has not already been altered by a deprovision or update operation.
 
-## 14. Bảo mật và bảo vệ dữ liệu
+## 14. Security and Data Protection
 
-GET retrieve có thể trả thông tin cấu hình hoặc metadata của instance. Broker cần bảo vệ endpoint và dữ liệu trả về:
+GET retrieve can return instance configuration or metadata. The broker must secure the endpoint and returned data:
 
-- Xác thực broker client và dùng HTTPS theo cấu hình nền tảng.
-- Tra cứu instance theo platform context cùng `instance_id`, tránh truy cập chéo tenant.
-- Đối chiếu service ID và plan ID nếu nền tảng gửi query parameter.
-- Chỉ trả parameters cần thiết; loại bỏ password, token, private key và dữ liệu nhạy cảm.
-- Không đưa provider credential hoặc raw error response vào `description`.
-- Giới hạn log provider resource ID và context theo chính sách bảo vệ dữ liệu.
-- Ghi audit khi phát hiện resource bị xóa ngoài luồng, nhưng không ghi secret.
+- Authenticate broker clients and use HTTPS per platform configuration.
+- Look up instances by platform context together with `instance_id`, preventing cross-tenant access.
+- Verify service ID and plan ID if the platform sends query parameters.
+- Return only necessary parameters; strip passwords, tokens, private keys, and sensitive data.
+- Never place provider credentials or raw error responses into `description`.
+- Restrict logging of provider resource IDs and contexts per data protection policies.
+- Write audit logs when out-of-band resource deletion is detected, without logging secrets.
 
-Không dùng `instance_id` làm bằng chứng duy nhất rằng caller có quyền đọc dữ liệu của instance. Request phải đến từ broker client đã được xác thực và được phân vùng theo platform phù hợp.
+Do not rely on `instance_id` alone as proof that the caller is authorized to read instance data. Requests must come from an authenticated broker client and be partitioned by the appropriate platform scope.
 
-## 15. Kiểm thử xử lý instance không tồn tại và external resource bị xóa
+## 15. Testing Handling of Nonexistent Instances and Deleted External Resources
 
-Kiểm thử cần xác minh cả HTTP contract và khả năng phân loại kết quả provider.
+Testing must verify both the HTTP contract and provider outcome classification.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Broker không có instance record | `404 Not Found`. |
-| Instance đang provisioning | `404 Not Found` cho đến khi provision hoàn tất. |
-| Instance đang updating | `422 Unprocessable Entity`, `error: ConcurrencyError`. |
-| Instance active, provider resource tồn tại | `200 OK` với thông tin hiện tại. |
-| Primary resource bị xóa ngoài luồng | Đánh dấu `MISSING`, trả `404 Not Found`. |
-| Optional dependency bị xóa nhưng instance vẫn tồn tại | Không mặc định trả `404`; phản ánh trạng thái phù hợp và tạo cảnh báo/reconciliation. |
-| Provider trả 401/403 | Không đánh dấu missing; trả lỗi phù hợp và cảnh báo credential/quyền. |
-| Provider timeout hoặc 5xx | Không đánh dấu missing; trả lỗi dependency phù hợp. |
-| Provider trả 404 ở sai account/region | Không kết luận missing trước khi xác minh mapping. |
-| Request GET lặp sau khi đã đánh dấu missing | Tiếp tục trả `404`, không tạo lại resource. |
-| GET và DELETE chạy đồng thời | Không ghi đè state transition hoặc xóa tombstone cần thiết. |
-| Parameters có secret | Không trả trường nhạy cảm trong response. |
-| Catalog không khai báo `instances_retrievable` | Nền tảng không gọi endpoint theo hợp đồng; không phụ thuộc vào GET để reconciliation. |
+| Broker has no instance record | `404 Not Found`. |
+| Instance is provisioning | `404 Not Found` until provisioning finishes. |
+| Instance is updating | `422 Unprocessable Entity`, `error: ConcurrencyError`. |
+| Instance active, provider resource exists | `200 OK` with current details. |
+| Primary resource deleted out-of-band | Mark `MISSING`, return `404 Not Found`. |
+| Optional dependency deleted while instance exists | Do not default to `404`; reflect appropriate state and trigger alert/reconciliation. |
+| Provider returns 401/403 | Do not mark missing; return appropriate error and alert on credentials/permissions. |
+| Provider timeout or 5xx | Do not mark missing; return appropriate dependency error. |
+| Provider returns 404 in wrong account/region | Do not conclude missing before verifying mapping. |
+| Repeated GET after marked missing | Continue returning `404`, do not recreate resource. |
+| Concurrent GET and DELETE | Do not overwrite state transitions or delete required tombstones. |
+| Parameters contain secrets | Sensitive fields excluded from response. |
+| Catalog does not declare `instances_retrievable` | Platform does not call endpoint per contract; do not rely on GET for reconciliation. |
 
-Một integration test quan trọng là: provision instance, xác nhận GET trả `200`, xóa resource trực tiếp trong provider test environment, gọi GET lần nữa và xác nhận broker trả `404` cùng trạng thái nội bộ `MISSING`. Sau đó gọi quy trình cleanup để xác minh binding credential, quota và tài nguyên phụ vẫn được xử lý.
+A key integration test is: provision an instance, confirm GET returns `200`, delete the resource directly in the provider test environment, call GET again, and verify the broker returns `404` alongside internal state `MISSING`. Then invoke the cleanup workflow to confirm binding credentials, quotas, and auxiliary resources are still properly processed.
 
-## 16. Checklist triển khai
+## 16. Implementation Checklist
 
-1. Chỉ công bố `instances_retrievable: true` khi broker hỗ trợ GET cho tất cả plan của service.
-2. Đảm bảo endpoint sẵn sàng ngay sau khi provisioning last operation trả `succeeded`.
-3. Tra cứu broker record theo platform context và `instance_id`.
-4. Đối chiếu service ID và plan ID nếu query parameter được gửi.
-5. Xác minh primary provider resource trước khi trả `200`.
-6. Chỉ trả `404` khi instance thực sự không tồn tại hoặc provisioning còn chạy.
-7. Trả `422 ConcurrencyError` khi instance đang update.
-8. Không dùng `410 Gone` cho GET retrieve.
-9. Phân biệt provider NotFound với lỗi credential, quyền, timeout, rate limit và provider outage.
-10. Không tự động recreate resource trong request GET.
-11. Giữ tombstone và dữ liệu cleanup khi resource bị xóa ngoài luồng.
-12. Có reconciliation riêng nếu cần phát hiện drift chủ động.
-13. Bảo vệ parameters, provider credentials, tenant context và audit log.
-14. Kiểm thử trường hợp external resource đã bị xóa cùng các lỗi provider chưa xác định.
+1. Advertise `instances_retrievable: true` only when the broker supports GET for all plans of the service.
+2. Ensure the endpoint is ready immediately once provisioning last operation returns `succeeded`.
+3. Look up broker records by platform context and `instance_id`.
+4. Verify service ID and plan ID if query parameters are supplied.
+5. Verify the primary provider resource before returning `200`.
+6. Return `404` only when the instance genuinely does not exist or provisioning is still running.
+7. Return `422 ConcurrencyError` when the instance is updating.
+8. Never use `410 Gone` for GET retrieve.
+9. Distinguish provider NotFound from credential errors, permission errors, timeouts, rate limits, and provider outages.
+10. Never automatically recreate resources inside a GET request.
+11. Retain tombstones and cleanup data when resources are deleted out-of-band.
+12. Maintain separate reconciliation if proactive drift detection is needed.
+13. Protect parameters, provider credentials, tenant context, and audit logs.
+14. Test scenarios where external resources are deleted alongside indeterminate provider errors.
 
-## 17. Nguyên tắc cần ghi nhớ
+## 17. Key Principles to Remember
 
-- `GET /v2/service_instances/{instance_id}` là endpoint tùy chọn được kích hoạt bằng `instances_retrievable: true`.
-- Khi đã công bố khả năng retrieve, broker phải hỗ trợ mọi plan của service offering.
-- `200 OK` chỉ nên trả khi instance còn tồn tại và broker có thông tin hiện tại.
-- `404 Not Found` dùng khi instance không tồn tại hoặc provisioning vẫn đang chạy.
-- `422 ConcurrencyError` dùng khi instance đang update.
-- GET retrieve không dùng `410 Gone`; mã này thuộc ngữ nghĩa của các thao tác khác như delete và asynchronous deprovision polling.
-- Provider trả 404 chỉ chứng minh resource mất khi broker đã xác minh đúng resource ID, account, region và ownership.
-- Timeout, 401/403 và 5xx không phải bằng chứng resource đã bị xóa.
-- Khi phát hiện primary resource mất ngoài luồng, đánh dấu `MISSING`, trả 404 và giữ tombstone để cleanup/reconciliation.
-- GET không tự tạo lại resource; repair phải là workflow có kiểm soát.
+- `GET /v2/service_instances/{instance_id}` is an optional endpoint enabled by `instances_retrievable: true`.
+- Once retrieval capability is advertised, the broker must support all plans of that service offering.
+- `200 OK` should only be returned when the instance still exists and the broker holds current information.
+- `404 Not Found` is used when the instance does not exist or provisioning is still in progress.
+- `422 ConcurrencyError` is used when the instance is being updated.
+- GET retrieve does not use `410 Gone`; that code belongs to the semantics of other operations such as delete and asynchronous deprovision polling.
+- A provider 404 proves a resource is lost only after the broker verifies the correct resource ID, account, region, and ownership.
+- Timeouts, 401/403, and 5xx are not evidence that the resource has been deleted.
+- Upon detecting a primary resource lost out-of-band, mark `MISSING`, return 404, and retain a tombstone for cleanup/reconciliation.
+- GET must not recreate resources; repair must be a controlled workflow.
 
-## Nguồn tham khảo
+## References
 
-- [Open Service Broker API v2.17 – Fetching a Service Instance](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md#fetching-a-service-instance): capability `instances_retrievable`, route GET, response fields và status `200`/`404`/`422`.
-- [Open Service Broker API v2.17 – Service Broker Errors](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md#service-broker-errors): quy tắc error response và mã `ConcurrencyError`.
-- [Spring Cloud Open Service Broker 4.4.1 – Service Instance Retrieval](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#service-instance-retrieval): yêu cầu triển khai `getServiceInstance()` khi catalog bật retrieval.
-- [Spring Cloud Open Service Broker 4.4.1 – ServiceInstanceService](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceService.html): interface xử lý vòng đời và retrieve instance.
-- [Spring Cloud Open Service Broker 4.4.1 – ServiceInstanceDoesNotExistException](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/exception/ServiceInstanceDoesNotExistException.html): cách framework ánh xạ exception sang `404` khi retrieve và `410` khi delete.
-- [Spring Cloud Open Service Broker 4.4.1 – GetServiceInstanceRequest](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/instance/GetServiceInstanceRequest.html): request model của phương thức `getServiceInstance()`.
-- [Spring Cloud Open Service Broker 4.4.1 – GetServiceInstanceResponse](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/instance/GetServiceInstanceResponse.html): response model và các trường có thể trả về.
+- [Open Service Broker API v2.17 – Fetching a Service Instance](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md#fetching-a-service-instance): `instances_retrievable` capability, GET route, response fields, and `200`/`404`/`422` statuses.
+- [Open Service Broker API v2.17 – Service Broker Errors](https://github.com/cloudfoundry/servicebroker/blob/v2.17/spec.md#service-broker-errors): error response rules and `ConcurrencyError` code.
+- [Spring Cloud Open Service Broker 4.4.1 – Service Instance Retrieval](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#service-instance-retrieval): requirement to implement `getServiceInstance()` when the catalog enables retrieval.
+- [Spring Cloud Open Service Broker 4.4.1 – ServiceInstanceService](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/service/ServiceInstanceService.html): interface for instance lifecycle and retrieval.
+- [Spring Cloud Open Service Broker 4.4.1 – ServiceInstanceDoesNotExistException](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/exception/ServiceInstanceDoesNotExistException.html): how the framework maps the exception to `404` on retrieve and `410` on delete.
+- [Spring Cloud Open Service Broker 4.4.1 – GetServiceInstanceRequest](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/instance/GetServiceInstanceRequest.html): request model for `getServiceInstance()`.
+- [Spring Cloud Open Service Broker 4.4.1 – GetServiceInstanceResponse](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/instance/GetServiceInstanceResponse.html): response model and returnable fields.

@@ -1,35 +1,35 @@
-# Thử lại thân giao dịch và kiểm soát tác dụng phụ
+# Retrying the Transaction Body and Controlling Side Effects
 
-Trong module **SPRING_DATA_COUCHBASE**, khi một nghiệp vụ cập nhật nhiều document, giao dịch có thể giữ các thay đổi Couchbase trong cùng một đơn vị commit. Tuy nhiên, **một thân giao dịch (transaction body) không được bảo đảm chỉ chạy một lần**. Couchbase Java SDK Transactions API có thể **thực thi lại lambda giao dịch** trong một số tình huống xung đột hoặc lỗi có khả năng phục hồi. Ngoài ra, Spring, Reactor, tầng HTTP, message broker hoặc chính người dùng cũng có thể tạo **những lần thử lại ở cấp cao hơn**.
+In the **SPRING_DATA_COUCHBASE** module, when a business operation updates multiple documents, a transaction keeps Couchbase changes within a single commit unit. However, **a transaction body is not guaranteed to run only once**. The Couchbase Java SDK Transactions API may **re-execute the transaction lambda** under certain conflict or recoverable-error scenarios. Additionally, Spring, Reactor, the HTTP layer, message brokers, or users themselves can generate **higher-level retries**.
 
-Điều này đặt ra hai câu hỏi thiết kế quan trọng:
+This raises two critical design questions:
 
-1. **Nếu cùng đoạn mã giao dịch chạy lại, những phép tính/ghi dữ liệu nào vẫn đúng?**
-2. **Nếu tác dụng phụ bên ngoài Couchbase đã xảy ra rồi giao dịch bị thử lại hoặc hủy, có thể bảo đảm không gửi email, tính phí, phát sự kiện hoặc chuyển điểm hai lần không?**
+1. **If the same transaction code runs again, which calculations and data writes remain valid?**
+2. **If a side effect outside Couchbase already happened before the transaction retried or aborted, can we guarantee we do not send emails, charge payments, publish events, or transfer points twice?**
 
-Bài học thuộc chương **Giao dịch**, tập trung vào **thử lại thân giao dịch và kiểm soát tác dụng phụ**. Bối cảnh là Spring Data Couchbase với document mapping, Repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, CAS/`@Version`, TTL và API reactive. Ta sẽ phân biệt retry của **SDK transaction attempt**, retry ở **service/Publisher** và retry do **client/broker**, rồi xây thiết kế sử dụng **idempotency key**, **insert-only guard**, **transactional outbox**, xử lý **commit ambiguous** và kiểm thử lỗi.
+This lesson belongs to the **Transactions** chapter and focuses on **retrying the transaction body and controlling side effects**. The context is Spring Data Couchbase with document mapping, Repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection, CAS/`@Version`, TTL, and the reactive API. We will distinguish **SDK transaction attempt** retries from **service/Publisher** retries and **client/broker** retries, then build a design using **idempotency keys**, **insert-only guards**, a **transactional outbox**, **ambiguous commit** handling, and failure testing.
 
-**Nguyên tắc cốt lõi:** Lambda transaction phải được viết như một **hàm có thể thực thi lại**. Chỉ những thay đổi được điều phối bởi **transaction context** mới có cơ chế commit/abort tương ứng. Những thứ như email, HTTP payment, Kafka publish, metric tăng đếm nghiệp vụ hoặc ghi cơ sở dữ liệu khác **không tự rollback theo Couchbase**.
+**Core principle:** A transaction lambda must be written as a **re-executable function**. Only changes coordinated by the **transaction context** have corresponding commit/abort mechanics. Things like emails, HTTP payments, Kafka publishes, business counter increments, or writes to another database **do not automatically roll back with Couchbase**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khái niệm **transaction attempt** và vì sao SDK có thể gọi lại lambda trước khi một transaction hoàn tất.
-- Phân biệt **attempt retry**, **application retry**, **reactive resubscription** và **client/message redelivery**.
-- Viết `cluster.transactions().run(ctx -> ...)` sao cho **đọc lại dữ liệu, tính toán lại và kiểm tra bất biến** ở mỗi attempt.
-- Nhận diện việc nào an toàn trong callback và việc nào phải đưa ra **sau commit**.
-- Thiết kế `transferId`/`requestId` ổn định, phân biệt duplicate cùng payload với **key reuse sai payload**.
-- Dùng `ctx.insert` cho một **marker insert-only**, phối hợp marker với các mutation nghiệp vụ trong cùng transaction.
-- Xây **transactional outbox** và giải thích vì sao dispatcher/consumer vẫn cần idempotency.
-- Phân loại **commit confirmed, rejected, aborted và unknown**; không coi timeout là rollback chắc chắn.
-- Xử lý đúng exception, rollback, conflict, CAS/`@Version` và side effects trong Spring `@Transactional`.
-- Dùng reactive `CouchbaseTransactionalOperator` mà không tự `subscribe()` và không `retryWhen` bừa bãi.
-- Viết integration tests chứng minh **không commit một phần**, **không chuyển điểm hai lần** và **không phát tác dụng phụ sai**.
+- Explain the concept of a **transaction attempt** and why the SDK may re-invoke the lambda before a transaction completes.
+- Distinguish **attempt retries**, **application retries**, **reactive resubscriptions**, and **client/message redeliveries**.
+- Write `cluster.transactions().run(ctx -> ...)` so that it **re-reads data, recomputes, and re-checks invariants** on every attempt.
+- Identify what is safe inside a callback and what must be moved **after commit**.
+- Design stable `transferId`/`requestId` values, distinguishing same-payload duplicates from **key reuse with a mismatched payload**.
+- Use `ctx.insert` for an **insert-only marker**, coordinating the marker with business mutations in the same transaction.
+- Build a **transactional outbox** and explain why dispatchers/consumers still require idempotency.
+- Classify **commit confirmed, rejected, aborted, and unknown**; never treat timeouts as confirmed rollbacks.
+- Properly handle exceptions, rollbacks, conflicts, CAS/`@Version`, and side effects in Spring `@Transactional`.
+- Use reactive `CouchbaseTransactionalOperator` without manual `subscribe()` calls or reckless `retryWhen` usage.
+- Write integration tests proving **no partial commits**, **no double point transfers**, and **no erroneous side-effect emissions**.
 
-## 2. Bài toán chuyển điểm làm lộ rủi ro retry
+## 2. The Points Transfer Problem Exposes Retry Risks
 
-Ứng dụng loyalty có hai document trong `appdata.loyalty.accounts`:
+A loyalty app has two documents in `appdata.loyalty.accounts`:
 
 ```text
 Key: account::tenant-a::A101
@@ -43,47 +43,47 @@ Key: account::tenant-a::A102
   status: OPEN
 ```
 
-Một người dùng gửi lệnh chuyển 40 điểm với mã duy nhất `T9001`. Khi được xác nhận thành công:
+A user submits a command to transfer 40 points with unique ID `T9001`. When confirmed successful:
 
 ```text
 A101 = 110
 A102 = 90
-Tổng = 200
+Total = 200
 ```
 
-Bất biến:
+Invariant:
 
 \[
-P_{\mathrm{nguồn}}\ge 0,\qquad
-P_{\mathrm{nguồn}}+P_{\mathrm{đích}}=200.
+P_{\mathrm{source}}\ge 0,\qquad
+P_{\mathrm{source}}+P_{\mathrm{target}}=200.
 \]
 
-Yêu cầu **không chỉ** là hai mutation cùng commit. Nếu client nhận HTTP timeout rồi gửi lại **cùng yêu cầu T9001**, không được trừ A101 thêm 40 và cộng A102 thêm 40 một lần nữa.
+The requirement is **not only** that both mutations commit together. If the client hits an HTTP timeout and resends **the same request `T9001`**, A101 must not be deducted another 40 and A102 must not be credited another 40.
 
-### 2.1. Hai lỗi độc lập
+### 2.1. Two Independent Failures
 
-**Lỗi A — commit một phần:** A101 đã trừ điểm, A102 chưa cộng điểm. Một transaction nhiều document đúng ngữ cảnh giải quyết mục tiêu atomicity này.
+**Failure A — Partial commit:** A101 had points deducted while A102 was not credited. A properly scoped multi-document transaction solves this atomicity goal.
 
-**Lỗi B — thực hiện lại nghiệp vụ:** Giao dịch thứ nhất đã commit cả A101 và A102, nhưng phản hồi mất; request mới chạy thêm một giao dịch hợp lệ nữa. Cả hai giao dịch riêng lẻ đều atomic, song **cùng một ý định nghiệp vụ đã được áp dụng hai lần**.
+**Failure B — Business re-execution:** The first transaction committed both A101 and A102, yet the response was lost; the fresh request runs a second valid transaction. Both individual transactions are atomic, yet **the same business intent was applied twice**.
 
-Transaction giải quyết lỗi A. **Idempotency và đối soát** cần thiết để ngăn lỗi B.
+Transactions solve Failure A. **Idempotency and reconciliation** are needed to prevent Failure B.
 
-### 2.2. Vì sao email còn khó hơn
+### 2.2. Why Emails Are Even Harder
 
-Nếu trong callback sau khi thay A101 và A102 có lệnh:
+If after modifying A101 and A102 inside the callback there is a call:
 
 ```java
 emailService.sendTransferSuccess(
-        "T9001", "Chuyển điểm thành công");
+        "T9001", "Points transfer succeeded");
 ```
 
-thì email có thể được gửi trước commit. Nếu transaction abort hoặc callback bị retry, email có thể trở thành **thông báo sai** hoặc **được gửi nhiều lần**.
+then the email may be sent before commit. If the transaction aborts or the callback retries, the email can become a **false notification** or be **sent multiple times**.
 
-Cần tách **mutation Couchbase có transaction** khỏi **tác dụng phụ ngoài transaction**.
+You must separate **transactional Couchbase mutations** from **out-of-transaction side effects**.
 
-## 3. Transaction body có thể chạy lại nghĩa là gì?
+## 3. What Does "The Transaction Body Can Re-Run" Mean?
 
-Với Couchbase Java SDK 3.x, cú pháp đồng bộ thông dụng:
+With Couchbase Java SDK 3.x, the common synchronous syntax is:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -91,7 +91,7 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-`ctx` là **transaction attempt context**. SDK có thể gọi lambda với một attempt context mới nếu một attempt gặp tình trạng được hỗ trợ retry. Những lần gọi lại này nằm trong **một lời gọi `run` của ứng dụng**, nhưng không đồng nghĩa lambda chỉ thực thi một lần.
+`ctx` is the **transaction attempt context**. The SDK may invoke the lambda with a fresh attempt context if an attempt encounters a retry-eligible condition. These re-invocations occur inside **a single application call to `run`**, meaning the lambda is not guaranteed to run only once.
 
 ```mermaid
 sequenceDiagram
@@ -103,16 +103,16 @@ sequenceDiagram
     A->>D: ctx.get / ctx.replace
     D-->>S: Conflict / retryable outcome
     S->>A: Callback attempt #2
-    A->>D: ctx.get lại / kiểm tra lại / ctx.replace
-    D-->>S: Commit xác nhận
-    S-->>A: run hoàn tất thành công
+    A->>D: ctx.get again / re-check / ctx.replace
+    D-->>S: Commit confirmed
+    S-->>A: run finishes successfully
 ```
 
-Biểu đồ minh họa trường hợp **có retry**. Không phải mọi lỗi đều được retry, và số attempt thực tế phụ thuộc loại lỗi, phiên bản SDK, deadline và chính sách của transaction.
+This diagram illustrates a **retry case**. Not every error is retried, and the actual attempt count depends on error type, SDK version, deadlines, and transaction policy.
 
-### 3.1. Thân callback không phải post-commit hook
+### 3.1. The Callback Body Is Not a Post-Commit Hook
 
-Đoạn code:
+This code:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -121,42 +121,42 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-sai về **ý nghĩa thông điệp log**: tại thời điểm `log.info`, callback có thể **chưa commit**. Transaction còn các bước điều phối sau khi body kết thúc. Nếu attempt bị thử lại, log này có thể xuất hiện nhiều lần.
+is wrong in its **log message semantics**: at the moment `log.info` runs, the callback **may not have committed yet**. The transaction still has coordination steps after the body returns. If the attempt retries, this log appears multiple times.
 
-Hãy phân biệt `attempt completed` với `business operation committed` trong log và metric.
+Distinguish `attempt completed` from `business operation committed` in logs and metrics.
 
-### 3.2. Retry có thể dẫn đến giá trị đọc mới
+### 3.2. Retries Can Return Fresh Read Values
 
-Mỗi attempt cần **đọc lại document** và **đánh giá lại điều kiện**. Nếu trong attempt đầu A101 có 150 điểm, một transaction khác có thể đã cập nhật thành 120 trước attempt thứ hai. Không được dùng số dư 150 từ biến ngoài callback để quyết định trong attempt mới.
+Each attempt must **re-read documents** and **re-evaluate conditions**. If A101 had 150 points in the first attempt, another transaction may have updated it to 120 before the second attempt. Never reuse the 150 balance from a variable outside the callback to make decisions in a new attempt.
 
-## 4. Ba tầng retry phải được theo dõi riêng
+## 4. Three Retry Layers That Must Be Tracked Separately
 
-| Tầng | Ai quyết định chạy lại? | Đoạn mã có thể lặp | Rủi ro điển hình |
+| Layer | Who Decides to Re-Run? | Code That May Repeat | Typical Risk |
 | --- | --- | --- | --- |
-| **SDK transaction attempt** | Couchbase Java SDK | Callback `ctx -> {...}` | Side effect bên trong callback bị gọi lại |
-| **Application/Publisher retry** | Service, Resilience4j, Reactor `retryWhen` hoặc mã tự viết | Toàn `run(...)` hoặc toàn `Mono` | Một transaction mới sau outcome chưa rõ |
-| **Client / broker redelivery** | HTTP client, gateway, cron, Kafka/RabbitMQ consumer | Toàn command nghiệp vụ | Lệnh đã commit bị áp dụng lần nữa |
+| **SDK transaction attempt** | Couchbase Java SDK | Callback `ctx -> {...}` | Side effects inside callback get re-invoked |
+| **Application/Publisher retry** | Service, Resilience4j, Reactor `retryWhen`, or custom code | Entire `run(...)` or entire `Mono` | A fresh transaction after an uncertain outcome |
+| **Client / broker redelivery** | HTTP client, gateway, cron, Kafka/RabbitMQ consumer | Entire business command | An already-committed command applied again |
 
-Một **attempt retry** không tương đương với một **request nghiệp vụ mới**. Nhưng khi đã rời một lời gọi `run(...)` và caller tự gửi lại, hệ thống có thể bắt đầu transaction mới.
+An **attempt retry** is not equivalent to a **new business request**. However, once execution leaves a `run(...)` call and the caller resends, the system may start a new transaction.
 
-### 4.1. Ví dụ đếm sai
+### 4.1. Example of Misleading Counting
 
 ```java
 AtomicInteger executions = new AtomicInteger();
 
 cluster.transactions().run(ctx -> {
     executions.incrementAndGet();
-    // Các thao tác transaction-aware.
+    // Transaction-aware operations.
 });
 
 System.out.println(executions.get());
 ```
 
-`executions.get()` có thể lớn hơn 1 vì callback được gọi lại. Giá trị này **không phải số transaction đã commit**.
+`executions.get()` can exceed 1 because the callback is re-invoked. This value **is not the number of committed transactions**.
 
-### 4.2. Chỉ retry lỗi đã được phân loại
+### 4.2. Only Retry Classified Errors
 
-Không nên:
+Avoid:
 
 ```java
 while (true) {
@@ -164,40 +164,40 @@ while (true) {
         transferService.transfer(command);
         return;
     } catch (Exception ignored) {
-        // Retry mọi exception vô hạn: rất nguy hiểm.
+        // Retrying every exception infinitely: very dangerous.
     }
 }
 ```
 
-Lỗi “không đủ điểm”, “sai tenant”, duplicate payload khác nhau, thiếu quyền metadata, timeout lúc commit và conflict transient **không cùng chính sách retry**.
+"Insufficient points," "wrong tenant," duplicate with mismatched payload, missing metadata permissions, commit timeout, and transient conflict **do not share the same retry policy**.
 
-## 5. Ma trận: được và không được làm trong transaction body
+## 5. Matrix: What May and May Not Go Inside a Transaction Body
 
-| Thao tác | Đặt trong callback? | Vì sao |
+| Action | Place Inside Callback? | Why |
 | --- | --- | --- |
-| `ctx.get` đọc account | **Có** | Đọc trong attempt context |
-| Kiểm tra số dư, tenant, trạng thái | **Có** | Đánh giá lại khi retry |
-| Tính số dư mới bằng phép toán xác định | **Có** | Không tác động ngoài transaction |
-| `ctx.replace` hai account | **Có** | Stage mutation được điều phối |
-| `ctx.insert` transfer marker | **Có** | Insert-only trong cùng commit |
-| `ctx.insert` outbox event | **Có** | Event record được commit cùng nghiệp vụ |
-| Tạo một danh sách tạm chỉ tồn tại trong callback | **Được nếu không lộ tác động** | Dữ liệu có thể bị bỏ khi retry |
-| Sinh `transferId` mới trong mỗi attempt | **Không nên** | Không giữ định danh nghiệp vụ ổn định |
-| `collection.upsert` ngoài `ctx` | **Không** khi cần atomicity | SDK KV mutation độc lập |
-| `cluster.query` độc lập | **Không tự coi transactional** | Query có context khác |
-| Gửi email/SMS | **Không** | Không rollback; có thể lặp |
-| Thanh toán qua API ngoài | **Không** | Có thể thu tiền nhiều lần |
-| Publish Kafka/RabbitMQ trực tiếp | **Không** | Broker không rollback theo Couchbase |
-| Ghi PostgreSQL/JPA | **Không tự thuộc cùng transaction** | Hai transaction managers không tạo distributed commit |
-| Tăng một counter metric “committed” | **Không** | Attempt có thể abort/retry |
-| Log attempt có gắn nhãn đúng | **Được** | Phải ghi rõ chưa xác nhận commit |
-| Gọi HTTP có side effect | **Không** | Kéo dài transaction và không thể abort phía ngoài |
+| `ctx.get` reading accounts | **Yes** | Reads inside attempt context |
+| Checking balance, tenant, status | **Yes** | Re-evaluated on retry |
+| Computing new balances deterministically | **Yes** | No external side effects |
+| `ctx.replace` on two accounts | **Yes** | Coordinated staged mutations |
+| `ctx.insert` transfer marker | **Yes** | Insert-only in same commit |
+| `ctx.insert` outbox event | **Yes** | Event record committed with business change |
+| Creating a temporary list scoped inside callback | **Yes if no effects leak** | Data is discarded on retry |
+| Generating a fresh `transferId` per attempt | **No** | Fails to preserve stable business identity |
+| `collection.upsert` outside `ctx` | **No** when atomicity is needed | Independent SDK KV mutation |
+| Standalone `cluster.query` | **Do not assume transactional** | Query runs in a different context |
+| Sending email/SMS | **No** | Cannot roll back; may repeat |
+| Charging via external payment API | **No** | May charge multiple times |
+| Publishing directly to Kafka/RabbitMQ | **No** | Broker does not roll back with Couchbase |
+| Writing to PostgreSQL/JPA | **Does not automatically join** | Two transaction managers do not form a distributed commit |
+| Incrementing a "committed" counter metric | **No** | Attempt may abort/retry |
+| Logging attempt with proper label | **Yes** | Must clearly indicate commit is not yet confirmed |
+| Calling HTTP with side effects | **No** | Prolongs transaction and cannot abort externally |
 
-**Quy tắc:** Callback nên chứa **đọc và mutation Couchbase được hỗ trợ + tính toán/validation thuần**. Side effect bên ngoài cần chuyển sang workflow hậu commit có kiểm soát.
+**Rule:** Callbacks should contain **supported Couchbase reads and mutations + pure computation/validation**. External side effects belong in a controlled post-commit workflow.
 
-## 6. Phân biệt mutation SDK transaction-aware với SDK KV thông thường
+## 6. Distinguishing Transaction-Aware SDK Mutations from Regular SDK KV Calls
 
-Trong Java SDK 3.x, những API cơ bản của transaction context gồm:
+In Java SDK 3.x, core transaction context APIs include:
 
 ```java
 ctx.get(collection, key);
@@ -206,7 +206,7 @@ ctx.replace(transactionGetResult, updatedBody);
 ctx.remove(transactionGetResult);
 ```
 
-Trong khi những lệnh sau là SDK KV độc lập:
+Whereas the following are standalone SDK KV calls:
 
 ```java
 collection.get(key);
@@ -216,7 +216,7 @@ collection.replace(key, jsonBody);
 collection.remove(key);
 ```
 
-Đừng viết:
+Do not write:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -226,20 +226,20 @@ cluster.transactions().run(ctx -> {
     JsonObject from = first.contentAsObject();
     ctx.replace(first, from.put("rewardPoints", 110L));
 
-    // KHÔNG cùng transaction chỉ vì nằm trong lambda:
+    // NOT in the same transaction just by sitting in the lambda:
     accounts.upsert(targetKey, someBody);
 });
 ```
 
-Nếu transaction abort, `accounts.upsert(...)` có thể **đã commit độc lập**, phá vỡ bất biến.
+If the transaction aborts, `accounts.upsert(...)` may **have committed independently**, breaking the invariant.
 
-### 6.1. SQL++ cũng có ranh giới context
+### 6.1. SQL++ Also Has Context Boundaries
 
-`cluster.query(...)` không tự trở thành transactional SQL++ vì được gọi trong callback. Khi cần SQL++ trong transaction, dùng **transaction query API tương ứng trên `ctx`**, nếu SDK/Server version hỗ trợ, và kiểm tra Query/Index Service, statement và consistency.
+`cluster.query(...)` does not automatically become transactional SQL++ because it is called inside a callback. When SQL++ is needed inside a transaction, use the **corresponding transaction query API on `ctx`**, if supported by your SDK/Server version, and verify Query/Index Services, statements, and consistency.
 
-## 7. Chuẩn bị document và keyspace cho ví dụ
+## 7. Preparing Documents and Keyspaces for the Example
 
-Ví dụ một hệ thống loyalty có:
+Example loyalty system layout:
 
 ```text
 Bucket: appdata
@@ -250,7 +250,7 @@ Collections:
   outbox
 ```
 
-Document key:
+Document keys:
 
 ```text
 account::tenant-a::A101
@@ -260,11 +260,11 @@ transfer::tenant-a::T9001
 outbox::tenant-a::transfer::T9001
 ```
 
-Tính duy nhất của document key **nằm trong từng collection**, không phải trên toàn cluster. Hai key giống nhau ở hai collection là hai document độc lập.
+Document key uniqueness **is scoped to each collection**, not cluster-wide. Identical keys in two collections are two independent documents.
 
-Spring Data entity có thể ánh xạ bằng `@Document`, `@Scope`, `@Collection`, nhưng Java SDK khi thao tác `JsonObject` **không tự đọc các annotation này**.
+Spring Data entities map using `@Document`, `@Scope`, and `@Collection`, yet the Java SDK operating on `JsonObject` **does not automatically read those annotations**.
 
-### 7.1. Mở đúng collection bằng SDK
+### 7.1. Opening the Right Collections via the SDK
 
 ```java
 import com.couchbase.client.java.Bucket;
@@ -280,17 +280,17 @@ Collection transfers = loyalty.collection("transfers");
 Collection outbox = loyalty.collection("outbox");
 ```
 
-Cùng document key đặt trong `bucket.defaultCollection()` sẽ là **document khác**. Cần kiểm tra RBAC ở các collection nghiệp vụ và metadata transaction/ATR.
+The same document key placed in `bucket.defaultCollection()` is **a different document**. Verify RBAC across business collections and transaction/ATR metadata.
 
-### 7.2. Quyền và tương thích phiên bản
+### 7.2. Permissions and Version Compatibility
 
-Cần bộ phiên bản **Couchbase Server / Java SDK / Spring Data Couchbase / Spring Boot / Java** tương thích. Data Service phục vụ KV; SQL++ cần Query/Index Service và index tương ứng. Transactions còn dùng metadata như **Active Transaction Record (ATR)** và cần quyền phù hợp.
+You need a compatible **Couchbase Server / Java SDK / Spring Data Couchbase / Spring Boot / Java** version stack. Data Service serves KV; SQL++ requires Query/Index Services and matching indexes. Transactions also use metadata such as the **Active Transaction Record (ATR)** and require appropriate permissions.
 
-Các API code minh họa sử dụng phong cách **Java SDK 3.x**; tên overload, exception và cấu hình transaction phải đối chiếu với đúng version triển khai. Không suy rằng mọi chức năng hiện diện giống nhau trên mọi bản Server/SDK.
+Illustrative code APIs use **Java SDK 3.x** style; exact overload names, exceptions, and transaction configurations must be checked against your deployed version. Never assume every capability behaves identically across all Server/SDK releases.
 
-## 8. Thiết kế command có định danh ổn định
+## 8. Designing Commands with Stable Identifiers
 
-Một yêu cầu chuyển điểm nên có một **idempotency key** sinh từ phía client hoặc service biên **một lần cho một ý định nghiệp vụ**, ví dụ `T9001`.
+A points transfer request should carry an **idempotency key** generated by the client or edge service **once per business intent**, e.g., `T9001`.
 
 ```java
 public record TransferCommand(
@@ -302,7 +302,7 @@ public record TransferCommand(
 }
 ```
 
-Với request này:
+With this request:
 
 ```json
 {
@@ -314,32 +314,32 @@ Với request này:
 }
 ```
 
-`authorizedTenantId` trong ví dụ phải được service nhận từ **ngữ cảnh xác thực/ủy quyền đáng tin cậy**, không tin trường client tự khai. Trong API public, định danh tenant có thể được rút từ principal; không để người gọi mạo danh tenant khác.
+`authorizedTenantId` in the example must come from a **trusted authentication/authorization context**, never trusting a client-declared field blindly. In public APIs, derive tenant identity from the authenticated principal; never allow callers to impersonate another tenant.
 
-### 8.1. Định danh một ý định nghiệp vụ
+### 8.1. Identifying One Business Intent
 
-- **Cùng transferId, cùng payload**: phải nhận lại outcome của cùng ý định, không áp dụng lại.
-- **Cùng transferId, payload khác**: từ chối xung đột/khả năng lạm dụng key.
-- **TransferId khác**: là ý định khác, dù các giá trị source/target/amount bằng nhau.
-- **TransferId ổn định qua attempt**: SDK retry callback không làm đổi key.
-- **TransferId ổn định qua HTTP retry**: client gửi lại cùng mã sau timeout.
+- **Same `transferId`, same payload:** must return the outcome of the same intent without re-applying.
+- **Same `transferId`, different payload:** reject as a conflict/possible key misuse.
+- **Different `transferId`:** represents a distinct intent, even if source/target/amount values match.
+- **`transferId` stable across attempts:** SDK callback retries never change the key.
+- **`transferId` stable across HTTP retries:** client resends the same ID after a timeout.
 
-### 8.2. Tạo transferId ở đâu?
+### 8.2. Where Should `transferId` Be Created?
 
-Không tạo ID ngẫu nhiên **bên trong lambda**:
+Never generate a random ID **inside the lambda**:
 
 ```java
 cluster.transactions().run(ctx -> {
     String transferId = UUID.randomUUID().toString();
-    // Sai: attempt retry có thể sinh ID khác.
+    // Wrong: attempt retries can generate different IDs.
 });
 ```
 
-Thay vào đó, tạo ID tại boundary nghiệp vụ **trước `run(...)`**, hoặc nhận một ID đã được cấp và kiểm tra định dạng/ủy quyền. Với request retry, giữ nguyên ID ban đầu.
+Instead, generate the ID at the business boundary **before `run(...)`**, or accept a pre-issued ID and validate its format/authorization. On retry requests, preserve the original ID.
 
-## 9. Pure function: tách phép tính khỏi side effect
+## 9. Pure Functions: Separating Computation from Side Effects
 
-Một cách làm callback dễ an toàn khi retry là tách **phép tính thuần** khỏi I/O:
+One way to keep callbacks safe under retries is isolating **pure calculation** from I/O:
 
 ```java
 public record NewBalances(
@@ -355,7 +355,7 @@ public static NewBalances calculate(
     if (amount <= 0 || oldSource < amount
             || oldSource < 0 || oldTarget < 0) {
         throw new IllegalStateException(
-                "Điều kiện số dư không hợp lệ");
+                "Invalid balance conditions");
     }
 
     long nextSource = oldSource - amount;
@@ -366,18 +366,18 @@ public static NewBalances calculate(
 }
 ```
 
-Hàm này:
+This function:
 
-- Không gọi email, HTTP, database, broker hoặc đồng hồ.
-- Không sửa biến singleton/shared state.
-- Trả cùng kết quả nếu đầu vào giống nhau.
-- Có thể được gọi lại khi SDK retry attempt mà không tạo tác dụng phụ.
+- Does not call email, HTTP, databases, brokers, or clocks.
+- Does not mutate singleton/shared state.
+- Returns the same output for identical inputs.
+- Can be re-invoked when the SDK retries attempts with zero side effects.
 
-**Tuy nhiên**, kết quả cần được tính **từ dữ liệu `ctx.get` của attempt hiện tại**, không cache phép tính từ attempt trước.
+**However**, outputs must be computed **from the current attempt's `ctx.get` data**, never caching calculations from a prior attempt.
 
-## 10. Lambda SDK an toàn: đọc–kiểm tra–ghi lại trong mỗi attempt
+## 10. Safe SDK Lambda: Read–Check–Write Freshly in Every Attempt
 
-Mẫu tối giản chuyển hai document:
+Minimal two-document transfer pattern:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -395,7 +395,7 @@ public void transferWithinTransaction(
 
     if (amount <= 0 || sourceKey.equals(targetKey)) {
         throw new IllegalArgumentException(
-                "Lệnh chuyển điểm không hợp lệ");
+                "Invalid points transfer command");
     }
 
     cluster.transactions().run(ctx -> {
@@ -415,7 +415,7 @@ public void transferWithinTransaction(
                 || !"OPEN".equals(
                         toBody.getString("status"))) {
             throw new IllegalStateException(
-                    "Account không được phép chuyển điểm");
+                    "Account is not permitted to transfer points");
         }
 
         Long fromPoints = fromBody.getLong("rewardPoints");
@@ -423,7 +423,7 @@ public void transferWithinTransaction(
 
         if (fromPoints == null || toPoints == null) {
             throw new IllegalStateException(
-                    "Không có thông tin số dư");
+                    "Missing balance information");
         }
 
         NewBalances next = calculate(
@@ -439,15 +439,15 @@ public void transferWithinTransaction(
 }
 ```
 
-**Điểm đúng về retry:** mỗi attempt lấy lại source/target qua `ctx.get`, kiểm tra điều kiện và tính lại số dư. Hai `ctx.replace` thuộc cùng transaction context.
+**What is right regarding retries:** each attempt re-fetches source/target via `ctx.get`, checks conditions, and recalculates balances. Both `ctx.replace` calls belong to the same transaction context.
 
-**Điểm còn thiếu cho production:** lệnh này **chưa idempotent ở mức HTTP request**. Nếu `run(...)` đã commit nhưng response mất, một lần gọi mới `transferWithinTransaction(...)` có thể thực hiện lại. Mục 11 bổ sung transfer record.
+**What is still missing for production:** this command **is not yet idempotent at the HTTP request level**. If `run(...)` commits yet the response drops, a fresh call to `transferWithinTransaction(...)` can execute it again. Section 11 adds the transfer record.
 
-## 11. Dùng marker insert-only để giữ tính duy nhất của lệnh
+## 11. Using an Insert-Only Marker to Enforce Command Uniqueness
 
-Một thiết kế thường dùng document `transfer::tenant-a::T9001` trong `loyalty.transfers`.
+A common design uses document `transfer::tenant-a::T9001` in `loyalty.transfers`.
 
-Record cần đủ thông tin để phân biệt duplicate hợp lệ:
+The record needs enough detail to verify valid duplicates:
 
 ```json
 {
@@ -462,9 +462,9 @@ Record cần đủ thông tin để phân biệt duplicate hợp lệ:
 }
 ```
 
-### 11.1. Ghi marker trong cùng transaction
+### 11.1. Writing the Marker Inside the Same Transaction
 
-Phần code thêm vào callback sau khi tính `next`:
+Code added inside the callback after computing `next`:
 
 ```java
 String markerKey =
@@ -479,7 +479,7 @@ cluster.transactions().run(ctx -> {
     JsonObject from = source.contentAsObject();
     JsonObject to = target.contentAsObject();
 
-    // Kiểm tra tenant, trạng thái và số dư trong attempt.
+    // Validate tenant, status, and balance inside the attempt.
     NewBalances next = calculate(
             from.getLong("rewardPoints"),
             to.getLong("rewardPoints"),
@@ -503,11 +503,11 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-Đoạn này minh họa **mutation quan trọng đều đi qua `ctx`**. Giả định có các đối tượng `cluster`, `accounts`, `transfers` và biến từ command đã được chuẩn hóa.
+This snippet illustrates **every critical mutation going through `ctx`**. It assumes `cluster`, `accounts`, `transfers`, and normalized command variables exist.
 
-Nếu marker key đã tồn tại, **insert-only** không được ghi đè. Transaction chứa attempt ghi trùng cần được phân loại/abort theo kết quả SDK, rồi service kiểm tra marker để xác định **cùng command đã hoàn tất** hay **ID bị tái sử dụng sai payload**.
+If the marker key already exists, **insert-only** must never overwrite it. The transaction containing the duplicate-write attempt must be classified/aborted per SDK outcome, and the service then inspects the marker to distinguish **same command already completed** from **ID reused with wrong payload**.
 
-### 11.2. Vì sao không dùng `exists` rồi `upsert`?
+### 11.2. Why Not Use `exists` Followed by `upsert`?
 
 ```java
 if (!transfers.exists(markerKey).exists()) {
@@ -515,68 +515,68 @@ if (!transfers.exists(markerKey).exists()) {
 }
 ```
 
-Có khoảng **time-of-check-to-time-of-use (TOCTOU)**: hai request có thể cùng thấy key chưa tồn tại. `upsert` còn có thể ghi đè marker cũ.
+There is a **time-of-check-to-time-of-use (TOCTOU)** window: two requests can both see the key absent. `upsert` can also overwrite an old marker.
 
-**Điều kiện duy nhất phải được kiểm tra tại mutation**: dùng `ctx.insert`/cơ chế guard được transaction hỗ trợ.
+**Uniqueness must be enforced at mutation time**: use `ctx.insert`/a transaction-supported guard mechanism.
 
-### 11.3. Marker không tự tạo exactly-once toàn cầu
+### 11.3. Markers Do Not Automatically Create Global Exactly-Once
 
-Marker ngăn **một command được áp dụng hai lần trong phạm vi keyspace/quy tắc của ứng dụng**, khi mọi đường ghi đều tuân thủ nó. Nó không bảo đảm:
+A marker prevents **one command from applying twice within the application's keyspace/rules** when all writers obey it. It does not guarantee:
 
-- Một service khác bỏ qua marker sẽ không sửa số dư.
-- Email hoặc broker chỉ gửi đúng một lần.
-- Marker giữ vĩnh viễn nếu ứng dụng gắn TTL.
-- Một key bị client tái sử dụng với payload khác sẽ được coi là hợp lệ.
-- Mọi outcome chưa rõ có thể phân loại ngay tức thì.
+- Another service bypassing the marker will not mutate balances.
+- Emails or brokers deliver strictly once.
+- The marker stays forever if the app attaches a TTL.
+- A key reused by a client with a different payload will be accepted.
+- Every ambiguous outcome can be classified instantaneously.
 
-Muốn bảo đảm, cần quy định **tất cả writer cùng tuân thủ một hợp đồng idempotency**.
+To guarantee protection, **all writers must adhere to the same idempotency contract**.
 
-## 12. Đối soát khi duplicate hoặc commit ambiguous
+## 12. Reconciling Duplicates or Ambiguous Commits
 
-Sau một attempt thất bại, **không mặc định** rằng mọi mutation đã rollback. Đặc biệt khi lỗi xảy ra gần commit, có thể cần xác minh outcome.
+After a failed attempt, **never assume** all mutations rolled back. Especially when errors happen near commit, outcome verification may be required.
 
-Thiết kế một API kiểm tra `transferId`:
+Design an API checking `transferId`:
 
 ```text
 GET /transfers/T9001
 
 COMMITTED / APPLIED:
-    marker đã xác nhận và payload trùng
-    -> trả receipt đã lưu, không chuyển tiếp
+    marker confirmed and payload matches
+    -> return stored receipt, do not re-transfer
 
 CONFLICT:
-    cùng ID nhưng payload khác
-    -> từ chối; không ghi đè
+    same ID yet different payload
+    -> reject; do not overwrite
 
 UNKNOWN / IN_PROGRESS:
-    outcome chưa thể kết luận
-    -> báo đang xác minh hoặc retry kiểm tra có giới hạn
+    outcome not yet conclusive
+    -> report verification pending or bounded status-check retry
 
 REJECTED:
-    điều kiện nghiệp vụ không hợp lệ
-    -> không retry thao tác cũ bừa bãi
+    business condition invalid
+    -> do not blindly retry old operation
 ```
 
-### 12.1. Marker không tồn tại chưa luôn là chứng cứ chắc chắn
+### 12.1. Marker Absence Is Not Always Proof of Non-Execution
 
-Nếu transaction trước **đang commit hoặc cleanup chưa hoàn tất**, chỉ đọc marker một lần không thấy **chưa đủ** để khẳng định phép chuyển điểm chưa từng diễn ra. Cần phân loại trạng thái dựa trên **SDK outcome và cơ chế đọc/đối soát tương ứng**, chờ/đọc lại có kiểm soát nếu cần.
+If the previous transaction **is still committing or cleanup has not finished**, reading the marker once and finding it missing **is not sufficient** to assert the transfer never ran. Classify status using **the SDK outcome and corresponding read/reconciliation logic**, waiting/re-reading with bounds if needed.
 
-Mặt khác, nếu một transaction chắc chắn đã abort, marker không tồn tại là kết quả phù hợp; ứng dụng có thể cho phép một lần thử mới **với cùng transferId** theo chính sách nghiệp vụ.
+On the other hand, if a transaction is confirmed aborted, an absent marker is the expected result; the app may permit a fresh attempt **with the same `transferId`** per business policy.
 
-### 12.2. So khớp payload trước khi trả duplicate success
+### 12.2. Match Payloads Before Returning Duplicate Success
 
-Không trả “đã chuyển” chỉ vì marker key tồn tại:
+Never return "already transferred" solely because the marker key exists:
 
 ```text
-T9001, A101 -> A102, 40 điểm  (request gốc)
-T9001, A101 -> A103, 80 điểm  (request gửi lại khác nội dung)
+T9001, A101 -> A102, 40 points  (original request)
+T9001, A101 -> A103, 80 points  (resent request with different content)
 ```
 
-Hai payload có cùng transferId nhưng ý nghĩa khác nhau. Nên so tenant, source, target, amount và phiên bản chính sách; có thể lưu **canonical payload hash** để đối chiếu nhưng không thay kiểm tra ủy quyền.
+Both payloads share a `transferId` yet carry different intents. Compare tenant, source, target, amount, and policy version; you can store a **canonical payload hash** for comparison, though it does not replace authorization checks.
 
-## 13. Commit ambiguous: vì sao timeout không đồng nghĩa rollback
+## 13. Ambiguous Commits: Why Timeouts Do Not Equal Rollback
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
 ```mermaid
 sequenceDiagram
@@ -585,31 +585,31 @@ sequenceDiagram
     participant D as Couchbase
     C->>A: POST /transfers (T9001)
     A->>D: run(ctx -> ...)
-    D-->>D: Transaction có thể commit
-    Note over A,D: Mất kết nối/mất acknowledgment
-    A-->>C: Timeout hoặc kết quả UNKNOWN
-    C->>A: Retry cùng T9001
-    A->>D: Tra cứu/đối soát marker T9001
-    D-->>A: Outcome được xác định
-    A-->>C: Receipt cũ hoặc tiếp tục quy trình an toàn
+    D-->>D: Transaction may commit
+    Note over A,D: Connection lost / acknowledgment dropped
+    A-->>C: Timeout or UNKNOWN result
+    C->>A: Retry same T9001
+    A->>D: Look up / reconcile marker T9001
+    D-->>A: Outcome determined
+    A-->>C: Prior receipt or safe continuation
 ```
 
-Khi SDK báo một lỗi liên quan commit outcome chưa rõ, **không sửa bằng cách gọi `transfer(...)` lần nữa với ID mới**. Giao dịch trước có thể đã commit cả hai mutation; retry mù quáng có thể trừ/cộng thêm lần nữa.
+When the SDK reports an error indicating an uncertain commit outcome, **never fix it by calling `transfer(...)` again with a new ID**. The earlier transaction may have committed both mutations; blind retries can deduct/credit a second time.
 
-### 13.1. Nhóm lỗi cần phân biệt
+### 13.1. Error Categories to Distinguish
 
-- **Business rejection**: không đủ điểm, sai tenant, account bị khóa → không retry như lỗi tạm thời.
-- **Conflict có thể xử lý lại**: SDK có thể retry attempt, với callback an toàn.
-- **Transaction failed/expired**: kiểm tra kiểu exception và outcome thực tế theo SDK version.
-- **Commit ambiguous**: chưa biết đã commit hay chưa → chuyển sang đối soát.
-- **Infrastructure misconfiguration**: RBAC/ATR, timeout, không tương thích SDK, thiếu index → sửa cấu hình, không retry vô hạn.
-- **Duplicate marker**: tra cứu record và so payload trước khi kết luận.
+- **Business rejection:** insufficient points, wrong tenant, locked account → never retry as transient.
+- **Retryable conflict:** SDK may retry the attempt with a safe callback.
+- **Transaction failed/expired:** check exact exception type and outcome per SDK version.
+- **Ambiguous commit:** unknown whether commit succeeded → move to reconciliation.
+- **Infrastructure misconfiguration:** RBAC/ATR, timeouts, SDK incompatibility, missing indexes → fix config, never retry infinitely.
+- **Duplicate marker:** look up record and compare payloads before concluding.
 
-Java SDK có các kiểu lỗi/exception khác nhau giữa phiên bản. Không so khớp bằng cách tìm một chuỗi mơ hồ trong `ex.getMessage()`; hãy dựa vào **typed exception, metadata và contract đúng version**.
+Java SDK error/exception types vary across versions. Never match by searching for vague strings in `ex.getMessage()`; rely on **typed exceptions, metadata, and version-accurate contracts**.
 
-## 14. Transactional outbox: kiểm soát tác dụng phụ bên ngoài
+## 14. Transactional Outbox: Controlling External Side Effects
 
-Một lệnh chuyển điểm sau commit cần gửi email hoặc publish event. Không làm việc đó trong callback. Thay vào đó, thêm **outbox record** vào cùng transaction với mutation nghiệp vụ.
+After commit, a transfer command needs to send an email or publish an event. Never do that inside the callback. Instead, add an **outbox record** in the same transaction as the business mutations.
 
 ```mermaid
 flowchart LR
@@ -617,7 +617,7 @@ flowchart LR
     B --> C["Replace A101/A102"]
     B --> D["Insert transfer marker"]
     B --> E["Insert outbox event"]
-    C --> F["Commit cùng đơn vị"]
+    C --> F["Commit as one unit"]
     D --> F
     E --> F
     F --> G["Outbox dispatcher"]
@@ -625,16 +625,16 @@ flowchart LR
     H --> I["Consumer deduplication"]
 ```
 
-**Hai bảo đảm khác nhau:**
+**Two distinct guarantees:**
 
-1. **Transaction atomicity trong Couchbase**: số dư, transfer marker và outbox record cùng commit.
-2. **Delivery semantics ngoài Couchbase**: dispatcher đọc record, gửi ra bên ngoài và đánh dấu đã xử lý; hệ thống bên ngoài có thể nhận trùng, nên cần **deduplication/idempotency**.
+1. **Transaction atomicity inside Couchbase:** balances, transfer marker, and outbox record commit together.
+2. **Delivery semantics outside Couchbase:** the dispatcher reads records, sends externally, and marks them processed; external systems can receive duplicates, requiring **deduplication/idempotency**.
 
-Outbox giúp tránh trường hợp business data đã commit nhưng ứng dụng crash trước khi tạo thông điệp **trong database**. Nó **không tự cung cấp exactly-once delivery** tới broker hay email provider.
+An outbox prevents business data from committing while the app crashes before writing the message **in the database**. It **does not automatically provide exactly-once delivery** to a broker or email provider.
 
-## 15. Ghi outbox record trong transaction callback
+## 15. Writing the Outbox Record Inside the Transaction Callback
 
-Thêm document `outbox::tenant-a::transfer::T9001` vào `loyalty.outbox`:
+Add document `outbox::tenant-a::transfer::T9001` into `loyalty.outbox`:
 
 ```json
 {
@@ -650,7 +650,7 @@ Thêm document `outbox::tenant-a::transfer::T9001` vào `loyalty.outbox`:
 }
 ```
 
-Một phần callback đầy đủ về **đơn vị commit nghiệp vụ**:
+Callback snippet covering the full **business commit unit**:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -686,48 +686,48 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-Đây là **ví dụ cấu trúc**: các helper `validateTenantAndStatus`, `buildTransferMarker`, `buildTransferEvent`, `transferKey` và `outboxKey` cần được triển khai như hàm thuần/deterministic theo command. Phần quan trọng là **mọi mutation đều dùng `ctx`**.
+This is a **structural example**: helpers `validateTenantAndStatus`, `buildTransferMarker`, `buildTransferEvent`, `transferKey`, and `outboxKey` must be implemented as pure/deterministic functions of `command`. The essential point is that **all mutations use `ctx`**.
 
-### 15.1. Event ID phải ổn định
+### 15.1. Event IDs Must Be Stable
 
-Nếu `outboxKey` hoặc `eventId` được tạo ngẫu nhiên mỗi lần callback, một attempt retry có thể dẫn tới dữ liệu/ID không nhất quán. Nên dẫn xuất từ **transferId ổn định** theo quy tắc xác định.
+If `outboxKey` or `eventId` is randomly generated on each callback run, an attempt retry can produce inconsistent data/IDs. Derive them deterministically from the **stable `transferId`**.
 
-### 15.2. Thời điểm xảy ra sự kiện
+### 15.2. Event Timing
 
-Đừng ghi “email đã gửi” trong event khi callback chưa commit. Record được lưu trong transaction nên thể hiện **ý định hoặc sự kiện nghiệp vụ đã áp dụng**, còn `deliveryStatus` do dispatcher vận hành theo workflow giao nhận.
+Do not write "email sent" inside the event before the callback commits. The record saved inside the transaction represents **an intent or an applied business event**, while `deliveryStatus` is managed by the dispatcher along the delivery workflow.
 
-### 15.3. Không lồng request HTTP vào transaction để gửi event
+### 15.3. Do Not Nest HTTP Requests Inside Transactions to Emit Events
 
-Nếu gọi external API trong callback, transaction bị kéo dài qua network, tăng timeout và conflict. Outbox tách **đơn vị commit nhanh** khỏi **giao tiếp ngoại vi có thể retry độc lập**.
+Calling an external API inside the callback stretches the transaction across the network, increasing timeouts and conflicts. An outbox separates the **fast commit unit** from **independently retryable external communication**.
 
-## 16. Dispatcher outbox vẫn cần idempotency
+## 16. Outbox Dispatchers Still Require Idempotency
 
-Một dispatcher tiêu biểu:
+A typical dispatcher:
 
-1. Tìm record `PENDING` bằng SQL++/index hoặc một cơ chế polling/stream phù hợp.
-2. Claim/lease record có **điều kiện CAS/transaction** để tránh nhiều worker cùng phát không kiểm soát.
-3. Gửi event tới broker/email provider với **eventId/idempotency key** ổn định.
-4. Khi nhận xác nhận, cập nhật trạng thái `DELIVERED`, thời gian và số lần thử.
-5. Nếu crash giữa bước 3 và 4, event có thể đã tới đích nhưng record chưa được đánh dấu; dispatcher sẽ **gửi lại**.
+1. Finds `PENDING` records via SQL++/index or an appropriate polling/streaming mechanism.
+2. Claims/leases the record with a **CAS/transaction condition** to avoid multiple workers emitting uncontrollably.
+3. Sends the event to the broker/email provider with a stable **`eventId`/idempotency key**.
+4. Upon acknowledgment, updates status to `DELIVERED`, timestamp, and attempt count.
+5. If a crash happens between steps 3 and 4, the event may have reached its destination without the record being marked; the dispatcher will **re-send**.
 
-### 16.1. Không có exactly-once xuyên network chỉ nhờ outbox
+### 16.1. No Cross-Network Exactly-Once from Outbox Alone
 
 ```text
 Dispatcher:
-    publish(event T9001) -> broker nhận
-    process crash
-    chưa kịp mark DELIVERED
+    publish(event T9001) -> broker receives
+    process crashes
+    did not yet mark DELIVERED
 
 Restart:
-    thấy PENDING
-    publish(event T9001) lần nữa
+    sees PENDING
+    publish(event T9001) again
 ```
 
-Consumer nên có cơ chế **dedupe theo eventId** và xử lý trùng một cách idempotent. Một số broker hoặc provider có công cụ idempotency riêng; cần xác minh contract của từng dịch vụ.
+Consumers should implement **`eventId`-based deduplication** and handle duplicates idempotently. Some brokers or providers offer built-in idempotency features; verify each service's contract.
 
-### 16.2. Claim/lease phải bảo vệ cạnh tranh
+### 16.2. Claims/Leases Must Guard Against Contention
 
-Không nên:
+Avoid:
 
 ```java
 if (outboxRecord.isPending()) {
@@ -735,11 +735,11 @@ if (outboxRecord.isPending()) {
 }
 ```
 
-Hai dispatcher có thể cùng đọc `PENDING`. Có thể dùng CAS `@Version`/SDK CAS hoặc một workflow claim trong transaction để giới hạn số worker cùng xử lý, nhưng **claim không thay thế deduplication ở consumer** do crash vẫn xảy ra sau publish.
+Two dispatchers can both read `PENDING`. You can use `@Version` CAS/SDK CAS or a transactional claim workflow to limit concurrent processing, yet **claims do not replace consumer deduplication** because crashes can still happen after publishing.
 
-### 16.3. SQL++ index cho outbox
+### 16.3. SQL++ Index for the Outbox
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX ix_outbox_status_created
@@ -749,11 +749,11 @@ ON `appdata`.`loyalty`.`outbox` (
 );
 ```
 
-Dispatcher có thể query các event đang chờ, nhưng **query theo index khác với KV theo key**. Phải chọn scan consistency, index và xử lý pagination/ordering phù hợp; đừng coi chỉ mục là cơ chế bảo đảm không có event trùng.
+Dispatchers can query pending events, yet **index queries differ from KV key lookups**. Choose appropriate scan consistency, indexes, and pagination/ordering; never treat an index as a guarantee against duplicate events.
 
-## 17. Tác dụng phụ email: after commit vẫn chưa đủ một lần duy nhất
+## 17. Email Side Effects: Post-Commit Alone Is Still Not Strictly Once
 
-Một phương án đơn giản hơn outbox là **gửi email sau khi `run(...)` trả thành công**:
+A simpler alternative to an outbox is **sending email after `run(...)` returns successfully**:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -763,40 +763,40 @@ cluster.transactions().run(ctx -> {
 emailService.sendTransferReceipt(transferId);
 ```
 
-Cách này tránh gửi email **trước commit xác nhận** trong đường thực thi bình thường. Nhưng nó vẫn có khoảng hở:
+This avoids sending emails **before confirmed commit** on the normal execution path. Yet gaps remain:
 
-- Ứng dụng crash sau commit trước khi gửi email → **mất thông báo**.
-- Email đã gửi, HTTP client retry cùng command → **có thể gửi lại**.
-- Email provider trả timeout sau khi đã nhận yêu cầu → kết quả giao nhận chưa rõ.
+- App crashes after commit before sending email → **notification lost**.
+- Email sent, HTTP client retries the same command → **may send again**.
+- Email provider times out after accepting the request → delivery outcome unknown.
 
-Nếu thông báo quan trọng phải được **retry có kiểm soát**, dùng outbox + eventId/idempotency. Nếu email chỉ mang tính tiện ích và có thể mất, gửi hậu commit đơn giản có thể là trade-off chấp nhận được, nhưng phải ghi rõ bảo đảm.
+If critical notifications must support **controlled retries**, use an outbox + `eventId`/idempotency. If emails are best-effort convenience and loss is tolerable, simple post-commit sending may be an acceptable trade-off, provided its guarantees are clearly documented.
 
-## 18. Payment gateway: không dùng callback làm nơi thu tiền
+## 18. Payment Gateways: Never Charge Inside a Callback
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 cluster.transactions().run(ctx -> {
-    // Đọc account và stage mutation...
+    // Read accounts and stage mutations...
     paymentGateway.charge(cardToken, amount);
-    // Nếu retry, charge có thể chạy nhiều lần.
+    // On retry, charge may execute multiple times.
 });
 ```
 
-Ngay cả khi SDK abort toàn bộ Couchbase mutation, payment gateway không tự hoàn tiền.
+Even if the SDK aborts all Couchbase mutations, the payment gateway does not automatically issue refunds.
 
-Với hệ thống thanh toán:
+For payment systems:
 
-- Dùng **payment request ID/idempotency key** được provider hỗ trợ.
-- Xây workflow với các trạng thái rõ: `PENDING`, `AUTHORIZED`, `CAPTURED`, `FAILED`, `NEEDS_RECONCILIATION`.
-- Điều phối qua saga/outbox hoặc trạng thái bất đồng bộ có bù trừ.
-- Không khẳng định một Couchbase transaction có ACID xuyên payment gateway và database.
+- Use a provider-supported **payment request ID/idempotency key**.
+- Build workflows with explicit states: `PENDING`, `AUTHORIZED`, `CAPTURED`, `FAILED`, `NEEDS_RECONCILIATION`.
+- Orchestrate via sagas/outbox or asynchronous states with compensation.
+- Never claim a Couchbase transaction provides ACID across a payment gateway and the database.
 
-**Điểm phân biệt:** transaction Couchbase bảo vệ các document Couchbase của nó; bù trừ/payment reversal là **quy tắc workflow phân tán** ngoài transaction.
+**Key distinction:** a Couchbase transaction protects its Couchbase documents; compensation/payment reversal is a **distributed workflow rule** outside the transaction.
 
-## 19. Spring Data @Transactional và retry của transaction body
+## 19. Spring Data `@Transactional` and Transaction Body Retries
 
-Spring Data Couchbase tích hợp Spring transaction ở các dòng API hỗ trợ, thường với `CouchbaseCallbackTransactionManager` và bean tên `couchbaseTransactionManager`. Ví dụ service:
+Spring Data Couchbase integrates with Spring transactions in supporting API lines, typically using `CouchbaseCallbackTransactionManager` and bean name `couchbaseTransactionManager`. Service example:
 
 ```java
 @Service
@@ -815,23 +815,23 @@ public class PointsService {
         Account target = repository.findById(
                 command.targetKey()).orElseThrow();
 
-        // Validate tenant, status, amount trong transaction.
-        // Tính lại số dư ở mỗi lần body chạy.
-        // Lưu bằng những operations có transaction support.
+        // Validate tenant, status, amount inside transaction.
+        // Recompute balances each time the body executes.
+        // Save using operations with transaction support.
     }
 }
 ```
 
-Điều quan trọng:
+Key points:
 
-- Method phải được gọi **qua Spring proxy**. `this.transfer(...)` hoặc `new PointsService(...)` có thể bypass transaction advice.
-- Manager phải là manager Couchbase đúng với Repository/Template infrastructure.
-- Những operations được dùng phải **tham gia context và được phiên bản hỗ trợ**.
-- Nếu callback integration có thể thực thi lại thân nghiệp vụ, method phải **side-effect-safe**.
-- Không suy rằng mọi `@Transactional` option như `noRollbackFor`, `REQUIRES_NEW` hoặc `SERIALIZABLE` đều được SDK áp dụng tương tự JPA.
-- Test forced abort trên dữ liệu thật quan trọng hơn việc thấy annotation xuất hiện trong mã nguồn.
+- The method must be invoked **through the Spring proxy**. `this.transfer(...)` or `new PointsService(...)` can bypass transaction advice.
+- The manager must be the Couchbase manager matching the Repository/Template infrastructure.
+- Used operations must **join the context and be version-supported**.
+- Because callback integration may re-execute the business body, the method must be **side-effect-safe**.
+- Do not assume `@Transactional` options like `noRollbackFor`, `REQUIRES_NEW`, or `SERIALIZABLE` are enforced identically to JPA.
+- Forced-abort tests on real data matter far more than seeing the annotation in source code.
 
-### 19.1. Không đặt email trong service transaction
+### 19.1. Do Not Send Emails Inside Transactional Services
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -841,34 +841,34 @@ public void transferAndEmail(TransferCommand command) {
 }
 ```
 
-Nếu method body được retry hoặc transaction abort, email có thể gửi sai/lặp. Tách thông báo khỏi ranh giới, tốt nhất bằng outbox khi cần delivery đáng tin cậy.
+If the method body retries or the transaction aborts, emails can be sent erroneously or repeatedly. Separate notifications from the boundary, ideally via an outbox when reliable delivery is required.
 
-### 19.2. Chọn manager đúng khi có JPA
+### 19.2. Choosing the Right Manager Alongside JPA
 
-Nếu ứng dụng vừa dùng `JpaRepository` vừa dùng `CouchbaseRepository`, qualifier `transactionManager = "couchbaseTransactionManager"` tránh nhầm manager. Dù chọn đúng, một JPA mutation khác trong method **không tự tham gia cùng commit**. Không được dựa vào một annotation để có transaction xuyên Couchbase và PostgreSQL.
+If the app uses both `JpaRepository` and `CouchbaseRepository`, `transactionManager = "couchbaseTransactionManager"` avoids picking the wrong manager. Even when selected properly, a JPA mutation inside the same method **does not automatically join the commit**. Never rely on one annotation for a joint transaction across Couchbase and PostgreSQL.
 
-## 20. Repository/Template và SDK callback: chỗ nào thực sự được retry?
+## 20. Repository/Template and SDK Callbacks: Which Parts Actually Retry?
 
-Một số đường tích hợp Spring Data Couchbase cho phép Repository/Template operations được hỗ trợ tham gia SDK transaction context. Tuy nhiên, **không nên suy từ cùng cluster hoặc cùng lambda rằng mọi method đều transactional**.
+Some Spring Data Couchbase integration lines allow supported Repository/Template operations to join an SDK transaction context. However, **never assume from sharing a cluster or lambda that every method is transactional**.
 
-| Operation | Đặt trong transaction callback? | Lưu ý |
+| Operation | Place Inside Transaction Callback? | Notes |
 | --- | --- | --- |
-| SDK `ctx.get/insert/replace/remove` | **Có theo SDK contract** | Dùng đúng context và result trong attempt |
-| Spring Repository `findById`/`save` | **Tùy integration/version** | Cần manager/context tương ứng, test abort |
-| Template `findById`/`replaceById` | **Tùy integration/version** | Kiểm tra cùng client factory/context |
-| Derived query, `@Query` | **Cần kiểm tra SQL++ support** | Query path/index khác KV |
-| `saveAll`/bulk | **Không suy ra atomicity** | Phải xác minh implementation và context |
-| SDK `collection.upsert` | **Không mặc nhiên** | Mutation KV độc lập |
-| SDK `cluster.query` | **Không mặc nhiên** | Query ngoài transaction context |
-| Kafka publish, email, HTTP | **Không** | Side effect ngoài Couchbase |
+| SDK `ctx.get/insert/replace/remove` | **Yes per SDK contract** | Use attempt context and results properly |
+| Spring Repository `findById`/`save` | **Depends on integration/version** | Needs matching manager/context, abort test |
+| Template `findById`/`replaceById` | **Depends on integration/version** | Check shared client factory/context |
+| Derived queries, `@Query` | **Must verify SQL++ support** | Query path/indexes differ from KV |
+| `saveAll`/bulk | **Do not infer atomicity** | Verify implementation and context |
+| SDK `collection.upsert` | **Not by default** | Independent KV mutation |
+| SDK `cluster.query` | **Not by default** | Query outside transaction context |
+| Kafka publish, email, HTTP | **No** | External side effects outside Couchbase |
 
-### 20.1. Đường KV và SQL++ khác nhau
+### 20.1. KV and SQL++ Paths Differ
 
-`repository.findById(key)` thường dùng KV theo document key. Derived query như `findByTenantIdAndStatus` thường dùng SQL++/index; nó có thể có transaction support khác. Một retry bên trong service không sửa được lỗi thiếu index hoặc kết quả query theo scan consistency không phù hợp.
+`repository.findById(key)` typically uses KV by document key. Derived queries such as `findByTenantIdAndStatus` typically use SQL++/indexes and may have different transaction support. Retrying inside a service cannot fix missing indexes or unsuitable scan-consistency query results.
 
-## 21. CAS/@Version và conflict: retry phải tính lại từ dữ liệu mới
+## 21. CAS/`@Version` and Conflicts: Retries Must Recompute from Fresh Data
 
-Entity Spring Data:
+Spring Data entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -915,34 +915,34 @@ public class Account {
 }
 ```
 
-`@Version` mang **CAS metadata** theo mapping của Spring Data Couchbase. CAS là token để phát hiện một document bị thay đổi; nó **không phải bộ đếm nghiệp vụ tăng 1**, và không tự tạo giao dịch nhiều document.
+`@Version` carries **CAS metadata** per Spring Data Couchbase mapping. CAS is a token detecting whether a document changed; it **is not a `+1` business counter**, nor does it create multi-document transactions.
 
-### 21.1. Retry với entity stale là sai
+### 21.1. Retrying with a Stale Entity Is Wrong
 
 ```java
 Account cached = repository.findById(sourceKey)
         .orElseThrow();
 
-// Một request khác đã sửa source.
+// Another request already modified source.
 for (int attempt = 0; attempt < 3; attempt++) {
     try {
         repository.save(cached);
         break;
     } catch (OptimisticLockingFailureException ex) {
-        // Sai: retry lại chính object mang CAS cũ.
+        // Wrong: retrying the exact same object carrying stale CAS.
     }
 }
 ```
 
-Retry phải **đọc lại document**, xác định lại điều kiện nghiệp vụ và tính lại mutation. Không dùng object stale hoặc giả định phép ghi với CAS cũ cuối cùng sẽ thành công.
+Retries must **re-read the document**, re-verify business conditions, and recompute mutations. Never reuse a stale object or assume writing with an old CAS will eventually succeed.
 
-### 21.2. CAS không tự ngăn duplicate command
+### 21.2. CAS Does Not Automatically Prevent Duplicate Commands
 
-Nếu transaction T9001 đã commit, một request mới với cùng payload có thể đọc **CAS mới** và thực hiện chuyển điểm hợp lệ lần hai. CAS chỉ nói document đã đổi, **không nói command T9001 đã được xử lý**. Marker/idempotency giải quyết vấn đề khác đó.
+Once transaction `T9001` commits, a fresh request with the same payload can read the **new CAS** and execute a valid second transfer. CAS only indicates the document changed, **not that command `T9001` was already processed**. Markers/idempotency solve that separate problem.
 
-## 22. Vì sao retry theo thời gian có thể làm thay đổi ý nghĩa nghiệp vụ?
+## 22. Why Time-Based Retries Can Alter Business Meaning
 
-Một callback có thể chứa:
+A callback might contain:
 
 ```java
 Instant now = Instant.now();
@@ -950,38 +950,38 @@ UUID auditId = UUID.randomUUID();
 double exchangeRate = remoteRates.getRate();
 ```
 
-Nếu các giá trị thay đổi giữa các attempt:
+If values change across attempts:
 
-- `now` khác → hạn đặt chỗ hoặc thời điểm hết hạn có thể thay đổi.
-- `auditId` khác → event/record không còn định danh ổn định.
-- Tỷ giá từ HTTP ngoài khác → phép tính nghiệp vụ thay đổi, có side effect/latency.
-- Một biến external state có thể thay đổi mà SDK transaction không kiểm soát.
+- Different `now` → reservation deadlines or expiration timestamps can shift.
+- Different `auditId` → events/records lose stable identifiers.
+- Different external HTTP exchange rate → business calculation changes, adding external side effects/latency.
+- External mutable state can shift outside transaction SDK control.
 
-### 22.1. Quy tắc lựa chọn
+### 22.1. Selection Rules
 
-- Giá trị đại diện cho **ý định của command** (transferId, amount, tenant, request time) nên được cố định trước callback.
-- Giá trị đại diện cho **trạng thái Couchbase cần còn đúng** phải đọc/kiểm tra lại trong từng attempt.
-- Một số giá trị thực sự phải dựa trên **thời điểm commit** cần quy tắc riêng; không tự giả định `Instant.now()` trong callback là timestamp commit.
-- Tác dụng phụ ngoài Couchbase nên được thực hiện ở workflow riêng, có idempotency.
+- Values representing **command intent** (`transferId`, `amount`, `tenant`, request time) should be fixed before the callback.
+- Values representing **Couchbase state that must remain valid** must be re-read/re-checked on each attempt.
+- Values genuinely tied to **commit time** require dedicated rules; do not assume `Instant.now()` inside a callback is the commit timestamp.
+- External side effects outside Couchbase belong in separate idempotent workflows.
 
-### 22.2. Không dùng biến mutable chung cho kết quả attempt
+### 22.2. Do Not Use Shared Mutable Holders for Attempt Results
 
 ```java
 AtomicReference<TransferReceipt> receipt = new AtomicReference<>();
 
 cluster.transactions().run(ctx -> {
-    // ... tính toán và stage ghi ...
+    // ... compute and stage writes ...
     receipt.set(new TransferReceipt(...));
 });
 
-// Có nguy cơ biến này được set trong attempt trước đó bị abort.
+// Risk that this variable was populated in an aborted prior attempt.
 ```
 
-Mặc dù có thể cập nhật lại khi retry, thiết kế dựa trên mutable holder ngoài callback dễ nhầm **attempt result** với **committed result**. Ưu tiên lưu receipt/marker trong cùng transaction và đọc lại sau khi outcome được xác nhận.
+Even if overwritten on retry, designs relying on mutable holders outside the callback risk confusing **attempt results** with **committed results**. Prefer saving receipts/markers inside the transaction and reading back once outcome is confirmed.
 
-## 23. Reactive transaction và resubscribe
+## 23. Reactive Transactions and Resubscription
 
-Trong Spring Data Couchbase reactive, một service có thể trả `Mono`/`Flux` và dùng `CouchbaseTransactionalOperator` cho một transaction scope:
+In reactive Spring Data Couchbase, a service can return `Mono`/`Flux` and use `CouchbaseTransactionalOperator` for a transaction scope:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -998,7 +998,7 @@ public Mono<Account> suspend(
                     .one(key)
                     .switchIfEmpty(Mono.error(
                             new IllegalArgumentException(
-                                    "Không tìm thấy account")))
+                                    "Account not found")))
                     .flatMap(account -> {
                         account.setStatus("SUSPENDED");
                         return template.replaceById(Account.class)
@@ -1008,9 +1008,9 @@ public Mono<Account> suspend(
 }
 ```
 
-Ví dụ thể hiện **phạm vi operator trên Publisher**, giả định chữ ký `execute`, `replaceById` và transaction support phù hợp với Spring Data Couchbase version đang dùng.
+This example shows **operator scope on a Publisher**, assuming `execute`, `replaceById`, and transaction support match your Spring Data Couchbase version.
 
-### 23.1. Reactive retry có thể chạy lại toàn transaction
+### 23.1. Reactive Retries Can Re-Run the Entire Transaction
 
 ```java
 return transferReactive(command)
@@ -1018,26 +1018,26 @@ return transferReactive(command)
                 Retry.backoff(2, Duration.ofMillis(100)));
 ```
 
-Đây là **minh họa cú pháp, không phải chính sách an toàn mặc định**. `retryWhen` thường resubscribe **toàn source publisher** khi có `onError`. Nếu transaction trước đã commit nhưng tín hiệu cuối mất hoặc lỗi được phân loại sai, resubscribe có thể chuyển điểm **lần nữa**.
+This **illustrates syntax, not a safe default policy**. `retryWhen` typically resubscribes to **the entire source publisher** on `onError`. If the prior transaction committed yet the final signal dropped or an error was misclassified, resubscribing can transfer points **a second time**.
 
-Phải có transferId/idempotency và **lọc loại lỗi** trước khi quyết định retry.
+Require `transferId`/idempotency and **error-type filtering** before retrying.
 
-### 23.2. Không tự subscribe mutation bên trong callback
+### 23.2. Do Not Manually `subscribe()` Mutations Inside the Callback
 
 ```java
 return operator.execute(status -> {
     template.replaceById(Account.class)
             .one(source)
-            .subscribe(); // Không nằm trong pipeline chính.
+            .subscribe(); // Not inside main pipeline.
 
     return template.replaceById(Account.class)
             .one(target);
 });
 ```
 
-`subscribe()` tự tạo một nhánh thực thi độc lập. Operator có thể không theo dõi completion/context của nhánh đó. Đừng xem hai mutation thuộc cùng commit.
+`subscribe()` creates an independent execution branch. The operator may fail to track that branch's completion/context. Never treat both mutations as sharing one commit.
 
-Hãy nối tuần tự:
+Chain sequentially instead:
 
 ```java
 return operator.execute(status ->
@@ -1048,13 +1048,13 @@ return operator.execute(status ->
                                 .one(target))));
 ```
 
-### 23.3. Cancellation không đồng nghĩa rollback đã xác nhận
+### 23.3. Cancellation Does Not Mean Confirmed Rollback
 
-Một HTTP client đóng kết nối hoặc Reactor `timeout` có thể cancel upstream. Không thể từ đó suy ra transaction chưa commit. Với endpoint nhận lệnh chuyển điểm, nên trả **transferId** và cung cấp cách tra cứu outcome khi caller không nhận được response cuối.
+An HTTP client closing the connection or Reactor `timeout` can cancel upstream. Never infer from that that the transaction did not commit. For transfer endpoints, return **`transferId`** and offer a status-lookup path when callers miss the final response.
 
-## 24. Không biến `onErrorResume` thành nuốt lỗi sau mutation
+## 24. Do Not Turn `onErrorResume` into Error Swallowing After Mutation
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 return operator.execute(status ->
@@ -1066,9 +1066,9 @@ return operator.execute(status ->
                 }));
 ```
 
-Nếu mutation thứ hai lỗi nhưng callback biến thành kết quả thành công, transaction manager có thể không nhận tín hiệu lỗi cần thiết. Tùy lỗi SDK, attempt có thể đã bị đánh dấu thất bại, nhưng **không nên xây bất biến dựa vào hành vi không rõ ràng đó**.
+If the second mutation fails yet the callback turns it into a success item, the transaction manager may miss the error signal. Depending on the SDK error, the attempt may already be marked failed, yet **never build invariants on ambiguous behavior**.
 
-### 24.1. Ghi log mà vẫn giữ tín hiệu lỗi
+### 24.1. Log While Preserving the Error Signal
 
 ```java
 return operator.execute(status ->
@@ -1078,54 +1078,54 @@ return operator.execute(status ->
                         log.warn("Mutation failed", ex)));
 ```
 
-`doOnError` giúp quan sát lỗi nhưng không chuyển nó thành success. Phân loại lỗi nghiệp vụ hay lỗi hạ tầng **sau ranh giới transaction** theo contract.
+`doOnError` lets you observe errors without converting them to success. Classify business vs. infrastructure errors **outside the transaction boundary** per contract.
 
-### 24.2. `onErrorResume` vẫn có thể hợp lệ ở tầng ngoài
+### 24.2. `onErrorResume` Can Still Be Valid at the Outer Layer
 
-Sau khi transaction outcome đã được xác định, controller có thể map business rejection thành HTTP 409, hoặc commit ambiguous thành trạng thái cần kiểm tra. Điều này khác với việc **nuốt lỗi mutation bên trong callback** để tiếp tục commit.
+Once the transaction outcome is determined, a controller can map business rejections to HTTP 409, or ambiguous commits to a pending-check status. That differs from **swallowing mutation errors inside the callback** to keep committing.
 
-## 25. TTL và thời gian lưu idempotency marker
+## 25. TTL and Retention Duration of Idempotency Markers
 
-Một marker được thiết kế đúng nhưng bị xóa quá sớm cũng có thể làm phát sinh duplicate:
+A properly designed marker deleted too early can still allow duplicates:
 
 ```text
-T9001 được commit lúc 10:00
-Marker T9001 có TTL 5 phút
-Client/broker retry lúc 10:07
-Marker đã hết hạn
-Giao dịch mới có thể xử lý T9001 lần nữa
+T9001 committed at 10:00
+Marker T9001 has 5-minute TTL
+Client/broker retries at 10:07
+Marker has expired
+New transaction may process T9001 again
 ```
 
-### 25.1. Chính sách retention phải lớn hơn cửa sổ retry
+### 25.1. Retention Policy Must Exceed Retry Windows
 
-Chọn thời gian giữ marker theo:
+Choose marker retention based on:
 
-- Thời hạn client được phép retry.
-- Thời gian message broker redelivery.
-- Thời gian đối soát commit ambiguous.
-- Thời hạn khiếu nại/truy vết nghiệp vụ.
-- Yêu cầu audit/compliance và lưu trữ.
+- How long clients are allowed to retry.
+- Message broker redelivery duration.
+- Ambiguous commit reconciliation windows.
+- Business dispute/traceability periods.
+- Audit/compliance and storage requirements.
 
-Không tự chọn TTL vài phút cho idempotency marker nếu client có thể retry sau nhiều giờ hoặc nhiều ngày.
+Never pick a few minutes of TTL for an idempotency marker if clients may retry hours or days later.
 
-### 25.2. TTL không tự phát side effect
+### 25.2. TTL Does Not Automatically Emit Side Effects
 
-Document reservation hết hạn TTL **không tự tạo outbox event** hoặc giảm quota document khác. Nếu hết hạn phải dẫn tới tác động nghiệp vụ, cần workflow expiration/reconciliation riêng và một quy tắc idempotency cho workflow đó.
+A reservation expiring via TTL **does not automatically generate an outbox event** or decrement another quota document. If expiration must trigger business effects, build a dedicated expiration/reconciliation workflow with its own idempotency rules.
 
-### 25.3. Đừng nhầm transaction timeout với document TTL
+### 25.3. Do Not Confuse Transaction Timeout with Document TTL
 
-- **Transaction expiration/timeout**: giới hạn vòng đời giao dịch.
-- **Document TTL**: thời điểm document hết hạn.
-- **Outbox retry interval/lease TTL**: điều phối gửi message.
-- **Idempotency retention**: thời hạn chống xử lý trùng.
+- **Transaction expiration/timeout:** limit on transaction lifetime.
+- **Document TTL:** when a document expires.
+- **Outbox retry interval/lease TTL:** coordinates message delivery.
+- **Idempotency retention:** duplicate-prevention window.
 
-Bốn đại lượng này giải quyết các yêu cầu khác nhau.
+These four durations solve four distinct concerns.
 
-## 26. SQL++ truy vấn marker/outbox và scan consistency
+## 26. SQL++ Queries for Markers/Outbox and Scan Consistency
 
-Marker theo `transferId` nên ưu tiên **KV lookup theo document key** khi biết key chính xác. Việc này không cần secondary index.
+Lookups for markers by `transferId` should prefer **key-based KV lookups** when the exact key is known. This requires no secondary index.
 
-Đối với dispatcher quét outbox `PENDING`:
+For a dispatcher polling `PENDING` outbox records:
 
 ```sql
 SELECT META(e).id AS documentKey,
@@ -1139,7 +1139,7 @@ ORDER BY e.createdAt
 LIMIT 100;
 ```
 
-Index phù hợp:
+Suitable index:
 
 ```sql
 CREATE INDEX ix_outbox_pending_created
@@ -1149,21 +1149,21 @@ ON `appdata`.`loyalty`.`outbox` (
 );
 ```
 
-Điều cần nhớ:
+Things to remember:
 
-- Query Service/Index Service và index đúng collection vẫn cần thiết.
-- SQL++ index có thể có độ trễ cập nhật; chọn scan consistency và polling phù hợp.
-- `REQUEST_PLUS` giúp query chờ index theo semantics, **không tạo transaction hoặc exactly-once event delivery**.
-- Một dispatcher đọc cùng trang `PENDING` ở hai worker có thể cần **claim CAS/lease** để giảm trùng.
-- Claim và trạng thái delivery không thay được **consumer dedupe**.
+- Query/Index Services and indexes on the exact collection remain required.
+- SQL++ indexes can have update lag; choose appropriate scan consistency and polling intervals.
+- `REQUEST_PLUS` waits for indexes per query semantics; **it does not create transactions or exactly-once event delivery**.
+- Two dispatchers reading the same `PENDING` page may need **CAS/lease claims** to reduce duplicates.
+- Claims and delivery statuses do not replace **consumer dedupe**.
 
-### 26.1. Truy vấn trong transaction có API khác
+### 26.1. In-Transaction Queries Use a Different API
 
-Nếu use case cần quyết định dựa trên SQL++ trong transaction, phải dùng **transaction query API** được SDK/Spring Data version hỗ trợ (ví dụ `ctx.query(...)` ở đường SDK), không gọi `cluster.query(...)` thông thường rồi tin nó cùng context.
+If a use case makes decisions from SQL++ inside a transaction, use the **transaction query API** supported by your SDK/Spring Data version (e.g., `ctx.query(...)` in the SDK), never regular `cluster.query(...)` assuming it shares the context.
 
-## 27. Isolation và write skew không được giải quyết chỉ bằng callback retry
+## 27. Isolation and Write Skew Are Not Solved by Callback Retries Alone
 
-Giả sử tenant có quota 100 reservation và hiện có 99. Hai request đồng thời cùng chạy:
+Suppose a tenant has a quota of 100 reservations and currently holds 99. Two requests run concurrently:
 
 ```text
 A: COUNT ACTIVE = 99
@@ -1172,66 +1172,66 @@ A: INSERT reservation::A
 B: INSERT reservation::B
 ```
 
-Nếu chỉ ghi hai key riêng và kiểm tra predicate, transaction isolation theo contract hiện hành có thể **không bảo vệ toàn bộ invariant** theo cách người lập trình mong đợi. Retry callback không tự tạo predicate lock hoặc serializable isolation.
+Writing two separate keys after checking a predicate may allow transaction isolation under current contracts to **leave the full invariant unprotected** relative to developer expectations. Callback retries do not create predicate locks or serializable isolation.
 
-### 27.1. Guard document làm điểm xung đột chung
+### 27.1. Guard Document as a Shared Conflict Point
 
-Trong cùng transaction:
+Inside the same transaction:
 
 ```text
 ctx.get(quota::tenant-a)
-kiểm tra occupied < limit
+check occupied < limit
 ctx.replace(quota::tenant-a, occupied + 1)
 ctx.insert(reservation::<id>, body)
 ```
 
-Hai request cùng tenant phải cạnh tranh trên `quota::tenant-a`. Khi callback retry, cần đọc lại guard và kiểm tra điều kiện. Nếu quota đã đầy ở attempt mới, phải từ chối, **không cố dùng kết quả `COUNT=99` từ attempt trước**.
+Two requests for the same tenant must contend on `quota::tenant-a`. When the callback retries, re-read the guard and re-check the condition. If the quota is full on the fresh attempt, reject—**never reuse `COUNT=99` from an earlier attempt**.
 
-Đây là ví dụ rõ của việc **business invariant model** còn quan trọng hơn số lần SDK retry.
+This clearly shows how **modeling the business invariant** matters even more than SDK retry counts.
 
-## 28. Observability: đếm attempt khác với đếm business commit
+## 28. Observability: Counting Attempts vs. Counting Business Commits
 
-Một dashboard giao dịch nên có các metric riêng:
+A transaction dashboard should separate metrics:
 
-| Metric | Đếm ở đâu? | Ý nghĩa |
+| Metric | Where to Count | Meaning |
 | --- | --- | --- |
-| `transaction_attempts_total` | Khi một attempt bắt đầu theo tín hiệu đáng tin cậy | Số lần thử, có thể lớn hơn commit |
-| `transaction_conflicts_total` | Phân loại lỗi conflict | Mức cạnh tranh trên document |
-| `transaction_aborts_total` | Khi xác định abort | Giao dịch không commit |
-| `transaction_unknown_total` | Khi outcome chưa rõ | Cần đối soát |
-| `transfers_committed_total` | Khi business outcome đã xác nhận | Không đếm theo số lần callback chạy |
-| `transfer_duplicates_total` | Duplicate cùng payload | Cho thấy client/broker retry |
-| `transfer_key_conflicts_total` | ID trùng nhưng payload khác | Lỗi client hoặc abuse |
-| `outbox_pending` | Trạng thái outbox | Backlog cần dispatch |
-| `outbox_delivery_attempts_total` | Mỗi lần publish thử | Có thể lớn hơn số event duy nhất |
-| `outbox_delivery_duplicates_total` | Quan sát tại consumer/dispatcher | Sức khỏe deduplication |
-| `transfer_reconciliation_age` | Outcome UNKNOWN kéo dài | Rủi ro vận hành |
+| `transaction_attempts_total` | When an attempt begins per reliable signal | Total attempts; may exceed commits |
+| `transaction_conflicts_total` | Classified conflict errors | Contention level on documents |
+| `transaction_aborts_total` | When abort is confirmed | Transactions that did not commit |
+| `transaction_unknown_total` | When outcome is inconclusive | Requires reconciliation |
+| `transfers_committed_total` | When business outcome is confirmed | Never count by callback executions |
+| `transfer_duplicates_total` | Same-payload duplicates | Indicates client/broker retries |
+| `transfer_key_conflicts_total` | Same ID with different payload | Client bug or misuse |
+| `outbox_pending` | Outbox state | Backlog awaiting dispatch |
+| `outbox_delivery_attempts_total` | Every publish attempt | May exceed unique event count |
+| `outbox_delivery_duplicates_total` | Observed at consumer/dispatcher | Deduplication health |
+| `transfer_reconciliation_age` | Prolonged `UNKNOWN` outcomes | Operational risk |
 
-### 28.1. Không phát metric “đã commit” từ callback
+### 28.1. Do Not Emit "Committed" Metrics from the Callback
 
 ```java
 cluster.transactions().run(ctx -> {
     // ...
-    metrics.incrementCommitted(); // Sai vị trí.
+    metrics.incrementCommitted(); // Wrong placement.
 });
 ```
 
-Callback có thể chạy nhiều lần hoặc abort. Đặt metric commit sau **outcome confirmed** và dedupe theo transferId nếu dùng metrics nghiệp vụ chính xác.
+Callbacks can run multiple times or abort. Place commit metrics after **confirmed outcome** and deduplicate by `transferId` if exact business metrics are needed.
 
-### 28.2. Log đủ để điều tra, không lộ dữ liệu
+### 28.2. Log Enough to Investigate Without Exposing Data
 
-Nên log `transferId`, mã lỗi, loại outcome, attempt count và thời gian xử lý theo chính sách bảo mật. Không log password, card token, full account bodies hoặc PII không cần thiết.
+Log `transferId`, error codes, outcome categories, attempt counts, and durations per security policy. Never log passwords, card tokens, full account bodies, or unnecessary PII.
 
-## 29. Kiểm thử quan trọng nhất: abort sau mutation đầu
+## 29. Most Important Test: Abort After the First Mutation
 
-Trên Couchbase test, chuẩn bị:
+On test Couchbase, prepare:
 
 ```text
 A101 = 150
 A102 = 50
 ```
 
-Mẫu SDK test-only:
+Test-only SDK helper:
 
 ```java
 public void subtractThenFailForTest(
@@ -1255,7 +1255,7 @@ public void subtractThenFailForTest(
 }
 ```
 
-Test với JUnit 5:
+JUnit 5 test:
 
 ```java
 @Test
@@ -1281,249 +1281,249 @@ void abortDoesNotLeavePartialBalance() {
 }
 ```
 
-**Mục đích:** chứng minh mutation đầu tiên được stage trong transaction và không được commit nếu callback abort. Test này **chưa chứng minh idempotency**; cần test riêng ở mục 30.
+**Goal:** prove the first mutation was staged inside the transaction and was not committed when the callback aborted. This test **does not yet prove idempotency**; write separate tests as in Section 30.
 
-Không dùng lỗi mạng tại commit để làm test rollback, vì nó có thể tạo **commit ambiguous**.
+Never use a network failure during commit as a rollback test, because it can produce an **ambiguous commit**.
 
-## 30. Kiểm thử xử lý trùng: cùng transferId phải chỉ áp dụng một lần
+## 30. Testing Duplicate Handling: Same `transferId` Must Apply Only Once
 
 Fixture:
 
 ```text
 A101 = 150
 A102 = 50
-Transfer marker T9001 chưa tồn tại
+Transfer marker T9001 does not yet exist
 ```
 
-Kế hoạch test:
+Test plan:
 
-1. Gọi `transfer(T9001, A101, A102, 40)`.
-2. Xác minh **A101 = 110**, **A102 = 90**, marker T9001 tồn tại và payload khớp.
-3. Gửi lại **cùng command T9001**.
-4. Service phát hiện record đã áp dụng và **trả outcome cũ** (hoặc phân loại duplicate hợp lệ theo API).
-5. Đọc lại hai số dư: **vẫn 110/90**.
-6. Gửi lại `T9001` với target hoặc amount khác; service **từ chối payload conflict**.
-7. Kiểm tra không có thêm outbox event mới cho cùng transferId.
+1. Call `transfer(T9001, A101, A102, 40)`.
+2. Verify **A101 = 110**, **A102 = 90**, marker `T9001` exists, and payload matches.
+3. Resend **the same `T9001` command**.
+4. Service detects the already-applied record and **returns the prior outcome** (or classifies valid duplicate per API).
+5. Re-read both balances: **still 110/90**.
+6. Resend `T9001` with a different target or amount; service **rejects payload conflict**.
+7. Verify no additional outbox event was created for the same `transferId`.
 
-### 30.1. Đừng chỉ test tuần tự
+### 30.1. Do Not Test Only Sequentially
 
-Hai request có thể được gửi đồng thời với cùng transferId:
+Two requests may arrive concurrently with the same `transferId`:
 
 ```text
 Request A ----> T9001
 Request B ----> T9001
 ```
 
-Cả hai không được áp dụng độc lập. Insert-only marker trong transaction tạo điểm cạnh tranh; nếu một request nhận lỗi do duplicate/in-flight, nó phải **đối soát**, không tự chạy như request mới với transferId mới.
+Both must not apply independently. An insert-only marker inside the transaction creates a contention point; if one request hits a duplicate/in-flight error, it must **reconcile**, never re-run as a fresh request with a new `transferId`.
 
-### 30.2. Test retry ở tầng client
+### 30.2. Testing Client-Layer Retries
 
-Giả lập client không nhận kết quả của lần đầu dù database đã commit, rồi gửi lại cùng transferId. Đây là test quan trọng hơn chỉ ép một exception trước commit, vì nó phát hiện **xử lý nghiệp vụ hai lần** dù từng transaction riêng lẻ đều atomic.
+Simulate the client missing the first response even though the database committed, then resending the same `transferId`. This test matters more than merely forcing a pre-commit exception, because it catches **double business execution** even when each individual transaction is atomic.
 
-## 31. Kiểm thử outbox: không mất event và chấp nhận phát lại
+## 31. Testing the Outbox: No Lost Events and Tolerating Redelivery
 
-### 31.1. Transaction abort
+### 31.1. Transaction Abort
 
-Nếu transaction chuyển điểm bị abort:
+If the points transfer transaction aborts:
 
-- A101/A102 giữ nguyên.
-- Transfer marker không được commit.
-- Outbox record của transfer đó không được commit.
+- A101/A102 remain unchanged.
+- The transfer marker is not committed.
+- That transfer's outbox record is not committed.
 
-### 31.2. Transaction commit
+### 31.2. Transaction Commit
 
-Nếu commit xác nhận:
+If the commit is confirmed:
 
-- Hai account phản ánh kết quả.
-- Marker T9001 tồn tại.
-- Outbox event T9001 ở trạng thái `PENDING`.
-- Dispatcher có thể lấy event để gửi.
+- Both accounts reflect the new balances.
+- Marker `T9001` exists.
+- Outbox event `T9001` is in `PENDING` status.
+- The dispatcher can pick up the event to send.
 
-### 31.3. Crash sau publish trước khi mark delivered
+### 31.3. Crash After Publish Before Marking Delivered
 
-Giả lập:
+Simulate:
 
-1. Dispatcher publish event T9001 tới consumer.
-2. Consumer đã ghi nhận event.
-3. Dispatcher crash trước khi đánh dấu `DELIVERED`.
-4. Dispatcher khởi động lại và publish cùng eventId.
-5. Consumer **nhận diện eventId trùng và không áp dụng tác dụng phụ hai lần**.
+1. Dispatcher publishes event `T9001` to the consumer.
+2. Consumer processes and records the event.
+3. Dispatcher crashes before marking `DELIVERED`.
+4. Dispatcher restarts and publishes the same `eventId`.
+5. Consumer **detects the duplicate `eventId` and does not apply side effects twice**.
 
-Điều này chứng minh outbox + dedupe mang lại delivery có thể retry. Không kết luận broker/email có exactly-once chỉ từ một test happy path.
+This proves outbox + dedupe yields retry-safe delivery. Never conclude a broker/email system provides exactly-once solely from a happy-path test.
 
-## 32. Kiểm thử retry callback có kiểm soát
+## 32. Controlled Testing of Callback Retries
 
-Một test tốt cần chứng minh thân callback **an toàn khi được thực thi nhiều attempt**, nhưng không nên dựa vào điều kiện timing ngẫu nhiên.
+A good test should prove the callback body is **safe when executed across multiple attempts**, without depending on flaky timing luck.
 
-Các lựa chọn thử nghiệm:
+Testing options:
 
-- Tạo hai transaction cập nhật **cùng hot key** trên cluster test để quan sát conflict/retry trong giới hạn tài nguyên.
-- Dùng một **adapter transaction runner được inject** để unit test việc callback bị gọi hai lần với dữ liệu giả có kiểm soát; đây chỉ kiểm tra tính thuần của business code, **không thay integration test SDK**.
-- Trong integration test, ghi nhận attempt count **chỉ như dữ liệu quan sát**, không dùng nó làm số commit.
-- Tạo lỗi sau `ctx.replace` trong một test riêng để xác minh abort.
-- Đảm bảo mọi ID nghiệp vụ và outbox key **không đổi giữa các attempt**.
+- Run two transactions updating **the same hot key** on a test cluster to observe conflicts/retries within resource limits.
+- Use an **injected transaction-runner adapter** to unit-test invoking the callback twice with controlled mock inputs; this only verifies purity of business logic, **not SDK integration**.
+- In integration tests, record attempt counts **strictly as observational telemetry**, never as commit counts.
+- Inject an error after `ctx.replace` in a separate test to verify abort.
+- Verify all business IDs and outbox keys **remain identical across attempts**.
 
-**Không tự giả định có API ép “retry exactly once” trong mọi version SDK**. Hãy dùng cơ chế hỗ trợ của phiên bản hoặc concurrency test có kiểm soát, không can thiệp metadata transaction trên production.
+**Never assume an API exists to force "retry exactly once" across every SDK version.** Use version-supported mechanisms or controlled concurrency tests, without touching production transaction metadata.
 
-## 33. Phân biệt ba kiểu test
+## 33. Distinguishing Three Test Types
 
-| Kiểu test | Điều chứng minh được | Điều chưa chứng minh |
+| Test Type | What It Proves | What It Does Not Prove |
 | --- | --- | --- |
-| **Unit test pure function** | Phép tính đúng, repeatable, không side effect | Không chứng minh Couchbase commit/abort |
-| **Integration test forced abort** | Đường operation trong context không commit một phần | Không chứng minh duplicate request không được áp dụng hai lần |
-| **Integration test idempotency** | Cùng transferId không tạo mutation/outbox trùng | Không chứng minh external consumer không nhận message lặp |
-| **Dispatcher/consumer test** | EventId dedupe, crash/retry | Không tự chứng minh tất cả database mutations cùng commit |
-| **Concurrency/commit ambiguous test** | Ràng buộc khi tranh chấp/response mất | Không thể suy từ unit test đơn luồng |
+| **Pure-function unit test** | Calculations are accurate, repeatable, side-effect-free | Does not prove Couchbase commit/abort |
+| **Forced-abort integration test** | Operation path in context does not partially commit | Does not prove duplicate requests will not apply twice |
+| **Idempotency integration test** | Same `transferId` creates no duplicate mutations/outbox | Does not prove external consumers avoid duplicate deliveries |
+| **Dispatcher/consumer test** | `eventId` dedupe, crash/retry | Does not by itself prove all DB mutations commit together |
+| **Concurrency/ambiguous-commit test** | Invariants under contention/lost responses | Cannot be inferred from single-threaded unit tests |
 
-Một bộ kiểm thử đáng tin cậy cần **nhiều loại bằng chứng**. Dùng chỉ `assertThrows(...)` hoặc chỉ `verifyComplete()` mà không đọc lại dữ liệu thực có thể bỏ sót commit một phần.
+A trustworthy test suite needs **multiple forms of evidence**. Relying solely on `assertThrows(...)` or `verifyComplete()` without re-reading persisted data can miss partial commits.
 
-## 34. Lỗi thường gặp và cách chẩn đoán
+## 34. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Email gửi hai lần nhưng transfer chỉ commit một lần | Email nằm trong callback retry hoặc client retry | Outbox + eventId, consumer dedupe |
-| Số dư bị chuyển hai lần dù có transaction | Retry command với transferId mới/không có marker | Idempotency marker ổn định |
-| Callback log “success” nhiều lần | Attempt retry | Phân biệt attempt và commit confirmed |
-| SDK KV `upsert` vẫn ghi khi transaction abort | Operation ngoài `ctx` | Dùng API transaction-aware |
-| Duplicate marker bị coi là success cho payload khác | Không so khớp nội dung | Kiểm tra canonical payload |
-| Marker hết hạn trước client retry | TTL/retention quá ngắn | Chính sách lưu marker theo cửa sổ retry |
-| Không tìm thấy marker ngay sau timeout | Outcome đang commit/chưa rõ | Đối soát có giới hạn, không kết luận vội |
-| `retryWhen` làm chuyển thêm một lần | Resubscribe sau commit ambiguous | Phân loại lỗi và idempotency |
-| `onErrorResume` trả fake success | Nuốt lỗi trong callback | Giữ tín hiệu lỗi, xử lý ngoài scope |
-| `subscribe()` con vẫn ghi sau abort | Publisher tách khỏi operator | Trả một Publisher tổng hợp |
-| Callback dùng số dư cũ | Cache object/state ngoài attempt | `ctx.get` và tính lại trong mỗi attempt |
-| CAS conflict lặp lại | Retry cùng entity `@Version` stale | Tải lại và tính toán lại |
-| Thông báo bị mất sau commit | Gửi trực tiếp hậu commit, app crash trước gửi | Transactional outbox |
-| Outbox event bị publish trùng | Crash sau publish trước mark delivered | Consumer dedupe |
-| Hai dispatcher cùng gửi một event | Thiếu claim/lease/CAS | Claim có điều kiện + dedupe |
-| Giao dịch lỗi metadata/ATR | RBAC hoặc cluster config sai | Kiểm tra quyền và transaction settings |
-| Query outbox chậm/thiếu event | Index/scan consistency, phân trang | Chỉ mục/polling phù hợp |
-| Transaction chậm, conflict cao | Callback chứa HTTP call, read/write set lớn, hot key | Giữ transaction ngắn, bỏ external side effects |
-| Client timeout nhưng điểm đã thay đổi | Commit đã xảy ra, acknowledgment mất | Trả UNKNOWN và tra cứu transferId |
-| Reservation TTL làm sai quota | Expiry không cập nhật guard | Expiration workflow/reconciliation |
+| Email sent twice while transfer committed once | Email inside retryable callback or client retry | Outbox + `eventId`, consumer dedupe |
+| Balances transferred twice despite transaction | Retried command with new `transferId`/no marker | Stable idempotency marker |
+| Callback logs "success" multiple times | Attempt retries | Separate attempt logs from confirmed commits |
+| SDK KV `upsert` still writes on transaction abort | Out-of-`ctx` operation | Use transaction-aware APIs |
+| Duplicate marker treated as success for different payload | Missing payload comparison | Validate canonical payload |
+| Marker expires before client retry | TTL/retention too short | Align marker retention with retry windows |
+| Marker not found right after timeout | Outcome still committing/unclear | Bounded reconciliation, avoid hasty conclusions |
+| `retryWhen` transfers an extra time | Resubscribe after ambiguous commit | Classify errors and add idempotency |
+| `onErrorResume` returns fake success | Swallowing errors inside callback | Preserve error signal, handle outside scope |
+| Child `subscribe()` still writes after abort | Publisher detached from operator | Return a single composed Publisher |
+| Callback uses stale balance | Cached object/state outside attempt | `ctx.get` and recompute in every attempt |
+| Repeated CAS conflicts | Retrying with stale `@Version` entity | Reload and recompute |
+| Notification lost after commit | Direct post-commit send, app crashes beforehand | Transactional outbox |
+| Outbox event published twice | Crash after publish before marking delivered | Consumer dedupe |
+| Two dispatchers send the same event | Missing claim/lease/CAS | Conditional claim + dedupe |
+| Transaction fails on metadata/ATR | Wrong RBAC or cluster config | Check permissions and transaction settings |
+| Outbox query slow/misses events | Indexes/scan consistency, pagination | Appropriate index/polling |
+| Slow transactions, high conflicts | Callback contains HTTP calls, huge read/write set, hot key | Keep transactions short, remove external side effects |
+| Client times out yet points changed | Commit succeeded, acknowledgment lost | Return `UNKNOWN` and look up `transferId` |
+| Reservation TTL skews quota | Expiry does not update guard | Expiration workflow/reconciliation |
 
-## 35. Checklist thiết kế thân giao dịch an toàn
+## 35. Safe Transaction Body Design Checklist
 
-### 35.1. Trước transaction
+### 35.1. Before the Transaction
 
-- [ ] Có **requestId/transferId ổn định** cho một ý định nghiệp vụ.
-- [ ] Đã xác thực/ủy quyền tenant; keyspace chọn từ cấu hình đáng tin cậy.
-- [ ] Đã xác định rõ những document cần cùng commit.
-- [ ] Đã xác định **hợp đồng duplicate**: cùng ID/payload và cùng ID/payload khác.
-- [ ] Có cơ chế đối soát `UNKNOWN` khi response mất.
-- [ ] Không dự định charge payment/gửi email trực tiếp trong callback.
+- [ ] Have a **stable `requestId`/`transferId`** per business intent.
+- [ ] Authenticate/authorize tenant; select keyspaces from trusted config.
+- [ ] Explicitly identify documents that must commit together.
+- [ ] Define the **duplicate contract**: same ID/payload vs. same ID/different payload.
+- [ ] Have an `UNKNOWN` reconciliation path when responses drop.
+- [ ] Never plan to charge payments or send emails directly inside the callback.
 
-### 35.2. Trong transaction callback
+### 35.2. Inside the Transaction Callback
 
-- [ ] Mọi mutation cần atomicity dùng **`ctx`/transaction-aware operations được hỗ trợ**.
-- [ ] Các điều kiện trên dữ liệu Couchbase được đọc/kiểm tra lại **trong từng attempt**.
-- [ ] Phép tính thuần, không sửa shared state hoặc cấp ID mới theo attempt.
-- [ ] Transfer marker insert-only dùng key ổn định.
-- [ ] Outbox event (nếu cần) cùng commit với business mutation.
-- [ ] Không có lời gọi HTTP/broker/email/JPA độc lập.
-- [ ] Không nuốt lỗi để tạo fake success.
-- [ ] Có giới hạn thời gian/read-write set hợp lý.
+- [ ] Every mutation requiring atomicity uses **supported `ctx`/transaction-aware operations**.
+- [ ] Conditions on Couchbase data are re-read/re-checked **in each attempt**.
+- [ ] Pure computations; never mutate shared state or generate new IDs per attempt.
+- [ ] Insert-only transfer marker uses a stable key.
+- [ ] Outbox event (if needed) commits alongside business mutations.
+- [ ] Zero independent HTTP/broker/email/JPA calls.
+- [ ] Never swallow errors to manufacture fake success.
+- [ ] Reasonable time limits and read/write set sizes.
 
-### 35.3. Sau transaction
+### 35.3. After the Transaction
 
-- [ ] Chỉ phát **COMMITTED** khi có kết quả xác nhận theo contract.
-- [ ] Exception được phân loại; commit ambiguous chuyển sang đối soát.
-- [ ] Duplicate marker được so payload trước khi trả receipt cũ.
-- [ ] Outbox dispatcher có retry/claim và consumer dedupe.
-- [ ] Chỉ metric “committed” theo **business outcome**, không theo attempt count.
-- [ ] Marker retention phù hợp cửa sổ retry và audit.
-- [ ] Có integration tests abort, duplicate, concurrency và crash-after-publish.
+- [ ] Emit **COMMITTED** only upon contract-confirmed outcome.
+- [ ] Classify exceptions; route ambiguous commits to reconciliation.
+- [ ] Compare duplicate marker payloads before returning old receipts.
+- [ ] Outbox dispatcher uses retries/claims and consumer dedupe.
+- [ ] Increment "committed" metrics strictly on **business outcomes**, never attempt counts.
+- [ ] Marker retention covers retry and audit windows.
+- [ ] Integration tests exist for aborts, duplicates, concurrency, and crash-after-publish.
 
-## 36. Bài thực hành
+## 36. Hands-On Exercises
 
-Chuẩn bị Couchbase thử nghiệm với `appdata.loyalty.accounts`, `loyalty.transfers` và `loyalty.outbox`; fixture A101 = 150, A102 = 50.
+Prepare a test Couchbase instance with `appdata.loyalty.accounts`, `loyalty.transfers`, and `loyalty.outbox`; fixture A101 = 150, A102 = 50.
 
-**Bài 1 — Nhận diện retry.** Vẽ ba tầng SDK attempt, application retry, client redelivery. Chỉ ra tầng nào gọi lại lambda, tầng nào gửi một command mới.
+**Exercise 1 — Identify Retry Layers.** Diagram the three layers: SDK attempt, application retry, and client redelivery. Point out which layer re-invokes the lambda and which sends a new command.
 
-**Bài 2 — Pure calculation.** Viết hàm `calculate` từ số dư và amount, test thiếu điểm, tràn số và đầu vào âm; xác nhận không có side effect.
+**Exercise 2 — Pure Calculation.** Write a `calculate` function from balances and amount, testing insufficient points, overflow, and negative inputs; verify zero side effects.
 
-**Bài 3 — SDK transaction.** Viết `ctx.get`/`ctx.replace` chuyển 40 điểm; test happy path 110/90.
+**Exercise 3 — SDK Transaction.** Write `ctx.get`/`ctx.replace` transferring 40 points; test happy path 110/90.
 
-**Bài 4 — Forced abort.** Throw sau `ctx.replace` đầu, đọc lại account, xác minh 150/50.
+**Exercise 4 — Forced Abort.** Throw after the first `ctx.replace`, re-read accounts, and verify 150/50.
 
-**Bài 5 — Audit trong callback.** Cố tình thêm counter/log “commit” ở callback, mô phỏng callback được gọi nhiều lần trong unit test; giải thích vì sao số đếm sai.
+**Exercise 5 — Audit Inside Callback.** Intentionally add a "commit" counter/log inside the callback, simulate multiple callback invocations in a unit test, and explain why the count is wrong.
 
-**Bài 6 — Stable transferId.** Cấp T9001 ngoài callback, triển khai marker `ctx.insert` trong cùng transaction.
+**Exercise 6 — Stable `transferId`.** Issue `T9001` outside the callback and implement the `ctx.insert` marker inside the same transaction.
 
-**Bài 7 — Duplicate sequential.** Gửi hai lần cùng T9001 và cùng payload; xác minh số dư chỉ chuyển một lần.
+**Exercise 7 — Sequential Duplicates.** Send `T9001` twice with the same payload; verify balances transfer only once.
 
-**Bài 8 — Duplicate conflict.** Gửi lại T9001 với target hoặc amount khác; service từ chối thay vì phát lại receipt sai.
+**Exercise 8 — Duplicate Conflict.** Resend `T9001` with a different target or amount; service rejects instead of returning a mismatched receipt.
 
-**Bài 9 — Duplicate concurrent.** Hai request đồng thời cùng transferId; chỉ một ý định được áp dụng, yêu cầu còn lại đối soát.
+**Exercise 9 — Concurrent Duplicates.** Two concurrent requests with the same `transferId`; only one intent applies, while the other reconciles.
 
-**Bài 10 — Commit ambiguous.** Thiết kế API trả `UNKNOWN` khi mất xác nhận, sau đó tra cứu marker; không retry với ID mới.
+**Exercise 10 — Ambiguous Commit.** Design the API to return `UNKNOWN` when acknowledgment drops, then look up the marker; never retry with a new ID.
 
-**Bài 11 — Outbox.** Insert outbox event cùng transaction; forced abort phải xóa luôn hiệu lực event chưa commit.
+**Exercise 11 — Outbox.** Insert an outbox event in the same transaction; forced abort must prevent the uncommitted event from taking effect.
 
-**Bài 12 — Dispatcher crash.** Publish event rồi crash trước mark delivered; chứng minh consumer dedupe theo eventId.
+**Exercise 12 — Dispatcher Crash.** Publish an event and crash before marking delivered; demonstrate consumer deduplication by `eventId`.
 
-**Bài 13 — Reactive retry.** Xây pipeline `CouchbaseTransactionalOperator`, thêm `retryWhen` ở tầng ngoài và phân tích vì sao chỉ được dùng sau khi có idempotency.
+**Exercise 13 — Reactive Retry.** Build a `CouchbaseTransactionalOperator` pipeline, add outer `retryWhen`, and analyze why it is safe only after adding idempotency.
 
-**Bài 14 — Self-subscribe.** Viết một pipeline sai tự `subscribe()` bên trong callback, rồi sửa bằng `flatMap`/`then`.
+**Exercise 14 — Self-Subscribe.** Write a broken pipeline that calls `subscribe()` inside the callback, then fix it with `flatMap`/`then`.
 
-**Bài 15 — CAS conflict.** Hai request cập nhật một account với `@Version`; khi conflict, đọc lại trước khi tính toán.
+**Exercise 15 — CAS Conflict.** Two requests update one account with `@Version`; upon conflict, re-read before computing.
 
-**Bài 16 — TTL.** Chọn marker retention dựa trên cửa sổ retry của HTTP và broker; chứng minh TTL quá ngắn làm duplicate xuất hiện.
+**Exercise 16 — TTL.** Pick marker retention based on HTTP and broker retry windows; demonstrate how too short a TTL re-introduces duplicates.
 
-**Bài 17 — SQL++.** Tạo index outbox status/createdAt; so sánh query polling với KV lookup theo transferId.
+**Exercise 17 — SQL++.** Create an outbox status/createdAt index; compare polling queries with KV lookup by `transferId`.
 
-**Bài 18 — Metrics.** Thiết kế dashboard phân biệt attempts, committed transfers, duplicates, aborts, UNKNOWN và outbox backlog.
+**Exercise 18 — Metrics.** Design a dashboard separating attempts, committed transfers, duplicates, aborts, `UNKNOWN`, and outbox backlog.
 
-**Bài 19 — Nghiệp vụ quota.** Dùng guard document cập nhật trong transaction, kiểm tra lại mỗi retry; không dựa vào COUNT trước callback.
+**Exercise 19 — Quota Business Rule.** Use a guard document updated inside the transaction, re-checked on every retry; never rely on pre-callback `COUNT`.
 
-**Bài 20 — Review kiến trúc.** Nêu rõ bảo đảm nào thuộc Couchbase transaction, bảo đảm nào do idempotency/outbox/consumer và trường hợp nào cần saga.
+**Exercise 20 — Architecture Review.** Explicitly state which guarantees come from Couchbase transactions, which come from idempotency/outbox/consumers, and when sagas are needed.
 
-Chỉ thử trên cụm test có thể reset; không tiêm lỗi, xóa transaction metadata/ATR hoặc cố tạo contention lớn trên production.
+Practice only on a resettable test cluster; never inject faults, delete ATR/transaction metadata, or generate heavy contention in production.
 
-## 37. Câu hỏi tự kiểm tra
+## 37. Self-Check Questions
 
-1. Vì sao SDK transaction callback không được giả định chỉ chạy một lần?
-2. Retry attempt khác request HTTP retry ở điểm nào?
-3. Một transaction đã commit có thể bị client thử lại vì sao?
-4. Hai transaction đều atomic nhưng cùng command được áp dụng hai lần có còn đúng nghiệp vụ không?
-5. Vì sao `log.info("committed")` bên trong callback có thể sai?
-6. Những phép tính nào được phép chạy lại trong attempt?
-7. Khi nào phải đọc lại account trong callback mới?
-8. Vì sao không sinh `UUID.randomUUID()` làm transferId ở mỗi attempt?
-9. `ctx.replace` và `collection.upsert` bên trong cùng lambda khác nhau thế nào?
-10. `ctx.insert` khác `upsert` khi tạo marker ra sao?
-11. Vì sao `existsById` rồi `save` chưa đủ để bảo vệ tính duy nhất?
-12. Tại sao marker key trùng vẫn phải so payload?
-13. Nếu marker chưa thấy ngay sau timeout, có thể kết luận giao dịch chưa commit không?
-14. Commit ambiguous được xử lý an toàn bằng dữ liệu nào?
-15. Vì sao gửi email trong callback có thể tạo thông báo sai?
-16. Gửi email sau `run` thành công còn những khoảng lỗi nào?
-17. Transactional outbox giải quyết vấn đề gì?
-18. Vì sao transactional outbox không tự bảo đảm exactly-once đến broker?
-19. Khi dispatcher crash sau publish nhưng trước mark delivered, điều gì xảy ra?
-20. Consumer nên dedupe bằng khóa nào?
-21. `@Version`/CAS có thay thế transferId không?
-22. Vì sao retry entity có CAS cũ không hữu ích?
-23. `retryWhen` có thể chạy lại bao nhiêu phần của reactive pipeline?
-24. Vì sao không tự `subscribe()` nhánh mutation trong transaction operator?
-25. `onErrorResume` trả fake success trong callback nguy hiểm ra sao?
-26. Vì sao document TTL của marker phải gắn với cửa sổ retry thực tế?
-27. SQL++ `REQUEST_PLUS` có tạo giao dịch hay bảo đảm event giao đúng một lần không?
-28. Outbox claim/lease có loại bỏ hoàn toàn duplicate publish không?
-29. Khi nào cần saga thay vì cố gộp mọi side effect vào Couchbase transaction?
-30. Test forced abort và test duplicate request chứng minh hai thuộc tính nào khác nhau?
-31. Retry callback ảnh hưởng metric attempt và commit như thế nào?
-32. Tại sao callback phải tránh gọi HTTP payment gateway?
-33. Làm cách nào tránh write skew ở quota dùng nhiều reservation keys?
-34. Những trạng thái outcome nào cần phân loại trước khi quyết định retry?
-35. Bằng chứng tối thiểu nào cần có trước khi tuyên bố workflow “không chuyển điểm hai lần”?
+1. Why must an SDK transaction callback never be assumed to run only once?
+2. How does an attempt retry differ from an HTTP request retry?
+3. Why might an already-committed transaction be retried by a client?
+4. If two transactions are each atomic yet apply the same command twice, is the business outcome still valid?
+5. Why can `log.info("committed")` inside a callback be inaccurate?
+6. Which computations are safe to re-run across attempts?
+7. When must accounts be re-read in a fresh callback attempt?
+8. Why should you not generate `UUID.randomUUID()` as `transferId` inside each attempt?
+9. How do `ctx.replace` and `collection.upsert` inside the same lambda differ?
+10. How does `ctx.insert` differ from `upsert` when creating a marker?
+11. Why is `existsById` followed by `save` insufficient to protect uniqueness?
+12. When a marker key matches, why must you still compare payloads?
+13. If a marker is not visible immediately after a timeout, can you conclude the transaction did not commit?
+14. Using what data can ambiguous commits be handled safely?
+15. Why can sending emails inside a callback produce false notifications?
+16. What failure gaps remain when sending emails directly after `run` succeeds?
+17. What problem does a transactional outbox solve?
+18. Why does a transactional outbox not automatically guarantee exactly-once delivery to a broker?
+19. When a dispatcher crashes after publishing yet before marking delivered, what happens?
+20. By what key should consumers deduplicate?
+21. Does `@Version`/CAS replace `transferId`?
+22. Why is retrying an entity with stale CAS unhelpful?
+23. How much of a reactive pipeline can `retryWhen` re-execute?
+24. Why should you not call `subscribe()` manually on a mutation branch inside a transaction operator?
+25. Why is `onErrorResume` returning fake success inside a callback dangerous?
+26. Why must a marker's document TTL align with real retry windows?
+27. Does SQL++ `REQUEST_PLUS` create transactions or guarantee once-only event delivery?
+28. Do outbox claims/leases completely eliminate duplicate publishes?
+29. When do you need a saga instead of forcing every side effect into a Couchbase transaction?
+30. Which two distinct properties do forced-abort tests and duplicate-request tests prove?
+31. How do callback retries affect attempt vs. commit metrics?
+32. Why must callbacks avoid calling HTTP payment gateways?
+33. How do you prevent write skew in a quota using multiple reservation keys?
+34. Which outcome states must be classified before deciding to retry?
+35. What minimum evidence is required before claiming a workflow "never transfers points twice"?
 
-## 38. Ghi nhớ
+## 38. Key Takeaways
 
-**Thân giao dịch Couchbase có thể được thực thi lại.** Khi viết `cluster.transactions().run(ctx -> ...)`, hãy đọc lại trạng thái cần thiết, kiểm tra bất biến và tính lại mutation ở từng attempt; dùng `ctx.get`/`ctx.insert`/`ctx.replace`/`ctx.remove` đúng context, không để SDK KV thông thường hoặc side effect ngoài Couchbase lọt vào.
+**A Couchbase transaction body can be re-executed.** When writing `cluster.transactions().run(ctx -> ...)`, re-read required state, re-check invariants, and recompute mutations on each attempt; use `ctx.get`/`ctx.insert`/`ctx.replace`/`ctx.remove` in the proper context, keeping out regular SDK KV calls and external side effects.
 
-**Atomic transaction không đồng nghĩa exactly-once business operation.** Để tránh một command bị áp dụng hai lần sau timeout hoặc client retry, dùng **transferId ổn định**, **marker insert-only cùng transaction**, **so khớp payload** và **đối soát outcome UNKNOWN** trước khi thử lại. Trong reactive, `retryWhen`/resubscribe cũng là một đường chạy lại cả workflow, cần cùng chính sách idempotency.
+**An atomic transaction does not equal an exactly-once business operation.** To prevent a command from applying twice after timeouts or client retries, use a **stable `transferId`**, an **insert-only marker in the same transaction**, **payload matching**, and **`UNKNOWN` outcome reconciliation** before retrying. Reactively, `retryWhen`/resubscribe is also a path that re-runs the whole workflow and needs the same idempotency policy.
 
-**Email, payment và message delivery không rollback theo Couchbase.** Nếu cần phát event đáng tin cậy, ghi **transactional outbox** trong cùng commit rồi dispatch sau đó, chấp nhận phát lại và dedupe theo eventId ở consumer. Phân biệt attempt, commit, delivery và business outcome trong log/metrics.
+**Emails, payments, and message deliveries do not roll back with Couchbase.** When reliable event emission is needed, write a **transactional outbox** in the same commit and dispatch afterward, tolerating redelivery and deduplicating by `eventId` at the consumer. Separate attempts, commits, deliveries, and business outcomes in logs and metrics.
 
-Cuối cùng, chỉ tin vào bảo đảm đã được **kiểm chứng trên đúng phiên bản và keyspace** qua integration tests: commit, forced abort, duplicate sequential/concurrent, conflict, commit ambiguous và crash giữa publish–acknowledgment. Đây là nền tảng để giao dịch Spring Data Couchbase vừa nhất quán vừa có thể vận hành an toàn.
+Finally, rely only on guarantees **verified on your exact version stack and keyspaces** via integration tests: commits, forced aborts, sequential/concurrent duplicates, conflicts, ambiguous commits, and publish–ack crashes. That is the foundation for Spring Data Couchbase transactions that are both consistent and safe to operate.

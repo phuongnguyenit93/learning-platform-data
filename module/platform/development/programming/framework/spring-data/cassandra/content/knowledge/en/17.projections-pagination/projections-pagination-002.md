@@ -1,39 +1,39 @@
-# Ánh xạ kết quả truy vấn về kiểu khác entity
+# Mapping Query Results to Non-Entity Types
 
-Trong **Spring Data Cassandra**, một bảng có thể chứa nhiều cột phục vụ việc ghi và các truy vấn khác nhau, nhưng mỗi màn hình thường chỉ cần **một phần dữ liệu**. Ví dụ, trang danh sách đơn hàng có thể cần `order_id`, trạng thái và số tiền, chứ không cần toàn bộ metadata, ghi chú hay payload chi tiết. Nếu đọc cả entity rồi trả thẳng ra API, ứng dụng có thể tải dữ liệu không cần thiết, gắn chặt hợp đồng API với cấu trúc lưu trữ và vô tình công bố trường nội bộ.
+In **Spring Data Cassandra**, a table may hold many columns to support writes and multiple access paths, yet each screen usually needs only **a subset of the data**. For instance, an order list page may need `order_id`, status, and amount—not the full metadata, notes, or detailed payload. Reading the full entity and returning it directly from an API can cause unnecessary data loading, tightly couple the API contract to the storage layout, and inadvertently expose internal fields.
 
-Kỹ thuật **projection** và **DTO (Data Transfer Object)** giúp ánh xạ kết quả truy vấn sang **kiểu Java khác entity**. Trong chương **Chiếu và phân trang**, bài học này tập trung vào lựa chọn giữa interface projection của repository, DTO/record và `RowMapper` với `CqlTemplate`; cách chọn cột trong CQL; và mối quan hệ giữa projection, partition key, clustering order, paging và hiệu năng của Apache Cassandra.
+**Projection** and **DTO (Data Transfer Object)** techniques map query results into **Java types other than the entity**. In the **Projections and Pagination** chapter, this lesson focuses on choosing between repository interface projections, DTOs/records, and `RowMapper` with `CqlTemplate`; how to select columns in CQL; and how projections interact with partition keys, clustering order, paging, and Apache Cassandra performance.
 
-## 1. Phân biệt entity, projection và DTO
+## 1. Distinguishing entities, projections, and DTOs
 
-| Khái niệm | Mục đích | Dữ liệu điển hình |
+| Concept | Purpose | Typical data |
 | --- | --- | --- |
-| **Entity** | Ánh xạ dữ liệu của một bảng Cassandra, gồm primary key và các cột nghiệp vụ | `OrderById` với `orderId`, `tenantId`, `statusCode`, `totalMinor`, `metadata` |
-| **Interface projection** | Trình bày một tập thuộc tính của entity thông qua interface do Spring Data tạo đối tượng triển khai | `OrderCardView` có các getter cần thiết |
-| **DTO/record** | Kiểu dữ liệu cụ thể, thường dùng làm kết quả read-only hoặc hợp đồng của một tầng API | `OrderCard(UUID, String, Long)` |
-| **RowMapper** | Chuyển một `Row` của Java Driver sang kiểu Java theo quy tắc do lập trình viên định nghĩa | `Row → OrderCard` |
+| **Entity** | Maps a Cassandra table's data, including primary key and domain columns | `OrderById` with `orderId`, `tenantId`, `statusCode`, `totalMinor`, `metadata` |
+| **Interface projection** | Exposes a subset of entity properties via an interface implemented by Spring Data | `OrderCardView` declaring the needed getters |
+| **DTO/record** | Concrete data type, typically used as a read-only result or an API boundary contract | `OrderCard(UUID, String, Long)` |
+| **RowMapper** | Converts a Java Driver `Row` into a Java type using developer-defined rules | `Row -> OrderCard` |
 
-Một projection không phải “bảng mới”, không thay đổi schema CQL và không tạo truy vấn hiệu quả một cách tự động. Nó chỉ thay đổi **hình dạng dữ liệu đi ra khỏi tầng truy cập**. Muốn thực sự tiết kiệm băng thông, câu CQL còn phải **chọn đúng những cột cần thiết**.
+A projection is not a "new table", does not alter the CQL schema, and does not automatically make a query efficient. It only changes **the shape of data leaving the data-access layer**. To actually save bandwidth, the CQL statement must also **select only the required columns**.
 
 ```mermaid
 flowchart TD
-    Q["Query contract: ID, danh sách, trang tiếp theo"] --> CQL["SELECT các cột cần thiết / WHERE đúng khóa"]
+    Q["Query contract: ID, list, next page"] --> CQL["SELECT required columns / WHERE on valid key"]
     CQL --> D[("Apache Cassandra")]
-    D --> R["Row của Java Driver"]
+    D --> R["Java Driver Row"]
     R --> RM["Spring Data mapping / repository projection"]
     R --> MAN["CqlTemplate + RowMapper"]
     RM --> VIEW["Interface projection"]
     MAN --> DTO["DTO / Java record"]
-    VIEW --> S["Service: kiểm tra quyền, diễn giải nghiệp vụ"]
+    VIEW --> S["Service: authorization check, domain interpretation"]
     DTO --> S
-    S --> API["Response dành cho client"]
+    S --> API["Client response"]
 ```
 
-**Đừng nhầm hai loại tối ưu:** (1) giảm số cột/hàng **được trả về**, và (2) giảm số **partition phải đọc**. Projection có thể giúp mục tiêu đầu khi CQL chọn ít cột, nhưng **không thay đổi partition key** để giải quyết mục tiêu thứ hai.
+**Do not confuse two kinds of optimization:** (1) reducing the number of columns/rows **returned**, and (2) reducing the number of **partitions read**. Projections can help with the first goal when CQL selects fewer columns, but they **do not change the partition key** to solve the second.
 
-## 2. Ví dụ 1: bảng tra cứu theo ID và màn hình thẻ đơn hàng
+## 2. Example 1: ID lookup table and the order card screen
 
-Giả sử ứng dụng cần tìm một đơn hàng bằng UUID. Thiết kế bảng đơn giản:
+Suppose the application needs to look up an order by UUID. Simple table design:
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -47,9 +47,9 @@ CREATE TABLE orders_by_id (
 );
 ```
 
-`order_id` là partition key. Truy vấn bằng `WHERE order_id = ?` là một point lookup rõ phạm vi, còn `WHERE status_code = ?` trên bảng này **không tự trở thành đường đọc tốt**. Nếu cần danh sách theo tenant/trạng thái, phải xác định một access pattern khác hoặc đánh giá index phù hợp.
+`order_id` is the partition key. Querying with `WHERE order_id = ?` is a well-scoped point lookup, whereas `WHERE status_code = ?` on this table **does not automatically become a good read path**. If you need lists by tenant/status, you must define another access pattern or evaluate an appropriate index.
 
-Entity có thể được ánh xạ như sau:
+The entity can be mapped as follows:
 
 ```java
 import java.util.Map;
@@ -91,15 +91,15 @@ public class OrderById {
     public Map<String, String> getMetadata() { return metadata; }
     public String getInternalNotes() { return internalNotes; }
 
-    // Bổ sung constructor/setters nếu mô hình ghi của dự án cần.
+    // Add constructors/setters if the project's write model requires them.
 }
 ```
 
-`Long` thay vì `long` giúp giữ trạng thái **chưa có số tiền** (`null`) của những bản ghi cũ. Dữ liệu `internal_notes` được lưu cho nghiệp vụ nội bộ nhưng không có lý do xuất hiện trên mọi màn hình hoặc response.
+Using `Long` instead of `long` preserves the **amount not yet present** (`null`) state for legacy records. `internal_notes` is stored for internal operations and has no reason to appear on every screen or response.
 
-### Hợp đồng đầu ra
+### Output contract
 
-Một thẻ đơn hàng chỉ cần:
+An order card only needs:
 
 ```java
 import java.util.UUID;
@@ -111,11 +111,11 @@ public record OrderCard(
 }
 ```
 
-`OrderCard` là **read model**, không được đánh dấu `@Table` hoặc `@PrimaryKey` và không được dùng như entity để gọi `save`. Việc không chứa `internalNotes` là lợi ích về cách tổ chức dữ liệu, nhưng **không tự thay thế kiểm tra quyền truy cập**: service vẫn phải kiểm tra tenant/người dùng được phép đọc đơn hàng.
+`OrderCard` is a **read model**: it is not annotated with `@Table` or `@PrimaryKey` and must not be passed as an entity to `save`. Omitting `internalNotes` is good data hygiene, but it **does not replace access control**: the service must still verify that the tenant/user is allowed to read the order.
 
-## 3. Cách A: Interface-based projection trong repository
+## 3. Approach A: Interface-based projection in a repository
 
-Spring Data hỗ trợ khai báo projection dạng interface, với các getter tương ứng thuộc tính entity:
+Spring Data supports declaring interface-based projections whose getters match entity properties:
 
 ```java
 import java.util.UUID;
@@ -128,9 +128,9 @@ public interface OrderCardView {
 }
 ```
 
-Trong đó `getTenantId()` là trường phục vụ **kiểm tra quyền ở service**, không nhất thiết đưa ra response client. Thay vì trả trực tiếp proxy projection qua JSON, service có thể xác thực tenant và chuyển sang `OrderCard` chỉ gồm các trường công khai.
+Here `getTenantId()` serves **authorization checks in the service**, without necessarily appearing in the client response. Instead of serializing the projection proxy directly to JSON, the service can validate the tenant and convert it into an `OrderCard` containing only public fields.
 
-Repository minh họa:
+Illustrative repository:
 
 ```java
 import java.util.Optional;
@@ -144,9 +144,9 @@ public interface OrderByIdRepository
 }
 ```
 
-`findCardByOrderId` là **query method có phần mô tả `Card` nằm trước `By`**; Spring Data phân tích điều kiện `OrderId` từ thuộc tính `orderId` của entity. Kiểu trả về là `OrderCardView`, nên Spring Data có thể tạo một projection thay vì yêu cầu service xử lý toàn bộ `OrderById`.
+`findCardByOrderId` is a **query method with a descriptive `Card` subject before `By`**; Spring Data parses the `OrderId` predicate from the entity's `orderId` property. Because the return type is `OrderCardView`, Spring Data can produce a projection instead of requiring the service to handle the full `OrderById`.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 import java.util.Optional;
@@ -165,56 +165,56 @@ public Optional<OrderCard> findCardForTenant(
 }
 ```
 
-Ở đây, nếu không đúng tenant, API có thể áp dụng chính sách không tiết lộ sự tồn tại của đơn hàng. **Không nhận `authenticatedTenant` từ một trường tự do do client cung cấp**; giá trị đó phải được suy ra từ ngữ cảnh xác thực/ủy quyền phù hợp.
+Here, if the tenant does not match, the API can enforce a policy that avoids disclosing the order's existence. **Never take `authenticatedTenant` from an arbitrary client-supplied field**; that value must be derived from a trusted authentication/authorization context.
 
-### 3.1. Closed projection và phạm vi cột thực sự được đọc
+### 3.1. Closed projections and the scope of columns actually read
 
-Một interface chỉ có getter trùng với thuộc tính entity như `OrderCardView` là ví dụ **closed projection**. Với những kho dữ liệu và phiên bản Spring Data hỗ trợ tối ưu projection, framework có thể dùng thông tin thuộc tính để giảm dữ liệu cần tải. Tuy nhiên, **không được suy từ kiểu trả về mà khẳng định CQL chắc chắn chỉ SELECT bốn cột**: khả năng tối ưu phụ thuộc store, phiên bản và hình dạng query.
+An interface whose getters match entity properties, like `OrderCardView`, is an example of a **closed projection**. On datastores and Spring Data versions that support projection optimization, the framework can use property metadata to reduce the data fetched. However, **you must not infer from the return type alone that CQL definitely `SELECT`s only four columns**: optimization depends on the store, version, and query shape.
 
-Muốn chứng minh lợi ích giảm payload, cần **kiểm tra CQL thực tế** mà repository tạo ra. Nếu truy vấn vẫn dùng `SELECT *`, driver vẫn nhận các cột mà CQL đã yêu cầu, dù interface chỉ lộ một số getter.
+To prove payload savings, you must **inspect the actual CQL** generated by the repository. If the query still uses `SELECT *`, the driver still receives every column requested by CQL, even though the interface exposes only a few getters.
 
-### 3.2. Phép chiếu tường minh qua `@Query`
+### 3.2. Explicit projection via `@Query`
 
-Khi cần kiểm soát projection của CQL, có thể khai báo một query method riêng:
+When you need control over the CQL projection, you can declare a dedicated query method:
 
 ```java
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.cassandra.repository.Query;
 
-// Khai báo bên trong OrderByIdRepository.
+// Declared inside OrderByIdRepository.
 @Query("SELECT order_id, tenant_id, status_code, total_minor " +
        "FROM orders_by_id WHERE order_id = ?0")
 Optional<OrderCardView> findCardSelected(UUID orderId);
 ```
 
-Câu CQL chỉ chọn các cột cần thiết và có đủ partition key. Cách ánh xạ một kết quả `@Query` trả về interface projection phải được **kiểm thử tích hợp trên phiên bản Spring Data Cassandra đang sử dụng**; đặc biệt chú ý quy tắc tên cột (`status_code`) sang thuộc tính Java (`statusCode`), constructor và các converter tùy biến.
+The CQL statement selects only the needed columns and includes the partition key. Mapping the result of a `@Query` returning an interface projection must be **integration-tested on the Spring Data Cassandra version in use**; pay particular attention to column-to-Java property naming rules (`status_code` to `statusCode`), constructors, and custom converters.
 
-Mã ví dụ là phần khai báo **bên trong interface repository**, không phải một phương thức Java đứng độc lập trong một file source. Nếu hệ thống cần quy tắc ánh xạ phức tạp, `CqlTemplate` với `RowMapper` ở phần 5 là lựa chọn minh bạch hơn.
+This snippet is a declaration **inside the repository interface**, not a standalone Java method in a source file. If the system requires complex mapping rules, `CqlTemplate` with `RowMapper` in Section 5 is a more transparent option.
 
-## 4. Cách B: DTO/class-based projection
+## 4. Approach B: DTO/class-based projections
 
-DTO có thể là Java `record`, class bất biến hoặc class có constructor phù hợp. Khác với interface projection, DTO chứa **giá trị cụ thể**, thuận tiện cho serialization, kiểm tra dữ liệu và việc đưa qua ranh giới các tầng ứng dụng.
+A DTO can be a Java `record`, an immutable class, or a class with a suitable constructor. Unlike an interface projection, a DTO holds **concrete values**, making serialization, validation, and passing across application layer boundaries straightforward.
 
-Với cơ chế projection theo constructor, Spring Data có thể dựa vào **tên tham số constructor và metadata entity** để ánh xạ một số kiểu DTO trong những trường hợp/phiên bản được hỗ trợ. Vì hỗ trợ projection cụ thể khác nhau theo store, không nên mặc định mọi record có tên trường giống cột sẽ tự ánh xạ được từ mọi câu `@Query`.
+With constructor-based projections, Spring Data can rely on **constructor parameter names and entity metadata** to map certain DTO types in supported cases/versions. Because specific projection capabilities vary by store, do not assume every record whose field names match columns will automatically map from any `@Query`.
 
-Đối với `OrderCard`, hai chiến lược dễ kiểm soát là:
+For `OrderCard`, two easy-to-control strategies are:
 
-1. **Repository trả interface projection**, sau đó service khởi tạo `new OrderCard(...)`.
-2. **CqlTemplate với RowMapper**, ánh xạ trực tiếp `Row` sang `OrderCard`, không phụ thuộc constructor rewriting hoặc metadata của entity.
+1. **Repository returns an interface projection**, and the service constructs `new OrderCard(...)`.
+2. **`CqlTemplate` with `RowMapper`**, mapping each `Row` directly to `OrderCard` without relying on constructor rewriting or entity metadata.
 
-| Lựa chọn | Ưu điểm | Đánh đổi |
+| Option | Pros | Trade-offs |
 | --- | --- | --- |
-| Repository interface projection | Ít mã, dùng tên thuộc tính entity, tích hợp query method | Cần kiểm tra CQL được sinh và giới hạn projection trong phiên bản cụ thể |
-| Repository → DTO tại service | Ranh giới API rõ ràng; dễ kiểm tra quyền và biến đổi dữ liệu | Có bước chuyển đổi Java, có thể vẫn đọc nhiều cột từ Cassandra |
-| `CqlTemplate` → DTO qua `RowMapper` | Kiểm soát chính xác cột được SELECT, null và quy tắc chuyển đổi | Phải duy trì CQL/RowMapper thủ công |
-| `CassandraTemplate` → entity → DTO | Tận dụng mapping/converter hiện có và truy vấn `Query` | Nếu đọc full entity, không giảm payload chỉ nhờ bước DTO |
+| Repository interface projection | Less boilerplate, uses entity property names, integrates with query methods | Must verify generated CQL and projection limitations in the specific version |
+| Repository -> DTO in service | Clear API boundary; easy authorization checks and data transformation | Extra Java conversion step; may still read many columns from Cassandra |
+| `CqlTemplate` -> DTO via `RowMapper` | Exact control over `SELECT` columns, nulls, and conversion rules | Must maintain CQL and `RowMapper` manually |
+| `CassandraTemplate` -> entity -> DTO | Reuses existing mappings/converters and `Query` abstractions | If reading full entities, DTO conversion alone does not shrink the payload |
 
-**Đừng gọi DTO là entity chỉ để tận dụng `CassandraRepository.save`.** Đặc biệt, một đối tượng chỉ được nạp vài cột và thiếu các cột còn lại không an toàn để ghi trở lại như một hàng đầy đủ; các trường vắng giá trị có thể bị ghi null/xóa tùy thao tác và cấu hình.
+**Never treat a DTO as an entity just to reuse `CassandraRepository.save`.** In particular, an object loaded with only a few columns and missing the rest is unsafe to write back as a full row; absent fields may be written as `null` or cleared depending on the write semantics and configuration.
 
-## 5. Cách C: `CqlTemplate` và `RowMapper` ánh xạ trực tiếp sang record
+## 5. Approach C: `CqlTemplate` and `RowMapper` mapping directly to a record
 
-Đối với một truy vấn CQL rõ ràng, `RowMapper` giúp chuyển từng `Row` của Java Driver thành đối tượng bất kỳ. Ví dụ:
+For an explicit CQL query, `RowMapper` converts each Java Driver `Row` into any target type. Example:
 
 ```java
 import java.util.List;
@@ -234,7 +234,7 @@ public final class OrderCardReader {
             UUID orderId, String authenticatedTenant) {
         if (orderId == null || authenticatedTenant == null
                 || authenticatedTenant.isBlank()) {
-            throw new IllegalArgumentException("Input không hợp lệ");
+            throw new IllegalArgumentException("Invalid input");
         }
 
         SimpleStatement statement = SimpleStatement.builder(
@@ -246,9 +246,9 @@ public final class OrderCardReader {
         List<OrderCard> cards = cql.query(statement, (row, rowNum) -> {
             String tenantId = row.getString("tenant_id");
             if (!authenticatedTenant.equals(tenantId)) {
-                // Ví dụ từ chối đưa dữ liệu qua biên ứng dụng;
-                // production nên áp dụng chính sách lỗi/404 nhất quán.
-                throw new SecurityException("Không có quyền truy cập");
+                // Example rejecting data from crossing the application boundary;
+                // production should apply a consistent error/404 policy.
+                throw new SecurityException("Access denied");
             }
 
             Long amount = row.isNull("total_minor")
@@ -266,34 +266,34 @@ public final class OrderCardReader {
 }
 ```
 
-Đây là ví dụ **đọc một partition theo UUID**. CQL chọn đúng bốn cột; `RowMapper` quyết định cách xử lý `null` và kiểu của từng thuộc tính. Trong hệ thống thật, nên chuyển kiểm tra quyền sang một lớp chính sách thống nhất thay vì ném trực tiếp `SecurityException` ở mapper như mã minh họa.
+This is an example of **reading a single partition by UUID**. CQL selects exactly four columns; `RowMapper` decides how to handle `null` and the type of each field. In a real system, move authorization enforcement to a consistent policy layer rather than throwing `SecurityException` directly inside the mapper as shown in this illustration.
 
-### 5.1. Vì sao phải kiểm tra `row.isNull()`?
+### 5.1. Why must you check `row.isNull()`?
 
-`total_minor bigint` có thể vắng giá trị ở hàng cũ. Getter nguyên thủy `row.getLong("total_minor")` không biểu diễn được trạng thái null bằng Java `long` một cách rõ ràng; nên kiểm tra `row.isNull` trước và gán `Long`:
+`total_minor bigint` may be absent on older rows. The primitive getter `row.getLong("total_minor")` cannot cleanly represent null with a Java `long`; check `row.isNull` first and assign a `Long`:
 
 ```java
 Long amount = row.isNull("total_minor")
         ? null : row.getLong("total_minor");
 ```
 
-Đừng biến giá trị thiếu thành `0` nếu nghiệp vụ phân biệt “chưa biết” với “đúng bằng không”. Với các cột tham chiếu như `String`, `row.getString(...)` có thể trả `null` khi cell không có giá trị, cần xác định fallback ở tầng nghiệp vụ.
+Do not turn missing values into `0` if the business logic distinguishes "unknown" from "exactly zero". For reference columns like `String`, `row.getString(...)` can return `null` when a cell has no value, so define any fallback at the domain layer.
 
-### 5.2. Tên cột phải khớp projection của CQL
+### 5.2. Column names must match the CQL projection
 
-Với RowMapper, các tên dùng trong `row.getUuid("order_id")`, `row.getString("status_code")` chính là **tên/nhãn cột** có mặt trong result set. Nếu câu CQL không SELECT `total_minor`, việc gọi `row.getLong("total_minor")` có thể lỗi vì cột không tồn tại trong metadata của kết quả — tình huống khác với cột có mặt nhưng cell bằng null.
+With `RowMapper`, the names passed to `row.getUuid("order_id")` and `row.getString("status_code")` are the **column names/labels** present in the result set. If CQL does not `SELECT total_minor`, calling `row.getLong("total_minor")` fails because the column does not exist in the result metadata—a different error from a column that exists with a `null` cell.
 
-Nếu dùng alias trong CQL, RowMapper phải đọc đúng alias. Nếu cột đổi tên khi migration, nên cập nhật `SELECT`, mapper và test cùng một lần; lỗi schema/codec không nên bị chuyển thành giá trị rỗng giả.
+If you use an alias in CQL, `RowMapper` must read the exact alias. If a column is renamed during a migration, update `SELECT`, the mapper, and tests together; schema/codec errors should never be masked as empty values.
 
-### 5.3. Sử dụng `CqlTemplate` không đồng nghĩa prepared statement
+### 5.3. Using `CqlTemplate` does not imply prepared statements
 
-`SimpleStatement` có bind values giúp truyền dữ liệu tách khỏi cú pháp CQL. Nó không đồng nghĩa với việc câu query **đã được prepare và cache** bằng `CqlSession.prepare()`. Đối với đường đọc lặp nhiều lần, có thể dùng `PreparedStatement`/`BoundStatement` và chuyển statement sang API hỗ trợ, nhưng vẫn phải quản lý lifecycle và cấu hình driver phù hợp.
+A `SimpleStatement` with bind values keeps parameters separate from CQL syntax. It does not mean the query **has been prepared and cached** via `CqlSession.prepare()`. For high-frequency read paths, you can use `PreparedStatement`/`BoundStatement` and pass the statement to a supporting API, while properly managing lifecycle and driver configuration.
 
-Không ghép `orderId`, giá trị status hay input người dùng vào CQL bằng chuỗi. **Tên bảng và cột cố định**, còn các giá trị lọc được bind theo kiểu.
+Never concatenate `orderId`, status values, or user input into CQL strings. **Table and column names stay fixed**, while filter values are bound by type.
 
-## 6. Ví dụ 2: đọc danh sách mà không trả payload nặng
+## 6. Example 2: reading a list without returning heavy payloads
 
-Giả sử ứng dụng còn có màn hình “20 đơn hàng gần nhất của một tenant trong một ngày UTC”. Cần một bảng phục vụ **truy vấn danh sách**:
+Suppose the application also has a screen for "the 20 most recent orders for a tenant on a UTC day". You need a table dedicated to the **list query**:
 
 ```sql
 CREATE TABLE orders_by_tenant_day (
@@ -309,9 +309,9 @@ CREATE TABLE orders_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Đây là **read model riêng** cho access pattern theo tenant và ngày. Hệ thống có thể ghi dữ liệu vào cả `orders_by_id` và `orders_by_tenant_day`, đánh đổi write amplification và nhu cầu đối soát để truy vấn theo hai hướng mà không cần scan toàn cluster.
+This is a **dedicated read model** for the tenant-and-day access pattern. The system can write data to both `orders_by_id` and `orders_by_tenant_day`, trading write amplification and reconciliation needs for the ability to query along two paths without scanning the whole cluster.
 
-Query danh sách chỉ chọn bốn cột:
+The list query selects only four columns:
 
 ```sql
 SELECT created_at, order_id, status_code, total_minor
@@ -320,9 +320,9 @@ WHERE tenant_id = ? AND order_day = ?
 LIMIT 20;
 ```
 
-Câu SELECT không trả `customer_name` hay `internal_notes`. `created_at` và `order_id` được giữ trong result vì chúng là **clustering keys**, hữu ích để định danh hàng và hỗ trợ cursor phân trang.
+The `SELECT` excludes `customer_name` and `internal_notes`. `created_at` and `order_id` are kept in the result because they are **clustering keys**, useful for row identity and pagination cursors.
 
-Định nghĩa DTO:
+Defining the DTO:
 
 ```java
 import java.time.Instant;
@@ -336,7 +336,7 @@ public record DayOrderItem(
 }
 ```
 
-Service truy vấn bằng `CqlTemplate`:
+Querying with `CqlTemplate`:
 
 ```java
 import java.time.LocalDate;
@@ -349,7 +349,7 @@ public List<DayOrderItem> latestInDay(
 
     if (authorizedTenant == null || authorizedTenant.isBlank()
             || day == null) {
-        throw new IllegalArgumentException("Thiếu partition key");
+        throw new IllegalArgumentException("Missing partition key");
     }
 
     SimpleStatement statement = SimpleStatement.builder(
@@ -370,166 +370,166 @@ public List<DayOrderItem> latestInDay(
 }
 ```
 
-Ở đây, `authorizedTenant` phải là tenant đã được service xác minh quyền. `LocalDate day` cần dùng **cùng quy tắc UTC/bucket** với writer. Kích thước trang của driver được đặt 20 để minh họa, nhưng vì CQL đã có `LIMIT 20`, tổng số hàng đọc theo kết quả câu này cũng tối đa 20; `setPageSize(20)` **không tạo ra “trang HTTP thứ hai”**.
+Here, `authorizedTenant` must be a tenant already verified by the service. `LocalDate day` must follow **the exact same UTC/bucket rule** as the writer. The driver page size is set to 20 for illustration, but because CQL already specifies `LIMIT 20`, the total rows returned by this query is also at most 20; `setPageSize(20)` **does not create a "second HTTP page"**.
 
-### Vì sao DTO không sửa được truy vấn sai?
+### Why can't a DTO fix a flawed query?
 
-Một DTO chỉ có hai thuộc tính vẫn không biến câu sau thành đường đọc hợp lệ:
+A DTO with just two properties still cannot make the following statement a valid read path:
 
 ```sql
--- Thiếu tenant_id và order_day trong partition key.
+-- Missing tenant_id and order_day from the partition key.
 SELECT order_id, status_code
 FROM orders_by_tenant_day
 WHERE status_code = 'PAID';
 ```
 
-Đây là vấn đề **access pattern**, không phải vấn đề ánh xạ kết quả. Nếu màn hình cần danh sách đơn đã thanh toán trên nhiều tenant/ngày, phải thiết kế bảng theo tiêu chí đó hoặc đánh giá index tương thích với phiên bản Cassandra, dữ liệu và yêu cầu hiệu năng.
+This is an **access pattern** problem, not a result-mapping problem. If a screen needs paid orders across many tenants/days, design a table for that criterion or evaluate an index compatible with your Cassandra version, data distribution, and performance requirements.
 
-## 7. Hiệu quả thực tế: giảm cột khác giảm partition
+## 7. Practical impact: reducing columns differs from reducing partitions
 
-Giả sử một hàng có payload/ghi chú nội bộ 8 KiB và phần thông tin thẻ chỉ khoảng 100 byte. Một lượt đọc 20 hàng có thể tạo khác biệt lớn về **dung lượng dữ liệu truyền lên ứng dụng** khi SELECT chỉ các cột của thẻ thay vì `SELECT *`.
+Suppose a row has 8 KiB of payload/internal notes while the card data is roughly 100 bytes. Reading 20 rows can make a large difference in **data volume transferred to the application** when selecting only the card columns instead of `SELECT *`.
 
-Nhưng có ba lớp chi phí:
+However, there are three cost layers:
 
-| Lớp chi phí | Projection giúp gì? | Không giúp gì? |
+| Cost layer | What projection helps with | What it does NOT help with |
 | --- | --- | --- |
-| Network và ánh xạ Java | Khi `SELECT` cột tường minh, giảm bytes trả về và trường phải map | Nếu CQL vẫn `SELECT *`, interface projection không chắc giảm bytes |
-| Dung lượng đối tượng trả API | DTO/record định hình response và giới hạn trường | Không tự thay đổi quyền truy cập hoặc semantics dữ liệu |
-| Định tuyến partition và đọc hàng | CQL chỉ một partition với khóa phù hợp là đường đọc rõ ràng | Projection không giảm số partition nếu query fan-out `B × S` |
+| Network and Java mapping | With explicit column `SELECT`, reduces bytes returned and fields mapped | If CQL still runs `SELECT *`, an interface projection may not reduce bytes |
+| API response object size | DTO/record shapes the response and limits exposed fields | Does not automatically alter access rights or data semantics |
+| Partition routing and row reads | CQL targeting one partition with a valid key is a clean read path | Projections do not reduce partition count if a query fans out `B * S` |
 
-Các con số chỉ nhằm mô tả xu hướng; overhead, compression, protocol, kích thước partition và cách thực thi Cassandra đều tác động lượng bytes/tốc độ thực tế. Cần đo `p95/p99`, bytes read/response, số hàng và số partition thay vì kết luận từ số field trong Java.
+These numbers only illustrate the trend; overhead, compression, protocol framing, partition size, and Cassandra execution all affect actual byte counts and latency. Measure `p95/p99`, bytes read/response, row count, and partition count rather than drawing conclusions from the number of Java fields.
 
-**Đặt projection sau việc thiết kế truy vấn:** trước hết chọn partition key và clustering order theo use case, sau đó chọn các cột cần xuất hiện trong result. Đảo ngược thứ tự thường tạo được DTO đẹp nhưng truy vấn vẫn phải scan dữ liệu.
+**Put projection after query design:** first choose the partition key and clustering order for the use case, then pick the columns returned in the result. Reversing that order often yields a tidy DTO over a query that still scans too much data.
 
-## 8. Projection kết hợp với pagination
+## 8. Combining projections with pagination
 
-Một API trả danh sách thường cần cả **kiểu dữ liệu gọn** và **cơ chế đi đến trang tiếp theo**. Hai nhu cầu này độc lập:
+A list API typically needs both a **compact data type** and a **mechanism to advance to the next page**. These two concerns are independent:
 
-- **Projection:** hàng trả về có những field nào?
-- **Pagination:** lần đọc kế tiếp bắt đầu ở đâu, lấy bao nhiêu hàng, và theo thứ tự nào?
+- **Projection:** Which fields does each returned row contain?
+- **Pagination:** Where does the next read start, how many rows does it fetch, and in what order?
 
-Với bảng `orders_by_tenant_day`, Cassandra sắp xếp theo `created_at DESC, order_id DESC` trong **một partition**. Câu `LIMIT 20` lấy tối đa 20 hàng của một lần đọc, **không tạo offset**. Đừng cố giả lập `OFFSET 10000` bằng cách đọc và bỏ 10.000 hàng cho một request.
+With `orders_by_tenant_day`, Cassandra sorts by `created_at DESC, order_id DESC` within **one partition**. `LIMIT 20` fetches at most 20 rows in one read; it **does not create an offset**. Never try to emulate `OFFSET 10000` by reading and discarding 10,000 rows for a single request.
 
-### 8.1. Paging state của Cassandra
+### 8.1. Cassandra paging state
 
-Java Driver hỗ trợ paging state để tiếp tục truy vấn mà không dùng offset. Nếu muốn expose cursor ra API, service cần quản lý:
+The Java Driver supports paging state to resume a query without offsets. If you want to expose a cursor to an API, the service must manage:
 
-1. **Cùng CQL và tham số** khi tiếp tục: tenant, ngày, filter và thứ tự phải không thay đổi.
-2. **State có thời hạn/kiểm soát:** không tin vào cursor do client tự chỉnh; nên ký/mã hóa và ràng buộc với tenant/quyền của người dùng, xử lý state không hợp lệ hoặc đã cũ.
-3. **Không tải toàn bộ result vô ý:** một lời gọi `CqlTemplate.query(...)` trả `List` có thể tiêu thụ toàn bộ tập kết quả mà query/driver cho phép, dù bên dưới dùng nhiều fetch page. Để kiểm soát **mỗi trang HTTP**, cần đường API hỗ trợ đọc theo trang/async và lấy paging state đúng cách.
-4. **Nhất quán khi dữ liệu thay đổi:** paging qua nhiều thời điểm không tạo snapshot nguyên tử; hàng mới/chỉnh sửa có thể tác động tập kết quả.
+1. **Identical CQL and parameters** when resuming: tenant, day, filters, and ordering must remain unchanged.
+2. **Bounded/controlled state:** do not trust a client-tampered cursor; sign/encrypt it and bind it to the user's tenant/permissions, handling invalid or expired state cleanly.
+3. **Avoid loading the entire result unintentionally:** a `CqlTemplate.query(...)` call returning a `List` can consume the full result set permitted by the query/driver, even though multiple driver fetch pages occur underneath. To control **each HTTP page**, use an API that supports page-by-page/async reading and extracts paging state properly.
+4. **Consistency under concurrent writes:** paging across multiple points in time does not create an atomic snapshot; new or modified rows can affect the result sequence.
 
-Không nên truyền trực tiếp paging state như một token truy cập không giới hạn. Trong hệ đa tenant, token phải ràng buộc với chính request và quyền đang được xác thực.
+Never pass raw paging state out as an unrestricted access token. In multi-tenant systems, tokens must be bound to the exact request and authenticated permissions.
 
-### 8.2. Cursor theo clustering key
+### 8.2. Cursors using clustering keys
 
-Một phương án khác là keyset pagination: giữ **cặp khóa cuối trang** `(created_at, order_id)`, sau đó truy vấn các hàng tiếp theo theo clustering order. Nếu chỉ nhớ `created_at`, nhiều đơn có cùng millisecond sẽ gây **trùng hoặc bỏ sót**.
+Another option is keyset pagination: keep the **last row's key pair** `(created_at, order_id)`, then query subsequent rows in clustering order. Keeping only `created_at` causes **duplicates or skipped rows** when multiple orders share the same millisecond.
 
-Việc tạo điều kiện tiếp tục phải tương thích với các ràng buộc trên clustering columns, thứ tự DESC và khả năng tuple comparison của phiên bản Cassandra; cần kiểm tra CQL cụ thể trước khi triển khai. Không suy diễn rằng cú pháp `WHERE created_at < ? OR order_id < ?` của SQL quan hệ có thể dùng nguyên vẹn trong Cassandra.
+Constructing the continuation predicate must align with clustering column constraints, `DESC` ordering, and tuple comparison support in your Cassandra version; verify the exact CQL before implementing. Do not assume relational SQL syntax like `WHERE created_at < ? OR order_id < ?` works verbatim in Cassandra.
 
-Vì `DayOrderItem` giữ cả `createdAt` và `orderId`, DTO có thể cung cấp đủ thông tin để tạo cursor mà không cần chuyển về entity đầy đủ.
+Because `DayOrderItem` retains both `createdAt` and `orderId`, the DTO provides enough information to construct a cursor without reverting to the full entity.
 
-### 8.3. Nhiều partition không có global order miễn phí
+### 8.3. Multiple partitions do not give free global ordering
 
-Nếu request yêu cầu “20 đơn mới nhất trong 30 ngày”, service có thể phải đọc nhiều partition `(tenant_id, order_day)` rồi merge dữ liệu đã sắp xếp. Một `ORDER BY` trong một partition không tạo thứ tự toàn cục trên 30 partition. Projection giảm dung lượng mỗi hàng được mang về, nhưng **không xóa fan-out, tail latency hay công việc merge**.
+If a request asks for "the 20 newest orders across 30 days", the service may have to read multiple `(tenant_id, order_day)` partitions and merge the sorted results. An `ORDER BY` inside a single partition does not create a global order across 30 partitions. A projection shrinks each fetched row's size, yet **does not eliminate fan-out, tail latency, or merging work**.
 
-Nếu đây là API cực nóng, có thể cân nhắc read model cho feed gần đây, giới hạn khoảng ngày hoặc chiến lược kết hợp bucket để có chi phí dự đoán.
+If this is a very hot API, consider a read model for a recent feed, restrict the date range, or adjust the bucket strategy for predictable cost.
 
-## 9. Null, kiểu dữ liệu và schema evolution
+## 9. Nulls, data types, and schema evolution
 
-Ánh xạ sang kiểu khác entity dễ làm lộ lỗi kiểu và dữ liệu lịch sử:
+Mapping to non-entity types readily exposes type and historical-data issues:
 
-- **Giá trị null:** dùng `Long` khi `total_minor` có thể vắng mặt; không ép bằng 0 một cách ngầm định.
-- **Timestamp:** `timestamp` CQL ánh xạ sang `Instant` ở Java Driver 4 với độ chính xác millisecond; nếu dùng trong cursor, cần duy trì giá trị đã đọc thay vì tự tính lại.
-- **UUID:** `uuid` và `timeuuid` có ngữ nghĩa khác nhau; `Row.getUuid` trả `UUID` nhưng dữ liệu ghi phải hợp với kiểu cột.
-- **Tên cột:** property `statusCode` trong mapping entity có thể tương ứng cột CQL `status_code`; RowMapper thô phải dùng tên nhãn cột của kết quả.
-- **Cột mới:** `ALTER TABLE ADD` khiến hàng cũ có thể thiếu giá trị; DTO và service cần hỗ trợ giai đoạn chuyển tiếp.
-- **Cột bị bỏ:** nếu `SELECT` vẫn tham chiếu cột đã xóa, truy vấn lỗi CQL; đó không phải một giá trị null bình thường.
-- **Converter riêng:** entity mapping của Spring Data và RowMapper thô không nhất thiết dùng cùng bộ chuyển đổi. Khi có value object/enum tùy biến, RowMapper phải diễn giải giá trị theo quy tắc tương ứng.
+- **Null values:** use `Long` when `total_minor` may be absent; do not implicitly coerce it to `0`.
+- **Timestamps:** CQL `timestamp` maps to `Instant` in Java Driver 4 with millisecond precision; if used in a cursor, preserve the exact value read rather than recomputing it.
+- **UUIDs:** `uuid` and `timeuuid` have different semantics; `Row.getUuid` returns a `UUID`, while writes must match the column type.
+- **Column names:** a `statusCode` property in entity mapping may correspond to CQL column `status_code`; raw `RowMapper` code must use the result set's column label.
+- **New columns:** `ALTER TABLE ADD` leaves older rows without values; DTOs and services must support the transition period.
+- **Dropped columns:** if `SELECT` still references a dropped column, the query fails with a CQL error; it is not a normal `null`.
+- **Custom converters:** Spring Data entity mapping and a raw `RowMapper` do not automatically share the same converter registry. When using custom value objects or enums, `RowMapper` must interpret values according to the corresponding rules.
 
-Một lỗi nguy hiểm là lấy entity đọc **thiếu cột**, sửa một field rồi ghi cả entity. Nếu các field không tải được mang giá trị `null`, một thao tác lưu có thể vô tình xóa/ghi đè dữ liệu hiện hữu tùy semantics ghi. **DTO/record chỉ đọc** là một ranh giới có ý nghĩa: không dùng chúng để biểu diễn bản ghi đủ điều kiện ghi trở lại Cassandra.
+A dangerous mistake is reading an entity **missing some columns**, modifying one field, and saving the whole entity back. If unloaded fields hold `null`, a save operation can overwrite or delete existing data depending on write semantics. **Read-only DTOs/records** establish a clear boundary: never use them to represent records eligible to be written back to Cassandra.
 
-## 10. Bảo mật và cách tách response API
+## 10. Security and API response separation
 
-Projection giảm nguy cơ vô tình trả toàn bộ entity, nhưng không phải một lớp authorization:
+Projections lower the risk of accidentally returning an entire entity, but they are not an authorization layer:
 
-1. **Ràng buộc tenant ngay từ use case.** Nếu bảng chỉ có `order_id` làm partition key, service phải kiểm tra chủ sở hữu trước khi trả dữ liệu; khi tenant-scoped lookup là đường đọc chính, cân nhắc bảng với partition key chứa `tenant_id`.
-2. **Không trả trực tiếp proxy projection** nếu nó còn có getter nội bộ như `getTenantId()`. Chuyển sang DTO response công khai sau bước phân quyền.
-3. **Không ghi log payload thô** để chẩn đoán lỗi mapping khi chứa dữ liệu nhạy cảm; ghi tên bảng/cột và khóa được phép theo chính sách.
-4. **Không dùng DTO để kiểm soát quyền trên Cassandra.** Quyền truy cập, xác thực và chính sách dữ liệu phải được thực thi ở tầng phù hợp.
-5. **Chỉ SELECT cột cần thiết:** giảm số trường nội bộ đi qua mạng và vùng nhớ ứng dụng, nhưng không coi đây là biện pháp duy nhất để bảo vệ dữ liệu.
+1. **Enforce tenant scope from the use case.** If the table's partition key is only `order_id`, the service must verify ownership before returning data; when tenant-scoped lookups are the primary read path, consider a table whose partition key includes `tenant_id`.
+2. **Never serialize a projection proxy directly** if it includes internal getters like `getTenantId()`. Convert to a public response DTO after the authorization step.
+3. **Do not log raw payloads** to diagnose mapping errors when they contain sensitive data; log table/column names and permitted keys per policy.
+4. **Do not use DTOs to enforce Cassandra access permissions.** Access control, authentication, and data policies must be enforced at the appropriate layers.
+5. **Select only required columns:** reduces internal fields crossing the network and application heap, though it must not be treated as the sole mechanism protecting sensitive data.
 
-## 11. Kiểm thử: xác nhận cả kết quả lẫn câu CQL
+## 11. Testing: verifying both results and CQL statements
 
-Một bộ kiểm thử có ích nên có Cassandra thử nghiệm với schema tương ứng, vì test đơn thuần constructor `new OrderCard(...)` không chứng minh repository projection hay RowMapper hoạt động.
+A useful test suite needs a test Cassandra instance with the corresponding schema, because unit-testing `new OrderCard(...)` does not prove a repository projection or `RowMapper` works.
 
-| Kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| Interface projection trên repository | Tên getter khớp property; giá trị đúng; chạy trên phiên bản Spring Data thực tế |
-| `@Query` chọn một số cột | CQL thực sự chọn cột mong muốn, mapping projection hoạt động |
-| CqlTemplate → DTO | `RowMapper` đọc đúng tên cột/kiểu, không truy cập cột thiếu |
-| Dữ liệu legacy có `total_minor = null` | Đọc được `null`, không tự biến thành 0 |
-| Truy cập khác tenant | Không có thông tin nội bộ lọt sang response |
-| `orders_by_tenant_day` cùng millisecond | `created_at` + `order_id` giữ thứ tự phụ ổn định |
-| Nhiều ngày/bucket | Service không giả định một partition chứa toàn bộ dữ liệu |
-| Trang tiếp theo | Không lặp/bỏ sót trong bộ dữ liệu cố định; cursor ràng buộc request |
-| Lỗi schema/codec/timeout | Được phân loại riêng, không chuyển mọi lỗi thành kết quả rỗng |
-| `SELECT *` so với projection rõ cột | Đo bytes, p95/p99 và số partition thực tế |
+| Interface projection on repository | Getter names match properties; values are accurate; runs on the actual Spring Data version |
+| `@Query` selecting a subset of columns | CQL actually selects the intended columns; projection mapping works |
+| `CqlTemplate` -> DTO | `RowMapper` reads the right column names/types and never accesses missing columns |
+| Legacy rows with `total_minor = null` | Reads `null` properly without silently turning it into `0` |
+| Cross-tenant access | No internal information leaks into the response |
+| `orders_by_tenant_day` within same millisecond | `created_at` + `order_id` preserves deterministic tie-breaking order |
+| Multiple days/buckets | Service does not assume a single partition holds all data |
+| Next page | No duplicates or omissions on a static dataset; cursor is bound to the request |
+| Schema/codec/timeout errors | Categorized distinctly rather than turning every failure into an empty result |
+| `SELECT *` vs. explicit-column projection | Measure bytes, p95/p99, and actual partition count |
 
-Để đánh giá tối ưu, cần **quan sát CQL phát sinh**, không chỉ nhìn kiểu trả về của repository. Nếu phương thức projection vẫn đọc đủ payload lớn, thêm một getter ít hơn không chứng minh dữ liệu được chuyển ít hơn. Ngược lại, một truy vấn CQL chỉ chọn bốn cột nhưng thiếu partition key có thể không hợp lệ hoặc rất đắt.
+To evaluate optimization, **observe the generated CQL**, not just the repository's return type. If a projection method still reads the full heavy payload, having fewer getters does not prove less data was transferred. Conversely, a CQL query selecting only four columns without a partition key can still be invalid or very expensive.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Vấn đề | Cách khắc phục |
+| Mistake | Problem | How to fix |
 | --- | --- | --- |
-| Trả thẳng entity ra JSON | Lộ trường nội bộ, API phụ thuộc schema | Định nghĩa DTO response độc lập |
-| Nghĩ `OrderCardView` luôn làm CQL chọn ít cột | Repository có thể vẫn SELECT nhiều cột | Kiểm tra CQL hoặc dùng `@Query`/RowMapper chọn cột tường minh |
-| `SELECT` thiếu cột nhưng mapper vẫn đọc | Getter trên `Row` không tìm thấy cột | Đồng bộ projection CQL với RowMapper |
-| DTO khai báo primitive `long` cho cột có thể null | Mất khả năng phân biệt dữ liệu thiếu | Dùng `Long` và validation rõ ràng |
-| Ghi lại entity chỉ mới đọc một số cột | Nguy cơ xóa/ghi đè trường không nạp | Không dùng partial entity cho update toàn hàng |
-| Chỉ trả `status_code` nhưng cần phân trang | Thiếu clustering keys để tạo cursor | Giữ ID và các trường khóa sắp xếp trong DTO |
-| Lọc theo cột không thuộc key vì DTO chỉ có cột ấy | Query vẫn không có access path phù hợp | Thiết kế schema theo truy vấn hoặc index hợp lệ |
-| Dùng `LIMIT` như số trang, hoặc giả lập `OFFSET` | Chi phí đọc không dự đoán được | Paging state hoặc keyset cursor phù hợp |
-| Bỏ kiểm tra quyền vì DTO không có dữ liệu bí mật | Vẫn có thể lộ sự tồn tại/trạng thái đơn của tenant khác | Authorization ở service và/hoặc key tenant-scoped |
-| Bỏ qua consistency/timeout | Kết quả có thể lỗi hoặc không phản ánh thời điểm mong muốn | Chọn CL theo contract và xử lý lỗi riêng |
+| Returning entities directly as JSON | Exposes internal fields; couples API to schema | Define an independent response DTO |
+| Assuming `OrderCardView` always shrinks CQL `SELECT` | Repository may still `SELECT` all columns | Inspect CQL or use `@Query`/explicit-column `RowMapper` |
+| `SELECT` omits a column that the mapper still reads | Getter on `Row` fails to find the column | Keep CQL projection and `RowMapper` in sync |
+| DTO declares primitive `long` for a nullable column | Loses ability to distinguish missing data | Use `Long` and explicit validation |
+| Saving back an entity loaded with partial columns | Risk of clearing/overwriting unloaded fields | Never use partial entities for full-row updates |
+| Returning only `status_code` when pagination is needed | Missing clustering keys to build a cursor | Retain ID and ordering key fields in the DTO |
+| Filtering on a non-key column just because the DTO has it | Query still lacks a valid access path | Design schema around queries or evaluate a valid index |
+| Using `LIMIT` as a page number, or emulating `OFFSET` | Unpredictable read costs | Use paging state or an appropriate keyset cursor |
+| Skipping auth checks because the DTO lacks secrets | Can still leak existence or status of another tenant's orders | Enforce authorization in the service and/or tenant-scoped keys |
+| Ignoring consistency/timeouts | Results may fail or miss expected freshness | Pick CL per contract and handle errors explicitly |
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-deployment checklist
 
-1. **Chốt access pattern:** đọc theo ID hay danh sách theo tenant/ngày; biết đầy đủ partition key.
-2. **Chọn field xuất ra:** phân biệt field nội bộ, field cần cho UI và field cần cho paging/cursor.
-3. **Chọn hình thức:** interface projection nếu tích hợp repository phù hợp; DTO + RowMapper nếu cần kiểm soát chặt câu CQL và kiểu dữ liệu.
-4. **Kiểm soát CQL:** dùng `SELECT` tường minh khi mục tiêu là giảm tải; kiểm tra truy vấn sinh tự động thay vì suy đoán.
-5. **Null và legacy:** Java type nullable, converter/RowMapper phù hợp với dữ liệu lịch sử.
-6. **Không write partial entity:** read model/DTO được tách khỏi đường ghi đầy đủ.
-7. **Cân nhắc paging:** giữ clustering key và thứ tự ổn định; tránh offset và token không ràng buộc.
-8. **Thực thi security:** tenant được xác thực, DTO response không chứa getter nội bộ.
-9. **Đo trong môi trường đại diện:** p95/p99, số partition, số hàng, bytes, timeout và consistency.
-10. **Kiểm thử round-trip và query shape:** không dừng ở test mapper thuần Java.
+1. **Lock down the access pattern:** lookup by ID or list by tenant/day; know the complete partition key.
+2. **Choose output fields:** separate internal fields, UI fields, and fields needed for paging/cursors.
+3. **Pick the approach:** interface projection when repository integration fits; DTO + `RowMapper` when strict control over CQL and types is needed.
+4. **Verify CQL:** use explicit `SELECT` when reducing load is the goal; inspect auto-generated queries instead of guessing.
+5. **Nulls and legacy rows:** nullable Java types and converters/RowMappers that handle historical data.
+6. **No partial-entity writes:** keep read models/DTOs isolated from full write paths.
+7. **Plan pagination:** retain clustering keys and deterministic ordering; avoid offsets and unbound tokens.
+8. **Enforce security:** verify authenticated tenant; keep internal getters out of response DTOs.
+9. **Measure in a representative environment:** p95/p99, partition count, row count, bytes, timeouts, and consistency.
+10. **Test round-trips and query shape:** do not stop at pure Java mapper unit tests.
 
-## 14. Bài tập tình huống
+## 14. Scenario exercises
 
-**Bài tập A.** Một repository trả `OrderCardView` chỉ có `getStatusCode()`, nhưng khi quan sát CQL thấy `SELECT * FROM orders_by_id WHERE order_id = ?`. Có thể kết luận đã giảm dữ liệu truyền qua mạng chưa?
+**Exercise A.** A repository returns `OrderCardView` containing only `getStatusCode()`, but CQL tracing shows `SELECT * FROM orders_by_id WHERE order_id = ?`. Can we conclude network traffic was reduced?
 
-**Gợi ý:** Chưa. Projection giới hạn phần thuộc tính Java được truy cập, nhưng query vẫn yêu cầu đầy đủ cột. Nếu mục tiêu là giảm payload, hãy dùng CQL chọn cột tường minh hoặc cơ chế tối ưu đã kiểm chứng, rồi đo số bytes.
+**Hint:** No. The projection restricts which Java properties are exposed, yet the query still requests every column. If the goal is shrinking the payload, use explicit column selection in CQL or a verified optimization mechanism, then measure bytes transferred.
 
-**Bài tập B.** Một API cần 20 đơn hàng gần nhất trong ngày, nhưng DTO chỉ có `statusCode` và `totalMinor`. Trang tiếp theo thường dựa vào `created_at, order_id`. DTO thiếu gì?
+**Exercise B.** An API needs the 20 latest orders in a day, but the DTO has only `statusCode` and `totalMinor`. Fetching the next page relies on `created_at, order_id`. What is the DTO missing?
 
-**Gợi ý:** Thiếu thông tin clustering key để giữ cursor có tie-breaker ổn định. Có thể trả token cursor riêng, nhưng tầng truy vấn vẫn phải giữ cả hai khóa trong logic paging.
+**Hint:** It lacks the clustering key fields needed for a cursor with a deterministic tie-breaker. You may return an opaque cursor token separately, yet the query layer must still retain both keys in its paging logic.
 
-**Bài tập C.** Dữ liệu V1 chưa có `total_minor`. RowMapper gọi `row.getLong("total_minor")` rồi trả DTO có `long totalMinor`. Cách làm có đủ an toàn cho nghiệp vụ không?
+**Exercise C.** V1 data does not have `total_minor`. `RowMapper` calls `row.getLong("total_minor")` and returns a DTO with `long totalMinor`. Is this safe enough for business logic?
 
-**Gợi ý:** Không. Kiểm tra `row.isNull("total_minor")` và dùng `Long`; xử lý bản ghi thiếu số tiền ở tầng nghiệp vụ, không ngầm suy ra 0.
+**Hint:** No. Check `row.isNull("total_minor")` and use `Long`; handle missing amounts explicitly in the business layer instead of silently turning them into `0`.
 
-**Bài tập D.** Đọc `orders_by_tenant_day` bằng CQL chỉ chọn `order_id, status_code`, rồi chuyển thành một `OrderById` và gọi `save` để sửa trạng thái. Nguy cơ là gì?
+**Exercise D.** You read `orders_by_tenant_day` with CQL selecting only `order_id, status_code`, convert it into an `OrderById`, and call `save` to update the status. What is the risk?
 
-**Gợi ý:** Entity có nhiều trường không được nạp có thể mang null; ghi toàn entity có thể làm thay đổi/xóa dữ liệu không định sửa. Dùng câu `UPDATE` mục tiêu trên bảng đúng, có đủ khóa và semantics ghi được kiểm chứng.
+**Hint:** Many unloaded fields on the entity will be `null`; saving the full entity can alter or clear fields you did not intend to touch. Use a targeted `UPDATE` on the appropriate table with full keys and verified write semantics.
 
-**Bài tập E.** Một dịch vụ trả DTO đúng cấu trúc nhưng truy vấn `WHERE status_code = 'PAID'` trên bảng phân vùng theo `(tenant_id, order_day)`. Projection có làm câu truy vấn hiệu quả hơn không?
+**Exercise E.** A service returns a cleanly structured DTO, but executes `WHERE status_code = 'PAID'` on a table partitioned by `(tenant_id, order_day)`. Does the projection make the query efficient?
 
-**Gợi ý:** Không. Trước tiên phải có access path phù hợp với truy vấn trạng thái: bảng read model mới hoặc index được đánh giá đầy đủ; DTO không thay đổi định tuyến partition.
+**Hint:** No. First you need a valid access path for querying by status: a dedicated read-model table or a thoroughly evaluated index; a DTO does not alter partition routing.
 
-## Kết luận
+## Conclusion
 
-**Ánh xạ kết quả truy vấn về kiểu khác entity** giúp Spring Data Cassandra trả dữ liệu sát nhu cầu của từng use case, giảm sự phụ thuộc của API vào cấu trúc lưu trữ và tạo cơ hội giảm payload. **Interface projection** thuận tiện khi truy cập bằng repository; **DTO/record kết hợp `CqlTemplate` và `RowMapper`** cho phép kiểm soát rõ cột CQL, kiểu và null. `CassandraTemplate` vẫn phù hợp khi cần ánh xạ entity rồi chuyển đổi có chủ đích.
+**Mapping query results to non-entity types** lets Spring Data Cassandra return data tailored to each use case, reduces API coupling to storage layouts, and creates opportunities to shrink payloads. **Interface projections** are convenient with repositories; **DTOs/records combined with `CqlTemplate` and `RowMapper`** give explicit control over CQL columns, types, and nulls. `CassandraTemplate` remains appropriate when you want entity mapping followed by intentional conversion.
 
-Hãy theo trình tự **thiết kế truy vấn và partition key → chọn cột cần đọc → ánh xạ sang projection/DTO → giữ thông tin cursor → kiểm tra quyền, null và consistency → đo bytes và độ trễ**. Projection là công cụ tổ chức dữ liệu đầu ra; hiệu năng và tính đúng đắn cuối cùng vẫn phụ thuộc schema, CQL, paging và vận hành Apache Cassandra.
+Follow the sequence: **design query and partition key -> select required columns -> map to projection/DTO -> preserve cursor metadata -> verify authorization, nulls, and consistency -> measure bytes and latency**. Projections organize output data; ultimate performance and correctness still rest on schema design, CQL, paging, and Apache Cassandra operations.

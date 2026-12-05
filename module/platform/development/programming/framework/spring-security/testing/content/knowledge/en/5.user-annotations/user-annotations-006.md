@@ -1,49 +1,49 @@
-# `@WithAnonymousUser` để thay thế mặc định của lớp
+# `@WithAnonymousUser` to Override Class-Level Defaults
 
-## 1. Tình huống cần kiểm thử
+## 1. Testing Scenario
 
-Một lớp kiểm thử Spring Security thường có nhiều phương thức cùng sử dụng một người dùng mặc định. Ví dụ, phần lớn các ca kiểm thử một trang hồ sơ được thực hiện với tài khoản nhân viên:
+A Spring Security test class often has many methods sharing a single default user. For instance, most tests for a profile page run with an employee account:
 
 ```java
-@WithMockUser(username = "nhan-vien", roles = "USER")
+@WithMockUser(username = "employee", roles = "USER")
 class ProfileControllerSecurityTest {
-    // Các phương thức test mặc định chạy với ROLE_USER.
+    // Test methods run with ROLE_USER by default.
 }
 ```
 
-Nhưng trong cùng lớp đó, ta còn cần kiểm tra khách chưa đăng nhập. Nếu chỉ bỏ `@WithMockUser` khỏi một phương thức, phương thức ấy vẫn có thể nhận cấu hình ở cấp lớp. Cách diễn đạt rõ ràng cho trường hợp này là **`@WithAnonymousUser`**: annotation thiết lập danh tính ẩn danh cho riêng phương thức và thay thế mặc định của lớp.
+Yet in that same class, we also need to test an unauthenticated guest. Simply omitting `@WithMockUser` on a method still causes it to inherit the class-level configuration. The explicit way to express this case is **`@WithAnonymousUser`**: the annotation sets up an anonymous identity for that specific method and overrides the class default.
 
-Bài học thuộc chương **Annotation người dùng** trong module **SPRING_SECURITY_TESTING**. Module hướng dẫn kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive; các công cụ thường dùng gồm `MockMvc`, `WebTestClient`, `SecurityContext` và JWT/OAuth2/OIDC giả lập.
+This lesson belongs to the **User Annotations** chapter in the **SPRING_SECURITY_TESTING** module. The module teaches how to verify authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive applications; commonly used tools include `MockMvc`, `WebTestClient`, `SecurityContext`, and mocked JWT/OAuth2/OIDC.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `@WithAnonymousUser` tạo loại `Authentication` nào.
-- Dùng annotation trên phương thức để ghi đè `@WithMockUser` đặt ở lớp.
-- Phân biệt danh tính ẩn danh với người dùng đã xác thực nhưng thiếu quyền.
-- Kiểm thử các endpoint `permitAll`, `authenticated`, `hasRole` và method security.
-- Đọc đúng kết quả `200`, `401`, `403` theo entry point và chính sách của ứng dụng.
-- Áp dụng ý tưởng tương tự trong test WebFlux với `WebTestClient`.
+- Explain which `Authentication` type `@WithAnonymousUser` creates.
+- Use the method-level annotation to override a class-level `@WithMockUser`.
+- Distinguish an anonymous identity from an authenticated user lacking permissions.
+- Test `permitAll`, `authenticated`, `hasRole`, and method-security endpoints.
+- Interpret `200`, `401`, and `403` responses accurately according to the application's entry point and policies.
+- Apply the same idea in WebFlux tests with `WebTestClient`.
 
-## 2. `@WithAnonymousUser` tạo danh tính ẩn danh như thế nào?
+## 2. How Does `@WithAnonymousUser` Create an Anonymous Identity?
 
-`@WithAnonymousUser` thuộc package:
+`@WithAnonymousUser` belongs to the package:
 
 ```java
 import org.springframework.security.test.context.support.WithAnonymousUser;
 ```
 
-Khi Spring Test xử lý annotation, `WithAnonymousUserSecurityContextFactory` tạo một `SecurityContext` có `AnonymousAuthenticationToken`. Trong cấu hình mặc định của annotation, thông tin thường thấy là:
+When Spring Test processes the annotation, `WithAnonymousUserSecurityContextFactory` builds a `SecurityContext` containing an `AnonymousAuthenticationToken`. In the annotation's default configuration, the typical details are:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
-| Kiểu `Authentication` | `AnonymousAuthenticationToken` |
+| `Authentication` type | `AnonymousAuthenticationToken` |
 | Principal | `"anonymousUser"` |
-| Tên từ `Authentication.getName()` | `"anonymousUser"` |
+| Name from `Authentication.getName()` | `"anonymousUser"` |
 | Authority | `ROLE_ANONYMOUS` |
-| Trạng thái kỹ thuật `Authentication.isAuthenticated()` | `true` |
-| Ý nghĩa bảo mật | Danh tính ẩn danh, chưa phải người dùng đã đăng nhập |
+| Technical `Authentication.isAuthenticated()` flag | `true` |
+| Security meaning | Anonymous identity, not a logged-in user |
 
-Sơ đồ ngữ cảnh:
+Context diagram:
 
 ```mermaid
 flowchart TD
@@ -55,104 +55,104 @@ flowchart TD
     D --> G["AuthenticationTrustResolver: anonymous"]
 ```
 
-Điểm dễ nhầm: `AnonymousAuthenticationToken.isAuthenticated()` có thể trả về `true`, vì token đã được đánh dấu hợp lệ trong nội bộ Spring Security. Điều đó **không đồng nghĩa người dùng đã đăng nhập**. Các API và biểu thức bảo mật của Spring Security sử dụng `AuthenticationTrustResolver` để nhận diện anonymous authentication.
+A common pitfall: `AnonymousAuthenticationToken.isAuthenticated()` can return `true`, because the token is marked valid internally within Spring Security. That **does not mean the user is logged in**. Spring Security's APIs and security expressions use `AuthenticationTrustResolver` to recognize anonymous authentication.
 
-Vì vậy, không nên viết logic nghiệp vụ như sau:
+Therefore, do not write business logic such as:
 
 ```java
 if (authentication.isAuthenticated()) {
-    // Kết luận người dùng đã đăng nhập.
+    // Concludes that the user is logged in.
 }
 ```
 
-Đoạn trên có thể phân loại nhầm người dùng ẩn danh. Hãy dùng cơ chế kiểm tra danh tính phù hợp của Spring Security, chẳng hạn `isAnonymous()`, `isAuthenticated()` trong biểu thức bảo mật, hoặc `AuthenticationTrustResolver` khi cần kiểm tra trực tiếp.
+The snippet above can misclassify an anonymous user. Use Spring Security's proper identity checks, such as `isAnonymous()`, `isAuthenticated()` in security expressions, or `AuthenticationTrustResolver` when checking directly.
 
-## 3. Ghi đè `@WithMockUser` mặc định ở cấp lớp
+## 3. Overriding Class-Level `@WithMockUser` Defaults
 
-Đây là cách dùng trọng tâm của bài:
+This is the core usage pattern for this lesson:
 
 ```java
-@WithMockUser(username = "nhan-vien", roles = "USER")
+@WithMockUser(username = "employee", roles = "USER")
 class ProfileControllerSecurityTest {
 
     @Test
     void employeeUsesClassDefault() {
-        // Authentication của nhan-vien, authority ROLE_USER.
+        // Authentication for employee, authority ROLE_USER.
     }
 
     @Test
     @WithAnonymousUser
     void guestOverridesClassDefault() {
-        // AnonymousAuthenticationToken, không dùng ROLE_USER.
+        // AnonymousAuthenticationToken, does not use ROLE_USER.
     }
 }
 ```
 
-Quy tắc áp dụng:
+Application rules:
 
-1. Nếu lớp có `@WithMockUser` và phương thức không có annotation bảo mật riêng, phương thức sử dụng danh tính của lớp.
-2. Nếu phương thức có `@WithAnonymousUser`, danh tính ẩn danh ở phương thức **ghi đè** danh tính mặc định của lớp.
-3. Nếu phương thức có `@WithMockUser` khác, danh tính đó cũng ghi đè mặc định của lớp.
-4. Các cấu hình không cộng dồn. Phương thức ẩn danh không mang thêm `ROLE_USER` của lớp.
+1. If the class has `@WithMockUser` and a method has no security annotation of its own, the method uses the class-level identity.
+2. If a method has `@WithAnonymousUser`, the method-level anonymous identity **overrides** the class-level default.
+3. If a method has another `@WithMockUser`, that identity also overrides the class default.
+4. Configurations do not accumulate. The anonymous method does not retain `ROLE_USER` from the class.
 
-| Annotation trên lớp | Annotation trên phương thức | Danh tính có hiệu lực |
+| Class Annotation | Method Annotation | Effective Identity |
 | --- | --- | --- |
-| `@WithMockUser(roles = "USER")` | Không có | Người dùng `USER` |
-| `@WithMockUser(roles = "USER")` | `@WithAnonymousUser` | Người dùng ẩn danh |
-| `@WithMockUser(roles = "USER")` | `@WithMockUser(roles = "ADMIN")` | Người dùng `ADMIN` |
-| Không có | `@WithAnonymousUser` | Người dùng ẩn danh |
-| `@WithAnonymousUser` | `@WithMockUser(roles = "USER")` | Người dùng `USER` |
+| `@WithMockUser(roles = "USER")` | None | `USER` user |
+| `@WithMockUser(roles = "USER")` | `@WithAnonymousUser` | Anonymous user |
+| `@WithMockUser(roles = "USER")` | `@WithMockUser(roles = "ADMIN")` | `ADMIN` user |
+| None | `@WithAnonymousUser` | Anonymous user |
+| `@WithAnonymousUser` | `@WithMockUser(roles = "USER")` | `USER` user |
 
-Đừng xóa annotation ở phương thức rồi kỳ vọng nó hủy annotation của lớp. **Không có annotation riêng nghĩa là dùng mặc định của lớp**, chứ không phải tự động trở thành khách.
+Do not remove the annotation from a method expecting it to cancel out the class annotation. **Having no method-level annotation means using the class default**, not automatically becoming a guest.
 
-## 4. Khác nhau giữa ẩn danh và context trống
+## 4. Difference Between Anonymous and an Empty Context
 
-`@WithAnonymousUser` không có nghĩa là xóa `SecurityContext` hoặc đặt `Authentication` thành `null`. Nó tạo một `AnonymousAuthenticationToken` có chủ đích. Đây là cách mô phỏng danh tính ẩn danh rõ ràng và ổn định khi lớp đang có một mặc định đã xác thực.
+`@WithAnonymousUser` does not mean clearing `SecurityContext` or setting `Authentication` to `null`. It deliberately creates an `AnonymousAuthenticationToken`. This is an explicit, reliable way to simulate an anonymous identity when the class has an authenticated default.
 
-| Trường hợp | Trạng thái trong test | Ý nghĩa |
+| Case | State in Test | Meaning |
 | --- | --- | --- |
-| `@WithMockUser` | Authentication đã xác thực với principal `User` | Người dùng giả lập đã đăng nhập |
-| `@WithAnonymousUser` | Authentication kiểu `AnonymousAuthenticationToken` | Request/ngữ cảnh được nhận diện là ẩn danh |
-| Không có annotation | Không được annotation thiết lập danh tính cho test | Hạ tầng ứng dụng/test có thể quyết định context khi xử lý request |
-| `@WithMockUser` ở lớp, bỏ annotation ở phương thức | Vẫn kế thừa danh tính ở lớp | Không phải ca ẩn danh |
+| `@WithMockUser` | Authenticated `Authentication` with `User` principal | Mock logged-in user |
+| `@WithAnonymousUser` | `AnonymousAuthenticationToken` authentication | Request/context recognized as anonymous |
+| No annotation | No annotation sets up a test identity | Application/test infrastructure determines context during request handling |
+| `@WithMockUser` on class, no annotation on method | Still inherits the class-level identity | Not an anonymous case |
 
-Trong ứng dụng web, `AnonymousAuthenticationFilter` thường tạo anonymous token khi request chưa có authentication. Vì vậy, khi kiểm thử HTTP, khách chưa đăng nhập có thể được biểu diễn bằng anonymous authentication trong filter chain dù trước khi request chạy không có người dùng nào đăng nhập.
+In web applications, `AnonymousAuthenticationFilter` typically creates an anonymous token when a request has no authentication yet. Hence, during HTTP testing, an unauthenticated guest may be represented by anonymous authentication inside the filter chain even if no user logged in before the request ran.
 
-Nếu mục tiêu của bài test là xác minh hành vi của một `SecurityContext` thực sự trống hoặc một cơ chế filter tùy biến, cần thiết kế test riêng cho cơ chế đó. `@WithAnonymousUser` mô phỏng **anonymous authentication**, không mô phỏng việc tắt hoặc loại bỏ hoàn toàn cơ chế anonymous.
+If the test's goal is to verify the behavior of a truly empty `SecurityContext` or a custom filter mechanism, design a dedicated test for that mechanism. `@WithAnonymousUser` simulates **anonymous authentication**, not disabling or removing the anonymous mechanism altogether.
 
-## 5. Phân biệt anonymous với người đã đăng nhập nhưng thiếu quyền
+## 5. Distinguishing Anonymous from Logged-In Users Lacking Permissions
 
-Hai tình huống đều có thể không truy cập được tài nguyên, nhưng bản chất khác nhau:
+Both scenarios may fail to access a resource, yet their nature differs:
 
-- **Anonymous:** chưa có danh tính đăng nhập được chấp nhận; Spring Security thường chuyển sang authentication entry point.
-- **Authenticated nhưng thiếu quyền:** đã có người dùng xác thực, nhưng authority không đáp ứng chính sách; Spring Security thường từ chối bằng access denied handler.
+- **Anonymous:** no accepted login identity yet; Spring Security typically delegates to the authentication entry point.
+- **Authenticated but lacking permission:** an authenticated user exists, yet authorities fail the policy; Spring Security typically rejects via the access denied handler.
 
-Với cấu hình HTTP Basic, kết quả phổ biến:
+With HTTP Basic configuration, typical outcomes are:
 
-| Danh tính | Điều kiện truy cập | Kết quả thường gặp |
+| Identity | Access Condition | Typical Result |
 | --- | --- | --- |
-| Ẩn danh | `.authenticated()` | `401 Unauthorized` |
-| Người dùng `ROLE_USER` | `.hasRole("ADMIN")` | `403 Forbidden` |
-| Người dùng `ROLE_ADMIN` | `.hasRole("ADMIN")` | Được phép |
-| Ẩn danh | `.permitAll()` | Được phép |
+| Anonymous | `.authenticated()` | `401 Unauthorized` |
+| `ROLE_USER` user | `.hasRole("ADMIN")` | `403 Forbidden` |
+| `ROLE_ADMIN` user | `.hasRole("ADMIN")` | Allowed |
+| Anonymous | `.permitAll()` | Allowed |
 
-Không nên mặc định mọi ứng dụng đều trả `401` cho anonymous. Form login có thể chuyển hướng tới trang đăng nhập; API có thể cấu hình `AuthenticationEntryPoint` khác. Hãy căn cứ vào cơ chế xác thực thực tế trong test.
+Do not assume every application returns `401` for anonymous requests. Form login may redirect to a login page; APIs may configure a custom `AuthenticationEntryPoint`. Base expectations on the actual authentication mechanism in the test.
 
-Một lưu ý khác: `permitAll()` không yêu cầu người dùng phải đăng nhập. Controller vẫn có thể nhận thông tin authentication ẩn danh nếu cần; nhưng không nên diễn giải `anonymousUser` thành một tài khoản thật.
+Another note: `permitAll()` does not require the user to log in. A controller can still receive anonymous authentication details if needed; however, do not interpret `anonymousUser` as a real account.
 
-## 6. Ví dụ Servlet hoàn chỉnh với `MockMvc`
+## 6. Complete Servlet Example with `MockMvc`
 
-Giả sử ứng dụng có ba endpoint:
+Suppose an application exposes three endpoints:
 
-- `GET /public`: ai cũng xem được.
-- `GET /profile`: yêu cầu người dùng đã đăng nhập.
-- `GET /admin`: chỉ `ADMIN` được truy cập.
+- `GET /public`: anyone can view.
+- `GET /profile`: requires a logged-in user.
+- `GET /admin`: only `ADMIN` can access.
 
-Lớp test dùng `@WithMockUser` cho nhân viên làm mặc định; các phương thức kiểm tra khách ẩn danh dùng `@WithAnonymousUser` để ghi đè.
+The test class uses `@WithMockUser` for an employee as its default; methods testing anonymous guests use `@WithAnonymousUser` to override it.
 
-### 6.1. Phụ thuộc
+### 6.1. Dependencies
 
-Với dự án Spring Boot dùng Spring MVC và Spring Security:
+For a Spring Boot project using Spring MVC and Spring Security:
 
 ```kotlin
 dependencies {
@@ -163,7 +163,7 @@ dependencies {
 }
 ```
 
-Ví dụ Java sau hướng tới Spring Boot 3 / Spring Security 6 và JUnit 5. Các lớp minh họa được giả định cùng package.
+The Java examples below target Spring Boot 3 / Spring Security 6 and JUnit 5. Illustrative classes are assumed to be in the same package.
 
 ### 6.2. Controller
 
@@ -193,7 +193,7 @@ class AccessController {
 }
 ```
 
-### 6.3. Security filter chain
+### 6.3. Security Filter Chain
 
 ```java
 // AccessSecurityConfig.java
@@ -220,9 +220,9 @@ class AccessSecurityConfig {
 }
 ```
 
-HTTP Basic được bật để khách ẩn danh nhận `401` khi yêu cầu tài nguyên cần đăng nhập. Người dùng đã xác thực nhưng thiếu role nhận `403`.
+HTTP Basic is enabled so anonymous guests receive `401` when requesting resources requiring login. Authenticated users lacking the role receive `403`.
 
-### 6.4. Kiểm thử
+### 6.4. Tests
 
 ```java
 // AccessControllerSecurityTest.java
@@ -245,7 +245,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(AccessController.class)
 @Import(AccessSecurityConfig.class)
-@WithMockUser(username = "nhan-vien", roles = "USER")
+@WithMockUser(username = "employee", roles = "USER")
 class AccessControllerSecurityTest {
 
     @Autowired
@@ -255,7 +255,7 @@ class AccessControllerSecurityTest {
     void classDefaultCanAccessProfile() throws Exception {
         mockMvc.perform(get("/profile"))
                 .andExpect(status().isOk())
-                .andExpect(content().string("hello-nhan-vien"));
+                .andExpect(content().string("hello-employee"));
     }
 
     @Test
@@ -297,7 +297,7 @@ class AccessControllerSecurityTest {
     }
 
     @Test
-    @WithMockUser(username = "quan-tri", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "ADMIN")
     void methodMockUserAlsoOverridesClassDefault() throws Exception {
         mockMvc.perform(get("/admin"))
                 .andExpect(status().isOk())
@@ -306,24 +306,24 @@ class AccessControllerSecurityTest {
 }
 ```
 
-Trong ví dụ, hai phương thức đầu tiên sử dụng cùng một lớp test nhưng có danh tính khác nhau. `classDefaultCanAccessProfile` dùng `nhan-vien` từ annotation cấp lớp; `anonymousOverridesClassDefaultOnProfile` dùng anonymous token từ annotation cấp phương thức. Test `classDefaultUserCannotAccessAdminEndpoint` trả `403` vì nhân viên đã xác thực nhưng thiếu `ROLE_ADMIN`, trong khi ca anonymous trả `401` do HTTP Basic entry point.
+In this example, the first two methods share the same test class yet have different identities. `classDefaultCanAccessProfile` uses `employee` from the class-level annotation; `anonymousOverridesClassDefaultOnProfile` uses the anonymous token from the method-level annotation. The `classDefaultUserCannotAccessAdminEndpoint` test returns `403` because the employee is authenticated yet lacks `ROLE_ADMIN`, whereas the anonymous case returns `401` via the HTTP Basic entry point.
 
-### 6.5. Kết quả mong đợi
+### 6.5. Expected Results
 
-| Phương thức | Danh tính có hiệu lực | Request | Kết quả |
+| Method | Effective Identity | Request | Result |
 | --- | --- | --- | --- |
-| `classDefaultCanAccessProfile` | `nhan-vien / ROLE_USER` | `GET /profile` | `200 OK` |
+| `classDefaultCanAccessProfile` | `employee / ROLE_USER` | `GET /profile` | `200 OK` |
 | `anonymousOverridesClassDefaultOnProfile` | `anonymousUser / ROLE_ANONYMOUS` | `GET /profile` | `401 Unauthorized` |
-| `anonymousCanAccessPublicEndpoint` | Ẩn danh | `GET /public` | `200 OK` |
-| `anonymousCannotAccessAdminEndpoint` | Ẩn danh | `GET /admin` | `401 Unauthorized` |
-| `classDefaultUserCannotAccessAdminEndpoint` | `nhan-vien / ROLE_USER` | `GET /admin` | `403 Forbidden` |
-| `methodMockUserAlsoOverridesClassDefault` | `quan-tri / ROLE_ADMIN` | `GET /admin` | `200 OK` |
+| `anonymousCanAccessPublicEndpoint` | Anonymous | `GET /public` | `200 OK` |
+| `anonymousCannotAccessAdminEndpoint` | Anonymous | `GET /admin` | `401 Unauthorized` |
+| `classDefaultUserCannotAccessAdminEndpoint` | `employee / ROLE_USER` | `GET /admin` | `403 Forbidden` |
+| `methodMockUserAlsoOverridesClassDefault` | `admin / ROLE_ADMIN` | `GET /admin` | `200 OK` |
 
-Các status trên dựa trên cấu hình HTTP Basic trong ví dụ. Nếu đổi sang form login, entry point có thể trả `302` tới trang đăng nhập. Khi ấy hãy cập nhật assertion theo chính sách phản hồi của ứng dụng.
+These statuses are based on the HTTP Basic configuration in the example. If switched to form login, the entry point may return `302` to the login page. In that case, update assertions to match the application's response policy.
 
-## 7. Kiểm tra anonymous trong method security
+## 7. Testing Anonymous Access in Method Security
 
-Ngoài bảo vệ theo URL, ứng dụng có thể kiểm tra danh tính trong method security:
+Beyond URL-based protection, an application can check identity in method security:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -344,15 +344,15 @@ public String adminContent() {
 }
 ```
 
-Để các biểu thức này có hiệu lực, ứng dụng cần bật `@EnableMethodSecurity` và lời gọi phải đi qua proxy Spring. `isAnonymous()` và `isAuthenticated()` dùng cách phân loại của Spring Security, không chỉ đọc cờ `Authentication.isAuthenticated()`. Vì anonymous token có thể trả `true` cho cờ kỹ thuật đó, biểu thức `isAuthenticated()` vẫn phân biệt đúng anonymous với người dùng đã đăng nhập.
+For these expressions to take effect, the application must enable `@EnableMethodSecurity` and calls must go through the Spring proxy. `isAnonymous()` and `isAuthenticated()` use Spring Security's classification rather than merely reading the `Authentication.isAuthenticated()` flag. Even though an anonymous token can return `true` for that technical flag, `isAuthenticated()` still properly distinguishes anonymous users from logged-in users.
 
-Có thể kiểm thử hai nhánh bằng cách đặt `@WithAnonymousUser` và `@WithMockUser` trên các phương thức khác nhau. Một test method-security tốt cần gọi bean qua Spring context, không tự khởi tạo đối tượng bằng `new` rồi kết luận interceptor đã chạy.
+You can test both branches by placing `@WithAnonymousUser` and `@WithMockUser` on separate methods. A sound method-security test must invoke the bean via the Spring context, not instantiate it directly with `new` and assume the interceptor ran.
 
-## 8. Dùng `@WithAnonymousUser` trong ứng dụng Reactive
+## 8. Using `@WithAnonymousUser` in Reactive Applications
 
-Với Spring WebFlux, ý nghĩa của anonymous authentication vẫn tương tự: danh tính ẩn danh được thiết lập cho test và Spring Security Reactive đánh giá request dựa trên Reactor Context. `@WithAnonymousUser` có thể dùng trong test reactive khi đã tích hợp hạ tầng Spring Security Test tương ứng.
+With Spring WebFlux, the semantics of anonymous authentication remain similar: an anonymous identity is set up for the test and Spring Security Reactive evaluates the request based on the Reactor Context. `@WithAnonymousUser` can be used in reactive tests once the corresponding Spring Security Test infrastructure is integrated.
 
-Ví dụ khung với `WebTestClient`:
+Skeleton example with `WebTestClient`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -365,7 +365,7 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 
 @WebFluxTest(ReactiveProfileController.class)
 @Import(ReactiveProfileSecurityConfig.class)
-@WithMockUser(username = "nhan-vien", roles = "USER")
+@WithMockUser(username = "employee", roles = "USER")
 class ReactiveProfileSecurityTest {
 
     @Autowired
@@ -388,30 +388,30 @@ class ReactiveProfileSecurityTest {
 }
 ```
 
-Đây là khung minh họa: dự án cần cung cấp `ReactiveProfileController` và `ReactiveProfileSecurityConfig` với `SecurityWebFilterChain` có chính sách tương ứng. Client phải được cấu hình với Spring Security; nếu tự tạo `WebTestClient`, hãy tích hợp các configurer bảo mật thích hợp. Kết quả `401` giả định entry point của ứng dụng được cấu hình theo API/HTTP Basic; form login hoặc entry point khác có thể trả phản hồi khác.
+This is an illustrative skeleton: the project must provide `ReactiveProfileController` and `ReactiveProfileSecurityConfig` with a matching `SecurityWebFilterChain`. The client must be configured with Spring Security; if creating `WebTestClient` manually, integrate the appropriate security configurers. The `401` result assumes the application's entry point is configured for API/HTTP Basic; form login or another entry point may produce a different response.
 
-Trong test reactive, tránh đọc `SecurityContextHolder` như thể context luôn nằm trên thread hiện tại. Hãy kiểm tra kết quả qua `WebTestClient` hoặc truy cập context bằng cơ chế Reactor Context của Spring Security.
+In reactive tests, avoid reading `SecurityContextHolder` as if the context always resided on the current thread. Verify outcomes through `WebTestClient` or access the context using Spring Security's Reactor Context mechanisms.
 
-## 9. Khi nào nên dùng annotation khác?
+## 9. When Should You Use Another Annotation?
 
-Không phải mọi tình huống "không có tài khoản đăng nhập" đều cần `@WithAnonymousUser`. Hãy chọn công cụ dựa trên đối tượng muốn kiểm chứng:
+Not every "no logged-in account" scenario needs `@WithAnonymousUser`. Choose the tool based on what you intend to verify:
 
-| Mục tiêu | Công cụ phù hợp | Ý nghĩa |
+| Goal | Appropriate Tool | Meaning |
 | --- | --- | --- |
-| Phần lớn test cần một người dùng mặc định | `@WithMockUser` ở lớp | Cấp danh tính chung |
-| Một vài test cần chuyển sang khách trong lớp có mặc định đã đăng nhập | `@WithAnonymousUser` ở phương thức | Ghi đè bằng anonymous token |
-| Test cần một người dùng khác | `@WithMockUser` ở phương thức | Ghi đè danh tính của lớp |
-| Cần tải `UserDetails` từ dịch vụ của ứng dụng | `@WithUserDetails` | Sử dụng principal do `UserDetailsService` cung cấp |
-| Cần principal hoặc `Authentication` tùy biến | `@WithSecurityContext` | Tạo context qua factory tùy chỉnh |
-| Cần JWT giả lập | `jwt()` / `mockJwt()` | Dùng principal/token JWT trong test |
-| Cần OAuth2 Login hoặc OIDC Login giả lập | `oauth2Login()` / `oidcLogin()` | Dùng principal tương ứng với luồng đăng nhập |
-| Cần kiểm chứng thật sự không gửi thông tin xác thực qua HTTP | Gửi request không có credential qua test tích hợp | Kiểm chứng entry point, filter và cấu hình HTTP thực tế |
+| Most tests need a default user | `@WithMockUser` on class | Supplies shared identity |
+| A few tests need a guest in a class with an authenticated default | `@WithAnonymousUser` on method | Overrides with an anonymous token |
+| A test needs a different user | `@WithMockUser` on method | Overrides the class-level identity |
+| Need to load `UserDetails` from an application service | `@WithUserDetails` | Uses principal supplied by `UserDetailsService` |
+| Need a custom principal or `Authentication` | `@WithSecurityContext` | Creates context via a custom factory |
+| Need a mock JWT | `jwt()` / `mockJwt()` | Uses JWT principal/token in tests |
+| Need mock OAuth2 Login or OIDC Login | `oauth2Login()` / `oidcLogin()` | Uses principal matching the login flow |
+| Need to verify truly sending no credentials over HTTP | Send request without credentials in integration test | Verifies real entry point, filters, and HTTP configuration |
 
-`@WithAnonymousUser` là một cách thiết lập **ngữ cảnh anonymous cho phương thức test**. Nếu mục tiêu là chứng minh không có header Basic, cookie phiên hoặc bearer token nào được gửi trong request, cần kiểm soát chính request HTTP và không chỉ dựa vào annotation. Annotation giúp kiểm tra phân quyền sau khi Spring Security đã nhận diện danh tính ẩn danh.
+`@WithAnonymousUser` is a way to establish an **anonymous context for a test method**. If your goal is to prove no Basic header, session cookie, or bearer token is sent in the request, control the HTTP request itself rather than relying solely on the annotation. The annotation helps test authorization after Spring Security has recognized an anonymous identity.
 
-## 10. Thời điểm thiết lập SecurityContext
+## 10. Timing of `SecurityContext` Setup
 
-Giống các annotation thuộc nhóm `@WithSecurityContext`, `@WithAnonymousUser` hỗ trợ thuộc tính `setupBefore`. Mặc định, context được thiết lập trước khi phương thức test chạy trong vòng đời Spring Test. Khi fixture trong `@BeforeEach` cần thực hiện trước lúc anonymous context xuất hiện, có thể chọn `TestExecutionEvent.TEST_EXECUTION`:
+Like other annotations in the `@WithSecurityContext` family, `@WithAnonymousUser` supports the `setupBefore` attribute. By default, the context is populated before the test method runs in the Spring Test lifecycle. When fixture setup in `@BeforeEach` must run before the anonymous context appears, select `TestExecutionEvent.TEST_EXECUTION`:
 
 ```java
 import org.springframework.security.test.context.support.TestExecutionEvent;
@@ -419,57 +419,57 @@ import org.springframework.security.test.context.support.TestExecutionEvent;
 @Test
 @WithAnonymousUser(setupBefore = TestExecutionEvent.TEST_EXECUTION)
 void anonymousContextIsSetJustBeforeTestMethod() {
-    // SecurityContext ẩn danh được thiết lập sau giai đoạn @BeforeEach.
+    // Anonymous SecurityContext is set up after the @BeforeEach phase.
 }
 ```
 
-Chỉ đổi thời điểm khi có lý do cụ thể. Với phần lớn test, mặc định là đủ và giúp các phương thức chuẩn bị fixture nhìn thấy cùng danh tính mà thân test sẽ sử dụng.
+Only change the timing when you have a specific reason. For most tests, the default suffices and ensures fixture setup methods see the same identity that the test body will use.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| Phương thức không annotation vẫn có `ROLE_USER` | Kế thừa `@WithMockUser` trên lớp | Thêm `@WithAnonymousUser` để ghi đè |
-| Anonymous test vẫn được truy cập endpoint private | Endpoint dùng `permitAll`, matcher chưa áp dụng hoặc filter bị bỏ | Kiểm tra `SecurityFilterChain` và request matcher |
-| Anonymous test nhận `302` thay vì `401` | Form login hoặc entry point chuyển hướng | Điều chỉnh kỳ vọng theo cấu hình |
-| Người dùng `ROLE_USER` nhận `403`, khách nhận `401` | Một người đã xác thực nhưng thiếu quyền; người kia anonymous | Đây là hai hành vi bảo mật khác nhau |
-| `Authentication.isAuthenticated()` là `true` trong anonymous test | Anonymous token được đánh dấu authenticated về mặt kỹ thuật | Dùng `AuthenticationTrustResolver` hoặc biểu thức `isAnonymous()` |
-| Controller trả `anonymousUser` dù mong đợi null | Anonymous filter/context cung cấp anonymous token | Xử lý anonymous rõ ràng, không giả định principal null |
-| Test WebFlux không thấy danh tính annotation | Thiếu tích hợp reactive security test hoặc client config | Kiểm tra Reactor context và cấu hình `WebTestClient` |
-| Test lớp có `@WithMockUser` không trở thành anonymous | Bỏ annotation ở phương thức chỉ kế thừa cấu hình lớp | Gắn `@WithAnonymousUser` tại phương thức |
-| Test admin nhận `401` thay vì `403` | Test đang chạy dưới danh tính anonymous hoặc entry point được gọi | Xác minh Authentication thực tế trước khi đánh giá role |
+| Unannotated method still has `ROLE_USER` | Inherits `@WithMockUser` on the class | Add `@WithAnonymousUser` to override |
+| Anonymous test still accesses private endpoint | Endpoint uses `permitAll`, matcher missed, or filters disabled | Check `SecurityFilterChain` and request matchers |
+| Anonymous test receives `302` instead of `401` | Form login or redirecting entry point | Adjust expectations to match configuration |
+| `ROLE_USER` user gets `403`, guest gets `401` | One is authenticated lacking permission; the other is anonymous | These are two distinct security behaviors |
+| `Authentication.isAuthenticated()` is `true` in anonymous test | Anonymous token is technically marked authenticated | Use `AuthenticationTrustResolver` or `isAnonymous()` expressions |
+| Controller returns `anonymousUser` even when null was expected | Anonymous filter/context supplies anonymous token | Handle anonymous explicitly instead of assuming a null principal |
+| WebFlux test does not see annotation identity | Missing reactive security test integration or client config | Check Reactor context and `WebTestClient` setup |
+| Test in class with `@WithMockUser` does not become anonymous | Omitting method annotation just inherits class config | Put `@WithAnonymousUser` on the method |
+| Admin test receives `401` instead of `403` | Test runs as anonymous or entry point was triggered | Verify actual `Authentication` before evaluating roles |
 
-Khi test có kết quả bất ngờ, hãy kiểm tra ba yếu tố: **annotation nào đang có hiệu lực**, **loại Authentication trong SecurityContext**, và **entry point/access denied handler của ứng dụng**. Cách này giúp xác định lỗi nằm ở fixture, matcher hay cách ứng dụng phản hồi.
+When a test produces an unexpected result, inspect three factors: **which annotation is in effect**, **the `Authentication` type in `SecurityContext`**, and **the application's entry point / access denied handler**. This pinpoints whether the error lies in the fixture, matchers, or how the application responds.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Cho một lớp test có mặc định:
+Given a test class with a default:
 
 ```java
-@WithMockUser(username = "nhan-vien", roles = "USER")
+@WithMockUser(username = "employee", roles = "USER")
 class OrderControllerSecurityTest {
     // ...
 }
 ```
 
-API có các chính sách:
+The API has these policies:
 
 - `GET /orders/public`: `permitAll()`.
 - `GET /orders/mine`: `authenticated()`.
 - `GET /orders/admin`: `hasRole("ADMIN")`.
 
-Hãy viết các test:
+Write tests for the following:
 
-1. Không đặt annotation ở phương thức và gọi `/orders/mine`; xác nhận người dùng mặc định truy cập được.
-2. Đặt `@WithAnonymousUser` và gọi `/orders/mine`; xác nhận khách bị từ chối theo entry point đã cấu hình.
-3. Đặt `@WithAnonymousUser` và gọi `/orders/public`; xác nhận khách vẫn xem được.
-4. Đặt `@WithAnonymousUser` và gọi `/orders/admin`; xác nhận khách không được phép.
-5. Không đặt annotation riêng và gọi `/orders/admin`; giải thích vì sao `ROLE_USER` đã xác thực thường nhận `403`, khác với khách ở câu 4.
-6. Đặt `@WithMockUser(roles = "ADMIN")` ở phương thức; xác nhận annotation phương thức ghi đè mặc định lớp.
-7. Trong ca anonymous, kiểm tra `Authentication` là `AnonymousAuthenticationToken`, tên là `anonymousUser` và có authority `ROLE_ANONYMOUS`.
+1. Without a method-level annotation, call `/orders/mine`; confirm the default user can access it.
+2. Add `@WithAnonymousUser` and call `/orders/mine`; confirm the guest is rejected according to the configured entry point.
+3. Add `@WithAnonymousUser` and call `/orders/public`; confirm the guest can still view it.
+4. Add `@WithAnonymousUser` and call `/orders/admin`; confirm the guest is not permitted.
+5. Without a method-level annotation, call `/orders/admin`; explain why an authenticated `ROLE_USER` typically receives `403`, unlike the guest in task 4.
+6. Add `@WithMockUser(roles = "ADMIN")` on a method; confirm the method annotation overrides the class default.
+7. In an anonymous test case, assert that `Authentication` is an `AnonymousAuthenticationToken`, its name is `anonymousUser`, and it has authority `ROLE_ANONYMOUS`.
 
-**Câu hỏi tự kiểm tra:** Nếu `Authentication.isAuthenticated()` trả về `true` trong ca `@WithAnonymousUser`, có thể kết luận người dùng đã đăng nhập không? **Không.** Cần nhận diện loại authentication bằng cơ chế trust resolver hoặc các biểu thức bảo mật của Spring Security.
+**Self-check question:** If `Authentication.isAuthenticated()` returns `true` in a `@WithAnonymousUser` test case, can you conclude that the user is logged in? **No.** You must distinguish the authentication type using the trust resolver mechanism or Spring Security's security expressions.
 
-## 13. Ghi nhớ
+## 13. Takeaway
 
-`@WithAnonymousUser` tạo `AnonymousAuthenticationToken` cho test và thường có principal `anonymousUser` cùng authority `ROLE_ANONYMOUS`. Khi lớp có `@WithMockUser`, đặt `@WithAnonymousUser` ở phương thức để **ghi đè** mặc định đã xác thực; bỏ annotation ở phương thức không làm mất cấu hình của lớp. Anonymous khác với người đã đăng nhập nhưng thiếu quyền: với HTTP Basic, trường hợp đầu thường nhận `401`, trường hợp sau thường nhận `403`. Hãy xác minh status theo entry point thực tế và dùng `MockMvc` hoặc `WebTestClient` để kiểm chứng request đi qua security chain.
+`@WithAnonymousUser` creates an `AnonymousAuthenticationToken` for a test, typically with principal `anonymousUser` and authority `ROLE_ANONYMOUS`. When a class has `@WithMockUser`, place `@WithAnonymousUser` on a method to **override** the authenticated default; removing the annotation from a method does not cancel the class configuration. Anonymous differs from a logged-in user lacking permissions: with HTTP Basic, the former typically receives `401`, while the latter typically receives `403`. Verify statuses against the actual entry point and use `MockMvc` or `WebTestClient` to ensure requests traverse the security chain.

@@ -1,65 +1,65 @@
-# Các endpoint được miễn CSRF và giới hạn của ngoại lệ
+# CSRF-Exempt Endpoints and the Limits of Exemptions
 
-Một số endpoint cần nhận request từ hệ thống bên ngoài hoặc từ client không dùng cookie phiên trình duyệt. Trong những trường hợp đó, ứng dụng có thể **miễn kiểm tra CSRF cho một phạm vi request được xác định rõ**. Với Spring Security Servlet, cấu hình thường gặp là **csrf.ignoringRequestMatchers(...)**. Tuy nhiên, miễn CSRF chỉ bỏ qua một lớp kiểm tra trong filter chain; endpoint vẫn cần cơ chế xác thực, xác minh nguồn gửi và bảo vệ nghiệp vụ phù hợp.
+Some endpoints must receive requests from external systems or from clients that do not use browser session cookies. In those cases, an application can **exempt a clearly defined scope of requests from CSRF checks**. With Spring Security Servlet, the common configuration is **csrf.ignoringRequestMatchers(...)**. However, exempting CSRF only skips one check in the filter chain; the endpoint still needs appropriate authentication, origin verification, and business protections.
 
-Bài học thuộc module **Spring Security Testing** hướng dẫn cách chọn endpoint được miễn, giới hạn ngoại lệ theo path/method, phân biệt **ignoringRequestMatchers**, **permitAll()** và **csrf.disable()**, đồng thời kiểm chứng bằng MockMvc. Phần cuối đối chiếu cách tư duy tương tự trong ứng dụng Reactive và các giới hạn cần giữ khi thiết kế webhook/API.
+This lesson in the **Spring Security Testing** module shows how to choose endpoints to exempt, scope exemptions by path/method, distinguish **ignoringRequestMatchers**, **permitAll()**, and **csrf.disable()**, and verify them with MockMvc. The final section compares the equivalent approach in Reactive applications and the boundaries to maintain when designing webhooks/APIs.
 
-## 1. Khi nào một endpoint có thể được miễn CSRF?
+## 1. When can an endpoint be exempted from CSRF?
 
-CSRF chủ yếu là rủi ro khi trình duyệt tự động đính kèm thông tin xác thực, chẳng hạn cookie phiên, vào request mà website khác có thể kích hoạt. Token CSRF giúp server xác nhận request thay đổi trạng thái có token hợp lệ gắn với ngữ cảnh người dùng.
+CSRF is primarily a risk when a browser automatically attaches credentials, such as a session cookie, to a request that another website can trigger. A CSRF token helps the server confirm that a state-changing request carries a valid token tied to the user's context.
 
-Một endpoint có thể cần miễn CSRF khi giao thức tích hợp đã có cơ chế xác minh request riêng và không dựa vào credential tự động gửi bởi trình duyệt. Ví dụ:
+An endpoint may need a CSRF exemption when the integration protocol already has its own request verification mechanism and does not rely on credentials automatically sent by the browser. For example:
 
-- **Webhook server-to-server:** nhà cung cấp gửi sự kiện đến endpoint của ứng dụng; ứng dụng xác minh chữ ký HMAC hoặc chữ ký bất đối xứng trên nội dung request.
-- **Callback từ hệ thống tin cậy:** request được xác thực bằng chữ ký, mTLS hoặc một cơ chế credential server-to-server được thiết kế rõ ràng.
-- **API dùng Bearer token trong Authorization header:** client chủ động gắn access token vào header và server không dùng cookie phiên trình duyệt để xác thực endpoint đó. Cần đánh giá cách token được lưu và gửi thực tế.
+- **Server-to-server webhooks:** a provider sends events to an application endpoint; the application verifies an HMAC or asymmetric signature over the request payload.
+- **Callbacks from trusted systems:** requests are authenticated via signatures, mTLS, or an explicitly designed server-to-server credential mechanism.
+- **APIs using Bearer tokens in the Authorization header:** clients explicitly attach an access token in the header and the server does not use browser session cookies to authenticate that endpoint. You must evaluate how the token is actually stored and transmitted.
 
-Đây không phải danh sách miễn trừ tự động. Nếu API dùng cookie để xác thực, hoặc browser tự gửi credential khi gọi endpoint, nguy cơ CSRF vẫn có thể tồn tại. Một endpoint có tên /api/**, /webhook/** hay được gọi là “stateless” cũng không tự nhiên an toàn trước CSRF.
+This is not an automatic exemption list. If an API uses cookies for authentication, or a browser automatically sends credentials when calling the endpoint, CSRF risk can still exist. Simply naming an endpoint /api/**, /webhook/**, or calling it "stateless" does not inherently make it safe against CSRF.
 
-### Các trường hợp thường không cần miễn
+### Cases that normally should not be exempted
 
-- Form web thay đổi hồ sơ, địa chỉ hoặc mật khẩu dùng session cookie: giữ CSRF bật.
-- Endpoint quản trị hoặc endpoint nội bộ vẫn được truy cập bằng cookie phiên: vẫn cần CSRF.
-- Endpoint có **permitAll()** nhưng nhận request từ browser: vẫn có thể cần CSRF.
-- Endpoint chỉ đọc dữ liệu bằng HTTP method an toàn: matcher mặc định thường không yêu cầu token; không cần tạo ngoại lệ riêng chỉ để cho GET đi qua.
+- Web forms updating profiles, addresses, or passwords using session cookies: keep CSRF enabled.
+- Administrative or internal endpoints still accessed via session cookies: still require CSRF.
+- Endpoints with **permitAll()** that receive browser requests: may still require CSRF.
+- Read-only endpoints using safe HTTP methods: the default matcher already does not require a token; do not create a special exemption just to let GET pass.
 
-Đặc biệt, không thiết kế thao tác thay đổi trạng thái bằng GET với lý do “GET không cần CSRF”. GET phải an toàn theo ngữ nghĩa HTTP: không tạo giao dịch, không xóa dữ liệu, không cập nhật trạng thái hoặc kích hoạt tác vụ có tác dụng phụ.
+In particular, never design a state-changing operation as GET on the grounds that "GET does not need CSRF." GET must remain safe according to HTTP semantics: no creating transactions, deleting data, updating state, or triggering side-effectful tasks.
 
-## 2. Ba cấu hình rất khác nhau
+## 2. Three very different configurations
 
-| Cấu hình | Phạm vi tác động | Điều gì vẫn được kiểm tra? |
+| Configuration | Scope of effect | What is still checked? |
 | --- | --- | --- |
-| **csrf.ignoringRequestMatchers("/webhooks/**")** | Bỏ qua kiểm tra CSRF cho request khớp matcher trong chain đang cấu hình | Authentication, authorization, các filter khác, chữ ký webhook, validation và nghiệp vụ vẫn hoạt động. |
-| **authorizeHttpRequests(...permitAll())** | Cho phép request đi qua quy tắc phân quyền mà không cần user đăng nhập | CSRF vẫn được kiểm tra nếu request khớp matcher CSRF. |
-| **csrf.disable()** | Tắt CSRF cho toàn bộ chain đang cấu hình | Các cơ chế khác vẫn có thể chạy, nhưng chain không còn bảo vệ CSRF cho các endpoint của nó. |
+| **csrf.ignoringRequestMatchers("/webhooks/**")** | Skips CSRF checks for requests matching the matcher in the configured chain | Authentication, authorization, other filters, webhook signatures, validation, and business logic still run. |
+| **authorizeHttpRequests(...permitAll())** | Allows requests past authorization rules without requiring a logged-in user | CSRF is still checked if the request matches the CSRF matcher. |
+| **csrf.disable()** | Disables CSRF for the entire configured chain | Other mechanisms still run, but the chain no longer provides CSRF protection for its endpoints. |
 
-Ví dụ, hai cấu hình sau **không tương đương**:
+For example, these two configurations are **not equivalent**:
 
 ~~~java
-// Chỉ miễn CSRF cho đường dẫn webhook.
+// Exempt only the webhook path from CSRF.
 http.csrf(csrf -> csrf
     .ignoringRequestMatchers("/webhooks/**"));
 ~~~
 
 ~~~java
-// Tắt CSRF trên toàn bộ SecurityFilterChain này.
+// Disable CSRF across this entire SecurityFilterChain.
 http.csrf(csrf -> csrf.disable());
 ~~~
 
-Chỉ dùng **csrf.disable()** khi đã quyết định rõ toàn bộ chain không cần bảo vệ CSRF theo mô hình xác thực của nó. Không tắt CSRF toàn ứng dụng chỉ để một webhook hoạt động.
+Only use **csrf.disable()** when you have explicitly decided the entire chain does not need CSRF protection under its authentication model. Never disable CSRF application-wide just to make one webhook work.
 
-Một điểm dễ nhầm khác:
+Another common point of confusion:
 
 ~~~java
 http.authorizeHttpRequests(auth -> auth
     .requestMatchers("/public/submit").permitAll());
 ~~~
 
-Request POST /public/submit vẫn cần token nếu CSRF đang bật và matcher CSRF yêu cầu bảo vệ. **permitAll()** không có tác dụng miễn CSRF.
+A POST /public/submit request still requires a token if CSRF is enabled and the CSRF matcher requires protection. **permitAll()** does not grant a CSRF exemption.
 
-## 3. Giới hạn ngoại lệ bằng matcher cụ thể
+## 3. Scoping exemptions with specific matchers
 
-Ví dụ Servlet có webhook dưới path /webhooks/**:
+Servlet example with webhooks under /webhooks/**:
 
 ~~~java
 @Configuration
@@ -82,11 +82,11 @@ class IntegrationSecurityConfiguration {
 }
 ~~~
 
-Trong ví dụ, mọi request path khớp /webhooks/** được bỏ qua kiểm tra CSRF trong chain này. Các request khác tiếp tục dùng chính sách mặc định. Quy tắc **permitAll()** chỉ cho phép webhook đi qua bước authorization mà không cần đăng nhập; endpoint vẫn phải tự xác minh chữ ký hoặc credential của nhà cung cấp.
+In this example, any request path matching /webhooks/** bypasses CSRF checks in this chain. Other requests continue using the default policy. The **permitAll()** rule only lets webhooks pass authorization without logging in; the endpoint must still verify the provider's signature or credentials itself.
 
-### Ngoại lệ theo path và method
+### Exemptions by path and method
 
-Pattern /webhooks/** miễn CSRF cho **mọi method** trên path khớp, không chỉ POST. Nếu yêu cầu chỉ miễn một method cụ thể, hãy dùng một **RequestMatcher** diễn đạt cả method và path:
+The /webhooks/** pattern exempts **every HTTP method** on matching paths from CSRF, not just POST. If you only want to exempt a specific method, use a **RequestMatcher** that expresses both method and path:
 
 ~~~java
 RequestMatcher webhookPost = request ->
@@ -97,37 +97,37 @@ http.csrf(csrf -> csrf
     .ignoringRequestMatchers(webhookPost));
 ~~~
 
-Matcher minh họa trên khớp POST dưới servlet path bắt đầu bằng /webhooks/. Hãy điều chỉnh theo context path, servlet mapping và cách ứng dụng định tuyến. Nếu webhook cần PUT hoặc một đường dẫn gốc cụ thể, hãy khai báo rõ thay vì mở rộng ngoại lệ cho mọi method.
+The illustrative matcher above matches POST under servlet paths starting with /webhooks/. Adjust it according to your context path, servlet mapping, and application routing. If the webhook needs PUT or a specific exact path, declare that explicitly instead of widening the exemption to all methods.
 
-Với path quan trọng, có thể tạo matcher tường minh và kiểm thử các ranh giới:
+For critical paths, create explicit matchers and test the boundaries:
 
-| Request | Có khớp ngoại lệ /webhooks/**? | CSRF |
+| Request | Matches /webhooks/** exemption? | CSRF |
 | --- | --- | --- |
-| POST /webhooks/events | Có | Bỏ qua trong chain đã cấu hình. |
-| PUT /webhooks/events/42 | Có | Bỏ qua nếu matcher không giới hạn method. |
-| POST /profile/update | Không | Vẫn cần token theo matcher mặc định. |
-| POST /webhook/events | Không | Vẫn cần token; path không phải /webhooks/**. |
-| POST /webhooks-admin/events | Không | Không khớp path segment /webhooks/. |
+| POST /webhooks/events | Yes | Skipped in the configured chain. |
+| PUT /webhooks/events/42 | Yes | Skipped if matcher does not restrict method. |
+| POST /profile/update | No | Still requires token per default matcher. |
+| POST /webhook/events | No | Still requires token; path is not /webhooks/**. |
+| POST /webhooks-admin/events | No | Does not match path segment /webhooks/. |
 
-Không dựa vào tên gần giống hoặc prefix rộng như /web*. Một matcher quá rộng có thể miễn CSRF ngoài dự định, đặc biệt khi sau này nhóm phát triển thêm endpoint thay đổi dữ liệu dưới cùng prefix.
+Do not rely on similar names or broad prefixes like /web*. An overly broad matcher can unintentionally exempt state-changing endpoints from CSRF, especially when the team later adds new endpoints under the same prefix.
 
-## 4. Bảo vệ webhook sau khi miễn CSRF
+## 4. Protecting webhooks after exempting CSRF
 
-Webhook thường cần nhận request mà không có session cookie hoặc CSRF token của ứng dụng. Nhưng việc miễn CSRF **không xác minh người gửi**. Nếu endpoint chỉ có **permitAll()** và xử lý mọi payload nhận được, bất kỳ client nào biết URL đều có thể giả mạo sự kiện.
+Webhooks typically need to receive requests without an application session cookie or CSRF token. However, a CSRF exemption **does not authenticate the sender**. If an endpoint has only **permitAll()** and processes any incoming payload, any client that knows the URL can forge events.
 
-Một thiết kế webhook nên kiểm tra ít nhất:
+A webhook design should check at least:
 
-1. **Chữ ký:** xác minh chữ ký trên raw request body bằng secret/public key đã đăng ký với nhà cung cấp.
-2. **Toàn vẹn nội dung:** chữ ký phải gắn với đúng byte body nhận được; tránh parse rồi serialize lại trước khi xác minh nếu giao thức yêu cầu raw bytes.
-3. **Timestamp và chống replay:** kiểm tra timestamp trong giới hạn cho phép; lưu event ID hoặc nonce để không xử lý lặp.
-4. **Nguồn và giao thức:** HTTPS; có thể kiểm tra mTLS hoặc IP allowlist như lớp bổ sung nếu nhà cung cấp có dải IP ổn định.
-5. **Idempotency:** cùng một event gửi lại không tạo tác dụng phụ lặp.
-6. **Giới hạn tài nguyên:** giới hạn kích thước body, tốc độ, thời gian xử lý và số lần retry.
-7. **Quan sát:** ghi event ID, kết quả xác minh và correlation ID; không ghi secret, chữ ký nhạy cảm hoặc dữ liệu cá nhân không cần thiết.
+1. **Signature:** verify the signature over the raw request body using the secret or public key registered with the provider.
+2. **Payload integrity:** the signature must be verified over the exact received body bytes; avoid parsing and re-serializing before verification if the protocol requires raw bytes.
+3. **Timestamp and replay protection:** check that timestamps fall within an allowed window; store event IDs or nonces to prevent duplicate processing.
+4. **Origin and transport:** HTTPS; optionally verify mTLS or an IP allowlist as an additional layer if the provider uses stable IP ranges.
+5. **Idempotency:** redelivering the same event must not cause duplicate side effects.
+6. **Resource limits:** cap body size, rate, processing time, and retry counts.
+7. **Observability:** log event ID, verification outcome, and correlation ID; never log secrets, sensitive signatures, or unnecessary personal data.
 
-IP allowlist hoặc một header có tên bí mật không nên là cơ chế xác thực duy nhất. Chữ ký phải được xác minh bằng thuật toán và cách canonicalization đúng theo tài liệu giao thức của nhà cung cấp.
+An IP allowlist or a secret-named header should not be the sole verification mechanism. Signatures must be verified using the exact algorithm and canonicalization specified by the provider's protocol documentation.
 
-Ví dụ controller gọi một thành phần xác minh chữ ký:
+Example controller calling a signature verifier component:
 
 ~~~java
 @RestController
@@ -161,17 +161,17 @@ class WebhookController {
 }
 ~~~
 
-Đây là ví dụ về ranh giới trách nhiệm; cách đọc raw body, parse payload, xác minh HMAC, timestamp và replay phải theo giao thức webhook thật. Không tự phát minh định dạng chữ ký hoặc thuật toán hash. Endpoint được miễn CSRF vẫn phải từ chối chữ ký không hợp lệ và không gọi service nghiệp vụ.
+This illustrates responsibility boundaries; how raw bodies are read, payloads parsed, and HMAC, timestamps, and replay protection verified must follow the real webhook protocol. Do not invent signature formats or hash algorithms. A CSRF-exempt endpoint must still reject invalid signatures and avoid invoking business services.
 
-## 5. Kiểm thử ngoại lệ với MockMvc
+## 5. Testing exemptions with MockMvc
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
-- POST /webhooks/events: miễn CSRF, public ở bước authorization, controller trả 202 Accepted nếu chữ ký hợp lệ.
-- POST /profile/update: yêu cầu user đăng nhập và CSRF.
-- POST /public/submit: public bằng **permitAll()** nhưng **không** được miễn CSRF.
+- POST /webhooks/events: CSRF-exempt, public at authorization, controller returns 202 Accepted if signature is valid.
+- POST /profile/update: requires an authenticated user and CSRF.
+- POST /public/submit: public via **permitAll()** but **not** CSRF-exempt.
 
-Test cần có **spring-security-test** và MockMvc được cấu hình để chạy filter chain thật:
+Tests require **spring-security-test** and MockMvc configured to run the real filter chain:
 
 ~~~java
 @SpringBootTest
@@ -183,7 +183,7 @@ class CsrfExemptionTest {
 }
 ~~~
 
-### Webhook đúng phạm vi ngoại lệ: không cần token
+### Webhook within exemption scope: no token needed
 
 ~~~java
 @Test
@@ -196,9 +196,9 @@ void webhookWithoutCsrfToken_reachesSignatureVerification() throws Exception {
 }
 ~~~
 
-Test giả định verifier được cấu hình để chấp nhận chữ ký test. Nó chứng minh request không bị CsrfFilter chặn khi thiếu token và tiếp tục tới xử lý xác minh. Với hệ thống thực, nên mock verifier hoặc dùng chữ ký test hợp lệ theo implementation.
+The test assumes the verifier is configured to accept the test signature. It proves the request is not blocked by CsrfFilter when missing a token and proceeds to verification logic. In real systems, mock the verifier or use a valid test signature matching the implementation.
 
-### Webhook chữ ký sai vẫn bị từ chối
+### Webhook with invalid signature is still rejected
 
 ~~~java
 @Test
@@ -211,9 +211,9 @@ void webhookWithInvalidSignature_isRejected() throws Exception {
 }
 ~~~
 
-Kết quả 401 ở đây đến từ logic xác minh webhook minh họa, không phải CSRF. Hãy xác minh service nghiệp vụ không được gọi khi chữ ký sai.
+The 401 result here comes from the illustrative webhook verification logic, not CSRF. Verify that the business service is not invoked when the signature is invalid.
 
-### Request ngoài phạm vi ngoại lệ vẫn cần token
+### Requests outside exemption scope still require a token
 
 ~~~java
 @Test
@@ -231,9 +231,9 @@ void profileUpdateWithToken_isAllowedByCsrf() throws Exception {
 }
 ~~~
 
-Hai ca đối chứng cho thấy ngoại lệ webhook không làm thay đổi CSRF trên các URL khác.
+These two control cases show that the webhook exemption does not alter CSRF on other URLs.
 
-### permitAll không miễn CSRF
+### permitAll does not exempt CSRF
 
 ~~~java
 @Test
@@ -249,11 +249,11 @@ void publicPostWithToken_passesCsrf() throws Exception {
 }
 ~~~
 
-Endpoint public không yêu cầu đăng nhập nhưng vẫn chịu CSRF. **permitAll()** chỉ bỏ yêu cầu authentication/authorization cho request đó; nó không thay đổi matcher CSRF.
+A public endpoint does not require login yet remains subject to CSRF. **permitAll()** only removes the authentication/authorization requirement for that request; it does not change the CSRF matcher.
 
-### Path gần giống nhưng không được miễn
+### Similar path that is not exempted
 
-Nếu có handler cho POST /webhook/events (số ít), test request này không token để xác nhận matcher /webhooks/** không vô tình bao phủ:
+If a handler exists for POST /webhook/events (singular), test it without a token to confirm the /webhooks/** matcher does not accidentally cover it:
 
 ~~~java
 @Test
@@ -263,31 +263,31 @@ void singularWebhookPath_isNotExempt() throws Exception {
 }
 ~~~
 
-Các test trên giả định handler và cấu hình tương ứng tồn tại. Khi endpoint không có mapping, response 404/405 không thể chứng minh matcher CSRF đã hoạt động như mong đợi; cần tạo handler test hoặc kiểm tra request được chặn trước MVC bằng một setup phù hợp.
+The tests above assume matching handlers and configurations exist. When an endpoint has no mapping, a 404/405 response cannot prove the CSRF matcher worked as intended; create a test handler or verify the request is blocked before MVC using an appropriate setup.
 
-## 6. Ma trận kiểm thử cho ngoại lệ
+## 6. Test matrix for exemptions
 
-| Request | Có token? | Kết quả mong đợi | Điều được chứng minh |
+| Request | Token provided? | Expected result | What is proved |
 | --- | --- | --- | --- |
-| POST /webhooks/events, chữ ký hợp lệ | Không | 202 | Request khớp ngoại lệ CSRF và vượt xác minh chữ ký. |
-| POST /webhooks/events, chữ ký sai | Không | 401 theo ví dụ | Ngoại lệ CSRF không bỏ qua xác minh webhook. |
-| POST /profile/update | Không | 403 | Endpoint ngoài ngoại lệ vẫn được bảo vệ. |
-| POST /profile/update | Hợp lệ | 204 theo ví dụ | Token hợp lệ được chấp nhận. |
-| POST /public/submit với permitAll() | Không | 403 | Public access không đồng nghĩa miễn CSRF. |
-| POST /public/submit với permitAll() | Hợp lệ | 202 theo ví dụ | Request qua CSRF và authorization public. |
-| POST /webhook/events | Không | 403 nếu handler tồn tại và chain yêu cầu CSRF | Matcher ngoại lệ có ranh giới path chính xác. |
+| POST /webhooks/events, valid signature | No | 202 | Request matches CSRF exemption and passes signature check. |
+| POST /webhooks/events, invalid signature | No | 401 in example | CSRF exemption does not bypass webhook verification. |
+| POST /profile/update | No | 403 | Endpoints outside exemption remain protected. |
+| POST /profile/update | Valid | 204 in example | Valid token is accepted. |
+| POST /public/submit with permitAll() | No | 403 | Public access does not mean CSRF-exempt. |
+| POST /public/submit with permitAll() | Valid | 202 in example | Request passes CSRF and public authorization. |
+| POST /webhook/events | No | 403 if handler exists and chain requires CSRF | Exemption matcher has accurate path boundaries. |
 
-Khi viết test, nên kiểm tra cả side effect:
+When writing tests, verify side effects as well:
 
-- Webhook chữ ký sai: verifier từ chối, webhookService không được gọi.
-- Request profile thiếu token: controller/service cập nhật hồ sơ không được gọi.
-- Request hợp lệ: service được gọi đúng một lần với dữ liệu mong đợi.
+- Webhook with invalid signature: verifier rejects, webhookService is not called.
+- Profile request missing token: profile update controller/service is not called.
+- Valid request: service is called once with expected payload.
 
-Không chỉ assert status, vì response handler có thể thay đổi mã trạng thái và body.
+Do not assert only status codes, because response handlers can alter status codes and bodies.
 
-## 7. Nhiều SecurityFilterChain: ngoại lệ chỉ có hiệu lực trong chain tương ứng
+## 7. Multiple SecurityFilterChains: exemptions apply only within their own chain
 
-Ứng dụng có thể khai báo nhiều SecurityFilterChain, ví dụ API và web dùng chính sách khác nhau:
+Applications may declare multiple SecurityFilterChain beans, such as API and web chains with different policies:
 
 ~~~java
 @Bean
@@ -314,45 +314,45 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Ví dụ chỉ nhằm minh họa chain API khớp /api/** được xử lý trước và chain web phía sau dùng CSRF mặc định. Chain đầu tiên có matcher phù hợp được chọn; các cấu hình của chain sau không tự cộng thêm vào chain đã chọn.
+This example merely illustrates an API chain matching /api/** processed first and a subsequent web chain using default CSRF. The first chain whose matcher matches is selected; configurations from later chains are not merged into the selected chain.
 
-Điều đó có nghĩa:
+That means:
 
-- csrf.disable() trong API chain không tắt CSRF ở web chain.
-- ignoringRequestMatchers(...) trong một chain không tạo ngoại lệ cho chain khác.
-- Nếu matcher của chain đầu tiên quá rộng, request có thể vào nhầm chain và nhận chính sách ngoài dự kiến.
-- Cần test một URL đại diện cho mỗi chain, cả request có và không có token nếu chain đó bật CSRF.
+- csrf.disable() in the API chain does not disable CSRF in the web chain.
+- ignoringRequestMatchers(...) in one chain does not create an exemption in another chain.
+- If the first chain's matcher is too broad, requests can hit the wrong chain and receive an unintended policy.
+- Test a representative URL for each chain, with and without tokens if that chain enables CSRF.
 
-Không suy ra chính sách bảo mật chỉ từ prefix URL hoặc tên bean; hãy kiểm tra securityMatcher, @Order và request thực tế.
+Never infer security policy solely from URL prefixes or bean names; inspect securityMatcher, @Order, and actual requests.
 
-## 8. Giới hạn và rủi ro của ngoại lệ
+## 8. Limits and risks of exemptions
 
-| Rủi ro | Vì sao nguy hiểm | Cách giới hạn |
+| Risk | Why it is dangerous | How to mitigate |
 | --- | --- | --- |
-| Matcher quá rộng | Miễn CSRF cho nhiều endpoint thay đổi trạng thái ngoài ý định | Dùng path cụ thể, giới hạn method và test path gần giống. |
-| Chỉ dùng permitAll() | Endpoint công khai vẫn có thể nhận request CSRF từ browser | Giữ CSRF nếu dùng cookie/session; xác định rõ mô hình credential. |
-| Tắt CSRF cả chain | Các trang web/session khác trong chain mất lớp bảo vệ | Chỉ tắt cho chain có thiết kế xác thực phù hợp, phạm vi URL hẹp. |
-| Webhook không xác minh chữ ký | Kẻ khác có thể giả mạo sự kiện | Verify signature, timestamp, replay và idempotency. |
-| Dùng IP allowlist làm bảo vệ duy nhất | IP có thể thay đổi, bị chia sẻ hoặc cấu hình sai | Dùng chữ ký/credential mạnh; IP chỉ là lớp bổ sung. |
-| Đặt tác dụng phụ trước khi xác minh | Payload giả mạo có thể tạo dữ liệu trước khi bị từ chối | Xác minh đầy đủ trước khi gọi service xử lý. |
-| Bỏ qua test path ranh giới | Ngoại lệ có thể vô tình bao phủ URL mới | Test cả path nằm trong và ngoài matcher. |
-| Tin rằng API stateless luôn miễn CSRF | Token có thể được lưu trong cookie hoặc browser tự gửi credential | Đánh giá credential transport thực tế. |
+| Overly broad matcher | Unintentionally exempts multiple state-changing endpoints from CSRF | Use specific paths, restrict methods, and test similar paths. |
+| Using only permitAll() | Public endpoints can still receive CSRF requests from browsers | Keep CSRF if using cookies/sessions; clarify credential model. |
+| Disabling CSRF for entire chain | Other web/session pages in the chain lose protection | Disable only for chains with matching auth design and narrow URL scope. |
+| Webhook without signature check | Attackers can forge events | Verify signature, timestamp, replay, and idempotency. |
+| IP allowlist as sole defense | IPs can change, be shared, or be misconfigured | Use strong signatures/credentials; keep IP as an extra layer only. |
+| Side effects before verification | Forged payloads can mutate data before rejection | Verify completely before calling processing services. |
+| Skipping boundary path tests | Exemptions may accidentally cover newly added URLs | Test paths both inside and outside the matcher. |
+| Assuming stateless APIs are always CSRF-free | Tokens may be stored in cookies or browser sends credentials automatically | Evaluate actual credential transport. |
 
-Một webhook không cần CSRF vẫn cần bảo vệ chống giả mạo, replay và lạm dụng tài nguyên. Miễn CSRF không phải là “đánh dấu endpoint đáng tin cậy”; nó chỉ nói rằng một cơ chế cụ thể không được áp dụng cho request khớp matcher.
+A webhook that does not require CSRF still needs protection against spoofing, replay, and resource abuse. Exempting CSRF is not "marking an endpoint as trusted"; it only states that one specific mechanism is not applied to requests matching the matcher.
 
-## 9. Đối chiếu với WebFlux/Reactive
+## 9. Comparison with WebFlux/Reactive
 
-Trong ứng dụng Reactive, cấu hình bảo mật dùng SecurityWebFilterChain và ServerHttpSecurity; không dùng HttpSecurity hoặc ignoringRequestMatchers(...) của Servlet. CSRF Reactive sử dụng ServerWebExchangeMatcher để xác định request nào cần bảo vệ.
+In Reactive applications, security configuration uses SecurityWebFilterChain and ServerHttpSecurity; Servlet's HttpSecurity or ignoringRequestMatchers(...) are not used. Reactive CSRF uses ServerWebExchangeMatcher to determine which requests require protection.
 
-Khi muốn miễn một webhook, thiết kế matcher Reactive sao cho:
+When exempting a webhook, design the Reactive matcher so that:
 
-- Method an toàn tiếp tục theo chính sách mặc định của CSRF.
-- Request webhook được loại khỏi tập request cần CSRF.
-- Các request thay đổi trạng thái còn lại vẫn được yêu cầu token.
+- Safe methods continue following the default CSRF policy.
+- Webhook requests are excluded from the set of requests requiring CSRF.
+- Remaining state-changing requests still require a token.
 
-Matcher cần được kết hợp với quy tắc mặc định hoặc tự bảo toàn việc loại trừ các method an toàn. Không viết matcher “mọi request trừ webhook” mà vô tình khiến GET cũng phải có token.
+The matcher should compose with the default rule or preserve the exclusion of safe methods itself. Do not write a matcher saying "all requests except webhook" that accidentally forces GET requests to carry a token.
 
-Test Reactive dùng WebTestClient đã gắn Spring Security:
+Reactive tests use WebTestClient wired with Spring Security:
 
 ~~~java
 webTestClient
@@ -364,36 +364,36 @@ webTestClient
     .expectStatus().isAccepted();
 ~~~
 
-Với endpoint đã miễn CSRF, request không cần gọi mutator csrf(). Để kiểm tra endpoint Reactive còn được bảo vệ, dùng mutateWith(csrf()) cho ca hợp lệ và request không có token cho ca âm tính. Cấu hình matcher và hành vi thực tế cần được kiểm chứng trong SecurityWebFilterChain của ứng dụng.
+For a CSRF-exempt endpoint, the request does not need the csrf() mutator. To test Reactive endpoints that remain protected, use mutateWith(csrf()) for the valid case and no token for the negative case. Actual matcher configuration and behavior must be verified in the application's SecurityWebFilterChain.
 
-## 10. Checklist trước khi thêm ngoại lệ CSRF
+## 10. Checklist before adding a CSRF exemption
 
-- [ ] Xác định endpoint có thực sự nhận credential tự động từ browser hay không.
-- [ ] Xác định giao thức thay thế để xác thực request (chữ ký, mTLS, Bearer token...).
-- [ ] Giới hạn matcher bằng path và method cần thiết.
-- [ ] Không nhầm permitAll() với miễn CSRF.
-- [ ] Không tắt CSRF toàn chain chỉ để xử lý một webhook.
-- [ ] Xác minh webhook signature trước mọi tác dụng phụ.
-- [ ] Có test request trong phạm vi ngoại lệ không token.
-- [ ] Có test request ngoài phạm vi ngoại lệ thiếu token bị từ chối.
-- [ ] Có test chữ ký sai và xác minh service không chạy.
-- [ ] Kiểm tra các SecurityFilterChain và thứ tự @Order.
-- [ ] Với WebFlux, dùng matcher Reactive và WebTestClient API phù hợp.
+- [ ] Determine whether the endpoint actually receives automatic browser credentials.
+- [ ] Identify the alternative request authentication protocol (signature, mTLS, Bearer token, etc.).
+- [ ] Restrict the matcher to necessary paths and methods.
+- [ ] Do not confuse permitAll() with a CSRF exemption.
+- [ ] Do not disable CSRF for the entire chain just to accommodate a single webhook.
+- [ ] Verify the webhook signature before any side effects.
+- [ ] Include tests without a token for requests inside the exemption scope.
+- [ ] Include tests verifying requests outside the exemption scope are rejected when missing a token.
+- [ ] Include tests with invalid signatures verifying the service is not invoked.
+- [ ] Inspect all SecurityFilterChain beans and @Order ordering.
+- [ ] With WebFlux, use the appropriate Reactive matcher and WebTestClient API.
 
-## Bài tập thực hành
+## Practice exercise
 
-Một ứng dụng nhận callback tại POST /integrations/payments/events. Nhóm phát triển muốn miễn CSRF cho callback vì nhà cung cấp ký HMAC trên raw body. Các trang /account/** dùng session cookie và vẫn cần CSRF.
+An application receives callbacks at POST /integrations/payments/events. The team wants to exempt the callback from CSRF because the provider signs an HMAC over the raw body. Pages under /account/** use session cookies and still require CSRF.
 
-Hãy đề xuất cấu hình và test để chứng minh:
+Propose configuration and tests to prove:
 
-1. Callback chữ ký hợp lệ không cần CSRF token và được xử lý.
-2. Callback chữ ký sai không được gọi service.
-3. POST /account/email không token bị từ chối.
-4. POST /account/email token hợp lệ đi tiếp nếu user đủ quyền.
-5. POST /integrations/payments-admin/events không vô tình được miễn nếu matcher chỉ dành cho path callback đã chọn.
+1. A callback with a valid signature needs no CSRF token and is processed.
+2. A callback with an invalid signature does not invoke the service.
+3. POST /account/email without a token is rejected.
+4. POST /account/email with a valid token proceeds if the user is authorized.
+5. POST /integrations/payments-admin/events is not accidentally exempted when the matcher targets only the chosen callback path.
 
-**Tự kiểm tra:** Nếu thêm permitAll() cho callback mà quên ignoringRequestMatchers(...), callback còn cần CSRF không? Có. Nếu miễn CSRF nhưng không xác minh HMAC, request giả mạo có thể kích hoạt xử lý sự kiện trái phép; vì vậy ngoại lệ phải đi cùng cơ chế xác minh riêng.
+**Self-check:** If you add permitAll() for the callback while forgetting ignoringRequestMatchers(...), does the callback still require CSRF? Yes. If you exempt CSRF without verifying the HMAC, forged requests can trigger unauthorized event processing; therefore, the exemption must be paired with its own verification mechanism.
 
-## Ghi nhớ
+## Key Takeaways
 
-Chỉ miễn CSRF cho request có phạm vi rõ ràng và có mô hình xác thực thay thế phù hợp. **ignoringRequestMatchers(...)** bỏ qua CSRF cho matcher trong một chain; **permitAll()** chỉ tác động phân quyền; **csrf.disable()** tắt CSRF trên toàn chain. Hãy giới hạn path/method, kiểm thử ranh giới ngoại lệ và xác minh webhook bằng chữ ký hoặc credential phù hợp. Các filter, authorization và nghiệp vụ khác vẫn phải được kiểm tra.
+Only exempt CSRF for clearly scoped requests that have an appropriate alternative authentication model. **ignoringRequestMatchers(...)** skips CSRF for a matcher within one chain; **permitAll()** affects only authorization; **csrf.disable()** disables CSRF across the entire chain. Constrain paths/methods, test exemption boundaries, and verify webhooks with signatures or suitable credentials. Other filters, authorization, and business rules must still be tested.

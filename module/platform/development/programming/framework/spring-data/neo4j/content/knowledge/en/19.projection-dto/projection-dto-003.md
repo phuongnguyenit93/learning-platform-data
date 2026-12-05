@@ -1,26 +1,26 @@
-# DTO constructor và Java record
+# Constructor DTOs and Java Records
 
-Khi một use case chỉ cần vài trường dữ liệu từ Neo4j, việc tải toàn bộ entity graph thường không cần thiết. Spring Data Neo4j (SDN) cho phép truy vấn trả về DTO để biểu diễn đúng dữ liệu mà service hoặc API cần. DTO class có thể được tạo qua constructor; Java record cung cấp một cách viết gọn cho DTO bất biến với canonical constructor được xác định từ các record component.
+When a use case only needs a few data fields from Neo4j, loading the entire entity graph is often unnecessary. Spring Data Neo4j (SDN) allows queries to return DTOs to represent the exact data a service or API needs. A DTO class can be instantiated via a constructor; Java records provide a concise way to write immutable DTOs with a canonical constructor derived from the record components.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung vào xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và truy vấn Cypher. Ví dụ dùng `Person`, `Movie` và `ACTED_IN` để xây dựng kết quả thống kê phim, sau đó ánh xạ kết quả sang DTO class và Java record bằng repository `@Query` hoặc `Neo4jClient`.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer through node entities, relationships, repositories, and Cypher queries. The examples use `Person`, `Movie`, and `ACTED_IN` to build movie statistics results, then map the results to DTO classes and Java records using repository `@Query` methods or `Neo4jClient`.
 
-## 1. DTO khác entity như thế nào?
+## 1. How does a DTO differ from an entity?
 
-Entity SDN mô tả node trong graph và có thể chứa relationship tới các node khác. DTO mô tả hình dạng dữ liệu cho một tác vụ cụ thể, chẳng hạn một hàng thống kê hoặc dữ liệu hiển thị trên màn hình.
+An SDN entity describes a node in the graph and may contain relationships to other nodes. A DTO describes the data shape for a specific task, such as a statistics row or data displayed on a screen.
 
-| Tiêu chí | Entity SDN | DTO |
+| Criterion | SDN Entity | DTO |
 |---|---|---|
-| Mục đích | Đại diện node và quan hệ trong mô hình persistence | Chứa dữ liệu cần cho một use case |
-| Annotation thường gặp | `@Node`, `@Relationship` | Thường không cần annotation persistence |
-| Dữ liệu | Property node và relationship được ánh xạ | Các trường được truy vấn trả về |
-| Lưu bằng repository | Có thể dùng `save()` nếu entity được cấu hình phù hợp | Không mặc định là đối tượng có thể lưu trực tiếp |
-| Thiết kế | Theo mô hình graph/domain | Theo nhu cầu đọc hoặc trả dữ liệu |
+| Purpose | Represents a node and relationships in the persistence model | Holds data needed for a use case |
+| Common annotations | `@Node`, `@Relationship` | Usually needs no persistence annotations |
+| Data | Node properties and mapped relationships | Fields returned by the query |
+| Saving via repository | Can use `save()` if the entity is configured properly | Not directly persistable by default |
+| Design | Driven by the graph/domain model | Driven by read or response requirements |
 
-Ví dụ, `Movie` là entity node có `title`, `released` và các relationship. Màn hình thống kê có thể chỉ cần tiêu đề phim, năm phát hành và số diễn viên. `MovieSummary` là DTO phù hợp hơn vì không cần tải toàn bộ danh sách `Person`.
+For example, `Movie` is a node entity with `title`, `released`, and relationships. A statistics screen might only need the movie title, release year, and actor count. `MovieSummary` is a better-fitting DTO because there is no need to load the full list of `Person` entities.
 
-## 2. Kết quả Cypher cần khớp với DTO
+## 2. Cypher results must match the DTO
 
-Hãy bắt đầu từ câu hỏi nghiệp vụ: mỗi dòng kết quả cần cung cấp trường nào? Ví dụ, đếm số diễn viên duy nhất của từng phim:
+Start from the business question: which fields does each result row need to provide? For example, counting the distinct actors for each movie:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -30,19 +30,19 @@ RETURN m.title AS title,
 ORDER BY released DESC, title ASC;
 ```
 
-Mỗi hàng có ba trường:
+Each row has three fields:
 
-| Alias trong Cypher | Ý nghĩa | Kiểu Java dự kiến |
+| Alias in Cypher | Meaning | Expected Java type |
 |---|---|---|
-| `title` | Tiêu đề phim | `String` |
-| `released` | Năm phát hành | `Integer` |
-| `actorCount` | Số diễn viên duy nhất | `Long` |
+| `title` | Movie title | `String` |
+| `released` | Release year | `Integer` |
+| `actorCount` | Distinct actor count | `Long` |
 
-Tên alias đóng vai trò hợp đồng giữa truy vấn và DTO. Với constructor mapping, hãy đặt tên tham số hoặc record component tương ứng với alias mà query trả về. Khi đổi alias, cần cập nhật DTO hoặc phần mapping thủ công cùng lúc.
+Alias names act as the contract between the query and the DTO. With constructor mapping, name parameters or record components to match the aliases returned by the query. Whenever you rename an alias, update the DTO or manual mapping at the same time.
 
-## 3. DTO class với constructor
+## 3. DTO class with constructor
 
-Một DTO class có thể dùng các trường `final` và constructor nhận tất cả dữ liệu cần thiết:
+A DTO class can use `final` fields and a constructor accepting all required data:
 
 ```java
 public class MovieSummary {
@@ -74,9 +74,9 @@ public class MovieSummary {
 }
 ```
 
-Các tham số constructor được ánh xạ từ kết quả truy vấn theo tên property. Vì vậy, `title`, `released` và `actorCount` cần khớp với alias Cypher. Kiểu tham số cũng phải tương thích với giá trị trả về. Dùng wrapper như `Integer` và `Long` nếu giá trị có thể vắng mặt hoặc là `null`.
+Constructor parameters are mapped from query results by property name. Therefore, `title`, `released`, and `actorCount` must match the Cypher aliases. Parameter types must also be compatible with the returned values. Use wrapper types like `Integer` and `Long` if values may be absent or `null`.
 
-Repository có thể khai báo phương thức trả về DTO:
+The repository can declare a method returning the DTO:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
@@ -92,13 +92,13 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Ở đây SDN ánh xạ mỗi hàng kết quả vào một `MovieSummary` thông qua constructor. `MovieSummary` không cần `@Node`, vì nó không đại diện node `Movie` để lưu trữ; nó chỉ là hình dạng kết quả mà phương thức repository trả về.
+Here SDN maps each result row into a `MovieSummary` via its constructor. `MovieSummary` does not need `@Node`, because it does not represent a `Movie` node for persistence; it is simply the result shape returned by the repository method.
 
-### 3.1. Tên tham số constructor
+### 3.1. Constructor parameter names
 
-Spring Data cần đọc được tên tham số để ghép chúng với các property kết quả. Với DTO class thông thường, hãy bật tùy chọn biên dịch giữ tên tham số Java (`-parameters`). Nếu không, reflection có thể chỉ thấy tên như `arg0`, `arg1`, khiến constructor mapping không xác định được trường tương ứng.
+Spring Data needs to read parameter names to match them with result properties. For regular DTO classes, enable the compiler option that preserves Java parameter names (`-parameters`). Otherwise, reflection may only see names like `arg0`, `arg1`, preventing constructor mapping from identifying the corresponding fields.
 
-Với Maven, có thể cấu hình compiler plugin:
+With Maven, configure the compiler plugin:
 
 ```xml
 <plugin>
@@ -110,7 +110,7 @@ Với Maven, có thể cấu hình compiler plugin:
 </plugin>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -118,7 +118,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Một lựa chọn khác là cung cấp tên property bằng `@ConstructorProperties` của Java Beans:
+Another option is to supply property names using Java Beans' `@ConstructorProperties`:
 
 ```java
 import java.beans.ConstructorProperties;
@@ -131,11 +131,11 @@ public MovieSummary(String title, Integer released, Long actorCount) {
 }
 ```
 
-Thứ tự tên trong annotation phải tương ứng với thứ tự tham số constructor. Không dùng annotation này để chọn constructor khi lớp có nhiều constructor; mục đích của nó là cung cấp tên property cho các tham số.
+The order of names in the annotation must match the order of constructor parameters. Do not use this annotation to select a constructor when a class has multiple constructors; its purpose is to provide property names for parameters.
 
-### 3.2. Nhiều constructor và @PersistenceCreator
+### 3.2. Multiple constructors and @PersistenceCreator
 
-Nếu DTO có nhiều constructor, hãy chỉ rõ constructor mà Spring Data dùng để tạo đối tượng bằng `@PersistenceCreator` của Spring Data Commons:
+If a DTO has multiple constructors, explicitly specify which constructor Spring Data should use to instantiate the object with `@PersistenceCreator` from Spring Data Commons:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -162,13 +162,13 @@ public class MovieSummary {
 }
 ```
 
-Constructor ba tham số là persistence creator vì nó nhận đầy đủ dữ liệu của query. Constructor hai tham số là tiện ích cho code ứng dụng. Đánh dấu tường minh giúp Spring Data không phải suy luận giữa nhiều cách tạo đối tượng.
+The three-argument constructor is the persistence creator because it receives all data from the query. The two-argument constructor is a convenience for application code. Explicit marking avoids forcing Spring Data to infer among multiple ways to create the object.
 
-Không thêm constructor tiện dụng nếu nó không mang lại giá trị rõ ràng. Một constructor đầy đủ thường là lựa chọn đơn giản nhất cho DTO bất biến.
+Do not add convenience constructors unless they provide clear value. A single all-arguments constructor is usually the simplest choice for an immutable DTO.
 
-## 4. Java record là DTO bất biến gọn nhẹ
+## 4. Java records as concise immutable DTOs
 
-Java record phù hợp với DTO vì các component của record xác định dữ liệu, accessor và canonical constructor. Ví dụ:
+Java records fit DTOs well because the record components define the data, accessors, and canonical constructor. For example:
 
 ```java
 public record MovieSummary(
@@ -178,9 +178,9 @@ public record MovieSummary(
 }
 ```
 
-Record trên tương đương về ý nghĩa dữ liệu với DTO class có ba trường, constructor và accessor. Tên component `title`, `released`, `actorCount` được lưu trong metadata của record, nên không phụ thuộc vào compiler flag `-parameters` theo cách DTO class thông thường cần.
+This record is equivalent in data semantics to a DTO class with three fields, a constructor, and accessors. The component names `title`, `released`, and `actorCount` are stored in the record's metadata, so they do not depend on the `-parameters` compiler flag the way a regular DTO class does.
 
-Repository dùng cùng câu Cypher:
+The repository uses the same Cypher query:
 
 ```java
 public interface MovieRepository extends Neo4jRepository<Movie, Long> {
@@ -196,13 +196,13 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-SDN có thể dùng canonical constructor để tạo record từ các giá trị truy vấn. Mỗi alias cần khớp với tên component và kiểu dữ liệu phải tương thích. Record không cần setter và không cần constructor không tham số.
+SDN can use the canonical constructor to instantiate the record from query values. Each alias must match the component name and data types must be compatible. Records do not need setters or a no-arg constructor.
 
-Java record được hỗ trợ từ Java 16. Hãy bảo đảm JDK và cấu hình source/target của dự án cho phép dùng record; các dự án chạy trên baseline Java cũ hơn cần dùng DTO class thông thường.
+Java records have been supported since Java 16. Ensure the JDK and the project's source/target configuration allow records; projects running on older Java baselines need to use regular DTO classes.
 
-## 5. Compact constructor để kiểm tra dữ liệu record
+## 5. Compact constructors for validating record data
 
-Record cho phép khai báo compact constructor để kiểm tra hoặc chuẩn hóa dữ liệu trước khi tạo instance:
+Records allow declaring a compact constructor to validate or normalize data before creating an instance:
 
 ```java
 public record MovieSummary(
@@ -221,28 +221,28 @@ public record MovieSummary(
 }
 ```
 
-Compact constructor không khai báo lại danh sách tham số; Java tự cung cấp các component. Sau khi phần kiểm tra hoàn tất, compiler gán các tham số vào component tương ứng.
+A compact constructor does not redeclare the parameter list; Java provides the components automatically. After validation completes, the compiler assigns the parameters to the corresponding components.
 
-Chỉ đặt invariant phù hợp với mọi nguồn tạo record trong compact constructor. Nếu dữ liệu từ database có thể hợp lệ dù một trường là `null`, đừng áp đặt kiểm tra bắt buộc khiến việc ánh xạ thất bại. Khi cần giá trị mặc định, hãy xác định rõ quy tắc nghiệp vụ và tránh che giấu dữ liệu thiếu ngoài dự kiến.
+Only place invariants that apply across all record creation sources inside a compact constructor. If database data can be valid even when a field is `null`, do not enforce a required check that causes mapping to fail. When default values are needed, clearly define the business rule and avoid masking unexpectedly missing data.
 
-## 6. So sánh DTO class và Java record
+## 6. Comparing DTO classes and Java records
 
-| Tiêu chí | DTO class | Java record |
+| Criterion | DTO class | Java record |
 |---|---|---|
-| Cú pháp | Nhiều mã khai báo hơn | Ngắn gọn |
-| Constructor | Tự khai báo | Có canonical constructor tự sinh |
-| Accessor | Thường là getter `getTitle()` | Là accessor `title()` |
-| Tính bất biến | Cần thiết kế `final`, không setter | Bất biến nông theo component mặc định |
-| Nhiều constructor | Có thể đánh dấu `@PersistenceCreator` | Có thể thêm constructor phụ; canonical constructor vẫn là cấu trúc chính |
-| Tên tham số | Cần metadata tên tham số hoặc `@ConstructorProperties` | Tên component có sẵn trong metadata record |
-| Kiểm tra đầu vào | Constructor thông thường | Có thể dùng compact constructor |
-| Phiên bản Java | Dùng được trên các phiên bản Java hỗ trợ class thông thường | Cần Java 16 trở lên |
+| Syntax | More boilerplate code | Concise |
+| Constructor | Explicitly declared | Auto-generated canonical constructor |
+| Accessor | Typically getter `getTitle()` | Accessor `title()` |
+| Immutability | Requires `final` fields, no setters | Shallowly immutable by component by default |
+| Multiple constructors | Can annotate with `@PersistenceCreator` | Can add secondary constructors; canonical constructor remains primary |
+| Parameter names | Requires parameter name metadata or `@ConstructorProperties` | Component names are built into record metadata |
+| Input validation | Regular constructor | Can use a compact constructor |
+| Java version | Works on Java versions supporting regular classes | Requires Java 16 or later |
 
-Chọn record khi DTO là cấu trúc dữ liệu gọn, bất biến và dự án dùng Java 16+. Chọn class khi cần tương thích với baseline Java cũ, cần kế thừa hoặc có vòng đời tạo đối tượng phức tạp hơn. Cả hai đều có thể làm kết quả truy vấn; chúng không tự động trở thành entity Neo4j.
+Choose a record when the DTO is a concise, immutable data structure and the project uses Java 16+. Choose a class when compatibility with an older Java baseline is required, when inheritance is needed, or when object creation has a more complex lifecycle. Both can serve as query results; neither automatically becomes a Neo4j entity.
 
-## 7. Ánh xạ dữ liệu quan hệ vào DTO phẳng
+## 7. Mapping relationship data into a flat DTO
 
-DTO thường hữu ích khi kết quả truy vấn kết hợp dữ liệu từ nhiều node hoặc relationship. Ví dụ, danh sách diễn viên cùng số phim tham gia:
+DTOs are especially useful when query results combine data from multiple nodes or relationships. For example, a list of actors along with the number of movies they appeared in:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -252,7 +252,7 @@ RETURN p.personId AS personId,
 ORDER BY movieCount DESC, personName ASC;
 ```
 
-Record DTO:
+DTO record:
 
 ```java
 public record PersonActivity(
@@ -275,13 +275,13 @@ Repository:
 List<PersonActivity> findPersonActivity();
 ```
 
-Kết quả này không cần tải danh sách `Movie` hoặc các `ActingCredit` của từng người. Neo4j thực hiện phép đếm; SDN chỉ ánh xạ ba trường đã trả về vào DTO. Cách làm này giảm lượng dữ liệu truyền về ứng dụng và làm rõ hợp đồng kết quả.
+This result does not require loading the list of `Movie` entities or each person's `ActingCredit` objects. Neo4j performs the count; SDN only maps the three returned fields into the DTO. This reduces the amount of data transferred to the application and clarifies the result contract.
 
-Nếu cần danh sách phim trong DTO, có thể dùng `collect(m.title) AS movieTitles` và một component `List<String> movieTitles`, nhưng cần kiểm tra kiểu dữ liệu collection được mapping hỗ trợ trong phiên bản đang dùng.
+If you need a list of movies inside the DTO, you can use `collect(m.title) AS movieTitles` and a `List<String> movieTitles` component, though you should verify which collection types are supported by mapping in your version.
 
-## 8. Khi nào cần @Query và khi nào dùng Neo4jClient?
+## 8. When to use @Query and when to use Neo4jClient?
 
-Repository với `@Query` phù hợp khi câu Cypher có cấu trúc cố định và kiểu DTO trả về đã biết:
+A repository with `@Query` fits well when the Cypher query has a fixed structure and the returned DTO type is known:
 
 ```java
 @Query("""
@@ -296,9 +296,9 @@ Repository với `@Query` phù hợp khi câu Cypher có cấu trúc cố địn
 List<MovieSummary> findRecentMovies(Integer fromYear);
 ```
 
-Truy vấn vẫn trả về phim không có diễn viên nhờ `OPTIONAL MATCH`; `count(DISTINCT p)` khi đó cho kết quả `0`. Ba alias tiếp tục khớp với constructor của `MovieSummary`.
+The query still returns movies without actors thanks to `OPTIONAL MATCH`; `count(DISTINCT p)` yields `0` in that case. The three aliases continue to match `MovieSummary`'s constructor.
 
-`Neo4jClient` phù hợp khi cần kiểm soát mapping chi tiết, truy vấn động hoặc chuyển đổi dữ liệu phức tạp:
+`Neo4jClient` is suitable when you need fine-grained mapping control, dynamic queries, or complex data transformations:
 
 ```java
 List<MovieSummary> summaries = neo4jClient.query("""
@@ -317,45 +317,45 @@ List<MovieSummary> summaries = neo4jClient.query("""
     .all();
 ```
 
-Với `mappedBy`, ứng dụng tự tạo DTO từ `Record`; do đó việc ghép alias với constructor được viết tường minh trong callback. Cách này hữu ích khi cần đổi tên trường, xử lý giá trị null, chuyển kiểu hoặc kết hợp nhiều cột theo quy tắc riêng.
+With `mappedBy`, the application constructs the DTO itself from `Record`; matching aliases to the constructor is therefore written explicitly in the callback. This is useful when you need to rename fields, handle null values, convert types, or combine multiple columns according to custom rules.
 
-Khi một giá trị có thể là `null`, hãy kiểm tra `record.get("...").isNull()` trước khi gọi `asString()`, `asInt()` hoặc `asLong()`. Không dùng kiểu nguyên thủy trong DTO nếu query có thể trả `null` cho component đó.
+When a value may be `null`, check `record.get("...").isNull()` before calling `asString()`, `asInt()`, or `asLong()`. Do not use primitive types in a DTO if the query can return `null` for that component.
 
-## 9. Lỗi thường gặp khi ánh xạ DTO constructor
+## 9. Common errors when mapping constructor DTOs
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Constructor parameter không khớp alias | Tên tham số khác tên cột kết quả | Đồng bộ alias và tên tham số/component |
-| Tên tham số thành `arg0`, `arg1` | Compiler không giữ parameter names | Bật `-parameters` hoặc dùng `@ConstructorProperties` |
-| DTO có nhiều constructor nhưng chọn sai | Không chỉ định persistence creator | Đánh dấu constructor phù hợp bằng `@PersistenceCreator` |
-| Kiểu Java không tương thích | Ví dụ query trả integer nhưng DTO nhận kiểu không phù hợp | Chọn kiểu tương ứng và kiểm tra mapping conversion |
-| Dùng primitive cho trường có thể null | Không thể biểu diễn `null` | Dùng wrapper như `Integer`, `Long`, `Double` |
-| Record component không khớp alias | SDN không tìm thấy giá trị để truyền vào canonical constructor | Đổi alias hoặc tên component cho đồng nhất |
-| Dùng DTO như entity | DTO không có metadata node/ID cần thiết | Dùng DTO cho kết quả; chuyển sang entity khi cần lưu |
-| DTO chứa nhiều trường nhưng query chỉ trả một phần | Constructor không nhận đủ dữ liệu | Bổ sung alias hoặc thiết kế DTO nhỏ hơn |
-| Dùng record trên JDK không hỗ trợ | Source/target Java không tương thích | Nâng baseline hoặc dùng DTO class |
+| Constructor parameter does not match alias | Parameter name differs from result column name | Align alias and parameter/component name |
+| Parameter names become `arg0`, `arg1` | Compiler does not retain parameter names | Enable `-parameters` or use `@ConstructorProperties` |
+| DTO has multiple constructors and the wrong one is chosen | No persistence creator specified | Mark the appropriate constructor with `@PersistenceCreator` |
+| Incompatible Java type | For example, query returns an integer but DTO expects an incompatible type | Choose a compatible type and verify mapping conversion |
+| Using a primitive for a nullable field | Primitives cannot represent `null` | Use wrapper types such as `Integer`, `Long`, `Double` |
+| Record component does not match alias | SDN cannot find a value to pass to the canonical constructor | Rename the alias or component name for consistency |
+| Treating a DTO like an entity | DTO lacks required node/ID metadata | Use DTOs for results; switch to an entity when persisting |
+| DTO has many fields but query returns only a subset | Constructor does not receive enough data | Add aliases or design a smaller DTO |
+| Using records on an unsupported JDK | Incompatible Java source/target version | Upgrade the baseline or use a DTO class |
 
-## 10. Quy trình thiết kế DTO kết quả
+## 10. Workflow for designing result DTOs
 
-1. Xác định use case cần những trường dữ liệu nào.
-2. Viết Cypher trả đúng các trường đó và đặt alias rõ ràng.
-3. Chọn DTO class hoặc Java record theo baseline Java và yêu cầu thiết kế.
-4. Đồng bộ alias với tên constructor parameter hoặc record component.
-5. Kiểm tra kiểu dữ liệu, giá trị null và collection.
-6. Nếu DTO class có nhiều constructor, đánh dấu persistence creator.
-7. Dùng repository `@Query` khi mapping theo quy ước là đủ; dùng `Neo4jClient` khi cần mapping thủ công.
-8. Kiểm thử trường hợp không có kết quả, giá trị null, nhiều hàng và dữ liệu relationship không đầy đủ.
+1. Identify which data fields the use case requires.
+2. Write Cypher that returns exactly those fields with clear aliases.
+3. Choose a DTO class or Java record based on your Java baseline and design requirements.
+4. Align aliases with constructor parameter names or record component names.
+5. Check data types, null values, and collections.
+6. If the DTO class has multiple constructors, mark the persistence creator.
+7. Use repository `@Query` when convention-based mapping suffices; use `Neo4jClient` when manual mapping is needed.
+8. Test empty results, null values, multiple rows, and incomplete relationship data.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-1. Tạo DTO class `MovieSummary` có `title`, `released`, `actorCount` và constructor tương ứng.
-2. Viết Cypher thống kê số diễn viên của mỗi phim; đặt alias khớp constructor.
-3. Tạo repository method `findMovieSummaries()` trả về `List<MovieSummary>`.
-4. Tắt `-parameters`, quan sát ảnh hưởng đến constructor mapping rồi khắc phục bằng compiler option hoặc `@ConstructorProperties`.
-5. Thêm constructor tiện ích cho `MovieSummary`, đánh dấu constructor persistence bằng `@PersistenceCreator`.
-6. Chuyển DTO class thành `record MovieSummary(...)` và so sánh số lượng mã cần viết.
-7. Thêm compact constructor để kiểm tra `title` và `actorCount`; xác định trường hợp nào nên chấp nhận `null`.
-8. Dùng `Neo4jClient.fetchAs(...).mappedBy(...)` để ánh xạ cùng truy vấn thành record.
-9. Viết DTO `PersonActivity` từ truy vấn tổng hợp và giải thích vì sao không cần tải entity graph đầy đủ.
+1. Create a `MovieSummary` DTO class with `title`, `released`, `actorCount`, and a corresponding constructor.
+2. Write a Cypher query counting the number of actors per movie; name aliases to match the constructor.
+3. Create a repository method `findMovieSummaries()` returning `List<MovieSummary>`.
+4. Disable `-parameters`, observe its impact on constructor mapping, and fix it using the compiler option or `@ConstructorProperties`.
+5. Add a convenience constructor to `MovieSummary` and mark the persistence constructor with `@PersistenceCreator`.
+6. Convert the DTO class into `record MovieSummary(...)` and compare the amount of code required.
+7. Add a compact constructor to validate `title` and `actorCount`; determine when `null` should be accepted.
+8. Use `Neo4jClient.fetchAs(...).mappedBy(...)` to map the same query into the record.
+9. Write a `PersonActivity` DTO from an aggregate query and explain why loading the full entity graph is unnecessary.
 
-Khi hoàn thành, bạn cần biết cách thiết kế constructor DTO theo alias của Cypher, khi nào cần `@PersistenceCreator`, cách Java record dùng canonical constructor và lúc nào nên chọn mapping tự động qua repository hay mapping tường minh qua `Neo4jClient`. Những kỹ năng này giúp tầng đọc của Spring Data Neo4j trả về dữ liệu gọn, rõ ràng và phù hợp với từng use case.
+Upon completion, you should know how to design constructor DTOs to match Cypher aliases, when `@PersistenceCreator` is needed, how Java records use the canonical constructor, and when to choose automatic repository mapping versus explicit mapping with `Neo4jClient`. These skills help the read layer of Spring Data Neo4j return concise, clear data tailored to each use case.

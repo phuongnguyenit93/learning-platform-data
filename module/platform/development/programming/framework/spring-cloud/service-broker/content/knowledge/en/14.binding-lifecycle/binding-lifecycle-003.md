@@ -1,50 +1,50 @@
-# DELETE service binding và cài đặt `deleteServiceInstanceBinding()`
+# DELETE service binding and implementing `deleteServiceInstanceBinding()`
 
-Khi một ứng dụng hoặc workload không còn cần sử dụng service instance, nền tảng gọi thao tác unbind để yêu cầu broker thu hồi quyền truy cập đã cấp cho binding đó. Trong Open Service Broker API (OSB API), thao tác này dùng HTTP `DELETE` trên endpoint service binding. Trong Spring Cloud Open Service Broker, ứng dụng triển khai điểm mở rộng `deleteServiceInstanceBinding()` thông qua `ServiceInstanceBindingService`.
+When an application or workload no longer needs to use a service instance, the platform invokes the unbind operation to ask the broker to revoke the access permissions granted for that binding. In the Open Service Broker API (OSB API), this operation uses HTTP `DELETE` on the service binding endpoint. In Spring Cloud Open Service Broker, the application implements the `deleteServiceInstanceBinding()` extension point via `ServiceInstanceBindingService`.
 
-Unbind chỉ kết thúc một binding. Nếu database được chia sẻ cho nhiều consumer, broker phải thu hồi đúng credential hoặc quyền của consumer đang bị unbind, đồng thời giữ nguyên service instance và các binding khác. Broker cần tra cứu mapping đã lưu khi bind, thực hiện thu hồi ở provider, ghi nhận trạng thái và xử lý request lặp an toàn.
+Unbind ends only a single binding. If a database is shared among multiple consumers, the broker must revoke only the credentials or permissions of the consumer being unbound while keeping the service instance and other bindings intact. The broker needs to look up the mapping saved during bind, perform the revocation on the provider, record the state, and handle repeated requests safely.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, đây là bước quan trọng trong vòng đời bảo mật: credential không còn cần thiết phải mất hiệu lực ở hệ thống đích, không chỉ bị xóa khỏi database broker hoặc khỏi giao diện nền tảng.
+With `SPRING_CLOUD_SERVICE_BROKER`, this is a critical step in the security lifecycle: credentials that are no longer needed must lose validity on the target system, not merely be deleted from the broker's database or the platform UI.
 
-## 1. Unbind khác với deprovision
+## 1. How unbind differs from deprovision
 
-Service instance đại diện cho tài nguyên dịch vụ mà broker quản lý, ví dụ một PostgreSQL database. Service binding đại diện cho quyền hoặc thông tin kết nối mà một consumer được cấp để sử dụng instance đó.
+A service instance represents the service resource managed by the broker, such as a PostgreSQL database. A service binding represents the permissions or connection details granted to a consumer to use that instance.
 
-Giả sử database `orders-db` có ba binding:
+Suppose the `orders-db` database has three bindings:
 
-- `binding-api`: tài khoản đọc/ghi cho backend API.
-- `binding-report`: tài khoản chỉ đọc cho tác vụ báo cáo.
-- `binding-migration`: tài khoản dùng cho quy trình migration.
+- `binding-api`: read/write account for the backend API.
+- `binding-report`: read-only account for reporting jobs.
+- `binding-migration`: account used for migration workflows.
 
-Khi backend API ngừng sử dụng database, nền tảng xóa `binding-api`. Broker thu hồi tài khoản hoặc quyền tương ứng. Hai binding còn lại và database vẫn hoạt động.
+When the backend API stops using the database, the platform deletes `binding-api`. The broker revokes the corresponding account or permissions. The remaining two bindings and the database continue operating.
 
-| Thao tác | Đối tượng bị thu hồi | Đối tượng cần giữ lại |
+| Operation | Revoked object | Objects to preserve |
 |---|---|---|
-| Unbind | Một binding, credential và quyền gắn với binding đó | Service instance và các binding khác |
-| Deprovision | Service instance và tài nguyên dịch vụ theo chính sách | Các tài nguyên độc lập không thuộc instance đó |
+| Unbind | One binding, its credentials, and permissions associated with that binding | The service instance and other bindings |
+| Deprovision | The service instance and service resources per policy | Independent resources not belonging to that instance |
 
-Không dùng unbind để xóa database hoặc volume dùng chung. Ngược lại, không chỉ xóa một binding record rồi coi instance đã được thu hồi. Hai thao tác có endpoint, định danh và mục đích riêng trong OSB API.
+Do not use unbind to delete a shared database or volume. Conversely, do not merely delete a binding record and consider the instance revoked. The two operations have separate endpoints, identifiers, and purposes in the OSB API.
 
 ```mermaid
 flowchart TD
     I[Service instance: orders-db] --> B1[Binding API]
     I --> B2[Binding Report]
     I --> B3[Binding Migration]
-    B1 --> C1[Credential API]
-    B2 --> C2[Credential chỉ đọc]
-    B3 --> C3[Credential migration]
-    D[DELETE binding API] --> R[Thu hồi Credential API]
-    R --> X[Xóa quyền và mapping binding API]
+    B1 --> C1[API Credentials]
+    B2 --> C2[Read-only Credentials]
+    B3 --> C3[Migration Credentials]
+    D[DELETE binding API] --> R[Revoke API Credentials]
+    R --> X[Remove permissions and API binding mapping]
     X --> I
     B2 --> I
     B3 --> I
 ```
 
-## 2. Endpoint DELETE theo OSB API
+## 2. DELETE endpoint according to the OSB API
 
-Nền tảng gửi request đến endpoint binding với `service_instance_id` và `binding_id` trong đường dẫn. `service_id` và `plan_id` được truyền qua query string để broker xác định service và plan liên quan.
+The platform sends a request to the binding endpoint with `service_instance_id` and `binding_id` in the path. `service_id` and `plan_id` are passed via the query string so the broker can identify the associated service and plan.
 
-Ví dụ:
+Example:
 
 ```http
 DELETE /v2/service_instances/instance-42/service_bindings/binding-api?service_id=postgres-service&plan_id=standard HTTP/1.1
@@ -53,42 +53,42 @@ X-Broker-API-Version: 2.17
 Authorization: Bearer <platform-token>
 ```
 
-Request unbind thông thường không cần JSON body. Broker nhận diện binding từ các định danh giao thức và tra cứu dữ liệu đã lưu trong quá trình bind. Cần đối chiếu chính xác header phiên bản, query parameter và response với phiên bản OSB API mà broker công bố.
+An unbind request typically does not require a JSON body. The broker identifies the binding from protocol identifiers and looks up the data stored during the bind process. Always verify the exact version header, query parameters, and response against the OSB API version advertised by the broker.
 
-Phản hồi thành công thường là HTTP `200 OK` với body rỗng. Unbind là thao tác đồng bộ trong hợp đồng OSB API; không áp dụng cơ chế `accepts_incomplete` và `last_operation` giống provision, update hoặc deprovision. Nếu provider cần thời gian để thu hồi quyền, broker phải tổ chức việc gọi provider và xác nhận thu hồi trong giới hạn xử lý của endpoint, hoặc trả lỗi tạm thời để nền tảng có thể retry theo hợp đồng.
+The successful response is typically HTTP `200 OK` with an empty body. Unbind is a synchronous operation in the OSB API contract; the `accepts_incomplete` and `last_operation` mechanism used for provision, update, or deprovision does not apply. If the provider needs time to revoke permissions, the broker must orchestrate the provider call and confirm revocation within the endpoint's processing window, or return a temporary error so the platform can retry per the contract.
 
-## 3. Dữ liệu trong `DeleteServiceInstanceBindingRequest`
+## 3. Data in `DeleteServiceInstanceBindingRequest`
 
-Spring Cloud Open Service Broker ánh xạ request HTTP thành model `DeleteServiceInstanceBindingRequest`. Tên package và accessor cụ thể có thể khác theo phiên bản thư viện, nhưng handler thường cần những định danh sau:
+Spring Cloud Open Service Broker maps the HTTP request to the `DeleteServiceInstanceBindingRequest` model. Specific package and accessor names may vary by library version, but the handler typically needs the following identifiers:
 
-| Dữ liệu | Nguồn | Mục đích |
+| Data | Source | Purpose |
 |---|---|---|
-| `serviceInstanceId` | Path | Xác định instance chứa binding |
-| `bindingId` | Path | Xác định binding cần thu hồi |
-| `serviceDefinitionId` | Query | Kiểm tra binding thuộc service nào |
-| `planId` | Query | Kiểm tra plan tương ứng |
+| `serviceInstanceId` | Path | Identify the instance containing the binding |
+| `bindingId` | Path | Identify the binding to revoke |
+| `serviceDefinitionId` | Query | Verify which service the binding belongs to |
+| `planId` | Query | Verify the corresponding plan |
 
-Request DELETE không nên được xem là nơi cung cấp lại toàn bộ `bind_resource`, `app_guid`, `route` hoặc credentials ban đầu. Những dữ liệu cần để thu hồi phải được lưu thành binding record từ lúc tạo binding. Khi nhận unbind, broker dùng `bindingId` và `serviceInstanceId` để tra cứu record rồi lấy provider credential reference, consumer identity hoặc role đã được cấp.
+The DELETE request should not be expected to provide all of `bind_resource`, `app_guid`, `route`, or the original credentials again. The data needed for revocation must be stored in the binding record when the binding is created. Upon receiving an unbind request, the broker uses `bindingId` and `serviceInstanceId` to look up the record and retrieve the provider credential reference, consumer identity, or granted role.
 
-Điều này đặc biệt quan trọng khi ứng dụng đã bị xóa khỏi nền tảng. Broker vẫn phải biết credential nào cần thu hồi dù app GUID hoặc route hiện không còn được truy vấn được.
+This is especially important when the application has already been deleted from the platform. The broker must still know which credentials to revoke even if the app GUID or route can no longer be queried.
 
 ## 4. `DeleteServiceInstanceBindingResponse`
 
-Khi thu hồi thành công, handler trả `DeleteServiceInstanceBindingResponse`. Response thành công thông thường không cần trả credential mới hoặc dữ liệu kết nối. Framework ánh xạ kết quả thành HTTP response theo OSB API.
+When revocation succeeds, the handler returns `DeleteServiceInstanceBindingResponse`. A successful response normally does not need to return new credentials or connection details. The framework maps the result to an HTTP response according to the OSB API.
 
-Trong các phiên bản Spring Cloud Open Service Broker sử dụng API reactive, response có thể được tạo bằng builder:
+In versions of Spring Cloud Open Service Broker that use the reactive API, the response can be constructed with a builder:
 
 ```java
 return Mono.just(DeleteServiceInstanceBindingResponse.builder().build());
 ```
 
-Ví dụ này biểu diễn response thành công rỗng. Không trả lại password hoặc token trong response unbind. Nếu việc thu hồi không thể hoàn tất, handler phải phát sinh lỗi phù hợp để framework ánh xạ thành error response; không tạo response thành công chỉ vì binding record đã được đánh dấu xóa.
+This example represents an empty successful response. Do not return passwords or tokens in an unbind response. If revocation cannot be completed, the handler must emit an appropriate error for the framework to map to an error response; do not return a success response merely because the binding record has been marked for deletion.
 
-## 5. Đăng ký `ServiceInstanceBindingService`
+## 5. Registering `ServiceInstanceBindingService`
 
-Ứng dụng cung cấp bean triển khai `ServiceInstanceBindingService`. Bean này là adapter giữa framework và use case nghiệp vụ. `deleteServiceInstanceBinding()` nên chuyển request thành command, gọi use case thu hồi và ánh xạ kết quả thành response.
+The application provides a bean implementing `ServiceInstanceBindingService`. This bean serves as the adapter between the framework and business use cases. `deleteServiceInstanceBinding()` should convert the request into a command, invoke the revocation use case, and map the result into a response.
 
-Ví dụ minh họa với kiểu API reactive:
+Illustrative example using the reactive API style:
 
 ```java
 package com.example.broker.binding;
@@ -123,192 +123,192 @@ public class BrokerServiceInstanceBindingService
                 .thenReturn(DeleteServiceInstanceBindingResponse.builder().build());
     }
 
-    // Các phương thức bind khác được triển khai theo interface của phiên bản thư viện.
+    // Other bind methods are implemented according to the library version's interface.
 }
 ```
 
-Đây là ví dụ cấu trúc, không phải cam kết chữ ký cố định cho mọi phiên bản. Cần kiểm tra đúng package, accessor, kiểu trả về và cách biểu diễn lỗi của dependency trong dự án. Một số phiên bản cũ có thể dùng chữ ký đồng bộ. Không tạo controller HTTP riêng nếu framework đã cung cấp endpoint OSB API.
+This is a structural example, not a guarantee of a fixed signature across all versions. Verify the exact packages, accessors, return types, and error representations of the dependency in your project. Some older versions may use synchronous signatures. Do not create a separate HTTP controller if the framework already provides the OSB API endpoints.
 
-Use case `DeleteBindingUseCase` nên phụ trách tra cứu binding, xác minh quan hệ với instance/service/plan, thu hồi provider credential và cập nhật trạng thái. Adapter không nên chứa logic riêng của PostgreSQL, Redis hoặc nhà cung cấp cloud.
+The `DeleteBindingUseCase` should be responsible for looking up the binding, verifying its relationship to the instance/service/plan, revoking the provider credentials, and updating the state. The adapter should not contain logic specific to PostgreSQL, Redis, or a cloud provider.
 
-## 6. Binding record phải đủ dữ liệu để thu hồi
+## 6. Binding records must contain enough data to revoke
 
-Khi bind thành công, broker cần lưu mapping giữa định danh OSB và tài nguyên quyền truy cập ở provider. Một binding record có thể chứa:
+When bind succeeds, the broker must persist the mapping between OSB identifiers and access-permission resources at the provider. A binding record can contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `bindingId` | Định danh binding từ nền tảng |
-| `instanceId` | Service instance được liên kết |
-| `serviceId`, `planId` | Service và plan của binding |
-| `tenantId` | Tenant sở hữu instance/binding |
-| `consumerRef` | App/workload/route đã được chuẩn hóa khi bind |
-| `providerPrincipalId` | User, role hoặc principal được tạo ở provider |
-| `providerCredentialRef` | Tham chiếu đến secret hoặc credential trong secret store |
-| `status` | Trạng thái binding hiện tại |
-| `createdAt`, `revokedAt` | Thời điểm tạo và thu hồi |
+| `bindingId` | Binding identifier from the platform |
+| `instanceId` | Associated service instance |
+| `serviceId`, `planId` | Service and plan of the binding |
+| `tenantId` | Tenant owning the instance/binding |
+| `consumerRef` | Normalized app/workload/route recorded during bind |
+| `providerPrincipalId` | User, role, or principal created at the provider |
+| `providerCredentialRef` | Reference to the secret or credentials in the secret store |
+| `status` | Current binding state |
+| `createdAt`, `revokedAt` | Creation and revocation timestamps |
 
-Không nhất thiết lưu password dạng rõ. Có thể lưu provider principal ID và secret reference, trong khi secret được giữ trong secret manager. Với một số provider, broker có thể không cần đọc lại password để thu hồi vì chỉ cần principal ID để drop user hoặc revoke token.
+It is not necessary to store plaintext passwords. You can store the provider principal ID and secret reference while keeping the secret in a secret manager. For some providers, the broker may not even need to read the password again to revoke access because the principal ID alone suffices to drop the user or revoke the token.
 
-Nếu binding record chỉ lưu `bindingId` mà không lưu provider reference, unbind có thể không biết phải thu hồi user nào. Nếu chỉ lưu `app_guid` mà không lưu principal ID, broker có thể gặp khó khăn khi ứng dụng đã bị xóa hoặc đã đổi tên. Hãy lưu định danh tài nguyên provider ngay khi tạo binding.
+If the binding record stores only `bindingId` without a provider reference, unbind might not know which user to revoke. If it stores only `app_guid` without the principal ID, the broker could run into trouble when the application has been deleted or renamed. Persist the provider resource identifier as soon as the binding is created.
 
-## 7. Các bước thực hiện unbind an toàn
+## 7. Steps to perform a safe unbind
 
-Một quy trình thường có các bước:
+A workflow typically includes these steps:
 
-1. Nhận `serviceInstanceId`, `bindingId`, service ID và plan ID.
-2. Xác thực caller và tra cứu binding record trong phạm vi tenant được phép.
-3. Kiểm tra binding thuộc đúng service instance, service và plan.
-4. Nếu binding đã thu hồi, xử lý theo quy tắc idempotency và phản hồi OSB API.
-5. Đánh dấu binding ở trạng thái `REVOKING` hoặc claim thao tác để ngăn hai request cùng thu hồi.
-6. Gọi provider để thu hồi credential, role, token, policy hoặc quyền truy cập.
-7. Xác nhận provider đã thu hồi hoặc tài nguyên quyền truy cập không còn tồn tại.
-8. Đánh dấu binding `REVOKED`, lưu thời điểm và kết quả audit; giữ tombstone nếu cần chống request lặp.
-9. Trả response thành công.
+1. Receive `serviceInstanceId`, `bindingId`, service ID, and plan ID.
+2. Authenticate the caller and look up the binding record within the permitted tenant scope.
+3. Verify that the binding belongs to the specified service instance, service, and plan.
+4. If the binding is already revoked, handle according to idempotency rules and the OSB API response contract.
+5. Mark the binding in the `REVOKING` state or claim the operation to prevent two requests from revoking simultaneously.
+6. Call the provider to revoke credentials, roles, tokens, policies, or access rights.
+7. Confirm that the provider has revoked access or that the access resource no longer exists.
+8. Mark the binding `REVOKED`, record the timestamp and audit result; keep a tombstone if needed to guard against repeated requests.
+9. Return a successful response.
 
-Không nên xóa binding record trước khi provider thu hồi quyền thành công. Nếu broker xóa mapping rồi provider timeout, credential có thể vẫn hoạt động nhưng broker không còn đủ thông tin để thu hồi ở lần retry sau.
+Do not delete the binding record before the provider successfully revokes permissions. If the broker deletes the mapping and the provider times out, the credentials could remain active while the broker no longer has enough information to revoke them on a subsequent retry.
 
 ```mermaid
 flowchart TD
-    A[DELETE binding request] --> B[Tra cứu và xác minh binding]
-    B --> C{Đã thu hồi?}
-    C -->|Có| D[Áp dụng phản hồi idempotent]
-    C -->|Chưa| E[Claim binding: REVOKING]
-    E --> F[Gọi provider revoke]
-    F --> G{Provider xác nhận?}
-    G -->|Có hoặc đã không tồn tại| H[Lưu REVOKED và tombstone]
-    G -->|Lỗi tạm thời| I[Giữ mapping và ghi lỗi]
-    H --> J[Response thành công]
-    I --> K[Trả lỗi để retry theo hợp đồng]
+    A[DELETE binding request] --> B[Look up and verify binding]
+    B --> C{Already revoked?}
+    C -->|Yes| D[Apply idempotent response]
+    C -->|No| E[Claim binding: REVOKING]
+    E --> F[Call provider revoke]
+    F --> G{Provider confirmed?}
+    G -->|Yes or already absent| H[Save REVOKED and tombstone]
+    G -->|Temporary error| I[Keep mapping and log error]
+    H --> J[Success response]
+    I --> K[Return error for retry per contract]
 ```
 
-## 8. Thu hồi credential và quyền ở provider
+## 8. Revoking credentials and permissions at the provider
 
-Hành động cụ thể phụ thuộc loại dịch vụ:
+Specific actions depend on the service type:
 
-| Dịch vụ | Tài nguyên cần thu hồi | Ví dụ hành động |
+| Service | Resources to revoke | Example actions |
 |---|---|---|
-| PostgreSQL | Database role/user, grants và credential | `REVOKE` quyền, chấm dứt session nếu cần, `DROP ROLE` sau khi xử lý dependency |
-| MySQL | User và grants | `REVOKE` quyền, xóa user hoặc rotate secret |
-| Redis | ACL user hoặc access key | Disable/delete ACL user và xác nhận key mất hiệu lực |
-| Object storage | Access key, policy hoặc service account | Disable key, xóa policy gắn riêng với binding |
-| API service | API key, OAuth client hoặc token grant | Revoke token/client hoặc thu hồi scope |
-| Message broker | User, credential và ACL | Xóa principal hoặc thu hồi quyền trên topic/queue |
+| PostgreSQL | Database role/user, grants, and credentials | `REVOKE` privileges, terminate sessions if needed, `DROP ROLE` after resolving dependencies |
+| MySQL | User and grants | `REVOKE` privileges, drop user or rotate secret |
+| Redis | ACL user or access key | Disable/delete ACL user and verify the key is invalidated |
+| Object storage | Access key, policy, or service account | Disable key, delete binding-specific policy |
+| API service | API key, OAuth client, or token grant | Revoke token/client or revoke scopes |
+| Message broker | User, credentials, and ACLs | Delete principal or revoke permissions on topics/queues |
 
-Thu hồi cần phản ánh hành vi thực tế của provider. Ví dụ, xóa một database user có thể thất bại nếu còn object ownership hoặc dependency. Khi đó broker cần thu hồi grants, chuyển ownership hoặc xóa đối tượng phụ theo chính sách trước khi drop role.
+Revocation must reflect the provider's actual behavior. For instance, dropping a database user may fail if object ownership or dependencies remain. In that case, the broker must revoke grants, transfer ownership, or drop dependent objects according to policy before dropping the role.
 
-Một số hệ thống có session đã xác thực trước thời điểm thu hồi. Xóa credential không nhất thiết kết thúc các session đang mở. Nếu yêu cầu bảo mật cần chấm dứt session ngay, adapter phải gọi thêm thao tác terminate/revoke session mà provider hỗ trợ.
+Some systems have sessions authenticated prior to revocation. Deleting credentials does not necessarily terminate already open sessions. If security requirements call for immediate session termination, the adapter must also invoke any terminate/revoke session operation supported by the provider.
 
-Không xóa credential dùng chung của instance nếu nó còn phục vụ binding khác. Thiết kế principal riêng theo binding giúp thu hồi đúng phạm vi và giảm nguy cơ làm gián đoạn consumer còn hoạt động.
+Do not delete a shared instance credential if it still serves other bindings. Designing dedicated principals per binding scopes revocation cleanly and reduces the risk of disrupting active consumers.
 
-## 9. Idempotency khi DELETE được gửi lại
+## 9. Idempotency when DELETE is resent
 
-Nền tảng có thể gửi lại DELETE nếu mất response, proxy timeout hoặc không biết lần gọi trước đã hoàn tất chưa. Unbind cần có hành vi lặp an toàn.
+The platform may resend DELETE if a response is lost, a proxy times out, or it does not know whether the previous call completed. Unbind must behave safely under retries.
 
-Ví dụ:
+Example:
 
-- Lần đầu broker thu hồi thành công provider principal nhưng mất kết nối trước khi trả response.
-- Nền tảng gửi lại DELETE với cùng `bindingId`.
-- Broker thấy binding đang `REVOKING` hoặc đã `REVOKED`, đối soát provider và không tạo thêm side effect.
+- On the first call, the broker successfully revokes the provider principal but loses the connection before returning the response.
+- The platform resends DELETE with the same `bindingId`.
+- The broker sees the binding is `REVOKING` or already `REVOKED`, reconciles with the provider, and creates no additional side effects.
 
-Một số quy tắc cần thiết:
+Essential rules:
 
-- Cùng binding ID và cùng instance: xử lý theo kết quả đã ghi nhận hoặc xác nhận provider đã không còn principal.
-- Binding ID không tồn tại: trả mã response theo OSB API version và exception mapping của framework; không giả định mọi trường hợp đều là lỗi hạ tầng.
-- Binding ID tồn tại nhưng thuộc instance/service khác: từ chối xung đột hoặc request không hợp lệ, không thu hồi theo dữ liệu không khớp.
-- Provider trả “principal not found”: nếu điều đó chứng minh quyền đã không còn tồn tại, có thể coi bước thu hồi đã đạt mục tiêu và hoàn tất mapping.
-- Provider timeout: không kết luận đã thu hồi; giữ record để đối soát và retry.
+- Same binding ID and same instance: handle according to the recorded outcome or confirm that the principal no longer exists at the provider.
+- Non-existent binding ID: return the response code specified by the OSB API version and framework exception mapping; do not assume every case is an infrastructure error.
+- Binding ID exists but belongs to a different instance/service: reject the conflict or invalid request; do not revoke based on mismatched data.
+- Provider returns "principal not found": if that proves the permissions no longer exist, the revocation step can be considered fulfilled and the mapping finalized.
+- Provider timeout: do not conclude revocation succeeded; retain the record for reconciliation and retry.
 
-Có thể lưu `revocationRequestFingerprint`, `revokedAt` và provider result để xử lý retry. Unique constraint trên `bindingId` cùng `instanceId`, optimistic locking hoặc distributed lock giúp ngăn hai request đồng thời thực hiện cùng một thao tác.
+You can store `revocationRequestFingerprint`, `revokedAt`, and the provider result to handle retries. A unique constraint on `bindingId` with `instanceId`, optimistic locking, or a distributed lock helps prevent two concurrent requests from executing the same operation.
 
-## 10. Phản hồi lỗi và retry
+## 10. Error responses and retries
 
-Không phải lỗi nào cũng có cùng cách xử lý. Broker cần phân biệt lỗi định danh, lỗi trạng thái và lỗi provider.
+Not all errors are handled the same way. The broker must distinguish identifier errors, state errors, and provider errors.
 
-| Tình huống | Hành vi cần có |
+| Scenario | Required behavior |
 |---|---|
-| Binding tồn tại và thu hồi thành công | Trả `200 OK` |
-| Binding đã không còn tồn tại | Ánh xạ theo semantics OSB API và exception mapping của phiên bản đang dùng; trường hợp binding không tồn tại thường được biểu diễn bằng `410 Gone` |
-| Service/plan không khớp binding | Từ chối request theo lỗi giao thức phù hợp |
-| Instance ID không khớp binding record | Không thu hồi; trả lỗi không tìm thấy hoặc không hợp lệ theo mapping đã cấu hình |
-| Provider từ chối do dependency nghiệp vụ | Giữ binding record, trả lỗi có thể chẩn đoán và xử lý theo chính sách |
-| Provider timeout hoặc lỗi mạng tạm thời | Giữ mapping, trả lỗi server-side để nền tảng có thể retry |
-| Provider xác nhận principal đã bị xóa trước đó | Đánh dấu hoàn tất nếu trạng thái thực tế đã đạt mục tiêu |
+| Binding exists and revocation succeeds | Return `200 OK` |
+| Binding no longer exists | Map according to OSB API semantics and the exception mapping of the version in use; a non-existent binding is commonly represented by `410 Gone` |
+| Service/plan does not match binding | Reject the request with the appropriate protocol error |
+| Instance ID does not match binding record | Do not revoke; return not-found or invalid-request error per configured mapping |
+| Provider rejects due to business dependency | Retain the binding record, return a diagnosable error, and handle per policy |
+| Provider timeout or transient network error | Retain the mapping, return a server-side error so the platform can retry |
+| Provider confirms principal was previously deleted | Mark complete if the actual state has reached the target |
 
-Mã HTTP cuối cùng phải tuân theo OSB API version và exception mapping của Spring Cloud Open Service Broker. Không chuyển mọi exception thành `500`, và không trả `200` nếu credential vẫn còn hoạt động mà broker chưa có xác nhận thu hồi.
+Final HTTP status codes must follow the OSB API version and Spring Cloud Open Service Broker exception mapping. Do not turn every exception into `500`, and do not return `200` if the credentials are still active and the broker lacks confirmation of revocation.
 
-Nếu provider có lỗi tạm thời, broker có thể retry nội bộ trong giới hạn ngắn phù hợp với request timeout. Khi không thể hoàn tất trong thời gian xử lý HTTP, giữ trạng thái và trả lỗi tạm thời để nền tảng thử lại. Vì unbind không dùng async operation theo OSB API, không trả `202` hoặc operation ID như cách giải quyết mặc định.
+If the provider experiences a transient error, the broker may retry internally within a short limit compatible with the request timeout. When completion is not possible within the HTTP processing window, preserve state and return a transient error so the platform can retry. Because unbind does not use async operations under the OSB API, do not return `202` or an operation ID as a default workaround.
 
-## 11. Đồng bộ trạng thái binding và xử lý crash
+## 11. Synchronizing binding state and handling crashes
 
-Thu hồi ở provider và cập nhật database broker là hai hệ thống khác nhau, nên không thể mặc định chúng nằm trong cùng một transaction ACID.
+Revoking at the provider and updating the broker database happen across two separate systems, so they cannot be assumed to fall inside a single ACID transaction.
 
-Ví dụ crash:
+Crash example:
 
-1. Broker đánh dấu `REVOKING`.
-2. Provider đã xóa principal thành công.
-3. Broker dừng trước khi cập nhật binding thành `REVOKED`.
-4. Nền tảng retry DELETE.
+1. The broker marks `REVOKING`.
+2. The provider deletes the principal successfully.
+3. The broker stops before updating the binding to `REVOKED`.
+4. The platform retries DELETE.
 
-Khi khởi động lại, broker cần đối soát provider bằng `providerPrincipalId` hoặc idempotency key. Nếu principal đã không còn, broker hoàn tất trạng thái `REVOKED` và trả kết quả tương ứng. Nếu principal vẫn còn, broker tiếp tục thu hồi.
+Upon restart, the broker needs to reconcile with the provider using `providerPrincipalId` or an idempotency key. If the principal is already gone, the broker finalizes the `REVOKED` state and returns the corresponding result. If the principal still exists, the broker continues revoking it.
 
-Một state model nội bộ có thể là:
+An internal state model can look like this:
 
 ```mermaid
 stateDiagram-v2
     [*] --> ACTIVE
-    ACTIVE --> REVOKING: nhận DELETE
-    REVOKING --> REVOKED: provider xác nhận
-    REVOKING --> REVOKE_FAILED: lỗi có thể retry
-    REVOKE_FAILED --> REVOKING: retry/đối soát
+    ACTIVE --> REVOKING: receive DELETE
+    REVOKING --> REVOKED: provider confirms
+    REVOKING --> REVOKE_FAILED: retryable error
+    REVOKE_FAILED --> REVOKING: retry/reconcile
     REVOKED --> [*]
 ```
 
-Đây là trạng thái nội bộ của broker, không phải trạng thái OSB operation bất đồng bộ. Nền tảng nhận kết quả qua response của DELETE. Broker có thể giữ tombstone `REVOKED` trong một khoảng thời gian để xử lý request lặp và audit, sau đó mới dọn dữ liệu không còn cần thiết.
+These are the broker's internal states, not asynchronous OSB operation states. The platform receives the outcome via the DELETE response. The broker may keep a `REVOKED` tombstone for a period to handle repeated requests and auditing before purging unneeded data.
 
-## 12. Quan hệ giữa unbind và deprovision instance
+## 12. Relationship between unbind and instance deprovision
 
-Vòng đời thông thường là consumer ngừng sử dụng binding, nền tảng gọi unbind, sau đó khi không còn cần service instance thì gọi deprovision. Broker cần giữ đúng ranh giới này.
+The normal lifecycle is that a consumer stops using a binding, the platform calls unbind, and then when the service instance is no longer needed, it calls deprovision. The broker must maintain this boundary.
 
-- Unbind một binding không được xóa instance.
-- Deprovision cần xác định và xử lý các binding còn tồn tại theo quy tắc OSB API và chính sách dịch vụ.
-- Không để unbind một binding làm mất credential của binding khác.
-- Không để deprovision xóa instance trong khi một binding vẫn đang được tạo hoặc thu hồi mà không có cơ chế điều phối.
-- Nếu instance đang `DEPROVISIONING`, request unbind đến muộn cần được xử lý theo state machine và mapping đã lưu.
+- Unbinding one binding must not delete the instance.
+- Deprovision must identify and handle any remaining bindings according to OSB API rules and service policy.
+- Do not let unbinding one binding invalidate credentials of another binding.
+- Do not let deprovision delete the instance while a binding is still being created or revoked without a coordination mechanism.
+- If the instance is `DEPROVISIONING`, a late unbind request must be handled according to the state machine and stored mapping.
 
-Nên có khóa hoặc cơ chế tuần tự hóa theo instance khi các thao tác bind, unbind và deprovision có thể cạnh tranh. Ví dụ deprovision chuyển instance sang `DELETING`, ngăn binding mới; các binding hiện hữu được thu hồi trước hoặc trong quy trình xóa theo policy. Cần tránh race condition khiến worker xóa database trước khi unbind đã thu hồi xong quyền.
+There should be locking or serialization per instance when bind, unbind, and deprovision operations may contend. For example, deprovision transitions the instance to `DELETING`, blocking new bindings; existing bindings are revoked before or during the deletion workflow according to policy. Avoid race conditions where a worker drops the database before unbind finishes revoking permissions.
 
-## 13. Bảo mật khi thu hồi binding
+## 13. Security during binding revocation
 
-Unbind là thao tác nhạy cảm vì nó thay đổi quyền truy cập. Broker cần:
+Unbind is a sensitive operation because it alters access permissions. The broker must:
 
-- Xác thực nền tảng gọi API và kiểm tra quyền trên service instance/binding.
-- Ràng buộc `bindingId` với `instanceId`, tenant và service đã lưu.
-- Chỉ thu hồi provider principal thuộc binding đó; không dùng dữ liệu consumer tùy ý từ request để chọn principal.
-- Bảo vệ provider token và secret reference.
-- Không ghi password, API key hoặc token vào log.
-- Ghi audit event gồm actor, tenant, instance, binding, provider reference, thời điểm và kết quả.
-- Hạn chế nội dung lỗi để không tiết lộ tên host, username nội bộ hoặc cấu trúc provider.
+- Authenticate the platform calling the API and check permissions on the service instance/binding.
+- Bind `bindingId` to the stored `instanceId`, tenant, and service.
+- Revoke only the provider principal belonging to that binding; do not use arbitrary consumer data from the request to select the principal.
+- Protect provider tokens and secret references.
+- Do not log passwords, API keys, or tokens.
+- Record audit events including actor, tenant, instance, binding, provider reference, timestamp, and outcome.
+- Limit error details so hostnames, internal usernames, or provider structure are not disclosed.
 
-Operation ID hoặc binding ID không phải cơ chế xác thực. Người gọi cần được xác thực và được phép thao tác trong tenant tương ứng. Nếu một binding ID bị đoán hoặc lộ, broker vẫn phải kiểm tra ownership trước khi thu hồi.
+An operation ID or binding ID is not an authentication mechanism. The caller must be authenticated and authorized to operate within the corresponding tenant. Even if a binding ID is guessed or leaked, the broker must still verify ownership before revoking.
 
-## 14. Kiểm thử `deleteServiceInstanceBinding()`
+## 14. Testing `deleteServiceInstanceBinding()`
 
-Nên kiểm thử cả hành vi adapter, use case và tích hợp provider.
+Both adapter behavior, use cases, and provider integration should be tested.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Binding tồn tại, provider revoke thành công | Binding thành `REVOKED`, response thành công |
-| Binding không tồn tại | Exception/HTTP status đúng OSB API version |
-| Binding thuộc instance khác | Không gọi provider, trả lỗi phù hợp |
-| Service ID hoặc plan ID không khớp | Từ chối request, không thu hồi nhầm |
-| Provider báo principal đã bị xóa | Hoàn tất theo chính sách idempotent |
-| Provider timeout | Giữ mapping và trạng thái có thể retry |
-| Hai DELETE đồng thời | Chỉ một luồng thu hồi provider; luồng còn lại nhận kết quả nhất quán |
-| Broker crash sau provider revoke | Retry/đối soát hoàn tất `REVOKED` mà không tạo side effect mới |
-| Unbind một trong nhiều binding | Các binding khác và instance vẫn hoạt động |
-| Deprovision chạy đồng thời | State/lock ngăn xóa instance trước khi xử lý binding theo policy |
+| Binding exists, provider revoke succeeds | Binding becomes `REVOKED`, response succeeds |
+| Binding does not exist | Exception/HTTP status matches OSB API version |
+| Binding belongs to another instance | Provider is not called, appropriate error returned |
+| Service ID or plan ID mismatch | Request rejected, no accidental revocation |
+| Provider reports principal already deleted | Completed per idempotent policy |
+| Provider timeout | Mapping and retryable state preserved |
+| Two concurrent DELETE calls | Only one flow revokes at provider; the other receives consistent result |
+| Broker crashes after provider revoke | Retry/reconciliation completes `REVOKED` without new side effects |
+| Unbind one of multiple bindings | Other bindings and the instance keep working |
+| Concurrent deprovision | State/lock prevents deleting instance before bindings are handled per policy |
 
-Ví dụ unit test cho use case với provider giả lập:
+Example unit test for the use case with a mocked provider:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -335,39 +335,39 @@ class DeleteBindingUseCaseTest {
 }
 ```
 
-Đây là test minh họa; chữ ký repository và use case tùy thiết kế ứng dụng. Integration test cần xác minh provider thực sự thu hồi credential, quyền cũ không còn dùng được và binding khác không bị ảnh hưởng.
+This is an illustrative test; repository and use case signatures depend on application design. Integration tests must verify that the provider actually revokes the credentials, old credentials no longer work, and other bindings are unaffected.
 
-## 15. Những lỗi triển khai thường gặp
+## 15. Common implementation mistakes
 
-**Chỉ xóa binding record:** credential ở provider vẫn hoạt động. Hãy thu hồi quyền thực tế trước khi đánh dấu hoàn tất.
+**Deleting only the binding record:** credentials at the provider remain active. Revoke actual permissions before marking complete.
 
-**Xóa cả service instance khi unbind:** làm gián đoạn các consumer khác. Chỉ thu hồi tài nguyên gắn với binding được yêu cầu.
+**Deleting the entire service instance on unbind:** disrupts other consumers. Only revoke resources tied to the requested binding.
 
-**Dựa vào `app_guid` trong request DELETE:** unbind request không phải lúc nào cũng có lại dữ liệu consumer. Dùng mapping đã lưu từ thao tác bind.
+**Relying on `app_guid` in the DELETE request:** unbind requests do not always re-supply consumer data. Use the mapping saved during the bind operation.
 
-**Xóa record trước khi provider thành công:** làm mất thông tin cần thiết để retry. Giữ record/tombstone cho đến khi xác nhận thu hồi.
+**Deleting the record before the provider succeeds:** loses the information needed to retry. Keep the record/tombstone until revocation is confirmed.
 
-**Coi timeout là đã thu hồi:** provider có thể đã hoặc chưa thực hiện lệnh. Cần reconciliation trước khi kết luận.
+**Treating a timeout as revoked:** the provider may or may not have executed the command. Reconciliation is required before concluding.
 
-**Không xử lý request lặp:** nền tảng retry có thể khiến broker báo lỗi không cần thiết hoặc tạo side effect trùng. Dùng trạng thái và provider reference để xử lý idempotent.
+**Not handling repeated requests:** platform retries can cause the broker to return unnecessary errors or produce duplicate side effects. Use state and provider references for idempotent handling.
 
-**Trả `202` cho unbind:** không áp dụng cơ chế async provision/update cho endpoint unbind. Hãy theo hợp đồng đồng bộ của OSB API.
+**Returning `202` for unbind:** do not apply the async provision/update mechanism to the unbind endpoint. Follow the synchronous OSB API contract.
 
-**Thu hồi credential dùng chung:** làm mất quyền của binding khác. Tạo principal riêng theo binding hoặc quản lý grants theo scope có thể thu hồi độc lập.
+**Revoking shared credentials:** revokes access for other bindings. Create per-binding principals or manage grants at an independently revocable scope.
 
-## 16. Trình tự triển khai cho service broker
+## 16. Implementation sequence for a service broker
 
-Khi xây dựng `deleteServiceInstanceBinding()` cho broker, có thể thực hiện theo trình tự:
+When building `deleteServiceInstanceBinding()` for a broker, you can follow this sequence:
 
-1. Xác định dữ liệu binding được lưu lúc bind và provider principal/reference tương ứng.
-2. Xây dựng request mapper từ `DeleteServiceInstanceBindingRequest` sang command nghiệp vụ.
-3. Xác thực instance, binding, service, plan và tenant trước khi gọi provider.
-4. Thiết kế trạng thái `ACTIVE`, `REVOKING`, `REVOKED` và cơ chế khóa/optimistic locking.
-5. Viết provider adapter thu hồi credential, role, token hoặc policy đúng phạm vi.
-6. Xử lý provider timeout, principal đã mất, retry và reconciliation.
-7. Chỉ đánh dấu `REVOKED` khi đã xác nhận quyền truy cập không còn hiệu lực.
-8. Ánh xạ kết quả thành `DeleteServiceInstanceBindingResponse` hoặc lỗi OSB API tương ứng.
-9. Phối hợp unbind với bind mới và deprovision để tránh race condition.
-10. Kiểm thử idempotency, crash recovery, nhiều binding trên cùng instance và quyền truy cập sau thu hồi.
+1. Identify the binding data stored at bind time and the corresponding provider principal/reference.
+2. Build a request mapper from `DeleteServiceInstanceBindingRequest` to the business command.
+3. Validate the instance, binding, service, plan, and tenant before calling the provider.
+4. Design `ACTIVE`, `REVOKING`, `REVOKED` states and locking/optimistic locking mechanisms.
+5. Write a provider adapter that revokes credentials, roles, tokens, or policies within the proper scope.
+6. Handle provider timeouts, missing principals, retries, and reconciliation.
+7. Mark `REVOKED` only after confirming access permissions are no longer valid.
+8. Map the result to `DeleteServiceInstanceBindingResponse` or the corresponding OSB API error.
+9. Coordinate unbind with new binds and deprovision to avoid race conditions.
+10. Test idempotency, crash recovery, multiple bindings on the same instance, and post-revocation access.
 
-Khi `deleteServiceInstanceBinding()` thu hồi đúng provider principal, giữ mapping đủ lâu để xử lý retry và chỉ hoàn tất sau khi quyền truy cập đã mất hiệu lực, broker duy trì được ranh giới giữa vòng đời binding và vòng đời instance. Đây là điều kiện quan trọng để service broker bảo vệ credential và quản lý consumer an toàn trong suốt quá trình sử dụng dịch vụ.
+When `deleteServiceInstanceBinding()` revokes the right provider principal, preserves mappings long enough to handle retries, and completes only after access permissions lose validity, the broker maintains the boundary between the binding lifecycle and the instance lifecycle. This is essential for a service broker to protect credentials and manage consumers safely throughout service usage.

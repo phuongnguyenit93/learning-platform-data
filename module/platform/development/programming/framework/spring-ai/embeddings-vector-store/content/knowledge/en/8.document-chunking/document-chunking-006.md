@@ -1,133 +1,133 @@
-# Thiết kế phần ngữ cảnh chồng lấp bằng bộ chia tùy chỉnh khi cần
+# Designing Context Overlap With a Custom Splitter When Needed
 
-Khi chia tài liệu thành các chunk để tạo embedding, ranh giới chunk có thể cắt ngang một câu, một bước trong quy trình hoặc một điều kiện giải thích cho đoạn tiếp theo. Nếu mỗi chunk được truy xuất độc lập, phần đầu hoặc cuối bị tách có thể thiếu thông tin để hiểu đúng ý. **Ngữ cảnh chồng lấp (overlap)** giải quyết một phần vấn đề bằng cách lặp lại một đoạn ở cuối chunk trước vào đầu chunk sau.
+When splitting documents into chunks for embedding, a chunk boundary can cut across a sentence, a step in a procedure, or a condition explaining the next paragraph. If each chunk is retrieved independently, the separated start or end may lack the information needed to understand the intended meaning. **Context overlap** partially solves this problem by repeating a portion from the end of the previous chunk at the start of the next chunk.
 
-Overlap hữu ích khi nội dung có quan hệ liên tục qua ranh giới, nhưng làm tăng số token phải embedding, dung lượng lưu trữ và khả năng retrieval trả về các đoạn gần như trùng nhau. Vì vậy, ứng dụng Spring AI nên chọn overlap theo cấu trúc tài liệu và kết quả đánh giá. Khi `TokenTextSplitter` hoặc splitter có sẵn không giữ được ranh giới nghiệp vụ cần thiết, có thể xây dựng bộ chia tùy chỉnh và đưa nó vào pipeline `DocumentTransformer`.
+Overlap is useful when content has continuous dependencies across boundaries, but it increases the number of tokens to embed, storage volume, and the chance that retrieval returns near-duplicate passages. Therefore, a Spring AI application should choose overlap based on document structure and evaluation results. When `TokenTextSplitter` or built-in splitters cannot preserve required domain boundaries, you can build a custom splitter and plug it into the `DocumentTransformer` pipeline.
 
-## 1. Vì sao cần ngữ cảnh chồng lấp?
+## 1. Why Is Context Overlap Needed?
 
-Giả sử một tài liệu hướng dẫn có hai câu liên tiếp:
+Suppose a guide has two consecutive sentences:
 
-> Trước khi khởi động lại dịch vụ, hãy kiểm tra trạng thái health check và xác nhận không có rollout đang chạy.
+> Before restarting the service, check the health check status and verify that no rollout is currently running.
 >
-> Nếu health check vẫn thất bại sau khi khởi động lại, hãy dừng rollout và chuyển sự cố cho nhóm vận hành.
+> If the health check still fails after restarting, halt the rollout and escalate the incident to the operations team.
 
-Nếu ranh giới chunk nằm giữa hai câu, chunk thứ hai có thể bắt đầu bằng từ “Nếu” mà thiếu điều kiện hoặc ngữ cảnh về bước vừa thực hiện. Khi truy vấn chỉ lấy chunk thứ hai, mô hình có thể không biết health check nào cần kiểm tra hoặc rollout nào cần dừng.
+If a chunk boundary falls between the two sentences, the second chunk starts with “If” while missing the context of which health check or preceding action is referenced. When a query retrieves only the second chunk, the model may not know which health check to inspect or which rollout to stop.
 
-Với overlap, một phần cuối của chunk trước được lặp lại ở đầu chunk sau:
+With overlap, a trailing portion of the previous chunk is repeated at the start of the next chunk:
 
 ```text
 Chunk 1:
-  ... kiểm tra trạng thái health check và xác nhận không có rollout đang chạy.
+  ... check the health check status and verify that no rollout is currently running.
 
 Chunk 2:
-  [OVERLAP] ... xác nhận không có rollout đang chạy.
-  Nếu health check vẫn thất bại sau khi khởi động lại, hãy dừng rollout ...
+  [OVERLAP] ... verify that no rollout is currently running.
+  If the health check still fails after restarting, halt the rollout ...
 ```
 
-Nhờ vậy, chunk sau mang theo một phần ngữ cảnh cần thiết để hiểu nội dung tiếp theo. Overlap đặc biệt hữu ích với:
+As a result, the subsequent chunk carries part of the context needed to interpret what follows. Overlap is especially helpful for:
 
-- Văn bản có câu dài hoặc ý giải thích nối tiếp nhau.
-- Hướng dẫn thao tác có các bước phụ thuộc thứ tự.
-- Tài liệu kỹ thuật có điều kiện, ngoại lệ hoặc định nghĩa ở gần ranh giới.
-- Nội dung được chia theo kích thước token cố định mà không trùng hoàn toàn với ranh giới đoạn.
-- Tài liệu PDF có đoạn văn tiếp tục qua trang kế tiếp.
+- Text with long sentences or consecutive explanatory ideas.
+- Operational guides with order-dependent steps.
+- Technical documentation with conditions, exceptions, or definitions near boundaries.
+- Content split by fixed token counts that do not align cleanly with paragraph breaks.
+- PDF documents where paragraphs continue across pages.
 
-Overlap không thể khôi phục ngữ cảnh đã mất trước khi đọc tài liệu. Nếu chunker đã bỏ tiêu đề, bảng, điều kiện hoặc phần mở đầu, việc lặp lại vài token cuối không sửa được dữ liệu bị thiếu. Cần giữ chất lượng trích xuất và cấu trúc tài liệu từ bước đầu.
+Overlap cannot restore context that was already lost before document reading. If the chunker stripped out headings, tables, conditions, or introductions, repeating a few trailing tokens will not repair missing data. Extraction quality and document structure must be preserved from the start.
 
-## 2. Các khái niệm và công thức cần nắm
+## 2. Key Concepts and Formulas
 
-Giả sử:
+Suppose:
 
-- `C`: kích thước mục tiêu của một chunk, tính theo token.
-- `O`: số token được lặp lại giữa hai chunk liền kề.
-- `S`: bước tiến (stride), tức lượng nội dung mới được thêm vào mỗi lần tạo chunk tiếp theo.
+- `C`: target size of a chunk, measured in tokens.
+- `O`: number of tokens repeated between two adjacent chunks.
+- `S`: stride, meaning the amount of new content added when creating each subsequent chunk.
 
-Với các chunk có kích thước gần bằng nhau:
+For chunks of roughly equal size:
 
 \[
 S = C - O
 \]
 
-Ví dụ, chunk mục tiêu 500 token và overlap 80 token:
+For example, with a 500-token target chunk and 80-token overlap:
 
 \[
 C=500,\quad O=80,\quad S=420
 \]
 
-Chunk tiếp theo bắt đầu lùi lại 80 token so với điểm kết thúc chunk trước. Mỗi chunk sau đó có khoảng 420 token mới và 80 token lặp lại.
+The next chunk starts 80 tokens back from the end of the previous chunk. Each subsequent chunk contains roughly 420 new tokens and 80 repeated tokens.
 
-### 2.1. Overlap làm tăng lượng dữ liệu như thế nào?
+### 2.1. How Does Overlap Increase Data Volume?
 
-Với các chunk đầy đủ, tỷ lệ token được xử lý so với văn bản gốc có thể ước lượng bằng:
+For full chunks, the ratio of processed tokens to source text can be estimated as:
 
 \[
 \text{Duplication factor} \approx \frac{C}{C-O}
 \]
 
-Phần token lặp lại thêm so với lượng token mới xấp xỉ:
+The extra repeated tokens relative to new tokens is approximately:
 
 \[
 \text{Overhead} \approx \frac{O}{C-O}
 \]
 
-Với `C=500` và `O=80`:
+With `C=500` and `O=80`:
 
 \[
 \frac{500}{420}\approx1.19
 \]
 
-Pipeline xử lý xấp xỉ 1,19 lần lượng token gốc, tương đương khoảng 19% phần token lặp thêm trong trường hợp lý tưởng. Thực tế còn phụ thuộc chunk cuối, ranh giới câu/đoạn, cách tokenizer tính dấu phân cách và việc loại bỏ nội dung rỗng.
+The pipeline processes approximately 1.19 times the original token volume, equivalent to roughly 19% extra repeated tokens in the ideal case. Actual overhead also depends on trailing chunks, sentence/paragraph boundaries, how the tokenizer counts separators, and empty-content filtering.
 
-| Kích thước chunk `C` | Overlap `O` | Stride `S` | Overhead ước lượng |
+| Chunk size `C` | Overlap `O` | Stride `S` | Estimated overhead |
 |---:|---:|---:|---:|
 | 500 | 0 | 500 | 0% |
-| 500 | 50 | 450 | 11,1% |
-| 500 | 80 | 420 | 19,0% |
-| 500 | 150 | 350 | 42,9% |
+| 500 | 50 | 450 | 11.1% |
+| 500 | 80 | 420 | 19.0% |
+| 500 | 150 | 350 | 42.9% |
 | 500 | 250 | 250 | 100% |
 
-Khi overlap bằng một nửa kích thước chunk, lượng token phải xử lý có thể gần gấp đôi. Vì vậy, tăng overlap cần có lý do từ chất lượng truy xuất, không nên tăng theo cảm tính.
+When overlap equals half the chunk size, the number of tokens to process nearly doubles. Therefore, increasing overlap must be justified by retrieval quality rather than guesswork.
 
-### 2.2. Chọn đơn vị đo phù hợp
+### 2.2. Choosing the Right Measurement Unit
 
-Kích thước embedding model thường được giới hạn theo token. Đếm ký tự hoặc số từ không tương đương với đếm token:
+Embedding model inputs are usually bounded by tokens. Counting characters or words is not equivalent to counting tokens:
 
-- Một mã định danh dài có thể được tokenizer tách thành nhiều token.
-- Tiếng Việt có dấu, từ ghép, dấu câu và cách viết tắt có thể tạo số token khác nhau.
-- Code, JSON, URL và bảng có phân bố token khác văn xuôi.
-- Hai chuỗi cùng số ký tự có thể có số token rất khác nhau.
+- A long identifier may be split into multiple tokens by the tokenizer.
+- Vietnamese diacritics, compound words, punctuation, and abbreviations can produce varying token counts.
+- Code, JSON, URLs, and tables have different token distributions than prose.
+- Two strings of identical character length can have very different token counts.
 
-Trong production, nên dùng tokenizer hoặc bộ đếm tương thích với model embedding. Nếu chỉ dùng ký tự làm đơn vị gần đúng, cần đặt giới hạn an toàn và kiểm tra lại bằng tokenizer thực tế trước khi gửi request.
+In production, use a tokenizer or counter compatible with your embedding model. If you use characters only as a rough approximation, apply a safety margin and re-verify with the real tokenizer before sending requests.
 
-### 2.3. Overlap theo token hay theo cấu trúc?
+### 2.3. Token-Based or Structure-Based Overlap?
 
-Overlap theo token dễ định lượng nhưng có thể cắt giữa từ, câu hoặc dòng code. Overlap theo câu/đoạn giữ ranh giới ngữ nghĩa tốt hơn nhưng số token lặp lại không cố định.
+Token-based overlap is easy to quantify but can cut mid-word, mid-sentence, or mid-code line. Sentence- or paragraph-based overlap preserves semantic boundaries better, though the number of repeated tokens is variable.
 
-Một cách kết hợp là:
+A hybrid approach is:
 
-1. Ưu tiên chia theo heading, đoạn, câu hoặc khối cấu trúc.
-2. Gom các đơn vị đó cho đến khi gần kích thước mục tiêu.
-3. Khi bắt đầu chunk mới, lặp lại một số đơn vị cuối trong giới hạn token overlap.
-4. Nếu một đơn vị riêng lẻ vượt giới hạn chunk, chia nhỏ đơn vị đó bằng tokenizer-aware fallback.
+1. Prioritize splitting by heading, paragraph, sentence, or structural block.
+2. Pack those units until approaching the target size.
+3. When starting a new chunk, repeat several trailing units within the overlap token budget.
+4. If an individual unit exceeds the chunk limit, split that unit using a tokenizer-aware fallback.
 
-Đây là cách tiếp cận phù hợp với bộ chia tùy chỉnh: bảo toàn ranh giới có ý nghĩa trước, dùng giới hạn token để kiểm soát kích thước.
+This approach works well for custom splitters: preserve meaningful boundaries first, then use token limits to control size.
 
-## 3. Chọn overlap theo loại dữ liệu
+## 3. Choosing Overlap by Data Type
 
-Không có một tỷ lệ overlap tối ưu cho mọi tài liệu. Mức phù hợp phụ thuộc cấu trúc nội dung, độ dài câu, cách đặt câu hỏi và mức độ chấp nhận nhiễu trong kết quả.
+There is no single optimal overlap ratio for every document. The right level depends on content structure, sentence length, query patterns, and tolerance for noise in search results.
 
-| Loại dữ liệu | Chiến lược gợi ý | Lưu ý |
+| Data Type | Recommended Strategy | Notes |
 |---|---|---|
-| Văn xuôi, bài viết | Overlap theo câu hoặc đoạn ngắn | Giữ chủ thể và câu giải thích liên quan |
-| Hướng dẫn từng bước | Lặp lại bước trước hoặc tiêu đề nhóm bước | Tránh ghép hai quy trình độc lập |
-| Tài liệu API | Giữ tên endpoint, heading và khối request/response | Không tách code block khỏi phần mô tả |
-| Code | Chia theo class, method hoặc block logic | Overlap theo dòng có thể làm code mất cấu trúc hoặc trùng khai báo |
-| Bảng | Lặp lại header cột cùng các hàng được chia | Mỗi chunk phải hiểu được tên cột và đơn vị |
-| PDF theo trang | Mang theo heading hoặc đoạn cuối trang trước khi cần | Giữ metadata số trang của mọi phần nguồn |
-| Log và sự kiện | Chia theo cửa sổ thời gian hoặc nhóm sự kiện | Không để overlap làm trùng đếm sự kiện |
+| Prose, articles | Overlap by sentence or short paragraph | Keep subjects and related explanations connected |
+| Step-by-step guides | Repeat the previous step or step group heading | Avoid merging two independent procedures |
+| API documentation | Keep endpoint name, heading, and request/response blocks | Do not separate code blocks from descriptions |
+| Code | Split by class, method, or logical block | Line-based overlap can break code structure or duplicate declarations |
+| Tables | Repeat column headers with each split row group | Every chunk must preserve column names and units |
+| Paginated PDFs | Carry over heading or trailing paragraph from previous page when needed | Preserve page number metadata for all source segments |
+| Logs and events | Split by time window or event group | Never let overlap double-count events |
 
-Ví dụ với bảng, nếu chia hàng thành hai chunk thì chunk sau cần lặp lại tên cột:
+For tables, if rows are split across two chunks, the second chunk must repeat the column headers:
 
 ```text
 Chunk 1:
@@ -144,82 +144,82 @@ Chunk 2:
 | api-c   | 510 ms      | 2.1%       |
 ```
 
-Trong ví dụ, hàng `api-b` được lặp lại để minh họa overlap theo hàng. Khi triển khai, cần tránh để ứng dụng tính `api-b` hai lần trong các phép tổng hợp. Nếu dữ liệu là bảng có cấu trúc, tốt hơn nên giữ bản ghi chuẩn trong hệ thống dữ liệu và dùng chunk text cho tìm kiếm ngữ nghĩa.
+In this example, the `api-b` row is repeated to illustrate row-level overlap. In practice, avoid letting the application count `api-b` twice in aggregations. For structured tabular data, it is better to store canonical records in a structured datastore and use text chunks for semantic search.
 
-## 4. Khi nào nên dùng splitter có sẵn và khi nào cần splitter tùy chỉnh?
+## 4. When to Use Built-In Splitters vs. Custom Splitters
 
-Spring AI cung cấp `TokenTextSplitter` để chia document theo giới hạn kích thước văn bản/token và có các tham số điều khiển kích thước, ngưỡng tối thiểu, số token tối thiểu và cách ghép nội dung. Đây là điểm bắt đầu hợp lý khi tài liệu chủ yếu là văn xuôi và chính sách chia đoạn tiêu chuẩn đáp ứng yêu cầu.
+Spring AI provides `TokenTextSplitter` to split documents by text/token size limits with parameters controlling chunk size, minimum thresholds, minimum embedding length, and separator handling. It is a sensible starting point when documents are mostly prose and standard splitting rules meet requirements.
 
-Nên cân nhắc bộ chia tùy chỉnh khi:
+Consider a custom splitter when:
 
-- Cần overlap theo câu, heading hoặc cấu trúc nghiệp vụ thay vì cắt theo độ dài đơn thuần.
-- Bảng cần lặp lại header, code cần giữ nguyên block hoặc log cần chia theo thời gian.
-- Metadata cần lưu offset, trang, section, parent ID hoặc revision cụ thể.
-- Cần quy tắc đặc biệt cho văn bản tiếng Việt, mã định danh hoặc tài liệu nội bộ.
-- Kết quả đánh giá cho thấy splitter mặc định thường cắt mất điều kiện hoặc quan hệ giữa các đoạn.
+- You need overlap aligned to sentences, headings, or domain structures rather than pure length cuts.
+- Tables must repeat headers, code must preserve intact blocks, or logs must split by time windows.
+- Metadata must record exact offsets, pages, sections, parent IDs, or revisions.
+- Special rules are needed for Vietnamese text, identifiers, or internal document formats.
+- Evaluation shows the default splitter frequently severs conditions or relationships between passages.
 
-Không cần viết custom splitter chỉ để thay một con số overlap nếu splitter có sẵn đã đáp ứng. Bộ chia tùy chỉnh làm tăng mã cần duy trì, cần có kiểm thử ranh giới và phải được đánh giá lại khi thay tokenizer hoặc embedding model.
+Do not write a custom splitter just to change an overlap number if a built-in splitter already works. A custom splitter adds code to maintain, requires boundary tests, and must be re-evaluated whenever switching tokenizers or embedding models.
 
-### 4.1. Đánh giá trước khi thay splitter
+### 4.1. Evaluate Before Replacing the Splitter
 
-Trước khi viết code mới, lấy một tập tài liệu đại diện và so sánh:
+Before writing new code, inspect a representative document set and check:
 
-- Ranh giới chunk hiện tại có cắt ngang câu, heading, bảng hoặc code không?
-- Truy vấn thực tế có cần phần ngữ cảnh nằm ở chunk kế cận không?
-- Có bao nhiêu kết quả retrieval gần như trùng nhau?
-- Số token embedding và số vector tăng bao nhiêu khi thêm overlap?
-- Có thể khắc phục bằng cách thêm heading hoặc metadata mà không lặp nội dung không?
+- Do current chunk boundaries cut across sentences, headings, tables, or code?
+- Do real queries require context sitting in an adjacent chunk?
+- How many retrieval results are near-duplicates?
+- How much do embedded tokens and vector count increase when adding overlap?
+- Can the issue be fixed by prepending headings or metadata without duplicating body text?
 
-Nếu lỗi chủ yếu do mất tiêu đề, bổ sung tiêu đề vào mỗi chunk có thể hiệu quả hơn lặp lại cả đoạn trước. Nếu lỗi do điều kiện ở câu trước, overlap theo câu có thể phù hợp hơn.
+If failures stem mainly from missing headings, prepending headings to each chunk may be more effective than repeating the entire prior paragraph. If failures stem from conditions in the preceding sentence, sentence-based overlap may be more appropriate.
 
-## 5. Thiết kế bộ chia tùy chỉnh
+## 5. Designing a Custom Splitter
 
-Một custom splitter tốt nên tách riêng các trách nhiệm để có thể kiểm soát và kiểm thử:
+A well-designed custom splitter separates responsibilities so each part can be controlled and tested:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Boundary detector | Xác định ranh giới heading, paragraph, sentence, table hoặc code block |
-| Token counter | Đếm token bằng tokenizer phù hợp với model |
-| Oversize handler | Chia tiếp một đơn vị quá dài mà không vượt giới hạn |
-| Chunk packer | Gom các đơn vị vào chunk theo giới hạn kích thước |
-| Overlap selector | Chọn phần cuối chunk trước để lặp lại vào chunk sau |
-| Metadata mapper | Giữ nguồn, ID cha, revision, số thứ tự và vị trí nguồn |
-| Validator | Kiểm tra kích thước, thứ tự, nội dung rỗng và tính liên tục |
+| Boundary detector | Identifies heading, paragraph, sentence, table, or code block boundaries |
+| Token counter | Counts tokens using a model-compatible tokenizer |
+| Oversize handler | Further splits an oversized unit without exceeding limits |
+| Chunk packer | Packs units into chunks within size limits |
+| Overlap selector | Selects trailing content from the previous chunk to repeat in the next |
+| Metadata mapper | Preserves source, parent ID, revision, sequence index, and source location |
+| Validator | Verifies sizes, ordering, non-empty content, and continuity |
 
-Luồng xử lý đề xuất:
+Recommended processing flow:
 
 ```mermaid
 flowchart TD
-    A[Document nguồn] --> B[Phân tích cấu trúc]
+    A[Source Document] --> B[Analyze structure]
     B --> C[Heading / paragraph / sentence units]
     C --> D[Token counter]
-    D --> E{Đơn vị vượt maxTokens?}
-    E -- Có --> F[Chia nhỏ bằng tokenizer-aware fallback]
+    D --> E{Unit exceeds maxTokens?}
+    E -- Yes --> F[Split via tokenizer-aware fallback]
     F --> D
-    E -- Không --> G[Chunk packer]
-    G --> H[Đạt giới hạn chunk]
-    H --> I[Chọn phần overlap cuối chunk]
-    I --> J[Tạo chunk kế tiếp]
-    J --> K[Gắn ID và metadata]
+    E -- No --> G[Chunk packer]
+    G --> H[Chunk limit reached]
+    H --> I[Select trailing overlap]
+    I --> J[Create next chunk]
+    J --> K[Attach ID and metadata]
     K --> L[Validate]
     L --> M[DocumentTransformer / VectorStore]
 ```
 
-### 5.1. Xác định ranh giới có ý nghĩa
+### 5.1. Identifying Meaningful Boundaries
 
-Thứ tự ưu tiên thường là:
+A typical priority order is:
 
-1. Heading và section boundary.
-2. Paragraph boundary.
-3. Sentence boundary.
-4. Dấu phân cách theo cấu trúc như hàng bảng, method hoặc log event.
-5. Token boundary khi một đơn vị quá dài và không thể giữ nguyên.
+1. Heading and section boundaries.
+2. Paragraph boundaries.
+3. Sentence boundaries.
+4. Structural delimiters such as table rows, methods, or log events.
+5. Token boundaries when a single unit is too long to remain intact.
 
-Không phải tài liệu nào cũng có đủ các ranh giới này. Một custom splitter có thể nhận chiến lược khác nhau theo loại tài liệu hoặc metadata `contentType`.
+Not every document contains all of these boundaries. A custom splitter can select different strategies based on document type or `contentType` metadata.
 
-### 5.2. Định nghĩa contract cho tokenizer và segmenter
+### 5.2. Defining Contracts for Tokenizer and Segmenter
 
-Để thuật toán không phụ thuộc một provider cụ thể, có thể định nghĩa hai abstraction ở tầng ứng dụng:
+To keep the algorithm independent of any specific provider, define two application-layer abstractions:
 
 ```java
 public interface TokenCounter {
@@ -227,19 +227,19 @@ public interface TokenCounter {
 }
 
 public interface SafeSegmenter {
-    // Trả về các đơn vị theo thứ tự nguồn.
-    // Mỗi đơn vị phải không vượt maxTokens theo TokenCounter.
+    // Returns units in source order.
+    // Each unit must not exceed maxTokens according to TokenCounter.
     List<String> splitIntoSafeUnits(String text, int maxTokens);
 }
 ```
 
-`TokenCounter` cần dùng tokenizer tương thích với model embedding đang index. `SafeSegmenter` ưu tiên heading, paragraph và sentence; nếu một câu hoặc code block vẫn vượt giới hạn, nó phải có cách chia nhỏ dựa trên token. Đây là contract do ứng dụng định nghĩa, không phải API mặc định của Spring AI.
+`TokenCounter` must use a tokenizer compatible with the embedding model performing indexing. `SafeSegmenter` prioritizes headings, paragraphs, and sentences; if a single sentence or code block still exceeds the limit, it must fall back to token-based splitting. These are application-defined contracts, not built-in Spring AI APIs.
 
-Không nên triển khai `TokenCounter` bằng cách chia số ký tự cho một hằng số rồi coi đó là số token chính xác. Nếu chỉ có ước lượng, hãy gọi rõ là estimated count, đặt khoảng an toàn và xác minh lại bằng tokenizer/provider trước khi gửi embedding request.
+Do not implement `TokenCounter` by dividing character count by a constant and treating it as an exact token count. If only an estimate is available, label it clearly as an estimated count, reserve a safety margin, and verify with the tokenizer/provider before sending embedding requests.
 
-### 5.3. Thuật toán overlap theo các đơn vị an toàn
+### 5.3. Safe-Unit Overlap Algorithm
 
-Đoạn code sau minh họa cách gom các đơn vị đã được segmenter bảo đảm không vượt `maxTokens`, sau đó mang phần cuối của chunk trước sang chunk tiếp theo:
+The following code illustrates how to pack units guaranteed by the segmenter not to exceed `maxTokens`, then carry trailing units from the previous chunk into the next:
 
 ```java
 import java.util.ArrayList;
@@ -332,15 +332,15 @@ public final class OverlapChunker {
 }
 ```
 
-Thuật toán này giữ nguyên thứ tự các đơn vị và chỉ lặp lại các đơn vị hoàn chỉnh ở cuối chunk. Nếu một đơn vị lớn hơn giới hạn, thuật toán báo lỗi để `SafeSegmenter` xử lý đúng bằng tokenizer-aware fallback. Nếu overlap khiến đơn vị mới không còn chỗ, bộ chia bỏ dần đơn vị cũ khỏi phần overlap cho đến khi chunk mới nằm trong giới hạn.
+This algorithm preserves unit ordering and repeats only complete units from the end of the previous chunk. If a single unit exceeds the limit, the algorithm fails fast so `SafeSegmenter` handles it properly with a tokenizer-aware fallback. If overlap leaves insufficient room for the incoming unit, the chunker drops the oldest overlapped units until the new chunk fits within the limit.
 
-Đây là một khung triển khai. `TokenCounter` và `SafeSegmenter` phải được cung cấp bởi ứng dụng theo model, ngôn ngữ và loại dữ liệu thực tế. Cần kiểm thử thêm trường hợp separator cũng làm tăng token, chuỗi không có dấu câu, bảng dài, code block dài và văn bản có ký tự Unicode.
+This is a structural skeleton. `TokenCounter` and `SafeSegmenter` must be supplied by the application to match the actual model, language, and data format. Be sure to test cases where separators add tokens, strings lack punctuation, tables or code blocks are long, and text contains Unicode characters.
 
-## 6. Tích hợp bộ chia tùy chỉnh với Spring AI
+## 6. Integrating a Custom Splitter With Spring AI
 
-Spring AI tổ chức pipeline ETL quanh các abstraction như `DocumentReader`, `DocumentTransformer` và `DocumentWriter`. `DocumentTransformer` nhận danh sách `Document` và tạo danh sách document đã biến đổi. Có thể bọc `OverlapChunker` thành một transformer để giữ quy trình ingestion thống nhất.
+Spring AI organizes its ETL pipeline around abstractions such as `DocumentReader`, `DocumentTransformer`, and `DocumentWriter`. `DocumentTransformer` accepts a list of `Document` instances and produces a transformed list. You can wrap `OverlapChunker` in a transformer to keep the ingestion pipeline uniform.
 
-### 6.1. Chuyển một Document thành nhiều chunk Document
+### 6.1. Splitting One Document Into Multiple Chunk Documents
 
 ```java
 import java.util.ArrayList;
@@ -396,13 +396,13 @@ public final class OverlapDocumentTransformer implements DocumentTransformer {
 }
 ```
 
-Ví dụ sử dụng `DocumentTransformer` theo hợp đồng `Function<List<Document>, List<Document>>` của Spring AI. Hãy xác nhận package và API của release Spring AI trong dự án trước khi áp dụng. Nếu metadata nguồn đã có các key `parentId`, `chunkIndex` hoặc `chunkCount`, cần quy định rõ key nào được transformer ghi đè để tránh xung đột.
+This example implements `DocumentTransformer` following Spring AI's `Function<List<Document>, List<Document>>` contract. Verify the package and API of your project's Spring AI release before adopting it. If source metadata already contains keys like `parentId`, `chunkIndex`, or `chunkCount`, explicitly define which keys the transformer overwrites to avoid collisions.
 
-Trong ví dụ, ID được tạo từ ID cha và chỉ số chunk. Với ingestion có version, nên thêm revision hoặc version vào ID, ví dụ `manual-v4:chunk:003`. Nếu cần giữ liên kết chính xác tới PDF hoặc nội dung nguồn, hãy bổ sung `sourceStart`, `sourceEnd`, `pageStart`, `pageEnd` hoặc `section` khi segmenter có thể cung cấp các vị trí đó.
+In this example, IDs are derived from the parent ID and chunk index. For versioned ingestion, include the revision or version in the ID, such as `manual-v4:chunk:003`. If exact links back to a PDF or source text are needed, add `sourceStart`, `sourceEnd`, `pageStart`, `pageEnd`, or `section` whenever the segmenter can provide those positions.
 
-### 6.2. Nối transformer vào ingestion pipeline
+### 6.2. Wiring the Transformer Into the Ingestion Pipeline
 
-Sau khi đọc tài liệu, áp dụng transformer rồi gửi các chunk vào vector store:
+After reading documents, apply the transformer and write the chunks to the vector store:
 
 ```java
 List<Document> sourceDocuments = documentReader.get();
@@ -411,9 +411,9 @@ List<Document> chunks = overlapDocumentTransformer.apply(sourceDocuments);
 vectorStore.add(chunks);
 ```
 
-`vectorStore.add()` sẽ tạo embedding và lưu document theo adapter được cấu hình. Không nên vừa gọi embedding model riêng cho cùng danh sách chunk, vừa gọi `vectorStore.add()` nếu không có nhu cầu rõ ràng, vì có thể tạo embedding hai lần và tăng chi phí.
+`vectorStore.add()` generates embeddings and persists documents using the configured adapter. Do not both invoke an embedding model separately on the same chunk list and call `vectorStore.add()` without a clear reason, as that can generate embeddings twice and double costs.
 
-Với pipeline lớn, có thể ghép các abstraction theo chuỗi:
+For larger pipelines, chain abstractions sequentially:
 
 ```text
 DocumentReader
@@ -422,175 +422,175 @@ DocumentReader
     -> DocumentWriter / VectorStore
 ```
 
-Mỗi bước nên có trách nhiệm rõ ràng. Tránh chia chunk hai lần mà không chủ ý, ví dụ PDF reader đã tạo section document, một transformer khác đã chunk theo token, rồi overlap transformer lại tiếp tục chia nhỏ.
+Each step should have a clear responsibility. Avoid unintentionally chunking twice—for example, when a PDF reader already produces section documents, another transformer chunks by token, and an overlap transformer splits them again.
 
-## 7. Bảo toàn metadata, nguồn và ID khi overlap
+## 7. Preserving Metadata, Provenance, and IDs With Overlap
 
-Overlap tạo ra nội dung lặp, vì vậy metadata phải giúp ứng dụng phân biệt phần nội dung gốc và phần được lặp lại.
+Overlap creates duplicated text, so metadata must help the application distinguish original content from repeated overlap segments.
 
-Các trường hữu ích:
+Useful fields include:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| `parentId` | Liên kết chunk với document nguồn |
-| `chunkIndex` | Thứ tự chunk trong một revision |
-| `chunkCount` | Tổng số chunk của document sau khi chia |
-| `revision` hoặc `version` | Phân biệt các lần cập nhật nội dung |
-| `sourceStart`, `sourceEnd` | Vị trí trong văn bản nguồn nếu có thể xác định |
-| `pageStart`, `pageEnd` | Phạm vi trang PDF |
-| `section` | Tên mục hoặc heading |
-| `overlapTokens` | Cấu hình overlap dùng khi tạo chunk |
-| `contentHash` | Phát hiện nội dung chunk thay đổi |
+| `parentId` | Links the chunk to the source document |
+| `chunkIndex` | Sequence order of the chunk within a revision |
+| `chunkCount` | Total chunks produced from the document after splitting |
+| `revision` or `version` | Distinguishes content updates |
+| `sourceStart`, `sourceEnd` | Position in source text when determinable |
+| `pageStart`, `pageEnd` | PDF page range |
+| `section` | Section name or heading |
+| `overlapTokens` | Overlap setting used when creating the chunk |
+| `contentHash` | Detects when chunk content changes |
 
-Không nên dùng nội dung chunk làm ID duy nhất nếu tài liệu có thể chứa các đoạn trùng lặp có chủ đích. Một khóa kết hợp `parentId`, revision và vị trí chunk thường dễ quản lý hơn. Khi re-index, cần xóa hoặc vô hiệu hóa các chunk của revision cũ theo chính sách của ứng dụng.
+Do not use chunk content as the sole unique ID if documents may contain intentionally repeated passages. A composite key combining `parentId`, revision, and logical chunk position is usually easier to manage. During re-indexing, delete or invalidate chunks from older revisions according to your application's retention policy.
 
-Nếu splitter chuẩn hóa khoảng trắng hoặc thay đổi dấu xuống dòng, offset của chunk có thể không còn khớp với vị trí trong file gốc. Khi cần trích dẫn chính xác, hãy giữ mapping offset trước và sau chuẩn hóa, hoặc lưu số trang/section thay cho offset ký tự không đáng tin cậy.
+If the splitter normalizes whitespace or alters line breaks, chunk character offsets may no longer match positions in the original file. When exact citations are required, keep an offset mapping across normalization, or store page/section numbers instead of unreliable character offsets.
 
-## 8. Overlap ảnh hưởng thế nào đến retrieval?
+## 8. How Does Overlap Affect Retrieval?
 
-Overlap có thể giúp một truy vấn tìm thấy đoạn chứa phần giải thích ở sát ranh giới. Tuy nhiên, vì hai chunk liền kề chia sẻ một phần nội dung, vector của chúng có thể gần nhau và cùng xuất hiện trong top K.
+Overlap can help a query match a passage whose explanation straddles a boundary. However, because two adjacent chunks share part of their text, their vectors may sit close together and both appear in the top K results.
 
-Ví dụ, một truy vấn về “điều kiện dừng rollout” có thể trả về cả chunk A và chunk B, trong đó phần cuối A và đầu B lặp lại cùng một câu. Nếu đưa cả hai vào prompt mà không xử lý, context sẽ bị trùng và tiêu tốn token.
+For instance, a query about “rollout halt condition” might return both chunk A and chunk B, where the end of A and start of B repeat the same sentence. Injecting both directly into the prompt duplicates context and wastes tokens.
 
-Một số cách xử lý:
+Ways to handle this include:
 
-- Khử trùng lặp theo `parentId`, `chunkIndex` và vùng nội dung lặp.
-- Nếu hai chunk liền kề cùng được truy xuất, ghép chúng theo thứ tự để khôi phục đoạn liên tục.
-- Giữ chunk có score tốt hơn nếu hai kết quả gần như giống nhau và không cần cả hai.
-- Dùng reranker để chọn các đoạn bổ sung thông tin cho nhau.
-- Giới hạn số chunk từ cùng một tài liệu nếu top K bị chiếm bởi các chunk gần nhau.
+- Deduplicate using `parentId`, `chunkIndex`, and overlapping regions.
+- When two adjacent chunks are both retrieved, merge them in order to reconstruct a continuous passage.
+- Keep only the higher-scoring chunk if two results are nearly identical and both are unnecessary.
+- Use a reranker to select passages that provide complementary information.
+- Cap the number of chunks from the same document if top K becomes crowded with adjacent chunks.
 
-Không nên khử trùng lặp chỉ bằng cách so ID hoặc text hash toàn bộ. Hai chunk khác nhau có thể chứa phần overlap giống nhau nhưng mỗi chunk vẫn có thông tin mới. Cần xác định phần nội dung trùng và phần nội dung bổ sung trước khi loại kết quả.
+Do not deduplicate solely by comparing full IDs or full-text hashes. Two distinct chunks can share the same overlap snippet while each still contributes unique information. Identify the shared overlap region versus the unique content before discarding a result.
 
-### 8.1. Lấy thêm chunk lân cận
+### 8.1. Fetching Neighboring Chunks
 
-Một chiến lược khác là lưu chunk với `parentId` và `chunkIndex`. Khi retrieval chọn chunk số 5, ứng dụng có thể lấy thêm chunk 4 hoặc 6 nếu cần ngữ cảnh. Cách này có thể giảm overlap phải lặp trong từng vector, nhưng cần thêm truy vấn dữ liệu và kiểm tra quyền truy cập cho các chunk lân cận.
+Another strategy is to store chunks with `parentId` and `chunkIndex`. When retrieval selects chunk 5, the application can also fetch chunk 4 or 6 if extra context is needed. This reduces the overlap duplicated inside every vector, though it requires extra data lookups and access-control checks on neighboring chunks.
 
-Hai phương pháp có thể kết hợp:
+Both approaches can be combined:
 
-| Phương pháp | Ưu điểm | Chi phí/rủi ro |
+| Approach | Advantage | Cost / Risk |
 |---|---|---|
-| Overlap trong chunk | Mỗi kết quả đã có một phần ngữ cảnh | Tăng token embedding và trùng lặp retrieval |
-| Neighbor retrieval | Giữ chunk gọn và mở rộng khi cần | Thêm lượt đọc, logic ghép và kiểm tra quyền |
-| Parent retrieval | Lấy section hoặc tài liệu cha khi cần | Có thể đưa quá nhiều nội dung vào context |
+| In-chunk overlap | Every result already carries boundary context | Increases embedding tokens and retrieval duplication |
+| Neighbor retrieval | Keeps chunks compact and expands on demand | Requires extra reads, merging logic, and permission checks |
+| Parent retrieval | Fetches the parent section or document when needed | Can inject too much content into context |
 
-Lựa chọn phụ thuộc kích thước tài liệu, độ trễ cho phép và giới hạn context của ChatModel.
+The choice depends on document size, latency budgets, and the ChatModel's context window limits.
 
-## 9. Đánh giá kích thước và overlap bằng dữ liệu
+## 9. Evaluating Size and Overlap With Data
 
-Không chọn overlap chỉ vì một ví dụ truy vấn hoạt động tốt. Cần xây dựng tập đánh giá có các câu hỏi thường gặp và các câu hỏi cố tình nhắm vào ranh giới chunk.
+Do not select an overlap value simply because one sample query worked well. Build an evaluation set containing both typical questions and questions deliberately targeting chunk boundaries.
 
-### 9.1. Tạo tập truy vấn kiểm thử
+### 9.1. Building a Test Query Set
 
-Nên bao gồm:
+Include:
 
-- Truy vấn cần thông tin nằm ở cuối một chunk.
-- Truy vấn cần kết hợp điều kiện ở chunk trước và kết luận ở chunk sau.
-- Truy vấn về một bước trong quy trình nhiều bước.
-- Truy vấn về bảng, heading, định nghĩa hoặc ngoại lệ.
-- Truy vấn có từ phủ định hoặc điều kiện ràng buộc.
-- Truy vấn mà hai chunk liền kề gần giống nhau.
-- Truy vấn cần trích dẫn đúng trang hoặc mục nguồn.
+- Queries needing information located near the end of a chunk.
+- Queries requiring a condition from a previous chunk combined with a conclusion in the next chunk.
+- Queries about a specific step inside a multi-step procedure.
+- Queries about tables, headings, definitions, or exceptions.
+- Queries involving negation or constraining conditions.
+- Queries where two adjacent chunks look very similar.
+- Queries requiring exact page or source section citations.
 
-Với mỗi truy vấn, gán nhãn các chunk hoặc tài liệu liên quan và ghi nhận liệu context cần một chunk hay nhiều chunk liền kề.
+For each query, label the relevant chunks or documents and note whether answering requires a single chunk or multiple consecutive chunks.
 
-### 9.2. Chỉ số retrieval và chi phí
+### 9.2. Retrieval and Cost Metrics
 
-Các chỉ số thường dùng:
+Commonly used metrics:
 
-- **Recall@K:** tỷ lệ tài liệu liên quan xuất hiện trong K kết quả đầu.
-- **Precision@K:** tỷ lệ kết quả đầu thực sự liên quan.
-- **MRR:** vị trí của kết quả liên quan đầu tiên.
-- **nDCG@K:** chất lượng thứ tự xếp hạng khi có nhiều mức độ liên quan.
+- **Recall@K:** proportion of relevant documents appearing in the top K results.
+- **Precision@K:** proportion of top K results that are genuinely relevant.
+- **MRR:** reciprocal rank of the first relevant result.
+- **nDCG@K:** ranking quality when multiple relevance grades exist.
 
-Đánh giá thêm:
+Also measure:
 
-- Tỷ lệ truy vấn cần ngữ cảnh lân cận nhưng chỉ lấy được một phần.
-- Tỷ lệ kết quả trùng lặp do overlap.
-- Số token trung bình được embedding trên mỗi tài liệu.
-- Số vector và dung lượng index tăng thêm.
-- Số token context trung bình đưa vào ChatModel.
-- Độ trễ ingestion, retrieval và tổng chi phí theo truy vấn.
+- Rate of queries needing neighbor context where only a partial passage was retrieved.
+- Rate of duplicate results caused by overlap.
+- Average tokens embedded per document.
+- Additional vector count and index storage footprint.
+- Average context tokens passed to the ChatModel.
+- Ingestion latency, retrieval latency, and total cost per query.
 
-So sánh nhiều cấu hình trên cùng một tập dữ liệu, ví dụ:
+Compare multiple configurations on the same dataset, for example:
 
-| Cấu hình thử | Kích thước chunk | Overlap | Mục tiêu quan sát |
+| Test Config | Chunk Size | Overlap | Observation Goal |
 |---|---:|---:|---|
-| A | 400 token | 0 | Baseline không overlap |
-| B | 400 token | 40 | Overlap thấp |
-| C | 400 token | 80 | Overlap trung bình |
-| D | 600 token | 80 | Chunk lớn hơn, cùng overlap |
-| E | 400 token | Theo câu/đoạn | Bảo toàn ranh giới ngữ nghĩa |
+| A | 400 tokens | 0 | Baseline with no overlap |
+| B | 400 tokens | 40 | Low overlap |
+| C | 400 tokens | 80 | Moderate overlap |
+| D | 600 tokens | 80 | Larger chunks, same overlap |
+| E | 400 tokens | Sentence/paragraph | Preserving semantic boundaries |
 
-Các con số chỉ là cấu hình thử nghiệm minh họa, không phải giá trị khuyến nghị chung. Chọn cấu hình dựa trên cân bằng giữa recall, precision, độ đầy đủ context và chi phí.
+These numbers are illustrative test configurations, not universal recommendations. Choose a configuration based on the trade-off between recall, precision, context completeness, and cost.
 
-### 9.3. Đánh giá chất lượng câu trả lời
+### 9.3. Evaluating Answer Quality
 
-Retrieval tốt không tự bảo đảm câu trả lời đúng. Với RAG, cần đánh giá thêm:
+Good retrieval does not automatically guarantee correct answers. For RAG, also evaluate:
 
-- Câu trả lời có dựa trên đúng chunk và nguồn không?
-- Có bỏ mất điều kiện hoặc ngoại lệ ở ranh giới không?
-- Có trích dẫn đúng trang/section không?
-- Overlap có làm mô hình lặp nội dung hoặc hiểu một câu lặp là hai bằng chứng độc lập không?
-- Khi không có tài liệu phù hợp, hệ thống có biết báo thiếu nguồn không?
+- Is the answer grounded in the right chunks and sources?
+- Were any boundary conditions or exceptions omitted?
+- Are page/section citations accurate?
+- Does overlap cause the model to repeat content or treat one repeated sentence as two independent pieces of evidence?
+- When no relevant document exists, does the system properly report missing evidence?
 
-Đánh giá cả retrieval và câu trả lời giúp xác định overlap đang cải thiện ngữ cảnh hay chỉ làm tăng lượng dữ liệu lặp.
+Evaluating both retrieval and final answers determines whether overlap is genuinely improving context or merely inflating duplicated data.
 
-## 10. Những lỗi thường gặp khi thiết kế overlap
+## 10. Common Pitfalls When Designing Overlap
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Overlap quá lớn | Tăng chi phí, nhiều kết quả gần trùng | Giảm overlap và đo lại retrieval |
-| Overlap quá nhỏ | Chunk sau thiếu điều kiện hoặc chủ thể | Lặp lại câu/đoạn mang ngữ cảnh cần thiết |
-| Cắt giữa từ hoặc code block | Nội dung không hợp lệ hoặc khó hiểu | Chia theo ranh giới cấu trúc trước, token sau |
-| Đếm ký tự thay cho token | Vượt giới hạn model | Dùng tokenizer tương thích hoặc có khoảng an toàn |
-| Đơn vị riêng lẻ vượt maxTokens | Chunk vẫn vượt giới hạn | Có tokenizer-aware fallback cho đoạn quá dài |
-| Không giữ metadata nguồn | Mất khả năng trích dẫn và cập nhật | Giữ parent ID, revision, trang/section và offset |
-| ID chunk không ổn định | Re-index sinh bản ghi trùng | Dùng ID theo parent, revision và vị trí logic |
-| Không xử lý chunk lặp khi retrieval | Context phình và trùng bằng chứng | Ghép chunk liền kề hoặc loại phần trùng có kiểm soát |
-| Áp dụng overlap cho mọi loại dữ liệu | Bảng, code hoặc log bị lặp sai | Chọn chiến lược theo content type |
-| Chia chunk hai lần | Nội dung bị phân mảnh ngoài dự kiến | Xác định rõ transformer nào chịu trách nhiệm chunking |
+| Excessive overlap | Higher cost, many near-duplicate results | Reduce overlap and re-measure retrieval |
+| Insufficient overlap | Next chunk lacks condition or subject | Repeat necessary context sentences/paragraphs |
+| Cutting mid-word or mid-code block | Invalid or hard-to-understand content | Split on structural boundaries first, tokens second |
+| Counting characters instead of tokens | Exceeds model input limits | Use a compatible tokenizer or add a safety margin |
+| Individual unit exceeds maxTokens | Chunk still violates limits | Provide a tokenizer-aware fallback for oversized passages |
+| Dropping source metadata | Loses citation and update capabilities | Preserve parent ID, revision, page/section, and offsets |
+| Unstable chunk IDs | Re-indexing produces duplicate records | Derive IDs from parent, revision, and logical position |
+| Ignoring duplicate chunks at retrieval | Bloated context and repeated evidence | Merge adjacent chunks or deduplicate cleanly |
+| Applying overlap uniformly to all data types | Tables, code, or logs get duplicated improperly | Select strategy per content type |
+| Chunking twice | Unexpectedly fragmented content | Clearly assign chunking ownership to a single transformer |
 
-## 11. Quy trình triển khai đề xuất
+## 11. Recommended Implementation Workflow
 
-1. **Đọc và phân loại nguồn:** xác định văn xuôi, PDF, bảng, code, log hoặc dữ liệu có cấu trúc.
-2. **Giữ metadata nguồn:** gắn document ID, revision, trang, section hoặc loại nội dung.
-3. **Chọn splitter cơ bản:** thử `TokenTextSplitter` hoặc chiến lược có sẵn nếu đáp ứng ranh giới cần thiết.
-4. **Tạo bộ chia tùy chỉnh khi có lý do:** ưu tiên heading, paragraph, sentence hoặc cấu trúc chuyên biệt.
-5. **Đếm token chính xác:** dùng tokenizer phù hợp với embedding model và kiểm tra giới hạn provider.
-6. **Chọn overlap nhỏ nhất đủ dùng:** giữ phần ngữ cảnh cần thiết ở ranh giới, tránh lặp quá nhiều.
-7. **Tạo ID và metadata cho chunk:** bảo đảm có thể truy ngược và re-index.
-8. **Kiểm tra chunk:** không rỗng, không vượt maxTokens, không mất thứ tự hoặc nội dung.
-9. **Index vào VectorStore:** theo dõi số vector, token usage và lỗi ingestion.
-10. **Đánh giá retrieval và RAG:** đo chất lượng, trùng lặp, độ trễ và chi phí; điều chỉnh theo dữ liệu thật.
+1. **Read and classify sources:** distinguish prose, PDFs, tables, code, logs, or structured records.
+2. **Preserve source metadata:** attach document ID, revision, page, section, or content type.
+3. **Start with a baseline splitter:** test `TokenTextSplitter` or built-in strategies if they satisfy required boundaries.
+4. **Build a custom splitter when justified:** prioritize headings, paragraphs, sentences, or domain-specific structures.
+5. **Count tokens accurately:** use a tokenizer matching the embedding model and validate provider limits.
+6. **Choose the smallest sufficient overlap:** retain necessary boundary context without excessive duplication.
+7. **Assign chunk IDs and metadata:** ensure provenance traceability and safe re-indexing.
+8. **Validate chunks:** ensure non-empty text, compliance with `maxTokens`, and preserved order and content.
+9. **Index into VectorStore:** monitor vector count, token usage, and ingestion errors.
+10. **Evaluate retrieval and RAG:** measure quality, duplication, latency, and cost; adjust based on real data.
 
-Khi thay embedding model hoặc tokenizer, cần đánh giá lại kích thước chunk và overlap. Cùng một chuỗi có thể được tách token khác nhau giữa các model; giữ nguyên số ký tự không bảo đảm giữ nguyên số token.
+Whenever changing the embedding model or tokenizer, re-evaluate chunk sizes and overlap. The same string can be tokenized differently across models; keeping character counts unchanged does not guarantee token counts remain the same.
 
-## 12. Checklist trước khi đưa custom splitter vào production
+## 12. Production Checklist for Custom Splitters
 
-- [ ] Đã xác định vấn đề thực tế mà overlap cần giải quyết.
-- [ ] Đã so sánh với splitter có sẵn của Spring AI.
-- [ ] Ranh giới heading, paragraph, sentence hoặc cấu trúc dữ liệu được giữ đúng.
-- [ ] TokenCounter tương thích với embedding model đang dùng.
-- [ ] Segmenter có thể chia tiếp đơn vị quá dài.
-- [ ] `overlapTokens` nhỏ hơn `maxTokens` và có kiểm tra đầu vào.
-- [ ] Mọi chunk không rỗng và không vượt giới hạn token.
-- [ ] Thứ tự nội dung và phần overlap được bảo toàn.
-- [ ] Metadata và ID nguồn được giữ lại cho từng chunk.
-- [ ] Re-index không tạo bản ghi cũ hoặc trùng ngoài ý muốn.
-- [ ] Retrieval có chiến lược xử lý các chunk liền kề bị trùng.
-- [ ] Đã đo Recall@K, Precision@K, MRR/nDCG, token usage và độ trễ.
-- [ ] Có bộ truy vấn kiểm thử các trường hợp nằm ở ranh giới chunk.
+- [ ] Identified the concrete problem overlap is intended to solve.
+- [ ] Compared against Spring AI's built-in splitters.
+- [ ] Heading, paragraph, sentence, or structural boundaries are preserved accurately.
+- [ ] `TokenCounter` matches the embedding model in use.
+- [ ] `SafeSegmenter` can further split oversized units.
+- [ ] `overlapTokens` is smaller than `maxTokens` and validated on input.
+- [ ] Every chunk is non-empty and within token limits.
+- [ ] Content ordering and overlap segments are preserved intact.
+- [ ] Source metadata and IDs are retained on every chunk.
+- [ ] Re-indexing does not leave stale or unintended duplicate records.
+- [ ] Retrieval handles overlapping adjacent chunks cleanly.
+- [ ] Measured Recall@K, Precision@K, MRR/nDCG, token usage, and latency.
+- [ ] Maintained a test query suite targeting chunk boundary cases.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- Overlap lặp lại phần cuối chunk trước vào đầu chunk sau để giữ ngữ cảnh qua ranh giới.
-- Với chunk size `C` và overlap `O`, stride là `C - O`; overlap càng lớn thì chi phí embedding và mức trùng lặp càng tăng.
-- Ưu tiên ranh giới heading, paragraph, sentence, bảng hoặc code trước khi dùng token boundary.
-- Dùng tokenizer phù hợp với embedding model; số ký tự không phải số token.
-- Dùng splitter có sẵn khi đáp ứng yêu cầu. Viết custom splitter khi cần quy tắc cấu trúc, metadata hoặc overlap chuyên biệt.
-- Trong Spring AI, có thể tích hợp custom logic qua `DocumentTransformer` theo API của release đang dùng.
-- Giữ parent ID, revision, chunk index và thông tin nguồn để trích dẫn, cập nhật và khử trùng lặp.
-- Đánh giá overlap bằng chất lượng retrieval, độ đầy đủ context, token usage, dung lượng index và chi phí RAG.
+- Overlap repeats trailing content from the previous chunk at the start of the next to preserve context across boundaries.
+- With chunk size `C` and overlap `O`, stride is `C - O`; larger overlaps raise embedding cost and retrieval duplication.
+- Prioritize heading, paragraph, sentence, table, or code boundaries before falling back to token boundaries.
+- Use a tokenizer matching the embedding model; character count is not token count.
+- Use built-in splitters when they meet requirements. Write a custom splitter when specialized structural, metadata, or overlap rules are required.
+- In Spring AI, integrate custom logic via `DocumentTransformer` matching your release's API.
+- Preserve parent ID, revision, chunk index, and source details for citations, updates, and deduplication.
+- Evaluate overlap using retrieval quality, context completeness, token usage, index footprint, and RAG cost.
 
-Thiết kế overlap tốt là giữ vừa đủ ngữ cảnh để mỗi chunk có thể được hiểu khi truy xuất riêng, đồng thời kiểm soát được lượng nội dung lặp. Bộ chia tùy chỉnh nên phản ánh cấu trúc thật của tài liệu và được kiểm chứng bằng tập truy vấn đại diện trước khi dùng rộng rãi trong ứng dụng Spring AI.
+Good overlap design preserves just enough context for each chunk to stand on its own when retrieved, while keeping duplicated content under control. A custom splitter should reflect the real structure of your documents and be validated on a representative query set before broad adoption in a Spring AI application.

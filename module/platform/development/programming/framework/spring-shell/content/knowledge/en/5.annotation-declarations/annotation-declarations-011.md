@@ -1,81 +1,81 @@
-# `@CommandGroup` và tiền tố nhóm trong Spring Shell 4.x
+# `@CommandGroup` and Group Prefixes in Spring Shell 4.x
 
-Khi một ứng dụng Spring Shell có nhiều command, người dùng cần một cấu trúc dễ nhớ để tìm và gọi chúng. Spring Shell 4 cung cấp annotation `@CommandGroup` để gom các command liên quan trong cùng một lớp, đặt tên nhóm và khai báo một tiền tố chung cho đường dẫn lệnh.
+When a Spring Shell application has many commands, users need a memorable structure to find and invoke them. Spring Shell 4 provides the `@CommandGroup` annotation to bundle related commands in the same class, assign a group name, and declare a shared prefix for command paths.
 
-Hai giá trị `name` và `prefix` giải quyết hai việc khác nhau: `name` mô tả nhóm để các command được trình bày cùng nhau trong phần trợ giúp; `prefix` là phần đầu của tên lệnh mà người dùng phải nhập. Hiểu rõ sự khác nhau này giúp thiết kế CLI có namespace nhất quán, ví dụ `user list`, `user show` và `user disable`.
+The two values `name` and `prefix` solve two different problems: `name` describes the group so commands appear together in help output; `prefix` is the leading portion of the command name users must type. Understanding this difference helps you design a CLI with consistent namespaces, such as `user list`, `user show`, and `user disable`.
 
-Bài này tập trung vào API annotation của Spring Shell 4.x. `@CommandGroup` được giới thiệu từ phiên bản 4.0.2; nếu dự án đang dùng 4.0.0 hoặc 4.0.1, hãy nâng lên bản có annotation này hoặc dùng cách khai báo phù hợp với phiên bản hiện tại.
+This lesson focuses on the Spring Shell 4.x annotation API. `@CommandGroup` was introduced in version 4.0.2; if your project is on 4.0.0 or 4.0.1, upgrade to a version that includes this annotation or use a declaration style suited to your current version.
 
-## 1. Vì sao cần nhóm command?
+## 1. Why Group Commands?
 
-Một CLI nhỏ có thể chỉ có vài lệnh ở cấp cao nhất. Khi sản phẩm phát triển, số command tăng lên theo các miền nghiệp vụ như người dùng, phân quyền, báo cáo, cấu hình và vận hành. Nếu tất cả command nằm trong một danh sách phẳng, tên lệnh dễ trùng, phần trợ giúp dài và người dùng khó đoán được lệnh nào thuộc cùng một chức năng.
+A small CLI might have only a few top-level commands. As a product grows, the command count expands across business domains such as users, permissions, reporting, configuration, and operations. If every command sits in a flat list, names easily collide, help output becomes long, and users struggle to tell which commands belong to the same feature area.
 
-Nhóm command giúp giải quyết hai vấn đề:
+Command grouping solves two issues:
 
-- **Tổ chức khi khám phá:** các command liên quan được trình bày cùng nhóm trong output của lệnh `help` và các nơi hiển thị danh sách command.
-- **Tổ chức tên lệnh:** tiền tố chung tạo namespace cho command, giảm nguy cơ xung đột tên và giúp người dùng dự đoán đường dẫn lệnh.
+- **Discovery organization:** related commands are displayed together under the same group in `help` output and command listings.
+- **Command name organization:** a shared prefix creates a namespace for commands, reducing naming collision risks and helping users predict command paths.
 
-Ví dụ, một công cụ quản trị có thể tổ chức các lệnh như sau:
+For example, an administration tool might organize commands as follows:
 
-| Nhóm nghiệp vụ | Prefix | Command đầy đủ |
+| Business Domain | Prefix | Full Command |
 |---|---|---|
-| Quản lý người dùng | `user` | `user list` |
-| Quản lý người dùng | `user` | `user show` |
-| Quản lý người dùng | `user` | `user disable` |
-| Quản lý báo cáo | `report` | `report list` |
-| Quản lý báo cáo | `report` | `report export` |
+| User Management | `user` | `user list` |
+| User Management | `user` | `user show` |
+| User Management | `user` | `user disable` |
+| Report Management | `report` | `report list` |
+| Report Management | `report` | `report export` |
 
-Prefix tạo đường dẫn mà người dùng gọi. Tên nhóm là nhãn để nhóm command trong trợ giúp. Hai giá trị có thể giống nhau về ý nghĩa nghiệp vụ, nhưng không bắt buộc giống nhau về câu chữ.
+The prefix forms the path users invoke. The group name is the label used to cluster commands in help. Both values may share the same business concept, though they do not need to match word-for-word.
 
-## 2. `@CommandGroup` là gì?
+## 2. What Is `@CommandGroup`?
 
-`@CommandGroup` nằm trong package:
+`@CommandGroup` lives in the package:
 
 ```java
 org.springframework.shell.core.command.annotation.CommandGroup
 ```
 
-Annotation đánh dấu một lớp là nhóm command. Trong API 4.x, annotation có các đặc điểm chính:
+The annotation marks a class as a command group. In the 4.x API, it has these key characteristics:
 
-- Được áp dụng ở cấp lớp (`@Target(TYPE)`).
-- Được giữ ở runtime (`@Retention(RUNTIME)`) để Spring Shell có thể đọc metadata khi đăng ký command.
-- Được meta-annotate bằng `@Component`, vì vậy lớp mang `@CommandGroup` là một Spring component candidate và có thể được phát hiện bởi component scanning.
-- Được giới thiệu từ Spring Shell `4.0.2`.
+- Applied at the class level (`@Target(TYPE)`).
+- Retained at runtime (`@Retention(RUNTIME)`) so Spring Shell can read metadata during command registration.
+- Meta-annotated with `@Component`, so a class marked with `@CommandGroup` is a Spring component candidate discoverable via component scanning.
+- Introduced in Spring Shell `4.0.2`.
 
-Ba thuộc tính của annotation:
+The three attributes of the annotation:
 
-| Thuộc tính | Ý nghĩa | Giá trị mặc định |
+| Attribute | Meaning | Default Value |
 |---|---|---|
-| `name` | Tên hiển thị/định danh nhóm command | Chuỗi rỗng |
-| `description` | Mô tả nhóm command | Chuỗi rỗng |
-| `prefix` | Tiền tố chung được ghép vào tên các command trong nhóm | Chuỗi rỗng |
+| `name` | Display name / identifier for the command group | Empty string |
+| `description` | Description of the command group | Empty string |
+| `prefix` | Shared prefix prepended to command names in the group | Empty string |
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 import org.springframework.shell.core.command.annotation.CommandGroup;
 
 @CommandGroup(
     name = "User Management",
-    description = "Các thao tác quản lý người dùng",
+    description = "User management operations",
     prefix = "user"
 )
 public class UserCommands {
-    // Các phương thức @Command được khai báo bên trong lớp.
+    // @Command methods are declared inside the class.
 }
 ```
 
-`@CommandGroup` khai báo metadata chung cho lớp. Mỗi thao tác có thể gọi vẫn cần được đánh dấu bằng `@Command` trên phương thức tương ứng.
+`@CommandGroup` declares shared metadata for the class. Each invocable operation still needs `@Command` on its corresponding method.
 
-## 3. `prefix` và `name` khác nhau như thế nào?
+## 3. How Do `prefix` and `name` Differ?
 
-Đây là điểm quan trọng nhất khi dùng `@CommandGroup`.
+This is the most important distinction when using `@CommandGroup`.
 
-**`name` là tên nhóm.** Giá trị này cho biết các command thuộc cùng một nhóm chức năng. Nó phục vụ việc tổ chức danh sách command và trợ giúp. Người dùng không cần nhập tên nhóm chỉ vì tên nhóm được khai báo trong annotation.
+**`name` is the group name.** It indicates which commands belong to the same functional group. It serves command listing and help organization. Users do not type the group name just because a group name is declared in the annotation.
 
-**`prefix` là tiền tố của đường dẫn lệnh.** Spring Shell ghép prefix chung với tên command ở phương thức. Nếu prefix là `user` và phương thức có `@Command(name = "list")`, command được gọi bằng `user list`.
+**`prefix` is the command path prefix.** Spring Shell joins the shared prefix with the method's command name. If the prefix is `user` and a method has `@Command(name = "list")`, the command is invoked as `user list`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -88,30 +88,30 @@ import org.springframework.shell.core.command.annotation.CommandGroup;
 )
 public class UserCommands {
 
-    @Command(name = "list", description = "Liệt kê người dùng")
+    @Command(name = "list", description = "List users")
     public String list() {
-        return "Danh sách người dùng";
+        return "User list";
     }
 
-    @Command(name = "show", description = "Xem thông tin một người dùng")
-    public String show(@Argument(index = 0, description = "Mã người dùng") String id) {
-        return "Thông tin người dùng " + id;
+    @Command(name = "show", description = "View details for a user")
+    public String show(@Argument(index = 0, description = "User ID") String id) {
+        return "User details " + id;
     }
 }
 ```
 
-Các command có thể gọi:
+Invocable commands:
 
 ```text
 user list
 user show 42
 ```
 
-Trong khi đó, `User Management Commands` là nhãn nhóm được dùng khi trình bày danh sách trợ giúp. Không gọi `User Management Commands list` trừ khi đó thực sự là tên lệnh được khai báo.
+Meanwhile, `User Management Commands` is the group label used when presenting the help listing. Do not invoke `User Management Commands list` unless that is literally the declared command name.
 
-### Prefix có thể gồm nhiều từ
+### Prefixes Can Have Multiple Words
 
-Prefix không nhất thiết chỉ có một token. Ví dụ:
+A prefix does not have to be a single token. Example:
 
 ```java
 @CommandGroup(
@@ -120,42 +120,42 @@ Prefix không nhất thiết chỉ có một token. Ví dụ:
 )
 public class GitHubAuthenticationCommands {
 
-    @Command(name = "login", description = "Đăng nhập GitHub")
+    @Command(name = "login", description = "Log in to GitHub")
     public String login() {
-        return "Đã đăng nhập GitHub";
+        return "Logged in to GitHub";
     }
 
-    @Command(name = "logout", description = "Đăng xuất GitHub")
+    @Command(name = "logout", description = "Log out of GitHub")
     public String logout() {
-        return "Đã đăng xuất GitHub";
+        return "Logged out of GitHub";
     }
 }
 ```
 
-Tên lệnh đầy đủ là `github auth login` và `github auth logout`. Prefix cung cấp các token đầu tiên; tên khai báo ở `@Command` cung cấp phần còn lại của đường dẫn.
+The full command names are `github auth login` and `github auth logout`. The prefix supplies the leading tokens; the name declared in `@Command` supplies the rest of the path.
 
-### Prefix rỗng
+### Empty Prefix
 
-Nếu bỏ thuộc tính `prefix`, giá trị mặc định là chuỗi rỗng. Khi đó, tên command được khai báo ở phương thức là đường dẫn lệnh. Nhóm vẫn có thể có `name` để gom các command trong phần trợ giúp mà không thêm namespace vào cách gọi.
+If you omit the `prefix` attribute, its default is an empty string. In that case, the command name declared on the method is the complete command path. The group can still carry a `name` to organize commands in help without adding a namespace to invocations.
 
 ```java
 @CommandGroup(name = "Diagnostics")
 public class DiagnosticsCommands {
 
-    @Command(name = "health", description = "Kiểm tra trạng thái dịch vụ")
+    @Command(name = "health", description = "Check service health")
     public String health() {
         return "UP";
     }
 }
 ```
 
-Trong ví dụ này, command được gọi bằng `health`; `Diagnostics` là tên nhóm.
+In this example, the command is invoked as `health`; `Diagnostics` is the group name.
 
-## 4. Khai báo nhiều command trong một nhóm
+## 4. Declaring Multiple Commands in a Group
 
-Thông thường, các command cùng miền nghiệp vụ được đặt trong một lớp. Cách tổ chức này giúp chúng dùng chung service, repository hoặc trạng thái phiên khi có nhu cầu.
+Typically, commands from the same business domain live in one class. This layout lets them share services, repositories, or session state when needed.
 
-Ví dụ lớp quản lý tài khoản:
+Example account management class:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -164,33 +164,33 @@ import org.springframework.shell.core.command.annotation.CommandGroup;
 
 @CommandGroup(
     name = "Account Management",
-    description = "Các thao tác quản trị tài khoản",
+    description = "Account administration operations",
     prefix = "account"
 )
 public class AccountCommands {
 
-    @Command(name = "list", description = "Liệt kê tài khoản")
+    @Command(name = "list", description = "List accounts")
     public String listAccounts() {
-        return "Đang hiển thị danh sách tài khoản";
+        return "Displaying account list";
     }
 
-    @Command(name = "show", description = "Xem một tài khoản")
+    @Command(name = "show", description = "View an account")
     public String showAccount(
-            @Argument(index = 0, description = "Mã tài khoản") String accountId) {
-        return "Tài khoản: " + accountId;
+            @Argument(index = 0, description = "Account ID") String accountId) {
+        return "Account: " + accountId;
     }
 
-    @Command(name = "lock", description = "Khóa một tài khoản")
+    @Command(name = "lock", description = "Lock an account")
     public String lockAccount(
-            @Argument(index = 0, description = "Mã tài khoản") String accountId) {
-        return "Đã gửi yêu cầu khóa tài khoản " + accountId;
+            @Argument(index = 0, description = "Account ID") String accountId) {
+        return "Lock request submitted for account " + accountId;
     }
 }
 ```
 
-`@CommandGroup` đã là component stereotype, do đó không cần thêm `@Component` chỉ để biến lớp này thành component. Nếu dự án có convention riêng, có thể dùng stereotype cụ thể của ứng dụng; điều quan trọng là lớp phải được đưa vào Spring application context.
+`@CommandGroup` is already a component stereotype, so you do not need to add `@Component` just to make this class a component. If your project follows a custom convention, you may use an application-specific stereotype; what matters is that the class enters the Spring application context.
 
-Với các command trong ví dụ, đường dẫn gọi là:
+For the commands in this example, the invocation paths are:
 
 ```bash
 account list
@@ -198,11 +198,11 @@ account show 42
 account lock 42
 ```
 
-Khi chạy `help`, các command này được trình bày cùng nhóm `Account Management`. Mỗi command vẫn có mô tả riêng để người dùng hiểu tác dụng của lệnh.
+When running `help`, these commands appear under the `Account Management` group. Each command still keeps its own description so users understand what it does.
 
-## 5. Tên nhóm và nhóm riêng cho từng command
+## 5. Group Name vs. Per-Command Group
 
-`@CommandGroup.name` đặt tên nhóm ở cấp lớp. Nếu một command cần xuất hiện trong nhóm khác, thuộc tính `group` trên `@Command` có thể ghi đè tên nhóm được khai báo ở cấp lớp.
+`@CommandGroup.name` sets the group name at the class level. If one command needs to appear in a different group, the `group` attribute on `@Command` can override the class-level group name.
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -211,14 +211,14 @@ import org.springframework.shell.core.command.annotation.CommandGroup;
 @CommandGroup(name = "User Management", prefix = "user")
 public class UserCommands {
 
-    @Command(name = "list", description = "Liệt kê người dùng")
+    @Command(name = "list", description = "List users")
     public String list() {
         return "Users";
     }
 
     @Command(
         name = "health",
-        description = "Kiểm tra kết nối dịch vụ người dùng",
+        description = "Check user service connectivity",
         group = "Diagnostics"
     )
     public String health() {
@@ -227,15 +227,15 @@ public class UserCommands {
 }
 ```
 
-Trong trường hợp này, thuộc tính `group` của command `health` có độ ưu tiên cao hơn tên nhóm cấp lớp khi tổ chức command trong phần trợ giúp. Thuộc tính này điều khiển phân nhóm hiển thị, không phải là cách đổi tên command. Hãy kiểm tra kết quả `help` sau khi áp dụng override để xác nhận cách tổ chức phù hợp với CLI.
+In this case, the `group` attribute on the `health` command takes precedence over the class-level group name when organizing commands in help. This attribute controls display grouping, not command renaming. Check `help` output after applying overrides to confirm the layout suits your CLI.
 
-Nên dùng override có chọn lọc. Nếu phần lớn command trong một lớp thuộc một miền nghiệp vụ, hãy để `@CommandGroup.name` làm giá trị chung. Chỉ dùng `@Command(group = ...)` khi một thao tác thực sự thuộc nhóm trình bày khác.
+Use overrides selectively. If most commands in a class belong to one business domain, let `@CommandGroup.name` serve as the shared value. Only set `@Command(group = ...)` when a specific operation genuinely belongs in another presentation group.
 
-## 6. `@CommandGroup.prefix` không phải tiền tố của option
+## 6. `@CommandGroup.prefix` Is Not an Option Prefix
 
-Từ `prefix` dễ gây nhầm lẫn vì các phiên bản Spring Shell cũ từng có thuộc tính `prefix` trên annotation khai báo command để xác định tiền tố option. Trong Spring Shell 4, `@CommandGroup.prefix` có ý nghĩa khác: nó tạo phần đầu của tên command.
+The word `prefix` can cause confusion because older Spring Shell versions had a `prefix` attribute on command annotations to configure option prefixes. In Spring Shell 4, `@CommandGroup.prefix` has a different meaning: it forms the leading part of the command name.
 
-Đối với option, hãy dùng `@Option` và khai báo tên ngắn hoặc tên dài:
+For options, use `@Option` and declare a short name or long name:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -245,38 +245,38 @@ import org.springframework.shell.core.command.annotation.Option;
 @CommandGroup(name = "User Management", prefix = "user")
 public class UserCommands {
 
-    @Command(name = "search", description = "Tìm người dùng")
+    @Command(name = "search", description = "Search users")
     public String search(
-            @Option(shortName = 's', longName = "status", description = "Trạng thái") String status) {
-        return "Tìm người dùng có trạng thái " + status;
+            @Option(shortName = 's', longName = "status", description = "Status") String status) {
+        return "Searching users with status " + status;
     }
 }
 ```
 
-Gọi command:
+Invoke the command:
 
 ```bash
 user search --status ACTIVE
 user search -s ACTIVE
 ```
 
-Ở đây:
+Here:
 
-- `user` là prefix do `@CommandGroup` thêm vào đường dẫn command.
-- `search` là tên command do `@Command` khai báo.
-- `--status` và `-s` là tên option do `@Option` khai báo.
+- `user` is the prefix added to the command path by `@CommandGroup`.
+- `search` is the command name declared by `@Command`.
+- `--status` and `-s` are option names declared by `@Option`.
 
-Prefix nhóm không thay đổi quy tắc đặt tên option và không tự động tạo option cho command.
+The group prefix does not alter option naming rules and does not automatically generate options for commands.
 
-## 7. Đăng ký nhóm command trong ứng dụng Spring
+## 7. Registering Command Groups in a Spring Application
 
-Annotation chỉ có tác dụng khi lớp chứa command được đưa vào Spring application context và command discovery được bật.
+Annotations only take effect when the class containing commands is registered in the Spring application context and command discovery is enabled.
 
-### Với Spring Boot
+### With Spring Boot
 
-Trong ứng dụng Spring Boot, command scanning được auto-configuration bật tự động. Đặt lớp `@CommandGroup` trong package nằm trong phạm vi component scan của ứng dụng. Không cần thêm `@EnableCommand` hoặc `@CommandScan` chỉ để phát hiện các command trong một ứng dụng Boot chuẩn.
+In a Spring Boot application, command scanning is enabled automatically by auto-configuration. Place `@CommandGroup` classes in packages within the application's component scan scope. You do not need to add `@EnableCommand` or `@CommandScan` just to discover commands in a standard Boot application.
 
-Ví dụ cấu trúc package:
+Example package layout:
 
 ```text
 com.example.admin
@@ -286,11 +286,11 @@ com.example.admin
     └── ReportCommands.java
 ```
 
-Nếu `AdminApplication` dùng `@SpringBootApplication` tại package `com.example.admin`, các lớp command bên dưới package đó được component scanning phát hiện. Do `@CommandGroup` có meta-annotation `@Component`, các lớp nhóm đủ điều kiện trở thành Spring bean.
+If `AdminApplication` uses `@SpringBootApplication` in package `com.example.admin`, command classes beneath that package are discovered by component scanning. Because `@CommandGroup` carries the `@Component` meta-annotation, eligible group classes become Spring beans.
 
-### Không dùng Spring Boot
+### Without Spring Boot
 
-Nếu tự tạo Spring context, cần bật command discovery bằng `@EnableCommand` và chỉ định các lớp chứa command theo cách được tài liệu của phiên bản 4.x hướng dẫn.
+If you build a Spring context manually, enable command discovery via `@EnableCommand` and specify the command classes as documented for the 4.x release.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -302,30 +302,30 @@ class ShellConfiguration {
 }
 ```
 
-Sau khi đăng ký, kiểm tra application context và danh sách command đã được tạo. Nếu lớp nằm ngoài phạm vi scan hoặc chưa được đăng ký, annotation có thể đúng nhưng command sẽ không xuất hiện trong shell.
+After registration, inspect the application context and generated command list. If a class lies outside the scan scope or is not registered, the annotations may be valid yet the commands will not appear in the shell.
 
-## 8. Tách nhóm theo miền nghiệp vụ
+## 8. Splitting Groups by Business Domain
 
-Một nhóm nên gom các command có cùng mục đích và cách sử dụng. Không nên tạo một lớp duy nhất chứa tất cả command của ứng dụng chỉ vì việc khai báo nhanh hơn.
+A group should bring together commands that share a common purpose and usage pattern. Avoid stuffing every command in the application into a single class merely because declaring them in one place feels faster.
 
-Ví dụ cách chia nhóm:
+Example group division:
 
-| Lớp command | Group name | Prefix | Một số command |
+| Command Class | Group Name | Prefix | Sample Commands |
 |---|---|---|---|
 | `AccountCommands` | `Account Management` | `account` | `list`, `show`, `lock`, `unlock` |
 | `RoleCommands` | `Role Management` | `role` | `list`, `grant`, `revoke` |
 | `ReportCommands` | `Reporting` | `report` | `list`, `export`, `status` |
 | `SystemCommands` | `System Operations` | `system` | `health`, `info`, `shutdown` |
 
-Thiết kế prefix theo danh từ hoặc miền nghiệp vụ thường giúp người dùng dự đoán được command. Các động từ mô tả hành động nên đặt ở phần command con, ví dụ `account lock`, `account unlock`, `report export`.
+Designing prefixes around nouns or business domains usually helps users predict commands. Action verbs fit best in subcommand names, such as `account lock`, `account unlock`, and `report export`.
 
-Trước khi chốt prefix, kiểm tra các đường dẫn command đầy đủ để tránh trùng lặp. Ví dụ, hai nhóm cùng dùng prefix `user` và đều có command con `list` sẽ tạo ra cùng một đường dẫn `user list`. Hãy đổi prefix hoặc tên command để mỗi đường dẫn có ý nghĩa rõ ràng.
+Before finalizing prefixes, check all full command paths for duplicates. For example, two groups both using prefix `user` and both defining a `list` subcommand produce the exact same path `user list`. Change a prefix or command name so every path carries a distinct meaning.
 
-## 9. Khi dùng mô hình khai báo và mô hình lập trình
+## 9. Comparing the Declarative and Programmatic Models
 
-`@CommandGroup` dành cho mô hình khai báo bằng annotation. Trong mô hình lập trình, có thể đặt group cho từng command bằng `Command.Builder.group(String)` và khai báo tên command đầy đủ bằng `name(String)`.
+`@CommandGroup` is for the annotation-based declarative model. In the programmatic model, you can set a group per command with `Command.Builder.group(String)` and declare the full command name with `name(String)`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -341,9 +341,9 @@ class ProgrammaticCommandConfiguration {
         return Command.builder()
                 .name("user list")
                 .group("User Management")
-                .description("Liệt kê người dùng")
+                .description("List users")
                 .execute(context -> {
-                    context.outputWriter().println("Danh sách người dùng");
+                    context.outputWriter().println("User list");
                     return ExitStatus.OK;
                 })
                 .build();
@@ -351,54 +351,54 @@ class ProgrammaticCommandConfiguration {
 }
 ```
 
-Trong cách này, tên command đầy đủ và group label được khai báo trực tiếp trên command. `Command.Builder.group(...)` không tương đương với việc đặt `@CommandGroup` lên một lớp; nếu dùng mô hình lập trình, hãy quản lý prefix trong tên command theo quy ước của ứng dụng.
+In this approach, the full command name and group label are declared directly on the command. `Command.Builder.group(...)` is not equivalent to placing `@CommandGroup` on a class; when using the programmatic model, manage prefixes inside command names according to your application's conventions.
 
-Có thể kết hợp hai mô hình trong cùng ứng dụng. Tuy nhiên, nên thống nhất quy tắc đặt tên và nhóm để người dùng không phải học hai cách gọi khác nhau cho những command có chức năng tương tự.
+Both models can coexist in the same application. Still, keep naming and grouping rules consistent so users do not have to learn two different invocation styles for similar commands.
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Biểu hiện | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Fix |
 |---|---|---|
-| Không tìm thấy `@CommandGroup` | Dự án dùng Spring Shell trước 4.0.2 | Kiểm tra phiên bản dependency và nâng lên phiên bản hỗ trợ |
-| Command không xuất hiện trong `help` | Lớp nhóm không được component scan hoặc command discovery chưa bật | Kiểm tra package, Spring bean và cấu hình `@EnableCommand` nếu không dùng Boot |
-| Gọi `list` không chạy nhưng `user list` chạy | Command có prefix `user` | Dùng đường dẫn đầy đủ đã tạo bởi prefix và tên command |
-| Người dùng nhập tên group thay vì prefix | Nhầm `name` với `prefix` | Dùng prefix để gọi lệnh; dùng name để tổ chức trợ giúp |
-| Tất cả command hiện dưới một nhóm không mong muốn | `group` ở cấp method override tên nhóm cấp lớp | Kiểm tra thuộc tính `group` trên từng `@Command` |
-| Command bị trùng đường dẫn | Nhiều nhóm tạo cùng prefix và cùng tên command con | Đổi prefix hoặc tên command để đường dẫn duy nhất |
-| Option bị nhầm với prefix nhóm | Dùng `@CommandGroup.prefix` để cố thay đổi tên option | Khai báo option bằng `@Option(shortName, longName)` |
-| Code cũ không biên dịch sau nâng cấp | Dùng `@Command` trên lớp hoặc thuộc tính `command` của v3 | Chuyển metadata nhóm sang `@CommandGroup`; đổi tên command sang `name` trên method |
+| `@CommandGroup` cannot be resolved | Project uses Spring Shell earlier than 4.0.2 | Check dependency version and upgrade to a supporting release |
+| Command does not appear in `help` | Group class not component-scanned or command discovery not enabled | Check package, Spring bean status, and `@EnableCommand` config if not using Boot |
+| `list` fails to run while `user list` works | Command has prefix `user` | Use the full path formed by the prefix and command name |
+| User types the group name instead of the prefix | Confused `name` with `prefix` | Use `prefix` when invoking commands; use `name` to organize help |
+| All commands appear under an unexpected group | Method-level `group` overrides class-level group name | Inspect the `group` attribute on each `@Command` |
+| Duplicate command paths | Multiple groups produce the same prefix and subcommand name | Rename a prefix or command so every path is unique |
+| Options confused with group prefix | Trying to change option prefixes via `@CommandGroup.prefix` | Declare options with `@Option(shortName, longName)` |
+| Old code fails to compile after upgrade | Using `@Command` on a class or v3's `command` attribute | Move group metadata to `@CommandGroup`; rename command attribute to `name` on methods |
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Bạn đang xây dựng CLI cho một hệ thống quản trị có hai miền chức năng: quản lý tài khoản và xuất báo cáo. Hãy tổ chức các command bằng Spring Shell 4.x.
+You are building a CLI for an administration system with two functional domains: account management and report export. Organize the commands using Spring Shell 4.x.
 
-1. Tạo lớp `AccountCommands` với `@CommandGroup(name = "Account Management", prefix = "account")`.
-2. Khai báo các command `list`, `show` và `disable` bằng `@Command` trên phương thức.
-3. Tạo lớp `ReportCommands` với group name `Reporting` và prefix `report`; khai báo `list` và `export`.
-4. Dùng `@Argument` hoặc `@Option` cho dữ liệu đầu vào của ít nhất hai command.
-5. Chạy ứng dụng và xác nhận `help` trình bày các command theo hai nhóm.
-6. Gọi `account show 42` và `report export --format csv`; xác nhận prefix và tên command được kết hợp đúng.
-7. Thử đặt `group = "Diagnostics"` cho một command trong `AccountCommands`, sau đó quan sát cách command đó được phân nhóm trong trợ giúp.
-8. Tạo một đường dẫn command trùng có chủ ý, quan sát kết quả đăng ký và sửa lại prefix hoặc tên command để loại bỏ xung đột.
-9. Viết một command bằng `Command.Builder` với tên đầy đủ và group riêng; so sánh với cách dùng `@CommandGroup`.
+1. Create `AccountCommands` with `@CommandGroup(name = "Account Management", prefix = "account")`.
+2. Declare `list`, `show`, and `disable` commands using `@Command` on methods.
+3. Create `ReportCommands` with group name `Reporting` and prefix `report`; declare `list` and `export`.
+4. Use `@Argument` or `@Option` for input parameters on at least two commands.
+5. Start the application and confirm `help` displays commands organized into two groups.
+6. Run `account show 42` and `report export --format csv`; confirm prefixes and command names combine properly.
+7. Try setting `group = "Diagnostics"` on one command in `AccountCommands`, then observe how that command is grouped in help.
+8. Intentionally create a duplicate command path, observe the registration outcome, and adjust the prefix or command name to resolve the conflict.
+9. Write a command using `Command.Builder` with a full name and custom group; compare it with using `@CommandGroup`.
 
-**Kết quả cần nộp:** hai lớp command, cấu hình đăng ký, ảnh hoặc nội dung output `help`, các lệnh đã chạy và bảng ánh xạ group name, prefix, command con thành đường dẫn đầy đủ.
+**Deliverables:** two command classes, registration configuration, screenshots or text captures of `help` output, executed commands, and a table mapping group name, prefix, and subcommand to the full command path.
 
-## 12. Checklist trước khi đưa nhóm command vào sử dụng
+## 12. Pre-Release Checklist for Command Groups
 
-- [ ] Phiên bản Spring Shell từ `4.0.2` trở lên.
-- [ ] `@CommandGroup` được đặt trên lớp chứa các phương thức command.
-- [ ] Lớp nhóm được Spring quản lý và nằm trong phạm vi component scan hoặc command discovery.
-- [ ] `name` được dùng để mô tả nhóm trong trợ giúp.
-- [ ] `prefix` được dùng để tạo phần đầu của đường dẫn command.
-- [ ] Các phương thức được đánh dấu bằng `@Command` và dùng thuộc tính `name`.
-- [ ] Mỗi command có mô tả dễ hiểu và argument/option được khai báo rõ.
-- [ ] Các thuộc tính `group` ở cấp method chỉ override khi có chủ đích.
-- [ ] Không có đường dẫn command trùng giữa các nhóm.
-- [ ] Đã chạy `help` và gọi trực tiếp các command bằng đường dẫn đầy đủ.
-- [ ] Không nhầm prefix nhóm với tên option hoặc group label.
+- [ ] Spring Shell version is `4.0.2` or newer.
+- [ ] `@CommandGroup` is placed on the class containing command methods.
+- [ ] The group class is Spring-managed and within component scan or command discovery scope.
+- [ ] `name` is used to label the group in help.
+- [ ] `prefix` is used to form the leading segment of command paths.
+- [ ] Methods are annotated with `@Command` using the `name` attribute.
+- [ ] Every command has a clear description and explicitly declared arguments/options.
+- [ ] Method-level `group` attributes override the class group only intentionally.
+- [ ] No duplicate command paths exist across groups.
+- [ ] Tested `help` and directly invoked commands using their full paths.
+- [ ] Group prefixes are not confused with option names or group labels.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell Reference Documentation — Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html)
 - [Spring Shell API — `@CommandGroup`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/CommandGroup.html)

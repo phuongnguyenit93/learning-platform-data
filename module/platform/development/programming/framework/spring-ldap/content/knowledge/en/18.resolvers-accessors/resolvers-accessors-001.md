@@ -1,12 +1,12 @@
-# PropertyAccessor trong quá trình mapping hoặc evaluation
+# PropertyAccessor in Mapping or Evaluation
 
-Khi làm việc với Spring LDAP, dữ liệu ban đầu thường là các thuộc tính của một entry LDAP, chẳng hạn `uid`, `cn`, `mail`. Ứng dụng có thể chuyển các thuộc tính đó thành đối tượng Java hoặc đánh giá một quy tắc trên chúng. `PropertyAccessor` giúp Spring Expression Language (SpEL) hiểu cú pháp truy cập thuộc tính trong **bước đánh giá biểu thức**. Nó không tự tìm kiếm LDAP và cũng không thay thế cơ chế ánh xạ entry của Spring LDAP.
+When working with Spring LDAP, the initial data is typically the attributes of an LDAP entry, such as `uid`, `cn`, and `mail`. An application may convert those attributes into Java objects or evaluate a rule against them. `PropertyAccessor` helps the Spring Expression Language (SpEL) understand property access syntax during the **expression evaluation step**. It does not perform LDAP searches itself, nor does it replace Spring LDAP's entry mapping mechanism.
 
-Sau bài này, bạn có thể phân biệt các loại accessor thường gặp trong Spring, giải thích cách SpEL chọn accessor, tự xây dựng accessor chỉ đọc cho `Attributes`, và quyết định khi nào nên dùng `AttributesMapper`, `ContextMapper`, ODM hoặc `PropertyAccessor`.
+After this lesson, you will be able to distinguish common accessor types in Spring, explain how SpEL selects an accessor, build a read-only accessor for `Attributes` yourself, and decide when to use `AttributesMapper`, `ContextMapper`, ODM, or `PropertyAccessor`.
 
-## 1. PropertyAccessor nằm ở đâu trong luồng xử lý?
+## 1. Where Does PropertyAccessor Fit in the Processing Flow?
 
-Xét entry giả định:
+Consider a hypothetical entry:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -17,60 +17,60 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Một luồng xử lý điển hình:
+A typical processing flow:
 
 ```text
 LDAP server
     │  LDAP search / lookup: base DN, scope, filter
     ▼
 LdapTemplate
-    │  Trả về Attributes hoặc DirContext qua callback
+    │  Returns Attributes or DirContext via callback
     ▼
 AttributesMapper / ContextMapper / ODM
-    │  Tạo đối tượng nghiệp vụ Java (khi cần)
+    │  Creates Java domain objects (when needed)
     ▼
-Đối tượng Java hoặc cấu trúc thuộc tính đã lấy từ LDAP
+Java object or attribute structure retrieved from LDAP
     │  Expression + EvaluationContext
     ▼
 SpEL PropertyAccessor
-    │  Đọc một thuộc tính để đánh giá quy tắc / tính giá trị
+    │  Reads a property to evaluate a rule / compute a value
     ▼
-Kết quả: String, Boolean, giá trị tính toán, ...
+Result: String, Boolean, computed value, ...
 ```
 
-Phân biệt rõ trách nhiệm của từng API:
+Clearly distinguish the responsibilities of each API:
 
-| Thành phần | Nhiệm vụ | Ví dụ |
+| Component | Responsibility | Example |
 | --- | --- | --- |
-| `LdapTemplate` / `LdapOperations` | Thực hiện thao tác LDAP, quản lý truy cập thư mục | `search(query, mapper)` |
-| `AttributesMapper<T>` | Biến `javax.naming.directory.Attributes` của từng entry thành `T` | Đọc `cn` rồi tạo `DirectoryPerson` |
-| `ContextMapper<T>` | Ánh xạ ngữ cảnh LDAP, hữu ích khi cần DN hoặc thông tin của `DirContextAdapter` | Lấy `getDn()` và tên hiển thị |
-| ODM (`@Entry`, `@Id`, `@Attribute`) | Ánh xạ entry và trường của lớp Java bằng metadata | `ldapTemplate.find(query, Person.class)` |
-| `org.springframework.expression.PropertyAccessor` | Cho **SpEL** biết có thể đọc/ghi thuộc tính tên `x` từ một đối tượng hay không | Diễn giải biểu thức `mail != null` |
+| `LdapTemplate` / `LdapOperations` | Executes LDAP operations, manages directory access | `search(query, mapper)` |
+| `AttributesMapper<T>` | Converts each entry's `javax.naming.directory.Attributes` into `T` | Read `cn` and create `DirectoryPerson` |
+| `ContextMapper<T>` | Maps the LDAP context; useful when needing the DN or `DirContextAdapter` information | Retrieve `getDn()` and display name |
+| ODM (`@Entry`, `@Id`, `@Attribute`) | Maps entries and Java class fields using metadata | `ldapTemplate.find(query, Person.class)` |
+| `org.springframework.expression.PropertyAccessor` | Tells **SpEL** whether a property named `x` can be read/written on an object | Evaluate the expression `mail != null` |
 
-`PropertyAccessor` thuộc Spring Framework, không phải một kiểu mapper riêng của Spring LDAP. Các phương thức ODM của `LdapTemplate` sử dụng `ObjectDirectoryMapper`; đăng ký một SpEL accessor **không** tự làm thay đổi cách ODM đọc/ghi thuộc tính LDAP. Nếu chỉ cần ánh xạ cố định một vài thuộc tính, dùng `AttributesMapper` hoặc ODM thường đơn giản hơn. Accessor tùy biến phát huy tác dụng khi ứng dụng thật sự dùng SpEL để đọc dữ liệu từ cấu trúc đặc biệt hoặc thực hiện các phép đánh giá cấu hình sẵn.
+`PropertyAccessor` belongs to Spring Framework, not a Spring LDAP-specific mapper type. `LdapTemplate`'s ODM methods use `ObjectDirectoryMapper`; registering a SpEL accessor does **not** automatically change how ODM reads/writes LDAP attributes. If you only need fixed mapping for a few attributes, using `AttributesMapper` or ODM is usually simpler. A custom accessor shines when the application genuinely uses SpEL to read data from specialized structures or perform preconfigured evaluations.
 
-> **Dễ nhầm tên:** `org.springframework.expression.PropertyAccessor` là giao diện phục vụ SpEL (`canRead`, `read`, `canWrite`, `write`). `org.springframework.beans.PropertyAccessor` là giao diện khác, dùng cho truy cập thuộc tính bean (`getPropertyValue`, `setPropertyValue`), với các triển khai như `BeanWrapper`. Khi nói về `EvaluationContext` trong bài này, ta dùng **giao diện thứ nhất**.
+> **Easy to confuse names:** `org.springframework.expression.PropertyAccessor` is the interface for SpEL (`canRead`, `read`, `canWrite`, `write`). `org.springframework.beans.PropertyAccessor` is a different interface used for bean property access (`getPropertyValue`, `setPropertyValue`), with implementations like `BeanWrapper`. When discussing `EvaluationContext` in this lesson, we use the **first interface**.
 
-## 2. Hợp đồng của SpEL PropertyAccessor
+## 2. The SpEL PropertyAccessor Contract
 
-Các phương thức cốt lõi của `org.springframework.expression.PropertyAccessor` là:
+The core methods of `org.springframework.expression.PropertyAccessor` are:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `getSpecificTargetClasses()` | Khai báo những kiểu đối tượng đích mà accessor hỗ trợ; `null` nghĩa là có thể được xem xét cho mọi kiểu |
-| `canRead(context, target, name)` | Cho biết accessor có thể đọc thuộc tính `name` của `target` hay không |
-| `read(context, target, name)` | Đọc thuộc tính và trả về `TypedValue` (chứa giá trị và thông tin kiểu) |
-| `canWrite(context, target, name)` | Cho biết thuộc tính có hỗ trợ ghi hay không |
-| `write(context, target, name, newValue)` | Ghi giá trị; accessor chỉ đọc nên từ chối thao tác này |
+| `getSpecificTargetClasses()` | Declares the target object types supported by the accessor; `null` means it can be considered for all types |
+| `canRead(context, target, name)` | Indicates whether the accessor can read property `name` of `target` |
+| `read(context, target, name)` | Reads the property and returns a `TypedValue` (containing the value and type information) |
+| `canWrite(context, target, name)` | Indicates whether the property supports writing |
+| `write(context, target, name, newValue)` | Writes the value; a read-only accessor should reject this operation |
 
-Trong một `EvaluationContext`, SpEL thử các accessor phù hợp để giải quyết phép truy cập như `person.mail`. Các accessor nhắm vào kiểu đích cụ thể được ưu tiên khi phù hợp; SpEL còn có thể cache accessor đã chọn cho một nút biểu thức. Vì vậy `canRead` và `read` phải nhất quán với cùng kiểu đích/tên thuộc tính. `canRead` không nên có tác dụng phụ và `read` không nên bất ngờ sửa LDAP.
+Within an `EvaluationContext`, SpEL tries matching accessors to resolve an access like `person.mail`. Accessors targeting specific target types are prioritized when matching; SpEL can also cache the selected accessor for an expression node. Therefore, `canRead` and `read` must be consistent for the same target type/property name. `canRead` should have no side effects, and `read` should not unexpectedly modify LDAP.
 
-Với đối tượng JavaBean thông thường, Spring đã có `ReflectivePropertyAccessor` hoặc `DataBindingPropertyAccessor`. Khi dữ liệu là `Attributes` (một tập thuộc tính LDAP, không phải JavaBean), một accessor chuyên biệt có thể cho phép viết `mail` trong biểu thức thay vì tự gọi `attributes.get("mail").get()` ở mỗi nơi.
+For standard JavaBean objects, Spring already provides `ReflectivePropertyAccessor` or `DataBindingPropertyAccessor`. When data is `Attributes` (a set of LDAP attributes, not a JavaBean), a specialized accessor can allow writing `mail` in expressions instead of calling `attributes.get("mail").get()` manually everywhere.
 
-## 3. Ví dụ: tạo accessor chỉ đọc cho thuộc tính LDAP
+## 3. Example: Creating a Read-Only Accessor for LDAP Attributes
 
-Để đánh giá tên thuộc tính LDAP trực tiếp bằng SpEL, ta giới hạn những thuộc tính có thể đọc (`uid`, `cn`, `mail`) và quy ước ví dụ này chỉ chấp nhận giá trị kiểu `String` có **một** phần tử. Đây là một quy tắc nghiệp vụ của ví dụ, không phải giới hạn của LDAP: LDAP có thể có thuộc tính nhiều giá trị hoặc giá trị nhị phân.
+To evaluate LDAP attribute names directly with SpEL, we restrict the readable attributes (`uid`, `cn`, `mail`) and adopt a convention for this example that only accepts `String` values with a **single** element. This is a business rule of the example, not an LDAP limitation: LDAP can have multi-valued or binary attributes.
 
 ```java
 import java.util.Set;
@@ -100,25 +100,25 @@ public final class LdapAttributeAccessor implements PropertyAccessor {
     public TypedValue read(EvaluationContext context, Object target, String name)
             throws AccessException {
         if (!canRead(context, target, name)) {
-            throw new AccessException("Thuộc tính không được phép đọc: " + name);
+            throw new AccessException("Attribute is not allowed to be read: " + name);
         }
 
         try {
             Attribute attribute = ((Attributes) target).get(name);
             if (attribute == null || attribute.size() == 0) {
-                return new TypedValue(null); // Thuộc tính hợp lệ nhưng không có giá trị
+                return new TypedValue(null); // Valid attribute, but has no value
             }
             if (attribute.size() != 1) {
-                throw new AccessException("Thuộc tính có nhiều giá trị: " + name);
+                throw new AccessException("Attribute has multiple values: " + name);
             }
 
             Object value = attribute.get();
             if (!(value instanceof String)) {
-                throw new AccessException("Thuộc tính không phải chuỗi: " + name);
+                throw new AccessException("Attribute is not a string: " + name);
             }
             return new TypedValue(value);
         } catch (NamingException ex) {
-            throw new AccessException("Không đọc được thuộc tính LDAP: " + name, ex);
+            throw new AccessException("Unable to read LDAP attribute: " + name, ex);
         }
     }
 
@@ -130,19 +130,19 @@ public final class LdapAttributeAccessor implements PropertyAccessor {
     @Override
     public void write(EvaluationContext context, Object target, String name,
                       Object newValue) throws AccessException {
-        throw new AccessException("Accessor LDAP này chỉ cho phép đọc");
+        throw new AccessException("This LDAP accessor is read-only");
     }
 }
 ```
 
-Các quyết định quan trọng trong thiết kế:
+Key design decisions:
 
-1. `getSpecificTargetClasses()` giới hạn đối tượng đích là `Attributes`. Accessor không nhận nhầm một JavaBean hay một loại dữ liệu khác.
-2. `ALLOWED` giới hạn tên thuộc tính có thể truy cập. Một thuộc tính được phép nhưng vắng mặt trả về `null`, để có thể dùng biểu thức như `mail != null`.
-3. Thuộc tính nhiều giá trị hoặc nhị phân không được tự ý ép thành `String`. Khi thực tế cần `memberOf` hay `jpegPhoto`, hãy thiết kế kiểu trả về/logic chuyển đổi tương ứng.
-4. `canWrite() == false` và `write()` từ chối ghi. Việc chỉnh sửa LDAP phải được thực hiện qua API cập nhật LDAP với kiểm tra quyền và dữ liệu thích hợp.
+1. `getSpecificTargetClasses()` restricts the target object to `Attributes`. The accessor will not mistakenly handle a JavaBean or another data type.
+2. `ALLOWED` restricts the accessible attribute names. An allowed attribute that is absent returns `null`, so expressions like `mail != null` can be used.
+3. Multi-valued or binary attributes are not arbitrarily coerced to `String`. When `memberOf` or `jpegPhoto` is needed in practice, design the corresponding return type and conversion logic.
+4. `canWrite() == false` and `write()` reject writes. Modifying LDAP should be done through LDAP update APIs with proper permission and data validation.
 
-### Kiểm tra đánh giá không cần LDAP server
+### Testing Evaluation Without an LDAP Server
 
 ```java
 import javax.naming.directory.Attributes;
@@ -153,7 +153,7 @@ import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 import org.springframework.expression.spel.support.SimpleEvaluationContext;
 
-Attributes attributes = new BasicAttributes(true); // Tên thuộc tính không phân biệt hoa/thường
+Attributes attributes = new BasicAttributes(true); // Case-insensitive attribute names
 attributes.put("uid", "linh");
 attributes.put("cn", "Linh Nguyen");
 attributes.put("mail", "linh@example.org");
@@ -174,11 +174,11 @@ Boolean hasEmail = hasEmailExpression.getValue(context, attributes, Boolean.clas
 // Boolean.TRUE.equals(hasEmail) == true
 ```
 
-`SimpleEvaluationContext` chỉ cung cấp một tập con chức năng SpEL, phù hợp với tác vụ đọc thuộc tính. `withAssignmentDisabled()` vô hiệu các phép gán trong biểu thức. Việc cấu hình accessor trong context này **chỉ ảnh hưởng các biểu thức đánh giá với context đó**; không tự đăng ký accessor cho tất cả `LdapTemplate` hoặc cho LDAP server.
+`SimpleEvaluationContext` provides only a subset of SpEL functionality, suited for property-reading tasks. `withAssignmentDisabled()` disables assignment operations in expressions. Configuring the accessor in this context **only affects expressions evaluated with that context**; it does not automatically register the accessor for all `LdapTemplate` instances or for the LDAP server.
 
-## 4. Tích hợp vào quá trình mapping của LdapTemplate
+## 4. Integrating into the LdapTemplate Mapping Process
 
-Ví dụ sau đưa accessor vào callback `AttributesMapper` để chuyển từng entry tìm được thành đối tượng Java. Đây là cách tích hợp **tường minh**: callback nhận `Attributes`, chủ động gọi SpEL rồi tạo đối tượng. Giả định `ldapTemplate` đã được cấu hình `ContextSource` và `ou=people` là base tương đối với base DN của kết nối.
+The following example passes the accessor into an `AttributesMapper` callback to convert each found entry into a Java object. This is an **explicit** integration approach: the callback receives `Attributes`, actively invokes SpEL, and then constructs the object. Assume `ldapTemplate` is already configured with a `ContextSource` and `ou=people` is a base relative to the connection's base DN.
 
 ```java
 import java.util.List;
@@ -225,13 +225,13 @@ public final class DirectoryReader {
 }
 ```
 
-Ở đây, phần `query()` quyết định **entry nào được truy vấn trên LDAP server**. `AttributesMapper` xử lý **từng entry đã được trả về**. `PropertyAccessor` được gọi khi biểu thức SpEL `uid`, `cn` hoặc `mail` được đánh giá trên `Attributes` đó. Việc chuyển thành `DirectoryPerson` chỉ diễn ra trong Java; ví dụ không ghi ngược entry xuống LDAP.
+Here, the `query()` part determines **which entries are queried on the LDAP server**. `AttributesMapper` processes **each returned entry**. `PropertyAccessor` is called when the SpEL expressions `uid`, `cn`, or `mail` are evaluated on those `Attributes`. Converting to `DirectoryPerson` happens solely in Java; the example does not write entries back to LDAP.
 
-Trong tình huống ánh xạ cố định như trên, có thể bỏ SpEL và viết `AttributesMapper` đọc `attrs.get("uid")`, `attrs.get("cn")`, `attrs.get("mail")` trực tiếp. Tùy biến `PropertyAccessor` hữu ích hơn khi nhiều quy tắc hoặc các biểu thức *được ứng dụng kiểm soát* cần dùng chung một cách truy cập dữ liệu LDAP, ví dụ tính trường xuất báo cáo từ những thuộc tính đã truy vấn.
+In a fixed mapping scenario like the one above, you can drop SpEL and write an `AttributesMapper` that reads `attrs.get("uid")`, `attrs.get("cn")`, and `attrs.get("mail")` directly. Custom `PropertyAccessor` implementations are more useful when multiple rules or *application-controlled* expressions need to share a uniform way of accessing LDAP data, such as computing report output fields from queried attributes.
 
-### Khi dữ liệu đã được map thành Java object
+### When Data Has Already Been Mapped to a Java Object
 
-Với một DTO/JavaBean thông thường, không cần `LdapAttributeAccessor`. Bạn có thể dùng accessor data binding có sẵn:
+For a standard DTO/JavaBean, `LdapAttributeAccessor` is unnecessary. You can use the built-in data-binding accessor:
 
 ```java
 SimpleEvaluationContext beanContext = SimpleEvaluationContext
@@ -248,32 +248,32 @@ String email = new SpelExpressionParser()
         .getValue(beanContext, personBean, String.class);
 ```
 
-Nếu dùng ODM, `@Entry`, `@Id`, `@Attribute` và bộ chuyển kiểu của `ObjectDirectoryMapper` mới là cơ chế kiểm soát mapping LDAP ↔ Java. Sau khi có đối tượng, SpEL có thể đọc giá trị từ getter/thuộc tính Java, nhưng không vì thế mà tự thay đổi metadata ODM.
+If using ODM, `@Entry`, `@Id`, `@Attribute`, and `ObjectDirectoryMapper`'s type converters are what control LDAP ↔ Java mapping. Once you have the object, SpEL can read values from Java getters/properties, though doing so does not alter ODM metadata.
 
-## 5. Những vấn đề thường gặp
+## 5. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| SpEL báo không đọc được `mail` | Accessor chưa được đăng ký vào đúng `EvaluationContext`, hoặc target không phải `Attributes` | Kiểm tra `forPropertyAccessors(...)`, đối tượng gốc và tên thuộc tính |
-| Thuộc tính đã được cho phép nhưng kết quả `null` | LDAP entry không có attribute đó hoặc server không trả về do phân quyền/điều kiện truy vấn | Xem tập thuộc tính được trả về và quyền của tài khoản bind; xử lý giá trị thiếu rõ ràng |
-| Lỗi khi đọc `memberOf` | Attribute có nhiều giá trị; accessor ví dụ chỉ nhận một chuỗi | Xử lý `Attribute.getAll()` và một kiểu tập hợp phù hợp |
-| Kỳ vọng biểu thức làm thay đổi entry trên server | SpEL chỉ hoạt động trên đối tượng Java được cung cấp để đánh giá | Dùng `LdapTemplate`/`LdapOperations` để sửa LDAP theo luồng nghiệp vụ |
-| Kết quả khác khi tái sử dụng biểu thức | Context/accessor hoặc kiểu target thay đổi, trong khi SpEL có cache phân giải | Cấu hình context ổn định và không dùng chung expression giữa các context có mức quyền khác nhau |
+| SpEL reports unable to read `mail` | Accessor is not registered in the right `EvaluationContext`, or target is not `Attributes` | Check `forPropertyAccessors(...)`, the root object, and the property name |
+| Attribute is allowed, but result is `null` | LDAP entry lacks that attribute, or the server does not return it due to permissions/query conditions | Inspect the returned attribute set and bind account permissions; handle missing values explicitly |
+| Error when reading `memberOf` | Attribute is multi-valued; the example accessor only accepts a single string | Handle `Attribute.getAll()` and an appropriate collection type |
+| Expecting an expression to modify an entry on the server | SpEL only operates on the Java object provided for evaluation | Use `LdapTemplate`/`LdapOperations` to update LDAP according to business flows |
+| Different results when reusing an expression | Context/accessor or target type changed while SpEL caches resolution | Keep context configuration stable and do not share expressions across contexts with different privilege levels |
 
-Về hiệu năng, hãy tạo `ExpressionParser`, các `Expression` cố định và `EvaluationContext` phù hợp một lần rồi tái sử dụng; đừng parse cùng một biểu thức cho từng entry trong một danh sách lớn. Với phép ánh xạ cố định có ít trường, việc đọc trực tiếp bằng mapper thường dễ hiểu và tiết kiệm chi phí đánh giá biểu thức hơn.
+For performance, create `ExpressionParser`, fixed `Expression` instances, and the appropriate `EvaluationContext` once and reuse them; do not parse the same expression for every entry in a large list. For fixed mappings with few fields, reading directly in a mapper is usually easier to understand and avoids expression evaluation overhead.
 
-Về an toàn, **không lấy chuỗi SpEL tùy ý do người dùng gửi rồi đem đánh giá**, kể cả với `SimpleEvaluationContext`: accessor hoặc getter có thể gây tác dụng phụ và khả năng truy cập phụ thuộc đối tượng được cung cấp. Chỉ sử dụng biểu thức đáng tin cậy, giới hạn các thuộc tính lộ ra, giới hạn quyền của tài khoản LDAP và tránh ghi log dữ liệu cá nhân. Đặc biệt, lọc dữ liệu bằng SpEL sau khi tìm kiếm **không thay thế** LDAP search filter ở server; vẫn cần filter, scope, phân quyền và giới hạn kết quả phù hợp.
+For security, **do not take arbitrary SpEL strings submitted by users and evaluate them**, even with `SimpleEvaluationContext`: accessors or getters can cause side effects, and access capabilities depend on the provided target object. Only use trusted expressions, restrict exposed attributes, limit the permissions of the LDAP bind account, and avoid logging personal data. In particular, filtering data with SpEL after a search **does not replace** an LDAP search filter on the server; appropriate filters, scopes, permissions, and result limits are still required.
 
-## 6. Tự kiểm tra kiến thức
+## 6. Knowledge Self-Check
 
-1. Khi đã dùng `ldapTemplate.find(query, Person.class)`, có cần thêm SpEL `PropertyAccessor` để ánh xạ `@Attribute("mail")` không? **Không**; ODM đảm nhiệm ánh xạ. Accessor chỉ cần khi có bước đánh giá biểu thức riêng.
-2. `canRead()` trả `true` với thuộc tính `mail` nhưng entry không có `mail`, kết quả nên là gì? **Theo quy ước ví dụ:** `read()` trả `TypedValue(null)`; biểu thức `mail != null` trả `false`.
-3. Vì sao không dùng SpEL để thay LDAP filter? Vì LDAP filter chạy **trên server trước khi trả entry**, còn biểu thức SpEL ở ví dụ chỉ chạy **trên dữ liệu đã tải về**.
-4. Khi nào ưu tiên `DataBindingPropertyAccessor`? Khi cần đọc/ghi thuộc tính của JavaBean trong giới hạn hỗ trợ của SpEL, thay vì một cấu trúc đặc thù như `Attributes`.
+1. When already using `ldapTemplate.find(query, Person.class)`, do you need to add a SpEL `PropertyAccessor` to map `@Attribute("mail")`? **No**; ODM handles the mapping. An accessor is only needed when there is a separate expression evaluation step.
+2. If `canRead()` returns `true` for the `mail` attribute, but the entry does not have `mail`, what should the result be? **By the example's convention:** `read()` returns `TypedValue(null)`; the expression `mail != null` returns `false`.
+3. Why shouldn't SpEL be used to replace an LDAP filter? Because the LDAP filter runs **on the server before returning entries**, whereas the SpEL expression in the example only runs **on already-fetched data**.
+4. When is `DataBindingPropertyAccessor` preferred? When you need to read/write JavaBean properties within SpEL's supported limits, rather than a specialized structure like `Attributes`.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — EvaluationContext và PropertyAccessor](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html).
-- [Spring Framework — API `PropertyAccessor`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/PropertyAccessor.html).
+- [Spring Framework — EvaluationContext and PropertyAccessor](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html).
+- [Spring Framework — `PropertyAccessor` API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/expression/PropertyAccessor.html).
 - [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html).
-- [Spring LDAP — API `AttributesMapper`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/AttributesMapper.html).
+- [Spring LDAP — `AttributesMapper` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/AttributesMapper.html).

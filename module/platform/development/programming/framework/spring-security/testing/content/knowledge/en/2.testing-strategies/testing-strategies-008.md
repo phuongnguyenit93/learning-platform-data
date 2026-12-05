@@ -1,87 +1,87 @@
-# Kiểm tra tác dụng phụ không xảy ra khi truy cập bị từ chối
+# Verifying No Side Effects Occur When Access Is Denied
 
-> **Chương:** Chiến lược kiểm thử  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài dùng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và danh tính JWT/OAuth2/OIDC giả lập để xác minh một request bị từ chối không làm thay đổi trạng thái nghiệp vụ.
+> **Chapter:** Testing Strategies  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson uses `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mock JWT/OAuth2/OIDC identities to verify that a denied request does not mutate business state.
 
-## 1. Vì sao chỉ kiểm tra 403 là chưa đủ?
+## 1. Why Checking 403 Alone Is Not Enough
 
-Giả sử `binh` cố xóa đơn hàng `42` do `an` sở hữu. API trả `403 Forbidden`. Nhìn vào status, ta có thể nghĩ hệ thống đã bảo vệ tài nguyên. Nhưng vẫn có những lỗi nguy hiểm:
+Suppose `binh` tries to delete order `42` owned by `an`. The API returns `403 Forbidden`. Looking at the status, one might assume the system protected the resource. Yet dangerous bugs can still hide behind it:
 
-- Controller đã gọi service và service đã xóa đơn trước khi một bước kiểm tra quyền phát hiện người dùng không phải chủ sở hữu.
-- Repository đã cập nhật trạng thái, sau đó controller mới trả lỗi.
-- Payment gateway đã nhận lệnh hoàn tiền dù response cuối cùng là `403`.
-- Domain event hoặc message đã được gửi đến queue trước khi quyền bị từ chối.
-- File export đã được tạo hoặc lưu vào object storage dù client không được tải xuống.
-- Một tác vụ bất đồng bộ đã được lên lịch và tiếp tục chạy sau khi request trả lỗi.
+- The controller called the service, and the service deleted the order before a permission check noticed the user was not the owner.
+- The repository updated the status, and only afterward did the controller return an error.
+- The payment gateway received a refund command even though the final response was `403`.
+- A domain event or message was published to a queue before permission was denied.
+- An export file was generated or saved to object storage even though the client could not download it.
+- An asynchronous task was scheduled and kept running after the request returned an error.
 
-**HTTP response bị từ chối không tự chứng minh hệ thống không gây tác dụng phụ.** Kiểm thử phải xác minh cả quyết định truy cập lẫn trạng thái của hệ thống sau quyết định đó.
+**A denied HTTP response does not by itself prove the system avoided side effects.** Tests must verify both the access decision and the state of the system after that decision.
 
-Một hợp đồng bảo mật đầy đủ cho request bị từ chối có thể gồm:
+A complete security contract for a denied request may include:
 
-1. Client nhận đúng response theo contract (`403` hoặc `404`, đôi khi `401`).
-2. Response không tiết lộ dữ liệu nhạy cảm.
-3. Không thực hiện business write, delete, transfer, refund, export hoặc hành động tương tự.
-4. Không gửi command/event/message có thể gây thay đổi ở hệ thống khác.
-5. Trạng thái dữ liệu liên quan vẫn đúng như trước request.
-6. Các audit/security log được phép ghi nhận việc từ chối vẫn hoạt động theo chính sách.
+1. The client receives the right response per contract (`403` or `404`, sometimes `401`).
+2. The response discloses no sensitive data.
+3. No business write, delete, transfer, refund, export, or similar action occurs.
+4. No command/event/message that mutates other systems is sent.
+5. Relevant data state remains identical to what it was before the request.
+6. Permitted security/audit logging recording the denial still operates per policy.
 
-Điểm cuối rất quan trọng: “không có side effect” ở đây nghĩa là **không có tác động nghiệp vụ trái phép**. Ứng dụng vẫn có thể cần ghi security audit event cho một lần truy cập bị từ chối.
+That last point is crucial: “no side effects” here means **no unauthorized business effects**. The application may still need to record a security audit event for a denied access attempt.
 
-## 2. Phân loại tác dụng phụ cần kiểm tra
+## 2. Classifying Side Effects to Verify
 
-Không phải mọi tương tác với dependency đều là thay đổi dữ liệu. Phân biệt đọc để ra quyết định và ghi làm thay đổi trạng thái:
+Not every dependency interaction is a data mutation. Distinguish reading to decide from writing that changes state:
 
-| Nhóm | Ví dụ | Khi request bị từ chối |
+| Category | Example | When Request Is Denied |
 |---|---|---|
-| Đọc phục vụ authorization | Tìm owner, tenant, trạng thái đơn | Có thể được phép và cần thiết |
-| Đọc dữ liệu nghiệp vụ nhạy cảm | Lấy toàn bộ báo cáo hoặc nội dung tài liệu | Chỉ đọc sau khi được phép, nếu policy yêu cầu |
-| Ghi database | `save`, `delete`, cập nhật số dư/trạng thái | Không được xảy ra nếu thao tác bị từ chối |
-| Gọi hệ thống ngoài | Payment/refund, shipping, email, storage | Không gửi lệnh nghiệp vụ trái phép |
-| Phát event/message | Domain event, Kafka/RabbitMQ, outbox | Không phát event mô tả hành động chưa được phép |
-| Lập lịch bất đồng bộ | Job, scheduler, task executor | Không khởi chạy công việc bị từ chối |
-| Tạo tài nguyên | File export, báo cáo, upload, token | Không tạo tài nguyên không được phép |
-| Audit bảo mật | Ghi nhận access denied, principal, resource | Thường vẫn cần theo policy |
-| Metrics/telemetry | Counter access denied, trace | Có thể được ghi; không phải business mutation |
+| Read for authorization | Look up owner, tenant, order status | May be allowed and necessary |
+| Read sensitive business data | Load full report or document content | Read only after permission is granted, if policy requires |
+| Database write | `save`, `delete`, update balance/status | Must not occur if the operation is denied |
+| External system call | Payment/refund, shipping, email, storage | Do not send unauthorized business commands |
+| Event/message emission | Domain event, Kafka/RabbitMQ, outbox | Do not emit events describing an unauthorized action |
+| Async scheduling | Job, scheduler, task executor | Do not launch the denied work |
+| Resource creation | Export file, report, upload, token | Do not create unauthorized resources |
+| Security audit | Log access denied, principal, resource | Often still required by policy |
+| Metrics/telemetry | Access denied counter, trace | May be recorded; not a business mutation |
 
-Ví dụ kiểm soát quyền sở hữu có thể cần truy vấn `orderRepository.findById(id)` để biết ai là chủ đơn. Khi người dùng khác chủ truy cập, **truy vấn đọc này không phải lỗi**. Điều cần chứng minh là không có `save`, `delete`, gọi gateway hoặc phát event xóa đơn.
+For instance, ownership control may need to query `orderRepository.findById(id)` to learn who owns the order. When a non-owner accesses it, **this read query is not a bug**. What must be proved is that there is no `save`, `delete`, gateway call, or order-deletion event.
 
-Vì vậy, không nên dùng `verifyNoInteractions(orderRepository)` một cách máy móc cho mọi ca bị từ chối. Assertion đó chỉ đúng nếu chính sách cho phép chặn request trước khi repository được truy cập, ví dụ thiếu authority ở filter chain.
+Therefore, do not mechanically apply `verifyNoInteractions(orderRepository)` to every denied case. That assertion is only valid when policy allows blocking the request before the repository is accessed, such as a missing authority in the filter chain.
 
-## 3. Chọn ranh giới kiểm soát và đặt assertion tương ứng
+## 3. Choosing the Control Boundary and Placing Matching Assertions
 
-Một request Servlet có thể đi qua:
+A Servlet request may pass through:
 
 ```mermaid
 flowchart TD
     A["HTTP request"] --> B["SecurityFilterChain"]
-    B -->|Bị chặn ở URL rule| X["401 / 403"]
+    B -->|Blocked at URL rule| X["401 / 403"]
     B --> C["Controller"]
     C --> D["Service / Method Security"]
-    D -->|Bị chặn bởi @PreAuthorize| Y["AccessDeniedException"]
-    D --> E["Kiểm tra owner / tenant"]
-    E -->|Không hợp lệ| Z["Từ chối nghiệp vụ"]
-    E -->|Được phép| F["Repository write"]
+    D -->|Blocked by @PreAuthorize| Y["AccessDeniedException"]
+    D --> E["Owner / tenant check"]
+    E -->|Invalid| Z["Business denial"]
+    E -->|Allowed| F["Repository write"]
     F --> G["Gateway / Event / Outbox"]
 ```
 
-Cần biết request bị từ chối ở lớp nào:
+You need to know at which layer the request is denied:
 
-| Điểm từ chối | Thành phần có thể đã chạy | Assertion phù hợp |
+| Denial Point | Components That May Have Run | Matching Assertion |
 |---|---|---|
-| URL authorization trong filter chain | Security filters; controller/service chưa chạy | `verifyNoInteractions(service)` |
-| Method-security interceptor trước method body | Proxy/interceptor và biểu thức policy; method body chưa chạy | Không có tương tác từ method body; có thể có truy vấn policy nếu expression gọi bean |
-| Kiểm tra owner/tenant bên trong service | Service và các truy vấn đọc cần thiết | Không có write, gateway call, event hoặc outbox record |
-| Kiểm tra trạng thái nghiệp vụ | Service đã đọc đối tượng | Dữ liệu không đổi, không phát lệnh |
-| CSRF filter | Security filters trước controller | Controller/service không được gọi |
-| Decoder từ chối JWT | Bearer authentication filter/decoder | Authorization và business layer không chạy |
+| URL authorization in filter chain | Security filters; controller/service did not run | `verifyNoInteractions(service)` |
+| Method-security interceptor before method body | Proxy/interceptor and policy expression; method body did not run | No interactions from method body; policy reads may occur if expression calls a bean |
+| Owner/tenant check inside service | Service and necessary read queries | No writes, gateway calls, events, or outbox records |
+| Business status check | Service already read the object | Data unchanged, no commands emitted |
+| CSRF filter | Security filters before controller | Controller/service not called |
+| Decoder rejecting JWT | Bearer authentication filter/decoder | Authorization and business layers did not run |
 
-Với Reactive, cấu trúc tương tự nhưng dùng `SecurityWebFilterChain` và pipeline `Mono`/`Flux`. Kiểm tra side effect cần quan sát cả subscription: một publisher có thể chưa thực thi cho đến khi được subscribe.
+In Reactive applications, the structure is similar, using `SecurityWebFilterChain` and `Mono`/`Flux` pipelines. Verifying side effects requires observing subscriptions as well: a publisher may not execute until subscribed.
 
-## 4. Test request bị chặn ở HTTP authorization: service không được gọi
+## 4. Testing Requests Blocked at HTTP Authorization: Service Is Not Called
 
-Nếu policy được đặt tại `SecurityFilterChain`, một user đã xác thực nhưng thiếu authority phải bị chặn trước controller. Đây là trường hợp phù hợp với `verifyNoInteractions`.
+If the policy sits in `SecurityFilterChain`, an authenticated user lacking the authority must be blocked before the controller. This is the right fit for `verifyNoInteractions`.
 
-Ví dụ controller và service:
+Example controller and service:
 
 ```java
 interface ReportService {
@@ -121,7 +121,7 @@ class ReportSecurityConfig {
 }
 ```
 
-Web slice giữ security chain thật và mock service phía sau controller:
+Web slice keeping the real security chain and mocking the service behind the controller:
 
 ```java
 @WebMvcTest(ReportController.class)
@@ -169,22 +169,22 @@ class ReportDeniedNoServiceCallTest {
 }
 ```
 
-Ví dụ giả định dự án dùng Spring Framework hỗ trợ `@MockitoBean`; với phiên bản cũ hơn có thể dùng annotation mock bean tương ứng của Spring Boot. Imports được lược bỏ.
+This example assumes the project uses a Spring Framework version supporting `@MockitoBean`; older versions can use the corresponding Spring Boot mock bean annotation. Imports are omitted.
 
-Test này chứng minh:
+This test proves:
 
-- `binh` đã được giả lập là authenticated nhưng thiếu `REPORT_READ`.
-- Filter chain thật từ chối request với `403`.
-- Controller không gọi `ReportService`.
-- Ca đối chứng cho user có authority được phép đi đến service.
+- `binh` is mocked as authenticated yet missing `REPORT_READ`.
+- The real filter chain rejects the request with `403`.
+- The controller does not call `ReportService`.
+- The control case for an authorized user reaches the service.
 
-Không tắt filter bằng `@AutoConfigureMockMvc(addFilters = false)` hoặc dựng standalone controller không có security filter rồi kết luận policy HTTP đã được kiểm tra.
+Do not disable filters with `@AutoConfigureMockMvc(addFilters = false)` or spin up a standalone controller without security filters and conclude the HTTP policy was tested.
 
-## 5. Test method security: method body không chạy khi bị @PreAuthorize chặn
+## 5. Testing Method Security: Method Body Does Not Run When Blocked by @PreAuthorize
 
-`@PreAuthorize` được thực thi bởi method-security interceptor trên Spring-managed bean. Khi điều kiện không thỏa, interceptor từ chối **trước khi method body được gọi**.
+`@PreAuthorize` is enforced by a method-security interceptor on a Spring-managed bean. When the condition is not satisfied, the interceptor denies **before the method body is invoked**.
 
-Ví dụ service:
+Example service:
 
 ```java
 @Service
@@ -208,7 +208,7 @@ class ReportExportService {
 }
 ```
 
-Kiểm thử qua bean thật, mock các dependency của method:
+Test through the real bean while mocking the method's dependencies:
 
 ```java
 @SpringBootTest
@@ -248,26 +248,26 @@ class ReportExportMethodSecurityTest {
 }
 ```
 
-Đây là test tích hợp method security:
+This is a method-security integration test:
 
-- `@EnableMethodSecurity` phải được bật trong application context.
-- `ReportExportService` phải là bean thật được Spring proxy.
-- Test gọi bean được inject, không gọi `new ReportExportService(...)`.
-- Repository và gateway được mock vì chúng nằm sau lớp method-security đang kiểm tra.
+- `@EnableMethodSecurity` must be enabled in the application context.
+- `ReportExportService` must be a real bean proxied by Spring.
+- The test invokes the injected bean, never `new ReportExportService(...)`.
+- Repository and gateway are mocked because they sit behind the method-security layer under test.
 
-Nếu mock cả `ReportExportService`, interceptor không có cơ hội chặn method body; test sẽ không chứng minh `@PreAuthorize`.
+If `ReportExportService` itself were mocked, the interceptor would never get a chance to block the method body; the test would fail to prove `@PreAuthorize`.
 
-### Lưu ý về self-invocation
+### Note on Self-Invocation
 
-Nếu một method trong service gọi method được bảo vệ khác trên cùng object qua `this.securedMethod()`, proxy-based method security có thể không intercept lời gọi nội bộ. Test phải đi qua đúng đường gọi của ứng dụng hoặc cấu trúc lại boundary để lời gọi bảo vệ đi qua Spring proxy.
+If a method on a service calls another secured method on the same object via `this.securedMethod()`, proxy-based method security may not intercept the internal call. Tests must follow the real application call path, or the boundary must be restructured so secured calls pass through the Spring proxy.
 
-## 6. Authorization theo owner/tenant: đọc để kiểm tra nhưng không được ghi
+## 6. Owner/Tenant Authorization: Read to Check, Never Write
 
-Một số policy cần tải đối tượng để xác định owner hoặc tenant. Khi đó service có thể được gọi, repository có thể thực hiện truy vấn đọc; điều cần bảo đảm là không có mutation.
+Some policies require loading the object to determine its owner or tenant. In that case, the service may be called and the repository may run a read query; what must be guaranteed is no mutation.
 
-Giả sử đơn `42` thuộc `an` và ở trạng thái `DRAFT`. `binh` có quyền thao tác chung `ORDER_CANCEL` nhưng không phải chủ đơn. Quy tắc nghiệp vụ chỉ cho chủ đơn hoặc admin hủy đơn.
+Suppose order `42` belongs to `an` and is in `DRAFT` status. `binh` holds the general `ORDER_CANCEL` permission yet is not the order owner. The business rule allows only the owner or an admin to cancel orders.
 
-Một service minh họa:
+An illustrative service:
 
 ```java
 @Service
@@ -307,9 +307,9 @@ class OrderService {
 }
 ```
 
-Đây là ví dụ rút gọn để minh họa ranh giới; trong ứng dụng thực, không nên nhận `actor` trực tiếp từ request body hoặc query parameter. Lấy principal từ `Authentication`/security context đã xác thực, hoặc truyền một actor đã được xác lập từ lớp bảo mật.
+This is a simplified example to illustrate the boundary; in a real application, do not accept `actor` directly from the request body or query parameter. Obtain the principal from the authenticated `Authentication`/security context, or pass an actor resolved by the security layer.
 
-Với test owner mismatch, `@PreAuthorize` cho phép `binh` đi vào method vì có `ORDER_CANCEL`. Service đọc order để kiểm tra owner rồi từ chối. Vì vậy, assertion đúng là **cho phép truy vấn đọc nhưng cấm mutation**:
+For the owner-mismatch test, `@PreAuthorize` lets `binh` enter the method because they have `ORDER_CANCEL`. The service reads the order to verify the owner and then denies access. Therefore, the right assertion **allows the read query while forbidding mutations**:
 
 ```java
 @Test
@@ -328,24 +328,24 @@ void anotherOwnerCannotCancelOrder() {
 }
 ```
 
-Ví dụ trên cần fixture và mock được inject đúng vào bean test; nếu muốn kiểm tra transaction, persistence hoặc method-security thực, gọi Spring-managed service trong application context và không tạo instance bằng constructor trực tiếp.
+This example requires fixtures and mocks properly injected into the test bean; to test real transactions, persistence, or method security, invoke the Spring-managed service inside the application context rather than instantiating it directly via constructor.
 
-**Không** dùng `verifyNoInteractions(orders)` cho ca này: service cần đọc đơn để biết owner. Dùng `never()` trên các phương thức ghi/gọi gateway/phát event mới diễn tả đúng yêu cầu.
+**Do not** use `verifyNoInteractions(orders)` for this case: the service needs to read the order to know its owner. Using `never()` on write, gateway, and event-publishing methods accurately expresses the requirement.
 
-## 7. Kiểm tra trạng thái database trước và sau request
+## 7. Checking Database State Before and After the Request
 
-Mockito verification chứng minh một collaborator không được gọi theo cách test đã cấu hình. Với thao tác quan trọng, nên bổ sung integration test quan sát dữ liệu thật trong DB test.
+Mockito verification proves a collaborator was not invoked under the test's wiring. For critical operations, supplement with an integration test inspecting real data in a test DB.
 
-Quy trình:
+Workflow:
 
-1. Seed bản ghi ở trạng thái ban đầu, ví dụ đơn `42` thuộc `an`, trạng thái `DRAFT`.
-2. Gửi request dưới danh tính `binh`, đủ authority chung nhưng không phải owner.
-3. Xác minh response bị từ chối theo contract.
-4. Đọc lại bản ghi bằng một truy vấn độc lập hoặc persistence context đã refresh.
-5. So sánh các trường quan trọng: owner, status, amount, version, updatedAt và các liên kết.
-6. Xác minh không có record phụ như refund, cancellation, outbox hoặc export job.
+1. Seed the record in its initial state, e.g., order `42` owned by `an`, status `DRAFT`.
+2. Send a request as `binh`, holding the general authority but not the owner.
+3. Verify the response is denied per contract.
+4. Re-read the record via an independent query or refreshed persistence context.
+5. Compare key fields: owner, status, amount, version, updatedAt, and associations.
+6. Verify no auxiliary records exist such as refund, cancellation, outbox, or export job rows.
 
-Ví dụ Servlet với MockMvc:
+Servlet example with MockMvc:
 
 ```java
 @Test
@@ -373,28 +373,28 @@ void deniedCancellationLeavesOrderUnchanged() throws Exception {
 }
 ```
 
-Ví dụ giả định endpoint có CSRF protection và request đã được cấp token hợp lệ để tập trung kiểm tra ownership; fixture/repository/outbox được cấu hình trong integration test. Nếu outbox có bản ghi từ các hành động trước đó, hãy lọc theo ID hoặc tạo trạng thái ban đầu sạch.
+This example assumes the endpoint has CSRF protection and the request carries a valid token to focus on ownership; fixtures/repositories/outbox are configured in the integration test. If the outbox contains records from earlier actions, filter by ID or start from a clean state.
 
-### Cẩn thận với transaction của test
+### Watch Out for Test Transactions
 
-Nhiều test Spring chạy trong transaction và rollback sau khi hoàn tất. Điều đó giúp cô lập dữ liệu, nhưng có thể che khuất lỗi nếu assertion chỉ nhìn persistence context đang giữ entity cũ.
+Many Spring tests run inside a transaction that rolls back after completion. That isolates data, yet can hide bugs if assertions read only an already-cached persistence context holding stale entities.
 
-- Dùng `flush()` và `clear()` khi phù hợp để buộc ghi và đọc lại.
-- Nếu cần chứng minh trạng thái sau commit hoặc event sau commit, dùng transaction boundary phù hợp thay vì chỉ dựa vào transaction rollback của test.
-- Kiểm tra outbox/event record sau khi service transaction hoàn tất.
-- Với async worker, cần xác minh task không được tạo hoặc worker không xử lý message bị cấm.
+- Use `flush()` and `clear()` where appropriate to force writes and re-reads.
+- If you need to prove post-commit state or post-commit events, use an appropriate transaction boundary instead of relying solely on the test's rollback transaction.
+- Check outbox/event records after the service transaction completes.
+- For async workers, verify no task was created or no worker processed a forbidden message.
 
-Không nên chạy `REQUIRES_NEW` hay gọi hệ thống ngoài trong test rồi kỳ vọng rollback của transaction cha sẽ hoàn tác chúng. Transaction DB không thể tự rollback email, HTTP call, file upload hoặc message đã gửi ra broker.
+Never execute `REQUIRES_NEW` or call external systems in a test expecting the outer transaction's rollback to undo them. A DB transaction cannot roll back an email, HTTP call, file upload, or message already sent to a broker.
 
-## 8. External gateway, event và message: không để lệnh chạy trước khi bị từ chối
+## 8. External Gateways, Events, and Messages: Prevent Commands Before Denial
 
-Các side effect ngoài DB thường khó khôi phục hơn. Ví dụ refund:
+Side effects outside the DB are usually harder to undo. For example, a refund:
 
-- Kiểm tra quyền và tenant phải hoàn tất trước khi gọi payment gateway.
-- Chỉ khi payment thuộc tenant được phép, đúng chủ thể/quyền và trạng thái là `SETTLED` mới gửi refund.
-- Nếu bị từ chối, gateway không được nhận lệnh refund.
+- Permission and tenant checks must complete before calling the payment gateway.
+- Send the refund only when the payment belongs to the allowed tenant, matches the subject/permission, and is in `SETTLED` status.
+- If denied, the gateway must never receive a refund command.
 
-Một unit/integration test có thể mock gateway để xác minh tương tác:
+A unit/integration test can mock the gateway to verify interactions:
 
 ```java
 @Test
@@ -414,38 +414,38 @@ void wrongTenantDoesNotCallRefundGateway() {
 }
 ```
 
-Ví dụ giả định policy từ chối tenant `beta` khi payment thuộc `acme`. Trong production, tenant nên lấy từ principal đã xác thực hoặc security context; tham số tenant ở ví dụ chỉ giúp minh họa dữ liệu test và không được tin trực tiếp từ client.
+This example assumes policy rejects tenant `beta` when the payment belongs to `acme`. In production, tenant should come from the authenticated principal or security context; the tenant parameter here merely illustrates test data and must never be trusted directly from a client.
 
-### Event đồng bộ và event sau commit
+### Synchronous Events and Post-Commit Events
 
-Nếu service gọi `ApplicationEventPublisher.publishEvent` trước khi xác minh quyền, listener đồng bộ có thể chạy ngay và gây side effect. Với event được xử lý sau commit (`@TransactionalEventListener(phase = AFTER_COMMIT)`), test cần xác minh transaction bị từ chối không commit và listener không chạy.
+If a service calls `ApplicationEventPublisher.publishEvent` before verifying permissions, synchronous listeners may execute immediately and cause side effects. For events handled after commit (`@TransactionalEventListener(phase = AFTER_COMMIT)`), tests must verify the denied transaction did not commit and the listener did not run.
 
-Nếu ứng dụng dùng transactional outbox, assertion nên kiểm tra không tạo outbox row cho thao tác bị từ chối. Outbox bảo đảm event được phát sau commit; nó không tự sửa một lỗi authorization nếu application đã ghi outbox trước khi kiểm tra quyền.
+If the application uses a transactional outbox, assertions should check that no outbox row is created for denied operations. An outbox ensures events are published only after commit; it does not fix an authorization bug if the application writes the outbox row before checking permissions.
 
-### Message broker và tác vụ bất đồng bộ
+### Message Brokers and Async Tasks
 
-Khi dùng Kafka/RabbitMQ/task executor:
+When using Kafka/RabbitMQ/task executors:
 
-- Mock producer hoặc task scheduler để xác minh không có command được gửi ở test policy.
-- Integration test với broker/container nếu cần chứng minh message thực sự không xuất hiện.
-- Với task executor, kiểm tra không submit task hoặc không tạo job record.
-- Không chỉ kiểm tra controller trả lỗi trong khi worker vẫn có thể nhận message đã gửi trước đó.
+- Mock the producer or task scheduler to verify no command is dispatched in policy tests.
+- Run integration tests with a broker/container when you need to prove no message genuinely appears.
+- For task executors, verify no task is submitted and no job record is created.
+- Do not check only that the controller returned an error while a worker could still pick up a previously sent message.
 
-Đối với thao tác nhạy cảm, nên đặt kiểm tra quyền và quyết định ghi nhận command trong cùng transaction hoặc boundary nhất quán trước khi phát lệnh ra ngoài.
+For sensitive operations, place permission checks and command recording inside the same transaction or consistent boundary before dispatching commands externally.
 
-## 9. Kiểm tra CSRF và thứ tự từ chối
+## 9. Checking CSRF and Rejection Ordering
 
-Một request POST có thể bị chặn ở CSRF filter trước khi đến authorization hoặc controller. Nếu muốn kiểm tra “user thiếu quyền không gây side effect”, hãy cung cấp CSRF token hợp lệ để không nhầm lỗi CSRF với lỗi authorization.
+A POST request can be blocked at the CSRF filter before reaching authorization or the controller. If you want to test “an unauthorized user causes no side effects”, supply a valid CSRF token so CSRF errors are not confused with authorization errors.
 
-| Test case | Principal | Authority | CSRF | Mục tiêu | Assertion |
+| Test Case | Principal | Authority | CSRF | Target | Assertions |
 |---|---|---|---|---|---|
-| C01 | Anonymous | — | Token hợp lệ hoặc không theo flow | Authentication | `401`/redirect; service không gọi |
-| C02 | User đã xác thực | Thiếu `ORDER_CANCEL` | Hợp lệ | Authorization | `403`; business service không chạy nếu rule ở filter |
-| C03 | User đã xác thực | Có `ORDER_CANCEL`, sai owner | Hợp lệ | Object authorization | `403`; đọc có thể xảy ra, không ghi/gateway |
-| C04 | User đã xác thực | Đủ quyền, đúng owner | Thiếu | CSRF | `403`; controller/service không gọi |
-| C05 | User đã xác thực | Đủ quyền, đúng owner | Hợp lệ | Cho phép | Thành công và side effect đúng một lần |
+| C01 | Anonymous | — | Valid or omitted per flow | Authentication | `401`/redirect; service not called |
+| C02 | Authenticated user | Missing `ORDER_CANCEL` | Valid | Authorization | `403`; business service does not run if rule is in filter |
+| C03 | Authenticated user | Has `ORDER_CANCEL`, wrong owner | Valid | Object authorization | `403`; read may occur, no writes/gateway |
+| C04 | Authenticated user | Sufficient permission, right owner | Missing | CSRF | `403`; controller/service not called |
+| C05 | Authenticated user | Sufficient permission, right owner | Valid | Allowed | Succeeds and side effect occurs once |
 
-Servlet helper:
+Servlet helpers:
 
 ```java
 mvc.perform(post("/api/orders/42/cancel")
@@ -461,7 +461,7 @@ mvc.perform(post("/api/orders/42/cancel")
     .andExpect(status().isNoContent());
 ```
 
-Reactive helper:
+Reactive helpers:
 
 ```java
 client.mutateWith(mockUser("binh")
@@ -472,13 +472,13 @@ client.mutateWith(mockUser("binh")
     .expectStatus().isForbidden();
 ```
 
-Ví dụ cần khớp endpoint, CSRF configuration và policy thật. Nếu C02 bị chặn tại request matcher, service không được gọi. Nếu C03 bị chặn bởi ownership check trong service, service được gọi để đọc owner nhưng không được thực hiện mutation. Hai assertion phải khác nhau.
+Examples must match the real endpoint, CSRF configuration, and policy. If C02 is blocked at the request matcher, the service is not called. If C03 is blocked by an ownership check in the service, the service is called to read the owner yet must not mutate state. Those two assertions must differ.
 
-## 10. Reactive: kiểm tra publisher không tạo side effect
+## 10. Reactive: Verifying Publishers Do Not Trigger Side Effects
 
-Trong WebFlux, side effect có thể được biểu diễn bằng các lời gọi trong pipeline `Mono`/`Flux`. Một publisher chỉ thực thi khi được subscribe; test phải kích hoạt exchange hoặc subscribe publisher để quan sát hành vi.
+In WebFlux, side effects may be expressed as calls inside a `Mono`/`Flux` pipeline. A publisher executes only when subscribed; tests must trigger `exchange()` or subscribe to the publisher to observe behavior.
 
-Ví dụ controller gọi service Reactive:
+Example controller calling a Reactive service:
 
 ```java
 interface ReactiveOrderService {
@@ -501,7 +501,7 @@ class ReactiveOrderController {
 }
 ```
 
-Security chain bảo vệ route:
+Security chain protecting the route:
 
 ```java
 @Bean
@@ -516,7 +516,7 @@ SecurityWebFilterChain orderChain(ServerHttpSecurity http) {
 }
 ```
 
-Test với WebTestClient, giữ security filter chain và mock service:
+Test with `WebTestClient`, keeping the security filter chain and mocking the service:
 
 ```java
 @WebFluxTest(ReactiveOrderController.class)
@@ -553,22 +553,22 @@ class ReactiveDeniedRequestTest {
 }
 ```
 
-Ở đây, request có CSRF helper để kiểm tra authority matcher; service mock không được gọi nên publisher nghiệp vụ không được lấy ra/subscribe. Nếu policy owner/tenant nằm trong service Reactive, cần test riêng với service thật và xác minh repository write/gateway publisher không được subscribe khi policy từ chối.
+Here, the request carries the CSRF helper to test the authority matcher; the mocked service is never invoked, so the business publisher is never created or subscribed. If owner/tenant policy lives inside the Reactive service, write a separate test with the real service and verify repository write / gateway publishers are never subscribed when policy denies.
 
-### Tránh tạo side effect trước khi trả Mono
+### Avoiding Side Effects Before Returning a Mono
 
-Một lỗi thường gặp là gọi một API blocking hoặc phát event ngay khi xây dựng publisher:
+A common mistake is invoking a blocking API or emitting an event eagerly while constructing the publisher:
 
 ```java
 public Mono<Void> cancel(Long id) {
-    gateway.cancel(id); // Gọi ngay, ngoài pipeline.
+    gateway.cancel(id); // Invoked eagerly, outside the pipeline.
     return repository.deleteById(id);
 }
 ```
 
-Ngay cả khi publisher phía sau bị cancel hoặc authorization thất bại ở lớp khác, lời gọi gateway có thể đã xảy ra. Với API Reactive, các thao tác side effect nên nằm trong publisher có kiểm soát subscription và được sắp xếp sau bước authorization; tuy vậy, chỉ đưa vào `Mono.defer` không thay thế kiểm soát quyền. Cần đảm bảo authorization xảy ra trước khi publisher nghiệp vụ được subscribe.
+Even if the downstream publisher is canceled or authorization fails at another layer, the gateway call may have already happened. In Reactive APIs, side-effecting operations should sit inside a subscription-controlled publisher ordered after authorization; however, wrapping in `Mono.defer` alone does not replace permission checks. Ensure authorization runs before the business publisher is subscribed.
 
-Ví dụ mô tả thứ tự:
+Illustrative ordering example:
 
 ```java
 public Mono<Void> cancel(Long id, Authentication auth) {
@@ -585,13 +585,13 @@ public Mono<Void> cancel(Long id, Authentication auth) {
 }
 ```
 
-Đây là pseudocode gần Java để minh họa luồng; kiểu trả về của gateway/event phải được điều chỉnh theo API thực tế. Test cần chứng minh khi policy trả false, nhánh save/gateway/event không được subscribe. Có thể dùng Mockito verification hoặc Reactor test publisher để quan sát subscription.
+This is Java-like pseudocode to illustrate the flow; return types of gateway/events must fit the real API. Tests must prove that when the policy returns false, the save/gateway/event branch is never subscribed. You can use Mockito verification or a Reactor test publisher to observe subscriptions.
 
-## 11. @PostAuthorize không phải hàng rào an toàn cho mutation
+## 11. @PostAuthorize Is Not a Safety Guard for Mutations
 
-`@PostAuthorize` đánh giá điều kiện **sau khi method đã thực thi và trả về kết quả**. Nó có thể hữu ích cho một số quy tắc kiểm tra kết quả đọc, nhưng không phù hợp làm hàng rào duy nhất trước một mutation.
+`@PostAuthorize` evaluates its condition **after the method has executed and returned a result**. It can be useful for certain read-result checks, yet it is unsuitable as the sole guard in front of a mutation.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @PostAuthorize("returnObject.owner == authentication.name")
@@ -603,77 +603,77 @@ public Order cancelAndReturn(Long id) {
 }
 ```
 
-Nếu điều kiện hậu kiểm không thỏa, caller có thể nhận access denied nhưng method đã cập nhật entity hoặc thực hiện lời gọi ngoài. Việc transaction có rollback hay không phụ thuộc transaction boundary, loại exception, propagation và side effect; external gateway/message không tự rollback cùng DB.
+If the post-check fails, the caller may receive access denied yet the method already updated the entity or performed external calls. Whether the transaction rolls back depends on transaction boundaries, exception type, propagation, and side effects; external gateways and messages do not automatically roll back with the DB.
 
-Đối với thao tác thay đổi trạng thái:
+For state-changing operations:
 
-- Dùng `@PreAuthorize` cho điều kiện có thể quyết định trước method body.
-- Kiểm tra owner/tenant/trạng thái trước khi ghi hoặc gọi external system.
-- Giữ mutation trong transaction thích hợp.
-- Phát event sau khi commit hoặc dùng transactional outbox nếu kiến trúc yêu cầu.
-- Kiểm thử rõ rằng denied request không ghi dữ liệu và không phát lệnh.
+- Use `@PreAuthorize` for conditions decidable before the method body.
+- Verify owner/tenant/status before writing or calling external systems.
+- Keep mutations within an appropriate transaction.
+- Emit events after commit or use a transactional outbox if required by architecture.
+- Explicitly test that denied requests neither write data nor dispatch commands.
 
-`@PostAuthorize` không “sửa lại” side effect đã xảy ra. Đừng chỉ assert exception của method; hãy assert repository/gateway/event state.
+`@PostAuthorize` does not “undo” side effects that have already happened. Do not assert only the method's exception; assert repository/gateway/event state.
 
-## 12. Transaction, rollback và giới hạn của tính nguyên tử
+## 12. Transactions, Rollback, and Limits of Atomicity
 
-Transaction database có thể rollback các thay đổi trong cùng transaction khi một exception phù hợp được ném ra. Tuy nhiên, không được dùng rollback như một lời bào chữa cho thứ tự kiểm tra quyền sai.
+A database transaction can roll back changes within the same transaction when an appropriate exception is thrown. However, never use rollback as an excuse for wrong permission-check ordering.
 
-Một số tình huống:
+Several scenarios:
 
-- Method ghi DB rồi ném `AccessDeniedException` bên trong transaction: DB có thể rollback nếu exception làm transaction đánh dấu rollback-only và boundary bao trọn thao tác.
-- Method gọi payment gateway trước khi ném exception: giao dịch bên ngoài có thể đã xảy ra và không thể rollback bằng DB transaction.
-- Method publish event đồng bộ: listener có thể đã chạy trước rollback.
-- Method gửi message đến broker: message có thể đã được nhận dù DB rollback.
-- Method chạy `@Async`: task có thể bắt đầu trước khi transaction cha kết thúc.
+- Method writes DB then throws `AccessDeniedException` inside a transaction: DB may roll back if the exception marks the transaction rollback-only and the boundary encloses the operation.
+- Method calls a payment gateway before throwing: the external transaction may already have occurred and cannot be rolled back by a DB transaction.
+- Method publishes a synchronous event: listeners may already have run before rollback.
+- Method sends a message to a broker: the message may already have been consumed despite DB rollback.
+- Method triggers `@Async`: the async task may start before the parent transaction finishes.
 
-Thiết kế an toàn là **xác minh quyền trước mutation**, không dựa vào rollback để xóa dấu vết của một hành động đã bị từ chối. Với hệ thống phân tán, dùng outbox/command pattern và transaction boundary có chủ ý; kiểm thử xác minh command chỉ được tạo sau quyết định cho phép.
+Safe design **verifies permissions before mutating**, rather than relying on rollback to erase traces of a denied action. In distributed systems, use outbox/command patterns and deliberate transaction boundaries; tests verify commands are created only after an allow decision.
 
-## 13. Thiết kế assertions không quá rộng
+## 13. Designing Assertions That Are Not Overly Broad
 
-Chọn assertion đúng với boundary:
+Pick assertions matched to the boundary:
 
-| Assertion | Khi phù hợp | Khi dễ sai |
+| Assertion | When Appropriate | When Prone to False Assumptions |
 |---|---|---|
-| `verifyNoInteractions(service)` | Filter chain chặn trước controller | Service phải được gọi để đọc owner/tenant |
-| `verify(repo, never()).save(any())` | Có thể có truy vấn đọc nhưng không được ghi | Repository dùng bulk update qua method khác chưa được verify |
-| `verify(gateway, never()).refund(any())` | Refund bị từ chối trước external call | Gateway được bọc bởi adapter khác mà test không quan sát |
-| Đọc DB trước/sau | Cần chứng minh dữ liệu không đổi | Chỉ đọc entity còn cache trong persistence context |
-| Kiểm tra outbox rỗng | Event/command được lưu qua outbox | Fixture có outbox cũ không được lọc |
-| Kiểm tra không submit task | Async work không được lên lịch | Task được tạo qua scheduler khác chưa được quan sát |
-| Kiểm tra audit event | Chính sách yêu cầu ghi nhận denial | Nhầm security audit hợp lệ với business event trái phép |
+| `verifyNoInteractions(service)` | Filter chain blocks before controller | Service must be called to read owner/tenant |
+| `verify(repo, never()).save(any())` | Reads may happen, writes must not | Repository uses bulk update via another unchecked method |
+| `verify(gateway, never()).refund(any())` | Refund denied before external call | Gateway is wrapped by another unobserved adapter |
+| Read DB before/after | Need proof data did not change | Reading only cached entities from persistence context |
+| Check empty outbox | Events/commands stored via outbox | Fixture has old outbox rows not filtered out |
+| Check no task submitted | Async work not scheduled | Task created via another unobserved scheduler |
+| Check audit event | Policy requires logging denials | Confusing valid security audit with unauthorized business event |
 
-Không nên viết `verifyNoMoreInteractions` cho mọi dependency nếu nó không phục vụ mục tiêu; assertion quá rộng dễ làm test mong manh khi implementation thêm một truy vấn đọc hoặc metric hợp lệ. Tập trung vào các tương tác **không được phép** và trạng thái nghiệp vụ phải giữ nguyên.
+Do not write `verifyNoMoreInteractions` on every dependency if it serves no purpose; overly broad assertions make tests brittle when implementations add a harmless read query or metric. Focus on **forbidden interactions** and business state that must remain untouched.
 
-Một audit log `ACCESS_DENIED` có thể được phép ghi. Vì vậy, test “không có tương tác nào với mọi collaborator” có thể sai về mặt policy. Tách business gateway/outbox khỏi audit sink và assert từng nhóm đúng yêu cầu.
+An `ACCESS_DENIED` audit log may legitimately be written. Therefore, asserting “zero interactions with every collaborator” can violate policy. Separate business gateways/outboxes from the audit sink and assert each group appropriately.
 
-## 14. Bài tập: từ chối hoàn tiền mà không gây tác dụng phụ
+## 14. Exercise: Denying a Refund Without Side Effects
 
-Ứng dụng thanh toán có `POST /api/payments/{id}/refund`. Chính sách:
+A payment app exposes `POST /api/payments/{id}/refund`. Policy:
 
-- User phải có `PAYMENT_REFUND`.
-- Payment và principal phải thuộc cùng tenant.
-- Payment phải ở trạng thái `SETTLED`.
-- Web session yêu cầu CSRF token.
-- Khi được phép, hệ thống cập nhật payment, tạo refund record, gửi lệnh gateway và phát event/outbox.
-- Khi bị từ chối, không được tạo refund, không đổi payment và không gửi lệnh gateway; security audit denial vẫn được phép.
+- User must have `PAYMENT_REFUND`.
+- Payment and principal must belong to the same tenant.
+- Payment must be in `SETTLED` status.
+- Web sessions require a CSRF token.
+- When allowed, the system updates the payment, creates a refund record, dispatches a gateway command, and emits an event/outbox entry.
+- When denied, no refund is created, the payment is unchanged, and no gateway command is sent; security audit denial logging is still permitted.
 
-Hãy thiết kế tối thiểu các ca:
+Design at least the following cases:
 
-1. Anonymous request bị chặn trước controller.
-2. User đã xác thực nhưng thiếu `PAYMENT_REFUND`, có CSRF hợp lệ.
-3. User đủ authority nhưng khác tenant.
-4. User đúng tenant nhưng payment không ở trạng thái `SETTLED`.
-5. User đủ quyền, cùng tenant, đúng trạng thái và CSRF hợp lệ.
-6. User đủ quyền nhưng thiếu CSRF.
+1. Anonymous request blocked before controller.
+2. Authenticated user missing `PAYMENT_REFUND`, with valid CSRF.
+3. User with sufficient authority, yet different tenant.
+4. User in right tenant, yet payment is not in `SETTLED` status.
+5. User with sufficient permission, same tenant, right status, and valid CSRF.
+6. User with sufficient permission, yet missing CSRF.
 
-Với mỗi ca, ghi rõ:
+For each case, specify:
 
-- Request bị từ chối ở filter chain, method-security interceptor hay business policy?
-- Có được phép đọc payment để kiểm tra owner/tenant/status không?
-- Repository method nào không được gọi (`save`, `delete`, tạo refund record)?
-- Gateway, event publisher, outbox hoặc task scheduler nào không được kích hoạt?
-- DB state nào phải giữ nguyên?
-- Audit event nào vẫn được phép xuất hiện?
+- Is the request denied at the filter chain, method-security interceptor, or business policy?
+- Is reading the payment allowed to check owner/tenant/status?
+- Which repository methods must not be called (`save`, `delete`, creating a refund record)?
+- Which gateway, event publisher, outbox, or task scheduler must not be triggered?
+- Which DB state must remain unchanged?
+- Which audit event is still allowed to appear?
 
-**Tiêu chí hoàn thành:** Bạn có thể chứng minh một response `403` không chỉ là một con số HTTP. Với mỗi boundary, bạn biết phần nào có thể chạy, phần nào phải dừng, dữ liệu nào có thể được đọc để ra quyết định, và mọi mutation/gateway command/event trái phép đều không xảy ra. Đó là bằng chứng cần có để bảo vệ tính toàn vẹn của hệ thống khi Spring Security từ chối truy cập.
+**Completion criteria:** You can prove a `403` response is more than an HTTP number. For every boundary, you know what is permitted to run, what must stop, what data may be read to make the decision, and that no unauthorized mutation, gateway command, or event takes place. That is the evidence required to protect system integrity when Spring Security denies access.

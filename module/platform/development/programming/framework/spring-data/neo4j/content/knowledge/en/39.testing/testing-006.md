@@ -1,17 +1,17 @@
-# @DynamicPropertySource hoặc service connection theo Spring Boot
+# @DynamicPropertySource or Service Connection in Spring Boot
 
-Khi kiểm thử Spring Data Neo4j (SDN) với Neo4j Testcontainers, cổng Bolt và thông tin đăng nhập thường chỉ được biết sau khi container khởi động. Ứng dụng Spring cần nhận đúng URI và credentials đó trước khi tạo Neo4j Driver, repository và template.
+When testing Spring Data Neo4j (SDN) with Neo4j Testcontainers, the Bolt port and credentials are usually only known after the container starts. The Spring application needs to receive that exact URI and credentials before creating the Neo4j Driver, repositories, and templates.
 
-Có hai cách tích hợp phổ biến:
+There are two common integration approaches:
 
-- `@DynamicPropertySource` đăng ký trực tiếp các giá trị động vào Spring `Environment`. Cách này linh hoạt và có thể dùng với Spring TestContext mà không phụ thuộc Spring Boot.
-- `@ServiceConnection` để Spring Boot suy ra thông tin kết nối từ container và tạo `Neo4jConnectionDetails`. Cách này ngắn gọn hơn khi dùng auto-configuration của Boot.
+- `@DynamicPropertySource` registers dynamic values directly into the Spring `Environment`. This approach is flexible and works with Spring TestContext without depending on Spring Boot.
+- `@ServiceConnection` lets Spring Boot infer connection details from the container and create a `Neo4jConnectionDetails` bean. This approach is more concise when using Boot auto-configuration.
 
-Hai cơ chế cùng giải quyết việc cấu hình endpoint động nhưng có mức trừu tượng khác nhau. Hãy chọn theo phiên bản Spring Boot, loại container và mức độ tùy chỉnh kết nối của bài kiểm thử.
+Both mechanisms solve dynamic endpoint configuration but sit at different levels of abstraction. Choose based on your Spring Boot version, container type, and the level of connection customization required by your tests.
 
-## 1. Vì sao cấu hình Neo4j trong test cần giá trị động?
+## 1. Why Does Neo4j Test Configuration Need Dynamic Values?
 
-Ở môi trường production, ứng dụng thường lấy URI từ cấu hình:
+In production, applications typically read the URI from static configuration:
 
 ```properties
 spring.neo4j.uri=bolt://neo4j.internal:7687
@@ -19,47 +19,47 @@ spring.neo4j.authentication.username=neo4j
 spring.neo4j.authentication.password=secret
 ```
 
-Trong test, Testcontainers có thể cấp một cổng host ngẫu nhiên để tránh xung đột với dịch vụ khác. Vì vậy không thể giả định Neo4j luôn chạy ở `localhost:7687`.
+In tests, Testcontainers may assign a random host port to avoid conflicts with other services. Therefore, you cannot assume Neo4j is always running on `localhost:7687`.
 
-Một `Neo4jContainer` cung cấp các thông tin sau sau khi khởi động:
+A `Neo4jContainer` exposes the following details after startup:
 
-- Bolt URL, ví dụ `bolt://localhost:<mapped-port>`.
+- Bolt URL, such as `bolt://localhost:<mapped-port>`.
 - Username `neo4j`.
-- Password được đặt bằng `withAdminPassword(...)` hoặc do container quản lý.
+- Password configured via `withAdminPassword(...)` or managed by the container.
 
-Spring cần những giá trị này khi tạo `Driver`. Nếu property vẫn trỏ đến server production hoặc địa chỉ mặc định, test có thể kết nối nhầm database, thất bại do sai credentials hoặc chạy trên một Neo4j local không liên quan.
+Spring needs these values when creating the `Driver`. If properties still point to a production server or default address, tests could connect to the wrong database, fail due to bad credentials, or run against an unrelated local Neo4j instance.
 
 ```mermaid
 flowchart TD
-    A["JUnit bắt đầu test"] --> B["Testcontainers khởi động Neo4j"]
-    B --> C["Lấy Bolt URL và credentials"]
-    C --> D["Đăng ký property động hoặc ConnectionDetails"]
-    D --> E["Spring tạo Neo4j Driver"]
-    E --> F["SDN tạo repository và template"]
-    F --> G["Integration test chạy trên Neo4j thật"]
+    A["JUnit starts test"] --> B["Testcontainers starts Neo4j"]
+    B --> C["Obtain Bolt URL and credentials"]
+    C --> D["Register dynamic properties or ConnectionDetails"]
+    D --> E["Spring creates Neo4j Driver"]
+    E --> F["SDN creates repositories and templates"]
+    F --> G["Integration test runs against real Neo4j"]
 ```
 
-Mục tiêu là cấu hình Spring context từ đúng container mà test đang quản lý, trước khi các bean kết nối database được khởi tạo.
+The goal is to configure the Spring context from the exact container managed by the test before database connection beans are initialized.
 
-## 2. Dependency cần thiết
+## 2. Required Dependencies
 
-Một bài kiểm thử tích hợp thường cần:
+An integration test typically needs:
 
 - Spring Boot test support.
-- Spring Data Neo4j hoặc `spring-boot-starter-data-neo4j`.
+- Spring Data Neo4j or `spring-boot-starter-data-neo4j`.
 - Testcontainers JUnit Jupiter integration.
 - Testcontainers Neo4j module.
-- `spring-boot-testcontainers` nếu dùng `@ServiceConnection`.
+- `spring-boot-testcontainers` if using `@ServiceConnection`.
 
-Ví dụ Gradle Kotlin DSL cho Spring Boot 4.x và Testcontainers 2.x:
+Gradle Kotlin DSL example for Spring Boot 4.x and Testcontainers 2.x:
 
-Testcontainers 2.x dùng package import mới cho Neo4jContainer. Với Spring Boot 3.1–3.5, dự án thường dùng Testcontainers 1.x theo dependency management của Boot và import Neo4jContainer từ package cũ. @ServiceConnection có từ Boot 3.1, nhưng không nên ghép tùy ý Testcontainers 2.x vào một bản Boot 3.x cũ.
+Testcontainers 2.x uses a new package import for Neo4jContainer. With Spring Boot 3.1–3.5, projects typically use Testcontainers 1.x via Boot's dependency management and import Neo4jContainer from the older package. `@ServiceConnection` has been available since Boot 3.1, though you should not arbitrarily combine Testcontainers 2.x with an older Boot 3.x release.
 
 ```kotlin
 dependencies {
     testImplementation("org.springframework.boot:spring-boot-starter-test")
 
-    // Chỉ cần khi dùng @ServiceConnection.
+    // Only needed when using @ServiceConnection.
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
 
     testImplementation(platform("org.testcontainers:testcontainers-bom:2.0.5"))
@@ -68,17 +68,17 @@ dependencies {
 }
 ```
 
-Hãy dùng phiên bản Testcontainers được quản lý tương thích với Spring Boot của dự án. Ví dụ trên minh họa cách khai báo cho Testcontainers 2.x; không ép phiên bản 2.x vào một dự án Spring Boot cũ nếu dependency management của dự án yêu cầu Testcontainers 1.x.
+Use the Testcontainers version managed compatibly with your project's Spring Boot version. The example above shows the declaration for Testcontainers 2.x; do not force version 2.x onto an older Spring Boot project if the project's dependency management expects Testcontainers 1.x.
 
-Testcontainers 2.x dùng package `org.testcontainers.neo4j.Neo4jContainer`. Với Testcontainers 1.x, class thường nằm trong package `org.testcontainers.containers.Neo4jContainer`. Khi nâng cấp major version, kiểm tra cả dependency artifact lẫn package import; không trộn ví dụ của hai thế hệ.
+Testcontainers 2.x uses package `org.testcontainers.neo4j.Neo4jContainer`. In Testcontainers 1.x, the class typically resides in package `org.testcontainers.containers.Neo4jContainer`. When upgrading major versions, verify both dependency artifacts and package imports; do not mix examples from the two generations.
 
-## 3. Dùng @DynamicPropertySource
+## 3. Using @DynamicPropertySource
 
-`@DynamicPropertySource` thuộc Spring TestContext Framework, được giới thiệu từ Spring Framework 5.2.5. Phương thức được đánh dấu phải là `static` và nhận đúng một tham số `DynamicPropertyRegistry`.
+`@DynamicPropertySource` belongs to the Spring TestContext Framework, introduced in Spring Framework 5.2.5. The annotated method must be `static` and accept exactly one `DynamicPropertyRegistry` parameter.
 
-Registry thêm các cặp tên property và supplier vào Spring `Environment`. Supplier chỉ được gọi khi giá trị property được phân giải, vì vậy nên truyền method reference như `neo4j::getBoltUrl` thay vì đọc giá trị quá sớm.
+The registry adds property name and supplier pairs to the Spring `Environment`. A supplier is invoked only when the property value is resolved, so pass method references like `neo4j::getBoltUrl` rather than reading the value prematurely.
 
-Ví dụ dùng `@DataNeo4jTest` để kiểm thử repository:
+Example using `@DataNeo4jTest` to test a repository:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -128,31 +128,31 @@ class MovieRepositoryTest {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `@Testcontainers` kích hoạt JUnit Jupiter extension của Testcontainers.
-2. `@Container` đánh dấu container được extension quản lý.
-3. `static` khiến container tồn tại trong phạm vi test class, thay vì khởi động lại cho từng method.
-4. `@DynamicPropertySource` đăng ký URI, username và password.
-5. `@DataNeo4jTest` tạo test slice cho SDN, bao gồm các thành phần repository cần thiết.
+1. `@Testcontainers` activates Testcontainers' JUnit Jupiter extension.
+2. `@Container` marks the container managed by the extension.
+3. `static` scopes the container to the test class rather than restarting it for each method.
+4. `@DynamicPropertySource` registers the URI, username, and password.
+5. `@DataNeo4jTest` creates the SDN test slice, including the necessary repository components.
 
-`Neo4jContainer` được cấu hình password rõ ràng để test có thể đăng ký cùng một giá trị mà container sử dụng. Trong dự án dùng `withoutAuthentication()`, không nên đăng ký username/password giả; cấu hình kết nối phải phản ánh đúng chế độ authentication của container.
+`Neo4jContainer` is configured with an explicit password so the test can register the exact same value the container uses. In projects using `withoutAuthentication()`, do not register a dummy username/password; connection configuration must accurately reflect the container's authentication mode.
 
-### Các property Neo4j cần đăng ký
+### Neo4j Properties to Register
 
-| Property | Giá trị lấy từ container |
+| Property | Value Obtained from Container |
 |---|---|
 | `spring.neo4j.uri` | `neo4j::getBoltUrl` |
-| `spring.neo4j.authentication.username` | Thường là `neo4j` |
+| `spring.neo4j.authentication.username` | Typically `neo4j` |
 | `spring.neo4j.authentication.password` | `neo4j::getAdminPassword` |
 
-Spring Boot dùng prefix `spring.neo4j.*` để cấu hình Neo4j Driver. Không dùng nhầm property của một client khác hoặc property cũ từ cấu hình Neo4j-OGM.
+Spring Boot uses the `spring.neo4j.*` prefix to configure the Neo4j Driver. Do not mistakenly use properties from another client or legacy Neo4j-OGM configuration.
 
-## 4. Cách Spring xử lý dynamic property
+## 4. How Spring Processes Dynamic Properties
 
-`DynamicPropertyRegistry.add(name, supplier)` đăng ký một property có giá trị được lấy động. Supplier được gọi khi Spring cần phân giải property, không nhất thiết ngay tại thời điểm phương thức `@DynamicPropertySource` chạy.
+`DynamicPropertyRegistry.add(name, supplier)` registers a property whose value is fetched dynamically. The supplier is invoked when Spring needs to resolve the property, not necessarily immediately when the `@DynamicPropertySource` method executes.
 
-Ví dụ:
+Example:
 
 ```java
 @DynamicPropertySource
@@ -163,26 +163,26 @@ static void neo4jProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đây là cách nên dùng vì container có thể cấp mapped port ngẫu nhiên sau khi start. Không hard-code `bolt://localhost:7687` và cũng không tự ghép URI từ cổng mặc định.
+This is the recommended approach because the container may expose a random mapped port after startup. Do not hardcode `bolt://localhost:7687` and do not assemble the URI manually from a default port.
 
-Dynamic properties có độ ưu tiên cao hơn:
+Dynamic properties have higher precedence than:
 
-- Property từ `@TestPropertySource`.
-- Biến môi trường của hệ điều hành.
+- Properties from `@TestPropertySource`.
+- Operating system environment variables.
 - Java system properties.
-- Property được khai báo bằng `@PropertySource` hoặc thêm bằng cách thông thường trong application context.
+- Properties declared via `@PropertySource` or added normally in the application context.
 
-Do đó, test có thể ghi đè cấu hình kết nối của môi trường mà không sửa `application.properties` của ứng dụng.
+Thus, tests can override environment connection settings without modifying the application's `application.properties`.
 
-Tuy nhiên, nếu Spring Boot đang dùng `@ServiceConnection`, `ConnectionDetails` của service connection lại có độ ưu tiên cao hơn các connection-related properties. Không nên đăng ký cùng một URI bằng cả hai cách rồi mong dynamic property thắng.
+However, if Spring Boot is using `@ServiceConnection`, the `ConnectionDetails` from the service connection takes precedence over connection-related properties. Do not register the same URI via both mechanisms and expect the dynamic property to win.
 
-## 5. Dùng @ServiceConnection theo Spring Boot
+## 5. Using @ServiceConnection in Spring Boot
 
-Spring Boot giới thiệu `@ServiceConnection` từ phiên bản 3.1. Annotation này cho phép Boot nhận diện loại container và tự tạo bean `ConnectionDetails` tương ứng.
+Spring Boot introduced `@ServiceConnection` in version 3.1. This annotation lets Boot recognize the container type and automatically create the corresponding `ConnectionDetails` bean.
 
-Với Neo4j, Boot tạo `Neo4jConnectionDetails`. Neo4j auto-configuration dùng bean này để tạo Driver kết nối tới container. Ứng dụng không phải đăng ký riêng URI, username và password.
+For Neo4j, Boot creates `Neo4jConnectionDetails`. Neo4j auto-configuration uses this bean to create the Driver connecting to the container. The application does not need to register URI, username, and password separately.
 
-Ví dụ dùng Spring Boot 4.x và Testcontainers 2.x:
+Example using Spring Boot 4.x and Testcontainers 2.x:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -204,18 +204,18 @@ class MovieIntegrationTest {
 
     @Test
     void applicationContextConnectsToNeo4j() {
-        // Test sử dụng repository, service hoặc Neo4jClient đã được inject.
+        // Test using injected repositories, services, or Neo4jClient.
     }
 }
 ```
 
-Spring Boot tự tạo `Neo4jConnectionDetails` từ `Neo4jContainer`. Auto-configuration dùng connection details này để kết nối đến Neo4j trong container.
+Spring Boot automatically creates `Neo4jConnectionDetails` from `Neo4jContainer`. Auto-configuration uses these connection details to connect to Neo4j inside the container.
 
-Để dùng service connection, cần thêm dependency `org.springframework.boot:spring-boot-testcontainers` vào test classpath. Chỉ có `spring-boot-starter-test` và Testcontainers Neo4j module là chưa đủ để kích hoạt cơ chế này.
+To use service connections, add the `org.springframework.boot:spring-boot-testcontainers` dependency to the test classpath. Having only `spring-boot-starter-test` and the Testcontainers Neo4j module is not enough to activate this mechanism.
 
-### Vì sao cách này ít mã hơn?
+### Why Does This Require Less Code?
 
-Với `@DynamicPropertySource`, test phải biết tên property của Spring Boot và tự ánh xạ từng giá trị. Với `@ServiceConnection`, Boot hiểu kiểu container và chuyển nó thành một abstraction kết nối:
+With `@DynamicPropertySource`, the test must know Spring Boot's property names and map each value manually. With `@ServiceConnection`, Boot understands the container type and translates it into a connection abstraction:
 
 ```text
 Neo4jContainer
@@ -233,15 +233,15 @@ Neo4j auto-configuration
 Neo4j Driver
 ```
 
-Test không cần phụ thuộc trực tiếp vào tên property `spring.neo4j.uri` hoặc cấu trúc property authentication.
+Tests do not need to depend directly on the `spring.neo4j.uri` property name or authentication property structure.
 
-## 6. Quản lý container theo vòng đời ApplicationContext
+## 6. Managing the Container Along the ApplicationContext Lifecycle
 
-Hai ví dụ trên dùng JUnit extension để quản lý container. Với static `@Container`, Testcontainers khởi động container trước các test trong class và dừng container sau khi class hoàn tất. Với field không static, container thường được khởi động và dừng cho từng test method.
+Both examples above use the JUnit extension to manage the container. With a static `@Container`, Testcontainers starts the container before the tests in the class and stops it after the class finishes. With a non-static field, the container is typically started and stopped for each test method.
 
-Spring TestContext Framework có thể cache và tái sử dụng `ApplicationContext` giữa nhiều test class. Nếu container bị JUnit extension dừng nhưng Spring vẫn giữ context chứa Neo4j Driver trỏ đến container đó, test chạy sau có thể thất bại vì Driver đang kết nối tới một server đã dừng.
+The Spring TestContext Framework can cache and reuse an `ApplicationContext` across multiple test classes. If the container is stopped by the JUnit extension while Spring still holds a context containing a Neo4j Driver pointing to that container, subsequent tests will fail because the Driver is connecting to a stopped server.
 
-Khi cần giữ context sử dụng được trong suốt thời gian cache, có thể để Spring Boot quản lý container như một bean:
+When you need to keep the context usable throughout caching, you can let Spring Boot manage the container as a bean:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -261,7 +261,7 @@ class Neo4jContainerConfiguration {
 }
 ```
 
-Import cấu hình vào test:
+Import the configuration into the test:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -270,51 +270,51 @@ import org.springframework.context.annotation.Import;
 @SpringBootTest
 @Import(Neo4jContainerConfiguration.class)
 class MovieIntegrationTest {
-    // Container được quản lý theo vòng đời ApplicationContext.
+    // Container is managed alongside the ApplicationContext lifecycle.
 }
 ```
 
-Container bean được tạo và dừng cùng ApplicationContext. Khi context được cache, container có thể tiếp tục chạy để phục vụ các test class dùng lại context đó.
+The container bean is created and stopped with the ApplicationContext. When the context is cached, the container remains running to serve test classes reusing that context.
 
-Với Boot hỗ trợ `@ImportTestcontainers`, có thể tổ chức container declaration dùng chung trong interface hoặc class riêng rồi import vào test. Cách tổ chức này hữu ích khi nhiều test class cần dùng chung một cấu hình container.
+With Boot versions supporting `@ImportTestcontainers`, shared container declarations can be organized in a separate interface or class and imported into tests. This organization is helpful when multiple test classes need to share a single container configuration.
 
-Không kết hợp tùy tiện JUnit lifecycle và Spring bean lifecycle cho cùng một container instance. Chọn một thành phần quản lý start/stop để tránh container bị dừng quá sớm hoặc khởi động trùng.
+Do not arbitrarily combine JUnit lifecycle and Spring bean lifecycle on the same container instance. Choose one owner to manage start/stop to avoid premature shutdown or duplicate startup.
 
-## 7. So sánh @DynamicPropertySource và @ServiceConnection
+## 7. Comparing @DynamicPropertySource and @ServiceConnection
 
-| Tiêu chí | `@DynamicPropertySource` | `@ServiceConnection` |
+| Criterion | `@DynamicPropertySource` | `@ServiceConnection` |
 |---|---|---|
-| Nơi cung cấp | Spring TestContext Framework | Spring Boot |
-| Phiên bản tối thiểu | Spring Framework 5.2.5 | Spring Boot 3.1 |
-| Cách hoạt động | Đăng ký property thông qua supplier | Tạo `ConnectionDetails` từ container |
-| Neo4j URI | Test tự đăng ký `spring.neo4j.uri` | Boot suy ra từ `Neo4jContainer` |
-| Credentials | Test tự đăng ký username/password | Boot lấy thông tin xác thực từ container |
-| Tính linh hoạt | Đăng ký property tùy ý cho nhiều loại resource | Tập trung vào các loại service được Boot hỗ trợ |
-| Dependency riêng | Spring Test | `spring-boot-testcontainers` |
-| Phù hợp | Spring không dùng Boot, property tùy chỉnh, container chưa được hỗ trợ | Spring Boot auto-configuration và container được nhận diện |
+| Provider | Spring TestContext Framework | Spring Boot |
+| Minimum version | Spring Framework 5.2.5 | Spring Boot 3.1 |
+| How it works | Registers properties via suppliers | Creates `ConnectionDetails` from the container |
+| Neo4j URI | Test registers `spring.neo4j.uri` itself | Boot infers it from `Neo4jContainer` |
+| Credentials | Test registers username/password itself | Boot retrieves credentials from the container |
+| Flexibility | Registers arbitrary properties for many resource types | Focused on Boot-supported service types |
+| Dedicated dependency | Spring Test | `spring-boot-testcontainers` |
+| Best suited for | Non-Boot Spring, custom properties, unsupported containers | Spring Boot auto-configuration and recognized containers |
 
-### Khi nào chọn DynamicPropertySource?
+### When to Choose DynamicPropertySource?
 
-- Dự án dùng Spring Framework nhưng không dùng Spring Boot.
-- Dự án dùng Spring Boot cũ hơn 3.1.
-- Resource là custom container hoặc external service mà không có `ConnectionDetails` factory phù hợp.
-- Test cần đăng ký property riêng ngoài thông tin kết nối được Boot hỗ trợ.
-- Cần kiểm soát chính xác từng property được truyền vào `Environment`.
+- The project uses Spring Framework without Spring Boot.
+- The project uses Spring Boot older than 3.1.
+- The resource is a custom container or external service without a matching `ConnectionDetails` factory.
+- The test needs to register custom properties beyond Boot-supported connection details.
+- You need exact control over every property passed into `Environment`.
 
-### Khi nào chọn ServiceConnection?
+### When to Choose ServiceConnection?
 
-- Dự án dùng Spring Boot 3.1 trở lên.
-- Testcontainers cung cấp container type được Boot nhận diện, như `Neo4jContainer`.
-- Ứng dụng dùng Neo4j auto-configuration mặc định của Boot.
-- Test chỉ cần kết nối tới container và không cần tự xử lý nhiều property connection.
+- The project uses Spring Boot 3.1 or newer.
+- Testcontainers provides a container type recognized by Boot, such as `Neo4jContainer`.
+- The application uses Boot's default Neo4j auto-configuration.
+- The test only needs to connect to the container and does not need to manually manage multiple connection properties.
 
-Với một dự án Spring Boot hiện đại dùng Neo4j Testcontainers, `@ServiceConnection` thường là lựa chọn gọn hơn. `@DynamicPropertySource` vẫn hữu ích khi cần kiểm soát property hoặc tích hợp với resource đặc biệt.
+For a modern Spring Boot project using Neo4j Testcontainers, `@ServiceConnection` is usually the cleaner choice. `@DynamicPropertySource` remains valuable when custom properties or special resources need to be wired.
 
-## 8. Kết hợp service connection với property tùy chỉnh
+## 8. Combining Service Connections with Custom Properties
 
-Một test có thể cần vừa kết nối Neo4j bằng service connection, vừa đăng ký property động riêng cho ứng dụng. Hai cơ chế có thể cùng xuất hiện nếu chúng quản lý các giá trị khác nhau.
+A test may need both to connect to Neo4j via a service connection and to register custom dynamic properties for the application. Both mechanisms can coexist when they manage different values.
 
-Ví dụ, service connection cung cấp endpoint Neo4j, còn dynamic property cung cấp URL của một test stub:
+For example, the service connection supplies the Neo4j endpoint, while a dynamic property supplies the URL of a test stub:
 
 ```java
 @DynamicPropertySource
@@ -323,15 +323,15 @@ static void externalServiceProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Không cần đăng ký lại `spring.neo4j.uri`, username hoặc password nếu `@ServiceConnection` đã tạo `Neo4jConnectionDetails`.
+There is no need to re-register `spring.neo4j.uri`, username, or password if `@ServiceConnection` already creates `Neo4jConnectionDetails`.
 
-Nếu cần thay đổi các thiết lập Neo4j không được biểu diễn bởi `Neo4jConnectionDetails`, hãy kiểm tra xem property đó có thực sự được auto-configuration sử dụng và có bị connection details thay thế hay không. Không suy luận rằng mọi property dưới `spring.neo4j.*` đều có thể ghi đè service connection.
+If you need to change Neo4j settings not represented by `Neo4jConnectionDetails`, verify whether the property is actually consumed by auto-configuration or overridden by connection details. Do not assume every property under `spring.neo4j.*` overrides a service connection.
 
-## 9. Dùng GenericContainer hoặc custom image
+## 9. Using GenericContainer or Custom Images
 
-Khi dùng GenericContainer trong ví dụ dưới đây, import class từ package org.testcontainers.containers.
+When using GenericContainer in the example below, import the class from the `org.testcontainers.containers` package.
 
-Spring Boot nhận diện service connection chủ yếu qua kiểu container hoặc Docker image name. Vì vậy, dùng `Neo4jContainer` có kiểu cụ thể thường đơn giản nhất:
+Spring Boot primarily recognizes service connections by container type or Docker image name. Therefore, using the typed `Neo4jContainer` is usually simplest:
 
 ```java
 @Container
@@ -340,7 +340,7 @@ static Neo4jContainer<?> neo4j =
         new Neo4jContainer<>("neo4j:5");
 ```
 
-Nếu dùng `GenericContainer<?>` với một image Neo4j tùy chỉnh, Boot không thể luôn suy ra loại service từ kiểu Java. Có thể cung cấp tên service rõ ràng:
+If using `GenericContainer<?>` with a custom Neo4j image, Boot cannot always infer the service type from the Java type. You can supply the service name explicitly:
 
 ```java
 @Container
@@ -350,32 +350,32 @@ static GenericContainer<?> neo4j =
                 .withExposedPorts(7687);
 ```
 
-Tuy nhiên, custom container phải thực sự cung cấp giao thức và thông tin kết nối mà Neo4j driver cần. `name = "neo4j"` chỉ giúp Boot chọn connection details factory; nó không tự làm một image tùy ý trở thành Neo4j tương thích.
+However, the custom container must actually expose the protocol and connection info required by the Neo4j driver. `name = "neo4j"` only helps Boot select the connection details factory; it does not magically make an arbitrary image Neo4j-compatible.
 
-Nếu custom container không cung cấp thông tin mà factory cần hoặc có cơ chế authentication riêng, `@DynamicPropertySource` hoặc cấu hình Driver tường minh có thể phù hợp hơn.
+If a custom container does not expose the details expected by the factory or uses a custom authentication scheme, `@DynamicPropertySource` or explicit Driver configuration may be more appropriate.
 
-## 10. Dùng với @DataNeo4jTest và @SpringBootTest
+## 10. Using with @DataNeo4jTest and @SpringBootTest
 
-`@ServiceConnection` cấu hình các bean do Spring Boot auto-configure. Nếu ứng dụng tự khai báo một `Driver` hoặc connection bean riêng khiến auto-configuration lùi lại, không giả định service connection sẽ tự cấu hình bean tùy chỉnh đó; hãy cấu hình bean riêng từ `Neo4jConnectionDetails` hoặc property thích hợp.
+`@ServiceConnection` configures beans auto-configured by Spring Boot. If the application defines its own `Driver` or connection bean that causes auto-configuration to back off, do not assume the service connection will automatically configure that custom bean; configure the custom bean from `Neo4jConnectionDetails` or the appropriate properties.
 
-Hai annotation kiểm thử có phạm vi khác nhau:
+The two test annotations have different scopes:
 
-| Annotation | Phạm vi |
+| Annotation | Scope |
 |---|---|
-| `@DataNeo4jTest` | Test slice cho entity, repository, mapping và các thành phần truy cập dữ liệu Neo4j |
-| `@SpringBootTest` | Khởi tạo toàn bộ Spring Boot application context để kiểm tra tích hợp nhiều tầng |
+| `@DataNeo4jTest` | Test slice for entities, repositories, mapping, and Neo4j data access components |
+| `@SpringBootTest` | Initializes the full Spring Boot application context for multi-layer integration testing |
 
-Với `@DataNeo4jTest`, test thường cần repository, `Neo4jClient` hoặc `Neo4jTemplate`. Có thể dùng `@DynamicPropertySource` để cung cấp kết nối tới Testcontainers như ví dụ ở phần 3.
+With `@DataNeo4jTest`, tests typically need repositories, `Neo4jClient`, or `Neo4jTemplate`. You can use `@DynamicPropertySource` to provide the Testcontainers connection as shown in section 3.
 
-Với `@SpringBootTest`, có thể kiểm tra cả service, transaction, security hoặc các bean tích hợp khác. Đây là nơi `@ServiceConnection` thường thể hiện rõ lợi ích vì Boot tự cấu hình Neo4j Driver cho toàn ứng dụng.
+With `@SpringBootTest`, you can test services, transactions, security, or other integrated beans. This is where `@ServiceConnection` often shines, as Boot automatically configures the Neo4j Driver for the whole application.
 
-Không dùng `@SpringBootTest` cho mọi test repository nếu test slice đã đủ. Context đầy đủ thường khởi tạo nhiều bean hơn và làm test chậm hơn.
+Do not use `@SpringBootTest` for every repository test when a test slice suffices. A full context initializes more beans and slows down tests.
 
-## 11. Kiểm tra cấu hình đã kết nối đúng container
+## 11. Verifying Configuration Connected to the Right Container
 
-Sau khi context khởi tạo, nên xác minh bằng một truy vấn nhỏ thay vì chỉ kiểm tra rằng Spring đã tạo bean.
+Once the context initializes, verify with a small query rather than merely checking that Spring created the beans.
 
-Ví dụ:
+Example:
 
 ```java
 @Autowired
@@ -392,9 +392,9 @@ void executesQueryAgainstTestDatabase() {
 }
 ```
 
-Test trên giả định container dùng database mới và chưa có fixture. Nếu test đã seed dữ liệu, hãy xác minh bằng một node hoặc marker được tạo riêng cho test.
+This test assumes the container uses a fresh database with no fixtures yet. If the test has seeded data, verify using a node or marker created specifically for that test.
 
-Với repository, có thể lưu rồi đọc lại một entity:
+With a repository, you can save and reload an entity:
 
 ```java
 @Autowired
@@ -416,56 +416,56 @@ void savesAndLoadsMovie() {
 }
 ```
 
-Ví dụ giả định entity có constructor và repository phù hợp. Điều cần xác minh là thao tác thực sự đi qua SDN và Neo4j container, không chỉ mock repository.
+The example assumes the entity has an appropriate constructor and repository. What needs verification is that the operation genuinely goes through SDN and the Neo4j container, rather than a mocked repository.
 
-## 12. Các lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Kết nối tới `localhost:7687` thay vì container | Dùng URI cố định | Lấy `getBoltUrl()` hoặc dùng `@ServiceConnection` |
-| Authentication thất bại | Property password không khớp container | Dùng cùng `withAdminPassword()` và `getAdminPassword()` |
-| Không tìm thấy `@ServiceConnection` | Thiếu `spring-boot-testcontainers` | Thêm module vào test classpath |
-| Không tìm thấy `Neo4jContainer` sau khi nâng cấp | Package Testcontainers đã đổi | Kiểm tra import theo major version |
-| `@DynamicPropertySource` không hoạt động | Method không static hoặc sai tham số | Dùng static method nhận `DynamicPropertyRegistry` |
-| Supplier trả về giá trị quá sớm | Gọi getter trực tiếp khi đăng ký | Dùng method reference hoặc lambda |
-| Dynamic property không ghi đè cấu hình mong đợi | Có `ConnectionDetails` từ service connection | Kiểm tra độ ưu tiên và không đăng ký trùng URI |
-| Driver kết nối tới container đã dừng | JUnit dừng container nhưng Spring context vẫn được cache | Quản lý container theo vòng đời Spring context hoặc cấu hình cache phù hợp |
-| Container khởi động lại cho từng test | Dùng field không static với `@Container` | Dùng static container nếu cần chia sẻ trong test class |
-| Boot không nhận diện GenericContainer | Không biết image đại diện service nào | Dùng container type cụ thể hoặc `@ServiceConnection(name = "neo4j")` |
-| Test chỉ chạy được trên máy cá nhân | CI không có Docker-compatible runtime | Cấu hình container runtime cho CI và kiểm tra log Testcontainers |
-| Kết nối nhầm database ngoài test | Property production vẫn được sử dụng | Xác minh URI động và không dùng credentials production trong test |
+| Connects to `localhost:7687` instead of container | Using hardcoded URI | Use `getBoltUrl()` or `@ServiceConnection` |
+| Authentication failed | Password property does not match container | Use matching `withAdminPassword()` and `getAdminPassword()` |
+| `@ServiceConnection` not found | Missing `spring-boot-testcontainers` | Add the module to test classpath |
+| `Neo4jContainer` not found after upgrade | Testcontainers package changed | Check imports for the major version |
+| `@DynamicPropertySource` does not run | Method is non-static or has wrong parameters | Use static method taking `DynamicPropertyRegistry` |
+| Supplier returns value too early | Invoked getter directly during registration | Use method reference or lambda |
+| Dynamic property fails to override config as expected | `ConnectionDetails` exists from service connection | Check precedence and avoid duplicate URI registration |
+| Driver connects to stopped container | JUnit stopped container while Spring context remained cached | Manage container along Spring context lifecycle or configure caching appropriately |
+| Container restarts for every test | Non-static field with `@Container` | Use static container when sharing across test class |
+| Boot does not recognize GenericContainer | Cannot infer which service the image represents | Use typed container or `@ServiceConnection(name = "neo4j")` |
+| Tests only pass locally | CI lacks a Docker-compatible runtime | Configure container runtime in CI and inspect Testcontainers logs |
+| Connects to wrong external database | Production properties still active | Verify dynamic URI and never use production credentials in tests |
 
-## 13. Checklist trước khi viết integration test
+## 13. Pre-Integration-Test Checklist
 
-1. Dự án dùng Spring Framework và Spring Boot phiên bản nào?
-2. Spring Framework có hỗ trợ `@DynamicPropertySource` không?
-3. Spring Boot có từ 3.1 để dùng `@ServiceConnection` không?
-4. Phiên bản Testcontainers đang dùng là 1.x hay 2.x?
-5. Package import và dependency Neo4j module có khớp phiên bản Testcontainers không?
-6. Test cần `@DataNeo4jTest` hay toàn bộ `@SpringBootTest`?
-7. Container có dùng authentication không và password được cấu hình ở đâu?
-8. URI có lấy từ `getBoltUrl()` hoặc `Neo4jConnectionDetails` không?
-9. Container lifecycle có tương thích với Spring `ApplicationContext` cache không?
-10. Có test truy vấn thực tế để xác nhận kết nối đúng container không?
+1. Which Spring Framework and Spring Boot versions does the project use?
+2. Does Spring Framework support `@DynamicPropertySource`?
+3. Is Spring Boot 3.1 or newer so `@ServiceConnection` is available?
+4. Is the Testcontainers version 1.x or 2.x?
+5. Do package imports and Neo4j module dependencies match the Testcontainers version?
+6. Does the test need `@DataNeo4jTest` or full `@SpringBootTest`?
+7. Does the container use authentication and where is the password configured?
+8. Is the URI retrieved from `getBoltUrl()` or `Neo4jConnectionDetails`?
+9. Is the container lifecycle compatible with Spring `ApplicationContext` caching?
+10. Is there a real query test confirming connection to the right container?
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao không nên hard-code `bolt://localhost:7687` khi dùng Testcontainers?
-2. `@DynamicPropertySource` được giới thiệu từ phiên bản Spring Framework nào?
-3. Phương thức được đánh dấu `@DynamicPropertySource` cần tuân theo chữ ký nào?
-4. Vì sao `DynamicPropertyRegistry` nhận `Supplier` thay vì chỉ nhận giá trị đã tính?
-5. Dynamic properties có độ ưu tiên như thế nào so với `@TestPropertySource` và environment variables?
-6. `@ServiceConnection` được giới thiệu từ Spring Boot phiên bản nào?
-7. `Neo4jConnectionDetails` giúp Boot cấu hình Neo4j Driver như thế nào?
-8. Dependency nào cần có để sử dụng `@ServiceConnection` với Testcontainers?
-9. Khi nào nên chọn `@DynamicPropertySource` thay cho `@ServiceConnection`?
-10. Vì sao JUnit có thể dừng container trong khi Spring vẫn giữ `ApplicationContext` đã cache?
-11. Khác biệt giữa Testcontainers 1.x và 2.x về package `Neo4jContainer` là gì?
-12. Vì sao cần chạy một truy vấn thật để xác minh test đang kết nối đúng Neo4j container?
+1. Why should you not hardcode `bolt://localhost:7687` when using Testcontainers?
+2. Which Spring Framework version introduced `@DynamicPropertySource`?
+3. What signature must a method annotated with `@DynamicPropertySource` follow?
+4. Why does `DynamicPropertyRegistry` accept a `Supplier` rather than just a precomputed value?
+5. What precedence do dynamic properties have compared to `@TestPropertySource` and environment variables?
+6. Which Spring Boot version introduced `@ServiceConnection`?
+7. How does `Neo4jConnectionDetails` help Boot configure the Neo4j Driver?
+8. Which dependency is required to use `@ServiceConnection` with Testcontainers?
+9. When should you choose `@DynamicPropertySource` over `@ServiceConnection`?
+10. Why might JUnit stop a container while Spring keeps a cached `ApplicationContext`?
+11. What is the difference between Testcontainers 1.x and 2.x regarding the `Neo4jContainer` package?
+12. Why should you run a real query to confirm the test is connected to the right Neo4j container?
 
-Khi hiểu rõ hai cơ chế đăng ký kết nối động, người học có thể cấu hình Neo4j Testcontainers theo đúng phiên bản Spring Framework, Spring Boot và Testcontainers; lựa chọn giữa property động và service connection; đồng thời tránh lỗi lifecycle khiến Spring Driver tiếp tục trỏ đến một container đã dừng.
+Understanding both dynamic connection mechanisms enables learners to configure Neo4j Testcontainers matching their exact Spring Framework, Spring Boot, and Testcontainers versions; choose between dynamic properties and service connections; and avoid lifecycle bugs where Spring's Driver continues pointing to a stopped container.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Testcontainers and Service Connections](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html)
 - [Spring Boot 3.1 — Improved Testcontainers Support](https://spring.io/blog/2023/06/23/improved-testcontainers-support-in-spring-boot-3-1/)

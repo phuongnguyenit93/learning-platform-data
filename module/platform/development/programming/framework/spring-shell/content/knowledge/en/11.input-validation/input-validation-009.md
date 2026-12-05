@@ -1,54 +1,54 @@
-# Kiểm tra trước tác dụng phụ để tránh trạng thái cập nhật một phần
+# Validating Before Side Effects to Prevent Partial Updates
 
-## 1. Vì sao phải kiểm tra trước khi thay đổi dữ liệu?
+## 1. Why Validate Before Mutating Data?
 
-Một command có thể thực hiện nhiều bước: đọc dữ liệu, kiểm tra điều kiện, cập nhật database, ghi tệp, gửi thông báo hoặc gọi một hệ thống bên ngoài. Nếu chương trình thay đổi trạng thái ngay khi bắt đầu rồi mới phát hiện đầu vào không hợp lệ, hệ thống có thể rơi vào trạng thái chỉ hoàn thành một phần.
+A command can perform multiple steps: reading data, checking conditions, updating a database, writing files, sending notifications, or calling an external system. If the program mutates state right away and only later discovers invalid input, the system can end up in a partially completed state.
 
-Ví dụ, một command chuyển tiền giữa hai tài khoản cần kiểm tra:
+For example, a fund-transfer command between two accounts must check:
 
-- Mã tài khoản nguồn và đích có tồn tại không?
-- Hai tài khoản có khác nhau không?
-- Cả hai tài khoản có đang hoạt động không?
-- Hai tài khoản có cùng loại tiền không?
-- Số dư nguồn có đủ cho số tiền cần chuyển không?
+- Do the source and destination account IDs exist?
+- Are the two accounts distinct?
+- Are both accounts active?
+- Do both accounts use the same currency?
+- Is the source balance sufficient for the transfer amount?
 
-Nếu chương trình trừ tiền tài khoản nguồn trước, sau đó mới phát hiện tài khoản đích bị khóa, dữ liệu có thể bị sai lệch nếu thao tác đầu tiên đã được lưu hoặc commit. Cách tổ chức an toàn là kiểm tra toàn bộ điều kiện cần thiết trước lần thay đổi đầu tiên, sau đó thực hiện các thay đổi trong một transaction phù hợp.
+If the program debits the source account first and only then discovers the destination account is locked, data becomes inconsistent if the first operation was already saved or committed. The safe organization is checking all required conditions before the first mutation, then performing updates inside an appropriate transaction.
 
-Với Spring Shell, validation trên tham số command giúp loại bỏ đầu vào sai ngay trước khi phương thức command được gọi. Những điều kiện phụ thuộc database hoặc trạng thái nghiệp vụ vẫn cần được kiểm tra trong service, tại nơi có thể kiểm soát transaction và các tác dụng phụ.
+With Spring Shell, validation on command parameters filters out invalid input right before the command method is invoked. Conditions depending on the database or business state still need to be checked inside the service, where transactions and side effects can be controlled.
 
-## 2. Xác định ranh giới giữa các bước
+## 2. Defining Boundaries Between Stages
 
-Một luồng xử lý command có thể chia thành các giai đoạn:
+A command processing flow can be divided into stages:
 
-1. **Phân tích cú pháp và chuyển đổi kiểu:** xác định command, option, argument và chuyển token thành kiểu Java.
-2. **Kiểm tra tham số:** kiểm tra trường bắt buộc, định dạng, giới hạn số học và các ràng buộc cục bộ.
-3. **Kiểm tra nghiệp vụ:** đọc trạng thái cần thiết và xác nhận tất cả điều kiện trước khi ghi.
-4. **Thực hiện thay đổi:** cập nhật các đối tượng liên quan trong transaction.
-5. **Phát sinh tác dụng phụ bên ngoài:** gửi email, thông báo, gọi API hoặc xuất sự kiện sau khi dữ liệu đã commit.
-6. **Trả kết quả:** chỉ báo thành công khi service đã hoàn thành thao tác theo hợp đồng.
+1. **Parsing and type conversion:** identify the command, options, and arguments, and convert tokens to Java types.
+2. **Parameter validation:** check required fields, formats, numeric limits, and local constraints.
+3. **Business validation:** read necessary state and verify all conditions before writing.
+4. **Apply changes:** update related entities inside a transaction.
+5. **Trigger external side effects:** send emails, notifications, API calls, or publish events after data is committed.
+6. **Return result:** report success only once the service has completed the operation per contract.
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gọi command] --> B[Parse và chuyển đổi kiểu]
-    B --> C[Bean Validation trên tham số]
-    C --> D[Command gọi service]
-    D --> E[Đọc trạng thái và kiểm tra nghiệp vụ]
-    E --> F{Tất cả điều kiện hợp lệ?}
-    F -->|Không| X[Trả lỗi, không ghi dữ liệu]
-    F -->|Có| G[Bắt đầu thay đổi trong transaction]
-    G --> H[Lưu tất cả thay đổi]
+    A[User invokes command] --> B[Parse and convert types]
+    B --> C[Bean Validation on parameters]
+    C --> D[Command calls service]
+    D --> E[Read state and check business rules]
+    E --> F{All conditions valid?}
+    F -->|No| X[Return error, write no data]
+    F -->|Yes| G[Begin changes in transaction]
+    G --> H[Save all changes]
     H --> I[Commit transaction]
-    I --> J[Tác dụng phụ sau commit]
-    J --> K[Command trả kết quả]
+    I --> J[Post-commit side effects]
+    J --> K[Command returns result]
 ~~~
 
-Đây là mô hình tổ chức phổ biến. Tùy ứng dụng, transaction có thể bắt đầu trước khi đọc trạng thái để giữ khóa hoặc cung cấp isolation phù hợp. Điểm cốt lõi là không thực hiện mutation hay tác dụng phụ không thể đảo ngược trước khi hoàn tất các kiểm tra cần thiết.
+This is a common structural pattern. Depending on the application, the transaction may begin before reading state to acquire locks or provide appropriate isolation. The core principle is never performing mutations or irreversible side effects before completing all required checks.
 
-## 3. Kiểm tra đầu vào ngay tại command
+## 3. Validating Input Right at the Command
 
-Spring Shell tích hợp Bean Validation. Các constraint trên tham số command được kiểm tra trước khi phương thức command thực thi. Nếu đầu vào không thỏa mãn, shell báo lỗi và không gọi phần thân phương thức.
+Spring Shell integrates Bean Validation. Constraints on command parameters are evaluated before the command method executes. If input fails, the shell reports an error and skips calling the method body.
 
-Ví dụ command nhận yêu cầu chuyển tiền:
+Example command receiving a fund-transfer request:
 
 ~~~java
 package com.example.transfer;
@@ -73,41 +73,41 @@ public class TransferCommands {
 
     @Command(
             name = "account transfer",
-            description = "Chuyển tiền giữa hai tài khoản",
+            description = "Transfer funds between two accounts",
             group = "Account",
-            help = "Ví dụ: account transfer --from=A001 --to=A002 --amount=125000.00")
+            help = "Example: account transfer --from=A001 --to=A002 --amount=125000.00")
     public String transfer(
             @Option(longName = "from", required = true,
-                    description = "Mã tài khoản nguồn")
+                    description = "Source account ID")
             @NotBlank String from,
             @Option(longName = "to", required = true,
-                    description = "Mã tài khoản đích")
+                    description = "Destination account ID")
             @NotBlank String to,
             @Option(longName = "amount", required = true,
-                    description = "Số tiền cần chuyển")
+                    description = "Amount to transfer")
             @DecimalMin("0.01")
             @Digits(integer = 12, fraction = 2) BigDecimal amount) {
 
         TransferRequest request = new TransferRequest(from, to, amount);
         TransferReceipt receipt = transferService.transfer(request);
 
-        return "Đã chuyển " + receipt.amount()
-                + " từ " + receipt.sourceId()
-                + " đến " + receipt.destinationId();
+        return "Transferred " + receipt.amount()
+                + " from " + receipt.sourceId()
+                + " to " + receipt.destinationId();
     }
 }
 ~~~
 
-Các constraint có trách nhiệm rõ ràng:
+The constraints have clear responsibilities:
 
-- `required = true` yêu cầu người dùng truyền option.
-- `@NotBlank` từ chối mã tài khoản null, rỗng hoặc chỉ có khoảng trắng.
-- `@DecimalMin("0.01")` yêu cầu số tiền tối thiểu là 0,01.
-- `@Digits(integer = 12, fraction = 2)` giới hạn số chữ số phần nguyên và phần thập phân.
+- `required = true` requires the user to supply the option.
+- `@NotBlank` rejects null, empty, or whitespace-only account IDs.
+- `@DecimalMin("0.01")` requires a minimum amount of 0.01.
+- `@Digits(integer = 12, fraction = 2)` limits integer and fractional digits.
 
-Các kiểm tra này không cần truy cập database nên có thể thực hiện trước khi gọi service. Để dùng constraint Jakarta trong ứng dụng Spring Boot, cần có implementation Bean Validation, thường được cung cấp qua `spring-boot-starter-validation`.
+These checks require no database access, so they can run before calling the service. To use Jakarta constraints in a Spring Boot application, a Bean Validation implementation is needed, typically provided via `spring-boot-starter-validation`.
 
-Ví dụ các lệnh sai bị chặn trước khi phương thức `transfer(...)` được gọi:
+Examples of invalid commands blocked before `transfer(...)` is invoked:
 
 ~~~text
 account transfer --from=A001 --to=A002 --amount=0
@@ -115,11 +115,11 @@ account transfer --from="   " --to=A002 --amount=100
 account transfer --from=A001 --to=A002 --amount=12.345
 ~~~
 
-Tuy nhiên, command-level validation không thể xác nhận số dư hiện tại, trạng thái tài khoản hay quyền thao tác. Những điều kiện này thuộc service vì chúng phụ thuộc dữ liệu hệ thống và có thể thay đổi đồng thời.
+However, command-level validation cannot verify current balances, account statuses, or operation permissions. Those conditions belong in the service because they depend on system data and can change concurrently.
 
-## 4. Kiểm tra toàn bộ điều kiện nghiệp vụ trước lần ghi đầu tiên
+## 4. Validating All Business Conditions Before the First Write
 
-Tạo request object để truyền một yêu cầu đã có cấu trúc rõ ràng:
+Create a request object to pass a well-structured request:
 
 ~~~java
 package com.example.transfer;
@@ -141,7 +141,7 @@ public record TransferRequest(
 }
 ~~~
 
-Service kiểm tra request và trạng thái hai tài khoản trước khi cập nhật:
+The service validates the request and the state of both accounts before updating:
 
 ~~~java
 package com.example.transfer;
@@ -177,11 +177,11 @@ public class TransferService {
 
         if (request.sourceId().equals(request.destinationId())) {
             throw new InvalidTransferException(
-                    "Tài khoản nguồn và tài khoản đích phải khác nhau");
+                    "Source and destination accounts must be different");
         }
 
-        // Khóa theo thứ tự ID ổn định để giảm nguy cơ deadlock khi có
-        // một giao dịch khác chuyển tiền theo chiều ngược lại.
+        // Lock in a consistent ID order to reduce deadlock risk when
+        // another transaction transfers funds in the opposite direction.
         String firstId = request.sourceId().compareTo(request.destinationId()) < 0
                 ? request.sourceId() : request.destinationId();
         String secondId = request.sourceId().equals(firstId)
@@ -195,12 +195,12 @@ public class TransferService {
         Account source = request.sourceId().equals(firstId) ? first : second;
         Account destination = request.destinationId().equals(firstId) ? first : second;
 
-        // Giai đoạn kiểm tra: chưa thay đổi bất kỳ tài khoản nào.
+        // Validation phase: no account has been modified yet.
         validateAccountCanTransfer(source, request.amount());
         validateDestinationCanReceive(destination);
         validateCurrencyMatches(source, destination);
 
-        // Chỉ bắt đầu mutation sau khi tất cả kiểm tra đã thành công.
+        // Begin mutations only after all checks succeed.
         source.debit(request.amount());
         destination.credit(request.amount());
 
@@ -229,7 +229,7 @@ public class TransferService {
     private void validateAccountCanTransfer(Account source,
             java.math.BigDecimal amount) {
         if (!source.isActive()) {
-            throw new InvalidTransferException("Tài khoản nguồn không hoạt động");
+            throw new InvalidTransferException("Source account is inactive");
         }
         if (source.balance().compareTo(amount) < 0) {
             throw new InsufficientFundsException(source.id());
@@ -238,62 +238,62 @@ public class TransferService {
 
     private void validateDestinationCanReceive(Account destination) {
         if (!destination.isActive()) {
-            throw new InvalidTransferException("Tài khoản đích không hoạt động");
+            throw new InvalidTransferException("Destination account is inactive");
         }
     }
 
     private void validateCurrencyMatches(Account source, Account destination) {
         if (!source.currency().equals(destination.currency())) {
             throw new InvalidTransferException(
-                    "Hai tài khoản phải sử dụng cùng loại tiền");
+                    "Both accounts must use the same currency");
         }
     }
 }
 ~~~
 
-`Account`, `AccountRepository`, `TransferReceipt`, `TransferCompletedEvent` và các exception miền là kiểu của ứng dụng ví dụ, cần được định nghĩa trong project. Repository phải triển khai `findByIdForUpdate(...)` bằng cơ chế khóa phù hợp với database đang dùng.
+`Account`, `AccountRepository`, `TransferReceipt`, `TransferCompletedEvent`, and the domain exceptions are types belonging to the example application and must be defined in the project. The repository must implement `findByIdForUpdate(...)` using an appropriate locking mechanism for the database in use.
 
-Các exception miền như `InvalidTransferException`, `AccountNotFoundException` và `InsufficientFundsException` nên kế thừa `RuntimeException` nếu muốn Spring áp dụng quy tắc rollback mặc định. Nếu chúng là checked exception, cần khai báo `rollbackFor` tương ứng trên transaction.
+Domain exceptions such as `InvalidTransferException`, `AccountNotFoundException`, and `InsufficientFundsException` should extend `RuntimeException` if you want Spring to apply default rollback rules. If they are checked exceptions, declare `rollbackFor` accordingly on the transaction.
 
-`findByIdForUpdate(...)` là tên phương thức repository minh họa cho việc đọc tài khoản kèm khóa phù hợp. Với JPA, có thể triển khai bằng `@Lock(LockModeType.PESSIMISTIC_WRITE)` và một truy vấn lấy tài khoản theo ID. Nếu hệ thống dùng optimistic locking, có thể dùng `@Version` và xử lý xung đột khi commit. Ví dụ sắp xếp ID trước khi lấy khóa để giảm nguy cơ deadlock khi hai giao dịch chuyển tiền theo hai chiều ngược nhau.
+`findByIdForUpdate(...)` is an illustrative repository method name for reading an account with an appropriate lock. With JPA, it can be implemented using `@Lock(LockModeType.PESSIMISTIC_WRITE)` and a query fetching the account by ID. If the system uses optimistic locking, you can use `@Version` and handle commit-time conflicts. The example sorts IDs before acquiring locks to reduce deadlock risk when two transactions transfer funds in opposite directions.
 
-Trình tự rất quan trọng: cả tài khoản nguồn lẫn đích được đọc, sau đó mọi điều kiện được kiểm tra. Chỉ khi không còn lỗi mới gọi `debit`, `credit` và lưu dữ liệu. Nếu tài khoản đích không tồn tại, không hoạt động hoặc sai loại tiền, tài khoản nguồn chưa bị trừ.
+Ordering is crucial: both source and destination accounts are read, then all conditions are checked. Only when zero errors remain are `debit`, `credit`, and persistence invoked. If the destination account does not exist, is inactive, or uses a mismatched currency, the source account is never debited.
 
-Việc gọi `validator.validate(request)` ở service giúp bảo vệ nghiệp vụ khi service được gọi từ nơi khác ngoài CLI, chẳng hạn REST API, tác vụ nền hoặc một command khác. Không nên giả định mọi caller đều đã đi qua Bean Validation của Spring Shell.
+Calling `validator.validate(request)` in the service protects business logic when the service is called from outside the CLI, such as a REST API, background job, or another command. Never assume every caller already passed through Spring Shell's Bean Validation.
 
-## 5. Transaction bảo vệ tính nguyên tử của thay đổi dữ liệu
+## 5. Transactions Protect Atomicity of Data Changes
 
-Kiểm tra trước khi ghi giúp tránh nhiều lỗi có thể phát hiện sớm. Nhưng vẫn có thể xảy ra lỗi trong lúc lưu, chẳng hạn database mất kết nối, vi phạm constraint hoặc một cập nhật thất bại. Với nhiều thay đổi thuộc cùng một cơ sở dữ liệu, cần đặt thao tác trong transaction để các thay đổi được commit cùng nhau hoặc rollback khi có lỗi.
+Validating before writing prevents many early-detectable errors. Still, errors can happen during persistence, such as dropped database connections, constraint violations, or failed updates. When multiple updates target the same database, wrap the operation in a transaction so changes commit together or roll back on error.
 
-`@Transactional` thường được đặt ở service method:
+`@Transactional` is typically placed on the service method:
 
 ~~~java
 @Transactional
 public TransferReceipt transfer(TransferRequest request) {
-    // Đọc, kiểm tra, thay đổi và lưu các tài khoản
+    // Read, validate, mutate, and persist accounts
 }
 ~~~
 
-Khi có một `RuntimeException` hoặc `Error` thoát khỏi phương thức trong transaction, Spring mặc định đánh dấu transaction rollback. Exception checked không kích hoạt rollback theo mặc định; nếu nghiệp vụ sử dụng checked exception, hãy cấu hình `rollbackFor` phù hợp hoặc chuyển sang exception runtime theo quy ước của ứng dụng.
+When a `RuntimeException` or `Error` escapes a transactional method, Spring marks the transaction for rollback by default. Checked exceptions do not trigger rollback by default; if business logic uses checked exceptions, configure `rollbackFor` appropriately or switch to runtime exceptions per application convention.
 
-Transaction cần được kích hoạt trong ứng dụng và lời gọi phải đi qua proxy transaction của Spring. Đặt `@Transactional` lên một phương thức rồi tự gọi phương thức đó từ một phương thức khác trong cùng object (self-invocation) không kích hoạt proxy ở chế độ mặc định.
+Transaction management must be enabled in the application and the call must go through Spring's transaction proxy. Placing `@Transactional` on a method and calling it from another method in the same object (self-invocation) bypasses the proxy in default mode.
 
-Transaction bảo vệ tính nguyên tử đối với các tài nguyên tham gia cùng transaction manager, thường là các thao tác database. Nó không tự động rollback email đã gửi, tệp đã ghi, HTTP request đã gửi hoặc message đã chuyển tới một hệ thống không tham gia transaction.
+A transaction protects atomicity across resources participating in the same transaction manager, typically database operations. It does not automatically roll back sent emails, written files, dispatched HTTP requests, or messages sent to a non-transactional system.
 
-### Phân biệt pre-validation và rollback
+### Distinguishing Pre-Validation from Rollback
 
-| Cơ chế | Bảo vệ điều gì? | Khi cần dùng |
+| Mechanism | What Does It Protect? | When to Use |
 |---|---|---|
-| Kiểm tra trước mutation | Ngăn thay đổi khi đầu vào hoặc trạng thái hiện tại đã không hợp lệ. | Trước lần ghi đầu tiên, nhất là khi command có nhiều bước. |
-| Transaction | Đảm bảo các thay đổi thuộc transaction cùng commit hoặc rollback. | Khi một nghiệp vụ cập nhật nhiều bản ghi hoặc bảng. |
-| Lock hoặc optimistic version | Ngăn hai luồng đồng thời dựa trên cùng trạng thái cũ để ghi đè lẫn nhau. | Khi điều kiện hợp lệ có thể thay đổi giữa lúc đọc và ghi. |
-| Outbox hoặc cơ chế phối hợp hệ thống | Đảm bảo việc phát thông báo hoặc đồng bộ bên ngoài có thể được thử lại đáng tin cậy. | Khi nghiệp vụ kết hợp database và message broker/API/email. |
+| Pre-mutation validation | Prevents changes when input or current state is already invalid. | Before the first write, especially in multi-step commands. |
+| Transaction | Ensures updates within the transaction commit or roll back together. | When one operation updates multiple records or tables. |
+| Locks or optimistic versioning | Prevents two concurrent threads from reading stale state and overwriting each other. | When validity conditions can change between read and write. |
+| Outbox or coordination pattern | Ensures external notifications or sync can be retried reliably. | When business logic combines a database with a message broker/API/email. |
 
-Các cơ chế này bổ sung cho nhau. Transaction không thay thế việc kiểm tra nghiệp vụ, còn pre-validation không thay thế transaction khi có nhiều thay đổi cần tính nguyên tử.
+These mechanisms complement one another. Transactions do not replace business validation, and pre-validation does not replace transactions when multiple updates require atomicity.
 
-## 6. Tránh tác dụng phụ trước khi transaction commit
+## 6. Avoiding Side Effects Before Transaction Commit
 
-Giả sử service cập nhật hai tài khoản rồi gửi email ngay trong transaction:
+Suppose a service updates two accounts and immediately sends an email inside the transaction:
 
 ~~~java
 @Transactional
@@ -302,13 +302,13 @@ public void transfer(...) {
     destination.credit(amount);
     accountRepository.saveAll(...);
 
-    notificationService.sendTransferEmail(...); // Không an toàn
+    notificationService.sendTransferEmail(...); // Unsafe
 }
 ~~~
 
-Nếu email đã được gửi nhưng transaction database thất bại sau đó, người nhận nhận thông báo về một giao dịch chưa được commit. Rollback database không thể thu hồi email.
+If the email is sent but the database transaction fails afterward, the recipient receives notification of an uncommitted transaction. A database rollback cannot unsend an email.
 
-Một lựa chọn là phát application event trong transaction và xử lý sau commit bằng `@TransactionalEventListener`:
+One option is publishing an application event inside the transaction and handling it after commit with `@TransactionalEventListener`:
 
 ~~~java
 public record TransferCompletedEvent(
@@ -318,14 +318,14 @@ public record TransferCompletedEvent(
 }
 ~~~
 
-Trong service, publish event sau khi đã chuẩn bị các thay đổi:
+Inside the service, publish the event after preparing the updates:
 
 ~~~java
 eventPublisher.publishEvent(new TransferCompletedEvent(
         source.id(), destination.id(), request.amount()));
 ~~~
 
-Listener chỉ xử lý sau khi transaction commit thành công:
+The listener runs only after the transaction commits successfully:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -348,17 +348,17 @@ public class TransferNotificationListener {
 }
 ~~~
 
-`AFTER_COMMIT` là phase mặc định của `@TransactionalEventListener`. Nếu transaction rollback, listener này không chạy. Nhờ đó, thông báo không được gửi cho một giao dịch chưa commit.
+`AFTER_COMMIT` is the default phase of `@TransactionalEventListener`. If the transaction rolls back, this listener does not run. Consequently, notifications are never sent for uncommitted transactions.
 
-Listener giao dịch thường chạy đồng bộ nếu không cấu hình thực thi bất đồng bộ. Nếu việc gửi thông báo ném exception, exception có thể đi ngược về caller sau khi database đã commit; caller nhìn thấy lỗi dù giao dịch đã hoàn tất. Vì vậy, listener cần bắt và ghi nhận lỗi để retry, hoặc ghi công việc vào outbox. Không để lỗi thông báo làm người gọi hiểu nhầm rằng giao dịch database đã rollback.
+Transactional listeners run synchronously unless configured for async execution. If sending the notification throws an exception, that exception can propagate back to the caller after the database has already committed; the caller sees an error even though the transaction completed. Therefore, the listener should catch and record errors for retry, or enqueue work in an outbox. Never let a notification failure mislead callers into thinking the database transaction rolled back.
 
-Tuy nhiên, listener chạy sau commit không tạo ra bảo đảm giao nhận bền vững. Nếu tiến trình dừng sau khi database commit nhưng trước khi listener gửi thông báo, event trong bộ nhớ có thể bị mất. Với yêu cầu giao nhận tin cậy, hãy ghi một bản ghi **transactional outbox** cùng transaction nghiệp vụ; một worker riêng đọc outbox, gửi thông điệp và đánh dấu đã xử lý. Worker cần hỗ trợ retry và xử lý idempotent để tránh gửi trùng khi nhận lại cùng một sự kiện.
+However, an after-commit listener does not provide durable delivery guarantees. If the process crashes after database commit but before the listener sends the notification, the in-memory event is lost. For reliable delivery requirements, write a **transactional outbox** record in the same business transaction; a separate worker reads the outbox, dispatches the message, and marks it processed. The worker must support retries and idempotent handling to avoid duplicates upon redelivery.
 
-## 7. Kiểm tra toàn bộ batch trước khi cập nhật
+## 7. Validating the Entire Batch Before Updating
 
-Nguyên tắc tương tự áp dụng cho command nhập hoặc cập nhật nhiều bản ghi. Không nên xử lý tuần tự theo kiểu “đọc một dòng, kiểm tra, lưu ngay” nếu yêu cầu là cả batch phải hợp lệ mới được cập nhật.
+The same principle applies to commands importing or updating multiple records. Avoid sequential “read one row, validate, save immediately” processing when the requirement is that the entire batch must be valid before any updates occur.
 
-Ví dụ một file nhập có ba dòng:
+Suppose an import file has three lines:
 
 ~~~text
 SKU-001,10
@@ -366,21 +366,21 @@ SKU-002,5
 SKU-003,-2
 ~~~
 
-Nếu chương trình lưu SKU-001 và SKU-002 rồi mới phát hiện SKU-003 có số lượng âm, dữ liệu đã bị cập nhật một phần. Hãy tách thành hai lượt:
+If the program saves SKU-001 and SKU-002 and only then discovers SKU-003 has a negative quantity, data is left partially updated. Split processing into two passes:
 
-1. Đọc và parse toàn bộ file thành danh sách request.
-2. Kiểm tra từng dòng: SKU không rỗng, số lượng hợp lệ, không có dòng trùng ngoài chính sách, sản phẩm tồn tại và có thể cập nhật.
-3. Nếu có lỗi, trả danh sách lỗi theo số dòng và dừng trước lần ghi đầu tiên.
-4. Nếu tất cả hợp lệ, áp dụng các thay đổi trong một transaction.
+1. Read and parse the entire file into a list of requests.
+2. Validate every row: non-blank SKU, valid quantity, no disallowed duplicates, product exists and is updatable.
+3. If any errors exist, return the error list by line number and stop before the first write.
+4. If everything is valid, apply updates inside a single transaction.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~java
 @Transactional
 public ImportResult importStock(List<StockChange> changes) {
     List<ValidatedStockChange> plan = preflight(changes);
 
-    // preflight hoàn tất cho toàn bộ danh sách trước khi thay đổi dữ liệu.
+    // preflight completes for the entire list before any data is mutated.
     for (ValidatedStockChange change : plan) {
         change.product().adjustStock(change.quantity());
     }
@@ -392,42 +392,42 @@ public ImportResult importStock(List<StockChange> changes) {
 }
 ~~~
 
-`preflight(...)` cần hoàn tất các kiểm tra cấu trúc, trùng lặp và trạng thái sản phẩm, sau đó trả về kế hoạch cập nhật đã được xác thực. Nếu số lượng dữ liệu lớn đến mức không thể giữ một transaction dài, cần thiết kế chính sách batch rõ ràng: chia lô, lưu trạng thái từng lô, hỗ trợ resume và báo cáo chính xác các dòng thành công/thất bại. Không nên tuyên bố “all-or-nothing” nếu mỗi lô được commit độc lập.
+`preflight(...)` must finish structural, duplicate, and product-state checks, then return a validated update plan. If data volume is too large to hold in a single long transaction, design an explicit batch policy: chunk into batches, track per-batch state, support resumption, and report exact succeeded/failed lines. Never claim “all-or-nothing” if each chunk commits independently.
 
-## 8. Xử lý lỗi và trả kết quả cho người dùng
+## 8. Handling Errors and Returning User Output
 
-Command chỉ nên trả thông báo thành công sau khi service method hoàn tất và transaction đã commit thông qua proxy. Không in “đã cập nhật” trước khi thao tác lưu hoàn tất.
+A command should return a success message only after the service method completes and the transaction has committed through its proxy. Never print “updated” before persistence succeeds.
 
-Các lỗi nên được phân biệt:
+Errors should be clearly distinguished:
 
-| Lỗi | Ví dụ thông báo | Kết quả mong đợi |
+| Error | Example Message | Expected Behavior |
 |---|---|---|
-| Đầu vào sai | `--amount phải lớn hơn 0` | Không gọi service nếu lỗi được phát hiện ở tham số command. |
-| Quy tắc nghiệp vụ không hợp lệ | `Số dư tài khoản A001 không đủ` | Không thực hiện mutation. |
-| Tài nguyên không tồn tại | `Không tìm thấy tài khoản A002` | Không thực hiện mutation. |
-| Xung đột đồng thời | `Tài khoản vừa được cập nhật bởi giao dịch khác; hãy thử lại` | Rollback và yêu cầu caller retry theo chính sách. |
-| Lỗi lưu dữ liệu | `Không thể hoàn tất giao dịch` | Transaction rollback nếu exception kích hoạt rollback. |
-| Lỗi gửi thông báo sau commit | `Giao dịch đã hoàn tất; thông báo đang chờ gửi lại` | Không đảo ngược giao dịch đã commit; retry notification/outbox. |
+| Invalid input | `--amount must be greater than 0` | Do not call service if caught on command parameters. |
+| Invalid business rule | `Insufficient balance in account A001` | Perform no mutations. |
+| Non-existent resource | `Account A002 not found` | Perform no mutations. |
+| Concurrency conflict | `Account was just updated by another transaction; please retry` | Roll back and ask caller to retry per policy. |
+| Persistence failure | `Unable to complete transaction` | Transaction rolls back if exception triggers rollback. |
+| Post-commit notification error | `Transaction completed; notification pending retry` | Do not reverse committed transaction; retry via notification/outbox. |
 
-Có thể dùng `ExitStatusExceptionMapper` để ánh xạ exception nghiệp vụ thành trạng thái phù hợp cho shell. Cần nhớ mapper của command không thể biến một transaction đã commit thành rollback; việc xử lý lỗi sau commit phải có cơ chế riêng.
+You can use `ExitStatusExceptionMapper` to map business exceptions to appropriate shell statuses. Keep in mind that a command mapper cannot turn an already-committed transaction into a rollback; post-commit error handling needs its own mechanism.
 
-Với command chạy từ script, hãy duy trì mã thoát khác `0` khi nghiệp vụ thất bại. Nếu giao dịch đã commit nhưng thông báo đang chờ retry, thông điệp và mã thoát cần phản ánh đúng trạng thái thực tế; đừng báo toàn bộ giao dịch thất bại nếu chỉ có phần thông báo bị chậm.
+For commands run from scripts, keep a non-`0` exit code when business execution fails. If the transaction committed while notification is pending retry, the message and exit code must reflect actual status; do not report the entire transaction as failed if only notification delivery was delayed.
 
-## 9. Kiểm thử để chứng minh không có cập nhật một phần
+## 9. Testing to Prove No Partial Updates Occur
 
-Một bài kiểm thử chỉ xác nhận thông báo lỗi chưa đủ. Cần kiểm tra trạng thái dữ liệu và xác nhận các collaborator không được gọi khi validation thất bại.
+A test that only checks an error message is insufficient. Verify data state and confirm collaborators are never called when validation fails.
 
-### Kiểm thử command-level validation
+### Testing Command-Level Validation
 
-Với Spring Shell test support (`@ShellTest`, `ShellTestClient` và `ShellAssertions`), gửi command có số tiền không hợp lệ và xác nhận:
+With Spring Shell test support (`@ShellTest`, `ShellTestClient`, and `ShellAssertions`), send a command with an invalid amount and verify:
 
-- Shell hiển thị lỗi constraint.
-- `TransferService.transfer(...)` không được gọi.
-- Không có notification hoặc repository write nào được thực hiện.
+- The shell displays the constraint violation error.
+- `TransferService.transfer(...)` is never invoked.
+- No notification or repository write takes place.
 
-### Kiểm thử service preflight
+### Testing Service Preflight
 
-Ví dụ dùng Mockito để xác nhận tài khoản nguồn không bị lưu khi tài khoản đích không hợp lệ:
+Example using Mockito to confirm the source account is not saved when the destination account is invalid:
 
 ~~~java
 @Test
@@ -450,39 +450,39 @@ void shouldNotSaveAnyAccountWhenDestinationIsInactive() {
 }
 ~~~
 
-Tên factory `activeAccount(...)`, `inactiveAccount(...)` và fixture có thể được định nghĩa trong test. `eventPublisher` là mock được inject vào service. Kiểm thử đơn vị này xác nhận preflight chặn trước thao tác lưu và trước khi publish event.
+Factory methods `activeAccount(...)`, `inactiveAccount(...)`, and fixtures can be defined in the test. `eventPublisher` is a mock injected into the service. This unit test verifies that preflight stops execution before saving and before publishing events.
 
-### Kiểm thử rollback bằng database thật hoặc test container
+### Testing Rollback with a Real Database or Testcontainers
 
-Để xác nhận transaction rollback, cần một kiểm thử tích hợp có transaction manager và database thực tế tương ứng. Thiết lập dữ liệu ban đầu, ép thao tác lưu hoặc một bước nghiệp vụ sau lần mutation đầu tiên phát sinh runtime exception, rồi đọc lại dữ liệu trong transaction mới để xác nhận cả hai tài khoản giữ số dư ban đầu.
+To verify transaction rollback, write an integration test with the real transaction manager and corresponding database. Seed initial data, force a persistence step or a business step after the first mutation to throw a runtime exception, then re-read the data in a new transaction to verify both accounts retain their original balances.
 
-Không nên chỉ kiểm tra object Java trong bộ nhớ: JPA persistence context có thể vẫn giữ trạng thái object đã thay đổi dù transaction đã rollback. Hãy đọc lại từ database sau khi transaction kết thúc để kiểm tra kết quả bền vững.
+Do not inspect only in-memory Java objects: a JPA persistence context may still hold modified object state even after a transaction rolls back. Re-query from the database after the transaction ends to verify durable results.
 
-### Kiểm thử event sau commit
+### Testing Post-Commit Events
 
-Kiểm thử listener để xác nhận:
+Test listeners to verify:
 
-- Event được publish trong transaction nhưng listener `AFTER_COMMIT` chỉ chạy sau commit thành công.
-- Khi transaction rollback, notification service không được gọi.
-- Nếu notification thất bại sau commit, dữ liệu nghiệp vụ vẫn ở trạng thái đã commit và cơ chế retry/outbox ghi nhận được công việc còn lại.
+- Events are published inside the transaction, yet `AFTER_COMMIT` listeners run only after a successful commit.
+- When the transaction rolls back, the notification service is never called.
+- If notification fails after commit, business data remains committed and the retry/outbox mechanism records the remaining work.
 
-## 10. Danh sách kiểm tra trước khi phát hành command có tác dụng phụ
+## 10. Pre-Release Checklist for Commands with Side Effects
 
-- Các constraint cục bộ được khai báo trên tham số command.
-- Service kiểm tra lại request ở ranh giới nghiệp vụ để bảo vệ mọi caller.
-- Tất cả điều kiện phụ thuộc trạng thái được xác nhận trước mutation đầu tiên.
-- Những cập nhật cần tính nguyên tử nằm trong cùng transaction.
-- Có lock, optimistic version hoặc constraint phù hợp khi dữ liệu có thể thay đổi đồng thời.
-- Không gửi email, gọi API hoặc ghi file không thể đảo ngược trước commit.
-- Sự kiện sau commit có retry; dùng outbox nếu cần giao nhận bền vững.
-- Command chỉ báo thành công sau khi service hoàn tất.
-- Kiểm thử xác nhận không có write khi preflight thất bại và rollback khi lỗi giữa transaction.
+- Local constraints are declared on command parameters.
+- The service re-validates the request at the business boundary to protect all callers.
+- All state-dependent conditions are verified before the first mutation.
+- Updates requiring atomicity run inside the same transaction.
+- Appropriate locks, optimistic versioning, or constraints exist when data can change concurrently.
+- No emails, API calls, or irreversible file writes occur before commit.
+- Post-commit events support retries; use an outbox when durable delivery is needed.
+- The command reports success only after the service completes.
+- Tests confirm zero writes on preflight failure and rollback on mid-transaction errors.
 
-## Kết luận
+## Conclusion
 
-Để tránh trạng thái cập nhật một phần, hãy kiểm tra đầu vào ngay ở command, kiểm tra toàn bộ quy tắc nghiệp vụ trong service trước mutation đầu tiên, rồi thực hiện các thay đổi liên quan trong transaction. Transaction bảo vệ các thao tác database cùng phạm vi, còn tác dụng phụ bên ngoài cần được trì hoãn đến sau commit hoặc phối hợp bằng transactional outbox. Kết hợp preflight, transaction, concurrency control và kiểm thử trạng thái cuối cùng giúp command Spring Shell an toàn hơn khi thực hiện các thao tác có ảnh hưởng đến dữ liệu.
+To avoid partially updated state, validate input right at the command, check all business rules in the service before the first mutation, and apply related changes within a transaction. Transactions protect database operations within scope, while external side effects should be deferred until after commit or coordinated via a transactional outbox. Combining preflight checks, transactions, concurrency control, and final-state testing makes Spring Shell commands safer when performing operations that mutate data.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.x – Option Validation](https://docs.spring.io/spring-shell/reference/commands/validation.html)
 - [Spring Framework – Using `@Transactional`](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html)

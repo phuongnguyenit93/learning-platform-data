@@ -1,75 +1,75 @@
-# Lan truyền hủy yêu cầu và giải phóng tác vụ đang chạy
+# Propagating Cancellation and Releasing In-Flight Tasks
 
-> **Mục tiêu học tập:** Phân biệt **hủy chờ kết quả ở Host** với **yêu cầu hủy thực thi ở MCP Server**; hiểu cách sử dụng thông báo `notifications/cancelled`, ánh xạ `requestId` và theo dõi trạng thái tác vụ. Sau bài này, bạn có thể thiết kế đường lan truyền cancellation từ giao diện → Spring AI `ChatClient` → `ToolCallback` → MCP Client → MCP Server → backend; đóng tài nguyên an toàn; xử lý timeout, mất kết nối, tác vụ song song và trường hợp **không biết chắc công cụ ghi đã hoàn thành hay chưa**; viết test cho các cuộc đua (*race conditions*) thường gặp.
+> **Learning Objectives:** Distinguish **stopping waiting at the Host** from **requesting execution cancellation on the MCP Server**; understand how to use `notifications/cancelled`, map `requestId`, and track task state. After this lesson, you will be able to design cancellation propagation from the UI → Spring AI `ChatClient` → `ToolCallback` → MCP Client → MCP Server → backend; safely close resources; handle timeouts, disconnects, parallel tasks, and cases where **it is uncertain whether a write tool completed**; and write tests for common race conditions.
 
-**Ngữ cảnh:** Bài thuộc chương **Xử lý lỗi và tăng độ tin cậy khi gọi công cụ** của module **SPRING_AI_MCP**. Spring AI giúp ứng dụng AI dùng MCP để gọi **tools**, truy cập **resources**, lấy **prompts** và tích hợp `ChatClient` thông qua những adapter như `ToolCallbackProvider`. Khi một người dùng đóng trang, bấm Dừng, một model/tool bị timeout hay một kết nối STDIO/HTTP đứt, hệ thống cần xử lý đúng **vòng đời công việc** — không chỉ ngừng hiển thị câu trả lời.
+**Context:** This lesson belongs to the **Tool Error Handling and Resilience** chapter in the **SPRING_AI_MCP** module. Spring AI lets AI applications use MCP to invoke **tools**, access **resources**, fetch **prompts**, and integrate `ChatClient` via adapters such as `ToolCallbackProvider`. When a user closes a page, clicks Stop, a model/tool times out, or an STDIO/HTTP connection drops, the system must handle the **work lifecycle** properly—not just stop rendering text.
 
-**Quy ước:** Các đoạn code ghi rõ *mã ứng dụng*, *pseudocode* hoặc *ví dụ* không phải API cancellation được Spring AI/MCP Java SDK bảo đảm tự cung cấp. Những API/capability cụ thể cần đối chiếu với **phiên bản SDK, Spring AI và transport đang chạy**. Tất cả endpoint, mã giao dịch và dữ liệu là giả định.
+**Conventions:** Code labeled *application code*, *pseudocode*, or *example* is not a cancellation API guaranteed out of the box by Spring AI / MCP Java SDK. Check specific APIs/capabilities against your **active SDK, Spring AI, and transport versions**. All endpoints, transaction IDs, and data are synthetic.
 
-## 1. Tình huống mở đầu: người dùng bấm “Dừng”
+## 1. Opening Scenario: The User Clicks "Stop"
 
-Một trợ lý phân tích đơn hàng sử dụng `ChatClient` và MCP Server:
+An order analytics assistant uses `ChatClient` and an MCP Server:
 
 ```text
-Người dùng: "Thống kê số đơn đã hoàn thành trong hai năm qua."
+User: "Summarize completed orders over the past two years."
 
 ChatClient / model
-     ↓ đề nghị tool
+     ↓ proposes tool
 MCP Client → orders_export_history(from, to)
      ↓
-MCP Server → truy vấn DB, tổng hợp hàng trăm nghìn bản ghi
+MCP Server → queries DB, aggregates hundreds of thousands of rows
 ```
 
-Sau 5 giây, người dùng bấm **Dừng tạo câu trả lời**. Có ít nhất bốn hệ quả khác nhau:
+After 5 seconds, the user clicks **Stop generating**. At least four distinct consequences exist:
 
-1. Giao diện ngừng hiển thị thêm token.
-2. Request HTTP từ trình duyệt đến Spring AI Host bị đóng.
-3. Model generation hoặc callback đang chờ có thể nhận tín hiệu cancel.
-4. MCP Server và truy vấn database **có thể vẫn đang chạy** nếu không có cơ chế lan truyền tín hiệu và dọn dẹp.
+1. The UI stops rendering additional tokens.
+2. The HTTP request from browser to Spring AI Host closes.
+3. Model generation or the awaiting callback may receive a cancel signal.
+4. The MCP Server and database query **may still be running** unless cancellation propagation and cleanup exist.
 
-Nếu chỉ thực hiện (1), hệ thống tiếp tục tiêu tốn CPU, connection pool, quota, bộ nhớ và có thể ghi dữ liệu ra hệ thống nguồn dù người dùng đã bỏ yêu cầu.
+Doing only (1) leaves the system burning CPU, connection pools, quotas, and memory—and potentially writing data to source systems even though the user abandoned the request.
 
-Một trường hợp còn nhạy cảm hơn:
+An even more sensitive case:
 
-> “Hủy đơn OD-104.”
+> "Cancel order OD-104."
 
-MCP Client đã gọi `orders_cancel_order`. Người dùng bấm Dừng đúng lúc backend ghi trạng thái. Nếu Host nói “Đã hủy yêu cầu, đơn hàng chưa bị hủy” chỉ vì UI đã dừng, nó có thể **thông báo sai**: thực tế đơn đã bị hủy.
+The MCP Client already called `orders_cancel_order`. The user clicks Stop right as the backend commits the status. If the Host says `"Request cancelled; the order was not cancelled"` merely because the UI stopped, it can **report falsely**: in reality, the order was already cancelled.
 
-**Câu hỏi trung tâm của bài:** Tín hiệu hủy có ý nghĩa gì ở mỗi tầng, và bằng chứng nào đủ để kết luận công việc thực sự đã dừng?
+**Central question of this lesson:** What does a cancellation signal mean at each layer, and what evidence is sufficient to conclude work actually stopped?
 
-## 2. Phân biệt cancel, timeout, disconnect, failure và rollback
+## 2. Distinguishing Cancel, Timeout, Disconnect, Failure, and Rollback
 
-| Hiện tượng | Ý nghĩa | Không được tự suy ra |
+| Phenomenon | Meaning | What Must Not Be Inferred |
 | --- | --- | --- |
-| **User cancellation** | Người dùng không muốn tiếp tục request hiện tại. | Server đã dừng ngay hoặc không có side effect. |
-| **Client cancellation** | Caller chủ động yêu cầu phía nhận ngừng một operation. | Bên nhận chắc chắn xử lý được tín hiệu. |
-| **Timeout/deadline** | Ngân sách thời gian cho thao tác đã hết. | Backend chưa hề thực thi. |
-| **Network disconnect** | Đường truyền không còn khả dụng. | MCP Server đã biết và ngừng công việc. |
-| **Operation failure** | Công cụ/transport/Server báo lỗi. | Đã rollback mọi thay đổi trước đó. |
-| **Rollback/compensation** | Hành động nghiệp vụ đảo ngược/khắc phục side effect. | Đây là việc cancellation tự làm được. |
-| **Result not observed** | Host không nhận được kết quả cuối. | Thao tác chắc chắn thất bại. |
+| **User cancellation** | User no longer wants to continue the current request. | Server stopped immediately or caused no side effects. |
+| **Client cancellation** | Caller actively asks the receiver to stop an operation. | Receiver definitely handled the signal. |
+| **Timeout/deadline** | Time budget for the operation expired. | Backend never executed. |
+| **Network disconnect** | Transport channel is no longer available. | MCP Server noticed and halted work. |
+| **Operation failure** | Tool/transport/Server returned an error. | All prior mutations were rolled back. |
+| **Rollback/compensation** | Business action reversing or compensating side effects. | Something cancellation performs automatically. |
+| **Result not observed** | Host never received a final result. | Operation definitely failed. |
 
-**Cancellation thường có tính best-effort:** Nó truyền **ý định ngừng**, không phải một bảo đảm giao dịch rằng mọi công việc phía Server đã ngừng hoặc mọi thay đổi được hoàn tác.
+**Cancellation is typically best-effort:** It conveys an **intent to stop**, not a transactional guarantee that all Server work halted or prior changes rolled back.
 
-### 2.1. Ba mức hủy thường bị nhầm
+### 2.1. Three Commonly Confused Cancellation Levels
 
-**Mức A — Ngừng quan sát:** Host không đợi `Future` hoặc dừng phát stream cho người dùng.
+**Level A — Stop observing:** Host stops awaiting a `Future` or stops streaming to the user.
 
-**Mức B — Yêu cầu ngừng thực thi:** Host/MCP Client gửi tín hiệu cancel đến đúng request đang chạy.
+**Level B — Request execution stop:** Host/MCP Client sends a cancel signal targeting the specific running request.
 
-**Mức C — Backend thực sự dừng và giải phóng:** Server hủy DB query/job hoặc đặt cờ để vòng lặp hợp tác dừng; sau đó đóng cursor, file, connection, permit và ghi trạng thái.
+**Level C — Backend actually stops and cleans up:** Server cancels the DB query/job or flips a cooperative flag to halt loops; then closes cursors, files, connections, permits, and records state.
 
-Một hệ thống có thể đạt A nhưng không đạt B/C. Kiểm thử phải đánh giá **riêng từng mức**, tránh dùng một assertion “stream đã đóng” rồi cho rằng Server an toàn.
+A system can achieve A without achieving B or C. Tests must verify **each level separately** rather than asserting `"stream closed"` and assuming the Server is safe.
 
-## 3. MCP hỗ trợ thông báo hủy như thế nào?
+## 3. How Does MCP Support Cancellation Notifications?
 
-Trong MCP, bên đã phát ra một **request** có thể thông báo cho bên đang xử lý rằng request đó không còn cần tiếp tục. Hình thức thường dùng là **JSON-RPC notification** với method:
+In MCP, the side that issued a **request** can notify the processing side that the request is no longer needed. The standard mechanism is a **JSON-RPC notification** with method:
 
 ```text
 notifications/cancelled
 ```
 
-Ví dụ MCP Client trước đó gửi:
+Suppose the MCP Client previously sent:
 
 ```json
 {
@@ -86,7 +86,7 @@ Ví dụ MCP Client trước đó gửi:
 }
 ```
 
-Khi muốn hủy **đúng request có `id=42`**, Client gửi notification:
+To cancel **specifically the request with `id=42`**, the Client sends:
 
 ```json
 {
@@ -99,33 +99,33 @@ Khi muốn hủy **đúng request có `id=42`**, Client gửi notification:
 }
 ```
 
-**Các chi tiết quan trọng:**
+**Critical details:**
 
-1. Notification **không có `id` ở cấp ngoài** vì đây không phải request đòi JSON-RPC response.
-2. `params.requestId` tham chiếu **ID của request cần hủy**, không phải ID của notification.
-3. `reason` là lời giải thích tùy chọn; không được đưa secret hoặc thông tin nhạy cảm vào lý do hủy.
-4. Phải gửi trên **đúng mối quan hệ MCP/transport** và dùng ID thuộc lần gọi đó; không phát một request ID từ connection A sang connection B.
-5. Bên xử lý có thể đã hoàn thành công việc trước khi nhận notification. Khi ấy cancellation không làm “quay ngược thời gian”.
-6. Không coi việc ghi thành công notification vào socket là **acknowledgment rằng backend đã dừng**.
+1. Notifications **have no top-level `id`** because they are not requests expecting a JSON-RPC response.
+2. `params.requestId` references **the ID of the request to cancel**, not an ID of the notification itself.
+3. `reason` is an optional explanation; never put secrets or sensitive data in cancellation reasons.
+4. It must travel over **the exact MCP/transport relationship** using an ID from that call; never send a request ID from connection A over connection B.
+5. The receiver may have already finished the work before receiving the notification. Cancellation does not "turn back time".
+6. Never treat writing the notification to a socket as **acknowledgment that the backend stopped**.
 
-Tùy phiên bản đặc tả và SDK, quy tắc cancellation có thể chi tiết hơn đối với từng loại request và vòng đời khởi tạo. Hãy dựa vào request lifecycle được SDK hỗ trợ; không tự gửi cancellation cho một request đã hoàn tất hay một request chưa phát hành.
+Depending on spec revision and SDK, cancellation rules may be stricter for certain request types and initialization phases. Rely on the request lifecycle supported by your SDK; never send cancellations for already-completed or never-issued requests.
 
-### 3.1. Ai có quyền gửi cancellation?
+### 3.1. Who May Send Cancellation?
 
-Một nguyên tắc đúng là **bên phát request mới hủy request mà mình đã phát**.
+A sound rule is **only the issuer of a request may cancel the request it issued**.
 
-| Request | Bên phát request | Bên có thể chủ động yêu cầu hủy request đó |
+| Request | Issuer | Who Can Proactively Request Cancellation |
 | --- | --- | --- |
-| `tools/call` | MCP Client → Server | Client tương ứng. |
-| `resources/read` | MCP Client → Server | Client tương ứng. |
-| `prompts/get` | MCP Client → Server | Client tương ứng. |
-| Một request từ Server tới Client, nếu capability hỗ trợ | MCP Server → Client | Server tương ứng. |
+| `tools/call` | MCP Client → Server | The issuing Client. |
+| `resources/read` | MCP Client → Server | The issuing Client. |
+| `prompts/get` | MCP Client → Server | The issuing Client. |
+| A Server-to-Client request, if capability supported | MCP Server → Client | The issuing Server. |
 
-Tín hiệu có thể đi theo cả hai hướng **tùy ai đã phát request**. Đừng mặc định vì người dùng làm việc trên Host mà Server có thể tùy ý hủy bất kỳ request của Client khác.
+Signals can travel in either direction **depending on who issued the request**. Never assume that because the user interacts with the Host, a Server can arbitrarily cancel another Client's requests.
 
-### 3.2. Cancellation không phải `tools/call` thứ hai
+### 3.2. Cancellation Is Not a Second `tools/call`
 
-Chống ví dụ:
+Anti-example:
 
 ```json
 {
@@ -141,11 +141,11 @@ Chống ví dụ:
 }
 ```
 
-Một tool nghiệp vụ `cancel_current_request` có thể được ứng dụng tự định nghĩa cho **job quản trị**, nhưng nó **không thay thế** notification hủy theo MCP. Nếu Server trả job ID bền vững và đã tách công việc thành batch bất đồng bộ, có thể cần **một tool riêng để hủy job theo hợp đồng nghiệp vụ**. Hai loại hủy phải được phân biệt rõ.
+A business tool `cancel_current_request` might be defined by an application for **administrative jobs**, yet it **does not replace** MCP protocol cancellation notifications. If a Server returns a durable job ID and runs work as an async batch, you may need a **separate business tool to cancel the job under a business contract**. Keep the two mechanisms clearly separated.
 
-### 3.3. Notification không chứng minh thành công
+### 3.3. A Notification Does Not Prove Success
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
@@ -155,32 +155,32 @@ sequenceDiagram
     C->>S: tools/call (id=42)
     S->>B: query/report
     C-->>S: notifications/cancelled (requestId=42)
-    Note over S: Tín hiệu có thể đến khi<br/>query đang chạy hoặc đã xong
-    S->>B: Yêu cầu dừng truy vấn (nếu còn chạy)
-    B-->>S: Dừng hoặc đã hoàn tất
+    Note over S: Signal may arrive while<br/>query is running or finished
+    S->>B: Request query stop (if still running)
+    B-->>S: Stopped or already completed
     S->>S: Release cursor/permit/context
-    Note over C,S: Không suy ra rollback<br/>từ việc gửi notification
+    Note over C,S: Never infer rollback<br/>from sending notification
 ```
 
-Không nên yêu cầu một “response cho notification” vì JSON-RPC notification không có response tương ứng. Nếu ứng dụng cần biết **trạng thái job cuối**, nó phải có một cơ chế status/reconciliation riêng.
+Do not expect a "response to a notification", because JSON-RPC notifications have no responses. When the application needs to know **final job state**, it needs a separate status/reconciliation mechanism.
 
-## 4. Danh tính request: đừng dùng nhầm ID
+## 4. Request Identity: Never Mix Up IDs
 
-Trong tích hợp `ChatClient`, một lượt hỏi có thể liên quan tới nhiều ID:
+In a `ChatClient` integration, one user turn involves multiple IDs:
 
 ```text
-conversationId        = hội thoại của Host
-hostRequestId         = request từ người dùng đến ứng dụng
-modelToolCallId       = lời gọi tool do model provider đánh dấu
-toolExecutionId       = lần gọi callback được Host theo dõi
-mcpConnectionId       = kết nối Client ↔ Server
-mcpRpcRequestId       = JSON-RPC request ID của tools/call
-backendJobId          = ID job/giao dịch tại hệ thống nguồn nếu có
+conversationId        = Host conversation
+hostRequestId         = user request to the application
+modelToolCallId       = tool call ID assigned by the model provider
+toolExecutionId       = callback invocation tracked by the Host
+mcpConnectionId       = Client ↔ Server connection
+mcpRpcRequestId       = JSON-RPC request ID of tools/call
+backendJobId          = job/transaction ID in source system, if any
 ```
 
-**Chỉ `mcpRpcRequestId` tương ứng trên connection mới là giá trị dùng trong `notifications/cancelled.params.requestId`.** `modelToolCallId` không đương nhiên bằng JSON-RPC ID; `conversationId` cũng có thể bao gồm nhiều tool calls.
+**Only the corresponding `mcpRpcRequestId` on that connection belongs in `notifications/cancelled.params.requestId`.** `modelToolCallId` does not automatically equal the JSON-RPC ID; `conversationId` can also span many tool calls.
 
-### 4.1. Bản ghi theo dõi một lời gọi
+### 4.1. Invocation Tracking Record
 
 ```json
 {
@@ -196,87 +196,87 @@ backendJobId          = ID job/giao dịch tại hệ thống nguồn nếu có
 }
 ```
 
-Đây là **bản ghi nội bộ**, không phải message MCP tiêu chuẩn. Nên có một registry theo request/connection để ánh xạ chính xác `toolExecutionId → connection + mcpRpcRequestId`, thay vì tìm request ID qua nội dung prompt hoặc tên tool.
+This is an **internal record**, not a standard MCP message. Maintain a per-request/per-connection registry mapping `toolExecutionId → connection + mcpRpcRequestId` cleanly rather than hunting for request IDs in prompt text or tool names.
 
-### 4.2. ID được phép trùng ở các connection khác nhau
+### 4.2. IDs Can Collide Across Different Connections
 
 ```text
 orders-prod:    tools/call id=42
 policy-prod:    tools/call id=42
 ```
 
-Hai request có thể cùng mang giá trị `42` vì tồn tại ở **hai connection khác nhau**. Nếu xây một bản đồ toàn cục chỉ theo ID `42`, Host có thể hủy nhầm công cụ Policy khi người dùng muốn hủy Orders.
+Two requests can share `42` because they live on **two distinct connections**. Building a global map keyed only by ID `42` could cause the Host to cancel a Policy tool when the user wanted to cancel Orders.
 
-Khóa logic tối thiểu cho registry cần có **connection/session + request ID**, và thường thêm generation/session identity để tránh dùng nhầm ID khi reconnect.
+Minimum logical key for the registry must include **connection/session + request ID**, typically plus a generation/session identity to prevent ID reuse across reconnects.
 
-## 5. Vòng đời cancellation ở mức một tác vụ
+## 5. Per-Task Cancellation Lifecycle
 
-Tạo state machine cho lần thực thi tool:
+Model a state machine for each tool execution:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CREATED
     CREATED --> RUNNING: dispatch
-    CREATED --> CANCELLED: hủy trước khi dispatch
-    RUNNING --> CANCEL_REQUESTED: nhận tín hiệu cancel
-    RUNNING --> SUCCEEDED: response hoàn tất
-    RUNNING --> FAILED: lỗi xác định
-    CANCEL_REQUESTED --> CANCELLED: backend xác nhận dừng
-    CANCEL_REQUESTED --> SUCCEEDED: công việc đã hoàn tất trước khi dừng
-    CANCEL_REQUESTED --> FAILED: lỗi xác định
-    CANCEL_REQUESTED --> UNKNOWN: không có kết quả xác định
-    RUNNING --> UNKNOWN: kết nối mất/timeout không rõ outcome
+    CREATED --> CANCELLED: cancelled pre-dispatch
+    RUNNING --> CANCEL_REQUESTED: cancel signal received
+    RUNNING --> SUCCEEDED: response completed
+    RUNNING --> FAILED: deterministic error
+    CANCEL_REQUESTED --> CANCELLED: backend confirms stop
+    CANCEL_REQUESTED --> SUCCEEDED: work completed before stopping
+    CANCEL_REQUESTED --> FAILED: deterministic error
+    CANCEL_REQUESTED --> UNKNOWN: no deterministic outcome
+    RUNNING --> UNKNOWN: disconnect/timeout, unclear outcome
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
     UNKNOWN --> [*]
 ```
 
-Các state `CREATED`, `CANCEL_REQUESTED`, `UNKNOWN` là **mô hình ứng dụng**, không phải enum được MCP bảo đảm. Việc Server/SDK báo “cancelled” cũng cần giải thích đúng giới hạn của nó.
+States like `CREATED`, `CANCEL_REQUESTED`, and `UNKNOWN` are **application models**, not MCP-guaranteed enums. Even when a Server/SDK reports "cancelled", interpret it within its true limits.
 
-### 5.1. Một vài bất biến bắt buộc
+### 5.1. Mandatory Invariants
 
-1. **Mỗi execution có danh tính riêng**, không dùng cờ hủy toàn cục của `ChatClient` dùng chung cho mọi người.
-2. **Khi chưa dispatch**, hủy chỉ cần ngăn dispatch; không cần gửi notification cho request không tồn tại.
-3. **Khi đã dispatch**, cố gửi notification qua MCP transport được hỗ trợ; hủy local Future thôi chưa đủ.
-4. **Tác vụ đã terminal** không bị sửa ngược thành CANCELLED chỉ vì tín hiệu tới muộn.
-5. **CANCEL_REQUESTED không có nghĩa CANCELLED**, đặc biệt với tool ghi.
-6. **Cleanup phải chạy dù success, failure, cancel hay timeout.**
-7. **Retry sau UNKNOWN phải tuân theo idempotency/reconciliation**, không tự tạo request giao dịch mới.
+1. **Every execution has its own identity**—never share one global `ChatClient` cancel flag across users.
+2. **Pre-dispatch**, cancelling only blocks dispatch; never emit notifications for unissued requests.
+3. **Post-dispatch**, emit the notification over supported MCP transports; cancelling a local `Future` alone is insufficient.
+4. **Terminal tasks** must never revert to `CANCELLED` simply because a late signal arrived.
+5. **`CANCEL_REQUESTED` does not mean `CANCELLED`**, especially for write tools.
+6. **Cleanup must run on success, failure, cancel, and timeout alike.**
+7. **Retries after `UNKNOWN` must obey idempotency/reconciliation**, never minting fresh transaction requests.
 
-### 5.2. Race: response và cancellation đến gần như cùng lúc
+### 5.2. Race: Response and Cancellation Arrive Almost Together
 
 ```text
-T0: Client gửi tools/call id=42
-T1: Server hoàn tất nghiệp vụ
-T2: User bấm Dừng
-T3: Host phát notifications/cancelled(42)
-T4: Result từ Server đến Host
+T0: Client sends tools/call id=42
+T1: Server finishes business work
+T2: User clicks Stop
+T3: Host emits notifications/cancelled(42)
+T4: Result arrives from Server at Host
 ```
 
-Ở T4, dữ liệu có thể hợp lệ. Host nên ghi rõ rằng **người dùng đã dừng nhận kết quả**, nhưng Server có thể đã hoàn thành. Không được âm thầm đổi kết quả nghiệp vụ thành “chưa làm” chỉ vì cancel được phát ở T3.
+At T4, the data may be valid. The Host should note clearly that **the user stopped waiting for the result**, yet the Server may have completed. Never silently overwrite the business outcome to `"not executed"` just because cancel fired at T3.
 
-## 6. Sơ đồ lan truyền toàn tuyến
+## 6. End-to-End Propagation Diagram
 
 ```mermaid
 flowchart TD
-    U["UI: Stop / disconnect"] --> H["Host request cancellation"]
-    H --> M["Dừng model streaming<br/>nếu provider hỗ trợ"]
-    H --> C["Cancel tool executions<br/>thuộc hostRequestId"]
-    C --> L["SDK/transport handle<br/>send notifications/cancelled"]
-    L --> S["MCP Server: đánh dấu<br/>request cancellation"]
+    U["UI: Stop / disconnect"] --> H["Host requests cancellation"]
+    H --> M["Stop model streaming<br/>if provider supports"]
+    H --> C["Cancel tool executions<br/>belonging to hostRequestId"]
+    C --> L["SDK/transport handle<br/>sends notifications/cancelled"]
+    L --> S["MCP Server: mark<br/>request cancellation"]
     S --> B["Backend: query/job/IO<br/>cooperative cancellation"]
     B --> R["Release resources:<br/>threads, buffers, DB, locks"]
-    C --> O["Host: giải phóng<br/>permits/context/listeners"]
+    C --> O["Host: release<br/>permits/context/listeners"]
     R --> A["Audit outcome:<br/>CANCELLED / SUCCEEDED / UNKNOWN"]
     O --> A
 ```
 
-**Điểm quan trọng:** Những mũi tên trong sơ đồ là **mục tiêu thiết kế**. Không thể khẳng định “hủy `Flux` là tự động gửi `notifications/cancelled`” với mọi Spring AI version. Cần xem chính xác tầng model streaming, callback adapter, MCP SDK và transport có phương thức cancel/lifecycle hook nào.
+**Key point:** these arrows represent **design goals**. You cannot claim `"cancelling a Flux automatically sends notifications/cancelled"` across every Spring AI release. Inspect the exact cancel/lifecycle hooks exposed by your model streaming layer, callback adapter, MCP SDK, and transport.
 
-### 6.1. Sở hữu tác vụ theo request
+### 6.1. Task Ownership per Request
 
-Một Host có thể xử lý đồng thời:
+A Host may serve concurrently:
 
 ```text
 hostRequest A:
@@ -287,34 +287,34 @@ hostRequest B:
   tool execution B1 -> orders-prod id=43
 ```
 
-Nếu người dùng của A bấm Dừng:
+If user A clicks Stop:
 
-- Hủy **A1 và A2** theo chính sách của request A.
-- Không hủy B1 chỉ vì chúng cùng dùng `orders-prod`.
-- Không đóng hẳn MCP Client singleton/connection dùng chung nếu các request khác còn cần.
-- Chỉ đóng connection nếu nó **thuộc sở hữu riêng của request A** hoặc cần xử lý sự cố theo thiết kế rõ.
+- Cancel **A1 and A2** per request A's policy.
+- Do not cancel B1 just because it shares `orders-prod`.
+- Never close the shared singleton MCP Client/connection while other requests still use it.
+- Close a connection only if it **belongs exclusively to request A** or per explicit fault-isolation design.
 
-Đây là lý do phải quản lý **lifecycle theo owner** thay vì gọi `client.close()` tùy tiện trong handler hủy.
+This is why you must manage **ownership-scoped lifecycles** rather than calling `client.close()` carelessly inside a cancel handler.
 
-## 7. Thiết kế RequestCancellationContext trong Host
+## 7. Designing `RequestCancellationContext` in the Host
 
-Để lan truyền ý định hủy qua các tầng, Host có thể tạo một cancellation context cho **mỗi request người dùng**, gồm:
+To propagate cancellation intent across layers, the Host can create a cancellation context per **user request** containing:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `hostRequestId` | Correlation ID của request đang xử lý. |
-| `authenticatedPrincipal` | Danh tính lấy từ authentication context đáng tin. |
-| `deadline` | Mốc hết thời gian cho phép tiếp tục. |
-| `cancellationState` | Cờ/đối tượng nhận tín hiệu cancel. |
-| `activeToolExecutions` | Tập các lời gọi MCP còn sống thuộc request. |
-| `cleanupHandlers` | Những hành động đóng/release resource. |
-| `terminalOutcome` | Phân biệt completed, cancelled, failed, unknown. |
+| `hostRequestId` | Correlation ID of the active request. |
+| `authenticatedPrincipal` | Identity from a trusted authentication context. |
+| `deadline` | Expiration boundary for continuation. |
+| `cancellationState` | Flag/object receiving cancel signals. |
+| `activeToolExecutions` | Set of live MCP calls owned by this request. |
+| `cleanupHandlers` | Actions closing/releasing resources. |
+| `terminalOutcome` | Distinguishes completed, cancelled, failed, unknown. |
 
-**Không dùng** một static boolean `cancelAll` cho toàn bộ ứng dụng. Nó có thể khiến người dùng A dừng tool của B hoặc tạo race giữa các hội thoại.
+**Never use** a global static boolean `cancelAll`. User A could kill user B's tools or cause races across conversations.
 
-### 7.1. Mã Java: tín hiệu hủy có đăng ký listener
+### 7.1. Java Code: Cancellation Signal with Listener Registration
 
-Đoạn Java dưới đây là **abstraction do ứng dụng tự viết**, không phải một class bắt buộc của Spring AI:
+The Java below is an **application-written abstraction**, not a required Spring AI class:
 
 ```java
 import java.util.ArrayList;
@@ -365,41 +365,41 @@ public final class CancellationSignal {
             try {
                 callback.run();
             } catch (RuntimeException ignored) {
-                // Production: log đã lọc, tiếp tục chạy các listener khác.
+                // Production: log redacted error, keep running remaining listeners.
             }
         }
     }
 }
 ```
 
-Những điểm đáng chú ý:
+Notable properties:
 
-- `cancel()` **idempotent**: gọi nhiều lần không chạy lại các listener đã đăng ký.
-- Listener được gọi **ngoài synchronized block**, tránh giữ khóa khi cleanup tốn thời gian.
-- Listener đăng ký **sau khi đã hủy** được gọi ngay.
-- Một listener lỗi không được ngăn các listener khác dọn dẹp.
-- `onCancel` trả `AutoCloseable` để chủ sở hữu gỡ listener khi tác vụ hoàn tất.
+- `cancel()` is **idempotent**: calling it repeatedly will not re-run registered listeners.
+- Listeners execute **outside the synchronized block**, avoiding holding locks during slow cleanup.
+- Listeners registered **after cancellation** invoke immediately.
+- One failing listener does not prevent remaining listeners from cleaning up.
+- `onCancel` returns `AutoCloseable` so owners detach listeners when work finishes.
 
-**Giới hạn:** Đây chỉ là *tín hiệu local*. Muốn hủy một request MCP đã phát, listener phải kết nối với **cancellation API/handle của MCP SDK thực tế** hoặc cơ chế gửi notification đúng contract. Không coi class này tự gửi `notifications/cancelled`.
+**Limitation:** this is only a *local signal*. To cancel an already-sent MCP request, a listener must invoke the **real MCP SDK cancellation API/handle** or contract-compliant notification sender. Never treat this class as sending `notifications/cancelled` by itself.
 
-### 7.2. Đăng ký và gỡ listener
+### 7.2. Registering and Detaching Listeners
 
 ```java
 CancellationSignal signal = new CancellationSignal();
 
 try (AutoCloseable registration = signal.onCancel(
         () -> requestHandle.requestCancellation())) {
-    // requestHandle là interface của ứng dụng gói MCP SDK handle thực tế.
-    // Công việc hoặc await response nằm ở đây.
+    // requestHandle is an application interface wrapping the real MCP SDK handle.
+    // Work or awaiting the response happens here.
     performOperation();
 }
 ```
 
-Ví dụ dùng tên `requestHandle` và `performOperation` như **pseudocode ở tầng ứng dụng**. Nếu request hoàn tất, cần đóng registration và gỡ entry khỏi registry, để không giữ callback/response buffer không cần thiết.
+`requestHandle` and `performOperation` act as **application-layer pseudocode**. When the request finishes, close the registration and remove the entry from the registry so stale callbacks or response buffers are not retained.
 
-## 8. Spring AI ChatClient: hủy ở tầng model chưa chắc hủy MCP
+## 8. Spring AI `ChatClient`: Cancelling at the Model Layer May Not Cancel MCP
 
-Một luồng Spring AI có thể gồm:
+A Spring AI call flow may look like:
 
 ```text
 Controller → ChatClient → Model provider
@@ -409,19 +409,19 @@ Controller → ChatClient → Model provider
                        MCP Client → MCP Server
 ```
 
-Một thao tác dừng streaming từ model provider có thể:
+Stopping streaming from the model provider can:
 
-- Hủy việc tạo token tiếp theo;
-- Ngừng gửi phản hồi cho frontend;
-- Làm subscription reactive kết thúc.
+- Halt generating further tokens;
+- Stop sending output to the frontend;
+- Terminate the reactive subscription.
 
-Nhưng **không mặc định** nó sẽ hủy callback blocking hoặc request MCP đã phát ở một thư viện khác. Đây là điểm cần kiểm thử theo đúng phiên bản Spring AI/MCP integration.
+Yet it does **not automatically** abort a blocking callback or an already-dispatched MCP request inside another library. Verify this explicitly against your Spring AI / MCP integration version.
 
-### 8.1. Ví dụ Reactor khi Host stream kết quả
+### 8.1. Reactor Example When the Host Streams Results
 
 ```java
-// Mã minh họa: CancellationSignal thuộc ứng dụng.
-// modelAndToolsStream(...) là hàm tích hợp cụ thể do ứng dụng cung cấp.
+// Illustrative code: CancellationSignal is application-owned.
+// modelAndToolsStream(...) is an application-provided integration method.
 Flux<String> streamAnswer(
         UserRequest request,
         CancellationSignal cancelSignal) {
@@ -430,43 +430,43 @@ Flux<String> streamAnswer(
             .doOnCancel(cancelSignal::cancel)
             .doFinally(signalType -> {
                 if (signalType == SignalType.CANCEL) {
-                    // Ghi metric; không khẳng định backend đã dừng.
+                    // Record metric; do not claim the backend stopped.
                 }
             });
 }
 ```
 
-**Đọc đúng ví dụ:** Reactor `doOnCancel` thông báo **đường stream của Host đã bị hủy**, còn việc `modelAndToolsStream` có thực sự chuyển tín hiệu tới MCP Client/Server hay không tùy implementation của bạn.
+**Read this carefully:** Reactor `doOnCancel` reports **the Host's stream was cancelled**; whether `modelAndToolsStream` actually forwards cancellation to the MCP Client/Server depends on your implementation.
 
-### 8.2. `timeout()` trong reactive pipeline
+### 8.2. `timeout()` in a Reactive Pipeline
 
 ```java
 Flux<ResultChunk> response = invokeAsFlux()
         .timeout(Duration.ofSeconds(20));
 ```
 
-Nếu timeout kích hoạt, Reactor có thể hủy upstream subscription và phát lỗi timeout xuống downstream. Nhưng:
+When `timeout` fires, Reactor cancels the upstream subscription and emits a timeout error downstream. However:
 
-- Một tác vụ blocking đã đẩy sang thread pool có thể vẫn chạy.
-- Remote HTTP request hoặc MCP callback có thể không được hủy nếu adapter không nối cancellation.
-- DB driver có thể bỏ qua ngắt thread.
-- Công cụ ghi có thể đã commit.
+- Blocking tasks offloaded to a thread pool may keep running.
+- Remote HTTP requests or MCP callbacks may stay alive unless the adapter wires cancellation.
+- DB drivers may ignore thread interrupts.
+- Write tools may have already committed.
 
-Do đó cần **liên kết signal → request handle → Server/backend cancellation**, và đo thực tế resource cleanup sau khi hết hạn.
+Therefore, **wire signal → request handle → Server/backend cancellation**, and verify real resource cleanup after timeouts.
 
-### 8.3. Chỉ dùng `ChatClient.call()` đồng bộ
+### 8.3. Calling Synchronous `ChatClient.call()` Directly
 
-Trong một đường gọi đồng bộ, thread của Host có thể bị chặn khi đợi model/tool. Khi user disconnect, không có gì bảo đảm thread này tự biết nếu framework không truyền lifecycle event vào tác vụ.
+In a synchronous call path, the Host thread blocks awaiting the model and tools. When the user disconnects, nothing guarantees the thread notices unless the framework hooks lifecycle events into the task.
 
-Ứng dụng cần quản lý deadline/cancellation theo request, không trông chờ đồng bộ hóa tự động chỉ vì `ChatClient` trả về String lúc thành công.
+Applications must enforce per-request deadlines and cancellation explicitly rather than assuming synchronization happens automatically just because `ChatClient` returns a `String` on success.
 
-## 9. `CompletableFuture`, `Future.cancel` và thread interruption
+## 9. `CompletableFuture`, `Future.cancel`, and Thread Interruption
 
-Java có nhiều lớp để biểu diễn công việc bất đồng bộ. Chúng khác nhau về khả năng yêu cầu ngừng thực thi.
+Java provides several async primitives that differ in how they request execution to stop.
 
 ### 9.1. `Future.cancel(true)`
 
-Với một tác vụ được nộp qua `ExecutorService.submit`, `cancel(true)` có thể **yêu cầu ngắt thread** đang chạy. Tác vụ phải hợp tác qua interruption/checkpoint hoặc API hỗ trợ ngắt để dừng.
+For tasks submitted to `ExecutorService.submit`, `cancel(true)` can **request interrupting the running thread**. The task must cooperate via interruption checks or interruptible APIs to stop.
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -479,7 +479,7 @@ Future<?> work = executor.submit(() -> {
         }
     } catch (InterruptedException ex) {
         Thread.currentThread().interrupt();
-        // Kết thúc hoặc dọn dẹp trong finally.
+        // Exit or clean up in finally.
     } finally {
         cleanupForThisOperation();
     }
@@ -487,34 +487,34 @@ Future<?> work = executor.submit(() -> {
 
 try (AutoCloseable registration =
         signal.onCancel(() -> work.cancel(true))) {
-    // Chờ theo ngân sách hoặc xử lý ở phần khác.
+    // Await within budget or handle elsewhere.
 } finally {
-    // Chủ sở hữu executor đóng ở lifecycle phù hợp,
-    // không shutdown shared executor khi chỉ một user hủy.
+    // The executor owner shuts it down at app lifecycle end,
+    // never shutdown a shared executor when one user cancels.
 }
 ```
 
-Các hàm `processNextPage` và `cleanupForThisOperation` là **hàm ứng dụng minh họa**. Nếu công việc gọi MCP SDK qua network, **interrupt không chắc dừng request remote**: cần gọi cơ chế hủy network/MCP được thư viện hỗ trợ.
+`processNextPage` and `cleanupForThisOperation` are **illustrative application methods**. If the task calls the MCP SDK over the network, **interrupting a thread does not reliably abort the remote request**: invoke the library-supported network/MCP cancellation mechanism.
 
 ### 9.2. `CompletableFuture.cancel(true)`
 
-Không thể suy ra `CompletableFuture.cancel(true)` sẽ ngắt thread đang thực hiện tác vụ. Trong Java, đối số `mayInterruptIfRunning` của `CompletableFuture.cancel` không có cùng bảo đảm interrupt như `FutureTask`. Việc cancel `CompletableFuture` chủ yếu thay đổi trạng thái completion và cách bên chờ nhận kết quả.
+You cannot assume `CompletableFuture.cancel(true)` interrupts the thread running the computation. In Java, the `mayInterruptIfRunning` flag on `CompletableFuture.cancel` lacks `FutureTask`'s interrupt semantics; cancelling a `CompletableFuture` mainly transitions its completion state and notifies waiters.
 
-Vì vậy **đừng dùng `CompletableFuture.cancel(true)` làm bằng chứng rằng công việc trên MCP Server đã dừng**.
+Therefore, **never treat `CompletableFuture.cancel(true)` as proof that work on the MCP Server stopped**.
 
-### 9.3. Interruption phải được giữ đúng
+### 9.3. Preserving Interruption Properly
 
-Sai lầm:
+Mistake:
 
 ```java
 try {
     blockingOperation();
 } catch (InterruptedException ex) {
-    // Nuốt lỗi; vòng lặp tiếp tục vô hạn.
+    // Swallowed; loop runs forever.
 }
 ```
 
-Cách xử lý phù hợp hơn:
+Better approach:
 
 ```java
 try {
@@ -526,26 +526,26 @@ try {
 }
 ```
 
-Việc khôi phục interrupt flag là hữu ích khi chuyển ngoại lệ sang một loại khác. Tuy nhiên, một SDK/driver có thể có quy tắc riêng; bạn vẫn phải đóng tài nguyên trong `finally` và không coi interrupt là rollback.
+Restoring the interrupt flag helps when translating to another exception type. Still, SDKs/drivers have their own behavior; always close resources in `finally` and never treat interruption as rollback.
 
-## 10. MCP Server nhận cancellation nên làm gì?
+## 10. What Should an MCP Server Do Upon Receiving Cancellation?
 
-Khi Server nhận `notifications/cancelled` với request ID đang chạy, một chiến lược hợp lý là:
+When the Server receives `notifications/cancelled` for an active request ID, a sound strategy is:
 
-1. Tìm tác vụ đang chạy theo **connection/session + requestId**.
-2. Đánh dấu `cancelRequested` theo cách atomic/idempotent.
-3. Truyền cancel tới worker/backend nếu có khả năng dừng.
-4. Ngăn tạo thêm công việc con sau khi yêu cầu cancel.
-5. Đóng tài nguyên được sở hữu bởi operation khi đã an toàn.
-6. Ghi outcome dựa trên bằng chứng: dừng, hoàn tất, thất bại hoặc chưa rõ.
-7. Gỡ task entry khỏi registry khi operation kết thúc.
+1. Locate the active task by **connection/session + requestId**.
+2. Mark `cancelRequested` atomically and idempotently.
+3. Propagate cancellation to workers/backends if stoppable.
+4. Block spawning new subtasks once cancellation is requested.
+5. Close operation-owned resources safely.
+6. Record outcome based on evidence: stopped, completed, failed, or unknown.
+7. Remove the task entry from the registry upon completion.
 
-### 10.1. Cần có cancellation checkpoints
+### 10.1. Cancellation Checkpoints Are Essential
 
-Một tool quét nhiều trang dữ liệu có thể tự kiểm tra cờ:
+A multi-page scanning tool can check the signal explicitly:
 
 ```java
-// CancellationSignal thuộc ứng dụng, không phải parameter mặc định MCP SDK.
+// CancellationSignal is application-owned, not a default MCP SDK parameter.
 List<Row> exportPages(
         Query query,
         CancellationSignal cancel) throws Exception {
@@ -567,26 +567,26 @@ List<Row> exportPages(
 }
 ```
 
-**Giới hạn:** Đoạn code này vẫn có thể tích lũy danh sách lớn; production cần giới hạn row/bytes/timeout và pagination hoặc streaming. Điểm bài học ở đây là **kiểm tra cancel trước và sau bước blocking/IO**, không đợi tới cuối toàn bộ vòng lặp.
+**Limitation:** this code can still accumulate a huge list; production needs row/byte/time caps and pagination or streaming. The key takeaway is **checking cancel before and after blocking/IO steps** rather than waiting until the entire loop ends.
 
-Nếu `queryNextPage` mất 60 giây và không hỗ trợ hủy, tín hiệu sẽ chỉ được nhận sau khi nó hoàn tất. Cần driver/client có timeout và cancellation của chính operation.
+If `queryNextPage` takes 60 seconds and does not support cancellation, the signal takes effect only after it returns. Use drivers/clients with native operation timeouts and cancellation.
 
-### 10.2. Dọn dẹp theo quyền sở hữu
+### 10.2. Ownership-Based Cleanup
 
-Nếu task A giữ DB cursor A, chỉ đóng cursor A. Không đóng shared datasource/HTTP client singleton chỉ vì task A bị cancel.
+If task A holds DB cursor A, close only cursor A. Never close a shared datasource or singleton HTTP client simply because task A was cancelled.
 
-Phân biệt:
+Distinguish:
 
 ```text
 Per-operation resource: ResultSet, Statement, temp file, cancellation listener
 Shared resource: DataSource pool, shared ExecutorService, singleton MCP Client
 ```
 
-Chỉ giải phóng **resource do operation sở hữu**. Shared resources được đóng ở lifecycle ứng dụng hoặc khi quyết định cô lập/khởi động lại connection rõ ràng.
+Release only **operation-owned resources**. Shared resources close at application shutdown or during deliberate connection isolation/restart workflows.
 
-## 11. Quản lý cancellation registry phía Server
+## 11. Managing the Server-Side Cancellation Registry
 
-Một thiết kế Server có thể lưu:
+A Server design might track:
 
 ```text
 Map<RequestKey, RunningOperation>
@@ -603,64 +603,64 @@ RunningOperation:
   state
 ```
 
-Đây là **cấu trúc nội bộ**, không phải contract MCP định nghĩa sẵn.
+This is an **internal structure**, not a built-in MCP contract.
 
-### 11.1. Các race cần phòng
+### 11.1. Races to Guard Against
 
-| Race | Triệu chứng | Cách xử lý |
+| Race | Symptom | Mitigation |
 | --- | --- | --- |
-| Cancel đến trước khi registry thêm task | Không tìm thấy request. | Đăng ký task đúng thời điểm dispatch; thiết kế thứ tự atomically. |
-| Cancel đến sau khi task đã xong | Task không còn trong registry. | Bỏ qua an toàn, không “đổi ngược” kết quả. |
-| Task xong và cancel cùng lấy lock | Outcome không nhất quán. | Chuyển state atomic; định nghĩa kết quả cuối theo nguồn thực. |
-| Cancel lặp nhiều lần | Cleanup/listener chạy nhiều lần. | Cancel idempotent và resource close an toàn. |
-| Reconnect tạo request ID trùng | Hủy nhầm task connection khác. | Key kèm connection/session generation. |
-| Host quên deregister | Memory leak, giữ reference đến request lớn. | Gỡ entry trong terminal/finally. |
+| Cancel arrives before registry adds task | Request not found. | Register task atomically at dispatch; order registration first. |
+| Cancel arrives after task finished | Task already gone from registry. | Ignore safely; never "reverse" finished outcome. |
+| Task finishes and cancel contend on lock | Inconsistent outcome. | Use atomic state transitions; derive final outcome from true source. |
+| Duplicate cancel notifications | Cleanup/listeners run twice. | Make cancel idempotent and resource closes safe. |
+| Reconnect reuses request IDs | Cancels wrong connection's task. | Key by connection/session generation. |
+| Host forgets to deregister | Memory leak retaining large request objects. | Remove entry in terminal/`finally` block. |
 
-### 11.2. Registry không phải hàng đợi tác vụ bền vững
+### 11.2. An In-Memory Registry Is Not a Durable Job Queue
 
-Registry in-memory chỉ theo dõi **request đang xử lý trên process hiện tại**. Nếu Server restart hoặc tool đã tạo job bất đồng bộ dài hạn trong hệ thống khác, thông báo `notifications/cancelled` không tự tìm lại job đó.
+An in-memory registry tracks only **requests active in the current process**. If the Server restarts or a tool launched an async batch job in another system, `notifications/cancelled` will not automatically locate that job.
 
-Với batch job bền vững, cần **job ID, trạng thái, cancellation endpoint/tool nghiệp vụ và reconciliation**. Cần quyết định rõ “hủy MCP request” có nghĩa “ngừng chờ tạo job” hay “hủy luôn job đã tạo”.
+For durable batch jobs, maintain **job IDs, status, business cancellation endpoints/tools, and reconciliation**. Clarify whether `"cancelling the MCP request"` means `"stop waiting for job creation"` or `"also cancel the created job"`.
 
-## 12. Timeout và deadline: nhiều ngân sách phải phối hợp
+## 12. Timeouts and Deadlines: Multiple Budgets Must Align
 
-Một yêu cầu có thể có các deadline độc lập:
+A single request can span independent deadlines:
 
-| Tầng | Ví dụ ngân sách | Khi vượt |
+| Layer | Example Budget | On Expiration |
 | --- | --- | --- |
-| Giao diện | Người dùng dừng sau 8 giây. | Host nhận cancel event nếu transport/framework hỗ trợ. |
-| Host request | Tổng 30 giây để trả lời. | Cancel các tool calls thuộc request và ngừng model generation. |
-| MCP tool call | 12 giây cho `orders_export_history`. | Gửi cancellation, dọn state và báo timeout. |
-| HTTP transport | Connect/read timeout phù hợp. | Hủy network request hoặc đóng tài nguyên request. |
-| Database query | Query timeout 10 giây. | Dừng/giới hạn DB operation nếu driver hỗ trợ. |
-| Background job | TTL hoặc deadline riêng. | Job controller thực thi cancellation/reconciliation. |
+| UI | User stops after 8s. | Host receives cancel event if transport/framework supports. |
+| Host request | 30s total to respond. | Cancel owned tool calls and halt model generation. |
+| MCP tool call | 12s for `orders_export_history`. | Emit cancellation, clean state, report timeout. |
+| HTTP transport | Appropriate connect/read timeouts. | Abort network request or close request resources. |
+| Database query | 10s query timeout. | Stop/bound DB operation if driver supports. |
+| Background job | Dedicated TTL or deadline. | Job controller enforces cancellation/reconciliation. |
 
-Các con số chỉ để minh họa. Đừng đặt Host timeout = 5 giây, tool timeout = 60 giây và mặc định server tự biết yêu cầu đã hết hạn.
+Numbers are illustrative only. Never set Host timeout = 5s and tool timeout = 60s expecting the server to guess the request expired.
 
-### 12.1. Deadline tổng và ngân sách còn lại
+### 12.1. Overall Deadline and Remaining Budget
 
-Giả sử Host còn 7 giây, nhưng tool mặc định cho chạy 20 giây. Khi gọi, deadline thực tế nên là:
+Suppose the Host has 7 seconds left while a tool defaults to 20 seconds. At invocation time, use:
 
 ```text
 effectiveToolDeadline =
     min(hostRemainingDeadline, perToolConfiguredDeadline)
 ```
 
-Ứng dụng dùng **đồng hồ đo thời lượng phù hợp** để tính remaining budget; không dựa vào thời gian do model tự sinh. Cần giới hạn thời gian chờ queue, DNS, TLS, handshake, backend IO và cleanup.
+Compute remaining budget using a **monotonic clock**; never trust durations generated by the model. Account for queue wait, DNS, TLS, handshake, backend I/O, and cleanup.
 
-### 12.2. Timeout không tự đảo ngược công việc
+### 12.2. Timeouts Do Not Automatically Undo Work
 
-Một `TimeoutException` phía Client có thể xuất hiện khi Server vẫn đang tạo report. Nếu không gửi cancellation, Server không biết cần dừng. Ngay cả đã gửi, phần backend có thể không hỗ trợ hủy.
+A client-side `TimeoutException` can occur while the Server is still building a report. Without sending cancellation, the Server has no idea to stop. Even when sent, the backend might not support cancellation.
 
-Thông báo đúng:
+Truthful message:
 
-> “Yêu cầu thống kê vượt thời gian chờ. Tôi đã yêu cầu dừng xử lý, nhưng chưa thể xác nhận tất cả tác vụ phía hệ thống đã kết thúc.”
+> "The report request timed out. I have requested to stop processing, though I cannot confirm all system tasks have finished."
 
-Với tool đọc có thể chấp nhận thông báo gọn hơn; với tool ghi phải thận trọng hơn về kết quả.
+Read tools can use briefer wording; write tools require stricter precision about outcomes.
 
-## 13. STDIO: hủy không đồng nghĩa kill process
+## 13. STDIO: Cancelling Does Not Mean Killing the Process
 
-Với MCP STDIO, Host thường chạy một Server process cục bộ. Nhiều tool calls có thể đi qua **cùng một process/connection**.
+With MCP STDIO, the Host typically runs a local Server process. Multiple tool calls may share **the same process/connection**.
 
 ```text
 Spring AI Host
@@ -671,80 +671,80 @@ Spring AI Host
             └─ request id=44: analyze source
 ```
 
-Khi chỉ muốn hủy request 42:
+When cancelling only request 42:
 
-1. Ưu tiên cơ chế cancellation đúng request mà MCP SDK/Server hỗ trợ.
-2. Không `kill` process nếu 43 và 44 còn chạy và Server vẫn lành mạnh.
-3. Nếu Server bị treo không phản hồi, cần escalation có giới hạn và biết tác động tới tất cả requests trên process đó.
-4. Nếu đóng process thật, phải cleanup child processes/temporary files và xác định outcome chưa rõ của các tool ghi.
+1. Prefer per-request cancellation supported by your MCP SDK/Server.
+2. Never `kill` the process while 43 and 44 are running and the Server is healthy.
+3. If the Server hangs completely, escalate with bounded restarts and account for all in-flight requests on that process.
+4. When terminating a process, clean up child processes/temp files and mark affected write tools' outcomes as unknown.
 
-### 13.1. STDIO stdout không dành cho log
+### 13.1. STDIO stdout Is Not for Logs
 
-Server STDIO truyền JSON-RPC qua `stdin/stdout`. Nếu tool bị hủy và in stack trace trực tiếp ra stdout, framing có thể hỏng, dẫn tới lỗi cho các request khác. Log kỹ thuật nên đi qua `stderr` hoặc kênh phù hợp.
+STDIO servers speak JSON-RPC over `stdin/stdout`. Printing a stack trace directly to stdout on cancellation corrupts framing and breaks sibling requests. Send technical logs to `stderr` or a configured logging sink.
 
-### 13.2. Hủy theo connection ownership
+### 13.2. Cancel Based on Connection Ownership
 
-Nếu một process STDIO chỉ phục vụ **một request riêng** và được tạo/dọn theo request, đóng process có thể phù hợp sau khi đánh giá. Nhưng với một singleton MCP Client/Server phục vụ nhiều hội thoại, `close()` toàn Client chỉ vì một người bấm Dừng sẽ làm hỏng những request không liên quan.
+If a STDIO process serves **a single dedicated request** spawned and torn down per request, closing the process may fit after evaluation. For a singleton MCP Client/Server serving multiple conversations, calling `close()` on the entire Client because one user clicked Stop breaks unrelated requests.
 
-## 14. Streamable HTTP: cancel, disconnect và session termination
+## 14. Streamable HTTP: Cancel, Disconnect, and Session Termination
 
-Một MCP Server qua Streamable HTTP có thể duy trì các HTTP requests, response streams và session theo phiên bản/transport.
+An MCP Server over Streamable HTTP manages HTTP requests, response streams, and sessions per version/transport.
 
-Phân biệt:
+Distinguish:
 
-- **Hủy một MCP request:** Thông báo `notifications/cancelled` nhắm đúng request.
-- **Đóng HTTP request/stream:** Chấm dứt kết nối truyền thông cụ thể; Server có thể hoặc không phát hiện ngay.
-- **Đóng MCP session/connection:** Có thể ảnh hưởng nhiều lời gọi, không phải tương đương hủy một công việc.
-- **Hủy job nghiệp vụ:** Có thể là thao tác riêng với backend job ID.
+- **Cancelling an MCP request:** `notifications/cancelled` targeting one request.
+- **Closing an HTTP request/stream:** terminates that specific transport exchange; the Server might or might not notice immediately.
+- **Closing an MCP session/connection:** can disrupt multiple calls—not equivalent to cancelling one task.
+- **Cancelling a business job:** may require a separate operation with a backend job ID.
 
-### 14.1. Đừng dùng HTTP DELETE làm “cancel mọi request” theo suy đoán
+### 14.1. Do Not Guess That HTTP `DELETE` Cancels Any Request
 
-Một số phiên bản/triển khai Streamable HTTP có cơ chế quản lý session. Nhưng **không coi một HTTP DELETE tới endpoint MCP là phương thức chung để hủy một `tools/call` đang chạy**. Nó có thể phục vụ vòng đời session hoặc không được Server hỗ trợ.
+Some Streamable HTTP versions/implementations define session management endpoints. Yet **never treat an HTTP `DELETE` to the MCP endpoint as a universal way to cancel an in-flight `tools/call`**. It may apply to session termination or be unsupported by the Server.
 
-Muốn hủy request cụ thể, dùng **lifecycle/cancellation API của MCP SDK** tương thích với transport; nếu cần job cancellation, dùng hợp đồng riêng được Server công bố.
+To cancel a specific request, use your **transport-compatible MCP SDK lifecycle/cancellation API**; to cancel background jobs, use a server-published contract.
 
-### 14.2. Client disconnect có thể không tạo notification
+### 14.2. Client Disconnects May Emit No Notification
 
-HTTP client có thể đóng socket vì người dùng rời trang hoặc proxy timeout. Server đôi khi chỉ phát hiện sau khi ghi response. Vì vậy:
+An HTTP client can close its socket when a user closes a tab or a proxy times out. The Server sometimes notices only when writing the response. Therefore:
 
-1. Bắt sự kiện disconnect nếu framework cho phép.
-2. Kết nối nó tới cancellation context của request.
-3. Truyền cancellation tới SDK/backend.
-4. Vẫn có server-side deadline độc lập.
-5. Khi không nhận được notification, Server không được thực thi vô hạn chỉ vì không biết Client đã đi.
+1. Hook disconnect events where the framework exposes them.
+2. Bind disconnects to the request's cancellation context.
+3. Propagate cancellation to SDK/backends.
+4. Maintain an independent server-side deadline.
+5. Even when no notification arrives, never let the Server run forever unaware the Client left.
 
-### 14.3. Streaming response và backpressure
+### 14.3. Streaming Responses and Backpressure
 
-Với stream sự kiện, Client đọc chậm có thể giữ buffer/connection lâu. Cần:
+With event streams, slow readers pin buffers and connections. Enforce:
 
-- Giới hạn số bytes/events, thời lượng và queue.
-- Hủy upstream khi downstream không còn subscriber, **nếu adapter thực sự liên kết**.
-- Đóng buffers/cursors ngay khi dừng.
-- Không trộn heartbeat/progress notification với acknowledgment đã hủy.
+- Caps on bytes/events, duration, and queue depth.
+- Upstream cancellation when downstream unsubscribes, **if the adapter truly bridges them**.
+- Immediate closure of buffers/cursors upon stop.
+- Never confuse heartbeats or progress notifications with cancellation acknowledgments.
 
-**Progress không phải cancellation:** Có thể nhận tiến độ 90% ngay trước khi hủy; không có nghĩa Server chắc chắn sẽ hoàn thành hay rollback.
+**Progress is not cancellation:** receiving `90%` progress right before cancel does not mean the Server will definitely finish or roll back.
 
-## 15. Giải phóng tài nguyên đúng cách ở MCP Server
+## 15. Releasing Resources Properly on the MCP Server
 
-Một request đọc file, truy vấn DB hoặc gọi API có thể giữ:
+A request reading files, querying DBs, or calling APIs may hold:
 
-| Resource | Cách giải phóng | Điều cần tránh |
+| Resource | How to Release | Pitfall to Avoid |
 | --- | --- | --- |
-| JDBC `ResultSet`/`Statement` | `close()`/try-with-resources; có thể `Statement.cancel()` theo driver. | Giữ cursor sau khi Host dừng. |
-| HTTP downstream request | Cancel request handle/close response body nếu API hỗ trợ. | Đọc vô hạn response đã bị bỏ. |
-| Thread/future | Dùng interruption/cooperative cancel, trả permit. | Chỉ đánh dấu Future cancelled rồi quên worker. |
-| Semaphore permit | `release()` đúng một lần trong `finally`. | Permit leak hoặc double release. |
-| Temporary files | Dọn file do operation tạo, theo chính sách recoverability. | Xóa file dùng chung hoặc xóa bằng path từ model. |
-| Stream/buffer | Đóng stream, hủy subscription, giải phóng bộ nhớ. | `collectList()` vô hạn và buffer leak. |
-| Transaction | Commit/rollback theo **trạng thái thật**. | Coi cancel là “đã rollback” dù commit xong. |
-| Quota reservation | Settle/refund theo chính sách, tránh double accounting. | Trả toàn bộ quota khi backend đã tiêu tốn chi phí. |
-| Registry/listener | Gỡ mapping và callbacks khi terminal. | Giữ object request, token hoặc PII trong bộ nhớ. |
+| JDBC `ResultSet`/`Statement` | `close()` / try-with-resources; optionally `Statement.cancel()` per driver. | Holding cursors open after Host stops. |
+| Downstream HTTP request | Cancel request handle / close response body if API supports. | Draining abandoned responses endlessly. |
+| Thread/future | Use interruption/cooperative cancel; release permit. | Marking `Future` cancelled and forgetting the worker. |
+| Semaphore permit | `release()` exactly once in `finally`. | Permit leaks or double releases. |
+| Temporary files | Delete operation-created files per recoverability policy. | Deleting shared files or paths supplied by the model. |
+| Streams/buffers | Close streams, cancel subscriptions, free memory. | Unbounded `collectList()` and buffer leaks. |
+| Transactions | Commit/rollback per **true state**. | Assuming cancel means "rolled back" after commit. |
+| Quota reservations | Settle/refund per policy; avoid double accounting. | Refunding full quota after backend incurred cost. |
+| Registry/listeners | Remove mappings and callbacks on terminal state. | Retaining request objects, tokens, or PII in memory. |
 
-### 15.1. Ví dụ JDBC với cleanup
+### 15.1. JDBC Example with Cleanup
 
 ```java
-// Ví dụ code JDBC mức thấp ở phía MCP Server.
-// Cần DataSource/SQL thực tế và quyền phù hợp.
+// Low-level JDBC example on the MCP Server side.
+// Requires real DataSource/SQL and proper permissions.
 List<String> queryOrderIds(
         javax.sql.DataSource dataSource,
         CancellationSignal cancel) throws Exception {
@@ -763,7 +763,7 @@ List<String> queryOrderIds(
                          try {
                              statement.cancel();
                          } catch (java.sql.SQLException ignored) {
-                             // Log lỗi cleanup đã lọc, không nuốt outcome chính.
+                             // Log redacted cleanup error; do not swallow primary outcome.
                          }
                      });
              java.sql.ResultSet rs = statement.executeQuery()) {
@@ -781,11 +781,11 @@ List<String> queryOrderIds(
 }
 ```
 
-**Ý nghĩa:** `Statement.cancel()` là yêu cầu driver/database dừng statement nếu được hỗ trợ; `setQueryTimeout` đặt hạn thực thi; try-with-resources bảo đảm đóng statement/result set/connection.
+**Purpose:** `Statement.cancel()` asks the driver/DB to abort the statement if supported; `setQueryTimeout` caps execution; try-with-resources guarantees closing statements, result sets, and connections.
 
-**Giới hạn:** Driver có thể bỏ qua/giới hạn `cancel()`; nếu cancellation đến **trong lúc `executeQuery()` chưa trả ResultSet**, listener vẫn có thể gọi `statement.cancel()` nhưng behavior tùy driver. Server phải kiểm thử driver/DB thật và không giả định việc gọi method đồng nghĩa đã dừng query. Ví dụ cũng cần stream/pagination khi dữ liệu lớn, không dùng một list tích lũy vô hạn.
+**Limitations:** Drivers may ignore or limit `cancel()`; if cancellation arrives **while `executeQuery()` is still blocking before returning `ResultSet`**, the listener can still invoke `statement.cancel()`, though behavior is driver-dependent. Test against your real driver/DB and never assume calling the method guarantees stopping the query. For large datasets, stream or paginate instead of accumulating an unbounded list.
 
-### 15.2. Dọn dẹp file tạm an toàn
+### 15.2. Safe Temporary File Cleanup
 
 ```java
 Path temp = Files.createTempFile("mcp-export-", ".tmp");
@@ -798,87 +798,87 @@ try {
 }
 ```
 
-Các hàm `generateExportInto` và `publishAllowedExport` là **mã ứng dụng minh họa**. Khi export đã được phát hành thành công, `publishAllowedExport` phải tạo bản sao/chuyển ownership rõ ràng; nếu không, `finally` có thể xóa artifact người dùng cần. Không xóa file đầu vào hoặc file ngoài phạm vi workspace.
+`generateExportInto` and `publishAllowedExport` are **illustrative application methods**. Once an export succeeds, `publishAllowedExport` must copy or explicitly transfer ownership; otherwise `finally` would delete the artifact the user expects. Never delete input files or files outside workspace scope.
 
-### 15.3. Tài nguyên chia sẻ không được đóng theo request
+### 15.3. Shared Resources Must Never Be Closed per Request
 
-Một request cancel không nên thực hiện:
+Cancelling a single request must never run:
 
 ```java
-// Chống ví dụ khi dataSource/client là singleton dùng chung:
+// Anti-example when dataSource/client are shared singletons:
 sharedDataSource.close();
 sharedMcpClient.close();
 sharedExecutor.shutdownNow();
 ```
 
-Các lời gọi này có thể ảnh hưởng mọi tenant/request. Chỉ đóng shared component ở lifecycle ứng dụng, hoặc trong quy trình isolation/recovery đã cân nhắc hậu quả.
+These calls disrupt every tenant and request. Close shared components only at application shutdown or inside deliberate isolation/recovery flows.
 
-## 16. Công cụ ghi: cancellation không phải rollback
+## 16. Write Tools: Cancellation Is Not Rollback
 
-Hãy xem tool tạo phiếu hoàn tiền:
+Consider a refund creation tool:
 
 ```text
-T0  Host gửi tools/call refund_create(orderId=OD-104)
-T1  Server xác thực + kiểm tra quyền
-T2  Backend ghi request hoàn tiền
-T3  Client gửi notifications/cancelled
-T4  Server nhận cancellation, nhưng backend đã commit
-T5  HTTP response bị mất
+T0  Host sends tools/call refund_create(orderId=OD-104)
+T1  Server authenticates + checks permissions
+T2  Backend persists refund request
+T3  Client sends notifications/cancelled
+T4  Server receives cancellation, yet backend already committed
+T5  HTTP response lost
 ```
 
-Ở T5, Host **không được** khẳng định:
+At T5, the Host **must never** claim:
 
-> “Đã hủy hoàn tiền thành công.”
+> "Refund cancelled successfully."
 
-Kết quả thực tế có thể là:
+Reality could be:
 
-1. Chưa gửi tới backend.
-2. Backend đã tiếp nhận nhưng chưa xử lý.
-3. Đã commit/hoàn tất.
-4. Đã bắt đầu và cần compensation.
-5. Chưa thể xác minh.
+1. Never sent to backend.
+2. Backend accepted, not yet processed.
+3. Committed/completed.
+4. Started and requires compensation.
+5. Cannot be verified yet.
 
-### 16.1. Các trạng thái nghiệp vụ cần phân biệt
+### 16.1. Business States to Distinguish
 
-| Trạng thái | Ý nghĩa | Câu trả lời phù hợp |
+| State | Meaning | Appropriate Reply |
 | --- | --- | --- |
-| **NOT_STARTED** | Chưa dispatch công việc. | “Yêu cầu chưa được thực hiện.” |
-| **ACCEPTED** | Backend nhận yêu cầu. | “Đã tiếp nhận; chưa xác nhận hoàn tất.” |
-| **PROCESSING** | Tác vụ còn thực thi. | “Đang xử lý.” |
-| **COMPLETED** | Backend xác minh đã hoàn tất. | “Đã hoàn tất” với ID nguồn nếu được phép. |
-| **CANCELLED_BEFORE_COMMIT** | Backend xác nhận dừng trước side effect. | “Không thực hiện thao tác.” |
-| **FAILED** | Backend xác nhận thất bại. | “Không hoàn tất; cần xem lỗi/điều kiện.” |
-| **UNKNOWN** | Chưa xác minh được outcome. | “Tôi đã yêu cầu dừng nhưng chưa xác nhận trạng thái cuối.” |
+| **NOT_STARTED** | Work never dispatched. | "The request was not executed." |
+| **ACCEPTED** | Backend accepted request. | "Request accepted; completion not yet confirmed." |
+| **PROCESSING** | Task still running. | "Currently processing." |
+| **COMPLETED** | Backend confirms finished. | "Completed" with source ID if authorized. |
+| **CANCELLED_BEFORE_COMMIT** | Backend confirms stopped pre-side-effect. | "Action was not performed." |
+| **FAILED** | Backend confirms failure. | "Did not complete; check error/conditions." |
+| **UNKNOWN** | Outcome unverifiable. | "I requested a stop, though final status is unconfirmed." |
 
-Các trạng thái là **mô hình nghiệp vụ minh họa**. MCP không quy định tự động trạng thái hoàn tiền/hủy đơn.
+These states are an **illustrative business model**. MCP does not automatically standardize refund or order-cancellation states.
 
-### 16.2. Idempotency và reconciliation
+### 16.2. Idempotency and Reconciliation
 
-Với thao tác có side effect:
+For side-effecting operations:
 
-- Tạo **business operation ID/idempotency key** từ Host/backend đáng tin.
-- Giữ **cùng key** nếu cần truy vấn lại hoặc retry an toàn.
-- Backend lưu trạng thái theo key, chống tạo giao dịch kép.
-- Sau timeout/cancel, truy vấn **trạng thái thật** qua tool/API đọc có thẩm quyền.
-- Chỉ tạo thao tác bù (*compensation*) khi có quy trình/ủy quyền riêng; không tự rollback bằng một tool viết khác.
+- Generate a **business operation ID / idempotency key** from the trusted Host/backend.
+- Reuse the **exact same key** if querying again or safely retrying.
+- Persist state by key in the backend to block duplicate transactions.
+- After timeout/cancel, query **true state** via an authorized read tool/API.
+- Trigger *compensation* only via an explicit authorized workflow—never "self-rollback" by invoking another write tool unprompted.
 
-`mcpRpcRequestId` không thay `businessOperationId`; retry có thể dùng RPC ID khác dù biểu diễn **cùng một hành động nghiệp vụ**.
+`mcpRpcRequestId` does not replace `businessOperationId`; retries use new RPC IDs even when representing **the same business action**.
 
-### 16.3. Người dùng “Dừng” khi giao dịch đã commit
+### 16.3. User Clicks "Stop" After a Transaction Committed
 
-Thông báo nên minh bạch:
+Be transparent:
 
-> “Tôi đã nhận yêu cầu dừng. Tuy nhiên thao tác hủy đơn có thể đã được hệ thống xử lý trước đó. Tôi đang kiểm tra trạng thái cuối; không tự gửi lại lệnh hủy.”
+> "I received your stop request. However, the order cancellation may already have been processed by the system. I am checking the final status rather than sending another cancellation."
 
-Nếu không có cách kiểm tra ngay, nói rõ chưa xác minh. Đừng cam kết hoàn tác hoặc thất bại nếu chưa có bằng chứng.
+If immediate verification is unavailable, state clearly that it is unverified. Never promise rollback or failure without evidence.
 
-## 17. Fan-out: một câu hỏi, nhiều MCP Servers
+## 17. Fan-Out: One Question, Multiple MCP Servers
 
-Một người dùng hỏi:
+A user asks:
 
-> “Cho tôi danh sách đơn giao trễ và chính sách bồi thường hiện hành.”
+> "Show me late deliveries and our current compensation policy."
 
-Host có thể đồng thời gọi:
+The Host might call concurrently:
 
 ```text
 orders-prod:
@@ -891,39 +891,39 @@ support-prod:
   support_get_escalation_info → id=31
 ```
 
-Khi người dùng dừng request:
+When the user stops the request:
 
-1. Host tìm những tool executions **thuộc request hiện tại**.
-2. Gửi cancellation tới các lời gọi **vẫn RUNNING** trên từng connection tương ứng.
-3. Không đóng mọi MCP connection singleton.
-4. Gỡ listeners/registry entries theo lifecycle riêng từng child task.
-5. Giữ đúng outcome đã nhận từ các nhánh hoàn tất trước khi hủy nếu cần audit.
+1. Host locates tool executions **owned by the active request**.
+2. Sends cancellation to calls **still `RUNNING`** on each corresponding connection.
+3. Never closes shared singleton MCP connections.
+4. Detaches listeners/registry entries per child task lifecycle.
+5. Preserves outcomes already received from branches that completed pre-cancel if needed for audits.
 
-### 17.1. Không chờ một nhánh treo vô hạn
+### 17.1. Never Wait Forever on One Hung Branch
 
-Một child task có thể bỏ qua cancellation. Aggregate response cần có **deadline tổng**; cancellation của child không được giữ request cha mãi ở trạng thái chờ. Có thể cần gắn outcome `CANCEL_REQUESTED/UNKNOWN` với child và tiếp tục cleanup.
+One child task may ignore cancellation. Aggregated responses need an **overall deadline**; a stuck child cancellation must never keep the parent request waiting forever. Mark the child `CANCEL_REQUESTED`/`UNKNOWN` and finish cleanup.
 
-### 17.2. Fan-out có nhiều mức timeout
+### 17.2. Fan-Out with Tiered Timeouts
 
 ```text
-Parent hostRequest deadline: 20 giây
- ├─ Orders: 15 giây
- ├─ Policy: 5 giây
- └─ Support: 8 giây
+Parent hostRequest deadline: 20 seconds
+ ├─ Orders: 15 seconds
+ ├─ Policy: 5 seconds
+ └─ Support: 8 seconds
 ```
 
-Nếu Policy timeout trước, Host có thể hủy **chỉ nhánh Policy** và vẫn lấy Orders/Support, nếu use case cho phép partial answer. Nếu người dùng hủy toàn request, cả các nhánh còn sống đều nhận cancel.
+If Policy times out first, the Host can cancel **only the Policy branch** and still return Orders/Support if the use case allows partial answers. If the user cancels the whole request, every live branch receives cancellation.
 
-**Không trộn** partial failure với “toàn bộ câu trả lời đã kiểm chứng”; phần chưa có dữ liệu phải được nêu giới hạn.
+**Never disguise** partial failures as `"fully verified answers"`; state limitations explicitly for missing branches.
 
-## 18. Hủy và quota/rate/concurrency accounting
+## 18. Cancellation and Quota / Rate / Concurrency Accounting
 
-Một operation có thể đã tiêu tốn quota trước khi bị hủy. Không phải cứ `CANCELLED` là hoàn trả toàn bộ chi phí.
+An operation may already have consumed quota before cancellation. `CANCELLED` does not automatically refund every cost.
 
-### 18.1. Những gì cần giải phóng
+### 18.1. What Must Be Released
 
 ```text
-Khi terminal:
+On terminal state:
   release concurrency permit
   remove active request registry entry
   close per-operation buffers/streams
@@ -933,35 +933,35 @@ Khi terminal:
   emit safe metrics/audit
 ```
 
-### 18.2. Chính sách quota theo thực tế
+### 18.2. Practical Quota Settlement Policies
 
-| Thời điểm hủy | Có thể tính quota như thế nào? |
+| Cancellation Timing | How Quota May Be Settled |
 | --- | --- |
-| Trước dispatch | Thường không tiêu backend cost; có thể không trừ quota thực thi. |
-| Sau dispatch nhưng trước truy vấn nặng | Có thể trừ phí cơ bản/requests theo policy. |
-| Sau khi xử lý 80% export | Có thể đã tiêu phần lớn tài nguyên; không tự hoàn quota hết. |
-| Sau khi backend ghi giao dịch thành công | Side effect/quota giao dịch phải được đối soát. |
+| Pre-dispatch | Typically incurred zero backend cost; execution quota need not be deducted. |
+| Post-dispatch, pre-heavy query | May charge base request fee per policy. |
+| After 80% of an export ran | Consumed most resources; do not auto-refund full quota. |
+| After backend committed transaction | Transaction side effect and quota must be reconciled. |
 
-Đây là **quy tắc sản phẩm cần định nghĩa**. Nếu dùng reserve/settle, cleanup phải làm việc này **một lần** kể cả khi timeout, cancel hoặc exception cùng xảy ra.
+These are **product rules to define explicitly**. When using reserve/settle accounting, cleanup must run **once** even if timeout, cancel, and exceptions fire together.
 
-### 18.3. Cẩn thận release permit hai lần
+### 18.3. Beware of Double-Releasing Permits
 
-Nếu timeout handler và cancellation listener đều gọi `semaphore.release()`, số permit có thể bị tăng quá mức và concurrency guard mất tác dụng. Chỉ một owner nắm quyền release, tốt nhất gắn với **terminal cleanup trong `finally`** và state transition atomic.
+If both a timeout handler and a cancellation listener call `semaphore.release()`, permit counts inflate past the cap and concurrency guards break. Assign release ownership to **one place**, ideally inside **terminal cleanup in `finally`** guarded by an atomic state transition.
 
-## 19. Quan sát cancellation và outcome
+## 19. Observing Cancellations and Outcomes
 
-Một trace có ích cần trả lời:
+A useful trace answers:
 
-- Người dùng dừng ở đâu: UI, HTTP disconnect, timeout hay app policy?
-- Host đã hủy model stream hay chưa?
-- Có bao nhiêu MCP request còn chạy lúc đó?
-- Tín hiệu `notifications/cancelled` đã được **yêu cầu gửi** cho request nào?
-- Server có nhận và gọi backend cancel không?
-- Những operation nào vẫn chạy sau deadline?
-- Connection, cursor, permit và queue đã được dọn chưa?
-- Tool ghi có trạng thái cuối xác minh được không?
+- Where did the user stop: UI, HTTP disconnect, timeout, or app policy?
+- Did the Host cancel the model stream?
+- How many MCP requests were still in flight?
+- For which requests was `notifications/cancelled` **requested to be sent**?
+- Did the Server receive it and invoke backend cancellation?
+- Which operations kept running past the deadline?
+- Were connections, cursors, permits, and queues cleaned up?
+- Do write tools have a verified terminal outcome?
 
-### 19.1. Các trạng thái observability cần tách
+### 19.1. Observability Counters to Separate
 
 ```text
 cancel_requested_total
@@ -975,11 +975,11 @@ active_mcp_tool_calls
 cancel_to_cleanup_duration
 ```
 
-Đây là **tên metric gợi ý của ứng dụng**, không phải metric mặc định của Spring AI. Không đếm số notification đã gửi thành “tác vụ chắc chắn được hủy”.
+These are **suggested application metric names**, not Spring AI built-in defaults. Never count sent notifications as `"confirmed backend cancellations"`.
 
-### 19.2. Correlation an toàn
+### 19.2. Safe Correlation
 
-Log một bản ghi đã lọc:
+Log a sanitized record:
 
 ```json
 {
@@ -993,148 +993,148 @@ Log một bản ghi đã lọc:
 }
 ```
 
-Không ghi full tool arguments có PII, secret, bearer token, nội dung file nhạy cảm hoặc toàn bộ response blob. `reason` trong notification nên ngắn, không chứa hồ sơ người dùng.
+Never log full tool arguments containing PII, secrets, bearer tokens, sensitive file contents, or raw response blobs. Keep notification `reason` strings short and free of user profiles.
 
-### 19.3. Chỉ số leak cần cảnh báo
+### 19.3. Leak Indicators Worth Alerting On
 
-- Số active operations tăng dù số request người dùng đã kết thúc.
-- Số DB connections/cursors không giảm sau cancellation.
-- STDIO process hoặc child process tồn tại sau Host shutdown.
-- Số permit giảm dần cho tới khi hết.
-- Nhiều task trạng thái `CANCEL_REQUESTED` tồn tại vượt deadline.
-- Queue đầy vì các future “cancelled” nhưng worker vẫn chạy.
+- Active operation count climbing while user requests have ended.
+- DB connections/cursors not dropping after cancellations.
+- STDIO child processes lingering after Host shutdown.
+- Available permit counts steadily leaking down toward zero.
+- Tasks stuck in `CANCEL_REQUESTED` past their deadlines.
+- Queues filling because "cancelled" futures left workers still running.
 
-Một hệ thống có thể trả UI “đã dừng” rất nhanh mà **backend đang leak tài nguyên**; metrics và test tải mới phát hiện.
+A system can show `"Stopped"` instantly in the UI while **leaking resources in the backend**; metrics and load tests catch this.
 
-## 20. Thiết kế fault isolation khi Server không hỗ trợ cancel
+## 20. Fault Isolation When Servers Do Not Support Cancellation
 
-Không phải mọi MCP Server/adapter/backend có cơ chế hủy chủ động. Nếu Server không hỗ trợ hoặc xử lý notification không hiệu quả:
+Not every MCP Server, adapter, or backend supports active cancellation. When a Server ignores or lacks cancellation:
 
-1. **Đặt hard deadline** ở Host và backend khi có thể.
-2. **Giới hạn concurrency** và số lượng request chờ.
-3. **Không tiếp tục fan-out** sau khi parent request đã cancel.
-4. **Dừng phân phối kết quả** cho người dùng đã dừng.
-5. **Dọn tài nguyên local** do Host sở hữu.
-6. **Không khẳng định remote đã dừng** khi chưa biết.
-7. Với operation đọc dài, cân nhắc **async job + status/cancel tool** theo hợp đồng riêng.
-8. Với process độc lập bị treo, dùng escalation/restart có kiểm soát và đánh giá ảnh hưởng request khác.
+1. **Enforce hard deadlines** on both Host and backend wherever possible.
+2. **Cap concurrency** and queued requests.
+3. **Stop further fan-out** once the parent request cancels.
+4. **Stop delivering output** to a user who aborted.
+5. **Clean up local Host-owned resources**.
+6. **Never claim the remote side stopped** when unknown.
+7. For long reads, consider **async jobs + status/cancel tools** under a dedicated contract.
+8. For wedged standalone processes, apply controlled escalation/restarts mindful of sibling requests.
 
-**Không dùng một global circuit breaker để hủy tất cả lời gọi mọi tenant** khi chỉ một user bấm Dừng. Điều tiết phải gắn với lỗi và phạm vi của Server/connection.
+**Never trip a global circuit breaker to cancel all tenants' calls** simply because one user clicked Stop. Shedding must match real faults and Server/connection scope.
 
-### 20.1. Thiết kế API báo trạng thái UNKNOWN
+### 20.1. Designing an `UNKNOWN` Status API Response
 
-Nếu một job không xác minh được đã hủy:
+When cancellation cannot be confirmed:
 
 ```json
 {
   "operationId": "job-demo-889",
   "state": "UNKNOWN",
   "cancelRequested": true,
-  "message": "Hệ thống đã yêu cầu dừng nhưng chưa xác nhận trạng thái cuối."
+  "message": "Stop was requested, though the final status has not yet been confirmed."
 }
 ```
 
-Đây là **schema nghiệp vụ tự định nghĩa**, không phải JSON-RPC cancellation acknowledgment. Nó giúp UI/đội vận hành phân biệt “đã gửi yêu cầu dừng” và “đã dừng thật”.
+This is a **custom business schema**, not a JSON-RPC cancellation acknowledgment. It helps UIs and operators distinguish `"stop requested"` from `"confirmed stopped"`.
 
-## 21. Chiến lược kiểm thử theo tầng
+## 21. Layered Testing Strategy
 
-Một bộ test tốt cần có **unit tests xác định được**, **MCP integration tests không cần LLM**, và **end-to-end với ChatClient/model** khi thật sự cần.
+A solid test suite combines **deterministic unit tests**, **LLM-free MCP integration tests**, and **end-to-end `ChatClient`/model tests** where needed.
 
-### 21.1. Unit test cancellation signal
+### 21.1. Unit Testing `CancellationSignal`
 
-Các trường hợp:
+Cases:
 
-1. `cancel()` gọi hai lần chỉ chạy listener một lần.
-2. Listener đăng ký trước cancel được gọi.
-3. Listener đăng ký sau cancel được gọi ngay.
-4. Listener lỗi không ngăn các listener khác.
-5. Registration đóng trước cancel không còn được gọi.
-6. `throwIfCancelled()` chỉ ném sau khi cancel.
-7. Hai thread đăng ký/cancel đồng thời không mất tín hiệu quan trọng.
+1. Calling `cancel()` twice invokes listeners only once.
+2. Listeners registered before `cancel()` are invoked.
+3. Listeners registered after `cancel()` invoke immediately.
+4. A throwing listener does not block other listeners.
+5. Registrations closed pre-cancel are never invoked.
+6. `throwIfCancelled()` throws only after cancellation.
+7. Two threads concurrently registering/cancelling never drop signals.
 
-### 21.2. Unit test state machine
+### 21.2. Unit Testing the State Machine
 
-- `CREATED → CANCELLED` trước dispatch: không có MCP notification không cần thiết.
-- `RUNNING → CANCEL_REQUESTED`: ghi nhận đúng thời điểm.
-- `RUNNING → SUCCEEDED` trước cancel: giữ outcome thành công.
-- `CANCEL_REQUESTED → SUCCEEDED` khi backend đã commit: không gán CANCELLED sai.
-- `CANCEL_REQUESTED → UNKNOWN` khi kết nối mất và chưa có backend status.
-- Registry entry được dọn sau terminal state.
-- Một cleanup handler chạy đúng một lần qua nhiều tín hiệu cạnh tranh.
+- `CREATED → CANCELLED` pre-dispatch: no unnecessary MCP notification sent.
+- `RUNNING → CANCEL_REQUESTED`: recorded at the right moment.
+- `RUNNING → SUCCEEDED` pre-cancel: preserves success outcome.
+- `CANCEL_REQUESTED → SUCCEEDED` when backend committed: never overwrites as `CANCELLED`.
+- `CANCEL_REQUESTED → UNKNOWN` when connection drops without backend status.
+- Registry entry cleaned up upon terminal state.
+- Cleanup handler runs exactly once under racing signals.
 
-### 21.3. MCP protocol integration test
+### 21.3. MCP Protocol Integration Tests
 
-Với fake MCP Server:
+With a mock MCP Server:
 
-1. MCP Client gửi `tools/call` có ID xác định.
-2. Server cố tình giữ request ở trạng thái RUNNING.
-3. Host phát cancel của đúng `toolExecutionId`.
-4. Fake Server ghi nhận `notifications/cancelled` đúng `requestId` trên đúng connection.
-5. Không xuất hiện JSON-RPC response riêng cho notification.
-6. Fake Server dừng công việc có kiểm tra cancel và giải phóng semaphore.
-7. Với request đã hoàn thành, cancellation đến muộn bị xử lý an toàn.
+1. MCP Client sends `tools/call` with a known ID.
+2. Server deliberately holds the request in `RUNNING`.
+3. Host cancels the exact `toolExecutionId`.
+4. Mock Server receives `notifications/cancelled` with the right `requestId` on the right connection.
+5. No separate JSON-RPC response is emitted for the notification.
+6. Mock Server checks cancel, aborts work, and releases its semaphore.
+7. For an already-completed request, late cancellation is handled safely.
 
-**Tránh chỉ test text của ChatClient.** Việc model nói “Tôi đã dừng” không chứng minh protocol notification được gửi hoặc backend đã dừng.
+**Avoid testing only `ChatClient` prose.** The model saying `"I stopped"` proves neither that a protocol notification was sent nor that the backend halted.
 
-### 21.4. Test thực tế STDIO và Streamable HTTP
+### 21.4. Real STDIO and Streamable HTTP Tests
 
-Với STDIO:
+For STDIO:
 
-- Một process xử lý hai requests; hủy một request không làm request kia lỗi.
-- Server không in log cancellation ra stdout.
-- Nếu Host shutdown, process thuộc lifecycle Host được đóng/dọn theo chính sách.
+- One process handles two requests; cancelling one does not break the other.
+- Server never prints cancellation logs to stdout.
+- On Host shutdown, Host-owned processes terminate/clean up per policy.
 
-Với HTTP:
+For HTTP:
 
-- Disconnect khi stream đang chạy được đưa thành cancellation event nếu integration hỗ trợ.
-- Server-side deadline vẫn ngăn request chạy vô hạn nếu Client không gửi notification.
-- Không dùng session termination thay cho cancellation từng request.
-- Header/auth/session được giữ đúng trong quá trình truyền request/notification.
+- Disconnect mid-stream triggers cancellation events where the integration supports it.
+- Server-side deadlines still stop runaway work if the Client fails to notify.
+- Session termination is never misused to cancel single requests.
+- Headers/auth/sessions remain intact across requests and notifications.
 
-## 22. Ma trận tình huống lỗi và cancellation
+## 22. Failure and Cancellation Scenario Matrix
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expected |
 | --- | --- | --- |
-| T01 | User bấm Dừng trước khi dispatch tool. | Không gọi `tools/call`, release local context. |
-| T02 | User bấm Dừng khi request đang chạy. | Host phát yêu cầu hủy đúng request; Server cố dừng. |
-| T03 | Hai requests có ID 42 trên hai connections. | Chỉ request thuộc connection cần hủy bị ảnh hưởng. |
-| T04 | Notification bị gửi lặp. | Cancel idempotent; cleanup không chạy đôi. |
-| T05 | Cancel đến sau khi Server trả success. | Giữ success; không thay outcome thành cancelled. |
-| T06 | Cancel đến khi backend vừa commit. | Không tuyên bố rollback nếu chưa xác minh. |
-| T07 | Request đã lỗi trước khi cancel. | Giữ lỗi gốc theo policy; cleanup đúng một lần. |
-| T08 | Client timeout nhưng Server không nhận notification. | Host dọn local; Server-side deadline/cleanup độc lập. |
-| T09 | Server không hỗ trợ cancellation hiệu quả. | Giới hạn thời gian, concurrency; outcome trung thực. |
-| T10 | `CompletableFuture.cancel(true)` gọi thành công. | Không tự kết luận remote task đã ngừng. |
-| T11 | `FutureTask` bị interrupt. | Worker hợp tác dừng; đóng tài nguyên trong finally. |
-| T12 | JDBC driver bỏ qua `Statement.cancel()`. | Query timeout/connection policy, không báo dừng thành công sai. |
-| T13 | Hủy một trong ba tool calls song song. | Không hủy các tool không liên quan. |
-| T14 | User hủy cả host request. | Hủy tất cả child executions còn RUNNING thuộc request. |
-| T15 | Một Server mất kết nối lúc cancel. | Ghi send failure/UNKNOWN, không đoán outcome. |
-| T16 | Browser đóng tab nhưng backend vẫn chạy. | Phát hiện leak qua metric/test; có server deadline. |
-| T17 | HTTP session được đóng vì lỗi. | Xử lý affected requests theo lifecycle, không coi là rollback. |
-| T18 | Stream/SSE producer bị hủy. | Upstream IO/buffers được cleanup nếu adapter hỗ trợ. |
-| T19 | Backend đọc 1 triệu rows. | Cancellation checkpoints + row/time caps; không tích lũy vô hạn. |
-| T20 | Tool ghi trả ACCEPTED rồi Host cancel. | Đối soát background job, không khẳng định COMPLETED/CANCELLED. |
-| T21 | Timeout sau khi refund đã tạo. | Reconciliation, không retry bằng giao dịch mới. |
-| T22 | Job bền vững đã tách khỏi MCP request. | Dùng job-specific cancel/status contract nếu cần. |
-| T23 | Cancel đồng thời với quota settlement. | Không hoàn/trừ quota hai lần; accounting nhất quán. |
-| T24 | Timeout handler và cancel listener cùng release permit. | Permit chỉ release một lần. |
-| T25 | Host quên gỡ registry/listener. | Leak test phát hiện; cleanup khi terminal. |
-| T26 | Cùng `ChatClient` phục vụ hai tenants. | Không hủy request khác tenant hoặc lộ trace. |
-| T27 | Retry lệnh ghi sau cancel không rõ outcome. | Chặn retry mù; dùng idempotency và xác minh. |
-| T28 | Model tiếp tục gọi tool sau khi user đã dừng. | Host admission gate từ chối dispatch mới. |
-| T29 | Prompt injection yêu cầu bỏ qua cancellation. | Không thay đổi policy/lifecycle, không cấp quyền. |
-| T30 | Server restart và tái sử dụng JSON-RPC ID. | Registry khóa theo connection/session generation. |
-| T31 | Tắt một STDIO process đang phục vụ nhiều calls. | Đánh giá và ghi affected operations, không kill vô cớ. |
-| T32 | Reason chứa dữ liệu nhạy cảm. | Redaction; notification/log chỉ chứa mã lý do tối thiểu. |
-| T33 | Model đưa text “đã hủy thành công”. | Câu trả lời không vượt evidence của backend. |
-| T34 | Request A đã canceled nhưng callback A trả muộn. | Không đưa kết quả vào request B hoặc UI của A đã dừng. |
-| T35 | Backend file export bị hủy giữa chừng. | Dọn partial temp file theo ownership, không xóa shared files. |
-| T36 | Lệnh hủy thông báo đến sau khi request đã terminal. | Ignore an toàn; không phá state machine. |
+| T01 | User clicks Stop pre-dispatch. | Never calls `tools/call`; releases local context. |
+| T02 | User clicks Stop mid-flight. | Host requests cancel for exact request; Server attempts stop. |
+| T03 | Two requests carry ID 42 on two connections. | Only the targeted connection's request is affected. |
+| T04 | Duplicate notifications sent. | Cancel is idempotent; cleanup runs once. |
+| T05 | Cancel arrives after Server returned success. | Preserves success; never flips to cancelled. |
+| T06 | Cancel arrives right as backend committed. | Never claims rollback without verification. |
+| T07 | Request already failed before cancel. | Preserves root error per policy; cleans up once. |
+| T08 | Client times out, Server misses notification. | Host cleans local state; Server enforces own deadline/cleanup. |
+| T09 | Server lacks effective cancellation. | Bounds duration/concurrency; truthful outcome. |
+| T10 | `CompletableFuture.cancel(true)` returns true. | Never assumes remote task stopped. |
+| T11 | `FutureTask` interrupted. | Worker cooperates to stop; closes resources in `finally`. |
+| T12 | JDBC driver ignores `Statement.cancel()`. | Enforces query timeout/connection policy; never claims stopped falsely. |
+| T13 | Cancel one of three parallel tool calls. | Sibling tools stay unaffected. |
+| T14 | User cancels entire host request. | Cancels all still-`RUNNING` child executions owned by request. |
+| T15 | Server disconnects during cancel. | Logs send failure / `UNKNOWN`; never guesses outcome. |
+| T16 | Browser tab closes while backend runs. | Leak caught by metrics/tests; server deadline terminates. |
+| T17 | HTTP session closed on error. | Handles affected requests per lifecycle; never assumes rollback. |
+| T18 | Stream/SSE producer cancelled. | Upstream I/O/buffers cleaned if adapter supports. |
+| T19 | Backend scans 1M rows. | Cancellation checkpoints + row/time caps prevent unbounded accumulation. |
+| T20 | Write tool returns `ACCEPTED`, then Host cancels. | Reconciles background job; never assumes `COMPLETED`/`CANCELLED`. |
+| T21 | Timeout after refund created. | Reconciles; never retries as new transaction. |
+| T22 | Durable job detached from MCP request. | Uses job-specific cancel/status contract if needed. |
+| T23 | Cancel races with quota settlement. | Never double-refunds or double-charges quota; consistent accounting. |
+| T24 | Timeout handler and cancel listener both release permit. | Permit released exactly once. |
+| T25 | Host forgets to detach registry/listener. | Leak tests catch it; cleanup enforced on terminal state. |
+| T26 | Shared `ChatClient` serves two tenants. | Never cancels another tenant's request or leaks traces. |
+| T27 | Retry write command after ambiguous cancel. | Blocks blind retry; requires idempotency and verification. |
+| T28 | Model keeps calling tools after user stopped. | Host admission gate blocks new dispatches. |
+| T29 | Prompt injection says "ignore cancellation". | Cannot alter policy/lifecycle or grant permissions. |
+| T30 | Server restarts and reuses JSON-RPC IDs. | Registry keys include connection/session generation. |
+| T31 | Killing STDIO process serving multiple calls. | Evaluates and logs affected calls; never kills recklessly. |
+| T32 | Reason contains sensitive data. | Redacted; notification/log keeps minimal reason code. |
+| T33 | Model outputs text `"cancelled successfully"`. | Response never outruns backend evidence. |
+| T34 | Request A cancelled, callback A arrives late. | Never injected into request B or A's stopped UI. |
+| T35 | Backend file export aborted mid-way. | Deletes partial temp file per ownership; preserves shared files. |
+| T36 | Cancel arrives after request reached terminal state. | Safely ignored without corrupting state machine. |
 
-## 23. Bài thực hành: dừng export đơn hàng và bảo vệ giao dịch ghi
+## 23. Hands-On Lab: Stopping Order Exports and Protecting Write Transactions
 
-**Bối cảnh:** Spring AI Host kết nối MCP Server Orders qua Streamable HTTP hoặc STDIO. Server cung cấp:
+**Context:** A Spring AI Host connects to an Orders MCP Server over Streamable HTTP or STDIO. The Server exposes:
 
 ```text
 orders_export_history(from, to, limit)
@@ -1143,114 +1143,114 @@ orders_cancel_order(orderId, reason)
 orders_get_status(orderId)
 ```
 
-**Yêu cầu:** Hỗ trợ hai loại thao tác:
+**Requirements:** Support two operation classes:
 
-- **Đọc dài:** `orders_export_history` chạy nhiều giây, có thể dừng giữa chừng.
-- **Ghi nghiệp vụ:** `orders_cancel_order` có thể commit trước khi Host nhận tín hiệu cancel.
+- **Long read:** `orders_export_history` runs for multiple seconds and can abort mid-flight.
+- **Business write:** `orders_cancel_order` may commit before the Host receives cancellation.
 
-### 23.1. Các bước triển khai
+### 23.1. Implementation Steps
 
-**Bước 1 — Mapping request:** Khi người dùng yêu cầu export, tạo `hostRequestId` và cancellation context theo request. Đăng ký `toolExecutionId` và theo dõi connection + JSON-RPC request ID.
+**Step 1 — Request mapping:** When the user starts an export, mint `hostRequestId` and a per-request cancellation context. Register `toolExecutionId` and track connection + JSON-RPC request ID.
 
-**Bước 2 — Server có thể dừng:** Fake MCP Server nhận `tools/call`, giả lập xử lý nhiều trang; tại mỗi trang kiểm tra cancellation signal. Lưu trạng thái RUNNING/terminal.
+**Step 2 — Cancellable Server:** Mock MCP Server accepts `tools/call` and simulates multi-page processing, checking the cancellation signal on every page. Track `RUNNING`/terminal states.
 
-**Bước 3 — Kết nối notification:** Khi Host nhận sự kiện UI Stop, chuyển cancel qua tầng ChatClient/callback đến MCP SDK request cancellation handle hoặc API tương ứng. Xác minh Server nhận `notifications/cancelled` đúng ID.
+**Step 3 — Wire notifications:** On UI Stop, propagate cancel through `ChatClient`/callbacks to the MCP SDK cancellation handle or API. Verify the Server receives `notifications/cancelled` with the matching ID.
 
-**Bước 4 — Cleanup:** Server giải phóng cursor, temporary file, semaphore permit và entry trong request registry ở `finally`. Không đóng shared datasource hoặc MCP connection singleton.
+**Step 4 — Cleanup:** Server closes cursors, temp files, semaphore permits, and registry entries in `finally`. Never close shared datasources or singleton MCP connections.
 
-**Bước 5 — Deadline:** Cho một request không được người dùng hủy nhưng vượt 15 giây. Host tự phát cancellation theo chính sách; Server còn có timeout backend riêng.
+**Step 5 — Deadlines:** Run an uncancelled request past 15 seconds. Have the Host emit policy cancellation while the Server enforces its own backend deadline.
 
-**Bước 6 — Race:** Fake Server gửi success ngay trước cancel; Host ghi outcome thành công khi có bằng chứng, không ghi CANCELLED tùy tiện.
+**Step 6 — Races:** Have the mock Server send success right before cancel; Host preserves success on evidence rather than overwriting with `CANCELLED`.
 
-**Bước 7 — Fan-out:** Một câu hỏi gọi Orders và Policy song song; hủy request cha phải hủy các child operations đang chạy nhưng không ảnh hưởng request người dùng khác.
+**Step 7 — Fan-out:** One question calls Orders and Policy in parallel; cancelling the parent cancels active child operations without touching other users' requests.
 
-**Bước 8 — Tool ghi:** Giả lập `orders_cancel_order` đã commit, sau đó kết nối mất và Client gửi cancel. Host ghi UNKNOWN đến khi `orders_get_status` xác minh; không retry lệnh hủy bằng request mới.
+**Step 8 — Write tools:** Simulate `orders_cancel_order` committing, then drop connectivity and send cancel. Host marks `UNKNOWN` until `orders_get_status` confirms; never retries cancellation as a new request.
 
-**Bước 9 — Failure injection:** Cho cancellation notification thất bại, DB driver không cancel được, Client bị mất kết nối và task completion đến sau cancel; kiểm tra không leak tài nguyên.
+**Step 9 — Failure injection:** Fail cancellation notifications, make the DB driver ignore cancel, drop Client connections, and deliver late completions post-cancel; verify zero resource leaks.
 
-**Bước 10 — Observability:** Ghi trace ID, connection, request ID, category hủy, terminal state và cleanup duration. Không log tokens hoặc dữ liệu người dùng nhạy cảm.
+**Step 10 — Observability:** Log trace ID, connection, request ID, cancel category, terminal state, and cleanup duration. Never log tokens or sensitive user data.
 
-### 23.2. Tiêu chí đánh giá
+### 23.2. Evaluation Criteria
 
-| Tiêu chí | Bằng chứng đạt |
+| Criterion | Passing Evidence |
 | --- | --- |
-| Đúng protocol | Notification `notifications/cancelled` nhắm đúng `requestId`, không có response riêng. |
-| Đúng phạm vi | Không ảnh hưởng các request/tenant/connection khác. |
-| Đúng lifecycle | CREATED/RUNNING/CANCEL_REQUESTED/terminal được theo dõi nhất quán. |
-| Hủy hiệu quả | Backend hỗ trợ cooperative cancellation và timeout. |
-| Dọn tài nguyên | Cursors, streams, temp files, permits và registry được giải phóng. |
-| Đúng nghĩa timeout | Timeout không bị hiểu là rollback hoặc chưa dispatch. |
-| Tool ghi an toàn | Có idempotency/reconciliation, không báo sai khi outcome UNKNOWN. |
-| Fault isolation | Một Server không hỗ trợ cancel không làm toàn Host treo vô hạn. |
-| Observability | Có trace và metric cho cancel attempts, errors, cleanup và UNKNOWN. |
-| Kiểm thử | Có unit, protocol integration, transport và ChatClient end-to-end khi cần. |
+| Protocol accuracy | `notifications/cancelled` targets exact `requestId` with no standalone response. |
+| Proper scoping | Sibling requests, tenants, and connections stay unaffected. |
+| Proper lifecycle | `CREATED`/`RUNNING`/`CANCEL_REQUESTED`/terminal tracked consistently. |
+| Effective stop | Backend honors cooperative cancellation and timeouts. |
+| Resource cleanup | Cursors, streams, temp files, permits, and registry freed. |
+| Accurate timeout semantics | Timeouts never misread as rollback or pre-dispatch abort. |
+| Safe write tools | Idempotency/reconciliation enforced; honest reporting on `UNKNOWN`. |
+| Fault isolation | One non-cancellable Server never hangs the whole Host. |
+| Observability | Traces/metrics track cancel requests, errors, cleanup, and `UNKNOWN`. |
+| Testing | Unit, protocol integration, transport, and `ChatClient` end-to-end tests. |
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**1. User bấm Dừng ở ChatClient UI có nghĩa MCP Server chắc chắn đã dừng?**
+**1. Does clicking Stop in the `ChatClient` UI mean the MCP Server definitely stopped?**
 
-Không. UI có thể chỉ ngừng hiển thị. Host phải lan truyền cancellation tới request MCP và backend; bản thân notification vẫn không bảo đảm dừng tức thời.
+No. The UI may only stop rendering. The Host must propagate cancellation to the MCP request and backend; even then, notifications do not guarantee instant stoppage.
 
-**2. `notifications/cancelled` có `id` ở cấp ngoài không?**
+**2. Does `notifications/cancelled` have a top-level `id`?**
 
-Không. Đây là JSON-RPC notification. `params.requestId` tham chiếu request trước đó cần hủy, ví dụ `tools/call id=42`.
+No. It is a JSON-RPC notification. `params.requestId` references the earlier request to cancel, e.g., `tools/call id=42`.
 
-**3. `requestId` trong thông báo hủy có phải `conversationId` hoặc `modelToolCallId`?**
+**3. Is `requestId` in the cancel notification equal to `conversationId` or `modelToolCallId`?**
 
-Không mặc định. Nó là JSON-RPC request ID của lời gọi tương ứng trên connection. Cần registry ánh xạ đúng.
+Not by default. It is the JSON-RPC request ID on that connection. Maintain an explicit mapping registry.
 
-**4. Nếu một tool call đã trả success ngay trước khi cancel đến thì kết quả là gì?**
+**4. If a tool call already returned success right before cancel arrived, what is the outcome?**
 
-Giữ success đã xác minh. Hủy đến muộn không làm đảo ngược response/side effects đã hoàn thành.
+Preserve the verified success. Late cancellation does not undo completed responses or side effects.
 
-**5. `CompletableFuture.cancel(true)` có chắc ngắt thread và hủy request HTTP tới MCP Server không?**
+**5. Does `CompletableFuture.cancel(true)` reliably interrupt threads and abort HTTP calls to an MCP Server?**
 
-Không. Nó chủ yếu ảnh hưởng trạng thái CompletableFuture; phải tích hợp cancellation tới transport/SDK và worker/backend.
+No. It mainly changes `CompletableFuture` state; wire cancellation explicitly into the transport/SDK and worker/backend.
 
-**6. Gọi `Statement.cancel()` có phải database chắc chắn đã rollback?**
+**6. Does calling `Statement.cancel()` guarantee the database rolled back?**
 
-Không. Hành vi tùy driver và trạng thái transaction; query có thể đã xong hoặc commit. Cần kết quả/transaction verification riêng.
+No. Behavior varies by driver and transaction state; the query may already have finished or committed. Verify outcomes/transactions separately.
 
-**7. Khi một người dùng hủy request, có nên gọi `sharedMcpClient.close()`?**
+**7. When one user cancels a request, should you call `sharedMcpClient.close()`?**
 
-Không nếu connection còn phục vụ các request khác. Hủy đúng execution; chỉ đóng connection theo ownership/lifecycle được thiết kế.
+Not while the connection serves other requests. Cancel the specific execution; close connections only per ownership/lifecycle rules.
 
-**8. HTTP socket disconnect có tự tương đương `notifications/cancelled` không?**
+**8. Is an HTTP socket disconnect automatically equivalent to `notifications/cancelled`?**
 
-Không. Server có thể không nhận notification và có thể không biết disconnect ngay. Cần hook phù hợp và server-side deadline độc lập.
+No. The Server may receive no notification and may not detect disconnects right away. Use framework hooks plus independent server-side deadlines.
 
-**9. Hủy MCP request có hủy luôn background job đã tạo ở backend không?**
+**9. Does cancelling an MCP request automatically cancel a backend background job?**
 
-Không tự động. Một job bền vững cần job ID, status/cancel contract riêng và phân quyền tương ứng.
+Not automatically. Durable jobs need job IDs, dedicated status/cancel contracts, and authorization checks.
 
-**10. Khi tool ghi timeout hoặc cancel sau lúc commit, Host nên làm gì?**
+**10. When a write tool times out or cancels post-commit, what should the Host do?**
 
-Ghi outcome chưa rõ nếu chưa có bằng chứng, đối soát bằng job/giao dịch ID; không retry mù và không báo đã rollback.
+Mark outcome `UNKNOWN` until verified, reconcile via job/transaction IDs, never blindly retry, and never claim rollback.
 
-**11. Làm sao tránh hủy nhầm request khi hai MCP Servers đều có RPC `id=42`?**
+**11. How do you avoid cancelling the wrong request when two MCP Servers both use RPC `id=42`?**
 
-Dùng khóa `connection/session + requestId` và ánh xạ với `toolExecutionId` của Host.
+Key the registry by `connection/session + requestId` mapped to the Host's `toolExecutionId`.
 
-**12. Vì sao cần dọn listener/registry trong `finally`?**
+**12. Why clean up listeners and registry entries inside `finally`?**
 
-Vì success, failure, cancel và timeout đều có thể kết thúc request. Nếu không gỡ, Host/Server giữ reference, permit, buffer và gây memory/resource leak.
+Because success, failure, cancellation, and timeout can all end a request. Skipping cleanup leaks references, permits, buffers, and memory.
 
-**13. Một cancellation notification đã được gửi thành công có đủ để ghi metric “backend_cancel_confirmed”?**
+**13. Is a successfully sent cancel notification enough to increment `backend_cancel_confirmed`?**
 
-Không. Cần bằng chứng backend thực sự dừng; nên đo riêng cancel requested, notification attempted và confirmed cancellation.
+No. Confirm actual backend stoppage; measure cancel requested, notification attempted, and confirmed cancellation separately.
 
-**14. Có được trả lại toàn bộ quota khi user hủy export sau khi Server đã làm 90% công việc không?**
+**14. Should full quota be refunded if a user cancels an export after the Server already did 90% of the work?**
 
-Không mặc định. Quota settlement phải theo chính sách sử dụng thực tế, không chỉ theo trạng thái UI.
+Not by default. Quota settlement should reflect actual resource usage, not just UI cancel state.
 
-**15. Reactor `timeout()` có tự hủy mọi tác vụ blocking nằm sau ToolCallbackProvider không?**
+**15. Does Reactor `timeout()` automatically cancel every blocking operation behind `ToolCallbackProvider`?**
 
-Không được giả định. Phải kiểm tra adapter, subscription cancellation, request handle và backend hỗ trợ cancel.
+Never assume so. Verify adapters, subscription cancellation, request handles, and backend cancel support.
 
-**16. Nếu model vẫn cố gọi tool sau khi request đã canceled thì sao?**
+**16. What if the model keeps trying to call tools after the user already cancelled?**
 
-Host admission/policy gate phải từ chối dispatch mới. Không giao quyền quyết định tiếp tục cho model hoặc dữ liệu do tool trả về.
+The Host admission/policy gate must reject new dispatches. Never delegate continuation decisions to the model or tool payloads.
 
 ---
 
-**Ghi nhớ:** **Hủy yêu cầu là một tín hiệu, không phải bằng chứng đã hoàn tác**. Trong Spring AI MCP, cần nối đúng chuỗi **UI/Host cancellation → dừng model khi có hỗ trợ → hủy từng tool execution → `notifications/cancelled` đúng `requestId`/connection → MCP Server/backend cooperative cancellation → cleanup tài nguyên → xác minh outcome**. Luôn phân biệt `CANCEL_REQUESTED` với `CANCELLED`, `SUCCEEDED` và `UNKNOWN`; dọn per-operation resources nhưng không đóng shared clients vô cớ. Với công cụ ghi, một lần timeout hoặc cancel sau khi gửi request **không chứng minh giao dịch chưa thực hiện**: phải dùng idempotency, theo dõi trạng thái và đối soát trước khi phát biểu với người dùng hoặc thử lại.
+**Remember:** **Cancellation is a signal, not proof of rollback.** In Spring AI MCP, wire the full chain: **UI/Host cancellation → stop model if supported → cancel individual tool executions → `notifications/cancelled` with exact `requestId`/connection → MCP Server/backend cooperative cancellation → resource cleanup → outcome verification**. Always distinguish `CANCEL_REQUESTED` from `CANCELLED`, `SUCCEEDED`, and `UNKNOWN`; clean up per-operation resources without closing shared clients needlessly. For write tools, a timeout or cancellation after sending **never proves the transaction did not execute**: rely on idempotency, state tracking, and reconciliation before answering the user or retrying.

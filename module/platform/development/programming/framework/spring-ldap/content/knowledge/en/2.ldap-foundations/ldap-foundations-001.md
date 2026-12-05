@@ -1,23 +1,23 @@
-# Directory Information Tree (DIT) và cấu trúc dạng cây
+# Directory Information Tree (DIT) and Tree Structure
 
-Trong LDAP, dữ liệu được tổ chức thành **Directory Information Tree (DIT)**: một cấu trúc phân cấp gồm các **entry** (bản ghi thư mục). Hiểu DIT là điều kiện cần để xác định đúng Distinguished Name (DN), chọn nơi bắt đầu tìm kiếm, giới hạn phạm vi truy vấn và thao tác entry bằng **Spring LDAP**.
+In LDAP, data is organized into a **Directory Information Tree (DIT)**: a hierarchical structure composed of **entries** (directory records). Understanding the DIT is essential for determining the correct Distinguished Name (DN), choosing where to start a search, limiting query scope, and manipulating entries with **Spring LDAP**.
 
-Bài học thuộc chương **LDAP nền tảng**, đặt nền móng cho việc sử dụng `LdapTemplate`, `LdapClient` hoặc Object-Directory Mapping (ODM) khi làm việc với dịch vụ thư mục LDAP.
+This lesson belongs to the **LDAP Foundations** chapter, laying the groundwork for using `LdapTemplate`, `LdapClient`, or Object-Directory Mapping (ODM) when working with an LDAP directory service.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Đọc một sơ đồ DIT và xác định entry cha, entry con, nhánh và cây con.
-- Phân biệt entry, attribute, RDN, DN, naming context và Root DSE.
-- Tính DN đầy đủ từ vị trí một entry; chọn đúng search base và search scope.
-- Áp dụng mô hình cây khi truy vấn LDAP bằng Spring LDAP và tránh lỗi cộng lặp base DN.
+- Read a DIT diagram and identify parent entries, child entries, branches, and subtrees.
+- Distinguish between entry, attribute, RDN, DN, naming context, and Root DSE.
+- Determine the full DN from an entry's position; choose the right search base and search scope.
+- Apply the tree model when querying LDAP with Spring LDAP and avoid duplicating the base DN.
 
-## 1. DIT là gì?
+## 1. What is a DIT?
 
-LDAP (Lightweight Directory Access Protocol) cung cấp cách truy cập dữ liệu thư mục. Đơn vị dữ liệu cơ bản là **entry**; mỗi entry có một tên phân biệt duy nhất trong cây thư mục liên quan và chứa tập hợp các thuộc tính (**attribute**).
+LDAP (Lightweight Directory Access Protocol) provides a way to access directory data. The basic unit of data is the **entry**; each entry has a unique distinguished name within the relevant directory tree and contains a collection of **attributes**.
 
-Các entry được đặt theo quan hệ **cha – con**. Một entry có thể có nhiều entry con trực tiếp, nhưng một entry cụ thể chỉ có một vị trí cha trực tiếp trong DIT. Các entry bên dưới một nút hợp thành **subtree** (cây con).
+Entries are arranged in a **parent–child** relationship. An entry can have multiple direct child entries, but a specific entry has only one direct parent position in the DIT. The entries beneath a node form a **subtree**.
 
-Ví dụ, một tổ chức quản lý người dùng, nhóm và ứng dụng trên một LDAP server:
+For example, an organization managing users, groups, and applications on an LDAP server:
 
 ```text
 dc=example,dc=com
@@ -31,41 +31,41 @@ dc=example,dc=com
     └── cn=Payroll
 ```
 
-Trong sơ đồ, mỗi dòng đại diện cho **một entry** và chỉ ghi **Relative Distinguished Name (RDN)** ở mỗi cấp để dễ nhìn. DN đầy đủ của `uid=an` là:
+In the diagram, each line represents **one entry** and only shows the **Relative Distinguished Name (RDN)** at each level for readability. The full DN of `uid=an` is:
 
 ```text
 uid=an,ou=People,dc=example,dc=com
 ```
 
-Nhánh `ou=People` chứa hai entry người dùng. Nhánh `ou=Groups` chứa các entry nhóm. Chúng là các nhánh ngang hàng vì có cùng entry cha là `dc=example,dc=com`.
+The `ou=People` branch contains two user entries. The `ou=Groups` branch contains group entries. They are sibling branches because they share the same parent entry, `dc=example,dc=com`.
 
-DIT là một **không gian tên phân cấp**, không phải bảng quan hệ. Những liên kết nghiệp vụ như “người dùng An thuộc nhóm Developers” thường được biểu diễn bằng **giá trị thuộc tính tham chiếu DN**, chứ không bắt buộc bằng quan hệ cha – con. Chẳng hạn, entry nhóm `cn=Developers,ou=Groups,dc=example,dc=com` có thể chứa thuộc tính:
+A DIT is a **hierarchical namespace**, not a relational table. Business relationships such as "user An belongs to the Developers group" are typically represented by **attribute values referencing a DN**, rather than necessarily by a parent–child relationship. For instance, the group entry `cn=Developers,ou=Groups,dc=example,dc=com` might contain the attribute:
 
 ```ldif
 member: uid=an,ou=People,dc=example,dc=com
 ```
 
-Người dùng An vẫn nằm dưới `ou=People`, dù là thành viên của nhóm dưới `ou=Groups`.
+User An still resides under `ou=People`, even while being a member of a group under `ou=Groups`.
 
-### Các thành phần trong cây
+### Components in the Tree
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Entry | Nút dữ liệu có DN và các attribute | Người dùng `uid=an,...` |
-| Attribute | Một loại thông tin của entry; có thể có một hoặc nhiều giá trị theo schema | `cn`, `mail`, `member` |
-| Parent | Entry ở cấp ngay bên trên | Cha của `uid=an,...` là `ou=People,...` |
-| Child | Entry ở cấp ngay bên dưới | `uid=an` là con của `ou=People` |
-| Sibling | Các entry có cùng cha | `uid=an` và `uid=binh` |
-| Branch/subtree | Một entry và toàn bộ hậu duệ của nó | Nhánh `ou=Groups` |
-| Leaf | Entry hiện không có con | `cn=Payroll,...` trong ví dụ |
+| Entry | A data node with a DN and attributes | User `uid=an,...` |
+| Attribute | A piece of information on an entry; may have one or more values per the schema | `cn`, `mail`, `member` |
+| Parent | The entry at the level immediately above | The parent of `uid=an,...` is `ou=People,...` |
+| Child | The entry at the level immediately below | `uid=an` is a child of `ou=People` |
+| Sibling | Entries that share the same parent | `uid=an` and `uid=binh` |
+| Branch/subtree | An entry and all of its descendants | The `ou=Groups` branch |
+| Leaf | An entry that currently has no children | `cn=Payroll,...` in the example |
 
-Không phải mọi entry đều là “thư mục” chứa con: một entry người dùng vẫn có thể là nút cha nếu thiết kế và schema của hệ thống cho phép. `ou` chỉ là cách đặt tên thường gặp cho nhánh tổ chức, không phải quy tắc bắt buộc mọi node trung gian đều phải dùng `ou`.
+Not every entry is a "folder" containing children: a user entry can still be a parent node if the system's design and schema allow it. `ou` is simply a common naming convention for organizational branches, not a mandatory rule requiring every intermediate node to use `ou`.
 
-## 2. DN và RDN: đọc đường đi trong DIT
+## 2. DN and RDN: Reading Paths in the DIT
 
-**RDN (Relative Distinguished Name)** định danh một entry **so với entry cha**. Ví dụ: `uid=an`, `ou=People`, `dc=example`.
+**RDN (Relative Distinguished Name)** identifies an entry **relative to its parent entry**. For example: `uid=an`, `ou=People`, `dc=example`.
 
-**DN (Distinguished Name)** là chuỗi các RDN xác định đường đi đến entry. Dạng chuỗi LDAP phổ biến ghi **RDN của entry cụ thể nhất bên trái**, rồi đến các cấp cha bên phải:
+**DN (Distinguished Name)** is the sequence of RDNs that specifies the path to an entry. The standard LDAP string format puts **the RDN of the most specific entry on the left**, followed by parent levels to the right:
 
 ```text
 uid=an,ou=People,dc=example,dc=com
@@ -75,71 +75,71 @@ uid=an,ou=People,dc=example,dc=com
 └────────────────────────────── uid=an
 ```
 
-Để tìm **cha trực tiếp** của một entry, bỏ RDN ở bên trái DN:
+To find the **direct parent** of an entry, drop the leftmost RDN from the DN:
 
-- DN hiện tại: `uid=an,ou=People,dc=example,dc=com`.
-- DN cha: `ou=People,dc=example,dc=com`.
-- DN ông/bà: `dc=example,dc=com`.
+- Current DN: `uid=an,ou=People,dc=example,dc=com`.
+- Parent DN: `ou=People,dc=example,dc=com`.
+- Grandparent DN: `dc=example,dc=com`.
 
-Đi từ cha xuống con nghĩa là **thêm RDN mới vào phía trái** DN. Ví dụ, thêm `uid=chi` dưới `ou=People,dc=example,dc=com` sẽ tạo DN `uid=chi,ou=People,dc=example,dc=com`.
+Moving from parent to child means **prepending a new RDN to the left** of the DN. For example, adding `uid=chi` under `ou=People,dc=example,dc=com` produces the DN `uid=chi,ou=People,dc=example,dc=com`.
 
-### Các thành phần tên thường gặp
+### Common Naming Components
 
-| Tiền tố RDN | Thuộc tính | Mục đích điển hình |
+| RDN Prefix | Attribute | Typical Purpose |
 | --- | --- | --- |
-| `dc` | `domainComponent` | Chia tên theo thành phần miền, ví dụ `dc=example,dc=com` |
-| `ou` | `organizationalUnitName` | Đơn vị tổ chức hoặc nhánh logic, ví dụ `ou=People` |
-| `o` | `organizationName` | Tên tổ chức, ví dụ `o=Example Corp` |
-| `cn` | `commonName` | Tên thông dụng của đối tượng, nhóm, dịch vụ |
-| `uid` | `userId` | Mã định danh người dùng theo quy ước thư mục |
+| `dc` | `domainComponent` | Splits a name by domain components, e.g., `dc=example,dc=com` |
+| `ou` | `organizationalUnitName` | Organizational unit or logical branch, e.g., `ou=People` |
+| `o` | `organizationName` | Organization name, e.g., `o=Example Corp` |
+| `cn` | `commonName` | Common name of an object, group, or service |
+| `uid` | `userId` | User identifier by directory convention |
 
-Đây là những **attribute dùng để đặt tên**, không phải các loại thư mục cứng. Ví dụ, một người có thể được đặt tên bằng `uid=an` hoặc `cn=An Nguyen` tùy schema và quy tắc đặt tên.
+These are **attributes used for naming**, not rigid folder types. For example, a person may be named using `uid=an` or `cn=An Nguyen` depending on the schema and naming rules.
 
-**Hai quy tắc quan trọng:**
+**Two important rules:**
 
-1. **RDN phải phân biệt các entry con của cùng cha.** Không thể có hai entry có cùng RDN theo quy tắc so khớp tên của server nằm dưới cùng một entry cha. Nhưng `uid=an,ou=People,...` và `uid=an,ou=Contractors,...` có thể cùng tồn tại vì khác DN đầy đủ.
-2. **DN diễn tả vị trí trong cây.** Khi đổi RDN hoặc chuyển entry sang cha khác, DN của entry thay đổi; các DN của hậu duệ cũng bị ảnh hưởng theo cấu trúc mới. Ứng dụng không nên mặc định DN là mã định danh bất biến vĩnh viễn.
+1. **RDNs must distinguish child entries under the same parent.** Two entries with the same RDN (under the server's name matching rules) cannot exist under the same parent entry. However, `uid=an,ou=People,...` and `uid=an,ou=Contractors,...` can coexist because their full DNs differ.
+2. **A DN expresses position in the tree.** When renaming an RDN or moving an entry to another parent, the entry's DN changes; the DNs of its descendants are also affected according to the new structure. Applications should not assume a DN is a permanently immutable identifier.
 
-Theo RFC 4514, một RDN đôi khi chứa **nhiều cặp attribute–value**, nối bằng dấu `+` (ví dụ `cn=An Nguyen+uid=an`). Khi giá trị DN chứa ký tự đặc biệt như dấu phẩy, cần escape đúng cú pháp: `cn=Doe\, Jane,ou=People,dc=example,dc=com`. Không ghép DN từ chuỗi đầu vào tùy ý.
+According to RFC 4514, an RDN can occasionally contain **multiple attribute–value pairs** joined by `+` (for example, `cn=An Nguyen+uid=an`). When a DN value contains special characters such as a comma, it must be properly escaped: `cn=Doe\, Jane,ou=People,dc=example,dc=com`. Do not construct DNs by concatenating arbitrary input strings.
 
-## 3. Naming context, base DN và Root DSE
+## 3. Naming Context, Base DN, and Root DSE
 
-### Naming context là gì?
+### What is a Naming Context?
 
-Một LDAP server có thể phục vụ một hoặc nhiều **naming context** (các cây con mà server cung cấp). `dc=example,dc=com` trong ví dụ là **điểm bắt đầu của một naming context**. Đây thường cũng là *suffix* mà người quản trị cấu hình cho cơ sở dữ liệu thư mục.
+An LDAP server can serve one or more **naming contexts** (the subtrees provided by the server). `dc=example,dc=com` in the example is the **starting point of a naming context**. This is also commonly the *suffix* that an administrator configures for the directory database.
 
-Naming context **không nhất thiết** luôn bắt đầu bằng `dc`: các hệ thống có thể dùng `o=Example` hoặc cấu trúc tên khác. Và `dc=example,dc=com` chỉ là tên LDAP theo quy ước; nó không làm các bản ghi trong LDAP tự động đồng bộ với DNS.
+A naming context **does not necessarily** always start with `dc`: systems may use `o=Example` or another naming structure. And `dc=example,dc=com` is merely a conventional LDAP name; it does not make records in LDAP automatically synchronize with DNS.
 
-### Root DSE nằm ở đâu?
+### Where is the Root DSE Located?
 
-**Root DSE** (Root Directory Specific Entry) là entry đặc biệt của **từng LDAP server**, truy cập qua DN rỗng `""`. Nó cho biết khả năng và thông tin server, chẳng hạn thuộc tính `namingContexts` nếu server công bố.
+The **Root DSE** (Root Directory Specific Entry) is a special entry belonging to **each LDAP server**, accessed via the empty DN `""`. It describes server capabilities and information, such as the `namingContexts` attribute if the server publishes it.
 
-Root DSE **không phải entry `dc=example,dc=com`**, và **không nằm trong một naming context thông thường**. Vì vậy không được suy ra rằng LDAP luôn có một entry `dc=com` hoặc một entry “root” chứa mọi suffix. Các server khác nhau có thể công bố các naming context khác nhau.
+The Root DSE **is not the `dc=example,dc=com` entry**, and **does not reside within a regular naming context**. Therefore, you must not assume that LDAP always has a `dc=com` entry or a single "root" entry containing every suffix. Different servers may publish different naming contexts.
 
-Ví dụ truy vấn Root DSE bằng công cụ dòng lệnh (tùy server và quyền truy cập):
+Example of querying the Root DSE using a command-line tool (depending on server and access permissions):
 
 ```bash
 ldapsearch -x -H ldaps://ldap.example.com:636 \
   -b "" -s base "(objectClass=*)" namingContexts
 ```
 
-Truy vấn này đặt **search base là DN rỗng** và **scope là `base`**. Nếu server cho phép trả về `namingContexts`, một giá trị có thể là `dc=example,dc=com`.
+This query sets the **search base to the empty DN** and the **scope to `base`**. If the server allows returning `namingContexts`, one value might be `dc=example,dc=com`.
 
-### Phân biệt ba loại base
+### Distinguishing Three Types of Base
 
-| Tên gọi | Vai trò | Ví dụ |
+| Name | Role | Example |
 | --- | --- | --- |
-| Naming context/suffix | Điểm gốc của cây con do server phục vụ | `dc=example,dc=com` |
-| `ContextSource.base` trong Spring LDAP | DN nền mà ứng dụng cấu hình để các thao tác thông thường dùng DN tương đối | `dc=example,dc=com` |
-| Search base của một truy vấn | Entry mà phép tìm kiếm bắt đầu xét | `ou=People,dc=example,dc=com` |
+| Naming context/suffix | Root point of the subtree served by the server | `dc=example,dc=com` |
+| `ContextSource.base` in Spring LDAP | Base DN configured by the application so regular operations use relative DNs | `dc=example,dc=com` |
+| Search base of a query | Entry where the search operation begins evaluation | `ou=People,dc=example,dc=com` |
 
-Ba giá trị này thường liên hệ chặt chẽ nhưng **không đồng nghĩa**. Search base có thể là một nhánh rất nhỏ trong naming context.
+These three values are often closely related but **are not synonymous**. A search base can be a very small branch inside a naming context.
 
-## 4. Entry chứa gì? Schema ràng buộc hình dạng dữ liệu
+## 4. What Does an Entry Contain? Schema Constrains Data Shape
 
-Cây DIT mô tả **vị trí** của entry; còn **schema** mô tả những `objectClass` và `attribute` mà entry được phép hoặc bắt buộc có.
+The DIT describes an entry's **location**; the **schema** describes which `objectClass` values and `attribute`s an entry is allowed or required to have.
 
-Dưới đây là một tập entry mẫu theo định dạng **LDIF** (LDAP Data Interchange Format). Ví dụ minh họa một phần cây ở trên; các entry `uid=binh`, `cn=Support` và nhánh `ou=Applications` có thể được bổ sung tương tự.
+Below is a sample set of entries in **LDIF** (LDAP Data Interchange Format). The example illustrates part of the tree above; entries `uid=binh`, `cn=Support`, and the `ou=Applications` branch can be added similarly.
 
 ```ldif
 dn: dc=example,dc=com
@@ -174,34 +174,34 @@ cn: Developers
 member: uid=an,ou=People,dc=example,dc=com
 ```
 
-Giải thích:
+Explanation:
 
-- `dn` cho biết **vị trí trong cây**. Thứ tự các phần trong DN không phải thứ tự các attribute bên trong entry.
-- `objectClass` quyết định tập attribute phù hợp với schema. `inetOrgPerson` là loại entry người dùng phổ biến; các lớp `person`/`organizationalPerson`/`inetOrgPerson` kế thừa những yêu cầu tương ứng.
-- `cn` là tên hiển thị, `sn` là họ, `mail` là địa chỉ email. `uid=an` trong RDN có giá trị thuộc tính `uid: an` ở entry.
-- `groupOfNames` biểu diễn nhóm bằng attribute `member` có giá trị là **DN của thành viên**. Quan hệ thành viên không làm thay đổi vị trí người dùng trong DIT.
+- `dn` indicates **position in the tree**. The order of components in the DN is not the order of attributes inside the entry.
+- `objectClass` determines the set of attributes that conform to the schema. `inetOrgPerson` is a common user entry type; the `person`/`organizationalPerson`/`inetOrgPerson` classes inherit their respective requirements.
+- `cn` is the common/display name, `sn` is the surname, and `mail` is the email address. `uid=an` in the RDN corresponds to the `uid: an` attribute value on the entry.
+- `groupOfNames` represents a group using the `member` attribute whose value is the **DN of the member**. Group membership does not change the user's location in the DIT.
 
-Khi thực hành trên một server cụ thể, phải kiểm tra schema đang được cài đặt: mỗi `objectClass` có quy định thuộc tính bắt buộc, thuộc tính được phép và quy tắc so khớp. Quyền sửa entry, chính sách đặt tên và khả năng tạo các loại entry còn phụ thuộc cấu hình server.
+When practicing against a specific server, you must inspect the installed schema: each `objectClass` defines required attributes, allowed attributes, and matching rules. Entry modification permissions, naming policies, and the ability to create entry types also depend on server configuration.
 
-## 5. Tìm kiếm trong cây: base, scope và filter
+## 5. Searching in the Tree: Base, Scope, and Filter
 
-Một phép tìm kiếm LDAP thường có ba phần chính:
+An LDAP search operation typically has three main parts:
 
-1. **Base DN**: bắt đầu tại entry nào?
-2. **Scope**: xét sâu bao nhiêu cấp?
-3. **Filter**: trong các entry được xét, entry nào thỏa điều kiện?
+1. **Base DN**: which entry to start at?
+2. **Scope**: how many levels deep to evaluate?
+3. **Filter**: among the evaluated entries, which ones satisfy the condition?
 
-Giả sử đặt base là `ou=People,dc=example,dc=com` và dữ liệu giống sơ đồ mục 1.
+Suppose the base is set to `ou=People,dc=example,dc=com` and the data matches the diagram in section 1.
 
-| Scope | Phạm vi xét | Entry được xét trong ví dụ |
+| Scope | Evaluation Range | Entries Evaluated in Example |
 | --- | --- | --- |
-| `BASE` / `OBJECT` | Chỉ chính entry base | `ou=People` |
-| `ONELEVEL` | Chỉ các con trực tiếp, không gồm base | `uid=an`, `uid=binh` |
-| `SUBTREE` | Base và mọi cấp hậu duệ | `ou=People`, `uid=an`, `uid=binh` |
+| `BASE` / `OBJECT` | Only the base entry itself | `ou=People` |
+| `ONELEVEL` | Only direct children, excluding the base | `uid=an`, `uid=binh` |
+| `SUBTREE` | The base and all descendant levels | `ou=People`, `uid=an`, `uid=binh` |
 
-**Filter được áp dụng bên trong phạm vi đã chọn.** Ví dụ, với `SUBTREE` nhưng filter `(objectClass=inetOrgPerson)`, entry `ou=People` không được trả về vì không thỏa filter; các entry người dùng phù hợp mới được trả về. Không nên nhầm **các entry được xét theo scope** với **các entry thực sự được trả về**.
+**The filter is applied within the selected scope.** For example, with `SUBTREE` and the filter `(objectClass=inetOrgPerson)`, the `ou=People` entry is not returned because it does not match the filter; only matching user entries are returned. Do not confuse **entries evaluated by the scope** with **entries actually returned**.
 
-Ví dụ tìm người dùng `uid=an` dưới nhánh People:
+Example of finding user `uid=an` under the People branch:
 
 ```bash
 ldapsearch -x -H ldaps://ldap.example.com:636 \
@@ -209,23 +209,23 @@ ldapsearch -x -H ldaps://ldap.example.com:636 \
   -s one "(uid=an)" dn cn mail
 ```
 
-Trong lệnh trên, `-b` xác định base, `-s one` xác định scope một cấp và `(uid=an)` là filter. `-x` yêu cầu xác thực đơn giản; lệnh không có tham số bind sẽ thường thử truy cập ẩn danh. Việc có kết quả hay không phụ thuộc dữ liệu, chính sách xác thực và quyền đọc trên server.
+In the command above, `-b` specifies the base, `-s one` specifies a one-level scope, and `(uid=an)` is the filter. `-x` requests simple authentication; a command without bind parameters will typically attempt anonymous access. Whether results are returned depends on the data, authentication policy, and read permissions on the server.
 
-### Chọn scope theo mục tiêu
+### Choosing Scope by Goal
 
-- **Đọc đúng một entry đã biết DN**: dùng lookup hoặc scope `BASE`.
-- **Liệt kê các user đặt trực tiếp dưới `ou=People`**: dùng `ONELEVEL`.
-- **Tìm user nằm trong nhiều OU con lồng nhau** (ví dụ `ou=Engineering,ou=People,...`): dùng `SUBTREE` từ `ou=People`.
+- **Read a single entry whose DN is already known**: use lookup or `BASE` scope.
+- **List users placed directly under `ou=People`**: use `ONELEVEL`.
+- **Find users located across multiple nested child OUs** (e.g., `ou=Engineering,ou=People,...`): use `SUBTREE` starting from `ou=People`.
 
-Chọn base càng sát vùng dữ liệu cần tìm càng tốt. Scope quá rộng có thể làm tăng chi phí truy vấn, chạm giới hạn số kết quả hoặc khiến dữ liệu ngoài phạm vi nghiệp vụ lọt vào kết quả.
+Set the base as close to the target data region as possible. An overly broad scope can increase query cost, hit result size limits, or allow out-of-scope business data into the results.
 
-## 6. Liên hệ với Spring LDAP
+## 6. Connection to Spring LDAP
 
-Spring LDAP cung cấp các API như `LdapTemplate`, `LdapClient` và ODM để làm việc với entry bằng Java. DIT quyết định **DN nào phải truyền cho API** và **query cần bắt đầu từ nhánh nào**.
+Spring LDAP provides APIs such as `LdapTemplate`, `LdapClient`, and ODM to work with entries in Java. The DIT determines **which DN must be passed to the API** and **which branch the query must start from**.
 
-### 6.1. Cấu hình `ContextSource` với base DN
+### 6.1. Configuring `ContextSource` with a Base DN
 
-Ví dụ cấu hình bean Spring (URL, bind DN và cây minh họa cần được thay bằng giá trị của hệ thống thực):
+Example Spring bean configuration (the URL, bind DN, and illustrative tree must be replaced with values from your actual system):
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -255,21 +255,21 @@ public class LdapConfig {
 }
 ```
 
-Khi `ContextSource` có `base = dc=example,dc=com`, những DN dùng trong các thao tác Spring LDAP thông thường được hiểu là **tương đối với base này**:
+When `ContextSource` has `base = dc=example,dc=com`, DNs used in regular Spring LDAP operations are interpreted as **relative to this base**:
 
-| DN tương đối truyền cho Spring LDAP | DN đầy đủ trên server |
+| Relative DN Passed to Spring LDAP | Full DN on Server |
 | --- | --- |
 | `""` | `dc=example,dc=com` |
 | `ou=People` | `ou=People,dc=example,dc=com` |
 | `uid=an,ou=People` | `uid=an,ou=People,dc=example,dc=com` |
 
-**Lỗi thường gặp:** đã đặt `source.setBase("dc=example,dc=com")` nhưng tiếp tục truyền `ou=People,dc=example,dc=com` làm search base. Điều đó có thể khiến đường dẫn bị cộng lặp suffix và dẫn đến lỗi không tìm thấy entry. Trong ví dụ này, chỉ truyền `ou=People` cho query.
+**Common mistake:** setting `source.setBase("dc=example,dc=com")` and still passing `ou=People,dc=example,dc=com` as the search base. This can cause the suffix to be appended twice and result in entry-not-found errors. In this example, pass only `ou=People` to the query.
 
-Nếu cần tạo **DN đầy đủ làm giá trị của attribute** như `member`, phải dùng DN tuyệt đối thích hợp; DN tương đối chỉ áp dụng cho các thao tác dựa trên `ContextSource.base`, không tự động đúng cho mọi thuộc tính chứa DN.
+If you need to construct a **full DN as an attribute value** such as `member`, you must use the appropriate absolute DN; relative DNs only apply to operations anchored to `ContextSource.base` and are not automatically valid for attributes holding DNs.
 
-### 6.2. Tìm entry theo nhánh bằng `LdapTemplate`
+### 6.2. Searching Entries by Branch with `LdapTemplate`
 
-Ví dụ sau lấy `cn` của các entry có `objectClass=inetOrgPerson` **nằm trực tiếp dưới** `ou=People`:
+The following example retrieves `cn` for entries with `objectClass=inetOrgPerson` **located directly under** `ou=People`:
 
 ```java
 import java.util.List;
@@ -299,20 +299,20 @@ public class PeopleDirectory {
 }
 ```
 
-Trong đoạn code:
+In the code snippet:
 
-- `base("ou=People")` chọn nhánh People **tương đối** với base đã cấu hình.
-- `SearchScope.ONELEVEL` chỉ xét con trực tiếp. Đổi thành `SearchScope.SUBTREE` để xét cả các OU con.
-- `where("objectClass").is("inetOrgPerson")` tạo filter LDAP. Khi cần lọc theo dữ liệu người dùng, dùng API xây filter này thay vì tự nối chuỗi filter không được escape.
-- `AttributesMapper` chuyển attribute của mỗi entry tìm được thành giá trị Java.
+- `base("ou=People")` selects the People branch **relative** to the configured base.
+- `SearchScope.ONELEVEL` evaluates only direct children. Change to `SearchScope.SUBTREE` to include child OUs.
+- `where("objectClass").is("inetOrgPerson")` builds an LDAP filter. When filtering by user input, use this filter-builder API instead of concatenating unescaped filter strings.
+- `AttributesMapper` converts the attributes of each found entry into a Java value.
 
-`LdapClient` cũng cung cấp cách tìm kiếm fluent, và ODM cho phép gắn DN với đối tượng Java bằng các annotation như `@Entry`, `@Id` và `@DnAttribute`. Dù dùng API nào, ý nghĩa của base, DN và nhánh vẫn không đổi.
+`LdapClient` also offers a fluent search style, and ODM lets you bind DNs to Java objects with annotations such as `@Entry`, `@Id`, and `@DnAttribute`. Regardless of which API is used, the meaning of base, DN, and branches remains the same.
 
-### 6.3. Tạo DN bằng `LdapNameBuilder`
+### 6.3. Building DNs with `LdapNameBuilder`
 
-Khi người dùng cung cấp giá trị RDN (ví dụ `uid`), không nên tự viết `"uid=" + uid + ",ou=People"`. Dấu phẩy, dấu cộng, dấu gạch chéo ngược và các ký tự đặc biệt trong giá trị có thể làm DN sai cấu trúc.
+When a user supplies an RDN value (such as `uid`), do not manually write `"uid=" + uid + ",ou=People"`. Commas, plus signs, backslashes, and special characters in the value can produce a malformed DN.
 
-Spring LDAP có `LdapNameBuilder` giúp tạo DN và escape phần giá trị:
+Spring LDAP provides `LdapNameBuilder` to construct DNs and escape the value parts:
 
 ```java
 import javax.naming.Name;
@@ -326,67 +326,67 @@ public Name userDnRelativeToContextBase(String uid) {
 }
 ```
 
-Với `uid = "an"`, kết quả là `uid=an,ou=People`. Khi truyền DN này cho `LdapTemplate` trong cấu hình mục 6.1, server sẽ truy cập entry `uid=an,ou=People,dc=example,dc=com`.
+With `uid = "an"`, the result is `uid=an,ou=People`. When passing this DN to `LdapTemplate` using the configuration in section 6.1, the server accesses the entry `uid=an,ou=People,dc=example,dc=com`.
 
-**DN escaping và LDAP filter escaping là hai việc khác nhau.** Dùng `LdapNameBuilder` cho DN; dùng bộ dựng filter của Spring LDAP hoặc cơ chế escape filter tương ứng cho điều kiện truy vấn.
+**DN escaping and LDAP filter escaping are two different things.** Use `LdapNameBuilder` for DNs; use Spring LDAP's filter builder or the corresponding filter escaping mechanism for query conditions.
 
-## 7. Thiết kế DIT thực tế: tổ chức nhánh cho dễ vận hành
+## 7. Practical DIT Design: Organizing Branches for Operability
 
-Không có một DIT duy nhất đúng cho mọi hệ thống. Các nhánh có thể tổ chức theo loại đối tượng (People/Groups/Services), đơn vị kinh doanh (Engineering/Sales), địa lý hoặc nhiều cấp kết hợp.
+There is no single DIT that fits every system. Branches can be organized by object type (People/Groups/Services), business unit (Engineering/Sales), geography, or a multi-level combination.
 
-Ví dụ, nếu thường truy vấn toàn bộ nhân viên, cấu trúc `ou=People` là điểm bắt đầu dễ hiểu. Nếu cần phân quyền, ủy quyền quản trị hoặc đồng bộ các OU độc lập, chia thành `ou=Engineering,ou=People` và `ou=Sales,ou=People` có thể phù hợp. Tuy nhiên, mỗi cấp phân chia mới ảnh hưởng đến DN, phạm vi tìm kiếm và việc di chuyển entry.
+For example, if you frequently query all employees, an `ou=People` structure is a straightforward starting point. If you need access control, delegated administration, or independent OU synchronization, splitting into `ou=Engineering,ou=People` and `ou=Sales,ou=People` may be appropriate. However, each additional level affects DNs, search scope, and moving entries.
 
-Một số nguyên tắc khi thiết kế:
+Several design principles:
 
-1. **Chọn cách đặt RDN nhất quán**, ví dụ `uid` cho người dùng, `cn` cho nhóm. Kiểm tra tính duy nhất trong cùng cha và yêu cầu của schema.
-2. **Hạn chế đổi vị trí entry thường xuyên.** Di chuyển entry hoặc đổi RDN khiến DN thay đổi; ứng dụng lưu DN và các quan hệ tham chiếu có thể cần cập nhật tương ứng. Việc server hỗ trợ di chuyển và xử lý tham chiếu phụ thuộc triển khai/cấu hình.
-3. **Tách cấu trúc cây khỏi quan hệ nghiệp vụ.** Thành viên nhóm nên được mô hình hóa bằng attribute nhóm phù hợp, thay vì đặt entry người dùng bên trong entry nhóm chỉ để biểu diễn membership.
-4. **Đặt search base đủ hẹp** và áp dụng filter, giới hạn kết quả/phân trang, timeout phù hợp khi dữ liệu lớn. Chính sách truy cập có thể che một phần DIT đối với tài khoản bind.
-5. **Đảm bảo kết nối an toàn.** Truy vấn hoặc bind tới thư mục thật cần TLS (LDAPS hoặc StartTLS) và kiểm tra chứng chỉ; không đặt mật khẩu bind cố định trong mã nguồn.
+1. **Choose consistent RDN naming**, such as `uid` for users and `cn` for groups. Verify uniqueness under the same parent and check schema requirements.
+2. **Avoid moving entries frequently.** Moving an entry or changing its RDN changes its DN; applications storing DNs and referencing relationships may need corresponding updates. Whether the server supports moves and reference handling depends on its implementation/configuration.
+3. **Separate tree structure from business relationships.** Group membership should be modeled with appropriate group attributes rather than placing user entries inside group entries solely to represent membership.
+4. **Keep the search base sufficiently narrow** and apply appropriate filters, result limits/pagination, and timeouts for large datasets. Access control policies may hide portions of the DIT from the bind account.
+5. **Ensure secure connections.** Queries or binds against a real directory require TLS (LDAPS or StartTLS) with certificate verification; do not hardcode bind passwords in source code.
 
-### Những nhầm lẫn cần tránh
+### Common Pitfalls to Avoid
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `No Such Object` khi đã nhìn thấy entry trên sơ đồ | Search base sai, cộng lặp suffix, entry chưa tồn tại hoặc server trả kết quả hạn chế theo quyền | Đọc lại DN, `ContextSource.base`, nhánh thực tế và quyền bind |
-| `ONELEVEL` không tìm được user nằm sâu trong OU con | Scope chỉ xét con trực tiếp | Dùng `SUBTREE` khi cần toàn bộ hậu duệ |
-| Tìm thấy nhóm nhưng không thấy user trong nhánh Groups | Membership là giá trị `member` trỏ tới DN bên People | Đọc attribute `member` rồi tra cứu entry theo DN |
-| Hai người cùng `cn` làm truy vấn nhầm | `cn` không nhất thiết là khóa duy nhất của mọi người dùng | Dùng RDN/định danh phù hợp và filter đủ chặt |
-| Rename làm tham chiếu `member` cũ không còn đúng | DN của user thay đổi, tham chiếu chưa được điều chỉnh | Xem chính sách referential integrity và quy trình cập nhật tham chiếu |
-| Filter đúng nhưng không trả đủ kết quả | Base, scope, ACL, size limit hoặc filter loại các entry | Kiểm tra từng thành phần và giới hạn phía server |
+| `No Such Object` even though the entry is visible in the diagram | Wrong search base, duplicated suffix, entry does not exist yet, or server restricts results by permissions | Re-check the DN, `ContextSource.base`, actual branch, and bind permissions |
+| `ONELEVEL` cannot find users nested in child OUs | Scope only evaluates direct children | Use `SUBTREE` when all descendants are needed |
+| Found the group but cannot find users in the Groups branch | Membership is stored as `member` values pointing to DNs in People | Read the `member` attribute and look up entries by DN |
+| Two people sharing the same `cn` cause ambiguous queries | `cn` is not guaranteed to be a unique key for all users | Use an appropriate RDN/identifier and a sufficiently strict filter |
+| Rename leaves old `member` references stale | User DN changed while references were not updated | Review referential integrity policy and reference update workflow |
+| Filter is correct but not all results are returned | Base, scope, ACL, size limit, or filter excludes entries | Check each component and server-side limits |
 
-## 8. Tự luyện tập với cây ví dụ
+## 8. Practice with the Example Tree
 
-Xét sơ đồ DIT ở mục 1 và `ContextSource.base = dc=example,dc=com`.
+Consider the DIT diagram in section 1 and `ContextSource.base = dc=example,dc=com`.
 
-**Bài 1.** DN đầy đủ của entry `cn=Support` là gì? Cha trực tiếp của nó có DN nào?
+**Exercise 1.** What is the full DN of the `cn=Support` entry? What is the DN of its direct parent?
 
-**Bài 2.** Muốn liệt kê các nhóm nằm trực tiếp dưới `ou=Groups`, nên chọn search base tương đối nào và scope nào?
+**Exercise 2.** To list groups located directly under `ou=Groups`, which relative search base and scope should you choose?
 
-**Bài 3.** Nếu có thêm `uid=lan,ou=Engineering,ou=People,dc=example,dc=com`, truy vấn bắt đầu tại `ou=People` với `ONELEVEL` có xét entry Lan không? Cần đổi gì?
+**Exercise 3.** If `uid=lan,ou=Engineering,ou=People,dc=example,dc=com` is added, will a query starting at `ou=People` with `ONELEVEL` evaluate Lan's entry? What needs to be changed?
 
-**Bài 4.** Giả sử `cn=Developers` chứa `member: uid=an,ou=People,dc=example,dc=com`. Entry An có trở thành con của `cn=Developers` không?
+**Exercise 4.** Suppose `cn=Developers` contains `member: uid=an,ou=People,dc=example,dc=com`. Does An's entry become a child of `cn=Developers`?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answers</summary>
 
-1. `cn=Support,ou=Groups,dc=example,dc=com`; cha là `ou=Groups,dc=example,dc=com`.
-2. Search base tương đối `ou=Groups`, scope `ONELEVEL` (kết hợp filter phù hợp để chọn entry nhóm).
-3. Không. Lan là hậu duệ ở hai cấp bên dưới `ou=People`; dùng `SUBTREE` nếu cần bao quát các OU con.
-4. Không. `member` là tham chiếu DN giữa hai nhánh; vị trí của An vẫn là `uid=an,ou=People,...`.
+1. `cn=Support,ou=Groups,dc=example,dc=com`; its parent is `ou=Groups,dc=example,dc=com`.
+2. Relative search base `ou=Groups`, scope `ONELEVEL` (combined with an appropriate filter to select group entries).
+3. No. Lan is a descendant two levels below `ou=People`; use `SUBTREE` if you need to cover child OUs.
+4. No. `member` is a DN reference between two branches; An's location remains `uid=an,ou=People,...`.
 
 </details>
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-**DIT định nghĩa vị trí; DN định danh đường đi; schema quy định dữ liệu; search base và scope xác định phần cây cần truy vấn.** Khi làm việc với Spring LDAP, hãy luôn biết `ContextSource.base` đã được đặt chưa trước khi truyền DN cho `LdapTemplate` hoặc `LdapClient`.
+**The DIT defines location; the DN identifies the path; the schema governs the data; search base and scope determine the portion of the tree to query.** When working with Spring LDAP, always verify whether `ContextSource.base` is set before passing DNs to `LdapTemplate` or `LdapClient`.
 
-Từ nền tảng này, bạn có thể tiếp tục học LDAP filter, xây dựng truy vấn an toàn, tạo/sửa/xóa entry và kiểm thử các thao tác thư mục.
+From this foundation, you can continue learning LDAP filters, building safe queries, creating/modifying/deleting entries, and testing directory operations.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4512 – LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): mô hình DIT, naming context, entry và Root DSE.
-- [RFC 4514 – LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html): định dạng DN, RDN nhiều thuộc tính và escaping.
-- [Spring LDAP – Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): cách `ContextSource` áp dụng base DN.
-- [Spring LDAP – Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): search base, scope và filter.
-- [Spring LDAP – `LdapNameBuilder` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): cách dựng DN bằng Java.
+- [RFC 4512 – LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512.html): DIT model, naming context, entries, and Root DSE.
+- [RFC 4514 – LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514.html): DN format, multi-valued RDNs, and escaping.
+- [Spring LDAP – Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): how `ContextSource` applies the base DN.
+- [Spring LDAP – Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html): search base, scope, and filters.
+- [Spring LDAP – `LdapNameBuilder` API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/support/LdapNameBuilder.html): how to build DNs in Java.

@@ -1,12 +1,12 @@
-# Truy vấn không hợp lệ theo khóa, chỉ mục hoặc kiểu dữ liệu
+# Invalid Queries Due to Keys, Indexes, or Data Types
 
-Trong **Spring Data Cassandra**, một phương thức repository có thể biên dịch thành công nhưng truy vấn CQL vẫn bị Apache Cassandra từ chối khi chạy. Nguyên nhân thường nằm ở ba nhóm: điều kiện `WHERE` không phù hợp với **partition key / clustering key**, lọc hoặc sắp xếp trên cột **không có đường truy cập dữ liệu phù hợp**, và **kiểu dữ liệu CQL không khớp** với giá trị Java hoặc schema thực tế. Hiểu đúng các lỗi này giúp sửa mô hình dữ liệu hoặc câu truy vấn từ gốc, thay vì thêm `ALLOW FILTERING` để tạm vượt qua lỗi.
+In **Spring Data Cassandra**, a repository method may compile cleanly yet still have its CQL query rejected by Apache Cassandra at runtime. The root causes typically fall into three groups: `WHERE` conditions incompatible with the **partition key / clustering key**, filtering or sorting on a column **without an appropriate data access path**, and **CQL data type mismatches** against Java values or the actual schema. Understanding these errors accurately helps fix the data model or query at its root, rather than adding `ALLOW FILTERING` to temporarily bypass the error.
 
-## 1. Vì sao truy vấn hợp lệ về cú pháp vẫn có thể thất bại?
+## 1. Why Can a Syntactically Valid Query Still Fail?
 
-Cassandra phân phối dữ liệu theo **partition key**; bên trong mỗi partition, dữ liệu được sắp theo **clustering columns**. Khác với các hệ quản trị quan hệ thường có bộ tối ưu hóa thực hiện nhiều kiểu quét hoặc join, một truy vấn Cassandra hiệu quả cần có đường đi rõ ràng tới những partition và hàng cần đọc. Một `SELECT` đúng cú pháp SQL-like chưa chắc là truy vấn CQL được phép thực thi.
+Cassandra distributes data by **partition key**; within each partition, data is ordered by **clustering columns**. Unlike relational databases that typically rely on a query optimizer to perform arbitrary scans or joins, an efficient Cassandra query needs a clear path to the partitions and rows it needs to read. A `SELECT` that is valid in SQL-like syntax is not automatically an allowed CQL query.
 
-Ví dụ, hệ thống lưu đơn hàng theo khách hàng và thời gian:
+For example, a system stores orders by customer and timestamp:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop.orders_by_customer (
@@ -19,16 +19,16 @@ CREATE TABLE IF NOT EXISTS shop.orders_by_customer (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id ASC);
 ```
 
-Trong bảng này:
+In this table:
 
-| Thành phần | Vai trò | Hệ quả đối với truy vấn |
+| Component | Role | Consequence for Queries |
 | --- | --- | --- |
-| `customer_id` | Partition key | Xác định partition chứa đơn hàng của một khách hàng. |
-| `placed_at` | Clustering column thứ nhất | Cho phép giới hạn khoảng thời gian sau khi đã xác định partition. |
-| `order_id` | Clustering column thứ hai | Phân biệt các đơn cùng thời điểm; khi lọc theo clustering key phải tôn trọng thứ tự khóa. |
-| `status`, `total_amount` | Cột thường | Không tự tạo đường truy cập để lọc/sắp xếp tùy ý. |
+| `customer_id` | Partition key | Identifies the partition holding a customer's orders. |
+| `placed_at` | First clustering column | Enables bounding a time range once the partition is identified. |
+| `order_id` | Second clustering column | Distinguishes orders at the same timestamp; filtering on clustering keys must respect key order. |
+| `status`, `total_amount` | Regular columns | Do not automatically provide an access path for arbitrary filtering/sorting. |
 
-Truy vấn sau là một mẫu truy cập phù hợp với cấu trúc bảng:
+The following query is an access pattern suited to the table structure:
 
 ```sql
 SELECT *
@@ -38,125 +38,125 @@ WHERE customer_id = ?
   AND placed_at < ?;
 ```
 
-Dấu `?` là **bind marker** cho truy vấn có tham số trong ứng dụng hoặc driver; khi thử trực tiếp bằng `cqlsh`, hãy thay bằng các giá trị CQL hợp lệ. Điều kiện có partition key chính xác và khoảng giá trị của clustering column đứng đầu.
+The `?` is a **bind marker** for parameterized queries in the application or driver; when testing directly in `cqlsh`, replace it with valid CQL literals. The condition includes the exact partition key and a range on the leading clustering column.
 
-> **Nguyên tắc:** Thiết kế bảng Cassandra theo các mẫu truy vấn cần phục vụ. Việc một cột tồn tại trong bảng không đồng nghĩa có thể dùng cột đó làm điều kiện lọc hoặc sắp xếp tùy ý.
+> **Principle:** Design Cassandra tables around the query patterns to be served. The existence of a column in a table does not mean it can be used for arbitrary filtering or sorting.
 
-## 2. Nhóm lỗi về partition key và clustering key
+## 2. Partition Key and Clustering Key Errors
 
-### 2.1. Thiếu partition key
+### 2.1. Missing Partition Key
 
 ```sql
--- Không xác định partition của khách hàng nào
+-- Does not specify which customer's partition
 SELECT * FROM shop.orders_by_customer
 WHERE placed_at >= ?;
 ```
 
-Đây là yêu cầu tìm theo thời gian trên nhiều partition. Cassandra thường từ chối truy vấn vì không có đường truy cập phù hợp, hoặc yêu cầu lọc dữ liệu khi chưa có cơ chế truy cập khác. Việc thêm `LIMIT` không sửa được vấn đề định tuyến: giới hạn số hàng trả về không đảm bảo giới hạn lượng dữ liệu phải quét.
+This requests a time-based lookup across multiple partitions. Cassandra typically rejects the query because there is no suitable access path, or requires filtering when no other access mechanism exists. Adding `LIMIT` does not fix the routing issue: limiting the number of returned rows does not guarantee limiting the amount of data scanned.
 
-**Cách xử lý:** Nếu tính năng cần xem đơn theo khách hàng, bổ sung `customer_id` trong `WHERE`. Nếu cần xem mọi đơn trong một khoảng thời gian, thiết kế **bảng truy vấn riêng** theo bucket thời gian hoặc một mô hình partition thích hợp với lưu lượng thực tế; xác định rõ số partition phải đọc.
+**How to handle:** If the feature needs to view orders for a customer, add `customer_id` in `WHERE`. If it needs to view all orders across a time range, design a **dedicated query table** using time buckets or a partition model suited to actual traffic; clearly determine how many partitions must be read.
 
-### 2.2. Bỏ qua clustering column đứng trước
+### 2.2. Skipping a Preceding Clustering Column
 
 ```sql
--- Có customer_id nhưng bỏ qua placed_at, lọc trực tiếp order_id
+-- Has customer_id but skips placed_at, filtering directly on order_id
 SELECT * FROM shop.orders_by_customer
 WHERE customer_id = ? AND order_id = ?;
 ```
 
-Vì `order_id` đứng sau `placed_at` trong clustering key, truy vấn không thể tùy ý bỏ qua cột đứng trước rồi coi `order_id` như khóa tra cứu độc lập. Tương tự, việc đặt điều kiện bằng/range lên clustering columns phải tuân theo các hạn chế thứ tự và loại phép so sánh mà phiên bản Cassandra hỗ trợ.
+Because `order_id` comes after `placed_at` in the clustering key, the query cannot arbitrarily skip the preceding column and treat `order_id` as an independent lookup key. Likewise, placing equality/range conditions on clustering columns must obey the ordering rules and comparison operators supported by your Cassandra version.
 
-**Cách xử lý:** Nếu biết thời gian, truy vấn bằng `customer_id` cùng các clustering column hợp lệ. Nếu nghiệp vụ thường xuyên tìm đơn chỉ bằng `order_id`, tạo bảng như `orders_by_id` với `order_id` làm partition key, rồi ghi dữ liệu tương ứng ở cả hai bảng theo quy trình cập nhật có kiểm soát.
+**How to handle:** If the timestamp is known, query using `customer_id` along with valid clustering columns. If the business frequently looks up orders solely by `order_id`, create a table such as `orders_by_id` with `order_id` as the partition key, and write corresponding data to both tables under a controlled update workflow.
 
-### 2.3. Sắp xếp sai cột hoặc sai phạm vi
+### 2.3. Sorting by the Wrong Column or Scope
 
 ```sql
--- status không phải clustering column của bảng
+-- status is not a clustering column of the table
 SELECT * FROM shop.orders_by_customer
 WHERE customer_id = ?
 ORDER BY status ASC;
 ```
 
-Trong CQL, `ORDER BY` chủ yếu dựa trên **clustering columns** của partition đang được truy vấn; một secondary index trên `status` cũng không biến cột đó thành khóa sắp xếp của bảng. Muốn hiển thị theo trạng thái hoặc một thứ tự mới ở quy mô lớn, cần cân nhắc bảng phục vụ đúng thứ tự truy cập, hoặc sắp xếp phía ứng dụng **chỉ khi tập kết quả đã được giới hạn nhỏ và rõ ràng**.
+In CQL, `ORDER BY` is primarily based on the **clustering columns** of the queried partition; even a secondary index on `status` does not turn that column into a table sort key. To display by status or a new ordering at scale, consider a table serving that exact access order, or sort in the application **only when the result set is already tightly bounded and small**.
 
-### 2.4. Partition key gồm nhiều thành phần
+### 2.4. Multi-Component Partition Keys
 
-Với khóa `PRIMARY KEY ((tenant_id, customer_id), placed_at)`, `tenant_id` và `customer_id` **cùng tạo thành partition key**, khác với trường hợp một cột chỉ là clustering key. Bỏ một thành phần partition key trong truy vấn tra cứu thông thường có thể làm truy vấn không hợp lệ. Đừng nhầm dấu ngoặc kép `((...))` của partition key tổng hợp với thứ tự clustering column bên ngoài.
+With `PRIMARY KEY ((tenant_id, customer_id), placed_at)`, `tenant_id` and `customer_id` **together form the partition key**, unlike a column that is merely a clustering key. Omitting one component of the partition key in a standard lookup query can make the query invalid. Do not confuse the nested parentheses `((...))` of a composite partition key with the ordering of clustering columns outside them.
 
-## 3. Nhóm lỗi về chỉ mục và điều kiện lọc
+## 3. Index and Filtering Errors
 
-### 3.1. Lọc theo cột thường không có đường truy cập phù hợp
+### 3.1. Filtering on Regular Columns Without an Appropriate Access Path
 
 ```sql
--- status là cột thường, chưa có index/bảng truy cập phù hợp
+-- status is a regular column without a suitable index/access table
 SELECT * FROM shop.orders_by_customer
 WHERE status = ?;
 ```
 
-Thông báo từ máy chủ thường đề cập việc truy vấn **có thể cần filtering** hoặc không đủ điều kiện khóa. Điều này khác với lỗi cú pháp: Cassandra hiểu câu lệnh nhưng không có chiến lược truy cập chấp nhận được theo schema và các điều kiện hiện tại.
+The server message typically mentions that the query **may require filtering** or lacks sufficient key conditions. This differs from a syntax error: Cassandra understands the statement but has no acceptable access strategy given the current schema and predicates.
 
-Các lựa chọn sửa lỗi cần đặt trong bối cảnh mẫu truy vấn:
+Fix options should be evaluated in the context of the query pattern:
 
-1. **Bảng theo truy vấn**: nếu thường tra cứu đơn theo trạng thái trong một tenant/khoảng thời gian, thiết kế bảng như `orders_by_tenant_status_day`, với partition và clustering key cho phép giới hạn lượng dữ liệu đọc. Tránh partition quá lớn hoặc một partition duy nhất cho mọi bản ghi cùng trạng thái.
-2. **Secondary index / Storage-Attached Index (SAI)**: cân nhắc khi phiên bản, cấu hình Cassandra và kiểu truy vấn hỗ trợ; kiểm tra độ chọn lọc, quy mô dữ liệu, số partition bị chạm và hiệu năng thực tế. SAI không hiện diện ở mọi phiên bản/triển khai.
-3. **Lọc trong ứng dụng**: chỉ phù hợp khi đã đọc một tập nhỏ bằng partition key và giới hạn rõ ràng, đồng thời có thể chấp nhận chi phí truyền dữ liệu.
+1. **Query-driven table**: if frequently looking up orders by status within a tenant/time range, design a table such as `orders_by_tenant_status_day`, with partition and clustering keys allowing bounded reads. Avoid oversized partitions or a single partition for all records sharing a status.
+2. **Secondary index / Storage-Attached Index (SAI)**: consider when supported by your Cassandra version, configuration, and query type; evaluate selectivity, data scale, number of partitions touched, and real-world performance. SAI is not present in every version/deployment.
+3. **In-application filtering**: only appropriate after reading a small set via partition key with clear bounds, while accepting the data transfer cost.
 
-Ví dụ về cú pháp tạo **secondary index truyền thống** (cần đánh giá trước khi dùng trong hệ thống thật):
+Example syntax for creating a **traditional secondary index** (evaluate thoroughly before using in production):
 
 ```sql
 CREATE INDEX IF NOT EXISTS orders_by_customer_status_idx
 ON shop.orders_by_customer (status);
 ```
 
-Tạo index không đảm bảo mọi truy vấn theo `status` đều hiệu quả, đặc biệt khi giá trị có độ chọn lọc thấp và dữ liệu nằm rải rác trên nhiều partition. Hãy kiểm tra bằng dữ liệu và tải gần với thực tế.
+Creating an index does not guarantee every query on `status` will perform well, especially when values have low selectivity and data is scattered across many partitions. Test with realistic data and load.
 
-### 3.2. Vì sao không nên chữa lỗi bằng `ALLOW FILTERING`?
+### 3.2. Why You Should Not Fix Errors with `ALLOW FILTERING`
 
 ```sql
--- Có thể ép Cassandra lọc nhiều dữ liệu; không phải phương án mặc định
+-- Can force Cassandra to filter large amounts of data; not a default solution
 SELECT * FROM shop.orders_by_customer
 WHERE status = ? ALLOW FILTERING;
 ```
 
-`ALLOW FILTERING` là xác nhận cho phép máy chủ thực hiện công việc lọc mà truy vấn bình thường có thể bị từ chối. Nó **không tạo index**, không biến điều kiện lọc thành truy cập theo partition key, và có thể gây độ trễ/chi phí I/O rất cao khi dữ liệu tăng. Một số ràng buộc CQL khác vẫn có thể khiến truy vấn bị từ chối dù có mệnh đề này. Chỉ xem xét nó sau khi đo đạc, biết rõ phạm vi dữ liệu và chấp nhận được chi phí.
+`ALLOW FILTERING` is an acknowledgment permitting the server to perform filtering work that a normal query would reject. It **does not create an index**, does not turn a filter predicate into partition-key access, and can cause very high latency and I/O cost as data grows. Certain other CQL constraints can still cause the query to be rejected even with this clause. Only consider it after benchmarking, knowing the exact data scope, and accepting the cost.
 
-## 4. Nhóm lỗi kiểu dữ liệu, ánh xạ entity và schema
+## 4. Data Type, Entity Mapping, and Schema Mismatch Errors
 
-### 4.1. Giá trị truy vấn không khớp kiểu CQL
+### 4.1. Query Values Not Matching CQL Types
 
-Schema ví dụ khai báo:
+The example schema declares:
 
-| Cột CQL | Kiểu Cassandra | Kiểu Java thường dùng |
+| CQL Column | Cassandra Type | Common Java Type |
 | --- | --- | --- |
 | `customer_id`, `order_id` | `uuid` | `java.util.UUID` |
 | `placed_at` | `timestamp` | `java.time.Instant` |
 | `status` | `text` | `String` |
 | `total_amount` | `decimal` | `java.math.BigDecimal` |
 
-Ví dụ sai về kiểu:
+Example type mismatch:
 
 ```sql
--- customer_id là uuid, không phải một chuỗi tùy ý
+-- customer_id is uuid, not an arbitrary string
 SELECT * FROM shop.orders_by_customer
-WHERE customer_id = 'khach-hang-A';
+WHERE customer_id = 'customer-A';
 ```
 
-Trong ứng dụng, cũng không nên truyền `String` bất kỳ vào tham số được định nghĩa là `UUID`. Hãy kiểm tra/parse dữ liệu ở lớp API trước khi gọi repository:
+In the application, you also should not pass an arbitrary `String` into a parameter defined as `UUID`. Validate/parse the input at the API layer before calling the repository:
 
 ```java
 UUID customerId;
 try {
     customerId = UUID.fromString(rawCustomerId);
 } catch (IllegalArgumentException ex) {
-    throw new IllegalArgumentException("customerId phải là UUID hợp lệ", ex);
+    throw new IllegalArgumentException("customerId must be a valid UUID", ex);
 }
 ```
 
-Các lỗi khác có thể xuất hiện **trước khi** yêu cầu tới máy chủ nếu driver không tìm được codec chuyển giá trị Java sang kiểu CQL, hoặc khi Spring Data không ánh xạ được thuộc tính. Đừng mặc định mọi lỗi kiểu dữ liệu đều là `InvalidQueryException` từ Cassandra.
+Other errors can surface **before** the request reaches the server if the driver cannot find a codec to convert a Java value to a CQL type, or when Spring Data cannot map a property. Do not assume every data type error is an `InvalidQueryException` from Cassandra.
 
-### 4.2. Khóa trong entity phải khớp khóa của bảng
+### 4.2. Entity Keys Must Match Table Keys
 
-Một cách ánh xạ cho schema ở trên (lược bỏ import, constructor và accessor để tập trung vào khóa):
+One way to map the schema above (imports, constructors, and accessors omitted to focus on the key):
 
 ```java
 @PrimaryKeyClass
@@ -181,7 +181,7 @@ public class OrderKey implements java.io.Serializable {
     )
     private UUID orderId;
 
-    // Constructor, getter/setter, equals và hashCode phù hợp.
+    // Appropriate constructor, getters/setters, equals, and hashCode.
 }
 
 @Table("orders_by_customer")
@@ -195,13 +195,13 @@ public class OrderByCustomer {
     @Column("total_amount")
     private BigDecimal totalAmount;
 
-    // Constructor và getter/setter.
+    // Constructor and getters/setters.
 }
 ```
 
-Chú ý `@PrimaryKeyColumn` phân biệt `PARTITIONED` và `CLUSTERED`, đồng thời `ordinal` phản ánh thứ tự từng thành phần khóa. Kiểu Java của từng trường phải tương thích với schema CQL. Một thay đổi schema nhưng không cập nhật entity, repository và truy vấn tương ứng có thể tạo lỗi lúc khởi động, lúc bind giá trị, hoặc khi thực thi.
+Notice that `@PrimaryKeyColumn` distinguishes `PARTITIONED` and `CLUSTERED`, and `ordinal` reflects the order of each key component. The Java type of each field must be compatible with the CQL schema. Changing the schema without updating the corresponding entity, repository, and queries can produce errors at startup, during value binding, or at execution time.
 
-### 4.3. Truy vấn repository sử dụng bind parameter
+### 4.3. Repository Queries Using Bind Parameters
 
 ```java
 public interface OrderByCustomerRepository
@@ -215,9 +215,9 @@ public interface OrderByCustomerRepository
 }
 ```
 
-Ví dụ này giả định ứng dụng đã cấu hình keyspace `shop`. Spring Data Cassandra bind tham số và chuyển đổi các kiểu phù hợp; phương thức Java tồn tại không có nghĩa Cassandra sẽ chấp nhận một `WHERE` sai khóa. Với truy vấn phát sinh từ tên phương thức repository, vẫn phải kiểm tra CQL thực tế và schema, thay vì suy ra chỉ từ tên phương thức.
+This example assumes the application is configured with the `shop` keyspace. Spring Data Cassandra binds parameters and converts compatible types; the existence of a Java method does not mean Cassandra will accept a `WHERE` clause with invalid keys. For queries derived from repository method names, still verify the actual generated CQL and schema rather than inferring behavior solely from the method name.
 
-Khi cần ghép điều kiện theo nghiệp vụ, `CassandraTemplate` cũng cung cấp API `Query`/`Criteria`:
+When composing business criteria dynamically, `CassandraTemplate` also provides the `Query`/`Criteria` API:
 
 ```java
 Query query = Query.query(Criteria.where("customer_id").is(customerId))
@@ -229,57 +229,57 @@ List<OrderByCustomer> rows = cassandraTemplate.select(
 );
 ```
 
-API xây dựng truy vấn giúp tránh tự nối chuỗi CQL và hỗ trợ ánh xạ cột; nó **không tự sửa** các điều kiện trái với thiết kế khóa Cassandra. Đối với dữ liệu đầu vào từ người dùng, luôn kiểm tra kiểu, null và khoảng thời gian (`fromInclusive < toExclusive`) trước khi tạo truy vấn.
+The query builder API helps avoid manual CQL string concatenation and handles column mapping; it **does not automatically fix** conditions that violate Cassandra's key design. For user-supplied input, always validate types, nulls, and time ranges (`fromInclusive < toExclusive`) before building the query.
 
-### 4.4. Schema thật khác schema ứng dụng kỳ vọng
+### 4.4. Actual Schema Differs from Application Expectations
 
-Các trường hợp dễ bỏ sót:
+Easily overlooked cases:
 
-- Entity khai báo `@Column("order_status")` nhưng bảng chỉ có `status`.
-- Một môi trường dùng `customer_id uuid`, môi trường khác từng tạo cột là `text`.
-- Cấu hình keyspace trỏ nhầm môi trường hoặc bảng chưa được triển khai.
-- Thứ tự/clustering key trong migration khác định nghĩa `@PrimaryKeyColumn`.
-- Trường collection, UDT hoặc `frozen` không có cấu hình mapping/codec tương ứng.
+- The entity declares `@Column("order_status")` while the table only has `status`.
+- One environment uses `customer_id uuid`, while another environment previously created the column as `text`.
+- Keyspace configuration points to the wrong environment or the table has not been deployed yet.
+- Clustering key order in migrations differs from `@PrimaryKeyColumn` definitions.
+- Collection, UDT, or `frozen` fields lack corresponding mapping/codec configuration.
 
-Kiểm tra schema thực sự đang hoạt động bằng `cqlsh`:
+Inspect the actual active schema with `cqlsh`:
 
 ```sql
 DESCRIBE TABLE shop.orders_by_customer;
 ```
 
-So sánh kết quả với migration và entity, rồi sửa **đúng nguồn sai lệch**. Không tự thay kiểu một cột khóa trên hệ thống đang có dữ liệu nếu chưa lập kế hoạch di trú và tương thích truy vấn.
+Compare the output against migrations and entities, then fix the **exact source of discrepancy**. Do not alter a key column's type on a system with existing data without planning migration and query compatibility.
 
-## 5. Đọc lỗi ở đúng lớp
+## 5. Reading Errors at the Right Layer
 
-Một truy vấn thất bại có thể đi qua nhiều lớp của hệ thống:
+A failing query can pass through multiple layers of the system:
 
 ```mermaid
 flowchart TD
     A[API / Service] --> B[Spring Data Repository / CassandraTemplate]
-    B --> C[Mapping và chuyển kiểu Java]
+    B --> C[Mapping and Java type conversion]
     C --> D[DataStax Java Driver]
-    D --> E[Cassandra: kiểm tra CQL và schema]
-    E --> F{Truy vấn hợp lệ?}
-    F -->|Có| G[Thực thi và trả kết quả]
-    F -->|Không| H[Lỗi từ Cassandra]
-    C --> I[Lỗi mapping hoặc codec phía ứng dụng]
+    D --> E[Cassandra: CQL and schema validation]
+    E --> F{Valid query?}
+    F -->|Yes| G[Execute and return results]
+    F -->|No| H[Error from Cassandra]
+    C --> I[Application-side mapping or codec error]
     H --> J[Driver exception / Spring exception translation]
-    I --> K[Phân tích root cause]
+    I --> K[Root cause analysis]
     J --> K
 ```
 
-| Biểu hiện / ngoại lệ tiêu biểu | Đầu mối cần kiểm tra | Hướng xử lý |
+| Symptom / Typical Exception | Clue to Inspect | Handling Direction |
 | --- | --- | --- |
-| Driver báo `InvalidQueryException`, hoặc thông báo cần filtering | Điều kiện `WHERE`, partition/clustering key, index | Viết lại truy vấn hoặc thiết kế bảng theo mẫu truy cập. |
-| Lỗi cú pháp CQL (`SyntaxError` ở phía driver) | Câu lệnh, tên cột, dấu câu, từ khóa | Sửa cú pháp và kiểm tra bằng CQL tương đương. |
-| `CodecNotFoundException` hoặc lỗi chuyển đổi | Kiểu Java được bind và kiểu CQL/codec | Dùng kiểu tương thích; bổ sung converter/codec khi thật sự cần. |
-| Lỗi mapping hoặc thiếu thuộc tính | `@Table`, `@Column`, `@PrimaryKey`, tên field | Đồng bộ entity với schema và repository. |
-| `unconfigured table` hoặc không tìm thấy cột | Keyspace/bảng/schema đã triển khai | Kiểm tra cấu hình kết nối và migration ở đúng môi trường. |
-| Timeout hoặc unavailable | Tải, kết nối, consistency, trạng thái cluster | Điều tra vận hành riêng; không kết luận là câu CQL sai. |
+| Driver reports `InvalidQueryException`, or message states filtering is required | `WHERE` conditions, partition/clustering keys, indexes | Rewrite the query or redesign the table for the access pattern. |
+| CQL syntax error (`SyntaxError` on the driver side) | Statement, column names, punctuation, keywords | Fix the syntax and verify with equivalent CQL. |
+| `CodecNotFoundException` or conversion error | Bound Java types and CQL types/codecs | Use compatible types; add converters/codecs only when truly needed. |
+| Mapping error or missing property | `@Table`, `@Column`, `@PrimaryKey`, field names | Synchronize entity with schema and repository. |
+| `unconfigured table` or column not found | Deployed keyspace/table/schema | Check connection configuration and migrations in the right environment. |
+| Timeout or unavailable | Load, connectivity, consistency, cluster health | Investigate operations separately; do not conclude the CQL is wrong. |
 
-Tên ngoại lệ bọc ngoài có thể khác theo **phiên bản Spring Data Cassandra, driver và API được gọi**. Khi đi qua Spring Data, lỗi thường được bọc/biên dịch thành các loại `DataAccessException`; với driver trực tiếp, có thể nhận ngoại lệ gốc từ driver. Vì vậy cần đọc **chuỗi `cause`**, thông báo máy chủ và ngữ cảnh truy vấn, không chỉ tên lớp exception ngoài cùng.
+The outer wrapper exception name may vary by **Spring Data Cassandra version, driver version, and API invoked**. Going through Spring Data, errors are typically wrapped/translated into `DataAccessException` subclasses; using the driver directly may surface raw driver exceptions. Therefore, read the **`cause` chain**, server message, and query context—not just the outermost exception class name.
 
-Ví dụ xử lý ở ranh giới service:
+Example handling at the service boundary:
 
 ```java
 try {
@@ -292,48 +292,48 @@ try {
 }
 ```
 
-Đoạn minh họa này chỉ bao quát lỗi được Spring Data chuyển thành `DataAccessException`; kiểm tra thêm đường gọi trực tiếp driver nếu ứng dụng dùng cả hai API. Không ghi giá trị dữ liệu nhạy cảm, token hoặc toàn bộ payload vào log. Ở tầng HTTP, **đầu vào API sai định dạng** có thể trả `400`, còn **CQL/schema do lập trình sai** là lỗi phía máy chủ cần sửa, không nên mặc nhiên quy thành lỗi nhập liệu của người dùng.
+This snippet only covers errors translated by Spring Data into `DataAccessException`; check direct driver call paths as well if the application uses both APIs. Do not log sensitive data values, tokens, or full payloads. At the HTTP layer, **malformed API input** can return `400`, whereas **invalid CQL/schema caused by programming errors** is a server-side bug to fix and should not routinely be blamed on user input.
 
-## 6. Quy trình gỡ lỗi thực tế
+## 6. Practical Debugging Procedure
 
-Khi một repository method hoặc truy vấn `CassandraTemplate` thất bại, thực hiện theo thứ tự sau:
+When a repository method or `CassandraTemplate` query fails, follow these steps in order:
 
-1. **Ghi nhận truy vấn thực thi:** lấy CQL (không ghép lộ giá trị nhạy cảm), loại thao tác, keyspace, tên bảng, kiểu Java của tham số và thông báo/root cause. Phân biệt lỗi khi bind, khi gửi và lỗi máy chủ.
-2. **Đối chiếu schema thật:** đọc `DESCRIBE TABLE`, xác nhận các cột, kiểu dữ liệu, partition key, thứ tự clustering key và index của môi trường xảy ra lỗi.
-3. **Kiểm tra đường truy cập:** điều kiện `WHERE` đã cung cấp partition key hợp lệ chưa? Có bỏ qua clustering column, dùng range sai thứ tự hoặc `ORDER BY` trên cột thường không?
-4. **Kiểm tra kiểu và giá trị:** `UUID`/`Instant`/`BigDecimal` có đúng với `uuid`/`timestamp`/`decimal`? Có giá trị null, kiểu collection/UDT hoặc converter không phù hợp không?
-5. **Chọn sửa chữa theo mẫu truy vấn:** thêm điều kiện khóa hợp lệ; hoặc tạo bảng truy vấn/index sau khi đánh giá workload. Tránh vá bằng `ALLOW FILTERING` khi chưa có giới hạn và benchmark.
-6. **Xác minh lại:** chạy CQL tương đương với giá trị thử an toàn, sau đó kiểm tra repository/template trên schema gần môi trường thật. Đo latency, số partition đọc, kích thước trang và tác động khi dữ liệu lớn.
+1. **Capture the executed query:** record the CQL (without exposing sensitive bound values), operation type, keyspace, table name, parameter Java types, and message/root cause. Distinguish errors during binding, sending, and server execution.
+2. **Compare against actual schema:** run `DESCRIBE TABLE`, verify columns, data types, partition key, clustering key order, and indexes in the failing environment.
+3. **Check the access path:** does `WHERE` supply a valid partition key? Is a clustering column skipped, a range out of order, or `ORDER BY` used on a regular column?
+4. **Check types and values:** do `UUID`/`Instant`/`BigDecimal` match `uuid`/`timestamp`/`decimal`? Are there nulls, collection/UDT types, or mismatched converters?
+5. **Choose a query-pattern-aligned fix:** add valid key predicates; or create a query table/index after evaluating the workload. Avoid patching with `ALLOW FILTERING` without bounds and benchmarks.
+6. **Verify again:** run equivalent CQL with safe test values, then test the repository/template against a schema close to production. Measure latency, number of partitions read, page size, and impact at higher data volumes.
 
-Một bảng nhanh để ra quyết định:
+A quick decision table:
 
-| Nhu cầu | Vì sao gặp lỗi trên `orders_by_customer` | Thiết kế/gọi truy vấn nên cân nhắc |
+| Requirement | Why It Fails on `orders_by_customer` | Design / Query Approach to Consider |
 | --- | --- | --- |
-| Danh sách đơn của một khách trong khoảng ngày | Hợp lệ nếu có `customer_id` và điều kiện `placed_at` phù hợp | Giữ bảng hiện tại; dùng bind parameters và phân trang. |
-| Tra cứu một đơn chỉ qua `order_id` | `order_id` không phải partition key và đi sau `placed_at` | Bảng `orders_by_id` hoặc đường tra cứu được thiết kế riêng. |
-| Thống kê tất cả đơn ở trạng thái `PAID` | `status` là cột thường; có thể phải quét nhiều partition | Bảng tổng hợp/tra cứu theo tenant, trạng thái, thời gian; xem xét index khi phù hợp. |
-| Sắp xếp đơn của mọi khách theo `total_amount` | Không có clustering order tương ứng, phạm vi xuyên partition | Mô hình dữ liệu/tiền tổng hợp phục vụ báo cáo hoặc công cụ phân tích khác. |
+| List of a customer's orders in a date range | Valid if `customer_id` and appropriate `placed_at` predicates are provided | Keep current table; use bind parameters and paging. |
+| Look up a single order by `order_id` only | `order_id` is not the partition key and follows `placed_at` | `orders_by_id` table or a dedicated lookup path. |
+| Aggregate all orders in `PAID` status | `status` is a regular column; may require scanning many partitions | Aggregation/lookup table by tenant, status, and time; evaluate indexes where appropriate. |
+| Sort orders across all customers by `total_amount` | No matching clustering order, cross-partition scope | Reporting-oriented data model/pre-aggregation or a separate analytics engine. |
 
-## 7. Paging, hiệu năng và tính nhất quán sau khi sửa
+## 7. Paging, Performance, and Consistency After the Fix
 
-Sửa để truy vấn **chạy được** mới là bước đầu. Với các danh sách lớn, tiếp tục kiểm tra:
+Making a query **run** is only the first step. For large lists, continue checking:
 
-- **Paging:** Cassandra dùng cơ chế paging state và fetch size; không giả định hỗ trợ phân trang theo `OFFSET` kiểu cơ sở dữ liệu quan hệ. Cần giữ nguyên điều kiện truy vấn và thứ tự khi chuyển trang.
-- **Partition size:** partition có quá nhiều bản ghi vẫn có thể gây truy vấn chậm dù có đúng partition key. Cân nhắc bucketing theo thời gian và giới hạn kích thước partition.
-- **Độ chọn lọc của index:** đánh giá số partition/hàng cần đọc ở quy mô thật. Một index có thể làm truy vấn hợp lệ nhưng vẫn có latency không phù hợp.
-- **Consistency:** lựa chọn consistency level tác động đến độ trễ/khả dụng và mức nhất quán đọc/ghi. Đổi consistency không sửa lỗi cấu trúc `WHERE` hoặc kiểu dữ liệu.
-- **Cập nhật nhiều bảng:** nếu duy trì bảng theo từng cách tra cứu, phải thiết kế luồng ghi, idempotency và phương án xử lý dữ liệu lệch giữa các bảng. Cassandra không tự cung cấp join giữa các bảng phục vụ truy vấn đó.
+- **Paging:** Cassandra uses paging state and fetch size; do not assume relational-style `OFFSET` pagination is supported. Keep query conditions and ordering identical across page requests.
+- **Partition size:** a partition with too many rows can still cause slow queries even with the right partition key. Consider time bucketing and bounding partition size.
+- **Index selectivity:** evaluate how many partitions/rows must be read at realistic scale. An index can make a query valid yet still yield unacceptable latency.
+- **Consistency:** consistency level choices affect latency/availability and read/write consistency guarantees. Changing consistency does not fix `WHERE` structure or data type errors.
+- **Multi-table updates:** if maintaining separate tables per lookup path, design the write flow, idempotency, and handling for cross-table divergence. Cassandra does not automatically provide joins across tables to serve such queries.
 
-## 8. Tình huống thực hành
+## 8. Practice Scenario
 
-Một API nhận `GET /orders?customerId=...&status=PAID&from=...&to=...` và lập trình viên thêm `AND status = ?` vào truy vấn trên `orders_by_customer`. API bắt đầu báo lỗi cần filtering ở production.
+An API receives `GET /orders?customerId=...&status=PAID&from=...&to=...` and a developer adds `AND status = ?` to the query on `orders_by_customer`. The API starts throwing filtering-required errors in production.
 
-**Phân tích:** `customer_id` cùng khoảng `placed_at` giúp truy cập đúng partition và khoảng clustering key, nhưng `status` vẫn là cột thường. Việc thêm nó vào `WHERE` không bảo đảm server có thể lọc hiệu quả theo cấu trúc hiện tại.
+**Analysis:** `customer_id` together with the `placed_at` range targets the right partition and clustering key slice, but `status` remains a regular column. Adding it to `WHERE` does not guarantee the server can filter efficiently under the current table structure.
 
-**Phương án xử lý:** Nếu mỗi khách chỉ có ít đơn trong khoảng ngày, có thể truy vấn theo `customer_id` + `placed_at`, rồi lọc `status` trong ứng dụng với giới hạn dữ liệu được đo và kiểm soát. Nếu dữ liệu lớn hoặc thao tác lọc trạng thái được dùng thường xuyên, thiết kế bảng truy cập như `orders_by_customer_status_day`, cân bằng giữa phân vùng, số lượt đọc và chi phí ghi duy trì các bản sao. Một index chỉ nên chọn sau khi kiểm tra hỗ trợ phiên bản và thử trên tải thực tế.
+**Handling options:** If each customer has only a few orders in the date range, you can query by `customer_id` + `placed_at`, then filter `status` in the application with measured and controlled data bounds. If data volume is large or status filtering is frequent, design an access table such as `orders_by_customer_status_day`, balancing partitioning, read count, and write amplification to maintain copies. An index should only be chosen after verifying version support and testing under realistic load.
 
-**Kiểm chứng cần đạt:** API trả đúng đơn; không phát sinh lỗi CQL/mapping; hiệu năng ổn định khi dữ liệu tăng; phân trang không bỏ sót hoặc lặp bản ghi do cách kết hợp bộ lọc và paging; kiểm tra cập nhật trạng thái không khiến hai đường tra cứu trả dữ liệu sai lệch ngoài mức ứng dụng chấp nhận.
+**Verification criteria:** The API returns the expected orders; no CQL/mapping errors occur; performance stays stable as data grows; pagination does not drop or duplicate records due to how filtering and paging interact; verify status updates do not cause the two lookup paths to return inconsistent data beyond what the application tolerates.
 
-## Ghi nhớ
+## Takeaways
 
-Lỗi truy vấn Cassandra không hợp lệ thường bộc lộ sự lệch nhau giữa **mẫu truy cập, thiết kế bảng và kiểu dữ liệu**. Trong Spring Data Cassandra, hãy bắt đầu từ CQL thật, schema thật và root cause; sau đó sửa điều kiện khóa, mapping hoặc mô hình bảng. `Repository`, `CassandraTemplate` và index giúp hiện thực cách truy cập, nhưng không thay thế các quy tắc phân vùng, sắp xếp và phân tán của Cassandra.
+Invalid Cassandra query errors usually expose a mismatch among **access pattern, table design, and data types**. In Spring Data Cassandra, start from the actual CQL, actual schema, and root cause; then fix key predicates, mappings, or the table model. `Repository`, `CassandraTemplate`, and indexes help implement access paths, but they do not override Cassandra's partitioning, ordering, and distributed rules.

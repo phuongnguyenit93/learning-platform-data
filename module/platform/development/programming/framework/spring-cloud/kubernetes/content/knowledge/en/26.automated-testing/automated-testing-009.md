@@ -1,125 +1,125 @@
-# Kiểm thử quyền thiếu, token hết hạn và chứng chỉ không hợp lệ
+# Testing Missing Permissions, Expired Tokens, and Invalid Certificates
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **Kiểm thử tự động** của module **SPRING_CLOUD_KUBERNETES**, bài này xây dựng kiểm thử khi ứng dụng Spring không thể truy cập Kubernetes API vì thiếu quyền, token hết hạn hoặc lỗi chứng chỉ. Mục tiêu là chứng minh ứng dụng nhận diện đúng nguyên nhân, giữ nguyên bảo vệ TLS và phục hồi có kiểm soát sau khi nguyên nhân được khắc phục.
+In the **Automated Testing** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson builds tests for when a Spring application cannot reach the Kubernetes API due to missing permissions, expired tokens, or certificate errors. The goal is to prove the application identifies the root cause properly, preserves TLS protection, and recovers cleanly once the cause is fixed.
 
-Xét ứng dụng `catalog-service` đọc cấu hình từ ConfigMap, có thể đọc Secret, tìm Pod của dịch vụ qua DiscoveryClient và chọn instance bằng Spring Cloud LoadBalancer. Configuration Watcher có thể là một workload riêng theo dõi thay đổi cấu hình. Những thành phần này không nhất thiết dùng cùng ServiceAccount, cùng client hoặc cùng đường kết nối.
+Consider `catalog-service` reading configuration from a ConfigMap, optionally reading Secrets, locating service Pods via DiscoveryClient, and selecting instances with Spring Cloud LoadBalancer. Configuration Watcher may be a separate workload watching configuration changes. These components do not necessarily share the same ServiceAccount, client, or network path.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo fixture RBAC tối thiểu để sinh lỗi `403` có chủ đích.
-- Kiểm thử `401` bằng token thực sự hết hạn mà không nhầm với JWT sai chữ ký.
-- Tạo lỗi CA, SAN và thời hạn chứng chỉ trong môi trường kiểm thử.
-- Kiểm tra khởi động, retry, readiness và phục hồi của ứng dụng dùng Spring Cloud Kubernetes.
-- Phân biệt bằng chứng từ HTTP client độc lập với bằng chứng từ chính ứng dụng Spring.
+- Build minimal RBAC fixtures to trigger `403` errors intentionally.
+- Test `401` with genuinely expired tokens rather than confusing them with bad-signature JWTs.
+- Reproduce CA, SAN, and certificate-expiration errors in a test environment.
+- Test startup, retries, readiness, and recovery of applications using Spring Cloud Kubernetes.
+- Distinguish evidence from an independent HTTP client vs. evidence from the Spring application itself.
 
-Các ví dụ dùng JUnit 5 và Java 17 trở lên. Chúng là mã tham khảo để đưa vào dự án kiểm thử của người học; bài không giả định một phiên bản Spring Boot, Spring Cloud hay Kubernetes client cụ thể. Hãy khóa bộ phiên bản tương thích của dự án trước khi chạy.
+Examples use JUnit 5 and Java 17 or higher. They are reference code to bring into your test project; this lesson does not assume one specific Spring Boot, Spring Cloud, or Kubernetes client version. Lock down your project's compatible version set before running.
 
-## 2. Ba lớp lỗi cần phân biệt
+## 2. Three Failure Layers to Distinguish
 
-Một yêu cầu HTTPS đến Kubernetes API đi qua ba bước chính:
+An HTTPS request to the Kubernetes API passes through three main stages:
 
 ~~~mermaid
 flowchart LR
-    A["Client của ứng dụng Spring"] --> B["TLS: CA, thời hạn, SAN"]
-    B -->|Hợp lệ| C["Authentication: xác minh token"]
-    C -->|Nhận diện được ServiceAccount| D["Authorization: kiểm tra quyền"]
-    D -->|Cho phép| E["Đọc ConfigMap, Secret hoặc discovery"]
-    B -->|Không hợp lệ| F["Lỗi TLS; không có HTTP response"]
-    C -->|Token bị từ chối| G["HTTP 401"]
-    D -->|Thiếu quyền| H["HTTP 403"]
+    A["Spring application client"] --> B["TLS: CA, validity window, SAN"]
+    B -->|Valid| C["Authentication: verify token"]
+    C -->|Identified ServiceAccount| D["Authorization: check permissions"]
+    D -->|Allowed| E["Read ConfigMap, Secret, or discovery"]
+    B -->|Invalid| F["TLS error; no HTTP response"]
+    C -->|Token rejected| G["HTTP 401"]
+    D -->|Missing permissions| H["HTTP 403"]
 ~~~
 
-Đường API server phải được kiểm tra đúng CA và đúng tên máy chủ. Không thể dùng một lỗi HTTP để mô tả việc client từ chối chứng chỉ server ngay trong bắt tay TLS. Đây là các giai đoạn khác nhau của [kiểm soát truy cập Kubernetes API](https://kubernetes.io/docs/concepts/security/controlling-access/).
+The API server endpoint must be verified against the right CA and hostname. You cannot use an HTTP error code to describe the client rejecting the server certificate during the TLS handshake. These are distinct stages of [controlling access to the Kubernetes API](https://kubernetes.io/docs/concepts/security/controlling-access/).
 
-| Tình huống | Lớp lỗi chủ yếu | Bằng chứng cần thu |
+| Scenario | Primary Failure Layer | Evidence to Collect |
 | --- | --- | --- |
-| Token còn hạn, ServiceAccount không được đọc ConfigMap | Authorization | HTTP `403`; resource, namespace và verb bị từ chối |
-| Token đã hết hạn được gửi rõ ràng trong Bearer header | Authentication | HTTP `401` từ API server |
-| Client không tin CA ký chứng chỉ server | TLS | Lỗi handshake/certificate validation; không có response HTTP thành công |
-| Chứng chỉ server không chứa hostname/IP đang truy cập trong SAN phù hợp | TLS | Lỗi xác minh danh tính máy chủ |
-| Chứng chỉ server đã hết hạn | TLS | Lỗi kiểm tra thời hạn chứng chỉ |
-| DNS sai, kết nối bị chặn hoặc server không lắng nghe | Kết nối | Lỗi DNS, connection refused hoặc timeout; chưa đủ kết luận về TLS |
+| Valid token, ServiceAccount cannot read ConfigMap | Authorization | HTTP `403`; denied resource, namespace, and verb |
+| Expired token explicitly sent in Bearer header | Authentication | HTTP `401` from API server |
+| Client does not trust the CA signing the server cert | TLS | Handshake/certificate validation failure; no HTTP response |
+| Server cert lacks accessed hostname/IP in matching SAN | TLS | Hostname verification failure |
+| Server certificate has expired | TLS | Certificate validity-window error |
+| Wrong DNS, blocked connection, or server not listening | Connectivity | DNS error, connection refused, or timeout; insufficient to conclude TLS |
 
-Không gửi token là một tình huống khác với gửi token hết hạn. Nếu anonymous authentication được bật, yêu cầu không có credentials có thể trở thành `system:anonymous` rồi nhận `403` hoặc được cho phép ở một số endpoint. Trong ca kiểm thử token hết hạn, phải gửi token một cách tường minh và tránh credentials khác xác thực thay thế. Xem [quy tắc authentication của Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/authentication/).
+Sending no token differs from sending an expired token. If anonymous authentication is enabled, unauthenticated requests may become `system:anonymous` and receive `403` or even succeed on some endpoints. In expired-token tests, send the token explicitly and ensure no other credentials authenticate in its place. See [Kubernetes authentication rules](https://kubernetes.io/docs/reference/access-authn-authz/authentication/).
 
-Bài chủ yếu xét **chứng chỉ server** mà client phải xác minh. Nếu ứng dụng dùng mTLS, chứng chỉ **client** không hợp lệ cần ca kiểm thử riêng; thời điểm từ chối còn phụ thuộc cấu hình TLS và authentication phía server. Không gộp hai hướng xác minh thành một kỳ vọng duy nhất.
+This lesson focuses mainly on **server certificates** verified by the client. If the application uses mTLS, invalid **client** certificates need separate test cases; rejection timing also depends on server-side TLS and authentication config. Never collapse both verification directions into a single expectation.
 
-## 3. Xác định hợp đồng hành vi trước khi tạo lỗi
+## 3. Define Behavioral Contracts Before Inducing Errors
 
-Một negative test chỉ có ý nghĩa khi biết ứng dụng phải làm gì. Đặt hợp đồng cho từng tính năng và phân biệt cấu hình bắt buộc với cấu hình tùy chọn.
+A negative test is meaningful only when you know what the application must do. Set contracts per feature and distinguish required configuration from optional configuration.
 
-| Thành phần | Khi gặp lỗi xác thực, phân quyền hoặc TLS | Điều kiện phục hồi |
+| Component | On AuthN, AuthZ, or TLS Failure | Recovery Condition |
 | --- | --- | --- |
-| ConfigMap bắt buộc khi khởi động | Khởi động thất bại trong thời hạn xác định; không phục vụ request bằng cấu hình mặc định nguy hiểm | Khởi động lại hoặc retry hữu hạn sau khi credentials/quyền/CA được sửa |
-| Secret bắt buộc | Không công bố sẵn sàng khi thiếu dữ liệu cần thiết; log không lộ giá trị Secret | Nạp được Secret hợp lệ rồi mới đáp ứng hợp đồng sẵn sàng |
-| DiscoveryClient | Phản ánh được lỗi hoặc trạng thái dữ liệu quá cũ; không coi danh sách rỗng là bằng chứng duy nhất | Đọc được danh sách mới và chọn đúng instance sau khi khôi phục |
-| Spring Cloud LoadBalancer dựa trên discovery | Không gửi request đến instance bị loại khỏi tập hợp hợp lệ theo chính sách cache đã định | Chọn được instance mới sau khi discovery cập nhật |
-| Configuration Watcher | Báo lỗi truy cập API hoặc mất watch; không báo đã đồng bộ khi chưa đọc được thay đổi | Thiết lập lại kết nối và nhận được thay đổi mới |
-| API nghiệp vụ có cấu hình dự phòng được chấp nhận | Tiếp tục trong chế độ suy giảm đã công bố, có giới hạn tuổi dữ liệu và khả năng quan sát | Trở về trạng thái bình thường sau khi đồng bộ thành công |
+| Required ConfigMap at startup | Startup fails within defined deadline; never serves traffic with unsafe defaults | Restart or bounded retry once credentials/permissions/CA are fixed |
+| Required Secret | Never reports ready when lacking needed data; logs never leak Secret values | Loads valid Secret before satisfying readiness contract |
+| DiscoveryClient | Surfaces error or stale-data state; never treats empty list as sole truth | Reads fresh list and picks right instances after recovery |
+| Discovery-based Spring Cloud LoadBalancer | Stops sending requests to instances evicted from valid set per configured cache policy | Selects new instances once discovery updates |
+| Configuration Watcher | Reports API access failure or dropped watch; never reports synced when changes cannot be read | Re-establishes connection and receives subsequent changes |
+| Business API with approved fallback config | Continues in declared degraded mode with bounded data age and observability | Returns to normal state after successful sync |
 
-Đây là **hợp đồng kiểm thử đề xuất**, không phải cam kết rằng mọi starter tự cung cấp đầy đủ các hành vi trên. Chẳng hạn, fail-fast khi tải cấu hình lúc khởi động không tự trở thành cơ chế readiness cho một watch bị lỗi khi ứng dụng đã chạy.
+These are **recommended test contracts**, not a guarantee that every starter automatically provides all of them. For instance, fail-fast on startup config loading does not automatically become a readiness check for a broken watch while the app is running.
 
-Ví dụ, với `catalog-service`, nhóm phát triển có thể quyết định:
+For example, with `catalog-service`, the team may decide:
 
-1. Không khởi động thành công nếu không đọc được cấu hình bắt buộc.
-2. Trong khi đang chạy, cho phép dùng bản cấu hình hợp lệ gần nhất tối đa 120 giây.
-3. Quá thời hạn đó, readiness chuyển sang không sẵn sàng; liveness vẫn phản ánh khả năng hoạt động của tiến trình.
-4. Sau khi đồng bộ lại, readiness chỉ trở lại sẵn sàng khi đọc được phiên bản cấu hình mong đợi.
+1. Never complete startup if required configuration cannot be read.
+2. While running, allow using the last valid configuration for at most 120 seconds.
+3. Beyond that limit, readiness flips to unready; liveness still reflects process health.
+4. Once resynced, readiness returns to ready only after reading the expected config version.
 
-Nếu chọn chính sách này, ứng dụng phải có phần theo dõi thời điểm đồng bộ và health contributor tương ứng. Kiểm thử không được giả định Kubernetes tự biết cấu hình trong bộ nhớ đã quá cũ.
+If adopting this policy, the application must implement sync-timestamp tracking and a matching health contributor. Tests must not assume Kubernetes knows on its own that in-memory configuration is stale.
 
-## 4. Chia kiểm thử thành ba tầng
+## 4. Splitting Tests into Three Layers
 
-### 4.1. Kiểm thử logic trong tiến trình
+### 4.1. In-Process Logic Tests
 
-Dùng fake hoặc mock tại ranh giới client để kiểm tra:
+Use fakes or mocks at the client boundary to test:
 
-- Phân loại `401`, `403` và lỗi TLS thành nguyên nhân có ý nghĩa.
-- Retry có giới hạn, không lặp vô hạn với cùng token đã bị từ chối.
-- Log che Bearer token, Secret và dữ liệu nhạy cảm.
-- Bản cấu hình đang dùng không bị thay bằng dữ liệu rỗng sau một lần tải thất bại.
-- Readiness thay đổi đúng chính sách ứng dụng.
+- Mapping `401`, `403`, and TLS errors into meaningful causes.
+- Bounded retries, never looping endlessly with the same rejected token.
+- Logs masking Bearer tokens, Secrets, and sensitive data.
+- Active configuration is not overwritten with empty data after a failed fetch.
+- Readiness changes match application policy.
 
-Một mock trả `401` chỉ chứng minh logic xử lý `401`. Nó không chứng minh API server đã kiểm tra chữ ký hoặc thời hạn JWT.
+A mock returning `401` only proves `401`-handling logic. It does not prove the API server verified JWT signatures or expiration.
 
-### 4.2. Kiểm thử giao thức với Kubernetes API thật
+### 4.2. Protocol Tests Against a Real Kubernetes API
 
-Dùng cluster dành cho kiểm thử, bật RBAC, ServiceAccount riêng và namespace riêng cho từng lần chạy. Tầng này xác minh rằng fixture thật sự tạo ra `200`, `401` hoặc `403` như dự kiến.
+Use a dedicated test cluster with RBAC enabled, separate ServiceAccounts, and an isolated namespace per run. This layer verifies fixtures actually produce `200`, `401`, or `403` as expected.
 
-Danh tính bootstrap của CI chỉ được dùng để tạo tài nguyên và cấp fixture. Client đang kiểm thử phải dùng Bearer token của ServiceAccount mục tiêu, không được vô tình đọc kubeconfig quản trị.
+CI's bootstrap identity must only create resources and provision fixtures. The client under test must use the target ServiceAccount's Bearer token, never accidentally reading an admin kubeconfig.
 
-### 4.3. Kiểm thử tích hợp bằng ứng dụng Spring
+### 4.3. Integration Tests Using the Spring Application
 
-Chạy đúng starter và backend client của ứng dụng: Fabric8, Kubernetes Java Client hoặc đường discovery qua HTTP nếu dự án chọn kiến trúc đó. Các kiểu DiscoveryClient có đường truy cập khác nhau; xem [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Run the application's actual starter and backend client: Fabric8, Kubernetes Java Client, or HTTP discovery if the project uses that architecture. Different DiscoveryClient types use different access paths; see [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Ghi rõ trong báo cáo kiểm thử:
+Document explicitly in the test report:
 
-| Thuộc tính | Ví dụ thông tin cần ghi |
+| Attribute | Example Information to Record |
 | --- | --- |
-| Bộ phiên bản | Spring Boot, Spring Cloud release train, Spring Cloud Kubernetes, Kubernetes client |
-| Tính năng đang bật | API ConfigMap, API Secret, discovery, watcher, cache |
-| Đường truy cập | Ứng dụng → API server; hoặc ứng dụng → DiscoveryServer → API server |
-| Danh tính | ServiceAccount và namespace của từng workload |
-| Cách nạp cấu hình | API trực tiếp, file mount hoặc cơ chế khác |
-| Cách truy cập dịch vụ | Kubernetes DNS/Service hoặc DiscoveryClient + LoadBalancer |
-| Ngân sách thời gian | Timeout mỗi request, tổng retry, thời gian phục hồi tối đa |
+| Version set | Spring Boot, Spring Cloud release train, Spring Cloud Kubernetes, Kubernetes client |
+| Enabled features | ConfigMap API, Secret API, discovery, watcher, cache |
+| Access path | App → API server; or App → DiscoveryServer → API server |
+| Identities | ServiceAccount and namespace of each workload |
+| Config loading method | Direct API, file mount, or other mechanism |
+| Service access method | Kubernetes DNS/Service or DiscoveryClient + LoadBalancer |
+| Time budget | Per-request timeout, total retries, maximum recovery duration |
 
-Nếu ứng dụng chỉ gọi dịch vụ bằng DNS và đọc cấu hình từ file mount, ứng dụng có thể không cần gọi Kubernetes API. Khi đó, kiểm thử đúng đường phụ thuộc thực tế; không bật thêm discovery hay cấp quyền Secret chỉ để có đủ ca kiểm thử.
+If an app only calls services via DNS and reads config from mounted files, it may not need to call the Kubernetes API at all. In that case, test its real dependency path; do not enable discovery or grant Secret permissions just to fill out a test checklist.
 
-## 5. Tạo fixture RBAC có thể lặp lại
+## 5. Building Repeatable RBAC Fixtures
 
-### 5.1. Điều kiện chạy
+### 5.1. Execution Prerequisites
 
-Các lệnh dưới đây là **Bash** dành cho runner Linux hoặc môi trường Bash tương đương. Chỉ dùng cluster kiểm thử đã được chọn tường minh.
+The commands below are **Bash** for a Linux runner or equivalent Bash environment. Target only an explicitly selected test cluster.
 
-- `TEST_CONTEXT` trỏ đến cluster kiểm thử.
-- Danh tính bootstrap được tạo namespace, ConfigMap, ServiceAccount, Role, RoleBinding và gọi TokenRequest.
-- Cluster dùng RBAC và không có quyền cấp rộng cho tất cả ServiceAccount của namespace kiểm thử.
-- Runner kết nối được trực tiếp tới API server qua HTTPS.
+- `TEST_CONTEXT` points to the test cluster.
+- Bootstrap identity can create namespaces, ConfigMaps, ServiceAccounts, Roles, RoleBindings, and call TokenRequest.
+- Cluster enforces RBAC and grants no broad permissions to all ServiceAccounts in the test namespace.
+- Runner can reach the API server directly over HTTPS.
 
-Tạo thư mục fixture riêng và giới hạn quyền truy cập vì các tệp JWT là credentials:
+Create an isolated fixture directory and restrict permissions because JWT files are credentials:
 
 ~~~bash
 set -euo pipefail
@@ -186,30 +186,30 @@ export READER_TOKEN_FILE="$FIXTURES/reader.jwt"
 export NO_ACCESS_TOKEN_FILE="$FIXTURES/no-access.jwt"
 ~~~
 
-Fixture cố ý không cấp quyền đọc Secret. Chỉ thêm Secret thử nghiệm không chứa dữ liệu thật nếu ca kiểm thử yêu cầu.
+The fixture intentionally grants no Secret read access. Only add synthetic Secrets with non-real data if a test case requires them.
 
-RBAC cộng dồn quyền từ các binding; không có rule “deny” để phủ định quyền được cấp ở nơi khác. Vì vậy, ServiceAccount không có RoleBinding riêng vẫn có thể được hưởng quyền rộng qua binding khác. Negative test phải xác nhận trạng thái thực tế trước khi kết luận fixture đúng. Xem [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC is additive across bindings; there is no “deny” rule to override permissions granted elsewhere. Thus, a ServiceAccount with no dedicated RoleBinding might still inherit broad rights from another binding. Negative tests must verify actual state before concluding the fixture is valid. See [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### 5.2. Chọn đúng endpoint và CA
+### 5.2. Selecting the Right Endpoint and CA
 
-Đặt `KUBE_API_URL` bằng endpoint HTTPS mà runner thực sự truy cập được. Đặt `KUBE_CA_FILE` bằng tệp PEM chứa CA/bundle phù hợp cho endpoint đó, lấy từ cấu hình tin cậy của cluster kiểm thử.
+Set `KUBE_API_URL` to the HTTPS endpoint the runner actually reaches. Set `KUBE_CA_FILE` to a PEM file holding the matching CA/bundle for that endpoint, sourced from the test cluster's trust config.
 
-Trong cluster thông thường, ConfigMap `kube-root-ca.crt` trong namespace có CA phục vụ việc xác minh API server. Tuy nhiên, endpoint đi qua proxy TLS bên ngoài có thể dùng chuỗi chứng chỉ khác. Không chọn CA chỉ vì tên tệp trông hợp lý. Sau khi tạo namespace, có thể phải chờ bộ điều khiển xuất bản ConfigMap CA.
+In standard clusters, the `kube-root-ca.crt` ConfigMap in the namespace holds the CA for verifying the API server. However, endpoints fronted by an external TLS proxy may present a different certificate chain. Do not pick a CA merely because the filename looks plausible. After creating a namespace, you may need to wait for the controller to publish the CA ConfigMap.
 
-Hợp đồng biến môi trường của bộ kiểm thử:
+Environment variable contract for the test suite:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 | --- | --- |
-| `KUBE_API_URL` | Ví dụ `https://api.test.example:6443`, không kèm path |
-| `KUBE_CA_FILE` | Tệp PEM CA tin cậy của endpoint |
-| `TEST_NAMESPACE` | Namespace vừa tạo |
-| `READER_TOKEN_FILE` | Token còn hạn của `sck-reader` |
-| `NO_ACCESS_TOKEN_FILE` | Token còn hạn của `sck-no-access` |
-| `EXPIRED_TOKEN_FILE` | Token đã được xác nhận hết hạn; chỉ cần cho ca hết hạn |
+| `KUBE_API_URL` | e.g., `https://api.test.example:6443`, without path |
+| `KUBE_CA_FILE` | Trusted CA PEM file for the endpoint |
+| `TEST_NAMESPACE` | Newly created namespace |
+| `READER_TOKEN_FILE` | Unexpired token for `sck-reader` |
+| `NO_ACCESS_TOKEN_FILE` | Unexpired token for `sck-no-access` |
+| `EXPIRED_TOKEN_FILE` | Confirmed-expired token; required only for expiration case |
 
-Trước mỗi ca âm, phải có một ca dương: cùng endpoint và CA, token reader còn hạn đọc được ConfigMap `catalog-service`, nhận `200` và giá trị `lesson.marker=baseline-v1`. Nếu ca dương thất bại, báo lỗi fixture; không tính ca âm là thành công.
+Before every negative case, run a positive case: same endpoint and CA, unexpired reader token reads ConfigMap `catalog-service`, gets `200` and value `lesson.marker=baseline-v1`. If the positive case fails, report a fixture error; never count the negative case as passing.
 
-### 5.3. Kiểm tra RBAC bằng impersonation chỉ là bước hỗ trợ
+### 5.3. Checking RBAC via Impersonation Is Only a Helper Step
 
 ~~~bash
 k auth can-i get configmaps \
@@ -221,11 +221,11 @@ k auth can-i get configmaps \
   --as "system:serviceaccount:$NS:sck-no-access"
 ~~~
 
-Danh tính bootstrap phải có quyền impersonate để chạy hai lệnh này. Kết quả giúp kiểm tra mô hình cấp quyền, nhưng không kiểm tra chữ ký, audience, thời hạn token hay TLS mà client ứng dụng sử dụng. Ca chính vẫn phải gửi token thật bằng client không mang credentials quản trị.
+The bootstrap identity needs `impersonate` permissions to run these two commands. Their output checks authorization policy, but does not verify signatures, audiences, token expiration, or TLS used by the app client. Primary cases must still send real tokens from a client without admin credentials.
 
-## 6. Client kiểm thử độc lập để xác minh 200 và 403
+## 6. Independent Test Client to Verify 200 and 403
 
-Ví dụ sau dùng JDK `HttpClient` và JUnit 5. Nó chỉ cài trust material, không cài client certificate, không dùng kubeconfig và không đọc token từ cơ chế tự động khác. Vì vậy, Bearer token của ca kiểm thử là credentials duy nhất được gửi.
+The example below uses JDK `HttpClient` and JUnit 5. It configures only trust material—no client certificates, no kubeconfig, and no automatic token discovery. Thus, the test case's Bearer token is the sole credential transmitted.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -334,7 +334,7 @@ class KubernetesAccessIT {
     void validIdentityWithoutPermissionGets403() throws Exception {
         HttpClient client = client(Path.of(env("KUBE_CA_FILE")));
 
-        // Ca dương trong cùng phép thử để tránh nhận nhầm lỗi fixture.
+        // Positive control in the same test to avoid misinterpreting fixture failures.
         assertEquals(200, getWithToken(
                 client, token("READER_TOKEN_FILE")).statusCode());
 
@@ -349,47 +349,47 @@ class KubernetesAccessIT {
 }
 ~~~
 
-Mã dùng `BodyHandlers.discarding()` để tránh vô tình đưa dữ liệu cấu hình vào báo cáo lỗi. Ca kiểm tra marker `baseline-v1` nên phân tích body bằng JSON parser ở một phép thử dương riêng, không in toàn bộ body.
+The code uses `BodyHandlers.discarding()` to avoid accidentally putting config data into error reports. The test checking marker `baseline-v1` should parse the body with a JSON parser in a separate positive test without printing the entire body.
 
-`SSLContext` tùy chỉnh chỉ giới hạn CA tin cậy, không được thay bằng trust manager chấp nhận mọi chứng chỉ. Hostname verification vẫn phải hoạt động. Các tham số timeout và TLS của builder được mô tả trong [JDK HttpClient.Builder](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
+The custom `SSLContext` only pins the trusted CA; never replace it with a trust-all manager. Hostname verification must stay active. Builder timeout and TLS options are described in [JDK HttpClient.Builder](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html).
 
-Đây là probe giao thức, chưa kiểm tra việc starter Spring chọn token, nạp cấu hình hoặc làm mới credentials. Phải có thêm kiểm thử bằng ứng dụng thật ở phần 10.
+This is a protocol probe; it does not yet test Spring starter token selection, config loading, or credential refresh. Application-level tests are required in section 10.
 
-## 7. Kiểm thử thiếu từng quyền thay vì chỉ bỏ toàn bộ Role
+## 7. Testing Individual Missing Permissions Instead of Only Removing the Whole Role
 
-Sau fixture “không có quyền đọc”, xây dựng các biến thể Role riêng cho từng ca:
+After the “no read access” fixture, build per-case Role variants:
 
-| Biến thể | Phép gọi chủ động | Kỳ vọng |
+| Variant | Intentional Call | Expectation |
 | --- | --- | --- |
-| Chỉ cấp `get` ConfigMap | GET ConfigMap theo tên | Thành công |
-| Chỉ cấp `get` ConfigMap | GET danh sách ConfigMap | `403` |
-| Cấp `get,list` nhưng thiếu `watch` | Mở yêu cầu watch mới | `403` khi mở watch |
-| Đủ quyền trong namespace A | Đọc cùng loại resource ở namespace B | `403` nếu không có quyền khác |
-| Đọc được ConfigMap, không được đọc Secret | GET Secret thử nghiệm theo tên | `403` |
-| Đọc được Service nhưng không đọc được EndpointSlice | Discovery đã cấu hình dùng EndpointSlice | Phát hiện lỗi đọc nguồn endpoint và hành vi suy giảm |
+| Grant only `get` ConfigMap | GET ConfigMap by name | Succeeds |
+| Grant only `get` ConfigMap | GET list of ConfigMaps | `403` |
+| Grant `get,list` without `watch` | Open a new watch request | `403` when opening watch |
+| Full permissions in namespace A | Read same resource kind in namespace B | `403` unless otherwise permitted |
+| Can read ConfigMap, cannot read Secret | GET test Secret by name | `403` |
+| Can read Service, cannot read EndpointSlice | Discovery configured for EndpointSlice | Catches endpoint-source error and degraded behavior |
 
-HTTP `GET` vào một đối tượng và HTTP `GET` vào collection tương ứng với quyền RBAC khác nhau: `get` và `list`. Không suy ra “đã đọc được một ConfigMap” nghĩa là khởi động ứng dụng chắc chắn thành công.
+An HTTP `GET` on a single object and an HTTP `GET` on a collection correspond to different RBAC verbs: `get` and `list`. Never assume “can read one ConfigMap” means application startup will succeed.
 
-Tùy phiên bản và chế độ đọc, Spring Cloud Kubernetes có thể liệt kê rồi lọc hoặc truy vấn theo tên. Discovery cũng có thể dùng Endpoints hay EndpointSlice. Kiểm thử cần khóa lựa chọn của dự án, quan sát request thực tế và tạo Role phù hợp; không dùng một manifest quyền như chân lý cho mọi backend.
+Depending on version and read mode, Spring Cloud Kubernetes may list and filter or query by name. Discovery can also use Endpoints or EndpointSlice. Tests must lock down your project's choice, inspect actual requests, and craft matching Roles; never treat one permission manifest as universal for every backend.
 
-Ca thu hồi `watch` phải đóng watch cũ và mở kết nối mới. Không giả định một kết nối watch đã được chấp nhận sẽ bị ngắt ngay khi sửa RoleBinding. Dùng namespace/Role riêng cho từng ca để tránh các bài kiểm thử song song thay đổi quyền của nhau.
+Tests revoking `watch` must close old watches and open a new connection. Do not assume an already-established watch stream is severed immediately when editing a RoleBinding. Use isolated namespaces/Roles per case so parallel tests do not mutate each other's permissions.
 
-## 8. Kiểm thử token thực sự hết hạn
+## 8. Testing Genuinely Expired Tokens
 
-### 8.1. Tạo fixture có nguồn gốc rõ ràng
+### 8.1. Creating Fixtures with Clear Provenance
 
-Token ServiceAccount cấp qua TokenRequest có thời hạn. Với `kubectl create token`, `--duration` là thời hạn yêu cầu; API server có thể cấp thời hạn khác. Phải đọc `exp` thực tế thay vì giả định token hết hạn sau đúng số phút trong lệnh. Xem [kubectl create token](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
+ServiceAccount tokens issued via TokenRequest have an expiration. With `kubectl create token`, `--duration` is a requested lifetime; the API server may issue a different lifetime. Always read the actual `exp` claim rather than assuming the token expires in the exact minutes requested. See [kubectl create token](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_token/).
 
-Một quy trình kiểm thử thời hạn đáng tin cậy:
+A reliable expiration test workflow:
 
-1. Tạo token cho `sck-reader` bằng TokenRequest trên cluster kiểm thử.
-2. Ngay khi nhận token, gửi request và xác nhận `200`.
-3. Lưu token vào tệp fixture riêng, ghi nhận thời điểm phát hành, `exp`, cluster và ServiceAccount của ca thử. Không lưu nguyên JWT vào log.
-4. Giữ nguyên API server, ServiceAccount và các tài nguyên liên quan trong suốt ca.
-5. Chờ qua `exp` thực tế và biên thời gian đã chọn; sau đó dùng **đúng token cũ** để gọi lại.
-6. Xác nhận token cũ nhận `401` trong khi một token mới của cùng ServiceAccount vẫn nhận `200`.
+1. Issue a token for `sck-reader` via TokenRequest on the test cluster.
+2. Immediately upon receipt, send a request and confirm `200`.
+3. Save the token to a dedicated fixture file, recording issuance time, `exp`, cluster, and ServiceAccount. Never log the raw JWT.
+4. Keep the API server, ServiceAccount, and related resources intact throughout the case.
+5. Wait past the actual `exp` plus chosen skew margin; then reuse **the exact old token** to call again.
+6. Confirm the old token receives `401` while a fresh token for the same ServiceAccount still receives `200`.
 
-Ví dụ yêu cầu token có thời hạn ngắn cho lượt kiểm thử chuyên biệt:
+Example requesting a short-lived token for a dedicated test run:
 
 ~~~bash
 k -n "$NS" create token sck-reader --duration=10m \
@@ -398,13 +398,13 @@ k -n "$NS" create token sck-reader --duration=10m \
 export EXPIRED_TOKEN_FILE="$FIXTURES/expiring.jwt"
 ~~~
 
-Đặt tên biến `EXPIRED_TOKEN_FILE` không khiến tệp lập tức hết hạn. Sau lệnh trên, fixture mới chỉ là **token sẽ hết hạn**. Bộ điều phối phải thực hiện baseline và đợi theo claim `exp` trước khi chạy kiểm thử bên dưới.
+Naming the variable `EXPIRED_TOKEN_FILE` does not make the file immediately expired. Right after the command above, the fixture is only **a token that will expire**. The orchestrator must run the baseline check and wait past the `exp` claim before executing the test below.
 
-Nếu thời gian chờ vượt ngân sách pull request, tách ca hết hạn thật sang một job kiểm thử dài. Giữ ca mock `401` trong pipeline nhanh. Không chuyển toàn bộ ca mock thành bằng chứng rằng lifecycle token đã được kiểm tra trên cluster thật.
+If waiting exceeds pull-request budgets, split real expiration tests into a longer test job. Keep mock `401` tests in the fast pipeline. Never treat mock tests alone as proof that token lifecycles were tested on a real cluster.
 
-### 8.2. Đọc exp để kiểm tra tiền điều kiện
+### 8.2. Reading `exp` as a Precondition Check
 
-Ví dụ này dùng thêm Jackson Databind trong test classpath để phân tích JSON; hai lớp kiểm thử đặt cùng package để tái sử dụng `KubernetesAccessIT`.
+This example adds Jackson Databind to the test classpath to parse JSON; both test classes sit in the same package to reuse `KubernetesAccessIT`.
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -441,14 +441,14 @@ class ExpiredServiceAccountTokenIT {
         String oldToken = KubernetesAccessIT.token("EXPIRED_TOKEN_FILE");
         long exp = expiration(oldToken);
 
-        // Runner và API server phải đồng bộ thời gian trong biên đã công bố.
+        // Runner and API server clocks must stay synchronized within the declared skew.
         assertTrue(Instant.now().getEpochSecond() >= exp + 30,
                 "Fixture has not passed its expiration boundary");
 
         HttpClient client = KubernetesAccessIT.client(
                 Path.of(KubernetesAccessIT.env("KUBE_CA_FILE")));
 
-        // READER_TOKEN_FILE phải vừa được cấp lại trước giai đoạn này.
+        // READER_TOKEN_FILE must be freshly re-issued before this stage.
         assertEquals(200, KubernetesAccessIT.getWithToken(
                 client,
                 KubernetesAccessIT.token("READER_TOKEN_FILE")).statusCode());
@@ -459,69 +459,69 @@ class ExpiredServiceAccountTokenIT {
 }
 ~~~
 
-Trước giai đoạn cuối, cấp lại token reader để ca dương không dùng token cũng đã hết hạn:
+Before the final stage, re-issue the reader token so the positive control does not use an already-expired token:
 
 ~~~bash
 k -n "$NS" create token sck-reader --duration=20m \
   > "$FIXTURES/reader.jwt"
 ~~~
 
-Việc giải mã payload không xác minh chữ ký JWT. Bằng chứng nguồn gốc của fixture là token được cấp bởi cluster kiểm thử và **chính chuỗi token đó** từng được API server chấp nhận trước khi hết hạn. Bộ điều phối có thể so sánh checksum tệp để phát hiện tệp bị ghi đè giữa hai giai đoạn.
+Decoding the payload does not verify the JWT signature. Fixture provenance rests on the token having been issued by the test cluster and **that exact token string** having been accepted by the API server prior to expiration. The orchestrator can compare file checksums to detect overwrites between stages.
 
-Biên 30 giây trong ví dụ là giả định kiểm thử, không phải quy định dung sai chung của mọi API server. Đồng bộ đồng hồ runner và cluster; nếu môi trường có dung sai khác, công bố và điều chỉnh biên tương ứng.
+The 30-second margin in the example is a test assumption, not a universal clock-skew rule for every API server. Synchronize runner and cluster clocks; if an environment has different skew tolerances, document and adjust the margin accordingly.
 
-### 8.3. Những cách tạo ca hết hạn không hợp lệ
+### 8.3. Invalid Ways to Simulate Expired Tokens
 
-- Sửa `exp` trong payload mà không ký lại: chữ ký không còn đúng; đây là ca JWT bị sửa.
-- Gửi chuỗi `expired-token`: đây là credentials không hợp lệ, không chứng minh hành vi hết hạn.
-- Xóa ServiceAccount hoặc đối tượng ràng buộc rồi nhận `401`: đây là ca vô hiệu hóa token, khác với hết hạn tự nhiên.
-- Dùng token có audience sai: đây là ca audience mismatch.
-- Thay `Clock` trong JVM của test rồi gọi cluster: API server vẫn dùng thời gian của nó.
-- Dùng `kubectl --as` thay cho Bearer token: impersonation không chứng minh token đã được xác minh.
-- Để client tự lấy token mới trong ca “token cũ bị từ chối”: kết quả thành công lúc đó không phản ánh token cũ.
+- Editing `exp` in the payload without re-signing: the signature is invalid; this tests a tampered JWT.
+- Sending the literal string `expired-token`: this is malformed credentials, proving nothing about expiration.
+- Deleting the ServiceAccount or bound object and getting `401`: that tests token revocation/invalidation, not natural expiration.
+- Using a token with the wrong audience: that tests audience mismatch.
+- Shifting `Clock` in the test JVM before calling the cluster: the API server still uses its own clock.
+- Using `kubectl --as` instead of a Bearer token: impersonation does not test token validation.
+- Letting the client auto-fetch a fresh token during an “old token rejected” test: subsequent success does not reflect the old token.
 
-Các ca token sai chữ ký, sai audience và thiếu token vẫn hữu ích, nhưng cần tên và tiền điều kiện riêng.
+Bad-signature, wrong-audience, and missing-token cases are still useful, but they need distinct names and preconditions.
 
-### 8.4. Kiểm thử xoay token là một ca khác
+### 8.4. Testing Token Rotation Is a Separate Case
 
-Với projected ServiceAccount token, kubelet thay token trong volume trước khi nó hết hạn. Ứng dụng cần sử dụng được credentials mới theo cơ chế của client đang chọn; xem [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+With projected ServiceAccount tokens, kubelet rotates the token inside the volume before expiration. The application must pick up new credentials per its chosen client mechanism; see [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Ca kiểm thử phục hồi nên giữ **một tiến trình ứng dụng** và thực hiện:
+A recovery test should keep **a single application process** and perform:
 
-1. Khởi động Pod bằng ServiceAccount có đủ quyền, dùng projected token theo đường triển khai thực tế.
-2. Xác nhận ứng dụng đọc được marker `baseline-v1`.
-3. Chờ token trên volume đổi theo lịch thực tế; không suy thời điểm hết hạn chỉ từ `expirationSeconds` yêu cầu.
-4. Sau mốc token cũ hết hạn, buộc ứng dụng tạo request mới; với watch, đóng kết nối thử nghiệm rồi yêu cầu kết nối lại.
-5. Cập nhật ConfigMap thành `after-rotation-v2` và xác nhận ứng dụng đọc được giá trị mới.
-6. Kiểm tra không có chuỗi lỗi `401` kéo dài, không cần khởi động lại và không có sự gia tăng request vô hạn.
+1. Start the Pod with a properly permitted ServiceAccount using projected tokens per the real deployment path.
+2. Confirm the application reads marker `baseline-v1`.
+3. Wait for the volume token to rotate on its actual schedule; do not deduce expiration strictly from requested `expirationSeconds`.
+4. After the old token's expiration passes, force the application to issue new requests; for watches, close the test connection and trigger reconnect.
+5. Update the ConfigMap to `after-rotation-v2` and confirm the app reads the new value.
+6. Confirm no sustained `401` loop, no restart required, and no unbounded request spike.
 
-Không chỉ quan sát “file token đã đổi”: điều đó chưa chứng minh client ngừng dùng token cũ. Ngược lại, một watch dài vẫn hoạt động cũng chưa chứng minh request xác thực mới đã thành công.
+Do not observe only “the token file changed”: that does not prove the client stopped using the old token. Conversely, a long-lived open watch staying alive does not prove new authenticated requests succeed.
 
-Nếu ứng dụng tự đọc file token, cần mở lại đường dẫn khi lấy credentials mới để nhận nội dung sau lần thay volume; không giữ mãi dữ liệu đọc lần đầu hoặc file descriptor của bản cũ. Không mount token bằng `subPath` trong ca cần nhận cập nhật. Với client thư viện, kiểm tra cơ chế refresh của đúng phiên bản và đường cấu hình đang sử dụng.
+If the application reads the token file directly, it must reopen the path when fetching fresh credentials to see post-rotation content rather than caching initial bytes or holding an old file descriptor. Never mount tokens with `subPath` when rotation updates are needed. With library clients, verify the exact version's refresh mechanism and active configuration path.
 
-## 9. Kiểm thử chứng chỉ server không hợp lệ
+## 9. Testing Invalid Server Certificates
 
-### 9.1. Mỗi ca chỉ thay một điều kiện
+### 9.1. Change Only One Condition per Case
 
-Để phân biệt nguyên nhân, dựng HTTPS server cục bộ hoặc API endpoint kiểm thử riêng có chứng chỉ được kiểm soát. Không thay chứng chỉ của control plane đang phục vụ công việc khác.
+To isolate causes, run a local HTTPS server or dedicated test API endpoint with controlled certificates. Never swap certificates on a control plane serving other work.
 
-| Ca TLS | CA trong client | Chứng chỉ server | Địa chỉ client dùng | Kỳ vọng |
+| TLS Case | CA in Client | Server Certificate | Client Target Address | Expectation |
 | --- | --- | --- | --- | --- |
-| Dương | CA A | Còn hạn, CA A ký, SAN `localhost` | `https://localhost:<port>` | Handshake và HTTP thành công |
-| Sai CA | Chỉ CA B | Giữ nguyên chứng chỉ của ca dương | Giữ nguyên | Lỗi xác minh trust chain |
-| Sai SAN | CA A | Còn hạn, CA A ký, chỉ có SAN `wrong.test` | `https://localhost:<port>` | Lỗi xác minh hostname |
-| Hết hạn | CA A | CA A ký, SAN `localhost`, `notAfter` trong quá khứ | Giữ nguyên | Lỗi kiểm tra thời hạn |
-| Chưa có hiệu lực | CA A | CA A ký, SAN `localhost`, `notBefore` trong tương lai | Giữ nguyên | Lỗi kiểm tra thời hạn |
+| Positive | CA A | Valid, signed by CA A, SAN `localhost` | `https://localhost:<port>` | Handshake and HTTP succeed |
+| Wrong CA | CA B only | Same cert as positive case | Same | Trust-chain verification fails |
+| Wrong SAN | CA A | Valid, signed by CA A, SAN `wrong.test` only | `https://localhost:<port>` | Hostname verification fails |
+| Expired | CA A | Signed by CA A, SAN `localhost`, `notAfter` in the past | Same | Validity-window check fails |
+| Not yet valid | CA A | Signed by CA A, SAN `localhost`, `notBefore` in the future | Same | Validity-window check fails |
 
-Fixture phải tạo CA A, CA B độc lập; CA còn hạn; chứng chỉ server có mục đích `serverAuth` và thuật toán được JDK của dự án chấp nhận. Nếu thuật toán bị JDK chặn, ca sẽ thất bại vì thuật toán thay vì điều kiện muốn kiểm tra.
+Fixtures must generate independent CA A and CA B; valid CAs; server certificates with `serverAuth` purpose and algorithms accepted by the project's JDK. If the JDK blocks an algorithm, the test fails on algorithm policy rather than the condition under test.
 
-Với ca sai SAN, không chỉ đổi URL sang hostname không tồn tại: khi DNS thất bại, TLS chưa diễn ra. Dùng `localhost` và chứng chỉ có SAN cố ý khác để đảm bảo kết nối đến đúng server rồi mới thất bại ở bước xác minh tên.
+For the wrong-SAN case, do not just point the URL at a non-existent hostname: when DNS fails, TLS never happens. Use `localhost` and a certificate with an intentionally mismatched SAN so the connection reaches the right server and fails specifically at name verification.
 
-Chứng chỉ CA, thời hạn và danh tính endpoint là các khía cạnh của PKI cần được cấu hình riêng; xem [PKI certificates and requirements](https://kubernetes.io/docs/setup/best-practices/certificates/).
+CA certificates, validity periods, and endpoint identities are PKI concerns that must be configured carefully; see [PKI certificates and requirements](https://kubernetes.io/docs/setup/best-practices/certificates/).
 
-### 9.2. Tạo nhanh cặp CA và chứng chỉ cho ca dương
+### 9.2. Quickly Generating CA and Certificate Pairs for the Positive Case
 
-Ví dụ Bash/OpenSSL này dùng [openssl req](https://docs.openssl.org/3.5/man1/openssl-req/) và [openssl x509](https://docs.openssl.org/3.5/man1/openssl-x509/) để tạo vật liệu **chỉ dành cho kiểm thử** trong thư mục riêng. Mật khóa riêng không được đưa vào repository hay artifact công khai.
+This Bash/OpenSSL example uses [openssl req](https://docs.openssl.org/3.5/man1/openssl-req/) and [openssl x509](https://docs.openssl.org/3.5/man1/openssl-x509/) to create **test-only** material in an isolated directory. Private keys must never be committed to repositories or public artifacts.
 
 ~~~bash
 umask 077
@@ -572,20 +572,20 @@ openssl req -x509 -newkey rsa:2048 -nodes \
   -addext "keyUsage=critical,keyCertSign,cRLSign"
 ~~~
 
-Mật khẩu `changeit` ở đây chỉ dành cho keystore dùng một lần trong test. Tạo fixture mới cho mỗi job để ca dương không vô tình hết hạn.
+The `changeit` password here is only for a disposable test keystore. Generate fresh fixtures per job so the positive case does not expire unexpectedly.
 
-Để tạo ca sai SAN, phát hành một chứng chỉ khác với `subjectAltName=DNS:wrong.test` nhưng giữ nguyên CA A và thời hạn hợp lệ. Với ca hết hạn/chưa có hiệu lực, dùng công cụ phát hành chứng chỉ cho phép đặt tường minh `notBefore/notAfter`, chẳng hạn chế độ `openssl ca` hoặc thư viện chứng chỉ trong test harness. Đọc lại các trường này trước khi chạy; lệnh `-days 1` ở trên không tạo chứng chỉ hết hạn.
+For the wrong-SAN case, issue another certificate with `subjectAltName=DNS:wrong.test` while keeping CA A and valid dates. For expired/not-yet-valid cases, use a certificate-issuing tool that lets you set `notBefore/notAfter` explicitly, such as `openssl ca` mode or a certificate library in the test harness. Inspect those fields before running; `-days 1` above does not produce an expired certificate.
 
-### 9.3. Chạy phép thử sai CA bằng HTTPS server thật
+### 9.3. Running the Wrong-CA Test Against a Real HTTPS Server
 
-Ví dụ sau khởi động HTTPS server cục bộ bằng [JDK HttpsServer](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html), dùng keystore vừa tạo và đếm request HTTP đã đi vào handler. Client dùng CA B nên phải thất bại trước khi handler nhận request.
+The example below starts a local HTTPS server using [JDK HttpsServer](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpsServer.html), loads the keystore created above, and counts HTTP requests reaching the handler. The client trusting CA B must fail before the handler sees a request.
 
-Thiết lập:
+Setup:
 
-- `TLS_SERVER_P12` trỏ đến `server.p12`.
-- `TLS_GOOD_CA_FILE` trỏ đến `ca-a.crt`.
-- `TLS_BAD_CA_FILE` trỏ đến `ca-b.crt`.
-- Tệp chứa khóa server chỉ dùng cho lớp test này.
+- `TLS_SERVER_P12` points to `server.p12`.
+- `TLS_GOOD_CA_FILE` points to `ca-a.crt`.
+- `TLS_BAD_CA_FILE` points to `ca-b.crt`.
+- Server key files are used exclusively by this test class.
 
 ~~~java
 import com.sun.net.httpserver.HttpsConfigurator;
@@ -660,7 +660,7 @@ class KubernetesTlsIT {
             assertThrows(SSLHandshakeException.class, () ->
                     bad.send(request, HttpResponse.BodyHandlers.discarding()));
 
-            // Chỉ request của ca dương được xử lý.
+            // Only the positive-case request was handled.
             assertEquals(1, handled.get());
         } finally {
             server.stop(0);
@@ -669,25 +669,25 @@ class KubernetesTlsIT {
 }
 ~~~
 
-Với dự án dùng module Java, test cần đọc module `jdk.httpserver`. Đưa fixture hết hạn và sai SAN vào cùng harness bằng cách thay keystore server, giữ đúng CA tin cậy tương ứng.
+For projects using Java modules, the test needs read access to `jdk.httpserver`. Feed expired and wrong-SAN fixtures into the same harness by swapping the server keystore while keeping the matching trusted CA.
 
-Trong test dùng trực tiếp JDK client ở trên, kỳ vọng `SSLHandshakeException` là cụ thể. Khi chạy bằng Fabric8, Kubernetes Java Client hoặc Spring, ngoại lệ có thể bị bọc; hãy tìm nguyên nhân trong cause chain và phân loại thành lỗi TLS. Không viết `assertThrows(Exception.class, ...)`, vì nó cũng chấp nhận lỗi thiếu file fixture, sai mật khẩu keystore hoặc DNS. Ý nghĩa ngoại lệ được mô tả trong [JDK SSLHandshakeException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLHandshakeException.html).
+In the direct JDK client test above, `SSLHandshakeException` is a specific expectation. When running via Fabric8, Kubernetes Java Client, or Spring, the exception may be wrapped; inspect the cause chain and classify it as a TLS error. Never write `assertThrows(Exception.class, ...)`, as that also passes on missing fixture files, wrong keystore passwords, or DNS failures. Exception semantics are described in [JDK SSLHandshakeException](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLHandshakeException.html).
 
-Handler không nhận request không có nghĩa là không có bất kỳ dữ liệu mạng nào: TLS handshake vẫn trao đổi bản tin. Assertion này chỉ chứng minh không có request HTTP nào đi tới handler sau kết nối TLS bị từ chối.
+The handler not receiving a request does not mean zero network traffic occurred: the TLS handshake still exchanges messages. This assertion only proves no HTTP request reached the handler after the rejected TLS connection.
 
-### 9.4. Cấm đường tắt làm mất ý nghĩa phép thử
+### 9.4. Forbid Shortcuts That Defeat the Test
 
-Không dùng `curl -k`, `insecure-skip-tls-verify`, trust-all `X509TrustManager` hoặc tắt hostname verification trong cấu hình client đang kiểm thử.
+Never use `curl -k`, `insecure-skip-tls-verify`, a trust-all `X509TrustManager`, or disabled hostname verification in the client configuration under test.
 
-Không chuyển sang HTTP khi HTTPS thất bại. Không dùng CA đúng để “sửa” ca sai CA trước khi đã kiểm tra điều kiện từ chối. Sau phần âm, mới chạy ca phục hồi bằng CA/chứng chỉ đúng và xác nhận request thành công.
+Never fall back to HTTP when HTTPS fails. Never swap in the good CA to “fix” the wrong-CA test before verifying the rejection condition. Run the recovery case with the valid CA/certificate afterward and confirm requests succeed.
 
-Một proxy fault injection kết thúc TLS có thể hữu ích, nhưng lúc đó client kiểm tra chứng chỉ của proxy. Chỉ báo cáo bằng chứng cho đúng đoạn kết nối đó; không nói đã xác minh chứng chỉ trực tiếp của API server.
+A TLS-terminating fault-injection proxy can be useful, yet in that setup the client verifies the proxy's certificate. Report evidence strictly for that connection segment; never claim you verified the API server's certificate directly.
 
-## 10. Nối các fixture với ứng dụng Spring Cloud Kubernetes
+## 10. Connecting Fixtures to the Spring Cloud Kubernetes Application
 
-### 10.1. Kiểm thử ConfigMap bắt buộc lúc khởi động
+### 10.1. Testing Required ConfigMap at Startup
 
-Ví dụ cấu hình chủ đích cho profile tích hợp:
+Illustrative configuration for the integration profile:
 
 ~~~yaml
 spring:
@@ -704,107 +704,107 @@ spring:
           enabled: false
 ~~~
 
-Thay namespace bằng namespace động của lần chạy qua cơ chế cấu hình test. Cấu hình này chỉ minh họa chính sách lỗi khi nạp ConfigMap; dự án vẫn phải dùng cách kích hoạt Kubernetes Config Data hoặc bootstrap phù hợp với phiên bản đang chọn.
+Replace `namespace` with the run's dynamic namespace via your test config mechanism. This snippet only illustrates the failure policy for ConfigMap loading; your project must still activate Kubernetes Config Data or bootstrap matching your selected version.
 
-`spring.cloud.kubernetes.config.fail-fast=true` yêu cầu khởi động thất bại khi tải ConfigMap qua API gặp lỗi. Tắt retry ở ca khởi động giúp xác định thời gian và số lần thử. Khi kiểm tra retry, bật cơ chế và dependencies đúng phiên bản một cách tường minh, rồi kiểm tra tổng số lần cùng ngân sách thời gian. Xem [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+`spring.cloud.kubernetes.config.fail-fast=true` requires startup to fail when loading the ConfigMap via the API fails. Disabling retry on startup cases clarifies timing and attempt counts. When testing retry, explicitly enable the mechanism and version-appropriate dependencies, then assert total attempts and time budget. See [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Thực hiện ba lần chạy độc lập:
+Perform three independent runs:
 
-1. **Ca dương:** Pod dùng `sck-reader`, CA đúng; ứng dụng khởi động và đọc được `baseline-v1`.
-2. **Ca thiếu quyền:** cùng image và nguồn cấu hình, Pod dùng `sck-no-access`; ứng dụng không đạt trạng thái phục vụ trong thời hạn đã đặt, có lỗi nguồn gốc `403`.
-3. **Ca token hết hạn hoặc CA sai:** cấu hình đúng client để dùng fixture tường minh; ứng dụng thất bại với nguyên nhân `401` hoặc TLS tương ứng.
+1. **Positive case:** Pod uses `sck-reader` and valid CA; app starts and reads `baseline-v1`.
+2. **Missing-permission case:** same image and config sources, Pod uses `sck-no-access`; app fails to reach serving state within deadline with a `403` root cause.
+3. **Expired-token or wrong-CA case:** configure the right client to use the explicit fixture; app fails with the corresponding `401` or TLS cause.
 
-Việc truyền fixture token/CA cho client phụ thuộc backend. Hãy dùng API cấu hình hoặc cơ chế injection được hỗ trợ của đúng client, đồng thời vô hiệu hóa nguồn credentials thay thế trong test. Không giả định một thuộc tính token có cùng tác dụng với mọi starter.
+How token/CA fixtures are passed to the client depends on the backend. Use configuration APIs or injection hooks supported by that exact client while disabling fallback credential sources in tests. Do not assume one token property works identically across every starter.
 
-Không bật `optional` cho nguồn cấu hình bắt buộc chỉ để context khởi động. Không chấp nhận “Spring context chạy được” làm kết quả duy nhất: ca dương phải xác nhận marker được đọc **từ Kubernetes**, không phải từ `application-test.yml` hoặc biến môi trường trùng tên.
+Never turn on `optional` for a required config source just to get the context to start. Never accept “Spring context started” as the sole result: the positive case must prove the marker came **from Kubernetes**, not from `application-test.yml` or a same-named environment variable.
 
-### 10.2. Kiểm thử discovery, LoadBalancer và watch khi đang chạy
+### 10.2. Testing Discovery, LoadBalancer, and Watch While Running
 
-Chuẩn bị hai phiên bản ConfigMap, `baseline-v1` và `after-recovery-v2`, cùng một dịch vụ thử nghiệm có instance xác định. Sau baseline:
+Prepare two ConfigMap versions, `baseline-v1` and `after-recovery-v2`, plus a test service with known instances. After baseline:
 
-1. Gây lỗi ở workload thực sự gọi Kubernetes API.
-2. Buộc đọc mới hoặc mở lại watch; tránh kết quả hoàn toàn từ cache.
-3. Quan sát đúng lỗi, trạng thái đồng bộ và hành vi request nghiệp vụ.
-4. Khôi phục đúng nguyên nhân: quyền bị thiếu, credentials mới hoặc CA/chứng chỉ hợp lệ.
-5. Cập nhật dữ liệu thử nghiệm rồi xác nhận ứng dụng nhận được **giá trị mới**, không chỉ tiếp tục trả giá trị đã cache.
-6. Với LoadBalancer, kiểm tra cả instance được chọn và request thực sự tới backend đó.
+1. Induce the failure on the workload that actually calls the Kubernetes API.
+2. Force a fresh read or reopen the watch; avoid results served purely from cache.
+3. Observe the exact error, sync state, and business request behavior.
+4. Restore the exact cause: missing permissions, fresh credentials, or valid CA/cert.
+5. Update test data and confirm the app receives **the new value**, rather than continuing to return a cached value.
+6. With LoadBalancer, verify both the selected instance and actual requests reaching that backend.
 
-Nếu ứng dụng dùng discovery qua DiscoveryServer, lỗi RBAC thường cần được gây ở ServiceAccount của DiscoveryServer. Nếu dùng Configuration Watcher độc lập, sửa RBAC của watcher và quan sát cả đường watcher → ứng dụng; sửa ServiceAccount của ứng dụng chưa chắc tác động tới watch.
+If the app uses discovery via DiscoveryServer, RBAC errors usually need to target DiscoveryServer's ServiceAccount. If using a standalone Configuration Watcher, modify the watcher's RBAC and observe the entire watcher → app path; changing the app's ServiceAccount may not affect watch at all.
 
-Nếu kết nối cũ vẫn mở hoặc cache còn hạn, chưa thể kết luận quyền mới đã có hiệu lực. Cho phép thời gian hội tụ có giới hạn và tạo request mới để kiểm tra. Với sự kiện watch, phân biệt việc mở watch bị `403` với lỗi xuất hiện trong stream hoặc kết nối bị đóng sau khi đã mở thành công.
+If an old connection stays open or cache TTL remains valid, you cannot yet conclude new permissions took effect. Allow bounded convergence time and trigger fresh requests to verify. For watch events, distinguish opening the watch failing with `403` from in-stream errors or connections closing after opening successfully.
 
-### 10.3. Readiness và liveness
+### 10.3. Readiness and Liveness
 
-Mất quyền đọc Kubernetes API không tự động đồng nghĩa tiến trình bị treo. Trong hợp đồng của ứng dụng:
+Losing Kubernetes API read access does not automatically mean the process is hung. Under the application's contract:
 
-- **Startup:** ứng dụng chỉ hoàn tất khởi tạo khi nạp được cấu hình bắt buộc.
-- **Readiness:** phản ánh khả năng phục vụ an toàn với dữ liệu hiện có và giới hạn tuổi dữ liệu đã đặt.
-- **Liveness:** phản ánh tình trạng sống của tiến trình theo thiết kế; không gắn mọi lỗi phụ thuộc ngoài vào liveness gây vòng restart.
-- **Recovery:** khi lỗi được sửa, xác nhận dữ liệu và readiness trở lại đúng trạng thái mà không cần cấp quyền rộng hơn.
+- **Startup:** app finishes initialization only when required config is loaded.
+- **Readiness:** reflects ability to serve safely with existing data within the set data-age limit.
+- **Liveness:** reflects process liveliness per design; do not tie every external dependency failure to liveness and trigger crash loops.
+- **Recovery:** once the error is fixed, confirm data and readiness return to healthy state without widening permissions.
 
-Đối với ca fail-fast lúc khởi động, Pod có thể bị restart bởi Kubernetes. Assertion phải có deadline tổng và ghi nhận exit reason/log đã che dữ liệu; không chờ đến khi rollout timeout rất dài mới biết phép thử thất bại.
+For startup fail-fast cases, Kubernetes may restart the Pod. Assertions need an overall deadline and should capture exit reasons/scrubbed logs rather than waiting for a huge rollout timeout to discover the test failed.
 
-## 11. Retry, log và bằng chứng kiểm thử
+## 11. Retries, Logs, and Test Evidence
 
-### 11.1. Kiểm tra retry theo nguyên nhân
+### 11.1. Verifying Retry Behavior by Cause
 
-| Nguyên nhân | Điều cần xác nhận |
+| Cause | What to Confirm |
 | --- | --- |
-| `403` do thiếu RBAC | Không tạo vòng request dày đặc; quyền sai không được “sửa” bằng cách nâng lên cluster-admin |
-| `401` do token cũ | Không retry vô hạn cùng chuỗi token; chỉ tiếp tục theo cơ chế refresh được hỗ trợ và có giới hạn |
-| CA/SAN/thời hạn chứng chỉ sai | Không fallback sang bỏ kiểm tra TLS |
-| Lỗi mạng tạm thời | Retry/backoff theo chính sách riêng, vẫn có timeout mỗi lần và deadline tổng |
+| `403` from missing RBAC | Does not spin up a tight request loop; bad permissions are never “fixed” by escalating to `cluster-admin` |
+| `401` from stale token | Does not retry endlessly with the exact same token; continues only via supported, bounded refresh |
+| Bad CA/SAN/expired cert | Never falls back to disabling TLS verification |
+| Transient network error | Retries/backoffs per policy, still bounded by per-attempt timeout and total deadline |
 
-Nếu số lần gọi tối đa là `N`, timeout mỗi request là `T` và các khoảng chờ lần lượt là `b1 ... b(N-1)`, ngân sách cơ bản cần xét là:
+If maximum attempts is `N`, per-request timeout is `T`, and wait intervals are `b1 ... b(N-1)`, the baseline budget to account for is:
 
 ~~~text
-N × T + tổng các khoảng chờ + chi phí khởi tạo/lập lịch
+N × T + sum of wait intervals + startup/scheduling overhead
 ~~~
 
-Không đặt deadline test bằng đúng một timeout request khi client có nhiều lần retry. Đếm request tại mock server hoặc bằng khả năng quan sát của môi trường test; không suy số lần retry chỉ từ số dòng log.
+Never set a test deadline equal to a single request timeout when the client performs multiple retries. Count requests at the mock server or via test-environment observability; never infer retry counts solely from log lines.
 
-### 11.2. Dữ liệu được phép ghi trong kết quả
+### 11.2. Data Permitted in Test Output
 
-Một kết quả có ích gồm tên ca, namespace kiểm thử, ServiceAccount, loại resource, verb, lớp lỗi, số lần gọi, thời gian và trạng thái phục hồi. Với lỗi HTTP, có thể ghi status code và reason đã lọc.
+Useful output includes case name, test namespace, ServiceAccount, resource kind, verb, failure layer, attempt count, elapsed time, and recovery status. For HTTP errors, log filtered status codes and reasons.
 
-Không ghi:
+Never log:
 
-- `Authorization` header, nguyên JWT hay nội dung kubeconfig.
-- Giá trị Secret, khóa riêng hoặc toàn bộ body phản hồi chứa cấu hình.
-- Toàn bộ cấu hình client nếu `toString()` có thể chứa token hoặc password.
+- `Authorization` headers, raw JWTs, or kubeconfig contents.
+- Secret values, private keys, or full response bodies containing config.
+- Full client config objects if `toString()` can expose tokens or passwords.
 
-Trong test, kiểm tra chính đầu ra log/trace đã capture để phát hiện token hoặc giá trị Secret mẫu bị lộ. Các nhãn metric nên có tập giá trị nhỏ, chẳng hạn `authn`, `authz`, `tls`, `network`; tránh dùng JWT, URI động hoặc toàn bộ exception message làm nhãn.
+In tests, inspect captured log/trace output itself to catch leaked tokens or sample Secret values. Metric labels should have low cardinality, such as `authn`, `authz`, `tls`, `network`; avoid using JWTs, dynamic URIs, or full exception messages as labels.
 
-API audit log chỉ là bằng chứng bổ sung nếu cluster kiểm thử cho phép truy cập. Ca TLS bị từ chối phía client có thể chưa tạo yêu cầu HTTP tới API server, nên không yêu cầu mọi lỗi TLS phải có audit event của resource.
+API audit logs are only supplementary evidence if the test cluster permits access. Client-rejected TLS cases may never produce an HTTP request to the API server, so do not require resource audit events for every TLS error.
 
-## 12. Tổ chức pipeline và dọn tài nguyên
+## 12. Pipeline Organization and Resource Cleanup
 
-| Nhóm | Nơi chạy phù hợp | Bằng chứng chính |
+| Group | Suitable Execution Place | Primary Evidence |
 | --- | --- | --- |
-| Phân loại lỗi, retry, log masking | Mỗi lần sửa mã | Logic ứng dụng có giới hạn và không lộ credentials |
-| RBAC `403` và ca dương `200` | Job tích hợp với cluster kiểm thử | Quyền thật và credentials mục tiêu |
-| CA sai, SAN sai, chứng chỉ hết hạn | Job tích hợp với HTTPS harness | TLS thực sự từ chối điều kiện sai |
-| JWT hết hạn theo thời gian thật | Job dài có cùng cluster xuyên suốt ca | Token từng hợp lệ bị từ chối sau `exp` |
-| Projected token rotation và reconnect | Job lifecycle riêng | Tiến trình lâu dài tiếp tục hoạt động với token mới |
-| Phục hồi discovery/watcher/LoadBalancer | Job tích hợp ứng dụng | Dữ liệu mới tới được hành vi nghiệp vụ |
+| Error classification, retry, log masking | On every code change | Bounded application logic with zero credential leaks |
+| RBAC `403` and positive `200` | Integration job with test cluster | Real permissions and target credentials |
+| Wrong CA, wrong SAN, expired cert | Integration job with HTTPS harness | TLS genuinely rejects invalid conditions |
+| Real-time JWT expiration | Long job keeping same cluster throughout | Previously valid token rejected after `exp` |
+| Projected token rotation and reconnect | Dedicated lifecycle job | Long-lived process continues operating with new token |
+| Discovery/watcher/LoadBalancer recovery | Application integration job | New data reaches business behavior |
 
-Mỗi job dùng namespace, thư mục fixture và cổng HTTPS riêng. Không dùng một RoleBinding chung rồi để các bài kiểm thử chạy song song thu hồi quyền của nhau. Khi đổi phiên bản Kubernetes client hoặc cách nạp cấu hình, chạy lại những ca liên quan tới credentials, watch và TLS.
+Each job gets its own namespace, fixture directory, and HTTPS port. Never share one RoleBinding and let parallel tests revoke each other's permissions. When upgrading Kubernetes client versions or changing config loading paths, re-run credential, watch, and TLS suites.
 
-Khối `finally` hoặc bước cleanup của CI phải xóa đúng namespace được tạo bởi lần chạy, token fixture, keystore và khóa riêng trong thư mục tạm. Kiểm tra tên namespace, nhãn run-id và đường dẫn fixture thuộc lần chạy trước khi dọn; không dùng lệnh xóa toàn cluster hoặc wildcard mơ hồ.
+`finally` blocks or CI cleanup steps must delete only the run's created namespace, token fixtures, keystores, and private keys in temp directories. Verify namespace name, run-id labels, and fixture paths belong to the run before deleting; never run cluster-wide deletes or ambiguous wildcards.
 
-Nếu setup thất bại vì bootstrap không có quyền tạo RoleBinding, thiếu CA hay server HTTPS không khởi động, đánh dấu **lỗi hạ tầng/fixture**, không đánh dấu negative test đã pass. Một ca không được chạy vì thiếu điều kiện phải hiện rõ trong báo cáo.
+If setup fails because bootstrap lacked permission to create RoleBindings, CA is missing, or the HTTPS server failed to start, mark it an **infrastructure/fixture failure**, never a passing negative test. Any case skipped due to unmet preconditions must appear clearly in the report.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Exercise and Completion Criteria
 
-Thực hiện theo thứ tự để mỗi ca âm có đối chứng:
+Execute in order so every negative case has a control:
 
-1. Tạo namespace và hai ServiceAccount; xác nhận reader đọc được marker còn no-access nhận `403`.
-2. Thay Role của một fixture riêng thành chỉ `get`, rồi kiểm tra request danh sách bị từ chối.
-3. Cấp token có thời hạn, ghi nhận baseline `200`, chờ qua `exp` và xác nhận `401`; token mới cùng ServiceAccount phải nhận `200`.
-4. Chạy HTTPS harness với CA đúng rồi CA sai; handler chỉ nhận request của ca dương.
-5. Bổ sung chứng chỉ sai SAN và chứng chỉ hết hạn; xác nhận từng ca chỉ thay một điều kiện.
-6. Chạy ứng dụng Spring thật với ConfigMap bắt buộc và fail-fast, kiểm tra nguyên nhân khi khởi động thất bại.
-7. Tạo lỗi khi watcher hoặc discovery đang hoạt động; khôi phục rồi xác nhận phiên bản cấu hình/instance mới thực sự được sử dụng.
-8. Thu log đã che dữ liệu và dọn toàn bộ tài nguyên của lần chạy.
+1. Create a namespace and two ServiceAccounts; confirm reader reads the marker while no-access receives `403`.
+2. Restrict a dedicated fixture Role to `get` only, then verify list requests are denied.
+3. Issue a short-lived token, record the `200` baseline, wait past `exp`, and confirm `401`; a new token for the same ServiceAccount must receive `200`.
+4. Run the HTTPS harness with the valid CA and wrong CA; the handler receives only the positive-case request.
+5. Add wrong-SAN and expired-certificate cases; confirm each case mutates only one condition.
+6. Run the real Spring application with a required ConfigMap and fail-fast; inspect the root cause when startup fails.
+7. Induce failure while watcher or discovery is running; recover and confirm the new config/instance version is actually used.
+8. Collect scrubbed logs and clean up all resources from the run.
 
-Bài thực hành đạt yêu cầu khi các kết luận có bằng chứng riêng: **quyền thiếu bị từ chối đúng**, **token thực sự hết hạn bị từ chối**, **TLS vẫn xác minh chứng chỉ**, và **ứng dụng phục hồi đúng hợp đồng**. Việc thêm quyền rộng hoặc tắt xác minh chứng chỉ để tất cả test chuyển xanh là dấu hiệu ca kiểm thử đã mất mục tiêu.
+The exercise passes when conclusions rest on separate evidence: **missing permissions are denied properly**, **genuinely expired tokens are rejected**, **TLS still verifies certificates**, and **the application recovers per contract**. Widening permissions or disabling certificate verification just to turn all tests green means the test suite has lost its purpose.

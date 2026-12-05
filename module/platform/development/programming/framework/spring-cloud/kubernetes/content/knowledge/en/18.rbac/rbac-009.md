@@ -1,126 +1,126 @@
-# Kiểm tra quyền bằng kubectl auth can-i
+# Checking Permissions with kubectl auth can-i
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương Phân quyền RBAC của module Spring Cloud Kubernetes, bài này hướng dẫn biến một lỗi truy cập Kubernetes API thành các phép kiểm tra quyền cụ thể, có thể lặp lại.
+In the RBAC Authorization chapter of the Spring Cloud Kubernetes module, this lesson shows how to turn a Kubernetes API access error into concrete, repeatable permission checks.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Kiểm tra đúng danh tính của ứng dụng hoặc Configuration Watcher.
-- Chọn đúng verb, loại tài nguyên, API group, namespace và subresource.
-- Phân biệt quyền được phép, quyền bị từ chối và phép kiểm tra gặp lỗi.
-- Xây dựng ma trận quyền cần có và quyền cần bị từ chối cho từng tính năng.
-- Dùng kết quả kiểm tra để sửa quyền tối thiểu, rồi xác nhận bằng yêu cầu thực tế.
+- Check the exact identity of an application or Configuration Watcher.
+- Select the right verb, resource type, API group, namespace, and subresource.
+- Distinguish allowed permissions, denied permissions, and failed check executions.
+- Build a matrix of required permissions and required denials for each feature.
+- Use check results to fix least-privilege permissions, then verify with real requests.
 
-Các lệnh minh họa dùng PowerShell. Các thao tác tạo hoặc sửa RBAC chỉ phục vụ môi trường lab; những lệnh `can-i` tự chúng không thực hiện hành động nghiệp vụ đang được hỏi.
+The illustrative commands use PowerShell. Operations creating or editing RBAC objects are for lab environments only; `can-i` commands themselves do not execute the business action being queried.
 
-## 1. Lệnh này trả lời câu hỏi nào?
+## 1. What Question Does This Command Answer?
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```text
 kubectl auth can-i VERB TYPE [-n NAMESPACE]
 kubectl auth can-i VERB TYPE/NAME [-n NAMESPACE]
 ```
 
-Ví dụ:
+Examples:
 
 ```powershell
 kubectl auth can-i list configmaps -n sck-auth-lab
 kubectl auth can-i get configmaps/orders-api -n sck-auth-lab
 ```
 
-Lệnh hỏi API server liệu danh tính của yêu cầu có được thực hiện thao tác đã mô tả hay không. Kết quả thường là `yes` hoặc `no`. Có thể thêm `--as` để kiểm tra dưới danh tính được phép impersonate. [Tài liệu kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
+The command asks the API server whether the request's identity is allowed to perform the described operation. The result is usually `yes` or `no`. You can add `--as` to check under an identity you are allowed to impersonate. [kubectl auth can-i documentation](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/)
 
-Ví dụ câu hỏi đầy đủ:
+Example full question:
 
 ```text
-ServiceAccount orders-api ở namespace sck-auth-lab
-có được list configmaps thuộc core API group
-trong namespace sck-auth-lab hay không?
+Is ServiceAccount orders-api in namespace sck-auth-lab
+allowed to list configmaps in the core API group
+within namespace sck-auth-lab?
 ```
 
-Một câu hỏi chỉ có giá trị khi các thành phần đều đúng:
+A question is only meaningful when every component is right:
 
-| Thành phần | Giá trị ví dụ | Sai sót thường gặp |
+| Component | Example Value | Common Mistake |
 | --- | --- | --- |
-| Cluster/context | Cluster lab đã chọn | Kiểm tra nhầm môi trường |
-| Danh tính | `system:serviceaccount:sck-auth-lab:orders-api` | Dùng tài khoản quản trị hiện tại |
-| Verb | `list` | Kiểm tra `get` trong khi client đang `watch` |
-| Tài nguyên và group | `configmaps`, core group | Nhầm loại tài nguyên hoặc API group |
-| Namespace | `sck-auth-lab` | Dùng namespace mặc định từ kubeconfig |
-| Tên/subresource nếu có | `orders-api`, hoặc `log` | Bỏ tên khi Role giới hạn theo tên |
+| Cluster/context | Selected lab cluster | Checking the wrong environment |
+| Identity | `system:serviceaccount:sck-auth-lab:orders-api` | Using the current admin account |
+| Verb | `list` | Checking `get` while the client is doing `watch` |
+| Resource and group | `configmaps`, core group | Confusing resource type or API group |
+| Namespace | `sck-auth-lab` | Using the default namespace from kubeconfig |
+| Name/subresource if any | `orders-api`, or `log` | Omitting the name when the Role restricts by name |
 
-Không nên kết luận “ứng dụng có quyền” từ một phép kiểm tra khác với yêu cầu ứng dụng thực sự gửi.
+Do not conclude "the application has permission" from a check that differs from the request the application actually sends.
 
-### Cơ chế phía API server
+### API Server Mechanism
 
-Ở chế độ kiểm tra một hành động, `kubectl` sử dụng `SelfSubjectAccessReview`. Đây là yêu cầu đánh giá quyền của danh tính hiện hành, với các thuộc tính tài nguyên hoặc đường dẫn phi tài nguyên. [SelfSubjectAccessReview API](https://kubernetes.io/docs/reference/kubernetes-api/definitions/self-subject-access-review-v1-authorization/)
+In single-action check mode, `kubectl` uses `SelfSubjectAccessReview`. This is a request evaluating the permissions of the current identity against resource attributes or non-resource paths. [SelfSubjectAccessReview API](https://kubernetes.io/docs/reference/kubernetes-api/definitions/self-subject-access-review-v1-authorization/)
 
 ```mermaid
 flowchart LR
-    A[Lệnh can-i và thuộc tính cần kiểm tra] --> B[Xác thực tài khoản gọi]
-    B --> C[Impersonation nếu được yêu cầu và cho phép]
-    C --> D[Đánh giá quyền bằng API review]
-    D --> E[yes, no hoặc lỗi kiểm tra]
+    A[can-i command and attributes to check] --> B[Authenticate calling account]
+    B --> C[Impersonation if requested and permitted]
+    C --> D[Evaluate permissions via review API]
+    D --> E[yes, no, or check error]
 ```
 
-Review không đọc ConfigMap đích, không mở luồng watch và không thử chạy toàn bộ ứng dụng Spring. `can-i delete configmaps` cũng không xóa ConfigMap.
+The review does not read the target ConfigMap, open a watch stream, or run the full Spring application. `can-i delete configmaps` does not delete any ConfigMap either.
 
-## 2. Chọn đúng cluster và danh tính
+## 2. Select the Right Cluster and Identity
 
-### 2.1. Xác nhận context trước
+### 2.1. Confirm the Context First
 
 ```powershell
 kubectl config current-context
 kubectl config view --minify
 ```
 
-Khi làm việc với nhiều cluster, có thể chỉ định context trực tiếp:
+When working with multiple clusters, you can specify the context directly:
 
 ```powershell
-kubectl --context=TEN_CONTEXT_LAB auth can-i list configmaps -n sck-auth-lab
+kubectl --context=LAB_CONTEXT_NAME auth can-i list configmaps -n sck-auth-lab
 ```
 
-Thay `TEN_CONTEXT_LAB` bằng context thực tế. Giữ cùng context trong toàn bộ lượt kiểm tra và lúc đọc lại đối tượng RBAC.
+Replace `LAB_CONTEXT_NAME` with the actual context. Keep the same context throughout the entire verification pass and when reading back RBAC objects.
 
-Không cần dùng `kubectl config view --raw` hoặc in token để kiểm tra tên context. Báo cáo kết quả nên ghi rõ context và thời điểm vì quyền có thể thay đổi sau đó.
+You do not need `kubectl config view --raw` or to print tokens just to inspect the context name. Result reports should note the context and timestamp because permissions can change afterward.
 
-### 2.2. Kiểm tra tài khoản hiện tại và ServiceAccount là hai việc khác nhau
+### 2.2. Checking the Current Account and Checking the ServiceAccount Are Different
 
 ```powershell
-# Hỏi quyền của tài khoản trong kubeconfig hiện tại.
+# Ask permissions of the account in the current kubeconfig.
 kubectl auth can-i list configmaps -n sck-auth-lab
 
-# Hỏi dưới danh tính ServiceAccount, khi người thao tác được phép impersonate.
+# Ask under the ServiceAccount identity, when the operator is allowed to impersonate.
 kubectl auth can-i list configmaps -n sck-auth-lab `
     --as=system:serviceaccount:sck-auth-lab:orders-api
 ```
 
-Nếu tài khoản hiện tại là quản trị viên, dòng đầu trả `yes` không chứng minh ứng dụng được phép làm việc đó.
+If the current account is an administrator, the first line returning `yes` does not prove the application is allowed to do it.
 
-Với workload đang chạy, xem danh tính từ Pod:
+For a running workload, read the identity from the Pod:
 
 ```powershell
 kubectl -n sck-auth-lab get pods -l app=orders-api `
     -o 'custom-columns=NAME:.metadata.name,SERVICEACCOUNT:.spec.serviceAccountName'
 ```
 
-Không lấy tên Deployment làm ServiceAccount theo suy đoán. Nếu Pod dùng `default`, cần kiểm tra đúng danh tính đó hoặc sửa Pod template theo thiết kế. `serviceAccountName` thuộc cấu hình Pod; RoleBinding chỉ có tác dụng cho subject đã được chỉ định. [Cấu hình ServiceAccount cho Pod](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/)
+Do not guess the ServiceAccount from the Deployment name. If the Pod uses `default`, check that exact identity or update the Pod template per design. `serviceAccountName` belongs to the Pod configuration; a RoleBinding only takes effect for the specified subject. [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/)
 
-### 2.3. Impersonation có điều kiện riêng
+### 2.3. Impersonation Has Its Own Prerequisites
 
-`--as` không phải cách bỏ qua bảo mật. API server trước hết phải cho phép người thao tác impersonate danh tính yêu cầu.
+`--as` is not a way to bypass security. The API server must first permit the operator to impersonate the requested identity.
 
-Ví dụ lỗi:
+Example error:
 
 ```text
 Error from server (Forbidden): ... cannot impersonate resource "serviceaccounts" ...
 ```
 
-Đây là lỗi không thực hiện được phép kiểm tra dưới danh tính đó. Không ghi kết quả này thành “orders-api không có quyền đọc ConfigMap”.
+This is an error failing to execute the check under that identity. Do not record this result as "`orders-api` lacks permission to read ConfigMaps."
 
-Khi binding theo group có liên quan, cần phản ánh đúng group của ServiceAccount. Ví dụ dành cho người vận hành được phép impersonate cả danh tính và các group tương ứng:
+When group-based bindings are involved, reflect the ServiceAccount's groups accurately. Example for an operator permitted to impersonate both the identity and its corresponding groups:
 
 ```powershell
 $ordersIdentity = @(
@@ -133,23 +133,23 @@ $ordersIdentity = @(
 kubectl auth can-i list configmaps -n sck-auth-lab @ordersIdentity
 ```
 
-ServiceAccount xác thực theo tên `system:serviceaccount:<namespace>:<name>` và các group liên quan. Impersonation cần được cấp riêng; không cấp quyền này cho ứng dụng chỉ để thực hiện bài kiểm tra. [Kubernetes authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/)
+A ServiceAccount authenticates with the name `system:serviceaccount:<namespace>:<name>` and associated groups. Impersonation must be granted separately; do not grant this permission to the application itself just to run these checks. [Kubernetes authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/)
 
-Impersonation theo username/group giúp kiểm tra chính sách tương ứng, nhưng không kiểm chứng token đang mount trong Pod. Với chính sách còn phụ thuộc UID hoặc thông tin bổ sung của danh tính, phải tính cả những thuộc tính đó hoặc kiểm tra qua credential thực trong môi trường được phép.
+Username/group impersonation helps verify corresponding policies, yet does not test the token mounted in the Pod. For policies also depending on UID or extra identity attributes, account for those attributes or test with real credentials in an authorized environment.
 
-## 3. Chọn đúng verb, group và namespace
+## 3. Select the Right Verb, Group, and Namespace
 
-### 3.1. Một lệnh kubectl có thể cần nhiều verb
+### 3.1. One kubectl Command May Need Multiple Verbs
 
-| Hoạt động cần kiểm tra | Các phép hỏi điển hình |
+| Operation to Check | Typical Queries |
 | --- | --- |
-| Đọc một ConfigMap bằng tên | `get configmaps/orders-api` |
-| Liệt kê ConfigMap | `list configmaps` |
-| Client lấy danh sách rồi theo dõi | Kiểm tra riêng `list configmaps` và `watch configmaps` |
-| Cập nhật một phần ConfigMap | `patch configmaps/orders-api` |
-| Tạo ConfigMap | `create configmaps` |
+| Read one ConfigMap by name | `get configmaps/orders-api` |
+| List ConfigMaps | `list configmaps` |
+| Client lists then watches | Separately check `list configmaps` and `watch configmaps` |
+| Partially update ConfigMap | `patch configmaps/orders-api` |
+| Create ConfigMap | `create configmaps` |
 
-Ví dụ:
+Examples:
 
 ```powershell
 kubectl auth can-i get configmaps/orders-api -n sck-auth-lab @ordersIdentity
@@ -157,11 +157,11 @@ kubectl auth can-i list configmaps -n sck-auth-lab @ordersIdentity
 kubectl auth can-i watch configmaps -n sck-auth-lab @ordersIdentity
 ```
 
-Cả ba không thay thế nhau. Một client dùng informer có thể khởi tạo thất bại nếu chỉ được `get`, dù phép đọc trực tiếp một tài nguyên hoạt động.
+All three are non-interchangeable. A client using an informer can fail initialization if granted only `get`, even though reading a single resource directly works.
 
-Verb là thao tác logic của Kubernetes API. Không đồng nhất mọi HTTP GET với verb `get`: lấy danh sách và theo dõi là những trường hợp khác nhau.
+Verbs are logical Kubernetes API operations. Do not equate every HTTP GET with the `get` verb: listing and watching are different cases.
 
-### 3.2. Dùng tên group rõ ràng khi cần
+### 3.2. Specify Group Names Explicitly When Needed
 
 ```powershell
 kubectl auth can-i list services -n sck-auth-lab @ordersIdentity
@@ -170,17 +170,17 @@ kubectl auth can-i list endpointslices.discovery.k8s.io -n sck-auth-lab @ordersI
 kubectl auth can-i get deployments.apps/orders-api -n sck-auth-lab @ordersIdentity
 ```
 
-`configmaps`, `services` và `endpoints` thuộc core API group. `endpointslices.discovery.k8s.io` chỉ rõ group `discovery.k8s.io`; `deployments.apps` chỉ rõ group `apps`.
+`configmaps`, `services`, and `endpoints` belong to the core API group. `endpointslices.discovery.k8s.io` specifies the `discovery.k8s.io` group; `deployments.apps` specifies the `apps` group.
 
-Có thể đối chiếu tên API và phạm vi bằng:
+You can check API names and scope with:
 
 ```powershell
 kubectl api-resources --namespaced=true
 ```
 
-Nếu xuất hiện cảnh báo tài nguyên không tồn tại hoặc không phân giải được, hãy sửa câu hỏi trước khi dựa vào kết quả. Một tên viết sai không phải bằng chứng về quyền trên tài nguyên đúng.
+If a warning appears stating the resource does not exist or cannot be resolved, fix the query before relying on the result. A misspelled name is not evidence about permissions on the real resource.
 
-### 3.3. Phân biệt một namespace và toàn cluster
+### 3.3. Distinguish One Namespace from Cluster-Wide
 
 ```powershell
 kubectl auth can-i list configmaps -n sck-auth-lab @ordersIdentity
@@ -188,161 +188,161 @@ kubectl auth can-i list configmaps -n default @ordersIdentity
 kubectl auth can-i list configmaps --all-namespaces @ordersIdentity
 ```
 
-Ba dòng là ba câu hỏi khác nhau. `--all-namespaces` hỏi về phạm vi toàn namespace, không trả danh sách các namespace mà danh tính có quyền. `no` ở dòng cuối không phủ định `yes` tại một namespace cụ thể.
+The three lines are three different questions. `--all-namespaces` asks about cluster-wide scope; it does not return a list of namespaces the identity can access. `no` on the last line does not negate `yes` in a specific namespace.
 
-Với tài nguyên phạm vi cluster như Node, không đặt kỳ vọng rằng `-n` sẽ thu hẹp tài nguyên vào namespace. Chỉ kiểm tra tài nguyên đó khi có nhu cầu; ứng dụng đọc cấu hình thông thường không mặc định cần quyền Node.
+For cluster-scoped resources like Nodes, do not expect `-n` to narrow the resource into a namespace. Only check those resources when needed; a typical config-reading application does not need Node permissions by default.
 
-## 4. Tên tài nguyên, subresource và các phép hỏi đặc biệt
+## 4. Resource Names, Subresources, and Special Queries
 
-### 4.1. Role giới hạn theo tên
+### 4.1. Name-Restricted Roles
 
 ```powershell
 kubectl auth can-i get configmaps/orders-api -n sck-auth-lab @ordersIdentity
 kubectl auth can-i get configmaps/another-app -n sck-auth-lab @ordersIdentity
 ```
 
-Nếu Role dùng `resourceNames`, hai kết quả có thể khác nhau. Kiểm tra `get configmaps` không có tên sẽ không thay thế kiểm tra đọc một ConfigMap được chỉ định.
+If the Role uses `resourceNames`, the two results can differ. Checking `get configmaps` without a name does not substitute for checking reads of a specific ConfigMap.
 
-`can-i get configmaps/orders-api` vẫn có thể trả `yes` khi đối tượng chưa tồn tại: câu hỏi là quyền đọc tên đó, không phải sự tồn tại của dữ liệu.
+`can-i get configmaps/orders-api` can still return `yes` when the object does not exist yet: the question is permission to read that name, not whether the data exists.
 
-Với giới hạn tên áp dụng cho `list/watch`, phải xem cả selector mà yêu cầu thực tế sử dụng. Không suy ra một informer có thể liệt kê rộng chỉ từ quyền đọc theo tên. [RBAC: referring to resources](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
+With name restrictions applied to `list/watch`, also inspect the selector used by the actual request. Do not assume an informer can perform broad lists solely from named read permission. [RBAC: referring to resources](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources)
 
-### 4.2. Subresource không phải tên Pod
+### 4.2. Subresource Is Not a Pod Name
 
-Để hỏi quyền đọc log:
+To query log read permission:
 
 ```powershell
 kubectl auth can-i get pods --subresource=log -n sck-auth-lab @ordersIdentity
 ```
 
-Nếu cần kiểm tra cho một Pod cụ thể:
+If checking for a specific Pod:
 
 ```powershell
-kubectl auth can-i get pods/TEN_POD --subresource=log -n sck-auth-lab @ordersIdentity
+kubectl auth can-i get pods/POD_NAME --subresource=log -n sck-auth-lab @ordersIdentity
 ```
 
-Không dùng `can-i get pods/log` để thay thế. Với cú pháp `TYPE/NAME`, phần `log` bị hiểu là tên Pod; subresource được truyền bằng `--subresource`. Đây là một khác biệt dễ tạo kết luận sai khi chẩn đoán quyền. [Cách kubectl phân tích yêu cầu can-i](https://github.com/kubernetes/kubectl/blob/master/pkg/cmd/auth/cani.go)
+Do not use `can-i get pods/log` as a substitute. With `TYPE/NAME` syntax, `log` is parsed as the Pod name; subresources are passed via `--subresource`. This is a difference that easily leads to wrong conclusions when diagnosing permissions. [How kubectl parses can-i requests](https://github.com/kubernetes/kubectl/blob/master/pkg/cmd/auth/cani.go)
 
-Được đọc Pod không tự có nghĩa được đọc log hoặc exec vào Pod. Với ứng dụng Spring, những quyền quản trị này cần được xét riêng, không thêm chỉ vì client cần discovery.
+Being able to read Pods does not automatically mean being able to read logs or exec into Pods. For Spring applications, these admin permissions must be evaluated separately, not added just because the client needs discovery.
 
-### 4.3. Đường dẫn phi tài nguyên và wildcard
+### 4.3. Non-Resource Paths and Wildcards
 
-Ví dụ hỏi một đường dẫn trên Kubernetes API server:
+Example querying a path on the Kubernetes API server:
 
 ```powershell
 kubectl auth can-i get /healthz @ordersIdentity
 ```
 
-Đây không phải kiểm tra HTTP `/actuator/health` hoặc `/actuator/refresh` của ứng dụng Spring. RBAC Kubernetes và lớp bảo vệ endpoint ứng dụng có đối tượng kiểm soát khác nhau.
+This does not test the Spring application's HTTP `/actuator/health` or `/actuator/refresh`. Kubernetes RBAC and the application's endpoint protection layer control different targets.
 
-Một câu hỏi wildcard như `kubectl auth can-i '*' '*' -n sck-auth-lab` rộng hơn nhu cầu cụ thể. Kết quả `no` không nói rằng mọi thao tác đều bị cấm; hãy dùng ma trận quyền cụ thể cho công việc đang chẩn đoán.
+A wildcard query like `kubectl auth can-i '*' '*' -n sck-auth-lab` is broader than specific needs. A `no` result does not mean every operation is forbidden; use a specific permission matrix for the work being diagnosed.
 
 
-## 5. Đọc kết quả: ALLOW, DENY và ERROR
+## 5. Reading Results: ALLOW, DENY, and ERROR
 
-### 5.1. Không gộp mọi lần thất bại thành thiếu quyền
+### 5.1. Do Not Lump Every Failure Into Missing Permissions
 
-| Kết quả quan sát | Cách ghi nhận | Hành động tiếp theo |
+| Observed Result | How to Record | Next Action |
 | --- | --- | --- |
-| `yes` | `ALLOW` cho câu hỏi cụ thể tại thời điểm kiểm tra | Đối chiếu yêu cầu thật và xác nhận ứng dụng |
-| `no` | `DENY` cho câu hỏi cụ thể | Đọc Role, binding và chính sách liên quan |
-| `no` kèm lý do hoặc lỗi đánh giá | Không được phép; cần xem đầy đủ chẩn đoán | Không bỏ qua phần giải thích, nhất là lỗi authorizer |
-| Cấm impersonate | `ERROR`: chưa kiểm tra được dưới danh tính mong muốn | Dùng người thao tác được cấp quyền kiểm tra |
-| `Unauthorized` hoặc credential không hợp lệ | `ERROR` ở lớp xác thực | Sửa credential/context |
-| Không gọi được review API, timeout, DNS hoặc TLS | `ERROR` của phép kiểm tra | Kiểm tra kết nối và quyền truy cập API review |
-| Tài nguyên không phân giải được hoặc câu lệnh sai | `ERROR`/cần xem lại câu hỏi | Sửa cú pháp hoặc API group |
+| `yes` | `ALLOW` for the specific query at check time | Cross-check real requests and verify the application |
+| `no` | `DENY` for the specific query | Read relevant Roles, bindings, and policies |
+| `no` with reason or evaluation error | Not allowed; inspect full diagnostics | Do not ignore the explanation, especially authorizer errors |
+| Impersonation forbidden | `ERROR`: could not check under desired identity | Use an operator authorized to run the check |
+| `Unauthorized` or invalid credentials | `ERROR` at the authentication layer | Fix credentials/context |
+| Cannot reach review API, timeout, DNS, or TLS | `ERROR` in the check | Check connectivity and review API access |
+| Unresolvable resource or invalid command | `ERROR`/recheck the question | Fix syntax or API group |
 
-Chế độ `--quiet` chỉ giữ lại mã thoát thay cho kết quả thông thường:
+`--quiet` suppresses normal output and retains only the exit code:
 
 ```powershell
 kubectl auth can-i list configmaps -n sck-auth-lab @ordersIdentity --quiet
 $canIExitCode = $LASTEXITCODE
 ```
 
-Kết quả được cho phép thông thường có mã `0`; bị từ chối có mã khác `0`. Nhưng lỗi thực thi cũng có thể có mã khác `0`, nên không dùng duy nhất mã thoát để kết luận đó là một lần từ chối quyền hợp lệ. [Mã xử lý kết quả của kubectl](https://github.com/kubernetes/kubectl/blob/master/pkg/cmd/auth/cani.go)
+An allowed result normally exits `0`; a denied result exits non-zero. However, execution errors can also exit non-zero, so never rely solely on the exit code to conclude a valid permission denial occurred. [kubectl result handling code](https://github.com/kubernetes/kubectl/blob/master/pkg/cmd/auth/cani.go)
 
-Trong kiểm tra thủ công, nên giữ thông báo lỗi và cảnh báo. Trong tự động hóa, lỗi không xác định phải làm lượt kiểm tra cần được xem lại, không trở thành một kiểm tra âm đã đạt.
+In manual checks, preserve error messages and warnings. In automation, unknown errors should flag the check for review rather than passing as a negative test.
 
-### 5.2. `yes` có giới hạn rõ ràng
+### 5.2. `yes` Has Clear Limits
 
-`yes` không chứng minh:
+`yes` does not prove:
 
-- Đối tượng được hỏi đã tồn tại.
-- Pod đang dùng cùng credential và namespace với phép kiểm tra.
-- Client có kết nối mạng từ Pod tới API server.
-- Được `create` đồng nghĩa manifest bất kỳ sẽ qua admission hoặc validation.
-- Ứng dụng đã bind hoặc áp dụng cấu hình mới.
-- Có quyền gọi endpoint HTTP riêng của một ứng dụng khác.
+- The queried object exists.
+- The Pod uses the same credentials and namespace as the check.
+- The client has network connectivity from the Pod to the API server.
+- Being allowed to `create` means any manifest will pass admission or validation.
+- The application has bound or applied the new configuration.
+- Permission exists to call another application's HTTP endpoints.
 
-Authorization là một bước trong xử lý yêu cầu Kubernetes. Những kiểm soát dựa vào nội dung đối tượng có thể nằm ở admission sau đó. [Kubernetes authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/)
+Authorization is one step in Kubernetes request handling. Controls based on object contents can sit in subsequent admission phases. [Kubernetes authorization](https://kubernetes.io/docs/reference/access-authn-authz/authorization/)
 
-Ví dụ `can-i create deployments.apps` không gửi một Deployment cụ thể để kiểm tra chính sách image, security context hay quota. Tương tự, quyền đọc Secret không chứng minh ứng dụng đã dùng Secret đúng cách.
+For example, `can-i create deployments.apps` does not submit an actual Deployment to test image policies, security contexts, or quotas. Similarly, Secret read permission does not prove the application used the Secret properly.
 
-## 6. `--list` để khám phá, câu hỏi cụ thể để xác nhận
+## 6. `--list` to Explore, Specific Queries to Confirm
 
 ```powershell
 kubectl auth can-i --list -n sck-auth-lab @ordersIdentity
 ```
 
-Danh sách có thể hiển thị các cột tài nguyên, đường dẫn phi tài nguyên, tên tài nguyên và verb. Dùng nó để định hướng khi chưa rõ danh tính đang được cấp những nhóm quyền nào.
+The list displays columns for resources, non-resource URLs, resource names, and verbs. Use it for orientation when it is unclear which permission groups an identity currently holds.
 
-Chế độ này dùng `SelfSubjectRulesReview`. Danh sách có thể không đầy đủ tùy authorizer và lỗi đánh giá; không dùng nó như một bản sao hoàn chỉnh để thay API server quyết định quyền. [SelfSubjectRulesReview API](https://kubernetes.io/docs/reference/kubernetes-api/definitions/self-subject-rules-review-v1-authorization/)
+This mode uses `SelfSubjectRulesReview`. The list may be incomplete depending on authorizers and evaluation errors; do not treat it as an exhaustive replica replacing the API server's authorization decisions. [SelfSubjectRulesReview API](https://kubernetes.io/docs/reference/kubernetes-api/definitions/self-subject-rules-review-v1-authorization/)
 
-Quy trình hợp lý:
+Reasonable workflow:
 
-1. Xem `--list` để tìm hướng điều tra.
-2. Đặt câu hỏi theo đúng thao tác đang thất bại.
-3. Đối chiếu binding nếu kết quả không như thiết kế.
-4. Thử yêu cầu thật hoặc kiểm tra hành vi ứng dụng.
+1. Check `--list` to find investigation leads.
+2. Ask the exact question matching the failing operation.
+3. Inspect bindings if results do not match design.
+4. Test the real request or inspect application behavior.
 
-Không đọc mã thoát thành công của `--list` thành “mọi quyền mong muốn đều đạt”. Chế độ này có thể chỉ thành công trong việc lấy danh sách và vẫn cần xem cảnh báo.
+Do not read a `0` exit code from `--list` as "all desired permissions passed." This mode may succeed just in retrieving the list and still require checking warnings.
 
-Không ghép `--list` với `--all-namespaces` để tìm mọi quyền toàn cluster. Hãy thực hiện kiểm tra theo từng namespace cần dùng và từng yêu cầu toàn cluster nếu tính năng thực sự cần.
+Do not combine `--list` with `--all-namespaces` to look for all cluster-wide permissions. Run checks per required namespace, and per cluster-wide request only when the feature truly needs it.
 
-## 7. Lập ma trận quyền theo tính năng Spring Cloud Kubernetes
+## 7. Build a Permission Matrix per Spring Cloud Kubernetes Feature
 
-Thay vì một câu hỏi “ServiceAccount này dùng được Spring Cloud Kubernetes chưa?”, hãy lập bảng theo đường truy cập thực tế.
+Instead of one question "Can this ServiceAccount run Spring Cloud Kubernetes?", build a table along actual access paths.
 
-| Thành phần hoặc tính năng | Nhóm quyền cần kiểm tra khi có truy cập API | Điểm cần xác minh |
+| Component or Feature | Permission Group to Check When Accessing API | What to Verify |
 | --- | --- | --- |
-| Ứng dụng đọc ConfigMap | `get`, có thể thêm `list/watch` trên `configmaps` | Client đọc trực tiếp, dùng danh sách hay informer? |
-| Ứng dụng đọc Secret | Quyền tương ứng trên `secrets` | Có chủ động bật đọc qua API hay không? |
-| DiscoveryClient | Các quyền đọc `services`, `endpoints`, `pods` hoặc EndpointSlice theo implementation | Dùng client và chế độ nào? |
-| Spring Cloud LoadBalancer | Quyền của cơ chế discovery mà nó thực sự dùng | Có gọi API từ chính ứng dụng không? |
-| Configuration Watcher | Quyền đọc/theo dõi nguồn và tài nguyên tìm đích cần thiết | Phải kiểm tra ServiceAccount của Watcher |
+| Application reading ConfigMaps | `get`, possibly `list/watch` on `configmaps` | Does client read directly, use lists, or use an informer? |
+| Application reading Secrets | Corresponding permissions on `secrets` | Is API reading actively enabled? |
+| DiscoveryClient | Read permissions for `services`, `endpoints`, `pods`, or EndpointSlices per implementation | Which client and mode are used? |
+| Spring Cloud LoadBalancer | Permissions of the discovery mechanism it actually uses | Does the application itself call the API? |
+| Configuration Watcher | Source read/watch permissions and needed target-discovery resources | Must check the Watcher's ServiceAccount |
 
-Tài liệu Spring Cloud Kubernetes liệt kê các tài nguyên thường gặp cho discovery và cấu hình. Đối chiếu phiên bản và tính năng đang bật trước khi chốt ma trận. [Spring Cloud Kubernetes security](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html)
+Spring Cloud Kubernetes documentation lists common resources for discovery and configuration. Check your version and enabled features before finalizing the matrix. [Spring Cloud Kubernetes security](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html)
 
-Ví dụ ứng dụng chỉ đọc ConfigMap, còn một Watcher riêng theo dõi nguồn:
+Example of an application only reading ConfigMaps while a separate Watcher monitors sources:
 
 ```text
-orders-api:   kiểm tra quyền của ServiceAccount ứng dụng.
-config-watcher: kiểm tra riêng quyền của ServiceAccount Watcher.
+orders-api:     check permissions of the application ServiceAccount.
+config-watcher: separately check permissions of the Watcher ServiceAccount.
 ```
 
-Kết quả `yes` của ứng dụng không chứng minh Watcher có quyền theo dõi. Kết quả `yes` của Watcher cũng không cấp credential đọc nguồn cho ứng dụng.
+A `yes` for the application does not prove the Watcher has watch permissions. A `yes` for the Watcher does not grant source-reading credentials to the application either.
 
-Không thêm quyền Secret, Pod log hoặc quản trị Deployment vào ma trận dương khi ứng dụng không cần chúng. Những thao tác ngoài nhu cầu nên xuất hiện trong ma trận âm để phát hiện cấp quyền quá rộng.
+Do not add Secret, Pod log, or Deployment management permissions to the positive matrix when the application does not need them. Unneeded operations should appear in the negative matrix to catch over-permissioning.
 
-Nếu ứng dụng chỉ dùng DNS để gọi Service hoặc nhận cấu hình qua volume, cần xác định xem nó có gọi API hay không trước khi đặt yêu cầu quyền. Tính năng không dùng thường không cần được chữa bằng cách bổ sung RBAC.
+If the application only uses DNS to call Services or receives config via volumes, verify whether it calls the API at all before requesting permissions. Unused features usually should not be "fixed" by adding RBAC.
 
-## 8. Bài thực hành: phát hiện đúng quyền `watch` đang thiếu
+## 8. Practice Exercise: Catch the Exact Missing `watch` Permission
 
-### 8.1. Điều kiện
+### 8.1. Prerequisites
 
-Thực hiện trên cluster lab với tài khoản được phép:
+Execute on a lab cluster with an account authorized to:
 
-- Tạo namespace và các đối tượng trong manifest.
-- Cấp các quyền RBAC được mô tả.
-- Impersonate ServiceAccount và các group dùng trong `$ordersIdentity`.
+- Create the namespace and objects in the manifest.
+- Grant the described RBAC permissions.
+- Impersonate the ServiceAccount and groups used in `$ordersIdentity`.
 
-Bài thực hành không yêu cầu chạy một image Spring để kiểm tra chính sách. Khi áp dụng cho ứng dụng thật, bổ sung bước kiểm chứng từ Pod ở phần sau.
+The lab does not require running a Spring image to test policies. When applying to a real application, add the Pod-side verification steps from the later section.
 
-Giả định thiết kế lab cần `get/list/watch` ConfigMap, không cần đọc Secret hoặc ghi ConfigMap. Không có binding khác cấp các quyền bổ sung cho danh tính và group thử nghiệm.
+Assume the lab design needs `get/list/watch` on ConfigMaps, and does not need to read Secrets or write ConfigMaps. No other bindings grant extra permissions to the test identity and groups.
 
-### 8.2. Tạo một cấu hình cố ý thiếu `watch`
+### 8.2. Create a Configuration Intentionally Missing `watch`
 
-Manifest dưới tạo namespace, ServiceAccount, ConfigMap mẫu và bộ quyền ban đầu. Dùng tên namespace riêng này để tránh thay đổi workload khác.
+The manifest below creates the namespace, ServiceAccount, sample ConfigMap, and initial permission set. Use this dedicated namespace name to avoid altering other workloads.
 
 ```powershell
 $authLabManifest = @'
@@ -393,11 +393,11 @@ roleRef:
 $authLabManifest | kubectl apply -f -
 ```
 
-Nếu namespace đã tồn tại, kiểm tra đó đúng là lab của bạn và xem quyền có sẵn trước khi áp dụng.
+If the namespace already exists, verify it is your own lab and inspect pre-existing permissions before applying.
 
-### 8.3. Ghi nhận trạng thái trước sửa
+### 8.3. Record State Before Fixing
 
-Dùng `$ordersIdentity` đã định nghĩa ở phần 2:
+Use `$ordersIdentity` defined in section 2:
 
 ```powershell
 kubectl auth can-i get configmaps/orders-api -n sck-auth-lab @ordersIdentity
@@ -408,7 +408,7 @@ kubectl auth can-i get secrets -n sck-auth-lab @ordersIdentity
 kubectl auth can-i list configmaps -n default @ordersIdentity
 ```
 
-Kỳ vọng lần lượt:
+Expected results respectively:
 
 ```text
 yes
@@ -419,11 +419,11 @@ no
 no
 ```
 
-Quyền `watch` đang thiếu là một lỗi được cố ý tạo. Các kết quả `no` còn lại phản ánh giới hạn mong muốn.
+The missing `watch` permission is an intentionally introduced defect. The remaining `no` results reflect desired boundaries.
 
-Nếu `watch` đã trả `yes` trước khi sửa, đừng bỏ qua: có thể lab có một binding khác đang cấp quyền. Cần điều tra nguồn cấp quyền trước khi dùng thí nghiệm này để đánh giá thay đổi.
+If `watch` already returns `yes` before fixing, do not ignore it: the lab might have another binding granting permission. Investigate the permission source before using this experiment to evaluate changes.
 
-### 8.4. Chỉ bổ sung quyền mà tính năng cần
+### 8.4. Add Only the Permission the Feature Needs
 
 ```powershell
 $ordersWatchRole = @'
@@ -442,34 +442,34 @@ $ordersWatchRole | kubectl apply -f -
 kubectl auth can-i watch configmaps -n sck-auth-lab @ordersIdentity
 ```
 
-Kỳ vọng mới là `yes`. Chạy lại ba kiểm tra âm ở cuối phần trước; chúng vẫn phải là `no` theo thiết kế lab.
+The new expected result is `yes`. Re-run the three negative checks at the end of the previous section; they must still return `no` per lab design.
 
-Không cần thêm wildcard, quyền Secret hoặc ClusterRoleBinding để sửa đúng lỗi này.
+There is no need to add wildcards, Secret permissions, or a ClusterRoleBinding to fix this exact error.
 
-### 8.5. Xác nhận bằng yêu cầu thật
+### 8.5. Confirm with Real Requests
 
 ```powershell
-# Đọc đúng ConfigMap mẫu.
+# Read the exact sample ConfigMap.
 kubectl -n sck-auth-lab get configmap orders-api @ordersIdentity
 
-# Thực hiện đường đọc danh sách và theo dõi.
+# Execute the list and watch read path.
 kubectl -n sck-auth-lab get configmaps --watch @ordersIdentity
 ```
 
-Giữ terminal theo dõi và mở một terminal khác, dùng tài khoản vận hành có quyền ghi:
+Keep the watch terminal open and open another terminal, using an operator account with write permissions:
 
 ```powershell
 kubectl -n sck-auth-lab annotate configmap orders-api lab-revision=2 --overwrite
 ```
 
-Terminal watch phải quan sát được cập nhật. Dùng `Ctrl+C` để kết thúc. Thay đổi annotation chỉ phục vụ kiểm tra luồng watch; không dùng nó làm bằng chứng rằng cấu hình nghiệp vụ đã được refresh.
+The watch terminal must observe the update. Use `Ctrl+C` to end. Changing an annotation only verifies the watch stream; do not use it as proof that business configuration was refreshed.
 
-Thao tác ghi được thực hiện bằng người vận hành, không phải ServiceAccount ứng dụng. Đó là một phần của thiết kế quyền tối thiểu.
+The write operation is performed by the operator, not the application ServiceAccount. That is part of least-privilege design.
 
 
-## 9. Tự động hóa một ma trận nhỏ bằng PowerShell
+## 9. Automate a Small Matrix with PowerShell
 
-Sau khi đã bổ sung `watch` trong lab, có thể chạy ma trận dưới đây. Đây là ví dụ kiểm tra do bạn sở hữu, không phải một tính năng tự động của Spring Cloud Kubernetes.
+After adding `watch` in the lab, you can run the matrix below. This is a check script you own, not an automated feature of Spring Cloud Kubernetes.
 
 ```powershell
 $ordersChecks = @(
@@ -518,21 +518,21 @@ $ordersResults | Format-Table Check, Expected, Actual, ExitCode, Status
 $ordersFailures = @($ordersResults | Where-Object { $_.Status -ne 'PASS' })
 if ($ordersFailures.Count -gt 0) {
     $ordersFailures | Format-List *
-    throw 'Ma tran quyen chua dat; xem tung ket qua va Detail.'
+    throw 'Permission matrix failed; inspect each result and Detail.'
 }
 ```
 
-Mẫu này chỉ tự nhận `ALLOW/DENY` khi kết quả có dạng đơn giản đã dự kiến. Nếu có cảnh báo, `no` kèm chẩn đoán hoặc lỗi kết nối, nó giữ `REVIEW` và làm lượt kiểm tra thất bại để người vận hành xem lại.
+This template only classifies `ALLOW/DENY` when the output matches the simple expected format. If there are warnings, `no` accompanied by diagnostics, or connection errors, it keeps `REVIEW` and fails the run so an operator inspects it.
 
-Chính sách phân loại này cố ý thận trọng. Với hệ thống tự động hóa lớn hơn, có thể dùng API review có cấu trúc để xem `allowed`, `reason`, `evaluationError`, đồng thời xử lý riêng lỗi gọi API. Không bỏ mất thông tin chẩn đoán chỉ để làm ma trận xanh.
+This classification policy is intentionally conservative. For larger automation systems, use the structured review API to inspect `allowed`, `reason`, and `evaluationError`, while handling API call failures separately. Do not discard diagnostic information just to make a matrix green.
 
-Không đặt câu hỏi `DENY` cho một quyền mà ứng dụng thật sự cần. Kỳ vọng phải được viết từ thiết kế tính năng, không được sửa theo kết quả hiện tại để làm kiểm tra đạt.
+Never mark `DENY` for a permission the application actually needs. Expectations must be written from feature design, not adjusted to match current output just to make tests pass.
 
-Ma trận chỉ có giá trị trong context, danh tính và thời điểm đã chạy. Sau thay đổi Role, RoleBinding, ClusterRoleBinding hoặc cấu hình tính năng, cần chạy lại các hàng có liên quan.
+The matrix is only valid for the context, identity, and time it was executed. After changes to Roles, RoleBindings, ClusterRoleBindings, or feature configuration, re-run affected rows.
 
-## 10. Từ lỗi Spring tới một câu hỏi can-i đúng
+## 10. From a Spring Error to the Right can-i Query
 
-Ví dụ log:
+Example log:
 
 ```text
 User "system:serviceaccount:sck-auth-lab:orders-api"
@@ -540,86 +540,86 @@ cannot watch resource "configmaps" in API group ""
 in the namespace "sck-auth-lab"
 ```
 
-Chuyển thành:
+Translate into:
 
 ```powershell
 kubectl auth can-i watch configmaps -n sck-auth-lab @ordersIdentity
 ```
 
-Nếu kiểm tra trả `no`, đọc Role và binding liên quan bằng tài khoản vận hành:
+If the check returns `no`, read the relevant Role and binding using an operator account:
 
 ```powershell
 kubectl -n sck-auth-lab get role orders-config-reader -o yaml
 kubectl -n sck-auth-lab get rolebinding orders-config-reader-binding -o yaml
 ```
 
-Đối chiếu lần lượt:
+Cross-check one by one:
 
-1. `subjects` có đúng ServiceAccount và namespace không?
-2. `roleRef` có đúng tên và loại Role không?
-3. `rules` có đúng API group, tài nguyên và verb `watch` không?
-4. Client có đang chọn đúng namespace không?
+1. Do `subjects` have the right ServiceAccount and namespace?
+2. Does `roleRef` have the right Role name and kind?
+3. Do `rules` have the right API group, resource, and `watch` verb?
+4. Is the client selecting the right namespace?
 
-Nếu kiểm tra trả `yes` nhưng ứng dụng vẫn bị từ chối, không lập tức mở thêm quyền. Trước hết xác nhận log mới, Pod hiện tại, namespace yêu cầu và credential thực tế. Ứng dụng có thể đang chạy bằng ServiceAccount khác hoặc dùng kubeconfig được gắn riêng.
+If the check returns `yes` yet the application is still denied, do not immediately open more permissions. First verify fresh logs, the current Pod, the requested namespace, and actual credentials. The application might be running under a different ServiceAccount or using a separately mounted kubeconfig.
 
-Với yêu cầu thất bại ở tài nguyên khác, đổi câu hỏi theo log thay vì tái sử dụng máy móc lệnh ConfigMap. Chẳng hạn lỗi EndpointSlice cần kiểm tra `endpointslices.discovery.k8s.io`, không phải chỉ `endpoints`.
+For failures on other resources, adapt the query from the logs rather than mechanically reusing ConfigMap commands. For example, an EndpointSlice error requires checking `endpointslices.discovery.k8s.io`, not just `endpoints`.
 
-Nếu một kiểm tra âm bất ngờ trả `yes`, hãy xem cả RoleBinding, ClusterRoleBinding và binding theo group. Quyền RBAC được cộng từ các liên kết có hiệu lực; Role hẹp không tự triệt tiêu quyền rộng khác. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
+If a negative check unexpectedly returns `yes`, inspect RoleBindings, ClusterRoleBindings, and group bindings. RBAC permissions are summed from active links; a narrow Role does not cancel out another broad permission. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
 
-## 11. Đối chiếu từ môi trường Pod và hành vi ứng dụng
+## 11. Cross-Check from the Pod Environment and Application Behavior
 
-Lệnh impersonation chạy từ máy vận hành kiểm tra chính sách, không đi qua mạng của Pod. Vì vậy, sau khi quyền phù hợp, cần kiểm chứng đường sử dụng thật:
+Impersonation commands run from the operator's machine test policy, without traversing Pod networking. Therefore, once permissions align, verify the real execution path:
 
-- Pod thực tế dùng ServiceAccount nào?
-- Client có dùng credential in-cluster hay một cấu hình ngoài?
-- Credential có được cấp/mount theo thiết kế không?
-- Từ Pod có kết nối được API server và xác minh TLS không?
-- Client có đọc đúng namespace và nguồn cấu hình không?
-- Spring đã thực sự đọc và sử dụng giá trị mong muốn chưa?
+- Which ServiceAccount does the actual Pod use?
+- Does the client use in-cluster credentials or an external configuration?
+- Are credentials provisioned/mounted as designed?
+- Can the Pod reach the API server and verify TLS?
+- Does the client read the right namespace and configuration source?
+- Has Spring actually read and applied the expected values?
 
-Nếu container ứng dụng có sẵn `kubectl`, có thể kiểm tra bằng credential hiện hành trong container qua kênh vận hành được phép. Không giả định image Spring có `kubectl`, shell hoặc công cụ chẩn đoán; cũng không cần cài thêm chỉ để bài kiểm tra hoàn thành.
+If the application container includes `kubectl`, you can test using the container's current credentials through an approved operational channel. Do not assume a Spring image includes `kubectl`, a shell, or diagnostic tools; nor do you need to install them just to finish this check.
 
-Nếu dùng Pod chẩn đoán với cùng ServiceAccount, kết quả giúp xác minh chính sách của danh tính đó nhưng chưa chắc tái hiện chính xác NetworkPolicy, label, credential hoặc môi trường của Pod ứng dụng.
+If using a diagnostic Pod with the same ServiceAccount, the results verify policy for that identity yet might not reproduce the exact NetworkPolicy, labels, credentials, or environment of the application Pod.
 
-Không sao chép token lên hội thoại hoặc log. Những khác biệt về credential phải được điều tra qua công cụ vận hành phù hợp.
+Never copy tokens into chat or logs. Credential discrepancies must be investigated through proper operational tooling.
 
-Đối với Configuration Watcher, cần kiểm chứng thêm việc tìm thấy đích và gửi refresh. Đối với ứng dụng đích, cần kiểm chứng việc đọc lại và áp dụng cấu hình. Một kết quả `can-i watch configmaps=yes` chỉ giải quyết đúng phần quyền theo dõi nguồn.
+For Configuration Watcher, additionally verify target discovery and refresh delivery. For target applications, verify reloading and applying configuration. A `can-i watch configmaps=yes` result solves only the source-watching permission part.
 
-## 12. Bảng chẩn đoán nhanh
+## 12. Quick Diagnostic Table
 
-| Hiện tượng | Khả năng cần kiểm tra | Bước tiếp theo |
+| Symptom | Possibilities to Check | Next Step |
 | --- | --- | --- |
-| Người phát triển được đọc, ứng dụng không được | Hai danh tính khác nhau | Đọc ServiceAccount của Pod, kiểm tra bằng danh tính đó |
-| `get=yes`, `watch=no` | Chỉ cấp quyền đọc trực tiếp | Xác định client có cần theo dõi; thêm đúng verb nếu cần |
-| `yes` ở một namespace, `no` với `-A` | Quyền chỉ thuộc namespace | Kiểm tra từng namespace cần dùng, tránh mở rộng vô cớ |
-| `get pods=yes`, đọc log thất bại | Thiếu quyền subresource hoặc thiếu tên phù hợp | Kiểm tra `--subresource=log` |
-| `--list` có cảnh báo hoặc thiếu mục | Rules review không đầy đủ | Đặt câu hỏi cụ thể bằng access review |
-| Cấm impersonate | Người thao tác không có quyền mô phỏng danh tính | Nhờ tài khoản vận hành được cấp quyền kiểm tra |
-| `no` kèm lỗi authorizer | Quyết định không cho phép có lỗi đánh giá | Giữ nguyên chẩn đoán, điều tra authorizer trước khi sửa Role |
-| Lỗi TLS/timeout | Không hoàn tất được phép kiểm tra | Kiểm tra context, endpoint, CA và kết nối |
-| `yes` nhưng đọc thực tế báo `NotFound` | Có quyền nhưng dữ liệu không có ở tên/namespace đó | Kiểm tra sự tồn tại bằng người được phép |
-| Mọi kiểm tra dương và âm đều `yes` | Có thể đang dùng quyền quá rộng | Xác nhận danh tính rồi tìm nguồn cấp quyền ngoài thiết kế |
-| Quyền API đã đúng, refresh vẫn `403` | Endpoint ứng dụng có lớp bảo vệ riêng | Kiểm tra xác thực/phân quyền HTTP của endpoint |
+| Developer can read, application cannot | Two different identities | Read the Pod's ServiceAccount, test with that identity |
+| `get=yes`, `watch=no` | Only direct read permission granted | Determine if client needs watching; add exact verb if needed |
+| `yes` in one namespace, `no` with `-A` | Permissions are namespace-scoped only | Check each needed namespace, avoid unwarranted widening |
+| `get pods=yes`, log read fails | Missing subresource permission or missing right name | Check `--subresource=log` |
+| `--list` shows warnings or missing items | Rules review incomplete | Ask specific questions with access review |
+| Impersonation forbidden | Operator lacks permission to impersonate identity | Have an authorized operator run the check |
+| `no` with authorizer error | Denial includes an evaluation error | Preserve diagnostics, investigate authorizer before editing Role |
+| TLS/timeout error | Could not complete the check | Check context, endpoint, CA, and connectivity |
+| `yes` yet real read reports `NotFound` | Permitted, yet data absent under that name/namespace | Verify existence with an authorized account |
+| All positive and negative checks return `yes` | May be using overly broad permissions | Confirm identity then locate out-of-design permission grants |
+| API permissions right, refresh still `403` | App endpoint has its own protection layer | Check HTTP authentication/authorization on the endpoint |
 
-## 13. Tiêu chí hoàn thành và tự kiểm tra
+## 13. Completion Criteria and Self-Check
 
-Bài thực hành hoàn thành khi:
+The practice is complete when:
 
-- Đã ghi rõ cluster/context, danh tính và namespace được kiểm tra.
-- Mỗi quyền cần thiết có câu hỏi riêng và kết quả được phép.
-- Các thao tác ngoài nhu cầu vẫn bị từ chối theo thiết kế.
-- Lỗi impersonation, mạng hoặc review API không bị ghi thành một lần kiểm tra âm đã đạt.
-- Có ít nhất một yêu cầu đọc/theo dõi thực tế để đối chiếu chính sách.
-- Khi áp dụng cho Spring, đã xác nhận từ Pod và hành vi ứng dụng tương ứng.
+- The checked cluster/context, identity, and namespace are clearly recorded.
+- Each required permission has its own query and allowed result.
+- Out-of-scope operations remain denied per design.
+- Impersonation, network, or review API errors are not recorded as passed negative tests.
+- At least one real read/watch request is executed to cross-check policy.
+- When applied to Spring, verification covers the Pod and corresponding app behavior.
 
-Trả lời các câu hỏi sau:
+Answer the following questions:
 
-1. **`kubectl auth can-i get configmaps` chạy bằng quản trị viên trả `yes` có chứng minh ứng dụng đọc được cấu hình không?** Không. Cần đúng danh tính và yêu cầu thực tế.
-2. **`can-i watch configmaps` trả `yes` có chứng minh informer khởi động được không?** Chưa. Có thể còn cần `list`, credential, mạng và cấu hình namespace phù hợp.
-3. **Vì sao không dùng `can-i get pods/log` để kiểm tra đọc log?** Vì cú pháp đó biểu diễn tên tài nguyên; dùng `--subresource=log` cho subresource.
-4. **Mã thoát khác `0` có luôn nghĩa là quyền bị từ chối không?** Không. Phải phân biệt lỗi thực thi với kết quả đánh giá quyền.
-5. **`no` ở phạm vi toàn namespace có phủ định quyền tại một namespace cụ thể không?** Không. Đó là hai phạm vi câu hỏi khác nhau.
-6. **`yes` cho một ConfigMap có chứng minh đối tượng đó tồn tại không?** Không. Cần đọc thực tế để kiểm tra sự tồn tại.
-7. **Nếu kiểm tra âm trả `yes`, có thể thêm một Role hẹp để chặn quyền rộng không?** Không. Cần xử lý nguồn cấp quyền rộng đang có hiệu lực.
+1. **Does `kubectl auth can-i get configmaps` returning `yes` under an admin prove the app can read configuration?** No. You need the exact identity and real requests.
+2. **Does `can-i watch configmaps` returning `yes` prove an informer can start?** Not yet. It may still need `list`, credentials, networking, and matching namespace configuration.
+3. **Why not use `can-i get pods/log` to check log read permissions?** Because that syntax represents a resource name; use `--subresource=log` for subresources.
+4. **Does a non-zero exit code always mean permission was denied?** No. Execution errors must be distinguished from authorization evaluation results.
+5. **Does `no` at all-namespaces scope negate permission in a specific namespace?** No. Those are two different question scopes.
+6. **Does `yes` for a ConfigMap prove that object exists?** No. An actual read is needed to verify existence.
+7. **If a negative check returns `yes`, can you add a narrow Role to block broad permissions?** No. You must address the active broad permission grant.
 
-Giá trị của `kubectl auth can-i` nằm ở việc đặt đúng câu hỏi và giữ đúng giới hạn của kết quả. Với Spring Cloud Kubernetes, hãy dùng nó để kiểm chứng từng quyền phục vụ tính năng đã chọn, rồi nối kết quả với đường truy cập và hành vi thực tế của ứng dụng.
+The value of `kubectl auth can-i` lies in asking the exact right question and respecting the limits of the result. With Spring Cloud Kubernetes, use it to verify each permission serving your chosen features, then connect the results to real access paths and application behavior.

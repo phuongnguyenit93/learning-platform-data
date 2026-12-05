@@ -1,8 +1,8 @@
-# Ánh xạ thành phần DN bằng @DnAttribute
+# Mapping DN Components with `@DnAttribute`
 
-## 1. Bài toán: thông tin định danh nằm trong DN, không chỉ trong attribute
+## 1. The Problem: Identity Information Lives in the DN, Not Just Attributes
 
-Trong module **SPRING_DATA_LDAP**, một Java entity được ánh xạ tới LDAP entry thông qua Spring Data LDAP repository hoặc Spring LDAP ODM. Entry không được nhận diện bằng khóa số như một hàng SQL, mà bằng **distinguished name (DN)**, ví dụ:
+In the **SPRING_DATA_LDAP** module, a Java entity is mapped to an LDAP entry via a Spring Data LDAP repository or Spring LDAP ODM. An entry is not identified by a numeric key like an SQL row, but by its **distinguished name (DN)**, for example:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -16,30 +16,30 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-DN trong ví dụ nói rằng entry có tên tương đối `uid=linh` và nằm trong nhánh `ou=people,dc=example,dc=org`. Ứng dụng thường cần cả:
+The DN in this example states that the entry has relative name `uid=linh` and resides under the `ou=people,dc=example,dc=org` branch. Applications typically need all of:
 
-- DN đầy đủ hoặc DN tương đối để định danh entry cho `findById`, `lookup`, `update` hoặc `delete`.
-- Giá trị một **thành phần** của DN, chẳng hạn `linh` từ `uid=linh`, để hiển thị và xử lý nghiệp vụ.
-- Khả năng **tự tính DN từ các field Java** khi tạo entry mới, hoặc xác định đường dẫn mới khi thuộc tính tham gia tên bị đổi.
+- The full DN or relative DN to identify the entry for `findById`, `lookup`, `update`, or `delete`.
+- The value of a **component** of the DN, such as `linh` from `uid=linh`, for display and business logic.
+- The ability to **compute the DN automatically from Java fields** when creating a new entry, or determine the new path when a name-forming property changes.
 
-Annotation **`@DnAttribute`** thuộc Spring LDAP ODM giúp ánh xạ những thành phần DN sang các field `String` của entity. Nó khác với `@Attribute` (ánh xạ giá trị attribute trong entry) và khác với `@Id` (giữ **toàn bộ DN** dưới dạng `javax.naming.Name`).
+Spring LDAP ODM's **`@DnAttribute`** annotation maps those DN components to `String` fields on an entity. It differs from `@Attribute` (which maps attribute values inside the entry) and from `@Id` (which holds the **entire DN** as a `javax.naming.Name`).
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt DN, RDN, attribute trong entry và attribute-value assertion trong RDN.
-2. Giải thích đúng `@Entry.base`, `@Id`, `@Attribute`, `@DnAttribute`, `@Transient`.
-3. Ánh xạ một thành phần DN như `uid` thành field `String`.
-4. Hiểu `@DnAttribute(value=..., index=...)`, thứ tự index và điều kiện để ODM tự tính DN.
-5. Ánh xạ nhiều thành phần như `uid=linh,ou=engineering,...` mà không lặp base DN.
-6. Tránh nhầm “đọc giá trị từ DN” với “đọc attribute từ LDAP server”.
-7. Phân tích rủi ro của sửa field nằm trong DN: rename, move entry, schema, ACL, tham chiếu và cập nhật đồng thời.
-8. Kiểm chứng mapping bằng `LdapTemplate`, repository, `ldapsearch` và integration test.
+1. Distinguish DN, RDN, attributes inside an entry, and attribute-value assertions in an RDN.
+2. Correctly explain `@Entry.base`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient`.
+3. Map a DN component such as `uid` to a `String` field.
+4. Understand `@DnAttribute(value=..., index=...)`, index ordering, and the conditions for ODM to compute DNs automatically.
+5. Map multiple components such as `uid=linh,ou=engineering,...` without duplicating the base DN.
+6. Avoid confusing "reading a value from the DN" with "reading an attribute from the LDAP server".
+7. Analyze the risks of modifying DN-bound fields: rename, entry move, schema, ACLs, references, and concurrent updates.
+8. Verify mappings with `LdapTemplate`, repositories, `ldapsearch`, and integration tests.
 
-## 2. DN, RDN và thành phần tên: kiến thức cần nắm
+## 2. DN, RDN, and Name Components: Essential Concepts
 
-LDAP tổ chức entry thành một cây:
+LDAP organizes entries into a tree:
 
 ```text
 dc=example,dc=org
@@ -49,22 +49,22 @@ dc=example,dc=org
     └── uid=minh
 ```
 
-DN của Linh:
+Linh's DN:
 
 ```text
 uid=linh,ou=people,dc=example,dc=org
 ^^^^^^^^  ^^^^^^^^^  ^^^^^^^^^^^^^^^^^
-RDN entry  OU cha      naming context
+entry RDN parent OU   naming context
 ```
 
-- **DN** là toàn bộ chuỗi tên phân cấp định danh một entry.
-- **RDN** (*relative distinguished name*) là một thành phần tên trong đường dẫn, thường như `uid=linh` hoặc `ou=people`.
-- **Attribute-value assertion (AVA)** là cặp loại thuộc tính và giá trị bên trong RDN; `uid=linh` có type `uid` và value `linh`.
-- **Base DN** là gốc một vùng thao tác; Spring `ContextSource` có thể gắn base này vào DN tương đối khi giao tiếp với server.
+- **DN** is the full hierarchical name string identifying an entry.
+- **RDN** (*relative distinguished name*) is a single name component along the path, typically such as `uid=linh` or `ou=people`.
+- **Attribute-value assertion (AVA)** is the attribute-type and value pair inside an RDN; `uid=linh` has type `uid` and value `linh`.
+- **Base DN** is the root of an operation scope; Spring's `ContextSource` can prepend/append this base to relative DNs when communicating with the server.
 
-### 2.1. DN đầy đủ và DN tương đối với ContextSource
+### 2.1. Full DN vs. DN relative to ContextSource
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spring:
@@ -75,26 +75,26 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Khi đó:
+Then:
 
-| Ngữ cảnh | DN |
+| Context | DN |
 | --- | --- |
-| DN đầy đủ trên LDAP server | `uid=linh,ou=people,dc=example,dc=org` |
-| DN tương đối truyền vào `LdapTemplate` khi đã cấu hình base | `uid=linh,ou=people` |
-| `@Entry(base="ou=people")` | Vùng entry tương đối với base của `ContextSource` |
-| RDN gần entry nhất | `uid=linh` |
-| Giá trị của RDN `uid` | `linh` |
+| Full DN on the LDAP server | `uid=linh,ou=people,dc=example,dc=org` |
+| Relative DN passed to `LdapTemplate` when base is configured | `uid=linh,ou=people` |
+| `@Entry(base="ou=people")` | Entry region relative to the `ContextSource` base |
+| RDN closest to the entry | `uid=linh` |
+| Value of RDN `uid` | `linh` |
 
-Nếu dùng đầy đủ `dc=example,dc=org` **cả trong `ContextSource.base` lẫn trong đối số DN**, kết nối có thể tìm nhầm đường dẫn `...dc=example,dc=org,dc=example,dc=org`. `@DnAttribute` không tự sửa lỗi cấu hình base sai.
+If `dc=example,dc=org` is included **both in `ContextSource.base` and in the DN argument**, the connection may target the wrong path `...dc=example,dc=org,dc=example,dc=org`. `@DnAttribute` does not automatically fix a misconfigured base.
 
-### 2.2. Giá trị trong DN không nhất thiết đồng nhất với attribute đã đọc
+### 2.2. Values in the DN are not necessarily identical to read attributes
 
-Một entry có thể có RDN `uid=linh` và attribute `uid: linh`. Hai chỗ này cùng gắn với loại attribute `uid` nhưng có hai vai trò:
+An entry may have RDN `uid=linh` and attribute `uid: linh`. Both involve attribute type `uid`, yet serve two roles:
 
 ```text
 DN:  uid=linh,ou=people,dc=example,dc=org
       |
-      +-- phần của tên, dùng để định danh trong cây
+      +-- part of the name, used to identify in the tree
 
 ENTRY ATTRIBUTE:
       uid: linh
@@ -102,45 +102,45 @@ ENTRY ATTRIBUTE:
       sn: Nguyen
 ```
 
-Trong LDAP schema thông thường, attribute-value của RDN phải phù hợp dữ liệu entry và các quy tắc đặt tên. Tuy nhiên, về **cơ chế ánh xạ Java**, `@DnAttribute` đọc giá trị từ tên; `@Attribute` đọc attribute mà server trả, chịu ảnh hưởng bởi projection, schema và quyền đọc.
+In a typical LDAP schema, the RDN's attribute-value must align with entry data and naming rules. However, regarding the **Java mapping mechanism**, `@DnAttribute` reads the value from the name; `@Attribute` reads the attribute returned by the server, subject to projections, schema, and read permissions.
 
-Do đó, một field đọc từ `@DnAttribute("uid")` có thể được populate từ DN ngay cả khi truy vấn không lấy field `uid` từ `Attributes`. Không vì thế mà kết luận service account đọc được mọi attribute.
+Therefore, a field read from `@DnAttribute("uid")` can be populated from the DN even if the query does not fetch `uid` from `Attributes`. Do not conclude from this that the service account can read every attribute.
 
-## 3. Bộ annotation ODM và vai trò từng annotation
+## 3. The ODM Annotation Suite and Each Annotation's Role
 
-Các annotation nằm trong `org.springframework.ldap.odm.annotations`.
+These annotations live in `org.springframework.ldap.odm.annotations`.
 
-| Annotation | Đặt trên | Mục đích | Kiểu/giới hạn |
+| Annotation | Placed On | Purpose | Type/Constraints |
 | --- | --- | --- | --- |
-| `@Entry` | Class | Khai báo `objectClasses` và vùng `base` của entity. | Cần cho entity ODM. |
-| `@Id` | Field | Chứa DN của entry. | Phải thuộc `javax.naming.Name` hoặc subtype. |
-| `@DnAttribute` | Field | Lấy một giá trị thành phần DN; có thể tham gia tính DN. | Field phải là `String` theo Javadoc. |
-| `@Attribute` | Field | Ánh xạ field sang một LDAP attribute. | Có tên attribute, tùy chọn syntax/type. |
-| `@Transient` | Field | Không ánh xạ field như **LDAP attribute** thông thường. | Có thể kết hợp `@DnAttribute` cho field chỉ tồn tại ở đường dẫn. |
+| `@Entry` | Class | Declares `objectClasses` and entity `base` region. | Required for ODM entities. |
+| `@Id` | Field | Holds the entry's DN. | Must be `javax.naming.Name` or a subtype. |
+| `@DnAttribute` | Field | Extracts a DN component value; can participate in DN computation. | Field must be `String` per Javadoc. |
+| `@Attribute` | Field | Maps a field to an LDAP attribute. | Specifies attribute name, optional syntax/type. |
+| `@Transient` | Field | Does not map the field as an ordinary **LDAP attribute**. | Can combine with `@DnAttribute` for path-only fields. |
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Entry(base = "ou=people",
        objectClasses = {"top", "person", "organizationalPerson", "inetOrgPerson"})
 class DirectoryPerson {
     @Id
-    private Name dn; // DN của toàn entry
+    private Name dn; // DN of the entire entry
 
     @DnAttribute(value = "uid", index = 0)
     @Attribute(name = "uid")
-    private String uid; // giá trị RDN uid, đồng thời là LDAP attribute uid
+    private String uid; // RDN uid value, and also LDAP attribute uid
 
     @Attribute(name = "cn")
-    private String fullName; // giá trị từ attribute cn trong entry
+    private String fullName; // value from attribute cn in the entry
 }
 ```
 
-**Phân biệt trọng tâm:** `@DnAttribute` không phải bản rút gọn của `@Id` và cũng không thay thế `@Attribute` trong mọi trường hợp.
+**Core distinction:** `@DnAttribute` is not a shorthand for `@Id`, nor does it replace `@Attribute` in all cases.
 
-### 3.1. @DnAttribute nhận String, @Id nhận Name
+### 3.1. `@DnAttribute` takes `String`, `@Id` takes `Name`
 
-Đúng:
+Right:
 
 ```java
 @Id
@@ -150,42 +150,42 @@ private Name dn;
 private String uid;
 ```
 
-Không đúng:
+Wrong:
 
 ```java
-// SAI: @DnAttribute không hỗ trợ field Name.
+// WRONG: @DnAttribute does not support Name fields.
 @DnAttribute(value = "uid", index = 0)
 private Name uidPart;
 
-// SAI: @Id của ODM không dùng String làm kiểu DN.
+// WRONG: ODM @Id does not use String as the DN type.
 @Id
 private String dn;
 ```
 
-Với `@DnAttribute`, giá trị field là nội dung của AVA (ví dụ `linh`), **không** phải chuỗi `"uid=linh"` và cũng không phải full DN.
+With `@DnAttribute`, the field value is the AVA content (for example `linh`), **not** the string `"uid=linh"` and not the full DN.
 
-### 3.2. @DnAttribute còn ánh xạ LDAP attribute theo mặc định
+### 3.2. `@DnAttribute` also maps an LDAP attribute by default
 
-Tài liệu Spring LDAP nêu rõ: các field entity được ánh xạ thành LDAP attribute theo tên field **theo mặc định**. Gắn `@DnAttribute` **không tự tắt** ánh xạ thông thường này.
+Spring LDAP documentation explicitly notes that entity fields are mapped to LDAP attributes by field name **by default**. Adding `@DnAttribute` **does not automatically disable** this normal mapping.
 
 ```java
-// Vừa đọc thành phần uid từ DN, vừa map attribute uid trong entry.
+// Reads uid component from DN AND maps uid attribute in the entry.
 @DnAttribute(value = "uid", index = 0)
 @Attribute(name = "uid")
 private String uid;
 
-// Lấy division từ thành phần ou của DN,
-// nhưng KHÔNG coi nó là một attribute "division" của entry.
+// Reads division from the ou component of the DN,
+// but does NOT treat it as an entry attribute "division".
 @DnAttribute(value = "ou", index = 0)
 @Transient
 private String division;
 ```
 
-Nếu field tên `division` không có `@Transient`, ODM có thể cố ánh xạ attribute `division` của entry dù bạn chỉ muốn dùng RDN `ou=...`. Điều đó có thể tạo dữ liệu thừa hoặc vi phạm schema khi ghi. Ngược lại, với `uid`, nếu entry cần lưu attribute `uid`, không nên đặt `@Transient` mà không xem xét schema và mục đích.
+If the field named `division` lacks `@Transient`, ODM may attempt to map an entry attribute named `division` even though you only wanted the `ou=...` RDN. That can produce extraneous data or schema violations when writing. Conversely, for `uid`, if the entry needs to store the `uid` attribute, do not add `@Transient` without checking schema and intent.
 
-## 4. Ánh xạ một thành phần DN
+## 4. Mapping a Single DN Component
 
-Giả sử mỗi người dùng nằm trực tiếp dưới `ou=people`:
+Suppose each user resides directly under `ou=people`:
 
 ```ldif
 dn: uid=linh,ou=people,dc=example,dc=org
@@ -199,7 +199,7 @@ sn: Nguyen
 mail: linh@example.org
 ```
 
-Entity Java 17 có thể định nghĩa như sau:
+A Java 17 entity can be defined as follows:
 
 ```java
 package com.example.directory;
@@ -257,24 +257,24 @@ public class DirectoryPerson {
 }
 ```
 
-### 4.1. Vì sao index=0?
+### 4.1. Why `index=0`?
 
-`@Entry.base` đã cố định vị trí `ou=people`. Cần thêm **một** RDN ngoài base để có DN người dùng:
+`@Entry.base` fixes the `ou=people` location. **One** additional RDN outside the base is needed to form the user's DN:
 
 ```text
 @Entry.base:    ou=people
 @DnAttribute:  uid = linh, index = 0
 
-DN tương đối được tính:
+Computed relative DN:
     uid=linh,ou=people
 
-DN đầy đủ với ContextSource.base=dc=example,dc=org:
+Full DN with ContextSource.base=dc=example,dc=org:
     uid=linh,ou=people,dc=example,dc=org
 ```
 
-Index dùng cho **cách ODM ghép các thành phần DN tương đối với `@Entry.base`**. Một field có `index=0` nghĩa là thành phần đầu tiên gắn gần `@Entry.base` nhất trong chuỗi được ghép; khi chỉ có một RDN thì đây là vị trí duy nhất cần thiết.
+The index is used for **how ODM assembles DN components relative to `@Entry.base`**. A field with `index=0` is the first component attached closest to `@Entry.base` in the assembled chain; when there is only one RDN, this is the sole position needed.
 
-### 4.2. Đọc entity bằng LdapTemplate
+### 4.2. Reading the entity with `LdapTemplate`
 
 ```java
 import javax.naming.Name;
@@ -292,70 +292,70 @@ System.out.println(person.getUid()); // linh
 System.out.println(person.getCommonName()); // Linh Nguyen
 ```
 
-`findByDn` là API ODM của Spring LDAP: nó đọc entry ở DN được chỉ định, map vào class có `@Entry`/`@Id` và populate `uid` từ RDN theo `@DnAttribute`. Nếu DN không có entry hoặc `objectClass` không phù hợp, kết quả/lỗi phải được xử lý theo contract Spring LDAP phiên bản đang chạy.
+`findByDn` is Spring LDAP's ODM API: it reads the entry at the specified DN, maps it into a class with `@Entry`/`@Id`, and populates `uid` from the RDN according to `@DnAttribute`. If no entry exists at the DN or `objectClass` mismatches, results/errors must be handled per your Spring LDAP version's contract.
 
-**Đừng dùng mapper này để cấp quyền:** repository/ODM chỉ ánh xạ dữ liệu, còn tài khoản bind LDAP và ACL của server mới quyết định entry/attribute nào được phép đọc.
+**Do not rely on this mapper for authorization:** repositories/ODM only map data, whereas the LDAP bind account and server ACLs decide which entries/attributes may be read.
 
-## 5. value và index của @DnAttribute
+## 5. `value` and `index` of `@DnAttribute`
 
-Javadoc `@DnAttribute` có hai phần tử:
+The `@DnAttribute` Javadoc defines two elements:
 
 ```java
-String value();          // bắt buộc: tên loại attribute trong DN
-int index() default -1;  // tùy chọn: vị trí 0-based trong DN do ODM tính
+String value();          // required: attribute type name in the DN
+int index() default -1;  // optional: 0-based position in the ODM-computed DN
 ```
 
-### 5.1. value = tên của thành phần DN
+### 5.1. `value` = name of the DN component
 
-Ví dụ:
+Example:
 
 ```java
 @DnAttribute("uid")
 private String uid;
 ```
 
-Với DN `uid=linh,ou=people,dc=example,dc=org`, ODM có thể lấy `linh` cho field `uid` bằng cách tìm RDN mang loại `uid`.
+For the DN `uid=linh,ou=people,dc=example,dc=org`, ODM can extract `linh` for the `uid` field by finding the RDN of type `uid`.
 
-Nếu không khai báo `index`, giá trị mặc định là `-1`. Cách dùng **chỉ value** có ích khi mục đích chính là **đọc một thành phần của DN có sẵn**.
+If `index` is omitted, its default value is `-1`. Using **only `value`** is useful when the main goal is **reading a component from an existing DN**.
 
-### 5.2. index = vị trí để tự xác định DN
+### 5.2. `index` = position for automatic DN calculation
 
-Ví dụ:
+Example:
 
 ```java
 @DnAttribute(value = "uid", index = 0)
 private String uid;
 ```
 
-Chỉ số `index` dùng cho **tính toán tự động DN** trong luồng create/update/delete. Theo Javadoc, **tất cả các field có `@DnAttribute` trong cùng entity phải có index được chỉ định** nếu muốn framework tự tính DN từ các thành phần.
+The `index` value is used for **automatic DN calculation** in create/update/delete flows. According to the Javadoc, **every `@DnAttribute` field in the same entity must have an index specified** if you want the framework to compute the DN automatically from the components.
 
-Điều này khác với chỉ dùng `@DnAttribute("uid")` để đọc giá trị từ DN. Mặc dù Spring LDAP có thể đọc `uid` với index mặc định `-1`, bạn **không nên dựa vào nó để tạo một entry mới có DN tự suy ra**.
+This differs from using `@DnAttribute("uid")` solely to read a value from a DN. Although Spring LDAP can read `uid` with the default index `-1`, you **should not rely on that to create a new entry with an inferred DN**.
 
-### 5.3. Cẩn thận với ví dụ thiếu value
+### 5.3. Watch out for examples omitting `value`
 
-Trong API hiện hành, `value` là **required element**, còn `index` là optional. Vì vậy:
+In the current API, `value` is a **required element**, while `index` is optional. Therefore:
 
 ```java
-// ĐÚNG: chỉ định value và index.
+// RIGHT: specify both value and index.
 @DnAttribute(value = "uid", index = 1)
 private String uid;
 
-// KHÔNG biên dịch với Javadoc annotation hiện hành:
+// DOES NOT COMPILE under current annotation Javadoc:
 // @DnAttribute(index = 1)
 // private String uid;
 ```
 
-Một số ví dụ tài liệu diễn giải index viết tắt `@DnAttribute(index=1)` để minh họa. Khi lập trình thực tế, hãy khai báo **`value` tường minh** theo signature của `@DnAttribute` trong dependency đang dùng.
+Some documentation examples explain index using shorthand `@DnAttribute(index=1)` for illustration. In real code, declare **`value` explicitly** matching the `@DnAttribute` signature in your dependency.
 
-### 5.4. Khi có index, lấy component theo vị trí
+### 5.4. When `index` is present, components are selected by position
 
-Tài liệu Spring LDAP lưu ý rằng khi khai báo `index`, **việc chọn component để ánh xạ dựa trên index**, không chỉ tìm theo tên trong `value`. Điều này đặc biệt quan trọng nếu DN có nhiều RDN, hoặc một loại RDN lặp lại.
+Spring LDAP documentation notes that when `index` is declared, **component selection for mapping is based on the index**, not solely by searching for the name in `value`. This is especially important if a DN has multiple RDNs, or repeats an RDN type.
 
-Đừng đặt `value="uid"` nhưng lại trỏ index tới RDN `ou=engineering` rồi kỳ vọng mapper “tự chọn uid cho đúng”. Nên giữ nhất quán **value, field Java, vị trí RDN và tên RDN thực tế** để code dễ đọc, đồng thời viết integration test xác nhận DN được tạo.
+Do not set `value="uid"` while pointing `index` at the `ou=engineering` RDN and expect the mapper to "pick the right uid automatically". Keep **value, Java field, RDN position, and actual RDN name** consistent for readability, and write integration tests to confirm the generated DN.
 
-## 6. Ánh xạ nhiều thành phần DN
+## 6. Mapping Multiple DN Components
 
-Giả sử nhân viên được chia theo phòng ban:
+Suppose employees are organized by department:
 
 ```text
 dc=example,dc=org
@@ -367,7 +367,7 @@ dc=example,dc=org
         └── uid=minh
 ```
 
-DN đầy đủ của Linh là:
+Linh's full DN is:
 
 ```text
 uid=linh,ou=engineering,ou=employees,dc=example,dc=org
@@ -375,9 +375,9 @@ uid=linh,ou=engineering,ou=employees,dc=example,dc=org
 index=1      index=0       @Entry.base    ContextSource.base
 ```
 
-Từ `@Entry.base=ou=employees`, phần RDN ở gần base là `ou=engineering` → `index=0`; RDN phía ngoài cùng là `uid=linh` → `index=1`.
+Starting from `@Entry.base=ou=employees`, the RDN closest to the base is `ou=engineering` → `index=0`; the outermost RDN is `uid=linh` → `index=1`.
 
-### 6.1. Entity có hai @DnAttribute
+### 6.1. Entity with two `@DnAttribute` fields
 
 ```java
 package com.example.directory;
@@ -434,11 +434,11 @@ public class DirectoryEmployee {
 }
 ```
 
-Tại sao dùng `@Transient` cho `division`?
+Why use `@Transient` for `division`?
 
-`division` dùng để lấy giá trị của RDN `ou=engineering`, **không phải** field `division` của entry `inetOrgPerson`. Nếu không `@Transient`, mặc định ODM có thể cố map một LDAP attribute mang tên `division`, trong khi schema của entry chưa chắc cho phép. `@Transient` ở đây ngăn mapping như một attribute thông thường; phần `@DnAttribute` vẫn mô tả cách lấy giá trị từ DN.
+`division` is used to extract the value of the `ou=engineering` RDN, **not** a `division` field on the `inetOrgPerson` entry. Without `@Transient`, ODM would by default attempt to map an LDAP attribute named `division`, which the entry's schema may not permit. Here `@Transient` prevents mapping as a regular attribute, while `@DnAttribute` still describes how to extract the value from the DN.
 
-### 6.2. Mô phỏng cách ghép DN
+### 6.2. Simulating how the DN is assembled
 
 ```java
 import javax.naming.Name;
@@ -453,22 +453,22 @@ System.out.println(relativeDn);
 // uid=linh,ou=engineering,ou=employees
 ```
 
-Đây là cách **tự dựng DN bằng builder** để đối chiếu thứ tự RDN trong entity; nó không phải API bắt buộc phải gọi trong trường hợp ODM đã tự tính đúng DN. Kết quả thực tế khi tạo entry còn tùy `@Entry.base`, `ContextSource.base` và field có đủ chỉ số hay không.
+This shows **building the DN manually with the builder** to verify the RDN order in the entity; it is not an API you must call manually when ODM already computes the right DN. Actual results on entry creation also depend on `@Entry.base`, `ContextSource.base`, and whether all fields have indices.
 
-### 6.3. Không nhầm index với vị trí trái sang phải của chuỗi
+### 6.3. Do not confuse `index` with left-to-right string position
 
-| Thành phần | Index ODM trong phần DN được tính | Vị trí khi hiển thị DN |
+| Component | ODM Index in Computed DN Portion | Position When Displaying DN |
 | --- | --- | --- |
-| `ou=engineering` | `0` | Ở giữa, ngay bên trái `@Entry.base`. |
-| `uid=linh` | `1` | Bên trái `ou=engineering`, gần entry nhất. |
-| `ou=employees` | Không thuộc các `@DnAttribute` | Thuộc `@Entry.base`. |
-| `dc=example,dc=org` | Không thuộc các `@DnAttribute` | Thuộc `ContextSource.base`. |
+| `ou=engineering` | `0` | In the middle, immediately to the left of `@Entry.base`. |
+| `uid=linh` | `1` | To the left of `ou=engineering`, closest to the entry. |
+| `ou=employees` | Not part of `@DnAttribute` | Belongs to `@Entry.base`. |
+| `dc=example,dc=org` | Not part of `@DnAttribute` | Belongs to `ContextSource.base`. |
 
-Ví dụ này theo cơ chế Spring LDAP được mô tả trong tài liệu ODM, trong đó `index=0` là thành phần đầu tiên được bổ sung sát `@Entry.base`, và các index lớn hơn mở rộng DN về phía entry.
+This example follows the Spring LDAP mechanism described in the ODM documentation, where `index=0` is the first component added closest to `@Entry.base`, and higher indices extend the DN toward the entry.
 
-## 7. So sánh @DnAttribute index với getRdn(index) của JNDI
+## 7. Comparing `@DnAttribute` Index with JNDI's `getRdn(index)`
 
-Java `javax.naming.ldap.LdapName` và `Rdn` có API truy cập thành phần DN:
+Java's `javax.naming.ldap.LdapName` and `Rdn` provide APIs to access DN components:
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -484,21 +484,21 @@ System.out.println(full.getRdn(3)); // ou=engineering
 System.out.println(full.getRdn(4)); // uid=linh
 ```
 
-**Chú ý:** `LdapName.getRdn(int)` đánh số RDN trên **toàn bộ DN**, từ **phải sang trái**. Nhưng `@DnAttribute.index` dùng cho **các thành phần DN mà ODM tính tương đối với `@Entry.base`**.
+**Note:** `LdapName.getRdn(int)` numbers RDNs across the **entire DN**, from **right to left**. In contrast, `@DnAttribute.index` applies to **the DN components ODM computes relative to `@Entry.base`**.
 
-| Phần DN | `LdapName.getRdn(i)` trên full DN | `@DnAttribute.index` của ví dụ |
+| DN Part | `LdapName.getRdn(i)` on Full DN | Example's `@DnAttribute.index` |
 | --- | --- | --- |
-| `dc=org` | 0 | Không tham gia. |
-| `dc=example` | 1 | Không tham gia. |
-| `ou=employees` | 2 | Trong `@Entry.base`. |
+| `dc=org` | 0 | Not involved. |
+| `dc=example` | 1 | Not involved. |
+| `ou=employees` | 2 | In `@Entry.base`. |
 | `ou=engineering` | 3 | 0. |
 | `uid=linh` | 4 | 1. |
 
-Vì vậy, **không lấy trực tiếp `getRdn(3)` rồi điền `@DnAttribute(index=3)`**. Index phải gắn với cách entity của bạn tổ chức phần DN **ngoài** base.
+Therefore, **do not take `getRdn(3)` directly and write `@DnAttribute(index=3)`**. The index must correspond to how your entity structures the DN components **beyond** the base.
 
-## 8. @DnAttribute và @Attribute khi cùng nói về uid
+## 8. `@DnAttribute` and `@Attribute` When Both Refer to `uid`
 
-Ví dụ:
+Example:
 
 ```java
 @DnAttribute(value = "uid", index = 0)
@@ -506,14 +506,14 @@ Ví dụ:
 private String uid;
 ```
 
-Field `uid` có hai vai trò:
+The `uid` field serves two roles:
 
-1. Lấy `linh` từ RDN `uid=linh` của DN.
-2. Là thuộc tính `uid` mà entity cần map/ghi theo schema của directory.
+1. Extracts `linh` from the DN's `uid=linh` RDN.
+2. Represents the `uid` attribute that the entity maps/writes per the directory schema.
 
-Điều này **không** có nghĩa LDAP server sẽ tự động “sao chép” mọi thay đổi từ RDN sang attribute theo cách ứng dụng mong đợi. Khi đổi `uid`, phải xem xét **Modify DN**, schema, quy tắc delete-old-RDN và mapping của framework. Không tự đặt giả định rằng thay field sẽ tạo một RenameRequest thành công ở mọi server.
+This does **not** mean the LDAP server will automatically "sync" any RDN change to the attribute in the way an application might expect. When changing `uid`, consider **Modify DN**, schema, delete-old-RDN rules, and framework mapping. Do not assume changing the field will produce a successful `RenameRequest` on every server.
 
-### 8.1. Dùng @Transient khi field chỉ mô tả vị trí trong cây
+### 8.1. Use `@Transient` when the field only describes tree position
 
 ```java
 @DnAttribute(value = "ou", index = 0)
@@ -521,21 +521,21 @@ Field `uid` có hai vai trò:
 private String division;
 ```
 
-`division` không nhất thiết là attribute có trong entry. Giá trị này đến từ **đường dẫn entry**. Tài liệu Spring LDAP minh họa việc dùng `@DnAttribute` cùng `@Transient` cho các thành phần như tên công ty/OU nằm trên cây DN.
+`division` is not necessarily an attribute inside the entry. This value comes from the **entry path**. Spring LDAP documentation illustrates combining `@DnAttribute` with `@Transient` for components such as company/OU names residing in the DN tree.
 
-### 8.2. Mất quyền đọc attribute không đồng nghĩa mất DN
+### 8.2. Losing read permission on an attribute does not mean losing the DN
 
-Giả sử account có quyền tìm một entry nhưng không được đọc `mail`. ODM có thể vẫn xác định DN và lấy `uid` từ DN, trong khi `mail` bị thiếu hoặc null. Vì vậy:
+Suppose an account has permission to find an entry but is not allowed to read `mail`. ODM can still resolve the DN and extract `uid` from the DN, while `mail` is missing or null. Therefore:
 
-- Không suy đoán toàn bộ dữ liệu có đủ chỉ từ việc `@DnAttribute` trả giá trị.
-- Không coi `@Attribute` null là bằng chứng attribute không tồn tại; ACL và projection có thể che giá trị.
-- Không đưa tên DN/OU nhạy cảm ra HTTP response hoặc log nếu người dùng không có quyền biết.
+- Do not assume all data is present simply because `@DnAttribute` returns a value.
+- Do not treat a null `@Attribute` as proof that the attribute does not exist; ACLs and projections can hide values.
+- Do not expose sensitive DN/OU names in HTTP responses or logs if the user is not authorized to see them.
 
-## 9. Tự tính DN khi tạo mới entry
+## 9. Computing the DN Automatically When Creating a New Entry
 
-Điểm mạnh của `@DnAttribute(index=...)` là cho phép ODM tự dựng DN khi tạo entry từ object Java. Theo Spring LDAP, khi **mọi `@DnAttribute` có index**, các giá trị đó kết hợp với `@Entry.base` để xác định DN cho create/update/delete.
+The strength of `@DnAttribute(index=...)` is allowing ODM to build the DN automatically when creating an entry from a Java object. Per Spring LDAP, when **every `@DnAttribute` has an index**, those values combine with `@Entry.base` to determine the DN for create/update/delete.
 
-### 9.1. Ví dụ tạo DirectoryPerson với một thành phần
+### 9.1. Example creating `DirectoryPerson` with one component
 
 ```java
 DirectoryPerson person = new DirectoryPerson();
@@ -547,21 +547,21 @@ person.setEmail("minh@example.org");
 ldapTemplate.create(person);
 ```
 
-Với `@Entry(base="ou=people")` và `@DnAttribute(value="uid",index=0)`, DN dự kiến của entry mới (tương đối với `ContextSource.base`) là:
+With `@Entry(base="ou=people")` and `@DnAttribute(value="uid",index=0)`, the expected DN of the new entry (relative to `ContextSource.base`) is:
 
 ```text
 uid=minh,ou=people
 ```
 
-DN đầy đủ:
+Full DN:
 
 ```text
 uid=minh,ou=people,dc=example,dc=org
 ```
 
-Để ví dụ hoạt động, directory **phải có** `ou=people` và tài khoản bind phải có quyền tạo entry với đúng object classes, schema `person`/`inetOrgPerson`, các attribute bắt buộc. `@DnAttribute` chỉ giúp **xác định tên**, nó không tự tạo parent OU, không bỏ qua schema và không cấp quyền ghi.
+For this example to work, the directory **must already contain** `ou=people`, and the bind account must have permission to create entries with the right object classes, `person`/`inetOrgPerson` schema, and required attributes. `@DnAttribute` only helps **determine the name**; it does not create parent OUs, bypass the schema, or grant write permissions.
 
-### 9.2. Tạo entity có hai thành phần
+### 9.2. Creating an entity with two components
 
 ```java
 DirectoryEmployee employee = new DirectoryEmployee();
@@ -573,17 +573,17 @@ employee.setSurname("Nguyen");
 ldapTemplate.create(employee);
 ```
 
-DN dự kiến:
+Expected DN:
 
 ```text
 uid=linh,ou=engineering,ou=employees,dc=example,dc=org
 ```
 
-Nếu `ou=engineering,ou=employees,dc=example,dc=org` chưa tồn tại, LDAP server thường trả lỗi `noSuchObject`. Nếu entry `uid=linh` đã tồn tại tại chính DN này, tạo mới thường thất bại với `entryAlreadyExists`.
+If `ou=engineering,ou=employees,dc=example,dc=org` does not exist yet, the LDAP server typically returns `noSuchObject`. If `uid=linh` already exists at that exact DN, creation typically fails with `entryAlreadyExists`.
 
-**Lưu ý:** code chỉ dành cho directory test. Trong hệ thống thật, cần kiểm tra uniqueness của UID theo vùng nghiệp vụ, quyền provision, input validation và chống request tạo entry trùng.
+**Note:** this code is for a test directory only. In a real system, check UID uniqueness within the business scope, provisioning permissions, input validation, and protection against duplicate entry creation requests.
 
-### 9.3. Trường hợp chưa đủ index
+### 9.3. Case with incomplete indices
 
 ```java
 @DnAttribute("uid")
@@ -594,11 +594,11 @@ private String uid;
 private String division;
 ```
 
-Cấu hình trên có một field `@DnAttribute` **không khai báo index**, vì vậy **không đáp ứng điều kiện all-indexed** được Javadoc đề cập cho tự tính DN. Có thể vẫn dùng để đọc các thành phần từ DN có sẵn, nhưng không nên dựa vào auto-compute cho create/update/delete.
+This configuration has one `@DnAttribute` field **without an index**, so it **does not satisfy the all-indexed requirement** mentioned in the Javadoc for automatic DN calculation. It can still read components from existing DNs, but should not be relied upon for auto-compute in create/update/delete.
 
-## 10. Truy vấn bằng Spring Data LDAP Repository
+## 10. Querying with a Spring Data LDAP Repository
 
-Repository hỗ trợ thao tác CRUD với ODM entity:
+Repositories support CRUD operations with ODM entities:
 
 ```java
 package com.example.directory;
@@ -612,18 +612,18 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Các method `findById`, `save` và `delete` sử dụng DN theo contract của Spring Data LDAP và ODM. Kiểu ID của `LdapRepository<T>` mặc định là `javax.naming.Name`, không phải `Long`.
+Methods `findById`, `save`, and `delete` use DNs per the Spring Data LDAP and ODM contract. The default ID type of `LdapRepository<T>` is `javax.naming.Name`, not `Long`.
 
-### 10.1. Truy vấn theo UID không giống đọc theo DN
+### 10.1. Querying by UID is not the same as reading by DN
 
 ```java
 Optional<DirectoryPerson> found =
     repository.findByUid("linh");
 ```
 
-`findByUid` thể hiện truy vấn theo **LDAP attribute `uid`**, phụ thuộc vào filter và search base. Nó không đồng nghĩa trực tiếp với việc đọc entry duy nhất tại `uid=linh,ou=people`.
+`findByUid` executes a query on the **LDAP `uid` attribute**, depending on filter and search base. It is not directly equivalent to reading the single entry at `uid=linh,ou=people`.
 
-Nếu UID xuất hiện ở các OU khác nhau, tìm toàn subtree có thể có nhiều kết quả. Với entity có nhiều thành phần DN như `DirectoryEmployee`, cần xác định thêm division/OU hoặc chọn search base hẹp:
+If a UID appears in multiple OUs, a subtree-wide search can return multiple results. For an entity with multiple DN components like `DirectoryEmployee`, additionally specify the division/OU or pick a narrower search base:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -636,9 +636,9 @@ DirectoryEmployee person = ldapTemplate.findOne(
 );
 ```
 
-`LdapQueryBuilder` escape giá trị filter theo LDAP; không ghép raw input thành `"(uid=" + uid + ")"`. Nếu cần đọc theo DN đã biết, dùng `findByDn`/`findById` và dựng DN bằng `LdapNameBuilder`.
+`LdapQueryBuilder` escapes filter values per LDAP rules; do not concatenate raw input into `"(uid=" + uid + ")"`. If you need to read by a known DN, use `findByDn`/`findById` and build the DN with `LdapNameBuilder`.
 
-### 10.2. Ví dụ tìm trực tiếp bằng Name
+### 10.2. Example looking up directly by `Name`
 
 ```java
 import javax.naming.Name;
@@ -653,60 +653,60 @@ DirectoryEmployee employee =
     ldapTemplate.findByDn(dn, DirectoryEmployee.class);
 ```
 
-Ở đây `dn` **không** chứa `dc=example,dc=org` vì `ContextSource` đã có base. Việc khớp `@Entry.base`, `ContextSource.base` và thực tế directory phải được kiểm chứng khi tích hợp.
+Here `dn` does **not** include `dc=example,dc=org` because `ContextSource` already has the base. Alignment between `@Entry.base`, `ContextSource.base`, and the actual directory must be verified during integration.
 
-## 11. Đổi @DnAttribute có thể là rename/move, không chỉ sửa field
+## 11. Changing `@DnAttribute` Can Mean Rename/Move, Not Just Editing a Field
 
-Giả sử entity ban đầu:
+Suppose the initial entity is:
 
 ```text
 uid=linh,ou=engineering,ou=employees,dc=example,dc=org
 ```
 
-Nếu trong object Java:
+If in the Java object:
 
 ```java
 employee.setUid("linh2");
 ```
 
-DN mong muốn đổi thành:
+the desired DN changes to:
 
 ```text
 uid=linh2,ou=engineering,ou=employees,dc=example,dc=org
 ```
 
-Nếu đổi:
+If changing:
 
 ```java
 employee.setDivision("finance");
 ```
 
-DN mong muốn:
+the desired DN is:
 
 ```text
 uid=linh,ou=finance,ou=employees,dc=example,dc=org
 ```
 
-Đây không chỉ là một `ModifyRequest` thay `uid` hay `ou` của entry. Di chuyển hoặc đổi tên entry dùng **Modify DN**/rename semantics và có thể chịu ràng buộc từ parent OU, ACL, schema và server topology.
+This is not merely a `ModifyRequest` changing `uid` or `ou` on the entry. Moving or renaming an entry uses **Modify DN**/rename semantics and can be constrained by parent OUs, ACLs, schemas, and server topology.
 
-Tài liệu Spring LDAP ghi rằng khi các thành phần `@DnAttribute` có index, ODM có thể tính DN khi update và **xử lý chuyển entry** nếu giá trị thuộc phần DN thay đổi. Trong mã dự án, phải xác minh behavior của phiên bản Spring LDAP/Spring Data LDAP và server thực tế; không suy từ câu này rằng mọi `repository.save(...)` sẽ luôn xử lý trọn vẹn một workflow di chuyển phức tạp.
+Spring LDAP documentation states that when `@DnAttribute` components are indexed, ODM can compute the DN on update and **handle moving the entry** if a DN-component value changes. In project code, verify the exact behavior of your Spring LDAP/Spring Data LDAP version and real server; do not infer from that statement that every `repository.save(...)` will reliably handle a complex move workflow.
 
-### 11.1. Điều gì có thể sai khi di chuyển?
+### 11.1. What can go wrong during a move?
 
-| Rủi ro | Vì sao có thể xảy ra | Biện pháp |
+| Risk | Why It Can Happen | Mitigation |
 | --- | --- | --- |
-| OU đích không tồn tại | Parent DN mới thiếu. | Provision OU theo quy trình trước khi move. |
-| Entry đích đã tồn tại | Trùng DN/RDN. | Kiểm tra uniqueness và xử lý conflict. |
-| Bind principal không có quyền Modify DN | Read/Modify attribute không bao gồm mọi quyền rename/move. | ACL theo OU/entry, không tự dùng admin. |
-| `@Id dn` và các field DN không đồng nhất | Cập nhật field không theo quy trình identity. | Định nghĩa rõ nguồn DN và refresh entity sau thao tác. |
-| Group `member` vẫn trỏ DN cũ | LDAP server/product không bảo đảm cập nhật tham chiếu mọi nơi. | Có kế hoạch cập nhật/đối soát reference. |
-| Client khác vẫn dùng DN cũ | Rename làm mất đường dẫn cũ. | Thiết kế chuyển đổi và thông báo cho downstream. |
-| Đổi RDN không phù hợp schema | Naming attribute thiếu/không hợp lệ. | Kiểm tra `objectClass`, RDN/AVA và rule naming. |
-| Move qua naming context/server | Có thể cần quy trình khác, không phải mọi server hỗ trợ. | Kiểm tra topology/referrals và khả năng server. |
+| Target OU does not exist | New parent DN is missing. | Provision the OU via workflow before moving. |
+| Target entry already exists | Duplicate DN/RDN. | Check uniqueness and handle conflicts. |
+| Bind principal lacks Modify DN permission | Read/Modify attribute permissions do not include rename/move. | Grant ACLs per OU/entry; do not default to admin. |
+| `@Id dn` and DN fields out of sync | Updating fields outside an identity workflow. | Define a clear DN source and refresh the entity after the operation. |
+| Group `member` still points to old DN | LDAP server/product does not guarantee updating references everywhere. | Have a plan to update/reconcile references. |
+| Other clients still use old DN | Rename invalidates the old path. | Plan transitions and notify downstream consumers. |
+| RDN change violates schema | Naming attribute missing/invalid. | Check `objectClass`, RDN/AVA, and naming rules. |
+| Moving across naming contexts/servers | May require a different workflow; not all servers support it. | Check topology/referrals and server capabilities. |
 
-### 11.2. Khi cần điều khiển rename rõ ràng
+### 11.2. When explicit rename control is needed
 
-Spring LDAP cung cấp `LdapTemplate.rename(...)` với DN cũ/mới:
+Spring LDAP provides `LdapTemplate.rename(...)` taking old/new DNs:
 
 ```java
 import javax.naming.Name;
@@ -723,17 +723,17 @@ Name newDn = LdapNameBuilder.newInstance("ou=people")
 ldapTemplate.rename(oldDn, newDn);
 ```
 
-Đây chỉ là ví dụ **đổi RDN trên directory test**, không phải khuyến nghị đổi UID người dùng production. Phải kiểm tra cách server xử lý giá trị RDN cũ, tham chiếu nhóm và chính sách ACL. Nếu business logic còn cần chỉnh các attribute khác, chúng có thể là **operation riêng**, không có transaction ACID xuyên nhiều request theo mặc định.
+This is only an example of **renaming an RDN on a test directory**, not a recommendation to rename production user UIDs. Verify how the server handles old RDN values, group references, and ACL policies. If business logic also needs to edit other attributes, those may be **separate operations**, without default ACID transactions spanning multiple requests.
 
-### 11.3. Tránh thay đổi danh tính chỉ để sửa nội dung
+### 11.3. Avoid changing identity just to edit content
 
-Nếu người dùng chỉ đổi tên hiển thị, hãy sửa `cn`/`displayName` (tùy schema), **không** mặc định đổi `uid`/DN. Dùng định danh tương đối ổn định cho RDN khi có thể; tác động của rename thường lớn hơn tác động của cập nhật một attribute.
+If a user only changes their display name, update `cn`/`displayName` (per schema) and **do not** rename `uid`/DN by default. Use a relatively stable identifier for the RDN whenever possible; the blast radius of a rename is usually far greater than updating an attribute.
 
-## 12. DN escaping và LDAP filter escaping khác nhau
+## 12. DN Escaping and LDAP Filter Escaping Differ
 
-Tên người dùng hoặc OU có thể chứa dấu phẩy, dấu cộng, dấu bằng, dấu gạch chéo ngược và những ký tự phải escape khi biểu diễn DN.
+User names or OUs may contain commas, plus signs, equals signs, backslashes, and characters that must be escaped in DN representations.
 
-### 12.1. Dùng LdapNameBuilder thay vì nối chuỗi
+### 12.1. Use `LdapNameBuilder` instead of string concatenation
 
 ```java
 import javax.naming.Name;
@@ -749,16 +749,16 @@ System.out.println(dn);
 // uid=linh\,dev,ou=people
 ```
 
-Nếu tự nối:
+If concatenated manually:
 
 ```java
-// SAI: input chứa dấu phẩy có thể bị hiểu là thêm RDN.
+// WRONG: input containing a comma can be interpreted as adding another RDN.
 String unsafeDn = "uid=" + uid + ",ou=people";
 ```
 
-Không nên tự escape nhiều lần khi kết hợp `LdapNameBuilder`, `LdapName` và Spring LDAP API; sử dụng đối tượng `Name` xuyên suốt để tránh **double escaping**. Chuỗi hiển thị của `Name` có thể được chuẩn hóa khác với input, nhưng phải biểu diễn **cùng DN**.
+Avoid escaping multiple times manually when combining `LdapNameBuilder`, `LdapName`, and Spring LDAP APIs; pass `Name` objects throughout to avoid **double escaping**. A `Name`'s string representation may be normalized differently from input, yet must represent the **same DN**.
 
-### 12.2. Filter builder giải quyết bài toán khác
+### 12.2. Filter builders solve a different problem
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -768,58 +768,58 @@ var ldapQuery = query()
     .where("uid").is(userInput);
 ```
 
-`LdapQueryBuilder` escape **giá trị LDAP filter** theo RFC 4515; `LdapNameBuilder` escape **DN/RDN** theo RFC 4514. Hai cú pháp không thể thay thế nhau. Không dùng kết quả escape filter để ghép một RDN.
+`LdapQueryBuilder` escapes **LDAP filter values** per RFC 4515; `LdapNameBuilder` escapes **DNs/RDNs** per RFC 4514. The two syntaxes are not interchangeable. Never use filter-escaped output to construct an RDN.
 
-### 12.3. Không tin DN hoặc OU do HTTP client cung cấp
+### 12.3. Do not trust DNs or OUs supplied by HTTP clients
 
-Tránh API cho phép:
+Avoid APIs that allow:
 
 ```text
 POST /directory/entries
 {"dn":"uid=someone,ou=admins,dc=example,dc=org", ...}
 ```
 
-Nếu nghiệp vụ chỉ tạo người dùng ở `ou=people`, service phải xây DN từ **base/OU được phê duyệt**, validate UID và ACL. Không cho HTTP user quyết định tùy ý thư mục, RDN hoặc field `objectClass`. `@DnAttribute` là công cụ mapping, **không phải** cơ chế phân quyền.
+If business logic only creates users under `ou=people`, the service must construct the DN from an **approved base/OU**, validate the UID, and enforce ACLs. Do not let HTTP users arbitrarily choose folders, RDNs, or `objectClass` fields. `@DnAttribute` is a mapping tool, **not** an authorization mechanism.
 
-## 13. @DnAttribute và schema LDAP
+## 13. `@DnAttribute` and the LDAP Schema
 
-LDAP schema quy định entry được phép có các attribute nào, đâu là `MUST`/`MAY` và loại thuộc tính nào là `SINGLE-VALUE`.
+The LDAP schema determines which attributes an entry may have, which are `MUST`/`MAY`, and which attribute types are `SINGLE-VALUE`.
 
-Ví dụ `inetOrgPerson` được kế thừa từ `organizationalPerson` và `person`. Entry thông thường có các `objectClass` cần thiết và phải thỏa thuộc tính bắt buộc của `person` như `cn` và `sn`.
+For example, `inetOrgPerson` inherits from `organizationalPerson` and `person`. A standard entry includes the required `objectClass` values and must satisfy `person`'s mandatory attributes such as `cn` and `sn`.
 
-| Ngữ cảnh | Quy tắc cần nhớ |
+| Context | Rule to Remember |
 | --- | --- |
-| `@DnAttribute("uid")` | Chỉ mô tả cách map DN; không định nghĩa schema của `uid`. |
-| `@Attribute(name="uid")` | Ánh xạ attribute `uid` của entry; server vẫn kiểm tra syntax/schema. |
-| `@Entry(objectClasses=...)` | Khai báo class mà ODM dùng cho entity; phải phù hợp entry trên server. |
-| `@Transient` trên division | Không ghi một attribute nghiệp vụ `division` chỉ vì nó có trong đường dẫn DN. |
-| Đổi `uid`/`cn` tham gia RDN | Có thể cần Modify DN; phải tôn trọng naming schema và xử lý giá trị RDN trên server. |
-| Đổi `ou` trong đường dẫn | Có thể là move sang parent OU khác; không tự tạo parent. |
+| `@DnAttribute("uid")` | Only describes how to map the DN; does not define the schema of `uid`. |
+| `@Attribute(name="uid")` | Maps the entry's `uid` attribute; the server still validates syntax/schema. |
+| `@Entry(objectClasses=...)` | Declares classes ODM uses for the entity; must match the entry on the server. |
+| `@Transient` on `division` | Prevents writing a business attribute `division` just because it appears in the DN path. |
+| Changing `uid`/`cn` in the RDN | May require Modify DN; must respect naming schemas and RDN handling on the server. |
+| Changing `ou` in the path | May be a move to another parent OU; does not create the parent automatically. |
 
-### 13.1. Một RDN nhiều AVA không giống nhiều RDN
+### 13.1. One RDN with multiple AVAs is not the same as multiple RDNs
 
-Ví dụ:
+Example:
 
 ```text
 cn=Linh Nguyen+uid=linh,ou=people,dc=example,dc=org
 ^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^  ^^^^^^^^^^^^^^^^^
-     MỘT RDN             RDN cha     naming context
-     gồm hai AVA
+       ONE RDN          parent RDN  naming context
+    with two AVAs
 ```
 
-`cn=Linh Nguyen+uid=linh` có **hai AVA trong cùng một RDN**, khác với:
+`cn=Linh Nguyen+uid=linh` has **two AVAs inside a single RDN**, unlike:
 
 ```text
 uid=linh,ou=engineering,ou=employees,dc=example,dc=org
 ^^^^^^^^  ^^^^^^^^^^^^^^  ^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^
-  RDN 1       RDN 2         RDN 3         phần gốc
+  RDN 1       RDN 2         RDN 3          root part
 ```
 
-`@DnAttribute.index` diễn đạt **vị trí RDN trong đường dẫn DN được tính**, không phải vị trí của từng AVA bên trong một multi-valued RDN. Với DN có multi-valued RDN hoặc naming rule đặc thù, cần đánh giá giới hạn ODM, sử dụng `javax.naming.ldap.LdapName`/`Rdn` và viết mapper chuyên biệt nếu không thể biểu diễn chính xác.
+`@DnAttribute.index` expresses **the RDN position in the computed DN path**, not the position of individual AVAs within a multi-valued RDN. For DNs with multi-valued RDNs or custom naming rules, evaluate ODM's limitations, use `javax.naming.ldap.LdapName`/`Rdn`, and write a dedicated mapper if ODM cannot represent them accurately.
 
-## 14. Kiểm tra trực tiếp bằng ldapsearch
+## 14. Inspecting Directly with `ldapsearch`
 
-Trước khi nghi ngờ ODM sai, hãy xem **DN thực** và attribute của entry trong directory thử nghiệm.
+Before suspecting ODM is wrong, inspect the **actual DN** and entry attributes in a test directory.
 
 ```bash
 ldapsearch -LLL -x \
@@ -830,9 +830,9 @@ ldapsearch -LLL -x \
   dn objectClass uid cn sn mail
 ```
 
-Lệnh này dùng **full DN** trong `ldapsearch -b` vì công cụ kết nối trực tiếp tới server. Khác với `LdapTemplate` đã được cấu hình `ContextSource.base`.
+This command uses the **full DN** in `ldapsearch -b` because the CLI connects directly to the server, unlike `LdapTemplate` configured with `ContextSource.base`.
 
-Với cấu trúc nhiều OU:
+With a multi-OU structure:
 
 ```bash
 ldapsearch -LLL -x \
@@ -843,24 +843,24 @@ ldapsearch -LLL -x \
   dn uid cn sn
 ```
 
-Đối chiếu:
+Cross-check:
 
-1. DN trả về có đúng `uid=...` và các OU như thiết kế không?
-2. `@Entry.base` có khớp phần đuôi tương ứng không?
-3. `@DnAttribute.index` có được đánh số theo phần RDN **ngoài base** không?
-4. `@Id` có kiểu `Name` và bean ODM được khởi tạo hợp lệ không?
-5. `objectClass` trên server có khớp `@Entry.objectClasses` không?
-6. Tài khoản bind có quyền search/read đúng entry và attribute không?
+1. Does the returned DN match `uid=...` and the OUs as designed?
+2. Does `@Entry.base` match the corresponding suffix?
+3. Is `@DnAttribute.index` numbered according to the RDNs **outside the base**?
+4. Does `@Id` use type `Name` and is the ODM bean initialized properly?
+5. Do the `objectClass` values on the server match `@Entry.objectClasses`?
+6. Does the bind account have search/read permissions on the entry and attributes?
 
-Không dùng admin bind ở production để “chữa” lỗi mapping. Nếu quyền đọc bị hạn chế, thực hiện đối chiếu bằng tài khoản kiểm thử có thẩm quyền trên directory test.
+Do not use production admin binds to "fix" mapping errors. If read access is restricted, verify using an authorized test account against a test directory.
 
-## 15. Integration test xác minh @DnAttribute
+## 15. Integration Tests Verifying `@DnAttribute`
 
-Kiểm thử unit có thể kiểm tra cách builder dựng DN, nhưng **không chứng minh** ODM thật đã ánh xạ theo schema, quyền và base DN của LDAP server. Nên bổ sung integration test trên directory test có fixture cụ thể.
+Unit tests can verify how a builder constructs a DN, but **do not prove** real ODM maps properly against the LDAP server's schema, permissions, and base DN. Add integration tests against a test directory with concrete fixtures.
 
-### 15.1. Dữ liệu fixture
+### 15.1. Fixture data
 
-Directory test:
+Test directory:
 
 ```text
 dc=example,dc=org
@@ -872,7 +872,7 @@ dc=example,dc=org
     └── ou=finance
 ```
 
-Một fixture cho `DirectoryEmployee`:
+A fixture for `DirectoryEmployee`:
 
 ```ldif
 dn: uid=an,ou=engineering,ou=employees,dc=example,dc=org
@@ -885,9 +885,9 @@ cn: An Tran
 sn: Tran
 ```
 
-Đừng dùng directory production hoặc dữ liệu người thật để thử create/rename. Chỉ dùng test tree và service account quyền tối thiểu.
+Do not use a production directory or real user data to test creates/renames. Use only a test tree and a least-privilege service account.
 
-### 15.2. Test đọc giá trị từ DN
+### 15.2. Test reading values from the DN
 
 ```java
 package com.example.directory;
@@ -927,11 +927,11 @@ class DnAttributeMappingIT {
 }
 ```
 
-Đoạn test giả định test profile cấu hình `ContextSource.base=dc=example,dc=org` và directory có sẵn entry. Cần thực thi trên LDAP server phù hợp trước khi dùng làm điều kiện nghiệm thu; code bài học **chưa được build/chạy** trong giai đoạn biên soạn.
+This test assumes the test profile configures `ContextSource.base=dc=example,dc=org` and the directory already contains the entry. Execute against an appropriate LDAP server before treating it as acceptance criteria; the lesson code was **not built/executed** during authoring.
 
-### 15.3. Test tự tính DN khi tạo mới
+### 15.3. Test automatic DN computation on create
 
-Để kiểm tra create, tạo UID ngẫu nhiên dưới một OU test cố định, gọi `ldapTemplate.create(entity)` rồi tìm lại bằng DN kỳ vọng:
+To test creation, generate a random UID under a fixed test OU, call `ldapTemplate.create(entity)`, and look it up by the expected DN:
 
 ```java
 import java.util.UUID;
@@ -964,116 +964,116 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa nằm trong method test**, không phải một class Java độc lập. Test cần account có quyền tạo/xóa entry ở `ou=people`, schema hợp lệ và parent OU tồn tại. Khi cleanup gặp lỗi mạng, fixture có thể còn sót lại; môi trường CI cần cơ chế dọn dữ liệu test riêng.
+This is an **illustrative snippet inside a test method**, not a standalone Java class. The test requires an account permitted to create/delete entries in `ou=people`, a valid schema, and an existing parent OU. If cleanup fails due to network errors, leftover fixtures may remain; CI environments need dedicated test-data cleanup.
 
-### 15.4. Ma trận test quan trọng
+### 15.4. Key test matrix
 
-| Bài kiểm tra | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
-| `@DnAttribute("uid")` với DN một thành phần | Lấy đúng value `linh` từ RDN. |
-| `@Id Name` | Chứa danh tính DN của entry đã đọc. |
-| `@Attribute(name="cn")` | Đọc giá trị LDAP attribute `cn` nếu có quyền. |
-| `@DnAttribute(value="ou",index=0) @Transient` | Lấy division từ DN mà không map LDAP attribute `division`. |
-| `uid index=1`, `ou index=0` | Ánh xạ đúng `uid=an,ou=engineering,...`. |
-| Tạo mới với toàn bộ field indexed | DN tính từ field + `@Entry.base`. |
-| Thiếu một `index` | Không dựa vào auto-compute; đánh giá lỗi/contract framework. |
-| Sai thứ tự index | Test phải phát hiện DN sai hoặc thất bại khi map. |
-| UID chứa dấu phẩy | Builder/ODM xử lý RDN escaping theo contract. |
-| Parent OU không tồn tại | Server từ chối tạo entry; không âm thầm sinh parent. |
-| Đổi UID/OU | Cần kiểm chứng rename/move và các tham chiếu downstream. |
-| Bind account chỉ đọc | Không được create/delete/rename dù mapping đúng. |
-| DN ngoài `ContextSource.base` | Không coi là entry hợp lệ trong phạm vi service. |
-| Schema thiếu attribute bắt buộc | Tạo/sửa bị server từ chối. |
+| `@DnAttribute("uid")` with single-component DN | Extracts `linh` accurately from RDN. |
+| `@Id Name` | Holds the DN identity of the read entry. |
+| `@Attribute(name="cn")` | Reads the `cn` LDAP attribute value when permitted. |
+| `@DnAttribute(value="ou",index=0) @Transient` | Extracts `division` from DN without mapping a `division` LDAP attribute. |
+| `uid index=1`, `ou index=0` | Maps `uid=an,ou=engineering,...` accurately. |
+| Create with all indexed fields | DN computed from fields + `@Entry.base`. |
+| Missing one `index` | Do not rely on auto-compute; evaluate framework errors/contract. |
+| Wrong index order | Test must catch wrong DN or mapping failure. |
+| UID containing a comma | Builder/ODM handles RDN escaping per contract. |
+| Parent OU does not exist | Server rejects entry creation; does not silently create parent. |
+| Changing UID/OU | Must verify rename/move and downstream references. |
+| Read-only bind account | Cannot create/delete/rename even when mapping is valid. |
+| DN outside `ContextSource.base` | Not treated as a valid entry within service scope. |
+| Schema missing required attribute | Create/update rejected by server. |
 
-## 16. Những lỗi thường gặp
+## 16. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Entity trả `uid=null` | Thiếu `@DnAttribute` hoặc DN/RDN không khớp. | Đối chiếu tên RDN, kiểu String và mapping. |
-| `@DnAttribute(index=0)` không biên dịch | Thiếu `value` bắt buộc theo annotation. | Dùng `@DnAttribute(value="uid",index=0)`. |
-| DN tự tính bị sai vị trí | Đảo `index=0`/`index=1` hoặc hiểu nhầm base. | Vẽ cây và tính thứ tự từ `@Entry.base`. |
-| DN bị lặp `dc=example,dc=org` | Đưa full DN vào API đã có `ContextSource.base`. | Dùng DN tương đối đúng contract. |
-| Tạo entry bị `noSuchObject` | Parent OU không tồn tại hoặc DN sai. | Kiểm tra cây và OU thực tế. |
-| Tạo entry bị `entryAlreadyExists` | DN đích trùng. | Kiểm tra naming/uniqueness, không ghi đè tùy ý. |
-| Cập nhật field `division` tạo attribute không mong muốn | Thiếu `@Transient` cho field chỉ dùng làm DN component. | Kết hợp `@DnAttribute` với `@Transient` đúng mục đích. |
-| `findByUid` trả nhiều entry | UID không duy nhất trên toàn subtree. | Search base hẹp hoặc tìm theo DN gồm division. |
-| Đổi `uid` nhưng nhóm vẫn trỏ tên cũ | Thay DN có thể không cập nhật các DN-valued refs. | Thiết kế đối soát/di chuyển có kiểm soát. |
-| `NoPermissionException` | Account bind không có quyền đọc/ghi/rename. | Kiểm tra ACL theo OU/entry, không dùng admin. |
-| `SchemaViolationException` | `objectClass`, naming attribute hoặc mandatory field không hợp lệ. | Kiểm tra schema trước khi thử lại. |
-| `CommunicationException` | TLS, DNS, timeout, directory unavailable. | Kiểm tra kết nối; không coi user không tồn tại. |
-| UID chứa dấu phẩy làm DN lỗi | Ghép chuỗi DN thủ công. | Dùng `LdapNameBuilder`/`LdapName`. |
+| Entity returns `uid=null` | Missing `@DnAttribute` or DN/RDN mismatch. | Check RDN name, String type, and mapping. |
+| `@DnAttribute(index=0)` does not compile | Missing required `value` element in annotation. | Use `@DnAttribute(value="uid",index=0)`. |
+| Auto-computed DN puts components in wrong order | Swapped `index=0`/`index=1` or misunderstood base. | Draw the tree and count order from `@Entry.base`. |
+| DN repeats `dc=example,dc=org` | Passed full DN into an API already using `ContextSource.base`. | Use relative DNs per contract. |
+| Entry creation fails with `noSuchObject` | Parent OU does not exist or wrong DN. | Check actual tree and OU. |
+| Entry creation fails with `entryAlreadyExists` | Duplicate target DN. | Check naming/uniqueness; do not overwrite blindly. |
+| Updating `division` creates unwanted attribute | Missing `@Transient` on a field meant only as a DN component. | Combine `@DnAttribute` with `@Transient` properly. |
+| `findByUid` returns multiple entries | UID is not unique across the whole subtree. | Narrow search base or look up by DN including division. |
+| Changed `uid` but groups still point to old name | DN changes may not update DN-valued refs. | Design controlled reconciliation/migration. |
+| `NoPermissionException` | Bind account lacks read/write/rename permissions. | Check ACLs per OU/entry; do not default to admin. |
+| `SchemaViolationException` | Invalid `objectClass`, naming attribute, or mandatory field. | Check schema before retrying. |
+| `CommunicationException` | TLS, DNS, timeout, directory unavailable. | Check connectivity; do not treat as user-not-found. |
+| UID containing comma breaks DN | Manual DN string concatenation. | Use `LdapNameBuilder`/`LdapName`. |
 
-### 16.1. Cách chẩn đoán theo thứ tự
+### 16.1. Step-by-step diagnostic order
 
-1. Xem DN đầy đủ của fixture bằng `ldapsearch -s base`.
-2. Xác định `ContextSource.base` và `@Entry.base`.
-3. Đối chiếu **các RDN nằm ngoài base** với `@DnAttribute.index`.
-4. Kiểm tra `value`, kiểu Java `String` và `@Id Name`.
-5. Kiểm tra `@Attribute`/`@Transient` để không ghi attribute ngoài ý định.
-6. Xác minh `objectClass`/schema và quyền bind account.
-7. Thử đọc bằng `LdapTemplate.findByDn` trong directory test.
-8. Chỉ sau khi đọc đúng mới thử create/update/rename trên fixture test có cleanup.
+1. Inspect the fixture's full DN using `ldapsearch -s base`.
+2. Identify `ContextSource.base` and `@Entry.base`.
+3. Match **the RDNs outside the base** against `@DnAttribute.index`.
+4. Check `value`, Java type `String`, and `@Id Name`.
+5. Check `@Attribute`/`@Transient` to avoid unintended attribute writes.
+6. Verify `objectClass`/schema and bind account permissions.
+7. Test reading with `LdapTemplate.findByDn` in a test directory.
+8. Only after reads succeed, test create/update/rename on test fixtures with cleanup.
 
-## 17. Bảo mật và nguyên tắc thiết kế
+## 17. Security and Design Principles
 
-### 17.1. Không cho người gọi chỉ định OU tùy ý
+### 17.1. Do not let callers specify arbitrary OUs
 
-`@DnAttribute` có thể khiến field `division` trở thành **phần vị trí của entry**. Nếu HTTP client được phép đặt `division="admins"` và ứng dụng dùng admin bind, code có thể tạo hoặc chuyển entry sang vùng nhạy cảm. Để tránh:
+`@DnAttribute` can make the `division` field **part of the entry's location**. If an HTTP client is allowed to set `division="admins"` and the application uses an admin bind, code could create or move entries into sensitive areas. To prevent this:
 
-- Áp dụng allowlist OU theo nghiệp vụ và quyền của caller.
-- Không chấp nhận full DN do người dùng HTTP tự đặt nếu use case không yêu cầu.
-- Hạn chế LDAP bind account theo subtree/entry/operation; API validation không thay ACL.
-- Phân biệt quyền đọc hồ sơ với quyền **Modify DN**.
-- Ghi audit các thao tác create/rename/move theo request ID và actor được xác thực.
+- Enforce an OU allowlist based on business rules and caller permissions.
+- Reject client-supplied full DNs if the use case does not require them.
+- Restrict the LDAP bind account by subtree/entry/operation; API validation does not replace ACLs.
+- Separate profile read permissions from **Modify DN** permissions.
+- Audit create/rename/move operations by request ID and authenticated actor.
 
-### 17.2. Giữ DN và thông tin cá nhân khỏi log công khai
+### 17.2. Keep DNs and personal data out of public logs
 
-DN có thể tiết lộ UID, nhóm, bộ phận hay cấu trúc tổ chức. Khi chẩn đoán, log có kiểm soát theo nguyên tắc dữ liệu tối thiểu, tránh công khai secret, full DN nhạy cảm hoặc raw LDAP diagnostic messages.
+DNs can reveal UIDs, groups, departments, or organizational structure. During diagnostics, log carefully under data-minimization principles, avoiding secrets, sensitive full DNs, or raw LDAP diagnostic messages.
 
-### 17.3. TLS, truststore và referral
+### 17.3. TLS, truststore, and referrals
 
-Sử dụng LDAPS/StartTLS với xác minh chứng chỉ và hostname. Nếu directory dùng referral hoặc truy vấn nhiều server, phải kiểm tra riêng TLS, truststore và credential trên endpoint được giới thiệu. `@DnAttribute` không tự giải quyết chính sách referral hay mapping giữa naming contexts khác nhau.
+Use LDAPS/StartTLS with certificate and hostname verification. If the directory uses referrals or queries multiple servers, separately verify TLS, truststores, and credentials on referred endpoints. `@DnAttribute` does not resolve referral policies or mappings across different naming contexts.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-1. Cho DN `uid=linh,ou=people,dc=example,dc=org` và `@Entry.base="ou=people"`. Hãy viết `@DnAttribute` phù hợp để map `uid`, đồng thời giải thích `@Id` khác gì.
-2. Vì sao `@DnAttribute("uid")` có thể đọc `linh` nhưng chưa đáp ứng điều kiện để ODM tự tính DN khi tạo entry?
-3. Cho DN `uid=an,ou=engineering,ou=employees,dc=example,dc=org`. Hãy điền `index` cho `uid` và `division` nếu `@Entry.base="ou=employees"`. Vẽ sơ đồ thứ tự thành phần.
-4. Một field `division` chỉ xuất hiện trong `ou=engineering` của DN, không phải LDAP attribute. Hãy phối hợp `@DnAttribute` với annotation nào để tránh ghi attribute `division`?
-5. Cho Java `LdapName` của DN trên. Liệt kê `getRdn(0..4)` và phân biệt với `@DnAttribute.index`.
-6. Một entity có `@Id private String dn` và `@DnAttribute private Name uid`. Chỉ ra hai lỗi kiểu dữ liệu và sửa lại.
-7. Viết method Spring Data LDAP repository tìm user theo `uid`; giải thích vì sao không được mặc định `findByUid` luôn cho một entry khi có nhiều OU.
-8. Dùng `LdapNameBuilder` tạo DN với UID `"linh,dev"`. Vì sao nối chuỗi `"uid=" + uid` là không an toàn?
-9. Tạo integration test đọc một user ở `uid=an,ou=engineering,ou=employees` rồi assert field `uid` và `division` được map đúng.
-10. Thiết kế test create một entry với `index=0` và `index=1`, tìm lại bằng DN dự kiến và dọn fixture an toàn.
-11. Khi đổi `division=engineering` thành `finance`, bước nào ngoài sửa một attribute có thể cần thiết? Phân tích ACL, parent OU, group refs và server topology.
-12. Giải thích tại sao `@Transient` trên field dùng trong DN không có nghĩa field đó bị bỏ qua hoàn toàn khi parse `@DnAttribute`.
+1. Given DN `uid=linh,ou=people,dc=example,dc=org` and `@Entry.base="ou=people"`. Write the appropriate `@DnAttribute` to map `uid`, and explain how `@Id` differs.
+2. Why can `@DnAttribute("uid")` read `linh` yet fail the requirement for ODM to auto-compute the DN when creating an entry?
+3. Given DN `uid=an,ou=engineering,ou=employees,dc=example,dc=org`. Fill in `index` for `uid` and `division` if `@Entry.base="ou=employees"`. Draw the component order diagram.
+4. A `division` field only appears in `ou=engineering` of the DN, not as an LDAP attribute. Which annotation should combine with `@DnAttribute` to avoid writing a `division` attribute?
+5. Given a Java `LdapName` for the DN above. List `getRdn(0..4)` and distinguish them from `@DnAttribute.index`.
+6. An entity has `@Id private String dn` and `@DnAttribute private Name uid`. Point out the two data type errors and fix them.
+7. Write a Spring Data LDAP repository method to find users by `uid`; explain why you must not assume `findByUid` always returns a single entry when multiple OUs exist.
+8. Use `LdapNameBuilder` to construct a DN with UID `"linh,dev"`. Why is string concatenation `"uid=" + uid` unsafe?
+9. Create an integration test that reads a user at `uid=an,ou=engineering,ou=employees` and asserts `uid` and `division` are mapped accurately.
+10. Design a test that creates an entry with `index=0` and `index=1`, looks it up by the expected DN, and cleans up the fixture safely.
+11. When changing `division=engineering` to `finance`, what steps beyond editing a single attribute might be needed? Analyze ACLs, parent OUs, group refs, and server topology.
+12. Explain why `@Transient` on a DN-used field does not mean the field is completely ignored when parsing `@DnAttribute`.
 
 ### Checklist
 
-- [ ] Hiểu DN, RDN và AVA của LDAP.
-- [ ] `@Id` dùng `Name`; `@DnAttribute` dùng `String`.
-- [ ] Khai báo `value` của `@DnAttribute` đúng với thành phần mong muốn.
-- [ ] Khi muốn tự tính DN, mọi field `@DnAttribute` có `index` phù hợp.
-- [ ] Hiểu `index=0` gần `@Entry.base` và các index lớn hơn mở rộng sang trái.
-- [ ] Phân biệt `@Entry.base` với `ContextSource.base` để không lặp base.
-- [ ] Dùng `@Transient` nếu field chỉ mô tả đường dẫn, không phải LDAP attribute.
-- [ ] Không nhầm ánh xạ DN với `@Attribute`/LDAP search filter.
-- [ ] Dùng `LdapNameBuilder` và `LdapQueryBuilder` để escape an toàn.
-- [ ] Xác minh schema, quyền read/create/Modify DN và sự tồn tại OU đích.
-- [ ] Có integration test mapping một/nhiều RDN, create và rename/move.
-- [ ] Không đổi DN của người dùng production như một cập nhật field bình thường.
+- [ ] Understand LDAP DN, RDN, and AVA.
+- [ ] `@Id` uses `Name`; `@DnAttribute` uses `String`.
+- [ ] Declare `value` of `@DnAttribute` matching the target component.
+- [ ] When auto-computing DNs, all `@DnAttribute` fields have appropriate `index` values.
+- [ ] Understand `index=0` is closest to `@Entry.base` and higher indices expand leftward.
+- [ ] Distinguish `@Entry.base` from `ContextSource.base` to avoid duplicating the base.
+- [ ] Use `@Transient` if the field only describes the path, not an LDAP attribute.
+- [ ] Do not confuse DN mapping with `@Attribute`/LDAP search filters.
+- [ ] Use `LdapNameBuilder` and `LdapQueryBuilder` for safe escaping.
+- [ ] Verify schema, read/create/Modify DN permissions, and target OU existence.
+- [ ] Have integration tests for single/multi-RDN mapping, create, and rename/move.
+- [ ] Do not change production user DNs like a routine attribute update.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@DnAttribute`, `@Attribute`, `@Transient`, auto-compute DN và move entity.
-- [Spring LDAP Javadoc — DnAttribute](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/DnAttribute.html): `value` bắt buộc, `index` mặc định `-1` và yêu cầu all-indexed để tự tính DN.
-- [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html): repository và ODM entities.
-- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): `@EnableLdapRepositories`, `LdapRepository<T>` và kiểu ID `Name`.
+- [Spring LDAP — Object-Directory Mapping](https://docs.spring.io/spring-ldap/reference/odm.html): `@Entry`, `@Id`, `@DnAttribute`, `@Attribute`, `@Transient`, auto-compute DN, and moving entities.
+- [Spring LDAP Javadoc — DnAttribute](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/DnAttribute.html): required `value`, default `index` `-1`, and the all-indexed requirement for automatic DN calculation.
+- [Spring Data LDAP — Usage](https://docs.spring.io/spring-data/ldap/reference/ldap/usage.html): repositories and ODM entities.
+- [Spring Data LDAP — Configuration](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html): `@EnableLdapRepositories`, `LdapRepository<T>`, and `Name` ID type.
 - [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `findByDn`, `findOne`, `create`, `update`, `rename`.
-- [Java SE 17 — LdapName](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html): cách đánh số RDN của JNDI, `getRdn` và parse DN.
-- [Java SE 17 — Rdn](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html): AVA và multi-valued RDN.
-- [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): biểu diễn và escape DN.
-- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, DN, schema và naming rules.
-- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify DN, Bind và LDAP result codes.
-- [RFC 4515 — LDAP Search Filter Syntax](https://www.rfc-editor.org/rfc/rfc4515): escape filter khác escape DN.
+- [Java SE 17 — LdapName](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/LdapName.html): JNDI RDN numbering, `getRdn`, and DN parsing.
+- [Java SE 17 — Rdn](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ldap/Rdn.html): AVAs and multi-valued RDNs.
+- [RFC 4514 — LDAP Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN representation and escaping.
+- [RFC 4512 — LDAP Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, DNs, schemas, and naming rules.
+- [RFC 4511 — LDAP Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify DN, Bind, and LDAP result codes.
+- [RFC 4515 — LDAP Search Filter Syntax](https://www.rfc-editor.org/rfc/rfc4515): filter escaping vs. DN escaping.

@@ -1,10 +1,10 @@
-# User-defined type với @UserDefinedType trong Spring Data Cassandra
+# User-Defined Types with `@UserDefinedType` in Spring Data Cassandra
 
-## 1. User-defined type giải quyết vấn đề gì?
+## 1. What Problem Does a User-Defined Type Solve?
 
-**Apache Cassandra** cung cấp **user-defined type (UDT)** để mô tả một giá trị có cấu trúc gồm nhiều trường được đặt tên, ví dụ địa chỉ giao hàng, tọa độ hoặc thông tin liên hệ. Trong **Spring Data Cassandra**, annotation `@UserDefinedType` ánh xạ kiểu CQL đó thành một lớp Java; entity có thể chứa đối tượng UDT như một thuộc tính và truy cập qua repository, `CassandraTemplate` hoặc truy vấn CQL.
+**Apache Cassandra** provides **user-defined types (UDTs)** to describe a structured value composed of multiple named fields, such as a shipping address, coordinates, or contact details. In **Spring Data Cassandra**, the `@UserDefinedType` annotation maps that CQL type to a Java class; an entity can hold the UDT object as a property and access it via repositories, `CassandraTemplate`, or CQL queries.
 
-Giả sử ứng dụng quản lý khách hàng cần lưu địa chỉ nhà:
+Suppose a customer management application needs to store a home address:
 
 ~~~text
 Customer
@@ -16,37 +16,37 @@ Customer
     postal_code: String
 ~~~
 
-Nếu tách từng thành phần thành những cột `street`, `city`, `postal_code` tại bảng khách hàng, schema vẫn có thể hoạt động. UDT phù hợp khi các trường đó tạo thành **một khái niệm nghiệp vụ có cấu trúc**, được dùng ở nhiều nơi hoặc cần biểu diễn như một giá trị lồng trong hàng. Tuy vậy, UDT **không phải bảng quan hệ độc lập**, không có primary key riêng và không tạo sẵn đường truy vấn hiệu quả theo từng trường.
+If you flatten each component into `street`, `city`, and `postal_code` columns directly on the customer table, the schema still works. A UDT is appropriate when those fields form **a cohesive structured domain concept**, are reused in multiple places, or should be represented as a nested value within a row. However, a UDT **is not an independent relational table**, has no primary key of its own, and does not automatically provide efficient queries by its internal fields.
 
-Sau bài học, bạn cần có thể:
+After this lesson, you should be able to:
 
-1. Viết CQL `CREATE TYPE` và dùng kiểu mới trong `CREATE TABLE`.
-2. Phân biệt **frozen UDT** với **non-frozen UDT** và chọn cách cập nhật phù hợp.
-3. Ánh xạ UDT qua `@UserDefinedType`, `@Column` và khi cần `@CassandraType` trong Spring Data Cassandra.
-4. Lưu, đọc và cập nhật entity chứa UDT bằng repository hoặc `CassandraTemplate`.
-5. Nhận diện các rủi ro khi UDT thay đổi schema, khi có giá trị null, khi đặt UDT trong collection và khi truy vấn/ghi ở quy mô lớn.
+1. Write CQL `CREATE TYPE` statements and use the new type in `CREATE TABLE`.
+2. Distinguish **frozen UDTs** from **non-frozen UDTs** and pick the appropriate update strategy.
+3. Map UDTs with `@UserDefinedType`, `@Column`, and when necessary `@CassandraType` in Spring Data Cassandra.
+4. Save, read, and update entities containing UDTs using repositories or `CassandraTemplate`.
+5. Identify risks around UDT schema changes, `null` values, UDTs inside collections, and large-scale reads/writes.
 
-Bài thuộc chương **Kiểu dữ liệu** của module `SPRING_DATA_CASSANDRA`. Nó bổ sung kiến thức ánh xạ entity, nhưng việc chọn **partition key**, consistency, paging và kiểm soát hiệu năng vẫn phải dựa trên mô hình dữ liệu phân tán của Cassandra.
+This lesson belongs to the **Data Types** chapter of the `SPRING_DATA_CASSANDRA` module. It extends entity mapping knowledge, while choosing **partition keys**, consistency, paging, and performance controls must still follow Cassandra's distributed data model.
 
-## 2. UDT khác bảng Cassandra và kiểu collection ra sao?
+## 2. How Do UDTs Differ from Cassandra Tables and Collections?
 
-| Cách lưu | Ví dụ | Đặc điểm | Tình huống phù hợp |
+| Storage Approach | Example | Characteristics | Suitable Scenarios |
 | --- | --- | --- | --- |
-| **Các cột trực tiếp** | `street text, city text` | Schema phẳng, có thể thao tác từng cột | Dữ liệu đơn giản, không cần value object riêng |
-| **UDT** | `home_address frozen<postal_address>` | Một giá trị có những trường đặt tên, được lưu trong hàng chứa nó | Nhóm thuộc tính gắn bó với nhau |
-| **Collection** | `set<text>`, `map<text,text>` | Tập giá trị đồng nhất hoặc key-value | Danh sách/tag/map có kiểu phần tử ổn định |
-| **Bảng riêng** | `addresses_by_customer` | Có khóa chính và partition key riêng; có thể phục vụ đường đọc riêng | Địa chỉ cần được truy vấn, phân trang hoặc quản lý độc lập |
+| **Flat columns** | `street text, city text` | Flat schema; individual columns can be manipulated independently | Simple data that does not need a separate value object |
+| **UDT** | `home_address frozen<postal_address>` | A value with named fields stored inside its parent row | Tightly coupled attributes forming one concept |
+| **Collection** | `set<text>`, `map<text,text>` | Homogeneous sets or key-value maps | Lists/tags/maps with uniform element types |
+| **Separate table** | `addresses_by_customer` | Has its own primary key and partition key; can serve its own read path | Addresses that need independent querying, pagination, or lifecycle management |
 
-Một UDT được **khai báo trong phạm vi một keyspace** và có thể được tham chiếu từ nhiều bảng trong keyspace đó. Nó mô tả **kiểu dữ liệu của cột**, không tạo ra một partition độc lập. Ví dụ cột `home_address` trong hàng khách hàng vẫn được lưu và truy cập theo primary key của bảng khách hàng.
+A UDT is **declared within the scope of a single keyspace** and can be referenced by multiple tables in that keyspace. It describes a **column data type**, not an independent partition. For example, the `home_address` column in a customer row is still stored and accessed via the customer table's primary key.
 
-> **Quy tắc thiết kế:** chọn UDT vì cấu trúc dữ liệu cần biểu diễn; chọn partition key và clustering columns dựa trên những truy vấn cần phục vụ. Không dùng UDT như cách thay thế cho thiết kế bảng theo truy vấn.
+> **Design rule:** choose a UDT for the data structure you need to represent; choose partition keys and clustering columns based on the queries you must serve. Never use a UDT as a substitute for query-driven table design.
 
-## 3. Tạo UDT và bảng bằng CQL
+## 3. Creating a UDT and Table with CQL
 
-Trong một Cassandra **một node** dành riêng cho thực hành, có thể chuẩn bị keyspace như sau:
+In a **single-node** Cassandra instance dedicated to practice, you can prepare the keyspace as follows:
 
 ~~~sql
--- Chỉ dùng cho môi trường thử nghiệm một node.
+-- Only for single-node test environments.
 CREATE KEYSPACE IF NOT EXISTS app_ks
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -68,28 +68,28 @@ CREATE TABLE IF NOT EXISTS customers_by_id (
 );
 ~~~
 
-Với môi trường nhiều node hoặc production, cần chọn **NetworkTopologyStrategy**, replication factor và tên datacenter phù hợp thực tế, không giữ nguyên `SimpleStrategy`/RF = 1 của ví dụ lab.
+For multi-node or production environments, choose **NetworkTopologyStrategy** with replication factors and datacenter names matching reality—do not keep the lab example's `SimpleStrategy`/RF = 1.
 
-Trong schema trên:
+In the schema above:
 
-- `postal_address` là **tên UDT CQL**, được tạo **trước** bảng tham chiếu nó.
-- `street`, `city`, `postal_code` là các **trường của UDT**, không phải tên cột trực tiếp trong `customers_by_id`.
-- `home_address` là một **cột** có kiểu `frozen<postal_address>`.
-- `customer_id` là **partition/primary key** của bảng; địa chỉ không tham gia định danh hàng.
-- Tham chiếu kiểu `postal_address` trong `CREATE TABLE` được phân giải trong `app_ks` vì CQL đã chọn keyspace bằng `USE`.
+- `postal_address` is the **CQL UDT name**, created **before** any table that references it.
+- `street`, `city`, and `postal_code` are **UDT fields**, not top-level columns in `customers_by_id`.
+- `home_address` is a **column** of type `frozen<postal_address>`.
+- `customer_id` is the table's **partition/primary key**; the address plays no role in identifying the row.
+- The `postal_address` type reference in `CREATE TABLE` resolves inside `app_ks` because `USE` selected the keyspace.
 
-Để kiểm tra metadata trong `cqlsh`:
+To inspect metadata in `cqlsh`:
 
 ~~~sql
 DESCRIBE TYPE app_ks.postal_address;
 DESCRIBE TABLE app_ks.customers_by_id;
 ~~~
 
-Khả năng của các lệnh `DESCRIBE` phụ thuộc công cụ CQL client, không phải API Java driver. Trong ứng dụng, hãy dùng cơ chế quản lý schema có phiên bản/di trú phù hợp; annotation Java **không tự bảo đảm** UDT và bảng đã tồn tại trước khi repository sử dụng.
+Availability of `DESCRIBE` commands depends on the CQL client tool, not the Java Driver API. In applications, use a versioned schema migration mechanism; Java annotations **do not guarantee** that the UDT and table exist before a repository uses them.
 
-### 3.1. Ghi và đọc giá trị UDT bằng CQL
+### 3.1. Writing and Reading UDT Values with CQL
 
-CQL biểu diễn UDT bằng literal có tên trường:
+CQL expresses UDTs using field-named literals:
 
 ~~~sql
 INSERT INTO app_ks.customers_by_id
@@ -109,22 +109,22 @@ FROM app_ks.customers_by_id
 WHERE customer_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Khi ứng dụng nhận dữ liệu từ người dùng, hãy dùng **bind parameter/đối tượng được ánh xạ**, không nối chuỗi từ input vào CQL literal. Những chuỗi như `street` và `city` nằm trong value UDT, còn truy vấn đọc vẫn dựa trên **`customer_id`**.
+When receiving user input in an application, use **bind parameters / mapped objects** instead of concatenating input strings into CQL literals. Strings like `street` and `city` live inside the UDT value, while the read query still routes by **`customer_id`**.
 
 ~~~mermaid
 flowchart LR
     A[Java Customer entity] --> B[homeAddress: PostalAddress]
     B --> C[Spring Data converter]
     C --> D[CQL UDT value]
-    D --> E[home_address trong customers_by_id]
-    E --> F[Partition theo customer_id]
+    D --> E[home_address in customers_by_id]
+    E --> F[Partitioned by customer_id]
 ~~~
 
-## 4. Ánh xạ UDT bằng @UserDefinedType
+## 4. Mapping UDTs with `@UserDefinedType`
 
-### 4.1. Lớp Java mô tả UDT
+### 4.1. Java Class Representing the UDT
 
-Trong Spring Data Cassandra, `@UserDefinedType` xác định lớp ánh xạ tới một kiểu UDT Cassandra. `@Column` giúp đặt chính xác tên trường CQL, đặc biệt khi tên Java dạng camelCase khác tên cột snake_case.
+In Spring Data Cassandra, `@UserDefinedType` marks a class mapped to a Cassandra UDT. `@Column` specifies exact CQL field names, especially when camelCase Java names differ from snake_case CQL names.
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -142,7 +142,7 @@ public class PostalAddress {
     @Column("postal_code")
     private String postalCode;
 
-    // Constructor rỗng giúp cách mapping dựa trên property hoạt động đơn giản.
+    // A no-arg constructor lets property-based mapping work simply.
     public PostalAddress() {
     }
 
@@ -178,15 +178,15 @@ public class PostalAddress {
 }
 ~~~
 
-Điểm cần nhớ:
+Points to remember:
 
-- `@UserDefinedType("postal_address")` tham chiếu **tên kiểu CQL**, không phải tên bảng.
-- `@Column("postal_code")` ánh xạ `postalCode` sang đúng **trường trong UDT**.
-- `PostalAddress` **không có `@PrimaryKey`**: đây là value object lồng trong hàng, không phải entity độc lập có khóa.
-- Ví dụ dùng POJO có getter/setter cho dễ thấy quá trình mapping. Có thể thiết kế **value object bất biến** bằng constructor binding nếu phiên bản Spring Data Cassandra và cách ánh xạ của dự án hỗ trợ; cần kiểm chứng bằng test tích hợp.
-- Không cần ghi `@Table` trên lớp UDT. `@Table` dành cho entity ánh xạ tới bảng.
+- `@UserDefinedType("postal_address")` references the **CQL type name**, not a table name.
+- `@Column("postal_code")` maps `postalCode` to the exact **UDT field**.
+- `PostalAddress` **has no `@PrimaryKey`**: it is a value object nested inside a row, not an independent keyed entity.
+- This example uses a POJO with getters/setters to make mapping easy to follow. You can design an **immutable value object** with constructor binding if your Spring Data Cassandra version and mapping configuration support it; verify with integration tests.
+- Do not place `@Table` on a UDT class. `@Table` is for entities mapped to tables.
 
-### 4.2. Entity chứa thuộc tính UDT
+### 4.2. Entity Containing a UDT Property
 
 ~~~java
 import java.util.UUID;
@@ -248,23 +248,23 @@ public class Customer {
 }
 ~~~
 
-Annotation `@CassandraType(type = CassandraType.Name.UDT, userTypeName = "postal_address")` khai báo rõ **kiểu dữ liệu CQL của cột**. Tùy phiên bản Spring Data và metadata converter, một số trường hợp có thể suy ra kiểu UDT từ lớp `@UserDefinedType`; việc khai báo tường minh giúp người học nhận biết mối liên hệ giữa cột và kiểu. **Cú pháp annotation và khả năng tự suy luận cần kiểm thử với đúng phiên bản Spring Boot/Spring Data Cassandra của dự án.**
+`@CassandraType(type = CassandraType.Name.UDT, userTypeName = "postal_address")` explicitly declares the **column's CQL data type**. Depending on your Spring Data version and metadata converter, some cases can infer the UDT type from the `@UserDefinedType` class; declaring it explicitly helps clarify the link between column and type. **Annotation syntax and inference behavior must be tested on your project's exact Spring Boot / Spring Data Cassandra version.**
 
-Entity `Customer` được ánh xạ tới bảng `customers_by_id` trong **keyspace mà session/template đang sử dụng**, trừ khi ứng dụng có cấu hình ánh xạ keyspace tường minh. Đừng nhầm rằng annotation `@UserDefinedType` tự tạo keyspace hoặc có thể tự chọn cluster khác.
+The `Customer` entity maps to `customers_by_id` in the **keyspace configured on the session/template**, unless the application explicitly overrides keyspace mapping. Do not assume `@UserDefinedType` creates a keyspace or selects a different cluster on its own.
 
-### 4.3. Phân biệt ba loại ánh xạ
+### 4.3. Distinguishing the Mapping Annotations
 
-| Annotation | Áp dụng ở đâu? | Tác dụng chính |
+| Annotation | Where Applied? | Primary Effect |
 | --- | --- | --- |
-| `@Table("customers_by_id")` | Entity `Customer` | Liên hệ class với bảng Cassandra |
-| `@UserDefinedType("postal_address")` | Class `PostalAddress` | Liên hệ class với CQL UDT |
-| `@Column("postal_code")` | Trường `PostalAddress.postalCode` | Chỉ định đúng tên trường/cột CQL |
-| `@CassandraType(...Name.UDT...)` | Thuộc tính `Customer.homeAddress` | Mô tả rõ kiểu dữ liệu của cột UDT khi cần |
-| `@PrimaryKey("customer_id")` | Thuộc tính ID của entity | Ánh xạ định danh hàng trong bảng |
+| `@Table("customers_by_id")` | `Customer` entity | Associates the class with a Cassandra table |
+| `@UserDefinedType("postal_address")` | `PostalAddress` class | Associates the class with a CQL UDT |
+| `@Column("postal_code")` | `PostalAddress.postalCode` field | Specifies the exact CQL field/column name |
+| `@CassandraType(...Name.UDT...)` | `Customer.homeAddress` property | Explicitly describes the UDT column type when needed |
+| `@PrimaryKey("customer_id")` | Entity ID property | Maps the row identifier within the table |
 
-UDT value được lưu **bên trong hàng của entity**. Nó không được quản lý thông qua một `CassandraRepository<PostalAddress, ...>` độc lập nếu không có bảng và primary key riêng.
+A UDT value is stored **inside the entity's row**. It cannot be managed through a standalone `CassandraRepository<PostalAddress, ...>` without its own table and primary key.
 
-## 5. Lưu và đọc UDT qua Repository, CassandraTemplate
+## 5. Saving and Reading UDTs via Repository and `CassandraTemplate`
 
 ### 5.1. Repository
 
@@ -277,7 +277,7 @@ public interface CustomerRepository
 }
 ~~~
 
-Với `CustomerRepository` đã được Spring inject, thao tác CRUD thông thường:
+With `CustomerRepository` injected by Spring, standard CRUD operations look like:
 
 ~~~java
 UUID id = UUID.fromString(
@@ -295,11 +295,11 @@ Customer loaded = repository.findById(id).orElseThrow();
 String city = loaded.getHomeAddress().getCity();
 ~~~
 
-`save` thao tác trên **hàng Customer**, đồng thời Spring Data chuyển đối tượng `PostalAddress` thành giá trị UDT tương ứng. Không có thao tác “lưu riêng UDT” thành một row trong Cassandra. Nếu `customerId` cố định, thay `homeAddress` là cập nhật dữ liệu của hàng đó, không phải đổi partition key.
+`save` operates on the **`Customer` row**, while Spring Data converts `PostalAddress` into the corresponding UDT value. There is no "save a UDT on its own" as a standalone row in Cassandra. Keeping `customerId` fixed and changing `homeAddress` updates that row's data rather than changing the partition key.
 
-### 5.2. CassandraTemplate / CassandraOperations
+### 5.2. `CassandraTemplate` / `CassandraOperations`
 
-Trong service đã inject `CassandraOperations`:
+In a service with `CassandraOperations` injected:
 
 ~~~java
 import org.springframework.data.cassandra.core.CassandraOperations;
@@ -323,15 +323,15 @@ public class CustomerService {
 }
 ~~~
 
-Đây là ví dụ **insert một entity mới**; lặp lại `insert` với cùng khóa có thể mang ngữ nghĩa upsert theo CQL/mapping. Trong thực tế cần quyết định rõ lúc nào sử dụng `insert`, `update`, `save` của repository, các điều kiện ghi và TTL để phù hợp yêu cầu nghiệp vụ. `CassandraTemplate` cho phép xây dựng các thao tác/truy vấn linh hoạt hơn, nhưng không thay thế việc thiết kế bảng và khóa đúng.
+This example **inserts a new entity**; repeating `insert` with the same key can carry upsert semantics under CQL/mapping. In practice, decide clearly when to use `insert`, `update`, or repository `save`, along with write conditions and TTLs matching business rules. `CassandraTemplate` enables more flexible operations and queries, but does not replace proper table and key design.
 
-> **Không thay đổi consistency hoặc ranh giới transaction chỉ nhờ dùng UDT.** Câu CQL vẫn là một thao tác Cassandra với keyspace, partition key, replication factor và consistency level của nó.
+> **Using a UDT does not alter consistency or transaction boundaries.** The CQL statement remains a standard Cassandra operation governed by its keyspace, partition key, replication factor, and consistency level.
 
-## 6. Frozen UDT và non-frozen UDT
+## 6. Frozen UDT vs. Non-Frozen UDT
 
-### 6.1. Frozen: một giá trị được ghi thay thế theo khối
+### 6.1. Frozen: A Value Replaced Wholesale
 
-Trong bảng mẫu, `home_address frozen<postal_address>` biểu diễn địa chỉ như **một giá trị frozen**. Khi muốn đổi thành phố, thông thường ứng dụng cần tạo và ghi **toàn bộ giá trị UDT mới**, bao gồm các trường còn cần giữ.
+In the sample table, `home_address frozen<postal_address>` stores the address as a **frozen value**. To change the city, the application normally constructs and writes the **entire new UDT value**, including all fields to preserve.
 
 ~~~sql
 UPDATE app_ks.customers_by_id
@@ -343,25 +343,25 @@ SET home_address = {
 WHERE customer_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Các điểm đáng chú ý:
+Key points to note:
 
-- `home_address` vẫn nằm trong **cùng hàng**, không tạo thêm partition.
-- Ghi một frozen UDT thay thế giá trị cũ của cột; không có cơ chế cập nhật trường bên trong `home_address` trực tiếp như một cell độc lập.
-- Nếu writer A và B cùng đọc địa chỉ cũ rồi ghi lại toàn bộ frozen UDT, một bản cập nhật có thể ghi đè dữ liệu trường khác vừa được thay đổi bởi writer còn lại.
-- Khi cần kiểm soát cạnh tranh, thiết kế phiên bản nghiệp vụ, xử lý ghi có điều kiện phù hợp với quy tắc Cassandra và xem xét chi phí LWT nếu thực sự cần.
+- `home_address` remains inside the **same row**; no extra partition is created.
+- Writing a frozen UDT replaces the column's previous value; there is no mechanism to update an inner field of `home_address` as an independent cell.
+- If writers A and B both read the old address and write back the full frozen UDT, one update can overwrite a field just changed by the other writer.
+- When concurrency control is required, design domain versioning, apply conditional writes per Cassandra rules, and weigh LWT overhead when truly needed.
 
-**Ví dụ không hợp lệ khi cột frozen**:
+**Invalid operation when the column is frozen**:
 
 ~~~sql
--- Minh họa thao tác không được phép với frozen UDT:
+-- Illustrates an operation disallowed on a frozen UDT:
 UPDATE app_ks.customers_by_id
 SET home_address.city = 'Da Nang'
 WHERE customer_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-### 6.2. Non-frozen: có thể cập nhật từng trường theo khả năng phiên bản
+### 6.2. Non-Frozen: Field-Level Updates Depending on Version Support
 
-Khi schema khai báo trực tiếp một UDT **không frozen**, những phiên bản Cassandra hỗ trợ kiểu lưu này cho phép cập nhật trường UDT độc lập:
+When a schema declares a **non-frozen** UDT directly, Cassandra versions supporting mutable UDTs allow updating individual UDT fields independently:
 
 ~~~sql
 CREATE TABLE app_ks.customers_address_mutable_by_id (
@@ -374,19 +374,19 @@ SET home_address.city = 'Da Nang'
 WHERE customer_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Khả năng dùng non-frozen UDT phụ thuộc **phiên bản Cassandra, vị trí dùng kiểu và hạn chế của schema**. Khi triển khai, hãy xác minh DDL/CQL trên chính môi trường mục tiêu và kiểm tra converter Spring Data Cassandra có phát ra thao tác cập nhật từng trường hay không. **Gọi `repository.save(entity)` không đồng nghĩa Spring Data tự phát lệnh `SET home_address.city = ...`**; thường cần viết thao tác cập nhật CQL tường minh nếu muốn kiểm soát từng trường.
+Support for non-frozen UDTs depends on **Cassandra version, type placement, and schema restrictions**. When deploying, verify DDL/CQL on your target environment and check whether Spring Data Cassandra's converter emits field-level updates. **Calling `repository.save(entity)` does not imply Spring Data automatically generates `SET home_address.city = ...`**; explicit CQL update statements are usually needed for field-level control.
 
-| Tiêu chí | Frozen UDT | Non-frozen UDT |
+| Criterion | Frozen UDT | Non-Frozen UDT |
 | --- | --- | --- |
-| Cách nhìn giá trị | Một giá trị tổng hợp | Có thể quản lý các trường như những phần có thể cập nhật độc lập |
-| Ghi thay địa chỉ | Ghi toàn bộ UDT | Có thể ghi toàn bộ hoặc cập nhật trường theo hỗ trợ |
-| `SET home_address.city = ...` | **Không** | **Có thể**, nếu schema và phiên bản cho phép |
-| Nguy cơ lost update khi thay toàn bộ địa chỉ | Có nếu các writer dùng snapshot cũ | Vẫn có nếu thao tác ghi không được phối hợp |
-| Tính phù hợp | Value object thay đổi cùng lúc, cần đơn giản hóa ngữ nghĩa | Khi nghiệp vụ thường xuyên cập nhật trường riêng lẻ |
+| Value model | Single composite value | Fields can be managed as independently updatable parts |
+| Updating the address | Write the entire UDT | Write the entire UDT or update individual fields where supported |
+| `SET home_address.city = ...` | **No** | **Possible**, if schema and version permit |
+| Lost-update risk on full-address write | Yes, if writers use stale snapshots | Still present if writes are uncoordinated |
+| Best fit | Value objects updated together, keeping semantics simple | When business logic frequently modifies individual fields |
 
-### 6.3. UDT trong collection và UDT lồng nhau
+### 6.3. UDTs in Collections and Nested UDTs
 
-Ví dụ lưu nhiều địa chỉ cho một khách hàng:
+Example storing multiple addresses for one customer:
 
 ~~~sql
 CREATE TABLE app_ks.customer_address_lists_by_id (
@@ -395,19 +395,19 @@ CREATE TABLE app_ks.customer_address_lists_by_id (
 );
 ~~~
 
-Trong collections, việc dùng `frozen<postal_address>` làm **kiểu phần tử** thường là cấu trúc cần thiết để Cassandra xử lý mỗi phần tử UDT như một giá trị. Tương tự, có thể gặp `map<text, frozen<postal_address>>` tùy access pattern và phiên bản Cassandra.
+Inside collections, using `frozen<postal_address>` as the **element type** is typically required so Cassandra treats each UDT element as a single value. Similarly, you may encounter `map<text, frozen<postal_address>>` depending on access patterns and Cassandra version.
 
-Nhưng collection lớn không nên được xem là bảng con vô hạn: đọc/ghi một danh sách địa chỉ rất lớn có thể tăng kích thước hàng, chi phí phân trang và tombstone. Nếu mỗi địa chỉ có ID, vòng đời, tần suất cập nhật và yêu cầu truy vấn riêng, cân nhắc thiết kế **bảng `addresses_by_customer`** với primary key phù hợp.
+However, a large collection must not be treated as an unbounded child table: reading/writing a huge address list increases row size, paging cost, and tombstones. If each address has its own ID, lifecycle, update frequency, and query requirements, consider designing an **`addresses_by_customer` table** with a proper primary key.
 
-Khi ánh xạ `List<PostalAddress>` hoặc `Map<String, PostalAddress>`, metadata kiểu phần tử và custom conversion có thể cần khai báo `@CassandraType` với thông tin UDT đúng theo **phiên bản Spring Data**. Đừng giả định một annotation áp dụng cho cột UDT đơn lẻ có thể được sao chép nguyên cho mọi collection lồng nhau.
+When mapping `List<PostalAddress>` or `Map<String, PostalAddress>`, element type metadata and custom conversions may require `@CassandraType` with UDT details matching your **Spring Data version**. Do not assume an annotation for a single UDT column can be copied verbatim onto every nested collection.
 
-## 7. Những giới hạn quan trọng của UDT
+## 7. Important Limitations of UDTs
 
-### 7.1. UDT không tạo khả năng truy vấn tùy ý
+### 7.1. UDTs Do Not Enable Arbitrary Queries
 
-Không thể suy ra rằng vì UDT có trường `city`, Cassandra sẽ tự tìm nhanh “mọi khách hàng ở Da Nang”. Bảng `customers_by_id` chỉ được thiết kế với **primary key `customer_id`**. Truy vấn theo thành phố cần đường truy cập riêng, một bảng được thiết kế theo truy vấn hoặc cơ chế lập chỉ mục/search được lựa chọn có cơ sở và kiểm chứng chi phí.
+Do not assume that because a UDT has a `city` field, Cassandra can quickly find "all customers in Da Nang." `customers_by_id` is designed solely with **primary key `customer_id`**. Querying by city requires a dedicated access path—either a query-driven table or an indexing/search mechanism chosen deliberately and benchmarked.
 
-Ví dụ một bảng phục vụ truy vấn liệt kê khách hàng theo thành phố trong từng tenant:
+Example table serving a query listing customers by city per tenant:
 
 ~~~sql
 CREATE TABLE app_ks.customers_by_tenant_city (
@@ -419,54 +419,54 @@ CREATE TABLE app_ks.customers_by_tenant_city (
 );
 ~~~
 
-Đây chỉ là **thiết kế minh họa**: cần đánh giá cardinality và kích thước partition, nhất là thành phố có nhiều khách hàng, đồng thời tổ chức đồng bộ giữa bảng theo ID và bảng theo thành phố khi địa chỉ đổi. UDT giúp biểu diễn địa chỉ, còn cách tìm theo thành phố là quyết định **query-first modeling**.
+This is an **illustrative design only**: evaluate cardinality and partition size, especially for cities with many customers, and keep the ID-lookup table and city-lookup table synchronized when addresses change. UDTs model the address structure, whereas finding customers by city is a **query-first modeling** decision.
 
-### 7.2. Thay đổi schema UDT cần migration
+### 7.2. UDT Schema Changes Require Migrations
 
-Giả sử nghiệp vụ bổ sung quốc gia:
+Suppose the domain adds a country field:
 
 ~~~sql
 ALTER TYPE app_ks.postal_address
 ADD country text;
 ~~~
 
-Trước khi chạy trên hệ thống thật:
+Before running in production:
 
-1. Kiểm tra phiên bản Cassandra và khả năng thay đổi type đang được dùng bởi các bảng/collection.
-2. Chuẩn bị migration và thử trên dữ liệu cũ; giá trị UDT ghi trước khi có trường mới có thể không có giá trị `country`.
-3. Thêm trường Java tương ứng, ví dụ `@Column("country")`, và cập nhật API/service.
-4. Kiểm tra driver/schema metadata và cơ chế làm mới metadata ở từng phiên bản; ứng dụng cũ/new chạy đồng thời cần được thử với cả giá trị có hoặc thiếu trường.
-5. Kiểm thử rolling deploy và rollback. Thay đổi kiểu của trường, xóa hoặc đổi tên trường có thể bị hạn chế hoặc làm hỏng tương thích, tùy phiên bản.
+1. Check your Cassandra version and alteration rules for types referenced by tables or collections.
+2. Prepare a migration and test against legacy data; UDT values written before the new field may lack a `country` value.
+3. Add the corresponding Java field, e.g., `@Column("country")`, and update APIs/services.
+4. Check driver schema metadata and refresh behavior across versions; concurrent old/new application instances must be tested with both populated and missing fields.
+5. Test rolling deployments and rollbacks. Changing a field's type, dropping, or renaming fields may be restricted or break compatibility depending on version.
 
-Không chọn tên UDT chỉ dựa trên tên lớp Java rồi để mỗi lần khởi động ứng dụng tự chỉnh schema production. **Schema UDT là hợp đồng giữa database và nhiều phiên bản ứng dụng**, nên cần quản lý thay đổi một cách có chủ đích.
+Never derive UDT names from Java class names alone and let application startup auto-mutate production schemas. **A UDT schema is a contract between the database and multiple application versions**, so changes must be managed deliberately.
 
-### 7.3. Null, unset và giá trị thiếu trường
+### 7.3. `null`, `UNSET`, and Missing Fields
 
-Một địa chỉ có thể không có mã bưu chính. Trong Java, `postalCode` là `null`; trong dữ liệu Cassandra, phải phân biệt:
+An address might lack a postal code. In Java, `postalCode` is `null`; in Cassandra, distinguish:
 
-- **Trường UDT không được cung cấp/được đọc là null:** không có giá trị cụ thể cho trường.
-- **Ghi `null` trong mutation CQL:** có thể biểu diễn việc xóa giá trị, tạo tombstone theo ngữ nghĩa Cassandra.
-- **`UNSET` khi bind statement:** thường mang nghĩa **không thay đổi giá trị hiện có** ở những ngữ cảnh hỗ trợ, khác với ghi null.
-- **Frozen UDT ghi lại toàn bộ:** trường bị bỏ sót trong giá trị mới không tự lấy lại giá trị trước đó; cần giữ rõ những trường cần bảo toàn.
+- **UDT field omitted / read as `null`:** no concrete value stored for that field.
+- **Writing `null` in a CQL mutation:** may represent deleting the value and generate a tombstone under Cassandra semantics.
+- **`UNSET` when binding a statement:** typically means **leave the existing value untouched** in supported contexts, distinct from writing `null`.
+- **Rewriting a frozen UDT:** fields omitted from the new value do not retain prior values automatically; explicitly carry over any fields to preserve.
 
-Không áp dụng quy tắc “null thì bỏ qua” một cách mơ hồ cho mọi lệnh `save`/`update`. Hành vi phụ thuộc loại mutation, cấu hình mapper và cách bind tham số. Khi bài toán có cập nhật một phần, hãy viết test cho việc giữ nguyên, xóa và thay đổi giá trị; nếu cần thao tác từng trường thường xuyên, đánh giá thiết kế non-frozen hoặc các cột riêng.
+Never apply a vague "ignore nulls" assumption to every `save`/`update` call. Behavior depends on mutation type, mapper configuration, and parameter binding. When partial updates are needed, write tests covering preserve, delete, and replace behaviors; if field-level mutations are frequent, evaluate non-frozen designs or separate columns.
 
-### 7.4. TTL, tombstone và hiệu năng
+### 7.4. TTL, Tombstones, and Performance
 
-UDT nằm trong một cột/hàng Cassandra nên không tự có vòng đời tách biệt khỏi chiến lược lưu dữ liệu:
+A UDT lives inside a Cassandra column/row and shares its storage lifecycle:
 
-- Ghi với **TTL** làm giá trị có thể hết hạn; với frozen UDT, việc thay cả cột là thao tác trên một giá trị tổng hợp.
-- Xóa hoặc ghi null có thể sinh **tombstone**; việc thay thế thường xuyên và dữ liệu hết hạn cần được xem xét trong bối cảnh compaction/đọc.
-- UDT có nhiều trường và dữ liệu lớn làm tăng kích thước row, chi phí truyền và deserialize, đặc biệt khi truy vấn phải đọc nhiều hàng.
-- Không biến UDT thành một cấu trúc lồng sâu/collection ngày càng lớn chỉ vì dễ ánh xạ với Java class.
+- Writing with a **TTL** causes the value to expire; with a frozen UDT, replacing the column acts on one composite value.
+- Deleting or writing `null` can produce **tombstones**; frequent overwrites and expirations must be evaluated in the context of compaction and read amplification.
+- UDTs with many fields or large payloads increase row size, network transfer, and deserialization cost, especially across multi-row queries.
+- Never turn a UDT into a deeply nested structure or ever-growing collection just because it maps conveniently to a Java class.
 
-Nếu hệ thống có lưu lượng lớn, hãy đo latency, kích thước partition, mức đọc/ghi, TTL và số tombstone theo **truy vấn thực tế**. Annotation `@UserDefinedType` chỉ mô tả mapping; nó không tự tối ưu hiệu năng Cassandra.
+At high traffic, measure latency, partition sizes, read/write throughput, TTLs, and tombstones scanned using **real queries**. `@UserDefinedType` only describes mapping; it does not optimize Cassandra performance on its own.
 
-## 8. UDT ở hai tầng: Spring mapping và Java driver
+## 8. UDTs at Two Layers: Spring Mapping and the Java Driver
 
-Spring Data Cassandra có thể ánh xạ `PostalAddress` sang CQL UDT thông qua converter và metadata. Ở tầng Java driver, một UDT được biểu diễn qua metadata kiểu và **`UdtValue`**; đây là kiểu dữ liệu của driver, **khác** với annotation `@UserDefinedType`.
+Spring Data Cassandra maps `PostalAddress` to a CQL UDT via converters and metadata. At the Java Driver layer, a UDT is represented through type metadata and **`UdtValue`**; that is a driver data type, **distinct** from the `@UserDefinedType` annotation.
 
-Ví dụ cơ chế tạo giá trị UDT khi dùng Java driver trực tiếp (dạng minh họa, yêu cầu session đã kết nối và schema đã tồn tại):
+Example creating a UDT value directly via the Java Driver (illustrative; requires a connected session and existing schema):
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlIdentifier;
@@ -487,42 +487,42 @@ UdtValue addressValue = addressType.newValue()
     .setString("postal_code", "700000");
 ~~~
 
-`session` là `CqlSession` đã được cấu hình đúng cluster/keyspace, và đoạn này chỉ minh họa lớp **driver API**. Khi dùng repository/`CassandraTemplate`, thường để Spring Data tự chuyển đổi `PostalAddress`; không cần tự tạo `UdtValue` mỗi lần. Khi định nghĩa custom converter hoặc truy vấn driver ở mức thấp, cần phân biệt:
+`session` is a `CqlSession` configured for the target cluster/keyspace, and this snippet illustrates the **driver API** layer. When using repositories or `CassandraTemplate`, let Spring Data convert `PostalAddress` automatically rather than constructing `UdtValue` manually everywhere. When writing custom converters or low-level driver queries, distinguish:
 
-| Tầng | Kiểu hoặc annotation | Mục đích |
+| Layer | Type or Annotation | Purpose |
 | --- | --- | --- |
-| Cassandra schema | `CREATE TYPE postal_address` | Định nghĩa cấu trúc lưu trữ ở keyspace |
-| Spring Data mapping | `@UserDefinedType("postal_address")` | Ánh xạ Java class với CQL UDT |
-| Spring Data property typing | `@CassandraType(type = Name.UDT, ...)` | Khai báo kiểu Cassandra của một field khi cần |
-| Java driver | `UserDefinedType` và `UdtValue` | Truy cập metadata và giá trị UDT ở cấp driver |
+| Cassandra schema | `CREATE TYPE postal_address` | Defines the storage structure in the keyspace |
+| Spring Data mapping | `@UserDefinedType("postal_address")` | Maps a Java class to a CQL UDT |
+| Spring Data property typing | `@CassandraType(type = Name.UDT, ...)` | Explicitly declares a field's Cassandra type when needed |
+| Java Driver | `UserDefinedType` and `UdtValue` | Accesses UDT metadata and values at the driver layer |
 
-Tên `UserDefinedType` xuất hiện trong **hai package khác nhau**. Đừng import nhầm `com.datastax.oss.driver.api.core.type.UserDefinedType` khi muốn đặt annotation trên lớp Java: annotation Spring thuộc `org.springframework.data.cassandra.core.mapping.UserDefinedType`.
+The name `UserDefinedType` exists in **two different packages**. Do not accidentally import `com.datastax.oss.driver.api.core.type.UserDefinedType` when annotating a Java class: Spring's annotation is `org.springframework.data.cassandra.core.mapping.UserDefinedType`.
 
-## 9. Keyspace, phiên bản và consistency khi dùng UDT
+## 9. Keyspaces, Versions, and Consistency with UDTs
 
-### 9.1. UDT được định nghĩa theo keyspace
+### 9.1. UDTs Are Scoped per Keyspace
 
-UDT `app_ks.postal_address` thuộc `app_ks`. Một keyspace khác có thể định nghĩa UDT cùng tên nhưng khác trường; **cùng tên không đảm bảo cùng cấu trúc**. Nếu ứng dụng có nhiều session/template cho nhiều keyspace, cần kiểm tra schema UDT của **từng keyspace** và mapping/repository được gắn đúng session.
+`app_ks.postal_address` belongs to `app_ks`. Another keyspace can define a UDT with the same name but different fields; **matching names do not guarantee matching schemas**. If an application uses multiple sessions/templates across multiple keyspaces, verify UDT schemas in **each keyspace** and ensure repositories/mappings bind to the right session.
 
-Đối với dữ liệu phân tán, các node có thể cần thời gian nhận schema mới. Triển khai type/table sau migration cần đợi schema agreement theo quy trình phù hợp, kiểm tra trạng thái driver metadata và tránh đưa code phụ thuộc trường mới vào phục vụ trước khi schema đã sẵn sàng trong các node liên quan.
+In a distributed cluster, nodes can take time to propagate schema changes. After migrating types/tables, wait for schema agreement through your deployment workflow, verify driver metadata state, and avoid serving code relying on new fields before all relevant nodes see the updated schema.
 
-### 9.2. UDT không sửa được bài toán consistency
+### 9.2. UDTs Do Not Solve Consistency Problems
 
-Một thao tác ghi `home_address` vẫn phải đi qua coordinator tới replica của partition `customer_id`. Thành công/thất bại phụ thuộc replication, consistency level và tình trạng cluster. `WriteTimeout` không khẳng định mutation chưa xảy ra; khi retry, cần thiết kế idempotency và tránh làm mất các cập nhật đồng thời.
+Writing `home_address` still goes through a coordinator to the replicas for the `customer_id` partition. Success or failure depends on replication, consistency level, and cluster health. A `WriteTimeout` does not guarantee the mutation failed; when retrying, design idempotency and guard against clobbering concurrent updates.
 
-Ghi một frozen UDT có thể là một mutation tới cột của hàng, nhưng điều đó **không tạo giao dịch ACID bao trùm nhiều partition hay bảng khác**. Nếu thay địa chỉ đồng thời phải cập nhật bảng `customers_by_tenant_city`, hai bảng có thể tạm thời không đồng bộ; cần thiết kế cơ chế đồng bộ, đối soát và xử lý lỗi từng phần.
+Writing a frozen UDT is a mutation to a column in one row, yet that **does not create an ACID transaction across multiple partitions or tables**. If an address change must also update `customers_by_tenant_city`, the two tables can be temporarily out of sync; design synchronization, reconciliation, and partial-failure handling.
 
-### 9.3. Paging không dựa vào cấu trúc UDT
+### 9.3. Paging Does Not Operate Inside a UDT
 
-UDT là **giá trị của một cột**. Paging trong Cassandra đọc các hàng theo truy vấn/partition key và paging state của driver. Việc thêm UDT vào entity không mang lại phân trang cho các trường nội bộ của UDT; nếu địa chỉ cần được phân trang độc lập, cần xem lại mô hình bảng.
+A UDT is **a single column's value**. Paging in Cassandra reads rows by query/partition key and driver paging state. Adding a UDT to an entity does not paginate internal fields of that UDT; if addresses must be paginated independently, revisit the table model.
 
-## 10. Kiểm thử mapping UDT có ý nghĩa
+## 10. Meaningful Testing for UDT Mappings
 
-Unit test lớp `PostalAddress` có thể kiểm tra constructor, getter/setter và validation, nhưng **không đủ** để phát hiện tên trường CQL sai, UDT chưa tạo hoặc converter không đọc được nested value. Nên có **test tích hợp với Cassandra thử nghiệm**.
+Unit tests on `PostalAddress` can verify constructors, getters/setters, and validation, yet **are insufficient** to catch mismatched CQL field names, missing UDT definitions, or converters failing on nested values. Write **integration tests against a test Cassandra instance**.
 
-### 10.1. Chuẩn bị fixture
+### 10.1. Preparing Fixtures
 
-Tạo keyspace/type/table như phần 3. Với Spring Boot dùng các phiên bản có nhóm property `spring.cassandra`, ví dụ:
+Create the keyspace, type, and table as in Section 3. With Spring Boot versions using `spring.cassandra` properties, for example:
 
 ~~~yaml
 spring:
@@ -534,22 +534,22 @@ spring:
     keyspace-name: app_ks
 ~~~
 
-**`datacenter1` chỉ là giá trị minh họa**; phải lấy tên datacenter thực tế của cluster và chọn phiên bản Spring Boot/Spring Data/Java driver tương thích. Một số dòng Spring Boot cũ dùng `spring.data.cassandra.*` thay vì `spring.cassandra.*`.
+**`datacenter1` is only an example value**; use your cluster's real datacenter name and compatible Spring Boot/Spring Data/Java Driver versions. Older Spring Boot releases use `spring.data.cassandra.*` instead of `spring.cassandra.*`.
 
-### 10.2. Các tình huống nên kiểm tra
+### 10.2. Scenarios to Test
 
-| Kiểm tra | Hành động | Kết quả kỳ vọng |
+| Check | Action | Expected Result |
 | --- | --- | --- |
-| Schema đúng | Đọc metadata `postal_address` | Có đủ `street`, `city`, `postal_code` trong keyspace đúng |
-| Ghi/đọc UDT | Lưu `Customer` qua repository, tìm bằng `customer_id` | Các trường của `PostalAddress` được đọc đúng |
-| Cập nhật frozen | Thay cả `homeAddress` rồi lưu | Giá trị mới thay thế, không cần đổi `customer_id` |
-| Giá trị thiếu | Ghi dữ liệu với `postalCode = null` theo chiến lược rõ ràng | Quan sát đúng ngữ nghĩa null/tombstone và đọc lại |
-| Non-frozen | Thử cập nhật `home_address.city` trên bảng non-frozen | Hoạt động nếu schema/phiên bản hỗ trợ; frozen từ chối |
-| Tương thích schema | Thêm trường `country` trên môi trường thử nghiệm | App cũ/mới có hành vi rõ ràng khi gặp giá trị thiếu trường |
-| Tên keyspace | Dùng hai keyspace có UDT trùng tên | Repository chỉ dùng schema của keyspace được định cấu hình |
-| Query-first | Thử yêu cầu tìm theo `city` | Không lạm dụng truy vấn quét; có kế hoạch bảng/đường đọc phù hợp |
+| Schema accuracy | Inspect `postal_address` metadata | Contains `street`, `city`, and `postal_code` in the right keyspace |
+| Write/read UDT | Save `Customer` via repository, look up by `customer_id` | All `PostalAddress` fields read back accurately |
+| Frozen update | Replace entire `homeAddress` and save | New value replaces old without altering `customer_id` |
+| Missing values | Write `postalCode = null` under an explicit strategy | Observe expected null/tombstone semantics on readback |
+| Non-frozen | Update `home_address.city` on a non-frozen table | Succeeds if schema/version support it; rejected on frozen |
+| Schema compatibility | Add `country` field in test environment | Old/new app versions behave cleanly with missing fields |
+| Keyspace isolation | Use two keyspaces with same-named UDTs | Repository uses only the configured keyspace's schema |
+| Query-first design | Test a requirement to search by `city` | Avoid table-scan queries; plan an appropriate read table/path |
 
-Ví dụ test kiểm tra round-trip mapping, giả định Spring context đã inject repository và dữ liệu thử nghiệm được cô lập:
+Example round-trip mapping test, assuming Spring injects the repository and test data is isolated:
 
 ~~~java
 @Test
@@ -572,49 +572,49 @@ void shouldRoundTripUserDefinedAddress() {
 }
 ~~~
 
-Đoạn trích cần JUnit 5 imports, `repository` được inject, Cassandra/schema thử nghiệm và dọn dữ liệu theo môi trường test. Nó kiểm tra được **mapping Java ↔ Cassandra**, nhưng chưa thay thế test cho consistency, hiệu năng và nhiều writer cùng cập nhật frozen UDT.
+This snippet requires JUnit 5 imports, an injected `repository`, a running test Cassandra/schema, and test cleanup. It verifies **Java ↔ Cassandra mapping**, though it does not replace tests for consistency, performance, or concurrent writers modifying frozen UDTs.
 
-## 11. Sai lầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “`@UserDefinedType` tạo ra một bảng mới.” | Annotation ánh xạ **kiểu dữ liệu**, không tạo entity/table độc lập |
-| “UDT có thể dùng repository riêng như một entity có ID.” | Muốn repository riêng cần bảng và primary key thật |
-| “Frozen UDT cập nhật từng trường tùy ý.” | Với frozen, phải thay **toàn bộ giá trị UDT** |
-| “Bất kỳ non-frozen UDT nào cũng chạy giống nhau ở mọi phiên bản.” | Cần kiểm tra hỗ trợ của Cassandra và mapper |
-| “Thêm UDT là có thể `WHERE city = ?` hiệu quả.” | Truy vấn phải được thiết kế theo partition key/index thích hợp |
-| “Hai keyspace có UDT cùng tên thì chắc chắn cùng schema.” | UDT có phạm vi **keyspace**, metadata có thể khác nhau |
-| “Ghi null luôn giống UNSET.” | Ghi null có thể xóa giá trị; unset có thể giữ nguyên trong thao tác hỗ trợ |
-| “`@CassandraType` thay thế hoàn toàn `@UserDefinedType`.” | Chúng mô tả những phần khác nhau của mapping và có thể phối hợp |
-| “Lưu UDT bảo đảm transaction nhiều bảng.” | UDT là giá trị cột; giới hạn consistency/transaction Cassandra vẫn giữ nguyên |
-| “Thêm nhiều trường UDT không ảnh hưởng tài nguyên.” | Giá trị lớn làm tăng kích thước hàng, truyền tải và chi phí deserialize |
+| "`@UserDefinedType` creates a new table." | The annotation maps a **data type**, not an independent entity/table |
+| "A UDT can have its own repository like an entity with an ID." | A separate repository requires an actual table and primary key |
+| "Frozen UDTs allow arbitrary per-field updates." | For frozen UDTs, you must replace **the entire UDT value** |
+| "Any non-frozen UDT works identically across all versions." | Verify Cassandra and mapper support for your versions |
+| "Adding a UDT enables efficient `WHERE city = ?` queries." | Queries must be designed around proper partition keys or indexes |
+| "Two keyspaces with same-named UDTs share the same schema." | UDTs are **keyspace-scoped**; metadata can differ |
+| "Writing `null` always equals `UNSET`." | Writing `null` can delete values; `UNSET` preserves values in supported ops |
+| "`@CassandraType` completely replaces `@UserDefinedType`." | They describe different parts of mapping and work together |
+| "Saving a UDT guarantees multi-table transactions." | A UDT is a column value; Cassandra consistency/transaction limits still apply |
+| "Adding many UDT fields has no resource cost." | Larger values increase row size, network transfer, and deserialization overhead |
 
-## 12. Thực hành tổng hợp và câu hỏi tự kiểm tra
+## 12. Hands-On Practice and Self-Check Questions
 
-**Bài tập:** xây dựng API tìm và cập nhật địa chỉ khách hàng theo `customer_id`. Dùng bảng `customers_by_id` và UDT `postal_address` như ví dụ. Khi người dùng chuyển thành phố, hệ thống phải cập nhật địa chỉ và kiểm tra lại giá trị đã lưu.
+**Exercise:** Build an API to look up and update a customer's address by `customer_id`. Use `customers_by_id` and `postal_address` as in the examples. When a customer moves to a new city, update the address and verify the stored result.
 
-Các bước đề xuất:
+Suggested steps:
 
-1. Tạo keyspace lab, `CREATE TYPE`, `CREATE TABLE` và kiểm tra schema qua CQL.
-2. Tạo `PostalAddress` với `@UserDefinedType` và `Customer` với field UDT; đối chiếu tên cột Java/CQL.
-3. Tạo `CustomerRepository` hoặc dùng `CassandraTemplate`; ghi một khách hàng, đọc lại từng trường.
-4. Thay địa chỉ trên bảng **frozen** bằng cả đối tượng; xác minh `customer_id` không đổi.
-5. Tạo bảng thử **non-frozen**, thử sửa riêng `city` bằng CQL và so sánh với frozen.
-6. Thử địa chỉ thiếu `postal_code` và một migration thêm `country`, ghi lại các trường hợp cần xử lý.
-7. Giả lập hai writer đọc địa chỉ cũ rồi cập nhật khác trường; mô tả nguy cơ ghi đè và một chiến lược hạn chế.
-8. Nếu nghiệp vụ yêu cầu “liệt kê khách hàng theo thành phố”, thiết kế **bảng theo truy vấn** và cách đồng bộ khi thay đổi thành phố, thay vì kỳ vọng UDT tự tạo chỉ mục.
+1. Create the lab keyspace, `CREATE TYPE`, and `CREATE TABLE`, and inspect the schema via CQL.
+2. Create `PostalAddress` with `@UserDefinedType` and `Customer` with the UDT field; verify Java/CQL column names.
+3. Create `CustomerRepository` or use `CassandraTemplate`; write a customer and read back every field.
+4. Update the address on the **frozen** table using the full object; verify `customer_id` stays unchanged.
+5. Create a **non-frozen** test table, update only `city` via CQL, and compare with frozen behavior.
+6. Test an address missing `postal_code` and a migration adding `country`, documenting cases to handle.
+7. Simulate two writers reading the old address and updating different fields; describe the overwrite risk and one mitigation strategy.
+8. If the domain requires "list customers by city," design a **query-driven table** and synchronization approach instead of expecting the UDT to act as an index.
 
-Tự trả lời:
+Answer for yourself:
 
-1. UDT khác table và `map<text,text>` ở điểm nào?
-2. `@UserDefinedType` được đặt trên lớp nào? `@Table` được đặt trên lớp nào?
-3. Vì sao `postal_code` cần khai báo mapping rõ nếu field Java là `postalCode`?
-4. Câu lệnh `CREATE TYPE` và `CREATE TABLE` phải triển khai theo thứ tự nào?
-5. Giá trị `frozen<postal_address>` được cập nhật khác gì một cột UDT non-frozen?
-6. Khi nào nên dùng `list<frozen<postal_address>>` và khi nào nên tạo bảng địa chỉ riêng?
-7. UDT có tự giúp truy vấn tất cả khách hàng theo `city` không? Vì sao?
-8. Sau khi `ALTER TYPE ADD country`, ứng dụng và dữ liệu cũ cần lưu ý điều gì?
-9. Sự khác nhau giữa Spring annotation `@UserDefinedType` và driver class `UserDefinedType` là gì?
-10. Tại sao đổi repository sang `CassandraTemplate` không tự giải quyết lost update, timeout hay paging?
+1. How does a UDT differ from a table and from `map<text,text>`?
+2. Which class gets `@UserDefinedType`, and which gets `@Table`?
+3. Why must `postal_code` specify an explicit mapping if the Java field is `postalCode`?
+4. In what order must `CREATE TYPE` and `CREATE TABLE` be executed?
+5. How does updating a `frozen<postal_address>` value differ from updating a non-frozen UDT column?
+6. When should you use `list<frozen<postal_address>>` vs. creating a separate addresses table?
+7. Does a UDT automatically enable querying all customers by `city`? Why or why not?
+8. After `ALTER TYPE ADD country`, what must old/new application versions and existing data watch out for?
+9. What is the difference between Spring's `@UserDefinedType` annotation and the driver's `UserDefinedType` class?
+10. Why does switching from a repository to `CassandraTemplate` not automatically solve lost updates, timeouts, or paging?
 
-**Ghi nhớ:** **`@UserDefinedType` biến một CQL user-defined type thành một value object Java có cấu trúc**. Giá trị đó vẫn thuộc một hàng Cassandra, nằm dưới primary key và consistency level của bảng chứa nó. Dùng UDT khi nhóm trường thực sự là một khái niệm nghiệp vụ, lựa chọn frozen/non-frozen có chủ đích, quản lý schema theo phiên bản và luôn kiểm tra mapping trên Cassandra thực tế.
+**Key takeaway:** **`@UserDefinedType` turns a CQL user-defined type into a structured Java value object**. That value still lives inside a Cassandra row, governed by the parent table's primary key and consistency level. Use UDTs when a group of fields genuinely forms one domain concept, choose frozen vs. non-frozen deliberately, version schema changes, and always validate mappings against a real Cassandra instance.

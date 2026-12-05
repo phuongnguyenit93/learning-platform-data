@@ -1,71 +1,71 @@
-# Constructor, @PersistenceCreator và khởi tạo entity bất biến trong Spring Data Couchbase
+# Constructors, @PersistenceCreator, and Immutable Entity Instantiation in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **hai giai đoạn ánh xạ** từ Couchbase document thành Java entity: tạo instance và nạp các thuộc tính còn lại.
-2. Chọn đúng constructor hoặc factory method bằng quy tắc của Spring Data, sử dụng `@PersistenceCreator` khi cần phân biệt nhiều đường khởi tạo.
-3. Thiết kế **entity bất biến** với `final` fields, constructor đầy đủ, static factory và phương thức tạo bản sao thay vì setter.
-4. Dùng `@Id`, `@Field`, `@Version`, record/value object và collection bất biến mà vẫn đọc–ghi được bằng repository.
-5. Chẩn đoán lỗi thiếu tên tham số, kiểu JSON không tương thích, field mới được bổ sung, constructor có side effect và cập nhật trên CAS cũ.
-6. Biết khi nào cần kiểm thử mapping trên Couchbase thật, kể cả khi dùng `CouchbaseTemplate`, transaction hoặc API reactive.
+1. Explain the **two mapping phases** from a Couchbase document to a Java entity: instance creation and populating remaining properties.
+2. Choose the right constructor or factory method according to Spring Data's rules, using `@PersistenceCreator` to disambiguate multiple creation paths.
+3. Design **immutable entities** with `final` fields, full constructors, static factories, and copy-returning methods instead of setters.
+4. Use `@Id`, `@Field`, `@Version`, records/value objects, and immutable collections while keeping repository read–write support intact.
+5. Diagnose missing parameter names, incompatible JSON types, newly added fields, constructors with side effects, and updates against stale CAS values.
+6. Know when to test mapping against real Couchbase, including when using `CouchbaseTemplate`, transactions, or reactive APIs.
 
-Bài thuộc chương **Mô hình tài liệu** của module **SPRING_DATA_COUCHBASE**. Spring Data Couchbase ánh xạ Java object với JSON trong Couchbase, hỗ trợ repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, CAS, TTL, giao dịch và API reactive. Trong các khả năng đó, **constructor được dùng để dựng entity từ dữ liệu lưu trữ** là một chi tiết dễ bị bỏ qua nhưng ảnh hưởng trực tiếp đến tính đúng đắn, khả năng bảo trì và an toàn khi nâng cấp schema.
+This lesson belongs to the **Document Modeling** chapter of the **SPRING_DATA_COUCHBASE** module. Spring Data Couchbase maps Java objects with JSON in Couchbase and supports repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection, CAS, TTL, transactions, and reactive APIs. Among these capabilities, **the constructor used to construct an entity from stored data** is an easily overlooked detail that directly impacts correctness, maintainability, and schema evolution safety.
 
-## 1. Vì sao constructor quan trọng với document mapping?
+## 1. Why Do Constructors Matter for Document Mapping?
 
-Một API đọc sản phẩm từ Couchbase thường trông rất đơn giản:
+An API reading a product from Couchbase often looks very simple:
 
 ~~~java
 Product product = productRepository.findById("product::coffee250")
     .orElseThrow();
 ~~~
 
-Tuy nhiên, sau khi Couchbase trả về JSON body và metadata, Spring Data cần:
+However, after Couchbase returns the JSON body and metadata, Spring Data must:
 
-1. Xác định **kiểu Java cần dựng**, dựa trên kiểu mà repository/template yêu cầu và thông tin type mapping nếu cần.
-2. Chọn **constructor hoặc static factory method** để tạo instance.
-3. Ánh xạ từng đối số constructor từ trường tương ứng trong document, bao gồm các tùy biến tên `@Field`. Các thuộc tính đặc biệt như `@Id` và `@Version` được lấy từ document key/CAS metadata.
-4. Nạp những persistent property **chưa được constructor tiêu thụ** bằng cơ chế property population thích hợp.
-5. Trả về entity đã materialize cho service.
+1. Determine the **Java type to construct**, based on what the repository/template expects and type-mapping metadata if needed.
+2. Select a **constructor or static factory method** to create the instance.
+3. Map each constructor argument from the corresponding field in the document, including custom `@Field` names. Special properties such as `@Id` and `@Version` are populated from document key/CAS metadata.
+4. Populate any persistent properties **not consumed by the constructor** via the appropriate property population mechanism.
+5. Return the materialized entity to the service.
 
 ~~~mermaid
 flowchart LR
     A["Couchbase\nkey + CAS + JSON"] --> B["Mapping context"]
-    B --> C["Chọn constructor\nhoặc factory"]
-    C --> D["Tạo instance"]
-    D --> E["Nạp property còn lại"]
+    B --> C["Select constructor\nor factory"]
+    C --> D["Create instance"]
+    D --> E["Populate remaining properties"]
     E --> F["Java entity"]
 ~~~
 
-Nếu entity có **setter** và constructor không tham số, bước cuối có thể gán từng field sau khi tạo object. Nếu entity có **`final` fields**, một constructor chứa đủ dữ liệu cho phép tạo instance hoàn chỉnh ngay từ đầu. Đây là lý do Spring Data khuyến nghị mô hình bất biến và constructor đầy đủ khi phù hợp với thiết kế miền.
+If an entity has **setters** and a no-arg constructor, the final step can assign each field after instantiation. If an entity has **`final` fields**, a constructor taking all required data creates a complete instance from the start. This is why Spring Data recommends immutable models and full constructors when they fit the domain design.
 
-Điểm cần phân biệt: JSON **không chứa constructor**, còn `@Document` **không tự quyết định gọi một constructor cụ thể** khi lớp có nhiều đường khởi tạo. Framework phải lựa chọn theo những quy tắc ánh xạ được công bố.
+Key distinction: JSON **does not contain constructors**, and `@Document` **does not automatically select a specific constructor** when a class defines multiple creation paths. The framework must choose according to its documented mapping rules.
 
-## 2. Quy tắc Spring Data chọn đường khởi tạo
+## 2. Spring Data Rules for Selecting Creation Paths
 
-Theo tài liệu Spring Data Couchbase/Spring Data Commons hiện hành, quá trình chọn đường khởi tạo được mô tả bằng các trường hợp sau (thứ tự ưu tiên có ý nghĩa):
+According to current Spring Data Couchbase/Spring Data Commons documentation, creation path selection follows these cases (precedence order matters):
 
-| Trường hợp | Đường khởi tạo được chọn | Điểm cần chú ý |
+| Case | Selected Creation Path | Points to Note |
 | --- | --- | --- |
-| Có đúng **một static factory method** gắn `@PersistenceCreator` | Factory method đó | Tham số factory phải giải quyết được từ dữ liệu persistence |
-| Lớp chỉ có **một constructor** | Constructor duy nhất | Có thể dùng ngay cả khi không có constructor rỗng |
-| Có nhiều constructor, đúng **một constructor** gắn `@PersistenceCreator` | Constructor được đánh dấu | Giải quyết sự mơ hồ giữa constructor nghiệp vụ và constructor persistence |
-| Java `record` | **Canonical constructor** | Tên component tương ứng tên thuộc tính |
-| Có constructor không tham số và không có đường ưu tiên hơn | Constructor không tham số | Sau đó nạp các field; constructor khác có thể bị bỏ qua |
+| Exactly **one static factory method** annotated with `@PersistenceCreator` | That factory method | Factory parameters must be resolvable from persisted data |
+| Class has only **one constructor** | That single constructor | Can be used even without a no-arg constructor |
+| Multiple constructors, with **one constructor** annotated with `@PersistenceCreator` | The annotated constructor | Resolves ambiguity between business constructors and persistence constructors |
+| Java `record` | **Canonical constructor** | Component names correspond to property names |
+| Has a no-arg constructor and no higher-precedence path applies | No-arg constructor | Remaining fields are populated afterward; other constructors may be ignored |
 
-Nếu có nhiều constructor nhưng không có đường được chọn rõ ràng theo những quy tắc này, mapping có thể không tìm được constructor phù hợp hoặc hành vi không như bạn dự tính. Tránh thiết kế phụ thuộc vào đoán định: chỉ định tường minh hoặc sắp xếp lại các constructor.
+If multiple constructors exist with no clear choice under these rules, mapping may fail to find a suitable constructor or behave unexpectedly. Avoid designs relying on guesswork: annotate explicitly or consolidate constructors.
 
-**`@PersistenceCreator` cần import đúng:**
+**Import `@PersistenceCreator` from the right package:**
 
 ~~~java
 import org.springframework.data.annotation.PersistenceCreator;
 ~~~
 
-Không nhầm với `@PersistenceContext` của JPA; trong mã Spring Data cũ có thể gặp tên `@PersistenceConstructor` từng được sử dụng. Khi dùng các ví dụ hiện đại, hãy chọn `@PersistenceCreator` và kiểm tra phiên bản dependency thực tế.
+Do not confuse it with JPA's `@PersistenceContext`; older Spring Data codebases may show the formerly used `@PersistenceConstructor`. In modern code, use `@PersistenceCreator` and check your actual dependency version.
 
-### Một constructor duy nhất: không cần constructor rỗng
+### A Single Constructor: No Need for a No-Arg Constructor
 
 ~~~java
 public class Category {
@@ -82,13 +82,13 @@ public class Category {
 }
 ~~~
 
-Nếu Spring Data cần materialize `Category` như object lồng nhau và đây là constructor duy nhất có tham số được ánh xạ, nó có thể dựng object trực tiếp từ `code` và `label`. Bạn **không phải thêm constructor rỗng chỉ vì đang làm việc với JSON**.
+If Spring Data needs to materialize `Category` as a nested object and this is the sole constructor with mapped parameters, it can instantiate the object directly from `code` and `label`. You **do not have to add a no-arg constructor just because you are working with JSON**.
 
-Tuy nhiên, việc lấy đúng giá trị đòi hỏi **tên tham số constructor** có thể được xác định; đây là bước dễ thiếu trong quá trình build.
+However, binding the right values requires **constructor parameter names** to be discoverable; this is an easy detail to miss in build configuration.
 
-## 3. Tên tham số constructor và @Field
+## 3. Constructor Parameter Names and @Field
 
-Đối số constructor được gắn với **tên property Java**, rồi mapping context áp dụng tên field Couchbase tương ứng. Xét:
+Constructor arguments bind to **Java property names**, and the mapping context resolves the corresponding Couchbase field names. Consider:
 
 ~~~java
 @Field("display_name")
@@ -104,21 +104,21 @@ public Product(String displayName, long priceVnd) {
 }
 ~~~
 
-JSON chứa:
+JSON contains:
 
 ~~~json
 {
-  "display_name": "Cà phê hạt",
+  "display_name": "Coffee Beans",
   "price_vnd": 150000
 }
 ~~~
 
-- Tên tham số Java là **`displayName`** và **`priceVnd`**, khớp tên thuộc tính Java.
-- Mapping biết `displayName` nằm ở JSON key `display_name` vì `@Field`.
-- Đổi tên tham số Java thành `name` nhưng không có property tương ứng có thể khiến Spring Data không giải quyết được đối số.
-- Nếu dữ liệu cũ có tên JSON khác, constructor không tự đóng vai trò migration.
+- The Java parameter names are **`displayName`** and **`priceVnd`**, matching the Java property names.
+- The mapper knows `displayName` corresponds to JSON key `display_name` because of `@Field`.
+- Renaming the Java parameter to `name` with no matching property may prevent Spring Data from resolving the argument.
+- If legacy documents use different JSON names, the constructor does not act as a migration itself.
 
-Để tên tham số Java có mặt trong bytecode, thường cần biên dịch với **`-parameters`** hoặc cung cấp metadata qua `@ConstructorProperties`:
+For Java parameter names to survive into bytecode, compile with **`-parameters`** or supply metadata via `@ConstructorProperties`:
 
 ~~~java
 import java.beans.ConstructorProperties;
@@ -130,13 +130,13 @@ public Product(String displayName, long priceVnd) {
 }
 ~~~
 
-Đoạn ví dụ trên chỉ minh họa metadata; với lớp thực tế hãy chọn một cách cấu hình nhất quán. Nếu dự án dùng Spring Boot/Maven/Gradle, xác nhận compiler có phát sinh parameter metadata thay vì suy từ việc tên tham số còn hiển thị trong source.
+The snippet above only illustrates metadata; in real classes choose one consistent configuration approach. If the project uses Spring Boot/Maven/Gradle, verify that the compiler emits parameter metadata rather than assuming it just because parameter names appear in source code.
 
-**Đừng đặt tên tham số theo JSON nếu property Java khác tên.** `@Field("display_name")` xử lý sự khác biệt tên lưu trữ; constructor nên đi theo property `displayName`.
+**Do not name parameters after JSON names if the Java property name differs.** `@Field("display_name")` handles storage naming differences; the constructor should match the `displayName` property.
 
-## 4. Bắt đầu từ POJO mutable: dễ hiểu nhưng dễ tạo trạng thái chưa hợp lệ
+## 4. Starting from a Mutable POJO: Familiar Yet Prone to Invalid States
 
-Một entity thông dụng:
+A conventional entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -168,15 +168,15 @@ public class Product {
 }
 ~~~
 
-Spring Data có thể tạo instance bằng constructor rỗng và nạp properties sau đó. Nhưng trong khoảng thời gian object được khởi tạo, nó chưa có trạng thái miền hoàn chỉnh; thêm setter public cũng khiến code ứng dụng có thể bỏ qua những quy tắc như “giá không âm” hoặc “mã hàng không được rỗng”.
+Spring Data can instantiate via the no-arg constructor and populate properties afterward. Yet while the object is being constructed, it is not yet in a complete domain state; exposing public setters also lets application code bypass rules like "price cannot be negative" or "SKU cannot be blank."
 
-Kiểu mutable vẫn hữu ích trong những tình huống đơn giản, đặc biệt khi thư viện khác yêu cầu một số quy ước nhất định. Tuy nhiên, nếu muốn một entity luôn thỏa bất biến cơ bản, bạn có thể chuyển sang **constructor đủ thuộc tính và tạo bản sao khi thay đổi**.
+Mutable styles remain practical in simple cases, especially when other libraries expect certain conventions. However, when you want an entity to always uphold basic invariants, you can switch to a **full-args constructor and copy-on-change methods**.
 
-## 5. Ví dụ trọng tâm: entity Product bất biến
+## 5. Core Example: Immutable Product Entity
 
-Giả sử sản phẩm nằm trong bucket `shop`, scope `catalog`, collection `products`. Bucket được cấu hình qua kết nối; scope và collection được chỉ định trên entity.
+Suppose products reside in bucket `shop`, scope `catalog`, collection `products`. The bucket is configured via connection settings; scope and collection are specified on the entity.
 
-Ví dụ sử dụng **Java 17+** và Spring Data Couchbase hiện đại. `Product` có các field `final`, không có setter; ID được tạo trước khi lưu để tránh phải sinh và gán vào đối tượng bất biến sau đó.
+This example uses **Java 17+** and modern Spring Data Couchbase. `Product` has `final` fields and no setters; the ID is assigned prior to saving to avoid generating and mutating an ID on an immutable object later.
 
 ~~~java
 package com.example.shop.catalog;
@@ -215,7 +215,7 @@ public final class Product {
     @Field
     private final List<String> tags;
 
-    // Constructor cho Spring Data: có đầy đủ persistent properties.
+    // Constructor for Spring Data: contains all persistent properties.
     @PersistenceCreator
     public Product(
             String id,
@@ -225,13 +225,13 @@ public final class Product {
             Packaging packaging,
             List<String> tags) {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("ID không hợp lệ");
+            throw new IllegalArgumentException("Invalid ID");
         }
         if (displayName == null || displayName.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product name");
         }
         if (priceVnd < 0) {
-            throw new IllegalArgumentException("Giá không thể âm");
+            throw new IllegalArgumentException("Price cannot be negative");
         }
         this.id = id;
         this.version = version;
@@ -241,21 +241,21 @@ public final class Product {
         this.tags = List.copyOf(Objects.requireNonNull(tags, "tags"));
     }
 
-    // Factory nghiệp vụ: gọi bằng dữ liệu cần thiết khi tạo mới.
+    // Business factory: invoked with required data on creation.
     public static Product create(
             String sku, String displayName,
             long priceVnd, Packaging packaging) {
         if (sku == null || !sku.matches("[a-z0-9-]+")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         return new Product(
             "product::" + sku,
-            null, // CAS chưa được đọc từ Couchbase
+            null, // CAS not yet read from Couchbase
             displayName, priceVnd, packaging, List.of()
         );
     }
 
-    // Thay đổi tạo một đối tượng mới, giữ nguyên ID và CAS đã đọc.
+    // Mutations return a new object, preserving the loaded ID and CAS.
     public Product rename(String newName) {
         return new Product(
             id, version, newName, priceVnd, packaging, tags
@@ -270,13 +270,13 @@ public final class Product {
 
     public Product addTag(String tag) {
         if (tag == null || !tag.matches("[a-z0-9-]+")) {
-            throw new IllegalArgumentException("Tag không hợp lệ");
+            throw new IllegalArgumentException("Invalid tag");
         }
         if (tags.contains(tag)) {
             return this;
         }
         if (tags.size() >= 20) {
-            throw new IllegalStateException("Quá nhiều nhãn");
+            throw new IllegalStateException("Too many tags");
         }
         var next = new java.util.ArrayList<>(tags);
         next.add(tag);
@@ -294,16 +294,16 @@ public final class Product {
 }
 ~~~
 
-Bốn quyết định thiết kế đáng chú ý:
+Four noteworthy design decisions:
 
-1. **`@Id` trên `final String id`:** đây là document key Couchbase. Constructor nhận ID đã được service/factory tạo, nên khi đọc lại Spring Data có thể truyền key vào constructor.
-2. **`@Version` trên `final Long version`:** đây là CAS do Couchbase quản lý. Constructor nhận CAS để khôi phục phiên bản đúng; không tăng `version` bằng tay như biến đếm.
-3. **`@Field` và constructor parameters:** Java dùng `displayName`, JSON dùng `display_name`; Spring Data giải quyết qua mapping metadata.
-4. **`List.copyOf(tags)`:** giữ bản sao collection không cho thay đổi qua getter; nếu phần tử là đối tượng mutable thì còn phải thiết kế bất biến của phần tử.
+1. **`@Id` on `final String id`:** this is the Couchbase document key. The constructor accepts an ID already created by the service/factory, so on reload Spring Data can pass the key into the constructor.
+2. **`@Version` on `final Long version`:** this is the CAS managed by Couchbase. The constructor accepts CAS to restore the exact version; never increment `version` manually like a counter.
+3. **`@Field` and constructor parameters:** Java uses `displayName`, JSON uses `display_name`; Spring Data resolves this via mapping metadata.
+4. **`List.copyOf(tags)`:** keeps an unmodifiable collection copy behind the getter; if elements were mutable objects, element immutability would also be needed.
 
-`@PersistenceCreator` trong ví dụ làm rõ constructor được dùng. Vì lớp chỉ có một constructor, annotation này không bắt buộc nhưng hữu ích cho người đọc và an toàn khi tương lai thêm constructor. Một lựa chọn còn gọn hơn là **chỉ để một all-args constructor và nhiều static factory không gắn annotation**; Spring Data thường tự chọn constructor duy nhất.
+`@PersistenceCreator` in the example explicitly documents the constructor to use. Since the class has only one constructor, the annotation is optional, yet helpful for readers and safe if another constructor is added later. An even cleaner option is **keeping just one all-args constructor and multiple unannotated static factories**; Spring Data normally picks the sole constructor automatically.
 
-### 5.1. Value object lồng nhau bằng record
+### 5.1. Nested Value Object Using a Record
 
 ~~~java
 package com.example.shop.catalog;
@@ -316,20 +316,20 @@ public record Packaging(
 ) {
     public Packaging {
         if (weightGrams <= 0 || material == null || material.isBlank()) {
-            throw new IllegalArgumentException("Đóng gói không hợp lệ");
+            throw new IllegalArgumentException("Invalid packaging");
         }
     }
 }
 ~~~
 
-`record` phù hợp với value object nhỏ, bất biến, có canonical constructor theo các component. Spring Data hỗ trợ chọn canonical constructor của Java record khi materialize; `@Field("weight_grams")` thể hiện tên JSON khác tên component Java. Hãy xác nhận việc dùng annotation trên record component với phiên bản Java/Spring Data đang chạy bằng kiểm thử ghi–đọc thực tế.
+`record` suits small, immutable value objects with a canonical constructor matching their components. Spring Data supports selecting a Java record's canonical constructor during materialization; `@Field("weight_grams")` specifies a JSON name different from the Java component name. Verify annotations on record components with your active Java/Spring Data version via real write–read tests.
 
-Khi lưu một Product với key `product::coffee250`, JSON body minh họa:
+When saving a `Product` with key `product::coffee250`, an illustrative JSON body is:
 
 ~~~json
 {
   "_class": "com.example.shop.catalog.Product",
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "price_vnd": 150000,
   "packaging": {
     "weight_grams": 250,
@@ -339,9 +339,9 @@ Khi lưu một Product với key `product::coffee250`, JSON body minh họa:
 }
 ~~~
 
-`_class` có thể được Spring Data type mapper lưu trong body theo cấu hình. `id` là document key và `version` đại diện CAS metadata, nên ví dụ không đưa hai giá trị này vào JSON body.
+`_class` may be stored in the body by Spring Data's type mapper depending on configuration. `id` is the document key and `version` represents CAS metadata, so the example omits both from the JSON body.
 
-## 6. Dùng repository với entity bất biến
+## 6. Using Repositories with Immutable Entities
 
 ~~~java
 package com.example.shop.catalog;
@@ -353,7 +353,7 @@ public interface ProductRepository
 }
 ~~~
 
-Service phải nhận **đối tượng mới** do `rename` hoặc `changePrice` tạo ra:
+The service must capture the **new instance** returned by `rename` or `changePrice`:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -369,7 +369,7 @@ public class CatalogService {
     public Product createProduct() {
         Product product = Product.create(
             "coffee250",
-            "Cà phê hạt 250 g",
+            "Coffee Beans 250 g",
             150000,
             new Packaging(250, "paper")
         );
@@ -378,7 +378,7 @@ public class CatalogService {
 
     public Product rename(String id, String name) {
         Product current = products.findById(id)
-            .orElseThrow(() -> new IllegalArgumentException("Không có sản phẩm"));
+            .orElseThrow(() -> new IllegalArgumentException("Product not found"));
 
         Product next = current.rename(name);
         return products.save(next);
@@ -386,57 +386,57 @@ public class CatalogService {
 }
 ~~~
 
-**Vì sao phải dùng `return products.save(...)`?** Entity bất biến không thể tự nhận các thuộc tính mà persistence quản lý bằng setter. Tùy API/version, thao tác lưu có thể trả một instance mang trạng thái metadata mới như CAS. Luôn dùng instance được repository trả về cho những lần cập nhật tiếp theo, và kiểm chứng round-trip trên Couchbase thực tế.
+**Why must you use `return products.save(...)`?** An immutable entity cannot mutate persistence-managed fields via setters. Depending on the API/version, the save operation can return a new instance carrying refreshed metadata such as the new CAS. Always use the instance returned by the repository for subsequent updates, and verify round-trips on real Couchbase.
 
-Cách dùng sai:
+Incorrect usage:
 
 ~~~java
 Product current = products.findById(id).orElseThrow();
-current.rename("Tên mới"); // Bỏ kết quả: current không đổi.
-products.save(current);    // Có thể ghi lại dữ liệu cũ.
+current.rename("New Name"); // Discarded result: current is unchanged.
+products.save(current);    // May overwrite with stale data.
 ~~~
 
-Cách dùng đúng:
+Correct usage:
 
 ~~~java
 Product current = products.findById(id).orElseThrow();
-Product renamed = current.rename("Tên mới");
+Product renamed = current.rename("New Name");
 Product saved = products.save(renamed);
 ~~~
 
-`findById(id)` thường đi qua KV theo document key, không cần secondary index. Repository query như `findByDisplayName(...)` dùng SQL++ theo thuộc tính JSON, cần chỉ mục thích hợp; việc immutable hay mutable **không thay đổi** đường truy cập đó.
+`findById(id)` normally goes through KV by document key, needing no secondary index. Repository queries like `findByDisplayName(...)` use SQL++ on JSON attributes and require suitable indexes; being immutable or mutable **does not change** those access paths.
 
-### 6.1. CAS và phiên bản bất biến
+### 6.1. CAS and Immutable Versions
 
-Giả sử hai request cùng load Product tại CAS A:
+Suppose two requests concurrently load `Product` at CAS A:
 
-- Request 1 tạo bản sao `changePrice(155000)` mang version A, rồi lưu thành công; Couchbase cấp CAS mới.
-- Request 2 tạo bản sao `rename(...)` cũng mang version A, rồi lưu. Nếu dùng optimistic locking với `@Version`, nó có thể nhận `OptimisticLockingFailureException`.
-- Request 2 **phải đọc lại document hiện hành**, tạo bản sao mới, kiểm tra lại quy tắc nghiệp vụ và lưu lại nếu vẫn hợp lệ.
+- Request 1 creates a copy via `changePrice(155000)` carrying version A and saves successfully; Couchbase issues a new CAS.
+- Request 2 creates a copy via `rename(...)` also carrying version A and saves. With optimistic locking via `@Version`, it receives `OptimisticLockingFailureException`.
+- Request 2 **must reload the current document**, create a new copy, re-validate business rules, and save again if still valid.
 
 ~~~java
-// Mẫu xử lý conflict ở tầng HTTP/service, mã minh họa:
+// Conflict handling pattern at HTTP/service layer, illustrative code:
 try {
     Product current = products.findById(id).orElseThrow();
     return products.save(current.rename(newName));
 } catch (org.springframework.dao.OptimisticLockingFailureException ex) {
     throw new IllegalStateException(
-        "Sản phẩm đã thay đổi, vui lòng tải lại", ex
+        "Product has changed, please reload", ex
     );
 }
 ~~~
 
-Retry có thể áp dụng cho thao tác idempotent sau khi **đọc lại và tái đánh giá**. Không lặp vô hạn và không đưa thanh toán/gửi thông báo vào nhánh có thể chạy lại mà không có cơ chế idempotency. `@Version` bảo vệ xung đột ở **cấp document**, không phải riêng một field.
+Retries can apply to idempotent operations after **re-reading and re-evaluating**. Never retry infinitely, and never place payments or notifications inside retryable blocks without idempotency controls. `@Version` protects conflicts at the **document level**, not per individual field.
 
-### 6.2. Tạo mới duy nhất không đồng nghĩa save vô điều kiện
+### 6.2. Unique Creation Is Not Unconditional `save`
 
-Một `id` ổn định cho phép đọc nhanh, nhưng `save` không phải hợp đồng “insert only” trong mọi tình huống. Nếu yêu cầu chống ghi đè do hai request cùng tạo Product, dùng thao tác insert có ngữ nghĩa chỉ tạo mới và xử lý trường hợp key đã tồn tại. Kiểm chứng cách repository/template được cấu hình trên phiên bản cụ thể; khi cần kiểm soát insert KV tường minh có thể dùng API phù hợp của template/SDK.
+A stable `id` enables fast reads, yet `save` is not an "insert-only" contract in every situation. If you must prevent overwrites when two requests create the same `Product` simultaneously, use an insert operation with create-only semantics and handle key-already-exists errors. Verify how repositories/templates behave in your specific version; when explicit KV insert control is required, use the appropriate template/SDK API.
 
-## 7. Khi nào @PersistenceCreator thực sự cần thiết?
+## 7. When Is @PersistenceCreator Truly Needed?
 
-### 7.1. Nhiều constructor phục vụ hai mục đích
+### 7.1. Multiple Constructors Serving Two Purposes
 
-Một lớp thường cần constructor **ngắn** cho nghiệp vụ và constructor **đầy đủ** cho persistence. Không nên để framework đoán.
+A class often needs a **concise** constructor for domain code and a **full** constructor for persistence. Never leave the choice to framework guesswork.
 
 ~~~java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -450,17 +450,17 @@ public class Customer {
     private final String fullName;
     private final boolean active;
 
-    // Constructor nghiệp vụ.
+    // Business constructor.
     public Customer(String id, String fullName) {
         this(id, fullName, true);
     }
 
-    // Constructor được Spring Data sử dụng để khôi phục dữ liệu.
+    // Constructor used by Spring Data to restore persisted data.
     @PersistenceCreator
     public Customer(String id, String fullName, boolean active) {
         if (id == null || id.isBlank() ||
                 fullName == null || fullName.isBlank()) {
-            throw new IllegalArgumentException("Dữ liệu Customer không hợp lệ");
+            throw new IllegalArgumentException("Invalid Customer data");
         }
         this.id = id;
         this.fullName = fullName;
@@ -473,11 +473,11 @@ public class Customer {
 }
 ~~~
 
-Không có `@PersistenceCreator`, việc bổ sung constructor rỗng hoặc nhiều overload có thể khiến quá trình materialize chọn đường khác với ý định. Nếu dùng `@PersistenceCreator`, hãy giữ đúng **một đường được đánh dấu**.
+Without `@PersistenceCreator`, adding a no-arg constructor or multiple overloads can cause materialization to pick an unintended path. When using `@PersistenceCreator`, annotate strictly **one creation path**.
 
-### 7.2. Dùng static factory để không cần constructor overload
+### 7.2. Using Static Factories to Avoid Constructor Overloads
 
-Một thiết kế khác dễ quản lý hơn là chỉ có một constructor đầy đủ, còn các biến thể nghiệp vụ là static factory:
+An easier-to-manage design keeps a single full constructor while expressing domain variations as static factories:
 
 ~~~java
 @Document
@@ -498,11 +498,11 @@ public class Coupon {
 }
 ~~~
 
-Spring Data có một constructor để materialize, còn ứng dụng gọi `Coupon.create(...)` khi tạo mới. Cách này tránh phải đánh dấu `@PersistenceCreator` chỉ để phân biệt nhiều constructor.
+Spring Data has one constructor for materialization, while application code calls `Coupon.create(...)` for new instances. This avoids needing `@PersistenceCreator` merely to disambiguate constructors.
 
-### 7.3. @PersistenceCreator trên static factory method
+### 7.3. @PersistenceCreator on a Static Factory Method
 
-Spring Data có thể sử dụng **static factory method được gắn `@PersistenceCreator`**. Ví dụ:
+Spring Data can also use a **static factory method annotated with `@PersistenceCreator`**. For example:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -531,11 +531,11 @@ public class Warehouse {
 }
 ~~~
 
-Điểm quan trọng là **tham số của factory dành cho persistence** vẫn phải tương ứng với dữ liệu ánh xạ, chứ không phải factory nghiệp vụ bất kỳ. Không đặt một static factory cần thời gian hiện tại, yêu cầu mạng, hoặc tạo ID mới làm persistence creator; đọc document cũ sẽ làm thay đổi trạng thái ngoài ý muốn.
+Crucially, the **parameters of the persistence factory** must still match mapped data rather than arbitrary creation logic. Never mark a factory that reads current wall-clock time, makes network calls, or generates fresh IDs as the persistence creator; reading legacy documents would mutate state unintentionally.
 
-## 8. Record, class final và bất biến thực sự
+## 8. Records, Final Classes, and True Immutability
 
-`record` rút gọn constructor và value semantics:
+`record` streamlines constructors and value semantics:
 
 ~~~java
 public record GeoPoint(double latitude, double longitude) {
@@ -543,64 +543,64 @@ public record GeoPoint(double latitude, double longitude) {
         if (!Double.isFinite(latitude) || !Double.isFinite(longitude)
                 || latitude < -90 || latitude > 90
                 || longitude < -180 || longitude > 180) {
-            throw new IllegalArgumentException("Tọa độ không hợp lệ");
+            throw new IllegalArgumentException("Invalid coordinates");
         }
     }
 }
 ~~~
 
-Với value object lồng trong entity, record thường rõ ràng. Dùng record làm **root entity** cũng có thể phù hợp vì Spring Data chọn canonical constructor; tuy nhiên, root có `@Id`, `@Version`, ID/metadata do store quản lý, và nhu cầu thay đổi trạng thái phải được kiểm chứng với converter/repository phiên bản thật. Nếu record chứa `List` hoặc `Map`, cần **defensive copy** để tránh dữ liệu bên trong bị thay đổi ngoài ý muốn.
+For nested value objects inside entities, records are usually very clean. Using a record as a **root entity** can also work since Spring Data picks its canonical constructor; however, roots involve `@Id`, `@Version`, store-managed metadata, and state transitions that should be verified against your actual converter/repository version. If a record holds a `List` or `Map`, make a **defensive copy** to prevent external mutation.
 
-Bất biến **không đồng nghĩa** với mọi field đều có `final`:
+Immutability is **not synonymous** with putting `final` on every field:
 
 ~~~java
 private final List<OrderLine> lines;
 ~~~
 
-Nếu constructor chỉ gán `this.lines = lines`, caller vẫn giữ reference tới một `ArrayList` rồi có thể thêm phần tử sau khi entity đã được tạo. Cách làm an toàn hơn:
+If the constructor assigns `this.lines = lines` directly, callers holding a reference to an `ArrayList` can still append items after the entity is constructed. A safer approach:
 
 ~~~java
 this.lines = List.copyOf(lines);
 ~~~
 
-Nhưng nếu `OrderLine` là class mutable, nội dung phần tử vẫn có thể đổi; hãy dùng record hoặc class con bất biến và bảo vệ vòng đời aggregate.
+Even then, if `OrderLine` itself is mutable, element contents can still change; use records or immutable child classes and guard the aggregate lifecycle.
 
-## 9. Constructor với dữ liệu thiếu và schema thay đổi
+## 9. Constructors with Missing Data and Schema Evolution
 
-Couchbase có schema linh hoạt. Một document cũ có thể **không có field** mới được thêm vào class Java.
+Couchbase has a flexible schema. An older document may **lack a field** newly added to the Java class.
 
-Ví dụ phiên bản 1:
+For example, version 1:
 
 ~~~json
 {
-  "display_name": "Cà phê 250 g",
+  "display_name": "Coffee 250 g",
   "price_vnd": 150000
 }
 ~~~
 
-Phiên bản 2 thêm:
+Version 2 adds:
 
 ~~~java
 @Field
 private final String currency;
 ~~~
 
-Nếu persistence constructor yêu cầu `currency` và kiểm tra `currency != null`, việc đọc document cũ có thể thất bại. Nếu `currency` là primitive hoặc dùng logic mặc định không rõ ràng, ứng dụng có thể âm thầm materialize sai.
+If the persistence constructor requires `currency` and checks `currency != null`, loading legacy documents will fail. If `currency` is a primitive or relies on an unverified default, the application may silently materialize wrong values.
 
-**Quy trình an toàn khi bổ sung field bắt buộc:**
+**Safe workflow when adding a required field:**
 
-1. Thống kê document đang thiếu field hoặc có `NULL`/giá trị sai kiểu.
-2. Quy định default nghiệp vụ có căn cứ (ví dụ nếu mọi giá cũ chắc chắn là VND mới mặc định `"VND"`).
-3. Chọn **migration dữ liệu** trước khi triển khai constructor mới, hoặc thực hiện giai đoạn reader tương thích thông qua converter/constructor có xử lý dữ liệu cũ.
-4. Cập nhật code ghi dữ liệu mới để luôn có field.
-5. Kiểm chứng readback, search query, export và rollback với document đại diện cho các phiên bản cũ.
+1. Audit documents missing the field or containing `NULL`/mismatched types.
+2. Define a justified business default (e.g., default `"VND"` only if every legacy price is guaranteed to be VND).
+3. Either run **data migration** before deploying the new constructor, or ship a backward-compatible reader phase via converters/constructors that handle legacy records.
+4. Update write paths so all new writes include the field.
+5. Verify readbacks, search queries, exports, and rollback using representative documents from older versions.
 
-Nếu cho phép một giá trị cũ bị thiếu một cách hợp lệ, thể hiện nó bằng wrapper/optional semantics ở miền ứng dụng, không tự giả định rằng mọi field vắng mặt đều bằng `null` có thể bỏ qua.
+If a legacy value is legitimately optional, model it with explicit wrapper/optional semantics in the domain rather than assuming every missing field can be ignored as `null`.
 
-### 9.1. Constructor dùng giá trị mặc định: điều nên tránh
+### 9.1. Constructors Supplying Live Defaults: What to Avoid
 
 ~~~java
-// Lỗi thiết kế: cứ đọc lại document là tính lại createdAt.
+// Design bug: recomputes createdAt every time the document is read.
 public Order(String id, String status) {
     this.id = id;
     this.status = status;
@@ -608,36 +608,36 @@ public Order(String id, String status) {
 }
 ~~~
 
-Thời điểm tạo đơn là thông tin lịch sử. Nếu constructor persistence tự sinh lại, mỗi lần đọc dữ liệu cũ có thể có `createdAt` mới, khiến báo cáo và trạng thái nghiệp vụ sai. Hãy:
+Creation timestamp is historical data. If the persistence constructor regenerates it, every read of an old document can produce a new `createdAt`, corrupting reports and business state. Instead:
 
-- Cho `createdAt` vào constructor đầy đủ và ánh xạ dữ liệu đã lưu.
-- Dùng static factory nghiệp vụ `create(...)` để đặt thời gian **khi tạo document mới**.
-- Dùng migration tường minh cho document thiếu `createdAt`, không mặc định thời gian hiện tại lúc đọc.
+- Include `createdAt` in the full constructor and map the persisted value.
+- Use a business static factory `create(...)` to stamp the timestamp **when creating a new document**.
+- Run an explicit migration for documents missing `createdAt` instead of defaulting to current time on read.
 
-Nguyên tắc này còn áp dụng cho ID, trạng thái mặc định, tổng tiền và các giá trị đã được chốt: **materialization phải khôi phục trạng thái, không tự thực thi một giao dịch nghiệp vụ mới**.
+This principle also covers IDs, default statuses, totals, and finalized values: **materialization must restore state, never execute a new business transaction**.
 
-### 9.2. @Transient và giá trị dẫn xuất
+### 9.2. @Transient and Derived Values
 
-Một thuộc tính `@Transient` không được Spring Data lấy từ JSON. Dù constructor có nhận nó, giá trị đến từ persistence có thể là null/mặc định. Tránh đưa field transient bắt buộc vào persistence constructor nếu không có logic xử lý riêng.
+A `@Transient` property is not loaded from JSON by Spring Data. Even if a constructor accepts it, the value coming from persistence will be null/default. Avoid making transient fields mandatory parameters of the persistence constructor without dedicated handling.
 
 ~~~java
 @Transient
 private String displayLabelCache;
 ~~~
 
-Nên tính `displayLabelCache` từ `displayName` và `priceVnd` khi cần, hoặc dựng trong phương thức thuần. Không nhầm `org.springframework.data.annotation.Transient` với từ khóa Java `transient` hay `@JsonIgnore` của Jackson: các cơ chế đó thuộc những ngữ cảnh serialization khác nhau.
+Compute `displayLabelCache` from `displayName` and `priceVnd` on demand or via pure helper methods. Do not confuse `org.springframework.data.annotation.Transient` with Java's `transient` keyword or Jackson's `@JsonIgnore`: those belong to different serialization contexts.
 
-## 10. Generated ID, @Version và wither trong đối tượng bất biến
+## 10. Generated IDs, @Version, and Withers on Immutable Objects
 
-Entity bất biến tạo trước `@Id` ở factory là cách đơn giản. Nhưng có hệ thống cần **ID do cơ chế persistence tạo**. Khi đó field `final` không thể được cập nhật bằng setter thông thường.
+Having a factory generate `@Id` upfront on immutable entities is simple. However, some systems rely on **persistence-generated IDs**. In that case, a `final` field cannot be updated via a conventional setter.
 
-Spring Data Commons hỗ trợ một số cách materialize/poplulate giá trị immutable:
+Spring Data Commons supports several ways to materialize/populate values on immutable objects:
 
-- Constructor đầy đủ nhận cả ID được tạo;
-- Phương thức dạng **`withId(...)`** tạo bản sao với ID mới;
-- Cơ chế property population tạo bản sao qua persistence constructor khi phù hợp.
+- Full constructor accepting the generated ID;
+- **`withId(...)`**-style methods returning a copy with the new ID;
+- Property population returning a copy through the persistence constructor when supported.
 
-Ví dụ mô hình `withId`:
+Example `withId` pattern:
 
 ~~~java
 @Document
@@ -661,39 +661,39 @@ public class Ticket {
 }
 ~~~
 
-Đây là **cơ chế tạo bản sao**, không tự là chiến lược sinh ID. Nếu muốn Spring Data Couchbase sinh key, phải cấu hình `@GeneratedValue` theo API của Spring Data Couchbase hoặc tạo khóa ở service. Tránh suy từ tên field `id` rằng framework tự phát sinh key.
+This is merely a **copy-creation helper**, not an ID generation strategy itself. To have Spring Data Couchbase generate keys, configure `@GeneratedValue` per Spring Data Couchbase's API or generate keys in the service. Never assume naming a field `id` triggers automatic key generation.
 
-Tương tự, `@Version Long` là nơi nhận CAS; khi entity bất biến, constructor đầy đủ cần xử lý version do store quản lý. Trong ví dụ Product ở trên, các phương thức `rename` và `changePrice` giữ CAS cũ để kiểm tra optimistic locking khi lưu, và code gọi **phải giữ instance sau save** để cập nhật tiếp.
+Similarly, `@Version Long` receives CAS; in immutable entities, the full constructor must accept the store-managed version. In the `Product` example above, `rename` and `changePrice` preserve the old CAS for optimistic locking checks on save, and callers **must keep the instance returned by `save`** for further edits.
 
-**Không sửa CAS bằng tay** nhằm vượt qua lỗi conflict. Đọc lại document, xác minh quy tắc và thực hiện cập nhật hợp lệ trên phiên bản mới.
+**Never alter CAS manually** to bypass conflict errors. Re-read the document, re-verify rules, and perform a valid update against the fresh version.
 
-## 11. Hiệu năng và giới hạn kỹ thuật của cách tạo instance
+## 11. Performance and Technical Limits of Instantiation Strategies
 
-Theo hướng dẫn Spring Data, **constructor-only materialization** có thể giảm công đoạn gán property so với khởi tạo rỗng rồi thiết lập từng thuộc tính. Spring Data còn có cơ chế sinh instantiator/property accessor để hạn chế chi phí reflection khi class thỏa điều kiện phù hợp.
+Per Spring Data guidelines, **constructor-only materialization** can reduce property assignment overhead compared to empty instantiation followed by field-by-field population. Spring Data also generates instantiators/property accessors to cut reflection cost when classes meet eligibility criteria.
 
-Những yếu tố có thể khiến framework phải dùng đường reflection hoặc hạn chế tối ưu hóa:
+Factors that may force reflection fallbacks or limit optimization:
 
-- Class là **non-static inner class** và giữ reference ngầm tới instance ngoài.
-- Constructor persistence là private hoặc class không phù hợp với generated instantiator.
-- Kiểu/cấu trúc và access modifier không thỏa điều kiện sử dụng generated property accessor.
-- Môi trường Java module/JPMS không cho phép quyền truy cập reflection cần thiết.
-- Constructor không cung cấp tên tham số hoặc có kiểu dữ liệu không chuyển được từ JSON.
+- The class is a **non-static inner class** holding an implicit outer instance reference.
+- The persistence constructor is private or the class is incompatible with generated instantiators.
+- Types, structure, or access modifiers prevent using generated property accessors.
+- Java module/JPMS boundaries disallow required reflection access.
+- Constructor parameter names are missing or JSON values cannot convert to parameter types.
 
-Đây là các tiêu chí để **kiểm chứng**, không phải lý do đổi public API hoặc tắt encapsulation một cách tùy tiện. Đường reflection fallback trong nhiều trường hợp vẫn hoạt động; quan trọng nhất là tính đúng đắn của mapping và khả năng tương thích dữ liệu. Nếu cần tối ưu, đo độ trễ và CPU bằng workload thực thay vì coi việc có `final` luôn làm hệ thống nhanh hơn.
+Treat these as criteria to **verify**, not reasons to break encapsulation or distort public APIs arbitrarily. Reflection fallbacks still work in many cases; mapping correctness and data compatibility come first. If optimizing, measure latency and CPU under real workloads instead of assuming `final` automatically speeds everything up.
 
-### Khi nào nên chọn mutable POJO?
+### When Should You Choose a Mutable POJO?
 
-| Hoàn cảnh | Gợi ý |
+| Situation | Recommendation |
 | --- | --- |
-| Aggregate có bất biến phức tạp và ít setter hợp lệ | Ưu tiên immutable entity + domain methods tạo bản sao |
-| Value object nhỏ như địa chỉ, kích thước, tiền | Record/immutable class |
-| Dự án cũ có nhiều converter/constructor phản chiếu theo quy ước | Có thể giữ mutable POJO để tương thích, rồi chuyển từng bước |
-| Field bắt buộc thay đổi thường xuyên do import/migration | Chọn schema tương thích và converter rõ ràng trước khi khóa chặt constructor |
-| Document rất lớn, nhiều writer cập nhật một field con | Đánh giá ranh giới aggregate, CAS và sub-document; immutable Java không tự giải quyết hot document |
+| Aggregate has complex invariants and few valid setters | Prefer immutable entity + copy-returning domain methods |
+| Small value objects like address, dimensions, money | Record / immutable class |
+| Legacy codebase with many convention-based converters/constructors | Keep mutable POJOs for compatibility, then migrate incrementally |
+| Required fields change frequently during imports/migrations | Design compatible schema and explicit converters before locking down constructors |
+| Very large document with many writers hitting one subfield | Re-evaluate aggregate boundaries, CAS, and sub-doc; Java immutability alone does not solve hot documents |
 
-## 12. CouchbaseTemplate, SQL++, transaction và reactive có thay đổi constructor không?
+## 12. Do CouchbaseTemplate, SQL++, Transactions, or Reactive Change Constructor Behavior?
 
-`CouchbaseTemplate` và repository đều đi qua cơ chế mapping của Spring Data khi thao tác với entity:
+Both `CouchbaseTemplate` and repositories go through Spring Data's mapping layer when handling entities:
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -703,9 +703,9 @@ public Product loadProduct(CouchbaseTemplate template, String id) {
 }
 ~~~
 
-Biết document key thì đường KV thường phù hợp; không cần secondary index để đọc một document theo ID. Khi truy vấn theo `display_name` hoặc thuộc tính khác, SQL++ cùng index thích hợp được sử dụng, nhưng kết quả phải chứa **metadata/field đủ để mapping entity**.
+When the document key is known, the KV path normally applies without needing secondary indexes to fetch a single document by ID. When querying by `display_name` or other attributes, SQL++ with suitable indexes is used, and results must contain **sufficient metadata/fields for entity mapping**.
 
-Ví dụ projection dùng cho màn hình danh sách:
+Example projection for a list view:
 
 ~~~sql
 SELECT META(p).id AS documentKey,
@@ -717,45 +717,45 @@ ORDER BY p.price_vnd ASC
 LIMIT 20;
 ~~~
 
-Đây là **projection**, không phải payload đủ để materialize `Product` ở ví dụ trên vì còn thiếu Packaging, tags, CAS/type metadata và tên alias phù hợp. Dùng DTO/projection cho màn hình danh sách; nếu muốn dựng entity đầy đủ bằng repository query tùy chỉnh, phải tuân theo yêu cầu ánh xạ của Spring Data.
+This is a **projection**, not a full payload capable of materializing the `Product` above because it lacks `Packaging`, `tags`, CAS/type metadata, and matching aliases. Use DTOs/projections for list screens; if materializing full entities via custom repository queries, follow Spring Data's mapping requirements.
 
-- **CAS:** thuộc metadata document và được ánh xạ vào `@Version`; giữ phiên bản đúng trong immutable instance.
-- **TTL:** áp dụng cho toàn document, không thay đổi việc chọn constructor. Nếu document hết hạn, `findById` không có dữ liệu để materialize.
-- **Transaction:** phối hợp nhiều document nếu nghiệp vụ yêu cầu; constructor không làm hai lần `save` tự thành giao dịch nguyên tử.
-- **Reactive repository/template:** sử dụng I/O không chặn, nhưng vẫn phải materialize entity theo constructor/converter và vẫn cần xử lý optimistic locking.
-- **Bucket/scope/collection:** phải chỉ đến đúng nơi lưu; constructor không giúp tìm document ở collection khác.
+- **CAS:** belongs to document metadata and maps into `@Version`; preserve the exact version in immutable instances.
+- **TTL:** applies to the entire document and does not alter constructor selection. If expired, `findById` finds no data to materialize.
+- **Transactions:** coordinate multiple documents when business rules require it; constructors do not turn two `save` calls into an atomic transaction.
+- **Reactive repository/template:** uses non-blocking I/O, yet still materializes entities via constructors/converters and still requires optimistic locking handling.
+- **Bucket/scope/collection:** must target the right storage space; constructors cannot locate documents in another collection.
 
-Đừng gắn side effect vào persistence constructor với suy nghĩ rằng nó chỉ chạy khi tạo bản ghi mới. Mỗi lần đọc, query hoặc chuyển đổi dữ liệu đều có thể gọi constructor đó; side effect gây lỗi lặp và làm kết quả truy vấn không thuần.
+Never put side effects inside a persistence constructor assuming it runs only on record creation. Every load, query, or conversion can invoke that constructor; side effects cause duplicate execution and impure queries.
 
-## 13. Những lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách khắc phục |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Spring Data không chọn constructor dự định | Nhiều constructor không có `@PersistenceCreator` hoặc có constructor rỗng | Đánh dấu đúng constructor, hoặc dùng một all-args constructor và static factories |
-| Đối số constructor không được nạp | Thiếu `-parameters`/metadata tên hoặc tên không khớp property | Kiểm tra compiler, `@ConstructorProperties`, tên property Java |
-| JSON có `display_name` nhưng Java nhận null | Mapping `@Field` không khớp JSON, hoặc dữ liệu cũ chưa migrate | Đối chiếu body và annotation; migration có kiểm chứng |
-| Read document cũ ném `IllegalArgumentException` | Constructor mới yêu cầu field trước đây không có | Di trú dữ liệu, reader tương thích hoặc default có căn cứ |
-| Mỗi lần đọc `createdAt` lại thay đổi | Constructor persistence gọi `Instant.now()` | Giữ thời gian trong JSON và tạo mới chỉ qua factory nghiệp vụ |
-| Đã gọi `rename` nhưng save không đổi tên | Entity bất biến trả instance mới bị bỏ qua | Dùng kết quả `current.rename(...)` và `save(...)` |
-| List `final` nhưng bên ngoài vẫn sửa được | Chỉ final reference, không defensive copy | Dùng `List.copyOf` và phần tử bất biến |
-| Tải entity cũ rồi cập nhật bị xung đột | `@Version` phát hiện CAS đã thay đổi | Đọc lại, kiểm tra lại nghiệp vụ, retry có giới hạn |
-| Đọc record hoặc nested class lỗi | Constructor/record mapping, converter hoặc non-static inner class | Dùng top-level hoặc static nested, kiểm thử round-trip |
-| `findById` trả rỗng dù code constructor đúng | Sai document key hoặc bucket/scope/collection | Kiểm tra keyspace, ID thực tế và quyền truy cập |
-| Query projection không dựng được entity | Thiếu field cần thiết cho constructor hoặc metadata | Dùng DTO/projection hoặc SELECT phù hợp với mapper |
-| Generated ID không có trên instance cũ | Entity bất biến cần instance mới sau khi lưu/sinh ID | Nhận kết quả trả về, dùng constructor hoặc wither phù hợp |
-| `@Transient` luôn null sau read | Transient không tham gia persistence | Tính lại hoặc nạp từ ngữ cảnh request, không xem là field lưu trữ |
+| Spring Data picks the wrong constructor | Multiple constructors without `@PersistenceCreator`, or a stray no-arg constructor | Annotate the intended constructor, or keep one all-args constructor plus static factories |
+| Constructor arguments stay unpopulated | Missing `-parameters`/name metadata or mismatch with Java property names | Check compiler flags, `@ConstructorProperties`, and Java property names |
+| JSON has `display_name` yet Java receives null | `@Field` mismatches JSON, or legacy data not migrated | Compare body against annotations; run verified migration |
+| Reading old documents throws `IllegalArgumentException` | New constructor requires a previously absent field | Migrate data, build compatible reader, or apply justified defaults |
+| `createdAt` changes on every read | Persistence constructor calls `Instant.now()` | Store timestamp in JSON and stamp new ones only in business factories |
+| Called `rename` yet `save` did not change name | Immutable entity returned a new instance that was ignored | Use the returned `current.rename(...)` and `save(...)` |
+| `final` List can still be mutated externally | Final reference without defensive copy | Use `List.copyOf` and immutable elements |
+| Loading and updating hits conflict | `@Version` detected changed CAS | Re-read, re-check business rules, bounded retry |
+| Reading records or nested classes fails | Constructor/record mapping, converter, or non-static inner class | Use top-level or static nested types; run round-trip tests |
+| `findById` returns empty despite valid constructor | Wrong document key or bucket/scope/collection | Check keyspace, actual ID, and permissions |
+| Query projection fails to build entity | Missing constructor-required fields or metadata | Use DTO/projection or SELECT matching mapper requirements |
+| Generated ID missing on old instance | Immutable entity needs the new instance returned after save/ID generation | Capture returned result; use matching constructor or wither |
+| `@Transient` is always null after read | Transient fields do not participate in persistence | Recompute or re-attach from request context rather than treating as persisted |
 
-## 14. Bài thực hành: đơn hàng bất biến có CAS
+## 14. Practice Exercise: Immutable Order with CAS
 
-Thiết kế `Order` tại `shop.sales.orders` với các yêu cầu:
+Design `Order` in `shop.sales.orders` with these requirements:
 
-- Document key `order::125`, tổng tiền VND, trạng thái `DRAFT` hoặc `CONFIRMED`.
-- Danh sách tối đa 50 dòng hàng, mỗi dòng có `sku`, `unitPriceVnd`, `quantity`.
-- Constructor persistence khôi phục được **mọi trạng thái** kể cả `CONFIRMED`; factory nghiệp vụ tạo đơn mới với danh sách rỗng.
-- Khi thêm dòng, trả một **Order mới**; tổng tiền phải phản ánh đúng danh sách.
-- Dùng `@Version` để tránh ghi đè một Order do người khác vừa sửa.
+- Document key `order::125`, VND total amount, status `DRAFT` or `CONFIRMED`.
+- Up to 50 order lines, each with `sku`, `unitPriceVnd`, and `quantity`.
+- The persistence constructor must restore **all states** including `CONFIRMED`; a business factory creates a new draft order with an empty list.
+- Adding a line returns a **new Order**; the total amount must match the line list.
+- Use `@Version` to prevent overwriting an `Order` concurrently edited by someone else.
 
-### Lời giải tham khảo
+### Reference Solution
 
 ~~~java
 import java.util.ArrayList;
@@ -791,7 +791,7 @@ public final class Order {
         if (id == null || id.isBlank() ||
                 (!"DRAFT".equals(status) && !"CONFIRMED".equals(status)) ||
                 totalAmountVnd < 0 || lines == null || lines.size() > 50) {
-            throw new IllegalArgumentException("Trạng thái Order không hợp lệ");
+            throw new IllegalArgumentException("Invalid Order state");
         }
         this.id = id;
         this.version = version;
@@ -806,7 +806,7 @@ public final class Order {
 
     public Order addLine(OrderLine line) {
         if (!"DRAFT".equals(status) || line == null || lines.size() == 50) {
-            throw new IllegalStateException("Không thể thêm dòng");
+            throw new IllegalStateException("Cannot add line");
         }
         long nextTotal = Math.addExact(
             totalAmountVnd,
@@ -824,20 +824,20 @@ public final class Order {
     public List<OrderLine> getLines() { return lines; }
 }
 
-// Đặt OrderLine trong tệp riêng (hoặc static nested type).
+// Place OrderLine in its own file (or as a static nested type).
 public record OrderLine(String sku, long unitPriceVnd, int quantity) {
     public OrderLine {
         if (sku == null || sku.isBlank() ||
                 unitPriceVnd < 0 || quantity <= 0) {
-            throw new IllegalArgumentException("Dòng hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order line");
         }
     }
 }
 ~~~
 
-Đây là ví dụ tối giản. Trong dự án thật, bổ sung `@Scope("sales")`/`@Collection("orders")` nếu dùng collection này, kiểm tra tổng tiền ngay khi materialize (không chỉ khi thêm dòng), cùng quy tắc thuế/giảm giá/currency. `Math.addExact`/`multiplyExact` giúp phát hiện tràn số nguyên; trong thanh toán phức tạp cần kiểu tiền và quy tắc chính xác riêng.
+This is a minimal example. In a real project, add `@Scope("sales")`/`@Collection("orders")` if targeting that collection, verify the total amount upon materialization as well (not just when adding lines), and include tax/discount/currency rules. `Math.addExact`/`multiplyExact` catch integer overflow; complex payment flows require dedicated monetary types and precision rules.
 
-Với `OrderRepository extends CouchbaseRepository<Order, String>`:
+With `OrderRepository extends CouchbaseRepository<Order, String>`:
 
 ~~~java
 Order order = Order.draft("order::125")
@@ -852,41 +852,41 @@ Order revised = reloaded.addLine(
 Order updated = repository.save(revised);
 ~~~
 
-Mỗi bước dùng **instance mới**, đặc biệt sau `save` để tránh sử dụng CAS cũ.
+Each step uses the **new instance**, especially after `save` to avoid reusing a stale CAS.
 
-### Tự kiểm tra
+### Self-Check
 
-1. **Entity chỉ có một constructor đầy đủ có cần constructor rỗng không?** Không, nếu Spring Data giải quyết được tham số.
-2. **Vì sao constructor tham số `displayName` dù JSON dùng `display_name`?** Đối số gắn với property Java; `@Field` xử lý tên lưu trữ.
-3. **Khi nào `@PersistenceCreator` hữu ích nhất?** Khi có nhiều constructor hoặc một factory được chọn riêng cho persistence.
-4. **Vì sao `record` phù hợp với value object?** Có canonical constructor và state bất biến ở mức component, nhưng collection bên trong vẫn cần defensive copy.
-5. **Gọi `product.rename("A")` rồi bỏ kết quả có cập nhật object cũ không?** Không.
-6. **`@Version Long` có phải schema version không?** Không; nó biểu diễn CAS để kiểm tra optimistic locking.
-7. **Nếu document cũ thiếu `currency` nhưng constructor mới bắt buộc non-null, chuyện gì có thể xảy ra?** Lỗi materialization; cần migration hoặc đọc tương thích.
-8. **Có nên phát sinh ID mới trong constructor persistence mỗi lần đọc?** Không. ID hiện có phải được khôi phục, factory mới được tạo key khi tạo entity mới.
-9. **Dùng reactive repository có thay đổi constructor được chọn không?** Không; mapping vẫn tuân theo quy tắc entity.
-10. **Có cần secondary index để `findById("order::125")` không?** Không, đây là truy cập KV theo key.
+1. **Does an entity with a single full constructor need a no-arg constructor?** No, provided Spring Data can resolve its parameters.
+2. **Why is the constructor parameter `displayName` even though JSON uses `display_name`?** Arguments bind to Java properties; `@Field` handles the storage name.
+3. **When is `@PersistenceCreator` most useful?** When multiple constructors exist or a dedicated factory method is designated for persistence.
+4. **Why do `record`s fit value objects well?** They offer a canonical constructor and component-level immutability, though internal collections still require defensive copies.
+5. **Does calling `product.rename("A")` and ignoring the return value update the old object?** No.
+6. **Is `@Version Long` a schema version?** No; it represents CAS for optimistic locking checks.
+7. **If an older document lacks `currency` while a new constructor requires non-null, what happens?** A materialization error; migration or compatible reading is required.
+8. **Should a persistence constructor generate a new ID on every read?** No. Existing IDs must be restored; creation factories generate keys for new entities.
+9. **Does using a reactive repository change which constructor is selected?** No; mapping still follows entity rules.
+10. **Is a secondary index needed for `findById("order::125")`?** No, that is a key-based KV lookup.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Chọn rõ class root (`@Document`) và các value object lồng nhau.
-- [ ] Kiểm tra số lượng constructor; dùng `@PersistenceCreator` đúng nơi hoặc chỉ giữ một all-args constructor.
-- [ ] Bảo đảm tên tham số constructor có metadata (`-parameters`/`@ConstructorProperties`) và tương ứng với property Java.
-- [ ] Khi có `@Field("...")`, đối chiếu tên JSON với property Java và tài liệu dữ liệu cũ.
-- [ ] Khôi phục ID, CAS, thời gian tạo và trạng thái từ dữ liệu đã lưu; để factory nghiệp vụ quyết định giá trị cho entity mới.
-- [ ] Dùng `final`, defensive copy và immutable value object khi muốn bất biến thực sự.
-- [ ] Mọi thao tác thay đổi trên entity bất biến trả instance mới, và service sử dụng kết quả sau `save`.
-- [ ] Kiểm thử khi constructor gặp document thiếu field, sai kiểu, null và schema version cũ.
-- [ ] Có xử lý `OptimisticLockingFailureException` và giới hạn retry khi cập nhật đồng thời.
-- [ ] Chọn repository, template, SQL++ và reactive theo workload; mỗi đường phải materialize entity nhất quán.
-- [ ] Kiểm tra đủ keyspace bucket/scope/collection, type metadata và index khi truy vấn ngoài ID.
-- [ ] Chạy kiểm thử **ghi thật–đọc thật** cho POJO, constructor có annotation, record và collection bất biến.
+- [ ] Clearly identify root classes (`@Document`) and nested value objects.
+- [ ] Review constructor counts; place `@PersistenceCreator` properly or keep a single all-args constructor.
+- [ ] Ensure constructor parameter names have metadata (`-parameters`/`@ConstructorProperties`) and match Java properties.
+- [ ] When `@Field("...")` is present, verify JSON names against Java properties and legacy data.
+- [ ] Restore ID, CAS, creation timestamps, and statuses from persisted data; let business factories set initial values for new entities.
+- [ ] Use `final`, defensive copies, and immutable value objects when true immutability is desired.
+- [ ] Ensure all mutating operations on immutable entities return new instances, and services capture results returned by `save`.
+- [ ] Test constructors against documents with missing fields, wrong types, nulls, and older schema versions.
+- [ ] Handle `OptimisticLockingFailureException` and bound retries on concurrent updates.
+- [ ] Choose repositories, templates, SQL++, and reactive APIs based on workload; each path must materialize entities consistently.
+- [ ] Verify full bucket/scope/collection keyspace, type metadata, and indexes for non-ID queries.
+- [ ] Run **real write–read** tests covering POJOs, annotated constructors, records, and immutable collections.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): chọn constructor, `@PersistenceCreator`, bất biến, property population và mapping Couchbase.
-- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor resolution, record, wither, metadata tham số và điều kiện tối ưu hóa.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): truy cập entity theo key và query.
-- [Spring Data Couchbase — Auto-generating Keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): cách sinh ID cho entity.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): constructor resolution, `@PersistenceCreator`, immutability, property population, and Couchbase mapping.
+- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor resolution, records, withers, parameter metadata, and optimization criteria.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): accessing entities by key and queries.
+- [Spring Data Couchbase — Auto-generating Keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): generating IDs for entities.
 - [Spring Data Couchbase — Collections](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): scope/collection mapping.
-- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): phối hợp nhiều document và yêu cầu nhất quán.
+- [Spring Data Couchbase — Transactions](https://docs.spring.io/spring-data/couchbase/reference/couchbase/transactions.html): multi-document coordination and consistency requirements.

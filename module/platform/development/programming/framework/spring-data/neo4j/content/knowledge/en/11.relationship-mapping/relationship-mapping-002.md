@@ -1,55 +1,55 @@
-# Quan hệ OUTGOING, INCOMING và cách hiểu node đích
+# OUTGOING, INCOMING relationships and understanding target nodes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định hướng của relationship trong đồ thị Neo4j.
-- Giải thích ý nghĩa của `Relationship.Direction.OUTGOING` và `Relationship.Direction.INCOMING` trong Spring Data Neo4j (SDN).
-- Phân biệt node đang được ánh xạ, node được tham chiếu bởi thuộc tính Java và node ở đầu mũi tên của relationship.
-- Đọc cùng một relationship từ hai phía bằng Cypher và annotation.
-- Chọn kiểu thuộc tính đơn hoặc collection phù hợp với số node liên quan.
+- Determine the direction of a relationship in a Neo4j graph.
+- Explain the meaning of `Relationship.Direction.OUTGOING` and `Relationship.Direction.INCOMING` in Spring Data Neo4j (SDN).
+- Distinguish between the node being mapped, the node referenced by the Java property, and the node at the arrowhead of the relationship.
+- Read the same relationship from both sides using Cypher and annotations.
+- Choose a single property or a collection type appropriate for the number of related nodes.
 
-## 1. Relationship trong Neo4j luôn có hướng
+## 1. Relationships in Neo4j are always directed
 
-Một relationship trong Neo4j nối hai node, có kiểu và có hướng. Ví dụ:
+A relationship in Neo4j connects two nodes, has a type, and has a direction. For example:
 
 ```cypher
 (:Person)-[:WORKS_AT]->(:Company)
 ```
 
-Mẫu trên biểu diễn một node `Person` có relationship `WORKS_AT` đi đến node `Company`.
+The pattern above represents a `Person` node having a `WORKS_AT` relationship going to a `Company` node.
 
-Có thể hình dung:
+You can visualize it as:
 
 ```mermaid
 graph LR
     P["Person: An"] -->|"WORKS_AT"| C["Company: Acme"]
 ```
 
-Trong relationship này:
+In this relationship:
 
-- Node ở đầu bắt đầu (tail/source) là `Person`.
-- Node ở đầu mũi tên (head/target) là `Company`.
-- Kiểu relationship là `WORKS_AT`.
-- Hướng được xác định từ `Person` sang `Company`.
+- The start node (tail/source) is `Person`.
+- The arrowhead node (head/target) is `Company`.
+- The relationship type is `WORKS_AT`.
+- The direction is defined from `Person` to `Company`.
 
-Hướng là một phần của dữ liệu đồ thị. Nó có ý nghĩa nghiệp vụ: `Person -[:WORKS_AT]-> Company` có thể diễn đạt người làm việc tại công ty; nếu đảo mũi tên thành `Company -[:WORKS_AT]-> Person`, đó là một cấu trúc có hướng khác.
+Direction is part of the graph data. It carries business meaning: `Person -[:WORKS_AT]-> Company` can express that a person works at a company; if you reverse the arrow to `Company -[:WORKS_AT]-> Person`, that is a different directed structure.
 
-## 2. OUTGOING và INCOMING trong Spring Data Neo4j
+## 2. OUTGOING and INCOMING in Spring Data Neo4j
 
-Trong SDN, `@Relationship` khai báo mối liên kết giữa node hiện tại và entity được tham chiếu bởi thuộc tính Java. Thuộc tính `direction` cho biết relationship được định hướng như thế nào so với node đang được ánh xạ.
+In SDN, `@Relationship` declares the link between the current node and the entity referenced by the Java property. The `direction` attribute indicates how the relationship is oriented relative to the node being mapped.
 
-- **OUTGOING:** relationship đi ra từ node hiện tại. Node được tham chiếu bởi thuộc tính Java nằm ở đầu mũi tên.
-- **INCOMING:** relationship đi vào node hiện tại. Node được tham chiếu bởi thuộc tính Java nằm ở đầu bắt đầu của relationship.
+- **OUTGOING:** the relationship leaves the current node. The node referenced by the Java property is at the arrowhead.
+- **INCOMING:** the relationship enters the current node. The node referenced by the Java property is at the start of the relationship.
 
-Mặc định, `@Relationship` dùng hướng `OUTGOING` nếu không chỉ định `direction`. Dù dùng hướng nào, kiểu Java của thuộc tính vẫn mô tả entity ở đầu còn lại của relationship.
+By default, `@Relationship` uses the `OUTGOING` direction if `direction` is not specified. Regardless of the direction used, the Java type of the property still describes the entity at the other end of the relationship.
 
-Điểm cần ghi nhớ: INCOMING không đảo chiều relationship trong cơ sở dữ liệu. Nó nói rằng node hiện tại là đầu nhận của relationship, còn entity được tham chiếu bởi thuộc tính là node ở đầu bắt đầu.
+Key point to remember: INCOMING does not reverse the relationship in the database. It states that the current node is the receiving end of the relationship, while the entity referenced by the property is the node at the starting end.
 
-## 3. OUTGOING: relationship đi ra từ node hiện tại
+## 3. OUTGOING: relationships leaving the current node
 
-Giả sử một người làm việc tại một công ty. Entity `Person` có thể khai báo:
+Suppose a person works at a company. The `Person` entity can declare:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -85,26 +85,26 @@ public class Person {
 }
 ```
 
-Trong ví dụ, SDN đang ánh xạ node `Person`. Thuộc tính `employer` tham chiếu đến một entity `Company`. Vì hướng là `OUTGOING`, relationship bắt đầu ở `Person` và đi đến `Company`:
+In the example, SDN is mapping the `Person` node. The `employer` property references a `Company` entity. Because the direction is `OUTGOING`, the relationship starts at `Person` and goes to `Company`:
 
 ```cypher
 MATCH (person:Person)-[:WORKS_AT]->(company:Company)
 RETURN person, company
 ```
 
-Có thể đọc từ góc nhìn của object:
+This can be read from the object's perspective:
 
-- Node hiện tại: `Person`.
-- Thuộc tính quan hệ: `employer`.
-- Kiểu entity được tham chiếu: `Company`.
-- Hướng: đi ra khỏi `Person`.
-- Node ở đầu mũi tên: `Company`.
+- Current node: `Person`.
+- Relationship property: `employer`.
+- Referenced entity type: `Company`.
+- Direction: leaving `Person`.
+- Node at the arrowhead: `Company`.
 
-Vì mỗi người trong ví dụ chỉ có một công ty hiện tại, thuộc tính dùng một đối tượng `Company`. Nếu nghiệp vụ cho phép một người làm việc tại nhiều công ty, mô hình Java cần dùng collection như `List<Company>` hoặc `Set<Company>`.
+Because each person in the example has only one current company, the property uses a single `Company` object. If the business rules allow a person to work at multiple companies, the Java model needs to use a collection such as `List<Company>` or `Set<Company>`.
 
-## 4. INCOMING: relationship đi vào node hiện tại
+## 4. INCOMING: relationships entering the current node
 
-Có thể nhìn cùng quan hệ `WORKS_AT` từ phía công ty. Khi ánh xạ node `Company`, thuộc tính `employees` tham chiếu đến các node `Person` có relationship đi vào công ty:
+You can view the same `WORKS_AT` relationship from the company side. When mapping the `Company` node, the `employees` property references the `Person` nodes whose relationships enter the company:
 
 ```java
 import java.util.ArrayList;
@@ -142,78 +142,78 @@ public class Company {
 }
 ```
 
-Ở đây, SDN đang ánh xạ node `Company`. Thuộc tính `employees` tham chiếu đến entity `Person`, nhưng relationship vẫn có hướng từ người đến công ty:
+Here, SDN is mapping the `Company` node. The `employees` property references `Person` entities, yet the relationship is still directed from person to company:
 
 ```cypher
 MATCH (company:Company)<-[:WORKS_AT]-(person:Person)
 RETURN company, person
 ```
 
-Cách đọc từ góc nhìn của object:
+How to read this from the object's perspective:
 
-- Node hiện tại: `Company`.
-- Thuộc tính quan hệ: `employees`.
-- Kiểu entity được tham chiếu: `Person`.
-- Hướng: relationship đi vào `Company`.
-- Node ở đầu bắt đầu: `Person`.
+- Current node: `Company`.
+- Relationship property: `employees`.
+- Referenced entity type: `Person`.
+- Direction: relationship entering `Company`.
+- Node at the start: `Person`.
 
-Đây là điểm dễ nhầm nhất: thuộc tính `employees` nằm trên entity `Company` và chứa các đối tượng `Person`, nhưng không có nghĩa relationship đi từ công ty đến nhân viên. Mũi tên trong đồ thị vẫn chỉ từ `Person` đến `Company`.
+This is the most common point of confusion: the `employees` property resides on the `Company` entity and holds `Person` objects, but that does not mean the relationship goes from the company to the employees. The arrow in the graph still points from `Person` to `Company`.
 
-## 5. Hai cách nhìn, cùng một relationship
+## 5. Two perspectives, the same relationship
 
-Hai cách khai báo ở trên mô tả cùng một relationship trong đồ thị:
+The two declarations above describe the same relationship in the graph:
 
-- `Person.employer` dùng `OUTGOING`: từ Person đến Company.
-- `Company.employees` dùng `INCOMING`: relationship từ Person đi vào Company.
+- `Person.employer` uses `OUTGOING`: from Person to Company.
+- `Company.employees` uses `INCOMING`: relationship from Person entering Company.
 
-Hai thuộc tính Java giúp điều hướng từ hai phía trong mô hình đối tượng. Chúng không có nghĩa cần tạo hai relationship khác nhau trong Neo4j. Nếu ứng dụng cần ánh xạ hai phía, hãy giữ cùng `type` và mô tả hướng tương ứng với node đang được ánh xạ.
+The two Java properties allow navigating from either side in the object model. They do not mean two different relationships need to be created in Neo4j. If the application needs bidirectional mapping, keep the same `type` and describe the direction corresponding to the node being mapped.
 
-Trong ví dụ thực tế, cần cân nhắc cách cập nhật object graph để tránh vô tình tạo hai liên kết nghiệp vụ riêng hoặc làm hai phía của object graph không nhất quán. Chọn phía quản lý cập nhật rõ ràng trong service và kiểm tra kết quả sau khi lưu.
+In a real-world example, you need to consider how to update the object graph to avoid accidentally creating two separate business links or making the two sides of the object graph inconsistent. Choose a clear owning side for updates in your service and verify the result after saving.
 
-## 6. Đọc cùng một relationship trong Cypher theo hai thứ tự
+## 6. Reading the same relationship in Cypher in two orders
 
-Cypher cho phép viết pattern từ node nguồn đến node đích hoặc bắt đầu từ node đích rồi viết mũi tên quay về node nguồn.
+Cypher allows writing a pattern from the source node to the target node, or starting from the target node and writing the arrow pointing back from the source node.
 
-Hai truy vấn dưới đây mô tả cùng một relationship có hướng:
+The two queries below describe the same directed relationship:
 
 ```cypher
-// Bắt đầu từ Person
+// Starting from Person
 MATCH (person:Person)-[:WORKS_AT]->(company:Company)
 RETURN person.name, company.name
 ```
 
 ```cypher
-// Bắt đầu từ Company
+// Starting from Company
 MATCH (company:Company)<-[:WORKS_AT]-(person:Person)
 RETURN person.name, company.name
 ```
 
-Trong truy vấn thứ hai, phần pattern được viết từ `Company` sang `Person`, nhưng mũi tên vẫn hướng về `Company`. Vì vậy, quan hệ được lưu vẫn là:
+In the second query, the pattern is written from `Company` to `Person`, but the arrow still points toward `Company`. Therefore, the stored relationship is still:
 
 ```cypher
 (person:Person)-[:WORKS_AT]->(company:Company)
 ```
 
-Đừng suy ra hướng relationship chỉ từ thứ tự node xuất hiện trong câu truy vấn. Hãy nhìn vào mũi tên.
+Do not infer the relationship direction solely from the order in which nodes appear in the query. Look at the arrow.
 
-Một mẫu không có mũi tên như sau:
+A pattern without an arrow like the following:
 
 ```cypher
 MATCH (a:Person)-[:KNOWS]-(b:Person)
 RETURN a, b
 ```
 
-sẽ khớp relationship theo cả hai hướng. Đây là cách tìm kiếm linh hoạt trong truy vấn; nó không biến relationship trong Neo4j thành quan hệ vô hướng.
+will match relationships in both directions. This is a flexible search syntax in queries; it does not turn a relationship in Neo4j into an undirected relationship.
 
-## 7. Ví dụ khác: Movie và người tham gia diễn xuất
+## 7. Another example: Movie and cast members
 
-Giả sử mô hình phim có relationship:
+Suppose a movie model has the relationship:
 
 ```cypher
 (:Person)-[:ACTED_IN]->(:Movie)
 ```
 
-Từ phía người, ta có thể ánh xạ các bộ phim mà người đó tham gia:
+From the person side, we can map the movies that person acted in:
 
 ```java
 @Node("Person")
@@ -230,7 +230,7 @@ public class Person {
 }
 ```
 
-Từ phía phim, ta có thể ánh xạ những người tham gia:
+From the movie side, we can map the people who acted in it:
 
 ```java
 @Node("Movie")
@@ -247,59 +247,59 @@ public class Movie {
 }
 ```
 
-Hai thuộc tính tham chiếu đến node ở đầu còn lại của relationship:
+Both properties reference the node at the other end of the relationship:
 
-- `Person.movies`: từ Person đi ra đến Movie.
-- `Movie.actors`: relationship đi vào Movie từ Person.
+- `Person.movies`: leaving Person to Movie.
+- `Movie.actors`: relationship entering Movie from Person.
 
-Cypher tương ứng:
+Corresponding Cypher:
 
 ```cypher
 MATCH (person:Person)-[:ACTED_IN]->(movie:Movie)
 RETURN person, movie
 ```
 
-hoặc viết theo chiều bắt đầu từ phim:
+or written starting from the movie:
 
 ```cypher
 MATCH (movie:Movie)<-[:ACTED_IN]-(person:Person)
 RETURN movie, person
 ```
 
-Cách nhìn này hữu ích khi cùng một loại relationship cần được truy cập từ nhiều điểm bắt đầu trong ứng dụng, ví dụ xem danh sách phim của diễn viên hoặc danh sách diễn viên của một phim.
+This perspective is useful when the same relationship type needs to be accessed from multiple entry points in the application, such as viewing an actor's filmography or a movie's cast list.
 
-## 8. Chọn thuộc tính đơn hay collection
+## 8. Choosing a single property vs. a collection
 
-Hướng relationship và số lượng node liên quan là hai quyết định khác nhau.
+Relationship direction and the number of related nodes are two separate decisions.
 
-- `direction` xác định chiều relationship so với node hiện tại.
-- Kiểu thuộc tính Java xác định cách ứng dụng biểu diễn số lượng node ở đầu còn lại.
+- `direction` determines the relationship orientation relative to the current node.
+- The Java property type determines how the application represents the number of nodes at the other end.
 
-| Thuộc tính Java | Ý nghĩa mô hình |
+| Java property | Model meaning |
 | --- | --- |
-| `Company employer` | Một node Company liên quan đến Person hiện tại |
-| `List<Company> companies` | Nhiều node Company liên quan đến Person hiện tại |
-| `List<Person> employees` | Nhiều node Person có relationship hướng vào Company |
-| `Person manager` | Một node Person được tham chiếu ở đầu còn lại |
+| `Company employer` | One Company node related to the current Person |
+| `List<Company> companies` | Multiple Company nodes related to the current Person |
+| `List<Person> employees` | Multiple Person nodes with relationships pointing into Company |
+| `Person manager` | One Person node referenced at the other end |
 
-Ví dụ, nếu một công ty có nhiều nhân viên, `List<Person>` phù hợp hơn thuộc tính đơn `Person`. Nếu nghiệp vụ đảm bảo một nhân viên chỉ có một quản lý trực tiếp, thuộc tính đơn có thể phù hợp cho quan hệ đó.
+For example, if a company has many employees, `List<Person>` is more suitable than a single `Person` property. If business rules guarantee that an employee has only one direct manager, a single property can be appropriate for that relationship.
 
-Kiểu Java không tự tạo ra quy tắc duy nhất ở cấp cơ sở dữ liệu. Nếu nghiệp vụ yêu cầu một người chỉ có một công ty chính, cần bảo đảm quy tắc đó bằng quy trình ghi, constraint hoặc kiểm tra nghiệp vụ phù hợp.
+The Java type does not automatically create a uniqueness rule at the database level. If business rules require a person to have only one primary company, that rule must be enforced via write workflows, constraints, or appropriate business validation.
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-| Cách hiểu sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| `INCOMING` đảo hướng relationship đã lưu | `INCOMING` ánh xạ relationship đi vào node hiện tại; hướng lưu vẫn giữ nguyên |
-| Field trên Company chứa Person nên relationship đi từ Company đến Person | Với `INCOMING`, Person là node nguồn và Company là node đích |
-| Node được tham chiếu bởi field luôn là đầu mũi tên | Điều này đúng với OUTGOING; với INCOMING, field tham chiếu node ở đầu bắt đầu |
-| Viết Cypher bắt đầu từ Company thì Company là nguồn | Mũi tên mới quyết định hướng; `(company)<-[:WORKS_AT]-(person)` vẫn là Person → Company |
-| Dùng OUTGOING và INCOMING tạo hai relationship riêng | Hai hướng annotation có thể mô tả cùng một relationship từ hai phía |
-| Dùng `List` có nghĩa Neo4j lưu một relationship dạng danh sách | `List` là cách biểu diễn nhiều node liên quan ở Java; mỗi liên kết vẫn là relationship trong đồ thị |
+| `INCOMING` reverses the stored relationship direction | `INCOMING` maps relationships entering the current node; the stored direction remains unchanged |
+| A field on Company holds Person, so the relationship goes from Company to Person | With `INCOMING`, Person is the source node and Company is the target node |
+| The node referenced by the field is always the arrowhead | This is true for OUTGOING; with INCOMING, the field references the node at the start |
+| Writing Cypher starting from Company makes Company the source | The arrow determines the direction; `(company)<-[:WORKS_AT]-(person)` is still Person → Company |
+| Using OUTGOING and INCOMING creates two separate relationships | The two annotation directions can describe the same relationship from both sides |
+| Using `List` means Neo4j stores a list-shaped relationship | `List` is how Java represents multiple related nodes; each link is still a relationship in the graph |
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-Cho mô hình đồ thị:
+Given the graph model:
 
 ```cypher
 (:Person {name: 'An'})
@@ -307,18 +307,18 @@ Cho mô hình đồ thị:
 (:Product {name: 'Laptop'})
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. Nếu entity `Person` có field `Product purchasedProduct`, hướng nào phù hợp với relationship này?
-2. Nếu entity `Product` có field `List<Person> buyers`, hướng nào phù hợp?
-3. Khi ánh xạ `Product.buyers` bằng `INCOMING`, node `Person` nằm ở đầu nào của relationship?
-4. Hai pattern `(p:Person)-[:PURCHASED]->(x:Product)` và `(x:Product)<-[:PURCHASED]-(p:Person)` có mô tả hai relationship khác nhau không?
-5. Nếu một sản phẩm có nhiều người mua, nên dùng thuộc tính đơn hay collection ở phía `Product`?
+1. If the `Person` entity has a field `Product purchasedProduct`, which direction fits this relationship?
+2. If the `Product` entity has a field `List<Person> buyers`, which direction fits?
+3. When mapping `Product.buyers` using `INCOMING`, which end of the relationship is the `Person` node on?
+4. Do the two patterns `(p:Person)-[:PURCHASED]->(x:Product)` and `(x:Product)<-[:PURCHASED]-(p:Person)` describe two different relationships?
+5. If a product has many buyers, should you use a single property or a collection on the `Product` side?
 
-**Gợi ý:** Xác định node hiện tại của entity trước. Sau đó kiểm tra relationship đi ra khỏi hay đi vào node đó. Cuối cùng mới xác định kiểu Java của node được tham chiếu.
+**Hint:** Identify the current node of the entity first. Then check whether the relationship is leaving or entering that node. Finally, determine the Java type of the referenced node.
 
-## Kết luận
+## Conclusion
 
-`OUTGOING` biểu diễn relationship bắt đầu tại node đang được ánh xạ; `INCOMING` biểu diễn relationship kết thúc tại node đó. Thuộc tính Java luôn tham chiếu đến entity ở đầu còn lại, nhưng node được tham chiếu sẽ là đầu mũi tên với OUTGOING và đầu bắt đầu với INCOMING.
+`OUTGOING` represents a relationship starting at the node being mapped; `INCOMING` represents a relationship ending at that node. The Java property always references the entity at the other end, but the referenced node will be the arrowhead for OUTGOING and the starting end for INCOMING.
 
-Khi đọc hoặc thiết kế ánh xạ quan hệ trong Spring Data Neo4j, hãy xác định node hiện tại, kiểu relationship, hướng mũi tên trong đồ thị và node được tham chiếu. Bốn yếu tố này giúp tránh đảo chiều quan hệ, chọn đúng entity đích và giữ cho mô hình Java phản ánh chính xác cấu trúc dữ liệu Neo4j.
+When reading or designing relationship mappings in Spring Data Neo4j, identify the current node, the relationship type, the arrow direction in the graph, and the referenced node. These four elements help prevent reversing relationship directions, ensure the right target entity is chosen, and keep the Java model accurately reflecting the Neo4j data structure.

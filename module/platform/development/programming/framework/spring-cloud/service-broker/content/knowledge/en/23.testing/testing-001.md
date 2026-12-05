@@ -1,22 +1,22 @@
-# Lập ma trận kiểm thử từ khả năng công bố trong catalog
+# Building a Test Matrix from Published Catalog Capabilities
 
-Catalog của Open Service Broker API (OSB API) không chỉ là danh sách service và plan để platform hiển thị cho người dùng. Các thuộc tính trong catalog còn công bố những khả năng mà broker hỗ trợ, chẳng hạn có cho phép bind hay không, có hỗ trợ đổi plan, truy xuất instance hoặc truy xuất binding hay không. Mỗi khả năng được công bố tạo ra một hợp đồng có thể kiểm thử giữa platform và broker.
+The Open Service Broker API (OSB API) catalog is not merely a list of services and plans for the platform to display to users. Properties in the catalog also advertise the capabilities that the broker supports, such as whether binding is allowed, whether plan updates are supported, or whether instance retrieval or binding retrieval is enabled. Every published capability establishes a testable contract between the platform and the broker.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, Spring Cloud Open Service Broker (SCOSB) cung cấp model catalog, request/response và service abstraction cho các thao tác vòng đời. Ứng dụng broker cần bảo đảm catalog phản ánh đúng implementation, đồng thời các endpoint thực hiện đúng hành vi mà catalog đã công bố. Nếu catalog nói một tính năng được hỗ trợ nhưng endpoint tương ứng trả lỗi hoặc trả dữ liệu sai, platform và consumer sẽ gặp lỗi trong quá trình sử dụng.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, Spring Cloud Open Service Broker (SCOSB) provides the catalog model, request/response types, and service abstractions for lifecycle operations. The broker application must ensure that the catalog accurately reflects the implementation, while the endpoints implement the exact behavior advertised by the catalog. If the catalog states that a feature is supported, but the corresponding endpoint returns an error or incorrect data, the platform and consumers will encounter failures during usage.
 
-Bài học này trình bày cách chuyển catalog thành ma trận kiểm thử có thể truy vết. Nội dung bao gồm service-level capability, plan và schema, endpoint OSB tương ứng, ca kiểm thử thành công/thất bại, kiểm thử trạng thái và bất đồng bộ, bảo mật, tích hợp platform và cách tổ chức dữ liệu kiểm thử trong Spring.
+This lesson explains how to turn the catalog into a traceable test matrix. It covers service-level capabilities, plans and schemas, corresponding OSB endpoints, positive/negative test cases, state and asynchronous testing, security, platform integration, and how to organize test data in Spring.
 
-## 1. Catalog là hợp đồng kiểm thử
+## 1. The Catalog as a Test Contract
 
-Catalog được trả qua endpoint:
+The catalog is returned via the endpoint:
 
 ~~~http
 GET /v2/catalog
 ~~~
 
-Một service definition có thể khai báo service ID, tên, mô tả, các thuộc tính như **bindable**, **plan_updateable**, **instances_retrievable**, **bindings_retrievable**, **allow_context_updates**, các yêu cầu như **syslog_drain**, **route_forwarding**, **volume_mount**, cùng danh sách plans và schemas.
+A service definition can declare a service ID, name, description, properties such as **bindable**, **plan_updateable**, **instances_retrievable**, **bindings_retrievable**, **allow_context_updates**, requirements such as **syslog_drain**, **route_forwarding**, **volume_mount**, along with lists of plans and schemas.
 
-Ví dụ rút gọn:
+Simplified example:
 
 ~~~json
 {
@@ -48,57 +48,57 @@ Ví dụ rút gọn:
 }
 ~~~
 
-Đây là catalog minh họa. Trong hệ thống thực tế, chỉ công bố capability mà broker và provider adapter đã triển khai đầy đủ. Các field tùy chọn phải tuân theo phiên bản OSB API mà broker khai báo và platform đang sử dụng.
+This is an illustrative catalog. In a real system, only advertise capabilities that the broker and provider adapter have fully implemented. Optional fields must conform to the OSB API version declared by the broker and used by the platform.
 
-Từ catalog, người kiểm thử cần trả lời:
+From the catalog, the tester needs to answer:
 
-- Service có cho phép tạo binding không?
-- Có cho phép chuyển service instance sang plan khác không?
-- Platform có thể GET service instance hoặc GET service binding không?
-- Broker có chấp nhận cập nhật context của instance không?
-- Service yêu cầu platform hỗ trợ các tính năng như syslog drain, route forwarding hoặc volume mount không?
-- Plan có schema parameters nào cho provision, update và binding?
-- Với mỗi khả năng được bật, endpoint nào phải hoạt động và response nào phải được trả về?
+- Does the service allow creating bindings?
+- Is switching a service instance to another plan allowed?
+- Can the platform GET a service instance or GET a service binding?
+- Does the broker accept updates to an instance's context?
+- Does the service require platform support for features such as syslog drain, route forwarding, or volume mount?
+- What parameter schemas do plans have for provision, update, and binding?
+- For each enabled capability, which endpoint must operate and what response must be returned?
 
-Một catalog hợp lệ về JSON chưa đủ. Phải kiểm thử tính nhất quán giữa metadata được công bố và hành vi của broker.
+A JSON-valid catalog is not enough. You must test consistency between the published metadata and the broker's actual behavior.
 
-## 2. Phân biệt capability, plan và schema
+## 2. Distinguishing Capabilities, Plans, and Schemas
 
-Khi lập ma trận, không gom tất cả thông tin catalog thành một cột features. Cần phân biệt ba lớp:
+When building the matrix, do not lump all catalog information into a single features column. Distinguish three layers:
 
-| Lớp | Nội dung | Câu hỏi kiểm thử |
+| Layer | Content | Test Question |
 |---|---|---|
-| Service capability | bindable, plan_updateable, retrieval và context update | Service có hỗ trợ nghiệp vụ nào? |
-| Plan | Plan ID, tên, mô tả, metadata, maintenance information | Platform có nhận đúng danh sách plan và thuộc tính không? |
-| Parameter schema | Schema cho create, update hoặc binding | Request hợp lệ được chấp nhận và request sai bị từ chối như thế nào? |
+| Service capability | bindable, plan_updateable, retrieval, and context update | Which operations does the service support? |
+| Plan | Plan ID, name, description, metadata, maintenance information | Does the platform receive the correct list of plans and properties? |
+| Parameter schema | Schema for create, update, or binding | How are valid requests accepted and invalid requests rejected? |
 
-Một service có thể bindable nhưng một plan cụ thể vẫn có schema parameters riêng. Ngược lại, việc một plan có schema binding không có nghĩa service đã công bố khả năng bind. Phải kiểm tra cả service-level capability lẫn dữ liệu plan.
+A service may be bindable while a specific plan still has its own parameter schema. Conversely, a plan having a binding schema does not mean the service has advertised binding capability. Both service-level capabilities and plan data must be tested.
 
-### Bảng ánh xạ capability sang endpoint
+### Capability-to-Endpoint Mapping Table
 
-| Catalog field/capability | Hành vi cần kiểm thử |
+| Catalog field/capability | Behavior to test |
 |---|---|
-| bindable=true | Tạo binding được hỗ trợ; kiểm thử bind và unbind |
-| bindable=false | Platform không nên cung cấp luồng bind; broker từ chối request bind theo hợp đồng |
-| plan_updateable=true | Hỗ trợ update plan theo quy tắc OSB API |
-| plan_updateable=false hoặc không công bố | Không nhận yêu cầu đổi plan như một capability được hỗ trợ |
-| instances_retrievable=true | GET service instance trả thông tin theo contract |
-| instances_retrievable=false hoặc không công bố | Không giả định endpoint retrieval được hỗ trợ |
-| bindings_retrievable=true | GET binding trả dữ liệu hiện hành của binding |
-| bindings_retrievable=false hoặc không công bố | Không công bố khả năng đọc lại binding |
-| allow_context_updates=true | Kiểm thử cập nhật context theo API version hỗ trợ |
-| allow_context_updates=false hoặc không công bố | Không áp dụng thay đổi context ngoài hợp đồng |
-| requires có syslog_drain | Kiểm thử service cung cấp syslog drain URL khi bind |
-| requires có route_forwarding | Kiểm thử route service URL và tích hợp platform tương ứng |
-| requires có volume_mount | Kiểm thử volume mount response và platform support |
+| bindable=true | Binding creation is supported; test bind and unbind |
+| bindable=false | Platform should not offer a bind flow; broker rejects bind requests per contract |
+| plan_updateable=true | Plan updates are supported per OSB API rules |
+| plan_updateable=false or omitted | Do not accept plan change requests as a supported capability |
+| instances_retrievable=true | GET service instance returns information per contract |
+| instances_retrievable=false or omitted | Do not assume the retrieval endpoint is supported |
+| bindings_retrievable=true | GET binding returns current binding data |
+| bindings_retrievable=false or omitted | Do not advertise binding retrieval capability |
+| allow_context_updates=true | Test context updates per supported API version |
+| allow_context_updates=false or omitted | Do not apply context changes outside the contract |
+| requires includes syslog_drain | Test that the service provides a syslog drain URL when binding |
+| requires includes route_forwarding | Test route service URL and corresponding platform integration |
+| requires includes volume_mount | Test volume mount response and platform support |
 
-Không suy diễn rằng một field không có trong catalog tương đương với true. Với capability tùy chọn, ma trận phải ghi rõ giá trị thực tế được serialize và hành vi tương ứng.
+Do not infer that a missing field in the catalog is equivalent to true. For optional capabilities, the matrix must explicitly record the actual serialized value and its corresponding behavior.
 
-## 3. Xây dựng test inventory từ catalog
+## 3. Building a Test Inventory from the Catalog
 
-Trước khi viết test case, hãy chuyển catalog thành một inventory có cấu trúc. Mỗi service và plan cần có định danh ổn định để kết quả test có thể truy vết khi catalog thay đổi.
+Before writing test cases, convert the catalog into a structured inventory. Each service and plan needs a stable identifier so test results remain traceable when the catalog changes.
 
-Ví dụ inventory:
+Example inventory:
 
 | Service ID | Plan ID | bindable | plan_updateable | instances_retrievable | bindings_retrievable |
 |---|---|---:|---:|---:|---:|
@@ -106,9 +106,9 @@ Ví dụ inventory:
 | svc-postgresql | plan-standard | true | true | true | true |
 | svc-redis-cache | plan-cache | false | false | false | false |
 
-Bảng chỉ minh họa dữ liệu test. Trong test tự động, nên đọc catalog từ endpoint hoặc từ cùng bean cấu hình được dùng để phục vụ catalog, tránh duy trì một bản copy thủ công không đồng bộ.
+The table only illustrates test data. In automated tests, read the catalog from the endpoint or from the same configuration bean used to serve the catalog, avoiding maintaining a manual copy that can drift out of sync.
 
-Có thể dùng một record test:
+A test record can be used:
 
 ~~~java
 public record CatalogCapabilityCase(
@@ -123,51 +123,51 @@ public record CatalogCapabilityCase(
 }
 ~~~
 
-Với mỗi dòng inventory, sinh hoặc lựa chọn test case theo capability. Nếu catalog có hàng chục service và nhiều plan, có thể dùng parameterized test để tránh lặp code, nhưng tên test report vẫn phải chứa service ID, plan ID và capability đang kiểm tra.
+For each inventory row, generate or select test cases based on capability. If the catalog has dozens of services and many plans, parameterized tests can be used to avoid code duplication, while ensuring test report names still include the service ID, plan ID, and capability under test.
 
-## 4. Ma trận kiểm thử capability ở cấp service
+## 4. Service-Level Capability Test Matrix
 
-Ma trận đầu tiên kiểm tra mỗi capability được công bố có hành vi tương ứng.
+The first matrix verifies that each advertised capability has corresponding behavior.
 
-| ID | Điều kiện catalog | Request/endpoint | Kết quả mong đợi |
+| ID | Catalog Condition | Request/Endpoint | Expected Result |
 |---|---|---|---|
-| CAT-001 | Service tồn tại | GET /v2/catalog | Service xuất hiện đúng một lần theo ID |
-| CAT-002 | bindable=true | Bind instance hợp lệ | Binding được tạo theo contract |
-| CAT-003 | bindable=false | Bind instance | Broker từ chối theo contract, không tạo provider principal |
-| CAT-004 | plan_updateable=true | Update sang plan hợp lệ | Plan được cập nhật hoặc operation async được tạo |
-| CAT-005 | Không hỗ trợ plan update | Update sang plan khác | Request bị từ chối đúng contract |
-| CAT-006 | instances_retrievable=true | GET instance | Trả dữ liệu instance được phép công bố |
-| CAT-007 | Không hỗ trợ instance retrieval | GET instance | Không giả lập response thành công ngoài capability |
-| CAT-008 | bindings_retrievable=true | GET binding | Trả dữ liệu binding hiện hành |
-| CAT-009 | Không hỗ trợ binding retrieval | GET binding | Không trả credentials ngoài contract |
-| CAT-010 | allow_context_updates=true | PATCH có context update | Chỉ các field context được hỗ trợ được cập nhật |
-| CAT-011 | allow_context_updates=false | PATCH thay đổi context | Không áp dụng thay đổi không được công bố |
-| CAT-012 | requires khai báo capability | Bind tương ứng | Response và tích hợp đáp ứng yêu cầu đã khai báo |
+| CAT-001 | Service exists | GET /v2/catalog | Service appears exactly once by ID |
+| CAT-002 | bindable=true | Bind valid instance | Binding is created per contract |
+| CAT-003 | bindable=false | Bind instance | Broker rejects per contract, creates no provider principal |
+| CAT-004 | plan_updateable=true | Update to valid plan | Plan is updated or an async operation is created |
+| CAT-005 | Plan update unsupported | Update to another plan | Request is rejected per contract |
+| CAT-006 | instances_retrievable=true | GET instance | Returns instance data allowed to be published |
+| CAT-007 | Instance retrieval unsupported | GET instance | Does not mock a success response outside capability |
+| CAT-008 | bindings_retrievable=true | GET binding | Returns current binding data |
+| CAT-009 | Binding retrieval unsupported | GET binding | Does not return credentials outside contract |
+| CAT-010 | allow_context_updates=true | PATCH with context update | Only supported context fields are updated |
+| CAT-011 | allow_context_updates=false | PATCH modifying context | Does not apply unadvertised changes |
+| CAT-012 | requires declares capability | Corresponding bind | Response and integration meet declared requirements |
 
-Khi broker không hỗ trợ một endpoint retrieval, hãy kiểm tra status code và error body theo đúng phiên bản OSB API. Không chỉ kiểm tra rằng request thất bại; cần xác minh broker không đọc secret hoặc gọi provider như một side effect ngoài ý muốn.
+When the broker does not support a retrieval endpoint, verify the status code and error body according to the exact OSB API version. Do not just verify that the request fails; verify that the broker does not read secrets or call the provider as an unintended side effect.
 
-## 5. Ma trận kiểm thử catalog và plan
+## 5. Catalog and Plan Test Matrix
 
-Catalog cần ổn định về ID, quan hệ service-plan và các metadata mà platform dùng để tạo request.
+The catalog needs stability in IDs, service-plan relationships, and metadata that the platform uses to construct requests.
 
-| ID | Nội dung | Ca kiểm thử | Kết quả mong đợi |
+| ID | Item | Test Case | Expected Result |
 |---|---|---|---|
-| PLAN-001 | Service ID | ID bị thiếu hoặc trùng | Catalog không được trả cấu trúc mơ hồ |
-| PLAN-002 | Plan ID | Plan ID trong cùng service bị trùng | Test phát hiện lỗi cấu hình |
-| PLAN-003 | Plan membership | Request provision dùng plan không thuộc service | Bị từ chối |
-| PLAN-004 | Plan visibility | Plan không public hoặc không khả dụng | Không xuất hiện sai trong catalog |
-| PLAN-005 | Plan metadata | Metadata có giá trị hợp lệ | Serialize đúng schema |
-| PLAN-006 | Parameter schema | Catalog khai báo create schema | Platform đọc được schema đúng |
-| PLAN-007 | Update schema | Catalog khai báo update schema | Chỉ nhận parameters hợp lệ theo schema |
-| PLAN-008 | Binding schema | Catalog khai báo binding schema | Bind parameters được validate |
-| PLAN-009 | Maintenance info | Plan công bố maintenance metadata | Serialize đúng format và version |
-| PLAN-010 | Catalog repeatability | Gọi catalog nhiều lần | ID và capability ổn định nếu cấu hình không đổi |
+| PLAN-001 | Service ID | Missing or duplicate ID | Catalog must not return ambiguous structure |
+| PLAN-002 | Plan ID | Duplicate Plan ID within the same service | Test detects configuration error |
+| PLAN-003 | Plan membership | Provision request uses plan not belonging to service | Rejected |
+| PLAN-004 | Plan visibility | Non-public or unavailable plan | Does not appear incorrectly in catalog |
+| PLAN-005 | Plan metadata | Metadata with valid values | Serializes according to schema |
+| PLAN-006 | Parameter schema | Catalog declares create schema | Platform can read schema properly |
+| PLAN-007 | Update schema | Catalog declares update schema | Accepts only parameters valid per schema |
+| PLAN-008 | Binding schema | Catalog declares binding schema | Bind parameters are validated |
+| PLAN-009 | Maintenance info | Plan publishes maintenance metadata | Serializes with correct format and version |
+| PLAN-010 | Catalog repeatability | Call catalog multiple times | IDs and capabilities remain stable if config is unchanged |
 
-Một plan không được tham chiếu bởi service khác chỉ vì hai service có cùng tên. Mọi request phải được validate bằng cặp service ID và plan ID.
+A plan must not be referenced by another service just because two services share the same name. Every request must be validated using the service ID and plan ID pair.
 
-### Kiểm thử schema parameters
+### Testing Parameter Schemas
 
-Giả sử plan có schema create parameters:
+Suppose a plan has a create parameters schema:
 
 ~~~json
 {
@@ -195,149 +195,149 @@ Giả sử plan có schema create parameters:
 }
 ~~~
 
-Các ca kiểm thử tương ứng:
+Corresponding test cases:
 
-- storage_gb nằm trong giới hạn và region hợp lệ: chấp nhận.
-- Thiếu storage_gb: từ chối validation.
-- storage_gb nhỏ hơn 10 hoặc lớn hơn 500: từ chối.
-- Truyền số dưới dạng string khi schema yêu cầu integer: xử lý theo validator/schema contract.
-- Region không nằm trong enum: từ chối.
-- Truyền field không được hỗ trợ: áp dụng chính sách additional properties đã công bố.
-- Payload chứa secret: không ghi raw value vào log hoặc error response.
+- `storage_gb` within limits and `region` valid: accepted.
+- Missing `storage_gb`: rejected by validation.
+- `storage_gb` less than 10 or greater than 500: rejected.
+- Passing a number as a string when schema requires integer: handled according to validator/schema contract.
+- `region` not in enum: rejected.
+- Passing unsupported fields: apply the published additional properties policy.
+- Payload containing secrets: do not write raw values to logs or error responses.
 
-Cần kiểm tra schema được công bố và validator thực thi cùng một quy tắc. Không để catalog nói maximum=500 nhưng backend vẫn cho tạo resource 1.000 GB.
+Verify that the published schema and the runtime validator enforce the same rules. Never let the catalog declare `maximum=500` while the backend still allows creating a 1,000 GB resource.
 
-## 6. Ma trận provision và deprovision
+## 6. Provision and Deprovision Matrix
 
-Provision và deprovision là các nghiệp vụ nền tảng của broker, cần kiểm thử cả response đồng bộ/bất đồng bộ, persistence và side effect provider.
+Provision and deprovision are foundational broker operations requiring tests for both sync/async responses, persistence, and provider side effects.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| PROV-001 | Provision với service/plan hợp lệ | Tạo đúng instance |
-| PROV-002 | Service ID không tồn tại | Trả lỗi validation phù hợp |
-| PROV-003 | Plan ID không thuộc service | Từ chối trước provider call |
-| PROV-004 | Parameters hợp lệ theo schema | Provider nhận cấu hình đã chuẩn hóa |
-| PROV-005 | Parameters sai schema | Không tạo provider resource |
-| PROV-006 | Provider hoàn tất đồng bộ | Trả response success đúng contract |
-| PROV-007 | Provider xử lý bất đồng bộ và platform chấp nhận | Trả 202 cùng operation ID |
-| PROV-008 | Platform không chấp nhận async nhưng provider chưa hoàn tất | Không giả vờ thành công |
-| PROV-009 | Retry cùng provision request | Không tạo resource trùng |
-| PROV-010 | Provider timeout sau khi có thể đã tạo resource | Reconcile trước khi gửi create lại |
-| DEPROV-001 | Deprovision instance hợp lệ | Xóa đúng tài nguyên được quản lý |
-| DEPROV-002 | Deprovision lặp lại | Xử lý idempotent theo contract |
-| DEPROV-003 | Instance ID không tồn tại | Trả kết quả theo quy tắc OSB API |
-| DEPROV-004 | Provider từ chối xóa | Lưu lỗi và trạng thái operation chính xác |
-| DEPROV-005 | Có binding còn hoạt động | Áp dụng điều kiện lifecycle và platform contract |
+| PROV-001 | Provision with valid service/plan | Creates the right instance |
+| PROV-002 | Non-existent Service ID | Returns appropriate validation error |
+| PROV-003 | Plan ID does not belong to service | Rejected before provider call |
+| PROV-004 | Parameters valid per schema | Provider receives normalized configuration |
+| PROV-005 | Parameters violate schema | Does not create provider resource |
+| PROV-006 | Provider completes synchronously | Returns success response per contract |
+| PROV-007 | Provider processes asynchronously and platform accepts | Returns 202 with operation ID |
+| PROV-008 | Platform does not accept async but provider is incomplete | Does not pretend success |
+| PROV-009 | Retry same provision request | Does not create duplicate resource |
+| PROV-010 | Provider timeout after resource may have been created | Reconcile before re-sending create |
+| DEPROV-001 | Deprovision valid instance | Deletes the exact managed resource |
+| DEPROV-002 | Repeated deprovision | Handled idempotently per contract |
+| DEPROV-003 | Non-existent Instance ID | Returns result per OSB API rules |
+| DEPROV-004 | Provider refuses deletion | Stores error and operation state accurately |
+| DEPROV-005 | Active bindings still exist | Enforces lifecycle conditions and platform contract |
 
-Với mỗi test, kiểm tra đồng thời:
+For each test, simultaneously verify:
 
-- HTTP status và response body.
-- Instance state trong database.
-- Operation record nếu bất đồng bộ.
-- Provider adapter được gọi đúng số lần.
+- HTTP status and response body.
+- Instance state in database.
+- Operation record if asynchronous.
+- Provider adapter called the exact expected number of times.
 - External resource mapping.
-- Log không chứa credentials hoặc raw secret parameters.
+- Logs do not contain credentials or raw secret parameters.
 
-## 7. Ma trận bind, unbind và binding retrieval
+## 7. Bind, Unbind, and Binding Retrieval Matrix
 
-Chỉ tạo test bind nếu catalog công bố bindable=true. Nếu bindable false, test âm phải chứng minh broker từ chối request và không tạo principal ở provider.
+Only create bind tests if the catalog advertises `bindable=true`. If `bindable` is false, negative tests must prove the broker rejects requests and creates no principal on the provider.
 
-| ID | Điều kiện | Hành động | Kết quả mong đợi |
+| ID | Condition | Action | Expected Result |
 |---|---|---|---|
-| BIND-001 | bindable=true | Bind request hợp lệ | Tạo binding riêng |
-| BIND-002 | bindable=false | Bind request | Từ chối, không có provider side effect |
-| BIND-003 | Binding schema hợp lệ | Bind với parameters | Tạo credentials theo schema |
-| BIND-004 | Binding schema sai | Bind với parameters lỗi | Từ chối validation |
-| BIND-005 | Instance không tồn tại | Bind | Not found theo contract |
-| BIND-006 | Binding ID đã tồn tại với cùng request | Retry bind | Trả kết quả idempotent |
-| BIND-007 | Binding ID tồn tại với request khác | Bind lại | Từ chối conflict theo contract |
-| UNBIND-001 | Binding ACTIVE | Unbind | Thu hồi đúng credential/principal |
-| UNBIND-002 | Binding đã REVOKED | Unbind lặp lại | Xử lý idempotent |
-| UNBIND-003 | Provider revoke timeout | Unbind | Giữ trạng thái chưa kết luận và hỗ trợ retry |
-| GETBIND-001 | bindings_retrievable=true | GET binding hợp lệ | Trả đúng credentials hiện hành |
-| GETBIND-002 | bindings_retrievable=false | GET binding | Không công bố khả năng retrieval |
-| GETBIND-003 | Binding thuộc instance khác | GET binding | Không trả dữ liệu binding đó |
-| GETBIND-004 | Binding đã revoke | GET binding | Không trả secret đã thu hồi |
+| BIND-001 | bindable=true | Valid bind request | Creates dedicated binding |
+| BIND-002 | bindable=false | Bind request | Rejected, no provider side effect |
+| BIND-003 | Valid binding schema | Bind with parameters | Generates credentials per schema |
+| BIND-004 | Invalid binding schema | Bind with erroneous parameters | Rejected by validation |
+| BIND-005 | Non-existent instance | Bind | Not found per contract |
+| BIND-006 | Binding ID already exists with same request | Retry bind | Returns idempotent result |
+| BIND-007 | Binding ID exists with different request | Bind again | Rejects conflict per contract |
+| UNBIND-001 | Binding ACTIVE | Unbind | Revokes exact credential/principal |
+| UNBIND-002 | Binding already REVOKED | Repeated unbind | Handled idempotently |
+| UNBIND-003 | Provider revoke timeout | Unbind | Keeps inconclusive state and supports retry |
+| GETBIND-001 | bindings_retrievable=true | Valid GET binding | Returns exact current credentials |
+| GETBIND-002 | bindings_retrievable=false | GET binding | Does not advertise retrieval capability |
+| GETBIND-003 | Binding belongs to another instance | GET binding | Does not return that binding's data |
+| GETBIND-004 | Revoked binding | GET binding | Does not return revoked secret |
 
-Với GET binding, test cần kiểm tra response allowlist. Không trả secret reference, provider admin token, dữ liệu tenant khác hoặc field nội bộ chỉ vì chúng có trong database entity.
+For GET binding, tests must verify a response allowlist. Do not return secret references, provider admin tokens, other tenants' data, or internal fields simply because they exist on the database entity.
 
-## 8. Ma trận update và context update
+## 8. Update and Context Update Matrix
 
-Nếu service công bố plan_updateable=true, phải kiểm tra khả năng update theo những điều kiện OSB API cho phép. Các trường hợp phổ biến gồm update parameters, chuyển plan khi được hỗ trợ và xử lý bất đồng bộ.
+If a service advertises `plan_updateable=true`, update capabilities must be tested under the conditions permitted by the OSB API. Common cases include parameter updates, switching plans when supported, and asynchronous processing.
 
-| ID | Điều kiện | Hành động | Kết quả mong đợi |
+| ID | Condition | Action | Expected Result |
 |---|---|---|---|
-| UPDATE-001 | Plan updateable | Update với parameters hợp lệ | Provider nhận thay đổi được hỗ trợ |
-| UPDATE-002 | Plan updateable | Chuyển sang plan hợp lệ | Plan đích được áp dụng |
-| UPDATE-003 | Plan updateable | Chuyển sang plan không tồn tại | Từ chối |
-| UPDATE-004 | Plan không updateable | Yêu cầu đổi plan | Từ chối theo contract |
-| UPDATE-005 | Update schema có giới hạn | Vượt quota | Từ chối trước provider side effect |
-| UPDATE-006 | Provider update async | Poll last_operation | Trạng thái tiến triển và kết thúc chính xác |
-| UPDATE-007 | Retry update cùng operation | Gửi lại request | Không áp dụng thay đổi hai lần |
-| CONTEXT-001 | allow_context_updates=true | Context update hợp lệ | Lưu context đã validate |
-| CONTEXT-002 | allow_context_updates=false | Thử thay đổi context | Không cập nhật |
-| CONTEXT-003 | Context có field ngoài allowlist | Update context | Không nhận field không được hỗ trợ |
-| CONTEXT-004 | Context update lặp | Gửi lại cùng nội dung | Kết quả ổn định, không tạo side effect thừa |
+| UPDATE-001 | Plan updateable | Update with valid parameters | Provider receives supported changes |
+| UPDATE-002 | Plan updateable | Switch to valid plan | Target plan is applied |
+| UPDATE-003 | Plan updateable | Switch to non-existent plan | Rejected |
+| UPDATE-004 | Plan not updateable | Request plan change | Rejected per contract |
+| UPDATE-005 | Update schema has limits | Exceed quota | Rejected before provider side effect |
+| UPDATE-006 | Provider update async | Poll last_operation | State progresses and finishes accurately |
+| UPDATE-007 | Retry update with same operation | Resend request | Does not apply changes twice |
+| CONTEXT-001 | allow_context_updates=true | Valid context update | Saves validated context |
+| CONTEXT-002 | allow_context_updates=false | Attempt to change context | Does not update |
+| CONTEXT-003 | Context has fields outside allowlist | Update context | Does not accept unsupported fields |
+| CONTEXT-004 | Repeated context update | Resend same payload | Stable result, creates no extra side effects |
 
-Không suy luận rằng plan_updateable=true cho phép thay đổi mọi thuộc tính của instance. Chỉ các thay đổi được OSB API, plan schema và implementation hỗ trợ mới được chấp nhận.
+Do not infer that `plan_updateable=true` allows changing every property of an instance. Only changes supported by the OSB API, plan schema, and implementation are accepted.
 
-## 9. Kiểm thử requires và các tính năng platform
+## 9. Testing `requires` and Platform Features
 
-Trường **requires** trong service definition có thể công bố các tính năng platform mà service cần, chẳng hạn **syslog_drain**, **route_forwarding** hoặc **volume_mount**. Nếu khai báo một yêu cầu, cần kiểm tra cả catalog serialization và response binding tương ứng.
+The **requires** field in a service definition can advertise platform features needed by the service, such as **syslog_drain**, **route_forwarding**, or **volume_mount**. If a requirement is declared, both catalog serialization and the corresponding binding response must be tested.
 
-| Capability yêu cầu | Kiểm thử response | Kiểm thử tích hợp |
+| Required Capability | Response Test | Integration Test |
 |---|---|---|
-| syslog_drain | Có syslog_drain_url hợp lệ khi bind theo offering | Platform cấu hình log drain và gửi log |
-| route_forwarding | Có route_service_url hợp lệ nếu service hỗ trợ | Platform thiết lập route forwarding |
-| volume_mount | volume_mounts đúng cấu trúc và quyền | Platform mount volume theo contract |
+| syslog_drain | Valid `syslog_drain_url` present on bind per offering | Platform configures log drain and ships logs |
+| route_forwarding | Valid `route_service_url` present if supported by service | Platform sets up route forwarding |
+| volume_mount | `volume_mounts` has valid structure and permissions | Platform mounts volume per contract |
 
-Không công bố requires chỉ vì broker có thể tạo một URL hoặc trả một object. Phải có provider capability, response model và platform integration tương ứng. Nếu platform test environment không hỗ trợ một capability, ghi rõ phần kiểm thử contract đã chạy và phần end-to-end còn thiếu.
+Do not declare `requires` merely because the broker can construct a URL or return an object. There must be corresponding provider capability, response model, and platform integration. If the platform test environment does not support a capability, explicitly document which contract tests ran and which end-to-end tests are missing.
 
-## 10. Ma trận asynchronous operation và last_operation
+## 10. Asynchronous Operation and `last_operation` Matrix
 
-Các operation dài thường trả 202 và yêu cầu platform polling. Catalog không thay thế việc kiểm thử operation store; capability và endpoint phải được kiểm tra cùng nhau.
+Long-running operations typically return 202 and require platform polling. The catalog does not replace testing the operation store; capability and endpoints must be tested together.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| ASYNC-001 | Platform gửi accepts_incomplete=true và provider chưa xong | Trả 202 và operation ID |
-| ASYNC-002 | Operation đang chạy | last_operation trả in progress |
-| ASYNC-003 | Operation hoàn tất thành công | last_operation trả succeeded |
-| ASYNC-004 | Operation thất bại cuối cùng | last_operation trả failed |
-| ASYNC-005 | Operation ID không thuộc instance | Không tiết lộ operation khác |
-| ASYNC-006 | Poll cùng operation nhiều lần | Không tạo thêm provider side effect |
-| ASYNC-007 | Broker restart khi operation đang chạy | Worker phục hồi từ trạng thái bền vững |
-| ASYNC-008 | Queue giao message lặp | Worker idempotent |
-| ASYNC-009 | Provider trả operation ID riêng | Broker lưu và theo dõi đúng operation |
-| ASYNC-010 | Provider timeout, kết quả chưa rõ | Reconciliation trước retry |
+| ASYNC-001 | Platform sends `accepts_incomplete=true` and provider is incomplete | Returns 202 and operation ID |
+| ASYNC-002 | Operation is running | `last_operation` returns `in progress` |
+| ASYNC-003 | Operation completes successfully | `last_operation` returns `succeeded` |
+| ASYNC-004 | Operation fails permanently | `last_operation` returns `failed` |
+| ASYNC-005 | Operation ID does not belong to instance | Does not leak other operations |
+| ASYNC-006 | Poll same operation multiple times | Does not trigger additional provider side effects |
+| ASYNC-007 | Broker restarts while operation is running | Worker recovers from persistent state |
+| ASYNC-008 | Queue delivers duplicate messages | Worker is idempotent |
+| ASYNC-009 | Provider returns its own operation ID | Broker stores and tracks the right operation |
+| ASYNC-010 | Provider timeout, outcome unknown | Reconciliation before retry |
 
-Kiểm tra rằng operation ID ổn định, instance state nhất quán với operation result và description không chứa secret. Không trả các trạng thái nội bộ tùy ý nếu OSB API quy định tập giá trị khác.
+Verify that the operation ID is stable, instance state is consistent with the operation result, and description does not contain secrets. Do not return arbitrary internal states when the OSB API specifies a distinct set of values.
 
-## 11. Ma trận bảo mật và phân quyền
+## 11. Security and Authorization Matrix
 
-Catalog có thể công bố khả năng hợp lệ nhưng endpoint vẫn có thể bị khai thác nếu authorization và tenant isolation sai. Mỗi capability nên có test âm về caller, resource ownership và dữ liệu trả về.
+The catalog may advertise valid capabilities while endpoints can still be exploited if authorization and tenant isolation are flawed. Each capability should have negative tests for caller identity, resource ownership, and returned data.
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| SEC-001 | Request không có broker authentication hợp lệ | 401/403 theo cấu hình |
-| SEC-002 | Caller tenant A truy cập instance tenant B | Từ chối |
-| SEC-003 | Binding ID thuộc instance khác | Không trả credentials |
-| SEC-004 | GET binding hợp lệ | Chỉ trả credentials của binding đó |
-| SEC-005 | Catalog public metadata | Không chứa provider credential hoặc secret |
-| SEC-006 | Parameters chứa secret | Log và trace đã redacted |
-| SEC-007 | Provider permission denied | Không tự mở rộng quyền |
-| SEC-008 | Request parameters chọn provider account tùy ý | Bị từ chối hoặc bỏ qua theo policy |
-| SEC-009 | Unbind một binding | Không thu hồi credential binding khác |
-| SEC-010 | Deprovision một instance | Không xóa resource ngoài ownership |
+| SEC-001 | Request without valid broker authentication | 401/403 per configuration |
+| SEC-002 | Tenant A caller accesses Tenant B instance | Rejected |
+| SEC-003 | Binding ID belongs to another instance | Does not return credentials |
+| SEC-004 | Valid GET binding | Returns only credentials for that binding |
+| SEC-005 | Catalog public metadata | Contains no provider credentials or secrets |
+| SEC-006 | Parameters contain secrets | Logs and traces are redacted |
+| SEC-007 | Provider permission denied | Does not escalate privileges automatically |
+| SEC-008 | Request parameters choose arbitrary provider account | Rejected or ignored per policy |
+| SEC-009 | Unbind one binding | Does not revoke credentials of other bindings |
+| SEC-010 | Deprovision one instance | Does not delete resources outside ownership |
 
-Test bảo mật phải kiểm tra cả status code, response body, database state và provider call count. Chỉ xác minh HTTP 403 là chưa đủ nếu broker đã gọi provider trước khi từ chối.
+Security tests must verify status code, response body, database state, and provider call count. Checking HTTP 403 alone is insufficient if the broker already called the provider before rejecting the request.
 
-## 12. Từ ma trận sang traceability
+## 12. From Matrix to Traceability
 
-Mỗi capability hoặc schema field cần có liên kết tới test ID. Có thể duy trì bảng traceability trong test management hoặc test source.
+Each capability or schema field needs a link to a test ID. A traceability table can be maintained in test management or test source.
 
-Ví dụ:
+Example:
 
-| Catalog source | Capability/field | Test ID | Endpoint | Nhóm test |
+| Catalog source | Capability/field | Test ID | Endpoint | Test Group |
 |---|---|---|---|---|
 | svc-postgresql | bindable=true | BIND-001, BIND-003, UNBIND-001 | PUT/DELETE binding | Contract + integration |
 | svc-postgresql | plan_updateable=true | UPDATE-001, UPDATE-002 | PATCH instance | Contract + provider |
@@ -347,13 +347,13 @@ Ví dụ:
 | svc-postgresql/plan-small | create schema | PROV-004, PROV-005 | PUT instance | Schema + provider |
 | svc-postgresql/plan-small | binding schema | BIND-003, BIND-004 | PUT binding | Schema + provider |
 
-Nếu catalog đổi từ bindings_retrievable=false sang true, pipeline nên báo thiếu test GET binding. Nếu capability bị tắt, test tích cực tương ứng cần được cập nhật thành test âm để xác nhận broker không tiếp tục quảng bá hành vi cũ.
+If the catalog changes from `bindings_retrievable=false` to `true`, the pipeline should flag missing GET binding tests. If a capability is disabled, the corresponding positive tests should be updated to negative tests to confirm the broker no longer advertises or permits the old behavior.
 
-## 13. Kiểm thử catalog endpoint với Spring
+## 13. Testing the Catalog Endpoint with Spring
 
-Trong ứng dụng SCOSB, catalog được xây dựng từ service definition và được framework phục vụ qua endpoint OSB. Có thể dùng **WebTestClient** để kiểm tra JSON được serialize thực tế.
+In an SCOSB application, the catalog is built from service definitions and served by the framework via the OSB endpoint. **WebTestClient** can be used to inspect the actual serialized JSON.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -389,11 +389,11 @@ class CatalogContractTest {
 }
 ~~~
 
-Ví dụ cần điều chỉnh API version, authentication và test catalog fixture theo cấu hình dự án. Không cố định index [0] nếu catalog có nhiều service và thứ tự không được bảo đảm; nên tìm service theo ID bằng JSONPath phù hợp hoặc parse response thành model rồi assert theo ID.
+Examples should adjust the API version, authentication, and test catalog fixtures according to the project configuration. Do not hardcode index `[0]` if the catalog has multiple services and ordering is not guaranteed; locate services by ID using an appropriate JSONPath or parse the response into a model and assert by ID.
 
-### Kiểm tra capability và endpoint trong cùng test suite
+### Checking Capabilities and Endpoints in the Same Test Suite
 
-Một test catalog riêng chỉ chứng minh metadata. Nên có test tương ứng cho endpoint được công bố. Có thể đặt tên theo cùng test ID:
+A standalone catalog test only proves metadata. There should be corresponding tests for each advertised endpoint. Tests can be named with the same test ID:
 
 ~~~java
 @Test
@@ -404,60 +404,60 @@ void bindingRetrievalCapabilityHasWorkingEndpoint() {
 }
 ~~~
 
-Không cần gọi provider thật trong unit test. Dùng provider adapter giả để xác minh application service và repository; dùng sandbox/Testcontainers cho integration test khi cần kiểm tra persistence, HTTP và queue.
+There is no need to call a real provider in unit tests. Use a fake provider adapter to verify application services and repositories; use a sandbox/Testcontainers for integration tests when verifying persistence, HTTP, and queues.
 
-## 14. Kiểm thử endpoint theo hợp đồng OSB API
+## 14. Testing Endpoints Against the OSB API Contract
 
-Với từng endpoint, xác minh:
+For each endpoint, verify:
 
-- HTTP method và path.
-- Header API version.
-- Authentication và authorization.
-- Request body hợp lệ/không hợp lệ.
-- Status code và response JSON.
-- Error response có cấu trúc đúng.
-- Side effect provider có xảy ra đúng lúc và đúng số lần.
-- Instance, binding và operation state sau request.
-- Idempotency khi request lặp.
-- Không tiết lộ secret hoặc dữ liệu tenant khác.
+- HTTP method and path.
+- API version header.
+- Authentication and authorization.
+- Valid/invalid request bodies.
+- Status code and JSON response.
+- Properly structured error responses.
+- Whether provider side effects occur at the right time and the exact number of times.
+- Instance, binding, and operation state after the request.
+- Idempotency on repeated requests.
+- No leakage of secrets or other tenants' data.
 
-Các endpoint thường cần có trong test inventory:
+Endpoints typically needed in the test inventory:
 
-| Nghiệp vụ | Endpoint |
+| Operation | Endpoint |
 |---|---|
 | Catalog | GET /v2/catalog |
 | Provision | PUT /v2/service_instances/{instance_id} |
-| Fetch instance (nếu hỗ trợ) | GET /v2/service_instances/{instance_id} |
+| Fetch instance (if supported) | GET /v2/service_instances/{instance_id} |
 | Update | PATCH /v2/service_instances/{instance_id} |
 | Deprovision | DELETE /v2/service_instances/{instance_id} |
 | Last operation | GET /v2/service_instances/{instance_id}/last_operation |
 | Bind | PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} |
-| Get binding (nếu hỗ trợ) | GET /v2/service_instances/{instance_id}/service_bindings/{binding_id} |
+| Get binding (if supported) | GET /v2/service_instances/{instance_id}/service_bindings/{binding_id} |
 | Unbind | DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id} |
 
-Các endpoint retrieval chỉ đưa vào nhóm test thành công khi catalog công bố capability tương ứng. Tuy nhiên, vẫn nên có test âm cho trường hợp capability không được hỗ trợ.
+Retrieval endpoints are only included in positive test suites when the catalog advertises the corresponding capability. However, negative tests should still exist for cases where the capability is not supported.
 
-## 15. Phân tầng test để tránh phụ thuộc không cần thiết
+## 15. Layering Tests to Avoid Unnecessary Dependencies
 
-Không phải mọi test case đều cần khởi chạy Cloud Foundry hoặc provider thật. Có thể chia test theo tầng:
+Not every test case needs to spin up Cloud Foundry or a real provider. Tests can be divided into layers:
 
-| Tầng | Mục tiêu | Thành phần |
+| Layer | Objective | Components |
 |---|---|---|
-| Unit | Kiểm tra validation, state transition và mapping | Application service, validator, mapper |
-| Catalog contract | Kiểm tra catalog JSON và capability | SCOSB endpoint, service definitions |
-| HTTP integration | Kiểm tra path, header, status và response | Spring Boot, WebTestClient |
-| Persistence integration | Kiểm tra transaction, constraint, locking | Database thật/Testcontainers |
-| Provider contract | Kiểm tra adapter gọi đúng API | Mock server hoặc provider sandbox |
-| Async integration | Kiểm tra outbox, queue, worker, retry | Database và message broker test |
-| Platform end-to-end | Kiểm tra cách platform sử dụng catalog và lifecycle | Cloud Foundry/Kubernetes test environment |
+| Unit | Verify validation, state transitions, and mapping | Application service, validator, mapper |
+| Catalog contract | Verify catalog JSON and capabilities | SCOSB endpoint, service definitions |
+| HTTP integration | Verify paths, headers, statuses, and responses | Spring Boot, WebTestClient |
+| Persistence integration | Verify transactions, constraints, locking | Real database/Testcontainers |
+| Provider contract | Verify adapter calls the right API | Mock server or provider sandbox |
+| Async integration | Verify outbox, queue, worker, retry | Database and test message broker |
+| Platform end-to-end | Verify how platform consumes catalog and lifecycle | Cloud Foundry/Kubernetes test environment |
 
-Tầng thấp giúp phát hiện lỗi nhanh; tầng cao xác nhận các thành phần thực sự phối hợp. Không thay thế toàn bộ integration test bằng mock, vì mock không chứng minh serialization, transaction, RBAC hay provider API tương thích.
+Lower layers catch bugs quickly; higher layers confirm components actually work together. Never replace all integration tests with mocks, because mocks do not prove serialization, transactions, RBAC, or provider API compatibility.
 
-## 16. Dữ liệu test và cách đặt tên test
+## 16. Test Data and Test Naming Conventions
 
-Dữ liệu test nên được tạo theo service ID, plan ID và capability. Tránh dùng một fixture chung khiến test vô tình kiểm tra service khác.
+Test data should be organized by service ID, plan ID, and capability. Avoid using a single shared fixture that causes a test to accidentally verify the wrong service.
 
-Ví dụ cấu trúc fixture:
+Example fixture structure:
 
 ~~~text
 catalog-fixtures/
@@ -476,9 +476,9 @@ binding-fixtures/
   binding-revoked.json
 ~~~
 
-Nếu repository không dùng thư mục fixture như ví dụ, có thể đặt fixture trong test resources hoặc factory. Không cần tạo file fixture cho mọi tổ hợp; dùng builder/parameterized data khi dữ liệu nhỏ và dễ đọc.
+If the repository does not use a fixture directory like the example, fixtures can live in test resources or factories. There is no need to create fixture files for every combination; use builders/parameterized data when payloads are small and readable.
 
-Tên test nên mô tả capability và kỳ vọng, ví dụ:
+Test names should describe the capability and expectation, for example:
 
 - catalog_shouldAdvertiseBindingRetrievalOnlyWhenImplemented
 - nonBindableService_shouldRejectBindWithoutProviderSideEffect
@@ -486,74 +486,73 @@ Tên test nên mô tả capability và kỳ vọng, ví dụ:
 - bindingRetrieval_shouldReturnCredentialsForRequestedBindingOnly
 - contextUpdate_shouldRejectChangesWhenCapabilityIsDisabled
 
-Tên rõ giúp báo cáo CI cho biết capability nào bị lỗi mà không cần đọc toàn bộ test source.
+Clear names help CI reports identify which capability failed without having to read the entire test source.
 
-## 17. Quản lý thay đổi catalog và regression test
+## 17. Managing Catalog Changes and Regression Testing
 
-Catalog là API contract với platform. Khi thay đổi service definition, hãy kiểm tra tác động tới platform đã đăng ký broker và consumer hiện hữu.
+The catalog is an API contract with the platform. When changing service definitions, check the impact on platforms where the broker is registered and on existing consumers.
 
-Một quy trình regression:
+A regression workflow:
 
-1. Lấy catalog hiện tại và catalog mới.
-2. So sánh service ID, plan ID, capability và schema.
-3. Phát hiện capability mới bật hoặc capability cũ bị tắt.
-4. Tạo test bắt buộc cho hành vi mới.
-5. Chạy regression cho endpoint và state transition liên quan.
-6. Kiểm tra plan cũ và instance đã provision vẫn được xử lý.
-7. Xác minh response không làm lộ dữ liệu hoặc phá compatibility.
-8. Lưu catalog snapshot hoặc contract test artifact theo release.
+1. Retrieve the current catalog and the new catalog.
+2. Compare service IDs, plan IDs, capabilities, and schemas.
+3. Identify newly enabled capabilities or disabled old capabilities.
+4. Create mandatory tests for the new behavior.
+5. Run regression tests for the affected endpoints and state transitions.
+6. Verify that old plans and already-provisioned instances are still handled properly.
+7. Verify that responses do not leak data or break compatibility.
+8. Save the catalog snapshot or contract test artifact per release.
 
-Không chỉ so sánh số lượng service. Một thay đổi từ bindable=false sang true có thể yêu cầu implementation bind, secret storage, unbind và security test. Một thay đổi plan_updateable=true có thể yêu cầu update workflow, async operation và provider capability.
+Do not compare only the number of services. A change from `bindable=false` to `true` may require bind implementation, secret storage, unbind, and security tests. A change to `plan_updateable=true` may require an update workflow, async operations, and provider capabilities.
 
-## 18. Các lỗi thường gặp khi lập ma trận
+## 18. Common Pitfalls When Building the Matrix
 
-**Chỉ kiểm tra catalog trả HTTP 200.** Điều này không chứng minh các capability đã khai báo hoạt động. Hãy liên kết từng field với endpoint và expected behavior.
+**Checking only that the catalog returns HTTP 200.** This does not prove the declared capabilities work. Link every field to an endpoint and expected behavior.
 
-**Chỉ viết test cho happy path.** Capability cần có negative test, ví dụ bindable false, plan không hợp lệ, tenant sai và secret đã revoke.
+**Writing tests only for happy paths.** Capabilities need negative tests, such as `bindable=false`, invalid plans, wrong tenants, and revoked secrets.
 
-**Bỏ qua plan schema.** Catalog có thể khai báo giới hạn parameters nhưng backend không validate hoặc validate khác schema.
+**Ignoring plan schemas.** The catalog might declare parameter limits while the backend does not validate them or validates them differently from the schema.
 
-**Dùng một fixture cho mọi service.** Fixture chung có thể che lỗi capability hoặc plan ID bị nhầm.
+**Using a single fixture for all services.** Shared fixtures can mask capability bugs or mismatched plan IDs.
 
-**Không kiểm thử side effect.** Request bị từ chối vẫn có thể đã gọi provider. Kiểm tra provider call count và database state.
+**Not testing side effects.** A rejected request may still have called the provider. Verify provider call counts and database state.
 
-**Bỏ qua async operation.** 202 chỉ là chấp nhận xử lý; cần test operation ID, polling, retry và recovery.
+**Ignoring async operations.** 202 only acknowledges acceptance; you must test operation IDs, polling, retries, and recovery.
 
-**Coi capability không công bố là true.** Không tự bật test thành công cho endpoint retrieval hoặc update khi catalog không hỗ trợ.
+**Treating undeclared capabilities as true.** Do not enable positive tests for retrieval or update endpoints when the catalog does not support them.
 
-**Chỉ dùng mock.** Mock không xác minh database constraint, queue durability, API serialization hoặc platform behavior.
+**Relying solely on mocks.** Mocks do not verify database constraints, queue durability, API serialization, or platform behavior.
 
-**Không cập nhật regression khi catalog đổi.** Catalog và test inventory sẽ lệch nhau theo thời gian.
+**Failing to update regression tests when the catalog changes.** The catalog and test inventory will drift apart over time.
 
-## 19. Quy trình lập và duy trì ma trận
+## 19. Workflow for Creating and Maintaining the Matrix
 
-Có thể áp dụng quy trình sau cho mỗi release broker:
+The following workflow can be applied to each broker release:
 
-1. Đọc catalog output thực tế của build hoặc môi trường test.
-2. Lập inventory theo service ID và plan ID.
-3. Ghi lại tất cả capability và requires được công bố.
-4. Lấy schemas của provision, update và binding.
-5. Ánh xạ từng field sang endpoint, state transition và provider action.
-6. Viết test tích cực cho capability được bật.
-7. Viết test âm cho capability bị tắt, request sai và caller không có quyền.
-8. Thêm test async, idempotency, recovery và security khi có side effect.
-9. Chạy unit, contract, integration và platform test phù hợp.
-10. Lưu test report và catalog snapshot để truy vết regression.
-11. Khi catalog đổi, cập nhật inventory và test ID cùng một thay đổi.
+1. Read the actual catalog output from the build or test environment.
+2. Build an inventory by service ID and plan ID.
+3. Record all advertised capabilities and `requires`.
+4. Extract schemas for provision, update, and binding.
+5. Map each field to endpoints, state transitions, and provider actions.
+6. Write positive tests for enabled capabilities.
+7. Write negative tests for disabled capabilities, invalid requests, and unauthorized callers.
+8. Add async, idempotency, recovery, and security tests wherever side effects exist.
+9. Run appropriate unit, contract, integration, and platform tests.
+10. Save test reports and catalog snapshots for regression traceability.
+11. When the catalog changes, update the inventory and test IDs in the same change.
 
-Ma trận cần được duy trì như một phần của hợp đồng phát hành. Nếu một capability không có test liên kết, hãy xem đó là khoảng trống kiểm chứng trước khi phát hành.
+The matrix must be maintained as part of the release contract. If a capability has no linked tests, treat it as a verification gap before release.
 
-## Kết luận
+## Conclusion
 
-Lập ma trận kiểm thử từ catalog giúp biến metadata của OSB API thành các kỳ vọng có thể xác minh. Mỗi service capability như **bindable**, **plan_updateable**, **instances_retrievable**, **bindings_retrievable** và **allow_context_updates** cần được liên kết với endpoint, trạng thái và side effect tương ứng. Plan và parameter schemas cần có test riêng cho dữ liệu hợp lệ, không hợp lệ và giới hạn. Trong Spring Cloud Service Broker, kết hợp catalog contract test với HTTP integration, persistence, provider, async và security test giúp bảo đảm broker chỉ công bố những khả năng thực sự hoạt động và giữ catalog đồng bộ với implementation qua từng release.
+Building a test matrix from the catalog turns OSB API metadata into verifiable expectations. Each service capability—such as **bindable**, **plan_updateable**, **instances_retrievable**, **bindings_retrievable**, and **allow_context_updates**—must be linked to its corresponding endpoints, states, and side effects. Plans and parameter schemas need dedicated tests for valid, invalid, and boundary inputs. In Spring Cloud Service Broker, combining catalog contract tests with HTTP integration, persistence, provider, async, and security tests ensures the broker only advertises capabilities that genuinely work and keeps the catalog synchronized with the implementation across releases.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — catalog, service capabilities, plans, schemas và endpoint lifecycle.
-- [Open Service Broker API — API Versioning](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md#api-versioning) — cách platform và broker thương lượng phiên bản API.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — catalog model, service abstraction và request/response.
-- [Spring Boot Testing](https://docs.spring.io/spring-boot/reference/testing/index.html) — kiểm thử ứng dụng Spring Boot.
-- [Spring Framework WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html) — kiểm thử HTTP endpoint reactive.
-- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — parameterized test và test lifecycle.
-- [Testcontainers Documentation](https://java.testcontainers.org/) — kiểm thử tích hợp với database và message broker thật.
-
+- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — catalog, service capabilities, plans, schemas, and lifecycle endpoints.
+- [Open Service Broker API — API Versioning](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md#api-versioning) — how platforms and brokers negotiate API versions.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — catalog model, service abstractions, and request/response types.
+- [Spring Boot Testing](https://docs.spring.io/spring-boot/reference/testing/index.html) — testing Spring Boot applications.
+- [Spring Framework WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html) — testing reactive HTTP endpoints.
+- [JUnit 5 User Guide](https://junit.org/junit5/docs/current/user-guide/) — parameterized tests and test lifecycle.
+- [Testcontainers Documentation](https://java.testcontainers.org/) — integration testing with real databases and message brokers.

@@ -1,25 +1,25 @@
-# Configuration property như một required interface
+# Configuration Properties as a Required Interface
 
-Một application module không chỉ cung cấp API cho module khác. Nó còn cần những đầu vào để thực hiện nghiệp vụ: giới hạn tồn kho, thời gian chờ, địa chỉ dịch vụ bên ngoài, chính sách thử lại hoặc cờ bật tắt một tính năng. Trong Spring Modulith, các cấu hình mà module cần từ môi trường chạy là một phần của **required interface** của module.
+An application module does not only provide APIs to other modules. It also needs inputs to carry out its business logic: inventory thresholds, timeouts, external service addresses, retry policies, or feature flags. In Spring Modulith, the configurations that a module requires from the runtime environment are part of the module's **required interface**.
 
-Spring Boot cung cấp cơ chế khai báo và bind những giá trị này bằng `@ConfigurationProperties`. Spring Modulith có thể nhận diện metadata của các configuration properties thuộc module và đưa chúng vào Application Module Canvas. Nhờ đó, nhóm phát triển và người vận hành nhìn thấy module cần những cấu hình nào, ý nghĩa của chúng và kiểu dữ liệu tương ứng.
+Spring Boot provides a mechanism to declare and bind these values using `@ConfigurationProperties`. Spring Modulith can recognize the metadata of configuration properties belonging to a module and include them in the Application Module Canvas. As a result, developers and operators can see which configurations a module requires, their meanings, and their corresponding data types.
 
-Điểm quan trọng là configuration property biểu diễn một yêu cầu đối với môi trường cấu hình. Nó không phải API nghiệp vụ để module khác gọi, cũng không tự tạo dependency giữa hai application module.
+The key point is that a configuration property represents a requirement toward the configuration environment. It is neither a business API for other modules to call nor does it create a dependency between two application modules on its own.
 
-## 1. Provided interface và required interface
+## 1. Provided Interface and Required Interface
 
-Một application module có thể được nhìn từ ba phần:
+An application module can be viewed from three parts:
 
-| Phần | Ý nghĩa | Ví dụ trong module `inventory` |
+| Part | Meaning | Example in the `inventory` module |
 | --- | --- | --- |
-| Provided interface | Năng lực module cung cấp cho bên khác | `InventoryManagement`, sự kiện `StockReserved` |
-| Internal implementation | Thành phần chỉ phục vụ bên trong module | `StockRepository`, `StockReservationService` |
-| Required interface | Những thứ module cần từ bên ngoài để hoạt động | API của module khác, sự kiện module lắng nghe, cấu hình vận hành |
+| Provided interface | Capabilities the module provides to other parties | `InventoryManagement`, `StockReserved` event |
+| Internal implementation | Components serving only inside the module | `StockRepository`, `StockReservationService` |
+| Required interface | Things the module needs from outside in order to operate | APIs of other modules, events the module listens to, operational configurations |
 
-Ví dụ, module `inventory` cung cấp thao tác giữ hàng. Để quyết định khi nào phát cảnh báo thiếu hàng, nó cần một ngưỡng `restock-threshold`. Ngưỡng đó do môi trường triển khai cung cấp thông qua cấu hình.
+For example, the `inventory` module provides stock reservation operations. To decide when to emit a low-stock alert, it needs a `restock-threshold`. That threshold is supplied by the deployment environment through configuration.
 
 ~~~text
-                Môi trường triển khai
+                Deployment environment
              application.yml / env vars
                          |
                          | restock-threshold
@@ -35,33 +35,33 @@ Ví dụ, module `inventory` cung cấp thao tác giữ hàng. Để quyết đ�
                  +---------------+
                          |
                          v
-                 Quy tắc tồn kho
+                  Inventory rules
                          |
                          v
                  StockShort event
 ~~~
 
-Module cần cấu hình để quyết định hành vi. Giá trị thực tế có thể đến từ file YAML, biến môi trường, tham số dòng lệnh hoặc một nguồn cấu hình khác mà Spring Boot hỗ trợ.
+The module needs configuration to determine its behavior. Actual values may come from YAML files, environment variables, command-line arguments, or another configuration source supported by Spring Boot.
 
-## 2. Vì sao configuration property thuộc required interface?
+## 2. Why Do Configuration Properties Belong to the Required Interface?
 
-Required interface mô tả những điều kiện hoặc dịch vụ mà module cần để thực hiện trách nhiệm của nó. Một module có thể cần:
+The required interface describes the conditions or services a module needs to fulfill its responsibilities. A module may require:
 
-- Một Spring bean do module khác cung cấp.
-- Một loại application event mà module đăng ký lắng nghe.
-- Một nhóm giá trị cấu hình do môi trường cung cấp.
+- A Spring bean provided by another module.
+- An application event type to which the module subscribes.
+- A group of configuration values supplied by the environment.
 
-Configuration property thuộc nhóm thứ ba. Ví dụ, `inventory` cần biết ngưỡng tồn kho tối thiểu. Module không tự quyết định giá trị triển khai; môi trường cấu hình cung cấp giá trị phù hợp với từng môi trường.
+Configuration properties fall into the third category. For example, `inventory` needs to know the minimum stock threshold. The module does not decide deployment values on its own; the configuration environment supplies values tailored to each environment.
 
-Điều này giúp tách chính sách vận hành khỏi mã nghiệp vụ. Cùng một module có thể chạy ở môi trường phát triển với ngưỡng nhỏ, ở môi trường thử nghiệm với ngưỡng khác và ở production với giá trị do đội vận hành quản lý.
+This separates operational policy from business code. The same module can run in development with a small threshold, in staging with another threshold, and in production with values managed by the operations team.
 
-Một prefix cấu hình riêng cũng làm rõ quyền sở hữu. Khi thấy `acme.shop.inventory.restock-threshold`, người đọc có thể nhận ra cấu hình này thuộc module `inventory`, thay vì một thuộc tính dùng chung không rõ chủ sở hữu.
+A dedicated configuration prefix also clarifies ownership. When seeing `acme.shop.inventory.restock-threshold`, readers can immediately tell this configuration belongs to the `inventory` module, rather than being a shared property with unclear ownership.
 
-## 3. Gom cấu hình của module bằng `@ConfigurationProperties`
+## 3. Grouping a Module's Configuration with `@ConfigurationProperties`
 
-Không nên rải nhiều chuỗi cấu hình qua các lớp bằng `@Value` nếu chúng cùng mô tả một nhóm thiết lập của module. Hãy gom chúng vào một kiểu cấu hình có prefix rõ ràng.
+Do not scatter configuration strings across classes with `@Value` when they describe a cohesive group of settings for a module. Group them into a configuration type with a clear prefix.
 
-Ví dụ, tạo `InventoryProperties.java` trong module `inventory`:
+For example, create `InventoryProperties.java` in the `inventory` module:
 
 ~~~java
 package com.acme.shop.inventory.internal.config;
@@ -87,27 +87,27 @@ public record InventoryProperties(
 }
 ~~~
 
-Kiểu này gom ba thuộc tính có liên quan:
+This type groups three related properties:
 
-| Thuộc tính Java | Key cấu hình | Ý nghĩa |
+| Java Property | Configuration Key | Meaning |
 | --- | --- | --- |
-| `restockThreshold` | `acme.shop.inventory.restock-threshold` | Ngưỡng để đánh giá hàng sắp thiếu |
-| `reservationTimeout` | `acme.shop.inventory.reservation-timeout` | Thời gian giữ hàng tối đa |
-| `enabled` | `acme.shop.inventory.enabled` | Cho phép module xử lý chức năng tồn kho |
+| `restockThreshold` | `acme.shop.inventory.restock-threshold` | Threshold for evaluating low stock |
+| `reservationTimeout` | `acme.shop.inventory.reservation-timeout` | Maximum stock reservation duration |
+| `enabled` | `acme.shop.inventory.enabled` | Enables the module to process inventory operations |
 
-`@ConfigurationProperties` khai báo prefix và yêu cầu Spring Boot bind các giá trị có prefix đó vào đối tượng. `@Validated` bật kiểm tra Bean Validation khi đối tượng được bind; `@Min(1)` và `@NotNull` thể hiện các điều kiện của cấu hình. Để các constraint được thực thi, ứng dụng cần có implementation Jakarta Bean Validation trên classpath.
+`@ConfigurationProperties` declares the prefix and instructs Spring Boot to bind values with that prefix into the object. `@Validated` enables Bean Validation checks when the object is bound; `@Min(1)` and `@NotNull` express configuration constraints. For these constraints to be enforced, the application needs a Jakarta Bean Validation implementation on the classpath.
 
-Record phù hợp với nhóm cấu hình chỉ đọc sau khi khởi tạo. Spring Boot hỗ trợ constructor binding cho record. Nếu dùng class Java thông thường, có thể khai báo các thuộc tính cùng getter/setter hoặc dùng constructor binding theo cách phù hợp với phiên bản Spring Boot.
+A record fits configuration groups that are read-only after initialization. Spring Boot supports constructor binding for records. If you use a regular Java class, you can declare properties with getters/setters or use constructor binding as appropriate for your Spring Boot version.
 
-Đặt kiểu cấu hình trong package nội bộ như `inventory.internal.config` nếu module khác không cần tham chiếu trực tiếp đến bean này. `@ConfigurationPropertiesScan` vẫn có thể tìm thấy kiểu trong package con của package ứng dụng; module sử dụng nên gọi API nghiệp vụ của `inventory` thay vì inject `InventoryProperties`.
+Place the configuration type in an internal package such as `inventory.internal.config` if other modules do not need to reference this bean directly. `@ConfigurationPropertiesScan` can still find types in subpackages of the application package; consuming modules should call `inventory`'s business API instead of injecting `InventoryProperties`.
 
-## 4. Đăng ký configuration properties với Spring Boot
+## 4. Registering Configuration Properties with Spring Boot
 
-Spring Boot cần biết kiểu `InventoryProperties` để tạo bean và bind giá trị. Có hai cách phổ biến.
+Spring Boot needs to know about the `InventoryProperties` type to create the bean and bind values. There are two common ways.
 
-### Dùng configuration properties scanning
+### Using Configuration Properties Scanning
 
-Đặt `@ConfigurationPropertiesScan` trên lớp ứng dụng:
+Place `@ConfigurationPropertiesScan` on the application class:
 
 ~~~java
 package com.acme.shop;
@@ -126,11 +126,11 @@ public class ShopApplication {
 }
 ~~~
 
-Theo mặc định, việc scan bắt đầu từ package của lớp được đánh dấu và đi xuống các package con. Vì `InventoryProperties` nằm dưới `com.acme.shop`, Spring Boot có thể tìm thấy kiểu này.
+By default, scanning starts from the package of the annotated class and traverses down its subpackages. Since `InventoryProperties` lies under `com.acme.shop`, Spring Boot can discover this type.
 
-### Đăng ký tường minh
+### Explicit Registration
 
-Nếu muốn đăng ký một số kiểu cấu hình cụ thể, dùng `@EnableConfigurationProperties`:
+If you want to register specific configuration types explicitly, use `@EnableConfigurationProperties`:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -145,11 +145,11 @@ class InventoryConfiguration {
 }
 ~~~
 
-Chọn một cách phù hợp với cách ứng dụng tổ chức cấu hình. Tránh đăng ký cùng một kiểu theo nhiều cơ chế khác nhau nếu không có lý do rõ ràng.
+Choose an approach consistent with how the application organizes configuration. Avoid registering the same type through multiple mechanisms unless there is a clear reason.
 
-## 5. Cung cấp giá trị từ môi trường
+## 5. Supplying Values from the Environment
 
-Trong `application.yml`, các key có thể được khai báo như sau:
+In `application.yml`, the keys can be declared as follows:
 
 ~~~yaml
 acme:
@@ -160,9 +160,9 @@ acme:
       enabled: true
 ~~~
 
-Spring Boot hỗ trợ relaxed binding, nên tên thuộc tính trong cấu hình dạng kebab-case được bind vào thành phần record dạng camelCase. `Duration` cũng được chuyển đổi từ biểu diễn thời gian như `15s`, `2m` hoặc `1h`.
+Spring Boot supports relaxed binding, so kebab-case property names in configuration are bound to camelCase record components. `Duration` is also converted from duration representations such as `15s`, `2m`, or `1h`.
 
-Trong môi trường container, cùng các giá trị đó có thể được truyền bằng biến môi trường:
+In containerized environments, the same values can be passed via environment variables:
 
 ~~~text
 ACME_SHOP_INVENTORY_RESTOCK_THRESHOLD=12
@@ -170,11 +170,11 @@ ACME_SHOP_INVENTORY_RESERVATION_TIMEOUT=15s
 ACME_SHOP_INVENTORY_ENABLED=true
 ~~~
 
-Như vậy, module giữ nguyên mã nguồn trong khi môi trường triển khai có thể thay đổi giá trị theo nhu cầu. Những giá trị nhạy cảm như mật khẩu, token hoặc khóa truy cập cũng có thể được cấp qua cơ chế secret/configuration của nền tảng triển khai; không nên ghi bí mật trực tiếp vào file cấu hình được commit.
+Thus, the module keeps its source code unchanged while the deployment environment can adjust values as needed. Sensitive values such as passwords, tokens, or access keys can also be supplied via the deployment platform's secret/configuration mechanism; do not write secrets directly into committed configuration files.
 
-## 6. Sử dụng cấu hình bên trong module
+## 6. Using Configuration Inside the Module
 
-Sau khi Spring Boot đăng ký bean, các thành phần thuộc module có thể nhận `InventoryProperties` qua constructor injection:
+Once Spring Boot registers the bean, components inside the module can receive `InventoryProperties` via constructor injection:
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -198,30 +198,30 @@ class StockMonitoringService {
 }
 ~~~
 
-Thành phần nội bộ sử dụng cấu hình để thực hiện quy tắc của module. Module khác không cần lấy `InventoryProperties` để tự quyết định cách tồn kho hoạt động; nếu cần hành vi đó, hãy gọi API nghiệp vụ được công bố bởi `inventory`.
+Internal components use the configuration to enforce the module's rules. Other modules do not need to obtain `InventoryProperties` to decide for themselves how inventory behaves; if they need that behavior, they should call the business API exposed by `inventory`.
 
-Điều này giữ quyền sở hữu cấu hình trong đúng module. Module `order` có thể yêu cầu giữ hàng qua `InventoryManagement`, nhưng không nên đọc `InventoryProperties` để tự diễn giải ngưỡng tồn kho hoặc thời gian giữ hàng.
+This keeps configuration ownership within the right module. The `order` module can request stock reservation via `InventoryManagement`, but it should not read `InventoryProperties` to interpret stock thresholds or reservation timeouts on its own.
 
-## 7. Cấu hình bắt buộc, giá trị mặc định và validation
+## 7. Required Configuration, Default Values, and Validation
 
-Configuration property là hợp đồng với môi trường, vì vậy cần xác định rõ giá trị nào bắt buộc và giá trị nào có mặc định.
+Configuration properties are a contract with the environment, so clearly specify which values are required and which have defaults.
 
-| Trường hợp | Cách thể hiện | Hành vi cần dự kiến |
+| Case | How to Express | Expected Behavior |
 | --- | --- | --- |
-| Giá trị bắt buộc | Constraint như `@NotNull`, `@Min`, `@NotBlank` | Ứng dụng không nên khởi động nếu cấu hình không hợp lệ |
-| Giá trị có mặc định | Khởi tạo giá trị mặc định trong kiểu cấu hình hoặc dùng cơ chế default phù hợp | Module có hành vi xác định khi môi trường không ghi đè |
-| Giá trị phụ thuộc môi trường | Cung cấp từ YAML, biến môi trường hoặc config server | Cùng một module có thể chạy với giá trị khác nhau |
-| Giá trị có quan hệ | Kiểm tra bằng class-level constraint hoặc logic xác thực phù hợp | Bảo đảm các thuộc tính phối hợp thành cấu hình hợp lệ |
+| Required value | Constraints such as `@NotNull`, `@Min`, `@NotBlank` | The application should fail to start if the configuration is invalid |
+| Value with default | Initialize default values in the configuration type or use an appropriate default mechanism | The module has deterministic behavior when the environment does not override it |
+| Environment-dependent value | Supplied via YAML, environment variables, or a config server | The same module can run with different values |
+| Interrelated values | Validated using class-level constraints or appropriate validation logic | Ensures properties combine into a valid configuration |
 
-Ví dụ, `restockThreshold` phải lớn hơn 0. Nếu môi trường bỏ qua giá trị này, giá trị mặc định của kiểu `int` là `0` và constraint `@Min(1)` sẽ làm quá trình bind/validation thất bại. Đây là cách biến một yêu cầu cấu hình thành điều kiện rõ ràng khi khởi động.
+For example, `restockThreshold` must be greater than 0. If the environment omits this value, the default value of primitive `int` is `0`, and the `@Min(1)` constraint causes binding/validation to fail. This is how you turn a configuration requirement into an explicit startup check.
 
-Không nên đặt mặc định tùy tiện cho một thuộc tính mà thiếu nó sẽ khiến nghiệp vụ chạy sai. Ngược lại, cũng không nên bắt người vận hành khai báo mọi giá trị nếu module có thể cung cấp mặc định an toàn và có ý nghĩa.
+Do not set an arbitrary default for a property whose absence would cause incorrect business behavior. Conversely, do not force operators to declare every single value if the module can provide a safe and meaningful default.
 
-## 8. Spring Modulith ghi nhận cấu hình trong Application Module Canvas
+## 8. Spring Modulith Records Configuration in the Application Module Canvas
 
-`ApplicationModules` tạo mô hình module từ codebase. `Documenter` có thể dùng mô hình này để tạo Application Module Canvas, trong đó có phần cấu hình thuộc module.
+`ApplicationModules` creates a module model from the codebase. `Documenter` can use this model to generate the Application Module Canvas, which includes a section for configuration belonging to the module.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -237,7 +237,7 @@ class ModuleDocumentation {
 }
 ~~~
 
-Canvas của `inventory` có thể chứa các mục tương tự:
+The canvas for `inventory` may contain entries similar to:
 
 ~~~text
 Base package
@@ -249,16 +249,16 @@ Configuration properties
 Properties
   acme.shop.inventory.restock-threshold
     Type: Integer
-    Description: Ngưỡng để đánh giá hàng sắp thiếu
+    Description: Threshold for evaluating low stock
   acme.shop.inventory.reservation-timeout
     Type: Duration
   acme.shop.inventory.enabled
     Type: Boolean
 ~~~
 
-Để Spring Modulith trích xuất metadata cấu hình, cần sử dụng `spring-boot-configuration-processor` trong quá trình biên dịch. Annotation processor của Spring Boot đọc các kiểu có `@ConfigurationProperties` và sinh metadata, thường ở `META-INF/spring-configuration-metadata.json`. Spring Modulith dùng metadata đó để trình bày cấu hình trong canvas.
+For Spring Modulith to extract configuration metadata, `spring-boot-configuration-processor` must be used during compilation. Spring Boot's annotation processor reads types annotated with `@ConfigurationProperties` and generates metadata, typically at `META-INF/spring-configuration-metadata.json`. Spring Modulith uses that metadata to present configuration in the canvas.
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 dependencies {
@@ -266,7 +266,7 @@ dependencies {
 }
 ~~~
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -276,13 +276,13 @@ Với Maven:
 </dependency>
 ~~~
 
-Annotation processor phục vụ việc sinh metadata và hỗ trợ IDE/documentation. Nó không phải cơ chế bind giá trị lúc chạy. Việc bind và validation vẫn do Spring Boot thực hiện.
+The annotation processor serves metadata generation and IDE/documentation support. It is not the runtime binding mechanism. Binding and validation are still handled by Spring Boot.
 
-## 9. Viết mô tả để cấu hình trở thành hợp đồng dễ hiểu
+## 9. Writing Descriptions So Configuration Becomes a Clear Contract
 
-Tên key và kiểu dữ liệu mới chỉ cho biết một phần ý nghĩa. Hãy viết mô tả ngắn cho từng thuộc tính để người vận hành hiểu khi nào nên thay đổi nó.
+Key names and data types only convey part of the meaning. Write short descriptions for each property so operators understand when to change it.
 
-Với class Java thông thường, có thể dùng Javadoc trên field để annotation processor đưa mô tả vào metadata:
+With a regular Java class, you can use Javadoc on fields so the annotation processor includes descriptions in the metadata:
 
 ~~~java
 /**
@@ -300,7 +300,7 @@ public class InventoryProperties {
 }
 ~~~
 
-Với record, mô tả thành phần có thể được cung cấp bằng Javadoc `@param` ở cấp record:
+With a record, component descriptions can be provided via Javadoc `@param` tags at the record level:
 
 ~~~java
 /**
@@ -319,11 +319,11 @@ public record InventoryProperties(
 }
 ~~~
 
-Mô tả nên giải thích ý nghĩa nghiệp vụ, đơn vị, giới hạn hợp lệ và tác động khi thay đổi. Tránh các câu chung chung như “cấu hình tồn kho” hoặc lặp lại tên key.
+Descriptions should explain business meaning, units, valid bounds, and the impact of changing the value. Avoid generic phrases like “inventory configuration” or merely repeating the key name.
 
-## 10. Ranh giới module và quyền sở hữu configuration properties
+## 10. Module Boundaries and Configuration Properties Ownership
 
-Mỗi module nên sở hữu prefix và kiểu cấu hình phục vụ trách nhiệm của nó:
+Each module should own a prefix and configuration type serving its responsibilities:
 
 ~~~text
 com.acme.shop
@@ -337,64 +337,64 @@ com.acme.shop
     └── PaymentProperties
 ~~~
 
-Ví dụ:
+Example:
 
-| Module | Prefix cấu hình | Ví dụ thuộc tính |
+| Module | Configuration Prefix | Example Property |
 | --- | --- | --- |
 | `inventory` | `acme.shop.inventory` | `restock-threshold` |
 | `order` | `acme.shop.order` | `maximum-items-per-order` |
 | `payment` | `acme.shop.payment` | `provider-timeout` |
 
-Không nên gom toàn bộ thuộc tính của ứng dụng vào một lớp `ApplicationProperties` khổng lồ nếu chúng thuộc các năng lực nghiệp vụ khác nhau. Cách đó làm mờ quyền sở hữu và khiến thay đổi cấu hình của một module tác động đến cấu trúc của các module khác.
+Do not lump all application properties into one giant `ApplicationProperties` class when they belong to different business capabilities. Doing so blurs ownership and causes configuration changes in one module to affect the structure of others.
 
-Tương tự, module không nên import kiểu `PaymentProperties` của module `payment` để đọc cấu hình trực tiếp. Nếu module `order` cần biết một giao dịch thanh toán có được chấp nhận hay không, nó nên sử dụng API nghiệp vụ của `payment`. Cấu hình là chi tiết module sở hữu để thực hiện hợp đồng đó.
+Similarly, a module should not import the `payment` module's `PaymentProperties` type to read configuration directly. If the `order` module needs to know whether a payment transaction is accepted, it should use `payment`'s business API. Configuration is an internal detail owned by the module to fulfill that contract.
 
-## 11. Phân biệt cấu hình ứng dụng, cấu hình module và cấu hình Spring Modulith
+## 11. Distinguishing Application Configuration, Module Configuration, and Spring Modulith Configuration
 
-Ba nhóm cấu hình có phạm vi khác nhau:
+The three groups of configuration have different scopes:
 
-| Nhóm | Ví dụ | Ai sở hữu? |
+| Group | Example | Who Owns It? |
 | --- | --- | --- |
-| Cấu hình ứng dụng dùng chung | `server.port`, cấu hình logging | Ứng dụng hoặc nền tảng |
-| Cấu hình nghiệp vụ của module | `acme.shop.inventory.restock-threshold` | Module `inventory` |
-| Cấu hình framework Spring Modulith | `spring.modulith.events...` | Spring Modulith hoặc phần tích hợp tương ứng |
+| Shared application configuration | `server.port`, logging configuration | The application or platform |
+| Module business configuration | `acme.shop.inventory.restock-threshold` | The `inventory` module |
+| Spring Modulith framework configuration | `spring.modulith.events...` | Spring Modulith or the corresponding integration |
 
-Bài học này nói về nhóm thứ hai: những giá trị module cần từ môi trường để thực hiện nghiệp vụ. Các thuộc tính bắt đầu bằng `spring.modulith.*` điều khiển hành vi của framework hoặc các tính năng Spring Modulith; chúng không tự động trở thành cấu hình nghiệp vụ của module `inventory`, `order` hay `payment`.
+This lesson focuses on the second group: values a module requires from the environment to perform business logic. Properties starting with `spring.modulith.*` control framework behavior or Spring Modulith features; they do not automatically become business configurations for the `inventory`, `order`, or `payment` modules.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Cho rằng configuration property là dependency giữa hai module.** Một property như `acme.shop.inventory.restock-threshold` là đầu vào cấu hình của `inventory`, thường do môi trường triển khai cung cấp. Nó không có nghĩa `inventory` phụ thuộc vào một application module khác.
+**Thinking configuration properties are a dependency between two modules.** A property like `acme.shop.inventory.restock-threshold` is a configuration input to `inventory`, typically supplied by the deployment environment. It does not mean `inventory` depends on another application module.
 
-**Cho rằng Spring Modulith bind giá trị cấu hình.** Spring Boot thực hiện binding, conversion và validation. Spring Modulith dùng mô hình module và metadata để tài liệu hóa các configuration properties thuộc module.
+**Thinking Spring Modulith binds configuration values.** Spring Boot performs binding, conversion, and validation. Spring Modulith uses the module model and metadata to document configuration properties belonging to a module.
 
-**Cho rằng annotation processor là bắt buộc để ứng dụng chạy.** `spring-boot-configuration-processor` hỗ trợ sinh metadata cho IDE và Application Module Canvas. Việc đăng ký và bind `@ConfigurationProperties` là trách nhiệm của Spring Boot.
+**Thinking the annotation processor is required for the application to run.** `spring-boot-configuration-processor` helps generate metadata for IDEs and the Application Module Canvas. Registering and binding `@ConfigurationProperties` is Spring Boot's responsibility.
 
-**Dùng `@Value` cho mọi thuộc tính.** `@Value` hữu ích cho một giá trị đơn lẻ, nhưng một nhóm thiết lập liên quan thường dễ quản lý và tài liệu hóa hơn khi được gom bằng `@ConfigurationProperties`.
+**Using `@Value` for every property.** `@Value` is useful for a single standalone value, but a group of related settings is usually easier to manage and document when grouped with `@ConfigurationProperties`.
 
-**Để module khác đọc trực tiếp properties của module sở hữu.** Điều này làm lộ quyết định cấu hình và tăng coupling. Hãy để module sở hữu cấu hình và cung cấp hành vi qua API.
+**Letting other modules read the owning module's properties directly.** This exposes configuration decisions and increases coupling. Let the module own its configuration and provide behavior through its API.
 
-**Không mô tả hoặc xác thực thuộc tính.** Key không có ý nghĩa, đơn vị hoặc giới hạn rõ ràng khiến cấu hình khó vận hành và dễ gây lỗi lúc chạy.
+**Failing to describe or validate properties.** Keys without clear meanings, units, or bounds make configuration hard to operate and prone to runtime errors.
 
-## 13. Checklist thiết kế configuration property cho module
+## 13. Module Configuration Property Design Checklist
 
-- [ ] Xác định giá trị môi trường mà module thực sự cần để thực hiện nghiệp vụ.
-- [ ] Đặt prefix riêng, phản ánh tên ứng dụng và module.
-- [ ] Gom các thuộc tính liên quan trong một kiểu `@ConfigurationProperties`.
-- [ ] Đăng ký kiểu bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`.
-- [ ] Xác định rõ thuộc tính bắt buộc, mặc định và điều kiện validation.
-- [ ] Viết mô tả, đơn vị và giới hạn hợp lệ cho từng thuộc tính.
-- [ ] Giữ quyền sở hữu cấu hình trong module; module khác tương tác qua API nghiệp vụ.
-- [ ] Thêm `spring-boot-configuration-processor` nếu cần metadata cho IDE và Application Module Canvas.
-- [ ] Sinh Application Module Canvas để rà soát các cấu hình module yêu cầu.
-- [ ] Kiểm tra binding và validation khi khởi tạo Spring application context.
+- [ ] Identify the environment values the module genuinely needs to execute business logic.
+- [ ] Choose a dedicated prefix that reflects the application and module name.
+- [ ] Group related properties into a `@ConfigurationProperties` type.
+- [ ] Register the type using `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`.
+- [ ] Clearly define required properties, defaults, and validation constraints.
+- [ ] Write descriptions, units, and valid bounds for each property.
+- [ ] Keep configuration ownership inside the module; other modules interact via business APIs.
+- [ ] Add `spring-boot-configuration-processor` if metadata is needed for IDEs and the Application Module Canvas.
+- [ ] Generate the Application Module Canvas to review configurations required by modules.
+- [ ] Test binding and validation when initializing the Spring application context.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Configuration property là một phần của required interface vì module cần các giá trị từ môi trường để thực hiện trách nhiệm của nó. `@ConfigurationProperties` giúp gom các giá trị thành hợp đồng có prefix, kiểu dữ liệu và validation rõ ràng. Spring Boot bind các giá trị khi ứng dụng khởi động; Spring Modulith có thể đưa metadata của chúng vào Application Module Canvas để nhóm phát triển và vận hành hiểu module đang yêu cầu cấu hình nào.
+Configuration properties are part of the required interface because a module needs values from the environment to fulfill its responsibilities. `@ConfigurationProperties` groups values into a contract with an explicit prefix, data types, and validation. Spring Boot binds the values at application startup; Spring Modulith can include their metadata in the Application Module Canvas so developers and operators understand which configurations each module requires.
 
-Hãy đặt cấu hình gần module sở hữu nghiệp vụ, đặt tên prefix có chủ đích, mô tả và xác thực giá trị. Khi module khác cần hành vi dựa trên cấu hình đó, hãy sử dụng API nghiệp vụ của module sở hữu thay vì đọc trực tiếp configuration bean.
+Place configuration close to the module owning the business logic, choose intentional prefixes, and document and validate values. When another module needs behavior driven by that configuration, use the owning module's business API instead of reading the configuration bean directly.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)

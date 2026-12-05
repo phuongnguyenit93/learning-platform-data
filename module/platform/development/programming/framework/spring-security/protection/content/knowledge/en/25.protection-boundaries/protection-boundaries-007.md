@@ -1,87 +1,87 @@
-# Ràng buộc kích thước request, multipart và giới hạn tài nguyên
+# Request Size Constraints, Multipart Uploads, and Resource Limits
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, Spring Security bảo vệ ứng dụng trước nhiều nguy cơ HTTP và trình duyệt: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session protection. Tuy nhiên, **một request hợp lệ về authentication và CSRF vẫn có thể làm cạn bộ nhớ, đĩa tạm, CPU, thread, kết nối hoặc băng thông** nếu ứng dụng nhận và xử lý lượng dữ liệu vượt khả năng dự kiến.
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, Spring Security protects applications against many HTTP and browser threats: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. However, **a request that passes authentication and CSRF can still exhaust memory, temporary disk, CPU, threads, connections, or bandwidth** if the application accepts and processes more data than designed for.
 
-Bài thuộc chương **Ranh giới bảo vệ** và tập trung vào **ràng buộc kích thước request, multipart và tài nguyên tiêu thụ** trong Servlet/Spring MVC và Reactive/Spring WebFlux. Tình huống xuyên suốt là chức năng tải tài liệu lên:
+This lesson belongs to the **Protection Boundaries** chapter and focuses on **request size limits, multipart uploads, and resource consumption** across Servlet/Spring MVC and Reactive/Spring WebFlux. Our running scenario is a document upload feature:
 
 ```text
 POST /api/attachments
 Content-Type: multipart/form-data; boundary=...
 
-part "file"  : báo cáo PDF
-part "title" : tiêu đề
+part "file"  : PDF report
+part "title" : title
 Cookie       : JSESSIONID=...
 X-CSRF-TOKEN : ...
 ```
 
-Một người dùng có `ROLE_UPLOADER` và CSRF token hợp lệ vẫn có thể vô tình hoặc cố ý gửi file rất lớn, hàng nghìn part nhỏ, request đọc chậm, dữ liệu nén có tỷ lệ giải nén bất thường, hoặc liên tục tạo những upload hợp lệ khiến đĩa tạm đầy. Các lỗi đó **không nhất thiết là lỗi vượt quyền** theo nghĩa thông thường; chúng là lỗi về **resource exhaustion** và giới hạn nghiệp vụ.
+A user with `ROLE_UPLOADER` and a valid CSRF token can still accidentally or intentionally send huge files, thousands of tiny parts, slow-drip requests, archives with extreme decompression ratios, or endless valid uploads that fill temporary storage. These failures are **not necessarily privilege escalation** in the traditional sense; they are **resource exhaustion** and business-limit failures.
 
-Nguyên tắc chính:
+Core principle:
 
-> **Giới hạn ở nhiều tầng và theo nhiều đơn vị khác nhau:** số byte truyền, tổng request, mỗi file, số part, header/field, bytes sau giải nén, lượng lưu trữ, tốc độ, concurrency, số tác vụ nền và thời gian xử lý.
+> **Enforce limits at multiple layers and across multiple dimensions:** bytes transferred, total request size, per-file size, part count, headers/fields, decompressed bytes, persistent storage, request rate, concurrency, background jobs, and processing time.
 
-Không một cấu hình như `spring.servlet.multipart.max-file-size` hoặc `spring.codec.max-in-memory-size` có thể bao trùm tất cả các đại lượng đó. Một hệ thống an toàn phải biết **tầng nào có khả năng từ chối sớm**, tầng nào có thể đã buffer/parse một phần dữ liệu, và **ai chịu trách nhiệm giải phóng tài nguyên khi request bị hủy**.
+No single setting such as `spring.servlet.multipart.max-file-size` or `spring.codec.max-in-memory-size` covers all of those dimensions. A resilient system knows **which layer can reject early**, which layers may already buffer or parse part of the request, and **what cleans up resources when requests abort**.
 
-Các ví dụ theo Java 17+, Spring Boot 3.x và Spring Security 6.x. Giới hạn có đơn vị `MB`, `MiB`, số byte được nêu rõ theo ngữ cảnh và cần thống nhất khi triển khai thực tế. Thuộc tính cấu hình có thể khác nhau theo servlet container, HTTP server, Spring Framework/Spring Boot version và reactive connector; hãy xác minh tài liệu đúng phiên bản đang dùng trước khi áp dụng production.
+Examples use Java 17+, Spring Boot 3.x, and Spring Security 6.x. Units such as `MB`, `MiB`, and byte counts are stated explicitly by context and should be kept consistent in deployment. Configuration properties vary across servlet containers, HTTP servers, Spring Framework/Boot versions, and reactive connectors; verify exact docs for your target version before production rollout.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao HTTP authentication, authorization, CSRF và HTTP firewall **không tự cấp hạn mức bộ nhớ, đĩa hoặc CPU** cho request đã được phép.
-- Phân biệt `Content-Length`, transfer-encoding/chunked upload, tổng số byte thực nhận, kích thước part, số part và kích thước sau giải nén.
-- Chọn hạn mức cho gateway/reverse proxy, servlet container, multipart parser, application service và storage.
-- Cấu hình `spring.servlet.multipart.max-file-size`, `max-request-size`, `file-size-threshold`, `location` trong ứng dụng Spring MVC.
-- Hiểu điểm khác nhau giữa `server.tomcat.max-http-form-post-size` và **giới hạn body upload tổng quát**.
-- Phân biệt `spring.codec.max-in-memory-size` và giới hạn **tổng request body** trong WebFlux.
-- Thiết kế multipart endpoints có xác thực, CSRF, validation, quotas và staging riêng thay vì tin metadata từ browser.
-- Cấu hình và kiểm soát temp disk, file handles, concurrency, request timeouts và cleanup khi lỗi/hủy.
-- Xử lý HTTP `413 Content Too Large` (tên lịch sử: *Payload Too Large*), `400`, `401`, `403`, `415` và `429` theo nguyên nhân, không lộ dữ liệu nhạy cảm.
-- Viết kiểm thử MockMvc/WebTestClient cho nghiệp vụ và kiểm thử HTTP thực để xác minh các giới hạn do container/proxy thực thi.
-- Chẩn đoán file hợp lệ bị từ chối, request lớn trả lỗi sai, upload chậm, lệch cấu hình và file tạm không được xóa.
+- Explain why HTTP authentication, authorization, CSRF, and HTTP firewall **do not automatically cap memory, disk, or CPU** for permitted requests.
+- Distinguish `Content-Length`, chunked transfer encoding, actual bytes received, part size, part count, and post-decompression size.
+- Choose appropriate limits for gateways/reverse proxies, servlet containers, multipart parsers, application services, and storage.
+- Configure `spring.servlet.multipart.max-file-size`, `max-request-size`, `file-size-threshold`, and `location` in Spring MVC.
+- Understand the difference between `server.tomcat.max-http-form-post-size` and **overall upload body limits**.
+- Distinguish `spring.codec.max-in-memory-size` from **total request body limits** in WebFlux.
+- Design multipart endpoints with authentication, CSRF, validation, quotas, and isolated staging instead of trusting browser metadata.
+- Configure and govern temp disks, file handles, concurrency, request timeouts, and error/cancellation cleanup.
+- Return HTTP `413 Content Too Large` (historically *Payload Too Large*), `400`, `401`, `403`, `415`, and `429` accurately without leaking sensitive data.
+- Write MockMvc/WebTestClient tests for business logic alongside real HTTP tests verifying container/proxy limits.
+- Diagnose valid files getting rejected, oversized requests returning wrong status codes, slow uploads, mismatched limits, and leaked temp files.
 
-## 2. Threat model: một request hợp lệ vẫn có thể quá tốn tài nguyên
+## 2. Threat Model: Valid Requests Can Still Overwhelm Resources
 
-Ví dụ user đã qua `SecurityFilterChain`:
+Consider a user who passes `SecurityFilterChain`:
 
 ```mermaid
 flowchart TD
     A["Browser / HTTP client"] --> B["Ingress gateway / reverse proxy"]
     B --> C["HTTP server: connector / decoder"]
-    C --> D["Multipart parser hoặc body codecs"]
+    C --> D["Multipart parser or body codecs"]
     D --> E["Spring Security: authn, authz, CSRF"]
     E --> F["Controller/service: validation, owner, quota"]
     F --> G["Staging storage / virus scanner / conversion"]
     G --> H["Persistent storage / database"]
-    B -. "Giới hạn body, timeout, tốc độ" .-> B
-    C -. "HTTP parser, header, connection" .-> C
-    D -. "Số part, RAM, đĩa tạm" .-> D
-    F -. "Hạn mức nghiệp vụ" .-> F
+    B -. "Body limits, timeouts, rate limits" .-> B
+    C -. "HTTP parser, headers, connections" .-> C
+    D -. "Part count, RAM, temp disk" .-> D
+    F -. "Business quotas" .-> F
     G -. "CPU, expanded bytes, disk quota" .-> G
 ```
 
-**Sơ đồ biểu diễn trách nhiệm logic, không cam kết thứ tự tuyệt đối:** trong Servlet, Spring Security filter thường thực thi trước MVC controller, nhưng **multipart parsing có thể xảy ra trước hoặc trong bước filter** tùy `MultipartFilter`, `DispatcherServlet` và các integration. Reverse proxy và server có thể đã đọc/buffer dữ liệu trước khi request tới security chain. Trong WebFlux, HTTP server, codec, WebFilters và reactive body consumption cũng có trình tự riêng.
+**This diagram illustrates logical responsibilities, not a guaranteed universal order:** in Servlet apps, Spring Security filters usually run before MVC controllers, yet **multipart parsing may occur before or during filtering** depending on `MultipartFilter`, `DispatcherServlet`, and integrations. Reverse proxies and servers may also read or buffer data before requests reach the security chain. In WebFlux, HTTP servers, codecs, WebFilters, and reactive body consumption follow their own lifecycle.
 
-Vì vậy, đừng suy “request không qua CSRF thì không tốn tài nguyên”. Một kết nối đã chiếm socket/bandwidth, một proxy có thể đã ghi request body vào đĩa và một multipart parser có thể đã tạo file tạm trước khi nhận `403`.
+Therefore, never assume "a request rejected by CSRF consumes zero resources." A connection already occupies sockets/bandwidth, proxies may have spooled the body to disk, and a multipart parser may have created temp files before `403` is returned.
 
-### 2.1. Những loại tiêu thụ cần tách riêng
+### 2.1. Resource Types to Govern Separately
 
-| Loại tài nguyên | Kịch bản gây quá tải | Ràng buộc cần thiết |
+| Resource Type | Exhaustion Scenario | Required Controls |
 | --- | --- | --- |
-| **Băng thông/connection** | Tải body rất lớn hoặc gửi rất chậm | Ingress body limit, read timeout, minimum-rate/rate policy nếu hạ tầng hỗ trợ |
-| **RAM** | `readAllBytes`, `getBytes`, `bodyToMono(byte[])` không cap | Per-request decoded bytes, bounded buffering, concurrency cap |
-| **Đĩa tạm** | Multipart parser ghi nhiều file tạm | Temp directory riêng, disk quota, cleanup, số part/file |
-| **CPU** | Parse JSON/XML, quét malware, OCR, PDF, giải nén | Kích thước input, timeout, worker queue và concurrency |
-| **File descriptors** | Nhiều stream/channel chưa đóng | Bounded concurrency, try-with-resources, cancellation |
-| **Thread pool** | Nhiều blocking uploads trong Servlet hoặc Reactor event loop | Worker pool limit; không block WebFlux event loop |
-| **Persistent storage** | Upload nhiều file hợp lệ qua nhiều request | Quota per user/tenant và global capacity |
-| **Database** | Multipart fields tạo hàng loạt inserts | Max field count, batch cap, idempotency, transaction |
-| **Downstream services** | Một upload kích hoạt nhiều render/scan/webhook | Job quota, retry budget, backpressure |
-| **Response** | API trả file hoặc lỗi khổng lồ | Response size cap, content policy và streaming |
+| **Bandwidth / connections** | Huge bodies or slow-drip uploads | Ingress body limits, read timeouts, minimum-rate policies if supported |
+| **RAM** | Unbounded `readAllBytes`, `getBytes`, `bodyToMono(byte[])` | Per-request decoded byte caps, bounded buffering, concurrency caps |
+| **Temp disk** | Multipart parsers writing many temp files | Dedicated temp directory, disk quotas, cleanup, part/file caps |
+| **CPU** | Parsing JSON/XML, malware scans, OCR, PDF rendering, decompression | Input caps, timeouts, worker queues, concurrency caps |
+| **File descriptors** | Unclosed streams or channels | Bounded concurrency, try-with-resources, cancellation handling |
+| **Thread pools** | Many blocking Servlet uploads or blocking the Reactor event loop | Worker pool caps; never block WebFlux event loops |
+| **Persistent storage** | Repeated valid uploads over time | Per-user/tenant capacity quotas and global caps |
+| **Database** | Multipart fields triggering huge batch inserts | Max field counts, batch caps, idempotency, transactions |
+| **Downstream services** | Single upload fanning out scans/renders/webhooks | Job quotas, retry budgets, backpressure |
+| **Responses** | Huge downloads or error payloads | Response caps, content policies, streaming |
 
-### 2.2. Kích thước file khác tổng request
+### 2.2. Per-File Size Differs from Total Request Size
 
-Một multipart request gồm body boundary, headers cho từng part, các field và dữ liệu từng file:
+A multipart request contains boundaries, per-part headers, form fields, and each file's bytes:
 
 ```text
 HTTP request total
@@ -92,89 +92,89 @@ HTTP request total
   └── form fields (title, description...)
 ```
 
-Nếu hai file đều dưới 5 MiB nhưng tổng cộng vượt 8 MiB, `max-file-size=5MB` **không đủ**. Cần `max-request-size` hoặc giới hạn tổng request tại lớp hỗ trợ, cộng với hạn mức **số part** để tránh hàng nghìn field nhỏ.
+If two files are each under 5 MiB yet total over 8 MiB, `max-file-size=5MB` **is not enough**. You also need `max-request-size` or a total body cap at supporting layers, plus a **part-count cap** to stop thousands of tiny fields.
 
-### 2.3. `Content-Length` không phải giới hạn đáng tin
+### 2.3. `Content-Length` Is Not a Trustworthy Cap
 
-Một request có thể:
+A request can:
 
-- Có `Content-Length` và khai lớn hơn giới hạn: reverse proxy hoặc HTTP server có thể từ chối sớm.
-- Không có `Content-Length` khi dùng chunked transfer encoding: phải **đếm byte thực nhận**.
-- Có metadata không khớp thực tế hoặc request malformed: HTTP server phải áp quy tắc giao thức; không dùng header làm bằng chứng duy nhất về kích thước.
-- Bị nén hoặc chứa archive nhỏ: bytes truyền và bytes giải nén/đã parse khác nhau.
+- Declare `Content-Length` above the limit: reverse proxies or HTTP servers can reject early.
+- Omit `Content-Length` using chunked transfer encoding: you must **count actual bytes received**.
+- Have mismatched metadata or malformed framing: HTTP servers must enforce protocol rules; never treat the header alone as proof of size.
+- Be compressed or wrap a tiny archive: wire bytes differ wildly from decompressed or parsed bytes.
 
-**Không xây security policy bằng cách chỉ kiểm tra `request.getContentLengthLong()` rồi cho parse vô hạn.** Giá trị âm (không xác định) không được mặc định coi bằng 0 hoặc “không cần limit”.
+**Never build security checks solely on `request.getContentLengthLong()` and then parse unboundedly.** A negative (unknown) value must never be treated as zero or "no limit needed."
 
-### 2.4. Các lớp giới hạn có thể có đơn vị khác nhau
+### 2.4. Layers May Interpret Units Differently
 
-Một cấu hình theo `MB` có thể được framework hiểu theo đơn vị riêng; một quota theo bytes phải được quy đổi nhất quán. Chẳng hạn:
+`MB` in one setting may be parsed with binary vs. decimal units differently across components, whereas byte quotas require consistent conversion. For example:
 
-- 5 MiB = 5 × 1.048.576 = 5.242.880 bytes.
-- 5 MB theo hệ thập phân = 5.000.000 bytes.
+- 5 MiB = 5 × 1,048,576 = 5,242,880 bytes.
+- 5 decimal MB = 5,000,000 bytes.
 
-Khi có reverse proxy, container và application cùng đặt hạn mức, cần **đặt margin phù hợp cho multipart overhead** và đo bằng test thật để tránh “file đúng 5 MB nhưng bị proxy chặn vì request lớn hơn file”.
+When reverse proxies, containers, and applications each enforce limits, **leave headroom for multipart overhead** and verify with real tests so a valid 5 MB file is not blocked by the proxy because the total request exceeds the file size.
 
-## 3. Chính sách kích thước phải là một bảng hợp đồng
+## 3. Size Policy Must Be an Explicit Contract Table
 
-Trước khi viết code, liệt kê **danh mục request** và giới hạn tương ứng. Ví dụ minh họa:
+Before coding, catalog **every endpoint** and its limits. Illustrative table:
 
-| Endpoint | Mục đích | Giới hạn cho mỗi request | Giới hạn nghiệp vụ bổ sung |
+| Endpoint | Purpose | Per-Request Limit | Additional Business Limits |
 | --- | --- | --- | --- |
-| `POST /api/attachments` | 1 PDF | Tổng multipart tối đa 8 MiB | File tối đa 5 MiB, 1 file, title 120 ký tự |
-| `POST /api/profile/avatar` | 1 ảnh | Tổng tối đa 2 MiB | Image ≤ 1 MiB, pixel dimensions, content signature |
-| `POST /api/comments` | Form nhỏ | Tổng ≤ 64 KiB | Text ≤ 4.000 ký tự |
-| `POST /api/search` | JSON search | Tổng ≤ 32 KiB | 20 filters tối đa, depth/count cap |
-| `POST /api/import` | Archive | Tổng ≤ 10 MiB | Expanded bytes ≤ 100 MiB, ≤ 100 entries |
-| `GET /api/attachments/{id}` | Download | Không có request body | Owner/tenant, quota băng thông và response streaming |
+| `POST /api/attachments` | 1 PDF | Max multipart total 8 MiB | File ≤ 5 MiB, 1 file, title ≤ 120 chars |
+| `POST /api/profile/avatar` | 1 image | Max total 2 MiB | Image ≤ 1 MiB, pixel dimensions, content signature |
+| `POST /api/comments` | Small form | Total ≤ 64 KiB | Text ≤ 4,000 chars |
+| `POST /api/search` | JSON search | Total ≤ 32 KiB | Max 20 filters, depth/count caps |
+| `POST /api/import` | Archive | Total ≤ 10 MiB | Expanded bytes ≤ 100 MiB, ≤ 100 entries |
+| `GET /api/attachments/{id}` | Download | No request body | Owner/tenant, bandwidth quotas, streaming responses |
 
-Đây là **hạn mức thiết kế**, không phải những giá trị phù hợp mặc định cho mọi ứng dụng. Các con số phải xuất phát từ UX, kích thước dữ liệu thực tế, khả năng xử lý, số user đồng thời, storage capacity, độ nhạy dữ liệu và SLO.
+These are **design budgets**, not universal defaults. Numbers must reflect UX, real payload sizes, processing capacity, concurrency, storage capacity, data sensitivity, and SLOs.
 
-### 3.1. Cần xét đồng thời **per request** và **over time**
+### 3.1. Consider Both **Per-Request** and **Over-Time** Limits
 
-Một user upload 1 file 4 MiB mỗi lần, 1.000 lần, vẫn có thể làm đầy storage dù request nào cũng hợp lệ. Vì vậy:
+A user uploading one 4 MiB file 1,000 times can still exhaust storage even when every single request is valid. Combine:
 
-- **Per-file/per-request limits:** ngăn một request vượt khả năng.
-- **Rate limits:** số request hoặc byte upload trong một khoảng thời gian.
-- **Concurrency limits:** số upload đang xử lý đồng thời theo user/tenant/global.
-- **Capacity quotas:** tổng dung lượng lưu trữ theo tenant/user và global.
-- **Background-job limits:** số file cần scan/OCR/convert và chi phí retry.
-- **Retention/cleanup:** tệp tạm và bản lỗi không tồn tại vô hạn.
+- **Per-file / per-request limits:** stop single oversized requests.
+- **Rate limits:** requests or upload bytes per time window.
+- **Concurrency limits:** active uploads per user, tenant, and globally.
+- **Capacity quotas:** cumulative stored bytes per tenant/user and globally.
+- **Background-job limits:** queued scans/OCR/conversions and retry budgets.
+- **Retention / cleanup:** temp files and failed uploads never linger forever.
 
-Một số tình huống cần tính cả **băng thông và số byte mỗi khoảng thời gian**, không chỉ số request/giây. Upload 5 MiB khác đáng kể so với GET nhỏ dù đều là “1 request”.
+Account for **bandwidth and bytes per interval**, not merely requests per second. A 5 MiB upload differs vastly from a tiny GET despite both counting as "1 request."
 
-### 3.2. Phân vùng endpoint thay vì một limit toàn ứng dụng quá rộng
+### 3.2. Partition Endpoints Instead of One Broad App-Wide Limit
 
-Nếu chỉ một endpoint import cần cho phép request 100 MiB, không nên tự nâng giới hạn **toàn bộ routes** lên 100 MiB nếu các form khác chỉ cần vài KiB. Có thể thực hiện:
+If only one import endpoint requires 100 MiB requests, do not raise the cap for **all routes** to 100 MiB when ordinary forms need only a few KiB. Options include:
 
-- Route policy ở reverse proxy/API gateway.
-- Servlet/container cấu hình và controller/service validation theo endpoint.
-- Dedicated upload service/subdomain/worker khi file lớn hoặc rủi ro cao.
-- Object-storage direct upload bằng signed URL có scope/quota, với bước commit metadata sau đó.
+- Per-route limits at the reverse proxy / API gateway.
+- Per-endpoint container config and controller/service validation.
+- A dedicated upload service, subdomain, or worker for huge or risky files.
+- Direct-to-object-storage uploads via scoped signed URLs with a metadata commit step afterward.
 
-**Tránh có một “max body” rất lớn cho toàn hệ thống rồi nghĩ mọi route đã được bảo vệ.**
+**Avoid setting one giant system-wide "max body" and assuming every route is protected.**
 
-## 4. Nhiều lớp thực thi giới hạn: ingress → parser → nghiệp vụ
+## 4. Multi-Layer Enforcement: Ingress → Parser → Business Logic
 
-Một chính sách bền vững thường cần các lớp:
+A durable policy spans layers:
 
-1. **Ingress/API gateway:** giới hạn kích thước body, connection/read timeouts, request rate, concurrent requests, TLS/HTTP protocol. Đây là nơi có thể từ chối sớm **trước khi body tới ứng dụng** trong nhiều kiến trúc.
-2. **HTTP server/connector:** các giới hạn về header, request parsing, form parameters, connections và timeouts tùy Tomcat, Jetty, Undertow hoặc Reactor Netty.
-3. **Multipart/message codec:** giới hạn file/request/part, buffering vào RAM hay đĩa, kích thước field và codec aggregate.
-4. **Controller/service:** validation theo endpoint, quota actor/tenant, file count, media-type, business state, xử lý side effects.
-5. **Storage/worker:** temp disk quotas, file-descriptor/CPU limits, malware scanner, decompression/PDF/OCR quotas, cancellation và cleanup.
-6. **Response/observability:** mapping status, log redaction, metrics chi phí và kiểm thử trên stack deploy.
+1. **Ingress / API gateway:** body size caps, connection/read timeouts, rate limits, concurrency caps, TLS/HTTP protocol checks. In many architectures this rejects earliest **before bodies reach the app**.
+2. **HTTP server / connector:** header limits, request parsing, form params, connections, and timeouts across Tomcat, Jetty, Undertow, or Reactor Netty.
+3. **Multipart / message codecs:** file/request/part caps, RAM vs. disk buffering, field sizes, and aggregate codec budgets.
+4. **Controller / service:** per-endpoint validation, actor/tenant quotas, file counts, media types, domain state, side-effect control.
+5. **Storage / worker:** temp disk quotas, file-descriptor/CPU caps, malware scanners, decompression/PDF/OCR budgets, cancellation, and cleanup.
+6. **Responses / observability:** status mapping, log redaction, cost metrics, and testing on deployed topologies.
 
-Một tầng có thể từ chối trước các tầng sau, nhưng **không phải lúc nào cũng sớm hơn toàn bộ I/O**. Cần kiểm tra cách proxy buffer và thứ tự filter/parser trên hệ thống thật.
+Earlier layers can reject sooner, yet **do not always precede all I/O**. Verify how proxies buffer and how filters/parsers order on your real stack.
 
-### 4.1. Ví dụ NGINX ở ingress
+### 4.1. NGINX Example at Ingress
 
 ```nginx
 server {
     listen 443 ssl;
     server_name app.example.test;
 
-    # Ví dụ cho upload endpoint; đây là giới hạn tổng HTTP body
-    # do NGINX áp dụng, không phải per-file trong multipart.
+    # Example for an upload endpoint; this caps the total HTTP body
+    # at NGINX, not individual files inside multipart requests.
     location /api/attachments {
         client_max_body_size 8m;
         client_body_timeout 15s;
@@ -185,32 +185,32 @@ server {
 }
 ```
 
-Cấu hình minh họa này cần kết hợp với server/TLS, routing và error handling đầy đủ của deployment. `client_max_body_size` hạn chế **request body** tại NGINX. Nó **không biết nội dung bên trong multipart part nào là “file chính”**, không tự tính quota tenant và không kiểm tra decompressed bytes của ZIP.
+This illustrative snippet must pair with complete server/TLS, routing, and error-handling setup. `client_max_body_size` caps **total request bodies** at NGINX. It **does not know which multipart part is the "main file,"** track tenant quotas, or inspect decompressed ZIP bytes.
 
-Đối với chính sách app cho phép tổng multipart 8 MiB, nếu NGINX cũng đặt đúng 8 MiB, overhead/boundaries có thể khiến một file gần mức tối đa bị chặn ở NGINX. Nên cân chỉnh gateway limit và app limit theo **tổng request đã tính overhead**, không chỉ kích thước payload do UI báo.
+If your app policy allows an 8 MiB multipart total and NGINX is also set to 8 MiB, headers and boundaries can push a max-size file over the edge at NGINX. Calibrate gateway and app limits around **total request bytes including overhead**, not just the file size shown in the UI.
 
-Nếu NGINX đang **buffer request body**, dữ liệu có thể ghi tạm vào đĩa proxy trước khi vào Spring. Thư mục tạm của ingress, disk quota, timeout và cleaning là trách nhiệm vận hành riêng.
+If NGINX **buffers request bodies**, payloads may hit proxy temp disks before reaching Spring. Proxy temp directories, disk quotas, timeouts, and cleanup are separate operational responsibilities.
 
-### 4.2. Reverse proxy trả 413 không đồng nghĩa Spring Controller được gọi
+### 4.2. Proxy 413 Does Not Invoke Spring Controllers
 
-Nếu ingress chặn sớm, request có thể **không tới Spring Security** và controller advice trong Spring không nhận được exception. Đó là trạng thái bình thường. Cần thiết kế error page/API response phù hợp ở **tầng trả lỗi**, giữ message nhất quán cho frontend.
+When ingress rejects early, requests may **never reach Spring Security**, and `@RestControllerAdvice` in Spring will not run. That is normal. Configure consistent error pages or API responses at **whichever layer emits the error** so frontends handle them predictably.
 
-Bảng phân loại:
+Layer matrix:
 
-| Tầng chặn | Ví dụ | Nơi xử lý |
+| Blocking Layer | Example | Where Handled |
 | --- | --- | --- |
-| Ingress | Body vượt `client_max_body_size` | Gateway/proxy config, 413 và log ingress |
-| Container | Header/form parser vượt giới hạn | Container/server error mapping |
-| Spring multipart | File vượt `max-file-size` | Multipart resolution/exception, có thể qua ControllerAdvice |
-| Spring service | File/field vi phạm nghiệp vụ | Controller/service validation, 400/413/415 theo contract |
-| Scanner/worker | PDF/ZIP sau giải nén vượt quota | Job failure/state và cleanup |
-| Quota tenant | Tổng storage vượt hạn mức | 409/413/429 hoặc domain error theo hợp đồng |
+| Ingress | Body exceeds `client_max_body_size` | Gateway/proxy config, 413, ingress logs |
+| Container | Header/form parser exceeds limit | Container/server error mapping |
+| Spring multipart | File exceeds `max-file-size` | Multipart resolution/exception, possibly via `ControllerAdvice` |
+| Spring service | File/field violates business rules | Controller/service validation, 400/413/415 per contract |
+| Scanner / worker | Expanded PDF/ZIP exceeds quota | Job failure state and cleanup |
+| Tenant quota | Total storage exceeds allowance | 409/413/429 or domain error per contract |
 
-Không ép tất cả lỗi resource thành `403 Forbidden`. `403` thường thuộc authorization/CSRF policy, không phải byte limits.
+Never coerce all resource errors into `403 Forbidden`. `403` belongs to authorization/CSRF policy, not byte limits.
 
-## 5. Servlet/Spring MVC: các giới hạn multipart chính
+## 5. Servlet/Spring MVC: Core Multipart Limits
 
-Spring Boot cung cấp các thuộc tính thông dụng cho Servlet multipart:
+Spring Boot provides common properties for Servlet multipart handling:
 
 ```yaml
 spring:
@@ -223,23 +223,23 @@ spring:
       location: /srv/app-upload-tmp
 ```
 
-Phân tích từng thuộc tính:
+Property breakdown:
 
-| Thuộc tính | Phạm vi chủ yếu | Điều cần lưu ý |
+| Property | Primary Scope | Important Caveats |
 | --- | --- | --- |
-| `enabled` | Bật hỗ trợ multipart | Không thay authentication/CSRF/size limit riêng. |
-| `max-file-size` | Kích thước tối đa cho **một file** | Không bảo đảm tổng request hoặc số part bị cap. |
-| `max-request-size` | Kích thước tối đa **multipart request** | Tầng proxy/container vẫn có hạn mức độc lập. |
-| `file-size-threshold` | Ngưỡng phần file có thể được buffer trong memory trước khi ghi đĩa | Không phải giới hạn file tối đa; `0B` ưu tiên dùng disk cho file data. |
-| `location` | Thư mục tạm xử lý upload | Phải tồn tại, có quyền thích hợp, quota và cleanup. |
+| `enabled` | Enables multipart support | Does not replace authentication, CSRF, or custom size checks. |
+| `max-file-size` | Max size for **a single file** | Does not cap total request size or part count. |
+| `max-request-size` | Max size for **the multipart request** | Proxies/containers still enforce independent limits. |
+| `file-size-threshold` | Threshold where file parts stay in memory before spilling to disk | Not a max file size; `0B` pushes file data onto disk promptly. |
+| `location` | Temp folder for upload processing | Must exist with proper permissions, quotas, and cleanup. |
 
-`0B` không có nghĩa upload không dùng RAM: parser, headers, fields, metadata và application code vẫn tiêu thụ memory. Nó cũng **không tự bảo đảm temp disk sẽ có đủ chỗ** khi nhiều upload đồng thời.
+`0B` does not mean zero RAM usage: parsers, headers, fields, metadata, and application code still consume memory. Nor does it **guarantee the temp disk has space** under concurrent uploads.
 
-Trong Servlet, auto-configuration thường sử dụng servlet multipart configuration và `StandardServletMultipartResolver`. Limit có thể được thực thi **khi container parse request**, có thể trước khi method controller chạy. Spring MVC có thể bọc lỗi thành `MultipartException`/`MaxUploadSizeExceededException` tùy container và thời điểm phân giải.
+In Servlet apps, auto-configuration typically configures servlet multipart support and `StandardServletMultipartResolver`. Limits may trigger **while the container parses the request**, potentially before controller methods run. Spring MVC may wrap errors into `MultipartException` or `MaxUploadSizeExceededException` depending on container and resolution timing.
 
-### 5.1. Đừng nhầm Tomcat form limit với tổng HTTP body limit
+### 5.1. Do Not Confuse Tomcat Form Limits with Total HTTP Body Limits
 
-Có thể gặp thuộc tính:
+You may encounter:
 
 ```yaml
 server:
@@ -247,36 +247,36 @@ server:
     max-http-form-post-size: 2MB
 ```
 
-Nó liên quan đến giới hạn dữ liệu form POST mà Tomcat parse theo cơ chế tương ứng; **không được coi là một giới hạn tổng quát thay cho mọi request body, JSON, streaming upload và multipart limits**. Cần xem đúng phiên bản Tomcat/Spring Boot về phạm vi áp dụng. Một JSON body lớn không tự bị cap chỉ vì cấu hình thuộc tính “form-post-size”.
+This applies to form-POST parameter parsing handled by Tomcat's corresponding mechanism; **never treat it as a general cap covering all request bodies, JSON, streaming uploads, and multipart limits**. Check your exact Tomcat/Spring Boot version's documentation. Large JSON bodies are not automatically capped just by setting "form-post-size."
 
-Tương tự:
+Similarly:
 
 ```yaml
 server:
   max-http-request-header-size: 16KB
 ```
 
-giới hạn **HTTP request headers**, không phải file data/body. Đặt header limit nhỏ không thay phần body sẽ được decode và ghi tạm.
+caps **HTTP request headers**, not file data or bodies. Keeping header sizes small does not limit body parsing or temp disk usage.
 
-### 5.2. Temp location phải là private storage
+### 5.2. Temp Location Must Be Private Storage
 
-Thư mục `/srv/app-upload-tmp` trong ví dụ phải:
+The `/srv/app-upload-tmp` folder in the example must:
 
-- Do deployment quản lý, không nằm trong web root hoặc thư mục public.
-- Không cho actor không tin cậy đọc file tạm hoặc tạo symlink/hardlink gây trỏ sai.
-- Có quota dung lượng/inode phù hợp với concurrency thực tế.
-- Có khả năng cleanup khi request thành công, lỗi, timeout hoặc worker crash.
-- Không chứa secrets hoặc thông tin người dùng có quyền rộng hơn request owner.
-- Có quyền OS/container thích hợp; tránh container image read-only khiến upload lỗi bất ngờ.
+- Be deployment-managed, outside web roots and public directories.
+- Prevent untrusted actors from reading temp files or planting symlinks/hardlinks.
+- Have disk and inode quotas sized for real concurrency.
+- Clean up after success, errors, timeouts, or worker crashes.
+- Never store secrets or data belonging to broader privilege levels than the uploader.
+- Have proper OS/container write permissions rather than breaking unexpectedly on read-only container roots.
 
-**File tạm multipart không phải file lưu trữ vĩnh viễn.** Nếu nghiệp vụ muốn giữ file, service phải sao chép/di chuyển vào private staging/storage key do server sinh, có owner metadata, scanning và transaction/cleanup đúng. Đừng phụ thuộc file tạm còn tồn tại sau khi HTTP request kết thúc.
+**Multipart temp files are not permanent storage.** To retain files, copy or move them into private staging with server-generated keys, owner metadata, scanning, and transactional cleanup. Never rely on temp files outliving the HTTP request.
 
 
-## 6. Servlet: upload service kiểm soát byte thực đọc
+## 6. Servlet: Upload Service Enforcing Actual Bytes Read
 
-Cấu hình multipart là **giới hạn đầu vào của framework**, còn service phải đảm bảo dữ liệu **được lưu** tuân chính sách nghiệp vụ. Không chỉ kiểm tra `MultipartFile.getSize()` rồi copy vô hạn: một luồng dữ liệu hoặc adapter tùy biến có thể không cung cấp độ dài tin cậy; kiểm tra số byte **trong quá trình đọc** làm rõ ràng buộc ở storage boundary.
+Multipart config is the **framework's input limit**, while the service ensures **stored data** honors business rules. Never check only `MultipartFile.getSize()` and then copy unboundedly: custom streams or adapters may omit reliable lengths, so counting bytes **while copying** enforces the boundary at storage time.
 
-### 6.1. Model: file gốc không được quyết định tên lưu trữ
+### 6.1. Model: Uploaded Filenames Never Dictate Storage Names
 
 ```java
 import java.util.UUID;
@@ -290,9 +290,9 @@ public record StoredAttachment(
 }
 ```
 
-Giữ `originalFilename` (nếu thực sự cần) làm **metadata hiển thị được kiểm tra riêng**, tuyệt đối không dùng nó trong `Path.resolve(...)`. Chọn tên file nội bộ do server sinh, khác với ID mà client dùng để tham chiếu.
+Keep `originalFilename` (if genuinely needed) strictly as **validated display metadata**, never passing it to `Path.resolve(...)`. Use a server-generated internal filename distinct from the client-facing ID.
 
-### 6.2. Service mẫu: bounded copy và cleanup
+### 6.2. Sample Service: Bounded Copy and Cleanup
 
 ```java
 import java.io.IOException;
@@ -321,12 +321,12 @@ public class AttachmentStorageService {
             @Value("${app.upload.private-root}") String rootSetting)
             throws IOException {
 
-        // Root được quản lý trong deployment, không lấy từ HTTP request.
+        // Root is configured by deployment, never from HTTP requests.
         this.privateRoot = Path.of(rootSetting).toRealPath();
 
         if (!Files.isDirectory(
                 privateRoot, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Upload root không hợp lệ");
+            throw new IllegalStateException("Invalid upload root");
         }
     }
 
@@ -336,16 +336,16 @@ public class AttachmentStorageService {
 
         if (actor == null || actor.isBlank()) {
             throw new ResponseStatusException(
-                    HttpStatus.FORBIDDEN, "Không có người dùng hợp lệ");
+                    HttpStatus.FORBIDDEN, "No valid user");
         }
         if (title == null || title.isBlank()
                 || title.length() > 120) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Tiêu đề không hợp lệ");
+                    HttpStatus.BAD_REQUEST, "Invalid title");
         }
         if (file == null || file.isEmpty()) {
             throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST, "Thiếu tệp");
+                    HttpStatus.BAD_REQUEST, "Missing file");
         }
         if (file.getSize() > MAX_FILE_BYTES) {
             throw tooLarge();
@@ -359,7 +359,7 @@ public class AttachmentStorageService {
         if (!destination.startsWith(privateRoot)
                 || destination.equals(privateRoot)) {
             throw new IllegalStateException(
-                    "Storage key vượt private root");
+                    "Storage key escapes private root");
         }
 
         boolean completed = false;
@@ -367,7 +367,7 @@ public class AttachmentStorageService {
         long count = 0;
 
         try {
-            // CREATE_NEW: không overwrite, kể cả khi tên bị trùng.
+            // CREATE_NEW: never overwrite, even on collision.
             try (InputStream source = file.getInputStream();
                  OutputStream target = Files.newOutputStream(
                          destination,
@@ -375,7 +375,7 @@ public class AttachmentStorageService {
                          StandardOpenOption.WRITE,
                          LinkOption.NOFOLLOW_LINKS)) {
 
-                // Chỉ cleanup khi CREATE_NEW đã tạo file thành công.
+                // Clean up only if CREATE_NEW actually created the file.
                 createdByThisRequest = true;
                 byte[] buffer = new byte[BUFFER_BYTES];
                 int n;
@@ -391,12 +391,12 @@ public class AttachmentStorageService {
 
             if (count == 0) {
                 throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST, "Tệp rỗng");
+                        HttpStatus.BAD_REQUEST, "Empty file");
             }
 
-            // Bước kế tiếp trong hệ thống thật:
+            // Next steps in a real system:
             // validate file signature/type, scan, commit metadata/owner,
-            // reserve/commit quotas và publish khi đã được phép.
+            // reserve/commit quotas, and publish once approved.
             completed = true;
             return new StoredAttachment(
                     id, actor, key, title, count);
@@ -410,30 +410,30 @@ public class AttachmentStorageService {
     private static ResponseStatusException tooLarge() {
         return new ResponseStatusException(
                 HttpStatus.PAYLOAD_TOO_LARGE,
-                "Tệp vượt giới hạn");
+                "File exceeds limit");
     }
 }
 ```
 
-**Giới hạn an toàn của ví dụ:** Root là thư mục private được server sở hữu, actor không thể tạo/rename/symlink trong đó. `CREATE_NEW`, `NOFOLLOW_LINKS` và key ngẫu nhiên giảm rủi ro overwrite/path manipulation. Nhưng đây **chưa phải pipeline upload production đầy đủ**: hàm mới tạo file trong private storage và trả metadata, chưa ghi catalog bền vững, chưa commit quota atomically, chưa scan hoặc bảo đảm crash recovery. Khi triển khai thật, lưu tệp vào quarantine/staging, hoàn tất kiểm tra rồi mới gắn trạng thái `ACTIVE`. Nếu transaction metadata thất bại, phải xóa/đánh dấu orphan và có reconciliation job.
+**Security boundaries of this example:** `privateRoot` is a server-owned directory where actors cannot create, rename, or symlink entries. `CREATE_NEW`, `NOFOLLOW_LINKS`, and random keys mitigate overwrite and path manipulation. Yet this **is not a full production upload pipeline**: it writes to private storage and returns metadata without persisting a catalog record, committing quotas atomically, scanning contents, or ensuring crash recovery. In production, stage into quarantine first and transition to `ACTIVE` only after all checks pass; if metadata persistence fails, delete or reconcile orphaned files.
 
-**Tại sao vừa kiểm tra `getSize()` vừa đếm bytes?** `getSize()` cho phép từ chối sớm nếu parser đã biết kích thước, nhưng **byte counter trong vòng lặp** là lớp bảo vệ ở thời điểm copy. Không dùng `MultipartFile.getBytes()` để nhận file lớn vì nó tạo một mảng chứa toàn bộ nội dung trong memory.
+**Why both check `getSize()` and count bytes?** `getSize()` rejects early when the parser already knows the length, whereas the **byte counter inside the loop** protects at copy time. Never call `MultipartFile.getBytes()` for large uploads, as it allocates a single byte array holding the entire file in memory.
 
-**Điểm cần test:** Nếu lần ghi bị hủy giữa chừng hoặc byte count vượt ngưỡng, file chưa hoàn tất phải bị xóa. Khi việc xóa cũng thất bại, cần metrics/orphan cleanup; không bỏ qua lỗi để mặc định vẫn thành công.
+**What to test:** If writing fails mid-stream or the byte counter exceeds the limit, partial files must be deleted. If deletion fails, emit metrics/orphan cleanup rather than swallowing errors and reporting success.
 
-### 6.3. Phân biệt kiểm tra kích thước và xác minh nội dung
+### 6.3. Distinguish Size Checks from Content Verification
 
-Một file có dung lượng 3 MiB có thể vẫn là:
+A 3 MiB file can still be:
 
-- File HTML/SVG active nhưng được đặt tên `report.pdf`.
-- Archive giải nén tới nhiều GiB.
-- File PDF có cấu trúc khiến parser/thumbnailer tốn CPU.
-- Tệp chứa malware hoặc dữ liệu không phù hợp mục đích nghiệp vụ.
-- Tệp đã được gửi nhiều lần để vượt quota tổng.
+- Active HTML/SVG disguised as `report.pdf`.
+- A compressed archive expanding to several GiB.
+- A crafted PDF causing parser/thumbnailer CPU spikes.
+- Malware or prohibited content.
+- The same file uploaded repeatedly to exhaust cumulative quotas.
 
-Hạn mức byte là **điều kiện cần**, không phải xác nhận nội dung an toàn. Sau upload cần kiểm tra magic bytes/content parser, scanning theo threat model và file type allowlist; **không tin `getContentType()` hoặc phần đuôi tên file làm bằng chứng duy nhất**.
+Byte limits are **necessary**, not proof that content is safe. Follow up with magic-byte/parser verification, threat-model-appropriate scanning, and file-type allowlists; **never trust `getContentType()` or filename extensions alone**.
 
-## 7. Spring MVC controller: authorization, validation và response nhỏ
+## 7. Spring MVC Controller: Authorization, Validation, and Small Responses
 
 ```java
 import java.io.IOException;
@@ -476,9 +476,9 @@ public class AttachmentUploadController {
 }
 ```
 
-Đây là **mẫu nhỏ** để người học thấy điểm đặt validation/byte count. Controller chỉ trả DTO công khai; `StoredAttachment` có `storageKey` nội bộ và **không được trả trực tiếp cho client**. Trong ứng dụng thật, trạng thái `PENDING_SCAN` phải phản ánh catalog/staging workflow có thực, không chỉ là chuỗi đặt vào response.
+This is a **small sample** showing where validation and byte counting live. The controller returns only a public DTO; `StoredAttachment` holds the internal `storageKey` and **must never be returned directly to clients**. In real applications, `PENDING_SCAN` must reflect an actual catalog/staging workflow, not a hardcoded response string.
 
-Ví dụ DTO an toàn hơn:
+Safer public DTO:
 
 ```java
 import java.util.UUID;
@@ -490,60 +490,60 @@ public record AttachmentCreated(
 }
 ```
 
-DTO này được dùng trực tiếp trong controller ở trên. Mẫu còn thiếu catalog/scanner nên **chưa thể xem là pipeline lưu trữ hoàn chỉnh**, nhưng không đưa storage key ra ngoài qua HTTP.
+This DTO is returned directly by the controller above. Because this sample omits a catalog and scanner, it **is not yet a complete storage pipeline**, though it properly keeps the storage key out of HTTP responses.
 
-### 7.1. Một `MultipartFile` không giới hạn số part của request
+### 7.1. A Single `MultipartFile` Parameter Does Not Cap Part Counts
 
-`@RequestPart("file") MultipartFile` chỉ nói rằng controller **cần một file với tên field đó**. Nó không chứng minh request không chứa thêm 1.000 part khác; parser/container có thể đã xử lý các part ấy trước khi controller chạy.
+`@RequestPart("file") MultipartFile` only states that the controller **expects a file under that field name**. It does not stop requests from carrying 1,000 extra parts; the parser/container may already process them before the controller runs.
 
-Vì vậy có nhiều mức:
+Enforce caps across layers:
 
-- **Mức container/parser:** giới hạn số parts, tổng headers/fields và kích thước mỗi part nếu server hỗ trợ.
-- **Mức contract:** service chỉ chấp nhận 1 file, field `title`, file type/size, owner.
-- **Mức ingress:** tổng HTTP body và tốc độ/connection quotas.
-- **Mức thử nghiệm:** gửi multipart có nhiều part nhỏ để xác minh parser có chặn thật không.
+- **Container / parser level:** cap max parts, total headers/fields, and per-part sizes where supported.
+- **Contract level:** service expects only 1 file, `title`, allowed file types/sizes, and owner checks.
+- **Ingress level:** total HTTP body, rate, and connection quotas.
+- **Test level:** send multipart payloads with many tiny parts to confirm parsers actually reject them.
 
-Nếu muốn đếm `request.getParts()` trong controller, điều đó có thể dùng để kiểm tra **contract**, nhưng **đã quá muộn để ngăn mọi chi phí parse**. Hơn nữa, form có hidden CSRF field và fields bổ sung có thể khiến `parts.size()` khác với số file; cần phân biệt file parts và form fields theo schema.
+Counting `request.getParts()` inside a controller checks the **contract**, yet runs **too late to prevent parsing costs**. Also remember forms with hidden CSRF tokens or extra fields affect `parts.size()`; distinguish file parts from form fields explicitly.
 
-### 7.2. Response sau upload không nên chứa raw metadata
+### 7.2. Never Echo Raw Metadata in Upload Responses
 
-Không echo nguyên `getOriginalFilename()`, full file path, parser exception hoặc thông tin virus scanner vào HTTP response. Nếu UI cần tên file, dùng text encoding trong HTML/DOM và API field được normalize. Không đưa file vào public static folder trước khi scan/authorization xong.
+Never echo raw `getOriginalFilename()`, full temp paths, parser exceptions, or scanner internals in HTTP responses. If the UI displays filenames, encode them properly for HTML/DOM output and normalize API fields. Never place files in public static directories before scanning and authorization complete.
 
-## 8. CSRF, authentication và thứ tự multipart parsing
+## 8. CSRF, Authentication, and Multipart Parsing Order
 
-Spring Security mặc định bảo vệ unsafe browser requests như POST bằng CSRF (khi có cấu hình session/browser thích hợp), nhưng **multipart file parsing có thể tốn tài nguyên trước khi token được xác minh**, tùy cách filter được sắp xếp.
+Spring Security protects unsafe browser requests like POST with CSRF by default (under browser/session setups), yet **multipart parsing can still consume resources before the token is verified**, depending on filter ordering.
 
-### 8.1. Hidden token trong form upload
+### 8.1. Hidden Token in Upload Forms
 
 ```html
 <form method="post"
       action="/api/attachments"
       enctype="multipart/form-data">
-  <label for="title">Tiêu đề</label>
+  <label for="title">Title</label>
   <input id="title" name="title" maxlength="120" required>
-  <label for="file">Tài liệu</label>
+  <label for="file">Document</label>
   <input id="file" name="file" type="file" accept=".pdf" required>
-  <button type="submit">Tải lên</button>
-  <!-- Có thể cần hidden CSRF field theo cách render template. -->
+  <button type="submit">Upload</button>
+  <!-- May need a hidden CSRF field depending on template rendering. -->
 </form>
 ```
 
-Nếu dùng Thymeleaf `th:action="@{/api/attachments}"`, trong cấu hình tích hợp phù hợp framework có thể tự render hidden CSRF field. Cần **kiểm tra HTML thực tế**, không mặc định mọi static form đều có token. Browser `accept=".pdf"` là UX hint, không thay validation trên server.
+When using Thymeleaf `th:action="@{/api/attachments}"` with proper integration, the framework automatically inserts the hidden CSRF input. **Inspect the rendered HTML** rather than assuming static forms carry tokens. Browser `accept=".pdf"` is only a UX hint, never a replacement for server validation.
 
-Nếu CSRF token nằm **trong multipart body**, application/container có thể cần parse form parts để đọc token. Một số cấu hình Servlet dùng `MultipartFilter` trước Spring Security tạo khả năng file tạm được tạo ngay cả khi CSRF cuối cùng từ chối request. Đây là lý do phải có ingress body/timeouts/temporary disk limits độc lập với CSRF.
+If the CSRF token sits **inside the multipart body**, the container/app may have to parse form parts to read it. Some Servlet setups placing `MultipartFilter` before Spring Security can create temp files even when CSRF ultimately rejects the request. That is why ingress body caps, timeouts, and temp-disk limits must operate independently of CSRF.
 
-### 8.2. Gửi CSRF token trong header khi upload bằng JavaScript
+### 8.2. Sending the CSRF Token in a Header for JavaScript Uploads
 
-Một cách thực tế cho `fetch + FormData` là để frontend nhận token và **gửi trong HTTP header** thay vì buộc security filter đọc multipart body chỉ để tìm token.
+A practical pattern for `fetch + FormData` is exposing the token to JS and **sending it in an HTTP header** so security filters need not parse the multipart body just to read the token.
 
-Ví dụ Thymeleaf render metadata:
+Thymeleaf metadata tags:
 
 ```html
 <meta name="_csrf" th:content="${_csrf.token}">
 <meta name="_csrf_header" th:content="${_csrf.headerName}">
 ```
 
-Script được tải từ file JavaScript riêng (thuận tiện cho CSP không cho inline script):
+Script loaded from an external JS file (friendly to CSPs without inline scripts):
 
 ```javascript
 async function uploadAttachment(form) {
@@ -556,7 +556,7 @@ async function uploadAttachment(form) {
         'input[name="file"]').files[0];
 
     if (!file || file.size > 5 * 1024 * 1024) {
-        throw new Error("Tệp không hợp lệ hoặc vượt 5 MiB");
+        throw new Error("Invalid file or exceeds 5 MiB");
     }
 
     const body = new FormData(form);
@@ -568,40 +568,40 @@ async function uploadAttachment(form) {
     });
 
     if (response.status === 413) {
-        throw new Error("File hoặc request vượt giới hạn");
+        throw new Error("File or request exceeds size limit");
     }
     if (response.status === 403) {
-        throw new Error("Phiên/CSRF/authorization không hợp lệ");
+        throw new Error("Session, CSRF, or authorization invalid");
     }
     if (!response.ok) {
-        throw new Error("Không tải lên được");
+        throw new Error("Upload failed");
     }
 
     return response.json();
 }
 ```
 
-**Không tự đặt header `Content-Type: multipart/form-data` khi gửi `FormData`**: browser cần tự thêm `boundary` tương ứng; nếu đặt thủ công, multipart parser có thể không đọc được body.
+**Never manually set `Content-Type: multipart/form-data` when sending `FormData`:** the browser must append the `boundary` parameter automatically, or multipart parsers will fail to read the body.
 
-CSRF trong header **không thay** ingress request size, file size, virus scanning hoặc quotas. Ngoài ra, proxy có thể buffer body trước Spring Security và một middleware khác có thể parse trước filter; cần đo thứ tự thật thay vì cam kết request thiếu token sẽ không bao giờ đụng đĩa.
+Header-based CSRF **does not replace** ingress size limits, file limits, virus scanning, or quotas. Moreover, proxies may buffer bodies before Spring Security and other middlewares may parse early; measure actual ordering rather than promising unauthenticated requests never touch disk.
 
-### 8.3. CSRF, CORS và cookie session không phải rate limiting
+### 8.3. CSRF, CORS, and Cookie Sessions Are Not Rate Limiting
 
-- **CSRF:** request unsafe có token hợp lệ theo browser/session threat model.
-- **Authentication/authorization:** ai được upload vào tài liệu/tenant nào.
-- **CORS:** browser từ origin khác có được đọc response / gửi preflight được chấp nhận không.
-- **Rate/quota:** một actor được tạo bao nhiêu upload, bao nhiêu byte và job.
-- **Ingress/multipart limits:** byte request/part, parser memory/disk/time.
+- **CSRF:** verifies unsafe browser requests carry valid tokens per session threat model.
+- **Authentication / authorization:** decides who may upload to which document or tenant.
+- **CORS:** controls cross-origin browser reads and preflights.
+- **Rate / quota:** caps how many uploads, bytes, and jobs one actor may consume.
+- **Ingress / multipart limits:** caps request/part bytes and parser memory, disk, and time.
 
-Một user có token đúng không được dùng vô hạn tài nguyên chỉ vì vượt qua `CsrfFilter`. Ngược lại, rate limit không thay authentication/CSRF và không biết nội dung file có an toàn hay không.
+A user holding a valid CSRF token does not get unlimited resources just for passing `CsrfFilter`. Conversely, rate limits never replace authentication/CSRF or validate file contents.
 
-## 9. Xử lý lỗi upload và HTTP status phù hợp
+## 9. Handling Upload Errors and Appropriate HTTP Status Codes
 
-### 9.1. `MaxUploadSizeExceededException` trong Spring MVC
+### 9.1. `MaxUploadSizeExceededException` in Spring MVC
 
-Khi multipart resolver/container báo upload vượt limit, Spring MVC có thể phát `MaxUploadSizeExceededException`; tùy container, thời điểm và cách request bị ngắt, lỗi có thể xuất hiện ở parser/connector/ingress **trước** khi controller advice hoạt động.
+When the multipart resolver or container flags an oversized upload, Spring MVC may throw `MaxUploadSizeExceededException`; depending on container, timing, and connection termination, errors can also trigger at the parser/connector/ingress **before** controller advice runs.
 
-Ví dụ handler cho trường hợp exception **được Spring MVC chuyển tới advice**:
+Sample handler for exceptions **that reach Spring MVC `@RestControllerAdvice`**:
 
 ```java
 import java.util.Map;
@@ -621,52 +621,52 @@ public class UploadExceptionHandler {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                 .body(Map.of(
                         "code", "UPLOAD_TOO_LARGE",
-                        "message", "Dung lượng vượt giới hạn"));
+                        "message", "Upload exceeds size limit"));
     }
 }
 ```
 
-Không trả `exception.getMessage()` hoặc thông tin đường dẫn tạm/log parser cho browser. Cần kiểm tra các lỗi `MultipartException`, malformed boundary, missing part, media type sai và storage failure để đưa ra status/error code phù hợp, thay vì bắt mọi lỗi thành 500 hoặc 413.
+Never return `exception.getMessage()`, temp paths, or parser internals to browsers. Handle `MultipartException`, malformed boundaries, missing parts, wrong media types, and storage failures distinctly rather than mapping everything to 500 or 413.
 
-### 9.2. Bảng status và tầng sở hữu
+### 9.2. Status Codes and Owning Layers
 
-| Status | Tình huống | Lưu ý |
+| Status | Scenario | Notes |
 | --- | --- | --- |
-| `400 Bad Request` | Multipart thiếu field, boundary sai, title không hợp lệ | Không đồng nhất với file quá lớn. |
-| `401 Unauthorized` | Chưa xác thực (API theo policy) | Với form login có thể redirect thay vì 401. |
-| `403 Forbidden` | Role/owner/CSRF không hợp lệ | Không thay byte limits. |
-| `413 Content Too Large` | Tổng body/file vượt giới hạn | Lỗi có thể từ gateway, container, codec hoặc service. |
-| `415 Unsupported Media Type` | `Content-Type` request hoặc file type không được hỗ trợ theo contract | MIME từ client không đủ xác minh file signature. |
-| `429 Too Many Requests` | Vượt rate/concurrency policy theo thời gian | Có thể thêm `Retry-After` nếu policy xác định. |
-| `409 Conflict` | Bản ghi/quota/state xung đột theo domain contract | Không dùng cho mọi lỗi byte limit. |
-| `500/502/503` | Đĩa/scan/upstream hỏng hoặc service quá tải | Trả thông tin tối thiểu và dọn file dở. |
+| `400 Bad Request` | Missing multipart field, bad boundary, invalid title | Do not conflate with oversized files. |
+| `401 Unauthorized` | Unauthenticated (API policy) | Form login may redirect instead of returning 401. |
+| `403 Forbidden` | Invalid role, owner, or CSRF | Never use in place of byte limits. |
+| `413 Content Too Large` | Total body or file exceeds limit | Can originate from gateway, container, codec, or service. |
+| `415 Unsupported Media Type` | Request `Content-Type` or file type rejected per contract | Client MIME alone never proves file signature. |
+| `429 Too Many Requests` | Rate or concurrency limit exceeded over time | Optionally include `Retry-After` per policy. |
+| `409 Conflict` | Record, quota, or state conflict per domain contract | Avoid using for basic byte-limit errors. |
+| `500/502/503` | Disk, scanner, or upstream failure, or overload | Return minimal info and clean up partial files. |
 
-**Một 413 từ proxy không chạy `@RestControllerAdvice` của Spring.** Cần test frontend xử lý mã status và body có thể khác nhau theo tầng, không assume mọi 413 là một JSON response có cấu trúc giống nhau.
+**A 413 from a proxy never hits Spring `@RestControllerAdvice`.** Test that frontends handle status codes and error bodies across layers rather than assuming every 413 shares identical JSON formatting.
 
-### 9.3. Không buộc HTTP connection luôn tái sử dụng được sau khi từ chối
+### 9.3. Do Not Expect Keep-Alive Reuse After Rejection
 
-Khi server hoặc proxy từ chối request có body lớn, tùy giao thức, connector và cấu hình swallow/drain, kết nối có thể bị đóng thay vì giữ-alive. Client nên xử lý kết quả HTTP hoặc network failure, không retry vô hạn một upload quá lớn. Đây là hành vi vận hành cần đo chứ không phải lỗi chắc chắn của CSRF/controller.
+When a server or proxy rejects an oversized body, depending on protocol, connector, and swallow/drain config, it may close the TCP connection instead of keeping it alive. Clients should handle HTTP errors or connection resets gracefully rather than infinitely retrying oversized uploads. This is normal operational behavior to measure, not a CSRF/controller bug.
 
-### 9.4. Dọn dữ liệu ở mọi nhánh lỗi
+### 9.4. Clean Up Data on Every Failure Path
 
-Khi upload bị hủy:
+When uploads abort:
 
-- Parser/container cần cleanup temporary multipart parts theo lifecycle.
-- Service cần xóa file staging chưa hoàn tất; dùng `try/finally` hoặc trạng thái job.
-- Scanner/thumbnailer/quarantine jobs cần cleanup hoặc retry có giới hạn.
-- Database transaction thất bại cần gỡ metadata/file orphan qua reconciliation.
-- Client disconnect cần propagate cancellation/close trong reactive pipelines nếu có streaming.
+- Parsers/containers must clean up temporary multipart parts per lifecycle.
+- Services must delete incomplete staging files via `try/finally` or job states.
+- Scanners, thumbnailers, and quarantine jobs need bounded retries and cleanup.
+- Failed database transactions need orphan-file/metadata reconciliation.
+- Client disconnects must propagate cancellation/close signals in reactive streaming pipelines.
 
-Cleanup không nên dựa duy nhất vào “request thành công” hoặc timeout của frontend.
+Cleanup must never depend solely on "request succeeded" or frontend timeouts.
 
 
-## 10. WebFlux/Reactive: giới hạn codec không đồng nghĩa giới hạn toàn request
+## 10. WebFlux/Reactive: Codec Limits Do Not Equal Total Request Limits
 
-Trong ứng dụng WebFlux, request có thể đi qua Reactor Netty, WebFilters, multipart readers và message codecs trước khi vào controller. Sử dụng Reactive streams **không tự biến một upload lớn thành upload có hạn mức**: vẫn phải cấu hình chỗ buffer, số part, disk usage và lượng dữ liệu mà service được phép giữ.
+In WebFlux apps, requests traverse Reactor Netty, WebFilters, multipart readers, and message codecs before reaching controllers. Using Reactive streams **does not automatically bound large uploads**: you must still configure buffering, part counts, disk usage, and service-level retention caps.
 
-### 10.1. `spring.codec.max-in-memory-size` giới hạn điều gì?
+### 10.1. What `spring.codec.max-in-memory-size` Bounds
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 spring:
@@ -674,21 +674,21 @@ spring:
     max-in-memory-size: 256KB
 ```
 
-Thuộc tính này điều chỉnh **giới hạn bộ nhớ khi các codecs tổng hợp dữ liệu vào memory** trong các trường hợp được hỗ trợ. Khi dữ liệu được aggregate bằng một decoder, vượt ngưỡng có thể dẫn đến `DataBufferLimitException`.
+This property configures the **in-memory buffering limit when codecs aggregate data into RAM** for supported decoders. Exceeding it during aggregation raises `DataBufferLimitException`.
 
-Nhưng cần phân biệt:
+Distinguish clearly:
 
-- **Không phải “mọi HTTP request phải nhỏ hơn 256 KiB”.**
-- Không áp **quota tổng request body** cho mọi dạng streaming chỉ bằng một cấu hình.
-- Không bảo đảm một upload `FilePart` có tổng dung lượng nhỏ hơn 256 KiB nếu multipart reader có cơ chế buffer/spool ra đĩa.
-- Không thay giới hạn số phần multipart, field headers hoặc bytes sau giải nén.
-- Không ngăn code tự gom dữ liệu qua một collection không giới hạn bên ngoài codec.
+- **It does NOT mean "every HTTP request must be under 256 KiB."**
+- It does not enforce a **total request body quota** across all streaming paths on its own.
+- It does not guarantee a `FilePart` upload is under 256 KiB if the multipart reader spools to disk.
+- It does not cap multipart part counts, field headers, or decompressed bytes.
+- It does not stop code from collecting buffers into an unbounded collection outside the codec.
 
-Một file lớn có thể stream qua server mà không được giữ toàn bộ trong memory, nhưng **vẫn tiêu thụ băng thông, đĩa hoặc công việc I/O**. Giải quyết “không OOM” không đồng nghĩa giải quyết exhaustion của tài nguyên khác.
+A huge file can stream through the server without blowing RAM while **still exhausting bandwidth, disk, or I/O**. Preventing OOM does not prevent exhaustion of other resources.
 
-### 10.2. Cấu hình multipart reader cho WebFlux
+### 10.2. Configuring Multipart Readers in WebFlux
 
-Ở các phiên bản Spring Boot có hỗ trợ các thuộc tính dưới đây, có thể cấu hình giới hạn cho multipart parsing:
+In Spring Boot versions supporting these properties, you can constrain multipart parsing:
 
 ```yaml
 spring:
@@ -702,47 +702,47 @@ spring:
       file-storage-directory: /srv/reactive-upload-tmp
 ```
 
-Các thuộc tính multipart tương ứng với các khả năng của Spring Framework multipart readers, chẳng hạn `DefaultPartHttpMessageReader`. **Tên thuộc tính, availability, default và cách tác động tới streaming multipart phải được xác minh theo chính xác Spring Boot/Spring Framework version** đang chạy.
+These multipart properties map to Spring Framework multipart readers such as `DefaultPartHttpMessageReader`. **Exact property names, availability, defaults, and behavior with streaming multipart modes must be verified against your specific Spring Boot/Framework version.**
 
-Ý nghĩa theo lớp:
+Layer semantics:
 
-- `max-in-memory-size` của multipart reader: giới hạn buffer trong bộ nhớ theo cơ chế của reader; với file part lớn hơn threshold, reader có thể spool xuống disk.
-- `max-disk-usage-per-part`: giới hạn lượng disk usage của **từng part được ghi xuống disk**, không thay limit **tổng request**.
-- `max-parts`: hạn chế số phần multipart được reader chấp nhận; không phải quota số HTTP requests.
-- `file-storage-directory`: nơi lưu multipart part được spool, cần quyền/quota/cleanup như Servlet temp directory.
-- `spring.codec.max-in-memory-size`: codec aggregation budget ở phạm vi liên quan, **không cộng hoặc thay thế** tất cả multipart settings.
+- Multipart `max-in-memory-size`: in-memory buffer threshold for the reader; larger parts may spill to disk.
+- `max-disk-usage-per-part`: disk cap **per spooled part**, not a replacement for **total request limits**.
+- `max-parts`: caps accepted multipart parts per request, not HTTP request rates.
+- `file-storage-directory`: spool directory requiring the same permissions, quotas, and cleanup as Servlet temp directories.
+- `spring.codec.max-in-memory-size`: general codec aggregation cap, **not additive with or a substitute for** all multipart settings.
 
-**Quan trọng:** Các cấu hình này có thể không áp dụng giống nhau khi dùng **streaming multipart part-event reader** hoặc code tùy chỉnh. Luôn thử đúng API (ví dụ `@RequestPart FilePart` so với `Flux<PartEvent>`), đúng phiên bản và connector.
+**Important:** These settings may behave differently when using **streaming `PartEvent` readers** or custom codecs. Always test the exact API you use (e.g., `@RequestPart FilePart` vs. `Flux<PartEvent>`) on your exact version and connector.
 
-### 10.3. Điểm khác giữa Servlet và Reactive
+### 10.3. Differences Between Servlet and Reactive
 
-| Khía cạnh | Servlet MVC | WebFlux |
+| Aspect | Servlet MVC | WebFlux |
 | --- | --- | --- |
 | Multipart model | `MultipartFile`, servlet `Part`, multipart resolver | `FilePart`, `FormFieldPart`, `PartEvent` |
-| Đọc file | Thường là blocking `InputStream` | Reactive `Flux<DataBuffer>` hoặc `FilePart.transferTo` |
-| Cấu hình thông dụng | `spring.servlet.multipart.*` | `spring.webflux.multipart.*` + `spring.codec.*` theo version |
-| Memory/disk | Container multipart temp storage | Multipart reader buffering + disk spool/streaming |
-| Hạn mức byte business | Đếm bytes trong copy loop | Bounded `Flux<DataBuffer>`/`DataBufferUtils.join(..., maxByteCount)` hoặc streaming guard |
-| Quyền user | `Authentication`/Servlet security context | Reactive `Principal`/security context |
+| File reading | Typically blocking `InputStream` | Reactive `Flux<DataBuffer>` or `FilePart.transferTo` |
+| Common properties | `spring.servlet.multipart.*` | `spring.webflux.multipart.*` + `spring.codec.*` per version |
+| Memory / disk | Container multipart temp storage | Multipart reader buffering + disk spool / streaming |
+| Business byte cap | Byte counting in copy loop | Bounded `Flux<DataBuffer>` / `DataBufferUtils.join(..., maxByteCount)` or streaming guard |
+| User identity | `Authentication` / Servlet security context | Reactive `Principal` / security context |
 | CSRF | `CsrfFilter` | `CsrfWebFilter` |
-| Cancellation | Request/thread/stream lifecycle | Publisher cancellation và data buffer lifecycle |
-| File lớn | Streaming blocking với workers + quotas | Reactive streaming/storage connector + quotas |
+| Cancellation | Request / thread / stream lifecycle | Publisher cancellation and `DataBuffer` lifecycle |
+| Large files | Blocking streaming with worker pools + quotas | Reactive streaming/storage connectors + quotas |
 
-### 10.4. Memory budget phải xét concurrency
+### 10.4. Memory Budgets Must Account for Concurrency
 
-Giả sử một request có thể buffer tối đa 1 MiB dữ liệu, nhưng có 500 request upload chạy đồng thời:
+Suppose one request can buffer up to 1 MiB in memory, and 500 concurrent uploads run simultaneously:
 
 \[
 500 \times 1\,\text{MiB} = 500\,\text{MiB}
 \]
 
-Đó mới chỉ là bộ nhớ giữ file, chưa gồm object overhead, multipart parser, TLS/network buffers, JSON metadata, JVM heap và background jobs. Vì vậy **per-request memory cap phải kết hợp concurrency cap**, không chỉ đặt `max-in-memory-size` rồi bỏ qua tổng tài nguyên.
+That covers only raw file buffers—before counting object overhead, multipart parsers, TLS/network buffers, JSON metadata, JVM heap overhead, and background jobs. **Per-request memory caps must always pair with concurrency caps**, rather than setting `max-in-memory-size` and ignoring aggregate usage.
 
-## 11. WebFlux: ví dụ upload file nhỏ có byte limit rõ ràng
+## 11. WebFlux: Small-File Upload Example with Explicit Byte Cap
 
-Để tránh một ví dụ phức tạp về streaming file lớn, xét endpoint Reactive **chỉ nhận file tối đa 1 MiB**. `DataBufferUtils.join(publisher, maxByteCount)` cho phép tổng hợp một dòng `DataBuffer` với **ngưỡng byte** và báo lỗi nếu dữ liệu vượt ngưỡng. Đây là lựa chọn phù hợp cho file nhỏ, không dùng cho file nhiều GiB.
+To avoid a complex large-file streaming setup, consider a Reactive endpoint **accepting files up to 1 MiB**. `DataBufferUtils.join(publisher, maxByteCount)` aggregates a `DataBuffer` stream up to a **byte cap**, failing if exceeded. This fits small files, never multi-GiB uploads.
 
-### 11.1. Service mẫu chỉ lưu byte array nhỏ
+### 11.1. Sample Service Accepting Only Small Byte Arrays
 
 ```java
 import java.util.UUID;
@@ -768,12 +768,12 @@ public class ReactiveAttachmentService {
                     || content.length > 1024 * 1024) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Dữ liệu tải lên không hợp lệ");
+                        "Invalid upload data");
             }
 
-            // Demo: tạo public ID; production phải lưu vào
-            // private storage do server kiểm soát, có owner,
-            // scan/quota/state và cleanup. Không dùng filename input.
+            // Demo: generates public ID; production must write to
+            // server-controlled private storage with owner,
+            // scan/quota/state, and cleanup. Never use filename input.
             return new Created(
                     UUID.randomUUID(), "PENDING_SCAN", content.length);
         }).subscribeOn(Schedulers.boundedElastic());
@@ -781,9 +781,9 @@ public class ReactiveAttachmentService {
 }
 ```
 
-Service trên **chỉ minh họa validation/response**, chưa lưu file thật. Nó không cấp quyền upload theo tenant hoặc ghi vào database; cần triển khai domain authorization, quota và storage persistence trước khi đưa vào sản phẩm.
+This service **only illustrates validation and responses** without persisting files. It omits tenant upload authorization and database persistence; implement domain authorization, quotas, and storage persistence for production.
 
-### 11.2. Controller Reactive với `FilePart.content()` và bounded join
+### 11.2. Reactive Controller with `FilePart.content()` and Bounded Join
 
 ```java
 import java.security.Principal;
@@ -824,15 +824,15 @@ public class ReactiveAttachmentController {
                 || title.value().length() > 120) {
             return Mono.error(new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Tiêu đề không hợp lệ"));
+                    "Invalid title"));
         }
 
         return principal.flatMap(actor ->
                 DataBufferUtils.join(
                             file.content(), MAX_FILE_BYTES)
                         .flatMap(joined -> {
-                            // Buffer giới hạn 1 MiB.
-                            // Release đúng một lần trong mọi nhánh.
+                            // Buffer capped at 1 MiB.
+                            // Release exactly once on every path.
                             byte[] content;
                             try {
                                 content = new byte[
@@ -853,39 +853,39 @@ public class ReactiveAttachmentController {
                         DataBufferLimitException.class,
                         ex -> new ResponseStatusException(
                                 HttpStatus.PAYLOAD_TOO_LARGE,
-                                "Tệp vượt giới hạn"));
+                                "File exceeds limit"));
     }
 }
 ```
 
-Những điều cần xác minh:
+Key verification points:
 
-1. Controller chỉ nhận `FilePart` và `FormFieldPart`, nhưng multipart reader vẫn có thể đã xử lý **các part khác**; áp `max-parts` và ingress body limit.
-2. `DataBufferUtils.join(..., MAX_FILE_BYTES)` giới hạn **tổng số byte của file stream được join**. Đây là ngưỡng bổ sung cho tầng business, không thay disk/parsing limits của reader.
-3. `DataBufferUtils.release(joined)` giải phóng `DataBuffer` gộp sau khi sao chép bytes. Không giữ buffer hoặc dùng buffer lại sau khi release.
-4. Nếu publisher vượt giới hạn, quá trình join có thể ném `DataBufferLimitException`; adapter chuyển thành `413`. Lỗi phát sinh **trước khi method controller được gọi** cần handler chung hoặc HTTP server xử lý.
-5. Ví dụ dùng `byte[]` có giới hạn cố định 1 MiB, phù hợp file nhỏ; nếu nâng giới hạn lên vài GiB sẽ không còn phù hợp.
-6. `FilePart.filename()` không được dùng làm storage path. Filename chỉ là client metadata cần kiểm tra nếu hiển thị.
-7. Ứng dụng còn cần quota/concurrency, content signature, media-type policy, scanning, private storage, owner và cancellation behavior.
+1. Although the controller injects only `FilePart` and `FormFieldPart`, the multipart reader may already process **other parts**; enforce `max-parts` and ingress body limits.
+2. `DataBufferUtils.join(..., MAX_FILE_BYTES)` caps the **joined byte stream of that file**. This adds a business-layer cap rather than replacing reader disk/parsing limits.
+3. `DataBufferUtils.release(joined)` frees the joined `DataBuffer` after copying bytes. Never retain or reuse a buffer after releasing it.
+4. Exceeding the join limit emits `DataBufferLimitException`, mapped here to `413`. Errors occurring **before the controller method runs** require global advice or HTTP server handling.
+5. Using a `byte[]` with a strict 1 MiB cap works for small files, never multi-GiB files.
+6. Never use `FilePart.filename()` as a storage path; treat it purely as untrusted metadata requiring validation if displayed.
+7. Production still needs quotas/concurrency caps, file signatures, media-type policies, scanning, private storage, ownership, and cancellation handling.
 
-**Lưu ý resource lifecycle:** Các toán tử Reactive và các codecs quản lý một phần buffer lifecycle, nhưng **code tự xử lý `DataBuffer` phải hiểu trách nhiệm release tương ứng**. Không tự gom `Flux<DataBuffer>` bằng `collectList()` rồi quên release; cũng không giữ `DataBuffer` sau khi đã phát nó qua một operator có ownership riêng.
+**Resource lifecycle note:** Reactive operators and codecs manage parts of buffer lifecycles, yet **code handling `DataBuffer` directly must obey release ownership**. Never collect `Flux<DataBuffer>` with `collectList()` and forget to release buffers, nor use a `DataBuffer` after handing ownership to another operator.
 
-### 11.3. Với file lớn, không `join` toàn bộ nội dung
+### 11.3. Never `join` Entire Payloads for Large Files
 
-Khi file 100 MiB hoặc lớn hơn, hướng thiết kế đúng là **stream vào private storage** với:
+For files of 100 MiB or more, **stream directly into private storage** with:
 
-- Destination key do server sinh và quyền write phù hợp.
-- Byte-counting khi stream, không chỉ kiểm tra `Content-Length`.
-- Multipart parser/gateway limit tổng request và số part.
-- Backpressure phù hợp với storage sink, không buffer toàn bộ body.
-- Cleanup nếu client cancel/timeout, disk full, scan fail hoặc service lỗi.
-- Hạn mức đồng thời, total bytes tenant/global và disk capacity.
-- Nếu dùng `DataBufferUtils.write`, nắm rõ overload đang sử dụng và trách nhiệm `DataBuffer` release trong Spring Framework version tương ứng.
-- Nếu dùng `FilePart.transferTo(Path)`, không suy rằng method tự enforce **quota theo actor, max total request hay owner authorization**.
+- Server-generated destination keys and strict write permissions.
+- Streaming byte-counting rather than trusting `Content-Length`.
+- Multipart parser/gateway limits on total request size and part counts.
+- Backpressure toward the storage sink without buffering the full body.
+- Cleanup on client cancel/timeout, full disks, failed scans, or service errors.
+- Concurrency caps, tenant/global byte quotas, and disk capacity controls.
+- If using `DataBufferUtils.write`, verify the exact overload and `DataBuffer` release semantics for your Spring Framework version.
+- If using `FilePart.transferTo(Path)`, never assume it enforces **per-actor quotas, max total request size, or owner authorization**.
 
-Một ví dụ tưởng là “reactive streaming” nhưng dùng `file.content().collectList()` để chờ tất cả buffers là không còn memory-bounded. Tính non-blocking không đồng nghĩa lượng bộ nhớ tiêu thụ có giới hạn.
+"Reactive streaming" that calls `file.content().collectList()` to buffer every chunk is no longer memory-bounded. Non-blocking does not mean memory-bounded.
 
-## 12. Spring Security WebFlux: upload và CSRF
+## 12. Spring Security WebFlux: Uploads and CSRF
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -915,18 +915,18 @@ public class ReactiveUploadSecurity {
 }
 ```
 
-Khi frontend dùng session cookie, POST multipart vẫn là unsafe request cần CSRF theo policy. Với JavaScript client, CSRF token qua header tránh buộc token được truy xuất từ multipart body chỉ để xác minh. Nhưng **proxy/HTTP decoder có thể đọc một phần request trước WebFilter**, nên phải giữ size/timeouts độc lập.
+When frontends use session cookies, multipart POSTs remain unsafe requests requiring CSRF per policy. For JS clients, passing the CSRF token in a header avoids forcing multipart body parsing just to read the token. Still, **proxies and HTTP decoders can read parts of the request before WebFilters run**, so keep size limits and timeouts independent.
 
-### 12.1. Servlet và Reactive không dùng chung security chain
+### 12.1. Servlet and Reactive Do Not Share Security Chains
 
 - Servlet: `HttpSecurity` → `SecurityFilterChain`, `CsrfFilter`, servlet multipart resolver.
 - Reactive: `ServerHttpSecurity` → `SecurityWebFilterChain`, `CsrfWebFilter`, reactive multipart reader.
 
-Đừng sao chép trực tiếp servlet `MultipartFilter` vào WebFlux để “sửa thứ tự CSRF”, vì hai programming models có multipart infrastructure khác nhau.
+Never copy Servlet `MultipartFilter` into WebFlux to "fix CSRF order"—the two models use completely different multipart infrastructures.
 
-### 12.2. Mapping `DataBufferLimitException` trong API Reactive
+### 12.2. Mapping `DataBufferLimitException` in Reactive APIs
 
-Một `DataBufferLimitException` có thể phát sinh khi codecs aggregate dữ liệu; nếu muốn API trả một mã lỗi ổn định, có thể bổ sung `@RestControllerAdvice`:
+`DataBufferLimitException` can arise when codecs aggregate data; to emit a consistent API error payload, add `@RestControllerAdvice`:
 
 ```java
 import java.util.Map;
@@ -944,95 +944,95 @@ public class ReactiveBodyLimitErrorHandler {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                 .body(Map.of(
                         "code", "REQUEST_BODY_TOO_LARGE",
-                        "message", "Dữ liệu vượt giới hạn"));
+                        "message", "Payload exceeds limit"));
     }
 }
 ```
 
-Đây là handler **cho những exception được framework truyền tới advice**. Nếu Netty/ingress từ chối kết nối sớm hoặc một decoder chọn exception khác, advice có thể không được gọi. Test trên đường đi thực và không mặc định mọi 413 là một JSON response.
+This handles **exceptions routed to controller advice by the framework**. If Netty or ingress rejects earlier, or another decoder raises a different exception, advice will not fire. Test the real path and never assume every 413 returns JSON.
 
-## 13. Upload quota theo actor/tenant và giới hạn cạnh tranh
+## 13. Per-Actor/Tenant Upload Quotas and Concurrency Limits
 
-Các giới hạn theo request chỉ bảo đảm **một request đơn lẻ không vượt ngưỡng**. Một người có thể gửi nhiều request hợp lệ đồng thời hoặc trong nhiều ngày.
+Per-request caps ensure only that **a single request stays under threshold**. One caller can still send many valid requests concurrently or across days.
 
-### 13.1. Các hạn mức nên quản lý riêng
+### 13.1. Quotas to Manage Separately
 
-| Loại quota | Ví dụ minh họa | Vì sao cần |
+| Quota Type | Illustrative Example | Why Needed |
 | --- | --- | --- |
-| Per-file | 5 MiB | File không quá lớn cho parser/scanner. |
-| Per-multipart-request | 8 MiB | Chặn nhiều file/fields gộp quá mức. |
-| Parts/fields | 10 parts | Tránh lạm dụng part headers/object overhead. |
-| Active uploads/user | 2 | Chống một user chiếm hết workers. |
-| Active uploads/tenant | 10 | Chặn noisy neighbor ở môi trường nhiều tenant. |
-| Upload bytes/day/user | 500 MiB | Ngăn vượt băng thông/chi phí theo thời gian. |
-| Stored bytes/tenant | 20 GiB | Giới hạn tổng storage sau nhiều request. |
-| Scan/convert jobs | 5 đang chạy/tenant | Bảo vệ CPU và downstream. |
-| Retry budget | 3 retries/job | Tránh khuếch đại lỗi và chi phí. |
-| Staging retention | Ví dụ 24 giờ theo policy | Dọn tệp không bao giờ được publish. |
+| Per-file | 5 MiB | Keeps individual files manageable for parsers/scanners. |
+| Per-multipart-request | 8 MiB | Caps combined files and fields. |
+| Parts / fields | 10 parts | Prevents header and object-allocation abuse. |
+| Active uploads / user | 2 | Stops one user from monopolizing workers. |
+| Active uploads / tenant | 10 | Prevents noisy neighbors in multi-tenant setups. |
+| Upload bytes / day / user | 500 MiB | Caps sustained bandwidth and cost. |
+| Stored bytes / tenant | 20 GiB | Caps cumulative storage across requests. |
+| Scan / convert jobs | 5 concurrent / tenant | Protects CPU and downstream queues. |
+| Retry budget | 3 retries / job | Prevents failure amplification and cost spikes. |
+| Staging retention | e.g., 24 hours per policy | Cleans up abandoned unpublished uploads. |
 
-**Các con số chỉ minh họa.** Quota nên phù hợp dữ liệu thực, gói dịch vụ, peak traffic và nguồn lực hạ tầng.
+**Numbers are purely illustrative.** Tune quotas to real payloads, tiers, peak load, and infrastructure capacity.
 
-### 13.2. Reserve → commit → release thay vì chỉ `COUNT(*)`
+### 13.2. Reserve → Commit → Release Instead of Naive `COUNT(*)`
 
-Một cách quản lý quota có race:
+Racy quota check:
 
 ```text
-Request A: đọc storedBytes = 19.9 GiB
-Request B: đọc storedBytes = 19.9 GiB
-Cả hai cùng thấy còn 0.1 GiB, cùng chấp nhận
-=> vượt quota sau commit
+Request A: reads storedBytes = 19.9 GiB
+Request B: reads storedBytes = 19.9 GiB
+Both see 0.1 GiB left, both accept
+=> quota exceeded after commit
 ```
 
-Thiết kế vững hơn:
+Stronger design:
 
-1. Xác minh principal/tenant và quyền upload.
-2. **Reserve** dung lượng/concurrency slot bằng thao tác atomic có tính đến các requests đang chạy.
-3. Nhận và kiểm tra body trong giới hạn, ghi file vào private staging.
-4. Quét nội dung, xác minh owner/quota một lần nữa khi commit nếu business cần.
-5. **Commit** số byte thực nhận và metadata hoặc **release** reservation nếu thất bại/hủy.
-6. Dùng TTL/reconciliation cho reservation bị bỏ lại do crash.
-7. Kiểm tra đồng thời trên nhiều app instances, không chỉ dùng `synchronized` của một JVM.
+1. Verify principal/tenant and upload permissions.
+2. **Reserve** storage capacity and concurrency slots atomically, accounting for in-flight uploads.
+3. Receive and validate the body within limits, writing to private staging.
+4. Scan content and re-check owner/quota at commit if needed.
+5. **Commit** actual received bytes and metadata, or **release** the reservation on failure/cancel.
+6. Use TTLs/reconciliation for orphaned reservations left by crashes.
+7. Enforce concurrency across multiple app instances rather than a single-JVM `synchronized` block.
 
-Một storage quota thường cần **database transaction/conditional update** hoặc distributed atomic mechanism phù hợp; `ConcurrentHashMap` trong một server không đủ khi hệ thống có nhiều node.
+Storage quotas typically need **database transactions/conditional updates** or distributed atomic counters; an in-memory `ConcurrentHashMap` on one server breaks in clustered deployments.
 
-### 13.3. Rate limit khác concurrency limit
+### 13.3. Rate Limits Differ from Concurrency Limits
 
-- **Rate limit:** request/byte trong khoảng thời gian; ví dụ 20 lượt upload/phút.
-- **Concurrency limit:** số request đang hoạt động cùng lúc; ví dụ 2 uploads/user.
-- **Quota:** tổng dung lượng hoặc công việc đã tích lũy.
+- **Rate limit:** requests or bytes per time window, e.g., 20 uploads/minute.
+- **Concurrency limit:** active simultaneous requests, e.g., 2 uploads/user.
+- **Quota:** cumulative stored volume or work consumed.
 
-Một request upload chậm có thể chiếm connection lâu dù request/second thấp. Một request tốc độ cao có thể làm cạn băng thông dù chưa vượt concurrency cap. Cần cả hai theo threat model.
+A slow upload holds a connection open long even at low requests/second. Fast bursts exhaust bandwidth even below concurrency caps. Combine them per threat model.
 
-### 13.4. Ước lượng dung lượng temp disk
+### 13.4. Estimating Temp Disk Capacity
 
-Nếu một request có thể chiếm tối đa 8 MiB trong multipart staging và 50 upload đồng thời:
+If one request can occupy up to 8 MiB in multipart staging with 50 concurrent uploads:
 
 \[
 8\ \mathrm{MiB/request} \times 50\ \mathrm{requests}
 = 400\ \mathrm{MiB}
 \]
 
-Đó là **ước lượng lý thuyết cho payload**, chưa tính overhead, files đang scan, retries, duplicate staging và inode consumption. Cần dự phòng capacity, quotas và cảnh báo theo filesystem/volume. Với proxy buffer riêng và app temp disk riêng, một upload có thể **được ghi tạm ở hơn một nơi**.
+That is a **theoretical payload floor** excluding overhead, files undergoing scanning, retries, duplicate staging, and inode usage. Provision headroom, quotas, and filesystem/volume alerts. When proxies buffer separately from app temp disks, a single upload can **hit temporary storage in more than one place**.
 
-### 13.5. Không lưu trữ mọi thứ trước khi từ chối theo quota
+### 13.5. Do Not Store Everything Before Rejecting by Quota
 
-Nếu chỉ kiểm tra quota sau khi upload thành công, user có thể bắt server ghi 5 MiB vào disk rồi trả lỗi quota hết cho hàng nghìn request. Với những trường hợp có thể, **reserve quota trước khi nhận/ghi body**, và cập nhật theo số byte thực tế; tuy nhiên gateway hoặc HTTP server vẫn có thể đã buffer một phần body trước khi business service chạy.
+If quotas are checked only after upload completion, callers can force the server to write 5 MiB to disk thousands of times before getting rejected. Whenever feasible, **reserve quota before reading/writing the body** and adjust to actual bytes afterward—noting that gateways or HTTP servers may still buffer headers or initial chunks first.
 
-Đây là lý do cần **quota ở gateway và backend**, và những chính sách có thể đánh giá từ headers/principal cần thực hiện càng sớm càng tốt mà không phá request body lifecycle.
+That is why you need **quotas at both gateway and backend**, evaluating header/principal checks as early as possible without breaking request body lifecycles.
 
 
-## 14. Kiểm thử Servlet: unit test service khác test multipart container
+## 14. Testing Servlet: Service Unit Tests Differ from Container Multipart Tests
 
-Một nhầm lẫn phổ biến là tạo `MockMultipartFile` 20 MiB, gọi `MockMvcRequestBuilders.multipart(...)` và mặc định tin rằng bài test sẽ kiểm tra đúng `spring.servlet.multipart.max-request-size`. **MockMvc dựng mock servlet request**, không gửi dữ liệu qua network connector và không nhất thiết gọi cùng đường parsing/giới hạn mà container thật thực thi. Cần tách:
+A common mistake is creating a 20 MiB `MockMultipartFile`, calling `MockMvcRequestBuilders.multipart(...)`, and assuming the test verifies `spring.servlet.multipart.max-request-size`. **MockMvc constructs a mock servlet request** without sending bytes over a network connector or exercising the real container parser limits. Separate four test levels:
 
-- **Unit tests:** validation, byte counter, cleanup, đường lưu key/owner.
-- **MockMvc:** Spring Security, CSRF, role, controller contract, response status khi service từ chối.
-- **Live-server integration:** Tomcat/Jetty/Undertow thật, multipart parser, ingress (nếu có), chunked/content-length/overhead.
-- **Deployment tests:** proxy/temp disk/concurrency quotas, slow clients, job pipeline.
+- **Unit tests:** validation, byte counters, cleanup, key/owner storage paths.
+- **MockMvc:** Spring Security, CSRF, roles, controller contracts, status codes when the service rejects.
+- **Live-server integration:** real Tomcat/Jetty/Undertow, multipart parsers, ingress (if present), chunked/Content-Length/overhead.
+- **Deployment tests:** proxy/temp-disk/concurrency quotas, slow clients, job pipelines.
 
-### 14.1. Test storage service bằng `MockMultipartFile`
+### 14.1. Testing the Storage Service with `MockMultipartFile`
 
-Với Java/JUnit 5, Spring Test:
+Using Java / JUnit 5 and Spring Test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1065,7 +1065,7 @@ class AttachmentStorageServiceTests {
                         java.nio.charset.StandardCharsets.UTF_8));
 
         StoredAttachment saved =
-                service.store(file, "Bản báo cáo", "alice");
+                service.store(file, "Report", "alice");
 
         assertEquals("alice", saved.ownerUsername());
         assertTrue(saved.storageKey()
@@ -1091,7 +1091,7 @@ class AttachmentStorageServiceTests {
         var failure = assertThrows(
                 ResponseStatusException.class,
                 () -> service.store(
-                        file, "Báo cáo", "alice"));
+                        file, "Report", "alice"));
 
         assertEquals(HttpStatus.PAYLOAD_TOO_LARGE,
                 failure.getStatusCode());
@@ -1123,13 +1123,13 @@ class AttachmentStorageServiceTests {
 }
 ```
 
-**Ý nghĩa test `../outside.pdf`:** Tên file nguy hiểm được client khai báo, nhưng service sinh key riêng nên nó **không thành đường dẫn lưu trữ**. Test này không chứng minh nội dung là PDF an toàn; code demo chưa có file signature validation/scan, phải bổ sung trước production.
+**Meaning of `../outside.pdf`:** The client sent a dangerous filename, yet the service generated its own key so the name **never became a storage path**. This test does not verify PDF safety; signature checks and malware scanning must still be added for production.
 
-Test quá giới hạn xác minh nhánh `getSize()`. Muốn kiểm tra nhánh **đếm byte trong khi copy**, tạo test double có `getSize()` nhỏ nhưng `getInputStream()` phát nhiều byte hơn (không phải cách browser bình thường hoạt động) hoặc kiểm thử một storage adapter stream riêng. Hai nhánh phải bảo đảm file bị xóa khi bị từ chối.
+The oversize test exercises the `getSize()` branch. To test the **loop byte-counting branch**, create a test double reporting a small `getSize()` while streaming more bytes from `getInputStream()` (or test a streaming storage adapter). Both branches must delete partial files upon rejection.
 
-### 14.2. SecurityFilterChain và MockMvc multipart
+### 14.2. `SecurityFilterChain` and MockMvc Multipart
 
-Ví dụ chain cho ứng dụng Servlet upload:
+Security chain for the Servlet upload app:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -1196,7 +1196,7 @@ class AttachmentUploadHttpTests {
         mvc.perform(multipart("/api/attachments")
                         .file(file)
                         .with(user("alice").roles("UPLOADER"))
-                        .param("title", "Báo cáo"))
+                        .param("title", "Report"))
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(storage);
@@ -1208,7 +1208,7 @@ class AttachmentUploadHttpTests {
                         .file(file)
                         .with(user("alice").roles("VIEWER"))
                         .with(csrf())
-                        .param("title", "Báo cáo"))
+                        .param("title", "Report"))
                 .andExpect(status().isForbidden());
 
         verifyNoInteractions(storage);
@@ -1219,57 +1219,57 @@ class AttachmentUploadHttpTests {
         UUID id = UUID.randomUUID();
 
         when(storage.store(
-                any(), eq("Báo cáo"), eq("alice")))
+                any(), eq("Report"), eq("alice")))
                 .thenReturn(new StoredAttachment(
                         id, "alice",
                         "0123456789abcdef0123456789abcdef.blob",
-                        "Báo cáo", 3L));
+                        "Report", 3L));
 
         mvc.perform(multipart("/api/attachments")
                         .file(file)
                         .with(user("alice").roles("UPLOADER"))
                         .with(csrf())
-                        .param("title", "Báo cáo"))
+                        .param("title", "Report"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id")
                         .value(id.toString()));
 
         verify(storage).store(
-                any(), eq("Báo cáo"), eq("alice"));
+                any(), eq("Report"), eq("alice"));
     }
 }
 ```
 
-Ví dụ dùng `@MockitoBean` có trong Spring Framework 6.2+/Spring Boot 3.4+. Với version thấp hơn, dùng annotation mock bean mà dự án hỗ trợ. Đây là một **test suite tập trung HTTP Security**; `storage` bị mock nên không hề chạm filesystem.
+Examples use `@MockitoBean` from Spring Framework 6.2+ / Spring Boot 3.4+. On older versions, use your project's supported mock bean annotation. This is an **HTTP Security-focused test suite**; `storage` is mocked and never touches disk.
 
-**Không kết luận từ các test này rằng container chặn upload > 5 MiB.** Với real servlet container, request có thể bị từ chối ngay trong parsing và không có cơ hội gọi controller/mock service. Cần test gửi multipart qua cổng HTTP thật, không chỉ MockMvc.
+**Never conclude from these tests that the container blocks uploads > 5 MiB.** Against a real servlet container, oversized requests may be rejected during parsing before the controller or mocked service ever runs. Test multipart requests over a real HTTP port, not MockMvc alone.
 
-### 14.3. Ma trận live-server HTTP tests
+### 14.3. Live-Server HTTP Test Matrix
 
-Khi chạy `@SpringBootTest(webEnvironment = RANDOM_PORT)` hoặc staging, gửi request qua một **HTTP client thật** có test account/CSRF session hợp lệ. Test với limit app đã cấu hình và ghi lại status từ proxy, container và controller.
+When running `@SpringBootTest(webEnvironment = RANDOM_PORT)` or staging, send requests through a **real HTTP client** with a valid test session/CSRF token. Test around configured limits and record responses from proxy, container, and controller.
 
-| Request thực tế | Kết quả kỳ vọng |
+| Actual Request | Expected Result |
 | --- | --- |
-| 1 file 1 MiB, title hợp lệ, user có quyền/token | Upload được nhận theo contract; file lưu trong private staging. |
-| File vừa dưới 5 MiB, multipart overhead nhỏ | Thường thành công khi tổng request dưới 8 MiB và proxy limit phù hợp. |
-| 1 file vượt 5 MiB | Bị chặn ở multipart/service; không commit file. |
-| Hai file, mỗi file dưới 5 MiB nhưng tổng > 8 MiB | Bị chặn ở tổng request limit. |
-| Nhiều part rỗng/vài byte | Bị giới hạn theo part count/header limits, không tiêu thụ vô hạn. |
-| Field title rất lớn | Bị giới hạn ở parser/service dù file nhỏ. |
-| Thiếu `Content-Length`/chunked upload quá lớn | Giới hạn vẫn áp theo byte thực nhận; không đợi vô hạn. |
-| Boundary sai hoặc part thiếu | 400/4xx phù hợp, không commit metadata. |
-| Không có CSRF hoặc role | 403/401 theo security policy; không tạo file bền vững. |
-| Client ngắt kết nối giữa upload | Temp/staging được giải phóng theo policy; không publish file thiếu. |
-| Nhiều upload đồng thời hợp lệ | Concurrency quota, temp disk và worker budget giữ ổn định. |
-| Header quá lớn | HTTP parser từ chối theo header limit độc lập với body. |
+| 1 file 1 MiB, valid title, authorized user/token | Upload accepted per contract; saved to private staging. |
+| File just under 5 MiB, small multipart overhead | Typically succeeds when total request < 8 MiB and proxy allows. |
+| 1 file exceeding 5 MiB | Rejected by multipart/service; no file committed. |
+| Two files, each under 5 MiB yet total > 8 MiB | Rejected by total request limit. |
+| Many empty or tiny parts | Blocked by part-count / header limits without unbounded work. |
+| Huge `title` field | Blocked by parser/service despite small file. |
+| Missing `Content-Length` / oversized chunked upload | Still rejected by actual bytes received without hanging. |
+| Invalid boundary or missing part | 400/4xx error; no metadata committed. |
+| Missing CSRF or role | 403/401 per security policy; no persistent file created. |
+| Client disconnects mid-upload | Temp/staging cleaned up; no incomplete file published. |
+| Multiple concurrent valid uploads | Concurrency quotas, temp disk, and worker budgets stay stable. |
+| Oversized headers | HTTP parser rejects via header limit independent of body. |
 
-**Vấn đề test quan trọng:** Kết quả có thể là `413`, connection close hoặc lỗi network tùy proxy/container và hành vi drain; đừng hardcode rằng mọi triển khai phải trả JSON `413` qua controller advice. Quan sát request có vào application hay không, temp disk peak, active connections và cleanup.
+**Key testing caveat:** Depending on proxy/container and drain settings, rejections can return `413`, close connections, or produce network errors; never hardcode that every layer emits JSON `413` from controller advice. Monitor whether requests reach the app, temp-disk peaks, active connections, and cleanup.
 
-## 15. Kiểm thử WebFlux: kiểm soát Reactive body và HTTP security
+## 15. Testing WebFlux: Reactive Body Caps and HTTP Security
 
-Tương tự, cần tách **DataBuffer quota** khỏi **HTTP security** và **Reactor Netty/multipart reader limits**.
+Similarly, separate **DataBuffer quotas** from **HTTP security** and **Reactor Netty/multipart reader limits**.
 
-### 15.1. Unit test ngưỡng của `DataBufferUtils.join`
+### 15.1. Unit Testing `DataBufferUtils.join` Limits
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1316,11 +1316,11 @@ class ReactiveBufferLimitTests {
 }
 ```
 
-Test này xác minh **ngưỡng của toán tử trong Reactive service**; nó không gửi multipart thực hay đo temp disk của reader. `DataBufferUtils.join` có cơ chế release các buffers đã accumulate khi có lỗi; khi join thành công, code nhận buffer phải release đúng ownership.
+This verifies the **operator cap in a Reactive service**; it does not send real multipart payloads or exercise reader temp disks. `DataBufferUtils.join` releases accumulated buffers on error; on success, the consumer receiving the joined buffer owns releasing it.
 
-### 15.2. WebTestClient kiểm tra role/CSRF với multipart
+### 15.2. `WebTestClient` Verifying Roles/CSRF with Multipart
 
-Giả sử sử dụng Spring Boot 3.4+, Reactive controller và security chain ở mục 11–12:
+Assuming Spring Boot 3.4+ and the Reactive controller and security chain from Sections 11–12:
 
 ```java
 import static org.mockito.ArgumentMatchers.*;
@@ -1366,7 +1366,7 @@ class ReactiveAttachmentHttpTests {
 
     private MultipartBodyBuilder requestBody() {
         var form = new MultipartBodyBuilder();
-        form.part("title", "Báo cáo");
+        form.part("title", "Report");
         form.part("file", new ByteArrayResource(
                 new byte[]{1, 2, 3}) {
             @Override
@@ -1398,7 +1398,7 @@ class ReactiveAttachmentHttpTests {
         var id = UUID.randomUUID();
 
         when(service.create(
-                eq("alice"), eq("Báo cáo"), any()))
+                eq("alice"), eq("Report"), any()))
                 .thenReturn(Mono.just(
                         new ReactiveAttachmentService.Created(
                                 id, "PENDING_SCAN", 3L)));
@@ -1415,64 +1415,64 @@ class ReactiveAttachmentHttpTests {
                 .jsonPath("$.id").isEqualTo(id.toString());
 
         verify(service).create(
-                eq("alice"), eq("Báo cáo"), any());
+                eq("alice"), eq("Report"), any());
     }
 }
 ```
 
-`springSecurity()` và `mockUser` ở đây áp dụng cho `WebTestClient` **bind trực tiếp vào application context**. Với `RANDOM_PORT`/real HTTP client, không suy rằng test principal tự được chèn vào server qua mạng; phải sử dụng authentication/session thực.
+`springSecurity()` and `mockUser` apply to a `WebTestClient` **bound directly to the application context**. Against `RANDOM_PORT` / real HTTP servers, mock principals do not cross the network; use real authentication/sessions.
 
-**Mức giới hạn test này chứng minh:** role/CSRF và controller-to-service contract. Nó **không thay** live Reactor Netty integration test về tổng bytes, số multipart parts, staging disk, chunked transfer hoặc client cancellation. Không để `service` mock pass rồi đánh dấu toàn bộ upload subsystem đã được kiểm chứng an toàn.
+**What this test proves:** role/CSRF rules and controller-to-service contracts. It **does not replace** live Reactor Netty integration tests for total bytes, part counts, staging disks, chunked transfers, or client cancellations. Never let a mocked-service test pass and declare the upload subsystem verified.
 
-### 15.3. Live-server WebFlux test phải kiểm tra cả codec và reader
+### 15.3. Live-Server WebFlux Tests Must Cover Both Codecs and Readers
 
-| Kịch bản | Điểm cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| Part file 1 MiB hợp lệ | Không buffer vượt mức thiết kế, trả created/accepted. |
-| File > ngưỡng `join` | `DataBufferLimitException`/413 theo error contract, không commit. |
-| Part lớn hơn `max-disk-usage-per-part` | Multipart reader từ chối nếu property có hiệu lực ở mode đang dùng. |
-| Nhiều part hơn `max-parts` | Multipart parser từ chối trước nghiệp vụ. |
-| JSON `@RequestBody` vượt codec budget | Decoder limit có hiệu lực; không nhầm với multipart file cap. |
-| Request body quá lớn qua NGINX | Proxy chặn trước Reactive controller theo policy. |
-| Client cancel giữa lúc stream | Buffers/stream/staging được cleanup. |
-| Hàng chục request đồng thời | CPU/RAM/temp disk không tăng vô hạn, quota hoạt động. |
-| Role/CSRF sai | Không commit file, dù ingress có thể nhận/buffer body trước. |
+| Valid 1 MiB file part | No over-buffering beyond design; returns created/accepted. |
+| File exceeding `join` threshold | `DataBufferLimitException` / 413 per error contract; nothing committed. |
+| Part exceeding `max-disk-usage-per-part` | Multipart reader rejects when property applies to active mode. |
+| More parts than `max-parts` | Multipart parser rejects before business logic runs. |
+| JSON `@RequestBody` exceeding codec budget | Decoder cap fires; do not confuse with multipart file cap. |
+| Oversized request through NGINX | Proxy blocks before Reactive controller per policy. |
+| Client cancels mid-stream | Buffers, streams, and staging cleaned up. |
+| Dozens of concurrent requests | CPU, RAM, and temp disk stay bounded; quotas hold. |
+| Invalid role or CSRF | No file committed even if ingress buffered initial bytes. |
 
-Không mặc định `spring.codec.max-in-memory-size` là **max multipart total bytes** chỉ vì một test JSON lớn phát `DataBufferLimitException`. Từng decoder/reader có ranh giới riêng, phải test đúng đường code production.
+Never assume `spring.codec.max-in-memory-size` caps **max multipart total bytes** merely because a large JSON test throws `DataBufferLimitException`. Each decoder and reader has distinct boundaries that must be tested on production code paths.
 
 
-## 16. Nội dung nhỏ vẫn có thể tạo công việc khổng lồ
+## 16. Small Content Can Still Trigger Massive Work
 
-Giới hạn request/file là **giới hạn dữ liệu đầu vào**, chưa phải giới hạn mọi tài nguyên khi nội dung được xử lý. Một file 2 MiB có thể khiến ứng dụng giải nén, giải mã hoặc render lượng dữ liệu rất lớn.
+Request and file caps bound **input bytes**, not every resource consumed while processing content. A 2 MiB upload can still make an app decompress, decode, or render huge amounts of data.
 
-### 16.1. ZIP/ TAR và decompression bombs
+### 16.1. ZIP/TAR Archives and Decompression Bombs
 
-Ví dụ nghiệp vụ cho phép import một ZIP 5 MiB nhưng chứa:
+Suppose an app allows importing a 5 MiB ZIP containing:
 
-- 10.000 entries nhỏ, gây hàng nghìn file operations.
-- Một entry nén tốt thành hàng GiB sau giải nén.
-- Nhiều lớp archive lồng nhau (nested ZIP).
-- Tên file traversal hoặc symlink entries (với loại archive hỗ trợ).
-- File đúng dung lượng nhưng làm scanner/parser tốn CPU.
+- 10,000 tiny entries, triggering thousands of file operations.
+- One highly compressible entry expanding to gigabytes.
+- Deeply nested archives (ZIP inside ZIP).
+- Traversal filenames or symlink entries (in supporting archive formats).
+- A validly sized file crafted to spike scanner/parser CPU.
 
-Vì vậy cần **nhiều ngưỡng độc lập**:
+Enforce **multiple independent caps**:
 
-| Hạn mức | Ví dụ minh họa |
+| Limit | Illustrative Example |
 | --- | --- |
 | HTTP request body | ≤ 8 MiB |
-| File ZIP nén | ≤ 5 MiB |
-| Số entries | ≤ 100 |
-| Dung lượng sau giải nén mỗi entry | ≤ 20 MiB |
-| Tổng dung lượng sau giải nén | ≤ 100 MiB |
-| Độ sâu giải nén lồng nhau | Không hỗ trợ hoặc depth cap nhỏ |
-| Thời gian parse/scan | Có worker timeout và cancellation |
-| File được publish | Chỉ sau validation/scan/owner check |
+| Compressed ZIP file | ≤ 5 MiB |
+| Entry count | ≤ 100 |
+| Uncompressed bytes per entry | ≤ 20 MiB |
+| Total uncompressed bytes | ≤ 100 MiB |
+| Nested archive depth | Disallowed, or tiny depth cap |
+| Parse / scan time | Worker timeout and cancellation |
+| Published files | Only after validation, scanning, and owner checks |
 
-**Đừng dùng `ZipEntry.getSize()` làm nguồn giới hạn duy nhất:** size có thể không biết, bị khai báo sai hoặc chỉ được xác định khi stream. Phải đếm **bytes thực giải nén** từng entry và tổng toàn bộ trong khi đọc, và dừng ngay khi vượt ngưỡng.
+**Never rely solely on `ZipEntry.getSize()`:** declared sizes can be missing, spoofed, or unknown until streamed. Count **actual decompressed bytes** per entry and globally while reading, aborting immediately if exceeded.
 
-### 16.2. Ví dụ byte counter sau giải nén
+### 16.2. Post-Decompression Byte Counter Example
 
-Đây là **đoạn helper giới hạn bytes của một input stream đã giải nén**, không phải code extractor đầy đủ (chưa xử lý entry paths, symlink hoặc malware):
+This is a **helper capping bytes copied from a decompressed stream**, not a full archive extractor (it omits entry paths, symlinks, and malware checks):
 
 ```java
 import java.io.IOException;
@@ -1488,7 +1488,7 @@ public final class BoundedCopy {
             throws IOException {
 
         if (maxBytes < 0) {
-            throw new IllegalArgumentException("maxBytes âm");
+            throw new IllegalArgumentException("Negative maxBytes");
         }
 
         byte[] buffer = new byte[8192];
@@ -1496,10 +1496,10 @@ public final class BoundedCopy {
         int n;
 
         while ((n = input.read(buffer)) != -1) {
-            // Không cộng trước để tránh overflow nếu maxBytes cực lớn.
+            // Subtract rather than add to prevent overflow on huge maxBytes.
             if (n > maxBytes - seen) {
                 throw new IOException(
-                        "Expanded content vượt giới hạn");
+                        "Expanded content exceeds limit");
             }
 
             seen += n;
@@ -1511,310 +1511,310 @@ public final class BoundedCopy {
 }
 ```
 
-Khi dùng cho ZIP:
+When extracting ZIPs:
 
-- Tăng thêm **global expanded counter** cho mọi entries, không chỉ cho mỗi entry.
-- Giới hạn số entries và depth, đảm bảo file paths không thoát extraction root.
-- Ghi vào private staging với exclusive creation, không overwrite production files.
-- Dọn mọi entry đã ghi nếu import thất bại.
-- Đo thời gian CPU và áp job budget; byte counter không ngăn parser tiêu tốn CPU trước khi phát byte.
+- Maintain a **global expanded byte counter** across all entries, not just per entry.
+- Cap entry counts and depth, and prevent paths from escaping the extraction root.
+- Write to private staging using exclusive creation without overwriting production files.
+- Clean up every extracted entry if the import fails.
+- Track CPU time and enforce job budgets; a byte counter alone does not stop parsers burning CPU before emitting bytes.
 
-### 16.3. JSON, XML, ảnh, PDF cũng có giới hạn riêng
+### 16.3. JSON, XML, Images, and PDFs Need Their Own Limits
 
-- **JSON:** giới hạn HTTP body và độ sâu lồng nhau, số phần tử/list, kích thước string, complexity của validation/JSON mapping.
-- **XML:** cấu hình parser không mở external entities theo threat model, hạn chế entity expansion, depth và dung lượng sau parse. XXE và entity explosion là rủi ro khác nhưng có thể cùng gây tiêu thụ tài nguyên.
-- **Ảnh:** byte nén nhỏ nhưng số pixel cực lớn; kiểm tra chiều rộng/cao, tổng pixels, format support, memory cần cho decode.
-- **PDF:** số trang, kích thước hình ảnh nhúng, font, render time và job concurrency.
-- **Video:** duration, frame size, transcoding CPU/GPU, temp storage và queue budgets.
-- **CSV:** số hàng/cột/cell, formula injection khi export, số đối tượng được tạo trong DB.
+- **JSON:** cap HTTP body, nesting depth, list lengths, string sizes, and validation/mapping complexity.
+- **XML:** disable external entities per threat model, and cap entity expansion, depth, and parsed size. XXE and entity expansion are distinct bugs that also cause resource exhaustion.
+- **Images:** small compressed bytes can hide huge pixel dimensions; check width, height, total pixels, supported formats, and decode memory.
+- **PDFs:** cap page counts, embedded image sizes, fonts, render duration, and job concurrency.
+- **Video:** cap duration, frame dimensions, transcoding CPU/GPU, temp storage, and queue budgets.
+- **CSVs:** cap rows, columns, cell lengths, formula injection on export, and DB rows created.
 
-**Đừng kết luận input an toàn chỉ vì `MultipartFile.getSize() <= 5 MiB`**. Chọn giới hạn cho **tài nguyên mà bước xử lý thực sự tiêu thụ**.
+**Never declare input safe just because `MultipartFile.getSize() <= 5 MiB`.** Enforce limits matching the **resources consumed by downstream processing**.
 
-### 16.4. Không parse file nguy hiểm trực tiếp trong request thread
+### 16.4. Never Parse Risky Files Directly in Request Threads
 
-Malware scanning, thumbnailing, OCR, PDF rendering và decompression có thể cần CPU/disk lớn. Với hệ thống có tải:
+Malware scanning, thumbnailing, OCR, PDF rendering, and decompression can demand heavy CPU/disk. Under load:
 
-1. Ingress và multipart parser chặn dữ liệu ngoài giới hạn.
-2. Service kiểm tra role, owner, quota và ghi file vào **quarantine**.
-3. Tạo job trạng thái `PENDING_SCAN` có quota.
-4. Worker riêng ít quyền thực hiện scanner/converter với CPU/memory/time limits.
-5. Nếu file đạt policy, chuyển trạng thái `ACTIVE` và publish.
-6. Nếu thất bại, ghi lỗi chung, hủy/quarantine và cleanup theo retention.
+1. Ingress and multipart parsers block out-of-bounds payloads.
+2. Service checks role, owner, and quota, writing to **quarantine**.
+3. Create a `PENDING_SCAN` job subject to queue quotas.
+4. A separate low-privilege worker runs scanners/converters under CPU, memory, and time caps.
+5. If checks pass, transition state to `ACTIVE` and publish.
+6. On failure, record generic errors, reject/quarantine, and clean up per retention.
 
-Không cho client download/preview file chưa qua kiểm tra nếu business yêu cầu scanning. Dùng trạng thái bền vững và idempotency để xử lý retry, crash và duplicate requests.
+Never let clients download or preview unvetted files when scanning is required. Use durable states and idempotency to handle retries, crashes, and duplicates.
 
-## 17. Chunked upload, resumable upload và quota tổng hợp
+## 17. Chunked Uploads, Resumable Uploads, and Aggregate Quotas
 
-Một giao thức upload chia khúc có thể cho mỗi chunk ≤ 8 MiB, nhưng nếu server chấp nhận vô hạn chunk, **tổng upload vẫn không bị giới hạn**. Cần quản lý **upload session** riêng.
+A chunked upload protocol may cap each chunk at 8 MiB, yet if the server accepts unlimited chunks, **total upload size remains unbounded**. Track an explicit **upload session**.
 
-### 17.1. State machine khuyến nghị
+### 17.1. Recommended State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> INITIATED
     INITIATED --> RECEIVING: Reserve tenant quota
-    RECEIVING --> RECEIVING: Append chunk trong ngưỡng
-    RECEIVING --> VERIFYING: Finalize và kiểm tra tổng bytes
+    RECEIVING --> RECEIVING: Append chunk within bounds
+    RECEIVING --> VERIFYING: Finalize and check total bytes
     VERIFYING --> ACTIVE: Scan + commit metadata
     VERIFYING --> REJECTED: Invalid/over-limit
-    RECEIVING --> EXPIRED: TTL hoặc hủy
+    RECEIVING --> EXPIRED: TTL or cancel
     REJECTED --> [*]: Cleanup/release
     EXPIRED --> [*]: Cleanup/release
     ACTIVE --> [*]: Retention policy
 ```
 
-Mỗi upload session nên gắn:
+Bind each upload session with:
 
-- ID upload không đoán được và **owner/tenant** được xác minh ở mọi request chunk.
-- `maxTotalBytes` và `maxChunks`; không tin khai báo total size của client mà không kiểm tra bytes nhận thật.
-- Thứ tự/offset/checksum khi business cần; không cho chunk ghi chồng tùy ý làm sai dữ liệu.
-- Thời hạn session và cleanup của upload bỏ dở.
-- Chống duplicate/replay chunks theo idempotency, không tính quota sai khi retry.
-- Concurrency budget cho mỗi upload/session và cho toàn tenant.
-- Quota reservation trước khi tạo nhiều file tạm.
-- Trạng thái `ACTIVE` chỉ sau finalize và kiểm tra nội dung đầy đủ.
+- An unpredictable upload ID and **owner/tenant** verified on every chunk request.
+- `maxTotalBytes` and `maxChunks`; never trust client-declared total sizes without measuring actual bytes received.
+- Ordering, offsets, or checksums as required so arbitrary overlapping chunks cannot corrupt data.
+- Session expiration TTLs and cleanup for abandoned uploads.
+- Idempotency against duplicate/replayed chunks so retries do not double-count quotas.
+- Concurrency budgets per upload session and per tenant.
+- Quota reservation before creating many temporary parts.
+- `ACTIVE` state granted only after finalization and full content checks.
 
-**Giới hạn từng chunk không thay tổng hạn mức toàn tài liệu.** Đây cũng là lý do gateway có thể chấp nhận các chunk nhỏ nhưng backend service vẫn phải đếm tổng nhiều request.
+**Per-chunk limits do not replace whole-document quotas.** Gateways see small individual chunks while backend services must track cumulative session totals.
 
-### 17.2. Upload trực tiếp tới object storage
+### 17.2. Direct-to-Object-Storage Uploads
 
-Một phương án cho file lớn là browser gửi file **trực tiếp tới object storage** bằng một signed upload policy do backend cấp; backend không phải đọc toàn bộ byte nội dung qua application server.
+For large files, browsers can upload **directly to object storage** using a backend-issued signed upload policy so bytes bypass application servers.
 
-Nhưng vẫn phải có:
+You still need:
 
-- Authentication/authorization và quota khi cấp upload grant.
-- Signed policy giới hạn object key/bucket, operation, thời hạn và kích thước khi storage provider hỗ trợ.
-- Object key do server sinh, không dùng raw filename để cho phép ghi đè hoặc ghi chéo tenant.
-- Vùng staging/quarantine, chưa public và chưa ACTIVE cho đến bước verify.
-- Kiểm tra kích thước **thực tế tại storage**, checksum/content type và scanner sau upload.
-- Quota commit/release và cleanup các object không finalize.
-- IAM/bucket policy tối thiểu, không cho client tự chọn object ngoài phạm vi.
-- Test cả multipart-upload sessions của storage provider; số parts và total object size phải được cap.
+- Authentication, authorization, and quota checks before issuing upload grants.
+- Signed policies constraining object key/bucket, operation, expiry, and max size where supported by the provider.
+- Server-generated object keys, never raw filenames allowing overwrites or cross-tenant writes.
+- Private staging/quarantine storage, unpublished and non-`ACTIVE` until verified.
+- Post-upload verification of **actual stored size**, checksum, content type, and malware scan.
+- Quota commit/release and cleanup for unfinalized objects.
+- Minimal IAM/bucket policies preventing clients from targeting arbitrary objects.
+- Controls on storage-provider multipart uploads: cap part counts and total object size.
 
-Không mặc định signed PUT URL nào cũng có ràng buộc **max bytes** như signed POST policy; khả năng enforce phụ thuộc nhà cung cấp và cách cấp quyền. Backend phải xác minh kích thước/metadata sau upload trước khi publish.
+Never assume every signed PUT URL enforces **max bytes** the way signed POST policies can; enforcement varies by provider and grant style. Always verify actual stored size and metadata before publishing.
 
-## 18. Phối hợp với các lớp bảo vệ HTTP và trình duyệt
+## 18. Coordination with HTTP and Browser Protection Layers
 
-Giới hạn kích thước và tài nguyên thuộc **availability/resource boundary**. Các lớp trong Spring Security vẫn cần thiết nhưng không có cùng mục đích.
+Size and resource limits govern the **availability and resource boundary**. Spring Security layers remain necessary while serving different goals.
 
-| Lớp | Bảo vệ chính | Không tự bảo đảm |
+| Layer | Primary Protection | What It Does Not Guarantee Automatically |
 | --- | --- | --- |
-| Authentication | Ai đang gọi endpoint | Một user hợp lệ dùng ít RAM/CPU/disk. |
-| Role/owner authorization | Ai được upload vào record/tenant | Hạn mức byte tổng hoặc số job. |
-| CSRF | Ngăn unsafe browser request giả mạo theo threat model | Không chặn upload lớn từ user có token hợp lệ. |
-| CORS | Browser cross-origin read/preflight policy | Không giới hạn body của curl, Java client hay same-origin request. |
-| CSP | Browser được thực thi/tải resource nào | Không giới hạn parser multipart trên server. |
-| HSTS/HTTPS | Transport và downgrade theo host | Không thay traffic shaping hoặc disk quotas. |
-| HTTP firewall | Request URL/method bất thường ở Servlet layer | Không là general-purpose body limiter. |
-| Session management | Session lifecycle và cookie semantics | Không cấp storage quota theo tenant. |
-| Ingress/API gateway | Chặn body/connection lớn và rate sớm | Không hiểu file-type, scanner hoặc domain owner. |
-| Multipart reader | Giới hạn file/request/part và buffering | Không tự xác minh storage ownership, total tenant quota. |
-| Application service | Business validation, reservation, limits | Không thay gateway/connector limits khi body đã được buffer. |
-| OS/storage | Disk quota, file permissions, worker limits | Không tự biết principal HTTP nào được upload. |
+| Authentication | Identifies who is calling | That valid users consume bounded RAM/CPU/disk. |
+| Role/owner authorization | Who may upload to a record/tenant | Total byte quotas or job counts. |
+| CSRF | Blocks forged unsafe browser requests per threat model | Does not stop huge uploads from users with valid tokens. |
+| CORS | Cross-origin browser read/preflight rules | Does not limit request bodies from cURL, Java clients, or same-origin calls. |
+| CSP | Restricts browser script/resource loading | Does not bound server-side multipart parsers. |
+| HSTS/HTTPS | Protects transport and prevents downgrade per host | Does not replace traffic shaping or disk quotas. |
+| HTTP firewall | Rejects malformed Servlet URLs/methods | Is not a general-purpose body limiter. |
+| Session management | Session lifecycle and cookie attributes | Does not enforce per-tenant storage quotas. |
+| Ingress / API gateway | Rejects huge bodies/connections and rates early | Does not understand file types, scanners, or domain owners. |
+| Multipart reader | Bounds file/request/part sizes and buffering | Does not enforce storage ownership or cumulative tenant quotas. |
+| Application service | Business validation, reservations, quotas | Cannot undo gateway/connector buffering that already occurred. |
+| OS / storage | Disk quotas, file permissions, worker limits | Has no knowledge of HTTP principals allowed to upload. |
 
-### 18.1. CSRF có thể bị từ chối nhưng body đã tiêu tốn chi phí
+### 18.1. CSRF Can Reject After Body Costs Were Already Paid
 
-Trong Servlet, khi CSRF token nằm trong hidden multipart field, parser có thể phải đọc một phần body để lấy token. Nếu `MultipartFilter` chạy trước security, file tạm có thể xuất hiện trước `CsrfFilter`. Header token giúp giảm nhu cầu đó trong nhiều kiến trúc, nhưng **ingress proxy vẫn có thể buffer body trước request đến app**.
+In Servlet apps, if the CSRF token sits inside a hidden multipart field, the parser may have to read part of the body to extract it. If `MultipartFilter` runs before security, temp files may be created before `CsrfFilter` rejects. Using header tokens avoids that in many setups, yet **ingress proxies can still buffer bodies before requests reach the app**.
 
-Chính sách hiệu quả là:
+Effective policy combines:
 
-- Gateway/request-body limits và timeouts bất kể token.
-- CSRF header với JS upload khi phù hợp.
-- Security chain và owner check càng sớm càng có thể.
-- Per-actor quota/concurrency.
-- Temp storage có quota riêng và cleanup test.
+- Gateway request-body limits and timeouts regardless of tokens.
+- CSRF headers for JS uploads where appropriate.
+- Security chains and owner checks as early as possible.
+- Per-actor quotas and concurrency limits.
+- Dedicated temp storage quotas and cleanup tests.
 
-**Không tắt CSRF để “tăng tốc upload”**; sửa cách client gửi token/filter order và cấu hình parser/ingress theo threat model.
+**Never disable CSRF to "speed up uploads";** fix token transport, filter ordering, and parser/ingress limits per threat model.
 
-### 18.2. HTTP 413 và Spring Security 403 là hai câu chuyện
+### 18.2. HTTP 413 and Spring Security 403 Are Different Stories
 
-- `403` do role/CSRF nói **người gọi hoặc request không được phép**.
-- `413` nói **request vượt ngưỡng kích thước mà một tầng thực thi**.
-- `429` nói người dùng vượt **tần suất/quota theo thời gian**.
-- `503` có thể biểu thị **hệ thống tạm quá tải** dù request riêng lẻ đúng kích thước.
+- `403` from roles/CSRF means **the caller or request is unauthorized**.
+- `413` means **the request exceeded a size limit enforced at some layer**.
+- `429` means **the caller exceeded rate or time-window quotas**.
+- `503` can signal **temporary system overload** even when individual requests are properly sized.
 
-Không “sửa” `413` bằng cách nới toàn bộ limits mà chưa hiểu tầng nào chặn. Không đổi mọi lỗi upload thành `403` để che vị trí enforcement; frontend và vận hành cần phân biệt các nguyên nhân.
+Never "fix" `413` by raising all limits blindly without identifying which layer blocked. Never convert all upload errors to `403` to hide enforcement points; frontends and operators need clear distinctions.
 
-### 18.3. Download cũng là hoạt động tiêu thụ tài nguyên
+### 18.3. Downloads Consume Resources Too
 
-Một user có quyền đọc file vẫn có thể tải liên tục hàng nghìn file lớn, chiếm băng thông, network egress, file handles và compute (nếu generate-on-demand). Cần:
+An authorized reader can still download thousands of large files continuously, saturating bandwidth, egress, file handles, and compute (for generated exports). Enforce:
 
-- Per-user/tenant download rate/byte quotas nếu nghiệp vụ yêu cầu.
-- Streaming response, không `readAllBytes` cho file lớn.
-- Signed URLs/CDN phù hợp quyền và retention khi tải trực tiếp.
-- File handle cleanup khi client disconnect.
-- Cache controls và content disposition phù hợp dữ liệu nhạy cảm.
-- Limit cho report generation, PDF conversion và export jobs.
+- Per-user/tenant download rate and byte quotas when needed.
+- Streaming responses rather than `readAllBytes` for large files.
+- Permission- and retention-aligned signed URLs/CDNs for direct downloads.
+- File-handle cleanup when clients disconnect.
+- Appropriate cache headers and `Content-Disposition` for sensitive files.
+- Limits on report generation, PDF conversions, and export jobs.
 
-Resource exhaustion là vấn đề **cả chiều upload lẫn download**.
+Resource exhaustion applies to **both uploads and downloads**.
 
-## 19. Chẩn đoán sự cố multipart và resource limits
+## 19. Troubleshooting Multipart and Resource Limit Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra và xử lý |
+| Symptom | Likely Cause | How to Verify and Fix |
 | --- | --- | --- |
-| File 5 MiB hợp lệ bị 413 | Tổng multipart gồm headers/boundaries vượt proxy/app limit | So sánh **request bytes** với per-file/total limits; dự phòng overhead. |
-| Không thấy log controller nhưng client nhận 413 | Proxy/container chặn trước Spring | Xem ingress/container metrics và error mapping. |
-| ControllerAdvice không bắt lỗi vượt limit | Exception từ connector trước MVC hoặc proxy | Test live HTTP; xử lý ở tầng phát lỗi. |
-| `spring.servlet.multipart.max-file-size` không chặn JSON lớn | Thuộc tính dành cho multipart file | Bổ sung body/codec/gateway limit cho JSON. |
-| `server.tomcat.max-http-form-post-size` không chặn upload như mong đợi | Nhầm form parsing limit với tổng request | Dùng multipart settings và ingress tổng body limit. |
-| `spring.codec.max-in-memory-size` thấp nhưng upload vẫn ghi đĩa lớn | Codec memory limit khác disk/total request limit | Kiểm tra multipart max-disk/parts, temp directory và ingress. |
-| WebFlux `DataBufferLimitException` khi đọc JSON | Codec đang aggregate vượt memory cap | Giảm payload/stream có limit; map lỗi hợp lý. |
-| Nhiều part 0 byte làm tăng memory/CPU | Thiếu max parts/field headers | Parser part count/header limits và gateway quotas. |
-| Request thiếu CSRF vẫn tạo file tạm | Multipart parsing hoặc proxy buffering xảy ra trước CSRF | Kiểm tra filter order; dùng CSRF header, giới hạn temp disk. |
-| Đĩa tạm đầy dù file nhỏ | Nhiều concurrent requests, orphan/temp cleanup lỗi | Quota/cleanup/reconciliation, metrics temp disk/inodes. |
-| Service đã kiểm tra `Content-Length` nhưng nhận payload khổng lồ | Chunked hoặc metadata không tin cậy | Đếm bytes thực trong stream, áp ingress limit. |
-| `MultipartFile.getBytes()` gây OOM | Gom toàn bộ file vào RAM | Dùng bounded streaming/copy, file size limit, concurrency cap. |
-| WebFlux event loop bị block | Dùng blocking file I/O trong Reactor pipeline | BoundedElastic hoặc asynchronous storage connector, đo latency. |
-| File dưới max-file-size nhưng scan quá chậm | PDF/image/ZIP có complexity cao | CPU/time/pixel/expanded byte budgets, worker isolation. |
-| File upload thành công nhưng tenant vượt storage quota | Chỉ check per-request, thiếu atomic reservation | Reserve/commit/release theo user/tenant và multi-node. |
-| Một request có nhiều retries tạo nhiều files | Không có idempotency/cleanup | Idempotency key, upload session state, orphan cleanup. |
-| Upload bị reset connection thay vì JSON 413 | Proxy/container đóng kết nối khi từ chối body | Test HTTP behavior thực; client xử lý network error/413 an toàn. |
-| Browser gửi multipart nhưng server nói thiếu boundary | JS tự đặt `Content-Type` | Không set header thủ công cho `FormData`. |
-| Upload dữ liệu hợp lệ vẫn bị 415 | MIME/schema policy hoặc content type sai | Phân biệt request-level type và file-content verification. |
-| App trả 200 sau khi scanner thất bại | Metadata publish trước kiểm tra | Quarantine + explicit PENDING_SCAN/ACTIVE state. |
-| Client hủy upload nhưng file staging còn mãi | Không cleanup khi cancel/disconnect | Test cancellation, finally/doFinally và TTL cleanup job. |
-| Nhiều request nhỏ gây DB quá tải | Chỉ cap bytes, không cap request/part/job count | Rate/concurrency/part limits và batch quotas. |
-| 403 upload trên WebFlux khác Servlet | CSRF repo/session/header handling khác | Kiểm tra Reactive `CsrfWebFilter`, token lifecycle và credentials. |
+| Valid 5 MiB file gets 413 | Total multipart including headers/boundaries exceeds proxy/app limit | Compare **total request bytes** against per-file and total caps; leave overhead margin. |
+| Client sees 413 with no controller logs | Proxy or container blocked before Spring | Check ingress/container metrics and error mappings. |
+| `ControllerAdvice` misses limit exceptions | Connector or proxy threw before MVC | Test over live HTTP; handle errors at the emitting layer. |
+| `spring.servlet.multipart.max-file-size` ignores huge JSON | Property applies only to multipart files | Add body, codec, or gateway caps for JSON. |
+| `server.tomcat.max-http-form-post-size` doesn't cap uploads | Confused form-parsing limit with total request size | Use multipart settings and ingress total body caps. |
+| Low `spring.codec.max-in-memory-size` still writes big uploads to disk | Codec memory cap differs from disk/total request caps | Check multipart `max-disk-usage-per-part`, `max-parts`, temp dir, and ingress. |
+| WebFlux throws `DataBufferLimitException` on JSON | Codec aggregation exceeded memory budget | Reduce payload or stream boundedly; map errors cleanly. |
+| Many 0-byte parts spike memory/CPU | Missing part-count or field-header caps | Enforce parser part/header caps and gateway quotas. |
+| Request missing CSRF still creates temp files | Multipart parsing or proxy buffering ran before CSRF | Check filter order; use CSRF headers and temp disk caps. |
+| Temp disk fills despite small files | High concurrency, orphan/temp cleanup broken | Enforce quotas/cleanup/reconciliation and temp disk/inode alerts. |
+| Service checked `Content-Length`, yet huge payload arrived | Chunked upload or missing/untrusted header | Count actual bytes while streaming; enforce ingress limits. |
+| `MultipartFile.getBytes()` causes OOM | Loads whole file into RAM | Switch to bounded streaming copy, file caps, and concurrency limits. |
+| WebFlux event loop stalls | Blocking file I/O inside Reactor pipeline | Use `boundedElastic` or async storage connectors; measure latency. |
+| File under `max-file-size` makes scanner crawl | High-complexity PDF, image, or ZIP | Enforce CPU/time/pixel/expanded-byte budgets and isolated workers. |
+| Upload succeeds while tenant exceeds storage quota | Per-request checks without atomic reservation | Use atomic reserve/commit/release across users/tenants and nodes. |
+| Retried request creates duplicate files | Missing idempotency or cleanup | Add idempotency keys, upload session state, and orphan cleanup. |
+| Upload resets connection instead of returning JSON 413 | Proxy/container closed socket on body rejection | Test real HTTP behavior; handle network resets and 413 safely in UI. |
+| Browser multipart fails with missing boundary | JS manually set `Content-Type` | Never set `Content-Type` manually with `FormData`. |
+| Valid uploads return 415 | MIME/schema policy or wrong content type | Separate request-level types from file-content verification. |
+| App returns 200 after scanner fails | Metadata published before scanning finished | Stage in quarantine with explicit `PENDING_SCAN`/`ACTIVE` states. |
+| Client cancels upload, yet staging files linger | Missing cancel/disconnect cleanup | Test cancellation, `finally`/`doFinally`, and TTL cleanup jobs. |
+| Many tiny requests overload DB | Capped bytes without capping request/part/job counts | Add rate, concurrency, part-count, and batch quotas. |
+| WebFlux 403 upload differs from Servlet | Different CSRF repo/session/header behavior | Inspect Reactive `CsrfWebFilter`, token lifecycle, and credentials. |
 
-### 19.1. Quy trình điều tra theo tầng
+### 19.1. Layer-by-Layer Investigation Workflow
 
-Khi có báo cáo upload lỗi hoặc quá tải:
+When investigating upload failures or overload:
 
-1. **Xác định request path, method và loại body:** JSON, form-urlencoded, multipart hay streaming.
-2. **Xác định tầng trả lỗi:** ingress, connector, multipart parser, controller/service, storage hay worker.
-3. **Đối chiếu tất cả limits:** body, file, total request, part count, headers, codec memory, temp disk, quota actor.
-4. **Đo bytes ở từng tầng:** Content-Length nếu có, bytes thực nhận, bytes spool, bytes sau decode/giải nén và bytes committed.
-5. **Xác minh thứ tự auth/CSRF/body parsing:** đã tạo tệp tạm trước `403` chưa, đã có side effect nghiệp vụ chưa?
-6. **Quan sát concurrency:** bao nhiêu uploads đang chạy, rate theo tenant, memory/temp disk peak, queue jobs.
-7. **Kiểm tra cleanup:** file tạm, reservations, partially written data, orphan metadata và scan jobs.
-8. **So sánh với môi trường triển khai:** proxy buffering, HTTP/2, Netty/Tomcat, container filesystem và disk quotas.
-9. **Bổ sung regression test** ở tầng thực sự sai, không chỉ thêm một assertion HTTP status.
+1. **Identify path, method, and body type:** JSON, form-urlencoded, multipart, or streaming.
+2. **Pinpoint which layer rejected:** ingress, connector, multipart parser, controller/service, storage, or worker.
+3. **Audit all limits:** body, file, total request, part count, headers, codec memory, temp disk, and actor quotas.
+4. **Measure bytes at each layer:** `Content-Length` if present, actual bytes received, spooled bytes, decoded/expanded bytes, and committed bytes.
+5. **Check auth/CSRF/body-parsing order:** were temp files created before `403`, or did any business side effect occur?
+6. **Observe concurrency:** active uploads, tenant rates, memory/temp-disk peaks, and queued jobs.
+7. **Verify cleanup:** temp files, reservations, partial writes, orphan metadata, and scan jobs.
+8. **Compare with deployment topology:** proxy buffering, HTTP/2, Netty/Tomcat, container filesystems, and disk quotas.
+9. **Add a regression test** at the layer that actually failed, not merely another HTTP status assertion.
 
-Không dùng một request test thành công để kết luận khả năng chịu tải. Một hệ thống cần biết giới hạn khi **nhiều request đồng thời**, và có phương án graceful rejection/cleanup trước khi tài nguyên cạn.
+Never judge capacity from one successful single-request test. Know how the system behaves under **concurrent valid requests**, and ensure graceful rejection and cleanup before resources run dry.
 
 
-## 20. Checklist triển khai production
+## 20. Production Deployment Checklist
 
-### 20.1. Hợp đồng kích thước và schema
+### 20.1. Size and Schema Contracts
 
-- [ ] Mỗi endpoint có mục đích rõ: JSON nhỏ, form, multipart, streaming upload hoặc download.
-- [ ] Có giới hạn **tổng request**, **mỗi file**, **số files/parts**, **kích thước fields** và **header size** phù hợp.
-- [ ] Không chỉ dựa vào `Content-Length` hoặc filename/Content-Type do client khai.
-- [ ] Các ngưỡng được ghi với đơn vị rõ ràng (bytes, MB, MiB); đã tính multipart overhead.
-- [ ] Hạn mức codec/memory khác hạn mức disk/temp storage và khác quota lưu trữ bền vững.
-- [ ] Với ZIP/PDF/image/XML/JSON, có depth/count/expanded bytes/CPU/time limits theo parser thực.
-- [ ] Với chunked upload, có max total bytes, chunk count, TTL, idempotency và finalize/cleanup policy.
+- [ ] Every endpoint has a clear contract: small JSON, form, multipart, streaming upload, or download.
+- [ ] Appropriate limits exist for **total request**, **each file**, **file/part counts**, **field sizes**, and **header sizes**.
+- [ ] Security never relies solely on `Content-Length` or client-declared filenames/`Content-Type`.
+- [ ] Thresholds specify explicit units (`bytes`, `MB`, `MiB`) with multipart overhead accounted for.
+- [ ] In-memory codec limits are kept distinct from temp-disk limits and persistent storage quotas.
+- [ ] ZIP, PDF, image, XML, and JSON handlers enforce parser-level depth, count, expanded-byte, CPU, and time limits.
+- [ ] Chunked uploads enforce max total bytes, chunk counts, TTLs, idempotency, and finalize/cleanup policies.
 
-### 20.2. Ingress, container và multipart parsing
+### 20.2. Ingress, Container, and Multipart Parsing
 
-- [ ] Reverse proxy/API gateway có body limit và timeouts theo route, không chỉ default chung quá lớn.
-- [ ] Proxy temp directory có quota/inode monitoring, cleanup và không lộ dữ liệu cho user khác.
-- [ ] HTTP server có header/form/connection limits và cấu hình đúng với Servlet container hoặc Reactor Netty.
-- [ ] Servlet multipart có `max-file-size`, `max-request-size`, `file-size-threshold` và `location` phù hợp.
-- [ ] Không dùng `server.tomcat.max-http-form-post-size` làm giả định max body cho mọi request.
-- [ ] WebFlux codecs/multipart readers có memory/disk/part limits theo đúng mode và version thực dùng.
-- [ ] Test chunked, missing Content-Length, malformed boundary và nhiều part nhỏ trên **real HTTP server**.
-- [ ] Test gateway 413 trước Spring và parser 413 trong Spring, không phụ thuộc cùng một response body.
-- [ ] Giới hạn file/part/header đã được đối chiếu khi nâng Spring Boot/server/connector.
+- [ ] Reverse proxies / API gateways set per-route body limits and timeouts rather than one huge global default.
+- [ ] Proxy temp folders have disk/inode monitoring, cleanup, and isolation from other users.
+- [ ] HTTP servers configure header, form, and connection limits matched to Servlet containers or Reactor Netty.
+- [ ] Servlet multipart configures appropriate `max-file-size`, `max-request-size`, `file-size-threshold`, and `location`.
+- [ ] `server.tomcat.max-http-form-post-size` is not mistaken for a universal body cap across all request types.
+- [ ] WebFlux codecs and multipart readers set memory/disk/part caps matching the active mode and version.
+- [ ] Chunked uploads, missing `Content-Length`, malformed boundaries, and many-small-part payloads are tested on a **real HTTP server**.
+- [ ] Both pre-Spring gateway 413s and in-Spring parser 413s are tested without expecting identical response bodies.
+- [ ] File/part/header limits are re-verified whenever upgrading Spring Boot, servers, or connectors.
 
-### 20.3. Spring Security và nghiệp vụ
+### 20.3. Spring Security and Business Logic
 
-- [ ] Route upload chỉ dành cho user/role/tenant phù hợp; xác minh quyền với tài liệu đích trước khi commit.
-- [ ] Browser cookie-session POST giữ CSRF; frontend gửi token đúng (ưu tiên header khi upload JS phù hợp).
-- [ ] Không vô hiệu CSRF toàn cục để xử lý multipart 403.
-- [ ] Không coi CORS/CSP/HSTS/HTTP firewall là rate limiter hoặc memory limiter.
-- [ ] Chỉ cho file types được phê duyệt; kiểm tra signature/content thực, không tin MIME/extension một mình.
-- [ ] Filename do client khai chỉ làm metadata hiển thị; storage key/file path được server sinh và kiểm soát.
-- [ ] File ban đầu nằm trong private staging/quarantine; publish sau khi scan/validation hoàn tất.
-- [ ] Quota bytes/time/concurrency được áp theo actor, tenant và global, có atomic reserve/commit/release.
-- [ ] Scanner/transcoder/OCR/background jobs có queue, timeout, CPU/RAM/disk budgets và retry caps.
-- [ ] Response không lộ storage key, raw filename nguy hiểm, absolute temp path hoặc parser errors nhạy cảm.
+- [ ] Upload routes permit only authorized users/roles/tenants; target record permissions are checked before committing.
+- [ ] Browser cookie-session POSTs enforce CSRF; frontends send valid tokens (preferring headers for JS uploads).
+- [ ] CSRF is never disabled globally to work around multipart 403s.
+- [ ] CORS, CSP, HSTS, and HTTP firewall are never treated as rate or memory limiters.
+- [ ] Only approved file types are accepted, verified via signatures/content rather than MIME/extension alone.
+- [ ] Client-supplied filenames serve solely as display metadata; storage keys and paths are server-generated and controlled.
+- [ ] Files land in private staging/quarantine and publish only after scanning and validation succeed.
+- [ ] Byte/time/concurrency quotas apply per actor, per tenant, and globally with atomic reserve/commit/release.
+- [ ] Scanners, transcoders, OCR, and background jobs enforce queue, timeout, CPU/RAM/disk, and retry budgets.
+- [ ] Responses never expose storage keys, dangerous raw filenames, absolute temp paths, or sensitive parser errors.
 
-### 20.4. Availability, cleanup và quan sát
+### 20.4. Availability, Cleanup, and Observability
 
-- [ ] Đã dự toán worst-case temp disk: concurrent request × max request size cộng overhead/staging.
-- [ ] Có disk space/inode alarms; tránh upload làm đầy volume chứa logs hoặc database.
-- [ ] Mỗi luồng I/O có close/release/cancel behavior đúng; WebFlux `DataBuffer` ownership được kiểm thử.
-- [ ] Có cleanup khi request timeout, client disconnect, scan fail, quota reject và process crash.
-- [ ] Có TTL/reconciliation cho file/metadata/reservation mồ côi.
-- [ ] Error mapping phân biệt 400/401/403/413/415/429/503 theo nguyên nhân.
-- [ ] Logs/metrics ghi actor/tenant ID theo policy, request size, reject reason, latency và peak resource usage, không log file body/secret/CSRF token.
-- [ ] Có load tests với nhiều request hợp lệ đồng thời, không chỉ gửi một file vượt ngưỡng.
-- [ ] Có runbook tăng/giảm limit, dọn temp files và xử lý worker backlog mà không nới toàn hệ thống vô kiểm soát.
+- [ ] Worst-case temp disk usage is calculated: concurrent requests × max request size plus overhead/staging.
+- [ ] Disk-space and inode alarms exist; uploads cannot fill volumes shared with logs or databases.
+- [ ] Every I/O stream properly closes/releases/cancels; WebFlux `DataBuffer` ownership is tested.
+- [ ] Cleanup runs on request timeouts, client disconnects, scan failures, quota rejections, and process crashes.
+- [ ] TTLs and reconciliation clean up orphaned files, metadata, and reservations.
+- [ ] Error mapping separates 400/401/403/413/415/429/503 by root cause.
+- [ ] Logs/metrics record actor/tenant IDs per policy, request sizes, rejection reasons, latencies, and peak resources without logging file bodies, secrets, or CSRF tokens.
+- [ ] Load tests run concurrent valid uploads rather than testing only one oversized file.
+- [ ] Runbooks cover tuning limits, clearing temp files, and draining worker backlogs without blindly dropping all caps.
 
-## 21. Bài thực hành: xây upload PDF có hạn mức nhiều tầng
+## 21. Practice Exercise: Building Multi-Layer PDF Upload Limits
 
-**Bối cảnh:** Một ứng dụng nghiệp vụ dùng Spring Security với browser cookie-session. User có vai trò `UPLOADER` được gửi một PDF, kèm tiêu đề, vào kho tài liệu riêng của tenant. Ứng dụng ban đầu chỉ kiểm tra `file.isEmpty()` rồi gọi `file.getBytes()`. Sau khi triển khai, có lần lỗi OOM khi nhiều người cùng upload, và có lúc request thiếu CSRF vẫn tạo file tạm trước khi nhận 403.
+**Context:** A business app uses Spring Security with browser cookie sessions. Users with `ROLE_UPLOADER` upload a PDF with a title into their tenant's private document store. Originally, the app checked only `file.isEmpty()` and called `file.getBytes()`. After deployment, concurrent uploads caused an OOM crash, and requests missing CSRF still left temporary files behind before returning 403.
 
-### 21.1. Đề bài
+### 21.1. Tasks
 
-1. **Lập sơ đồ request path**: browser → ingress proxy → Tomcat hoặc Reactor Netty → multipart reader → Spring Security → controller → storage/worker.
-2. **Đặt ngân sách**: file ≤ 5 MiB, multipart tổng ≤ 8 MiB, 1 file, title ≤ 120 ký tự, ≤ 10 parts, concurrent uploads/tenant ≤ 10. Viết rõ ngưỡng nào do lớp nào enforce.
-3. **Cấu hình ingress** với body timeout và per-route body size cap. Giải thích vì sao tổng multipart overhead khác kích thước file.
-4. **Cấu hình Servlet multipart** bằng `spring.servlet.multipart.max-file-size`, `max-request-size`, `file-size-threshold` và `location`.
-5. **Viết controller/service MVC** nhận `MultipartFile`, kiểm tra actor/owner/title, tạo storage key phía server, copy có byte counter và dọn file khi thất bại.
-6. **Sửa frontend** gửi `FormData` với CSRF token trong HTTP header, không tự đặt multipart Content-Type.
-7. **Thêm error contract** cho 400/403/413/415/429; demo `MaxUploadSizeExceededException` khi nó đi qua MVC handler.
-8. **Viết unit tests** với `MockMultipartFile` cho file hợp lệ, file quá lớn, title sai, key server sinh; verify không commit file khi từ chối.
-9. **Viết MockMvc tests** cho thiếu CSRF, thiếu role và happy path; giải thích vì sao MockMvc không xác minh container upload cap.
-10. **Viết real-server tests** cho file vừa dưới/trên max-file-size, tổng multipart vượt max-request-size và request nhiều part rỗng; đo temp-disk peak.
-11. **Triển khai WebFlux riêng** dùng `SecurityWebFilterChain`, cấu hình codec/multipart reader và `DataBufferUtils.join(..., maxByteCount)` cho file nhỏ.
-12. **Viết WebTestClient tests** cho role/CSRF và `DataBufferLimitException`; chạy live Netty test để xác minh multipart part count/disk limits.
-13. **Thiết kế quota tenant**: atomic reserve/commit/release cho bytes, concurrency slots và TTL của upload chưa hoàn tất.
-14. **Mô phỏng lỗi**: client cancel giữa upload, disk full hoặc scanner timeout. Kiểm tra file tạm, quota reservations và metadata orphan được dọn.
-15. **Thêm import ZIP**: tính tổng expanded bytes và số entries độc lập với file ZIP nén; cấm traversal và scan trước publish.
-16. **Thử tải đồng thời**: mô phỏng nhiều user upload file hợp lệ, ghi nhận memory/CPU/temp disk/threads, tuning hạn mức mà không gây OOM.
+1. **Map the request path:** browser → ingress proxy → Tomcat or Reactor Netty → multipart reader → Spring Security → controller → storage/worker.
+2. **Define budgets:** file ≤ 5 MiB, total multipart ≤ 8 MiB, 1 file, title ≤ 120 chars, ≤ 10 parts, concurrent uploads/tenant ≤ 10; specify which layer enforces each budget.
+3. **Configure ingress** with body timeouts and per-route body caps; explain why multipart overhead differs from file size.
+4. **Configure Servlet multipart** via `spring.servlet.multipart.max-file-size`, `max-request-size`, `file-size-threshold`, and `location`.
+5. **Implement MVC controller/service** taking `MultipartFile`, checking actor/owner/title, generating a server-side storage key, copying with a byte counter, and cleaning up on failure.
+6. **Update frontend** to send `FormData` with the CSRF token in an HTTP header without manually setting multipart `Content-Type`.
+7. **Define error contracts** for 400/403/413/415/429; demonstrate `MaxUploadSizeExceededException` when handled by MVC advice.
+8. **Write unit tests** using `MockMultipartFile` for valid files, oversized files, invalid titles, and server-generated keys; verify no files remain on rejection.
+9. **Write MockMvc tests** for missing CSRF, missing role, and happy path; explain why MockMvc does not test container upload caps.
+10. **Write live-server tests** for files just below/above `max-file-size`, total multipart exceeding `max-request-size`, and many empty parts; observe temp-disk peaks.
+11. **Implement a separate WebFlux version** with `SecurityWebFilterChain`, codec/multipart reader config, and `DataBufferUtils.join(..., maxByteCount)` for small files.
+12. **Write WebTestClient tests** for roles/CSRF and `DataBufferLimitException`; run live Netty tests verifying part-count and disk limits.
+13. **Design tenant quotas:** atomic reserve/commit/release for bytes, concurrency slots, and incomplete-upload TTLs.
+14. **Simulate failures:** client cancel mid-upload, disk full, or scanner timeout; verify temp files, quota reservations, and orphan metadata are cleaned up.
+15. **Add ZIP import:** track total expanded bytes and entry counts independently of compressed ZIP size; block traversal and scan before publishing.
+16. **Run concurrent load tests:** simulate many users uploading valid files, measure memory/CPU/temp disk/threads, and tune limits without OOM.
 
-### 21.2. Ma trận chấm kết quả
+### 21.2. Grading Matrix
 
-| Tình huống | Kết quả đạt yêu cầu |
+| Scenario | Passing Outcome |
 | --- | --- |
-| 1 file hợp lệ, token/role đúng, dưới mọi giới hạn | Endpoint trả created/accepted, lưu private staging với owner. |
-| File lớn hơn `max-file-size` | Bị chặn theo policy, không commit. |
-| Tổng multipart vượt `max-request-size` | Bị chặn ở tầng hỗ trợ, kể cả mỗi file riêng lẻ không vượt cap. |
-| Multipart có số part vượt limit | Parser/controller không chấp nhận, không làm cạn tài nguyên. |
-| Thiếu CSRF hoặc thiếu role | Bị từ chối, không có side effect lưu trữ bền vững. |
-| `Content-Length` không xác định | Byte-counting và ingress limits vẫn có hiệu lực. |
-| File type giả `.pdf` | Được kiểm tra signature/parser trước khi publish. |
-| WebFlux file stream vượt `maxByteCount` | Join từ chối/release buffers, trả 413 theo contract nếu lỗi được map. |
-| Chunked upload vượt total quota | Không finalize; release reservation và dọn staging. |
-| Nhiều request hợp lệ đồng thời | Rate/concurrency/quota giữ tổng tài nguyên trong budget. |
-| ZIP nén nhỏ nhưng expanded bytes lớn | Bị chặn ở worker theo expanded-byte/entry/time budgets. |
-| Client hủy request hoặc server restart | Không có file/metadata/quota orphan tồn tại vô hạn. |
-| Proxy trả 413 trước Spring | Frontend xử lý lỗi đúng dù không có JSON body từ controller. |
-| Temp disk đạt ngưỡng nguy hiểm | Cơ chế fail/reject/alert hoạt động, không làm sập volume dùng chung. |
+| 1 valid file, valid token/role, within all limits | Endpoint returns created/accepted; saved in private staging with owner. |
+| File larger than `max-file-size` | Blocked per policy; nothing committed. |
+| Total multipart exceeds `max-request-size` | Blocked at supporting layer even if individual files fit under per-file cap. |
+| Multipart exceeds part limit | Rejected by parser/controller without exhausting resources. |
+| Missing CSRF or role | Rejected with zero persistent storage side effects. |
+| Unknown `Content-Length` | Byte-counting and ingress caps still hold. |
+| Spoofed `.pdf` file type | Caught by signature/parser checks before publishing. |
+| WebFlux file stream exceeds `maxByteCount` | Join rejects and releases buffers, returning 413 per mapped contract. |
+| Chunked upload exceeds total quota | Never finalized; reservation released and staging cleaned up. |
+| Concurrent valid requests | Rate/concurrency/quota caps keep resource usage within budget. |
+| Small compressed ZIP with huge expanded bytes | Blocked in worker by expanded-byte/entry/time budgets. |
+| Client cancels or server restarts | No orphaned files, metadata, or quotas linger indefinitely. |
+| Proxy returns 413 before Spring | Frontend handles error cleanly even without controller JSON body. |
+| Temp disk nears critical threshold | Fail/reject/alert mechanisms trigger without crashing shared volumes. |
 
-**Đạt yêu cầu** khi người học giải thích được *mỗi giới hạn thực thi ở đâu*, và khi test thất bại có thể xác định **tầng chịu trách nhiệm** thay vì chỉ nâng `max-file-size` cho đến khi upload chạy được.
+**Passing criteria:** you can explain *where each limit is enforced*, and when a test fails, pinpoint **the responsible layer** rather than merely raising `max-file-size` until uploads pass.
 
-## 22. Tổng kết
+## 22. Summary
 
-Năm nguyên tắc chính:
+Five core principles:
 
-1. **HTTP request hợp lệ không có nghĩa chi phí hợp lệ.** CSRF, authentication và authorization xử lý quyền, không tự giới hạn RAM, đĩa, CPU hoặc số job.
-2. **Hạn mức phải nhiều tầng và đa chiều.** Tổng request khác mỗi file; multipart overhead, số parts, codecs, temp disk và bytes sau parse/giải nén đều cần chính sách riêng.
-3. **Servlet và WebFlux có API khác nhau nhưng cùng trách nhiệm.** `spring.servlet.multipart.*` và `spring.webflux.multipart.*`/`spring.codec.*` không thay ingress, quota và giới hạn xử lý trong service.
-4. **Mọi upload phải có lifecycle.** Validate → reserve → staging → scan → commit/publish, hoặc reject/cancel → cleanup/release. Không tin raw filename/Content-Length và không đọc file lớn vào RAM vô hạn.
-5. **Kiểm thử đúng ranh giới.** MockMvc/WebTestClient giúp kiểm tra security/controller; unit tests giúp kiểm tra byte-counting và cleanup; chỉ live-server/ingress/integration/load tests mới kiểm chứng chính xác network/connector/multipart/temp quotas.
+1. **A valid HTTP request does not imply valid resource cost.** CSRF, authentication, and authorization verify permissions—they never automatically bound RAM, disk, CPU, or job counts.
+2. **Limits must be multi-layered and multi-dimensional.** Total requests differ from individual files; multipart overhead, part counts, codecs, temp disks, and post-parse/decompression bytes each need explicit policies.
+3. **Servlet and WebFlux have different APIs yet identical responsibilities.** `spring.servlet.multipart.*` and `spring.webflux.multipart.*`/`spring.codec.*` do not replace ingress caps, quotas, or service-layer bounds.
+4. **Every upload needs a lifecycle.** Validate → reserve → stage → scan → commit/publish, or reject/cancel → cleanup/release. Never trust raw filenames/`Content-Length` or read huge files unboundedly into RAM.
+5. **Test at the right boundary.** MockMvc/WebTestClient test security/controllers; unit tests verify byte-counting and cleanup; only live-server, ingress, integration, and load tests validate network, connector, multipart, and temp-disk quotas.
 
-Một câu hỏi review hữu ích cho mọi API nhận dữ liệu lớn:
+A useful review question for any large-payload API is:
 
-> **“Nếu 100 người dùng hợp lệ cùng gửi request lớn nhất mà policy cho phép, những byte ấy đi qua bao nhiêu bộ đệm, chiếm bao nhiêu RAM/đĩa/CPU và có được dọn sạch khi tất cả đồng thời hủy upload không?”**
+> **"If 100 legitimate users simultaneously send the largest request our policy allows, how many buffers do those bytes cross, how much RAM/disk/CPU do they consume, and is everything cleaned up if all 100 abort mid-upload?"**
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `spring.servlet.multipart.*`, `spring.webflux.multipart.*`, `spring.codec.max-in-memory-size` và server properties theo version.
-- [Spring Framework — Multipart Forms trong Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/multipart.html): servlet multipart configuration, resolver và form handling.
-- [Spring Framework — Multipart Forms trong WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-methods/multipart-forms.html): `FilePart`, `PartEvent`, multipart processing.
-- [Spring Framework — WebFlux Codecs](https://docs.spring.io/spring-framework/reference/web/webflux/config.html#webflux-config-message-codecs): codec configuration và memory limits.
-- [Spring Framework — DataBufferUtils Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/io/buffer/DataBufferUtils.html): bounded join, streaming/write và buffer release.
-- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF token, multipart forms, JavaScript header transport.
-- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` và token lifecycle.
-- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): role/method security ở route.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `spring.servlet.multipart.*`, `spring.webflux.multipart.*`, `spring.codec.max-in-memory-size`, and server properties by version.
+- [Spring Framework — Multipart Forms in Spring MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-servlet/multipart.html): servlet multipart configuration, resolvers, and form handling.
+- [Spring Framework — Multipart Forms in WebFlux](https://docs.spring.io/spring-framework/reference/web/webflux/controller/ann-methods/multipart-forms.html): `FilePart`, `PartEvent`, and multipart processing.
+- [Spring Framework — WebFlux Codecs](https://docs.spring.io/spring-framework/reference/web/webflux/config.html#webflux-config-message-codecs): codec configuration and memory limits.
+- [Spring Framework — DataBufferUtils Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/io/buffer/DataBufferUtils.html): bounded join, streaming/write, and buffer release.
+- [Spring Security — Servlet CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF tokens, multipart forms, and JavaScript header transport.
+- [Spring Security — Reactive CSRF](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): `CsrfWebFilter` and token lifecycle.
+- [Spring Security — Servlet Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): route role/method security.
 - [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `SecurityWebFilterChain`.
-- [NGINX — ngx_http_core_module: client_max_body_size](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size): request body limit ở ingress.
-- [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): file type validation, size limits, storage, malware và quotas.
-- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): request/resource exhaustion và tầng giảm thiểu.
-- [OWASP — Unrestricted Resource Consumption (API4:2023)](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/): quotas, giới hạn CPU/memory/storage và abuse cases.
-- [OWASP — Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): giới hạn đường dẫn khi lưu/giải nén file.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): storage file I/O, options và resource cleanup.
-- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): backpressure, cancellation và resource management trong Reactive streams.
+- [NGINX — ngx_http_core_module: client_max_body_size](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size): ingress request body limit.
+- [OWASP — File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html): file type validation, size limits, storage, malware, and quotas.
+- [OWASP — Denial of Service Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Denial_of_Service_Cheat_Sheet.html): request/resource exhaustion and layered mitigations.
+- [OWASP — Unrestricted Resource Consumption (API4:2023)](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/): quotas, CPU/memory/storage limits, and abuse cases.
+- [OWASP — Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal): path restrictions when saving/extracting files.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): storage file I/O, options, and resource cleanup.
+- [Project Reactor — Reference Guide](https://projectreactor.io/docs/core/release/reference/): backpressure, cancellation, and resource management in Reactive streams.

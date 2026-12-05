@@ -1,85 +1,85 @@
-# Lấy WriteResult và kiểm tra thao tác có được áp dụng
+# Retrieving WriteResult and Checking Whether an Operation Was Applied
 
-Trong **Spring Data Cassandra**, một lệnh `INSERT`, `UPDATE` hay `DELETE` không có cùng ý nghĩa với thao tác “thêm/sửa/xóa đúng một bản ghi” của nhiều hệ quản trị quan hệ. Cassandra thường dùng **upsert**: ghi cùng primary key có thể cập nhật dữ liệu đã tồn tại; `UPDATE` có thể tạo dữ liệu nếu khóa chưa có; `DELETE` gửi mutation xóa ngay cả khi hàng cần xóa vốn không tồn tại.
+In **Spring Data Cassandra**, an `INSERT`, `UPDATE`, or `DELETE` does not carry the same semantics as "insert/update/delete exactly one record" in many relational database systems. Cassandra commonly performs **upserts**: writing with the same primary key can overwrite existing data; `UPDATE` can create data if the key does not exist; and `DELETE` emits a delete mutation even when the target row never existed.
 
-Khi ứng dụng cần biết **điều kiện ghi có được đáp ứng hay không**, chẳng hạn “chỉ tạo đơn nếu chưa có” hoặc “chỉ sửa đơn nếu phiên bản vẫn là 3”, Spring Data Cassandra cung cấp kiểu **`WriteResult`**, lớp con **`EntityWriteResult<T>`** và phương thức **`wasApplied()`**. Cơ chế này đặc biệt hữu ích khi dùng **lightweight transaction (LWT)** với CQL `IF NOT EXISTS`, `IF EXISTS` hoặc `IF column = value`.
+When an application needs to know **whether a write condition was satisfied**—such as "create the order only if it does not already exist" or "update the order only if its version is still 3"—Spring Data Cassandra provides the **`WriteResult`** type, its subclass **`EntityWriteResult<T>`**, and the **`wasApplied()`** method. This mechanism is particularly useful when using **lightweight transactions (LWT)** with CQL `IF NOT EXISTS`, `IF EXISTS`, or `IF column = value`.
 
-Điểm quan trọng nhất của bài: **`wasApplied() == true` ở một lệnh ghi không có điều kiện không chứng minh hàng vừa được tạo mới, nội dung đã thay đổi, hoặc hàng cũ từng tồn tại**. Với driver Cassandra 4.x, kết quả `wasApplied()` của câu lệnh **không có điều kiện** mặc định là `true`. Chỉ khi truy vấn thực sự sử dụng điều kiện CQL, giá trị này mới phản ánh việc điều kiện được chấp nhận hay từ chối.
+The single most important point of this lesson: **`wasApplied() == true` on an unconditional write does not prove a row was newly created, its content changed, or an old row previously existed**. With Cassandra Driver 4.x, `wasApplied()` defaults to `true` for **unconditional** statements. Only when a query actually includes a CQL condition does this value reflect whether the condition passed or failed.
 
-Bài thuộc chương **CassandraTemplate** trong module **SPRING_DATA_CASSANDRA**. Ví dụ tập trung vào API đồng bộ của Spring Data Cassandra 4.5.x và Apache Cassandra với CQL hỗ trợ LWT; khi dùng Spring Boot/Spring Data phiên bản khác, hãy đối chiếu JavaDoc đúng bản đang triển khai.
+This lesson belongs to the **CassandraTemplate** chapter of **SPRING_DATA_CASSANDRA**. Examples focus on the synchronous API of Spring Data Cassandra 4.5.x and Apache Cassandra with CQL LWT support; when using another Spring Boot/Spring Data version, check the JavaDocs for your deployed version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt giá trị trả về của `CassandraTemplate.insert(entity)` với `insert(entity, InsertOptions)`.
-2. Nhận biết khi nào nhận `WriteResult`, khi nào nhận `EntityWriteResult<T>`, `boolean` hoặc entity.
-3. Dùng `InsertOptions`, `UpdateOptions` và `DeleteOptions` để kích hoạt các điều kiện CQL.
-4. Dùng `wasApplied()` diễn giải đúng kết quả **có điều kiện** và tránh kết luận sai với ghi thường.
-5. Đọc `getRows()`, `getExecutionInfo()` và `getEntity()` đúng mục đích.
-6. Thiết kế nhánh xử lý **thành công / điều kiện không đạt / lỗi hoặc kết quả chưa xác định**.
-7. Hiểu chi phí LWT, các rủi ro retry và cách xác minh kết quả trong môi trường phân tán.
+1. Distinguish the return value of `CassandraTemplate.insert(entity)` from `insert(entity, InsertOptions)`.
+2. Identify when you receive `WriteResult`, `EntityWriteResult<T>`, `boolean`, or the entity itself.
+3. Use `InsertOptions`, `UpdateOptions`, and `DeleteOptions` to enable CQL conditions.
+4. Use `wasApplied()` to interpret **conditional** results accurately and avoid false conclusions on normal writes.
+5. Read `getRows()`, `getExecutionInfo()`, and `getEntity()` for their intended purposes.
+6. Design handling branches for **applied / condition not met / error or unknown outcome**.
+7. Understand LWT overhead, retry risks, and how to verify outcomes in a distributed environment.
 
-## 2. WriteResult là gì và lấy từ đâu?
+## 2. What Is WriteResult and Where Does It Come From?
 
-`WriteResult` nằm trong package:
+`WriteResult` lives in package:
 
 ```java
 import org.springframework.data.cassandra.core.WriteResult;
 ```
 
-Theo API Spring Data Cassandra 4.5, các phương thức quan trọng là:
+According to the Spring Data Cassandra 4.5 API, the key methods are:
 
-| Phương thức | Giá trị trả về | Ý nghĩa |
+| Method | Return Value | Meaning |
 |---|---|---|
-| `wasApplied()` | `boolean` | Kết quả applied do driver/CQL trả; có ý nghĩa quyết định đối với **conditional mutation** |
-| `getRows()` | `List<Row>` | Các hàng thông tin trả về từ kết quả ghi, đặc biệt hữu ích khi LWT không đạt điều kiện |
-| `getExecutionInfo()` | `List<ExecutionInfo>` | Metadata thực thi từ Java driver, hỗ trợ quan sát/troubleshooting |
-| `WriteResult.of(ResultSet)` | `WriteResult` | Chuyển `ResultSet` của Java driver sang kiểu kết quả của Spring Data |
+| `wasApplied()` | `boolean` | Applied status returned by the driver/CQL; decisive for **conditional mutations** |
+| `getRows()` | `List<Row>` | Information rows returned from the write result, especially useful when an LWT condition fails |
+| `getExecutionInfo()` | `List<ExecutionInfo>` | Execution metadata from the Java driver for observability/troubleshooting |
+| `WriteResult.of(ResultSet)` | `WriteResult` | Wraps a Java driver `ResultSet` into Spring Data's write result type |
 
-`EntityWriteResult<T>` **kế thừa** `WriteResult` và bổ sung:
+`EntityWriteResult<T>` **extends** `WriteResult` and adds:
 
 ```java
 T getEntity();
 ```
 
-`getEntity()` là đối tượng entity gắn với thao tác ghi (đối tượng đã được truyền qua mapping), **không phải bảo đảm rằng Spring Data vừa thực hiện SELECT để tải lại row mới nhất từ Cassandra**. Khi điều kiện `IF NOT EXISTS` không đạt, đừng dùng `getEntity()` để suy ra dữ liệu nào đang được lưu trên server.
+`getEntity()` is the entity object associated with the write operation (the object passed through mapping), **not a guarantee that Spring Data just ran a SELECT to reload the latest row from Cassandra**. When an `IF NOT EXISTS` condition fails, do not use `getEntity()` to infer what data is currently stored on the server.
 
-### 2.1. Không phải mọi overload đều trả WriteResult
+### 2.1. Not Every Overload Returns WriteResult
 
-Trong API `CassandraOperations` của Spring Data Cassandra 4.5:
+In Spring Data Cassandra 4.5's `CassandraOperations` API:
 
-| Lời gọi | Kiểu trả về | Khi nào dùng |
+| Call | Return Type | When to Use |
 |---|---|---|
-| `insert(entity)` | `T` | Ghi entity theo semantics mặc định; không có `wasApplied()` để kiểm tra |
-| `insert(entity, InsertOptions)` | `EntityWriteResult<T>` | Cần options, conditional insert hoặc metadata ghi |
-| `update(entity)` | `T` | Ghi các field của entity với semantics mặc định |
-| `update(entity, UpdateOptions)` | `EntityWriteResult<T>` | Conditional update, TTL/consistency hoặc metadata |
-| `delete(entity)` | `void` | Xóa entity với semantics mặc định |
-| `delete(entity, DeleteOptions)` | `WriteResult` | Conditional delete hoặc cần metadata |
-| `update(Query, Update, Class<?>)` | `boolean` | Cập nhật theo `Query`/`Update`, phản ánh applied của statement |
-| `delete(Query, Class<?>)` | `boolean` | Xóa theo `Query`, phản ánh applied của statement |
-| `execute(Statement<?>)` | Driver `ResultSet` | Khi cần chạy prepared/CQL statement và tự xử lý kết quả |
+| `insert(entity)` | `T` | Write entity with default semantics; no `wasApplied()` to inspect |
+| `insert(entity, InsertOptions)` | `EntityWriteResult<T>` | Need options, conditional insert, or write metadata |
+| `update(entity)` | `T` | Write entity fields with default semantics |
+| `update(entity, UpdateOptions)` | `EntityWriteResult<T>` | Conditional update, TTL/consistency, or metadata |
+| `delete(entity)` | `void` | Delete entity with default semantics |
+| `delete(entity, DeleteOptions)` | `WriteResult` | Conditional delete or need metadata |
+| `update(Query, Update, Class<?>)` | `boolean` | Update via `Query`/`Update`; reflects statement applied status |
+| `delete(Query, Class<?>)` | `boolean` | Delete via `Query`; reflects statement applied status |
+| `execute(Statement<?>)` | Driver `ResultSet` | When running prepared/CQL statements and handling results directly |
 
-Vì vậy, đoạn mã sau **không đúng kiểu**:
+Therefore, the following code has the **wrong return type**:
 
 ```java
-// SAI: insert(entity) trả entity, không trả WriteResult.
+// WRONG: insert(entity) returns the entity, not WriteResult.
 WriteResult result = template.insert(order);
 ```
 
-Muốn lấy kết quả chi tiết, chọn overload có options:
+To obtain detailed results, choose the overload accepting options:
 
 ```java
 EntityWriteResult<OrderStatus> result =
     template.insert(order, InsertOptions.empty());
 ```
 
-Tuy nhiên, `InsertOptions.empty()` **không bật điều kiện**. Nếu muốn kiểm tra “chỉ tạo nếu chưa tồn tại”, phải bật `IF NOT EXISTS` rõ ràng. Đây là khác biệt giữa **có thông tin kết quả** và **có kiểm tra điều kiện nghiệp vụ**.
+However, `InsertOptions.empty()` **does not enable any condition**. If you want to check "create only if not already present," you must explicitly enable `IF NOT EXISTS`. That is the difference between **having result metadata** and **enforcing a business precondition**.
 
-## 3. Cassandra trả thông tin [applied] khi nào?
+## 3. When Does Cassandra Return [applied]?
 
-Xem một bảng đơn giản:
+Consider a simple table:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS sdc_write_lab
@@ -96,11 +96,11 @@ CREATE TABLE IF NOT EXISTS sdc_write_lab.order_status_by_id (
 );
 ```
 
-Cấu hình `SimpleStrategy`, replication factor 1 ở đây **chỉ dành cho lab một node**. Trong production nhiều datacenter, cần replication strategy, consistency và vận hành LWT phù hợp.
+`SimpleStrategy` with replication factor 1 here is **only for a single-node lab**. In multi-datacenter production, configure proper replication strategy, consistency, and LWT operations.
 
-`order_id` là partition key duy nhất. Mọi ví dụ ghi/đọc theo khóa này đều có đường truy cập có mục tiêu; không cần `ALLOW FILTERING`. `status` và `version` là các regular column.
+`order_id` is the sole partition key. Every read/write example using this key has a targeted access path; no `ALLOW FILTERING` is required. `status` and `version` are regular columns.
 
-### 3.1. Ghi thường: không có điều kiện
+### 3.1. Normal Write: Unconditional
 
 ```sql
 INSERT INTO sdc_write_lab.order_status_by_id (
@@ -111,9 +111,9 @@ INSERT INTO sdc_write_lab.order_status_by_id (
 );
 ```
 
-Nếu chạy lại cùng primary key với `status = 'PAID'`, Cassandra không tạo thêm row thứ hai. Nó thực hiện mutation/upsert trên cùng khóa.
+If run again with the same primary key and `status = 'PAID'`, Cassandra does not create a second row. It performs a mutation/upsert on the same key.
 
-Một lệnh `UPDATE` không có `IF` cũng có thể áp dụng vào khóa chưa tồn tại:
+An `UPDATE` without `IF` can also apply to a key that does not exist yet:
 
 ```sql
 UPDATE sdc_write_lab.order_status_by_id
@@ -121,59 +121,59 @@ SET status = 'CREATED', version = 1
 WHERE order_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Dù không có hàng trước đó, Cassandra có thể tạo dữ liệu mới trong partition tương ứng. Tương tự, xóa một khóa không tồn tại không mặc nhiên là lỗi. Vì thế, **ghi thường thành công không đồng nghĩa “đã sửa/xóa một row có sẵn”**.
+Even without a prior row, Cassandra creates new data in that partition. Likewise, deleting a non-existent key is not an error by default. Thus, **a successful normal write does not mean "an existing row was updated or deleted."**
 
-### 3.2. Ghi có điều kiện: LWT và [applied]
+### 3.2. Conditional Write: LWT and [applied]
 
 ```sql
 INSERT INTO sdc_write_lab.order_status_by_id (
     order_id, status, version
 ) VALUES (
-    33333333-3333-3333-3333-333333333333,
+    33333333-3333-4333-8333-333333333333,
     'CREATED', 1
 ) IF NOT EXISTS;
 ```
 
-Khi cqlsh thực thi lệnh này:
+When `cqlsh` executes this statement:
 
-- Nếu hàng với `order_id` trên **chưa tồn tại**, kết quả có `[applied] = true` và mutation được chấp nhận.
-- Nếu hàng **đã tồn tại**, kết quả có `[applied] = false`; Cassandra từ chối ghi có điều kiện và có thể trả thêm thông tin giá trị hiện tại theo dạng kết quả CQL.
+- If no row with that `order_id` **exists yet**, the result returns `[applied] = true` and the mutation is applied.
+- If a row **already exists**, the result returns `[applied] = false`; Cassandra rejects the conditional write and may return current column values in the CQL result set.
 
-Chạy lại cùng `INSERT ... IF NOT EXISTS` sẽ cho `[applied] = false` nếu lần đầu đã tạo hàng và không có xóa xen giữa.
+Running the same `INSERT ... IF NOT EXISTS` again yields `[applied] = false` once the first call created the row and no delete intervened.
 
-So sánh:
+Comparison:
 
-| Statement | `wasApplied()` | Có thể kết luận |
+| Statement | `wasApplied()` | What Can Be Concluded |
 |---|---|---|
-| `INSERT ...` không `IF` | Thông thường `true` | Statement không bị từ chối do LWT; **không biết trước đó có row chưa** |
-| `UPDATE ...` không `IF` | Thông thường `true` | Mutation đã được xử lý theo write path; **không biết dữ liệu cũ có khác không** |
-| `DELETE ...` không `IF` | Thông thường `true` | Không chứng minh row tồn tại trước lệnh |
-| `INSERT ... IF NOT EXISTS` | `true` | Điều kiện chưa tồn tại được thỏa; ghi được chấp nhận |
-| `INSERT ... IF NOT EXISTS` | `false` | Điều kiện không thỏa; không tạo row bởi lần ghi này |
-| `UPDATE ... IF EXISTS` | `true` | Row được xem là tồn tại và điều kiện được thỏa |
-| `UPDATE ... IF version = 3` | `false` | Điều kiện phiên bản không thỏa; mutation có điều kiện không được áp dụng |
+| `INSERT ...` without `IF` | Normally `true` | Not rejected by LWT; **does not tell whether a row existed before** |
+| `UPDATE ...` without `IF` | Normally `true` | Mutation processed on write path; **does not tell whether old values differed** |
+| `DELETE ...` without `IF` | Normally `true` | Does not prove a row existed beforehand |
+| `INSERT ... IF NOT EXISTS` | `true` | Non-existence condition passed; write was accepted |
+| `INSERT ... IF NOT EXISTS` | `false` | Condition failed; no row was created by this write |
+| `UPDATE ... IF EXISTS` | `true` | Row existed and condition was satisfied |
+| `UPDATE ... IF version = 3` | `false` | Version precondition failed; conditional mutation was not applied |
 
-**Không dùng `wasApplied()` như công cụ kiểm tra tính mới nhất hoặc durability tuyệt đối trên mọi replica.** Đây là phản hồi của thao tác theo consistency/protocol đã chọn, không phải bản sao trạng thái toàn cluster tại mọi thời điểm.
+**Do not treat `wasApplied()` as a check for global freshness or absolute durability across every replica.** It reflects the operation response under the chosen consistency/protocol, not a cluster-wide point-in-time snapshot.
 
-### 3.3. Luồng phân nhánh kết quả
+### 3.3. Outcome Branching Flow
 
 ```mermaid
 flowchart TD
-    A["Gửi lệnh CassandraTemplate"] --> B{"Có nhận response bình thường?"}
-    B -->|"Không: timeout/exception"| C["Trạng thái có thể chưa xác định<br/>xử lý retry/reconcile an toàn"]
-    B -->|Có| D{"Statement có IF điều kiện?"}
-    D -->|Không| E["wasApplied thường true<br/>không suy ra row cũ đã tồn tại"]
-    D -->|Có| F{"wasApplied()?"}
-    F -->|true| G["Điều kiện được chấp nhận"]
-    F -->|false| H["Xung đột / precondition không đạt"]
-    H --> I["Trả 409/412 hoặc đọc lại để xác định tình huống"]
+    A["Send CassandraTemplate command"] --> B{"Normal response received?"}
+    B -->|"No: timeout/exception"| C["State may be unknown<br/>handle safe retry/reconciliation"]
+    B -->|Yes| D{"Does statement have IF condition?"}
+    D -->|No| E["wasApplied usually true<br/>do not infer row previously existed"]
+    D -->|Yes| F{"wasApplied()?"}
+    F -->|true| G["Condition accepted"]
+    F -->|false| H["Conflict / precondition not met"]
+    H --> I["Return 409/412 or re-read to determine state"]
 ```
 
-Một lỗi network/timeout **không tương đương** `wasApplied() == false`. Ở thời điểm timeout, server có thể đã hoàn tất thao tác nhưng phản hồi không tới client; cần quy trình khôi phục hoặc đối soát.
+A network error or timeout **is not equivalent** to `wasApplied() == false`. Upon timeout, the server may have completed the operation while the response was lost in transit; recovery or reconciliation logic is required.
 
-## 4. Ánh xạ bảng thành entity Java
+## 4. Mapping the Table to a Java Entity
 
-Ví dụ file `OrderStatus.java`:
+Example `OrderStatus.java`:
 
 ```java
 import java.time.Instant;
@@ -243,15 +243,15 @@ public class OrderStatus {
 }
 ```
 
-Giả định cấu hình `CqlSession`/Spring Boot có keyspace mặc định `sdc_write_lab`. Nếu ứng dụng dùng keyspace khác, phải cấu hình session/mapping hoặc chọn keyspace phù hợp; `@Table("order_status_by_id")` không tự tạo keyspace.
+This assumes `CqlSession`/Spring Boot is configured with default keyspace `sdc_write_lab`. If the application uses a different keyspace, configure the session/mapping or select the keyspace properly; `@Table("order_status_by_id")` does not create the keyspace automatically.
 
-**Lưu ý:** trường `version` ở đây là một **regular column do ứng dụng quản lý**, không mặc nhiên có cơ chế optimistic locking. Chỉ khi câu ghi **thật sự chứa điều kiện `IF version = oldVersion`** mới thực hiện kiểm tra phiên bản ở Cassandra.
+**Note:** the `version` field here is an **application-managed regular column**, not automatic optimistic locking. Only when the write statement **actually includes `IF version = oldVersion`** does Cassandra check the version.
 
-## 5. INSERT IF NOT EXISTS: tạo một hàng nếu chưa có
+## 5. INSERT IF NOT EXISTS: Creating a Row Only If Absent
 
-### 5.1. Bật điều kiện bằng InsertOptions
+### 5.1. Enabling the Condition with InsertOptions
 
-Spring Data Cassandra 4.5 có builder:
+Spring Data Cassandra 4.5 provides the builder:
 
 ```java
 InsertOptions.builder()
@@ -259,7 +259,7 @@ InsertOptions.builder()
     .build();
 ```
 
-Ví dụ service đầy đủ:
+Complete service example:
 
 ```java
 import java.time.Instant;
@@ -296,32 +296,32 @@ public class OrderCreateService {
 }
 ```
 
-Khi gọi `createIfAbsent(id)` hai lần liên tiếp trong môi trường không có thao tác xóa/ghi cạnh tranh:
+When calling `createIfAbsent(id)` twice consecutively without concurrent deletes or writes:
 
-- Lần đầu: `true` nếu hàng chưa có.
-- Lần hai: `false` vì hàng đã tồn tại.
+- First call: `true` if the row did not exist.
+- Second call: `false` because the row already exists.
 
-Điều kiện giúp thực hiện **create-if-absent** ở tầng Cassandra. Nếu chỉ gọi `template.insert(entity)`, không có `IF NOT EXISTS` và Cassandra có thể upsert hàng cũ. Phân biệt rõ hai trường hợp.
+The condition enforces **create-if-absent** at the Cassandra layer. Calling plain `template.insert(entity)` has no `IF NOT EXISTS` and can upsert an existing row. Distinguish the two carefully.
 
-### 5.2. Phân loại kết quả ở tầng API
+### 5.2. Classifying Outcomes at the API Layer
 
-Một dịch vụ HTTP có thể quy ước:
+An HTTP service might define:
 
-| Kết quả | Xử lý nghiệp vụ thường gặp |
+| Result | Common Business Handling |
 |---|---|
-| `wasApplied() == true` | Tạo mới thành công; trả `201 Created` nếu phù hợp với API |
-| `wasApplied() == false` | Khóa đã tồn tại theo điều kiện; cân nhắc `409 Conflict` |
-| Timeout hoặc exception khác | Chưa thể kết luận bằng `wasApplied`; ghi log/correlation ID và đối soát |
+| `wasApplied() == true` | Created successfully; return `201 Created` if appropriate |
+| `wasApplied() == false` | Key already exists per condition; consider `409 Conflict` |
+| Timeout or other exception | Cannot conclude via `wasApplied`; log with correlation ID and reconcile |
 
-**Nếu API có idempotency key:** `wasApplied() == false` ở lần retry có thể nghĩa **chính request đó đã tạo dữ liệu trước khi client timeout**, không nhất thiết là một request khác đang xung đột. Thiết kế luồng retry/idempotency riêng để phân biệt, thay vì trả `409` vô điều kiện.
+**If the API uses an idempotency key:** `wasApplied() == false` on a retry may mean **this very request already created the data before the client timed out**, not necessarily a conflict with another request. Design dedicated retry/idempotency handling to distinguish them instead of blindly returning `409`.
 
-LWT giúp kiểm tra điều kiện theo khóa liên quan, nhưng **không tạo một transaction đa bảng/đa partition kiểu SQL**. Nếu tạo đơn còn cần ghi bảng `orders_by_customer`, bảng thống kê và phát event, ứng dụng vẫn phải thiết kế idempotency, retry và đối soát.
+LWT checks conditions for the targeted key, yet **does not create a SQL-style multi-table/multi-partition transaction**. If order creation also writes `orders_by_customer`, statistics tables, and publishes events, the application still needs idempotency, retries, and reconciliation.
 
-## 6. UPDATE IF EXISTS: chỉ cập nhật hàng đã tồn tại
+## 6. UPDATE IF EXISTS: Updating Only Existing Rows
 
-### 6.1. Bật điều kiện tồn tại
+### 6.1. Enabling the Existence Condition
 
-`UpdateOptions` có `withIfExists()`:
+`UpdateOptions` provides `withIfExists()`:
 
 ```java
 import java.time.Instant;
@@ -356,17 +356,17 @@ public class OrderExistenceUpdater {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `true`: kiểm tra `IF EXISTS` thỏa và mutation được chấp nhận.
-- `false`: hàng cần cập nhật không tồn tại theo điều kiện CQL, nên cập nhật bị từ chối.
-- **Không có `IF EXISTS`:** `UPDATE` có thể tạo row mới tại khóa đó theo semantics upsert. `wasApplied()` sẽ không giúp phân biệt “row đã tồn tại” với “row mới sinh ra”.
+- `true`: `IF EXISTS` passed and the mutation was applied.
+- `false`: the target row did not exist per the CQL condition, so the update was rejected.
+- **Without `IF EXISTS`:** `UPDATE` can create a new row at that key under upsert semantics. `wasApplied()` will not distinguish "row already existed" from "new row created."
 
-`IF EXISTS` **không ngăn lost update**. Nếu hai request đọc `status = CREATED` rồi cùng ghi trạng thái khác nhau, cả hai có thể đáp ứng “row tồn tại” và lần ghi sau có thể ghi đè giá trị trước theo quy tắc timestamp. Để kiểm soát xung đột cập nhật, cần điều kiện dựa trên giá trị hiện tại, ví dụ `IF version = ?`.
+`IF EXISTS` **does not prevent lost updates**. If two requests both read `status = CREATED` and concurrently write different statuses, both satisfy "row exists" and the later timestamp overwrites the earlier write. To prevent concurrent update conflicts, condition on current values such as `IF version = ?`.
 
-### 6.2. UPDATE theo phiên bản: compare-and-set
+### 6.2. Versioned UPDATE: Compare-and-Set
 
-Giả sử hàng có `version = 1`, hai tác vụ cùng muốn thay đổi:
+Suppose a row has `version = 1`, and two tasks attempt to modify it concurrently:
 
 ```sql
 UPDATE sdc_write_lab.order_status_by_id
@@ -377,9 +377,9 @@ WHERE order_id = 11111111-1111-1111-1111-111111111111
 IF version = 1;
 ```
 
-Một tác vụ đáp ứng điều kiện và được áp dụng; tác vụ còn lại khi kiểm tra phiên bản cũ sau khi mutation đầu hoàn tất sẽ nhận `[applied] = false` (giả sử không có ghi khác thay đổi phiên bản ngược lại). Điều này giúp phát hiện **stale write** trên cùng row.
+One task satisfies the condition and succeeds; the second task, checking the stale version after the first mutation completes, receives `[applied] = false` (assuming no other write reverted the version). This detects **stale writes** on the same row.
 
-Trong Spring Data Cassandra 4.5, `UpdateOptions` có `ifCondition(CriteriaDefinition)`. Ví dụ:
+In Spring Data Cassandra 4.5, `UpdateOptions` offers `ifCondition(CriteriaDefinition)`. Example:
 
 ```java
 import java.time.Instant;
@@ -420,23 +420,23 @@ public class OrderVersionUpdater {
 }
 ```
 
-Khi điều kiện `version = expectedVersion` không thỏa, không áp dụng mutation. Khi thỏa, Cassandra ghi giá trị `version = expectedVersion + 1` cùng những trường được map từ entity. Đảm bảo việc tăng version và thay trạng thái nằm trong **cùng một conditional mutation**.
+When `version = expectedVersion` is false, no mutation is applied. When true, Cassandra writes `version = expectedVersion + 1` along with the mapped entity fields. Make sure incrementing the version and updating the status happen inside **the same conditional mutation**.
 
-**Điều quan trọng:** Ví dụ giả định `version` luôn được khởi tạo khi tạo hàng và mỗi đường cập nhật hợp lệ đều tuân thủ quy tắc tăng version. Nếu còn những đường ghi không điều kiện bên ngoài, cơ chế CAS có thể bị phá vỡ về mặt nghiệp vụ.
+**Important:** this example assumes `version` is always initialized at row creation and every valid write path obeys the version-increment rule. Unconditional writes elsewhere can bypass and break CAS invariants.
 
-### 6.3. Phân biệt IF EXISTS và IF version = ...
+### 6.3. Distinguishing IF EXISTS from IF version = ...
 
-| Điều kiện | Kiểm tra | Không bảo đảm |
+| Condition | Checks | Does Not Guarantee |
 |---|---|---|
-| `IF EXISTS` | Row đang tồn tại theo điều kiện | Không có tác vụ khác thay đổi giá trị từ lúc ứng dụng đọc |
-| `IF version = 1` | Giá trị `version` hiện tại khớp 1 | Logic nghiệp vụ ngoài row, side effects ở bảng khác |
-| Không có `IF` | Không kiểm tra precondition | Row đã tồn tại hoặc đã thật sự đổi giá trị |
+| `IF EXISTS` | Row currently exists per condition | No other writer modified values since the app read it |
+| `IF version = 1` | Current `version` equals 1 | Business invariants outside this row, or side effects in other tables |
+| No `IF` | Checks no precondition | Row previously existed or values actually changed |
 
-Một dịch vụ có thể quyết định trả `409 Conflict` khi CAS thất bại và cung cấp cơ chế client đọc lại state trước khi thử lần nữa. Với cập nhật thanh toán hoặc nghiệp vụ nhạy cảm, cần quy tắc xử lý riêng thay vì tự động ghi đè dữ liệu chỉ để “thử lại cho thành công”.
+A service may return `409 Conflict` when CAS fails and let the client re-read current state before retrying. For payments or sensitive workflows, define explicit conflict handling instead of blindly overwriting data to "force a retry to succeed."
 
-## 7. DELETE IF EXISTS: không nhầm với xóa thường
+## 7. DELETE IF EXISTS: Do Not Confuse with Normal Delete
 
-`CassandraTemplate.delete(entity)` trả `void`; không thể gọi `wasApplied()` trên kết quả đó. Muốn lấy `WriteResult` và kiểm tra điều kiện, dùng overload có `DeleteOptions`:
+`CassandraTemplate.delete(entity)` returns `void`; you cannot call `wasApplied()` on it. To obtain a `WriteResult` and check preconditions, use the overload taking `DeleteOptions`:
 
 ```java
 import org.springframework.data.cassandra.core.CassandraTemplate;
@@ -463,19 +463,19 @@ public class OrderDeleteService {
 }
 ```
 
-- `true`: điều kiện tồn tại được đáp ứng và thao tác xóa được chấp nhận.
-- `false`: không đáp ứng điều kiện; thao tác có điều kiện không áp dụng.
-- `template.delete(entity, DeleteOptions.empty())` vẫn trả `WriteResult` nhưng là xóa **không có điều kiện**; `wasApplied()` thông thường là `true` kể cả khi row chưa có.
+- `true`: existence condition passed and deletion was applied.
+- `false`: condition not met; conditional delete did not apply.
+- `template.delete(entity, DeleteOptions.empty())` still returns `WriteResult`, yet is an **unconditional** delete; `wasApplied()` is normally `true` even if the row never existed.
 
-Khi cần tránh xóa nhầm một phiên bản mới hơn, có thể dùng `DeleteOptions.builder().ifCondition(Criteria.where("version").is(expectedVersion))` theo API tương ứng; không nên chỉ kiểm tra `IF EXISTS` nếu mục tiêu là optimistic concurrency control.
+To avoid deleting a newer version accidentally, use `DeleteOptions.builder().ifCondition(Criteria.where("version").is(expectedVersion))` per the matching API; do not rely solely on `IF EXISTS` when optimistic concurrency control is intended.
 
-Cassandra lưu dấu xóa (**tombstone**) và giải quyết việc xóa theo mô hình phân tán/compaction, không có nghĩa dữ liệu biến mất vật lý khỏi mọi SSTable ngay khi nhận `wasApplied() == true`.
+Cassandra writes deletion markers (**tombstones**) and resolves deletions via distributed compaction, so `wasApplied() == true` does not mean physical bytes immediately disappear from every SSTable.
 
-## 8. getRows(), getExecutionInfo() và getEntity(): đọc đúng thông tin
+## 8. getRows(), getExecutionInfo(), and getEntity(): Reading the Right Information
 
-### 8.1. getRows() khi LWT không được áp dụng
+### 8.1. getRows() When LWT Is Not Applied
 
-Với câu `INSERT ... IF NOT EXISTS` bị từ chối, CQL có thể trả về một hàng gồm `[applied] = false` và các giá trị hiện có liên quan. `WriteResult.getRows()` cho phép tiếp cận danh sách hàng mà driver trả về:
+When an `INSERT ... IF NOT EXISTS` is rejected, CQL may return a row containing `[applied] = false` along with the existing values. `WriteResult.getRows()` gives access to the row list returned by the driver:
 
 ```java
 EntityWriteResult<OrderStatus> result =
@@ -484,22 +484,22 @@ EntityWriteResult<OrderStatus> result =
         .build());
 
 if (!result.wasApplied()) {
-    // Có thể xem các row metadata/current values được server trả về.
+    // Inspect metadata rows / current values returned by the server.
     int rowCount = result.getRows().size();
 
-    // Không giả định mọi CQL/phiên bản đều trả đủ cột như entity.
-    // Nếu cần trạng thái mới nhất để quyết định nghiệp vụ,
-    // hãy đọc lại theo primary key với consistency phù hợp.
+    // Do not assume every CQL statement/version returns all entity columns.
+    // If latest state is needed for business decisions,
+    // re-read by primary key at the appropriate consistency level.
 }
 ```
 
-**Không suy luận** rằng `getRows().get(0)` luôn chứa nguyên một entity có đầy đủ cột `status`, `version` và `updated_at`, hoặc thứ tự cột cố định. Hình dạng dữ liệu trả về tùy loại conditional statement và server; kiểm tra column definitions nếu cần xử lý sâu.
+**Do not assume** `getRows().get(0)` always holds a complete entity with `status`, `version`, and `updated_at` in a fixed column order. Returned row shape varies by conditional statement type and server version; inspect column definitions if processing deeply.
 
-Khi mutation thông thường thành công, `getRows()` thường không mang dữ liệu hàng đã ghi. Nó không thay cho `SELECT` hay confirmation chuyên dụng.
+When a normal unconditional mutation succeeds, `getRows()` typically carries no written row data. It does not substitute for a `SELECT` or dedicated readback.
 
-### 8.2. getExecutionInfo() dùng để quan sát
+### 8.2. getExecutionInfo() for Observability
 
-`getExecutionInfo()` cung cấp metadata từ Java driver về execution, có thể hỗ trợ điều tra coordinator, cảnh báo, truy vấn/phân trang và thông tin liên quan tùy driver.
+`getExecutionInfo()` exposes Java driver execution metadata, useful for investigating coordinators, server warnings, query/paging info, and driver details.
 
 ```java
 WriteResult result = template.delete(
@@ -510,23 +510,23 @@ int executionInfoCount = result.getExecutionInfo().size();
 boolean applied = result.wasApplied();
 ```
 
-`ExecutionInfo` không phải bằng chứng “nhiều replica đều đã lưu vĩnh viễn giá trị này”. Muốn kiểm tra điều kiện, đọc `wasApplied()`; muốn xác minh dữ liệu sau ghi, thực hiện một truy vấn đọc có chủ đích với consistency phù hợp.
+`ExecutionInfo` is not proof that "every replica permanently persisted this value." To check conditional acceptance, inspect `wasApplied()`; to verify stored data after a write, issue an explicit read query at the appropriate consistency level.
 
-Khi ghi log trong production, không in giá trị CQL, secret hoặc nội dung row nhạy cảm chỉ để debug LWT. Ưu tiên correlation ID, loại thao tác, key đã được che/mã hóa theo chính sách, latency và trạng thái applied.
+When logging in production, never dump sensitive CQL values, secrets, or row payloads just to debug LWTs. Log correlation IDs, operation type, masked/hashed keys per policy, latency, and applied status instead.
 
-### 8.3. getEntity() không phải kết quả read-after-write
+### 8.3. getEntity() Is Not a Read-After-Write Result
 
-`EntityWriteResult<T>.getEntity()` trả đối tượng entity liên quan đến thao tác. Nó có thể hữu ích để giữ liên kết với dữ liệu đầu vào, nhưng:
+`EntityWriteResult<T>.getEntity()` returns the entity associated with the operation. It helps keep a reference to input data, but:
 
-- Không chứng minh giá trị được **ghi thành công**, nhất là khi `wasApplied() == false`.
-- Không phải kết quả `SELECT` từ server sau mutation.
-- Không chứa mọi giá trị do phía server sinh ra hoặc thay đổi ngoài converter một cách đáng tin cậy nếu không được tải lại.
+- It does not prove the values were **persisted**, especially when `wasApplied() == false`.
+- It is not the result of a `SELECT` from the server after mutation.
+- It does not reliably reflect server-generated or externally modified fields without reloading.
 
-Nếu API cần trả trạng thái chuẩn sau một CAS thành công, xác định rõ việc có cần `SELECT` tiếp theo hay không. Trong hệ phân tán, một lần đọc sau ghi cũng cần cân nhắc consistency, TTL và ghi đồng thời.
+If an API must return canonical state after a successful CAS, decide explicitly whether a follow-up `SELECT` is needed. In a distributed system, a read-after-write must also consider consistency, TTL, and concurrent writers.
 
-## 9. Lấy WriteResult khi cần CQL/driver trực tiếp
+## 9. Getting WriteResult When Using Direct CQL or the Driver
 
-Không phải thao tác nào cũng dễ mô tả bằng entity update. Với CQL đặc thù, dùng Java driver để nhận `ResultSet` rồi chuyển thành `WriteResult`:
+Not every operation maps cleanly to an entity update. For specialized CQL, execute with the Java driver to obtain a `ResultSet` and wrap it into `WriteResult`:
 
 ```java
 import java.util.UUID;
@@ -562,61 +562,61 @@ public class ConditionalOrderWriter {
 }
 ```
 
-Phương pháp này hữu ích khi cần kiểm soát CQL, bind marker và conditional statement một cách tường minh. **Prepared statement** tránh ghép trực tiếp dữ liệu người dùng vào chuỗi CQL, đồng thời tái sử dụng metadata/statement ở phía driver.
+This pattern works well when you need explicit control over CQL, bind markers, and conditional clauses. **Prepared statements** prevent concatenating user input into CQL strings while reusing statement metadata on the driver.
 
-Nếu đã có `CassandraTemplate`, có thể dùng `template.execute(Statement<?>)` để lấy `ResultSet` phù hợp, nhưng điều đó **không tự bổ sung điều kiện**. Muốn `wasApplied()` phản ánh business precondition thì CQL phải chứa `IF ...`.
+If you already have `CassandraTemplate`, you can call `template.execute(Statement<?>)` to get a `ResultSet`, though that **does not add preconditions automatically**. For `wasApplied()` to reflect a business precondition, the CQL must include `IF ...`.
 
-Trong hệ thống Spring Boot, `CqlSession` thường được framework cấu hình và quản lý vòng đời. Không tạo `CqlSession` mới trên mỗi request chỉ để gọi `wasApplied()`.
+In Spring Boot, `CqlSession` is configured and lifecycle-managed by the framework. Never create a new `CqlSession` per request just to inspect `wasApplied()`.
 
-## 10. LWT giúp điều kiện đúng nhưng có đánh đổi
+## 10. LWT Enforces Conditions Properly, with Trade-offs
 
-LWT trong Cassandra là cơ chế compare-and-set dựa trên một giao thức đồng thuận (thường được mô tả dựa trên Paxos), bổ sung phối hợp giữa các replica trước khi chấp nhận ghi có điều kiện. Vì vậy, nó thường có **độ trễ và chi phí phối hợp cao hơn ghi thường**.
+Cassandra LWTs provide compare-and-set semantics via a consensus protocol (commonly described as Paxos-based), adding replica coordination rounds before accepting a conditional write. Consequently, LWTs have **higher latency and coordination cost than regular writes**.
 
-| Tình huống | Nên cân nhắc LWT? | Lý do |
+| Scenario | Consider LWT? | Reason |
 |---|---|---|
-| Tạo một khóa duy nhất mà không được ghi đè | Có: `INSERT IF NOT EXISTS` | Hai request tranh chấp cùng khóa cần biết ai được chấp nhận |
-| Chuyển trạng thái có guard phiên bản | Có: `IF version = expected` | Cần phát hiện stale write trên cùng row |
-| Ghi log/sự kiện với ID đã duy nhất và idempotency do ứng dụng quản lý | Có thể không | Ghi thường thường có chi phí thấp hơn |
-| Cập nhật hàng loạt mỗi giây với throughput cực cao | Cần cân nhắc kỹ | LWT tăng độ trễ và contention |
-| Transaction qua nhiều partition/bảng | Không đủ | LWT của một câu ghi không thay cho giao dịch đa bảng tùy ý |
+| Creating a unique key without overwriting | Yes: `INSERT IF NOT EXISTS` | Concurrent requests racing for the same key need a clear winner |
+| Version-guarded state transition | Yes: `IF version = expected` | Detects stale writes on the same row |
+| Event/log writes with pre-unique IDs and app-level idempotency | Probably not | Standard writes are much cheaper |
+| Extremely high-throughput bulk updates per second | Evaluate carefully | LWT raises latency and contention |
+| Transactions across multiple partitions/tables | Insufficient | Single-mutation LWT does not replace multi-table transactions |
 
-### 10.1. Consistency level và serial consistency
+### 10.1. Consistency Level and Serial Consistency
 
-Một write Cassandra có thể có **regular consistency level** như `LOCAL_QUORUM`. Conditional mutation còn liên quan đến **serial consistency** (`SERIAL` hoặc `LOCAL_SERIAL` trong cấu hình hợp lệ). Spring Data `InsertOptions`, `UpdateOptions` và `DeleteOptions` có builder hỗ trợ tùy chọn consistency tương ứng.
+A Cassandra write has a **regular consistency level** such as `LOCAL_QUORUM`. Conditional mutations also involve **serial consistency** (`SERIAL` or `LOCAL_SERIAL` in valid topologies). Spring Data's `InsertOptions`, `UpdateOptions`, and `DeleteOptions` builders support configuring the corresponding consistency options.
 
-Không tự chép `LOCAL_SERIAL` vào mọi môi trường. Cần hiểu replication strategy, datacenter cục bộ, số replica và hành vi mong đợi khi datacenter/replica gặp lỗi. Thiết lập consistency có thể ảnh hưởng khả dụng và độ trễ của cả LWT và việc đọc lại trạng thái.
+Never copy `LOCAL_SERIAL` blindly into every environment. Understand your replication strategy, local datacenter, replica counts, and failure behavior when a datacenter or replica goes down. Consistency settings affect availability and latency for both LWTs and subsequent reads.
 
-### 10.2. Contention trên cùng partition key
+### 10.2. Contention on the Same Partition Key
 
-Nếu nhiều request dùng LWT để cập nhật cùng `order_id` liên tục, việc tranh chấp trên cùng khóa có thể làm tăng retry, latency hoặc timeout. Cassandra phân tán partition theo token, nhưng một **partition/hàng quá nóng** không tự trở nên vô hạn thông lượng khi thêm node.
+If many requests continuously issue LWTs against the same `order_id`, key contention increases retries, latency, and timeouts. Cassandra distributes partitions by token, yet a **hot partition or hot row** does not gain infinite throughput simply by adding nodes.
 
-Chọn LWT cho invariant cần thiết, đo p95/p99 và tỷ lệ điều kiện thất bại, rồi cân nhắc kiến trúc nghiệp vụ nếu mức contention quá cao.
+Use LWTs only for essential invariants, measure p95/p99 latency and rejection rates, and reconsider your domain architecture if contention spikes.
 
-### 10.3. Không đánh dấu mọi lệnh LWT là idempotent
+### 10.3. Do Not Assume Every LWT Is Idempotent
 
-Một CAS có điều kiện có thể chịu ảnh hưởng khác nhau khi được **thực thi lại**. Ví dụ:
+A conditional CAS behaves differently when **re-executed**. For example:
 
-1. Client gửi `INSERT ... IF NOT EXISTS`, server chấp nhận nhưng phản hồi bị mất.
-2. Client tự retry cùng lệnh.
-3. Server trả `[applied] = false` vì row đã tồn tại.
+1. Client sends `INSERT ... IF NOT EXISTS`; server applies it, but the response is lost.
+2. Client retries the exact same statement.
+3. Server returns `[applied] = false` because the row now exists.
 
-`false` ở lần hai không chứng minh lần đầu **không** thành công. Vì vậy, nếu API hứa “gửi lại request vẫn nhận cùng kết quả”, cần idempotency key/operation ID và cơ chế kiểm tra dữ liệu đã ghi, không chỉ nhìn `wasApplied()` của lần cuối.
+Receiving `false` on the second attempt does not prove the first attempt **failed**. Thus, if an API promises "retrying returns the same result," use an idempotency key / operation ID and verify stored state rather than relying solely on the final `wasApplied()`.
 
-Tương tự, `UPDATE ... IF version = 1` thành công một lần sẽ làm version thành 2; retry có thể trả false. Phải phân biệt điều kiện thất bại do request khác với trường hợp đã hoàn thành trước timeout.
+Similarly, `UPDATE ... IF version = 1` succeeds once and bumps `version` to `2`; a retry sees `false`. Distinguish a genuine conflict from another client versus an operation that already completed prior to timeout.
 
-## 11. Thiết kế luồng lỗi đúng cho ứng dụng
+## 11. Designing Proper Error Flows for Applications
 
-### 11.1. Ba trạng thái cần xử lý
+### 11.1. Three States to Handle
 
-Nên phân biệt:
+Distinguish clearly:
 
-- **APPLIED:** server phản hồi `wasApplied() == true` cho conditional mutation.
-- **NOT_APPLIED:** server phản hồi `wasApplied() == false`, nghĩa điều kiện không thỏa.
-- **UNKNOWN/ERROR:** lệnh gặp timeout, mất kết nối hoặc exception khác trước khi có kết quả xác định; mutation có thể đã hoặc chưa được áp dụng.
+- **APPLIED:** server responded `wasApplied() == true` for a conditional mutation.
+- **NOT_APPLIED:** server responded `wasApplied() == false`, meaning the condition failed.
+- **UNKNOWN/ERROR:** command hit a timeout, connection loss, or other exception before receiving a definitive outcome; the mutation may or may not have applied.
 
-Không gom tất cả vào `boolean false`. Việc làm đó khiến hệ thống dễ retry sai, trả lỗi mơ hồ và tạo side effect trùng lặp.
+Do not collapse all outcomes into `boolean false`. Doing so causes unsafe retries, misleading errors, and duplicate side effects.
 
-Một đoạn mã có nhánh nghiệp vụ rõ ràng:
+Code illustrating explicit outcome branches:
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -650,65 +650,65 @@ public class OrderOutcomeService {
                 : CreateOutcome.ALREADY_EXISTS;
 
         } catch (DataAccessException exception) {
-            // Chỉ minh họa trạng thái; cần phân loại lỗi cụ thể.
-            // Không tự động retry nếu chưa rõ mutation đã xảy ra.
+            // Illustrates state classification only; classify specific errors.
+            // Do not blindly retry when mutation status is unknown.
             return CreateOutcome.UNKNOWN;
         }
     }
 }
 ```
 
-**Đoạn trên chỉ minh họa phân loại trạng thái**, không phải cách xử lý lỗi hoàn chỉnh: có loại exception được biết chắc là không thể thực thi (ví dụ mapping/schema sai), không nên coi tất cả lỗi là chưa xác định rồi tự động retry. Trong production hãy phân loại exception, log có kiểm soát, theo dõi timeout và quyết định retry theo tính chất idempotency của câu ghi.
+**This snippet only illustrates outcome classification**, not complete error handling: some exceptions are known to be non-executable (e.g., mapping/schema errors) and must not be treated as unknown and retried. In production, classify exceptions, log safely, monitor timeouts, and retry only according to the write's idempotency semantics.
 
-Đối với write API dựa trên HTTP, có thể dùng:
+For HTTP write APIs, consider:
 
-| Tình huống | HTTP response gợi ý |
+| Situation | Suggested HTTP Response |
 |---|---|
-| Conditional create được áp dụng | `201 Created` |
-| Khóa đã tồn tại / phiên bản không khớp | `409 Conflict` hoặc `412 Precondition Failed` tùy giao kèo API |
-| Lỗi mạng/timeout chưa xác định kết quả | `503 Service Unavailable`/`504 Gateway Timeout` hoặc cơ chế phản hồi xử lý chưa chắc chắn, kèm operation ID |
-| Lỗi schema/mapping/validation của request | Lỗi tương ứng, **không** tự gắn nhãn conflict LWT |
+| Conditional create applied | `201 Created` |
+| Key already exists / version mismatch | `409 Conflict` or `412 Precondition Failed` per API contract |
+| Network/timeout with unknown outcome | `503 Service Unavailable`/`504 Gateway Timeout` or uncertain processing status with operation ID |
+| Request schema/mapping/validation error | Corresponding error; **do not** mislabel as an LWT conflict |
 
-Không cố đặt một HTTP status cố định cho mọi trường hợp; hãy giữ ý nghĩa điều kiện nghiệp vụ và khả năng retry rõ ràng.
+Avoid forcing one HTTP status onto every failure; keep business preconditions and retryability clear.
 
-### 11.2. Nên đọc lại khi nào?
+### 11.2. When Should You Re-Read?
 
-Đọc lại là hữu ích khi:
+Re-reading is helpful when:
 
-- CAS thất bại và cần trả trạng thái hiện tại cho client.
-- Cần phân biệt request retry của chính mình với request khác đã tạo cùng ID.
-- Sau timeout cần đối soát dữ liệu từ coordinator/replica phù hợp.
-- Cần xác nhận dữ liệu được ánh xạ từ server, không chỉ object đầu vào.
+- CAS fails and you need to return the current state to the client.
+- You need to distinguish your own retry from another request that created the same ID.
+- After a timeout, you reconcile state from a coordinator/replica at suitable consistency.
+- You need server-mapped data rather than the input object.
 
-Tuy nhiên, đọc lại cũng có race: một request khác có thể ghi tiếp **sau** khi đọc. Nếu cần invariant tránh stale write, đừng thay điều kiện CAS bằng chuỗi “`SELECT` rồi `UPDATE` không điều kiện”; giữa hai câu lệnh có thể xảy ra concurrent update.
+However, re-reading also has a race: another writer may mutate the row **after** your read. If you need stale-write protection, never replace CAS with "`SELECT` followed by an unconditional `UPDATE`"; concurrent updates can interleave between those two statements.
 
-## 12. Trường hợp nào không cần WriteResult?
+## 12. When Is WriteResult Unnecessary?
 
-Không phải CRUD nào cũng cần kiểm tra `wasApplied()`.
+Not every CRUD operation needs `wasApplied()`.
 
-- **Ghi upsert có chủ đích**, nơi cùng primary key là idempotent theo dữ liệu/timestamp phù hợp: có thể dùng `template.insert(entity)` hoặc `repository.save(entity)`; nhưng cần hiểu chính sách retry.
-- **Xóa idempotent** với mục tiêu “sau cùng không còn row”: một lệnh `DELETE` không điều kiện có thể đáp ứng ý định mà không cần biết row từng tồn tại.
-- **Truy vấn chỉ đọc**: dùng `select`, `selectOneById`, repository query; `WriteResult` không áp dụng.
-- **Job ghi batch**: kết quả `WriteResult` của batch không tự chứng minh từng mutation thỏa precondition riêng; Cassandra batch không phải transaction SQL đa bảng có isolation tùy ý.
+- **Intentional upsert writes**, where the same primary key is idempotent given suitable data/timestamps: `template.insert(entity)` or `repository.save(entity)` works fine with an explicit retry policy.
+- **Idempotent deletes** aiming for "ensure the row is gone": an unconditional `DELETE` fulfills the intent without checking prior existence.
+- **Read-only queries**: use `select`, `selectOneById`, or repository queries; `WriteResult` does not apply.
+- **Batch write jobs**: a batch's `WriteResult` does not make arbitrary multi-table mutations act like an isolated SQL transaction.
 
-Khi thật sự cần điều kiện như “không được tạo trùng” hoặc “chỉ sửa bản hiện tại”, API kết quả áp dụng giúp biểu diễn ngữ nghĩa chính xác.
+When business rules truly require "no duplicate creation" or "update only the current version," applied-status APIs express those semantics accurately.
 
-### 12.1. Không nhầm WriteResult với số row bị ảnh hưởng
+### 12.1. Do Not Confuse WriteResult with Affected Row Count
 
-Trong JDBC/RDBMS, `UPDATE ... WHERE ...` có thể báo số hàng bị ảnh hưởng. Trong Cassandra:
+In JDBC/RDBMS, `UPDATE ... WHERE ...` reports an affected row count. In Cassandra:
 
-- `wasApplied()` là trạng thái **statement/điều kiện CQL**, không phải row count.
-- `getRows().size()` không phải số row đã ghi.
-- `getEntity()` không phải số row được cập nhật hoặc bản copy sau ghi.
-- `getExecutionInfo()` không phải số replica đã xác nhận lưu vĩnh viễn.
+- `wasApplied()` reflects **statement/CQL condition status**, not a row count.
+- `getRows().size()` is not the count of written rows.
+- `getEntity()` is not an updated row count or a post-write server copy.
+- `getExecutionInfo()` is not the count of replicas that durably persisted the write.
 
-Nếu nghiệp vụ muốn đếm số lần chuyển trạng thái thành công, hãy tăng chỉ số hoặc phát sự kiện **sau khi đã biết LWT được áp dụng**, với xử lý idempotency để tránh đếm trùng khi retry. Không lấy kích thước danh sách row kết quả làm số mutation.
+If business metrics need to count successful state transitions, increment metrics or emit events **only after confirming the LWT applied**, with idempotency to avoid double-counting on retries. Never use the returned row list size as a mutation count.
 
-## 13. Thực hành kiểm tra bằng cqlsh
+## 13. Hands-On Verification with cqlsh
 
-Để kiểm chứng không phụ thuộc vào mapping Java, có thể chạy tuần tự các câu sau ở **môi trường lab**:
+To verify behavior independently of Java mapping, run the following steps sequentially in a **lab environment**:
 
-### 13.1. Bước 1: tạo row có điều kiện
+### 13.1. Step 1: Conditional Row Creation
 
 ```sql
 INSERT INTO sdc_write_lab.order_status_by_id
@@ -719,13 +719,13 @@ VALUES (
 ) IF NOT EXISTS;
 ```
 
-**Kỳ vọng:** `[applied] = true` nếu hàng chưa tồn tại.
+**Expected:** `[applied] = true` if the row did not exist.
 
-### 13.2. Bước 2: lặp lại cùng lệnh
+### 13.2. Step 2: Repeat the Exact Same Command
 
-Chạy lại nguyên `INSERT ... IF NOT EXISTS`.
+Run the exact `INSERT ... IF NOT EXISTS` again.
 
-**Kỳ vọng:** `[applied] = false` vì primary key đã có row. Kiểm tra dữ liệu hiện tại:
+**Expected:** `[applied] = false` because the primary key already has a row. Inspect current data:
 
 ```sql
 SELECT order_id, status, version
@@ -733,7 +733,7 @@ FROM sdc_write_lab.order_status_by_id
 WHERE order_id = 99999999-9999-9999-9999-999999999999;
 ```
 
-### 13.3. Bước 3: cập nhật bằng phiên bản đúng
+### 13.3. Step 3: Update with Matching Version
 
 ```sql
 UPDATE sdc_write_lab.order_status_by_id
@@ -742,9 +742,9 @@ WHERE order_id = 99999999-9999-9999-9999-999999999999
 IF version = 1;
 ```
 
-**Kỳ vọng:** `[applied] = true`; row giờ có `version = 2`.
+**Expected:** `[applied] = true`; the row now has `version = 2`.
 
-### 13.4. Bước 4: thử cập nhật bằng phiên bản cũ
+### 13.4. Step 4: Attempt Update with Stale Version
 
 ```sql
 UPDATE sdc_write_lab.order_status_by_id
@@ -753,9 +753,9 @@ WHERE order_id = 99999999-9999-9999-9999-999999999999
 IF version = 1;
 ```
 
-**Kỳ vọng:** `[applied] = false`; dữ liệu không bị thay đổi bởi câu lệnh vừa thất bại điều kiện.
+**Expected:** `[applied] = false`; data remains unchanged because the condition failed.
 
-### 13.5. Bước 5: xóa có điều kiện
+### 13.5. Step 5: Conditional Delete
 
 ```sql
 DELETE FROM sdc_write_lab.order_status_by_id
@@ -763,74 +763,74 @@ WHERE order_id = 99999999-9999-9999-9999-999999999999
 IF EXISTS;
 ```
 
-**Kỳ vọng:** `[applied] = true` ở lần đầu; lặp lại câu lệnh sẽ cho `false` nếu không có ghi cạnh tranh tái tạo row.
+**Expected:** `[applied] = true` on the first run; repeating it yields `false` unless a concurrent write recreated the row.
 
-### 13.6. Bước 6: phân biệt xóa thường
+### 13.6. Step 6: Contrast with Unconditional Delete
 
 ```sql
 DELETE FROM sdc_write_lab.order_status_by_id
 WHERE order_id = 99999999-9999-9999-9999-999999999999;
 ```
 
-Lệnh xóa không điều kiện có thể trả thành công dù row đã không tồn tại. Điều đó giúp hiểu tại sao `wasApplied()` của write thường không thể thay cho `IF EXISTS`.
+An unconditional delete succeeds even when the row is already absent. This shows why `wasApplied()` on a normal write cannot substitute for `IF EXISTS`.
 
-**Lưu ý:** Nếu đã có dữ liệu từ lượt thực hành trước, kết quả bước 1 có thể là `false`. Đừng xóa dữ liệu thật để đạt đáp án; dùng một UUID thử mới trong keyspace riêng của bạn.
+**Note:** if data remains from a previous lab run, Step 1 may return `false`. Never delete real data to match expected output; use a fresh test UUID in your own lab keyspace.
 
-## 14. Hiệu năng và quan sát WriteResult trong production
+## 14. Performance and Monitoring WriteResult in Production
 
-### 14.1. Đo cả thành công và thất bại điều kiện
+### 14.1. Measure Both Condition Successes and Failures
 
-Các chỉ số nên có:
+Recommended metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `conditional_write_applied_total` | Số mutation LWT đã được phản hồi áp dụng |
-| `conditional_write_rejected_total` | Số mutation nhận `wasApplied() == false` |
-| `conditional_write_unknown_total` | Timeout/lỗi chưa thể xác định kết quả |
-| `conditional_write_latency_ms` | p50/p95/p99 của LWT |
-| `conditional_write_contention` | Dấu hiệu nhiều request tranh chấp cùng key |
-| `retry/reconciliation_total` | Số lần hệ thống retry/đối soát sau lỗi |
+| `conditional_write_applied_total` | LWT mutations reported as applied |
+| `conditional_write_rejected_total` | Mutations returning `wasApplied() == false` |
+| `conditional_write_unknown_total` | Timeouts/errors with unknown outcome |
+| `conditional_write_latency_ms` | p50/p95/p99 latency of LWTs |
+| `conditional_write_contention` | Signals of multiple requests contending on the same key |
+| `retry/reconciliation_total` | Count of retries/reconciliations after errors |
 
-Đây là **tên chỉ số gợi ý tự thiết kế** ở ứng dụng, không phải cam kết Cassandra/Spring Data tự phát các metric có đúng những tên trên.
+These are **suggested application-level metric names**, not a promise that Cassandra or Spring Data emits metrics with those exact names automatically.
 
-### 14.2. Không lạm dụng LWT
+### 14.2. Do Not Overuse LWT
 
-LWT làm tăng số vòng phối hợp giữa các replica, vì vậy dùng `IF EXISTS` chỉ để “biết có hàng không” trong mọi thao tác ghi sẽ tăng tải không cần thiết. Hãy đặt câu hỏi:
+LWT adds replica coordination rounds, so adding `IF EXISTS` merely to "check whether a row exists" on every write creates unnecessary load. Ask:
 
-- Invariant nào cần bảo vệ? Trùng khóa, xung đột phiên bản hay chỉ muốn audit?
-- Có thể thiết kế thao tác ghi thường **idempotent** mà vẫn đáp ứng nghiệp vụ không?
-- Có tranh chấp thường xuyên trên cùng partition key không?
-- Khi timeout, hệ thống có operation ID để đối soát không?
-- Tỷ lệ LWT bị từ chối có phải do client gửi state cũ nhiều lần không?
+- Which invariant must be protected? Duplicate keys, version conflicts, or just auditing?
+- Can a standard **idempotent** write meet business needs?
+- Is there frequent contention on the same partition key?
+- On timeout, does the system carry an operation ID for reconciliation?
+- Are LWT rejections caused by clients repeatedly sending stale state?
 
-Không đổi consistency level hoặc tăng timeout một cách tùy tiện khi gặp cạnh tranh LWT. Đo và tìm nguyên nhân ở access pattern/partition key trước.
+Never tweak consistency levels or raise timeouts blindly when facing LWT contention. Measure and inspect access patterns and partition keys first.
 
-### 14.3. Đừng dùng conditional write để thay thế mô hình dữ liệu đúng
+### 14.3. Do Not Use Conditional Writes to Compensate for a Poor Data Model
 
-Nếu một request cần thay trạng thái đơn theo `order_id`, bảng `order_status_by_id` có partition key `order_id` phù hợp. Nếu ứng dụng lại muốn thay trạng thái hàng triệu đơn theo `status` trong một lệnh, thêm `IF EXISTS` không biến regular column thành đường truy vấn có mục tiêu. Phải thiết kế bảng/query và công việc batch riêng.
+If a request updates an order status by `order_id`, `order_status_by_id` with partition key `order_id` fits naturally. If an application tries to update millions of orders filtered by `status` in one statement, adding `IF EXISTS` will not turn a regular column into a targeted query path. Design dedicated tables/queries and batch jobs separately.
 
-`WriteResult` không sửa được những vấn đề của Cassandra như partition quá lớn, quét dữ liệu rộng, paging không có cursor, TTL/tombstone hoặc dữ liệu phân tán thiếu nhất quán giữa nhiều read model.
+`WriteResult` does not fix Cassandra issues like oversized partitions, wide scans, cursorless paging, TTL/tombstones, or inconsistent read models across denormalized tables.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “`insert(entity)` trả về `WriteResult`.” | Nó trả `T`; muốn kết quả chi tiết, dùng `insert(entity, InsertOptions)`. |
-| “Có `WriteResult` thì `wasApplied` kiểm tra được row có mới không.” | Phải dùng conditional CQL. Ghi thường mặc định báo applied true. |
-| “`UPDATE` thành công nghĩa row cũ tồn tại.” | Cassandra thường upsert; cần `IF EXISTS` nếu đó là invariant. |
-| “`IF EXISTS` tránh được lost update.” | Nó chỉ kiểm tra tồn tại; cần `IF version = ...` hoặc điều kiện tương ứng để bảo vệ phiên bản. |
-| “`getEntity()` là row sau khi server lưu.” | Nó là entity liên quan đến request, không phải readback mặc định. |
-| “`getRows().size()` là số hàng bị ảnh hưởng.” | Không. Đây là dữ liệu phản hồi của statement (đặc biệt khi LWT không áp dụng). |
-| “`wasApplied == false` và timeout có cùng ý nghĩa.” | Không. False là phản hồi điều kiện không đạt; timeout có thể khiến trạng thái chưa xác định. |
-| “LWT là transaction SQL đa bảng.” | Không. Một conditional mutation không mang lại isolation/atomicity tùy ý cho nhiều read model. |
-| “Retry `IF NOT EXISTS` mà nhận false nghĩa lần đầu thất bại.” | Lần đầu có thể đã thành công, sau đó retry thấy row tồn tại. |
-| “Cần LWT cho mọi INSERT để an toàn.” | LWT có chi phí; chỉ dùng khi invariant thực sự cần kiểm tra có điều kiện. |
+| "`insert(entity)` returns `WriteResult`." | It returns `T`; for detailed results, use `insert(entity, InsertOptions)`. |
+| "Having `WriteResult` lets `wasApplied` check whether the row is new." | You must use conditional CQL. Unconditional writes default to applied true. |
+| "`UPDATE` succeeding means the old row existed." | Cassandra normally upserts; use `IF EXISTS` if that is an invariant. |
+| "`IF EXISTS` prevents lost updates." | It checks existence only; use `IF version = ...` or an equivalent condition to guard versions. |
+| "`getEntity()` is the row just persisted on the server." | It is the entity associated with the request, not a default readback. |
+| "`getRows().size()` is the number of affected rows." | No. It holds statement response rows (especially when LWT did not apply). |
+| "`wasApplied == false` and timeout mean the same thing." | No. False means a condition failed; timeout leaves mutation status unknown. |
+| "LWT is a multi-table SQL transaction." | No. A single conditional mutation does not give arbitrary isolation/atomicity across multiple read models. |
+| "Retrying `IF NOT EXISTS` and getting false means the first attempt failed." | The first attempt may have succeeded, and the retry observed the existing row. |
+| "Use LWT on every INSERT for safety." | LWT has real overhead; reserve it for invariants truly requiring conditional checks. |
 
-## 16. Bài tập và tự kiểm tra
+## 16. Exercises and Self-Check
 
-### Bài tập 1: phân loại return type
+### Exercise 1: Classify Return Types
 
-Cho các lệnh:
+Given these statements:
 
 ```java
 template.insert(entity);
@@ -840,66 +840,66 @@ template.delete(entity);
 template.delete(entity, DeleteOptions.empty());
 ```
 
-Hãy xác định lời gọi nào trả `T`, lời gọi nào trả `EntityWriteResult<T>`, `WriteResult` hoặc `void`.
+Identify which calls return `T`, `EntityWriteResult<T>`, `WriteResult`, or `void`.
 
-**Đáp án:** Tương ứng `T`, `EntityWriteResult<T>`, `EntityWriteResult<T>`, `void` và `WriteResult`.
+**Answer:** Respectively `T`, `EntityWriteResult<T>`, `EntityWriteResult<T>`, `void`, and `WriteResult`.
 
-### Bài tập 2: diễn giải applied trong ghi thường
+### Exercise 2: Interpreting applied on Normal Writes
 
-Gọi `template.insert(entity, InsertOptions.empty())` hai lần với cùng primary key; cả hai phản hồi `wasApplied() == true`. Có thể kết luận đã tạo hai row khác nhau không?
+`template.insert(entity, InsertOptions.empty())` is called twice with the same primary key; both return `wasApplied() == true`. Can you conclude two distinct rows were created?
 
-**Đáp án:** Không. Cassandra có semantics upsert. Một key chỉ định danh một row logic; `true` của ghi thường không cho biết hàng đã tồn tại.
+**Answer:** No. Cassandra has upsert semantics. One key identifies one logical row; `true` on an unconditional write does not indicate prior existence.
 
-### Bài tập 3: tạo đơn duy nhất
+### Exercise 3: Unique Order Creation
 
-Viết service dùng `InsertOptions.builder().withIfNotExists().build()`. Lần đầu `wasApplied() == true`, lần hai `false`.
+Write a service using `InsertOptions.builder().withIfNotExists().build()`. The first call yields `wasApplied() == true`, and the second yields `false`.
 
-**Câu hỏi:** Nếu lần đầu timeout nhưng thực ra server đã ghi, bạn nên xử lý lần hai thế nào?
+**Question:** If the first call timed out even though the server actually persisted the row, how should the second call be handled?
 
-**Gợi ý:** Đối soát theo operation ID/idempotency key và đọc lại theo primary key trước khi kết luận xung đột.
+**Hint:** Reconcile by operation ID/idempotency key and re-read by primary key before declaring a conflict.
 
-### Bài tập 4: cập nhật theo phiên bản
+### Exercise 4: Versioned Updates
 
-Hàng có `status = 'CREATED'` và `version = 3`. Hai request đồng thời cùng muốn đổi trạng thái nhưng đều mang `expectedVersion = 3`. Sử dụng `UpdateOptions.ifCondition(Criteria.where("version").is(3))` và tăng version thành 4.
+A row has `status = 'CREATED'` and `version = 3`. Two concurrent requests both try to change status with `expectedVersion = 3`. Use `UpdateOptions.ifCondition(Criteria.where("version").is(3))` and increment version to 4.
 
-**Đáp án định hướng:** Chỉ conditional mutation đáp ứng điều kiện trước mới được chấp nhận; request còn lại nhận false nếu không có ghi khác làm version trở lại 3.
+**Guiding answer:** Only the conditional mutation evaluated first succeeds; the other returns `false` unless another write reverted version back to 3.
 
-### Bài tập 5: kiểm tra xoá
+### Exercise 5: Checking Deletes
 
-Với `DeleteOptions.builder().withIfExists().build()`, xóa một row có thật rồi xóa lại. So sánh kết quả `wasApplied()` với xóa **không có điều kiện**.
+With `DeleteOptions.builder().withIfExists().build()`, delete an existing row and then delete it again. Compare `wasApplied()` against an **unconditional** delete.
 
-**Đáp án:** Lần xóa có điều kiện đầu thường true và lần sau false; xóa không điều kiện có thể báo true dù row đã vắng mặt.
+**Answer:** The first conditional delete returns `true` and the second `false`; an unconditional delete may report `true` even when the row is already absent.
 
-### Bài tập 6: chẩn đoán nhánh lỗi
+### Exercise 6: Diagnosing Error Branches
 
-Ứng dụng gặp `WriteTimeoutException` sau `INSERT IF NOT EXISTS`. Team muốn coi đó là `wasApplied == false` và retry liên tục.
+An app encounters `WriteTimeoutException` after `INSERT IF NOT EXISTS`. The team wants to treat it as `wasApplied == false` and retry continuously.
 
-**Câu hỏi:** Sai ở đâu?
+**Question:** What is wrong with that?
 
-**Đáp án:** Không nhận được response applied thì kết quả chưa rõ; retry thiếu kiểm soát có thể khiến request đã hoàn thành bị hiểu là conflict hoặc phát sinh side effect trùng. Cần phân loại timeout và đối soát.
+**Hint:** Without an applied response, the outcome is unknown; uncontrolled retries can misclassify a completed request as a conflict or trigger duplicate side effects. Classify timeouts and reconcile.
 
-### Câu hỏi nhanh
+### Quick Quiz
 
-1. **`WriteResult` ở package nào?** `org.springframework.data.cassandra.core`.
-2. **Lấy `EntityWriteResult<T>` của INSERT bằng cách nào?** `CassandraTemplate.insert(entity, InsertOptions)`.
-3. **Khi nào `wasApplied()` kiểm tra precondition?** Khi câu CQL thực tế có điều kiện `IF NOT EXISTS`, `IF EXISTS` hoặc `IF ...`.
-4. **Tại sao `withIfExists()` không bảo vệ against lost update?** Vì nó không kiểm tra phiên bản/giá trị đã đọc trước đó.
-5. **`getEntity()` có phải luôn là row vừa đọc từ server?** Không.
-6. **`getRows()` có chứa số hàng bị thay đổi không?** Không; nó chứa rows của kết quả statement.
-7. **False khác timeout thế nào?** False là phản hồi điều kiện thất bại; timeout có thể không xác định mutation đã xảy ra.
-8. **LWT có thay thế thiết kế partition key tốt không?** Không.
-9. **Điều gì nên đo khi LWT chậm?** Latency, contention theo key, tỷ lệ applied/rejected, timeout, replication và consistency.
-10. **Khi nào không cần LWT?** Khi upsert/xóa idempotent theo nghiệp vụ và không có điều kiện cần bảo vệ.
+1. **Which package contains `WriteResult`?** `org.springframework.data.cassandra.core`.
+2. **How do you get `EntityWriteResult<T>` from an INSERT?** `CassandraTemplate.insert(entity, InsertOptions)`.
+3. **When does `wasApplied()` check a precondition?** When the CQL actually includes `IF NOT EXISTS`, `IF EXISTS`, or `IF ...`.
+4. **Why doesn't `withIfExists()` protect against lost updates?** Because it does not check previously read versions or values.
+5. **Is `getEntity()` always a freshly read row from the server?** No.
+6. **Does `getRows()` hold the count of modified rows?** No; it holds statement result rows.
+7. **How does `false` differ from a timeout?** `false` means the condition failed; a timeout leaves whether the mutation happened unknown.
+8. **Does LWT replace good partition key design?** No.
+9. **What should be measured when LWTs slow down?** Latency, per-key contention, applied/rejected ratios, timeouts, replication, and consistency.
+10. **When is LWT unnecessary?** When business upserts/deletes are idempotent and have no conditional invariant to guard.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra 4.5 — CassandraOperations API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/CassandraOperations.html): các overload `insert`, `update`, `delete` và kiểu trả về.
-- [Spring Data Cassandra 4.5 — WriteResult API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/WriteResult.html): `wasApplied`, `getRows`, `getExecutionInfo` và `of(ResultSet)`.
-- [Spring Data Cassandra 4.5 — EntityWriteResult API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/EntityWriteResult.html): `getEntity` và kế thừa `WriteResult`.
-- [Spring Data Cassandra 4.5 — InsertOptions Builder](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/InsertOptions.InsertOptionsBuilder.html): `withIfNotExists` và các tùy chọn ghi.
-- [Spring Data Cassandra 4.5 — UpdateOptions Builder](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/UpdateOptions.UpdateOptionsBuilder.html): `withIfExists` và `ifCondition`.
-- [Spring Data Cassandra 4.5 — DeleteOptions Builder](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/DeleteOptions.DeleteOptionsBuilder.html): `withIfExists` và điều kiện xóa.
-- [Spring Data Cassandra — Persisting Entities](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): dùng `CassandraTemplate`, options và thao tác ghi.
-- [Java Driver 4.17 — ResultSet.wasApplied](https://docs.datastax.com/en/latest-java-driver-api/com/datastax/oss/driver/api/core/cql/ResultSet.html): semantics đối với conditional và non-conditional statements.
-- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `INSERT IF NOT EXISTS`, conditional `UPDATE`/`DELETE` và cách Cassandra xử lý mutation.
-- [Apache Cassandra — Lightweight Transactions](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html#lightweight-transactions): các điều kiện `IF` và đặc điểm LWT.
+- [Spring Data Cassandra 4.5 — CassandraOperations API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/CassandraOperations.html): `insert`, `update`, `delete` overloads and return types.
+- [Spring Data Cassandra 4.5 — WriteResult API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/WriteResult.html): `wasApplied`, `getRows`, `getExecutionInfo`, and `of(ResultSet)`.
+- [Spring Data Cassandra 4.5 — EntityWriteResult API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/EntityWriteResult.html): `getEntity` and inheritance from `WriteResult`.
+- [Spring Data Cassandra 4.5 — InsertOptions Builder](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/InsertOptions.InsertOptionsBuilder.html): `withIfNotExists` and write options.
+- [Spring Data Cassandra 4.5 — UpdateOptions Builder](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/UpdateOptions.UpdateOptionsBuilder.html): `withIfExists` and `ifCondition`.
+- [Spring Data Cassandra 4.5 — DeleteOptions Builder](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/DeleteOptions.DeleteOptionsBuilder.html): `withIfExists` and delete conditions.
+- [Spring Data Cassandra — Persisting Entities](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): using `CassandraTemplate`, options, and write operations.
+- [Java Driver 4.17 — ResultSet.wasApplied](https://docs.datastax.com/en/latest-java-driver-api/com/datastax/oss/driver/api/core/cql/ResultSet.html): semantics for conditional and non-conditional statements.
+- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `INSERT IF NOT EXISTS`, conditional `UPDATE`/`DELETE`, and how Cassandra processes mutations.
+- [Apache Cassandra — Lightweight Transactions](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html#lightweight-transactions): `IF` conditions and LWT characteristics.

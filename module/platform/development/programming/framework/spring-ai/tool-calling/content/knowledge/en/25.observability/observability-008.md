@@ -1,36 +1,36 @@
-# Thiết kế bảng theo dõi và cảnh báo gắn với tác vụ nghiệp vụ
+# Designing Dashboards and Alerts Tied to Business Tasks
 
-Trong **SPRING_AI_TOOL_CALLING**, mô hình ngôn ngữ có thể yêu cầu chạy `@Tool`, `ToolCallback`, dùng `ToolContext` và đi qua nhiều vòng gọi model trước khi trả lời người dùng. Vì vậy, một dashboard chỉ hiển thị “model còn hoạt động”, số token hoặc số lần gọi tool **không đủ** để biết sản phẩm có giúp người dùng hoàn thành công việc hay không.
+In **SPRING_AI_TOOL_CALLING**, the language model can request running `@Tool`s, `ToolCallback`s, use `ToolContext`, and traverse multiple model rounds before answering the user. Therefore, a dashboard that only shows "the model is up", token counts, or tool call counts **is not enough** to tell whether the product helps users complete their tasks.
 
-Một hệ thống có thể có độ trễ model thấp nhưng liên tục chọn sai công cụ; một tool trả HTTP 200 nhưng dữ liệu sai; một request có token rẻ nhưng khiến người dùng phải thử lại ba lần. Thiết kế quan sát tốt phải đi từ **tác vụ nghiệp vụ**, xuống vòng `ChatClient`, lần gọi `ChatModel`, tool execution và dịch vụ được tool gọi. Cảnh báo phải nói rõ **tác động tới người dùng**, ai chịu trách nhiệm và hành động xử lý nào là an toàn.
+A system can have low model latency yet keep selecting the wrong tool; a tool can return HTTP 200 with stale or wrong data; a cheap-token request can force users to retry three times. Good observability design must start from the **business task**, drill down into the `ChatClient` loop, `ChatModel` calls, tool executions, and downstream services called by tools. Alerts must clearly state **user impact**, who owns them, and which remediation actions are safe.
 
-Bài học sử dụng tác vụ ví dụ: *người dùng hỏi trạng thái giao hàng của đơn ORD-8F31A2*. Ứng dụng gọi model, dùng tool tra cứu đơn và vận chuyển, rồi tạo câu trả lời. Các ví dụ dựa trên Spring AI 2.1.x, Micrometer, Spring Boot Actuator và Prometheus/Grafana. Tên metric tự định nghĩa trong bài là **ví dụ thiết kế**, không phải metric mặc định của Spring AI.
+This lesson uses an illustrative task: *a user asks for the shipping status of order ORD-8F31A2*. The application calls the model, invokes tools to look up order and shipment data, and builds an answer. Examples are based on Spring AI 2.1.x, Micrometer, Spring Boot Actuator, and Prometheus/Grafana. Custom metric names in this article are **design examples**, not built-in Spring AI metrics.
 
-## 1. Bắt đầu từ câu hỏi nghiệp vụ
+## 1. Start from Business Questions
 
-Hãy hình dung có ba câu hỏi khác nhau:
+Imagine three distinct questions:
 
-1. **Sản phẩm:** “Bao nhiêu người dùng tra cứu được trạng thái đơn hàng trong lần hỏi này?”
-2. **Kỹ thuật:** “Tool nào chậm hoặc lỗi khiến việc tra cứu thất bại?”
-3. **Chi phí:** “Mỗi lần tra cứu thành công tốn bao nhiêu token, tiền mô hình và phí API vận chuyển?”
+1. **Product:** "How many users successfully looked up their order status on this turn?"
+2. **Engineering:** "Which tool was slow or failing and caused lookups to fail?"
+3. **Cost:** "How many tokens, model dollars, and shipping API fees does each successful lookup cost?"
 
-Dashboard cần trả lời cả ba; một biểu đồ token không trả lời được câu hỏi thứ nhất.
+A dashboard must answer all three; a token chart cannot answer the first question.
 
-Định nghĩa một **business task** là nỗ lực hoàn thành mục tiêu cụ thể của người dùng, có `turnId` do server tạo và một kết quả nghiệp vụ được ghi lại ở application boundary. Một tác vụ có thể bao gồm:
+Define a **business task** as an attempt to fulfill a specific user goal, with a server-generated `turnId` and a business outcome recorded at the application boundary. One task may involve:
 
-- Một request `ChatClient.call()` hoặc `ChatClient.stream()`.
-- Một hoặc nhiều lần gọi `ChatModel`.
-- Không, một hoặc nhiều tool calls; cùng tool có thể được gọi lại.
-- Một hoặc nhiều REST/SDK/database attempts trong một tool.
-- Một câu trả lời cuối, từ chối hợp lệ, kết quả một phần hoặc lỗi.
+- One `ChatClient.call()` or `ChatClient.stream()` request.
+- One or more `ChatModel` calls.
+- Zero, one, or multiple tool calls; the same tool may be called again.
+- One or more REST/SDK/database attempts inside a single tool.
+- A final answer, valid denial, partial result, or failure.
 
-**Không mặc định một `ChatClient` request bằng một model call hay một tool call.** Nếu quy trình gồm hai `ChatClient` độc lập (ví dụ router và assistant chính), cả hai phải được gắn cùng business `turnId` nếu sản phẩm muốn đo chung một tác vụ.
+**Never assume one `ChatClient` request equals one model call or one tool call.** If a flow uses two independent `ChatClient`s (for instance, a router and a primary assistant), both must be tagged with the same business `turnId` if the product measures them as one task.
 
-## 2. Mô hình tầng quan sát
+## 2. Layered Observability Model
 
 ~~~mermaid
 flowchart TB
-    U[HTTP/SSE request từ người dùng] --> B[Business task: order_status_lookup]
+    U[HTTP/SSE request from user] --> B[Business task: order_status_lookup]
     B --> CC[ChatClient + Advisor chain]
     CC --> M1[ChatModel call #1]
     M1 --> T1[Tool call: get_order_status]
@@ -42,7 +42,7 @@ flowchart TB
     S --> T2
     T2 --> M3[ChatModel call #3]
     M3 --> B
-    B --> R[Outcome và chi phí theo task]
+    B --> R[Per-task outcome and cost]
     B -. event .-> LEDGER[Ledger / event store]
     CC -. spans, metrics .-> OTEL[Micrometer / OpenTelemetry]
     T1 -. metrics .-> OTEL
@@ -52,22 +52,22 @@ flowchart TB
     DASH --> ALERT[Alerting + Runbook]
 ~~~
 
-Mỗi tầng phục vụ một mục đích:
+Each layer serves a distinct purpose:
 
-| Tầng | Đơn vị đo | Câu hỏi |
+| Layer | Unit of Measurement | Question |
 |---|---|---|
-| Business task | `turnId` | Người dùng có hoàn thành mục tiêu không? |
-| ChatClient | `call()` / `stream()` | Toàn bộ hành trình chat mất bao lâu? |
-| ChatModel | Model request | Model nào chậm, lỗi hoặc tiêu nhiều token? |
-| Tool callback | Tool execution | Tool nào được đề xuất, chạy, từ chối hoặc trả lỗi? |
-| REST/SDK/database | Request attempt | Dịch vụ phụ trợ nào gây lỗi, retry hay chi phí? |
-| Ledger/billing | Cost event | Model + dịch vụ ngoài + hạ tầng tốn bao nhiêu? |
+| Business task | `turnId` | Did the user complete their goal? |
+| ChatClient | `call()` / `stream()` | How long did the whole chat journey take? |
+| ChatModel | Model request | Which model is slow, failing, or burning tokens? |
+| Tool callback | Tool execution | Which tool was proposed, run, denied, or returned an error? |
+| REST/SDK/database | Request attempt | Which downstream dependency caused errors, retries, or fees? |
+| Ledger/billing | Cost event | How much did model + external services + infra cost? |
 
-Một dashboard chỉ thấy `ChatModel` không thể kết luận nguyên nhân ở tool; dashboard chỉ thấy HTTP client không biết người dùng cuối đã được giải quyết hay chưa.
+A dashboard showing only `ChatModel` cannot diagnose tool issues; a dashboard showing only HTTP clients does not know whether the end user's issue was resolved.
 
-## 3. Chuẩn hóa tên workflow và kết quả nghiệp vụ
+## 3. Standardizing Workflow Names and Business Outcomes
 
-Đặt mã workflow ổn định và do server quyết định, ví dụ:
+Assign stable, server-determined workflow codes, such as:
 
 ~~~text
 order_status_lookup
@@ -76,64 +76,64 @@ support_ticket_create
 payment_status_lookup
 ~~~
 
-Đừng dùng nguyên prompt người dùng để tạo tên workflow: hàng triệu prompt khác nhau sẽ làm nổ cardinality và có nguy cơ lộ nội dung nhạy cảm.
+Never construct workflow names from raw user prompts: millions of distinct prompts explode cardinality and risk exposing sensitive content.
 
-Nên định nghĩa trạng thái terminal rõ ràng:
+Define explicit terminal statuses:
 
-| Outcome | Ý nghĩa | Đánh giá tác vụ |
+| Outcome | Meaning | Task Evaluation |
 |---|---|---|
-| `success` | Đủ dữ liệu, đáp ứng mục tiêu | Thành công |
-| `expected_not_found` | Không tìm thấy tài nguyên nhưng trả lời đúng policy | Trường hợp hợp lệ, phân loại riêng |
-| `expected_denied` | Từ chối vì quyền; không có truy cập trái phép | Policy hoạt động đúng, không phải lỗi phụ thuộc |
-| `partial` | Có một phần dữ liệu; thiếu bước quan trọng | Suy giảm chất lượng |
-| `failed` | Lỗi bất ngờ khiến không hoàn tất | Thất bại |
-| `cancelled` | Client ngắt, người dùng hủy hoặc timeout | Cần phân loại theo nguyên nhân |
-| `unknown` | Không đủ bằng chứng xác định outcome | Không tự xem là thành công |
+| `success` | Sufficient data retrieved, goal satisfied | Success |
+| `expected_not_found` | Resource not found, answered properly per policy | Valid case, classified separately |
+| `expected_denied` | Rejected by permissions; no unauthorized access | Policy worked properly, not a dependency error |
+| `partial` | Partial data retrieved; key step missing | Degraded quality |
+| `failed` | Unexpected error prevented completion | Failure |
+| `cancelled` | Client disconnected, user cancelled, or timed out | Classify by cause |
+| `unknown` | Insufficient evidence to determine outcome | Never treat as success |
 
-Một response HTTP 200 hoặc model gửi câu trả lời cuối **không có nghĩa** business task thành công. Với `order_status_lookup`, ứng dụng có thể xác minh rằng nguồn trạng thái hợp lệ đã được tra, tool result đã được đưa vào hội thoại và response không vi phạm quyền. Nếu không có oracle đáng tin để biết câu trả lời hoàn toàn chính xác, phải ghi nhận độ chắc chắn hoặc trạng thái `unknown`, không tạo KPI thành công giả.
+An HTTP 200 response or the model sending a final answer **does not mean** the business task succeeded. For `order_status_lookup`, the application can verify that an authorized status source was queried, the tool result entered the conversation, and the response respected permissions. Without a reliable oracle confirming complete answer accuracy, record certainty or `unknown` rather than fabricating a fake success KPI.
 
-### Chọn mẫu số của tỷ lệ thành công
+### Choosing the Success Rate Denominator
 
-Có hai góc nhìn:
+There are two perspectives:
 
-- **Business-resolution rate:** trong số những yêu cầu đủ điều kiện, bao nhiêu tác vụ được giải quyết đúng, kể cả trường hợp “không tìm thấy” hoặc từ chối hợp lệ?
-- **Happy-path success rate:** trong số tác vụ có dữ liệu/quyền hợp lệ, bao nhiêu tác vụ nhận kết quả đúng và đủ?
+- **Business-resolution rate:** out of eligible requests, how many tasks were resolved accurately, including valid "not found" or authorized denials?
+- **Happy-path success rate:** out of tasks with valid data and permissions, how many received complete and accurate results?
 
-Cần quyết định trước cách xếp `expected_not_found` và `expected_denied` vào mẫu số. Không trộn các trường hợp đó với `failed`: tỷ lệ “lỗi” sẽ bị bóp méo khi lưu lượng yêu cầu trái quyền tăng.
+Decide upfront how `expected_not_found` and `expected_denied` sit in the denominator. Do not lump them into `failed`: otherwise "failure" rate becomes distorted whenever unauthorized traffic spikes.
 
-## 4. Định nghĩa SLI, SLO và ngân sách lỗi
+## 4. Defining SLIs, SLOs, and Error Budgets
 
-**SLI** (Service Level Indicator) là phép đo; **SLO** (Service Level Objective) là mức mục tiêu đặt cho phép đo trong một khoảng thời gian.
+An **SLI** (Service Level Indicator) is the measurement; an **SLO** (Service Level Objective) is the target level set for that measurement over a time window.
 
-Ví dụ một bộ mục tiêu **minh họa**, không phải khuyến cáo phổ quát:
+An **illustrative** set of targets, not a universal recommendation:
 
-| SLI | Công thức/định nghĩa | SLO minh họa |
+| SLI | Formula / Definition | Illustrative SLO |
 |---|---|---|
-| Tỷ lệ hoàn thành tác vụ đủ điều kiện | Tác vụ `success` / (`success` + `failed` + `partial`) | ≥ 99% trong 28 ngày |
-| Thời gian hoàn tất | End-to-end từ khi nhận đến terminal outcome | p95 ≤ 8 giây |
-| Tỷ lệ tool backend lỗi | Tool attempts lỗi hoặc timeout / attempts có kết quả | `<` 1% |
-| Tỷ lệ usage thiếu | Tác vụ không có đủ model-usage metadata / tác vụ cần đo | `<` 2% |
-| Phí ước tính trên lần thành công | Model + API ngoài + chi phí phân bổ / số tác vụ thành công | Theo ngân sách sản phẩm |
-| Unauthorized execution | Số lần tool thực thi ngoài quyền | **0** |
+| Eligible task completion rate | `success` tasks / (`success` + `failed` + `partial`) | ≥ 99% over 28 days |
+| Completion latency | End-to-end from intake to terminal outcome | p95 ≤ 8 seconds |
+| Backend tool error rate | Errored or timed-out tool attempts / attempts with outcomes | `<` 1% |
+| Missing usage rate | Tasks lacking sufficient model-usage metadata / measured tasks | `<` 2% |
+| Estimated cost per success | Model + external API + allocated infra / successful tasks | Within product budget |
+| Unauthorized execution | Number of tool executions outside permissions | **0** |
 
-Ở đây “tác vụ đủ điều kiện” cần quy ước rõ khi người dùng tự hủy, app không có quyền xem tài nguyên hay yêu cầu nằm ngoài chức năng sản phẩm. SLO là hợp đồng đo lường, không phải một con số p95 đặt tùy ý trên biểu đồ.
+Here "eligible tasks" must clearly specify how user cancellations, unauthorized resource requests, or out-of-scope queries are treated. An SLO is a measurement contract, not an arbitrary p95 line drawn on a chart.
 
-Với mục tiêu availability 99% trong 28 ngày, phần lỗi cho phép là 1% của lượng tác vụ đủ điều kiện trong khoảng đó. Ví dụ 100.000 tác vụ thì ngân sách lỗi là khoảng 1.000 lỗi. Một đợt lỗi nhỏ nhưng kéo dài có thể tiêu hết ngân sách; vì vậy alert nên dùng **tốc độ tiêu ngân sách lỗi** (burn rate), không chỉ nhìn lỗi tức thời.
+With a 99% availability target over 28 days, the allowed error budget is 1% of eligible tasks in that period. For 100,000 tasks, the error budget is roughly 1,000 failures. A small, sustained failure wave can exhaust the budget; therefore alerts should track **error budget burn rate**, not just instantaneous error spikes.
 
-## 5. Spring AI cung cấp những tín hiệu gì?
+## 5. What Signals Does Spring AI Provide?
 
-Spring AI tích hợp Micrometer Observation cho các bước AI:
+Spring AI integrates Micrometer Observation for AI steps:
 
-| Observation / metric | Tầng | Ý nghĩa |
+| Observation / Metric | Layer | Meaning |
 |---|---|---|
-| `spring.ai.chat.client` | ChatClient | Một lần chạy `call()` hoặc `stream()` |
-| `spring.ai.advisor` | Advisor | Thời gian thực thi advisor chain |
-| `gen_ai.client.operation` | ChatModel | Thời gian, trạng thái và metadata mỗi model call |
-| `gen_ai.client.token.usage` | Model usage | Token input/output/total theo model call |
-| `spring.ai.tool` | Tool calling | Quan sát việc thực thi tool |
-| HTTP/DB observations | REST/SDK/database | Attempts, status, độ trễ phụ thuộc |
+| `spring.ai.chat.client` | ChatClient | One `call()` or `stream()` run |
+| `spring.ai.advisor` | Advisor | Advisor chain execution time |
+| `gen_ai.client.operation` | ChatModel | Duration, status, and metadata of each model call |
+| `gen_ai.client.token.usage` | Model usage | Input/output/total tokens per model call |
+| `spring.ai.tool` | Tool calling | Observation of tool execution |
+| HTTP/DB observations | REST/SDK/database | Attempts, status, dependency latency |
 
-Tên Prometheus đã được chuẩn hóa có thể khác tên Observation API. Theo Spring AI observability reference, ví dụ phổ biến là:
+Normalized Prometheus names can differ from Observation API names. Per the Spring AI observability reference, common examples include:
 
 ~~~text
 gen_ai_chat_client_operation_seconds_count
@@ -143,20 +143,20 @@ gen_ai_client_token_usage_total{gen_ai_token_type="output"}
 gen_ai_client_token_usage_total{gen_ai_token_type="total"}
 ~~~
 
-Hãy xác minh tên và labels bằng endpoint metrics thực tế của phiên bản Spring AI/Micrometer đang chạy; không giả định tất cả exporter hay model provider có cùng bộ thông tin.
+Verify exact names and labels via the live metrics endpoint of your running Spring AI/Micrometer version; never assume every exporter or model provider exposes the exact same fields.
 
-**Phân biệt hai lớp token:**
+**Distinguish two token layers:**
 
-- `gen_ai.client.token.usage` cho biết mức dùng **mỗi lần gọi model** khi provider/instrumentation hỗ trợ.
-- `ChatClient.call().chatResponse().getMetadata().getUsage()` sau vòng `ToolCallingAdvisor` có thể mang usage **cộng dồn qua các lần gọi model của exchange** trong Spring AI 2.1.x.
+- `gen_ai.client.token.usage` reports usage **per model call** when supported by provider/instrumentation.
+- `ChatClient.call().chatResponse().getMetadata().getUsage()` after a `ToolCallingAdvisor` loop can carry **cumulative usage across model calls of the exchange** in Spring AI 2.1.x.
 
-Nếu dùng cả hai để lập báo cáo theo turn, không được cộng phần cộng dồn vào những model usage events đã ghi; đó là đếm trùng. Một workflow có nhiều `ChatClient` cũng cần aggregate qua tất cả exchanges đúng `turnId`.
+If you use both for per-turn reporting, never add cumulative totals back onto already-recorded model usage events; that double-counts. A workflow spanning multiple `ChatClient`s must also aggregate across all exchanges under the same `turnId`.
 
-## 6. Cần bổ sung sự kiện nghiệp vụ vào observability
+## 6. Adding Business Events to Observability
 
-Các metric mặc định không biết “đơn giao hàng đã được trả lời đúng chưa”. Ứng dụng phải chủ động ghi sự kiện kết quả ở tầng nghiệp vụ.
+Default metrics do not know "whether the shipping inquiry was answered accurately". The application must actively emit outcome events at the business layer.
 
-Một bản ghi gợi ý:
+Suggested record:
 
 ~~~json
 {
@@ -178,21 +178,21 @@ Một bản ghi gợi ý:
 }
 ~~~
 
-Đây là ví dụ sự kiện, **không phải cấu trúc tự sinh của Spring AI**. Trong thực tế nên chia event model/tool/cost riêng để tránh một object gom mọi chi tiết và làm khó idempotency; một summary có thể được tổng hợp từ ledger.
+This is an example event, **not a structure auto-generated by Spring AI**. In practice, separate model, tool, and cost events to avoid bundling everything into one object that complicates idempotency; summaries can be aggregated from the ledger.
 
-### Khóa và quy tắc đếm
+### Keys and Counting Rules
 
-- `turnId`: một nỗ lực của người dùng do server định danh.
-- `modelCallId` hoặc `providerRequestId`: từng lần gọi model, phân biệt retry thật với telemetry replay.
-- `toolCallId`: ID do model trả; không dùng làm khóa duy nhất toàn hệ thống nếu nó chỉ duy nhất trong phạm vi request/provider.
-- `attemptId`: một HTTP/SDK attempt phía sau tool.
-- `traceId`: nối chuỗi sự kiện để điều tra, lưu trong traces/logs, không làm Prometheus metric label.
+- `turnId`: one server-identified user attempt.
+- `modelCallId` or `providerRequestId`: each model invocation, distinguishing real retries from telemetry replays.
+- `toolCallId`: model-returned ID; never use as a system-wide unique key if it is only unique per request/provider.
+- `attemptId`: one HTTP/SDK attempt behind a tool.
+- `traceId`: links event chains for investigation; kept in traces/logs, never as a Prometheus metric label.
 
-Ghi **một outcome cuối cho một turn**; nếu outbox/message bị gửi lại, hệ thống ingest cần deduplicate bằng khóa phù hợp. Thao tác ghi metric một lần không thay thế được event ledger đáng tin cậy khi cần audit/billing.
+Record **one final outcome per turn**; if an outbox/message is redelivered, the ingestion pipeline must deduplicate by an appropriate key. Incrementing a metric once cannot replace a reliable event ledger when audit/billing accuracy is needed.
 
-## 7. Ví dụ mã đo một tác vụ nghiệp vụ bằng Micrometer
+## 7. Example Code Measuring a Business Task with Micrometer
 
-Định nghĩa workflow và outcome thành enum, tránh lấy label từ lời người dùng:
+Define workflows and outcomes as enums, avoiding taking labels from user input:
 
 ~~~java
 public enum WorkflowKey {
@@ -221,7 +221,7 @@ public record TaskFinished(
 ) {}
 ~~~
 
-Một recorder tối giản:
+Minimal recorder:
 
 ~~~java
 @Component
@@ -280,101 +280,101 @@ public class BusinessTaskMetrics {
 }
 ~~~
 
-Đây là **ví dụ instrument**, không phải một hệ thống billing. Những lưu ý:
+This is an **instrumentation example**, not a billing system. Notes:
 
-1. Chỉ gọi `record(...)` khi task đã có terminal outcome; không gọi lại ở từng vòng tool calling.
-2. Phải có bước idempotency/dedup trong event processor nếu dùng queue/retry, vì Counter tăng không thể tự phát hiện event lặp.
-3. `costKnown=false` không được coi là chi phí 0; cần theo dõi coverage.
-4. Không đưa `turnId`, tên khách hàng, `orderNumber`, raw prompt hoặc tenant ID vào metric tags.
-5. Histogram tạo nhiều time series; chỉ bật cho bộ label có cardinality thấp.
-6. Số tiền có thể cần độ chính xác cao, điều chỉnh hóa đơn hoặc ghi giảm; lưu `BigDecimal` trong ledger. Counter chỉ dùng theo dõi **ước lượng không âm** trên dashboard.
+1. Call `record(...)` only once the task reaches a terminal outcome; never call it again on every tool-calling round.
+2. Enforce idempotency/dedup in the event processor if using queues/retries, because incrementing a Counter cannot detect duplicate events automatically.
+3. `costKnown=false` must not be treated as zero cost; track coverage.
+4. Never put `turnId`, customer names, `orderNumber`, raw prompts, or tenant IDs into metric tags.
+5. Histograms create many time series; enable them only on low-cardinality label sets.
+6. Monetary amounts may require high precision, invoice adjustments, or credits; persist `BigDecimal` in the ledger. Counters are only for tracking **non-negative estimates** on dashboards.
 
-Khi instrumentation đã dùng metrics mặc định của Spring AI, không cần tự ghi lại model tokens vào Counter khác trừ khi có lý do cụ thể và cách chống đếm trùng.
+When instrumentation already uses Spring AI's default metrics, do not re-record model tokens into another Counter unless you have a specific reason and duplicate-prevention logic.
 
-## 8. Thu thập tín hiệu bên trong tool loop nhưng không phá nghiệp vụ
+## 8. Collecting Signals Inside the Tool Loop Without Breaking Business Logic
 
-Với một request có hai tool calls, cần tách:
+For a request with two tool calls, separate:
 
 ~~~text
-Business task bắt đầu
-  ChatClient exchange bắt đầu
-    ChatModel #1 -> yêu cầu get_order_status
+Business task starts
+  ChatClient exchange starts
+    ChatModel #1 -> requests get_order_status
     ToolCallingManager -> get_order_status -> Order API
-    ChatModel #2 -> yêu cầu get_shipment_tracking
+    ChatModel #2 -> requests get_shipment_tracking
     ToolCallingManager -> get_shipment_tracking -> Shipping SDK
-    ChatModel #3 -> trả lời cuối
-  ChatClient exchange kết thúc
-Business task hoàn tất, đánh giá outcome
+    ChatModel #3 -> final answer
+  ChatClient exchange finishes
+Business task completes, evaluate outcome
 ~~~
 
-Những số liệu cần lưu:
+Metrics to record:
 
-- `modelCallCount`: tăng khi bắt đầu một model call mới, không phải khi nhận mỗi response chunk.
-- `toolCallCount`: tăng theo lời gọi tool được thực thi, gắn đúng ID.
-- `toolAttemptCount`: tăng theo request thực tế ở backend adapter; một tool call có thể retry nhiều lần.
-- `toolDeniedCount`: số lần tool bị từ chối bởi policy; không đánh đồng với truy cập trái phép thành công.
-- `modelTokenUsage`: ghi theo model request khi provider báo, không giả định luôn có.
-- `businessOutcome`: phát một lần ở application boundary sau khi xác định kết quả.
+- `modelCallCount`: increments when a new model call begins, not on each response chunk.
+- `toolCallCount`: increments per executed tool call, linked to the proper ID.
+- `toolAttemptCount`: increments per actual backend adapter request; one tool call may retry multiple times.
+- `toolDeniedCount`: number of times a tool was denied by policy; never conflate with a successful unauthorized access.
+- `modelTokenUsage`: recorded per model request when reported by the provider; never assume it is always present.
+- `businessOutcome`: emitted once at the application boundary after determining the result.
 
-Đối với trace, một `span` model nằm dưới `ChatClient`, tool execution và HTTP calls có thể thành những spans con. Traces giúp trả lời “vì sao task 12 giây?” chứ không chỉ thấy p95 tăng. Chỉ số thời gian advisor lồng nhau có thể bao gồm thời gian của các bước sâu hơn; **không cộng mọi duration span** để tính end-to-end latency, vì chúng có thể chồng lấp.
+For traces, a model `span` sits under `ChatClient`, while tool executions and HTTP calls can become child spans. Traces help answer "why did this task take 12 seconds?" rather than merely showing p95 rising. Nested advisor timings can include durations of deeper steps; **do not sum every span duration** to compute end-to-end latency, as spans overlap.
 
-## 9. Thiết kế dashboard theo ba tầng sử dụng
+## 9. Designing a Three-Tier Dashboard
 
-Một bảng điều khiển tốt không cần nhét mọi metric lên một màn hình. Nên tách màn hình dành cho vận hành theo ba tầng.
+A good dashboard does not cram every metric onto one screen. Split operational views into three tiers.
 
-### Tầng A — Tổng quan sản phẩm (Product/Business health)
+### Tier A — Product Overview (Product/Business Health)
 
-| Panel | Câu hỏi | Trực quan gợi ý |
+| Panel | Question | Suggested Visualization |
 |---|---|---|
-| Task attempts theo workflow | Người dùng đang dùng chức năng nào? | Time series hoặc bar |
-| Business resolution rate | Bao nhiêu tác vụ được giải quyết? | Tỷ lệ theo thời gian |
-| Expected denial/not found | Bao nhiêu yêu cầu bị từ chối hợp lệ? | Stacked outcome chart |
-| Failure/partial rate | Mức suy giảm chất lượng có tăng? | Tỷ lệ theo workflow |
-| End-to-end p50/p95/p99 | Người dùng chờ bao lâu? | Time series |
-| Cost trên tác vụ thành công | Hiệu quả kinh tế có thay đổi? | USD/task cùng coverage |
-| Budget consume | Tác vụ có đốt quá ngân sách? | Burn-up theo ngày |
-| Manual handoff rate | Bao nhiêu tác vụ cần con người? | Tỷ lệ theo ngày |
+| Task attempts by workflow | Which features are users using? | Time series or bar chart |
+| Business resolution rate | What share of tasks are resolved? | Ratio over time |
+| Expected denial/not found | How many requests were validly declined? | Stacked outcome chart |
+| Failure/partial rate | Is quality degradation rising? | Ratio by workflow |
+| End-to-end p50/p95/p99 | How long are users waiting? | Time series |
+| Cost per successful task | Has unit economics shifted? | USD/task alongside coverage |
+| Budget consumption | Are tasks burning too much budget? | Daily burn-up |
+| Manual handoff rate | How many tasks require human intervention? | Daily ratio |
 
-Đặt **outcome và độ trễ** ở đầu bảng, token/cost phía dưới. Người vận hành không nên phải suy luận lỗi sản phẩm từ một biểu đồ CPU hoặc model token.
+Put **outcomes and latency** at the top of the board, tokens/cost below. Operators should not have to infer product failures from a CPU or model token graph.
 
-### Tầng B — AI và tool execution (Engineering)
+### Tier B — AI and Tool Execution (Engineering)
 
-| Panel | Câu hỏi |
+| Panel | Question |
 |---|---|
-| ChatClient latency và active_count | Có tắc ở toàn flow chat? |
-| Model call latency/error rate theo provider/model | Vấn đề ở model hay adapter? |
-| Input/output/total tokens theo model | Có phình prompt/tool schema/history? |
-| Model calls per business task | Có vòng tool loop dài bất thường? |
-| Tool selection breakdown | Tool nào được chọn, từ chối hay không tìm thấy? |
-| Tool success/error/timeout theo tool | Callback nào gây suy giảm? |
-| Tool attempts per call | Có retry hoặc fan-out tăng? |
-| Streaming cancel/TTFT | Người dùng có bỏ chờ trước khi hoàn tất? |
+| ChatClient latency and `active_count` | Is the overall chat flow backed up? |
+| Model call latency/error rate by provider/model | Is the problem in the model or the adapter? |
+| Input/output/total tokens by model | Are prompts, tool schemas, or history bloating? |
+| Model calls per business task | Are tool loops running abnormally long? |
+| Tool selection breakdown | Which tools are selected, denied, or not found? |
+| Tool success/error/timeout by tool | Which callback is causing degradation? |
+| Tool attempts per call | Are retries or fan-out rising? |
+| Streaming cancel/TTFT | Are users abandoning before completion? |
 
-### Tầng C — Phụ thuộc và điều tra (Operations)
+### Tier C — Dependencies and Investigation (Operations)
 
-| Panel | Câu hỏi |
+| Panel | Question |
 |---|---|
-| REST/SDK status theo dependency | Inventory/Shipping API nào lỗi? |
-| p95 backend latency theo endpoint **template** | Bước nào chậm? |
-| Rate limit 429 và retry count | Có bị throttling hay retry storm? |
-| DB connection pool/query latency | Nút thắt tại database? |
-| Traces theo error exemplar | Request mẫu đã qua những bước nào? |
-| Incident events/deployment markers | Lỗi bắt đầu sau thay đổi nào? |
-| Audit decision summaries | Chính sách có từ chối nhiều hơn bình thường? |
+| REST/SDK status by dependency | Which Inventory/Shipping API is failing? |
+| p95 backend latency by endpoint **template** | Which step is slow? |
+| Rate limit 429 and retry counts | Is throttling or a retry storm occurring? |
+| DB connection pool/query latency | Is the database the bottleneck? |
+| Traces via error exemplars | Which steps did a sample request traverse? |
+| Incident events/deployment markers | After which change did errors start? |
+| Audit decision summaries | Are policies denying more requests than usual? |
 
-Không hiển thị một danh sách “mọi khách hàng bị lỗi” trên dashboard công khai; dữ liệu mức user/tenant phải tra từ hệ thống audit có kiểm soát quyền.
+Do not display a list of "all affected customers" on public dashboards; user/tenant-level data must be queried from access-controlled audit systems.
 
-## 10. Layout bảng theo dõi cho order-status workflow
+## 10. Dashboard Layout for the Order-Status Workflow
 
-Một bố cục có thể triển khai trong Grafana:
+An example layout implementable in Grafana:
 
 ~~~text
 ┌─────────────────────────────────────────────────────────────┐
-│ Bộ lọc: environment | workflow | release | provider/model   │
+│ Filters: environment | workflow | release | provider/model  │
 ├─────────────────────────────────────────────────────────────┤
 │ Task attempts  │ Resolution rate  │ p95 latency │ $/success │
 ├─────────────────────────────────────────────────────────────┤
-│ Outcome theo thời gian     │ Error budget burn              │
+│ Outcomes over time         │ Error budget burn              │
 ├─────────────────────────────────────────────────────────────┤
 │ Model calls / task         │ Tool attempts / task           │
 ├─────────────────────────────────────────────────────────────┤
@@ -384,11 +384,11 @@ Một bố cục có thể triển khai trong Grafana:
 └─────────────────────────────────────────────────────────────┘
 ~~~
 
-Đây là sơ đồ chức năng, không phải yêu cầu cố định về UI. Khi thêm mới `shipping_quote`, có thể tái sử dụng panel bằng label `workflow` cố định mà không tạo một dashboard hoàn toàn khác.
+This is a functional layout, not a rigid UI requirement. When adding `shipping_quote`, you can reuse the same panels via a bounded `workflow` label instead of building a brand-new dashboard.
 
-## 11. Từ Micrometer sang Prometheus/Grafana
+## 11. From Micrometer to Prometheus/Grafana
 
-Spring Boot Actuator và Prometheus registry là một cách phổ biến:
+Spring Boot Actuator and the Prometheus registry are a common setup:
 
 ~~~gradle
 dependencies {
@@ -402,9 +402,9 @@ management.endpoints.web.exposure.include=health,info,prometheus
 management.metrics.tags.application=order-assistant
 ~~~
 
-Prometheus scrape endpoint `/actuator/prometheus` qua mạng quản trị được bảo vệ; Grafana đọc từ Prometheus. Nếu dùng hệ thống quan sát qua OTLP/OpenTelemetry, bạn có thể xuất traces/metrics tới collector tương ứng; không nhất thiết dùng Prometheus ở mọi môi trường.
+Prometheus scrapes `/actuator/prometheus` over a protected management network; Grafana queries Prometheus. If using OTLP/OpenTelemetry observability, you can export traces/metrics to the corresponding collector; Prometheus is not mandatory in every environment.
 
-Tên metric do `BusinessTaskMetrics` tạo có thể được Prometheus biểu diễn như:
+Metrics emitted by `BusinessTaskMetrics` can appear in Prometheus as:
 
 ~~~text
 assistant_task_completed_total
@@ -415,11 +415,11 @@ assistant_task_cost_known_total
 assistant_task_estimated_cost_usd_total
 ~~~
 
-Tên cuối cùng phụ thuộc naming convention và registry: **kiểm tra endpoint đã export** trước khi sao chép PromQL, đặc biệt với metric có đơn vị, suffix `_total` và histogram.
+Final names depend on naming conventions and registries: **inspect the exported endpoint** before copying PromQL, especially for unit-bearing metrics, `_total` suffixes, and histograms.
 
-## 12. PromQL: tỷ lệ thành công nghiệp vụ
+## 12. PromQL: Business Success Rate
 
-Giả sử quy ước eligible tasks gồm `success`, `failed` và `partial`; còn `expected_denied`, `expected_not_found`, `cancelled` và `unknown` được báo riêng cho dashboard.
+Suppose eligible tasks include `success`, `failed`, and `partial`, while `expected_denied`, `expected_not_found`, `cancelled`, and `unknown` are charted separately on the dashboard.
 
 ~~~promql
 sum(
@@ -440,9 +440,9 @@ clamp_min(
 )
 ~~~
 
-Kết quả gần 1 nghĩa là tỷ lệ tác vụ đủ điều kiện được hoàn tất cao. `clamp_min(..., 1)` chỉ tránh chia 0; **không có lưu lượng không có nghĩa tỷ lệ thành công bằng 0**. Dashboard nên trả `No data` hoặc hiển thị volume cạnh tỷ lệ, tránh làm người xem hiểu sai.
+A result near 1 means a high proportion of eligible tasks completed successfully. `clamp_min(..., 1)` only prevents division by zero; **zero traffic does not mean a 0% success rate**. Dashboards should display `No data` or show volume beside the ratio to avoid misleading viewers.
 
-Để đếm số tác vụ thất bại:
+To count failed tasks:
 
 ~~~promql
 sum by (workflow) (
@@ -452,11 +452,11 @@ sum by (workflow) (
 )
 ~~~
 
-Cần giữ định nghĩa “partial” nhất quán. Nếu tác vụ chỉ được xem là thành công khi model đã tạo câu trả lời cuối, hãy ghi sự kiện domain ở điểm đó; đừng tự đánh dấu success tại HTTP 200 của tool.
+Keep the definition of "partial" consistent. If a task is only considered successful once the model produces the final answer, emit the domain event at that point rather than marking success on a tool's HTTP 200.
 
-## 13. PromQL: độ trễ p95 của cả tác vụ
+## 13. PromQL: End-to-End Task p95 Latency
 
-`Timer.publishPercentileHistogram()` tạo histogram để dùng `histogram_quantile` trong Prometheus:
+`Timer.publishPercentileHistogram()` generates histogram buckets for `histogram_quantile` in Prometheus:
 
 ~~~promql
 histogram_quantile(
@@ -469,20 +469,20 @@ histogram_quantile(
 )
 ~~~
 
-Kết quả là **giây**, có thể đặt ngưỡng ví dụ 8 s. Đừng cộng p95 của ChatModel với p95 của tool để ra p95 của task: các phần có thể chồng lấn, có nhiều lần chạy và phép cộng percentile không hợp lệ.
+The result is in **seconds**, letting you set a threshold such as 8 s. Never add ChatModel p95 and tool p95 to get task p95: components can overlap, multiple calls can run, and summing percentiles is mathematically invalid.
 
-Lưu ý:
+Notes:
 
-- Chỉ so sánh p95 khi số mẫu đủ đại diện.
-- Nhãn `workflow` cần ít giá trị, không phải URL hoặc câu người dùng tự do.
-- Histogram có nhiều buckets và làm tăng số series; cấu hình bucket phù hợp SLO.
-- Với streaming, định nghĩa latency theo **lúc stream hoàn tất**; nếu chỉ đo HTTP header/time-to-first-byte, bạn sẽ đo một thứ khác.
+- Compare p95 only when sample counts are representative.
+- Keep `workflow` labels small in cardinality, never URLs or free-form user input.
+- Histograms produce many buckets and increase series count; tune buckets to your SLOs.
+- For streaming, measure latency up to **stream completion**; measuring only HTTP headers / time-to-first-byte measures something else entirely.
 
-Có thể thêm metric `assistant.task.first_content_seconds` (timer custom) để đo time-to-first-user-visible-content và tách khỏi full completion latency.
+You can add a custom timer `assistant.task.first_content_seconds` to measure time-to-first-user-visible-content separately from full completion latency.
 
-## 14. PromQL: token, model calls và phát hiện vòng lặp
+## 14. PromQL: Tokens, Model Calls, and Loop Detection
 
-Spring AI metrics có thể dùng:
+Spring AI metrics can be queried like:
 
 ~~~promql
 sum by (gen_ai_request_model) (
@@ -492,11 +492,11 @@ sum by (gen_ai_request_model) (
 )
 ~~~
 
-Đây là **token/giây** theo model trên cửa sổ 10 phút, không phải USD/giây. Không cộng `gen_ai_token_type="total"` với `input` và `output` vì total đã gồm các thành phần tương ứng.
+This gives **tokens/second** per model over a 10-minute window, not USD/second. Never sum `gen_ai_token_type="total"` together with `input` and `output`, since `total` already includes them.
 
-Số lần gọi model của một task không được suy ra chính xác bằng `ChatClient` counter riêng lẻ khi một exchange có nhiều model iterations. Ứng dụng cần ghi `modelCallCount` vào summary hoặc metric histogram theo workflow.
+Model call count per task cannot be accurately inferred from a single `ChatClient` counter when an exchange spans multiple model iterations. The application must record `modelCallCount` into a summary or histogram metric by workflow.
 
-Ví dụ custom metric (khái niệm):
+Example custom metrics (conceptual):
 
 ~~~text
 assistant_task_model_calls_count
@@ -505,7 +505,7 @@ assistant_task_tool_calls_count
 assistant_task_tool_calls_sum
 ~~~
 
-Những tên trên tương ứng với `DistributionSummary` custom, **không phải metric có sẵn** của Spring AI. Để vẽ model calls per task:
+These names correspond to custom `DistributionSummary` meters, **not built-in** Spring AI metrics. To plot model calls per task:
 
 ~~~promql
 sum(rate(assistant_task_model_calls_sum[30m]))
@@ -513,16 +513,16 @@ sum(rate(assistant_task_model_calls_sum[30m]))
 clamp_min(sum(rate(assistant_task_model_calls_count[30m])), 1)
 ~~~
 
-Nếu giá trị trung bình tăng từ 2 lên 6 sau release, hãy kiểm tra tool choice, schema, retry, prompt và tool loop limits. Tăng model calls **không tự chứng minh lỗi**: một workflow được mở rộng nghiệp vụ cũng có thể cần thêm lượt hợp lệ.
+If the average jumps from 2 to 6 after a release, inspect tool selection, schemas, retries, prompts, and tool-loop limits. Higher model call counts **do not automatically prove a bug**: an expanded business workflow may legitimately require more turns.
 
-## 15. PromQL: chi phí ước tính và độ bao phủ dữ liệu
+## 15. PromQL: Estimated Cost and Data Coverage
 
-Giả sử recorder ghi:
+Suppose the recorder emits:
 
-- `assistant.task.estimated.cost.usd`: Counter USD ước tính của các task đã biết chi phí.
-- `assistant.task.cost.known`: Counter số task có tính được chi phí.
+- `assistant.task.estimated.cost.usd`: Counter of estimated USD for tasks with known cost.
+- `assistant.task.cost.known`: Counter of tasks whose cost could be calculated.
 
-Mức phí ước tính bình quân cho task có dữ liệu:
+Average estimated cost for tasks with data:
 
 ~~~promql
 sum(
@@ -541,7 +541,7 @@ clamp_min(
 )
 ~~~
 
-Để đánh giá tỷ lệ tác vụ có đủ dữ liệu cost:
+To evaluate the share of tasks with sufficient cost data:
 
 ~~~promql
 sum(increase(assistant_task_cost_known_total{
@@ -556,46 +556,46 @@ clamp_min(
 )
 ~~~
 
-Nếu coverage chỉ 60%, số phí trung bình từ 60% đó **không đại diện chắc chắn cho 40% còn lại**. Dashboard phải hiển thị coverage, price version và ghi rõ `estimated`, không đặt tên panel là “tiền bị thu thực tế”.
+If coverage is only 60%, the average cost from that 60% **does not reliably represent the remaining 40%**. Dashboards must display coverage, `priceVersion`, and explicitly mark `estimated`, rather than labeling panels "actual billed spend".
 
-Cost model có thể khác với chi phí tool gọi REST/SDK hoặc chi phí hạ tầng; cần ledger tách `modelUsd`, `externalApiUsd`, `infrastructureAllocatedUsd`, `billedUsd`. Nếu source metric có chi phí ước tính và hóa đơn tháng, không cộng hai nguồn đó vào cùng một tổng.
+Model cost can differ from REST/SDK tool fees or infra costs; maintain a ledger separating `modelUsd`, `externalApiUsd`, `infrastructureAllocatedUsd`, and `billedUsd`. If metrics contain both estimated costs and monthly invoices, never add those two sources into the same total.
 
-## 16. Thiết kế cảnh báo dựa trên tác động nghiệp vụ
+## 16. Designing Alerts Around Business Impact
 
-Một cảnh báo hữu ích gồm:
+A useful alert includes:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| **Signal** | Mức lỗi, độ trễ, tiêu ngân sách hay vi phạm quyền |
-| **Population** | Workflow/tenant tier/environment nào bị ảnh hưởng? |
-| **Threshold + window** | Ngưỡng và khoảng đo |
-| **Minimum traffic** | Số mẫu tối thiểu để giảm nhiễu |
-| **Severity** | Page ngay, ticket hoặc chỉ dashboard |
-| **Owner** | Nhóm chịu trách nhiệm |
-| **Runbook** | Bước kiểm chứng và giảm tác động |
-| **Recovery** | Khi nào alert tự hết và ai đóng incident |
+| **Signal** | Error rate, latency, budget burn, or permission violation |
+| **Population** | Which workflow / tenant tier / environment is affected? |
+| **Threshold + window** | Threshold and evaluation period |
+| **Minimum traffic** | Minimum sample count to reduce noise |
+| **Severity** | Immediate page, ticket, or dashboard-only |
+| **Owner** | Responsible team |
+| **Runbook** | Verification and mitigation steps |
+| **Recovery** | When the alert auto-resolves and who closes the incident |
 
-Ví dụ ma trận alert:
+Example alert matrix:
 
-| Cảnh báo | Điều kiện minh họa | Mức | Hành động |
+| Alert | Illustrative Condition | Level | Action |
 |---|---|---|---|
-| Business task failure | Failure+partial `>` 5%/15m, ít nhất 50 tasks | Page | Xem traces và các tool lỗi nhiều nhất |
-| Task p95 latency | p95 `>` 8 s trong 15m, đủ lưu lượng | Page/Ticket | Phân tách model/tool/backend latency |
-| Provider 429/5xx | Tỷ lệ lỗi model tăng kéo dài | Ticket/Page | Kiểm tra quota, model/provider, backoff |
-| Tool timeout | Dependency timeout tăng và ảnh hưởng success | Page | Kiểm tra API downstream, circuit breaker |
-| Tool loop tăng | Model calls/task vượt baseline hoặc > policy | Ticket | Kiểm tra schema, prompt, tool selection |
-| Cost per task tăng | USD/task > baseline trong 1h, coverage cao | Ticket | So sánh tokens, giá, retry, external API |
-| Budget sắp cạn | 80% rồi 95% ngân sách ngày/tháng | Ticket/Page | Giảm workload không thiết yếu theo policy |
-| Usage thiếu | Unknown usage > 5% trong 30m | Ticket | Kiểm tra provider metadata và exporter |
-| Unauthorized tool execution | **Có ít nhất một lần thực thi ngoài quyền** | **P1** | Khóa đường thực thi rủi ro, điều tra sự cố |
-| Denial spike | Policy denies tăng đột biến | Security triage | Xem dấu hiệu abuse, tránh nhầm với successful breach |
-| Mất telemetry | Expected service không còn heartbeat | Ticket | Kiểm tra collector/scrape trước khi kết luận app hỏng |
+| Business task failure | Failure+partial `>` 5% / 15m, at least 50 tasks | Page | Inspect traces and top failing tools |
+| Task p95 latency | p95 `>` 8 s for 15m, sufficient traffic | Page/Ticket | Break down model/tool/backend latency |
+| Provider 429/5xx | Sustained rise in model error rate | Ticket/Page | Check quotas, model/provider, backoff |
+| Tool timeout | Dependency timeouts rising and hurting success | Page | Check downstream APIs and circuit breakers |
+| Tool loop growth | Model calls/task exceed baseline or policy | Ticket | Inspect schemas, prompts, tool selection |
+| Cost per task spike | USD/task `>` baseline over 1h, high coverage | Ticket | Compare tokens, rates, retries, external APIs |
+| Budget nearly exhausted | 80% then 95% of daily/monthly budget | Ticket/Page | Throttle non-essential workloads per policy |
+| Missing usage | Unknown usage `>` 5% over 30m | Ticket | Check provider metadata and exporters |
+| Unauthorized tool execution | **At least one out-of-policy execution** | **P1** | Lock down risky execution path, investigate incident |
+| Denial spike | Sudden jump in policy denials | Security triage | Look for abuse signs; avoid confusing with successful breach |
+| Telemetry loss | Expected service stopped heartbeating | Ticket | Check collector/scraper before assuming app outage |
 
-Các ngưỡng là **ví dụ giáo dục**, phải được điều chỉnh bằng traffic, mức rủi ro và SLO thật của sản phẩm. Không dựa vào model text để tự suy ra hành động an toàn trong alert automation.
+Thresholds are **educational examples** and must be tuned to real product traffic, risk tolerance, and SLOs. Never rely on model text to automatically infer safe actions in alert automation.
 
-## 17. Ví dụ Prometheus alert rules
+## 17. Example Prometheus Alert Rules
 
-Giả sử workflow `order_status_lookup` có đủ số mẫu và metric được export theo tên minh họa:
+Assume the `order_status_lookup` workflow has sufficient samples and metrics exported under the illustrative names:
 
 ~~~yaml
 groups:
@@ -627,8 +627,8 @@ groups:
           severity: page
           team: order-assistant
         annotations:
-          summary: "Tra cứu đơn hàng lỗi vượt 5%"
-          description: "Kiểm tra các tool và downstream API liên quan."
+          summary: "Order lookup failure rate exceeds 5%"
+          description: "Inspect related tools and downstream APIs."
           runbook_url: "https://example.invalid/runbooks/order-lookup"
 
       - alert: OrderLookupLatencyHigh
@@ -650,15 +650,15 @@ groups:
           severity: ticket
           team: order-assistant
         annotations:
-          summary: "p95 tra cứu đơn hàng vượt 8 giây"
+          summary: "Order lookup p95 exceeds 8 seconds"
           runbook_url: "https://example.invalid/runbooks/order-latency"
 ~~~
 
-`example.invalid` là địa chỉ minh họa, phải thay bằng URL runbook thật. Các rule cần được kiểm thử với dữ liệu giả và Prometheus engine trước khi dùng trong production. Đặc biệt, nếu không có lưu lượng, histogram hoặc mẫu số có thể không có series; hãy cấu hình `no data`/missing telemetry riêng, không suy diễn thành 100% thành công.
+`example.invalid` is a placeholder address that must be replaced with your real runbook URL. Rules must be tested with synthetic data and the Prometheus engine before production rollout. In particular, when traffic is zero, histograms or denominators may produce empty series; configure dedicated `no data`/missing-telemetry alerts rather than interpreting silence as 100% success.
 
-## 18. Dùng error budget burn rate thay vì chỉ một ngưỡng lỗi
+## 18. Using Error Budget Burn Rate Instead of a Single Error Threshold
 
-Giả sử SLO resolution rate là 99% trong 28 ngày. Error budget tương ứng 1%. **Burn rate** có thể định nghĩa:
+Suppose the resolution-rate SLO is 99% over 28 days, giving a 1% error budget. **Burn rate** can be defined as:
 
 ~~~text
 ObservedFailureRate = FailedEligibleTasks / AllEligibleTasks
@@ -668,27 +668,27 @@ AllowedFailureRate = 1 - SLO
 BurnRate = ObservedFailureRate / AllowedFailureRate
 ~~~
 
-Ví dụ failure rate 5% khi SLO là 99%:
+For example, a 5% failure rate when the SLO is 99%:
 
 ~~~text
-BurnRate = 0,05 / 0,01 = 5
+BurnRate = 0.05 / 0.01 = 5
 ~~~
 
-Tức là lỗi đang tiêu ngân sách nhanh hơn 5 lần so với tốc độ bền vững cho kỳ SLO đó.
+That means failures are consuming the budget 5 times faster than the sustainable rate for that SLO period.
 
-Có thể dùng alert nhiều cửa sổ: một cửa sổ ngắn để phát hiện sự cố đột ngột, một cửa sổ dài để giảm báo động do biến động nhất thời. Ví dụ:
+You can use multi-window alerts: a short window to catch sudden outages and a longer window to suppress alerts from brief blips. For example:
 
-- Cảnh báo nhanh khi tỷ lệ lỗi cao ở cả 5 phút và 1 giờ, với lưu lượng đủ.
-- Cảnh báo chậm khi tỷ lệ lỗi tăng ổn định ở 30 phút và 6 giờ.
-- Không page on-call chỉ vì một tác vụ đơn lẻ thất bại nếu không có dấu hiệu rủi ro đặc biệt.
+- Fast alert when error rate is high over both 5 minutes and 1 hour, with sufficient traffic.
+- Slow alert when error rate rises steadily over 30 minutes and 6 hours.
+- Do not page on-call for a single isolated task failure unless special risk signals exist.
 
-Ngược lại, **unauthorized execution** là sự kiện an ninh nghiêm trọng: không chờ đủ 50 mẫu hay 15 phút nếu có bằng chứng thực thi ngoài quyền. Chỉ dấu `denied` tăng khác với `executed_without_authorization`; cần đo tách hai loại.
+Conversely, **unauthorized execution** is a severe security event: never wait for 50 samples or 15 minutes if evidence shows out-of-policy execution. A spike in `denied` differs from `executed_without_authorization`; measure the two separately.
 
-## 19. Bảo mật metrics, traces và logs
+## 19. Securing Metrics, Traces, and Logs
 
-Quan sát tốt không đồng nghĩa thu thập mọi nội dung. Prompt, JSON arguments, response và tool result có thể chứa dữ liệu cá nhân, bí mật kinh doanh hoặc credential.
+Good observability does not mean collecting all content. Prompts, JSON arguments, responses, and tool results can contain personal data, trade secrets, or credentials.
 
-**Metric tags nên có cardinality thấp:**
+**Keep metric tags low-cardinality:**
 
 ~~~text
 workflow=order_status_lookup
@@ -700,41 +700,41 @@ outcome=timeout
 tenant_tier=enterprise
 ~~~
 
-Không đặt các giá trị sau làm Prometheus label:
+Never put these values into Prometheus labels:
 
 ~~~text
-userId, tenantId thật, turnId, conversationId,
+userId, real tenantId, turnId, conversationId,
 orderNumber, rawPrompt, rawToolArguments,
 rawToolResult, email, paymentReference
 ~~~
 
-`tenant_tier` chỉ nên dùng khi nhóm tier được định nghĩa rõ và không làm lộ định danh người dùng; quyền xem dashboard phải phù hợp. Nếu sản phẩm cần báo cáo riêng theo tenant, sử dụng ledger được phân quyền hoặc hệ thống phân tích dữ liệu có kiểm soát, không làm bùng nổ time series.
+Use `tenant_tier` only when tiers are clearly defined and cannot identify individual users; dashboard access must be scoped accordingly. When tenant-specific reporting is needed, use an access-controlled ledger or governed analytics store instead of exploding time series.
 
-Theo tài liệu Spring AI, nội dung prompt/completion **không được log mặc định** vì có thể nhạy cảm. Không bật các property log-prompt/log-completion ở production chỉ để tăng khả năng debug. Khi cần điều tra, ưu tiên IDs tương quan và trường dữ liệu đã redaction, với retention và audit riêng.
+Per Spring AI documentation, prompt/completion contents are **not logged by default** because they may be sensitive. Do not enable prompt/completion logging properties in production just to simplify debugging. For investigations, rely on correlation IDs and redacted fields with separate retention and auditing.
 
-### Không nhầm tool denial với xâm nhập thành công
+### Never Confuse Tool Denial with a Successful Breach
 
-Ba event khác nhau:
+Three distinct events:
 
-1. Model **đề xuất** tool trái quyền.
-2. Authorization **từ chối** tool trái quyền.
-3. Tool **thực thi trái quyền** do lỗi chính sách/implementation.
+1. Model **proposes** an unauthorized tool.
+2. Authorization **denies** the unauthorized tool.
+3. Tool **executes without authorization** due to a policy/implementation bug.
 
-Chỉ event thứ ba chứng minh một vi phạm đã xảy ra. Event thứ nhất và thứ hai quan trọng để quan sát khả năng bị tấn công, nhưng không nên gắn nhãn “rò rỉ” nếu backend đã chặn và không trả dữ liệu.
+Only the third event proves a breach occurred. The first and second are important for spotting probing/attack attempts, but should not be labeled a "leak" if the backend blocked execution and returned no data.
 
-## 20. Streaming, cancellation và đo độ trễ đúng nghĩa
+## 20. Streaming, Cancellation, and Meaningful Latency Measurement
 
-Với `ChatClient.stream()`, request có thể hoàn tất tại các thời điểm khác nhau:
+With `ChatClient.stream()`, a request can conclude at different moments:
 
-- **TTFT / first useful content**: người dùng nhìn thấy ký tự đầu tiên có ý nghĩa.
-- **First tool activity**: model đề xuất tool đầu tiên hoặc tool bắt đầu chạy.
-- **Final complete**: stream trả hết nội dung và kết thúc.
-- **Cancelled**: client rời trang, ngắt SSE hoặc hủy subscription.
-- **Failed**: stream kết thúc bằng lỗi.
+- **TTFT / first useful content**: the user sees the first meaningful character.
+- **First tool activity**: the model proposes the first tool or a tool begins executing.
+- **Final complete**: the stream finishes emitting all content and terminates.
+- **Cancelled**: client leaves the page, closes SSE, or cancels subscription.
+- **Failed**: stream terminates with an error.
 
-Đừng đánh dấu business `success` chỉ vì Flux phát một chunk. Khi tool có side effect, client cancel không đảm bảo hành động đã thực hiện được rollback.
+Never mark business `success` merely because a `Flux` emitted one chunk. When tools have side effects, client cancellation does not guarantee executed actions were rolled back.
 
-Ví dụ một tầng observer ở application boundary:
+Example observer layer at the application boundary:
 
 ~~~java
 public Flux<String> streamTask(
@@ -770,13 +770,13 @@ public Flux<String> streamTask(
 }
 ~~~
 
-`taskEvents` là service minh họa. `markTransportComplete` chỉ nói **stream transport kết thúc**, không chứng minh task trả thông tin chính xác. Để ghi `TaskFinished(SUCCESS)`, ứng dụng còn cần oracle nghiệp vụ và xử lý trạng thái terminal **đúng một lần**. Đoạn ví dụ cũng cần cơ chế riêng cho resubscription/retry, vì một publisher có thể được subscribe nhiều lần; trong production nên khởi tạo timer per subscription với `Flux.defer(...)` và bảo đảm identity không bị tái sử dụng sai.
+`taskEvents` is an illustrative service. `markTransportComplete` only states that **stream transport ended**, not that the task returned accurate information. To record `TaskFinished(SUCCESS)`, the application also needs a business oracle and **exactly-once** terminal handling. This example also needs dedicated handling for resubscription/retries, since a publisher may be subscribed multiple times; in production, initialize timers per subscription with `Flux.defer(...)` and ensure identities are never improperly reused.
 
-Nếu tool chạy blocking, phải quản lý timeout tại chính tool/HTTP client; không dùng `collectList().block()` để gom tất cả stream chỉ phục vụ metrics.
+If a tool runs blocking I/O, manage timeouts inside the tool/HTTP client itself; never call `collectList().block()` to buffer the entire stream just for metrics.
 
-## 21. Chi phí và ngân sách phải được đo theo tác vụ
+## 21. Cost and Budgets Must Be Measured per Task
 
-Chi phí của một task có thể bao gồm:
+A task's cost can include:
 
 ~~~text
 TaskEstimatedCost =
@@ -785,77 +785,77 @@ TaskEstimatedCost =
   + AllocatedInfrastructureCost
 ~~~
 
-**Token count không phải tiền.** Giá model phụ thuộc provider/model, input/output/cache, modality và rate card; tool có thể gọi API trả phí không sử dụng LLM. Một tool call có thể phát nhiều remote attempts và được vendor tính phí theo hợp đồng riêng.
+**Token count is not money.** Model pricing depends on provider/model, input/output/cache, modality, and rate cards; tools can call paid APIs that use no LLM at all. One tool call can issue multiple remote attempts billed by the vendor under separate contracts.
 
-Để theo dõi ngân sách:
+To track budgets:
 
-1. Lưu model usage theo từng model call, không cộng lặp cumulative `ChatClient` usage.
-2. Lưu tool call và remote attempts riêng, có `toolCallId`/`attemptId`.
-3. Gắn cost với `priceVersion`, currency và trạng thái `estimated/observed/reconciled`.
-4. Tính trung bình USD trên **tác vụ đủ điều kiện thành công** với coverage rõ.
-5. Thiết kế budget reservation trước model/tool calls nếu cần giới hạn chi tiêu.
-6. Alert gần đạt ngân sách kỳ hoặc USD/task vượt baseline; không dùng ước lượng như hóa đơn đã xác nhận.
+1. Store model usage per model call; never double-add cumulative `ChatClient` usage.
+2. Store tool calls and remote attempts separately with `toolCallId`/`attemptId`.
+3. Tag costs with `priceVersion`, currency, and `estimated/observed/reconciled` status.
+4. Compute average USD per **successful eligible task** with explicit coverage.
+5. Implement budget reservations before model/tool calls when spend caps are required.
+6. Alert when nearing period budgets or when USD/task exceeds baseline; never treat estimates as confirmed invoices.
 
-Một cảnh báo cost chỉ có ý nghĩa khi quantity và coverage đáng tin. Ví dụ “USD/task tăng 2 lần” cần xem model/token price, số vòng tool, số lần retry, sự thay đổi ở backend và mix workflow; không mặc định model đắt hơn là nguyên nhân.
+A cost alert is meaningful only when quantities and coverage are trustworthy. For instance, "USD/task doubled" requires inspecting model/token rates, tool rounds, retries, backend changes, and workflow mix—never assume a pricier model is the sole cause.
 
-## 22. Runbook: mỗi cảnh báo phải giúp hành động đúng
+## 22. Runbooks: Every Alert Must Guide Safe Action
 
-Ví dụ runbook cho `OrderLookupFailureRatioHigh`:
+Example runbook for `OrderLookupFailureRatioHigh`:
 
-1. **Xác minh:** tỷ lệ lỗi và số request có vượt ngưỡng/traffic tối thiểu không? Có phải telemetry bị mất hoặc thay đổi định nghĩa outcome?
-2. **Phạm vi:** chỉ `order_status_lookup` hay nhiều workflow? Chỉ một provider/model, release hoặc region?
-3. **Phân tách tầng:** lỗi model, tool callback, REST/SDK, database hay lỗi policy?
-4. **Bằng chứng:** mở exemplar trace hoặc ledger event theo `turnId` với quyền phù hợp; không tìm nguyên prompt trên metric label.
-5. **Giảm tác động:** áp dụng fallback read-only, cảnh báo degraded service, chuyển traffic đúng policy, rollback release nếu liên quan.
-6. **Bảo vệ:** không tự tắt authorization, confirmation hoặc tenant filter để làm tỷ lệ lỗi giảm.
-7. **Xác nhận hồi phục:** error rate, task success và latency quay về mục tiêu; test tác vụ hợp lệ vẫn thành công.
-8. **Hậu kiểm:** cập nhật test/alert, phân loại nguyên nhân, ước lượng ảnh hưởng người dùng.
+1. **Verify:** do the error rate and request volume exceed thresholds and minimum traffic? Could telemetry loss or an outcome definition change explain it?
+2. **Scope:** is only `order_status_lookup` affected or multiple workflows? Only one provider/model, release, or region?
+3. **Isolate layer:** is the fault in the model, tool callback, REST/SDK, database, or policy?
+4. **Evidence:** open exemplar traces or ledger events by `turnId` under proper permissions; never look for raw prompts in metric labels.
+5. **Mitigate:** enable read-only fallbacks, display degraded-service notices, shift traffic per policy, or roll back a release if correlated.
+6. **Guardrails:** never disable authorization, confirmation, or tenant filters just to make error rates drop.
+7. **Confirm recovery:** error rate, task success, and latency return to target; verify valid tasks succeed.
+8. **Postmortem:** update tests/alerts, classify root cause, and estimate user impact.
 
-Ví dụ runbook cho cost spike:
+Example runbook for a cost spike:
 
-1. Kiểm tra cost data coverage và price table.
-2. So model calls/turn và token per model call trước/sau thay đổi.
-3. Kiểm tra catalog schema dài, history phình, tool outputs lớn, retry và tool loop.
-4. Kiểm tra phí vendor external và infra allocation.
-5. Giảm quota hoặc chuyển workflow không thiết yếu theo chính sách; không cắt tool cần thiết nếu làm giảm chất lượng/gián đoạn nghiệp vụ mà chưa đánh giá.
-6. Đối soát hóa đơn thực trước khi báo cáo tác động tài chính cuối kỳ.
+1. Check cost data coverage and rate cards.
+2. Compare model calls/turn and tokens per model call before and after recent changes.
+3. Inspect bloated catalog schemas, growing history, huge tool outputs, retries, and tool loops.
+4. Check external vendor fees and infra allocations.
+5. Throttle quotas or defer non-essential workflows per policy; never cut essential tools if doing so degrades quality or disrupts business without evaluation.
+6. Reconcile actual invoices before reporting final period financial impact.
 
-### Severity và người nhận
+### Severity and Ownership
 
-Một bảng mapping hữu ích:
+A practical mapping table:
 
-| Severity | Tình huống | Người nhận |
+| Severity | Situation | Owner |
 |---|---|---|
-| P1 / Page | Unauthorized execution, sự cố dữ liệu xuyên tenant, mất khả năng thực hiện tác vụ trọng yếu | Incident commander + security/service owner |
-| P2 / Page | Lỗi tác vụ lớn hoặc SLO burn kéo dài, không có fallback | On-call của workflow |
-| P3 / Ticket | Tăng chi phí, công cụ chậm nhẹ, thiếu usage, chỉ số quality xuống dưới baseline | Chủ sở hữu sản phẩm + engineering |
-| Info | Deploy marker, traffic mix thay đổi, thử nghiệm mới | Dashboard/change log |
+| P1 / Page | Unauthorized execution, cross-tenant data incident, inability to perform critical tasks | Incident commander + security/service owner |
+| P2 / Page | Major task failures or sustained SLO burn with no fallback | Workflow on-call |
+| P3 / Ticket | Rising costs, minor tool slowdown, missing usage, quality metrics dipping below baseline | Product owner + engineering |
+| Info | Deploy markers, traffic-mix shifts, new experiments | Dashboard / change log |
 
-Không page on-call theo mọi `ToolExecutionException` đơn lẻ. Một lời gọi API thất bại có thể đã được retry an toàn và task vẫn hoàn thành; alert phải dựa trên tác động thực sự hoặc SLO.
+Never page on-call for every isolated `ToolExecutionException`. A failed API call may have been safely retried while the task still succeeded; alerts must fire on real impact or SLO burn.
 
-## 23. Kiểm thử instrumentation và alert trước production
+## 23. Testing Instrumentation and Alerts Before Production
 
-Các phép kiểm thử có thể chạy với fake `ChatModel`, fake tool service và `SimpleMeterRegistry`:
+Tests can run with a fake `ChatModel`, fake tool services, and `SimpleMeterRegistry`:
 
-| Test | Mong đợi |
+| Test | Expectation |
 |---|---|
-| Một task thành công | `assistant.task.completed` tăng đúng một |
-| ChatClient có ba model calls | Business task counter tăng một; model counter tăng ba |
-| Một tool retry ba HTTP requests | Một tool call ID, ba attempt records |
-| `expected_denied` | Không bị tính nhầm là dependency failure |
-| `partial` | Tỷ lệ completion phản ánh suy giảm |
-| Streaming complete | Transport complete và task outcome được phân biệt |
-| Streaming cancel | Không đánh dấu success giả; side effect audit không bị bỏ |
-| Provider không trả usage | Cost coverage giảm, không xem unknown như $0 |
-| Cost event bị replay | Ledger/dedupe không cộng gấp đôi |
-| Concurrent requests | Metric tags ổn định, không trộn actor/tenant |
-| Prompt chứa PII | Không xuất PII trong metric label/log |
-| Low traffic | Alert failure ratio không page chỉ vì 1 case |
-| Outage tool API | Failure ratio/SLO burn và alert xuất hiện sau đúng cửa sổ |
-| Recovery | Alert kết thúc sau ngưỡng hồi phục |
-| Missing scrape | Có alert mất telemetry riêng, không “green” giả |
+| One successful task | `assistant.task.completed` increments by exactly one |
+| ChatClient with three model calls | Business task counter increments by one; model counter increments by three |
+| One tool retries three HTTP requests | One tool call ID, three attempt records |
+| `expected_denied` | Not misclassified as a dependency failure |
+| `partial` | Completion rate reflects quality degradation |
+| Streaming complete | Transport completion and task outcome are distinct |
+| Streaming cancel | No fake success recorded; side-effect audit preserved |
+| Provider omits usage | Cost coverage drops; unknown is not treated as $0 |
+| Cost event replayed | Ledger/dedup does not double-count |
+| Concurrent requests | Metric tags remain clean; actors/tenants never mix |
+| Prompt contains PII | No PII emitted in metric labels/logs |
+| Low traffic | Failure-ratio alert does not page from 1 case |
+| Tool API outage | Failure ratio / SLO burn and alert trigger after configured window |
+| Recovery | Alert resolves after recovery threshold |
+| Missing scrape | Separate missing-telemetry alert fires; no false "green" |
 
-Ví dụ unit test recorder:
+Example recorder unit test:
 
 ~~~java
 @Test
@@ -886,71 +886,70 @@ void recordsOneBusinessOutcome() {
 }
 ~~~
 
-Test này chỉ kiểm tra recorder khi được gọi **một lần**; không chứng minh idempotency. Nếu yêu cầu idempotency, test thêm event handler với `eventId`/`turnId` được deduplicate atomically trước khi gọi recorder.
+This test only verifies the recorder when called **once**; it does not prove idempotency. If idempotency is required, also test the event handler with `eventId`/`turnId` deduplicated atomically before calling the recorder.
 
-### Kiểm thử alert rule
+### Testing Alert Rules
 
-Dùng dữ liệu giả với nhiều cửa sổ:
+Use synthetic data across multiple windows:
 
-- 0 lỗi trên 100 tác vụ → không alert.
-- 1 lỗi trên 2 tác vụ → traffic guard ngăn page sai.
-- 20 lỗi trên 200 tác vụ trong 15 phút → alert sau `for` duration.
-- Lỗi giảm về bình thường → alert tự resolve theo policy.
-- Không có metrics do exporter ngừng hoạt động → alert `no data` riêng.
-- Một sự kiện unauthorized execution có bằng chứng → escalates ngay, không chờ ngưỡng traffic.
+- 0 failures out of 100 tasks → no alert.
+- 1 failure out of 2 tasks → traffic guard prevents a false page.
+- 20 failures out of 200 tasks in 15 minutes → alerts after the `for` duration.
+- Failures return to normal → alert auto-resolves per policy.
+- Missing metrics due to stopped exporter → dedicated `no data` alert fires.
+- One evidenced unauthorized execution event → escalates immediately without waiting for traffic thresholds.
 
-Với Prometheus, dùng test rule ở công cụ phù hợp như `promtool test rules` trong pipeline CI, nhưng việc viết bài STEP 4 **không thực thi** bộ kiểm thử này. Khi thay đổi instrumentation hoặc metric names cần chạy lại kiểm thử ở bước chuyên trách.
+With Prometheus, run rule tests with an appropriate tool like `promtool test rules` in the CI pipeline, noting that writing this STEP 4 guide **does not execute** that test suite. Whenever instrumentation or metric names change, re-run tests in the dedicated verification step.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách khắc phục |
+| Mistake | Why It Is Wrong | How to Fix It |
 |---|---|---|
-| Dùng HTTP 200 làm task success | Model có thể trả sai hoặc tool thiếu dữ liệu | Ghi outcome ở application boundary |
-| Đếm một model call = một user turn | Tool loop có nhiều model calls | Gắn `turnId` và phân biệt các tầng |
-| Cộng mọi span durations | Các spans lồng nhau/chồng lấp | Đo end-to-end timer riêng |
-| Cộng usage cumulative và per-model-call | Double counting token/cost | Chọn nguồn ledger chuẩn |
-| Đặt `orderNumber`/`userId` vào labels | Cardinality và rò dữ liệu | Dùng enum workflow/outcome, IDs trong traces có quyền |
-| Ghi một event cho mỗi streamed chunk | Inflates volume và task count | Chỉ ghi terminal outcome một lần |
-| Xem `cancelled` là `failed` mặc định | Hủy hợp lệ bị tính thành outage | Phân loại và xác định eligibility |
-| Không có minimum traffic | Một lỗi trên hai requests gây page | Thêm traffic guard và multi-window |
-| Alert chỉ có tên metric | On-call không biết làm gì | Có business impact, owner và runbook |
-| Dùng unknown cost như $0 | Tính chi phí trung bình thấp giả | Hiển thị coverage và reconciled state |
-| Xem policy deny là security breach | Deny có thể là hệ thống đang bảo vệ đúng | Tách deny và unauthorized execution |
-| Tắt quyền/tenant filter để giảm lỗi | Lợi dụng telemetry làm yếu an toàn | Giữ policy; sửa nguyên nhân thật |
-| Dùng model answer làm oracle duy nhất | Model có thể tự tin nhưng sai | Kiểm tra trạng thái nguồn và kết quả nghiệp vụ |
-| Không test khi đổi phiên bản exporter | PromQL mất dữ liệu không báo | Kiểm tra metric names/labels và absent-series rules |
+| Using HTTP 200 as task success | Model can answer wrongly or tools can lack data | Record outcomes at the application boundary |
+| Counting one model call = one user turn | Tool loops invoke the model multiple times | Assign `turnId` and separate layers |
+| Summing all span durations | Nested/overlapping spans double-count time | Use a dedicated end-to-end timer |
+| Adding cumulative and per-model-call usage | Double-counts tokens/cost | Choose one canonical ledger source |
+| Putting `orderNumber`/`userId` into labels | Explodes cardinality and leaks data | Use workflow/outcome enums; keep IDs in ACL-protected traces |
+| Emitting an event per streamed chunk | Inflates volume and task counts | Emit terminal outcome exactly once |
+| Treating `cancelled` as `failed` by default | Valid cancellations inflate outage stats | Classify separately and define eligibility |
+| Omitting minimum traffic guards | One failure in two requests triggers a page | Add traffic guards and multi-window rules |
+| Alerts containing only metric names | On-call doesn't know what to do | Include business impact, owner, and runbook |
+| Treating unknown cost as $0 | Artificially lowers average cost | Show coverage and reconciled status |
+| Treating policy denials as security breaches | Denials may show safeguards working | Separate denials from unauthorized execution |
+| Disabling permissions/tenant filters to cut errors | Weakens security to game telemetry | Keep policies; fix real root causes |
+| Using model answers as the sole oracle | Model can be confident yet wrong | Verify source states and business results |
+| Not testing across exporter upgrades | PromQL silently loses data | Verify metric names/labels and absent-series rules |
 
-## 25. Checklist triển khai
+## 25. Implementation Checklist
 
-- [ ] Xác định workflow bằng mã server-side, không suy từ raw prompt.
-- [ ] Business task có `turnId` và outcome terminal rõ ràng.
-- [ ] Phân loại `success`, `expected_not_found`, `expected_denied`, `partial`, `failed`, `cancelled` và `unknown`.
-- [ ] SLI/SLO và population/denominator được tài liệu hóa.
-- [ ] Tách ChatClient, model calls, tool calls, backend attempts và cost ledger.
-- [ ] Ghi business outcome một lần, có chống duplicate từ queue/retry.
-- [ ] Có p50/p95 end-to-end latency, TTFT/complete khi streaming nếu cần.
-- [ ] Có token input/output/total và không cộng trùng `total` với thành phần.
-- [ ] Có cost coverage và price/version; không coi estimate là hóa đơn.
-- [ ] Có biểu đồ success, failures, tool errors, model latency và dependency latency.
-- [ ] Có phân biệt policy denial với vi phạm quyền thành công.
-- [ ] Metric labels là các giá trị ít biến thiên, không chứa PII hoặc secrets.
-- [ ] Traces/logs gắn correlation ID nhưng có giới hạn quyền và retention.
-- [ ] Alert có threshold, window, minimum traffic, severity, owner, runbook.
-- [ ] Có cơ chế phát hiện mất telemetry và false green.
-- [ ] Có kiểm thử PromQL/rules cùng synthetic metrics trong pipeline.
-- [ ] Có runbook cho business failure, dependency outage, budget spike và security incidents.
-- [ ] Đã thử nghiệm một workflow thực tế, đo độ nhiễu alert và điều chỉnh theo baseline.
+- [ ] Identify workflows by server-side codes, never derived from raw prompts.
+- [ ] Every business task has a `turnId` and an explicit terminal outcome.
+- [ ] Classify `success`, `expected_not_found`, `expected_denied`, `partial`, `failed`, `cancelled`, and `unknown`.
+- [ ] Document SLIs/SLOs and eligible populations/denominators.
+- [ ] Separate ChatClient, model calls, tool calls, backend attempts, and the cost ledger.
+- [ ] Record business outcomes once with deduplication against queues/retries.
+- [ ] Track end-to-end p50/p95 latency, plus TTFT/completion for streaming if needed.
+- [ ] Track input/output/total tokens without double-counting `total` with its components.
+- [ ] Track cost coverage and price/version; never treat estimates as invoices.
+- [ ] Plot successes, failures, tool errors, model latency, and dependency latency.
+- [ ] Distinguish policy denials from successful authorization breaches.
+- [ ] Keep metric labels low-cardinality with no PII or secrets.
+- [ ] Attach correlation IDs to traces/logs with strict access controls and retention.
+- [ ] Configure alerts with thresholds, windows, minimum traffic, severity, owner, and runbooks.
+- [ ] Detect missing telemetry and false-green conditions.
+- [ ] Test PromQL/alert rules with synthetic metrics in CI pipelines.
+- [ ] Maintain runbooks for business failures, dependency outages, budget spikes, and security incidents.
+- [ ] Pilot on one real workflow, measure alert noise, and tune against baselines.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): các observation ChatClient, ChatModel, Advisor, Tool và token usage.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng tool calling, `ToolCallingManager`, `ToolContext`, kết quả và xử lý lỗi.
-- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): advisor điều phối nhiều lượt và phân biệt đường call/stream.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Actuator, meter registry và tích hợp exporter.
-- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): `publishPercentileHistogram`, SLO buckets và histogram aggregation.
-- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): cú pháp alerting, `for`, labels và annotations.
-- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): cách tính quantiles từ histogram.
-- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): error budget, burn-rate và multi-window alerts.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): ChatClient, ChatModel, Advisor, Tool, and token usage observations.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool-calling loop, `ToolCallingManager`, `ToolContext`, results, and error handling.
+- [Spring AI — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): multi-turn orchestrating advisor and call/stream path differences.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Actuator, meter registries, and exporter integration.
+- [Micrometer — Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): `publishPercentileHistogram`, SLO buckets, and histogram aggregation.
+- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): alerting syntax, `for`, labels, and annotations.
+- [Prometheus — Histograms and Summaries](https://prometheus.io/docs/practices/histograms/): calculating quantiles from histograms.
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): error budgets, burn rates, and multi-window alerts.
 
-**Điểm cần nhớ:** dashboard cho Spring AI Tool Calling phải bắt đầu từ **người dùng có hoàn thành tác vụ nghiệp vụ hay không**, rồi mới đi sâu vào model, tool, backend và chi phí. Metric cho biết triệu chứng; trace/ledger giúp xác định nguyên nhân; alert chỉ có ích khi gắn với tác động, owner và runbook. Đừng đánh đổi quyền truy cập hoặc dữ liệu riêng tư để lấy biểu đồ đẹp: authorization và tenant isolation luôn được thực thi ở ứng dụng, không phụ thuộc model hay dashboard.
-
+**Key takeaway:** dashboards for Spring AI Tool Calling must start from **whether users completed their business tasks**, and only then drill down into models, tools, backends, and costs. Metrics reveal symptoms; traces/ledgers pinpoint causes; alerts are only useful when paired with impact, owner, and runbooks. Never trade away access controls or privacy for prettier charts: authorization and tenant isolation are always enforced by the application, never delegated to the model or dashboards.

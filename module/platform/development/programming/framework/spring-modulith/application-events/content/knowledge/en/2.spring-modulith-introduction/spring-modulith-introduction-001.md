@@ -1,50 +1,50 @@
-# Mục tiêu của Spring Modulith
+# Goals of Spring Modulith
 
-Spring Modulith là bộ công cụ hỗ trợ thiết kế, kiểm chứng, tài liệu hóa, kiểm thử và vận hành **ứng dụng Spring Boot dạng modular monolith**: hệ thống được triển khai như một ứng dụng, nhưng bên trong được chia thành những module nghiệp vụ có ranh giới rõ ràng. Mục tiêu chính là giữ cho các phần của hệ thống có thể phát triển tương đối độc lập mà không phải sớm gánh chi phí triển khai và vận hành nhiều microservice.
+Spring Modulith is a toolkit for designing, verifying, documenting, testing, and operating **modular monolith Spring Boot applications**: a system deployed as a single application, yet internally divided into business modules with clear boundaries. The primary goal is to allow parts of the system to evolve relatively independently without prematurely taking on the deployment and operational overhead of multiple microservices.
 
-Trong phạm vi học **Spring Modulith Application Events**, mục tiêu này còn được thể hiện qua cách các module trao đổi thông tin: module phát ra sự kiện nghiệp vụ, các module quan tâm tự xử lý sự kiện, thay vì mọi module gọi trực tiếp và biết chi tiết triển khai của nhau.
+In the context of learning **Spring Modulith Application Events**, this goal is also reflected in how modules exchange information: a module publishes business events, and interested modules handle them on their own, rather than all modules calling each other directly and knowing each other's implementation details.
 
-## 1. Vì sao một ứng dụng Spring Boot cần ranh giới module?
+## 1. Why Does a Spring Boot Application Need Module Boundaries?
 
-Một ứng dụng Spring Boot có thể khởi đầu đơn giản với vài package `controller`, `service`, `repository`. Khi nghiệp vụ lớn dần, cách chia theo tầng kỹ thuật dễ khiến một chức năng nằm rải rác ở nhiều nơi; các service gọi chéo nhau, sử dụng repository và entity nội bộ của nhau. Dù ứng dụng vẫn chạy trong cùng một tiến trình, việc thay đổi một chức năng có thể kéo theo sửa nhiều chức năng khác.
+A Spring Boot application can start out simple with a few `controller`, `service`, and `repository` packages. As business logic grows, organizing by technical layer easily scatters a single feature across many places; services call across one another and use each other's internal repositories and entities. Even though the application still runs in a single process, changing one feature can require modifying many others.
 
-Ví dụ, hệ thống bán hàng có ba năng lực nghiệp vụ:
+For example, an e-commerce system has three business capabilities:
 
-- **Orders (Đơn hàng):** tiếp nhận và xác nhận đơn.
-- **Inventory (Kho):** giữ hoặc trừ số lượng tồn.
-- **Billing (Thanh toán):** tạo yêu cầu thu tiền.
+- **Orders:** receives and confirms orders.
+- **Inventory:** reserves or deducts stock quantities.
+- **Billing:** creates payment collection requests.
 
-Nếu `OrderService` trực tiếp gọi `InventoryRepository`, `BillingService` rồi cập nhật dữ liệu nội bộ của các module đó, chức năng đơn hàng sẽ bị phụ thuộc vào cách kho và thanh toán được cài đặt. Lâu dần, ranh giới nghiệp vụ chỉ còn là tên package.
+If `OrderService` directly calls `InventoryRepository` and `BillingService` and updates the internal data of those modules, the order feature becomes coupled to how inventory and billing are implemented. Over time, business boundaries exist only as package names.
 
-Spring Modulith hướng đến cấu trúc theo *năng lực nghiệp vụ* (business capability). Mỗi module sở hữu logic và dữ liệu của mình, chỉ công bố giao diện cần thiết cho phần còn lại của ứng dụng.
+Spring Modulith aims for a structure organized by *business capability*. Each module owns its logic and data, exposing only the interface required by the rest of the application.
 
-> **Modular monolith không đồng nghĩa microservices.** Các module vẫn cùng một ứng dụng triển khai, thường cùng một tiến trình và có thể dùng chung hạ tầng dữ liệu. Ranh giới module là ranh giới tổ chức mã nguồn và tương tác nghiệp vụ; nó không tự tạo cách ly mạng hay cơ sở dữ liệu độc lập.
+> **A modular monolith does not mean microservices.** Modules still belong to the same deployable application, usually run in the same process, and may share data infrastructure. Module boundaries are boundaries of source code organization and business interaction; they do not automatically create network isolation or independent databases.
 
-## 2. Những mục tiêu kiến trúc cốt lõi
+## 2. Core Architectural Goals
 
-| Mục tiêu | Spring Modulith hỗ trợ thế nào? | Lợi ích mong đợi |
+| Goal | How Does Spring Modulith Help? | Expected Benefit |
 | --- | --- | --- |
-| **Chia hệ thống theo nghiệp vụ** | Nhận diện application module từ cấu trúc package, có thể bổ sung metadata khai báo module | Người phát triển biết phần nào sở hữu chức năng nào |
-| **Bảo vệ ranh giới** | Phân biệt API được công bố với phần triển khai nội bộ, kiểm tra phụ thuộc giữa các module | Giảm truy cập chéo vào chi tiết cài đặt |
-| **Kiểm soát sự phụ thuộc** | Kiểm tra vòng phụ thuộc và những quan hệ gọi không hợp lệ | Thay đổi một module ít gây ảnh hưởng lan truyền |
-| **Giao tiếp ít kết dính** | Tận dụng application events để mô tả điều gì đã xảy ra trong nghiệp vụ | Module phát sự kiện không phải biết mọi module tiêu thụ |
-| **Kiểm thử theo ranh giới** | Hỗ trợ khởi chạy, kiểm thử tập trung vào một application module | Phát hiện sai ranh giới sớm, kiểm thử nhanh và dễ hiểu hơn |
-| **Hiểu và quan sát hệ thống** | Sinh tài liệu quan hệ module và hỗ trợ quan sát tương tác lúc chạy | Dễ đánh giá kiến trúc hiện tại và luồng xử lý thực tế |
+| **Organize the system by business domain** | Detects application modules from package structure, with optional metadata to declare modules | Developers know which part owns which capability |
+| **Enforce boundaries** | Distinguishes published APIs from internal implementation and checks inter-module dependencies | Reduces cross-module access to implementation details |
+| **Control dependencies** | Checks for dependency cycles and disallowed invocations | Changes in one module cause fewer cascading impacts |
+| **Loosely coupled communication** | Leverages application events to describe what happened in the business domain | Event publishers do not need to know every consuming module |
+| **Boundary-focused testing** | Supports bootstrapping and testing focused on a single application module | Detects boundary violations early; tests are faster and easier to understand |
+| **Understand and observe the system** | Generates module relationship documentation and supports runtime interaction observability | Easier to evaluate current architecture and actual execution flows |
 
-Các mục tiêu này hỗ trợ nhau. Chia package mà không kiểm tra phụ thuộc thì ranh giới dễ bị phá vỡ. Phát sự kiện mà không xét thời điểm xử lý, lỗi và khả năng thử lại thì các module chỉ bớt kết dính về mã nguồn, còn luồng nghiệp vụ vẫn có thể thiếu tin cậy.
+These goals reinforce one another. Splitting packages without checking dependencies makes boundaries easy to break. Publishing events without considering execution timing, failures, and retry capabilities only reduces source-code coupling, while business flows can still remain unreliable.
 
-### 2.1. Module được xác định từ nghiệp vụ
+### 2.1. Modules Are Identified from Business Capabilities
 
-Với cấu trúc mặc định phổ biến, Spring Modulith xem các package con trực tiếp dưới package gốc của ứng dụng Spring Boot là các application module. Ví dụ:
+With the common default structure, Spring Modulith treats direct subpackages under the Spring Boot application's root package as application modules. For example:
 
 ```text
 com.example.shop
 ├── ShopApplication.java
 ├── orders
-│   ├── OrderService.java          // API được công bố của module orders
-│   ├── OrderPlaced.java           // Sự kiện để module khác sử dụng
+│   ├── OrderService.java          // Published API of the orders module
+│   ├── OrderPlaced.java           // Event for other modules to consume
 │   └── internal
-│       └── OrderRepository.java   // Triển khai nội bộ
+│       └── OrderRepository.java   // Internal implementation
 ├── inventory
 │   ├── InventoryEvents.java
 │   └── internal
@@ -55,13 +55,13 @@ com.example.shop
         └── PaymentRepository.java
 ```
 
-Ở cách nhận diện module mặc định, các kiểu trong package gốc `orders` tạo thành API của module; các subpackage như `orders.internal` được coi là nội bộ, trừ khi được công bố rõ qua cơ chế như `@NamedInterface`. Có thể dùng `@ApplicationModule` để tùy chỉnh khai báo module hoặc các phụ thuộc được cho phép khi thực sự cần.
+In the default module detection approach, types in the root package `orders` form the module's API; subpackages such as `orders.internal` are considered internal unless explicitly exposed via a mechanism such as `@NamedInterface`. You can use `@ApplicationModule` to customize module declarations or allowed dependencies when truly needed.
 
-Điểm cốt lõi là **module khác chỉ phụ thuộc vào hợp đồng công khai của `orders`**, không nhập trực tiếp `OrderRepository` hoặc thao tác lên bảng đơn hàng như thể đó là dữ liệu của mình. Quy tắc này có thể được kiểm chứng tự động, thay vì chỉ ghi trong tài liệu thiết kế.
+The core principle is that **other modules only depend on the public contract of `orders`**, without directly importing `OrderRepository` or operating on the orders table as if it were their own data. This rule can be verified automatically rather than merely documented in design specs.
 
-### 2.2. Xác minh kiến trúc bằng kiểm thử
+### 2.2. Verifying Architecture with Tests
 
-Spring Modulith cung cấp mô hình `ApplicationModules` để phân tích ứng dụng và kiểm tra các quy tắc kiến trúc:
+Spring Modulith provides the `ApplicationModules` model to analyze the application and check architectural rules:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -76,34 +76,34 @@ class ModularityTests {
 }
 ```
 
-Khi chạy, bước kiểm tra giúp phát hiện vòng phụ thuộc giữa module hoặc các phụ thuộc vi phạm API module được công bố. Nếu `inventory` tham chiếu trực tiếp `orders.internal.OrderRepository`, bài kiểm tra sẽ chỉ ra lỗi kiến trúc để sửa ngay từ lúc phát triển. Việc kiểm chứng dựa trên cách ứng dụng được cấu trúc và khai báo; nó không tự phát hiện mọi vấn đề nghiệp vụ hay bảo đảm rằng mọi quyết định phân chia module đều tốt.
+When executed, this check detects dependency cycles between modules or dependencies that violate published module APIs. If `inventory` directly references `orders.internal.OrderRepository`, the test flags the architectural violation so it can be fixed during development. Verification is based on how the application is structured and declared; it does not automatically catch every business issue or guarantee that every module split decision is optimal.
 
-## 3. Mục tiêu giao tiếp bằng Application Events
+## 3. Goal of Communicating via Application Events
 
-Trong ví dụ bán hàng, sau khi đơn hàng được ghi nhận, kho và thanh toán đều cần phản ứng. Cách gọi trực tiếp khiến `orders` phải biết `inventory` và `billing`:
+In the e-commerce example, after an order is recorded, both inventory and billing need to react. Direct calls force `orders` to know about `inventory` and `billing`:
 
 ```text
 OrderService
-  ├── gọi InventoryService
-  └── gọi BillingService
+  ├── calls InventoryService
+  └── calls BillingService
 ```
 
-Với **application events**, module `orders` chỉ công bố sự kiện `OrderPlaced` biểu thị một sự thật nghiệp vụ. Các module tiêu thụ có thể xử lý độc lập:
+With **application events**, the `orders` module simply publishes the `OrderPlaced` event representing a business fact. Consuming modules can handle it independently:
 
 ```mermaid
 flowchart LR
-    O[Orders] -->|phát OrderPlaced| E((Application Event))
-    E -->|lắng nghe| I[Inventory]
-    E -->|lắng nghe| B[Billing]
+    O[Orders] -->|publishes OrderPlaced| E((Application Event))
+    E -->|listens| I[Inventory]
+    E -->|listens| B[Billing]
 ```
 
-Đây là mục tiêu giảm **phụ thuộc về chiều gọi**: `orders` không cần import các service hay repository của `inventory` và `billing`; các module nhận sự kiện cần biết hợp đồng `OrderPlaced` được công bố. Nếu thêm module `notifications`, `orders` thường không cần sửa chỉ vì có thêm một bên tiêu thụ sự kiện.
+This aims to reduce **call-direction dependencies**: `orders` does not need to import services or repositories from `inventory` or `billing`; receiving modules only need to know the published `OrderPlaced` contract. If a `notifications` module is added later, `orders` typically does not need to be modified just because another event consumer was introduced.
 
-Sự kiện nên diễn đạt điều **đã xảy ra**, chẳng hạn `OrderPlaced`, không nên đặt tên như câu lệnh `ProcessInventoryNow`. Sự kiện cần có thông tin tối thiểu đủ để bên tiêu thụ xử lý; tránh chứa entity JPA đang quản lý hoặc lộ cấu trúc dữ liệu nội bộ. Khi cần thông tin bổ sung, module tiêu thụ dùng API công khai thích hợp hoặc dữ liệu của chính mình.
+Events should express something **that has already happened**, such as `OrderPlaced`, rather than being named like a command such as `ProcessInventoryNow`. An event should carry the minimum information needed for consumers to process it; avoid embedding managed JPA entities or exposing internal data structures. When additional information is needed, the consuming module uses an appropriate public API or its own data.
 
-### 3.1. Minh họa publisher và listener
+### 3.1. Illustrating Publisher and Listener
 
-Hợp đồng sự kiện đặt trong package API của module `orders`:
+The event contract is placed in the API package of the `orders` module:
 
 ```java
 package com.example.shop.orders;
@@ -113,7 +113,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Trong `orders`, publisher sử dụng `ApplicationEventPublisher` của Spring Framework:
+Inside `orders`, the publisher uses Spring Framework's `ApplicationEventPublisher`:
 
 ```java
 package com.example.shop.orders;
@@ -134,13 +134,13 @@ public class OrderService {
 
     @Transactional
     public void placeOrder(UUID orderId) {
-        // Giả định repository đã lưu đơn hàng trong transaction này.
+        // Assumes the repository has saved the order within this transaction.
         events.publishEvent(new OrderPlaced(orderId));
     }
 }
 ```
 
-Một listener trong module `inventory` phản ứng sau khi giao dịch tạo đơn hàng được commit thành công:
+A listener in the `inventory` module reacts after the order creation transaction commits successfully:
 
 ```java
 package com.example.shop.inventory;
@@ -154,94 +154,94 @@ class InventoryEvents {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Xử lý nghiệp vụ giữ hàng theo event.orderId().
+        // Handle stock reservation logic using event.orderId().
     }
 }
 ```
 
-`@ApplicationModuleListener` là tiện ích của Spring Modulith kết hợp xử lý sự kiện theo transaction, bất đồng bộ và một transaction riêng cho listener. Trong tình huống minh họa, listener được kích hoạt sau commit của giao dịch publisher, tránh việc module kho phản ứng với một đơn hàng cuối cùng bị rollback. Cần có môi trường quản lý transaction phù hợp để phát huy ngữ nghĩa này.
+`@ApplicationModuleListener` is a Spring Modulith convenience annotation that combines transactional event handling, asynchronous execution, and a dedicated transaction for the listener. In this illustration, the listener is triggered after the publisher's transaction commits, preventing the inventory module from reacting to an order that ultimately rolls back. An appropriate transaction management environment is required for these semantics to take effect.
 
-**Phân biệt rõ:** `ApplicationEventPublisher.publishEvent(...)` tự nó không làm mọi listener chạy bất đồng bộ hoặc sau commit. Với `@EventListener` thông thường, cơ chế gọi mặc định là đồng bộ; chính cách khai báo listener và cấu hình xử lý quyết định thời điểm, transaction và khả năng chịu lỗi.
+**Important distinction:** `ApplicationEventPublisher.publishEvent(...)` by itself does not make all listeners run asynchronously or after commit. With a standard `@EventListener`, the default invocation mechanism is synchronous; it is the listener declaration and processing configuration that determine timing, transactions, and fault tolerance.
 
-### 3.2. Giảm phụ thuộc không có nghĩa là không có hợp đồng
+### 3.2. Reducing Coupling Does Not Mean Having No Contract
 
-Giao tiếp bằng sự kiện tạo ra sự phụ thuộc vào **định dạng và ngữ nghĩa của sự kiện**. Vì vậy:
+Event-based communication introduces a dependency on the **format and semantics of the event**. Therefore:
 
-- Sự kiện phải mang tên nghiệp vụ rõ ràng và có dữ liệu ổn định, chẳng hạn `orderId`.
-- Module phát xác định chính xác lúc nào được coi là đã xảy ra sự kiện.
-- Module nhận xác định cách xử lý trùng sự kiện, chậm sự kiện hoặc thất bại tạm thời.
-- Khi cần kết quả tức thời để quyết định có cho phép đặt hàng hay không, một lời gọi qua API module có thể thích hợp hơn sự kiện xử lý sau commit.
+- The event must carry a clear business name and stable data, such as `orderId`.
+- The publishing module defines precisely when the event is considered to have occurred.
+- The consuming module defines how to handle duplicate events, delayed events, or transient failures.
+- When an immediate result is required to decide whether an order should be allowed, a call through a module API may be more appropriate than a post-commit event.
 
-Ví dụ, nếu phải xác thực tồn kho **trước khi chấp nhận đơn hàng**, hệ thống cần thiết kế quy trình đồng bộ phù hợp hoặc thay đổi quy trình đặt hàng thành trạng thái chờ xử lý. Một listener sau commit không thể làm cho giao dịch đặt hàng đã commit tự rollback.
+For example, if inventory must be validated **before accepting an order**, the system needs to design an appropriate synchronous workflow or change the ordering flow to a pending state. A post-commit listener cannot cause an already-committed order placement transaction to roll back.
 
-## 4. Mục tiêu tin cậy khi giao sự kiện
+## 4. Reliability Goals for Event Delivery
 
-Sử dụng `@ApplicationModuleListener` mang lại sự tách biệt xử lý, nhưng đặt ra câu hỏi: điều gì xảy ra nếu giao dịch đơn hàng đã commit, còn xử lý kho bị lỗi? Một lời gọi listener thất bại có thể dẫn đến một phần công việc đã hoàn tất và phần còn lại chưa được cập nhật.
+Using `@ApplicationModuleListener` provides processing separation, but raises a question: what happens if the order transaction has already committed while inventory processing fails? A failed listener invocation can leave part of the work completed and the rest un-updated.
 
-Spring Modulith cung cấp cơ chế **Event Publication Registry** để theo dõi những lần công bố sự kiện tới các transactional event listener. Khi tích hợp và cấu hình cơ chế lưu trữ phù hợp, registry giúp ghi nhận publication đang chờ/đã hoàn thành, phục vụ phát hiện và xử lý lại các publication chưa hoàn tất. Các khả năng thử lại hoặc gửi lại phải được thiết lập, vận hành và kiểm thử theo phiên bản, hạ tầng lưu trữ và chính sách của ứng dụng.
+Spring Modulith provides the **Event Publication Registry** mechanism to track event publications to transactional event listeners. When integrated and configured with an appropriate storage mechanism, the registry records pending and completed publications, enabling detection and reprocessing of incomplete publications. Retry or resubmission capabilities must be configured, operated, and tested according to your version, storage infrastructure, and application policy.
 
 ```mermaid
 sequenceDiagram
     participant O as Orders
     participant R as Publication Registry
     participant I as Inventory Listener
-    O->>R: Ghi nhận publication trong transaction
-    O-->>O: Commit đơn hàng
-    R-->>I: Chuyển sự kiện sau commit
-    alt Xử lý thành công
-        I-->>R: Ghi nhận hoàn thành
-    else Listener thất bại
-        Note over R,I: Publication chưa hoàn tất; cần cơ chế xử lý lại
+    O->>R: Record publication within transaction
+    O-->>O: Commit order
+    R-->>I: Deliver event after commit
+    alt Processing succeeds
+        I-->>R: Mark as completed
+    else Listener fails
+        Note over R,I: Publication incomplete; needs reprocessing mechanism
     end
 ```
 
-Sơ đồ trình bày luồng logic của registry đã được cấu hình; nó không có nghĩa chỉ thêm annotation listener là ứng dụng tự có lưu trữ bền vững và retry trong mọi trường hợp.
+The diagram illustrates the logical flow of a configured registry; it does not mean that merely adding the listener annotation automatically gives the application durable persistence and retries in every case.
 
-Mục tiêu vận hành là **không âm thầm mất dấu một công việc liên module đang dở dang**. Điều này không đồng nghĩa bảo đảm *exactly once*. Listener cần có tính **idempotent**: nếu nhận lại `OrderPlaced(orderId)` thì việc giữ hàng không bị thực hiện hai lần. Có thể dùng khóa nghiệp vụ, ràng buộc duy nhất hoặc bảng ghi nhận sự kiện đã xử lý để hỗ trợ quy tắc này. Cũng cần theo dõi số publication chưa hoàn tất, lỗi lặp lại và độ trễ xử lý.
+The operational goal is **never silently losing track of in-progress cross-module work**. This does not mean *exactly-once* delivery is guaranteed. Listeners must be **idempotent**: if `OrderPlaced(orderId)` is received again, stock reservation must not happen twice. Business keys, unique constraints, or a processed-events table can support this rule. You should also monitor the number of incomplete publications, repeated failures, and processing latency.
 
-## 5. Mục tiêu kiểm thử, tài liệu hóa và quan sát
+## 5. Testing, Documentation, and Observability Goals
 
-Ranh giới module có ích khi lập trình viên có thể nhìn thấy và kiểm chứng chúng. Spring Modulith hỗ trợ ba nhu cầu bổ sung cho nhau:
+Module boundaries are useful when developers can see and verify them. Spring Modulith supports three complementary needs:
 
-1. **Kiểm chứng tĩnh:** `ApplicationModules.of(...).verify()` xác minh các quy tắc phụ thuộc ở mức kiến trúc.
-2. **Kiểm thử chức năng theo module:** `@ApplicationModuleTest` cho phép tập trung khởi tạo và kiểm tra một module cùng những phụ thuộc cần thiết; có thể kiểm thử việc phát sự kiện và phản ứng của listener trong tình huống phù hợp.
-3. **Tài liệu và quan sát:** các khả năng tạo tài liệu kiến trúc, quan hệ module và quan sát tương tác lúc chạy giúp đội ngũ hiểu hệ thống thực sự liên kết với nhau như thế nào.
+1. **Static verification:** `ApplicationModules.of(...).verify()` verifies dependency rules at the architectural level.
+2. **Module-focused functional testing:** `@ApplicationModuleTest` allows focused initialization and testing of a single module along with its required dependencies; you can test event publishing and listener reactions in appropriate scenarios.
+3. **Documentation and observability:** capabilities to generate architectural documentation, module relationships, and observe runtime interactions help the team understand how the system is actually wired together.
 
-Với kịch bản `OrderPlaced`, nên phân biệt các cấp kiểm thử:
+For the `OrderPlaced` scenario, you should distinguish testing levels:
 
-| Kiểm thử | Điều cần xác minh |
+| Test Type | What to Verify |
 | --- | --- |
-| Unit test publisher | Đặt hàng thành công công bố đúng `OrderPlaced` với `orderId` tương ứng |
-| Module/transaction test | Listener sau commit không thực thi nghiệp vụ khi giao dịch đặt hàng bị rollback |
-| Integration test | Khi publication được xử lý thành công, kho cập nhật đúng trạng thái |
-| Failure/retry test | Lỗi xử lý để lại dấu vết theo cơ chế registry đã cấu hình; gửi lại không làm trùng kết quả |
-| Architecture test | Module kho không truy cập `orders.internal`; các phụ thuộc module hợp lệ |
+| Publisher unit test | Placing an order successfully publishes the expected `OrderPlaced` with the corresponding `orderId` |
+| Module/transaction test | The post-commit listener does not execute business logic when the order placement transaction rolls back |
+| Integration test | When the publication is processed successfully, inventory updates its state accurately |
+| Failure/retry test | Processing failures leave a trace according to the configured registry mechanism; resending does not duplicate outcomes |
+| Architecture test | The inventory module does not access `orders.internal`; module dependencies are valid |
 
-Trong quan sát runtime, ngoài log và trace, các chỉ số nghiệp vụ như sự kiện tồn đọng, thời gian từ commit đến xử lý, số lần thử lại và số lần xử lý trùng là cơ sở để đánh giá hệ thống. Hỗ trợ quan sát của Spring Modulith cần được tích hợp với hạ tầng theo dõi thích hợp; thư viện không tự thay thế hoạt động giám sát của ứng dụng.
+In runtime observability, beyond logs and traces, business metrics such as event backlog, time from commit to processing, retry counts, and duplicate handling counts provide a basis for evaluating the system. Spring Modulith's observability support needs to be integrated with an appropriate monitoring infrastructure; the library does not replace application monitoring on its own.
 
-## 6. Khi nào đạt được mục tiêu của Spring Modulith?
+## 6. When Are Spring Modulith's Goals Achieved?
 
-Có thể dùng các tiêu chí sau để đánh giá một thiết kế modular monolith trước khi mở rộng hệ thống:
+You can use the following criteria to evaluate a modular monolith design before scaling the system:
 
-| Câu hỏi kiểm tra | Dấu hiệu tốt |
+| Assessment Question | Good Sign |
 | --- | --- |
-| Module được phân chia theo đâu? | Theo chức năng nghiệp vụ như `orders`, `inventory`, `billing` thay vì chỉ theo tầng `service`/`repository` |
-| Có thể thay đổi triển khai nội bộ không? | Module khác chỉ dùng API hoặc sự kiện được công bố, không truy cập trực tiếp lớp `internal` |
-| Có ngăn được phụ thuộc sai không? | Architecture test chạy trong CI và phát hiện các vi phạm ranh giới |
-| Luồng ứng dụng cần đồng bộ hay bất đồng bộ? | Quyết định dựa trên yêu cầu nhất quán, thời điểm commit và phản hồi nghiệp vụ |
-| Listener hỏng thì sao? | Có chính sách ghi nhận thất bại, retry, xử lý trùng và theo dõi publication |
-| Thành viên mới hiểu hệ thống được không? | Có tài liệu module, hợp đồng sự kiện và kiểm thử minh họa luồng nghiệp vụ |
+| How are modules divided? | By business capability such as `orders`, `inventory`, `billing` rather than solely by `service`/`repository` layers |
+| Can internal implementations be changed? | Other modules only use published APIs or events without directly accessing `internal` classes |
+| Are invalid dependencies prevented? | Architecture tests run in CI and catch boundary violations |
+| Should the application flow be synchronous or asynchronous? | Decisions are based on consistency requirements, commit timing, and business responsiveness |
+| What if a listener fails? | There is a policy for recording failures, retrying, handling duplicates, and monitoring publications |
+| Can new team members understand the system? | Module documentation, event contracts, and tests illustrate the business flows |
 
-Spring Modulith không yêu cầu mọi lời gọi giữa module đều chuyển thành sự kiện. API trực tiếp vẫn phù hợp cho tương tác cần kết quả ngay, trong khi sự kiện phù hợp để thông báo một thay đổi đã xảy ra và cho nhiều module phản ứng độc lập. Sự lựa chọn phải đi từ yêu cầu nghiệp vụ và tính nhất quán dữ liệu.
+Spring Modulith does not require every cross-module call to be converted into an event. Direct APIs remain appropriate for interactions needing an immediate result, while events fit notifications of an occurred change where multiple modules react independently. The choice must stem from business requirements and data consistency needs.
 
-## 7. Liên hệ với lộ trình học Application Events
+## 7. Connection to the Application Events Learning Path
 
-Đối với module học `SPRING_MODULITH_APPLICATION_EVENTS`, nắm vững mục tiêu kiến trúc ở bài này là nền tảng để đi vào các cơ chế cụ thể:
+For the `SPRING_MODULITH_APPLICATION_EVENTS` learning module, mastering the architectural goals in this lesson provides the foundation for diving into specific mechanisms:
 
-1. Thiết kế hợp đồng sự kiện và sử dụng publisher/listener để giảm phụ thuộc giữa module.
-2. Chọn cách lắng nghe phù hợp với transaction, nhất là xử lý **sau commit**.
-3. Tìm hiểu Event Publication Registry và chiến lược retry khi việc giao sự kiện không hoàn tất.
-4. Viết kiểm thử cho thành công, rollback, lỗi tạm thời và xử lý sự kiện lặp lại.
-5. Quan sát luồng phát/nhận sự kiện để xác định điểm nghẽn và publication tồn đọng.
+1. Design event contracts and use publishers/listeners to reduce coupling between modules.
+2. Choose how to listen in alignment with transactions, especially handling **after commit**.
+3. Understand the Event Publication Registry and retry strategies when event delivery is incomplete.
+4. Write tests for success, rollback, transient errors, and duplicate event handling.
+5. Observe event publish/receive flows to identify bottlenecks and backlogged publications.
 
-Điều cần ghi nhớ là **Spring Modulith giúp một ứng dụng Spring Boot duy trì ranh giới nghiệp vụ có thể kiểm chứng**. Application events là một công cụ quan trọng để các ranh giới ấy giao tiếp với nhau; sự tin cậy của luồng sự kiện vẫn cần thiết kế transaction, lưu vết publication, kiểm thử và vận hành cẩn thận.
+The key takeaway is that **Spring Modulith helps a Spring Boot application maintain verifiable business boundaries**. Application events are an important tool for those boundaries to communicate with one another; the reliability of event flows still requires careful transaction design, publication persistence, testing, and operations.

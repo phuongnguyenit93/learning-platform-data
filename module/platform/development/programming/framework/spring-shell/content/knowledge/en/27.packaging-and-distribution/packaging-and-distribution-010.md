@@ -1,173 +1,173 @@
-# GraalVM native image và giới hạn của nhánh Spring Shell mục tiêu
+# GraalVM Native Image and Limitations of the Target Spring Shell Line
 
-GraalVM Native Image cho phép đóng gói ứng dụng Spring Shell thành một executable độc lập, không cần cài JVM trên máy chạy. Native executable thường khởi động nhanh và có thể dùng ít bộ nhớ hơn ứng dụng chạy trên JVM. Đổi lại, việc biên dịch dựa trên phân tích tĩnh và Spring Ahead-of-Time (AOT), vì vậy một số khả năng nạp lớp, tạo bean hoặc truy cập tài nguyên động ở runtime bị giới hạn.
+GraalVM Native Image lets you package a Spring Shell application into a standalone executable without needing a JVM installed on the target machine. Native executables typically start fast and may use less memory than JVM-based applications. In return, compilation relies on static analysis and Spring Ahead-of-Time (AOT) processing, which restricts certain dynamic class loading, bean creation, and runtime resource access capabilities.
 
-Bài học thuộc chương **Đóng gói và phân phối**. Nội dung tập trung vào cách Spring Shell sử dụng AOT và GraalVM hints, sự khác nhau giữa tài liệu hỗ trợ của nhánh 3.3.x và mức tương thích được ghi nhận cho nhánh 4.x, cách bật Native Build Tools, cách bổ sung runtime hints và cách kiểm thử executable trên nền tảng đích.
+This lesson belongs to the **Packaging and Distribution** chapter. It focuses on how Spring Shell uses AOT and GraalVM hints, the differences between documented support in the 3.3.x line and recorded compatibility in the 4.x line, enabling Native Build Tools, adding runtime hints, and testing executables on target platforms.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khác biệt giữa JAR chạy trên JVM và GraalVM Native Image.
-- Mô tả vai trò của Spring AOT, reachability analysis và runtime hints.
-- Đánh giá tín hiệu hỗ trợ native image theo phiên bản Spring Shell.
-- Cấu hình GraalVM Reachability Metadata Repository cho Gradle hoặc Maven.
-- Bổ sung hints cho reflection, resource, serialization và proxy khi cần.
-- Nhận biết giới hạn của closed-world, classpath cố định và cấu hình bean tại build time.
-- Kiểm tra JLine/terminal provider và native toolchain của hệ điều hành đích.
-- Xây dựng quy trình kiểm thử JVM, AOT và native executable trước khi phát hành.
+- Explain the differences between a JAR running on the JVM and a GraalVM Native Image.
+- Describe the roles of Spring AOT, reachability analysis, and runtime hints.
+- Assess native image support signals by Spring Shell version.
+- Configure the GraalVM Reachability Metadata Repository for Gradle or Maven.
+- Add hints for reflection, resources, serialization, and proxies when necessary.
+- Recognize the limitations of the closed-world assumption, fixed classpath, and build-time bean configuration.
+- Verify JLine/terminal providers and the target OS's native toolchain.
+- Establish a verification workflow across JVM, AOT, and native executables before releasing.
 
-## JAR trên JVM và native executable
+## JAR on the JVM vs. Native Executable
 
-Với cách đóng gói JVM thông thường, ứng dụng được biên dịch thành bytecode trong JAR. Khi khởi chạy, JVM nạp class, tạo Spring ApplicationContext, xử lý cấu hình và thực thi chương trình.
+With standard JVM packaging, the application is compiled into bytecode inside a JAR. At launch, the JVM loads classes, creates the Spring `ApplicationContext`, processes configuration, and executes the program.
 
-Với GraalVM Native Image, `native-image` phân tích điểm vào ứng dụng cùng các đường thực thi có thể truy cập, sau đó biên dịch mã và tài nguyên cần thiết thành executable cho một nền tảng cụ thể.
+With GraalVM Native Image, `native-image` analyzes application entry points and reachable execution paths, then compiles the required code and resources into a platform-specific executable.
 
-| Đặc điểm | JAR trên JVM | GraalVM Native Image |
+| Characteristic | JAR on JVM | GraalVM Native Image |
 | --- | --- | --- |
-| Artifact | JAR và JVM tương thích | Executable theo OS/architecture đích |
-| Khởi động | JVM khởi tạo rồi nạp ứng dụng | Khởi chạy trực tiếp executable |
-| Phân tích code | Nhiều quyết định được thực hiện lúc runtime | Reachability được phân tích lúc build |
-| Classpath | Có thể cấu hình khi chạy JVM | Cố định trong executable |
-| Reflection/resource động | JVM có thể truy cập theo classpath và reflection thông thường | Cần được nhận diện tĩnh hoặc khai báo hints |
-| Spring bean graph | Có thể phụ thuộc cấu hình và điều kiện runtime | Được chuẩn bị bởi AOT tại build time |
-| Chi phí build | Thường thấp hơn | Cao hơn; native compilation có thể tốn thời gian và tài nguyên |
+| Artifact | JAR plus compatible JVM | Executable per target OS/architecture |
+| Startup | JVM initializes then loads application | Directly launches executable |
+| Code analysis | Many decisions deferred to runtime | Reachability analyzed at build time |
+| Classpath | Configurable when running JVM | Fixed inside the executable |
+| Dynamic reflection/resources | JVM accesses via classpath and standard reflection | Must be statically discovered or declared via hints |
+| Spring bean graph | Can depend on runtime config and conditions | Prepared by AOT at build time |
+| Build cost | Usually lower | Higher; native compilation can be time- and resource-intensive |
 
-Native Image phù hợp khi thời gian khởi động, bộ nhớ hoặc việc phân phối executable là yêu cầu quan trọng. JAR trên JVM vẫn là lựa chọn tốt khi ứng dụng phụ thuộc nhiều vào plugin động, classpath thay đổi khi chạy hoặc cần thời gian build ngắn.
+Native Image fits well when startup time, memory footprint, or standalone executable distribution is a primary requirement. A JAR on the JVM remains a better fit when the application relies heavily on dynamic plugins, runtime classpath changes, or short build times.
 
-## Mức hỗ trợ theo nhánh Spring Shell
+## Support Level by Spring Shell Line
 
-Không nên gộp mọi phiên bản Spring Shell vào một kết luận chung. Tài liệu và tín hiệu tương thích của từng nhánh có mức độ khác nhau.
+Do not lump all Spring Shell versions into one blanket conclusion. Documentation and compatibility signals vary across lines.
 
-| Nhánh | Bằng chứng hỗ trợ native image | Cách hiểu phù hợp |
+| Line | Evidence of Native Image Support | Appropriate Interpretation |
 | --- | --- | --- |
-| Spring Shell 3.3.4 | Trang Building 3.3.4 có mục Native Support, mô tả Spring Boot/Framework AOT, GraalVM configuration của Spring Shell và Reachability Metadata Repository. | Có hướng dẫn biên dịch native. Cần tự kiểm tra toàn bộ dependency của ứng dụng và artifact trên nền tảng đích. |
-| Spring Shell 4.0.2 trở lên | Bảng GraalVM Libraries and Frameworks liệt kê `spring-shell-core` và `spring-shell-core-autoconfigure` từ 4.0.2 với mức `★`. | Có tín hiệu community-tested thông qua Reachability Metadata Repository; đây không phải bảo đảm mọi tổ hợp dependency đều chạy được. |
-| Spring Shell 4.0.4 | Bản stable phát hành ngày 19-11-2026; tài liệu Building 4.0.x mô tả Native Support và cách bật metadata repository. | Dùng patch release tương thích mới nhất của dự án và vẫn phải build, kiểm thử chính ứng dụng. |
+| Spring Shell 3.3.4 | The 3.3.4 Building page includes a Native Support section describing Spring Boot/Framework AOT, Spring Shell's GraalVM configuration, and the Reachability Metadata Repository. | Native compilation instructions exist. You must verify all application dependencies and artifacts yourself on target platforms. |
+| Spring Shell 4.0.2 and later | The GraalVM Libraries and Frameworks table lists `spring-shell-core` and `spring-shell-core-autoconfigure` starting from 4.0.2 with a `★` rating. | Community-tested signal via the Reachability Metadata Repository; this does not guarantee every dependency combination works. |
+| Spring Shell 4.0.4 | Stable release dated 2026-11-19; 4.0.x Building docs describe Native Support and enabling the metadata repository. | Use the project's latest compatible patch release while still building and testing your own application. |
 
-Ký hiệu `★` của GraalVM nghĩa là thư viện được cộng đồng kiểm thử liên tục trong Reachability Metadata Repository hoặc một dự án cộng đồng tương đương. Ký hiệu này khác với `★★`, là mức kiểm thử liên tục do chính maintainer thực hiện. Bảng tương thích hiện liệt kê hai artifact Spring Shell từ 4.0.2; không thấy artifact 3.3.x trong mục đó. Điều này không chứng minh 3.3.x không thể biên dịch native, vì tài liệu 3.3.4 vẫn có hướng dẫn riêng. Nó cho thấy mức xác nhận cộng đồng trong bảng hiện tại dành cho 4.0.2+ rõ ràng hơn.
+GraalVM's `★` symbol indicates a library is continuously tested by the community in the Reachability Metadata Repository or an equivalent community project. This differs from `★★`, which indicates continuous testing performed directly by maintainers. The compatibility table currently lists two Spring Shell artifacts starting at 4.0.2; 3.3.x artifacts do not appear in that entry. This does not prove 3.3.x cannot compile natively, as 3.3.4 docs provide dedicated guidance. It indicates that community verification signals in the current table are clearer for 4.0.2+.
 
-Khi dự án đang dùng Spring Shell 3.3.x, hãy giữ Spring Boot 3.x và dependency management tương ứng, bật native build theo tài liệu của đúng dòng đó, rồi kiểm thử thực tế. Không nâng riêng Spring Shell hoặc Spring Boot chỉ để đạt native image nếu chưa đánh giá tương thích API và dependency của ứng dụng.
+If a project is on Spring Shell 3.3.x, keep Spring Boot 3.x and its matching dependency management, enable native builds according to that line's documentation, and test thoroughly. Never upgrade Spring Shell or Spring Boot solely for native image support without evaluating API and dependency compatibility across the application.
 
-### Các mốc native image cần biết trong nhánh 4.0.x
+### Key Native Image Milestones in the 4.0.x Line
 
-Release notes của Spring Shell 4.x ghi nhận một số vấn đề native image đã được sửa qua các patch release:
+Spring Shell 4.x release notes document several native image issues fixed across patch releases:
 
-| Phiên bản | Ghi nhận trong release notes | Ý nghĩa khi chọn phiên bản |
+| Version | Release Note Entry | Implication When Choosing a Version |
 | --- | --- | --- |
-| 4.0.1 | Migration guide ghi rõ GraalVM chưa hỗ trợ annotated commands. | Không dùng 4.0.1 làm baseline cho ứng dụng native dựa trên command annotation. |
-| 4.0.2 | Sửa lỗi annotated commands không được đăng ký trong GraalVM native binary (`#1229`). | Đây là mốc có bản sửa cho command annotation; vẫn phải kiểm thử command registry trong binary. |
-| 4.0.3 | Sửa thiếu runtime hints cho tài nguyên `stg` của JLine khi native compilation (`#1358`). | Có bản sửa cho một nhóm tài nguyên terminal; cần kiểm tra lại provider và resource thực tế của ứng dụng. |
-| 4.0.4 | Phát hành ngày 19-11-2026, cập nhật Spring Framework, Spring Boot, JLine và các bản sửa lỗi. | Ưu tiên patch tương thích mới nhất; xác nhận dependency tree và chạy native smoke tests sau nâng cấp. |
+| 4.0.1 | Migration guide explicitly notes GraalVM did not yet support annotated commands. | Do not use 4.0.1 as a baseline for native apps relying on command annotations. |
+| 4.0.2 | Fixed annotated commands not being registered in GraalVM native binaries (`#1229`). | First milestone fixing command annotations; still verify the command registry inside the binary. |
+| 4.0.3 | Fixed missing runtime hints for JLine `stg` resources during native compilation (`#1358`). | Addresses a set of terminal resources; still verify your app's actual provider and resources. |
+| 4.0.4 | Released 2026-11-19, updating Spring Framework, Spring Boot, JLine, and bug fixes. | Prefer the latest compatible patch; verify the dependency tree and run native smoke tests after upgrading. |
 
-Các mốc trên cho thấy trạng thái native image có thể thay đổi giữa các patch release. Một bản build thành công ở 4.0.2 không thay thế việc kiểm tra lại sau khi nâng cấp JLine, Spring Boot hoặc Spring Shell. Khi gặp lỗi command không xuất hiện hoặc thiếu resource trong executable, kiểm tra release notes trước khi tự thêm reflection/resource hints trùng với phần framework đã sửa.
+These milestones show that native image status can evolve across patch releases. A successful build on 4.0.2 does not replace re-testing after upgrading JLine, Spring Boot, or Spring Shell. When commands fail to appear or resources are missing in the executable, check release notes before adding custom reflection/resource hints that duplicate framework fixes.
 
-## Spring AOT và GraalVM hints
+## Spring AOT and GraalVM Hints
 
-Spring Boot và Spring Framework thực hiện phần lớn công việc AOT. Spring Shell bổ sung GraalVM configuration cho các thành phần riêng của framework. Các thư viện bên thứ ba có thể cần metadata bổ sung.
+Spring Boot and Spring Framework handle most of the AOT heavy lifting. Spring Shell adds GraalVM configuration for its own framework components. Third-party libraries may require extra metadata.
 
-Quy trình khái quát:
+General workflow:
 
 ```mermaid
 flowchart TD
-    A[Source code và dependency] --> B[Spring AOT chuẩn bị ApplicationContext]
-    B --> C[Sinh source, bytecode và runtime hints]
+    A[Source code and dependencies] --> B[Spring AOT prepares ApplicationContext]
+    B --> C[Generate sources, bytecode, and runtime hints]
     C --> D[GraalVM reachability analysis]
-    D --> E{Đủ metadata?}
-    E -->|Có| F[Native compilation]
-    E -->|Thiếu| G[Bổ sung metadata hoặc RuntimeHints]
+    D --> E{Metadata sufficient?}
+    E -->|Yes| F[Native compilation]
+    E -->|No| G[Add metadata or RuntimeHints]
     G --> D
-    F --> H[Executable theo OS và architecture]
-    H --> I[Smoke test trên nền tảng đích]
+    F --> H[Executable per OS and architecture]
+    H --> I[Smoke test on target platform]
 ```
 
-Spring AOT phân tích bean definitions tại build time và tạo code khởi tạo context. GraalVM sử dụng thông tin reachability để loại bỏ phần không thể truy cập và giữ lại những phần cần thiết. Các hints có thể mô tả:
+Spring AOT analyzes bean definitions at build time and generates context initialization code. GraalVM uses reachability information to prune unreachable elements and retain required ones. Hints can describe:
 
-- Reflection: class, constructor, method hoặc field được truy cập qua reflection.
-- Resources: file trong classpath cần được đóng gói và đọc lúc chạy.
-- Serialization: kiểu dữ liệu cần serialize/deserialize theo cơ chế yêu cầu reflection.
-- Proxy: JDK proxy hoặc proxy cần được tạo trước khi native executable chạy.
-- JNI: thành phần gọi native interface.
+- Reflection: classes, constructors, methods, or fields accessed via reflection.
+- Resources: classpath files that must be packaged and read at runtime.
+- Serialization: types requiring serialization/deserialization mechanisms that rely on reflection.
+- Proxy: JDK proxies or dynamic proxies that must be generated before the native executable runs.
+- JNI: components invoking native interfaces.
 
-Spring AOT tự sinh nhiều hints cho các mẫu mà framework nhận diện được. Spring Shell cũng cung cấp GraalVM configuration riêng. Chỉ bổ sung custom hints khi log build hoặc kiểm thử runtime chỉ ra metadata còn thiếu.
+Spring AOT automatically generates many hints for framework-recognized patterns. Spring Shell also ships its own GraalVM configuration. Only add custom hints when build logs or runtime testing reveal missing metadata.
 
-## Closed-world và các giới hạn cần hiểu
+## Closed-World Assumption and Limitations to Understand
 
-Native Image dùng giả định closed-world: những lớp, tài nguyên và hành vi cần có phải được xác định trong quá trình build. Spring AOT cũng chuẩn bị bean graph tại build time. Điều này tạo ra một số giới hạn thực tế.
+Native Image operates under a closed-world assumption: required classes, resources, and behaviors must be known during the build. Spring AOT also prepares the bean graph at build time. This creates several practical constraints.
 
-### Bean graph được xác định tại build time
+### Bean Graph Is Fixed at Build Time
 
-Các bean trong ứng dụng không thể tùy ý thay đổi theo môi trường runtime. Profile và điều kiện tạo bean được đánh giá trong quá trình AOT. Ví dụ, `@Profile`, `@ConditionalOnProperty` hoặc thuộc tính `.enabled` có ảnh hưởng tới việc tạo bean cần được cấu hình phù hợp khi build.
+Application beans cannot dynamically reshape themselves arbitrarily based on the runtime environment. Profiles and bean creation conditions are evaluated during AOT processing. For example, `@Profile`, `@ConditionalOnProperty`, or `.enabled` properties affecting bean registration must be set appropriately at build time.
 
-Nếu một command chỉ được đăng ký khi profile `production` hoạt động, native executable được build với cấu hình AOT của profile đó sẽ chứa bean graph tương ứng. Không nên kỳ vọng bật profile khác khi chạy executable sẽ tái tạo một bean graph mới như ứng dụng JVM thông thường.
+If a command is only registered when the `production` profile is active, a native executable built under that profile's AOT configuration will contain that corresponding bean graph. Do not expect activating another profile at runtime to rebuild a new bean graph as in a standard JVM application.
 
-Hãy xác định rõ môi trường build, profile AOT và cấu hình cần có trong executable. Nếu cần thay đổi một giá trị khi chạy, ưu tiên thiết kế bean đã tồn tại và đọc giá trị cấu hình runtime; đừng dựa vào việc tạo hoặc loại bỏ bean sau khi native image đã được build.
+Clearly define the build environment, AOT profiles, and configuration embedded in the executable. If a value needs to change at runtime, design existing beans to read runtime configuration values instead of relying on creating or removing beans after the native image is built.
 
-### Classpath cố định
+### Fixed Classpath
 
-Native executable không thể nhận thêm JAR tùy ý vào classpath sau khi build. Các tính năng plugin yêu cầu quét thư mục plugin rồi nạp class mới bằng `URLClassLoader` hoặc tên class lấy từ cấu hình runtime không phù hợp với giả định này.
+A native executable cannot load arbitrary extra JARs onto the classpath after building. Plugin features that scan a plugin directory and dynamically load classes via `URLClassLoader` or class names from runtime configuration do not fit this assumption.
 
-Với Spring Shell, hãy đăng ký command, converter, completion provider và component cần thiết trong application context ở thời điểm AOT. Nếu ứng dụng có plugin, cân nhắc biên dịch các extension vào executable hoặc giữ cách phân phối JVM cho bản hỗ trợ plugin động.
+With Spring Shell, register commands, converters, completion providers, and required components in the application context at AOT time. If the application supports plugins, consider compiling extensions into the executable or keeping a JVM distribution for builds that require dynamic plugins.
 
-### Reflection và resource phải được nhận diện
+### Reflection and Resources Must Be Known
 
-GraalVM không tự biết mọi thao tác reflection, resource scanning, serialization hoặc proxy sẽ xảy ra ở runtime. Một ứng dụng có thể biên dịch thành công nhưng lỗi khi người dùng chạy command đi vào một nhánh chưa được kiểm thử.
+GraalVM cannot automatically discover every reflection call, resource scan, serialization type, or proxy used at runtime. An application can compile cleanly yet fail when a user runs a command hitting an untested branch.
 
-Các trường hợp cần chú ý:
+Cases to watch out for:
 
-- Đọc template hoặc banner bằng tên resource được ghép từ chuỗi runtime.
-- Nạp class bằng `Class.forName(...)` hoặc reflection dựa trên tên trong YAML.
-- Serialize/deserialize kiểu dữ liệu không được Spring AOT suy ra từ call path.
-- Tạo JDK proxy hoặc proxy động cho interface được xác định ở runtime.
-- Dùng thư viện bên thứ ba có cơ chế introspection hoặc service discovery riêng.
+- Reading templates or banners using resource names constructed from runtime strings.
+- Loading classes via `Class.forName(...)` or reflection based on YAML names.
+- Serializing/deserializing types that Spring AOT cannot infer from call paths.
+- Creating JDK proxies or dynamic proxies for interfaces determined at runtime.
+- Using third-party libraries with custom introspection or service discovery mechanisms.
 
-Không bật reflection cho toàn bộ package chỉ để làm build hết lỗi. Hãy khai báo đúng class, member, resource và proxy cần dùng; hints quá rộng làm executable lớn hơn và che khuất dependency động chưa được thiết kế rõ.
+Do not open reflection for an entire package just to silence build errors. Declare the exact classes, members, resources, and proxies needed; overly broad hints bloat the executable and mask poorly designed dynamic dependencies.
 
-### Tài nguyên và cấu hình thay đổi theo runtime
+### Runtime-Varying Resources and Configuration
 
-Các tài nguyên nằm ngoài executable vẫn có thể được đọc từ filesystem nếu ứng dụng chủ động dùng đường dẫn filesystem. Giới hạn chủ yếu nằm ở classpath resources và những gì phải được đóng gói trong native image.
+Resources residing outside the executable can still be read from the filesystem if the application explicitly uses filesystem paths. Limitations primarily apply to classpath resources and items packaged inside the native image.
 
-Phân biệt hai trường hợp:
+Distinguish two cases:
 
-- `Files.readString(Path.of("./config/app.yml"))`: đọc file bên ngoài theo filesystem; đường dẫn và quyền truy cập vẫn cần kiểm tra khi chạy.
-- `ClassPathResource("templates/report.txt")`: đọc resource trong classpath; resource phải được đưa vào native image bằng hint nếu AOT không tự nhận diện.
+- `Files.readString(Path.of("./config/app.yml"))`: reads an external file via the filesystem; path and permissions still require runtime checks.
+- `ClassPathResource("templates/report.txt")`: reads a classpath resource; the resource must be included in the native image via hints if AOT does not detect it automatically.
 
-Không giả định file được thêm cạnh executable tự động trở thành classpath resource.
+Do not assume files placed alongside the executable automatically become classpath resources.
 
-## Spring Shell cung cấp native support ở đâu?
+## Where Does Spring Shell Provide Native Support?
 
-Tài liệu Building của Spring Shell mô tả ba phần phối hợp:
+Spring Shell's Building documentation describes three collaborating parts:
 
-1. Spring Framework và Spring Boot cung cấp AOT engine.
-2. Spring Shell cung cấp GraalVM configuration/hints cho framework.
-3. GraalVM Reachability Metadata Repository bổ sung metadata còn thiếu cho thư viện bên thứ ba.
+1. Spring Framework and Spring Boot provide the AOT engine.
+2. Spring Shell provides GraalVM configuration/hints for the framework.
+3. The GraalVM Reachability Metadata Repository supplies missing metadata for third-party libraries.
 
-Vì vậy, một Spring Shell command đơn giản có thể biên dịch native với ít cấu hình riêng, trong khi ứng dụng có nhiều thư viện tích hợp vẫn cần kiểm tra reachability metadata. Việc Spring Shell có hints không có nghĩa mọi dependency mà command sử dụng đều đã tương thích native.
+Thus, a simple Spring Shell command may compile natively with minimal custom configuration, while an application integrating multiple libraries still needs reachability metadata verification. Having Spring Shell hints does not guarantee every dependency used by your commands is native-compatible.
 
-GraalVM hiện cũng liệt kê một số module JLine như `jline`, `jline-reader`, `jline-terminal`, `jline-terminal-jna` và `jline-terminal-jni` trong bảng community-tested. Đây là tín hiệu hữu ích cho phần terminal, nhưng ứng dụng vẫn cần xác nhận provider thực tế được chọn, native library có sẵn và terminal hoạt động đúng trên hệ điều hành phát hành.
+GraalVM also currently lists several JLine modules such as `jline`, `jline-reader`, `jline-terminal`, `jline-terminal-jna`, and `jline-terminal-jni` in its community-tested table. This is a helpful signal for terminal support, yet the application still needs verification of the actual selected provider, available native libraries, and terminal behavior on the target OS.
 
-## Chuẩn bị môi trường build
+## Preparing the Build Environment
 
-Để biên dịch native, máy build cần GraalVM distribution có Native Image và toolchain native của hệ điều hành. `JAVA_HOME` phải trỏ tới JDK/GraalVM phù hợp với phiên bản Spring Boot và Native Build Tools của dự án.
+To compile natively, the build machine requires a GraalVM distribution with Native Image and the OS native toolchain. `JAVA_HOME` must point to a JDK/GraalVM compatible with the project's Spring Boot and Native Build Tools versions.
 
-Kiểm tra môi trường:
+Check the environment:
 
 ```bash
 java -version
 native-image --version
 ```
 
-Native Image cần compiler/linker và thư viện hệ thống:
+Native Image requires a compiler/linker and system libraries:
 
-| Nền tảng build | Thành phần cần chuẩn bị |
+| Build Platform | Prerequisites |
 | --- | --- |
-| Linux | GCC, header C library, `glibc-devel`, `zlib-devel`; một số distro cần `libstdc++-static`. |
+| Linux | GCC, C library headers, `glibc-devel`, `zlib-devel`; some distros require `libstdc++-static`. |
 | macOS | Xcode Command Line Tools. |
-| Windows | Visual Studio Build Tools hoặc Visual Studio, MSVC và Windows SDK tương thích. |
+| Windows | Visual Studio Build Tools or Visual Studio, MSVC, and compatible Windows SDK. |
 
-Build native thường tiêu tốn nhiều CPU, RAM và thời gian hơn build JAR. Nên dùng CI runner đủ tài nguyên và cache dependency phù hợp. Executable được tạo cho OS/architecture của môi trường build; nếu phát hành Linux x64, Windows x64 và macOS ARM64, cần tạo và kiểm thử artifact cho từng target tương ứng.
+Native builds generally consume much more CPU, RAM, and time than JAR builds. Use adequately provisioned CI runners and appropriate dependency caching. The generated executable targets the build environment's OS/architecture; if releasing for Linux x64, Windows x64, and macOS ARM64, build and test artifacts on each corresponding target.
 
-## Cấu hình Gradle Native Build Tools
+## Configuring Gradle Native Build Tools
 
-Thêm plugin GraalVM Native Build Tools với phiên bản tương thích với Spring Boot và Gradle đang dùng. Không sao chép máy móc phiên bản plugin cũ từ ví dụ của một nhánh Spring Shell cũ.
+Add the GraalVM Native Build Tools plugin with a version compatible with your Spring Boot and Gradle versions. Do not blindly copy old plugin versions from examples for older Spring Shell lines.
 
 ```groovy
 plugins {
@@ -182,19 +182,19 @@ graalvmNative {
 }
 ```
 
-`metadataRepository.enabled = true` cho phép Native Build Tools lấy reachability metadata của thư viện bên thứ ba. Sau khi cấu hình GraalVM/JAVA_HOME và toolchain, chạy:
+`metadataRepository.enabled = true` allows Native Build Tools to fetch reachability metadata for third-party libraries. Once GraalVM/`JAVA_HOME` and the toolchain are configured, run:
 
 ```bash
 ./gradlew nativeCompile
 ```
 
-Executable thường nằm dưới `build/native/nativeCompile/`. Kiểm tra đường dẫn và tên artifact theo cấu hình build thực tế.
+The executable is usually placed under `build/native/nativeCompile/`. Verify the path and artifact name according to your build configuration.
 
-## Cấu hình Maven Native Build Tools
+## Configuring Maven Native Build Tools
 
-Nếu dự án dùng `spring-boot-starter-parent`, Spring Boot cung cấp profile `native` để kết nối process AOT và Native Build Tools. Module ứng dụng cần khai báo Spring Boot Maven Plugin và GraalVM Native Maven Plugin.
+If the project uses `spring-boot-starter-parent`, Spring Boot provides a `native` profile connecting the AOT process and Native Build Tools. The application module must declare the Spring Boot Maven Plugin and GraalVM Native Maven Plugin.
 
-Ví dụ cấu hình metadata repository trong plugin:
+Example configuring the metadata repository on the plugin:
 
 ```xml
 <build>
@@ -216,17 +216,17 @@ Ví dụ cấu hình metadata repository trong plugin:
 </build>
 ```
 
-Giữ version plugin theo dependency management của Spring Boot parent hoặc cấu hình tương thích đã được dự án kiểm tra. Sau đó chạy:
+Keep plugin versions aligned with the Spring Boot parent's dependency management or a verified compatible configuration. Then run:
 
 ```bash
 ./mvnw -Pnative native:compile
 ```
 
-Với multi-module Maven, profile native cần được áp dụng cho module chứa Spring Boot application và khai báo đúng plugin ở module đó. Không nhất thiết mọi module thư viện trong reactor đều phải tạo native executable.
+In multi-module Maven builds, apply the `native` profile to the module containing the Spring Boot application and declare the plugins in that module. Not every library module in the reactor needs to produce a native executable.
 
-## Bổ sung RuntimeHints khi thư viện cần metadata riêng
+## Adding RuntimeHints When Libraries Need Custom Metadata
 
-Nếu ứng dụng tự dùng reflection hoặc đọc classpath resource theo tên động, có thể đăng ký hints bằng `RuntimeHintsRegistrar`.
+If the application itself uses reflection or loads classpath resources by dynamic names, register hints using `RuntimeHintsRegistrar`.
 
 ```java
 import org.springframework.aot.hint.RuntimeHints;
@@ -249,7 +249,7 @@ class CliRuntimeHints implements RuntimeHintsRegistrar {
 }
 ```
 
-Kích hoạt registrar bằng `@ImportRuntimeHints` trên configuration:
+Enable the registrar via `@ImportRuntimeHints` on a configuration class:
 
 ```java
 import org.springframework.aot.hint.annotation.ImportRuntimeHints;
@@ -261,13 +261,13 @@ public class NativeImageConfiguration {
 }
 ```
 
-Ví dụ trên minh họa resource và JDK proxy. Chỉ đăng ký proxy nếu ứng dụng thực sự tạo proxy theo cách mà AOT không thể suy ra. Nếu cần reflection cho một method cụ thể, có thể đăng ký method đó với `hints.reflection().registerMethod(...)` và `ExecutableMode` phù hợp.
+The example above illustrates resource and JDK proxy hints. Only register proxies if the application creates proxies in ways AOT cannot infer. If reflection is required for a specific method, register that method with `hints.reflection().registerMethod(...)` and the appropriate `ExecutableMode`.
 
-Với kiểu dữ liệu cần reflection binding, Spring cung cấp `@RegisterReflectionForBinding` ở những trường hợp thích hợp. Nếu thư viện bên thứ ba đã có reachability metadata, hãy ưu tiên dùng metadata đó thay vì viết lại hints trùng lặp.
+For types requiring reflection binding, Spring provides `@RegisterReflectionForBinding` where appropriate. If a third-party library already supplies reachability metadata, prefer that metadata over writing duplicate hints.
 
-### Kiểm thử custom hints
+### Testing Custom Hints
 
-Không nên chờ đến khi native compilation thất bại mới phát hiện registrar thiếu resource. Spring cung cấp `RuntimeHintsPredicates` để kiểm tra hints bằng unit test:
+Do not wait until native compilation fails to discover a registrar is missing a resource. Spring provides `RuntimeHintsPredicates` to test hints via unit tests:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -290,49 +290,49 @@ class CliRuntimeHintsTests {
 }
 ```
 
-Đường dẫn test phải khớp với pattern đã đăng ký. Test này xác nhận metadata được tạo; nó không thay thế việc chạy executable để kiểm tra resource thật có trong image và được đọc thành công.
+The test path must match the registered pattern. This test verifies that metadata is generated; it does not replace running the executable to verify the actual resource exists in the image and reads properly.
 
-## Dùng tracing agent khi thiếu hints
+## Using the Tracing Agent When Hints Are Missing
 
-GraalVM tracing agent có thể ghi nhận reflection, resource hoặc proxy được sử dụng khi chạy ứng dụng trên JVM. Có thể chạy các command đại diện hoặc test để thu thập dữ liệu, sau đó rà soát metadata sinh ra.
+The GraalVM tracing agent can record reflection, resources, or proxies used while running the application on the JVM. You can run representative commands or tests to gather data, then review the generated metadata.
 
-Không đưa nguyên xi toàn bộ hints sinh từ test suite vào production. Test infrastructure có thể dùng nhiều class và resource không cần thiết khi chạy thật. Hãy lọc, rà soát và giữ lại metadata cần cho đường thực thi của ứng dụng.
+Never copy all hints generated from a test suite verbatim into production. Test infrastructure often touches classes and resources unnecessary at runtime. Filter, review, and retain only the metadata required for the application's execution paths.
 
-Quy trình xử lý lỗi metadata:
+Workflow for resolving metadata errors:
 
-1. Đọc lỗi native-image để xác định class/member/resource/proxy còn thiếu.
-2. Xác nhận nhánh code đó thực sự cần chạy trong executable.
-3. Kiểm tra thư viện đã cung cấp reachability metadata hay chưa.
-4. Nếu thiếu, thêm RuntimeHints hoặc metadata cấu hình chính xác.
-5. Viết test cho custom hints.
-6. Build lại và chạy command đi qua nhánh bị ảnh hưởng.
+1. Read the `native-image` error to identify the missing class, member, resource, or proxy.
+2. Confirm that code branch actually needs to run in the executable.
+3. Check whether the library already provides reachability metadata.
+4. If missing, add precise `RuntimeHints` or metadata configuration.
+5. Write tests for the custom hints.
+6. Rebuild and run a command exercising the affected branch.
 
-## Terminal provider và giới hạn của JLine
+## Terminal Providers and JLine Limitations
 
-Spring Shell sử dụng JLine để làm việc với terminal. Các starter của Spring Shell có thể chọn provider như Jansi, JNI hoặc JNA; các dòng mới còn có provider FFM. Provider terminal và GraalVM Native Image là hai lớp tích hợp liên quan nhưng không đồng nhất.
+Spring Shell uses JLine to interact with terminals. Spring Shell starters allow choosing providers such as Jansi, JNI, or JNA; newer lines also include the FFM provider. The terminal provider and GraalVM Native Image are related integration layers, not identical ones.
 
-Khi đóng gói native:
+When packaging natively:
 
-- Chọn provider phù hợp với OS/architecture cần phát hành.
-- Kiểm tra native library đi kèm và reachability metadata của JLine.
-- Kiểm tra cả terminal tương tác lẫn stdin/stdout được pipe trong script.
-- Xác nhận màu ANSI, Unicode, resize, prompt password và thao tác bàn phím.
-- Kiểm tra hành vi khi không có TTY; không để command tự mở interactive prompt trong CI.
+- Choose a provider suited to the target OS/architecture.
+- Check bundled native libraries and JLine reachability metadata.
+- Test both interactive terminals and piped stdin/stdout in scripts.
+- Verify ANSI colors, Unicode, resizing, password prompts, and keyboard navigation.
+- Verify behavior without a TTY; never let commands open interactive prompts automatically in CI.
 
-Tài liệu Spring Shell 4.0.3 ghi nhận FFM terminal provider được hỗ trợ từ 3.4.x và yêu cầu JDK 22 trở lên. Đây là yêu cầu của provider FFM trên JDK; không nên nhầm nó với việc mọi native image đều cần thêm `--enable-native-access=ALL-UNNAMED`. Nếu chọn FFM, hãy theo đúng yêu cầu JDK/provider của phiên bản đang dùng và kiểm thử riêng trên target platform.
+Spring Shell 4.0.3 documentation notes that the FFM terminal provider has been supported since 3.4.x and requires JDK 22 or later. This is a JDK requirement for the FFM provider; do not confuse it with every native image requiring `--enable-native-access=ALL-UNNAMED`. If choosing FFM, follow the exact JDK/provider requirements for your version and test separately on the target platform.
 
-## Kiểm thử native executable
+## Testing the Native Executable
 
-Không nên chuyển toàn bộ test suite sang native image. Spring Boot khuyến nghị tiếp tục chạy phần lớn unit/integration test trên JVM để giữ vòng lặp phát triển nhanh; sau đó tập trung native testing vào những khác biệt của AOT và GraalVM.
+Do not migrate the entire test suite to native image. Spring Boot recommends continuing to run most unit and integration tests on the JVM to keep feedback loops fast, then focusing native testing on AOT and GraalVM differences.
 
-Một quy trình thực tế gồm bốn lớp:
+A practical workflow has four layers:
 
-1. **JVM tests:** kiểm tra nghiệp vụ, parser, command, service và Spring context.
-2. **AOT processing:** chạy `process-aot` hoặc native build để xác nhận application context có thể được xử lý tại build time.
-3. **Native executable smoke tests:** chạy binary, `help`, một command thành công, một command lỗi và command đọc/ghi file.
-4. **Target-platform tests:** chạy trên OS/architecture thực tế, có terminal và trong môi trường non-interactive.
+1. **JVM tests:** verify business logic, parsers, commands, services, and Spring context.
+2. **AOT processing:** run `process-aot` or a native build to confirm the application context can be processed at build time.
+3. **Native executable smoke tests:** run the binary, `help`, a successful command, a failing command, and a command reading/writing files.
+4. **Target-platform tests:** run on the actual target OS/architecture, with a terminal and in non-interactive environments.
 
-Ví dụ kiểm tra executable:
+Example executable checks:
 
 ```bash
 ./deployment-cli --help
@@ -340,79 +340,79 @@ Ví dụ kiểm tra executable:
 ./deployment-cli report export --format csv --output ./report.csv
 ```
 
-Trong CI, xác nhận:
+In CI, verify:
 
-- Executable khởi động được và kết thúc trong timeout.
-- Exit code thành công và thất bại đúng quy ước.
-- stdout và stderr đúng mục đích.
-- Resource trong executable được đọc thành công.
-- File bên ngoài được mở theo đúng working directory và permission.
-- Prompt không chặn job khi stdin không phải TTY.
-- Command cần terminal hoạt động đúng trên terminal thật hoặc emulator.
-- Profile/build-time conditions đúng với artifact được phát hành.
+- The executable starts and terminates within timeout.
+- Success and failure exit codes match the convention.
+- `stdout` and `stderr` serve their intended roles.
+- Resources inside the executable are read properly.
+- External files open according to working directory and permissions.
+- Prompts do not hang jobs when `stdin` is not a TTY.
+- Commands needing a terminal work properly in real terminals or emulators.
+- Profiles/build-time conditions match the distributed artifact.
 
-Nếu có thể, thêm một bước chạy AOT-processed application trên JVM. Bước này giúp phát hiện một số vấn đề do AOT trước khi tốn thời gian biên dịch native. Native executable smoke test vẫn bắt buộc nếu sản phẩm thực sự phân phối binary.
+If possible, add a step running the AOT-processed application on the JVM. This catches certain AOT issues before spending time on native compilation. Native executable smoke tests remain mandatory if you actually ship the binary.
 
-## Chọn JVM hay Native Image cho CLI
+## Choosing JVM or Native Image for a CLI
 
-| Đặc điểm ứng dụng | Khuyến nghị |
+| Application Characteristic | Recommendation |
 | --- | --- |
-| Command ít, service ổn định, startup nhanh là yêu cầu chính | Đánh giá Native Image. |
-| Command tải plugin/JAR mới khi chạy | Ưu tiên JVM hoặc thay đổi kiến trúc plugin. |
-| Cấu hình profile làm thay đổi bean graph theo môi trường chạy | Dùng JVM hoặc tạo native artifact riêng cho từng cấu hình AOT. |
-| Phụ thuộc thư viện không có reachability metadata | Xác minh có thể bổ sung hints; nếu chi phí cao, giữ JVM. |
-| Phân phối trên nhiều OS/architecture | Lập pipeline build riêng và kiểm thử từng artifact. |
-| Cần thời gian build ngắn, môi trường dev thay đổi liên tục | JAR trên JVM thường đơn giản hơn. |
+| Few commands, stable services, fast startup is critical | Evaluate Native Image. |
+| Commands load new plugins/JARs at runtime | Prefer JVM or redesign the plugin architecture. |
+| Profile configuration alters the bean graph per runtime environment | Use JVM or build separate native artifacts per AOT configuration. |
+| Relies on libraries lacking reachability metadata | Verify whether hints can be added; if cost is high, stay on JVM. |
+| Distributed across multiple OS/architectures | Build separate pipelines and test each artifact. |
+| Needs short build times with rapidly changing dev environments | A JAR on the JVM is usually simpler. |
 
-Không nên chọn Native Image chỉ vì executable nhỏ hoặc startup nhanh trong một phép đo đơn lẻ. Hãy đo startup, memory, kích thước artifact, thời gian build và chi phí bảo trì hints bằng workload gần với người dùng thực tế.
+Do not pick Native Image solely because the executable looks small or starts fast in a single ad-hoc measurement. Measure startup, memory, artifact size, build duration, and hint maintenance cost using workloads close to real users.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Native build báo thiếu reflection metadata | Có lời gọi reflection không được phân tích tĩnh. | Kiểm tra reachability metadata; thêm RuntimeHints chính xác nếu cần. |
-| Build thành công nhưng command lỗi khi chạy | Nhánh code hoặc resource chưa được đưa vào image. | Chạy native smoke test cho từng command và resource quan trọng. |
-| Command hoặc bean biến mất ở môi trường khác | Bean graph đã được xác định theo profile/condition lúc AOT. | Build artifact riêng với cấu hình AOT cần thiết hoặc thiết kế bean graph ổn định. |
-| Plugin không được nạp trong native executable | Classpath cố định, không thể thêm JAR tùy ý sau build. | Đưa plugin vào lúc build hoặc giữ JVM distribution. |
-| File template không tìm thấy | Classpath resource chưa được đăng ký. | Dùng resource hint và test bằng RuntimeHintsPredicates. |
-| Native build không tìm thấy compiler/linker | Thiếu toolchain native của OS. | Cài GCC/glibc/zlib, Xcode hoặc MSVC/Windows SDK phù hợp. |
-| Binary chạy trên máy build nhưng không chạy trên máy khác | Khác OS, architecture, libc hoặc native library. | Build và kiểm thử theo target platform, đóng gói dependency hệ thống cần thiết. |
-| Terminal bị lỗi hoặc mất màu | Provider JLine/native library không phù hợp với môi trường. | Chọn provider rõ ràng và kiểm thử interactive/non-interactive. |
-| Build có metadata lỗi dù thư viện đã hỗ trợ | Phiên bản dependency hoặc metadata repository không khớp. | Kiểm tra dependency tree, BOM và bật metadata repository. |
-| Native build mất quá nhiều thời gian | Compile native tốn tài nguyên và có thể build lại toàn bộ image. | Tách unit test JVM khỏi native job; cache dependency và chỉ build native theo pipeline phù hợp. |
-| Runtime property không đổi được bean | AOT đã đánh giá condition khi build. | Chuyển giá trị thành runtime configuration của bean đã có hoặc tạo artifact theo profile. |
+| Native build reports missing reflection metadata | Reflection call was not statically analyzed. | Check reachability metadata; add precise `RuntimeHints` if needed. |
+| Build succeeds yet command fails at runtime | Code branch or resource was omitted from the image. | Run native smoke tests for every critical command and resource. |
+| Command or bean disappears in another environment | Bean graph was fixed by profiles/conditions during AOT. | Build separate artifacts per AOT config or design a stable bean graph. |
+| Plugin fails to load in native executable | Fixed classpath; arbitrary JARs cannot be added post-build. | Compile plugins at build time or stick to JVM distribution. |
+| Template file not found | Classpath resource was not registered. | Add a resource hint and test with `RuntimeHintsPredicates`. |
+| Native build cannot find compiler/linker | Missing OS native toolchain. | Install GCC/glibc/zlib, Xcode, or MSVC/Windows SDK as required. |
+| Binary runs on build host but fails elsewhere | Different OS, architecture, libc, or native libraries. | Build and test on target platforms; package required system dependencies. |
+| Terminal renders poorly or loses colors | JLine/native library provider mismatches environment. | Select provider explicitly and test both interactive and non-interactive modes. |
+| Build has metadata errors even for supported libraries | Dependency version or metadata repository mismatch. | Inspect dependency tree, BOM, and ensure metadata repository is enabled. |
+| Native build takes too long | Native compilation is resource-heavy and may rebuild the whole image. | Separate JVM unit tests from native jobs; cache dependencies and build natively only in appropriate pipelines. |
+| Runtime property cannot swap beans | AOT already evaluated conditions at build time. | Pass values as runtime configuration to existing beans or build per-profile artifacts. |
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Đã xác định rõ phiên bản Spring Shell, Spring Boot và GraalVM Native Build Tools.
-- [ ] Đã đối chiếu tài liệu native support của đúng nhánh Spring Shell.
-- [ ] Với 3.3.x, đã kiểm thử native executable thay vì suy ra tương thích từ tài liệu chung.
-- [ ] Với 4.0.2+, đã hiểu mức `community-tested` của GraalVM compatibility table.
-- [ ] Spring AOT chạy thành công với profile và điều kiện build dự kiến.
-- [ ] Reachability Metadata Repository được bật.
-- [ ] Custom RuntimeHints chỉ khai báo các reflection/resource/proxy thật sự cần.
-- [ ] RuntimeHints có unit test.
-- [ ] Không phụ thuộc việc thêm JAR hoặc tạo bean động sau khi build.
-- [ ] JLine terminal provider phù hợp với OS/architecture đích.
-- [ ] Native toolchain và `JAVA_HOME` được cấu hình trong build environment.
-- [ ] Có executable riêng cho từng target OS/architecture cần hỗ trợ.
-- [ ] Native smoke test kiểm tra help, command thành công, command lỗi và exit code.
-- [ ] Đã kiểm thử stdin/stdout pipe, TTY, Unicode, resource và file access.
-- [ ] CI giữ phần lớn test trên JVM và chạy native tests cho các kịch bản đại diện.
+- [ ] Spring Shell, Spring Boot, and GraalVM Native Build Tools versions are clearly defined.
+- [ ] Checked native support documentation for the exact Spring Shell line.
+- [ ] For 3.3.x, tested the native executable directly rather than inferring compatibility from general docs.
+- [ ] For 4.0.2+, understood the `community-tested` status in the GraalVM compatibility table.
+- [ ] Spring AOT succeeds with intended build profiles and conditions.
+- [ ] Reachability Metadata Repository is enabled.
+- [ ] Custom `RuntimeHints` declare only genuinely required reflection/resources/proxies.
+- [ ] `RuntimeHints` have unit tests.
+- [ ] No reliance on adding JARs or dynamically creating beans post-build.
+- [ ] JLine terminal provider matches the target OS/architecture.
+- [ ] Native toolchain and `JAVA_HOME` are configured in the build environment.
+- [ ] Dedicated executables exist for each supported target OS/architecture.
+- [ ] Native smoke tests verify help, successful commands, failing commands, and exit codes.
+- [ ] Tested `stdin`/`stdout` pipes, TTY, Unicode, resources, and file access.
+- [ ] CI keeps most tests on the JVM and runs native tests for representative scenarios.
 
-## Ghi nhớ
+## Key Takeaways
 
-Spring Shell native image dựa trên Spring Boot/Framework AOT và GraalVM reachability analysis. Spring Shell 3.3.4 có hướng dẫn Native Support, nhưng bảng GraalVM hiện ghi nhận `spring-shell-core` và `spring-shell-core-autoconfigure` từ 4.0.2 ở mức community-tested. Native executable dùng closed-world: classpath và bean graph được xác định khi build; reflection, resource, serialization và proxy động cần hints khi AOT không tự nhận diện. Bật Reachability Metadata Repository, bổ sung `RuntimeHints` khi thật sự cần và kiểm thử executable trên từng nền tảng đích. Nếu ứng dụng cần plugin hoặc classpath động, JAR trên JVM có thể là cách phân phối phù hợp hơn.
+Spring Shell native images build upon Spring Boot/Framework AOT and GraalVM reachability analysis. Spring Shell 3.3.4 provides a Native Support guide, while GraalVM's table currently records `spring-shell-core` and `spring-shell-core-autoconfigure` starting from 4.0.2 as community-tested. Native executables follow a closed-world model: classpath and bean graphs are fixed at build time; dynamic reflection, resources, serialization, and proxies require hints when AOT cannot infer them. Enable the Reachability Metadata Repository, add `RuntimeHints` only when genuinely needed, and test executables on every target platform. If the application requires dynamic plugins or classpaths, a JAR on the JVM may be the better distribution format.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — Building / Native Support](https://docs.spring.io/spring-shell/reference/3.3/building.html): hướng dẫn native support cho nhánh 3.3.x, AOT và Reachability Metadata Repository.
-- [Spring Shell 4.0.3 — Building / Native Support](https://docs.spring.io/spring-shell/reference/building.html): native support, Gradle/Maven Native Build Tools và terminal providers.
-- [Spring Shell — Releases](https://github.com/spring-projects/spring-shell/releases): lịch sử sửa lỗi GraalVM native image cho annotated commands và JLine resources từ 4.0.1 đến 4.0.4.
-- [Spring Shell 4.0.4 — Release announcement](https://spring.io/blog/2026/11/19/spring-shell-4-0-4-available-now/): ngày phát hành và thông tin nâng cấp của patch 4.0.4.
-- [GraalVM — Libraries and Frameworks Ready for Native Image](https://www.graalvm.org/native-image/libraries-and-frameworks/): mức kiểm thử của Spring Shell core, auto-configuration và JLine dependencies.
-- [Spring Boot — Introducing GraalVM Native Images](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html): static analysis, closed-world, classpath cố định và các giới hạn AOT.
-- [Spring Boot Maven Plugin — Ahead-of-Time Processing](https://docs.spring.io/spring-boot/maven-plugin/aot.html): `process-aot`, native profile và metadata repository.
-- [Spring Boot — Advanced Native Image Topics](https://docs.spring.io/spring-boot/reference/packaging/native-image/advanced-topics.html): tracing agent, RuntimeHintsRegistrar, custom hints và kiểm thử hints.
-- [Spring Boot — Testing GraalVM Native Images](https://docs.spring.io/spring-boot/how-to/native-image/testing-native-applications.html): chiến lược kiểm thử trên JVM, AOT và native executable.
-- [GraalVM — Native Image Prerequisites](https://www.graalvm.org/dev/reference-manual/native-image/): toolchain cần thiết trên Linux, macOS và Windows.
+- [Spring Shell 3.3.4 — Building / Native Support](https://docs.spring.io/spring-shell/reference/3.3/building.html): native support guide for the 3.3.x line, AOT, and Reachability Metadata Repository.
+- [Spring Shell 4.0.3 — Building / Native Support](https://docs.spring.io/spring-shell/reference/building.html): native support, Gradle/Maven Native Build Tools, and terminal providers.
+- [Spring Shell — Releases](https://github.com/spring-projects/spring-shell/releases): GraalVM native image fix history for annotated commands and JLine resources from 4.0.1 to 4.0.4.
+- [Spring Shell 4.0.4 — Release announcement](https://spring.io/blog/2026/11/19/spring-shell-4-0-4-available-now/): release date and upgrade details for patch 4.0.4.
+- [GraalVM — Libraries and Frameworks Ready for Native Image](https://www.graalvm.org/native-image/libraries-and-frameworks/): testing status of Spring Shell core, auto-configuration, and JLine dependencies.
+- [Spring Boot — Introducing GraalVM Native Images](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html): static analysis, closed-world model, fixed classpath, and AOT limitations.
+- [Spring Boot Maven Plugin — Ahead-of-Time Processing](https://docs.spring.io/spring-boot/maven-plugin/aot.html): `process-aot`, native profile, and metadata repository.
+- [Spring Boot — Advanced Native Image Topics](https://docs.spring.io/spring-boot/reference/packaging/native-image/advanced-topics.html): tracing agent, `RuntimeHintsRegistrar`, custom hints, and hint testing.
+- [Spring Boot — Testing GraalVM Native Images](https://docs.spring.io/spring-boot/how-to/native-image/testing-native-applications.html): testing strategy across JVM, AOT, and native executables.
+- [GraalVM — Native Image Prerequisites](https://www.graalvm.org/dev/reference-manual/native-image/): required toolchains on Linux, macOS, and Windows.

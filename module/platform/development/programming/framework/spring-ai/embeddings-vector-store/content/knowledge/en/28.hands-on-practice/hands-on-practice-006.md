@@ -1,113 +1,113 @@
-# Cập nhật tài liệu, dọn đoạn cũ và chứng minh nhập lại không tạo trùng
+# Updating Documents, Cleaning Up Stale Chunks, and Proving Re-Ingestion Does Not Create Duplicates
 
-Trong hệ thống RAG, một tài liệu thường được chia thành nhiều đoạn (*chunk*) trước khi tạo embedding và lưu vào `VectorStore`. Khi nội dung nguồn thay đổi, số lượng và ranh giới đoạn cũng có thể thay đổi. Nếu chỉ thêm các đoạn mới, những đoạn cũ không còn thuộc tài liệu vẫn nằm trong kho vector. Khi người dùng tìm kiếm, hệ thống có thể trả về nội dung lỗi thời hoặc nhiều kết quả gần trùng nhau.
+In a RAG system, a document is typically split into multiple chunks before generating embeddings and storing them in `VectorStore`. When source content changes, the number and boundaries of chunks can also change. If you only insert new chunks, old chunks that no longer belong to the document remain in the vector store. When users search, the system may return outdated content or near-duplicate results.
 
-Bài thực hành này xây dựng một quy trình cập nhật tài liệu có thể chạy lặp lại an toàn: tạo ID xác định cho từng đoạn, ghi nhận danh sách ID đã nạp, thêm phiên bản mới, xóa các đoạn không còn cần thiết và kiểm chứng rằng nhập lại cùng một nội dung không làm tăng số bản ghi.
+This hands-on practice builds a safely repeatable document update workflow: generating deterministic IDs per chunk, recording the list of ingested IDs in a manifest, adding the new version, deleting obsolete chunks, and verifying that re-ingesting identical content does not increase record counts.
 
-Nội dung thuộc chương **Thực hành** của module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`. Module sử dụng Spring AI để tạo embedding, lưu vector và tìm kiếm theo mức tương đồng ngữ nghĩa qua `EmbeddingModel` và `VectorStore`; các khái niệm về tài liệu, chunking, metadata/filter và PGvector được kết hợp trong lab này để xử lý vòng đời dữ liệu. Các chữ ký API hoặc ngữ nghĩa upsert có thể khác theo phiên bản Spring AI và vector store; hãy xác minh với backend đang cấu hình trong dự án.
+This content belongs to the **Hands-on Practice** chapter of the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module. The module uses Spring AI to generate embeddings, store vectors, and search by semantic similarity via `EmbeddingModel` and `VectorStore`; concepts covering documents, chunking, metadata/filters, and PGvector come together in this lab to handle data lifecycles. API signatures or upsert semantics may differ across Spring AI and vector store versions; verify them against the backend configured in your project.
 
-## 1. Mục tiêu và tình huống thực hành
+## 1. Practice Goals and Scenario
 
-Giả sử ứng dụng lưu tài liệu hướng dẫn triển khai có các thuộc tính:
+Suppose the application stores a deployment handbook with the following attributes:
 
 ```text
 tenant_id = tenant-a
 source_id = deployment-handbook
 ```
 
-Phiên bản đầu tiên có bốn đoạn. Sau khi nhóm cập nhật nội dung, tài liệu chỉ còn hai đoạn. Ta cần bảo đảm:
+The initial version has four chunks. After the team updates the content, the document shrinks to two chunks. We must guarantee:
 
-1. Mỗi đoạn có ID xác định từ tenant, nguồn, phiên bản nội dung, phiên bản chunker, vị trí và nội dung đoạn.
-2. Chạy lại cùng một tài liệu với cùng cấu hình tạo đúng các ID cũ.
-3. Nếu nội dung hoặc chính sách chia đoạn thay đổi, hệ thống nhận diện được tập đoạn mới.
-4. Sau khi phiên bản mới được ghi thành công, các ID cũ không còn được lưu hoặc truy xuất.
-5. Nếu quy trình thất bại giữa chừng, lần chạy tiếp theo có thể tiếp tục mà không tạo bản ghi trùng.
+1. Each chunk has a deterministic ID derived from tenant, source, content version, chunker version, position, and chunk content.
+2. Re-running the same document with the same configuration produces the exact same IDs.
+3. If content or chunking policy changes, the system detects the new chunk set.
+4. Once the new version is written successfully, old IDs are no longer stored or retrievable.
+5. If the process fails midway, the next run can resume without creating duplicate records.
 
-Kết quả mong đợi:
+Expected results:
 
-| Lần chạy | Số đoạn mong đợi | Thay đổi |
+| Run | Expected Chunk Count | Change |
 |---|---:|---|
-| Nạp lần đầu v1 | 4 | Thêm 4 đoạn |
-| Nạp lại v1 | 4 | Không thêm hoặc xóa đoạn |
-| Cập nhật v2 | 2 | Thêm 2 đoạn mới, xóa 4 đoạn cũ |
-| Nạp lại v2 | 2 | Không thêm hoặc xóa đoạn |
+| Initial ingest v1 | 4 | Add 4 chunks |
+| Re-ingest v1 | 4 | No chunks added or deleted |
+| Update to v2 | 2 | Add 2 new chunks, delete 4 old chunks |
+| Re-ingest v2 | 2 | No chunks added or deleted |
 
-## 2. Hiểu luồng cập nhật
+## 2. Understanding the Update Flow
 
-Một quy trình ingest có thể chia thành các bước: chuẩn hóa nội dung, xác định phiên bản nguồn, chia đoạn, tạo ID, ghi manifest, ghi vector, dọn ID cũ và xác nhận phiên bản hiện hành.
+An ingestion pipeline can be divided into steps: normalize content, determine source version, split into chunks, generate IDs, write manifest, write vectors, clean up old IDs, and confirm the active version.
 
 ```mermaid
 flowchart TD
-    A["Nhận tài liệu và tenant/source"] --> B["Chuẩn hóa nội dung"]
-    B --> C["Tính source_version"]
-    C --> D["Chunk theo chunker_version"]
-    D --> E["Tạo ID xác định cho từng chunk"]
-    E --> F["Đối chiếu manifest hiện tại"]
-    F --> G["Lưu trạng thái pending"]
-    G --> H["VectorStore.add các chunk mới"]
-    H --> I["VectorStore.delete các ID cũ"]
-    I --> J["Cập nhật manifest và active version"]
-    J --> K["Hoàn tất"]
+    A["Receive document and tenant/source"] --> B["Normalize content"]
+    B --> C["Compute source_version"]
+    C --> D["Chunk using chunker_version"]
+    D --> E["Generate deterministic ID per chunk"]
+    E --> F["Reconcile with current manifest"]
+    F --> G["Save pending state"]
+    G --> H["VectorStore.add new chunks"]
+    H --> I["VectorStore.delete stale IDs"]
+    I --> J["Update manifest and active version"]
+    J --> K["Done"]
 ```
 
-Thứ tự thêm phiên bản mới trước rồi mới xóa phiên bản cũ giúp tránh khoảng trống dữ liệu khi bước thêm mới thất bại. Trong khoảng thời gian giữa hai thao tác, có thể tồn tại cả hai phiên bản. Với lab tuần tự, ta hoàn tất cleanup trước khi xác nhận lần cập nhật đã xong. Hệ thống cần tính nhất quán nghiêm ngặt hơn nên bổ sung cơ chế version switch hoặc namespace/collection riêng để điều khiển khả năng hiển thị của phiên bản.
+Adding the new version before deleting the old version prevents a data gap if the insert step fails. In the interval between the two operations, both versions may coexist. For a sequential lab, we complete cleanup before marking the update done. Systems requiring stricter consistency should add a version switch or separate namespaces/collections to control version visibility.
 
-`VectorStore` cung cấp các thao tác lưu trữ phổ biến, nhưng không phải backend nào cũng có cùng ngữ nghĩa upsert, transaction hoặc delete. Một yêu cầu quan trọng của lab là xác minh backend được chọn xử lý việc thêm lại cùng ID như thế nào. Nếu backend không upsert theo ID, cần dùng cơ chế upsert đặc thù của backend hoặc một adapter có khả năng bảo đảm tính lặp an toàn.
+`VectorStore` provides common storage operations, yet not every backend shares the same upsert, transaction, or delete semantics. A key requirement of this lab is verifying how your chosen backend handles re-inserting the same ID. If the backend does not upsert by ID, use a backend-specific upsert operation or an adapter capable of guaranteeing idempotency.
 
-## 3. Chuẩn bị môi trường
+## 3. Preparing the Environment
 
-Lab cần một ứng dụng Spring Boot đã cấu hình Spring AI, một `EmbeddingModel` và một `VectorStore`. Có thể dùng PGvector để quan sát trực tiếp các bản ghi trong PostgreSQL. Trong test, nên thay embedding provider từ xa bằng embedding model giả có số chiều cố định để tránh phụ thuộc mạng và chi phí.
+The lab requires a Spring Boot application configured with Spring AI, an `EmbeddingModel`, and a `VectorStore`. You can use PGvector to inspect records directly in PostgreSQL. In tests, swap remote embedding providers for a fake embedding model with fixed dimensions to avoid network dependencies and cost.
 
-Các dependency thường có trong dự án:
+Typical project dependencies:
 
 ```groovy
 dependencies {
     implementation("org.springframework.ai:spring-ai-starter-vector-store-pgvector")
-    // Chọn starter EmbeddingModel phù hợp với provider của dự án.
+    // Choose the EmbeddingModel starter matching your project's provider.
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.testcontainers:postgresql")
 }
 ```
 
-Tên artifact và cách cấu hình PGvector phụ thuộc dòng phiên bản Spring AI. Hãy dùng BOM tương ứng và giữ các starter cùng một phiên bản tương thích. Database kiểm thử phải có extension `vector` và schema được khởi tạo theo cấu hình `PgVectorStore` của dự án.
+Artifact names and PGvector configuration depend on the Spring AI release train. Use the matching BOM and keep all starters on the same compatible version. The test database must have the `vector` extension installed and the schema initialized per the project's `PgVectorStore` configuration.
 
-Trong các ví dụ, giả định ứng dụng đã inject được:
+In the examples, assume the application can inject:
 
 ```java
 private final VectorStore vectorStore;
 ```
 
-Và có một bộ chia đoạn được cấu hình cố định. Để làm rõ phần cập nhật, ví dụ đầu tiên dùng các đoạn cố định thay vì phụ thuộc vào thuật toán chunking. Sau khi kiểm chứng quy trình, thay bộ chia đoạn mẫu bằng `TokenTextSplitter` hoặc splitter riêng của dự án và quản lý phiên bản cấu hình đó.
+And has a consistently configured chunker. To isolate the update logic, the first example uses fixed chunks rather than relying on a chunking algorithm. Once the workflow is verified, replace the sample chunks with `TokenTextSplitter` or your project's splitter and version that configuration.
 
-## 4. Chuẩn bị dữ liệu v1 và v2
+## 4. Preparing v1 and v2 Data
 
-Tạo hai nội dung đại diện cho cùng một tài liệu. Bốn đoạn của v1:
+Create two payloads representing the same document. Four chunks for v1:
 
 ```java
 List<String> version1Chunks = List.of(
-    "Sổ tay triển khai: chuẩn bị môi trường và quyền truy cập.",
-    "Kiểm tra cấu hình database và kết nối dịch vụ.",
-    "Triển khai ứng dụng, sau đó kiểm tra health endpoint.",
-    "Nếu triển khai lỗi, xem log và thực hiện rollback."
+    "Deployment handbook: prepare the environment and access permissions.",
+    "Verify database configuration and service connections.",
+    "Deploy the application, then check the health endpoint.",
+    "If deployment fails, inspect logs and perform a rollback."
 );
 ```
 
-Phiên bản mới rút gọn còn hai đoạn:
+The new version shrinks to two chunks:
 
 ```java
 List<String> version2Chunks = List.of(
-    "Sổ tay triển khai: xác nhận quyền, database và cấu hình dịch vụ.",
-    "Triển khai ứng dụng, kiểm tra health endpoint và rollback khi cần."
+    "Deployment handbook: verify permissions, database, and service configuration.",
+    "Deploy the application, check the health endpoint, and roll back if needed."
 );
 ```
 
-Trong ứng dụng thật, `version1Chunks` và `version2Chunks` được sinh từ nội dung tài liệu qua cùng một quy trình chuẩn hóa và splitter. Điều quan trọng là cùng một nội dung cùng cấu hình phải cho cùng ranh giới chunk. Nếu thuật toán hoặc tham số chia đoạn thay đổi, cập nhật `chunker_version` để hệ thống nhận ra tập ID mới.
+In a real application, `version1Chunks` and `version2Chunks` are produced from document text via the same normalization and splitting pipeline. Crucially, identical content under identical configuration must yield identical chunk boundaries. If the chunking algorithm or parameters change, bump `chunker_version` so the system recognizes the new ID set.
 
-## 5. Tạo source version và chunk ID xác định
+## 5. Generating Deterministic Source Versions and Chunk IDs
 
-Không nên dùng UUID ngẫu nhiên mới cho mỗi lần ingest. UUID ngẫu nhiên khiến cùng một đoạn có ID khác sau mỗi lần chạy, vì vậy vector store có thể tích lũy nhiều bản ghi cho cùng nội dung.
+Avoid generating a fresh random UUID on every ingestion. Random UUIDs give the same chunk a different ID on each run, causing the vector store to accumulate duplicate records for identical content.
 
-Ta tạo `source_version` từ nội dung nguồn đã chuẩn hóa bằng SHA-256. Sau đó tạo ID của mỗi chunk từ các thành phần:
+Compute `source_version` from normalized source content using SHA-256. Then derive each chunk's ID from these components:
 
 ```text
 tenant_id
@@ -118,9 +118,9 @@ chunk_index
 chunk_content_hash
 ```
 
-Với cùng một đầu vào, các thành phần này không đổi và ID được sinh ra giống nhau. Khi nội dung nguồn thay đổi, `source_version` thay đổi; khi thuật toán hoặc cấu hình chia đoạn thay đổi, `chunker_version` thay đổi. Hai trường hợp đều làm ID của tập chunk mới khác tập cũ.
+For identical inputs, these components stay constant and yield the same ID. When source content changes, `source_version` changes; when the chunking algorithm or settings change, `chunker_version` changes. Either case makes the new chunk ID set differ from the old set.
 
-Ví dụ helper tạo hash:
+Example hash helper:
 
 ```java
 public final class ContentHash {
@@ -142,7 +142,7 @@ public final class ContentHash {
 }
 ```
 
-Với PGvector, cột ID mặc định thường dùng kiểu UUID. Hàm sau lấy 128 bit đầu của SHA-256 và đặt version/variant bits theo dạng UUID v8 để tạo UUID xác định, phù hợp với cột UUID:
+With PGvector, the default ID column typically uses UUID type. The function below takes the first 128 bits of SHA-256 and sets version/variant bits following UUID v8 to produce a deterministic UUID compatible with a UUID column:
 
 ```java
 public final class ChunkIdentity {
@@ -174,7 +174,7 @@ public final class ChunkIdentity {
         long mostSignificant = buffer.getLong();
         long leastSignificant = buffer.getLong();
 
-        // UUID version 8 (custom) và RFC variant.
+        // UUID version 8 (custom) and RFC variant.
         mostSignificant = (mostSignificant & 0xffffffffffff0fffL)
             | 0x0000000000008000L;
         leastSignificant = (leastSignificant & 0x3fffffffffffffffL)
@@ -192,11 +192,11 @@ public final class ChunkIdentity {
 }
 ```
 
-Các trường được mã hóa theo thứ tự cố định với length-prefix để tránh nhập nhằng dấu phân cách. Chuẩn hóa Unicode và nội dung phải được thực hiện nhất quán trước khi băm. Nếu backend hỗ trợ ID chuỗi tùy ý thay vì UUID, có thể dùng trực tiếp hash SHA-256 đầy đủ.
+Fields are encoded in fixed order with length prefixes to eliminate delimiter ambiguity. Unicode and content normalization must be applied consistently before hashing. If the backend supports arbitrary string IDs instead of UUIDs, you can use the full SHA-256 hex digest directly.
 
-## 6. Tạo Document cùng metadata
+## 6. Building Documents with Metadata
 
-Mỗi `Document` lưu vào Spring AI cần có ID xác định và metadata đủ để truy nguyên nguồn. Không để `VectorStore` tự tạo ID ngẫu nhiên nếu ứng dụng cần đối chiếu các lần ingest.
+Every `Document` saved to Spring AI needs a deterministic ID and sufficient metadata to trace back to its source. Do not let `VectorStore` generate random IDs if the application needs to reconcile ingestion runs.
 
 ```java
 public List<Document> toDocuments(
@@ -240,15 +240,15 @@ public List<Document> toDocuments(
 }
 ```
 
-Các import chính trong ví dụ gồm `org.springframework.ai.document.Document`, `java.util.*`, `java.nio.*`, `java.nio.charset.StandardCharsets`, `java.security.*` và `java.io.*`. `HexFormat` có từ Java 17. Nếu dự án dùng Java cũ hơn, có thể dùng một hàm chuyển byte sang chuỗi hex tương ứng.
+Key imports in the example include `org.springframework.ai.document.Document`, `java.util.*`, `java.nio.*`, `java.nio.charset.StandardCharsets`, `java.security.*`, and `java.io.*`. `HexFormat` was introduced in Java 17. If your project targets an older Java version, use an equivalent byte-to-hex helper.
 
-Không lấy `tenant_id` từ metadata do người tải tài liệu tự gửi lên. Giá trị tenant phải đến từ ngữ cảnh xác thực/ủy quyền đã được ứng dụng xác minh. `source_id` cũng cần được kiểm tra quyền sở hữu trước khi cập nhật hoặc xóa.
+Never take `tenant_id` from metadata submitted by the uploader. The tenant value must come from an authentication/authorization context verified by the application. `source_id` ownership must also be checked before updating or deleting.
 
-## 7. Lưu manifest để biết đoạn nào đang tồn tại
+## 7. Maintaining a Manifest to Track Existing Chunks
 
-`VectorStore` lưu nội dung và vector phục vụ tìm kiếm. Ứng dụng vẫn cần một manifest để biết tập ID nào thuộc về một tài liệu và phiên bản nào đang được quản lý. Manifest có thể nằm trong PostgreSQL cùng hệ thống hoặc một database nghiệp vụ phù hợp.
+`VectorStore` stores content and vectors for search. The application still needs a manifest to know which IDs belong to a document and which version is currently managed. The manifest can reside in the same PostgreSQL instance or an appropriate operational database.
 
-Một schema tối giản:
+A minimal schema:
 
 ```sql
 CREATE TABLE rag_source_state (
@@ -277,11 +277,11 @@ CREATE INDEX idx_rag_chunk_manifest_source
     ON rag_chunk_manifest (tenant_id, source_id, state);
 ```
 
-Manifest có thể dùng các trạng thái `PENDING`, `ACTIVE` và `CLEANUP_PENDING`. Trước khi gọi `VectorStore.add`, ghi nhận tập ID dự kiến ở trạng thái pending để lần chạy sau biết thao tác nào đã bắt đầu. Sau khi ghi vector và cleanup thành công, cập nhật source state, đánh dấu tập mới active và xóa manifest cũ trong một transaction của database quản lý manifest. Hàm `findActiveChunkIds` cần trả về cả các hàng `ACTIVE` và `CLEANUP_PENDING` thuộc phiên bản đang hoạt động, để lần retry tiếp tục dọn những ID đã được đánh dấu chờ cleanup.
+The manifest can use `PENDING`, `ACTIVE`, and `CLEANUP_PENDING` states. Before calling `VectorStore.add`, record the target ID set as pending so subsequent runs know an operation started. After vector writes and cleanup succeed, update the source state, mark the new set active, and delete stale manifest rows within one transaction in the manifest database. `findActiveChunkIds` should return both `ACTIVE` and `CLEANUP_PENDING` rows for the active source so retries keep cleaning up IDs flagged for cleanup.
 
-Manifest trong ví dụ lưu ID và trạng thái, không lưu toàn bộ nội dung chunk. Job reconcile phải đọc lại đúng revision bất biến của tài liệu rồi chạy lại cùng phiên bản chunker, hoặc lưu nội dung chunk vào vùng staging có thời hạn và quyền truy cập phù hợp. Không lấy phiên bản mới nhất của nguồn nếu nội dung đã thay đổi sau khi run pending được tạo. `savePending` cần ghi tập ID theo cách lặp an toàn, chẳng hạn insert-on-conflict, để retry không tạo nhiều hàng manifest cho cùng ID.
+The manifest in this example stores IDs and states rather than full chunk text. A reconciliation job should re-read the exact immutable revision of the document and re-run the same chunker version, or stage chunk content in a time-bounded, access-controlled staging area. Never fetch the "latest" source version if content changed after the pending run was created. `savePending` must record the ID set idempotently—for example via insert-on-conflict—so retries do not create duplicate manifest rows for the same ID.
 
-Các thao tác repository cần có:
+Required repository operations:
 
 ```java
 public interface ChunkManifestRepository {
@@ -315,17 +315,17 @@ public interface ChunkManifestRepository {
 }
 ```
 
-Đây là hợp đồng repository của bài lab; có thể triển khai bằng JDBC, Spring Data JDBC hoặc JPA. Các thao tác manifest nên được transaction trong database nghiệp vụ. Không giả định transaction đó tự động bao trùm được lời gọi embedding hoặc một vector store nằm ngoài database.
+This is the lab's repository contract; it can be implemented with JDBC, Spring Data JDBC, or JPA. Manifest operations should run inside transactions on the operational database. Never assume those transactions automatically span embedding calls or an external vector store.
 
-## 8. Viết quy trình ingest có thể chạy lặp lại
+## 8. Writing a Repeatable Ingestion Workflow
 
-Quy trình so sánh tập ID hiện tại với tập ID mong muốn:
+The workflow diffs the current ID set against the desired ID set:
 
-- `toAdd = desiredIds - activeIds`: những đoạn cần thêm.
-- `stale = activeIds - desiredIds`: những đoạn cũ cần xóa.
-- Nếu hai tập đều rỗng, tài liệu đã ở đúng trạng thái; không cần gọi vector store.
+- `toAdd = desiredIds - activeIds`: chunks to add.
+- `stale = activeIds - desiredIds`: old chunks to delete.
+- If both sets are empty, the document is already in the right state; no vector store calls are needed.
 
-Ví dụ service điều phối:
+Example orchestration service:
 
 ```java
 public IngestResult ingest(
@@ -387,54 +387,54 @@ public IngestResult ingest(
 }
 ```
 
-Đây là skeleton minh họa cách điều phối; `IngestResult`, `SourceState`, `chunker` và repository cần được định nghĩa trong ứng dụng. `completeVersion` phải là một transaction duy nhất trong database manifest: chuyển tập mới sang active, cập nhật source state và xóa các hàng manifest của ID cũ đã được xóa khỏi vector store. Khi triển khai, cần xử lý riêng lỗi xảy ra trong `vectorStore.add`, lỗi lưu manifest và lỗi delete. Trạng thái pending phải được giữ đủ lâu để một job reconcile có thể tiếp tục sau khi process dừng đột ngột.
+This is a skeleton illustrating orchestration; `IngestResult`, `SourceState`, `chunker`, and the repository must be defined in the application. `completeVersion` must run in a single transaction on the manifest database: promote the new set to active, update source state, and remove manifest rows for old IDs deleted from the vector store. In production implementations, handle failures in `vectorStore.add`, manifest writes, and deletes separately. Pending states must persist long enough for a reconciliation job to resume after an unexpected process crash.
 
-Để retry an toàn sau khi vector đã được ghi nhưng manifest chưa commit, backend phải bảo đảm ghi cùng ID là upsert/idempotent. Nếu backend không có hành vi đó, `VectorStore.add` đơn thuần chưa đủ để chứng minh không trùng; hãy cung cấp thao tác upsert đặc thù hoặc cơ chế kiểm tra/ghi theo ID trước khi retry. Kiểm thử integration cần xác nhận hợp đồng này thay vì suy luận từ tên phương thức `add`.
+To retry safely when vectors were written before the manifest committed, the backend must guarantee that writing the same ID is an idempotent upsert. If the backend lacks that behavior, plain `VectorStore.add` is insufficient to prove duplicate-free retries; provide a backend-specific upsert or check-before-write mechanism per ID before enabling automatic retries. Integration tests must verify this contract rather than inferring it from the `add` method name.
 
-Trong code production, cũng cần serialize cập nhật cùng một cặp `(tenant_id, source_id)` hoặc dùng optimistic locking để hai lần ingest đồng thời không cùng đọc một active version cũ rồi xóa nhầm dữ liệu của nhau. Có thể dùng row lock trong manifest, version check hoặc distributed lock phù hợp với kiến trúc.
+In production code, also serialize updates for the same `(tenant_id, source_id)` pair or use optimistic locking so two concurrent ingestions do not read the same old active version and accidentally delete each other's data. Use manifest row locks, version checks, or distributed locks appropriate to your architecture.
 
-## 9. Chạy lab theo bốn lần thao tác
+## 9. Running the Lab Across Four Operations
 
-### Lần 1 — Nạp tài liệu v1
+### Run 1 — Ingest Document v1
 
-Gọi service với `tenant-a`, `deployment-handbook`, nội dung đã chuẩn hóa của v1 và `chunkerVersion = fixed-v1`.
+Invoke the service with `tenant-a`, `deployment-handbook`, normalized v1 content, and `chunkerVersion = fixed-v1`.
 
-Kết quả cần thấy:
+Expected observations:
 
-- `source_version` được tính từ nội dung v1.
-- Bốn `Document` được tạo với bốn ID khác nhau.
-- Bốn ID được ghi vào manifest ở trạng thái pending trước khi ghi vector.
-- `VectorStore.add` nhận bốn document.
-- Manifest chuyển sang active và `rag_source_state` ghi phiên bản v1.
-- Không có ID cũ cần xóa vì đây là lần ingest đầu.
+- `source_version` is computed from v1 content.
+- Four `Document` instances are created with four distinct IDs.
+- All four IDs are recorded in the manifest in pending state before writing vectors.
+- `VectorStore.add` receives four documents.
+- The manifest transitions to active and `rag_source_state` records version v1.
+- No stale IDs need deletion since this is the initial ingestion.
 
-Ghi lại bốn ID hoặc truy vấn manifest để dùng trong các bước tiếp theo.
+Record the four IDs or query the manifest for comparison in later steps.
 
-### Lần 2 — Nhập lại nguyên vẹn v1
+### Run 2 — Re-Ingest Unchanged v1
 
-Gọi service lần nữa với cùng nội dung, tenant, source và `chunkerVersion`.
+Invoke the service again with the exact same content, tenant, source, and `chunkerVersion`.
 
-Do nội dung chuẩn hóa không đổi nên `source_version` không đổi. Các chunk có cùng vị trí và nội dung nên ID cũng không đổi. Tập `desiredIds` bằng `activeIds`; `toAdd` và `staleIds` đều rỗng. Service trả `UNCHANGED` và không gọi `add` hoặc `delete`.
+Because normalized content did not change, `source_version` stays the same. Chunks share the same positions and text, so their IDs remain identical. `desiredIds` equals `activeIds`; both `toAdd` and `staleIds` are empty. The service returns `UNCHANGED` and skips `add` and `delete`.
 
-Số bản ghi trong vector store vẫn là bốn. Đây là bằng chứng đầu tiên cho thấy lần nhập lại không tạo trùng.
+The vector store record count stays at four. This is the first proof that re-ingestion creates no duplicates.
 
-### Lần 3 — Cập nhật nội dung thành v2
+### Run 3 — Update Content to v2
 
-Gọi service với nội dung v2 và cùng tenant/source/chunker version. Hash nguồn thay đổi nên ID của hai đoạn mới khác tập bốn ID cũ.
+Invoke the service with v2 content and the same tenant/source/chunker version. The source hash changes, so the two new chunk IDs differ from the old four IDs.
 
-Quy trình thêm hai đoạn mới trước. Sau khi thao tác add thành công, xóa bốn ID của v1 rồi cập nhật manifest sang v2. Kết quả cuối cùng chỉ còn hai đoạn active thuộc `source_version` của v2.
+The workflow adds the two new chunks first. Once the add succeeds, it deletes the four v1 IDs and updates the manifest to v2. The final state retains only the two active chunks belonging to v2's `source_version`.
 
-Kiểm tra cả hai chiều: đoạn mới tìm kiếm được; nội dung chỉ có trong v1 không còn xuất hiện trong kết quả. Việc chỉ thấy hai đoạn mới trong manifest là chưa đủ nếu các bản ghi cũ vẫn còn trong vector store.
+Verify both directions: the new chunks are searchable; content unique to v1 no longer appears in results. Seeing only two new chunks in the manifest is not enough if stale records remain in the vector store.
 
-### Lần 4 — Nhập lại nguyên vẹn v2
+### Run 4 — Re-Ingest Unchanged v2
 
-Gọi lại service với đúng nội dung v2. Tập ID mong muốn trùng với tập active. Kết quả phải là `UNCHANGED`, số bản ghi vẫn là hai và không phát sinh thêm thao tác add/delete.
+Invoke the service again with exact v2 content. The desired ID set matches the active set. The outcome must be `UNCHANGED`, the record count remains two, and zero add/delete calls occur.
 
-## 10. Kiểm chứng bằng test
+## 10. Verification with Tests
 
-Tách quy tắc identity và phép so sánh tập ID thành unit test. Dùng mock để kiểm tra số lần gọi `VectorStore`, sau đó dùng integration test với backend thật để xác minh ID và ngữ nghĩa upsert/delete.
+Isolate identity rules and ID-set diffing into unit tests. Use mocks to verify `VectorStore` call counts, then run integration tests against a real backend to confirm IDs and upsert/delete semantics.
 
-### 10.1. Unit test cho identity
+### 10.1. Unit Tests for Identity
 
 ```java
 @Test
@@ -468,9 +468,9 @@ void differentTenantsProduceDifferentIds() {
 }
 ```
 
-### 10.2. Unit test cho lần ingest lặp lại
+### 10.2. Unit Test for Repeated Ingestion
 
-Với service đã mock `VectorStore` và manifest repository, kiểm tra lần đầu thêm đúng bốn đoạn. Sau khi manifest đã active, gọi lại cùng dữ liệu và xác nhận không gọi thêm thao tác ghi hoặc xóa:
+With a mocked `VectorStore` and manifest repository, verify the first call adds four chunks. Once the manifest is active, invoke again with the same data and verify no further writes or deletes occur:
 
 ```java
 verify(vectorStore, times(1)).add(argThat(docs -> docs.size() == 4));
@@ -483,21 +483,21 @@ assertThat(repeated.status()).isEqualTo("UNCHANGED");
 verifyNoMoreInteractions(vectorStore);
 ```
 
-Đoạn verify trên cần đặt trong test có cấu hình mock và thứ tự gọi phù hợp; nếu service thực hiện các thao tác vector store khác trong cùng test, hãy dùng `InOrder` hoặc reset mock ở ranh giới giữa hai lần chạy để kiểm tra rõ từng lượt.
+Place these assertions inside a test with matching mock setup and invocation order; if the service performs other vector store operations in the same test, use `InOrder` or reset mocks between runs to check each pass cleanly.
 
-### 10.3. Integration test cho cập nhật và cleanup
+### 10.3. Integration Test for Updates and Cleanup
 
-Chạy PostgreSQL/PGvector cô lập bằng Testcontainers. Nạp v1, ghi lại các ID cũ, nạp v2, rồi xác minh:
+Run an isolated PostgreSQL/PGvector instance via Testcontainers. Ingest v1, record old IDs, ingest v2, and verify:
 
-- Có đúng hai ID của v2.
-- Không còn ID nào trong tập ID v1.
-- Số bản ghi của `tenant-a` và `deployment-handbook` là hai.
-- Nạp lại v2 không làm tăng số bản ghi.
-- Truy vấn với metadata filter chỉ trả nội dung thuộc nguồn và phiên bản hiện hành.
+- Exactly two v2 IDs exist.
+- None of the v1 IDs remain.
+- The record count for `tenant-a` and `deployment-handbook` is two.
+- Re-ingesting v2 does not increase the record count.
+- Queries with a metadata filter return only content belonging to the active source and version.
 
-Kiểm tra riêng tính upsert của backend bằng cách gửi cùng một `Document` có cùng ID hai lần, sau đó đếm theo ID trong bảng vector store. Kết quả phải là một hàng cho ID đó. Thao tác này mô phỏng trường hợp process đã ghi vector nhưng dừng trước khi cập nhật manifest; lần retry sẽ gửi lại cùng ID. Nếu backend tạo thêm bản ghi hoặc từ chối ID trùng, phải thay `add` bằng upsert đặc thù hoặc bổ sung cơ chế ghi theo ID trước khi bật retry tự động.
+Verify backend upsert behavior separately by submitting the same `Document` with the same ID twice, then counting rows by ID in the vector store table. The count must be one row for that ID. This simulates a crash after writing vectors but before committing the manifest, where a retry resends the same ID. If the backend inserts a second row or rejects duplicate IDs, replace `add` with a backend-specific upsert or check-and-write guard before enabling automatic retries.
 
-Ví dụ SQL kiểm tra metadata trong bảng vector store:
+Example SQL to inspect metadata in the vector store table:
 
 ```sql
 SELECT COUNT(*)
@@ -506,7 +506,7 @@ WHERE metadata ->> 'tenant_id' = 'tenant-a'
   AND metadata ->> 'source_id' = 'deployment-handbook';
 ```
 
-Tên bảng và cấu trúc cột phải khớp cấu hình `PgVectorStore` của ứng dụng. Nếu table name hoặc schema được tùy chỉnh, thay `vector_store` bằng tên thực tế. Có thể truy vấn danh sách ID và phiên bản để kiểm tra chi tiết:
+Table name and column structure must match your application's `PgVectorStore` configuration. If the table name or schema is customized, replace `vector_store` with the actual name. You can query the list of IDs and versions for closer inspection:
 
 ```sql
 SELECT id,
@@ -518,71 +518,71 @@ WHERE metadata ->> 'tenant_id' = 'tenant-a'
 ORDER BY chunk_index;
 ```
 
-Nếu cấu hình backend lưu metadata hoặc ID theo schema khác, dùng truy vấn tương ứng. Không dựa duy nhất vào `similaritySearch` để đếm tất cả bản ghi vì tìm kiếm tương đồng chỉ trả về topK ứng viên, không phải phép liệt kê toàn bộ dữ liệu.
+If your backend stores metadata or IDs under a different schema, use the corresponding query. Never rely solely on `similaritySearch` to count all records, because similarity search returns only topK candidates rather than listing all stored entries.
 
-## 11. Kiểm thử lỗi giữa chừng và chạy reconcile
+## 11. Testing Mid-Flight Failures and Reconciliation
 
-Một pipeline nhiều bước có thể dừng sau khi đã ghi một phần dữ liệu. Cần mô phỏng ít nhất ba điểm lỗi:
+A multi-step pipeline can crash after persisting partial state. Simulate at least these failure points:
 
-| Điểm lỗi | Trạng thái có thể còn lại | Hành vi retry |
+| Failure Point | Possible Residual State | Retry Behavior |
 |---|---|---|
-| Trước khi gọi add | Manifest pending, vector chưa có | Tạo lại cùng ID rồi ghi |
-| Sau add, trước khi cleanup | Vector có tập mới, tập cũ còn | Upsert lại cùng ID, sau đó xóa tập cũ |
-| Trong lúc delete | Có thể còn một phần ID cũ | Gửi lại danh sách ID cũ; delete cần lặp an toàn |
-| Sau delete, trước khi commit manifest | Vector mới đã có, ID cũ có thể đã mất | Upsert cùng ID mới, delete ID cũ lần nữa, rồi commit |
+| Before calling add | Manifest pending, no vectors written | Regenerate same IDs and write |
+| After add, before cleanup | New set in store, old set still present | Upsert same IDs, then delete old set |
+| During delete | Partial old IDs may remain | Resend old ID list; delete must be idempotent |
+| After delete, before manifest commit | New vectors present, old IDs may already be gone | Upsert new IDs, re-run delete for old IDs, then commit |
 
-Một job reconcile có thể đọc các run pending hoặc cleanup pending, dựng lại danh sách ID từ manifest và tiếp tục thao tác còn thiếu. Không xóa manifest cũ trước khi xác nhận delete đã hoàn tất; nếu mất danh sách ID cũ, ứng dụng sẽ khó tìm và dọn những vector mồ côi.
+A reconciliation job can scan pending or cleanup-pending runs, reconstruct ID lists from the manifest, and resume missing steps. Never delete old manifest entries before confirming deletion completed; losing the list of stale IDs makes orphaned vectors hard to locate and purge.
 
-Ví dụ quy tắc cho job reconcile:
+Example rules for a reconciliation job:
 
-1. Lấy các run pending theo thời gian tạo và khóa theo `(tenant_id, source_id)`.
-2. Đọc target version, tập ID mong muốn và tập ID của phiên bản active cũ.
-3. Bảo đảm tập ID mới đã được ghi bằng thao tác upsert có tính lặp an toàn.
-4. Gửi lại delete cho toàn bộ ID cũ còn được đánh dấu cleanup pending.
-5. Chỉ sau khi các thao tác thành công mới cập nhật active version và dọn manifest cũ.
-6. Ghi log kết quả, thời gian retry và số ID còn chờ xử lý.
+1. Fetch pending runs ordered by creation time and lock by `(tenant_id, source_id)`.
+2. Read target version, desired ID set, and old active ID set.
+3. Ensure the new ID set is persisted using an idempotent upsert operation.
+4. Resend delete for all old IDs still marked cleanup pending.
+5. Only after all operations succeed, update the active version and clean up old manifest entries.
+6. Log outcomes, retry latency, and any IDs still pending.
 
-Nếu thao tác cleanup thất bại kéo dài, phát cảnh báo và giữ manifest để điều tra. Không âm thầm đánh dấu tài liệu hoàn tất trong khi vector cũ vẫn còn.
+If cleanup keeps failing persistently, raise an alert and preserve the manifest for investigation. Never silently mark a document complete while stale vectors remain.
 
-## 12. Các trường hợp biên cần thử thêm
+## 12. Additional Edge Cases to Test
 
-- Nội dung nguồn rỗng hoặc chỉ chứa khoảng trắng: theo chính sách, từ chối hoặc xóa toàn bộ đoạn cũ sau khi xác nhận nguồn mới thực sự rỗng.
-- Tài liệu tăng số đoạn: thêm các ID mới, giữ lại các ID trùng nếu chiến lược identity cho phép và dọn những ID không còn cần.
-- Tài liệu giảm số đoạn: xóa toàn bộ ID dư của phiên bản cũ.
-- Nội dung thay đổi nhưng số đoạn không đổi: ID vẫn phải thay đổi theo content hash/source version.
-- Chunker thay đổi nhưng nội dung không đổi: `chunker_version` làm rõ lý do tạo lại vector.
-- Hai tenant có cùng source ID và nội dung: ID phải khác nhau để không ghi đè chéo.
-- Hai tài liệu có cùng nội dung nhưng khác source ID: phải được quản lý như hai nguồn riêng.
-- Hai lần cập nhật đồng thời: khóa hoặc kiểm soát version để lần chạy cũ không xóa dữ liệu của lần chạy mới.
-- Lỗi embedding hoặc lỗi ghi database: không chuyển manifest sang trạng thái active.
+- Empty or whitespace-only source content: per policy, either reject or delete all old chunks after confirming the new source is genuinely empty.
+- Document grows in chunk count: add new IDs, retain identical IDs if the identity strategy allows, and clean up obsolete ones.
+- Document shrinks in chunk count: delete all surplus IDs from the prior version.
+- Content changes while chunk count stays the same: IDs must still change via content hash/source version.
+- Chunker changes while content stays the same: `chunker_version` explains why vectors were regenerated.
+- Two tenants share the same source ID and content: IDs must differ so they never overwrite across tenants.
+- Two documents have identical content but different source IDs: must be managed as two independent sources.
+- Two concurrent updates: lock or check versions so an older run cannot delete a newer run's data.
+- Embedding error or database write error: do not promote the manifest to active.
 
-## 13. Những điểm cần quyết định khi đưa vào production
+## 13. Production Readiness Decisions
 
-**Chiến lược version.** Hash toàn bộ nội dung chuẩn hóa là cách đơn giản để phát hiện thay đổi. Một hệ thống khác có thể dùng revision ID từ nguồn dữ liệu. Dù chọn cách nào, revision phải ổn định và có thể truy nguyên.
+**Versioning strategy.** Hashing normalized content is a simple way to detect changes. Another system might use a revision ID from the upstream source. Whichever you choose, revisions must be stable and traceable.
 
-**Chiến lược ID.** ID phải chứa đủ phạm vi tenant, source, version, chunker và vị trí/nội dung để tránh va chạm giữa các đoạn. Nếu backend giới hạn kiểu ID, chọn định dạng tương thích và kiểm tra trên database thật.
+**ID strategy.** IDs must incorporate tenant, source, version, chunker, and position/content to prevent collisions across chunks. If the backend restricts ID types, select a compatible format and verify it against the real database.
 
-**Ngữ nghĩa add/upsert.** Xác minh ghi cùng ID hai lần có tạo một bản ghi hay cập nhật bản ghi hiện có. Nếu không, dùng upsert riêng của backend. Đây là điều kiện quan trọng để retry sau lỗi không tạo trùng.
+**Add/upsert semantics.** Verify whether writing the same ID twice creates a second row or updates the existing record. If not, use backend-specific upsert. This is mandatory for safe duplicate-free retries after errors.
 
-**Tính nhất quán khi cập nhật.** Thêm mới trước rồi xóa cũ giúp giảm nguy cơ mất dữ liệu, nhưng có thể có khoảng thời gian hai phiên bản cùng tồn tại. Nếu không chấp nhận trạng thái này, cần cơ chế staging và chuyển phiên bản đang hoạt động có kiểm soát.
+**Update consistency.** Adding new chunks before deleting old ones reduces data-loss risk, though there may be a brief window where both versions coexist. If that is unacceptable, use staging and controlled active-version switching.
 
-**Quản lý tenant.** Luôn lấy tenant từ danh tính đã xác thực; mọi truy vấn, cập nhật và xóa phải giới hạn theo tenant. Không cho phép client tự chọn tenant tùy ý.
+**Tenant management.** Always derive tenant from verified identity; every query, update, and delete must be tenant-scoped. Never let clients specify arbitrary tenants.
 
-**Chi phí.** Khi thay đổi splitter hoặc embedding model, số đoạn cần tạo lại có thể lớn. Theo dõi số input, batch size, retry và chi phí trước khi chạy backfill diện rộng.
+**Cost.** When changing the splitter or embedding model, the number of chunks needing regeneration can be large. Monitor input counts, batch sizes, retries, and costs before running wide backfills.
 
-## 14. Checklist nghiệm thu lab
+## 14. Lab Acceptance Checklist
 
-- [ ] `source_version` ổn định với cùng nội dung đã chuẩn hóa.
-- [ ] `chunk_id` ổn định với cùng tenant, nguồn, version, chunker, vị trí và nội dung.
-- [ ] Metadata có `tenant_id`, `source_id`, `source_version`, `chunker_version` và `chunk_index`.
-- [ ] Manifest lưu được tập ID hiện tại và các thao tác đang chờ.
-- [ ] Lần đầu nạp v1 tạo đúng bốn chunk.
-- [ ] Nhập lại v1 không gọi add/delete và số bản ghi vẫn là bốn.
-- [ ] Cập nhật sang v2 tạo đúng hai chunk mới và xóa đủ bốn chunk cũ.
-- [ ] Truy vấn không còn trả nội dung chỉ tồn tại trong v1 sau cleanup.
-- [ ] Nhập lại v2 không tăng số bản ghi và không tạo ID mới.
-- [ ] Test xác minh backend upsert cùng ID có tính idempotent.
-- [ ] Retry sau lỗi add/delete tiếp tục được từ manifest pending.
-- [ ] Cập nhật đồng thời và phạm vi tenant được kiểm soát.
+- [ ] `source_version` is deterministic for identical normalized content.
+- [ ] `chunk_id` is deterministic for identical tenant, source, version, chunker, position, and content.
+- [ ] Metadata includes `tenant_id`, `source_id`, `source_version`, `chunker_version`, and `chunk_index`.
+- [ ] The manifest stores the active ID set and pending operations.
+- [ ] Initial v1 ingest creates exactly four chunks.
+- [ ] Re-ingesting v1 skips add/delete and record count remains four.
+- [ ] Updating to v2 creates exactly two new chunks and deletes all four old chunks.
+- [ ] Queries no longer return content unique to v1 after cleanup.
+- [ ] Re-ingesting v2 does not increase record count or generate new IDs.
+- [ ] Tests prove backend upserts of identical IDs are idempotent.
+- [ ] Retries after add/delete errors resume cleanly from the pending manifest.
+- [ ] Concurrent updates and tenant boundaries are enforced.
 
-Khi kết thúc lab, hệ thống phải có đúng hai đoạn của phiên bản v2 cho `deployment-handbook` thuộc `tenant-a`. Hai lần nạp lại cùng phiên bản không làm tăng số bản ghi. Manifest giữ được dấu vết các ID đã xử lý và những thao tác cleanup còn dang dở, giúp nhóm vận hành có thể tiếp tục sau lỗi mà không để dữ liệu vector cũ tồn tại vô thời hạn.
+By the end of the lab, the system must contain exactly two v2 chunks for `deployment-handbook` under `tenant-a`. Two repeated ingestions of the same version must not increase record counts. The manifest retains an audit trail of processed IDs and incomplete cleanup work, allowing operators to recover from failures without leaving stale vectors behind indefinitely.

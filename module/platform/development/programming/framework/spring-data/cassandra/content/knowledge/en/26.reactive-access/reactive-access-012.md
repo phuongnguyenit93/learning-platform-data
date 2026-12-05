@@ -1,20 +1,20 @@
-# Tích hợp WebFlux và kiểm tra đường đi không chặn
+# WebFlux Integration and Verifying a Non-Blocking Path
 
-**Spring WebFlux** cung cấp mô hình xử lý HTTP dựa trên Reactive Streams, thường biểu diễn một kết quả bất đồng bộ bằng `Mono<T>` và một chuỗi kết quả bằng `Flux<T>`. **Spring Data Cassandra reactive** giúp ứng dụng đọc và ghi dữ liệu Cassandra qua các publisher đó, thay vì chặn thread của HTTP request để chờ cơ sở dữ liệu phản hồi.
+**Spring WebFlux** provides a Reactive Streams-based HTTP processing model, typically representing a single asynchronous result with `Mono<T>` and a sequence of results with `Flux<T>`. **Reactive Spring Data Cassandra** lets applications read and write Cassandra through those publishers instead of blocking HTTP request threads waiting for the database.
 
-Nhưng **trả về `Mono` hoặc `Flux` không đủ chứng minh một API không chặn**. Nếu controller gọi `CassandraTemplate` đồng bộ, `CqlSession.execute(...)`, `block()`, một HTTP client đồng bộ hoặc xử lý file chặn thread ngay trong luồng Reactor, hệ thống vẫn có thể tắc nghẽn event loop. Tính không chặn cần được duy trì **trên toàn đường đi**: xác thực → controller → service → repository/template → Java Driver → xử lý response.
+However, **returning `Mono` or `Flux` is not enough to prove an API is non-blocking**. If a controller calls synchronous `CassandraTemplate`, `CqlSession.execute(...)`, `block()`, a synchronous HTTP client, or blocking file I/O directly inside the Reactor chain, the system can still stall the event loop. Non-blocking behavior must hold **across the entire path**: authentication -> controller -> service -> repository/template -> Java Driver -> response serialization.
 
-Bài thuộc chương **Truy cập phản ứng** của module **SPRING_DATA_CASSANDRA**. Mục tiêu là xây một API WebFlux đọc sự kiện theo partition key, sử dụng `ReactiveCassandraRepository` và `ReactiveCassandraTemplate` đúng ngữ nghĩa, xử lý backpressure/timeout/error, rồi kiểm tra bằng `StepVerifier`, `WebTestClient`, integration test và công cụ phát hiện blocking. Các ví dụ ưu tiên Spring Boot 3.x, Spring Data Cassandra 4.x, Reactor và Java Driver 4.x; khi triển khai cần đối chiếu API/chữ ký với phiên bản dependency thực tế.
+This lesson belongs to the **Reactive Access** chapter of the **SPRING_DATA_CASSANDRA** module. The goal is to build a WebFlux API reading events by partition key, use `ReactiveCassandraRepository` and `ReactiveCassandraTemplate` with accurate semantics, handle backpressure/timeouts/errors, and verify everything using `StepVerifier`, `WebTestClient`, integration tests, and blocking-detection tools. Examples target Spring Boot 3.x, Spring Data Cassandra 4.x, Reactor, and Java Driver 4.x; always check exact APIs and signatures against your project's dependencies.
 
-## 1. Thế nào là “non-blocking” trong WebFlux?
+## 1. What does "non-blocking" mean in WebFlux?
 
-Ví dụ đường đi mong muốn:
+Target execution path:
 
 ~~~text
 HTTP GET /v1/tenants/{tenantId}/events?day=...
                  |
                  v
-         WebFlux handler
+          WebFlux handler
                  |
                  v
      Reactive access policy (Mono<Void>)
@@ -37,21 +37,21 @@ HTTP GET /v1/tenants/{tenantId}/events?day=...
      WebFlux writes HTTP response
 ~~~
 
-Trong đường đi này, thread event loop không cần đứng chờ I/O Cassandra theo cách `Future.get()` hoặc `block()`. Khi request I/O chưa xong, thread có thể phục vụ tác vụ khác; Reactor sẽ phát tín hiệu kết quả/lỗi khi driver hoàn tất.
+Along this path, the event-loop thread never waits on Cassandra I/O via `Future.get()` or `block()`. While I/O is pending, the thread serves other tasks; Reactor delivers results or error signals once the driver completes.
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-| Khái niệm | Định nghĩa thực tế |
+| Concept | Practical definition |
 | --- | --- |
-| **Non-blocking I/O** | Không chiếm một thread chỉ để chờ kết quả I/O ngoài tiến trình |
-| **Asynchronous** | Công việc có thể hoàn thành sau và thông báo qua callback/publisher; không mặc nhiên bảo đảm không chặn ở mọi chỗ |
-| **Backpressure** | Subscriber có cơ chế thông báo mức nhu cầu dữ liệu; không đồng nghĩa mỗi lần `request(1)` chỉ tạo đúng một network request hay chỉ một hàng được đọc từ Cassandra |
+| **Non-blocking I/O** | Does not tie up a thread merely waiting for out-of-process I/O |
+| **Asynchronous** | Work completes later via callback/publisher; does not automatically guarantee non-blocking at every step |
+| **Backpressure** | Subscriber signals data demand; does not mean each `request(1)` triggers one network request or reads one row from Cassandra |
 
-WebFlux phù hợp cho nhiều request chủ yếu chờ I/O, nhưng không khiến thao tác CPU nặng trở nên nhẹ hơn và cũng không chữa truy vấn Cassandra thiếu partition key hoặc phải quét nhiều tombstone.
+WebFlux excels for high-concurrency I/O-bound workloads, yet does not make heavy CPU work lighter and cannot fix Cassandra queries missing a partition key or scanning millions of tombstones.
 
-## 2. Bắt đầu bằng bảng Cassandra theo truy vấn
+## 2. Start with a query-driven Cassandra table
 
-Giả sử ứng dụng hiển thị lịch sử sự kiện của từng tenant trong một ngày. Bảng được thiết kế cho đúng access pattern:
+Suppose the application displays a tenant's event history for a day. The table is shaped for this exact access pattern:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity_ks
@@ -74,12 +74,12 @@ CREATE TABLE IF NOT EXISTS activity_ks.events_by_tenant_day (
 );
 ~~~
 
-- `(tenant_id, event_day)` là **composite partition key**: câu truy vấn đọc lịch sử trong ngày phải có đầy đủ hai giá trị này.
-- `occurred_at` và `event_id` là **clustering columns**: đảm bảo thứ tự đọc mới nhất trước và phân biệt sự kiện cùng thời điểm.
-- `payload` có thể lớn nên danh sách chỉ đọc những cột nhỏ cần hiển thị; API chi tiết đọc theo **đầy đủ primary key**.
-- `dc1: 3` chỉ là cấu hình replication minh họa; topology thật phải có đủ node và được vận hành phù hợp.
+- `(tenant_id, event_day)` is the **composite partition key**: daily history queries must supply both values.
+- `occurred_at` and `event_id` are **clustering columns**: guaranteeing newest-first ordering and disambiguating events with identical timestamps.
+- `payload` can be large, so list views select only small display columns; detail APIs look up by **full primary key**.
+- `dc1: 3` is an illustrative replication setting; real topologies must have sufficient nodes and proper operations.
 
-CQL danh sách:
+List CQL:
 
 ~~~sql
 SELECT tenant_id, event_day, occurred_at, event_id,
@@ -89,11 +89,11 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 100;
 ~~~
 
-Truy vấn trên không cần `ALLOW FILTERING` vì dùng đủ partition key. **Reactive không có nghĩa rẻ**: nếu tenant/ngày là hot partition, có hàng triệu tombstone hoặc kích thước payload lớn, request vẫn có thể chậm và tốn tài nguyên replica.
+This query needs no `ALLOW FILTERING` because it supplies the full partition key. **Reactive does not mean cheap**: if a tenant/day is a hot partition, holds millions of tombstones, or has huge payloads, requests can still be slow and strain replicas.
 
-## 3. Dependency và cấu hình Spring Boot
+## 3. Dependencies and Spring Boot configuration
 
-Với Maven, ví dụ dùng starter WebFlux và Spring Data Cassandra reactive:
+With Maven, include the WebFlux and reactive Spring Data Cassandra starters:
 
 ~~~xml
 <dependencies>
@@ -118,7 +118,7 @@ Với Maven, ví dụ dùng starter WebFlux và Spring Data Cassandra reactive:
 </dependencies>
 ~~~
 
-Spring Boot thường quản lý version của starter/driver qua dependency management; đừng chọn những version độc lập không tương thích. Cấu hình minh họa:
+Spring Boot manages starter/driver versions through dependency management; never mix incompatible standalone versions. Illustrative configuration:
 
 ~~~yaml
 spring:
@@ -130,13 +130,13 @@ spring:
     schema-action: none
 ~~~
 
-`schema-action: none` yêu cầu bảng/keyspace đã được tạo qua migration trước khi ứng dụng chạy. Với production, bổ sung TLS, xác thực, pooling, timeout, observability và secret management theo hạ tầng thật.
+`schema-action: none` assumes keyspaces and tables are provisioned by migrations beforehand. For production, add TLS, authentication, pooling, timeouts, observability, and secret management suited to your environment.
 
-**Không đưa `spring-boot-starter-web` vào ứng dụng một cách vô tình rồi mặc định WebFlux vẫn là HTTP runtime chính**. Nếu cả MVC và WebFlux cùng có mặt, Spring Boot thường ưu tiên MVC, trừ khi có cấu hình ứng dụng phù hợp. Xác minh runtime và luồng request thực tế, đặc biệt khi dự án có dependency transitive.
+**Do not accidentally include `spring-boot-starter-web` and assume WebFlux remains the active HTTP runtime**. When both MVC and WebFlux are on the classpath, Spring Boot defaults to MVC unless explicitly configured otherwise. Verify the actual runtime and request path, especially with transitive dependencies.
 
-## 4. Entity mapping và lớp khóa tổng hợp
+## 4. Entity mapping and composite key class
 
-Spring Data Cassandra reactive sử dụng cùng metadata ánh xạ entity/primary key cơ bản với truy cập đồng bộ:
+Reactive Spring Data Cassandra shares the same entity and primary-key mapping metadata as synchronous access:
 
 ~~~java
 import java.io.Serializable;
@@ -176,7 +176,7 @@ public class EventKey implements Serializable {
         ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Constructor, getters/setters và equals/hashCode.
+    // Constructors, getters/setters, and equals/hashCode.
 }
 
 @Table("events_by_tenant_day")
@@ -193,17 +193,17 @@ public class EventRow {
     @Column("payload")
     private String payload;
 
-    // Constructor, getters/setters.
+    // Constructors, getters/setters.
 }
 ~~~
 
-Đây là hai class Java minh họa (đặt ở hai file Java riêng khi triển khai). Bổ sung accessor và constructor phù hợp để Spring Data mapping hoạt động. `Instant` ánh xạ cột CQL `timestamp`; `event_day` là `date`. Tên property của Java và tên cột CQL không mặc định trùng nhau nếu dùng `@Column`/`@PrimaryKeyColumn`.
+These are two illustrative Java classes (place them in separate Java files when implementing). Add accessors and constructors so Spring Data mapping works cleanly. `Instant` maps to CQL `timestamp`; `event_day` maps to `date`. Java property names need not match CQL column names when annotated with `@Column`/`@PrimaryKeyColumn`.
 
-**Không đặt TTL hoặc consistency level vào tên class để kỳ vọng Cassandra tự hiểu**. Chúng là lựa chọn của schema/CQL/driver và từng thao tác, không phải hiệu ứng của reactive mapping.
+**Never encode TTLs or consistency levels into class names expecting Cassandra to infer them**. Those belong to schema, CQL, driver, and per-operation options—not reactive mapping magic.
 
-## 5. ReactiveCassandraRepository và kiểu trả về
+## 5. ReactiveCassandraRepository and return types
 
-Ví dụ khai báo repository truy vấn đúng một partition:
+Example repository querying a single partition:
 
 ~~~java
 import java.time.LocalDate;
@@ -227,30 +227,30 @@ public interface EventRepository
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `ReactiveCassandraRepository<EventRow, EventKey>` cung cấp các thao tác reactive như `findById(key)`, `save(row)`, `deleteById(key)` tùy interface/version.
-- `findRecent(...)` trả về `Flux<EventRow>` thay vì `List<EventRow>`. Khi có subscription, driver thực thi truy vấn và phát dữ liệu qua publisher.
-- `LIMIT 100` ở đây **giới hạn tổng số hàng** của truy vấn minh họa; không phải cursor pagination đầy đủ.
-- `SELECT` không lấy `payload` cho màn hình danh sách, giảm số byte mạng/giải mã. Nếu mapping entity bị thiếu trường không được select, đừng đưa entity thiếu dữ liệu vào `save()` và mong nó vẫn giữ nguyên các cột khác.
+- `ReactiveCassandraRepository<EventRow, EventKey>` provides reactive operations such as `findById(key)`, `save(row)`, and `deleteById(key)` per interface/version.
+- `findRecent(...)` returns `Flux<EventRow>` rather than `List<EventRow>`. Upon subscription, the driver runs the query and emits rows through the publisher.
+- `LIMIT 100` caps the **total rows** for this illustrative query; it is not full cursor pagination.
+- `SELECT` omits `payload` for the list view, cutting network/decoding bytes. Because unselected fields on the mapped entity are missing, never pass a partially loaded entity back into `save()` expecting omitted columns to stay untouched.
 
-Một số version/đường mapping có thể đòi chọn kiểu projection cụ thể (DTO/interface). Khi sử dụng interface projection, kiểm tra property và mapping của version đang chạy; code trên chọn cột tường minh để giải thích ý định truyền ít dữ liệu.
+Some versions or mapping paths may require explicit projection types (DTO/interface). When using interface projections, verify property mapping on your version; the snippet above lists columns explicitly to illustrate minimizing transferred bytes.
 
-### Mono khác Flux khi nào?
+### When Mono vs. Flux?
 
-| Nhu cầu | Reactor type nên trả |
+| Need | Reactor type to return |
 | --- | --- |
-| Tìm một sự kiện bằng full key | `Mono<EventRow>`, có thể rỗng |
-| Đọc nhiều sự kiện trong partition | `Flux<EventRow>` |
-| Ghi một entity và cần entity đã lưu | `Mono<EventRow>` |
-| Xóa và chỉ cần biết đã kết thúc | `Mono<Void>` |
-| Kiểm tra quyền truy cập bất đồng bộ | `Mono<Void>` hoặc `Mono<Decision>` |
+| Lookup one event by full key | `Mono<EventRow>`, possibly empty |
+| Read multiple events in a partition | `Flux<EventRow>` |
+| Save an entity and return saved instance | `Mono<EventRow>` |
+| Delete and only signal completion | `Mono<Void>` |
+| Asynchronous access-control check | `Mono<Void>` or `Mono<Decision>` |
 
-`Flux` không có nghĩa “trả toàn bộ bảng”. Truy vấn Cassandra vẫn phải tuân theo khóa, giới hạn, paging và chính sách điều khiển tải.
+`Flux` does not mean "dump the whole table." Cassandra queries must still obey keys, limits, paging, and load-control policies.
 
-## 6. Service reactive: nối luồng thay vì gọi subscribe
+## 6. Reactive service: chaining streams instead of calling subscribe
 
-Định nghĩa DTO cho API:
+Define an API DTO:
 
 ~~~java
 import java.time.Instant;
@@ -273,15 +273,15 @@ public record EventSummary(
 }
 ~~~
 
-Để tránh client dùng cursor/tenantId của người khác, service kiểm tra quyền **trước khi truy cập database**. Giả sử một policy bất đồng bộ:
+To stop clients from passing another tenant's ID or cursor, the service enforces authorization **before querying the database**. Assume an async policy interface:
 
 ~~~java
 import java.util.UUID;
 import reactor.core.publisher.Mono;
 
 public interface ReactiveTenantAccess {
-    // Mono<Void> hoàn tất nếu đã được phép;
-    // Mono.error(...) khi bị từ chối.
+    // Mono<Void> completes if authorized;
+    // Mono.error(...) when denied.
     Mono<Void> requireRead(UUID tenantId);
 }
 ~~~
@@ -326,13 +326,13 @@ public class EventService {
 }
 ~~~
 
-**Điểm quan trọng:** `thenMany(Flux.defer(...))` yêu cầu publisher kiểm tra quyền **hoàn tất thành công** rồi mới gọi repository khi có subscription. `Flux.defer` cũng tránh gọi phương thức truy cập dữ liệu quá sớm trong lúc xây pipeline. Trong hệ thống thật, `requireRead` phải lấy danh tính hiện tại từ cơ chế xác thực WebFlux/Spring Security, kiểm tra tenant/role và trả lỗi phù hợp, không dựa vào một ID do client cung cấp.
+**Key point:** `thenMany(Flux.defer(...))` ensures the authorization publisher **completes successfully** before invoking the repository upon subscription. `Flux.defer` also prevents invoking data-access methods eagerly during pipeline assembly. In real systems, `requireRead` must extract the current principal from WebFlux/Spring Security authentication, verify tenant/role permissions, and fail appropriately—never trusting raw client-supplied IDs.
 
-**Không gọi `subscribe()` ở đây.** WebFlux là subscriber ở ranh giới HTTP. Nếu service tự gọi `subscribe()` rồi trả kết quả ngay, công việc database có thể chạy tách khỏi response, lỗi bị bỏ qua, không còn backpressure/cancellation đúng và khó kiểm thử.
+**Never call `subscribe()` here.** WebFlux is the subscriber at the HTTP boundary. Calling `subscribe()` inside a service detaches database work from the HTTP response, drops errors, breaks backpressure/cancellation, and complicates testing.
 
-## 7. Tích hợp REST controller bằng WebFlux
+## 7. Integrating a REST controller with WebFlux
 
-Controller chỉ **trả về publisher**, không chặn chờ kết quả:
+The controller simply **returns the publisher**, never blocking for results:
 
 ~~~java
 import java.time.LocalDate;
@@ -367,7 +367,7 @@ public class EventController {
 }
 ~~~
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /v1/tenants/550e8400-e29b-41d4-a716-446655440000/events?day=2026-11-25
@@ -375,7 +375,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Kết quả là JSON array:
+Returns a JSON array:
 
 ~~~json
 [
@@ -388,88 +388,88 @@ Kết quả là JSON array:
 ]
 ~~~
 
-Khi repository trả `Flux.empty()`, endpoint có thể trả danh sách rỗng `[]` với HTTP 200. Nếu một API chi tiết trả `Mono.empty()`, hãy quy định rõ cách chuyển thành HTTP 404 qua `switchIfEmpty(...)` thay vì để behavior ngầm tùy controller.
+When the repository emits `Flux.empty()`, the endpoint returns an empty list `[]` with HTTP 200. When a detail endpoint returns `Mono.empty()`, explicitly map empty to HTTP 404 via `switchIfEmpty(...)` instead of leaving controller behavior implicit.
 
-**Bảo mật:** client có thể thay `tenantId` trong URL; đây **không phải bằng chứng** client được đọc tenant đó. `ReactiveTenantAccess` là một phần ví dụ bắt buộc, cần triển khai dựa trên principal đã xác thực và kiểm tra quyền cho mọi request.
+**Security:** clients can change `tenantId` in the URL; that is **no proof** they may read that tenant. `ReactiveTenantAccess` is mandatory here, backed by the authenticated principal on every request.
 
-## 8. Toàn bộ chuỗi non-blocking: điều gì có thể làm hỏng?
+## 8. The full non-blocking chain: what can break it?
 
-| Tầng | Cách đúng | Anti-pattern |
+| Layer | Right approach | Anti-pattern |
 | --- | --- | --- |
-| WebFlux controller | Trả `Mono`/`Flux` trực tiếp | `return service.recent(...).collectList().block()` |
-| Authorization | `Mono<Void>` kiểm tra quyền bất đồng bộ | Tra user qua JDBC chặn event loop |
+| WebFlux controller | Return `Mono`/`Flux` directly | `return service.recent(...).collectList().block()` |
+| Authorization | Async `Mono<Void>` permission check | Blocking JDBC user lookup on the event loop |
 | Service | `flatMap`, `concatMap`, `then`, `onErrorMap` | `Future.get()`, `join()`, `Thread.sleep()` |
-| Cassandra | `ReactiveCassandraRepository`, `ReactiveCassandraTemplate` | `CassandraTemplate` đồng bộ trên event loop |
-| Java Driver | Async/reactive API | `CqlSession.execute(...)` đồng bộ trên event loop |
-| HTTP client khác | `WebClient` | `RestTemplate` đồng bộ trên event loop |
-| File/legacy API | Dùng non-blocking API hoặc cô lập sang boundedElastic | Gọi blocking I/O trực tiếp trong `map` |
-| Observability | Reactive context, instrument async flow | Logging/metrics gây block dài hoặc phụ thuộc ThreadLocal sai |
+| Cassandra | `ReactiveCassandraRepository`, `ReactiveCassandraTemplate` | Synchronous `CassandraTemplate` on the event loop |
+| Java Driver | Async/reactive API | Synchronous `CqlSession.execute(...)` on the event loop |
+| Other HTTP clients | `WebClient` | Synchronous `RestTemplate` on the event loop |
+| File/legacy APIs | Non-blocking APIs or isolated onto `boundedElastic` | Blocking I/O directly inside `map` |
+| Observability | Reactor Context, async instrumentation | Long-blocking logs/metrics or broken `ThreadLocal` reliance |
 
-Những đoạn code **không nên** đặt ở WebFlux handler:
+Code **never** to put in a WebFlux handler:
 
 ~~~java
-// SAI: chặn thread đang phục vụ request.
+// WRONG: blocks the request-serving thread.
 List<EventRow> rows = repository.findRecent(tenantId, day)
     .collectList()
     .block();
 
-// SAI: chuyển publisher thành Future rồi chờ đồng bộ.
+// WRONG: adapts publisher to Future and blocks synchronously.
 List<EventRow> rows2 = repository.findRecent(tenantId, day)
     .collectList()
     .toFuture()
     .get();
 
-// SAI: gọi đồng bộ CassandraTemplate ngay trong luồng HTTP.
+// WRONG: synchronous CassandraTemplate inside the HTTP path.
 EventRow row = cassandraTemplate.selectOneById(
     key, EventRow.class
 );
 ~~~
 
-Cả ba ví dụ đều có thể làm tắc luồng request nếu chạy trên non-blocking scheduler. Kể cả khi test nhỏ trên máy phát triển “chạy được”, tải đồng thời cao có thể làm latency tăng, request timeout và event loop bị giữ quá lâu.
+All three snippets can stall request threads on a non-blocking scheduler. Even if small local dev tests appear to "work," concurrent load spikes latency, triggers timeouts, and starves the event loop.
 
-### Không phải cứ dùng map là non-blocking
+### Using map does not automatically make code non-blocking
 
 ~~~java
 return repository.findRecent(tenantId, day)
     .map(row -> {
-        Thread.sleep(100);  // SAI; minh họa chặn thread.
+        Thread.sleep(100);  // WRONG; illustrates thread blocking.
         return EventSummary.from(row);
     });
 ~~~
 
-Đoạn trên chỉ minh họa lỗi; trong Java thực tế `Thread.sleep` còn cần xử lý `InterruptedException`. `map` thực hiện transform đồng bộ trên thread đang phát tín hiệu. Nếu transform chặn, event loop/driver thread có thể bị ảnh hưởng.
+This only illustrates the bug; real Java code with `Thread.sleep` would also have to handle `InterruptedException`. `map` runs synchronously on the signal-emitting thread. If the transform blocks, event-loop or driver threads stall.
 
-## 9. Reactor operators: chọn đúng cách ghép luồng
+## 9. Reactor operators: picking the right stream composition
 
-| Operator | Mục đích | Sai lầm thường gặp |
+| Operator | Purpose | Common mistake |
 | --- | --- | --- |
-| `map` | Biến đổi giá trị đồng bộ, nhẹ | Gọi I/O blocking trong lambda |
-| `flatMap` | Ghép publisher bất đồng bộ | Fan-out không giới hạn tới Cassandra/HTTP |
-| `concatMap` | Ghép lần lượt, giữ thứ tự tín hiệu | Dùng cho mọi việc dù không cần, tạo throughput thấp |
-| `flatMapSequential` | Cho chạy song song có kiểm soát nhưng phát kết quả theo thứ tự | Quên giới hạn concurrency/prefetch |
-| `then`/`thenMany` | Chạy bước sau khi bước trước hoàn tất | Gọi bước sau trước khi được authorize |
-| `onErrorResume` | Chọn hướng xử lý lỗi có chủ đích | Nuốt lỗi Cassandra và trả danh sách rỗng |
-| `timeout` | Giới hạn thời gian chờ trong pipeline | Nghĩ timeout chắc chắn đã hủy mutation ở server |
-| `retryWhen` | Retry theo chính sách rõ | Retry counter/LWT/mutation không idempotent mù quáng |
-| `doOn...` | Quan sát signal, metrics/logging | Thực hiện side effect nghiệp vụ nặng, có thể chạy nhiều lần |
+| `map` | Synchronous, lightweight value transform | Calling blocking I/O inside the lambda |
+| `flatMap` | Chains async publishers | Unbounded fan-out to Cassandra/HTTP |
+| `concatMap` | Chains sequentially, preserving signal order | Using everywhere needlessly, hurting throughput |
+| `flatMapSequential` | Bounded parallel execution with ordered output | Forgetting to cap concurrency/prefetch |
+| `then`/`thenMany` | Runs next step after prior completes | Running next step before authorization succeeds |
+| `onErrorResume` | Intentional error recovery | Swallowing Cassandra outages as empty lists |
+| `timeout` | Bounds wait time in the pipeline | Assuming timeout rolled back a server mutation |
+| `retryWhen` | Policy-driven retries | Blindly retrying counters/LWTs/non-idempotent mutations |
+| `doOn...` | Signal observation, metrics/logging | Heavy business side effects that may re-run |
 
-Với nhiều lần gọi database độc lập, giới hạn concurrency:
+When issuing multiple independent database calls, bound concurrency:
 
 ~~~java
 Flux<EventSummary> result = Flux.fromIterable(days)
     .flatMap(
         day -> service.recent(tenantId, day),
-        3  // tối đa 3 luồng day queries đang chạy đồng thời
+        3  // at most 3 concurrent day queries
     );
 ~~~
 
-Đoạn này **không tự bảo đảm thứ tự thời gian toàn cục** khi ghép nhiều partition/ngày; `flatMap` có thể interleave các kết quả. Nếu API cần thứ tự newest-first tuyệt đối, phải thiết kế merge/paging theo bucket và clustering key. Đừng bỏ qua fan-out limit dù dữ liệu được đọc bằng API reactive.
+This **does not preserve global chronological order** across partitions/days; `flatMap` can interleave results. If an API needs strict newest-first ordering across days, design a bucketed merge/paging strategy around clustering keys. Never omit fan-out limits just because reads are reactive.
 
-## 10. ReactiveCassandraTemplate và thao tác theo khóa
+## 10. ReactiveCassandraTemplate and keyed operations
 
-Khi cần mapping linh hoạt hơn repository, `ReactiveCassandraTemplate` cung cấp API truy cập Cassandra theo publisher.
+When you need more query flexibility than repositories offer, `ReactiveCassandraTemplate` provides publisher-based Cassandra operations.
 
-Ví dụ tìm một entity bằng **đầy đủ primary key**:
+Example looking up one entity by **full primary key**:
 
 ~~~java
 import org.springframework.data.cassandra.core.ReactiveCassandraTemplate;
@@ -488,16 +488,16 @@ public final class EventLookup {
 }
 ~~~
 
-Kiểm tra signature của `selectOneById`, các tùy chọn query và bean configuration theo version Spring Data Cassandra đang chạy. Mục đích của ví dụ là **không chuyển sang template đồng bộ chỉ vì cần API truy vấn tùy biến**.
+Verify the `selectOneById` signature, query options, and bean wiring for your running Spring Data Cassandra version. The point is **not dropping back to synchronous templates just because custom queries are needed**.
 
-Với các query nhiều hàng, template reactive thường có API chọn dữ liệu theo `Query` và mapping entity. Khi phải kiểm soát page size, consistency level hoặc paging state đặc biệt, xác minh API tương ứng của Spring Data hoặc dùng Java Driver bất đồng bộ ở tầng adapter, không dùng API blocking.
+For multi-row queries, the reactive template supports `Query` selection with entity mapping. When you need fine control over page size, consistency level, or paging state, use the corresponding Spring Data API or async Java Driver at the adapter layer—never blocking APIs.
 
-## 11. Java Driver async khi cần truy vấn đặc biệt
+## 11. Async Java Driver when specialized queries are needed
 
-Đôi lúc cần truy cập `CqlSession` trực tiếp vì câu CQL/phân trang đặc biệt. Với Java Driver 4.x, phân biệt:
+Occasionally you need direct `CqlSession` access for specialized CQL or paging. In Java Driver 4.x, distinguish:
 
 ~~~java
-// Blocking: không gọi trên WebFlux event loop.
+// Blocking: never call on the WebFlux event loop.
 ResultSet blocking = session.execute(boundStatement);
 
 // Async: CompletionStage<AsyncResultSet>.
@@ -505,7 +505,7 @@ CompletionStage<AsyncResultSet> pending =
     session.executeAsync(boundStatement);
 ~~~
 
-Có thể chuyển async result thành Reactor publisher:
+Adapt the async result into a Reactor publisher:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -526,15 +526,15 @@ public Flux<EventSummary> firstDriverPage(
 }
 ~~~
 
-Giả sử `session` là bean `CqlSession` đã được quản lý và `statement` là bound statement hợp lệ. Dùng supplier trong `fromCompletionStage(() -> ...)` giúp bắt đầu request khi pipeline được subscribe, không ngay lúc xây dựng publisher.
+This assumes `session` is a Spring-managed `CqlSession` bean and `statement` is a valid bound statement. Passing a supplier to `fromCompletionStage(() -> ...)` starts the request upon subscription rather than at publisher assembly time.
 
-**Giới hạn cố ý của ví dụ:** `currentPage()` chỉ duyệt **trang đầu đã nhận**. Để đi qua các trang tiếp theo, phải xử lý `hasMorePages()`/`fetchNextPage()` theo cách **bất đồng bộ**, bảo toàn backpressure, giới hạn số trang và khôi phục paging state đúng truy vấn. Không gọi `all()` hay `get()` đồng bộ để ép lấy toàn bộ dữ liệu.
+**Intentional limitation of this snippet:** `currentPage()` reads only **the first received page**. Traversing further pages requires handling `hasMorePages()`/`fetchNextPage()` **asynchronously**, honoring backpressure, capping pages, and restoring paging state against the exact same query. Never call `.all()` or blocking `.get()` to force-fetch everything.
 
-Trong ứng dụng thường, ưu tiên `ReactiveCassandraRepository` hoặc `ReactiveCassandraTemplate` để tránh tự viết vòng paging/row mapping không cần thiết.
+In standard application code, prefer `ReactiveCassandraRepository` or `ReactiveCassandraTemplate` to avoid writing boilerplate paging and row-mapping code needlessly.
 
-## 12. Khi có thư viện blocking không thể thay ngay
+## 12. When an unavoidable blocking library cannot be replaced yet
 
-Nếu bắt buộc dùng một thư viện legacy chặn I/O, **cô lập** công việc đó trên scheduler dành cho blocking:
+If you must call a legacy blocking I/O library, **isolate** it onto the scheduler designed for blocking work:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -545,15 +545,15 @@ Mono<LegacyRecord> legacy = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-`boundedElastic` có giới hạn và dành cho **đoạn blocking không tránh được**, không phải “thuốc chữa” cho mọi pipeline. Nó vẫn dùng thread đang chờ I/O và có thể đầy hàng đợi khi tải cao. Hãy đặt timeout, concurrency limit và lộ trình thay thư viện blocking bằng non-blocking API.
+`boundedElastic` has finite capacity and exists for **unavoidable blocking edges**, not as a cure-all for every pipeline. It still holds threads waiting on I/O and queues up under heavy load. Enforce timeouts, concurrency caps, and a migration plan to replace blocking dependencies with non-blocking APIs.
 
-Với Cassandra, **không nên chọn `CassandraTemplate` đồng bộ rồi bọc toàn bộ trong boundedElastic nếu `ReactiveCassandraTemplate` đã có sẵn**. Điều đó làm mất lợi ích và tăng độ phức tạp triển khai.
+For Cassandra, **never pick synchronous `CassandraTemplate` wrapped in `boundedElastic` when `ReactiveCassandraTemplate` is available**. That wastes threads and adds unnecessary complexity.
 
-**`subscribeOn`** thay scheduler ở phía nguồn của chuỗi, còn **`publishOn`** thay thread xử lý tín hiệu ở phía sau operator. Đừng sử dụng các operator này chỉ để tạo cảm giác “đang chạy async” mà không hiểu phần code nào thực sự gây block.
+**`subscribeOn`** selects the scheduler at the source of the chain, while **`publishOn`** switches the signal-processing thread downstream of the operator. Never sprinkle these operators just to feel "async" without knowing which call actually blocks.
 
-## 13. Backpressure và paging của Cassandra không phải cùng một cơ chế
+## 13. Backpressure and Cassandra paging are not the same mechanism
 
-Khi subscriber yêu cầu `request(n)`, Reactor điều phối **nhu cầu phát tín hiệu**, trong khi Cassandra/driver đọc dữ liệu theo **trang mạng (fetch/page size)**. Hai cơ chế phối hợp nhưng **không tương đương một-một**.
+When a subscriber requests `request(n)`, Reactor coordinates **signal demand**, whereas Cassandra and the driver read data in **network pages (fetch/page size)**. Both mechanisms cooperate, yet **are not one-to-one**.
 
 ~~~text
 Client / HTTP subscriber
@@ -566,41 +566,41 @@ Reactor Flux<EventRow>
 Spring Data reactive adapter
          |
          v
-Driver Cassandra (trang dữ liệu có fetch size riêng)
+Cassandra Driver (data pages with own fetch size)
          |
          v
 Cassandra replicas
 ~~~
 
-Một lần fetch của driver có thể nhận nhiều hàng hơn số hiện tại mà subscriber yêu cầu. Dữ liệu có thể được buffer ở tầng driver/framework; **không khẳng định `request(1)` tương đương một hàng đọc trên mạng**.
+A single driver fetch can receive more rows than the subscriber currently requested. Rows can buffer inside the driver or framework; **never claim `request(1)` equals one row read over the wire**.
 
-Các điểm cần thiết kế:
+Design points:
 
-1. **Query vẫn cần partition key và giới hạn hợp lý.** Reactive không cho phép đọc cả cluster miễn phí.
-2. **Paging state** gắn với mẫu CQL và bound parameters; API cursor công khai cần xác thực/ủy quyền, hạn dùng và bảo vệ chống sửa đổi.
-3. **`LIMIT` là giới hạn tổng hàng**, không giống số hàng trong một fetch page. `LIMIT 100` có thể khiến API chỉ bao giờ trả tối đa 100 hàng.
-4. **Cỡ trang và backpressure** giúp quản lý tài nguyên, không làm partition lớn tự nhỏ lại.
-5. Nếu HTTP client ngắt kết nối, Reactor có thể phát **cancel signal**. Một truy vấn đã gửi tới Cassandra vẫn có thể đang chạy/được replica xử lý; cancellation không phải rollback.
+1. **Queries still need partition keys and sensible bounds.** Reactive never makes cluster scans free.
+2. **Paging state** binds to CQL shape and parameters; public cursor APIs need authentication/authorization, expiry, and tamper protection.
+3. **`LIMIT` caps total rows**, unlike fetch page size. `LIMIT 100` ensures the query returns at most 100 rows overall.
+4. **Page size and backpressure** manage resource usage; they do not shrink oversized partitions.
+5. If the HTTP client disconnects, Reactor emits a **cancel signal**. A query already dispatched to Cassandra may still run on replicas; cancellation is not rollback.
 
-### Khi không nên đưa toàn bộ dữ liệu vào bộ nhớ
+### When not to load everything into memory
 
 ~~~java
-// Đường streaming, có thể phát dữ liệu theo tín hiệu của publisher.
+// Streaming path; emits items per publisher signals.
 Flux<EventSummary> items =
     service.recent(tenantId, day);
 
-// Chuyển thành danh sách: gom hết kết quả được phát trước khi hoàn tất.
+// Materializing into a list: retains every emitted result until completion.
 Mono<List<EventSummary>> all =
     service.recent(tenantId, day).collectList();
 ~~~
 
-`collectList()` là operator hợp lệ và **không tự gọi block**, nhưng nó **tích lũy toàn bộ dữ liệu được phát trong bộ nhớ**. Chỉ dùng cho tập có giới hạn và biết rõ kích thước; không thể thay thế cursor/page size cho dữ liệu rất lớn.
+`collectList()` is a valid operator and **does not call `block()`**, yet it **buffers all emitted results in memory**. Use it only for strictly bounded, known-size datasets; never use it in place of cursors/page sizes for huge datasets.
 
-## 14. JSON array, NDJSON và Server-Sent Events
+## 14. JSON arrays, NDJSON, and Server-Sent Events
 
-Một controller trả `Flux<EventSummary>` với `application/json` thường được WebFlux serialize thành một **JSON array**. Tùy codec, buffer và client, không nên hứa mỗi event được gửi ngay lập tức khi database phát một row.
+A controller returning `Flux<EventSummary>` with `application/json` is serialized by WebFlux into a **JSON array**. Depending on codecs, buffers, and clients, never promise each event flushes instantaneously as the database emits a row.
 
-Nếu API thật sự cần **streaming từng phần tử**, có thể cân nhắc **NDJSON** hoặc **Server-Sent Events (SSE)**:
+When an API truly needs **item-by-item streaming**, consider **NDJSON** or **Server-Sent Events (SSE)**:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -616,24 +616,24 @@ public Flux<EventSummary> stream(
 }
 ~~~
 
-Đây là **phác thảo method** đặt bên trong controller đã khai báo đường dẫn/field `service` ở mục 7; phần import và validation phải hợp nhất khi triển khai. NDJSON phát **mỗi đối tượng JSON trên một dòng**, không giống một JSON array. Cần giới hạn tốc độ phát, thời gian giữ kết nối, kích thước dữ liệu và xác thực request.
+This is a **method sketch** belonging inside the controller from Section 7 that declares the path and `service` field; unify imports and validation when implementing. NDJSON emits **one JSON object per line** rather than a single JSON array. Cap emission rate, connection duration, payload size, and enforce request authentication.
 
-SSE thích hợp khi server cần liên tục thông báo sự kiện mới. Tuy nhiên **Cassandra không tự biến truy vấn SELECT thành một subscription thay đổi thời gian thực**; để phát dữ liệu mới liên tục, thường cần nguồn event/queue riêng thay vì polling Cassandra không giới hạn.
+SSE fits when the server pushes continuous updates. However, **Cassandra does not turn a `SELECT` query into a real-time change stream**; continuous push feeds usually need a dedicated event source/queue rather than unbounded Cassandra polling.
 
-## 15. Ghi dữ liệu reactive: hiệu ứng chỉ xảy ra khi subscribe
+## 15. Reactive writes: side effects happen only on subscribe
 
-Ví dụ thêm sự kiện:
+Example creating an event:
 
 ~~~java
 public Mono<EventRow> create(EventRow event) {
-    // Caller/controller sẽ subscribe qua WebFlux.
+    // Caller/controller subscribes via WebFlux.
     return repository.save(event);
 }
 ~~~
 
-Lời gọi `repository.save(event)` trả publisher. Với các publisher reactive thông thường, thao tác thực sự được kích hoạt khi subscription diễn ra. Không gọi `subscribe()` trong service rồi lập tức trả HTTP 201, vì database có thể chưa ghi xong và lỗi không còn gắn với response.
+`repository.save(event)` returns a publisher. With standard reactive publishers, execution triggers upon subscription. Never call `subscribe()` inside the service and immediately return HTTP 201, because the database write may not have finished and errors detach from the response.
 
-Nếu cần một endpoint ghi:
+A write endpoint:
 
 ~~~java
 @PostMapping
@@ -647,13 +647,13 @@ public Mono<ResponseEntity<EventSummary>> create(
 }
 ~~~
 
-Đoạn mã là **phác thảo** minh họa ghép publisher: `CreateEventRequest`, `createAuthorized` và route/authorization cần được định nghĩa theo nghiệp vụ thực tế. Có thể chọn nhận một DTO trực tiếp thay vì `Mono<DTO>` khi body nhỏ; điều quan trọng là luồng service/database không block.
+This is a **sketch** illustrating publisher composition: `CreateEventRequest`, `createAuthorized`, routes, and authorization must be defined per business requirements. Accepting a direct DTO instead of `Mono<DTO>` works too for small bodies; what matters is keeping the service and database flow non-blocking.
 
-**Ghi reactive không thay đổi ngữ nghĩa Cassandra:** `save` thông thường có thể là upsert theo primary key. Timeout không chắc chắn mutation đã thất bại. Retry cần ID/timestamp ổn định và tính idempotent thực của thao tác. Reactive transaction không tự biến nhiều bảng Cassandra thành transaction SQL có isolation/rollback tổng quát.
+**Reactive writes do not alter Cassandra semantics:** standard `save` acts as an upsert by primary key. Timeouts never prove a mutation failed. Retries require stable IDs/timestamps and genuine idempotence. Reactive transactions do not turn multiple Cassandra tables into SQL transactions with global isolation or rollback.
 
-## 16. Xử lý timeout, retry và lỗi theo mục đích
+## 16. Handling timeouts, retries, and errors intentionally
 
-Một chuỗi đọc có timeout:
+A read chain with a timeout:
 
 ~~~java
 import java.time.Duration;
@@ -670,11 +670,11 @@ public Flux<EventSummary> recentWithDeadline(
 }
 ~~~
 
-`metrics` là service đo lường minh họa; cần định nghĩa khi triển khai. `timeout` ở Reactor giới hạn việc chờ tín hiệu trong publisher; với `Flux` nó còn có thể áp dụng tới **khoảng chờ giữa các tín hiệu**, không nhất thiết là một **deadline tổng cho toàn HTTP request**. Nếu cần deadline tổng, thiết kế ở tầng request/gateway và driver sao cho nhất quán.
+`metrics` is an illustrative metrics service to define during implementation. Reactor's `timeout` bounds waiting inside the publisher; on `Flux` it can apply to **gaps between signals**, not necessarily an **overall HTTP request deadline**. For overall deadlines, coordinate request/gateway deadlines and driver timeouts consistently.
 
-**Không coi timeout là rollback.** Một query Cassandra đã gửi có thể vẫn hoàn tất ở server sau khi client ngừng chờ. Điều này đặc biệt quan trọng với ghi.
+**Never treat timeouts as rollbacks.** A dispatched Cassandra query may still complete on the server after the client stops waiting—critical for writes.
 
-Ví dụ cách dùng retry **chỉ để cân nhắc với truy vấn đọc idempotent**:
+Example retry **strictly for idempotent read queries**:
 
 ~~~java
 import java.time.Duration;
@@ -687,62 +687,62 @@ Flux<EventSummary> retryingRead = service.recent(tenantId, day)
     );
 ~~~
 
-`isTransientReadFailure` là predicate do ứng dụng định nghĩa dựa trên loại exception và khả năng phục hồi, **không retry tất cả exception**. Cần cân bằng retry của Reactor với retry policy của Java Driver/gateway để tránh request storm.
+`isTransientReadFailure` is an application-defined predicate inspecting exception type and recoverability—**never retry all exceptions**. Balance Reactor retries against Java Driver and gateway retry policies to avoid request storms.
 
-Đối với ghi:
+For writes:
 
-- Counter increment và list append **không mặc định idempotent**.
-- LWT/`IF` cần phân biệt `applied=false` sau retry với lần trước đã thành công nhưng mất phản hồi.
-- Ghi TTL hoặc write timestamp mới khi replay có thể thay đổi hiệu ứng.
-- Không retry lỗi cú pháp, schema, validation hay thiếu quyền.
+- Counter increments and list appends are **not idempotent by default**.
+- LWT/`IF` writes must distinguish `applied=false` on retry from an earlier attempt that succeeded before a dropped response.
+- Replaying TTLs or new write timestamps can change expiration/LWW outcomes.
+- Never retry syntax, schema, validation, or authorization errors.
 
-**Anti-pattern nguy hiểm:**
+**Dangerous anti-pattern:**
 
 ~~~java
-// SAI: outage Cassandra bị biến thành "không có sự kiện".
+// WRONG: Cassandra outages turn into "no events found."
 return repository.findRecent(tenantId, day)
     .onErrorResume(error -> Flux.empty());
 ~~~
 
-Trả danh sách rỗng khi database không truy cập được có thể làm người dùng hoặc hệ thống đối soát hiểu sai dữ liệu. Hãy phân biệt **không tìm thấy** với **truy vấn thất bại**, trả mã lỗi HTTP thích hợp và ghi metrics.
+Returning an empty list while the database is unreachable misleads users and reconciliation jobs. Distinguish **not found** from **query failure**, return appropriate HTTP status codes, and record metrics.
 
-## 17. WebFlux bảo mật và Reactor Context
+## 17. Securing WebFlux and Reactor Context
 
-Một HTTP request cần đi qua bước xác thực/ủy quyền reactive trước khi đọc partition của tenant. Trong hệ thống dùng Spring Security reactive:
+HTTP requests must pass reactive authentication/authorization before reading a tenant's partition. With reactive Spring Security:
 
-- Xác thực Bearer token/cookie bằng filter chain tương thích WebFlux.
-- Lấy principal từ **reactive security context**, không tin một `tenantId` đến từ query/header là đã được cấp quyền.
-- Kiểm tra quyền **tại mỗi request**, kể cả request được gửi lại sau timeout.
-- Tránh thư viện ACL chặn I/O trên event loop; nếu phải gọi DB/HTTP khác, chọn reactive client.
-- Không đặt thông tin nhận dạng nhạy cảm vào log/tracing một cách tùy tiện.
+- Validate Bearer tokens/cookies via WebFlux-compatible security filters.
+- Extract the principal from the **reactive security context**, never trusting a raw `tenantId` in URLs or headers as authorization.
+- Re-check permissions **on every request**, including retries after timeouts.
+- Avoid blocking ACL libraries on the event loop; use reactive clients for external DB/HTTP checks.
+- Never leak sensitive identity details into logs or traces carelessly.
 
-**ThreadLocal không mặc nhiên đi theo một Reactor chain** khi nó chuyển thread. Nếu cần request ID, trace ID hoặc thông tin ngữ cảnh xuyên asynchronous boundary, dùng **Reactor Context** và tích hợp observability tương ứng, không tự suy từ tên thread.
+**`ThreadLocal` does not follow a Reactor chain automatically** across thread hops. To carry request IDs, trace IDs, or context across async boundaries, use **Reactor Context** and compatible observability bridges rather than inferring from thread names.
 
-Ví dụ minh họa ghi thêm request ID vào Reactor Context:
+Example attaching a request ID to Reactor Context:
 
 ~~~java
 Mono<EventRow> operation = repository.findById(key)
     .contextWrite(context -> context.put("requestId", requestId));
 ~~~
 
-`contextWrite` giúp subscriber/upstream có thể truy cập context bằng các operator phù hợp như `deferContextual`. Nó **không tự biến requestId thành CQL bind parameter**, không thay thế propagation của framework tracing và không tạo authorization.
+`contextWrite` makes the context accessible to subscribers/upstream via operators like `deferContextual`. It **does not turn `requestId` into a CQL bind parameter**, does not replace tracing framework propagation, and does not enforce authorization.
 
-## 18. Đường đi non-blocking phải được kiểm tra ở nhiều cấp
+## 18. Verifying the non-blocking path across multiple levels
 
-Một chiến lược kiểm thử thực tế gồm ít nhất bốn mức:
+A realistic test strategy covers at least four layers:
 
-| Mức kiểm thử | Công cụ | Điều có thể chứng minh | Điều chưa chứng minh |
+| Test layer | Tool | What it proves | What it does not prove |
 | --- | --- | --- | --- |
-| **Publisher unit test** | `StepVerifier` | Tín hiệu data/complete/error, thứ tự subscribe, security gate | Driver thực sự không chặn |
-| **Controller test** | `WebTestClient` | Route, binding, JSON, HTTP status, Publisher được WebFlux subscribe | Cassandra/driver thật có hoạt động không |
-| **Blocking detection** | BlockHound (khi tương thích) | Một số lời gọi blocking chạy trên non-blocking scheduler/thread | Mọi nguồn blocking đều được phát hiện |
-| **Integration/load test** | Cassandra test cluster + WebFlux + metrics | Đường truy cập thật, timeout, paging, độ trễ, thread behavior | Không tự chứng minh mọi tình huống production |
+| **Publisher unit tests** | `StepVerifier` | Data/complete/error signals, subscription order, security gates | Real driver does not block |
+| **Controller tests** | `WebTestClient` | Routes, binding, JSON, HTTP statuses, WebFlux subscribes to Publisher | Real Cassandra/driver works |
+| **Blocking detection** | BlockHound (where compatible) | Known blocking calls on non-blocking threads/schedulers | Every possible blocking source is caught |
+| **Integration / load tests** | Test Cassandra cluster + WebFlux + metrics | Real access path, timeouts, paging, latency, thread behavior | Every production edge case automatically |
 
-**Mục tiêu là phủ toàn đường đi**, không chỉ kiểm tra một unit test gọi `StepVerifier.create(Flux.just(...))` rồi kết luận ứng dụng đã non-blocking.
+**The goal is end-to-end verification**, not running one unit test with `StepVerifier.create(Flux.just(...))` and declaring the app non-blocking.
 
-## 19. StepVerifier: test publisher, sự kiện và subscription
+## 19. StepVerifier: testing publishers, events, and subscriptions
 
-Test service với repository/policy giả lập, dùng `PublisherProbe` để xác nhận publisher đọc Cassandra **chưa được subscribe trước khi WebFlux/service subscriber thực sự subscribe**.
+Test the service with mocked repositories/policies and `PublisherProbe` to confirm the Cassandra read publisher **is not subscribed until the WebFlux/service subscriber actually subscribes**.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -798,17 +798,17 @@ class EventServiceTest {
 }
 ~~~
 
-Test này xác minh **composition/lazy subscription và mapping** của đường service. Nó **không chứng minh Cassandra thật không chặn**, vì repository đang được mock và probe chỉ phát dữ liệu trong bộ nhớ. Đó là lý do phải có integration test và công cụ phát hiện blocking ở các mục sau.
+This test verifies **service-level composition, lazy subscription, and mapping**. It **does not prove real Cassandra is non-blocking**, because the repository is mocked and the probe emits in-memory data. That is why integration tests and blocking detection in the following sections are essential.
 
-### Test authorization chặn database trước khi query
+### Testing authorization blocks DB queries
 
-Vì service dùng `Flux.defer`, có thể kiểm tra rằng khi policy từ chối quyền, repository không bị gọi:
+Because the service uses `Flux.defer`, you can prove that when authorization denies access, the repository is never touched:
 
 ~~~java
 when(access.requireRead(tenant))
     .thenReturn(Mono.error(
         new org.springframework.security.access.AccessDeniedException(
-            "Không có quyền")));
+            "Access denied")));
 
 StepVerifier.create(service.recent(tenant, day))
     .expectError(
@@ -818,11 +818,11 @@ StepVerifier.create(service.recent(tenant, day))
 verifyNoInteractions(repository);
 ~~~
 
-Đoạn trên là **bổ sung cho một test case mới** có các biến `tenant`, `day`, `repository`, `access`, `service` được khởi tạo trước khi subscribe; cần thêm Spring Security dependency nếu dùng class `AccessDeniedException`. Có thể dùng một exception nội bộ tương đương trong unit test nếu ứng dụng chưa dùng Spring Security.
+This snippet is **an addition for a new test case** where `tenant`, `day`, `repository`, `access`, and `service` are initialized beforehand; include the Spring Security dependency if using `AccessDeniedException`, or substitute an equivalent internal exception if Spring Security is absent.
 
-## 20. WebTestClient: kiểm tra HTTP endpoint
+## 20. WebTestClient: testing HTTP endpoints
 
-`WebTestClient` cho phép kiểm tra WebFlux request/response mà không cần biến publisher thành blocking list trong controller.
+`WebTestClient` tests WebFlux requests and responses without converting publishers into blocking lists in the controller.
 
 ~~~java
 import static org.mockito.Mockito.*;
@@ -866,13 +866,13 @@ class EventControllerTest {
 }
 ~~~
 
-Test này kiểm tra **routing, argument binding, HTTP status, JSON serialization** ở lớp controller. Cách `bindToController` không tự nạp mọi security filter hoặc cấu hình ứng dụng thật; cần test thêm **request không có token, token sai tenant, lỗi driver và latency** bằng application context phù hợp.
+This tests **routing, argument binding, HTTP status, and JSON serialization** at the controller slice. `bindToController` does not load full security filters or real application configuration; add tests for **missing tokens, wrong-tenant tokens, driver errors, and latency** using a full application context.
 
-Nếu dùng `@WebFluxTest`, hãy biết đó là **test slice**; các bean Cassandra/security tùy biến có thể không được load trừ khi cấu hình rõ. Kiểm tra dependency Spring Boot test theo version của dự án.
+If using `@WebFluxTest`, remember it is a **test slice**; custom Cassandra and security beans may not load unless explicitly wired. Check Spring Boot test dependencies for your project version.
 
-## 21. BlockHound: phát hiện một số blocking call bị giấu
+## 21. BlockHound: catching hidden blocking calls
 
-**BlockHound** là công cụ tùy chọn giúp phát hiện các lời gọi blocking đã biết chạy trên thread được đánh dấu non-blocking. Một smoke test độc lập:
+**BlockHound** is an optional tool that detects known blocking calls running on threads marked non-blocking. Standalone smoke test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -885,11 +885,11 @@ import reactor.test.StepVerifier;
 class BlockingDetectionTest {
     @Test
     void catchesSleepOnNonBlockingScheduler() {
-        // Trong bộ test thật, cài BlockHound một lần từ sớm.
+        // In a real test suite, install BlockHound once early.
         BlockHound.install();
 
         Mono<String> blocking = Mono.fromCallable(() -> {
-            Thread.sleep(10); // Cố ý để chứng minh phát hiện block.
+            Thread.sleep(10); // Intentional to prove block detection.
             return "done";
         }).subscribeOn(Schedulers.parallel());
 
@@ -900,151 +900,151 @@ class BlockingDetectionTest {
 }
 ~~~
 
-Ví dụ này **cố ý chứa `Thread.sleep` chỉ trong test**, không phải code production. BlockHound phải được khởi tạo đúng lúc và tương thích với JDK/Reactor/agent instrumentation. Một số JDK mới cần cờ JVM hoặc cấu hình plugin phù hợp; nếu BlockHound không cài được, **không diễn giải test bỏ qua như bằng chứng đường đi non-blocking**.
+This example **intentionally puts `Thread.sleep` inside a test**, never production code. BlockHound must be initialized early and compatible with your JDK, Reactor, and agent instrumentation. Newer JDKs may require JVM flags or build-plugin configuration; if BlockHound cannot install, **never interpret skipped tests as proof of a non-blocking path**.
 
-### Những điểm BlockHound không thay thế
+### What BlockHound does not replace
 
-- Không đo hiệu năng endpoint Cassandra thật.
-- Không bảo đảm phát hiện mọi loại blocking library, native call hoặc CPU-bound operation.
-- Không chứng minh rằng một query đã dùng partition key đúng hay replica khỏe mạnh.
-- Không thay thế profiling, async thread dump, runtime metrics và load test.
+- Does not measure real Cassandra endpoint performance.
+- Does not guarantee catching every blocking library, native call, or CPU-bound stall.
+- Does not prove a query uses a valid partition key or replicas are healthy.
+- Does not replace profiling, async thread dumps, runtime metrics, and load testing.
 
-**Đừng dùng cách kiểm tra tên thread một cách đơn giản** như `Thread.currentThread().getName().contains("reactor")` rồi kết luận mọi chỗ đều non-blocking. Reactor có thể chuyển scheduler hợp lệ; điều cần tìm là **lời gọi I/O chặn thật** trên non-blocking thread.
+**Never use naive thread-name checks** like `Thread.currentThread().getName().contains("reactor")` to declare everything non-blocking. Reactor legitimately hops schedulers; what matters is detecting **actual blocking I/O** on non-blocking threads.
 
-## 22. Integration test với Cassandra thật
+## 22. Integration testing against real Cassandra
 
-Sau unit/controller tests, cần test đường đi:
+After unit and controller tests, test the full path:
 
 ~~~text
-WebTestClient / HTTP thật
+WebTestClient / real HTTP
     -> WebFlux filters/security
     -> EventController
     -> EventService
     -> ReactiveCassandraRepository / Template
-    -> Driver async
+    -> Async Driver
     -> Cassandra test cluster
     -> Response
 ~~~
 
-Có thể dùng Testcontainers Cassandra hoặc một cluster test được quản lý. Quy trình:
+Use Testcontainers Cassandra or a managed test cluster. Procedure:
 
-1. **Khởi động cluster thử nghiệm**, chuẩn bị keyspace/bảng với schema đúng CQL, đưa dữ liệu fixture có nhiều tenant/ngày.
-2. Chạy ứng dụng bằng cấu hình WebFlux/reactive và trỏ driver tới cluster test; kiểm tra local datacenter, credentials và schema action.
-3. Gửi request của tenant có quyền, xác minh status 200, JSON, đúng thứ tự clustering và không rò dữ liệu tenant khác.
-4. Gửi request tenant không được phép, xác minh 403 hoặc chính sách 404, **không truy vấn sai partition**.
-5. Thử không có hàng, lỗi kết nối, timeout, replica chậm và dữ liệu TTL hết hạn.
-6. Kiểm tra driver metrics, Netty event-loop latency, request concurrency và thread dump khi tải tăng.
-7. Kiểm tra cancel/timeout/retry, bảo đảm không có lời gọi `block()`/`get()` nằm trên event loop.
+1. **Start the test cluster**, create keyspace/tables with exact CQL schema, and seed fixtures across multiple tenants/days.
+2. Boot the app with WebFlux/reactive configuration pointing at the test cluster; verify local datacenter, credentials, and schema action.
+3. Send requests from an authorized tenant; assert HTTP 200, JSON, clustering order, and zero cross-tenant leakage.
+4. Send requests for an unauthorized tenant; assert 403 (or 404 policy) and **no wrong-partition queries**.
+5. Exercise missing rows, connection errors, timeouts, slow replicas, and expired TTL data.
+6. Inspect driver metrics, Netty event-loop latency, request concurrency, and thread dumps under rising load.
+7. Test cancellations, timeouts, and retries, confirming zero `block()`/`get()` calls on the event loop.
 
-**Mock `Mono.just(...)` không thay thế integration test**. Và ngay cả integration test thành công cũng không chứng minh hệ thống sẽ không block trong mọi trường hợp tải, lỗi mạng, payload lớn hoặc library phụ trợ.
+**Mocking `Mono.just(...)` never replaces integration tests**. And even passing integration tests do not prove zero blocking under every production load pattern, network fault, huge payload, or auxiliary library.
 
-### Một test môi trường thật phải đo những gì?
+### What should a real-environment test measure?
 
-| Chỉ số | Vì sao cần? |
+| Metric | Why it is needed |
 | --- | --- |
-| HTTP p50/p95/p99 latency | Thấy đuôi trễ khi concurrent requests tăng |
-| Event-loop execution delay/stall | Phát hiện thread xử lý request bị giữ quá lâu |
-| Cassandra driver in-flight requests | Phát hiện saturation của connection/host |
-| Driver request timeout/unavailable/retry | Biết khi nào service đang quá tải cluster |
-| Active subscriptions và cancel | Xem API/client ngắt kết nối bất thường |
-| BoundedElastic active/queued tasks | Phát hiện legacy blocking đang bị đẩy sang scheduler |
-| Số partition, page size, row payload | Kiểm soát chi phí query và memory |
-| JVM heap, GC, CPU | Phân biệt blocking I/O với CPU hoặc allocation pressure |
+| HTTP p50/p95/p99 latency | Exposes tail latency as concurrency grows |
+| Event-loop execution delay/stall | Detects threads held too long |
+| Cassandra driver in-flight requests | Reveals connection/host saturation |
+| Driver request timeouts/unavailable/retries | Shows when the service is overloading the cluster |
+| Active subscriptions and cancellations | Tracks abnormal client/API disconnects |
+| BoundedElastic active/queued tasks | Reveals legacy blocking work spilling onto the scheduler |
+| Partition counts, page sizes, row payloads | Keeps query cost and memory bounded |
+| JVM heap, GC, CPU | Separates blocking I/O from CPU or allocation pressure |
 
-Không log access token, cursor nhạy cảm hoặc toàn bộ dữ liệu cá nhân chỉ để debug slow requests. Dùng request ID/tracing được kiểm soát để liên kết các sự kiện.
+Never log access tokens, sensitive cursors, or full personal data just to debug slow requests. Use controlled request IDs and tracing to correlate events.
 
-## 23. Khi load test, tránh những kết luận sai
+## 23. Avoid drawing wrong conclusions during load tests
 
-Giả sử WebFlux giữ throughput khá tốt ở 100 request đồng thời nhưng tăng latency mạnh tại 5.000 request. Nguyên nhân có thể là:
+Suppose WebFlux holds strong throughput at 100 concurrent requests yet spikes latency at 5,000 requests. Root causes can include:
 
-- **Hot partition** ở Cassandra; nhiều request tranh cùng nhóm replica.
-- **Throttling/queueing của driver**; số kết nối/in-flight query đạt ngưỡng.
-- **Blocking call** ở middleware security/logging/caching mà unit test bỏ sót.
-- **CPU-bound JSON serialization**, payload lớn hoặc `collectList()` ngốn heap.
-- **Tombstone scanning** do TTL/xóa làm truy vấn đọc chậm.
-- **Fan-out** từ `flatMap` trên nhiều ngày mà không giới hạn concurrency.
-- **Retry storm** khi Cassandra timeout hoặc một host bị lỗi.
+- **Hot partitions** in Cassandra; thousands of requests contending on the same replica set.
+- **Driver throttling/queuing**; connections or max in-flight requests hitting limits.
+- **Hidden blocking calls** in security, logging, or caching middleware missed by unit tests.
+- **CPU-bound JSON serialization**, huge payloads, or `collectList()` heap bloat.
+- **Tombstone scanning** from TTLs/deletes slowing down reads.
+- **Unbounded fan-out** from `flatMap` across many days.
+- **Retry storms** when Cassandra times out or a host fails.
 
-Chọn hướng khắc phục theo số liệu: tối ưu partition key/bucket, projection, paging, concurrency limit, timeout, cache, pooling, tracing hoặc thay thư viện blocking. **Tăng thread pool không làm Cassandra partition nóng biến mất**; thêm `publishOn` cũng không tự làm query nhanh hơn.
+Target fixes using measurements: optimize partition keys/buckets, projections, paging, concurrency caps, timeouts, caching, pooling, tracing, or replace blocking libraries. **Growing thread pools will not make a hot Cassandra partition disappear**; sprinkling `publishOn` will not speed up a slow query either.
 
-## 24. Những anti-pattern phổ biến
+## 24. Common anti-patterns
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Trả `Mono.just(cassandraTemplate.selectOneById(...))` | Phép DB đồng bộ đã chạy trước khi tạo publisher | Dùng `ReactiveCassandraTemplate` hoặc async adapter |
-| Gọi `block()` trong controller | Chặn request thread, dễ làm nghẽn event loop | Trả publisher cho WebFlux |
-| Gọi `subscribe()` trong service | Side effect chạy tách khỏi HTTP lifecycle, lỗi/cancel khó quản lý | Ghép bằng `flatMap`/`then` rồi trả publisher |
-| Gọi `Thread.sleep()` trong `map` | Chặn thread phát tín hiệu | Dùng timer non-blocking hoặc scheduler riêng cho legacy |
-| Nghĩ `Flux` đọc vô hạn là an toàn | Heap/driver/network/partition bị quá tải | Giới hạn query, page size, concurrency và cursor |
-| Bỏ security trước repository | Có thể đọc dữ liệu tenant khác | Reactive authorization trước truy vấn và binding đúng |
-| Dùng `onErrorResume(... Flux.empty())` cho mọi lỗi | Outage bị hiểu thành không có dữ liệu | Phân loại lỗi, trả HTTP status phù hợp |
-| Retry mọi lỗi database | Tăng tải khi outage; ghi không idempotent bị lặp | Predicate theo loại lỗi và semantics |
-| `collectList()` cho hàng triệu hàng | Tích lũy tất cả kết quả, ngốn heap | Pagination/streaming và giới hạn hàng |
-| Dùng `CassandraTemplate` đồng bộ dù có reactive API | Tốn thread, giảm khả năng mở rộng | `ReactiveCassandraTemplate` |
-| Chỉ test `Flux.just(...)` rồi tuyên bố non-blocking | Không có đường driver thật | WebTestClient + integration + BlockHound/metrics |
-| Nhầm `LIMIT` với page size | Không thể đọc quá tổng limit dù còn state | Thiết kế cursor/fetch size rõ |
-| Dùng `@Transactional` và mong ACID đa bảng | CQL Cassandra không có transaction SQL tổng quát | Thiết kế LWT/idempotency/reconciliation nếu cần |
+| Returning `Mono.just(cassandraTemplate.selectOneById(...))` | Synchronous DB call executes before publisher assembly | Use `ReactiveCassandraTemplate` or a real async adapter |
+| Calling `block()` in a controller | Blocks request thread, risks stalling event loop | Return the publisher to WebFlux |
+| Calling `subscribe()` in a service | Side effects detach from HTTP lifecycle, losing error/cancel tracking | Chain with `flatMap`/`then` and return the publisher |
+| Calling `Thread.sleep()` in `map` | Blocks signal-emitting thread | Use non-blocking timers or isolated scheduler for legacy code |
+| Thinking infinite `Flux` reads are safe | Overloads heap, driver, network, and partitions | Bound queries, page sizes, concurrency, and cursors |
+| Skipping security before repository calls | Risk of reading another tenant's data | Enforce reactive authorization before querying and bind properly |
+| Using `onErrorResume(... Flux.empty())` for all errors | Disguises outages as empty data | Classify errors and return appropriate HTTP status codes |
+| Retrying every database error | Amplifies outages; repeats non-idempotent writes | Filter predicates by error type and write semantics |
+| `collectList()` on millions of rows | Buffers all rows in memory, blows heap | Pagination/streaming with row limits |
+| Using sync `CassandraTemplate` despite reactive API | Wastes threads, limits scalability | Use `ReactiveCassandraTemplate` |
+| Testing only `Flux.just(...)` and claiming non-blocking | Exercises no real driver path | `WebTestClient` + integration + BlockHound/metrics |
+| Confusing `LIMIT` with page size | Cannot read past total limit even with paging state | Separate cursor/fetch-size contracts clearly |
+| Using `@Transactional` expecting multi-table ACID | Cassandra CQL lacks general SQL transactions | Design LWT/idempotency/reconciliation when needed |
 
-## 25. Checklist triển khai WebFlux + Reactive Cassandra
+## 25. WebFlux + Reactive Cassandra deployment checklist
 
-- [ ] Runtime HTTP thực sự là WebFlux trong cấu hình đang dùng.
-- [ ] Dependency Cassandra dùng starter reactive, repository/template reactive.
-- [ ] Entity và primary key khớp CQL; query dùng đủ partition key.
-- [ ] Danh sách chọn projection nhỏ, giới hạn hàng, page size và phạm vi ngày/bucket.
-- [ ] Controller/service trả `Mono`/`Flux`, không gọi `block()`, `join()` hay `subscribe()` tùy tiện.
-- [ ] Authorization/tenant validation nằm trước truy vấn, dùng principal đã xác thực.
-- [ ] Không có CassandraTemplate, JDBC, RestTemplate hoặc filesystem blocking trên event loop.
-- [ ] Chỉ cô lập legacy blocking vào `boundedElastic` với giới hạn và timeout.
-- [ ] Có backpressure/concurrency limit và phân biệt driver paging với Reactive Streams demand.
-- [ ] Đã thiết kế error mapping, timeout và retry phù hợp đọc/ghi.
-- [ ] Không coi cancellation hay timeout là rollback một mutation Cassandra.
-- [ ] Test service bằng StepVerifier/PublisherProbe và controller bằng WebTestClient.
-- [ ] Test authorization bị từ chối không truy vấn DB, kiểm tra cross-tenant.
-- [ ] Có integration test qua Cassandra thật, kiểm tra blocking instrumentation và metrics.
-- [ ] Quan sát p95/p99, event-loop stalls, in-flight requests, retry, memory, tombstone.
+- [ ] Active HTTP runtime is genuinely WebFlux under the deployed configuration.
+- [ ] Cassandra dependencies use the reactive starter and reactive repositories/templates.
+- [ ] Entities and primary keys match CQL; queries supply complete partition keys.
+- [ ] List endpoints use lean projections, row limits, tuned page sizes, and bounded date/bucket ranges.
+- [ ] Controllers/services return `Mono`/`Flux` without calling `block()`, `join()`, or detached `subscribe()`.
+- [ ] Authorization/tenant validation runs before queries using an authenticated principal.
+- [ ] Zero synchronous `CassandraTemplate`, JDBC, `RestTemplate`, or blocking filesystem I/O on the event loop.
+- [ ] Legacy blocking code is strictly isolated on `boundedElastic` with concurrency caps and timeouts.
+- [ ] Backpressure/concurrency limits are configured, distinguishing driver paging from Reactive Streams demand.
+- [ ] Error mapping, timeouts, and retries match read/write semantics.
+- [ ] Cancellations and timeouts are never treated as rollbacks of Cassandra mutations.
+- [ ] Services are tested with `StepVerifier`/`PublisherProbe` and controllers with `WebTestClient`.
+- [ ] Denied authorization paths are tested to ensure zero DB queries and no cross-tenant access.
+- [ ] Real Cassandra integration tests, blocking instrumentation, and metrics are verified.
+- [ ] Monitoring tracks p95/p99, event-loop stalls, in-flight requests, retries, memory, and tombstones.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-check questions
 
-**Câu 1.** Controller trả `Flux<EventRow>` có đủ chứng minh toàn API non-blocking không?
+**Question 1.** Does a controller returning `Flux<EventRow>` prove the entire API is non-blocking?
 
-**Đáp án:** Không. Nếu service/security/template gọi blocking I/O, đường đi vẫn chặn event loop. Cần kiểm tra toàn tuyến.
+**Answer:** No. If services, security filters, or templates perform blocking I/O, the path still stalls the event loop. Verify the entire chain.
 
-**Câu 2.** Vì sao không gọi `subscribe()` trực tiếp trong service?
+**Question 2.** Why shouldn't you call `subscribe()` directly inside a service?
 
-**Đáp án:** Vì WebFlux phải quản lý subscription theo HTTP lifecycle. Tự subscribe tạo một nhánh xử lý riêng khó liên kết lỗi, cancel/backpressure và kết quả với response.
+**Answer:** WebFlux must manage the subscription tied to the HTTP lifecycle. Manual `subscribe()` forks a detached flow that breaks error propagation, cancellation/backpressure, and response coordination.
 
-**Câu 3.** `ReactiveCassandraRepository` khác `CassandraRepository` ở đặc điểm quan trọng nào?
+**Question 3.** What is the key difference between `ReactiveCassandraRepository` and `CassandraRepository`?
 
-**Đáp án:** Repository reactive trả publisher `Mono`/`Flux` và sử dụng đường I/O bất đồng bộ; repository đồng bộ có các lời gọi trả kết quả trực tiếp có thể chặn thread gọi.
+**Answer:** Reactive repositories return `Mono`/`Flux` publishers over asynchronous I/O paths; synchronous repositories execute calls returning values directly that can block the calling thread.
 
-**Câu 4.** Có thể dùng `CassandraTemplate.selectOneById(...)` trong `Mono.just(...)` để làm nó non-blocking không?
+**Question 4.** Can wrapping `CassandraTemplate.selectOneById(...)` inside `Mono.just(...)` make it non-blocking?
 
-**Đáp án:** Không. Đối số của `Mono.just(...)` được tính trước khi publisher hình thành. Dùng `ReactiveCassandraTemplate` hoặc adapter async thực sự.
+**Answer:** No. The argument to `Mono.just(...)` evaluates eagerly before the publisher is formed. Use `ReactiveCassandraTemplate` or a genuine async adapter.
 
-**Câu 5.** `StepVerifier` với mock repository có chứng minh driver Cassandra không block không?
+**Question 5.** Does `StepVerifier` with a mocked repository prove the Cassandra driver does not block?
 
-**Đáp án:** Không. Nó kiểm tra tín hiệu/composition của publisher trong test. Cần integration test và detection/metrics để đánh giá driver và middleware.
+**Answer:** No. It only tests publisher signals and composition in memory. Integration tests and blocking detection/metrics are needed to evaluate the driver and middleware.
 
-**Câu 6.** Reactive backpressure có nghĩa `request(1)` chỉ fetch đúng một row trên mạng không?
+**Question 6.** Does reactive backpressure mean `request(1)` fetches strictly one row over the network?
 
-**Đáp án:** Không. Driver có cơ chế fetch pages/buffering; nhu cầu tín hiệu không ánh xạ 1:1 với request Cassandra.
+**Answer:** No. The driver fetches pages and buffers rows; signal demand does not map 1:1 to Cassandra network requests.
 
-**Câu 7.** Khi client cancel hoặc Reactor timeout một ghi, có thể khẳng định mutation chưa tới Cassandra không?
+**Question 7.** When a client cancels or Reactor times out a write, can you conclude the mutation never reached Cassandra?
 
-**Đáp án:** Không. Request có thể đã được coordinator/replica xử lý trước khi client ngừng chờ. Retry cần idempotency/reconciliation.
+**Answer:** No. The coordinator or replicas may already have processed the request before the client stopped waiting. Retries require idempotency and reconciliation.
 
-**Câu 8.** Khi phải dùng một thư viện file/HTTP blocking, làm gì?
+**Question 8.** What should you do when forced to use a blocking file or HTTP library?
 
-**Đáp án:** Ưu tiên thay bằng non-blocking API; nếu chưa thể, cô lập trong `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` và giới hạn concurrency/timeout.
+**Answer:** Prefer replacing it with a non-blocking API; if impossible for now, isolate it inside `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` with strict concurrency limits and timeouts.
 
-**Câu 9.** Tại sao `LIMIT 100` trong CQL không thay thế cursor pagination?
+**Question 9.** Why does `LIMIT 100` in CQL not replace cursor pagination?
 
-**Đáp án:** Nó giới hạn tổng số hàng của câu truy vấn, không cho phép tiếp tục tới hàng thứ 101. Cursor cần state/khóa tiếp tục và bảo vệ phạm vi truy vấn.
+**Answer:** It caps total rows returned by that query, offering no way to continue to row 101. Cursors need continuation state/keys and query-scope validation.
 
-**Câu 10.** Khi API WebFlux chậm, có nên tăng event-loop threads ngay?
+**Question 10.** When a WebFlux API is slow, should you immediately increase event-loop threads?
 
-**Đáp án:** Không mặc định. Phải đo blocking call, driver, hot partition, payload, CPU, GC, tombstone, fan-out và retry trước khi tối ưu đúng nút thắt.
+**Answer:** Not by default. Measure blocking calls, driver saturation, hot partitions, payload size, CPU, GC, tombstones, fan-out, and retries first to fix the real bottleneck.
 
 ---
 
-**Ghi nhớ:** tích hợp **Spring WebFlux + Spring Data Cassandra reactive** nghĩa là giữ **đường xử lý không chặn từ HTTP tới Cassandra async driver**, không chỉ đổi chữ ký method sang `Mono` hoặc `Flux`. Dùng `ReactiveCassandraRepository`/`ReactiveCassandraTemplate`, ghép pipeline bằng Reactor operators, kiểm tra quyền tenant trước truy vấn, kiểm soát partition/paging/concurrency, không chặn event loop và không retry mutation Cassandra thiếu idempotency. Muốn xác minh kỹ thuật, cần **StepVerifier cho tín hiệu**, **WebTestClient cho HTTP**, **BlockHound/profiling cho blocking** và **integration/load test với Cassandra thật**; không một bài test đơn lẻ nào thay thế toàn bộ kiểm chứng end-to-end.
+**Remember:** integrating **Spring WebFlux + reactive Spring Data Cassandra** means keeping **a non-blocking execution path from HTTP all the way to the async Cassandra driver**, not merely changing method signatures to `Mono` or `Flux`. Use `ReactiveCassandraRepository`/`ReactiveCassandraTemplate`, compose pipelines with Reactor operators, enforce tenant authorization before querying, bound partitions/paging/concurrency, never block the event loop, and never retry Cassandra mutations lacking idempotency. To verify rigorously, combine **`StepVerifier` for signals**, **`WebTestClient` for HTTP**, **BlockHound/profiling for blocking**, and **integration/load tests against real Cassandra**—no single test substitutes for end-to-end verification.

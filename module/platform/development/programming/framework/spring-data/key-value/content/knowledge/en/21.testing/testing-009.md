@@ -1,12 +1,12 @@
-# Kiểm tra thay đổi đối tượng qua tham chiếu được chia sẻ
+# Testing Object Mutation Through Shared References
 
-Khi làm việc với Spring Data KeyValue và Map adapter, cần hiểu sự khác nhau giữa **một object** và **các biến tham chiếu tới object đó**. Nếu hai biến cùng trỏ tới một instance mutable, thay đổi thông qua biến này sẽ được nhìn thấy khi đọc qua biến kia. Map trong Java lưu reference tới value được đưa vào; nó không tự tạo bản sao sâu của object.
+When working with Spring Data KeyValue and the Map adapter, it is important to understand the difference between **an object** and **variables referencing that object**. If two variables point to the same mutable instance, mutating it through one variable is visible when reading through the other. A Java Map stores a reference to the value put into it; it does not automatically create a deep copy of the object.
 
-Đặc tính này có thể ảnh hưởng tới kiểm thử repository và adapter. Với Map adapter lưu trực tiếp object, mutation trên một reference được chia sẻ có thể được nhìn thấy qua lần đọc khác ngay cả khi chưa gọi `update`. Nhưng khi đi qua `KeyValueTemplate`, converter có thể chuyển entity thành một representation rồi tạo instance mới khi đọc lại. Vì vậy, không được mặc định mọi đường truy cập đều giữ cùng object identity. Bài test cần xác định rõ đang kiểm tra reference semantics của adapter hay round-trip mapping của template.
+This trait can affect repository and adapter tests. With a Map adapter storing objects directly, mutating a shared reference can show up on subsequent reads even without calling `update`. However, when going through `KeyValueTemplate`, a converter may transform the entity into another representation and instantiate a new object when reading back. Therefore, never assume every access path preserves the same object identity. Tests must clearly specify whether they are verifying the adapter's reference semantics or the template's round-trip mapping.
 
-## 1. Phân biệt object identity và value equality
+## 1. Distinguishing Object Identity and Value Equality
 
-Xét một entity đơn giản:
+Consider a simple entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -42,7 +42,7 @@ public class Person {
 }
 ```
 
-Hai biến có thể tham chiếu tới cùng một instance:
+Two variables can reference the same instance:
 
 ```java
 Person original = new Person("p-101", "An");
@@ -54,19 +54,19 @@ assertThat(original.getName()).isEqualTo("An Nguyen");
 assertThat(alias).isSameAs(original);
 ```
 
-`alias = original` không sao chép object. Nó chỉ sao chép giá trị reference. Do đó, `alias` và `original` cùng trỏ tới một vùng object trong heap.
+`alias = original` does not copy the object. It only copies the reference value. Thus, `alias` and `original` both point to the same object in the heap.
 
-Hai khái niệm assertion cũng khác nhau:
+The two assertion concepts also differ:
 
-- `isSameAs(...)` kiểm tra hai biến có trỏ tới đúng cùng một instance hay không.
-- `isEqualTo(...)` kiểm tra equality theo `equals`; nếu entity không override `equals`, mặc định thường là so sánh identity.
-- So sánh từng property kiểm tra value nghiệp vụ mà không yêu cầu cùng instance.
+- `isSameAs(...)` checks whether two variables point to the exact same instance.
+- `isEqualTo(...)` checks equality via `equals`; if the entity does not override `equals`, the default is typically an identity comparison.
+- Comparing individual properties checks business values without requiring the same instance.
 
-Khi kiểm thử shared reference, dùng `isSameAs` hoặc JUnit `assertSame`. Khi kiểm thử mapping sau khi đọc, thường nên assert ID và các property thay vì buộc hai object phải cùng identity.
+When testing shared references, use `isSameAs` or JUnit `assertSame`. When testing mapping after reading, usually assert the ID and properties instead of forcing two objects to share identity.
 
-## 2. Map lưu reference, không tự clone object
+## 2. Maps Store References, Not Automatic Clones
 
-Với Java Map, thao tác `put(key, value)` lưu reference của value. Ví dụ:
+With a Java Map, `put(key, value)` stores the value's reference. For example:
 
 ```java
 import java.util.HashMap;
@@ -84,13 +84,13 @@ assertThat(person.getName()).isEqualTo("An Nguyen");
 assertThat(loaded).isSameAs(person);
 ```
 
-Map không gọi constructor để tạo một Person mới và cũng không sao chép các field. `people.get("p-101")` trả lại reference đã được lưu trước đó.
+The Map does not invoke a constructor to create a new Person, nor does it copy fields. `people.get("p-101")` returns the exact reference stored earlier.
 
-`ConcurrentHashMap` cũng không tự sao chép value. Nó cung cấp các bảo đảm đồng thời cho cấu trúc Map và một số thao tác trên key; các object mutable được lưu bên trong vẫn có thể bị thay đổi qua reference được chia sẻ.
+`ConcurrentHashMap` does not copy values either. It provides concurrency guarantees for the Map structure and certain key operations; mutable objects stored inside can still be mutated through shared references.
 
-## 3. Kiểm tra reference semantics ở tầng `KeyValueAdapter`
+## 3. Testing Reference Semantics at the `KeyValueAdapter` Layer
 
-Để xác minh adapter đang dùng có giữ nguyên reference hay không, có thể truy cập SPI của adapter trong test thông qua `KeyValueTemplate.execute(...)`. Cách này gọi trực tiếp `put` và `get` của adapter, không đi qua bước mapping/conversion entity của template:
+To verify whether the adapter in use preserves references, you can access the adapter SPI inside tests via `KeyValueTemplate.execute(...)`. This invokes `put` and `get` on the adapter directly, bypassing the template's entity mapping/conversion step:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -126,13 +126,13 @@ class SharedReferenceAdapterTest {
 }
 ```
 
-Test này dành cho cấu hình dùng Map adapter lưu object reference trực tiếp. `KeyValueAdapter.put(id, value, keyspace)` và `get(id, keyspace)` là thao tác ở tầng adapter; thứ tự tham số và API cần được xác nhận theo phiên bản Spring Data KeyValue của dự án.
+This test targets a configuration using a Map adapter that stores object references directly. `KeyValueAdapter.put(id, value, keyspace)` and `get(id, keyspace)` are adapter-layer operations; parameter ordering and API signatures should be verified against your project's Spring Data KeyValue version.
 
-Nếu thay adapter bằng backend tuần tự hóa value, adapter có thể lưu bytes/document và tạo object mới khi đọc. Trong trường hợp đó, `isSameAs(original)` không phải một bảo đảm chung của `KeyValueAdapter`; test cần mô tả đúng hợp đồng của adapter cụ thể.
+If you replace the adapter with a backend that serializes values, the adapter may store bytes/documents and instantiate new objects upon read. In that case, `isSameAs(original)` is not a general guarantee of `KeyValueAdapter`; tests must accurately reflect the contract of the specific adapter.
 
-## 4. Thay đổi qua reference có thể xuất hiện mà chưa gọi `update`
+## 4. Mutations Through References Can Appear Without Calling `update`
 
-Khi adapter giữ trực tiếp object reference, mutation trên object đã lấy ra có thể được nhìn thấy ngay qua cùng entry trong Map:
+When an adapter holds object references directly, mutating a retrieved object can immediately show up through the same Map entry:
 
 ```java
 Person original = new Person("p-ref-2", "Binh");
@@ -151,15 +151,15 @@ template.execute(adapter -> {
 });
 ```
 
-Trong trường hợp này, không có lệnh `adapter.put` thứ hai sau khi đổi tên. Entry trong Map vẫn trỏ tới object cũ, và object đó đã bị thay đổi. Điều này không có nghĩa adapter đã thực hiện một lệnh update mới; nó là hệ quả của việc value mutable được chia sẻ theo reference.
+In this case, there is no second `adapter.put` call after renaming. The Map entry still points to the old object, and that object was mutated. This does not mean the adapter executed a new update call; it is simply a consequence of mutable values being shared by reference.
 
-Hệ quả quan trọng với test: nếu chỉ gọi `find` lại rồi thấy property mới, chưa chắc thao tác `update` đã được thực thi. Muốn xác minh update path, cần test riêng rằng service gọi API ghi và kiểm tra kết quả qua một adapter/converter có semantics phù hợp.
+An important implication for tests: if you only call `find` again and observe the new property value, that does not prove an `update` operation actually ran. To verify the update path, explicitly test that the service invokes the write API and check the result via an adapter/converter with appropriate semantics.
 
-## 5. Tách biệt hành vi của `KeyValueTemplate`
+## 5. Separating `KeyValueTemplate` Behavior
 
-`KeyValueTemplate` làm việc ở tầng entity và có thể dùng converter để chuyển đổi object sang representation mà adapter lưu trữ. Vì vậy, đường đi qua template có thể khác với việc gọi trực tiếp `KeyValueAdapter.put/get`.
+`KeyValueTemplate` operates at the entity layer and may use a converter to transform objects into the representation stored by the adapter. Consequently, going through the template can behave differently from calling `KeyValueAdapter.put/get` directly.
 
-Ví dụ round-trip thông thường:
+Typical round-trip example:
 
 ```java
 @Test
@@ -179,13 +179,13 @@ void updatesEntityThroughTemplateAndReadsTheNewValue() {
 }
 ```
 
-Test này xác minh value sau khi gọi `update` được đọc lại với trạng thái mới. Nó không khẳng định `original`, `loaded` và `reloaded` là cùng một instance. Nếu cần biết converter/adapter đang dùng có preserve identity hay không, hãy kiểm tra điều đó bằng một assertion riêng và chỉ áp dụng cho cấu hình cụ thể.
+This test verifies that the value read back after calling `update` reflects the new state. It does not assert that `original`, `loaded`, and `reloaded` are the exact same instance. If you need to know whether the active converter/adapter preserves identity, verify that with a dedicated assertion and scope it strictly to that specific configuration.
 
-Không nên viết test tổng quát cho `KeyValueTemplate` luôn yêu cầu `assertThat(loaded).isSameAs(original)`. Điều đó gắn test với một chi tiết triển khai và có thể làm test sai khi converter hoặc adapter thay đổi.
+Do not write general-purpose `KeyValueTemplate` tests that always require `assertThat(loaded).isSameAs(original)`. That couples tests to an implementation detail and will break whenever the converter or adapter changes.
 
-## 6. Chia sẻ reference giữa nhiều biến trong cùng test
+## 6. Sharing References Across Multiple Variables in the Same Test
 
-Một test có thể vô tình tạo alias khi giữ lại entity gốc, entity được lấy ra và một biến khác cùng tham chiếu:
+A test can accidentally create aliases when retaining the original entity, the retrieved entity, and another variable referencing the same instance:
 
 ```java
 Person saved = new Person("p-alias-1", "Dung");
@@ -198,11 +198,11 @@ assertThat(observer.getName()).isEqualTo("Dung Le");
 assertThat(saved.getName()).isEqualTo("Dung Le");
 ```
 
-Ba biến không phải ba bản sao. Chúng cùng trỏ tới một object. Nếu test mong muốn một snapshot trước khi mutation, phải tạo bản sao độc lập thay vì gán reference.
+Three variables are not three copies. They all point to one object. If a test needs a pre-mutation snapshot, create an independent copy instead of assigning a reference.
 
-## 7. Shallow copy và deep copy
+## 7. Shallow Copy vs. Deep Copy
 
-Copy constructor có thể tạo object ngoài mới nhưng vẫn chia sẻ reference tới các object con. Đây là shallow copy:
+A copy constructor may create a new outer object while still sharing references to child objects. This is a shallow copy:
 
 ```java
 import java.util.ArrayList;
@@ -220,7 +220,7 @@ public class Profile {
 }
 ```
 
-Hai `Profile` khác nhau nhưng cùng giữ một `List`:
+Two distinct `Profile` instances still hold the same `List`:
 
 ```java
 Profile original = ...;
@@ -230,7 +230,7 @@ assertThat(copy).isNotSameAs(original);
 assertThat(copy.getTags()).isSameAs(original.getTags());
 ```
 
-Thay đổi `copy.getTags().add(...)` cũng làm list của `original` thay đổi. Nếu cần snapshot độc lập, copy cả cấu trúc mutable bên trong:
+Calling `copy.getTags().add(...)` also modifies `original`'s list. If an independent snapshot is required, copy mutable internal structures as well:
 
 ```java
 public Profile(Profile source) {
@@ -239,11 +239,11 @@ public Profile(Profile source) {
 }
 ```
 
-Đây là deep copy ở mức collection `tags`; nếu phần tử trong list cũng mutable, cần quyết định có sao chép từng phần tử hay không. Không có một copy constructor nông nào tự bảo đảm snapshot độc lập cho toàn bộ object graph.
+This is a deep copy at the level of the `tags` collection; if elements inside the list are also mutable, decide whether to copy each element too. No shallow copy constructor automatically guarantees an independent snapshot of an entire object graph.
 
-## 8. Kiểm tra hai key có cùng lưu một object không
+## 8. Testing Whether Two Keys Store the Same Object
 
-Nếu cùng một object được đưa vào hai key khác nhau của một Map, hai entry có thể cùng trỏ tới một instance:
+If the same object is inserted under two different keys in a Map, both entries can point to the same instance:
 
 ```java
 Map<String, Person> people = new HashMap<>();
@@ -258,11 +258,11 @@ assertThat(people.get("backup").getName()).isEqualTo("Ha Pham");
 assertThat(people.get("primary")).isSameAs(people.get("backup"));
 ```
 
-Đây là aliasing giữa nhiều entry. Trong mô hình entity KeyValue, thường không nên lưu cùng một mutable instance dưới nhiều ID/keyspace trừ khi đó là chủ đích rõ ràng. Một mutation qua bất kỳ entry nào cũng có thể tác động tới các entry còn lại nếu chúng giữ chung reference.
+This is aliasing across multiple entries. In a KeyValue entity model, you generally should not store the same mutable instance under multiple IDs/keyspaces unless it is explicitly intended. Any mutation through one entry can affect all remaining entries sharing the reference.
 
-## 9. Shared reference và truy cập đồng thời
+## 9. Shared References and Concurrent Access
 
-Map thread-safe không làm object mutable được lưu bên trong tự động thread-safe. Nếu hai thread cùng lấy reference tới một `Person` và thay đổi field, việc cập nhật field vẫn cần quy tắc đồng bộ phù hợp.
+A thread-safe Map does not automatically make mutable objects stored inside it thread-safe. If two threads retrieve references to the same `Person` and mutate its fields, field updates still need proper synchronization rules.
 
 ```java
 Person shared = new Person("p-thread-1", "Lan");
@@ -271,36 +271,36 @@ Runnable renameA = () -> shared.rename("Lan A");
 Runnable renameB = () -> shared.rename("Lan B");
 ```
 
-Hai phép gán có thể chạy xen kẽ; giá trị cuối phụ thuộc thứ tự thực thi. Với object có nhiều field liên quan, thread khác còn có thể quan sát trạng thái trung gian giữa các phép gán.
+The two assignments can interleave; the final value depends on execution order. For objects with multiple related fields, another thread can even observe intermediate state between assignments.
 
-Các lựa chọn thiết kế:
+Design options:
 
-- Ưu tiên object immutable để không có mutation sau khi chia sẻ.
-- Dùng copy-on-read hoặc copy-on-write để mỗi caller làm việc trên bản riêng.
-- Bảo vệ các thao tác trên object bằng lock có phạm vi rõ ràng.
-- Dùng version/CAS hoặc primitive atomic do backend hỗ trợ khi cần cập nhật đồng thời.
-- Tránh giữ entity mutable trong cache hoặc collection dùng chung giữa nhiều request nếu không có chính sách đồng bộ.
+- Prefer immutable objects so no mutation occurs after sharing.
+- Use copy-on-read or copy-on-write so each caller works on its own copy.
+- Guard operations on the object with clearly scoped locks.
+- Use version/CAS or backend-supported atomic primitives when concurrent updates are required.
+- Avoid keeping mutable entities in shared caches or collections across requests without a synchronization policy.
 
-`ConcurrentHashMap` chỉ bảo vệ cấu trúc Map và các thao tác theo hợp đồng của nó; nó không tự khóa `Person.rename()` hoặc chuỗi đọc–sửa–ghi entity.
+`ConcurrentHashMap` only protects the Map structure and operations per its own contract; it does not automatically lock `Person.rename()` or entity read-modify-write sequences.
 
-## 10. Thiết kế test phân biệt identity và trạng thái lưu trữ
+## 10. Designing Tests That Distinguish Identity from Stored State
 
-Nên chia test theo mục tiêu thay vì dùng một assertion `isSameAs` cho mọi đường truy cập:
+Split tests by objective rather than using a single `isSameAs` assertion across every access path:
 
-| Mục tiêu | Cách kiểm tra | Điều test chứng minh |
+| Objective | How to Test | What the Test Proves |
 |---|---|---|
-| Java aliasing | `alias = original`, rồi mutate alias | Hai biến cùng tham chiếu object |
-| Map reference storage | Adapter `put/get` và `isSameAs` | Adapter cụ thể trả lại cùng instance |
-| Mutation nhìn thấy qua alias | Mutate một reference, đọc qua reference khác | Thay đổi object được chia sẻ |
-| Template mapping | `insert`, `findById`, `update`, đọc lại | Mapping và thao tác lưu trữ round-trip đúng |
-| Value equality | Assert ID và property | Trạng thái nghiệp vụ đúng, không yêu cầu cùng identity |
-| Copy semantics | `isNotSameAs` và kiểm tra nested object | Bản sao độc lập hay còn chia sẻ object con |
+| Java aliasing | `alias = original`, then mutate alias | Two variables reference the same object |
+| Map reference storage | Adapter `put/get` and `isSameAs` | Specific adapter returns the same instance |
+| Mutation visible via alias | Mutate one reference, read via another | Shared object mutation |
+| Template mapping | `insert`, `findById`, `update`, read back | Mapping and storage round-trip correctly |
+| Value equality | Assert ID and properties | Correct business state without requiring identical instance |
+| Copy semantics | `isNotSameAs` and inspect nested objects | Whether the copy is independent or still shares child objects |
 
-Tách test như vậy giúp xác định chính xác lỗi nằm ở Java reference, adapter storage, converter hay thao tác update.
+Separating tests this way makes it clear whether a bug lies in Java references, adapter storage, converters, or update operations.
 
-## 11. Ví dụ kiểm thử đầy đủ với Map adapter
+## 11. Complete Test Example with the Map Adapter
 
-Ví dụ sau gom hai mục tiêu: kiểm tra direct adapter reference và kiểm tra template round-trip. Cấu hình test cần dùng Map adapter và `KeyValueTemplate` được Spring quản lý.
+The following example combines both goals: testing direct adapter references and testing template round-trip behavior. The test configuration should use a Map adapter and `KeyValueTemplate` managed by Spring.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -350,39 +350,39 @@ class SharedObjectReferenceTest {
 }
 ```
 
-Test thứ nhất nhắm vào reference semantics của Map adapter ở tầng SPI. Test thứ hai nhắm vào hành vi mapping và cập nhật entity qua template. Nếu adapter/converter được thay đổi, giữ nguyên assertion về trạng thái nghiệp vụ ở test thứ hai; chỉ giữ assertion identity ở test thứ nhất khi adapter thực tế có hợp đồng lưu object reference trực tiếp.
+The first test targets the Map adapter's reference semantics at the SPI layer. The second test targets entity mapping and update behavior through the template. If the adapter/converter is swapped, keep the business-state assertion in the second test; only keep the identity assertion in the first test when the actual adapter has a contract to store object references directly.
 
-Trong test suite dùng chung application context, hãy dọn keyspace hoặc dùng ID riêng. Nếu test chạy song song và cùng ghi vào một keyspace, cleanup toàn keyspace có thể xóa dữ liệu của test khác.
+In a test suite sharing an application context, clean up the keyspace or use unique IDs. If tests run in parallel and write to the same keyspace, clearing the entire keyspace can wipe another test's data.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-**Nhầm gán reference với sao chép object.** `Person alias = original` tạo alias, không tạo bản sao.
+**Confusing reference assignment with object copying.** `Person alias = original` creates an alias, not a copy.
 
-**Dùng `isEqualTo` để khẳng định identity.** Equality và reference identity là hai khái niệm khác nhau; dùng `isSameAs` hoặc `assertSame` khi cần kiểm tra cùng instance.
+**Using `isEqualTo` to assert identity.** Equality and reference identity are two different concepts; use `isSameAs` or `assertSame` when verifying the same instance.
 
-**Giả định mọi adapter giữ reference.** Adapter có thể serialize, clone hoặc chuyển đổi value; identity phụ thuộc implementation.
+**Assuming every adapter preserves references.** Adapters may serialize, clone, or convert values; identity depends on the implementation.
 
-**Giả định `KeyValueTemplate.findById` luôn trả cùng instance đã insert.** Converter có thể tái tạo entity từ representation; hãy test value semantics và identity riêng.
+**Assuming `KeyValueTemplate.findById` always returns the exact inserted instance.** Converters may reconstruct entities from a representation; test value semantics and identity separately.
 
-**Cho rằng mutation qua reference đồng nghĩa đã gọi update.** Object được chia sẻ có thể thay đổi ngay trong Map; test cần phân biệt side effect do alias với thao tác ghi qua template.
+**Assuming mutation through a reference means update was called.** Shared objects can change directly inside the Map; tests must distinguish alias side effects from template writes.
 
-**Chỉ copy object ngoài.** Shallow copy vẫn có thể chia sẻ list, map hoặc object con mutable.
+**Only copying the outer object.** Shallow copies can still share mutable lists, maps, or child objects.
 
-**Cho rằng `ConcurrentHashMap` bảo vệ field của entity.** Map thread-safe không làm mutable value thread-safe.
+**Assuming `ConcurrentHashMap` protects entity fields.** A thread-safe Map does not make mutable values thread-safe.
 
-**Dùng một entity mutable cho nhiều key.** Nhiều entry có thể cùng tham chiếu một object và làm thay đổi lan sang nhau.
+**Using one mutable entity across multiple keys.** Multiple entries can reference one object and propagate unintended changes to one another.
 
-## 13. Checklist kiểm thử shared reference
+## 13. Shared Reference Testing Checklist
 
-- Xác định test đang kiểm tra Java aliasing, adapter hay template.
-- Dùng `isSameAs`/`assertSame` chỉ khi cần xác nhận cùng instance.
-- Assert property khi chỉ cần xác nhận value sau mapping.
-- Với Map adapter, kiểm tra `put/get` trực tiếp nếu muốn xác minh reference semantics.
-- Với template, kiểm tra riêng `insert/findById/update` và round-trip.
-- Không giả định converter luôn giữ nguyên object identity.
-- Kiểm tra shallow copy nếu entity có collection hoặc object con mutable.
-- Không chia sẻ mutable entity giữa nhiều thread nếu chưa có cơ chế bảo vệ.
-- Dùng ID riêng hoặc cleanup an toàn để test không ảnh hưởng nhau.
-- Lặp lại test trên adapter production nếu adapter có conversion/serialization khác Map.
+- Identify whether the test verifies Java aliasing, the adapter, or the template.
+- Use `isSameAs`/`assertSame` only when confirming identical instances.
+- Assert properties when only confirming values after mapping.
+- For the Map adapter, test `put/get` directly if verifying reference semantics.
+- For the template, separately test `insert/findById/update` and round-trip behavior.
+- Do not assume converters always preserve object identity.
+- Test shallow copies if entities contain mutable collections or child objects.
+- Do not share mutable entities across threads without protection.
+- Use unique IDs or safe cleanup so tests do not interfere with one another.
+- Repeat tests on the production adapter if its conversion/serialization differs from the Map adapter.
 
-Kiểm thử thay đổi đối tượng qua tham chiếu được chia sẻ cần xác định rõ hai biến có cùng trỏ tới một instance hay không và adapter có giữ nguyên reference hay không. Tách test ở tầng Map adapter khỏi test round-trip qua `KeyValueTemplate` giúp tránh nhầm aliasing của Java với hành vi mapping/lưu trữ của từng adapter.
+Testing object mutation through shared references requires clarifying whether two variables point to the same instance and whether the adapter preserves references. Separating Map adapter-layer tests from round-trip tests through `KeyValueTemplate` prevents confusing Java aliasing with adapter-specific mapping and storage behavior.

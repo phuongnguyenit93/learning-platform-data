@@ -1,23 +1,23 @@
-# Actuator, Micrometer và xuất số liệu giám sát
+# Actuator, Micrometer, and Exporting Monitoring Metrics
 
-Spring Cloud Service Broker là một dịch vụ nền tảng xử lý các request có tác động trực tiếp đến tài nguyên: đọc catalog, provision, update, deprovision, tạo binding, thu hồi binding và theo dõi operation bất đồng bộ. Khi broker chạy production, đội vận hành cần biết ứng dụng còn sống hay không, có sẵn sàng nhận request không, endpoint nào đang chậm, provider nào đang lỗi, operation nào bị kẹt và queue có đang tăng hay không. Spring Boot Actuator và Micrometer cung cấp nền tảng để thu thập và xuất các tín hiệu này.
+Spring Cloud Service Broker is a platform service handling requests that directly affect resources: reading the catalog, provisioning, updating, deprovisioning, creating bindings, revoking bindings, and tracking asynchronous operations. When the broker runs in production, operations teams need to know whether the application is alive, ready to accept requests, which endpoint is slow, which provider is failing, which operations are stuck, and whether queues are growing. Spring Boot Actuator and Micrometer provide the foundation for collecting and exporting these signals.
 
-Actuator cung cấp các endpoint quản trị như health, info, metrics và prometheus. Micrometer cung cấp API đo lường thống nhất cho counter, gauge, timer và distribution summary. Registry chuyển những số đo đó sang định dạng của hệ thống giám sát, ví dụ Prometheus scrape endpoint hoặc OTLP gửi đến OpenTelemetry Collector. Khi kết hợp đúng, broker có thể theo dõi cả sức khỏe ứng dụng lẫn các chỉ số nghiệp vụ OSB mà không phải tự xây dựng một hệ thống metrics riêng.
+Actuator provides management endpoints such as `health`, `info`, `metrics`, and `prometheus`. Micrometer provides a unified measurement API for counters, gauges, timers, and distribution summaries. Registries convert those measurements into the monitoring system's format, such as a Prometheus scrape endpoint or OTLP sent to an OpenTelemetry Collector. Combined properly, the broker can track both application health and OSB business metrics without building a custom metrics system from scratch.
 
-## 1. Ba lớp: Actuator, Micrometer và hệ thống giám sát
+## 1. Three Layers: Actuator, Micrometer, and Monitoring System
 
-Ba thành phần có vai trò khác nhau:
+The three components serve distinct roles:
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Examples |
 |---|---|---|
-| Spring Boot Actuator | Cung cấp endpoint và thông tin vận hành của ứng dụng | health, info, metrics, prometheus |
-| Micrometer | API ghi nhận số liệu trong code và tích hợp instrumentation | Counter, Timer, Gauge, Observation |
-| Metrics registry/exporter | Chuyển số liệu sang giao thức của backend | Prometheus registry, OTLP registry |
-| Monitoring backend | Lưu trữ, truy vấn, dashboard và alert | Prometheus, Grafana, hệ thống nhận OTLP |
+| Spring Boot Actuator | Exposes operational endpoints and application metadata | `health`, `info`, `metrics`, `prometheus` |
+| Micrometer | API for recording metrics in code and integrating instrumentation | `Counter`, `Timer`, `Gauge`, `Observation` |
+| Metrics registry/exporter | Converts metrics into the backend protocol | Prometheus registry, OTLP registry |
+| Monitoring backend | Storage, querying, dashboards, and alerting | Prometheus, Grafana, OTLP receivers |
 
-Actuator không tự thay thế Prometheus hoặc Grafana. Endpoint metrics của Actuator chủ yếu phục vụ chẩn đoán một metric cụ thể; endpoint Prometheus cung cấp exposition format để Prometheus scrape. Micrometer là API mà code ứng dụng dùng để ghi số liệu, còn registry quyết định cách số liệu được xuất.
+Actuator does not replace Prometheus or Grafana. Actuator's `metrics` endpoint primarily aids diagnosing a specific metric; the `prometheus` endpoint provides the exposition format for Prometheus scraping. Micrometer is the API application code uses to record measurements, while the registry determines how those measurements are exported.
 
-Luồng dữ liệu thường gặp:
+Typical data flow:
 
 ```mermaid
 flowchart LR
@@ -30,9 +30,9 @@ flowchart LR
     STORE --> DASH[Dashboards and alerts]
 ```
 
-## 2. Thêm dependency cho Actuator và Prometheus
+## 2. Adding Dependencies for Actuator and Prometheus
 
-Với ứng dụng Spring Boot dùng Maven, dependency cơ bản:
+For a Spring Boot application using Maven, basic dependencies:
 
 ```xml
 <dependencies>
@@ -49,9 +49,9 @@ Với ứng dụng Spring Boot dùng Maven, dependency cơ bản:
 </dependencies>
 ```
 
-Spring Boot dependency management nên quản lý phiên bản tương thích của Micrometer. Không tự chọn một phiên bản registry khác xa phiên bản Micrometer do Spring Boot BOM quản lý, vì có thể gây lỗi linkage hoặc thiếu tính năng.
+Spring Boot dependency management should manage compatible Micrometer versions. Do not manually pick a registry version far removed from the Micrometer version managed by the Spring Boot BOM, as that can cause linkage errors or missing features.
 
-Nếu dự án dùng Gradle:
+If the project uses Gradle:
 
 ```groovy
 dependencies {
@@ -60,11 +60,11 @@ dependencies {
 }
 ```
 
-Khi ứng dụng khởi động với Prometheus registry, Actuator có thể cung cấp endpoint /actuator/prometheus nếu endpoint được expose qua web. Không thêm dependency Prometheus chỉ để gọi /actuator/metrics; endpoint này có thể hoạt động với Actuator và Micrometer core nhưng không phải định dạng scrape của Prometheus.
+When the application starts with the Prometheus registry, Actuator can provide `/actuator/prometheus` if the endpoint is exposed over the web. Do not add the Prometheus dependency just to call `/actuator/metrics`; that endpoint works with Actuator and Micrometer core alone, but does not output the Prometheus scrape format.
 
-## 3. Cấu hình Actuator endpoints
+## 3. Configuring Actuator Endpoints
 
-Mặc định, Spring Boot chỉ expose một tập endpoint web giới hạn. Chỉ expose những endpoint thật sự cần thiết:
+By default, Spring Boot exposes only a limited set of web endpoints. Expose only the endpoints truly needed:
 
 ```yaml
 management:
@@ -84,20 +84,20 @@ management:
       application: service-broker
 ```
 
-Đây là cấu hình minh họa cho các phiên bản Spring Boot hiện đại; một số thuộc tính endpoint access hoặc health probe có thể khác theo phiên bản. Kiểm tra reference documentation đúng phiên bản Spring Boot đang dùng trước khi áp dụng.
+This is an illustrative configuration for modern Spring Boot versions; some endpoint access or health probe properties may differ by version. Check the reference documentation for the exact Spring Boot version in use before applying.
 
-Các endpoint thường gặp:
+Common endpoints:
 
-| Endpoint | Mục đích | Khuyến nghị |
+| Endpoint | Purpose | Recommendation |
 |---|---|---|
-| /actuator/health | Tổng hợp trạng thái health | Có thể expose có kiểm soát cho health checker |
-| /actuator/health/liveness | Kiểm tra process có còn sống | Dùng cho liveness probe nếu triển khai phù hợp |
-| /actuator/health/readiness | Kiểm tra khả năng nhận traffic | Dùng cho readiness probe |
-| /actuator/info | Metadata đã chọn lọc | Chỉ đưa thông tin không nhạy cảm |
-| /actuator/metrics | Liệt kê và xem một meter cụ thể | Hạn chế cho chẩn đoán nội bộ |
-| /actuator/prometheus | Xuất toàn bộ metrics theo Prometheus format | Chỉ cho monitoring collector truy cập |
+| `/actuator/health` | Aggregated health status | Can be exposed in a controlled manner to health checkers |
+| `/actuator/health/liveness` | Checks if process is alive | Use for liveness probes where deployment fits |
+| `/actuator/health/readiness` | Checks readiness to receive traffic | Use for readiness probes |
+| `/actuator/info` | Selected metadata | Include only non-sensitive information |
+| `/actuator/metrics` | Lists and inspects individual meters | Restrict to internal diagnostics |
+| `/actuator/prometheus` | Exports all metrics in Prometheus format | Allow access only to monitoring collectors |
 
-Ví dụ cấu hình ở trên không expose /actuator/metrics. Nếu cần endpoint này để chẩn đoán, chỉ bật trong profile hoặc management network nội bộ:
+The configuration above does not expose `/actuator/metrics`. If needed for diagnostics, enable it only in an internal profile or management network:
 
     management:
       endpoints:
@@ -105,19 +105,19 @@ Ví dụ cấu hình ở trên không expose /actuator/metrics. Nếu cần endp
           exposure:
             include: health,info,metrics,prometheus
 
-Không nhất thiết expose metrics endpoint cho Prometheus; collector nên scrape /actuator/prometheus. Việc bật metrics endpoint chỉ mở API truy vấn từng meter và vẫn phải có kiểm soát truy cập.
+It is not necessary to expose the `metrics` endpoint for Prometheus; collectors should scrape `/actuator/prometheus`. Enabling `metrics` only opens an API for querying individual meters and still requires access control.
 
-Không expose wildcard * cho tất cả Actuator endpoints trên public interface. Các endpoint như env, configprops, heapdump, threaddump, logfile hoặc mappings có thể tiết lộ cấu hình, biến môi trường, đường dẫn và chi tiết nội bộ.
+Never expose wildcard `*` for all Actuator endpoints on a public interface. Endpoints such as `env`, `configprops`, `heapdump`, `threaddump`, `logfile`, or `mappings` can leak configuration, environment variables, paths, and internal details.
 
-## 4. Health: liveness, readiness và trạng thái dependency
+## 4. Health: Liveness, Readiness, and Dependency Status
 
-Health trả lời câu hỏi ứng dụng có thể tiếp tục chạy và nhận request hay không. Với service broker, cần phân biệt:
+Health answers whether the application can continue running and accepting requests. For a service broker, distinguish:
 
-- **Liveness:** process còn hoạt động và không bị deadlock nghiêm trọng hay không.
-- **Readiness:** instance có thể nhận request OSB mới hay không.
-- **Startup:** ứng dụng đã hoàn tất khởi động, nạp cấu hình và sẵn sàng tham gia health checks hay chưa.
+- **Liveness:** whether the process is alive and free from severe deadlocks.
+- **Readiness:** whether the instance can accept new OSB requests.
+- **Startup:** whether the application has finished starting up, loading configuration, and is ready to participate in health checks.
 
-Kubernetes có thể dùng health groups do Spring Boot Actuator cung cấp:
+Kubernetes can consume health groups provided by Spring Boot Actuator:
 
 ```yaml
 management:
@@ -128,29 +128,29 @@ management:
       show-details: never
 ```
 
-Khi bật probes, các path health group thường là /actuator/health/liveness và /actuator/health/readiness. Xác nhận path thực tế và cấu hình probe của cluster trước khi triển khai.
+When probes are enabled, health group paths are typically `/actuator/health/liveness` and `/actuator/health/readiness`. Verify actual paths and cluster probe settings before deployment.
 
-### 4.1. Liveness không nên phụ thuộc provider
+### 4.1. Liveness Should Not Depend on Providers
 
-Nếu database provider hoặc cloud API tạm thời lỗi, điều đó không nhất thiết có nghĩa process broker cần restart. Đưa mọi provider dependency vào liveness có thể tạo vòng lặp restart khi provider outage: broker restart, mất cache hoặc worker state tạm thời, rồi tiếp tục lỗi.
+If a provider database or cloud API temporarily fails, that does not mean the broker process needs a restart. Putting every provider dependency into liveness can trigger a restart loop during a provider outage: the broker restarts, loses caches or transient worker state, and keeps failing.
 
-Liveness nên tập trung vào trạng thái process và các điều kiện nội bộ khiến ứng dụng không thể tự phục hồi. Readiness có thể kiểm tra những dependency bắt buộc để xử lý request, ví dụ broker database không truy cập được thì broker có thể không ghi operation bền vững và không nên nhận mutation mới.
+Liveness should focus on process state and internal conditions from which the application cannot recover on its own. Readiness can check mandatory dependencies required to handle requests—for example, if the broker database is unreachable, the broker cannot persist operations durably and should not accept new mutations.
 
-### 4.2. Readiness theo chức năng
+### 4.2. Functional Readiness
 
-Một broker có thể vẫn trả catalog từ cache khi provider tạm thời unavailable, nhưng không thể provision tài nguyên mới. Vì vậy, readiness không nên được thiết kế quá thô. Cần xác định:
+A broker may still serve the catalog from cache while a provider is temporarily unavailable, even though it cannot provision new resources. Therefore, readiness should not be designed too coarsely. Determine:
 
-- Broker database có sẵn sàng không?
-- Cấu hình và credential platform có được nạp không?
-- Operation store hoặc queue có hoạt động không?
-- Provider nào là bắt buộc cho loại service đang công bố?
-- Broker có thể nhận request và trả lỗi có kiểm soát khi provider lỗi không?
+- Is the broker database available?
+- Are platform configurations and credentials loaded?
+- Is the operation store or queue functioning?
+- Which providers are mandatory for the advertised services?
+- Can the broker accept requests and return controlled errors when a provider fails?
 
-Nếu một provider lỗi riêng lẻ, có thể giữ broker ready nhưng phát metric/alert theo provider. Nếu dependency cốt lõi như database operation store hỏng, readiness có thể chuyển false để load balancer ngừng gửi mutation đến instance đó.
+If an individual provider fails, you can keep the broker ready while emitting per-provider metrics/alerts. If a core dependency such as the operation store database fails, readiness can switch to false so the load balancer stops sending mutations to that instance.
 
 ### 4.3. Custom HealthIndicator
 
-Có thể viết HealthIndicator cho dependency quan trọng:
+You can write a `HealthIndicator` for critical dependencies:
 
 ```java
 @Component
@@ -178,11 +178,11 @@ public class BrokerDatabaseHealthIndicator implements HealthIndicator {
 }
 ```
 
-Health check phải nhẹ, có timeout ngắn và không tạo side effect. Không gọi provision/deprovision để kiểm tra provider. Tránh đưa exception message hoặc connection string vào health details vì có thể chứa hostname, username hoặc thông tin nội bộ.
+Health checks must be lightweight, have short timeouts, and produce no side effects. Do not call provision/deprovision to test a provider. Avoid putting exception messages or connection strings into health details because they may expose hostnames, usernames, or internal details.
 
-## 5. Info endpoint và build metadata
+## 5. Info Endpoint and Build Metadata
 
-Endpoint /actuator/info có thể hiển thị phiên bản ứng dụng, commit ID hoặc build time để hỗ trợ điều tra sự cố. Ví dụ:
+The `/actuator/info` endpoint can display application version, commit ID, or build time to assist incident investigation. Example:
 
 ```yaml
 management:
@@ -195,9 +195,9 @@ management:
       enabled: true
 ```
 
-Chỉ đưa thông tin cần thiết vào info. Không bật hiển thị toàn bộ environment hoặc system properties. Không đưa broker credentials, provider tokens, private URL, tenant identifiers hoặc binding credentials vào metadata.
+Include only necessary information in `info`. Do not enable exposing full environment or system properties. Never include broker credentials, provider tokens, private URLs, tenant identifiers, or binding credentials in metadata.
 
-Có thể cấu hình application info tĩnh:
+You can configure static application info:
 
 ```yaml
 info:
@@ -206,59 +206,59 @@ info:
     team: platform-engineering
 ```
 
-Các trường được trả về phụ thuộc info contributors đã bật. Endpoint info nên được expose nội bộ hoặc qua hệ thống giám sát đã xác thực.
+Returned fields depend on enabled info contributors. The `info` endpoint should be exposed internally or via an authenticated monitoring system.
 
-## 6. Micrometer meter: Counter, Gauge, Timer và DistributionSummary
+## 6. Micrometer Meters: Counter, Gauge, Timer, and DistributionSummary
 
-Micrometer cung cấp các loại meter cơ bản:
+Micrometer provides core meter types:
 
-| Meter | Dùng khi nào | Ví dụ trong broker |
+| Meter | When to Use | Broker Example |
 |---|---|---|
-| Counter | Đếm sự kiện tích lũy | Số provision thành công hoặc thất bại |
-| Gauge | Đọc giá trị hiện tại | Số operation đang chờ xử lý |
-| Timer | Đo thời gian và số lần thực hiện | Thời gian xử lý provision hoặc provider request |
-| DistributionSummary | Phân phối giá trị số | Kích thước request parameters hoặc số item trong batch |
-| LongTaskTimer | Theo dõi tác vụ dài đang chạy | Operation provision kéo dài |
+| Counter | Counts cumulative events | Successful or failed provisions |
+| Gauge | Reads current value | Number of pending operations |
+| Timer | Measures duration and invocation count | Provisioning or provider request duration |
+| DistributionSummary | Distribution of numeric values | Request parameter sizes or batch item counts |
+| LongTaskTimer | Tracks long-running active tasks | Long-running provision operations |
 
-Counter chỉ tăng; không dùng counter để mô tả số operation đang active vì giá trị đó có thể tăng và giảm. Với giá trị hiện tại, dùng gauge hoặc tính từ nguồn dữ liệu có thể truy vấn.
+Counters only increase; never use a counter to represent active operations because that value rises and falls. For current values, use a gauge or compute from a queryable data source.
 
-Timer ghi nhận count và tổng thời gian; tùy registry có thể xuất histogram hoặc percentile. Để đo latency, Timer thường phù hợp hơn việc tự ghi timestamp và tạo Gauge.
+Timers record count and total time; depending on the registry, they can publish histograms or percentiles. For latency, a `Timer` is generally better than recording timestamps manually into a `Gauge`.
 
-## 7. Đặt tên metric và thiết kế tags
+## 7. Naming Metrics and Designing Tags
 
-Metric name nên thể hiện đại lượng đo, dùng tên ổn định và tuân theo convention của Micrometer. Ví dụ:
+Metric names should express the measured quantity, stay stable, and follow Micrometer conventions. Examples:
 
-- broker.osb.requests
-- broker.operations.completed
-- broker.operation.duration
-- broker.provider.requests
-- broker.provider.duration
-- broker.operation.pending
-- broker.operation.retries
-- broker.catalog.refresh
+- `broker.osb.requests`
+- `broker.operations.completed`
+- `broker.operation.duration`
+- `broker.provider.requests`
+- `broker.provider.duration`
+- `broker.operation.pending`
+- `broker.operation.retries`
+- `broker.catalog.refresh`
 
-Micrometer chuyển đổi tên theo quy tắc của registry. Prometheus thường hiển thị tên dạng snake_case, ví dụ broker_osb_requests_total.
+Micrometer converts names according to registry rules. Prometheus typically renders snake_case names, such as `broker_osb_requests_total`.
 
-Tags (labels) dùng để phân tách chuỗi số liệu:
+Tags (labels) split metric series:
 
-| Tag | Giá trị nên dùng | Giá trị cần tránh |
+| Tag | Recommended Values | Values to Avoid |
 |---|---|---|
-| operation | provision, update, bind, deprovision | Tên operation tùy ý theo request |
-| outcome | success, failure, retry | Exception message |
-| provider | postgres, redis, kubernetes | URL endpoint động |
-| status | 2xx, 4xx, 5xx | Mỗi status body/message riêng |
-| service | service ID thuộc catalog có giới hạn | Tên do người dùng tự nhập không giới hạn |
-| plan | plan ID thuộc catalog có giới hạn | Parameters tùy ý |
+| `operation` | `provision`, `update`, `bind`, `deprovision` | Arbitrary request-supplied operation names |
+| `outcome` | `success`, `failure`, `retry` | Exception messages |
+| `provider` | `postgres`, `redis`, `kubernetes` | Dynamic endpoint URLs |
+| `status` | `2xx`, `4xx`, `5xx` | Individual response bodies/messages |
+| `service` | Bounded catalog service ID | Unbounded user-entered names |
+| `plan` | Bounded catalog plan ID | Arbitrary parameters |
 
-Không đưa service_instance_id, binding_id, operation_id, username, tenant ID, resource name, raw URL hoặc exception message vào metric tag. Mỗi giá trị mới tạo một time series mới; nếu có hàng triệu ID thì số lượng time series tăng nhanh, gây tốn RAM, storage và làm Prometheus chậm.
+Do not put `service_instance_id`, `binding_id`, `operation_id`, username, tenant ID, resource name, raw URL, or exception message into metric tags. Every new value creates a new time series; with millions of IDs, time series explode, consuming RAM and storage and slowing down Prometheus.
 
-Đây là vấn đề cardinality. Dùng log hoặc trace để truy vấn từng instance/operation; dùng metrics để quan sát xu hướng và phân bố theo nhóm có giới hạn.
+This is the cardinality problem. Use logs or traces to look up individual instances/operations; use metrics to observe trends and distributions across bounded groups.
 
-## 8. Tự ghi nhận metric cho OSB request
+## 8. Recording Custom Metrics for OSB Requests
 
-Spring Boot và Micrometer có thể tự instrument HTTP server request. Tuy vậy, broker nên có thêm metric nghiệp vụ để biết thao tác OSB cụ thể đang thành công hay thất bại.
+Spring Boot and Micrometer automatically instrument HTTP server requests. Still, the broker should add business metrics to see whether specific OSB operations are succeeding or failing.
 
-Ví dụ đếm kết quả operation:
+Example counting operation outcomes:
 
 ```java
 @Service
@@ -281,9 +281,9 @@ public class BrokerOperationMetrics {
 }
 ```
 
-Chỉ truyền các giá trị operation và outcome đã chuẩn hóa từ enum hoặc allowlist. Không lấy tag trực tiếp từ request parameter.
+Pass only normalized `operation` and `outcome` values from an enum or allowlist. Do not pull tags directly from request parameters.
 
-Đo thời gian provider request:
+Timing provider requests:
 
 ```java
 public <T> T measureProviderCall(
@@ -301,26 +301,26 @@ public <T> T measureProviderCall(
 }
 ```
 
-Trong thực tế, nên đặt instrumentation tại provider adapter hoặc decorator dùng chung để không quên ghi metric ở một nhánh lỗi. Timer.record(Supplier) đo cả thời gian khi supplier ném exception; cần ghi thêm outcome bằng một counter riêng hoặc dùng Observation để gắn kết quả.
+In practice, place instrumentation in a shared provider adapter or decorator so no error branch misses recording metrics. `Timer.record(Supplier)` measures duration even when the supplier throws an exception; record the outcome with a separate counter or use `Observation` to attach result tags.
 
-## 9. Theo dõi asynchronous operations
+## 9. Tracking Asynchronous Operations
 
-Asynchronous operation là phần quan trọng của service broker. Platform có thể nhận 202 Accepted rồi polling last_operation trong khi broker worker tiếp tục provision, update hoặc deprovision.
+Asynchronous operations are central to a service broker. The platform may receive `202 Accepted` and poll `last_operation` while the broker worker continues provisioning, updating, or deprovisioning.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| broker.operation.pending | Gauge | Số operation chưa terminal |
-| broker.operation.duration | Timer | Thời gian từ nhận đến terminal state |
-| broker.operation.retries | Counter | Tổng số lần retry worker |
-| broker.operation.age | Gauge hoặc histogram theo nhóm | Tuổi operation đang chờ |
-| broker.operation.completed | Counter | Số operation succeeded/failed |
-| broker.operation.polls | Counter | Số lần platform polling last_operation |
+| `broker.operation.pending` | Gauge | Number of non-terminal operations |
+| `broker.operation.duration` | Timer | Duration from receipt to terminal state |
+| `broker.operation.retries` | Counter | Total worker retry attempts |
+| `broker.operation.age` | Gauge or bucketed histogram | Age of waiting operations |
+| `broker.operation.completed` | Counter | Succeeded/failed operations |
+| `broker.operation.polls` | Counter | Platform `last_operation` polling count |
 
-Không tạo gauge riêng cho từng operation ID. Có thể tính số operation pending từ database hoặc queue metrics, nhưng tránh query nặng trên mỗi lần scrape. Một cách tốt là cập nhật gauge từ event/worker state hoặc dùng metric của queue backend.
+Do not create a separate gauge per operation ID. You can compute pending operations from the database or queue metrics, but avoid heavy queries on every scrape. A good approach is updating a gauge from event/worker state or using queue backend metrics.
 
-Đo thời gian operation:
+Timing an operation:
 
 ```java
 Timer.Sample sample = Timer.start(meterRegistry);
@@ -339,41 +339,41 @@ try {
 }
 ```
 
-Đoạn trên chỉ phù hợp nếu provisionService.provision đại diện toàn bộ thời gian muốn đo trong cùng process. Nếu operation được enqueue rồi worker chạy sau, hãy lưu startedAt trong operation record và đo từ lúc nhận đến lúc terminal; không giữ Timer.Sample trong bộ nhớ qua restart. Khi worker hoàn tất, ghi duration từ timestamp bền vững đã lưu.
+The snippet above works only if `provisionService.provision` covers the entire duration measured within the same process. If the operation is enqueued and picked up by a worker later, persist `startedAt` in the operation record and measure from receipt to terminal state; do not hold a `Timer.Sample` in memory across restarts. When the worker completes, record duration from the persisted timestamp.
 
-Các chỉ số giúp phát hiện operation kẹt:
+Signals that help detect stuck operations:
 
-- Số operation pending theo operation type.
-- Tuổi lớn nhất hoặc histogram tuổi operation pending.
-- Số operation vượt deadline.
-- Tỷ lệ operation failed.
-- Số lần retry trung bình.
-- Thời gian queue wait và thời gian provider call.
+- Pending operations by operation type.
+- Maximum age or age histogram of pending operations.
+- Operations exceeding deadline.
+- Failed operation rate.
+- Average retry count.
+- Queue wait time and provider call duration.
 
-## 10. Theo dõi provider và lỗi tích hợp
+## 10. Tracking Providers and Integration Errors
 
-Provider lỗi có thể ảnh hưởng một service plan hoặc toàn broker. Nên đo:
+Provider errors can impact one service plan or the entire broker. Measure:
 
-- Request count theo provider và operation.
-- Latency provider theo p50/p95/p99 hoặc histogram.
-- Error count theo nhóm 4xx, 429, 5xx, timeout.
-- Retry count và circuit breaker state.
-- Số request đang in-flight.
-- Quota/capacity failure theo nhóm provider nếu có ý nghĩa vận hành.
+- Request count by provider and operation.
+- Provider latency by p50/p95/p99 or histogram.
+- Error count grouped by `4xx`, `429`, `5xx`, and `timeout`.
+- Retry count and circuit breaker state.
+- In-flight request count.
+- Quota/capacity failures by provider group when operationally meaningful.
 
-Không gắn raw provider error message hoặc resource identifier làm tag. Chuẩn hóa error category như timeout, rate_limited, unauthorized, not_found, conflict, unavailable hoặc invalid_response.
+Do not attach raw provider error messages or resource identifiers as tags. Normalize error categories such as `timeout`, `rate_limited`, `unauthorized`, `not_found`, `conflict`, `unavailable`, or `invalid_response`.
 
-Khi dùng Resilience4j hoặc circuit breaker tương tự, có thể xuất metric về trạng thái breaker, số lần mở/đóng, rejected calls và slow calls. Những metric này giúp phân biệt provider outage với lỗi logic broker.
+When using Resilience4j or a similar circuit breaker, export metrics for breaker state, open/close transitions, rejected calls, and slow calls. These metrics help distinguish a provider outage from broker logic bugs.
 
-## 11. Histogram và percentile cho latency
+## 11. Histograms and Percentiles for Latency
 
-Percentile latency giúp hiểu request nhanh/chậm ở phân phối, nhưng cách tính phụ thuộc registry:
+Latency percentiles reveal fast/slow request distributions, though calculation depends on the registry:
 
-- Client-side percentile được tính trong process và không thể cộng gộp chính xác giữa nhiều instance.
-- Histogram buckets có thể được tổng hợp ở Prometheus để tính quantile hoặc tỷ lệ request dưới ngưỡng.
-- Histogram tiêu tốn thêm memory và time series; chỉ bật cho metric cần thiết.
+- Client-side percentiles are computed in-process and cannot be accurately aggregated across multiple instances.
+- Histogram buckets can be aggregated in Prometheus to compute quantiles or the percentage of requests below a threshold.
+- Histograms consume extra memory and time series; enable them only for necessary metrics.
 
-Ví dụ bật histogram cho HTTP server requests:
+Example enabling histograms for HTTP server requests:
 
 ```yaml
 management:
@@ -386,13 +386,13 @@ management:
         broker.provider.duration: 100ms,250ms,500ms,1s,3s
 ```
 
-Các giá trị SLO trong ví dụ chỉ minh họa; cần chọn theo latency budget của broker/provider. Không bật histogram cho mọi metric một cách mặc định. Với Prometheus, bucket boundaries được xuất để backend tính phân vị có thể tổng hợp.
+The SLO values in this example are illustrative; pick them based on your broker/provider latency budget. Do not enable histograms for every metric by default. With Prometheus, bucket boundaries are exported so the backend can compute aggregatable quantiles.
 
-## 12. Xuất metrics qua Prometheus
+## 12. Exporting Metrics via Prometheus
 
-Khi có Prometheus registry và endpoint được expose, Prometheus có thể scrape /actuator/prometheus.
+Once the Prometheus registry and endpoint are exposed, Prometheus can scrape `/actuator/prometheus`.
 
-Cấu hình Prometheus scrape minh họa:
+Illustrative Prometheus scrape configuration:
 
 ```yaml
 scrape_configs:
@@ -404,9 +404,9 @@ scrape_configs:
           - broker.example.com:443
 ```
 
-Trong production, cách cấu hình target có thể dùng Kubernetes service discovery, Cloud Foundry discovery hoặc service monitor operator thay vì static target. Nếu endpoint yêu cầu Basic Authentication hoặc bearer token, cấu hình credentials trong secret file/secret manager của Prometheus; không commit password vào prometheus.yml.
+In production, target discovery typically uses Kubernetes service discovery, Cloud Foundry discovery, or a ServiceMonitor operator instead of static targets. If the endpoint requires Basic Authentication or a bearer token, configure credentials via Prometheus secret files or a secret manager; never commit passwords to `prometheus.yml`.
 
-Nếu Prometheus scrape qua internal management port:
+If Prometheus scrapes via an internal management port:
 
 ```yaml
 management:
@@ -418,13 +418,13 @@ management:
         include: health,prometheus
 ```
 
-Management port riêng có thể giúp tách traffic quản trị khỏi public OSB traffic. Tuy nhiên, port đó vẫn cần firewall/network policy, authentication hoặc mTLS phù hợp. Không expose management port ra Internet.
+A separate management port helps isolate administrative traffic from public OSB traffic. However, that port still requires firewall/network policies, authentication, or mTLS. Never expose the management port to the public Internet.
 
-## 13. Xuất metrics qua OTLP
+## 13. Exporting Metrics via OTLP
 
-Trong hệ thống đã dùng OpenTelemetry Collector, broker có thể export metrics qua OTLP thay vì để Prometheus scrape trực tiếp. Spring Boot/Micrometer hỗ trợ các registry tương ứng; dependency và property cụ thể phụ thuộc phiên bản Spring Boot và cách tổ chức telemetry.
+In environments already running an OpenTelemetry Collector, the broker can export metrics via OTLP instead of having Prometheus scrape directly. Spring Boot/Micrometer supports the corresponding registry; exact dependencies and properties depend on the Spring Boot version and telemetry architecture.
 
-Ví dụ dependency registry:
+Example registry dependency:
 
 ```xml
 <dependency>
@@ -434,7 +434,7 @@ Ví dụ dependency registry:
 </dependency>
 ```
 
-Một cấu hình OTLP minh họa:
+An illustrative OTLP configuration:
 
 ```yaml
 management:
@@ -445,91 +445,91 @@ management:
         step: 30s
 ```
 
-Property name, endpoint và protocol cần xác minh theo phiên bản Micrometer/Spring Boot đang dùng. OTLP có thể chạy qua HTTP hoặc gRPC tùy cấu hình registry/collector. Trong production, dùng TLS và authentication khi telemetry đi qua network không tin cậy.
+Verify property names, endpoints, and protocols for your Micrometer/Spring Boot version. OTLP can run over HTTP or gRPC depending on registry/collector configuration. In production, use TLS and authentication when telemetry crosses untrusted networks.
 
-Không nên export cùng một metric qua nhiều pipeline mà không có mục đích rõ, vì có thể tạo dữ liệu trùng, chi phí cao hoặc khó so sánh. Chọn một đường metrics chính hoặc thiết kế pipeline collector có chủ đích.
+Avoid exporting the same metrics through multiple pipelines without clear reason, as it creates duplicate data, higher cost, and reconciliation confusion. Choose one primary metrics path or design collector pipelines intentionally.
 
-## 14. Metrics, logs và traces bổ sung cho nhau
+## 14. Metrics, Logs, and Traces Complement Each Other
 
-Ba loại telemetry trả lời các câu hỏi khác nhau:
+The three telemetry signals answer different questions:
 
-| Tín hiệu | Câu hỏi | Ví dụ |
+| Signal | Question | Example |
 |---|---|---|
-| Metrics | Hệ thống đang có xu hướng gì? | Tỷ lệ 5xx tăng, p95 provision tăng |
-| Logs | Một sự kiện cụ thể đã xảy ra gì? | Provider trả 429 cho operation |
-| Traces | Request đi qua các thành phần nào và chậm ở đâu? | OSB request → broker service → provider client |
+| Metrics | What trend is the system showing? | 5xx rate rising, p95 provision rising |
+| Logs | What happened in a specific event? | Provider returned 429 for an operation |
+| Traces | Which components did a request cross and where was it slow? | OSB request → broker service → provider client |
 
-Với service broker, một trace có thể nối HTTP request từ platform, transaction lưu operation, message queue, worker và provider API. Dùng trace ID/correlation ID để liên kết log và trace; không dùng trace ID làm metric label.
+In a service broker, a trace can connect the platform HTTP request, operation persistence transaction, message queue, worker, and provider API. Use trace ID/correlation ID to link logs and traces; do not use trace ID as a metric label.
 
-Micrometer Observation có thể kết hợp metrics và tracing. Spring Boot hỗ trợ observation cho nhiều thành phần tự động; custom observation có thể bao quanh provider call hoặc operation handler. Khi instrument custom flow, tránh tạo span quá lớn hoặc gắn parameters/credentials vào span attributes.
+Micrometer `Observation` can unify metrics and tracing. Spring Boot automatically provides observation for many components; custom observations can wrap provider calls or operation handlers. When instrumenting custom flows, avoid overly large spans or attaching parameters/credentials to span attributes.
 
-## 15. Bảo vệ Actuator và metrics endpoint
+## 15. Securing Actuator and Metrics Endpoints
 
-Metrics và health endpoints có thể tiết lộ topology, tên dependency, throughput, lỗi và trạng thái nội bộ. Chúng cần được bảo vệ giống các endpoint quản trị khác.
+Metrics and health endpoints can reveal topology, dependency names, throughput, errors, and internal state. They must be protected like any other administrative endpoint.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ expose health và prometheus endpoint cần thiết.
-- Chỉ cho monitoring collector và operator network được phép truy cập.
-- Dùng management port riêng nếu phù hợp với topology.
-- Áp dụng Spring Security hoặc mTLS cho endpoint quản trị nếu cần.
-- Không expose env, configprops, heapdump hoặc threaddump công khai.
-- Health details nên ẩn hoặc giới hạn; không trả connection string và exception message.
-- Không đưa secrets, credentials, raw parameters hoặc tenant IDs vào info/metrics.
-- Rà soát reverse proxy để không route public traffic vào management port.
+- Expose only necessary `health` and `prometheus` endpoints.
+- Allow access only from authorized monitoring collectors and operator networks.
+- Use a dedicated management port when appropriate for your topology.
+- Apply Spring Security or mTLS to administrative endpoints where needed.
+- Never expose `env`, `configprops`, `heapdump`, or `threaddump` publicly.
+- Hide or restrict health details; never return connection strings or exception messages.
+- Never place secrets, credentials, raw parameters, or tenant IDs into `info`/`metrics`.
+- Audit reverse proxies so public traffic cannot route to the management port.
 
-Ví dụ chỉ cho phép monitoring network truy cập endpoint prometheus có thể triển khai bằng NetworkPolicy, firewall hoặc ingress rule riêng. Không dựa vào việc endpoint có tên /actuator để coi nó đã được bảo vệ.
+For example, restricting the `prometheus` endpoint to the monitoring network can be enforced via `NetworkPolicy`, firewalls, or separate ingress rules. Never rely on the `/actuator` path prefix alone as security.
 
-## 16. Dashboard và cảnh báo cho Service Broker
+## 16. Dashboards and Alerts for Service Broker
 
-Dashboard nên tập trung vào các chỉ số giúp vận hành và xử lý sự cố:
+Dashboards should focus on metrics that drive operations and troubleshooting:
 
-**Sức khỏe ứng dụng**
+**Application health**
 
-- Instance broker đang up/ready.
-- HTTP request rate, 4xx/5xx và latency.
-- JVM heap/non-heap, garbage collection, thread pool.
+- Broker instances up/ready.
+- HTTP request rate, 4xx/5xx, and latency.
+- JVM heap/non-heap, garbage collection, thread pools.
 - Database connection pool active/idle/pending.
 
 **OSB lifecycle**
 
-- Provision/update/deprovision/bind/unbind request rate.
-- Operation succeeded/failed.
-- Pending operation count và tuổi operation.
-- Operation duration và queue wait.
-- Số operation retry hoặc vượt deadline.
+- Provision/update/deprovision/bind/unbind request rates.
+- Operations succeeded/failed.
+- Pending operation count and operation age.
+- Operation duration and queue wait.
+- Retried or deadline-exceeded operations.
 
 **Provider**
 
-- Request rate, latency và error rate theo provider.
-- 429/5xx/timeout.
+- Request rate, latency, and error rate by provider.
+- 429/5xx/timeouts.
 - Circuit breaker state.
-- In-flight requests và retry backlog.
+- In-flight requests and retry backlog.
 
-**Catalog và platform**
+**Catalog and platform**
 
-- Catalog refresh success/failure.
-- Lần refresh thành công gần nhất.
+- Catalog refresh successes/failures.
+- Timestamp of last successful refresh.
 - Authentication failure rate.
-- Last operation polling rate.
+- `last_operation` polling rate.
 
-Alert nên gắn với hành động:
+Alerts should map to actions:
 
-| Alert | Điều kiện gợi ý | Hành động |
+| Alert | Suggested Condition | Action |
 |---|---|---|
-| Broker unavailable | Không có instance ready hoặc scrape target down liên tục | Kiểm tra deployment, network, database |
-| HTTP 5xx tăng | Tỷ lệ 5xx vượt ngưỡng trong cửa sổ thời gian | Xem endpoint, exception category và trace |
-| Operation pending quá lâu | Tuổi operation vượt deadline theo loại operation | Kiểm tra worker, queue và provider operation |
-| Provider error spike | 429/5xx/timeout tăng theo provider | Kiểm tra quota, rate limit và provider health |
-| Queue backlog tăng | Queue depth tăng liên tục, worker throughput thấp | Kiểm tra worker capacity và retry loop |
-| Catalog sync stale | Quá lâu chưa có lần refresh thành công | Kiểm tra broker endpoint, credential và TLS |
-| DB pool exhausted | Connection pending tăng, active gần max | Kiểm tra query, pool sizing và database |
+| Broker unavailable | Zero ready instances or scrape target continuously down | Check deployment, network, database |
+| Rising HTTP 5xx | 5xx rate exceeds threshold over time window | Inspect endpoints, exception categories, and traces |
+| Operation pending too long | Operation age exceeds deadline for operation type | Check workers, queue, and provider operation |
+| Provider error spike | 429/5xx/timeouts spiking per provider | Check quotas, rate limits, and provider health |
+| Growing queue backlog | Queue depth rising continuously, low worker throughput | Check worker capacity and retry loops |
+| Stale catalog sync | Too long without a successful refresh | Check broker endpoint, credentials, and TLS |
+| DB pool exhausted | Pending connections rising, active near max | Inspect queries, pool sizing, and database |
 
-Không đặt alert chỉ dựa trên một sample lỗi đơn lẻ. Dùng cửa sổ thời gian, tỷ lệ và ngưỡng theo SLA để giảm false positive. Với operation, ngưỡng phải khác nhau theo loại tài nguyên; provision database lớn có thể lâu hơn bind credential.
+Do not trigger alerts from a single error sample. Use time windows, ratios, and SLA-based thresholds to reduce false positives. For operations, thresholds should vary by resource type; provisioning a large database naturally takes longer than binding credentials.
 
-## 17. Cấu hình tham khảo cho broker
+## 17. Reference Configuration for the Broker
 
-Một cấu hình minh họa tổng hợp:
+A combined illustrative configuration:
 
 ```yaml
 spring:
@@ -562,65 +562,65 @@ management:
       enabled: true
 ```
 
-Đây là điểm khởi đầu, không phải cấu hình production áp dụng nguyên trạng. Cần xác định management port có được expose trong network riêng hay không, xác thực collector, bật histogram có chọn lọc, và rà soát các endpoint thực tế theo phiên bản Spring Boot.
+This is a starting point, not a copy-paste production configuration. Determine whether the management port is exposed only on a private network, authenticate collectors, enable histograms selectively, and verify exact endpoints for your Spring Boot version.
 
-## 18. Kiểm thử Actuator và metrics
+## 18. Testing Actuator and Metrics
 
-Kiểm thử nên xác nhận cả số liệu được ghi và cách chúng được expose:
+Tests should verify both recorded measurements and how they are exposed:
 
-1. Ứng dụng khởi động và /actuator/health trả trạng thái hợp lệ.
-2. Liveness/readiness phản ánh đúng dependency và không restart broker chỉ vì provider outage tạm thời.
-3. /actuator/info chỉ chứa metadata đã cho phép.
-4. /actuator/metrics liệt kê meter cần thiết trong môi trường chẩn đoán.
-5. /actuator/prometheus trả định dạng Prometheus khi registry đã được cấu hình.
-6. Một provision thành công tăng counter operation success đúng một lần.
-7. Một operation thất bại tăng counter failure và không bị ghi thành success.
-8. Provider timer ghi nhận cả request thành công và exception.
-9. Async operation duration đo từ thời điểm nhận đến terminal state, kể cả qua worker restart.
-10. Pending operation gauge phản ánh số lượng hiện tại, không tăng mãi như counter.
-11. Metric tags chỉ chứa giá trị hữu hạn và không chứa instance/binding/operation ID.
-12. Histogram được bật có chọn lọc và xuất đúng buckets.
-13. Prometheus scrape được endpoint từ network cho phép.
-14. Request từ public network không truy cập được management port.
-15. Actuator endpoint nhạy cảm không được expose.
-16. Log, trace và metrics không chứa Basic credentials hoặc binding secrets.
-17. OTLP exporter gửi số liệu đến collector và xử lý lỗi collector theo policy.
-18. Dashboard và alert phát hiện operation pending quá lâu hoặc provider error spike.
+1. The application starts and `/actuator/health` returns a valid status.
+2. Liveness/readiness accurately reflects dependencies and does not restart the broker on transient provider outages.
+3. `/actuator/info` contains only permitted metadata.
+4. `/actuator/metrics` lists expected meters in diagnostic environments.
+5. `/actuator/prometheus` returns Prometheus format when the registry is configured.
+6. A successful provision increments the operation success counter exactly once.
+7. A failed operation increments the failure counter and is not recorded as success.
+8. The provider timer records both successful requests and exceptions.
+9. Async operation duration measures from receipt to terminal state, even across worker restarts.
+10. The pending operation gauge reflects the current count rather than growing monotonically like a counter.
+11. Metric tags contain only bounded values and never instance/binding/operation IDs.
+12. Histograms are enabled selectively and emit proper buckets.
+13. Prometheus can scrape the endpoint from authorized networks.
+14. Public network requests cannot reach the management port.
+15. Sensitive Actuator endpoints are not exposed.
+16. Logs, traces, and metrics contain no Basic credentials or binding secrets.
+17. The OTLP exporter sends metrics to the collector and handles collector failures per policy.
+18. Dashboards and alerts detect long-pending operations or provider error spikes.
 
-Có thể dùng MockMvc/WebTestClient cho endpoint health, integration test với MeterRegistry test implementation để xác nhận meter, và test scrape endpoint với Prometheus registry. Không chỉ kiểm tra HTTP 200; cần xác nhận metric name, tags và giá trị tăng đúng khi nghiệp vụ chạy.
+You can use `MockMvc`/`WebTestClient` for health endpoints, integration tests with a test `MeterRegistry` implementation to verify meters, and scrape endpoint tests with the Prometheus registry. Do not check only HTTP 200; verify metric names, tags, and value increments when business logic executes.
 
-## 19. Lỗi thường gặp và cách khắc phục
+## 19. Common Mistakes and Fixes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Expose tất cả Actuator endpoints | Lộ cấu hình và thông tin nội bộ | Chỉ expose endpoint cần thiết |
-| Dùng /actuator/metrics làm Prometheus scrape target | Backend không nhận format scrape mong muốn | Dùng /actuator/prometheus với registry |
-| Không thêm Prometheus registry | Endpoint prometheus không khả dụng | Thêm micrometer-registry-prometheus |
-| Liveness phụ thuộc provider | Broker restart liên tục khi provider outage | Tách liveness và readiness |
-| Dùng Counter cho số operation pending | Giá trị chỉ tăng, không phản ánh số hiện tại | Dùng Gauge hoặc queue/database metric |
-| Gắn operation ID vào tag | Cardinality bùng nổ | Dùng log/trace cho ID chi tiết |
-| Bật histogram cho mọi meter | Tốn bộ nhớ và time series | Chỉ bật cho latency quan trọng |
-| Đo operation async bằng Timer trong một request thread | Không đo được thời gian qua queue/restart | Lưu timestamp bền vững và ghi duration khi terminal |
-| Đưa exception message vào tag | Cardinality cao và có thể lộ dữ liệu | Chuẩn hóa error category |
-| Expose management port public | Lộ health/metrics và bề mặt quản trị | Private network, auth, firewall/NetworkPolicy |
-| Health details trả connection string | Lộ thông tin truy cập dependency | Ẩn details hoặc chỉ expose cho operator |
-| Không phân biệt metric/log/trace | Dashboard quá chi tiết hoặc thiếu ngữ cảnh | Metrics cho xu hướng, logs/traces cho điều tra |
+| Exposing all Actuator endpoints | Leaks configuration and internal details | Expose only required endpoints |
+| Scraping `/actuator/metrics` with Prometheus | Backend does not receive expected scrape format | Use `/actuator/prometheus` with the Prometheus registry |
+| Missing Prometheus registry | `prometheus` endpoint unavailable | Add `micrometer-registry-prometheus` |
+| Making liveness depend on providers | Broker continuously restarts during provider outages | Separate liveness and readiness |
+| Using a `Counter` for pending operations | Value only grows, misrepresenting current count | Use a `Gauge` or queue/database metric |
+| Attaching operation ID to tags | Cardinality explosion | Use logs/traces for detailed IDs |
+| Enabling histograms on every meter | Wastes memory and time series | Enable only for critical latencies |
+| Timing async operations with `Timer` in one request thread | Cannot measure across queues/restarts | Persist timestamps durably and record duration on terminal state |
+| Putting exception messages into tags | High cardinality and potential data leak | Normalize error categories |
+| Exposing the management port publicly | Exposes health/metrics and admin surface | Private network, auth, firewall/`NetworkPolicy` |
+| Health details returning connection strings | Leaks dependency access details | Hide details or restrict to operators |
+| Conflating metrics, logs, and traces | Dashboards become bloated or lack context | Metrics for trends, logs/traces for investigation |
 
-## 20. Quy trình triển khai
+## 20. Implementation Workflow
 
-1. Thêm Spring Boot Actuator và registry phù hợp.
-2. Chọn endpoint health/info/prometheus cần expose.
-3. Cấu hình liveness/readiness theo dependency thực sự bắt buộc.
-4. Bảo vệ management port bằng network policy, firewall và authentication phù hợp.
-5. Xác định metric nghiệp vụ OSB cần theo dõi.
-6. Thiết kế tên metric và tags có cardinality hữu hạn.
-7. Thêm counter/timer/gauge ở service hoặc provider adapter.
-8. Bật histogram có chọn lọc cho latency quan trọng.
-9. Cấu hình Prometheus scrape hoặc OTLP export.
-10. Tạo dashboard cho HTTP, operation, provider và queue.
-11. Đặt alert theo SLA và deadline operation.
-12. Kiểm thử số liệu, endpoint exposure và không rò rỉ secret trước khi phát hành.
+1. Add Spring Boot Actuator and the appropriate registry.
+2. Select `health`/`info`/`prometheus` endpoints to expose.
+3. Configure liveness/readiness for genuinely mandatory dependencies.
+4. Secure the management port with network policies, firewalls, and authentication.
+5. Identify OSB business metrics to track.
+6. Design metric names and bounded-cardinality tags.
+7. Add counters/timers/gauges in services or provider adapters.
+8. Selectively enable histograms for key latencies.
+9. Configure Prometheus scraping or OTLP export.
+10. Build dashboards for HTTP, operations, providers, and queues.
+11. Set alerts based on SLAs and operation deadlines.
+12. Test metrics, endpoint exposure, and zero secret leakage before release.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Actuator giúp Spring Cloud Service Broker cung cấp health, info và endpoint quản trị; Micrometer giúp ghi nhận các meter chuẩn hóa trong code; Prometheus hoặc OTLP registry đưa số liệu đến monitoring backend. Hãy tách liveness khỏi readiness, bảo vệ management endpoints, theo dõi riêng HTTP request, OSB lifecycle, asynchronous operation và provider call. Counter phù hợp để đếm sự kiện, gauge cho trạng thái hiện tại và timer cho latency. Thiết kế tags có cardinality hữu hạn, dùng logs/traces cho định danh chi tiết, bật histogram có chọn lọc và đặt alert theo SLA. Với cách tổ chức đó, đội vận hành có thể phát hiện broker chậm, provider lỗi, operation bị kẹt hoặc backlog tăng trước khi ảnh hưởng lan rộng đến người dùng.
+Actuator equips Spring Cloud Service Broker with health, info, and management endpoints; Micrometer records standardized meters in code; Prometheus or OTLP registries deliver telemetry to monitoring backends. Separate liveness from readiness, protect management endpoints, and separately track HTTP requests, OSB lifecycles, asynchronous operations, and provider calls. Counters fit event counts, gauges fit current state, and timers fit latencies. Design bounded-cardinality tags, use logs/traces for detailed identifiers, enable histograms selectively, and align alerts to SLAs. With this structure, operations teams can spot broker slowdowns, provider errors, stuck operations, or growing backlogs before impact spreads to users.

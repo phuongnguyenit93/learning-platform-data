@@ -1,133 +1,133 @@
-# @Payload, kiểm tra dữ liệu và lỗi trước khi gọi phương thức
+# @Payload, Data Validation, and Pre-Invocation Errors
 
-## 1. Vấn đề: message đã đến queue nhưng listener chưa hề chạy
+## 1. The Problem: A Message Reached the Queue, Yet the Listener Never Ran
 
-Trong hệ thống **Spring AMQP** dùng RabbitMQ, producer gửi lệnh qua `RabbitTemplate`; exchange và binding định tuyến lệnh vào queue; listener khai báo bằng `@RabbitListener` để nhận và xử lý. Một tình huống thường gây khó hiểu là RabbitMQ đã giao message cho consumer, nhưng dòng log đầu tiên của phương thức listener **không xuất hiện**:
+In a **Spring AMQP** system using RabbitMQ, the producer sends commands via `RabbitTemplate`; exchanges and bindings route commands into queues; and a listener declared with `@RabbitListener` receives and processes them. A confusing situation often arises where RabbitMQ has delivered the message to the consumer, yet the very first log line inside the listener method **never appears**:
 
 ~~~java
 @RabbitListener(queues = "orders.commands.q")
 public void handle(@Payload @Valid PlaceOrderCommand command) {
-    System.out.println("DA VAO LISTENER: " + command.orderId());
-    // Không chạy tới đây nếu JSON không chuyển được thành PlaceOrderCommand
-    // hoặc @Payload không vượt qua bước validation đã được cấu hình.
+    System.out.println("ENTERED LISTENER: " + command.orderId());
+    // Does not reach here if JSON cannot be converted to PlaceOrderCommand
+    // or @Payload fails the configured validation step.
 }
 ~~~
 
-Điều này có thể xảy ra khi:
+This can happen when:
 
-1. Payload là JSON không hợp lệ, sai `contentType` hoặc không chuyển được sang DTO.
-2. Payload chuyển thành DTO được, nhưng dữ liệu vi phạm ràng buộc `@NotBlank`, `@Positive`, `@Valid`...
-3. Phương thức yêu cầu header bắt buộc mà message không mang header đó, hoặc không phân giải được tham số.
-4. Listener adapter không chọn được method phù hợp với message.
+1. The payload is invalid JSON, has the wrong `contentType`, or cannot be mapped to the DTO.
+2. The payload converts into the DTO, but its values violate `@NotBlank`, `@Positive`, `@Valid`, etc.
+3. The method requires a mandatory header that the message lacks, or a parameter cannot be resolved.
+4. The listener adapter cannot match an appropriate method for the message.
 
-Những lỗi này nằm ở **lớp tiếp nhận/chuyển đổi/phân giải tham số của Spring**, tức **trước khi phương thức xử lý nghiệp vụ được gọi**. Vì vậy, chỉ viết `try/catch` trong thân method là **chưa đủ**. Cần hiểu `@Payload`, quy trình conversion, Bean Validation, listener container error handler và cách RabbitMQ xử lý ACK/NACK/requeue/dead-letter.
+These errors happen in **Spring's reception, conversion, and argument-resolution layer**, meaning **before the business method is invoked**. Therefore, writing a `try/catch` inside the method body alone is **not enough**. You need to understand `@Payload`, the conversion pipeline, Bean Validation, the listener container error handler, and how RabbitMQ handles ACK/NACK/requeue/dead-lettering.
 
-Bài thuộc chương **Listener khai báo** này hướng dẫn thiết lập pipeline đáng tin cậy cho **Spring AMQP + RabbitMQ AMQP 0-9-1**. Trọng tâm là phân biệt:
+This lesson in the **Declarative Listeners** chapter guides you through setting up a reliable pipeline for **Spring AMQP + RabbitMQ AMQP 0-9-1**. The focus is distinguishing between:
 
-- **Payload hợp lệ về kỹ thuật và cấu trúc** để method có thể nhận.
-- **Dữ liệu hợp lệ theo ràng buộc khai báo** trước khi xử lý.
-- **Nghiệp vụ thành công** sau khi method chạy.
+- **Technically and structurally valid payloads** that the method can receive.
+- **Data valid against declarative constraints** before processing begins.
+- **Business success** after the method executes.
 
-Ba điều trên khác nhau và không được suy luận chỉ từ việc message đã vào queue.
+These three are distinct and must never be assumed just because a message entered the queue.
 
-## 2. Pipeline của một @RabbitListener
+## 2. The Pipeline of a `@RabbitListener`
 
-Với listener kiểu method, đường đi thường gồm hai lớp chuyển đổi: từ **AMQP Message** sang payload Java và từ **Spring Messaging Message** sang các tham số method.
+For a method-level listener, the path typically involves two conversion layers: from **AMQP Message** to a Java payload, and from **Spring Messaging Message** to the method parameters.
 
 ~~~mermaid
 flowchart TD
     P["Producer RabbitTemplate<br/>JSON body + properties"]
     Q["RabbitMQ exchange → queue"]
-    C["Listener container nhận delivery"]
+    C["Listener container receives delivery"]
     M["AMQP MessageConverter<br/>byte[] → object/DTO"]
     R["HandlerMethodArgumentResolver<br/>@Payload, @Header, @Headers"]
     V{"Bean Validation<br/>@Valid / @Validated?"}
-    H["Gọi method @RabbitListener"]
-    DB["Xử lý nghiệp vụ / transaction"]
+    H["Invoke @RabbitListener method"]
+    DB["Business processing / transaction"]
     ACK["Container consumer ACK"]
-    E["Lỗi trước lời gọi method<br/>conversion / argument / validation"]
-    EX["Lỗi trong method"]
-    EH["Error handling<br/>reject/requeue/DLX theo policy"]
+    E["Pre-invocation error<br/>conversion / argument / validation"]
+    EX["In-method error"]
+    EH["Error handling<br/>reject/requeue/DLX per policy"]
     P --> Q --> C --> M --> R --> V
-    M -. "thất bại" .-> E
-    R -. "thất bại" .-> E
-    V -- "không đạt" --> E
-    V -- "đạt" --> H --> DB --> ACK
+    M -. "fails" .-> E
+    R -. "fails" .-> E
+    V -- "invalid" --> E
+    V -- "valid" --> H --> DB --> ACK
     DB -. "exception" .-> EX --> EH
     E --> EH
 ~~~
 
-Đây là luồng khái niệm cho `@RabbitListener` với payload được chuyển đổi trước khi invoke. Với Spring AMQP, **thứ tự áp dụng cụ thể** còn phụ thuộc converter, method signature, adapter, type metadata và cấu hình. Một số trường hợp message adapter chuyển đổi trực tiếp đến kiểu suy luận của method; những trường hợp khác có thêm chuyển đổi ở Spring Messaging layer.
+This is the conceptual flow for `@RabbitListener` with a payload converted before invocation. In Spring AMQP, the **exact execution order** also depends on the converter, method signature, adapter, type metadata, and configuration. In some cases the message adapter converts directly to the inferred method parameter type; in others, an additional conversion happens at the Spring Messaging layer.
 
-| Giai đoạn | Điều gì được kiểm tra? | Lỗi có thể gặp | Method có được gọi không? |
+| Stage | What Is Checked? | Potential Failures | Is the Method Called? |
 | --- | --- | --- | --- |
-| Nhận delivery | Queue, consumer, channel, giao nhận từ RabbitMQ | Mất kết nối, consumer bị cancel | Không nếu delivery chưa tới adapter. |
-| AMQP message conversion | `contentType`, JSON syntax, DTO, type mapping | `MessageConversionException`, lỗi Jackson/serialization | Thường không. |
-| Phân giải tham số | `@Payload`, `@Header`, kiểu method argument | Header thiếu, không chuyển được argument, handler không phù hợp | Không. |
-| Bean Validation | `@Valid`/`@Validated` với validator đã đăng ký | `MethodArgumentNotValidException` hoặc wrapper tương ứng | Không. |
-| Thân listener | DB, API, domain invariant, transaction, side effect | Exception nghiệp vụ, DB timeout | Có, nhưng có thể thất bại. |
-| Xác nhận delivery | ACK/NACK/reject theo container và ack mode | Connection mất, ACK không tới broker | Việc xử lý xong chưa bảo đảm broker đã nhận ACK. |
+| Delivery reception | Queue, consumer, channel, RabbitMQ delivery | Connection drop, consumer cancelled | No, if delivery does not reach the adapter. |
+| AMQP message conversion | `contentType`, JSON syntax, DTO, type mapping | `MessageConversionException`, Jackson/serialization errors | Usually no. |
+| Argument resolution | `@Payload`, `@Header`, method parameter types | Missing header, cannot convert argument, no matching handler | No. |
+| Bean Validation | `@Valid`/`@Validated` with a registered validator | `MethodArgumentNotValidException` or its wrapper | No. |
+| Listener body | DB, API, domain invariants, transactions, side effects | Business exceptions, DB timeout | Yes, though it may fail. |
+| Delivery acknowledgement | ACK/NACK/reject per container and ack mode | Connection lost, ACK fails to reach broker | Completion does not guarantee the broker received the ACK. |
 
-**Điểm then chốt:** lỗi trước khi gọi method vẫn là **lỗi xử lý delivery**, và listener container/error handler phải quyết định xử lý message ra sao. Nó không tự biến thành publisher confirm NACK: publisher confirms thuộc giai đoạn producer gửi vào RabbitMQ.
+**Key point:** a pre-invocation error is still a **delivery processing error**, and the listener container/error handler must decide what to do with the message. It does not automatically turn into a publisher confirm NACK: publisher confirms belong to the producer publishing to RabbitMQ.
 
-## 3. @Payload thực hiện điều gì?
+## 3. What Does `@Payload` Do?
 
-### 3.1. Đánh dấu tham số nhận nội dung message
+### 3.1. Marking the Parameter That Receives the Message Content
 
-`@Payload` thuộc Spring Messaging:
+`@Payload` belongs to Spring Messaging:
 
 ~~~java
 import org.springframework.messaging.handler.annotation.Payload;
 
 public void handle(@Payload PlaceOrderCommand command) {
-    // command nhận giá trị payload sau conversion.
+    // command receives the payload value after conversion.
 }
 ~~~
 
-Annotation này giúp framework hiểu tham số `command` chính là **payload**, khác với metadata trong headers hoặc raw AMQP `Message`.
+This annotation tells the framework that the `command` parameter is the **payload**, distinct from header metadata or the raw AMQP `Message`.
 
-Đối với method listener đơn giản chỉ có một tham số không phải infrastructure parameter, Spring thường suy luận tham số đó là payload **kể cả khi không viết `@Payload`**:
+For a simple listener method with a single non-infrastructure parameter, Spring usually infers that parameter as the payload **even without writing `@Payload`**:
 
 ~~~java
 @RabbitListener(queues = "orders.commands.q")
 public void handle(PlaceOrderCommand command) {
-    // Có thể nhận payload theo cơ chế suy luận của @RabbitListener.
+    // Can receive the payload via @RabbitListener's inference mechanism.
 }
 ~~~
 
-Việc ghi `@Payload` tường minh thường có ích khi method còn có `@Header`, `@Headers` hoặc khi muốn người đọc mã nhận ra contract của listener.
+Writing `@Payload` explicitly is helpful when the method also includes `@Header`, `@Headers`, or when you want to make the listener contract clear to readers.
 
-### 3.2. @Payload không tự validate dữ liệu
+### 3.2. `@Payload` Does Not Automatically Validate Data
 
-Các khai báo:
+These two declarations:
 
 ~~~java
 public void handle(@Payload PlaceOrderCommand command) { ... }
 ~~~
 
-và:
+and:
 
 ~~~java
 public void handle(@Payload @Valid PlaceOrderCommand command) { ... }
 ~~~
 
-**Không tương đương.** `@Payload` xác định payload cần ánh xạ vào tham số. `@Valid` yêu cầu **Bean Validation** kiểm tra các constraints trên DTO **nếu validator đã được cấu hình cho listener argument resolution**.
+**Are not equivalent.** `@Payload` identifies the payload mapped into the parameter. `@Valid` asks **Bean Validation** to check constraints on the DTO **if a validator has been configured for listener argument resolution**.
 
-`@Payload` cũng không tự chuyển mọi byte array thành DTO. Cần `MessageConverter` phù hợp: ví dụ JSON converter cho JSON, không thể dựa vào `SimpleMessageConverter` mặc định để tự xử lý mọi object phức tạp.
+`@Payload` also does not automatically convert arbitrary byte arrays into DTOs. You need a suitable `MessageConverter`: for example, a JSON converter for JSON, rather than relying on the default `SimpleMessageConverter` to handle complex objects.
 
-### 3.3. required=true, required=false và giá trị null
+### 3.3. `required=true`, `required=false`, and Null Values
 
-`@Payload` có thuộc tính `required`, mặc định là `true`:
+`@Payload` has a `required` attribute, which defaults to `true`:
 
 ~~~java
 public void handle(@Payload(required = false) PlaceOrderCommand command) {
-    // Dù cho phép thiếu payload, vẫn phải xử lý command == null.
+    // Even though missing payload is allowed, still handle command == null.
 }
 ~~~
 
-Đặt `required=false` **không làm JSON lỗi cú pháp trở thành JSON hợp lệ**; conversion có thể thất bại **trước khi** kiểm tra payload có bắt buộc hay không. Với lệnh nghiệp vụ như tạo đơn hàng, thường nên giữ payload bắt buộc và phản hồi lỗi rõ ràng thay vì để null lọt vào service.
+Setting `required=false` **does not turn syntactically invalid JSON into valid JSON**; conversion can fail **before** checking whether the payload is required. For business commands like placing an order, keep the payload required and fail clearly rather than letting `null` slip into services.
 
-### 3.4. Phân biệt @Payload, @Header và raw Message
+### 3.4. Distinguishing `@Payload`, `@Header`, and Raw `Message`
 
 ~~~java
 import org.springframework.messaging.handler.annotation.Header;
@@ -137,32 +137,32 @@ import org.springframework.messaging.handler.annotation.Payload;
 public void handle(
         @Payload @Valid PlaceOrderCommand command,
         @Header(name = "x-request-id", required = false) String requestId) {
-    // command: dữ liệu nghiệp vụ; requestId: application header.
+    // command: business data; requestId: application header.
 }
 ~~~
 
-Nếu annotation `@Header(required=true)` yêu cầu một header chưa có, việc phân giải tham số có thể thất bại trước khi method được gọi. Với raw `org.springframework.amqp.core.Message`, ứng dụng có thể đọc `getBody()` và `getMessageProperties()` thủ công nhưng sẽ phải tự chịu trách nhiệm parse/validate nếu không đi qua hệ thống payload conversion.
+If `@Header(required=true)` requests a header that is absent, argument resolution fails before the method is called. With a raw `org.springframework.amqp.core.Message`, the application can read `getBody()` and `getMessageProperties()` manually, but it must handle parsing/validation itself instead of going through payload conversion.
 
-**Không nhầm `@Payload` với `@RequestBody`** của Spring MVC. Cả hai liên quan tới data binding nhưng dùng trong những pipeline transport khác nhau.
+**Do not confuse `@Payload` with Spring MVC's `@RequestBody`.** Both deal with data binding, but operate in completely different transport pipelines.
 
-## 4. Các lớp kiểm tra dữ liệu: kiểm tra được gì ở đâu?
+## 4. Data Validation Layers: What Can Be Checked Where?
 
-Một message JSON có thể **đúng cú pháp** nhưng vẫn sai về nghiệp vụ. Nên tách các loại kiểm tra:
+A JSON message can be **syntactically valid** yet invalid for business rules. Separate the validation layers:
 
-| Tầng | Ví dụ lỗi | Cơ chế | Có thể phát hiện trước khi gọi method? |
+| Layer | Error Example | Mechanism | Detectable Before Calling Method? |
 | --- | --- | --- | --- |
-| Transport/protocol | Message không nhận được, channel đóng | RabbitMQ/client/container | Có, trước khi có method invocation. |
-| Content/serialization | JSON hỏng; field số chứa object; converter không hiểu type | `MessageConverter`, Jackson | Có. |
-| Cấu trúc DTO | Thiếu trường bắt buộc, chuỗi trống, số âm | Bean Validation: `@NotNull`, `@NotBlank`, `@Positive` | Có, nếu đã bật validator. |
-| Schema/contract | `schemaVersion` không hỗ trợ, loại sự kiện sai | Converter/type mapping hoặc custom validator | Có thể, tùy chỗ tích hợp. |
-| Quy tắc nghiệp vụ | Đơn hàng đã thanh toán, sản phẩm hết hàng, số dư không đủ | Service/domain/DB | Thường trong method hoặc service được gọi. |
-| Side effect | DB timeout, HTTP downstream lỗi | Transaction/retry policy | Chỉ xảy ra trong xử lý thực tế. |
+| Transport/protocol | Message undelivered, channel closed | RabbitMQ/client/container | Yes, before method invocation. |
+| Content/serialization | Corrupt JSON; numeric field contains an object; unknown converter type | `MessageConverter`, Jackson | Yes. |
+| DTO structure | Missing required field, blank string, negative number | Bean Validation: `@NotNull`, `@NotBlank`, `@Positive` | Yes, if a validator is enabled. |
+| Schema/contract | Unsupported `schemaVersion`, wrong event type | Converter/type mapping or custom validator | Possibly, depending on integration point. |
+| Business rules | Order already paid, out of stock, insufficient balance | Service/domain/DB | Usually inside the method or called service. |
+| Side effects | DB timeout, downstream HTTP error | Transaction/retry policy | Only occurs during actual execution. |
 
-**Phân biệt:** có thể đặt kiểm tra business invariant trong custom validator, nhưng Bean Validation thường phù hợp nhất cho **input contract** không phụ thuộc dữ liệu đang thay đổi. Các ràng buộc như “khách hàng còn đủ tín dụng ở thời điểm commit” cần transaction và domain service, không thể được đảm bảo chỉ bằng `@Valid` trước khi method gọi.
+**Distinction:** business invariants can sometimes live in custom validators, but Bean Validation fits best for **input contracts** that do not depend on mutable state. Rules like "customer still has enough credit at commit time" require transactions and domain services—they cannot be guaranteed by `@Valid` prior to method invocation.
 
-## 5. DTO có Bean Validation constraints
+## 5. DTOs with Bean Validation Constraints
 
-Ví dụ đặt lệnh tạo đơn hàng bằng Java 17 records:
+Example command for placing an order using Java 17 records:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -189,14 +189,14 @@ public record PlaceOrderCommand(
 ) {}
 ~~~
 
-Các constraints kiểm tra:
+The constraints check:
 
-- `commandId` và `orderId` không được null hoặc chỉ có khoảng trắng.
-- `total` bắt buộc và tối thiểu `0.01`; khác với `@Positive` nếu muốn chấp nhận giá trị nhỏ theo decimal.
-- `currency` là chuỗi ba chữ cái viết hoa (đây mới là kiểm tra **định dạng**, chưa bảo đảm currency code có thực).
-- `lines` không rỗng; annotation `@Valid` trên phần tử list yêu cầu kiểm tra từng `OrderLine`, trong đó `quantity > 0`.
+- `commandId` and `orderId` must not be null or whitespace-only.
+- `total` is required and at least `0.01`; unlike `@Positive` if small decimal bounds are needed.
+- `currency` is a three-uppercase-letter string (a **format** check only; it does not verify the currency code actually exists).
+- `lines` is non-empty; `@Valid` on the list element type validates every `OrderLine`, ensuring `quantity > 0`.
 
-JSON hợp lệ:
+Valid JSON:
 
 ~~~json
 {
@@ -210,7 +210,7 @@ JSON hợp lệ:
 }
 ~~~
 
-JSON **đúng cú pháp nhưng sai constraints**:
+JSON that is **syntactically valid but violates constraints**:
 
 ~~~json
 {
@@ -224,24 +224,24 @@ JSON **đúng cú pháp nhưng sai constraints**:
 }
 ~~~
 
-JSON thứ hai có thể deserialize thành `PlaceOrderCommand`, nhưng phải bị chặn ở bước validation **nếu hệ thống đã gắn validator cho listener**.
+The second JSON deserializes into `PlaceOrderCommand`, yet must be blocked at the validation step **if a validator has been wired into the listener**.
 
-### 5.1. @NotNull khác @NotBlank, @NotEmpty
+### 5.1. `@NotNull` vs. `@NotBlank` vs. `@NotEmpty`
 
-| Constraint | Áp dụng thường gặp | Điều quan trọng |
+| Constraint | Common Target | Key Detail |
 | --- | --- | --- |
-| `@NotNull` | Bất kỳ reference type | Chỉ cấm null; không cấm chuỗi trống. |
-| `@NotBlank` | `String` / `CharSequence` | Cấm null và chuỗi chỉ gồm whitespace. |
-| `@NotEmpty` | String, collection, map, array | Cấm null/rỗng nhưng không kiểm tra ý nghĩa từng phần tử. |
-| `@Positive` | Số | Bắt buộc lớn hơn 0; với số tiền có thể dùng `@DecimalMin`. |
-| `@Pattern` | Chuỗi | Kiểm tra regex, không xác minh sự tồn tại của một đối tượng nghiệp vụ. |
-| `@Valid` | DTO lồng nhau / container elements | Cho phép cascading validation; cần constraint trên DTO con. |
+| `@NotNull` | Any reference type | Only forbids `null`; allows empty strings. |
+| `@NotBlank` | `String` / `CharSequence` | Forbids `null` and whitespace-only strings. |
+| `@NotEmpty` | String, collection, map, array | Forbids `null`/empty, but does not validate element contents. |
+| `@Positive` | Numbers | Must be greater than 0; for money, `@DecimalMin` is often used. |
+| `@Pattern` | Strings | Checks regex; does not verify a business entity exists. |
+| `@Valid` | Nested DTOs / container elements | Enables cascading validation; requires constraints on child DTOs. |
 
-Nếu muốn kiểm tra tổng tiền bằng tổng dòng hàng, đó là **cross-field validation** hoặc domain validation; có thể dùng custom class-level constraint, nhưng vẫn cần tính lại/đối chiếu ở service nếu dữ liệu giá sản phẩm đến từ DB.
+If you want to verify that the total equals the sum of line items, that is **cross-field validation** or domain validation; you can write a custom class-level constraint, but the service still needs to recalculate/reconcile against product prices stored in the database.
 
-## 6. Cấu hình Spring Boot, JSON converter và validator
+## 6. Configuring Spring Boot, JSON Converter, and Validator
 
-Ví dụ dưới đây nhắm **Spring Boot 3.x**, **Spring AMQP 3.x**, Java 17+, RabbitMQ **AMQP 0-9-1**. Trong Spring AMQP 4.x, JSON converter đã chuyển theo hướng Jackson 3; chọn API tương ứng với phiên bản dự án, không trộn package Jackson 2 và Jackson 3.
+The example below targets **Spring Boot 3.x**, **Spring AMQP 3.x**, Java 17+, and RabbitMQ **AMQP 0-9-1**. In Spring AMQP 4.x, JSON converters moved toward Jackson 3; pick the API matching your project version and never mix Jackson 2 and Jackson 3 packages.
 
 ### 6.1. Dependencies
 
@@ -253,15 +253,15 @@ dependencies {
 }
 ~~~
 
-Ba dependency phục vụ ba việc riêng:
+These three dependencies serve three distinct roles:
 
-1. `starter-amqp`: `RabbitTemplate`, `@RabbitListener`, listener container và tương tác RabbitMQ.
-2. `starter-json`: hỗ trợ Jackson JSON cho body DTO; cũng có thể đã tồn tại gián tiếp qua starter khác.
-3. `starter-validation`: Jakarta Validation API và provider (thông thường Hibernate Validator) để các `@NotBlank`, `@Positive`... thực sự được thực thi.
+1. `starter-amqp`: `RabbitTemplate`, `@RabbitListener`, listener containers, and RabbitMQ interaction.
+2. `starter-json`: Jackson JSON support for DTO bodies; may also be brought in transitively via another starter.
+3. `starter-validation`: Jakarta Validation API and provider (typically Hibernate Validator) so `@NotBlank`, `@Positive`, etc. actually execute.
 
-**Có annotation `@Valid` trong code nhưng không có validation provider hoặc không cấu hình validator cho listener** thì không thể mặc định kết luận payload sẽ được kiểm tra.
+**Having `@Valid` in code without a validation provider or without configuring a validator for the listener** means you cannot assume payloads are being validated.
 
-### 6.2. Kết nối và lựa chọn chính sách thử nghiệm
+### 6.2. Connection and Test Policy Choices
 
 ~~~yaml
 spring:
@@ -276,11 +276,11 @@ spring:
         default-requeue-rejected: false
 ~~~
 
-Trong ví dụ học tập này, `default-requeue-rejected: false` giúp tránh vòng lặp nóng khi message bị từ chối. **Không bê nguyên cấu hình này vào production** mà chưa phân loại lỗi: nếu không có retry advice hoặc chính sách lỗi riêng, cả những exception tạm thời như DB timeout cũng có thể bị reject không requeue.
+In this learning example, `default-requeue-rejected: false` prevents hot loops when messages are rejected. **Do not copy this straight into production** without error classification: without retry advice or a custom error policy, even transient exceptions like DB timeouts could be rejected without requeuing.
 
-`acknowledge-mode: auto` ở đây là **Spring container AUTO**, tức container gửi consumer ACK **sau khi listener xử lý thành công**; không phải RabbitMQ `autoAck=true`. Khi lỗi xảy ra trước hoặc trong method, container sẽ quyết định reject/requeue theo error handling.
+`acknowledge-mode: auto` here means **Spring container AUTO**, where the container sends consumer ACKs **after the listener succeeds**; it is not RabbitMQ `autoAck=true`. When errors happen before or inside the method, the container decides reject/requeue according to its error handling.
 
-### 6.3. Khai báo Jackson JSON converter
+### 6.3. Declaring the Jackson JSON Converter
 
 ~~~java
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
@@ -297,12 +297,12 @@ public class OrderJsonConfiguration {
 }
 ~~~
 
-Với Spring Boot 3.x, bean converter có thể được auto-configure vào `RabbitTemplate` và listener container factory do Boot quản lý. Nếu ứng dụng có custom `RabbitTemplate` hoặc custom container factory, phải **kiểm tra và thiết lập message converter cho những bean đó**; nếu không producer có thể gửi JSON nhưng listener đang dùng converter khác.
+In Spring Boot 3.x, the converter bean can be auto-configured onto the Boot-managed `RabbitTemplate` and listener container factory. If your app defines a custom `RabbitTemplate` or custom container factory, **verify and attach the message converter to those beans**; otherwise the producer might send JSON while the listener still uses another converter.
 
-Trong Spring AMQP 4.x, dùng converter tương ứng:
+In Spring AMQP 4.x, use the corresponding converter:
 
 ~~~java
-// Spring AMQP 4.x: ý tưởng tương đương, dùng Jackson 3.
+// Spring AMQP 4.x: equivalent idea, using Jackson 3.
 import org.springframework.amqp.support.converter.JacksonJsonMessageConverter;
 
 @Bean
@@ -311,11 +311,11 @@ JacksonJsonMessageConverter jsonMessageConverter() {
 }
 ~~~
 
-Đoạn này là **lựa chọn thay thế theo phiên bản**, không đặt cạnh bean Jackson 2 cùng lúc trong một cấu hình thật.
+This snippet is a **version-specific alternative**, not to be placed alongside a Jackson 2 bean in the same real configuration.
 
-### 6.4. Bật Bean Validation cho argument của @RabbitListener
+### 6.4. Enabling Bean Validation for `@RabbitListener` Arguments
 
-Một cách tường minh là cung cấp `DefaultMessageHandlerMethodFactory` với `Validator` cho `RabbitListenerEndpointRegistrar`:
+An explicit way is supplying `DefaultMessageHandlerMethodFactory` with a `Validator` to `RabbitListenerEndpointRegistrar`:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.EnableRabbit;
@@ -348,20 +348,20 @@ public class RabbitMethodValidationConfiguration
 }
 ~~~
 
-Với `spring-boot-starter-validation`, Spring Boot 3.x thông thường cung cấp `Validator` đủ để inject. Nếu môi trường không có bean validator, có thể khai báo `LocalValidatorFactoryBean` theo hướng dẫn Spring Validation. Cơ chế cấu hình thay thế qua registrar/handler method factory có thể thay đổi theo phiên bản, nhưng nguyên tắc vẫn là **gắn validation provider vào argument resolution của listener**, không chỉ dán `@Valid` lên DTO.
+With `spring-boot-starter-validation`, Spring Boot 3.x usually provides an injectable `Validator` bean. If none exists in your environment, you can declare `LocalValidatorFactoryBean` per Spring Validation docs. Alternative configuration mechanisms via registrar/handler method factory can vary across versions, but the principle remains **wiring a validation provider into listener argument resolution**, not merely annotating the DTO with `@Valid`.
 
-**Phân biệt hai mảnh cấu hình**:
+**Distinguish the two pieces of configuration:**
 
-- `Jackson2JsonMessageConverter` giúp **chuyển bytes thành DTO**.
-- `DefaultMessageHandlerMethodFactory#setValidator(...)` giúp **kiểm tra DTO trước khi gọi listener method**.
+- `Jackson2JsonMessageConverter` handles **converting bytes into the DTO**.
+- `DefaultMessageHandlerMethodFactory#setValidator(...)` handles **validating the DTO before invoking the listener method**.
 
-Hai cơ chế không thay thế nhau. Với DTO đã deserialize thành công nhưng vi phạm `@NotBlank`, lỗi kỳ vọng là lỗi validation, không phải lỗi JSON syntax.
+Neither replaces the other. When a DTO deserializes cleanly yet violates `@NotBlank`, the expected error is a validation error, not a JSON syntax error.
 
-## 7. Khai báo topology và một listener được validate
+## 7. Declaring Topology and a Validated Listener
 
-### 7.1. Exchange, queue, binding và DLQ
+### 7.1. Exchange, Queue, Binding, and DLQ
 
-Khai báo một queue xử lý lệnh và một dead-letter queue để quan sát message bị reject:
+Declare a command queue and a dead-letter queue to observe rejected messages:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -421,11 +421,11 @@ public class OrderListenerTopology {
 }
 ~~~
 
-Trong môi trường học tập, `RabbitAdmin` có thể khai báo các bean topology khi kết nối RabbitMQ. RabbitMQ sẽ dead-letter message bị reject không requeue **nếu queue có DLX được khai báo đúng**. Nếu DLX hoặc binding DLQ sai, message có thể không đến nơi điều tra như mong đợi.
+In a learning environment, `RabbitAdmin` can declare these topology beans upon connecting to RabbitMQ. RabbitMQ dead-letters messages rejected without requeuing **if the queue has a properly declared DLX**. If the DLX or DLQ binding is wrong, messages will not land where expected for inspection.
 
-**Lưu ý vận hành:** RabbitMQ khuyến nghị cân nhắc khai báo DLX bằng **policy** thay vì hardcode `x-dead-letter-exchange` trong queue arguments khi cần thay đổi cấu hình production linh hoạt. Ví dụ trên ưu tiên tự chứa để thực hành.
+**Operational note:** RabbitMQ recommends considering **policies** for DLX instead of hardcoding `x-dead-letter-exchange` in queue arguments when flexible production changes are needed. The example above favors being self-contained for practice.
 
-### 7.2. Listener được bảo vệ bằng @Payload @Valid
+### 7.2. Listener Protected by `@Payload @Valid`
 
 ~~~java
 import jakarta.validation.Valid;
@@ -444,22 +444,22 @@ public class PlaceOrderListener {
 
     @RabbitListener(queues = OrderListenerTopology.QUEUE)
     public void handle(@Payload @Valid PlaceOrderCommand command) {
-        // Chỉ tới đây nếu bước conversion và configured validation thành công.
+        // Only reaches here if conversion and configured validation succeed.
         orderService.placeOrder(command);
     }
 }
 ~~~
 
-`OrderApplicationService` là service nghiệp vụ của ứng dụng: thực hiện idempotency theo `commandId`, kiểm tra dữ liệu trong DB, ghi đơn hàng và commit transaction. Ví dụ không triển khai toàn bộ service vì chủ đề là **tiền xử lý trước khi listener method được gọi**.
+`OrderApplicationService` is the application's business service: performing idempotency by `commandId`, checking DB records, saving the order, and committing the transaction. The full service implementation is omitted since this lesson focuses on **pre-processing before the listener method is invoked**.
 
-Ở cấu hình như mục 6:
+With the setup in Section 6:
 
-1. JSON hợp lệ, DTO đạt constraints → gọi `handle(...)` rồi xử lý nghiệp vụ.
-2. JSON sai cú pháp/không thể deserialize → lỗi converter **trước** `handle(...)`.
-3. JSON parse thành DTO nhưng `orderId=""` hoặc `quantity=0` → lỗi Bean Validation **trước** `handle(...)`.
-4. JSON đúng và Bean Validation đạt nhưng DB báo đơn hàng đã tồn tại → lỗi **trong service**; phải xử lý idempotency hoặc phân loại exception riêng.
+1. Valid JSON, DTO passes constraints → invokes `handle(...)` and runs business logic.
+2. Malformed JSON / cannot deserialize → converter error **before** `handle(...)`.
+3. JSON parses into DTO, but `orderId=""` or `quantity=0` → Bean Validation error **before** `handle(...)`.
+4. Valid JSON and Bean Validation passes, but DB reports the order already exists → error **inside the service**; must be handled via idempotency or dedicated exception classification.
 
-### 7.3. Producer minh họa
+### 7.3. Sample Producer
 
 ~~~java
 import java.math.BigDecimal;
@@ -497,13 +497,13 @@ public class PlaceOrderPublisher {
 }
 ~~~
 
-JSON converter được cấu hình trên `RabbitTemplate` sẽ serialize command sang JSON. Nếu chỉ gửi String bằng converter mặc định và lại muốn nhận DTO thì cần kiểm tra `contentType`, encoding và converter thực tế, không chỉ tên queue.
+The JSON converter configured on `RabbitTemplate` serializes the command to JSON. If a `String` is sent using the default converter while a DTO is expected on the receiving end, check `contentType`, encoding, and the actual converters, not just the queue name.
 
-## 8. Lỗi xảy ra trước method: try/catch ở đâu?
+## 8. Errors Occurring Before the Method: Where Does `try/catch` Go?
 
-### 8.1. Vì sao try/catch bên trong handle không đủ?
+### 8.1. Why `try/catch` Inside `handle` Is Not Enough
 
-Đoạn sau **chỉ bắt được exception xảy ra sau khi method bắt đầu**:
+The following **only catches exceptions thrown after the method has started**:
 
 ~~~java
 @RabbitListener(queues = "orders.commands.q")
@@ -511,136 +511,136 @@ public void handle(@Payload @Valid PlaceOrderCommand command) {
     try {
         processOrder(command);
     } catch (Exception exception) {
-        // Không bắt được lỗi JSON converter hoặc @Valid xảy ra trước invocation.
+        // Cannot catch JSON converter or @Valid errors occurring before invocation.
         throw exception;
     }
 }
 ~~~
 
-Khi converter không tạo được `PlaceOrderCommand`, hoặc validator từ chối payload, Spring chưa thể gọi `handle(...)`. Vì vậy exception không chạy qua khối `try/catch` trên.
+When the converter fails to build `PlaceOrderCommand`, or the validator rejects the payload, Spring cannot call `handle(...)` yet. Consequently, the exception never enters that `try/catch` block.
 
-Lỗi có thể được bọc dưới `ListenerExecutionFailedException` hoặc được nhận diện từ nguyên nhân sâu hơn như `MessageConversionException`, `MethodArgumentNotValidException`, `MessageHandlingException`. Tên lớp chính xác và wrapper có thể khác tùy giai đoạn và phiên bản Spring AMQP; khi điều tra phải đọc **root cause**, không chỉ tên exception ngoài cùng.
+The error may be wrapped in `ListenerExecutionFailedException` or identified via a deeper cause such as `MessageConversionException`, `MethodArgumentNotValidException`, or `MessageHandlingException`. Exact class names and wrappers can differ across stages and Spring AMQP versions; always inspect the **root cause**, not just the outermost exception type.
 
-### 8.2. Container ErrorHandler
+### 8.2. Container `ErrorHandler`
 
-Listener container có cơ chế `ErrorHandler` để xử lý exception từ việc tiếp nhận và gọi listener. Trong cấu hình phổ biến của Spring AMQP, `ConditionalRejectingErrorHandler` phân biệt một số **fatal exception** (ví dụ conversion/argument errors) và có thể chuyển chúng thành `AmqpRejectAndDontRequeueException`, khiến message bị reject không requeue.
+The listener container uses an `ErrorHandler` mechanism to deal with exceptions raised during reception and listener invocation. In standard Spring AMQP setups, `ConditionalRejectingErrorHandler` identifies certain **fatal exceptions** (such as conversion/argument errors) and wraps them in `AmqpRejectAndDontRequeueException`, causing the message to be rejected without requeuing.
 
-Đây là lý do một message JSON sai có thể đi thẳng tới DLQ, trong khi exception từ database theo cấu hình khác có thể được requeue hoặc retry. **Không nên giả định mọi lỗi tự động có cùng chính sách**; hãy kiểm tra error handler thực tế, ack mode, `defaultRequeueRejected`, retry advice và DLX.
+That is why malformed JSON can go straight to the DLQ while a database exception under another configuration might be requeued or retried. **Never assume every error shares the same policy**; verify the active error handler, ack mode, `defaultRequeueRejected`, retry advice, and DLX.
 
-| Trường hợp | Thường thuộc tầng | Hướng xử lý khuyến nghị |
+| Case | Usually Belongs to Layer | Recommended Handling |
 | --- | --- | --- |
-| JSON sai cú pháp | Converter | Reject không requeue; ghi nhận root cause; dead-letter nếu có DLX. |
-| Không chuyển được JSON sang kiểu DTO | Converter/type mapping | Kiểm tra schema/converter, có thể reject/DLQ; tránh retry nóng nếu lỗi vĩnh viễn. |
-| DTO vi phạm `@Valid` | Argument validation | Reject/DLQ hoặc lưu lỗi contract theo chính sách; không xử lý nghiệp vụ. |
-| Thiếu `@Header(required=true)` | Argument resolution | Sửa producer contract, reject/DLQ nếu message không thể tự hồi phục. |
-| DB timeout/network phụ thuộc lỗi | Method/service | Retry hữu hạn, backoff; sau giới hạn có thể DLQ. |
-| Lỗi vi phạm quy tắc nghiệp vụ không thể hồi phục | Method/service | Không requeue vô hạn; phân loại business failure và xử lý riêng. |
+| Malformed JSON syntax | Converter | Reject without requeue; log root cause; dead-letter if DLX exists. |
+| Cannot map JSON to DTO type | Converter/type mapping | Check schema/converter; reject/DLQ; avoid hot retries for permanent failures. |
+| DTO violates `@Valid` | Argument validation | Reject/DLQ or record contract violation per policy; skip business execution. |
+| Missing `@Header(required=true)` | Argument resolution | Fix producer contract; reject/DLQ if message cannot self-heal. |
+| DB timeout / downstream network failure | Method/service | Bounded retries with backoff; route to DLQ after max attempts. |
+| Unrecoverable business rule violation | Method/service | Do not requeue endlessly; classify business failure and handle separately. |
 
-### 8.3. RabbitListenerErrorHandler khác container ErrorHandler
+### 8.3. `RabbitListenerErrorHandler` vs. Container `ErrorHandler`
 
-Spring AMQP cho phép khai báo `@RabbitListener(errorHandler = "...")` để dùng `RabbitListenerErrorHandler` ở tầng adapter khi xử lý một lời gọi listener có lỗi. Đây có thể là điểm tập trung logging/handling cho những lỗi đủ điều kiện đến adapter.
+Spring AMQP lets you declare `@RabbitListener(errorHandler = "...")` to attach a `RabbitListenerErrorHandler` at the adapter layer when a listener invocation fails. This provides a central place to log/handle errors that reach the adapter.
 
-Tuy nhiên **không nên chỉ dựa vào RabbitListenerErrorHandler để bắt mọi lỗi sớm**. Một lỗi conversion có thể xảy ra trước khi adapter tạo được Spring Messaging message hoặc trước khi chọn method; khi ấy listener-specific error handler **có thể không được gọi**. Muốn kiểm soát nhất quán cả các lỗi trước invocation, cần quan sát và cấu hình **container-level error handling**.
+However, **do not rely solely on `RabbitListenerErrorHandler` to catch every early error**. A conversion failure can happen before the adapter constructs the Spring Messaging message or before method selection; in that case, the listener-specific error handler **may not be invoked**. To handle pre-invocation errors consistently, inspect and configure **container-level error handling**.
 
-Một hệ thống có thể có cả hai loại handler:
+A system can use both handlers:
 
-- **Adapter/listener-specific:** xử lý logic bổ sung khi invocation đạt đến tầng đó.
-- **Listener container:** quyết định xử lý delivery khi exception thoát ra, bao gồm reject/requeue, DLX và logging.
+- **Adapter/listener-specific:** handles supplementary logic when execution reaches that layer.
+- **Listener container:** decides delivery disposition when an exception escapes, including reject/requeue, DLX, and logging.
 
-**Không nuốt lỗi rồi trả thành công** trừ khi thật sự muốn consumer ACK message đó. Nếu error handler che exception và trả về giá trị thành công khi nghiệp vụ chưa hoàn tất, container có thể coi delivery đã xử lý thành công tùy mode.
+**Never swallow an error and return normally** unless you genuinely want the consumer to ACK that message. If an error handler hides an exception and returns a normal result when business processing failed, the container may treat the delivery as successful depending on mode.
 
-## 9. ACK, reject, requeue và DLQ khi validation lỗi
+## 9. ACK, Reject, Requeue, and DLQ on Validation Failures
 
-### 9.1. Ba chế độ acknowledgment cần phân biệt
+### 9.1. Three Acknowledgement Modes to Distinguish
 
-| Spring container ack mode | Cách hoạt động | Rủi ro khi validation lỗi |
+| Spring Container Ack Mode | How It Works | Risk When Validation Fails |
 | --- | --- | --- |
-| `AUTO` | Container gửi ACK sau khi method thành công, quyết định reject/requeue khi exception. | Cần error handler/ retry/DLX để tránh vòng lặp hoặc mất dấu lỗi. |
-| `MANUAL` | Ứng dụng/handler chịu trách nhiệm ACK/NACK theo thiết kế. | Nếu lỗi xảy ra **trước khi method chạy**, method không có cơ hội gọi `basicAck`; phải có chiến lược error handling phù hợp. |
-| `NONE` | Broker delivery với auto-ack; broker không đợi ACK thủ công cho các delivery đó. | Message có thể đã được coi là xử lý xong từ góc nhìn broker **trước khi validation**; không phù hợp nếu cần kiểm soát thất bại. |
+| `AUTO` | Container ACKs after the method succeeds; decides reject/requeue on exception. | Needs error handler/retry/DLX to avoid loops or losing visibility into errors. |
+| `MANUAL` | Application/handler is responsible for ACK/NACK by design. | If an error occurs **before the method runs**, the method never gets to call `basicAck`; an appropriate error strategy is required. |
+| `NONE` | Broker delivers with auto-ack; broker does not wait for manual ACKs. | The message is already considered done by the broker **before validation**; unsuitable when failure control is needed. |
 
-`AcknowledgeMode.AUTO` của Spring **không phải** AMQP `autoAck=true`. Trong `AUTO`, listener hoàn thành thì container ACK; lỗi sẽ được container phân loại và phản hồi theo cấu hình.
+Spring's `AcknowledgeMode.AUTO` **is not** AMQP `autoAck=true`. With `AUTO`, the container ACKs upon listener completion; errors are classified and handled by the container according to configuration.
 
-### 9.2. Dead-letter xảy ra khi nào?
+### 9.2. When Does Dead-Lettering Occur?
 
-Message bị reject **không requeue** có thể được RabbitMQ đưa tới dead-letter exchange nếu queue được cấu hình DLX hợp lệ:
+A message rejected **without requeuing** is routed by RabbitMQ to a dead-letter exchange if the queue has a valid DLX configured:
 
 ~~~mermaid
 flowchart LR
     I["orders.commands.q"]
     CV["Converter + @Valid"]
     OK["handle() + business commit + ACK"]
-    FAIL["Exception trước method"]
+    FAIL["Pre-method exception"]
     DLX["orders.dlx"]
     DLQ["orders.invalid.q"]
     I --> CV
-    CV -- "hợp lệ" --> OK
+    CV -- "valid" --> OK
     CV -- "conversion/validation fail" --> FAIL
     FAIL -- "reject(requeue=false)" --> DLX --> DLQ
 ~~~
 
-**Có DLX không đồng nghĩa mọi exception đều được dead-letter.** Khi error handler quyết định `requeue=true`, message có thể quay lại queue nguồn. Khi message đã được ACK trước, hoặc chưa từng vào queue, DLX không thể tự khắc phục. Nếu DLX/binding sai, message có thể không vào DLQ như kỳ vọng.
+**Having a DLX does not guarantee every exception gets dead-lettered.** When an error handler returns `requeue=true`, the message goes back to the source queue. When a message was already ACKed or never entered the queue, DLX cannot recover it. If the DLX or its binding is misconfigured, the message will not reach the DLQ as expected.
 
-### 9.3. Tại sao retry không giới hạn là nguy hiểm?
+### 9.3. Why Unlimited Retries Are Dangerous
 
-Một payload `{"quantity": 0}` vi phạm `@Positive` sẽ vẫn sai sau lần nhận thứ 10.000 nếu producer không sửa dữ liệu. Requeue ngay liên tục làm tiêu hao CPU, network, log và có thể ảnh hưởng message hợp lệ.
+A payload `{"quantity": 0}` violating `@Positive` will still fail on the 10,000th delivery unless the producer fixes the data. Immediate, continuous requeuing burns CPU, network, and logs, and can starve valid messages.
 
-Nên:
+Best practices:
 
-1. Phân loại **lỗi vĩnh viễn** (converter/contract/validation) và **lỗi tạm thời** (database/network).
-2. Lỗi vĩnh viễn: reject không requeue, đẩy tới DLQ/quarantine với dấu vết đầy đủ.
-3. Lỗi tạm thời: retry hữu hạn với backoff; sau giới hạn đưa tới DLQ hoặc trạng thái cần điều tra.
-4. Dùng event/command ID ổn định để consumer chống trùng khi có redelivery.
-5. Quan sát lượng message ready/unacknowledged, redelivery và DLQ, thay vì chỉ đếm exception phía ứng dụng.
+1. Separate **permanent errors** (converter/contract/validation) from **transient errors** (database/network).
+2. Permanent errors: reject without requeue and route to DLQ/quarantine with full traceability.
+3. Transient errors: bounded retries with backoff; send to DLQ or investigation state once exhausted.
+4. Use stable event/command IDs so consumers deduplicate redeliveries.
+5. Monitor ready/unacknowledged message counts, redeliveries, and DLQ depth rather than counting application exceptions alone.
 
-## 10. Validation groups và custom validation
+## 10. Validation Groups and Custom Validation
 
-### 10.1. @Valid với nhóm mặc định
+### 10.1. `@Valid` with the Default Group
 
-`@Valid` áp dụng Bean Validation theo nhóm mặc định nếu không có cơ chế group khác. Với payload tạo đơn hàng:
+`@Valid` runs Bean Validation using the default group when no group mechanism is specified. For the order placement payload:
 
 ~~~java
 @RabbitListener(queues = OrderListenerTopology.QUEUE)
 public void handle(@Payload @Valid PlaceOrderCommand command) {
-    // Với default group, kiểm tra constraints như @NotBlank, @Positive...
+    // With the default group, checks constraints like @NotBlank, @Positive...
 }
 ~~~
 
-Nếu cần các quy tắc khác nhau cho lệnh tạo/sửa, có thể khai báo validation groups và dùng `@Validated(...)` khi Spring Messaging argument resolver/validator đã được cấu hình tương thích. Ví dụ khái niệm:
+If create vs. update commands require distinct rules, you can define validation groups and use `@Validated(...)` when the Spring Messaging argument resolver/validator is configured accordingly. Conceptual example:
 
 ~~~java
 public interface CreateGroup {}
 public interface UpdateGroup {}
 
-// Trên tham số listener:
+// On the listener parameter:
 // void handle(@Payload @Validated(CreateGroup.class) CreateCommand command)
 ~~~
 
-Không nên lạm dụng một DTO duy nhất với hàng chục groups. Một command type rõ ràng cho mỗi loại nghiệp vụ (ví dụ `PlaceOrderCommand`, `CancelOrderCommand`) thường đơn giản hơn và giảm rủi ro producer thay schema làm ảnh hưởng consumer.
+Avoid overloading a single DTO with dozens of groups. Having an explicit command type per business action (such as `PlaceOrderCommand` and `CancelOrderCommand`) is typically simpler and reduces the risk of producer schema changes breaking consumers.
 
-### 10.2. Custom class-level constraint
+### 10.2. Custom Class-Level Constraints
 
-Nếu một ràng buộc phụ thuộc nhiều field của DTO, ví dụ tổng tiền phải bằng tổng giá trị các dòng *đã được producer đính kèm*, có thể viết custom Bean Validation constraint ở cấp class. Nhưng đừng xem validation ấy là thay thế domain transaction; giá bán và khuyến mãi có thể đã thay đổi trong database khi message được tiêu thụ.
+If a constraint spans multiple DTO fields—for example, total must equal the sum of line items *supplied by the producer*—you can write a custom class-level Bean Validation constraint. Still, do not treat that validation as a replacement for domain transactions; product prices and promotions may have changed in the database by the time the message is consumed.
 
-**Nguyên tắc thiết kế:** trước method nên kiểm tra **cấu trúc, tính đầy đủ, định dạng và những ràng buộc không cần đọc DB**. Trong method/service nên kiểm tra **business invariants tại thời điểm commit**, quyền xử lý nghiệp vụ, idempotency và các phụ thuộc ngoài.
+**Design principle:** before the method runs, validate **structure, completeness, format, and constraints that do not require DB reads**. Inside the method/service, enforce **commit-time business invariants**, authorization, idempotency, and external dependencies.
 
-## 11. Kiểm chứng bằng ba loại message
+## 11. Verifying with Three Types of Messages
 
-Để thấy rõ **method chưa chạy**, hãy thử trên RabbitMQ cục bộ và một listener có log tại đầu method. Không dùng queue production để cố ý gửi dữ liệu sai.
+To clearly see when **the method has not executed**, test on local RabbitMQ with a listener that logs at the start of the method. Never intentionally send malformed data to production queues.
 
-### 11.1. Trường hợp A: JSON hợp lệ và DTO đạt validation
+### 11.1. Case A: Valid JSON and DTO Passes Validation
 
-Producer gọi `PlaceOrderPublisher.sendValidCommand()` ở mục 7. Listener phải:
+The producer calls `PlaceOrderPublisher.sendValidCommand()` from Section 7. The listener should:
 
-- Được gọi với `PlaceOrderCommand` hợp lệ.
-- In/ghi log bắt đầu method nếu bạn thêm log.
-- Ghi nghiệp vụ thành công, sau đó container gửi ACK.
+- Be invoked with a valid `PlaceOrderCommand`.
+- Print/log at the beginning of the method if you added logging.
+- Persist business changes successfully, followed by the container sending ACK.
 
-Nếu vẫn có exception ở service, đó là **lỗi trong method** chứ không phải Bean Validation.
+If the service still throws an exception, that is an **in-method error**, not a Bean Validation error.
 
-### 11.2. Trường hợp B: JSON đúng cú pháp nhưng vi phạm constraints
+### 11.2. Case B: Syntactically Valid JSON That Violates Constraints
 
-Gửi một DTO với `orderId=" "`, `currency="vn"`, `quantity=0` bằng JSON converter:
+Send a DTO with `orderId=" "`, `currency="vn"`, and `quantity=0` via the JSON converter:
 
 ~~~java
 PlaceOrderCommand invalid = new PlaceOrderCommand(
@@ -658,13 +658,13 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Đây là đoạn minh họa trong method đã có bean `RabbitTemplate rabbitTemplate`. Khi listener validation được gắn đúng, DTO tạo được nhưng vi phạm constraints; **thân method không chạy**. Với cấu hình ví dụ `default-requeue-rejected=false` và DLX hợp lệ, message có thể được dead-letter vào `orders.invalid.q`.
+This snippet belongs inside a method with a `RabbitTemplate rabbitTemplate` bean. When listener validation is wired properly, the DTO is instantiated, yet fails constraints; **the method body does not run**. With the example settings `default-requeue-rejected=false` and a valid DLX, the message is dead-lettered to `orders.invalid.q`.
 
-Nếu listener vẫn chạy dù DTO sai, cần kiểm tra có thực sự bật `Validator` ở `RabbitListenerEndpointRegistrar` hay không, và các annotation `@Valid`, `@NotBlank`, `@Positive` có được đặt trên đúng kiểu/tham số.
+If the listener still executes despite an invalid DTO, verify that `Validator` is actually attached to `RabbitListenerEndpointRegistrar` and that `@Valid`, `@NotBlank`, and `@Positive` are placed on the right types/parameters.
 
-### 11.3. Trường hợp C: JSON không chuyển đổi được
+### 11.3. Case C: Unconvertible JSON
 
-Để thử lỗi cú pháp JSON, gửi raw `Message` có `contentType=application/json` nhưng body sai:
+To test JSON syntax errors, send a raw `Message` with `contentType=application/json` and an invalid body:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -687,155 +687,155 @@ rabbitTemplate.send(
 );
 ~~~
 
-Ở đây không dùng `convertAndSend` vì producer cần cố ý gửi **body JSON sai**. Đoạn code đặt trong method có bean `RabbitTemplate rabbitTemplate`. Listener converter không thể parse body; lỗi diễn ra **trước khi Bean Validation được chạy** và trước khi listener method bắt đầu.
+Here we avoid `convertAndSend` because the producer needs to intentionally send a **malformed JSON body**. Place this inside a method with a `RabbitTemplate rabbitTemplate` bean. The listener converter cannot parse the body; failure occurs **before Bean Validation runs** and before the listener method starts.
 
-### 11.4. So sánh kết quả
+### 11.4. Comparing Outcomes
 
-| Thử nghiệm | JSON parse | Bean Validation | Gọi `handle(...)`? | Kết quả mong đợi |
+| Test Case | JSON Parse | Bean Validation | `handle(...)` Called? | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| A: DTO hợp lệ | Đạt | Đạt | **Có** | Service chạy; ACK sau xử lý thành công. |
-| B: DTO vi phạm constraints | Đạt | Không đạt | **Không** | Lỗi validation; reject/requeue/DLQ theo policy. |
-| C: JSON hỏng | Không đạt | Chưa chạy | **Không** | Lỗi converter; reject/requeue/DLQ theo policy. |
-| D: DTO hợp lệ nhưng DB timeout | Đạt | Đạt | **Có** | Exception nghiệp vụ/tạm thời; retry theo policy. |
+| A: Valid DTO | Pass | Pass | **Yes** | Service runs; ACK after success. |
+| B: DTO violates constraints | Pass | Fail | **No** | Validation error; reject/requeue/DLQ per policy. |
+| C: Malformed JSON | Fail | Not run | **No** | Converter error; reject/requeue/DLQ per policy. |
+| D: Valid DTO, DB timeout | Pass | Pass | **Yes** | Business/transient exception; retry per policy. |
 
-Tuy cùng có thể đi tới DLQ, B và C có **root cause khác nhau**. Tách đúng nguyên nhân giúp sửa lỗi ở producer schema, converter hay quy tắc dữ liệu, thay vì tăng retry vô ích.
+Although both B and C may end up in the DLQ, they have **different root causes**. Distinguishing the causes helps you fix producer schemas, converters, or data rules instead of pointlessly increasing retries.
 
-## 12. Quan sát và phân loại lỗi
+## 12. Observability and Error Classification
 
-Những trường hữu ích trong log/metrics:
+Useful fields for logs and metrics:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `messageId` hoặc `commandId` | Xác định cùng logical command qua retry và redelivery. |
-| `correlationId` | Ghép message với workflow/request gốc. |
-| `appId` và `type` | Biết producer nào và contract message nào đang gửi dữ liệu. |
-| Exchange, routing key, queue, vhost | Kiểm tra đường định tuyến trước khi listener nhận. |
-| `contentType` và type headers | Chẩn đoán converter, JSON và inferred target type. |
-| Exception **root cause** | Phân biệt conversion, validation, missing header và business error. |
-| `redelivered`, `x-death` khi có | Quan sát history giao lại/dead-letter theo broker và topology. |
-| Delivery ACK/reject/requeue | Biết message đã được xử lý thế nào ở broker. |
-| DLQ depth / oldest message age | Phát hiện contract sai kéo dài hoặc poison messages. |
+| `messageId` or `commandId` | Identify the same logical command across retries and redeliveries. |
+| `correlationId` | Correlate the message with the originating workflow/request. |
+| `appId` and `type` | Know which producer and message contract sent the data. |
+| Exchange, routing key, queue, vhost | Verify routing path before listener delivery. |
+| `contentType` and type headers | Diagnose converter, JSON, and inferred target type. |
+| Exception **root cause** | Separate conversion, validation, missing header, and business errors. |
+| `redelivered`, `x-death` when present | Observe broker/topology redelivery and dead-letter history. |
+| Delivery ACK/reject/requeue | Know how the message was settled at the broker. |
+| DLQ depth / oldest message age | Detect ongoing contract mismatches or poison messages. |
 
-### 12.1. Bảng chẩn đoán
+### 12.1. Diagnostic Table
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Biện pháp |
+| Symptom | Causes to Check | Action |
 | --- | --- | --- |
-| `@Valid` có nhưng listener vẫn nhận `orderId=""` | Validation provider/handler method factory chưa được cấu hình hoặc annotation đặt sai vị trí. | Kiểm tra starter validation, registrar, DTO constraints, đơn vị test invalid payload. |
-| Raw `byte[]` hoặc `LinkedHashMap` tới listener | Converter không phù hợp hoặc type mapping thiếu. | Dùng JSON converter, inferred type rõ ràng, schema/headers đúng. |
-| `MessageConversionException` trước log đầu method | JSON syntax/contentType/schema hoặc trusted type headers lỗi. | Đọc root cause; sửa publisher/contract, dead-letter nếu lỗi vĩnh viễn. |
-| `MethodArgumentNotValidException` | DTO parse được nhưng không đạt Bean Validation. | Sửa dữ liệu hoặc contract; reject/DLQ theo chính sách. |
-| Thiếu `@Header` bắt buộc | Producer không cung cấp application header. | Chỉnh producer, cho optional nếu nghiệp vụ cho phép. |
-| Message bị requeue liên tục dù JSON không đổi | Error handler/policy cho requeue lỗi vĩnh viễn. | Chặn retry nóng, phân loại fatal, dùng DLX/quarantine. |
-| DLQ trống dù listener liên tục báo lỗi | Không có DLX, binding sai, message đang requeue hoặc đã ACK. | Kiểm tra queue arguments/policy, ack mode và message state. |
-| Consumer method chạy nhiều lần cùng command | Redelivery sau mất ACK hoặc producer retry. | Dùng idempotency theo `commandId` với transaction DB. |
+| `@Valid` present, yet listener still receives `orderId=""` | Validation provider/handler method factory unconfigured or annotation misplaced. | Check starter validation, registrar, DTO constraints; write invalid-payload unit test. |
+| Raw `byte[]` or `LinkedHashMap` arrives at listener | Wrong converter or missing type mapping. | Use JSON converter, clear inferred type, valid schema/headers. |
+| `MessageConversionException` before first method log | Bad JSON syntax/contentType/schema or trusted type headers error. | Inspect root cause; fix publisher/contract, dead-letter permanent errors. |
+| `MethodArgumentNotValidException` | DTO parsed, but failed Bean Validation. | Fix data or contract; reject/DLQ per policy. |
+| Missing required `@Header` | Producer omitted application header. | Update producer, or make optional if business rules allow. |
+| Message requeued continuously despite unchanged JSON | Error handler/policy requeues permanent errors. | Stop hot retries, classify fatal errors, use DLX/quarantine. |
+| DLQ empty despite repeated listener errors | Missing DLX, wrong binding, message still requeuing, or already ACKed. | Check queue arguments/policy, ack mode, and message state. |
+| Consumer method runs multiple times for the same command | Redelivery after lost ACK or producer retry. | Enforce idempotency by `commandId` in a DB transaction. |
 
-### 12.2. Metrics nên tách theo giai đoạn
+### 12.2. Separating Metrics by Stage
 
-- `listener_conversion_failures_total`: message không chuyển thành DTO.
-- `listener_validation_failures_total`: DTO tạo được nhưng không đạt constraints.
-- `listener_business_failures_total`: method chạy nhưng service thất bại.
-- `listener_success_total` và processing latency: thành công thực tế sau các kiểm tra đầu vào.
-- `queue_ready`, `queue_unacknowledged`, `dlq_depth`: trạng thái broker.
+- `listener_conversion_failures_total`: messages that failed to convert to a DTO.
+- `listener_validation_failures_total`: messages converted to a DTO that failed constraints.
+- `listener_business_failures_total`: method ran, but business service failed.
+- `listener_success_total` and processing latency: actual success after input checks.
+- `queue_ready`, `queue_unacknowledged`, `dlq_depth`: broker queue state.
 
-Các tên trên là **đề xuất metric ứng dụng**, không phải tên built-in bắt buộc của RabbitMQ. Dùng cùng message ID/correlation ID trong log để theo dõi một delivery, nhưng **không ghi toàn bộ payload chứa thông tin nhạy cảm** vào error logs.
+These names are **recommended application metric names**, not mandatory RabbitMQ built-ins. Include the same message ID/correlation ID in logs to trace a single delivery, while **never dumping full payloads containing sensitive data** into error logs.
 
-## 13. Ảnh hưởng của validation tới giao dịch, retry và idempotency
+## 13. Impact of Validation on Transactions, Retries, and Idempotency
 
-### 13.1. Validate trước method không đồng nghĩa message được xử lý đúng một lần
+### 13.1. Validating Before the Method Does Not Mean Exactly-Once Processing
 
-Giả sử command hợp lệ, listener gọi DB thành công, nhưng mất connection trước khi consumer ACK tới RabbitMQ. Broker có thể giao lại message. `@Valid` vẫn đạt trong lần sau, và service có nguy cơ tạo đơn hàng lần hai nếu thiếu idempotency.
+Suppose a command is valid, the listener updates the DB successfully, and the connection drops before the consumer ACK reaches RabbitMQ. The broker redelivers the message. `@Valid` passes again on the next attempt, and the service risks creating a duplicate order without idempotency.
 
-Giải pháp:
+Solution:
 
-1. Producer gắn **commandId/eventId ổn định**, giữ ID khi retry cùng logical command.
-2. Consumer kiểm tra `processed_commands(commandId)` trong database.
-3. Ghi dấu đã xử lý **trong cùng transaction** với thay đổi nghiệp vụ khi khả thi.
-4. Chỉ xác nhận delivery sau khi transaction thành công.
-5. Phân biệt retry ở consumer với retry publish của producer; cả hai đều có thể tạo delivery trùng.
+1. Producer attaches a **stable commandId/eventId**, preserving the ID when retrying the same logical command.
+2. Consumer checks `processed_commands(commandId)` in the database.
+3. Record completion **in the same transaction** as business state changes whenever feasible.
+4. Only acknowledge the delivery after the transaction commits.
+5. Distinguish consumer retries from producer publish retries; both can produce duplicate deliveries.
 
-Không nên dùng `deliveryTag` làm ID nghiệp vụ: delivery tag thuộc một channel và một lần giao, không ổn định qua redelivery.
+Never use `deliveryTag` as a business ID: a delivery tag belongs to a single channel and delivery attempt, and is not preserved across redeliveries.
 
-### 13.2. @Valid không phải bước bảo mật hoàn chỉnh
+### 13.2. `@Valid` Is Not a Complete Security Layer
 
-Payload đến từ queue vẫn là dữ liệu đầu vào từ một hệ thống khác. Bên cạnh constraints:
+Payloads from a queue remain untrusted input from another system. Beyond constraints:
 
-- **Giới hạn trusted packages/type mapping** của JSON converter; không tùy tiện deserialize class name do header ngoài cung cấp.
-- **Phân quyền broker và vhost**, bảo vệ credentials/TLS; `appId` trong message không phải chứng thực producer.
-- **Ràng buộc kích thước payload**, giới hạn nested data và số lượng list elements để tránh tiêu tốn bộ nhớ/CPU.
-- **Xác minh domain authorization** và dữ liệu tham chiếu ở service trong transaction, không tin mọi ID nhận từ message.
-- **Versioning contract** để producer mới không làm consumer cũ lỗi chuyển đổi hàng loạt.
+- **Restrict trusted packages/type mapping** on your JSON converter; never blindly deserialize class names provided by external headers.
+- **Enforce broker and vhost permissions**, protect credentials/TLS; `appId` in a message is not producer authentication.
+- **Limit payload sizes**, nested structures, and collection sizes to prevent memory/CPU exhaustion.
+- **Verify domain authorization** and referenced entities inside the service transaction; never trust arbitrary IDs from messages.
+- **Version contracts** so newer producers do not break older consumers with mass conversion failures.
 
-### 13.3. Khi nào cần custom error policy?
+### 13.3. When Do You Need a Custom Error Policy?
 
-Một hệ thống thực tế có thể áp dụng:
+A real system often applies:
 
-- **Permanent input errors:** conversion/validation/type mismatch → reject không requeue, DLQ và alert producer.
-- **Transient processing errors:** DB timeout, downstream outage → retry hữu hạn với backoff, sau đó DLQ.
-- **Duplicate command đã xử lý:** consumer idempotent xác định đã hoàn tất → ACK, không lặp side effect.
-- **Unknown business outcome:** chẳng hạn DB commit có thể thành công nhưng kết nối mất → đối soát bằng command ID trước khi thử lại.
+- **Permanent input errors:** conversion/validation/type mismatch → reject without requeue, send to DLQ, alert producer team.
+- **Transient processing errors:** DB timeout, downstream outage → bounded retries with backoff, then DLQ.
+- **Already-processed duplicate commands:** idempotent consumer confirms prior completion → ACK without repeating side effects.
+- **Unknown business outcome:** e.g., DB commit may have succeeded before connection drop → reconcile by command ID before retrying.
 
-Không nên cấu hình “mọi exception đều requeue” hoặc “mọi exception đều dead-letter” nếu nhu cầu nghiệp vụ khác nhau. Error classification là một phần của thiết kế xử lý bất đồng bộ đáng tin cậy.
+Avoid blanket policies like "requeue every exception" or "dead-letter every exception" when business cases differ. Error classification is core to reliable asynchronous design.
 
-## 14. Checklist triển khai
+## 14. Deployment Checklist
 
-Trước khi cho listener nhận lưu lượng production, kiểm tra:
+Before letting a listener receive production traffic, verify:
 
-| Kiểm tra | Vì sao quan trọng? |
+| Check | Why It Matters |
 | --- | --- |
-| Producer và consumer thống nhất JSON schema, encoding, `contentType` | Tránh converter failure trước method. |
-| `@Payload`/method signature diễn đạt đúng kiểu DTO | Argument resolver có thông tin kiểu mục tiêu rõ ràng. |
-| DTO có constraints thích hợp, kể cả DTO lồng nhau | Loại input sai cấu trúc trước xử lý nghiệp vụ. |
-| Validation provider và validator được nối vào method factory | `@Valid` thật sự được chạy. |
-| Đã test JSON invalid và DTO violation riêng | Xác nhận phân loại conversion vs validation. |
-| Error handler có chính sách cho fatal vs transient | Tránh requeue vô hạn hoặc làm mất message cần retry. |
-| Queue có DLX/DLQ hợp lệ và đã kiểm chứng | Có nơi giữ message bị reject để phân tích. |
-| Ack mode phù hợp, đã test mất connection/ACK | Hành vi delivery rõ ràng khi xử lý thất bại. |
-| Consumer idempotent theo event/command ID | Tránh side effect lặp khi redelivery. |
-| Có log/metrics và alert cho các lỗi trước invocation | Không bỏ sót message chỉ vì method không in log. |
+| Producer and consumer agree on JSON schema, encoding, `contentType` | Prevents pre-method converter failures. |
+| `@Payload`/method signature states the exact DTO type | Argument resolver gets unambiguous target type info. |
+| DTO defines appropriate constraints, including nested DTOs | Rejects malformed structures before business logic. |
+| Validation provider and validator wired into method factory | Ensures `@Valid` actually executes. |
+| Tested invalid JSON and DTO constraint violations separately | Confirms conversion vs. validation error routing. |
+| Error handler distinguishes fatal vs. transient policies | Prevents infinite requeues or dropping retryable messages. |
+| Queue has valid, verified DLX/DLQ | Retains rejected messages for analysis. |
+| Appropriate ack mode, tested connection/ACK loss | Clear delivery behavior when processing fails. |
+| Consumer idempotent by event/command ID | Prevents duplicate side effects on redelivery. |
+| Logs, metrics, and alerts cover pre-invocation errors | Avoids silent message drops just because the method logged nothing. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** `@Payload` có tự đảm bảo `orderId` không rỗng không?
+**Question 1.** Does `@Payload` automatically guarantee `orderId` is non-empty?
 
-**Trả lời:** Không. `@Payload` chỉ đánh dấu tham số payload; để kiểm tra nội dung, cần constraints và `@Valid`/validator được cấu hình cho listener.
+**Answer:** No. `@Payload` only marks the payload parameter; checking contents requires constraints and `@Valid`/a configured validator on the listener.
 
-**Câu 2.** JSON sai cú pháp và DTO vi phạm `@NotBlank` có cùng giai đoạn lỗi không?
+**Question 2.** Do syntactically invalid JSON and a DTO violating `@NotBlank` fail at the same stage?
 
-**Trả lời:** Không. JSON sai cú pháp thất bại khi conversion; DTO vi phạm constraints là lỗi Bean Validation sau khi đã parse được.
+**Answer:** No. Malformed JSON fails during conversion; DTO constraint violations are Bean Validation errors after parsing succeeds.
 
-**Câu 3.** Vì sao `try/catch` ở đầu `handle(...)` không bắt được mọi lỗi converter?
+**Question 3.** Why can't a `try/catch` at the top of `handle(...)` catch every converter error?
 
-**Trả lời:** Vì converter và argument resolution chạy **trước khi method được invoke**; khi chúng lỗi, method không được gọi.
+**Answer:** Because conversion and argument resolution run **before the method is invoked**; when they fail, the method is never entered.
 
-**Câu 4.** `@RabbitListener(errorHandler="...")` có bảo đảm bắt mọi JSON conversion failure không?
+**Question 4.** Does `@RabbitListener(errorHandler="...")` guarantee catching every JSON conversion failure?
 
-**Trả lời:** Không. Một số lỗi có thể xảy ra trước tầng listener adapter phù hợp; container error handler cần được cấu hình và quan sát.
+**Answer:** No. Some errors occur before the listener adapter layer is reached; container-level error handling must be configured and monitored.
 
-**Câu 5.** Với Spring `acknowledge-mode=AUTO`, consumer đã ACK trước khi method chạy chưa?
+**Question 5.** With Spring `acknowledge-mode=AUTO`, has the consumer ACKed before the method runs?
 
-**Trả lời:** Không. Container AUTO xác nhận sau xử lý thành công; khác AMQP auto-ack của `NONE`.
+**Answer:** No. Container `AUTO` acknowledges after successful processing, unlike AMQP auto-ack (`NONE`).
 
-**Câu 6.** Nếu JSON sai schema vĩnh viễn, tăng requeue từ 3 lên vô hạn có giúp sửa message không?
+**Question 6.** If JSON has a permanent schema error, will raising requeues from 3 to infinite fix the message?
 
-**Trả lời:** Không. Cần reject/dead-letter/quarantine, sửa producer hoặc triển khai consumer tương thích contract; retry nóng chỉ lặp lại cùng lỗi.
+**Answer:** No. Reject/dead-letter/quarantine it and fix the producer or deploy a schema-compatible consumer; hot retries only repeat the exact same error.
 
-**Câu 7.** Khi DTO đạt `@Valid`, có thể bỏ kiểm tra DB và idempotency không?
+**Question 7.** Once a DTO passes `@Valid`, can you skip DB checks and idempotency?
 
-**Trả lời:** Không. `@Valid` kiểm tra input constraints, không bảo đảm dữ liệu DB hiện tại, transaction, authorization hoặc side effect chỉ diễn ra một lần.
+**Answer:** No. `@Valid` checks input constraints; it does not verify current DB state, transactions, authorization, or single execution of side effects.
 
-**Câu 8.** Muốn kiểm tra một trường header bắt buộc trước khi method chạy, dùng gì?
+**Question 8.** What should you use to validate a mandatory header field before the method runs?
 
-**Trả lời:** Khai báo `@Header` với `required=true` theo Spring Messaging. Nếu header thiếu, argument resolution có thể thất bại trước invocation; cần xử lý theo chính sách lỗi.
+**Answer:** Declare `@Header` with `required=true` from Spring Messaging. If the header is missing, argument resolution fails before invocation and follows the error policy.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, `@Payload`, tham số method và listener adapter.
-- [Spring AMQP — Annotation-driven Conversion](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): converter, inferred argument type và cấu trúc message method.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, lỗi fatal, reject/requeue.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): `@RabbitListener`, `@Payload`, method parameters, and listener adapters.
+- [Spring AMQP — Annotation-driven Conversion](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): converters, inferred argument types, and message method structure.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): `ConditionalRejectingErrorHandler`, fatal errors, reject/requeue.
 - [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): JSON serialization/deserialization, converter type mapping.
-- [Spring Framework — @Payload](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/handler/annotation/Payload.html): `required` và ngữ nghĩa của payload parameter.
-- [Spring Framework — Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): Jakarta Bean Validation, `@Valid`, `Validator` và constraints.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): xác nhận phía consumer và publisher là hai cơ chế riêng.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): xử lý message bị reject không requeue và điều kiện định tuyến tới DLQ.
+- [Spring Framework — @Payload](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/handler/annotation/Payload.html): `required` and payload parameter semantics.
+- [Spring Framework — Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): Jakarta Bean Validation, `@Valid`, `Validator`, and constraints.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): consumer acknowledgements and publisher confirms are separate mechanisms.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): handling non-requeued rejected messages and DLQ routing conditions.
 
-**Ghi nhớ:** `@Payload` giúp ánh xạ message body vào tham số listener; `@Valid`/`@Validated` cùng validator đã cấu hình giúp kiểm tra DTO **trước khi gọi method**. Khi JSON conversion, phân giải tham số hoặc validation thất bại, `@RabbitListener` có thể **chưa được invoke**, nên `try/catch` bên trong method không đủ. Hãy kết hợp **message converter đúng, Bean Validation, container error handling, chính sách ACK/reject/requeue, DLX/DLQ, retry có backoff, transaction và idempotency** để các thông điệp bất đồng bộ được xử lý an toàn và có thể quan sát.
+**Key takeaway:** `@Payload` maps the message body to a listener parameter; `@Valid`/`@Validated` with a configured validator checks DTOs **before invoking the method**. When JSON conversion, argument resolution, or validation fails, `@RabbitListener` may **never be invoked**, making an in-method `try/catch` insufficient. Combine **the right message converter, Bean Validation, container error handling, ACK/reject/requeue policies, DLX/DLQ, retries with backoff, transactions, and idempotency** so asynchronous messages are handled safely and observably.

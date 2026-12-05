@@ -1,72 +1,72 @@
-# Quy tắc kế thừa và ghi đè bindable ở cấp gói
+# Plan-Level `bindable` Inheritance and Override Rules
 
-## 1. Vì sao cần bindable ở hai cấp?
+## 1. Why Is `bindable` Needed at Two Levels?
 
-Trong Open Service Broker API (OSB API), `bindable` cho biết một service instance có thể được liên kết với ứng dụng hoặc consumer hay không. Khi binding được hỗ trợ, broker thường cấp credential, endpoint kết nối hoặc cấu hình cần thiết để consumer sử dụng instance.
+In the Open Service Broker API (OSB API), `bindable` indicates whether a service instance can be bound to an application or consumer. When binding is supported, the broker typically issues credentials, connection endpoints, or configuration needed for the consumer to use the instance.
 
-Một service có thể cung cấp nhiều plan với cách sử dụng khác nhau. Ví dụ, một dịch vụ PostgreSQL có plan `application` cho phép ứng dụng nhận credential riêng, trong khi plan `dashboard-only` chỉ cho phép người dùng thao tác qua giao diện quản trị. Nếu chỉ có một cờ `bindable` ở cấp service, broker khó mô tả chính xác sự khác biệt giữa các plan.
+A service can offer multiple plans with different usage modes. For example, a PostgreSQL service might have an `application` plan that lets applications receive dedicated credentials, while a `dashboard-only` plan only allows users to operate through an admin UI. If there were only a single `bindable` flag at the service level, the broker would struggle to accurately describe the difference between plans.
 
-OSB API giải quyết vấn đề này bằng hai cấp cấu hình:
+The OSB API solves this with two configuration levels:
 
-- `service.bindable` là giá trị mặc định áp dụng cho tất cả plan thuộc service.
-- `plan.bindable` là giá trị tùy chọn ở cấp plan. Khi được khai báo, nó ghi đè giá trị ở cấp service cho plan đó.
+- `service.bindable` is the default value applied to all plans belonging to the service.
+- `plan.bindable` is an optional plan-level value. When declared, it overrides the service-level value for that plan.
 
-Quy tắc này cho phép một service có cả plan bindable và plan không bindable, đồng thời vẫn giữ cấu hình ngắn gọn cho những plan dùng chung một chính sách.
+This rule allows a single service to have both bindable and non-bindable plans while keeping configuration concise for plans sharing the same policy.
 
-## 2. Quy tắc kế thừa và ghi đè
+## 2. Inheritance and Override Rules
 
-### 2.1. Service-level bindable là giá trị mặc định
+### 2.1. Service-Level `bindable` Is the Default
 
-Trong Service Offering Object của catalog, trường `bindable` là trường bắt buộc. Nó xác định mặc định liệu các Service Instance của service có thể được binding hay không. Giá trị này được áp dụng cho mọi plan không khai báo `bindable` riêng.
+In the catalog's Service Offering Object, the `bindable` field is required. It specifies by default whether Service Instances of the service can be bound. This value applies to every plan that does not declare its own `bindable`.
 
-Ví dụ service mặc định cho phép binding:
+Example of a service allowing binding by default:
 
 ```json
 {
   "id": "managed-database",
   "name": "Managed Database",
-  "description": "Cơ sở dữ liệu được quản lý",
+  "description": "Managed database",
   "bindable": true,
   "plans": [
     {
       "id": "standard",
       "name": "Standard",
-      "description": "Gói cơ sở dữ liệu tiêu chuẩn"
+      "description": "Standard database plan"
     },
     {
       "id": "premium",
       "name": "Premium",
-      "description": "Gói cơ sở dữ liệu hiệu năng cao"
+      "description": "High-performance database plan"
     }
   ]
 }
 ```
 
-Hai plan không khai báo `bindable`, vì vậy đều kế thừa `true` từ service. Broker không cần lặp lại cùng một giá trị trên từng plan.
+Neither plan declares `bindable`, so both inherit `true` from the service. The broker does not need to repeat the same value on every plan.
 
-### 2.2. Plan-level bindable là giá trị ghi đè
+### 2.2. Plan-Level `bindable` Is the Override
 
-Trường `bindable` ở Service Plan Object là tùy chọn. Nếu trường này xuất hiện, giá trị của nó có ưu tiên cao hơn `service.bindable` đối với plan đang xét. Cả `true` và `false` đều là giá trị ghi đè hợp lệ.
+The `bindable` field on a Service Plan Object is optional. If present, its value takes precedence over `service.bindable` for the plan in question. Both `true` and `false` are valid override values.
 
-Ví dụ service mặc định cho phép binding, nhưng plan `dashboard-only` tắt binding:
+Example of a service allowing binding by default, while the `dashboard-only` plan disables binding:
 
 ```json
 {
   "id": "managed-database",
   "name": "Managed Database",
-  "description": "Cơ sở dữ liệu được quản lý",
+  "description": "Managed database",
   "bindable": true,
   "plans": [
     {
       "id": "application",
       "name": "Application",
-      "description": "Cho phép ứng dụng kết nối",
+      "description": "Allows applications to connect",
       "free": false
     },
     {
       "id": "dashboard-only",
       "name": "Dashboard Only",
-      "description": "Chỉ sử dụng qua giao diện quản trị",
+      "description": "Use only via management dashboard",
       "free": false,
       "bindable": false
     }
@@ -74,178 +74,178 @@ Ví dụ service mặc định cho phép binding, nhưng plan `dashboard-only` t
 }
 ```
 
-Kết quả:
+Result:
 
-- Plan `application` không có trường `bindable`, nên kế thừa `true` từ service.
-- Plan `dashboard-only` khai báo `bindable: false`, nên không cho phép binding dù service mặc định là `true`.
+- The `application` plan has no `bindable` field, so it inherits `true` from the service.
+- The `dashboard-only` plan declares `bindable: false`, so it does not allow binding even though the service defaults to `true`.
 
-Chiều ghi đè ngược lại cũng được hỗ trợ. Service có thể mặc định không cho binding, trong khi một plan cụ thể bật binding:
+The reverse override direction is also supported. A service can disallow binding by default while a specific plan enables binding:
 
 ```json
 {
   "id": "analytics-service",
   "name": "Analytics Service",
-  "description": "Dịch vụ phân tích dữ liệu",
+  "description": "Data analytics service",
   "bindable": false,
   "plans": [
     {
       "id": "managed-dashboard",
       "name": "Managed Dashboard",
-      "description": "Truy cập qua dashboard"
+      "description": "Access via dashboard"
     },
     {
       "id": "application-api",
       "name": "Application API",
-      "description": "Cho phép ứng dụng kết nối qua API",
+      "description": "Allows applications to connect via API",
       "bindable": true
     }
   ]
 }
 ```
 
-Ở ví dụ này, `managed-dashboard` kế thừa `false`, còn `application-api` ghi đè thành `true`. Nếu có ít nhất một plan có hiệu lực bindable, broker phải triển khai khả năng xử lý service binding cho plan đó.
+In this example, `managed-dashboard` inherits `false`, while `application-api` overrides it to `true`. If at least one plan is effectively bindable, the broker must implement service binding handling for that plan.
 
-### 2.3. Công thức xác định giá trị có hiệu lực
+### 2.3. Formula for Determining the Effective Value
 
-Có thể biểu diễn quy tắc bằng công thức:
+The rule can be expressed as a formula:
 
 \[
 \text{effectiveBindable}(service, plan) =
 \begin{cases}
-plan.bindable, & \text{nếu plan.bindable được khai báo} \\
-service.bindable, & \text{nếu plan.bindable bị bỏ qua}
+plan.bindable, & \text{if plan.bindable is declared} \\
+service.bindable, & \text{if plan.bindable is omitted}
 \end{cases}
 \]
 
-Điểm quan trọng là phân biệt `false` với việc không khai báo trường:
+The key point is distinguishing `false` from omitting the field:
 
-- `bindable: false` là một quyết định rõ ràng: plan không hỗ trợ binding.
-- Không có trường `bindable` ở plan nghĩa là dùng giá trị mặc định của service.
+- `bindable: false` is an explicit decision: the plan does not support binding.
+- Omitting `bindable` on a plan means using the service's default value.
 
-Không được coi `false` là giá trị rỗng hoặc giá trị mặc định. Nếu hệ thống cấu hình nội bộ dùng kiểu boolean có thể null, cần giữ nguyên ba trạng thái: `true`, `false` và `null`.
+Do not treat `false` as an empty or default value. If the internal configuration system uses a nullable boolean type, preserve all three states: `true`, `false`, and `null`.
 
-### 2.4. Bảng quyết định
+### 2.4. Decision Table
 
-| `service.bindable` | `plan.bindable` | Giá trị có hiệu lực | Ý nghĩa |
+| `service.bindable` | `plan.bindable` | Effective Value | Meaning |
 |---|---|---|---|
-| `true` | Không khai báo | `true` | Plan kế thừa quyền binding. |
-| `false` | Không khai báo | `false` | Plan kế thừa trạng thái không bindable. |
-| `true` | `true` | `true` | Plan khai báo rõ ràng là bindable. |
-| `true` | `false` | `false` | Plan tắt binding dù service mặc định bật. |
-| `false` | `true` | `true` | Plan bật binding dù service mặc định tắt. |
-| `false` | `false` | `false` | Plan giữ trạng thái không bindable. |
+| `true` | Omitted | `true` | Plan inherits binding permission. |
+| `false` | Omitted | `false` | Plan inherits non-bindable state. |
+| `true` | `true` | `true` | Plan explicitly declares itself bindable. |
+| `true` | `false` | `false` | Plan disables binding despite service default enabled. |
+| `false` | `true` | `true` | Plan enables binding despite service default disabled. |
+| `false` | `false` | `false` | Plan remains non-bindable. |
 
-Khi đọc catalog, hãy tính giá trị có hiệu lực cho từng plan. Không thể kết luận mọi plan đều bindable chỉ bằng cách nhìn vào `service.bindable` nếu một số plan có ghi đè riêng.
+When reading the catalog, compute the effective value per plan. You cannot conclude every plan is bindable just by looking at `service.bindable` if some plans define their own overrides.
 
-## 3. Hệ quả đối với hành vi của nền tảng
+## 3. Consequences for Platform Behavior
 
-Nền tảng đọc catalog để biết plan nào có thể được binding. Theo OSB API, nếu `bindable: true` được khai báo ở service hoặc plan, nền tảng có thể gửi yêu cầu tạo binding cho instance thuộc service/plan tương ứng. Nếu giá trị có hiệu lực là `false`, nền tảng không được gửi yêu cầu binding cho instance sử dụng plan đó.
+The platform reads the catalog to know which plans can be bound. Under the OSB API, if `bindable: true` is declared at the service or plan level, the platform may send binding creation requests for instances of that service/plan. If the effective value is `false`, the platform must not send binding requests for instances using that plan.
 
-Điều này ảnh hưởng đến trải nghiệm người dùng và hành vi tự động của nền tảng:
+This affects both user experience and platform automation behavior:
 
-- Plan bindable có thể được cung cấp thông tin kết nối cho ứng dụng qua thao tác binding.
-- Plan không bindable vẫn có thể được provision và sử dụng theo cách khác, chẳng hạn thông qua dashboard, một quy trình quản trị riêng hoặc chức năng không cần cấp credential cho ứng dụng.
-- Nền tảng không nên hiển thị hoặc thực hiện thao tác binding cho plan có hiệu lực `false`.
+- A bindable plan can supply connection details to applications via binding operations.
+- A non-bindable plan can still be provisioned and used in other ways, such as via a dashboard, a separate admin workflow, or capabilities that do not issue application credentials.
+- The platform should not display or perform binding operations for a plan whose effective value is `false`.
 
-`bindable` chỉ mô tả khả năng binding của plan. Nó không quyết định service có được provision hay không, có hỗ trợ update hay không, có miễn phí hay không hoặc có thể deprovision hay không. Những khả năng đó được quản lý bởi các trường và endpoint khác.
+`bindable` only describes a plan's binding capability. It does not determine whether the service can be provisioned, whether it supports updates, whether it is free, or whether it can be deprovisioned. Those capabilities are governed by other fields and endpoints.
 
-### 3.1. Binding vẫn cần kiểm tra quyền ở broker
+### 3.1. Binding Still Requires Broker-Side Authorization Checks
 
-Khi `effectiveBindable` là `true`, điều đó cho phép nền tảng yêu cầu binding; nó không có nghĩa mọi consumer đều tự động được cấp quyền. Broker vẫn cần kiểm tra:
+When `effectiveBindable` is `true`, it permits the platform to request a binding; it does not mean every consumer is automatically authorized. The broker still must verify:
 
-- Instance có tồn tại và đang ở trạng thái cho phép binding hay không.
-- Service ID và plan ID trong request có khớp với instance đã provision hay không.
-- Consumer, organization, space hoặc namespace có được phép sử dụng instance hay không.
-- Các tham số binding có hợp lệ và nằm trong giới hạn plan hay không.
-- Request có phải lần gọi lặp của một binding đã tồn tại hay không.
+- Whether the instance exists and is in a state that permits binding.
+- Whether the service ID and plan ID in the request match the provisioned instance.
+- Whether the consumer, organization, space, or namespace is allowed to use the instance.
+- Whether binding parameters are valid and within plan limits.
+- Whether the request is a retry of an existing binding.
 
-Nếu plan không bindable nhưng broker vẫn nhận được request binding do client cũ, catalog bị cache hoặc client triển khai sai, broker cần từ chối theo error model của OSB API và không tạo credential. Không nên chỉ dựa vào giao diện nền tảng để bảo vệ tài nguyên.
+If a plan is not bindable yet the broker still receives a binding request due to an old client, cached catalog, or misbehaving client, the broker must reject it following the OSB API error model and not create credentials. Never rely solely on the platform UI to protect resources.
 
-## 4. Quan hệ với service binding trong Spring Cloud
+## 4. Relationship with Service Binding in Spring Cloud
 
-Trong Spring Cloud Open Service Broker, catalog được biểu diễn bằng các model như `ServiceDefinition`, `Plan` và `Catalog`. Ở các phiên bản thư viện hiện hành, `ServiceDefinition` có thuộc tính `bindable` kiểu boolean; `Plan` có thuộc tính `bindable` kiểu `Boolean` để biểu diễn cả trường hợp có ghi đè và không khai báo.
+In Spring Cloud Open Service Broker, the catalog is represented by models such as `ServiceDefinition`, `Plan`, and `Catalog`. In current library versions, `ServiceDefinition` has a boolean `bindable` property; `Plan` has a `Boolean` `bindable` property to represent both overridden and undeclared cases.
 
-Điểm khác biệt giữa hai kiểu dữ liệu rất quan trọng:
+The difference between the two data types is important:
 
-- `ServiceDefinition.bindable` luôn có một giá trị boolean làm mặc định cho service.
-- `Plan.bindable` có thể là `true`, `false` hoặc `null`.
-- Khi `Plan.bindable` là `null`, serializer có thể bỏ trường khỏi JSON để nền tảng áp dụng quy tắc kế thừa.
-- Khi `Plan.bindable` là `false`, JSON phải chứa `"bindable": false` để thể hiện ghi đè tắt binding.
+- `ServiceDefinition.bindable` always has a boolean value serving as the service default.
+- `Plan.bindable` can be `true`, `false`, or `null`.
+- When `Plan.bindable` is `null`, the serializer can omit the field from JSON so the platform applies the inheritance rule.
+- When `Plan.bindable` is `false`, the JSON must contain `"bindable": false` to express the override disabling binding.
 
-Ví dụ xây dựng catalog bằng builder:
+Example building a catalog with builders:
 
 ```java
 Plan inheritedPlan = Plan.builder()
         .id("standard")
         .name("Standard")
-        .description("Kế thừa chính sách binding từ service")
-        // Không gọi bindable(): trường plan-level không được khai báo
+        .description("Inherits binding policy from service")
+        // Do not call bindable(): plan-level field is not declared
         .build();
 
 Plan nonBindablePlan = Plan.builder()
         .id("dashboard-only")
         .name("Dashboard Only")
-        .description("Không cấp binding cho ứng dụng")
+        .description("Does not issue bindings to applications")
         .bindable(false)
         .build();
 
 Plan explicitlyBindablePlan = Plan.builder()
         .id("application")
         .name("Application")
-        .description("Cho phép ứng dụng nhận credential")
+        .description("Allows applications to receive credentials")
         .bindable(true)
         .build();
 
 ServiceDefinition service = ServiceDefinition.builder()
         .id("managed-database")
         .name("Managed Database")
-        .description("Cơ sở dữ liệu được quản lý")
+        .description("Managed database")
         .bindable(true)
         .plans(inheritedPlan, nonBindablePlan, explicitlyBindablePlan)
         .build();
 ```
 
-Ví dụ dùng service mặc định `true`: `inheritedPlan` có hiệu lực `true`, `nonBindablePlan` có hiệu lực `false` và `explicitlyBindablePlan` có hiệu lực `true`.
+Using a service default of `true`: `inheritedPlan` has effective value `true`, `nonBindablePlan` has effective value `false`, and `explicitlyBindablePlan` has effective value `true`.
 
-Nếu muốn service mặc định `false` nhưng vẫn có một plan bindable, đặt `.bindable(false)` ở `ServiceDefinition` và `.bindable(true)` trên plan cần bật. Cần đối chiếu chữ ký builder với phiên bản Spring Cloud Open Service Broker mà ứng dụng đang dùng; các ví dụ trên minh họa model API, không thay thế việc kiểm tra dependency thực tế.
+If you want the service default to be `false` while still having one bindable plan, set `.bindable(false)` on `ServiceDefinition` and `.bindable(true)` on the plan to enable. Always verify builder signatures against the version of Spring Cloud Open Service Broker the application uses; the examples above illustrate the API model and do not substitute for checking the actual dependency.
 
-### 4.1. Triển khai ServiceInstanceBindingService
+### 4.1. Implementing ServiceInstanceBindingService
 
-Nếu có bất kỳ plan nào có `effectiveBindable = true`, broker cần triển khai service xử lý binding, thường là `ServiceInstanceBindingService`, với các thao tác tạo và xóa binding theo hợp đồng. Trong Spring Cloud Open Service Broker, framework chuyển request OSB tới implementation mà ứng dụng cung cấp.
+If any plan has `effectiveBindable = true`, the broker must implement a binding service, typically `ServiceInstanceBindingService`, with create and delete binding operations according to the contract. In Spring Cloud Open Service Broker, the framework routes OSB requests to the implementation provided by the application.
 
-Nếu tất cả plan đều có hiệu lực `false`, nền tảng không được gửi request binding cho những plan đó. Khi broker không cung cấp bất kỳ binding nào, ứng dụng không cần quảng bá khả năng bindable và có thể sử dụng cấu hình mặc định của framework cho phần service binding theo phiên bản thư viện.
+If all plans have effective value `false`, the platform must not send binding requests for those plans. When a broker provides no bindings at all, the application does not need to advertise bindable capability and can use the framework's default configuration for service bindings according to the library version.
 
-Trong implementation, nên dùng cùng một nguồn chính sách để sinh catalog và kiểm tra request binding. Nếu catalog cho thấy plan không bindable nhưng service xử lý request lại cho phép, broker có thể cấp credential trái với hợp đồng đã công bố. Nếu catalog cho thấy plan bindable nhưng handler từ chối mọi request, nền tảng sẽ hiển thị một khả năng không sử dụng được.
+In the implementation, use the same policy source to generate the catalog and validate binding requests. If the catalog shows a plan is non-bindable while the request handler allows it, the broker could issue credentials contrary to the published contract. If the catalog shows a plan is bindable while the handler rejects all requests, the platform will expose an unusable capability.
 
-## 5. Tình huống thiết kế thực tế
+## 5. Practical Design Scenarios
 
-### 5.1. Service có một số plan chỉ dùng qua dashboard
+### 5.1. Service with Some Dashboard-Only Plans
 
-Giả sử broker cung cấp dịch vụ phân tích:
+Suppose the broker provides an analytics service:
 
-| Plan | `service.bindable` | `plan.bindable` | Kết quả |
+| Plan | `service.bindable` | `plan.bindable` | Result |
 |---|---:|---:|---|
-| `dashboard-basic` | `true` | `false` | Chỉ dùng qua dashboard, không binding. |
-| `application-standard` | `true` | Không khai báo | Binding được phép theo mặc định. |
-| `application-premium` | `true` | Không khai báo | Binding được phép theo mặc định. |
+| `dashboard-basic` | `true` | `false` | Dashboard only, no binding. |
+| `application-standard` | `true` | Omitted | Binding allowed by default. |
+| `application-premium` | `true` | Omitted | Binding allowed by default. |
 
-Thiết kế này phù hợp khi phần lớn plan cho phép ứng dụng kết nối, nhưng một plan chỉ dành cho thao tác qua giao diện quản trị. Chỉ plan ngoại lệ cần khai báo `false`.
+This design fits when most plans allow application connections, while one plan is reserved for admin UI usage. Only the exception plan needs to declare `false`.
 
-### 5.2. Service mặc định không bindable, chỉ một plan cho phép binding
+### 5.2. Service Non-Bindable by Default, Only One Plan Allows Binding
 
-Một dịch vụ backup có thể chỉ cho phép ứng dụng tích hợp ở gói enterprise:
+A backup service might allow application integration only in the enterprise tier:
 
-| Plan | `service.bindable` | `plan.bindable` | Kết quả |
+| Plan | `service.bindable` | `plan.bindable` | Result |
 |---|---:|---:|---|
-| `managed-console` | `false` | Không khai báo | Không binding. |
-| `enterprise-api` | `false` | `true` | Binding được phép. |
-| `archive-only` | `false` | Không khai báo | Không binding. |
+| `managed-console` | `false` | Omitted | No binding. |
+| `enterprise-api` | `false` | `true` | Binding allowed. |
+| `archive-only` | `false` | Omitted | No binding. |
 
-Service default `false` giúp các plan mới không vô tình trở thành bindable khi người phát triển quên khai báo chính sách riêng. Plan enterprise phải bật rõ `true` và broker phải triển khai handler binding tương ứng.
+A service default of `false` prevents new plans from accidentally becoming bindable if developers forget to declare a dedicated policy. The enterprise plan must explicitly enable `true` and the broker must implement the corresponding binding handler.
 
-### 5.3. Tách credential theo plan
+### 5.3. Separating Credentials by Plan
 
-Hai plan đều bindable nhưng có thể có chính sách credential khác nhau. Ví dụ, plan `read-only` cấp tài khoản chỉ đọc, còn plan `read-write` cấp quyền ghi. Trường `bindable` không mô tả chi tiết quyền này; nó chỉ xác định plan có hỗ trợ binding hay không. Phạm vi quyền thực tế phải được kiểm soát bằng logic binding và hệ thống cấp credential.
+Two plans can both be bindable while having different credential policies. For example, a `read-only` plan issues a read-only account, whereas a `read-write` plan grants write permissions. The `bindable` field does not describe these permission details; it only determines whether the plan supports binding. Actual permission scopes must be enforced by binding logic and the credential issuance system.
 
 ```mermaid
 flowchart TD
@@ -254,61 +254,61 @@ flowchart TD
     PlanA[Plan: dashboard-only\nplan.bindable = false]
     PlanB[Plan: read-only\nplan.bindable omitted]
     PlanC[Plan: read-write\nplan.bindable omitted]
-    NoBind[Không tạo binding]
-    Read[Binding với quyền chỉ đọc]
-    Write[Binding với quyền đọc/ghi]
+    NoBind[Do not create binding]
+    Read[Binding with read-only permissions]
+    Write[Binding with read/write permissions]
     Service --> Default
     Default --> PlanA --> NoBind
     Default --> PlanB --> Read
     Default --> PlanC --> Write
 ```
 
-## 6. Tương thích phiên bản OSB API
+## 6. OSB API Version Compatibility
 
-Trường `bindable` ở cấp plan được bổ sung trong OSB API v2.11. Trước phiên bản này, catalog chỉ có cờ bindable ở cấp service, vì vậy client cũ có thể không hiểu hoặc không áp dụng giá trị ghi đè ở cấp plan.
+The plan-level `bindable` field was added in OSB API v2.11. Prior to this version, the catalog only had the service-level bindable flag, so older clients may not understand or apply plan-level overrides.
 
-Khi broker hỗ trợ nhiều nền tảng hoặc phiên bản client khác nhau, cần xem xét khả năng tương thích:
+When a broker supports multiple platforms or client versions, compatibility must be considered:
 
-- Client hiểu plan-level `bindable` có thể áp dụng đúng giá trị override cho từng plan.
-- Client cũ có thể chỉ dựa vào `service.bindable`, khiến tất cả plan được nhìn nhận theo giá trị mặc định ở cấp service.
-- Nếu service mặc định `true` nhưng có plan override `false`, client cũ có thể vẫn hiển thị hoặc thử binding cho plan đó.
-- Nếu service mặc định `false` nhưng có plan override `true`, client cũ có thể không cung cấp thao tác binding cho plan được bật riêng.
+- Clients that understand plan-level `bindable` can apply the exact override per plan.
+- Older clients may rely solely on `service.bindable`, causing all plans to be seen with the service-level default.
+- If the service defaults to `true` and a plan overrides to `false`, older clients may still display or attempt binding for that plan.
+- If the service defaults to `false` and a plan overrides to `true`, older clients may not offer binding operations for the specifically enabled plan.
 
-Vì vậy, cần xác định phiên bản OSB API tối thiểu của nền tảng mục tiêu. Nếu phải hỗ trợ client cũ, broker nên chọn giá trị service-level phù hợp với hành vi fallback, kiểm tra request binding ở server và thử nghiệm với từng nền tảng. Không giả định mọi nền tảng đều xử lý plan-level override giống nhau nếu chúng chưa hỗ trợ phiên bản có trường này.
+Therefore, determine the minimum OSB API version of target platforms. If legacy clients must be supported, the broker should pick a service-level value compatible with fallback behavior, validate binding requests on the server, and test against each platform. Never assume every platform handles plan-level overrides identically if they do not yet support the version introducing this field.
 
-## 7. Thay đổi bindable khi service đã được sử dụng
+## 7. Changing `bindable` While a Service Is Already in Use
 
-Thay đổi catalog có thể ảnh hưởng đến những instance đã được provision. Ví dụ, một plan đang bindable được chuyển thành không bindable để ngừng cấp credential mới. Broker cần lập kế hoạch chuyển đổi để không làm mất khả năng quản lý các binding đã tồn tại.
+Catalog changes can affect already-provisioned instances. For example, a currently bindable plan is switched to non-bindable to stop issuing new credentials. The broker needs a transition plan so it does not lose the ability to manage existing bindings.
 
-Một quy trình an toàn có thể gồm:
+A safe process may include:
 
-1. Xác định plan nào sẽ ngừng cho phép binding mới và kiểm tra các binding hiện hữu.
-2. Cập nhật catalog để công bố giá trị `bindable: false` cho plan đó.
-3. Giữ khả năng xử lý unbind và thu hồi credential của các binding cũ.
-4. Theo dõi các consumer còn hoạt động và thông báo hoặc thực hiện quy trình di chuyển nếu cần.
-5. Chỉ loại bỏ logic hoặc tài nguyên binding cũ sau khi không còn binding cần thu hồi.
+1. Identify which plan will stop allowing new bindings and audit existing bindings.
+2. Update the catalog to publish `bindable: false` for that plan.
+3. Preserve the ability to handle unbind and revoke credentials for old bindings.
+4. Track active consumers and notify or execute migration workflows if needed.
+5. Remove legacy binding logic or resources only after no bindings remain to be revoked.
 
-Ngược lại, khi chuyển một plan từ không bindable sang bindable, cần triển khai và kiểm thử đầy đủ handler tạo/xóa binding, cơ chế cấp credential và kiểm tra quyền trước khi công bố `bindable: true`. Nếu catalog được cache ở nền tảng, cần tính đến khoảng thời gian nền tảng chưa nhận được thay đổi.
+Conversely, when switching a plan from non-bindable to bindable, fully implement and test create/delete binding handlers, credential issuance, and authorization checks before publishing `bindable: true`. If the catalog is cached on the platform, account for the window during which the platform has not yet received the change.
 
-Không được bỏ qua unbind chỉ vì catalog hiện tại đã đặt plan thành `false`. Giá trị catalog điều khiển việc tạo binding mới; broker vẫn cần thu hồi đúng các binding đã được cấp trước đó và xử lý vòng đời instance theo trạng thái thực tế.
+Never ignore unbind just because the current catalog sets the plan to `false`. The catalog value governs creating new bindings; the broker still needs to properly revoke previously issued bindings and handle instance lifecycle according to actual state.
 
-## 8. Kiểm thử quy tắc bindable
+## 8. Testing `bindable` Rules
 
-Kiểm thử nên xác minh cả giá trị JSON được công bố và hành vi của broker khi nhận request binding.
+Tests should verify both the published JSON values and the broker's behavior when receiving binding requests.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Service `true`, plan bỏ trống | JSON plan không có `bindable`; giá trị có hiệu lực là `true`. |
-| Service `false`, plan bỏ trống | JSON plan không có `bindable`; giá trị có hiệu lực là `false`. |
-| Service `true`, plan `false` | JSON plan chứa `"bindable": false`; nền tảng không yêu cầu binding cho plan này. |
-| Service `false`, plan `true` | JSON plan chứa `"bindable": true`; plan được phép binding nếu client hỗ trợ override. |
-| Có ít nhất một plan hiệu lực `true` | Broker có implementation xử lý create và delete binding. |
-| Plan hiệu lực `false` nhận request binding | Broker từ chối và không tạo credential hoặc tài nguyên binding. |
-| Plan đổi từ `true` sang `false` | Binding cũ vẫn có thể unbind và credential cũ được thu hồi. |
-| Plan đổi từ `false` sang `true` | Handler và chính sách cấp credential sẵn sàng trước khi catalog công bố thay đổi. |
-| Client cũ không hỗ trợ v2.11 | Hành vi fallback theo service-level được kiểm thử và được xem xét trong chính sách tương thích. |
+| Service `true`, plan omitted | Plan JSON omits `bindable`; effective value is `true`. |
+| Service `false`, plan omitted | Plan JSON omits `bindable`; effective value is `false`. |
+| Service `true`, plan `false` | Plan JSON contains `"bindable": false`; platform does not request binding for this plan. |
+| Service `false`, plan `true` | Plan JSON contains `"bindable": true`; plan is bindable if client supports override. |
+| At least one plan effectively `true` | Broker has an implementation handling create and delete binding. |
+| Effectively `false` plan receives binding request | Broker rejects and does not create credentials or binding resources. |
+| Plan changes from `true` to `false` | Existing bindings can still unbind and old credentials are revoked. |
+| Plan changes from `false` to `true` | Handlers and credential policies are ready before catalog publishes the change. |
+| Old client does not support v2.11 | Service-level fallback behavior is tested and accounted for in compatibility policy. |
 
-Có thể kiểm thử logic kế thừa bằng một hàm nhỏ:
+Inheritance logic can be tested with a small helper:
 
 ```java
 boolean isEffectivelyBindable(ServiceDefinition service, Plan plan) {
@@ -317,35 +317,35 @@ boolean isEffectivelyBindable(ServiceDefinition service, Plan plan) {
 }
 ```
 
-Hàm này thể hiện đúng sự khác nhau giữa `null` và `false`. Test cần bao phủ đủ bốn tổ hợp service/plan trong bảng quyết định, đồng thời có integration test để xác minh JSON catalog được serialize đúng: plan kế thừa không xuất hiện trường `bindable`, còn plan override `false` phải xuất hiện rõ ràng.
+This function accurately reflects the difference between `null` and `false`. Tests must cover all four service/plan combinations in the decision table, plus integration tests verifying catalog JSON serialization: inherited plans must omit the `bindable` field, while `false` overrides must appear explicitly.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-- **Coi plan không khai báo là `false`:** làm mất quy tắc kế thừa từ service. Cần dùng kiểu dữ liệu có thể biểu diễn trạng thái chưa khai báo.
-- **Coi `false` là không có giá trị:** serializer bỏ mất `bindable: false`, khiến nền tảng dùng giá trị mặc định `true` của service.
-- **Chỉ đọc service-level:** logic kiểm tra binding bỏ qua plan override và cấp binding cho plan không được phép.
-- **Đặt service-level `false` rồi quên bật plan:** plan đáng lẽ bindable vẫn bị nền tảng xem là không bindable.
-- **Công bố bindable trước khi có handler:** nền tảng gửi request nhưng broker chưa thể tạo hoặc thu hồi binding.
-- **Tắt unbind khi plan chuyển sang false:** credential cũ không được thu hồi và có thể tiếp tục truy cập tài nguyên.
-- **Bỏ qua client cũ:** nền tảng chưa hỗ trợ plan-level field có thể diễn giải catalog khác với dự kiến của broker.
-- **Nhầm bindable với quyền truy cập:** plan bindable không có nghĩa mọi consumer đều được cấp cùng một loại credential hoặc quyền hạn.
+- **Treating an undeclared plan as `false`:** breaks inheritance from the service. Use a data type capable of representing an undeclared state.
+- **Treating `false` as absent:** the serializer drops `bindable: false`, causing the platform to apply the service's default `true`.
+- **Reading only service-level:** binding validation ignores plan overrides and issues bindings for disallowed plans.
+- **Setting service-level `false` and forgetting to enable the plan:** a plan meant to be bindable is still treated as non-bindable by the platform.
+- **Publishing bindable before handlers exist:** the platform sends requests before the broker can create or revoke bindings.
+- **Disabling unbind when a plan flips to false:** old credentials are never revoked and can continue accessing resources.
+- **Ignoring legacy clients:** platforms without plan-level field support may interpret the catalog differently than the broker expects.
+- **Confusing `bindable` with access permissions:** a bindable plan does not mean every consumer receives the same credential type or privileges.
 
-## 10. Nguyên tắc cần ghi nhớ
+## 10. Principles to Remember
 
-1. `service.bindable` là trường bắt buộc và là giá trị mặc định cho các plan của service.
-2. `plan.bindable` là trường tùy chọn; nếu được khai báo, nó ghi đè giá trị ở cấp service.
-3. Không khai báo `plan.bindable` khác với khai báo `plan.bindable: false`.
-4. Giá trị có hiệu lực được tính bằng `plan.bindable` nếu khác null, nếu không dùng `service.bindable`.
-5. Nền tảng chỉ được yêu cầu binding khi giá trị có hiệu lực là `true`.
-6. Nếu có bất kỳ plan nào bindable, broker phải hỗ trợ xử lý service binding cho plan đó.
-7. Trong Spring Cloud Open Service Broker, `Plan.bindable` là giá trị nullable; giữ `null` để kế thừa và dùng `false` để ghi đè tắt.
-8. Khi thay đổi chính sách, vẫn phải quản lý và thu hồi binding cũ đúng vòng đời.
-9. Cần kiểm tra tương thích với client cũ vì plan-level `bindable` được bổ sung từ OSB API v2.11.
+1. `service.bindable` is a required field and serves as the default for the service's plans.
+2. `plan.bindable` is an optional field; when declared, it overrides the service-level value.
+3. Omitting `plan.bindable` differs from declaring `plan.bindable: false`.
+4. The effective value is `plan.bindable` if non-null; otherwise `service.bindable`.
+5. The platform may request bindings only when the effective value is `true`.
+6. If any plan is bindable, the broker must support service binding handling for that plan.
+7. In Spring Cloud Open Service Broker, `Plan.bindable` is nullable; keep `null` to inherit and use `false` to override off.
+8. When changing policies, continue managing and revoking existing bindings properly across their lifecycle.
+9. Check compatibility with older clients since plan-level `bindable` was introduced in OSB API v2.11.
 
-## Nguồn tham khảo
+## References
 
-- [Open Service Broker API – Catalog Management](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#catalog-management): định nghĩa Service Offering, Service Plan và quy tắc precedence của `bindable`.
-- [Open Service Broker API – Release Notes](https://github.com/cloudfoundry/servicebroker/blob/master/release-notes.md): ghi nhận trường `bindable` ở cấp plan được bổ sung trong v2.11.
-- [Spring Cloud Open Service Broker – Plan API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/catalog/Plan.html): mô tả `Plan.isBindable()` và builder cho trường bindable nullable.
-- [Spring Cloud Open Service Broker – ServiceDefinition API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/catalog/ServiceDefinition.html): mô tả `ServiceDefinition.isBindable()` ở cấp service.
-- [Spring Cloud Open Service Broker – Service Bindings](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#service-bindings): yêu cầu triển khai `ServiceInstanceBindingService` khi có plan bindable và các thao tác create/delete binding.
+- [Open Service Broker API – Catalog Management](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md#catalog-management): defines Service Offering, Service Plan, and `bindable` precedence rules.
+- [Open Service Broker API – Release Notes](https://github.com/cloudfoundry/servicebroker/blob/master/release-notes.md): notes that plan-level `bindable` was added in v2.11.
+- [Spring Cloud Open Service Broker – Plan API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/catalog/Plan.html): describes `Plan.isBindable()` and the builder for the nullable bindable field.
+- [Spring Cloud Open Service Broker – ServiceDefinition API](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/apidocs/org/springframework/cloud/servicebroker/model/catalog/ServiceDefinition.html): describes `ServiceDefinition.isBindable()` at the service level.
+- [Spring Cloud Open Service Broker – Service Bindings](https://docs.spring.io/spring-cloud-open-service-broker/docs/4.4.1/reference/#service-bindings): requirement to implement `ServiceInstanceBindingService` when bindable plans exist, along with create/delete binding operations.

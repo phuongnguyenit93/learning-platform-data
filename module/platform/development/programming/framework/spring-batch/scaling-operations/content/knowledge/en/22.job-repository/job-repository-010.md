@@ -1,48 +1,48 @@
-# Giám sát thời gian ghi metadata trong Spring Batch JobRepository
+# Monitoring Metadata Write Latency in Spring Batch JobRepository
 
-Một batch job có thể đọc hàng triệu bản ghi rất nhanh nhưng lại dành nhiều thời gian cho việc **ghi trạng thái và checkpoint**. Khi Spring Batch tạo `JobExecution`, lưu `StepExecution` hoặc cập nhật `ExecutionContext`, những thao tác đó phải được hoàn tất đủ tin cậy để job có thể **được theo dõi và restart đúng**. Nếu metadata database chậm, một chunk có thể bị kéo dài, worker chờ kết nối, hoặc job thất bại vào đúng thời điểm cập nhật tiến độ.
+A batch job can read millions of records very quickly yet spend substantial time **persisting status and checkpoints**. When Spring Batch creates a `JobExecution`, saves a `StepExecution`, or updates an `ExecutionContext`, those operations must finish reliably enough for the job to be **monitored and restarted properly**. If the metadata database slows down, chunks can stall, workers wait for connections, or jobs fail right while updating progress.
 
-**Giám sát thời gian ghi metadata** là đo độ trễ thực tế của các thao tác ghi thông qua `JobRepository` và xác định *thời gian đi đâu*: đợi connection, đợi khóa, thực thi SQL, serialize context, commit transaction hay network. Đó là cơ sở để phân biệt một repository bị nghẽn với reader/processor/writer chậm, thay vì tăng thread và pool theo cảm tính.
+**Monitoring metadata write latency** means measuring the real latency of write operations through `JobRepository` and identifying *where time goes*: waiting for connections, waiting on locks, executing SQL, serializing contexts, committing transactions, or network overhead. That provides the basis to distinguish a bottlenecked repository from a slow reader/processor/writer, instead of scaling threads and pools on guesswork.
 
-Bài thuộc chương **JobRepository** trong module **SPRING_BATCH_SCALING_OPERATIONS**. Các ví dụ hướng tới Spring Batch 5.x, Spring Boot 3.x, HikariCP, Micrometer và PostgreSQL; khái niệm áp dụng cả khi mở rộng bằng multi-threaded step, parallel steps, local/remote partitioning và remote chunking. Mục tiêu cuối là bảo đảm **thông lượng đã commit, checkpoint nhất quán, retry/restart an toàn và thời hạn vận hành thực tế**.
+This lesson belongs to the **JobRepository** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. Examples target Spring Batch 5.x, Spring Boot 3.x, HikariCP, Micrometer, and PostgreSQL; the concepts apply equally when scaling with multi-threaded steps, parallel steps, local/remote partitioning, and remote chunking. The ultimate goal is to guarantee **committed throughput, consistent checkpoints, safe retry/restart, and realistic operational SLAs**.
 
-## 1. “Thời gian ghi metadata” chính xác là thời gian nào?
+## 1. Which clock is "metadata write latency" actually measuring?
 
-Cùng một thao tác `JobRepository.update(stepExecution)` có nhiều đồng hồ khác nhau:
+A single `JobRepository.update(stepExecution)` call involves several distinct clocks:
 
-| Đồng hồ | Bắt đầu/kết thúc | Trả lời câu hỏi |
+| Clock | Start / end | Question answered |
 | --- | --- | --- |
-| **Repository method latency** | Trước và sau lời gọi method repository | Caller bị chặn bao lâu ở API này? |
-| **Connection acquisition latency** | Lúc yêu cầu đến khi được cấp JDBC Connection | Có chờ pool không? |
-| **SQL statement execution latency** | JDBC gửi lệnh đến khi driver nhận kết quả | Query chạy/chờ DB bao lâu? |
-| **Lock wait time** | Bắt đầu chờ lock đến khi được cấp/hết hạn | Có transaction khác giữ tài nguyên không? |
-| **Transaction duration** | Transaction begin đến commit/rollback | Connection/khóa được giữ trong bao lâu? |
-| **Commit latency** | Bắt đầu commit đến khi DB xác nhận | WAL/fsync, replication, DB/network tốn bao lâu? |
-| **End-to-end checkpoint cost** | Chunk cần lưu state đến khi state bền vững | Tiến độ restart bị trì hoãn bao lâu? |
+| **Repository method latency** | Before and after the repository method call | How long was the caller blocked on this API? |
+| **Connection acquisition latency** | From request until JDBC Connection is granted | Is there pool queueing? |
+| **SQL statement execution latency** | JDBC sends command until driver receives result | How long did the query run/wait on DB? |
+| **Lock wait time** | From waiting for a lock until granted or timed out | Is another transaction holding the resource? |
+| **Transaction duration** | Transaction begin to commit/rollback | How long are connections/locks held? |
+| **Commit latency** | Commit start until DB acknowledgment | How long do WAL/fsync, replication, and DB/network take? |
+| **End-to-end checkpoint cost** | Chunk needs state saved until state is durable | How long is restart progress delayed? |
 
-Những số này **không cộng cơ học với nhau** vì một số khoảng thời gian lồng nhau. Ví dụ statement latency có thể **bao gồm** thời gian lock wait; method latency có thể bao gồm borrow connection; transaction có thể bao trùm cả SQL và commit.
+These numbers **do not add mechanically** because several intervals overlap. For instance, statement latency can **include** lock wait time; method latency can include connection borrowing; a transaction can span both SQL and commit.
 
-**Điểm đo quyết định kết quả:** Instrument ở tầng Spring AOP bên trong hay bên ngoài transaction advice sẽ làm thời gian method đo được có thể **bao gồm hoặc không bao gồm commit**. Muốn biết chính xác, phải kiểm tra thứ tự advice và đối chiếu trace JDBC/DB trên cùng phiên bản runtime.
+**Where you measure dictates the numbers:** Instrumenting at the Spring AOP layer inside vs. outside transaction advice determines whether measured method time **includes or excludes commit**. To be sure, check advice ordering and correlate with JDBC/DB traces on the exact runtime version.
 
-## 2. JobRepository ghi những loại metadata nào?
+## 2. What metadata does JobRepository write?
 
-Trong JDBC repository của Spring Batch, trạng thái batch được lưu vào các bảng `BATCH_*`.
+In Spring Batch's JDBC repository, batch state is written to `BATCH_*` tables.
 
-| Thao tác nghiệp vụ batch | API/đối tượng liên quan | Bảng metadata thường bị ảnh hưởng |
+| Batch operation | Related API / object | Metadata tables typically affected |
 | --- | --- | --- |
-| Tạo JobInstance | `createJobInstance(...)`, xác định identifying parameters | `BATCH_JOB_INSTANCE` |
-| Tạo JobExecution | `createJobExecution(...)` | `BATCH_JOB_EXECUTION`, bảng parameters và có thể instance mới |
-| Thêm StepExecution | `add(StepExecution)` | `BATCH_STEP_EXECUTION`, context khởi tạo |
-| Cập nhật JobExecution | `update(JobExecution)` | `BATCH_JOB_EXECUTION` |
-| Cập nhật StepExecution | `update(StepExecution)` | `BATCH_STEP_EXECUTION` |
-| Ghi ExecutionContext | `updateExecutionContext(...)` | `BATCH_STEP_EXECUTION_CONTEXT` hoặc `BATCH_JOB_EXECUTION_CONTEXT` |
-| Tra cứu phục vụ restart | `getLastStepExecution(...)`, `getLastJobExecution(...)`… | Đọc metadata, **không phải write latency** |
+| Create JobInstance | `createJobInstance(...)`, resolves identifying parameters | `BATCH_JOB_INSTANCE` |
+| Create JobExecution | `createJobExecution(...)` | `BATCH_JOB_EXECUTION`, parameters table, and possibly a new instance |
+| Add StepExecution | `add(StepExecution)` | `BATCH_STEP_EXECUTION`, initial context |
+| Update JobExecution | `update(JobExecution)` | `BATCH_JOB_EXECUTION` |
+| Update StepExecution | `update(StepExecution)` | `BATCH_STEP_EXECUTION` |
+| Write ExecutionContext | `updateExecutionContext(...)` | `BATCH_STEP_EXECUTION_CONTEXT` or `BATCH_JOB_EXECUTION_CONTEXT` |
+| Lookup for restart | `getLastStepExecution(...)`, `getLastJobExecution(...)`, etc. | Metadata reads, **not write latency** |
 
-Một số thao tác tạo/ghi diễn ra dưới transaction khác nhau; không có quy tắc “một chunk = chính xác một câu UPDATE”. Số câu SQL phụ thuộc JDBC repository, cách step chạy, cấu hình lưu state, listener, version Spring Batch và transaction manager.
+Several creation/write operations occur under different transactions; there is no rule that "one chunk = exactly one UPDATE statement." Exact SQL count depends on the JDBC repository, how the step executes, state-saving settings, listeners, Spring Batch version, and transaction manager.
 
-Hãy thu thập **method latency + SQL latency + database metrics**; chỉ đếm số hàng `BATCH_STEP_EXECUTION` không xác định được thời gian ghi.
+Collect **method latency + SQL latency + database metrics**; counting rows in `BATCH_STEP_EXECUTION` alone never reveals write duration.
 
-## 3. Đường đi của một lần cập nhật metadata
+## 3. Path of a single metadata update
 
 ```mermaid
 flowchart LR
@@ -55,104 +55,104 @@ flowchart LR
     COMMIT --> STEP
 ```
 
-Các điểm nghẽn có thể lần lượt là:
+Bottlenecks along the path can be:
 
-1. Caller không tới được repository vì đang chờ hoàn thành processor hoặc writer.
-2. Repository chờ mượn connection từ pool metadata.
-3. SQL phải chờ lock, index page hoặc I/O.
-4. Serialize một `ExecutionContext` quá lớn làm tốn CPU/GC.
-5. Transaction commit chậm vì WAL/durable storage hoặc đồng bộ replica.
-6. Một retry/rollback khiến thao tác thực hiện lại.
-7. Một manager đang đợi worker/reply, dù DB metadata hoàn toàn nhàn rỗi.
+1. Caller never reaches the repository because it is waiting on the processor or writer.
+2. Repository waits to borrow a connection from the metadata pool.
+3. SQL waits on locks, index pages, or I/O.
+4. Serializing an oversized `ExecutionContext` consumes CPU/GC.
+5. Transaction commit is slow due to WAL/durable storage or synchronous replication.
+6. Retries/rollbacks force repeated operations.
+7. Manager waits on workers/replies even though the metadata DB is completely idle.
 
-Vì vậy, **thấy `StepExecution.LAST_UPDATED` cách hiện tại 30 giây không có nghĩa một câu UPDATE mất 30 giây**. Có thể step đang xử lý một chunk dài, reader đang chờ API hoặc worker bị treo; `LAST_UPDATED` không phải latency histogram.
+Therefore, **seeing `StepExecution.LAST_UPDATED` 30 seconds behind now does not mean one UPDATE took 30 seconds**. The step might be processing a long chunk, the reader might be waiting on an API, or a worker might be hung; `LAST_UPDATED` is not a latency histogram.
 
-## 4. Phân biệt metadata latency và business-data latency
+## 4. Separating metadata latency from business-data latency
 
-Hai nhóm ghi phải được đo riêng:
+Both write paths must be measured separately:
 
-| Vấn đề | Metadata write | Business write |
+| Aspect | Metadata write | Business write |
 | --- | --- | --- |
-| Thành phần | `JobRepository` | `ItemWriter`/DAO/API đích |
-| Đối tượng | Job/Step status, counters, context | Order, payment, inventory, file, event |
-| Nguồn dữ liệu | Metadata DataSource; có thể chung DB với nghiệp vụ | DataSource hoặc remote service nghiệp vụ |
-| Dấu hiệu điển hình | Job/step state cập nhật chậm, lỗi repository, checkpoint kéo dài | Writer latency cao, business table locks, downstream 429 |
-| Điều chỉnh thường gặp | Giảm overhead metadata, tối ưu pool/SQL, cân đối steps/partitions | Index, query, batch write, business-key partitioning |
-| Rủi ro khi thất bại | Restart có thể replay hoặc trạng thái job lỗi | Dữ liệu nghiệp vụ thiếu, rollback, side effect không chắc chắn |
+| Component | `JobRepository` | `ItemWriter`/DAO/target API |
+| Target | Job/Step status, counters, context | Orders, payments, inventory, files, events |
+| Data source | Metadata DataSource; may share DB with business | Business DataSource or remote service |
+| Typical symptom | Slow job/step state updates, repository errors, long checkpoints | High writer latency, business table locks, downstream 429s |
+| Common tuning | Reduce metadata overhead, tune pool/SQL, balance steps/partitions | Indexes, queries, batch writes, business-key partitioning |
+| Failure risk | Restarts may replay or leave stale job status | Missing business data, rollbacks, uncertain side effects |
 
-Nếu cả hai sử dụng cùng PostgreSQL instance, lock, CPU và connection budget có thể liên quan lẫn nhau, nhưng **SQL đang chậm thuộc bảng nào** vẫn phải được xác minh.
+If both share the same PostgreSQL instance, locks, CPU, and connection budgets interact, yet **which tables have slow SQL** must still be verified.
 
-Một `JobRepository` riêng giúp quan sát rõ hơn, nhưng metadata và business khi đó có thể commit bằng **hai transaction độc lập**; đổi lại cần writer idempotent và quy trình đối soát khi chỉ một bên commit.
+A dedicated `JobRepository` provides clearer observability, though metadata and business writes may then commit in **two independent transactions**; in exchange, you need idempotent writers and reconciliation procedures when only one side commits.
 
-## 5. Kết quả đo tối thiểu cần có trong production
+## 5. Minimum measurements needed in production
 
-Đối với từng nhóm repository operation, thu thập:
+For each repository operation group, collect:
 
-- **Calls/s:** số lời gọi và tốc độ tạo/cập nhật metadata.
-- **Latency P50/P95/P99:** tail latency có thể làm manager/worker nghẽn dù trung bình thấp.
-- **Error count/rate:** timeout, connection failure, optimistic locking, deadlock, serialization conflict.
-- **Active/pending pool:** pool hết slot hoặc connection giữ quá lâu.
-- **SQL execution + transaction/commit latency:** để tách DB chậm với code serialization.
-- **Job/step throughput:** items được commit/s, chunk duration, JobExecution elapsed time.
-- **Concurrency:** số step/partition active, số JVM và số transaction đồng thời.
-- **Context size:** kích thước serialized `ExecutionContext` và tốc độ ghi của nó.
-- **Restart safety:** số job thất bại khi metadata ghi lỗi, kết quả đối soát dữ liệu sau recovery.
+- **Calls/s:** invocation rate and metadata creation/update cadence.
+- **Latency P50/P95/P99:** tail latency can stall managers/workers even when averages look low.
+- **Error count/rate:** timeouts, connection failures, optimistic locking, deadlocks, serialization conflicts.
+- **Active/pending pool:** pool slot exhaustion or long-held connections.
+- **SQL execution + transaction/commit latency:** separate DB slowness from Java serialization overhead.
+- **Job/step throughput:** committed items/s, chunk duration, `JobExecution` elapsed time.
+- **Concurrency:** active steps/partitions, JVM count, and concurrent transactions.
+- **Context size:** serialized `ExecutionContext` size and write rate.
+- **Restart safety:** jobs failing on metadata write errors and post-recovery data reconciliation results.
 
-Nên phân nhóm method rõ ràng: `createJobExecution`, `addStepExecution`, `updateStepExecution`, `updateJobExecution`, `updateExecutionContext`; nếu một wrapper/AOP chỉ cung cấp tên `update`, cần thêm nhãn entity được chuẩn hóa hoặc đối chiếu SQL để biết update JobExecution hay StepExecution.
+Group methods clearly: `createJobExecution`, `addStepExecution`, `updateStepExecution`, `updateJobExecution`, `updateExecutionContext`; if an AOP wrapper only exposes `update`, add a bounded entity tag (`job`/`step`/`other`) or correlate SQL to tell `JobExecution` vs. `StepExecution` updates apart.
 
-**Không gắn `JobExecutionId`, `StepExecutionId` hay business key vào mọi metric label.** Chúng tạo cardinality rất cao. Lưu định danh cụ thể trong structured log/trace với chính sách dữ liệu phù hợp.
+**Do not attach `JobExecutionId`, `StepExecutionId`, or business keys to every metric label.** They create extreme cardinality. Store specific identifiers in structured logs/traces under appropriate data policies.
 
-## 6. Dùng histogram và percentiles thay vì chỉ trung bình
+## 6. Using histograms and percentiles instead of averages alone
 
-Giả sử một loại metadata update được gọi 10.000 lần:
+Suppose a metadata update type is called 10,000 times:
 
-- 9.900 lần mất 8 ms.
-- 90 lần mất 120 ms.
-- 10 lần mất 3.000 ms.
+- 9,900 calls take 8 ms.
+- 90 calls take 120 ms.
+- 10 calls take 3,000 ms.
 
-Trung bình chỉ khoảng:
+The average is only around:
 
 \[
 \overline{t}=
-\frac{9.900\times8+90\times120+10\times3.000}{10.000}
+\frac{9{,}900\times8+90\times120+10\times3{,}000}{10{,}000}
 =12\text{ ms}
 \]
 
-Nhưng những lần chậm 3 giây có thể trùng với các chunk cuối hoặc thời điểm manager cần cập nhật trạng thái; chỉ nhìn 12 ms sẽ che sự cố.
+Yet those 3-second outliers can hit right on final chunks or manager status updates; looking only at the 12 ms average hides the incident.
 
-Các chỉ số cần hiểu:
+Metrics to understand:
 
-| Chỉ số | Cách đọc | Dùng khi nào |
+| Metric | Interpretation | When to use |
 | --- | --- | --- |
-| P50 | Khoảng một nửa lời gọi nhanh hơn giá trị này | Baseline bình thường |
-| P95 | 95% lời gọi không vượt quá giá trị này | Phát hiện tail latency phổ biến |
-| P99 | 99% lời gọi không vượt quá giá trị này | Phát hiện rare slow operations |
-| Max | Lời gọi chậm nhất trong cửa sổ | Hữu ích khi điều tra, nhạy với outlier |
-| Error rate | Tỷ lệ gọi thất bại | Đo độ tin cậy |
-| Latency histogram | Phân phối theo bucket | Tổng hợp across pods, tính SLO |
+| P50 | Roughly half of calls are faster than this | Normal baseline |
+| P95 | 95% of calls do not exceed this value | Detecting common tail latency |
+| P99 | 99% of calls do not exceed this value | Detecting rare slow operations |
+| Max | Slowest call in the window | Useful for debugging, sensitive to outliers |
+| Error rate | Fraction of failed calls | Measuring reliability |
+| Latency histogram | Bucketed distribution | Aggregating across pods, computing SLOs |
 
-**Lưu ý:** Trong ví dụ trên, đúng 99% lời gọi mất 8 ms; với cách tính phân vị nearest-rank, **P99 chỉ là 8 ms**, **P99.9 là 120 ms**, còn 10 lời gọi mất 3 giây chỉ chiếm 0,1% ở đuôi cuối. Để quan sát chúng cần xem phân vị cao hơn P99.9, max hoặc slow-operation tracing. Đừng coi P99 là cách thấy mọi ngoại lệ.
+**Note:** In the example above, 99% of calls take 8 ms; under nearest-rank percentiles, **P99 is only 8 ms**, **P99.9 is 120 ms**, and the 10 three-second calls sit in the top 0.1% tail. To observe them, track higher percentiles (P99.9), max, or slow-operation tracing. Do not assume P99 catches every outlier.
 
-Khi tổng hợp nhiều pod, **không lấy trung bình P95/P99 của từng pod** rồi gọi đó là cluster P95. Cần histogram/timer có bucket tương thích để tính phân vị gộp hoặc dùng công cụ truy vấn histogram của hệ metrics.
+When aggregating across multiple pods, **never average per-pod P95/P99 values** and call that cluster P95. Use compatible histogram/timer buckets to compute merged percentiles or query histograms in your metrics backend.
 
-## 7. Metrics có sẵn và metrics phải tự tạo
+## 7. Built-in metrics vs. custom metrics
 
-Spring Batch 5.x tích hợp quan sát/metrics cho những phần của batch execution khi được cấu hình cùng Micrometer. Tuy nhiên, **không nên mặc định đã có timer tách riêng cho từng lời gọi JDBC `JobRepository.updateExecutionContext`**.
+Spring Batch 5.x integrates observability/metrics for parts of batch execution when configured with Micrometer. However, **do not assume separate timers exist automatically for every JDBC `JobRepository.updateExecutionContext` call**.
 
-| Nguồn metrics | Thường giúp trả lời | Có giới hạn gì? |
+| Metrics source | Typically helps answer | Limitation |
 | --- | --- | --- |
-| Spring Batch job/step metrics | Job, step chạy bao lâu | Bao gồm thời gian business processing, chưa tách riêng metadata |
-| Spring Batch chunk/process/read/write metrics nếu được bật | Thành phần chunk nào chậm | Không tự đo mọi transaction repository |
-| HikariCP/Micrometer | Chờ connection, thời gian giữ connection, pool saturation | Không cho biết SQL metadata nào bị chặn |
-| JDBC instrumentation / SQL tracing | Query/statement duration | Thường không phản ánh toàn bộ Java-side context serialization và commit |
-| Database stats/logs | Lock wait, I/O, CPU, deadlock, statement time | Phải liên hệ về job/step/request cụ thể |
-| Custom Repository timer | Wall-clock ở API create/update | Có thể bỏ qua commit tùy AOP/transaction order |
+| Spring Batch job/step metrics | How long jobs and steps run | Includes business processing time; does not isolate metadata |
+| Spring Batch chunk/process/read/write metrics (if enabled) | Which chunk phase is slow | Does not automatically measure all repository transactions |
+| HikariCP/Micrometer | Connection waits, hold times, pool saturation | Does not show which metadata SQL is blocked |
+| JDBC instrumentation / SQL tracing | Query/statement duration | Often misses Java-side context serialization and commit overhead |
+| Database stats/logs | Lock waits, I/O, CPU, deadlocks, statement times | Must be correlated back to specific jobs/steps/requests |
+| Custom repository timer | Wall-clock time at create/update APIs | May exclude commit depending on AOP/transaction order |
 
-**Chiến lược khuyến nghị:** Dùng nhiều lớp đo bổ trợ nhau. Một custom timer chỉ là **một góc nhìn**; không thay thế metric của pool, SQL hoặc database.
+**Recommended strategy:** Combine multiple complementary layers. A custom timer is just **one lens**; it does not replace pool, SQL, or database metrics.
 
-## 8. Gắn timer bằng Spring AOP và Micrometer
+## 8. Adding a timer with Spring AOP and Micrometer
 
-Ví dụ Spring Boot 3.x/Spring Batch 5.x sau đo **elapsed wall-clock của lời gọi repository write API**. Nó không thay đổi hành vi ghi metadata; chỉ thu duration sau khi gọi method. Cần có Spring AOP/Micrometer và xác nhận proxy/aspect thực sự intercept bean repository của runtime.
+The following Spring Boot 3.x / Spring Batch 5.x example measures **elapsed wall-clock duration of repository write API calls**. It does not alter metadata write behavior; it only records duration around the method call. Requires Spring AOP/Micrometer and verification that the aspect actually proxies the runtime repository bean.
 
 ```java
 import java.util.Set;
@@ -213,37 +213,37 @@ public final class JobRepositoryWriteTimingAspect {
 }
 ```
 
-### Đọc đúng ý nghĩa ví dụ
+### Interpreting the example accurately
 
-1. `batch.repository.write.duration` là **custom metric**, không phải tên mặc định Spring Batch cung cấp.
-2. Nhãn `operation` giới hạn trong tên method của `JobRepository`; `outcome` chỉ có `success/error` nên cardinality có giới hạn.
-3. Hai overload `update(JobExecution)` và `update(StepExecution)` được gom vào `operation=update`. Nếu cần phân tách, bổ sung một **entity tag với tập giá trị cố định** `job/step/other`, không gắn ID.
-4. Timer đo *elapsed của method được intercept*; **transaction commit có thể nằm ngoài timer** tùy thứ tự AOP transaction advice. Xác nhận bằng trace/DB metrics.
-5. Pointcut theo interface có thể không bao hết đường thực thi khi repository được custom/decorate hoặc nằm trong proxy khác; cần smoke test rằng counter timer tăng đúng lúc chạy job.
-6. Aspect cũng có overhead và tạo histogram. Đo overhead trên load test; không bật phân vị client-side không cần thiết trên hàng trăm series.
-7. Một số operation tạo metadata có thể gọi nhiều DAO/SQL; timer không đại diện cho duration mỗi câu lệnh.
+1. `batch.repository.write.duration` is a **custom metric**, not a default name provided by Spring Batch.
+2. The `operation` tag is bounded to `JobRepository` method names; `outcome` is only `success/error`, keeping cardinality bounded.
+3. Both `update(JobExecution)` and `update(StepExecution)` overloads collapse into `operation=update`. To separate them, add a **bounded entity tag** (`job`/`step`/`other`), never an ID.
+4. The timer measures *elapsed time of the intercepted method*; **transaction commit may sit outside the timer** depending on AOP transaction advice ordering. Confirm with traces and DB metrics.
+5. An interface pointcut may miss execution paths if the repository is customized/decorated or wrapped in another proxy; smoke-test that timer counts increment during real job runs.
+6. Aspects also add overhead and generate histogram buckets. Measure overhead under load tests; avoid enabling unnecessary client-side percentiles across hundreds of series.
+7. Some metadata creation operations invoke multiple DAOs/SQL statements; the timer does not represent individual SQL duration.
 
-Nếu dự án không dùng Spring AOP, có thể instrument ở wrapper/facade gọi repository hoặc qua JDBC instrumentation. **Không copy nguyên Spring Batch DAO nội bộ** chỉ để thêm một lời log time; việc fork DAO làm tăng chi phí bảo trì và rủi ro sai lifecycle.
+If your project avoids Spring AOP, instrument at a facade/wrapper invoking the repository or via JDBC instrumentation. **Never fork internal Spring Batch DAOs** just to add timing logs; copying DAOs raises maintenance costs and risks breaking lifecycle invariants.
 
-## 9. Đo lỗi theo loại thay vì chỉ success/error
+## 9. Categorizing errors instead of only success/error
 
-Timer ở mục 8 mới chia outcome success/error. Khi chẩn đoán, một lỗi do pool cạn khác hoàn toàn với optimistic locking hoặc DB deadlock.
+The timer in section 8 only distinguishes `success`/`error`. In diagnostics, pool exhaustion is completely different from optimistic locking or a DB deadlock.
 
-Một tập taxonomy hữu ích:
+A useful taxonomy:
 
-| Error category | Tín hiệu thường gặp | Hướng xử lý |
+| Error category | Common signal | Remediation path |
 | --- | --- | --- |
 | `pool_timeout` | Hikari checkout timeout | Pool sizing, connection hold time, DB saturation |
-| `sql_lock_wait_timeout` | Database lock wait hết hạn | Blocking transaction, lock order, isolation |
-| `deadlock` | PostgreSQL `40P01` hoặc vendor code tương ứng | Phân tích deadlock graph; rollback/retry đúng scope |
-| `serialization_conflict` | PostgreSQL `40001` | Kiểm tra isolation, retry toàn transaction có giới hạn |
-| `optimistic_conflict` | Version mismatch trong StepExecution/JobExecution | Có code cập nhật cùng execution sai concurrency không? |
-| `connection_unavailable` | DB/network unavailable | Kết nối, failover, connection budget |
-| `serialization_error` | Không serialize được ExecutionContext | Key/value không phù hợp serializer, dữ liệu state lớn/bất thường |
+| `sql_lock_wait_timeout` | Database lock wait expired | Blocking transaction, lock order, isolation |
+| `deadlock` | PostgreSQL `40P01` or vendor equivalent | Analyze deadlock graph; rollback/retry in right scope |
+| `serialization_conflict` | PostgreSQL `40001` | Check isolation, bounded full-transaction retries |
+| `optimistic_conflict` | Version mismatch on StepExecution/JobExecution | Is code updating the same execution with bad concurrency? |
+| `connection_unavailable` | DB/network unavailable | Connectivity, failover, connection budget |
+| `serialization_error` | Failed to serialize ExecutionContext | Non-serializable keys/values, oversized/corrupt state |
 
-**Không dùng trực tiếp `exception.getMessage()` làm metric tag.** Message thường chứa SQL, ID, payload hoặc chuỗi không giới hạn. Viết một bộ classifier ánh xạ vào tập category cố định; giữ exception class, SQLSTATE và correlation ID chi tiết trong trace/log có kiểm soát.
+**Never use raw `exception.getMessage()` as a metric tag.** Messages often contain SQL, IDs, payloads, or unbounded strings. Write a classifier mapping exceptions to a fixed category set; keep exception class, SQLSTATE, and correlation IDs in controlled traces/logs.
 
-Ví dụ structured log khi phát hiện một update chậm:
+Example structured log when detecting a slow update:
 
 ```json
 {
@@ -259,11 +259,11 @@ Ví dụ structured log khi phát hiện một update chậm:
 }
 ```
 
-Đây là schema log **do ứng dụng thiết kế**, không phải JSON Spring Batch tự xuất. Lưu ID job/step ở log để điều tra, không đặt mã định danh có số lượng lớn vào tất cả series.
+This is an **application-defined log schema**, not JSON emitted by Spring Batch itself. Keep job/step IDs in logs for debugging rather than turning high-cardinality identifiers into metric labels.
 
-## 10. Đo transaction commit và thứ tự advice
+## 10. Measuring transaction commit and advice ordering
 
-Một lỗi đo lường thường gặp là đọc timer của method và kết luận **“metadata commit chỉ mất 5 ms”**. Nếu transaction interceptor mở transaction trước method và commit **sau khi method trả về**, một aspect chạy phía **bên trong** interceptor không thấy thời gian commit.
+A common measurement mistake is reading a method timer and concluding **"metadata commit only takes 5 ms."** When the transaction interceptor opens a transaction before the method and commits **after the method returns**, an aspect running **inside** the interceptor never sees the commit time.
 
 ```mermaid
 sequenceDiagram
@@ -286,47 +286,47 @@ sequenceDiagram
     O-->>C: outer elapsed includes commit
 ```
 
-Sơ đồ chỉ minh họa **một thứ tự interceptor có thể xảy ra**. Trên runtime thật, thứ tự advice/proxy có thể khác.
+This diagram illustrates **one possible interceptor order**. In real runtimes, advice/proxy ordering can differ.
 
-Cách xác minh:
+How to verify:
 
-- Quan sát trace spans cho method và transaction trên cùng request.
-- Nếu dùng AOP, kiểm tra order của aspect và transaction advisor; đừng giả định default order luôn cho kết quả mong muốn.
-- Đo checkout và SQL time qua datasource/JDBC instrumentation.
-- Tại database, xem commit/transaction latency, WAL sync/replication wait nếu engine hỗ trợ.
-- So sánh method elapsed với một span từ caller bao trùm toàn đường thao tác.
+- Inspect trace spans for both the method and transaction on the same request.
+- When using AOP, check the order of your aspect vs. the transaction advisor; never assume default ordering yields what you want.
+- Measure connection checkout and SQL time via datasource/JDBC instrumentation.
+- On the database side, check commit/transaction latency and WAL sync/replication waits if the engine exposes them.
+- Compare method elapsed time with an outer caller span covering the full operation.
 
-**Đừng thêm transaction wrapper chỉ để đo timer**: điều đó có thể thay đổi propagation, lock lifetime và checkpoint semantics.
+**Never add extra transaction wrappers just to measure timers**: doing so can alter propagation, lock lifetimes, and checkpoint semantics.
 
-## 11. Dùng HikariCP metrics để giải thích độ trễ
+## 11. Using HikariCP metrics to explain latency
 
-Nếu metadata repository sử dụng HikariCP và Micrometer metrics được bật, thường có các series kiểu:
+When the metadata repository uses HikariCP with Micrometer metrics enabled, you typically get series like:
 
-| Metric | Giải thích |
+| Metric | Explanation |
 | --- | --- |
-| `hikaricp.connections.active` | Số JDBC connections đang được checkout |
-| `hikaricp.connections.idle` | Số connection rảnh |
-| `hikaricp.connections.pending` | Số thread đang đợi một connection |
-| `hikaricp.connections.max` | Trần connection cho **một pool instance** |
-| `hikaricp.connections.acquire` | Thời gian chờ mượn connection |
-| `hikaricp.connections.usage` | Thời gian giữ connection |
-| `hikaricp.connections.creation` | Thời gian tạo physical connection |
-| `hikaricp.connections.timeout` | Số lần chờ checkout quá timeout |
+| `hikaricp.connections.active` | Currently checked-out JDBC connections |
+| `hikaricp.connections.idle` | Idle connections |
+| `hikaricp.connections.pending` | Threads waiting for a connection |
+| `hikaricp.connections.max` | Connection ceiling for **one pool instance** |
+| `hikaricp.connections.acquire` | Time spent waiting to borrow a connection |
+| `hikaricp.connections.usage` | Time a connection is held |
+| `hikaricp.connections.creation` | Time to create a physical connection |
+| `hikaricp.connections.timeout` | Count of checkout timeouts |
 
-Giả sử `JobRepository.updateExecutionContext` tăng P95 từ 20 ms lên 800 ms. Nếu cùng lúc:
+Suppose `JobRepository.updateExecutionContext` P95 jumps from 20 ms to 800 ms. If simultaneously:
 
-- Pool `pending` cao, `acquire P95` cao, nhưng DB SQL latency thấp ⇒ **pool queueing** là giả thuyết mạnh.
-- `acquire P95` thấp, nhưng `usage P95` và DB lock wait cao ⇒ **transaction/SQL bị chặn** có thể là nguyên nhân.
-- `acquire P95` thấp, SQL thấp, nhưng context serialization CPU/GC cao ⇒ **payload ExecutionContext** cần được đánh giá.
-- Pool có nhiều idle, SQL thấp nhưng caller chậm ⇒ tìm phía Java, listener, scheduling hoặc đo sai boundary.
+- Pool `pending` and `acquire P95` are high while DB SQL latency is low ⇒ **pool queueing** is the strong hypothesis.
+- `acquire P95` is low while `usage P95` and DB lock waits are high ⇒ **blocked transactions/SQL** is likely the cause.
+- `acquire P95` and SQL are low while context serialization CPU/GC is high ⇒ **`ExecutionContext` payload** needs evaluation.
+- Pool has plenty of idle connections and SQL is fast yet the caller is slow ⇒ check Java code, listeners, scheduling, or wrong measurement boundaries.
 
-**Không lấy `active/max` cao làm bằng chứng duy nhất** để tăng pool. Nếu DB đã bão hòa CPU/IO/locks, tăng `maximumPoolSize` có thể tạo thêm transaction tranh tài nguyên và làm latency tệ hơn.
+**Never treat high `active/max` as sole proof** to enlarge the pool. If the DB is already saturated on CPU/IO/locks, raising `maximumPoolSize` admits even more competing transactions and worsens latency.
 
-Tên metric trong Prometheus có thể chuyển đổi dấu chấm thành underscore và thêm suffix; nên dùng tên/thang đo thật được exporter phát ra, không viết dashboard chỉ dựa vào tên minh họa.
+Prometheus metric names may convert dots to underscores and add suffixes; build dashboards using the exact names/units emitted by your exporter rather than copying illustrative names blindly.
 
-## 12. PostgreSQL: tìm câu metadata SQL thực sự chậm
+## 12. PostgreSQL: finding the genuinely slow metadata SQL
 
-Với PostgreSQL, `pg_stat_statements` (nếu được cài đặt/kích hoạt và có quyền phù hợp) có thể giúp nhìn câu SQL được chuẩn hóa theo tổng thời gian và số lần gọi.
+On PostgreSQL, `pg_stat_statements` (if installed/enabled with proper permissions) shows normalized SQL ranked by total time and call count.
 
 ```sql
 SELECT
@@ -342,19 +342,19 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-**Giới hạn của truy vấn:**
+**Query limitations:**
 
-1. Nó trả thống kê **tích lũy từ lần reset**, không phải “latency P95 trong 5 phút gần nhất”. Muốn xem theo cửa sổ cần tính chênh lệch counters hoặc exporter/metrics phù hợp.
-2. `query` là SQL normalize; `ILIKE` có thể không khớp khi tên bảng khác prefix/schema hoặc ứng dụng dùng quoted identifiers.
-3. `mean_exec_time`/`max_exec_time` đo thời gian statement theo extension, **không bao gồm thời gian caller đợi Hikari checkout** hay Java serialize.
-4. Không suy một statement chậm nghĩa là toàn metadata write chậm do câu ấy; còn commit, serialization và các statement khác.
-5. `pg_stat_statements` có thể thiếu quyền truy cập hoặc chưa được cấu hình; không tự thay production database để bật mà không qua DBA.
+1. It returns **cumulative statistics since the last reset**, not "P95 latency over the last 5 minutes." To observe time windows, compute deltas between snapshots or use a proper exporter/metrics tool.
+2. `query` is normalized SQL; `ILIKE` may miss tables using custom prefixes/schemas or quoted identifiers.
+3. `mean_exec_time`/`max_exec_time` measure server statement time per the extension, **excluding Hikari checkout wait** and Java serialization.
+4. One slow statement does not mean it caused every slow metadata write; commit, serialization, and other statements also contribute.
+5. Access to `pg_stat_statements` may be restricted or unconfigured; never modify a production database to enable it without DBA approval.
 
-Nếu extension có các cột như `min_exec_time` và statistics về plan time/blk reads, có thể dùng thêm để phân tích. Nhưng chẩn đoán phải bám phiên bản PostgreSQL và extension thực tế.
+If the extension exposes columns like `min_exec_time`, planning time, or block read stats, use them for deeper analysis—always matching your actual PostgreSQL and extension version.
 
-## 13. PostgreSQL: lock waits và transaction tồn tại lâu
+## 13. PostgreSQL: lock waits and long-running transactions
 
-Cùng quan sát `pg_stat_activity` để tìm session đang bị chặn:
+Inspect `pg_stat_activity` for blocked sessions:
 
 ```sql
 SELECT
@@ -377,7 +377,7 @@ WHERE a.datname = current_database()
 ORDER BY a.query_start;
 ```
 
-Để biết những session giữ transaction lâu, kể cả `idle in transaction`:
+To find sessions holding transactions open long, including `idle in transaction`:
 
 ```sql
 SELECT
@@ -394,44 +394,44 @@ WHERE datname = current_database()
 ORDER BY xact_start;
 ```
 
-Các truy vấn này cho **ảnh chụp tại thời điểm chạy**. Một deadlock có thể đã được database giải quyết trước khi query, vì thế cần logs có SQLSTATE (ví dụ `40P01` cho deadlock, `40001` cho serialization failure) và tracing để điều tra sự kiện đã qua.
+These queries show **point-in-time snapshots**. A deadlock may already have been resolved by the database before your query runs, so keep logs with SQLSTATEs (e.g., `40P01` for deadlock, `40001` for serialization failure) and tracing to investigate past events.
 
-**Không lập tức terminate blocker PID trên production.** Điều này có thể rollback transaction nghiệp vụ hoặc metadata, làm job phải restart. Hãy thực hiện theo runbook và có DBA hỗ trợ khi cần.
+**Never immediately terminate a blocker PID in production.** Doing so can roll back business or metadata transactions and force job restarts. Follow runbooks and involve DBAs when needed.
 
-## 14. ExecutionContext serialization: độ trễ không chỉ do SQL
+## 14. ExecutionContext serialization: latency is not only SQL
 
-`ExecutionContext` là nơi Spring Batch lưu trạng thái cần thiết cho restart: cursor/page marker, last processed ID, watermark, một số state của reader/writer… Nếu application đưa object lớn hoặc một danh sách hàng nghìn phần tử vào đó, metadata update có thể chậm vì:
+`ExecutionContext` stores state required for restarts: cursor/page markers, last processed IDs, watermarks, reader/writer state, etc. If an application puts huge objects or lists of thousands of items inside, metadata updates slow down due to:
 
-- Serialize/deserialize nhiều dữ liệu.
-- Tạo JSON/string/BLOB lớn, tốn CPU và heap.
-- Tăng kích thước SQL bind parameters, truyền dữ liệu và WAL/redo log.
-- Gây GC pause và tăng transaction duration.
-- Làm checkpoint/restart tốn thời gian hơn.
-- Có nguy cơ lỗi serializer/schema version khi deployment thay đổi.
+- Serializing/deserializing large payloads.
+- Allocating huge JSON/string/BLOB objects, driving CPU and GC.
+- Inflating SQL bind parameters, network transfer, and WAL/redo logs.
+- Triggering GC pauses and extending transaction durations.
+- Making checkpoints and restarts slower.
+- Risking serializer/schema-version incompatibilities across deployments.
 
-**Không dùng ExecutionContext làm cache cho toàn bộ item.** Nên lưu **tham chiếu nhỏ, ổn định** (offset, ID, path của checkpoint file, watermark), trong khi dữ liệu lớn được lưu đúng nơi có durability/versioning riêng.
+**Never use ExecutionContext as a cache for entire item batches.** Store **small, stable references** (offsets, IDs, checkpoint file paths, watermarks), keeping large payloads in storage with proper durability and versioning.
 
-Ví dụ:
+Example:
 
 ```java
-// Nên: trạng thái nhỏ, dễ serialize và có ý nghĩa restart.
+// Recommended: small, easily serializable state meaningful for restart.
 executionContext.putLong("lastProcessedOrderId", 987654L);
 executionContext.putString("inputSnapshotVersion", "snapshot-2026-11-26");
 
-// Không nên: nhét toàn bộ danh sách DTO hoặc binary payload
-// vào ExecutionContext rồi ghi lại sau mỗi chunk.
+// Avoid: stuffing entire DTO lists or binary payloads
+// into ExecutionContext and persisting them after every chunk.
 ```
 
-Cần giữ state đủ để restart đúng. **Không xóa trường checkpoint chỉ để giảm write duration** nếu reader cần nó để tránh bỏ sót/lặp dữ liệu. Thay vào đó thiết kế một **checkpoint reference** gọn hơn và kiểm thử restart từ điểm lỗi.
+Keep enough state for accurate restarts. **Never delete checkpoint fields solely to trim write duration** if the reader needs them to avoid skipping or duplicating data. Instead, design a leaner **checkpoint reference** and test restarting from failure points.
 
-### Kích thước ExecutionContext nên giám sát thế nào?
+### How should ExecutionContext size be monitored?
 
-Ghi nhận kích thước payload serialized hoặc DB column size theo sampling/periodic query, phân nhóm theo step type. Không đưa raw context vào logs hay metrics vì có thể chứa dữ liệu nhạy cảm. Với dữ liệu đã tồn tại, việc query độ dài phải cân nhắc overhead, serializer/column type và quyền truy cập.
+Track serialized payload size or DB column byte length via sampling/periodic queries grouped by step type. Never log raw context contents or export them in metrics, as they may contain sensitive values. On existing tables, size queries must consider query overhead, serializer/column type, and access controls.
 
-Một ví dụ PostgreSQL nhằm kiểm tra **kích thước cột dạng bytea/text theo schema hiện hành**, cần điều chỉnh tên cột/type:
+PostgreSQL example inspecting **column byte length for `SHORT_CONTEXT` in the current schema** (adjust column names/types as needed):
 
 ```sql
--- Ví dụ với SHORT_CONTEXT dạng text trong schema Spring Batch JDBC.
+-- Example with text SHORT_CONTEXT in the Spring Batch JDBC schema.
 SELECT
     STEP_EXECUTION_ID,
     OCTET_LENGTH(SHORT_CONTEXT) AS short_context_bytes
@@ -440,65 +440,65 @@ ORDER BY short_context_bytes DESC
 LIMIT 20;
 ```
 
-`SHORT_CONTEXT` thường là phần biểu diễn ngắn; **không phải toàn bộ context** khi context lớn được lưu ở `SERIALIZED_CONTEXT`. Để đo kích thước toàn bộ cần xem schema/type của DB và chính sách serialize thật, tránh lấy SHORT_CONTEXT làm thước đo duy nhất.
+`SHORT_CONTEXT` is typically a truncated summary; **it is not the full context** when large contexts are stored in `SERIALIZED_CONTEXT`. Measure total size according to your DB schema/types and real serializer policy rather than relying solely on `SHORT_CONTEXT`.
 
-## 15. Tần suất checkpoint và commit interval ảnh hưởng write latency ra sao?
+## 15. How do checkpoint frequency and commit interval affect write latency?
 
-Với `N` item và commit interval `C`, số chunk lý tưởng:
+With `N` items and commit interval `C`, ideal chunk count is:
 
 \[
 M_{\mathrm{chunks}}\approx\left\lceil\frac{N}{C}\right\rceil
 \]
 
-Nếu xử lý trong `T` giây, tốc độ chunk trung bình:
+If processed in `T` seconds, average chunk rate is:
 
 \[
 R_{\mathrm{chunks}}=\frac{M_{\mathrm{chunks}}}{T}
 \]
 
-**Ví dụ:** 3.600.000 item trong 30 phút:
+**Example:** 3,600,000 items in 30 minutes:
 
-| Chunk size | Số chunk lý tưởng | Chunks/s trung bình |
+| Chunk size | Ideal chunks | Average chunks/s |
 | ---: | ---: | ---: |
-| 50 | 72.000 | 40,0 |
-| 100 | 36.000 | 20,0 |
-| 200 | 18.000 | 10,0 |
-| 500 | 7.200 | 4,0 |
+| 50 | 72,000 | 40.0 |
+| 100 | 36,000 | 20.0 |
+| 200 | 18,000 | 10.0 |
+| 500 | 7,200 | 4.0 |
 
-Nếu mỗi chunk có trung bình `k` lần thao tác ghi metadata qua nhiều method/JDBC call, tải trung bình:
+If each chunk averages `k` metadata write operations across repository methods/JDBC calls, average load is:
 
 \[
 R_{\mathrm{metadataWrites}}\approx
 k\times R_{\mathrm{chunks}}
 \]
 
-Nhưng `k` **phải đo**, không gán cứng một chunk = một metadata update. Đầu job/cuối job, partition, listener và context cũng tạo thêm metadata operations.
+However, `k` **must be measured**, not hardcoded as one chunk = one metadata update. Job start/end, partitions, listeners, and contexts add extra metadata operations.
 
-**Đánh đổi:** Chunk lớn giảm số chu kỳ ghi/checkpoint nhưng tăng transaction length, số item rollback khi lỗi, lock contention, heap và số item cần replay sau crash. Với remote chunking nó còn làm payload mỗi `ChunkRequest` lớn hơn. Không chọn `chunk(10.000)` chỉ để repository trông nhàn rỗi.
+**Trade-off:** Large chunks reduce write/checkpoint cycles but increase transaction length, items rolled back on failure, lock contention, heap usage, and items replayed after crashes. In remote chunking, they also inflate each `ChunkRequest` payload. Never pick `chunk(10_000)` just to make the repository look idle.
 
-## 16. Ước lượng concurrency metadata theo Little's Law
+## 16. Estimating metadata concurrency with Little's Law
 
-Để ước lượng áp lực đồng thời, gọi:
+To estimate concurrent pressure, let:
 
-- `λ`: số metadata operations hoàn tất/giây trong một JVM hoặc trên cùng DB (phải xác định đúng phạm vi).
-- `W_hold`: thời gian trung bình một connection bị giữ cho operation, tính bằng giây.
-- `L_active`: số connection đang được sử dụng đồng thời trung bình.
+- `λ`: completed metadata operations/sec in one JVM or against the shared DB (define scope consistently).
+- `W_hold`: average time a connection is held per operation, in seconds.
+- `L_active`: average number of concurrently active connections.
 
-Một xấp xỉ:
+An approximation:
 
 \[
 L_{\mathrm{active}}\approx \lambda \times W_{\mathrm{hold}}
 \]
 
-Ví dụ: 160 metadata operations/s, connection hold time trung bình 30 ms:
+Example: 160 metadata operations/s, average connection hold time 30 ms:
 
 \[
-L_{\mathrm{active}}\approx160\times0,03=4,8
+L_{\mathrm{active}}\approx160\times0.03=4.8
 \]
 
-Mô hình cho biết trung bình khoảng 4,8 connection đồng thời. Nó **không bảo đảm pool size 5 là đủ**, vì burst, transaction dài, P95/P99 và connection usage khác nhau theo operation. Tuning cần đo `pending`, acquisition latency và khả năng DB.
+The model estimates roughly 4.8 concurrent connections on average. It **does not guarantee a pool size of 5 is sufficient**, because bursts, long transactions, P95/P99 tails, and per-operation usage vary. Tuning requires measuring `pending`, acquisition latency, and DB headroom.
 
-Khi dùng nhiều worker JVM:
+When running multiple worker JVMs:
 
 \[
 P_{\mathrm{cluster,max}}=
@@ -506,292 +506,292 @@ P_{\mathrm{cluster,max}}=
 (\text{replicas}_i\times\text{poolMax}_i)
 \]
 
-Pool 8 trên 20 worker có trần 160 connections, chưa kể manager và các ứng dụng khác. Database có thể bão hòa dù mỗi worker “chỉ” cấu hình 8. Nếu tăng replicas, phải rà soát **ngân sách connection toàn cluster**.
+A pool of 8 across 20 workers creates a ceiling of 160 connections, excluding the manager and other apps. The database can saturate even when each worker "only" configures 8. Whenever scaling replicas, review **the cluster-wide connection budget**.
 
-## 17. Vì sao parallel steps và partitioning thay đổi profile metadata?
+## 17. Why do parallel steps and partitioning change the metadata profile?
 
-Không nên coi mọi mô hình scale như nhau:
+Do not treat all scaling models alike:
 
-| Mô hình | Mẫu cập nhật metadata | Điểm cần đo |
+| Model | Metadata update pattern | What to measure |
 | --- | --- | --- |
-| Một chunk step tuần tự | Một StepExecution, checkpoint định kỳ | Repository update rate, transaction hold |
-| Multi-threaded step | Nhiều chunk có thể chạy đồng thời trong cùng step | Update StepExecution contention, thread safety |
-| Parallel steps | Nhiều StepExecution chạy đồng thời | Tổng metadata writes/s theo nhiều flow |
-| Local partitioning | Một manager step và nhiều StepExecution partition trong cùng JVM | Số partitions, pool contention, checkpoint overhead |
-| Remote partitioning | Worker JVM cập nhật StepExecution qua JobRepository chia sẻ | Tổng nhiều pool, metadata DB CPU/IO/locks |
-| Remote chunking | Manager đọc và quản lý step/chunk replies; worker process/write chunk message | Manager metadata writes, broker/worker latency, lost reply |
-| Nhiều JobLaunchers | Nhiều create* transaction, có thể cùng JobInstance | Create latency, SERIALIZABLE conflict, duplicate trigger |
+| Single sequential chunk step | One StepExecution, periodic checkpoints | Repository update rate, transaction hold time |
+| Multi-threaded step | Multiple chunks running concurrently in one step | StepExecution update contention, thread safety |
+| Parallel steps | Multiple StepExecutions running concurrently | Aggregate metadata writes/s across flows |
+| Local partitioning | One manager step and many partition StepExecutions in one JVM | Partition count, pool contention, checkpoint overhead |
+| Remote partitioning | Worker JVMs update StepExecutions over shared JobRepository | Combined pools, metadata DB CPU/IO/locks |
+| Remote chunking | Manager reads and tracks step/chunk replies; workers process/write chunk messages | Manager metadata writes, broker/worker latency, lost replies |
+| Multiple JobLaunchers | Multiple `create*` transactions, potentially same JobInstance | Create latency, `SERIALIZABLE` conflicts, duplicate triggers |
 
-**Lưu ý remote partitioning:** Có metadata riêng cho partition nên có thể biết partition nào chậm, nhưng nhiều partition rất nhỏ cũng tạo rất nhiều StepExecution/context và thao tác update. Có thể tăng worker để xử lý nhanh hơn nhưng đồng thời tăng metadata write demand vượt giới hạn DB.
+**Remote partitioning note:** Per-partition metadata reveals which partition is slow, yet many tiny partitions also create many `StepExecution`/context rows and update calls. Adding workers can speed up processing while simultaneously pushing metadata write demand past DB limits.
 
-**Lưu ý remote chunking:** Worker xử lý một `ChunkRequest` không đồng nghĩa có một `StepExecution` riêng cho mỗi chunk. Nếu job chậm do broker reply hoặc manager reader, metadata update timer có thể vẫn đẹp. Hãy đo message latency, correlation và queue age cùng với repository.
+**Remote chunking note:** A worker processing a `ChunkRequest` does not imply a separate `StepExecution` per chunk. If a job slows down in broker replies or the manager reader, repository update timers may still look fine. Measure message latency, correlation, and queue age alongside repository metrics.
 
-## 18. Phân biệt latency do DB với latency do chính JobRepository
+## 18. Distinguishing DB latency from JobRepository-side latency
 
-Một lần repo call kéo dài cần trả lời theo chuỗi suy luận:
+A slow repository call should follow this diagnostic tree:
 
 ```mermaid
 flowchart TD
-    A["Repository write P95 tăng"] --> B{"Hikari acquire P95 tăng?"}
-    B -->|"Có"| C["Kiểm tra pool pending / connection hold / DB capacity"]
-    B -->|"Không"| D{"SQL metadata P95/lock wait tăng?"}
-    D -->|"Có"| E["Phân tích query plan, blockers, transaction, WAL"]
-    D -->|"Không"| F{"Context size / Java CPU / GC tăng?"}
-    F -->|"Có"| G["Tối ưu serializer và checkpoint payload"]
-    F -->|"Không"| H["Kiểm tra advice order, commit latency, listener, tracing"]
-    C --> I["Thử lại với cùng workload và đo output"]
+    A["Repository write P95 increases"] --> B{"Hikari acquire P95 increased?"}
+    B -->|"Yes"| C["Check pool pending / connection hold / DB capacity"]
+    B -->|"No"| D{"Metadata SQL P95 / lock waits increased?"}
+    D -->|"Yes"| E["Analyze query plans, blockers, transactions, WAL"]
+    D -->|"No"| F{"Context size / Java CPU / GC increased?"}
+    F -->|"Yes"| G["Optimize serializer and checkpoint payload"]
+    F -->|"No"| H["Check advice order, commit latency, listeners, tracing"]
+    C --> I["Re-test same workload and verify output"]
     E --> I
     G --> I
     H --> I
 ```
 
-Một số chẩn đoán sai thường gặp:
+Common misdiagnoses:
 
-- **Repo timer cao ⇒ chắc chắn SQL chậm:** chưa đúng, có thể chờ pool hoặc serialize.
-- **Repo timer thấp ⇒ checkpoint nhanh:** chưa chắc, commit có thể nằm ngoài aspect.
-- **Hikari active sát max ⇒ tăng pool:** chưa chắc, database đã bão hòa.
-- **Job StepExecution LAST_UPDATED cũ ⇒ một UPDATE chậm:** không đúng, có thể worker xử lý chunk dài.
-- **Giảm isolation create giúp mọi write:** sai phạm vi; `isolationLevelForCreate` chủ yếu áp cho các phương thức tạo metadata, không phải mọi update.
+- **High repo timer ⇒ SQL is definitely slow:** false; it may be pool waits or serialization.
+- **Low repo timer ⇒ checkpoints are fast:** not necessarily; commit may lie outside the aspect.
+- **Hikari active near max ⇒ enlarge the pool:** not if the DB is already saturated.
+- **Old `StepExecution.LAST_UPDATED` ⇒ one UPDATE is slow:** false; the worker may simply be inside a long chunk.
+- **Lowering create isolation helps all writes:** wrong scope; `isolationLevelForCreate` mainly governs metadata creation, not every update.
 
-## 19. Đặt SLO latency và điều kiện cảnh báo có ngữ cảnh
+## 19. Setting latency SLOs and context-aware alerts
 
-SLO nên bắt đầu từ **baseline và yêu cầu batch window**, không phải một ngưỡng mặc định áp mọi hệ thống.
+SLOs should start from **baselines and batch window requirements**, not a generic threshold copied across systems.
 
-Ví dụ SLO nội bộ (chỉ để minh họa):
+Illustrative internal SLO example (for illustration only):
 
-- 99% lời gọi `JobRepository.update(StepExecution)` hoàn tất trong **200 ms** trên cửa sổ 30 phút.
-- Không có Hikari checkout timeout trong giờ batch quan trọng.
-- Metadata write errors không vượt ngưỡng rất thấp được định nghĩa theo reliability target.
-- Job hoàn tất trong **30 phút** và toàn bộ output phải đối soát đúng business key.
+- 99% of `JobRepository.update(StepExecution)` calls complete within **200 ms** over a 30-minute window.
+- Zero Hikari checkout timeouts during critical batch windows.
+- Metadata write error rate stays below a strict reliability target.
+- Jobs finish within **30 minutes** with 100% output reconciliation by business key.
 
-**Tại sao cần ngữ cảnh?** Nếu job chỉ có 20 metadata writes, P99 của cửa sổ ngắn rất biến động. Nếu job có hàng trăm nghìn writes, một lỗi hiếm vẫn có thể ảnh hưởng nhiều job. Hãy chọn min request volume hoặc cửa sổ đánh giá phù hợp, kết hợp latency với lỗi và tác động lên job.
+**Why context matters:** If a job performs only 20 metadata writes, P99 over a short window fluctuates wildly. If it performs hundreds of thousands of writes, even a rare error can impact many jobs. Pick minimum request volumes or evaluation windows wisely, combining latency with error rates and job impact.
 
-Một cảnh báo tốt thường dựa trên nhiều tín hiệu:
+Effective alerts usually correlate multiple signals:
 
-| Tín hiệu kết hợp | Hành động |
+| Combined signal | Action |
 | --- | --- |
-| Repo write P95 tăng + DB lock wait tăng | Điều tra blocking transaction, SQL metadata |
-| Repo write P95 tăng + Hikari pending tăng | Kiểm tra connection checkout/usage, pool budget |
-| Repo write P95 tăng + context size/GC tăng | Điều tra serializer và state payload |
-| Repo errors tăng + job rollback/failure tăng | Triage khẩn vì checkpoint/restart có thể bị ảnh hưởng |
-| Repo latency ổn nhưng job duration tăng | Tìm reader, processor, writer, broker hoặc data skew |
-| Tail latency tăng nhưng SLA/outputs vẫn ổn | Theo dõi xu hướng và lên kế hoạch tối ưu; không thay production mù quáng |
+| Repo write P95 up + DB lock waits up | Investigate blocking transactions and metadata SQL |
+| Repo write P95 up + Hikari pending up | Check connection checkout/usage and pool budget |
+| Repo write P95 up + context size/GC up | Inspect serializer and state payload |
+| Repo errors up + job rollbacks/failures up | Triage urgently since checkpoints/restarts may be compromised |
+| Repo latency stable yet job duration up | Check reader, processor, writer, broker, or data skew |
+| Tail latency up while SLAs/outputs stay healthy | Monitor trends and plan optimization; do not tweak production blindly |
 
-Đừng biến “metadata write trung bình dưới 50 ms” thành mục tiêu duy nhất. **Thông lượng đã commit và tính đúng khi restart** vẫn là tiêu chí cuối.
+Never make "average metadata write under 50 ms" the sole goal. **Committed throughput and restart correctness** remain the final criteria.
 
-## 20. Instrumentation overhead và sampling
+## 20. Instrumentation overhead and sampling
 
-Khi mỗi chunk ghi metadata, một job có thể tạo hàng trăm nghìn lần đo. Nếu mỗi lần ghi một log JSON chi tiết, log I/O và serialization có thể làm chính job chậm hơn.
+When every chunk writes metadata, a job can emit hundreds of thousands of measurements. Logging detailed JSON on every call can slow the job down through log I/O and serialization.
 
-Hướng tiếp cận cân bằng:
+A balanced approach:
 
-1. Dùng Micrometer Timer/histogram để tổng hợp đo lường ít overhead, tag cố định.
-2. Ghi log chi tiết **chỉ khi slow threshold**, ví dụ trên 500 ms hoặc khi có lỗi; threshold cần hiệu chỉnh theo baseline.
-3. Lấy mẫu tracing cho một phần request bình thường, giữ traces cho lỗi/slow operations theo khả năng hạ tầng.
-4. Không log toàn bộ `ExecutionContext` hoặc SQL bind values chứa PII.
-5. Không đặt JobExecution ID, StepExecution ID, file name/tenant ID số lượng lớn vào histogram labels.
-6. Đảm bảo timer không chạy dưới các mutex/lock do code instrumentation tự tạo.
-7. Benchmark với và không có instrumentation trên cùng workload nếu số updates/s lớn.
+1. Use Micrometer Timers/histograms with low overhead and bounded tags for aggregation.
+2. Emit detailed logs **only past a slow threshold** (e.g., > 500 ms) or on error; calibrate thresholds to your baseline.
+3. Sample tracing for normal requests while retaining traces for errors/slow operations within infrastructure budgets.
+4. Never log entire `ExecutionContext` payloads or SQL bind values containing PII.
+5. Never put `JobExecution` IDs, `StepExecution` IDs, filenames, or high-cardinality tenant IDs into histogram labels.
+6. Ensure timers never run under mutexes/locks introduced by instrumentation code itself.
+7. Benchmark with and without instrumentation on identical workloads if update rates are high.
 
-**Một bẫy thường gặp:** Tự tạo `Timer.builder().register(registry)` trong mỗi call với nhiều bộ tag động có thể làm registry tăng hàng triệu series và tốn heap. Với tập tag hữu hạn, Micrometer tái sử dụng meter cùng identity; dù vậy vẫn nên giữ cardinality thật thấp.
+**Common trap:** Calling `Timer.builder().register(registry)` per invocation with dynamic tag values can explode the registry to millions of series and exhaust heap. With a bounded tag set, Micrometer reuses the meter by identity—still, keep cardinality strictly low.
 
-## 21. Kiểm thử metric: đo có đúng boundary không?
+## 21. Testing metrics: verifying the right boundary
 
-Các kiểm thử cần tách ba việc: *metric xuất hiện*, *metric phản ánh đúng thời gian*, và *bật metric không phá transaction*.
+Tests should separate three checks: *the metric appears*, *the metric reflects accurate timing*, and *enabling metrics does not break transactions*.
 
-### 21.1. Unit test tối thiểu cho Timer
+### 21.1. Minimal unit test for the Timer
 
-Có thể dùng `SimpleMeterRegistry` và một `JobRepository` test double, gọi qua **Spring proxy có aspect** để xác nhận:
+Use `SimpleMeterRegistry` and a `JobRepository` test double invoked through **a Spring proxy with the aspect enabled** to verify:
 
-- Timer `batch.repository.write.duration` tồn tại sau một lần write method.
-- Tag `operation=update`, `outcome=success` và count tăng.
-- Nếu method ném exception, `outcome=error` được ghi **và exception vẫn được ném ra**.
-- Read-only methods không bị ghi nhầm thành write trong bộ lọc hiện tại.
+- Timer `batch.repository.write.duration` exists after a write method call.
+- Tags `operation=update` and `outcome=success` increment the count.
+- When the method throws an exception, `outcome=error` is recorded **and the exception still propagates**.
+- Read-only methods are not misclassified as writes under the filter.
 
-Không chỉ new trực tiếp class aspect rồi gọi method test; phải kiểm thử proxy/AOP wiring nếu mục tiêu là xác nhận đo trên bean repository runtime.
+Do not simply instantiate the aspect class directly in a unit test; test Spring proxy/AOP wiring if your goal is validating runtime repository instrumentation.
 
-### 21.2. Integration test với PostgreSQL
+### 21.2. Integration test with PostgreSQL
 
-Chạy step nhỏ trên schema metadata thật và kiểm tra:
+Run a small step against a real metadata schema and verify:
 
-- Timer count tăng khi StepExecution/context được cập nhật.
-- Query tracing tìm được SQL metadata tương ứng.
-- Hikari acquire/usage metrics hoạt động theo **đúng pool name**.
-- Transaction commit thành công và job COMPLETED.
-- Khi DB có lock wait nhân tạo trên môi trường test, timer/tầng SQL phản ánh chậm đúng nơi.
+- Timer counts increment as `StepExecution`/context update.
+- Query tracing captures the matching metadata SQL.
+- Hikari acquire/usage metrics record under the **exact metadata pool name**.
+- Transactions commit cleanly and the job reaches `COMPLETED`.
+- When artificial DB lock waits are injected in test, timers and SQL layers reflect slowness in the right place.
 
-Đừng tạo lock trên production để kiểm chứng metric. Test cần timeout/latch kiểm soát và cleanup ngay cả khi thất bại.
+Never create artificial locks in production to test metrics. Tests need controlled timeouts/latches and guaranteed cleanup even on failure.
 
-### 21.3. Failure test
+### 21.3. Failure tests
 
-Mô phỏng database outage hoặc connection pool exhaustion trong môi trường cô lập, sau đó xác nhận:
+Simulate a database outage or connection pool exhaustion in an isolated environment and confirm:
 
-1. Error timer tăng; không biến exception thành success.
-2. Job/step status phản ánh lỗi qua lifecycle Spring Batch phù hợp.
-3. `ExecutionContext` không bị ghi nhận sai là đã checkpoint nếu transaction fail.
-4. Restart/reprocess không làm dữ liệu nghiệp vụ bị trùng.
-5. Metrics/traces vẫn đủ để chỉ ra sự cố bắt đầu từ pool, SQL hay transaction.
+1. Error timers increment; exceptions are never swallowed as success.
+2. Job/step statuses reflect failures through proper Spring Batch lifecycle transitions.
+3. `ExecutionContext` is never falsely recorded as checkpointed if the transaction fails.
+4. Restarts/reprocessing do not duplicate business data.
+5. Metrics/traces clearly indicate whether the incident started in the pool, SQL, or transaction layer.
 
-Khi metadata DB tạm thời không truy cập được, cần thiết kế metrics export **không phụ thuộc chính metadata DB đó**; nếu mất DB đồng thời làm mất mọi tín hiệu vận hành, khó triage.
+When the metadata DB itself is temporarily unreachable, ensure metrics export **does not depend on that same metadata DB**; losing the DB and all operational telemetry simultaneously makes triage very hard.
 
-## 22. Tối ưu nào thực sự giảm thời gian ghi metadata?
+## 22. Optimizations that genuinely reduce metadata write latency
 
-Sau khi xác định nguyên nhân, chọn giải pháp đúng phạm vi.
+Once root cause is identified, apply fixes at the right layer.
 
-| Bằng chứng | Cải thiện cần thử | Rủi ro/kiểm chứng |
+| Evidence | Improvement to test | Risks / verification |
 | --- | --- | --- |
-| Nhiều updates/s do chunk size quá nhỏ | Benchmark tăng commit interval vừa phải | Transaction dài, rollback nhiều item, memory |
-| ExecutionContext serialized rất lớn | Lưu checkpoint reference gọn/serializable | Phải giữ restart correctness |
-| Pool metadata acquisition chậm, DB còn headroom | Điều chỉnh pool/transaction hold, cân nhắc pool riêng | Tổng connections cluster và consistency |
-| Metadata SQL chậm vì index/scan | Kiểm tra schema/index/query plan/migration | Không chỉnh schema chuẩn tùy tiện |
-| Metadata SQL chậm vì lock wait | Điều tra blockers, giảm update cạnh tranh/long transaction | Không dùng kill transaction bừa bãi |
-| DB CPU/WAL/fsync bão hòa | Scale DB/I/O có kiểm chứng, giảm write rate hoặc spread schedule | Không giả định tăng pool tăng throughput |
-| Quá nhiều partition quá nhỏ | Gộp partition và giới hạn active workers | Data skew, tail latency |
-| Dashboard JobExplorer poll quá dày | Giảm polling/caching hợp lý | Trạng thái có thể trễ, cần SLA observability |
-| Optimistic locking cùng StepExecution | Sửa concurrency/state ownership, không bypass VERSION | Phải test multi-thread/restart |
-| Repo timer thấp nhưng job chậm | Đo reader/processor/writer/broker | Không tối ưu repository sai chỗ |
+| High updates/s from tiny chunk size | Benchmark moderately larger commit intervals | Longer transactions, larger rollbacks, memory |
+| Huge serialized `ExecutionContext` | Store compact/serializable checkpoint references | Must preserve restart correctness |
+| Slow metadata pool acquisition with DB headroom | Tune pool/transaction hold times; consider dedicated pool | Cluster connection total and consistency |
+| Slow metadata SQL from missing indexes/scans | Inspect schema/indexes/query plans/migrations | Never arbitrarily alter standard schema |
+| Slow metadata SQL from lock waits | Find blockers, eliminate competing updates/long transactions | Avoid reckless transaction kills |
+| Saturated DB CPU/WAL/fsync | Scale DB/I/O carefully, reduce write rate, or stagger schedules | Do not assume bigger pools raise throughput |
+| Too many tiny partitions | Consolidate partitions and cap active workers | Data skew, tail latency |
+| Heavy `JobExplorer` dashboard polling | Throttle polling / add sensible caching | Status staleness vs. observability SLA |
+| Optimistic locking on shared `StepExecution` | Fix concurrency/state ownership; never bypass `VERSION` | Test multi-threading and restarts |
+| Repo timer low while job is slow | Profile reader/processor/writer/broker | Do not optimize the repository when it isn't the bottleneck |
 
-**Không nên tối ưu bằng cách bỏ cập nhật StepExecution/ExecutionContext tùy tiện.** State đó là cơ sở restart. Nếu xử lý không thể restart hoặc reader không còn checkpoint hợp lệ, giảm vài millisecond không bù được rủi ro mất/ghi trùng dữ liệu.
+**Never optimize by casually dropping `StepExecution`/`ExecutionContext` updates.** That state is the basis for restarts. If a job loses restartability or valid reader checkpoints, shaving a few milliseconds never justifies missing or duplicate data.
 
-## 23. Case study: job nhiều partition, checkpoint trở thành nút thắt
+## 23. Case study: multi-partition job where checkpoints become the bottleneck
 
-Một job nhập **8.000.000 bản ghi** có SLA **40 phút**. Ban đầu sử dụng 8 partition active với chunk size 200. Khi tăng lên 32 partition active để rút ngắn thời gian, team quan sát:
+An ingestion job processes **8,000,000 records** with a **40-minute SLA**. Initially it runs 8 active partitions with chunk size 200. When scaled to 32 active partitions to shorten runtime, the team observes:
 
-| Chỉ số (giả định) | 8 partitions | 32 partitions |
+| Metric (illustrative) | 8 partitions | 32 partitions |
 | --- | ---: | ---: |
 | Chunk size | 200 | 200 |
-| Business committed throughput | 4.800 item/s | 3.900 item/s |
+| Committed business throughput | 4,800 items/s | 3,900 items/s |
 | Repo `updateExecutionContext` P95 | 18 ms | 430 ms |
 | Repo `update(StepExecution)` P95 | 15 ms | 280 ms |
 | Hikari metadata `acquire P95` | 3 ms | 7 ms |
-| PostgreSQL lock wait / metadata writes | Thấp | Cao |
-| DB metadata CPU | 42% | 88% |
-| Job duration | 28 phút | 36 phút |
+| PostgreSQL lock waits / metadata writes | Low | High |
+| Metadata DB CPU | 42% | 88% |
+| Job duration | 28 minutes | 36 minutes |
 
-Các con số chỉ để minh họa phương pháp điều tra, không phải benchmark được Spring Batch công bố.
+Numbers are purely illustrative of investigative methodology, not a published Spring Batch benchmark.
 
-### Câu hỏi 1: Nghẽn nhiều khả năng ở pool hay SQL?
+### Question 1: Is the bottleneck more likely in the pool or in SQL?
 
-Acquisition P95 chỉ tăng từ 3 lên 7 ms, trong khi repository write P95 tăng hàng trăm ms và DB lock wait/CPU cao. Pool queueing **không phải giả thuyết mạnh nhất**; cần xem metadata SQL, blockers, context size và transaction timing.
+Acquisition P95 only rose from 3 to 7 ms, whereas repository write P95 jumped by hundreds of milliseconds alongside high DB lock waits and CPU. Pool queueing is **not the strongest hypothesis**; inspect metadata SQL, blockers, context size, and transaction timing.
 
-### Câu hỏi 2: Tăng metadata pool từ 16 lên 64 có giải quyết không?
+### Question 2: Will increasing the metadata pool from 16 to 64 solve it?
 
-Chưa có căn cứ. Database đã có CPU và lock wait cao; tăng pool có thể làm số transaction đồng thời tăng, khiến contention nặng hơn. Thử giảm active partitions/metadata write rate trước, rồi benchmark.
+No supporting evidence. The database already shows high CPU and lock waits; enlarging the pool could admit more concurrent transactions and worsen contention. Try lowering active partitions / metadata write rate first, then benchmark.
 
-### Câu hỏi 3: Chunk size 200 tạo bao nhiêu chunk?
+### Question 3: How many chunks does chunk size 200 create?
 
 \[
 M_{\mathrm{chunks}}=
-\frac{8.000.000}{200}=40.000
+\frac{8{,}000{,}000}{200}=40{,}000
 \]
 
-Nếu đổi sang chunk 400, số chunk lý tưởng còn 20.000. Điều này có thể giảm số chu kỳ checkpoint, **nhưng** transaction writer sẽ lớn hơn; phải kiểm thử deadlock, memory, rollback và correctness.
+Switching to chunk size 400 reduces ideal chunks to 20,000. That can halve checkpoint cycles, **but** writer transactions grow larger; test deadlocks, memory, rollbacks, and correctness.
 
-### Câu hỏi 4: Khi giảm từ 32 về 12 partitions và throughput đạt 5.200 item/s, có đủ SLA?
+### Question 4: When reducing from 32 to 12 partitions achieves 5,200 items/s, does it meet the SLA?
 
-Throughput tối thiểu:
+Minimum throughput:
 
 \[
 R_{\mathrm{needed}}=
-\frac{8.000.000}{40\times60}
-\approx3.333\text{ item/s}
+\frac{8{,}000{,}000}{40\times60}
+\approx3{,}333\text{ items/s}
 \]
 
-Thời gian xử lý payload lý tưởng với 5.200 item/s:
+Ideal payload processing time at 5,200 items/s:
 
 \[
 T_{\mathrm{payload}}\approx
-\frac{8.000.000}{5.200}
-\approx1.538\text{ s}\approx25,6\text{ phút}
+\frac{8{,}000{,}000}{5{,}200}
+\approx1{,}538\text{ s}\approx25.6\text{ minutes}
 \]
 
-Có khoảng 14,4 phút dư cho startup, straggler, retry và các overhead khác trước deadline 40 phút. Tuy nhiên phải xác minh **end-to-end job duration**, không chỉ tính tốc độ trung bình.
+That leaves roughly 14.4 minutes of margin for startup, stragglers, retries, and overhead before the 40-minute deadline. Still, verify **end-to-end job duration**, not just average processing speed.
 
-### Câu hỏi 5: Nếu repository update bị timeout sau khi business DB đã commit?
+### Question 5: What if a repository update times out after the business DB already committed?
 
-Khi hai DB/transaction manager tách biệt, checkpoint có thể không phản ánh kết quả nghiệp vụ mới. Restart có thể xử lý lại một số item. Writer phải idempotent theo business operation ID hoặc có reconciliation; không tự sửa StepExecution status để cho job hoàn tất.
+When both DBs/transaction managers are separate, checkpoints may lag behind committed business results. Restarts may reprocess some items. Writers must be idempotent by business operation ID or backed by reconciliation; never manually alter `StepExecution` status just to force job completion.
 
-### Câu hỏi 6: Metric nào xác nhận giải pháp thật sự thành công?
+### Question 6: Which metrics confirm the fix truly succeeded?
 
-Đồng thời cải thiện `repository write P95/P99`, giảm DB lock waits/checkout failures, tăng **committed business items/s**, duy trì output đủ/không trùng, và job hoàn tất đúng SLA trong load test đại diện.
+Simultaneous improvement in `repository write P95/P99`, fewer DB lock waits/checkout failures, higher **committed business items/s**, complete non-duplicate outputs, and jobs finishing within SLA in representative load tests.
 
-## 24. Runbook khi thời gian ghi metadata tăng bất thường
+## 24. Runbook when metadata write latency spikes abnormally
 
-1. **Xác nhận metric đúng:** Timer có bao gồm commit không? Đang xem đúng metadata DataSource/pool và đúng operation?
-2. **Khoanh vùng ảnh hưởng:** Job/StepExecution nào, thời điểm nào, số partition/worker thay đổi không, SLA còn bao nhiêu?
-3. **Phân loại triệu chứng:** P95/P99 tăng nhưng error rate bằng 0, hay có timeout/deadlock/serialization/optimistic conflict?
-4. **Kiểm tra pool:** `active/idle/pending/max`, acquire/usage P95, checkout timeout; tính connections toàn cluster.
-5. **Kiểm tra SQL/DB:** `pg_stat_statements` theo cửa sổ, `pg_stat_activity` blockers, DB CPU/IO/WAL và long transactions.
-6. **Kiểm tra ExecutionContext:** Serialized size, CPU/GC, listener, state có lỡ lưu cả danh sách item không?
-7. **Phân biệt metadata/business:** Nếu business writer chậm, tránh chỉnh repo pool sai chỗ; nếu metadata chậm, xác định method SQL cụ thể.
-8. **Ổn định tải:** Giảm active partitions hoặc polling khi phù hợp; không tăng pool/retryLimit đồng thời mà không có bằng chứng.
-9. **Thay một biến có chủ đích:** Chunk size, pool size, partition concurrency, context size hoặc DB index/capacity, rồi benchmark lại.
-10. **Kiểm tra recovery:** JobRepository status/context, business operations đã commit, worker cũ/in-flight message; restart đúng lifecycle.
-11. **Đối soát kết quả:** Output unique business keys, item thiếu/trùng và job duration.
-12. **Cập nhật baseline, SLO và runbook:** Đặt alert theo tín hiệu có hành động và ngưỡng đã thử nghiệm.
+1. **Verify the metric:** Does the timer include commit? Are you looking at the right metadata DataSource/pool and exact operation?
+2. **Scope the impact:** Which `Job`/`StepExecution`, since when, did partition/worker counts change, and how much SLA remains?
+3. **Classify symptoms:** Did P95/P99 spike with zero errors, or are timeouts, deadlocks, serialization failures, or optimistic conflicts occurring?
+4. **Inspect the pool:** `active/idle/pending/max`, acquire/usage P95, checkout timeouts; calculate cluster-wide connections.
+5. **Inspect SQL/DB:** Windowed `pg_stat_statements`, `pg_stat_activity` blockers, DB CPU/IO/WAL, and long transactions.
+6. **Inspect `ExecutionContext`:** Serialized size, CPU/GC, listeners, and whether item lists accidentally crept into state.
+7. **Separate metadata vs. business:** If the business writer is slow, do not tweak the repo pool blindly; if metadata is slow, pinpoint the SQL method.
+8. **Stabilize load:** Reduce active partitions or polling where suitable; never raise pool size and `retryLimit` simultaneously without evidence.
+9. **Change one variable intentionally:** Chunk size, pool size, partition concurrency, context size, or DB indexes/capacity, then re-benchmark.
+10. **Verify recovery:** Inspect `JobRepository` status/context, committed business operations, old workers/in-flight messages; restart via proper lifecycle.
+11. **Reconcile outputs:** Unique business keys, missing/duplicate items, and job duration.
+12. **Update baselines, SLOs, and runbooks:** Alert on actionable signals with tested thresholds.
 
-Không chuyển trực tiếp `BATCH_STEP_EXECUTION.STATUS` hoặc `VERSION` bằng SQL để “khắc phục metadata chậm”; điều đó phá cơ chế quản lý trạng thái và optimistic locking.
+Never alter `BATCH_STEP_EXECUTION.STATUS` or `VERSION` via SQL to "fix slow metadata"; doing so breaks state management and optimistic locking.
 
-## 25. Những sai lầm quan sát hay gặp
+## 25. Common monitoring mistakes
 
-1. **Dùng `LAST_UPDATED` như latency của một câu UPDATE.** Nó là timestamp metadata, không phải stopwatch.
-2. **Chỉ xem elapsed toàn job.** Không biết thời gian ở processor/writer hay repository.
-3. **Chỉ xem repository method timer.** Có thể bỏ sót transaction commit do thứ tự AOP.
-4. **Chỉ xem SQL duration.** Có thể bỏ qua pool wait, context serialization và Java scheduling.
-5. **Chỉ xem Hikari active.** Không phân biệt pool cạn vì connection giữ lâu hay DB bão hòa.
-6. **Tăng maximumPoolSize khi DB đã bị lock.** Thêm cạnh tranh, latency xấu hơn.
-7. **Nhìn trung bình 10 ms rồi bỏ qua P99/P99.9.** Một số chunk/tail update vẫn rất chậm.
-8. **Lấy trung bình P95 của nhiều pod.** Kết quả không phải phân vị gộp toàn cluster.
-9. **Gắn StepExecution ID vào mọi metric series.** Cardinality/memory của monitoring tăng mạnh.
-10. **Log toàn bộ ExecutionContext.** Tốn I/O và có thể rò rỉ PII.
-11. **Coi số chunk bằng số SQL metadata cố định.** Tùy implementation/transaction manager.
-12. **Tăng gridSize để cải thiện throughput khi repository đã bão hòa.** Chỉ làm tải nặng hơn.
-13. **Hạ isolationLevelForCreate để sửa context update chậm.** Không đúng transaction path.
-14. **Đổi chunk size quá lớn chỉ để giảm metadata writes.** Có thể làm writer rollback/deadlock nặng hơn.
-15. **Bỏ checkpoint update để đạt SLA.** Đánh đổi khả năng restart/tính đúng dữ liệu.
-16. **Tắt lỗi repository thành warning.** Job có thể ghi dữ liệu trong khi metadata không nhất quán.
-17. **Chỉ benchmark happy path.** Không kiểm thử metadata outage, rollback/replay và straggler partitions.
-18. **Lẫn lộn remote chunking với remote partitioning.** Số StepExecution và nơi cập nhật metadata khác nhau.
-19. **Dùng PostgreSQL cumulative stats như một biểu đồ 5 phút mà không tính delta.** Kết luận sai về thời điểm nghẽn.
-20. **Tối ưu metric đẹp mà không đo committed throughput hoặc output correctness.** Không chứng minh được hệ thống tốt hơn.
+1. **Using `LAST_UPDATED` as single-UPDATE latency.** It is a metadata timestamp, not a stopwatch.
+2. **Looking only at total job elapsed time.** Cannot tell whether time went to processors/writers or the repository.
+3. **Looking only at a repository method timer.** Can miss transaction commit time due to AOP ordering.
+4. **Looking only at SQL duration.** Can miss pool waits, context serialization, and Java scheduling.
+5. **Looking only at Hikari active count.** Cannot distinguish long-held connections from DB saturation.
+6. **Raising `maximumPoolSize` while the DB is locked.** Adds contention and worsens latency.
+7. **Trusting a 10 ms average and ignoring P99/P99.9.** Tail chunks/updates can still stall badly.
+8. **Averaging per-pod P95 values.** Does not produce the true cluster-wide percentile.
+9. **Attaching `StepExecution` ID to every metric series.** Explodes monitoring cardinality and memory.
+10. **Logging entire `ExecutionContext` payloads.** Wastes I/O and risks leaking PII.
+11. **Assuming a fixed 1-to-1 ratio of chunks to metadata SQL statements.** Depends on implementation and transaction manager.
+12. **Raising `gridSize` to boost throughput when the repository is already saturated.** Only piles on more load.
+13. **Lowering `isolationLevelForCreate` to fix slow context updates.** Targets the wrong transaction path.
+14. **Making chunk size huge solely to cut metadata writes.** Worsens writer rollbacks and deadlocks.
+15. **Skipping checkpoint updates to meet SLAs.** Sacrifices restartability and data correctness.
+16. **Downgrading repository errors to warnings.** Jobs can write data while metadata goes inconsistent.
+17. **Benchmarking only the happy path.** Fails to test metadata outages, rollbacks/replays, and straggler partitions.
+18. **Confusing remote chunking with remote partitioning.** StepExecution counts and metadata update locations differ.
+19. **Reading cumulative PostgreSQL stats as a 5-minute chart without computing deltas.** Draws wrong conclusions about when bottlenecks occurred.
+20. **Optimizing pretty metrics without measuring committed throughput or output correctness.** Proves nothing about real system health.
 
-## 26. Checklist triển khai đo metadata write latency
+## 26. Checklist for deploying metadata write latency monitoring
 
-- [ ] Đã xác định chính xác `JobRepository` bean, DataSource, transaction manager, DB engine và schema metadata.
-- [ ] Đã phân biệt timer của repository method, JDBC SQL, connection acquisition và transaction commit.
-- [ ] Đã kiểm chứng thứ tự advice/wiring để biết custom timer có đo commit hay không.
-- [ ] Có metric calls/s, error rate, P50/P95/P99 theo operation với tag hữu hạn.
-- [ ] Có trace/log theo JobExecution/StepExecution khi chậm, nhưng không biến ID thành metric label.
-- [ ] Có metrics Hikari `acquire/usage/pending/active/max/timeout` đúng pool metadata.
-- [ ] Có database stats/logs cho SQL latency, lock waits, CPU/I/O và transaction age.
-- [ ] Có cách quan sát kích thước ExecutionContext serialized, không log raw state.
-- [ ] Biết số chunk thực, chunk size, commit interval, số partitions/steps active và checkpoint rate.
-- [ ] Đã tính ngân sách connection toàn cluster khi tăng replicas/worker concurrency.
-- [ ] Không coi `LAST_UPDATED` là write latency/heartbeat chắc chắn.
-- [ ] Đã chọn SLO latency theo baseline, error volume, batch window và dữ liệu đúng.
-- [ ] Đã benchmark measurement overhead, tránh high-cardinality metrics/traces.
-- [ ] Đã kiểm thử custom metrics với proxy/AOP thực và database tương tự production.
-- [ ] Đã test lỗi connection/SQL/commit và xác nhận exceptions không bị instrumentation nuốt.
-- [ ] Nếu metadata/business tách transaction, đã có idempotent writer và test replay sau checkpoint fail.
-- [ ] Đã benchmark với multi-threaded step/partitioning/remote tương ứng deployment.
-- [ ] Có runbook cho trường hợp metadata DB nghẽn và worker/JobExecution còn trạng thái STARTED.
-- [ ] Không chỉnh trực tiếp `BATCH_*` hay bỏ context để tăng tốc thiếu kiểm chứng.
+- [ ] Identified exact `JobRepository` bean, DataSource, transaction manager, DB engine, and metadata schema.
+- [ ] Separated timers for repository methods, JDBC SQL, connection acquisition, and transaction commits.
+- [ ] Verified advice/wiring order to know whether custom timers include commits.
+- [ ] Configured calls/s, error rate, and P50/P95/P99 metrics per operation with bounded tags.
+- [ ] Enabled traces/logs with `JobExecution`/`StepExecution` for slow calls without turning IDs into metric labels.
+- [ ] Enabled Hikari `acquire/usage/pending/active/max/timeout` metrics on the exact metadata pool.
+- [ ] Collected DB stats/logs for SQL latency, lock waits, CPU/I/O, and transaction age.
+- [ ] Added monitoring for serialized `ExecutionContext` size without logging raw state.
+- [ ] Tracked actual chunk count, chunk size, commit interval, active partitions/steps, and checkpoint rate.
+- [ ] Budgeted cluster-wide connections before increasing replicas or worker concurrency.
+- [ ] Avoided treating `LAST_UPDATED` as write latency or a reliable heartbeat.
+- [ ] Calibrated latency SLOs against baselines, error volume, batch windows, and data accuracy.
+- [ ] Benchmarked instrumentation overhead and avoided high-cardinality metrics/traces.
+- [ ] Tested custom metrics with real Spring proxies/AOP and a production-like database.
+- [ ] Tested connection/SQL/commit failures and confirmed instrumentation never swallows exceptions.
+- [ ] Where metadata and business transactions are separate, verified idempotent writers and post-checkpoint-failure replay tests.
+- [ ] Benchmarked with multi-threaded steps/partitioning/remote topologies matching production.
+- [ ] Prepared a runbook for metadata DB bottlenecks and jobs/workers left in `STARTED`.
+- [ ] Prohibited direct edits to `BATCH_*` or dropping contexts to chase unverified speedups.
 
-## 27. Tài liệu tham khảo
+## 27. References
 
-- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): cách cấu hình repository và transaction.
-- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): bảng `BATCH_*` và `ExecutionContext`.
-- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): metrics/observability trong Spring Batch.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): tác động multi-threaded step, partitioning, remote chunking.
-- [Spring Batch Reference — Transaction Appendix](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): transaction/rollback/retry và checkpoint.
-- [Spring Batch 5.2 API — JobRepository](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/repository/JobRepository.html): các method create/update/context.
-- [Spring Batch 5.2 API — StepExecution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecution.html): status, counters và metadata.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): `Timer`, distribution, histogram và latency measurement.
-- [Micrometer — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): metrics/tags có giới hạn.
-- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): pool metrics, connection timeout/lifetime và sizing.
-- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity`, locks, DB counters.
+- [Spring Batch Reference — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): repository and transaction configuration.
+- [Spring Batch Reference — Meta-Data Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): `BATCH_*` tables and `ExecutionContext`.
+- [Spring Batch Reference — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): metrics and observability in Spring Batch.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): impact of multi-threaded steps, partitioning, and remote chunking.
+- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): transactions, rollbacks, retries, and checkpoints.
+- [Spring Batch 5.2 API — JobRepository](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/repository/JobRepository.html): create/update/context methods.
+- [Spring Batch 5.2 API — StepExecution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecution.html): statuses, counters, and metadata.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): `Timer`, distributions, histograms, and latency measurement.
+- [Micrometer — Naming Meters](https://docs.micrometer.io/micrometer/reference/concepts/naming.html): bounded metrics and tags.
+- [HikariCP — Configuration](https://github.com/brettwooldridge/HikariCP#configuration-knobs-baby): pool metrics, connection timeout/lifetime, and sizing.
+- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity`, locks, and DB counters.
 - [pg_stat_statements](https://www.postgresql.org/docs/current/pgstatstatements.html): normalized statement timing.
-- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): lock wait, deadlock và transaction.
-- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): phạm vi commit và advice.
+- [PostgreSQL — Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html): lock waits, deadlocks, and transactions.
+- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): commit scope and advice ordering.
 
-> **Ghi nhớ:** **Giám sát thời gian ghi metadata là đo hành trình ghi trạng thái/checkpoint của JobRepository, không chỉ nhìn `LAST_UPDATED` hay elapsed toàn job.** Phải tách connection checkout, SQL/lock wait, context serialization và commit; theo dõi phân vị và lỗi theo operation; so sánh với số chunk/partition, tải DB và thông lượng **đã commit**. Tối ưu đúng điểm nghẽn nhưng luôn giữ transaction, idempotency và khả năng restart: một job nhanh hơn nhưng metadata sai hoặc mất item không phải là một job đã scale thành công.
+> **Remember:** **Monitoring metadata write latency means measuring the full persistence journey of `JobRepository` status and checkpoints, not merely watching `LAST_UPDATED` or total job elapsed time.** Separate connection checkout, SQL/lock waits, context serialization, and commit; track percentiles and errors per operation; correlate against chunk/partition counts, DB load, and **committed** throughput. Optimize the true bottleneck while always preserving transactions, idempotency, and restartability—a faster job with corrupted metadata or lost items has not scaled successfully.

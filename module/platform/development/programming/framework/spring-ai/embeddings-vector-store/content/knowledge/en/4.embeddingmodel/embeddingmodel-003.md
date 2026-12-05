@@ -1,62 +1,62 @@
-# EmbeddingRequest, EmbeddingResponse và thứ tự các kết quả Embedding
+# EmbeddingRequest, EmbeddingResponse, and Embedding Result Ordering
 
-Trong Spring AI, `EmbeddingModel` nhận văn bản cần mã hóa và trả về các vector embedding. Khi làm việc với một hoặc nhiều văn bản, hai kiểu dữ liệu quan trọng là `EmbeddingRequest` và `EmbeddingResponse`. Request mô tả đầu vào cùng tùy chọn của model; response chứa các kết quả embedding và metadata do model hoặc provider trả về.
+In Spring AI, `EmbeddingModel` accepts text to encode and returns embedding vectors. When working with one or more texts, two key data types are `EmbeddingRequest` and `EmbeddingResponse`. The request describes the inputs together with model options; the response contains the embedding results and metadata returned by the model or provider.
 
-Mỗi kết quả `Embedding` gắn với một vector và thông tin chỉ mục của đầu vào tương ứng. Việc hiểu đúng chỉ mục và thứ tự kết quả rất quan trọng khi tạo embedding theo lô: nếu ghép vector của văn bản A với metadata của văn bản B, hệ thống có thể lưu sai nội dung vào `VectorStore`, khiến các truy vấn sau trả về tài liệu không liên quan dù vector được tính hợp lệ.
+Each `Embedding` result is associated with a vector and the index information of its corresponding input. Understanding indices and result ordering is critical when generating embeddings in batches: if the vector of text A is paired with the metadata of text B, the system may store incorrect data in `VectorStore`, causing subsequent queries to return irrelevant documents even though the vectors were computed validly.
 
-Bài này trình bày cấu trúc request/response, cách ánh xạ từng embedding về văn bản gốc, cách xử lý batch và các kiểm tra cần có trong pipeline Spring AI.
+This lesson covers request/response structure, how to map each embedding back to its original text, how to handle batching, and the checks required in a Spring AI pipeline.
 
-## 1. Vị trí của EmbeddingRequest và EmbeddingResponse trong luồng xử lý
+## 1. Where EmbeddingRequest and EmbeddingResponse Fit in the Flow
 
-`EmbeddingModel` là abstraction của Spring AI để chuyển văn bản thành vector. Ứng dụng có thể gọi model với một `EmbeddingRequest`, nhận `EmbeddingResponse`, rồi dùng kết quả để lập chỉ mục hoặc thực hiện bước tiếp theo.
+`EmbeddingModel` is Spring AI's abstraction for converting text into vectors. An application can invoke the model with an `EmbeddingRequest`, receive an `EmbeddingResponse`, and then use the results for indexing or downstream steps.
 
 ```mermaid
 flowchart LR
-    A[Danh sách văn bản] --> B[EmbeddingRequest]
+    A[Text list] --> B[EmbeddingRequest]
     B --> C[EmbeddingModel]
     C --> D[Provider embedding API]
     D --> E[EmbeddingResponse]
-    E --> F[Danh sách Embedding]
-    F --> G[Ánh xạ theo index]
-    G --> H[Ghép với Document và metadata]
+    E --> F[Embedding list]
+    F --> G[Map by index]
+    G --> H[Pair with Document and metadata]
     H --> I[VectorStore]
 ```
 
-Vai trò của từng thành phần:
+Responsibilities of each component:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `EmbeddingModel` | Cung cấp giao diện gọi model embedding, che giấu chi tiết kết nối provider cụ thể |
-| `EmbeddingRequest` | Mang danh sách văn bản đầu vào và các `EmbeddingOptions` áp dụng cho lần gọi |
-| `EmbeddingOptions` | Mang các tùy chọn model được hỗ trợ, ví dụ tên model hoặc cấu hình số chiều nếu provider hỗ trợ |
-| `EmbeddingResponse` | Đóng gói danh sách kết quả `Embedding` và metadata của phản hồi |
-| `Embedding` | Đại diện cho một vector đầu ra cùng chỉ mục liên kết với phần tử đầu vào |
-| `VectorStore` | Lưu vector cùng nội dung/metadata và hỗ trợ truy xuất tương đồng |
+| `EmbeddingModel` | Provides the interface for calling an embedding model, hiding provider-specific connection details |
+| `EmbeddingRequest` | Carries the list of input texts and the `EmbeddingOptions` applied to the call |
+| `EmbeddingOptions` | Carries supported model options, such as model name or dimensionality configuration if supported by the provider |
+| `EmbeddingResponse` | Wraps the list of `Embedding` results and response metadata |
+| `Embedding` | Represents one output vector along with the index linking it to its input element |
+| `VectorStore` | Stores vectors with content/metadata and supports similarity retrieval |
 
-Request/response là ranh giới giữa ứng dụng và model embedding. `VectorStore` đảm nhiệm bước lưu trữ và tìm kiếm; nó không thay thế việc ghép đúng vector với văn bản nguồn.
+The request/response boundary sits between the application and the embedding model. `VectorStore` handles storage and search; it does not replace properly pairing vectors with their source texts.
 
-## 2. EmbeddingRequest chứa những gì?
+## 2. What Does EmbeddingRequest Contain?
 
-`EmbeddingRequest` biểu diễn một lần yêu cầu tạo embedding. Đầu vào thường là danh sách chuỗi văn bản, còn options mô tả cấu hình dành cho model hoặc provider.
+`EmbeddingRequest` represents a single embedding generation request. The input is typically a list of text strings, while options describe settings for the model or provider.
 
-Ở mức khái niệm, request có hai phần:
+Conceptually, a request has two parts:
 
-- **Instructions / input texts:** các văn bản cần tạo embedding. Một phần tử trong danh sách tương ứng với một đơn vị đầu vào, ví dụ một câu, một tài liệu ngắn hoặc một chunk đã được chuẩn bị.
-- **EmbeddingOptions:** các tùy chọn cho lần gọi, chẳng hạn model cụ thể và những tham số mà provider hỗ trợ.
+- **Instructions / input texts:** the texts to embed. Each element in the list corresponds to one input unit, such as a sentence, a short document, or a prepared chunk.
+- **EmbeddingOptions:** options for the call, such as a specific model and parameters supported by the provider.
 
-Ví dụ, một request có ba văn bản:
+For example, a request with three texts:
 
 ```text
-index 0: "Spring AI cung cấp EmbeddingModel."
-index 1: "VectorStore lưu trữ vector và metadata."
-index 2: "PGvector hỗ trợ tìm kiếm vector trong PostgreSQL."
+index 0: "Spring AI provides EmbeddingModel."
+index 1: "VectorStore stores vectors and metadata."
+index 2: "PGvector supports vector search in PostgreSQL."
 ```
 
-Chỉ mục đầu vào bắt đầu từ 0 trong danh sách của lần gọi này. Nếu ứng dụng chia danh sách thành nhiều request nhỏ, mỗi request có phạm vi chỉ mục riêng; phần ánh xạ về danh sách tổng phải do ứng dụng giữ lại.
+Input indices start at 0 within the list of that call. If the application splits a list into multiple smaller requests, each request has its own local index range; mapping back to the global list must be maintained by the application.
 
-### 2.1. Tạo request trong Spring AI
+### 2.1. Creating a Request in Spring AI
 
-Ví dụ dưới đây minh họa cách tạo request và gọi `EmbeddingModel`. Tên model chỉ là ví dụ; cấu hình thực tế cần phù hợp với provider đang dùng và phiên bản Spring AI của dự án.
+The example below illustrates creating a request and invoking `EmbeddingModel`. The model name is illustrative; actual configuration must match the provider in use and the project's Spring AI version.
 
 ```java
 import java.util.List;
@@ -77,9 +77,9 @@ public class EmbeddingRequestExample {
 
     public EmbeddingResponse createEmbeddings() {
         List<String> texts = List.of(
-                "Spring AI cung cấp EmbeddingModel.",
-                "VectorStore lưu trữ vector và metadata.",
-                "PGvector hỗ trợ tìm kiếm vector trong PostgreSQL."
+                "Spring AI provides EmbeddingModel.",
+                "VectorStore stores vectors and metadata.",
+                "PGvector supports vector search in PostgreSQL."
         );
 
         EmbeddingOptions options = EmbeddingOptionsBuilder.builder()
@@ -92,27 +92,27 @@ public class EmbeddingRequestExample {
 }
 ```
 
-Một số provider có builder options riêng hoặc hỗ trợ tập tham số khác nhau. Chỉ cấu hình những thuộc tính mà model và adapter hiện tại thực sự hỗ trợ. Nếu ứng dụng dùng cấu hình mặc định của bean `EmbeddingModel`, có thể để việc chọn model ở cấu hình provider và xây request với options tương ứng theo API của phiên bản đang sử dụng.
+Some providers have their own options builders or support different sets of parameters. Only configure properties that the current model and adapter actually support. If the application relies on the default configuration of the `EmbeddingModel` bean, model selection can live in provider configuration while requests are constructed with options matching the API of the version in use.
 
-### 2.2. Chọn đơn vị đầu vào
+### 2.2. Choosing the Input Unit
 
-Mỗi phần tử đầu vào nên tương ứng với đơn vị mà ứng dụng muốn lưu và truy xuất. Trong pipeline RAG, đơn vị đó thường là một chunk, không nhất thiết là toàn bộ tài liệu gốc.
+Each input element should correspond to the unit the application wants to store and retrieve. In a RAG pipeline, that unit is usually a chunk rather than necessarily the entire original document.
 
-Trước khi tạo request, ứng dụng nên:
+Before creating a request, the application should:
 
-1. Chuẩn hóa văn bản theo quy tắc không làm mất nội dung có ý nghĩa.
-2. Loại bỏ phần tử rỗng hoặc xử lý chúng theo quy tắc nghiệp vụ.
-3. Giữ ID tài liệu, ID chunk và metadata bên ngoài danh sách văn bản.
-4. Kiểm tra giới hạn kích thước đầu vào và giới hạn token của provider.
-5. Lưu lại thứ tự đầu vào hoặc một khóa ánh xạ ổn định.
+1. Normalize text using rules that do not strip meaningful content.
+2. Remove blank items or handle them according to business rules.
+3. Keep document ID, chunk ID, and metadata outside the text list.
+4. Check the provider's input size and token limits.
+5. Preserve input ordering or a stable mapping key.
 
-Không nên chỉ giữ một `List<String>` rồi bỏ mất liên kết với `Document` gốc. Khi response về, ứng dụng cần biết vector nào thuộc chunk nào để ghi đúng dữ liệu vào `VectorStore`.
+Do not hold only a `List<String>` and lose the link to the original `Document`. When the response arrives, the application needs to know which vector belongs to which chunk so the right data is written to `VectorStore`.
 
-## 3. EmbeddingResponse và danh sách Embedding
+## 3. EmbeddingResponse and the List of Embeddings
 
-`EmbeddingResponse` đóng gói các kết quả được model trả về. Phần chính mà ứng dụng thường đọc là danh sách `Embedding` thông qua `getResults()`. Response cũng có thể mang metadata về lần gọi, tùy provider và adapter.
+`EmbeddingResponse` encapsulates the results returned by the model. The primary part an application reads is the `Embedding` list via `getResults()`. The response may also carry call metadata, depending on the provider and adapter.
 
-Một `Embedding` chứa vector đầu ra và chỉ mục của phần tử đầu vào mà nó đại diện. Với API Spring AI phổ biến, có thể đọc các thuộc tính bằng `getOutput()` và `getIndex()`.
+An `Embedding` contains the output vector and the index of the input item it represents. With the standard Spring AI API, these properties can be read via `getOutput()` and `getIndex()`.
 
 ```java
 EmbeddingResponse response = embeddingModel.call(request);
@@ -122,27 +122,27 @@ for (Embedding embedding : results) {
     Integer inputIndex = embedding.getIndex();
     float[] vector = embedding.getOutput();
 
-    // Dùng inputIndex để tìm văn bản nguồn tương ứng.
+    // Use inputIndex to locate the corresponding source text.
 }
 ```
 
-`getOutput()` là vector số được model tạo ra. Độ dài vector là số chiều embedding. Các vector cần tương thích về model, số chiều và cách tạo với cấu hình index trong vector store. Không nên giả định mọi provider đều dùng cùng số chiều hoặc cùng không gian vector.
+`getOutput()` is the numeric vector generated by the model. The length of the vector is the embedding dimensionality. Vectors must be compatible in model, dimensionality, and generation configuration with the index settings in the vector store. Do not assume all providers use the same dimensionality or the same vector space.
 
-Metadata của response có thể cung cấp thông tin bổ sung như dữ liệu sử dụng hoặc thông tin model nếu provider hỗ trợ. Cấu trúc và mức độ đầy đủ của metadata phụ thuộc adapter. Không nên dựa vào một trường metadata tùy chọn như thể nó luôn tồn tại ở mọi provider.
+Response metadata can supply additional information such as usage data or model details if supported by the provider. The structure and completeness of metadata depend on the adapter. Do not rely on an optional metadata field as if it were always present across every provider.
 
-## 4. Thứ tự kết quả và ý nghĩa của index
+## 4. Result Ordering and the Meaning of Index
 
-Đây là điểm cần chú ý nhất khi gửi nhiều văn bản trong một request. Giả sử ứng dụng gửi danh sách:
+This is the most important detail to watch when sending multiple texts in one request. Suppose the application sends the list:
 
-| Vị trí đầu vào | Văn bản | ID chunk |
+| Input Position | Text | Chunk ID |
 |---:|---|---|
-| 0 | Spring AI cung cấp EmbeddingModel. | `chunk-a` |
-| 1 | VectorStore lưu vector và metadata. | `chunk-b` |
-| 2 | PGvector hỗ trợ tìm kiếm vector. | `chunk-c` |
+| 0 | Spring AI provides EmbeddingModel. | `chunk-a` |
+| 1 | VectorStore stores vectors and metadata. | `chunk-b` |
+| 2 | PGvector supports vector search. | `chunk-c` |
 
-Mỗi kết quả embedding cần được ghép về đúng vị trí đầu vào. Thuộc tính `index` của `Embedding` dùng để biểu diễn vị trí đầu vào tương ứng trong request. Ví dụ, kết quả có `index = 2` thuộc văn bản thứ ba, dù nó đang đứng ở vị trí nào trong danh sách `getResults()`.
+Each embedding result must be matched back to the right input position. The `index` property of `Embedding` represents the corresponding input position in the request. For example, a result with `index = 2` belongs to the third text, regardless of where it sits in the `getResults()` list.
 
-Minh họa:
+Illustration:
 
 ```text
 Request inputs:
@@ -150,45 +150,45 @@ Request inputs:
   [1] chunk-b
   [2] chunk-c
 
-Response results (minh họa thứ tự trả về):
-  result(index=2) -> vector của chunk-c
-  result(index=0) -> vector của chunk-a
-  result(index=1) -> vector của chunk-b
+Response results (illustrative return order):
+  result(index=2) -> vector of chunk-c
+  result(index=0) -> vector of chunk-a
+  result(index=1) -> vector of chunk-b
 
-Ghép theo index:
+Match by index:
   chunk-a <-> result(index=0)
   chunk-b <-> result(index=1)
   chunk-c <-> result(index=2)
 ```
 
-Ví dụ thứ tự trên dùng để minh họa cách ánh xạ, không khẳng định mọi provider đều trả kết quả sai thứ tự. Adapter có thể giữ nguyên thứ tự provider trả về. Khi response có index, dùng index như khóa liên kết rõ ràng thay vì phụ thuộc vào vị trí hiện tại của phần tử trong `results`.
+The ordering example above illustrates how mapping works and does not imply every provider returns results out of order. An adapter may preserve whatever order the provider returned. When the response includes an index, use the index as an explicit linking key instead of relying on an element's current position in `results`.
 
-### 4.1. Không ghép theo vị trí một cách mù quáng
+### 4.1. Do Not Match Blindly by Position
 
-Đoạn code sau có thể gây lỗi nếu danh sách response không cùng thứ tự với danh sách đầu vào:
+The following code can cause bugs if the response list is not in the same order as the input list:
 
 ```java
 for (int i = 0; i < texts.size(); i++) {
     String text = texts.get(i);
     float[] vector = response.getResults().get(i).getOutput();
 
-    // Có thể ghép nhầm vector với text nếu thứ tự không khớp.
+    // May mismatch vector and text if ordering does not match.
 }
 ```
 
-Nếu ứng dụng dựa trên hợp đồng của một adapter cụ thể bảo đảm thứ tự, cần ghi nhận giả định đó và kiểm thử khi nâng phiên bản. Khi có `index`, ánh xạ theo index giúp thể hiện ý định rõ ràng và phát hiện các trường hợp thiếu, trùng hoặc vượt phạm vi.
+If the application relies on a specific adapter's contract guaranteeing order, document that assumption and test it when upgrading versions. When `index` is present, mapping by index expresses intent clearly and catches missing, duplicate, or out-of-range cases.
 
-### 4.2. Kiểm tra index trước khi lưu
+### 4.2. Validating Indices Before Storing
 
-Một response hợp lệ cho batch có N phần tử cần có đủ kết quả cho các đầu vào mong đợi. Khi provider cung cấp index, ứng dụng có thể kiểm tra:
+A valid response for a batch of N items must contain results for all expected inputs. When the provider supplies indices, the application can verify:
 
-- Số lượng kết quả có bằng số đầu vào cần xử lý không?
-- Index có nằm trong khoảng từ 0 đến N - 1 không?
-- Có index nào xuất hiện nhiều lần không?
-- Có index nào bị thiếu không?
-- Vector đầu ra có rỗng hoặc sai số chiều không?
+- Does the result count equal the number of inputs processed?
+- Is every index within the range 0 to N - 1?
+- Does any index appear more than once?
+- Is any index missing?
+- Is any output vector empty or wrong in dimensionality?
 
-Ví dụ kiểm tra và ánh xạ:
+Example of validation and mapping:
 
 ```java
 import java.util.HashMap;
@@ -235,21 +235,21 @@ public class EmbeddingResultMapper {
 }
 ```
 
-Đây là ví dụ kiểm tra ở tầng ứng dụng. Nếu một adapter không cung cấp index, cần dựa trên hợp đồng thứ tự được tài liệu hóa của adapter đó hoặc tạo request nhỏ hơn để giữ ánh xạ đơn giản. Không tự tạo index dựa trên thứ tự hoàn thành của các tác vụ bất đồng bộ.
+This is an example of application-layer validation. If an adapter does not supply indices, rely on that adapter's documented ordering contract or send smaller requests to keep mapping simple. Never synthesize indices based on completion order of asynchronous tasks.
 
-## 5. Ghép kết quả embedding với Document gốc
+## 5. Pairing Embedding Results with Source Documents
 
-Trong ứng dụng thực tế, văn bản thường đi cùng ID và metadata. Có thể giữ một danh sách `Document` hoặc một cấu trúc riêng trước khi gửi phần nội dung sang `EmbeddingModel`.
+In real applications, text usually comes with IDs and metadata. You can maintain a `Document` list or a custom structure before sending the text content to `EmbeddingModel`.
 
-Ví dụ ánh xạ về danh sách nguồn theo index:
+Example of mapping back to the source list by index:
 
 ```java
 List<Document> chunks = List.of(
-        new Document("Spring AI cung cấp EmbeddingModel.",
+        new Document("Spring AI provides EmbeddingModel.",
                 Map.of("chunkId", "chunk-a")),
-        new Document("VectorStore lưu vector và metadata.",
+        new Document("VectorStore stores vectors and metadata.",
                 Map.of("chunkId", "chunk-b")),
-        new Document("PGvector hỗ trợ tìm kiếm vector.",
+        new Document("PGvector supports vector search.",
                 Map.of("chunkId", "chunk-c"))
 );
 
@@ -270,27 +270,27 @@ for (int i = 0; i < chunks.size(); i++) {
     String chunkId = (String) source.getMetadata().get("chunkId");
     float[] vector = embedding.getOutput();
 
-    // Lưu vector cùng chunkId, nội dung và metadata tương ứng.
+    // Store the vector along with the corresponding chunkId, content, and metadata.
 }
 ```
 
-Đoạn mã tập trung minh họa quan hệ giữa danh sách nguồn và kết quả. Phần ghi vào `VectorStore` có thể dùng API lưu `Document` của phiên bản Spring AI đang triển khai; abstraction `VectorStore` thường tự gọi embedding model được cấu hình khi thêm document. Nếu ứng dụng tự gọi `EmbeddingModel` như ví dụ, cần dùng API backend phù hợp để lưu vector đã tạo và tránh tạo embedding lần thứ hai ngoài ý muốn.
+This snippet focuses on illustrating the relationship between the source list and results. Writing to `VectorStore` can use the `Document` persistence API of the Spring AI version being deployed; the `VectorStore` abstraction typically invokes its configured embedding model automatically when adding documents. If the application calls `EmbeddingModel` manually as shown, use an appropriate backend API to store the generated vectors and avoid unintentionally generating embeddings a second time.
 
-Một lựa chọn đơn giản hơn là để `VectorStore` quản lý bước embedding khi thêm `Document`. Khi đó ứng dụng chỉ cần bảo đảm nội dung và metadata của từng document đúng. Việc gọi `EmbeddingModel` trực tiếp phù hợp khi cần kiểm soát pipeline, xử lý batch, kiểm tra vector hoặc tích hợp với một backend riêng.
+A simpler alternative is letting `VectorStore` manage the embedding step when adding `Document` instances. In that case, the application only needs to ensure each document's content and metadata are accurate. Calling `EmbeddingModel` directly is appropriate when you need fine-grained pipeline control, batch handling, vector validation, or integration with a custom backend.
 
-## 6. Thứ tự khi chia batch và chạy song song
+## 6. Ordering When Partitioning Batches and Running in Parallel
 
-Một tài liệu lớn có thể được chia thành nhiều chunk, và số chunk có thể vượt giới hạn mỗi request của provider. Ứng dụng thường chia danh sách thành các batch nhỏ hơn.
+A large document can be split into many chunks, and the chunk count can exceed a provider's per-request limit. Applications typically split the list into smaller batches.
 
-Ví dụ danh sách tổng có 7 chunk, batch size bằng 3:
+Example of a total list of 7 chunks with a batch size of 3:
 
-| Batch | Vị trí toàn cục | Index cục bộ trong request |
+| Batch | Global Position | Local Index in Request |
 |---|---|---|
 | 1 | 0, 1, 2 | 0, 1, 2 |
 | 2 | 3, 4, 5 | 0, 1, 2 |
 | 3 | 6 | 0 |
 
-Index trong mỗi request batch thường bắt đầu lại từ 0. Vì vậy, không thể lấy `Embedding.getIndex()` của batch thứ hai rồi dùng trực tiếp như index toàn cục. Cần giữ offset hoặc bảng ánh xạ từ index cục bộ về ID chunk/vị trí toàn cục.
+Indices within each batch request typically reset to 0. Therefore, you cannot take `Embedding.getIndex()` from the second batch and use it directly as a global index. You must track an offset or a lookup table mapping local indices back to chunk IDs/global positions.
 
 ```text
 Global chunk index:  0  1  2 | 3  4  5 | 6
@@ -299,100 +299,100 @@ Local input index:   0  1  2 | 0  1  2 | 0
 Global offset:       0        3        6
 ```
 
-Khi xử lý song song, batch hoàn thành không theo thứ tự gửi. Ví dụ batch 3 có thể trả về trước batch 1. Không nên append kết quả theo thứ tự hoàn thành rồi ghép với danh sách chunk ban đầu. Hãy gắn mỗi batch với ID/offset riêng, sau đó ánh xạ từng kết quả trong batch về đúng chunk.
+When processing in parallel, batches may complete out of submission order. For instance, batch 3 might return before batch 1. Do not append results in completion order and zip them with the initial chunk list. Tag each batch with its own ID/offset, then map each result within the batch back to the right chunk.
 
-Các quy tắc cần giữ:
+Rules to preserve:
 
-- Mỗi batch có ID hoặc offset toàn cục ổn định.
-- Index cục bộ chỉ có ý nghĩa trong request tương ứng.
-- Lưu kết quả theo khóa chunk hoặc vị trí toàn cục, không theo thứ tự tác vụ hoàn tất.
-- Khi retry một batch, không ghi đè nhầm vector của batch khác.
-- Chỉ đánh dấu batch hoàn tất sau khi đã kiểm tra đủ kết quả và ghi dữ liệu thành công.
+- Each batch has a stable ID or global offset.
+- Local indices are meaningful only within their respective request.
+- Store results by chunk key or global position, never by task completion order.
+- When retrying a batch, never overwrite vectors from another batch by mistake.
+- Mark a batch complete only after verifying all results and persisting data successfully.
 
-## 7. Kích thước batch, giới hạn provider và lỗi một phần
+## 7. Batch Size, Provider Limits, and Partial Failures
 
-Gửi nhiều văn bản trong một request có thể giảm overhead mạng và tăng thông lượng. Tuy nhiên, batch quá lớn có thể vượt giới hạn số input, token trên mỗi input hoặc tổng token của provider. Giới hạn cụ thể khác nhau theo model và dịch vụ.
+Sending multiple texts in one request can reduce network overhead and improve throughput. However, an overly large batch can exceed the provider's limits on input count, tokens per input, or total tokens. Exact limits vary by model and service.
 
-Khi chọn batch size, cần cân nhắc:
+When choosing a batch size, consider:
 
-- Số lượng văn bản trong một request.
-- Số token của từng văn bản và tổng token của batch.
-- Kích thước vector đầu ra và bộ nhớ tạm.
-- Giới hạn request, rate limit và quota của provider.
-- Thời gian phản hồi và mức độ song song cho phép.
-- Khả năng retry mà không tạo bản ghi trùng hoặc ghép nhầm dữ liệu.
+- Number of texts per request.
+- Token count per text and total tokens per batch.
+- Output vector size and transient memory usage.
+- Request limits, rate limits, and provider quotas.
+- Response times and allowable concurrency.
+- Ability to retry without creating duplicate records or mismatching data.
 
-Không có một batch size tối ưu cho mọi model. Nên đo trên dữ liệu đại diện và điều chỉnh theo giới hạn được công bố của provider. Nếu một batch lỗi, có thể chia nhỏ để xác định văn bản gây lỗi hoặc giảm tải, nhưng phải giữ nguyên ánh xạ chunk ban đầu.
+There is no single optimal batch size for all models. Measure on representative data and tune against the provider's documented limits. If a batch fails, you can split it smaller to isolate the offending text or reduce load, while keeping the original chunk mapping intact.
 
-### 7.1. Retry có kiểm soát
+### 7.1. Controlled Retries
 
-Lỗi timeout hoặc rate limit có thể xảy ra khi tạo embedding. Retry nên có giới hạn, backoff và xử lý lỗi theo batch. Cần phân biệt lỗi tạm thời với lỗi dữ liệu đầu vào như văn bản vượt giới hạn hoặc không hợp lệ.
+Timeouts or rate-limit errors can occur during embedding generation. Retries should be bounded, use backoff, and handle errors per batch. Distinguish transient failures from input-data errors such as oversized or invalid texts.
 
-Khi retry:
+When retrying:
 
-1. Giữ nguyên ID batch và danh sách chunk gốc.
-2. Chỉ retry những phần chưa có kết quả hợp lệ.
-3. Không nối thêm vector trùng nếu lần gọi trước đã ghi thành công nhưng client chưa nhận được xác nhận.
-4. Kiểm tra tính đầy đủ của index trước khi đánh dấu batch hoàn tất.
-5. Ghi log provider, model, số lượng input, thời gian, lỗi và số lần retry; tránh ghi nội dung nhạy cảm không cần thiết.
+1. Preserve the batch ID and original chunk list.
+2. Retry only the portions that do not yet have valid results.
+3. Do not append duplicate vectors if a previous attempt succeeded in writing but the client never received acknowledgment.
+4. Verify index completeness before marking the batch complete.
+5. Log provider, model, input count, duration, errors, and retry count; avoid logging unnecessary sensitive content.
 
-Nếu cần khả năng phục hồi sau khi tiến trình dừng, lưu trạng thái batch và khóa idempotency ở tầng điều phối. Không dựa vào thứ tự response để đoán batch nào đã ghi thành công.
+If recovery after process restarts is required, persist batch state and idempotency keys at the orchestration layer. Do not rely on response order to guess which batches succeeded.
 
-## 8. Kiểm tra chất lượng vector trước khi lưu
+## 8. Validating Vector Quality Before Storing
 
-Sau khi ánh xạ đúng văn bản, ứng dụng vẫn cần kiểm tra vector và tính tương thích với vector store.
+Even after mapping texts accurately, the application still needs to validate vectors and compatibility with the vector store.
 
-### 8.1. Kiểm tra số chiều
+### 8.1. Dimensionality Checks
 
-Các vector trong cùng một index phải có số chiều tương thích với cột vector và cấu hình index. Ví dụ, nếu schema PGvector được tạo cho vector 1536 chiều thì vector có 768 hoặc 3072 chiều không thể được lưu như cùng một kiểu dữ liệu đó.
+Vectors in the same index must have dimensionality compatible with the vector column and index configuration. For example, if a PGvector schema was created for 1536-dimensional vectors, vectors with 768 or 3072 dimensions cannot be stored as that same column type.
 
-Khi thay model hoặc cấu hình dimensions, cần xác định cách tạo lại embedding và index. Không ghép vector từ hai model khác nhau chỉ vì chúng có cùng số chiều; cùng số chiều không có nghĩa là cùng không gian ngữ nghĩa.
+When changing models or dimension configurations, plan how to regenerate embeddings and rebuild indices. Do not mix vectors from two different models just because they share the same dimensionality; identical dimensionality does not imply the same semantic space.
 
-### 8.2. Kiểm tra giá trị
+### 8.2. Value Checks
 
-Tùy yêu cầu hệ thống, có thể kiểm tra:
+Depending on system requirements, you can validate:
 
-- Vector không null và không rỗng.
-- Mọi phần tử là số hữu hạn, không phải `NaN` hoặc vô cực.
-- Số chiều đúng với cấu hình.
-- Vector được ghép với đúng model, phiên bản và nội dung nguồn.
-- Không ghi trùng chunk do retry hoặc chạy lại ingestion.
+- Vector is non-null and non-empty.
+- Every element is a finite number, not `NaN` or infinity.
+- Dimensionality matches configuration.
+- Vector is paired with the right model, version, and source content.
+- No duplicate chunks are written due to retries or re-ingestion runs.
 
-Không tự chuẩn hóa hoặc cắt vector nếu chưa hiểu yêu cầu của model và metric. Biến đổi vector không đúng có thể làm thay đổi thứ tự tìm kiếm.
+Do not normalize or truncate vectors manually unless you understand the model's and metric's requirements. Improper vector transformations can alter search ranking.
 
-### 8.3. Lưu thông tin tái tạo
+### 8.3. Storing Provenance Information
 
-Nên lưu các thông tin cần thiết để biết vector được tạo từ đâu:
+Store the information needed to know how and from what a vector was created:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `documentId`, `chunkId` | Liên kết vector với nội dung nguồn |
-| `model` và phiên bản model | Biết model đã tạo vector |
-| `dimensions` | Kiểm tra tương thích schema |
-| `contentHash` hoặc phiên bản nội dung | Phát hiện nội dung đã thay đổi |
-| `createdAt` | Theo dõi thời điểm tạo embedding |
-| Metadata nghiệp vụ | Lọc đúng phạm vi và nguồn |
+| `documentId`, `chunkId` | Link the vector to source content |
+| `model` and model version | Identify which model generated the vector |
+| `dimensions` | Verify schema compatibility |
+| `contentHash` or content version | Detect when content has changed |
+| `createdAt` | Track when the embedding was created |
+| Business metadata | Filter by the right scope and source |
 
-Thông tin cụ thể phụ thuộc schema của ứng dụng. Không phải mọi metadata đều cần đưa vào vector store; các trường nhạy cảm cần tuân thủ chính sách dữ liệu và quyền truy cập.
+Specific fields depend on your application schema. Not all metadata needs to go into the vector store; sensitive fields must comply with data governance and access-control policies.
 
-## 9. Các lỗi thường gặp khi xử lý request/response
+## 9. Common Mistakes When Handling Request/Response
 
-| Lỗi | Nguyên nhân | Cách phòng tránh |
+| Mistake | Cause | Prevention |
 |---|---|---|
-| Vector gắn với sai document | Ghép `results.get(i)` với `inputs.get(i)` khi thứ tự không được bảo đảm | Dùng `Embedding.getIndex()` hoặc hợp đồng thứ tự đã xác minh |
-| Thiếu một số chunk | Response thiếu kết quả hoặc batch lỗi một phần | Kiểm tra số lượng và tập index trước khi lưu |
-| Ghi trùng vector | Retry sau timeout nhưng lần trước đã ghi thành công | Dùng khóa idempotency và upsert theo chunk ID/version |
-| Index vượt phạm vi | Nhầm index cục bộ với index toàn cục | Lưu offset hoặc mapping cho từng batch |
-| Sai số chiều | Model hoặc cấu hình dimensions thay đổi | Kiểm tra chiều và kế hoạch tái embedding/index |
-| Vector rỗng hoặc không hợp lệ | Provider lỗi, dữ liệu đầu vào bất thường hoặc adapter có vấn đề | Kiểm tra null, length và giá trị hữu hạn |
-| Kết quả giữa các model bị trộn | Ghi vector khác model vào cùng index | Gắn model/version và tách index khi cần |
-| Chi phí tăng bất thường | Gửi lại văn bản không đổi hoặc batch quá nhỏ | Dùng content hash, batch hợp lý và theo dõi usage |
+| Vector attached to the wrong document | Pairing `results.get(i)` with `inputs.get(i)` when ordering is not guaranteed | Use `Embedding.getIndex()` or a verified ordering contract |
+| Missing chunks | Incomplete response results or partial batch failure | Check result count and index set before persisting |
+| Duplicate vector writes | Retrying after timeout when the prior write actually succeeded | Use idempotency keys and upsert by chunk ID/version |
+| Out-of-bounds index | Confusing local indices with global indices | Maintain an offset or mapping per batch |
+| Dimensionality mismatch | Model or dimensions setting changed | Validate dimensions and plan re-embedding/re-indexing |
+| Empty or invalid vectors | Provider failure, malformed input, or adapter bug | Check null, length, and finite values |
+| Mixed outputs across models | Writing vectors from different models into the same index | Tag model/version and separate indices when needed |
+| Unexpected cost spikes | Re-sending unchanged text or overly small batches | Use content hashes, sensible batch sizes, and usage tracking |
 
-Một lỗi ghép vector với sai văn bản có thể khó phát hiện vì vector vẫn có đủ số chiều và được lưu thành công. Vì vậy, kiểm tra mapping theo ID và index là bước cần thiết, không chỉ là kiểm tra kỹ thuật phụ.
+A bug that pairs a vector with the wrong text can be hard to detect because the vector still has the right dimensionality and saves cleanly. Therefore, validating mapping by ID and index is an essential safeguard, not merely a minor technical check.
 
-## 10. Ví dụ quy trình hoàn chỉnh ở mức ứng dụng
+## 10. Example of a Complete Application-Level Workflow
 
-Giả sử ứng dụng nhận một danh sách chunk đã chuẩn bị. Mỗi chunk có `chunkId`, nội dung và metadata. Quy trình nên giữ mapping trước khi gọi model:
+Suppose the application receives a list of prepared chunks. Each chunk has a `chunkId`, content, and metadata. The pipeline should retain the mapping before calling the model:
 
 ```java
 record ChunkInput(String chunkId, String text, Map<String, Object> metadata) {}
@@ -420,9 +420,9 @@ for (int inputIndex = 0; inputIndex < chunks.size(); inputIndex++) {
 }
 ```
 
-`loadPreparedChunks()` và `vectorRepository.upsert()` là các thành phần do ứng dụng định nghĩa, dùng để minh họa quy trình. Khi triển khai, cần bổ sung transaction hoặc cơ chế batch commit phù hợp với backend. Nếu lưu theo lô, hãy bảo đảm một chunk chỉ được đánh dấu hoàn tất sau khi vector và metadata của chính chunk đó được ghi thành công.
+`loadPreparedChunks()` and `vectorRepository.upsert()` are application-defined components used to illustrate the flow. When implementing, add transactions or batch commit mechanisms suited to your backend. When saving in batches, ensure a chunk is marked complete only after both its vector and metadata have been persisted successfully.
 
-Quy trình này giữ một quan hệ rõ ràng:
+This workflow maintains a clear relationship:
 
 \[
 \text{chunkId}_i \longleftrightarrow \text{text}_i
@@ -430,32 +430,32 @@ Quy trình này giữ một quan hệ rõ ràng:
 \longleftrightarrow \text{vector}_i
 \]
 
-Nếu không duy trì được quan hệ đó, mọi bước tìm kiếm sau này đều có thể trả về nội dung không khớp với vector đã lập chỉ mục.
+If that relationship is broken, all subsequent searches can return content that does not match the indexed vector.
 
-## 11. Checklist vận hành
+## 11. Operational Checklist
 
-Trước khi đưa pipeline embedding vào môi trường thật, hãy xác nhận:
+Before promoting an embedding pipeline to production, verify:
 
-- [ ] Request chứa đúng danh sách văn bản và đúng options của model.
-- [ ] Mỗi văn bản có ID nguồn hoặc mapping ổn định.
-- [ ] Số lượng kết quả khớp với số lượng đầu vào cần xử lý.
-- [ ] Index của mỗi kết quả hợp lệ, không trùng và không thiếu nếu adapter cung cấp index.
-- [ ] Nếu adapter không cung cấp index, thứ tự kết quả được tài liệu hóa và đã kiểm thử.
-- [ ] Batch song song được ghép bằng ID/offset, không theo thứ tự hoàn thành.
-- [ ] Vector có số chiều và giá trị hợp lệ.
-- [ ] Model/version của vector tương thích với index đích.
-- [ ] Retry không tạo bản ghi trùng hoặc ghi đè nhầm chunk.
-- [ ] Metadata, quyền truy cập và nguồn nội dung được lưu cùng đúng chunk.
-- [ ] Usage, latency, lỗi và số lần retry được theo dõi để tối ưu chi phí.
+- [ ] Requests contain the right list of texts and correct model options.
+- [ ] Every text has a source ID or stable mapping.
+- [ ] Result count matches the number of processed inputs.
+- [ ] Each result's index is valid, non-duplicate, and complete when the adapter provides indices.
+- [ ] If the adapter does not provide indices, result ordering is documented and tested.
+- [ ] Parallel batches are reconciled by ID/offset, never by completion order.
+- [ ] Vectors have valid dimensionality and finite values.
+- [ ] The vector's model/version is compatible with the target index.
+- [ ] Retries do not create duplicate records or overwrite the wrong chunk.
+- [ ] Metadata, permissions, and content provenance are stored alongside the right chunk.
+- [ ] Usage, latency, errors, and retry counts are monitored to optimize cost.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `EmbeddingRequest` mang danh sách văn bản và options cho một lần tạo embedding.
-- `EmbeddingResponse` chứa danh sách `Embedding` cùng metadata phản hồi nếu adapter cung cấp.
-- Mỗi `Embedding` biểu diễn vector đầu ra và index liên kết với đầu vào tương ứng.
-- Khi xử lý nhiều văn bản, dùng index hoặc hợp đồng thứ tự đã xác minh để ghép kết quả với đúng document/chunk.
-- Index trong batch thường là cục bộ; khi chia batch hoặc chạy song song, cần lưu offset và ID ổn định.
-- Kiểm tra số lượng, index, số chiều, giá trị vector và model/version trước khi ghi vào `VectorStore`.
-- Nếu `VectorStore` tự quản lý embedding khi thêm document, tránh gọi model lần nữa nếu không có nhu cầu rõ ràng.
+- `EmbeddingRequest` carries the text list and options for one embedding call.
+- `EmbeddingResponse` contains the `Embedding` list along with response metadata if supplied by the adapter.
+- Each `Embedding` represents an output vector and an index linking it to its corresponding input.
+- When processing multiple texts, use indices or a verified ordering contract to pair results with the right document/chunk.
+- Indices within a batch are usually local; when partitioning batches or running in parallel, track stable offsets and IDs.
+- Validate count, indices, dimensionality, vector values, and model/version before writing to `VectorStore`.
+- If `VectorStore` manages embedding automatically on document insertion, avoid invoking the model a second time unless clearly required.
 
-Nắm vững request, response và quan hệ thứ tự giúp pipeline `EmbeddingModel` tạo vector đúng với nội dung nguồn, đồng thời giảm lỗi âm thầm khi batch, retry, lưu trữ và cập nhật dữ liệu trong hệ thống Spring AI.
+Mastering requests, responses, and ordering relationships helps an `EmbeddingModel` pipeline produce vectors aligned with source content while minimizing silent bugs during batching, retrying, persistence, and data updates in Spring AI systems.

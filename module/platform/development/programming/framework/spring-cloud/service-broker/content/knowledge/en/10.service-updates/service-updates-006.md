@@ -1,21 +1,21 @@
-# Cập nhật tại chỗ hoặc thay thế tài nguyên và di chuyển dữ liệu
+# In-Place Updates vs. Resource Replacement and Data Migration
 
-## Bối cảnh
+## Background
 
-Khi Platform gửi yêu cầu cập nhật một service instance theo Open Service Broker API (OSB API), broker phải chuyển yêu cầu đó thành thay đổi thực tế trên tài nguyên do provider quản lý. Thay đổi có thể đơn giản như tăng dung lượng, đổi cấu hình hoặc áp dụng bản vá. Cũng có trường hợp broker phải tạo một tài nguyên mới, di chuyển dữ liệu từ tài nguyên cũ, chuyển ứng dụng sang tài nguyên mới rồi mới thu hồi tài nguyên cũ.
+When a Platform sends a request to update a service instance per the Open Service Broker API (OSB API), the broker must translate that request into concrete changes on resources managed by the provider. The change may be as simple as increasing storage, adjusting configuration, or applying a patch. Other times, the broker must provision a new resource, migrate data from the old resource, switch applications over to the new resource, and only then decommission the old resource.
 
-Hai chiến lược phổ biến là:
+Two common strategies are:
 
-- **Cập nhật tại chỗ (in-place update):** thay đổi cấu hình hoặc phiên bản trên chính tài nguyên đang phục vụ instance.
-- **Thay thế và di chuyển (replace-and-migrate):** tạo tài nguyên mới, sao chép hoặc đồng bộ dữ liệu, chuyển lưu lượng sang tài nguyên mới rồi dọn tài nguyên cũ.
+- **In-place update:** modifying configuration or version directly on the existing resource serving the instance.
+- **Replace-and-migrate:** provisioning a new resource, copying or synchronizing data, shifting traffic to the new resource, and then cleaning up the old resource.
 
-OSB API giữ một định danh service instance ở phía Platform trong suốt vòng đời của instance. Provider resource ID bên dưới có thể giữ nguyên hoặc thay đổi tùy chiến lược. Broker phải quản lý sự khác biệt đó một cách an toàn để Platform vẫn thao tác trên cùng instance, còn dữ liệu và kết nối của ứng dụng không bị mất hoặc chuyển sang trạng thái không nhất quán.
+The OSB API preserves a single Platform-side service instance identifier throughout the instance lifecycle. The underlying provider resource ID may remain unchanged or change depending on the strategy. The broker must manage that distinction safely so the Platform continues operating on the same instance while application data and connectivity are neither lost nor left in an inconsistent state.
 
-Trong module SPRING_CLOUD_SERVICE_BROKER, chủ đề này gắn với service instance update, quản lý trạng thái, xử lý bất đồng bộ, idempotency, bảo mật và adapter tích hợp Cloud Foundry hoặc Kubernetes.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, this topic connects to service instance updates, state management, asynchronous processing, idempotency, security, and Cloud Foundry or Kubernetes integration adapters.
 
-## 1. Vị trí của update trong hợp đồng OSB API
+## 1. Where Updates Sit in the OSB API Contract
 
-Platform yêu cầu cập nhật service instance bằng HTTP PATCH tới endpoint:
+The Platform requests a service instance update using HTTP PATCH to the endpoint:
 
 ~~~http
 PATCH /v2/service_instances/{instance_id}
@@ -23,9 +23,9 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Request có thể chứa service ID, plan ID mới, parameters và previous_values. previous_values mô tả các giá trị trước cập nhật mà Platform đang biết; broker nên đối chiếu chúng với trạng thái lưu trữ của chính mình thay vì xem chúng là nguồn dữ liệu duy nhất.
+The request may contain service ID, new plan ID, parameters, and `previous_values`. `previous_values` describes pre-update values known to the Platform; the broker should cross-check them against its own stored state rather than treating them as the sole source of truth.
 
-Ví dụ request rút gọn:
+Abbreviated request example:
 
 ~~~json
 {
@@ -44,36 +44,36 @@ Ví dụ request rút gọn:
 }
 ~~~
 
-Request này có thể biểu diễn thay đổi plan từ postgres-standard sang postgres-ha và thay đổi tham số. Nó không nói rằng provider phải cập nhật tại chỗ hay thay thế tài nguyên. Quyết định đó thuộc broker, dựa trên khả năng của provider, chính sách plan, dữ liệu hiện tại và yêu cầu vận hành.
+This request may represent a plan change from `postgres-standard` to `postgres-ha` plus parameter changes. It does not dictate whether the provider must update in place or replace the resource. That decision belongs to the broker, based on provider capabilities, plan policies, current data, and operational requirements.
 
-Ở lớp catalog, thuộc tính plan_updateable của service cho Platform biết khả năng đổi plan theo hợp đồng OSB API. Broker vẫn phải kiểm tra từng thay đổi cụ thể: plan đích có hợp lệ không, tham số có được phép thay đổi không, tài nguyên hiện tại có thể chuyển đổi an toàn không và caller có quyền trên instance không.
+At the catalog layer, the service's `plan_updateable` attribute informs the Platform of plan-change support per the OSB API contract. The broker must still validate each specific change: whether the target plan is valid, whether parameters are allowed to change, whether the current resource can transition safely, and whether the caller is authorized on the instance.
 
-Kết quả update đồng bộ thường được trả bằng HTTP 200 OK. Nếu Platform cho phép incomplete operation và broker cần thời gian xử lý, broker có thể trả HTTP 202 Accepted cùng operation reference. Response cụ thể phải tuân theo phiên bản OSB API và response model mà ứng dụng Spring Cloud Open Service Broker đang dùng.
+A synchronous update result is typically returned with HTTP `200 OK`. If the Platform allows incomplete operations and the broker needs time to process, the broker may return HTTP `202 Accepted` with an operation reference. Exact responses must conform to the OSB API version and response models used by the Spring Cloud Open Service Broker application.
 
-## 2. Cập nhật tại chỗ (in-place update)
+## 2. In-Place Update
 
-Với cập nhật tại chỗ, broker yêu cầu provider sửa tài nguyên hiện có. Resource ID, địa chỉ kết nối và phần lớn topology có thể được giữ nguyên, dù điều đó phụ thuộc vào provider và loại thay đổi.
+With an in-place update, the broker instructs the provider to modify the existing resource. Resource ID, connection addresses, and most of the topology can remain intact, though this depends on the provider and change type.
 
-Ví dụ:
+Examples:
 
-- Tăng dung lượng volume hoặc database storage.
-- Thay đổi giới hạn connection hoặc tham số cấu hình.
-- Tăng CPU/RAM của một workload khi nền tảng cho phép resize.
-- Áp dụng minor patch có hỗ trợ nâng cấp trực tiếp.
-- Thay đổi policy backup hoặc lịch bảo trì.
+- Expanding volume or database storage capacity.
+- Changing connection limits or configuration parameters.
+- Increasing CPU/RAM of a workload when the platform permits resizing.
+- Applying minor patches that support direct upgrades.
+- Changing backup policies or maintenance schedules.
 
-### Luồng xử lý
+### Processing Flow
 
-1. Tải instance theo Platform scope và instance ID.
-2. Xác minh trạng thái hiện tại cho phép update.
-3. So sánh plan/parameters hiện tại với yêu cầu mới.
-4. Kiểm tra giới hạn tài nguyên, khả năng nâng cấp và các điều kiện phụ thuộc.
-5. Ghi operation hoặc trạng thái cập nhật trước khi gọi provider nếu cần xử lý dài.
-6. Gọi adapter để thay đổi tài nguyên hiện có.
-7. Đọc lại trạng thái từ provider và xác nhận cấu hình mong muốn đã có hiệu lực.
-8. Cập nhật bản ghi instance, kết thúc operation và trả response OSB API.
+1. Load the instance by Platform scope and instance ID.
+2. Verify that current state permits updates.
+3. Compare current plan/parameters with the new request.
+4. Check resource limits, upgrade capability, and dependent conditions.
+5. Persist an operation or update state before calling the provider if long-running processing is needed.
+6. Call the adapter to modify the existing resource.
+7. Re-read state from the provider and confirm the desired configuration is active.
+8. Update the instance record, finish the operation, and return the OSB API response.
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -97,149 +97,149 @@ sequenceDiagram
     B-->>P: 200 OK
 ~~~
 
-### Ưu điểm và giới hạn
+### Advantages and Limitations
 
-| Khía cạnh | Đặc điểm |
+| Aspect | Characteristics |
 |---|---|
-| Thời gian | Thường ngắn hơn vì không phải sao chép toàn bộ dữ liệu |
-| Chi phí | Có thể thấp hơn do không cần duy trì hai tài nguyên song song |
-| Định danh provider | Thường giữ nguyên |
-| Endpoint và credentials | Có khả năng giữ nguyên, nhưng phải xác minh theo provider |
-| Downtime | Có thể không downtime, downtime ngắn hoặc cần restart |
-| Khả năng rollback | Phụ thuộc provider; nhiều thay đổi không thể giảm ngược an toàn |
-| Rủi ro | Provider có thể thay đổi trạng thái một phần hoặc thao tác bị gián đoạn |
+| Duration | Usually shorter since full data copying is avoided |
+| Cost | Potentially lower since running two resources concurrently is unnecessary |
+| Provider identifier | Typically preserved |
+| Endpoint and credentials | Potentially preserved, but must be verified per provider |
+| Downtime | May be zero downtime, brief downtime, or require a restart |
+| Rollback feasibility | Depends on provider; many changes cannot safely scale back down |
+| Risk | Provider may partially change state or an operation may be interrupted |
 
-Không nên mặc định rằng in-place luôn đơn giản hoặc an toàn. Nâng cấp major version database, thay đổi định dạng dữ liệu hoặc chuyển đổi storage có thể không hỗ trợ downgrade. Trước khi chọn chiến lược này, broker phải biết provider hỗ trợ thao tác nào, có backup hay snapshot không và trạng thái sau lỗi có thể được phục hồi như thế nào.
+Do not assume in-place updates are always simple or safe. Major database version upgrades, data format changes, or storage conversions may not support downgrades. Before picking this strategy, the broker must know which operations the provider supports, whether backups or snapshots exist, and how post-failure state can be recovered.
 
-### Khi nào nên dùng?
+### When to Use?
 
-In-place phù hợp khi provider hỗ trợ thay đổi trực tiếp, định dạng dữ liệu tương thích, thời gian thao tác đáp ứng yêu cầu và có cách xác minh kết quả. Với thay đổi không thể đảo ngược, cần backup có thể khôi phục và kế hoạch forward recovery trước khi bắt đầu.
+In-place updates fit when the provider supports direct modification, data formats are compatible, operation duration meets requirements, and results can be verified. For irreversible changes, ensure restorable backups and a forward-recovery plan are in place before starting.
 
-## 3. Thay thế tài nguyên và di chuyển dữ liệu
+## 3. Resource Replacement and Data Migration
 
-Replace-and-migrate tạo một tài nguyên mới thay cho tài nguyên hiện tại. Broker giữ tài nguyên cũ trong khi chuẩn bị tài nguyên mới, di chuyển dữ liệu và kiểm tra kết quả. Khi đã sẵn sàng, broker chuyển endpoint hoặc tham chiếu nội bộ sang tài nguyên mới. Sau một khoảng thời gian xác nhận, broker mới thu hồi tài nguyên cũ.
+Replace-and-migrate provisions a new resource to replace the existing one. The broker keeps the old resource running while preparing the new resource, migrating data, and verifying results. Once ready, the broker switches endpoints or internal pointers to the new resource. Only after a confirmation window does the broker decommission the old resource.
 
-Ví dụ:
+Examples:
 
-- Chuyển database từ storage class cũ sang storage class mới.
-- Nâng cấp giữa các major version database không hỗ trợ in-place.
-- Di chuyển workload sang cluster hoặc region khác.
-- Thay thế một managed database bằng dịch vụ provider khác.
-- Thay đổi topology từ một node sang high availability.
+- Moving a database from an old storage class to a new storage class.
+- Upgrading across major database versions without in-place upgrade support.
+- Moving a workload to a different cluster or region.
+- Replacing one managed database with a different provider service.
+- Changing topology from single-node to high availability.
 
-### Luồng tổng quát
+### General Flow
 
 ~~~mermaid
 flowchart TD
-    A[Nhận PATCH update] --> B[Kiểm tra instance, plan và policy]
-    B --> C[Ghi operation và khóa cập nhật]
-    C --> D[Tạo tài nguyên mới]
-    D --> E[Kiểm tra tài nguyên mới]
-    E --> F[Sao chép snapshot hoặc dữ liệu ban đầu]
-    F --> G[Đồng bộ thay đổi phát sinh]
-    G --> H[Chặn hoặc tạm dừng ghi trong cửa sổ cutover]
-    H --> I[Đồng bộ phần dữ liệu cuối]
-    I --> J[Kiểm tra tính toàn vẹn]
-    J --> K[Chuyển endpoint hoặc active resource pointer]
-    K --> L[Kiểm tra ứng dụng và binding]
-    L --> M[Giữ tài nguyên cũ trong thời gian rollback]
-    M --> N[Thu hồi tài nguyên cũ]
-    N --> O[Đánh dấu update thành công]
+    A[Receive PATCH update] --> B[Validate instance, plan, and policy]
+    B --> C[Record operation and lock update]
+    C --> D[Provision target resource]
+    D --> E[Verify target resource]
+    E --> F[Copy initial snapshot or data]
+    F --> G[Sync ongoing changes]
+    G --> H[Block or pause writes during cutover window]
+    H --> I[Sync final delta]
+    I --> J[Verify data integrity]
+    J --> K[Switch endpoint or active resource pointer]
+    K --> L[Verify application and bindings]
+    L --> M[Retain old resource during rollback window]
+    M --> N[Decommission old resource]
+    N --> O[Mark update as succeeded]
 ~~~
 
-Trình tự thực tế có thể khác tùy loại database và provider. Điểm cốt lõi là broker không chuyển traffic sang tài nguyên mới trước khi dữ liệu đạt mức nhất quán yêu cầu và không xóa tài nguyên cũ trước khi đã xác minh việc chuyển đổi.
+The actual sequence may vary by database engine and provider. The core principle is that the broker must not shift traffic to the new resource before data reaches the required consistency level, and must not delete the old resource before the cutover is verified.
 
-### Các giai đoạn chính
+### Main Phases
 
 **1. Prepare**
 
-- Xác định resource hiện tại, version, kích thước dữ liệu và dependencies.
-- Kiểm tra quota để tạm thời cấp đủ tài nguyên cho cả bản cũ và bản mới.
-- Xác nhận quyền, maintenance window, backup và khả năng rollback.
-- Tạo operation có source resource ID và target configuration.
+- Identify current resource, version, data size, and dependencies.
+- Check quota to ensure temporary capacity for both old and new copies.
+- Confirm permissions, maintenance windows, backups, and rollback feasibility.
+- Create an operation recording `sourceResourceId` and target configuration.
 
 **2. Provision target**
 
-- Tạo database/cluster/volume mới theo plan hoặc cấu hình đích.
-- Thiết lập network, firewall, encryption, identity và monitoring.
-- Tạo schema hoặc database rỗng theo quy trình chuẩn.
-- Kiểm tra target có thể truy cập từ broker và các thành phần cần thiết.
+- Create the new database/cluster/volume per the target plan or configuration.
+- Set up networking, firewall rules, encryption, identity, and monitoring.
+- Create empty schemas or databases following standard procedures.
+- Verify the target is reachable from the broker and required components.
 
 **3. Initial data copy**
 
-- Tạo snapshot nhất quán hoặc dump dữ liệu.
-- Restore vào target hoặc dùng native replication.
-- Giữ nguyên encoding, collation, extension, index, sequence và quyền cần thiết.
-- Ghi nhận checkpoint để có thể tiếp tục nếu worker bị dừng.
+- Take a consistent snapshot or data dump.
+- Restore into the target or use native replication.
+- Preserve encoding, collation, extensions, indexes, sequences, and necessary privileges.
+- Record checkpoints so a worker can resume if interrupted.
 
 **4. Continuous synchronization**
 
-Nếu ứng dụng vẫn ghi dữ liệu vào nguồn trong khi sao chép, broker cần đồng bộ các thay đổi phát sinh. Có thể dùng native replication, change data capture (CDC), transaction log hoặc cơ chế đồng bộ do provider hỗ trợ. Broker phải theo dõi replication lag và không được coi bản sao ban đầu là dữ liệu mới nhất khi hệ thống vẫn có ghi.
+If applications continue writing to the source during copying, the broker must synchronize incremental changes. Options include native replication, change data capture (CDC), transaction logs, or provider-supported sync mechanisms. The broker must monitor replication lag and never treat the initial copy as up-to-date while writes remain active.
 
 **5. Cutover**
 
-- Thông báo hoặc phối hợp với Platform/operator về cửa sổ chuyển đổi.
-- Tạm dừng ghi hoặc chuyển ứng dụng sang chế độ read-only nếu cần.
-- Chờ replication lag về mức cho phép và đồng bộ phần thay đổi cuối.
-- Kiểm tra số lượng bản ghi, checksum hoặc các invariant nghiệp vụ.
-- Chuyển endpoint, proxy route, DNS hoặc active resource pointer theo cơ chế có thể kiểm soát.
-- Xác minh ứng dụng kết nối và thực hiện thao tác đọc/ghi kiểm tra.
+- Notify or coordinate the cutover window with the Platform/operator.
+- Pause writes or switch the application to read-only mode if needed.
+- Wait for replication lag to drop within acceptable thresholds and sync final changes.
+- Check row counts, checksums, or business invariants.
+- Switch endpoints, proxy routes, DNS, or the active resource pointer in a controlled manner.
+- Verify applications connect and pass read/write checks.
 
 **6. Stabilize and cleanup**
 
-- Theo dõi lỗi kết nối, độ trễ, error rate và tính toàn vẹn dữ liệu.
-- Giữ tài nguyên cũ trong khoảng rollback đã thống nhất.
-- Sau khi hết cửa sổ rollback, thu hồi tài nguyên cũ và credentials không còn dùng.
-- Cập nhật instance thành trạng thái READY và operation thành succeeded.
+- Monitor connection errors, latency, error rates, and data integrity.
+- Keep the old resource during the agreed rollback window.
+- Once the rollback window closes, decommission the old resource and obsolete credentials.
+- Transition the instance to `READY` and the operation to `succeeded`.
 
-## 4. Di chuyển dữ liệu và tính nhất quán
+## 4. Data Migration and Consistency
 
-Di chuyển dữ liệu là phần khó nhất khi thay thế tài nguyên. Broker cần lựa chọn phương thức theo kích thước dữ liệu, khả năng của provider, mức downtime chấp nhận được và yêu cầu nhất quán của ứng dụng.
+Data migration is the hardest part of replacing a resource. The broker must choose an approach based on data size, provider capabilities, acceptable downtime, and application consistency requirements.
 
-| Phương thức | Cách hoạt động | Phù hợp khi | Rủi ro/chú ý |
+| Method | How it works | Suitable when | Risks/caveats |
 |---|---|---|---|
-| Snapshot/backup và restore | Chụp trạng thái nguồn rồi phục hồi sang target | Có thể chấp nhận khoảng dừng ghi hoặc có snapshot nhất quán | Dữ liệu mới phát sinh sau snapshot phải được đồng bộ |
-| Logical dump/import | Xuất schema và records rồi nhập vào target | Cần đổi engine/version hoặc lọc/chuyển đổi schema | Có thể chậm với dữ liệu lớn; cần xử lý sequence, extension và quyền |
-| Native replication | Provider/database đồng bộ transaction log | Hệ quản trị hỗ trợ replication tương thích | Phải theo dõi lag, version compatibility và quyền replication |
-| CDC | Đọc change log và áp dụng thay đổi lên target | Cần giảm downtime cho hệ thống vẫn hoạt động | Cần xử lý thứ tự, duplicate event, schema evolution và delete |
-| Dual-write | Ứng dụng ghi đồng thời vào nguồn và đích | Có thể thay đổi ứng dụng và có cơ chế reconciliation mạnh | Khó bảo đảm atomicity giữa hai hệ thống; dễ lệch dữ liệu |
+| Snapshot/backup and restore | Captures source state and restores onto target | Write pauses are acceptable or consistent snapshots exist | Writes occurring after snapshot must still be synced |
+| Logical dump/import | Exports schema and records, then imports to target | Engine/version changes or schema filtering/transformation needed | Can be slow on large data; must handle sequences, extensions, and grants |
+| Native replication | Provider/database replicates transaction logs | Database engine supports compatible replication | Must monitor lag, version compatibility, and replication privileges |
+| CDC | Reads change logs and applies deltas to target | Minimizing downtime on active systems | Must handle ordering, duplicate events, schema evolution, and deletes |
+| Dual-write | Application writes to both source and target concurrently | Application can be modified and strong reconciliation exists | Hard to ensure cross-system atomicity; prone to drift |
 
-### Snapshot và restore
+### Snapshot and Restore
 
-Snapshot cần có tính nhất quán phù hợp với ứng dụng. Với database đang chạy, snapshot ở mức storage không phải lúc nào cũng tương đương backup logic nhất quán. Hãy dùng cơ chế backup được database/provider hỗ trợ và lưu metadata về timestamp, checkpoint, encryption key và version engine.
+Snapshots must match the application's consistency needs. For a running database, a storage-level snapshot is not always equivalent to a consistent logical backup. Use backup mechanisms supported by the database/provider and store metadata on timestamp, checkpoint, encryption key, and engine version.
 
-Sau restore, chạy kiểm tra schema, index, sequence, constraint, user/role, extension và quyền truy cập. Một restore hoàn tất không đồng nghĩa dữ liệu đã sẵn sàng phục vụ ứng dụng.
+After restoring, run checks on schemas, indexes, sequences, constraints, users/roles, extensions, and permissions. A completed restore does not automatically mean data is ready to serve traffic.
 
-### Replication và CDC
+### Replication and CDC
 
-Khi dùng replication hoặc CDC, broker cần theo dõi vị trí đồng bộ cuối cùng. Ví dụ, database có thể dùng log sequence number (LSN), binlog position hoặc checkpoint riêng của provider. Chỉ chuyển traffic khi target đã nhận mọi thay đổi trước điểm cutover và nguồn không còn nhận ghi mới.
+When using replication or CDC, the broker needs to track the last synced position. For instance, a database might use a log sequence number (LSN), binlog position, or a provider-specific checkpoint. Switch traffic only once the target has received every change prior to the cutover point and the source no longer accepts new writes.
 
-Consumer CDC phải xử lý duplicate message theo cách idempotent. Thứ tự transaction cần được giữ đúng ở phạm vi mà dữ liệu phụ thuộc. Nếu có thay đổi schema trong lúc migration, cần quy định schema version tương thích giữa source, pipeline và target.
+CDC consumers must process duplicate messages idempotently. Transaction ordering must be preserved wherever data depends on it. If schemas evolve during migration, define compatible schema versions across source, pipeline, and target.
 
-### Dual-write
+### Dual-Write
 
-Dual-write không tự động tạo tính nhất quán. Nếu ghi vào source thành công nhưng ghi target thất bại, hai hệ thống sẽ lệch nhau. Chỉ dùng khi có cơ chế transactional outbox, retry, idempotency key, reconciliation và quy tắc xử lý xung đột rõ ràng. Với nhiều ứng dụng, replication hoặc CDC thường dễ kiểm soát hơn việc yêu cầu tất cả caller ghi vào hai database.
+Dual-write does not automatically guarantee consistency. If writing to source succeeds while writing to target fails, the two systems diverge. Use it only with a transactional outbox, retries, idempotency keys, reconciliation, and explicit conflict resolution rules. For many applications, replication or CDC is easier to control than requiring every caller to write to two databases.
 
-## 5. Cutover, endpoint và binding
+## 5. Cutover, Endpoints, and Bindings
 
-Tài nguyên mới có thể có hostname, port, certificate hoặc credentials khác tài nguyên cũ. Broker phải quyết định cách ứng dụng chuyển sang endpoint mới.
+The new resource may have a different hostname, port, certificate, or credentials than the old resource. The broker must decide how applications transition to the new endpoint.
 
-Một số mô hình:
+Several models:
 
-- **Stable proxy endpoint:** ứng dụng luôn dùng một endpoint ổn định; broker đổi backend đích ở proxy/gateway.
-- **Stable DNS alias:** hostname không đổi nhưng record phía sau chuyển sang target mới; cần tính tới DNS cache và connection pool.
-- **Binding rotation:** broker tạo credentials mới, cập nhật binding state và hỗ trợ ứng dụng nhận cấu hình mới theo quy trình nền tảng.
-- **Explicit rebinding:** yêu cầu Platform/operator tạo lại binding hoặc triển khai lại ứng dụng theo khả năng của nền tảng.
+- **Stable proxy endpoint:** applications always connect to a stable endpoint; the broker switches the backend target at the proxy/gateway.
+- **Stable DNS alias:** hostname stays fixed while the underlying record switches to the new target; account for DNS caching and connection pools.
+- **Binding rotation:** the broker generates new credentials, updates binding state, and helps applications obtain new configuration per platform workflows.
+- **Explicit rebinding:** requires the Platform/operator to recreate bindings or redeploy applications according to platform capabilities.
 
-Không thể giả định rằng Platform tự động cập nhật mọi biến môi trường hoặc secret khi broker thay endpoint. Binding là một phần riêng của OSB API. Broker phải biết Platform hỗ trợ retrieve/recreate binding hay không và cần tài liệu hóa hành vi khi update làm thay đổi credentials.
+Do not assume the Platform automatically refreshes all environment variables or secrets when the broker changes an endpoint. Binding is a separate part of the OSB API. The broker must know whether the Platform supports retrieving/recreating bindings and document behavior when an update rotates credentials.
 
-Nếu broker có thể giữ endpoint ổn định, đó thường là cách giảm tác động tới ứng dụng. Nếu endpoint hoặc credentials bắt buộc thay đổi, cần xác định trước thời điểm cutover, cách phân phối secret mới, thời gian hỗ trợ credential cũ và cách thu hồi an toàn.
+If the broker can preserve a stable endpoint, that typically minimizes application impact. When endpoints or credentials must change, plan the cutover timing, distribution of new secrets, grace period for old credentials, and safe revocation ahead of time.
 
-Với Kubernetes, endpoint có thể được trừu tượng hóa qua Service, Ingress hoặc proxy; với database managed bên ngoài cluster, có thể dùng DNS alias hoặc gateway. Với Cloud Foundry, binding credentials thường được cung cấp cho ứng dụng qua cơ chế service binding của nền tảng. Trong cả hai trường hợp, broker vẫn phải quản lý trạng thái binding và phối hợp để ứng dụng sử dụng thông tin kết nối mới.
+With Kubernetes, endpoints can be abstracted via a Service, Ingress, or proxy; for managed databases outside the cluster, DNS aliases or gateways can help. With Cloud Foundry, binding credentials are typically delivered to applications through the platform's service binding mechanism. In both cases, the broker must still manage binding state and coordinate so applications pick up new connection details.
 
-## 6. Giữ ổn định định danh OSB trong khi provider resource thay đổi
+## 6. Keeping the OSB Identifier Stable While Provider Resources Change
 
-Platform thao tác trên service instance ID do Platform cấp. Khi broker thay thế provider resource, không nên tạo một service instance OSB mới chỉ vì resource ID nội bộ thay đổi. Thay vào đó, bản ghi instance có thể giữ:
+The Platform operates on the Platform-assigned service instance ID. When the broker replaces a provider resource, it should not create a new OSB service instance just because the internal resource ID changed. Instead, the instance record can maintain:
 
 ~~~text
 ServiceInstance
@@ -254,7 +254,7 @@ ServiceInstance
 ServiceUpdateOperation
   operationId
   instanceId
-  strategy                 # IN_PLACE hoặc REPLACE_MIGRATE
+  strategy                 # IN_PLACE or REPLACE_MIGRATE
   sourceResourceId
   targetResourceId
   sourcePlanId
@@ -268,108 +268,108 @@ ServiceUpdateOperation
   completedAt
 ~~~
 
-activeProviderResourceId là con trỏ tới tài nguyên đang phục vụ instance. Trong chiến lược replace-and-migrate, broker chỉ đổi con trỏ này tại thời điểm cutover sau khi target đã sẵn sàng và dữ liệu được xác minh. Source resource ID vẫn được lưu trong operation để rollback hoặc cleanup.
+`activeProviderResourceId` points to the resource currently serving the instance. Under the replace-and-migrate strategy, the broker updates this pointer only at cutover after the target is ready and data is verified. `sourceResourceId` remains stored in the operation for rollback or cleanup.
 
-Thay đổi con trỏ phải được bảo vệ bằng transaction hoặc compare-and-set để hai worker không đồng thời chuyển instance sang hai target khác nhau. Có thể dùng version number/optimistic locking hoặc fencing token để ngăn worker cũ ghi đè trạng thái mới.
+Updating the pointer must be guarded by a transaction or compare-and-set so two workers cannot simultaneously switch the instance to two different targets. Use version numbers/optimistic locking or fencing tokens to stop stale workers from overwriting newer state.
 
-## 7. Máy trạng thái cho update
+## 7. State Machine for Updates
 
-Update phức tạp cần được mô hình hóa thành state machine. Ví dụ:
+Complex updates should be modeled as a state machine. For example:
 
-| Trạng thái | Ý nghĩa | Điều kiện chuyển tiếp |
+| State | Meaning | Transition condition |
 |---|---|---|
-| READY | Instance đang phục vụ bình thường | Nhận request update hợp lệ |
-| UPDATE_REQUESTED | Broker đã ghi nhận ý định | Policy và quota được xác nhận |
-| PREPARING | Đang tạo target hoặc chuẩn bị in-place | Provider chấp nhận thao tác |
-| COPYING | Đang snapshot/restore/replicate dữ liệu | Target đạt checkpoint |
-| CUTOVER_PENDING | Đã sẵn sàng chuyển traffic | Final sync và validation đạt |
-| CUTTING_OVER | Đang chuyển endpoint hoặc active pointer | Health check thành công |
-| VERIFYING | Đang kiểm tra sau cutover | Invariant và kết nối đạt |
-| CLEANUP_PENDING | Đang giữ tài nguyên cũ trong cửa sổ rollback | Hết thời gian giữ hoặc operator xác nhận |
-| SUCCEEDED | Update hoàn tất | Trả kết quả cuối |
-| ROLLBACK_PENDING | Cần chuyển về nguồn hoặc phục hồi | Điều kiện rollback được xác minh |
-| FAILED | Update thất bại và không tự phục hồi | Cần retry, reconcile hoặc can thiệp |
+| `READY` | Instance is serving normally | Valid update request received |
+| `UPDATE_REQUESTED` | Broker recorded intent | Policy and quota confirmed |
+| `PREPARING` | Creating target or preparing in-place change | Provider accepts operation |
+| `COPYING` | Snapshotting/restoring/replicating data | Target reaches checkpoint |
+| `CUTOVER_PENDING` | Ready to shift traffic | Final sync and validation pass |
+| `CUTTING_OVER` | Switching endpoint or active pointer | Health checks succeed |
+| `VERIFYING` | Running post-cutover verification | Invariants and connectivity pass |
+| `CLEANUP_PENDING` | Retaining old resource during rollback window | Retention window expires or operator confirms |
+| `SUCCEEDED` | Update complete | Final result returned |
+| `ROLLBACK_PENDING` | Need to revert to source or recover | Rollback conditions verified |
+| `FAILED` | Update failed and cannot self-recover | Needs retry, reconciliation, or intervention |
 
-Không phải mọi update đều đi qua tất cả trạng thái. In-place update có thể bỏ qua COPYING và CUTOVER. State machine phải thể hiện các phase thực sự của provider và lưu checkpoint để worker có thể tiếp tục sau restart.
+Not every update passes through all states. An in-place update can skip `COPYING` and `CUTOVER`. The state machine must reflect the provider's real phases and store checkpoints so workers can resume after restarts.
 
-### Lock và concurrency
+### Locking and Concurrency
 
-Broker nên tuần tự hóa update trên cùng một instance. Nếu hai PATCH cùng lúc thay plan hoặc parameters, thao tác thứ hai cần chờ, bị từ chối do conflict hoặc được hợp nhất theo policy. Không cho phép hai operation cùng sửa active resource pointer.
+The broker should serialize updates on the same instance. If two PATCH requests change the plan or parameters concurrently, the second must wait, be rejected with a conflict, or be handled per policy. Never allow two operations to mutate the active resource pointer simultaneously.
 
-Khóa trong bộ nhớ của một process không đủ khi broker có nhiều replica. Dùng database lock, optimistic version, distributed lock có lease hoặc cơ chế fencing. Lease hết hạn không đồng nghĩa worker cũ đã dừng; fencing token giúp từ chối các cập nhật trạng thái đến từ worker đã mất quyền sở hữu.
+In-memory locking within one process is insufficient when the broker runs multiple replicas. Use database locks, optimistic versions, distributed locks with leases, or fencing mechanisms. Lease expiration does not prove the old worker stopped; fencing tokens reject state updates coming from a worker that lost ownership.
 
-## 8. Xử lý bất đồng bộ và phục hồi sau lỗi
+## 8. Asynchronous Processing and Failure Recovery
 
-Di chuyển dữ liệu và thay thế tài nguyên thường kéo dài, nên thường phù hợp với OSB asynchronous operation nếu Platform gửi accepts_incomplete=true. Broker trả 202 Accepted cùng operation ID, sau đó Platform truy vấn last_operation theo hợp đồng.
+Data migration and resource replacement typically run for a long time, making them a natural fit for OSB asynchronous operations when the Platform sends `accepts_incomplete=true`. The broker returns `202 Accepted` with an operation ID, and the Platform polls `last_operation` per contract.
 
-Một luồng bền vững nên:
+A durable workflow should:
 
-1. Ghi operation và trạng thái UPDATE_REQUESTED trong cùng transaction.
-2. Ghi outbox event trong cùng transaction để bảo đảm công việc không bị mất.
-3. Publisher đưa event vào queue.
-4. Worker nhận job, xác minh operation vẫn là operation hiện hành của instance.
-5. Worker chạy từng phase và lưu checkpoint sau mỗi bước có ý nghĩa.
-6. Worker cập nhật operation state và instance state theo transaction.
-7. Platform polling last_operation nhận trạng thái tiến trình hoặc lỗi cuối.
+1. Write the operation and `UPDATE_REQUESTED` state in a single transaction.
+2. Write an outbox event in the same transaction so the job is never lost.
+3. Have a publisher dispatch the event to a queue.
+4. Have a worker pick up the job and verify the operation is still the instance's active operation.
+5. Have the worker run each phase and save a checkpoint after every meaningful step.
+6. Update operation state and instance state transactionally.
+7. Let Platform `last_operation` polling observe progress or terminal failure.
 
-### Bảng xử lý lỗi
+### Failure Handling Table
 
-| Điểm lỗi | Rủi ro | Hành động phục hồi |
+| Failure point | Risk | Recovery action |
 |---|---|---|
-| Tạo target thất bại | Chưa có tài nguyên mới | Giải phóng tài nguyên dở dang, giữ source hoạt động |
-| Restore thất bại | Target chưa hoàn chỉnh | Xóa/recreate target hoặc tiếp tục từ checkpoint |
-| Replication bị gián đoạn | Target không theo kịp source | Reconnect replication, kiểm tra lag và checkpoint |
-| Final sync thất bại | Không thể cutover an toàn | Giữ source nhận traffic, retry hoặc hủy migration |
-| Cutover thất bại | Route có thể trỏ sai hoặc một phần | Kiểm tra active pointer, route và health; khôi phục source nếu an toàn |
-| Target lỗi sau cutover | Ứng dụng có thể bị gián đoạn | Thực hiện rollback có kiểm soát hoặc forward recovery |
-| Cleanup source thất bại | Tốn chi phí và còn tài nguyên cũ | Giữ cleanup pending, retry idempotent |
-| Broker restart | Worker có thể bị chạy lại | Đọc checkpoint/provider state trước khi lặp side effect |
+| Target provisioning fails | No new resource yet | Clean up partial resources; keep source active |
+| Restore fails | Target incomplete | Delete/recreate target or resume from checkpoint |
+| Replication interrupted | Target falls behind source | Reconnect replication; check lag and checkpoint |
+| Final sync fails | Cannot cut over safely | Keep traffic on source; retry or abort migration |
+| Cutover fails | Routing may point wrong or partially | Check active pointer, routes, and health; restore source if safe |
+| Target fails after cutover | Application disruption possible | Execute controlled rollback or forward recovery |
+| Source cleanup fails | Extra cost and lingering old resource | Keep cleanup pending; perform idempotent retry |
+| Broker restarts | Worker might re-run | Read checkpoint/provider state before repeating side effects |
 
-### Rollback và forward recovery
+### Rollback and Forward Recovery
 
-Rollback dễ nhất trước cutover: source vẫn là tài nguyên chính, target có thể bị hủy. Sau cutover, nếu ứng dụng đã ghi dữ liệu mới vào target, quay lại source có thể làm mất dữ liệu phát sinh. Vì vậy, rollback sau cutover cần có chiến lược đồng bộ ngược hoặc phải chặn ghi trong thời gian khôi phục.
+Rollback is easiest before cutover: the source remains the primary resource and the target can be discarded. After cutover, if applications already wrote new data to the target, reverting to the source could lose newly written data. Therefore, post-cutover rollback needs a reverse-sync strategy or write blocking during recovery.
 
-Với thay đổi không thể đảo ngược, forward recovery có thể an toàn hơn: giữ target, sửa lỗi cấu hình hoặc tiếp tục migration cho tới khi target đạt trạng thái mong muốn. Broker cần phân loại phase nào có thể retry, phase nào có side effect không thể lặp và phase nào cần operator can thiệp.
+For irreversible changes, forward recovery may be safer: retain the target, fix configuration errors, or continue migration until the target reaches the desired state. The broker must classify which phases can be retried, which have non-repeatable side effects, and which require operator intervention.
 
-## 9. Idempotency và xử lý request lặp
+## 9. Idempotency and Handling Duplicate Requests
 
-Platform có thể retry PATCH khi không nhận được response. Worker có thể nhận lại event vì queue thường giao thông điệp theo cơ chế at-least-once. Broker cần bảo đảm cùng một ý định update không tạo nhiều target hoặc chạy migration nhiều lần.
+The Platform may retry PATCH when it does not receive a response. Workers may redeliver events because queues typically deliver at-least-once. The broker must guarantee the same update intent does not provision multiple targets or run duplicate migrations.
 
-Fingerprint update có thể dựa trên:
+An update fingerprint can be built from:
 
-- Platform ID và instance ID.
+- Platform ID and instance ID.
 - Source plan/resource version.
-- Target plan và parameters đã chuẩn hóa.
-- Loại chiến lược update.
-- Operation ID hoặc request identity nếu có.
+- Target plan and normalized parameters.
+- Update strategy type.
+- Operation ID or request identity if available.
 
-Quy tắc xử lý:
+Processing rules:
 
-- Nếu cùng target configuration đã hoàn tất, trả kết quả hiện có theo hợp đồng.
-- Nếu cùng operation đang chạy, trả lại operation hiện tại thay vì tạo operation mới.
-- Nếu request mới xung đột với operation đang chạy, trả lỗi conflict phù hợp.
-- Nếu worker chạy lại sau khi provider đã thực hiện một bước, đọc trạng thái provider và checkpoint trước khi gọi lại.
-- Nếu target resource đã tồn tại với operation tag tương ứng, tái sử dụng hoặc tiếp tục theo policy thay vì tạo thêm.
+- If the same target configuration already completed, return the existing result per contract.
+- If the same operation is running, return the active operation instead of creating a new one.
+- If a new request conflicts with a running operation, return an appropriate conflict error.
+- If a worker re-runs after the provider executed a step, inspect provider state and checkpoints before calling again.
+- If a target resource already exists with the matching operation tag, reuse or resume it per policy instead of creating another.
 
-Provider resource nên được gắn metadata/tag nội bộ như broker instance ID, operation ID và generation để hỗ trợ tìm kiếm, reconcile và cleanup. Các tag này không thay thế bản ghi bền vững của broker nhưng giúp phục hồi khi broker mất kết nối giữa provider call và database commit.
+Provider resources should be tagged with internal metadata such as broker instance ID, operation ID, and generation to assist lookup, reconciliation, and cleanup. These tags do not replace the broker's durable record, yet they help recover when connectivity drops between a provider call and a database commit.
 
-## 10. Tích hợp với Spring Cloud Open Service Broker
+## 10. Integrating with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction cho service instance update. Ứng dụng triển khai update handler/service phù hợp với phiên bản thư viện, nhận request model chứa service ID, plan ID, parameters và previous values, sau đó trả response model đồng bộ hoặc bất đồng bộ theo API được hỗ trợ.
+Spring Cloud Open Service Broker provides abstractions for service instance updates. The application implements the update handler/service matching its library version, receiving a request model containing service ID, plan ID, parameters, and previous values, then returning a synchronous or asynchronous response model per the supported API.
 
-Nên tách trách nhiệm:
+Responsibilities should be separated as:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| OSB update handler | Nhận request và chuyển dữ liệu sang application service |
-| Update application service | Chọn in-place hay replace-and-migrate, áp dụng policy và điều phối operation |
-| Plan/parameter policy | Kiểm tra khả năng update và giới hạn đích |
-| Instance repository | Lưu trạng thái, active resource ID và version |
-| Operation repository/outbox | Lưu tiến trình và phát công việc bền vững |
-| Provider adapter | Thực hiện resize, snapshot, restore, replication, cutover hoặc cleanup |
-| Binding service/state | Quản lý endpoint và credentials liên quan tới binding |
+| OSB update handler | Receives requests and forwards data to application service |
+| Update application service | Chooses in-place or replace-and-migrate, enforces policy, and coordinates operations |
+| Plan/parameter policy | Verifies update capability and target limits |
+| Instance repository | Stores state, active resource ID, and version |
+| Operation repository/outbox | Persists progress and dispatches durable jobs |
+| Provider adapter | Executes resize, snapshot, restore, replication, cutover, or cleanup |
+| Binding service/state | Manages endpoints and credentials associated with bindings |
 
-Ví dụ pseudocode cho quyết định chiến lược:
+Illustrative pseudocode for strategy selection:
 
 ~~~java
 UpdateResult update(UpdateCommand command) {
@@ -391,53 +391,53 @@ UpdateResult update(UpdateCommand command) {
 }
 ~~~
 
-Đây là pseudocode mô tả ranh giới nghiệp vụ, không phải chữ ký method cụ thể của Spring Cloud Open Service Broker. Trong ứng dụng thực tế, hãy dùng đúng interface và response type của phiên bản dependency đang cài đặt. Không tạo controller trùng endpoint mà framework đã đăng ký.
+This is pseudocode depicting business boundaries, not exact method signatures of Spring Cloud Open Service Broker. In real applications, use the exact interfaces and response types of your installed dependency version. Do not create controllers colliding with endpoints already registered by the framework.
 
-### Ánh xạ kết quả update sang OSB API
+### Mapping Update Outcomes to the OSB API
 
-- Nếu provider đã hoàn tất update đồng bộ và broker đã xác minh trạng thái, trả response đồng bộ theo hợp đồng.
-- Nếu công việc còn tiếp tục và Platform chấp nhận incomplete operation, lưu operation và trả response bất đồng bộ với operation reference.
-- Nếu request không hợp lệ, caller không có quyền, plan không hỗ trợ hoặc trạng thái xung đột, chuyển lỗi thành response OSB API phù hợp.
-- Không báo thành công chỉ vì provider đã nhận lệnh; cần xác minh trạng thái tài nguyên và lưu kết quả bền vững.
+- If the provider finished the update synchronously and the broker verified state, return a synchronous response per contract.
+- If work continues and the Platform accepts incomplete operations, save the operation and return an async response with the operation reference.
+- If the request is invalid, the caller lacks permissions, the plan is unsupported, or state conflicts, map the error to the appropriate OSB API response.
+- Do not report success merely because the provider accepted the command; verify resource state and persist results durably.
 
-## 11. Kiểm thử chiến lược update
+## 11. Testing Update Strategies
 
-Kiểm thử cần xác minh không chỉ response HTTP mà cả tài nguyên, dữ liệu, endpoint và trạng thái broker.
+Testing must verify not only HTTP responses but also resources, data, endpoints, and broker state.
 
-| Nhóm kiểm thử | Nội dung |
+| Test category | Scope |
 |---|---|
-| Policy | Chọn đúng in-place hoặc replace-and-migrate cho từng thay đổi |
-| In-place success | Resource ID giữ đúng, provider state và instance state được cập nhật |
-| In-place failure | Lỗi một phần được phát hiện, trạng thái không bị đánh dấu READY sai |
-| Target provisioning | Tài nguyên mới có cấu hình, network và security đúng |
-| Data migration | Snapshot/restore hoặc replication giữ đủ dữ liệu và invariant |
-| Cutover | Active pointer/route chỉ chuyển sau final sync và validation |
-| Binding | Endpoint/credentials được giữ ổn định hoặc xoay vòng theo policy |
-| Rollback | Có thể giữ source hoặc phục hồi theo phase đã định nghĩa |
-| Async operation | 202, operation polling và trạng thái cuối chính xác |
-| Idempotency | Retry PATCH và duplicate queue event không tạo target trùng |
-| Concurrency | Hai update đồng thời không ghi đè active resource pointer |
-| Cleanup | Source chỉ bị xóa sau thời gian giữ và điều kiện xác nhận |
+| Policy | Selects in-place vs. replace-and-migrate accurately per change |
+| In-place success | Resource ID preserved as expected; provider and instance states updated |
+| In-place failure | Partial failures detected; state is not falsely marked `READY` |
+| Target provisioning | New resource has correct configuration, networking, and security |
+| Data migration | Snapshot/restore or replication preserves data and invariants |
+| Cutover | Active pointer/route switches only after final sync and validation |
+| Binding | Endpoints/credentials stay stable or rotate per policy |
+| Rollback | Can stay on source or recover per defined phase |
+| Async operation | 202, operation polling, and final state are accurate |
+| Idempotency | PATCH retries and duplicate queue events do not spawn duplicate targets |
+| Concurrency | Two concurrent updates do not overwrite active resource pointer |
+| Cleanup | Source is deleted only after retention window and verification checks |
 
-Với migration dữ liệu, cần có dữ liệu thử gồm update, delete, transaction đồng thời, dữ liệu lớn, index, sequence và trường hợp schema thay đổi. So sánh số lượng bản ghi đơn thuần chưa đủ; cần kiểm tra checksum hoặc invariant nghiệp vụ quan trọng. Kiểm thử cutover nên mô phỏng ứng dụng đang ghi để xác nhận không mất transaction.
+For data migration, test data should include updates, deletes, concurrent transactions, large datasets, indexes, sequences, and schema evolution cases. Comparing row counts alone is insufficient; verify checksums or key business invariants. Cutover tests should simulate active application writes to confirm zero lost transactions.
 
-## 12. Checklist triển khai production
+## 12. Production Deployment Checklist
 
-- [ ] Broker phân loại rõ thay đổi nào hỗ trợ in-place và thay đổi nào cần thay thế tài nguyên.
-- [ ] Policy kiểm tra plan_updateable, parameters, quota và khả năng provider.
-- [ ] Source resource được giữ nguyên cho tới khi target sẵn sàng và cutover được xác minh.
-- [ ] Có backup/snapshot và checkpoint phù hợp với phương thức di chuyển.
-- [ ] Có phương thức đồng bộ dữ liệu phát sinh khi source vẫn nhận ghi.
-- [ ] Có cửa sổ cutover và điều kiện replication lag/tính toàn vẹn rõ ràng.
-- [ ] Endpoint và binding credentials được giữ ổn định hoặc có kế hoạch xoay vòng.
-- [ ] OSB instance ID không đổi chỉ vì provider resource ID thay đổi.
-- [ ] Active resource pointer được cập nhật nguyên tử hoặc có optimistic locking/fencing.
-- [ ] Operation và outbox được lưu bền vững trước khi trả 202.
-- [ ] Worker có checkpoint, idempotency và khả năng reconcile sau restart.
-- [ ] Rollback trước/sau cutover được định nghĩa; biết khi nào cần forward recovery.
-- [ ] Tài nguyên cũ chỉ được cleanup sau khi hết cửa sổ rollback.
-- [ ] Có audit, metric, cảnh báo và quy trình operator can thiệp.
+- [ ] Broker clearly distinguishes changes supported in-place from changes requiring resource replacement.
+- [ ] Policy checks `plan_updateable`, parameters, quotas, and provider capabilities.
+- [ ] Source resource stays intact until target is ready and cutover is verified.
+- [ ] Backups/snapshots and checkpoints match the chosen migration method.
+- [ ] Ongoing changes are synchronized while the source still accepts writes.
+- [ ] Cutover windows and replication lag/integrity thresholds are clearly defined.
+- [ ] Endpoints and binding credentials stay stable or have a rotation plan.
+- [ ] OSB instance ID remains unchanged even when the provider resource ID changes.
+- [ ] Active resource pointer updates atomically or with optimistic locking/fencing.
+- [ ] Operations and outbox events are durably saved before returning `202`.
+- [ ] Workers support checkpoints, idempotency, and post-restart reconciliation.
+- [ ] Pre/post-cutover rollbacks are defined; know when forward recovery is required.
+- [ ] Old resources are cleaned up only after the rollback window closes.
+- [ ] Audits, metrics, alerts, and operator intervention procedures are in place.
 
-## Kết luận
+## Conclusion
 
-Cập nhật tại chỗ phù hợp khi provider hỗ trợ thay đổi trực tiếp và trạng thái dữ liệu có thể được bảo vệ trong cùng tài nguyên. Thay thế tài nguyên và di chuyển dữ liệu phù hợp khi cần đổi engine, storage, topology hoặc nền tảng mà không thể nâng cấp an toàn tại chỗ. Dù chọn chiến lược nào, broker phải giữ ổn định định danh OSB instance, lưu trạng thái update bền vững, xác minh dữ liệu và endpoint trước khi báo thành công. Với replace-and-migrate, source chỉ được thu hồi sau cutover và cửa sổ rollback; với in-place, broker cần biết rõ khả năng phục hồi khi provider chỉ hoàn thành một phần. Đây là nền tảng để service broker thực hiện update đáng tin cậy trên các provider được tích hợp qua Spring Cloud.
+In-place updates fit when the provider supports direct changes and data state can be safely preserved on the same resource. Resource replacement and data migration fit when changing engines, storage, topology, or platforms that cannot safely upgrade in place. Whichever strategy is chosen, the broker must keep the OSB instance identifier stable, persist update state durably, and verify data and endpoints before reporting success. With replace-and-migrate, the source is decommissioned only after cutover and the rollback window; with in-place updates, the broker must know how to recover when the provider only completes partway. This forms the foundation for a service broker to execute reliable updates across providers integrated via Spring Cloud.

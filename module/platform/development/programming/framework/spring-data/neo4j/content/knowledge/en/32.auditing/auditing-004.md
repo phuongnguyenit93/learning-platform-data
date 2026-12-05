@@ -1,19 +1,19 @@
-# DateTimeProvider, múi giờ và thời gian kiểm thử xác định
+# DateTimeProvider, Timezones, and Deterministic Test Time
 
-Bài học này thuộc chương **Auditing** của module **SPRING_DATA_NEO4J**. Khi Spring Data Neo4j ghi một entity, auditing có thể tự điền thời điểm tạo và cập nhật thông qua `@CreatedDate` và `@LastModifiedDate`. Nguồn thời gian được cung cấp bởi `DateTimeProvider`, một SPI của Spring Data Commons. Việc chọn nguồn thời gian và kiểu dữ liệu thời gian quyết định audit có nhất quán giữa các môi trường hay không và có thể kiểm thử chính xác hay không.
+This lesson belongs to the **Auditing** chapter of the **SPRING_DATA_NEO4J** module. When Spring Data Neo4j writes an entity, auditing can automatically populate creation and update timestamps via `@CreatedDate` and `@LastModifiedDate`. The time source is supplied by `DateTimeProvider`, a Spring Data Commons SPI. Choosing the right time source and date-time data type determines whether auditing is consistent across environments and whether it can be tested accurately.
 
-Một cấu hình phù hợp cho timestamp audit thường dùng `Instant` và một `Clock` được inject. Ứng dụng production dùng `Clock.systemUTC()`, còn kiểm thử dùng `Clock.fixed(...)` hoặc một clock có thể điều khiển. Cách này loại bỏ phụ thuộc vào múi giờ mặc định của máy chạy ứng dụng và không cần chờ thời gian thực trôi qua trong test.
+A sound configuration for audit timestamps typically uses `Instant` and an injected `Clock`. Production applications use `Clock.systemUTC()`, while tests use `Clock.fixed(...)` or an adjustable clock. This approach removes dependencies on the host machine's default timezone and eliminates waiting for wall-clock time to pass in tests.
 
-## 1. DateTimeProvider nằm ở đâu trong auditing?
+## 1. Where Does DateTimeProvider Fit in Auditing?
 
-Spring Data Neo4j dùng hạ tầng auditing chung của Spring Data. Khi entity được lưu qua repository hoặc template, auditing đọc metadata trên entity và điền các trường thời gian theo cấu hình.
+Spring Data Neo4j uses Spring Data's common auditing infrastructure. When an entity is saved via a repository or template, auditing reads the metadata on the entity and populates the date-time fields as configured.
 
-Hai annotation thường dùng cho thời gian:
+Two annotations are commonly used for timestamps:
 
-- `@CreatedDate`: thời điểm entity được tạo.
-- `@LastModifiedDate`: thời điểm entity được cập nhật gần nhất.
+- `@CreatedDate`: timestamp when the entity was created.
+- `@LastModifiedDate`: timestamp when the entity was last updated.
 
-`DateTimeProvider` cung cấp giá trị thời gian cho các trường này. Interface có một phương thức:
+`DateTimeProvider` supplies the time value for these fields. The interface has a single method:
 
 ```java
 package org.springframework.data.auditing;
@@ -27,13 +27,13 @@ public interface DateTimeProvider {
 }
 ```
 
-`getNow()` trả `Optional<TemporalAccessor>`, cho phép provider cung cấp một kiểu thời gian thuộc Java Time API. Spring Data mặc định dùng `CurrentDateTimeProvider`. Provider mặc định tạo `LocalDateTime` mới cho mỗi lần gọi.
+`getNow()` returns `Optional<TemporalAccessor>`, allowing the provider to supply a Java Time API type. Spring Data uses `CurrentDateTimeProvider` by default. The default provider creates a new `LocalDateTime` on each invocation.
 
-Nếu ứng dụng cần kiểm soát múi giờ, thống nhất timestamp giữa nhiều máy hoặc cố định thời gian trong test, hãy cung cấp `DateTimeProvider` riêng và kết nối nó với `@EnableNeo4jAuditing` qua `dateTimeProviderRef`.
+If the application needs timezone control, consistent timestamps across multiple machines, or fixed time in tests, provide a custom `DateTimeProvider` and connect it to `@EnableNeo4jAuditing` via `dateTimeProviderRef`.
 
-## 2. Bật auditing cho Spring Data Neo4j
+## 2. Enabling Auditing for Spring Data Neo4j
 
-Các annotation auditing được đặt trong `org.springframework.data.annotation`:
+Auditing annotations live in `org.springframework.data.annotation`:
 
 ```java
 import java.time.Instant;
@@ -88,7 +88,7 @@ public class Document {
 }
 ```
 
-Khai báo repository:
+Repository declaration:
 
 ```java
 import com.example.graph.domain.Document;
@@ -99,7 +99,7 @@ public interface DocumentRepository extends Neo4jRepository<Document, Long> {
 }
 ```
 
-Auditing phải được bật trong cấu hình Spring:
+Auditing must be enabled in Spring configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -111,13 +111,13 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Nếu chưa bật `@EnableNeo4jAuditing`, chỉ đặt `@CreatedDate` hoặc `@LastModifiedDate` trên entity không đủ để Spring tự điền các trường đó.
+If `@EnableNeo4jAuditing` is not enabled, merely placing `@CreatedDate` or `@LastModifiedDate` on an entity is not enough for Spring to automatically populate those fields.
 
-Các trường thời gian có thể dùng các kiểu ngày giờ JDK như `Instant`, `LocalDateTime`, `ZonedDateTime`, `OffsetDateTime`, `LocalDate`, `LocalTime`, `OffsetTime`, cùng `long`, `Long` và các kiểu legacy như `Date`, `Calendar`. Nên chọn kiểu theo ý nghĩa nghiệp vụ thay vì chỉ theo định dạng hiển thị.
+Time fields can use JDK date-time types such as `Instant`, `LocalDateTime`, `ZonedDateTime`, `OffsetDateTime`, `LocalDate`, `LocalTime`, `OffsetTime`, as well as `long`, `Long`, and legacy types like `Date` and `Calendar`. Choose the type based on business semantics rather than just display formatting.
 
-## 3. Cấu hình DateTimeProvider qua dateTimeProviderRef
+## 3. Configuring DateTimeProvider via dateTimeProviderRef
 
-`@EnableNeo4jAuditing` có thuộc tính `dateTimeProviderRef` để chỉ định tên bean cung cấp thời gian. Ví dụ:
+`@EnableNeo4jAuditing` has a `dateTimeProviderRef` attribute to specify the bean name providing the time. Example:
 
 ```java
 import java.time.Clock;
@@ -149,29 +149,29 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Hai thành phần có vai trò khác nhau:
+The two components have distinct roles:
 
-- `Clock` là nguồn cung cấp thời gian. `Clock.systemUTC()` lấy thời điểm hiện tại theo UTC.
-- `DateTimeProvider` chuyển nguồn thời gian thành `Optional<TemporalAccessor>` mà Spring Data auditing sử dụng.
+- `Clock` is the time source. `Clock.systemUTC()` obtains the current instant in UTC.
+- `DateTimeProvider` converts the time source into an `Optional<TemporalAccessor>` used by Spring Data auditing.
 
-Tên `auditDateTimeProvider` trong `dateTimeProviderRef` phải khớp tên bean. Việc inject `Clock` giúp có thể thay nguồn thời gian trong test mà không phải thay đổi entity hoặc code nghiệp vụ.
+The name `auditDateTimeProvider` in `dateTimeProviderRef` must match the bean name. Injecting `Clock` allows swapping the time source in tests without modifying entities or business code.
 
-Nếu chỉ theo dõi ngày tạo và ngày cập nhật, không cần khai báo `AuditorAware`. `AuditorAware<T>` chỉ cần khi entity có `@CreatedBy` hoặc `@LastModifiedBy` để lấy người dùng hoặc tiến trình đã thực hiện thay đổi.
+If you only track creation and update dates, there is no need to declare an `AuditorAware`. `AuditorAware<T>` is only required when the entity has `@CreatedBy` or `@LastModifiedBy` to obtain the user or process performing the change.
 
-## 4. Ý nghĩa của modifyOnCreate và setDates
+## 4. Meaning of modifyOnCreate and setDates
 
-`@EnableNeo4jAuditing` có hai thuộc tính liên quan đến việc ghi thời gian:
+`@EnableNeo4jAuditing` has two attributes related to recording timestamps:
 
-| Thuộc tính | Mặc định | Ý nghĩa |
+| Attribute | Default | Meaning |
 |---|---:|---|
-| `modifyOnCreate` | `true` | Ghi cả thông tin sửa đổi ngay khi tạo entity |
-| `setDates` | `true` | Cho phép auditing điền các trường ngày giờ |
+| `modifyOnCreate` | `true` | Record modification info upon entity creation as well |
+| `setDates` | `true` | Allow auditing to populate date-time fields |
 
-Với `modifyOnCreate = true`, lúc tạo entity, cả `@CreatedDate` và `@LastModifiedDate` có thể nhận cùng một thời điểm. Đây là hành vi phù hợp khi ứng dụng muốn trường `lastModifiedAt` luôn có giá trị sau lần lưu đầu tiên.
+With `modifyOnCreate = true`, on entity creation, both `@CreatedDate` and `@LastModifiedDate` can receive the same timestamp. This is appropriate when the application wants `lastModifiedAt` to always have a value after the initial save.
 
-Nếu nghiệp vụ định nghĩa `lastModifiedAt` chỉ xuất hiện sau lần cập nhật đầu tiên sau khi tạo, dùng `modifyOnCreate = false`:
+If business rules define `lastModifiedAt` as appearing only after the first update following creation, use `modifyOnCreate = false`:
 
-Đây là cấu hình thay thế cho cấu hình ở phần trước; giữ bean `Clock` và `DateTimeProvider` hiện có trong cùng cấu hình:
+This is an alternative configuration to the previous section; keep the existing `Clock` and `DateTimeProvider` beans in the same configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -183,39 +183,39 @@ import org.springframework.data.neo4j.config.EnableNeo4jAuditing;
     modifyOnCreate = false
 )
 public class Neo4jAuditingConfiguration {
-    // Clock và DateTimeProvider được khai báo như ví dụ trước.
+    // Clock and DateTimeProvider are declared as in the previous example.
 }
 ```
 
-`setDates = false` tắt việc auditing tự điền các trường ngày giờ. Chỉ chọn cấu hình này khi ứng dụng có cơ chế khác chịu trách nhiệm ghi các giá trị đó, chẳng hạn callback riêng hoặc logic ở database. Không tắt `setDates` nếu đang mong đợi `@CreatedDate` và `@LastModifiedDate` được tự động cập nhật.
+`setDates = false` disables automatic population of date-time fields by auditing. Choose this setting only when the application has another mechanism responsible for writing those values, such as a custom callback or database-level logic. Do not disable `setDates` if you expect `@CreatedDate` and `@LastModifiedDate` to be updated automatically.
 
-## 5. CurrentDateTimeProvider và múi giờ mặc định
+## 5. CurrentDateTimeProvider and the Default Timezone
 
-`CurrentDateTimeProvider` mặc định tạo `LocalDateTime`. `LocalDateTime` biểu diễn ngày và giờ trên đồng hồ, nhưng không lưu múi giờ hoặc offset. Khi tạo bằng `LocalDateTime.now()` mà không truyền `Clock`, Java sử dụng system clock cùng múi giờ mặc định của máy.
+The default `CurrentDateTimeProvider` produces a `LocalDateTime`. `LocalDateTime` represents a date and time on a wall clock, without storing a timezone or offset. When created via `LocalDateTime.now()` without passing a `Clock`, Java uses the system clock with the machine's default timezone.
 
-Điều này có thể tạo ra khác biệt giữa các môi trường. Ví dụ, một node ứng dụng chạy với múi giờ UTC có thể ghi `2026-05-10T03:00`, trong khi node khác chạy với múi giờ Việt Nam có thể ghi `2026-05-10T10:00` cho cùng một thời điểm thực tế. Hai giá trị `LocalDateTime` này không chứa thông tin để xác định chúng có cùng instant hay không.
+This can introduce discrepancies across environments. For example, an application node running with the UTC timezone might record `2026-05-10T03:00`, while another node running with the Vietnam timezone might record `2026-05-10T10:00` for the exact same actual moment. These two `LocalDateTime` values contain no information to determine whether they represent the same instant.
 
-Khi ứng dụng chạy trên nhiều container, máy chủ hoặc vùng triển khai, không nên để timestamp audit phụ thuộc vào cấu hình múi giờ mặc định của từng máy. Hãy chọn một chính sách thống nhất và thể hiện chính sách đó trong kiểu dữ liệu cùng `DateTimeProvider`.
+When an application runs across multiple containers, servers, or deployment regions, do not let audit timestamps depend on each machine's default timezone configuration. Choose a consistent policy and express that policy in both the data type and `DateTimeProvider`.
 
-## 6. Phân biệt Instant, LocalDateTime và ZonedDateTime
+## 6. Distinguishing Instant, LocalDateTime, and ZonedDateTime
 
-Ba kiểu thường gặp thể hiện ba ý nghĩa khác nhau:
+Three common types express three different meanings:
 
-| Kiểu | Ý nghĩa | Có thông tin múi giờ? | Trường hợp phù hợp |
+| Type | Meaning | Has Timezone Info? | Suitable Use Case |
 |---|---|---|---|
-| `Instant` | Một điểm duy nhất trên dòng thời gian | Không lưu ZoneId; biểu diễn thời điểm UTC | Audit log, thời điểm tạo/cập nhật, sự kiện |
-| `LocalDateTime` | Ngày và giờ trên đồng hồ địa phương | Không | Lịch mở cửa, giờ hẹn địa phương khi zone được quản lý riêng |
-| `ZonedDateTime` | Ngày giờ cùng múi giờ và quy tắc zone | Có | Lịch nghiệp vụ cần giữ vùng thời gian như `Asia/Ho_Chi_Minh` hoặc `Europe/Paris` |
+| `Instant` | A single point on the timeline | Does not store ZoneId; represents a UTC instant | Audit logs, creation/update timestamps, events |
+| `LocalDateTime` | Date and time on a local wall clock | No | Opening hours, local appointments when zone is managed separately |
+| `ZonedDateTime` | Date and time with timezone and zone rules | Yes | Business schedules needing to preserve a timezone like `Asia/Ho_Chi_Minh` or `Europe/Paris` |
 
-Với audit timestamp, `Instant` thường là lựa chọn dễ so sánh nhất. Nó biểu diễn thời điểm trên cùng một timeline, không phụ thuộc vào nơi ứng dụng đang chạy.
+For audit timestamps, `Instant` is usually the easiest choice to compare. It represents an instant on a single unified timeline, regardless of where the application is running.
 
-`LocalDateTime` không thể tự xác định một instant nếu thiếu zone hoặc offset. Ví dụ `2026-05-10T10:00` có thể tương ứng với nhiều thời điểm khác nhau tùy múi giờ. Không dùng `LocalDateTime` làm timestamp toàn hệ thống nếu các thành phần cần so sánh thời điểm giữa nhiều vùng.
+`LocalDateTime` cannot uniquely identify an instant without a zone or offset. For example, `2026-05-10T10:00` can correspond to multiple different instants depending on the timezone. Do not use `LocalDateTime` as a system-wide timestamp if components need to compare points in time across regions.
 
-`ZonedDateTime` phù hợp khi chính vùng thời gian là một phần của dữ liệu nghiệp vụ. Ví dụ lịch hẹn lúc 09:00 tại `Asia/Ho_Chi_Minh` cần giữ quy tắc của zone, đặc biệt khi xử lý lịch ở những khu vực có thay đổi giờ mùa hè. Một offset cố định như `+07:00` không thay thế đầy đủ một `ZoneId` có quy tắc lịch sử và tương lai.
+`ZonedDateTime` is suitable when the timezone itself is part of the business data. For example, an appointment at 09:00 in `Asia/Ho_Chi_Minh` needs to preserve the zone's rules, especially when handling schedules in regions with daylight saving time transitions. A fixed offset like `+07:00` does not fully replace a `ZoneId` with historical and future rules.
 
-## 7. Vì sao Clock.systemUTC và Instant phù hợp cho audit?
+## 7. Why Clock.systemUTC and Instant Are Suitable for Auditing
 
-Trong cấu hình production:
+In a production configuration:
 
 ```java
 import java.time.Clock;
@@ -225,11 +225,11 @@ Clock clock = Clock.systemUTC();
 Instant now = Instant.now(clock);
 ```
 
-`Clock.systemUTC()` cung cấp nguồn thời gian theo UTC. `Instant.now(clock)` lấy một thời điểm tuyệt đối từ nguồn đó. Khi nhiều instance ứng dụng dùng cùng chính sách, các timestamp có thể so sánh trực tiếp mà không cần đoán múi giờ của máy đã ghi chúng.
+`Clock.systemUTC()` provides a time source in UTC. `Instant.now(clock)` obtains an absolute point in time from that source. When multiple application instances follow the same policy, timestamps can be compared directly without guessing the timezone of the machine that recorded them.
 
-`Clock.systemUTC()` chỉ thống nhất cách biểu diễn thời điểm, không đồng bộ đồng hồ vật lý giữa các máy. Với hệ thống nhiều instance, hạ tầng vẫn cần đồng bộ system clock bằng NTP hoặc dịch vụ thời gian tương đương. Nếu đồng hồ một node chạy nhanh hơn node khác, timestamp do hai node tạo vẫn có thể lệch nhau dù đều dùng UTC.
+`Clock.systemUTC()` only standardizes how instants are represented; it does not synchronize physical clocks across machines. In multi-instance systems, infrastructure still needs to synchronize system clocks using NTP or an equivalent time service. If one node's clock runs faster than another's, timestamps generated by the two nodes can still skew even though both use UTC.
 
-Nếu cần hiển thị cho người dùng tại Việt Nam, chuyển đổi ở lớp trình bày:
+If you need to display the time to users in Vietnam, convert at the presentation layer:
 
 ```java
 import java.time.Instant;
@@ -241,15 +241,15 @@ ZoneId userZone = ZoneId.of("Asia/Ho_Chi_Minh");
 ZonedDateTime displayTime = recordedAt.atZone(userZone);
 ```
 
-Giá trị lưu trữ vẫn là `Instant`; chỉ cách hiển thị được chuyển sang múi giờ người dùng. Không cộng thủ công bảy giờ vào `Instant` để tạo giờ địa phương.
+The stored value remains an `Instant`; only the display representation is converted to the user's timezone. Do not manually add seven hours to an `Instant` to create local time.
 
-Nếu cần giữ zone gốc trong dữ liệu, dùng `ZonedDateTime` hoặc lưu thêm `ZoneId` thành property riêng. Spring Data Neo4j ánh xạ `ZonedDateTime` sang Cypher `DateTime`; `Instant` cũng được ánh xạ sang Cypher `DateTime`. `LocalDateTime` được ánh xạ sang Cypher `LocalDateTime`, vốn không có thông tin zone.
+If you need to preserve the original zone in the data, use `ZonedDateTime` or store an additional `ZoneId` as a separate property. Spring Data Neo4j maps `ZonedDateTime` to Cypher `DateTime`; `Instant` is also mapped to Cypher `DateTime`. `LocalDateTime` is mapped to Cypher `LocalDateTime`, which has no zone information.
 
-## 8. Cấu hình provider cho nghiệp vụ cần múi giờ cụ thể
+## 8. Configuring a Provider for Business Logic Requiring a Specific Timezone
 
-Nếu audit field cần mang một vùng thời gian thay vì một instant, hãy tạo `Clock` với zone rõ ràng và trả về kiểu tương ứng:
+If an audit field needs to carry a timezone rather than an instant, create a `Clock` with an explicit zone and return the corresponding type:
 
-Đây là một cấu hình thay thế, trong đó auditing sử dụng provider trả về `ZonedDateTime`:
+This is an alternative configuration in which auditing uses a provider returning `ZonedDateTime`:
 
 ```java
 import java.time.Clock;
@@ -279,7 +279,7 @@ class BusinessTimeConfiguration {
 }
 ```
 
-Entity sử dụng `ZonedDateTime` cho trường audit tương ứng:
+The entity uses `ZonedDateTime` for the corresponding audit fields:
 
 ```java
 import java.time.ZonedDateTime;
@@ -287,7 +287,7 @@ import java.time.ZonedDateTime;
 import org.springframework.data.annotation.CreatedDate;
 import org.springframework.data.annotation.LastModifiedDate;
 
-// Các trường này nằm trong entity @Node.
+// These fields reside inside a @Node entity.
 @CreatedDate
 private ZonedDateTime createdAt;
 
@@ -295,11 +295,11 @@ private ZonedDateTime createdAt;
 private ZonedDateTime lastModifiedAt;
 ```
 
-Không cần tạo provider riêng cho từng múi giờ chỉ để định dạng dữ liệu khi trả API. Với audit toàn hệ thống, giữ `Instant` thường đơn giản hơn; chuyển sang zone người dùng khi hiển thị. Chỉ dùng `ZonedDateTime` khi zone có ý nghĩa cần lưu cùng sự kiện.
+There is no need to create a separate provider per timezone just to format data in API responses. For system-wide auditing, keeping `Instant` is usually simpler; convert to the user's zone when displaying. Use `ZonedDateTime` only when the zone is meaningful business data that must be stored with the event.
 
-## 9. Kiểm thử DateTimeProvider bằng Clock.fixed
+## 9. Testing DateTimeProvider with Clock.fixed
 
-`Clock.fixed(...)` luôn trả cùng một instant. Đây là cách đơn giản để test không phụ thuộc đồng hồ hệ thống:
+`Clock.fixed(...)` always returns the same instant. This is a simple way to write tests independent of the system clock:
 
 ```java
 import java.time.Clock;
@@ -328,11 +328,11 @@ class AuditDateTimeProviderTest {
 }
 ```
 
-Test này xác nhận provider trả đúng thời điểm đã định nghĩa. Nó không cần chờ, không cần `Thread.sleep()` và không bị ảnh hưởng bởi múi giờ mặc định của máy chạy test.
+This test verifies that the provider returns the configured instant. It does not wait, does not need `Thread.sleep()`, and is unaffected by the default timezone of the machine running the test.
 
-## 10. Dùng Clock có thể điều khiển để kiểm thử cả tạo và cập nhật
+## 10. Using an Adjustable Clock to Test Both Creation and Updates
 
-Để kiểm thử `@CreatedDate` và `@LastModifiedDate` qua nhiều lần lưu trong cùng application context, có thể tạo một `Clock` test cho phép thay instant hiện tại. Ví dụ dưới đây dùng `AtomicReference` để cập nhật thời gian an toàn giữa các bước test:
+To test `@CreatedDate` and `@LastModifiedDate` across multiple saves within the same application context, you can create a test `Clock` that allows changing the current instant. The example below uses `AtomicReference` to safely update the time between test steps:
 
 ```java
 import java.time.Clock;
@@ -375,7 +375,7 @@ final class AdjustableClock extends Clock {
 }
 ```
 
-Trong test configuration, cung cấp clock này làm bean `@Primary`. Bean `DateTimeProvider` trong cấu hình auditing sẽ nhận clock test thay vì `Clock.systemUTC()`:
+In the test configuration, provide this clock as a `@Primary` bean. The `DateTimeProvider` bean in the auditing configuration will receive the test clock instead of `Clock.systemUTC()`:
 
 ```java
 import java.time.Instant;
@@ -399,7 +399,7 @@ class AdjustableAuditTimeConfiguration {
 }
 ```
 
-Test có thể kiểm tra thời gian tạo và cập nhật:
+The test can verify both creation and modification times:
 
 ```java
 import java.time.Instant;
@@ -447,13 +447,13 @@ class DocumentAuditingIntegrationTest {
 }
 ```
 
-Đây là ví dụ integration test: `DocumentRepository`, `Neo4jAuditingConfiguration` và `AdjustableAuditTimeConfiguration` cần được nạp trong test context cùng Neo4j test database. Nếu dùng `@DataNeo4jTest`, import các cấu hình auditing và test clock vào slice test bằng `@Import`. `@Primary` giúp provider chọn clock test khi có cả bean production và bean test.
+This is an integration test example: `DocumentRepository`, `Neo4jAuditingConfiguration`, and `AdjustableAuditTimeConfiguration` must be loaded into the test context along with a Neo4j test database. When using `@DataNeo4jTest`, import the auditing and test clock configurations into the slice test using `@Import`. `@Primary` ensures the provider selects the test clock when both production and test beans exist.
 
-Với `modifyOnCreate = true`, lần lưu đầu đặt cả hai trường bằng `createdAt`. Lần lưu tiếp theo giữ nguyên `createdAt` và cập nhật `lastModifiedAt` theo instant mới. Nếu cấu hình `modifyOnCreate = false`, điều chỉnh expectation của lần lưu đầu để phù hợp với quy tắc nghiệp vụ.
+With `modifyOnCreate = true`, the initial save sets both fields to `createdAt`. Subsequent saves preserve `createdAt` and update `lastModifiedAt` to the new instant. If `modifyOnCreate = false` is configured, adjust the assertion for the initial save to match your business rules.
 
-## 11. Không dùng thời gian thực để so sánh trong test
+## 11. Do Not Compare Against Wall-Clock Time in Tests
 
-Một test như sau dễ chập chờn:
+A test like the following is prone to flakiness:
 
 ```java
 import java.time.Instant;
@@ -463,7 +463,7 @@ import com.example.graph.repository.DocumentRepository;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// Đoạn mã nằm trong test dùng AdjustableAuditTimeConfiguration ở phần trước.
+// This snippet is inside a test using AdjustableAuditTimeConfiguration from the previous section.
 Instant beforeSave = Instant.now();
 Document saved = repository.save(new Document("Draft"));
 Instant afterSave = Instant.now();
@@ -471,9 +471,9 @@ Instant afterSave = Instant.now();
 assertThat(saved.getCreatedAt()).isBetween(beforeSave, afterSave);
 ```
 
-Test phụ thuộc vào thời điểm thực, độ phân giải đồng hồ, thời gian thực thi và cách chuyển đổi timestamp. Khi chạy chậm, song song hoặc trên máy có clock khác nhau, lỗi có thể khó tái hiện.
+Such a test depends on wall-clock timing, clock resolution, execution duration, and timestamp conversion. When running slowly, in parallel, or on machines with different clocks, failures can be hard to reproduce.
 
-Với clock test được đặt tại một instant mong đợi, test có một giá trị chính xác để so sánh. Đoạn mã sau nằm trong test dùng `AdjustableAuditTimeConfiguration` ở phần trước:
+With a test clock set to an expected instant, the test has an exact value to compare against. The following snippet is inside a test using `AdjustableAuditTimeConfiguration` from the previous section:
 
 ```java
 Instant expected = Instant.parse("2026-05-10T03:00:00Z");
@@ -484,13 +484,13 @@ Document saved = repository.save(new Document("Draft"));
 assertThat(saved.getCreatedAt()).isEqualTo(expected);
 ```
 
-Tránh dùng `Thread.sleep()` để đợi `lastModifiedAt` khác `createdAt`. Điều khiển clock trực tiếp giúp test nhanh, ổn định và diễn đạt đúng điều kiện cần xác minh.
+Avoid using `Thread.sleep()` to wait for `lastModifiedAt` to differ from `createdAt`. Controlling the clock directly keeps tests fast, deterministic, and expressive of the exact condition under verification.
 
-## 12. Kiểm tra kiểu thời gian sau khi lưu vào Neo4j
+## 12. Verifying the Time Type After Persisting to Neo4j
 
-Auditing cập nhật thuộc tính trên entity trước khi SDN ghi dữ liệu. SDN có bộ chuyển đổi để ánh xạ các kiểu Java sang kiểu Cypher tương ứng:
+Auditing updates properties on the entity before SDN writes the data. SDN includes converters to map Java types to corresponding Cypher types:
 
-| Kiểu Java | Kiểu Cypher trong SDN |
+| Java Type | Cypher Type in SDN |
 |---|---|
 | `Instant` | `DateTime` |
 | `ZonedDateTime` | `DateTime` |
@@ -500,9 +500,9 @@ Auditing cập nhật thuộc tính trên entity trước khi SDN ghi dữ liệ
 | `LocalTime` | `LocalTime` |
 | `OffsetTime` | `Time` |
 
-Với `Instant`, ứng dụng lưu một thời điểm. Với `ZonedDateTime`, dữ liệu có thêm thông tin zone. Với `LocalDateTime`, database nhận giá trị ngày giờ không có zone. Hãy chọn kiểu Java đúng trước khi thiết kế query hoặc kiểm thử dữ liệu được lưu.
+With `Instant`, the application stores an instant. With `ZonedDateTime`, the data includes zone information. With `LocalDateTime`, the database receives a date-time value without a zone. Choose the right Java type before designing queries or testing persisted data.
 
-Có thể xác minh kiểu và giá trị bằng một truy vấn Cypher trong integration test:
+You can verify both type and value with a Cypher query in an integration test:
 
 ```cypher
 MATCH (d:Document {title: $title})
@@ -511,13 +511,13 @@ RETURN d.createdAt AS createdAt,
        valueType(d.createdAt) AS createdAtType
 ```
 
-Tên property trong graph phụ thuộc mapping của entity. Nếu dùng tên khác hoặc `@Property`, điều chỉnh query theo mapping đó. Việc kiểm tra trực tiếp hữu ích khi cần xác nhận dữ liệu có kiểu `DateTime` thay vì chuỗi ISO được tự ghép.
+Property names in the graph depend on entity mapping. If using different names or `@Property`, adjust the query to match that mapping. Direct inspection is helpful when confirming the stored data has the `DateTime` type rather than a manually concatenated ISO string.
 
-## 13. DateTimeProvider và auditing reactive
+## 13. DateTimeProvider and Reactive Auditing
 
-Spring Data Neo4j cũng hỗ trợ auditing cho reactive infrastructure. Bật auditing reactive bằng `@EnableReactiveNeo4jAuditing`:
+Spring Data Neo4j also supports auditing for reactive infrastructure. Enable reactive auditing with `@EnableReactiveNeo4jAuditing`:
 
-Trong cấu hình reactive, dùng annotation này thay cho `@EnableNeo4jAuditing` imperative. Bean `DateTimeProvider` vẫn có thể dùng cách tạo từ `Clock` ở phần trước.
+In reactive configurations, use this annotation instead of the imperative `@EnableNeo4jAuditing`. The `DateTimeProvider` bean can still use the `Clock`-based approach from earlier sections.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -529,9 +529,9 @@ class ReactiveNeo4jAuditingConfiguration {
 }
 ```
 
-`DateTimeProvider` vẫn cung cấp giá trị thời gian cho các trường ngày giờ. Nếu entity còn dùng `@CreatedBy` hoặc `@LastModifiedBy`, reactive infrastructure cần `ReactiveAuditorAware<T>` thay cho `AuditorAware<T>` để lấy principal từ reactive context.
+`DateTimeProvider` still supplies timestamps for date-time fields. If the entity also uses `@CreatedBy` or `@LastModifiedBy`, reactive infrastructure needs `ReactiveAuditorAware<T>` instead of `AuditorAware<T>` to retrieve the principal from the reactive context.
 
-Ví dụ `ReactiveAuditorAware` dùng Spring Security reactive:
+Example `ReactiveAuditorAware` using reactive Spring Security:
 
 ```java
 import org.springframework.data.domain.ReactiveAuditorAware;
@@ -550,45 +550,45 @@ class SecurityReactiveAuditorAware implements ReactiveAuditorAware<String> {
 }
 ```
 
-Không đọc `SecurityContextHolder` imperative trong reactive flow. Việc lấy auditor cần theo reactive context để không phụ thuộc thread đang thực thi publisher.
+Do not read the imperative `SecurityContextHolder` in a reactive flow. Retrieving the auditor should follow the reactive context so it does not depend on the thread executing the publisher.
 
-## 14. Khi nào cần BeforeBindCallback?
+## 14. When Is BeforeBindCallback Needed?
 
-`DateTimeProvider` là lựa chọn chuẩn khi mục tiêu là cung cấp thời gian cho `@CreatedDate` và `@LastModifiedDate`. Nếu cần logic phức tạp hơn trước khi entity được ghi, Spring Data Neo4j cho phép khai báo `BeforeBindCallback<T>`; reactive có `ReactiveBeforeBindCallback<T>`.
+`DateTimeProvider` is the standard choice when the goal is supplying timestamps for `@CreatedDate` and `@LastModifiedDate`. If more complex logic is required before an entity is written, Spring Data Neo4j allows declaring a `BeforeBindCallback<T>`; reactive applications have `ReactiveBeforeBindCallback<T>`.
 
-Callback có thể chỉnh entity hoặc trả về một instance mới trước khi SDN bind dữ liệu vào graph. Nhiều callback có thể được sắp thứ tự bằng `Ordered` hoặc `@Order`. Chỉ dùng callback cho quy tắc nghiệp vụ thực sự cần thiết; không tự triển khai lại `DateTimeProvider` bằng callback nếu chỉ cần thay nguồn thời gian.
+A callback can modify the entity or return a new instance before SDN binds data to the graph. Multiple callbacks can be ordered using `Ordered` or `@Order`. Only use callbacks for genuinely necessary business rules; do not reimplement `DateTimeProvider` with a callback if you only need to change the time source.
 
-Một truy vấn Cypher thô qua `Neo4jClient` không đi qua quy trình lưu entity của repository/template. Nếu cập nhật audit bằng Cypher trực tiếp, câu query cần tự đặt timestamp hoặc gọi một luồng ghi entity có auditing. Không giả định annotation trên class tự động chạy cho mọi câu lệnh Cypher thủ công.
+A raw Cypher query via `Neo4jClient` does not go through the repository/template entity persistence pipeline. If updating audit fields via direct Cypher, the query must set timestamps explicitly or invoke an entity persistence flow with auditing enabled. Do not assume class-level annotations automatically run for every manual Cypher statement.
 
-## 15. Những lỗi thường gặp
+## 15. Common Issues
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `@CreatedDate` luôn null | Chưa bật `@EnableNeo4jAuditing` hoặc auditing không chạy qua SDN entity persistence | Bật auditing và lưu qua repository/template |
-| Các server ghi timestamp khác nhau | Dùng `LocalDateTime` với timezone mặc định khác nhau | Dùng `Instant` và `Clock.systemUTC()` |
-| Test lúc pass lúc fail | So sánh với `Instant.now()` hoặc dùng `Thread.sleep()` | Inject `Clock.fixed()` hoặc clock điều khiển được |
-| Mất múi giờ gốc | Dùng `Instant` hoặc `LocalDateTime` trong khi nghiệp vụ cần ZoneId | Dùng `ZonedDateTime` hoặc lưu `ZoneId` riêng |
-| `@LastModifiedDate` có giá trị ngay lúc tạo | `modifyOnCreate` mặc định là `true` | Đặt `modifyOnCreate = false` nếu nghiệp vụ yêu cầu |
-| Không có tên người sửa | Có `@CreatedBy`/`@LastModifiedBy` nhưng chưa cấu hình auditor provider | Cung cấp `AuditorAware` hoặc `ReactiveAuditorAware` |
-| Test dùng nhầm clock production | Provider không inject `Clock` hoặc test clock không phải bean được chọn | Inject `Clock` theo constructor/bean và dùng `@Primary` trong test |
-| Timestamp dùng làm thứ tự tuyệt đối | Clock hệ thống có thể lệch hoặc hai thao tác có cùng timestamp | Dùng version, sequence hoặc ID riêng nếu cần thứ tự/định danh nghiêm ngặt |
+| `@CreatedDate` is always null | `@EnableNeo4jAuditing` not enabled or auditing not running through SDN entity persistence | Enable auditing and save via repository/template |
+| Servers record different timestamps | Using `LocalDateTime` with different default timezones | Use `Instant` and `Clock.systemUTC()` |
+| Flaky tests | Comparing against `Instant.now()` or using `Thread.sleep()` | Inject `Clock.fixed()` or an adjustable clock |
+| Original timezone lost | Using `Instant` or `LocalDateTime` when business logic requires ZoneId | Use `ZonedDateTime` or store `ZoneId` separately |
+| `@LastModifiedDate` populated on creation | `modifyOnCreate` defaults to `true` | Set `modifyOnCreate = false` if business rules require |
+| Modifier name missing | `@CreatedBy`/`@LastModifiedBy` present without configured auditor provider | Provide `AuditorAware` or `ReactiveAuditorAware` |
+| Tests accidentally use production clock | Provider does not inject `Clock` or test clock is not the selected bean | Inject `Clock` via constructor/bean and use `@Primary` in tests |
+| Timestamps used for strict ordering | System clocks can skew or two operations can share the same timestamp | Use a version, sequence, or separate ID when strict ordering/identity is needed |
 
-## 16. Nguyên tắc cần nhớ
+## 16. Rules to Remember
 
-- `DateTimeProvider#getNow()` trả `Optional<TemporalAccessor>` cho Spring Data auditing.
-- `CurrentDateTimeProvider` mặc định tạo `LocalDateTime`; giá trị này không mang múi giờ.
-- Bật auditing bằng `@EnableNeo4jAuditing` và chỉ định provider bằng `dateTimeProviderRef`.
-- Nếu chỉ ghi thời gian, không cần `AuditorAware`.
-- Dùng `Instant` cho timestamp audit cần so sánh trên một timeline chung.
-- Dùng `Clock.systemUTC()` trong production và inject `Clock` thay vì gọi `Instant.now()` trực tiếp trong provider.
-- Dùng `ZonedDateTime` hoặc lưu `ZoneId` riêng khi zone là dữ liệu nghiệp vụ cần giữ.
-- Dùng `Clock.fixed()` cho test xác định; dùng clock điều khiển được khi cần kiểm thử nhiều lần cập nhật.
-- `modifyOnCreate` mặc định là `true`; đặt `false` khi không muốn `@LastModifiedDate` được điền lúc tạo.
-- Không dùng timestamp làm khóa duy nhất hoặc bộ đếm thứ tự tuyệt đối.
+- `DateTimeProvider#getNow()` returns `Optional<TemporalAccessor>` for Spring Data auditing.
+- The default `CurrentDateTimeProvider` produces `LocalDateTime`; this value carries no timezone.
+- Enable auditing with `@EnableNeo4jAuditing` and specify the provider using `dateTimeProviderRef`.
+- If recording only timestamps, `AuditorAware` is not needed.
+- Use `Instant` for audit timestamps that need to be compared on a shared timeline.
+- Use `Clock.systemUTC()` in production and inject `Clock` instead of calling `Instant.now()` directly inside the provider.
+- Use `ZonedDateTime` or store `ZoneId` separately when the zone is business data that must be preserved.
+- Use `Clock.fixed()` for deterministic single-point tests; use an adjustable clock when testing multiple updates.
+- `modifyOnCreate` defaults to `true`; set it to `false` when you do not want `@LastModifiedDate` populated upon creation.
+- Do not use timestamps as unique keys or strict ordering counters.
 
-Khi cấu hình auditing, hãy quyết định rõ dữ liệu cần lưu là một instant hay một giờ địa phương có zone. `DateTimeProvider` cùng `Clock` cho phép tách chính sách thời gian khỏi code persistence, giúp mọi instance ghi timestamp nhất quán và giúp kiểm thử ngày giờ mà không phụ thuộc vào đồng hồ thực.
+When configuring auditing, decide clearly whether the data to be stored is an instant or a local wall-clock time with a zone. `DateTimeProvider` paired with `Clock` decouples time policy from persistence code, ensuring every instance records consistent timestamps and enabling date-time testing without relying on the real clock.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 – FAQ: How do I audit entities?](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j 8.2 – Auditing](https://docs.spring.io/spring-data/neo4j/reference/auditing.html)

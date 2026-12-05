@@ -1,24 +1,24 @@
-# KV v1, KV v2 và cách ánh xạ context theo ứng dụng, profile
+# KV v1, KV v2, and Context Mapping by Application and Profile
 
-Spring Cloud Config Server có thể lấy cấu hình từ HashiCorp Vault thông qua Vault Key/Value (KV) secrets engine. Thay vì lưu mọi giá trị trong Git, nhóm vận hành có thể đặt secret theo từng ứng dụng và profile trong Vault. Config Server dùng application name, profile và label của request để tìm đúng context, sau đó tổng hợp các giá trị thành Environment cho Config Client.
+Spring Cloud Config Server can retrieve configuration from HashiCorp Vault via the Vault Key/Value (KV) secrets engine. Instead of storing all values in Git, operations teams can place secrets by application and profile inside Vault. Config Server uses the request's application name, profile, and label to look up the right contexts, then aggregates the values into an Environment for the Config Client.
 
-Vault KV có hai phiên bản phổ biến. KV v1 lưu một giá trị hiện tại tại mỗi path và không quản lý lịch sử phiên bản. KV v2 lưu các version của secret, có metadata, soft delete và cơ chế kiểm soát ghi như Check-And-Set. Spring Cloud Config cần biết mount đang dùng KV v1 hay KV v2 để gọi đúng API. `kv-version` chọn phiên bản engine; label của Config Server có thể chọn version secret trong KV v2. Hai khái niệm này có vai trò khác nhau.
+Vault KV has two common versions. KV v1 stores a single current value at each path and does not maintain version history. KV v2 stores secret versions, supports metadata, soft delete, and write controls such as Check-And-Set. Spring Cloud Config needs to know whether a mount uses KV v1 or KV v2 in order to call the right API. `kv-version` selects the engine version; Config Server's label can select a secret version in KV v2. These two concepts serve different roles.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt data model và API path của Vault KV v1 với KV v2.
-- Cấu hình Vault backend trong Spring Cloud Config Server.
-- Ánh xạ application name, profile, default key và profile separator thành secret path.
-- Hiểu cách Config Server kết hợp cấu hình riêng ứng dụng với cấu hình dùng chung.
-- Dùng label để chọn version secret khi backend hỗ trợ.
-- Cấp quyền đọc Vault theo path và workload identity của Config Server.
-- Kiểm tra Environment response và xử lý lỗi khi context hoặc profile không khớp.
+- Distinguish the data model and API paths of Vault KV v1 versus KV v2.
+- Configure the Vault backend in Spring Cloud Config Server.
+- Map application name, profile, default key, and profile separator to secret paths.
+- Understand how Config Server combines application-specific configuration with shared configuration.
+- Use labels to select secret versions when supported by the backend.
+- Grant Vault read permissions by path and Config Server workload identity.
+- Inspect the Environment response and troubleshoot errors when contexts or profiles do not match.
 
-## 1. Vault KV là gì?
+## 1. What Is Vault KV?
 
-KV (Key/Value) secrets engine lưu một tập cặp khóa và giá trị tại một path. Ví dụ, context của `catalog-service` có thể chứa:
+The KV (Key/Value) secrets engine stores a set of key-value pairs at a path. For example, the context of `catalog-service` might contain:
 
 ```yaml
 spring:
@@ -30,7 +30,7 @@ catalog:
     timeout: 2s
 ```
 
-Trong Vault, các giá trị thường được ghi dưới dạng JSON key/value. Ví dụ CLI:
+In Vault, values are typically written as JSON key/value pairs. CLI example:
 
 ```bash
 vault kv put secret/catalog-service,prod \
@@ -38,39 +38,39 @@ vault kv put secret/catalog-service,prod \
   catalog.search.timeout=2s
 ```
 
-Tên `secret` là mount path của KV engine. `catalog-service,prod` là path của context theo quy ước profile separator mặc định trong ví dụ. Vault không bắt buộc phải dùng tên mount `secret`; có thể mount engine dưới một tên khác.
+`secret` is the mount path of the KV engine. `catalog-service,prod` is the context path following the default profile separator convention in the example. Vault does not require the mount name to be `secret`; the engine can be mounted under another name.
 
-Vault KV lưu dữ liệu tĩnh. Nó phù hợp với password ứng dụng, API key và cấu hình nhạy cảm do nhóm vận hành quản lý. Nếu cần credential ngắn hạn có lease và khả năng revoke tự động, hãy đánh giá các secrets engine động như Database hoặc PKI; KV không tự cấp lease cho từng giá trị.
+Vault KV stores static data. It is suitable for application passwords, API keys, and sensitive configuration managed by operations teams. If you need short-lived credentials with leases and automatic revocation, evaluate dynamic secrets engines such as Database or PKI; KV does not automatically issue leases per value.
 
-## 2. Khác biệt giữa KV v1 và KV v2
+## 2. Differences Between KV v1 and KV v2
 
-KV v1 và KV v2 có cách lưu trữ và API khác nhau:
+KV v1 and KV v2 have different storage models and APIs:
 
-| Đặc điểm | KV v1 | KV v2 |
+| Feature | KV v1 | KV v2 |
 |---|---|---|
-| Version history | Không có lịch sử version tích hợp | Có version cho mỗi lần ghi secret. |
+| Version history | No built-in version history | Maintains a version for each secret write. |
 | Data API path | `/v1/{mount}/{path}` | `/v1/{mount}/data/{path}` |
-| Metadata API | Không có metadata version như KV v2 | `/v1/{mount}/metadata/{path}` |
-| Xóa dữ liệu | Xóa giá trị tại path | Có soft delete theo version, undelete và destroy. |
-| Check-And-Set | Không có CAS tích hợp | Có thể yêu cầu CAS để tránh ghi đè ngoài ý muốn. |
-| Retention | Không có version retention | Có thể đặt `max_versions` và chính sách xóa version. |
+| Metadata API | No version metadata like KV v2 | `/v1/{mount}/metadata/{path}` |
+| Data deletion | Deletes the value at the path | Supports per-version soft delete, undelete, and destroy. |
+| Check-And-Set | No built-in CAS | Can require CAS to prevent accidental overwrites. |
+| Retention | No version retention | Supports `max_versions` and version deletion policies. |
 
-KV v2 thêm lớp `data` trong API path và lưu metadata version riêng. Tuy nhiên, khi dùng Vault CLI, người vận hành vẫn thao tác theo logical path như `secret/catalog-service,prod`; CLI tự gọi API `data` phù hợp. Spring Cloud Config cũng xử lý khác biệt API dựa trên cấu hình `kv-version`.
+KV v2 inserts a `data` layer in the API path and stores version metadata separately. However, when using the Vault CLI, operators still work with logical paths such as `secret/catalog-service,prod`; the CLI automatically calls the appropriate `data` API. Spring Cloud Config also handles API differences based on the `kv-version` setting.
 
-### API path minh họa
+### Illustrative API Paths
 
-Với mount `secret` và context `catalog-service,prod`:
+With mount `secret` and context `catalog-service,prod`:
 
 ```text
 KV v1: GET /v1/secret/catalog-service,prod
 KV v2: GET /v1/secret/data/catalog-service,prod
 ```
 
-Khi cấu hình Config Server, đặt `backend: secret` và `kv-version: 2`. Không tự thêm `/data` vào `backend`; đó là thành phần API path mà client Vault tự xử lý theo phiên bản engine.
+When configuring Config Server, set `backend: secret` and `kv-version: 2`. Do not manually add `/data` to `backend`; that is an API path segment handled automatically by the Vault client based on the engine version.
 
-## 3. Cấu hình Vault backend trong Config Server
+## 3. Configuring the Vault Backend in Config Server
 
-Spring Cloud Config Server có Vault Environment Repository. Ví dụ cấu hình một Vault KV v2 mount:
+Spring Cloud Config Server includes a Vault Environment Repository. Example configuration for a Vault KV v2 mount:
 
 ```yaml
 spring:
@@ -89,23 +89,23 @@ spring:
           token: ${CONFIG_SERVER_VAULT_TOKEN}
 ```
 
-Các thuộc tính quan trọng:
+Key properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `host`, `port`, `scheme` | Địa chỉ Vault API và giao thức kết nối. Production nên dùng HTTPS. |
-| `backend` | Tên mount của KV engine, ví dụ `secret`. |
-| `default-key` | Tên context dùng chung khi không có application-specific value; mặc định thường là `application`. |
-| `profile-separator` | Ký tự nối application name với profile trong path; mặc định là dấu phẩy. |
-| `kv-version` | Phiên bản KV engine, `1` hoặc `2`. |
-| `authentication` | Cơ chế xác thực Config Server với Vault. |
-| `token` | Token Vault nếu dùng phương thức TOKEN. |
+| `host`, `port`, `scheme` | Vault API address and connection protocol. Production should use HTTPS. |
+| `backend` | Mount name of the KV engine, e.g., `secret`. |
+| `default-key` | Shared context name when there is no application-specific value; defaults to `application`. |
+| `profile-separator` | Character joining the application name and profile in the path; defaults to a comma. |
+| `kv-version` | KV engine version, `1` or `2`. |
+| `authentication` | Authentication mechanism between Config Server and Vault. |
+| `token` | Vault token if using the TOKEN method. |
 
-`CONFIG_SERVER_VAULT_TOKEN` phải được cấp từ secret manager hoặc workload platform. Không đặt token thật trong Git, Dockerfile, image hoặc file cấu hình được commit. Tên thuộc tính và các phương thức xác thực khả dụng có thể thay đổi theo release train; đối chiếu phiên bản Spring Cloud Config đang dùng trước khi triển khai.
+`CONFIG_SERVER_VAULT_TOKEN` must be supplied from a secret manager or workload platform. Do not put real tokens in Git, Dockerfiles, container images, or committed configuration files. Property names and available authentication methods may vary by release train; verify against your Spring Cloud Config version before deploying.
 
-## 4. Ánh xạ application name và profile thành context path
+## 4. Mapping Application Name and Profile to Context Paths
 
-Config Client thường khai báo tên ứng dụng bằng `spring.application.name`. Ví dụ:
+A Config Client typically declares its application name via `spring.application.name`. For example:
 
 ```yaml
 spring:
@@ -115,7 +115,7 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Khi client yêu cầu cấu hình cho profile `prod`, Config Server dùng tên ứng dụng và profile để tìm các context tương ứng trong Vault. Với `backend: secret`, `default-key: application` và `profile-separator: ','`, các path logic thường có dạng:
+When the client requests configuration for the `prod` profile, Config Server uses the application name and profile to look up the corresponding contexts in Vault. With `backend: secret`, `default-key: application`, and `profile-separator: ','`, the logical paths typically take the form:
 
 ```text
 secret/catalog-service,prod
@@ -124,18 +124,18 @@ secret/application,prod
 secret/application
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `secret/catalog-service,prod`: cấu hình riêng của `catalog-service` cho profile `prod`.
-- `secret/catalog-service`: cấu hình mặc định riêng của ứng dụng.
-- `secret/application,prod`: cấu hình dùng chung cho profile `prod`.
-- `secret/application`: cấu hình dùng chung mặc định.
+- `secret/catalog-service,prod`: configuration specific to `catalog-service` for the `prod` profile.
+- `secret/catalog-service`: default configuration specific to the application.
+- `secret/application,prod`: shared configuration for the `prod` profile.
+- `secret/application`: default shared configuration.
 
-Các path này mô tả quy ước ánh xạ của Vault backend. Config Server có thể tạo nhiều `PropertySource` từ các context tìm được. Khi cùng một khóa xuất hiện ở nhiều context, hãy kiểm tra thứ tự `propertySources` trong Environment response của phiên bản đang chạy để xác nhận giá trị nào có ưu tiên cao nhất.
+These paths illustrate the Vault backend's mapping convention. Config Server can create multiple `PropertySource` instances from the discovered contexts. When the same key appears in multiple contexts, inspect the order of `propertySources` in the Environment response of your running version to confirm which value has the highest precedence.
 
-## 5. default-key và cấu hình dùng chung
+## 5. default-key and Shared Configuration
 
-`default-key` xác định tên context dùng chung thay cho tên ứng dụng. Giá trị mặc định thường là `application`. Nếu đặt:
+`default-key` specifies the shared context name instead of the application name. The default value is usually `application`. If you set:
 
 ```yaml
 spring:
@@ -146,29 +146,29 @@ spring:
           default-key: platform
 ```
 
-thì context dùng chung sẽ dùng `platform`, ví dụ:
+then the shared context will use `platform`, for example:
 
 ```text
 secret/platform
 secret/platform,prod
 ```
 
-Điều này cho phép nhóm nền tảng duy trì giá trị mặc định chung mà không cần sao chép vào từng ứng dụng. Chỉ thay `default-key` khi đã thống nhất quy ước path với nhóm quản lý Vault và các client.
+This allows the platform team to maintain shared defaults without duplicating them across every application. Only change `default-key` after aligning path conventions with the Vault administration team and clients.
 
-Một thiết kế thường gặp:
+A common layout:
 
-| Context | Nội dung phù hợp |
+| Context | Appropriate content |
 |---|---|
-| `secret/application` | Cấu hình mặc định dùng chung cho mọi ứng dụng. |
-| `secret/application,prod` | Giá trị chung cho các ứng dụng ở production. |
-| `secret/catalog-service` | Cấu hình mặc định riêng Catalog. |
-| `secret/catalog-service,prod` | Cấu hình riêng Catalog ở production. |
+| `secret/application` | Default configuration shared across all applications. |
+| `secret/application,prod` | Shared values for applications in production. |
+| `secret/catalog-service` | Default configuration specific to Catalog. |
+| `secret/catalog-service,prod` | Configuration specific to Catalog in production. |
 
-Không đưa mọi secret vào context chung nếu không phải mọi workload đều cần chúng. Cấu hình chung nên chứa giá trị thật sự dùng chung; secret riêng ứng dụng nên nằm trong path riêng để policy có thể giới hạn quyền đọc.
+Do not put every secret into the shared context if not all workloads need them. Shared configuration should hold genuinely shared values; application-specific secrets should reside in dedicated paths so policies can restrict read access.
 
-## 6. profile-separator và quy ước đặt tên
+## 6. profile-separator and Naming Conventions
 
-`profile-separator` xác định ký tự nối tên ứng dụng với profile. Mặc định là dấu phẩy. Ví dụ:
+`profile-separator` defines the character joining the application name and the profile. The default is a comma. For example:
 
 ```yaml
 spring:
@@ -179,24 +179,24 @@ spring:
           profile-separator: '-'
 ```
 
-Với separator là dấu gạch ngang, context production của Catalog có thể được ánh xạ thành:
+With a hyphen separator, Catalog's production context can be mapped to:
 
 ```text
 secret/catalog-service-prod
 secret/application-prod
 ```
 
-Separator cần thống nhất giữa Config Server và quy ước đặt path trong Vault. Nếu thay separator sau khi đã có dữ liệu, Config Server sẽ tìm path theo quy tắc mới; secret cũ có thể trở nên không được tìm thấy.
+The separator must be consistent between Config Server and the path conventions in Vault. If you change the separator after data already exists, Config Server will look up paths using the new rule; old secrets may no longer be found.
 
-Tránh dùng tên application hoặc profile có ký tự làm path khó đọc, mơ hồ hoặc không phù hợp policy. Đặt tên ngắn, ổn định, chữ thường và dùng cùng quy ước giữa `spring.application.name`, profile triển khai, Vault path và policy.
+Avoid application or profile names containing characters that make paths hard to read, ambiguous, or incompatible with policies. Use short, stable, lowercase names and keep the same convention across `spring.application.name`, deployment profiles, Vault paths, and policies.
 
-## 7. Nhiều profile và precedence
+## 7. Multiple Profiles and Precedence
 
-Một ứng dụng có thể chạy với nhiều profile, ví dụ `prod,observability`. Config Client gửi danh sách profile đến Config Server. Vault backend sử dụng application và profile để tìm các context tương ứng; cách ghép profile phụ thuộc `profile-separator` và phiên bản backend.
+An application can run with multiple profiles, such as `prod,observability`. Config Client sends the list of profiles to Config Server. The Vault backend uses the application and profiles to locate the corresponding contexts; how profiles are joined depends on `profile-separator` and the backend version.
 
-Không nên tự giả định một context duy nhất sẽ đại diện cho mọi profile. Hãy kiểm tra path thực tế được truy vấn và `profiles`/`propertySources` trong Environment response. Nếu một khóa được định nghĩa ở cả context chung và context riêng, kết quả cuối cùng phụ thuộc thứ tự repository sources do Config Server trả về.
+Do not assume a single context will represent all profiles. Inspect the actual paths queried and `profiles`/`propertySources` in the Environment response. If a key is defined in both a shared context and a specific context, the final result depends on the order of repository sources returned by Config Server.
 
-Ví dụ minh họa các giá trị:
+Illustrative example values:
 
 | Context | `catalog.search.timeout` |
 |---|---|
@@ -205,11 +205,11 @@ Ví dụ minh họa các giá trị:
 | `secret/catalog-service` | `3s` |
 | `secret/catalog-service,prod` | `2s` |
 
-Mong muốn thường là giá trị riêng ứng dụng/profile (`2s`) ghi đè mặc định dùng chung (`5s`). Hãy xác nhận thứ tự nguồn thực tế bằng Environment API, thay vì chỉ dựa vào thứ tự path trong bảng minh họa. Khi một khóa nhạy cảm xuất hiện ở nhiều nơi, nên loại bỏ bản sao không cần thiết để giảm nhầm lẫn và rủi ro ghi đè.
+The desired behavior is usually for the application/profile-specific value (`2s`) to override the shared default (`5s`). Confirm the actual source order via the Environment API rather than relying solely on the row order in an illustrative table. When a sensitive key appears in multiple places, remove unnecessary duplicates to reduce confusion and override risks.
 
-## 8. KV v1: lưu một giá trị hiện tại tại mỗi path
+## 8. KV v1: Storing a Single Current Value per Path
 
-KV v1 phù hợp với hệ thống đơn giản cần đọc secret theo path và không yêu cầu version history từ Vault. Ví dụ ghi secret:
+KV v1 is suited for simple systems that need to read secrets by path and do not require version history from Vault. Example writing a secret:
 
 ```bash
 vault secrets enable -path=secret kv
@@ -219,19 +219,19 @@ vault kv put secret/catalog-service,prod \
   spring.datasource.password='replace-with-secret-from-secure-input'
 ```
 
-Trong KV v1, mỗi path lưu một map key/value hiện tại. Khi cập nhật path, dữ liệu được ghi tại path đó thay thế nội dung theo semantics của thao tác write; nếu cần giữ lại các khóa cũ, hãy đọc và gửi lại đầy đủ map cần duy trì.
+In KV v1, each path stores a single current key/value map. When updating a path, the data written at that path replaces its content according to write semantics; if existing keys need to be preserved, read and resend the full map to retain.
 
-KV v1 không cung cấp version history tích hợp. Nếu ghi nhầm password hoặc xóa một key, khả năng khôi phục phụ thuộc backup hoặc hệ thống quản lý phiên bản bên ngoài. Cần có quy trình backup, audit và kiểm thử restore riêng.
+KV v1 provides no built-in version history. If a password is overwritten by mistake or a key is deleted, recovery depends on backups or an external versioning system. Separate backup, audit, and restore-testing processes are required.
 
-## 9. KV v2: version, metadata và CAS
+## 9. KV v2: Versions, Metadata, and CAS
 
-KV v2 phù hợp khi cần lịch sử secret, rollback theo version và kiểm soát ghi. Bật engine:
+KV v2 is suited when secret history, version-based rollback, and write controls are needed. Enable the engine:
 
 ```bash
 vault secrets enable -path=secret kv-v2
 ```
 
-Ghi một version mới:
+Write a new version:
 
 ```bash
 vault kv put secret/catalog-service,prod \
@@ -239,46 +239,46 @@ vault kv put secret/catalog-service,prod \
   spring.datasource.password='replace-with-secret-from-secure-input'
 ```
 
-Mỗi lần ghi tạo một version mới. Có thể xem metadata/version bằng lệnh Vault CLI phù hợp, ví dụ:
+Each write creates a new version. You can inspect metadata/versions with the appropriate Vault CLI command, for example:
 
 ```bash
 vault kv metadata get secret/catalog-service,prod
 ```
 
-KV v2 hỗ trợ Check-And-Set (CAS) để ngăn một writer ghi đè nếu version hiện tại không còn là version mà writer mong đợi. Ví dụ:
+KV v2 supports Check-And-Set (CAS) to prevent a writer from overwriting data if the current version is no longer the version the writer expects. For example:
 
 ```bash
 vault kv put -cas=3 secret/catalog-service,prod \
   spring.datasource.username=catalog_app
 ```
 
-CAS giúp phát hiện cập nhật đồng thời, nhưng writer vẫn cần gửi đầy đủ dữ liệu cần giữ lại theo semantics của lệnh ghi. Không coi CAS là cơ chế phân quyền; policy vẫn quyết định ai được read, create, update, delete hoặc destroy.
+CAS helps detect concurrent updates, but the writer must still send the full data to retain according to write command semantics. Do not treat CAS as an authorization mechanism; policies still govern who can read, create, update, delete, or destroy.
 
-KV v2 có thể soft-delete một version, undelete version đã soft-delete hoặc destroy version vĩnh viễn. Lệnh `vault kv delete` thường soft-delete version hiện tại; `vault kv destroy` hủy nội dung của version chỉ định. Xóa metadata path có thể xóa toàn bộ lịch sử version, nên cần quyền rất hạn chế.
+KV v2 can soft-delete a version, undelete a soft-deleted version, or permanently destroy a version. The `vault kv delete` command normally soft-deletes the latest version; `vault kv destroy` removes the contents of the specified version. Deleting the metadata path can remove the entire version history, so it requires very tight permissions.
 
-## 10. Label và version của KV v2
+## 10. Labels and KV v2 Versions
 
-Config Server REST endpoint có dạng:
+The Config Server REST endpoint has the form:
 
 ```text
 /{application}/{profile}[/{label}]
 ```
 
-Với Vault KV v2, label có thể được dùng để chọn version của secret thay vì luôn đọc version mới nhất. Ví dụ request:
+With Vault KV v2, a label can be used to select a secret version instead of always reading the latest version. Example request:
 
 ```bash
 curl https://config.internal.example/catalog-service/prod/3
 ```
 
-Trong ví dụ, label `3` biểu thị version secret cần đọc theo hỗ trợ của Vault backend. Cần dùng label phù hợp với version tồn tại ở các path mà request cần truy cập. Không nhầm label của Vault KV v2 với Git branch hoặc tag; chúng là các khái niệm khác nhau.
+In the example, label `3` indicates the secret version to read as supported by the Vault backend. You must use a label matching versions that exist across the paths the request accesses. Do not confuse a Vault KV v2 label with a Git branch or tag; they are different concepts.
 
-KV v1 không có version history tích hợp, vì vậy không thể cung cấp semantics version như KV v2. Nếu ứng dụng cần rollback cấu hình theo label, hãy dùng KV v2 hoặc một cơ chế versioning bên ngoài đã được thiết kế rõ.
+KV v1 has no built-in version history, so it cannot provide version semantics like KV v2. If an application needs configuration rollback by label, use KV v2 or a well-designed external versioning mechanism.
 
-Trong production, nên ghi lại application, profile, label và version Vault đã phát hành. Khi cần rollback, chuyển request về version đã xác minh hoặc phát hành version secret mới chứa dữ liệu khôi phục, tùy chính sách và khả năng của backend.
+In production, record the application, profile, label, and Vault version released. When a rollback is needed, point requests back to a verified version or publish a new secret version containing the restored data, depending on policy and backend capabilities.
 
-## 11. Cấu hình Config Server với KV v1 và KV v2
+## 11. Configuring Config Server with KV v1 and KV v2
 
-Chỉ khác phiên bản KV trong thuộc tính `kv-version`; các thuộc tính kết nối và ánh xạ context vẫn theo cùng một quy ước.
+Only the KV version in the `kv-version` property differs; connection properties and context mapping follow the same convention.
 
 KV v1:
 
@@ -318,26 +318,26 @@ spring:
           token: ${CONFIG_SERVER_VAULT_TOKEN}
 ```
 
-Không đặt `kv-version: 2` nếu mount thực tế đang chạy KV v1. Khi không khớp, Config Server gọi sai API path và có thể nhận lỗi 404 hoặc lỗi định dạng response. Hãy xác nhận loại engine tại mount path trước khi bật backend.
+Do not set `kv-version: 2` if the actual mount runs KV v1. When mismatched, Config Server calls the wrong API path and may receive a 404 or response format error. Confirm the engine type at the mount path before enabling the backend.
 
-## 12. Xác thực Config Server với Vault
+## 12. Authenticating Config Server to Vault
 
-Config Server là workload truy cập Vault. Token hoặc credential dùng cho Vault phải thuộc về Config Server, không phải Config Client. Client chỉ gọi Config Server; Config Server đọc secret theo policy được cấp.
+Config Server is the workload accessing Vault. The token or credentials used for Vault must belong to Config Server, not the Config Client. Clients only call Config Server; Config Server reads secrets according to its granted policy.
 
-Một số phương thức xác thực thường dùng tùy phiên bản và môi trường:
+Commonly used authentication methods depending on version and environment:
 
-| Phương thức | Trường hợp sử dụng | Lưu ý |
+| Method | Use Case | Notes |
 |---|---|---|
-| Token | Môi trường nhỏ hoặc tích hợp đã có token cấp sẵn | Token cần TTL, policy hẹp và rotation. |
-| AppRole | Workload server cần xác thực bằng Role ID/Secret ID | Secret ID phải được cấp an toàn, có thể giới hạn thời gian/số lần dùng. |
-| Kubernetes auth | Config Server chạy trong Kubernetes | Dùng service account identity và Vault role/policy tương ứng. |
-| Cloud IAM auth | Workload chạy trên cloud có identity provider được Vault hỗ trợ | Ưu tiên workload identity thay cho key tĩnh khi khả dụng. |
+| Token | Small environments or integrations with a pre-issued token | Token needs a TTL, narrow policy, and rotation. |
+| AppRole | Server workloads authenticating with Role ID/Secret ID | Secret ID must be provisioned securely, with optional time/usage limits. |
+| Kubernetes auth | Config Server running inside Kubernetes | Uses the service account identity and matching Vault role/policy. |
+| Cloud IAM auth | Workloads running on clouds with a Vault-supported identity provider | Prefer workload identity over static keys when available. |
 
-Không sao chép token vào Config Client, không đặt token trong Git và không dùng root token cho ứng dụng. Cấp một danh tính riêng cho mỗi Config Server environment để có thể thu hồi quyền độc lập.
+Do not copy tokens to Config Clients, do not store tokens in Git, and do not use a root token for applications. Provision a separate identity for each Config Server environment so permissions can be revoked independently.
 
-## 13. Policy Vault theo application và profile
+## 13. Vault Policies by Application and Profile
 
-Policy cần cho phép Config Server đọc đúng các path cần thiết. Ví dụ minh họa với KV v1 mount `secret`:
+Policies must allow Config Server to read only the required paths. Illustrative example for a KV v1 mount `secret`:
 
 ```hcl
 path "secret/catalog-service*" {
@@ -349,7 +349,7 @@ path "secret/application*" {
 }
 ```
 
-Với KV v2, API data path có thêm segment `data`:
+With KV v2, the API data path includes the `data` segment:
 
 ```hcl
 path "secret/data/catalog-service*" {
@@ -361,17 +361,17 @@ path "secret/data/application*" {
 }
 ```
 
-Đây là policy minh họa cho Config Server cần đọc cấu hình Catalog và context dùng chung. Trong môi trường thật, hãy thu hẹp wildcard theo path và profile thực tế. Nếu backend hoặc tính năng đang dùng cần truy cập metadata endpoint, cấp thêm quyền metadata tối thiểu theo tài liệu Vault tương ứng; không cấp `list`, `create`, `update`, `delete` hoặc `sudo` nếu workload chỉ cần đọc.
+This is an illustrative policy for a Config Server that needs to read Catalog configuration and the shared context. In real environments, narrow wildcards to actual paths and profiles. If the backend or feature in use needs access to the metadata endpoint, grant minimal metadata permissions per the corresponding Vault documentation; do not grant `list`, `create`, `update`, `delete`, or `sudo` if the workload only needs read access.
 
-Lưu ý: Vault policy đánh giá API path, không phải logical path hiển thị trong lệnh CLI. Với KV v2, đọc dữ liệu cần quyền trên `secret/data/...`; quyền metadata là một path khác. Kiểm thử policy bằng token của Config Server trước khi triển khai.
+Note: Vault policies evaluate API paths, not the logical paths shown in CLI commands. With KV v2, reading data requires permissions on `secret/data/...`; metadata permissions use a different path. Test policies using Config Server's token before deploying.
 
-## 14. TLS, namespace và phân tách môi trường
+## 14. TLS, Namespaces, and Environment Isolation
 
-Kết nối Config Server đến Vault cần được bảo vệ bằng TLS. Config Server phải xác minh certificate và hostname của Vault; không dùng chế độ bỏ qua xác minh SSL trong production để xử lý lỗi CA.
+Config Server's connection to Vault must be protected with TLS. Config Server must verify Vault's certificate and hostname; do not disable SSL validation in production to work around CA errors.
 
-Nếu dùng Vault Enterprise, namespace có thể được cấu hình để request đi đúng tenant/namespace. Namespace không thay thế policy; workload vẫn cần policy đọc path trong namespace đó.
+If using Vault Enterprise, a namespace can be configured so requests target the proper tenant/namespace. Namespaces do not replace policies; workloads still need policies to read paths within that namespace.
 
-Tách mount hoặc namespace theo môi trường giúp giảm blast radius:
+Separating mounts or namespaces by environment helps reduce the blast radius:
 
 ```text
 secret-dev/...
@@ -379,77 +379,77 @@ secret-test/...
 secret-prod/...
 ```
 
-Hoặc dùng namespace và policy riêng cho dev, test, production. Không dùng cùng token có quyền đọc mọi môi trường cho tất cả Config Server instance. Nếu một ứng dụng test bị xâm nhập, danh tính của nó không nên có khả năng đọc secret production.
+Or use separate namespaces and policies for dev, test, and production. Do not reuse the same token with read access across all environments for every Config Server instance. If a test application is compromised, its identity must not be able to read production secrets.
 
-## 15. Kiểm tra Environment response và path được ánh xạ
+## 15. Inspecting the Environment Response and Mapped Paths
 
-Sau khi cấu hình Vault backend, gọi Environment endpoint của Config Server:
+After configuring the Vault backend, call Config Server's Environment endpoint:
 
 ```bash
 curl -H "Accept: application/json" \
   https://config.internal.example/catalog-service/prod
 ```
 
-Kiểm tra các trường `name`, `profiles`, `label`, `version` và `propertySources`. Mỗi `propertySource.name` giúp nhận diện context hoặc path đã đóng góp dữ liệu; `source` chứa các khóa được trả về.
+Check the `name`, `profiles`, `label`, `version`, and `propertySources` fields. Each `propertySource.name` helps identify the context or path that contributed data; `source` contains the returned keys.
 
-Quy trình kiểm tra:
+Verification steps:
 
-1. Xác nhận `spring.application.name` đúng với application path trong Vault.
-2. Xác nhận active profile và profile separator.
-3. Xác nhận `backend` trỏ đúng mount path và `kv-version` khớp engine.
-4. Kiểm tra Config Server có quyền đọc path application-specific và default-key.
-5. Kiểm tra label/version nếu request có label.
-6. Đọc thứ tự `propertySources` và xác nhận khóa trùng được ưu tiên đúng.
-7. Kiểm tra Config Client có nguồn local nào ghi đè giá trị từ Config Server hay không.
+1. Confirm `spring.application.name` matches the application path in Vault.
+2. Confirm active profiles and the profile separator.
+3. Confirm `backend` points to the right mount path and `kv-version` matches the engine.
+4. Check that Config Server has read permissions on the application-specific and default-key paths.
+5. Check the label/version if the request specifies a label.
+6. Read the order of `propertySources` and confirm duplicate keys take the expected precedence.
+7. Check whether the Config Client has any local source overriding values from Config Server.
 
-Không dump toàn bộ `source` vào log vì response có thể chứa password, token hoặc endpoint nội bộ. Khi chẩn đoán, chỉ ghi tên path, profile, label, version và tên khóa cần kiểm tra; che giá trị nhạy cảm.
+Do not dump the entire `source` into logs because the response may contain passwords, tokens, or internal endpoints. When troubleshooting, log only path names, profiles, labels, versions, and the specific key names under investigation; mask sensitive values.
 
-## 16. Lỗi thường gặp khi ánh xạ Vault context
+## 16. Common Errors When Mapping Vault Contexts
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| 404 hoặc không tìm thấy secret | Sai backend mount, application, profile hoặc separator | So sánh path logical trong Vault với application/profile của request. |
-| Lỗi API path khi dùng KV v2 | `kv-version` không khớp mount hoặc tự thêm `/data` vào backend | Đặt backend là mount path và `kv-version: 2`. |
-| 403 permission denied | Token thiếu quyền read trên API path | Kiểm tra policy `secret/data/...` với KV v2 hoặc `secret/...` với KV v1. |
-| Có cấu hình chung nhưng thiếu cấu hình riêng | Sai application name hoặc path riêng chưa được tạo | Kiểm tra `spring.application.name` và context `catalog-service,...`. |
-| Giá trị từ profile khác thắng | Separator, active profiles hoặc thứ tự PropertySource không như dự kiến | Kiểm tra profiles và response `propertySources`. |
-| Label không đọc được | KV v1 không có version hoặc version KV v2 không tồn tại | Xác nhận engine version và version secret tại path. |
-| Config Server không xác thực được | Token hết hạn, AppRole/Kubernetes role sai hoặc namespace không khớp | Kiểm tra auth method, identity và audit log Vault. |
-| TLS handshake lỗi | CA/hostname/certificate không hợp lệ | Cấu hình trust đúng; không tắt certificate validation. |
+| 404 or secret not found | Wrong backend mount, application, profile, or separator | Compare logical paths in Vault with the request's application/profile. |
+| API path error when using KV v2 | `kv-version` does not match mount or `/data` was added to backend | Set backend to the mount path and `kv-version: 2`. |
+| 403 permission denied | Token lacks read permission on the API path | Check `secret/data/...` policy for KV v2 or `secret/...` for KV v1. |
+| Shared config present but app-specific config missing | Wrong application name or app-specific path not created | Check `spring.application.name` and the `catalog-service,...` context. |
+| Value from another profile wins | Separator, active profiles, or PropertySource order not as expected | Check profiles and `propertySources` in the response. |
+| Label cannot be read | KV v1 has no versions or KV v2 version does not exist | Confirm engine version and secret version at the path. |
+| Config Server cannot authenticate | Expired token, wrong AppRole/Kubernetes role, or mismatched namespace | Check auth method, identity, and Vault audit logs. |
+| TLS handshake error | Invalid CA/hostname/certificate | Configure proper trust; do not disable certificate validation. |
 
-Hãy kiểm tra theo thứ tự: kết nối TLS → xác thực Vault → policy → mount/engine version → application/profile path → label/version → property source precedence. Trình tự này giúp tách lỗi kết nối khỏi lỗi ánh xạ context.
+Check in order: TLS connection → Vault authentication → policy → mount/engine version → application/profile path → label/version → property source precedence. This sequence separates connectivity issues from context-mapping issues.
 
-## 17. Quản lý secret lifecycle và rollback
+## 17. Managing the Secret Lifecycle and Rollbacks
 
-Với KV v2, version history hỗ trợ kiểm tra và khôi phục giá trị trước đó. Tuy nhiên, rollback secret không tự động đồng nghĩa rollback an toàn cho ứng dụng. Một password cũ có thể đã bị revoke ở database; một token cũ có thể đã hết hạn hoặc bị thu hồi.
+With KV v2, version history supports inspecting and restoring earlier values. However, rolling back a secret does not automatically guarantee a safe application rollback. An older password may already have been revoked in the database; an older token may have expired or been revoked.
 
-Quy trình phát hành nên gồm:
+A release workflow should include:
 
-1. Review thay đổi secret và xác định application/profile path bị ảnh hưởng.
-2. Ghi version mới trong Vault và giữ metadata phù hợp.
-3. Kiểm tra Config Server đọc được version mới bằng một Environment request.
-4. Phát refresh đến client theo rollout/canary đã định.
-5. Kiểm tra health, kết nối database/API và lỗi xác thực.
-6. Nếu cần rollback, xác minh secret version cũ còn hợp lệ ở hệ thống đích trước khi chọn lại version.
-7. Ghi nhận version, người thay đổi và thời điểm triển khai mà không ghi plaintext.
+1. Review secret changes and identify affected application/profile paths.
+2. Write the new version in Vault and retain appropriate metadata.
+3. Verify Config Server reads the new version via an Environment request.
+4. Trigger client refreshes following the planned rollout/canary schedule.
+5. Monitor health, database/API connectivity, and authentication errors.
+6. If rollback is necessary, verify the previous secret version is still valid on target systems before re-selecting it.
+7. Record the version, changer, and deployment timestamp without logging plaintext.
 
-Đặt `max_versions` và retention phù hợp để giữ đủ lịch sử cần thiết nhưng không lưu dữ liệu nhạy cảm lâu hơn chính sách. Hạn chế quyền `destroy` và xóa metadata vì đây là thao tác khó hoặc không thể khôi phục.
+Set `max_versions` and retention appropriately to keep enough history without retaining sensitive data longer than policy allows. Restrict `destroy` and metadata deletion permissions because these operations are difficult or impossible to recover from.
 
-## 18. Những điểm cần ghi nhớ
+## 18. Key Takeaways
 
-- Vault KV v1 lưu một giá trị hiện tại tại path; KV v2 có version history, metadata, soft delete và CAS.
-- Với KV v2, API data path có segment `/data/`; cấu hình Config Server vẫn dùng mount path trong `backend` và chọn `kv-version: 2`.
-- Config Server ánh xạ application, profile, `default-key` và `profile-separator` thành các Vault context path.
-- `default-key` thường là `application`, dùng cho cấu hình chung; application-specific path dành cho cấu hình riêng.
-- Label có thể chọn version secret với KV v2; không nhầm label này với Git branch/tag.
-- Config Server là workload xác thực với Vault; Config Client không cần giữ Vault token.
-- Policy phải cấp đúng quyền read trên API path: KV v1 và KV v2 có path khác nhau.
-- Xác nhận `propertySources`, version và path thực tế trước khi refresh client.
-- Bảo vệ Vault bằng TLS, workload identity, policy tối thiểu, audit và quy trình rotation/rollback.
+- Vault KV v1 stores a single current value at a path; KV v2 provides version history, metadata, soft delete, and CAS.
+- With KV v2, the API data path contains a `/data/` segment; Config Server configuration still uses the mount path in `backend` and sets `kv-version: 2`.
+- Config Server maps application, profile, `default-key`, and `profile-separator` to Vault context paths.
+- `default-key` is usually `application`, used for shared configuration; application-specific paths hold service-specific configuration.
+- Labels can select secret versions with KV v2; do not confuse these labels with Git branches/tags.
+- Config Server is the workload authenticating to Vault; Config Clients do not need to hold Vault tokens.
+- Policies must grant read permissions on the exact API paths: KV v1 and KV v2 have different paths.
+- Verify actual `propertySources`, versions, and paths before refreshing clients.
+- Protect Vault with TLS, workload identities, least-privilege policies, auditing, and rotation/rollback procedures.
 
-Khi tổ chức Vault context theo application và profile, một Config Server có thể phân phối cấu hình riêng và cấu hình dùng chung mà không buộc các ứng dụng phải biết cấu trúc nội bộ của Vault. Chọn đúng KV version, separator, policy và label giúp quá trình lấy secret có thể dự đoán, kiểm tra và rollback theo từng lần phát hành.
+When organizing Vault contexts by application and profile, a single Config Server can distribute both service-specific and shared configuration without forcing applications to know Vault's internal structure. Choosing the right KV version, separator, policies, and labels makes secret retrieval predictable, auditable, and rollback-capable per release.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config – Vault Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/vault-backend.html)
 - [HashiCorp Vault – KV Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/kv)

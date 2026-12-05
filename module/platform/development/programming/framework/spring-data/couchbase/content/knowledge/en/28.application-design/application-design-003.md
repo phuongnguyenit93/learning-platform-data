@@ -1,8 +1,8 @@
-# Tách mô hình API khỏi cấu trúc tài liệu lưu trữ
+# Decoupling API Models from Storage Document Structures
 
-## 1. Vấn đề: một JSON có thể phục vụ hai hợp đồng rất khác nhau
+## 1. The Problem: One JSON Shape Can Serve Two Very Different Contracts
 
-Xét một API bán hàng cung cấp:
+Consider a sales API offering:
 
 ```http
 POST /api/v1/orders
@@ -11,45 +11,45 @@ GET  /api/v1/orders?status=PAID
 PATCH /api/v1/orders/{id}/shipping-note
 ```
 
-Lúc mới xây, người phát triển có thể đưa trực tiếp `OrderDocument` vào `@RequestBody` và trả chính entity này làm response. Lợi ích trước mắt là ít class và ít mã chuyển đổi. Nhưng điều gì xảy ra khi đội dữ liệu đổi tên khóa JSON từ `customer_id` thành `buyer_id`, thêm metadata `@Version`, chuyển đơn sang collection khác hoặc bỏ trường giá vốn? API sẽ bị kéo theo thay đổi của **cách lưu**, trong khi client chỉ muốn xem hoặc đặt đơn.
+Early on, a developer might pass `OrderDocument` directly in `@RequestBody` and return that exact entity as the response. The immediate benefit is fewer classes and less conversion code. But what happens when the data team renames a JSON key from `customer_id` to `buyer_id`, adds `@Version` metadata, moves orders to another collection, or drops a cost-price field? The API gets dragged along by changes in **storage layout**, even though the client only wants to view or place an order.
 
-Hai loại hợp đồng này có mục tiêu khác nhau:
+These two contracts serve different goals:
 
-- **Hợp đồng API** trả lời: client được phép gửi những gì, nhận dữ liệu với tên/định dạng nào, cách xử lý phiên bản API, lỗi và phân quyền ra sao?
-- **Hợp đồng lưu trữ** trả lời: document có key nào, field JSON nào, type metadata nào, được đặt ở bucket/scope/collection nào, cách đọc/ghi và concurrency/TTL hoạt động thế nào?
+- **The API contract** answers: what is the client allowed to send, with what field names/formats is data returned, and how are API versioning, errors, and authorization handled?
+- **The storage contract** answers: what document key, JSON fields, and type metadata exist, which bucket/scope/collection holds it, and how do reads/writes, concurrency, and TTL behave?
 
-Bài thuộc chương **Thiết kế ứng dụng** của **SPRING_DATA_COUCHBASE**. Module này xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++; đồng thời học bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, API reactive để bảo đảm hiệu năng, nhất quán và khả năng vận hành. Tách mô hình API khỏi document là cách giữ các mối quan tâm này đúng ranh giới, tránh để một thay đổi tối ưu storage trở thành breaking change cho client.
+This lesson belongs to the **Application Design** chapter of **SPRING_DATA_COUCHBASE**. This module builds the Couchbase access layer using document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries, while covering buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability. Decoupling API models from stored documents keeps these concerns within proper boundaries, preventing a storage optimization from becoming a breaking change for clients.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt **request DTO**, **application command/result**, **domain model** và **persistence document**.
-2. Thiết kế mapper mà không cho client tự sửa `tenantId`, giá tiền, trạng thái hay CAS.
-3. Sử dụng `@Document`, `@Id`, `@Field`, `@Scope`, `@Collection`, `@Version` mà không đưa chúng vào hợp đồng REST.
-4. Xử lý `PATCH`, `null`, field vắng mặt và cập nhật một phần mà không làm mất dữ liệu nội bộ.
-5. Duy trì API khi đổi tên field, đổi schema document, di trú dữ liệu hoặc đổi cơ chế truy vấn.
-6. Kiểm thử riêng contract HTTP, mapper, truy vấn Couchbase, CAS/TTL và nhiều tenant.
+1. Distinguish **request DTO**, **application command/result**, **domain model**, and **persistence document**.
+2. Design mappers without allowing clients to alter `tenantId`, prices, statuses, or CAS.
+3. Use `@Document`, `@Id`, `@Field`, `@Scope`, `@Collection`, and `@Version` without leaking them into the REST contract.
+4. Handle `PATCH`, `null`, absent fields, and partial updates without losing internal data.
+5. Keep the API stable when renaming fields, evolving document schemas, migrating data, or changing query mechanisms.
+6. Test HTTP contracts, mappers, Couchbase queries, CAS/TTL, and multi-tenancy independently.
 
-> **Phạm vi phiên bản:** Ví dụ dùng Java 17+, Spring MVC và Spring Data Couchbase 5.x/6.x theo BOM phù hợp, Couchbase Java SDK 3.x; annotation validation sử dụng `jakarta.validation`. Code block là các mảnh tự chứa theo vai trò (không phải một project chạy được bằng cách nối tất cả block vào một file). Khi triển khai, kiểm chứng API và cách converter lưu trữ theo **phiên bản phụ thuộc thực tế**.
+> **Version scope:** Examples use Java 17+, Spring MVC, and Spring Data Couchbase 5.x/6.x per the matching BOM, Couchbase Java SDK 3.x; validation annotations use `jakarta.validation`. Code blocks are self-contained fragments by role (not a runnable project created by concatenating every block into one file). When implementing, verify APIs and storage converter behavior against your **actual dependency versions**.
 
-## 2. Bốn biểu diễn của cùng một đơn hàng
+## 2. Four Representations of the Same Order
 
-Ví dụ khách hàng muốn đặt hai sản phẩm SKU-42 với địa chỉ giao hàng. Hệ thống có thể cần bốn biểu diễn:
+Suppose a customer wants to order two SKU-42 items with a shipping address. The system may need four representations:
 
-| Mô hình | Sở hữu bởi | Mục đích | Ví dụ field |
+| Model | Owned by | Purpose | Example fields |
 | --- | --- | --- | --- |
-| `CreateOrderRequest` | Tầng API | Dữ liệu client **được phép yêu cầu** | `customerId`, `lines[sku,quantity]` |
-| `PlaceOrderCommand` / `Order` | Tầng application/domain | Diễn đạt nghiệp vụ, tenant đáng tin cậy, snapshot giá | `tenantId`, `lines`, `total`, `state` |
-| `OrderDocument` | Tầng persistence | Biểu diễn document lưu trong Couchbase | `tenant_id`, `buyer_id`, `total_amount`, `schema_version`, CAS |
-| `OrderResponse` | Tầng API | Dữ liệu client cần đọc theo contract | `id`, `customerId`, `total.amount`, `status`, `createdAt` |
+| `CreateOrderRequest` | API layer | Data the client **is allowed to propose** | `customerId`, `lines[sku,quantity]` |
+| `PlaceOrderCommand` / `Order` | Application/domain layer | Business intent, trusted tenant, price snapshot | `tenantId`, `lines`, `total`, `state` |
+| `OrderDocument` | Persistence layer | Document representation stored in Couchbase | `tenant_id`, `buyer_id`, `total_amount`, `schema_version`, CAS |
+| `OrderResponse` | API layer | Data the client needs to read per contract | `id`, `customerId`, `total.amount`, `status`, `createdAt` |
 
-Sơ đồ hướng đi:
+Direction diagram:
 
 ```mermaid
 flowchart LR
     HTTP["JSON HTTP request"]
     REQUEST["CreateOrderRequest"]
     COMMAND["PlaceOrderCommand"]
-    DOMAIN["Order (nghiệp vụ)"]
+    DOMAIN["Order (domain)"]
     DOCUMENT["OrderDocument (@Document)"]
     CB["Couchbase collection"]
     RESPONSE["OrderResponse"]
@@ -65,11 +65,11 @@ flowchart LR
     RESPONSE --> CLIENT
 ```
 
-Không phải hệ thống nào cũng cần tách đủ bốn class cho CRUD đơn giản. Tuy nhiên, **khi muốn domain độc lập storage**, một model/application command riêng giúp tránh Service phải biết annotation, tên JSON và lỗi SDK. Có thể rút gọn chỉ còn DTO + document + mapper cho một service nhỏ; điều kiện tiên quyết là **không đưa document thẳng ra HTTP** và business rules vẫn có nơi thực thi rõ ràng.
+Not every system needs all four classes for simple CRUD. However, **when you want the domain independent of storage**, a dedicated model/application command prevents the Service from knowing annotations, JSON field names, and SDK errors. A small service can condense down to DTO + document + mapper, provided **the document is never exposed directly over HTTP** and business rules still have a clear home.
 
-### 2.1. So sánh cùng một bản ghi qua hai JSON
+### 2.1. Comparing the Same Record Across Two JSON Shapes
 
-API response ổn định:
+Stable API response:
 
 ```json
 {
@@ -81,7 +81,7 @@ API response ổn định:
 }
 ```
 
-Document lưu trong `shop.sales.orders`:
+Document stored in `shop.sales.orders`:
 
 ```json
 {
@@ -99,28 +99,28 @@ Document lưu trong `shop.sales.orders`:
 }
 ```
 
-Đây chỉ là ví dụ về **hình dạng JSON**. Document key thực sự có thể là `order::store-01::7b2a` và không nằm trong body; CAS là metadata Couchbase và cũng không phải một field client được phép đặt. `_class` (type discriminator Spring Data) có thể được converter thêm tùy cấu hình. API ID `ord_7b2a` là một **public identifier**; ứng dụng có thể quyết định ánh xạ sang document key nội bộ, không bắt buộc public ID trùng key.
+This is only an example of **JSON shape**. The actual document key might be `order::store-01::7b2a` and live outside the body; CAS is Couchbase metadata and likewise not a client-settable field. `_class` (Spring Data's type discriminator) may be added by converters depending on configuration. The API ID `ord_7b2a` is a **public identifier**; the application can map it to an internal document key without requiring public IDs to match raw keys.
 
-Đổi `buyer_id` thành `customer_ref` hoặc chuyển `created_at_ms` sang một cấu trúc timestamp khác **không bắt buộc** làm đổi `customerId` hay `createdAt` trong API.
+Renaming `buyer_id` to `customer_ref` or switching `created_at_ms` to another timestamp structure **does not force** `customerId` or `createdAt` in the API to change.
 
-### 2.2. Bảng trường nào thuộc ranh giới nào
+### 2.2. Field Ownership Across Boundaries
 
-| Thông tin | Client gửi lúc tạo? | API trả? | Trong document? | Ai quyết định |
+| Information | Sent by client on create? | Returned by API? | In document? | Who decides |
 | --- | :---: | :---: | :---: | --- |
-| SKU, quantity | Có | Tùy endpoint | Có | Client đề xuất, Service validate |
-| `customerId` | Có, sau kiểm tra quyền | Có nếu được phép | `buyer_id` | API contract + authorization |
-| `tenantId` | **Không** | Thường không | `tenant_id` | Principal/Service |
-| Đơn giá, tổng tiền | **Không tin từ client** | Có | Có | PriceCatalog + business rule |
-| `status` | Không trong create | Có | `state` | State machine của Order |
-| `createdAt` | Không | Có dạng ISO-8601 | `created_at_ms` | Clock của server |
-| `@Version`/CAS | Không trong create | Có thể thành opaque ETag | Metadata KV | Couchbase/persistence |
-| `schema_version` | Không | Không | Có | Storage migration |
-| `internal_fraud_score` | Không | Không | Có nếu policy cho phép | Internal risk service |
-| TTL/expiry | Không tùy ý | Không mặc định | Metadata expiry | Data retention policy |
+| SKU, quantity | Yes | Depends on endpoint | Yes | Client proposes, Service validates |
+| `customerId` | Yes, after permission check | Yes if allowed | `buyer_id` | API contract + authorization |
+| `tenantId` | **No** | Usually no | `tenant_id` | Principal/Service |
+| Unit price, total | **Never trusted from client** | Yes | Yes | PriceCatalog + business rule |
+| `status` | No on create | Yes | `state` | Order state machine |
+| `createdAt` | No | Yes as ISO-8601 | `created_at_ms` | Server clock |
+| `@Version`/CAS | No on create | Can become an opaque ETag | KV metadata | Couchbase/persistence |
+| `schema_version` | No | No | Yes | Storage migration |
+| `internal_fraud_score` | No | No | Yes if policy permits | Internal risk service |
+| TTL/expiry | Never arbitrary | Not by default | Expiry metadata | Data retention policy |
 
-Tách mô hình không chỉ là đổi tên field. Nó là cơ chế **giảm quyền ghi ngoài ý muốn (mass assignment)** và bảo vệ contract lâu dài.
+Decoupling models is not merely renaming fields. It is a defense against **unintended write privileges (mass assignment)** and protects long-term contracts.
 
-## 3. Thiết kế package và chiều phụ thuộc
+## 3. Package Design and Dependency Direction
 
 ```text
 com.example.shop.orders
@@ -150,21 +150,21 @@ com.example.shop.orders
     └── CurrentTenant.java
 ```
 
-Hai nguyên tắc:
+Two principles:
 
-1. **API DTO không import `OrderDocument` và không chứa annotation Couchbase.** Repository không nhận `CreateOrderRequest` và không trả `ResponseEntity`.
-2. Nếu dùng **port/adapter**, tầng `application` định nghĩa `OrderStore` để tách data access; tầng `infrastructure` triển khai bằng Spring Data. Module nhỏ có thể để Service sử dụng `CouchbaseRepository` trực tiếp, nhưng khi đó domain/service sẽ phụ thuộc persistence nhiều hơn; lựa chọn phải có chủ đích.
+1. **API DTOs never import `OrderDocument` and never carry Couchbase annotations.** Repositories never accept `CreateOrderRequest` and never return `ResponseEntity`.
+2. When using **port/adapter**, the `application` layer defines `OrderStore` to decouple data access; `infrastructure` implements it using Spring Data. Small modules may let the Service use `CouchbaseRepository` directly, though doing so couples the domain/service more tightly to persistence—make that choice intentionally.
 
-Mapper cũng có **hai công việc khác nhau**:
+Mappers also have **two distinct jobs**:
 
-- `OrderApiMapper`: chuyển giữa HTTP DTO và command/view.
-- `OrderDocumentMapper`: chuyển giữa domain/application model và cấu trúc Couchbase.
+- `OrderApiMapper`: converts between HTTP DTOs and commands/views.
+- `OrderDocumentMapper`: converts between domain/application models and Couchbase structures.
 
-Không dùng một mapper khổng lồ mang cả `HttpServletRequest`, `Cluster` và `@Document` để làm mọi thứ.
+Never create one giant mapper holding `HttpServletRequest`, `Cluster`, and `@Document` to do everything.
 
-## 4. API request DTO: chỉ mô tả quyền đề xuất của client
+## 4. API Request DTOs: Describing Only What Clients May Propose
 
-### 4.1. DTO tạo đơn và validation
+### 4.1. Order Creation DTO and Validation
 
 ```java
 package com.example.shop.orders.api.dto;
@@ -187,11 +187,11 @@ public record CreateLineRequest(
 ) {}
 ```
 
-Mỗi `public record` trong ví dụ phải đặt ở **file Java riêng** khi đưa vào dự án. `@Valid` kích hoạt cascade validation của phần tử danh sách, và dự án cần có Bean Validation provider tương thích (ví dụ starter validation của Spring Boot).
+Each `public record` in the example belongs in **its own Java file** in a real project. `@Valid` triggers cascade validation on list elements, requiring a compatible Bean Validation provider (such as Spring Boot's validation starter).
 
-DTO **cố ý không có** `tenantId`, `total`, `status`, `createdAt`, `expiry`, `version`, `documentKey`. Nếu client gửi những field không được khai báo, cần xác định chính sách từ chối hoặc bỏ qua **một cách có kiểm soát** ở tầng JSON binding; không xem việc “DTO không có field” là đủ để mọi security issue được loại bỏ.
+The DTO **intentionally omits** `tenantId`, `total`, `status`, `createdAt`, `expiry`, `version`, and `documentKey`. If clients send undeclared fields, establish an explicit policy to reject or ignore them **intentionally** at JSON binding time; never assume "omitting a field from the DTO" alone eliminates all security issues.
 
-### 4.2. Request là syntax, command là ý định nghiệp vụ
+### 4.2. Request Is Syntax; Command Is Business Intent
 
 ```java
 package com.example.shop.orders.application;
@@ -211,9 +211,9 @@ public record PlaceOrderCommand(
 public record RequestedLine(String sku, int quantity) {}
 ```
 
-`trustedTenantId` đến từ principal hoặc đối tượng đã được application xác thực quyền tenant. Không đưa một `tenantId` từ request body vào command rồi tin đó là đúng. Command không có annotation `@RequestBody`, `@Field` hoặc dependency SDK: cùng use case có thể được gọi từ HTTP, queue consumer hoặc scheduled job.
+`trustedTenantId` comes from the principal or an object whose tenant permission has already been verified by the application. Never pass a `tenantId` from the request body into the command and trust it. Commands have no `@RequestBody`, `@Field`, or SDK dependencies: the same use case can be invoked from HTTP, queue consumers, or scheduled jobs.
 
-Khi nghiệp vụ có quyền xem/đặt đơn theo khách hàng cụ thể, tầng application cần thêm **authorization port**, không nhét điều kiện quyền truy cập vào Mapper:
+When business rules restrict reading/placing orders to specific customers, the application layer needs an **authorization port** rather than embedding permission checks in the Mapper:
 
 ```java
 public interface OrderAccessPolicy {
@@ -222,9 +222,9 @@ public interface OrderAccessPolicy {
 }
 ```
 
-Implementation phải ràng buộc hành động với **authenticated principal** hoặc context đáng tin cậy, không chỉ so sánh hai chuỗi được client gửi. Với job nội bộ không có HTTP principal, phải dùng actor/service identity có quyền được cấp rõ ràng.
+Implementations must bind actions to the **authenticated principal** or trusted context, not just compare two client-supplied strings. Internal jobs without an HTTP principal must run under an explicitly authorized actor/service identity.
 
-### 4.3. Mapper API cho create
+### 4.3. API Mapper for Creation
 
 ```java
 package com.example.shop.orders.api;
@@ -250,11 +250,11 @@ public class OrderApiMapper {
 }
 ```
 
-Hàm chuyển đổi này **không** tính giá tiền, không quyết định người dùng được mua SKU nào và không gọi repository. Logic giá, stock, trạng thái, giới hạn số dòng/khối lượng đơn, quyền `customerId` thuộc Service/domain. Mapper được gọi sau validation HTTP nhưng Service phải giữ invariant vì còn caller không qua HTTP.
+This conversion function **does not** calculate prices, decide which SKUs a user may buy, or call repositories. Pricing, stock, status, line-count/volume limits, and `customerId` authorization belong in the Service/domain. The Mapper runs after HTTP validation, yet the Service must still enforce invariants because non-HTTP callers exist.
 
-**Defensive copy:** `PlaceOrderCommand` dùng `List.copyOf` nên danh sách request có bị thay đổi sau thời điểm mapping cũng không thay đổi cấu trúc command. Nếu các phần tử là object mutable, phải copy sâu hơn; `record RequestedLine` ở đây dùng các giá trị bất biến.
+**Defensive copy:** `PlaceOrderCommand` uses `List.copyOf` so mutating the request list after mapping cannot alter the command structure. If elements were mutable objects, deep copying would be needed; `record RequestedLine` here holds immutable values.
 
-## 5. Response DTO: hợp đồng hiển thị độc lập document
+## 5. Response DTO: A Display Contract Independent of Documents
 
 ```java
 package com.example.shop.orders.api.dto;
@@ -278,9 +278,9 @@ public record OrderResponse(
 ) {}
 ```
 
-Các `public record` phải nằm trong file riêng. `amount` là **chuỗi thập phân có quy ước rõ ràng** để tránh mất chính xác khi client dùng kiểu floating-point; đây là lựa chọn API, không phải yêu cầu của Couchbase. Có thể dùng decimal number nếu client hỗ trợ, nhưng cần thống nhất cách biểu diễn tiền tệ.
+Each `public record` belongs in its own file. `amount` is a **clearly specified decimal string** to avoid precision loss in clients using floating-point types; this is an API choice, not a Couchbase requirement. Decimal numbers can be used if clients support them, provided monetary representation is consistent.
 
-Tầng application có thể cung cấp một read model không phụ thuộc storage:
+The application layer can provide a storage-independent read model:
 
 ```java
 package com.example.shop.orders.application;
@@ -304,7 +304,7 @@ public record OrderLineView(
 ) {}
 ```
 
-Một mapper đầu ra:
+An outbound mapper:
 
 ```java
 public OrderResponse toResponse(OrderView view) {
@@ -328,27 +328,27 @@ public OrderResponse toResponse(OrderView view) {
 }
 ```
 
-Method trên được đặt cùng `OrderApiMapper`, với các import record cần thiết. Đây là phép chuyển đổi thuần túy, **không truy vấn Couchbase** để bổ sung field. Nếu muốn trả thêm `customerName` từ hệ thống khác, Service/read-model adapter phải tải hoặc cung cấp dữ liệu; nếu mapper tự gọi API cho từng đơn sẽ dễ phát sinh N+1 request.
+This method lives in `OrderApiMapper` with the required record imports. It is a pure transformation and **never queries Couchbase** to enrich fields. If you also need `customerName` from another system, the Service or read-model adapter should fetch or supply it; calling external APIs per order inside a mapper quickly causes N+1 requests.
 
-### 5.1. Response DTO kiểm soát dữ liệu nhạy cảm
+### 5.1. Response DTOs Control Sensitive Data Exposure
 
-Không trả trực tiếp các field như `tenant_id`, `internal_fraud_score`, CAS metadata, ghi chú điều tra, thông tin thanh toán nội bộ hoặc schema version. Trường nào được công khai là quyết định **product/security contract**, không phải do `ObjectMapper` tìm thấy getter trong `OrderDocument`.
+Never return fields such as `tenant_id`, `internal_fraud_score`, CAS metadata, investigation notes, internal payment details, or schema version directly. Which fields are exposed is a **product/security contract** decision, not whatever getters `ObjectMapper` happens to discover on `OrderDocument`.
 
-Một cách làm nguy hiểm:
+A dangerous approach:
 
 ```java
-// KHÔNG LÀM: entity có thể lộ field mới khi schema thay đổi.
+// DO NOT DO THIS: entity may expose new fields when schema changes.
 @GetMapping("/{id}")
 public OrderDocument get(@PathVariable String id) {
     return repository.findById(id).orElseThrow();
 }
 ```
 
-Thay bằng **allowlist trường phản hồi** qua `OrderResponse`. Khi persistence thêm field `fraudScore`, DTO không tự phát sinh một thuộc tính JSON mới.
+Replace it with an **allowlist of response fields** via `OrderResponse`. When persistence adds `fraudScore`, the DTO does not automatically emit a new JSON property.
 
-## 6. Document model Couchbase: tối ưu storage mà không rò ra API
+## 6. Couchbase Document Model: Optimizing Storage Without Leaking to the API
 
-### 6.1. Mapping entity
+### 6.1. Entity Mapping
 
 ```java
 package com.example.shop.orders.infrastructure.couchbase;
@@ -397,7 +397,7 @@ public class OrderDocument {
     @Version
     private Long version;
 
-    // No-arg constructor và getters/setters cho mapper.
+    // No-arg constructor and getters/setters for mapper.
 }
 
 class StoredLine {
@@ -405,49 +405,49 @@ class StoredLine {
     @Field("qty") private Integer quantity;
     @Field("price") private BigDecimal price;
 
-    // No-arg constructor và getters/setters.
+    // No-arg constructor and getters/setters.
 }
 ```
 
-Document model biết metadata lưu trữ:
+The document model knows storage metadata:
 
-- `@Document`: entity được Spring Data Couchbase quản lý.
-- `@Scope("sales")`, `@Collection("orders")`: keyspace khi phiên bản hỗ trợ; bucket thường cấu hình riêng.
-- `@Field("buyer_id")`: Java property là `buyerId`, JSON key là `buyer_id`. Truy vấn SQL++ thủ công dùng **tên JSON**, không suy đoán từ tên Java.
-- `@Id`: document key, không nhất thiết có field JSON `id`.
-- `@Version`: metadata CAS dùng optimistic locking, không phải `schema_version` và không tự phản ánh thứ tự nghiệp vụ.
-- `schemaVersion`: **phiên bản cấu trúc document** do ứng dụng quản lý cho migration; khác `@Version` hoàn toàn.
+- `@Document`: entity managed by Spring Data Couchbase.
+- `@Scope("sales")`, `@Collection("orders")`: keyspace when supported by your version; bucket is usually configured separately.
+- `@Field("buyer_id")`: Java property is `buyerId`, JSON key is `buyer_id`. Hand-written SQL++ queries must use **JSON names**, never guess from Java names.
+- `@Id`: document key; does not imply an `id` JSON field exists.
+- `@Version`: CAS metadata for optimistic locking, not `schema_version`, and does not automatically reflect business ordering.
+- `schemaVersion`: **document structure version** managed by the application for migrations; completely distinct from `@Version`.
 
-Chỉ dùng `@Field` không giúp dữ liệu cũ tự được đổi tên. Nếu document cũ có `customer_id` còn entity mới dùng `buyer_id`, cần migration hoặc adapter đọc hai phiên bản trong giai đoạn chuyển tiếp.
+Changing `@Field` alone does not migrate historical data. If older documents have `customer_id` while the new entity uses `buyer_id`, you need a migration or an adapter capable of reading both versions during transition.
 
-### 6.2. Phân biệt các loại phiên bản
+### 6.2. Distinguishing Types of Versions
 
-| Giá trị | Mục đích | Ai cập nhật | Có công khai trực tiếp? |
+| Value | Purpose | Who updates it | Exposed directly? |
 | --- | --- | --- | --- |
-| API version `/api/v1` | Tương thích HTTP client | API owner | Có |
-| `schema_version` trong document | Biết cách decode/migrate dữ liệu lưu | Persistence/migration owner | Không mặc định |
-| CAS qua `@Version` | Chống ghi đè trên một document | Couchbase/Spring Data | Có thể ánh xạ thành opaque ETag, không cho client sửa tùy ý |
-| Domain `revision` | Theo dõi event/order transition | Domain owner | Tùy yêu cầu |
-| Spring Data/Couchbase SDK version | Tính tương thích thư viện | Build/deployment | Không là field của đơn |
+| API version `/api/v1` | HTTP client compatibility | API owner | Yes |
+| `schema_version` in document | Know how to decode/migrate stored data | Persistence/migration owner | Not by default |
+| CAS via `@Version` | Prevent lost updates on one document | Couchbase/Spring Data | Can map to an opaque ETag; never client-editable |
+| Domain `revision` | Track event/order transitions | Domain owner | Depending on requirements |
+| Spring Data/Couchbase SDK version | Library compatibility | Build/deployment | Not a field on the order |
 
-Đặc biệt **CAS không phải một bộ đếm** để so sánh “đơn nào mới hơn” giữa nhiều document. Đừng gán `schema_version = CAS` hoặc tự `version++` rồi mong optimistic locking hoạt động đúng.
+In particular, **CAS is not a counter** for comparing "which order is newer" across different documents. Never set `schema_version = CAS` or manually run `version++` expecting optimistic locking to work properly.
 
-### 6.3. Dùng ID công khai độc lập key nội bộ khi cần
+### 6.3. Using Public IDs Independent of Internal Keys When Needed
 
 ```text
 API public ID: ord_7b2a
 KV document ID: order::store-01::7b2a
 ```
 
-Có thể tính key từ tenant đã xác thực + public ID theo một quy ước **cố định và không nhập nhằng**, hoặc tra cứu mapping qua chỉ mục. Nếu phải tra cứu `publicId` bằng SQL++, hãy đánh giá secondary index và consistency. Đừng đưa key `order::<tenant>::...` ra API chỉ vì repository dùng nó.
+You can derive the key from the authenticated tenant + public ID using a **fixed, unambiguous convention**, or resolve the mapping via an index. If `publicId` requires a SQL++ lookup, evaluate secondary indexes and consistency. Never expose `order::<tenant>::...` keys in the API merely because the repository uses them.
 
-Việc biết public ID cũng **không tự cấp quyền xem đơn**. Dù chọn KV hay query theo ID, service phải kiểm tra tenant và authorization trên dữ liệu thật.
+Knowing a public ID also **does not grant permission to view the order**. Whether using KV or querying by ID, the service must verify tenant and authorization against actual data.
 
-## 7. Persistence mapper: một tầng chuyển đổi khác API mapper
+## 7. Persistence Mapper: A Separate Conversion Layer from the API Mapper
 
-`OrderApiMapper` chuyển JSON-facing DTO sang command/view. `OrderDocumentMapper` làm việc riêng với entity Couchbase. Tách hai chức năng này khiến việc thay tên field JSON hoặc đổi collection không bắt Controller đổi theo.
+`OrderApiMapper` converts JSON-facing DTOs to/from commands and views. `OrderDocumentMapper` deals exclusively with Couchbase entities. Separating these two ensures renaming a JSON field or switching collections never forces the Controller to change.
 
-Giả sử tầng application tạo một draft đã được kiểm tra và định giá:
+Suppose the application layer constructs a validated, priced draft:
 
 ```java
 package com.example.shop.orders.application;
@@ -476,7 +476,7 @@ public record OrderDraft(
 }
 ```
 
-Đây là dữ liệu **đã được Service/domain chuẩn hóa**, không phải đối tượng được khởi tạo trực tiếp từ request JSON. Chỉ có một nơi quyết định `total` từ các dòng hàng có đơn giá đã xác thực.
+This is data **already normalized by the Service/domain**, not an object instantiated directly from request JSON. Only one place computes `total` from line items carrying verified unit prices.
 
 Persistence mapper:
 
@@ -511,7 +511,7 @@ public class OrderDocumentMapper {
             return stored;
         }).toList());
 
-        // Không tự set CAS/@Version cho document mới.
+        // Do not manually set CAS/@Version for a new document.
         return doc;
     }
 
@@ -535,36 +535,36 @@ public class OrderDocumentMapper {
 }
 ```
 
-Trong code thật, `OrderDocument`/`StoredLine` phải có constructor/getter/setter thích hợp với converter, và import các record ở application. `OrderView` không chứa `schemaVersion`, bucket name hay CAS. Mapper ở đây **không kiểm tra quyền tenant**: nó chỉ nhận document đã qua Service/adapter chọn lọc. Không biến Mapper thành nơi gọi network hoặc giữ mutable cache của document.
+In real code, `OrderDocument`/`StoredLine` need constructors/getters/setters compatible with your converter, plus imports for the application records. `OrderView` contains no `schemaVersion`, bucket name, or CAS. This mapper **does not check tenant permissions**: it receives only documents already filtered by the Service/adapter. Never turn a Mapper into a place that makes network calls or holds a mutable document cache.
 
-### 7.1. Quy tắc khi chuyển dữ liệu
+### 7.1. Rules During Data Conversion
 
-| Chuyển đổi | Cần bảo vệ |
+| Conversion | What to guard against |
 | --- | --- |
-| `Instant → Long epoch millis` | Đơn vị **milliseconds**, không nhầm seconds |
-| `BigDecimal → Couchbase JSON number` | Không qua `double` trước khi ghi; test độ chính xác và scale |
-| `Long epoch millis → Instant` | Null/missing policy khi đọc document cũ |
-| `StoredLine.qty → OrderLineView.quantity` | Mapping field alias, không biến quantity null thành 0 tùy tiện |
-| `state → API status` | Mapping enum/alias có kiểm soát, không tự cho phép trạng thái lạ |
-| `buyer_id → customerId` | API không phụ thuộc tên JSON storage |
-| `@Version` | Không sao chép tùy tiện từ API vào CAS của document |
-| `schema_version` | Kiểm tra hỗ trợ phiên bản, không trả lên HTTP |
+| `Instant → Long epoch millis` | **Milliseconds** unit, never confuse with seconds |
+| `BigDecimal → Couchbase JSON number` | Never route through `double` before writing; test precision and scale |
+| `Long epoch millis → Instant` | Null/missing policy when reading legacy documents |
+| `StoredLine.qty → OrderLineView.quantity` | Field alias mapping; never turn null quantity into 0 arbitrarily |
+| `state → API status` | Controlled enum/alias mapping; never silently allow unknown states |
+| `buyer_id → customerId` | API independent of storage JSON names |
+| `@Version` | Never copy arbitrarily from API into document CAS |
+| `schema_version` | Verify version support; never leak over HTTP |
 
-**Chính xác tiền tệ:** `BigDecimal` giúp tránh lỗi biểu diễn nhị phân trong phép tính Java, nhưng khi lưu/đọc JSON number phải xác minh transcoder và client không tự chuyển qua `double`. Với yêu cầu rất nghiêm ngặt, có thể lưu **số nguyên đơn vị nhỏ nhất** (`amountMinor`) cộng mã tiền tệ/scale; đó là quyết định schema storage có thể đổi mà không thay response API `amount`.
+**Monetary precision:** `BigDecimal` avoids binary representation errors in Java arithmetic, but when storing/reading JSON numbers, verify that your transcoder and clients do not convert through `double`. For strict requirements, store **integer minor units** (`amountMinor`) plus currency/scale—a storage schema choice you can change without altering the API `amount` response.
 
-### 7.2. Mapper không được dùng để vá dữ liệu hỏng một cách im lặng
+### 7.2. Mappers Must Never Silently Patch Corrupted Data
 
-Khi gặp document cũ thiếu `currency`, có ba lựa chọn có chủ đích:
+When encountering a legacy document missing `currency`, there are three deliberate options:
 
-1. **Dùng default hợp lệ** nếu có bằng chứng mọi document cũ thuộc `VND` và migration plan cho phép.
-2. **Đi qua decoder phiên bản cũ** có logic tương thích được kiểm thử.
-3. **Từ chối/đánh dấu lỗi dữ liệu** để xử lý migration, không đưa lên API số tiền thiếu currency.
+1. **Apply a valid default** if there is proof all legacy documents used `VND` and the migration plan allows it.
+2. **Route through a legacy version decoder** with tested compatibility logic.
+3. **Reject/flag the data error** for migration handling instead of returning an API amount with a missing currency.
 
-Không đặt `catch (Exception) { return emptyOrder(); }` trong mapper. Đó là cách che mất lỗi schema và có thể làm client hành động dựa trên thông tin sai.
+Never write `catch (Exception) { return emptyOrder(); }` inside a mapper. That hides schema errors and causes clients to act on false data.
 
-## 8. Service và repository: một ví dụ luồng hai chiều
+## 8. Service and Repository: A Bidirectional Flow Example
 
-Tầng application không cần biết `@Field("buyer_id")` hoặc collection `orders`. Nó chỉ cần một giao diện lưu/đọc:
+The application layer does not need to know `@Field("buyer_id")` or collection `orders`. It needs only a load/store interface:
 
 ```java
 package com.example.shop.orders.application;
@@ -578,7 +578,7 @@ public interface OrderStore {
 }
 ```
 
-### 8.1. Service quyết định nghiệp vụ, không quyết định JSON field
+### 8.1. Service Decides Business Logic, Not JSON Fields
 
 ```java
 package com.example.shop.orders.application;
@@ -614,7 +614,7 @@ public class OrderService {
                 || command.lines() == null
                 || command.lines().isEmpty()
                 || command.lines().size() > 100) {
-            throw new IllegalArgumentException("Lệnh tạo đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order creation command");
         }
 
         accessPolicy.assertMayPlace(
@@ -623,12 +623,12 @@ public class OrderService {
                 .map(line -> {
                     if (line.sku() == null || line.sku().isBlank()
                             || line.quantity() < 1) {
-                        throw new IllegalArgumentException("Dòng hàng lỗi");
+                        throw new IllegalArgumentException("Invalid order line");
                     }
                     BigDecimal price =
                             prices.currentPrice(line.sku().trim(), "VND");
                     if (price == null || price.signum() < 0) {
-                        throw new IllegalStateException("Giá không hợp lệ");
+                        throw new IllegalStateException("Invalid price");
                     }
                     return new PricedLine(
                             line.sku().trim(), line.quantity(), price);
@@ -661,7 +661,7 @@ public class OrderService {
             String trustedTenantId, String publicId) {
         if (trustedTenantId == null || trustedTenantId.isBlank()
                 || publicId == null || publicId.isBlank()) {
-            throw new IllegalArgumentException("Tenant/ID không hợp lệ");
+            throw new IllegalArgumentException("Invalid Tenant/ID");
         }
         OrderView view = orders.findByPublicId(trustedTenantId, publicId)
                 .orElseThrow(OrderNotFoundException::new);
@@ -671,11 +671,11 @@ public class OrderService {
 }
 ```
 
-Ví dụ giả định `PriceCatalog` là port application với chữ ký `BigDecimal currentPrice(String sku, String currency)`; `OrderNotFoundException` là exception nghiệp vụ do ứng dụng định nghĩa. `OrderAccessPolicy` kiểm tra quyền theo principal đáng tin cậy cả khi **tạo** lẫn **đọc**, không chỉ kiểm tra tenant trong KV key. `Clock` được cấu hình bean hoặc truyền vào khi unit test.
+The example assumes `PriceCatalog` is an application port with signature `BigDecimal currentPrice(String sku, String currency)` and `OrderNotFoundException` is an application-defined business exception. `OrderAccessPolicy` enforces principal-based permissions on both **create** and **read**, not merely checking the tenant in the KV key. `Clock` is configured as a bean or passed directly in unit tests.
 
-Chính sách idempotency cần xử lý thêm: hai lần POST lặp sau timeout có thể tạo hai UUID/đơn khác nhau. Nếu use case yêu cầu exactly-once *effect*, dùng `idempotencyKey` ổn định, receipt và insert-only bên store; không mặc định UUID là đủ.
+Idempotency policy also requires attention: two POST retries after a timeout can generate two different UUIDs/orders. If the use case requires an exactly-once *effect*, use a stable `idempotencyKey`, a receipt record, and insert-only semantics in the store; never assume UUID alone suffices.
 
-### 8.2. Adapter lưu trữ chỉ biết Couchbase
+### 8.2. Storage Adapter Knows Only Couchbase
 
 ```java
 package com.example.shop.orders.infrastructure.couchbase;
@@ -704,9 +704,9 @@ public class CouchbaseOrderStore implements OrderStore {
     @Override
     public OrderView insert(OrderDraft draft) {
         OrderDocument doc = mapper.toNewDocument(draft);
-        // Bản tối giản: save với ID mới sinh và @Version null.
-        // Nếu hợp đồng bắt buộc insert-only, dùng adapter/template insertById
-        // và xử lý DocumentExists thay vì coi save là kiểm tra duy nhất.
+        // Minimal version: save with a newly generated ID and null @Version.
+        // If the contract requires strict insert-only, use adapter/template insertById
+        // and handle DocumentExists instead of treating save as the sole uniqueness check.
         return mapper.toView(repository.save(doc));
     }
 
@@ -722,15 +722,15 @@ public class CouchbaseOrderStore implements OrderStore {
 }
 ```
 
-Hai kiểu `SpringOrderRepository` và `CouchbaseOrderStore` trong ví dụ cần nằm **file riêng** nếu `CouchbaseOrderStore` là `public`. Với `publicId` do server tạo, quy tắc xây key phải nhất quán giữa create/get và không cho client đưa các ký tự tùy ý tạo key ngoài namespace mong muốn. Phải validate format publicId nếu sử dụng key synthesis.
+Both `SpringOrderRepository` and `CouchbaseOrderStore` belong in **separate files** if `CouchbaseOrderStore` is `public`. With server-generated `publicId` values, key-building rules must match between create and get, and clients must not inject arbitrary characters to escape the expected namespace. Always validate `publicId` format when synthesizing keys.
 
-**Lưu ý bảo mật:** Lấy key theo tenant giúp tránh một số truy cập nhầm nhưng không thay thế quyền theo **đơn cụ thể**. Trong hệ thống người dùng chỉ được xem đơn của mình, ngoài tenant còn cần kiểm tra `customerId`/principal ownership. Không trả document nếu chỉ biết đúng publicId của người khác cùng tenant.
+**Security note:** Scoping keys by tenant prevents some accidental accesses, but it does not replace **per-order** authorization. In systems where users may only view their own orders, check `customerId`/principal ownership in addition to tenant. Never return a document just because someone guessed a valid `publicId` belonging to another user in the same tenant.
 
-### 8.3. Vì sao adapter không trả thẳng `OrderDocument`?
+### 8.3. Why Does the Adapter Not Return `OrderDocument` Directly?
 
-Nếu port trả `OrderDocument`, application phải biết `schemaVersion`, `@Version`, aliases và hành vi converter. Việc đổi từ Couchbase sang storage khác hoặc chia một document thành nhiều document sẽ ảnh hưởng service. `OrderView` hoặc domain model giúp giữ method `get` ổn định. Đổi lại, adapter cần chuyển đổi — một chi phí nhỏ so với lợi ích khi schema thường xuyên tiến hóa.
+If the port returned `OrderDocument`, the application layer would know `schemaVersion`, `@Version`, JSON aliases, and converter quirks. Migrating from Couchbase to another store or splitting one document into multiple documents would impact the service. `OrderView` or a domain model keeps `get` signatures stable. In exchange, the adapter performs mapping—a small cost compared to the payoff when schemas evolve frequently.
 
-## 9. Controller: chỉ kết nối HTTP và use case
+## 9. Controller: Simply Connecting HTTP and Use Cases
 
 ```java
 package com.example.shop.orders.api;
@@ -778,29 +778,29 @@ public class OrderController {
 }
 ```
 
-Trong dự án thật, `CurrentTenant` lấy tenant từ principal đã xác thực và kiểm tra quyền; đừng triển khai bằng cách tin một `X-Tenant-Id` do client tự gửi. Controller không import `OrderDocument`, `Cluster`, `QueryCriteria` hoặc `JsonObject`. Khi tên field storage đổi, endpoint và hợp đồng JSON vẫn có thể giữ nguyên.
+In a real project, `CurrentTenant` extracts the tenant from an authenticated principal and verifies permissions; never trust a client-supplied `X-Tenant-Id` header directly. The Controller never imports `OrderDocument`, `Cluster`, `QueryCriteria`, or `JsonObject`. When storage field names change, endpoints and JSON contracts stay intact.
 
-Controller advice chuyển lỗi thành HTTP status, ví dụ `400` cho request không hợp lệ, `404` cho đơn không tồn tại/không được xem theo chính sách chống dò ID, `409` cho xung đột CAS hoặc chuyển trạng thái. Không trả thông tin bucket, CAS nội bộ, SQL++ hoặc stack trace vào `ProblemDetail`.
+Controller advice maps errors to HTTP statuses—for example, `400` for invalid requests, `404` for missing/unauthorized orders per anti-enumeration policy, and `409` for CAS or state-transition conflicts. Never expose bucket names, internal CAS values, SQL++ queries, or stack traces in `ProblemDetail`.
 
-## 10. PATCH: phân biệt thiếu trường, `null` và giá trị thật
+## 10. PATCH: Distinguishing Absent Fields, `null`, and Real Values
 
-`PUT` thường diễn đạt một biểu diễn thay thế, trong khi `PATCH` diễn đạt thay đổi một phần. Không nên dùng `@RequestBody OrderDocument` với `save` cho PATCH:
+`PUT` typically expresses full replacement, whereas `PATCH` expresses partial updates. Never use `@RequestBody OrderDocument` with `save` for PATCH:
 
 ```json
-{"shippingNote": "Giao trước 17h"}
+{"shippingNote": "Deliver before 5 PM"}
 ```
 
-Nếu deserialize vào một entity mới, các field không gửi có thể trở thành `null` hoặc giá trị mặc định. Lưu nguyên entity đó có nguy cơ xóa `total_amount`, `tenant_id`, lines, thậm chí ghi đè giá trị mới hơn. Chưa kể client có thể thử gửi `schema_version` hoặc `state` dù không được phép.
+When deserializing into a fresh entity, omitted fields become `null` or default values. Saving that entity risks wiping `total_amount`, `tenant_id`, and lines, or overwriting newer values. Worse, clients could attempt to send unauthorized `schema_version` or `state` values.
 
-### 10.1. Thiết kế ba trạng thái thay đổi
+### 10.1. Designing Three Change States
 
-Giả sử nghiệp vụ cho phép:
+Suppose business rules allow:
 
-- **Không có key `shippingNote`**: giữ nguyên.
-- **Key `shippingNote` có `null`**: xóa ghi chú (nếu có quyền).
-- **Key `shippingNote` có chuỗi**: đặt ghi chú mới; chuỗi trống có thể bị từ chối theo hợp đồng.
+- **Key `shippingNote` absent**: leave unchanged.
+- **Key `shippingNote` set to `null`**: clear the note (if authorized).
+- **Key `shippingNote` set to a string**: set a new note; empty strings may be rejected per contract.
 
-Một mô hình command tách ba ý nghĩa:
+A command model separating all three meanings:
 
 ```java
 public sealed interface ShippingNoteChange
@@ -814,21 +814,21 @@ public sealed interface ShippingNoteChange
 }
 ```
 
-API parser dùng `JsonNode` để phân biệt **absent** với **explicit null**:
+An API parser using `JsonNode` to distinguish **absent** from **explicit null**:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
 
 public ShippingNoteChange parsePatch(JsonNode body) {
     if (body == null || !body.isObject()) {
-        throw new IllegalArgumentException("Body PATCH phải là object");
+        throw new IllegalArgumentException("PATCH body must be an object");
     }
-    // Kiểm tra whitelist field: body chỉ được có shippingNote,
-    // không cho client sửa tenant, total, status hoặc schemaVersion.
+    // Field allowlist check: body may contain only shippingNote,
+    // preventing clients from modifying tenant, total, status, or schemaVersion.
     var fields = body.fieldNames();
     while (fields.hasNext()) {
         if (!"shippingNote".equals(fields.next())) {
-            throw new IllegalArgumentException("Field PATCH không cho phép");
+            throw new IllegalArgumentException("PATCH field not allowed");
         }
     }
     if (!body.has("shippingNote")) {
@@ -840,17 +840,17 @@ public ShippingNoteChange parsePatch(JsonNode body) {
     }
     if (!value.isTextual() || value.asText().isBlank()
             || value.asText().length() > 500) {
-        throw new IllegalArgumentException("Ghi chú không hợp lệ");
+        throw new IllegalArgumentException("Invalid shipping note");
     }
     return new ShippingNoteChange.SetValue(value.asText().trim());
 }
 ```
 
-Mã sử dụng Jackson `JsonNode` trong tầng API **có chủ đích** để đọc presence. Trong dự án thật, parser nên nằm trong lớp chuyển đổi riêng và trả lỗi API nhất quán. `JsonNode.has("shippingNote")` trả true ngay cả khi giá trị là JSON null; đó là khác biệt cốt lõi với một `String shippingNote` nullable thông thường.
+Using Jackson `JsonNode` in the API layer is **intentional** to inspect presence. In a real project, place the parser in a dedicated conversion class and return consistent API errors. `JsonNode.has("shippingNote")` returns true even when the value is JSON null—that is the key difference from a regular nullable `String shippingNote`.
 
-### 10.2. Service quyết định transition, không phải mapper
+### 10.2. Service Decides Transitions, Not the Mapper
 
-Ví dụ:
+Example:
 
 ```java
 public OrderView changeShippingNote(
@@ -860,34 +860,34 @@ public OrderView changeShippingNote(
         String expectedEtag) {
 
     if (change instanceof ShippingNoteChange.Unchanged) {
-        return store.getView(trustedTenantId, publicId); // Đường đọc riêng.
+        return store.getView(trustedTenantId, publicId); // Separate read path.
     }
-    // Có thể cấm sửa ghi chú sau khi đã SHIPPED.
-    // Store phải đọc trạng thái, so quyền tenant và ghi bằng CAS.
+    // May forbid editing the note once SHIPPED.
+    // The store must read state, verify tenant ownership, and write with CAS.
     return store.changeShippingNote(
             trustedTenantId, publicId, change, expectedEtag);
 }
 ```
 
-`store.getView` và `store.changeShippingNote` là các **port method minh họa mở rộng**; không có trong interface `OrderStore` tối giản mục 8, phải khai báo thêm khi triển khai PATCH. Store không được tự cho phép mọi thay đổi: Service/domain định nghĩa rule, persistence thực thi CAS. Nếu một lệnh `Unchanged` vẫn cần kiểm tra `If-Match` theo hợp đồng, phải áp dụng chính sách đó thay vì return sớm như mẫu.
+`store.getView` and `store.changeShippingNote` are **illustrative extended port methods**; they were not in the minimal `OrderStore` interface in section 8 and must be added when implementing PATCH. The Store must not blindly allow every change: Service/domain define rules, and persistence enforces CAS. If an `Unchanged` command must still validate `If-Match` per contract, enforce that policy rather than returning early as shown here.
 
-### 10.3. Vì sao `NULL` và `MISSING` của SQL++ vẫn quan trọng?
+### 10.3. Why Couchbase SQL++ `NULL` and `MISSING` Still Matter
 
-Trong Couchbase, document có thể chứa:
+In Couchbase, a document can contain:
 
 ```json
 {"shipping_note": null}
 ```
 
-hoặc **không có field `shipping_note`**. Chúng khác nhau ở SQL++: `IS NULL` và `IS MISSING`. Tầng API có thể chọn `Clear` luôn **remove key** (MISSING) hoặc đặt JSON null, nhưng phải ghi rõ hợp đồng và migration. Đừng mặc định Java field null sẽ luôn được converter ghi thành JSON null — điều đó phụ thuộc mapping/serialization thực tế.
+or **lack the `shipping_note` field entirely**. They differ in SQL++: `IS NULL` vs. `IS MISSING`. The API layer can choose whether `Clear` always **removes the key** (`MISSING`) or stores JSON `null`, but the contract and migrations must document it clearly. Do not assume a `null` Java field always serializes to JSON `null`—that depends on your actual mapping/serialization configuration.
 
-Một test quan trọng là đọc raw document qua SDK để xác minh PATCH không vô tình xóa field khác. Nếu ứng dụng dùng sub-document `mutateIn` để thay một path, việc ghi vẫn cần điều kiện CAS khi một state machine hoặc invariant liên quan nhiều field đang được kiểm tra.
+An important test is reading the raw document via SDK to verify PATCH did not accidentally erase other fields. If using sub-document `mutateIn` to replace a single path, writes still require CAS conditions whenever a state machine or multi-field invariant is involved.
 
-## 11. Tiến hóa cấu trúc Couchbase mà không phá vỡ API
+## 11. Evolving Couchbase Structures Without Breaking the API
 
-Đây là lý do lớn nhất để tách DTO khỏi document: **một thay đổi về cách lưu không nhất thiết là thay đổi nghiệp vụ mà client phải biết**.
+This is the biggest reason to separate DTOs from documents: **a change in how data is stored is not necessarily a business change clients need to know about**.
 
-Giả sử storage ban đầu (schema version 1):
+Suppose initial storage (schema version 1) looks like:
 
 ```json
 {
@@ -899,7 +899,7 @@ Giả sử storage ban đầu (schema version 1):
 }
 ```
 
-Sau tối ưu cấu trúc dữ liệu (schema version 2):
+After storage optimization (schema version 2):
 
 ```json
 {
@@ -913,7 +913,7 @@ Sau tối ưu cấu trúc dữ liệu (schema version 2):
 }
 ```
 
-API vẫn có thể giữ:
+The API can still keep:
 
 ```json
 {
@@ -923,24 +923,24 @@ API vẫn có thể giữ:
 }
 ```
 
-Trên thực tế, việc đổi field `status` thành `state` có thể kéo theo index, truy vấn SQL++ và document converter phải sửa. Nhưng **không bắt buộc** đổi đường dẫn `GET /api/v1/orders/{id}`, tên `status` trong response hoặc SDK của client.
+In practice, renaming `status` to `state` may require updating indexes, SQL++ queries, and document converters. Yet it **does not force** changing the `GET /api/v1/orders/{id}` path, the `status` field in responses, or client SDKs.
 
-### 11.1. Expand → migrate → contract
+### 11.1. Expand → Migrate → Contract
 
-| Giai đoạn | Hành động | Điều kiện nghiệm thu |
+| Phase | Action | Acceptance criteria |
 | --- | --- | --- |
-| **0. Khảo sát** | Kiểm kê document version, field thiếu/null, query/index đang dùng | Biết tỷ lệ schema cũ/mới và điểm phụ thuộc |
-| **1. Expand reader** | Adapter đọc được cả V1 và V2, chuyển thành cùng `OrderView` | Test fixture hai phiên bản đều trả cùng API |
-| **2. Upgrade writer** | Writer mới tạo V2; lệnh update đối với V1 có chính sách migrate-on-write hoặc update an toàn | Không xuất hiện document lai thiếu dữ liệu |
-| **3. Backfill** | Chạy job có phân trang, CAS/retry giới hạn, đo tiến độ | V1 giảm dần, không ghi đè mutation mới |
-| **4. Index/query cutover** | Tạo index theo field mới; chuyển query có kiểm soát và `EXPLAIN` | Query kết quả đúng, độ trễ đạt mục tiêu |
-| **5. Contract** | Sau khi tất cả writer/reader đã nâng cấp, ngừng hỗ trợ field cũ và dọn index cũ | Không còn client/job đọc/ghi V1 |
+| **0. Audit** | Inventory document versions, missing/null fields, active queries/indexes | Know V1/V2 ratios and all dependencies |
+| **1. Expand reader** | Adapter reads both V1 and V2, mapping both to the same `OrderView` | Fixtures of both versions yield identical API output |
+| **2. Upgrade writer** | New writers produce V2; updates on V1 follow migrate-on-write or safe update policy | No hybrid documents missing required fields |
+| **3. Backfill** | Run paginated job with CAS/bounded retries and progress metrics | V1 count drops steadily without overwriting newer mutations |
+| **4. Index/query cutover** | Create indexes on new fields; migrate queries in controlled steps with `EXPLAIN` | Queries return accurate results within latency target |
+| **5. Contract** | After all readers/writers upgrade, drop legacy field support and old indexes | Zero clients/jobs reading or writing V1 |
 
-**Không** đổi annotation `@Field("customer_id")` sang `@Field("buyer_id")` rồi cho rằng mọi document sẽ tự được di trú. Annotation chỉ nói converter đọc/ghi **key nào từ thời điểm triển khai**, không tự sửa JSON lịch sử.
+**Never** change `@Field("customer_id")` to `@Field("buyer_id")` and assume existing documents migrate automatically. Annotations only tell the converter **which key to read/write from deployment onward**; they do not rewrite historical JSON.
 
-### 11.2. Khi đọc song song V1/V2, dùng adapter phiên bản rõ ràng
+### 11.2. When Reading V1/V2 Concurrently, Use an Explicit Version Adapter
 
-Nếu đang xử lý raw JSON từ SDK, có thể định nghĩa decoder:
+When handling raw JSON from the SDK, you can define a decoder:
 
 ```java
 public final class OrderStorageDecoder {
@@ -948,7 +948,7 @@ public final class OrderStorageDecoder {
         Integer version = body.getInt("schema_version");
 
         if (version == null || version == 1) {
-            // Có chính sách rõ ràng đối với dữ liệu legacy thiếu currency.
+            // Apply an explicit policy for legacy data missing currency.
             return decodeV1(publicId, body);
         }
         if (version == 2) {
@@ -959,9 +959,9 @@ public final class OrderStorageDecoder {
 }
 ```
 
-`decodeV1` và `decodeV2` là hai **phương thức minh họa cần triển khai, kiểm thử**; không phải API Couchbase. `JsonObject` đến từ `com.couchbase.client.java.json`. Vì V1 không có `currency`, chỉ đặt mặc định `VND` nếu có chứng cứ business rằng toàn bộ dữ liệu legacy thực sự dùng đồng này. Nếu không, phải đánh dấu lỗi/migrate dựa trên dữ liệu bổ sung.
+`decodeV1` and `decodeV2` are **illustrative methods you must implement and test**; they are not Couchbase APIs. `JsonObject` comes from `com.couchbase.client.java.json`. Because V1 lacks `currency`, default to `VND` only if business evidence confirms all legacy records actually used that currency; otherwise, flag an error or migrate using auxiliary data.
 
-Một SQL++ projection có thể hỗ trợ giai đoạn chuyển tiếp:
+A SQL++ projection can assist during the transition:
 
 ```sql
 SELECT META(o).id AS documentKey,
@@ -972,22 +972,22 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.tenant_id = $tenantId;
 ```
 
-`IFMISSINGORNULL(a,b)` dùng giá trị b khi a là `NULL` hoặc `MISSING`. Nó **không** tương đương “field V2 có mặt thì ưu tiên dù giá trị null có ý nghĩa nghiệp vụ”. Nếu `null` là trạng thái hợp lệ cần bảo tồn, phải dùng điều kiện presence rõ ràng, ví dụ `CASE WHEN o.buyer_id IS MISSING THEN o.customer_id ELSE o.buyer_id END`. Mọi quy tắc fallback phải có unit/integration test cho document thiếu field, field null và field rỗng.
+`IFMISSINGORNULL(a,b)` falls back to `b` when `a` is `NULL` or `MISSING`. It is **not** equivalent to "prefer V2 field when present even if its null value carries business meaning." If `null` is a meaningful state to preserve, use an explicit presence check such as `CASE WHEN o.buyer_id IS MISSING THEN o.customer_id ELSE o.buyer_id END`. Every fallback rule needs unit/integration tests covering missing fields, null fields, and empty fields.
 
-**Cảnh báo Spring Data:** đoạn SQL++ projection trên trả các cột tùy chọn, **không được giả định** Spring Data `@Query` trên repository sẽ tự dựng một DTO phức tạp như khi trả entity. Dùng projection API đã được xác minh trong phiên bản đang dùng, hoặc SDK/query adapter với mapper kết quả tường minh; khi cần trả entity nguyên vẹn, xem macro `#{#n1ql.selectEntity}` và metadata mapper.
+**Spring Data warning:** the SQL++ projection above returns custom columns—**do not assume** Spring Data `@Query` on a repository will automatically assemble an arbitrary complex DTO the way it maps full entities. Use projection APIs verified in your version, or an SDK/query adapter with an explicit result mapper; when returning full entities, check the `#{#n1ql.selectEntity}` macro and entity mapper metadata.
 
-### 11.3. Backfill phải tôn trọng CAS, TTL và owner
+### 11.3. Backfills Must Respect CAS, TTL, and Ownership
 
-Với mỗi document cần migrate:
+For each document to migrate:
 
-1. Đọc document, schema version và CAS bằng KV.
-2. Nếu đã là V2, **bỏ qua** để job chạy lại an toàn.
-3. Chuyển đổi dữ liệu, không tự thay tenant, order state hoặc số tiền dựa trên giả định thiếu kiểm chứng.
-4. Ghi `replace` với **CAS đã đọc**; nếu CAS mismatch, đọc lại và xử lý theo dữ liệu mới, không cố ghi đè.
-5. Giữ expiry nếu document có TTL và retention policy yêu cầu.
-6. Ghi metrics số bản ghi migrate/thất bại/xung đột, có checkpoint và kế hoạch rollback.
+1. Read the document, schema version, and CAS via KV.
+2. If already V2, **skip** so the job is safe to re-run.
+3. Transform data without guessing tenants, order states, or amounts based on unverified assumptions.
+4. Perform `replace` with the **observed CAS**; on CAS mismatch, re-read and evaluate against fresh data rather than overwriting.
+5. Preserve expiry if the document has a TTL and retention policy requires it.
+6. Emit metrics for migrated/failed/conflicted documents, with checkpointing and a rollback plan.
 
-Đoạn minh họa SDK Java:
+Java SDK illustration:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -1009,15 +1009,15 @@ public boolean upgradeOne(Collection collection, String documentId) {
         throw new InvalidLegacyDocumentException(documentId);
     }
 
-    // Chỉ an toàn nếu quy tắc currency V1=VND đã được xác minh.
+    // Safe only if the V1=VND currency rule has been verified.
     body.put("buyer_id", body.getString("customer_id"));
     body.put("state", body.getString("status"));
     body.put("total_amount", body.get("total"));
     body.put("currency", "VND");
     body.put("schema_version", 2);
 
-    // Trong giai đoạn chuyển tiếp có thể giữ field cũ để old reader chạy.
-    // Chỉ xóa key legacy sau khi các reader/writer cũ đã được loại bỏ.
+    // During transition, old fields can be retained for legacy readers.
+    // Remove legacy keys only after all old readers/writers are retired.
     collection.replace(
             documentId,
             body,
@@ -1026,19 +1026,19 @@ public boolean upgradeOne(Collection collection, String documentId) {
 }
 ```
 
-**Điều kiện rất quan trọng:** `preserveExpiry(true)` khi replace phụ thuộc Couchbase Server **7.0+**; với server cũ hơn cần đọc expiry và đặt lại expiry theo API được hỗ trợ. Ví dụ trên minh họa **một attempt**, chưa có vòng CAS retry, phân trang, index scan, backoff hoặc quyền owner. Không chạy vô điều kiện trên production; job phải có dry-run, quota/tốc độ, giám sát và mẫu dữ liệu đủ nhiều. Nếu loại JSON tiền cũ không map được sang schema mới, không ép đổi kiểu bằng `double`.
+**Critical caveat:** `preserveExpiry(true)` on replace requires Couchbase Server **7.0+**; on older servers, fetch expiry and re-apply it using supported APIs. The snippet above illustrates **a single attempt**—it lacks CAS retry loops, pagination, index scanning, backoff, and ownership checks. Never run it blindly in production; jobs require dry runs, rate limits, monitoring, and broad data sampling. If legacy JSON money types do not cleanly convert to the new schema, never coerce through `double`.
 
-### 11.4. Khi nào cần API v2?
+### 11.4. When Is API v2 Needed?
 
-Đổi `customer_id → buyer_id` ở storage **không** buộc API v2. Nhưng nếu business thay `total` từ “giá chưa thuế” sang “giá đã thuế”, hoặc đổi ý nghĩa `status` đối với client, đó có thể là thay đổi **semantic contract** cần version/feature negotiation và migration phía client.
+Renaming `customer_id → buyer_id` in storage **does not** force API v2. However, if business logic changes `total` from "pre-tax price" to "tax-included price," or changes what `status` means to clients, that is a **semantic contract** change requiring versioning/feature negotiation and client migration.
 
-Tóm lại: **API version phản ánh thay đổi hợp đồng với người dùng API; schema version phản ánh thay đổi biểu diễn nội bộ.** Không buộc chúng tăng cùng lúc.
+In short: **API version reflects changes to the consumer contract; schema version reflects changes to internal storage representation.** Do not couple their version numbers together.
 
-## 12. Truy vấn danh sách: không phải cứ trả entity là tiết kiệm công sức
+## 12. List Queries: Returning Full Entities Is Not Always Free
 
-Màn hình danh sách đơn chỉ cần ID, trạng thái, tổng tiền và thời điểm tạo; chi tiết đơn cần line items. Nếu lấy toàn bộ `OrderDocument` cho mỗi dòng danh sách, hệ thống có thể tốn băng thông và converter time không cần thiết.
+An order list screen needs only ID, status, total, and creation timestamp; order details need line items. Fetching the entire `OrderDocument` for every row in a listing wastes bandwidth and converter time unnecessarily.
 
-### 12.1. Read model cho danh sách
+### 12.1. Read Model for Listings
 
 ```java
 package com.example.shop.orders.application;
@@ -1055,9 +1055,9 @@ public record OrderSummary(
 ) {}
 ```
 
-Tầng API có thể có `OrderSummaryResponse` riêng; không phải thêm flag `includeLines=false` vào entity rồi serialize theo tình huống. API mapper quyết định hình dạng response, adapter query chỉ trả những field nó thực sự đã chọn.
+The API layer can have its own `OrderSummaryResponse`, instead of adding an `includeLines=false` flag to the entity and conditionally serializing it. The API mapper determines the response shape, while the query adapter returns only the fields it actually projected.
 
-### 12.2. SDK projection với mapping tường minh
+### 12.2. SDK Projection with Explicit Mapping
 
 ```sql
 SELECT o.public_id AS publicId,
@@ -1072,7 +1072,7 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT $limit;
 ```
 
-Trên SDK Java 3.x, adapter có thể dùng:
+With Couchbase Java SDK 3.x, an adapter can use:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -1109,24 +1109,24 @@ var summaries = rows.stream()
         .toList();
 ```
 
-Đây là **SDK projection**, không phải Spring Data entity mapping. `rowsAsObject()` trả `JsonObject`; conversion sang `OrderSummary` là việc của **read adapter** và phải kiểm tra giá trị thiếu/null cùng kiểu số thực tế. `getBigDecimal` là API phụ thuộc phiên bản `JsonObject`; nếu SDK đã chọn không cung cấp method đó, dùng cách chuyển `JsonNumber`/giá trị số mà phiên bản hỗ trợ, nhưng **không** đi qua `double` nếu yêu cầu chính xác tuyệt đối.
+This is an **SDK projection**, not Spring Data entity mapping. `rowsAsObject()` returns `JsonObject`; converting to `OrderSummary` is the **read adapter's** job and must guard against missing/null values and actual numeric types. `getBigDecimal` depends on the `JsonObject` version; if your pinned SDK lacks that method, use the supported `JsonNumber`/numeric conversion without routing through `double` when exact precision is required.
 
-Tầng API vẫn chuyển `OrderSummary` sang JSON response ổn định. Thay vì trả thẳng `JsonObject`, ứng dụng kiểm soát trường nào được xuất hiện. Nếu API cần `Page`, truy vấn count phải dùng cùng filter (và cùng tenant) nhưng không có `LIMIT/OFFSET`; kiểm tra semantics khi dữ liệu thay đổi giữa hai query.
+The API layer still converts `OrderSummary` into a stable JSON response. Rather than returning `JsonObject` directly, the application explicitly controls which fields appear. If the API needs `Page`, the count query must apply the exact same filter (and tenant) without `LIMIT/OFFSET`; account for semantics when data changes between the two queries.
 
-### 12.3. Giữ query trong data adapter, không nhúng vào Controller
+### 12.3. Keep Queries in the Data Adapter, Never Embedded in the Controller
 
-Với Spring Data, có thể dùng:
+With Spring Data, you can choose:
 
-- **Derived repository** cho điều kiện ổn định như `findByTenantIdAndState`.
-- **`CouchbaseTemplate` + `QueryCriteria`** cho các bộ lọc tùy chọn.
-- **`@Query`** cho SQL++ tường minh và macro `#{#n1ql.selectEntity}`/`#{#n1ql.filter}` khi cần trả entity.
-- **Java SDK SQL++** cho projection và option phức tạp, qua adapter chuyên biệt.
+- **Derived repositories** for stable predicates like `findByTenantIdAndState`.
+- **`CouchbaseTemplate` + `QueryCriteria`** for optional filters.
+- **`@Query`** for explicit SQL++ and `#{#n1ql.selectEntity}`/`#{#n1ql.filter}` macros when full entities are needed.
+- **Java SDK SQL++** for projections and advanced options, inside a dedicated adapter.
 
-Không ép mọi query thành một `OrderDocument` có 30 field chỉ để dùng một mapper, cũng không cho Controller tự ghép `SELECT`. Nếu một field storage đổi tên, chỉ data adapter/query/index chịu ảnh hưởng trực tiếp.
+Never force every query into a 30-field `OrderDocument` just to reuse one mapper, and never let the Controller assemble `SELECT` strings. If a storage field is renamed, only the data adapter, queries, and indexes are directly affected.
 
-### 12.4. Index bám theo JSON field, không theo API DTO
+### 12.4. Indexes Follow JSON Fields, Not API DTOs
 
-Với `tenant_id`, `state`, `created_at_ms` của V2, một index thử nghiệm:
+For V2's `tenant_id`, `state`, and `created_at_ms`, a candidate index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_state_time
@@ -1135,13 +1135,13 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Nó **không** có field `status`/ `createdAt` như tên API. Trong quá trình V1/V2 cùng tồn tại, query đọc V1 có thể cần index khác hoặc kế hoạch migration. Hãy đo `EXPLAIN` cho SQL++ thực tế sau khi đổi field, không chỉ xác minh Java compile được.
+It does **not** use API names like `status` or `createdAt`. While V1 and V2 coexist, V1 compatibility queries may need separate indexes or a migration plan. Inspect `EXPLAIN` on actual SQL++ after changing fields, rather than stopping once Java compiles.
 
-## 13. CAS, ETag và TTL nằm ở ranh giới storage/API nào?
+## 13. Where Do CAS, ETag, and TTL Sit on the Storage/API Boundary?
 
-### 13.1. CAS dành cho concurrency, API có thể dùng opaque ETag
+### 13.1. CAS Is for Concurrency; the API Can Expose an Opaque ETag
 
-Couchbase gán CAS cho mỗi phiên bản document. Spring Data Couchbase có thể ánh xạ CAS qua `@Version`; SDK trực tiếp có `GetResult.cas()` và `replaceOptions().cas(...)`. Nếu client cần **optimistic concurrency** khi `PATCH`, nên thiết kế cơ chế `If-Match`/ETag hoặc token tương đương trong API.
+Couchbase assigns a CAS value to every document version. Spring Data Couchbase maps CAS via `@Version`; the direct SDK provides `GetResult.cas()` and `replaceOptions().cas(...)`. If clients need **optimistic concurrency** on `PATCH`, design an `If-Match`/ETag mechanism or equivalent token in the API.
 
 ```http
 GET /api/v1/orders/ord_7b2a
@@ -1153,43 +1153,43 @@ PATCH /api/v1/orders/ord_7b2a/shipping-note
 If-Match: "rev-opaque-a1b2"
 Content-Type: application/json
 
-{"shippingNote": "Giao trước 17h"}
+{"shippingNote": "Deliver before 5 PM"}
 ```
 
-**Thiết kế đúng:**
+**Proper design:**
 
-1. ETag là một **token do server cấp**, không phải giá trị client được tự chọn.
-2. Persistence adapter xác minh token ứng với bản ghi hiện hành trước khi ghi, và dùng CAS để chặn cập nhật đồng thời tại server.
-3. Nếu token lỗi thời, trả `412 Precondition Failed` cho `If-Match` không thỏa theo hợp đồng HTTP; nếu thiếu `If-Match` mà API yêu cầu, có thể trả `428 Precondition Required`.
-4. Với xung đột nghiệp vụ khác (ví dụ đơn đã giao, không được sửa), có thể dùng `409 Conflict`.
-5. Token phải gắn đúng **resource representation** và thay đổi khi bản ghi liên quan được cập nhật; ETag từ version/CAS cần được biểu diễn là opaque, không coi nó là số thứ tự nghiệp vụ.
+1. The ETag is a **server-issued token**, never a client-chosen value.
+2. The persistence adapter validates the token against the current record before writing, and uses CAS to block concurrent updates on the server.
+3. If the token is stale, return `412 Precondition Failed` for failed `If-Match` per HTTP contracts; if `If-Match` is omitted when required by the API, return `428 Precondition Required`.
+4. For other business conflicts (e.g., an already-shipped order cannot be edited), `409 Conflict` is appropriate.
+5. The token must bind to the right **resource representation** and change whenever the underlying record updates; an ETag derived from version/CAS should be treated as opaque, not as a business sequence number.
 
-Ví dụ `"rev-opaque-a1b2"` chỉ mang tính minh họa. Nếu chọn mã hóa CAS thành ETag, phải đảm bảo encode/decode đối xứng, không nhận một CAS bất kỳ như quyền truy cập và test hành vi khi document bị sửa giữa đọc và ghi. Chỉ check ETag ở Service mà **không** gửi CAS trong mutation còn có race condition.
+The string `"rev-opaque-a1b2"` is illustrative. If encoding CAS into an ETag, ensure symmetric encode/decode, never treat an arbitrary CAS as access permission, and test behavior when the document changes between read and write. Checking ETag only in the Service without passing CAS in the mutation still leaves a race window.
 
-### 13.2. `@Version` khác `schema_version`
+### 13.2. `@Version` Differs from `schema_version`
 
 ```java
 @Version
 private Long version; // Couchbase CAS metadata.
 
 @Field("schema_version")
-private Integer schemaVersion; // Phiên bản schema do ứng dụng quản lý.
+private Integer schemaVersion; // Application-managed schema version.
 ```
 
-Khi migrate V1 → V2, `schemaVersion` tăng theo chính sách schema; CAS cũng thay đổi vì có mutation nhưng chúng **không cần** tăng theo cùng nhịp. Không sao chép `expectedVersion` từ HTTP vào field `@Version` mà không xác minh logic precondition.
+When migrating V1 → V2, `schemaVersion` advances per schema policy; CAS also changes because a mutation occurred, yet they **do not** increment in lockstep. Never copy `expectedVersion` from HTTP directly into `@Version` without proper precondition verification.
 
-### 13.3. TTL/expiry không nên lộ thành một field tùy ý của API
+### 13.3. TTL/Expiry Should Not Be Exposed as an Arbitrary API Field
 
-Couchbase cho phép expiry của document. Ví dụ session có thể hết hạn sau 30 phút, nhưng đơn hàng có chính sách retention khác. API user không nên gửi `expirySeconds` để quyết định document nào tự xóa. Application/retention policy chọn tuổi thọ; persistence adapter đặt expiry qua SDK/Template.
+Couchbase supports document expiration. Sessions might expire after 30 minutes, while orders follow a different retention policy. API callers should not send `expirySeconds` to dictate which documents self-delete. Application/retention policies determine lifetimes; the persistence adapter sets expiry via the SDK/Template.
 
-Một ví dụ SDK khi **cập nhật** document đã có TTL:
+SDK example when **updating** a document that already has a TTL:
 
 ```java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
 
 var found = collection.get(documentId);
 var body = found.contentAsObject();
-body.put("shipping_note", "Giao trước 17h");
+body.put("shipping_note", "Deliver before 5 PM");
 collection.replace(
         documentId,
         body,
@@ -1198,36 +1198,36 @@ collection.replace(
                 .preserveExpiry(true));
 ```
 
-`preserveExpiry(true)` cần Couchbase Server **7.0+**. Với bản cũ, phải đọc expiry (ví dụ `getOptions().withExpiry(true)`) và đặt lại nó theo SDK. Nếu không, mutation có thể làm reset expiry ngoài ý muốn. Dù DTO không chứa expiry, kiểm thử persistence phải xác nhận retention thực tế khi create/update/migrate.
+`preserveExpiry(true)` requires Couchbase Server **7.0+**. On older versions, read the expiry (e.g., `getOptions().withExpiry(true)`) and re-apply it via the SDK. Otherwise, mutations can unintentionally reset expiry. Even though DTOs omit expiry, persistence tests must verify actual retention across create/update/migrate operations.
 
-### 13.4. Đọc ngay sau ghi và danh sách tìm kiếm
+### 13.4. Read-After-Write and Search Listings
 
-`GET` theo document key thường đi qua KV, trong khi `GET /orders?status=PAID` có thể đi qua SQL++/secondary index. Một mutation đã được ghi thành công chưa bảo đảm câu SQL++ dùng scan consistency mặc định sẽ thấy nó ngay lập tức.
+`GET` by document key usually uses KV, while `GET /orders?status=PAID` may use SQL++/secondary indexes. A successful mutation does not guarantee a SQL++ query using default scan consistency sees it immediately.
 
-- Khi cần read-your-writes trên SQL++, chọn scan consistency thích hợp (`REQUEST_PLUS` hoặc mutation-state theo API/version), và đo latency.
-- Nếu dùng projection bất đồng bộ, ngay cả scan consistency mạnh của **index nguồn** cũng không đồng nghĩa projection worker đã xử lý event.
-- Tầng API nên công bố kỳ vọng nhất quán cho màn hình tìm kiếm; không lẫn độ trễ hội tụ với lỗi mapping DTO.
-- Trả kết quả command sau `POST` là một cách để client biết trạng thái vừa tạo, thay vì bắt client lập tức dùng search query chưa hội tụ.
+- When SQL++ requires read-your-writes, select the appropriate scan consistency (`REQUEST_PLUS` or mutation-state per API/version) and measure latency.
+- With asynchronous projections, even strong scan consistency on **source indexes** does not mean the projection worker has processed the event yet.
+- The API layer should document consistency expectations for search screens rather than mistaking convergence lag for a DTO mapper bug.
+- Returning the command result after `POST` lets the client see the newly created state right away without immediately hitting an un-converged search query.
 
-Các lựa chọn consistency là quyết định của use case, không phải do `OrderResponse` biết Couchbase Query Service.
+Consistency settings are use-case decisions, not reasons for `OrderResponse` to know about the Couchbase Query Service.
 
-## 14. Validation, authorization và bảo vệ dữ liệu khi có nhiều mô hình
+## 14. Validation, Authorization, and Data Protection Across Multiple Models
 
-Tách DTO không tự động bảo đảm an toàn. Phải xác định **ai được quyết định trường nào** ở mỗi ranh giới.
+Separating DTOs does not automatically guarantee security. You must define **who controls which fields** at every boundary.
 
-| Điểm vào | Điều kiện cần kiểm tra | Chủ sở hữu |
+| Entry point | Checks required | Owner |
 | --- | --- | --- |
-| JSON request | Đúng kiểu, giới hạn kích thước, ràng buộc `@Valid` | API/controller |
-| `PlaceOrderCommand` | Tenant đáng tin cậy, số lượng, giá và quyền customer | Application Service |
-| `Order` domain | Trạng thái chuyển đổi, tổng tiền, quantity invariant | Domain |
-| `OrderStore` | Không ghi chéo tenant, ID hợp lệ, insert-only/CAS | Persistence adapter |
-| `OrderDocument` | Schema version, alias JSON, keyspace, TTL | Persistence + migration |
-| `OrderResponse` | Allowlist trường, format tiền/thời gian, không lộ nội bộ | API mapper |
-| Read projection | Scope tenant, field policy, index/consistency | Query adapter |
+| JSON request | Type correctness, payload size bounds, `@Valid` constraints | API/controller |
+| `PlaceOrderCommand` | Trusted tenant, quantities, prices, and customer permissions | Application Service |
+| `Order` domain | Valid state transitions, totals, quantity invariants | Domain |
+| `OrderStore` | No cross-tenant writes, valid IDs, insert-only/CAS | Persistence adapter |
+| `OrderDocument` | Schema version, JSON aliases, keyspace, TTL | Persistence + migration |
+| `OrderResponse` | Field allowlist, money/time formatting, zero internal leaks | API mapper |
+| Read projection | Tenant scope, field policy, index/consistency | Query adapter |
 
-### 14.1. Mass assignment: không bind client vào entity lưu trữ
+### 14.1. Mass Assignment: Never Bind Client Input to Storage Entities
 
-Ví dụ request độc hại:
+Malicious request example:
 
 ```json
 {
@@ -1241,55 +1241,55 @@ Ví dụ request độc hại:
 }
 ```
 
-Nếu controller bind vào `OrderDocument` có setter và lưu trực tiếp, caller có thể cố sửa tenant, trạng thái, giá, schema hay concurrency token. **Request DTO allowlist**, business validation và storage adapter có phương thức chỉ nhận command hợp lệ làm giảm rủi ro này.
+If the controller binds directly into an `OrderDocument` with setters and persists it, callers can attempt to forge tenants, statuses, prices, schema versions, or concurrency tokens. **Allowlisted request DTOs**, business validation, and storage adapter methods accepting only validated commands mitigate this risk.
 
-Trên hệ thống thực, quyết định `FAIL_ON_UNKNOWN_PROPERTIES` hoặc chiến lược báo lỗi tương đương theo API policy, và viết contract test để biết ứng dụng **từ chối** hay **bỏ qua** các field không công bố. Đừng mặc định mọi cấu hình Jackson đều từ chối unknown field.
+In real systems, decide between `FAIL_ON_UNKNOWN_PROPERTIES` or an equivalent error strategy per API policy, and write contract tests confirming whether unknown fields are **rejected** or **ignored**. Never assume every Jackson configuration rejects unknown properties by default.
 
-### 14.2. Multi-tenant: key không đồng nghĩa quyền
+### 14.2. Multi-Tenant: Keys Do Not Equal Authorization
 
-Giả sử hai người dùng cùng thuộc `store-01`, chỉ một người được xem đơn có `customerId=customer-42`. Một adapter chỉ lọc tenant là **chưa đủ** cho quy tắc đó. Service/authorization port cần kiểm tra:
+Suppose two users both belong to `store-01`, and only one is allowed to view orders with `customerId=customer-42`. An adapter filtering only by tenant is **insufficient** for that rule. The Service/authorization port must verify:
 
 ```text
 authenticated principal
-   └── được phép truy cập tenant store-01?
-         └── được phép xem đúng order/customer này?
-               └── được phép thực hiện command này?
+   └── authorized for tenant store-01?
+         └── authorized for this specific order/customer?
+               └── authorized to perform this command?
 ```
 
-Có thể trả cùng `404 Not Found` cho ID không tồn tại và ID không có quyền xem để giảm khả năng dò tài nguyên, nếu đó là chính sách API. Với hành vi quản trị, có thể cần `403` có kiểm toán. Đây là quyết định security contract, không do tên class mapper quyết định.
+Returning the same `404 Not Found` for nonexistent IDs and unauthorized IDs can reduce resource enumeration if that matches API policy. For administrative actions, `403` with auditing may be appropriate. That is a security contract decision, not determined by mapper class names.
 
-Không dùng một câu SQL++ `WHERE public_id = $id` thiếu tenant nếu nhiều tenant chia sẻ collection. Khi truy cập bằng KV, validate key namespace **và** quyền sau khi đọc. Không trả raw key, CAS hay `_class` ra error response.
+Never run a SQL++ query like `WHERE public_id = $id` without a tenant predicate if multiple tenants share a collection. On KV access, validate both key namespace **and** authorization after reading. Never expose raw keys, CAS, or `_class` in error responses.
 
-### 14.3. Không để mapper quyết định nghiệp vụ
+### 14.3. Never Let Mappers Make Business Decisions
 
-Những việc sau **không phải mapping**:
+The following **are not mapping**:
 
-- `unitPrice = requestedUnitPrice` lấy từ JSON của client.
-- `if (total == null) total = 0` trong mapper để “cho qua”.
-- `if (state == "PAID") ship()` khi chỉ đang chuyển document thành view.
-- Tự gọi `PaymentGateway` hoặc `PriceCatalog` trong từng phép `toResponse`.
-- Bỏ qua lỗi schema và trả `status="NEW"` để “UI vẫn chạy”.
+- `unitPrice = requestedUnitPrice` taken from client JSON.
+- `if (total == null) total = 0` inside a mapper "to let it pass."
+- `if (state == "PAID") ship()` while merely converting a document into a view.
+- Calling `PaymentGateway` or `PriceCatalog` inside `toResponse`.
+- Swallowing schema errors and returning `status="NEW"` "so the UI keeps working."
 
-Mapper nên là hàm **thuần, xác định**, có thể kiểm thử mà không khởi động Couchbase; Service/domain mới quyết định giá, quyền và transition.
+Mappers should be **pure, deterministic functions** testable without starting Couchbase; Service/domain decide prices, permissions, and transitions.
 
-### 14.4. Hợp đồng lỗi cũng phải độc lập storage
+### 14.4. Error Contracts Must Also Be Storage-Independent
 
-Không gửi nội dung `CasMismatchException` của SDK hoặc tên collection trực tiếp ra client. Một API có thể chuẩn hóa lỗi:
+Never send raw SDK `CasMismatchException` details or collection names to clients. An API can standardize errors:
 
 ```json
 {
   "type": "https://example.invalid/problems/order-conflict",
   "title": "Order conflict",
   "status": 409,
-  "detail": "Đơn hàng đã thay đổi; hãy tải lại trước khi cập nhật."
+  "detail": "Order has changed; please reload before updating."
 }
 ```
 
-Với `If-Match` sai có thể dùng HTTP 412. Với tài nguyên không có/không được phép xem, dùng 404 theo policy. Mã lỗi domain ổn định ngay cả khi persistence thay từ repository sang SDK hoặc thay exception class.
+For invalid `If-Match`, return HTTP 412. For missing or unauthorized resources, return 404 per policy. Domain error codes stay stable even if persistence switches from repositories to the SDK or changes exception classes.
 
-## 15. Reactive: tách mô hình vẫn giữ nguyên, cách thực thi thay đổi
+## 15. Reactive: Model Separation Stays the Same; Execution Changes
 
-Một ứng dụng WebFlux dùng `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` hoặc `cluster.reactive()` vẫn cần bốn vai trò: request DTO, command, domain/view, persistence document.
+A WebFlux application using `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate`, or `cluster.reactive()` still needs the same four roles: request DTO, command, domain/view, and persistence document.
 
 ```mermaid
 flowchart LR
@@ -1303,7 +1303,7 @@ flowchart LR
     B -. "map(apiMapper::toResponse)" .-> A
 ```
 
-Đường đọc ví dụ:
+Example read path:
 
 ```java
 @GetMapping("/{publicId}")
@@ -1314,43 +1314,43 @@ public Mono<OrderResponse> get(@PathVariable String publicId) {
 }
 ```
 
-Tại đây `reactiveOrderService.get` phải thực sự dùng data adapter reactive, không phải:
+Here `reactiveOrderService.get` must genuinely use a reactive data adapter—never:
 
 ```java
-// KHÔNG LÀM: gọi blocking trước khi tạo publisher.
+// DO NOT DO THIS: blocking call before creating the publisher.
 return Mono.just(blockingOrderService.get(tenant, publicId));
 ```
 
-Nếu mapper chỉ tạo object Java và không I/O, `.map(apiMapper::toResponse)` phù hợp; không cần một “reactive mapper” chỉ để gọi `Mono.just`. Với query builder hoặc `JsonObject` mutable, tạo **instance mới mỗi lần subscription** khi cần, ví dụ `Mono.defer(() -> ...)`, không giữ một `Query`/request mutable dùng chung.
+If the mapper only instantiates Java objects with no I/O, `.map(apiMapper::toResponse)` fits cleanly; there is no need for a "reactive mapper" just to call `Mono.just`. For query builders or mutable `JsonObject` instances, create a **fresh instance per subscription** when needed (e.g., `Mono.defer(() -> ...)`), never sharing a mutable `Query` or request object.
 
-### 15.1. Kết quả không đồng bộ vẫn có cùng security contract
+### 15.1. Asynchronous Results Share the Same Security Contract
 
-Trong WebFlux, tenant/principal có thể nằm trong Reactor context thay vì thread-local thông thường. Cần giải quyết tenant trong ngữ cảnh reactive đúng cách, rồi truyền vào Service. Không giả định một `ThreadLocal` luôn theo cùng một request qua mọi thread.
+In WebFlux, tenant/principal info may live in the Reactor context rather than a standard `ThreadLocal`. Resolve the tenant properly within the reactive context before passing it to the Service. Never assume a `ThreadLocal` follows a single request across threads.
 
-Lỗi CAS và mapping cần được đưa qua `onErrorMap`/exception handler phù hợp, không nuốt lỗi bằng `onErrorReturn(emptyOrder)` làm API trả sai dữ liệu. Không gọi `.block()` trong pipeline request để tái sử dụng repository blocking.
+CAS and mapping errors should flow through `onErrorMap`/exception handlers properly—never swallow errors with `onErrorReturn(emptyOrder)` causing the API to return bogus data. Never call `.block()` on a request pipeline to reuse a blocking repository.
 
-## 16. Kiểm thử theo từng ranh giới
+## 16. Testing Along Each Boundary
 
-Mục tiêu của test không chỉ là “API trả JSON đúng hôm nay” mà còn chứng minh **storage schema có thể đổi mà contract API không đổi**.
+Tests should prove not only that "the API returns the right JSON today," but also that **storage schemas can change while the API contract remains unchanged**.
 
-| Loại kiểm thử | Fixture/đầu vào | Assertion bắt buộc | Có cần Couchbase thật? |
+| Test type | Fixtures/inputs | Mandatory assertions | Needs real Couchbase? |
 | --- | --- | --- | :---: |
-| **API mapper unit** | `OrderView` có tiền, thời gian và line items | `OrderResponse` đúng format, không lộ metadata | Không |
-| **Request validation** | Body thiếu SKU/quantity, unknown fields | 400 hoặc policy đã công bố, không ghi document | Không |
-| **Service unit** | Command và `PriceCatalog` giả | Không tin giá/tenant từ client, tổng đúng, Clock cố định | Không |
-| **Persistence mapper unit** | `OrderDocument` V2 giả | Alias/createdAt/amount được chuyển đúng | Không |
-| **Legacy decoder unit** | JSON V1, V2, NULL/MISSING | Đọc ra cùng `OrderView`, lỗi version không hỗ trợ | Không |
-| **Repository integration** | Document JSON thực, CAS, field alias | `@Id`, `@Version`, `@Field` hoạt động | **Có** |
-| **Projection query integration** | Nhiều tenant và trạng thái | Đúng tập ID, không trả field ngoài projection | **Có** |
-| **PATCH integration** | Document có fields nội bộ | Chỉ đổi `shipping_note`, không mất total/tenant, CAS đúng | **Có** |
-| **Migration integration** | V1/V2 xen kẽ, có expiry | Backfill idempotent, không mất field, TTL giữ đúng | **Có** |
-| **Contract snapshot** | API response trước/sau migration | Cùng JSON schema và semantics | HTTP server, có thể dùng fake store |
-| **Read-after-write** | Ghi KV rồi query | Đúng theo scan consistency yêu cầu | **Có** |
-| **Reactive** | Publisher với fake/reactive store | Đúng mapping, error và quyền sau subscribe | Tùy lớp test |
+| **API mapper unit** | `OrderView` with money, time, line items | `OrderResponse` formatted accurately, no metadata leaked | No |
+| **Request validation** | Missing SKU/quantity, unknown fields | 400 or published policy, no document written | No |
+| **Service unit** | Command and fake `PriceCatalog` | Ignores client price/tenant, correct total, fixed Clock | No |
+| **Persistence mapper unit** | Fake V2 `OrderDocument` | Aliases/createdAt/amount mapped accurately | No |
+| **Legacy decoder unit** | JSON V1, V2, NULL/MISSING | Yields identical `OrderView`; unsupported version fails | No |
+| **Repository integration** | Real JSON docs, CAS, field aliases | `@Id`, `@Version`, `@Field` work end-to-end | **Yes** |
+| **Projection query integration** | Multiple tenants and statuses | Exact ID set returned, no extra unprojected fields | **Yes** |
+| **PATCH integration** | Docs containing internal fields | Only `shipping_note` changes; total/tenant preserved; CAS enforced | **Yes** |
+| **Migration integration** | Mixed V1/V2 docs with expiry | Idempotent backfill, zero field loss, TTL preserved | **Yes** |
+| **Contract snapshot** | API responses before/after migration | Identical JSON schema and semantics | HTTP server (can use fake store) |
+| **Read-after-write** | KV write then query | Matches required scan consistency | **Yes** |
+| **Reactive** | Publishers with fake/reactive store | Proper mapping, errors, and auth after subscribe | Depends on test tier |
 
-### 16.1. Unit test mapper đầu ra
+### 16.1. Output Mapper Unit Test
 
-Giả sử `OrderApiMapper apiMapper` đã tạo:
+Assuming `OrderApiMapper apiMapper` is instantiated:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1381,11 +1381,11 @@ void mapsApplicationViewWithoutStorageMetadata() {
 }
 ```
 
-Test này không biết `@Field("buyer_id")`, `@Version` hay Couchbase. Để kiểm chứng **không lộ field**, bổ sung test serialize response bằng Jackson và so tên JSON (hoặc snapshot/OpenAPI contract test); unit test object thuần chưa chứng minh chính xác JSON serialized.
+This test knows nothing about `@Field("buyer_id")`, `@Version`, or Couchbase. To verify **no unintended fields leak**, add a test serializing the response with Jackson and asserting exact JSON field names (or snapshot/OpenAPI contract tests); plain Java object assertions alone do not prove the exact serialized JSON.
 
-### 16.2. Test ranh giới create
+### 16.2. Testing the Create Boundary
 
-Kiểm tra từ HTTP đến application:
+Test from HTTP down to application:
 
 ```json
 {
@@ -1398,23 +1398,23 @@ Kiểm tra từ HTTP đến application:
 }
 ```
 
-Test phải xác nhận endpoint **không lấy** `totalAmount` hoặc tenant từ client, không cho đổi state bằng trường dư. Tùy policy, unknown fields phải dẫn tới `400` hoặc được bỏ qua mà **không tác động** đến command. Cách nào được chọn phải có assertion, tránh phụ thuộc ngẫu nhiên vào cấu hình ObjectMapper.
+Tests must confirm the endpoint **ignores** client `totalAmount` or `tenantId` and rejects unauthorized state injection via extra fields. Depending on policy, unknown fields must yield `400` or be ignored with **zero effect** on the command. Assert whichever policy you choose explicitly rather than relying on accidental ObjectMapper defaults.
 
-Service unit test có thể mock `PriceCatalog` trả `125000` VND cho `SKU-42`, mock `OrderStore.insert`, truyền `Clock.fixed`, rồi kiểm tra draft có:
+A Service unit test can mock `PriceCatalog` returning `125000` VND for `SKU-42`, mock `OrderStore.insert`, pass `Clock.fixed`, and assert the resulting draft has:
 
 ```text
-tenantId = tenant từ CurrentTenant/trusted principal
-state mặc định = NEW (được mapper persistence chọn từ command mới)
+tenantId = tenant from CurrentTenant/trusted principal
+default state = NEW (selected by persistence mapper from new command)
 quantity = 2
 total = 250000
-createdAt = thời điểm Clock.fixed
+createdAt = Clock.fixed instant
 ```
 
-Với thiết kế domain phức tạp, trạng thái NEW nên được tạo bởi aggregate factory, không phải để persistence mapper tùy ý chọn. Ví dụ ở mục 7 chỉ giản lược đường create để dễ thấy phép chuyển đổi; **không chuyển quyền quyết định state machine sang mapper** trong hệ thống có workflow nhiều bước.
+In complex domains, `NEW` status should be set by the aggregate factory rather than left to the persistence mapper. Section 7's example simplified the create path to spotlight data conversion; **never delegate state-machine decisions to mappers** in multi-step workflows.
 
-### 16.3. Test mapping V1/V2 và SQL++ alias
+### 16.3. Testing V1/V2 Mapping and SQL++ Aliases
 
-Seed hai document với cùng semantics nhưng field khác:
+Seed two documents with identical semantics but different field layouts:
 
 ```json
 {"tenant_id":"store-IT", "customer_id":"C-42",
@@ -1429,62 +1429,62 @@ Seed hai document với cùng semantics nhưng field khác:
 
 Assertions:
 
-1. Decoder V1 và V2 đều tạo `OrderView(customerId="C-42",status="PAID",total=250000)`.
-2. Response API cùng schema dù raw JSON khác.
-3. Query SQL++ V2 dùng `buyer_id`/`state`, legacy compatibility query dùng fallback theo policy.
-4. Index `tenant_id,state,created_at_ms` chỉ phục vụ đúng đường V2; kiểm tra `EXPLAIN`.
-5. Không dùng chỉ `getString("buyer_id") == null` để phân biệt thiếu key với JSON null: dùng `containsKey` và fixture phù hợp.
-6. Backfill chạy lần hai phải bỏ qua V2, không làm đổi API hoặc mất expiry.
+1. V1 and V2 decoders both yield `OrderView(customerId="C-42",status="PAID",total=250000)`.
+2. API responses share the exact same schema despite differing raw JSON.
+3. V2 SQL++ queries use `buyer_id`/`state`; legacy compatibility queries apply policy-defined fallbacks.
+4. Index `tenant_id,state,created_at_ms` serves only V2 paths properly; check `EXPLAIN`.
+5. Never rely solely on `getString("buyer_id") == null` to tell missing keys from JSON `null`: use `containsKey` and matching fixtures.
+6. Re-running backfill skips V2, leaves API unchanged, and preserves expiry.
 
-**Đừng chỉ test một document mới do Spring Data converter tạo.** Document cũ và document tạo bằng SDK/ETL có thể thiếu `_class` hoặc khác naming; test cả raw JSON rồi kiểm tra repository mapping thực tế.
+**Do not test only fresh documents written by Spring Data converters.** Legacy documents and documents inserted via SDK/ETL may lack `_class` or use different naming; test raw JSON fixtures against actual repository mapping as well.
 
-### 16.4. Test PATCH và optimistic concurrency
+### 16.4. Testing PATCH and Optimistic Concurrency
 
-Chuẩn bị document:
+Prepare document:
 
 ```json
 {
   "tenant_id": "store-IT",
   "state": "PAID",
   "total_amount": 250000,
-  "shipping_note": "Giao buổi sáng",
+  "shipping_note": "Morning delivery",
   "internal_fraud_score": 0.06
 }
 ```
 
-Kiểm tra:
+Verify:
 
-| PATCH | Kỳ vọng |
+| PATCH | Expectation |
 | --- | --- |
-| `{}` | Không thay field hoặc thực hiện precondition theo hợp đồng |
-| `{"shippingNote":null}` | Xóa ghi chú theo chính sách, giữ total/tenant/fraud field |
-| `{"shippingNote":"Giao trước 17h"}` | Chỉ thay ghi chú |
-| `{"shippingNote":""}` | 400 nếu contract cấm chuỗi rỗng |
-| `{"state":"CANCELLED"}` | 400 vì field không cho sửa trong endpoint này |
-| `{"tenantId":"other"}` | 400 hoặc ignore mà không đổi tenant |
-| ETag cũ / CAS mismatch | 412/409 phù hợp, dữ liệu hiện hành không bị ghi đè |
-| Key của tenant khác | Không đọc/ghi, không lộ giá trị nội bộ |
+| `{}` | Leaves fields unchanged or enforces precondition per contract |
+| `{"shippingNote":null}` | Clears note per policy while preserving total/tenant/fraud fields |
+| `{"shippingNote":"Deliver before 5 PM"}` | Updates only the shipping note |
+| `{"shippingNote":""}` | `400` if contract forbids empty strings |
+| `{"state":"CANCELLED"}` | `400` because field is forbidden on this endpoint |
+| `{"tenantId":"other"}` | `400` or ignored without altering tenant |
+| Stale ETag / CAS mismatch | `412`/`409` accordingly; current data is not overwritten |
+| Key from another tenant | No read/write, no internal values leaked |
 
-Với integration test, dùng SDK KV đọc lại body **sau PATCH** để xác minh những field không có trong request vẫn còn nguyên. Không chỉ assertion rằng response trả `shippingNote` mới.
+In integration tests, read the raw document back via SDK KV **after PATCH** to confirm unmentioned fields stayed intact. Do not assert only that the HTTP response echoes the new `shippingNote`.
 
-### 16.5. Test retention/TTL và read consistency
+### 16.5. Testing Retention/TTL and Read Consistency
 
-Đối với document có expiry:
+For documents with expiry:
 
-1. Ghi document với TTL xác định vào collection test.
-2. Lấy metadata expiry (qua SDK option khi được hỗ trợ).
-3. Cập nhật field qua adapter PATCH.
-4. Đọc lại expiry, xác minh không bị reset ngoài policy.
-5. Trên server cũ hơn 7.0, test nhánh thay thế không dùng `preserveExpiry(true)` khi chưa được hỗ trợ.
+1. Write a document with a known TTL into the test collection.
+2. Fetch expiry metadata (via SDK options when supported).
+3. Update a field through the PATCH adapter.
+4. Re-read expiry and verify it was not unexpectedly reset.
+5. On servers older than 7.0, test the fallback branch instead of `preserveExpiry(true)` where unsupported.
 
-Với SQL++ sau mutation, kiểm tra scan consistency và index online. Đừng hiểu kết quả search rỗng do index lag là chứng minh DTO mapper sai; trước tiên so KV document body với câu SQL++/index thực tế.
+For SQL++ after mutations, check scan consistency and index online status. Never blame an empty search result caused by index lag on a broken DTO mapper; compare the KV document body with the actual SQL++ query and index first.
 
-## 17. Những anti-pattern cần tránh
+## 17. Anti-Patterns to Avoid
 
-### 17.1. Một class cho HTTP request và `@Document`
+### 17.1. One Class Serving as Both HTTP Request and `@Document`
 
 ```java
-// KHÔNG NÊN:
+// DO NOT DO THIS:
 @Document
 public class OrderDocument {
     @Id String id;
@@ -1499,110 +1499,110 @@ public OrderDocument create(@RequestBody OrderDocument request) {
 }
 ```
 
-**Vấn đề:** client có thể đề xuất field server sở hữu; DTO thay khi schema thay; response có thể lộ metadata; không có use case kiểm tra giá/state/tenant.
+**Problems:** clients can submit server-owned fields; DTO changes whenever schema changes; responses leak internal metadata; no use case validates price/state/tenant.
 
-**Sửa:** request DTO nhỏ, command application, service tính giá/xác thực quyền, repository/mapper persistence, response DTO riêng.
+**Fix:** focused request DTO, application command, service pricing/authorization, persistence repository/mapper, and separate response DTO.
 
-### 17.2. Dùng `BeanUtils.copyProperties` hai chiều không kiểm soát
+### 17.2. Uncontrolled Bidirectional `BeanUtils.copyProperties`
 
-Sao chép tất cả property theo tên khiến field mới trong document hoặc DTO tự động đi qua ranh giới. Điều này nguy hiểm với `tenantId`, CAS/version, `total`, `state`, `schemaVersion`. **Sửa:** map field tường minh, viết contract tests; nếu dùng MapStruct thì cấu hình mapping/ignore có kiểm soát và review sau mỗi lần thêm field.
+Copying all matching property names automatically carries newly added document or DTO fields across boundaries. This is dangerous for `tenantId`, CAS/version, `total`, `state`, and `schemaVersion`. **Fix:** map fields explicitly and write contract tests; if using MapStruct, configure explicit mappings/ignores and review every newly added field.
 
-### 17.3. Dùng thẳng `Page<OrderDocument>` làm API
+### 17.3. Exposing `Page<OrderDocument>` Directly as the API
 
-Client bị buộc vào representation persistence và metadata phân trang của framework. **Sửa:** tạo `OrderPageResponse` rõ field, dùng summary DTO, kiểm soát page size/sort/total. Không expose cả `PageImpl` như một hợp đồng JSON lâu dài nếu không chủ đích.
+Clients get coupled to persistence representations and framework pagination metadata. **Fix:** define an explicit `OrderPageResponse`, use summary DTOs, and bound page size/sort/totals. Never expose `PageImpl` as a long-term JSON contract unintentionally.
 
-### 17.4. Coi `@Field` là migration tự động
+### 17.4. Treating `@Field` as Automatic Migration
 
-Đổi alias chỉ ảnh hưởng ánh xạ; document cũ, SQL++ thủ công và secondary index không tự đổi. **Sửa:** compatibility decoder, backfill CAS, kiểm thử trước/sau, index cutover, giữ API contract.
+Changing an alias affects only future mapping; historical documents, hand-written SQL++, and secondary indexes do not update automatically. **Fix:** compatibility decoders, CAS-safe backfills, before/after tests, index cutovers, and stable API contracts.
 
-### 17.5. Dùng một `Query` mutable cho mọi request
+### 17.5. Reusing One Mutable `Query` Across Requests
 
-`Query.addCriteria`, `with(Pageable)`, `limit`, `skip` có thể thay đổi trạng thái query. Nếu cache instance trong singleton, điều kiện request trước có thể ảnh hưởng request sau. **Sửa:** tạo query mới mỗi lần, truyền tenant đã xác thực, tách list query và count query.
+`Query.addCriteria`, `with(Pageable)`, `limit`, and `skip` mutate query state. Caching a `Query` in a singleton lets criteria from one request bleed into another. **Fix:** construct a fresh query per execution, pass trusted tenants, and separate list queries from count queries.
 
-### 17.6. Bỏ qua khác biệt `MISSING`, `NULL` và chuỗi rỗng
+### 17.6. Ignoring Differences Between `MISSING`, `NULL`, and Empty Strings
 
-JSON field thiếu, field null và field `""` không đồng nghĩa. PATCH dùng DTO nullable không thể phân biệt “giữ nguyên” và “xóa field” nếu không có policy/presence tracking. **Sửa:** dùng command kiểu ba trạng thái, SQL++ `IS NULL`/`IS MISSING` khi nghiệp vụ cần, và bộ fixture kiểm thử.
+An absent JSON field, a `null` field, and `""` are not identical. PATCH using a nullable DTO cannot distinguish "keep unchanged" from "clear field" without presence tracking or explicit policy. **Fix:** use tri-state commands, SQL++ `IS NULL`/`IS MISSING` when needed, and dedicated test fixtures.
 
-### 17.7. Trộn storage errors vào API response
+### 17.7. Leaking Storage Errors into API Responses
 
-Không trả raw SDK exception hay SQL++ plan. **Sửa:** exception translation sang lỗi domain/API ổn định; log nội bộ có request ID và redaction, không gửi credentials/PII cho client.
+Never return raw SDK exceptions or SQL++ query plans. **Fix:** translate exceptions into stable domain/API errors; log internally with request IDs and redaction, never sending credentials/PII to clients.
 
-## 18. Checklist nghiệm thu
+## 18. Acceptance Checklist
 
-Trước khi merge một endpoint trong Spring Data Couchbase:
+Before merging a Spring Data Couchbase endpoint:
 
-1. **API request:** chỉ chứa trường client được phép đề xuất; có Bean Validation, giới hạn payload và chính sách unknown fields?
-2. **Application command:** tenant/principal đáng tin cậy; dữ liệu được snapshot và kiểm tra business rules?
-3. **API response:** chỉ chứa allowlist field; tiền/thời gian có format/semantics ổn định; không lộ `@Version`, `_class`, `schema_version`, field nội bộ?
-4. **Document mapping:** `@Id`, `@Field`, `@Scope`, `@Collection`, `@Version` được test với raw JSON và keyspace đúng?
-5. **Mapper:** không làm I/O, không tính giá, không tự sửa status; xử lý legacy NULL/MISSING có policy rõ?
-6. **PATCH:** phân biệt missing/null/value; không gọi `save` trên một entity chỉ có vài field được deserialize rồi làm mất dữ liệu?
-7. **CAS/ETag:** xung đột được phát hiện ở mutation, status HTTP phù hợp; CAS không bị dùng như domain revision?
-8. **TTL:** thao tác update/backfill bảo toàn expiry khi policy cần, và tương thích phiên bản server?
-9. **Migration:** expand-reader, writer V2, backfill idempotent, index cutover và contract cleanup có test/metrics?
-10. **Query:** dùng KV cho key, SQL++/secondary index cho tìm kiếm; query dùng tên field JSON đúng?
-11. **Security:** kiểm tra quyền tenant và đúng customer/order; không dùng key làm chứng cứ quyền?
-12. **Reactive:** nếu WebFlux, đường persistence non-blocking, không `.block()` trong request path?
-13. **Test:** có unit mapper, HTTP contract, integration với Couchbase, negative mass assignment, concurrency và legacy data?
-14. **Observability:** theo dõi mapper failures, schema unknown, migration progress, CAS mismatch, query latency, không log tràn dữ liệu khách hàng?
+1. **API request:** contains only fields clients may propose; enforces Bean Validation, payload limits, and an unknown-fields policy?
+2. **Application command:** uses trusted tenant/principal; snapshots data and enforces business rules?
+3. **API response:** exposes only allowlisted fields; uses stable money/time formats; hides `@Version`, `_class`, `schema_version`, and internal fields?
+4. **Document mapping:** `@Id`, `@Field`, `@Scope`, `@Collection`, and `@Version` tested against raw JSON and the proper keyspace?
+5. **Mappers:** perform zero I/O, never compute prices or mutate status; handle legacy NULL/MISSING by explicit policy?
+6. **PATCH:** distinguishes missing/null/value; never calls `save` on a partially deserialized entity and wipes other fields?
+7. **CAS/ETag:** conflicts detected at mutation time with appropriate HTTP statuses; CAS never abused as a domain revision?
+8. **TTL:** updates/backfills preserve expiry when policy requires and match server version capabilities?
+9. **Migration:** expand-reader, V2 writer, idempotent backfill, index cutover, and contract cleanup covered by tests/metrics?
+10. **Query:** KV for key lookups, SQL++/secondary indexes for searches; queries use accurate JSON field names?
+11. **Security:** checks tenant and order/customer ownership; never treats key knowledge as authorization?
+12. **Reactive:** if WebFlux, non-blocking persistence throughout with zero `.block()` calls on request paths?
+13. **Tests:** includes mapper unit tests, HTTP contracts, real Couchbase integration, negative mass-assignment tests, concurrency, and legacy data?
+14. **Observability:** tracks mapper failures, unknown schemas, migration progress, CAS mismatches, and query latency without flooding logs with customer data?
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài 1 — Phân loại field
+### Exercise 1 — Classifying Fields
 
-Với request chứa `customerId`, `sku`, `quantity`, `total`, `tenantId`, `schemaVersion`, `version`, hãy xác định những trường client được phép gửi để tạo đơn và ai phải quyết định từng trường còn lại.
+Given a request containing `customerId`, `sku`, `quantity`, `total`, `tenantId`, `schemaVersion`, and `version`, identify which fields the client is allowed to send when creating an order and who must decide each of the remaining fields.
 
-**Gợi ý:** request chỉ đề xuất customer, SKU, quantity; Service lấy tenant từ context, tính total/giá; persistence quản lý schemaVersion/CAS.
+**Hint:** the request proposes only customer, SKU, and quantity; the Service gets tenant from context and computes total/prices; persistence manages `schemaVersion`/CAS.
 
-### Bài 2 — Viết mapper tường minh
+### Exercise 2 — Writing an Explicit Mapper
 
-Cho document dùng `buyer_id` và `created_at_ms`, yêu cầu API trả `customerId` và `createdAt` theo ISO-8601. Viết mapper và kiểm thử mốc thời gian, nhầm seconds/milliseconds và giá trị null.
+Given a document using `buyer_id` and `created_at_ms`, and an API requiring `customerId` and ISO-8601 `createdAt`, write the mapper and test boundary timestamps, seconds vs. milliseconds confusion, and null values.
 
-### Bài 3 — PATCH ba trạng thái
+### Exercise 3 — Tri-State PATCH
 
-Thiết kế JSON và command cho ba thao tác: không gửi `shippingNote`, gửi `null` để xóa, gửi một chuỗi để cập nhật. Vì sao `record PatchRequest(String shippingNote)` không đủ để phân biệt mọi trường hợp?
+Design the JSON and command for three actions: omitting `shippingNote`, sending `null` to clear it, and sending a string to update it. Why is `record PatchRequest(String shippingNote)` insufficient to distinguish all three cases?
 
-**Đáp án gợi ý:** absent và explicit null có thể cùng thành Java null; dùng `JsonNode.has` hoặc kiểu presence/patch riêng; validation không được chuyển null thành “xóa” ngoài ý định.
+**Suggested answer:** absent and explicit null both collapse to Java `null`; use `JsonNode.has` or a dedicated presence/patch type; validation must not accidentally turn an omitted field into "delete."
 
-### Bài 4 — Migration không breaking API
+### Exercise 4 — Non-Breaking Migration
 
-Đổi `customer_id` thành `buyer_id`, `status` thành `state`. Viết trình tự triển khai cho hệ thống có hàng triệu document và nhiều instance app chạy song song. Cần làm gì với index và query SDK đang dùng tên field cũ?
+Rename `customer_id` to `buyer_id` and `status` to `state`. Outline a rollout sequence for a system with millions of documents and multiple running app instances. What must happen to indexes and SDK queries using the old field names?
 
-**Gợi ý:** expand reader, writer mới, backfill idempotent với CAS/expiry, index/query cutover, kiểm tra dữ liệu cũ và chỉ sau đó bỏ field/index cũ. API response có thể giữ nguyên.
+**Hint:** expand reader, deploy new writer, run idempotent CAS/expiry-preserving backfill, perform index/query cutover, verify legacy data, and only then drop old fields/indexes. API responses can stay unchanged.
 
-### Bài 5 — ETag khác schema version
+### Exercise 5 — ETag vs. Schema Version
 
-Tại sao `schema_version=2` không thể dùng như optimistic concurrency token? Khi hai người cùng sửa shipping note, `@Version`/CAS và `If-Match` phối hợp ra sao? Kết quả khi token cũ nên có HTTP status nào?
+Why can `schema_version=2` not serve as an optimistic concurrency token? When two users edit a shipping note concurrently, how do `@Version`/CAS and `If-Match` cooperate? What HTTP status should a stale token return?
 
-**Đáp án gợi ý:** schema version không đổi ở mỗi mutation, CAS thay mỗi lần ghi document. Với `If-Match` lỗi thời, HTTP 412 theo policy precondition; không áp dụng mutation nếu CAS mismatch.
+**Suggested answer:** `schema_version` does not change on every mutation, whereas CAS changes on every document write. For a stale `If-Match`, return HTTP 412 per precondition policy; never apply the mutation on CAS mismatch.
 
-### Bài 6 — Projection không lộ entity
+### Exercise 6 — Projection Without Leaking Entities
 
-Màn hình danh sách chỉ cần `id`, `status`, `total`, `createdAt`. Hãy thiết kế `OrderSummary`, SQL++ parameterized với tenant bắt buộc và API response; chỉ rõ vì sao không cần chọn toàn bộ `lines` hoặc trả `JsonObject` trực tiếp.
+A list view needs only `id`, `status`, `total`, and `createdAt`. Design `OrderSummary`, a parameterized SQL++ query with mandatory tenant filtering, and the API response; explain why selecting all `lines` or returning `JsonObject` directly is undesirable.
 
-### Bài 7 — Security
+### Exercise 7 — Security
 
-Một controller cho phép gửi `tenantId` và `state=PAID` trong request tạo đơn. Hãy chỉ ra các đường tấn công và nơi cần kiểm tra quyền. Nếu hai khách hàng cùng tenant nhưng chỉ được xem đơn của chính họ, kiểm tra tenant đã đủ chưa?
+A controller allows sending `tenantId` and `state=PAID` in an order-creation request. Identify the attack vectors and where authorization checks belong. If two customers share a tenant but may only view their own orders, is checking tenant alone enough?
 
-### Bài 8 — Kiểm thử hai schema
+### Exercise 8 — Testing Two Schemas
 
-Tạo fixture V1, V2 và document hỏng thiếu `currency`; viết kỳ vọng của decoder với mỗi trường hợp. Thiết kế test chứng minh response API vẫn như cũ khi backend đọc dữ liệu mới, đồng thời unknown schema version không bị nuốt lỗi.
+Create fixtures for V1, V2, and a malformed document missing `currency`; specify decoder expectations for each case. Design a test proving API responses remain unchanged when reading migrated data, while unknown schema versions are never silently swallowed.
 
-## 20. Tổng kết
+## 20. Conclusion
 
-**Tách mô hình API khỏi cấu trúc tài liệu lưu trữ** giúp hệ thống Spring Data Couchbase giữ hợp đồng HTTP ổn định ngay cả khi storage đổi tên JSON field, thêm metadata, thay collection, tối ưu index hoặc chuyển schema. Request DTO là allowlist quyền đề xuất của client; application/domain sở hữu business invariant; document model chịu trách nhiệm Couchbase mapping; response DTO chỉ công bố dữ liệu được phép đọc. Hai mapper ở hai ranh giới được kiểm thử độc lập.
+**Decoupling API models from storage document structures** enables Spring Data Couchbase systems to preserve stable HTTP contracts even when storage renames JSON fields, adds metadata, changes collections, tunes indexes, or migrates schemas. Request DTOs act as an allowlist of client proposals; application/domain models enforce business invariants; document models handle Couchbase mapping; response DTOs expose only authorized read fields. Mappers at both boundaries are tested independently.
 
-Khi áp dụng, chú ý ba vùng dễ phát sinh lỗi: **mass assignment** khi bind JSON vào entity, **partial update** làm mất field do nhầm absent/null, và **migration** chỉ đổi `@Field` nhưng bỏ quên dữ liệu cũ/index. CAS/ETag, TTL và consistency cần được cấu hình/test ở tầng thích hợp, không đẩy chi tiết storage vào API chỉ vì tiện.
+When applying this pattern, watch three common trouble spots: **mass assignment** from binding JSON into entities, **partial updates** losing fields by conflating absent vs. null, and **migrations** updating `@Field` while forgetting historical data and indexes. Configure and test CAS/ETag, TTL, and consistency at the proper layer rather than pushing storage details into the API for convenience.
 
-## 21. Nguồn tham khảo
+## 21. References
 
 - [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): constructor mapping, `@Field`, metadata, `@Version`/optimistic locking.
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket, scope và collection mapping.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): derived query, `@Query`, entity metadata, projections.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): Fluent API cho KV và truy vấn động.
-- [Couchbase Java SDK — Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): KV, CAS, TTL và `preserveExpiry`.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, query consistency và projection JSON.
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket, scope, and collection mapping.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): derived queries, `@Query`, entity metadata, projections.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): Fluent API for KV and dynamic queries.
+- [Couchbase Java SDK — Data Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): KV, CAS, TTL, and `preserveExpiry`.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): named parameters, query consistency, and JSON projections.
 - [Couchbase Java SDK — `JsonObject` API](https://docs.couchbase.com/sdk-api/couchbase-java-client/com/couchbase/client/java/json/JsonObject.html): `containsKey`, `getBigDecimal`, `removeKey`.
-- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): index và `EXPLAIN` khi đổi field.
-- [Spring Framework — Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): constraint validation ở API.
+- [Couchbase Server — Indexing Overview](https://docs.couchbase.com/server/current/indexes/indexing-overview.html): indexes and `EXPLAIN` when changing fields.
+- [Spring Framework — Bean Validation](https://docs.spring.io/spring-framework/reference/core/validation/beanvalidation.html): constraint validation at the API.
 - [HTTP Semantics — Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110.html#name-conditional-requests): ETag, `If-Match`, HTTP 412.

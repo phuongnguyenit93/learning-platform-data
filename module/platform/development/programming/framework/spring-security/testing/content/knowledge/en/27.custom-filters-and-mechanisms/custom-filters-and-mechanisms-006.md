@@ -1,32 +1,32 @@
-# Dọn SecurityContext khi xác thực thất bại
+# Clearing SecurityContext on authentication failure
 
-Trong một ứng dụng Spring Security, xác thực thất bại không chỉ là trả `401 Unauthorized`. Nếu một filter tùy biến để lại `Authentication` cũ trong `SecurityContext`, request thất bại có thể tiếp tục đi qua các tầng phía sau như một người dùng đã đăng nhập, hoặc một request sau đó có thể nhìn thấy sai danh tính do ngữ cảnh bị quản lý không đúng. Vì thế, kiểm thử an toàn phải xác minh **cả trạng thái HTTP, việc dọn ngữ cảnh và việc không thực thi nghiệp vụ trái phép**.
+In a Spring Security application, authentication failure is more than returning `401 Unauthorized`. If a custom filter leaves a stale `Authentication` in `SecurityContext`, a failed request could continue through downstream layers as a logged-in user, or a subsequent request could observe the wrong identity due to mismanaged context. Therefore, security tests must verify **HTTP status, context cleanup, and the absence of unauthorized business execution**.
 
-Bài thuộc chương **Filter và cơ chế tùy biến** của module **SPRING_SECURITY_TESTING**. Người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` cho Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép/bị từ chối. Trọng tâm ở đây là cách xử lý **authentication failure** trong custom filter: khi nào gọi `SecurityContextHolder.clearContext()`, khi nào cần xóa state đã lưu, cách Reactive xử lý tương đương, và cách viết test phát hiện lỗi ngữ cảnh bị giữ lại.
+This lesson belongs to the **Custom Filters and Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module. You verify authentication, authorization, and real HTTP protection with `spring-security-test` for Servlet and Reactive, using `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed/denied cases. Here the focus is handling **authentication failure** in custom filters: when to call `SecurityContextHolder.clearContext()`, when persisted state must also be cleared, the Reactive equivalent, and how to write tests that catch retained-context bugs.
 
-> **Bất biến bảo mật:** Nếu một cơ chế xác thực bắt buộc đã xác định request **không hợp lệ**, request đó không được dùng lại một `Authentication` đã có để đi tiếp theo nhánh thành công, không được ghi tác vụ nghiệp vụ được bảo vệ, và phải được xử lý qua failure handler/entry point phù hợp. Việc xóa context của request không tự động thu hồi access token hoặc hủy mọi session hiện có.
+> **Security invariant:** If a required authentication mechanism determines that a request is **invalid**, that request must never reuse an existing `Authentication` to continue along the success branch, must never execute protected business operations, and must be handled via the appropriate failure handler or entry point. Clearing the request context does not automatically revoke access tokens or destroy all existing sessions.
 
-## 1. Phân biệt authentication failure và authorization denial
+## 1. Distinguishing authentication failure from authorization denial
 
-Hai tình huống này có phản hồi HTTP giống nhau ở một số cấu hình, nhưng cần xử lý khác nhau:
+These two situations share similar HTTP responses under some configurations, yet must be handled differently:
 
-- **Authentication failure:** Credential được đưa vào là sai hoặc không thể xác minh. Ví dụ API key không hợp lệ, JWT sai chữ ký, mật khẩu sai, token hết hạn. Không được xây dựng một `Authentication` đáng tin cậy từ credential đó.
-- **Authorization denial:** Danh tính đã được xác thực nhưng thiếu quyền, scope, role hoặc không sở hữu tài nguyên. Ví dụ user Alice hợp lệ nhưng cố đọc hồ sơ Bob. Ở đây không nhất thiết cần xóa authentication: biết ai bị từ chối còn hữu ích cho audit và chính sách.
+- **Authentication failure:** The supplied credentials are wrong or cannot be verified—for example, an invalid API key, invalid JWT signature, wrong password, or expired token. No trusted `Authentication` may be constructed from those credentials.
+- **Authorization denial:** The identity has been verified, yet lacks the required permission, scope, role, or resource ownership—for example, valid user Alice attempting to read Bob's profile. Here, clearing authentication is not automatically necessary: knowing who was denied is even useful for auditing and policy enforcement.
 
-| Trạng thái | Ví dụ | Kết quả thường thấy | Cần dọn gì? |
+| State | Example | Typical outcome | What needs to be cleared? |
 |---|---|---|---|
-| Chưa có credential | Không gửi `X-Api-Key`/Bearer | `401` nếu endpoint yêu cầu login | Không tạo context giả; để entry point xử lý |
-| Credential không hợp lệ | API key sai, JWT signature sai | `401` | Loại bỏ authentication tạm, dừng nhánh success |
-| Credential hết hạn | JWT `exp` đã qua | `401` | Không dùng token hết hạn để xây danh tính |
-| Credential hợp lệ, thiếu scope | Token thiếu `reports.read` | `403` | Giữ đúng ngữ nghĩa authorization; không mặc định logout |
-| Credential hợp lệ, sai owner | User A đọc record của B | `403` hoặc `404` theo contract | Không sửa record; không tự suy ra phải xóa session |
-| Login thất bại ở session stateful | Password/OIDC callback sai | Xử lý thất bại theo flow | Dọn context của attempt; xóa session đã lưu **nếu chính sách yêu cầu** |
+| No credentials | Missing `X-Api-Key`/Bearer | `401` if endpoint requires login | Do not create a fake context; let entry point handle |
+| Invalid credentials | Wrong API key, bad JWT signature | `401` | Discard temporary authentication, stop success branch |
+| Expired credentials | JWT `exp` has passed | `401` | Do not use expired tokens to build identity |
+| Valid credentials, missing scope | Token lacks `reports.read` | `403` | Preserve authorization semantics; do not log out by default |
+| Valid credentials, wrong owner | User A reads B's record | `403` or `404` per contract | Do not modify record; do not infer session deletion |
+| Failed login in stateful session | Wrong password / OIDC callback | Failure handling per flow | Clear attempt context; clear saved session **only if policy requires** |
 
-`ExceptionTranslationFilter` và các authentication entry point thường giúp chuyển lỗi thành HTTP response, nhưng không phải mọi custom authentication filter đều nằm ở vị trí để lỗi của nó được filter này bắt. Cơ chế xác thực nào tạo ra lỗi phải bảo đảm **failure path được xử lý đầy đủ**.
+`ExceptionTranslationFilter` and authentication entry points generally help translate errors into HTTP responses, but not every custom authentication filter sits where its errors are caught by that filter. Whichever authentication mechanism produces an error must ensure **the failure path is handled completely**.
 
-## 2. SecurityContext nằm ở đâu và ai có trách nhiệm dọn?
+## 2. Where SecurityContext lives and who is responsible for clearing it
 
-Trong Servlet, `SecurityContextHolder` mặc định dùng `MODE_THREADLOCAL`. Code phổ biến:
+In Servlet applications, `SecurityContextHolder` defaults to `MODE_THREADLOCAL`. Common code:
 
 ```java
 Authentication current =
@@ -34,47 +34,47 @@ Authentication current =
                 .getAuthentication();
 ```
 
-Giá trị đó thuộc **thread hiện tại**, không phải một đối tượng toàn cục có thể dùng tùy tiện qua mọi request. Spring Security sử dụng các filter để thiết lập, khôi phục và dọn `SecurityContext` quanh vòng đời request. Trong các cấu hình Spring Security 6, cần phân biệt hai cơ chế:
+That value belongs to the **current thread**, not a global object to be shared arbitrarily across requests. Spring Security uses filters to establish, restore, and clear `SecurityContext` around the request lifecycle. In Spring Security 6 configurations, distinguish two mechanisms:
 
-- `SecurityContextHolderFilter`: đọc `SecurityContext` thông qua `SecurityContextRepository`, đặt nó vào holder trong phạm vi request và dọn holder sau khi filter chain kết thúc. Mô hình này **yêu cầu lưu context tường minh** khi cần persistence.
-- `SecurityContextPersistenceFilter`: mô hình cũ hơn có thể tự lưu context về repository ở cuối request theo cấu hình. Không nên giả định mọi dự án dùng cùng một filter/vòng đời lưu.
-- `SecurityContextRepository`: có thể là repository dựa trên session, request attributes hoặc `NullSecurityContextRepository` cho ứng dụng stateless. Đây là phần **lưu/người dùng giữa các request**, khác với ThreadLocal đang được xử lý.
+- `SecurityContextHolderFilter`: reads `SecurityContext` via `SecurityContextRepository`, places it in the holder for the scope of the request, and clears the holder after the filter chain finishes. This model **requires explicit context saving** when persistence is needed.
+- `SecurityContextPersistenceFilter`: the older model that could automatically save the context back to the repository at the end of a request depending on configuration. Do not assume all projects use the same filter or saving lifecycle.
+- `SecurityContextRepository`: may be session-based, request-attribute-based, or `NullSecurityContextRepository` for stateless apps. This handles **cross-request persistence**, distinct from the in-flight ThreadLocal.
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B["SecurityContextHolderFilter / cơ chế nạp context"]
-    B --> C["Authentication filter tùy biến"]
-    C --> D{"Credential được cung cấp?"}
-    D -->|Không| E["Tiếp tục tới authorization"]
-    D -->|Có| F{"Xác thực thành công?"}
-    F -->|Có| G["Tạo SecurityContext mới"]
-    G --> H["Tiếp tục filter chain"]
-    F -->|Không| I["clearContext()"]
+    A["HTTP request"] --> B["SecurityContextHolderFilter / context loader"]
+    B --> C["Custom authentication filter"]
+    C --> D{"Credentials provided?"}
+    D -->|No| E["Continue to authorization"]
+    D -->|Yes| F{"Authentication succeeded?"}
+    F -->|Yes| G["Create new SecurityContext"]
+    G --> H["Continue filter chain"]
+    F -->|No| I["clearContext()"]
     I --> J["Entry point / failure handler"]
-    J --> K["401, không vào controller"]
+    J --> K["401, never enters controller"]
     E --> L["Authorization checks"]
     H --> L
-    L --> M["Controller nếu có quyền"]
-    L --> N["401/403 nếu bị từ chối"]
-    M --> O["Kết thúc request: holder được dọn"]
+    L --> M["Controller if permitted"]
+    L --> N["401/403 if denied"]
+    M --> O["Request ends: holder cleared"]
     K --> O
     N --> O
 ```
 
-**Tách ba hành động khác nhau:**
+**Separate three distinct actions:**
 
-1. `SecurityContextHolder.clearContext()` xóa context gắn với **thread/request xử lý hiện tại** của holder.
-2. `SecurityContextRepository.saveContext(emptyContext, request, response)` hoặc logout/session invalidation tác động tới **context đã lưu** theo repository/chính sách.
-3. Token revocation, refresh token revocation hoặc thay đổi trạng thái ở identity provider là **quy trình bên ngoài**; không xảy ra chỉ vì đã gọi `clearContext()`.
+1. `SecurityContextHolder.clearContext()` clears the context bound to the **current processing thread/request** in the holder.
+2. `SecurityContextRepository.saveContext(emptyContext, request, response)` or logout/session invalidation acts on the **persisted context** according to the repository/policy.
+3. Token revocation, refresh token revocation, or identity-provider state changes are **external processes**; they do not happen merely by calling `clearContext()`.
 
-Một API stateless dùng JWT thường không lưu authentication vào session; khi token sai, mục tiêu là không xác thực request, không tạo session và không tiếp tục vào nghiệp vụ. Một ứng dụng web stateful có session hợp lệ từ trước cần chính sách rõ: **một credential sai trong một request có xóa toàn bộ session đăng nhập trước đó hay không?** Không phải trường hợp nào cũng nên xóa.
+A stateless API using JWT typically does not store authentication in a session; when a token is invalid, the goal is not to authenticate the request, not to create a session, and not to proceed into business logic. A stateful web app with a pre-existing valid session needs an explicit policy: **does an invalid credential in one request erase the entire prior login session?** It should not always be erased.
 
-## 3. Lỗi điển hình: filter thất bại nhưng vẫn dùng authentication cũ
+## 3. Classic bug: filter fails yet keeps an old authentication
 
-Giả sử filter tự viết đọc header `X-Api-Key`. Lỗi thường gặp là:
+Suppose a hand-written filter reads the `X-Api-Key` header. A common bug is:
 
 ```java
-// CỐ Ý SAI: ví dụ anti-pattern, không đưa vào ứng dụng.
+// INTENTIONALLY WRONG: anti-pattern example, do not put in an app.
 try {
     Authentication authentication =
             apiKeyAuthenticator.authenticate(
@@ -83,18 +83,18 @@ try {
     SecurityContextHolder.getContext()
             .setAuthentication(authentication);
 } catch (AuthenticationException ex) {
-    // Bỏ qua lỗi và đi tiếp!
+    // Ignore the error and continue!
 }
 
 filterChain.doFilter(request, response);
 ```
 
-Nếu `SecurityContextHolder` đã có Alice do một cơ chế cũ, một test setup hoặc sự cố dọn context trước đó, request có API key sai vẫn có thể tới controller với authentication của Alice. Ngay cả khi trước đó không có người dùng, lặng lẽ tiếp tục sau lỗi cũng phá yêu cầu fail-closed của endpoint.
+If `SecurityContextHolder` already holds Alice from an older mechanism, a test setup, or a prior cleanup bug, a request with an invalid API key can still reach the controller with Alice's authentication. Even when no previous user existed, silently continuing after an error breaks the endpoint's fail-closed requirement.
 
-Một anti-pattern khác:
+Another anti-pattern:
 
 ```java
-// CỐ Ý SAI: lỗi được chuyển thành status nhưng không kết thúc filter.
+// INTENTIONALLY WRONG: error is turned into a status without stopping the filter.
 catch (AuthenticationException ex) {
     response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
 }
@@ -102,24 +102,24 @@ catch (AuthenticationException ex) {
 filterChain.doFilter(request, response);
 ```
 
-Trả `401` **không ngăn** các tác dụng phụ phía sau nếu code vẫn gọi `filterChain.doFilter`. Controller/service có thể ghi dữ liệu, phát event hoặc trả nội dung trước khi response kết thúc.
+Setting `401` **does not prevent** downstream side effects if the code still calls `filterChain.doFilter`. Controllers/services can still write data, emit events, or render content before the response finishes.
 
-**Quy tắc bất biến cho failure branch của custom authentication filter:**
+**Invariant rules for the failure branch of a custom authentication filter:**
 
-- Không tạo `Authentication` thành công từ credential bị từ chối.
-- Nếu filter đã làm bẩn context hoặc cần loại bỏ authentication của attempt thất bại, dọn bằng `SecurityContextHolder.clearContext()`.
-- Gọi `AuthenticationEntryPoint` hoặc `AuthenticationFailureHandler` thích hợp.
-- **`return` ngay**, không gọi downstream filter chain ở nhánh lỗi.
-- Không ghi raw credential vào log/error body.
-- Có test đối chứng credential đúng vào được controller và credential sai bị chặn **trước** controller.
+- Never construct a successful `Authentication` from rejected credentials.
+- If the filter touched the context or needs to remove any authentication from the failed attempt, clear it with `SecurityContextHolder.clearContext()`.
+- Invoke the appropriate `AuthenticationEntryPoint` or `AuthenticationFailureHandler`.
+- **`return` immediately**; never call the downstream filter chain on the failure branch.
+- Never write raw credentials into logs or error bodies.
+- Include control tests showing valid credentials reach the controller and invalid credentials are blocked **before** the controller.
 
-## 4. Mẫu Servlet custom filter an toàn cho request bắt buộc API key
+## 4. Safe Servlet custom filter pattern for requests requiring an API key
 
-Ta xây một API minh họa: `GET /api/private` yêu cầu một danh tính xác thực bằng header `X-Api-Key`. Mẫu này chủ động chọn chính sách: **hễ header API key được gửi nhưng không hợp lệ thì trả 401, không rơi về cơ chế xác thực khác trong cùng request**.
+Let's build an illustrative API: `GET /api/private` requires an authenticated identity via the `X-Api-Key` header. This pattern intentionally chooses the policy: **whenever an API key header is sent and invalid, return 401 without falling back to another authentication mechanism in the same request**.
 
-### 4.1. Ranh giới xác minh credential
+### 4.1. Credential verification boundary
 
-Tách việc kiểm API key ra khỏi filter:
+Separate API key verification from the filter:
 
 ```java
 public interface ApiKeyAuthenticator {
@@ -128,11 +128,11 @@ public interface ApiKeyAuthenticator {
 }
 ```
 
-Trong production, implementation có thể đọc một kho hash API key hoặc gọi dịch vụ chuyên trách, nhưng phải là **nguồn được tin cậy**. Nếu key không hợp lệ, trả lỗi kiểu `AuthenticationException` như `BadCredentialsException`. Nếu hợp lệ, trả một `Authentication` có `isAuthenticated() == true` với principal/authorities đã xác minh.
+In production, implementations may query an API-key hash store or call a dedicated service, provided it is a **trusted source**. If the key is invalid, throw an `AuthenticationException` such as `BadCredentialsException`. If valid, return an `Authentication` with `isAuthenticated() == true` and verified principal/authorities.
 
-**Không** lấy role, username hoặc tenant từ một header khác do client tùy ý gửi rồi đặt trực tiếp vào `Authentication`. Credential kiểm tra thành công mới là cơ sở gắn quyền. Không ghi `rawApiKey` hoặc thông tin bí mật vào exception message được đưa ra client.
+**Do not** take roles, usernames, or tenants from another arbitrary client-sent header and place them straight into `Authentication`. Only successfully verified credentials justify granting permissions. Never include `rawApiKey` or secrets in exception messages exposed to clients.
 
-### 4.2. Filter xử lý thành công và thất bại ở hai nhánh khác nhau
+### 4.2. Filter handling success and failure in two distinct branches
 
 ```java
 public final class ApiKeyAuthenticationFilter
@@ -158,8 +158,8 @@ public final class ApiKeyAuthenticationFilter
         String rawKey = request.getHeader("X-Api-Key");
 
         if (rawKey == null) {
-            // Không có key: để authorization quyết định
-            // xem endpoint có cho anonymous hay không.
+            // No key: let authorization decide whether
+            // the endpoint permits anonymous access.
             filterChain.doFilter(request, response);
             return;
         }
@@ -176,8 +176,8 @@ public final class ApiKeyAuthenticationFilter
                         "Invalid API key");
             }
         } catch (AuthenticationException failure) {
-            // Dọn authentication hiện có trên request thread,
-            // tuyệt đối không tiếp tục filter chain.
+            // Clear any existing authentication on the request thread;
+            // never continue the filter chain.
             SecurityContextHolder.clearContext();
 
             entryPoint.commence(
@@ -195,7 +195,7 @@ public final class ApiKeyAuthenticationFilter
 }
 ```
 
-Import chính:
+Key imports:
 
 ```java
 import java.io.IOException;
@@ -214,29 +214,29 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.web.filter.OncePerRequestFilter;
 ```
 
-**Vì sao code có chủ đích như vậy?**
+**Why is the code structured this way?**
 
-1. Header **không có** thì filter không tự xác thực; endpoint `/api/private` vẫn cần `authenticated()` để từ chối request vô danh.
-2. Header **có nhưng rỗng/sai** phải được authenticator từ chối. Đừng đối xử một chuỗi rỗng như “không có header” để né kiểm tra.
-3. Chỉ đặt context **sau khi** đã có `Authentication` đáng tin. Nếu provider phát lỗi, context mới chưa được tạo.
-4. Tạo **`SecurityContext` mới** thay vì lấy object cũ rồi sửa authentication. Điều này tránh vô tình sửa một context được chia sẻ/snapshot theo cơ chế persistence.
-5. Nhánh `catch` chỉ bao quanh **việc xác thực**. Không gộp `filterChain.doFilter` vào `try` này, vì `AuthenticationException` từ tầng khác có thể cần được xử lý bởi cơ chế của chính tầng ấy.
-6. `entryPoint.commence(...)` tạo response lỗi; `return` đảm bảo không gọi controller sau failure.
-7. Vòng đời cuối request do filter chain Spring Security quản lý context. Với API stateless, filter **không lưu** authentication vào session.
+1. When the header is **absent**, the filter does not authenticate on its own; `/api/private` still requires `.authenticated()` to reject anonymous requests.
+2. When the header is **present yet blank/invalid**, the authenticator must reject it. Never treat an empty string as "missing header" to skip validation.
+3. Set the context **only after** obtaining a trusted `Authentication`. If the provider errors, no new context is created.
+4. Create a **new `SecurityContext`** rather than fetching and mutating an existing one. This avoids inadvertently mutating a context shared or snapshotted by persistence mechanisms.
+5. The `catch` block wraps **only authentication**. Do not wrap `filterChain.doFilter` in this `try`, because an `AuthenticationException` from a later layer may need that layer's own handling.
+6. `entryPoint.commence(...)` produces the error response; `return` guarantees the controller is never called after failure.
+7. End-of-request lifecycle is managed by Spring Security's filter chain. For stateless APIs, the filter **does not persist** authentication into a session.
 
-Ví dụ chỉ minh họa API key authentication. Spring Security còn cung cấp các cơ chế chuẩn như Basic, Bearer/JWT, form login, OAuth2 Login, `AuthenticationFilter` hoặc `AuthenticationWebFilter`; nên ưu tiên cơ chế sẵn có khi chúng đáp ứng yêu cầu thay vì tự viết filter từ đầu.
+This example only illustrates API key authentication. Spring Security also provides built-in mechanisms such as Basic, Bearer/JWT, form login, OAuth2 Login, `AuthenticationFilter`, and `AuthenticationWebFilter`; prefer built-in mechanisms whenever they meet requirements rather than writing a filter from scratch.
 
-### 4.3. Filter order và vì sao không ném lỗi rồi chờ ExceptionTranslationFilter
+### 4.3. Filter order and why not throw an error expecting ExceptionTranslationFilter
 
-Một custom filter đặt bằng `.addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class)` thường thực thi **trước** `ExceptionTranslationFilter`. Trong trường hợp ấy, việc ném thẳng `AuthenticationException` rồi giả định `ExceptionTranslationFilter` sẽ bắt có thể sai, vì filter dịch lỗi nằm **phía sau** filter đang ném.
+A custom filter added via `.addFilterBefore(filter, UsernamePasswordAuthenticationFilter.class)` often executes **before** `ExceptionTranslationFilter`. In that case, directly throwing `AuthenticationException` assuming `ExceptionTranslationFilter` will catch it can fail, because the exception-translating filter sits **after** the throwing filter.
 
-Mẫu trên xử lý lỗi **ngay trong filter** bằng `AuthenticationEntryPoint`. Một lựa chọn khác là dùng `AuthenticationFilter` với `AuthenticationConverter`, `AuthenticationManager` và success/failure handler chuẩn; khi đó giao cho framework quản lý đường đi lỗi và ngữ cảnh.
+The pattern above handles errors **directly inside the filter** via `AuthenticationEntryPoint`. Another option is using `AuthenticationFilter` with an `AuthenticationConverter`, `AuthenticationManager`, and standard success/failure handlers; then the framework manages the error path and context.
 
-Điều quan trọng không phải lựa chọn filter nào “luôn đúng”, mà là chọn **đúng vị trí, đúng handler và đúng hợp đồng của chain**, rồi kiểm bằng request thật.
+What matters is not which filter choice is "always right", but choosing **the right position, the right handler, and the right chain contract**, then verifying with real requests.
 
-## 5. Cấu hình SecurityFilterChain cho API stateless
+## 5. SecurityFilterChain configuration for a stateless API
 
-Trong ví dụ, không cần lưu session authentication. Tạo filter bên trong bean `SecurityFilterChain`, tránh đồng thời đăng ký nó như servlet filter độc lập.
+In this example, session authentication persistence is unnecessary. Instantiate the filter inside the `SecurityFilterChain` bean to avoid registering it simultaneously as a standalone servlet filter.
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -280,7 +280,7 @@ public class ApiSecurityConfig {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -297,11 +297,11 @@ import org.springframework.security.web.context.NullSecurityContextRepository;
 import org.springframework.security.web.AuthenticationEntryPoint;
 ```
 
-**Không tự động tắt CSRF chỉ để cho test chạy.** Ví dụ ở đây dùng GET; nếu API thực sự stateless và chỉ xác thực bằng header không được browser tự gửi, chính sách CSRF có thể khác mô hình dùng cookie/session. Hãy quyết định dựa trên threat model và test riêng các thao tác ghi.
+**Do not disable CSRF automatically just to make tests pass.** The example here uses GET; if an API is genuinely stateless and authenticates solely via headers not auto-sent by browsers, the CSRF policy may differ from a cookie/session model. Decide based on your threat model and test write operations separately.
 
-**Không để filter được đăng ký hai lần.** Nếu một `OncePerRequestFilter` đồng thời là bean `Filter` mà Spring Boot tự đăng ký vào servlet container và còn được thêm vào Spring Security filter chain, nó có thể chạy ở sai vị trí hoặc hai lần. Mẫu tạo filter bằng `new` trong cấu hình chain để tránh auto-registration. Với filter cần làm Spring bean, dùng `FilterRegistrationBean` để vô hiệu đăng ký servlet độc lập khi thích hợp.
+**Do not let the filter register twice.** If a `OncePerRequestFilter` is also a `Filter` bean auto-registered by Spring Boot into the servlet container while also added to Spring Security's filter chain, it can run in the wrong position or twice. This pattern creates the filter with `new` inside chain config to prevent auto-registration. For filters that must be Spring beans, use `FilterRegistrationBean` to disable standalone servlet registration where appropriate.
 
-### 5.1. Controller minh họa
+### 5.1. Illustrative controller
 
 ```java
 @RestController
@@ -318,7 +318,7 @@ class PrivateController {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import java.util.Map;
@@ -327,11 +327,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-`PRIVATE_MARKER` chỉ là chuỗi có chủ đích để kiểm không rò rỉ body. Ở API thật, bảo vệ theo role/scope và quyền sở hữu tài nguyên ở service/repository cũng cần được thử. `.authenticated()` không tự cho phép mọi người đọc mọi bản ghi.
+`PRIVATE_MARKER` is simply an intentional marker string to verify no body leaks. In a real API, protection by role/scope and resource ownership at the service/repository layers must also be tested. `.authenticated()` does not automatically permit everyone to read every record.
 
-## 6. Kiểm tra dọn context trực tiếp ở cấp filter unit test
+## 6. Testing context cleanup directly at the filter unit-test level
 
-Bộ unit test sau kiểm tra **failure branch** bằng cách cố ý đặt một authentication cũ lên thread test, sau đó gửi API key sai. Đây là phép đo trực tiếp `clearContext()`, bổ sung cho integration test HTTP ở mục tiếp theo.
+The unit test below tests the **failure branch** by intentionally placing an old authentication on the test thread, then sending an invalid API key. This directly measures `clearContext()`, complementing the HTTP integration tests in the next section.
 
 ```java
 class ApiKeyAuthenticationFilterTest {
@@ -399,7 +399,7 @@ class ApiKeyAuthenticationFilterTest {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -420,19 +420,19 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import static org.assertj.core.api.Assertions.assertThat;
 ```
 
-**Vì sao test này có giá trị?**
+**Why is this test valuable?**
 
-- Trước khi chạy filter, `SecurityContextHolder` có chủ đích chứa `old-alice`.
-- Filter nhận credential không hợp lệ và đi vào nhánh thất bại.
-- Test khẳng định `Authentication` trên **thread hiện tại** đã bị loại bỏ.
-- Test khẳng định `FilterChain` phía sau **không được gọi**.
-- Test khẳng định status là `401`.
+- Before running the filter, `SecurityContextHolder` intentionally holds `old-alice`.
+- The filter receives invalid credentials and enters the failure branch.
+- The test asserts that the `Authentication` on the **current thread** has been removed.
+- The test asserts that the downstream `FilterChain` **was not called**.
+- The test asserts status `401`.
 
-Tuy nhiên, đây chỉ là **unit test của custom filter**. Nó chưa chứng minh session repository đã bị xóa, `SecurityContextHolderFilter` chạy đúng thứ tự hoặc request HTTP thật qua toàn bộ chain. Muốn xác minh những điều ấy cần integration test.
+However, this is only a **unit test of the custom filter**. It does not prove that a session repository was cleared, that `SecurityContextHolderFilter` runs in the right order, or that real HTTP requests pass through the entire chain. Verifying those requires integration tests.
 
-### 6.1. Test không đặt credential, không tự giả lập danh tính
+### 6.1. Testing missing credentials without mocking identity
 
-Một test khác nên gọi filter khi header không có và ghi nhận nhánh này gọi chain:
+Another test should call the filter when the header is absent and confirm this branch invokes the chain:
 
 ```java
 @Test
@@ -441,7 +441,7 @@ void noApiKeyDelegatesToAuthorizationLayer()
 
     ApiKeyAuthenticator authenticator = key -> {
         throw new AssertionError(
-                "Không được gọi khi thiếu header");
+                "Must not be called when header is missing");
     };
 
     ApiKeyAuthenticationFilter filter =
@@ -465,13 +465,13 @@ void noApiKeyDelegatesToAuthorizationLayer()
 }
 ```
 
-Điều này **không có nghĩa** endpoint `/api/private` cho phép anonymous. Khi chạy qua `SecurityFilterChain` đầy đủ, `.authenticated()` vẫn phải từ chối request không credential. Filter ở đây chỉ không xử lý request không thuộc phạm vi credential của nó.
+This **does not mean** `/api/private` allows anonymous access. When running through the full `SecurityFilterChain`, `.authenticated()` still rejects requests without credentials. Here the filter simply ignores requests outside its credential scope.
 
-## 7. MockMvc integration: test thật cả thành công, thất bại, và request kế tiếp
+## 7. MockMvc integration: testing real success, failure, and subsequent requests
 
-Ở mức tích hợp, nạp `SecurityFilterChain`, controller và bean xác minh API key; tránh bypass filter bằng `.with(user())` hoặc `@WithMockUser` trong những ca muốn kiểm credential sai.
+At the integration level, load the `SecurityFilterChain`, controller, and API key verification bean; avoid bypassing the filter with `.with(user())` or `@WithMockUser` in cases testing invalid credentials.
 
-Test mẫu dùng một `ApiKeyAuthenticator` giả lập **duy nhất ở ranh giới tra cứu key**, còn custom filter và chain vẫn thật.
+The sample test uses a mocked `ApiKeyAuthenticator` **only at the key-lookup boundary**, while keeping the custom filter and chain real.
 
 ```java
 @SpringBootTest
@@ -557,7 +557,7 @@ class ApiKeyAuthenticationIT {
 }
 ```
 
-Import chính:
+Key imports:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -578,29 +578,29 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Đặt test trong package để Spring Boot tìm thấy `@SpringBootApplication`, `ApiSecurityConfig` và `PrivateController`. Nếu project chưa có bean production `ApiKeyAuthenticator`, nested `@TestConfiguration` có thể đóng vai bean duy nhất; nếu có bean production, `@Primary` giúp chọn bean test đúng mục tiêu. Không đưa string `"test-key-alice"` vào production: đây là key vô hại dành riêng cho test.
+Place the test in a package where Spring Boot discovers `@SpringBootApplication`, `ApiSecurityConfig`, and `PrivateController`. If the project lacks a production `ApiKeyAuthenticator` bean, the nested `@TestConfiguration` can serve as the sole bean; if a production bean exists, `@Primary` selects the test bean cleanly. Never put `"test-key-alice"` into production: it is a harmless key strictly for tests.
 
-Các test trên kiểm **hành vi HTTP với filter thật**, nhưng không tự quan sát `SecurityContextHolder` sau mỗi request, vì Spring Security xóa ThreadLocal cuối request. Khi muốn bắt lỗi **bỏ qua `clearContext()` bên trong nhánh thất bại**, test unit mục 6 cố ý seed stale authentication để kiểm cơ chế trực tiếp.
+These tests verify **HTTP behavior with real filters**, though they do not directly observe `SecurityContextHolder` after each request because Spring Security clears the ThreadLocal at the end of a request. To catch a bug where **`clearContext()` was omitted inside the failure branch**, the unit test in Section 6 intentionally seeds a stale authentication to verify the mechanism directly.
 
-### 7.1. Điều gì xảy ra nếu test dùng `@WithMockUser` ở ca âm tính?
+### 7.1. What happens if a test uses `@WithMockUser` on a negative case?
 
 ```java
-// Không phù hợp nếu muốn chứng minh request thật không có
-// Authentication khi API key bị thiếu.
+// Unsuitable when proving a real request has no
+// Authentication when the API key is missing.
 @WithMockUser(username = "alice")
 @Test
 void missingApiKeyIsUnauthorized() {
-    // Test có sẵn authentication từ annotation.
+    // Test already has an authentication from the annotation.
 }
 ```
 
-Khi security test listener đặt authentication trước request, kết quả từ chối/thành công còn phụ thuộc thứ tự và cách filter dùng repository. Đó là một kịch bản khác với user thực sự không có credential. Với các test **thiếu/sai key**, không gắn mock user ở chính request. `@WithMockUser` phù hợp cho test authorization rule khi danh tính đã tồn tại.
+When the security test listener sets authentication before the request, the rejection/success outcome also depends on ordering and how the filter uses the repository. That is a different scenario from a user truly lacking credentials. For **missing/invalid key** tests, do not attach a mock user to that request. `@WithMockUser` is suited for testing authorization rules once an identity already exists.
 
-### 7.2. Không chỉ xem HTTP status
+### 7.2. Look beyond HTTP status
 
-Một test quan trọng nên xác nhận failure **không vào service**. Nếu controller gọi repository, event publisher hoặc gateway gửi email, dùng spy/fake thích hợp ở ranh giới nghiệp vụ để xác minh không có tác dụng phụ.
+An important test should confirm failure **never reaches the service**. If the controller calls a repository, event publisher, or email gateway, use an appropriate spy/fake at the business boundary to verify zero side effects.
 
-Ví dụ với một `AuditEventPublisher`/`OrderService` giả định:
+Example with a hypothetical `AuditEventPublisher`/`OrderService`:
 
 ```java
 mockMvc.perform(post("/api/private/action")
@@ -610,24 +610,24 @@ mockMvc.perform(post("/api/private/action")
 verifyNoInteractions(protectedBusinessService);
 ```
 
-Đây là skeleton phụ thuộc vào endpoint/service thực và cách cấu hình test; không thể chạy nguyên văn nếu dự án không có những lớp đó. Trong một ứng dụng có audit authentication failure, **audit security hợp lệ vẫn có thể được phát**. Điều cần assert là không có **tác vụ nghiệp vụ được bảo vệ** hoặc ghi dữ liệu trái phép, không phải không có mọi loại log/event.
+This is a skeleton dependent on actual endpoints/services and test setup; it cannot run verbatim if the project lacks those classes. In an application auditing authentication failures, **legitimate security audit events may still be emitted**. What to assert is that no **protected business operation** or unauthorized data write occurred, not the absence of every log or event.
 
-## 8. Dọn ThreadLocal không đồng nghĩa xóa session
+## 8. Clearing ThreadLocal does not mean erasing a session
 
-Tình huống stateful cần được phân biệt. Giả sử ứng dụng web sử dụng session đăng nhập, `SecurityContextRepository` có thể đọc context Alice đã được lưu từ request trước. Nếu một request sau mang API key sai, có ít nhất hai chính sách hợp lệ:
+Stateful scenarios must be distinguished. Suppose a web app uses login sessions, so `SecurityContextRepository` can load Alice's saved context from an earlier request. If a later request carries an invalid API key, at least two valid policies exist:
 
-- **Policy A — API key bắt buộc cho endpoint này:** Nếu header hiện diện nhưng không hợp lệ, từ chối request bằng `401`, dọn authentication của attempt trong request. Có thể còn giữ session login của Alice cho các trang khác nếu chính sách cho phép.
-- **Policy B — Xác thực thất bại đồng nghĩa kết thúc phiên:** Ngoài từ chối request, ứng dụng chủ động logout và xóa session authentication đã lưu. Hành động này cần được xác định bằng hợp đồng, không mặc định mọi credential sai đều logout toàn bộ session.
+- **Policy A — API key required for this endpoint:** If the header is present yet invalid, reject the request with `401` and clear the attempt's authentication in the request. Alice's login session may still remain for other pages if policy permits.
+- **Policy B — Authentication failure terminates the session:** Beyond rejecting the request, the application actively logs out and clears the saved session authentication. This behavior must be defined by contract rather than assuming every bad credential logs out the whole session.
 
-### 8.1. Vì sao clearContext() chưa đủ cho Policy B?
+### 8.1. Why is clearContext() not enough for Policy B?
 
 ```java
 SecurityContextHolder.clearContext();
 ```
 
-Lệnh đó làm sạch holder hiện tại. Với session-based repository, nếu authentication Alice đã được lưu trong session, request **sau** có thể nạp lại Alice từ session. Đây không nhất thiết là lỗi; có thể đúng theo Policy A.
+That call cleans the current holder. With a session-based repository, if Alice's authentication was saved in the session, the **next** request can reload Alice from the session. This is not necessarily a bug; it may conform to Policy A.
 
-Nếu chính sách yêu cầu loại bỏ context đã lưu, cần thao tác **với repository hoặc logout handler**:
+If policy requires removing the saved context, act **on the repository or logout handler**:
 
 ```java
 SecurityContext empty =
@@ -635,64 +635,64 @@ SecurityContext empty =
 
 SecurityContextHolder.clearContext();
 
-// Chỉ khi chính sách thực sự muốn xóa
-// authentication đã lưu ở session/repository:
+// Only when policy truly wants to delete
+// authentication stored in session/repository:
 securityContextRepository.saveContext(
         empty, request, response);
 ```
 
-Đây là skeleton minh họa yêu cầu **ghi lại state rỗng**. Với các repository/version/configuration khác nhau, cách xóa session entry, session invalidation, cookie và concurrent session có thể khác. Ưu tiên luồng logout chuẩn khi mục tiêu là kết thúc phiên:
+This skeleton illustrates requiring **an empty state to be persisted**. Across repositories, versions, and configurations, clearing session entries, session invalidation, cookies, and concurrent sessions can differ. Prefer the standard logout flow when the goal is ending the session:
 
 ```java
 SecurityContextLogoutHandler logoutHandler =
         new SecurityContextLogoutHandler();
 
-// Cần truyền authentication hiện tại
-// theo contract của luồng logout.
+// Pass the current authentication per
+// the logout flow's contract.
 logoutHandler.logout(
         request, response, currentAuthentication);
 ```
 
-`SecurityContextLogoutHandler` theo cấu hình có thể invalidate HTTP session, clear context và xử lý repository. Nếu ứng dụng dùng lưu cookie/redis/token hoặc nhiều session/device, cần thiết kế riêng cơ chế thu hồi phù hợp; **đừng nghĩ `clearContext()` sẽ thu hồi JWT** hoặc xóa mọi refresh token ở authorization server.
+Depending on configuration, `SecurityContextLogoutHandler` can invalidate the HTTP session, clear the context, and update the repository. If an application stores cookies/Redis/tokens or manages multiple sessions/devices, design a matching revocation mechanism; **never assume `clearContext()` revokes a JWT** or clears all refresh tokens at an authorization server.
 
-### 8.2. Spring Security 6 và lưu context tường minh
+### 8.2. Spring Security 6 and explicit context saving
 
-Với `SecurityContextHolderFilter`, việc đặt:
+With `SecurityContextHolderFilter`, calling:
 
 ```java
 SecurityContextHolder.setContext(newContext);
 ```
 
-không đảm bảo context sẽ được lưu qua request. Nếu cần session-based authentication tồn tại ở request tiếp theo và dự án sử dụng mô hình **explicit save**, cần gọi:
+does not guarantee the context will persist across requests. If session-based authentication must survive to the next request and the project uses the **explicit save** model, call:
 
 ```java
 securityContextRepository.saveContext(
         newContext, request, response);
 ```
 
-ở vị trí phù hợp sau xác thực thành công và trước khi response được commit. Ở nhánh lỗi cần kết thúc session theo Policy B, dùng logout hoặc save empty context đúng repository. Trong API stateless của mục 5 sử dụng `NullSecurityContextRepository`, không có trạng thái cần lưu cho request sau.
+at an appropriate point after successful authentication and before the response commits. On an error branch that must terminate the session per Policy B, invoke logout or save an empty context to the repository. In the stateless API of Section 5 using `NullSecurityContextRepository`, there is no state to save for subsequent requests.
 
-Không nên ghi code “đã `clearContext()` nên phiên đăng nhập chắc chắn biến mất” mà không có test request thứ hai với cùng cookie/session để xác nhận.
+Never write "called `clearContext()` so the login session is definitely gone" without a second request test using the same cookie/session to confirm it.
 
-## 9. Không để custom filter phá mô hình bảo mật nhiều cơ chế
+## 9. Avoiding custom filters breaking multi-mechanism security
 
-Một ứng dụng có thể đồng thời bật form login cho giao diện web và Bearer/JWT cho API. Nếu chèn một filter API key vào **mọi request** rồi xóa context khi nhận bất kỳ header nào lạ, có thể gây logout hoặc từ chối sai người dùng hợp lệ.
+An application may simultaneously enable form login for web UIs and Bearer/JWT for APIs. Inserting an API key filter on **every request** and clearing the context upon any unfamiliar header can cause unintended logouts or reject legitimate users.
 
-Các quyết định cần rõ:
+Decisions that must be explicit:
 
-| Câu hỏi | Phương án |
+| Question | Approach |
 |---|---|
-| Filter xử lý URL nào? | Dùng `securityMatcher`/`RequestMatcher` chính xác, không áp dụng bừa lên static/login/callback |
-| Header API key không có thì sao? | Bỏ qua để chain khác xử lý hay chủ động fail, tùy policy |
-| Header API key có nhưng sai thì sao? | Fail-closed và kết thúc request, không fall back âm thầm |
-| Một request có cả session và API key sai? | Chọn policy ưu tiên; test riêng, tránh dùng session cũ để bypass |
-| JWT Bearer đã hợp lệ nhưng API key sai? | Quy định precedence; với endpoint yêu cầu API key, không cho JWT “cứu” credential sai |
-| Sau failure, session cũ còn không? | Theo chính sách persistence/explicit logout |
-| Có `SecurityFilterChain` khác? | Kiểm ordering/`securityMatcher`; filter chỉ thuộc chain mong muốn |
+| Which URLs does the filter handle? | Use precise `securityMatcher`/`RequestMatcher`; do not apply indiscriminately to static/login/callback URLs |
+| What if the API key header is missing? | Skip so another chain handles it, or actively fail, depending on policy |
+| What if the API key header is present yet invalid? | Fail-closed and terminate the request; do not fall back silently |
+| What if a request carries both a session and a bad API key? | Choose precedence policy; test separately, avoid bypassing via stale session |
+| Valid JWT Bearer alongside invalid API key? | Define precedence; on endpoints requiring an API key, do not let JWT "rescue" bad credentials |
+| After failure, does the prior session remain? | Follow persistence / explicit logout policy |
+| Are there other `SecurityFilterChain` beans? | Check ordering/`securityMatcher`; keep filter strictly within intended chain |
 
-**Đừng tự sửa `SecurityContextHolderStrategy` global** để “chia sẻ login” giữa request hoặc thread. `MODE_GLOBAL` và `MODE_INHERITABLETHREADLOCAL` không thay thế được việc quản lý context theo request; dùng sai có nguy cơ lẫn danh tính giữa users.
+**Never change the global `SecurityContextHolderStrategy`** to "share logins" across requests or threads. `MODE_GLOBAL` and `MODE_INHERITABLETHREADLOCAL` are no substitute for per-request context management; misuse risks leaking identities across users.
 
-Một mẫu an toàn cho những API khác nhau là tách chains:
+A safe pattern for different APIs is separating chains:
 
 ```java
 @Bean
@@ -716,11 +716,11 @@ SecurityFilterChain web(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây chỉ là **skeleton minh họa phân chia matcher**, chưa thêm API key filter hoặc đầy đủ cơ chế bảo mật vào các chains. Trong dự án thực, filter API key chỉ được đặt vào chain `/api/**` tương ứng và cấu hình authorization/entry point phải hoàn chỉnh. Các URL OAuth2 callback, login, static assets cũng phải được tính rõ.
+This is merely a **skeleton illustrating matcher separation**, before adding the API key filter or full security mechanisms to the chains. In a real project, place the API key filter only into the `/api/**` chain and complete authorization and entry point configuration. OAuth2 callback, login, and static asset URLs must also be accounted for explicitly.
 
-## 10. Reactive: không dùng SecurityContextHolder của test thread
+## 10. Reactive: do not use the test thread's SecurityContextHolder
 
-Trong Spring WebFlux, context bảo mật chủ yếu đi theo **Reactor Context** thông qua `ReactiveSecurityContextHolder`, không phụ thuộc `ThreadLocal` của JUnit thread.
+In Spring WebFlux, the security context primarily flows through **Reactor Context** via `ReactiveSecurityContextHolder`, independent of the JUnit thread's `ThreadLocal`.
 
 ```java
 Mono<String> currentUsername =
@@ -729,21 +729,21 @@ Mono<String> currentUsername =
                 .map(Authentication::getName);
 ```
 
-`SecurityContextHolder.clearContext()` trên test thread **không phải** phương thức chung để xóa ngữ cảnh của một WebFlux request đang chạy trong Reactor. Cần để Spring Security Reactive xử lý authentication success/failure và subscription context đúng cách.
+Calling `SecurityContextHolder.clearContext()` on the test thread is **not** a general way to clear the context of a WebFlux request executing in Reactor. Let Spring Security Reactive manage authentication success/failure and subscription context properly.
 
-Spring Security đã cung cấp `AuthenticationWebFilter` với:
+Spring Security already provides `AuthenticationWebFilter` with:
 
-- `ServerAuthenticationConverter` trích credential từ `ServerWebExchange`;
-- `ReactiveAuthenticationManager` xác minh credential;
-- `ServerAuthenticationSuccessHandler` nối `SecurityContext` vào request chain khi thành công;
-- `ServerAuthenticationFailureHandler` xử lý lỗi và kết thúc failure path;
-- `ServerSecurityContextRepository` lưu/khôi phục context khi cấu hình yêu cầu.
+- `ServerAuthenticationConverter` extracting credentials from `ServerWebExchange`;
+- `ReactiveAuthenticationManager` verifying credentials;
+- `ServerAuthenticationSuccessHandler` attaching `SecurityContext` to the request chain on success;
+- `ServerAuthenticationFailureHandler` handling errors and terminating the failure path;
+- `ServerSecurityContextRepository` saving/restoring context when configured.
 
-**Ưu tiên các thành phần chuẩn này** thay vì viết một WebFilter tự đặt `SecurityContext` bằng `contextWrite` trong mọi nhánh rồi cố sửa thủ công khi xảy ra lỗi.
+**Prefer these standard components** instead of writing a `WebFilter` that manually sets `SecurityContext` via `contextWrite` across branches and tries to patch it manually on error.
 
-## 11. Ví dụ WebFlux AuthenticationWebFilter với credential giả lập
+## 11. WebFlux AuthenticationWebFilter example with mocked credentials
 
-Ví dụ riêng cho API Reactive dùng header `X-Api-Key`, hoạt động stateless. Để tập trung vào ranh giới context, phần manager minh họa logic kiểm key trong chính cấu hình; **production cần thay bằng authentication manager/provider chuyên dụng** với key storage an toàn.
+An example dedicated to a stateless Reactive API using the `X-Api-Key` header. To stay focused on context boundaries, the manager illustrates key checking inline inside configuration; **production must substitute a dedicated authentication manager/provider** with secure key storage.
 
 ```java
 @Configuration
@@ -812,7 +812,7 @@ class ReactiveApiKeySecurityConfig {
                     response.setStatusCode(
                             HttpStatus.UNAUTHORIZED);
 
-                    // Không gọi tiếp chain ở failure branch.
+                    // Do not call downstream chain on failure branch.
                     return response.setComplete();
                 });
 
@@ -836,7 +836,7 @@ class ReactiveApiKeySecurityConfig {
 }
 ```
 
-Import chính:
+Key imports:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -857,21 +857,21 @@ import org.springframework.security.web.server.context.NoOpServerSecurityContext
 import reactor.core.publisher.Mono;
 ```
 
-`UsernamePasswordAuthenticationToken` trong ví dụ được dùng như **container tạm cho credential**, không nhằm khuyên dùng tên token đó cho mọi sản phẩm API key. Hệ thống có thể xây `Authentication` tùy biến và `ReactiveAuthenticationManager` phù hợp hơn. Không đưa giá trị `"test-key-alice"` vào production.
+`UsernamePasswordAuthenticationToken` in the example acts as a **temporary credential container**, not as a recommendation to use that token class for every API key product. Systems can build a dedicated `Authentication` and `ReactiveAuthenticationManager`. Never put `"test-key-alice"` into production.
 
-Điểm cốt lõi của luồng:
+Core flow highlights:
 
-1. Request thiếu header → converter trả `Mono.empty()`, filter không tạo authentication; `.authenticated()` từ chối endpoint `/api/private`.
-2. Request có key đúng → manager trả `Authentication` thành công; Spring Security Reactive tiếp tục chain với security context tương ứng.
-3. Request có key sai → manager phát `AuthenticationException`; failure handler trả `401` và kết thúc response, không cho controller chạy.
-4. `NoOpServerSecurityContextRepository` làm rõ hợp đồng **stateless**; không lưu Alice cho request kế tiếp.
-5. Ngữ cảnh được quản lý trong Reactor subscription, không phải `SecurityContextHolder` của JUnit thread.
+1. Request missing header → converter returns `Mono.empty()`, filter builds no authentication; `.authenticated()` denies `/api/private`.
+2. Request with valid key → manager returns successful `Authentication`; Spring Security Reactive continues the chain with the corresponding security context.
+3. Request with invalid key → manager emits `AuthenticationException`; failure handler returns `401` and completes the response, preventing the controller from running.
+4. `NoOpServerSecurityContextRepository` makes the **stateless** contract explicit; Alice is not saved for the next request.
+5. Context lives inside the Reactor subscription, not the JUnit thread's `SecurityContextHolder`.
 
-Nếu cấu hình thật dùng WebSession, Reactive repository hoặc một authentication mechanism khác, hãy giữ đúng repository/chain của sản phẩm trong integration test; không sao chép cấu hình NoOp bất kể yêu cầu.
+If real configuration uses WebSession, a Reactive repository, or another authentication mechanism, preserve the product's actual repository and chain in integration tests; do not blindly copy the NoOp configuration regardless of requirements.
 
-## 12. WebTestClient test đúng request Reactive
+## 12. WebTestClient testing real Reactive requests
 
-Bộ test sau minh họa test bằng HTTP, không gọi `mockUser()` trong các ca API key sai:
+The following test suite demonstrates HTTP testing without calling `mockUser()` in invalid API key cases:
 
 ```java
 @SpringBootTest(
@@ -935,7 +935,7 @@ class ReactiveApiKeyIT {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -945,7 +945,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.web.reactive.server.WebTestClient;
 ```
 
-Để chạy, ứng dụng WebFlux cần có **Reactive endpoint** `/api/private` trả JSON có `principal`, ví dụ:
+To run, the WebFlux app needs a **Reactive endpoint** `/api/private` returning JSON with `principal`, for example:
 
 ```java
 @RestController
@@ -962,41 +962,41 @@ class ReactivePrivateController {
 }
 ```
 
-Import cần thiết: `java.security.Principal`, `java.util.Map`, `reactor.core.publisher.Mono`, `@RestController`, `@GetMapping`.
+Required imports: `java.security.Principal`, `java.util.Map`, `reactor.core.publisher.Mono`, `@RestController`, `@GetMapping`.
 
-**Không dùng `.mutateWith(mockUser())` trong test này:** nếu test chèn authentication giả lập vào context, nó có thể thay đổi cơ chế đang thử. Test này muốn kiểm header được gửi đến **ứng dụng thực**; dùng `WebTestClient.bindToServer()` và cơ chế xác thực của server.
+**Do not use `.mutateWith(mockUser())` in this test:** injecting a mocked authentication into the context alters the mechanism under test. This test aims to check headers sent to the **real application**; use `WebTestClient.bindToServer()` and the server's authentication mechanism.
 
-Nếu cần test Reactive ở mức component với context giả lập, `mockUser()`/`mockJwt()` rất hữu ích cho authorization test riêng, nhưng chúng không chứng minh authentication manager xử lý API key sai hoặc clear context đúng.
+When testing Reactive components with a mocked context, `mockUser()`/`mockJwt()` are very helpful for isolated authorization tests, but they do not prove the authentication manager rejects bad API keys or clears context properly.
 
-## 13. Phân biệt failure path trong Spring Security chuẩn với custom filter
+## 13. Distinguishing failure paths in standard Spring Security vs. custom filters
 
-Trong Spring Security, các cơ chế phổ biến thường đã xử lý failure đúng cách:
+In Spring Security, standard mechanisms already handle failures properly:
 
-| Cơ chế | Nơi xử lý chính | Phần cần kiểm trong ứng dụng |
+| Mechanism | Primary handler | What to verify in the app |
 |---|---|---|
-| Form Login (Servlet) | `UsernamePasswordAuthenticationFilter`, failure handler | Login sai không được thành công; session/context theo policy |
-| HTTP Basic | Filter cơ chế Basic + entry point | Header sai không cấp user, request bị từ chối |
-| JWT Bearer Resource Server | Bearer filter + decoder/validators + entry point | Chữ ký, issuer, audience, expiry, scope và HTTP status |
-| OAuth2 Login | Authorization Code flow filters/handlers | `state`, code exchange, token/ID token, failure handler và session |
-| Custom API key | Filter/provider của ứng dụng | Không reuse context cũ, không fall back sai, xử lý 401 |
-| WebFlux custom auth | `AuthenticationWebFilter` và Reactor context | Failure không nối một principal không hợp lệ vào subscription |
+| Form Login (Servlet) | `UsernamePasswordAuthenticationFilter`, failure handler | Invalid login cannot succeed; session/context follows policy |
+| HTTP Basic | Basic auth filter + entry point | Invalid header grants no user, request rejected |
+| JWT Bearer Resource Server | Bearer filter + decoder/validators + entry point | Signature, issuer, audience, expiry, scope, and HTTP status |
+| OAuth2 Login | Authorization Code flow filters/handlers | `state`, code exchange, token/ID token, failure handler, and session |
+| Custom API key | Application filter/provider | No stale context reuse, no bad fallback, handles 401 |
+| WebFlux custom auth | `AuthenticationWebFilter` and Reactor context | Failure attaches no invalid principal to subscription |
 
-Không nên “sửa” filter chuẩn bằng một filter chạy cuối chain gọi `clearContext()` trên mọi response `401`, vì:
+Do not "patch" standard filters by adding a late filter that calls `clearContext()` on every `401` response, because:
 
-- Có thể xóa authentication chính đáng của request đã bị **authorization denial** hoặc lỗi ở tầng khác.
-- Ở thời điểm response đã commit, việc xóa session authentication có thể không còn tác dụng persistence như mong muốn.
-- Với WebFlux, ThreadLocal của thread hiện tại không phải Reactor security context.
-- Filter của Spring đã có lifecycle cleanup; một cleanup tùy biến không hiểu ngữ cảnh có thể tạo lỗi mới.
+- It can erase a valid authentication on a request that suffered an **authorization denial** or an error at another layer.
+- Once the response has committed, clearing session authentication may no longer persist as expected.
+- In WebFlux, the current thread's ThreadLocal is not Reactor's security context.
+- Spring's own filters already manage cleanup lifecycles; an unaware custom cleanup can introduce new bugs.
 
-Khi triển khai custom mechanism, hãy dùng API và hook đúng của Spring Security. Khi kiểm thử, ưu tiên **request thật đi qua filter** và **assert trạng thái cuối** thay vì thao tác trực tiếp với holder để “làm cho test xanh”.
+When implementing a custom mechanism, use Spring Security's proper APIs and hooks. When testing, prefer **real requests passing through the filter** and **asserting final state** instead of manipulating the holder directly to "make tests pass".
 
-## 14. Những bẫy async và vòng đời context
+## 14. Async pitfalls and context lifecycle
 
-Servlet không phải lúc nào cũng xử lý mọi bước hoàn toàn đồng bộ trên một thread. Có thể có async dispatch, `Callable`, `DeferredResult`, executor và scheduled tasks. `SecurityContextHolder` mặc định theo thread, nên nếu tự đưa công việc sang thread khác mà không có cơ chế truyền context phù hợp, authentication có thể không đi theo.
+Servlets do not always process every step synchronously on one thread. There can be async dispatches, `Callable`, `DeferredResult`, executors, and scheduled tasks. `SecurityContextHolder` is thread-bound by default, so offloading work to another thread without proper context propagation can lose the authentication.
 
-**Không giải quyết vấn đề bằng cách để ThreadLocal mãi mãi có user cũ.** Nếu cần truyền danh tính sang async task, sử dụng công cụ hỗ trợ context propagation như `DelegatingSecurityContextRunnable`/`DelegatingSecurityContextExecutor` ở đúng ranh giới, hoặc truyền principal/ID đã được xác minh một cách tường minh. Đảm bảo context được dọn sau task, đặc biệt với thread pools.
+**Do not solve this by leaving old users in ThreadLocal forever.** When propagating identity to async tasks, use context-propagation helpers like `DelegatingSecurityContextRunnable`/`DelegatingSecurityContextExecutor` at the proper boundary, or pass the verified principal/ID explicitly. Ensure context is cleared after tasks complete, especially with thread pools.
 
-Đối với WebFlux, `Reactor Context` theo subscriber:
+For WebFlux, `Reactor Context` follows the subscriber:
 
 ```java
 Mono<String> name =
@@ -1005,7 +1005,7 @@ Mono<String> name =
             .map(Authentication::getName);
 ```
 
-Có thể kiểm bằng:
+This can be tested with:
 
 ```java
 Mono<String> testPublisher =
@@ -1022,183 +1022,183 @@ StepVerifier.create(testPublisher)
         .verifyComplete();
 ```
 
-Test này chứng minh context Reactive được truyền đến publisher; **không kiểm custom API key filter đã xác thực credential**. Tương tự, code WebFlux tự gọi `subscribe()` tách rời pipeline hoặc thoát sang `CompletableFuture` có thể làm mất correlation. Hãy thiết kế các luồng phản ứng được compose và trả về caller thay vì tự rẽ nhánh ngoài cơ chế security.
+This test proves Reactive context reaches the publisher; **it does not test whether a custom API key filter verified credentials**. Similarly, WebFlux code calling `subscribe()` detached from the pipeline or escaping into `CompletableFuture` can break correlation. Design reactive flows that compose and return to the caller instead of branching outside security mechanisms.
 
-## 15. Test session persistence riêng khi ứng dụng stateful
+## 15. Testing session persistence separately in stateful applications
 
-Nếu ứng dụng dùng session để đăng nhập, nên có test **hai request với cùng session**:
+If an application uses sessions for login, include a **two-request test sharing the same session**:
 
-1. Đăng nhập hợp lệ qua flow thật; xác minh session có authentication theo policy.
-2. Gửi một attempt đăng nhập/API credential sai trong cùng session.
-3. Kiểm response lỗi không làm phát sinh tác vụ nghiệp vụ.
-4. Thực hiện request tiếp theo **không dùng `.with(user())`** và chỉ mang cookie/session từ trước.
-5. Nếu policy là **giữ session** sau một credential sai, assert user vẫn đăng nhập đúng trên endpoint khác.
-6. Nếu policy là **logout khi failure**, assert authentication đã lưu bị xóa và request kế tiếp bị yêu cầu đăng nhập lại.
+1. Log in legitimately through the real flow; verify the session holds authentication per policy.
+2. Send an invalid login/API credential attempt within the same session.
+3. Verify the error response triggers no business operations.
+4. Issue the next request **without `.with(user())`**, carrying only the prior cookie/session.
+5. If policy is to **keep the session** after a failed credential check, assert the user remains logged in properly on another endpoint.
+6. If policy is to **log out on failure**, assert the saved authentication was removed and the next request requires re-authentication.
 
-Một assertion nhìn vào `SecurityContextHolder` ngay sau khi `MockMvc` trả response không đủ để kết luận session persistence, vì filter đã có thể dọn ThreadLocal ở cuối request. Đọc trạng thái qua **request tiếp theo** hoặc repository cụ thể mới đo đúng phạm vi cần kiểm.
+Checking `SecurityContextHolder` immediately after `MockMvc` returns is insufficient to judge session persistence, because the filter may have already cleared the ThreadLocal at request end. Inspecting state via the **subsequent request** or the specific repository measures the right boundary.
 
-Các trường hợp logout còn cần kiểm cookie, session invalidation, CSRF token rotation, refresh token cleanup hoặc token revocation tùy hệ thống. Đừng mặc định kết quả của một `SecurityContextHolder.clearContext()` đã thực hiện toàn bộ các thao tác đó.
+Logout scenarios also require checking cookies, session invalidation, CSRF token rotation, refresh token cleanup, or token revocation depending on the system. Never assume a single `SecurityContextHolder.clearContext()` performs all of those actions.
 
-## 16. Test ma trận failure và điều kiện đối chứng
+## 16. Failure matrix and control tests
 
-| ID | Hoàn cảnh | Setup | Kỳ vọng |
+| ID | Scenario | Setup | Expected |
 |---|---|---|---|
-| F01 | Thiếu header | MockMvc/WebTestClient không credential | `401` trên protected endpoint |
-| F02 | Header rỗng | Gửi `X-Api-Key: ""` | Bị từ chối; không bỏ qua như thiếu header |
-| F03 | Key sai | Gửi key không hợp lệ | `401`, không vào controller |
-| F04 | Key đúng | Gửi key hợp lệ | `200`, đúng principal |
-| F05 | Unit test có context cũ | Seed Alice rồi gửi key sai vào filter | Thread holder rỗng, downstream không được gọi |
-| F06 | Success rồi failure cùng test | Request A đúng, request B sai | B từ chối; không mượn danh tính A |
-| F07 | Success rồi anonymous | A đúng, B không credential | B `401` ở API stateless |
-| F08 | Response đã đặt `401` | Custom filter có failure branch | Không gọi downstream, không ghi dữ liệu |
-| F09 | AuthenticationException từ provider | Provider ném `BadCredentialsException` | Entry point/failure handler xử lý, không `500` |
-| F10 | Credential sai nhưng session đã có | Test session stateful | Theo policy: không dùng session làm bypass API key; session khác xử lý rõ |
-| F11 | Failed login có policy logout | Same session trước/sau | Repo/session xóa đúng; không chỉ ThreadLocal |
-| F12 | Denied do thiếu role | Credential hợp lệ, thiếu quyền | `403`; không nhầm với authentication failure |
-| F13 | Sai JWT signature | Bearer token ký sai qua HTTP | `401` bằng decoder/validator thật |
-| F14 | JWT hợp lệ nhưng scope thiếu | Bearer ký đúng, thiếu authority | `403`, không logout mặc định |
-| F15 | WebFlux key sai | HTTP qua `AuthenticationWebFilter` | `401`, subscription không có auth thành công |
-| F16 | WebFlux thiếu key sau request đúng | HTTP request B không header | B từ chối, không lẫn Reactor context |
-| F17 | Request ghi bị từ chối | POST/PATCH và DB snapshot | DB/event nghiệp vụ không thay đổi |
-| F18 | Có nhiều filter/chain | URL thuộc API key chain | Đúng chain xử lý; không bypass |
-| F19 | Tái dispatch async/error | Filter chạy theo dispatch policy | Context đúng phạm vi, không side effect lặp |
-| F20 | Có credential kép | Session + API key sai hoặc Basic + API key | Precedence đúng policy, không fallback mập mờ |
+| F01 | Missing header | MockMvc/WebTestClient without credentials | `401` on protected endpoint |
+| F02 | Blank header | Send `X-Api-Key: ""` | Rejected; not skipped like missing header |
+| F03 | Invalid key | Send invalid key | `401`, never enters controller |
+| F04 | Valid key | Send valid key | `200`, expected principal |
+| F05 | Unit test with stale context | Seed Alice then send wrong key to filter | Thread holder empty, downstream not called |
+| F06 | Success then failure in same test | Request A valid, request B invalid | B rejected; does not borrow A's identity |
+| F07 | Success then anonymous | A valid, B no credentials | B `401` in stateless API |
+| F08 | Response already set to `401` | Custom filter failure branch | Downstream not called, no data written |
+| F09 | `AuthenticationException` from provider | Provider throws `BadCredentialsException` | Entry point/failure handler handles, not `500` |
+| F10 | Bad credential with existing session | Stateful session test | Per policy: session cannot bypass API key; separate session handled clearly |
+| F11 | Failed login with logout policy | Same session before/after | Repo/session cleared properly; not just ThreadLocal |
+| F12 | Denied due to missing role | Valid credentials, missing permission | `403`; not confused with authentication failure |
+| F13 | Bad JWT signature | Badly signed Bearer token over HTTP | `401` via real decoder/validator |
+| F14 | Valid JWT missing scope | Properly signed Bearer missing authority | `403`, no default logout |
+| F15 | WebFlux invalid key | HTTP through `AuthenticationWebFilter` | `401`, subscription holds no successful auth |
+| F16 | WebFlux missing key after valid request | HTTP request B without header | B rejected, no leaked Reactor context |
+| F17 | Write request rejected | POST/PATCH and DB snapshot | DB/business events unchanged |
+| F18 | Multiple filters/chains | URL belongs to API key chain | Handled by right chain; no bypass |
+| F19 | Async/error re-dispatch | Filter runs per dispatch policy | Scoped context, no duplicate side effects |
+| F20 | Dual credentials | Session + bad API key or Basic + API key | Precedence matches policy, no ambiguous fallback |
 
-**Ca đối chứng dương là bắt buộc.** Nếu mọi request đều trả `401`, test key sai vẫn xanh dù filter/entry point cấu hình sai. Test key đúng phải chứng minh controller nhận principal đã xác thực. Tương tự, test thiếu role `403` cần một ca role đúng thành công để xác minh matcher không chặn nhầm toàn bộ endpoint.
+**Positive control cases are mandatory.** If every request returns `401`, an invalid-key test still passes even when the filter or entry point is misconfigured. A valid-key test must prove the controller receives the authenticated principal. Likewise, a missing-role `403` test needs a matching-role `200` control to prove matchers do not block the entire endpoint by mistake.
 
-### 16.1. `@WithMockUser` dùng ở đâu?
+### 16.1. Where does `@WithMockUser` belong?
 
-Dùng `@WithMockUser` để test authorization khi **authentication được xem như đã tồn tại**:
+Use `@WithMockUser` to test authorization when **authentication is assumed to already exist**:
 
 ```java
 @Test
 @WithMockUser(username = "alice", roles = "USER")
 void roleUserCanAccessBusinessRule() {
-    // Kiểm logic business/authorization riêng.
+    // Test business/authorization logic in isolation.
 }
 ```
 
-**Không** dùng annotation đó để làm đầu vào của test “request không credential bị từ chối” rồi coi kết quả là bằng chứng custom filter clear context. Với một bài test cần tạo stale ThreadLocal có chủ ý, đặt context **ngay trong unit test** và dọn bằng `finally` hoặc `@AfterEach` để không ảnh hưởng test tiếp theo.
+**Do not** use that annotation as input to a "request without credentials is rejected" test and treat the result as proof that a custom filter clears context. For a test that needs an intentional stale ThreadLocal, set the context **directly inside the unit test** and clear it in `finally` or `@AfterEach` so it does not affect subsequent tests.
 
-## 17. Gỡ lỗi khi thấy context còn user sau khi xác thực thất bại
+## 17. Debugging when a user remains in context after authentication failure
 
-Khi một test hoặc production log cho thấy user cũ vẫn xuất hiện, hãy phân tích theo thứ tự:
+When a test or production log shows an old user still appearing, analyze in order:
 
-1. **Cơ chế nào thực sự thất bại?** Credential sai ở API key, Bearer decoder, OIDC callback hay business rule?
-2. **Filter nào bắt request?** Kiểm `SecurityFilterChain`/`SecurityWebFilterChain`, matcher và order.
-3. **Failure branch có gọi downstream không?** Xác minh nhánh lỗi `return`/hoàn tất `Mono`, không tiếp tục filter chain.
-4. **Có set authentication quá sớm không?** Chỉ xây/đặt context sau khi `AuthenticationManager`/provider xác thực thành công.
-5. **Có dùng `SecurityContextHolder.clearContext()` đúng request thread không?** Đừng dọn trên một thread khác rồi mong nó xóa holder hiện tại.
-6. **Session/repository có đang lưu Alice không?** Kiểm request thứ hai với cùng session và chính sách lưu/xóa.
-7. **Test có `.with(user())` hoặc `@WithMockUser` không?** Chúng có thể tạo principal không xuất phát từ API key.
-8. **Có auto-register filter hai lần không?** Xem `FilterRegistrationBean` và vị trí trong Spring Security chain.
-9. **Có custom filter đặt trước/ngoài exception translation không?** Failure cần handler của chính nó hoặc cơ chế chuẩn tương ứng.
-10. **Có custom global SecurityContextHolderStrategy không?** Tránh chế độ global/inheritable không phù hợp server nhiều request.
-11. **Có async/scheduler context propagation sai?** Kiểm boundary `Executor`, `Callable`, `CompletableFuture`, Reactor subscription.
-12. **Có rò rỉ dữ liệu dù status đúng không?** Kiểm body, DB và event, không chỉ HTTP status.
+1. **Which mechanism actually failed?** Invalid credentials in API key, Bearer decoder, OIDC callback, or business rule?
+2. **Which filter caught the request?** Check `SecurityFilterChain`/`SecurityWebFilterChain`, matchers, and order.
+3. **Did the failure branch call downstream?** Verify the error branch returns or completes `Mono` without continuing the filter chain.
+4. **Was authentication set too early?** Only construct/set context after `AuthenticationManager`/provider succeeds.
+5. **Was `SecurityContextHolder.clearContext()` called on the right request thread?** Do not clear on another thread expecting it to clear the current holder.
+6. **Is the session/repository still storing Alice?** Test a second request with the same session and check save/clear policies.
+7. **Does the test use `.with(user())` or `@WithMockUser`?** Those can create a principal that did not come from the API key.
+8. **Was the filter auto-registered twice?** Check `FilterRegistrationBean` and placement in Spring Security's chain.
+9. **Is a custom filter placed before/outside exception translation?** Failures need their own handler or standard integration.
+10. **Is a custom global `SecurityContextHolderStrategy` configured?** Avoid global/inheritable modes unsuited to multi-request servers.
+11. **Is async/scheduler context propagation broken?** Check `Executor`, `Callable`, `CompletableFuture`, and Reactor subscription boundaries.
+12. **Is data leaking despite the right status code?** Check response bodies, DB state, and events, not just HTTP status.
 
-Không log raw API key, Basic password, Bearer token hoặc session cookie để gỡ lỗi. Trong test, có thể log **loại exception**, URL đã xử lý, trace ID và principal đã được kiểm chứng, nhưng không đưa credential vào log tập trung.
+Never log raw API keys, Basic passwords, Bearer tokens, or session cookies while debugging. In tests, you may log the **exception type**, handled URL, trace ID, and verified principal, but never put credentials into centralized logs.
 
-### 17.1. Vì sao `SecurityContextHolder.getContext().setAuthentication(null)` không phải lựa chọn mặc định?
+### 17.1. Why isn't `SecurityContextHolder.getContext().setAuthentication(null)` the default choice?
 
-Lệnh sau chỉ thay trường authentication trên object context hiện có:
+The following statement only mutates the authentication field on the existing context object:
 
 ```java
 SecurityContextHolder.getContext()
         .setAuthentication(null);
 ```
 
-Nó có thể đủ ở một ngữ cảnh riêng, nhưng khác với **xóa context khỏi holder**, đặc biệt nếu object context đang được chia sẻ/lưu. Trong failure branch cần dọn request context, API trực tiếp và dễ diễn giải hơn là:
+It may suffice in an isolated context, yet differs from **removing the context from the holder**, especially if the context object is shared or persisted. In a failure branch needing to wipe request context, the more direct and clearer API is:
 
 ```java
 SecurityContextHolder.clearContext();
 ```
 
-Khi cần đặt authentication thành công, tạo `SecurityContext` mới bằng `createEmptyContext()` rồi set authentication, tránh tái sử dụng một context có thể bị ảnh hưởng ngoài ý muốn.
+When setting a successful authentication, create a fresh `SecurityContext` via `createEmptyContext()` and set the authentication on it, avoiding reuse of a context that might be unexpectedly mutated elsewhere.
 
-## 18. Những khẳng định dễ gây hiểu sai
+## 18. Misleading claims to avoid
 
-| Tuyên bố thiếu chính xác | Vì sao sai? | Cách diễn đạt phù hợp |
+| Inaccurate claim | Why it is wrong | Accurate phrasing |
 |---|---|---|
-| “Đã trả `401`, chắc chắn nghiệp vụ không chạy.” | Code có thể tiếp tục gọi chain hoặc phát side effect | “Failure branch kết thúc chain và DB/event không đổi theo test.” |
-| “`clearContext()` xóa luôn session.” | ThreadLocal và repository là hai phạm vi khác nhau | “Request context được dọn; persistence được kiểm riêng.” |
-| “`clearContext()` thu hồi JWT.” | JWT/AS có vòng đời riêng | “Request hiện tại bị từ chối; revocation cần thiết kế riêng.” |
-| “Authorization `403` luôn phải logout user.” | User vẫn có thể xác thực hợp lệ | “Giữ authentication và từ chối quyền theo policy.” |
-| “Test `@WithMockUser` chứng minh API key/JWT thật hoạt động.” | Authentication đã được dựng sẵn | “Test chỉ kiểm logic với mock principal.” |
-| “Thread JUnit rỗng nghĩa là WebFlux request không có auth.” | Reactor Context thuộc subscriber | “Đo qua WebTestClient/ReactiveSecurityContextHolder.” |
-| “Filter chạy ở mọi URL nên bảo vệ toàn bộ app.” | Có thể bị bypass bởi chain/matcher/order khác | “Mỗi URL được kiểm qua đúng chain và phương thức auth.” |
-| “Xóa hết session khi bất kỳ token sai sẽ an toàn hơn.” | Có thể phá các flow login khác và gây logout ngoài ý muốn | “Áp dụng policy cố định cho từng loại credential.” |
-| “Filter tự bắt mọi AuthenticationException là tốt nhất.” | Có thể nuốt lỗi của thành phần downstream | “Chỉ xử lý lỗi thuộc trách nhiệm filter.” |
+| "It returned `401`, so business logic definitely didn't run." | Code could still call the chain or trigger side effects | "Failure branch terminates the chain and tests confirm DB/events stayed unchanged." |
+| "`clearContext()` clears the session too." | ThreadLocal and repository are distinct scopes | "Request context is cleared; persistence is tested separately." |
+| "`clearContext()` revokes the JWT." | JWTs/AS have separate lifecycles | "Current request is rejected; revocation requires a dedicated design." |
+| "A `403` authorization denial must always log out the user." | The user may still be validly authenticated | "Preserve authentication and deny permission per policy." |
+| "`@WithMockUser` proves the real API key/JWT works." | Authentication was pre-constructed | "Test verifies logic only against a mocked principal." |
+| "Empty JUnit thread means WebFlux request had no auth." | Reactor Context belongs to the subscriber | "Measure via WebTestClient / `ReactiveSecurityContextHolder`." |
+| "The filter runs on all URLs so the whole app is protected." | Other chains, matchers, or ordering may bypass it | "Every URL is tested through its actual chain and auth mechanism." |
+| "Wiping the whole session on any bad token is safer." | Can break other login flows and cause unintended logouts | "Apply a defined policy per credential type." |
+| "Having the filter catch every `AuthenticationException` is best." | Can swallow errors from downstream components | "Handle only failures belonging to this filter's responsibility." |
 
-Bài test tốt cần có cả **đối chứng thất bại** và **đối chứng thành công**. Nếu một request không credential bị `401` nhưng cũng không có request credential đúng trả thành công, chưa có bằng chứng filter được tích hợp chính xác.
+A solid test suite needs both **failure controls** and **success controls**. If a request without credentials returns `401` yet no test proves a valid credential succeeds, there is no proof the filter is integrated properly.
 
-## 19. Bài thực hành và câu hỏi tự đánh giá
+## 19. Practice exercises and self-check questions
 
-**Bài A — Sửa filter thiếu fail-closed.** Cho custom `OncePerRequestFilter` bắt `BadCredentialsException` nhưng vẫn gọi `filterChain.doFilter`. Hãy:
+**Exercise A — Fix a filter lacking fail-closed behavior.** Given a custom `OncePerRequestFilter` that catches `BadCredentialsException` but still calls `filterChain.doFilter`:
 
-1. Dọn context của request bằng `SecurityContextHolder.clearContext()`.
-2. Gọi entry point hoặc failure handler.
-3. `return` ngay sau response lỗi.
-4. Viết test seed stale authentication, gửi credential sai, assert downstream không được gọi.
-5. Viết integration test gửi credential đúng và sai qua MockMvc.
+1. Clear the request context using `SecurityContextHolder.clearContext()`.
+2. Invoke the entry point or failure handler.
+3. `return` immediately after writing the error response.
+4. Write a test seeding a stale authentication, sending invalid credentials, and asserting downstream is not invoked.
+5. Write an integration test sending valid and invalid credentials via MockMvc.
 
-**Bài B — Phân biệt request cleanup và session cleanup.** Một người dùng đã login bằng form. Sau đó nhập sai mật khẩu ở màn hình yêu cầu xác thực lại. Quy định hai chính sách:
+**Exercise B — Distinguish request cleanup from session cleanup.** A user logged in via form login, then enters a wrong password on a re-authentication prompt. Define two policies:
 
-- Có thể tiếp tục giữ session của user đã đăng nhập nhưng từ chối riêng thao tác re-authentication.
-- Hoặc invalid session khi re-authentication thất bại nếu chính sách nhạy cảm yêu cầu.
+- Keep the logged-in user's session while rejecting the re-authentication operation itself.
+- Or invalidate the session when re-authentication fails if a sensitive policy requires it.
 
-Viết test hai request cùng session cho mỗi chính sách. **Không dùng `SecurityContextHolder.clearContext()` làm chứng cứ duy nhất của logout**.
+Write a two-request same-session test for each policy. **Do not use `SecurityContextHolder.clearContext()` as sole proof of logout**.
 
-**Bài C — Reactive API key.** Tạo `AuthenticationWebFilter` với converter đọc `X-Api-Key`, manager trả `Mono.error(new BadCredentialsException(...))` khi key sai và failure handler trả `401`. Kiểm bằng WebTestClient qua HTTP: key đúng trả principal, key sai `401`, request kế tiếp không header vẫn `401`.
+**Exercise C — Reactive API key.** Create an `AuthenticationWebFilter` with a converter reading `X-Api-Key`, a manager returning `Mono.error(new BadCredentialsException(...))` on bad keys, and a failure handler returning `401`. Verify via HTTP with `WebTestClient`: valid key returns principal, invalid key returns `401`, and a follow-up request without the header still returns `401`.
 
-**Bài D — Kiểm tra tác dụng phụ.** Với `PATCH /api/orders/{id}`, tạo order test và nhớ giá trị trước request. Gửi credential sai; assert status từ chối, body không rò rỉ và order trong DB không đổi. Nếu có outbox/event publisher, kiểm không phát sự kiện nghiệp vụ trái phép.
+**Exercise D — Verify zero side effects.** For `PATCH /api/orders/{id}`, create a test order and record its state beforehand. Send invalid credentials; assert rejection status, no leaked body, and an unchanged order in the DB. If an outbox/event publisher exists, verify no unauthorized business events were emitted.
 
-### Câu hỏi 1
+### Question 1
 
-*Đã gọi `SecurityContextHolder.clearContext()` trong nhánh sai API key. Tại sao request tiếp theo vẫn có thể thấy user cũ?*
+*`SecurityContextHolder.clearContext()` was called in the invalid API key branch. Why can the next request still see the old user?*
 
-**Đáp án:** Vì authentication có thể đã được lưu trong `HttpSession` hoặc `SecurityContextRepository`. `clearContext()` tác động lên holder của thread/request; persistence cần được xử lý theo chính sách riêng.
+**Answer:** Because authentication may have been persisted in `HttpSession` or a `SecurityContextRepository`. `clearContext()` affects the thread/request holder; persistence must be handled according to its own policy.
 
-### Câu hỏi 2
+### Question 2
 
-*JWT hợp lệ thiếu scope nhận `403`. Có nên gọi logout và xóa SecurityContext không?*
+*A valid JWT lacking a scope receives `403`. Should we call logout and clear `SecurityContext`?*
 
-**Đáp án:** Không mặc định. Đây là authorization denial của một principal hợp lệ. Cần từ chối quyền và kiểm dữ liệu không bị thay đổi; chỉ logout nếu có một chính sách cụ thể yêu cầu.
+**Answer:** Not by default. That is an authorization denial for a valid principal. Deny access and ensure no data is modified; only log out if a specific policy mandates it.
 
-### Câu hỏi 3
+### Question 3
 
-*Nhánh API key sai đã đặt `response.setStatus(401)` nhưng tiếp tục `doFilter`. Vấn đề là gì?*
+*The invalid API key branch called `response.setStatus(401)` but continued `doFilter`. What is the problem?*
 
-**Đáp án:** Handler/controller phía sau vẫn có thể thực thi, đọc/ghi tài nguyên hoặc phát event. Phải kết thúc failure path, không tiếp tục chain.
+**Answer:** Downstream handlers/controllers can still execute, read/write resources, or emit events. You must terminate the failure path without continuing the chain.
 
-### Câu hỏi 4
+### Question 4
 
-*`@WithMockUser` làm test endpoint thành công. Điều đó có chứng minh custom authentication filter xử lý mật khẩu/API key đúng không?*
+*`@WithMockUser` makes the endpoint test pass. Does that prove the custom authentication filter handles passwords/API keys properly?*
 
-**Đáp án:** Không. Annotation đã chuẩn bị authentication cho test; muốn kiểm credential cần request mang credential thật/fixture và để authentication filter/provider xử lý.
+**Answer:** No. The annotation pre-populates authentication for the test; testing credentials requires sending real/fixture credentials and letting the authentication filter/provider process them.
 
-### Câu hỏi 5
+### Question 5
 
-*Dọn context trong WebFlux bằng `SecurityContextHolder.clearContext()` trên JUnit thread có đủ không?*
+*Is clearing context in WebFlux by calling `SecurityContextHolder.clearContext()` on the JUnit thread enough?*
 
-**Đáp án:** Không. WebFlux sử dụng Reactor security context theo subscription; cần filter/manager/failure handler Reactive và kiểm hành vi qua WebTestClient hoặc StepVerifier ở đúng context.
+**Answer:** No. WebFlux uses a subscription-scoped Reactor security context; you need Reactive filters/managers/failure handlers and must verify behavior via `WebTestClient` or `StepVerifier` in the proper context.
 
-## 20. Checklist khi đưa custom authentication filter vào dự án
+## 20. Checklist when introducing a custom authentication filter into a project
 
-1. **Định nghĩa policy fail-closed:** Credential không có, rỗng, sai, hết hạn hoặc bị thu hồi xử lý thế nào? Có fallback sang cơ chế khác không?
-2. **Chọn đúng công cụ:** Dùng authentication filter/manager/handler chuẩn khi có thể; chỉ viết custom mechanism nếu thật sự cần.
-3. **Đặt filter đúng chain và order:** Kiểm matcher, không auto-register trùng, không để URL nhạy cảm bypass.
-4. **Chỉ tạo context sau thành công:** `Authentication` phải do nguồn tin cậy xác thực; tạo context mới thay vì sửa object cũ.
-5. **Dọn và kết thúc nhánh thất bại:** `clearContext()` ở Servlet request khi cần, gọi handler, `return` hoặc hoàn tất Reactive response.
-6. **Tách transient context khỏi persistent state:** Session/repository/logout/token revocation có vòng đời và chính sách khác nhau.
-7. **Không lạm dụng ThreadLocal trên Reactive:** Dùng Reactor Context và `AuthenticationWebFilter`.
-8. **Test ở hai cấp:** Unit test seed stale context để đo cleanup; HTTP integration test cho phép/từ chối với filter chain thật.
-9. **Có đối chứng dương và âm:** Key đúng `200`, key sai/thiếu `401`, user hợp lệ thiếu quyền `403` nếu có rule.
-10. **Kiểm hậu điều kiện:** Không đọc/ghi trái phép, không rò rỉ credential hay secret, audit theo chính sách.
-11. **Kiểm request kế tiếp:** Đảm bảo không dùng lại principal cũ ở API stateless; với session, xác minh persistence đúng policy.
-12. **Đối chiếu phiên bản framework:** Spring Security 6 có cơ chế explicit-save; cấu hình repository của dự án quyết định cách dọn/persist ngoài request.
+1. **Define fail-closed policy:** How are missing, blank, invalid, expired, or revoked credentials handled? Is fallback to another mechanism allowed?
+2. **Pick the right tool:** Use standard authentication filters/managers/handlers whenever possible; write a custom mechanism only when truly needed.
+3. **Place the filter in the right chain and order:** Verify matchers, prevent duplicate auto-registration, and ensure sensitive URLs cannot bypass it.
+4. **Create context only after success:** `Authentication` must be verified by a trusted source; create a new context rather than mutating an old one.
+5. **Clear and terminate the failure branch:** Call `clearContext()` on Servlet requests when needed, invoke the handler, and `return` or complete the Reactive response.
+6. **Separate transient context from persistent state:** Sessions, repositories, logout, and token revocation have distinct lifecycles and policies.
+7. **Do not misuse ThreadLocal in Reactive:** Use Reactor Context and `AuthenticationWebFilter`.
+8. **Test at both levels:** Unit tests seeding stale context to measure cleanup; HTTP integration tests verifying allow/deny through the real filter chain.
+9. **Include positive and negative controls:** Valid key `200`, invalid/missing key `401`, valid user lacking permission `403` when rules apply.
+10. **Verify postconditions:** No unauthorized reads/writes, no leaked credentials or secrets, audit per policy.
+11. **Test the next request:** Ensure stale principals are not reused in stateless APIs; for sessions, verify persistence matches policy.
+12. **Check framework version semantics:** Spring Security 6 uses explicit-save by default; the project's repository configuration determines cross-request cleanup/persistence.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html)
 - [Spring Security — SecurityContextHolder and SecurityContext](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html#servlet-authentication-securitycontextholder)
@@ -1210,4 +1210,4 @@ Viết test hai request cùng session cho mỗi chính sách. **Không dùng `Se
 - [Spring Security — Reactive Authentication](https://docs.spring.io/spring-security/reference/reactive/authentication/index.html)
 - [Spring Security API — AuthenticationWebFilter](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/web/server/authentication/AuthenticationWebFilter.html)
 
-**Kết luận:** Dọn `SecurityContext` khi xác thực thất bại là một phần của hợp đồng **không để credential sai tiếp tục sử dụng danh tính đã tin cậy**. Trên Servlet, điều này liên quan đến `SecurityContextHolder`, failure handler và vòng đời filter; với session cần quyết định rõ có xóa context đã lưu hay không. Trên WebFlux, context thuộc Reactor subscription và nên được quản lý qua `AuthenticationWebFilter`. Một bài test đáng tin phải chứng minh nhánh lỗi kết thúc trước nghiệp vụ, không lộ/ghi dữ liệu trái phép, và request sau không kế thừa authentication ngoài chính sách.
+**Conclusion:** Clearing `SecurityContext` on authentication failure is part of the contract **preventing invalid credentials from continuing with a trusted identity**. On Servlet, this involves `SecurityContextHolder`, failure handlers, and filter lifecycle; with sessions, decide explicitly whether saved context should be erased. On WebFlux, context belongs to the Reactor subscription and should be managed through `AuthenticationWebFilter`. A trustworthy test must prove the error branch terminates before business logic, neither leaks nor writes unauthorized data, and subsequent requests do not inherit authentication outside policy.

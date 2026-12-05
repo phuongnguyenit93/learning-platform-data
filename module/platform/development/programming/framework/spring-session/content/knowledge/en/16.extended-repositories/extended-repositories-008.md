@@ -1,65 +1,65 @@
-# Cấu hình tự động thay đổi giữa các dòng Spring Boot
+# Auto-configuration changes across Spring Boot lines
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Spring Boot tự động cấu hình Spring Session dựa trên dependency trong classpath, loại ứng dụng, bean đã đăng ký và các thuộc tính cấu hình. Khi nâng cấp giữa các dòng Spring Boot, cơ chế auto-configuration có thể thay đổi do Spring Framework, Spring Session, Servlet API, tên thuộc tính và cách quản lý phiên bản thay đổi theo.
+Spring Boot auto-configures Spring Session based on dependencies on the classpath, application type, registered beans, and configuration properties. When upgrading across Spring Boot lines, auto-configuration behavior can change as Spring Framework, Spring Session, the Servlet API, property names, and version management evolve.
 
-Với module Spring Session, việc nâng cấp cần bảo đảm repository vẫn được phát hiện đúng, Session ID vẫn được truyền theo hợp đồng cũ, dữ liệu phiên vẫn đọc được và các instance trong giai đoạn triển khai đồng thời không xung đột.
+For the Spring Session module, upgrading requires ensuring the repository is still detected properly, Session IDs continue passing under the existing contract, session data remains readable, and instances running concurrently during rollout do not conflict.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích các điều kiện đầu vào ảnh hưởng đến Spring Boot auto-configuration.
-- Phân biệt cấu hình do Boot tự động tạo với cấu hình thủ công bằng annotation.
-- Nhận biết thay đổi đáng chú ý giữa Spring Boot 2.x và 3.x.
-- Cập nhật dependency, Java, Servlet API và thuộc tính cấu hình khi nâng cấp.
-- Chọn rõ repository khi nhiều implementation cùng xuất hiện trên classpath.
-- Kiểm tra bean, filter và điều kiện auto-configuration sau khi chuyển dòng Boot.
-- Lập kế hoạch nâng cấp mà vẫn bảo vệ session đang hoạt động trong Redis hoặc JDBC.
+- Explain the input conditions that influence Spring Boot auto-configuration.
+- Distinguish Boot auto-created configuration from manual annotation configuration.
+- Identify notable changes between Spring Boot 2.x and 3.x.
+- Update dependencies, Java, Servlet API, and configuration properties when upgrading.
+- Explicitly select a repository when multiple implementations appear on the classpath.
+- Verify beans, filters, and auto-configuration conditions after switching Boot lines.
+- Plan upgrades while protecting active sessions in Redis or JDBC.
 
-## 1. Auto-configuration của Spring Session hoạt động dựa trên điều gì?
+## 1. What does Spring Session auto-configuration depend on?
 
-Spring Boot auto-configuration là tập hợp cấu hình có điều kiện. Boot kiểm tra classpath, loại ứng dụng, bean hiện có và property để quyết định bean nào cần được đăng ký.
+Spring Boot auto-configuration is a set of conditional configurations. Boot inspects the classpath, application type, existing beans, and properties to decide which beans to register.
 
-Với Spring Session, các yếu tố chính gồm:
+For Spring Session, the primary factors include:
 
-| Yếu tố | Ảnh hưởng |
+| Factor | Impact |
 |---|---|
-| Web application type | Xác định ứng dụng dùng Servlet hay reactive WebFlux |
-| Dependency Spring Session | Cung cấp integration và repository tương ứng |
-| Data starter/client | Cung cấp kết nối Redis, JDBC hoặc kho dữ liệu khác |
-| Bean repository | Có thể khiến auto-configuration mặc định lùi lại |
-| Thuộc tính spring.session.* | Chọn loại store, timeout, namespace, flush/save mode hoặc schema |
-| Thuộc tính kết nối dữ liệu | Cung cấp Redis connection hoặc JDBC DataSource |
-| Annotation cấu hình thủ công | Có thể đăng ký repository/filter theo cách tường minh |
+| Web application type | Determines whether the app uses Servlet or reactive WebFlux |
+| Spring Session dependency | Supplies the corresponding integration and repository |
+| Data starter/client | Supplies connections to Redis, JDBC, or another data store |
+| Repository bean | Can cause default auto-configuration to back off |
+| `spring.session.*` properties | Selects store type, timeout, namespace, flush/save mode, or schema |
+| Data connection properties | Supplies Redis connections or JDBC DataSource |
+| Manual configuration annotations | Can register the repository/filter explicitly |
 
-Ví dụ, ứng dụng Servlet có Spring Session Redis, Spring Data Redis và Redis connection factory có thể được Boot cấu hình để sử dụng Redis repository. Ứng dụng Servlet có Spring Session JDBC và DataSource có thể dùng JDBC repository.
+For example, a Servlet application with Spring Session Redis, Spring Data Redis, and a Redis connection factory can be configured by Boot to use the Redis repository. A Servlet application with Spring Session JDBC and a DataSource can use the JDBC repository.
 
-Dependency chỉ cung cấp các lớp cần thiết. Để auto-configuration tạo được repository, ứng dụng vẫn cần connection factory hoặc DataSource hợp lệ.
+Dependencies only supply the required classes. For auto-configuration to instantiate a repository, the application still needs a valid connection factory or DataSource.
 
-### Auto-configuration không phải phép đoán ngẫu nhiên
+### Auto-configuration is not random guesswork
 
-Boot dựa trên các điều kiện xác định. Nếu thêm nhiều repository implementation vào classpath, hoặc tự đăng ký bean tương ứng, kết quả lựa chọn có thể khác với kỳ vọng.
+Boot relies on deterministic conditions. If you add multiple repository implementations to the classpath, or manually register corresponding beans, the resulting selection may differ from expectations.
 
-Khi nâng cấp cần kiểm tra:
+When upgrading, verify:
 
-- Dependency tree thực tế.
-- Loại web application mà Boot nhận diện.
-- Repository bean đã được tạo.
-- Session filter đã được đăng ký.
-- Resolver và cookie/header configuration đang được sử dụng.
-- Property nào đã được bind và property nào không còn được nhận diện.
+- The actual dependency tree.
+- The web application type detected by Boot.
+- The repository bean created.
+- The session filter registered.
+- The resolver and cookie/header configuration in use.
+- Which properties bound cleanly and which are no longer recognized.
 
-Không nên dựa vào việc ứng dụng khởi động thành công để kết luận session đang dùng đúng repository.
+Never rely solely on the application starting successfully to conclude sessions are using the right repository.
 
-## 2. Phân biệt cấu hình tự động và cấu hình thủ công
+## 2. Distinguishing auto-configuration from manual configuration
 
-Có hai cách tổ chức phổ biến.
+There are two common ways to organize setup.
 
-**Cấu hình do Spring Boot quản lý**
+**Configuration managed by Spring Boot**
 
-Ứng dụng khai báo dependency cần thiết và cung cấp property. Boot phát hiện module phù hợp, tạo repository, connection factory hoặc DataSource khi đủ điều kiện và đăng ký tích hợp web.
+The application declares required dependencies and supplies properties. Boot detects matching modules, creates the repository, connection factory or DataSource when eligible, and registers web integration.
 
-Ví dụ dependency cho Servlet + Redis:
+Example dependencies for Servlet + Redis:
 
 ~~~gradle
 dependencies {
@@ -69,13 +69,13 @@ dependencies {
 }
 ~~~
 
-Với Spring Boot plugin và dependency management đã được cấu hình, không cần tự ghi version riêng cho các artifact được BOM quản lý.
+With the Spring Boot plugin and dependency management configured, you do not need to specify separate versions for BOM-managed artifacts.
 
-**Cấu hình thủ công**
+**Manual configuration**
 
-Ứng dụng có thể dùng annotation như @@EnableRedisHttpSession@@ hoặc @@EnableJdbcHttpSession@@ để bật repository Servlet tương ứng. Cách này hữu ích khi cần kiểm soát cấu hình chi tiết hoặc không dùng auto-configuration của Boot.
+The application can use annotations like @@EnableRedisHttpSession@@ or @@EnableJdbcHttpSession@@ to enable the corresponding Servlet repository. This is useful when fine-grained configuration control is required or when Boot auto-configuration is not used.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Configuration
@@ -84,75 +84,75 @@ public class SessionConfiguration {
 }
 ~~~
 
-Không nên vừa bật repository thủ công vừa mong Boot tự chọn một repository khác. Các cấu hình có thể tạo bean hoặc filter trùng, hoặc khiến auto-configuration lùi lại do bean đã tồn tại.
+Avoid simultaneously enabling a repository manually and expecting Boot to auto-select a different repository. Configurations can create duplicate beans or filters, or cause auto-configuration to back off because a bean already exists.
 
-Hãy chọn một nguồn cấu hình chủ đạo. Nếu dùng Boot, ưu tiên property và bean extension point được tài liệu hóa. Chỉ dùng annotation thủ công khi có lý do cụ thể và đã xác minh điều kiện back-off của phiên bản đó.
+Choose one primary configuration source. If using Boot, prefer documented properties and bean extension points. Use manual annotations only for concrete reasons and after verifying that version's back-off conditions.
 
-### Phân biệt Servlet và WebFlux
+### Distinguishing Servlet and WebFlux
 
-Servlet dùng @@HttpSession@@ và filter chain. WebFlux dùng @@WebSession@@ và reactive session repository. Không thể dùng annotation Servlet để bật session reactive.
+Servlet uses @@HttpSession@@ and a filter chain. WebFlux uses @@WebSession@@ and a reactive session repository. You cannot use a Servlet annotation to enable reactive sessions.
 
-Ví dụ cấu hình thủ công Redis cho Servlet:
+Example manual Redis configuration for Servlet:
 
 ~~~java
 @EnableRedisHttpSession
 ~~~
 
-Ví dụ cấu hình thủ công Redis cho WebFlux:
+Example manual Redis configuration for WebFlux:
 
 ~~~java
 @EnableRedisWebSession
 ~~~
 
-Tên annotation minh họa sự khác nhau của API. Chọn đúng theo application type; không đưa cả hai vào cùng một ứng dụng chỉ để tránh quyết định web stack.
+The annotation names illustrate the API difference. Choose the one matching your application type; never put both in the same application just to avoid deciding on the web stack.
 
-## 3. Những thay đổi đáng chú ý giữa Spring Boot 2.x và 3.x
+## 3. Notable changes between Spring Boot 2.x and 3.x
 
-Spring Boot 3 là một bước chuyển lớn về nền tảng. Ứng dụng cần nâng cấp Java và chuyển từ Java EE namespace sang Jakarta EE namespace. Spring Session và Spring Framework cũng chuyển major version tương ứng.
+Spring Boot 3 represents a major platform shift. Applications must upgrade Java and migrate from the Java EE namespace to the Jakarta EE namespace. Spring Session and Spring Framework also advance corresponding major versions.
 
-| Khu vực | Dòng Boot 2.x | Dòng Boot 3.x |
+| Area | Boot 2.x line | Boot 3.x line |
 |---|---|---|
-| Nền tảng Java | Tùy phiên bản Boot 2; các bản cuối hỗ trợ Java 8 trở lên | Java 17 trở lên |
+| Java baseline | Depends on Boot 2 version; later releases support Java 8+ | Java 17 or higher |
 | Spring Framework | 5.x | 6.x |
-| Spring Session | Dòng 2.x tương ứng | Dòng 3.x tương ứng |
+| Spring Session | Corresponding 2.x line | Corresponding 3.x line |
 | Servlet API | javax.servlet.* | jakarta.servlet.* |
-| Container Servlet | Các container tương thích javax, ví dụ Tomcat 9 | Container Jakarta, ví dụ Tomcat 10.1 |
-| Redis connection properties | Thường dùng spring.redis.* | Dùng spring.data.redis.* |
-| Dependency versions | Nên theo BOM của Boot 2.x đang dùng | Nên theo BOM của Boot 3.x đang dùng |
+| Servlet container | javax-compatible containers, e.g., Tomcat 9 | Jakarta containers, e.g., Tomcat 10.1 |
+| Redis connection properties | Commonly used spring.redis.* | Uses spring.data.redis.* |
+| Dependency versions | Should follow the Boot 2.x BOM in use | Should follow the Boot 3.x BOM in use |
 
-Bảng này mô tả hướng thay đổi giữa hai thế hệ, không thay thế compatibility matrix của một bản phát hành cụ thể. Hãy kiểm tra yêu cầu Java, Spring Session, Spring Data và container cho đúng minor/patch version dự án chọn.
+This table shows the directional changes between generations and does not replace a specific release's compatibility matrix. Verify Java, Spring Session, Spring Data, and container requirements for the exact minor/patch version chosen by your project.
 
-### Chuyển javax sang jakarta
+### Migrating javax to jakarta
 
-Với ứng dụng Servlet, import trong code cần chuyển từ:
+In Servlet applications, code imports must change from:
 
 ~~~java
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 ~~~
 
-sang:
+to:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 ~~~
 
-Spring Session 3.x làm việc trên nền Jakarta Servlet. Một dependency cũ còn kéo javax.servlet vào classpath có thể gây lỗi compile, lỗi kiểu dữ liệu hoặc xung đột khi khởi động.
+Spring Session 3.x runs on Jakarta Servlet. An older dependency still pulling javax.servlet onto the classpath can trigger compile errors, type mismatches, or startup conflicts.
 
-Không thay chuỗi javax thành jakarta một cách máy móc trong toàn bộ repository. Chỉ các API thuộc Jakarta EE được chuyển namespace; package của thư viện Spring như org.springframework.session.* vẫn giữ namespace riêng.
+Do not mechanically replace every occurrence of javax with jakarta across the entire repository. Only Jakarta EE APIs changed namespaces; Spring library packages such as org.springframework.session.* keep their own namespaces.
 
-### Nâng cấp container
+### Upgrading the container
 
-Spring Boot 3 dùng container hỗ trợ Jakarta Servlet. Ví dụ Tomcat 10.1 thuộc thế hệ Jakarta, còn Tomcat 9 thuộc thế hệ Servlet javax. Khi deploy WAR lên application server ngoài, cần xác nhận server tương thích với phiên bản Boot và Servlet API mới.
+Spring Boot 3 uses containers supporting Jakarta Servlet. For instance, Tomcat 10.1 belongs to the Jakarta generation, whereas Tomcat 9 belongs to the javax Servlet generation. When deploying a WAR to an external application server, confirm the server is compatible with the new Boot version and Servlet API.
 
-Nếu container không tương thích, Spring Session filter có thể không đăng ký đúng hoặc ứng dụng không khởi tạo được dù dependency Spring Session đã được nâng cấp.
+If the container is incompatible, the Spring Session filter may fail to register properly or the application may fail to start even though Spring Session dependencies were upgraded.
 
-## 4. Dependency management và tương thích Spring Session
+## 4. Dependency management and Spring Session compatibility
 
-Spring Boot quản lý phiên bản của nhiều thư viện thông qua BOM. Spring Session, Spring Data, Spring Framework và các thư viện liên quan cần nằm trong tập phiên bản tương thích.
+Spring Boot manages versions of many libraries through a BOM. Spring Session, Spring Data, Spring Framework, and related libraries must form a compatible version set.
 
-Với Gradle, có thể để Spring Boot plugin và dependency management quản lý version:
+With Gradle, let the Spring Boot plugin and dependency management govern versions:
 
 ~~~gradle
 plugins {
@@ -168,9 +168,9 @@ dependencies {
 }
 ~~~
 
-Các version 3.x.y và 1.x.y chỉ là placeholder. Dùng phiên bản phát hành thực tế đã chọn trong dự án; không sao chép placeholder vào build file.
+Versions 3.x.y and 1.x.y are merely placeholders. Use the actual release versions selected by your project; do not copy placeholders into build files.
 
-Với Maven, dùng Spring Boot parent hoặc import BOM:
+With Maven, use the Spring Boot parent or import the BOM:
 
 ~~~xml
 <dependencyManagement>
@@ -186,25 +186,25 @@ Với Maven, dùng Spring Boot parent hoặc import BOM:
 </dependencyManagement>
 ~~~
 
-Khi BOM quản lý Spring Session, không tự ép một version khác chỉ vì muốn lấy một tính năng mới. Nếu cần nâng Spring Session ngoài version Boot quản lý, phải kiểm tra ma trận tương thích của Spring Framework và Spring Data, sau đó kiểm thử toàn bộ repository.
+When the BOM manages Spring Session, do not force a different version merely to grab a new feature. If you must upgrade Spring Session beyond Boot's managed version, check the Spring Framework and Spring Data compatibility matrix and test the entire repository.
 
-### Tránh trộn major version
+### Avoiding mixed major versions
 
-Các trường hợp dễ gây lỗi:
+Error-prone combinations:
 
-- Spring Boot 3 cùng Spring Session 2.x.
-- Spring Boot 2 cùng dependency Servlet Jakarta chỉ dành cho Spring Framework 6.
-- Spring Data Redis bị ép version khác với BOM.
-- Có nhiều version của cùng một artifact trong dependency graph.
-- Thư viện nội bộ vẫn compile với javax.servlet nhưng ứng dụng chuyển sang jakarta.servlet.
+- Spring Boot 3 paired with Spring Session 2.x.
+- Spring Boot 2 paired with Jakarta Servlet dependencies meant only for Spring Framework 6.
+- Spring Data Redis pinned to a version diverging from the BOM.
+- Multiple versions of the same artifact present in the dependency graph.
+- Internal libraries still compiled against javax.servlet while the application moves to jakarta.servlet.
 
-Kiểm tra dependency tree thay vì chỉ xem các dependency khai báo trực tiếp. Một starter có thể kéo transitive dependency cũ vào classpath.
+Inspect the full dependency tree rather than looking only at directly declared dependencies. A starter can pull legacy transitive dependencies onto the classpath.
 
-## 5. Property Redis thay đổi giữa các dòng Boot
+## 5. Redis properties changing across Boot lines
 
-Một thay đổi cấu hình thường gặp khi nâng từ Boot 2 sang Boot 3 là prefix cho Redis connection properties.
+A common configuration change when upgrading from Boot 2 to Boot 3 is the prefix for Redis connection properties.
 
-Ví dụ trong nhiều ứng dụng Boot 2.x:
+Example in many Boot 2.x applications:
 
 ~~~properties
 spring.redis.host=localhost
@@ -212,7 +212,7 @@ spring.redis.port=6379
 spring.redis.password=REDIS_PASSWORD
 ~~~
 
-Trong Boot 3.x:
+In Boot 3.x:
 
 ~~~properties
 spring.data.redis.host=localhost
@@ -220,22 +220,22 @@ spring.data.redis.port=6379
 spring.data.redis.password=REDIS_PASSWORD
 ~~~
 
-Nếu chỉ giữ property cũ sau khi nâng Boot, ứng dụng có thể không bind host/port/password theo ý muốn và chuyển sang giá trị mặc định hoặc không kết nối được.
+If you leave the old properties unchanged after upgrading Boot, the application may fail to bind host/port/password as intended, falling back to defaults or failing to connect.
 
-Cần tìm và cập nhật mọi nguồn cấu hình:
+Locate and update every configuration source:
 
 - application.properties.
 - application.yml.
-- Profile như application-prod.yml.
+- Profiles such as application-prod.yml.
 - Environment variables.
-- Config server hoặc secret manager.
-- Helm chart, manifest Kubernetes và biến trong pipeline triển khai.
+- Config servers or secret managers.
+- Helm charts, Kubernetes manifests, and deployment pipeline variables.
 
-Không chỉ sửa file local rồi cho rằng production đã cập nhật. Property có thể được ghi đè bởi environment hoặc external configuration.
+Do not edit only local files and assume production is updated. Properties can be overridden by environment or external configuration.
 
-### Property session và property kết nối Redis là hai nhóm khác nhau
+### Session properties and Redis connection properties are separate groups
 
-Ví dụ:
+Example:
 
 ~~~properties
 spring.session.redis.namespace=shop:session
@@ -243,15 +243,15 @@ spring.session.redis.flush-mode=on-save
 spring.session.timeout=30m
 ~~~
 
-Các property trên cấu hình Spring Session. Trong khi đó, spring.data.redis.* cấu hình kết nối Redis của Spring Data Redis ở Boot 3.
+These properties configure Spring Session. Meanwhile, spring.data.redis.* configures Spring Data Redis connections in Boot 3.
 
-Đổi prefix connection không có nghĩa phải đổi namespace session. Tuy nhiên, hãy kiểm tra metadata session và property hỗ trợ trong đúng phiên bản.
+Changing the connection prefix does not require changing the session namespace. However, check session metadata and supported properties in your exact version.
 
-## 6. Property JDBC và cấu hình schema
+## 6. JDBC properties and schema configuration
 
-Ứng dụng dùng JDBC cần DataSource và Spring Session JDBC repository.
+Applications using JDBC require a DataSource and the Spring Session JDBC repository.
 
-Dependency ví dụ:
+Example dependencies:
 
 ~~~gradle
 dependencies {
@@ -262,7 +262,7 @@ dependencies {
 }
 ~~~
 
-Một số property Spring Session JDBC thường gặp:
+Some common Spring Session JDBC properties:
 
 ~~~properties
 spring.session.jdbc.initialize-schema=never
@@ -270,70 +270,70 @@ spring.session.jdbc.table-name=SPRING_SESSION
 spring.session.timeout=30m
 ~~~
 
-Hãy kiểm tra property được hỗ trợ trong dòng Boot/Spring Session đang dùng. initialize-schema quyết định cách schema được khởi tạo theo cơ chế tích hợp; production thường nên quản lý schema qua Flyway hoặc Liquibase và đặt chính sách khởi tạo phù hợp.
+Verify supported properties for your Boot/Spring Session line. initialize-schema controls how the schema is initialized by the built-in mechanism; production should typically manage schemas via Flyway or Liquibase and set the appropriate initialization policy.
 
-Khi nâng Boot, không nên đồng thời thay schema, table name, database engine và serializer nếu chưa có kế hoạch migration. Thay đổi nhiều lớp cùng lúc làm khó xác định nguyên nhân nếu session không đọc được.
+When upgrading Boot, avoid changing schema, table name, database engine, and serializer simultaneously without a migration plan. Changing multiple layers at once makes root-cause diagnosis difficult if sessions become unreadable.
 
-### DataSource và repository
+### DataSource and repository
 
-Boot cần một DataSource hợp lệ. Nếu ứng dụng có nhiều DataSource, cần xác định DataSource nào được repository Spring Session sử dụng. Không giả định bean Primary luôn là database mong muốn nếu cấu hình thay đổi theo profile.
+Boot needs a valid DataSource. If the application has multiple DataSources, specify which DataSource the Spring Session repository should use. Do not assume the Primary bean is always the intended database if configurations vary across profiles.
 
-Nếu tự cấu hình repository JDBC, cần bảo đảm schema và transaction manager phù hợp. Tránh tạo thêm @EnableJdbcHttpSession trong khi auto-configuration đã đăng ký repository.
+If manually configuring the JDBC repository, ensure the schema and transaction manager align. Avoid adding @EnableJdbcHttpSession when auto-configuration already registers the repository.
 
-## 7. Chọn store khi nhiều repository cùng có trên classpath
+## 7. Choosing a store when multiple repositories are on the classpath
 
-Một ứng dụng có thể kéo nhiều Spring Session module do dependency trực tiếp hoặc transitive. Ví dụ vừa có Spring Session Redis vừa có Spring Session JDBC.
+An application may pull in multiple Spring Session modules directly or transitively—for example, having both Spring Session Redis and Spring Session JDBC on the classpath.
 
-Khi nhiều implementation cùng xuất hiện, không nên dựa vào thứ tự classpath để quyết định store. Hãy xác định rõ repository mong muốn bằng property được phiên bản Boot hỗ trợ hoặc bằng cấu hình tường minh.
+When multiple implementations appear, never rely on classpath ordering to choose the store. Explicitly declare the desired repository using a property supported by your Boot version or explicit configuration.
 
-Trong nhiều dòng Spring Boot, property spring.session.store-type có thể chọn loại store như Redis hoặc JDBC. Giá trị hợp lệ và khả năng auto-detect phụ thuộc phiên bản. Kiểm tra metadata configuration và tài liệu đúng release trước khi dùng.
+Across many Spring Boot lines, the spring.session.store-type property selects the store type such as Redis or JDBC. Valid values and auto-detection behavior depend on the version. Check configuration metadata and docs for your exact release before using it.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~properties
 spring.session.store-type=redis
 ~~~
 
-Hoặc:
+Or:
 
 ~~~properties
 spring.session.store-type=jdbc
 ~~~
 
-Đừng thêm cả hai module vào production nếu không cần. Giữ classpath tối thiểu giúp auto-configuration dễ dự đoán hơn.
+Do not include both modules in production unnecessarily. Keeping the classpath minimal makes auto-configuration far more predictable.
 
-### Khi nào dùng store-type rõ ràng?
+### When to specify store-type explicitly?
 
-- Có nhiều Spring Session repository module trên classpath.
-- Dependency được kéo vào bởi starter khác.
-- Môi trường dev/test/prod có tập dependency tương tự nhưng store mong muốn khác.
-- Muốn tránh auto-detection chọn implementation ngoài ý muốn.
+- Multiple Spring Session repository modules exist on the classpath.
+- A dependency is pulled in transitively by another starter.
+- Dev/test/prod environments share similar dependencies but target different stores.
+- You want to prevent auto-detection from picking an unintended implementation.
 
-Nếu phiên bản đang dùng không hỗ trợ property này hoặc có cấu hình khác, dùng extension point công khai được tài liệu hóa. Không phụ thuộc vào class auto-configuration nội bộ của Boot vì tên và điều kiện của chúng có thể thay đổi giữa release.
+If your version does not support this property or uses a different configuration, use documented public extension points. Do not rely on Boot's internal auto-configuration class names, as their names and conditions can change across releases.
 
-## 8. Property timeout và cookie không nên bị nhầm lẫn
+## 8. Do not confuse timeout and cookie properties
 
-Khi nâng cấp, kiểm tra các giá trị thời hạn và cách chúng được bind.
+During upgrades, check expiration values and how they bind.
 
-spring.session.timeout thường biểu diễn thời gian không hoạt động của session. Nếu không đặt, Boot có thể sử dụng giá trị từ cấu hình Servlet session theo quy tắc của phiên bản.
+spring.session.timeout typically represents session idle duration. If unset, Boot may fall back to Servlet session configuration according to that version's rules.
 
-Không nhầm:
+Do not confuse:
 
-| Property hoặc khái niệm | Phạm vi |
+| Property or concept | Scope |
 |---|---|
-| spring.session.timeout | Thời hạn session do Spring Session quản lý |
-| server.servlet.session.timeout | Thời hạn session Servlet container; quan hệ fallback cần kiểm tra theo Boot version |
-| Redis key TTL | Thời gian tồn tại vật lý của key session |
-| JDBC expiration time | Thời điểm hết hạn được lưu trong hàng session |
-| Cookie Max-Age | Thời gian trình duyệt giữ cookie |
+| spring.session.timeout | Session lifetime managed by Spring Session |
+| server.servlet.session.timeout | Servlet container session timeout; fallback relationship must be checked per Boot version |
+| Redis key TTL | Physical lifetime of the session key |
+| JDBC expiration time | Expiration timestamp stored in the session row |
+| Cookie Max-Age | Duration the browser retains the cookie |
 
-Đổi Boot có thể làm property không còn bind do đổi tên hoặc đổi prefix. Nhưng không nên dùng việc thay property để thay đổi chính sách timeout một cách vô tình.
+Changing Boot versions can cause properties to stop binding due to renames or prefix changes. Never let a property change silently alter your timeout policy by accident.
 
-Kiểm thử session hết hạn bằng repository thực tế, không chỉ kiểm tra property đã bind.
+Test session expiration against the actual repository, not just by verifying property binding.
 
 ## 9. Spring Boot Properties Migrator
 
-Khi chuyển giữa các dòng Boot có thay đổi tên property, có thể dùng spring-boot-properties-migrator như công cụ hỗ trợ trong giai đoạn nâng cấp.
+When moving between Boot lines that rename properties, spring-boot-properties-migrator can assist during the upgrade phase.
 
 Maven:
 
@@ -351,62 +351,62 @@ Gradle:
 runtimeOnly("org.springframework.boot:spring-boot-properties-migrator")
 ~~~
 
-Công cụ này có thể phát hiện một số property đã đổi tên hoặc không còn được hỗ trợ và đưa ra thông báo trong lúc ứng dụng khởi động. Hãy dùng version được BOM của Boot quản lý.
+This tool can detect certain renamed or unsupported properties and log warnings during application startup. Use the version managed by Boot's BOM.
 
-Quy trình:
+Workflow:
 
-1. Thêm migrator tạm thời khi nâng Boot.
-2. Khởi động ứng dụng trong môi trường phát triển hoặc test.
-3. Đọc cảnh báo property và sửa cấu hình theo tên mới.
-4. Chạy lại kiểm thử với profile tương ứng.
-5. Gỡ migrator khỏi dependency production sau khi hoàn tất chuyển đổi.
+1. Temporarily add the migrator during the Boot upgrade.
+2. Start the application in a development or test environment.
+3. Read property warnings and update configurations to the new names.
+4. Re-run tests with the corresponding profiles.
+5. Remove the migrator from production dependencies once migration finishes.
 
-Migrator không thay thế việc đọc migration guide, kiểm tra external configuration hoặc kiểm thử hành vi repository. Nó không bảo đảm mọi thay đổi cấu hình đều được phát hiện.
+The migrator does not replace reading migration guides, checking external configurations, or testing repository behavior. It does not guarantee every configuration change is flagged.
 
-## 10. Kiểm tra auto-configuration sau nâng cấp
+## 10. Verifying auto-configuration after upgrading
 
-Sau khi nâng dependency và property, cần xác minh Boot đã tạo đúng bean.
+After updating dependencies and properties, verify that Boot created the right beans.
 
-### Bật condition evaluation report
+### Enabling the condition evaluation report
 
-Có thể khởi động ứng dụng với debug mode để xem báo cáo điều kiện auto-configuration:
+You can start the application in debug mode to inspect the auto-configuration condition report:
 
 ~~~bash
 java -jar app.jar --debug
 ~~~
 
-Báo cáo giúp tìm hiểu cấu hình nào được áp dụng hoặc lùi lại do thiếu class, thiếu property hoặc bean đã tồn tại.
+The report helps identify which configurations matched or backed off due to missing classes, missing properties, or existing beans.
 
-Không nên phụ thuộc vào tên class auto-configuration nội bộ làm hợp đồng lâu dài. Hãy đọc kết quả để hiểu điều kiện, sau đó xác minh bean và hành vi thực tế.
+Do not treat internal auto-configuration class names as long-term contracts. Read the report to understand conditions, then verify actual beans and runtime behavior.
 
-### Kiểm tra Actuator conditions
+### Checking Actuator conditions
 
-Nếu ứng dụng đã dùng Spring Boot Actuator, endpoint conditions có thể giúp quan sát kết quả điều kiện auto-configuration. Endpoint này có thể tiết lộ thông tin cấu hình nội bộ; chỉ bật trong môi trường vận hành được bảo vệ và không công khai tùy tiện.
+If the application uses Spring Boot Actuator, the conditions endpoint helps inspect auto-configuration evaluation results. Because this endpoint can expose internal configuration details, enable it only in protected operational environments and never expose it publicly.
 
-### Kiểm tra bean và filter
+### Verifying beans and filters
 
-Có thể kiểm tra trong integration test:
+In integration tests, verify:
 
-- Có đúng một SessionRepository được sử dụng.
-- Có SessionRepositoryFilter trong Servlet application.
-- Có resolver mong muốn, ví dụ cookie hoặc header.
-- Redis repository có connection factory hoạt động.
-- JDBC repository dùng DataSource và schema mong muốn.
-- Không có bean repository trùng hoặc filter session tự đăng ký hai lần.
+- Exactly one expected SessionRepository is used.
+- SessionRepositoryFilter is present in Servlet applications.
+- The desired resolver (e.g., cookie or header) is active.
+- The Redis repository has a working connection factory.
+- The JDBC repository uses the intended DataSource and schema.
+- No duplicate repository beans or double-registered session filters exist.
 
-Một ứng dụng khởi động thành công vẫn có thể dùng sai repository nếu cả Redis và JDBC đều có trên classpath.
+An application that starts cleanly can still use the wrong repository if both Redis and JDBC are on the classpath.
 
-## 11. Thay đổi API Servlet và code ứng dụng
+## 11. Servlet API changes and application code
 
-Khi chuyển Boot 2 sang Boot 3, rà soát toàn bộ code dùng Servlet API:
+When migrating from Boot 2 to Boot 3, audit all code using the Servlet API:
 
-- Import javax.servlet.* chuyển sang jakarta.servlet.*.
-- Filter, listener, servlet và custom wrapper cần compile với Jakarta API.
-- Dependency bên thứ ba phải có phiên bản hỗ trợ Jakarta.
-- Container triển khai phải tương thích Jakarta Servlet.
-- Test dùng MockMvc và Spring Test phải theo version Spring Boot mới.
+- Update javax.servlet.* imports to jakarta.servlet.*.
+- Filters, listeners, servlets, and custom wrappers must compile against the Jakarta API.
+- Third-party dependencies must have Jakarta-compatible versions.
+- Deployment containers must support Jakarta Servlet.
+- Tests using MockMvc and Spring Test must align with the new Spring Boot version.
 
-Ví dụ filter cũ:
+Example legacy filter:
 
 ~~~java
 import javax.servlet.Filter;
@@ -414,7 +414,7 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 ~~~
 
-Sau khi nâng:
+After upgrading:
 
 ~~~java
 import jakarta.servlet.Filter;
@@ -422,75 +422,75 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 ~~~
 
-Các package không thuộc Jakarta EE không đổi theo quy tắc này. Ví dụ org.springframework.session.web.http vẫn thuộc Spring Session.
+Packages outside Jakarta EE do not follow this rule. For example, org.springframework.session.web.http still belongs to Spring Session.
 
-Nếu một thư viện cũ chỉ hỗ trợ javax, hãy nâng thư viện đó hoặc thay thế bằng bản tương thích. Không thêm đồng thời hai API namespace để che lỗi compile; việc đó có thể làm runtime khó dự đoán.
+If an older library only supports javax, upgrade that library or replace it with a compatible alternative. Never put both API namespaces on the classpath simultaneously to mask compile errors; doing so makes runtime behavior unpredictable.
 
-## 12. Nâng cấp repository Redis hoặc JDBC theo từng bước
+## 12. Upgrading Redis or JDBC repositories step by step
 
-Không nên thay đổi cùng lúc Boot major version, repository, serializer, schema và cookie contract nếu không cần thiết.
+Avoid changing Boot major version, repository, serializer, schema, and cookie contract all at once unless necessary.
 
-Một trình tự có thể kiểm soát:
+A controllable sequence:
 
-1. Ghi lại dependency tree và cấu hình đang chạy.
-2. Chọn phiên bản Java và Spring Boot mục tiêu.
-3. Nâng Spring Session theo BOM tương ứng.
-4. Sửa import Servlet javax sang jakarta nếu chuyển Boot 3.
-5. Cập nhật property connection và property session đã đổi tên.
-6. Xác minh repository bean và filter được tạo đúng.
-7. Giữ nguyên cookie/header contract nếu mục tiêu không phải đổi giao thức.
-8. Kiểm tra serializer và khả năng đọc session đang lưu.
-9. Chạy integration test trên Redis hoặc database thực tế.
-10. Triển khai canary hoặc rolling deployment có kế hoạch rollback.
+1. Record the current dependency tree and active configuration.
+2. Select target Java and Spring Boot versions.
+3. Upgrade Spring Session via the corresponding BOM.
+4. Migrate javax.servlet imports to jakarta.servlet if upgrading to Boot 3.
+5. Update connection prefixes and renamed session properties.
+6. Verify the repository bean and filter are created properly.
+7. Preserve the cookie/header contract if changing protocols is not a goal.
+8. Verify serializers and readability of existing stored sessions.
+9. Run integration tests against live Redis or a real database.
+10. Roll out via canary or rolling deployment with a rollback plan.
 
 ### Redis
 
-Khi nâng Boot/Spring Session, kiểm tra:
+When upgrading Boot/Spring Session, verify:
 
-- Prefix connection properties.
-- Redis client và version tương thích.
-- Namespace session.
-- Serializer và type metadata.
-- Flush/save mode.
-- Keyspace notifications nếu cần event hết hạn.
-- Các instance cũ và mới có đọc được dữ liệu do nhau ghi không.
+- Connection property prefixes.
+- Compatible Redis client and server versions.
+- Session namespace.
+- Serializer and type metadata.
+- Flush/save modes.
+- Keyspace notifications if expiration events are needed.
+- Whether old and new instances can read data written by each other.
 
-Không đổi namespace để chữa lỗi auto-configuration nếu không có kế hoạch chuyển dữ liệu. Namespace mới có thể khiến ứng dụng không tìm thấy các session cũ.
+Do not change the namespace to work around an auto-configuration error without a data migration plan. A new namespace prevents the application from finding existing sessions.
 
 ### JDBC
 
-Kiểm tra:
+Verify:
 
-- JDBC driver và version.
-- DataSource, pool và transaction configuration.
-- Schema script và migration.
-- Tên bảng nếu đã tùy chỉnh.
-- Kiểu nhị phân của thuộc tính.
-- Serializer/converter và class DTO.
-- Khả năng đọc session do phiên bản cũ ghi.
+- JDBC driver and version.
+- DataSource, pool, and transaction configuration.
+- Schema scripts and migrations.
+- Table names if customized.
+- Binary column types for attributes.
+- Serializers/converters and DTO classes.
+- Readability of sessions written by the prior version.
 
-Không tự chạy schema initialization có thể xóa hoặc tái tạo bảng trong production. Migration phải được thực hiện theo quy trình quản lý database.
+Never let automatic schema initialization drop or recreate tables in production. Migrations must follow your database change management process.
 
-## 13. Kiểm thử tương thích giữa các dòng Boot
+## 13. Testing compatibility across Boot lines
 
-Một bộ test nâng cấp nên có nhiều mức.
+An upgrade test suite should span multiple levels.
 
-| Loại test | Điều cần xác minh |
+| Test type | What to verify |
 |---|---|
-| Context startup test | Application context khởi tạo và repository bean đúng |
-| Configuration binding test | Property cũ/mới được bind theo release |
-| Servlet integration test | Filter, resolver và HttpSession hoạt động |
-| Redis integration test | Tạo, đọc, cập nhật, expire session trên Redis |
-| JDBC integration test | Tạo, đọc, lưu, xóa session với schema và driver thật |
-| Serialization compatibility test | Instance mới đọc được dữ liệu do phiên bản trước ghi |
-| Multi-instance test | Hai instance dùng chung repository và resolver tương thích |
-| Rolling deployment test | Instance cũ/mới cùng hoạt động trong giai đoạn chuyển tiếp |
+| Context startup test | Application context boots and injects the right repository bean |
+| Configuration binding test | Old/new properties bind according to the release |
+| Servlet integration test | Filter, resolver, and HttpSession operate correctly |
+| Redis integration test | Creating, reading, updating, and expiring sessions on Redis |
+| JDBC integration test | Creating, reading, saving, and deleting sessions with real schema and driver |
+| Serialization compatibility test | New instances read data written by the prior version |
+| Multi-instance test | Two instances share the repository and compatible resolvers |
+| Rolling deployment test | Old and new instances operate concurrently during transition |
 
-### Ví dụ kiểm thử context
+### Example context test
 
-Có thể dùng @@SpringBootTest@@ để khởi động application context và kiểm tra repository được inject. Không chỉ kiểm tra bean tồn tại; cần xác minh đúng implementation mong muốn.
+Use @@SpringBootTest@@ to boot the application context and verify the injected repository. Do not just check that a bean exists; confirm it is the intended implementation.
 
-Ví dụ khung:
+Skeleton example:
 
 ~~~java
 @SpringBootTest
@@ -506,130 +506,129 @@ class SessionRepositoryConfigurationTest {
 }
 ~~~
 
-Đây là khung minh họa. Assertion thực tế cần kiểm tra implementation hoặc hành vi theo cấu hình mong muốn, không nên ép kiểu mù quáng nếu test chạy trên nhiều profile.
+This is an illustrative skeleton. Actual assertions should verify the specific implementation or behavior expected for your configuration rather than blindly casting if tests run under multiple profiles.
 
-### Test property migration
+### Testing property migration
 
-Với mỗi profile:
+For each profile:
 
-- Khởi động context bằng cấu hình mới.
-- Xác minh Redis host/port hoặc JDBC URL thực sự được dùng.
-- Xác minh timeout và namespace.
-- Kiểm tra log không còn cảnh báo property cũ.
-- Kiểm tra external config và biến môi trường đã cập nhật.
+- Boot the context with the updated configuration.
+- Verify the actual Redis host/port or JDBC URL used.
+- Verify timeout and namespace.
+- Check logs for absence of deprecated property warnings.
+- Verify external configurations and environment variables are updated.
 
-Không dùng test chỉ nạp application-test.properties nếu production dùng Config Server hoặc biến môi trường khác. Cần kiểm tra các nguồn cấu hình tương đương.
+Do not rely solely on tests loading application-test.properties if production uses a Config Server or distinct environment variables. Validate equivalent configuration sources.
 
-## 14. Rolling deployment và session đang hoạt động
+## 14. Rolling deployments and active sessions
 
-Trong rolling deployment, instance mới và cũ có thể chạy song song. Điều này tạo ra một yêu cầu: cả hai phải hiểu dữ liệu session mà instance còn lại ghi, ít nhất trong thời gian chuyển tiếp.
+During rolling deployments, old and new instances run side by side. This creates a requirement: both must understand session data written by the other, at least during the transition window.
 
-Các điểm cần tương thích:
+Compatibility touchpoints:
 
-- Session ID format và cookie/header name.
-- Repository namespace hoặc database schema.
-- Serializer và class DTO.
-- Cách lưu và flush thuộc tính.
-- Cách xử lý timeout và expiration.
-- Spring Session major version và API lưu trữ.
+- Session ID format and cookie/header names.
+- Repository namespace or database schema.
+- Serializers and DTO classes.
+- Attribute save and flush behavior.
+- Timeout and expiration handling.
+- Spring Session major version and storage APIs.
 
-### Rủi ro khi thay đổi định dạng
+### Risks of changing formats
 
-Nếu instance mới đổi serializer hoặc DTO, instance cũ có thể không deserialize được dữ liệu mới. Nếu đổi namespace, hai phiên bản có thể nhìn thấy hai tập session khác nhau. Nếu đổi cookie name, client có thể gửi cookie cũ mà instance mới không đọc.
+If new instances change serializers or DTOs, old instances may fail to deserialize new data. If the namespace changes, the two versions see disjoint sets of sessions. If the cookie name changes, clients send old cookies that new instances ignore.
 
-Một số chiến lược:
+Mitigation strategies:
 
-- Giữ tương thích đọc/ghi trong thời gian rolling.
-- Thực hiện migration dữ liệu có kiểm soát.
-- Drain instance cũ trước khi bắt đầu ghi định dạng mới.
-- Chấp nhận buộc đăng nhập lại nếu chính sách sản phẩm cho phép và có kế hoạch truyền thông.
-- Giữ rollback path có thể đọc dữ liệu đã ghi bởi phiên bản mới.
+- Maintain read/write compatibility throughout the rolling window.
+- Perform controlled data migrations.
+- Drain old instances before switching to writing a new format.
+- Accept forced re-logins if product policy allows and user communication is planned.
+- Keep a rollback path capable of reading data written by the newer version.
 
-Không nên chỉ rollback binary nếu phiên bản mới đã ghi dữ liệu mà phiên bản cũ không đọc được. Rollback phải tính đến schema, serializer và trạng thái session.
+Never simply roll back the binary if the newer version already wrote data unreadable by the older version. Rollbacks must account for schema, serializers, and session state.
 
-## 15. Các lỗi thường gặp khi nâng Spring Boot
+## 15. Common errors when upgrading Spring Boot
 
-**Ứng dụng không kết nối Redis sau khi nâng Boot.**  
-Kiểm tra property prefix spring.redis.* và spring.data.redis.*, profile, biến môi trường, secret và Redis connection factory.
+**Application fails to connect to Redis after upgrading Boot.**  
+Check spring.redis.* vs. spring.data.redis.* prefixes, profiles, environment variables, secrets, and the Redis connection factory.
 
-**Không compile do javax.servlet không tồn tại.**  
-Chuyển import Servlet sang jakarta.servlet và nâng dependency bên thứ ba hỗ trợ Jakarta.
+**Compilation fails because javax.servlet does not exist.**  
+Switch Servlet imports to jakarta.servlet and upgrade third-party dependencies to Jakarta-compatible releases.
 
-**Có nhiều SessionRepository hoặc filter.**  
-Kiểm tra annotation @Enable..., auto-configuration, bean tùy chỉnh và dependency module trùng.
+**Multiple SessionRepositories or filters exist.**  
+Check @Enable... annotations, auto-configuration, custom beans, and duplicate module dependencies.
 
-**Repository JDBC được chọn dù mong muốn Redis.**  
-Kiểm tra classpath, spring.session.store-type nếu release hỗ trợ, và điều kiện auto-configuration.
+**JDBC repository is chosen when Redis was intended.**  
+Inspect the classpath, spring.session.store-type if supported by the release, and auto-configuration conditions.
 
-**Session cũ không deserialize được.**  
-Kiểm tra Spring Session version, serializer, class DTO, serialVersionUID và khả năng tương thích giữa instance.
+**Existing sessions fail to deserialize.**  
+Check Spring Session version, serializer, DTO classes, serialVersionUID, and cross-instance compatibility.
 
-**Cookie cũ không được nhận.**  
-Kiểm tra resolver, cookie name/path/domain, Secure, SameSite và proxy.
+**Existing cookies are rejected.**  
+Check resolver, cookie name/path/domain, Secure, SameSite, and proxy settings.
 
-**Ứng dụng khởi động nhưng session không được chia sẻ giữa instance.**  
-Kiểm tra Redis endpoint, JDBC database, namespace, schema, serializer và repository implementation.
+**Application starts but sessions are not shared across instances.**  
+Check Redis endpoints, JDBC database, namespace, schema, serializer, and repository implementation.
 
-**Schema JDBC không tương thích sau nâng cấp.**  
-So sánh schema script và migration guide của phiên bản mới; kiểm tra thay đổi bằng database test trước production.
+**JDBC schema is incompatible after upgrading.**  
+Compare schema scripts and migration guides for the new version; test changes against a test database before production.
 
-**Property cũ vẫn còn trong Config Server.**  
-Sửa external configuration, environment variables và deployment manifest, không chỉ sửa file trong repository.
+**Legacy properties remain in Config Server.**  
+Update external configuration, environment variables, and deployment manifests—not just files in the repository.
 
-## 16. Quy trình nâng cấp thực tế
+## 16. Practical upgrade workflow
 
-Một checklist có thể dùng cho pull request nâng Spring Boot:
+A checklist for a Spring Boot upgrade pull request:
 
-1. Xác định Boot version hiện tại và version mục tiêu.
-2. Xác nhận Java runtime và Servlet container tương thích.
-3. Cập nhật parent/BOM hoặc Gradle plugin.
-4. Xóa version Spring Session bị pin riêng nếu BOM quản lý.
-5. Cập nhật Spring Session major version phù hợp.
-6. Chuyển javax.servlet sang jakarta.servlet nếu nâng sang Boot 3.
-7. Cập nhật property Redis prefix và các property bị đổi tên.
-8. Kiểm tra spring.session.store-type hoặc cấu hình repository tường minh.
-9. Kiểm tra auto-configuration report và repository bean.
-10. Kiểm thử cookie/header resolver, timeout, save/flush và lifecycle event.
-11. Kiểm thử serialization với session cũ.
-12. Chạy integration test với Redis hoặc database thật.
-13. Thử rolling deployment và rollback trong môi trường staging.
-14. Theo dõi lỗi session, deserialize, connection và tỷ lệ đăng nhập lại sau triển khai.
+1. Identify current and target Boot versions.
+2. Confirm compatible Java runtime and Servlet container.
+3. Update parent/BOM or Gradle plugins.
+4. Remove manually pinned Spring Session versions if managed by the BOM.
+5. Upgrade to the matching Spring Session major version.
+6. Migrate javax.servlet to jakarta.servlet if upgrading to Boot 3.
+7. Update Redis property prefixes and renamed properties.
+8. Verify spring.session.store-type or explicit repository configuration.
+9. Inspect the auto-configuration report and repository beans.
+10. Test cookie/header resolvers, timeouts, save/flush modes, and lifecycle events.
+11. Test serialization against existing sessions.
+12. Run integration tests against real Redis or a real database.
+13. Rehearse rolling deployment and rollback in staging.
+14. Monitor session errors, deserialization failures, connections, and re-login rates post-release.
 
-Mỗi bước nên có bằng chứng trong CI hoặc checklist release. Không xem việc build thành công là đủ để chứng minh dữ liệu session tương thích.
+Every step should produce CI or release-checklist evidence. Never treat a green build alone as proof that session data is compatible.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-1. Spring Boot dựa vào những yếu tố nào để quyết định auto-configuration Spring Session?
-2. Vì sao không nên vừa dùng auto-configuration vừa bật annotation repository thủ công mà không kiểm tra?
-3. Những thay đổi nền tảng nào đáng chú ý khi chuyển Boot 2 sang Boot 3?
-4. Prefix Redis connection properties thường thay đổi như thế nào?
-5. Vì sao Spring Session và Spring Data nên theo BOM của Boot?
-6. Khi Redis và JDBC modules cùng có trên classpath, cần kiểm tra điều gì?
-7. spring.session.timeout khác Redis TTL và cookie Max-Age như thế nào?
-8. Spring Boot Properties Migrator hỗ trợ việc nâng cấp ra sao?
-9. Vì sao cần kiểm tra repository bean và filter sau khi ứng dụng khởi động?
-10. Những dữ liệu nào cần tương thích trong rolling deployment?
-11. Vì sao không nên đổi serializer và namespace cùng lúc với Boot major upgrade nếu không có migration plan?
-12. Cần kiểm thử những gì trước khi triển khai bản Boot mới lên production?
+1. Which factors does Spring Boot rely on to decide Spring Session auto-configuration?
+2. Why should you avoid using auto-configuration and manual repository annotations together without checking?
+3. What notable platform changes occur when moving from Boot 2 to Boot 3?
+4. How do Redis connection property prefixes commonly change?
+5. Why should Spring Session and Spring Data follow Boot's BOM?
+6. When both Redis and JDBC modules are on the classpath, what must you inspect?
+7. How does spring.session.timeout differ from Redis TTL and cookie Max-Age?
+8. How does Spring Boot Properties Migrator help during upgrades?
+9. Why must you verify the repository bean and filter after the application starts?
+10. Which session aspects must remain compatible during rolling deployments?
+11. Why should you avoid changing serializers and namespaces at the same time as a major Boot upgrade without a migration plan?
+12. What must be tested before deploying a new Boot version to production?
 
-### Gợi ý trả lời
+### Suggested answers
 
-1. Classpath, application type, bean hiện có, property và các điều kiện auto-configuration.
-2. Có thể tạo cấu hình hoặc filter trùng, hoặc làm Boot back-off khỏi repository mong muốn.
-3. Java 17, Spring Framework 6, Spring Session 3 và chuyển từ javax.servlet sang jakarta.servlet.
-4. Nhiều ứng dụng chuyển từ spring.redis.* ở Boot 2 sang spring.data.redis.* ở Boot 3.
-5. BOM giữ các phiên bản Spring Framework, Spring Data và Spring Session tương thích.
-6. Dependency tree, store-type nếu release hỗ trợ, bean repository và điều kiện auto-configuration.
-7. Timeout là chính sách session, Redis TTL là thời hạn key vật lý, cookie Max-Age là thời hạn cookie phía client.
-8. Nó báo một số property đã đổi tên hoặc không còn được hỗ trợ trong quá trình khởi động.
-9. Vì ứng dụng có thể khởi động nhưng dùng sai repository hoặc đăng ký filter không đúng.
-10. Session ID contract, repository/schema, namespace, serializer, DTO, timeout và cách lưu dữ liệu.
-11. Vì instance cũ và mới có thể không đọc được dữ liệu của nhau, dẫn đến mất phiên hoặc lỗi deserialize.
-12. Context startup, property binding, repository integration, cookie, TTL, serialization, multi-instance, rolling deployment và rollback.
+1. Classpath, application type, existing beans, properties, and auto-configuration conditions.
+2. It can create duplicate configurations or filters, or cause Boot to back off from the intended repository.
+3. Java 17, Spring Framework 6, Spring Session 3, and migrating from javax.servlet to jakarta.servlet.
+4. Many applications move from spring.redis.* in Boot 2 to spring.data.redis.* in Boot 3.
+5. The BOM keeps Spring Framework, Spring Data, and Spring Session versions compatible.
+6. The dependency tree, store-type if supported by the release, repository beans, and auto-configuration conditions.
+7. Timeout is the logical session policy, Redis TTL is the physical key expiration, and cookie Max-Age is the client-side cookie lifetime.
+8. It flags certain renamed or unsupported properties during application startup.
+9. Because the application might boot successfully yet use the wrong repository or misregister the filter.
+10. Session ID contract, repository/schema, namespace, serializers, DTOs, timeouts, and persistence behavior.
+11. Because old and new instances may fail to read each other's data, causing session loss or deserialization errors.
+12. Context startup, property binding, repository integration, cookies, TTL, serialization, multi-instance behavior, rolling deployment, and rollback.
 
-## Kết luận
+## Conclusion
 
-Spring Boot auto-configure Spring Session dựa trên dependency, application type, bean và property. Khi chuyển giữa các dòng Boot, cần kiểm tra đồng thời phiên bản Spring Session, Spring Framework, Java, Servlet API, Redis/JDBC properties và repository được chọn. Đặc biệt, Boot 2 sang Boot 3 thường kéo theo chuyển javax.servlet sang jakarta.servlet và thay đổi prefix Redis connection properties.
+Spring Boot auto-configures Spring Session based on dependencies, application type, beans, and properties. When migrating across Boot lines, simultaneously review Spring Session, Spring Framework, Java, Servlet API, Redis/JDBC properties, and the selected repository. In particular, moving from Boot 2 to Boot 3 typically brings the javax.servlet to jakarta.servlet transition and Redis connection property prefix changes.
 
-Hãy để BOM quản lý phiên bản, giữ một cơ chế cấu hình repository rõ ràng, xác minh bean/filter sau khi khởi động và kiểm thử trên kho dữ liệu thật. Khi rolling deployment, các instance cần đọc được dữ liệu session do nhau ghi; serializer, DTO, namespace, schema và Session ID contract phải có kế hoạch tương thích. Auto-configuration chỉ là bước đăng ký bean: tính đúng đắn cuối cùng phải được xác nhận bằng integration test và kiểm tra vận hành.
-
+Let the BOM manage versions, keep a single clear repository configuration mechanism, verify beans and filters after startup, and test against a real data store. During rolling deployments, instances must read session data written by one another; serializers, DTOs, namespaces, schemas, and the Session ID contract require an explicit compatibility plan. Auto-configuration only registers beans—final correctness must be confirmed through integration tests and operational checks.

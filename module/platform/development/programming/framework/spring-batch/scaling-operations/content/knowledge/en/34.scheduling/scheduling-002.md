@@ -1,38 +1,38 @@
-# Không chồng lấn hai `JobExecution` trong Spring Batch
+# Preventing Overlapping `JobExecution` Runs in Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác **đơn vị không được phép chồng lấn**: cùng một `JobInstance`, cùng tên `Job`, cùng khoảng dữ liệu nghiệp vụ hay cùng nhóm tài nguyên.
-- Phân biệt `Job`, `JobInstance`, `JobExecution` và vai trò của **identifying `JobParameters`** trong cơ chế chặn khởi chạy trùng của Spring Batch.
-- Cấu hình lịch `@Scheduled` với tham số nghiệp vụ ổn định để hai scheduler không tạo đồng thời hai execution cho một instance.
-- Nhận biết lúc nào cần khóa phân tán hoặc cơ chế điều phối tập trung để chặn **hai `JobInstance` khác nhau** chạy cùng lúc.
-- Thiết kế an toàn cho multi-instance deployment, restart sau lỗi, lịch bị bỏ qua, chạy bù và workload dữ liệu lớn.
+- Identify the exact **unit that must not overlap**: the same `JobInstance`, the same `Job` name, the same business data range, or the same resource group.
+- Distinguish `Job`, `JobInstance`, `JobExecution`, and the role of **identifying `JobParameters`** in Spring Batch's duplicate-launch prevention.
+- Configure `@Scheduled` schedules with stable business parameters so two schedulers do not simultaneously create two executions for one instance.
+- Recognize when a distributed lock or centralized coordinator is required to prevent **two different `JobInstance`s** from running at the same time.
+- Design safely for multi-instance deployments, failure restarts, missed schedules, backfill, and high-volume workloads.
 
-## 1. Bài toán: đến giờ chạy mới nhưng job cũ chưa xong
+## 1. The Problem: A New Schedule Arrives Before the Old Job Finishes
 
-Giả sử hệ thống nhập một triệu đơn hàng mỗi đêm, được hẹn chạy lúc **01:00 theo giờ Việt Nam**. Bình thường job chạy 25 phút; hôm nay cơ sở dữ liệu chậm khiến job kéo dài 26 giờ. Đến 01:00 ngày hôm sau, scheduler lại kích hoạt một lượt nhập dữ liệu. Nếu hai lượt cùng cập nhật bảng tổng hợp, đọc chung hàng đợi, ghi chung file xuất hoặc tranh chấp tài nguyên DB, dữ liệu có thể bị ghi trùng, sai thứ tự hoặc tăng mạnh lock contention.
+Suppose a system imports one million orders every night, scheduled at **01:00 Vietnam time**. Normally the job finishes in 25 minutes; today database slowness stretches the run to 26 hours. At 01:00 the next day, the scheduler fires another import trigger. If both runs update the same summary table, read the same queue, write the same output file, or contend for DB resources, data can suffer duplicate writes, out-of-order updates, or severe lock contention.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, tối ưu multi-threaded step, parallel steps, partitioning hay remote processing chỉ có ý nghĩa khi ta kiểm soát được số lượng **job cấp cao** đang tranh chấp tài nguyên. Một job đã dùng nhiều worker bên trong còn có thể khiến hệ thống quá tải nếu scheduler khởi chạy thêm một job thứ hai.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, tuning multi-threaded steps, parallel steps, partitioning, or remote processing only makes sense when you control how many **top-level jobs** contend for resources. A job that already uses multiple internal workers can overload the system further if the scheduler launches a second job alongside it.
 
-Cần tách hai yêu cầu thường bị gọi chung là “không chạy trùng”:
+Two requirements often lumped together as "no overlapping runs" must be separated:
 
-1. **Không chạy đồng thời hai `JobExecution` thuộc cùng một `JobInstance`.** Spring Batch hỗ trợ kiểm soát thông qua `JobRepository`, với điều kiện tên job, tham số định danh và kho metadata được cấu hình thống nhất.
-2. **Không chạy đồng thời hai `JobExecution` của cùng một job nghiệp vụ, dù thuộc hai `JobInstance` khác nhau.** Cần chính sách điều phối hoặc khóa ở phạm vi rộng hơn, vì Spring Batch không mặc định cấm trường hợp này.
+1. **Do not run two `JobExecution`s belonging to the same `JobInstance` concurrently.** Spring Batch enforces this via `JobRepository`, provided the job name, identifying parameters, and metadata store are configured consistently.
+2. **Do not run two `JobExecution`s of the same business job concurrently, even across different `JobInstance`s.** This requires a broader coordination policy or lock, because Spring Batch does not forbid this by default.
 
-Ngoài ra, có hệ thống chỉ cần chặn hai lần ghi vào **cùng khoảng dữ liệu** (ví dụ business date), trong khi vẫn cho phép hai ngày độc lập xử lý đồng thời. Vì vậy, hãy viết rõ invariant trước khi chọn giải pháp.
+In addition, some systems only need to block concurrent writes to **the same data slice** (such as a business date), while allowing independent dates to run in parallel. Therefore, write down the invariant before choosing a solution.
 
-| Yêu cầu nghiệp vụ | Khóa logic cần bảo vệ | Hướng giải quyết |
+| Business Requirement | Logical Lock to Protect | Solution Approach |
 | --- | --- | --- |
-| Không nhập lại ngày `2026-11-25` khi đang nhập ngày đó | `(jobName, businessDate)` | Identifying parameters ổn định + `JobRepository` |
-| Chỉ được có **một** lượt `dailyImportJob` hoạt động trong toàn hệ thống | `dailyImportJob` | Distributed scheduler/lock giữ suốt vòng đời execution |
-| Cho phép ngày khác chạy song song, nhưng không cùng tenant và ngày | `(jobName, tenantId, businessDate)` | Khóa theo business key + partition/instance phù hợp |
-| Nhiều job khác tên cùng dùng bảng tổng hợp độc quyền | `aggregate-table` hoặc tên tài nguyên | Khóa theo tài nguyên, không chỉ theo job name |
+| Do not re-import `2026-11-25` while that date is already importing | `(jobName, businessDate)` | Stable identifying parameters + `JobRepository` |
+| Only **one** active `dailyImportJob` run allowed system-wide | `dailyImportJob` | Distributed scheduler/lock held across execution lifetime |
+| Different dates may run concurrently, but never the same tenant and date | `(jobName, tenantId, businessDate)` | Lock by business key + matching partition/instance |
+| Differently named jobs share an exclusive summary table | `aggregate-table` or resource key | Lock by resource, not only by job name |
 
-## 2. Hiểu đúng `JobInstance` và `JobExecution`
+## 2. Understanding `JobInstance` and `JobExecution`
 
-Một `Job` là định nghĩa xử lý; `JobInstance` là một **lần chạy logic** của job đó; `JobExecution` là **một nỗ lực thực thi** instance (lần đầu hoặc restart).
+A `Job` is the processing definition; a `JobInstance` is a **logical run** of that job; a `JobExecution` is **an execution attempt** for that instance (initial run or restart).
 
 ```mermaid
 flowchart TD
@@ -43,57 +43,57 @@ flowchart TD
     I2 --> E21["JobExecution #103: STARTED"]
 ```
 
-Với cùng tên job và **cùng tập tham số định danh**, Spring Batch xem đó là cùng `JobInstance`. Nếu instance đang chạy, yêu cầu tạo execution tiếp theo sẽ bị từ chối bằng `JobExecutionAlreadyRunningException` (hoặc lỗi tương ứng khi cạnh tranh transaction). Nếu instance đã hoàn thành, chạy lại cùng tham số thường nhận `JobInstanceAlreadyCompleteException`. Nếu instance thất bại và job cho phép restart, có thể tạo một `JobExecution` mới **cho chính instance cũ** sau khi execution trước không còn chạy.
+With the same job name and **the same set of identifying parameters**, Spring Batch treats them as the same `JobInstance`. If the instance is running, another execution request is rejected with `JobExecutionAlreadyRunningException` (or a corresponding transaction-contention error). If the instance has already completed, re-running with the same parameters normally throws `JobInstanceAlreadyCompleteException`. If the instance failed and the job allows restart, a new `JobExecution` can be created **for the same old instance** once the prior execution is no longer running.
 
-Ví dụ:
+Example:
 
-| Lần gọi | Identifying `JobParameters` | `JobInstance` | Chồng lấn có thể xảy ra? |
+| Call | Identifying `JobParameters` | `JobInstance` | Can Overlap Occur? |
 | --- | --- | --- | --- |
-| A | `businessDate=2026-11-25` | Instance ngày 25 | A bắt đầu |
-| B, trong lúc A đang chạy | `businessDate=2026-11-25` | **Cùng** instance với A | B bị từ chối nếu repository hoạt động đúng |
-| C, trong lúc A đang chạy | `businessDate=2026-11-26` | Instance ngày 26 | **Có thể chạy song song với A** |
-| D, trong lúc A đang chạy | `businessDate=2026-11-25, run.id=2` (cả hai định danh) | Instance khác A | **Có thể chạy song song với A** |
-| E, sau khi A hoàn tất | `businessDate=2026-11-25` | Instance ngày 25 | Không khởi chạy mới; instance đã `COMPLETED` |
+| A | `businessDate=2026-11-25` | Instance for day 25 | A starts |
+| B, while A is running | `businessDate=2026-11-25` | **Same** instance as A | B is rejected if repository works properly |
+| C, while A is running | `businessDate=2026-11-26` | Instance for day 26 | **Can run concurrently with A** |
+| D, while A is running | `businessDate=2026-11-25, run.id=2` (both identifying) | Different instance from A | **Can run concurrently with A** |
+| E, after A completes | `businessDate=2026-11-25` | Instance for day 25 | No new launch; instance is `COMPLETED` |
 
-**Bẫy phổ biến:** thêm `System.currentTimeMillis()`, `UUID`, timestamp hoặc `run.id` **làm identifying parameter** cho mọi lần scheduler kích hoạt. Mỗi yêu cầu sẽ tạo một `JobInstance` mới; nhờ vậy cơ chế chống trùng **trên cùng instance** không còn giúp chặn các lần chạy vốn xử lý cùng dữ liệu. `RunIdIncrementer` hữu ích khi cố ý tạo lần chạy logic mới; nó không phải cơ chế chống chồng lấn.
+**Common trap:** adding `System.currentTimeMillis()`, `UUID`, a timestamp, or `run.id` **as an identifying parameter** on every scheduler trigger. Each request creates a new `JobInstance`, disabling **same-instance** duplicate prevention for runs that process the same data. `RunIdIncrementer` is useful when you intentionally want a new logical run; it is not an overlap-prevention mechanism.
 
-Nếu tham số `requestId` chỉ để truy vết, có thể đánh dấu **non-identifying**. Tuy nhiên, mọi `JobParameter` của cùng một `JobInstance` phải được diễn giải nhất quán; không nên thay đổi các giá trị ảnh hưởng nội dung đọc/ghi giữa những lần restart.
+If a `requestId` parameter is only for tracing, mark it **non-identifying**. However, all `JobParameter`s of a `JobInstance` must be interpreted consistently; do not alter values that affect read/write behavior across restarts.
 
-### `JobRepository` bảo vệ được đến đâu?
+### How Far Does `JobRepository` Protect You?
 
-`JobRepository.createJobExecution(jobName, jobParameters)` là điểm tạo và kiểm tra execution, phối hợp giao dịch/metadata để ngăn hai execution cùng một instance chạy đồng thời. Khả năng chống race phụ thuộc repository **dùng chung**, ràng buộc dữ liệu và isolation giao dịch phù hợp (mức isolation cho thao tác *create* là một phần cấu hình `JobRepository`).
+`JobRepository.createJobExecution(jobName, jobParameters)` is the execution creation and check point, coordinating transactions/metadata to block two concurrent executions of the same instance. Race protection depends on a **shared** repository, database constraints, and proper transaction isolation (the isolation level for *create* operations is part of `JobRepository` configuration).
 
-Hai bản triển khai dùng **hai JobRepository riêng**, hoặc repository in-memory/resourceless tách biệt, không tạo ra cơ chế đồng bộ toàn cluster. Cũng không thể kết luận an toàn nếu dùng repository tùy biến không tuân thủ contract giao dịch. Trong triển khai nhiều replica, cần chung một repository bền vững được cấu hình đúng và kiểm tra race trên DB thực tế.
+Two deployments using **two separate `JobRepository` instances**, or separate in-memory/resourceless repositories, provide no cluster-wide synchronization. Safety also cannot be assumed with a custom repository that violates the transactional contract. In multi-replica deployments, use a single properly configured persistent repository and test race conditions against the real DB.
 
-> Việc “query xem có execution đang chạy rồi mới `jobLauncher.run(...)`” không thay thế được kiểm tra nguyên tử ở `JobRepository`: hai tiến trình có thể cùng nhìn thấy kết quả “chưa có” trước khi cả hai cố khởi chạy.
+> "Querying whether an execution is running before calling `jobLauncher.run(...)`" does not replace the atomic check in `JobRepository`: two processes can both observe "none running" before both attempt to launch.
 
-## 3. Ba tầng kiểm soát chồng lấn
+## 3. Three Layers of Overlap Control
 
 ```mermaid
 flowchart TD
-    A["Scheduler / API / chạy tay"] --> B{"Có cần độc quyền toàn job/tài nguyên?"}
-    B -->|"Có"| C["Scheduler tập trung hoặc distributed lock theo resource key"]
-    B -->|"Không"| D["Tạo identifying parameters ổn định"]
+    A["Scheduler / API / manual run"] --> B{"Need job-wide or resource exclusivity?"}
+    B -->|"Yes"| C["Centralized scheduler or distributed lock by resource key"]
+    B -->|"No"| D["Build stable identifying parameters"]
     C --> D
     D --> E["JobLauncher → JobRepository"]
-    E --> F{"Cùng JobInstance đang chạy?"}
-    F -->|"Có"| G["Từ chối lượt khởi chạy mới"]
-    F -->|"Không"| H["Cho phép JobExecution nếu hợp lệ"]
+    E --> F{"Same JobInstance already running?"}
+    F -->|"Yes"| G["Reject new launch"]
+    F -->|"No"| H["Allow JobExecution if valid"]
     H --> I["Chunk / partition / remote worker"]
-    I --> J["Commit, checkpoint, xử lý lỗi, kết thúc"]
+    I --> J["Commit, checkpoint, error handling, finish"]
 ```
 
-- **Tầng 1 – định danh nghiệp vụ:** xác định đúng `businessDate`, `tenantId`, `windowId`… để một lịch chạy và một lần retry cùng trỏ tới cùng công việc logic.
-- **Tầng 2 – repository và trạng thái:** sử dụng một `JobRepository` bền vững để Spring Batch điều phối lifecycle, restart và phát hiện execution đang chạy trên **cùng instance**.
-- **Tầng 3 – chính sách scheduler/khóa:** dùng khi cần độc quyền **khác instance**, khác tên job hoặc toàn tài nguyên; đây là trách nhiệm riêng của điều phối hệ thống.
+- **Layer 1 – business identity:** define `businessDate`, `tenantId`, `windowId`, etc. properly so a scheduled run and a retry target the same logical job.
+- **Layer 2 – repository and state:** use a persistent `JobRepository` so Spring Batch coordinates lifecycle, restarts, and detection of running executions for **the same instance**.
+- **Layer 3 – scheduler/lock policy:** used when exclusivity is required **across different instances**, different job names, or shared resources; this is the system orchestration layer's responsibility.
 
-Tầng 3 **không thay thế** tầng 2. Khi scheduler hoặc máy chủ lỗi, một lần chạy có thể được kích hoạt lại; Spring Batch vẫn cần metadata và writer idempotent để phục hồi dữ liệu đúng.
+Layer 3 **does not replace** Layer 2. When a scheduler or host crashes, a run may be re-triggered; Spring Batch still needs metadata and idempotent writers to recover data accurately.
 
-## 4. Ví dụ Spring Batch 5.x: `@Scheduled` với business date ổn định
+## 4. Spring Batch 5.x Example: `@Scheduled` with Stable Business Date
 
-Ví dụ ứng dụng chạy lịch `dailyImportJob` lúc 01:00 sáng và luôn xử lý **ngày nghiệp vụ hôm trước**. Ta dùng `businessDate` làm identifying parameter và **không thêm run ID thay đổi theo từng lần gọi**.
+Consider an application running `dailyImportJob` at 01:00 AM that always processes **the previous business day**. We use `businessDate` as an identifying parameter and **do not add a run ID that changes per invocation**.
 
-Giả sử Spring Batch đã cấu hình một `Job` tên `dailyImportJob` cùng `JobRepository` JDBC dùng chung giữa các replica. Ví dụ dùng API phổ biến của Spring Batch **5.x**; với phiên bản khác cần đối chiếu package/API đúng release. Cấu hình `@EnableScheduling` có thể nằm trong lớp configuration chung của ứng dụng.
+Assume Spring Batch has configured a `Job` named `dailyImportJob` backed by a JDBC `JobRepository` shared across replicas. The example uses standard Spring Batch **5.x** APIs; for other versions, verify the exact packages/APIs for your release. `@EnableScheduling` can reside in a shared application configuration class.
 
 ```java
 import java.time.Clock;
@@ -148,7 +148,7 @@ class DailyImportScheduler {
 
     @Scheduled(cron = "0 0 1 * * *", zone = "Asia/Ho_Chi_Minh")
     public void launchYesterday() {
-        // Ví dụ: chạy lúc 01:00 ngày 26 thì nạp ngày 25.
+        // Example: running at 01:00 on the 26th loads the 25th.
         LocalDate businessDate = LocalDate.now(businessClock).minusDays(1);
 
         JobParameters params = new JobParametersBuilder()
@@ -161,15 +161,15 @@ class DailyImportScheduler {
                     businessDate, execution.getId(), execution.getStatus());
 
         } catch (JobExecutionAlreadyRunningException e) {
-            // Cùng JobInstance đã có execution hoạt động.
+            // Same JobInstance already has an active execution.
             log.info("Skip launch: {} is already running", businessDate);
 
         } catch (JobInstanceAlreadyCompleteException e) {
-            // Cùng JobInstance đã thành công: không tạo bản sao.
+            // Same JobInstance already succeeded: do not create a duplicate.
             log.info("Skip launch: {} was already completed", businessDate);
 
         } catch (JobRestartException | JobParametersInvalidException e) {
-            // Cần cảnh báo/vận hành: không được coi như thành công.
+            // Must alert/investigate: do not treat as success.
             throw new IllegalStateException(
                     "Cannot launch dailyImportJob for " + businessDate, e);
         }
@@ -177,60 +177,60 @@ class DailyImportScheduler {
 }
 ```
 
-**Điều ví dụ bảo đảm:** nếu hai node cùng chạy lịch lúc 01:00, cả hai xác định cùng `businessDate`, dùng cùng tên job, cùng identifying parameters và chung `JobRepository`, repository sẽ chỉ cho phép execution hợp lệ của **một `JobInstance`** hoạt động tại một thời điểm. Đây là phép bảo vệ mạnh hơn cờ `boolean running` trong bộ nhớ JVM.
+**What this example guarantees:** if two nodes both run the 01:00 schedule, both compute the same `businessDate`, use the same job name, same identifying parameters, and shared `JobRepository`, so the repository permits at most one active valid execution of **that `JobInstance`** at a time. This is stronger protection than an in-JVM `boolean running` flag.
 
-**Điều ví dụ chưa bảo đảm:** nếu job xử lý ngày 25 kéo dài qua 01:00 ngày 27, lịch ngày 27 sẽ xây dựng `businessDate=2026-11-26`, tức một `JobInstance` khác. Nó **vẫn có thể chạy đồng thời** với job ngày 25. Nếu yêu cầu “bất kỳ lúc nào chỉ một `dailyImportJob` hoạt động”, phải dùng điều phối/khóa phạm vi toàn job ở mục 5.
+**What this example does not guarantee:** if the job for the 25th runs past 01:00 on the 27th, the schedule on the 27th builds `businessDate=2026-11-26`, which is a different `JobInstance`. It **can still run concurrently** with the 25th's job. If the requirement is "at most one `dailyImportJob` active at any moment", you must use job-wide coordination/locking from Section 5.
 
-### Đồng bộ và bất đồng bộ của `JobLauncher`
+### Synchronous vs. Asynchronous `JobLauncher`
 
-Lời gọi `jobLauncher.run(...)` có thể chạy **đồng bộ** hoặc trả về khi execution vẫn đang xử lý, tùy `JobLauncher`/executor. Nếu đồng bộ, lời gọi chỉ kết thúc sau khi job kết thúc. Nếu bất đồng bộ, nó có thể trả về rất sớm với trạng thái `STARTING` hoặc `STARTED`.
+Calling `jobLauncher.run(...)` may run **synchronously** or return while the execution is still running, depending on the `JobLauncher`/executor. If synchronous, the call returns only after the job finishes. If asynchronous, it can return almost immediately with status `STARTING` or `STARTED`.
 
-Vì vậy, dù dùng `@Scheduled(fixedDelay = ...)` hay đặt lock quanh phương thức `launchYesterday()`, **không suy ra lock được giữ suốt thời gian job**. Khi `JobLauncher` bất đồng bộ, phương thức scheduler trả về trước khi các chunk/partition kết thúc; lock chỉ bảo vệ thao tác *gửi yêu cầu chạy* và có thể được giải phóng quá sớm.
+Therefore, even if you use `@Scheduled(fixedDelay = ...)` or place a lock around `launchYesterday()`, **do not assume the lock is held for the entire job duration**. With an async `JobLauncher`, the scheduler method returns before chunks/partitions finish; the lock only covers *submitting the run request* and may be released prematurely.
 
-Nếu cần lock bao trùm toàn job, hãy dùng cơ chế điều phối có thể gắn lock với **trạng thái kết thúc thật của `JobExecution`**, hoặc giữ job launch đồng bộ trong phạm vi lock có cơ chế phục hồi/timeout phù hợp. Với distributed lock có lease, cần gia hạn trong lúc job chạy và xử lý tình huống owner chết hoặc lease hết hạn.
+If a lock must cover the entire job, use a coordination mechanism that binds the lock to **the real completion state of `JobExecution`**, or keep the job launch synchronous inside a lock with appropriate timeout/recovery handling. For lease-based distributed locks, renew the lease while the job runs and handle dead-owner or expired-lease scenarios.
 
-### Còn `@Scheduled` và thread pool mặc định?
+### What About `@Scheduled` and the Default Thread Pool?
 
-Spring `@Scheduled` định nghĩa **thời điểm gọi phương thức**, không phải một giao thức khóa phân tán. Nó cũng có thể được khai báo nhiều lần trên cùng method, và mỗi replica tạo scheduler riêng. `fixedDelay` đo từ lúc **method return**; nếu method chỉ async-submit job thì không đợi xử lý thực hoàn thành. Do đó, không dùng `fixedDelay`, `synchronized`, `AtomicBoolean` hoặc single-thread scheduler làm bằng chứng chặn chồng lấn toàn cluster.
+Spring `@Scheduled` defines **when a method is invoked**, not a distributed locking protocol. It can also be declared multiple times on the same method, and each replica runs its own scheduler. `fixedDelay` measures from when **the method returns**; if the method only submits an async job, it does not wait for actual processing to finish. Hence, never rely on `fixedDelay`, `synchronized`, `AtomicBoolean`, or a single-threaded scheduler as proof of cluster-wide overlap prevention.
 
-## 5. Khi phải cấm hai `JobInstance` bất kỳ chạy đồng thời
+## 5. When Any Two `JobInstance`s Must Not Run Concurrently
 
-Giả sử có hai instance:
+Suppose there are two instances:
 
 ```text
-dailyImportJob(businessDate=2026-11-25) -> STARTED, chạy 26 giờ
-dailyImportJob(businessDate=2026-11-26) -> lịch mới đến hạn
+dailyImportJob(businessDate=2026-11-25) -> STARTED, running for 26 hours
+dailyImportJob(businessDate=2026-11-26) -> new schedule is due
 ```
 
-Spring Batch xem đây là **hai công việc logic khác nhau**; dù chúng ghi chung bảng, repository không có lý do để cấm instance ngày 26. Muốn chỉ một import đang hoạt động, cần chính sách cho yêu cầu thứ hai: **skip**, **queue/chờ**, **coalesce** (gộp nhiều trigger) hay **reject để người vận hành xử lý**. Không nên “skip là xong” nếu dữ liệu ngày hôm sau vẫn bắt buộc được nhập.
+Spring Batch considers these **two distinct logical jobs**; even if they write to the same table, the repository has no reason to block day 26's instance. To allow only one active import, you need a policy for the second request: **skip**, **queue/wait**, **coalesce** (merge multiple triggers), or **reject for operator intervention**. Never assume "skip and forget" if the next day's data still must be imported.
 
-### 5.1. Khóa phân tán theo `resource key`
+### 5.1. Distributed Lock by `resource key`
 
-Một distributed lock có thể dùng key `dailyImportJob` hoặc key tài nguyên dùng chung `order-aggregate-table`. Tất cả đường khởi chạy (cron, API, thao tác tay, backfill và restart) phải đi qua cùng cơ chế nếu cần ràng buộc toàn hệ thống.
+A distributed lock can use key `dailyImportJob` or shared resource key `order-aggregate-table`. All launch paths (cron, API, manual run, backfill, and restart) must go through the same mechanism if a system-wide guarantee is needed.
 
-Chu trình chuẩn:
+Standard lifecycle:
 
-1. Scheduler yêu cầu lock với key xác định; thao tác **acquire phải nguyên tử** trên hạ tầng chung (ví dụ JDBC/Redis/coordination service có contract thích hợp).
-2. Nếu không lấy được lock, hệ thống áp dụng chính sách queue/skip và lưu dấu yêu cầu xử lý còn tồn đọng.
-3. Nếu lấy được, khởi chạy job và giữ quyền sở hữu **trong suốt vòng đời thực tế** của execution.
-4. Owner gia hạn lease khi job còn chạy; khi execution kết thúc mới giải phóng lock bằng **đúng owner token**.
-5. Nếu owner chết, lock được thu hồi theo cơ chế an toàn; job cũ được xác minh trạng thái và phục hồi phù hợp trước khi cho phép worker mới cùng thao tác dữ liệu.
+1. Scheduler requests a lock with a deterministic key; **acquisition must be atomic** on shared infrastructure (e.g., JDBC/Redis/coordination service with suitable semantics).
+2. If acquisition fails, apply the queue/skip policy and record the pending work request.
+3. If acquired, launch the job and hold ownership **for the full actual lifetime** of the execution.
+4. The owner renews the lease while the job runs; only when the execution finishes is the lock released using **the matching owner token**.
+5. If the owner dies, reclaim the lock safely; verify and recover the old job's state appropriately before allowing a new worker to touch the same data.
 
-Các thư viện hỗ trợ locking cho lịch chạy (ví dụ ShedLock dùng storage chung) có thể hữu ích, nhưng phải cấu hình thời hạn lock theo thời gian job thực tế. **Lease hết hạn không có nghĩa worker cũ đã dừng ghi.** Với yêu cầu độc quyền nghiêm ngặt, cần cơ chế *fencing* hoặc kiểm tra phiên bản quyền sở hữu tại nơi ghi: worker cũ mất lock phải bị từ chối các thao tác ghi dù process vẫn sống. Có thể cần giao thức dừng/cancel worker và kiểm tra trạng thái dữ liệu trước khi takeover.
+Scheduling lock libraries (such as ShedLock backed by shared storage) can help, provided lock duration is configured for real job runtimes. **An expired lease does not mean the old worker has stopped writing.** For strict exclusivity, enforce *fencing* or ownership-version checks at the write target: an old worker that lost its lock must have its writes rejected even if the process is still alive. A stop/cancel protocol and data-state verification before takeover may also be required.
 
-Một câu `SELECT ... WHERE status = 'STARTED'` rồi `INSERT lock` không an toàn nếu không có ràng buộc/transaction nguyên tử. Tương tự, lock chỉ nằm trong map hoặc `ReentrantLock` bảo vệ được một JVM, không bảo vệ hai pod.
+Running `SELECT ... WHERE status = 'STARTED'` followed by `INSERT lock` is unsafe without atomic constraints/transactions. Likewise, an in-memory map or `ReentrantLock` protects only one JVM, not two pods.
 
-### 5.2. Dùng scheduler có quy tắc chống chồng lấn
+### 5.2. Using a Scheduler with Built-In Overlap Rules
 
-| Công cụ | Cơ chế hữu ích | Giới hạn cần nhớ |
+| Tool | Helpful Mechanism | Limitations to Remember |
 | --- | --- | --- |
-| **Spring `@Scheduled`** | Nhẹ, tích hợp đơn giản; phù hợp để phát lệnh chạy | Không phân phối/khóa chung giữa replica; bản thân lịch không biết execution async đã kết thúc |
-| **Quartz** | `@DisallowConcurrentExecution` chặn chạy đồng thời cho **cùng `JobDetail`/`JobKey`**; với clustered JDBC JobStore có thể điều phối nhiều scheduler | Hai `JobKey` khác nhau không cùng khóa; nếu Quartz job chỉ async-launch Batch rồi return, lock Quartz kết thúc sớm |
-| **Kubernetes `CronJob`** | `concurrencyPolicy: Forbid` không cho hai Kubernetes Job do **cùng CronJob** tạo ra cùng chạy | Có thể bỏ qua lượt đến hạn; không bao trùm CronJob khác, API launch thủ công hoặc job chạy ngoài Kubernetes Job tương ứng |
-| **Scheduler chuyên dụng/queue** | Có thể lưu bền vững yêu cầu, giới hạn concurrency và chạy bù theo thứ tự | Phải định nghĩa rõ ack, retry, crash recovery và bảo đảm chỉ một owner xử lý từng business key |
-| **DB/distributed lock riêng** | Khóa theo tên job hoặc tài nguyên bất kể nguồn trigger | Cần acquire nguyên tử, lease/renewal, fencing và giám sát; dễ sai nếu tự xây không đủ |
+| **Spring `@Scheduled`** | Lightweight, simple integration; suitable for issuing launch triggers | Not distributed/locked across replicas; schedule itself is unaware when async executions finish |
+| **Quartz** | `@DisallowConcurrentExecution` blocks concurrent runs for **the same `JobDetail`/`JobKey`**; with clustered JDBC JobStore can coordinate multiple schedulers | Different `JobKey`s do not share a lock; if the Quartz job launches Batch asynchronously and returns, Quartz's lock ends early |
+| **Kubernetes `CronJob`** | `concurrencyPolicy: Forbid` prevents two Kubernetes Jobs created by **the same CronJob** from running together | May skip due triggers; does not cover other CronJobs, manual API launches, or jobs run outside that CronJob |
+| **Dedicated scheduler/queue** | Persists requests, caps concurrency, and catches up in order | Must define ack, retry, crash recovery, and single-owner guarantee per business key |
+| **Custom DB/distributed lock** | Locks by job name or resource regardless of trigger source | Requires atomic acquire, lease/renewal, fencing, and monitoring; error-prone if rolled hastily |
 
-Với **Quartz**, annotation sau chỉ áp dụng cho execution của **cùng một job key**, không phải khóa toàn bộ các `JobDetail` dùng chung class:
+For **Quartz**, the annotation below applies only to executions of **the same job key**, not across all `JobDetail`s sharing the class:
 
 ```java
 import org.quartz.DisallowConcurrentExecution;
@@ -243,14 +243,14 @@ public class DailyImportQuartzJob implements Job {
     @Override
     public void execute(JobExecutionContext context)
             throws JobExecutionException {
-        // Chỉ trả về khi công việc mà Quartz cần bảo vệ thực sự hoàn thành.
-        // Nếu chỉ submit JobLauncher bất đồng bộ rồi return,
-        // cơ chế không chồng lấn của Quartz KHÔNG giữ đến cuối Batch job.
+        // Return only when the work Quartz is protecting has truly finished.
+        // If this only submits an async JobLauncher and returns,
+        // Quartz's non-concurrency guarantee does NOT last until the Batch job ends.
     }
 }
 ```
 
-Với **Kubernetes CronJob**, phần YAML quan trọng là:
+For **Kubernetes CronJob**, the key YAML configuration is:
 
 ```yaml
 apiVersion: batch/v1
@@ -275,22 +275,22 @@ spec:
               args: ["--spring.profiles.active=batch-once"]
 ```
 
-Ví dụ giả định profile `batch-once` **chạy đúng một lượt Spring Batch rồi thoát process**; hành vi này phải được ứng dụng triển khai. Tránh chạy một scheduler `@Scheduled` dài hạn trong container one-shot của CronJob. Kubernetes đặt `Forbid` ở mức các Kubernetes Job do **một CronJob** tạo ra: nếu Job cũ chưa hoàn thành, trigger mới có thể bị bỏ qua. Nó không chứng minh một thao tác nghiệp vụ chỉ được ghi một lần; tài liệu Kubernetes cũng yêu cầu workload idempotent vì controller có thể tạo Job không chính xác một lần trong mọi tình huống.
+This example assumes profile `batch-once` **executes exactly one Spring Batch run and then exits the process**; this behavior must be implemented by the application. Avoid running a long-lived `@Scheduled` scheduler inside a one-shot CronJob container. Kubernetes applies `Forbid` at the level of Kubernetes Jobs spawned by **a single CronJob**: if the previous Job is still running, the new trigger may be skipped. It does not prove a business operation is written only once; Kubernetes documentation also notes that workloads must be idempotent because the controller cannot guarantee exact-once Job creation in all failure scenarios.
 
-Tuyệt đối không dùng `Replace` chỉ để “giải phóng slot” nếu chưa có quy trình dừng worker an toàn: xóa/thay Kubernetes Job không bảo đảm transaction hay side effect ngoài DB được hoàn tác.
+Never use `Replace` just to "free a slot" without a safe worker-shutdown procedure: deleting or replacing a Kubernetes Job does not guarantee rollback of DB transactions or external side effects.
 
-## 6. Race condition: tại sao `findRunning...` rồi `run()` chưa đủ?
+## 6. Race Condition: Why `findRunning...` Then `run()` Is Not Enough
 
-Mẫu code hấp dẫn nhưng **không bảo đảm atomicity**:
+This tempting pattern **does not guarantee atomicity**:
 
 ```java
-// Minh họa anti-pattern: không dùng làm khóa chống chồng lấn.
+// Anti-pattern illustration: do not use as an overlap lock.
 if (jobExplorer.findRunningJobExecutions("dailyImportJob").isEmpty()) {
     jobLauncher.run(dailyImportJob, params);
 }
 ```
 
-Hai replica có thể cùng gọi `findRunningJobExecutions(...)` và đều thấy kết quả rỗng:
+Two replicas can call `findRunningJobExecutions(...)` simultaneously and both see an empty result:
 
 ```mermaid
 sequenceDiagram
@@ -304,108 +304,108 @@ sequenceDiagram
     A->>R: run(businessDate=25)
     B->>R: run(businessDate=26)
     R-->>A: Accepted
-    R-->>B: Accepted (instance khác)
+    R-->>B: Accepted (different instance)
 ```
 
-Ngay cả khi hai replica dùng cùng `businessDate` và repository từ chối một lần chạy nhờ bảo vệ cùng `JobInstance`, **phép kiểm tra trước đó vẫn không phải là lock**. Nếu business date khác, cả hai execution vẫn có thể được chấp nhận.
+Even if both replicas use the same `businessDate` and the repository rejects one launch via same-`JobInstance` protection, **the preceding query was still not a lock**. If the business dates differ, both executions can still be accepted.
 
-`JobExplorer.findRunningJobExecutions(jobName)` hữu ích cho **quan sát, cảnh báo và hỗ trợ vận hành**, nhưng “check rồi làm” không tạo bất biến không chồng lấn. Muốn khóa toàn job, phải có một **thao tác cấp quyền chạy mang tính nguyên tử** theo key chung.
+`JobExplorer.findRunningJobExecutions(jobName)` is useful for **observability, alerting, and operations**, but "check-then-act" does not establish a non-overlap invariant. To lock the entire job, you need an **atomic execution-grant operation** on a shared key.
 
-## 7. Xử lý lịch bị trễ, bị bỏ qua và chạy bù
+## 7. Handling Delayed, Skipped, and Backfill Schedules
 
-Chặn overlap chỉ giải quyết **mức độ đồng thời**. Doanh nghiệp còn phải quyết định xử lý những ngày chưa chạy.
+Preventing overlap only solves **concurrency**. The business still has to decide what happens to unexecuted days.
 
-Ví dụ ngày 25 đang xử lý, ngày 26 đến hạn nhưng bị `Forbid`:
+For example, day 25 is still running when day 26 becomes due and is blocked by `Forbid`:
 
-| Chính sách | Ứng xử khi trigger ngày 26 đến lúc ngày 25 đang chạy | Phù hợp khi |
+| Policy | Behavior When Day 26 Trigger Arrives During Day 25 Run | Appropriate When |
 | --- | --- | --- |
-| **Skip** | Bỏ lần kích hoạt này, có cảnh báo | Dữ liệu được tái tính định kỳ và việc bỏ một lịch là chấp nhận được |
-| **Queue** | Lưu `businessDate=26` vào hàng đợi bền vững, chạy khi slot rảnh | Mỗi ngày bắt buộc xử lý đủ và đúng một lần logic |
-| **Coalesce** | Gộp nhiều trigger thành một yêu cầu tính lại khoảng tích lũy | Job tái tính tổng hợp, kết quả không phụ thuộc từng cửa sổ riêng |
-| **Reject + alert** | Không chạy, phát cảnh báo và có bước vận hành quyết định | Workload rủi ro cao, không được tự động xử lý bù |
+| **Skip** | Drop this trigger, emit alert | Data is periodically recomputed and skipping one cycle is acceptable |
+| **Queue** | Persist `businessDate=26` in a durable queue, run when a slot opens | Every day must be processed completely and logically once |
+| **Coalesce** | Merge multiple triggers into one cumulative recomputation request | Job recomputes aggregates where output does not depend on separate windows |
+| **Reject + alert** | Do not run, alert, and require operator decision | High-risk workloads where automatic catch-up is disallowed |
 
-Với **queue**, key duy nhất có thể là `(jobName, businessDate)`; hệ thống đưa request vào DB/broker và chuyển trạng thái `PENDING → CLAIMED → RUNNING → COMPLETED/FAILED` qua thao tác nguyên tử. Khi worker chết, cần quy tắc thu hồi claim và retry; khi chuyển sang Spring Batch vẫn dùng identifying `JobParameters` ổn định để khớp checkpoint/restart.
+With a **queue**, the unique key can be `(jobName, businessDate)`; the system writes the request to a DB/broker and transitions `PENDING → CLAIMED → RUNNING → COMPLETED/FAILED` atomically. When a worker dies, claim expiration and retry rules are needed; when handed off to Spring Batch, continue using stable identifying `JobParameters` to align checkpoints and restarts.
 
-Không nên luôn lấy `LocalDate.now().minusDays(1)` trong worker xử lý yêu cầu **bị trễ**. Nếu lịch ngày 26 không chạy được đến ngày 28, công việc cần giữ nguyên `businessDate=25` hoặc `26` đã ghi trong yêu cầu gốc (tùy định nghĩa lịch), không tính lại theo ngày hiện tại. Đặt `timeZone` rõ ràng, quản lý giờ mùa hè ở các múi giờ có DST và xác định cutoff/snapshot nguồn để việc chạy bù đọc đúng tập dữ liệu.
+Do not blindly compute `LocalDate.now().minusDays(1)` inside a worker processing a **delayed** request. If day 26's run is delayed until day 28, the job must preserve `businessDate=25` or `26` from the original request (depending on schedule semantics), rather than recalculating from the current date. Set explicit `timeZone`, handle DST shifts where applicable, and bind source cutoffs/snapshots so catch-up reads the right dataset.
 
-## 8. Crash, stale `JobExecution`, restart và khóa còn treo
+## 8. Crashes, Stale `JobExecution`, Restarts, and Dangling Locks
 
-Mỗi cơ chế chống chồng lấn có thể gặp tình huống crash khác nhau:
+Different overlap mechanisms fail in different ways during crashes:
 
-| Tình huống | Hành vi có thể thấy | Xử lý |
+| Scenario | Observable Symptom | Remediation |
 | --- | --- | --- |
-| App chết giữa `STARTED` | `JobExecution` trong repository có thể vẫn là `STARTED` vì không kịp ghi trạng thái cuối | Điều tra process/pod/worker thực, bảo đảm không còn ghi rồi mới thực hiện thủ tục phục hồi metadata |
-| Khóa lease hết hạn nhưng worker vẫn chạy | Owner mới có thể được nhận lock trong khi owner cũ chưa ngừng | Gia hạn lease, fencing, cơ chế cancel/stop an toàn |
-| Scheduler chết sau khi gửi launch async | Job có thể đang chạy nhưng scheduler không còn giữ lock | Gắn trạng thái lock với lifecycle job và reconciliation của coordinator |
-| Job đã `COMPLETED`, trigger trùng cùng params | Repository báo instance đã hoàn thành | Log `SKIPPED_ALREADY_COMPLETED`; không tự đổi `run.id` để ép chạy lại |
-| Job `FAILED` và lần sau gọi cùng params | Có thể tạo execution restart cùng instance nếu job restartable | Kiểm tra checkpoint, state của reader/writer, giới hạn retry và lỗi gốc |
-| CronJob `Forbid` bỏ qua trigger | Không có batch execution mới cho business window bị skip | Duy trì backlog/reconciliation và chạy bù có kiểm soát |
+| App crashes mid-`STARTED` | `JobExecution` in repository may remain `STARTED` because final status was never written | Inspect real process/pod/worker, ensure no writes are still active, then run metadata recovery procedure |
+| Lock lease expires while worker still runs | A new owner may acquire the lock before the old owner stops | Lease renewal, fencing, safe cancel/stop mechanism |
+| Scheduler dies after async launch | Job may keep running while scheduler no longer holds the lock | Bind lock state to job lifecycle and coordinator reconciliation |
+| Job is `COMPLETED`, duplicate trigger with same params | Repository reports instance already completed | Log `SKIPPED_ALREADY_COMPLETED`; do not change `run.id` to force re-execution |
+| Job is `FAILED` and next call uses same params | Can create a restart execution on the same instance if restartable | Checkpoints, reader/writer state, retry limits, and root cause |
+| CronJob `Forbid` skips trigger | No new batch execution exists for the skipped business window | Maintain backlog/reconciliation and execute controlled catch-up |
 
-Đừng sửa trạng thái `STARTED → FAILED` chỉ vì “đã chạy quá lâu” nếu chưa xác nhận worker thực sự chết. Một partition từ xa hoặc thread cũ vẫn có thể xử lý ghi khi metadata bị sửa, tạo ra race với execution mới. Cũng không được xóa thẳng bảng `BATCH_JOB_EXECUTION` hay `BATCH_JOB_INSTANCE` để “mở khóa”: có thể phá hỏng quan hệ checkpoint, restart và lịch sử kiểm toán.
+Never flip `STARTED → FAILED` merely because "it has been running too long" without confirming the worker is truly dead. A remote partition or stale thread could still be writing when metadata is modified, racing with a new execution. Also never delete rows directly from `BATCH_JOB_EXECUTION` or `BATCH_JOB_INSTANCE` to "unlock": that can break checkpoint relationships, restarts, and audit history.
 
-Khi cần dừng job đang chạy, ưu tiên cơ chế `JobOperator`/tác vụ vận hành hỗ trợ graceful stop, xác minh tất cả worker không còn ghi, rồi xử lý trạng thái và restart theo tài liệu phiên bản. Việc stop có thể không tức thời khi application code chưa trả điều khiển về framework.
+When a running job must be stopped, prefer `JobOperator` or operational tools supporting graceful stop, confirm all workers have ceased writing, and then handle state and restart per your Spring Batch version's docs. Stopping may not be instantaneous while application code has not yet yielded control back to the framework.
 
-### Retry là một execution hay một instance mới?
+### Is a Retry a New Execution or a New Instance?
 
-- **Retry chunk** là chính sách khôi phục lỗi trong step, thường vẫn thuộc `JobExecution` đang chạy.
-- **Restart sau thất bại** tạo `JobExecution` mới cho **cùng `JobInstance`**, nếu được phép, tận dụng checkpoint.
-- **Bắt đầu instance mới** bằng tham số định danh khác là công việc logic khác; không tự động kế thừa trạng thái đọc của instance cũ.
+- **Chunk retry** is an in-step fault-tolerance policy, usually within the same running `JobExecution`.
+- **Restart after failure** creates a new `JobExecution` for **the same `JobInstance`**, if restartable, leveraging checkpoints.
+- **Starting a new instance** with different identifying parameters is a separate logical job; it does not automatically inherit read state from the old instance.
 
-Chọn sai loại restart dễ biến lỗi tạm thời thành xử lý trùng toàn bộ dữ liệu. Writer cần idempotent hoặc các ràng buộc nghiệp vụ chống duplicate, nhất là khi remote partitioning/chunking hoặc hệ thống ngoài DB có semantics at-least-once.
+Choosing the wrong restart mode easily turns a transient error into full-dataset duplicate processing. Writers must be idempotent or backed by business duplicate-prevention constraints, especially with remote partitioning/chunking or external non-DB systems with at-least-once semantics.
 
-## 9. Không chồng lấn không đồng nghĩa xử lý nhanh hơn
+## 9. Non-Overlapping Does Not Mean Faster Processing
 
-Cấm overlap có thể bảo vệ tài nguyên, nhưng cũng tạo backlog nếu job ngày nào cũng chạy lâu hơn một ngày. Cần đo và tối ưu nguyên nhân chậm:
+Blocking overlap protects resources, yet it builds a backlog if the daily job routinely takes longer than a day. Measure and fix the root cause of slowness:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 | --- | --- |
-| `job_duration` theo p50/p95/p99 | Job có nguy cơ vượt cửa sổ lịch bao nhiêu lần? |
-| `running_job_executions` theo key | Có vi phạm invariant một job/tài nguyên một execution không? |
-| `scheduled_vs_started_delay` | Trigger bị chờ bao lâu trước khi có slot? |
-| `pending_business_windows` | Có bao nhiêu ngày/tenant đang bị bỏ lỡ, cần chạy bù? |
-| `lock_acquire_failures`, `lease_renew_failures` | Cơ chế đồng bộ có đang tranh chấp hoặc mất quyền sở hữu? |
-| Chunk throughput và commit/rollback count | Bottleneck ở read, processor, writer hay retry? |
-| DB connection wait/lock wait/deadlock | Độ song song trong một job có đang vượt khả năng DB? |
+| `job_duration` by p50/p95/p99 | How often does the job risk exceeding its schedule window? |
+| `running_job_executions` by key | Is the single-execution-per-job/resource invariant ever violated? |
+| `scheduled_vs_started_delay` | How long do triggers wait for an execution slot? |
+| `pending_business_windows` | How many days/tenants were missed and await catch-up? |
+| `lock_acquire_failures`, `lease_renew_failures` | Is synchronization under contention or losing ownership? |
+| Chunk throughput and commit/rollback counts | Is the bottleneck in reader, processor, writer, or retries? |
+| DB connection wait/lock wait/deadlock | Does intra-job parallelism exceed DB capacity? |
 
-Một job đã partition thành tám worker, mỗi worker giữ cursor và transaction riêng, có thể cần nhiều hơn tám connection cho DB nghiệp vụ và metadata. Nếu scheduler khởi chạy thêm hai `JobInstance`, tải đồng thời có thể nhân lên và làm job **chậm hơn**, deadlock hoặc vượt timeout. Đo CPU, I/O, network, pool và kích thước chunk trước khi tăng `gridSize` hoặc số replica.
+A job partitioned across eight workers, each holding its own cursor and transaction, may require more than eight connections across business and metadata DBs. If the scheduler launches two more `JobInstance`s, concurrent load multiplies and can make the jobs **slower**, trigger deadlocks, or hit timeouts. Measure CPU, I/O, network, pools, and chunk size before raising `gridSize` or replica count.
 
-Khi các cửa sổ dữ liệu độc lập, chạy song song nhiều `JobInstance` có thể là lựa chọn tốt hơn **nếu** reader/writer/DB và yêu cầu nghiệp vụ cho phép. “Không chồng lấn” nên được hiểu như một ràng buộc có lý do; đừng áp dụng khóa toàn cục máy móc khiến throughput thấp mà không cải thiện tính đúng đắn.
+When data windows are independent, running multiple `JobInstance`s concurrently can be a better choice **if** readers, writers, the DB, and business requirements permit. Treat "no overlap" as a reasoned constraint; do not apply a mechanical global lock that lowers throughput without improving correctness.
 
-## 10. Bài thực hành xác minh chống chồng lấn
+## 10. Verification Exercise for Overlap Prevention
 
-Để kiểm chứng một cấu hình trong staging, dùng job thử có bước kéo dài đủ lâu để hai scheduler cùng kích hoạt và có cơ chế ghi vết từng execution. Tránh dựa vào log “skip” của một JVM để tuyên bố hệ thống đã an toàn trên cluster.
+To validate a configuration in staging, use a test job with a step long enough for two schedulers to trigger simultaneously and trace every execution. Never rely on a single JVM's "skip" log to declare a cluster safe.
 
-1. **Cùng params, hai launcher:** khởi chạy đồng thời cùng `jobName` và `businessDate` từ hai process dùng chung JDBC `JobRepository`. Xác minh tối đa một execution của instance hoạt động; lượt còn lại bị từ chối đúng cách.
-2. **Thêm identifying `run.id`:** lặp lại với hai giá trị `run.id` khác nhau. Quan sát rằng hai `JobInstance` có thể chạy đồng thời; ghi rõ đây là điều giải pháp tầng 2 không ngăn.
-3. **Khóa toàn job:** cấu hình distributed scheduler/lock theo `jobName`; kích hoạt hai business date khác nhau. Xác minh lượt thứ hai được xếp hàng hoặc bỏ qua đúng chính sách, kể cả qua hai node.
-4. **Launcher bất đồng bộ:** cố tình cho `jobLauncher.run()` trả về trước khi job hoàn tất. Xác minh lock có còn giữ suốt `JobExecution` hay bị giải phóng lúc phương thức scheduler return.
-5. **Crash và lease:** kill worker sau khi đã commit một vài chunk. Kiểm tra trạng thái repository, owner/lease, cơ chế tránh worker cũ tiếp tục ghi và kết quả restart. Không dùng test này trên dữ liệu sản xuất.
-6. **Lịch bị bỏ qua:** giữ job A chạy quá lần kích hoạt kế tiếp. Xác minh yêu cầu B có xuất hiện trong backlog và được chạy bù theo đúng business date gốc, nếu nghiệp vụ yêu cầu.
-7. **Load test:** thử một job với nhiều partition và so sánh với hai job đồng thời. Ghi p95 job duration, DB connection wait, lock wait, throughput và số bản ghi ghi trùng/mất.
+1. **Same params, two launchers:** launch the same `jobName` and `businessDate` concurrently from two processes sharing the JDBC `JobRepository`. Verify at most one execution of the instance runs; the other is properly rejected.
+2. **Add identifying `run.id`:** repeat with two different `run.id` values. Observe that two `JobInstance`s can run concurrently; note explicitly that Layer 2 alone does not block this.
+3. **Job-wide lock:** configure a distributed scheduler/lock keyed by `jobName`; trigger two different business dates. Verify the second run is queued or skipped according to policy, even across two nodes.
+4. **Async launcher:** deliberately have `jobLauncher.run()` return before the job finishes. Verify whether the lock stays held throughout the `JobExecution` or is released when the scheduler method returns.
+5. **Crash and lease:** kill a worker after committing a few chunks. Inspect repository state, owner/lease, protections preventing the old worker from writing further, and restart results. Never run this test against production data.
+6. **Missed schedule:** keep Job A running past the next trigger time. Verify request B appears in the backlog and is caught up with its original business date, if required by business rules.
+7. **Load test:** compare one job with multiple partitions against two concurrent jobs. Record p95 job duration, DB connection wait, lock wait, throughput, and duplicate/missing record counts.
 
-Điều kiện chấp nhận cuối cùng phải có cả **kiểm chứng concurrency** (không có hai owner hợp lệ cùng thời điểm) lẫn **kiểm chứng dữ liệu** (mỗi business window cần xử lý không bị mất, kết quả cuối đúng khi retry/restart).
+Final acceptance criteria must include both **concurrency verification** (never two valid owners simultaneously) and **data verification** (no required business window is lost, and final results remain accurate across retry/restart).
 
-## 11. Chọn giải pháp theo môi trường vận hành
+## 11. Choosing a Solution by Operational Environment
 
-| Môi trường / mục tiêu | Lựa chọn thực tế |
+| Environment / Goal | Practical Choice |
 | --- | --- |
-| Một ứng dụng chạy cron, cùng business date không được chạy hai lần | Identifying parameters bất biến + JDBC JobRepository |
-| Nhiều replica có cùng `@Scheduled`, chỉ cần chống trùng **cùng business date** | Chung JobRepository, cùng naming/params, kiểm thử race thực tế |
-| Nhiều replica, chỉ cho một `dailyImportJob` hoạt động dù khác ngày | Distributed lock/coordinator theo `dailyImportJob`; giữ đến cuối execution, có recovery |
-| Quartz cluster, cùng JobKey cần chạy tuần tự | Clustered JDBC JobStore + `@DisallowConcurrentExecution` và lời gọi đồng bộ đủ vòng đời |
-| Kubernetes CronJob one-shot | `concurrencyPolicy: Forbid` và thiết kế idempotent/backfill; nhớ giới hạn theo từng CronJob |
-| Nhiều tenant, cùng tenant không overlap nhưng tenant khác được chạy song song | Khóa theo `(jobName, tenantId)`, queue/backpressure theo tenant |
-| Remote partitioning với nhiều worker | Bảo vệ job cấp cao và partition lifecycle; đồng bộ khóa không thay thế retry/idempotency ở worker |
+| Single app running cron; same business date must never run twice | Immutable identifying parameters + JDBC JobRepository |
+| Multiple replicas with identical `@Scheduled`; only prevent duplicates for **same business date** | Shared JobRepository, consistent naming/params, real race testing |
+| Multiple replicas; allow only one active `dailyImportJob` across all dates | Distributed lock/coordinator keyed by `dailyImportJob`; held until execution completion, with recovery |
+| Quartz cluster; same JobKey must run sequentially | Clustered JDBC JobStore + `@DisallowConcurrentExecution` with full-lifecycle synchronous invocation |
+| One-shot Kubernetes CronJob | `concurrencyPolicy: Forbid` plus idempotent/backfill design; remember scope is per CronJob |
+| Multi-tenant; no overlap per tenant, parallel across tenants | Lock by `(jobName, tenantId)`, per-tenant queue/backpressure |
+| Remote partitioning with many workers | Protect top-level job and partition lifecycle; lock coordination does not replace worker retry/idempotency |
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch – JobRepository API (5.2.x)](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/repository/JobRepository.html): contract tạo execution và các ngoại lệ khi instance đang chạy/đã hoàn thành.
-- [Spring Batch – Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): persistence và isolation khi tạo JobExecution.
-- [Spring Batch – Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): JobParametersIncrementer, tạo instance mới và vận hành metadata.
-- [Spring Framework – Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): cách dùng `@Scheduled`, `fixedDelay`, cron, timezone và các trigger độc lập.
-- [Quartz – `@DisallowConcurrentExecution`](https://www.quartz-scheduler.org/api/2.3.0/org/quartz/DisallowConcurrentExecution.html): chống concurrency theo JobKey.
-- [Kubernetes – CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): `concurrencyPolicy: Forbid`, lịch trễ và giới hạn của CronJob controller.
+- [Spring Batch – JobRepository API (5.2.x)](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/repository/JobRepository.html): execution creation contract and exceptions when an instance is running or already completed.
+- [Spring Batch – Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): persistence and isolation when creating a JobExecution.
+- [Spring Batch – Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): JobParametersIncrementer, creating new instances, and operating metadata.
+- [Spring Framework – Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): using `@Scheduled`, `fixedDelay`, cron, timezone, and independent triggers.
+- [Quartz – `@DisallowConcurrentExecution`](https://www.quartz-scheduler.org/api/2.3.0/org/quartz/DisallowConcurrentExecution.html): concurrency prevention by JobKey.
+- [Kubernetes – CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/): `concurrencyPolicy: Forbid`, delayed schedules, and CronJob controller limitations.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Spring Batch ngăn hai `JobExecution` chạy đồng thời cho cùng một `JobInstance`, nhưng không mặc định ngăn hai `JobInstance` khác nhau chạy cùng lúc.** Muốn bảo vệ một business window, dùng identifying parameters ổn định và chung `JobRepository`; muốn bảo vệ toàn job/tài nguyên, cần scheduler hoặc distributed lock giữ đến lúc execution thực sự kết thúc. Kết hợp ràng buộc concurrency với kế hoạch queue/chạy bù, restart, writer idempotent và giám sát tài nguyên để mở rộng workload lớn mà không mất dữ liệu.
+**Spring Batch prevents two `JobExecution`s from running concurrently for the same `JobInstance`, but does not by default prevent two different `JobInstance`s from running at the same time.** To protect a business window, use stable identifying parameters and a shared `JobRepository`; to protect an entire job or shared resource, use a scheduler or distributed lock held until the execution genuinely completes. Combine concurrency constraints with queueing/backfill plans, restarts, idempotent writers, and resource monitoring to scale large workloads without losing data.

@@ -1,20 +1,20 @@
-# Khởi động topology và listener đúng thứ tự trong Spring AMQP
+# Starting Topology and Listeners in the Right Order in Spring AMQP
 
-Khi triển khai một ứng dụng Spring AMQP mới, câu hỏi không chỉ là **“ứng dụng đã start chưa?”** mà còn là **“exchange, queue và binding đã sẵn sàng trước khi producer gửi và consumer nhận message chưa?”**. Một tiến trình Java có thể khởi động thành công nhưng listener chưa đăng ký consumer, hoặc `RabbitTemplate` đã publish đến exchange tồn tại nhưng message không được định tuyến vì binding thiếu.
+When deploying a new Spring AMQP application, the question is not just **"has the app started?"** but also **"are exchanges, queues, and bindings ready before producers send and consumers receive messages?"**. A Java process can start successfully while listeners have not registered consumers yet, or `RabbitTemplate` may publish to an existing exchange whose messages go unrouted because a binding is missing.
 
-Trong chương **Triển khai và vận hành** của **SPRING_AMQP**, bài học này tập trung vào cách tổ chức thứ tự khởi động giữa:
+In the **Deployment and Operations** chapter of **SPRING_AMQP**, this lesson focuses on organizing startup ordering across:
 
-1. Hạ tầng RabbitMQ và virtual host/tài khoản.
-2. **Topology:** exchange, queue, binding, dead-letter exchange (DLX) và dead-letter queue (DLQ).
-3. **Producer:** `RabbitTemplate` gửi message theo routing key.
-4. **Consumer:** listener container mở connection, đăng ký consumer và gọi `@RabbitListener`.
-5. **Readiness và vận hành:** chỉ cấp traffic khi các điều kiện cần thiết đã được xác minh.
+1. RabbitMQ infrastructure and virtual hosts/accounts.
+2. **Topology:** exchanges, queues, bindings, dead-letter exchanges (DLX), and dead-letter queues (DLQ).
+3. **Producer:** `RabbitTemplate` publishing messages by routing key.
+4. **Consumer:** listener containers opening connections, registering consumers, and invoking `@RabbitListener`.
+5. **Readiness and operations:** admitting traffic only once required preconditions are verified.
 
-Hai chiến lược thường dùng là **provision topology trước khi triển khai ứng dụng** hoặc **để Spring AMQP khai báo topology rồi chủ động khởi động listener**. Bài này giải thích thứ tự thực tế của `RabbitAdmin`, cách làm cả hai chiến lược, những lỗi startup phổ biến và các tình huống cần kiểm thử với RabbitMQ thật.
+Two common strategies are **provisioning topology before deploying the application** or **having Spring AMQP declare topology and then explicitly start listeners**. This lesson explains how `RabbitAdmin` ordering actually works, how to implement both strategies, common startup errors, and scenarios to test against a real RabbitMQ broker.
 
-## 1. Topology không chỉ có queue
+## 1. Topology Is More Than Just Queues
 
-Ví dụ một service nhận sự kiện tạo đơn để gửi email:
+Consider a service consuming order-creation events to send emails:
 
 ```text
 Producer RabbitTemplate
@@ -31,126 +31,126 @@ Queue (orders.email)
     v
 @RabbitListener (email-worker)
 
-Khi xử lý lỗi không requeue:
+When handling errors without requeue:
 orders.email --DLX--> orders.dead --binding--> orders.email.dlq
 ```
 
-Các thành phần có vai trò khác nhau:
+Each component has a distinct role:
 
-| Thành phần | Vai trò | Nếu thiếu hoặc sai |
+| Component | Role | If Missing or Misconfigured |
 |---|---|---|
-| **Virtual host + user** | Xác thực và phạm vi tài nguyên của connection | Kết nối thất bại hoặc `ACCESS_REFUSED` |
-| **Exchange** | Nhận publish và quyết định định tuyến | Publish có thể bị lỗi do exchange không tồn tại |
-| **Queue** | Chứa message cho consumer | Consumer không thể đăng ký vào queue chưa tồn tại |
-| **Binding** | Liên kết exchange, routing key và queue | Publish có thể thành công nhưng không có message tới queue |
-| **DLX + DLQ + binding** | Đường đi cho message bị dead-letter | Message lỗi có thể bị mất khỏi luồng xử lý chính mà không xuất hiện ở DLQ mong muốn |
-| **Listener container** | Tạo consumer, nhận delivery và điều khiển acknowledgement | Queue vẫn có message nhưng không có ai xử lý |
-| **Publisher confirm/returns** | Cho producer biết những kết quả publish nhất định | Không phân biệt được các kiểu publish không thành công hoặc không được route |
+| **Virtual host + user** | Authenticates and scopes connection resources | Connection fails or `ACCESS_REFUSED` |
+| **Exchange** | Accepts publishes and decides routing | Publishes can fail due to missing exchange |
+| **Queue** | Holds messages for consumers | Consumers cannot subscribe to a non-existent queue |
+| **Binding** | Links exchange, routing key, and queue | Publishes may succeed yet no messages reach the queue |
+| **DLX + DLQ + binding** | Path for dead-lettered messages | Failed messages may drop from the main flow without appearing in the expected DLQ |
+| **Listener container** | Creates consumers, receives deliveries, manages acknowledgments | Queue holds messages while nothing processes them |
+| **Publisher confirms/returns** | Tells producers certain publish outcomes | Cannot distinguish failed publishes from unrouted messages |
 
-Không nên coi việc tạo queue thành công là đã hoàn thành toàn bộ topology: **binding thiếu vẫn có thể khiến queue luôn rỗng**. Ngược lại, tạo exchange và binding đúng nhưng listener dùng sai vhost cũng khiến ứng dụng không nhận message.
+Never treat creating a queue as completing the entire topology: **a missing binding still leaves the queue empty**. Conversely, creating the right exchange and binding while the listener uses the wrong vhost also prevents the app from receiving messages.
 
 ```mermaid
 flowchart TD
-    B["RabbitMQ broker và credential sẵn sàng"]
-    E["Exchange và DLX được khai báo"]
-    Q["Queue chính và DLQ được khai báo"]
-    BI["Binding chính và dead-letter binding"]
-    V["Xác minh topology và quyền"]
-    L["Khởi động listener container"]
-    R["Báo readiness; cho phép producer/ingress nhận việc"]
+    B["RabbitMQ broker and credentials ready"]
+    E["Exchange and DLX declared"]
+    Q["Primary queue and DLQ declared"]
+    BI["Primary binding and dead-letter binding"]
+    V["Verify topology and permissions"]
+    L["Start listener container"]
+    R["Report readiness; allow producer/ingress work"]
     B --> E --> Q --> BI --> V --> L --> R
 ```
 
-Sơ đồ này diễn tả **điều kiện phụ thuộc về mặt vận hành**; Spring không nhất thiết tạo từng bean theo đúng thứ tự từng mũi tên. Cơ chế khai báo thực tế được giải thích ở các mục tiếp theo.
+This diagram illustrates **operational dependencies**; Spring does not necessarily construct each bean in exact arrow-by-arrow order. Actual declaration mechanics are explained in the following sections.
 
-## 2. Spring AMQP khởi động các thành phần như thế nào?
+## 2. How Does Spring AMQP Start Components?
 
-Những lớp quan trọng:
+Key classes:
 
-- `CachingConnectionFactory`: cung cấp connection/channel đến RabbitMQ, thường chỉ mở connection vật lý khi được sử dụng.
-- `RabbitAdmin`: dùng connection factory để khai báo các bean `Exchange`, `Queue` và `Binding` được quản lý trong Spring context.
-- `RabbitListenerEndpointRegistry`: giữ các listener container tạo bởi `@RabbitListener` và cho phép tìm/start/stop theo listener id.
-- `SimpleMessageListenerContainer` hoặc `DirectMessageListenerContainer`: kết nối broker, mở consumer và nhận message.
-- `RabbitTemplate`: publish hoặc nhận theo API, nhưng **không tự bảo đảm topology đã có** khi được gọi.
+- `CachingConnectionFactory`: provides connections/channels to RabbitMQ, typically opening the physical connection only when first used.
+- `RabbitAdmin`: uses a connection factory to declare `Exchange`, `Queue`, and `Binding` beans managed in the Spring context.
+- `RabbitListenerEndpointRegistry`: holds listener containers created by `@RabbitListener` and lets you look up/start/stop them by listener id.
+- `SimpleMessageListenerContainer` or `DirectMessageListenerContainer`: connects to the broker, opens consumers, and receives messages.
+- `RabbitTemplate`: publishes or receives via its API, but **does not guarantee topology exists** when invoked.
 
-### `RabbitAdmin` và thời điểm khai báo
+### `RabbitAdmin` and Declaration Timing
 
-Với cấu hình thông thường, `RabbitAdmin` có thể tự khai báo topology khi connection phù hợp được mở lần đầu; nó cũng hỗ trợ thao tác khai báo chủ động. Đây là cơ chế dựa vào **lifecycle của connection**, không phải phép màu “cứ có `@Bean Queue` thì queue chắc chắn đã tồn tại trên broker ngay khi object Java được tạo”.
+In typical configurations, `RabbitAdmin` can auto-declare topology when the matching connection first opens; it also supports explicit declaration calls. This mechanism relies on the **connection lifecycle**, not magic like "having `@Bean Queue` means the queue already exists on the broker the moment the Java object is constructed."
 
-Spring tạo bean Java `Queue` trước không đồng nghĩa broker đã nhận lệnh `queue.declare`. Hãy phân biệt:
+Spring instantiating a `Queue` Java bean first does not mean the broker has received a `queue.declare` command. Distinguish these steps:
 
 ```text
-new Queue("orders.email")       -> mới chỉ có object trong ApplicationContext
-rabbitAdmin.initialize()        -> yêu cầu admin thực hiện khai báo đã cấu hình
-RabbitMQ chấp nhận khai báo     -> resource mới thực sự tồn tại trên broker
-consumer basic.consume          -> listener mới có thể nhận delivery
+new Queue("orders.email")       -> only an object exists in ApplicationContext
+rabbitAdmin.initialize()        -> instructs admin to run configured declarations
+RabbitMQ accepts declaration    -> resource actually exists on the broker
+consumer basic.consume          -> listener can now receive deliveries
 ```
 
-Trong chế độ mặc định, listener container cũng là thành phần lifecycle tự khởi động khi context refresh. Việc kết nối để mở consumer có thể kích hoạt `RabbitAdmin` auto-declare, nhưng **không nên dựa vào tình huống này để che giấu quyền, cấu hình hoặc thứ tự triển khai sai**.
+By default, listener containers are also lifecycle components that auto-start on context refresh. Opening a connection to register a consumer can trigger `RabbitAdmin` auto-declaration, but **you should not rely on this side effect to mask missing permissions, misconfiguration, or bad deployment ordering**.
 
-### `@DependsOn` không phải giải pháp bảo đảm toàn bộ
+### `@DependsOn` Is Not a Complete Guarantee
 
-`@DependsOn("rabbitAdmin")` chỉ yêu cầu Spring khởi tạo bean được phụ thuộc trước. Vì việc khai báo AMQP có thể xảy ra **sau đó khi có connection**, annotation này không tự chứng minh exchange/queue/binding đã hiện diện trên broker trước khi một `ApplicationRunner` khác publish.
+`@DependsOn("rabbitAdmin")` only tells Spring to instantiate the target bean first. Because AMQP declarations may happen **later when a connection opens**, this annotation alone does not prove exchanges/queues/bindings exist on the broker before another `ApplicationRunner` publishes.
 
-Tương tự, chỉnh `SmartLifecycle` phase có thể hỗ trợ thứ tự start/stop các thành phần lifecycle, nhưng **không thay thế kiểm tra thực trạng topology** khi broker hoặc mạng chưa sẵn sàng.
+Similarly, tuning `SmartLifecycle` phases helps order lifecycle bean start/stop, but **does not replace checking real topology state** when the broker or network is unavailable.
 
-## 3. Các lỗi thường gặp khi thứ tự không đúng
+## 3. Common Errors When Ordering Is Wrong
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible Cause | First Check |
 |---|---|---|
-| Listener không start vì queue thiếu | Queue chưa được provision, sai vhost, RabbitAdmin không chạy | Tên queue và vhost, quyền `configure/read` |
-| Publish đến exchange bị lỗi | Exchange chưa được tạo hoặc producer dùng nhầm vhost | Exchange, connection factory, `NOT_FOUND` |
-| Publish trả về bình thường nhưng queue không nhận | Binding/routing key sai; message unroutable | Binding, `mandatory`/returns |
-| `PRECONDITION_FAILED` khi declare queue | Thuộc tính queue khác với queue đã tồn tại, như durable, arguments, queue type | So sánh khai báo ứng dụng với topology thực |
-| `ACCESS_REFUSED` | Account runtime thiếu quyền khai báo hoặc consume/publish | User, vhost, configure/write/read |
-| App báo “UP” nhưng không có consumer | Container chưa start, recovery đang thử lại hoặc đã dừng | Container registry, broker consumer count |
-| Message lỗi không vào DLQ | DLX/DLQ/binding thiếu hoặc không tương thích chính sách | Topology dead-letter thực |
-| Nhiều instance khởi động đồng thời có lỗi ngẫu nhiên | Các bản deploy đang khai báo thuộc tính khác nhau hoặc cùng migrate topology | So khớp version cấu hình/topology |
+| Listener fails to start due to missing queue | Queue not provisioned, wrong vhost, `RabbitAdmin` did not run | Queue name and vhost, `configure/read` permissions |
+| Publishing to exchange fails | Exchange not created yet or producer uses wrong vhost | Exchange, connection factory, `NOT_FOUND` |
+| Publish returns normally but queue stays empty | Wrong binding/routing key; unroutable message | Bindings, `mandatory`/returns |
+| `PRECONDITION_FAILED` on queue declare | Queue properties differ from existing queue (durable, arguments, queue type) | Compare app declaration against live topology |
+| `ACCESS_REFUSED` | Runtime account lacks declare or consume/publish permissions | User, vhost, configure/write/read |
+| App reports "UP" but has zero consumers | Container never started, recovery retrying, or stopped | Container registry, broker consumer count |
+| Failed messages do not reach DLQ | Missing DLX/DLQ/binding or incompatible policy | Actual dead-letter topology |
+| Multiple instances fail randomly on startup | Concurrent deployments declaring differing properties or migrating topology together | Compare config/topology versions |
 
-**Lỗi startup không được “sửa” bằng cách tăng retry vô hạn một cách mù quáng.** Mất broker tạm thời là lỗi có thể tự hồi phục; queue type không khớp, thiếu quyền hoặc sai binding cần sửa cấu hình, permission hay quy trình migration.
+**Startup errors cannot be "fixed" by blindly adding infinite retries.** A transient broker outage is recoverable; a mismatched queue type, missing permission, or wrong binding requires fixing configuration, permissions, or migration processes.
 
-## 4. Chiến lược A: provision topology trước khi ứng dụng chạy
+## 4. Strategy A: Provision Topology Before Running the Application
 
-Đây thường là lựa chọn rõ ràng cho production có yêu cầu kiểm soát quyền: một quy trình hạ tầng tạo exchange, queue, binding, DLX/DLQ **trước khi** triển khai runtime ứng dụng.
+This is usually the clearest option for production environments enforcing strict permissions: an infrastructure pipeline creates exchanges, queues, bindings, and DLX/DLQ **before** deploying the application runtime.
 
 ```mermaid
 flowchart LR
-    D["Pipeline IaC / topology job"] --> BR["RabbitMQ"]
-    BR --> V["Kiểm tra topology"]
+    D["IaC pipeline / topology job"] --> BR["RabbitMQ"]
+    BR --> V["Verify topology"]
     V --> A["Deploy application"]
     A --> L["Start @RabbitListener"]
-    L --> H["Readiness đạt yêu cầu"]
+    L --> H["Readiness met"]
 ```
 
-Trình tự khuyến nghị:
+Recommended sequence:
 
-1. Tạo broker/vhost và user theo môi trường.
-2. Chạy job quản lý topology bằng **credential provisioning** có quyền phù hợp để khai báo exchange, queue, binding và policy.
-3. Xác minh loại exchange, kiểu queue, durability, arguments và routing bindings.
-4. Triển khai application với **credential runtime** được giới hạn quyền publish/consume.
-5. Listener kết nối, subscribe queue đã tồn tại.
-6. Readiness chỉ cho phép traffic khi các điều kiện nghiệp vụ cần thiết thực sự đạt.
+1. Create environment-specific broker/vhost and users.
+2. Run a topology management job using a **provisioning credential** with permissions to declare exchanges, queues, bindings, and policies.
+3. Verify exchange types, queue types, durability, arguments, and routing bindings.
+4. Deploy the application with a **runtime credential** restricted to publish/consume permissions.
+5. Listeners connect and subscribe to pre-existing queues.
+6. Readiness admits traffic only after required business preconditions are met.
 
-### Ưu điểm
+### Advantages
 
-- Consumer không cần quyền `configure` nếu topology đã được tạo từ trước và runtime không tự declare.
-- Có chỗ rõ ràng để phê duyệt các thay đổi không tương thích, ví dụ đổi queue type.
-- Có thể chạy topology migration trước khi rolling deployment.
-- Ít phụ thuộc vào thời điểm container nào mở connection trước.
+- Consumers do not need `configure` permissions when topology is pre-created and runtime does not self-declare.
+- Provides a clear approval gate for incompatible changes, such as changing queue types.
+- Allows running topology migrations prior to rolling deployments.
+- Reduces sensitivity to which container happens to open a connection first.
 
-### Những điều vẫn cần kiểm tra
+### Things You Still Must Verify
 
-- Pipeline có thực sự tạo **binding**, không chỉ queue/exchange?
-- Cấu hình runtime dùng đúng broker, vhost, queue và routing key?
-- Producer có thể chạy trước khi listener start: queue phải đủ bền và có quy trình giữ/khôi phục message phù hợp.
-- Nếu broker restart, resource durable và chính sách lưu message có thực sự đáp ứng độ bền mong muốn?
-- Nếu một người xóa queue khi app đang chạy, service có cơ chế phát hiện và sửa an toàn hay không?
+- Did the pipeline actually create **bindings**, not just queues/exchanges?
+- Does runtime config target the exact broker, vhost, queue, and routing key?
+- Producers may run before listeners start: queues must be durable enough and backed by retention/recovery procedures.
+- On broker restart, do durable resources and message persistence policies truly meet durability expectations?
+- If someone deletes a queue while the app is running, does the service detect and recover safely?
 
-**Provisioning bên ngoài không làm mất nhu cầu kiểm thử với RabbitMQ thật.** Một job có thể thành công nhưng khai báo sai binding; runtime vẫn cần metric xác minh đường publish và consumer.
+**External provisioning does not eliminate the need to test against real RabbitMQ.** A pipeline job can succeed while declaring the wrong binding; runtime still needs metrics verifying publish and consumer paths.
 
-### Spring Boot khi topology được quản lý bên ngoài
+### Spring Boot When Topology Is Externally Managed
 
-Nếu không muốn Spring Boot tự tạo `RabbitAdmin`, có thể tắt cấu hình dynamic AMQP admin theo phiên bản hỗ trợ:
+If you do not want Spring Boot to auto-configure `RabbitAdmin`, disable dynamic AMQP admin support where supported:
 
 ```yaml
 spring:
@@ -163,31 +163,31 @@ spring:
     dynamic: false
 ```
 
-`spring.rabbitmq.dynamic: false` điều khiển hành vi **auto-configure `AmqpAdmin`** của Spring Boot, không phải “đóng băng mọi thay đổi RabbitMQ” và không xóa các bean `RabbitAdmin` do ứng dụng tự khai báo. Nếu ứng dụng tự tạo admin, phải quản lý lifecycle và quyền của admin đó riêng.
+`spring.rabbitmq.dynamic: false` controls Spring Boot's **auto-configuration of `AmqpAdmin`**; it does not "freeze all RabbitMQ changes" or remove `RabbitAdmin` beans declared explicitly by your application. If the app creates its own admin bean, manage its lifecycle and permissions separately.
 
-Môi trường thật cần TLS và quản lý secret phù hợp. Credential `orders_runtime` nên được cấp đúng `write` cho exchange và/hoặc `read` cho queue cần sử dụng. Nếu producer và consumer là hai service độc lập, nên tách account theo nhiệm vụ.
+Real environments require TLS and proper secret management. The `orders_runtime` credential should be granted only `write` on required exchanges and/or `read` on required queues. If producer and consumer are independent services, separate accounts by role.
 
-## 5. Chiến lược B: để ứng dụng khai báo topology rồi mới start listener
+## 5. Strategy B: Let the App Declare Topology, Then Start Listeners
 
-Với dự án nhỏ, môi trường kiểm thử hoặc hệ thống mà ứng dụng **được phép quản lý topology**, Spring AMQP có thể khai báo các resource bằng `RabbitAdmin`.
+For smaller projects, test environments, or systems where the application **is permitted to manage topology**, Spring AMQP can declare resources using `RabbitAdmin`.
 
-Ta vẫn nên tách rõ ba pha:
+Still, clearly separate three phases:
 
-1. **Đăng ký bean topology** trong `ApplicationContext`.
-2. **Chủ động khai báo/xác minh** chúng bằng `RabbitAdmin` và kiểm tra broker.
-3. **Start listener container** sau khi pha 2 thành công; sau đó hoàn tất readiness.
+1. **Register topology beans** in `ApplicationContext`.
+2. **Explicitly declare/verify** them with `RabbitAdmin` and inspect the broker.
+3. **Start listener containers** only after phase 2 succeeds; then complete readiness.
 
-### Vì sao tắt listener auto-start trong ví dụ?
+### Why Disable Listener Auto-Start in the Example?
 
-Nếu listener được tự start khi context refresh, nó có thể bắt đầu connect/consume trong lúc quy trình provisioning riêng của ứng dụng chưa chạy. Để trình bày **thứ tự có chủ đích**, ví dụ dùng `factory.setAutoStartup(false)`, sau đó gọi `start()` qua `RabbitListenerEndpointRegistry`.
+If listeners auto-start on context refresh, they can begin connecting/consuming before your custom provisioning step runs. To demonstrate **intentional ordering**, the example uses `factory.setAutoStartup(false)` and then calls `start()` via `RabbitListenerEndpointRegistry`.
 
-**Cấu hình này không bắt buộc cho mọi ứng dụng.** Với `RabbitAdmin` mặc định và topology ổn định, cơ chế auto-declare kết hợp listener startup thường đã đủ. Chủ động điều phối có ích khi cần gate readiness, preflight permissions hoặc topology migration phức tạp.
+**This configuration is not mandatory for every application.** With the default `RabbitAdmin` and stable topology, auto-declaration combined with listener startup is often sufficient. Explicit orchestration shines when you need readiness gating, permission preflighting, or complex topology migrations.
 
-## 6. Ví dụ hoàn chỉnh: topology gồm exchange, queue và DLQ
+## 6. Complete Example: Topology with Exchange, Queue, and DLQ
 
-Các đoạn mã dưới đây dành cho **Spring Boot 3.x, Java 17+, Spring AMQP**. Đặt từng `public class` vào file Java cùng tên trong cùng package; các bean cấu hình sử dụng chung một `ConnectionFactory`.
+The code below targets **Spring Boot 3.x, Java 17+, Spring AMQP**. Place each `public class` in its correspondingly named Java file within the same package; configuration beans share a single `ConnectionFactory`.
 
-Dependency Gradle:
+Gradle dependencies:
 
 ```groovy
 dependencies {
@@ -196,7 +196,7 @@ dependencies {
 }
 ```
 
-### 6.1. Khai báo toàn bộ topology
+### 6.1. Declaring the Full Topology
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -235,7 +235,7 @@ public class OrdersTopology {
         Binding deadLetter = BindingBuilder.bind(deadQueue)
                 .to(deadExchange).with(DEAD_KEY);
 
-        // Chỉ admin được chỉ định mới nên khai báo các resource này.
+        // Only the designated admin should declare these resources.
         Declarable[] resources = {
                 exchange, deadExchange, queue, deadQueue,
                 incoming, deadLetter
@@ -248,11 +248,11 @@ public class OrdersTopology {
 }
 ```
 
-Ví dụ sử dụng queue durable và khai báo DLX/DLQ để message bị reject có đích xử lý lỗi. Đây là **topology minh họa**, không phải mặc định duy nhất cho production: với hệ thống cần quorum queue, thay đổi loại queue, policy dead-letter, retention hay delivery limits phải được thiết kế riêng.
+This example uses durable queues and declares DLX/DLQ so rejected messages have a failure destination. This is an **illustrative topology**, not a universal production default: systems needing quorum queues, different queue types, dead-letter policies, retention, or delivery limits require dedicated design.
 
-**Điểm cốt lõi:** tạo đủ **exchange, queue, binding** và cả topology lỗi trước khi cho listener vận hành. Nếu thiếu `incoming`, producer có thể gửi đến exchange nhưng worker không nhận. Nếu thiếu `deadLetter`, message bị dead-letter có thể không xuất hiện trong DLQ mong muốn.
+**Core takeaway:** create all **exchanges, queues, bindings**, and error topology before starting listeners. Without `incoming`, producers may publish to the exchange while workers receive nothing. Without `deadLetter`, dead-lettered messages will not appear in the intended DLQ.
 
-### 6.2. Một `RabbitAdmin` có quyền sở hữu topology
+### 6.2. A `RabbitAdmin` Owning the Topology
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -267,21 +267,21 @@ public class OrdersAdminConfiguration {
     public RabbitAdmin ordersRabbitAdmin(ConnectionFactory cf) {
         RabbitAdmin admin = new RabbitAdmin(cf);
 
-        // Chỉ khai báo resource đánh dấu cho ordersRabbitAdmin.
+        // Declare only resources explicitly assigned to ordersRabbitAdmin.
         admin.setExplicitDeclarationsOnly(true);
 
-        // Trong ví dụ này, chủ động initialize ở bước orchestration.
+        // In this example, explicitly initialize during orchestration.
         admin.setAutoStartup(false);
         return admin;
     }
 }
 ```
 
-`setExplicitDeclarationsOnly(true)` ngăn admin mặc định khai báo các resource không chỉ định rõ admin này. `setAdminsThatShouldDeclare("ordersRabbitAdmin")` trên topology ở mục 6.1 khiến mỗi declarable thuộc đúng admin được dùng.
+`setExplicitDeclarationsOnly(true)` prevents the admin from declaring resources not explicitly tagged for it. Calling `setAdminsThatShouldDeclare("ordersRabbitAdmin")` in Section 6.1 binds each declarable to the intended admin.
 
-Ở ví dụ này, credential của `ConnectionFactory` phải có **quyền configure** cùng các quyền cần thiết để khai báo binding. Nếu runtime dùng account chỉ có quyền read/write, không thể đòi `RabbitAdmin.initialize()` tạo topology thành công bằng chính account đó. Khi muốn phân quyền mạnh, ưu tiên **chiến lược A** hoặc thiết kế một provisioning connection/identity riêng.
+In this example, the `ConnectionFactory` credential must hold **`configure` permission** along with permissions needed to declare bindings. If runtime uses an account with only read/write access, `RabbitAdmin.initialize()` cannot create topology with that same account. When strict separation of privileges is desired, prefer **Strategy A** or configure a dedicated provisioning connection/identity.
 
-### 6.3. Listener không tự start trước khi topology hoàn tất
+### 6.3. Preventing Listeners from Auto-Starting Before Topology Is Ready
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -316,11 +316,11 @@ public class OrdersListenerConfiguration {
 }
 ```
 
-Trong `AUTO` acknowledgement mode, container xác nhận delivery sau khi listener hoàn tất thành công theo chính sách tương ứng. Nếu xử lý thất bại và `defaultRequeueRejected=false`, message có thể bị reject không requeue rồi dead-letter nếu DLX được thiết lập đúng.
+In `AUTO` acknowledgment mode, the container acknowledges deliveries once the listener completes normally under its policy. If processing fails and `defaultRequeueRejected=false`, the message can be rejected without requeuing and routed to the DLX if properly configured.
 
-`missingQueuesFatal=true` thể hiện mong muốn **thiếu queue lúc khởi động là lỗi nghiêm trọng**, nhưng cách container xử lý lỗi startup/recovery còn phụ thuộc phiên bản, loại container và các tham số liên quan. Không xem nó là phép kiểm tra toàn bộ binding, DLX hay business readiness.
+`missingQueuesFatal=true` expresses that **missing queues at startup are fatal**, though exact startup/recovery error handling depends on version, container type, and related parameters. Do not treat it as a check for all bindings, DLXs, or business readiness.
 
-### 6.4. Listener nghiệp vụ và producer
+### 6.4. Business Listener and Producer
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -335,10 +335,10 @@ public class OrdersEmailListener {
             containerFactory = "ordersListenerFactory")
     public void onOrderCreated(String eventId) {
         if (eventId == null || eventId.isBlank()) {
-            throw new IllegalArgumentException("eventId trống");
+            throw new IllegalArgumentException("eventId is blank");
         }
 
-        // Demo: thay bằng nghiệp vụ gửi email có deduplication theo eventId.
+        // Demo: replace with email sending logic deduplicated by eventId.
         System.out.println("OrderCreated event: " + eventId);
     }
 }
@@ -365,11 +365,11 @@ public class OrdersPublisher {
 }
 ```
 
-Lưu ý `RabbitTemplate` **không cần có listener đang chạy** để publish. Nhưng nếu exchange chưa tồn tại, publish có thể lỗi; nếu binding sai, broker có thể không route vào queue. Trong deployment, các luồng HTTP/scheduler phát message không nên bắt đầu gửi chỉ vì constructor của `OrdersPublisher` được tạo thành công.
+Note that `RabbitTemplate` **does not require a running listener** to publish. However, if the exchange does not exist yet, publishing may fail; if the binding is wrong, the broker may not route messages to the queue. In deployment, HTTP/scheduler flows should not begin emitting messages merely because `OrdersPublisher`'s constructor ran.
 
-## 7. Orchestration: declare, xác minh, rồi start listener
+## 7. Orchestration: Declare, Verify, Then Start Listeners
 
-Với các bean trên, có thể dùng `ApplicationRunner` để điều phối sau khi Spring context đã tạo xong listener endpoints nhưng trước khi ứng dụng được coi là ready theo lifecycle thông thường của Spring Boot.
+With these beans in place, an `ApplicationRunner` can orchestrate startup after the Spring context registers listener endpoints and before Spring Boot's lifecycle considers the app ready.
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
@@ -391,11 +391,11 @@ public class OrdersStartupCoordinator {
             RabbitListenerEndpointRegistry registry) {
 
         return args -> {
-            // Pha 1: yêu cầu admin khai báo những Declarables được gán.
+            // Phase 1: ask admin to declare assigned Declarables.
             admin.initialize();
 
-            // Pha 2: kiểm tra resource tối thiểu bằng AMQP passive declare.
-            // Không tái khai báo/đổi thuộc tính ở pha kiểm tra.
+            // Phase 2: check minimal resources via AMQP passive declare.
+            // Do not redeclare or alter properties in the check phase.
             rabbitTemplate.execute(channel -> {
                 channel.exchangeDeclarePassive(OrdersTopology.EXCHANGE);
                 channel.exchangeDeclarePassive(OrdersTopology.DEAD_EXCHANGE);
@@ -404,12 +404,12 @@ public class OrdersStartupCoordinator {
                 return null;
             });
 
-            // Pha 3: mới bắt đầu nhận delivery.
+            // Phase 3: only now start receiving deliveries.
             MessageListenerContainer container =
                     registry.getListenerContainer("orders-email-consumer");
             if (container == null) {
                 throw new IllegalStateException(
-                        "Thiếu listener orders-email-consumer");
+                        "Missing listener orders-email-consumer");
             }
             container.start();
         };
@@ -417,7 +417,7 @@ public class OrdersStartupCoordinator {
 }
 ```
 
-Với ứng dụng thử nghiệm, có thể đặt:
+For a local test application, you might configure:
 
 ```yaml
 spring:
@@ -428,33 +428,33 @@ spring:
     password: guest
 ```
 
-Thông tin `guest/guest` chỉ dùng với RabbitMQ local theo cấu hình mặc định; production cần credential riêng, TLS và virtual host phù hợp. `ApplicationRunner` trong ví dụ **không có retry vô hạn**: nếu broker đang tắt, khai báo hoặc kiểm tra thất bại thì quá trình start báo lỗi. Đây là lựa chọn *fail-fast* có chủ đích; môi trường có outage tạm thời cần thêm cơ chế retry có giới hạn, cảnh báo hoặc orchestration bên ngoài.
+`guest/guest` is strictly for local RabbitMQ defaults; production requires dedicated credentials, TLS, and a proper virtual host. The `ApplicationRunner` above **does not have infinite retries**: if the broker is down, declaration or verification fails and startup aborts. This is an intentional *fail-fast* design; environments tolerating temporary outages need bounded retries, alerting, or external orchestration.
 
-### Những điều đoạn mã bảo đảm và không bảo đảm
+### What This Code Guarantees—and What It Does Not
 
-- `RabbitAdmin.initialize()` yêu cầu khai báo các declarable mà admin quản lý.
-- `exchangeDeclarePassive(...)` và `queueDeclarePassive(...)` xác minh broker nhìn thấy những exchange/queue tương ứng. Nếu thiếu resource, thao tác passive có thể gây channel exception; bài toán startup cần xử lý như một lỗi.
-- **Passive declaration không kiểm chứng toàn bộ binding/routing key hay tham số mọi resource.** Muốn kiểm tra binding, dùng kiểm thử publish/returns/Management API hoặc công cụ kiểm tra topology có quyền phù hợp.
-- `container.start()` yêu cầu listener container bắt đầu hoạt động; **không phải lời cam kết tại thời điểm return rằng broker chắc chắn đã đăng ký consumer và listener đã sẵn sàng xử lý**. Cần trạng thái broker/consumer, health/readiness và theo dõi khởi động.
-- Một producer độc lập ở service khác có thể bắt đầu publish trước startup coordinator này. Ranh giới giữa các service phải do deployment pipeline và durable topology bảo đảm.
+- `RabbitAdmin.initialize()` requests declaration of declarables managed by this admin.
+- `exchangeDeclarePassive(...)` and `queueDeclarePassive(...)` verify the broker sees those exchanges/queues. If a resource is missing, passive declaration raises a channel exception; startup should treat this as an error.
+- **Passive declaration does not validate all bindings/routing keys or every resource parameter.** To verify bindings, use publish/returns tests, the Management API, or a topology validator with appropriate permissions.
+- `container.start()` asks the listener container to begin running; **upon return it is not a guarantee that the broker has already registered consumers and the listener is actively processing**. Monitor broker/consumer status, health/readiness, and startup telemetry.
+- An independent producer in another service may begin publishing before this startup coordinator finishes. Service boundaries must be protected by deployment pipelines and durable topology.
 
-Không thêm `Thread.sleep(...)` để “chờ topology” theo một thời gian đoán trước. Một khoảng ngủ cố định không chứng minh broker đã chấp nhận các tài nguyên cần thiết.
+Never add `Thread.sleep(...)` to "wait for topology" for a guessed duration. A fixed sleep does not prove the broker accepted the required resources.
 
-## 8. Phân biệt bean lifecycle, container lifecycle và readiness
+## 8. Distinguishing Bean Lifecycle, Container Lifecycle, and Readiness
 
-Ba điều kiện dưới đây **không đồng nghĩa**:
+These three states **are not equivalent**:
 
-| Điều kiện | Có nghĩa | Chưa chứng minh |
+| Condition | What It Means | What It Does Not Prove |
 |---|---|---|
-| Spring `ApplicationContext` đã refresh | Bean Java được tạo và lifecycle được kích hoạt | RabbitMQ resource/binding tồn tại |
-| `MessageListenerContainer.isRunning()` | Container ở trạng thái chạy theo lifecycle của framework | Broker đã có đúng số consumer hoặc message được xử lý |
-| Broker báo `consumer_count` trên queue | Có consumer đăng ký tại thời điểm đo | Mọi downstream nghiệp vụ vẫn hoạt động và đang xử lý thành công |
+| Spring `ApplicationContext` refreshed | Java beans constructed and lifecycle invoked | RabbitMQ resources/bindings exist |
+| `MessageListenerContainer.isRunning()` | Container is running per framework lifecycle | Broker has expected consumers or messages are succeeding |
+| Broker reports `consumer_count` on queue | Consumers are registered at sample time | Downstream business dependencies are healthy and succeeding |
 
-Ví dụ, listener có thể đăng ký consumer thành công nhưng database của service bị mất kết nối. Khi đó RabbitMQ thấy consumer, còn các message liên tục thất bại, retry hoặc vào DLQ. Readiness phù hợp với nghiệp vụ cần cân nhắc cả các dependency bắt buộc.
+For instance, a listener can register a consumer successfully while the service's database has lost connectivity. RabbitMQ sees a consumer, yet every message fails, retries, or lands in the DLQ. Business-appropriate readiness should account for mandatory dependencies too.
 
-### Spring Boot / Kubernetes readiness
+### Spring Boot / Kubernetes Readiness
 
-Với Spring Boot Actuator, có thể sử dụng health/readiness probes và điều kiện bổ sung cho dependency AMQP:
+With Spring Boot Actuator, you can expose health/readiness probes and add conditions for AMQP dependencies:
 
 ```yaml
 management:
@@ -468,75 +468,75 @@ management:
         include: health,info,prometheus
 ```
 
-Trong Kubernetes, cấu hình readiness probe gọi endpoint readiness phù hợp (thường là `/actuator/health/readiness` nếu base path Actuator mặc định). **Phải xác minh thực tế endpoint và security policy của ứng dụng**.
+In Kubernetes, configure the readiness probe to hit the appropriate readiness endpoint (commonly `/actuator/health/readiness` under default Actuator paths). **Always verify the actual endpoint and application security policy.**
 
-Điều kiện readiness có thể bao gồm:
+Readiness criteria may include:
 
-- Đã hoàn tất provisioning/verification cần thiết.
-- Listener quan trọng đã được start và broker cho thấy consumer đăng ký đúng vhost/queue.
-- Những dependency bắt buộc (ví dụ database) sẵn sàng.
-- Không đang ở tình trạng “ngừng nhận message” theo chủ đích.
+- Required provisioning/verification has completed.
+- Critical listeners have started and the broker shows consumers registered on the right vhost/queue.
+- Mandatory dependencies (such as the database) are healthy.
+- The service is not intentionally paused from receiving messages.
 
-Đừng đặt liveness dựa trực tiếp vào một broker outage ngắn rồi liên tục restart mọi pod. **Liveness** trả lời “tiến trình còn khả năng hoạt động không?”, còn **readiness** trả lời “có thể nhận công việc lúc này không?”. Broker tạm mất kết nối nên được xử lý bằng recovery/backoff phù hợp, không mặc định coi tiến trình Java hỏng hoàn toàn.
+Do not tie liveness directly to brief broker outages and continuously restart every pod. **Liveness** answers "is this process still capable of operating?", while **readiness** answers "can it accept work right now?". Temporary broker disconnects should be handled via recovery/backoff rather than assuming the Java process is broken.
 
-Lưu ý `ApplicationRunner` chạy trong giai đoạn startup trước sự kiện ứng dụng ready của Spring Boot, nhưng web server có thể đã mở socket. Trong hệ thống có ingress, cần bảo đảm **load balancer thật sự tôn trọng readiness probe**; đồng thời bảo vệ scheduler/background producer không gửi quá sớm.
+Note that `ApplicationRunner` executes during startup before Spring Boot's application-ready event, though the web server socket may already be open. In ingress-fronted systems, ensure **load balancers honor the readiness probe**, and protect schedulers/background producers from firing prematurely.
 
-## 9. Listener startup khi broker thiếu hoặc chưa sẵn sàng
+## 9. Listener Startup When the Broker Is Missing or Unavailable
 
-Các container có cơ chế xử lý missing queue và khôi phục kết nối; lựa chọn cụ thể cần phù hợp với mục tiêu triển khai:
+Containers provide mechanisms for missing queues and connection recovery; choose policies matching your deployment goals:
 
-| Chính sách | Hệ quả | Dùng khi |
+| Policy | Consequence | When to Use |
 |---|---|---|
-| **Fail fast** nếu thiếu queue/topology | Startup thất bại rõ ràng, phát hiện deployment sai | Queue phải được provision chính xác trước runtime |
-| Retry connect với BackOff có trần | Giảm nhịp thử, tự hồi phục sau outage tạm thời | Broker có thể offline trong một khoảng ngắn |
-| Retry lâu dài và alert | Ứng dụng không tự bỏ cuộc khi outage kéo dài | Yêu cầu tự phục hồi, có monitoring đầy đủ |
-| Tạm tắt listener và start sau verify | Điều phối rõ topology → consumer | Có startup gate hoặc provisioning workflow |
+| **Fail fast** on missing queue/topology | Startup fails clearly, exposing bad deployments | Queues must be provisioned accurately before runtime |
+| Retry connect with capped BackOff | Smooths retry rate, self-heals after brief outages | Broker may be briefly offline |
+| Long-term retry with alerting | App does not give up during extended outages | Self-healing required with thorough monitoring |
+| Keep listener stopped and start after verify | Explicit topology → consumer orchestration | Startup gates or provisioning workflows exist |
 
-Một số cấu hình liên quan trong `SimpleMessageListenerContainer` gồm:
+Relevant `SimpleMessageListenerContainer` settings include:
 
-- `missingQueuesFatal`: cách coi thiếu queue tại startup là lỗi nghiêm trọng.
-- `autoDeclare`: cơ chế hỗ trợ khai báo lại khi có `AmqpAdmin` phù hợp.
-- `recoveryInterval` hoặc `recoveryBackOff`: thời gian giữa các lần thử khôi phục consumer.
-- `mismatchedQueuesFatal`: lựa chọn kiểm tra queue không khớp khai báo, nếu được hỗ trợ trong phiên bản/cấu hình đang dùng.
-- Các thông số retry khi declare/consume queue và authentication failure: cần đọc thông báo lỗi và hiểu **giới hạn thực sự** của từng thuộc tính.
+- `missingQueuesFatal`: whether missing queues at startup are treated as fatal.
+- `autoDeclare`: supports redeclaration when a matching `AmqpAdmin` is present.
+- `recoveryInterval` or `recoveryBackOff`: delay between consumer recovery attempts after non-fatal errors.
+- `mismatchedQueuesFatal`: option to fail on mismatched queue declarations if supported by your version/setup.
+- Retry settings for queue declaration/consumption and authentication failures: read error messages carefully and understand each property's **actual scope**.
 
-Không phải mọi lỗi đều được giải quyết bởi một vòng reconnect. Nếu tên queue hoặc queue type bị cấu hình sai, **cần sửa topology hoặc triển khai**.
+Not every error can be solved by a reconnect loop. If the queue name or queue type is wrong, **fix the topology or deployment**.
 
-### Ví dụ lỗi precondition không thể “retry cho qua”
+### Example of a Precondition Error That Cannot Be "Retried Away"
 
-Giả sử `orders.email` đang là quorum queue, nhưng code mới cố khai báo cùng tên là classic queue với khác `x-queue-type`. RabbitMQ có thể trả `PRECONDITION_FAILED` vì thuộc tính khai báo không tương thích. Bật thêm retry không biến một queue có sẵn thành loại khác.
+Suppose `orders.email` is a quorum queue, while new code attempts to declare the same name as a classic queue with a different `x-queue-type`. RabbitMQ can return `PRECONDITION_FAILED` due to incompatible attributes. Enabling more retries will not convert an existing queue into another type.
 
-Muốn đổi queue type, cần kế hoạch migration riêng: tạo queue mới, binding/cutover, xử lý dữ liệu đang tồn tại, kiểm tra DLX và rollback. Không xóa queue chứa dữ liệu để “sửa nhanh” nếu chưa có kế hoạch đảm bảo thông điệp.
+Changing queue types requires a dedicated migration plan: create a new queue, switch bindings/cut over, drain existing data, check DLX, and plan rollback. Never delete a populated queue for a "quick fix" without a message preservation plan.
 
-## 10. Khởi động producer đúng thời điểm
+## 10. Starting Producers at the Right Time
 
-Đối với producer, cần phân biệt ba mức:
+For producers, distinguish three levels:
 
-1. **`RabbitTemplate` bean đã có:** mới cho biết code có API để gửi.
-2. **Broker chấp nhận publish:** xác minh qua publisher confirms và xử lý lỗi kết nối.
-3. **Message có đích nhận:** xác minh routing với binding, `mandatory`/returned message hoặc một probe thích hợp.
+1. **`RabbitTemplate` bean exists:** only means the code has an API to send.
+2. **Broker accepts publishes:** verified via publisher confirms and connection error handling.
+3. **Messages reach a destination:** verified via bindings, `mandatory`/returned messages, or an appropriate probe.
 
-Ví dụ production publish sớm:
+Example of premature production publishing:
 
 ```text
-T0  Pod producer start, tạo RabbitTemplate
-T1  Producer publish orders.events / order.created
-T2  Exchange chưa tồn tại -> lỗi publish, hoặc binding chưa tồn tại
-T3  Topology job mới khai báo exchange, queue và binding
-T4  Consumer bắt đầu chạy
+T0  Producer pod starts, creates RabbitTemplate
+T1  Producer publishes orders.events / order.created
+T2  Exchange does not exist -> publish fails, or binding missing
+T3  Topology job later declares exchange, queue, and binding
+T4  Consumer starts running
 ```
 
-Ở T3, việc tạo topology **không tự làm lại một publish đã lỗi trước đó**. Nếu yêu cầu bảo đảm không mất sự kiện khi producer crash hoặc broker unavailable, dùng **transactional outbox**, publisher confirmations và cơ chế retry có giới hạn/đối soát thích hợp; không dựa vào connection recovery của listener để gửi lại message ở producer.
+At T3, creating topology **does not replay an earlier failed publish**. When you must guarantee no lost events during producer crashes or broker outages, use a **transactional outbox**, publisher confirmations, and bounded retries/reconciliation; do not rely on listener connection recovery to resend producer messages.
 
-### Readiness cho producer không giống consumer
+### Producer Readiness Differs from Consumer Readiness
 
-Service producer có thể không chạy listener, nên readiness của nó không thể dựa trên `consumer_count` chính nó. Cần kiểm tra đích AMQP, khả năng kết nối, trạng thái outbox và các dependency phù hợp; không phát **message probe có tác động nghiệp vụ thật** vào production chỉ để kiểm tra sức khỏe.
+A producer service may not run any listeners, so its readiness cannot rely on its own `consumer_count`. Check AMQP target reachability, connectivity, outbox status, and relevant dependencies; never emit **probe messages with real business side effects** in production just to check health.
 
-Nếu dùng publish probe để xác minh binding, tạo exchange/queue kiểm thử hoặc event no-op được phân biệt rõ, có TTL/cleanup và không kích hoạt thanh toán, email hay hệ thống bên ngoài.
+If using a publish probe to verify bindings, use a dedicated test exchange/queue or a clearly distinguished no-op event with TTL/cleanup that never triggers payments, emails, or external systems.
 
-## 11. Nhiều replica và rolling deployment
+## 11. Multiple Replicas and Rolling Deployments
 
-Khi có 10 pod khởi động đồng thời, cả 10 có thể mở connection và một số instance cùng cố declare topology:
+When 10 pods boot simultaneously, all 10 open connections and multiple instances may attempt to declare topology concurrently:
 
 ```mermaid
 flowchart TB
@@ -546,39 +546,39 @@ flowchart TB
     R["RabbitMQ"]
     P1 -->|"declare orders.email"| R
     P2 -->|"declare orders.email"| R
-    P3 -->|"declare orders.email với args mới"| R
+    P3 -->|"declare orders.email with new args"| R
 ```
 
-Khai báo cùng resource với thuộc tính **tương thích và giống nhau** thường là thao tác idempotent. Nhưng nếu pod v1 và v2 có arguments khác nhau, ví dụ đổi type, durable hoặc DLX arguments, có thể gây `PRECONDITION_FAILED`. Đây là lý do topology migration nên được thực hiện **có kiểm soát trước rollout**, không để nhiều revision tự sửa một queue dùng chung theo các giả định khác nhau.
+Declaring the same resource with **compatible, identical** properties is normally idempotent. However, if v1 and v2 pods specify differing arguments—such as changing queue type, durability, or DLX arguments—it can trigger `PRECONDITION_FAILED`. This is why topology migrations must be executed **controllably prior to rollout**, rather than letting multiple revisions mutate a shared queue under conflicting assumptions.
 
-### Trình tự rollout an toàn
+### Safe Rollout Sequence
 
-1. Chuẩn bị version topology **tương thích ngược** với cả producer/consumer cũ và mới.
-2. Triển khai thay đổi topology trước, kiểm tra exchange, queue, binding, permission.
-3. Triển khai consumer mới sẵn sàng nhận format cũ và mới nếu có chuyển đổi schema.
-4. Cập nhật producer để phát format/routing mới khi consumer đã sẵn sàng.
-5. Theo dõi ready/unacked, DLQ, retry, confirms và độ trễ.
-6. Chỉ bỏ topology cũ sau khi backlog đã được xử lý và có kế hoạch rollback/replay.
+1. Prepare a topology version **backward-compatible** with both old and new producers/consumers.
+2. Apply topology changes first; verify exchanges, queues, bindings, and permissions.
+3. Deploy new consumers able to handle both old and new formats if evolving schemas.
+4. Update producers to emit the new format/routing once consumers are ready.
+5. Monitor ready/unacked counts, DLQ, retries, confirms, and latency.
+6. Remove old topology only after backlogs drain and a rollback/replay plan exists.
 
-Đây là một mô hình **expand → migrate → contract**. Trong một số nghiệp vụ, thứ tự triển khai producer/consumer có thể khác, nhưng nguyên tắc là **các phiên bản đang cùng chạy phải tương thích**.
+This follows an **expand → migrate → contract** pattern. In some domains, producer/consumer deployment order may vary, but the rule remains: **coexisting versions must be compatible**.
 
-### Graceful shutdown cũng là một phần của thứ tự
+### Graceful Shutdown Is Also Part of Ordering
 
-Khi pod bị terminate, nên:
+When a pod terminates, it should:
 
-- Ngừng nhận traffic mới và dừng các producer/scheduler theo chính sách ứng dụng.
-- Dừng listener container một cách có kiểm soát, chờ các công việc đang xử lý hoàn tất trong giới hạn shutdown.
-- Để container ack những delivery đã xử lý thành công; những delivery chưa ack khi connection đóng có thể được broker giao lại.
-- Dành `terminationGracePeriodSeconds` phù hợp với thời gian xử lý message và shutdown của ứng dụng; không giả định mọi task sẽ hoàn tất trước khi pod bị kill.
-- Giữ logic **idempotent**, vì mất connection/kill đúng lúc giữa business commit và ack vẫn có thể tạo redelivery.
+- Stop admitting new traffic and pause producers/schedulers per application policy.
+- Stop listener containers cleanly, waiting within shutdown limits for in-flight work to finish.
+- Allow containers to ack successfully processed deliveries; unacked deliveries when connections close may be redelivered by the broker.
+- Size `terminationGracePeriodSeconds` to fit message processing times and app shutdown; never assume every task always finishes before SIGKILL.
+- Keep logic **idempotent**, because connection loss or termination between business commit and ack can still cause redelivery.
 
-Đừng tự động `purgeQueue()` khi startup hoặc shutdown để “dọn backlog” trong production. Purge xóa các message ready đang chờ, không phải hành động chuẩn để đồng bộ topology.
+Never automatically call `purgeQueue()` on startup or shutdown to "clear backlog" in production. Purging deletes waiting ready messages and is not a valid topology synchronization step.
 
-## 12. Triển khai nhiều broker hoặc nhiều vhost
+## 12. Deploying Across Multiple Brokers or Vhosts
 
-Một service có thể kết nối nhiều broker/vhost: tenant A dùng RabbitMQ A, tenant B dùng RabbitMQ B. Khi đó **mỗi `RabbitAdmin` phải gắn với đúng `ConnectionFactory`**, và listener factory cũng phải dùng đúng connection factory/vhost.
+One service may connect to multiple brokers/vhosts: tenant A uses RabbitMQ A, tenant B uses RabbitMQ B. In that case, **each `RabbitAdmin` must bind to its matching `ConnectionFactory`**, and listener factories must also use the corresponding connection factory/vhost.
 
-Ví dụ kiến trúc:
+Architectural example:
 
 ```text
 alphaConnectionFactory -> alphaRabbitAdmin -> alphaTopology
@@ -588,59 +588,59 @@ betaConnectionFactory  -> betaRabbitAdmin  -> betaTopology
                        -> betaListenerFactory  -> betaListener
 ```
 
-Các điểm kiểm soát quan trọng:
+Critical safeguards:
 
-- Dùng `@Qualifier` rõ ràng, tránh injection nhầm connection factory khi có nhiều bean cùng kiểu.
-- Gắn `setAdminsThatShouldDeclare(...)` và `setExplicitDeclarationsOnly(true)` để tránh admin A declare các resource chỉ thuộc broker B.
-- Xác minh topology và consumer **theo từng vhost**, vì cùng tên queue ở hai vhost là hai tài nguyên khác nhau.
-- Không để broker B tạm lỗi khiến startup coordinator gọi nhầm `RabbitTemplate` của A để gửi message B.
-- Nếu dùng một readiness duy nhất cho service multi-tenant, quyết định rõ mất một broker có làm service **không ready toàn bộ** hay chỉ ngừng nhận yêu cầu tenant tương ứng.
+- Use explicit `@Qualifier` annotations to avoid injecting the wrong connection factory when multiple beans share the type.
+- Set `setAdminsThatShouldDeclare(...)` and `setExplicitDeclarationsOnly(true)` so admin A never declares resources belonging exclusively to broker B.
+- Verify topology and consumers **per vhost**, because identical queue names on two vhosts are separate resources.
+- Prevent a transient fault on broker B from making the startup coordinator invoke A's `RabbitTemplate` to send B's messages.
+- If using a single readiness check for a multi-tenant service, explicitly decide whether losing one broker makes the service **completely unready** or only halts requests for that tenant.
 
-Quyết định readiness toàn bộ hay từng tenant phụ thuộc kiến trúc API và SLO. Không có một cách chung đúng cho mọi hệ thống.
+Whole-service vs. per-tenant readiness depends on API architecture and SLOs. There is no single answer valid for all systems.
 
-## 13. Quan sát quá trình khởi động bằng metric và log
+## 13. Observing Startup via Metrics and Logs
 
-Để phân biệt lỗi khai báo topology với listener processing, nên quan sát từng giai đoạn:
+To separate topology declaration faults from listener processing errors, observe each phase:
 
-| Tín hiệu | Ý nghĩa | Điều nên cảnh báo |
+| Signal | Meaning | What to Alert On |
 |---|---|---|
-| Topology provisioning job status | Exchange/queue/binding đã khai báo theo kế hoạch hay chưa | Job failed, drift topology |
-| Connection/permission errors | Không kết nối được hoặc thiếu quyền | `ACCESS_REFUSED`, TLS/authentication failure |
-| Channel protocol exception | Resource thiếu/khác cấu hình | `NOT_FOUND`, `PRECONDITION_FAILED` |
-| Listener container start/error events | Container có thể start/recover không | Listener dừng, restart lặp |
-| RabbitMQ `consumer_count` | Broker có consumer thực sự đăng ký | 0 consumer trong khi ứng dụng phải xử lý |
-| Queue `messages_ready` / `messages_unacknowledged` | Backlog/in-flight | Backlog tăng, không ack, consumer mất |
-| Publish confirm `ack/nack` + returns | Kết quả publish và routing | Nack, không route, confirm quá chậm |
-| DLQ depth/redelivery | Lỗi processing sau khi consumer start | Poison message, retry storm |
-| JVM readiness và downstream health | Tiến trình có thể làm việc thực tế | DB/API ngoài không sẵn sàng |
+| Topology provisioning job status | Whether exchanges/queues/bindings were declared as planned | Job failed, topology drift |
+| Connection/permission errors | Unable to connect or lacking permissions | `ACCESS_REFUSED`, TLS/authentication failures |
+| Channel protocol exceptions | Missing or mismatched resource config | `NOT_FOUND`, `PRECONDITION_FAILED` |
+| Listener container start/error events | Whether containers can start/recover | Listener stopped, repeated restarts |
+| RabbitMQ `consumer_count` | Broker has active consumers registered | 0 consumers while app should be processing |
+| Queue `messages_ready` / `messages_unacknowledged` | Backlog / in-flight messages | Growing backlog, stuck unacked, lost consumers |
+| Publish confirms `ack/nack` + returns | Publish and routing outcomes | Nacks, unrouted returns, slow confirms |
+| DLQ depth/redelivery | Processing failures after consumer startup | Poison messages, retry storms |
+| JVM readiness and downstream health | Whether process can actually perform work | Unhealthy DB/external APIs |
 
-Log nên ghi **tên broker (mang tính vận hành), vhost, exchange/queue, listener id và nguyên nhân lỗi**, nhưng **không** ghi password, token hoặc payload nhạy cảm. Khi có nhiều instance, nên gắn version deploy/instance ID để xác định revision nào đang declare topology sai.
+Logs should record **operational broker name, vhost, exchange/queue, listener id, and error cause**, while **excluding** passwords, tokens, and sensitive payloads. With multiple replicas, attach release version/instance ID to pinpoint which revision is declaring incompatible topology.
 
-### Không dùng “Application started” làm chỉ số duy nhất
+### Do Not Use "Application started" as the Sole Indicator
 
-Một Spring Boot app báo:
+A Spring Boot log line saying:
 
 ```text
 Started OrdersApplication in 3.2 seconds
 ```
 
-chưa chứng minh queue tồn tại hoặc consumer thật sự đang hoạt động. Muốn khẳng định vận hành, hãy kiểm tra readiness và RabbitMQ Management metrics; nếu một listener xử lý sai payload liên tục, consumer có thể vẫn đăng ký nhưng mọi delivery đều lỗi.
+does not prove queues exist or consumers are working. To confirm operational health, inspect readiness and RabbitMQ Management metrics; if a listener repeatedly fails on malformed payloads, consumers may stay registered while every delivery errors out.
 
-## 14. Runbook khi khởi động thất bại
+## 14. Startup Failure Runbook
 
-Đi theo thứ tự phụ thuộc để không sửa nhầm chỗ:
+Follow the dependency chain so you do not fix the wrong layer:
 
-1. **Kiểm tra broker endpoint:** RabbitMQ có sẵn sàng, DNS/TLS/port đúng và mạng cho phép kết nối chưa?
-2. **Xác minh vhost/account:** tên vhost, user và các quyền `configure`/`write`/`read` đã đúng chưa?
-3. **Đối chiếu exchange/queue:** resource tồn tại, durable/type/arguments có tương thích với version ứng dụng không?
-4. **Xác minh binding:** routing key, exchange type, DLX/DLQ và binding lỗi đã khai báo đúng chưa?
-5. **Kiểm tra `RabbitAdmin`:** auto startup hay manual initialize, admin có gắn đúng factory và resource được đánh dấu cho đúng admin không?
-6. **Kiểm tra listener registry:** `@RabbitListener` có id/queue/factory đúng không, container có start và broker có thấy consumer không?
-7. **Kiểm tra producer:** publish có xác nhận broker, có return vì unroutable, có cần outbox retry không?
-8. **Kiểm tra error path:** listener exception có retry/requeue hợp lý, DLQ có nhận message lỗi và có cảnh báo không?
-9. **Chỉ sau khi xác định nguyên nhân**, thử restart hoặc redeploy có kiểm soát; không xóa queue hay nới toàn quyền user để xử lý tạm bợ.
+1. **Check broker endpoint:** Is RabbitMQ reachable, DNS/TLS/port accurate, and network traffic allowed?
+2. **Verify vhost/account:** Are vhost name, user, and `configure`/`write`/`read` permissions accurate?
+3. **Compare exchanges/queues:** Do resources exist, and are durability/type/arguments compatible with the app version?
+4. **Verify bindings:** Are routing keys, exchange types, DLX/DLQ, and failure bindings configured correctly?
+5. **Inspect `RabbitAdmin`:** Auto-startup or manual initialize, bound to the right factory, and resources tagged for the right admin?
+6. **Inspect listener registry:** Does `@RabbitListener` have the right id/queue/factory, is the container running, and does the broker show consumers?
+7. **Inspect producer:** Are publishes broker-confirmed, returned as unroutable, or needing outbox retries?
+8. **Inspect error path:** Do listener exceptions retry/requeue sensibly, do failed messages reach the DLQ, and do alerts fire?
+9. **Only after identifying root cause**, perform a controlled restart or redeploy; never delete queues or grant blanket admin permissions as a workaround.
 
-Ví dụ lệnh hỗ trợ kiểm tra từ host có quyền quản trị:
+Example diagnostic commands from a host with administrative privileges:
 
 ```bash
 rabbitmqctl list_vhosts
@@ -649,31 +649,31 @@ rabbitmqctl list_queues -p /orders \
     name durable messages_ready messages_unacknowledged consumers
 ```
 
-Lệnh thực tế có thể khác theo phiên bản RabbitMQ và backend quản trị; kết quả cần đối chiếu với vhost và broker mà ứng dụng thật sự đang dùng.
+Exact commands vary by RabbitMQ version and management backend; always match output against the actual vhost and broker your application uses.
 
-## 15. Kiểm thử thứ tự khởi động với RabbitMQ thật
+## 15. Testing Startup Ordering Against Real RabbitMQ
 
-Unit test chỉ gọi `OrdersEmailListener.onOrderCreated(...)` không kiểm tra RabbitAdmin declare hay container startup. `TestRabbitTemplate` cũng không mô phỏng exchange/binding, quyền và network của broker. Với chủ đề **thứ tự khởi động**, cần integration test dùng RabbitMQ thật (ví dụ Testcontainers) và kiểm soát lifecycle.
+Unit tests calling `OrdersEmailListener.onOrderCreated(...)` directly do not test `RabbitAdmin` declarations or container startup. `TestRabbitTemplate` likewise does not simulate broker exchanges/bindings, permissions, or networking. For **startup ordering**, write integration tests against real RabbitMQ (e.g., Testcontainers) with full lifecycle control.
 
-| Kịch bản | Kết quả kỳ vọng |
+| Scenario | Expected Outcome |
 |---|---|
-| Broker sẵn, topology chưa có, admin có quyền | Initialize khai báo resource trước khi listener start |
-| Broker tắt lúc startup trong chế độ fail-fast | Startup báo lỗi rõ và không báo readiness |
-| Broker tắt trong chế độ retry có BackOff | Nhịp retry có giới hạn/phù hợp, cảnh báo, listener hồi phục khi broker trở lại |
-| Exchange/queue có nhưng thiếu binding | Topology verification hoặc publish probe phát hiện message unroutable |
-| User không có `configure` nhưng app tự initialize | Lỗi quyền rõ ràng; không bật listener và lờ đi lỗi |
-| Runtime dùng provisioning bên ngoài | Không cần `configure`, chỉ dùng quyền consume/publish |
-| Queue đã tồn tại nhưng type/arguments khác | Detect `PRECONDITION_FAILED` hoặc drift, không tự xóa dữ liệu |
-| Hai replica khai báo cùng topology giống nhau | Hoạt động khi declarations tương thích |
-| Hai revision có khai báo khác nhau | Phát hiện conflict trước rollout, thực hiện migration |
-| Khởi động lại consumer khi queue có backlog | Consumer nhận lại message, throughput/lag được giám sát |
-| Pod shutdown giữa processing và ack | Message có thể redeliver; idempotency giữ tác động một lần |
-| Broker/vhost sai hoặc user thiếu read | Listener không đăng ký được; readiness và alert phát hiện |
-| DLX/DLQ khai báo thiếu | Test failure-path phát hiện message lỗi không tới DLQ dự kiến |
+| Broker ready, topology absent, admin permitted | Initialize declares resources before listeners start |
+| Broker down at startup in fail-fast mode | Startup fails clearly and never reports ready |
+| Broker down in capped BackOff retry mode | Bounded retry cadence, alerts emitted, listeners recover when broker returns |
+| Exchange/queue present but binding missing | Topology check or publish probe catches unroutable messages |
+| User lacks `configure` while app runs initialize | Clear permission error; listener does not silently start and ignore failure |
+| Runtime relies on external provisioning | No `configure` required; uses only consume/publish permissions |
+| Queue exists with differing type/arguments | Detects `PRECONDITION_FAILED` or drift without deleting data |
+| Two replicas declare identical topology | Succeeds cleanly when declarations are compatible |
+| Two revisions declare differing args | Conflict caught pre-rollout and handled via migration |
+| Restart consumer while queue has backlog | Consumer resumes processing; throughput/lag monitored |
+| Pod shuts down between processing and ack | Message may redeliver; idempotency preserves single side effect |
+| Wrong broker/vhost or user lacks read | Listener fails to register; readiness and alerts catch it |
+| Missing DLX/DLQ declaration | Failure-path test reveals failed messages do not reach expected DLQ |
 
-### Ví dụ khung Testcontainers
+### Example Testcontainers Skeleton
 
-Mẫu sau chỉ thiết lập broker cho integration test. Phải bổ sung assertion thực sự về exchange/queue/binding và container lifecycle trong một test chạy với Spring context.
+The template below only starts a broker for integration testing. You must add real assertions for exchanges/queues/bindings and container lifecycles in a test running with the Spring context.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -702,41 +702,41 @@ class OrdersStartupIntegrationTest {
 
     @Test
     void topologyAndListenerMustBeVerified() {
-        // 1. Assert queue/exchange tồn tại sau startup coordinator.
-        // 2. Publish qua exchange + routing key production.
-        // 3. Chờ listener xử lý bằng latch/Awaitility có timeout.
-        // 4. Kiểm tra tình huống lỗi và DLQ bằng broker thật.
+        // 1. Assert queues/exchanges exist after startup coordinator runs.
+        // 2. Publish via production exchange + routing key.
+        // 3. Await listener processing using latch/Awaitility with timeout.
+        // 4. Verify failure cases and DLQ against the real broker.
     }
 }
 ```
 
-**Đây là bộ khung, chưa phải test assertion hoàn chỉnh.** Khi dùng `@SpringBootTest`, bảo đảm test context thực sự khởi tạo các configuration trên và không vô tình chạy một initializer của môi trường khác. Testcontainers cần môi trường chạy container; pin image version phù hợp với production và hỗ trợ từ nhà cung cấp, không mặc định mọi CI đều có Docker.
+**This is a skeleton, not a complete test suite with assertions.** When using `@SpringBootTest`, verify the test context actually loads these configurations without inadvertently executing another environment's initializer. Testcontainers requires a container runtime; pin image versions matching production and vendor support, and do not assume every CI runner provides Docker.
 
-## 16. Checklist triển khai an toàn
+## 16. Safe Deployment Checklist
 
-Trước rollout:
+Before rollout:
 
-- [ ] Vhost, account và quyền provisioning/runtime được tạo đúng.
-- [ ] Exchange, queue, binding, DLX/DLQ khai báo đúng theo một version topology được kiểm soát.
-- [ ] Các thay đổi không tương thích queue type/arguments có kế hoạch migration, không xóa queue ngẫu nhiên.
-- [ ] `RabbitAdmin` gắn đúng connection factory và không declare chéo tài nguyên.
-- [ ] Có chiến lược rõ: **provision trước** hoặc **app tự declare rồi start listener**.
-- [ ] Listener có queue/factory/id đúng; startup/recovery behavior đã được thử với broker offline.
-- [ ] Producer có publisher confirms/returns và outbox/retry khi mức độ tin cậy yêu cầu.
-- [ ] Consumer có acknowledgement, retry, DLQ và idempotency phù hợp.
-- [ ] Readiness/alerting dựa trên trạng thái thực, không chỉ dựa vào process “UP”.
-- [ ] Rolling deploy, rollback và graceful shutdown đã kiểm tra trên RabbitMQ thật.
+- [ ] Vhosts, accounts, and provisioning/runtime permissions are properly created.
+- [ ] Exchanges, queues, bindings, and DLX/DLQ are declared under a version-controlled topology.
+- [ ] Incompatible queue type/argument changes have a migration plan without ad-hoc queue deletion.
+- [ ] `RabbitAdmin` binds to the right connection factory and does not cross-declare resources.
+- [ ] Clear strategy chosen: **pre-provision** or **app declares then starts listeners**.
+- [ ] Listeners specify exact queues/factories/ids; startup/recovery tested with broker offline.
+- [ ] Producers implement publisher confirms/returns and outbox/retries where reliability requires.
+- [ ] Consumers implement acknowledgments, retries, DLQ, and idempotency.
+- [ ] Readiness/alerting reflect real operational state, not merely process "UP."
+- [ ] Rolling deploys, rollbacks, and graceful shutdowns tested on real RabbitMQ.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao một `@Bean Queue` đã được tạo không chứng minh queue tồn tại trên broker?
-2. `@DependsOn("rabbitAdmin")` có đảm bảo binding đã khai báo trước khi producer publish không? Vì sao?
-3. Vai trò của `RabbitAdmin.initialize()` khác gì `RabbitListenerEndpointRegistry.getListenerContainer(...).start()`?
-4. Vì sao passive declare queue/exchange vẫn chưa đủ để xác minh toàn bộ topology?
-5. Khi nào nên provision topology bên ngoài thay vì cho mọi runtime có quyền `configure`?
-6. Một pod chạy Spring Boot và có listener container `isRunning()` có chắc broker đang có consumer nhận message không?
-7. Khi thay đổi loại queue hoặc arguments giữa hai version đang rollout, vì sao retry không xử lý được `PRECONDITION_FAILED`?
-8. Tại sao publish trước khi binding được tạo có thể gây mất message dù sau đó listener khởi động thành công?
-9. Khi pod chết sau khi xử lý DB nhưng trước ack, hệ thống phải có gì ngoài startup ordering?
+1. Why doesn't creating a `@Bean Queue` prove the queue exists on the broker?
+2. Does `@DependsOn("rabbitAdmin")` guarantee bindings are declared before a producer publishes? Why or why not?
+3. How does `RabbitAdmin.initialize()` differ from `RabbitListenerEndpointRegistry.getListenerContainer(...).start()`?
+4. Why is passively declaring queues/exchanges insufficient to validate the entire topology?
+5. When should you provision topology externally instead of granting `configure` permission to every runtime?
+6. If a Spring Boot pod has a listener container reporting `isRunning()`, is the broker guaranteed to have an active consumer?
+7. When changing queue types or arguments across rolling versions, why can't retries fix `PRECONDITION_FAILED`?
+8. Why can publishing before a binding exists lose messages even if the listener later starts successfully?
+9. If a pod dies after a DB update but before acking, what else must the system have besides startup ordering?
 
-**Ghi nhớ:** **topology và quyền phải đúng trước khi listener được coi là sẵn sàng**. Trong Spring AMQP, `RabbitAdmin` quản lý khai báo exchange/queue/binding, còn listener container quản lý đăng ký consumer và acknowledgement. Chọn một chiến lược deployment rõ ràng, xác minh resource và routing ở broker thật, điều phối startup/readiness có chủ đích, đồng thời giám sát publisher confirms, queue backlog, retry, DLQ và idempotency. Khởi động theo thứ tự đúng là điều kiện cần của hệ thống bất đồng bộ đáng tin cậy, nhưng không thay thế các bảo đảm giao nhận ở các giai đoạn sau đó.
+**Key takeaway:** **topology and permissions must be valid before listeners are considered ready**. In Spring AMQP, `RabbitAdmin` manages exchange/queue/binding declarations while listener containers manage consumer registration and acknowledgments. Pick a clear deployment strategy, verify resources and routing on a real broker, orchestrate startup/readiness deliberately, and monitor publisher confirms, queue backlogs, retries, DLQs, and idempotency. Proper startup ordering is necessary for reliable async systems, though it does not replace delivery guarantees at later stages.

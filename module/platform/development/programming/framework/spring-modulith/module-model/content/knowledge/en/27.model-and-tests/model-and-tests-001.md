@@ -1,47 +1,47 @@
-# Application module integration test dựa trên model
+# Model-Based Application Module Integration Tests
 
-Spring Modulith có thể dùng application module model để khởi tạo một module riêng trong Spring test context. Annotation `@ApplicationModuleTest` xác định module chứa test, giới hạn component scanning, auto-configuration scanning và entity scanning theo package của module đó. Nhờ vậy, bạn có thể kiểm thử nhiều layer của một module cùng nhau mà không phải khởi tạo toàn bộ ứng dụng như một `@SpringBootTest` thông thường.
+Spring Modulith can use the application module model to bootstrap a single module in a Spring test context. The `@ApplicationModuleTest` annotation identifies the module containing the test and restricts component scanning, auto-configuration scanning, and entity scanning to that module's package. This lets you test multiple layers of a module together without booting the entire application like a standard `@SpringBootTest`.
 
-Module model cũng giúp chọn phạm vi dependency được khởi tạo cùng module đang kiểm thử. Bạn có thể chỉ chạy module hiện tại, chạy thêm các dependency trực tiếp hoặc chạy toàn bộ cây dependency. Khi cần kiểm tra tương tác qua event, `Scenario` cung cấp DSL để kích hoạt event hoặc gọi bean, chờ kết quả và xác minh trạng thái.
+The module model also helps select the scope of dependencies bootstrapped alongside the module under test. You can run only the current module, include direct dependencies, or include the entire dependency tree. When you need to verify event-based interactions, `Scenario` provides a DSL to trigger an event or invoke a bean, wait for the outcome, and assert the resulting state.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết lập dependency test cho Spring Modulith.
-- Đặt `@ApplicationModuleTest` đúng package để test được gắn với module cần kiểm tra.
-- Chọn `STANDALONE`, `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES`.
-- Xử lý bean dependency xuyên module bằng mock hoặc mở rộng bootstrap có chủ đích.
-- Dùng `Scenario` để kiểm tra event và state change.
-- Hiểu transaction và cleanup khi kiểm thử event bất đồng bộ.
-- Phân biệt module integration test với architecture test và toàn ứng dụng integration test.
+- Set up test dependencies for Spring Modulith.
+- Place `@ApplicationModuleTest` in the right package so the test is bound to the target module.
+- Choose between `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES`.
+- Handle cross-module bean dependencies with mocks or intentional bootstrap expansion.
+- Use `Scenario` to verify events and state changes.
+- Understand transactions and cleanup when testing asynchronous events.
+- Distinguish module integration tests from architecture tests and full-application integration tests.
 
-## 1. Module model hỗ trợ integration test như thế nào?
+## 1. How the module model supports integration testing
 
-`ApplicationModules` mô tả các application module được phát hiện từ package, metadata và quan hệ phụ thuộc trong codebase. Spring Modulith dùng mô hình này để xác định module chứa test và các package cần đưa vào Spring test context.
+`ApplicationModules` describes the application modules discovered from packages, metadata, and dependency relationships in the codebase. Spring Modulith uses this model to identify the module containing the test and the packages to include in the Spring test context.
 
-`@ApplicationModuleTest` là một dạng test tích hợp theo chiều dọc (*vertical slice*): test có thể sử dụng controller, application service, domain service, repository và các bean khác thuộc module được chọn, trong khi component scanning và entity scanning được giới hạn theo ranh giới module.
+`@ApplicationModuleTest` is a vertical-slice integration test: the test can use controllers, application services, domain services, repositories, and other beans belonging to the selected module, while component scanning and entity scanning are restricted to module boundaries.
 
 ```mermaid
 flowchart TD
-    test["@ApplicationModuleTest trong package inventory"] --> model["Spring Modulith module model"]
-    model --> module["Chọn module inventory"]
-    module --> scan["Giới hạn component, auto-configuration và entity scanning"]
+    test["@ApplicationModuleTest in package inventory"] --> model["Spring Modulith module model"]
+    model --> module["Select module inventory"]
+    module --> scan["Restrict component, auto-configuration, and entity scanning"]
     scan --> context["Spring test ApplicationContext"]
-    context --> verify["Kiểm thử service, repository, domain và event trong module"]
+    context --> verify["Test services, repositories, domain logic, and events in the module"]
 ```
 
-Điểm khác biệt với `ApplicationModules.verify()`:
+How it differs from `ApplicationModules.verify()`:
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 |---|---|
-| `ApplicationModules.of(...).verify()` | Phân tích cấu trúc code và kiểm tra quy tắc kiến trúc module |
-| `@ApplicationModuleTest` | Khởi tạo Spring test context cho module và kiểm thử hành vi tích hợp của module |
-| `@SpringBootTest` | Khởi tạo context ứng dụng với phạm vi cấu hình rộng hơn, thường bao gồm nhiều module |
+| `ApplicationModules.of(...).verify()` | Analyzes code structure and verifies module architecture rules |
+| `@ApplicationModuleTest` | Bootstraps a Spring test context for the module and tests the module's integration behavior |
+| `@SpringBootTest` | Bootstraps an application context with a broader configuration scope, typically spanning multiple modules |
 
-`@ApplicationModuleTest` mặc định cũng tự động xác minh module structure. Tuy nhiên, kiểm tra cấu trúc và kiểm tra hành vi vẫn trả lời hai câu hỏi khác nhau: một bên xác minh ranh giới kiến trúc, bên còn lại thực thi bean và luồng nghiệp vụ trong test context.
+By default, `@ApplicationModuleTest` also automatically verifies the module structure. However, structural verification and behavioral testing still answer two different questions: one verifies architectural boundaries, while the other executes beans and business flows in a test context.
 
-## 2. Thêm dependency test
+## 2. Adding the test dependency
 
-Thêm Spring Modulith test starter vào test scope. Ví dụ Maven:
+Add the Spring Modulith test starter to the test scope. Maven example:
 
 ```xml
 <dependency>
@@ -51,7 +51,7 @@ Thêm Spring Modulith test starter vào test scope. Ví dụ Maven:
 </dependency>
 ```
 
-Nếu dự án dùng Gradle:
+If the project uses Gradle:
 
 ```groovy
 dependencies {
@@ -59,13 +59,13 @@ dependencies {
 }
 ```
 
-Hãy để Spring Modulith BOM hoặc dependency management của dự án quản lý phiên bản starter để các module test artifacts tương thích với phiên bản `spring-modulith-core` đang sử dụng.
+Let the Spring Modulith BOM or the project's dependency management manage the starter version so the test artifacts stay compatible with the `spring-modulith-core` version in use.
 
-## 3. Đặt test trong package của module
+## 3. Placing tests in the module package
 
-Theo mặc định, `@ApplicationModuleTest` xác định module từ package của test class. Vì vậy, hãy đặt test class trong package module hoặc một package con của nó.
+By default, `@ApplicationModuleTest` determines the module from the test class's package. Therefore, place the test class in the module package or one of its sub-packages.
 
-Ví dụ cấu trúc ứng dụng:
+Example application structure:
 
 ```text
 com.acme.shop
@@ -79,7 +79,7 @@ com.acme.shop
     └── OrderManagement.java
 ```
 
-Đặt test ở `src/test/java/com/acme/shop/inventory/InventoryModuleIntegrationTests.java`:
+Place the test at `src/test/java/com/acme/shop/inventory/InventoryModuleIntegrationTests.java`:
 
 ```java
 package com.acme.shop.inventory;
@@ -92,32 +92,32 @@ class InventoryModuleIntegrationTests {
 
     @Test
     void loadsInventoryModule() {
-        // Các test tích hợp của module inventory
+        // Integration tests for the inventory module
     }
 }
 ```
 
-Spring Modulith tìm module `inventory` từ package của test. Khi bootstrapping, framework giới hạn component scan và entity scan vào package của module tương ứng. Các bean trong package con như `inventory.internal` vẫn thuộc module này và có thể được đưa vào test context.
+Spring Modulith resolves the `inventory` module from the test's package. During bootstrapping, the framework limits component scanning and entity scanning to that module's package. Beans in sub-packages such as `inventory.internal` still belong to this module and can be included in the test context.
 
-Bạn có thể bật log DEBUG cho `org.springframework.modulith` để xem module nào được chọn, logical name, base package, dependency trực tiếp và các Spring bean được đưa vào context:
+You can enable DEBUG logging for `org.springframework.modulith` to inspect which module is selected, its logical name, base package, direct dependencies, and the Spring beans included in the context:
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Log này hữu ích khi test khởi tạo nhầm module hoặc một bean không xuất hiện trong context.
+This log is useful when a test bootstraps the wrong module or when an expected bean does not appear in the context.
 
-## 4. Chọn bootstrap mode theo dependency graph
+## 4. Choosing a bootstrap mode based on the dependency graph
 
-`@ApplicationModuleTest` hỗ trợ ba bootstrap mode:
+`@ApplicationModuleTest` supports three bootstrap modes:
 
-| Mode | Phạm vi context |
+| Mode | Context scope |
 |---|---|
-| `STANDALONE` | Chỉ module chứa test; đây là mặc định |
-| `DIRECT_DEPENDENCIES` | Module chứa test và tất cả module mà nó phụ thuộc trực tiếp |
-| `ALL_DEPENDENCIES` | Module chứa test và toàn bộ cây dependency trực tiếp, gián tiếp |
+| `STANDALONE` | Only the module containing the test; this is the default |
+| `DIRECT_DEPENDENCIES` | The module containing the test and all modules it directly depends on |
+| `ALL_DEPENDENCIES` | The module containing the test and the entire tree of direct and transitive dependencies |
 
-Ví dụ, module `checkout` phụ thuộc trực tiếp vào `inventory` và `payment`; `inventory` lại phụ thuộc vào `catalog`:
+For example, the `checkout` module directly depends on `inventory` and `payment`; `inventory` in turn depends on `catalog`:
 
 ```mermaid
 flowchart TD
@@ -126,13 +126,13 @@ flowchart TD
     inventory --> catalog["catalog"]
 ```
 
-Khi test `checkout`:
+When testing `checkout`:
 
-- `STANDALONE` chỉ khởi tạo `checkout`.
-- `DIRECT_DEPENDENCIES` khởi tạo `checkout`, `inventory` và `payment`.
-- `ALL_DEPENDENCIES` khởi tạo thêm `catalog` vì đây là dependency gián tiếp qua `inventory`.
+- `STANDALONE` bootstraps only `checkout`.
+- `DIRECT_DEPENDENCIES` bootstraps `checkout`, `inventory`, and `payment`.
+- `ALL_DEPENDENCIES` also bootstraps `catalog` because it is a transitive dependency through `inventory`.
 
-Khai báo mode ngay trên annotation:
+Declare the mode directly on the annotation:
 
 ```java
 package com.acme.shop.checkout;
@@ -146,15 +146,15 @@ class CheckoutIntegrationTests {
 }
 ```
 
-Chọn phạm vi nhỏ nhất đáp ứng mục tiêu test. Nếu test chỉ cần kiểm tra logic của `checkout`, dùng `STANDALONE` và mock các bean ở module khác. Nếu cần xác minh phối hợp thực tế với dependency trực tiếp, chọn `DIRECT_DEPENDENCIES`. Dùng `ALL_DEPENDENCIES` khi hành vi cần kiểm tra thực sự phụ thuộc vào toàn bộ cây module phía dưới.
+Choose the smallest scope that satisfies the test's goal. If the test only needs to verify `checkout` logic, use `STANDALONE` and mock beans from other modules. If you need to verify real collaboration with direct dependencies, choose `DIRECT_DEPENDENCIES`. Use `ALL_DEPENDENCIES` when the behavior under test genuinely depends on the entire downstream module tree.
 
-`extraIncludes` có thể bổ sung các module cần đưa vào test run bất kể bootstrap mode. Đây là cách thêm một module hỗ trợ có chủ đích mà không phải mở rộng toàn bộ cây dependency.
+`extraIncludes` can add extra modules to include in the test run regardless of the bootstrap mode. This is a way to include a supporting module intentionally without expanding the entire dependency tree.
 
-## 5. Xử lý bean dependency xuyên module
+## 5. Handling cross-module bean dependencies
 
-Trong mode `STANDALONE`, Spring Modulith khởi tạo các bean thuộc module đang kiểm thử. Nếu một bean trong module đó inject một Spring bean thuộc module khác nhưng module đích không được đưa vào test context, quá trình bootstrap có thể thất bại vì thiếu bean.
+In `STANDALONE` mode, Spring Modulith bootstraps the beans belonging to the module under test. If a bean in that module injects a Spring bean from another module that is not included in the test context, bootstrapping may fail due to a missing bean.
 
-Giả sử `InventoryService` gọi `PricingPolicy` của module `pricing`:
+Suppose `InventoryService` calls `PricingPolicy` from the `pricing` module:
 
 ```java
 package com.acme.shop.inventory;
@@ -173,7 +173,7 @@ class InventoryService {
 }
 ```
 
-Nếu test chỉ tập trung vào `inventory`, có thể mock dependency bên ngoài:
+If the test focuses only on `inventory`, you can mock the external dependency:
 
 ```java
 package com.acme.shop.inventory;
@@ -191,18 +191,18 @@ class InventoryIntegrationTests {
 
     @Test
     void calculatesInventoryValue() {
-        // Kiểm tra hành vi inventory với pricing dependency được mock
+        // Test inventory behavior with the pricing dependency mocked
     }
 }
 ```
 
-`@MockitoBean` đăng ký mock bean vào test `ApplicationContext`. Test vẫn khởi tạo các bean thật của `inventory`, còn lời gọi đến `PricingPolicy` được kiểm soát bằng mock.
+`@MockitoBean` registers a mock bean in the test `ApplicationContext`. The test still bootstraps the real beans of `inventory`, while calls to `PricingPolicy` are controlled by the mock.
 
-Nếu một module cần quá nhiều bean từ module khác, đó có thể là dấu hiệu coupling cao. Hãy xem lại API, named interface hoặc khả năng chuyển một tương tác sang domain event. Không nên chọn `ALL_DEPENDENCIES` theo thói quen chỉ để che đi một thiết kế phụ thuộc quá rộng.
+If a module requires too many beans from other modules, that may be a sign of high coupling. Re-examine the API, named interfaces, or whether an interaction can move to domain events. Avoid choosing `ALL_DEPENDENCIES` by habit just to mask an overly broad dependency design.
 
-## 6. Viết test cho module nằm ngoài package test class
+## 6. Writing tests for a module outside the test class's package
 
-Thông thường, đặt test trong package module là cách dễ đọc nhất. Nếu cần đặt test ở một package chung như `com.acme.shop.architecture`, annotation có thể nhận `module` để chỉ định logical name của module và `classes` để chỉ định lớp ứng dụng chính:
+Normally, placing the test in the module package is the clearest approach. If you need to place the test in a shared package such as `com.acme.shop.architecture`, the annotation can take `module` to specify the module's logical name and `classes` to specify the main application class:
 
 ```java
 package com.acme.shop.architecture;
@@ -219,18 +219,18 @@ class InventoryModuleTests {
 
     @Test
     void verifiesInventoryUseCase() {
-        // Test của module inventory
+        // Test for the inventory module
     }
 }
 ```
 
-`module` dùng logical identifier của module theo cấu hình detection và naming hiện tại. Nếu ứng dụng bật fully qualified module names, hãy dùng identifier đầy đủ tương ứng. `classes` chỉ định lớp ứng dụng khi test class nằm ngoài package cha mà Spring Boot có thể tự suy ra.
+`module` uses the module's logical identifier according to the current detection and naming configuration. If the application enables fully qualified module names, use the corresponding fully qualified identifier. `classes` specifies the application class when the test class lies outside the parent package that Spring Boot can infer automatically.
 
-## 7. Kiểm thử event và trạng thái bằng `Scenario`
+## 7. Testing events and state with `Scenario`
 
-Các luồng event bất đồng bộ thường cần kích hoạt một stimulus, chờ listener xử lý rồi xác minh kết quả. Spring Modulith cung cấp `Scenario` để diễn đạt chuỗi này trong test method của `@ApplicationModuleTest`.
+Asynchronous event flows often require triggering a stimulus, waiting for a listener to process it, and verifying the outcome. Spring Modulith provides `Scenario` to express this sequence inside an `@ApplicationModuleTest` test method.
 
-Giả sử module `order` công bố event:
+Suppose the `order` module publishes an event:
 
 ```java
 package com.acme.shop.order;
@@ -239,7 +239,7 @@ public record OrderPlaced(String orderId, String sku, int quantity) {
 }
 ```
 
-Module `inventory` lắng nghe event và tạo reservation:
+The `inventory` module listens to the event and creates a reservation:
 
 ```java
 package com.acme.shop.inventory;
@@ -264,7 +264,7 @@ class OrderPlacedListener {
 }
 ```
 
-Test đặt trong package `inventory` để kiểm tra listener và trạng thái của module đó:
+Place a test in the `inventory` package to verify the listener and that module's state:
 
 ```java
 package com.acme.shop.inventory;
@@ -292,15 +292,15 @@ class InventoryEventIntegrationTests {
 }
 ```
 
-Trong ví dụ, `Scenario` thực hiện các bước:
+In this example, `Scenario` performs these steps:
 
-1. `publish(...)` phát event `OrderPlaced` làm stimulus.
-2. `andWaitForStateChange(...)` liên tục quan sát trạng thái reservation cho đến khi có thay đổi hoặc hết thời gian chờ.
-3. `andVerify(...)` nhận kết quả quan sát và kiểm tra reservation đã được tạo.
+1. `publish(...)` emits the `OrderPlaced` event as a stimulus.
+2. `andWaitForStateChange(...)` repeatedly observes the reservation state until a change occurs or the timeout expires.
+3. `andVerify(...)` receives the observed result and verifies that the reservation has been created.
 
-Theo mặc định, giá trị trả về khác `null`, `Optional` không rỗng hoặc `boolean true` được xem là state change có thể kết luận. Nếu cách xác định thay đổi của ứng dụng khác mặc định, `andWaitForStateChange` có overload nhận predicate.
+By default, a non-`null` return value, a non-empty `Optional`, or `boolean true` is treated as a conclusive state change. If your application determines changes differently from the default, `andWaitForStateChange` provides an overload accepting a predicate.
 
-Bạn cũng có thể chờ một event khác được phát ra:
+You can also wait for another event to be published:
 
 ```java
 scenario.publish(new OrderPlaced("order-42", "SKU-42", 2))
@@ -309,15 +309,15 @@ scenario.publish(new OrderPlaced("order-42", "SKU-42", 2))
         .toArriveAndVerify(event -> assertThat(event.quantity()).isEqualTo(2));
 ```
 
-`Scenario` hỗ trợ cả event publication lẫn gọi một bean làm stimulus qua `scenario.stimulate(() -> someBean.someMethod(...))`. Bạn có thể đặt timeout bằng `waitAtMost(...)` hoặc tùy chỉnh điều kiện chờ bằng `customize(...)`.
+`Scenario` supports both event publication and invoking a bean as the stimulus via `scenario.stimulate(() -> someBean.someMethod(...))`. You can configure a timeout with `waitAtMost(...)` or customize the waiting condition with `customize(...)`.
 
-## 8. Chú ý transaction và cleanup trong `Scenario`
+## 8. Transaction and cleanup considerations in `Scenario`
 
-Để bảo đảm event và transactional listener được xử lý trong đúng ranh giới transaction, `Scenario.publish(...)` và `Scenario.stimulate(...)` thực thi stimulus trong một transaction callback. Cơ chế này bắt đầu transaction mới kể cả khi test method đang chạy trong transaction.
+To ensure events and transactional listeners are processed within proper transaction boundaries, `Scenario.publish(...)` and `Scenario.stimulate(...)` execute the stimulus inside a transaction callback. This mechanism starts a new transaction even if the test method itself is already running in a transaction.
 
-Hệ quả quan trọng: thay đổi database được kích hoạt bởi stimulus không tự động rollback cùng transaction của test method. Sau khi scenario hoàn tất, dữ liệu có thể vẫn còn trong database test. Hãy dọn dữ liệu một cách tường minh bằng các phương thức cleanup của `Scenario` hoặc cơ chế cleanup phù hợp với test.
+An important consequence: database changes triggered by the stimulus do not automatically roll back with the test method's transaction. After the scenario finishes, data may remain in the test database. Clean up data explicitly using `Scenario`'s cleanup methods or a cleanup mechanism suited to your test.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 scenario.publish(new OrderPlaced("order-42", "SKU-42", 2))
@@ -326,13 +326,13 @@ scenario.publish(new OrderPlaced("order-42", "SKU-42", 2))
         .andVerify(reservation -> assertThat(reservation).isPresent());
 ```
 
-`andCleanup(...)` thực hiện hành động dọn dữ liệu sau scenario. Hãy dùng khóa dữ liệu riêng cho mỗi test để tránh xóa dữ liệu do test khác tạo ra. Với event bất đồng bộ, cũng cần đặt timeout phù hợp để test không chờ quá lâu khi listener không được kích hoạt.
+`andCleanup(...)` runs the cleanup action after the scenario. Use test-specific data keys to avoid deleting data created by other tests. With asynchronous events, also set an appropriate timeout so the test does not wait too long when a listener is not triggered.
 
-## 9. Kết hợp module slicing với Spring Boot slice test
+## 9. Combining module slicing with Spring Boot slice tests
 
-`@ApplicationModuleTest` kiểm tra tất cả layer trong module theo chiều dọc. Nếu muốn kết hợp module slicing với một slice theo chiều ngang của Spring Boot, dùng `@ModuleSlicing` cùng annotation slice tương ứng.
+`@ApplicationModuleTest` tests all layers within a module vertically. If you want to combine module slicing with a horizontal Spring Boot slice, use `@ModuleSlicing` together with the corresponding slice annotation.
 
-Ví dụ, test repository của module `inventory` bằng `@DataJpaTest`:
+For example, testing the `inventory` module's repository with `@DataJpaTest`:
 
 ```java
 package com.acme.shop.inventory;
@@ -351,44 +351,44 @@ class InventoryRepositoryTests {
 
     @Test
     void persistsInventoryRecord() {
-        // Kiểm tra persistence trong module inventory
+        // Test persistence within the inventory module
     }
 }
 ```
 
-`@ModuleSlicing` là nền tảng của `@ApplicationModuleTest`. Khi kết hợp với `@DataJpaTest`, test được giới hạn theo module và chỉ khởi tạo các thành phần thuộc JPA slice. Hãy dùng cách này khi cần tập trung vào persistence; dùng `@ApplicationModuleTest` khi muốn kiểm tra nhiều layer của module cùng nhau.
+`@ModuleSlicing` is the foundation of `@ApplicationModuleTest`. When combined with `@DataJpaTest`, the test is scoped to the module and only bootstraps components belonging to the JPA slice. Use this approach when you want to focus on persistence; use `@ApplicationModuleTest` when you want to test multiple layers of the module together.
 
-## 10. Chẩn đoán khi module test khởi tạo thất bại
+## 10. Diagnosing module test bootstrap failures
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Không xác định được module chứa test | Test class nằm ngoài package module và chưa chỉ định `module` | Đặt test trong module package hoặc dùng `module` và `classes` |
-| Thiếu bean khi bootstrap `STANDALONE` | Bean trong module cần component từ module khác | Dùng `@MockitoBean` hoặc chọn bootstrap mode rộng hơn nếu cần integration thật |
-| Test context chứa quá nhiều bean | Chọn `ALL_DEPENDENCIES` dù test chỉ cần module hiện tại | Thu hẹp về `STANDALONE` hoặc `DIRECT_DEPENDENCIES` |
-| Entity không được tìm thấy | Entity scan bị giới hạn theo module hoặc entity thuộc module khác | Xác định quyền sở hữu entity; chọn mode phù hợp hoặc mock abstraction thay vì mở rộng context tùy tiện |
-| Event listener không được gọi | Module listener không nằm trong test context, event type không đúng hoặc transactional event chưa được xử lý | Kiểm tra module được bootstrap, event contract, transaction và Scenario expectation |
-| Test để lại dữ liệu | Scenario chạy transaction mới và state change không rollback tự động | Dùng `andCleanup(...)` hoặc cleanup tường minh |
-| Scenario timeout | Listener không chạy, điều kiện matching sai hoặc thời gian chờ quá ngắn | Kiểm tra listener, predicate và tùy chỉnh timeout |
+| Cannot determine the module containing the test | Test class is outside a module package and `module` is not specified | Place the test in the module package or specify `module` and `classes` |
+| Missing bean when bootstrapping `STANDALONE` | A bean in the module requires a component from another module | Use `@MockitoBean` or choose a broader bootstrap mode if real integration is needed |
+| Test context contains too many beans | `ALL_DEPENDENCIES` was chosen even though the test only needs the current module | Narrow down to `STANDALONE` or `DIRECT_DEPENDENCIES` |
+| Entity not found | Entity scan is restricted to the module or the entity belongs to another module | Clarify entity ownership; pick an appropriate mode or mock an abstraction instead of arbitrarily expanding the context |
+| Event listener is not invoked | Module listener is not in the test context, event type is incorrect, or transactional event has not been processed | Check bootstrapped modules, event contract, transaction, and `Scenario` expectations |
+| Test leaves leftover data | `Scenario` runs a new transaction and state changes do not auto-roll back | Use `andCleanup(...)` or explicit cleanup |
+| `Scenario` timeout | Listener did not run, matching predicate is wrong, or wait duration is too short | Check listener, predicate, and customize the timeout |
 
-Khi cần xem bootstrap thực tế, đặt log level `org.springframework.modulith` thành `DEBUG`. Log cho biết module nào được chọn, dependency trực tiếp và package nào được dùng cho component/entity scanning.
+When you need to inspect actual bootstrapping, set the `org.springframework.modulith` log level to `DEBUG`. The log shows which module is selected, its direct dependencies, and which packages are used for component/entity scanning.
 
-## 11. Quy trình chọn phạm vi module test
+## 11. Workflow for choosing module test scope
 
-Trước khi viết test, xác định câu hỏi cần trả lời:
+Before writing a test, identify the question you need to answer:
 
-1. Test có cần kiểm tra bean thật trong một module không? Nếu có, đặt class trong module package và dùng `@ApplicationModuleTest`.
-2. Test có cần bean từ module khác không? Nếu không, giữ `STANDALONE` và mock dependency ngoài.
-3. Nếu cần tích hợp trực tiếp với module phụ thuộc, dùng `DIRECT_DEPENDENCIES`.
-4. Chỉ dùng `ALL_DEPENDENCIES` khi luồng cần kiểm tra thực sự đi qua toàn bộ cây dependency.
-5. Nếu cần xác minh event hoặc state change bất đồng bộ, dùng `Scenario`.
-6. Nếu dùng `Scenario`, thiết kế timeout và cleanup cho side effect transaction.
-7. Giữ architecture test riêng để xác minh module graph bằng `ApplicationModules.verify()`.
+1. Does the test need to exercise real beans inside a module? If yes, place the class in the module package and use `@ApplicationModuleTest`.
+2. Does the test need beans from other modules? If not, keep `STANDALONE` and mock external dependencies.
+3. If you need direct integration with dependent modules, use `DIRECT_DEPENDENCIES`.
+4. Only use `ALL_DEPENDENCIES` when the flow under test genuinely traverses the entire dependency tree.
+5. If you need to verify asynchronous events or state changes, use `Scenario`.
+6. If using `Scenario`, design timeouts and cleanup for transactional side effects.
+7. Keep a separate architecture test to verify the module graph using `ApplicationModules.verify()`.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-`@ApplicationModuleTest` dùng application module model để xác định module chứa test và giới hạn Spring test context theo package của module đó. `STANDALONE` chỉ khởi tạo module hiện tại; `DIRECT_DEPENDENCIES` thêm dependency trực tiếp; `ALL_DEPENDENCIES` thêm toàn bộ cây dependency. Khi module có bean tham chiếu module ngoài phạm vi bootstrap, hãy mock bằng `@MockitoBean` hoặc mở rộng phạm vi một cách có chủ đích. Dùng `Scenario` để kích hoạt event hoặc bean invocation, chờ event/state change và xác minh kết quả. Vì stimulus chạy trong transaction mới, dữ liệu phát sinh không tự rollback; hãy cleanup rõ ràng. Kết hợp module integration test với architecture test để kiểm tra cả cấu trúc lẫn hành vi.
+`@ApplicationModuleTest` uses the application module model to identify the module containing the test and restrict the Spring test context to that module's package. `STANDALONE` bootstraps only the current module; `DIRECT_DEPENDENCIES` adds direct dependencies; `ALL_DEPENDENCIES` adds the entire dependency tree. When a module has beans referencing modules outside the bootstrap scope, mock them with `@MockitoBean` or intentionally expand the scope. Use `Scenario` to trigger events or bean invocations, wait for events or state changes, and verify outcomes. Because stimuli run in a new transaction, generated data does not automatically roll back; clean it up explicitly. Combine module integration tests with architecture tests to verify both structure and behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2.0 – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith 2.2.0 API – `ApplicationModuleTest`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/ApplicationModuleTest.html)

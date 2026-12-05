@@ -1,56 +1,56 @@
-# Checklist tương thích client cho API Spring HATEOAS
+# Client Compatibility Checklist for Spring HATEOAS APIs
 
-Một API HATEOAS tương thích khi client hiện tại vẫn có thể đọc representation, khám phá relation và thực hiện các luồng nghiệp vụ đã cam kết sau khi server được cập nhật. Việc giữ nguyên URL chưa đủ để bảo đảm tương thích: đổi media type, relation name, cấu trúc embedded resource, kiểu dữ liệu, affordance hoặc điều kiện xuất hiện của link đều có thể làm client cũ hỏng.
+A HATEOAS API is compatible when existing clients can still read representations, discover relations, and complete committed business workflows after the server is updated. Keeping URLs unchanged is not enough to guarantee compatibility: changing media types, relation names, embedded resource structures, data types, affordances, or link visibility conditions can all break older clients.
 
-Checklist này dùng trước khi phát hành một thay đổi Spring HATEOAS. Nó giúp đội phát triển xác định phần nào của contract đang thay đổi, client nào có thể bị ảnh hưởng, test nào cần chạy và cách triển khai chuyển đổi an toàn. Trọng tâm là hành vi quan sát được qua HTTP: status, headers, media type, payload và hypermedia controls.
+Use this checklist before releasing a Spring HATEOAS change. It helps development teams identify which parts of the contract are changing, which clients might be impacted, which tests to run, and how to roll out transitions safely. The focus is on behavior observable over HTTP: statuses, headers, media types, payloads, and hypermedia controls.
 
-## 1. Xác định contract mà client đang sử dụng
+## 1. Identify the Contract Clients Rely On
 
-Trước khi đánh giá một thay đổi, hãy lập danh sách những điều client thực sự phụ thuộc:
+Before evaluating a change, list what clients actually depend on:
 
-- Entry point và cách client lấy URI bắt đầu.
-- Media type trong Accept và Content-Type.
-- Payload fields, kiểu dữ liệu và quy tắc null/omitted.
-- Relation names trong _links và _embedded.
-- Ý nghĩa của từng relation và điều kiện xuất hiện.
-- URI template, biến, default và quy tắc encoding.
-- Pagination, sorting và filtering.
-- Affordance hoặc form template, nếu API có công bố.
-- HTTP status, Problem Details và error codes.
-- Authentication, authorization và link visibility.
-- Cache validators, cache directives và các header khác.
+- Entry point and how clients obtain starting URIs.
+- Media types in Accept and Content-Type.
+- Payload fields, data types, and null/omitted rules.
+- Relation names in _links and _embedded.
+- Meaning of each relation and conditions under which it appears.
+- URI templates, variables, defaults, and encoding rules.
+- Pagination, sorting, and filtering.
+- Affordances or form templates, if advertised by the API.
+- HTTP statuses, Problem Details, and error codes.
+- Authentication, authorization, and link visibility.
+- Cache validators, cache directives, and other headers.
 
-Không nên chỉ đọc controller mapping để kết luận contract. Một client hypermedia có thể không gọi trực tiếp mọi endpoint; nó có thể bắt đầu từ một link rồi theo nhiều relation qua các resource. Hãy kiểm tra các response thực tế và luồng traversal mà consumer đang chạy.
+Do not conclude the contract solely by reading controller mappings. A hypermedia client may not call every endpoint directly; it may start from one link and follow multiple relations across resources. Inspect actual responses and the traversal flows consumers execute.
 
-## 2. Phân loại mức độ tương thích
+## 2. Classify Compatibility Levels
 
-Có thể dùng các mức sau để đánh giá thay đổi:
+The following levels can be used to evaluate changes:
 
-| Mức | Ý nghĩa | Ví dụ |
+| Level | Meaning | Examples |
 | --- | --- | --- |
-| Tương thích bổ sung | Client cũ tiếp tục hoạt động nếu bỏ qua thông tin chưa biết. | Thêm một relation tùy chọn mới hoặc field optional mới. |
-| Có điều kiện | An toàn nếu client tuân thủ contract và không giả định điều chưa cam kết. | Thêm embedded relation hoặc thay đổi thứ tự field JSON. |
-| Phá vỡ tương thích | Client đang dựa vào contract cũ có thể không hoạt động. | Xóa relation bắt buộc, đổi tên field, đổi media type hoặc đổi semantics relation. |
-| Chưa xác định | Chưa có bằng chứng về hành vi consumer. | Thay đổi serializer hoặc thư viện hypermedia mà chưa có contract test. |
+| Additive compatible | Older clients continue working if they ignore unknown information. | Adding a new optional relation or new optional field. |
+| Conditional | Safe if clients follow the contract and do not assume uncommitted behavior. | Adding an embedded relation or changing JSON field order. |
+| Breaking | Clients relying on the old contract may stop working. | Removing a required relation, renaming a field, changing media type, or changing relation semantics. |
+| Unknown | No evidence of consumer behavior yet. | Changing serializers or hypermedia libraries without contract tests. |
 
-Một thay đổi chỉ được coi là tương thích bổ sung khi consumer được thiết kế để chịu được thông tin mới. Client dùng schema đóng, so sánh toàn bộ JSON hoặc từ chối relation lạ có thể bị ảnh hưởng ngay cả khi server chỉ thêm một field.
+A change is considered additive compatible only when consumers are designed to tolerate new information. Clients using closed schemas, comparing full JSON payloads, or rejecting unknown relations can break even if the server only adds a single field.
 
-## 3. Checklist media type và content negotiation
+## 3. Media Type and Content Negotiation Checklist
 
-Media type là một phần của contract. Kiểm tra các điểm sau:
+Media types are part of the contract. Check the following:
 
-- [ ] Client gửi đúng Accept header đã được tài liệu hóa.
-- [ ] Response dùng Content-Type phù hợp với representation thực tế.
-- [ ] HAL JSON được công bố là application/hal+json.
-- [ ] Nếu API hỗ trợ nhiều media type, mỗi media type có schema và semantics riêng.
-- [ ] Hành vi khi Accept không được hỗ trợ đã rõ, thường là 406 Not Acceptable.
-- [ ] Không vô tình đổi hành vi application/json nhận HAL do thay cấu hình Spring Boot.
-- [ ] Client không suy luận media type chỉ từ việc body có field _links.
-- [ ] Test bao phủ từng media type mà API cam kết.
+- [ ] Clients send the documented Accept header.
+- [ ] Responses use a Content-Type matching the actual representation.
+- [ ] HAL JSON is advertised as application/hal+json.
+- [ ] If the API supports multiple media types, each has its own documented schema and semantics.
+- [ ] Behavior for unsupported Accept headers is clear, typically 406 Not Acceptable.
+- [ ] application/json behavior receiving HAL is not accidentally altered by Spring Boot configuration changes.
+- [ ] Clients do not infer media type solely from the presence of a _links field in the body.
+- [ ] Tests cover every media type committed by the API.
 
-Spring Boot có thể cấu hình application/json như media type mặc định để trả HAL trong một số cấu hình Spring HATEOAS. Nếu thay đổi thuộc tính use-hal-as-default-json-media-type hoặc HypermediaMappingInformation, cần đánh giá lại negotiation và kiểm tra consumer. Đừng đổi property chỉ để làm test pass mà không xác định hành vi trước và sau.
+Spring Boot may configure `application/json` as a default media type returning HAL in certain Spring HATEOAS setups. If changing `use-hal-as-default-json-media-type` or `HypermediaMappingInformation`, re-evaluate negotiation and check consumers. Do not flip properties just to make tests pass without verifying before-and-after behavior.
 
-Ví dụ test xác nhận HAL:
+Example test verifying HAL:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -60,42 +60,42 @@ mockMvc.perform(get("/api/orders")
             MediaTypes.HAL_JSON));
 ~~~
 
-Nếu API chỉ hỗ trợ HAL, thêm test với một media type không được hỗ trợ để khóa hành vi 406. Nếu application/json vẫn được hỗ trợ, test phải ghi nhận hành vi đó thay vì giả định luôn bị từ chối.
+If the API supports only HAL, add a test with an unsupported media type to lock down the 406 behavior. If `application/json` remains supported, tests must record that behavior rather than assuming it is always rejected.
 
-## 4. Checklist payload fields và schema
+## 4. Payload Fields and Schema Checklist
 
-Đối với phần dữ liệu resource:
+For resource data:
 
-- [ ] Field bắt buộc vẫn tồn tại.
-- [ ] Field không bị đổi tên hoặc chuyển vị trí ngoài kế hoạch.
-- [ ] Kiểu dữ liệu không thay đổi âm thầm, ví dụ number thành string.
-- [ ] Đơn vị và ý nghĩa của số liệu không thay đổi.
-- [ ] Quy tắc null, omitted và default được giữ ổn định.
-- [ ] Field mới là optional hoặc có default tương thích.
-- [ ] Không xóa field mà client đã sử dụng.
-- [ ] Không đưa field nội bộ, PII hoặc dữ liệu nhạy cảm vào response.
-- [ ] Field không bị đổi semantics trong khi vẫn giữ nguyên tên.
+- [ ] Required fields remain present.
+- [ ] Fields are not unexpectedly renamed or relocated.
+- [ ] Data types do not silently change, e.g., number to string.
+- [ ] Units and meanings of numeric values remain unchanged.
+- [ ] Null, omitted, and default rules remain stable.
+- [ ] New fields are optional or have compatible defaults.
+- [ ] Fields already used by clients are not removed.
+- [ ] Internal fields, PII, or sensitive data are not introduced into responses.
+- [ ] Fields do not change semantics while keeping the same name.
 
-Thêm một field thường có thể tương thích với client linh hoạt, nhưng có thể phá client dùng generated model nghiêm ngặt hoặc schema đóng. Xóa field, đổi kiểu, đổi đơn vị hoặc đổi ý nghĩa thường là breaking change.
+Adding a field is usually compatible with flexible clients, but can break clients using strict generated models or closed schemas. Removing a field, changing types, changing units, or altering semantics is typically a breaking change.
 
-Không dùng ví dụ JSON làm schema duy nhất. Tài liệu cần mô tả kiểu, required/optional, giá trị có thể có và ý nghĩa nghiệp vụ. Nếu API dùng OpenAPI, cập nhật schema và kiểm tra response thực tế so với schema.
+Do not rely on JSON examples as the sole schema. Documentation must specify types, required/optional status, possible values, and business meaning. If the API uses OpenAPI, update schemas and validate actual responses against them.
 
-## 5. Checklist relation names và semantics
+## 5. Relation Names and Semantics Checklist
 
-Relation là vocabulary điều hướng mà client dùng để khám phá API. Kiểm tra:
+Relations form the navigation vocabulary clients use to discover the API. Check:
 
-- [ ] Relation bắt buộc vẫn xuất hiện ở đúng resource/collection.
-- [ ] Relation giữ nguyên spelling và URI identity.
-- [ ] Relation vẫn trỏ tới cùng loại target và giữ semantics đã công bố.
-- [ ] Relation tùy chọn có điều kiện xuất hiện rõ ràng.
-- [ ] Relation không bị đổi nghĩa chỉ vì endpoint được refactor.
-- [ ] Relation extension dùng URI ổn định hoặc CURIE đã tài liệu hóa.
-- [ ] IANA relation được dùng đúng semantics đã đăng ký.
-- [ ] Client xử lý được relation chưa biết.
+- [ ] Required relations still appear on the right resources/collections.
+- [ ] Relations keep their exact spelling and URI identity.
+- [ ] Relations still point to the same target type and retain published semantics.
+- [ ] Optional relations have clear appearance conditions.
+- [ ] Relations do not change meaning just because endpoints are refactored.
+- [ ] Extension relations use stable URIs or documented CURIEs.
+- [ ] IANA relations are used according to their registered semantics.
+- [ ] Clients handle unknown relations gracefully.
 
-Đổi relation name là breaking change với client đang tìm relation cũ. Thêm relation mới thường là thay đổi bổ sung nếu client bỏ qua relation không biết. Tái sử dụng relation cũ cho mục đích khác còn nguy hiểm hơn đổi tên vì client có thể tiếp tục theo link nhưng thực hiện sai hành động.
+Renaming a relation is a breaking change for clients looking up the old relation. Adding a new relation is usually additive if clients ignore unknown relations. Reusing an old relation for a different purpose is even riskier than renaming because clients may keep following the link while executing the wrong action.
 
-Ví dụ contract test cho relation:
+Example contract test for a relation:
 
 ~~~java
 mockMvc.perform(get("/api")
@@ -104,111 +104,111 @@ mockMvc.perform(get("/api")
     .andExpect(jsonPath("$._links.orders.href").exists());
 ~~~
 
-Nếu API đổi từ orders sang purchases, không nên sửa test để chấp nhận thay đổi mà chưa có migration plan cho consumer.
+If the API changes from `orders` to `purchases`, do not simply update the test to accept the change without a consumer migration plan.
 
-## 6. Checklist HAL links
+## 6. HAL Links Checklist
 
-Đối với từng relation trong _links:
+For each relation in `_links`:
 
-- [ ] href hợp lệ và có thể truy cập trong môi trường tương ứng.
-- [ ] Target trả về media type được tài liệu hóa.
-- [ ] self trỏ tới resource/representation hiện tại.
-- [ ] Link không phụ thuộc hostname hard-code của môi trường phát triển.
-- [ ] Link được tạo theo request context và forwarded headers đúng cách.
-- [ ] Relation có nhiều link được client xử lý đúng nếu contract cho phép.
-- [ ] Thuộc tính templated phản ánh chính xác URI template.
-- [ ] type, title, hreflang, profile hoặc deprecation có ý nghĩa đúng nếu được sử dụng.
-- [ ] Link không chứa token, secret hoặc dữ liệu cá nhân trong query string.
-- [ ] Client theo href được server công bố, không tự ghép URL theo route nội bộ.
+- [ ] href is valid and reachable in the corresponding environment.
+- [ ] Target returns the documented media type.
+- [ ] self points to the current resource/representation.
+- [ ] Links do not depend on hard-coded development hostnames.
+- [ ] Links are generated properly from request context and forwarded headers.
+- [ ] Multi-link relations are handled properly by clients if permitted by the contract.
+- [ ] The templated attribute accurately reflects URI templates.
+- [ ] type, title, hreflang, profile, or deprecation carry accurate meaning if used.
+- [ ] Links do not contain tokens, secrets, or personal data in query strings.
+- [ ] Clients follow server-advertised hrefs rather than assembling URLs from internal routes.
 
-Đổi host hoặc base path không nhất thiết là breaking change nếu client theo href. Nhưng link sai scheme, thiếu context path hoặc trỏ tới route cũ là lỗi runtime. Test nên kiểm tra target theo cách phù hợp với môi trường, tránh hard-code localhost hoặc hostname production.
+Changing host or base path is not necessarily a breaking change if clients follow hrefs. However, links with the wrong scheme, missing context path, or pointing to old routes are runtime bugs. Tests should verify targets in an environment-appropriate way, avoiding hard-coded localhost or production hostnames.
 
-## 7. Checklist URI template
+## 7. URI Template Checklist
 
-Nếu API công bố link templated:
+If the API advertises templated links:
 
-- [ ] Link có templated = true.
-- [ ] Cú pháp URI template hợp lệ.
-- [ ] Tên biến và semantics không đổi.
-- [ ] Kiểu dữ liệu, default và giới hạn được tài liệu hóa.
-- [ ] Quy tắc encoding được kiểm tra với ký tự đặc biệt.
-- [ ] Biến optional có thể bỏ qua đúng cách.
-- [ ] Server xử lý giá trị thiếu, sai định dạng và ngoài giới hạn nhất quán.
-- [ ] Client dùng URI Template expansion thay vì nối query string thủ công.
+- [ ] Link has templated = true.
+- [ ] URI template syntax is valid.
+- [ ] Variable names and semantics remain unchanged.
+- [ ] Data types, defaults, and bounds are documented.
+- [ ] Encoding rules are tested with special characters.
+- [ ] Optional variables can be omitted cleanly.
+- [ ] Server handles missing, malformed, and out-of-bounds values consistently.
+- [ ] Clients use URI Template expansion instead of manual query string concatenation.
 
-Đổi tên biến template có thể làm client không mở rộng được URI. Đổi default cũng có thể thay đổi kết quả tìm kiếm mà không làm request thất bại. Vì vậy, default, sort order và filter semantics đều là phần contract cần version hoặc migration khi thay đổi.
+Renaming a template variable can prevent clients from expanding the URI. Changing defaults can also alter search results without failing the request. Therefore, defaults, sort orders, and filter semantics are all contract elements requiring versioning or migration when changed.
 
-## 8. Checklist embedded resources và collection relation
+## 8. Embedded Resources and Collection Relations Checklist
 
-HAL phân biệt link và embedded resource. Với mỗi collection:
+HAL distinguishes between links and embedded resources. For each collection:
 
-- [ ] Tên relation trong _embedded ổn định.
-- [ ] Mỗi item có payload schema được tài liệu hóa.
-- [ ] Embedded item có links cần thiết nếu contract yêu cầu.
-- [ ] Quan hệ chỉ được embed khi API công bố hỗ trợ.
-- [ ] Không chuyển association link thành embedded payload mà không đánh giá payload size và privacy.
-- [ ] Không xóa embedded resource mà client đang dùng.
-- [ ] Embedded collection lớn có giới hạn hoặc pagination riêng.
-- [ ] Authorization áp dụng cho embedded data như với resource độc lập.
+- [ ] Relation names inside _embedded are stable.
+- [ ] Each item has a documented payload schema.
+- [ ] Embedded items have required links if mandated by the contract.
+- [ ] Relationships are embedded only when the API explicitly documents support.
+- [ ] Association links are not converted to embedded payloads without evaluating payload size and privacy.
+- [ ] Embedded resources actively used by clients are not removed.
+- [ ] Large embedded collections have limits or dedicated pagination.
+- [ ] Authorization applies to embedded data just as it does to standalone resources.
 
-Tên collection relation có thể được cấu hình qua @Relation(itemRelation, collectionRelation). Đổi collectionRelation có thể phá client đang đọc _embedded.orders dù URL collection vẫn không đổi.
+Collection relation names can be configured via `@Relation(itemRelation, collectionRelation)`. Changing `collectionRelation` can break clients reading `_embedded.orders` even if the collection URL stays unchanged.
 
-Thêm embedded data có thể làm tăng payload và lộ dữ liệu mà consumer trước đó không nhận. Vì vậy, một thay đổi additive về schema vẫn cần security review và payload budget check.
+Adding embedded data can inflate payloads and expose data consumers did not previously receive. Therefore, an additive schema change still requires security review and a payload budget check.
 
-## 9. Checklist pagination, sorting và filtering
+## 9. Pagination, Sorting, and Filtering Checklist
 
-Đối với paged resource:
+For paged resources:
 
-- [ ] Relation self, first, prev, next và last xuất hiện đúng vị trí.
-- [ ] Client không giả định prev luôn có mặt ở trang đầu.
-- [ ] Client không giả định next luôn có mặt ở trang cuối.
-- [ ] Page index và default page size được giữ ổn định.
-- [ ] Maximum page size không bị giảm bất ngờ.
-- [ ] Sort fields và hướng mặc định được tài liệu hóa.
-- [ ] Filter parameters được giữ trong pagination links.
-- [ ] totalElements và totalPages có semantics nhất quán.
-- [ ] Nếu chuyển từ Page sang Slice/cursor, client được thông báo về thay đổi metadata.
+- [ ] self, first, prev, next, and last relations appear in the right positions.
+- [ ] Clients do not assume prev is always present on the first page.
+- [ ] Clients do not assume next is always present on the last page.
+- [ ] Page indexing and default page size remain stable.
+- [ ] Maximum page size is not unexpectedly reduced.
+- [ ] Sort fields and default directions are documented.
+- [ ] Filter parameters are preserved in pagination links.
+- [ ] totalElements and totalPages retain consistent semantics.
+- [ ] If switching from Page to Slice/cursor, clients are notified of metadata changes.
 
-Không yêu cầu mọi response đều phải có đủ first/prev/next/last. Relation điều hướng phụ thuộc vị trí trang và khả năng của server. Client nên kiểm tra link trước khi hiển thị hoặc theo nó.
+Do not require every response to include all of `first`/`prev`/`next`/`last`. Navigation relations depend on page position and server capabilities. Clients should check whether a link exists before rendering or following it.
 
-Nếu server đổi thứ tự mặc định hoặc cách tính total, client có thể vẫn parse JSON nhưng kết quả nghiệp vụ thay đổi. Đây là behavioral compatibility cần kiểm thử bằng fixture dữ liệu có thứ tự và filter rõ ràng.
+If the server changes default ordering or how totals are calculated, clients might still parse the JSON while business outcomes change. This is behavioral compatibility that must be tested with fixtures having explicit ordering and filters.
 
-## 10. Checklist affordances và action contracts
+## 10. Affordances and Action Contracts Checklist
 
-Nếu API công bố affordance hoặc HAL-FORMS:
+If the API advertises affordances or HAL-FORMS:
 
-- [ ] Action relation/template name ổn định.
-- [ ] HTTP method không đổi ngoài kế hoạch.
-- [ ] Target URI và request Content-Type chính xác.
-- [ ] Property names, types và required flags giữ contract.
-- [ ] Validation constraints được tài liệu hóa.
-- [ ] Response status và body của action được mô tả.
-- [ ] Điều kiện xuất hiện action theo state/authorization rõ ràng.
-- [ ] Client hiểu action có thể vắng mặt.
-- [ ] Server vẫn kiểm tra quyền và trạng thái khi nhận request.
+- [ ] Action relation/template names are stable.
+- [ ] HTTP methods do not change unexpectedly.
+- [ ] Target URIs and request Content-Type are accurate.
+- [ ] Property names, types, and required flags preserve the contract.
+- [ ] Validation constraints are documented.
+- [ ] Action response status and body are described.
+- [ ] Conditions for action appearance by state/authorization are clear.
+- [ ] Clients understand actions may be absent.
+- [ ] Server still checks permissions and state upon receiving requests.
 
-Một affordance mới thường là bổ sung, nhưng nếu client thấy affordance đó rồi gửi request không tương thích, contract action chưa hoàn chỉnh. Đổi method POST thành DELETE, đổi property hoặc đổi target có thể phá consumer dù relation name vẫn giữ nguyên.
+A new affordance is usually additive, but if clients discover that affordance and send incompatible requests, the action contract is incomplete. Changing `POST` to `DELETE`, altering properties, or changing targets can break consumers even when the relation name stays the same.
 
-HAL và HAL-FORMS có media type khác nhau. Không thêm _templates vào HAL JSON rồi giả định mọi client HAL đều hiểu form metadata. Tài liệu hóa chính xác media type và cấu trúc được dùng.
+HAL and HAL-FORMS have different media types. Do not add `_templates` to plain HAL JSON assuming every HAL client understands form metadata. Document the exact media type and structure used.
 
-## 11. Checklist error representation
+## 11. Error Representation Checklist
 
-Lỗi là một phần của API contract:
+Errors are part of the API contract:
 
-- [ ] HTTP status phản ánh đúng semantics.
-- [ ] Content-Type là application/problem+json nếu dùng RFC 9457.
-- [ ] type URI ổn định cho từng problem type.
-- [ ] code extension giữ spelling và ý nghĩa.
-- [ ] status trong body khớp HTTP status.
-- [ ] instance phân biệt occurrence khi được cung cấp.
-- [ ] title/detail không được client dùng làm khóa logic.
-- [ ] Validation errors có schema và pointer ổn định.
-- [ ] help/describedby links trỏ tới tài liệu đúng.
-- [ ] Không lộ stack trace, SQL, secret hoặc PII.
+- [ ] HTTP status accurately reflects semantics.
+- [ ] Content-Type is application/problem+json if using RFC 9457.
+- [ ] type URI is stable per problem type.
+- [ ] code extension keeps spelling and meaning.
+- [ ] status in body matches HTTP status.
+- [ ] instance distinguishes occurrences when provided.
+- [ ] title/detail are not used by clients as logic keys.
+- [ ] Validation errors have a stable schema and pointers.
+- [ ] help/describedby links point to accurate documentation.
+- [ ] No stack traces, SQL, secrets, or PII are exposed.
 
-Đổi mã lỗi hoặc type URI có thể phá client đang phân nhánh theo các giá trị đó. Thay đổi câu chữ title/detail thường ít ảnh hưởng hơn nếu client tuân thủ contract và không parse văn bản.
+Changing error codes or type URIs can break clients branching on those values. Changing `title`/`detail` wording is usually less impactful if clients follow the contract and do not parse prose text.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -223,54 +223,54 @@ Content-Type: application/problem+json
 }
 ~~~
 
-## 12. Checklist authorization và link visibility
+## 12. Authorization and Link Visibility Checklist
 
-Hypermedia có thể giúp client biết action nào đang được công bố, nhưng link visibility không phải cơ chế bảo vệ duy nhất:
+Hypermedia helps clients know which actions are advertised, but link visibility is not the sole protection mechanism:
 
-- [ ] Resource chỉ hiển thị cho principal được phép đọc.
-- [ ] Action link chỉ xuất hiện theo policy công khai.
-- [ ] Quyền được kiểm tra lại khi client gọi action URI.
-- [ ] Không dựa vào việc client không thấy link để bỏ qua server-side authorization.
-- [ ] Embedded resource không tiết lộ dữ liệu vượt quyền.
-- [ ] Response theo người dùng không bị chia sẻ qua public cache.
-- [ ] Link và error response không tiết lộ resource existence trái chính sách.
-- [ ] Test có principal khác nhau để kiểm tra relation visibility.
+- [ ] Resources are visible only to principals authorized to read them.
+- [ ] Action links appear only according to published policy.
+- [ ] Permissions are re-verified when clients call action URIs.
+- [ ] Absence of links is never relied upon to skip server-side authorization.
+- [ ] Embedded resources do not leak unauthorized data.
+- [ ] User-specific responses are not shared via public caches.
+- [ ] Links and error responses do not leak resource existence against policy.
+- [ ] Tests include different principals to verify relation visibility.
 
-Ví dụ, người dùng A có thể thấy relation cancel cho order của mình, còn người dùng B không thấy. Nếu cả hai response bị dùng chung cache key, người dùng B có thể nhận representation chứa action link của A. Cache policy phải tính tới authorization context.
+For example, user A might see a `cancel` relation for their order, while user B does not. If both responses share the same cache key, user B could receive a representation containing A's action link. Caching policy must account for authorization context.
 
-## 13. Checklist cache và HTTP headers
+## 13. Caching and HTTP Headers Checklist
 
-Khi representation chứa link động, cache cần được đánh giá cẩn thận:
+When representations contain dynamic links, caching must be evaluated carefully:
 
-- [ ] Vary header phản ánh các request headers làm thay đổi representation, ví dụ Accept hoặc Accept-Language.
-- [ ] Cache-Control phù hợp với dữ liệu công khai hay cá nhân hóa.
-- [ ] ETag/Last-Modified thay đổi khi representation thay đổi theo contract.
-- [ ] Link theo quyền không lọt vào shared cache.
-- [ ] Host/context path trong link được xử lý đúng qua proxy.
-- [ ] Cache invalidation xảy ra khi resource state hoặc collection membership thay đổi.
-- [ ] Response 304 vẫn được client xử lý đúng theo HTTP semantics.
+- [ ] Vary header reflects request headers that alter the representation, e.g., Accept or Accept-Language.
+- [ ] Cache-Control suits public vs. personalized data.
+- [ ] ETag/Last-Modified change when the representation changes per contract.
+- [ ] Permission-dependent links do not enter shared caches.
+- [ ] Host/context path in links is handled properly behind proxies.
+- [ ] Cache invalidation occurs when resource state or collection membership changes.
+- [ ] 304 responses are still handled properly by clients per HTTP semantics.
 
-Nếu affordance thay đổi theo trạng thái hoặc quyền, representation có thể khác dù payload business fields giống nhau. ETag phải phản ánh biến thể được cache. Không tạo một ETag chỉ dựa trên database row nếu hypermedia controls có thể khác theo principal.
+If affordances change by state or permissions, representations can differ even when business payload fields are identical. ETags must reflect the cached variant. Never generate an ETag solely from a database row if hypermedia controls vary by principal.
 
-## 14. Checklist versioning và deprecation
+## 14. Versioning and Deprecation Checklist
 
-Trước khi loại bỏ relation, field hoặc action:
+Before removing a relation, field, or action:
 
-- [ ] Xác định consumer đang dùng phần tử cũ.
-- [ ] Có replacement relation/field/action rõ ràng.
-- [ ] Công bố deprecation và migration guidance.
-- [ ] Có thời gian chuyển đổi phù hợp với vòng đời client.
-- [ ] Nếu cần, cung cấp cả relation cũ và mới trong giai đoạn chuyển tiếp.
-- [ ] Có telemetry hoặc feedback để biết client còn dùng contract cũ không.
-- [ ] Xóa phần tử cũ sau khi hết thời gian hỗ trợ đã cam kết.
+- [ ] Identify consumers using the legacy element.
+- [ ] Provide a clear replacement relation/field/action.
+- [ ] Announce deprecation and migration guidance.
+- [ ] Allow a transition window matching client lifecycles.
+- [ ] If needed, serve both old and new relations during the transition period.
+- [ ] Collect telemetry or feedback to see if clients still use the old contract.
+- [ ] Remove the legacy element after the committed support window expires.
 
-Không phải mọi thay đổi đều cần tăng major version. Nhưng một thay đổi phá vỡ semantics cần có versioning hoặc migration strategy rõ ràng. Version có thể nằm trong URI, media type/profile hoặc cơ chế khác của API; điều quan trọng là client biết contract nào đang được áp dụng.
+Not every change requires a major version bump. However, any semantics-breaking change requires a clear versioning or migration strategy. Versions may live in URIs, media types/profiles, or other API mechanisms; what matters is that clients know which contract applies.
 
-Thuộc tính deprecation trên HAL link có thể trỏ tới tài liệu giải thích việc deprecated. Nó không tự thay thế kế hoạch truyền thông và migration.
+The `deprecation` property on a HAL link can point to documentation explaining the deprecation. It does not by itself replace a communication and migration plan.
 
-## 15. Kiểm thử producer contract với MockMvc
+## 15. Producer Contract Testing with MockMvc
 
-Producer test kiểm tra server đang phát hành đúng contract. Ví dụ:
+Producer tests verify the server emits the expected contract. Example:
 
 ~~~java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -284,111 +284,111 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.orders.href").exists());
 ~~~
 
-Test này xác nhận field và relation bắt buộc. Với relation tùy chọn, tạo fixture cho cả trường hợp link có mặt và vắng mặt. Không chỉ kiểm tra JSON path tồn tại; khi quan trọng, hãy theo href và xác nhận target trả status/media type đúng.
+This test verifies required fields and relations. For optional relations, create fixtures for both link-present and link-absent cases. Do not only check that a JSON path exists; when critical, follow the href and verify the target returns the expected status/media type.
 
-## 16. Kiểm thử client traversal thay vì chỉ kiểm tra JSON snapshot
+## 16. Testing Client Traversal Rather Than Only JSON Snapshots
 
-Một consumer hypermedia nên được kiểm tra bằng hành trình:
+A hypermedia consumer should be tested by journey:
 
-1. Gọi entry point.
-2. Tìm relation orders.
-3. Lấy href từ link.
-4. Gọi collection bằng href đó.
-5. Tìm item trong _embedded.orders.
-6. Lấy self href của item.
-7. Gọi resource detail.
-8. Nếu cancel xuất hiện, đọc action contract và thực hiện request hợp lệ.
+1. Call the entry point.
+2. Locate the orders relation.
+3. Extract href from the link.
+4. Call the collection using that href.
+5. Locate an item in _embedded.orders.
+6. Extract the item's self href.
+7. Call the resource detail.
+8. If cancel appears, read the action contract and execute a valid request.
 
-Test như vậy chứng minh relation và target hoạt động cùng nhau. Snapshot toàn bộ JSON dễ bị nhiễu bởi host, ID, timestamp hoặc thứ tự field, và thường không chứng minh client có thể điều hướng.
+Such tests prove relations and targets work together. Full JSON snapshots are easily disrupted by hosts, IDs, timestamps, or field ordering, and rarely prove that clients can navigate.
 
-Client nên bỏ qua relation và extension field chưa biết. Một test consumer có thể thêm một relation lạ vào fixture rồi xác nhận client vẫn đọc được orders và self. Đây là cách kiểm tra khả năng mở rộng của hypermedia parser.
+Clients should ignore unknown relations and extension fields. A consumer test can inject an unfamiliar relation into a fixture and verify the client still reads `orders` and `self`. This checks the extensibility of the hypermedia parser.
 
-## 17. Ma trận tương thích cho thay đổi thường gặp
+## 17. Compatibility Matrix for Common Changes
 
-| Thay đổi | Rủi ro mặc định | Hành động trước release |
+| Change | Default risk | Pre-release action |
 | --- | --- | --- |
-| Thêm field optional | Thấp đến trung bình | Kiểm tra client chịu unknown field và schema không đóng. |
-| Xóa/đổi tên field | Cao | Version hoặc migration; tìm consumer sử dụng. |
-| Đổi kiểu/đơn vị field | Cao | Tạo field mới hoặc version contract. |
-| Thêm relation optional | Thấp | Kiểm tra client bỏ qua relation chưa biết. |
-| Xóa relation đang dùng | Cao | Thêm replacement và giai đoạn deprecation. |
-| Đổi relation semantics | Rất cao | Tạo relation mới; không tái sử dụng tên cũ. |
-| Đổi host/base path | Trung bình | Kiểm tra href và forwarded headers; client phải theo link. |
-| Đổi URI template variable | Cao | Giữ biến cũ hoặc version/migrate template. |
-| Thay Page bằng Slice | Cao nếu client cần totals | Công bố thay đổi page metadata và navigation. |
-| Thêm embedded resource | Trung bình | Kiểm tra payload size, authorization và schema. |
-| Đổi action method/input | Cao | Version action contract và kiểm thử consumer. |
-| Đổi error code/type | Cao | Giữ mapping cũ hoặc công bố migration. |
-| Đổi Content-Type | Rất cao | Kiểm tra Accept negotiation và client parser. |
-| Thay điều kiện xuất hiện link | Trung bình đến cao | Đánh giá workflow client và policy; test theo state. |
+| Add optional field | Low to medium | Verify clients tolerate unknown fields and schemas are not closed. |
+| Remove/rename field | High | Version or migrate; identify affected consumers. |
+| Change field type/unit | High | Introduce a new field or version the contract. |
+| Add optional relation | Low | Verify clients ignore unknown relations. |
+| Remove actively used relation | High | Add replacement and deprecation window. |
+| Change relation semantics | Very high | Create a new relation; do not reuse the old name. |
+| Change host/base path | Medium | Check hrefs and forwarded headers; clients must follow links. |
+| Change URI template variable | High | Keep old variables or version/migrate template. |
+| Replace Page with Slice | High if clients need totals | Announce page metadata and navigation changes. |
+| Add embedded resource | Medium | Check payload size, authorization, and schema. |
+| Change action method/input | High | Version action contract and test consumers. |
+| Change error code/type | High | Keep legacy mapping or announce migration. |
+| Change Content-Type | Very high | Verify Accept negotiation and client parsers. |
+| Change link appearance condition | Medium to high | Evaluate client workflows and policies; test by state. |
 
-Mức rủi ro chỉ là mặc định. Một consumer cụ thể có thể nhạy hơn nhiều nếu nó giả định field, relation hoặc link luôn có mặt. Dùng telemetry và contract tests để xác định rủi ro thực tế.
+Risk levels are defaults only. A specific consumer can be far more sensitive if it assumes a field, relation, or link is always present. Use telemetry and contract tests to assess real risk.
 
-## 18. Quy trình review trước khi phát hành
+## 18. Pre-Release Review Workflow
 
-Có thể áp dụng trình tự:
+The following sequence can be applied:
 
-1. Mô tả thay đổi ở cấp contract: field, relation, media type, action, error hoặc header.
-2. So sánh response trước/sau bằng fixture đại diện.
-3. Phân loại thay đổi additive, conditional, breaking hoặc unknown.
-4. Xác định consumer và luồng traversal bị ảnh hưởng.
-5. Cập nhật relation catalog, OpenAPI và ví dụ response.
-6. Chạy producer contract tests và consumer traversal tests.
-7. Kiểm tra authorization, cache, payload size và error handling.
-8. Chuẩn bị migration/deprecation nếu có breaking change.
-9. Phát hành theo chiến lược rollout phù hợp.
-10. Theo dõi lỗi client và tỷ lệ sử dụng relation cũ sau release.
+1. Describe changes at contract level: fields, relations, media types, actions, errors, or headers.
+2. Compare before/after responses using representative fixtures.
+3. Classify changes as additive, conditional, breaking, or unknown.
+4. Identify affected consumers and traversal flows.
+5. Update relation catalogs, OpenAPI specs, and response examples.
+6. Run producer contract tests and consumer traversal tests.
+7. Check authorization, caching, payload size, and error handling.
+8. Prepare migration/deprecation if breaking changes exist.
+9. Release using an appropriate rollout strategy.
+10. Monitor client errors and legacy relation usage rates post-release.
 
-Review không kết thúc khi JSON vẫn parse được. Cần xác nhận client vẫn khám phá đúng khả năng và thực hiện được các use case đã cam kết.
+Reviews do not end just because JSON still parses. Confirm that clients still discover the right capabilities and complete committed use cases.
 
-## 19. Checklist release dạng ngắn
+## 19. Short Release Checklist
 
 ### Contract
 
-- [ ] Entry point và media type không thay đổi ngoài kế hoạch.
-- [ ] Payload fields bắt buộc giữ tên, kiểu và semantics.
-- [ ] Relation names và URI identity ổn định.
-- [ ] URI templates, pagination và affordances giữ contract.
-- [ ] Error types/codes và status mapping được kiểm tra.
+- [ ] Entry points and media types have not changed unexpectedly.
+- [ ] Required payload fields retain names, types, and semantics.
+- [ ] Relation names and URI identities are stable.
+- [ ] URI templates, pagination, and affordances preserve the contract.
+- [ ] Error types/codes and status mappings are verified.
 
 ### Runtime
 
-- [ ] Link href hoạt động trong môi trường triển khai.
-- [ ] Link visibility đúng theo state và authorization.
-- [ ] Embedded resources không vượt quyền hoặc payload budget.
-- [ ] Cache/ETag/Vary phù hợp với representation thực tế.
-- [ ] Client không cần hard-code route nội bộ để traversal.
+- [ ] Link hrefs work in the deployment environment.
+- [ ] Link visibility matches state and authorization.
+- [ ] Embedded resources do not bypass authorization or payload budgets.
+- [ ] Cache/ETag/Vary match actual representations.
+- [ ] Clients do not need to hard-code internal routes for traversal.
 
 ### Verification
 
 - [ ] MockMvc producer tests pass.
 - [ ] Consumer traversal tests pass.
-- [ ] Schema/OpenAPI validation pass.
-- [ ] Unknown relation/field không làm client cũ lỗi.
-- [ ] Migration/deprecation đã được công bố nếu cần.
+- [ ] Schema/OpenAPI validation passes.
+- [ ] Unknown relations/fields do not break older clients.
+- [ ] Migration/deprecation has been announced if needed.
 
-## 20. Bài tập tổng kết
+## 20. Summary Exercise
 
-Giả sử một release thay đổi API đơn hàng như sau: thêm relation invoice, đổi embedded relation orders thành purchases, bỏ field total khỏi collection summary, thêm action refund và đổi error code ORDER_ALREADY_SHIPPED thành ORDER_CANNOT_CANCEL.
+Suppose a release changes the order API as follows: adds an `invoice` relation, renames the embedded relation `orders` to `purchases`, drops the `total` field from collection summaries, adds a `refund` action, and changes the error code `ORDER_ALREADY_SHIPPED` to `ORDER_CANNOT_CANCEL`.
 
-Hãy:
+Tasks:
 
-1. Phân loại từng thay đổi theo mức tương thích.
-2. Xác định client nào có thể bị ảnh hưởng.
-3. Đề xuất thay đổi additive hoặc migration để giữ consumer cũ hoạt động.
-4. Viết producer tests cho relation invoice, collection relation và error code.
-5. Viết consumer traversal test để client cũ bỏ qua invoice nếu chưa hỗ trợ.
-6. Kiểm tra refund chỉ xuất hiện khi policy và trạng thái đơn cho phép.
-7. Cập nhật relation catalog, OpenAPI và response examples.
-8. Đề xuất thời điểm deprecate relation/field/error code cũ.
+1. Classify each change by compatibility level.
+2. Identify which clients could be affected.
+3. Propose additive changes or migrations to keep legacy consumers working.
+4. Write producer tests for the invoice relation, collection relation, and error code.
+5. Write a consumer traversal test ensuring older clients ignore invoice if not yet supported.
+6. Verify refund appears only when policy and order state allow it.
+7. Update the relation catalog, OpenAPI, and response examples.
+8. Propose a timeline to deprecate old relations/fields/error codes.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-Bạn đã sẵn sàng review tương thích client khi có thể xác định contract runtime mà client đang dùng; phân biệt thay đổi bổ sung với thay đổi phá vỡ; kiểm tra media type, payload, relation, URI template, pagination, affordance và error contract; xác nhận authorization/cache không làm rò rỉ link; và chạy được producer lẫn consumer tests theo các luồng traversal thực tế.
+You are ready to review client compatibility when you can identify the runtime contract clients depend on; distinguish additive from breaking changes; verify media types, payloads, relations, URI templates, pagination, affordances, and error contracts; confirm authorization/caching do not leak links; and run both producer and consumer tests across real traversal flows.
 
-Một API HATEOAS tương thích không yêu cầu client biết trước toàn bộ URL. Nó yêu cầu server giữ semantics đã công bố, cung cấp relation nhất quán và cho phép client khám phá khả năng mới mà không bị hỏng khi gặp thông tin chưa biết.
+A compatible HATEOAS API does not require clients to know all URLs upfront. It requires the server to preserve published semantics, provide consistent relations, and allow clients to discover new capabilities without breaking on unfamiliar information.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring Boot – Spring HATEOAS support](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html)

@@ -1,52 +1,52 @@
-# Fetch size, consistency, timeout và tính lũy đẳng của statement
+# Statement Fetch Size, Consistency, Timeout, and Idempotence
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Sử dụng `PreparedStatement`, `BoundStatement` và `CqlSession` của Apache Cassandra Java Driver 4.x; phân biệt bước chuẩn bị câu lệnh với bước bind tham số cho từng request.
-- Giải thích `setPageSize(…)` điều khiển kích thước trang fetch, khác với `LIMIT` trong CQL và cursor phân trang của API.
-- Chọn `setConsistencyLevel(…)` theo replication factor, local data center, SLA, độ trễ và yêu cầu nhất quán của nghiệp vụ.
-- Dùng `setTimeout(…)` có căn cứ; phân biệt timeout phía driver, server, kết nối và HTTP, đặc biệt khi kết quả ghi chưa rõ.
-- Đánh giá `setIdempotent(…)` trước retry/speculative execution, phân biệt statement idempotent với xử lý nghiệp vụ đúng một lần.
-- Điều chỉnh chính sách theo statement hoặc execution profile, hiểu quan hệ với `spring.cassandra.request.*` trong Spring Boot.
-- Nhận biết tác động của partition key, clustering key, paging, tính phân tán và thiết kế bảng theo truy vấn đối với hiệu năng.
-- Xây dựng bộ kiểm thử tình huống mất replica, timeout, ghi trùng, counter, TTL, đọc nhiều trang và các request cạnh tranh.
+- Use `PreparedStatement`, `BoundStatement`, and `CqlSession` in Apache Cassandra Java Driver 4.x; distinguish preparing a statement from binding parameters per request.
+- Explain how `setPageSize(…)` controls fetch page size, differing from CQL `LIMIT` and API pagination cursors.
+- Choose `setConsistencyLevel(…)` based on replication factor, local datacenter, SLA, latency, and business consistency requirements.
+- Apply `setTimeout(…)` intentionally; distinguish driver, server, connection, and HTTP timeouts, especially when write outcomes are uncertain.
+- Evaluate `setIdempotent(…)` before enabling retries or speculative execution, distinguishing statement idempotence from exactly-once business processing.
+- Tune policies per statement or execution profile, understanding their relationship to `spring.cassandra.request.*` in Spring Boot.
+- Recognize the impact of partition keys, clustering keys, paging, distribution, and query-driven table design on performance.
+- Build tests covering replica loss, timeouts, duplicate writes, counters, TTLs, multi-page reads, and concurrent requests.
 
-Bài thuộc chương **Prepared statement** của **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và CQL. Các tham số trong bài là chính sách phía client cho một statement, **không thay thế mô hình dữ liệu**. Muốn đọc nhanh theo khách hàng và thời gian, bạn vẫn phải thiết kế partition key, clustering order và bảng đọc đúng access pattern.
+This lesson belongs to the **Prepared statement** chapter of **SPRING_DATA_CASSANDRA**: accessing Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL. The parameters covered here are client-side policies for a statement and **do not replace data modeling**. To read quickly by customer and time, you still must design partition keys, clustering order, and read tables to fit the access pattern.
 
-**Phạm vi:** Mã ví dụ dùng Cassandra Java Driver 4.x (`com.datastax.oss.driver.api`) và Spring Data Cassandra/Spring Boot tương thích. Chi tiết cấu hình framework thay đổi giữa các phiên bản; nên kiểm tra dependency và API của dự án trước khi đưa code vào production.
+**Scope:** Code examples use Cassandra Java Driver 4.x (`com.datastax.oss.driver.api`) and compatible Spring Data Cassandra / Spring Boot versions. Framework configuration details change across versions; verify your project's dependencies and APIs before shipping to production.
 
-## 1. PreparedStatement, BoundStatement và CqlSession
+## 1. PreparedStatement, BoundStatement, and CqlSession
 
-Câu lệnh CQL có giá trị biến đổi giữa các request nên được prepare một lần và bind lại:
+CQL statements whose values vary across requests should be prepared once and bound per call:
 
 ~~~mermaid
 flowchart LR
-    A["CQL có marker ?"] --> B["session.prepare(cql)"]
-    B --> C["PreparedStatement được dùng lại"]
+    A["CQL with ? markers"] --> B["session.prepare(cql)"]
+    B --> C["Reused PreparedStatement"]
     C --> D["bind(customer A, month A)"]
     C --> E["bind(customer B, month B)"]
     D --> F["BoundStatement A + options"]
     E --> G["BoundStatement B + options"]
     F --> H["session.execute"]
     G --> H
-    H --> I["Cassandra coordinator/replica"]
+    H --> I["Cassandra coordinator/replicas"]
 ~~~
 
-| Thành phần | Chức năng |
+| Component | Purpose |
 | --- | --- |
-| `CqlSession` | Session kết nối cluster, thường là bean dùng chung do Spring Boot quản lý |
-| `PreparedStatement` | Câu CQL đã được prepare và metadata kiểu marker; nên tái sử dụng |
-| `BoundStatement` | Một câu prepared được gắn giá trị và các tùy chọn thực thi |
-| `BoundStatementBuilder` | Builder giúp bind theo tên/vị trí và thiết lập nhiều options |
-| `ResultSet` / `AsyncResultSet` | Row và metadata trang, thông tin thực thi |
-| `DriverExecutionProfile` | Bộ mặc định cho request timeout, page size, consistency... |
-| `CassandraTemplate` / repository | Tầng ánh xạ object và thao tác dữ liệu Spring Data |
+| `CqlSession` | Cluster connection session, typically a shared bean managed by Spring Boot |
+| `PreparedStatement` | Prepared CQL query and marker type metadata; should be reused |
+| `BoundStatement` | A prepared statement bound with concrete values and execution options |
+| `BoundStatementBuilder` | Builder for binding by name/position and setting multiple options |
+| `ResultSet` / `AsyncResultSet` | Rows, page metadata, and execution info |
+| `DriverExecutionProfile` | Named defaults for request timeout, page size, consistency, etc. |
+| `CassandraTemplate` / repository | Spring Data object-mapping and data-access layer |
 
-### 1.1. Thiết kế bảng theo truy vấn trước khi prepare
+### 1.1. Query-driven table design before preparing
 
-Giả sử cần lấy lịch sử đơn theo khách hàng/tháng, theo thứ tự mới nhất:
+Suppose we need to read customer order history by month, newest first:
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -63,7 +63,7 @@ CREATE TABLE orders_by_customer_month (
 );
 ~~~
 
-Partition key là **`(customer_id, month_bucket)`**; clustering columns là `created_at` và `order_id`. Truy vấn hợp lệ cho một partition:
+The partition key is **`(customer_id, month_bucket)`**; the clustering columns are `created_at` and `order_id`. Valid query for a single partition:
 
 ~~~sql
 SELECT order_id, created_at, status, total_amount
@@ -72,9 +72,9 @@ WHERE customer_id = ?
   AND month_bucket = ?;
 ~~~
 
-Không thể sửa một query thiếu `month_bucket` chỉ bằng cách nâng consistency, timeout, page size hoặc prepare. Bản chất của query-driven design là tạo bảng cho câu hỏi cần trả lời và giữ partition có kích thước, mức tải phù hợp.
+You cannot fix a query missing `month_bucket` by raising consistency, timeouts, page size, or preparing the statement. The essence of query-driven design is building tables for the questions you need to answer and keeping partitions sized and loaded appropriately.
 
-### 1.2. Prepare một lần, bind mỗi request
+### 1.2. Prepare once, bind per request
 
 ~~~java
 import java.time.Duration;
@@ -114,43 +114,43 @@ public final class CustomerOrderReader {
 }
 ~~~
 
-**Giải thích:** `prepare` chạy một lần khi adapter được tạo; `bind` tạo statement mới ứng với request; các `setXxx` trả một statement mới mang tùy chọn đã chỉnh. Tránh cách viết gọi `setPageSize(...)` nhưng bỏ qua giá trị trả về, vì API statement của Driver 4.x theo hướng **immutable**.
+**Explanation:** `prepare` runs once when the adapter is created; `bind` produces a new statement for the request; each `setXxx` returns a new statement with the updated option. Never call `setPageSize(...)` and discard its return value, because the Driver 4.x statement API is **immutable**.
 
-`PreparedStatement` có thể tái sử dụng giữa nhiều request, nhưng nên cấp riêng một `BoundStatement`/builder cho mỗi lượt bind. Không cố chia sẻ và sửa cùng một builder giữa các thread.
+`PreparedStatement` can be reused across many requests, but allocate a fresh `BoundStatement` or builder per binding call. Never share and mutate the same builder across threads.
 
-### 1.3. Không prepare trong vòng lặp hoặc nối giá trị vào CQL
+### 1.3. Do not prepare in a loop or concatenate values into CQL
 
 ~~~java
-// Không nên chạy cho mọi request:
+// Do not run on every request:
 PreparedStatement p = session.prepare(
     "SELECT * FROM orders_by_customer_month " +
     "WHERE customer_id = ? AND month_bucket = ?");
 BoundStatement b = p.bind(customerId, bucket);
 ~~~
 
-Driver có cơ chế quản lý/cache prepared metadata, nhưng lặp lại prepare không cần thiết vẫn tạo overhead hoặc tăng độ phức tạp. Giữ prepared query cố định ở adapter, không tạo query text khác nhau cho từng giá trị.
+The driver caches and manages prepared metadata, yet repeating `prepare` needlessly still adds overhead and complexity. Keep prepared queries fixed in the adapter rather than generating different query texts per value.
 
-Marker `?` bind **giá trị**, không bind identifier như tên bảng hoặc tên cột:
+`?` markers bind **values**, not identifiers such as table or column names:
 
 ~~~sql
--- Không dùng ? để thay tên bảng:
+-- Do not use ? to replace a table name:
 SELECT * FROM ? WHERE customer_id = ?;
 ~~~
 
-Nếu cần đọc nhiều bảng có cấu trúc tương thích, chọn tên bảng từ **allowlist** đã được provision, kiểm tra quyền và prepare từng câu CQL hợp lệ. Không nhận thẳng tên bảng do client gửi rồi nối chuỗi không kiểm soát.
+If you need to read multiple tables with compatible schemas, pick the table name from a pre-provisioned **allowlist**, enforce authorization, and prepare each valid CQL query. Never take a client-supplied table name and concatenate it unchecked.
 
-## 2. Bốn thiết lập thực thi và mức ưu tiên
+## 2. The four execution settings and precedence
 
-| Thao tác | API Driver 4.x | Điều khiển | Điều KHÔNG được bảo đảm |
+| Setting | Driver 4.x API | Controls | What is NOT guaranteed |
 | --- | --- | --- | --- |
-| Fetch size | `setPageSize(int)` | Kích thước trang kết quả mục tiêu | LIMIT, OFFSET hoặc tối ưu query sai partition |
-| Consistency | `setConsistencyLevel(ConsistencyLevel)` | Ngưỡng/phạm vi replica phản hồi | Transaction ACID hay CAS nghiệp vụ |
-| Timeout | `setTimeout(Duration)` | Giới hạn chờ request phía client | Server chưa ghi khi client timeout |
-| Lũy đẳng | `setIdempotent(Boolean)` | Metadata cho retry/speculative execution an toàn | Exactly-once hay tự biến mutation thành idempotent |
+| Fetch size | `setPageSize(int)` | Target result page size | `LIMIT`, `OFFSET`, or optimizing bad partition queries |
+| Consistency | `setConsistencyLevel(ConsistencyLevel)` | Replica acknowledgment threshold/scope | ACID transactions or business CAS |
+| Timeout | `setTimeout(Duration)` | Client-side request wait limit | That the server did not write on client timeout |
+| Idempotence | `setIdempotent(Boolean)` | Metadata for safe retries / speculative execution | Exactly-once semantics or making a mutation idempotent |
 
-Các options gắn vào `BoundStatement` có thể ghi đè mặc định từ execution profile. Hai lượt bind cùng một prepared query **có thể mang chính sách khác nhau**. Bảng/primary key/replication không thay đổi khi bạn chỉnh options này.
+Options set on `BoundStatement` can override defaults from an execution profile. Two bindings of the same prepared query **can carry different policies**. Tables, primary keys, and replication do not change when you adjust these options.
 
-Ví dụ:
+Example:
 
 ~~~java
 BoundStatement interactive = selectMonth.bind(customerId, bucket)
@@ -166,40 +166,40 @@ BoundStatement export = selectMonth.bind(customerId, bucket)
     .setIdempotent(true);
 ~~~
 
-`LOCAL_ONE` ở ví dụ export **chỉ có ý nghĩa nếu nghiệp vụ chấp nhận dữ liệu có thể trễ**. Không nên mặc định export cần nhất quán kém hơn API. Một báo cáo giao dịch chính xác có thể đòi mức consistency khác.
+`LOCAL_ONE` in the export example **only makes sense if the business accepts potentially stale data**. Never assume exports always tolerate weaker consistency than interactive APIs; financial reconciliation reports may demand stricter consistency.
 
-## 3. Fetch size: page size không phải LIMIT
+## 3. Fetch size: page size is not LIMIT
 
-### 3.1. Một truy vấn có thể có nhiều lần fetch
+### 3.1. One query can trigger multiple fetches
 
-Giả sử một partition trả về 1.200 row và statement dùng `setPageSize(100)`:
+Suppose a partition returns 1,200 rows and the statement uses `setPageSize(100)`:
 
 ~~~text
-CQL trả 1.200 row
+CQL returns 1,200 rows
  |
- +-- trang 1: tối đa khoảng 100 row mục tiêu
- +-- trang 2: tối đa khoảng 100 row mục tiêu
+ +-- page 1: up to ~100 target rows
+ +-- page 2: up to ~100 target rows
  +-- ...
- +-- trang cuối: phần còn lại
+ +-- final page: remainder
 
-Duyệt hết ResultSet có thể kích hoạt nhiều request fetch.
+Iterating the entire ResultSet can trigger multiple fetch requests.
 ~~~
 
-Page size là **mục tiêu**, không phải cam kết server sẽ luôn trả chính xác số row đó. Đồng thời, `session.execute(statement)` không có nghĩa toàn bộ 1.200 row đã được tải ngay: driver xử lý các trang tiếp theo theo cơ chế paging.
+Page size is a **target**, not a guarantee the server will always return that exact row count. Also, `session.execute(statement)` completing does not mean all 1,200 rows were downloaded upfront: the driver fetches subsequent pages via paging.
 
 ~~~java
 ResultSet result = session.execute(
     selectMonth.bind(customerId, "2026-11").setPageSize(100));
 
 for (Row row : result) {
-    // Với API đồng bộ, duyệt có thể tự fetch trang sau.
+    // With the synchronous API, iterating can auto-fetch later pages.
     System.out.println(row.getUuid("order_id"));
 }
 ~~~
 
-Cần import `Row` từ `com.datastax.oss.driver.api.core.cql.Row`. Nếu API chỉ muốn trang đầu, **không duyệt cả `ResultSet`** rồi mới lấy một phần nhỏ trả về HTTP.
+Import `Row` from `com.datastax.oss.driver.api.core.cql.Row`. If an API only needs the first page, **do not iterate the entire `ResultSet`** only to slice a small subset for the HTTP response.
 
-### 3.2. So sánh LIMIT, page size và paging state
+### 3.2. Comparing LIMIT, page size, and paging state
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -209,14 +209,14 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-- **`LIMIT 20`:** Giới hạn tổng số row query có thể trả theo ngữ nghĩa CQL.
-- **`pageSize=100`:** Số row mục tiêu cho một lần fetch. Nếu `LIMIT 20`, kết quả không bỗng tăng thành 100.
-- **Paging state:** Token tiếp tục đúng truy vấn đã bind; không phải offset trang số học.
-- **HTTP cursor:** Hợp đồng của API, có thể bao gói paging state, bucket, quyền truy cập và metadata khác.
+- **`LIMIT 20`:** Caps the total number of rows the query can return under CQL semantics.
+- **`pageSize=100`:** Target row count for a single fetch. With `LIMIT 20`, results will not suddenly expand to 100.
+- **Paging state:** Continuation token tied to the exact bound query; not an arithmetic page offset.
+- **HTTP cursor:** An API-level contract that may wrap paging state, bucket, access checks, and extra metadata.
 
-Trên statement `LIMIT 1000` và `pageSize=100`, việc tiêu thụ toàn bộ kết quả có thể fetch khoảng mười trang. Trên statement `LIMIT 20` và `pageSize=100`, kết quả vẫn tối đa 20 row.
+With `LIMIT 1000` and `pageSize=100`, consuming the full result triggers roughly ten page fetches. With `LIMIT 20` and `pageSize=100`, results remain capped at 20 rows.
 
-### 3.3. AsyncResultSet cho phép xử lý đúng trang hiện tại
+### 3.3. AsyncResultSet lets you process only the current page
 
 ~~~java
 import java.util.concurrent.CompletionStage;
@@ -237,49 +237,49 @@ pending.thenAccept(page -> {
     }
 
     if (page.hasMorePages()) {
-        // Có thể gọi page.fetchNextPage() khi được phép tiếp tục.
-        // Phải xử lý CompletionStage và lỗi bất đồng bộ riêng.
+        // Call page.fetchNextPage() when permitted to continue.
+        // Handle CompletionStage chaining and async errors separately.
     }
 });
 ~~~
 
-`page.currentPage()` chỉ chứa row của trang hiện tại; `fetchNextPage()` trả một `CompletionStage<AsyncResultSet>` cho lần tiếp theo. Khi triển khai thật, cần xử lý exception, cancellation, tài nguyên và **backpressure** thay vì gọi fetch liên tục không kiểm soát.
+`page.currentPage()` contains only rows from the current page; `fetchNextPage()` returns a `CompletionStage<AsyncResultSet>` for the next fetch. In production code, handle exceptions, cancellation, resources, and **backpressure** rather than fetching pages unboundedly.
 
-### 3.4. Paging state phải gắn với query và giá trị bind
+### 3.4. Paging state must be bound to the query and its values
 
-Không dùng paging state của `customer_id=A` cho truy vấn `customer_id=B`. Không thay `WHERE`, `LIMIT`, các values hoặc schema rồi mặc định token cũ vẫn đúng. Không coi token là một số offset có thể tự tăng.
+Never apply paging state from `customer_id=A` to `customer_id=B`. Never alter `WHERE`, `LIMIT`, bound values, or schema and assume an old token still works. Never treat the token as an incrementable offset number.
 
-Nếu expose cursor cho client, cần thiết kế:
+If exposing cursors to clients, design for:
 
-1. Bảo vệ token khỏi bị sửa/giả mạo hoặc lưu server-side.
-2. Ràng buộc cursor với user, partition, filter và phiên bản dữ liệu/schema khi cần.
-3. Có giới hạn tuổi cursor và chính sách xử lý token hết hạn.
-4. Thực thi giới hạn page size cho request và toàn bộ công việc.
-5. Tính đến việc dữ liệu mới chen vào các trang khi có ghi đồng thời.
+1. Protecting tokens against tampering/forgery, or storing them server-side.
+2. Binding the cursor to user, partition, filters, and data/schema version when needed.
+3. Enforcing cursor TTLs and expired-token handling policies.
+4. Enforcing page size bounds per request and per overall job.
+5. Accounting for new rows appearing across pages under concurrent writes.
 
-### 3.5. Chọn page size theo tải
+### 3.5. Choosing page size for your workload
 
-| Nhỏ | Lớn |
+| Smaller | Larger |
 | --- | --- |
-| Payload mỗi lần fetch nhỏ hơn | Ít round-trip hơn khi xử lý nhiều row |
-| Thường giảm đỉnh RAM và chi phí giải mã mỗi trang | Có thể tăng memory, network, thời gian xử lý trang |
-| Có thể tăng số lần fetch | Có thể làm đuôi độ trễ p99 xấu hơn nếu row rộng |
-| Hợp API tương tác, row lớn | Chỉ hợp export khi được đo và kiểm soát |
+| Smaller payload per fetch | Fewer round-trips when processing many rows |
+| Usually lowers peak RAM and per-page decoding cost | Can increase memory, network, and per-page processing time |
+| May increase fetch count | Can worsen p99 tail latency with wide rows |
+| Suits interactive APIs and large rows | Suits exports only when measured and bounded |
 
-Giá trị như 100, 200 hay 500 trong ví dụ **không phải cấu hình tối ưu mặc định**. Phải đo độ rộng row, UDT/collection, network, request đồng thời, kích thước partition, tombstone và p95/p99. Tăng page size không sửa được hot partition hoặc `ALLOW FILTERING`.
+Numbers like 100, 200, or 500 in examples **are not universal optimal defaults**. Measure row width, UDT/collection size, network overhead, concurrency, partition size, tombstones, and p95/p99 latency. Raising page size never fixes a hot partition or `ALLOW FILTERING`.
 
-## 4. Consistency: ngưỡng phản hồi replica
+## 4. Consistency: replica acknowledgment threshold
 
-**Replication factor (RF)** của keyspace cho biết số replica mục tiêu; **consistency level (CL)** của statement cho biết ngưỡng/phạm vi xác nhận cần có.
+The keyspace's **Replication factor (RF)** specifies the target replica count; a statement's **consistency level (CL)** specifies the required acknowledgment threshold and scope.
 
-Giả sử cluster có RF = 3 trong DC `dc1` với đủ node lành mạnh:
+Assume a cluster with RF = 3 in DC `dc1` and healthy nodes:
 
-| CL | Số replica phản hồi trong tình huống điển hình | Ý nghĩa |
+| CL | Responding replicas in typical case | Meaning |
 | --- | ---: | --- |
-| `LOCAL_ONE` | 1 ở DC cục bộ | Nhanh hơn trong nhiều tình huống, nhưng có thể thấy replica chưa cập nhật |
-| `LOCAL_QUORUM` | 2 ở DC cục bộ | Đa số, có chi phí/đòi hỏi sẵn sàng cao hơn |
-| `QUORUM` | 2 ở toàn bộ các DC trong ví dụ một DC | Ở mô hình một DC ngưỡng số lượng giống local quorum |
-| `ALL` | 3 | Nhạy với một replica không phản hồi |
+| `LOCAL_ONE` | 1 in local DC | Faster in many cases, but may read an un-updated replica |
+| `LOCAL_QUORUM` | 2 in local DC | Majority in local DC; higher availability requirement and cost |
+| `QUORUM` | 2 across all DCs in a 1-DC setup | In a single-DC topology, numeric threshold matches local quorum |
+| `ALL` | 3 | Sensitive to any single unresponsive replica |
 
 ~~~java
 BoundStatement bound = selectMonth
@@ -287,27 +287,27 @@ BoundStatement bound = selectMonth
     .setConsistencyLevel(ConsistencyLevel.LOCAL_QUORUM);
 ~~~
 
-### 4.1. LOCAL_QUORUM trong cụm nhiều DC
+### 4.1. LOCAL_QUORUM in a multi-DC cluster
 
-Nếu keyspace có `dc1:3, dc2:3`, write `LOCAL_QUORUM` tại `dc1` cần đạt quorum **dc1**, không yêu cầu `dc2` đã bắt kịp khi phản hồi về client. Ngay sau đó, một client đọc tại `dc2` với `LOCAL_QUORUM` **không** mặc định có read-after-write xuyên DC.
+If a keyspace has `dc1:3, dc2:3`, a `LOCAL_QUORUM` write in `dc1` requires quorum in **`dc1`**, not waiting for `dc2` before replying to the client. Immediately afterward, a client reading in `dc2` at `LOCAL_QUORUM` **does not** get cross-DC read-after-write guarantees by default.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- Replica vật lý của **một bảng** được sao chép bởi Cassandra.
-- Bảng `orders_by_id` và `orders_by_customer_month` là **hai read model nghiệp vụ** có thể cập nhật khác thời điểm.
-- LWT `IF ...` kiểm soát điều kiện ghi trên phạm vi hợp lệ, khác với CL thông thường.
+- Physical replicas of **one table** replicated by Cassandra.
+- Tables `orders_by_id` and `orders_by_customer_month`, which are **two business read models** that may update at different times.
+- LWT `IF ...` enforcing write conditions within its supported scope, separate from regular CL.
 
-Tăng consistency của hai truy vấn không tự đồng bộ hai bảng, không tự chặn bản tin nghiệp vụ revision cũ ghi đè revision mới.
+Raising the consistency level of two queries does not synchronize two separate tables or stop an older business revision from overwriting a newer one.
 
-### 4.2. Giao nhau của quorum có giới hạn
+### 4.2. Limits of quorum intersection
 
-Trong mô hình một DC lý tưởng, đọc R replica, ghi W replica, nếu `R + W > RF` thì hai tập xác nhận phải giao nhau. Với RF=3 và `LOCAL_QUORUM` cho cả đọc/ghi, `2+2>3`. Nhưng đây không phải cam kết tuyệt đối mọi request thấy “giá trị mới nhất” khi có concurrent writes, timeout, timestamp cạnh tranh hoặc topology thay đổi.
+In an ideal single-DC setup reading R replicas and writing W replicas, if `R + W > RF`, the two acknowledgment sets must overlap. With RF=3 and `LOCAL_QUORUM` for both reads and writes, `2+2>3`. Even so, this is not an absolute guarantee that every request sees the "latest value" under concurrent writes, timeouts, competing timestamps, or topology changes.
 
-`LOCAL_QUORUM` với RF=1 chỉ cần một replica, không tạo ra khả năng chịu lỗi dù tên gọi có chữ quorum. Hãy xem RF và topology thực tế, không chọn CL chỉ vì tên trông mạnh.
+`LOCAL_QUORUM` with RF=1 still only requires one replica, providing zero fault tolerance despite having "quorum" in the name. Inspect actual RF and topology rather than choosing a CL just because its name sounds strong.
 
-### 4.3. CL không phải một giao dịch ACID
+### 4.3. CL is not an ACID transaction
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE orders_by_id
@@ -315,9 +315,9 @@ SET status = 'PAID'
 WHERE order_id = ?;
 ~~~
 
-Dù request được gửi ở `LOCAL_QUORUM`, lệnh CQL thông thường vẫn upsert; nó không tự kiểm tra rằng trạng thái cũ là `CREATED` hay revision phù hợp. Nếu một writer khác ghi `CANCELLED`, kết quả còn phụ thuộc timestamp và đồng thời.
+Even when executed at `LOCAL_QUORUM`, a standard CQL command still upserts; it does not check that the prior status was `CREATED` or verify a revision. If another writer writes `CANCELLED`, the winner depends on timestamps and concurrency.
 
-Để yêu cầu “chỉ chuyển khi trạng thái đang CREATED”, dùng conditional update:
+To enforce "transition only while status is CREATED," use a conditional update:
 
 ~~~sql
 UPDATE orders_by_id
@@ -326,17 +326,17 @@ WHERE order_id = ?
 IF status = 'CREATED' AND revision = 1;
 ~~~
 
-Cassandra dùng LWT cho điều kiện; phải kiểm tra `[applied]`, latency và conflict. Với LWT, Java Driver còn cho phép `setSerialConsistencyLevel(ConsistencyLevel.LOCAL_SERIAL)` hoặc `SERIAL` riêng cho phần điều phối đồng thuận. **Không đặt `SERIAL` làm consistency thông thường cho mọi statement.**
+Cassandra uses LWT for conditions; monitor `[applied]`, latency, and contention. For LWT, Java Driver also provides `setSerialConsistencyLevel(ConsistencyLevel.LOCAL_SERIAL)` or `SERIAL` specifically for the consensus phase. **Never set `SERIAL` as the regular consistency level for general statements.**
 
-### 4.4. Không hạ CL chỉ để che lỗi
+### 4.4. Do not downgrade CL merely to mask errors
 
-Khi thấy `UnavailableException` hoặc timeout ở `LOCAL_QUORUM`, hãy kiểm tra RF, số node hoạt động, tên local DC, mạng, log coordinator và SLA. Hạ xuống `LOCAL_ONE` có thể giảm yêu cầu phản hồi nhưng đồng thời thay đổi mức bảo đảm dữ liệu. Chỉ làm vậy nếu có chính sách degrade đã được chấp nhận rõ ràng.
+When encountering `UnavailableException` or timeouts at `LOCAL_QUORUM`, check RF, live node count, local DC name, networking, coordinator logs, and SLAs. Dropping to `LOCAL_ONE` reduces replica response requirements while altering data consistency guarantees. Do so only under an explicitly approved degradation policy.
 
 
 
-## 5. Timeout: giới hạn phía driver, không phải rollback
+## 5. Timeout: a client-side wait limit, not a rollback
 
-### 5.1. Phân biệt các tầng timeout
+### 5.1. Distinguishing timeout layers
 
 ~~~java
 BoundStatement statement = selectMonth
@@ -344,18 +344,18 @@ BoundStatement statement = selectMonth
     .setTimeout(Duration.ofSeconds(2));
 ~~~
 
-`setTimeout` giới hạn thời gian Java Driver chờ kết quả một request. Khi timeout, **không thể kết luận Cassandra chưa xử lý hoặc chưa ghi**.
+`setTimeout` limits how long the Java Driver waits for a request result. On timeout, **you cannot conclude that Cassandra did not process or apply the write**.
 
-| Timeout | Phạm vi | Điều cần kiểm tra |
+| Timeout | Scope | What to inspect |
 | --- | --- | --- |
-| Driver request | Client chờ phản hồi CQL | Latency, retry, paging, coordinator |
-| Connection | TCP/TLS/khởi tạo kết nối | DNS, firewall, network, node |
-| Server read/write | Coordinator chờ replicas | Consistency, RF, node, tải |
-| HTTP/API | Tổng request ứng dụng | SLA, logic, mapping và những dependency khác |
+| Driver request | Client waiting for CQL response | Latency, retries, paging, coordinator |
+| Connection | TCP/TLS/connection establishment | DNS, firewall, network, node health |
+| Server read/write | Coordinator waiting for replicas | Consistency, RF, node load |
+| HTTP/API | End-to-end application request | SLA, business logic, mapping, other dependencies |
 
-Một request có thể timeout ở driver nhưng mutation đã áp dụng. Ngược lại, server cũng có thể trả `ReadTimeoutException`/`WriteTimeoutException` trước khi hết client timeout. Cần phân loại ngoại lệ theo nguồn thay vì chỉ tăng mọi timeout.
+A request can time out at the driver even though the mutation was applied. Conversely, the server can also return `ReadTimeoutException`/`WriteTimeoutException` before the client timeout expires. Classify exceptions by source instead of blindly increasing every timeout.
 
-### 5.2. Ghi xong nhưng phản hồi bị mất
+### 5.2. Write applied but response lost
 
 ~~~mermaid
 sequenceDiagram
@@ -363,61 +363,61 @@ sequenceDiagram
     participant Driver
     participant Cassandra
     API->>Driver: INSERT order
-    Driver->>Cassandra: Gửi mutation
-    Cassandra->>Cassandra: Áp dụng mutation
-    Cassandra--xDriver: Phản hồi bị mất
+    Driver->>Cassandra: Send mutation
+    Cassandra->>Cassandra: Apply mutation
+    Cassandra--xDriver: Response lost
     Driver-->>API: Timeout
-    Note over API,Cassandra: Row có thể đã được ghi
+    Note over API,Cassandra: Row may already be written
 ~~~
 
-Retry mù có thể tạo tác dụng phụ:
+Blind retries can cause side effects:
 
-- `INSERT` thông thường có tính upsert.
-- Ghi lại `USING TTL 3600` có thể làm mới hạn sống.
-- Retry một revision cũ có thể ghi đè mutation nghiệp vụ mới nếu timestamp thắng.
-- Counter increment có thể tăng hai lần.
-- Append vào list có thể ghi trùng.
-- `INSERT IF NOT EXISTS` có thể trả `[applied] = false` ở retry do lần trước đã thành công.
+- Standard `INSERT` acts as an upsert.
+- Rewriting `USING TTL 3600` can extend the expiration window.
+- Retrying an older revision can overwrite a newer business mutation if timestamps win.
+- Counter increments can double-count.
+- List appends can insert duplicates.
+- `INSERT IF NOT EXISTS` can return `[applied] = false` on retry because the first attempt succeeded.
 
-Nếu cần kết quả chính xác, xây dựng idempotency key/request ID, cách kiểm tra theo primary key, revision/CAS khi phù hợp và quy trình đối soát cho kết quả không rõ.
+When exact outcomes matter, implement idempotency keys / request IDs, primary-key state checks, revision/CAS where appropriate, and reconciliation for uncertain outcomes.
 
-### 5.3. Chọn timeout theo SLA
+### 5.3. Sizing timeouts to your SLA
 
-Với API SLA 3 giây, phải dành thời gian cho auth, logic nghiệp vụ, driver, mapping và response. Timeout DB 30 giây có thể trái hợp đồng; timeout quá ngắn lại tạo false timeout khi p99 cao.
+For a 3-second API SLA, budget time for authentication, business logic, the driver, mapping, and response serialization. A 30-second DB timeout violates that budget; an overly tight timeout triggers false failures during p99 spikes.
 
-Với export nhiều trang, timeout cho một request **không giới hạn tổng thời gian export**. Cần giới hạn toàn công việc, số page/byte, request đồng thời, backpressure và chính sách hủy. Không tăng timeout để che hot partition, tombstone hoặc query sai partition key.
+For multi-page exports, a per-request timeout **does not bound total export duration**. Enforce job-wide deadlines, row/byte caps, concurrency limits, backpressure, and cancellation policies. Never raise timeouts to hide hot partitions, tombstones, or queries missing a partition key.
 
-## 6. Tính lũy đẳng: setIdempotent()
+## 6. Idempotence: setIdempotent()
 
-### 6.1. Định nghĩa
+### 6.1. Definition
 
-Statement idempotent khi gửi lại thao tác không tạo ra **tác dụng phụ đáng kể bổ sung**, theo ngữ cảnh nghiệp vụ đã xác định.
+A statement is idempotent if re-sending the operation produces **no additional significant side effects** within the defined business context.
 
 ~~~java
 BoundStatement read = selectMonth.bind(customerId, "2026-11")
     .setIdempotent(true);
 ~~~
 
-`SELECT` không sửa dữ liệu nên thường lũy đẳng. Hai lần đọc có thể thấy trạng thái khác nhau nếu có concurrent writes, nhưng bản thân việc đọc lại không tạo mutation.
+`SELECT` does not modify data and is normally idempotent. Two reads may observe different state under concurrent writes, but the act of reading itself creates no mutation.
 
-**`setIdempotent(true)` là một khai báo cho driver**, không tự biến CQL thành lũy đẳng, không bảo đảm exactly-once và không tự bật mọi retry. Retry policy, speculative execution policy và loại lỗi vẫn quyết định có attempt bổ sung hay không.
+**`setIdempotent(true)` is a hint to the driver**; it does not magically make CQL idempotent, guarantee exactly-once execution, or automatically enable all retries. Retry policies, speculative execution policies, and error types still decide whether extra attempts happen.
 
-### 6.2. Đánh giá từng thao tác
+### 6.2. Evaluating operations individually
 
-| Statement | Idempotency | Lưu ý |
+| Statement | Idempotency | Notes |
 | --- | --- | --- |
-| `SELECT ... WHERE full_partition_key = ?` | Thường `true` | Không tạo side effect |
-| `INSERT` cùng khóa/cùng giá trị scalar | Có thể | Xét writer cạnh tranh và timestamp |
-| `UPDATE ... SET status = 'PAID'` | Phải xem nghiệp vụ | Retry cũ có thể ghi đè trạng thái mới |
-| `INSERT ... USING TTL 3600` | Thận trọng | Retry làm mới TTL |
-| `UPDATE views = views + 1` (counter) | **false** | Retry đếm hai lần |
-| `UPDATE actions = actions + [?]` (list append) | **false** | Chèn trùng |
-| `INSERT ... IF NOT EXISTS` | Không suy cho toàn workflow | Timeout, `[applied]` và request ID |
-| Ghi CQL rồi gửi email/event | Không xác định chỉ từ CQL | Side effect ở hệ thống khác |
+| `SELECT ... WHERE full_partition_key = ?` | Usually `true` | Causes no side effects |
+| `INSERT` with same key and scalar values | Possibly | Consider concurrent writers and timestamps |
+| `UPDATE ... SET status = 'PAID'` | Depends on business logic | Stale retry could overwrite newer state |
+| `INSERT ... USING TTL 3600` | Use caution | Retry refreshes TTL |
+| `UPDATE views = views + 1` (counter) | **false** | Retries double-count |
+| `UPDATE actions = actions + [?]` (list append) | **false** | Inserts duplicates |
+| `INSERT ... IF NOT EXISTS` | Do not assume for whole workflow | Timeouts, `[applied]`, and request IDs |
+| CQL write followed by sending email/event | Cannot judge from CQL alone | Downstream side effects exist |
 
-Cassandra giải quyết xung đột ghi theo **timestamp cấp cell**, không tự so sánh business revision. Một statement mang giá trị cố định có thể idempotent trong môi trường chỉ một writer nhưng không an toàn khi có nhiều writer và trạng thái tiến triển.
+Cassandra resolves write conflicts by **cell-level timestamp**, without comparing business revisions automatically. A statement with fixed values might be idempotent with a single writer, yet unsafe with multiple writers advancing state.
 
-### 6.3. Ví dụ counter không idempotent
+### 6.3. Non-idempotent counter example
 
 ~~~sql
 CREATE TABLE page_views (
@@ -438,9 +438,9 @@ BoundStatement step = increment.bind(pageId)
 session.execute(step);
 ~~~
 
-Nếu request đầu đã được áp dụng nhưng response mất, retry sẽ tăng lần nữa. PreparedStatement hay LOCAL_QUORUM không khử trùng phép cộng. Khi cần mỗi event đếm đúng một lần, phải có cơ chế chống lặp ở tầng event/aggregation.
+If the initial request succeeded on the server but the response was lost, retrying increments the counter again. Neither `PreparedStatement` nor `LOCAL_QUORUM` deduplicates additions. When each event must be counted exactly once, deduplicate at the event/aggregation layer.
 
-### 6.4. List append và TTL
+### 6.4. List appends and TTL
 
 ~~~sql
 UPDATE session_history
@@ -448,35 +448,35 @@ SET actions = actions + ['LOGIN']
 WHERE session_id = ?;
 ~~~
 
-Với `actions list<text>`, retry append có thể sinh phần tử trùng. Với lịch sử vô hạn, hãy dùng bảng event theo user/time bucket và event ID ổn định thay vì collection khổng lồ.
+With `actions list<text>`, retrying an append can add duplicate elements. For unbounded histories, model an event table keyed by user/time bucket with a stable event ID instead of growing a huge collection.
 
-Ghi cùng giá trị `USING TTL 3600` lần nữa sau một phút cũng có thể kéo dài thời gian hết hạn. “Kết quả cuối có cùng giá trị” **không đủ** chứng minh tính lũy đẳng.
+Writing the same value with `USING TTL 3600` a minute later also extends expiration time. "The final value looks the same" **is not enough** to prove idempotence.
 
-### 6.5. Các công cụ phục vụ mức bảo đảm khác nhau
+### 6.5. Tools serving different guarantee levels
 
 ~~~text
-setIdempotent(true): metadata để driver quyết định attempt bổ sung
-requestId          : định danh lệnh API gửi lại
-IF NOT EXISTS      : chặn ghi trùng một row theo điều kiện
-revision + CAS     : tránh thay đổi nghiệp vụ sai thứ tự
-event deduplication: chống lặp side effect ở downstream
+setIdempotent(true): metadata letting the driver decide extra attempts
+requestId          : identifier for a retried API command
+IF NOT EXISTS      : prevents conditional duplicate row creation
+revision + CAS     : prevents out-of-order business state transitions
+event deduplication: prevents duplicate downstream side effects
 ~~~
 
-Không có một flag statement nào tự đảm bảo exactly-once end-to-end.
+No single statement flag guarantees end-to-end exactly-once semantics.
 
-## 7. Retry, speculative execution và reconnection
+## 7. Retries, speculative execution, and reconnection
 
-| Cơ chế | Kích hoạt | Đánh đổi |
+| Mechanism | Trigger | Trade-off |
 | --- | --- | --- |
-| Retry policy | Attempt lỗi theo rule của policy | Gửi thêm request, lặp tác dụng phụ nếu unsafe |
-| Speculative execution | Request chậm, policy cho phép thử song song | Tăng tải, có thể gây contention |
-| Reconnection policy | Node/connection mất, driver kết nối lại | Không tự xử lý workflow nghiệp vụ chưa rõ kết quả |
+| Retry policy | Failed attempt matching policy rules | Sends extra requests; repeats side effects if unsafe |
+| Speculative execution | Slow request; policy allows parallel attempt | Adds load; can increase contention |
+| Reconnection policy | Node/connection lost; driver reconnects | Does not resolve ambiguous business workflows |
 
-Statement được đánh dấu idempotent **có thể đủ điều kiện** retry/speculate; không có bảo đảm mọi exception đều retry. Khi speculating cho read, phải đo p95/p99, speculative attempts, request rate, pool in-flight, CPU/IO và tail latency trên cụm; nếu toàn cluster quá tải, attempt thêm có thể làm tệ hơn.
+A statement marked idempotent **may become eligible** for retries or speculative execution; there is no guarantee every exception is retried. When enabling speculative reads, monitor p95/p99, speculative attempt counts, request rate, in-flight pool usage, CPU/I/O, and cluster tail latency; if the whole cluster is overloaded, extra attempts make things worse.
 
-Không lấy timeout 2 giây nhân với số attempts để tính tổng thời gian một cách máy móc. Deadline/attempt và policy tùy phiên bản; cần kiểm soát SLA ở tầng gọi API/công việc.
+Do not mechanically multiply a 2-second timeout by attempt count to estimate total time. Per-attempt deadlines and policies vary by version; enforce SLAs at the API/job layer.
 
-## 8. Bind marker theo tên và BoundStatementBuilder
+## 8. Named bind markers and BoundStatementBuilder
 
 ~~~java
 PreparedStatement prepared = session.prepare(
@@ -498,16 +498,16 @@ BoundStatement bound = prepared.boundStatementBuilder()
 ResultSet result = session.execute(bound);
 ~~~
 
-Named markers giúp giảm nhầm thứ tự, nhưng kiểu binder vẫn phải khớp CQL type. Nếu dùng dấu `?` thì `prepared.bind(v1, v2)` là cách đơn giản. Không cần prepare lại khi chỉ thay các tùy chọn statement.
+Named markers reduce parameter ordering bugs, though bound Java types must still match CQL types. With `?` markers, `prepared.bind(v1, v2)` is concise. You do not need to re-prepare when only changing statement execution options.
 
-Không chia sẻ một builder để sửa giữa nhiều thread; tạo statement riêng mỗi request. Đừng nội suy trực tiếp tên bảng hoặc giá trị user vào câu CQL.
+Never share and mutate one builder across threads; create a separate statement per request. Never interpolate table names or user values directly into CQL strings.
 
 
-## 9. Execution profile và cấu hình mặc định
+## 9. Execution profiles and default settings
 
-Khi một statement **không** tự thiết lập page size/consistency/timeout/idempotency, Java Driver có thể lấy giá trị từ `DriverExecutionProfile`. Có thể khai báo profile khác nhau cho API tương tác, export hoặc nghiệp vụ có SLA đặc thù.
+When a statement **does not** explicitly set page size, consistency, timeout, or idempotence, the Java Driver draws values from a `DriverExecutionProfile`. You can define distinct profiles for interactive APIs, exports, or workloads with specific SLAs.
 
-Ví dụ cấu hình Java Driver 4.x bằng HOCON:
+Java Driver 4.x HOCON configuration example:
 
 ~~~hocon
 datastax-java-driver {
@@ -529,9 +529,9 @@ datastax-java-driver {
 }
 ~~~
 
-`default-idempotence = false` ở đây là lựa chọn thận trọng: các statement chưa được phân loại sẽ không tự được tuyên bố lũy đẳng. Query được chứng minh an toàn có thể gọi `setIdempotent(true)` riêng.
+`default-idempotence = false` here is a cautious default: unclassified statements are not assumed idempotent. Queries proven safe can explicitly call `setIdempotent(true)`.
 
-Một statement chọn profile:
+Selecting a profile on a statement:
 
 ~~~java
 BoundStatement export = selectMonth
@@ -540,20 +540,20 @@ BoundStatement export = selectMonth
     .setIdempotent(true);
 ~~~
 
-Profile `export` sẽ cung cấp timeout/page size riêng; các thuộc tính chưa override có thể kế thừa default profile. Nếu statement gọi thêm `setTimeout(Duration.ofSeconds(3))`, giá trị **trực tiếp** đó ưu tiên hơn timeout của profile. Thứ tự khái quát:
+The `export` profile supplies its own timeout and page size; un-overridden options inherit from the default profile. If the statement also calls `setTimeout(Duration.ofSeconds(3))`, that **explicit** value takes precedence over the profile's timeout. General precedence order:
 
 ~~~text
-BoundStatement option được chỉ định tường minh
-    > named execution profile của statement
+Explicit option set on BoundStatement
+    > statement's named execution profile
     > default execution profile
-    > reference defaults/fallback của driver
+    > driver reference defaults/fallback
 ~~~
 
-Không phải mọi tùy chọn của driver đều hỗ trợ thay đổi nóng. Khi đổi HOCON/driver loader, cần biết phương thức reload và option nào được áp dụng lên session đang hoạt động, thay vì chỉ dựa vào việc file đã đổi.
+Not every driver option supports hot reloading. When changing HOCON or driver config loaders, know how reloads work and which options apply to an active session, rather than assuming editing a file updates everything live.
 
-### 9.1. Cấu hình Spring Boot
+### 9.1. Spring Boot configuration
 
-Ứng dụng Spring Boot thường cho phép các defaults qua `application.yml`:
+Spring Boot applications commonly set defaults in `application.yml`:
 
 ~~~yaml
 spring:
@@ -569,13 +569,13 @@ spring:
       consistency: LOCAL_QUORUM
 ~~~
 
-`local-datacenter` phải khớp tên DC thật; `contact-points` chỉ là điểm bắt đầu khám phá node. `keyspace-name` không tự quyết định RF, schema hay số replica đang khỏe.
+`local-datacenter` must match the real DC name; `contact-points` are only initial discovery seeds. `keyspace-name` does not define RF, schema, or healthy replica counts.
 
-Spring Boot tự tạo `CqlSession`, vì vậy không nên tạo session mới chỉ để thay timeout. Có thể dùng `spring.cassandra.config` cho file HOCON nâng cao hoặc `DriverConfigLoaderBuilderCustomizer` để bổ sung option driver (tùy phiên bản Spring Boot). Các override trực tiếp trên `BoundStatement` có thể ưu tiên so với defaults.
+Spring Boot creates `CqlSession` for you, so never open a second session merely to change timeouts. You can use `spring.cassandra.config` for an advanced HOCON file or `DriverConfigLoaderBuilderCustomizer` to supply additional driver options (depending on Spring Boot version). Explicit overrides on `BoundStatement` take precedence over defaults.
 
-### 9.2. Java Driver thuần và DriverConfigLoader
+### 9.2. Plain Java Driver and DriverConfigLoader
 
-Khi không dùng Boot, có thể đặt defaults lập trình:
+Outside Spring Boot, you can configure defaults programmatically:
 
 ~~~java
 import com.datastax.oss.driver.api.core.config.DefaultDriverOption;
@@ -597,11 +597,11 @@ DriverConfigLoader loader =
         .build();
 ~~~
 
-Khi tự xây dựng `CqlSession`, cần truyền loader qua `CqlSession.builder().withConfigLoader(loader)` và quản lý đúng keyspace, contact points, local DC, SSL/auth và vòng đời. Không trộn hai đường quản lý session mà không có lý do.
+When constructing `CqlSession` manually, pass the loader via `CqlSession.builder().withConfigLoader(loader)` and manage keyspace, contact points, local DC, SSL/auth, and lifecycle properly. Never mix two session-management paths without good reason.
 
-### 9.3. Đọc cấu hình đang có hiệu lực
+### 9.3. Inspecting effective configuration
 
-Có thể kiểm tra giá trị của default profile:
+You can verify the default profile's active values:
 
 ~~~java
 import com.datastax.oss.driver.api.core.config.DriverConfig;
@@ -618,11 +618,11 @@ int pageSize = defaults.getInt(
     DefaultDriverOption.REQUEST_PAGE_SIZE);
 ~~~
 
-Đây là cách xác minh **default profile**, còn statement có thể ghi đè thông qua `setTimeout`/`setPageSize` hoặc chọn profile khác. Không log secret/token/TLS private key khi in cấu hình.
+This checks the **default profile**, while individual statements can override settings via `setTimeout`/`setPageSize` or another named profile. Never log secrets, tokens, or TLS private keys when printing configuration.
 
-## 10. Tích hợp với repository và CassandraTemplate
+## 10. Integrating with repositories and CassandraTemplate
 
-Spring Data Cassandra cho phép thao tác theo entity:
+Spring Data Cassandra supports entity-based operations:
 
 ~~~java
 @Table("orders_by_id")
@@ -641,14 +641,14 @@ public interface OrderByIdRepository
 }
 ~~~
 
-Đọc từ repository:
+Reading from a repository:
 
 ~~~java
 Optional<OrderById> order =
     orderByIdRepository.findById(orderId);
 ~~~
 
-Hoặc qua `CassandraTemplate`:
+Or via `CassandraTemplate`:
 
 ~~~java
 import static org.springframework.data.cassandra.core.query.Criteria.where;
@@ -660,17 +660,17 @@ OrderById order = cassandraTemplate.selectOne(
 );
 ~~~
 
-Các API này sinh và thực thi câu CQL theo mapping. Chúng **không tự lấy một đối tượng `BoundStatement` do adapter khác tạo** để áp dụng các `setXxx` của bạn.
+These APIs generate and execute CQL from mapping metadata. They **do not automatically pick up a `BoundStatement` created by another adapter** to apply your `setXxx` calls.
 
-Khi cần chính sách riêng cho request:
+When you need custom per-request policies:
 
-1. Nếu phù hợp, cấu hình defaults và named execution profile cho driver.
-2. Sử dụng các option/query extensions mà phiên bản Spring Data Cassandra hỗ trợ.
-3. Với đường cần kiểm soát chính xác statement/driver, tạo adapter sử dụng **cùng `CqlSession` đã được Spring quản lý**; ánh xạ kết quả sang DTO hoặc dùng converter phù hợp.
+1. Configure defaults and named execution profiles in the driver where appropriate.
+2. Use query options/extensions supported by your Spring Data Cassandra version.
+3. For exact statement/driver control, build an adapter sharing **the same Spring-managed `CqlSession`**; map rows to DTOs or use appropriate converters.
 
-Không mở thêm `CqlSession` cho từng request HTTP. Session mới tăng kết nối, chi phí metadata và phức tạp vận hành.
+Never open an extra `CqlSession` per HTTP request. Extra sessions waste connections, metadata overhead, and operational complexity.
 
-### 10.1. Adapter đọc với CqlSession và DTO
+### 10.1. Read adapter using CqlSession and DTOs
 
 ~~~java
 import java.math.BigDecimal;
@@ -686,7 +686,7 @@ import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import com.datastax.oss.driver.api.core.cql.ResultSet;
 import com.datastax.oss.driver.api.core.cql.Row;
 
-// Có thể đặt record ở file Java riêng.
+// Can be placed in a separate Java file.
 record OrderCard(
     UUID orderId,
     Instant createdAt,
@@ -732,13 +732,13 @@ public final class OrderCardReader {
 }
 ~~~
 
-Đoạn code minh họa đường đi qua Java Driver; với Java 17+ có thể dùng record. Đảm bảo types khớp schema CQL: `timestamp` đọc qua `Instant`, `decimal` qua `BigDecimal`, `uuid` qua `UUID`. Đối với UDT hoặc domain type phức tạp, Spring Data mapping hoặc custom converter có thể phù hợp hơn cách đọc `Row` thủ công.
+This snippet illustrates the Java Driver path; Java 17+ supports `record`. Ensure types match CQL schema: `timestamp` via `Instant`, `decimal` via `BigDecimal`, `uuid` via `UUID`. For UDTs or complex domain types, Spring Data mapping or custom converters may fit better than manual `Row` extraction.
 
-Dù vòng `for` có thể fetch thêm page, query có `LIMIT 20` nên kết quả có giới hạn. Với export hàng triệu row, không tạo `List` chứa toàn bộ dữ liệu trong RAM.
+Although the `for` loop can fetch pages automatically, the query uses `LIMIT 20`, bounding the result. For multi-million-row exports, never collect all rows into an in-memory `List`.
 
-## 11. Cập nhật có điều kiện: regular CL và serial CL
+## 11. Conditional updates: regular CL and serial CL
 
-Một upsert vô điều kiện:
+An unconditional upsert:
 
 ~~~sql
 UPDATE orders_by_id
@@ -746,9 +746,9 @@ SET status = 'PAID'
 WHERE order_id = ?;
 ~~~
 
-có thể ghi khi row chưa tồn tại và không kiểm tra trạng thái trước đó. Nếu nhiều writer cạnh tranh, retry cũ có thể ghi đè state mới.
+can write even when the row does not exist and performs no check on prior state. With multiple competing writers, an old retry can overwrite newer state.
 
-Khi workflow cần chuyển từ `CREATED` sang `PAID` theo revision:
+When a workflow must transition from `CREATED` to `PAID` with revision tracking:
 
 ~~~sql
 UPDATE orders_by_id
@@ -757,7 +757,7 @@ WHERE order_id = ?
 IF status = 'CREATED' AND revision = 1;
 ~~~
 
-Ví dụ Java Driver:
+Java Driver example:
 
 ~~~java
 PreparedStatement payIfCreated = session.prepare(
@@ -776,21 +776,21 @@ BoundStatement guarded = payIfCreated.bind(orderId)
 boolean applied = session.execute(guarded).wasApplied();
 
 if (!applied) {
-    // Có thể một request khác đã chuyển trạng thái.
-    // Cần đọc trạng thái và quyết định theo nghiệp vụ.
+    // Another request may have transitioned the state already.
+    // Read current state and handle per business rules.
 }
 ~~~
 
-Đây là LWT, có chi phí đồng thuận và contention. `LOCAL_SERIAL` liên quan pha serial của LWT; `LOCAL_QUORUM` là CL thông thường. `wasApplied()` phản ánh kết quả điều kiện của CQL. Nếu request **timeout**, không được tự kết luận `applied = false`; mutation có thể đã được áp dụng, cần kiểm tra/retry theo thiết kế.
+This is an LWT, carrying consensus overhead and contention risk. `LOCAL_SERIAL` governs the serial phase of LWT; `LOCAL_QUORUM` is the regular CL. `wasApplied()` reflects the CQL condition outcome. If the request **times out**, never assume `applied = false`; the mutation may have applied, so inspect state or reconcile as designed.
 
-## 12. Thực hành: API tương tác và export có SLA khác nhau
+## 12. Hands-on: interactive API and export with different SLAs
 
-Dịch vụ có hai đường đọc cùng bảng `orders_by_customer_month`:
+A service has two read paths against `orders_by_customer_month`:
 
-- API trả **20 đơn mới nhất** của một khách hàng trong một tháng.
-- Export đọc nhiều trang của các partition/bucket đã được xác định trước.
+- An interactive API returning the **20 newest orders** for a customer in a month.
+- An export reading multiple pages from predefined partitions/buckets.
 
-### 12.1. API: hạn chế tổng số row
+### 12.1. Interactive API: bounding total rows
 
 ~~~java
 PreparedStatement latest20 = session.prepare(
@@ -809,9 +809,9 @@ BoundStatement interactive = latest20
 ResultSet page = session.execute(interactive);
 ~~~
 
-`LIMIT 20` giới hạn kết quả, còn `setPageSize(20)` chỉ điều khiển fetch. `LOCAL_QUORUM` có ý nghĩa theo RF và local DC thật, không phải “bật bảo đảm mạnh” độc lập topology.
+`LIMIT 20` caps results, while `setPageSize(20)` only controls fetch sizing. `LOCAL_QUORUM` depends on your actual RF and local DC, rather than magically guaranteeing strong consistency independent of topology.
 
-### 12.2. Export: nhiều trang, giới hạn tài nguyên
+### 12.2. Export: multiple pages, bounded resources
 
 ~~~java
 PreparedStatement allInMonth = session.prepare(
@@ -828,153 +828,153 @@ BoundStatement export = allInMonth
     .setIdempotent(true);
 ~~~
 
-`LOCAL_ONE` ở đây **chỉ minh họa khi nghiệp vụ cho phép dữ liệu trễ**, không phải khuyến nghị mặc định cho mọi export. Nếu báo cáo phục vụ đối soát giao dịch, có thể cần CL/đường đọc khác. Chọn theo hợp đồng nghiệp vụ.
+`LOCAL_ONE` here **only illustrates when business logic allows stale reads**, not a default recommendation for all exports. If the report supports financial reconciliation, a stricter CL or read path may be required. Choose according to the business contract.
 
-Bên cạnh statement options, export phải:
+Alongside statement options, exports must:
 
-1. Có giới hạn tổng thời gian và số row/byte.
-2. Xử lý theo stream/page có backpressure, không gom tất cả vào RAM.
-3. Giới hạn số export đồng thời để không lấn át API tương tác.
-4. Theo dõi fetch count, latency, throughput, errors, retry/speculation.
-5. Nếu đọc qua nhiều bucket, có cursor/logic ghép kết quả: Cassandra không sắp xếp toàn cluster bằng một paging state.
-6. Định nghĩa hành vi khi dữ liệu bị cập nhật trong lúc phân trang.
+1. Cap total duration and total rows/bytes.
+2. Process pages via streaming with backpressure rather than loading everything into RAM.
+3. Limit concurrent exports so they do not starve interactive APIs.
+4. Monitor fetch counts, latency, throughput, errors, and retries/speculation.
+5. When spanning multiple buckets, merge cursors cleanly: Cassandra does not sort cluster-wide with a single paging state.
+6. Define behavior when rows change mid-pagination.
 
-### 12.3. Những ca kiểm thử cần có
+### 12.3. Essential test cases
 
-| Kịch bản | Mong đợi |
+| Scenario | Expected behavior |
 | --- | --- |
-| `LIMIT 20` và `pageSize=100` | Tổng row không vượt 20 |
-| `LIMIT 1000` và `pageSize=100` | Có thể fetch nhiều trang khi tiêu thụ |
-| Chỉ cần trang đầu | Không vô tình lặp toàn bộ ResultSet |
-| RF3, LOCAL_QUORUM trong một DC | Cần hai replica phản hồi theo giả định khỏe |
-| Down một replica trong staging RF3 | Đo availability và latency thực tế |
-| Query thiếu `month_bucket` | CQL không khớp partition key ghép |
-| Timeout sau INSERT | Trạng thái không rõ, không tự động lặp side effect |
-| Counter update bị retry | Có nguy cơ tăng hai lần |
-| LWT trả `[applied]=false` | Không coi là ghi mới thành công |
-| Named profile timeout 10s nhưng statement đặt 3s | Statement override có ưu tiên |
-| Tăng page size quá lớn | Đo network, memory, p99 trước/sau |
-| Speculative execution trên SELECT | Đo request rate và cluster load |
-| Đọc cùng dữ liệu tại hai DC khác nhau | Không mặc định read-after-write xuyên DC |
+| `LIMIT 20` and `pageSize=100` | Total rows never exceed 20 |
+| `LIMIT 1000` and `pageSize=100` | Multiple pages fetched when consuming results |
+| Only the first page needed | Does not accidentally iterate the whole `ResultSet` |
+| RF3, `LOCAL_QUORUM` in one DC | Requires two replicas responding under healthy assumptions |
+| One replica down in RF3 staging | Measure actual availability and latency |
+| Query missing `month_bucket` | CQL fails to satisfy composite partition key |
+| Timeout after `INSERT` | Outcome uncertain; do not auto-repeat side effects |
+| Retried counter update | Risk of double-incrementing |
+| LWT returns `[applied]=false` | Must not treat as a successful new write |
+| Named profile timeout 10s, statement sets 3s | Statement override wins |
+| Excessively large page size | Measure network, memory, and p99 before/after |
+| Speculative execution on `SELECT` | Measure request rate and cluster load |
+| Reading same data across two DCs | Do not assume cross-DC read-after-write |
 
-## 13. Quan sát và xử lý lỗi
+## 13. Observability and error handling
 
-| Triệu chứng | Khả năng nguyên nhân | Hướng kiểm tra |
+| Symptom | Likely cause | How to investigate |
 | --- | --- | --- |
-| Timeout dù tăng page size | Hot partition, tombstone, replica chậm | Query, schema, server metrics |
-| Số request thực cao hơn số lần `execute` | Paging, retry hoặc speculative executions | Metrics attempt/page, driver logs |
-| Kết quả thiếu/trùng khi phân trang | Sai paging state, query/values thay đổi, concurrent writes | Cursor contract, partition, bucket |
-| `UnavailableException` tại LOCAL_QUORUM | Không đủ replica healthy trong DC | RF, local DC, nodetool status |
-| Upsert sau retry làm lùi revision | Business version không được bảo vệ | CAS/revision, writer ordering |
-| Counter tăng sai | Mutation không idempotent được retry | Idempotency policy, event dedup |
-| Export làm chậm API | Nhiều trang/đồng thời quá cao | Concurrency limit, backpressure |
-| Thay YAML nhưng timeout không đổi | Nhiều lớp config hoặc statement override | DriverConfig/ExecutionProfile thực tế |
-| CL đúng nhưng hai bảng lệch | Read model chưa được đồng bộ | Projection lag, replay và đối soát |
+| Timeout even after raising page size | Hot partition, tombstones, slow replica | Inspect query, schema, server metrics |
+| Actual requests higher than `execute` calls | Paging, retries, or speculative executions | Attempt/page metrics, driver logs |
+| Missing or duplicated rows while paging | Wrong paging state, changed query/values, concurrent writes | Cursor contract, partition, bucket |
+| `UnavailableException` at `LOCAL_QUORUM` | Too few healthy replicas in DC | RF, local DC, `nodetool status` |
+| Retry upsert regresses revision | Unprotected business version | CAS/revision, writer ordering |
+| Counter over-increments | Non-idempotent mutation retried | Idempotency policy, event dedup |
+| Export slows down interactive API | Excessive paging or concurrency | Concurrency limits, backpressure |
+| Changing YAML does not change timeout | Multiple config layers or statement override | Actual `DriverConfig`/`ExecutionProfile` |
+| CL is right yet two tables diverge | Read model not yet synchronized | Projection lag, replay, reconciliation |
 
-### 13.1. Thứ tự điều tra query chậm
+### 13.1. Investigation order for slow queries
 
-1. Query có đủ partition key và clustering restrictions hợp lệ không?
-2. Có `ALLOW FILTERING`, collection lớn hoặc tombstone/partition quá lớn không?
-3. Có nhiều page fetch vô tình do iterator không?
-4. CL có yêu cầu các replica bị chậm/down không?
-5. Driver retry/speculation làm request rate tăng không?
-6. Timeout thuộc phía driver, server hay HTTP?
-7. Chỉ sau khi có số liệu mới thay page size, timeout hoặc pool.
+1. Does the query supply the full partition key and valid clustering restrictions?
+2. Is there `ALLOW FILTERING`, a huge collection, or excessive tombstones/partition size?
+3. Are unintended extra page fetches happening via iterator consumption?
+4. Does the CL require slow or down replicas?
+5. Are driver retries or speculation inflating request rate?
+6. Is the timeout at the driver, server, or HTTP layer?
+7. Only adjust page size, timeout, or pools after collecting measurements.
 
-### 13.2. Thứ tự điều tra ghi timeout
+### 13.2. Investigation order for write timeouts
 
-1. Xác định câu CQL có thể tạo side effect gì.
-2. Xác định write đã áp dụng chưa, bằng khóa/idempotency key hoặc cơ chế ghi điều kiện.
-3. Nếu `[applied]=false`, phân biệt retry cũ với xung đột payload.
-4. Kiểm tra writer cạnh tranh, revision và thứ tự event.
-5. Kiểm tra các bảng read model có bắt kịp nguồn hay không.
-6. Thiết kế retry hữu hạn, logging/tracing và đối soát.
+1. Identify what side effects the CQL statement can produce.
+2. Determine whether the write already applied, via key/idempotency key or conditional writes.
+3. If `[applied]=false`, distinguish an old retry from a payload conflict.
+4. Inspect competing writers, revisions, and event ordering.
+5. Check whether read-model tables have caught up with the source.
+6. Implement bounded retries, logging/tracing, and reconciliation.
 
-## 14. Sai lầm thường gặp
+## 14. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Page size là giới hạn tổng row.” | Chỉ mục tiêu mỗi fetch; LIMIT là giới hạn kết quả CQL. |
-| “Đã prepare thì query sẽ nhanh bất kể WHERE.” | Prepare không sửa access pattern hoặc partition key. |
-| “Một execute luôn tương ứng một round-trip.” | Paging/retry/speculative attempts có thể thêm request. |
-| “LOCAL_QUORUM luôn cần ba replica.” | Với RF3 trong một DC, nó thường cần hai. |
-| “CL cao đồng bộ mọi bảng denormalized.” | Replication replica khác projection consistency giữa bảng. |
-| “Timeout nghĩa là INSERT chưa ghi.” | Kết quả có thể đã áp dụng. |
-| “setIdempotent(true) biến UPDATE thành an toàn.” | Flag chỉ mô tả tính an toàn đã được chứng minh. |
-| “Đánh dấu true sẽ tự bật speculation.” | Cần policy/config tương ứng. |
-| “Counter increment có thể retry vì dùng prepared.” | Counter increment vẫn không lũy đẳng. |
-| “TTL không ảnh hưởng tính lũy đẳng.” | Ghi lại có thể thay expiry. |
-| “Tăng timeout sửa được hot partition.” | Phải tối ưu schema/query/tải. |
-| “Mỗi option khác nhau cần prepare lại.” | BoundStatement mang options riêng. |
-| “Page size cho phép nhảy tới trang 10000.” | Cassandra paging theo token/cursor, không phải offset tùy ý. |
+| "Page size caps total rows returned." | It is only a per-fetch target; `LIMIT` caps CQL result size. |
+| "Once prepared, a query is fast regardless of `WHERE`." | Preparing does not fix access patterns or partition keys. |
+| "One `execute` always equals one round-trip." | Paging, retries, and speculative attempts can send extra requests. |
+| "`LOCAL_QUORUM` always needs three replicas." | With RF3 in one DC, it normally needs two. |
+| "High CL keeps all denormalized tables in sync." | Replica replication differs from cross-table projection consistency. |
+| "Timeout means the `INSERT` did not write." | The mutation may already have applied. |
+| "`setIdempotent(true)` makes an `UPDATE` safe." | The flag only declares already-proven safety. |
+| "Setting `true` automatically enables speculation." | Requires corresponding policy/config. |
+| "Counter increments can be retried because they're prepared." | Counter increments remain non-idempotent. |
+| "TTL does not affect idempotence." | Rewriting can extend expiration. |
+| "Raising timeouts fixes hot partitions." | Must fix schema, query, or load distribution. |
+| "Each different option needs a new `prepare`." | `BoundStatement` carries per-execution options. |
+| "Page size lets you jump to page 10000." | Cassandra pages via tokens/cursors, not arbitrary offsets. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**Câu 1.** `setPageSize(100)` có giới hạn query tối đa 100 row không?
+**Q1.** Does `setPageSize(100)` cap a query at a maximum of 100 rows?
 
-*Gợi ý:* Không; client tiếp tục duyệt có thể fetch thêm trang.
+*Hint:* No; continuing to iterate on the client triggers additional page fetches.
 
-**Câu 2.** `LIMIT 20` khác `pageSize=20` như thế nào?
+**Q2.** How does `LIMIT 20` differ from `pageSize=20`?
 
-*Gợi ý:* Một cái giới hạn tổng row CQL, cái kia điều khiển kích thước mỗi lần fetch.
+*Hint:* One caps total CQL rows returned; the other controls how many rows each fetch requests.
 
-**Câu 3.** Với RF3 trong một DC, LOCAL_QUORUM cần bao nhiêu replica phản hồi?
+**Q3.** With RF3 in a single DC, how many replicas must respond for `LOCAL_QUORUM`?
 
-*Đáp án:* Hai.
+*Answer:* Two.
 
-**Câu 4.** Timeout sau INSERT có chứng minh server chưa ghi không?
+**Q4.** Does a timeout after `INSERT` prove the server did not write the row?
 
-*Gợi ý:* Không; có thể response đã mất.
+*Hint:* No; the response may have been lost.
 
-**Câu 5.** Vì sao `setIdempotent(true)` không nên áp dụng hàng loạt cho mọi UPDATE?
+**Q5.** Why shouldn't `setIdempotent(true)` be applied blindly to every `UPDATE`?
 
-*Gợi ý:* Retry cũ, counter, TTL, list append và state transition có thể gây side effect.
+*Hint:* Stale retries, counters, TTLs, list appends, and state transitions can cause unintended side effects.
 
-**Câu 6.** Vì sao `setTimeout(Duration.ofSeconds(2))` của một export nhiều trang không đảm bảo cả export tối đa hai giây?
+**Q6.** Why doesn't `setTimeout(Duration.ofSeconds(2))` on a multi-page export guarantee the whole export finishes in two seconds?
 
-*Gợi ý:* Các trang sau cần thêm fetch và logic xử lý riêng; phải có deadline toàn công việc.
+*Hint:* Subsequent pages require additional fetches and processing; you need an overall job deadline.
 
-**Câu 7.** Nếu execution profile timeout 10 giây nhưng statement đặt 3 giây, cái nào có hiệu lực?
+**Q7.** If an execution profile sets a 10-second timeout while the statement sets 3 seconds, which takes effect?
 
-*Đáp án:* Override trực tiếp trên statement.
+*Answer:* The direct override on the statement.
 
-**Câu 8.** `LOCAL_SERIAL` dùng cho trường hợp nào?
+**Q8.** When is `LOCAL_SERIAL` used?
 
-*Gợi ý:* Pha serial của LWT, không phải consistency mặc định cho mọi SELECT.
+*Hint:* For the serial phase of LWT, not as the default consistency for regular `SELECT`s.
 
-**Câu 9.** Paging state của một customer có thể dùng cho customer khác không?
+**Q9.** Can one customer's paging state be reused for another customer?
 
-*Gợi ý:* Không; token gắn với query và bound values tương ứng.
+*Hint:* No; the token is tied to the specific query and its bound values.
 
-**Câu 10.** `CassandraRepository.findById` có tự sử dụng một BoundStatement do code khác tạo không?
+**Q10.** Does `CassandraRepository.findById` automatically use a `BoundStatement` constructed elsewhere?
 
-*Gợi ý:* Không; repository phát sinh truy vấn riêng theo Spring Data và driver config của session.
+*Hint:* No; the repository generates its own queries via Spring Data and the session's driver config.
 
-## 16. Checklist production
+## 16. Production checklist
 
-- **Access pattern:** Bảng, partition key và clustering key đúng truy vấn.
-- **Prepare:** CQL cố định được prepare và tái sử dụng; giá trị được bind theo type.
-- **Statement:** Mỗi request nhận bound statement riêng; giữ giá trị trả về của các setter immutable.
-- **Paging:** LIMIT đúng hợp đồng; page size theo payload/p99; cursor ràng buộc với query.
-- **Consistency:** Xét RF, local DC, multi-DC, SLA và chấp nhận dữ liệu trễ.
-- **Timeout:** Có ngân sách HTTP/driver/server; không retry mù khi mutation không rõ kết quả.
-- **Idempotency:** Phân loại thao tác; không đánh dấu counter/list append không an toàn là true.
-- **Retry/speculation:** Đo attempt bổ sung, tail latency và tải cluster.
-- **LWT:** Chỉ dùng khi cần điều kiện; đọc `[applied]` và xử lý CAS failure.
-- **Profiles:** Một nơi sở hữu mỗi default; biết statement override ưu tiên.
-- **Spring Data:** Dùng repository/template cho entity mapping; adapter CqlSession nếu cần options đặc thù.
-- **Vận hành:** Theo dõi page count, timeout, unavailable, p95/p99, tombstone, partition size và projection lag.
-- **Kiểm thử:** Timeout sau ghi, mất replica, retry trùng request, paging nhiều trang, writer cạnh tranh và multi-DC.
+- **Access pattern:** Tables, partition keys, and clustering keys fit the query.
+- **Prepare:** Fixed CQL templates prepared and reused; values bound with matching types.
+- **Statement:** Each request gets its own bound statement; capture return values of immutable setters.
+- **Paging:** `LIMIT` matches contract; page size tuned for payload/p99; cursors bound to queries.
+- **Consistency:** Account for RF, local DC, multi-DC, SLA, and staleness tolerance.
+- **Timeout:** Budget HTTP/driver/server timeouts; never blindly retry uncertain mutations.
+- **Idempotency:** Classify operations; never mark unsafe counters or list appends `true`.
+- **Retry/speculation:** Monitor extra attempts, tail latency, and cluster load.
+- **LWT:** Use only when conditional guards are needed; check `[applied]` and handle CAS failures.
+- **Profiles:** Single source of truth per default; remember statement overrides take precedence.
+- **Spring Data:** Use repositories/templates for entity mapping; use a `CqlSession` adapter when custom options are needed.
+- **Operations:** Track page counts, timeouts, unavailable errors, p95/p99, tombstones, partition sizes, and projection lag.
+- **Testing:** Test post-write timeouts, replica loss, duplicate request retries, multi-page reads, concurrent writers, and multi-DC setups.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra Java Driver 4.x — Documentation](https://apache.github.io/cassandra-java-driver/4.19.0/): prepared/bound statements, paging, query profiles và configuration.
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): primary keys, SELECT/LIMIT, consistency và conditional statements.
-- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): entity mapping, repository và CassandraTemplate.
-- [Spring Boot — NoSQL Support](https://docs.spring.io/spring-boot/reference/data/nosql.html): cấu hình Cassandra và tích hợp CqlSession.
+- [Apache Cassandra Java Driver 4.x — Documentation](https://apache.github.io/cassandra-java-driver/4.19.0/): prepared/bound statements, paging, query profiles, and configuration.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/index.html): primary keys, SELECT/LIMIT, consistency, and conditional statements.
+- [Spring Data Cassandra — Reference](https://docs.spring.io/spring-data/cassandra/reference/): entity mapping, repositories, and `CassandraTemplate`.
+- [Spring Boot — NoSQL Support](https://docs.spring.io/spring-boot/reference/data/nosql.html): Cassandra configuration and `CqlSession` integration.
 
-## Kết luận
+## Conclusion
 
-Trong Apache Cassandra Java Driver 4.x, hãy **prepare CQL một lần và bind cho từng request**. `setPageSize` chỉ điều khiển lượt fetch, `setConsistencyLevel` chọn ngưỡng phản hồi replica, `setTimeout` giới hạn thời gian chờ phía client, còn `setIdempotent` thông báo tính an toàn khi statement được gửi lại. Các lựa chọn có thể đặt trên `BoundStatement` hoặc kế thừa execution profile, nhưng không tự thay đổi dữ liệu hay ngữ nghĩa nghiệp vụ.
+In Apache Cassandra Java Driver 4.x, **prepare CQL once and bind per request**. `setPageSize` only controls fetch sizing, `setConsistencyLevel` chooses the replica acknowledgment threshold, `setTimeout` caps client wait time, and `setIdempotent` signals whether re-sending the statement is safe. Options can be set on `BoundStatement` or inherited from execution profiles, but they never alter data modeling or business semantics on their own.
 
-Với **SPRING_DATA_CASSANDRA**, Spring Data repository và `CassandraTemplate` hỗ trợ mapping/thực thi, còn `CqlSession` cho phép kiểm soát trực tiếp statement khi cần. Muốn ứng dụng đáng tin cậy trên Cassandra phân tán, hãy bắt đầu từ **bảng theo truy vấn và partition key đúng**, rồi phối hợp paging, RF/CL, timeout, retry, LWT, idempotency và observability theo SLA. Hiệu năng bền vững và tính đúng đắn đến từ thiết kế tổng thể, không phải chỉ tăng fetch size hay timeout.
+With **SPRING_DATA_CASSANDRA**, Spring Data repositories and `CassandraTemplate` handle mapping and execution, while `CqlSession` gives direct statement-level control when needed. To build a reliable application on distributed Cassandra, start with **query-driven tables and proper partition keys**, then coordinate paging, RF/CL, timeouts, retries, LWT, idempotence, and observability around your SLAs. Sustainable performance and correctness come from overall system design, not merely raising fetch sizes or timeouts.

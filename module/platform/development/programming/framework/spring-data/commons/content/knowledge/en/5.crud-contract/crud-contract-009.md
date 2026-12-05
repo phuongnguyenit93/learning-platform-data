@@ -1,123 +1,123 @@
-# Phân biệt hợp đồng CRUD với cơ chế insert/update/merge của từng store
+# Distinguishing the CRUD Contract from Each Store's Insert/Update/Merge Mechanisms
 
-## 1. Cùng gọi save nhưng không có một cơ chế ghi chung cho mọi store
+## 1. Calling `save` Does Not Mean One Universal Write Mechanism Across Stores
 
-Một service có thể gọi:
+A service might call:
 
 ```java
 Product saved = products.save(product);
 ```
 
-Từ lời gọi này, bạn biết ứng dụng đang yêu cầu lưu một Product và nhận lại kết quả. Nhưng chỉ nhìn tên `save` chưa đủ để biết:
+From this call, you know the application is requesting to save a `Product` and receiving the result. Yet looking only at the name `save` is not enough to know:
 
-- Có insert hay update trong cơ sở dữ liệu hay không.
-- Store nhận diện đối tượng mới bằng cách nào.
-- Có tải trạng thái hiện tại trước khi ghi hay không.
-- Instance đầu vào có trở thành đối tượng được quản lý hay không.
-- Các trường null có bị ghi đè vào dữ liệu cũ hay không.
-- Thay đổi đã được flush hoặc commit ở thời điểm nào.
+- Whether an insert or an update occurs in the database.
+- How the store detects whether the object is new.
+- Whether current state is loaded before writing.
+- Whether the input instance becomes a managed object.
+- Whether null fields overwrite existing data.
+- At what moment changes are flushed or committed.
 
-Module **SPRING_DATA_COMMONS** cung cấp các abstraction dùng chung như repository và CRUD. Store module đưa các hợp đồng đó đến một công nghệ lưu trữ cụ thể. Provider, driver và kho dữ liệu tiếp tục quyết định phần thực thi bên dưới.
+The **SPRING_DATA_COMMONS** module provides shared abstractions such as repositories and CRUD. Store modules bring those contracts to a concrete storage technology. The provider, driver, and data store then determine the execution underneath.
 
-Bài này giúp bạn đọc đúng ranh giới đó, tránh coi `save` là tên khác của một câu SQL UPDATE hoặc một lệnh upsert phổ quát.
+This lesson helps you read that boundary accurately, avoiding treating `save` as another name for a SQL UPDATE or a universal upsert command.
 
-## 2. Hợp đồng CRUD và thao tác vật lý ở hai tầng khác nhau
+## 2. CRUD Contracts and Physical Operations Live at Two Different Layers
 
-### 2.1. Hợp đồng của save
+### 2.1. The Contract of `save`
 
-Trong `CrudRepository<T, ID>`:
+In `CrudRepository<T, ID>`:
 
 ```java
 <S extends T> S save(S entity);
 ```
 
-Ở cấp ứng dụng:
+At the application level:
 
-- Đối tượng truyền vào phải khác null.
-- Người gọi nhận đối tượng sau khi lưu theo cơ chế của repository.
-- Cần sử dụng giá trị trả về vì instance hoặc trạng thái có thể khác đầu vào.
-- Lỗi ràng buộc, xung đột đồng thời hoặc hạ tầng vẫn có thể xảy ra.
+- The passed object must be non-null.
+- The caller receives the post-save object per the repository's mechanism.
+- Use the return value because the instance or state may differ from the input.
+- Constraint errors, concurrency conflicts, or infrastructure errors can still occur.
 
-Chữ ký không có tham số “chỉ insert” hoặc “chỉ update”. Nó cũng không cam kết một câu lệnh hay một lượt mạng.
+The signature has no "insert only" or "update only" parameter. Nor does it promise a single statement or a single network round-trip.
 
-### 2.2. Các từ dễ bị dùng lẫn
+### 2.2. Terms Easily Conflated
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| CRUD | Nhóm năng lực tạo, đọc, cập nhật, xóa ở cấp hợp đồng |
-| `save` | Phương thức repository yêu cầu lưu một đối tượng |
-| Insert | Tạo dữ liệu mới theo cơ chế của store |
-| Update | Thay đổi dữ liệu đã tồn tại theo điều kiện và ngữ nghĩa của store |
-| Upsert | Cơ chế kết hợp cập nhật hoặc tạo mới theo điều kiện do API/store quy định |
-| JPA `persist` | Đưa entity mới vào vòng đời quản lý của persistence context |
-| JPA `merge` | Hợp nhất trạng thái đối tượng vào entity được quản lý và trả về entity đó |
-| SQL MERGE | Một câu lệnh của cơ sở dữ liệu có ngữ nghĩa riêng theo hệ quản trị |
+| CRUD | Group of create, read, update, delete capabilities at the contract level |
+| `save` | Repository method requesting to persist an object |
+| Insert | Creating new data according to the store's mechanism |
+| Update | Modifying existing data under the store's conditions and semantics |
+| Upsert | Combined mechanism to update or insert per rules defined by the API/store |
+| JPA `persist` | Placing a new entity into the persistence context's managed lifecycle |
+| JPA `merge` | Merging object state into a managed entity and returning that managed entity |
+| SQL MERGE | A database statement with engine-specific semantics |
 
-JPA `merge` không đồng nghĩa câu lệnh SQL MERGE. Provider có thể thực hiện nhiều thao tác để đáp ứng một lời gọi merge.
+JPA `merge` does not mean the SQL `MERGE` statement. The provider may execute multiple operations to satisfy a `merge` call.
 
-Tương tự, một đường lưu có khả năng tạo mới khi chưa có dữ liệu không làm toàn bộ hợp đồng CrudRepository trở thành API upsert có cùng bảo đảm ở mọi store.
+Similarly, one save path being able to insert when absent does not turn the entire `CrudRepository` contract into an upsert API with identical guarantees across all stores.
 
-### 2.3. Bốn tầng cần lần theo
+### 2.3. Four Layers to Trace
 
 ```text
-Ý định nghiệp vụ
-  "tạo sản phẩm" hoặc "đổi giá sản phẩm"
+Business intent
+  "create product" or "change product price"
               |
               v
-Hợp đồng repository
+Repository contract
   save(product)
               |
               v
-Store module và metadata
-  phát hiện trạng thái, chọn đường ghi, áp dụng mapping
+Store module and metadata
+  detect state, choose write path, apply mapping
               |
               v
-Provider/driver và kho dữ liệu
-  câu lệnh, kiểm soát đồng thời, ràng buộc, commit
+Provider/driver and data store
+  statements, concurrency control, constraints, commit
 ```
 
-Không nên nhảy thẳng từ chữ `save` đến kết luận “chắc chắn chạy một UPDATE”.
+Do not jump straight from the word `save` to "this definitely runs an UPDATE."
 
-## 3. Phát hiện đối tượng mới không phải luôn kiểm tra tồn tại trong database
+## 3. Detecting New Objects Does Not Always Query Existence in the Database
 
-### 3.1. Vì sao cần nhận diện trạng thái?
+### 3.1. Why Detect State?
 
-Một store module có thể cần chọn giữa các đường thực thi khác nhau cho:
+A store module may need to choose between different execution paths for:
 
-- Đối tượng được coi là mới.
-- Đối tượng được coi là đã có trạng thái lưu trữ.
+- Objects treated as new.
+- Objects treated as already having persistence state.
 
-Để làm điều đó, hạ tầng sử dụng metadata và quy tắc phát hiện trạng thái. Các dấu hiệu thường gặp là ID, version hoặc cơ chế `Persistable.isNew()`.
+To do that, infrastructure inspects metadata and state-detection rules. Common signals are ID, version, or `Persistable.isNew()`.
 
-Không được mặc định mọi lời gọi save đều chạy một truy vấn tồn tại trước rồi mới quyết định.
+Do not assume every `save` call runs an existence query first to decide.
 
-### 3.2. ID là một dấu hiệu, không phải bằng chứng tuyệt đối
+### 3.2. ID Is a Signal, Not Absolute Proof
 
-| Tình huống | Vì sao ID chưa đủ để suy luận |
+| Situation | Why ID alone is not enough to infer |
 | --- | --- |
-| ID null | Có thể phù hợp đối tượng mới, nhưng vẫn cần chiến lược cấp ID hợp lệ |
-| ID đã có giá trị | Có thể là ID tự cấp cho đối tượng mới |
-| ID từng được cấp nhưng transaction rollback | Đối tượng Java có ID nhưng dữ liệu có thể chưa commit |
-| ID đến từ request | Người gửi có thể chỉ định một bản ghi không tồn tại |
-| ID đúng nhưng version cũ | Bản ghi tồn tại nhưng cập nhật có thể bị từ chối |
+| Null ID | May fit a new object, yet still requires a valid ID-generation strategy |
+| Populated ID | May be an application-assigned ID for a new object |
+| ID already allocated, then transaction rolled back | The Java object has an ID, yet data may not have committed |
+| ID coming from a request | The sender may specify a record that does not exist |
+| Valid ID with stale version | The record exists, yet the update may be rejected |
 
-“ID khác null” và “bản ghi chắc chắn tồn tại” là hai mệnh đề khác nhau.
+"Non-null ID" and "the record definitely exists" are two different statements.
 
-### 3.3. Quy tắc theo module phải được đọc riêng
+### 3.3. Per-Module Rules Must Be Read Individually
 
-Không giả định thứ tự ưu tiên ID, version và cờ trạng thái giống nhau ở mọi store.
+Do not assume ID, version, and state-flag precedence is identical across all stores.
 
-Ví dụ, Spring Data JPA thường ưu tiên thuộc tính version kiểu không nguyên thủy nếu có; nếu không có loại version phù hợp, nó dựa vào ID theo cơ chế mặc định. Domain thực hiện Persistable có thể cung cấp quyết định isNew riêng.
+For example, Spring Data JPA typically prioritizes a non-primitive version property if present; if no suitable version type exists, it falls back to the ID under its default mechanism. A domain implementing `Persistable` can supply its own `isNew` decision.
 
-Các module khác có cơ chế tích hợp tương ứng nhưng vẫn cần xem quy tắc và kiểu dữ liệu được hỗ trợ trong đúng phiên bản.
+Other modules have corresponding integration mechanisms, yet still require checking the rules and supported types in your exact version.
 
-Việc hiểu điểm này giúp tránh viết một base repository generic mang giả định sai rằng “chỉ cần getId() khác null là luôn update”.
+Understanding this prevents writing a generic base repository carrying the wrong assumption that "whenever `getId()` is non-null, it is always an update."
 
-## 4. Spring Data JPA: save chọn persist hoặc merge
+## 4. Spring Data JPA: `save` Chooses `persist` or `merge`
 
-### 4.1. Luồng khái niệm
+### 4.1. Conceptual Flow
 
-Với implementation cơ sở JPA thông thường, có thể hình dung:
+In a typical base JPA implementation, you can picture it as:
 
 ```java
 if (entityInformation.isNew(entity)) {
@@ -128,25 +128,25 @@ if (entityInformation.isNew(entity)) {
 return entityManager.merge(entity);
 ```
 
-Đây là mã rút gọn để giải thích việc chọn đường thực thi, không phải implementation thay thế để chép vào một repository chung.
+This is abbreviated code to explain execution-path selection, not a replacement implementation to copy into a shared repository.
 
-Spring Data JPA chọn đường dựa trên thông tin entity. JPA provider như Hibernate xử lý vòng đời entity và sinh SQL theo mapping, trạng thái và dialect.
+Spring Data JPA chooses the path based on entity information. A JPA provider such as Hibernate handles entity lifecycle and generates SQL based on mapping, state, and dialect.
 
-### 4.2. Persist không chỉ có nghĩa “thực thi INSERT ngay bây giờ”
+### 4.2. `persist` Does Not Just Mean "Execute INSERT Right Now"
 
-`persist` đưa entity mới vào persistence context. Câu lệnh insert có thể được thực hiện ở thời điểm do provider và chiến lược định danh yêu cầu.
+`persist` places a new entity into the persistence context. The insert statement may execute at a point dictated by the provider and identifier strategy.
 
-Một số chiến lược cần tương tác sớm với cơ sở dữ liệu để có ID; các thay đổi khác có thể chờ flush.
+Some strategies must interact with the database early to obtain an ID; other changes may wait until flush.
 
-Vì vậy:
+Therefore:
 
-- Gọi persist không đồng nghĩa đã commit.
-- Có ID không đồng nghĩa transaction đã hoàn tất.
-- Thời điểm xuất hiện SQL không chỉ do tên method của repository quyết định.
+- Calling `persist` does not mean committed.
+- Having an ID does not mean the transaction finished.
+- When SQL appears is not determined solely by the repository method name.
 
-### 4.3. Merge không làm đối tượng detached tự trở thành managed
+### 4.3. `merge` Does Not Automatically Turn a Detached Object into Managed
 
-Giả sử có một đối tượng detached:
+Suppose you have a detached object:
 
 ```java
 Product detached = ...;
@@ -154,43 +154,43 @@ Product detached = ...;
 Product managed = products.save(detached);
 ```
 
-Nếu đường lưu sử dụng merge, trạng thái từ detached được hợp nhất vào instance được quản lý. Người gọi phải dùng `managed` như kết quả của thao tác lưu.
+If the save path uses `merge`, state from `detached` is merged into a managed instance. The caller must use `managed` as the result of the save operation.
 
-Hai tham chiếu có thể khác nhau:
+The two references can differ:
 
 ```text
-detached ── sao chép/hợp nhất trạng thái ──> managed
-                                                |
-                                                v
-                                  persistence context quản lý
+detached ── copy/merge state ──> managed
+                                    |
+                                    v
+                       managed by persistence context
 ```
 
-Việc tiếp tục sửa đối tượng detached sau đó không tự bảo đảm thay đổi tiếp tục được theo dõi chỉ vì bạn đã gọi save trước đó.
+Continuing to mutate `detached` afterward does not guarantee further changes are tracked merely because you called `save` earlier.
 
-Nếu đối tượng đã là managed trong context, hành vi identity có thể khác. Không dùng một quan sát trong trường hợp đó để suy ra quy tắc cho mọi đầu vào.
+If the object was already managed in the context, reference identity behavior may differ. Do not use an observation from that case to deduce a rule for all inputs.
 
-### 4.4. Merge không bảo đảm chỉ UPDATE
+### 4.4. `merge` Does Not Guarantee UPDATE Only
 
-Provider có thể cần đọc dữ liệu, lấy entity được quản lý, xử lý quan hệ và đồng bộ thay đổi.
+The provider may need to read data, obtain a managed entity, handle associations, and synchronize changes.
 
-Nếu ID không tồn tại, kết quả còn phụ thuộc trạng thái mà hệ thống xác định, mapping ID/version và quy tắc của JPA provider. Một số tình huống có thể dẫn đến tạo dữ liệu; các tình huống xác định entity detached nhưng không còn bản ghi có thể bị báo lỗi.
+If the ID does not exist, the outcome depends on the state the system determines, ID/version mapping, and JPA provider rules. Some situations can lead to creating data; situations identifying a detached entity whose row is gone can fail with an error.
 
-Không dựa vào merge như một cách phổ quát để “có thì update, chưa có thì insert”. Nếu nghiệp vụ yêu cầu chính xác một trong hai hành vi, cần thiết kế API và ràng buộc tương ứng.
+Do not rely on `merge` as a universal way to "update if present, insert if absent." If business logic requires exactly one of those behaviors, design the API and constraints accordingly.
 
-## 5. Đọc trạng thái entity JPA để hiểu hành vi save
+## 5. Reading JPA Entity States to Understand `save` Behavior
 
-| Trạng thái khái niệm | Đặc điểm | Điều cần lưu ý |
+| Conceptual state | Characteristics | What to keep in mind |
 | --- | --- | --- |
-| Mới, chưa được quản lý | Đối tượng được tạo trong ứng dụng, chưa tham gia context | Cần được nhận diện mới đúng cách |
-| Managed | Được persistence context quản lý | Thay đổi có thể được dirty checking theo dõi |
-| Detached | Từng có trạng thái lưu trữ nhưng không còn được context hiện tại quản lý | Save có thể đi qua merge; dùng kết quả trả về |
-| Removed | Được đánh dấu xóa trong context | Không tự xem như một đối tượng mới để save lại |
+| New, unmanaged | Object created in application, not yet in context | Must be detected as new properly |
+| Managed | Managed by the persistence context | Changes may be tracked by dirty checking |
+| Detached | Previously had persistence state, no longer managed by current context | Save may go through merge; use the returned result |
+| Removed | Marked for deletion in context | Do not treat as a new object to save again |
 
-Đây là các khái niệm JPA. Không mang nguyên mô hình managed/detached và dirty checking sang MongoDB hoặc Spring Data JDBC.
+These are JPA concepts. Do not carry the managed/detached model and dirty checking verbatim over to MongoDB or Spring Data JDBC.
 
-### 5.1. Sửa một entity managed
+### 5.1. Modifying a Managed Entity
 
-Trong một transaction JPA phù hợp:
+Inside an appropriate JPA transaction:
 
 ```java
 Product product = products.findById(id)
@@ -199,34 +199,34 @@ Product product = products.findById(id)
 product.changePrice(newPrice);
 ```
 
-Nếu Product đang managed, provider có thể phát hiện thay đổi và ghi khi flush mà không cần một lần save chỉ để kích hoạt dirty checking.
+If `Product` is managed, the provider can detect the change and write at flush without needing a `save` call just to trigger dirty checking.
 
-Ứng dụng vẫn có thể giữ lời gọi repository.save theo cách tổ chức hợp đồng, nhưng cần hiểu rằng cơ chế theo dõi thay đổi đến từ JPA/provider.
+An application may still keep the `repository.save` call as a matter of structuring the contract, while understanding that change tracking comes from JPA/the provider.
 
-Điều này không có nghĩa chỉ sửa một đối tượng đọc từ repository là đủ để ghi trong mọi store.
+This does not mean mutating an object read from a repository is enough to persist changes in every store.
 
-### 5.2. Dựng entity từ một request cập nhật một phần
+### 5.2. Constructing an Entity from a Partial Update Request
 
-Giả sử database đang có:
+Suppose the database currently holds:
 
 ```text
 id = 42
 sku = KEY-001
-name = Bàn phím cơ
+name = Mechanical keyboard
 price = 1200000
 ```
 
-Request chỉ muốn đổi giá. Nếu mapper dựng một Product có id 42, giá mới nhưng name và sku là null rồi gọi save, merge không tự hiểu null mang nghĩa “không thay đổi”.
+A request only wants to change the price. If a mapper constructs a `Product` with id 42, the new price, and `null` for `name` and `sku`, then calls `save`, `merge` does not automatically interpret `null` as "unchanged."
 
-Những giá trị đó có thể tham gia trạng thái được hợp nhất, làm dữ liệu cũ bị ghi đè hoặc khiến ràng buộc bị vi phạm.
+Those values can participate in the merged state, overwriting old data or violating constraints.
 
-Với cập nhật một phần, hãy phân biệt “không gửi trường” với “chủ ý đặt trường thành null”. Domain/service hoặc API update của store phải thực hiện đúng quy tắc đó.
+For partial updates, distinguish "field omitted" from "intentionally set field to null." Domain/service logic or the store's update API must enforce that rule properly.
 
-## 6. Version và Persistable ảnh hưởng việc chọn đường lưu
+## 6. Version and `Persistable` Affect Save-Path Selection
 
-### 6.1. Version không chỉ phục vụ kiểm soát đồng thời
+### 6.1. Version Does More Than Just Concurrency Control
 
-Trong JPA, một thuộc tính version kiểu không nguyên thủy có thể được dùng trong quy tắc phát hiện đối tượng mới mặc định:
+In JPA, a non-primitive version property can be used in the default new-object detection rule:
 
 ```java
 import jakarta.persistence.Version;
@@ -235,29 +235,29 @@ import jakarta.persistence.Version;
 private Long version;
 ```
 
-Với cơ chế thông thường của Spring Data JPA:
+Under Spring Data JPA's usual mechanism:
 
-- Nếu có thuộc tính version phù hợp và giá trị là null, entity được xem là mới.
-- Nếu không có loại version được dùng cho quyết định đó, ID được xem xét.
-- Version nguyên thủy không biểu đạt null nên không được dùng theo cùng cách để phân biệt trạng thái mới.
+- If a suitable version property exists and its value is null, the entity is considered new.
+- If no version type usable for that decision exists, the ID is inspected.
+- A primitive version cannot express null and therefore is not used the same way to distinguish new state.
 
-Một entity có ID tự cấp nhưng version null có thể đi theo đường persist. Vì vậy không được chỉ xem ID rồi đoán chắc chắn merge.
+An entity with an application-assigned ID and a null version can still take the `persist` path. Therefore, never look at the ID alone and assume `merge` is guaranteed.
 
-Ngược lại, mapper cập nhật làm mất version có thể làm quyết định trạng thái sai với ý định của request. Không nên dựng lại entity thiếu dữ liệu rồi trông chờ save tự đoán đầy đủ ngữ cảnh.
+Conversely, an update mapper that drops the version can cause state detection to diverge from the request's intent. Do not reconstruct an incomplete entity and expect `save` to infer the full context.
 
-JPA dùng annotation version của persistence API tương ứng. Không tự thay mọi annotation version giữa các store chỉ vì chúng có cùng tên ngắn.
+JPA uses the version annotation from its persistence API. Do not arbitrarily swap version annotations across stores merely because they share the same short name.
 
-### 6.2. Persistable cung cấp quyết định isNew
+### 6.2. `Persistable` Supplies the `isNew` Decision
 
-Commons có interface:
+Commons provides the interface:
 
 ```java
 import org.springframework.data.domain.Persistable;
 ```
 
-Khi store tích hợp cơ chế này, domain có thể cung cấp `getId()` và `isNew()` thay cho việc chỉ dựa vào suy luận mặc định.
+When a store integrates this mechanism, the domain can supply `getId()` and `isNew()` instead of relying solely on default inference.
 
-Ví dụ JPA với ID do ứng dụng cấp:
+JPA example with application-assigned IDs:
 
 ```java
 import jakarta.persistence.Entity;
@@ -305,144 +305,144 @@ public class AssignedProduct implements Persistable<String> {
 }
 ```
 
-Cờ newEntity không được lưu như một thuộc tính nghiệp vụ. Các callback cập nhật nó theo vòng đời JPA.
+The `newEntity` flag is not stored as a business property. Callbacks update it along the JPA lifecycle.
 
-Mẫu này minh họa việc một đối tượng có ID vẫn có thể được đánh dấu mới. Nó không phải chiến lược mặc định cần thêm vào mọi domain.
+This pattern illustrates how an object with an ID can still be marked new. It is not a default strategy to add to every domain.
 
-### 6.3. isNew là trách nhiệm cần giữ nhất quán
+### 6.3. `isNew` Is a Responsibility That Must Stay Consistent
 
-Nếu tạo lại AssignedProduct từ một request có ID của bản ghi đang tồn tại, constructor vẫn đặt newEntity bằng true. Khi đó đường persist có thể được chọn và gặp lỗi thay vì cập nhật.
+If you reconstruct `AssignedProduct` from a request carrying the ID of an existing record, the constructor still sets `newEntity` to `true`. Then the `persist` path may be chosen and fail instead of updating.
 
-Callback cũng không biến trạng thái trong bộ nhớ thành bằng chứng commit. Sau một lỗi hoặc rollback, cần xem lại vòng đời đối tượng trước khi dùng lại.
+Callbacks also do not turn in-memory state into proof of commit. After an error or rollback, re-evaluate object lifecycle before reusing the instance.
 
-Chỉ dùng Persistable khi bạn có cách quản lý trạng thái mới/cũ rõ ràng cho các đường tạo, tải, chuyển đổi, retry và lưu.
+Only use `Persistable` when you have a clear way to manage new/existing state across creation, loading, mapping, retries, and saving.
 
-Không viết `isNew()` luôn true chỉ để ép mọi lời gọi thành insert. Khi domain đã tồn tại, chiến lược đó vi phạm ý định lưu và có thể tạo lỗi trùng định danh.
+Do not make `isNew()` always return `true` just to force every call into an insert. When the domain object already exists, that strategy violates save intent and can raise duplicate-identifier errors.
 
-## 7. MongoDB: insert, save và việc thay thế trạng thái document
+## 7. MongoDB: `insert`, `save`, and Replacing Document State
 
-### 7.1. Không có persistence context theo mô hình JPA
+### 7.1. No JPA-Style Persistence Context
 
-Spring Data MongoDB ánh xạ domain object sang document. Bạn không nên giả định một document đọc về rồi bị sửa trong bộ nhớ sẽ tự được dirty checking ghi lại như entity managed của JPA.
+Spring Data MongoDB maps domain objects to documents. You should not assume a document read back and mutated in memory will automatically be written by dirty checking like a JPA managed entity.
 
-Cần một thao tác ghi phù hợp để chuyển thay đổi xuống store.
+An explicit write operation is required to push changes to the store.
 
-Repository vẫn có thể cung cấp save và saveAll theo hợp đồng quen thuộc. Nhưng implementation không đi qua EntityManager hoặc JPA merge.
+The repository can still expose `save` and `saveAll` under the familiar contract. However, the implementation does not go through `EntityManager` or JPA `merge`.
 
-### 7.2. Phân biệt đường insert và save
+### 7.2. Distinguishing the `insert` and `save` Paths
 
-Trong cơ chế repository MongoDB thông thường, quyết định đối tượng mới ảnh hưởng việc chọn thao tác insert hoặc save tương ứng.
+In typical MongoDB repository mechanics, the new-object decision affects choosing the corresponding `insert` or `save` operation.
 
-Ở API MongoDB của Spring Data:
+In Spring Data's MongoDB API:
 
-- Insert biểu đạt việc tạo document mới; định danh hoặc khóa duy nhất trùng có thể gây lỗi.
-- Save với định danh đã có, trong đường không version phù hợp, có thể ghi trạng thái vào document theo định danh và tạo document khi chưa có.
-- Mapping version có thể làm đường ghi trở thành một cập nhật có điều kiện thay vì một upsert không kiểm tra xung đột.
+- `insert` expresses creating a new document; duplicate identifiers or unique keys can raise errors.
+- `save` with an existing identifier, on a non-versioned path as appropriate, can write state to the document by identifier and create the document if absent.
+- Version mapping can turn the write path into a conditional update rather than an unguarded upsert.
 
-Các hành vi này phải được đọc theo API và mapping cụ thể. Không suy từ khả năng tạo khi chưa có của một đường save rằng mọi lời gọi repository save đều giống nhau.
+These behaviors must be read under the specific API and mapping. Do not infer from one `save` path's create-if-absent capability that every repository `save` call across all stores works identically.
 
-### 7.3. Ví dụ với ID do ứng dụng cấp
+### 7.3. Example with Application-Assigned ID
 
-Giả sử một ProductDocument có:
+Suppose a `ProductDocument` has:
 
 ```text
 id = P-001
 sku = KEY-001
-name = Bàn phím cơ
+name = Mechanical keyboard
 price = 1200000
 ```
 
-Nếu object có ID, không có version và quy tắc trạng thái chọn đường save, việc ID chưa có trong collection không nhất thiết khiến lời gọi thất bại. Đường save tương ứng có thể tạo document theo cơ chế của nó.
+If the object has an ID, no version, and state rules select the `save` path, the ID not yet existing in the collection does not necessarily make the call fail. The corresponding `save` path may create the document under its mechanism.
 
-Nếu nghiệp vụ là “chỉ được tạo mới”, hãy chọn thao tác insert hoặc thiết kế create tương ứng, với ràng buộc định danh và khóa duy nhất phù hợp.
+If business logic says "create new only," pick the `insert` operation or design a corresponding create flow with appropriate identifier and unique-key constraints.
 
-Nếu nghiệp vụ là “chỉ cập nhật khi document đã có”, cần một thao tác hoặc điều kiện cập nhật thể hiện yêu cầu đó, rồi kiểm tra kết quả. Không coi sự có mặt của ID trên object là kiểm tra tồn tại.
+If business logic says "update only when the document already exists," you need an operation or update condition expressing that requirement, then check the result. Do not treat the presence of an ID on the object as an existence check.
 
-### 7.4. Save không phải patch tự động
+### 7.4. `save` Is Not Automatic Patching
 
-Giả sử document đang có name, sku, price và các trường khác. Request chỉ đưa ID và giá mới.
+Suppose a document currently has `name`, `sku`, `price`, and other fields. A request supplies only the ID and a new price.
 
-Nếu dựng một object thiếu các trường còn lại rồi đưa vào đường save, trạng thái document có thể bị thay thế hoặc ghi lại theo biểu diễn được mapping. Không mặc định trường không gửi sẽ được giữ nguyên.
+If you build an object missing the remaining fields and pass it into `save`, document state can be replaced or rewritten according to the mapped representation. Do not assume omitted fields are preserved.
 
-Khi yêu cầu là cập nhật một vài trường, cân nhắc update theo trường bằng API của store, chẳng hạn điều kiện và các phép cập nhật được hỗ trợ. Thiết kế đó khác với việc lưu toàn bộ trạng thái object.
+When the requirement is updating a few fields, consider field-level updates using the store's API, such as supported criteria and update operations. That design differs from saving full object state.
 
-Cần xác định rõ:
+Clarify explicitly:
 
-- Trường không có trong request.
-- Trường chủ ý đặt null.
-- Trường giữ nguyên.
-- Điều kiện version hoặc trạng thái cần thỏa mãn.
+- Fields omitted from the request.
+- Fields intentionally set to null.
+- Fields kept unchanged.
+- Version or state conditions that must hold.
 
-### 7.5. Version làm thay đổi kỳ vọng “có thì sửa, chưa có thì tạo”
+### 7.5. Version Changes the "Update if Present, Create if Absent" Expectation
 
-Với optimistic locking được hỗ trợ và cấu hình đúng, một lần save có thể yêu cầu version hiện tại khớp version mong đợi.
+With optimistic locking supported and properly configured, a `save` can require the current version to match the expected version.
 
-Nếu document không còn tồn tại hoặc version đã đổi, thao tác có thể báo xung đột thay vì âm thầm tạo một document mới.
+If the document no longer exists or the version changed, the operation can report a conflict instead of silently creating a new document.
 
-Khả năng phát hiện lỗi còn phụ thuộc các thiết lập ghi phù hợp của MongoDB. Vì vậy, không dùng một thử nghiệm save không version để kết luận hành vi của domain có version.
+Error detection also depends on suitable MongoDB write settings. Therefore, do not use a non-versioned `save` experiment to draw conclusions about a versioned domain's behavior.
 
-## 8. Spring Data JDBC: lưu aggregate theo trạng thái mới/cũ
+## 8. Spring Data JDBC: Saving Aggregates by New/Existing State
 
-### 8.1. Không phải JPA thu gọn
+### 8.1. Not a Stripped-Down JPA
 
-Spring Data JDBC cũng có repository và CRUD nhưng không dùng persistence context của JPA.
+Spring Data JDBC also provides repositories and CRUD, yet does not use a JPA persistence context.
 
-Một aggregate đọc về không tự trở thành entity managed với cơ chế dirty checking giống Hibernate. Việc sửa object trong bộ nhớ cần được chuyển thành thao tác lưu hoặc cập nhật phù hợp.
+An aggregate read back does not automatically become a managed entity with Hibernate-style dirty checking. Mutating the object in memory must be followed by an explicit save or update operation.
 
-### 8.2. Save lựa chọn thao tác theo trạng thái
+### 8.2. `save` Chooses an Operation by State
 
-Spring Data JDBC sử dụng thông tin domain để nhận diện aggregate mới hay đã tồn tại, rồi chọn đường insert hoặc update tương ứng.
+Spring Data JDBC uses domain information to identify whether an aggregate is new or existing, and selects the insert or update path accordingly.
 
-ID, version hoặc cơ chế trạng thái được hỗ trợ có thể ảnh hưởng quyết định này. Không giả định trước mỗi lần save luôn có một select kiểm tra tồn tại.
+ID, version, or supported state mechanisms can influence this decision. Do not assume every `save` first runs a `SELECT` to check existence.
 
-Nếu một aggregate được xem là đã tồn tại nhưng row cần cập nhật không có, store có thể báo lỗi về cập nhật không đạt kỳ vọng. Không được mặc định nó sẽ tự chuyển sang insert chỉ vì không tìm thấy row.
+If an aggregate is deemed existing but the row to update does not exist, the store can report an error for an update failing expectations. Do not assume it automatically falls back to insert just because the row was not found.
 
-Nếu nghiệp vụ cần chỉ insert, Spring Data JDBC có các API chuyên biệt như thao tác insert trên JdbcAggregateTemplate. Đây là API theo store, không phải phương thức bắt buộc của CrudRepository.
+If business logic needs insert-only, Spring Data JDBC offers specialized APIs such as `insert` on `JdbcAggregateTemplate`. That is a store-specific API, not a required method on `CrudRepository`.
 
-### 8.3. Save aggregate có thể tác động nhiều row
+### 8.3. Saving an Aggregate Can Affect Multiple Rows
 
-Một aggregate có thể gồm root và các thành phần con được mapping. Lưu aggregate không nhất thiết chỉ phát sinh một INSERT hoặc UPDATE cho bảng root.
+An aggregate can consist of a root and mapped child components. Saving an aggregate does not necessarily emit just one `INSERT` or `UPDATE` on the root table.
 
-Cách đồng bộ phần tử con phụ thuộc mapping và implementation. Một đường cập nhật có thể cần xóa, tạo lại hoặc cập nhật các row liên quan theo chiến lược của module.
+How child elements are synchronized depends on mapping and implementation. An update path may need to delete, recreate, or update related rows according to the module's strategy.
 
-Đừng lấy một entity phẳng chỉ có vài cột làm bằng chứng rằng mọi aggregate JDBC đều có đúng một câu lệnh.
+Do not take a flat entity with a few columns as proof that every JDBC aggregate executes a single statement.
 
-## 9. So sánh ba đường thực thi
+## 9. Comparing the Three Execution Paths
 
-| Câu hỏi | Spring Data JPA | Spring Data MongoDB | Spring Data JDBC |
+| Question | Spring Data JPA | Spring Data MongoDB | Spring Data JDBC |
 | --- | --- | --- | --- |
-| Hạ tầng chính | EntityManager và JPA provider | Hạ tầng mapping/operations MongoDB và driver | Hạ tầng mapping aggregate quan hệ và JDBC |
-| Đường save điển hình | Chọn persist hoặc merge | Chọn đường insert/save theo trạng thái và mapping | Chọn insert/update aggregate theo trạng thái |
-| Có managed/detached như JPA không? | Có trong vòng đời JPA | Không áp dụng nguyên mô hình JPA | Không áp dụng nguyên mô hình JPA |
-| Sửa object có tự ghi nhờ dirty checking JPA không? | Có thể, khi entity managed và transaction phù hợp | Không suy như JPA | Không suy như JPA |
-| ID đã có bảo đảm row/document tồn tại không? | Không | Không | Không |
-| Save có luôn là patch không? | Không | Không | Không |
-| Một lời gọi luôn là một lệnh vật lý không? | Không | Không | Không |
+| Primary infrastructure | `EntityManager` and JPA provider | MongoDB mapping/operations and driver | Relational aggregate mapping and JDBC |
+| Typical `save` path | Chooses `persist` or `merge` | Chooses `insert`/`save` path by state and mapping | Chooses aggregate `insert`/`update` by state |
+| Managed/detached like JPA? | Yes within JPA lifecycle | Does not apply JPA model verbatim | Does not apply JPA model verbatim |
+| Does editing object auto-write via JPA dirty checking? | Possible when entity is managed and transaction fits | Do not assume JPA behavior | Do not assume JPA behavior |
+| Does having an ID guarantee row/document exists? | No | No | No |
+| Is `save` always a patch? | No | No | No |
+| Is one call always one physical command? | No | No | No |
 
-Bảng mô tả ranh giới cơ chế, không thay thế tài liệu của phiên bản và cấu hình đang dùng.
+The table outlines mechanism boundaries; it does not replace documentation for your specific version and configuration.
 
-Những thay đổi về projection, truy vấn hay auditing có thể sử dụng abstraction chung của Commons. Nhưng các abstraction đó không xóa khác biệt về cách một trạng thái domain được ghi xuống từng store.
+Changes around projections, queries, or auditing can use shared Commons abstractions. However, those abstractions do not erase differences in how domain state is written to each store.
 
-## 10. Biểu đạt rõ ý định tạo mới, cập nhật và upsert
+## 10. Expressing Create, Update, and Upsert Intent Clearly
 
-### 10.1. Tạo mới
+### 10.1. Creating New Records
 
-Một API tạo sản phẩm nên có hợp đồng rõ:
+A product creation API should have a clear contract:
 
-- Dữ liệu nào bắt buộc.
-- Ai cấp ID.
-- SKU có được trùng không.
-- Khi đã có định danh hoặc khóa nghiệp vụ thì báo lỗi gì.
+- Which fields are required.
+- Who allocates the ID.
+- Whether SKU duplicates are allowed.
+- What error is reported when the identifier or business key already exists.
 
-Nếu JPA dùng ID sinh tự động, tạo một entity mới không mang ID do client tùy ý đặt thường phù hợp với luồng tạo. Ràng buộc duy nhất trên SKU vẫn cần được thiết kế ở cơ sở dữ liệu.
+If JPA uses auto-generated IDs, creating a new entity without an arbitrary client-supplied ID usually fits the creation flow. A unique constraint on SKU must still be designed in the database.
 
-Nếu store có API insert chuyên biệt, có thể dùng nó để biểu đạt ý định chỉ tạo mới trong phạm vi phù hợp. CrudRepository không bắt buộc cung cấp một method tên insert cho mọi store.
+If the store offers a dedicated insert API, you can use it to express create-only intent within the appropriate scope. `CrudRepository` is not required to provide an `insert` method across every store.
 
-Không tạo một method `createNew` trong interface rồi mặc định Spring Data tự hiểu toàn bộ ngữ nghĩa đó. Method tùy chỉnh vẫn cần implementation hoặc cơ chế được hỗ trợ.
+Do not declare a `createNew` method in an interface and assume Spring Data automatically understands that whole semantics. Custom methods still need an implementation or supported mechanism.
 
-### 10.2. Cập nhật một đối tượng đã có
+### 10.2. Updating an Existing Object
 
-Với một service JPA đã được cấu hình và inject ProductRepository, có thể chọn cách tải domain trước rồi chỉ sửa trường được phép:
+With a configured JPA service injected with `ProductRepository`, you can load the domain object first and modify only allowed fields:
 
 ```java
 import java.math.BigDecimal;
@@ -454,20 +454,20 @@ import org.springframework.transaction.annotation.Transactional;
 public Product changePrice(Long id, BigDecimal newPrice) {
     if (id == null) {
         throw new IllegalArgumentException(
-                "Định danh không được null"
+                "Identifier must not be null"
         );
     }
 
     if (newPrice == null || newPrice.signum() < 0) {
         throw new IllegalArgumentException(
-                "Giá không hợp lệ"
+                "Invalid price"
         );
     }
 
     Product current = products.findById(id)
             .orElseThrow(
                     () -> new NoSuchElementException(
-                            "Không tìm thấy sản phẩm"
+                            "Product not found"
                     )
             );
 
@@ -477,198 +477,197 @@ public Product changePrice(Long id, BigDecimal newPrice) {
 }
 ```
 
-Đây là phương thức bên trong service. Giả định Product có phương thức domain `changePrice` và repository quản lý đúng entity.
+This is a method inside a service. It assumes `Product` has a domain method `changePrice` and the repository manages the right entity.
 
-Cách này giữ các trường khác trên đối tượng đã tải, thay vì dựng một entity thiếu dữ liệu từ request.
+This preserves other fields on the loaded object instead of building an incomplete entity from the request.
 
-Trong JPA, current đang managed có thể được dirty checking đồng bộ ngay cả khi không gọi save tường minh. Lời gọi save ở ví dụ giữ rõ việc service sử dụng hợp đồng repository và dùng đối tượng trả về.
+In JPA, a managed `current` can be synchronized by dirty checking even without calling `save` explicitly. The `save` call in the example keeps the service's use of the repository contract explicit and uses the returned object.
 
-Transaction cần được kích hoạt đúng qua Spring và transaction manager phù hợp. Nếu có transaction ngoài, ranh giới cuối cùng còn phụ thuộc transaction đó.
+Transactions must be properly activated via Spring and an appropriate transaction manager. If an outer transaction exists, the final boundary also depends on that transaction.
 
-### 10.3. Đọc trước không tự loại bỏ cập nhật đồng thời
+### 10.3. Reading First Does Not Eliminate Concurrent Updates
 
-Một yêu cầu khác có thể thay đổi hoặc xóa sản phẩm sau khi service đã đọc.
+Another request can modify or delete the product after the service reads it.
 
-Để tránh ghi đè không mong muốn, cân nhắc:
+To prevent unwanted overwrites, consider:
 
-- Optimistic locking bằng version.
-- Cập nhật có điều kiện.
-- Khóa hoặc mức cô lập thích hợp khi nghiệp vụ cần.
-- Xử lý trường hợp không còn bản ghi phù hợp.
+- Optimistic locking with a version property.
+- Conditional updates.
+- Locks or appropriate isolation levels when business logic requires them.
+- Handling the case where no matching record remains.
 
-Một lần findById trước save giúp xác định ý định và lấy trạng thái hiện tại tại thời điểm đọc. Nó không tự tạo bảo đảm đồng thời cho toàn bộ quy trình.
+Calling `findById` before `save` clarifies intent and captures current state at read time. It does not by itself create a concurrency guarantee for the entire workflow.
 
-### 10.4. Upsert cần được thiết kế riêng
+### 10.4. Upsert Must Be Designed Explicitly
 
-Nếu yêu cầu thật sự là “tạo nếu chưa có, cập nhật nếu đã có”, cần xác định:
+If the requirement is truly "insert if absent, update if present," specify:
 
-| Quyết định | Ví dụ cần chốt |
+| Decision | Examples to settle |
 | --- | --- |
-| Khóa dùng để xác định tồn tại | Persistence ID hay SKU? |
-| Trường chỉ đặt khi tạo | Thời điểm tạo, người tạo, giá trị mặc định |
-| Trường thay đổi khi cập nhật | Giá, tên, trạng thái |
-| Quy tắc xung đột | Ghi đè, kiểm tra version hay từ chối |
-| Cơ chế thực hiện | API update/upsert của store, lệnh có điều kiện hoặc transaction |
-| Kết quả cần trả | Đối tượng sau ghi, số bản ghi khớp hay phân biệt đã tạo/đã sửa |
+| Key used to determine existence | Persistence ID or SKU? |
+| Fields set only on creation | Created timestamp, creator, default values |
+| Fields changed on update | Price, name, status |
+| Conflict policy | Overwrite, check version, or reject |
+| Execution mechanism | Store's update/upsert API, conditional statement, or transaction |
+| Required return value | Post-write object, matched count, or distinguishing created vs. updated |
 
-Một chuỗi exists rồi save không tự trở thành upsert nguyên tử:
+An `exists` followed by `save` sequence does not automatically become an atomic upsert:
 
 ```text
-A kiểm tra: chưa có SKU
-B kiểm tra: chưa có SKU
-A tạo SKU
-B cũng thử tạo SKU
+A checks: SKU absent
+B checks: SKU absent
+A creates SKU
+B also tries to create SKU
 ```
 
-Ràng buộc duy nhất và cơ chế ghi phù hợp mới quyết định cách xử lý xung đột. Kiểm tra trước có thể hữu ích cho thông báo, nhưng không thay thế bảo đảm tại store.
+Unique constraints and appropriate write mechanisms determine how conflicts are resolved. Pre-checks can be helpful for messages, but they do not replace store-level guarantees.
 
-## 11. Vì sao không nên giấu mọi khác biệt trong một base generic?
+## 11. Why Should You Not Hide All Differences Inside One Generic Base?
 
-Một quy tắc như:
+A rule such as:
 
 ```text
-ID null     → chắc chắn insert
-ID khác null → chắc chắn update
+null ID     → definitely insert
+non-null ID → definitely update
 ```
 
-bỏ qua ID tự cấp, version, Persistable, đối tượng detached và cơ chế của từng store.
+ignores assigned IDs, versions, `Persistable`, detached objects, and store-specific mechanics.
 
-Nếu đặt quy tắc này vào base repository của toàn ứng dụng, bạn có thể vô tình:
+If you embed this rule in an application-wide base repository, you can accidentally:
 
-- Chọn sai đường tạo mới cho một domain.
-- Làm mất kiểm tra version.
-- Biến cập nhật một phần thành thay thế toàn bộ trạng thái.
-- Phụ thuộc JPA merge trong một hợp đồng được gọi là dùng chung.
-- Hứa khả năng upsert mà store hoặc mapping chưa cung cấp.
+- Pick the wrong creation path for a domain.
+- Lose version checking.
+- Turn a partial update into full-state replacement.
+- Depend on JPA `merge` inside a supposedly store-agnostic contract.
+- Promise upsert behavior that the store or mapping does not provide.
 
-Một base chung có thể thống nhất chữ ký, cách xử lý không tìm thấy hoặc kiểu kết quả. Những thao tác cần hiểu sâu trạng thái và công nghệ lưu trữ nên có implementation theo store hoặc hợp đồng nghiệp vụ riêng.
+A shared base can unify signatures, missing-result handling, or result types. Operations that depend deeply on state and storage technology should have store-specific implementations or dedicated business contracts.
 
-Nếu đặt tên `insertOnly` hoặc `updateExisting`, hãy bảo đảm implementation thực sự thực hiện ngữ nghĩa đó. Gọi save bên trong mà không thêm cơ chế cần thiết chưa đủ chứng minh tên method là đúng.
+If you name a method `insertOnly` or `updateExisting`, ensure the implementation truly enforces that semantics. Calling `save` inside without adding the required mechanism is not enough to make the method name truthful.
 
-## 12. Auditing, projection và truy vấn không thay đổi ngữ nghĩa save
+## 12. Auditing, Projections, and Queries Do Not Alter `save` Semantics
 
-### 12.1. Auditing không phải báo cáo câu lệnh vật lý
+### 12.1. Auditing Is Not a Report of Physical Statements
 
-Các trường tạo/sửa có thể được điền qua hạ tầng auditing và callback/listener của store.
+Creation/modification fields can be populated via auditing infrastructure and store callbacks/listeners.
 
-Có `createdAt` hoặc `lastModifiedAt` không tự chứng minh một câu INSERT hay UPDATE cụ thể đã chạy và commit. Cần xem đường ghi và thời điểm đồng bộ dữ liệu.
+Having `createdAt` or `lastModifiedAt` does not prove a specific `INSERT` or `UPDATE` ran and committed. Check the write path and data synchronization timing.
 
-Cũng không dùng version như một bản thay thế cho toàn bộ lịch sử thay đổi. Version chủ yếu tham gia kiểm soát trạng thái và đồng thời theo cơ chế hỗ trợ.
+Nor should you use `version` as a replacement for full change history. Version primarily participates in state and concurrency control under supported mechanisms.
 
-### 12.2. Projection là hợp đồng đọc
+### 12.2. Projections Are Read Contracts
 
-Một projection chỉ có ID và giá không phải toàn bộ trạng thái Product. Dựng lại entity từ projection đó rồi save có thể bỏ mất các trường không được đọc.
+A projection containing only ID and price is not the full state of `Product`. Reconstructing an entity from that projection and calling `save` can drop unread fields.
 
-Nếu nhu cầu là đổi giá, dùng domain đã được tải đủ theo thiết kế hoặc một API cập nhật trường có hợp đồng rõ. Không xem projection rút gọn như một entity đầy đủ để ghi lại.
+If the need is changing price, use a fully loaded domain object per design or a field-update API with a clear contract. Do not treat a slim projection as a full entity to write back.
 
-### 12.3. Derived query và QBE không tự quyết định đường lưu
+### 12.3. Derived Queries and QBE Do Not Decide the Save Path
 
-`findBySku` hoặc Query by Example giúp biểu đạt yêu cầu đọc theo thuộc tính. Save vẫn sử dụng trạng thái và metadata của đối tượng theo cơ chế store.
+`findBySku` or Query by Example expresses attribute-based read criteria. `save` still uses the object's state and metadata according to the store's mechanism.
 
-Việc tìm thấy một đối tượng bằng SKU không làm mọi object khác cùng SKU tự được xem là cùng persistence entity. ID và mapping vẫn phải được giữ đúng.
+Finding an object by SKU does not make every other object with the same SKU automatically treated as the same persistence entity. ID and mapping must still be preserved properly.
 
-Tương tự, không tìm thấy qua một truy vấn đọc không chứng minh một insert sau đó chắc chắn không xung đột với yêu cầu đồng thời.
+Similarly, finding nothing via a read query does not prove a subsequent insert cannot conflict with a concurrent request.
 
-## 13. Bài thực hành: quan sát thay vì đoán từ tên method
+## 13. Practice Exercise: Observe Instead of Guessing from Method Names
 
-### 13.1. Chọn một môi trường có thể kiểm soát
+### 13.1. Pick a Controllable Environment
 
-Chuẩn bị Product với:
+Prepare `Product` with:
 
-- Định danh theo mapping của store.
-- SKU duy nhất.
-- Tên và giá.
-- Version nếu bài thử kiểm soát đồng thời cần nó.
+- Identifier matching your store's mapping.
+- Unique SKU.
+- Name and price.
+- Version if the concurrency test requires it.
 
-Nạp một sản phẩm có SKU KEY-001, tên Bàn phím cơ và giá 1.200.000 VND. Giữ ID và version từ kết quả thực tế, không giả định bộ sinh luôn cấp ID bằng một số cố định.
+Seed a product with SKU `KEY-001`, name `Mechanical keyboard`, and price `1.200.000 VND`. Keep the ID and version from actual results rather than assuming the generator always assigns a fixed number.
 
-Bật log SQL hoặc command phù hợp với store trong môi trường test. Phân biệt các thao tác nạp fixture với các thao tác cần quan sát.
+Enable SQL or command logging appropriate for the store in your test environment. Separate fixture setup operations from the operations you want to observe.
 
-### 13.2. Các tình huống đối chiếu
+### 13.2. Comparison Scenarios
 
-| Tình huống | Câu hỏi cần trả lời |
+| Scenario | Question to answer |
 | --- | --- |
-| Đối tượng mới, ID theo chiến lược tạo | Hạ tầng nhận diện mới bằng dấu hiệu nào? |
-| Tải sản phẩm hiện tại rồi đổi giá | Có giữ tên và SKU đúng không? |
-| Dựng đối tượng có ID hiện tại nhưng thiếu trường | Null có ghi đè hay làm vi phạm ràng buộc không? |
-| ID đã đặt nhưng dữ liệu chưa tồn tại | Store chọn đường nào và kết quả ra sao? |
-| Hai bản trạng thái có cùng version | Khi bản thứ nhất ghi xong, bản thứ hai có bị từ chối không? |
-| Lưu rồi rollback | Trạng thái database và trạng thái object còn khác nhau thế nào? |
+| New object, ID per generation strategy | Which signal did infrastructure use to detect it as new? |
+| Load existing product and change price | Are name and SKU preserved properly? |
+| Construct object with existing ID but missing fields | Do nulls overwrite data or trigger constraint errors? |
+| Assigned ID where data does not yet exist | Which path does the store pick and what is the outcome? |
+| Two state copies with the same version | After the first writes, is the second rejected? |
+| Save then roll back | How do database state and object state diverge? |
 
-Tình huống thiếu trường và ID không tồn tại nên thực hiện trên dữ liệu thử riêng. Mục tiêu là hiểu hợp đồng, không biến một kết quả ngẫu nhiên thành chính sách ghi của ứng dụng.
+Scenarios with missing fields and nonexistent IDs should be run on isolated test data. The goal is understanding the contract, not turning an accidental outcome into application write policy.
 
-### 13.3. Quan sát riêng cho JPA
+### 13.3. Observations Specific to JPA
 
-Ghi lại:
+Record:
 
-1. Quy tắc isNew đã chọn persist hay merge.
-2. Instance đầu vào và instance trả về có cùng tham chiếu không.
-3. Entity có đang managed trong persistence context không.
-4. Khi nào xuất hiện select, insert hoặc update.
-5. Flush và commit nằm ở đâu.
-6. Lỗi version hoặc ràng buộc xuất hiện tại bước nào.
+1. Whether `isNew` chose `persist` or `merge`.
+2. Whether the input instance and returned instance share the same reference.
+3. Whether the entity is managed in the persistence context.
+4. When select, insert, or update statements appear.
+5. Where flush and commit happen.
+6. At which step version or constraint errors appear.
 
-Không yêu cầu SQL phải dùng câu lệnh MERGE chỉ vì đường Java gọi EntityManager.merge.
+Do not expect SQL to use a `MERGE` statement merely because Java code calls `EntityManager.merge`.
 
-### 13.4. Quan sát riêng cho MongoDB
+### 13.4. Observations Specific to MongoDB
 
-Ghi lại:
+Record:
 
-1. ID và version khiến repository chọn đường nào.
-2. Thao tác là insert, lưu document hay update có điều kiện.
-3. Những trường nào được ghi lại.
-4. ID chưa có trong collection dẫn đến tạo mới hay lỗi trong cấu hình đang thử.
-5. Version và cấu hình ghi có phát hiện xung đột theo yêu cầu không.
+1. Which path ID and version cause the repository to pick.
+2. Whether the operation is insert, document save, or conditional update.
+3. Which fields are written back.
+4. Whether an ID absent from the collection leads to creation or an error under the tested setup.
+5. Whether version and write configuration detect conflicts as required.
 
-So sánh thao tác lưu trạng thái với update theo một vài trường. Không dùng hai cách này như từ đồng nghĩa.
+Compare full-state saving against multi-field updates. Do not treat these two approaches as synonyms.
 
-### 13.5. Quan sát riêng cho JDBC
+### 13.5. Observations Specific to JDBC
 
-Ghi lại:
+Record:
 
-1. Aggregate được nhận diện mới/cũ như thế nào.
-2. Insert hoặc update nào được thực hiện.
-3. Root và thành phần con phát sinh bao nhiêu thao tác.
-4. Điều gì xảy ra nếu aggregate được xem là cũ nhưng row không tồn tại.
-5. Việc chỉ sửa object trong bộ nhớ có tạo ghi khi không gọi thao tác lưu không.
+1. How the aggregate is detected as new or existing.
+2. Which insert or update runs.
+3. How many operations the root and child components emit.
+4. What happens if an aggregate is treated as existing while the row is missing.
+5. Whether merely mutating the object in memory triggers a write without calling save.
 
-Đối chiếu với JPA để nhận ra vai trò khác nhau của persistence context và việc lưu aggregate tường minh.
+Compare with JPA to see the differing roles of a persistence context and explicit aggregate saving.
 
-### 13.6. Kịch bản optimistic locking phải có hai trạng thái độc lập
+### 13.6. Optimistic Locking Scenario Must Have Two Independent States
 
-Để kiểm tra xung đột:
+To test conflicts:
 
 ```text
-Lần đọc A: version = v
-Lần đọc B: version = v
+Read A: version = v
+Read B: version = v
 
-A sửa giá và ghi thành công
-    → version trong store thay đổi theo cơ chế hỗ trợ
+A updates price and writes successfully
+    → version in store changes per supported mechanism
 
-B ghi với version cũ
-    → kỳ vọng phát hiện xung đột nếu cấu hình đúng
+B writes with stale version
+    → expect conflict detection if configured properly
 ```
 
-Hai lần đọc phải tạo hai trạng thái độc lập, chẳng hạn từ hai transaction/context khác nhau. Trong cùng persistence context JPA, hai lần findById có thể trả về chính một instance nên không mô phỏng đúng hai người sửa đồng thời.
+The two reads must produce two independent states, such as from two separate transactions/contexts. Inside the same JPA persistence context, two `findById` calls can return the very same instance and thus fail to simulate two concurrent editors.
 
-Sau lỗi, xác minh trạng thái bằng một lần đọc hợp lệ ở ranh giới phù hợp. Đừng tiếp tục dùng một transaction đã lỗi để kết luận kết quả cuối cùng.
+After the error, verify state using a valid read at an appropriate boundary. Do not keep using a failed transaction to conclude the final outcome.
 
-## 14. Những kết luận sai cần sửa
+## 14. Misconceptions to Correct
 
-| Kết luận sai | Cách diễn đạt đúng hơn |
+| Misconception | More accurate phrasing |
 | --- | --- |
-| Save luôn chạy UPDATE | Save là hợp đồng lưu; đường ghi phụ thuộc trạng thái và store |
-| ID khác null nghĩa là bản ghi tồn tại | ID là một dấu hiệu metadata, cần đặt trong cơ chế phát hiện trạng thái |
-| JPA merge dùng SQL MERGE | Merge là thao tác vòng đời JPA, provider quyết định SQL |
-| Gọi save làm object detached thành managed | Phải dùng instance do merge/save trả về theo đường thực thi |
-| Save object thiếu trường sẽ giữ các trường cũ | Không mặc định; cần hợp đồng patch hoặc tải/sửa trạng thái phù hợp |
-| Có ID là đã commit | ID có thể được cấp trước commit và còn trong bộ nhớ sau rollback |
-| Cùng CrudRepository nên mọi store ghi giống nhau | Hợp đồng chung không đồng nhất cơ chế lưu trữ |
-| Đã kiểm tra tồn tại thì không có race condition | Đọc và ghi vẫn có khoảng thời gian bị thay đổi nếu thiếu bảo đảm tương ứng |
+| `save` always runs UPDATE | `save` is a persistence contract; write path depends on state and store |
+| Non-null ID means record exists | ID is a metadata signal; interpret within state detection |
+| JPA `merge` uses SQL MERGE | `merge` is a JPA lifecycle operation; provider decides SQL |
+| Calling `save` makes a detached object managed | Use the instance returned by merge/save per execution path |
+| Saving an incomplete object keeps old fields | Not by default; needs a patch contract or proper load-and-modify |
+| Having an ID means committed | IDs can be allocated before commit and stay in memory after rollback |
+| Same `CrudRepository` means every store writes identically | Shared contract does not unify underlying storage mechanics |
+| Checking existence eliminates race conditions | Reads and writes still have a modification window without proper enforcement |
 
-## 15. Điều cần mang theo khi thiết kế repository
+## 15. Takeaways When Designing Repositories
 
-Bắt đầu bằng ý định nghiệp vụ: tạo mới, cập nhật đối tượng hiện có, sửa một phần hay upsert. Sau đó xác định metadata và trạng thái domain, chọn API của store phù hợp, sử dụng đối tượng trả về và kiểm tra ranh giới transaction.
+Start from business intent: create new, update existing object, partial edit, or upsert. Then determine domain metadata and state, pick the suitable store API, use the returned object, and check transaction boundaries.
 
-Spring Data Commons giúp ứng dụng dùng một ngôn ngữ repository và CRUD nhất quán. Sự nhất quán đó nằm ở hợp đồng; insert, update, merge, thay thế document, dirty checking và lưu aggregate vẫn phải được hiểu theo công nghệ thực hiện.
-
+Spring Data Commons lets applications use a consistent repository and CRUD vocabulary. That consistency lives at the contract level; insert, update, merge, document replacement, dirty checking, and aggregate persistence still must be understood in terms of the executing technology.

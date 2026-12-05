@@ -1,115 +1,115 @@
-# MCP và quan hệ với công cụ, mô hình, ứng dụng
+# MCP and Its Relationship with Tools, Models, and Applications
 
-Model Context Protocol (MCP) là một giao thức mở chuẩn hóa cách ứng dụng kết nối với các nguồn ngữ cảnh và công cụ bên ngoài. Trong một hệ thống Spring AI, MCP giúp ứng dụng kết nối đến các MCP server để khám phá và sử dụng công cụ, tài nguyên hoặc prompt do những hệ thống đó cung cấp. Spring AI có thể chuyển các MCP tool thành `ToolCallback` để `ChatClient` đưa chúng vào vòng đời tool calling của mô hình.
+Model Context Protocol (MCP) is an open protocol that standardizes how applications connect to external context sources and tools. In a Spring AI system, MCP enables an application to connect to MCP servers to discover and invoke tools, resources, or prompts provided by those systems. Spring AI can adapt MCP tools into `ToolCallback` instances so `ChatClient` can include them in the model's tool-calling lifecycle.
 
-MCP không phải mô hình ngôn ngữ, cũng không phải một agent tự quyết định mục tiêu. MCP quy định cách các thành phần trao đổi thông điệp và khả năng. Ứng dụng vẫn điều phối lời gọi model, quyết định công cụ nào được cung cấp, xác thực quyền thực thi và kiểm tra kết quả trước khi sử dụng.
+MCP is neither a language model nor an autonomous agent that decides goals on its own. MCP specifies how components exchange messages and capabilities. The application still orchestrates model calls, decides which tools are exposed, enforces execution authorization, and validates results before using them.
 
-## 1. MCP giải quyết vấn đề gì?
+## 1. What Problem Does MCP Solve?
 
-Nếu mỗi ứng dụng tích hợp trực tiếp với từng hệ thống bên ngoài, đội phát triển phải viết và duy trì nhiều adapter riêng. Ví dụ, ứng dụng hỗ trợ khách hàng có thể cần kết nối CRM, kho tài liệu, hệ thống đơn hàng và lịch làm việc. Mỗi API có cách xác thực, mô tả tham số và định dạng response khác nhau.
+If every application integrates directly with every external system, engineering teams must build and maintain many bespoke adapters. For example, a customer support application might need to connect to a CRM, a document repository, an order system, and a calendar. Each API has its own authentication scheme, parameter definitions, and response format.
 
-MCP cung cấp một giao thức chung để client khám phá và gọi những khả năng do server công bố. Một MCP server có thể đóng gói tích hợp với một hệ thống, còn nhiều MCP host khác nhau có thể sử dụng server đó qua giao thức tương thích.
+MCP defines a unified protocol for clients to discover and invoke capabilities published by servers. A single MCP server can wrap an integration with one system, and multiple different MCP hosts can consume that server through a compatible protocol.
 
-MCP giúp chuẩn hóa giao tiếp và mô tả khả năng. Nó không tự giải quyết mọi vấn đề tích hợp: xác thực người dùng, phân quyền nghiệp vụ, giới hạn dữ liệu, độ tin cậy của kết quả và giám sát vẫn thuộc trách nhiệm của ứng dụng cùng hệ thống triển khai.
+MCP standardizes communication and capability descriptions. It does not solve every integration concern on its own: user authentication, business authorization, data scoping, result trustworthiness, and monitoring remain the responsibility of the application and its deployment platform.
 
-## 2. Ba vai trò: Host, Client và Server
+## 2. Three Roles: Host, Client, and Server
 
-Trong kiến trúc MCP, cần phân biệt ba vai trò:
+In MCP architecture, distinguish three roles:
 
-| Vai trò | Trách nhiệm | Ví dụ trong hệ thống Spring AI |
+| Role | Responsibility | Example in a Spring AI System |
 | --- | --- | --- |
-| MCP Host | Ứng dụng chứa trải nghiệm người dùng và điều phối các kết nối MCP | Ứng dụng Spring Boot có `ChatClient`, logic nghiệp vụ và một hoặc nhiều MCP client |
-| MCP Client | Duy trì kết nối với một MCP server, trao đổi thông điệp và gọi khả năng được công bố | MCP client đồng bộ hoặc bất đồng bộ được tích hợp trong ứng dụng |
-| MCP Server | Công bố tools, resources, prompts hoặc khả năng khác qua giao thức MCP | Dịch vụ bọc CRM, dữ liệu đơn hàng, kho tài liệu hoặc hệ thống nội bộ |
+| MCP Host | Application hosting the user experience and coordinating MCP connections | Spring Boot app with `ChatClient`, business logic, and one or more MCP clients |
+| MCP Client | Maintains a connection with one MCP server, exchanges messages, and invokes published capabilities | Synchronous or asynchronous MCP client embedded in the application |
+| MCP Server | Exposes tools, resources, prompts, or other capabilities over the MCP protocol | Service wrapping CRM, order data, a document store, or internal systems |
 
-Một host có thể quản lý nhiều MCP client; mỗi client thường kết nối đến một server. Server có thể chạy trong tiến trình riêng qua `stdio` hoặc là dịch vụ từ xa qua HTTP transport được phiên bản giao thức hỗ trợ.
+One host can manage multiple MCP clients; each client typically connects to one server. A server may run as a separate process over `stdio` or as a remote service over an HTTP transport supported by the protocol version.
 
-Điểm quan trọng: model thường không kết nối trực tiếp đến MCP server. Host/client lấy mô tả tool từ MCP server, chuyển chúng thành định nghĩa công cụ mà model/provider hiểu, rồi điều phối việc thực thi. Model đề xuất tool call; ứng dụng kiểm tra và quyết định có thực hiện hay không.
+Key point: the model generally does not connect directly to the MCP server. The host/client fetches tool descriptions from the MCP server, translates them into tool definitions understood by the model/provider, and orchestrates execution. The model proposes a tool call; the application validates it and decides whether to execute it.
 
-## 3. Sơ đồ quan hệ giữa ứng dụng, MCP và model
+## 3. Relationship Diagram Across Application, MCP, and Model
 
 ```mermaid
 flowchart TD
-    U[Người dùng] --> A[Ứng dụng Spring Boot / MCP Host]
-    A --> C[ChatClient và ChatModel]
+    U[User] --> A[Spring Boot App / MCP Host]
+    A --> C[ChatClient and ChatModel]
     A --> MC[MCP Client]
     MC <-->|MCP protocol| S1[MCP Server: CRM]
-    MC <-->|MCP protocol| S2[MCP Server: tài liệu]
-    C <-->|API của model provider| M[LLM]
-    M -->|Đề xuất tool call| C
+    MC <-->|MCP protocol| S2[MCP Server: Documents]
+    C <-->|Model provider API| M[LLM]
+    M -->|Proposes tool call| C
     C -->|ToolCallback| MC
-    MC -->|Kết quả MCP| C
-    C -->|Tool result và prompt tiếp theo| M
+    MC -->|MCP result| C
+    C -->|Tool result and follow-up prompt| M
     C --> A
     A --> U
 ```
 
-Ứng dụng nằm ở trung tâm điều phối. MCP server không cần biết model cụ thể nào đang được sử dụng. Model cũng không cần biết chi tiết giao thức MCP nếu host đã chuyển tool thành định dạng tool calling của provider.
+The application sits at the center of orchestration. An MCP server does not need to know which specific model is being used. Likewise, the model does not need to know MCP protocol details once the host converts tools into the provider's tool-calling format.
 
-## 4. Các khả năng chính MCP có thể công bố
+## 4. Core Capabilities an MCP Server Can Expose
 
-MCP định nghĩa nhiều loại khả năng. Ba nhóm thường gặp nhất là tools, resources và prompts:
+MCP defines several capability types. The three most common are tools, resources, and prompts:
 
-| Khả năng | Mục đích | Ai thường quyết định sử dụng? |
+| Capability | Purpose | Who Typically Decides to Use It? |
 | --- | --- | --- |
-| Tools | Thực hiện hành động hoặc truy vấn có tham số, ví dụ tra cứu đơn hàng hay tạo ticket | Model có thể đề xuất gọi; host thực thi qua client sau khi áp dụng chính sách |
-| Resources | Cung cấp dữ liệu theo URI, ví dụ tài liệu, bản ghi hoặc nội dung tham khảo | Ứng dụng/host thường chọn và đọc resource để đưa ngữ cảnh vào luồng xử lý |
-| Prompts | Cung cấp mẫu prompt hoặc quy trình hướng dẫn có tham số | Ứng dụng hoặc người dùng chọn prompt phù hợp |
+| Tools | Perform actions or parameterized queries, such as looking up an order or creating a ticket | Model may propose invoking; host executes via client after applying policy |
+| Resources | Expose data by URI, such as documents, records, or reference content | Application/host usually selects and reads resources to inject context into the flow |
+| Prompts | Provide parameterized prompt templates or guided workflows | Application or user selects the appropriate prompt |
 
-MCP còn có các khả năng tùy chọn như sampling, roots hoặc elicitation tùy phiên bản giao thức và cách client/server triển khai. Không phải server nào cũng hỗ trợ tất cả khả năng; client cần thương lượng capability khi khởi tạo và chỉ sử dụng những tính năng đã được hỗ trợ.
+MCP also includes optional capabilities such as sampling, roots, or elicitation depending on the protocol version and client/server implementations. Not every server supports every capability; clients negotiate capabilities during initialization and only use supported features.
 
 ### Tools
 
-Tool là một thao tác có tên, mô tả và schema đầu vào. Ví dụ `lookup_order` có thể nhận `orderId` rồi trả trạng thái đơn hàng. MCP server công bố mô tả và schema; client có thể liệt kê tools và gọi một tool theo tên cùng arguments.
+A tool is a named operation with a description and input schema. For example, `lookup_order` might accept `orderId` and return order status. The MCP server publishes descriptions and schemas; the client lists tools and invokes a tool by name with arguments.
 
-Tool thường được dùng trong tool calling của LLM. Tuy nhiên, tool có thể được gọi trực tiếp bởi logic ứng dụng mà không cần model quyết định. Trong cả hai trường hợp, backend phải xác thực tham số và quyền truy cập.
+Tools are commonly used in LLM tool calling. However, tools can also be invoked directly by application logic without model involvement. In both cases, the backend must validate parameters and enforce access permissions.
 
 ### Resources
 
-Resource biểu diễn dữ liệu mà client có thể đọc qua URI. Ví dụ `company://policies/refunds` có thể đại diện tài liệu chính sách hoàn tiền. Resource không tự động trở thành một tool mà model được phép gọi. Ứng dụng có thể đọc resource, kiểm tra quyền, chọn phần liên quan rồi đưa nội dung vào `Prompt` như context.
+A resource represents data readable by the client via URI. For example, `company://policies/refunds` might represent a refund policy document. A resource does not automatically become a tool that the model is allowed to invoke. The application can read the resource, verify permissions, select relevant sections, and inject the content into `Prompt` as context.
 
 ### Prompts
 
-Prompt do MCP server cung cấp là mẫu nội dung có thể nhận tham số. Ứng dụng có thể khám phá danh sách prompt, yêu cầu một prompt cụ thể và dùng kết quả trong luồng hội thoại. Prompt MCP không tự thay thế system instruction do ứng dụng kiểm soát; cần review nội dung trước khi dùng, đặc biệt khi server nằm ngoài ranh giới tin cậy.
+An MCP server prompt is a content template that can accept arguments. The application can discover available prompts, request a specific prompt, and use the output in a conversation flow. MCP prompts do not replace application-controlled system instructions; review prompt contents before use, especially when the server sits outside your trust boundary.
 
-## 5. Giao thức và vòng đời kết nối
+## 5. Protocol and Connection Lifecycle
 
-MCP sử dụng thông điệp dựa trên JSON-RPC 2.0. Request có phương thức và tham số; response mang kết quả hoặc lỗi; notification là thông điệp không yêu cầu response tương ứng.
+MCP exchanges messages based on JSON-RPC 2.0. Requests carry a method and parameters; responses carry a result or error; notifications are messages expecting no response.
 
-Một vòng đời client/server thường gồm:
+A typical client/server lifecycle includes:
 
-1. **Kết nối transport:** client mở kết nối bằng transport đã cấu hình.
-2. **Initialize:** hai bên trao đổi phiên bản giao thức, thông tin client/server và capability.
-3. **Initialized:** client thông báo hoàn tất khởi tạo theo quy trình của giao thức.
-4. **Khám phá:** client liệt kê tools, resources, prompts hoặc các capability liên quan.
-5. **Sử dụng:** client đọc resource, lấy prompt hoặc gọi tool.
-6. **Kết thúc:** client đóng session/transport và giải phóng tài nguyên theo vòng đời ứng dụng.
+1. **Transport connection:** client opens a connection using the configured transport.
+2. **Initialize:** both sides exchange protocol versions, client/server info, and capabilities.
+3. **Initialized:** client signals initialization completion per protocol flow.
+4. **Discovery:** client lists tools, resources, prompts, or relevant capabilities.
+5. **Usage:** client reads resources, retrieves prompts, or invokes tools.
+6. **Shutdown:** client closes the session/transport and releases resources following the application lifecycle.
 
-Hai loại transport thường gặp:
+Two common transport types:
 
-- **stdio:** client khởi chạy hoặc kết nối với tiến trình server qua standard input/output. Thường phù hợp với server cục bộ hoặc tiến trình con được quản lý cùng ứng dụng.
-- **Streamable HTTP:** client giao tiếp với server từ xa qua HTTP theo transport MCP hỗ trợ streaming. Các phiên bản cũ có thể dùng HTTP+SSE; cần chọn transport tương thích với cả client và server.
+- **stdio:** client spawns or connects to a server process via standard input/output. Typically suited for local servers or managed child processes alongside the application.
+- **Streamable HTTP:** client communicates with a remote server over HTTP using the streaming-capable MCP transport. Older versions may use HTTP+SSE; pick a transport compatible with both client and server.
 
-Không nên giả định mọi MCP server đều có thể dùng cùng một cấu hình transport. Endpoint, xác thực, session, timeout và cách đóng kết nối cần được cấu hình theo server cùng phiên bản SDK.
+Do not assume every MCP server uses the same transport configuration. Endpoints, authentication, sessions, timeouts, and shutdown behavior must be configured to match the server and SDK version.
 
-## 6. Spring AI kết nối với MCP như thế nào?
+## 6. How Spring AI Connects to MCP
 
-Spring AI tích hợp MCP Java SDK và cung cấp các thành phần client/server cùng cơ chế chuyển MCP tools sang abstraction tool của Spring AI.
+Spring AI integrates the MCP Java SDK and provides client/server components along with adapters converting MCP tools into Spring AI tool abstractions.
 
-Ở phía client, các kiểu đồng bộ và bất đồng bộ thường được biểu diễn bởi `McpSyncClient` và `McpAsyncClient`. Với luồng tool calling, `SyncMcpToolCallbackProvider` hoặc `AsyncMcpToolCallbackProvider` có thể cung cấp các MCP tool dưới dạng `ToolCallbackProvider` để `ChatClient` sử dụng.
+On the client side, synchronous and asynchronous clients are typically represented by `McpSyncClient` and `McpAsyncClient`. For tool calling, `SyncMcpToolCallbackProvider` or `AsyncMcpToolCallbackProvider` can expose MCP tools as a `ToolCallbackProvider` for `ChatClient`.
 
-Kiến trúc tích hợp có thể chia thành các lớp:
+The integration architecture can be layered as:
 
-- **MCP transport/client:** quản lý kết nối, initialize, khám phá và gọi MCP server.
-- **Tool callback provider:** chuyển mô tả và thao tác MCP tool thành callback tương thích Spring AI.
-- **ChatClient/ChatModel:** đưa tool definition đến model và xử lý tool call theo giao thức của provider AI.
-- **Business service:** áp dụng quyền, quy tắc nghiệp vụ và xác thực kết quả.
+- **MCP transport/client:** manages connections, initialization, discovery, and calls to the MCP server.
+- **Tool callback provider:** converts MCP tool definitions and invocations into Spring AI-compatible callbacks.
+- **ChatClient/ChatModel:** delivers tool definitions to the model and handles tool calls per the AI provider's protocol.
+- **Business service:** enforces permissions, business rules, and output validation.
 
-Tên starter, package, cấu hình và API có thể thay đổi theo phiên bản Spring AI. Hãy dùng BOM đồng bộ và tham khảo tài liệu của đúng phiên bản đang cài, thay vì trộn ví dụ giữa các phiên bản.
+Starter names, packages, configuration keys, and APIs can vary across Spring AI versions. Use a consistent BOM and consult the documentation for your installed release instead of mixing snippets across versions.
 
-## 7. Dùng MCP tool trong ChatClient
+## 7. Using MCP Tools in ChatClient
 
-Giả sử ứng dụng đã cấu hình MCP client để kết nối đến một server đơn hàng và có `McpSyncClient` bean. Có thể tạo provider cho các tool được server công bố:
+Suppose the application has configured an MCP client connecting to an order server and exposes an `McpSyncClient` bean. You can create a provider for the tools published by the server:
 
 ```java
 import io.modelcontextprotocol.client.McpSyncClient;
@@ -138,50 +138,50 @@ class McpToolConfiguration {
 }
 ```
 
-Đây là mẫu wiring cho một MCP sync client; package và constructor chính xác cần đối chiếu với phiên bản Spring AI/MCP SDK của dự án. Starter MCP client có thể tự cấu hình client từ transport properties và có thể cung cấp tool callback provider tự động tùy phiên bản/cấu hình. Tránh đăng ký cùng một provider thủ công nếu auto-configuration đã tạo bean tương ứng, vì model có thể nhìn thấy tool trùng tên.
+This illustrates wiring for an MCP sync client; verify exact package and constructor signatures against your project's Spring AI and MCP SDK versions. The MCP client starter may auto-configure clients from transport properties and may register a tool callback provider bean automatically depending on version and configuration. Avoid manually registering a duplicate provider if auto-configuration already creates one, as the model may see duplicate tool names.
 
-Sau khi tool callback được đăng ký, service có thể gọi:
+Once the tool callbacks are registered, a service can call:
 
 ```java
 String answer = orderAssistant.prompt()
-        .system("Bạn hỗ trợ tra cứu đơn hàng. Chỉ dùng thông tin được trả về từ công cụ.")
-        .user("Kiểm tra trạng thái đơn hàng ORD-1042 của tôi.")
+        .system("You assist with order lookups. Only use information returned by the tools.")
+        .user("Check the status of my order ORD-1042.")
         .call()
         .content();
 ```
 
-Model có thể chọn tool phù hợp dựa trên mô tả và schema. Spring AI phối hợp callback để gửi lời gọi qua MCP client, nhận kết quả và đưa tool result trở lại luồng hội thoại. Nếu model không yêu cầu tool, ứng dụng vẫn nhận câu trả lời theo response thông thường.
+The model can select an appropriate tool based on its description and schema. Spring AI coordinates the callback to dispatch the call through the MCP client, receive the result, and feed the tool result back into the conversation. If the model does not request a tool, the application still receives a normal response.
 
-Không nên xem việc tool xuất hiện trong danh sách là bằng chứng người dùng được phép gọi nó. Nếu tool truy cập dữ liệu theo người dùng, callback hoặc service phía MCP server phải xác định principal đáng tin cậy và kiểm tra quyền ở mỗi lần gọi.
+Never treat a tool's presence in the list as proof that a user is authorized to call it. When a tool accesses user-scoped data, the callback or MCP server-side service must identify a trusted principal and check permissions on every invocation.
 
-## 8. Vòng đời một lần tool call qua MCP
+## 8. Lifecycle of an MCP Tool Call
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant A as Spring Boot Host
-    participant L as LLM qua ChatModel
+    participant L as LLM via ChatModel
     participant C as MCP Client / ToolCallback
     participant S as MCP Server
-    U->>A: Hỏi trạng thái đơn hàng
+    U->>A: Ask order status
     A->>L: Prompt + tool definitions
     L-->>A: Tool call lookup_order(arguments)
-    A->>C: Thực thi callback
+    A->>C: Execute callback
     C->>S: tools/call
     S-->>C: Tool result
-    C-->>A: Kết quả callback
-    A->>L: Tool result trong lượt tiếp theo
-    L-->>A: Câu trả lời cuối
-    A-->>U: Nội dung đã kiểm tra
+    C-->>A: Callback result
+    A->>L: Tool result in next turn
+    L-->>A: Final answer
+    A-->>U: Validated content
 ```
 
-Quá trình có thể gồm nhiều vòng tool call. Một lần gọi model có thể đề xuất nhiều công cụ hoặc tiếp tục yêu cầu công cụ sau khi nhận kết quả trước. Ứng dụng cần giới hạn số vòng, thời gian tổng và ngân sách để tránh vòng lặp không kết thúc.
+This process can span multiple tool-call rounds. A single model response may propose multiple tools or continue requesting tools after receiving earlier results. The application must cap iteration counts, total duration, and budgets to prevent non-terminating loops.
 
-## 9. Công bố công cụ Spring AI qua MCP Server
+## 9. Exposing Spring AI Tools via an MCP Server
 
-MCP cũng có thể được dùng theo chiều ngược lại: ứng dụng Spring Boot cung cấp khả năng của mình cho MCP host khác. Spring AI có thể dùng `ToolCallbackProvider` để đăng ký các phương thức Java làm tool; MCP server starter có thể công bố các tool callback này qua MCP.
+MCP also works in reverse: a Spring Boot application can expose its capabilities to external MCP hosts. Spring AI can register Java methods as tools via `ToolCallbackProvider`, and the MCP server starter can publish those tool callbacks over MCP.
 
-Ví dụ khai báo service có tool:
+Example declaring a tool service:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -197,15 +197,15 @@ class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Tra cứu trạng thái một đơn hàng mà người gọi được phép xem")
+    @Tool(description = "Look up the status of an order the caller is authorized to view")
     OrderStatus lookupOrder(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId) {
+            @ToolParam(description = "Order ID to look up") String orderId) {
         return orderService.getAuthorizedOrderStatus(orderId);
     }
 }
 ```
 
-Đăng ký các phương thức đó thành callback:
+Registering those methods as callbacks:
 
 ```java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -225,108 +225,108 @@ class OrderToolConfiguration {
 }
 ```
 
-Khi dùng MCP server starter tương thích, callback provider có thể được server adapter đăng ký và công bố như MCP tools. Cấu hình server, transport, capability và cách đăng ký có thể khác theo loại starter WebMVC/WebFlux hoặc phiên bản SDK. Kiểm tra hướng dẫn của phiên bản dự án trước khi triển khai.
+When using a compatible MCP server starter, the server adapter registers and publishes the callback provider as MCP tools. Server configuration, transports, capabilities, and registration details vary by WebMVC/WebFlux starter type or SDK version. Check your project release guide before deploying.
 
-Trong ví dụ, `getAuthorizedOrderStatus` phải thực hiện authorization thực sự. Chú thích `@Tool` chỉ mô tả tool và schema; nó không tự thêm quyền truy cập hoặc xác thực người gọi.
+In this example, `getAuthorizedOrderStatus` must perform real authorization. The `@Tool` annotation only describes the tool and schema; it does not add access control or caller authentication automatically.
 
-## 10. MCP Tools, Spring AI Tools và API thông thường
+## 10. MCP Tools, Spring AI Tools, and Standard APIs
 
-Các khái niệm liên quan nhưng không đồng nhất:
+These concepts are related but distinct:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Spring AI `@Tool` / `ToolCallback` | Cách ứng dụng Spring AI mô tả và thực thi hàm có thể được model gọi |
-| MCP tool | Công cụ được MCP server công bố theo schema và protocol MCP |
-| MCP client | Thành phần khám phá/gọi MCP server qua transport và thông điệp MCP |
-| REST/gRPC API | Giao diện dịch vụ thông thường, không tự trở thành MCP chỉ vì có endpoint HTTP |
-| LLM function/tool calling | Cơ chế model đề xuất gọi một tool bằng định dạng mà provider hỗ trợ |
+| Spring AI `@Tool` / `ToolCallback` | How a Spring AI app describes and executes functions callable by a model |
+| MCP tool | Tool published by an MCP server following MCP schema and protocol |
+| MCP client | Component that discovers/invokes an MCP server over MCP transport and messages |
+| REST/gRPC API | Conventional service interface; does not automatically become MCP just by exposing HTTP endpoints |
+| LLM function/tool calling | Mechanism where the model proposes calling a tool in a provider-supported format |
 
-Spring AI đóng vai trò cầu nối giữa tool calling của model và MCP tool. `ToolCallback` là abstraction nội bộ của Spring AI; MCP định nghĩa giao thức trao đổi giữa client và server. Một ứng dụng có thể dùng tool callback không liên quan MCP, hoặc kết nối MCP server rồi chuyển tool của server thành callback.
+Spring AI acts as the bridge between model tool calling and MCP tools. `ToolCallback` is Spring AI's internal abstraction; MCP defines the exchange protocol between client and server. An application can use tool callbacks unrelated to MCP, or connect to an MCP server and adapt its tools into callbacks.
 
-## 11. Resources và Prompts trong ứng dụng Spring AI
+## 11. Resources and Prompts in Spring AI Applications
 
-Không phải mọi capability MCP đều được dùng như tool callback. Với resources, ứng dụng có thể:
+Not every MCP capability is used as a tool callback. For resources, an application can:
 
-1. Liệt kê resource mà server công bố.
-2. Chọn URI dựa trên use case và quyền của người dùng.
-3. Đọc nội dung qua MCP client.
-4. Kiểm tra nguồn, độ mới, loại dữ liệu và quyền truy cập.
-5. Chỉ đưa phần cần thiết vào system/user context theo đúng ranh giới tin cậy.
+1. List resources published by the server.
+2. Choose URIs based on the use case and user permissions.
+3. Read contents via the MCP client.
+4. Verify provenance, freshness, data type, and access rights.
+5. Inject only necessary content into system/user context along clear trust boundaries.
 
-Với prompts, ứng dụng có thể liệt kê và lấy prompt template từ server, truyền arguments rồi sử dụng kết quả để xây dựng `Prompt` hoặc message cho `ChatClient`. Prompt đến từ server ngoài cần được review và không được tự động ghi đè system instruction do ứng dụng kiểm soát.
+For prompts, an application can list and fetch prompt templates from the server, pass arguments, and use the result to build a `Prompt` or messages for `ChatClient`. Prompts originating from external servers must be reviewed and must never automatically override application-controlled system instructions.
 
-Việc đọc resource hoặc lấy prompt có thể cần các API MCP client trực tiếp. Không nên giả định đăng ký `ToolCallbackProvider` sẽ tự động biến toàn bộ resources và prompts thành tools mà model có thể gọi.
+Reading resources or fetching prompts may require direct MCP client APIs. Do not assume registering a `ToolCallbackProvider` automatically turns all resources and prompts into model-callable tools.
 
-## 12. Bảo mật MCP và ranh giới tin cậy
+## 12. MCP Security and Trust Boundaries
 
-MCP mở rộng khả năng truy cập hệ thống, do đó kết nối và tool cần được quản lý như một ranh giới bảo mật:
+MCP expands system reachability, so connections and tools must be governed as security boundaries:
 
-- **Xác thực server:** chỉ kết nối đến server đã được cấu hình và tin cậy; xác minh endpoint, certificate và danh tính server khi transport yêu cầu.
-- **Xác thực client:** dùng cơ chế credential phù hợp với transport, ví dụ token hoặc OAuth theo cấu hình server; không nhúng secret trong source code.
-- **Least privilege:** chỉ công bố và cho phép những tool cần thiết; giới hạn tài nguyên hoặc thư mục mà server được truy cập.
-- **Authorization theo người dùng:** truyền danh tính/tenant theo cơ chế an toàn và kiểm tra quyền ở mỗi thao tác; không tin `userId` do model tự tạo.
-- **Schema validation:** xác thực arguments, kiểu, độ dài, miền giá trị và các tham số bắt buộc.
-- **Human approval:** yêu cầu xác nhận cho thao tác có tác động như xóa dữ liệu, gửi thông báo, thanh toán hoặc thay đổi quyền.
-- **Tool output:** coi kết quả từ MCP server là dữ liệu cần kiểm tra; lọc thông tin nhạy cảm và phòng prompt injection trước khi đưa vào model.
-- **Transport:** bảo vệ đường truyền từ xa bằng TLS và cấu hình xác thực phù hợp; với `stdio`, kiểm soát executable, arguments, environment và quyền tiến trình.
+- **Server authentication:** connect only to configured, trusted servers; verify endpoints, certificates, and server identity when required by the transport.
+- **Client authentication:** use transport-appropriate credentials such as tokens or OAuth per server configuration; never embed secrets in source code.
+- **Least privilege:** expose and allow only necessary tools; restrict resources or directories accessible to the server.
+- **Per-user authorization:** propagate identity/tenant securely and enforce permissions on every action; never trust model-generated `userId` values.
+- **Schema validation:** validate arguments, types, lengths, ranges, and required fields.
+- **Human approval:** require confirmation for impactful actions such as deleting data, sending notifications, payments, or permission changes.
+- **Tool outputs:** treat MCP server responses as untrusted data requiring inspection; filter sensitive fields and guard against prompt injection before feeding into the model.
+- **Transport:** secure remote traffic with TLS and proper authentication; for `stdio`, lock down executables, arguments, environment variables, and process privileges.
 
-Không cấp cho MCP server quyền rộng hơn nhu cầu thực tế. Một tool mang tên `search_files` không nên được phép đọc toàn bộ máy chủ nếu use case chỉ cần một thư mục dữ liệu được giới hạn.
+Never grant an MCP server broader permissions than required. A tool named `search_files` should not be able to read the entire host filesystem if the use case only needs a single bounded data directory.
 
-## 13. Độ tin cậy, timeout và lỗi
+## 13. Reliability, Timeouts, and Error Handling
 
-MCP server có thể không khả dụng, phản hồi chậm, thay đổi schema hoặc trả lỗi từ hệ thống phía sau. Host cần:
+An MCP server can become unavailable, respond slowly, change schemas, or return downstream errors. The host should:
 
-- Đặt timeout cho kết nối, initialize, liệt kê capability và từng tool call.
-- Giới hạn số lần retry; chỉ retry lỗi tạm thời và đánh giá tính idempotent của thao tác.
-- Giới hạn số tool call và số vòng hội thoại trong một request.
-- Có circuit breaker hoặc bulkhead khi một server ảnh hưởng đến nhiều request.
-- Xử lý trường hợp server khởi động lại, session hết hạn hoặc capability thay đổi.
-- Phân biệt lỗi transport, lỗi protocol, lỗi tool và lỗi nghiệp vụ từ hệ thống đích.
-- Không trả stack trace, token hoặc chi tiết hạ tầng trong câu trả lời cho người dùng.
+- Set timeouts for connection establishment, initialization, capability listing, and individual tool calls.
+- Cap retries; retry only transient failures and evaluate operation idempotency.
+- Cap total tool calls and conversation rounds per request.
+- Apply circuit breakers or bulkheads when one server impacts many requests.
+- Handle server restarts, expired sessions, or capability changes.
+- Distinguish transport errors, protocol errors, tool errors, and downstream business errors.
+- Never return stack traces, tokens, or infrastructure details in user-facing responses.
 
-Với tool có tác động, timeout không có nghĩa thao tác chắc chắn chưa xảy ra. Trước khi retry, cần kiểm tra trạng thái hoặc dùng idempotency key để tránh thực hiện hai lần.
+For side-effecting tools, a timeout does not guarantee the operation did not execute. Before retrying, inspect operation state or use idempotency keys to avoid duplicate execution.
 
-## 14. Quan sát và quản lý phiên bản
+## 14. Observability and Version Management
 
-Để điều tra một lần gọi qua nhiều lớp, nên ghi nhận metadata có cấu trúc:
+To trace a multi-layer invocation, emit structured metadata:
 
-- Correlation ID và trace/span ID của request nghiệp vụ.
-- MCP server name, phiên bản, transport và trạng thái kết nối.
-- Tool name, phiên bản schema hoặc capability đã khám phá.
-- Thời gian từng tool call, trạng thái, timeout và số lần retry.
-- Model/provider, response ID và số vòng tool calling nếu có.
-- Quyết định authorization, human approval và kết quả validation.
+- Business request correlation ID and trace/span IDs.
+- MCP server name, version, transport, and connection state.
+- Tool name, schema version, or discovered capabilities.
+- Per-tool-call duration, outcome status, timeouts, and retry counts.
+- Model/provider, response ID, and tool-calling round count if applicable.
+- Authorization decisions, human approvals, and validation results.
 
-Không log access token, API key, toàn bộ arguments nhạy cảm hoặc resource content theo mặc định. Những ID có cardinality cao nên nằm trong log/trace thay vì metric label.
+Do not log access tokens, API keys, full sensitive arguments, or resource contents by default. Keep high-cardinality IDs in logs/traces rather than metric labels.
 
-Schema tool là hợp đồng giữa server và client. Khi thay tên tool, kiểu tham số hoặc ý nghĩa kết quả, cần xem đó là thay đổi tương thích. Nên version hóa server, mô tả thay đổi, kiểm tra client tương thích và triển khai theo lộ trình có thể rollback.
+Tool schemas form a contract between server and client. Renaming tools, changing parameter types, or altering result semantics should be treated as compatibility-impacting changes. Version servers, document breaking changes, test client compatibility, and roll out with rollback plans.
 
-## 15. Kiểm thử tích hợp MCP
+## 15. Testing MCP Integrations
 
-Nên kiểm thử cả giao thức, tool callback và hành vi nghiệp vụ:
+Test protocol behavior, tool callbacks, and business behavior:
 
-1. Client khởi tạo thành công và thương lượng phiên bản/capability tương thích.
-2. Client khám phá đúng tools, resources và prompts được server công bố.
-3. Schema tool được ánh xạ đúng sang `ToolCallback`.
-4. Tool call có arguments hợp lệ được chuyển đến đúng server và trả kết quả đúng.
-5. Arguments sai kiểu, thiếu trường hoặc vượt giới hạn bị từ chối.
-6. Người dùng không có quyền không thể đọc resource hoặc thực thi tool.
-7. Tool output chứa dữ liệu nhạy cảm hoặc prompt injection được lọc và xử lý đúng.
-8. Server timeout, ngắt kết nối, trả lỗi protocol hoặc thay schema được xử lý an toàn.
-9. Tool có tác động không bị thực thi lặp khi retry.
-10. Model không gọi tool ngoài danh sách được cấp cho request.
+1. Client initializes successfully and negotiates compatible versions/capabilities.
+2. Client discovers the expected tools, resources, and prompts published by the server.
+3. Tool schemas map accurately to `ToolCallback`.
+4. Tool calls with valid arguments route to the intended server and return expected results.
+5. Invalid argument types, missing fields, or out-of-bounds values are rejected.
+6. Unauthorized users cannot read resources or execute tools.
+7. Tool outputs containing sensitive data or prompt injection are filtered and handled safely.
+8. Server timeouts, disconnects, protocol errors, and schema mismatches are handled safely.
+9. Side-effecting tools do not execute twice on retries.
+10. Models cannot invoke tools outside the request's permitted list.
 
-Có thể dùng MCP server giả lập hoặc test server cục bộ để kiểm tra giao thức mà không phụ thuộc dịch vụ production. Integration test với server thật cần dùng credential giới hạn quyền và dữ liệu thử nghiệm.
+Use mock MCP servers or local test servers to verify protocol behavior without depending on production services. Integration tests against real servers should use least-privilege credentials and test datasets.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. MCP Host, MCP Client và MCP Server khác nhau ở vai trò nào?
-2. Vì sao MCP không phải model hoặc agent?
-3. Tools, resources và prompts có mục đích khác nhau như thế nào?
-4. Model đề xuất tool call thì thành phần nào thực sự thực thi thao tác MCP?
-5. Spring AI dùng `ToolCallbackProvider` để kết nối MCP tools với `ChatClient` như thế nào?
-6. Vì sao resource và prompt MCP không tự động trở thành tool cho model?
-7. Những kiểm tra nào cần thực hiện trước khi một MCP tool được phép thay đổi dữ liệu?
-8. Cần xử lý ra sao khi MCP server timeout trong lúc tool có thể đã thực thi?
+1. How do MCP Host, MCP Client, and MCP Server differ in responsibility?
+2. Why is MCP neither a model nor an agent?
+3. How do tools, resources, and prompts differ in purpose?
+4. When a model proposes a tool call, which component actually executes the MCP operation?
+5. How does Spring AI use `ToolCallbackProvider` to connect MCP tools with `ChatClient`?
+6. Why do MCP resources and prompts not automatically become tools for the model?
+7. What checks are required before an MCP tool is permitted to modify data?
+8. How should you handle an MCP server timeout when the tool may have already executed?
 
-MCP tạo ra một giao ước chung giữa ứng dụng và các dịch vụ cung cấp ngữ cảnh/công cụ. Trong Spring AI, MCP client kết nối server, tool callback provider đưa MCP tools vào `ChatClient`, còn model chỉ đề xuất hành động dựa trên tool definition. Ứng dụng Spring Boot vẫn là nơi điều phối, xác thực quyền, kiểm tra dữ liệu và quyết định kết quả nào được phép sử dụng.
+MCP establishes a common contract between applications and services providing context or tools. In Spring AI, MCP clients connect to servers, tool callback providers adapt MCP tools into `ChatClient`, and models only propose actions based on tool definitions. The Spring Boot application remains responsible for orchestration, authorization, data validation, and deciding which outputs may be used.

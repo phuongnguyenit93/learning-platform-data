@@ -1,49 +1,49 @@
-# Tách chuẩn hóa dữ liệu khỏi tác dụng phụ trong callback Spring Data Couchbase
+# Separating Data Normalization from Side Effects in Spring Data Couchbase Callbacks
 
-Khi Spring Data Couchbase chuẩn bị lưu một document, `BeforeConvertCallback<T>` là nơi thuận tiện để chỉnh sửa entity: chuẩn hóa trạng thái, loại bỏ khoảng trắng thừa, áp dụng một định dạng dữ liệu nhất quán. Nhưng nếu trong chính callback đó ứng dụng **gửi email**, **gọi API thanh toán**, **ghi audit document sang collection khác** hoặc **phát thông điệp lên broker**, một thao tác lưu thất bại hoặc được retry có thể để lại hậu quả ngoài ý muốn.
+When Spring Data Couchbase prepares to save a document, `BeforeConvertCallback<T>` is a convenient place to modify an entity: normalizing statuses, trimming excess whitespace, and applying a consistent data format. However, if inside that very callback the application **sends emails**, **calls payment APIs**, **writes audit documents to another collection**, or **publishes messages to a broker**, a failed or retried save operation can leave unintended consequences.
 
-Bài thuộc chương **Vòng đời và auditing** của module `SPRING_DATA_COUCHBASE`. Mục tiêu là thiết kế ranh giới rõ ràng giữa **biến đổi dữ liệu cục bộ** và **tác dụng phụ (side effects)**, áp dụng cho document mapping, repository, `CouchbaseTemplate` và API reactive. Các ví dụ còn liên hệ đến auditing, CAS, giao dịch Couchbase, TTL, SQL++, scope/collection và tính đáng tin cậy khi vận hành.
+This lesson belongs to the **Lifecycle and Auditing** chapter of the `SPRING_DATA_COUCHBASE` module. The goal is to design a clear boundary between **local data transformation** and **side effects**, applying to document mapping, repositories, `CouchbaseTemplate`, and reactive APIs. The examples also connect to auditing, CAS, Couchbase transactions, TTL, SQL++, scope/collection, and operational reliability.
 
-Nguyên tắc trung tâm:
+Core principle:
 
-> **Callback chuẩn hóa dữ liệu để ghi đúng; tầng nghiệp vụ quyết định điều gì cần xảy ra; cơ chế giao dịch/outbox bảo đảm những thay đổi và thông điệp quan trọng không bị thất lạc hoặc lặp thiếu kiểm soát.**
+> **Callbacks normalize data so it is written properly; the business layer decides what needs to happen; transaction/outbox mechanisms ensure critical changes and messages are not lost or duplicated without control.**
 
-## 1. Phân biệt chuẩn hóa dữ liệu và tác dụng phụ
+## 1. Distinguishing data normalization from side effects
 
-### 1.1. Chuẩn hóa dữ liệu là gì?
+### 1.1. What is data normalization?
 
-Chuẩn hóa (*normalization*) chuyển một cách biểu diễn thành dạng nhất quán theo quy tắc xác định. Ví dụ:
+*Normalization* transforms a representation into a consistent form according to deterministic rules. Examples:
 
 - `" confirmed "` → `"CONFIRMED"`;
 - `" new "` → `"NEW"`;
-- mã kênh `" web "` → `"WEB"`;
-- loại bỏ khoảng trắng đầu/cuối của mã định danh do hệ thống quản lý;
-- đảm bảo field bắt buộc không rỗng trước khi converter tạo JSON.
+- channel code `" web "` → `"WEB"`;
+- trimming leading/trailing whitespace from system-managed identifiers;
+- ensuring required fields are non-empty before the converter builds JSON.
 
-Với cùng một input, một hàm chuẩn hóa **nên cho cùng một output** và không phải gọi dịch vụ bên ngoài để xác định kết quả.
+Given the same input, a normalization function **should produce the same output** and should not call external services to determine the result.
 
-### 1.2. Tác dụng phụ là gì?
+### 1.2. What is a side effect?
 
-Tác dụng phụ là bất kỳ thay đổi/quan sát nào vượt ra ngoài giá trị được hàm trả về hoặc object mà pipeline đang chủ ý xử lý:
+A side effect is any state change or external interaction extending beyond the value returned by a function or the object the pipeline intentionally processes:
 
-| Ví dụ | Loại | Có nên đặt trực tiếp trong callback chuẩn hóa? |
+| Example | Category | Should it go directly in a normalization callback? |
 | --- | --- | --- |
-| `status.trim().toUpperCase(Locale.ROOT)` | Biến đổi giá trị xác định | Có thể. |
-| Kiểm tra `status` thuộc tập giá trị cho phép | Validation cục bộ | Có thể, với quy tắc đơn giản và ổn định. |
-| Thay field `normalizedStatus` trên entity đang được lưu | Biến đổi entity trong pipeline | Có thể, nếu không phụ thuộc tác vụ khác. |
-| `emailClient.sendOrderConfirmed(...)` | Gửi email | **Không**. |
-| `paymentGateway.capture(...)` | Gọi thanh toán | **Không**. |
-| `messageBroker.publish(...)` | Phát thông điệp | **Không**. |
-| `auditRepository.save(...)` | Ghi document bổ sung | **Không** nếu làm side effect ẩn trong callback. |
-| `otherCollection.upsert(...)` | Ghi KV ngoài thao tác hiện tại | **Không**. |
-| `Instant.now()`/`UUID.randomUUID()` trên mỗi lần gọi để “chuẩn hóa” | Sinh dữ liệu không ổn định | Tránh; dùng quy tắc tạo metadata/ID có chủ đích. |
-| Ghi log mức phù hợp, không chứa dữ liệu nhạy cảm | Tác dụng phụ quan sát | Có thể dùng có kiểm soát, nhưng không dựa vào log để đảm bảo nghiệp vụ. |
+| `status.trim().toUpperCase(Locale.ROOT)` | Deterministic value transformation | Acceptable. |
+| Checking `status` belongs to allowed values | Local validation | Acceptable, for simple and stable rules. |
+| Updating `normalizedStatus` field on the entity being saved | In-pipeline entity transformation | Acceptable, if independent of other tasks. |
+| `emailClient.sendOrderConfirmed(...)` | Sending email | **No**. |
+| `paymentGateway.capture(...)` | Calling payment gateway | **No**. |
+| `messageBroker.publish(...)` | Publishing messages | **No**. |
+| `auditRepository.save(...)` | Writing an extra document | **No** if done as a hidden side effect in a callback. |
+| `otherCollection.upsert(...)` | KV write outside the current operation | **No**. |
+| `Instant.now()`/`UUID.randomUUID()` on every call to “normalize” | Non-deterministic data generation | Avoid; use intentional metadata/ID generation rules. |
+| Logging at an appropriate level without sensitive data | Observational side effect | Can be used selectively, but do not rely on logs for business guarantees. |
 
-Callback có thể trả cùng entity hoặc bản sao mới. **“Thuần” trong thiết kế bài này** chủ yếu nói đến *logic chuẩn hóa bên trong* là xác định, không gọi I/O và không tạo tác vụ nghiệp vụ bên ngoài. Một callback sửa property của entity mutable vẫn là thay đổi trạng thái JVM, nhưng là thay đổi được phép trong hợp đồng mapping.
+A callback may return the same entity or a new copy. **“Pure” in this lesson's design** primarily refers to the *internal normalization logic* being deterministic, performing no I/O, and creating no external business tasks. A callback mutating a property on a mutable entity is still a JVM state change, which is permitted under the mapping contract.
 
-## 2. Vì sao callback có thể chạy nhiều lần?
+## 2. Why can a callback run multiple times?
 
-Hãy xét một endpoint xác nhận đơn hàng:
+Consider an order confirmation endpoint:
 
 ```text
 POST /orders/order::1001/confirm
@@ -61,18 +61,18 @@ repository.save(order)
    +--> result / exception
 ```
 
-Một callback có thể được kích hoạt lại khi:
+A callback may be triggered repeatedly when:
 
-1. API được client gọi lại do timeout hoặc retry ở tầng HTTP.
-2. Tầng service retry thao tác sau lỗi CAS/optimistic locking.
-3. Một transaction có thể thực thi lại phần xử lý do xung đột.
-4. Subscriber reactive được tạo mới hoặc một publisher được resubscribe/retry.
-5. Một background job nhận lại cùng công việc từ queue.
-6. Cùng entity được lưu qua nhiều thao tác khác nhau trong vòng đời nghiệp vụ.
+1. The API is retried by the client due to an HTTP timeout or network retry.
+2. The service layer retries the operation after a CAS/optimistic locking failure.
+3. A transaction re-executes part of its logic due to contention.
+4. A reactive subscriber is re-created or a publisher is resubscribed/retried.
+5. A background job picks up the same task from a queue again.
+6. The same entity is saved across different operations in its business lifecycle.
 
-Không có hợp đồng nào nói **“một sự kiện nghiệp vụ tương đương chính xác một lần gọi `BeforeConvertCallback`”**.
+There is no contract stating **“one business event equals exactly one invocation of `BeforeConvertCallback`”**.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Component
@@ -90,7 +90,7 @@ public class UnsafeOrderCallback
             OrderDocument order, String collection) {
 
         if ("CONFIRMED".equals(order.getStatus())) {
-            // LỖI THIẾT KẾ: email đi trước khi KV mutation thành công.
+            // DESIGN BUG: email goes out before KV mutation succeeds.
             emailSender.sendConfirmation(order.getId());
         }
         return order;
@@ -98,11 +98,11 @@ public class UnsafeOrderCallback
 }
 ```
 
-Trong ví dụ trên, `EmailSender` là interface giả định của ứng dụng, không phải API Spring Data. Nếu mutation Couchbase thất bại do CAS conflict, email có thể **đã được gửi** dù trạng thái đơn hàng chưa được cập nhật. Nếu retry, cùng một email có thể được gửi lần thứ hai.
+In the example above, `EmailSender` is a hypothetical application interface, not a Spring Data API. If the Couchbase mutation fails due to a CAS conflict, the email may **already have been sent** even though the order status was not updated. If retried, the exact same email may be sent a second time.
 
-## 3. Hợp đồng của BeforeConvertCallback trong Couchbase
+## 3. Contract of BeforeConvertCallback in Couchbase
 
-Trong Spring Data Couchbase hiện đại, interface có dạng:
+In modern Spring Data Couchbase, the interface looks like:
 
 ```java
 package org.springframework.data.couchbase.core.mapping.event;
@@ -114,29 +114,29 @@ public interface BeforeConvertCallback<T>
 }
 ```
 
-`T` là kiểu entity. `collection` là **tên collection**, không phải đầy đủ `bucket.scope.collection` và cũng không phải chứng minh người dùng được quyền truy cập tenant tương ứng.
+`T` is the entity type. `collection` is the **collection name**, not the full `bucket.scope.collection` path and not proof that the user is authorized for the corresponding tenant.
 
-**Callback được gọi trước quá trình chuyển đổi entity để lưu**, nên có thể trả entity đã chuẩn hóa. Nó không cam kết thao tác ghi sẽ thành công sau đó.
+**The callback runs before entity conversion for saving**, so it can return the normalized entity. It does not guarantee the subsequent write operation will succeed.
 
-### Hệ quả quan trọng
+### Key implications
 
-- **Trả entity:** framework dùng entity trả về ở bước tiếp theo. Với immutable entity, có thể trả instance mới.
-- **Có thể ném exception:** lỗi validation ở đây dừng pipeline chuyển đổi/lưu; đó không phải lỗi giao dịch toàn hệ thống.
-- **Không có bảo đảm exactly-once:** callback có thể chạy lại do các retry bên ngoài và nhiều đường gọi.
-- **Không phải security boundary:** callback không thay thế authorization, tenant registry hoặc RBAC.
-- **Đăng ký qua Spring context:** thường là bean `@Component` hoặc `@Bean` và được Template/repository tương ứng phát hiện.
+- **Returns entity:** the framework passes the returned entity to the next step. For immutable entities, a new instance can be returned.
+- **Can throw exceptions:** validation errors here abort the conversion/save pipeline; this is not a system-wide distributed transaction rollback.
+- **No exactly-once guarantee:** callbacks can re-run due to external retries and multiple invocation paths.
+- **Not a security boundary:** callbacks do not replace authorization, tenant registries, or RBAC.
+- **Registered via Spring context:** typically as `@Component` or `@Bean` beans discovered by the corresponding Template/repository.
 
-Tài liệu Spring Data Commons khuyến nghị dùng **EntityCallback** thay cho application event khi cần thay đổi entity tại checkpoint có thứ tự xác định. Điều đó không biến callback thành cơ chế commit hoặc outbox.
+Spring Data Commons documentation recommends **EntityCallback** over application events when you need to mutate entities at ordered checkpoints. That does not turn a callback into a commit mechanism or an outbox.
 
-## 4. Mô hình domain dùng xuyên suốt bài
+## 4. Domain model used throughout this lesson
 
-Giả sử hệ thống bán hàng lưu đơn hàng tại:
+Suppose an e-commerce system stores orders at:
 
 ```text
 shop.commerce.orders
 ```
 
-Entity tối giản:
+Minimal entity:
 
 ```java
 package example.shop;
@@ -203,7 +203,7 @@ public class OrderDocument {
 }
 ```
 
-`@Version` dùng cho CAS/optimistic locking và hỗ trợ phân biệt entity mới/cũ khi auditing; nó **không phải bộ đếm sửa đổi do ứng dụng tự tăng**. Hai annotation `@Scope`/`@Collection` ở ví dụ thuộc package `org.springframework.data.couchbase.repository`, không phải annotation scope của Spring bean.
+`@Version` is used for CAS/optimistic locking and helps distinguish new/existing entities during auditing; it **is not an application-incremented modification counter**. The two `@Scope`/`@Collection` annotations in the example come from `org.springframework.data.couchbase.repository`, not Spring bean scope annotations.
 
 Repository:
 
@@ -217,11 +217,11 @@ public interface OrderRepository
 }
 ```
 
-Các ví dụ code bên dưới minh họa từng trách nhiệm. Một số interface ứng dụng như `NotificationPort` hoặc `OutboxStore` được định nghĩa riêng để phân tách thiết kế, không phải API dựng sẵn của Spring Data.
+The code examples below illustrate each responsibility. Some application interfaces like `NotificationPort` or `OutboxStore` are custom-defined to illustrate separation of concerns, not built-in Spring Data APIs.
 
-## 5. Tách logic chuẩn hóa thành hàm xác định
+## 5. Extracting normalization logic into a deterministic function
 
-Một cách kiểm soát tốt là viết **hàm chuẩn hóa thuần** rồi để callback gọi hàm đó. Ví dụ:
+A clean, controllable approach is writing a **pure normalization function** and having the callback invoke it. Example:
 
 ```java
 package example.shop;
@@ -255,36 +255,36 @@ public final class OrderStatusNormalizer {
 }
 ```
 
-Đặc điểm:
+Characteristics:
 
-- Cùng input → cùng output, không phụ thuộc thời điểm hoặc hệ thống ngoài.
-- Không gọi network, DB, queue hay filesystem.
-- Không gửi thông báo hoặc thay document khác.
-- Không tạo UUID/timestamp mới để làm kết quả biến động.
-- Có điều kiện lỗi rõ ràng cho dữ liệu không hợp lệ.
+- Same input → same output, independent of time or external systems.
+- Does not touch network, DB, queue, or filesystem.
+- Does not send notifications or modify other documents.
+- Does not generate new UUIDs/timestamps that make the output fluctuate.
+- Has explicit error conditions for invalid input.
 
-`Locale.ROOT` tránh kết quả viết hoa phụ thuộc locale của server, hữu ích với **enum-like business codes**. Không áp dụng quy tắc này một cách máy móc cho tên người, email hoặc văn bản tự do; các dữ liệu đó có ngữ nghĩa và yêu cầu quốc tế hóa riêng.
+`Locale.ROOT` prevents uppercasing results from depending on the server locale, useful for **enum-like business codes**. Do not mechanically apply this rule to human names, emails, or free-form text; those data types have their own semantics and internationalization requirements.
 
-### Tính idempotent của chuẩn hóa
+### Idempotency of normalization
 
-Một phép chuẩn hóa tốt thường thỏa:
+A well-behaved normalization typically satisfies:
 
 ```text
 normalize(normalize(x)) == normalize(x)
 ```
 
-Ví dụ:
+Example:
 
 ```text
 normalize(" confirmed ") = "CONFIRMED"
 normalize("CONFIRMED")   = "CONFIRMED"
 ```
 
-Tính chất này giúp retry không làm giá trị tiếp tục thay đổi. Nhưng **idempotence của phép biến đổi không đồng nghĩa idempotence của gửi email hay ghi message**; tác dụng phụ cần cơ chế định danh và chống lặp riêng.
+This property ensures retries do not keep altering the value. However, **idempotency of a transformation does not mean idempotency of sending an email or publishing a message**; side effects require dedicated identifiers and deduplication mechanisms.
 
-## 6. Callback chỉ làm nhiệm vụ “adapter” cho chuẩn hóa
+## 6. Callback acting solely as an “adapter” for normalization
 
-Triển khai callback:
+Callback implementation:
 
 ```java
 package example.shop;
@@ -318,51 +318,51 @@ public class NormalizeOrderBeforeConvert
 }
 ```
 
-Callback thực hiện một biến đổi cục bộ có chủ đích. Nó không biết và không cần biết:
+The callback performs a targeted local transformation. It does not know and does not need to know:
 
-- Ai đang gửi request HTTP.
-- Đơn hàng đã thanh toán hay chưa.
-- Đã gửi email tới khách chưa.
-- Có cần audit event hay không.
-- Có cần ghi document vào collection khác không.
-- Khi nào message broker có thể nhận message.
+- Who is sending the HTTP request.
+- Whether the order has been paid yet.
+- Whether an email was sent to the customer.
+- Whether an audit event is required.
+- Whether another document needs to be written to a different collection.
+- When the message broker can accept messages.
 
-**Đừng dùng tên collection trong tham số callback để suy ra tenant được phép thao tác.** Routing theo tenant phải được kiểm tra ở service trước khi lưu; callback có thể chạy từ job nội bộ hoặc đường truy cập khác.
+**Do not use the collection name parameter in the callback to infer which tenant is allowed to operate.** Tenant-based routing must be checked in the service before saving; callbacks can run from internal jobs or other access paths.
 
-### Với entity immutable
+### For immutable entities
 
-Nếu entity là record hoặc immutable aggregate, callback có thể trả bản sao đã chuẩn hóa:
+If the entity is a record or immutable aggregate, the callback can return a normalized copy:
 
 ```java
-// Pseudocode: với một entity có phương thức withStatus(...)
+// Pseudocode: for an entity with a withStatus(...) method
 return entity.withStatus(
     OrderStatusNormalizer.normalize(entity.status())
 );
 ```
 
-Đây là mẫu thiết kế, không phải phương thức có sẵn trên `OrderDocument` mutable. Ý chính là không bắt buộc mutate instance nhận vào, nhưng **phải trả đúng instance** mà pipeline sẽ sử dụng.
+This is a design pattern, not an existing method on the mutable `OrderDocument`. The key point is that mutating the incoming instance is not mandatory, but you **must return the exact instance** the pipeline should use next.
 
-## 7. Validation khác quyết định chuyển trạng thái nghiệp vụ
+## 7. Validation differs from business state transition decisions
 
-Chuẩn hóa `" confirmed "` thành `"CONFIRMED"` **không** trả lời câu hỏi đơn hàng có được phép chuyển từ trạng thái hiện tại sang `CONFIRMED` hay không.
+Normalizing `" confirmed "` to `"CONFIRMED"` does **not** answer whether the order is allowed to transition from its current state to `CONFIRMED`.
 
-Phân chia trách nhiệm:
+Separation of responsibilities:
 
-| Câu hỏi | Nơi xử lý phù hợp |
+| Question | Appropriate place to handle |
 | --- | --- |
-| `" confirmed "` có được chuẩn hóa thành mã hợp lệ? | Normalizer/callback. |
-| `"UNKNOWN"` có nằm trong enum cho phép? | Normalizer/validation cục bộ. |
-| Đơn hàng `CANCELLED` có được chuyển lại `CONFIRMED`? | Domain service/aggregate với trạng thái hiện tại. |
-| Caller có quyền xác nhận đơn hàng này? | Authentication/authorization ở service. |
-| Tenant đang ACTIVE và keyspace đúng? | Tenant registry/routing đã kiểm tra quyền. |
-| Có đủ tiền/tồn kho để xác nhận? | Business workflow, transaction hoặc saga. |
-| Sau khi xác nhận cần gửi email? | Workflow/outbox/notification worker. |
+| Can `" confirmed "` be normalized to a valid code? | Normalizer/callback. |
+| Is `"UNKNOWN"` in the allowed enum? | Normalizer/local validation. |
+| Can a `CANCELLED` order transition back to `CONFIRMED`? | Domain service/aggregate with current state. |
+| Does the caller have permission to confirm this order? | Authentication/authorization in the service. |
+| Is the tenant ACTIVE and is the keyspace right? | Tenant registry/routing with verified permissions. |
+| Are funds/inventory sufficient to confirm? | Business workflow, transaction, or saga. |
+| Should an email be sent after confirmation? | Workflow/outbox/notification worker. |
 
-Không đặt toàn bộ business flow vào callback chỉ vì callback “luôn chạy khi save”. Một entity có thể được lưu cho nhiều mục đích: cập nhật ghi chú, đồng bộ kỹ thuật, migrate dữ liệu hoặc sửa lỗi. Nếu callback thấy `status=CONFIRMED` rồi gửi email, mọi lần lưu phụ đều có thể kích hoạt email ngoài dự kiến.
+Do not place the entire business flow inside a callback just because it “always runs on save.” An entity may be saved for many reasons: updating notes, technical synchronization, data migration, or error correction. If a callback sees `status=CONFIRMED` and sends an email, every auxiliary save could trigger unexpected emails.
 
-## 8. Anti-pattern: callback vừa chuẩn hóa vừa gửi thông báo
+## 8. Anti-pattern: callback both normalizes and sends notifications
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 @Component
@@ -399,22 +399,22 @@ public class BadMixedResponsibilities
 }
 ```
 
-`NotificationPort`, `AuditEventRepository` và `AuditEvent.forOrderConfirmed` trong ví dụ là các kiểu giả định của ứng dụng. Chúng minh họa lỗi **thiết kế**, không phải đoạn mã độc lập có thể biên dịch mà không khai báo thêm các dependency.
+`NotificationPort`, `AuditEventRepository`, and `AuditEvent.forOrderConfirmed` in this example are hypothetical application types. They illustrate a **design** flaw, not a standalone snippet that compiles without declaring those dependencies.
 
-Có ít nhất sáu rủi ro:
+There are at least six risks:
 
-1. **Side effect đi trước commit:** callback chạy, nhưng thao tác lưu bị lỗi CAS.
-2. **Gửi trùng:** client hoặc service retry cùng thao tác; email được gửi lại.
-3. **Ghi audit một nửa:** audit document được lưu, order lưu thất bại.
-4. **Đệ quy ngoài ý muốn:** ghi một entity khác có callback tương tự có thể kích hoạt chuỗi ghi tiếp.
-5. **Độ trễ:** gửi email/API chậm làm chậm request lưu document.
-6. **Khó test:** một bước mapping cần chạy cả network, broker và repository khác.
+1. **Side effect precedes commit:** the callback runs, but the save operation fails with a CAS error.
+2. **Duplicate sends:** the client or service retries the same operation; the email goes out again.
+3. **Half-written audit:** the audit document is saved, while the order save fails.
+4. **Unintended recursion:** writing another entity that has a similar callback can trigger a chain of further writes.
+5. **Latency:** slow email/API calls delay the document save request.
+6. **Hard to test:** a mapping step requires running network calls, a broker, and another repository.
 
-Ngay cả khi callback đang “chỉ gửi sự kiện sau save”, không có bảo đảm sự kiện đó đồng bộ với transaction hoặc được gửi exactly once.
+Even when a callback “only emits an event after save,” there is no guarantee the event is atomic with a transaction or delivered exactly once.
 
-## 9. Mapping event không phải giải pháp thay thế outbox
+## 9. Mapping events are not a substitute for an outbox
 
-Spring Data Couchbase có các mapping event như:
+Spring Data Couchbase provides mapping events such as:
 
 - `BeforeConvertEvent<E>`;
 - `BeforeSaveEvent<E>`;
@@ -422,41 +422,41 @@ Spring Data Couchbase có các mapping event như:
 - `BeforeDeleteEvent<E>`;
 - `AfterDeleteEvent<E>`.
 
-Listener như `AbstractCouchbaseEventListener<E>` có thể nhận event để quan sát quá trình mapping. Nhưng đây là **Spring application event**, không phải commit log phân tán.
+A listener like `AbstractCouchbaseEventListener<E>` can receive events to observe the mapping process. However, these are **Spring application events**, not a distributed commit log.
 
-So sánh:
+Comparison:
 
-| Điều muốn làm | `BeforeConvertCallback` | `AfterSaveEvent` | Outbox/worker |
+| Desired action | `BeforeConvertCallback` | `AfterSaveEvent` | Outbox/worker |
 | --- | --- | --- | --- |
-| Chuẩn hóa field chuẩn bị ghi | **Phù hợp** | Quá muộn | Không nên. |
-| Log kỹ thuật ở mức tối thiểu | Có thể nhưng không ưu tiên | Phù hợp nếu biết hạn chế của event | Có thể ở worker. |
-| Gửi notification nghiệp vụ | Không | Không bảo đảm tin cậy | **Phù hợp hơn**. |
-| Đảm bảo DB write và ghi ý định phát event nhất quán | Không | Không | Transactional outbox khi transaction hỗ trợ. |
-| Retry gửi khi broker tạm lỗi | Không | Không có cơ chế bền vững mặc định | Worker + retry/backoff. |
-| Đảm bảo không gửi trùng ra hệ thống ngoài | Không | Không | Idempotency/deduplication theo event ID. |
+| Normalize fields before writing | **Appropriate** | Too late | Not recommended. |
+| Minimal technical logging | Possible, not preferred | Appropriate if aware of event limits | Possible in worker. |
+| Send business notifications | No | No reliability guarantee | **Much better fit**. |
+| Keep DB write and intent to publish consistent | No | No | Transactional outbox when transactions are supported. |
+| Retry sending during temporary broker outage | No | No built-in durable mechanism | Worker + retry/backoff. |
+| Prevent duplicate delivery to external systems | No | No | Idempotency/deduplication by event ID. |
 
-Tài liệu Spring Data Commons lưu ý application event phụ thuộc `ApplicationEventMulticaster`; với executor bất đồng bộ, thời điểm listener chạy có thể khác thứ tự mong đợi. Do vậy, **không dùng `BeforeConvertEvent` để thay entity bắt buộc**, và **không dùng `AfterSaveEvent` như giao thức giao hàng message đáng tin cậy**.
+Spring Data Commons documentation notes that application events depend on `ApplicationEventMulticaster`; with an asynchronous executor, listener execution timing can differ from expected ordering. Therefore, **do not use `BeforeConvertEvent` to perform mandatory entity mutations**, and **do not use `AfterSaveEvent` as a reliable message delivery protocol**.
 
-## 10. Thiết kế tầng service trước khi bàn tới outbox
+## 10. Designing the service layer before discussing outbox
 
-Một service tốt phải làm rõ ranh giới:
+A well-structured service makes boundaries explicit:
 
 ```mermaid
 flowchart TD
-    A["Request xác nhận đơn"] --> B["AuthN/AuthZ + tenant routing"]
-    B --> C["Load entity hiện tại"]
-    C --> D["Kiểm tra chuyển trạng thái nghiệp vụ"]
-    D --> E["Đặt status = CONFIRMED"]
-    E --> F["Repository.save -> BeforeConvertCallback chuẩn hóa"]
-    F --> G{"Couchbase mutation thành công?"}
-    G -->|Không| H["Báo lỗi / CAS retry có kiểm soát"]
-    G -->|Có| I["Phương án thông báo phù hợp"]
-    I --> J["Best-effort hoặc outbox tùy yêu cầu"]
+    A["Order confirmation request"] --> B["AuthN/AuthZ + tenant routing"]
+    B --> C["Load current entity"]
+    C --> D["Validate business state transition"]
+    D --> E["Set status = CONFIRMED"]
+    E --> F["Repository.save -> BeforeConvertCallback normalizes"]
+    F --> G{"Couchbase mutation succeeded?"}
+    G -->|No| H["Report error / controlled CAS retry"]
+    G -->|Yes| I["Appropriate notification strategy"]
+    I --> J["Best-effort or outbox depending on requirements"]
 ```
 
-### 10.1. Best-effort đơn giản, không giả vờ atomic
+### 10.1. Simple best-effort, without pretending to be atomic
 
-Với notification không quan trọng và chấp nhận mất thông báo, có thể lưu trước rồi gọi publisher:
+For non-critical notifications where occasional loss is acceptable, you can save first and then call the publisher:
 
 ```java
 @Service
@@ -487,20 +487,20 @@ public class ConfirmOrderService {
         order.setStatus("CONFIRMED");
         orders.save(order);
 
-        // Chỉ là best-effort: DB có thể thành công nhưng
-        // publisher thất bại; retry cả hàm có thể gây trùng.
+        // Best-effort only: DB may succeed while
+        // publisher fails; retrying the whole method may duplicate.
         notifications.sendOrderConfirmed(id);
     }
 }
 ```
 
-Hai interface của service cần được khai báo trong dự án; `NotificationPort` không thuộc Spring Data. Ví dụ cố ý cho thấy **ngay cả khi gửi sau save**, không thể tuyên bố hai hệ thống đã được cập nhật nguyên tử.
+Both interfaces used by the service must be declared in your project; `NotificationPort` is not part of Spring Data. The example intentionally demonstrates that **even when sending after save**, you cannot claim two systems were updated atomically.
 
-Nếu thông báo là trách nhiệm bắt buộc, dùng phương án đáng tin cậy hơn.
+If notification is a mandatory guarantee, use a more reliable approach.
 
-## 11. Transactional outbox: lưu ý định phát sự kiện cùng dữ liệu nghiệp vụ
+## 11. Transactional outbox: persisting event intent alongside business data
 
-Ý tưởng **transactional outbox** là lưu một document biểu diễn “sự kiện cần phát” trong Couchbase **cùng một đơn vị giao dịch** với việc cập nhật đơn hàng. Một worker riêng đọc outbox rồi gửi tới broker/email service.
+The **transactional outbox** idea is to store a document representing the “event to be published” in Couchbase **within the same transaction unit** as the order update. A separate worker reads the outbox and dispatches it to the broker/email service.
 
 ```mermaid
 flowchart LR
@@ -509,15 +509,15 @@ flowchart LR
     B --> D["outbox: event PENDING"]
     D --> E["Dispatcher / Worker"]
     E --> F["Broker / Email Service"]
-    F --> G["Consumer idempotent"]
-    E --> H["Cập nhật trạng thái outbox / retry"]
+    F --> G["Idempotent Consumer"]
+    E --> H["Update outbox status / retry"]
 ```
 
-**Điểm phân biệt then chốt:** outbox không phải một document được callback tự lưu. Service hoặc transaction handler **chủ động** ghi cả nghiệp vụ và outbox bằng API transaction phù hợp.
+**Key distinction:** the outbox document is not automatically saved by a callback. The service or transaction handler **explicitly** writes both business data and outbox data using the appropriate transaction API.
 
-### 11.1. Mô hình outbox document
+### 11.1. Outbox document model
 
-Ví dụ tại `shop.operations.outbox_events`:
+Example at `shop.operations.outbox_events`:
 
 ```json
 {
@@ -533,35 +533,35 @@ Ví dụ tại `shop.operations.outbox_events`:
 }
 ```
 
-Một thiết kế production thường bổ sung createdAt, nextAttemptAt, traceId, schemaVersion, lease/lock và phân loại lỗi, nhưng không lưu secrets hoặc toàn bộ thông tin thanh toán không cần thiết.
+A production design typically adds `createdAt`, `nextAttemptAt`, `traceId`, `schemaVersion`, lease/lock fields, and error classification, while avoiding storing secrets or unnecessary full payment details.
 
-**Event ID nên ổn định cho cùng một business command**. Nếu mỗi retry sinh ngẫu nhiên event ID mới, consumer khó nhận ra hai message là cùng một hành động nghiệp vụ.
+**The event ID should be stable for the same business command**. If each retry generates a random new event ID, consumers struggle to recognize two messages as representing the same business action.
 
-### 11.2. Atomicity đòi hỏi transaction thực sự
+### 11.2. Atomicity requires a real transaction
 
-Hai lời gọi:
+Two calls:
 
 ```java
 orders.save(order);
 outboxRepository.save(event);
 ```
 
-**không tự tạo một transaction** chỉ vì được viết liền nhau hoặc cùng bucket. Cần dùng **Couchbase transaction API được hỗ trợ** cho đúng phiên bản và các resource liên quan, hoặc một phương án bảo đảm đáng tin cậy khác theo kiến trúc hệ thống.
+**do not automatically form a transaction** just because they are written consecutively or share a bucket. You must use a **supported Couchbase transaction API** for your version and involved resources, or an equivalent reliability design tailored to your architecture.
 
-Không suy rằng đặt `@Transactional` lên mọi service Spring Data Couchbase sẽ tự biến hai lệnh KV tùy ý hoặc hai hệ thống bên ngoài thành một giao dịch nguyên tử. Phải kiểm tra transaction manager và API đang dùng.
+Do not assume putting `@Transactional` on any Spring Data Couchbase service automatically turns two arbitrary KV operations or two external systems into an atomic transaction. Verify the transaction manager and API in use.
 
-## 12. Ví dụ Couchbase Java SDK transaction: ghi order và outbox
+## 12. Couchbase Java SDK transaction example: writing order and outbox
 
-Ví dụ tập trung vào **ranh giới transaction**, không cố lồng Spring Data callback vào SDK transaction. Java SDK trực tiếp **bỏ qua** callback của Spring Data; do đó ở đường này service phải áp dụng normalizer **trước** khi gọi transaction.
+This example focuses on **transaction boundaries**, rather than trying to nest Spring Data callbacks inside an SDK transaction. The direct Java SDK **bypasses** Spring Data callbacks; therefore, on this path the service must invoke the normalizer **before** entering the transaction.
 
-Các collection đã tồn tại:
+Existing collections:
 
 ```text
 shop.commerce.orders
 shop.operations.outbox_events
 ```
 
-Ví dụ:
+Example:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -569,8 +569,8 @@ import com.couchbase.client.java.Collection;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.transactions.TransactionGetResult;
 
-// cluster là Cluster SDK đã kết nối/xác thực.
-// Các collection được provision trước với quyền phù hợp.
+// cluster is an already connected/authenticated SDK Cluster.
+// Collections are pre-provisioned with appropriate permissions.
 Collection orders = cluster.bucket("shop")
     .scope("commerce")
     .collection("orders");
@@ -611,160 +611,160 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-Đây là ví dụ SDK 3.3+ có transaction được tích hợp, dựa trên các thao tác `ctx.get/replace/insert` được tài liệu hóa. Cần đối chiếu API, version, quyền và khả năng giao dịch của môi trường thực tế.
+This is an SDK 3.3+ example with integrated transactions, based on documented `ctx.get/replace/insert` operations. Verify API details, versions, permissions, and transaction capabilities in your real environment.
 
-### 12.1. Những điều ví dụ bảo đảm và không bảo đảm
+### 12.1. What the example guarantees and does not guarantee
 
-- **Có chủ đích dùng transaction:** update order và insert outbox cùng transaction; nếu transaction thất bại thì không được coi nghiệp vụ đã commit.
-- **Không gọi `email.send` hay `broker.publish` trong lambda.**
-- **Không dùng `orders.replace(...)` ngoài `ctx` trong lambda**, vì thao tác đó không thuộc transaction đang xét.
-- **Không kích hoạt Spring Data entity callbacks:** đây là SDK direct path; việc chuẩn hóa được gọi tường minh.
-- **Không tự giải quyết duplicate business command:** nếu cùng `commandId` bị gửi lại sau commit, insert cùng outbox ID có thể lỗi “already exists” và trạng thái đơn hàng không còn NEW. Service phải kiểm tra idempotency/command status, phân biệt request trùng hợp lệ với xung đột nghiệp vụ.
-- **Không giao message ngay:** worker còn phải đọc outbox và gửi.
+- **Intentionally transactional:** updating the order and inserting the outbox event share one transaction; if the transaction fails, the business change is not considered committed.
+- **No `email.send` or `broker.publish` inside the lambda.**
+- **No `orders.replace(...)` outside `ctx` inside the lambda**, as that operation would not participate in the active transaction.
+- **Does not trigger Spring Data entity callbacks:** this is a direct SDK path; normalization is called explicitly.
+- **Does not automatically resolve duplicate business commands:** if the same `commandId` is re-submitted after commit, inserting the same outbox ID may fail with “already exists” and the order status is no longer NEW. The service must check idempotency/command status, distinguishing valid duplicate requests from business conflicts.
+- **Does not deliver the message immediately:** a worker still needs to read the outbox and dispatch it.
 
-Đặc biệt, **transaction lambda có thể được chạy lại**. Chỉ thực hiện các thao tác được transaction API hỗ trợ và logic domain có khả năng tính lại. Không sử dụng `UUID.randomUUID()` để tạo event ID mới mỗi lần chạy lambda; nên sinh/tính một ID ổn định từ command đã xác thực ở ngoài lambda.
+Specifically, **the transaction lambda can be retried**. Only execute operations supported by the transaction API and deterministic, recomputable domain logic. Do not call `UUID.randomUUID()` to generate a new event ID inside the lambda on every attempt; derive or compute a stable ID from the verified command outside the lambda.
 
-### 12.2. Kiểm tra transaction trên đúng collection
+### 12.2. Verifying transactions target the right collections
 
-Transaction phải đọc/ghi chính xác `shop.commerce.orders` và `shop.operations.outbox_events`. Một callback có thể được gọi bởi repository ở collection khác, nên không thể thay thế việc chọn keyspace và kiểm tra quyền rõ ràng trong transaction handler.
+The transaction must read/write strictly `shop.commerce.orders` and `shop.operations.outbox_events`. A callback could be triggered by a repository targeting another collection, so it cannot replace explicit keyspace selection and permission checks in the transaction handler.
 
-## 13. Dispatcher: “at least once” và chống gửi trùng
+## 13. Dispatcher: “at least once” and duplicate prevention
 
-Giả sử transaction đã ghi một outbox event `PENDING`. Worker có thể:
+Suppose the transaction has persisted a `PENDING` outbox event. The worker can:
 
-1. Tìm các event đến hạn ở `outbox_events` bằng SQL++ hoặc một hệ thống feed được hỗ trợ.
-2. Claim event bằng cơ chế lock/lease và optimistic concurrency phù hợp, để nhiều worker không cùng xử lý vô hạn.
-3. Gửi message đến broker hoặc dịch vụ thông báo với **event ID cố định**.
-4. Chỉ sau khi nhận kết quả thành công phù hợp mới ghi trạng thái `SENT`.
-5. Nếu gửi lỗi, ghi attempts và `nextAttemptAt`, retry có backoff; sau số lần quy định chuyển dead-letter/review.
+1. Poll due events from `outbox_events` using SQL++ or a supported feed mechanism.
+2. Claim events using an appropriate lock/lease and optimistic concurrency mechanism so multiple workers do not process them indefinitely in parallel.
+3. Send the message to the broker or notification service with a **fixed event ID**.
+4. Only after receiving a confirmed success response, update the state to `SENT`.
+5. On send failure, update `attempts` and `nextAttemptAt`, retry with backoff; after a configured limit, route to dead-letter/review.
 
-### Cửa sổ lỗi không thể loại bỏ chỉ bằng trạng thái outbox
+### Failure window that cannot be eliminated by outbox state alone
 
 ```text
-Worker gửi message thành công
+Worker sends message successfully
              |
              v
-Worker bị crash trước khi cập nhật outbox = SENT
+Worker crashes before updating outbox = SENT
              |
              v
-Event còn PENDING và được gửi lại
+Event remains PENDING and is sent again
 ```
 
-Vì vậy outbox thường cho **at-least-once delivery**, không tự tạo end-to-end exactly-once. Consumer cần xử lý idempotently theo `eventId`, ví dụ lưu khóa processed-event hoặc áp dụng một command có idempotency key tại hệ thống nhận.
+Hence an outbox normally provides **at-least-once delivery**, not automatic end-to-end exactly-once. Consumers must handle messages idempotently by `eventId`, e.g., persisting a processed-event key or applying a command with an idempotency key on the receiving system.
 
-### Phân biệt hai nghĩa của idempotent
+### Distinguishing two meanings of idempotency
 
-| Thao tác | “Lặp lại” được hiểu thế nào? |
+| Operation | How is “repeating” interpreted? |
 | --- | --- |
-| `normalize(" confirmed ")` | Lặp lại cho cùng kết quả `CONFIRMED`. |
-| `order.status = CONFIRMED` | Gán lại cùng value có thể không đổi nghiệp vụ, nhưng lưu lại có thể thay CAS/audit. |
-| Gửi email | Hai lần gửi là hai email nếu provider không hỗ trợ dedupe. |
-| Thanh toán | Hai lần capture có thể thu tiền hai lần nếu không dùng idempotency key. |
-| Ghi outbox cùng event ID | Có thể phát hiện trùng bằng key/unique constraint và đối chiếu kết quả. |
-| Consumer xử lý cùng event | Phải kiểm soát xem effect đã áp dụng chưa trước khi áp dụng lại. |
+| `normalize(" confirmed ")` | Repeating yields the exact same result `CONFIRMED`. |
+| `order.status = CONFIRMED` | Reassigning the same value may not alter business meaning, though saving again can change CAS/audit. |
+| Sending email | Two sends produce two emails unless the provider supports deduplication. |
+| Payment | Two captures can charge twice unless an idempotency key is used. |
+| Writing outbox with the same event ID | Duplicates can be detected via key/unique constraint and reconciled. |
+| Consumer processing the same event | Must check whether the effect was already applied before reapplying. |
 
-Nên thiết kế **business command ID, event ID và consumer dedupe key** có quan hệ rõ ràng, không tạo ID mới tùy ý mỗi lần callback hoặc retry chạy.
+Design **business command IDs, event IDs, and consumer dedupe keys** with a clear relationship rather than minting arbitrary new IDs on every callback or retry execution.
 
-## 14. Không dùng AfterSaveEvent để giả làm transaction commit hook
+## 14. Do not use AfterSaveEvent to pretend to be a transaction commit hook
 
-Một lựa chọn thường được đề xuất là chuyển `email.send(...)` từ `BeforeConvertCallback` sang `AfterSaveEvent`. Điều này tránh gửi **trước** một mutation thông thường hoàn tất, nhưng vẫn không giải quyết các vấn đề:
+A frequently suggested alternative is moving `email.send(...)` from `BeforeConvertCallback` to `AfterSaveEvent`. That avoids sending **before** a normal mutation completes, yet fails to solve key issues:
 
-- App crash sau DB write nhưng trước khi event handler gửi.
-- Event handler gửi thành công nhưng lỗi trước khi ghi trạng thái giao hàng.
-- ApplicationEventMulticaster dùng executor bất đồng bộ, listener chưa xử lý xong khi request trả thành công.
-- Retry ở tầng HTTP/service tiếp tục phát một `AfterSaveEvent` mới.
-- Transaction hoặc workflow nhiều document có thể thất bại ở bước khác.
-- SDK trực tiếp hoặc SQL++ DML không tự phát Spring Data mapping event.
+- App crashes after DB write but before the event handler sends.
+- Event handler sends successfully but fails before recording delivery state.
+- `ApplicationEventMulticaster` uses an async executor, so the listener has not finished when the request returns success.
+- Retries at the HTTP/service layer emit another `AfterSaveEvent`.
+- A multi-document transaction or workflow can fail at another step.
+- Direct SDK or SQL++ DML does not emit Spring Data mapping events.
 
-Do đó:
+Therefore:
 
-- `AfterSaveEvent` có thể dùng cho **log/metrics/quan sát cục bộ**.
-- Dùng outbox, CDC hoặc một workflow tin cậy hơn khi **sự kiện nghiệp vụ không được phép thất lạc**.
-- Không làm `AfterSaveEvent` trở thành nguồn sự thật duy nhất về transaction commit hoặc external delivery.
+- `AfterSaveEvent` can be used for **logs/metrics/local observation**.
+- Use an outbox, CDC, or a reliable workflow when **business events must not be lost**.
+- Never treat `AfterSaveEvent` as the single source of truth for transaction commit or external delivery.
 
-## 15. CAS: lý do một callback “đã chạy” nhưng save vẫn thất bại
+## 15. CAS: why a callback “already ran” yet save still failed
 
-Couchbase dùng CAS (*Compare-And-Swap*) làm metadata phiên bản của document. Spring Data Couchbase hỗ trợ `@Version` để optimistic locking khi lưu entity.
+Couchbase uses CAS (*Compare-And-Swap*) as document version metadata. Spring Data Couchbase supports `@Version` for optimistic locking when saving entities.
 
-Trường hợp:
+Scenario:
 
 ```text
-T1 đọc order::1001, CAS=A, status=NEW
-T2 đọc order::1001, CAS=A, status=NEW
-T1 đổi CONFIRMED, save thành công, CAS=B
-T2 đổi CANCELLED, save dùng CAS=A -> xung đột
+T1 reads order::1001, CAS=A, status=NEW
+T2 reads order::1001, CAS=A, status=NEW
+T1 changes to CONFIRMED, save succeeds, CAS=B
+T2 changes to CANCELLED, save uses CAS=A -> conflict
 ```
 
-Nếu callback của T2 đã gửi email “đơn hàng bị hủy” trước mutation, email có thể đến dù hủy **không thành công**.
+If T2's callback already sent an “order cancelled” email before the mutation, the email could arrive even though the cancellation **failed**.
 
-### Retry có kiểm soát
+### Controlled retries
 
-Thay vì retry vô hạn chính entity cũ:
+Instead of infinitely retrying the exact same stale entity:
 
-1. Bắt lỗi optimistic locking tại service.
-2. Nạp lại document hiện tại và version mới.
-3. Kiểm tra lại điều kiện chuyển trạng thái nghiệp vụ.
-4. Áp dụng command một cách xác định.
-5. Retry có giới hạn, có backoff phù hợp, có metrics.
-6. Nếu không thể áp dụng, trả conflict/validation error.
+1. Catch the optimistic locking exception in the service.
+2. Reload the current document and new version.
+3. Re-validate business state transition preconditions.
+4. Apply the command deterministically.
+5. Retry within bounds, with proper backoff and metrics.
+6. If no longer applicable, return a conflict/validation error.
 
-Khi lặp, normalizer an toàn vì cho cùng kết quả. Nhưng email/thanh toán trong callback **không an toàn** vì lặp lại nghĩa là thêm tác vụ bên ngoài.
+During retries, a normalizer is safe because it produces the same output. Email/payment calls in a callback are **unsafe** because retrying means duplicating external actions.
 
-Lưu ý `@Version` của Couchbase liên quan đến CAS opaque, không phải số `version++` do app tự đặt. Hai document cùng ID ở hai collection khác nhau có CAS khác nhau.
+Note that Couchbase's `@Version` maps to an opaque CAS value, not an app-managed `version++` integer. Two documents with the same ID in two different collections have different CAS values.
 
-## 16. Auditing: metadata là trách nhiệm khác side effect nghiệp vụ
+## 16. Auditing: metadata is a separate responsibility from business side effects
 
-Spring Data auditing hỗ trợ:
+Spring Data auditing supports:
 
 - `@CreatedDate`, `@LastModifiedDate`;
 - `@CreatedBy`, `@LastModifiedBy`;
 - `@EnableCouchbaseAuditing`;
-- `AuditorAware<T>` / cơ chế auditor reactive tương ứng.
+- `AuditorAware<T>` / corresponding reactive auditor mechanisms.
 
-Auditing có thể chạy trong hệ thống entity callback. Đây là cơ chế **điền metadata của document đang được lưu**, không phải tự phát audit trail đầy đủ hoặc message bên ngoài.
+Auditing can run within the entity callback system. It is a mechanism for **populating metadata on the document being saved**, not automatically generating full audit trails or external messages.
 
-### Cần phân biệt
+### Clear distinctions
 
-| Trách nhiệm | Ví dụ | Hướng xử lý |
+| Responsibility | Example | Recommended handling |
 | --- | --- | --- |
-| Thời điểm entity được tạo | `createdAt` | Spring Data auditing. |
-| Người cập nhật gần nhất | `modifiedBy` | Auditing từ security context tin cậy. |
-| Chuẩn hóa status | `"confirmed" → "CONFIRMED"` | Normalizer và `BeforeConvertCallback`. |
-| Nhật ký không thể bỏ sót mỗi transition | `ORDER_CONFIRMED` event | Domain workflow + outbox/CDC. |
-| Gửi notification | Email/SMS/webhook | Dispatcher sau commit với retry/dedup. |
+| When entity was created | `createdAt` | Spring Data auditing. |
+| Last modifier | `modifiedBy` | Auditing from a trusted security context. |
+| Status normalization | `"confirmed" → "CONFIRMED"` | Normalizer and `BeforeConvertCallback`. |
+| Unmissable log of every transition | `ORDER_CONFIRMED` event | Domain workflow + outbox/CDC. |
+| Sending notifications | Email/SMS/webhook | Post-commit dispatcher with retry/dedup. |
 
-Nếu callback tự ghi `createdAt = Instant.now()` trên mỗi lần save, retry có thể làm mất ý nghĩa thời điểm tạo. Nên dùng auditing với cấu hình clock/DateTimeProvider phù hợp, hoặc quy tắc tạo timestamp tường minh ở service.
+If a callback manually sets `createdAt = Instant.now()` on every save, retries can overwrite the original creation time. Use standard auditing with an appropriate clock/`DateTimeProvider` configuration, or explicit timestamp creation rules in the service.
 
-Trong Couchbase, `@Version` có vai trò quan trọng khi auditing nhận diện entity mới/cũ. Khi nâng cấp Spring Data, kiểm tra thứ tự các auditing callback và callback tự định nghĩa thay vì giả định mọi phiên bản giống nhau.
+In Couchbase, `@Version` plays an important role when auditing detects new vs. existing entities. When upgrading Spring Data, verify the ordering of auditing callbacks and custom callbacks rather than assuming all versions behave identically.
 
-## 17. TTL, keyspace và index không phải chuyện của callback chuẩn hóa
+## 17. TTL, keyspace, and indexes are not the concern of normalization callbacks
 
 ### 17.1. TTL
 
-TTL/expiry là chính sách vòng đời document trên Couchbase Server, không đồng nghĩa thời điểm `createdAt`/`modifiedAt`. Ví dụ session cần hết hạn sau 30 phút, trong khi đơn hàng không nên tự hết hạn cùng quy tắc đó.
+TTL/expiry is a document lifecycle policy on Couchbase Server, not equivalent to `createdAt`/`modifiedAt` timestamps. For example, a session may need to expire after 30 minutes, while an order should not auto-expire under the same rule.
 
-Chọn expiry ở thao tác ghi hoặc cấu hình bucket/collection theo nhu cầu. **Không gửi email “session expired” trong callback save** rồi coi đó là thông báo expiry thực tế: document có thể hết hạn về sau do server, không đi qua callback Java của ứng dụng.
+Set expiry on the write operation or bucket/collection configuration as needed. **Do not send a “session expired” email inside a save callback** and treat it as real expiry notification: the document can expire later on the server without ever passing through your Java application callback.
 
-### 17.2. Scope và collection
+### 17.2. Scope and collection
 
-`BeforeConvertCallback<T>` nhận tên collection, nhưng không xác nhận đầy đủ bucket, scope, tenant hoặc quyền. Nếu một ứng dụng có:
+`BeforeConvertCallback<T>` receives the collection name, but does not verify the full bucket, scope, tenant, or permissions. If an application has:
 
 ```text
 shop.tenant_acme.orders
 shop.tenant_globex.orders
 ```
 
-cả hai callback có thể nhận tên `orders`. Vì vậy không dựa vào tham số `collection` để xác định người gọi được phép đọc/ghi tenant nào.
+the callback may receive the name `orders` for both. Therefore, do not rely on the `collection` parameter to determine which tenant the caller is allowed to read/write.
 
-### 17.3. SQL++ và chỉ mục
+### 17.3. SQL++ and indexes
 
-Finder như `findByStatus` thường đi qua SQL++ và cần lựa chọn index/scan consistency phù hợp; `findById` thường dùng KV. Một callback chuẩn hóa trước ghi có thể tạo `status=CONFIRMED`, nhưng SQL++ ngay sau ghi có thể tạm chưa thấy document do secondary index cập nhật chậm.
+Finders like `findByStatus` typically use SQL++ and require appropriate index/scan consistency choices; `findById` typically uses KV. A pre-write normalization callback can produce `status=CONFIRMED`, yet a SQL++ query immediately after writing might temporarily miss the document due to secondary index lag.
 
-Không sửa lỗi đó bằng cách đưa `Thread.sleep(...)`, `cluster.query(...)` hoặc `indexManager.createIndex(...)` vào callback. Thiết kế query/index ở tầng truy cập và vận hành; chọn scan consistency khi nghiệp vụ cần read-your-writes.
+Do not fix this by putting `Thread.sleep(...)`, `cluster.query(...)`, or `indexManager.createIndex(...)` inside a callback. Design queries and indexes at the data access and operations layers; select scan consistency when business needs require read-your-writes.
 
-## 18. Khi dùng reactive: side effect có thể lặp do subscription/retry
+## 18. In reactive flows: side effects can repeat due to subscription/retry
 
-Spring Data Couchbase reactive có `ReactiveBeforeConvertCallback<T>` trả `Publisher<T>`:
+Reactive Spring Data Couchbase provides `ReactiveBeforeConvertCallback<T>` returning `Publisher<T>`:
 
 ```java
 package example.shop;
@@ -793,19 +793,19 @@ public class ReactiveNormalizeOrder
 }
 ```
 
-Không dùng callback reactive để gọi:
+Do not use a reactive callback to execute:
 
 ```java
-// Không nên:
+// Do not do this:
 return Mono.fromRunnable(() -> emailSender.sendConfirmation(id))
     .thenReturn(entity);
 ```
 
-Bởi vì publisher có thể được subscribe lại, retry hoặc bị hủy. Logic gọi dịch vụ ngoài ở đây dễ mất kiểm soát, không đảm bảo nguyên tử với lệnh save.
+Because a publisher can be resubscribed, retried, or cancelled. Calling external services here easily loses control and cannot guarantee atomicity with the save operation.
 
-### Đừng nhầm doOnNext và doOnSuccess với outbox
+### Do not confuse doOnNext and doOnSuccess with an outbox
 
-Đoạn sau **không đảm bảo giao thông điệp đáng tin cậy**:
+The following **does not guarantee reliable message delivery**:
 
 ```java
 return reactiveOrderRepository.save(order)
@@ -814,11 +814,11 @@ return reactiveOrderRepository.save(order)
     );
 ```
 
-Ngoài việc side effect có thể blocking, `doOnSuccess` là hook quan sát trong Reactor, không phải transaction commit và không khắc phục thất bại nếu app crash giữa DB commit và notification.
+Besides the risk of blocking inside the side effect, `doOnSuccess` is a Reactor observation hook, not a transaction commit, and cannot recover if the app crashes between the DB commit and notification.
 
-Nếu thực sự cần chain thêm một tác vụ bất đồng bộ sau save, có thể dùng `flatMap` với một `Publisher` từ client reactive; nhưng đó vẫn chỉ là **best-effort sequencing**, không phải atomic cross-system delivery. Với yêu cầu tin cậy, dùng outbox/worker phù hợp.
+If you genuinely need to chain an asynchronous task after save, you can use `flatMap` with a `Publisher` from a reactive client; however, that is still only **best-effort sequencing**, not atomic cross-system delivery. For reliability requirements, use an appropriate outbox/worker.
 
-### Reactor retry có thể kích hoạt callback lại
+### Reactor retry can re-trigger callbacks
 
 ```java
 Mono<OrderDocument> result =
@@ -826,11 +826,11 @@ Mono<OrderDocument> result =
         .retry(2);
 ```
 
-Khi có error, `retry(2)` có thể resubscribe upstream. Nó không xác định thao tác ghi trước đó thực sự đã commit hay chưa nếu lỗi là timeout/ambiguous. Không nên gắn notification trước khi có protocol idempotency. Với `@Version`, retry cùng entity version cũ có thể vẫn thất bại; cần đọc lại và áp dụng command mới ở tầng service.
+On error, `retry(2)` can resubscribe upstream. It cannot tell whether the previous write actually committed if the error was an ambiguous timeout. Do not attach notifications without an idempotency protocol. With `@Version`, retrying with the same stale entity version can still fail; reload and reapply the command at the service layer.
 
-## 19. Định nghĩa kiến trúc bằng các interface nhỏ
+## 19. Defining architecture with small interfaces
 
-Một thiết kế dễ test có thể tách bốn thành phần:
+A testable design can separate four components:
 
 ```java
 public interface OrderStatusPolicy {
@@ -838,8 +838,8 @@ public interface OrderStatusPolicy {
 }
 
 public interface OrderCommandStore {
-    // Thực hiện command nghiệp vụ; có thể được triển khai
-    // bằng Spring Data repository hoặc Couchbase SDK transaction.
+    // Executes the business command; can be implemented
+    // using Spring Data repository or Couchbase SDK transaction.
     void confirmOrder(String orderId, String commandId);
 }
 
@@ -848,24 +848,24 @@ public interface NotificationPort {
 }
 
 public interface OutboxPublisher {
-    // Worker gọi sau khi đã claim một outbox event.
+    // Called by the worker after claiming an outbox event.
     void publishPending(OutboxEvent event);
 }
 ```
 
-Đây là **interface minh họa của ứng dụng**, không phải API Spring Data. Sự phân tách nhằm làm rõ:
+These are **illustrative application interfaces**, not Spring Data APIs. The separation clarifies:
 
-- `OrderStatusNormalizer`: chỉ xử lý giá trị dữ liệu.
-- `OrderStatusPolicy`: quy tắc chuyển trạng thái nghiệp vụ.
-- `OrderCommandStore`: ghi trạng thái và ý định phát event theo giao thức nhất quán.
-- `OutboxPublisher`: phát sự kiện ra ngoài với retry và dedupe.
-- `NotificationPort`: adapter đến email/broker, không lẫn vào entity callback.
+- `OrderStatusNormalizer`: handles data values only.
+- `OrderStatusPolicy`: business state transition rules.
+- `OrderCommandStore`: persists state and event intent under a consistent protocol.
+- `OutboxPublisher`: dispatches events externally with retry and deduplication.
+- `NotificationPort`: adapter to email/broker, kept out of entity callbacks.
 
-Điều này giúp kiểm thử normalizer không cần chạy Couchbase, còn kiểm thử transaction/outbox có thể chạy với Testcontainers và một fake publisher.
+This lets you test the normalizer without running Couchbase, while transaction/outbox tests can run with Testcontainers and a fake publisher.
 
-## 20. Unit test cho tính đúng đắn và idempotence của normalizer
+## 20. Unit testing normalizer correctness and idempotency
 
-Test thuần Java + JUnit:
+Pure Java + JUnit tests:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -905,7 +905,7 @@ class OrderStatusNormalizerTest {
 }
 ```
 
-Unit test này không có network, không cần Couchbase và cho feedback nhanh. Thêm một test trực tiếp callback để xác nhận callback trả entity được chuẩn hóa:
+These unit tests use no network, require no Couchbase, and give fast feedback. Add a direct callback test to confirm the callback returns the normalized entity:
 
 ```java
 @Test
@@ -923,22 +923,22 @@ void callbackOnlyChangesLocalEntity() {
 }
 ```
 
-Test này **chưa chứng minh Spring đã đăng ký callback vào repository**. Cần integration test tiếp theo.
+This test **does not prove Spring wired the callback into the repository**. A follow-up integration test is needed.
 
-## 21. Integration test: xác minh dữ liệu được ghi và không phát tác dụng phụ ẩn
+## 21. Integration test: verifying persisted data and absence of hidden side effects
 
-Một integration test với Couchbase test instance nên làm:
+An integration test against a Couchbase test instance should:
 
-1. Tạo `shop.commerce.orders` trong môi trường test.
-2. Đăng ký bean `NormalizeOrderBeforeConvert`.
-3. Lưu entity `status=" confirmed "` qua repository/Template.
-4. Dùng Java SDK **đọc trực tiếp JSON tại keyspace đầy đủ**.
-5. Assert `status="CONFIRMED"` và dữ liệu đúng collection.
-6. Dùng fake `NotificationPort`/mock broker để khẳng định **không có gửi message trong callback**.
-7. Thử một lần ghi lỗi CAS hoặc validation và kiểm tra không phát notification.
-8. Nếu dùng outbox, test transaction rollback và chỉ có outbox event khi nghiệp vụ commit.
+1. Create `shop.commerce.orders` in the test environment.
+2. Register the `NormalizeOrderBeforeConvert` bean.
+3. Save an entity with `status=" confirmed "` via repository/Template.
+4. Use the Java SDK to **read JSON directly at the full keyspace**.
+5. Assert `status="CONFIRMED"` and that the data sits in the right collection.
+6. Use a fake `NotificationPort`/mock broker to assert **no message was sent from the callback**.
+7. Trigger a CAS conflict or validation error and verify no notification is emitted.
+8. If using an outbox, test transaction rollback and confirm an outbox event exists only when the business change commits.
 
-Ví dụ pseudo-integration test:
+Pseudo-integration test example:
 
 ```java
 String id = "it::" + java.util.UUID.randomUUID();
@@ -947,7 +947,7 @@ orderRepository.save(
     new OrderDocument(id, " confirmed ")
 );
 
-// sdk là Couchbase Java SDK Cluster đã được tạo cho test.
+// sdk is a Couchbase Java SDK Cluster configured for the test.
 var raw = sdk.bucket("shop")
     .scope("commerce")
     .collection("orders")
@@ -960,159 +960,158 @@ org.junit.jupiter.api.Assertions.assertEquals(
 );
 ```
 
-Đoạn này là **phần thân test**, không phải class độc lập. Nó cần app context, SDK client, credentials, scope/collection và bucket đã provision. Việc dùng SDK làm oracle tránh trường hợp hai đường `repository.save` và `repository.findById` cùng bị cấu hình sai nhưng vẫn tự xác nhận cho nhau.
+This snippet is a **test body**, not a standalone class. It requires an application context, SDK client, credentials, and provisioned scope/collection and bucket. Using the SDK as an oracle avoids the pitfall where `repository.save` and `repository.findById` are both misconfigured yet mutually validate each other.
 
-### Failure injection quan trọng
+### Critical failure injection scenarios
 
-| Thử nghiệm | Trạng thái DB | Tác dụng phụ mong muốn |
+| Test case | DB state | Expected side effects |
 | --- | --- | --- |
-| Validation của normalizer thất bại | Không ghi | Không gửi email/message. |
-| CAS conflict | Lệnh hiện tại không được commit | Không gửi event cho lần thất bại. |
-| Hết quyền ghi collection | Lệnh fail | Không có notification nghiệp vụ. |
-| Transaction update order + outbox rollback | Không commit cả hai | Worker không được có event để phát. |
-| Commit thành công, worker chưa chạy | Order và outbox tồn tại | Chưa gửi, nhưng ý định phát được lưu. |
-| Worker crash sau khi publish trước khi ack outbox | Order/outbox vẫn tồn tại | Cho phép retry, consumer dedupe theo event ID. |
-| Retry cùng commandId | Không tạo tác dụng phụ mới không kiểm soát | Trả trạng thái kết quả hoặc phát hiện trùng có chủ đích. |
-| Reactive resubscribe | Có thể gọi lại lưu | Callback normalize ổn định; side effect nằm ngoài callback. |
+| Normalizer validation fails | Not written | No email/message sent. |
+| CAS conflict | Current command not committed | No event sent for the failed attempt. |
+| Insufficient collection write permissions | Command fails | No business notification. |
+| Transaction updating order + outbox rolls back | Neither committed | Worker has no event to publish. |
+| Commit succeeds, worker has not run yet | Order and outbox exist | Not sent yet, but intent to publish is persisted. |
+| Worker crashes after publish before acking outbox | Order/outbox still exist | Retries allowed, consumer dedupes by event ID. |
+| Retry with same `commandId` | No uncontrolled new side effects | Returns status result or detects duplicate intentionally. |
+| Reactive resubscribe | May re-invoke save | Callback normalizes consistently; side effects stay outside callback. |
 
-## 22. Test callback không phụ thuộc email client hoặc clock
+## 22. Testing callbacks without depending on an email client or clock
 
-Nếu một callback cần mock email sender, HTTP client, payment gateway hoặc broker chỉ để test chuẩn hóa `status`, đó thường là dấu hiệu callback đang gánh **quá nhiều trách nhiệm**.
+If a callback requires mocking an email sender, HTTP client, payment gateway, or broker just to test `status` normalization, that is usually a sign the callback is carrying **too many responsibilities**.
 
-Nên giới hạn dependencies của normalizer:
+Keep normalizer dependencies minimal:
 
 ```java
 public final class OrderStatusNormalizer {
-    // Không inject repository, clock, HTTP client, message broker.
+    // Do not inject repository, clock, HTTP client, or message broker.
 }
 ```
 
-Tuy nhiên, mọi chuẩn hóa không phải luôn “không cần dependency”. Một quy tắc có thể cần tập mã cấu hình được quản lý. Nếu tập mã thay đổi theo thời điểm hoặc tenant, hãy **snapshot/quyết định ở service** rồi truyền dữ liệu đã xác thực vào logic domain, thay vì gọi Config Service từ `BeforeConvertCallback`.
+However, not every normalization is always “dependency-free.” A rule might require a managed configuration set of codes. If the code set changes over time or by tenant, **snapshot/resolve it in the service** and pass the validated data into domain logic, instead of calling Config Service from `BeforeConvertCallback`.
 
-Không dùng callback để đọc một bảng tham chiếu từ DB trong mỗi lần save: điều đó gây N+1 I/O, độ trễ không dự đoán được và khó xử lý concurrency. Nếu cần quan hệ dữ liệu, quyết định tại service/aggregate hoặc pre-validation trước khi bắt đầu ghi.
+Do not use a callback to read a reference table from the DB on every save: that causes N+1 I/O, unpredictable latency, and concurrency headaches. When relational data is needed, resolve it in the service/aggregate or during pre-validation before starting the write.
 
-## 23. Bảo mật và multi-tenant: callback không phải hàng rào truy cập
+## 23. Security and multi-tenancy: callbacks are not access gates
 
-Với mô hình tenant-per-scope:
+In a tenant-per-scope model:
 
 ```text
 shop.tenant_acme.orders
 shop.tenant_globex.orders
 ```
 
-một callback thường chỉ biết collection name `orders` và entity được lưu. Nếu nó tự gọi một service để tìm tenant theo request context bất ổn định hoặc mutable singleton, có nguy cơ ghi nhầm dữ liệu.
+a callback typically only knows the collection name `orders` and the entity being saved. If it calls a service to look up the tenant via an unstable request context or mutable singleton, you risk writing data to the wrong place.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Xác thực principal tại request hoặc job consumer.
-2. Kiểm tra membership và quyền thao tác trên tenant.
-3. Tra registry xác định keyspace được phép.
-4. Chọn repository/Template đúng bucket.scope.collection.
-5. Áp dụng business command.
-6. Để callback xử lý chuẩn hóa entity cục bộ.
-7. Ghi event/outbox theo transaction/workflow được chọn.
+1. Authenticate the principal at the request or job consumer boundary.
+2. Verify tenant membership and operation permissions.
+3. Consult the registry to determine the allowed keyspace.
+4. Select the repository/Template for the right `bucket.scope.collection`.
+5. Apply the business command.
+6. Let the callback handle local entity normalization.
+7. Persist events/outbox via the chosen transaction/workflow.
 
-Nếu dùng shared collection với `tenantId` trong document, service phải bảo đảm tenant ID từ nguồn tin cậy; normalizer không thay thế tenant predicate/ownership check.
+If using a shared collection with `tenantId` inside the document, the service must populate `tenantId` from a trusted source; a normalizer does not replace tenant predicates or ownership checks.
 
-## 24. Những lỗi thiết kế thường gặp
+## 24. Common design mistakes
 
-| Triệu chứng | Nguyên nhân | Hướng khắc phục |
+| Symptom | Root cause | Remediation |
 | --- | --- | --- |
-| Email gửi trước khi lưu đơn thành công | Gửi trong `BeforeConvertCallback`. | Di chuyển sang workflow/outbox. |
-| Email gửi hai lần sau timeout | Client retry hoặc transaction lambda chạy lại. | Event ID/command ID ổn định, consumer dedupe. |
-| DB đã cập nhật nhưng không có audit event | Ghi hai document độc lập, app crash giữa hai lệnh. | Transactional outbox hoặc thiết kế phục hồi phù hợp. |
-| Callback tăng `attempts` mỗi lần save | Dữ liệu normalization bị gắn với số lần thực thi. | Đưa counter sang worker/state machine, có CAS. |
-| `@CreatedDate` thay đổi trên mọi save | Callback tự đặt timestamp hoặc state detection sai. | Dùng auditing chuẩn, xem `@Version` và test create/update. |
-| Callback gửi email khi chạy migration | Mọi lần save đều kích hoạt cùng hook. | Không để notification trong lifecycle; phân biệt business command. |
-| `AfterSaveEvent` không được worker khác nhận | ApplicationEvent chỉ trong process Spring. | Broker/outbox/CDC cho giao tiếp liên service. |
-| Listener làm biến đổi field nhưng DB không đổi | Listener async hoặc event không có contract trả entity. | Dùng EntityCallback để chuẩn hóa. |
-| Callback đọc tên `orders` rồi suy tenant | Tên collection không chứa đầy đủ context/authorization. | Authorize và chọn keyspace trước. |
-| Reactive callback gây blocking event loop | Gọi HTTP/DB sync trong callback. | Tách I/O khỏi callback; dùng reactive service/workflow nếu cần. |
-| Lưu trực tiếp bằng SDK không được chuẩn hóa | SDK bypass Spring Data callback. | Gọi normalizer tường minh hoặc chuẩn hóa ở service chung. |
-| SQL++ UPDATE không phát callback | Server thực thi DML trực tiếp. | Thiết kế bất biến dữ liệu trên mọi đường ghi, không chỉ callback. |
-| Callback bị retry sau CAS conflict | Lệnh save được thử lại. | Idempotent normalization, retry load/revalidate ở service. |
-| Outbox worker gửi trùng sau crash | Ack outbox và publish không nguyên tử với broker. | At-least-once + consumer dedupe/producer idempotency. |
-| Tách bucket nhưng notification bị thất lạc | Giao dịch không bao phủ hệ thống ngoài/cluster. | Xem khả năng transaction và saga/outbox trong phạm vi hỗ trợ. |
+| Email sent before order save succeeds | Sent inside `BeforeConvertCallback`. | Move to workflow/outbox. |
+| Email sent twice after timeout | Client retry or transaction lambda re-execution. | Stable event ID/command ID, consumer deduplication. |
+| DB updated without an audit event | Two independent document writes, app crashed between them. | Transactional outbox or appropriate recovery design. |
+| Callback increments `attempts` on every save | Normalization data coupled to execution count. | Move counter to worker/state machine with CAS. |
+| `@CreatedDate` changes on every save | Callback manually sets timestamp or state detection fails. | Use standard auditing, check `@Version`, and test create/update. |
+| Callback sends emails during migrations | Every save triggers the same hook. | Keep notifications out of lifecycle; distinguish business commands. |
+| `AfterSaveEvent` not received by another worker | `ApplicationEvent` is scoped to a single Spring process. | Use broker/outbox/CDC for cross-service communication. |
+| Listener mutates field but DB does not change | Async listener or event has no entity-returning contract. | Use `EntityCallback` for normalization. |
+| Callback reads `orders` name and guesses tenant | Collection name lacks full context/authorization. | Authorize and select keyspace upfront. |
+| Reactive callback blocks event loop | Synchronous HTTP/DB call inside callback. | Keep I/O out of callbacks; use reactive service/workflow if needed. |
+| Direct SDK writes bypass normalization | SDK bypasses Spring Data callbacks. | Invoke normalizer explicitly or normalize in a shared service. |
+| SQL++ UPDATE does not fire callbacks | Server executes DML directly. | Enforce data invariants across all write paths, not just callbacks. |
+| Callback retried after CAS conflict | Save command was retried. | Idempotent normalization, reload/revalidate retry in service. |
+| Outbox worker sends duplicates after crash | Outbox ack and broker publish are not atomic. | At-least-once + consumer dedupe/producer idempotency. |
+| Split buckets yet notifications are lost | Transactions do not span external systems/clusters. | Evaluate transaction capabilities and saga/outbox within supported scope. |
 
-## 25. Câu hỏi vận dụng
+## 25. Applied questions
 
-**Câu 1.** Vì sao `normalize(normalize(x)) == normalize(x)` có ích trong callback?
+**Question 1.** Why is `normalize(normalize(x)) == normalize(x)` useful in a callback?
 
-**Đáp án:** một thao tác lưu bị retry sẽ không tiếp tục thay đổi giá trị đã chuẩn hóa, giúp dữ liệu ổn định. Tuy nhiên, điều này không bảo đảm notification ngoài hệ thống không lặp.
+**Answer:** a retried save operation will not keep altering an already normalized value, keeping data stable. However, this does not guarantee external notifications won't repeat.
 
-**Câu 2.** Chuyển `email.send(...)` từ `BeforeConvertCallback` sang `AfterSaveEvent` đã đủ an toàn chưa?
+**Question 2.** Is moving `email.send(...)` from `BeforeConvertCallback` to `AfterSaveEvent` safe enough?
 
-**Đáp án:** chưa. DB có thể commit nhưng app crash trước khi gửi, hoặc message đã gửi nhưng event handler không ghi nhận được. Mapping event không phải outbox hay cơ chế exactly-once.
+**Answer:** no. The DB can commit and the app crash before sending, or the message can be sent while the event handler fails to record delivery. Mapping events are neither an outbox nor an exactly-once mechanism.
 
-**Câu 3.** Couchbase save bị CAS conflict sau khi callback chạy. Side effect trong callback có tự rollback không?
+**Question 3.** A Couchbase save hits a CAS conflict after the callback runs. Do side effects inside the callback roll back automatically?
 
-**Đáp án:** không. Email, HTTP call hay ghi sang hệ thống khác không tham gia mutation CAS đang thất bại. Vì vậy không đặt chúng trong callback.
+**Answer:** no. Emails, HTTP calls, or writes to other systems do not participate in the failing CAS mutation. Therefore, do not place them inside callbacks.
 
-**Câu 4.** Một transaction lambda có thể bị gọi lại. Có nên tạo `UUID.randomUUID()` bên trong lambda cho event ID không?
+**Question 4.** A transaction lambda can be re-invoked. Should you generate `UUID.randomUUID()` inside the lambda for the event ID?
 
-**Đáp án:** không nên nếu cần cùng business command có một event ID ổn định. Tính hoặc nhận command ID tin cậy ở ngoài transaction rồi dùng để tạo outbox key.
+**Answer:** no, if you need the same business command to share a stable event ID. Compute or accept a trusted command ID outside the transaction and use it to derive the outbox key.
 
-**Câu 5.** Có thể gọi `outboxRepository.save(...)` từ `BeforeConvertCallback<OrderDocument>` để tạo outbox không?
+**Question 5.** Can you call `outboxRepository.save(...)` from `BeforeConvertCallback<OrderDocument>` to create an outbox entry?
 
-**Đáp án:** không nên. Nó tạo thêm thao tác ghi ẩn, không mặc nhiên nguyên tử với order save, dễ gây recursion/retry và làm mờ trách nhiệm transaction.
+**Answer:** no. It creates a hidden extra write that is not inherently atomic with the order save, risks recursion/retry issues, and blurs transaction boundaries.
 
-**Câu 6.** Ghi order và outbox bằng hai lệnh `save()` nối tiếp có được gọi là transactional outbox không?
+**Question 6.** Are two sequential `save()` calls for order and outbox considered a transactional outbox?
 
-**Đáp án:** không. Cần cơ chế transaction thực sự bao phủ hai mutation hoặc một thiết kế phục hồi tương đương, rồi dispatcher riêng.
+**Answer:** no. You need a real transaction mechanism covering both mutations or an equivalent recovery design, paired with a separate dispatcher.
 
-**Câu 7.** Reactive `Mono.doOnSuccess(...)` có phải điểm commit giao dịch tin cậy để gửi email không?
+**Question 7.** Is reactive `Mono.doOnSuccess(...)` a reliable transaction commit point for sending emails?
 
-**Đáp án:** không. Nó chỉ là operator/hook của Reactor; resubscribe, crash và lỗi broker vẫn có thể làm mất hoặc lặp side effect.
+**Answer:** no. It is just a Reactor operator/hook; resubscription, crashes, and broker errors can still drop or duplicate side effects.
 
-**Câu 8.** Vì sao callback không nên dựa vào tham số `collection` để cấp quyền tenant?
+**Question 8.** Why should callbacks not rely on the `collection` parameter to grant tenant access?
 
-**Đáp án:** tham số đó thường chỉ là tên collection, không chứa đầy đủ bucket/scope, principal và membership đã xác thực; authorization phải ở tầng service.
+**Answer:** that parameter is typically only the collection name, lacking the full bucket/scope, authenticated principal, and verified membership; authorization belongs in the service layer.
 
-**Câu 9.** Nếu dùng SDK direct transaction thì `BeforeConvertCallback` có tự chạy không?
+**Question 9.** When using a direct SDK transaction, does `BeforeConvertCallback` run automatically?
 
-**Đáp án:** không. SDK trực tiếp không qua Spring Data mapping; cần gọi normalizer một cách tường minh trong đường xử lý thích hợp.
+**Answer:** no. Direct SDK calls bypass Spring Data mapping; invoke the normalizer explicitly in the appropriate processing path.
 
-**Câu 10.** Outbox worker gửi event thành công rồi crash trước khi đặt `SENT`. Có gửi trùng được không?
+**Question 10.** An outbox worker successfully sends an event and crashes before setting `SENT`. Can it be sent twice?
 
-**Đáp án:** có. Đó là một cửa sổ lỗi điển hình của at-least-once. Consumer/notification provider cần xử lý idempotency bằng event ID.
+**Answer:** yes. That is a classic at-least-once failure window. Consumers/notification providers must handle idempotency using the event ID.
 
-## 26. Checklist code review
+## 26. Code review checklist
 
-- [ ] Callback chỉ làm normalization/validation đơn giản trên entity được xử lý.
-- [ ] Hàm chuẩn hóa có kết quả xác định, không phụ thuộc network, giờ hệ thống hoặc random khi không cần thiết.
-- [ ] Chuẩn hóa có tính idempotent theo quy tắc nghiệp vụ.
-- [ ] Không có `email.send`, `broker.publish`, gọi payment API hoặc ghi repository khác từ callback.
-- [ ] Callback không tự làm authentication/authorization hay tenant routing.
-- [ ] Có phân biệt business state transition ở service với normalization ở callback.
-- [ ] Có xử lý CAS/optimistic locking với reload/revalidate và retry giới hạn nếu cần.
-- [ ] Auditing dùng cơ chế Spring Data phù hợp; không tự sửa `@Version`/CAS.
-- [ ] Không dùng `AfterSaveEvent` làm cam kết gửi message bền vững.
-- [ ] Với sự kiện quan trọng, có transaction/outbox hoặc workflow phục hồi được.
-- [ ] Outbox key/event ID ổn định theo business command.
-- [ ] Dispatcher hỗ trợ retry/backoff, lease/CAS và xử lý dead-letter.
-- [ ] Consumer hoặc provider hỗ trợ deduplication/idempotency.
-- [ ] Đường SDK trực tiếp và SQL++ DML áp dụng quy tắc normalization cần thiết ngoài callback.
-- [ ] Đường reactive không chứa I/O blocking trong callback và được test khi resubscribe.
-- [ ] Unit test normalizer không cần DB hoặc mock email client.
-- [ ] Integration test chứng minh JSON lưu thật ở đúng collection; kiểm tra lỗi rollback và không gửi message.
-- [ ] TTL/index/RBAC của collection outbox được thiết kế, không xóa event trước khi xử lý xong.
-- [ ] Logs/metrics không lộ dữ liệu nhạy cảm hoặc token khi ghi nhận lỗi.
-- [ ] Xem lại phiên bản Spring Data/Couchbase SDK và chữ ký callback từ Javadoc tương ứng.
+- [ ] Callback performs only simple normalization/validation on the entity being processed.
+- [ ] Normalization function is deterministic and does not depend unnecessarily on network, system clock, or randomness.
+- [ ] Normalization is idempotent per business rules.
+- [ ] No `email.send`, `broker.publish`, payment API calls, or writes to other repositories inside callbacks.
+- [ ] Callbacks do not perform authentication/authorization or tenant routing.
+- [ ] Business state transitions in services are separated from normalization in callbacks.
+- [ ] CAS/optimistic locking is handled with reload/revalidate and bounded retries where needed.
+- [ ] Auditing uses standard Spring Data mechanisms; `@Version`/CAS is never manually modified.
+- [ ] `AfterSaveEvent` is not used as a durable message delivery guarantee.
+- [ ] Critical events use transactions/outbox or a recoverable workflow.
+- [ ] Outbox keys/event IDs are stable per business command.
+- [ ] Dispatcher supports retry/backoff, lease/CAS, and dead-letter handling.
+- [ ] Consumers or providers support deduplication/idempotency.
+- [ ] Direct SDK paths and SQL++ DML apply required normalization rules outside callbacks.
+- [ ] Reactive paths contain no blocking I/O in callbacks and are tested for resubscription.
+- [ ] Normalizer unit tests require no DB or mocked email client.
+- [ ] Integration tests prove actual JSON persisted in the right collection; verify rollback errors and zero message emissions.
+- [ ] TTL/indexes/RBAC on the outbox collection are properly designed so events are not purged before processing finishes.
+- [ ] Logs/metrics do not expose sensitive data or tokens when recording errors.
+- [ ] Verified Spring Data/Couchbase SDK versions and callback signatures from matching Javadoc.
 
-## Kết luận
+## Conclusion
 
-**Chuẩn hóa dữ liệu và tác dụng phụ thuộc hai mức trách nhiệm khác nhau.** Trong Spring Data Couchbase, `BeforeConvertCallback` phù hợp để tạo biểu diễn entity ổn định trước khi converter lưu xuống document. Không dùng callback hay mapping event để quyết định một nghiệp vụ được phép xảy ra, gửi message ra ngoài hoặc ghi nhiều document mà không có ranh giới giao dịch rõ.
+**Data normalization and side effects belong to two distinct levels of responsibility.** In Spring Data Couchbase, `BeforeConvertCallback` is suited for producing a consistent entity representation before the converter writes the document. Do not use callbacks or mapping events to authorize business operations, send external messages, or write multiple documents without explicit transaction boundaries.
 
-Khi nghiệp vụ cần side effect, hãy đưa quyết định vào service/domain layer. Nếu tác dụng phụ có thể thất lạc hoặc trùng và yêu cầu độ tin cậy cao, thiết kế **transactional outbox + dispatcher + idempotent consumer**, đồng thời xem xét CAS, retry, reactive subscription, TTL và phạm vi transaction thực sự được hỗ trợ. Callback nên **dễ chạy lại, dễ kiểm thử, không gây tác dụng phụ nghiệp vụ bất ngờ**.
+When a business flow requires side effects, place the decision in the service/domain layer. If side effects cannot afford to be lost or duplicated and require high reliability, design a **transactional outbox + dispatcher + idempotent consumer**, while accounting for CAS, retries, reactive subscriptions, TTL, and actual supported transaction scope. Callbacks should be **safe to re-run, easy to test, and free of unexpected business side effects**.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Couchbase — BeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): chữ ký `T onBeforeConvert(T, String)` và mục đích điều chỉnh entity trước khi lưu.
-2. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): thứ tự thực thi, registration, synchronous/reactive và khác biệt với application events.
-3. [Spring Data Commons — EntityCallback Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/EntityCallback.html): generic binding, ordering và exception propagation.
-4. [Spring Data Couchbase — Entity Modeling and Auditing](https://docs.spring.io/spring-data/couchbase/reference/6.0/couchbase/entity.html): `@Version`, optimistic locking và auditing khi lưu entity.
-5. [Spring Data Couchbase — ReactiveBeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/5.4.7/api/org/springframework/data/couchbase/core/mapping/event/ReactiveBeforeConvertCallback.html): callback reactive trả `Publisher<T>`.
-6. [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transactional KV methods, transaction lambda có thể chạy lại và chú ý side effects.
-7. [Couchbase — Transaction Concepts](https://docs.couchbase.com/server/current/learn/data/transactions.html): phạm vi và ngữ nghĩa giao dịch Couchbase.
-8. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): phạm vi bucket/scope/collection và cách Spring Data chọn keyspace.
-
+1. [Spring Data Couchbase — BeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): `T onBeforeConvert(T, String)` signature and purpose of adjusting entities before saving.
+2. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): execution ordering, registration, synchronous/reactive support, and differences from application events.
+3. [Spring Data Commons — EntityCallback Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/mapping/callback/EntityCallback.html): generic binding, ordering, and exception propagation.
+4. [Spring Data Couchbase — Entity Modeling and Auditing](https://docs.spring.io/spring-data/couchbase/reference/6.0/couchbase/entity.html): `@Version`, optimistic locking, and auditing on entity save.
+5. [Spring Data Couchbase — ReactiveBeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/5.4.7/api/org/springframework/data/couchbase/core/mapping/event/ReactiveBeforeConvertCallback.html): reactive callback returning `Publisher<T>`.
+6. [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transactional KV methods, transaction lambda retryability, and side-effect notes.
+7. [Couchbase — Transaction Concepts](https://docs.couchbase.com/server/current/learn/data/transactions.html): Couchbase transaction scope and semantics.
+8. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket/scope/collection scope and how Spring Data selects keyspaces.

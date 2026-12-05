@@ -1,45 +1,45 @@
-# RequestMatcher, context path và servlet path trong ca kiểm thử
+# RequestMatcher, Context Path, and Servlet Path in Test Cases
 
-## 1. Vì sao cùng một URL có thể khớp matcher khác nhau?
+## 1. Why Can the Same URL Match Different Matchers?
 
-Một endpoint Spring MVC có thể chạy ở nhiều môi trường triển khai:
+A Spring MVC endpoint can run in several deployment setups:
 
-- Ứng dụng được deploy ở root context: `https://example.test/api/orders`.
-- Ứng dụng được deploy dưới context path `/shop`: `https://example.test/shop/api/orders`.
-- `DispatcherServlet` được ánh xạ vào `/mvc/*`: request tới `/shop/mvc/api/orders`.
+- The application is deployed at the root context: `https://example.test/api/orders`.
+- The application is deployed under context path `/shop`: `https://example.test/shop/api/orders`.
+- `DispatcherServlet` is mapped to `/mvc/*`: requests arrive at `/shop/mvc/api/orders`.
 
-Controller vẫn có thể khai báo cùng mapping `/api/orders`, nhưng cấu trúc request Servlet nhìn thấy có thể khác nhau. Nếu cấu hình Spring Security dùng sai phần đường dẫn hoặc test dựng request không phản ánh cách servlet được ánh xạ, matcher có thể không khớp, hoặc khớp nhầm endpoint.
+The controller can still declare the exact same `/api/orders` mapping, yet the request structure observed by the Servlet container differs. If a Spring Security configuration inspects the wrong path segment or a test builds a request that does not reflect how the servlet is mapped, a matcher can fail to match—or match the wrong endpoint.
 
-Trong module **SPRING_SECURITY_TESTING**, người học dùng `spring-security-test` để kiểm chứng xác thực và phân quyền HTTP trên ứng dụng **Servlet** và **Reactive**. Bài này tập trung vào `RequestMatcher`, cấu trúc đường dẫn Servlet và cách dựng test đúng bằng `MockMvc`. Mục tiêu là xác nhận rằng test đang kiểm tra **đúng request mà ứng dụng thực tế nhận được**.
+In the **SPRING_SECURITY_TESTING** module, learners use `spring-security-test` to verify HTTP authentication and authorization on **Servlet** and **Reactive** applications. This lesson focuses on `RequestMatcher`, Servlet path structure, and constructing accurate tests with `MockMvc`. The goal is to confirm that tests exercise **the exact requests the deployed application receives**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `requestURI`, `contextPath`, `servletPath`, `pathInfo` và query string.
-- Hiểu context path thường không được đưa vào pattern phân quyền.
-- Cấu hình matcher theo Spring MVC hoặc theo servlet path được ánh xạ.
-- Phân biệt `securityMatcher` (chọn filter chain) với `requestMatchers` (chọn rule authorization).
-- Dựng MockMvc request có context path/servlet path chính xác, đồng thời kiểm tra cả ca khớp và không khớp.
-- Nhận biết lỗi do matcher, servlet mapping, filter chain, routing hoặc cấu hình test.
+- Distinguish `requestURI`, `contextPath`, `servletPath`, `pathInfo`, and query strings.
+- Understand why context path is normally excluded from authorization patterns.
+- Configure matchers using Spring MVC semantics or mapped servlet paths.
+- Distinguish `securityMatcher` (selecting the filter chain) from `requestMatchers` (selecting an authorization rule).
+- Construct `MockMvc` requests with accurate context path/servlet path, while testing both matching and non-matching cases.
+- Recognize failures caused by matchers, servlet mappings, filter chains, routing, or test setup.
 
-## 2. Cấu trúc đường dẫn trong HttpServletRequest
+## 2. Path Structure in HttpServletRequest
 
-Một request Servlet có nhiều thành phần đường dẫn khác nhau. Xét URL:
+A Servlet request contains several distinct path components. Consider the URL:
 
 ```text
 https://example.test/shop/mvc/api/orders/42?expand=items
 ```
 
-Giả sử ứng dụng được deploy với context path `/shop` và `DispatcherServlet` được ánh xạ vào `/mvc/*`:
+Suppose the application is deployed with context path `/shop` and `DispatcherServlet` is mapped to `/mvc/*`:
 
-| Thành phần | Giá trị ví dụ | Ý nghĩa |
+| Component | Example value | Meaning |
 | --- | --- | --- |
-| `requestURI` | `/shop/mvc/api/orders/42` | Đường dẫn request trong URI, không bao gồm query string |
-| `contextPath` | `/shop` | Tiền tố xác định web application được deploy |
-| `servletPath` | `/mvc` | Phần đường dẫn khớp servlet mapping |
-| `pathInfo` | `/api/orders/42` | Phần còn lại sau servlet path với mapping dạng path |
-| `queryString` | `expand=items` | Tham số query, không phải một phần của path matcher thông thường |
+| `requestURI` | `/shop/mvc/api/orders/42` | Request URI path, excluding the query string |
+| `contextPath` | `/shop` | Prefix identifying where the web application is deployed |
+| `servletPath` | `/mvc` | Path portion matching the servlet mapping |
+| `pathInfo` | `/api/orders/42` | Remaining path after the servlet path for path-mapped servlets |
+| `queryString` | `expand=items` | Query parameters, not part of typical path matchers |
 
-Với cấu hình phổ biến hơn, `DispatcherServlet` được ánh xạ vào `/`:
+In the more common setup, `DispatcherServlet` is mapped to `/`:
 
 ```text
 https://example.test/shop/api/orders/42?expand=items
@@ -51,39 +51,39 @@ pathInfo    = null
 queryString = expand=items
 ```
 
-Hai request có thể đi tới cùng controller mapping `/api/orders/{id}`, nhưng giá trị `servletPath` và `pathInfo` khác nhau. Vì vậy, không nên xem tất cả chuỗi đường dẫn là một khái niệm.
+Both requests can reach the same controller mapping `/api/orders/{id}`, yet their `servletPath` and `pathInfo` values differ. Therefore, you should not treat all path strings as one concept.
 
-### Context path là tiền tố triển khai
+### Context Path Is a Deployment Prefix
 
-`contextPath` xác định ứng dụng được triển khai ở đâu trong server. Nó có thể rỗng khi ứng dụng chạy ở root context, hoặc là `/shop`, `/portal` khi deploy dưới một tiền tố khác.
+`contextPath` identifies where the application is deployed on the server. It may be empty when running at the root context, or `/shop`, `/portal` when deployed under a prefix.
 
-Thông thường, **không đưa context path vào pattern của Spring Security**. Với ứng dụng ở `/shop`, rule vẫn có thể là:
+Normally, **do not include the context path in Spring Security patterns**. For an application under `/shop`, the rule can still be:
 
 ```java
 .requestMatchers("/api/orders/**").authenticated()
 ```
 
-Không viết `/shop/api/orders/**` chỉ vì môi trường hiện tại dùng context path `/shop`. Context path có thể thay đổi theo môi trường deploy; gắn nó vào matcher làm cấu hình dễ hỏng khi đổi môi trường.
+Do not write `/shop/api/orders/**` merely because the current environment uses `/shop` as its context path. The context path can vary across deployment environments; hardcoding it into matchers makes the configuration fragile when environments change.
 
-### Servlet path là phần liên quan đến mapping của servlet
+### Servlet Path Relates to the Servlet Mapping
 
-`servletPath` phụ thuộc cách servlet được ánh xạ:
+`servletPath` depends on how the servlet is mapped:
 
-- `DispatcherServlet` mapping `/`: phần path ứng dụng thường nằm trong `servletPath`.
-- `DispatcherServlet` mapping `/mvc/*`: `servletPath` thường là `/mvc`, còn phần path sau đó nằm trong `pathInfo`.
+- `DispatcherServlet` mapped to `/`: the application path normally resides in `servletPath`.
+- `DispatcherServlet` mapped to `/mvc/*`: `servletPath` is normally `/mvc`, and the subsequent path resides in `pathInfo`.
 
-Khi ứng dụng có servlet mapping khác mặc định, matcher cần được cấu hình để hiểu phần path mà Spring MVC xử lý. Nếu không, pattern có thể được so khớp trên sai phần đường dẫn.
+When an application uses a non-default servlet mapping, matchers must be configured to understand the path portion handled by Spring MVC. Otherwise, patterns can be matched against the wrong part of the path.
 
-## 3. Phân biệt filter-chain matcher và authorization matcher
+## 3. Distinguishing Filter-Chain Matchers and Authorization Matchers
 
-Spring Security có hai cấp matcher:
+Spring Security has two matcher levels:
 
-| Cấp | API | Câu hỏi được trả lời |
+| Level | API | Question answered |
 | --- | --- | --- |
-| Chọn filter chain | `HttpSecurity.securityMatcher(...)` | Request này đi qua `SecurityFilterChain` nào? |
-| Chọn rule bên trong chain | `authorizeHttpRequests(...).requestMatchers(...)` | Trong chain đã chọn, request cần quyền gì? |
+| Select filter chain | `HttpSecurity.securityMatcher(...)` | Which `SecurityFilterChain` processes this request? |
+| Select rule inside chain | `authorizeHttpRequests(...).requestMatchers(...)` | Within the selected chain, what authority does the request need? |
 
-Ví dụ một ứng dụng tách API Bearer token và trang web session:
+Example of an application separating a Bearer-token API from session-based web pages:
 
 ```java
 @Bean
@@ -112,31 +112,31 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong ví dụ này, `securityMatcher("/api/**")` giới hạn chain đầu. `requestMatchers(HttpMethod.GET, "/api/orders/**")` chỉ là rule authorization khi request đã vào chain đó. Nếu API không khớp `securityMatcher`, request có thể rơi vào chain tiếp theo và nhận chính sách khác.
+In this example, `securityMatcher("/api/**")` scopes the first chain. `requestMatchers(HttpMethod.GET, "/api/orders/**")` is only an authorization rule once the request enters that chain. If an API call does not match `securityMatcher`, it may fall through to the next chain and receive a different policy.
 
-Với nhiều chain, cần kiểm thử cả hai việc: request chọn đúng chain, và matcher authorization bên trong chain khớp đúng method/path. Một test chỉ xác minh status cuối cùng đôi khi chưa đủ để xác định chain nào đã xử lý request.
+With multiple chains, test both aspects: that the request selects the right chain, and that the authorization matcher inside the chain matches the right method/path. A test asserting only the final status code is sometimes insufficient to know which chain handled the request.
 
-## 4. RequestMatcher và cách chọn matcher
+## 4. RequestMatcher and Choosing a Matcher
 
-`RequestMatcher` là abstraction quyết định một `HttpServletRequest` có khớp điều kiện hay không. Điều kiện có thể dựa trên:
+`RequestMatcher` is the abstraction deciding whether an `HttpServletRequest` matches a condition. Conditions can be based on:
 
-- HTTP method và path.
-- Servlet path, path info hoặc pattern của Spring MVC.
-- Header, dispatcher type hoặc điều kiện request khác.
-- Tổ hợp nhiều điều kiện AND/OR/NOT.
+- HTTP method and path.
+- Servlet path, path info, or Spring MVC pattern.
+- Headers, dispatcher type, or other request attributes.
+- Combinations using AND/OR/NOT.
 
-Trong DSL:
+In the DSL:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/orders/**")
     .hasAuthority("SCOPE_orders.read")
 ```
 
-Spring Security tạo matcher phù hợp theo phiên bản và môi trường ứng dụng. Với ứng dụng có Spring MVC, lựa chọn matcher có thể sử dụng semantics của MVC; khi không có MVC, cách diễn giải pattern có thể khác. Khi cần kiểm soát rõ servlet mapping hoặc muốn test matcher độc lập, có thể tạo matcher tường minh.
+Spring Security creates an appropriate matcher based on the version and application environment. When Spring MVC is present, matcher selection can use MVC semantics; without MVC, pattern interpretation can differ. When you need explicit control over servlet mapping or want to unit-test a matcher independently, you can construct the matcher explicitly.
 
-### Dùng matcher theo semantics Spring MVC
+### Using Matchers with Spring MVC Semantics
 
-Trong các cấu hình dùng `MvcRequestMatcher`, tạo builder từ `HandlerMappingIntrospector`:
+In configurations using `MvcRequestMatcher`, create a builder from `HandlerMappingIntrospector`:
 
 ```java
 @Configuration
@@ -163,7 +163,7 @@ class MvcOrderSecurityConfig {
 }
 ```
 
-`MvcRequestMatcher` sử dụng cách xử lý đường dẫn phù hợp với Spring MVC. Nếu `DispatcherServlet` được ánh xạ vào `/mvc/*`, cấu hình builder với servlet path:
+`MvcRequestMatcher` uses path matching aligned with Spring MVC. If `DispatcherServlet` is mapped to `/mvc/*`, configure the servlet path on the builder:
 
 ```java
 MvcRequestMatcher.Builder mvc =
@@ -173,13 +173,13 @@ MvcRequestMatcher.Builder mvc =
 RequestMatcher orderMatcher = mvc.pattern("/api/orders/**");
 ```
 
-Pattern `/api/orders/**` là path của ứng dụng MVC sau servlet mapping; `/mvc` được cấu hình riêng qua builder. Không cộng thêm context path `/shop` vào pattern.
+The pattern `/api/orders/**` is the MVC application path after the servlet mapping; `/mvc` is configured separately on the builder. Do not prepend context path `/shop` to the pattern.
 
-Lưu ý phiên bản: các API matcher và lựa chọn mặc định thay đổi theo các dòng Spring Security. Với phiên bản mới có `PathPatternRequestMatcher`, có thể dùng `basePath` để biểu diễn servlet mapping; dự án đang dùng `MvcRequestMatcher` có thể tiếp tục theo API tương thích của phiên bản đó. Hãy chọn API theo phiên bản thực tế và không trộn semantics của các matcher trong cùng một test mà không chủ ý.
+Version note: matcher APIs and default selections vary across Spring Security lines. On newer versions providing `PathPatternRequestMatcher`, `basePath` can represent the servlet mapping; projects using `MvcRequestMatcher` can continue using that version's compatible API. Choose the API matching your actual version and do not mix matcher semantics within the same test unintentionally.
 
-### Dùng PathPatternRequestMatcher với base path
+### Using PathPatternRequestMatcher with Base Path
 
-Ở các phiên bản cung cấp `PathPatternRequestMatcher`, có thể khai báo base path tương ứng servlet mapping:
+In versions providing `PathPatternRequestMatcher`, you can declare a base path matching the servlet mapping:
 
 ```java
 PathPatternRequestMatcher.Builder mvc =
@@ -195,11 +195,11 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().denyAll());
 ```
 
-Ở đây `/mvc` là base path của servlet mapping; pattern truyền cho matcher là phần path của ứng dụng sau base path. Cách này hữu ích khi servlet được ánh xạ vào tiền tố riêng và dự án dùng PathPattern semantics. Nếu phiên bản Spring Security hiện tại chưa có API này, dùng matcher được hỗ trợ ở phiên bản đó, chẳng hạn `MvcRequestMatcher.Builder`.
+Here `/mvc` is the servlet mapping base path; the pattern passed to the matcher is the application path after that base path. This is useful when a servlet is mapped to a dedicated prefix and the project uses PathPattern semantics. If your current Spring Security version does not yet include this API, use the matcher supported by that version, such as `MvcRequestMatcher.Builder`.
 
-## 5. Context path không phải một phần của pattern
+## 5. Context Path Is Not Part of the Pattern
 
-Giả sử ứng dụng được deploy dưới `/shop`, controller có mapping `/api/orders/{id}`. Khi request thực tế là:
+Suppose the application is deployed under `/shop` and the controller maps `/api/orders/{id}`. When the real request is:
 
 ```text
 GET /shop/api/orders/42
@@ -207,24 +207,24 @@ contextPath = /shop
 servletPath = /api/orders/42
 ```
 
-Pattern authorization thường vẫn là:
+The authorization pattern is still typically:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/api/orders/**")
     .hasAuthority("SCOPE_orders.read")
 ```
 
-Nếu test viết:
+If a configuration writes:
 
 ```java
 .requestMatchers("/shop/api/orders/**")
 ```
 
-thì test có thể chạy được trong một môi trường đặc biệt nhưng không còn portable khi ứng dụng deploy ở root context hoặc context path khác. Tương tự, test không nên bỏ context path trong request URI rồi chỉ giả lập một URL khác với request production; cần dựng request theo đúng Servlet API.
+then it might appear to work in one specific environment, yet fail to be portable when deployed at the root context or under another context path. Likewise, tests should not omit the context path from the request URI or simulate a URL different from production requests; build requests faithfully according to the Servlet API.
 
-### Ví dụ MockMvc với context path
+### MockMvc Example with Context Path
 
-Với `DispatcherServlet` mapping mặc định `/`, request MockMvc có thể mô phỏng deployment prefix:
+With the default `DispatcherServlet` mapping `/`, a MockMvc request can simulate the deployment prefix:
 
 ```java
 @Test
@@ -236,13 +236,13 @@ void matcherIgnoresDeploymentContextPath() throws Exception {
 }
 ```
 
-Mock request có `requestURI` là `/shop/api/orders/42`, `contextPath` là `/shop`; path mà ứng dụng xử lý vẫn là `/api/orders/42`. Matcher không nên yêu cầu tiền tố `/shop`.
+The mock request has `requestURI` `/shop/api/orders/42` and `contextPath` `/shop`; the path processed by the application remains `/api/orders/42`. Matchers should not require the `/shop` prefix.
 
-Không tạo test authorization bằng cách cố tình ghép request URI thuộc context `/shop` với `contextPath` là `/portal`. Đây là mock request không nhất quán; cách xử lý có thể phụ thuộc MockMvc và phiên bản Spring Framework, nên không có một status cố định phù hợp để làm hợp đồng phân quyền. Trong test authorization, hãy dựng request hợp lệ rồi kiểm tra matcher có bỏ qua context prefix như mong muốn.
+Do not create authorization tests that deliberately pair a request URI under `/shop` with `contextPath` set to `/portal`. That is an inconsistent mock request; handling can depend on MockMvc and Spring Framework versions, leaving no fixed status code suitable as an authorization contract. In authorization tests, construct valid requests and verify that matchers ignore the context prefix as intended.
 
-## 6. Servlet path khác context path: ứng dụng dùng /mvc/*
+## 6. When Servlet Path Differs from Context Path: Applications Using /mvc/*
 
-Giả sử servlet mapping là `/mvc/*`, context path `/shop`, controller mapping `/api/orders/{id}`. Request:
+Suppose the servlet mapping is `/mvc/*`, the context path is `/shop`, and the controller mapping is `/api/orders/{id}`. Request:
 
 ```text
 GET /shop/mvc/api/orders/42
@@ -253,7 +253,7 @@ servletPath = /mvc
 pathInfo    = /api/orders/42
 ```
 
-Matcher phải hiểu `/mvc` là servlet path/base path và `/api/orders/42` là path MVC. Với `MvcRequestMatcher`:
+The matcher must understand `/mvc` as the servlet path/base path and `/api/orders/42` as the MVC path. With `MvcRequestMatcher`:
 
 ```java
 MvcRequestMatcher.Builder mvc =
@@ -263,7 +263,7 @@ MvcRequestMatcher.Builder mvc =
 RequestMatcher orderRead = mvc.pattern("/api/orders/**");
 ```
 
-Với `PathPatternRequestMatcher` ở phiên bản hỗ trợ:
+With `PathPatternRequestMatcher` on supporting versions:
 
 ```java
 PathPatternRequestMatcher.Builder mvc =
@@ -273,11 +273,11 @@ PathPatternRequestMatcher.Builder mvc =
 RequestMatcher orderRead = mvc.matcher("/api/orders/**");
 ```
 
-Trong cả hai cách, không thêm `/shop` vào pattern vì đó là context path. Cũng không thêm `/mvc` vào pattern khi builder đã cấu hình servlet/base path; nếu làm vậy, matcher có thể tìm `/mvc/mvc/api/orders` hoặc không khớp theo semantics của builder.
+In both approaches, do not add `/shop` to the pattern because it is the context path. Also do not add `/mvc` to the pattern when the builder already configures the servlet/base path; doing so can make the matcher look for `/mvc/mvc/api/orders` or fail to match according to the builder's semantics.
 
-### Dựng MockHttpServletRequest với servlet mapping riêng
+### Constructing MockHttpServletRequest with a Custom Servlet Mapping
 
-Khi cần kiểm tra chính xác thành phần request, có thể tạo mock request trực tiếp:
+When you need to verify exact request components, you can build a mock request directly:
 
 ```java
 MockHttpServletRequest request =
@@ -294,9 +294,9 @@ assertThat(request.getServletPath()).isEqualTo("/mvc");
 assertThat(request.getPathInfo()).isEqualTo("/api/orders/42");
 ```
 
-Đây là test cấu trúc request; để kiểm tra `MvcRequestMatcher` thực sự, cần khởi tạo matcher với `HandlerMappingIntrospector` và cấu hình servlet mapping phù hợp. Để kiểm tra toàn bộ chuỗi, dùng MockMvc được cấu hình theo mapping đó. Không dùng một mock request tự tạo rồi suy ra controller mapping đã hoạt động.
+This tests the request structure; to test `MvcRequestMatcher` for real, initialize the matcher with `HandlerMappingIntrospector` and configure the matching servlet path. To test the full chain, use MockMvc configured with that mapping. Never construct a standalone mock request and conclude from it that controller mappings work.
 
-Với MockMvc request builder, có thể chỉ rõ các phần:
+With MockMvc's request builder, you can specify the components explicitly:
 
 ```java
 mvc.perform(get("/shop/mvc/api/orders/42")
@@ -306,24 +306,24 @@ mvc.perform(get("/shop/mvc/api/orders/42")
    .andExpect(status().isOk());
 ```
 
-Đoạn này chỉ hợp lệ nếu môi trường MockMvc/DispatcherServlet test được thiết lập để phản ánh servlet mapping `/mvc/*`. Mặc định `@WebMvcTest` thường dùng servlet mapping `/`; không đặt `servletPath("/mvc")` vào test mặc định rồi mong controller mapping hoạt động như ứng dụng đã triển khai dưới `/mvc/*`.
+This snippet is valid only if the MockMvc/`DispatcherServlet` test environment is configured to reflect the `/mvc/*` servlet mapping. By default, `@WebMvcTest` normally uses servlet mapping `/`; do not pass `servletPath("/mvc")` in a default test setup expecting controller mappings to behave like an application deployed under `/mvc/*`.
 
-## 7. Cấu hình test cần phản ánh cách deploy
+## 7. Test Setup Must Reflect Deployment
 
-Một test authorization có thể chạy qua Spring Security filter chain nhưng vẫn dựng sai path. Khi đó kết quả không đại diện cho ứng dụng triển khai. Trước khi viết test, hãy ghi rõ:
+An authorization test can pass through the Spring Security filter chain while still constructing the wrong path. Its results then fail to represent the deployed application. Before writing tests, explicitly document:
 
-| Câu hỏi | Ví dụ cấu hình |
+| Question | Example configuration |
 | --- | --- |
-| Context path là gì? | `""` ở root hoặc `"/shop"` |
-| DispatcherServlet mapping? | `"/"` hay `"/mvc/*"` |
+| What is the context path? | `""` at root or `"/shop"` |
+| `DispatcherServlet` mapping? | `"/"` or `"/mvc/*"` |
 | Controller mapping? | `"/api/orders/{id}"` |
-| Security matcher dùng API nào? | DSL matcher mặc định, `MvcRequestMatcher` hoặc `PathPatternRequestMatcher` |
-| Có bao nhiêu filter chain? | API bearer chain và web session chain |
-| Test dựng request ra sao? | URI + contextPath + servletPath/pathInfo tương ứng |
+| Which security matcher API is used? | Default DSL matcher, `MvcRequestMatcher`, or `PathPatternRequestMatcher` |
+| How many filter chains exist? | Bearer API chain and web session chain |
+| How does the test construct requests? | URI + matching `contextPath` + `servletPath`/`pathInfo` |
 
-### Cấu hình servlet mapping mặc định
+### Default Servlet Mapping Configuration
 
-Với `DispatcherServlet` mapping `/`, security config đơn giản thường đủ:
+With `DispatcherServlet` mapped to `/`, a simple security configuration is usually enough:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -332,16 +332,16 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().denyAll());
 ```
 
-MockMvc có thể dùng:
+MockMvc can use:
 
 ```java
 mvc.perform(get("/shop/api/orders/42").contextPath("/shop"))
    .andExpect(status().isOk());
 ```
 
-### Cấu hình servlet mapping có prefix
+### Prefixed Servlet Mapping Configuration
 
-Với servlet mapping `/mvc/*`, cấu hình matcher tường minh:
+With servlet mapping `/mvc/*`, configure the matcher explicitly:
 
 ```java
 MvcRequestMatcher.Builder mvc =
@@ -355,11 +355,11 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().denyAll());
 ```
 
-Khi dùng lambda `RequestMatcher`, hãy giữ điều kiện đơn giản, dễ kiểm tra và có test riêng. Nếu phiên bản đang dùng cung cấp matcher method-aware phù hợp, có thể dùng trực tiếp thay cho `AndRequestMatcher`.
+When using a lambda `RequestMatcher`, keep the condition simple, easy to inspect, and covered by its own tests. If your version provides a suitable method-aware matcher, use it directly instead of `AndRequestMatcher`.
 
-## 8. Kiểm thử matcher độc lập trước khi kiểm thử toàn bộ HTTP
+## 8. Unit-Testing a Matcher Before Testing Full HTTP
 
-Nếu lỗi xuất phát từ cách diễn giải path, kiểm tra trực tiếp matcher giúp khoanh vùng trước khi đưa vào controller/service. Ví dụ với `PathPatternRequestMatcher`:
+If a failure stems from path interpretation, testing the matcher directly helps isolate the issue before involving controllers and services. Example with `PathPatternRequestMatcher`:
 
 ```java
 class OrderRequestMatcherTest {
@@ -397,9 +397,9 @@ class OrderRequestMatcherTest {
 }
 ```
 
-Ví dụ này giả định servlet mapping mặc định `/` và dùng `PathPatternRequestMatcher` ở phiên bản hỗ trợ. Khi dùng `MvcRequestMatcher`, cần cung cấp `HandlerMappingIntrospector` và servlet path tương ứng; không thể thay matcher này bằng matcher kia rồi mặc định kết quả luôn giống nhau.
+This example assumes the default `/` servlet mapping and uses `PathPatternRequestMatcher` on supporting versions. When using `MvcRequestMatcher`, supply `HandlerMappingIntrospector` and the corresponding servlet path; you cannot swap one matcher for another and assume results are always identical.
 
-Đối với matcher có điều kiện method:
+For a method-conditioned matcher:
 
 ```java
 RequestMatcher getOrderPath = new AndRequestMatcher(
@@ -409,7 +409,7 @@ RequestMatcher getOrderPath = new AndRequestMatcher(
 );
 ```
 
-Test độc lập:
+Standalone test:
 
 ```java
 MockHttpServletRequest getRequest =
@@ -423,11 +423,11 @@ deleteRequest.setServletPath("/api/orders/42");
 assertThat(getOrderPath.matches(deleteRequest)).isFalse();
 ```
 
-Khi đã xác nhận matcher, hãy đưa chính matcher đó vào security config và kiểm tra request qua MockMvc. Test unit của matcher không thay thế integration test filter chain.
+Once the matcher is verified, wire that exact matcher into the security config and test requests through MockMvc. Unit tests on matchers do not replace filter-chain integration tests.
 
-## 9. Kiểm thử MockMvc với context path
+## 9. Testing MockMvc with Context Path
 
-Ví dụ test slice cho servlet mapping mặc định:
+Slice test example for the default servlet mapping:
 
 ```java
 @WebMvcTest(OrderController.class)
@@ -463,35 +463,35 @@ class OrderContextPathMvcTest {
 }
 ```
 
-Các test dùng `@WithMockUser` để kiểm tra authority sau xác thực; không kiểm tra JWT decoder. `@WebMvcTest`/`@AutoConfigureMockMvc` cần có security filters. Nếu tự tạo MockMvc qua `MockMvcBuilders`, tích hợp `springSecurity()` để request đi qua filter chain.
+These tests use `@WithMockUser` to test authorities after authentication; they do not test a JWT decoder. `@WebMvcTest`/`@AutoConfigureMockMvc` must include security filters. If building MockMvc manually via `MockMvcBuilders`, integrate `springSecurity()` so requests pass through the filter chain.
 
-Trong test slice, cần đảm bảo URI, context path và mapping controller nhất quán. Nếu gặp lỗi do request URI/context path không hợp lệ, hãy kiểm tra mock request trước khi sửa matcher. Không nên thêm context path vào security pattern chỉ để làm một test fixture dựng sai trở nên xanh.
+In slice tests, keep URI, context path, and controller mappings consistent. If errors occur due to invalid request URI/context path combinations, check the mock request before altering matchers. Never add the context path into a security pattern just to make a misconstructed test fixture pass.
 
-## 10. Các lưu ý về đường dẫn và matcher
+## 10. Path and Matcher Caveats
 
-### Trailing slash
+### Trailing Slash
 
-Không mặc định `/api/orders` và `/api/orders/` luôn tương đương. Hành vi phụ thuộc Spring Framework, cấu hình path matching và matcher đang sử dụng. Hãy quyết định endpoint nào là canonical; nếu hỗ trợ cả hai, kiểm thử cả hai và tránh để một biến thể vô tình bỏ qua rule.
+Do not assume `/api/orders` and `/api/orders/` are always equivalent. Behavior depends on Spring Framework, path-matching configuration, and the matcher in use. Decide which endpoint form is canonical; if both are supported, test both and ensure neither variant accidentally bypasses rules.
 
-### Biến đường dẫn
+### Path Variables
 
-Matcher `/api/orders/*` và `/api/orders/**` có phạm vi khác nhau theo semantics của matcher. Dấu `*` thường giới hạn một segment, còn `**` có thể bao gồm nhiều segment. Đừng dùng wildcard rộng hơn cần thiết. Với route lồng nhau như `/api/orders/42/attachments/7`, viết test để xác nhận pattern bao phủ đúng vùng dự kiến.
+`/api/orders/*` and `/api/orders/**` differ in scope depending on matcher semantics. `*` typically matches a single segment, while `**` can match multiple segments. Avoid overly broad wildcards. For nested routes like `/api/orders/42/attachments/7`, write tests confirming patterns cover the intended scope.
 
-### URL encoding và dấu gạch chéo
+### URL Encoding and Slashes
 
-Các path chứa encoded slash, dấu chấm, ký tự Unicode hoặc dấu gạch chéo lặp có thể được container, proxy và framework chuẩn hóa khác nhau. Không dựa vào một phép so khớp chuỗi tự viết mà bỏ qua cách request được giải mã/chuẩn hóa. Nếu ID có thể chứa ký tự đặc biệt, kiểm thử đường đi qua container hoặc integration test phù hợp.
+Paths containing encoded slashes, dots, Unicode characters, or repeated slashes may be normalized differently by containers, proxies, and frameworks. Do not rely on hand-rolled string matching that ignores how requests are decoded/normalized. If IDs can contain special characters, test through the container or an appropriate integration test.
 
-### Query string
+### Query Strings
 
-Thông thường `?expand=items` không phải một phần của path pattern. Nếu chính sách phụ thuộc query parameter, hãy kiểm tra bằng logic request rõ ràng và test cả trường hợp tham số thiếu, lặp hoặc không hợp lệ; không nhét query string vào pattern path.
+Normally `?expand=items` is not part of a path pattern. If a policy depends on query parameters, enforce it with explicit request logic and test missing, duplicate, or invalid parameter cases; never embed query strings inside path patterns.
 
-### Dispatcher type
+### Dispatcher Types
 
-Request có thể đi qua nhiều dispatcher type như `REQUEST`, `ASYNC`, `ERROR` hoặc `FORWARD`. Một số ứng dụng cần chính sách riêng cho error dispatch hoặc forward. Đừng cho phép rộng mọi dispatcher type chỉ để tránh test lỗi; hãy xác định request nào cần được phép và kiểm thử luồng đó.
+Requests can travel through multiple dispatcher types such as `REQUEST`, `ASYNC`, `ERROR`, or `FORWARD`. Some applications need dedicated policies for error dispatches or forwards. Do not broadly permit every dispatcher type just to silence failing tests; identify which dispatches should be allowed and test those flows.
 
-### WebFlux không có servletPath
+### WebFlux Has No servletPath
 
-Các khái niệm `HttpServletRequest.getServletPath()` và `getPathInfo()` chỉ thuộc Servlet API. Ứng dụng WebFlux không có `HttpServletRequest` hoặc `DispatcherServlet`; request path được biểu diễn bằng `RequestPath` trên `ServerHttpRequest`:
+`HttpServletRequest.getServletPath()` and `getPathInfo()` belong strictly to the Servlet API. WebFlux applications have no `HttpServletRequest` or `DispatcherServlet`; request paths are represented via `RequestPath` on `ServerHttpRequest`:
 
 ```java
 RequestPath path = exchange.getRequest().getPath();
@@ -500,47 +500,47 @@ String contextPath = path.contextPath().value();
 String pathWithinApplication = path.pathWithinApplication().value();
 ```
 
-Với WebFlux, `pathMatchers("/api/**")` được viết theo path trong ứng dụng; không sao chép `servletPath("/mvc")` hoặc `pathInfo` từ cấu hình Servlet sang Reactive. Nếu ứng dụng Reactive được triển khai dưới context path, hãy kiểm thử cấu hình context path ở tầng WebFlux/server và xác nhận matcher vẫn nhắm vào `pathWithinApplication`. `WebTestClient` phải được gắn với application context và cấu hình test phản ánh context path thực tế; không dùng `MockMvc` hoặc `MvcRequestMatcher` cho WebFlux.
+In WebFlux, `pathMatchers("/api/**")` matches against the path within the application; do not copy Servlet's `servletPath("/mvc")` or `pathInfo` setup into Reactive configurations. If a Reactive application is deployed under a context path, test the context path configuration at the WebFlux/server level and verify that matchers still target `pathWithinApplication`. `WebTestClient` must be bound to the application context with a test configuration reflecting the real context path; never use `MockMvc` or `MvcRequestMatcher` for WebFlux.
 
-## 11. Chẩn đoán khi test không khớp
+## 11. Diagnosing Non-Matching Tests
 
-| Triệu chứng | Nguyên nhân thường gặp | Việc cần kiểm tra |
+| Symptom | Common cause | What to check |
 | --- | --- | --- |
-| Matcher hoạt động ở root context nhưng lỗi khi deploy dưới `/shop` | Pattern bị thêm context path hoặc test không đặt contextPath | Xác minh requestURI/contextPath và giữ pattern độc lập context |
-| Matcher không khớp khi servlet mapping là `/mvc/*` | Chưa cấu hình servletPath/basePath | Dùng builder phù hợp và pattern tương đối với servlet path |
-| Rule đúng nhưng request vào chain khác | `securityMatcher` của chain không khớp như dự kiến | Kiểm tra thứ tự và phạm vi các SecurityFilterChain |
-| Request đúng path nhưng sai method vẫn được phép | Matcher chỉ xét path hoặc rule rộng đứng trước | Kết hợp method và path, thêm ca âm |
-| MockMvc test xanh nhưng ứng dụng thật sai | MockMvc dùng servlet mapping mặc định khác production | Cấu hình test phản ánh mapping thực tế hoặc bổ sung integration test |
-| Matcher unit test đúng nhưng HTTP test sai | Request không qua đúng filter chain hoặc một filter khác từ chối | Kiểm tra MockMvc security integration, CSRF, authentication entry point |
-| `MvcRequestMatcher` và matcher khác cho kết quả khác | Semantics MVC/path-pattern/Ant không giống nhau | Xác định loại matcher và phiên bản Spring Security |
+| Matcher works at root context yet fails under `/shop` | Context path added to pattern, or test omits `contextPath` | Verify `requestURI`/`contextPath` and keep patterns context-independent |
+| Matcher fails when servlet mapping is `/mvc/*` | Missing `servletPath`/`basePath` configuration | Use the appropriate builder and pattern relative to the servlet path |
+| Rule is right yet request enters another chain | Chain `securityMatcher` does not match as expected | Check order and scope of all `SecurityFilterChain` beans |
+| Right path with wrong method is still allowed | Matcher checks path only or broad rule appears earlier | Combine method and path, add negative cases |
+| MockMvc test is green yet real app fails | MockMvc uses default servlet mapping differing from production | Configure tests to match real mapping or add integration tests |
+| Matcher unit test passes yet HTTP test fails | Request bypasses filter chain or another filter rejects | Check MockMvc security integration, CSRF, authentication entry point |
+| `MvcRequestMatcher` and another matcher behave differently | MVC/path-pattern/Ant semantics differ | Check matcher type and Spring Security version |
 
-### Quy trình debug có thứ tự
+### Ordered Debugging Process
 
-1. Ghi lại `requestURI`, `contextPath`, `servletPath`, `pathInfo` và HTTP method trong test.
-2. Xác định servlet mapping thực tế, không chỉ controller mapping.
-3. Xác định `SecurityFilterChain` được chọn bởi `securityMatcher`.
-4. Xác định matcher authorization nào khớp đầu tiên.
-5. Kiểm tra principal và authority, sau đó kiểm tra CSRF/CORS hoặc filter khác nếu request vẫn bị từ chối.
-6. Xác minh controller mapping có tồn tại cho method đó; phân biệt lỗi security với `404`/`405` từ routing.
+1. Record `requestURI`, `contextPath`, `servletPath`, `pathInfo`, and HTTP method in the test.
+2. Identify the actual servlet mapping, not just the controller mapping.
+3. Identify which `SecurityFilterChain` is selected by `securityMatcher`.
+4. Identify which authorization matcher matches first.
+5. Inspect the principal and authorities, then check CSRF/CORS or other filters if still denied.
+6. Verify whether a controller mapping exists for that method; distinguish security denials from routing `404`/`405`.
 
-Nếu cần logging Spring Security để debug trong môi trường test, bật mức log phù hợp trong cấu hình test và không ghi token/credentials. Sau khi tìm được nguyên nhân, nên giữ test hồi quy mô tả request path/method và kết quả mong đợi.
+If you need Spring Security debug logging in tests, enable the appropriate log level in test configuration without logging tokens or credentials. Once you find the root cause, keep a regression test capturing the request path/method and expected outcome.
 
-## 12. Thực hành: cùng controller dưới nhiều servlet path
+## 12. Practice: Same Controller Under Multiple Servlet Paths
 
-Một ứng dụng có controller `GET /api/reports/{id}` và `DELETE /api/reports/{id}`. Yêu cầu:
+An application has a controller exposing `GET /api/reports/{id}` and `DELETE /api/reports/{id}`. Requirements:
 
-- `GET` yêu cầu `SCOPE_reports.read`.
-- `DELETE` yêu cầu `ROLE_ADMIN`.
-- Ứng dụng có thể deploy dưới context path `/reports-app`.
-- Trong một cấu hình triển khai riêng, `DispatcherServlet` được ánh xạ vào `/mvc/*`.
+- `GET` requires `SCOPE_reports.read`.
+- `DELETE` requires `ROLE_ADMIN`.
+- The application may be deployed under context path `/reports-app`.
+- In a separate deployment configuration, `DispatcherServlet` is mapped to `/mvc/*`.
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. Viết hai bộ cấu hình matcher phù hợp với mapping mặc định `/` và mapping `/mvc/*`. Dùng API matcher tương thích với phiên bản Spring Security của dự án.
-2. Không đưa `/reports-app` vào pattern security; mô phỏng nó qua `contextPath` của request test.
-3. Với mapping `/mvc/*`, cấu hình servlet/base path và pattern tương đối với phần path sau servlet mapping.
-4. Viết test matcher độc lập cho request đúng path, sai path, sai method và sai servlet path.
-5. Viết MockMvc test cho `GET` được phép, `DELETE` bị từ chối với reader, `DELETE` được phép với admin, request anonymous và request dưới context path.
-6. Nếu MockMvc mặc định không thể phản ánh servlet mapping tùy chỉnh, cấu hình môi trường test phù hợp hoặc bổ sung integration test chạy với mapping đó; không giả định chỉ thay `servletPath` trong builder là đã cấu hình DispatcherServlet.
+1. Write two matcher configurations: one for the default `/` mapping and one for `/mvc/*`. Use matcher APIs compatible with your project's Spring Security version.
+2. Do not put `/reports-app` into security patterns; simulate it via `contextPath` on the test request.
+3. For `/mvc/*`, configure the servlet/base path and write patterns relative to the path after the servlet mapping.
+4. Write standalone matcher tests for matching path, wrong path, wrong method, and wrong servlet path.
+5. Write MockMvc tests for allowed `GET`, denied `DELETE` for reader, allowed `DELETE` for admin, anonymous requests, and requests under the context path.
+6. If default MockMvc cannot reflect a custom servlet mapping, configure an appropriate test environment or add an integration test running with that mapping; do not assume setting `servletPath` on the builder alone configures `DispatcherServlet`.
 
-**Tiêu chí hoàn thành:** test dựng đúng cấu trúc Servlet request; context path không bị nhúng nhầm vào security pattern; servlet path được cấu hình đúng với mapping; filter chain và authorization matcher được phân biệt; các ca dương/âm chứng minh đúng method, path và authority.
+**Completion criteria:** tests build accurate Servlet request structures; context path is never embedded into security patterns; servlet path matches the mapping; filter-chain selection and authorization matchers are clearly distinguished; and positive/negative cases prove the exact method, path, and authority behavior.

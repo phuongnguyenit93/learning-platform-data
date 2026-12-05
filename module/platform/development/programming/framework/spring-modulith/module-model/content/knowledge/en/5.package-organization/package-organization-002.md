@@ -1,14 +1,14 @@
-# Module nằm trong direct sub-package theo quy ước mặc định
+# Modules Reside in Direct Sub-packages by Default Convention
 
-Spring Modulith sử dụng cấu trúc package để nhận diện application module. Theo quy ước mặc định, mỗi package con trực tiếp (direct sub-package) của application base package là một module. Các package lồng sâu hơn tiếp tục thuộc về module tương ứng, không tự động trở thành module độc lập.
+Spring Modulith uses the package structure to identify application modules. Under the default convention, each direct sub-package of the application base package is a module. Deeper nested packages continue to belong to the corresponding module and do not automatically become independent modules.
 
-Quy tắc này ảnh hưởng trực tiếp đến cách tổ chức mã nguồn. Nếu muốn có các module nghiệp vụ như `order`, `inventory` và `customer`, hãy đặt chúng ngay dưới package gốc của ứng dụng. Các package `internal`, `persistence` hoặc `web` nên nằm bên trong module mà chúng phục vụ.
+This rule directly affects how source code is organized. If you want business modules such as `order`, `inventory`, and `customer`, place them directly under the application's root package. Packages like `internal`, `persistence`, or `web` should live inside the module they serve.
 
-## 1. Xác định application base package
+## 1. Identifying the application base package
 
-Application base package là package gốc mà Spring Modulith dùng để khám phá các module. Khi tạo mô hình bằng `ApplicationModules.of(ShopApplication.class)`, package chứa `ShopApplication` được dùng làm điểm bắt đầu.
+The application base package is the root package that Spring Modulith uses to discover modules. When building the model with `ApplicationModules.of(ShopApplication.class)`, the package containing `ShopApplication` is used as the starting point.
 
-Ví dụ, lớp ứng dụng chính nằm trong `com.acme.shop`:
+For example, the main application class resides in `com.acme.shop`:
 
 ```java
 package com.acme.shop;
@@ -25,71 +25,71 @@ public class ShopApplication {
 }
 ```
 
-Trong ví dụ này, `com.acme.shop` là application base package. Những package con trực tiếp như `com.acme.shop.order` và `com.acme.shop.inventory` là các ứng viên module theo quy ước mặc định.
+In this example, `com.acme.shop` is the application base package. Direct sub-packages such as `com.acme.shop.order` and `com.acme.shop.inventory` are module candidates under the default convention.
 
-Hãy đặt lớp ứng dụng chính ở package gốc chung của các module. Nếu đặt lớp này trong một package con như `com.acme.shop.bootstrap`, việc khám phá bắt đầu từ package đó; các package ngang hàng như `com.acme.shop.order` nằm ngoài phạm vi package gốc này.
+Place the main application class in the common root package of the modules. If you place this class in a sub-package such as `com.acme.shop.bootstrap`, discovery starts from that package; sibling packages such as `com.acme.shop.order` fall outside the scope of this root package.
 
-## 2. Direct sub-package tạo thành module
+## 2. Direct sub-packages form modules
 
-Giả sử ứng dụng bán hàng có cấu trúc:
+Suppose the sales application has the following structure:
 
 ```text
 com.acme.shop                       # application base package
 ├── ShopApplication.java
-├── order                           # module order
+├── order                           # order module
 │   ├── OrderManagement.java
 │   ├── Order.java
 │   └── internal
 │       ├── OrderRepository.java
 │       └── OrderValidator.java
-├── inventory                       # module inventory
+├── inventory                       # inventory module
 │   ├── InventoryManagement.java
 │   └── internal
 │       └── StockRepository.java
-└── customer                        # module customer
+└── customer                        # customer module
     ├── CustomerManagement.java
     └── internal
         └── CustomerRepository.java
 ```
 
-Với application base package là `com.acme.shop`, Spring Modulith nhận diện các module mặc định như sau:
+With the application base package `com.acme.shop`, Spring Modulith identifies the default modules as follows:
 
-| Direct sub-package | Tên module | Module base package |
+| Direct sub-package | Module name | Module base package |
 |---|---|---|
 | `order` | `order` | `com.acme.shop.order` |
 | `inventory` | `inventory` | `com.acme.shop.inventory` |
 | `customer` | `customer` | `com.acme.shop.customer` |
 
-Tên module mặc định được suy ra từ package con trực tiếp. Ví dụ, `com.acme.shop.order` tạo module `order`. Package gốc `com.acme.shop` đóng vai trò điểm khám phá; nó không phải một trong ba direct sub-package kể trên.
+The default module name is derived from the direct sub-package. For example, `com.acme.shop.order` creates the `order` module. The root package `com.acme.shop` serves as the discovery point; it is not one of the three direct sub-packages above.
 
-Quy tắc cần nhớ là **cấp package ngay dưới application base package quyết định ranh giới module mặc định**. Khi package đã được nhận diện là module, các package con của nó được gom vào module đó.
+The rule to remember is that **the package level immediately below the application base package determines the default module boundaries**. Once a package is recognized as a module, its sub-packages are grouped into that module.
 
-## 3. Package lồng nhau vẫn thuộc module gần nhất
+## 3. Nested packages still belong to the nearest module
 
-Trong cấu trúc ví dụ, `com.acme.shop.order.internal` không phải module thứ tư. Nó là package con của module `order`. Tương tự, `com.acme.shop.inventory.internal` thuộc module `inventory`.
+In the example structure, `com.acme.shop.order.internal` is not a fourth module. It is a sub-package of the `order` module. Similarly, `com.acme.shop.inventory.internal` belongs to the `inventory` module.
 
 ```text
 com.acme.shop
-└── order                           # module order
-    ├── OrderManagement.java        # type ở module base package
-    ├── internal                    # package con của order
+└── order                           # order module
+    ├── OrderManagement.java        # type in module base package
+    ├── internal                    # sub-package of order
     │   ├── OrderRepository.java
     │   └── OrderValidator.java
-    ├── persistence                 # package con của order
+    ├── persistence                 # sub-package of order
     │   └── JpaOrderRepository.java
-    └── web                         # package con của order
+    └── web                         # sub-package of order
         └── OrderController.java
 ```
 
-Các package `internal`, `persistence` và `web` đều nằm trong phạm vi module `order`. Chúng có thể phân chia phần triển khai theo trách nhiệm kỹ thuật mà không làm thay đổi số lượng module mặc định.
+The `internal`, `persistence`, and `web` packages are all within the scope of the `order` module. They can separate implementation parts by technical responsibility without changing the number of default modules.
 
-Điều này giúp tránh việc tạo module chỉ vì muốn chia một module lớn thành các package nhỏ. Bạn có thể tổ chức code theo tầng bên trong module, trong khi ranh giới nghiệp vụ vẫn nằm ở `order`.
+This avoids creating modules solely to split a large module into smaller packages. You can organize code by layer inside the module while the business boundary remains at `order`.
 
-## 4. So sánh cấu trúc theo nghiệp vụ và cấu trúc theo tầng
+## 4. Comparing business-oriented structure vs. layered structure
 
-Với modular monolith, cấu trúc theo năng lực nghiệp vụ thường thể hiện ranh giới module rõ ràng hơn.
+For a modular monolith, organizing by business capability generally expresses module boundaries more clearly.
 
-**Cấu trúc theo nghiệp vụ:**
+**Business-oriented structure:**
 
 ```text
 com.acme.shop
@@ -105,9 +105,9 @@ com.acme.shop
     └── persistence
 ```
 
-Spring Modulith nhận diện `order`, `inventory` và `customer` là ba module. Mỗi module sở hữu các lớp web, nghiệp vụ và lưu trữ dữ liệu phục vụ cho năng lực tương ứng.
+Spring Modulith identifies `order`, `inventory`, and `customer` as three modules. Each module owns the web, business, and data persistence classes serving its respective capability.
 
-**Cấu trúc theo tầng ở ngay dưới package gốc:**
+**Layered structure directly under the root package:**
 
 ```text
 com.acme.shop
@@ -116,15 +116,15 @@ com.acme.shop
 └── repository
 ```
 
-Theo quy ước mặc định, cấu trúc thứ hai tạo ra các module `controller`, `service` và `repository`. Những module này phản ánh tầng kỹ thuật của ứng dụng thay vì ranh giới nghiệp vụ. Các lớp của đơn hàng, kho và khách hàng có thể bị trộn lẫn trong cùng một module, khiến việc kiểm soát phụ thuộc nghiệp vụ trở nên khó khăn.
+Under the default convention, the second structure creates modules named `controller`, `service`, and `repository`. These modules reflect technical layers of the application rather than business boundaries. Classes for orders, inventory, and customers may become mixed together in the same module, making business dependency control difficult.
 
-Vì vậy, hãy đặt package nghiệp vụ ngay dưới application base package, rồi đặt các package kỹ thuật sâu hơn bên trong từng module.
+Therefore, place business packages directly below the application base package, and place technical packages deeper inside each module.
 
-## 5. Package gốc và package dùng chung
+## 5. Root package and shared packages
 
-Một package con trực tiếp bất kỳ đều được xem là module theo quy ước mặc định, kể cả khi tên của nó mang ý nghĩa kỹ thuật.
+Any direct sub-package is considered a module under the default convention, even if its name carries a technical meaning.
 
-Ví dụ:
+For example:
 
 ```text
 com.acme.shop
@@ -134,15 +134,15 @@ com.acme.shop
 └── common
 ```
 
-Trong cấu trúc này, `common` cũng được nhận diện là module. Nếu package này chỉ chứa các hàm tiện ích chung, việc gom mọi thứ vào `common` có thể tạo ra một điểm phụ thuộc rộng và khó kiểm soát. Hãy cân nhắc trách nhiệm thực sự của package đó: nếu nó có khái niệm nghiệp vụ và API riêng, có thể giữ nó như module; nếu không, hãy xem xét cách đặt các thành phần dùng chung sao cho không vô tình tạo một module gốc mới.
+In this structure, `common` is also recognized as a module. If this package only contains general utility functions, putting everything into `common` can create a broad and hard-to-control dependency point. Consider the true responsibility of that package: if it has its own business concepts and API, you can keep it as a module; otherwise, consider where to place shared components so you do not inadvertently create a new root-level module.
 
-Tương tự, nếu đặt `config`, `util` hoặc `shared` ngay dưới application base package, mỗi package đó cũng trở thành một module theo quy ước mặc định. Tên package không quyết định nó có phải module hay không; vị trí package trong cây mới là yếu tố quyết định.
+Similarly, if you place `config`, `util`, or `shared` directly under the application base package, each of those packages also becomes a module under the default convention. The package name does not determine whether it is a module; its position in the package tree is the determining factor.
 
-## 6. Phân biệt module base package với package con nội bộ
+## 6. Distinguishing the module base package from internal sub-packages
 
-Module base package là package trực tiếp dưới application base package, ví dụ `com.acme.shop.order`. Theo quy ước mặc định của Spring Modulith, các type ở module base package tạo thành API công khai mặc định. Các package con như `order.internal` là phần triển khai nội bộ.
+The module base package is the package directly below the application base package, for example `com.acme.shop.order`. Under Spring Modulith's default convention, types in the module base package form the default public API. Sub-packages such as `order.internal` are internal implementation details.
 
-Ví dụ, module `order` có thể công bố hợp đồng:
+For example, the `order` module can expose a contract:
 
 ```java
 package com.acme.shop.order;
@@ -153,7 +153,7 @@ public interface OrderManagement {
 }
 ```
 
-Phần triển khai nằm trong package con:
+The implementation resides in a sub-package:
 
 ```java
 package com.acme.shop.order.internal;
@@ -166,43 +166,43 @@ public class OrderManagementService implements OrderManagement {
 
     @Override
     public void placeOrder(String orderId) {
-        // Xử lý nghiệp vụ đặt hàng.
+        // Handle order placement business logic.
     }
 }
 ```
 
-Module khác nên phụ thuộc vào `OrderManagement` thay vì tham chiếu trực tiếp `OrderManagementService` hoặc repository trong package nội bộ. Lưu ý rằng package Java cha và package con vẫn là hai package riêng về quyền truy cập của ngôn ngữ Java; package-private không tự động cho phép truy cập giữa chúng.
+Other modules should depend on `OrderManagement` instead of directly referencing `OrderManagementService` or a repository in the internal package. Note that in Java, a parent package and a child package are still two distinct packages with respect to language access rules; package-private does not automatically grant access between them.
 
-Nếu cần công bố một package con làm API, có thể đánh dấu package đó bằng `@NamedInterface` trong `package-info.java`:
+If you need to expose a sub-package as an API, you can annotate that package with `@NamedInterface` in `package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.order.spi;
 ```
 
-Named interface công bố một phần API có tên của module `order`. Package `order.spi` vẫn thuộc module `order`, không trở thành module ngang hàng với `order`.
+A named interface exposes a named portion of the `order` module's API. The `order.spi` package still belongs to the `order` module and does not become a peer module alongside `order`.
 
-## 7. Khai báo metadata cho module
+## 7. Declaring metadata for a module
 
-Bạn có thể đặt metadata của module trong `package-info.java` tại module base package. Ví dụ:
+You can place module metadata in `package-info.java` at the module base package. For example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
-        displayName = "Quản lý đơn hàng"
+        displayName = "Order Management"
 )
 package com.acme.shop.order;
 ```
 
-`@ApplicationModule` bổ sung thông tin và quy tắc cho module đã được nhận diện. Việc khai báo `displayName`, loại module hoặc `allowedDependencies` giúp mô tả ý định kiến trúc rõ hơn. Annotation này không làm cho một package lồng sâu như `order.internal` tự trở thành module mặc định.
+`@ApplicationModule` adds information and rules for a recognized module. Declaring `displayName`, module type, or `allowedDependencies` helps express architectural intent more clearly. This annotation does not make a deeply nested package such as `order.internal` automatically become a default module.
 
-Hãy phân biệt hai việc:
+Distinguish between two things:
 
-- **Nhận diện module:** quy ước package mặc định xác định module từ direct sub-package của application base package.
-- **Mô tả module:** metadata như `@ApplicationModule` và `@NamedInterface` mô tả module hoặc các API được công bố.
+- **Module identification:** the default package convention identifies modules from direct sub-packages of the application base package.
+- **Module description:** metadata such as `@ApplicationModule` and `@NamedInterface` describes the module or its exposed APIs.
 
-## 8. Kiểm tra mô hình module bằng ApplicationModules
+## 8. Inspecting the module model with ApplicationModules
 
-Bạn có thể dùng `ApplicationModules` để xem Spring Modulith đã nhận diện những module nào và xác minh quy tắc phụ thuộc:
+You can use `ApplicationModules` to see which modules Spring Modulith has recognized and verify dependency rules:
 
 ```java
 package com.acme.shop;
@@ -225,32 +225,32 @@ class ModularityTests {
 }
 ```
 
-Khi chạy kiểm thử, danh sách module cho biết tên module và module base package mà Spring Modulith khám phá. `verify()` kiểm tra các quy tắc kiến trúc, bao gồm những phụ thuộc không hợp lệ giữa các module.
+When running the test, the module list shows the module name and module base package discovered by Spring Modulith. `verify()` checks architectural rules, including invalid dependencies between modules.
 
-Nếu kết quả có `controller`, `service` hoặc `repository` như những module riêng, hãy kiểm tra lại cấu trúc package gốc. Có thể các package kỹ thuật đang được đặt ở cấp direct sub-package thay vì bên trong module nghiệp vụ.
+If the output includes `controller`, `service`, or `repository` as separate modules, check the root package structure again. Technical packages might be placed at the direct sub-package level instead of inside business modules.
 
-## 9. Bài tập thực hành
+## 9. Practice exercise
 
-Thiết kế package cho ứng dụng bán hàng với ba năng lực: đơn hàng, kho hàng và khách hàng.
+Design the package structure for a sales application with three capabilities: orders, inventory, and customers.
 
-1. Đặt `ShopApplication` trong package `com.acme.shop`.
-2. Tạo ba direct sub-package: `order`, `inventory` và `customer`.
-3. Trong mỗi module, tạo package con `internal` để chứa implementation.
-4. Tạo package `persistence` và `web` bên trong `order`; xác định chúng thuộc module nào.
-5. Tạo một package `common` ngay dưới `com.acme.shop`; dự đoán Spring Modulith sẽ nhận diện nó ra sao.
-6. Chuyển một package `controller` từ cấp gốc vào trong `order`; so sánh danh sách module trước và sau thay đổi.
-7. Chạy `ApplicationModules.of(ShopApplication.class).verify()` để kiểm tra mô hình và phụ thuộc.
+1. Place `ShopApplication` in the `com.acme.shop` package.
+2. Create three direct sub-packages: `order`, `inventory`, and `customer`.
+3. Inside each module, create an `internal` sub-package to hold the implementation.
+4. Create `persistence` and `web` packages inside `order`; identify which module they belong to.
+5. Create a `common` package directly under `com.acme.shop`; predict how Spring Modulith will identify it.
+6. Move a `controller` package from the root level into `order`; compare the module list before and after the change.
+7. Run `ApplicationModules.of(ShopApplication.class).verify()` to check the model and dependencies.
 
-Sau bài tập, hãy giải thích vì sao `order.internal` không phải module độc lập theo quy ước mặc định, trong khi `com.acme.shop.common` lại được nhận diện là một module.
+After the exercise, explain why `order.internal` is not an independent module under the default convention, while `com.acme.shop.common` is identified as a module.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- Application base package được xác định từ package của lớp ứng dụng dùng để khám phá module.
-- Mỗi direct sub-package của application base package tạo thành một application module theo quy ước mặc định.
-- Các package lồng sâu hơn thuộc về module gần nhất đã được nhận diện; chúng không tự động tạo module mới.
-- Đặt package nghiệp vụ như `order`, `inventory` và `customer` ở cấp trực tiếp dưới package gốc.
-- Đặt `internal`, `web`, `persistence` và các package triển khai bên trong module nghiệp vụ tương ứng.
-- `@ApplicationModule` mô tả metadata của module; `@NamedInterface` công bố package con như một phần API có tên.
-- Dùng `ApplicationModules.verify()` để xác minh mô hình và các quy tắc phụ thuộc.
+- The application base package is determined from the package of the application class used for module discovery.
+- Each direct sub-package of the application base package forms an application module under the default convention.
+- Deeper nested packages belong to the nearest recognized module; they do not automatically create new modules.
+- Place business packages such as `order`, `inventory`, and `customer` directly beneath the root package.
+- Place `internal`, `web`, `persistence`, and implementation packages inside their corresponding business module.
+- `@ApplicationModule` describes module metadata; `@NamedInterface` exposes a sub-package as a named part of the API.
+- Use `ApplicationModules.verify()` to verify the model and dependency rules.
 
-Khi tổ chức package theo quy ước direct sub-package, cây package thể hiện được ranh giới nghiệp vụ mà Spring Modulith có thể tự động khám phá và kiểm chứng trong ứng dụng modular monolith.
+When organizing packages by the direct sub-package convention, the package tree expresses business boundaries that Spring Modulith can automatically discover and verify in a modular monolith application.

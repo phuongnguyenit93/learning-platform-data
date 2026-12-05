@@ -1,23 +1,23 @@
-# Kiểm tra rò rỉ qua log correlation
+# Checking for leaks via log correlation
 
-> **Chương:** Bảo mật  
-> **Bối cảnh:** Spring Modulith giúp quan sát ranh giới application module và tương tác giữa các phần trong ứng dụng Spring Boot. Micrometer Tracing có thể đưa `traceId` và `spanId` vào MDC để log của nhiều module được tìm theo cùng một trace. Khả năng này rút ngắn thời gian điều tra, nhưng log correlation cũng có thể làm lộ dữ liệu nhạy cảm, mang dữ liệu không đáng tin cậy qua service boundary hoặc khiến log bị giả mạo. Bài này hướng dẫn thiết kế correlation an toàn và kiểm tra rò rỉ trong toàn bộ đường đi của log.
+> **Chapter:** Security  
+> **Context:** Spring Modulith helps observe application module boundaries and interactions between parts of a Spring Boot application. Micrometer Tracing can place `traceId` and `spanId` into MDC so logs across multiple modules can be searched under the same trace. This capability shortens investigation time, yet log correlation can also expose sensitive data, carry untrusted data across service boundaries, or allow log forging. This lesson explains how to design safe correlation and test for leaks across the entire log path.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách Spring Boot đưa `traceId` và `spanId` vào log correlation.
-2. Phân biệt trace context, baggage, correlation ID và danh tính đã xác thực.
-3. Xác định các điểm có thể rò rỉ secret, PII hoặc dữ liệu nghiệp vụ qua log.
-4. Ngăn log injection và giả mạo log entry từ dữ liệu đầu vào.
-5. Giữ MDC/context đúng khi request đi qua executor, async listener và Reactor.
-6. Thiết kế allowlist, redaction, quyền truy cập, retention và audit cho log pipeline.
-7. Kiểm thử rò rỉ bằng synthetic requests, log scanning và concurrent workloads.
+1. Explain how Spring Boot places `traceId` and `spanId` into log correlation.
+2. Distinguish trace context, baggage, correlation IDs, and authenticated identities.
+3. Identify points where secrets, PII, or business data can leak through logs.
+4. Prevent log injection and log entry forging from input data.
+5. Maintain accurate MDC/context when requests cross executors, async listeners, and Reactor.
+6. Design allowlisting, redaction, access control, retention, and auditing for the log pipeline.
+7. Test for leaks using synthetic requests, log scanning, and concurrent workloads.
 
-## 1. Log correlation giải quyết vấn đề gì?
+## 1. What problem does log correlation solve?
 
-Một request có thể đi qua nhiều module:
+A request may traverse multiple modules:
 
 ```text
 POST /orders
@@ -28,35 +28,35 @@ POST /orders
   -> inventory.OrderPlacedListener
 ```
 
-Mỗi module có thể ghi log ở thời điểm khác nhau. Nếu log không có thông tin liên kết, người vận hành phải tìm theo timestamp, thread hoặc nội dung message và dễ ghép nhầm các request chạy đồng thời.
+Each module may write logs at different times. Without linking metadata, operators must search by timestamp, thread, or message text and can easily mix up concurrent requests.
 
-Với Micrometer Tracing, Spring Boot có thể đưa `traceId` và `spanId` vào MDC. Log correlation ID mặc định được tạo từ hai giá trị đó, giúp:
+With Micrometer Tracing, Spring Boot can place `traceId` and `spanId` into MDC. The default log correlation ID is built from these two values, helping to:
 
-- Tìm các log thuộc cùng một trace.
-- Phân biệt từng span/operation trong trace.
-- Đối chiếu log với trace backend.
-- Theo dõi lời gọi qua module hoặc service boundary.
-- Điều tra lỗi async nếu context được truyền đúng.
+- Find logs belonging to the same trace.
+- Distinguish individual spans/operations within a trace.
+- Cross-reference logs with the trace backend.
+- Follow calls across module or service boundaries.
+- Investigate async failures when context is propagated properly.
 
-Ví dụ:
+Example:
 
 ```text
 2026-11-27 10:15:20.100 INFO [shop-service,4bf92f3577b34da6a3ce929d0e0e4736,00f067aa0ba902b7] orders.CheckoutService : Order accepted
 2026-11-27 10:15:20.125 INFO [shop-service,4bf92f3577b34da6a3ce929d0e0e4736,8a3f4e1c2d9b7a10] payments.PaymentService : Payment authorized
 ```
 
-Hai log có cùng `traceId` nhưng `spanId` khác nhau vì chúng thuộc hai span khác nhau. Đây là hành vi bình thường. Không yêu cầu toàn bộ log trong một trace phải có cùng cả hai giá trị.
+Both logs share the same `traceId` but have different `spanId` values because they belong to two different spans. This is normal behavior. Do not require every log in a trace to have the same pair of values.
 
-## 2. Spring Boot tạo correlation ID như thế nào?
+## 2. How does Spring Boot generate correlation IDs?
 
-Khi Micrometer Tracing được cấu hình, Spring Boot mặc định đưa correlation ID vào log. Correlation ID được tạo từ các giá trị MDC:
+When Micrometer Tracing is configured, Spring Boot includes a correlation ID in logs by default. The correlation ID is constructed from MDC values:
 
-- `traceId`: định danh trace.
-- `spanId`: định danh span hiện tại.
+- `traceId`: trace identifier.
+- `spanId`: current span identifier.
 
-Spring Boot 3.5 và 4.x có thể tùy chỉnh format bằng `logging.pattern.correlation`.
+Spring Boot 3.5 and 4.x can customize the format via `logging.pattern.correlation`.
 
-Ví dụ:
+Example:
 
 ```yaml
 logging:
@@ -65,148 +65,148 @@ logging:
   include-application-name: false
 ```
 
-Dấu cách ở cuối pattern giúp tách correlation ID khỏi tên logger trong format mặc định. Nếu pattern tùy chỉnh đã chứa application name thì có thể tắt trường application name mặc định để tránh lặp.
+The trailing space in the pattern separates the correlation ID from the logger name in the default format. If the custom pattern already includes the application name, disable the default application name field to avoid duplication.
 
-Nếu dùng tên MDC key tùy chỉnh, pattern phải tham chiếu đúng key thực tế. Một số cấu hình tracer/bridge có quy tắc MDC riêng; kiểm tra log output của phiên bản đang chạy thay vì giả định mọi implementation giống nhau.
+If using custom MDC key names, the pattern must reference the actual keys. Some tracer/bridge setups have their own MDC conventions; verify the log output of your running version rather than assuming all implementations behave identically.
 
-### 2.1. Correlation ID không phải access token
+### 2.1. A correlation ID is not an access token
 
-`traceId` và `spanId` là định danh phục vụ quan sát:
+`traceId` and `spanId` are observability identifiers:
 
-- Không chứng minh người gọi đã đăng nhập.
-- Không chứng minh quyền truy cập một resource.
-- Không thay thế session ID hoặc authentication principal.
-- Không nên dùng làm khóa cấp quyền hoặc quyết định nghiệp vụ.
+- They do not prove the caller is logged in.
+- They do not prove permission to access a resource.
+- They do not replace a session ID or authentication principal.
+- They must not be used as authorization keys or for business decisions.
 
-Một người biết `traceId` không vì thế có quyền xem trace hoặc log. Backend vẫn phải kiểm soát quyền truy cập theo user/team/tenant và chính sách dữ liệu.
+Knowing a `traceId` does not grant someone permission to view traces or logs. Backends must still enforce access control by user/team/tenant and data policy.
 
-### 2.2. Correlation ID có thể xuất hiện dù trace không được lưu
+### 2.2. Correlation IDs can appear even if a trace is not stored
 
-Sampling quyết định trace/span nào được record hoặc export. Log correlation và trace export là hai đường dữ liệu khác nhau. Tùy tracer và sampling configuration, log có thể có correlation ID nhưng trace không xuất hiện trong backend vì sampling hoặc export failure.
+Sampling decides which traces/spans are recorded or exported. Log correlation and trace export are two separate data paths. Depending on tracer and sampling configuration, logs may carry a correlation ID while the trace does not appear in the backend due to sampling or export failures.
 
-Ngược lại, một log không có correlation ID có thể đến từ startup/shutdown, scheduler hoặc code chạy ngoài trace scope. Không coi mọi log thiếu correlation ID là lỗi bảo mật; xác định log nào bắt buộc phải gắn context.
+Conversely, a log lacking a correlation ID may come from startup/shutdown, a scheduler, or code running outside a trace scope. Do not treat every log missing a correlation ID as a security bug; define which logs are required to carry context.
 
-## 3. Phân biệt trace context, baggage và correlation metadata
+## 3. Distinguishing trace context, baggage, and correlation metadata
 
-| Thành phần | Mục đích | Quy tắc bảo mật |
+| Component | Purpose | Security rule |
 | --- | --- | --- |
-| `traceId` | Liên kết các span trong một trace | Dùng để tìm kiếm, không dùng làm danh tính |
-| `spanId` | Xác định một operation/span | Không dùng làm credential hoặc authorization |
-| `traceparent` | Truyền trace ID, parent ID và flags qua boundary | Dữ liệu từ bên ngoài vẫn phải được coi là untrusted |
-| `tracestate` | Truyền vendor-specific trace state | Chỉ chấp nhận format/size phù hợp với propagator |
-| Baggage | Truyền key/value metadata qua nhiều service | Chỉ allowlist field; không chứa secret/PII |
-| Request/correlation ID riêng | Hỗ trợ tìm request trong log | Validate, giới hạn kích thước và phân biệt ID do client cung cấp |
-| Authenticated principal | Danh tính đã được security layer xác minh | Ghi theo chính sách audit riêng, không suy ra từ trace context |
+| `traceId` | Link spans within a trace | Use for search, not as identity |
+| `spanId` | Identify an operation/span | Do not use as credential or authorization |
+| `traceparent` | Propagate trace ID, parent ID, and flags across boundaries | External data must still be treated as untrusted |
+| `tracestate` | Propagate vendor-specific trace state | Accept only formats/sizes supported by the propagator |
+| Baggage | Propagate key/value metadata across services | Allowlist fields only; no secrets/PII |
+| Custom request/correlation ID | Aid finding requests in logs | Validate, bound size, and separate client-supplied IDs |
+| Authenticated principal | Identity verified by the security layer | Record per separate audit policy, do not infer from trace context |
 
-### 3.1. Không ghi toàn bộ baggage vào log
+### 3.1. Do not write all baggage to logs
 
-Baggage có thể được tự động truyền qua các HTTP request được instrument. Một field được thêm ở ingress có thể đến các service downstream hoặc third-party API.
+Baggage can be propagated automatically across instrumented HTTP requests. A field added at ingress can reach downstream services or third-party APIs.
 
-Không đưa các giá trị sau vào baggage:
+Do not place the following values into baggage:
 
-- Access token, API key, password hoặc session secret.
-- Email, số điện thoại, địa chỉ hoặc thông tin cá nhân không cần thiết.
-- Payment data hoặc nội dung request.
-- Customer ID/tenant ID nếu không có mục đích, căn cứ và kiểm soát phù hợp.
+- Access tokens, API keys, passwords, or session secrets.
+- Emails, phone numbers, addresses, or unnecessary personal data.
+- Payment data or request contents.
+- Customer IDs/tenant IDs without a valid purpose, legal basis, and controls.
 
-Chỉ truyền các field đã được duyệt và cần thiết cho telemetry. Baggage không có cơ chế integrity mặc định để chứng minh giá trị đến từ service đáng tin cậy. Không dùng baggage để quyết định quyền truy cập hoặc tin cậy một actor.
+Only propagate approved fields necessary for telemetry. Baggage has no built-in integrity mechanism proving a value came from a trusted service. Never use baggage to make access decisions or trust an actor.
 
-### 3.2. Trace context từ client là dữ liệu không đáng tin cậy
+### 3.2. Trace context from clients is untrusted data
 
-Request bên ngoài có thể gửi `traceparent`, `tracestate` hoặc correlation header riêng. Propagator kiểm tra cấu trúc theo format, nhưng việc header hợp lệ không chứng minh nguồn gửi đáng tin.
+External requests may send `traceparent`, `tracestate`, or custom correlation headers. Propagators validate format structure, yet a valid header format does not prove a trusted sender.
 
-Tại public ingress:
+At public ingress:
 
-- Chỉ chấp nhận propagation formats được hệ thống hỗ trợ.
-- Không log nguyên văn mọi header trace/baggage.
-- Không dùng trace ID do client gửi làm bằng chứng audit identity.
-- Đặt chính sách rõ ràng về việc tiếp tục remote trace context hay tạo trace mới ở ranh giới tin cậy.
-- Giới hạn kích thước và số lượng metadata được chuyển tiếp.
-- Không để sampled flag hoặc metadata bên ngoài làm vượt ngân sách telemetry mà không có kiểm soát.
+- Accept only propagation formats supported by your system.
+- Do not log arbitrary trace/baggage headers verbatim.
+- Do not use a client-sent trace ID as audit identity proof.
+- Establish an explicit policy on whether to continue a remote trace context or start a new trace at the trust boundary.
+- Cap the size and count of forwarded metadata.
+- Do not let external sampled flags or metadata exceed telemetry budgets uncontrolled.
 
-Nếu cần giữ correlation ID do client cung cấp, ghi nó thành trường riêng có tên thể hiện nguồn gốc, sau khi validate và giới hạn độ dài. Không ghi đè `traceId` nội bộ bằng một chuỗi tùy ý.
+If a client-supplied correlation ID must be kept, record it in a distinct field whose name reflects its origin, after validation and length bounding. Do not overwrite the internal `traceId` with an arbitrary string.
 
-## 4. Các đường rò rỉ thường gặp
+## 4. Common leak paths
 
-### 4.1. Log toàn bộ HTTP request/response
+### 4.1. Logging full HTTP requests/responses
 
-Các middleware, filter hoặc debug interceptor có thể ghi:
+Middleware, filters, or debug interceptors may log:
 
-- Authorization header.
-- Cookie và Set-Cookie.
+- Authorization headers.
+- Cookie and Set-Cookie headers.
 - Query parameters.
-- Request/response body.
-- Multipart upload metadata hoặc file path.
-- Exception message chứa input.
+- Request/response bodies.
+- Multipart upload metadata or file paths.
+- Exception messages containing input.
 
-Những trường này có thể chứa token, password, dữ liệu cá nhân, payment data hoặc nội dung nghiệp vụ. Không bật full request/response logging ở production như một cách mặc định để tăng khả năng correlation.
+These fields can contain tokens, passwords, personal data, payment data, or business contents. Do not enable full request/response logging in production as a default way to improve correlation.
 
-### 4.2. Log baggage hoặc MDC tùy biến
+### 4.2. Logging custom baggage or MDC
 
-Một field được đưa vào baggage hoặc MDC có thể xuất hiện trong nhiều log downstream. Nếu field chứa email, user ID, tenant secret hoặc token, một cấu hình correlation tiện lợi có thể mở rộng phạm vi rò rỉ sang nhiều service.
+A field placed into baggage or MDC can appear in many downstream logs. If the field contains an email, user ID, tenant secret, or token, a convenient correlation setting can expand the leak across multiple services.
 
-Kiểm tra cả:
+Check:
 
-- MDC keys do tracing bridge tạo.
-- MDC keys do ứng dụng thêm.
-- Baggage fields được đưa vào MDC.
+- MDC keys created by the tracing bridge.
+- MDC keys added by the application.
+- Baggage fields bridged into MDC.
 - Structured logging customizers.
-- Logging pattern/layout.
+- Logging patterns/layouts.
 
-### 4.3. Log exception và SQL
+### 4.3. Logging exceptions and SQL
 
-Stack trace có thể chứa:
+Stack traces may contain:
 
-- SQL query và bind parameters.
-- URL nội bộ hoặc connection string.
-- File path.
+- SQL queries and bind parameters.
+- Internal URLs or connection strings.
+- File paths.
 - Header/request metadata.
-- Exception message chứa dữ liệu đầu vào.
+- Exception messages containing input data.
 
-Không tự động coi stack trace là dữ liệu an toàn. Giữ thông tin cần chẩn đoán nhưng redaction/format ở nơi phù hợp; không ghi toàn bộ object hoặc request payload chỉ để có thêm ngữ cảnh.
+Do not assume stack traces are automatically safe data. Keep diagnostic information while redacting/formatting where appropriate; do not log entire objects or request payloads just for extra context.
 
-### 4.4. Log injection và log forging
+### 4.4. Log injection and log forging
 
-Nếu input có CR/LF hoặc ký tự điều khiển được ghép vào log text, attacker có thể tạo thêm dòng log giả hoặc làm sai cấu trúc sự kiện.
+If input containing CR/LF or control characters is concatenated into log text, attackers can inject fake log lines or corrupt event structure.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 logger.warn("Login failed for user " + username);
 ```
 
-Parameterized logging tốt hơn về cách giữ message template:
+Parameterized logging is better at preserving the message template:
 
 ```java
 logger.warn("Login failed for user {}", username);
 ```
 
-Nhưng placeholder không tự loại bỏ CR/LF hoặc ký tự điều khiển. Cần dùng structured logging encoder/layout escape giá trị đúng format, giới hạn độ dài và validate/sanitize field từ trust zone khác.
+However, placeholders do not automatically strip CR/LF or control characters. Use structured logging encoders/layouts that escape values properly for the format, cap length, and validate/sanitize fields from other trust zones.
 
-## 5. Thiết kế log an toàn
+## 5. Designing safe logs
 
-### 5.1. Dùng allowlist cho field
+### 5.1. Use a field allowlist
 
-Một log nghiệp vụ thường chỉ cần:
+A business log typically only needs:
 
-| Field | Ví dụ | Ghi chú |
+| Field | Example | Notes |
 | --- | --- | --- |
-| `timestamp` | Thời điểm UTC | Dùng timestamp nhất quán |
-| `service.name` | `shop-service` | Tên service cố định |
-| `module.identifier` | `orders` | Module ID hữu hạn |
-| `event.name` | `order.accepted` | Tên sự kiện ổn định |
-| `traceId` | Trace identifier | Dùng correlation khi có |
-| `spanId` | Span identifier | Có thể khác giữa các log trong cùng trace |
-| `actor.type` | `customer`, `service`, `admin` | Chỉ ghi loại actor nếu hữu ích |
-| `actor.ref` | Reference đã được phê duyệt | Không mặc định ghi email/username |
-| `result` | `success`, `denied`, `failed` | Giá trị hữu hạn |
-| `error.type` | Exception class/type đã chuẩn hóa | Tránh message động |
+| `timestamp` | UTC timestamp | Use consistent timestamps |
+| `service.name` | `shop-service` | Fixed service name |
+| `module.identifier` | `orders` | Bounded module ID |
+| `event.name` | `order.accepted` | Stable event name |
+| `traceId` | Trace identifier | Use for correlation when present |
+| `spanId` | Span identifier | May differ across logs in the same trace |
+| `actor.type` | `customer`, `service`, `admin` | Record actor type only if useful |
+| `actor.ref` | Approved reference | Do not log email/username by default |
+| `result` | `success`, `denied`, `failed` | Bounded values |
+| `error.type` | Standardized exception class/type | Avoid dynamic messages |
 
-Không đưa toàn bộ object domain vào log. Chọn từng field có mục đích vận hành hoặc audit rõ ràng.
+Do not dump entire domain objects into logs. Select individual fields with a clear operational or audit purpose.
 
-### 5.2. Ví dụ structured log
+### 5.2. Structured log example
 
-Với SLF4J 2 fluent API:
+With the SLF4J 2 fluent API:
 
 ```java
 log.atInfo()
@@ -217,9 +217,9 @@ log.atInfo()
     .log("Order accepted");
 ```
 
-Chọn JSON encoder/layout hỗ trợ structured key-value để giá trị được encode đúng định dạng. `safeOrderReference` cần là reference đã được duyệt, không phải dữ liệu nhạy cảm nguyên bản.
+Select a JSON encoder/layout supporting structured key-values so values are encoded properly. `safeOrderReference` should be an approved reference, not raw sensitive data.
 
-Ví dụ cấu hình structured console logging của Spring Boot ở phiên bản hỗ trợ:
+Example Spring Boot structured console logging configuration on supported versions:
 
 ```yaml
 logging:
@@ -228,34 +228,34 @@ logging:
       console: ecs
 ```
 
-Structured logging không tự redaction. Vẫn cần allowlist, data classification, giới hạn kích thước và kiểm tra output thực tế.
+Structured logging does not perform redaction automatically. You still need allowlists, data classification, size limits, and inspection of actual output.
 
-### 5.3. Không log các trường sau
+### 5.3. Do not log the following fields
 
-- Password, access token, refresh token, API key, private key.
-- Authorization, Cookie, Set-Cookie hoặc session secret.
-- Payment card data và bank credentials.
-- Request/response body chứa dữ liệu khách hàng.
-- Email, phone, address hoặc government identifier nếu không có căn cứ và kiểm soát.
-- SQL bind values, connection strings hoặc secret trong exception.
-- Toàn bộ baggage hoặc toàn bộ request headers.
+- Passwords, access tokens, refresh tokens, API keys, private keys.
+- `Authorization`, `Cookie`, `Set-Cookie`, or session secrets.
+- Payment card data and bank credentials.
+- Request/response bodies containing customer data.
+- Emails, phone numbers, addresses, or government identifiers without proper justification and controls.
+- SQL bind values, connection strings, or secrets inside exceptions.
+- Full baggage or full request headers.
 
-Nếu cần liên kết với actor hoặc customer, dùng reference đã được pseudonymize/approve theo chính sách dữ liệu. Không tự băm một giá trị nhạy cảm rồi mặc định nó vô danh; giá trị băm ổn định vẫn có thể liên kết một cá nhân qua nhiều hệ thống.
+If linking to an actor or customer is necessary, use an approved/pseudonymized reference per data policy. Do not simply hash a sensitive value and assume it is anonymous; stable hashes can still link an individual across multiple systems.
 
-## 6. Context propagation và nguy cơ MDC bị rò giữa request
+## 6. Context propagation and the risk of MDC leaking across requests
 
-Spring Boot/Micrometer quản lý trace scope và MDC correlation. Khi code chuyển sang thread khác, context có thể không được truyền nếu executor/callback không hỗ trợ propagation.
+Spring Boot/Micrometer manages trace scopes and MDC correlation. When code hops to another thread, context may not propagate if the executor/callback does not support propagation.
 
-Có hai lỗi cần phân biệt:
+Distinguish two bugs:
 
-1. **Context bị mất:** log trong worker thiếu `traceId`/`spanId`.
-2. **Context bị rò:** worker thread tái sử dụng còn giữ MDC của request trước và log request mới dưới correlation ID sai.
+1. **Lost context:** logs in a worker lack `traceId`/`spanId`.
+2. **Leaked context:** a reused worker thread retains MDC from a prior request and logs a new request under the wrong correlation ID.
 
-Lỗi thứ hai nghiêm trọng hơn vì có thể gắn log của user A vào trace của user B, làm sai điều tra và có thể tiết lộ quan hệ hoạt động.
+The second bug is more severe because it can attach User A's logs to User B's trace, misleading investigations and potentially exposing activity relationships.
 
-### 6.1. Dùng context propagation cho executor
+### 6.1. Use context propagation for executors
 
-Với Spring Framework hỗ trợ `ContextPropagatingTaskDecorator`, có thể cấu hình executor:
+With Spring Framework supporting `ContextPropagatingTaskDecorator`, you can configure an executor:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -281,326 +281,326 @@ class AsyncConfiguration {
 }
 ```
 
-Gắn đúng executor cho `@Async` hoặc task submission đang cần propagation. Kiểm tra Spring Framework/Micrometer Context Propagation version và các `ThreadLocalAccessor` được đăng ký trong ứng dụng.
+Attach the right executor to `@Async` or task submissions needing propagation. Verify your Spring Framework/Micrometer Context Propagation version and the `ThreadLocalAccessor` implementations registered in the application.
 
-Không tự sao chép toàn bộ MDC vào thread pool bằng một map rồi quên khôi phục giá trị trước đó. Thread pool tái sử dụng thread; mọi context scope cần được đóng/khôi phục ngay cả khi task ném exception.
+Do not manually copy the entire MDC map into a thread pool and forget to restore previous values. Thread pools reuse threads; every context scope must be closed/restored even when a task throws an exception.
 
-### 6.2. Spring Modulith async listener
+### 6.2. Spring Modulith async listeners
 
-`@ApplicationModuleListener` có semantics bất đồng bộ và transaction riêng theo cấu hình Spring Modulith. Không mặc định rằng log trong listener luôn mang cùng trace context với event publisher.
+`@ApplicationModuleListener` has asynchronous semantics and its own transaction per Spring Modulith configuration. Do not assume logs inside a listener always carry the same trace context as the event publisher.
 
-Xác định rõ:
+Clarify:
 
-- Listener có được kỳ vọng kế thừa trace context không?
-- Executor/dispatcher nào thực thi listener?
-- Context có được capture khi submit và restore khi chạy không?
-- Listener có thể chạy lại sau restart/retry không?
-- Nếu trace tách riêng, log có metadata an toàn để liên hệ với publication/event không?
+- Is the listener expected to inherit trace context?
+- Which executor/dispatcher runs the listener?
+- Is context captured at submission and restored during execution?
+- Can the listener re-run after restart/retry?
+- If traces are separate, do logs carry safe metadata to relate back to the publication/event?
 
-Không dùng raw event payload hoặc dữ liệu nhạy cảm làm correlation metadata chỉ để ghép log publisher và listener.
+Do not use raw event payloads or sensitive data as correlation metadata merely to join publisher and listener logs.
 
-### 6.3. Reactor và callback
+### 6.3. Reactor and callbacks
 
-Reactor dùng Reactor Context; MDC dựa trên ThreadLocal. Khi chuyển scheduler hoặc kết hợp callback với executor, context cần cơ chế propagation phù hợp. Kiểm tra:
+Reactor uses Reactor Context; MDC is ThreadLocal-based. When switching schedulers or combining callbacks with executors, context needs appropriate propagation mechanisms. Verify:
 
-- Automatic/context-propagation mode của stack đang dùng.
-- Custom callback có capture/restore context đúng không.
-- Log trước và sau `publishOn`/`subscribeOn` có correlation đúng không.
-- Context có bị giữ lại sau khi reactive chain kết thúc không.
+- Automatic/context-propagation mode of your stack.
+- Whether custom callbacks capture/restore context properly.
+- Whether logs before and after `publishOn`/`subscribeOn` correlate accurately.
+- Whether context lingers after a reactive chain completes.
 
-Không kết luận propagation hoạt động chỉ vì log ở thread HTTP có correlation ID.
+Do not conclude propagation works solely because logs on the HTTP thread carry a correlation ID.
 
-## 7. Trust boundary khi nhận correlation headers
+## 7. Trust boundaries when receiving correlation headers
 
 ### 7.1. W3C Trace Context
 
-Header `traceparent` truyền trace ID, parent span ID và trace flags. Propagator xử lý format chuẩn, nhưng trace context vẫn là metadata do một process khác cung cấp.
+The `traceparent` header carries trace ID, parent span ID, and trace flags. Propagators parse the standard format, yet trace context remains metadata supplied by another process.
 
-Ở gateway/public ingress:
+At gateways/public ingress:
 
-- Validate và parse theo propagator chuẩn.
-- Giới hạn số lượng và kích thước header.
-- Không ghi nguyên văn giá trị lỗi vào log.
-- Không dùng trace ID để xác thực actor.
-- Không cho phép baggage tùy ý đi xuyên tới mọi downstream service.
-- Quyết định rõ remote parent nào được tin cậy và chính sách sampling tương ứng.
+- Validate and parse using a standard propagator.
+- Limit header count and size.
+- Do not log raw malformed values verbatim.
+- Do not use trace IDs to authenticate actors.
+- Do not let arbitrary baggage flow through to every downstream service.
+- Decide explicitly which remote parents are trusted and set sampling policies accordingly.
 
-### 7.2. Correlation header riêng
+### 7.2. Custom correlation headers
 
-Nếu ứng dụng nhận `X-Correlation-ID`:
+If the application receives `X-Correlation-ID`:
 
-1. Xác định nguồn gửi có đáng tin không.
-2. Validate charset và độ dài.
-3. Loại CR, LF và ký tự điều khiển.
-4. Giữ tên trường riêng, ví dụ `client.correlation_id`.
-5. Không dùng giá trị này thay cho trace ID hoặc authenticated principal.
-6. Không phản chiếu nguyên văn giá trị không hợp lệ vào response/log.
+1. Determine whether the sender is trusted.
+2. Validate charset and length.
+3. Strip CR, LF, and control characters.
+4. Keep a distinct field name, e.g. `client.correlation_id`.
+5. Never use this value in place of trace ID or authenticated principal.
+6. Never reflect invalid raw values verbatim into responses/logs.
 
-Nếu cần ID nội bộ để truy vết request, tạo ID ở ingress bằng generator phù hợp và giữ nó tách biệt với giá trị client gửi.
+If an internal ID is needed to trace requests, generate it at ingress with a suitable generator and keep it separate from client-supplied values.
 
 ### 7.3. Baggage forwarding
 
-Baggage có thể được instrumentation tự động gửi qua HTTP. Trước khi bật remote baggage fields:
+Baggage can be automatically sent over HTTP by instrumentation. Before enabling remote baggage fields:
 
-- Xác định service nào nhận từng field.
-- Kiểm tra có third-party API hoặc trust boundary nào trong đường đi.
-- Chỉ allowlist key và value cần thiết.
-- Không đưa secret, credential hoặc PII vào baggage.
-- Đặt giới hạn kích thước và số field.
-- Kiểm tra log/trace downstream để bảo đảm không có field ngoài ý muốn.
+- Identify which services receive each field.
+- Check whether any third-party APIs or trust boundaries lie on the path.
+- Allowlist only necessary keys and values.
+- Never put secrets, credentials, or PII into baggage.
+- Set limits on field size and count.
+- Inspect downstream logs/traces to ensure no unintended fields appear.
 
-Không dùng baggage làm nơi truyền authorization, tenant permissions hoặc quyết định policy.
+Never use baggage to carry authorization, tenant permissions, or policy decisions.
 
-## 8. Kiểm tra log correlation có làm lộ dữ liệu không
+## 8. Checking whether log correlation leaks data
 
-Một quy trình kiểm tra cần xem cả source code, log output và log pipeline.
+A verification process must inspect source code, log output, and the log pipeline.
 
-### 8.1. Kiểm tra source/configuration
+### 8.1. Inspect source/configuration
 
-Tìm các điểm:
+Look for:
 
-- `logger.info/debug/warn/error` có ghi request, response hoặc domain object không.
-- Logging filters/interceptors có ghi headers/body không.
-- Có custom MDC fields hoặc baggage correlation fields không.
-- Có exception handler log `exception.getMessage()` chứa input không.
-- Có SQL logging hoặc bind parameter logging trong production không.
-- Có log pattern/JSON customizer thêm toàn bộ MDC không.
-- Có async executor nào không propagate/restore context không.
+- `logger.info/debug/warn/error` logging requests, responses, or domain objects.
+- Logging filters/interceptors logging headers/bodies.
+- Custom MDC fields or baggage correlation fields.
+- Exception handlers logging `exception.getMessage()` containing input.
+- SQL logging or bind parameter logging enabled in production.
+- Log patterns/JSON customizers dumping the entire MDC.
+- Async executors failing to propagate/restore context.
 
-Đặc biệt kiểm tra cấu hình debug được bật tạm thời trong incident và chưa được tắt sau đó.
+Pay special attention to debug configurations turned on temporarily during an incident and left enabled afterward.
 
-### 8.2. Kiểm tra output log thực tế
+### 8.2. Inspect actual log output
 
-Gửi một request synthetic có:
+Send a synthetic request containing:
 
-- Trace context hợp lệ.
-- Một baggage field giả đã được allowlist.
-- Một giá trị input chứa CR/LF và ký tự điều khiển.
-- Một chuỗi dài vượt giới hạn dự kiến.
-- Marker giả đại diện cho token/email/password (không dùng secret thật).
+- Valid trace context.
+- A fake allowlisted baggage field.
+- An input value containing CR/LF and control characters.
+- A long string exceeding expected limits.
+- Fake markers representing token/email/password (do not use real secrets).
 
-Sau đó kiểm tra:
+Then verify:
 
-- Log record vẫn là một sự kiện có cấu trúc hợp lệ.
-- Giá trị điều khiển được encode/sanitize.
-- Không có marker nhạy cảm trong log output.
-- Correlation ID đúng trace/span của request.
-- Không có log từ request khác gắn nhầm context.
-- Baggage không xuất hiện ở service không được phép nhận.
+- Log records remain valid structured events.
+- Control characters are encoded/sanitized.
+- No sensitive markers appear in log output.
+- Correlation ID matches the request's trace/span.
+- No logs from other requests carry the wrong context.
+- Baggage does not appear in services not permitted to receive it.
 
-### 8.3. Kiểm tra song song để phát hiện MDC bleed
+### 8.3. Concurrent testing to detect MDC bleed
 
-Chạy đồng thời hai request với trace ID khác nhau và buộc chúng dùng chung executor thread pool. Ghi log tại:
+Run two concurrent requests with different trace IDs and force them onto a shared executor thread pool. Log at:
 
-- Trước khi submit task.
-- Đầu task.
-- Sau một async boundary.
-- Trong finally/completion path.
-- Ở task kế tiếp trên thread có thể được tái sử dụng.
+- Before submitting the task.
+- At the start of the task.
+- After an async boundary.
+- Inside finally/completion paths.
+- In the next task on a thread that may be reused.
 
-Kết quả mong đợi:
+Expected results:
 
-- Mỗi log có context của đúng request/task.
-- Không log nào của request A xuất hiện dưới trace ID của request B.
-- Task độc lập không mang MDC cũ.
-- Sau exception/cancellation, context được restore.
+- Every log carries the context of the right request/task.
+- No log from Request A appears under Request B's trace ID.
+- Independent tasks do not inherit stale MDC.
+- After exceptions/cancellation, context is restored.
 
-Lặp lại test với task thành công, ném exception, timeout và cancellation.
+Repeat the test with successful tasks, thrown exceptions, timeouts, and cancellations.
 
-## 9. Redaction và data minimization
+## 9. Redaction and data minimization
 
-### 9.1. Redact tại nguồn
+### 9.1. Redact at the source
 
-Ưu tiên không tạo log chứa secret/PII. Redaction tại Collector là lớp phòng thủ bổ sung, vì dữ liệu có thể đã đi qua:
+Prefer not generating logs containing secrets/PII at all. Redaction at the Collector is an additional defense layer, because data may already have passed through:
 
 - Application memory.
-- Async log queue.
+- Async log queues.
 - stdout/container runtime.
-- Local agent hoặc sidecar.
+- Local agents or sidecars.
 - Network transport.
-- Collector processor.
+- Collector processors.
 
-Nếu dữ liệu bị cấm đã được ghi ở ứng dụng, redact sau đó không làm cho việc thu thập ban đầu trở nên an toàn.
+If forbidden data was already written in the application, redacting it later does not make the initial collection safe.
 
 ### 9.2. Redaction policy
 
-| Trường | Hành động |
+| Field | Action |
 | --- | --- |
-| Authorization/Cookie | Loại bỏ hoàn toàn |
-| Password/API key/token | Loại bỏ hoàn toàn; không chỉ mask một phần nếu không cần |
-| Request/response body | Không ghi mặc định |
-| Email/phone/address | Loại bỏ hoặc pseudonymize theo policy được duyệt |
-| SQL bind parameters | Tắt hoặc redact |
-| Exception message | Chuẩn hóa; không đưa input nhạy cảm vào message |
-| Trace ID/span ID | Giữ để correlation theo access policy |
-| Module ID/event name | Giữ nếu là metadata kỹ thuật được phép |
+| Authorization/Cookie | Remove completely |
+| Password/API key/token | Remove completely; do not merely mask partially unless required |
+| Request/response body | Do not log by default |
+| Email/phone/address | Remove or pseudonymize per approved policy |
+| SQL bind parameters | Disable or redact |
+| Exception message | Standardize; do not put sensitive input into messages |
+| Trace ID/span ID | Keep for correlation per access policy |
+| Module ID/event name | Keep if permitted technical metadata |
 
-### 9.3. Không coi masking là anonymization
+### 9.3. Do not treat masking as anonymization
 
-Mask một phần email hoặc hash customer ID vẫn có thể cho phép liên kết người dùng giữa nhiều log. Đánh giá khả năng re-identification và quyền truy cập của log store. Chỉ giữ định danh khi có mục đích, căn cứ và thời hạn cụ thể.
+Partially masking an email or hashing a customer ID can still allow linking a user across logs. Evaluate re-identification risk and log store access permissions. Retain identifiers only when there is a specific purpose, basis, and retention period.
 
-## 10. Bảo vệ log pipeline
+## 10. Protecting the log pipeline
 
-### 10.1. Quyền truy cập
+### 10.1. Access permissions
 
-Log có thể tiết lộ cấu trúc module, tên service, nội bộ hạ tầng và hoạt động người dùng. Giới hạn:
+Logs can reveal module structure, service names, infrastructure internals, and user activity. Restrict:
 
-- Ai được tìm kiếm log production.
-- Ai được xem raw headers/exception details nếu có.
-- Ai được export/download log.
-- Ai được thay đổi retention hoặc logging level.
-- Ai được đọc audit/security logs.
+- Who can search production logs.
+- Who can view raw headers/exception details if present.
+- Who can export/download logs.
+- Who can modify retention or logging levels.
+- Who can read audit/security logs.
 
-Tách quyền đọc, ghi, quản trị và xóa. Ghi audit access cho các thao tác tìm kiếm/export nhạy cảm theo chính sách của tổ chức.
+Separate read, write, administrative, and delete permissions. Record access audits for sensitive searches/exports per organizational policy.
 
-### 10.2. Bảo vệ khi truyền và lưu
+### 10.2. Protecting transit and storage
 
-- Dùng TLS cho log transport qua mạng không tin cậy.
-- Mã hóa at rest theo khả năng của backend.
-- Giới hạn quyền trên file/stdout collection và log store.
-- Bảo vệ log khỏi sửa/xóa trái phép.
-- Theo dõi log pipeline bị dừng hoặc mất kết nối.
-- Đồng bộ thời gian giữa các service/host.
-- Giới hạn queue/disk để log flood không gây cạn tài nguyên ứng dụng.
+- Use TLS for log transport over untrusted networks.
+- Encrypt at rest per backend capabilities.
+- Restrict permissions on log files/stdout collection and log stores.
+- Protect logs against unauthorized modification/deletion.
+- Monitor stalled or disconnected log pipelines.
+- Synchronize clocks across services/hosts.
+- Bound queues/disk so log floods cannot exhaust application resources.
 
-### 10.3. Retention và disposal
+### 10.3. Retention and disposal
 
-Ghi retention riêng cho application logs, security audit logs, traces và bản sao/backup. Không giữ log lâu hơn mức cần thiết, đồng thời không xóa trước thời hạn phải giữ theo policy. Xác định cách xử lý khi có yêu cầu xóa dữ liệu và cách lifecycle áp dụng cho backup/export.
+Set separate retention for application logs, security audit logs, traces, and copies/backups. Do not keep logs longer than needed, nor delete them before mandatory policy retention expires. Define how data deletion requests are handled and how lifecycles apply to backups/exports.
 
-### 10.4. Logging failure
+### 10.4. Logging failures
 
-Không để lỗi log pipeline vô tình làm lộ thông tin qua fallback console hoặc exception. Đối với log vận hành thông thường, thường cần tránh làm hỏng business request khi backend log tạm thời lỗi; với security audit events bắt buộc, cần chính sách durability/availability riêng. Quyết định fail-open hay fail-closed phải dựa trên loại sự kiện và yêu cầu nghiệp vụ, không dùng một quy tắc cho mọi log.
+Do not let log pipeline failures accidentally leak information via fallback console output or exceptions. For routine operational logs, usually avoid failing business requests when the log backend is temporarily down; for mandatory security audit events, establish dedicated durability/availability policies. Decide fail-open vs. fail-closed based on event type and business requirements rather than applying one rule to all logs.
 
-## 11. Phân biệt correlation logs và security audit logs
+## 11. Distinguishing correlation logs and security audit logs
 
-Correlation giúp tìm các dòng log cùng trace; audit log ghi lại actor, action, object và outcome theo yêu cầu kiểm toán.
+Correlation helps find log lines belonging to the same trace; audit logs record actor, action, object, and outcome for auditing requirements.
 
-| Tiêu chí | Operational correlation log | Security audit log |
+| Criterion | Operational correlation log | Security audit log |
 | --- | --- | --- |
-| Mục tiêu | Debug và theo dõi request | Ghi nhận sự kiện bảo mật/hoạt động có trách nhiệm |
-| Trace ID | Hữu ích để nối log/trace | Trường bổ sung, không phải bằng chứng actor |
-| Actor identity | Có thể không cần | Cần danh tính đã được xác minh theo policy |
-| Action/result | Mô tả xử lý kỹ thuật | Ghi rõ hành động và kết quả được kiểm soát |
-| Retention/access | Theo log operations policy | Theo audit/security policy riêng |
-| Integrity | Bảo vệ log store | Có thể cần kiểm soát chống sửa/xóa và audit access chặt hơn |
+| Goal | Debug and trace requests | Record security/accountability events |
+| Trace ID | Useful to link logs/traces | Supplementary field, not actor proof |
+| Actor identity | May be unnecessary | Requires verified identity per policy |
+| Action/result | Technical processing description | Records controlled action and outcome |
+| Retention/access | Per log operations policy | Per separate audit/security policy |
+| Integrity | Protect the log store | May require stricter tamper-evidence and audit access controls |
 
-Ví dụ audit event nên ghi actor reference đã được xác thực, action, resource reference an toàn, outcome và timestamp. Không suy ra actor từ `traceId`, baggage hoặc correlation header.
+For example, audit events should record verified actor reference, action, safe resource reference, outcome, and timestamp. Never infer the actor from `traceId`, baggage, or correlation headers.
 
-## 12. Runbook khi phát hiện rò rỉ qua log correlation
+## 12. Runbook when a leak is detected via log correlation
 
-### Bước 1 — Khoanh vùng dữ liệu
+### Step 1 — Contain data scope
 
-- Xác định field bị lộ: token, PII, baggage, request body hay correlation metadata.
-- Xác định service/module, môi trường và thời gian bắt đầu.
-- Kiểm tra log có bị chuyển tiếp tới third-party hoặc tenant khác không.
-- Xác định các index, archive, backup và export có chứa dữ liệu.
+- Identify the leaked field: token, PII, baggage, request body, or correlation metadata.
+- Identify the service/module, environment, and start time.
+- Check whether logs were forwarded to third parties or other tenants.
+- Identify indexes, archives, backups, and exports holding the data.
 
-### Bước 2 — Ngăn phát sinh thêm
+### Step 2 — Stop further generation
 
-- Tắt hoặc sửa đúng logger/filter/customizer gây rò.
-- Loại field khỏi baggage propagation nếu không cần.
-- Chặn request/response body logging ở production.
-- Redact field tại nguồn và kiểm tra structured encoder.
-- Giới hạn quyền truy cập log store trong khi xử lý.
+- Disable or fix the offending logger/filter/customizer.
+- Remove fields from baggage propagation if unnecessary.
+- Block request/response body logging in production.
+- Redact fields at the source and verify structured encoders.
+- Restrict log store access while remediating.
 
-### Bước 3 — Đánh giá phạm vi bản sao
+### Step 3 — Assess copy scope
 
-- Tìm các bản log trong central store, sidecar, archive và backup.
-- Xác định thời hạn retention và quy trình purge phù hợp.
-- Kiểm tra quyền truy cập/download đã xảy ra.
-- Nếu secret/credential bị lộ, kích hoạt quy trình rotation/revocation tương ứng.
-- Nếu dữ liệu cá nhân bị lộ, chuyển theo quy trình incident/privacy của tổ chức.
+- Locate log copies in central stores, sidecars, archives, and backups.
+- Determine retention periods and appropriate purge procedures.
+- Audit who accessed or downloaded the logs.
+- If secrets/credentials were leaked, trigger rotation/revocation workflows.
+- If personal data was leaked, escalate per organizational incident/privacy workflows.
 
-Không đưa lại giá trị secret hoặc PII vào ticket/chat chỉ để minh họa bằng chứng. Dùng record ID, field name và redacted sample.
+Never paste leaked secret values or PII back into tickets/chat just to show evidence. Use record IDs, field names, and redacted samples.
 
-### Bước 4 — Xác minh sửa lỗi
+### Step 4 — Verify the fix
 
-- Chạy synthetic request có marker giả.
-- Kiểm tra log output và downstream baggage.
-- Chạy concurrent async test để tìm MDC bleed.
-- Quét log mới theo pattern nhạy cảm đã được phê duyệt.
-- Kiểm tra log pipeline vẫn nhận security events cần thiết.
-- Lưu cấu hình/version, kết quả kiểm tra và owner xác nhận.
+- Run synthetic requests containing fake markers.
+- Check log output and downstream baggage.
+- Run concurrent async tests to detect MDC bleed.
+- Scan new logs against approved sensitive patterns.
+- Confirm the log pipeline still receives required security events.
+- Record configuration/version, test results, and owner sign-off.
 
-## 13. Ví dụ checklist review code
+## 13. Example code review checklist
 
-Khi review thay đổi liên quan logging/tracing:
+When reviewing logging/tracing changes:
 
-- [ ] Message template cố định; không nối chuỗi input trực tiếp.
-- [ ] Không log authorization, cookie, token, password hoặc request body.
-- [ ] Không serialize toàn bộ domain object vào log.
-- [ ] Field có nguồn từ client đã validate, giới hạn kích thước và encode.
-- [ ] Structured logging encoder escape CR/LF/control characters.
-- [ ] MDC chỉ chứa field allowlist.
-- [ ] Baggage chỉ chứa key/value đã được duyệt.
-- [ ] Trace/correlation ID không được dùng làm identity hoặc authorization.
-- [ ] Executor/async listener/Reactive flow đã kiểm tra context propagation.
-- [ ] Context scope được restore sau success, exception, timeout và cancellation.
-- [ ] Log access, transport, retention và export phù hợp policy.
-- [ ] Có test phát hiện leakage và log injection.
+- [ ] Message templates are fixed; never concatenate raw input strings.
+- [ ] Never log authorization, cookies, tokens, passwords, or request bodies.
+- [ ] Never serialize entire domain objects into logs.
+- [ ] Client-sourced fields are validated, length-bounded, and encoded.
+- [ ] Structured logging encoders escape CR/LF/control characters.
+- [ ] MDC contains only allowlisted fields.
+- [ ] Baggage contains only approved keys/values.
+- [ ] Trace/correlation IDs are never used as identity or authorization.
+- [ ] Executors/async listeners/Reactive flows have verified context propagation.
+- [ ] Context scopes are restored after success, exceptions, timeouts, and cancellations.
+- [ ] Log access, transport, retention, and exports comply with policy.
+- [ ] Tests exist to detect leakage and log injection.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-**Câu 1.** Hai log có cùng `traceId` nhưng `spanId` khác nhau. Điều này có phải lỗi correlation không?
+**Question 1.** Two logs share the same `traceId` but have different `spanId` values. Is this a correlation bug?
 
-**Câu 2.** Một request có `traceparent` hợp lệ. Có thể tin rằng người gửi là service nội bộ không? Vì sao?
+**Question 2.** A request carries a valid `traceparent`. Can we trust that the sender is an internal service? Why?
 
-**Câu 3.** Vì sao không nên đưa email hoặc access token vào baggage rồi cấu hình để baggage xuất hiện trong MDC?
+**Question 3.** Why should emails or access tokens not be placed in baggage and configured to appear in MDC?
 
-**Câu 4.** Parameterized logging có ngăn hoàn toàn log injection bằng CR/LF không?
+**Question 4.** Does parameterized logging completely prevent CR/LF log injection?
 
-**Câu 5.** Một async worker không có correlation ID. Cần kiểm tra những điểm nào trước khi kết luận có lỗi?
+**Question 5.** An async worker lacks a correlation ID. What should you check before concluding there is a bug?
 
-**Câu 6.** Một log của request A xuất hiện với trace ID của request B trên thread pool dùng chung. Đây là loại lỗi gì và cần test thêm điều gì?
+**Question 6.** A log from Request A appears with Request B's trace ID on a shared thread pool. What kind of bug is this and what extra tests are needed?
 
-**Câu 7.** Vì sao trace ID không thể thay thế actor identity trong security audit log?
+**Question 7.** Why can a trace ID not replace actor identity in a security audit log?
 
-**Câu 8.** Redaction tại Collector có đủ nếu application đã ghi token vào stdout không?
+**Question 8.** Is redaction at the Collector sufficient if the application already writes tokens to stdout?
 
-**Câu 9.** Sampling loại trace khỏi backend. Điều đó có nhất thiết có nghĩa log correlation ID cũng biến mất không?
+**Question 9.** Sampling drops a trace from the backend. Does that necessarily mean the log correlation ID also disappears?
 
-### Gợi ý đáp án
+### Answer hints
 
-1. Không. Các operation khác nhau trong cùng trace thường có span ID riêng; điều quan trọng là trace ID liên kết đúng và quan hệ span được tạo đúng.
-2. Không. Header có thể đến từ client bên ngoài; format hợp lệ không chứng minh nguồn gửi hoặc danh tính.
-3. Baggage có thể được tự động truyền tới downstream/third-party và có thể xuất hiện trong log; token/email tạo rủi ro lộ bí mật và dữ liệu cá nhân.
-4. Không. Placeholder giữ template nhưng không tự sanitize CR/LF; cần structured encoder, validation và giới hạn kích thước.
-5. Kiểm tra task có được kỳ vọng nhận context không, executor được dùng, context capture/restore, async listener semantics và Reactor/callback boundary.
-6. Đây là MDC/context bleed hoặc stale ThreadLocal. Test concurrent requests, thread reuse, exception, cancellation và cleanup/restore.
-7. Trace ID chỉ là correlation metadata; nó không xác minh principal, authentication hoặc quyền truy cập.
-8. Không. Dữ liệu đã đi qua process, stdout và có thể local buffer/agent trước Collector; phải ngăn hoặc redact tại nguồn.
-9. Không nhất thiết. Log correlation và trace export là hai pipeline; tùy tracer/sampling configuration, MDC IDs vẫn có thể được ghi trong log dù trace không được lưu.
+1. No. Different operations within the same trace normally have their own span IDs; what matters is that the trace ID links properly and span relationships are constructed accurately.
+2. No. The header can come from an external client; valid format does not prove origin or identity.
+3. Baggage can be automatically forwarded to downstream/third-party services and appear in logs; tokens/emails create secret and personal data exposure risks.
+4. No. Placeholders preserve templates but do not automatically sanitize CR/LF; structured encoders, validation, and length bounds are needed.
+5. Check whether the task is expected to receive context, which executor is used, context capture/restore, async listener semantics, and Reactor/callback boundaries.
+6. This is MDC/context bleed or stale ThreadLocal state. Test concurrent requests, thread reuse, exceptions, cancellations, and cleanup/restore.
+7. Trace ID is only correlation metadata; it does not verify the principal, authentication, or access rights.
+8. No. Data has already passed through the process, stdout, and possibly local buffers/agents before the Collector; prevent or redact at the source.
+9. Not necessarily. Log correlation and trace export are two pipelines; depending on tracer/sampling configuration, MDC IDs may still be written to logs even when the trace is not stored.
 
-## 15. Checklist kiểm tra rò rỉ qua log correlation
+## 15. Checklist for checking leaks via log correlation
 
-- [ ] Đã xác nhận Spring Boot/Micrometer Tracing version và MDC key names.
-- [ ] Đã kiểm tra log correlation format thực tế.
-- [ ] Trace ID và span ID chỉ dùng cho correlation, không dùng làm credential/identity.
-- [ ] Không log toàn bộ request/response headers hoặc body.
-- [ ] Không log Authorization, Cookie, token, password, API key hoặc payment data.
-- [ ] Baggage được allowlist và không mang secret/PII không cần thiết.
-- [ ] Correlation header từ client được validate, giới hạn và ghi tách nguồn.
-- [ ] Structured logging encoder escape CR/LF/control characters.
-- [ ] Input logged được giới hạn độ dài và không thể tạo log record giả.
-- [ ] MDC/context được truyền đúng qua executor, async listener và Reactor.
-- [ ] Không có MDC bleed giữa hai request chạy đồng thời.
-- [ ] Redaction được thực hiện tại nguồn; Collector chỉ là lớp bảo vệ bổ sung.
-- [ ] Log store có access control, secure transport, retention và audit.
-- [ ] Đã thử synthetic leakage markers và kiểm tra log output/downstream.
-- [ ] Đã có runbook xử lý leakage, rotation/revocation và purge bản sao.
+- [ ] Confirmed Spring Boot/Micrometer Tracing version and MDC key names.
+- [ ] Verified the actual log correlation format.
+- [ ] Trace ID and span ID used strictly for correlation, never as credentials/identity.
+- [ ] Never log full request/response headers or bodies.
+- [ ] Never log Authorization, Cookie, tokens, passwords, API keys, or payment data.
+- [ ] Baggage is allowlisted and carries no unnecessary secrets/PII.
+- [ ] Client correlation headers are validated, bounded, and recorded with separate origin naming.
+- [ ] Structured logging encoder escapes CR/LF/control characters.
+- [ ] Logged input is length-bounded and cannot forge log records.
+- [ ] MDC/context propagates properly across executors, async listeners, and Reactor.
+- [ ] No MDC bleed across concurrent requests.
+- [ ] Redaction occurs at the source; Collector is only an extra defense layer.
+- [ ] Log stores have access controls, secure transport, retention, and auditing.
+- [ ] Tested synthetic leakage markers and inspected log output/downstream services.
+- [ ] Runbook exists for handling leaks, rotation/revocation, and copy purging.
 
-## 16. Ghi nhớ
+## 16. Key takeaways
 
-Log correlation của Spring Boot/Micrometer Tracing thường dùng `traceId` và `spanId` trong MDC. Các ID này giúp liên kết log với trace, nhưng không xác minh danh tính hay quyền truy cập. Baggage và correlation headers có thể đến từ bên ngoài, được truyền qua nhiều service và xuất hiện trong log; chỉ allowlist metadata cần thiết, không đưa secret/PII vào đó.
+Spring Boot/Micrometer Tracing log correlation typically uses `traceId` and `spanId` in MDC. These IDs link logs to traces, but they do not verify identity or permissions. Baggage and correlation headers can originate externally, travel across many services, and appear in logs; allowlist only necessary metadata and never put secrets/PII inside them.
 
-Ngăn rò rỉ tại nguồn: không log credentials, request/response body hoặc toàn bộ domain object; dùng structured logging encoder, giới hạn độ dài và kiểm tra CR/LF. Kiểm tra context propagation trên executor, async listener và Reactor để tránh mất context hoặc MDC bleed giữa request. Bảo vệ log store bằng access control, TLS, retention và audit. Khi phát hiện rò rỉ, khoanh vùng mọi bản sao, ngăn phát sinh thêm, rotation/revocation nếu secret bị lộ và xác minh bằng synthetic tests.
+Prevent leaks at the source: never log credentials, request/response bodies, or full domain objects; use structured logging encoders, enforce length limits, and check CR/LF handling. Verify context propagation across executors, async listeners, and Reactor to avoid lost context or MDC bleed between requests. Protect log stores with access controls, TLS, retention, and auditing. When leaks are detected, contain all copies, stop further generation, rotate/revoke compromised secrets, and verify with synthetic tests.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): correlation IDs trong log, MDC và `logging.pattern.correlation`.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): logging patterns, MDC và structured logging.
-- [Micrometer Tracing — Context Propagation](https://docs.micrometer.io/tracing/reference/configuring.html): propagation giữa ThreadLocal, Observation và Reactor context.
-- [Micrometer Tracing — Span and Baggage Scopes](https://docs.micrometer.io/tracing/reference/context-contracts.html): quản lý span/baggage scope và context trên thread.
-- [OpenTelemetry — Baggage](https://opentelemetry.io/docs/concepts/signals/baggage/): propagation behavior và security considerations của baggage.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): trace context qua service boundaries và baggage.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu cần loại bỏ, log injection, access control và retention.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): correlation IDs in logs, MDC, and `logging.pattern.correlation`.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): logging patterns, MDC, and structured logging.
+- [Micrometer Tracing — Context Propagation](https://docs.micrometer.io/tracing/reference/configuring.html): propagation across ThreadLocal, Observation, and Reactor context.
+- [Micrometer Tracing — Span and Baggage Scopes](https://docs.micrometer.io/tracing/reference/context-contracts.html): managing span/baggage scopes and thread context.
+- [OpenTelemetry — Baggage](https://opentelemetry.io/docs/concepts/signals/baggage/): propagation behavior and security considerations of baggage.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): trace context across service boundaries and baggage.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data to exclude, log injection, access control, and retention.

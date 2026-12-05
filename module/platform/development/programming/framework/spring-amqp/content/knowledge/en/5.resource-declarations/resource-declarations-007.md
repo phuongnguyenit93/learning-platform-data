@@ -1,20 +1,20 @@
-# @QueueBinding, @Queue và @Exchange trên listener trong Spring AMQP
+# @QueueBinding, @Queue, and @Exchange on Listeners in Spring AMQP
 
-Trong RabbitMQ, **producer gửi message đến exchange**, exchange dùng **binding** để định tuyến message tới một hoặc nhiều **queue**, còn consumer đọc message từ queue. Một listener chỉ biết tên queue sẽ không tự giải thích queue được tạo từ đâu, thuộc exchange nào, hay binding sử dụng routing key gì. Spring AMQP cho phép đặt khai báo topology ngay tại phương thức `@RabbitListener` thông qua `@QueueBinding`, `@Queue` và `@Exchange`. Nhờ đó, nơi nhận message cũng có thể mô tả tài nguyên mà nó phụ thuộc.
+In RabbitMQ, **producers send messages to an exchange**, the exchange uses **bindings** to route messages to one or more **queues**, and consumers read messages from queues. A listener that only knows a queue name does not by itself explain where the queue came from, which exchange it belongs to, or which routing key the binding uses. Spring AMQP allows declaring topology directly on a `@RabbitListener` method using `@QueueBinding`, `@Queue`, and `@Exchange`. That way, the message receiver can also declare the resources it depends on.
 
-Bài học thuộc chương **Khai báo tài nguyên** của module **SPRING_AMQP**. Đây là kiến thức nền khi tích hợp RabbitMQ qua `RabbitTemplate`, `@RabbitListener`, exchange, queue và binding; từ cấu hình định tuyến cơ bản đến thiết kế xác nhận giao nhận, retry, dead-letter và quan sát hệ thống xử lý bất đồng bộ đáng tin cậy.
+This lesson belongs to the **Resource Declarations** chapter of the **SPRING_AMQP** module. It is foundational knowledge when integrating RabbitMQ with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, and bindings—from basic routing configuration to designing delivery confirmations, retries, dead-lettering, and reliable asynchronous system observability.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả chính xác nhiệm vụ của `@Queue`, `@Exchange`, `@QueueBinding` và `@RabbitListener`.
-- Khai báo queue, exchange và binding trực tiếp trên listener, bao gồm direct, topic, fanout và headers exchange.
-- Phân biệt `queues`, `queuesToDeclare` và `bindings` để chọn cách khai báo phù hợp.
-- Hiểu lifecycle của tài nguyên, vai trò của `RabbitAdmin` và những lỗi khi topology trong code mâu thuẫn với tài nguyên đã tồn tại trên broker.
-- Thiết kế cấu hình hợp lý cho shared queue, queue tạm, dead-lettering và nhiều instance; kiểm tra luồng message thật thay vì chỉ kiểm tra code biên dịch.
+- Accurately describe the responsibilities of `@Queue`, `@Exchange`, `@QueueBinding`, and `@RabbitListener`.
+- Declare queues, exchanges, and bindings directly on listeners, including direct, topic, fanout, and headers exchanges.
+- Distinguish `queues`, `queuesToDeclare`, and `bindings` to choose the right declaration style.
+- Understand resource lifecycles, the role of `RabbitAdmin`, and errors when code topology conflicts with existing broker resources.
+- Design proper configurations for shared queues, temporary queues, dead-lettering, and multiple instances; verify real message flows instead of checking only that code compiles.
 
-## 2. Tách bốn khái niệm: queue, exchange, binding và listener
+## 2. Separating Four Concepts: Queue, Exchange, Binding, and Listener
 
 ~~~mermaid
 flowchart LR
@@ -23,20 +23,20 @@ flowchart LR
     Q --> L["@RabbitListener<br/>handleOrderCreated"]
 ~~~
 
-| Khái niệm | Vai trò trong RabbitMQ | Annotation liên quan |
+| Concept | Role in RabbitMQ | Related Annotation |
 |---|---|---|
-| **Exchange** | Nhận message do producer publish và định tuyến theo kiểu exchange | `@Exchange` |
-| **Queue** | Giữ các message đang chờ consumer xử lý | `@Queue` |
-| **Binding** | Liên kết queue với exchange; có thể kèm routing key hoặc arguments | `@QueueBinding` |
-| **Listener** | Container/method lấy delivery từ queue và chạy nghiệp vụ | `@RabbitListener` |
+| **Exchange** | Receives messages published by producers and routes them by exchange type | `@Exchange` |
+| **Queue** | Holds messages waiting to be processed by consumers | `@Queue` |
+| **Binding** | Links a queue to an exchange; may include a routing key or arguments | `@QueueBinding` |
+| **Listener** | Container/method pulling deliveries from a queue and running business logic | `@RabbitListener` |
 
-Điểm cốt lõi: **listener tiêu thụ từ queue, không tiêu thụ trực tiếp từ exchange**. `@QueueBinding` mô tả quan hệ queue–exchange, còn `@RabbitListener` chỉ định method nào xử lý delivery từ queue đó.
+Key takeaway: **a listener consumes from a queue, never directly from an exchange**. `@QueueBinding` describes the queue–exchange relationship, while `@RabbitListener` specifies which method processes deliveries from that queue.
 
-Lệnh publish có các tham số `exchange` và `routingKey`; chúng không phải queue name. Producer chỉ cần biết đường publish thích hợp, còn consumer và topology quyết định message được nhận ở đâu.
+A publish call takes `exchange` and `routingKey` parameters; these are not a queue name. The producer only needs to know the appropriate publish target, while consumers and topology decide where messages are received.
 
-## 3. Ví dụ đầy đủ: khai báo ngay trên @RabbitListener
+## 3. Complete Example: Declaring Directly on `@RabbitListener`
 
-Giả sử checkout service phát sự kiện `OrderCreated` đến topic exchange `orders.events` với routing key `order.created`. Một worker cần nhận event này qua queue bền vững `orders.created.q`.
+Suppose the checkout service emits an `OrderCreated` event to topic exchange `orders.events` with routing key `order.created`. A worker needs to receive this event through a durable queue `orders.created.q`.
 
 ~~~java
 import org.springframework.amqp.core.ExchangeTypes;
@@ -69,14 +69,14 @@ public class OrderCreatedConsumer {
 }
 ~~~
 
-Các phần quan trọng của annotation lồng nhau:
+Key parts of the nested annotations:
 
-1. `@Queue(value = "orders.created.q", durable = "true")`: mô tả **queue có tên cố định**, kỳ vọng tồn tại qua vòng đời ứng dụng và broker restart theo khả năng lưu trữ của broker.
-2. `@Exchange(value = "orders.events", type = ExchangeTypes.TOPIC, durable = "true")`: mô tả **topic exchange** và thuộc tính bền vững.
-3. `@QueueBinding(..., key = "order.created")`: liên kết queue với exchange qua **binding key** `order.created`.
-4. `@RabbitListener(bindings = ...)`: đăng ký một listener container nhận message từ queue được khai báo.
+1. `@Queue(value = "orders.created.q", durable = "true")`: describes a **fixed-name queue**, expected to survive across application lifecycles and broker restarts per the broker's storage capabilities.
+2. `@Exchange(value = "orders.events", type = ExchangeTypes.TOPIC, durable = "true")`: describes a **topic exchange** and its durability property.
+3. `@QueueBinding(..., key = "order.created")`: links the queue to the exchange via **binding key** `order.created`.
+4. `@RabbitListener(bindings = ...)`: registers a listener container receiving messages from the declared queue.
 
-Nhờ container và converter thích hợp, phương thức listener có thể nhận `String`, một POJO hoặc `Message`. Ở ví dụ này, publisher có thể gửi một chuỗi bằng `RabbitTemplate.convertAndSend`; việc nhận JSON thành POJO cần cấu hình message converter tương ứng, không do `@QueueBinding` quyết định.
+With a suitable container and converter, the listener method can accept `String`, a POJO, or `Message`. In this example, the publisher can send a string via `RabbitTemplate.convertAndSend`; deserializing JSON into a POJO requires configuring a matching message converter and is not decided by `@QueueBinding`.
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -101,29 +101,29 @@ public class OrderPublisher {
 }
 ~~~
 
-Nếu exchange, queue và binding đã được khai báo thành công vào **cùng virtual host**, message ở ví dụ producer sẽ đến queue `orders.created.q`. Nếu thiếu binding hoặc chọn routing key không khớp, method listener sẽ không nhận được message đó.
+If the exchange, queue, and binding have been declared successfully in **the same virtual host**, the message in the producer example will reach queue `orders.created.q`. If the binding is missing or a non-matching routing key is used, the listener method will not receive that message.
 
-## 4. Từng annotation cấu hình điều gì?
+## 4. What Does Each Annotation Configure?
 
-### 4.1. @Queue: tên, độ bền, exclusivity và thời điểm xóa
+### 4.1. `@Queue`: name, durability, exclusivity, and deletion timing
 
-Các tham số thường gặp:
+Common parameters:
 
-| Thuộc tính | Ví dụ | Diễn giải |
+| Property | Example | Explanation |
 |---|---|---|
-| `value` | `"orders.created.q"` | Tên queue; nên cố định với queue nghiệp vụ cần theo dõi |
-| `durable` | `"true"` | Broker giữ định nghĩa queue qua restart, phụ thuộc cách broker vận hành |
-| `exclusive` | `"false"` | Queue có cho phép các connection khác sử dụng hay chỉ connection khai báo |
-| `autoDelete` | `"false"` | Cho broker tự xóa queue theo điều kiện auto-delete của RabbitMQ hay không |
-| `arguments` | `@Argument(name = "...", value = "...")` | Các tham số nâng cao như TTL, DLX, maximum priority, queue type |
+| `value` | `"orders.created.q"` | Queue name; should be fixed for business queues that need monitoring |
+| `durable` | `"true"` | Broker retains queue definition across restarts, depending on broker operation |
+| `exclusive` | `"false"` | Whether other connections may use the queue or only the declaring connection |
+| `autoDelete` | `"false"` | Whether the broker deletes the queue automatically per RabbitMQ auto-delete conditions |
+| `arguments` | `@Argument(name = "...", value = "...")` | Advanced parameters such as TTL, DLX, max priority, queue type |
 
-Các thuộc tính boolean của annotation được viết dưới dạng **chuỗi**, chẳng hạn `durable = "true"`. Đây là cú pháp annotation của Spring AMQP, không phải việc chuyển trực tiếp boolean Java. Nên khai báo tường minh những thuộc tính quan trọng cho vòng đời tài nguyên, tránh suy đoán mặc định khi đọc code hoặc đổi phiên bản.
+Boolean annotation attributes are written as **strings**, such as `durable = "true"`. This is Spring AMQP's annotation syntax, not direct Java boolean passing. Explicitly declare attributes important to resource lifecycles instead of guessing defaults when reading code or upgrading versions.
 
-**Durable queue không đồng nghĩa mọi message đều bền vững.** Độ bền message còn liên quan delivery mode, chính sách lưu trữ/replication của RabbitMQ, publisher confirm và lỗi hệ thống. Queue bền vững chỉ là một phần trong thiết kế độ tin cậy.
+**A durable queue does not mean every message is durable.** Message durability also depends on delivery mode, RabbitMQ storage/replication policies, publisher confirms, and system failures. A durable queue is only one part of reliability design.
 
-Nếu không cung cấp tên cho `@Queue`, ví dụ `value = @Queue`, Spring AMQP có thể tạo **anonymous queue** với tên được sinh tự động, non-durable, exclusive, auto-delete. Đây là lựa chọn hữu ích cho subscription tạm của mỗi instance; không thích hợp nếu yêu cầu tồn đọng message ổn định sau khi service ngắt kết nối.
+If you omit a name on `@Queue`, e.g., `value = @Queue`, Spring AMQP can create an **anonymous queue** with an auto-generated name that is non-durable, exclusive, and auto-delete. This is useful for per-instance temporary subscriptions; it is unsuitable if a stable message backlog must remain after the service disconnects.
 
-### 4.2. @Exchange: tên và quy tắc routing
+### 4.2. `@Exchange`: name and routing rules
 
 ~~~java
 @Exchange(
@@ -134,17 +134,17 @@ Nếu không cung cấp tên cho `@Queue`, ví dụ `value = @Queue`, Spring AMQ
 )
 ~~~
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `value` | Tên exchange trên broker |
-| `type` | Loại exchange: direct, topic, fanout, headers... |
-| `durable` | Định nghĩa exchange có cần được giữ qua restart hay không |
-| `autoDelete` | Cho phép broker xóa exchange khi đáp ứng điều kiện auto-delete |
-| `arguments` | Các đối số mở rộng nếu exchange type/plugin hỗ trợ |
+| `value` | Exchange name on the broker |
+| `type` | Exchange type: direct, topic, fanout, headers... |
+| `durable` | Whether the exchange definition should survive restarts |
+| `autoDelete` | Allows the broker to delete the exchange when auto-delete conditions are met |
+| `arguments` | Extended arguments if supported by the exchange type/plugin |
 
-Một exchange **không lưu message để consumer đọc trực tiếp**. Nó quyết định định tuyến message đến queue. Đừng nhầm việc exchange durable với việc message đã được lưu bền vững.
+An exchange **does not store messages for consumers to read directly**. It decides how messages are routed to queues. Do not confuse a durable exchange with messages being stored durably.
 
-### 4.3. @QueueBinding: nối hai tài nguyên
+### 4.3. `@QueueBinding`: connecting two resources
 
 ~~~java
 @QueueBinding(
@@ -157,26 +157,26 @@ Một exchange **không lưu message để consumer đọc trực tiếp**. Nó 
 )
 ~~~
 
-Ở đây:
+Here:
 
-- `value` là mô tả **queue** trong binding.
-- `exchange` là mô tả **exchange**.
-- `key` là **binding key**, được RabbitMQ diễn giải tùy theo loại exchange.
-- `arguments` (nếu dùng) là các tham số của **binding**, khác với `arguments` nằm trong `@Queue` hoặc `@Exchange`.
+- `value` describes the **queue** in the binding.
+- `exchange` describes the **exchange**.
+- `key` is the **binding key**, interpreted by RabbitMQ according to the exchange type.
+- `arguments` (if used) are parameters of the **binding**, distinct from `arguments` inside `@Queue` or `@Exchange`.
 
-Các annotation này mô tả tài nguyên RabbitMQ. Chúng không đảm nhận xử lý lỗi nghiệp vụ, acknowledgement hay retry của listener.
+These annotations describe RabbitMQ resources. They do not handle business error handling, acknowledgements, or listener retries.
 
-## 5. @RabbitListener: queues, queuesToDeclare hay bindings?
+## 5. `@RabbitListener`: `queues`, `queuesToDeclare`, or `bindings`?
 
-Spring AMQP cung cấp ba cách phổ biến để chỉ định queue đích. Chọn theo ai sở hữu topology và mức khai báo cần thiết.
+Spring AMQP offers three common ways to specify target queues. Choose based on who owns the topology and what level of declaration is needed.
 
-| Cách | Tác dụng | Phù hợp khi |
+| Approach | Effect | Suitable When |
 |---|---|---|
-| `@RabbitListener(queues = "orders.created.q")` | Listener **tham chiếu queue có tên**; bản thân biểu thức này không khai báo queue/exchange/binding | Queue được khai báo trước bởi `@Bean`, hạ tầng hoặc service khác |
-| `@RabbitListener(queuesToDeclare = @Queue(...))` | Cung cấp định nghĩa queue để đăng ký khai báo | Chỉ cần queue hoặc publish qua default exchange |
-| `@RabbitListener(bindings = @QueueBinding(...))` | Khai báo trọn quan hệ queue, exchange và binding trong annotation | Listener sở hữu hoặc công bố rõ tuyến message của mình |
+| `@RabbitListener(queues = "orders.created.q")` | Listener **references a named queue**; this expression itself does not declare queues/exchanges/bindings | Queue is pre-declared by `@Bean`, infrastructure, or another service |
+| `@RabbitListener(queuesToDeclare = @Queue(...))` | Provides a queue definition to register for declaration | Only a queue is needed or publishing goes through the default exchange |
+| `@RabbitListener(bindings = @QueueBinding(...))` | Declares the entire queue, exchange, and binding relationship in the annotation | The listener owns or explicitly advertises its message route |
 
-Ví dụ nhận từ queue đã có:
+Example consuming from an existing queue:
 
 ~~~java
 @RabbitListener(queues = "billing.payment.q")
@@ -185,7 +185,7 @@ public void processPayment(String body) {
 }
 ~~~
 
-Ví dụ khai báo queue và nhận qua default exchange:
+Example declaring a queue and receiving via the default exchange:
 
 ~~~java
 @RabbitListener(
@@ -199,13 +199,13 @@ public void receiveNotification(String body) {
 }
 ~~~
 
-RabbitMQ có **default exchange** (tên rỗng, kiểu direct đặc biệt) tự có binding đến queue bằng chính tên queue. Vì vậy, với ví dụ `queuesToDeclare`, producer có thể publish qua exchange rỗng với routing key `notification.simple.q`, miễn là queue đã tồn tại. Nếu yêu cầu custom topic/fanout exchange, hãy khai báo binding riêng qua `@QueueBinding` hoặc cơ chế khác.
+RabbitMQ has a **default exchange** (empty name, special direct exchange) that automatically binds to every queue by the queue's own name. Thus, in the `queuesToDeclare` example, a producer can publish to the empty exchange with routing key `notification.simple.q`, provided the queue already exists. If a custom topic/fanout exchange is required, declare a separate binding via `@QueueBinding` or another mechanism.
 
-Không cần đồng thời cung cấp cả `queues`, `queuesToDeclare` và `bindings` cho một listener để “chắc chắn nhận được”; hãy chọn một chiến lược tương ứng với topology. Với những hệ thống dùng IaC hoặc resource provisioning độc lập, `queues` thường giúp tách rõ trách nhiệm khai báo khỏi trách nhiệm consume.
+You do not need to supply `queues`, `queuesToDeclare`, and `bindings` simultaneously on one listener to "make sure it works"; pick one strategy matching your topology. In systems using IaC or independent resource provisioning, `queues` usually separates declaration responsibility from consumption responsibility cleanly.
 
-## 6. Định tuyến cho từng loại exchange
+## 6. Routing for Each Exchange Type
 
-### 6.1. Direct exchange: khóa phải khớp
+### 6.1. Direct exchange: key must match
 
 ~~~java
 @RabbitListener(bindings = @QueueBinding(
@@ -222,9 +222,9 @@ public void onAuthorized(String body) {
 }
 ~~~
 
-Với **direct exchange**, message có routing key `payment.authorized` khớp với binding của queue này; `payment.failed` không khớp nếu không có binding tương ứng.
+With a **direct exchange**, messages with routing key `payment.authorized` match this queue's binding; `payment.failed` does not match without a corresponding binding.
 
-### 6.2. Topic exchange: hỗ trợ wildcard
+### 6.2. Topic exchange: wildcard support
 
 ~~~java
 @RabbitListener(bindings = @QueueBinding(
@@ -241,11 +241,11 @@ public void auditOrderEvents(String body) {
 }
 ~~~
 
-Trong **topic exchange**, `*` đại diện cho đúng một segment giữa các dấu chấm; `#` đại diện cho không hoặc nhiều segment. Với binding `shipment.#`, message `shipment.created`, `shipment.vn.delivered` và `shipment` đều có thể khớp. Hai key `order.created` và `order.cancelled` là hai binding tương ứng cho cùng queue.
+In a **topic exchange**, `*` represents exactly one dot-separated segment; `#` represents zero or more segments. With binding `shipment.#`, messages `shipment.created`, `shipment.vn.delivered`, and `shipment` can all match. The two keys `order.created` and `order.cancelled` create corresponding bindings for the same queue.
 
-Điểm cần nhớ: wildcard trong binding key có ý nghĩa đối với **topic exchange**; đừng kỳ vọng direct exchange sẽ tự xử lý wildcard theo topic semantics.
+Point to remember: wildcards in binding keys have meaning for **topic exchanges**; do not expect a direct exchange to automatically interpret wildcards with topic semantics.
 
-### 6.3. Fanout exchange: bỏ qua routing key
+### 6.3. Fanout exchange: ignores routing key
 
 ~~~java
 @RabbitListener(bindings = @QueueBinding(
@@ -261,11 +261,11 @@ public void receiveBroadcast(String body) {
 }
 ~~~
 
-`@Queue` không có tên ở đây tạo một queue tạm phục vụ listener; mỗi instance có thể nhận queue riêng. **Fanout** sao chép định tuyến đến các queue đã binding mà không dùng routing key. Phù hợp cho subscriber tạm nhận thông báo broadcast khi đang chạy.
+Unnamed `@Queue` here creates a temporary queue for the listener; each instance can receive its own queue. **Fanout** copies routing to all bound queues without using routing keys. Suitable for temporary subscribers receiving broadcast notifications while running.
 
-Nhưng nếu mỗi replica service đều tạo một queue tạm, **mỗi replica có thể xử lý cùng một sự kiện**. Điều này khác với các replica cùng nghe **một queue cố định**, nơi các delivery được phân phối giữa các consumer của queue đó. Nếu nghiệp vụ chỉ muốn xử lý một lần ở cấp nhóm consumer, hãy chọn shared queue phù hợp, không tạo anonymous queue cho từng replica.
+However, if every service replica creates its own temporary queue, **every replica can process the same event**. This differs from multiple replicas listening on **one fixed-name queue**, where deliveries are distributed across consumers on that queue. If business logic requires processing only once per consumer group, choose an appropriate shared queue rather than creating an anonymous queue per replica.
 
-### 6.4. Headers exchange: so khớp application headers
+### 6.4. Headers exchange: matching application headers
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.Argument;
@@ -288,9 +288,9 @@ public void onVietnamMobileOrder(String body) {
 }
 ~~~
 
-Ở **headers exchange**, `arguments` của `@QueueBinding` xác định điều kiện so khớp. `x-match = all` yêu cầu các điều kiện khai báo cùng khớp; `x-match = any` có nghĩa là chỉ cần một điều kiện phù hợp trong nhóm so khớp. `x-match` là đối số của binding, **không** phải header producer phải gắn vào message.
+In a **headers exchange**, `arguments` on `@QueueBinding` defines matching conditions. `x-match = all` requires all declared conditions to match together; `x-match = any` means matching just one condition in the group suffices. `x-match` is a binding argument, **not** a header the producer must attach to the message.
 
-Producer có thể gửi:
+The producer can send:
 
 ~~~java
 rabbitTemplate.convertAndSend(
@@ -305,11 +305,11 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Trong headers exchange, routing key không tham gia điều kiện routing chuẩn; các header `region` và `channel` quyết định kết quả. Với direct/topic/fanout exchange, chỉ gắn hai header này **không tự tạo** routing tương ứng.
+In a headers exchange, the routing key does not participate in standard routing conditions; the `region` and `channel` headers decide the outcome. With direct/topic/fanout exchanges, merely attaching these two headers **does not automatically create** corresponding routing.
 
-## 7. Vòng đời khai báo trên broker: annotation chỉ là mô tả
+## 7. Declaration Lifecycle on the Broker: Annotations Are Only Descriptions
 
-Annotation Java là **metadata của ứng dụng**. Để exchange, queue và binding thực sự tồn tại trên RabbitMQ, ứng dụng cần cơ chế khai báo phù hợp, thường là `RabbitAdmin` (một triển khai `AmqpAdmin`) do Spring Boot/Spring AMQP cấu hình và kết nối được đến broker.
+Java annotations are **application metadata**. For exchanges, queues, and bindings to actually exist on RabbitMQ, the application needs a suitable declaration mechanism, typically `RabbitAdmin` (an `AmqpAdmin` implementation) configured by Spring Boot/Spring AMQP and connected to the broker.
 
 ~~~mermaid
 sequenceDiagram
@@ -317,56 +317,56 @@ sequenceDiagram
     participant Ann as @RabbitListener / annotations
     participant Admin as RabbitAdmin / declaration infrastructure
     participant Broker as RabbitMQ broker
-    Boot->>Ann: Phát hiện listener
-    Ann->>Admin: Đăng ký topology declarations
+    Boot->>Ann: Discover listener
+    Ann->>Admin: Register topology declarations
     Admin->>Broker: Declare exchange, queue, binding
-    Broker-->>Admin: Thành công hoặc lỗi khai báo
-    Boot->>Broker: Bắt đầu tiêu thụ từ queue
-    Broker-->>Boot: Delivery khi có message
+    Broker-->>Admin: Success or declaration error
+    Boot->>Broker: Start consuming from queue
+    Broker-->>Boot: Delivery when messages arrive
 ~~~
 
-Trong dự án Spring Boot có `spring-boot-starter-amqp`, phần lớn cấu hình cơ bản có thể được auto-configure, nhưng khả năng **tự khai báo** còn phụ thuộc việc có `AmqpAdmin` phù hợp, thiết lập auto-declaration, connection đến broker và quyền của tài khoản. Nếu ứng dụng tắt khai báo động, chạy chế độ listener không khởi động, hoặc topology được quản lý bên ngoài, annotation không thể ép broker tự tạo tài nguyên.
+In a Spring Boot project with `spring-boot-starter-amqp`, most basic setup can be auto-configured, yet **automatic declaration** still depends on having an appropriate `AmqpAdmin`, auto-declaration settings, a connection to the broker, and account permissions. If an application disables dynamic declaration, runs with listeners disabled from starting, or manages topology externally, annotations cannot force the broker to auto-create resources.
 
-Một số điều quan trọng khi vận hành:
+Important operational considerations:
 
-1. Exchange, queue và binding thuộc **virtual host** cụ thể. Cùng tên ở hai virtual host là hai tài nguyên riêng.
-2. Tài khoản ứng dụng cần quyền phù hợp để khai báo và sử dụng topology. Quyền publish/consume không mặc nhiên đồng nghĩa quyền cấu hình tài nguyên.
-3. Khai báo tài nguyên thường có tính idempotent **khi các thuộc tính tương thích**. Khai báo lại tên queue đã tồn tại nhưng khác durability, exclusivity, auto-delete hoặc một số arguments có thể bị RabbitMQ từ chối.
-4. Để nhiều replica cùng khai báo một topology, chúng phải dùng **cùng bộ thuộc tính**; nếu replica chạy các phiên bản cấu hình khác nhau, broker có thể trả lỗi tương đương `PRECONDITION_FAILED` (inequivalent argument).
-5. Nếu queue bị xóa khi ứng dụng đang hoạt động, hành vi tái khai báo phụ thuộc cấu hình admin/container/recovery. Không nên dựa vào việc “cứ có annotation thì queue chắc chắn sẽ được hồi sinh ngay”.
+1. Exchanges, queues, and bindings belong to a specific **virtual host**. The same name in two virtual hosts refers to two separate resources.
+2. The application account needs proper permissions to declare and use the topology. Publish/consume permissions do not imply resource-configuration permissions.
+3. Resource declaration is generally idempotent **when properties are compatible**. Redeclaring an existing queue name with different durability, exclusivity, auto-delete, or certain arguments may be rejected by RabbitMQ.
+4. For multiple replicas to declare the same topology, they must use **the same set of properties**; if replicas run differing configuration versions, the broker may return an error equivalent to `PRECONDITION_FAILED` (inequivalent argument).
+5. If a queue is deleted while the application is running, redeclaration behavior depends on admin/container/recovery configuration. Do not rely on "having an annotation means the queue is guaranteed to revive immediately".
 
-### Vì sao queue đã có không đổi được chỉ bằng annotation?
+### Why can't an existing queue be altered using annotations alone?
 
-Ví dụ queue `orders.created.q` đã được tạo với `durable = false`; bạn sửa code thành `durable = "true"` rồi restart. Broker có thể từ chối khai báo lại do định nghĩa queue **không tương thích**. Sửa source không tương đương một migration topology trên broker.
+For example, queue `orders.created.q` was already created with `durable = false`; you edit the code to `durable = "true"` and restart. The broker can reject the redeclaration because the queue definition is **incompatible**. Editing source code does not equate to a topology migration on the broker.
 
-Đối với queue đang có message sản xuất, việc xóa/tạo lại có thể gây mất dữ liệu hoặc gián đoạn. Cần lập kế hoạch migrate tài nguyên và chuyển tải traffic/message; không thử “xóa queue cũ cho hết lỗi” trên môi trường thật.
+For queues holding production messages, deleting/recreating can cause data loss or disruption. You need a resource migration plan and controlled traffic/message cutover; never try "deleting the old queue to clear the error" in a live environment.
 
-## 8. Queue cố định và queue tạm: chọn theo yêu cầu nghiệp vụ
+## 8. Fixed Queues vs. Temporary Queues: Choosing by Business Requirements
 
-| Tiêu chí | Named durable queue | Anonymous temporary queue |
+| Criterion | Named durable queue | Anonymous temporary queue |
 |---|---|---|
-| Ví dụ `@Queue` | `@Queue(value = "orders.created.q", durable = "true")` | `@Queue` |
-| Tên | Cố định theo hợp đồng topology | Thường được sinh tự động |
-| Vòng đời | Phù hợp xử lý công việc ngay cả khi consumer tạm vắng | Phù hợp đăng ký nhận khi instance đang hoạt động |
-| Nhiều replica cùng listen | Cạnh tranh consume từ **cùng queue** | Thường **mỗi instance có queue riêng** |
-| Broadcast fanout | Mỗi nhóm subscriber nên có queue riêng ổn định nếu cần backlog | Mỗi instance có thể nhận một bản khi đang online |
-| Trường hợp nên dùng | Order fulfillment, payment, notification task cần retry/backlog | Debug subscriber, session tạm, sự kiện không cần giữ khi offline |
+| `@Queue` example | `@Queue(value = "orders.created.q", durable = "true")` | `@Queue` |
+| Name | Fixed by topology contract | Typically auto-generated |
+| Lifecycle | Suits processing work even when consumers are temporarily absent | Suits subscribing while an instance is active |
+| Multiple replicas listening | Compete to consume from **the same queue** | Typically **each instance gets its own queue** |
+| Fanout broadcast | Each subscriber group should have its own stable queue if backlog is needed | Each instance can receive a copy while online |
+| When to use | Order fulfillment, payment, notification tasks needing retry/backlog | Debug subscribers, temporary sessions, events not needing offline retention |
 
-Ví dụ: ba replica của `order-worker` cùng nghe queue `orders.created.q` giúp chia tải một luồng công việc. Ngược lại, nếu ba replica dùng `@Queue` vô danh gắn vào một fanout exchange, mỗi replica có thể nhận cùng sự kiện, phù hợp broadcast nhưng có nguy cơ xử lý nghiệp vụ lặp ngoài ý muốn.
+For example: three replicas of `order-worker` all listening on queue `orders.created.q` distribute load across one work stream. Conversely, if three replicas use anonymous `@Queue` attached to a fanout exchange, each replica can receive the same event—suitable for broadcasts, yet risking unintended duplicate business processing.
 
-Chú ý: Queue bền vững vẫn phụ thuộc cách publish message, cấu hình broker và cơ chế an toàn của ứng dụng. `durable = "true"` không tạo guarantee exactly-once.
+Note: A durable queue still depends on how messages are published, broker configuration, and application safeguards. `durable = "true"` does not create an exactly-once guarantee.
 
-## 9. @Argument: cấu hình TTL, dead-letter và binding theo headers
+## 9. `@Argument`: Configuring TTL, Dead-Lettering, and Header Bindings
 
-Annotation `@Argument` dùng để truyền arguments ở **ba cấp khác nhau**:
+The `@Argument` annotation passes arguments at **three different levels**:
 
-| Nơi khai báo | Ví dụ argument | Tác dụng |
+| Where Declared | Argument Example | Purpose |
 |---|---|---|
-| `@Queue(arguments = ...)` | `x-message-ttl`, `x-dead-letter-exchange` | Thuộc tính/chính sách của queue |
-| `@Exchange(arguments = ...)` | Tham số mở rộng của exchange/plugin | Tham số của exchange |
-| `@QueueBinding(arguments = ...)` | `x-match`, header `region` | Tham số điều kiện binding, nhất là headers exchange |
+| `@Queue(arguments = ...)` | `x-message-ttl`, `x-dead-letter-exchange` | Queue properties/policies |
+| `@Exchange(arguments = ...)` | Extended exchange/plugin parameters | Exchange parameters |
+| `@QueueBinding(arguments = ...)` | `x-match`, `region` header | Binding condition parameters, especially headers exchanges |
 
-### Ví dụ queue có thời hạn lưu message và dead-letter exchange
+### Example of a queue with message TTL and dead-letter exchange
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.Argument;
@@ -399,19 +399,19 @@ public void handleOrder(String payload) {
 }
 ~~~
 
-Các lưu ý không thể bỏ qua:
+Notes you must not overlook:
 
-- `x-message-ttl = 60000` giới hạn tuổi message ở **queue này**, tính bằng mili giây. Đây không phải timeout của phương thức listener.
-- `type = "java.lang.Integer"` giúp biểu diễn giá trị TTL theo kiểu số mà broker mong đợi. Nếu gửi TTL như chuỗi không đúng kiểu field-table, broker có thể từ chối hoặc không xử lý như dự định.
-- `x-dead-letter-exchange = "orders.dlx"` chỉ **chỉ định đích dead-letter**. Muốn các message thực sự đến DLQ, cần có exchange `orders.dlx` và queue/binding tương ứng, cùng quyền truy cập cần thiết.
-- Expired message, rejected/nacked message hay message vượt giới hạn queue có thể dead-letter theo quy tắc RabbitMQ và cấu hình thực tế. `@RabbitListener` không tự tạo retry delay, backoff hoặc bảo đảm các message lỗi đều vào DLQ.
-- Nếu listener tiêu thụ message trước khi TTL hết hạn, TTL không “trì hoãn xử lý” message. Một queue dành cho **delayed retry thông qua TTL/DLX** thường **không nên đặt listener tiêu thụ trên chính retry queue**; topology retry là thiết kế riêng.
+- `x-message-ttl = 60000` caps message age in **this queue** in milliseconds. It is not a timeout on the listener method.
+- `type = "java.lang.Integer"` expresses the TTL value in the numeric type the broker expects. Sending TTL as a string with the wrong field-table type may cause broker rejection or unexpected behavior.
+- `x-dead-letter-exchange = "orders.dlx"` only **specifies the dead-letter target**. For messages to actually reach a DLQ, the `orders.dlx` exchange and corresponding queue/binding must exist along with required permissions.
+- Expired messages, rejected/nacked messages, or messages exceeding queue limits can be dead-lettered per RabbitMQ rules and actual configuration. `@RabbitListener` does not automatically create retry delays, backoff, or guarantee failed messages enter the DLQ.
+- If a listener consumes a message before TTL expires, TTL does not "delay processing" of the message. A queue meant for **delayed retry via TTL/DLX** typically **should not have a listener consuming directly on the retry queue itself**; retry topology is a separate design.
 
-Với tham số vận hành có thể thay đổi, cân nhắc **RabbitMQ policies** thay vì hard-code mọi `x-argument` vào annotation. Có những thuộc tính queue phải quyết định khi tạo và không thể sửa bằng policy; cần kiểm tra tài liệu RabbitMQ đúng phiên bản. Thay đổi TTL/DLX trực tiếp trên queue đã tồn tại có thể gây xung đột khai báo.
+For operational parameters that may change, consider **RabbitMQ policies** instead of hardcoding every `x-argument` in annotations. Some queue properties must be decided at creation time and cannot be changed via policy; check the RabbitMQ documentation for your exact version. Changing TTL/DLX directly on an existing queue can cause declaration conflicts.
 
-## 10. Có cần đặt toàn bộ topology vào listener?
+## 10. Must the Entire Topology Live Inside Listeners?
 
-Không. Spring AMQP còn hỗ trợ Java `@Bean` cho `Queue`, `Exchange` và `Binding` hoặc quản lý tài nguyên RabbitMQ bằng công cụ hạ tầng riêng. Ví dụ:
+No. Spring AMQP also supports Java `@Bean` definitions for `Queue`, `Exchange`, and `Binding`, or managing RabbitMQ resources with separate infrastructure tooling. For example:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -445,7 +445,7 @@ class OrderTopology {
 }
 ~~~
 
-Listener lúc này chỉ cần:
+The listener then only needs:
 
 ~~~java
 @RabbitListener(queues = "orders.created.q")
@@ -454,99 +454,99 @@ public void handleOrderCreated(String body) {
 }
 ~~~
 
-Hai hướng tiếp cận là:
+The two approaches are:
 
-- **Khai báo lồng trong listener:** ít mã cho bài học, module độc lập hoặc consumer tự sở hữu topology của mình; một chỗ cho thấy quan hệ queue–exchange–binding.
-- **Khai báo bằng @Bean / IaC / quản trị broker:** dễ tập trung cấu hình topology, dùng chung cho nhiều listener/service, tách trách nhiệm giữa hạ tầng và code nghiệp vụ, kiểm soát migration.
+- **Nesting declarations on listeners:** less boilerplate for tutorials, standalone modules, or consumers that own their own topology; shows the queue–exchange–binding relationship in one place.
+- **Declaring via `@Bean` / IaC / broker management:** easier to centralize topology configuration, share across multiple listeners/services, separate infrastructure concerns from business code, and control migrations.
 
-Tránh tạo cùng một tài nguyên ở nhiều nơi với các định nghĩa mâu thuẫn. Nếu kết hợp annotation và `@Bean`, hãy thống nhất tên và mọi thuộc tính queue/exchange. Nếu topology được tạo sẵn bên ngoài, `@RabbitListener(queues = ...)` thường đủ để ứng dụng tiêu thụ.
+Avoid creating the same resource in multiple places with conflicting definitions. If mixing annotations and `@Bean`, align names and all queue/exchange properties. If topology is pre-created externally, `@RabbitListener(queues = ...)` is usually enough for the application to consume.
 
-## 11. Lỗi thực tế và cách chẩn đoán
+## 11. Real-World Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể gặp | Hướng kiểm tra |
+| Symptom | Possible Causes | Investigation Direction |
 |---|---|---|
-| Listener không nhận message, producer không báo lỗi | Exchange/routing key/binding không khớp; message unroutable | Xem topology trong RabbitMQ Management UI; kiểm tra publish exchange và routing key; cân nhắc publisher returns/mandatory |
-| Application startup lỗi `PRECONDITION_FAILED` | Queue/exchange cùng tên đã tồn tại với thuộc tính khác | So sánh durable, autoDelete, exclusive, type và arguments với broker thực tế |
-| Queue không được tạo | Thiếu/disable `RabbitAdmin`, thiếu quyền configure, sai virtual host hoặc declaration bị lỗi | Xem auto-configuration, logs, quyền và connection settings |
-| Fanout message được nhiều instance cùng xử lý | Mỗi instance tạo anonymous queue riêng | Dùng shared queue nếu muốn competing consumers; dùng queue riêng có chủ đích nếu muốn broadcast |
-| Message vào queue nhưng consumer lỗi chuyển kiểu | Payload/MessageConverter không khớp, header kiểu dữ liệu sai | Kiểm tra converter, contentType, body thực tế và signature method |
-| DLX đã khai báo nhưng không thấy DLQ nhận message | Chưa khai báo DLQ/binding hoặc DLX policy/quyền không phù hợp | Xác nhận cả topology dead-letter; xem broker logs và queue arguments |
-| Đổi tham số queue trong code nhưng không có hiệu lực | Tài nguyên broker đã tồn tại hoặc bị từ chối khai báo lại | Đọc lỗi declare; xây migration thay vì giả định annotation cập nhật in-place |
+| Listener receives no messages, producer reports no error | Exchange/routing key/binding mismatch; unroutable message | Check topology in RabbitMQ Management UI; inspect publish exchange and routing key; consider publisher returns/mandatory |
+| Application startup fails with `PRECONDITION_FAILED` | Queue/exchange with the same name already exists with different properties | Compare durable, autoDelete, exclusive, type, and arguments against the live broker |
+| Queue is not created | Missing/disabled `RabbitAdmin`, missing configure permission, wrong virtual host, or declaration failed | Check auto-configuration, logs, permissions, and connection settings |
+| Fanout messages processed by multiple instances simultaneously | Each instance created its own anonymous queue | Use a shared queue if competing consumers are desired; use dedicated queues intentionally if broadcast is desired |
+| Message enters queue, yet consumer fails type conversion | Payload/`MessageConverter` mismatch, wrong type header | Check converter, contentType, actual body, and method signature |
+| DLX declared, yet DLQ receives no messages | Missing DLQ/binding, or unsuitable DLX policy/permissions | Verify the full dead-letter topology; check broker logs and queue arguments |
+| Changed queue parameters in code, yet nothing took effect | Broker resource already exists or redeclaration was rejected | Read declare error; build a migration instead of assuming annotations update in-place |
 
-### Một quy trình kiểm tra nhanh
+### A quick verification workflow
 
-1. Mở RabbitMQ Management UI đúng **virtual host** và tìm exchange/queue tương ứng.
-2. Xác nhận exchange type, thuộc tính durable/autoDelete, queue arguments và binding keys.
-3. Publish một message thử với exchange/routing key rõ ràng; kiểm tra queue có nhận message.
-4. Theo dõi log listener, converter, acknowledgement và exception. Nếu message có trong queue nhưng không được xử lý, vấn đề không còn nằm ở routing đơn thuần.
-5. Nếu message có thể bị unroutable, cấu hình publisher confirms/returns theo yêu cầu để phát hiện lỗi, thay vì dựa vào việc `convertAndSend` không ném exception.
-6. Với retry/DLQ, xác nhận đường dead-letter và các điều kiện broker thực hiện dead-letter; đừng coi tên queue `retry` hoặc `dlq` là chức năng tự động.
+1. Open RabbitMQ Management UI in the right **virtual host** and locate the relevant exchange/queue.
+2. Confirm exchange type, durable/autoDelete properties, queue arguments, and binding keys.
+3. Publish a test message with an explicit exchange/routing key; verify whether the queue receives the message.
+4. Monitor listener logs, converter, acknowledgement, and exceptions. If the message sits in the queue yet goes unprocessed, the issue is no longer pure routing.
+5. If messages could be unroutable, configure publisher confirms/returns as needed to detect errors instead of relying on `convertAndSend` not throwing an exception.
+6. For retry/DLQ, verify the dead-letter path and conditions under which the broker dead-letters; do not treat naming a queue `retry` or `dlq` as an automatic feature.
 
-## 12. Các điểm liên quan độ tin cậy và vận hành
+## 12. Reliability and Operational Considerations
 
-Khai báo tài nguyên giúp message đến **đúng nơi**, nhưng tự nó không bảo đảm message được xử lý chính xác một lần:
+Declaring resources gets messages to **the right place**, yet by itself does not guarantee messages are processed exactly once:
 
-| Mục tiêu | Cấu hình liên quan | Chú ý |
+| Goal | Related Configuration | Note |
 |---|---|---|
-| Định tuyến đúng | Exchange type, binding key/arguments, publish routing key | Mismatched routing có thể làm message không đến queue |
-| Tồn tại qua restart | Durable queue/exchange, persistent messages, cấu hình lưu trữ broker | Cần publisher confirms và bảo đảm khác tùy mức yêu cầu |
-| Xác nhận xử lý | Listener container ack mode, consumer acknowledgement | Ack là chuyện delivery, không phải do `@QueueBinding` tự làm |
-| Retry lỗi tạm thời | Retry interceptor/container, delayed retry topology hoặc cơ chế được thiết kế | Có thể gây trùng; cần idempotency |
-| Dead-letter | DLX/DLQ, policy hoặc `x-dead-letter-exchange`, xử lý reject/nack | Broker phải có exchange, queue và binding đích phù hợp |
-| Quan sát | Queue depth, unacked count, consumer count, publish returns, DLQ | Quan sát topology và luồng thực tế để phát hiện lỗi |
+| Correct routing | Exchange type, binding key/arguments, publish routing key | Mismatched routing can prevent messages from reaching queues |
+| Surviving restarts | Durable queue/exchange, persistent messages, broker storage configuration | Requires publisher confirms and other guarantees depending on requirements |
+| Confirming processing | Listener container ack mode, consumer acknowledgement | Ack is a delivery concern, not handled automatically by `@QueueBinding` |
+| Retrying transient errors | Retry interceptor/container, delayed retry topology, or custom mechanism | May cause duplicates; requires idempotency |
+| Dead-lettering | DLX/DLQ, policy or `x-dead-letter-exchange`, reject/nack handling | Broker must have target exchange, queue, and matching binding |
+| Observability | Queue depth, unacked count, consumer count, publish returns, DLQ | Observe live topology and traffic to catch failures |
 
-Tương tự, các transaction ở phía producer/consumer là một vấn đề khác với khai báo exchange/queue/binding; việc đặt `durable = "true"` không thay thế transaction hoặc acknowledgement.
+Similarly, producer/consumer transactions are separate from exchange/queue/binding declarations; setting `durable = "true"` does not replace transactions or acknowledgements.
 
-## 13. Bài tập có đáp án gợi ý
+## 13. Exercises with Suggested Answers
 
-### Bài tập 1 — Chọn cách khai báo
+### Exercise 1 — Choosing a declaration style
 
-Một nền tảng đã có queue `invoice.tasks.q` được tạo bởi Terraform hoặc script RabbitMQ. Service chỉ cần consume queue đó. Nên dùng `queues`, `queuesToDeclare` hay `bindings`?
+A platform already has queue `invoice.tasks.q` created by Terraform or RabbitMQ scripts. The service only needs to consume from that queue. Should you use `queues`, `queuesToDeclare`, or `bindings`?
 
-**Gợi ý:** `@RabbitListener(queues = "invoice.tasks.q")` để dùng queue có sẵn. Cần cấu hình quyền và xác minh queue tồn tại. Đừng tự khai báo lại resource nếu service không sở hữu topology.
+**Hint:** `@RabbitListener(queues = "invoice.tasks.q")` to use the existing queue. Configure permissions and verify the queue exists. Do not redeclare resources yourself if the service does not own the topology.
 
-### Bài tập 2 — Topic wildcard
+### Exercise 2 — Topic wildcards
 
-Binding key là `order.*`. Xác định routing key nào khớp trong `order.created`, `order.vn.created`, `order` và `shipment.created`.
+The binding key is `order.*`. Determine which routing keys match among `order.created`, `order.vn.created`, `order`, and `shipment.created`.
 
-**Đáp án:** chỉ `order.created` khớp: `*` đại diện một segment. Nếu muốn tất cả dạng `order`, `order.created`, `order.vn.created`, có thể cân nhắc `order.#`.
+**Answer:** only `order.created` matches: `*` represents one segment. To match all of `order`, `order.created`, and `order.vn.created`, consider `order.#`.
 
-### Bài tập 3 — Mỗi replica có queue riêng
+### Exercise 3 — Per-replica queues
 
-Ba instance dùng `@Queue` vô danh trên `alerts.broadcast` (fanout) và đều ghi email khi có message. Vì sao người dùng có thể nhận ba email? Hãy sửa thiết kế để ba instance chia tải một luồng gửi email.
+Three instances use anonymous `@Queue` on `alerts.broadcast` (fanout) and all send an email when a message arrives. Why might a user receive three emails? Redesign so the three instances share the load of a single email-sending stream.
 
-**Gợi ý:** Mỗi instance có queue khác nhau nên fanout định tuyến một bản tới mỗi queue. Chuyển sang **một queue có tên cố định** mà cả ba replica listen, đồng thời dùng cơ chế idempotency nghiệp vụ để chống xử lý trùng do redelivery.
+**Hint:** Each instance has a different queue, so fanout routes one copy to each queue. Switch to **one fixed-name queue** listened to by all three replicas, paired with business idempotency to prevent duplicate processing from redeliveries.
 
-### Bài tập 4 — Sửa durable queue bằng annotation
+### Exercise 4 — Modifying a durable queue via annotation
 
-Queue `orders.created.q` tồn tại với `durable = false`. Bạn sửa annotation thành `durable = "true"` và gặp lỗi khai báo không tương thích. Có nên xóa queue ngay?
+Queue `orders.created.q` exists with `durable = false`. You change the annotation to `durable = "true"` and hit an incompatible declaration error. Should you delete the queue right away?
 
-**Gợi ý:** Không xóa trực tiếp trên môi trường có dữ liệu. Kiểm tra thuộc tính broker, lượng message tồn, người dùng/producer/consumer, lên phương án migration queue mới và chuyển luồng có kiểm soát.
+**Hint:** Do not delete directly in an environment holding data. Inspect broker properties, backlog count, users/producers/consumers, plan a migration to a new queue, and shift traffic in a controlled manner.
 
-### Bài tập 5 — Đặt TTL cho retry
+### Exercise 5 — Setting TTL for retries
 
-Một nhóm khai báo `orders.retry.q` có TTL 30 giây nhưng đặt listener trực tiếp lên chính queue này. Họ kỳ vọng message được xử lý sau 30 giây. Chỉ ra vấn đề và đề xuất sơ đồ đúng.
+A team declares `orders.retry.q` with a 30-second TTL, yet attaches a listener directly to this very queue. They expect messages to be processed after 30 seconds. Point out the flaw and propose the correct diagram.
 
-**Gợi ý:** Listener có thể lấy message ngay trước khi TTL hết. Đối với kiểu delayed retry dựa trên TTL/DLX, message cần nằm trong retry queue **không có consumer**, sau khi hết TTL được dead-letter trở lại exchange/queue xử lý chính. Đây là một cách thiết kế; cần kiểm tra khả năng broker và tránh retry vô hạn.
+**Hint:** The listener may pull messages immediately before TTL expires. For TTL/DLX-based delayed retries, messages need to sit in a retry queue **with no consumer**, and after TTL expires they get dead-lettered back to the main processing exchange/queue. This is one design pattern; check broker capabilities and avoid infinite retries.
 
-### Bài tập 6 — Headers exchange
+### Exercise 6 — Headers exchange
 
-Tạo binding `x-match=all`, `region=vn`, `channel=mobile`. Message A có hai header như vậy; message B chỉ có `region=vn`. Message nào được định tuyến?
+Create a binding `x-match=all`, `region=vn`, `channel=mobile`. Message A has both headers; message B has only `region=vn`. Which message gets routed?
 
-**Đáp án:** A khớp, B không khớp. Với `x-match=any`, các điều kiện so khớp sẽ khác. Đừng dùng `key = "region.vn"` để thay thế header khi exchange là kiểu headers.
+**Answer:** A matches, B does not match. With `x-match=any`, matching conditions differ. Do not use `key = "region.vn"` to replace headers when the exchange type is headers.
 
-## 14. Checklist triển khai
+## 14. Deployment Checklist
 
-Trước khi đưa `@RabbitListener(bindings = ...)` vào ứng dụng:
+Before shipping `@RabbitListener(bindings = ...)` to an application:
 
-- [ ] Xác nhận queue name cố định hay anonymous phù hợp với quy mô và nhu cầu backlog.
-- [ ] Chọn đúng exchange type và binding key/arguments; kiểm tra routing bằng message thực.
-- [ ] Quy định rõ durable, autoDelete, exclusive và những queue arguments quan trọng.
-- [ ] Kiểm tra `RabbitAdmin`/cơ chế declaration và quyền configure trong đúng virtual host.
-- [ ] So khớp topology với tài nguyên đã tồn tại; lên migration nếu cần đổi thuộc tính không tương thích.
-- [ ] Đảm bảo publisher dùng đúng exchange, routing key và payload/converter.
-- [ ] Test nhiều consumer/replica để biết message chia tải hay broadcast.
-- [ ] Nếu dùng DLX, khai báo và xác minh riêng exchange, DLQ, binding, quyền và chính sách retry.
-- [ ] Kiểm tra kết quả với version Spring AMQP/RabbitMQ thực tế của dự án; quan sát queue depth, unacked và DLQ khi chạy.
+- [ ] Confirm fixed queue name vs. anonymous fits scaling and backlog requirements.
+- [ ] Choose the right exchange type and binding keys/arguments; verify routing with real messages.
+- [ ] Explicitly specify durable, autoDelete, exclusive, and critical queue arguments.
+- [ ] Verify `RabbitAdmin`/declaration mechanism and configure permissions in the right virtual host.
+- [ ] Compare topology against existing resources; plan migrations if incompatible properties must change.
+- [ ] Ensure producers use the matching exchange, routing key, and payload/converter.
+- [ ] Test multiple consumers/replicas to confirm whether messages are load-shared or broadcast.
+- [ ] If using DLX, declare and verify the exchange, DLQ, bindings, permissions, and retry policy separately.
+- [ ] Verify behavior against the project's actual Spring AMQP/RabbitMQ versions; monitor queue depth, unacked count, and DLQ at runtime.
 
-**Ghi nhớ:** `@Queue` định nghĩa nơi giữ message, `@Exchange` định nghĩa nơi nhận publish để định tuyến, `@QueueBinding` gắn queue với exchange, còn `@RabbitListener` đăng ký consumer lấy message từ queue. Nắm rõ bốn vai trò này sẽ giúp bạn khai báo topology Spring AMQP minh bạch, tránh lỗi routing và xây nền tảng đúng cho acknowledgements, retry, dead-letter cùng các cơ chế vận hành đáng tin cậy.
+**Remember:** `@Queue` defines where messages are held, `@Exchange` defines where publishes are received for routing, `@QueueBinding` links a queue to an exchange, and `@RabbitListener` registers a consumer to pull messages from a queue. Mastering these four roles keeps your Spring AMQP topology declarations transparent, prevents routing bugs, and lays the right foundation for acknowledgements, retries, dead-lettering, and reliable operational mechanisms.

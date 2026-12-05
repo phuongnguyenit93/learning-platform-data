@@ -1,91 +1,91 @@
-# Giữ dữ liệu cần thiết khi chuyển từ phiên chưa đăng nhập
+# Preserving necessary data when transitioning from an unauthenticated session
 
-> **Chương:** Session và cookie  
-> **Trọng tâm:** Thiết kế việc **chuyển tiếp dữ liệu phiên ẩn danh sang trạng thái đã xác thực** trong Spring Security, trên cả **Servlet** và **Reactive WebFlux**. Giữ giỏ hàng, ngôn ngữ và yêu cầu điều hướng cần thiết mà không giữ nhầm quyền, dữ liệu nhạy cảm, CSRF token cũ hay một session ID có thể bị cố định từ trước.
+> **Chapter:** Sessions and cookies  
+> **Focus:** Designing **anonymous-to-authenticated session data transition** in Spring Security on both **Servlet** and **Reactive WebFlux**. Retaining shopping carts, locale, and necessary navigation requests without accidentally carrying over privileges, sensitive data, stale CSRF tokens, or a previously fixated session ID.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, người học áp dụng các lớp phòng vệ HTTP và trình duyệt của Spring Security — CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session/cookie — cho cả Servlet lẫn Reactive. Bài này giải quyết một vấn đề thực tế: **người dùng duyệt web như khách, chọn sản phẩm, đặt tùy chọn giao diện, sau đó đăng nhập; dữ liệu nào nên được giữ và giữ bằng cơ chế nào để không mở lỗ hổng session fixation hoặc gắn nhầm dữ liệu của người khác?**
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, learners apply Spring Security's HTTP and browser defense layers — CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session/cookie protection — for both Servlet and Reactive. This lesson tackles a practical problem: **a user browses as a guest, selects products, sets UI preferences, and then logs in; which data should be preserved and by what mechanism so you do not open a session fixation flaw or mistakenly attach someone else's data?**
 
-## 1. Mục tiêu không phải là giữ nguyên toàn bộ phiên
+## 1. The goal is not preserving the entire session
 
-Người dùng thường mong đợi trải nghiệm liền mạch:
+Users typically expect a seamless experience:
 
-- Giỏ hàng tạo khi chưa đăng nhập vẫn có thể được chuyển vào tài khoản sau login.
-- Ngôn ngữ, timezone hoặc tùy chọn hiển thị hợp lệ có thể tiếp tục sử dụng.
-- Nếu vừa cố mở một **trang được bảo vệ**, người dùng có thể trở về trang đó sau khi đăng nhập.
-- Những dữ liệu tạm có giá trị nghiệp vụ có thể được xác nhận và lưu theo **người dùng đã xác thực**.
+- A shopping cart created while logged out can carry over into the account after login.
+- Locale, timezone, or valid display preferences can remain active.
+- If the user just tried to open a **protected page**, they can return to that page after logging in.
+- Temporary business-value data can be validated and persisted under the **authenticated user**.
 
-Nhưng một phiên ẩn danh cũng có thể chứa **input không đáng tin**, token một lần, dữ liệu liên quan tài khoản trước, bước của giao dịch chưa hoàn tất hoặc địa chỉ điều hướng bị sửa. **Sao chép toàn bộ session attributes sang phiên mới không phải chính sách bảo mật mặc định phù hợp cho mọi hệ thống.**
+However, an anonymous session can also hold **untrusted input**, one-time tokens, data from a prior account, incomplete transaction steps, or tampered navigation addresses. **Copying all session attributes into a new session is not a suitable default security policy for every system.**
 
-Phải tách ba thao tác:
+Three operations must be separated:
 
-1. **Đổi định danh phiên:** Ngăn *session fixation* bằng cách bảo đảm ID cũ trước login không tiếp tục mang quyền mới.
-2. **Giữ dữ liệu ứng dụng có chọn lọc:** Quyết định từng attribute nào được giữ, xóa, tái xác minh hoặc hợp nhất.
-3. **Gắn dữ liệu với tài khoản:** Chuyển đối tượng nghiệp vụ từ phạm vi khách sang tài khoản đã xác thực bằng **quy tắc quyền sở hữu và giao dịch rõ ràng**, không chỉ copy một chuỗi ID.
+1. **Rotating the session identifier:** Prevent *session fixation* by ensuring the old pre-login ID does not continue to carry new privileges.
+2. **Selectively preserving application data:** Decide per attribute what should be kept, deleted, revalidated, or merged.
+3. **Binding data to the account:** Transfer business objects from guest scope to the authenticated account using **explicit ownership and transaction rules**, not merely copying an ID string.
 
 ```mermaid
 flowchart TD
-    A["Browser khách: session A"] --> B["Cart tạm, locale, saved request"]
-    B --> C["POST /login + CSRF hợp lệ"]
-    C --> D{"Authentication thành công?"}
-    D -- "Không" --> E["Không chuyển dữ liệu vào tài khoản"]
-    D -- "Có" --> F["Spring Security bảo vệ session fixation: A -> B"]
-    F --> G["Phân loại dữ liệu ẩn danh"]
-    G --> H["Giữ giá trị an toàn / hợp nhất cart qua service"]
-    G --> I["Xóa token cũ, thông tin nhạy cảm, state không đáng tin"]
-    H --> J["Hoàn tất chuyển đổi, redirect an toàn"]
+    A["Guest browser: session A"] --> B["Temp cart, locale, saved request"]
+    B --> C["POST /login + valid CSRF"]
+    C --> D{"Authentication succeeds?"}
+    D -- "No" --> E["Do not transfer data into account"]
+    D -- "Yes" --> F["Spring Security session fixation protection: A -> B"]
+    F --> G["Classify anonymous data"]
+    G --> H["Keep safe values / merge cart via service"]
+    G --> I["Clear old tokens, sensitive info, untrusted state"]
+    H --> J["Complete transition, safe redirect"]
     I --> J
-    J --> K["Cookie B: trạng thái đã xác thực"]
+    J --> K["Cookie B: authenticated state"]
 ```
 
-**Bất biến cần kiểm thử:** ID phiên sau login không dùng lại ID có thể đã bị tấn công trước đó, và **ID cũ không thể lấy được `SecurityContext` của người đăng nhập**. Giữ giỏ hàng không bao giờ được đánh đổi bằng cách tắt `session fixation protection`.
+**Invariant to test:** the post-login session ID must never reuse an ID that an attacker could have known beforehand, and **the old ID cannot retrieve the logged-in user's `SecurityContext`**. Keeping the cart must never be traded off by disabling `session fixation protection`.
 
-## 2. Đánh giá từng nhóm dữ liệu trước khi chuyển
+## 2. Evaluating each data category before transitioning
 
-Phân loại rõ theo nghiệp vụ; *session attribute* không tự động trở thành dữ liệu đáng tin chỉ vì nó nằm ở server. Giá trị có thể bắt nguồn từ query/form/header trước khi được lưu vào session.
+Classify clearly by business domain; a *session attribute* does not automatically become trusted data merely because it resides on the server. Its value might have originated from a query/form/header before being stored in the session.
 
-| Dữ liệu trước login | Có thể giữ? | Chính sách an toàn đề xuất |
+| Pre-login data | Safe to keep? | Recommended security policy |
 | --- | --- | --- |
-| **Mã giỏ hàng ẩn danh** | **Có, có điều kiện** | Chỉ giữ một tham chiếu opaque; service phải kiểm tra cart còn là guest/unclaimed, chưa hết hạn, không thuộc người khác; merge sau authentication theo giao dịch/idempotency. |
-| **Locale / đơn vị tiền / timezone** | Thường có | Chỉ cho phép giá trị trong tập hợp được hỗ trợ; dùng lựa chọn tài khoản nếu policy ưu tiên profile. |
-| **Saved request tới trang cần đăng nhập** | Có điều kiện | Dùng `RequestCache` của framework; giới hạn đích điều hướng cùng ứng dụng, tránh open redirect hoặc replay POST nhạy cảm. |
-| **Dữ liệu form chưa gửi** | Tùy nghiệp vụ | Chỉ giữ phần tối thiểu, đặt TTL/size limit; revalidate sau login; không coi bước form trước login là đã được ủy quyền. |
-| **Mã ưu đãi/coupon** | Có điều kiện | Xác minh lại thời hạn, tài khoản, sản phẩm, hạn mức trước khi áp dụng. |
-| **Bước quy trình thanh toán** | Không chuyển nguyên xi | Khởi tạo lại bước nhạy cảm, kiểm tra giá, địa chỉ, chủ sở hữu, quyền và ý định người dùng. |
-| **Dữ liệu `Authentication` / roles / `SecurityContext` cũ** | **Không tự copy** | Do Spring Security quản lý; không mang thông tin quyền của tài khoản trước sang tài khoản mới. |
-| **Mật khẩu, OTP, reset token, MFA challenge** | **Không** | Không để trong session lâu hơn nhu cầu; xóa/rotate theo flow và tái xác minh khi cần. |
-| **Session ID, auth cookie, bearer token** | **Không** | Không chuyển như attribute nghiệp vụ, không đưa vào URL/log; session ID phải được thay ở ranh giới nâng quyền. |
-| **CSRF token thô hoặc masked** | Không tự copy/thay bằng tay | Để repository và authentication strategy xử lý; khi bị thu hồi, cấp token mới cho client. |
-| **User ID lấy từ query trước login** | **Không tin cậy** | Danh tính đích phải lấy từ `Authentication` sau login, không lấy từ client/guest session. |
-| **Đường dẫn `returnUrl` do client cung cấp** | Chỉ sau kiểm tra | Ưu tiên request cache chuẩn; giới hạn đường dẫn nội bộ được phép, loại bỏ URL ngoài và scheme nguy hiểm. |
+| **Anonymous cart identifier** | **Yes, conditionally** | Store only an opaque reference; the service must check that the cart is still guest/unclaimed, unexpired, and not owned by someone else; merge post-authentication transactionally/idempotently. |
+| **Locale / currency / timezone** | Usually yes | Allow only values in an approved set; prefer the account's profile setting if policy prioritizes it. |
+| **Saved request to a login-required page** | Conditionally | Use the framework's `RequestCache`; restrict redirect targets to the same application, avoiding open redirects or replaying sensitive POSTs. |
+| **Unsubmitted form data** | Domain-dependent | Keep only minimal fields, enforce TTL/size limits; revalidate after login; never treat a pre-login form step as already authorized. |
+| **Promo/coupon code** | Conditionally | Revalidate expiration, eligible account, items, and usage limits before applying. |
+| **Checkout/payment workflow step** | Do not carry over verbatim | Reinitialize sensitive steps; verify prices, addresses, ownership, permissions, and user intent. |
+| **Old `Authentication` / roles / `SecurityContext`** | **Never copy manually** | Managed by Spring Security; never carry privileges from a prior account to a new account. |
+| **Passwords, OTPs, reset tokens, MFA challenges** | **No** | Do not keep in session longer than needed; delete/rotate per flow and re-verify when required. |
+| **Session ID, auth cookie, bearer token** | **No** | Do not transfer as business attributes or place in URLs/logs; session ID must rotate at the privilege boundary. |
+| **Raw or masked CSRF token** | Do not copy/replace manually | Let the repository and authentication strategy handle it; when revoked, issue a fresh token to the client. |
+| **User ID captured from a pre-login query** | **Untrusted** | Target identity must come from post-login `Authentication`, never from client/guest session data. |
+| **Client-supplied `returnUrl` path** | Only after validation | Prefer standard request cache; restrict to allowed internal paths, rejecting external URLs and dangerous schemes. |
 
-**Nguyên tắc:** lưu tối thiểu, xác minh ở thời điểm chuyển, chuyển **dữ liệu** chứ không chuyển **quyền**, xóa bản sao không còn cần thiết, và kiểm tra mọi bước trong nhiều tab/concurrent requests.
+**Principle:** store minimally, validate at transition time, transfer **data** rather than **privileges**, delete unneeded copies, and test every step across multiple tabs/concurrent requests.
 
-### Ranh giới tin cậy: ai là chủ của dữ liệu?
+### Trust boundary: who owns the data?
 
-Một cart có `guestCartId` không phải tài khoản đã đăng nhập. Nếu chỉ làm:
+A cart with `guestCartId` is not a logged-in account. If you simply do:
 
 ```java
-// SAI: tin trực tiếp giá trị trong session như một quyết định sở hữu.
+// WRONG: directly trusting a session value as an ownership decision.
 account.setCartId((String) session.getAttribute("GUEST_CART_ID"));
 ```
 
-thì ứng dụng có thể bị **gắn nhầm dữ liệu** giữa khách và tài khoản, đặc biệt nếu ID guest cart bị đoán/khai báo từ client hoặc được tái sử dụng. Cần service có quy tắc: cart tồn tại, đang ở trạng thái guest, có proof/association hợp lệ với session hiện hành, không bị claim bởi account khác, chưa hết hạn, và chỉ được claim/hợp nhất **một lần**.
+the application can suffer **data cross-binding** between guest and account, especially if the guest cart ID was guessed/supplied by the client or reused. You need a service enforcing rules: the cart exists, is in guest status, has a valid proof/association with the active session, is not claimed by another account, has not expired, and can be claimed/merged **only once**.
 
-## 3. Session fixation và ba chiến lược của Spring Security Servlet
+## 3. Session fixation and Spring Security Servlet's three strategies
 
-Trên Servlet, session fixation là nguy cơ giữ ID đã biết từ trạng thái ẩn danh sang phiên authenticated. Spring Security có ba lựa chọn bảo vệ:
+On Servlet, session fixation is the risk of carrying a known ID from anonymous state into an authenticated session. Spring Security offers three protective options:
 
-| Strategy | Cơ chế | Dữ liệu ứng dụng cũ | Thích hợp khi nào? |
+| Strategy | Mechanism | Old application data | When appropriate? |
 | --- | --- | --- | --- |
-| **`changeSessionId()`** | Container Servlet 3.1+ đổi ID **của cùng `HttpSession`**. | **Được giữ nguyên** vì vẫn là cùng session. | **Mặc định hiện đại**; phù hợp nếu state ẩn danh đã được kiểm soát. |
-| `migrateSession()` | Hủy session A, tạo B, **copy attributes**. | **Được chuyển**; có thể phát sinh callback session lifecycle. | Legacy tương thích hoặc nhu cầu migration được kiểm chứng. |
-| `newSession()` | Hủy A, tạo B, **không copy phần lớn attributes của ứng dụng**. | **Không tự giữ** giỏ hàng/locale; Spring Security attributes nội bộ vẫn có thể được chuyển. | Muốn bắt đầu sạch, chủ động hợp nhất chỉ state cần thiết. |
+| **`changeSessionId()`** | Servlet 3.1+ container changes the ID **of the same `HttpSession`**. | **Preserved** because it remains the same session. | **Modern default**; suitable when anonymous state is properly controlled. |
+| `migrateSession()` | Invalidates session A, creates B, **copies attributes**. | **Transferred**; may trigger session lifecycle callbacks. | Legacy compatibility or verified migration requirements. |
+| `newSession()` | Invalidates A, creates B, **does not copy most application attributes**. | **Does not automatically keep** cart/locale; internal Spring Security attributes may still transfer. | Wanting a clean slate and explicitly merging only required state. |
 
-`none()` là lựa chọn **tắt bảo vệ fixation**, không phải chiến lược giữ dữ liệu an toàn; tránh dùng để “chữa” mất cart. Trên Servlet 3.1+ Spring Security mặc định dùng `changeSessionId()`, còn trong các thế hệ Spring Security từng hỗ trợ Servlet 3.0 trở xuống, mặc định là `migrateSession()`. Không suy diễn rằng Spring Security hiện đại hỗ trợ mọi container cũ.
+`none()` is an option that **disables fixation protection**, not a safe data-retention strategy; avoid using it to "fix" lost carts. On Servlet 3.1+ Spring Security defaults to `changeSessionId()`, while in older Spring Security lines supporting Servlet 3.0 and below the default was `migrateSession()`. Do not assume modern Spring Security supports every legacy container.
 
-Tham khảo chính thức của Spring Security xác nhận: khi `newSession()` không chuyển application attributes, **các attributes nội bộ Spring Security vẫn có thể được copy** (chẳng hạn request cache). Vì vậy `newSession()` **không có nghĩa session hoàn toàn trống**.
+Spring Security's official reference confirms: when `newSession()` does not transfer application attributes, **internal Spring Security attributes may still be copied** (such as the request cache). Thus `newSession()` **does not mean a completely empty session**.
 
-### 3.1. Cấu hình cơ bản Servlet
+### 3.1. Basic Servlet configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -112,79 +112,79 @@ class SessionTransitionServletSecurity {
 }
 ```
 
-Đoạn cấu hình này diễn giải rõ **mặc định Servlet hiện đại**, không cần khai báo `changeSessionId()` khi chính sách mặc định đã đáp ứng. `permitAll()` cho route của khách **không tắt CSRF** ở các request POST: đăng nhập và thay đổi giỏ hàng dùng cookie vẫn cần token hợp lệ theo matcher CSRF.
+This configuration explicitly spells out the **modern Servlet default**; declaring `changeSessionId()` is unnecessary when the default policy already suffices. `permitAll()` on guest routes **does not disable CSRF** on POST requests: login and cookie-backed cart mutations still require a valid token per the CSRF matcher.
 
-Nếu cần `newSession()`, thay duy nhất:
+If `newSession()` is needed, replace only:
 
 ```java
-// Thay expression sessionFixation(...) trong HttpSecurity builder:
+// Replace the sessionFixation(...) expression inside the HttpSecurity builder:
 .sessionManagement(session -> session
     .sessionFixation(fixation -> fixation.newSession()))
 ```
 
-Không cấu hình hai strategy khác nhau cho cùng `SecurityFilterChain` rồi mong Spring tự kết hợp. Để **giữ một dữ liệu chọn lọc** với `newSession()` cần thêm chiến lược di chuyển phù hợp (mục 7) hoặc tốt hơn là lưu state tạm theo token nghiệp vụ có giới hạn và xử lý ở success handler.
+Do not configure two different strategies on the same `SecurityFilterChain` expecting Spring to merge them. To **selectively retain data** with `newSession()`, add an appropriate migration strategy (section 7) or better yet persist temporary state via a bounded business token and process it in the success handler.
 
-### 3.2. Lưu ý session-scoped beans và binding listeners
+### 3.2. Notes on session-scoped beans and binding listeners
 
-Với `migrateSession()` hoặc `newSession()`, việc `HttpSession.invalidate()` có thể gọi `HttpSessionBindingListener.valueUnbound(...)`. Một bean scoped theo session có thể bị destroy khi tách khỏi session A, rồi việc copy cùng reference sang B khiến đối tượng đã bị dọn vẫn được tái sử dụng. `changeSessionId()` tránh đường hủy/copy đó vì vẫn là **cùng session**.
+With `migrateSession()` or `newSession()`, `HttpSession.invalidate()` can invoke `HttpSessionBindingListener.valueUnbound(...)`. A session-scoped bean might be destroyed when detached from session A, and then copying the same reference into B causes a disposed object to be reused. `changeSessionId()` avoids that invalidate/copy path because it keeps the **same session**.
 
-Vì vậy trước khi đổi strategy, phải test giỏ hàng, request cache, session-scoped beans, callback bind/unbind và cơ chế serialization của Spring Session. **Không sửa bằng cách tắt rotation.**
+Before switching strategies, test shopping carts, request cache, session-scoped beans, bind/unbind callbacks, and Spring Session serialization. **Never fix issues by disabling rotation.**
 
-## 4. Thiết kế dữ liệu phiên ẩn danh: nhỏ, tường minh, có TTL
+## 4. Designing anonymous session data: small, explicit, with TTL
 
-Thay vì đặt toàn bộ object lớn, mutable hoặc thông tin thanh toán vào `HttpSession`/`WebSession`, nên lưu **tham chiếu** và metadata tối thiểu:
+Instead of putting large mutable objects or payment details into `HttpSession`/`WebSession`, store minimal **references** and metadata:
 
 ```text
 Guest session attributes:
   GUEST_CART_ID = "guest-cart-opaque-id"
   UI_LOCALE = "vi"
-  LOGIN_FLOW_STARTED_AT = timestamp (nếu thực sự cần)
+  LOGIN_FLOW_STARTED_AT = timestamp (only if genuinely needed)
 
 Cart store:
   guestCartId, status=GUEST, createdAt, expiresAt
   lineItems, quantities, business validation data
 
 Authenticated state:
-  SecurityContext do Spring Security quản lý
-  cart/account relationship do service transactional quản lý
+  SecurityContext managed by Spring Security
+  cart/account relationship managed by a transactional service
 ```
 
-ID hiển thị chỉ là minh họa; không lưu ID thực vào log. **Cart store phải xác minh association với phiên khách**; một chuỗi `GUEST_CART_ID` trong session không đủ để chứng minh người dùng có quyền với cart nếu có đường cho attacker chèn giá trị ấy.
+The displayed ID is illustrative; never log real IDs. **The cart store must verify its association with the guest session**; a `GUEST_CART_ID` string in the session is not enough to prove the user owns the cart if there is any way an attacker could inject that value.
 
-### Quy tắc hợp nhất giỏ hàng sau login
+### Cart merge rules after login
 
-Giả sử user `alice` đã có cart tài khoản, còn session khách chứa cart tạm. Khi login thành công:
+Suppose user `alice` already has an account cart, while the guest session holds a temporary cart. On successful login:
 
-1. Xác định **tài khoản đã xác thực** từ `Authentication` (nên dùng user ID bất biến thay vì display name).
-2. Đọc mã guest cart từ session hiện hành; chỉ hỗ trợ ID **được server cấp** và gắn với phiên khách.
-3. Trong service, kiểm tra guest cart chưa bị claim, chưa hết hạn, được phép gắn vào tài khoản đó.
-4. Hợp nhất các dòng hàng theo chính sách minh bạch: duplicate SKU, tồn kho, max quantity, coupon, giá bán, availability. **Không lấy giá hoặc quyền sở hữu từ guest session**.
-5. Commit transaction hoặc đảm bảo thao tác có thể retry an toàn; đánh dấu cart đã claim/hợp nhất.
-6. Xóa `GUEST_CART_ID` trong session sau khi merge thành công, hoặc đánh dấu đã tiêu thụ để tránh thực hiện hai lần.
+1. Identify **the authenticated account** from `Authentication` (prefer an immutable user ID over display name).
+2. Read the guest cart identifier from the active session; accept only **server-issued** IDs bound to the guest session.
+3. In the service, verify the guest cart is unclaimed, unexpired, and eligible to bind to that account.
+4. Merge line items under explicit policies: duplicate SKUs, inventory, max quantities, coupons, pricing, availability. **Never take prices or ownership from the guest session.**
+5. Commit the transaction or ensure the operation can retry safely; mark the cart claimed/merged.
+6. Remove `GUEST_CART_ID` from the session after merge succeeds, or mark it consumed to prevent double execution.
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Browser khách
+    participant Browser as Guest browser
     participant Security as Authentication filter
     participant Handler as Success handler
     participant Cart as CartMergeService
     participant DB as Database
-    Browser->>Security: POST /login + CSRF + cookie session A
-    Security->>Security: Authenticate + đổi session ID A -> B
+    Browser->>Security: POST /login + CSRF + session cookie A
+    Security->>Security: Authenticate + rotate session ID A -> B
     Security->>Handler: onAuthenticationSuccess(...)
     Handler->>Cart: mergeGuestCart(guestCartId, authenticatedUserId)
     Cart->>DB: Lock/validate/merge/mark claimed
     DB-->>Cart: Transaction success
     Cart-->>Handler: Merge complete
-    Handler->>Handler: Xóa GUEST_CART_ID khỏi session
-    Handler-->>Browser: Redirect hợp lệ + cookie B
+    Handler->>Handler: Remove GUEST_CART_ID from session
+    Handler-->>Browser: Valid redirect + cookie B
 ```
 
-**Idempotency là bắt buộc đối với business action dễ retry**: double-click login, retry từ client hoặc nhiều request/tab có thể kích hoạt merge lặp lại. Nên có unique constraint/claim marker hoặc khóa giao dịch ở tầng lưu trữ; chỉ xóa session attribute sau khi service báo hoàn tất.
+**Idempotency is mandatory for retry-prone business actions**: double-clicking login, client retries, or multiple requests/tabs can trigger duplicate merges. Use unique constraints/claim markers or storage-level locking; delete the session attribute only after the service confirms completion.
 
-## 5. Servlet: tạo dữ liệu guest có giới hạn
+## 5. Servlet: creating bounded guest data
 
-Đoạn dưới minh họa một controller ghi **chỉ tham chiếu cart** vào session. Thực tế, hệ thống phải tạo cart mới bằng service ở phía server, đặt TTL và kiểm tra CSRF/authorization phù hợp.
+The snippet below illustrates a controller writing **only a cart reference** into the session. In practice, the system must create a new cart via a server-side service, set a TTL, and enforce proper CSRF/authorization checks.
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -206,8 +206,8 @@ class GuestCartController {
     ResponseEntity<Void> createGuestCart(HttpServletRequest request) {
         HttpSession session = request.getSession(true);
 
-        // Service tạo mã guest cart opaque, ngẫu nhiên, có TTL và
-        // trạng thái chưa claim; không dùng session ID làm business key.
+        // Service generates a random, opaque guest cart ID with a TTL and
+        // unclaimed status; never use the session ID as a business key.
         String guestCartId = guestCarts.createGuestCart();
         session.setAttribute("GUEST_CART_ID", guestCartId);
 
@@ -215,21 +215,21 @@ class GuestCartController {
     }
 }
 
-// Hợp đồng domain minh họa; cần implementation có persistence/TTL.
+// Illustrative domain contract; requires an implementation with persistence/TTL.
 interface GuestCartService {
     String createGuestCart();
 }
 ```
 
-**Không dùng session ID làm khóa nghiệp vụ:** Nếu một bản ghi guest cart liên kết với chuỗi `session.getId()` trước login, phép so với ID sau login **có thể thất bại vì rotation hợp lệ**. Dùng mã guest cart opaque có TTL do server tạo; chỉ lưu marker này trong `HttpSession` và để service kiểm tra trạng thái chưa claim, tính hợp lệ và khả năng hợp nhất. Nếu business đòi ràng buộc riêng với phiên khách, dùng một **nonce nội bộ được quản lý độc lập với session ID** rồi kiểm tra ở service; không đưa session ID thật vào business record/log.
+**Never use the session ID as a business key:** if a guest cart record is keyed by the pre-login `session.getId()`, matching against the post-login ID **will fail because of legitimate rotation**. Use a server-generated opaque guest cart ID with a TTL; store only this marker in `HttpSession` and let the service verify unclaimed status, validity, and merge eligibility. If business rules require explicit binding to the guest session, use an **internal nonce managed independently from the session ID** and check it in the service; never place real session IDs into business records or logs.
 
-Mã guest cart phải đủ khó đoán và không được client tùy ý thay trong session; service xác minh record tương ứng dưới transaction. Giá trị này **không thay thế session ID** và cũng không trở thành credential cho những API khác. Hãy coi nó là một **capability nhạy cảm**: không in vào log hoặc chia sẻ giữa các tài khoản.
+The guest cart ID must be unguessable and never client-modifiable inside the session; the service verifies the corresponding record transactionally. This value **does not replace the session ID** and must never act as a credential for other APIs. Treat it as a **sensitive capability**: do not print it to logs or share it across accounts.
 
-## 6. Servlet: xử lý chuyển dữ liệu sau authentication thành công
+## 6. Servlet: handling data transfer after authentication succeeds
 
-Với `UsernamePasswordAuthenticationFilter` chuẩn, Spring Security gọi session authentication strategy **sau khi xác thực**, rồi mới gọi `AuthenticationSuccessHandler`. Vì vậy handler có thể truy cập session hiện hành đã được đổi ID (khi dùng `changeSessionId()`) hoặc session B đã được migration.
+With standard `UsernamePasswordAuthenticationFilter`, Spring Security invokes the session authentication strategy **after authentication**, and only then calls `AuthenticationSuccessHandler`. Thus the handler sees the active session with its rotated ID (when using `changeSessionId()`) or the migrated session B.
 
-### 6.1. Một success handler có delegate redirect chuẩn
+### 6.1. A success handler delegating to standard redirect
 
 ```java
 import java.io.IOException;
@@ -263,13 +263,13 @@ final class MergeGuestCartSuccessHandler
         if (session != null) {
             Object candidate = session.getAttribute("GUEST_CART_ID");
             if (candidate instanceof String guestCartId) {
-                // Trong ứng dụng thật, lấy immutable user ID từ principal.
-                // merge phải xác minh guest-cart association, TTL,
-                // ownership, transaction và idempotency.
+                // In a real application, extract an immutable user ID from the principal.
+                // merge must verify guest-cart association, TTL,
+                // ownership, transactions, and idempotency.
                 cartMergeService.mergeForAuthenticatedUser(
                     guestCartId, authentication.getName());
 
-                // Chỉ xóa sau khi merge đã commit thành công.
+                // Remove only after the merge has committed successfully.
                 session.removeAttribute("GUEST_CART_ID");
             }
         }
@@ -282,11 +282,11 @@ interface CartMergeService {
 }
 ```
 
-Đây là **mẫu tích hợp**, không phải service nghiệp vụ hoàn chỉnh. Dùng `authentication.getName()` chỉ để minh họa; trong production nên chuyển sang **immutable account ID** của principal đã xác thực, không dùng user ID do form/query/session ẩn danh cung cấp.
+This is an **integration pattern**, not a complete business service. Using `authentication.getName()` is illustrative; in production switch to the authenticated principal's **immutable account ID**, never a user ID supplied by a form, query, or anonymous session.
 
-**Lưu ý về lỗi merge:** Nếu merge thất bại, handler không nên xóa marker hay trả redirect thành công giả. Nhưng authentication **có thể đã được lưu** trước success handler, nên đừng giả định ném exception sẽ rollback luôn việc đăng nhập. Có thể thiết kế UX “đã đăng nhập, đang chờ đồng bộ giỏ hàng”, hàng đợi retry có idempotency, hoặc một workflow kiểm soát được khi nghiệp vụ yêu cầu.
+**Note on merge failures:** if the merge fails, the handler should neither delete the marker nor return a misleading success redirect. However, authentication **may already have been persisted** before the success handler runs, so do not assume throwing an exception rolls back the login. You can design a "logged in, cart sync pending" UX, an idempotent retry queue, or a controlled workflow as business rules require.
 
-### 6.2. Gắn handler vào `HttpSecurity.formLogin`
+### 6.2. Attaching the handler to `HttpSecurity.formLogin`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -319,24 +319,24 @@ class GuestCartLoginConfiguration {
 }
 ```
 
-Đây là **cấu hình thay thế** cho bean `SecurityFilterChain` của mục 3, không tạo hai chain bao phủ cùng request mà thiếu matcher/order. `SavedRequestAwareAuthenticationSuccessHandler` giữ hành vi chuyển hướng theo saved request mặc định thay vì cố ý thay bằng một `returnUrl` tùy ý do client truyền.
+This is an **alternative configuration** for the `SecurityFilterChain` bean from section 3; do not create two chains matching the same requests without proper matchers/order. `SavedRequestAwareAuthenticationSuccessHandler` keeps standard saved-request redirection instead of substituting an arbitrary client-supplied `returnUrl`.
 
-### 6.3. Nếu chọn `newSession()` thay vì `changeSessionId()`?
+### 6.3. What if `newSession()` is chosen instead of `changeSessionId()`?
 
-Với `newSession()`, Spring Security không copy phần lớn application attributes. Bởi vậy `GUEST_CART_ID` ở session A **có thể không có trong session B khi success handler chạy**. Không nên viết một handler thất bại rồi “sửa” bằng cách dùng `none()`.
+With `newSession()`, Spring Security does not copy most application attributes. Consequently, `GUEST_CART_ID` from session A **may not exist in session B when the success handler executes**. Do not write a failing handler and then "fix" it with `none()`.
 
-Có hai cách thiết kế:
+There are two design options:
 
-1. **Ưu tiên:** chuyển guest cart theo một workflow riêng, giữ một token nghiệp vụ có TTL và ràng buộc tốt, xử lý trong service ngay tại ranh giới authenticated; không phụ thuộc copy mọi session attribute.
-2. **Nâng cao:** tùy chỉnh `SessionFixationProtectionStrategy.extractAttributes(HttpSession)` để chỉ chuyển whitelist như `GUEST_CART_ID`/`UI_LOCALE` cùng các attributes nội bộ Spring Security. Việc ghép custom strategy vào **authentication mechanism thực tế** phải kiểm thử cẩn thận (mục 7).
+1. **Preferred:** transfer the guest cart via a separate workflow holding a bounded, well-scoped business token with a TTL, processed in a service right at the authenticated boundary; avoid relying on copying all session attributes.
+2. **Advanced:** customize `SessionFixationProtectionStrategy.extractAttributes(HttpSession)` to transfer only an allowlist such as `GUEST_CART_ID`/`UI_LOCALE` alongside Spring Security's internal attributes. Wiring a custom strategy into the **actual authentication mechanism** must be tested carefully (section 7).
 
-Không mang các đối tượng `SecurityContext` cũ, transaction state, payment details hoặc access token từ session ẩn danh vào account chỉ để làm nghiệp vụ tiện hơn.
+Never carry old `SecurityContext` objects, transaction state, payment details, or access tokens from an anonymous session into an account merely for business convenience.
 
-## 7. Servlet nâng cao: whitelist khi tạo session mới
+## 7. Advanced Servlet: allowlisting when creating a new session
 
-`SessionFixationProtectionStrategy` là implementation dùng `HttpSession.invalidate()` rồi tạo session mới. Khi cấu hình `migrateSessionAttributes(false)`, implementation vẫn giữ một số **attributes nội bộ Spring Security** phục vụ authentication/request cache; application attributes thông thường không được copy. Từ API `extractAttributes(HttpSession)`, có thể xây subclass để thêm **chỉ những attributes đã duyệt**.
+`SessionFixationProtectionStrategy` is the implementation that calls `HttpSession.invalidate()` and creates a new session. When configured with `migrateSessionAttributes(false)`, it still retains certain **internal Spring Security attributes** for authentication/request caching; ordinary application attributes are not copied. Via `extractAttributes(HttpSession)`, you can subclass it to include **only approved attributes**.
 
-### 7.1. Ví dụ strategy chọn lọc
+### 7.1. Selective strategy example
 
 ```java
 import java.util.HashMap;
@@ -351,13 +351,13 @@ final class AllowlistedSessionMigrationStrategy
     private static final Set<String> SUPPORTED_LOCALES = Set.of("vi", "en");
 
     AllowlistedSessionMigrationStrategy() {
-        // Superclass chỉ giữ các thuộc tính nội bộ Spring Security.
+        // Superclass keeps only internal Spring Security attributes.
         setMigrateSessionAttributes(false);
     }
 
     @Override
     protected Map<String, Object> extractAttributes(HttpSession previous) {
-        // Giữ những internal attrs do Spring Security quyết định.
+        // Retain internal attrs chosen by Spring Security.
         Map<String, Object> selected =
             new HashMap<>(super.extractAttributes(previous));
 
@@ -371,8 +371,8 @@ final class AllowlistedSessionMigrationStrategy
         if (cart instanceof String cartId
                 && cartId.length() >= 16
                 && cartId.length() <= 128) {
-            // Đây chỉ là kiểm tra cấu trúc; service phải xác minh
-            // cart chưa bị claim, liên kết guest/session, TTL, ownership.
+            // This is only a structural check; the service must verify
+            // unclaimed status, guest/session binding, TTL, and ownership.
             selected.put("GUEST_CART_ID", cartId);
         }
 
@@ -381,34 +381,34 @@ final class AllowlistedSessionMigrationStrategy
 }
 ```
 
-**Đây là ví dụ API để nghiên cứu**, không nên hiểu rằng chỉ cần `length()` là cart token đã hợp lệ: độ dài không chứng minh nguồn gốc, tính ngẫu nhiên, quyền sở hữu hoặc trạng thái chưa dùng. Xác minh thực phải nằm trong `CartMergeService`, sau khi có `Authentication` mới.
+**This is an API study example**; do not interpret checking `length()` as validating the cart token: length proves nothing about origin, randomness, ownership, or unclaimed status. Real verification must live inside `CartMergeService`, after a fresh `Authentication` exists.
 
-**Điểm tích hợp:** Trong Spring Security 6+, authentication mechanism có trách nhiệm gọi `SessionAuthenticationStrategy` khi xác thực thành công. Đừng giả định việc tạo bean `AllowlistedSessionMigrationStrategy` hoặc đặt ở một DSL không được mechanism dùng sẽ tự thay chiến lược cho mọi form/OAuth2 login. Nếu cần customize sâu, tích hợp strategy **vào đúng authentication mechanism**, giữ concurrency/session registry và logout hooks, rồi test login end-to-end.
+**Integration note:** In Spring Security 6+, the authentication mechanism is responsible for calling `SessionAuthenticationStrategy` on authentication success. Do not assume that declaring an `AllowlistedSessionMigrationStrategy` bean or placing it in a DSL unused by the mechanism automatically swaps the strategy for every form/OAuth2 login. When customizing deeply, wire the strategy **into the exact authentication mechanism**, preserve concurrency/session registry and logout hooks, and test login end-to-end.
 
-### 7.2. Vì sao không copy toàn bộ attribute map?
+### 7.2. Why not copy the entire attribute map?
 
-Ví dụ “copy mọi thứ” có thể giữ nhầm:
+A "copy everything" approach can accidentally preserve:
 
-- `PENDING_PAYMENT_ID` thuộc phiên/tài khoản trước.
-- `PREVIOUS_USER_ID` hoặc role cache không còn phù hợp.
-- Authorization result/scope cache của user khác.
-- Dữ liệu OTP/reset password một lần.
-- Object lớn hoặc không serializable, có nguy cơ lỗi ở Redis/Spring Session.
-- Bean `HttpSessionBindingListener` bị `valueUnbound` khi invalidate và không còn trạng thái hợp lệ sau khi bind lại.
+- `PENDING_PAYMENT_ID` from a prior session/account.
+- `PREVIOUS_USER_ID` or stale role caches.
+- Another user's authorization result/scope cache.
+- One-time OTP/password-reset data.
+- Large or non-serializable objects, risking errors in Redis/Spring Session.
+- `HttpSessionBindingListener` beans that received `valueUnbound` on invalidation and are left in an invalid state after re-binding.
 
-**Whitelisting là cần nhưng chưa đủ**: ngay cả một attribute thuộc allowlist phải được đánh giá tại thời điểm chuyển. Nếu một giỏ hàng đã bị claim trong request song song, handler không thể chỉ dựa vào attribute còn trong session rồi claim tiếp.
+**Allowlisting is necessary but not sufficient**: even an allowlisted attribute must be evaluated at transition time. If a cart was already claimed in a parallel request, the handler cannot blindly claim it again just because the attribute remained in the session.
 
-## 8. Saved request và điều hướng trở lại trang đang xem
+## 8. Saved requests and returning to the page being viewed
 
-Một trải nghiệm hay gặp là khách mở `GET /orders`, bị redirect đến login và sau khi login quay lại `/orders`. Đây là trách nhiệm của **request cache**, không phải lý do để ứng dụng lưu mọi request body hoặc URL do client kiểm soát vào session.
+A common UX is a guest visiting `GET /orders`, getting redirected to login, and returning to `/orders` afterward. That is the job of the **request cache**, not a reason to store arbitrary client-controlled request bodies or URLs in the session.
 
-Trong Servlet, Spring Security sử dụng:
+In Servlet, Spring Security uses:
 
-- `ExceptionTranslationFilter`: khi request thiếu authentication, có thể lưu request gốc trước khi chuyển người dùng tới login.
-- `HttpSessionRequestCache`: lưu `SavedRequest` trong `HttpSession` theo cấu hình.
-- `SavedRequestAwareAuthenticationSuccessHandler`: sau authentication, cân nhắc request đã lưu để redirect đúng đích.
+- `ExceptionTranslationFilter`: when a request lacks authentication, it can save the original request before sending the user to login.
+- `HttpSessionRequestCache`: stores `SavedRequest` in `HttpSession` per configuration.
+- `SavedRequestAwareAuthenticationSuccessHandler`: after authentication, consults the saved request to redirect to the proper target.
 
-Trong WebFlux có `WebSessionServerRequestCache` và `RedirectServerAuthenticationSuccessHandler` làm nhiệm vụ tương ứng.
+In WebFlux, `WebSessionServerRequestCache` and `RedirectServerAuthenticationSuccessHandler` serve the corresponding roles.
 
 ```mermaid
 sequenceDiagram
@@ -416,51 +416,51 @@ sequenceDiagram
     participant Security as Security filters
     participant Cache as RequestCache
     participant Login as Login handler
-    U->>Security: GET /orders (chưa authenticated)
-    Security->>Cache: Lưu yêu cầu tới trang được bảo vệ
+    U->>Security: GET /orders (unauthenticated)
+    Security->>Cache: Save request to protected page
     Security-->>U: Redirect /login
-    U->>Login: POST /login + CSRF hợp lệ
+    U->>Login: POST /login + valid CSRF
     Login->>Login: Authenticate + session fixation protection
-    Login->>Cache: Lấy saved request
-    Login-->>U: Redirect /orders (đích được phép)
+    Login->>Cache: Retrieve saved request
+    Login-->>U: Redirect /orders (allowed target)
 ```
 
-### Cảnh báo open redirect và request replay
+### Warning on open redirects and request replay
 
-Không tự lấy `returnUrl` từ query param rồi phát:
+Never grab `returnUrl` from a query param and execute:
 
 ```java
-// KHÔNG AN TOÀN nếu returnUrl do client gửi:
+// UNSAFE if returnUrl comes from the client:
 response.sendRedirect(request.getParameter("returnUrl"));
 ```
 
-Điều này có thể mở **open redirect**, đưa người dùng đến website giả danh sau khi đăng nhập. Khi cần đích tùy chỉnh, giới hạn **relative paths** nội bộ, kiểm tra canonicalization/encoding, loại bỏ `//external.example`, scheme `https:` tùy ý và ký tự điều khiển. Ưu tiên cơ chế request cache/redirect của Spring Security.
+This can open an **open redirect**, sending users to a phishing site after login. When custom destinations are needed, restrict to internal **relative paths**, validate canonicalization/encoding, and reject `//external.example`, arbitrary `https:` schemes, and control characters. Prefer Spring Security's request cache/redirect mechanisms.
 
-Không tự động **phát lại POST thanh toán, chuyển tiền, xóa dữ liệu** chỉ vì trước login có request đó. Saved request thường được dùng để quay lại tài nguyên; mọi thao tác nhạy cảm phải được người dùng chủ động thực hiện lại sau khi xác thực, có CSRF token mới và idempotency key theo nghiệp vụ.
+Never automatically **replay POST requests that pay, transfer funds, or delete data** simply because that request happened before login. Saved requests are meant to return to resources; any sensitive operation must be actively re-submitted by the user after authenticating, with a fresh CSRF token and business idempotency key.
 
-### Khi dùng `newSession()`
+### When using `newSession()`
 
-Tài liệu Spring Security xác nhận một số **thuộc tính nội bộ liên quan saved request** vẫn có thể được chuyển khi `newSession()`. Tuy nhiên hành vi cụ thể còn phụ thuộc phiên bản, security chain và request cache đã tùy chỉnh. Kiểm thử cả trường hợp:
+Spring Security documentation confirms that certain **internal attributes related to saved requests** may still be transferred under `newSession()`. However, exact behavior depends on version, security chain, and customized request caches. Test all cases:
 
-1. Khách muốn vào `GET /orders`, login thành công → quay lại đúng `/orders`.
-2. Không có saved request → chuyển tới landing page an toàn.
-3. User cố đặt `returnUrl=https://attacker.example` → không redirect ra ngoài.
-4. Redirect không được giữ dữ liệu của user cũ hoặc tài khoản khác.
+1. Guest visits `GET /orders`, logs in successfully → returns to `/orders`.
+2. No saved request → redirects to a safe landing page.
+3. User sets `returnUrl=https://attacker.example` → does not redirect externally.
+4. Redirect must not retain data from a previous user or different account.
 
-## 9. Reactive: WebSession giữ attributes khi đổi ID
+## 9. Reactive: WebSession preserves attributes when rotating ID
 
-Trong Spring WebFlux, `WebSession` thay cho `HttpSession` và có API Reactive:
+In Spring WebFlux, `WebSession` replaces `HttpSession` and provides Reactive APIs:
 
 ```java
 Mono<Void> WebSession.changeSessionId();
 Mono<Void> WebSession.invalidate();
 ```
 
-`changeSessionId()` đổi **ID của cùng WebSession** và cập nhật storage; attributes thường giữ nguyên. `invalidate()` xóa phiên và state; hai API không tương đương.
+`changeSessionId()` changes **the ID of the same WebSession** and updates storage; attributes normally remain intact. `invalidate()` destroys the session and state; the two APIs are not equivalent.
 
-Khi form login WebFlux dùng `WebSessionServerSecurityContextRepository`, Javadoc Spring Security xác nhận **lưu `SecurityContext` sẽ thay session ID để phòng session fixation**. Do đó dữ liệu guest nằm trong session attributes có thể tiếp tục tồn tại qua rotation, nhưng **không tự trở thành dữ liệu của account**.
+When WebFlux form login uses `WebSessionServerSecurityContextRepository`, Spring Security Javadoc confirms **saving `SecurityContext` rotates the session ID to guard against session fixation**. Consequently, guest data in session attributes can survive rotation, yet **does not automatically become account data**.
 
-### 9.1. Cấu hình WebFlux chuẩn
+### 9.1. Standard WebFlux configuration
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -488,11 +488,11 @@ class ReactiveSessionTransitionSecurity {
 }
 ```
 
-`csrf(Customizer.withDefaults())` chỉ ghi rõ hành vi vốn được bật mặc định. Không dùng DSL `sessionManagement().sessionFixation()` của Servlet cho `ServerHttpSecurity`; điểm liên quan đến rotation trong WebFlux nằm tại `ServerSecurityContextRepository` và các thành phần quản lý `WebSession`.
+`csrf(Customizer.withDefaults())` merely states explicitly what is already enabled by default. Never use Servlet's `sessionManagement().sessionFixation()` DSL on `ServerHttpSecurity`; rotation in WebFlux resides in `ServerSecurityContextRepository` and `WebSession` management components.
 
-### 9.2. Truy cập dữ liệu guest trước khi login
+### 9.2. Accessing guest data before login
 
-`ServerWebExchange.getSession()` trả `Mono<WebSession>`. Không dùng `block()` để đọc state trên Reactor Netty event loop:
+`ServerWebExchange.getSession()` returns `Mono<WebSession>`. Never use `block()` to read state on the Reactor Netty event loop:
 
 ```java
 import org.springframework.web.server.ServerWebExchange;
@@ -510,11 +510,11 @@ Mono<String> guestCartId(ServerWebExchange exchange) {
 }
 ```
 
-Publisher chỉ chạy khi được subscribe trong pipeline HTTP. Nếu tạo một `Mono` rồi bỏ đi, chưa chắc công việc đọc/ghi state có xảy ra. Không `subscribe()` thủ công và trả HTTP response trước khi service merge hoàn tất.
+A publisher runs only when subscribed inside the HTTP pipeline. Creating a `Mono` and discarding it does not guarantee state reads/writes happen. Never call `subscribe()` manually and return an HTTP response before the merge service finishes.
 
-### 9.3. Reactive success handler hợp nhất dữ liệu guest
+### 9.3. Reactive success handler merging guest data
 
-`ServerAuthenticationSuccessHandler` nhận `WebFilterExchange` và `Authentication`, trả `Mono<Void>`. Một handler có thể xử lý cart **sau authentication** và sau đó delegate tới handler redirect mặc định:
+`ServerAuthenticationSuccessHandler` takes `WebFilterExchange` and `Authentication`, returning `Mono<Void>`. A handler can process the cart **after authentication** and then delegate to the default redirect handler:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -546,8 +546,8 @@ final class ReactiveCartMergeSuccessHandler
                     return Mono.empty();
                 }
 
-                // Service non-blocking xác minh ownership/TTL, idempotency,
-                // rồi hợp nhất vào tài khoản theo immutable user ID.
+                // Non-blocking service verifies ownership/TTL, idempotency,
+                // then merges into the account by immutable user ID.
                 return cartService.mergeForAuthenticatedUser(
                         guestCartId, authentication.getName())
                     .then(Mono.fromRunnable(() ->
@@ -563,13 +563,13 @@ interface ReactiveCartMergeService {
 }
 ```
 
-Với cách này, **cả merge, xóa attribute và redirect đều là cùng một Reactor pipeline**. Nếu merge thất bại, publisher chuyển lỗi thay vì redirect thành công giả hoặc xóa cart trước khi commit. Một ứng dụng production cần error policy rõ ràng: authentication có thể đã thành công/lưu context trước success handler, và lỗi merge không tự động rollback login. Với service dùng database quan hệ blocking, phải đưa thao tác sang tầng execution phù hợp hoặc dùng reactive driver; **không chạy JDBC blocking trực tiếp trên Netty event loop**.
+This way, **merging, removing the attribute, and redirecting all belong to the same Reactor pipeline**. If the merge fails, the publisher propagates the error instead of issuing a false success redirect or deleting the cart before commit. Production apps need an explicit error policy: authentication may already have succeeded/saved context before the success handler, and a merge failure does not automatically roll back login. For services backed by blocking relational databases, offload execution appropriately or use reactive drivers; **never run blocking JDBC directly on the Netty event loop**.
 
-### 9.4. Gắn handler vào form login WebFlux
+### 9.4. Attaching the handler to WebFlux form login
 
 ```java
-// Trong bean SecurityWebFilterChain có biến ServerHttpSecurity http
-// và bean ReactiveCartMergeService cartService:
+// Inside the SecurityWebFilterChain bean with ServerHttpSecurity http
+// and ReactiveCartMergeService cartService bean:
 return http
     .authorizeExchange(auth -> auth
         .pathMatchers("/login", "/csrf", "/cart/guest").permitAll()
@@ -580,77 +580,77 @@ return http
     .build();
 ```
 
-Đây là **trích đoạn thay thế** `SecurityWebFilterChain` ở mục 9.1, không phải thêm bean thứ hai với matcher trùng lặp. Ghi đè `authenticationSuccessHandler(...)` có thể thay một số handler mặc định đã đăng ký trong chain tùy phiên bản/cấu hình; cần xác nhận saved-request redirect, concurrency handling và các chính sách custom khác vẫn hoạt động. `RedirectServerAuthenticationSuccessHandler` giữ cơ chế redirect/request cache thường dùng, nhưng không tự khôi phục những handler bảo mật khác mà custom code vô tình bỏ.
+This snippet **replaces** the `SecurityWebFilterChain` in section 9.1 rather than adding a second bean with overlapping matchers. Overriding `authenticationSuccessHandler(...)` may replace default handlers registered in the chain depending on version/config; verify that saved-request redirects, concurrency handling, and custom policies still work. `RedirectServerAuthenticationSuccessHandler` retains standard redirect/request-cache mechanics, but does not automatically restore other security handlers dropped by custom code.
 
-### 9.5. Điều gì xảy ra khi WebSession bị invalidate?
+### 9.5. What happens when WebSession is invalidated?
 
-Nếu ứng dụng **invalidate session A và tạo session B mới** thay vì chỉ đổi ID, `GUEST_CART_ID` ở attributes của A **sẽ mất**. Khi cần giữ dữ liệu qua sự kiện hủy phiên có chủ đích, không giả định có thể đọc lại object A sau invalidate. Dùng một **workflow migration riêng** đã xác minh token nghiệp vụ, TTL và sự cho phép của người dùng. Không để trình duyệt tự cung cấp một ID guest cart tùy ý để “phục hồi” tài sản của người khác.
+If the application **invalidates session A and creates a new session B** instead of only rotating the ID, `GUEST_CART_ID` in A's attributes **is lost**. When data must survive an intentional session invalidation, do not assume object A can be read after invalidation. Use a **separate migration workflow** with a verified business token, TTL, and user authorization. Never let the browser pass an arbitrary guest cart ID to "recover" someone else's assets.
 
-## 10. Những trạng thái phải xóa hoặc tái xác minh sau login
+## 10. States that must be cleared or revalidated after login
 
-**Giữ dữ liệu cần thiết không có nghĩa giữ quyền và quyết định bảo mật cũ.**
+**Preserving necessary data does not mean preserving old privileges and security decisions.**
 
-| Trạng thái có trong phiên | Xử lý đề xuất | Lý do |
+| State present in session | Recommended handling | Reason |
 | --- | --- | --- |
-| `SecurityContext`/`Authentication` của user trước | Dùng cơ chế Spring Security để xác thực/lưu context mới; clear đúng khi logout/switch user | Tránh privilege confusion. |
-| CSRF token đã cấp trước login | Để `CsrfAuthenticationStrategy`/CSRF repository xử lý theo stack; lấy token mới nếu bị thu hồi | Token cũ có thể không còn hợp lệ sau authentication. |
-| MFA challenge, recovery/OTP, password-reset state | Xóa/thu hồi theo flow, không sao chép vào account không liên quan | Chống reuse/step skipping. |
-| Id của transaction chưa xác thực | Không gán trực tiếp vào account; service kiểm tra trạng thái/quyền và yêu cầu xác nhận lại | Tránh transaction hijack và confused deputy. |
-| Tính toán giá/chiết khấu trong guest session | Tính lại từ nguồn tin cậy sau login | Ngăn dùng giá/ưu đãi không còn hợp lệ. |
-| Saved redirect hoặc OAuth2 request state | Để framework quản lý và validate `state`/`nonce`, allowlist đích | Không copy/replay tùy tiện; tránh open redirect. |
-| Chọn locale và theme | Chỉ giữ giá trị hợp lệ, đồng bộ với profile nếu có | Tránh XSS/format injection và xung đột tùy chọn. |
+| Previous user's `SecurityContext`/`Authentication` | Use Spring Security mechanisms to authenticate/save new context; clear properly on logout/user switch | Prevents privilege confusion. |
+| CSRF token issued before login | Let `CsrfAuthenticationStrategy`/CSRF repository manage per stack; fetch new token if revoked | Old token may no longer be valid after authentication. |
+| MFA challenge, recovery/OTP, password-reset state | Clear/revoke per flow; never copy to unrelated accounts | Prevents reuse/step skipping. |
+| Unauthenticated transaction ID | Never bind directly to account; service verifies state/ownership and requires reconfirmation | Prevents transaction hijack and confused deputy. |
+| Prices/discounts calculated in guest session | Recalculate from trusted sources after login | Prevents applying expired prices/promotions. |
+| Saved redirect or OAuth2 request state | Let framework manage and validate `state`/`nonce` and target allowlists | Do not copy/replay arbitrarily; prevents open redirects. |
+| Locale and theme selection | Keep only valid values; sync with profile if present | Prevents XSS/format injection and preference conflicts. |
 
-**Chuyển tài khoản trên cùng browser** cần chú ý đặc biệt: nếu user A logout nhưng guest/session attributes mang dữ liệu A, rồi user B login, việc copy mặc định có thể làm B thấy dữ liệu A. Với account switch phải có policy dọn dữ liệu theo danh tính, không chỉ rotate ID.
+**Switching accounts in the same browser** requires special care: if user A logs out while guest/session attributes still carry A's data, and user B logs in, default attribute retention could expose A's data to B. Account switching requires an identity-scoped cleanup policy, not just ID rotation.
 
-### CSRF ở ranh giới chuyển phiên
+### CSRF at the session-transition boundary
 
-`POST /login` dùng cookie session nên vẫn cần CSRF token theo matcher mặc định; `permitAll()` không phải miễn CSRF. Sau login, trình duyệt phải gửi token đúng với session hiện tại:
+`POST /login` uses cookie sessions and therefore still requires a CSRF token under default matchers; `permitAll()` does not exempt CSRF. After login, the browser must send a token matching the current session:
 
-- **Servlet:** `CsrfAuthenticationStrategy` có thể xóa token cũ khi Authentication mới thành công, yêu cầu lấy token mới.
-- **Reactive:** repository CSRF/session và request handler quyết định lifecycle; `WebSessionServerCsrfTokenRepository` còn có thể đổi session ID khi lưu/xóa token, do đó cookie thay không tự chứng minh login.
-- Khi dùng XOR masking, token được render lần sau có thể khác chuỗi cũ dù raw token không đổi. Không so token theo text đơn thuần để suy ra session mất state.
-- Không tắt CSRF để giữ form ẩn danh hoạt động. Nên lấy lại token từ view/endpoint trước request unsafe tiếp theo.
+- **Servlet:** `CsrfAuthenticationStrategy` can clear the old token upon new authentication success, requiring a fresh token fetch.
+- **Reactive:** the CSRF/session repository and request handler govern lifecycle; `WebSessionServerCsrfTokenRepository` may even rotate the session ID when saving/deleting tokens, so a cookie change does not by itself prove login.
+- When XOR masking is active, the next rendered token can differ as text even if the raw token did not change. Never compare token strings naively to conclude the session lost state.
+- Never disable CSRF to keep anonymous forms working. Re-fetch the token from the view/endpoint before the next unsafe request.
 
-### Cookie chính xác phải đi cùng state
+### Correct cookies must accompany state
 
-`Secure`, `HttpOnly`, `SameSite`, `Path` và `Domain` giúp kiểm soát phạm vi sử dụng session cookie. Khi session ID đổi A → B, browser phải nhận cookie B; nếu vẫn gửi cookie A, server có thể cấp session mới không có dữ liệu guest. Điều này **khác** với lỗi service merge.
+`Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` control session cookie scope. When the session ID rotates A → B, the browser must receive cookie B; if it keeps sending cookie A, the server may start a fresh session lacking guest data. That is **distinct** from a merge service bug.
 
-Với HTTPS qua reverse proxy, kiểm tra forwarded headers đáng tin cậy và `Set-Cookie` thực; tránh duplicate cookie tên giống nhau ở path/domain khác. Không in cookie/session ID vào log để tìm lỗi.
+With HTTPS behind a reverse proxy, verify trusted forwarded headers and actual `Set-Cookie` headers; avoid duplicate cookies with identical names on different paths/domains. Never print cookies/session IDs into logs for debugging.
 
-## 11. Transaction, idempotency và nhiều tab khi chuyển giỏ hàng
+## 11. Transactions, idempotency, and multiple tabs when transferring carts
 
-Đây là phần dễ sai nhất khi dùng một chuỗi `GUEST_CART_ID` trong session. Dù handler chỉ thực hiện một lần trong một HTTP request, những request **khác nhau** có thể xảy ra đồng thời:
+This is the easiest area to get wrong when keeping a `GUEST_CART_ID` string in the session. Even if a handler runs once per HTTP request, **different** requests can execute concurrently:
 
-- Người dùng nhấn login hai lần.
-- Hai tab dùng chung session A rồi cùng gửi POST login.
-- Client retry do timeout dù request đầu đã commit merge.
-- Một tác vụ async và một request đồng bộ cùng claim guest cart.
-- Một ứng dụng nhiều node với session store/cache không đồng bộ tức thì.
+- The user double-clicks login.
+- Two tabs share session A and both submit POST login.
+- The client retries after a timeout even though the first request committed the merge.
+- An async job and a synchronous request claim the guest cart at the same time.
+- A multi-node app has a session store/cache that does not synchronize instantaneously.
 
-**Xóa attribute khỏi session không phải cơ chế khóa phân tán hoặc đảm bảo exactly-once.** Hai request có thể đã đọc cùng ID trước khi bất kỳ request nào xóa nó.
+**Removing an attribute from the session is neither a distributed lock nor an exactly-once guarantee.** Two requests can read the same ID before either removes it.
 
-### 11.1. Thiết kế service theo hợp đồng giao dịch
+### 11.1. Designing the service with a transactional contract
 
-Ví dụ giao diện nghiệp vụ:
+Example business interface:
 
 ```java
 interface CartMergeService {
-    // Nếu guest cart đã được merge hợp lệ bởi CHÍNH tài khoản này,
-    // trả thành công/idempotent; nếu thuộc tài khoản khác, từ chối.
+    // If the guest cart was already validly merged by THIS SAME account,
+    // return success/idempotently without duplicating items.
     void mergeForAuthenticatedUser(String guestCartId, String userId);
 }
 ```
 
-Logic service cần có:
+Required service logic:
 
-1. **Đối tượng mục tiêu đáng tin:** `userId` phải lấy từ principal đã được xác thực.
-2. **Nguồn đáng tin:** `guestCartId` được lấy từ server-side session hoặc một guest proof đã được xác minh; không lấy nguyên query input như quyết định quyền sở hữu.
-3. **Atomic claim:** Từ `GUEST` sang `CLAIMED`, dùng transaction/optimistic locking/unique constraint, không cho hai account cùng claim.
-4. **Idempotency:** Cùng cart/user thực hiện lại phải cho cùng kết quả, không nhân đôi số lượng sản phẩm hoặc áp coupon hai lần.
-5. **Kiểm tra lại nghiệp vụ:** Giá, tồn kho, shipping options, coupon, giới hạn mua và sản phẩm bị ngừng bán phải được tính lại sau login.
-6. **Xử lý thất bại:** Nếu merge thất bại, không xóa marker tạm trước khi service xác nhận commit; có retry an toàn hoặc UX thông báo rõ.
+1. **Trusted target:** `userId` must come from the authenticated principal.
+2. **Trusted source:** `guestCartId` comes from the server-side session or a verified guest proof; never accept raw query input as an ownership claim.
+3. **Atomic claim:** Transition `GUEST` → `CLAIMED` using transactions/optimistic locking/unique constraints so two accounts cannot both claim it.
+4. **Idempotency:** Retrying the same cart/user must yield the same outcome without doubling item quantities or applying coupons twice.
+5. **Business revalidation:** Prices, inventory, shipping options, coupons, purchase limits, and discontinued items must be recalculated after login.
+6. **Failure handling:** If the merge fails, do not delete the temporary marker before the service confirms commit; provide safe retry or clear UX messaging.
 
-Pseudocode transaction (không phải SQL chạy nguyên văn trên mọi DB):
+Transaction pseudocode (not verbatim SQL for every DB):
 
 ```text
 BEGIN TRANSACTION
@@ -672,29 +672,29 @@ mark guest.status = CLAIMED, guest.claimedBy = authenticatedUserId
 COMMIT
 ```
 
-Trong implementation thật, thứ tự "already claimed" phải được xử lý **trước** assertion `status == GUEST` để cho phép idempotent retry theo thiết kế, hoặc đặt trạng thái/operation table phù hợp. Khi copy pseudocode, đừng vô tình trả lỗi ở lần retry hợp lệ chỉ vì trạng thái đã thành `CLAIMED`.
+In a real implementation, the "already claimed" check must run **before** asserting `status == GUEST` to support idempotent retries by design, or use a dedicated status/operation table. When adapting pseudocode, do not accidentally error on a valid retry simply because the status is already `CLAIMED`.
 
-### 11.2. Trường hợp account switch
+### 11.2. Account switching scenario
 
-Giả sử người A đã đăng nhập, logout, browser vẫn còn các application attributes, rồi người B đăng nhập:
+Suppose user A logged in, logged out, the browser still held application attributes, and then user B logs in:
 
 ```text
-Session còn dữ liệu A -> logout -> B login
+Session retains A's data -> logout -> B logs in
 
-NGUY HIỂM:  cart hoặc draft có chủ A bị copy vào account B
-ĐÚNG:       phân loại dữ liệu theo owner, xóa hoặc từ chối carry-over
-             khi tài khoản đích không trùng owner
+DANGEROUS: cart or draft owned by A is copied into B's account
+CORRECT:   classify data by owner, clear or reject carry-over
+           when the target account does not match the owner
 ```
 
-Một `GUEST_CART_ID` hợp lệ chỉ dành cho **trạng thái khách** chưa claim. Sau khi đã gắn với account A, nó không còn là guest cart để chuyển vào B. Khi logout, xóa state liên quan A theo logout policy và không giữ một "guest pointer" có thể bị claim lại. Các dữ liệu nhạy cảm (đơn hàng, hóa đơn, phương thức thanh toán, địa chỉ giao hàng) luôn phải được truy xuất theo quyền của **user hiện tại**, không lấy quyền từ session A.
+A valid `GUEST_CART_ID` is strictly for **unclaimed guest state**. Once bound to account A, it is no longer a guest cart eligible for transfer to B. On logout, clear A-related state per logout policy and never leave behind a re-claimable "guest pointer." Sensitive data (orders, invoices, payment methods, shipping addresses) must always be queried strictly under **the current user's** authorization, never inherited from session A.
 
-## 12. Kiểm thử Servlet: whitelist và handler chuyển cart
+## 12. Testing Servlet: allowlist and cart merge handler
 
-Để test API session strategy, dùng `MockHttpServletRequest`, `MockHttpServletResponse` và `MockHttpSession`. Để test redirect/merge, dùng success handler thật với fake service; không cần khởi động server.
+To test the session strategy API, use `MockHttpServletRequest`, `MockHttpServletResponse`, and `MockHttpSession`. To test redirect/merge, use the real success handler with a fake service without starting a server.
 
-### 12.1. Unit test chỉ chuyển attributes được phép
+### 12.1. Unit test transferring only permitted attributes
 
-Đặt test này cùng package với class `AllowlistedSessionMigrationStrategy` ở mục 7.
+Place this test in the same package as `AllowlistedSessionMigrationStrategy` from section 7.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -743,9 +743,9 @@ class AllowlistedSessionMigrationStrategyTest {
 }
 ```
 
-Đây là unit test của **migration policy**, không chứng minh bean strategy đã được gọi trong form login thực. Cần MockMvc login test và session store test sau đó. Nó cũng không kiểm tra quyền sở hữu guest cart; việc đó thuộc service.
+This is a unit test of the **migration policy**; it does not prove the strategy bean was invoked during real form login. Follow up with MockMvc login tests and session store tests. Nor does it verify guest cart ownership; that belongs to the service.
 
-### 12.2. Unit test success handler chỉ xóa marker sau khi merge
+### 12.2. Unit test ensuring success handler clears marker only after merge
 
 ```java
 import java.util.ArrayList;
@@ -809,16 +809,16 @@ class MergeGuestCartSuccessHandlerTest {
 }
 ```
 
-Test thứ hai chỉ cho thấy marker chưa bị xóa khi service ném lỗi. **Nó không có nghĩa authentication đã được rollback**: trong Spring Security, strategy/session/context thường được cập nhật trước khi success handler chạy. Hãy thêm integration test xử lý lỗi merge theo chính sách ứng dụng để tránh mất cart hoặc phát response không phù hợp.
+The second test only shows the marker is not deleted when the service throws. **It does not mean authentication was rolled back**: in Spring Security, the strategy/session/context are typically updated before the success handler executes. Add integration tests handling merge errors according to application policy to avoid losing carts or emitting improper responses.
 
-### 12.3. Kiểm thử login thật bằng MockMvc
+### 12.3. Testing real login with MockMvc
 
-Với Spring Security Servlet và nguồn người dùng test, cần thêm bài test **thực hiện form login**, không chỉ gọi handler:
+With Spring Security Servlet and a test user source, add a test **executing real form login**, not just calling the handler:
 
 ```java
-// Trích thân test (Spring Boot 3.x, @SpringBootTest + @AutoConfigureMockMvc).
-// Đã có MockMvc mvc và CartMergeService test double cấu hình trong context.
-// Import static: csrf(), post(), authenticated().
+// Test body excerpt (Spring Boot 3.x, @SpringBootTest + @AutoConfigureMockMvc).
+// MockMvc mvc and a CartMergeService test double are configured in the context.
+// Static imports: csrf(), post(), authenticated().
 
 var anonymous = new MockHttpSession();
 anonymous.setAttribute("GUEST_CART_ID", "guest-cart-token-12345678");
@@ -841,18 +841,18 @@ var sessionB = result.getRequest().getSession(false);
 assertNotNull(sessionB);
 assertNotEquals(idA, sessionB.getId());
 
-// Kiểm tra thêm merge service được gọi với đúng cart và user,
-// guest marker đã được dọn sau khi merge thành công,
-// và saved request không bị thay bằng redirect bên ngoài.
+// Also verify the merge service was called with the right cart and user,
+// the guest marker was cleared after successful merge,
+// and the saved request was not replaced with an external redirect.
 ```
 
-Khi dùng `changeSessionId()`, cùng `HttpSession` có thể giữ attribute qua rotation trước khi success handler tiêu thụ nó. Khi dùng `newSession()`, muốn test handler thấy `GUEST_CART_ID` thì phải có **cơ chế migration chọn lọc** hoặc workflow token riêng. `with(csrf())` là test post-processor cung cấp token hợp lệ; `@WithMockUser` hoặc `with(user("alice"))` **không thay thế login thật** nếu mục tiêu là xác minh fixation protection và success handler.
+When using `changeSessionId()`, the same `HttpSession` preserves the attribute across rotation until the success handler consumes it. When using `newSession()`, to test the handler seeing `GUEST_CART_ID`, you need a **selective migration mechanism** or a separate token workflow. `with(csrf())` is a test post-processor supplying a valid token; `@WithMockUser` or `with(user("alice"))` **does not replace real login** when the goal is verifying fixation protection and the success handler.
 
-## 13. Kiểm thử Reactive bằng StepVerifier
+## 13. Testing Reactive with StepVerifier
 
-Spring WebFlux dùng `MockWebSession`, `MockServerWebExchange` và `WebFilterExchange`. Mục tiêu test là: **cùng session giữ guest marker sau đổi ID; reactive merge hoàn thành trước khi xóa marker và redirect**.
+Spring WebFlux uses `MockWebSession`, `MockServerWebExchange`, and `WebFilterExchange`. Test goals: **the same session retains the guest marker after ID rotation; reactive merge completes before clearing the marker and redirecting**.
 
-### 13.1. `WebSession.changeSessionId()` giữ attribute
+### 13.1. `WebSession.changeSessionId()` preserves attributes
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -879,9 +879,9 @@ class WebSessionGuestTransitionTest {
 }
 ```
 
-Test này xác nhận hợp đồng của `WebSession`, **không** chứng minh ID cũ đã bị session store phân tán loại bỏ. Để xác minh authentication rotation, cần thêm test `WebSessionServerSecurityContextRepository.save(...)` và HTTP login.
+This test verifies `WebSession`'s contract, **not** that the old ID was evicted from a distributed session store. To verify authentication rotation, add tests for `WebSessionServerSecurityContextRepository.save(...)` and HTTP login.
 
-### 13.2. Unit test Reactive success handler
+### 13.2. Unit testing the Reactive success handler
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -938,49 +938,49 @@ class ReactiveCartMergeSuccessHandlerTest {
 }
 ```
 
-Ví dụ xác minh **publisher merge chạy trước xóa attribute và redirect**. Test nên mở rộng thêm case `Mono.error(...)`: handler phải phát lỗi, guest marker còn, và không commit redirect “đã merge”. Nếu service thực có database transaction, cần integration test riêng cho rollback/idempotency.
+The example verifies that **the merge publisher runs before attribute removal and redirection**. Extend tests with a `Mono.error(...)` case: the handler must emit an error, preserve the guest marker, and never commit a "merged" redirect. If the real service uses database transactions, add dedicated integration tests for rollback/idempotency.
 
-## 14. HTTP end-to-end: giỏ hàng khách → login → giỏ hàng tài khoản
+## 14. HTTP end-to-end: guest cart → login → account cart
 
-Unit test chỉ đọc object session chưa chứng minh cookie A/B, CSRF hoặc session store. Bộ kiểm thử HTTP phải tạo dữ liệu guest **trước login**, xác thực thật rồi truy vấn dữ liệu đã được gắn với người dùng.
+Unit tests reading only session objects do not prove cookies A/B, CSRF, or the session store. HTTP test suites must create guest data **before login**, perform real authentication, and query data bound to the user.
 
-### 14.1. Ma trận request
+### 14.1. Request matrix
 
 ```text
 Client A / cookie jar A:
   GET  /csrf           -> CSRF token + SESSION=A
-  POST /cart/guest     -> tạo guestCartId trong session A
-  POST /login          -> credential đúng + CSRF; nhận SESSION=B
-  GET  /cart/me        -> cart guest đã hợp nhất vào account hiện tại
+  POST /cart/guest     -> creates guestCartId in session A
+  POST /login          -> valid credentials + CSRF; receives SESSION=B
+  GET  /cart/me        -> guest cart merged into current account
 
-Client B / chỉ dùng cookie A CŨ:
-  GET  /cart/me        -> không được authenticated như user A
+Client B / holding only OLD cookie A:
+  GET  /cart/me        -> must not be authenticated as user A
 
-Client C / account khác:
-  POST /login          -> account khác đăng nhập
-  GET  /cart/me        -> không được nhìn thấy cart không thuộc mình
+Client C / another account:
+  POST /login          -> different account logs in
+  GET  /cart/me        -> must not see a cart it does not own
 ```
 
-Ở thời điểm `POST /cart/guest`, browser phải gửi token CSRF hiện hành vì route là unsafe. Nếu server có phát cookie mới trong quá trình cập nhật phiên, **lấy cookie mới nhất** từ response và dùng cho request tiếp theo. Sau login có thể có token CSRF mới; hãy lấy lại token trước POST nghiệp vụ tiếp theo thay vì tái dùng mù quáng token trước login.
+At `POST /cart/guest`, the browser must send the active CSRF token because the route is unsafe. If the server emits a fresh cookie while updating the session, **capture the latest cookie** from the response and use it on the next request. After login a new CSRF token may apply; fetch a fresh token before the next business POST instead of blindly reusing the pre-login token.
 
-### 14.2. Những assertion tối thiểu
+### 14.2. Minimum assertions
 
-| Bước | Điều phải chứng minh |
+| Step | What must be proven |
 | --- | --- |
-| Tạo guest cart | Session chỉ giữ một ID/marker tối thiểu; cart server-side có trạng thái `GUEST`. |
-| Login thành công | Bảo vệ fixation vẫn bật: ID mới B khác A nếu có session A hợp lệ. |
-| Success handler | Merge service thực thi với **account ID đã xác thực**, không lấy từ query. |
-| Sau merge | `GUEST_CART_ID` được xóa; account cart đúng, không trùng dòng hàng do retry. |
-| Cookie B gọi trang private | Truy cập theo đúng user mới đăng nhập. |
-| Cookie A cũ gọi trang private | **Không** mang quyền của B. |
-| Login sai mật khẩu | Không merge guest cart vào bất kỳ account nào. |
-| Login của user khác | Không chiếm được guest cart đã claim hoặc cart thuộc tài khoản khác. |
-| Dùng saved request | Redirect đến trang hợp lệ; không open redirect/replay POST. |
-| Logout rồi switch user | Không còn dữ liệu nhạy cảm hoặc cart có owner của user trước. |
+| Create guest cart | Session holds only a minimal ID/marker; server-side cart has `GUEST` status. |
+| Successful login | Fixation protection remains active: new ID B differs from A when valid session A existed. |
+| Success handler | Merge service executes with **the authenticated account ID**, not from a query parameter. |
+| After merge | `GUEST_CART_ID` is cleared; account cart is accurate without duplicate line items from retries. |
+| Cookie B hits private page | Accesses under the newly logged-in user. |
+| Old cookie A hits private page | **Does not** carry B's privileges. |
+| Login with wrong password | Does not merge guest cart into any account. |
+| Different user logs in | Cannot seize an already-claimed guest cart or another account's cart. |
+| Using saved request | Redirects to a valid page; no open redirect or POST replay. |
+| Logout then switch user | No sensitive data or prior-owner cart remains. |
 
-### 14.3. Endpoint GET cấp CSRF token cho bài kiểm thử
+### 14.3. GET endpoint issuing CSRF tokens for tests
 
-Trong WebFlux, `CsrfWebFilter` công bố `Mono<CsrfToken>` qua attribute có key `CsrfToken.class.getName()`. Để client nhận token đã được handler xử lý (có thể XOR-masked trên Spring Security 6+), tạo controller sau:
+In WebFlux, `CsrfWebFilter` exposes `Mono<CsrfToken>` via the attribute keyed by `CsrfToken.class.getName()`. To give the client the handler-processed token (possibly XOR-masked in Spring Security 6+), create this controller:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -1001,7 +1001,7 @@ class CsrfViewController {
             exchange.getAttribute(CsrfToken.class.getName());
         if (publisher == null) {
             return Mono.error(new IllegalStateException(
-                "CSRF token publisher chưa được filter công bố"));
+                "CSRF token publisher has not been exposed by the filter"));
         }
         return publisher.map(token -> ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
@@ -1013,16 +1013,16 @@ class CsrfViewController {
 }
 ```
 
-`Mono` phải được **consume trong HTTP pipeline** để repository có thể sinh/lưu token và cấp session cookie phù hợp. Không tự gọi `subscribe()` trong controller rồi trả response trước khi lưu hoàn tất. `GET /csrf` cần được cho phép trước đăng nhập; response nên dùng `Cache-Control: no-store` và không chứa thông tin xác thực ngoài token cần thiết.
+The `Mono` must be **consumed in the HTTP pipeline** so the repository can generate/save the token and issue the appropriate session cookie. Do not call `subscribe()` inside the controller and return the response before saving finishes. `GET /csrf` must be permitted before login; the response should set `Cache-Control: no-store` and contain no authentication secrets beyond the needed token.
 
-### 14.4. Một khung WebTestClient cho Reactive
+### 14.4. A WebTestClient skeleton for Reactive
 
-Ví dụ Spring Security Test với `WebTestClient` đã bind vào application context và áp dụng `springSecurity()`; cần controller `GET /csrf` ở mục 14.3 và service/cart API ở trên:
+Spring Security Test example with `WebTestClient` bound to the application context with `springSecurity()`; requires the `GET /csrf` controller in section 14.3 and the cart service/API above:
 
 ```java
-// Trích thân bài test tích hợp; phụ thuộc application test context.
-// Client không tự duy trì cookie jar: truyền cookie tường minh.
-// Spring Security Test: .apply(springSecurity()) trong setup.
+// Integration test body excerpt; depends on the test application context.
+// Client does not maintain a cookie jar automatically: pass cookies explicitly.
+// Spring Security Test: .apply(springSecurity()) in setup.
 
 var getToken = client.get().uri("/csrf")
     .exchange()
@@ -1035,8 +1035,8 @@ var cookieA = getToken.getResponseCookies().getFirst("SESSION");
 assertNotNull(csrf);
 assertNotNull(cookieA);
 
-// Gọi API tạo guest cart có header token; tiếp tục dùng cookie mới
-// nếu server phát lại Set-Cookie sau POST này.
+// Call the guest cart creation API with the header token; carry forward the new cookie
+// if the server emits another Set-Cookie after this POST.
 var created = client.post().uri("/cart/guest")
     .cookie(cookieA.getName(), cookieA.getValue())
     .header(csrf.headerName(), csrf.token())
@@ -1064,73 +1064,73 @@ var cookieB = login.getResponseCookies().getFirst("SESSION");
 assertNotNull(cookieB);
 assertNotEquals(currentCookie.getValue(), cookieB.getValue());
 
-// Tiếp tục: GET /cart/me với cookieB phải có dữ liệu sau merge,
-// GET với cookieA từ client khác không được là authenticated alice.
+// Continue: GET /cart/me with cookieB must return merged data,
+// GET with cookieA from another client must not be authenticated as alice.
 ```
 
-Đoạn này là **khung kiểm thử**, không phải test class độc lập: cần import `MediaType`, `BodyInserters`, các model và `assert*`; test context phải cấu hình `ReactiveCartMergeService` có persistence test và user `alice`. Đừng dùng `mockUser()` để thay POST login thật, vì cần xác minh **session rotation và success handler**. Đối với test session store thật/Redis, chạy HTTP qua container thực, hai cookie jar độc lập và kiểm tra alias ID cũ trên nhiều node.
+This snippet is a **test skeleton**, not a standalone test class: import `MediaType`, `BodyInserters`, the models, and `assert*`; the test context must configure a persistence-backed `ReactiveCartMergeService` test bean and user `alice`. Do not use `mockUser()` to replace real POST login, because you need to verify **session rotation and the success handler**. For real/Redis session store tests, run HTTP against a real container, two independent cookie jars, and check old-ID aliasing across nodes.
 
-## 15. Ma trận hồi quy cho chuyển dữ liệu guest → authenticated
+## 15. Regression matrix for guest → authenticated data transition
 
-| ID | Tình huống | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| T01 | Session guest có cart và locale hợp lệ, dùng Servlet `changeSessionId` | ID đổi, thuộc tính được giữ; handler merge cart đúng. |
-| T02 | Session guest có cart, dùng Servlet `migrateSession` | Session object mới, các attrs được copy theo policy. |
-| T03 | Dùng Servlet `newSession` không có migration riêng | Application attrs cũ không tự xuất hiện trong session mới. |
-| T04 | `AllowlistedSessionMigrationStrategy` | Locale và cart marker hợp lệ còn, payment/returnUrl độc hại bị loại. |
-| T05 | Session guest rỗng | Login bình thường, không tạo cart giả. |
-| T06 | Guest cart hết hạn hoặc bị claim | Merge bị từ chối theo policy, không gắn nhầm tài khoản. |
-| T07 | Login sai mật khẩu | Không merge, không cấp quyền authenticated. |
-| T08 | Login đúng password, có CSRF token | Bảo vệ fixation và merge đều hoạt động. |
-| T09 | POST login không CSRF token | Bị CSRF từ chối, không chạy merge. |
-| T10 | Guest cart thuộc user/account khác | Không được claim vào người mới. |
-| T11 | Hai tab login cùng lúc | Merge một lần theo unique operation/idempotency. |
-| T12 | Client retry sau timeout | Không tạo double quantities/coupon. |
-| T13 | Merge service lỗi trước commit | Không xóa marker rồi báo thành công; có phương án phục hồi. |
-| T14 | Merge commit thành công nhưng response timeout | Retry vẫn không nhân đôi cart. |
-| T15 | User logout rồi user khác login | Dữ liệu có owner trước không chuyển nhầm. |
-| T16 | Saved request GET nội bộ | Redirect đúng trang an toàn sau login. |
-| T17 | `returnUrl` chỉ định site bên ngoài | Không open redirect. |
-| T18 | Chỉ có request POST giao dịch đang chờ | Không tự replay POST nhạy cảm sau login. |
-| T19 | WebFlux `changeSessionId()` trong pipeline | ID đổi, attributes giữ; không `block()`/`subscribe()` thủ công. |
-| T20 | WebFlux custom auth success handler | Merge `Mono` hoàn tất rồi mới xóa marker và redirect. |
-| T21 | WebFlux login đổi cookie A → B | B được xác thực, A cũ không có quyền của B. |
-| T22 | CSRF token cũ sau login | Client lấy token mới nếu repository thu hồi. |
-| T23 | Nhiều node với Spring Session | Cùng cart/claim policy, A cũ không ánh xạ state authenticated. |
-| T24 | Locale đầu vào không thuộc allowlist | Dùng giá trị mặc định/profile, không copy input lạ. |
-| T25 | Cart chứa SKU, giá, coupon stale | Tái kiểm tra nghiệp vụ trước khi hợp nhất. |
+| T01 | Guest session has valid cart and locale, Servlet `changeSessionId` | ID rotates, attributes preserved; handler merges cart properly. |
+| T02 | Guest session has cart, Servlet `migrateSession` | New session object; attrs copied per policy. |
+| T03 | Servlet `newSession` without custom migration | Old application attrs do not automatically appear in the new session. |
+| T04 | `AllowlistedSessionMigrationStrategy` | Valid locale and cart marker stay; sensitive payment/malicious returnUrl dropped. |
+| T05 | Empty guest session | Normal login; no bogus cart created. |
+| T06 | Expired or already-claimed guest cart | Merge rejected per policy; never bound to wrong account. |
+| T07 | Login with wrong password | No merge; no authenticated privileges granted. |
+| T08 | Login with right password and CSRF token | Both fixation protection and merge succeed. |
+| T09 | POST login without CSRF token | Rejected by CSRF; merge does not run. |
+| T10 | Guest cart belongs to another user/account | Cannot be claimed by the new user. |
+| T11 | Two tabs log in simultaneously | Merged once via unique operation/idempotency. |
+| T12 | Client retries after timeout | Does not double quantities/coupons. |
+| T13 | Merge service fails before commit | Does not delete marker and claim success; recovery path exists. |
+| T14 | Merge commits successfully but response times out | Retry still does not duplicate the cart. |
+| T15 | User logs out then another user logs in | Data owned by the previous user never transfers mistakenly. |
+| T16 | Internal GET saved request | Redirects to the right safe page after login. |
+| T17 | `returnUrl` points to external site | No open redirect. |
+| T18 | Only a pending transactional POST existed | Never auto-replays sensitive POSTs after login. |
+| T19 | WebFlux `changeSessionId()` in pipeline | ID rotates, attributes kept; no manual `block()`/`subscribe()`. |
+| T20 | WebFlux custom auth success handler | Merge `Mono` completes before removing marker and redirecting. |
+| T21 | WebFlux login rotates cookie A → B | B is authenticated; old A has none of B's privileges. |
+| T22 | Old CSRF token after login | Client fetches fresh token if repository revokes it. |
+| T23 | Multiple nodes with Spring Session | Consistent cart/claim policy; old A does not map to authenticated state. |
+| T24 | Input locale not on allowlist | Uses default/profile value; never copies strange input. |
+| T25 | Cart holds stale SKUs, prices, coupons | Business revalidation runs before merging. |
 
-**Phân tầng test:** unit test attribute whitelist/strategy → fake service + success handler → MockMvc/WebTestClient login thật → integration database/transaction → HTTP test cookie và session store phân tán. Một test chỉ thấy `GUEST_CART_ID` còn trong session **chưa chứng minh cart đã được gắn hợp lệ với tài khoản**.
+**Layered testing:** unit-test attribute allowlist/strategy → fake service + success handler → MockMvc/WebTestClient real login → database/transaction integration → HTTP cookies and distributed session store. A test showing only that `GUEST_CART_ID` remained in the session **does not prove the cart was validly bound to the account**.
 
-## 16. Chẩn đoán khi dữ liệu khách bị mất hoặc gắn nhầm
+## 16. Diagnosing lost or misbound guest data
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| Cart mất ngay sau login trên Servlet | Dùng `newSession()` nhưng không có bước chuyển guest marker; hoặc handler xóa attr sớm | Xác minh session strategy, migration policy và thứ tự success handler. |
-| Cart còn nhưng nội dung sai | Merge copy giá/số lượng/coupon từ guest state mà không revalidate | Hợp nhất qua domain service có validation, không chỉ copy session object. |
-| Cart của tài khoản A xuất hiện ở B | Logout/switch account không dọn state có owner; hoặc service không kiểm tra ownership | Tách guest state khỏi account state, chặn re-claim và test chuyển account. |
-| Login sai mật khẩu nhưng cart đã được claim | Merge chạy trước authentication thành công | Chỉ thực hiện ở success flow và dùng principal đã xác thực. |
-| Cart bị nhân đôi khi login hai tab | Chỉ xóa session attribute, không có atomic claim/idempotency | Transaction/unique key/locking ở database, test concurrent requests. |
-| Redirect sau login đến website khác | Tin `returnUrl` do user gửi mà không validate | Dùng `RequestCache` mặc định hoặc allowlist relative paths. |
-| Đăng nhập thành công nhưng không quay lại trang trước | Custom success handler bỏ `SavedRequestAwareAuthenticationSuccessHandler` hoặc request cache bị xóa | Delegate đúng handler, test saved request và redirect fallback. |
-| `migrateSession()` làm session-scoped bean lỗi | `invalidate()` phát callback unbind/destroy và copy reference | Đánh giá listener lifecycle, ưu tiên `changeSessionId()` trên Servlet hiện đại. |
-| `newSession()` vẫn có vài Spring Security attrs | Hành vi nội bộ của `SessionFixationProtectionStrategy` | Không giả định session hoàn toàn trống; test chỉ attrs ứng dụng được phép. |
-| WebFlux thành công nhưng guest marker vẫn còn | Tạo `Mono` merge rồi bỏ publisher, hoặc `subscribe()` thủ công | Dùng `flatMap`/`then` và trả một `Mono<Void>` trong success handler. |
-| WebFlux login không phục hồi được authentication | Custom `ServerSecurityContextRepository` đọc/ghi không thống nhất | Kiểm tra repository của form login và security chain. |
-| Cookie phiên thay trong GET lấy CSRF token | `WebSessionServerCsrfTokenRepository` có thể đổi ID khi lưu token | So cookie ở đúng mốc request, đừng suy luận cookie đổi là login. |
-| POST kế tiếp bị `403` | CSRF token cũ, session/cookie mới hoặc raw/masked token sai | Phân biệt CSRF denied với authorization; lấy token mới đúng repository. |
-| Browser không gửi cookie sau login | `Secure`/HTTP, `SameSite`, `Domain`/`Path`, CORS, proxy | Kiểm tra `Set-Cookie`/`Cookie` trên HTTPS bằng công cụ dev, không log giá trị. |
-| ID cũ A vẫn xem trang riêng tư | Session fixation protection thiếu hoặc session store giữ alias A | Kiểm thử A/B qua hai client thật, sửa strategy/store; không tắt bảo vệ. |
-| Cart không được merge dù marker hợp lệ | Bị TTL/ownership/claim constraint, DB outage hoặc ID liên kết session cũ | Chẩn đoán quy tắc domain; thiết kế nonce riêng bền qua rotation. |
-| Thay Spring Security/Spring Session thì hành vi khác | Thay session strategy, request cache, auth success handler, cookie resolver | Khóa BOM phiên bản, đọc migration notes và chạy lại ma trận T01–T25. |
+| Cart disappears right after login on Servlet | `newSession()` used without transferring guest marker, or handler cleared attr too early | Verify session strategy, migration policy, and success handler order. |
+| Cart remains but contents are wrong | Merge copied prices/quantities/coupons from guest state without revalidation | Merge via domain service with validation instead of blindly copying session objects. |
+| Account A's cart appears in B | Logout/account switch did not clear owned state, or service skipped ownership checks | Separate guest state from account state, block re-claim, and test account switching. |
+| Wrong-password login still claimed the cart | Merge ran before authentication succeeded | Execute only in the success flow using the authenticated principal. |
+| Cart duplicated when logging in across two tabs | Only removed session attribute without atomic claim/idempotency | Use database transactions/unique keys/locking; test concurrent requests. |
+| Post-login redirect goes to another website | Trusted user-supplied `returnUrl` without validation | Use default `RequestCache` or allowlist relative paths. |
+| Login succeeds without returning to previous page | Custom success handler skipped `SavedRequestAwareAuthenticationSuccessHandler` or request cache was cleared | Delegate to the right handler; test saved request and fallback redirects. |
+| `migrateSession()` breaks session-scoped bean | `invalidate()` triggered unbind/destroy and copied the reference | Inspect listener lifecycle; prefer `changeSessionId()` on modern Servlets. |
+| `newSession()` still contains some Spring Security attrs | Internal behavior of `SessionFixationProtectionStrategy` | Do not assume an empty session; test only permitted application attrs. |
+| WebFlux succeeds yet guest marker remains | Built merge `Mono` and dropped the publisher, or called `subscribe()` manually | Use `flatMap`/`then` and return a single `Mono<Void>` in the success handler. |
+| WebFlux login fails to restore authentication | Custom `ServerSecurityContextRepository` read/write mismatch | Align repositories between form login and the security chain. |
+| Session cookie changes during GET for CSRF token | `WebSessionServerCsrfTokenRepository` can rotate ID when saving token | Compare cookies at the proper request checkpoints; do not infer login from cookie changes. |
+| Next POST gets `403` | Old CSRF token, new session/cookie, or raw/masked token mismatch | Distinguish CSRF denial from authorization; fetch fresh token from the right repository. |
+| Browser does not send cookie after login | `Secure`/HTTP, `SameSite`, `Domain`/`Path`, CORS, proxy | Inspect `Set-Cookie`/`Cookie` over HTTPS in dev tools without logging values. |
+| Old ID A still accesses private pages | Missing session fixation protection or session store kept alias A | Test A/B via two real clients; fix strategy/store; never disable protection. |
+| Cart not merged despite valid marker | Blocked by TTL/ownership/claim constraint, DB outage, or old-session-ID linkage | Diagnose domain rules; design a separate nonce surviving rotation. |
+| Upgrading Spring Security/Spring Session changes behavior | Session strategy, request cache, auth success handler, or cookie resolver changed | Pin compatible BOM, read migration notes, re-run matrix T01–T25. |
 
-**Thứ tự điều tra:** HTTP method và security chain → session A có thật không → CSRF và authentication có thành công không → strategy đổi ID A→B → có dữ liệu guest trước/sau rotation không → success handler có chạy không → domain merge/transaction kết quả ra sao → marker đã xóa khi nào → cookie của request sau → kiểm tra owner/account hiện tại và session store.
+**Investigation sequence:** HTTP method and security chain → did session A exist → did CSRF and authentication succeed → strategy rotates ID A→B → did guest data exist before/after rotation → did success handler run → domain merge/transaction outcome → when was marker removed → cookie on next request → verify current owner/account and session store.
 
-### Logging không tiết lộ credential
+### Logging without exposing credentials
 
-Không đưa raw session ID, `GUEST_CART_ID` có khả năng đóng vai trò bearer proof, access token, cookie, password, CSRF token hoặc thông điệp exception chứa bí mật vào log/test report. Một số assertion test có thể tự in giá trị cookie khi thất bại, nên ở HTTP integration test production-like có thể so boolean và dùng thông báo tĩnh thay vì in cả hai chuỗi ID.
+Never put raw session IDs, a `GUEST_CART_ID` that could act as a bearer proof, access tokens, cookies, passwords, CSRF tokens, or secret-bearing exception messages into logs or test reports. Some test assertions automatically print cookie values on failure, so in production-like HTTP integration tests compare booleans and use static messages rather than printing both ID strings.
 
-Ví dụ structured event an toàn:
+Safe structured event example:
 
 ```text
 event=guest_cart_merge
@@ -1142,42 +1142,42 @@ session_rotated=true
 request_id=<correlation-id-synthetic>
 ```
 
-ID giả trong ví dụ chỉ minh họa cách tách correlation ID khỏi session ID. Nếu cần chẩn đoán một cart cụ thể, dùng mã tham chiếu nội bộ đã được kiểm soát quyền truy cập và retention; không chuyển token bí mật sang telemetry.
+The dummy ID in the example only illustrates separating correlation IDs from session IDs. If you need to diagnose a specific cart, use an internal reference ID governed by access control and retention policies; never ship secret tokens to telemetry.
 
-## 17. Bài thực hành
+## 17. Hands-on exercise
 
-Xây một ứng dụng Spring Security gồm `POST /cart/guest`, `GET /csrf` (cho WebFlux), `POST /login`, `GET /cart/me` và `POST /logout`, với account `alice` trong test. Cần đáp ứng:
+Build a Spring Security application with `POST /cart/guest`, `GET /csrf` (for WebFlux), `POST /login`, `GET /cart/me`, and `POST /logout`, with test account `alice`. Satisfy:
 
-1. **Phân loại dữ liệu:** Tạo allowlist cho `GUEST_CART_ID` và `UI_LOCALE`; loại bỏ `PENDING_PAYMENT_ID`, untrusted URL và user ID do client gửi.
-2. **Servlet mặc định:** Dùng `changeSessionId()`. Tạo cart khi guest, POST login có CSRF hợp lệ, assert ID A khác B và cart chuyển đúng cho user mới.
-3. **Servlet `newSession()`:** Chứng minh guest attribute không còn mặc định; triển khai migration có kiểm soát hoặc workflow token riêng, không tắt session fixation.
-4. **Reactive WebFlux:** Dùng `WebSession` và `ReactiveCartMergeSuccessHandler` trả `Mono<Void>`; test StepVerifier rằng merge hoàn thành trước khi xóa marker.
-5. **Dữ liệu nghiệp vụ:** Tạo DB transaction idempotent, mô phỏng hai tab/cùng guest cart, timeout sau commit và retry; cuối cùng cart không bị nhân đôi.
-6. **Điều hướng:** Test saved request GET nội bộ và input `returnUrl` chỉ đến website ngoài; không tự replay POST giao dịch nhạy cảm.
-7. **An ninh phiên:** Login sai không merge; cookie A cũ không mang Authentication mới; logout/switch user không làm lộ dữ liệu của account trước.
-8. **Triển khai:** Bật cookie flags phù hợp HTTPS, kiểm tra CSRF mới sau login, chạy với Spring Session/Redis nếu production sử dụng session store phân tán.
+1. **Data classification:** Allowlist `GUEST_CART_ID` and `UI_LOCALE`; reject `PENDING_PAYMENT_ID`, untrusted URLs, and client-supplied user IDs.
+2. **Servlet default:** Use `changeSessionId()`. Create a guest cart, POST login with valid CSRF, assert ID A differs from B and the cart transfers properly to the logged-in user.
+3. **Servlet `newSession()`:** Prove the guest attribute is absent by default; implement controlled migration or a separate token workflow without disabling session fixation.
+4. **Reactive WebFlux:** Use `WebSession` and `ReactiveCartMergeSuccessHandler` returning `Mono<Void>`; test with StepVerifier that merge finishes before clearing the marker.
+5. **Business data:** Implement an idempotent DB transaction; simulate two tabs/same guest cart, post-commit timeout, and retry; verify the cart is never duplicated.
+6. **Navigation:** Test an internal GET saved request and a `returnUrl` pointing to an external site; never auto-replay sensitive transactional POSTs.
+7. **Session security:** Wrong login does not merge; old cookie A carries no new `Authentication`; logout/user switch never leaks the previous account's data.
+8. **Deployment:** Enable HTTPS-appropriate cookie flags, fetch fresh CSRF after login, and run against Spring Session/Redis if production uses a distributed session store.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Tại sao `changeSessionId()` giữ thuộc tính giỏ hàng nhưng vẫn chống session fixation?
-- Vì sao `newSession()` không copy application attributes, song vẫn có thể giữ request cache nội bộ?
-- Vì sao một `GUEST_CART_ID` trong server-side session **chưa phải bằng chứng tuyệt đối** rằng account hiện tại sở hữu cart?
-- Vì sao merge service phải idempotent dù success handler xóa attribute sau khi merge?
-- Tại sao không dùng `@WithMockUser`/`mockUser()` để thay hoàn toàn POST login trong test rotation?
-- Vì sao browser có thể thấy CSRF token đổi sau login, ngay cả khi cart attribute đã được giữ đúng?
-- Khi dùng WebFlux, tại sao `merge().then(removeMarker)` đúng hơn gọi `subscribe()` trong handler?
+- Why does `changeSessionId()` preserve the shopping cart attribute while still preventing session fixation?
+- Why does `newSession()` avoid copying application attributes yet may still keep the internal request cache?
+- Why is a `GUEST_CART_ID` inside a server-side session **not absolute proof** that the current account owns the cart?
+- Why must the merge service be idempotent even though the success handler removes the attribute after merging?
+- Why shouldn't `@WithMockUser`/`mockUser()` fully replace POST login in rotation tests?
+- Why might the browser see the CSRF token change after login even when the cart attribute was preserved?
+- In WebFlux, why is `merge().then(removeMarker)` right whereas calling `subscribe()` inside the handler is wrong?
 
-## 18. Tổng kết
+## 18. Summary
 
-- **Giữ dữ liệu cần thiết** là một **chính sách chọn lọc**, không phải sao chép toàn bộ session ẩn danh sau login.
-- **Session fixation protection luôn phải còn hiệu lực**: đổi ID A→B và bảo đảm A cũ không thể dùng để hưởng quyền của B.
-- **Servlet `changeSessionId()` giữ attributes** của cùng session; `migrateSession()` copy attributes sang session mới; `newSession()` không mặc định mang application attributes, dù một số Spring Security attributes nội bộ có thể còn.
-- **Giỏ hàng và dữ liệu nghiệp vụ phải được xác minh ở domain service**: nguồn guest đáng tin, account ID từ Authentication, TTL, ownership, transaction, idempotency, revalidation và cleanup sau commit.
-- **Saved request dùng framework request cache**, không redirect tới URL tùy ý do client khai và không replay POST nhạy cảm sau login.
-- **WebFlux giữ attrs khi `WebSession.changeSessionId()`**, nhưng reactive handler phải trả publisher hoàn chỉnh; không `block()` hay `subscribe()` thủ công.
-- **CSRF, cookie flags, HTTPS/HSTS, CORS, CSP, session timeout và authorization** tiếp tục phối hợp trong `SPRING_SECURITY_HTTP_PROTECTION`. Không tắt một lớp chỉ để “giữ dữ liệu khách”.
+- **Preserving necessary data** is a **selective policy**, not copying the entire anonymous session after login.
+- **Session fixation protection must always remain active**: rotate ID A→B and ensure old A cannot be used to inherit B's privileges.
+- **Servlet `changeSessionId()` keeps attributes** of the same session; `migrateSession()` copies attributes to a new session; `newSession()` does not carry application attributes by default, though some internal Spring Security attributes may remain.
+- **Carts and business data must be verified in a domain service**: trusted guest source, account ID from `Authentication`, TTL, ownership, transactions, idempotency, revalidation, and post-commit cleanup.
+- **Saved requests use the framework request cache**, never redirecting to arbitrary client-supplied URLs and never replaying sensitive POSTs after login.
+- **WebFlux keeps attrs across `WebSession.changeSessionId()`**, but reactive handlers must return the complete publisher; never `block()` or manually `subscribe()`.
+- **CSRF, cookie flags, HTTPS/HSTS, CORS, CSP, session timeout, and authorization** continue working together in `SPRING_SECURITY_HTTP_PROTECTION`. Never disable a defense layer merely to "keep guest data."
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring Security — Servlet Authentication Persistence and Session Management](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)
 - [Spring Security API — SessionFixationProtectionStrategy](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/authentication/session/SessionFixationProtectionStrategy.html)

@@ -1,46 +1,46 @@
-# Header nhận, routing key gốc và thông tin queue
+# Received Headers, Original Routing Key, and Queue Metadata
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Trong **SPRING_AMQP**, một publisher dùng `RabbitTemplate` phát message đến exchange RabbitMQ. Exchange áp dụng routing key và các binding để đưa message vào queue; `@RabbitListener` trên consumer nhận và xử lý message. Ngoài payload, consumer thường cần biết **message đến từ đâu**, **được gửi bằng routing key nào**, **được nhận qua queue nào** và **đây có phải lần giao lại hay không**.
+In **SPRING_AMQP**, a publisher uses `RabbitTemplate` to send messages to a RabbitMQ exchange. The exchange applies routing keys and bindings to place messages into queues; `@RabbitListener` on the consumer receives and processes them. Beyond the payload, a consumer often needs to know **where the message came from**, **which routing key was used**, **which queue delivered it**, and **whether this is a redelivery**.
 
-Bài thuộc chương **Nhận thông điệp**, tập trung vào những metadata của **message đã được nhận**. Sau khi học, bạn có thể:
+This lesson belongs to the **Message Consumption** chapter and focuses on metadata of a **received message**. After studying it, you can:
 
-1. Phân biệt **AMQP properties/application headers** với **delivery metadata** do broker/container bổ sung ở phía nhận.
-2. Sử dụng `MessageProperties.getReceivedRoutingKey()`, `getReceivedExchange()`, `getConsumerQueue()`, `getConsumerTag()`, `getDeliveryTag()` và `getRedelivered()` đúng ngữ cảnh.
-3. Đọc các giá trị tương ứng bằng `@Header(AmqpHeaders.*)` hoặc `org.springframework.messaging.Message<T>` trong `@RabbitListener`.
-4. Giải thích **routing key của message khác binding key** và thường **khác tên queue**; biết các ngoại lệ quan trọng khi message đi qua dead-letter exchange.
-5. Phân tích nhiều queue, nhiều consumer, listener container và vấn đề giữ metadata phục vụ trace, retry, dead-letter, manual acknowledgement.
-6. Viết và chạy ví dụ Spring Boot để quan sát trực tiếp headers và thông tin queue trong consumer.
+1. Distinguish **AMQP properties/application headers** from **delivery metadata** added by the broker/container on the receiving side.
+2. Use `MessageProperties.getReceivedRoutingKey()`, `getReceivedExchange()`, `getConsumerQueue()`, `getConsumerTag()`, `getDeliveryTag()`, and `getRedelivered()` in the right context.
+3. Read the corresponding values using `@Header(AmqpHeaders.*)` or `org.springframework.messaging.Message<T>` in `@RabbitListener`.
+4. Explain why **a message's routing key differs from a binding key** and usually **differs from the queue name**; understand key exceptions when messages pass through a dead-letter exchange.
+5. Analyze multiple queues, multiple consumers, listener containers, and preserving metadata for tracing, retries, dead-lettering, and manual acknowledgement.
+6. Write and run a Spring Boot example to directly observe headers and queue metadata inside a consumer.
 
-> **Phạm vi:** Các ví dụ sử dụng Spring AMQP với RabbitMQ qua AMQP 0-9-1. Tên trường và việc header được ánh xạ vào `Spring Messaging` phụ thuộc phần nào vào phiên bản/framework adapter. Không coi mọi metadata trong một delivery là do publisher tự tạo.
+> **Scope:** Examples use Spring AMQP with RabbitMQ over AMQP 0-9-1. Exact field names and how headers map into `Spring Messaging` depend in part on the version/framework adapter. Do not assume every piece of metadata in a delivery was set by the publisher itself.
 
-## 1. Payload và metadata là hai phần khác nhau
+## 1. Payload and Metadata Are Two Separate Parts
 
-Giả sử Order Service phát sự kiện:
+Suppose Order Service emits an event:
 
 ```json
 {"orderId":"ORD-42","status":"CREATED"}
 ```
 
-Nếu chỉ nhìn payload, Billing Service biết mã đơn nhưng có thể chưa biết message:
+Looking only at the payload, Billing Service knows the order ID, yet may not know:
 
-- Được publish với routing key `order.created` hay `order.updated`?
-- Đi vào queue `billing.orders` hay `audit.orders`?
-- Được giao lần đầu hay đã bị broker giao lại?
-- Có `correlationId` nào để ghép với request hoặc trace nghiệp vụ?
+- Was the message published with routing key `order.created` or `order.updated`?
+- Did it arrive via queue `billing.orders` or `audit.orders`?
+- Is this the first delivery or did the broker redeliver it?
+- Is there a `correlationId` to link it to a request or business trace?
 
-Một message ở consumer thường được nhìn theo hai nhóm:
+A message at the consumer is typically viewed in two groups:
 
 ```text
-AMQP Message đã nhận
+Received AMQP Message
 ├── Body (byte[])
 │     └── {"orderId":"ORD-42","status":"CREATED"}
 └── MessageProperties
-      ├── Các basic properties / application headers
+      ├── Basic properties / application headers
       │     ├── messageId, correlationId, contentType, timestamp ...
       │     └── headers["tenantId"], headers["eventVersion"] ...
-      └── Thông tin phía nhận
+      └── Consumer-side received metadata
             ├── receivedExchange
             ├── receivedRoutingKey
             ├── consumerQueue
@@ -49,30 +49,30 @@ AMQP Message đã nhận
             └── redelivered
 ```
 
-**Không phải mọi trường được liệt kê đều nằm trong map `MessageProperties.getHeaders()`.** Ví dụ, `receivedRoutingKey` và `consumerQueue` có getter riêng. Chúng là metadata mà Spring AMQP tổng hợp cho delivery, không phải application header do publisher gửi qua `setHeader(...)`.
+**Not every listed field lives inside the `MessageProperties.getHeaders()` map.** For instance, `receivedRoutingKey` and `consumerQueue` have dedicated getters. They are metadata assembled by Spring AMQP for the delivery, not application headers sent by the publisher via `setHeader(...)`.
 
-### Bảng tra nhanh
+### Quick reference table
 
-| Thuộc tính | Nguồn chính | Ý nghĩa khi consumer nhận |
+| Property | Primary Source | Meaning at the Consumer |
 |---|---|---|
-| `getBody()` | Publisher/converter | Nội dung bytes của message |
-| `getMessageId()` | Publisher có thể đặt | ID của message do ứng dụng quy ước; không tự bảo đảm duy nhất |
-| `getCorrelationId()` | Publisher có thể đặt | Liên hệ request, trace hay quy trình nghiệp vụ |
-| `getHeaders()` | Application headers và một số broker metadata tùy hoàn cảnh | Map các header do producer hoặc broker gắn, ví dụ `tenantId`, có thể có `x-death` |
-| `getReceivedExchange()` | Delivery metadata từ broker | Exchange được báo trên lần giao hiện tại |
-| `getReceivedRoutingKey()` | Delivery metadata từ broker | Routing key được báo cho lần giao hiện tại |
-| `getConsumerQueue()` | Listener container / Spring AMQP | **Tên queue thực sự được container đọc** |
-| `getConsumerTag()` | Broker cấp lúc consumer đăng ký, container nhận biết | Định danh consumer subscription trên channel |
-| `getDeliveryTag()` | Broker cấp cho từng delivery | Tag dùng khi ack/nack trên **đúng channel consumer** |
-| `getRedelivered()` | Cờ broker đặt trên delivery | Cho biết message được đánh dấu là đã giao trước đó |
+| `getBody()` | Publisher/converter | Raw bytes of the message content |
+| `getMessageId()` | Optionally set by publisher | Application-defined message ID; not guaranteed unique |
+| `getCorrelationId()` | Optionally set by publisher | Links requests, traces, or business workflows |
+| `getHeaders()` | Application headers and certain broker metadata | Map of headers attached by producer or broker, e.g., `tenantId`, potentially `x-death` |
+| `getReceivedExchange()` | Broker delivery metadata | Exchange reported on the current delivery |
+| `getReceivedRoutingKey()` | Broker delivery metadata | Routing key reported on the current delivery |
+| `getConsumerQueue()` | Listener container / Spring AMQP | **Actual queue name being read by the container** |
+| `getConsumerTag()` | Assigned by broker at consumer registration, known by container | Identifies the consumer subscription on a channel |
+| `getDeliveryTag()` | Assigned by broker per delivery | Tag used for ack/nack on **that exact consumer channel** |
+| `getRedelivered()` | Flag set by broker on delivery | Indicates the message is marked as previously delivered |
 
-Tên queue, consumer tag và delivery tag là thông tin **về lượt nhận**, không phải đặc tính bất biến của một message ở mọi lần giao.
+Queue name, consumer tag, and delivery tag are **per-delivery receipt metadata**, not immutable properties of a message across all deliveries.
 
-## 2. Routing key gốc, binding key và tên queue: ba khái niệm riêng
+## 2. Original Routing Key, Binding Key, and Queue Name: Three Separate Concepts
 
-### 2.1. Ví dụ topic exchange
+### 2.1. Topic exchange example
 
-Giả sử một ứng dụng publish bằng:
+Suppose an application publishes with:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -82,7 +82,7 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Broker có các binding:
+The broker has these bindings:
 
 ```mermaid
 flowchart LR
@@ -93,29 +93,29 @@ flowchart LR
     A --> AL["@RabbitListener Audit"]
 ```
 
-Hai consumer có thể cùng quan sát:
+Both consumers can observe the same exchange and routing key:
 
 ```text
 receivedExchange   = orders.events
 receivedRoutingKey = order.created
 ```
 
-Nhưng chúng có **`consumerQueue` khác nhau**:
+Yet they have **different `consumerQueue` values**:
 
 ```text
 Billing consumer: consumerQueue = billing.orders
 Audit consumer:   consumerQueue = audit.orders
 ```
 
-**Kết luận:** Binding key `order.*` của audit là **mẫu để chọn đường đi**, không phải routing key mà publisher đã gửi. Và routing key `order.created` không phải tên queue `audit.orders` hoặc `billing.orders`.
+**Conclusion:** Audit's binding key `order.*` is a **pattern used to select routes**, not the routing key sent by the publisher. And the routing key `order.created` is not the queue name `audit.orders` or `billing.orders`.
 
-### 2.2. Routing key gốc ở phạm vi nào?
+### 2.2. In what scope is the "original" routing key preserved?
 
-Đối với một lần publish thông thường vào direct/topic/fanout exchange, `receivedRoutingKey` là key mà broker báo trong AMQP **delivery envelope**. Nó thường chính là routing key dùng khi publisher gọi `RabbitTemplate.convertAndSend(...)`.
+For a normal publish to a direct/topic/fanout exchange, `receivedRoutingKey` is the key reported by the broker in the AMQP **delivery envelope**. It is usually the routing key used when the publisher called `RabbitTemplate.convertAndSend(...)`.
 
-Tuy nhiên, khi message đã trải qua **dead-lettering**, broker thực hiện một lần định tuyến lại. Nếu cấu hình `x-dead-letter-routing-key`, routing key của lần gửi qua DLX có thể **khác** routing key ở lần publish ban đầu. Khi consumer đọc từ DLQ, `receivedRoutingKey` mô tả **lần delivery hiện tại**, không nhất thiết là “routing key ban đầu của cả hành trình”.
+However, when a message goes through **dead-lettering**, the broker performs a re-routing step. If `x-dead-letter-routing-key` is configured, the routing key on the DLX publish can **differ** from the initial publish's routing key. When a consumer reads from a DLQ, `receivedRoutingKey` describes the **current delivery**, not necessarily the "original routing key of the entire journey."
 
-Nếu quy trình cần giữ tuyệt đối routing key ban đầu, hãy ghi một **application header có tên rõ ràng**, ví dụ `originalRoutingKey`, ngay tại publisher hoặc tại tầng biên đáng tin cậy:
+If a workflow must strictly preserve the initial routing key, record an **explicitly named application header**, such as `originalRoutingKey`, right at the publisher or a trusted boundary layer:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -129,17 +129,17 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-Header `originalRoutingKey` trong ví dụ này là **quy ước của ứng dụng**, không phải field tiêu chuẩn bắt buộc mà RabbitMQ tự tạo. Header do producer gửi cũng có thể không đáng tin nếu producer nằm ngoài phạm vi kiểm soát; khi cần dùng trong quyết định bảo mật, hãy xác thực nguồn gửi.
+The `originalRoutingKey` header here is an **application convention**, not a mandatory standard field created by RabbitMQ. Producer-supplied headers can also be untrustworthy if producers lie outside your trust boundary; verify sender authenticity before using them in security decisions.
 
-### 2.3. Vì sao fanout vẫn có receivedRoutingKey?
+### 2.3. Why can fanout still have a receivedRoutingKey?
 
-`FanoutExchange` **bỏ qua routing key khi chọn binding**, nhưng publisher vẫn có thể publish một routing key. Metadata phía nhận có thể chứa key đó, dù nó **không quyết định queue nào được chọn** trong tầng fanout.
+`FanoutExchange` **ignores the routing key when matching bindings**, yet a publisher may still supply one. Received metadata can still contain that key, even though it **did not decide which queues were selected** at the fanout exchange.
 
-Vì vậy, có routing key trong message **không chứng minh** exchange đã định tuyến bằng key. Cần biết **loại exchange**, binding và topology thực tế.
+Therefore, seeing a routing key on a message **does not prove** the exchange routed by that key. You must know the **exchange type**, bindings, and actual topology.
 
-### 2.4. Trường hợp đặc biệt: default exchange
+### 2.4. Special case: the default exchange
 
-RabbitMQ có default exchange tên **chuỗi rỗng `""`**. Một queue được khai báo thường tự có binding với key bằng **tên queue** trên default exchange.
+RabbitMQ has a default exchange named the **empty string `""`**. A declared queue automatically has a binding whose key equals the **queue name** on the default exchange.
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -149,7 +149,7 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Khi nhận, consumer có thể thấy:
+On receipt, the consumer may see:
 
 ```text
 receivedExchange   = ""
@@ -157,11 +157,11 @@ receivedRoutingKey = "billing.orders"
 consumerQueue      = "billing.orders"
 ```
 
-Ở đây routing key và tên queue **tình cờ trùng nhau do quy tắc của default exchange**, không phải một định luật cho mọi exchange. Đừng tổng quát hóa kết quả của ví dụ default exchange sang direct/topic/fanout.
+Here, routing key and queue name **happen to match because of the default exchange's rule**, not as a universal law for all exchanges. Do not generalize the default-exchange result to direct/topic/fanout exchanges.
 
-## 3. Các trường received trong `MessageProperties`
+## 3. Received Fields in `MessageProperties`
 
-Một listener có thể nhận trực tiếp `org.springframework.amqp.core.Message` để xem body và mọi AMQP properties:
+A listener can accept `org.springframework.amqp.core.Message` directly to inspect the body and all AMQP properties:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -196,17 +196,17 @@ public class RawDeliveryInspector {
 }
 ```
 
-**Phân biệt hai lớp trùng tên:** `org.springframework.amqp.core.Message` có `getBody()` và `getMessageProperties()`. `org.springframework.messaging.Message<T>` có `getPayload()` và `getHeaders()`. Nếu dùng cả hai trong một file Java, viết tên đầy đủ cho ít nhất một lớp.
+**Distinguish two identically named classes:** `org.springframework.amqp.core.Message` has `getBody()` and `getMessageProperties()`. `org.springframework.messaging.Message<T>` has `getPayload()` and `getHeaders()`. If using both in one Java file, fully qualify at least one class name.
 
 ### 3.1. `receivedExchange`
 
-`MessageProperties.getReceivedExchange()` trả tên exchange ghi trong thông tin delivery phía RabbitMQ. Với một lần publish trực tiếp thông thường, nó là exchange publisher đã dùng. Với default exchange, giá trị có thể là chuỗi rỗng.
+`MessageProperties.getReceivedExchange()` returns the exchange name recorded in RabbitMQ's delivery metadata. For a normal direct publish, it is the exchange the publisher targeted. For the default exchange, the value may be an empty string.
 
-**Không nên** coi trường này như lịch sử mọi exchange message đã đi qua trong topology phức tạp. Với exchange-to-exchange bindings, alternate exchange hoặc dead-lettering, message có thể trải qua nhiều quyết định định tuyến. Delivery metadata **không chứa sơ đồ các chặng đi**. Nếu cần trace, gắn event ID, correlation ID và ghi log theo ranh giới dịch vụ.
+**Do not** treat this field as a full history of every exchange the message traversed in complex topologies. With exchange-to-exchange bindings, alternate exchanges, or dead-lettering, a message may pass through multiple routing steps. Delivery metadata **does not contain a multi-hop route map**. If tracing is needed, attach an event ID, correlation ID, and log at service boundaries.
 
 ### 3.2. `receivedRoutingKey`
 
-`MessageProperties.getReceivedRoutingKey()` cho biết routing key gắn với **delivery hiện tại**. Trong đường publish thông thường, nó giữ key publisher đã cung cấp:
+`MessageProperties.getReceivedRoutingKey()` reports the routing key attached to the **current delivery**. Along a normal publish path, it preserves the key supplied by the publisher:
 
 ```text
 Publisher routing key = order.created
@@ -214,46 +214,46 @@ Topic binding key     = order.*
 Received routing key  = order.created
 ```
 
-Không dùng `getReceivedRoutingKey()` để xác định binding **nào** đã khớp, vì một message có thể khớp nhiều binding và được định tuyến tới cùng queue qua nhiều đường. Broker không gửi toàn bộ tập binding đã khớp như một field tiêu chuẩn của delivery.
+Do not use `getReceivedRoutingKey()` to figure out **which** binding matched, because a message can match multiple bindings and reach the same queue through multiple paths. The broker does not include the full set of matched bindings as a standard delivery field.
 
 ### 3.3. `consumerQueue`
 
-`MessageProperties.getConsumerQueue()` cho biết **tên queue mà listener container đang tiêu thụ**. Đây là thông tin ứng dụng/adapter xác định khi nhận delivery; protocol `basic.deliver` không có một field “consumerQueue” độc lập giống tên exchange và routing key.
+`MessageProperties.getConsumerQueue()` tells you **the queue name from which the listener container is consuming**. This is determined by the application/adapter upon receiving a delivery; the `basic.deliver` protocol frame does not carry a separate "consumerQueue" field the way it carries exchange and routing key.
 
-Giá trị này đặc biệt hữu ích khi:
+This value is especially useful when:
 
-- Một listener container tiêu thụ **nhiều queue**.
-- Cùng một handler xử lý message từ nhiều luồng và cần chọn logging/metrics theo queue.
-- Có queue chính, queue retry và DLQ, cần biết code đang chạy ở consumer nào.
+- One listener container consumes from **multiple queues**.
+- The same handler processes messages from multiple streams and needs per-queue logging/metrics.
+- You have a primary queue, retry queue, and DLQ, and need to know which consumer code is executing for.
 
-Đừng dùng tên queue để suy ra **producer** hay **exchange đầu tiên**. Một queue có thể được bind với nhiều exchange hoặc nhận message từ nhiều nguồn.
+Do not use the queue name to infer the **producer** or **first exchange**. A single queue can be bound to multiple exchanges or receive messages from many sources.
 
 ### 3.4. `consumerTag`
 
-`getConsumerTag()` là tag đại diện cho một consumer registration, được RabbitMQ cấp hoặc xác nhận khi client subscribe. Một queue có thể có **nhiều consumer tag** nếu nhiều consumer cùng đọc.
+`getConsumerTag()` is the tag representing a consumer registration, assigned or confirmed by RabbitMQ when the client subscribes. One queue can have **multiple consumer tags** if multiple consumers read from it concurrently.
 
-Consumer tag giúp phân biệt kết nối/consumer trong logs hoặc quan sát vận hành, nhưng nó **có thể thay đổi khi container khởi động lại hoặc consumer được tạo lại**. Không sử dụng tag làm business event ID, idempotency key hoặc khóa phân vùng đơn hàng.
+Consumer tags help distinguish connections/consumers in logs or operational debugging, but they **can change when a container restarts or recreates consumers**. Never use a tag as a business event ID, idempotency key, or order-partitioning key.
 
 ### 3.5. `deliveryTag`
 
-`getDeliveryTag()` là số thứ tự delivery trong phạm vi **channel consumer**. Khi bật manual acknowledgement, bạn truyền tag này cho `channel.basicAck(...)`, `basicNack(...)` hoặc `basicReject(...)` trên **đúng channel đã nhận delivery**.
+`getDeliveryTag()` is the sequential delivery number scoped to a **consumer channel**. When manual acknowledgement is enabled, you pass this tag to `channel.basicAck(...)`, `basicNack(...)`, or `basicReject(...)` on the **exact channel that received the delivery**.
 
 ```text
 Channel A: deliveryTag=1, 2, 3, ...
 Channel B: deliveryTag=1, 2, 3, ...
 ```
 
-Hai channel có thể đồng thời có delivery tag `1`. Vì vậy, **delivery tag không duy nhất toàn broker**, không phải message ID và không thích hợp để lưu làm khóa nhận diện message trong cơ sở dữ liệu.
+Two channels can hold delivery tag `1` simultaneously. Thus, **`deliveryTag` is not broker-wide unique**, is not a message ID, and is unsuitable for storing as a message identifier in a database.
 
 ### 3.6. `redelivered`
 
-`getRedelivered()` phản ánh cờ `redelivered` trên delivery do broker gửi. Khi `true`, message được đánh dấu đã từng được giao trước đó và có thể đang được giao lại sau requeue, consumer/channel failure hoặc một hoàn cảnh redelivery phù hợp.
+`getRedelivered()` reflects the `redelivered` flag on the delivery sent by the broker. When `true`, the message is marked as having been previously delivered and may now be redelivered following a requeue, consumer/channel failure, or matching redelivery condition.
 
-Khi `false`, bạn cũng **không thể kết luận tuyệt đối** message là sự kiện nghiệp vụ mới chưa từng xuất hiện. Publisher có thể gửi cùng event nhiều lần; đó là **các publish riêng**. Cờ redelivered cũng không phải bộ đếm số lần retry.
+When `false`, you **cannot conclude with certainty** that the event is brand-new in business terms. A publisher might have sent the same event multiple times as **separate publishes**. Nor is the redelivered flag a retry counter.
 
-## 4. Application headers và received metadata khác nhau thế nào?
+## 4. How Do Application Headers Differ from Received Metadata?
 
-Khi publish, ứng dụng có thể gắn headers:
+When publishing, an application can attach headers:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -270,7 +270,7 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-Khi consumer nhận `org.springframework.amqp.core.Message`:
+When a consumer receives `org.springframework.amqp.core.Message`:
 
 ```java
 MessageProperties props = message.getMessageProperties();
@@ -283,23 +283,23 @@ String receivedKey = props.getReceivedRoutingKey();
 String actualQueue = props.getConsumerQueue();
 ```
 
-Các trường thuộc **những tầng khác nhau**:
+These fields belong to **different layers**:
 
-| Dữ liệu | Nơi lấy ở AMQP Message | Ai thiết lập thông thường? |
+| Data | Where to Read on AMQP Message | Who Typically Sets It? |
 |---|---|---|
-| `messageId` | `getMessageId()` | Publisher hoặc message converter/application |
+| `messageId` | `getMessageId()` | Publisher or message converter/application |
 | `correlationId` | `getCorrelationId()` | Publisher/application |
-| `tenantId` | `getHeaders().get("tenantId")` | Application header từ publisher |
-| `receivedRoutingKey` | `getReceivedRoutingKey()` | Broker đưa trong delivery metadata, Spring AMQP ánh xạ |
-| `receivedExchange` | `getReceivedExchange()` | Broker đưa trong delivery metadata |
-| `consumerQueue` | `getConsumerQueue()` | Listener container biết queue đã subscribe |
-| `deliveryTag` | `getDeliveryTag()` | Broker cấp theo channel của delivery |
+| `tenantId` | `getHeaders().get("tenantId")` | Application header from publisher |
+| `receivedRoutingKey` | `getReceivedRoutingKey()` | Provided by broker in delivery metadata, mapped by Spring AMQP |
+| `receivedExchange` | `getReceivedExchange()` | Provided by broker in delivery metadata |
+| `consumerQueue` | `getConsumerQueue()` | Listener container knowing the subscribed queue |
+| `deliveryTag` | `getDeliveryTag()` | Assigned by broker per delivery channel |
 
-Ví dụ `tenantId` là dữ liệu ứng dụng tùy biến và nên kiểm tra tính hợp lệ. `deliveryTag` có thể thay đổi khi message được giao lại. `messageId` có thể giữ nguyên qua nhiều lần giao lại nhưng cũng có thể bị publisher bỏ trống hoặc trùng; nếu cần idempotency nên thiết kế **business event ID** đủ tin cậy.
+For instance, `tenantId` is custom application data and should be validated. `deliveryTag` can change when a message is redelivered. `messageId` may stay intact across redeliveries, yet can also be omitted or duplicated by publishers; for idempotency, design a sufficiently reliable **business event ID**.
 
-## 5. Đọc header bằng `@Header(AmqpHeaders.*)`
+## 5. Reading Headers with `@Header(AmqpHeaders.*)`
 
-Khi không muốn nhận raw `Message`, annotated listener có thể khai báo các tham số header trực tiếp. Spring AMQP cung cấp các hằng trong `org.springframework.amqp.support.AmqpHeaders` để tránh hard-code tên header.
+When you do not want a raw `Message`, an annotated listener can declare header parameters directly. Spring AMQP provides constants in `org.springframework.amqp.support.AmqpHeaders` to avoid hardcoding header names.
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -332,31 +332,31 @@ public class HeaderBasedConsumer {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `@Payload String` là payload đã được chuyển đổi theo converter của listener container.
-- `@Header(AmqpHeaders.RECEIVED_ROUTING_KEY)` đọc header Spring Messaging đã được adapter ánh xạ từ AMQP delivery metadata.
-- `@Header(AmqpHeaders.CONSUMER_QUEUE)` là tên queue **đang được listener đọc**, không phải một header user tự đặt.
-- `tenantId` là application header tùy chọn; nếu producer không gửi, biến có thể là `null` do `required=false`.
+- `@Payload String` is the payload converted by the listener container's converter.
+- `@Header(AmqpHeaders.RECEIVED_ROUTING_KEY)` reads the Spring Messaging header mapped by the adapter from AMQP delivery metadata.
+- `@Header(AmqpHeaders.CONSUMER_QUEUE)` is the queue name **being read by the listener**, not a user-supplied header.
+- `tenantId` is an optional application header; if the producer did not send it, the parameter may be `null` because `required=false`.
 
-Nếu một header không tồn tại hoặc không chuyển đổi được về kiểu Java đã khai báo, method invocation có thể thất bại. Với handler dùng nhiều loại consumer/container, kiểm tra header mapping của adapter và chọn kiểu nullable/cách kiểm tra phù hợp.
+If a required header is absent or cannot be converted to the declared Java type, method invocation may fail. For handlers used across varied consumers/containers, check your adapter's header mapping and choose nullable types/checks carefully.
 
-### Tên hằng được ưu tiên hơn chuỗi tự gõ
+### Constants are preferred over raw string literals
 
-| Hằng `AmqpHeaders` | Dữ liệu mong muốn |
+| `AmqpHeaders` Constant | Desired Data |
 |---|---|
-| `RECEIVED_EXCHANGE` | Exchange nhận được từ broker |
-| `RECEIVED_ROUTING_KEY` | Routing key trong delivery |
-| `CONSUMER_QUEUE` | Queue mà listener container đang dùng |
+| `RECEIVED_EXCHANGE` | Exchange received from broker |
+| `RECEIVED_ROUTING_KEY` | Routing key in the delivery |
+| `CONSUMER_QUEUE` | Queue the listener container is consuming from |
 | `CONSUMER_TAG` | Consumer subscription tag |
-| `DELIVERY_TAG` | Tag của delivery trên consumer channel |
-| `REDELIVERED` | Cờ message được giao lại |
+| `DELIVERY_TAG` | Delivery tag on the consumer channel |
+| `REDELIVERED` | Redelivery flag |
 
-Các hằng này giúp code tự mô tả và tránh nhầm `routingKey` trong header ứng dụng với **received routing key** của broker. Tùy phiên bản Spring AMQP, những header khác như `RECEIVED_USER_ID`, `RECEIVED_DELAY` hoặc metadata giao thức cũng có thể được ánh xạ khi phù hợp.
+These constants make code self-documenting and avoid confusing an application header named `routingKey` with the broker's **received routing key**. Depending on Spring AMQP version, other headers like `RECEIVED_USER_ID`, `RECEIVED_DELAY`, or protocol metadata may also be mapped where applicable.
 
-## 6. Dùng `org.springframework.messaging.Message<T>` để lấy headers
+## 6. Using `org.springframework.messaging.Message<T>` to Read Headers
 
-Một `@RabbitListener` cũng có thể nhận `org.springframework.messaging.Message<T>`:
+An `@RabbitListener` can also accept `org.springframework.messaging.Message<T>`:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -385,21 +385,21 @@ public class SpringMessagingConsumer {
 }
 ```
 
-Đây là **Spring Messaging Message**: payload có kiểu `String`, còn `getHeaders()` là `MessageHeaders`. Nó khác kiểu **Spring AMQP Message** vốn có `getBody()` và `getMessageProperties()`.
+This is a **Spring Messaging Message**: payload has type `String`, and `getHeaders()` returns `MessageHeaders`. It differs from **Spring AMQP Message**, which has `getBody()` and `getMessageProperties()`.
 
-Với đoạn code typed listener, hãy bảo đảm converter của container chuyển body thành `String`. Nếu publisher gửi JSON để tạo DTO mà ứng dụng chưa cấu hình converter phù hợp, việc chỉ khai báo `Message<OrderEvent>` **không tự tạo ra deserialization**.
+In this typed listener snippet, ensure the container's converter converts the body into `String`. If the publisher sends JSON for a DTO and the application lacks a suitable converter, merely declaring `Message<OrderEvent>` **does not automatically perform deserialization**.
 
-**Quy tắc chọn kiểu nhận:**
+**Rule for choosing the parameter type:**
 
-- Chọn `org.springframework.amqp.core.Message` khi cần **raw bytes** và mọi metadata AMQP ở đúng property.
-- Chọn `org.springframework.messaging.Message<T>` hoặc `@Payload + @Header` khi handler ưu tiên **payload đã chuyển đổi** và metadata được adapter cung cấp qua Spring Messaging headers.
-- Nếu cần manual acknowledgement, bạn có thể nhận thêm RabbitMQ Java Client `Channel` và đọc `deliveryTag` từ raw message hoặc header phù hợp; điều kiện là listener container sử dụng **MANUAL ack mode**.
+- Choose `org.springframework.amqp.core.Message` when you need **raw bytes** and all AMQP metadata directly on properties.
+- Choose `org.springframework.messaging.Message<T>` or `@Payload + @Header` when the handler prefers a **converted payload** and adapter-mapped Spring Messaging headers.
+- If manual acknowledgement is required, you can also accept RabbitMQ Java Client's `Channel` and read `deliveryTag` from the raw message or matching header, provided the listener container uses **MANUAL ack mode**.
 
-## 7. Ví dụ Spring Boot: một sự kiện, hai queue, hai cách đọc metadata
+## 7. Spring Boot Example: One Event, Two Queues, Two Ways to Read Metadata
 
-### 7.1. Chuẩn bị dependency và broker
+### 7.1. Preparing dependencies and broker
 
-Dự án Spring Boot cần `spring-boot-starter-amqp`. Với Gradle Groovy DSL:
+A Spring Boot project needs `spring-boot-starter-amqp`. With Gradle Groovy DSL:
 
 ```groovy
 dependencies {
@@ -407,7 +407,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -416,7 +416,7 @@ Với Maven:
 </dependency>
 ```
 
-Spring Boot parent/BOM hoặc cơ chế dependency management sẽ quản lý version tương thích. Nếu chưa có broker RabbitMQ local và đã cài Docker, có thể dùng:
+Spring Boot's parent/BOM or dependency management handles compatible versions. If you do not yet have a local RabbitMQ broker and have Docker installed, you can run:
 
 ```bash
 docker run -d --name rabbitmq-received-metadata-lab \
@@ -424,7 +424,7 @@ docker run -d --name rabbitmq-received-metadata-lab \
   rabbitmq:4-management
 ```
 
-Ví dụ `src/main/resources/application.yml`:
+Example `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -436,11 +436,11 @@ spring:
     virtual-host: /
 ```
 
-Tài khoản `guest/guest` chỉ nên dùng cho phát triển local; trong production dùng thông tin xác thực và bảo vệ transport phù hợp.
+The `guest/guest` credentials are only for local development; in production use proper authentication and transport protection.
 
-### 7.2. Khai báo topic exchange, hai queue và binding
+### 7.2. Declaring topic exchange, two queues, and bindings
 
-Ví dụ file `ReceivedMetadataTopology.java`, trong package `com.example.received`:
+Example file `ReceivedMetadataTopology.java`, in package `com.example.received`:
 
 ```java
 package com.example.received;
@@ -496,9 +496,9 @@ public class ReceivedMetadataTopology {
 }
 ```
 
-Khi Spring Boot tự cấu hình `RabbitAdmin` và có kết nối, các bean exchange, queue và binding đủ điều kiện sẽ được khai báo trên broker. Nếu bạn đã tắt auto-declaration hoặc cấu hình admin riêng, cần bảo đảm topology thực sự có trên RabbitMQ.
+When Spring Boot auto-configures `RabbitAdmin` and connects, eligible exchange, queue, and binding beans are declared on the broker. If you disabled auto-declaration or configured a separate admin, ensure the topology actually exists on RabbitMQ.
 
-### 7.3. Publisher có application headers
+### 7.3. Publisher with application headers
 
 File `OrderPublisher.java`:
 
@@ -538,9 +538,9 @@ public class OrderPublisher {
 }
 ```
 
-Ở đây `tenantId` và `originalRoutingKey` là **application headers**, còn `receivedRoutingKey` sẽ được điền từ phía broker/adapter khi message được giao cho consumer.
+Here `tenantId` and `originalRoutingKey` are **application headers**, while `receivedRoutingKey` will be populated from broker/adapter delivery data when delivered to consumers.
 
-### 7.4. Consumer Billing đọc raw `Message`
+### 7.4. Billing consumer reading raw `Message`
 
 File `BillingListener.java`:
 
@@ -580,7 +580,7 @@ public class BillingListener {
 }
 ```
 
-### 7.5. Consumer Audit dùng `@Header(AmqpHeaders.*)`
+### 7.5. Audit consumer using `@Header(AmqpHeaders.*)`
 
 File `AuditListener.java`:
 
@@ -611,9 +611,9 @@ public class AuditListener {
 }
 ```
 
-Hai listener không cạnh tranh đọc cùng một queue: chúng đọc **hai queue khác nhau** và cả hai queue có binding khớp routing key `order.created`. Vì vậy, mỗi queue có thể nhận một bản sao của sự kiện.
+The two listeners do not compete on the same queue: they read **two different queues**, and both queues have bindings matching routing key `order.created`. Therefore, each queue can receive a copy of the event.
 
-### 7.6. Chạy và đối chiếu output
+### 7.6. Running and comparing output
 
 File `ReceivedMetadataApplication.java`:
 
@@ -641,15 +641,15 @@ public class ReceivedMetadataApplication {
 }
 ```
 
-Chạy ứng dụng bằng công cụ build dự án đã có:
+Run the application with your project's build tool:
 
 ```bash
 ./mvnw spring-boot:run
-# Hoặc:
+# Or:
 ./gradlew bootRun
 ```
 
-Output dự kiến (thứ tự log **không được bảo đảm**):
+Expected output (log order is **not guaranteed**):
 
 ```text
 [BILLING] body=orderId=ORD-42 exchange=demo.order.events key=order.created queue=demo.billing.orders
@@ -657,9 +657,9 @@ Output dự kiến (thứ tự log **không được bảo đảm**):
 [AUDIT] payload=orderId=ORD-42 exchange=demo.order.events key=order.created queue=demo.audit.orders tenant=tenant-demo
 ```
 
-Quan sát quan trọng:
+Key observation:
 
-| Giá trị | Billing | Audit |
+| Value | Billing | Audit |
 |---|---|---|
 | `receivedExchange` | `demo.order.events` | `demo.order.events` |
 | `receivedRoutingKey` | `order.created` | `order.created` |
@@ -667,11 +667,11 @@ Quan sát quan trọng:
 | Binding key | `order.created` | `order.*` |
 | Application header `tenantId` | `tenant-demo` | `tenant-demo` |
 
-**Đúng cùng routing key nhưng khác consumerQueue** là đặc trưng cần nhận diện trong hệ thống publish-subscribe dựa trên nhiều queue. Ngoài ra, một queue có thể có nhiều consumer; khi đó `consumerTag` giúp phân biệt consumer cụ thể xử lý delivery.
+**Identical routing key yet different `consumerQueue`** is the key pattern to recognize in multi-queue publish-subscribe topologies. Additionally, a single queue can have multiple consumers; in that case, `consumerTag` distinguishes which specific consumer handled a delivery.
 
-## 8. Đọc metadata khi một listener nhận từ nhiều queue
+## 8. Reading Metadata When One Listener Consumes Multiple Queues
 
-Trong thực tế, một method có thể được đăng ký tiêu thụ nhiều queue:
+In practice, a single method can be registered to consume from multiple queues:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -699,13 +699,13 @@ public class MultiQueueListener {
 }
 ```
 
-Đây là ví dụ **độc lập**; hai queue `demo.operations.high` và `demo.operations.normal` phải được tạo/bind riêng trước khi dùng. `consumerQueue` cung cấp vị trí nhận thực tế, giúp log/metrics hoặc logic kiểm soát queue.
+This is a **standalone** example; both queues `demo.operations.high` and `demo.operations.normal` must be created and bound beforehand. `consumerQueue` provides the actual queue of receipt, aiding logging/metrics or queue-aware routing logic.
 
-Không nên để business logic **hoàn toàn phụ thuộc tên queue** nếu topology có thể thay đổi theo môi trường. Với nghiệp vụ bền vững, event type/schema version và các application headers đáng tin cậy thường là thông tin phù hợp hơn. Tên queue rất có giá trị cho **tracing và vận hành**, nhưng cũng là chi tiết triển khai.
+Avoid making business logic **entirely dependent on queue names** if topology can vary across environments. For durable domain logic, event types/schema versions and validated application headers are usually better signals. Queue names are valuable for **tracing and operations**, yet remain deployment details.
 
-### Nhiều consumer trên cùng queue
+### Multiple consumers on the same queue
 
-Giả sử có hai instance `BillingListener` cùng đọc queue `demo.billing.orders`:
+Suppose two instances of `BillingListener` read the same queue `demo.billing.orders`:
 
 ```text
                        +--> Consumer instance 1 (tag A)
@@ -713,17 +713,17 @@ demo.billing.orders ---|
                        +--> Consumer instance 2 (tag B)
 ```
 
-Với mô hình competing consumers, mỗi delivery thường được giao cho **một consumer** ở một thời điểm, không tự nhân bản cho cả hai instance. `consumerQueue` sẽ giống nhau, nhưng `consumerTag` và `deliveryTag` theo channel/consumer có thể khác nhau.
+Under competing consumers, each delivery is normally sent to **one consumer** at a time, not duplicated to both instances. `consumerQueue` will be identical, while `consumerTag` and `deliveryTag` per channel/consumer can differ.
 
-Nếu cần **hai dịch vụ đều nhận một bản sao**, tạo **hai queue** và binding cả hai queue vào exchange phù hợp, thay vì gắn hai listener vào một queue rồi mong cả hai đều nhận toàn bộ sự kiện.
+If **two services must both receive a copy**, create **two queues** and bind both to the appropriate exchange, rather than attaching two listeners to one queue expecting both to get every event.
 
-## 9. Delivery tag, redelivery và manual acknowledgement
+## 9. Delivery Tag, Redelivery, and Manual Acknowledgement
 
-Metadata phía nhận không chỉ dùng để log. Khi ứng dụng chọn **manual acknowledgement**, `deliveryTag` đóng vai trò trực tiếp trong việc báo broker biết một delivery đã được xử lý.
+Received metadata is not just for logging. When an application chooses **manual acknowledgement**, `deliveryTag` plays a direct role in telling the broker a delivery has been processed.
 
-### 9.1. Ví dụ manual ack
+### 9.1. Manual ack example
 
-Ví dụ **riêng** trên queue `demo.orders.manual`, với listener container được cấu hình manual ack:
+A **separate** example on queue `demo.orders.manual` with a listener container configured for manual ack:
 
 ```java
 import java.io.IOException;
@@ -743,105 +743,105 @@ public class ManualAckListener {
 
         long tag = message.getMessageProperties().getDeliveryTag();
 
-        // Trước khi ack: xử lý nghiệp vụ một cách idempotent.
+        // Before acking: execute business logic idempotently.
         process(message.getBody());
 
-        // Tag chỉ có hiệu lực trên channel đã giao delivery này.
+        // Tag is valid only on the channel that delivered this message.
         channel.basicAck(tag, false);
     }
 
     private void process(byte[] body) {
-        // Ví dụ minh họa: validate, cập nhật nghiệp vụ ...
+        // Illustrative example: validate, update business state ...
     }
 }
 ```
 
-Queue `demo.orders.manual` phải tồn tại trước khi listener đăng ký. Ví dụ này dùng annotation `ackMode = "MANUAL"` của Spring AMQP; hãy kiểm tra phiên bản đang sử dụng nếu hệ thống có thiết lập annotation/container factory khác.
+Queue `demo.orders.manual` must exist before the listener registers. This example uses Spring AMQP's `ackMode = "MANUAL"` annotation attribute; verify your version if your system configures annotations/container factories differently.
 
-**Phải có error handling phù hợp ở production:** Nếu `process(...)` ném exception trước `basicAck`, ứng dụng cần quyết định requeue/reject/nack dựa trên loại lỗi và chính sách retry. Không bao giờ tùy tiện ack một message chưa được xử lý thành công chỉ để làm giảm backlog.
+**Production requires proper error handling:** if `process(...)` throws an exception before `basicAck`, the application must decide whether to requeue/reject/nack based on error type and retry policy. Never casually ack an unprocessed message just to drain backlog.
 
-### 9.2. DeliveryTag không phải messageId
+### 9.2. DeliveryTag is not messageId
 
-| Đặc điểm | `deliveryTag` | `messageId` |
+| Characteristic | `deliveryTag` | `messageId` |
 |---|---|---|
-| Do ai cấp? | Broker theo delivery trên channel | Thường do publisher/app đặt |
-| Phạm vi duy nhất | Trong **channel** cụ thể | Tùy ứng dụng quy ước |
-| Thay đổi khi redelivery trên channel khác? | Có thể thay đổi | Có thể vẫn giữ nguyên |
-| Dùng cho manual ack? | **Có** | Không |
-| Dùng làm business idempotency key? | **Không** | Có thể, nếu được thiết kế đảm bảo duy nhất và đáng tin cậy |
+| Assigned by whom? | Broker per delivery on a channel | Typically set by publisher/app |
+| Scope of uniqueness | Within a specific **channel** | Application convention |
+| Changes on redelivery over another channel? | Can change | Can remain the same |
+| Used for manual ack? | **Yes** | No |
+| Used as a business idempotency key? | **No** | Possible, if designed to be unique and trustworthy |
 
-Để xử lý idempotent, nên có **event ID hoặc business key ổn định** và một cơ chế lưu vết xử lý. Không dùng `deliveryTag` hay `consumerTag` vì các giá trị này là chi tiết của lần giao nhận.
+For idempotent processing, use a **stable event ID or business key** alongside a processing tracking mechanism. Never use `deliveryTag` or `consumerTag`, as those are delivery-attempt details.
 
-### 9.3. `redelivered` không phải số lần retry
+### 9.3. `redelivered` is not a retry count
 
-`getRedelivered()` báo cờ do broker đánh dấu. Nó **không lưu số lần listener đã xử lý thất bại**; cũng không phân biệt retry nội bộ trước khi message bị trả về broker. Khi cần giới hạn số lần retry, dùng cơ chế retry policy, thông tin dead-letter, application attempts hoặc các metadata phù hợp.
+`getRedelivered()` reports the broker-set flag. It **does not record how many times the listener failed**, nor does it distinguish in-memory retries prior to returning a message to the broker. When you need to cap retry attempts, use retry policies, dead-letter metadata, application attempt counters, or suitable tracking metadata.
 
-Ví dụ:
+Example:
 
 ```text
 redelivered=false:
-  Có thể là delivery đầu tiên của một publish,
-  nhưng không phủ nhận publisher đã gửi trùng cùng eventId.
+  May be the first delivery of a publish,
+  but does not rule out the publisher having sent duplicate eventIds.
 
 redelivered=true:
-  Broker đánh dấu message đã được giao trước đó;
-  không cho biết xử lý trước đó thất bại bao nhiêu lần.
+  Broker marked the message as previously delivered;
+  does not tell you how many times prior processing failed.
 ```
 
-## 10. Khi message đi qua Dead-Letter Exchange
+## 10. When a Message Passes Through a Dead-Letter Exchange
 
-Trong luồng xử lý có retry và dead-letter, câu hỏi **“routing key gốc là gì?”** đòi hỏi xác định bạn đang nói đến **lần publish nào**.
+In flows with retries and dead-lettering, asking **"what is the original routing key?"** requires clarifying **which publish attempt** you mean.
 
-Giả sử:
+Suppose:
 
-1. Order Service publish `order.created` vào exchange `orders.events`.
-2. Queue `orders.processing` có dead-letter exchange `orders.dlx`.
-3. Queue cũng đặt `x-dead-letter-routing-key=orders.failed`.
-4. Khi message bị dead-letter, RabbitMQ định tuyến lại qua `orders.dlx` bằng key `orders.failed`.
-5. Consumer DLQ nhận message.
+1. Order Service publishes `order.created` to exchange `orders.events`.
+2. Queue `orders.processing` has dead-letter exchange `orders.dlx`.
+3. The queue also sets `x-dead-letter-routing-key=orders.failed`.
+4. When dead-lettered, RabbitMQ re-routes via `orders.dlx` with key `orders.failed`.
+5. The DLQ consumer receives the message.
 
 ```mermaid
 flowchart LR
     P["Publisher<br/>key=order.created"] --> E{"orders.events"}
     E --> Q[("orders.processing")]
-    Q -->|"reject / TTL / nguyên nhân phù hợp"| D{"orders.dlx<br/>key=orders.failed"}
+    Q -->|"reject / TTL / matching reason"| D{"orders.dlx<br/>key=orders.failed"}
     D --> DLQ[("orders.failed.queue")]
     DLQ --> C["@RabbitListener DLQ"]
 ```
 
-Khi consumer chính nhận lần đầu, `receivedRoutingKey` thường là `order.created`. Khi **DLQ consumer** nhận thông qua dead-letter republish với routing key được cấu hình lại, `receivedRoutingKey` có thể là `orders.failed`.
+When the main consumer first receives it, `receivedRoutingKey` is typically `order.created`. When the **DLQ consumer** receives it via dead-letter republishing with a reconfigured routing key, `receivedRoutingKey` can be `orders.failed`.
 
-Tùy phiên bản RabbitMQ và tình huống, message được dead-letter có thể chứa metadata như `x-death`, `x-first-death-*` hoặc `x-last-death-*` để mô tả các lần dead-letter. Chúng **không thay thế** một ứng dụng tự quản lý event ID và routing key nguồn nếu cần trace xuyên suốt nhiều vòng retry.
+Depending on RabbitMQ version and scenario, dead-lettered messages may carry headers such as `x-death`, `x-first-death-*`, or `x-last-death-*` describing dead-letter events. These **do not replace** application-managed event IDs and source routing keys when tracing across multiple retry hops.
 
-### Vì sao không dùng `x-death` để đoán toàn bộ lịch sử?
+### Why shouldn't you rely on `x-death` to reconstruct full history?
 
-- Broker có thể gộp thông tin dead-letter theo queue/reason thay vì lưu một record cho từng lần.
-- Một message có thể chuyển qua nhiều queue/DLX.
-- Các header dead-letter là metadata của broker, không phải schema nghiệp vụ được mọi hệ thống truyền message cam kết giữ nguyên.
-- Khi ứng dụng tự republish message mới, nó có thể làm thay đổi hoặc làm mất metadata trước đó.
+- The broker may aggregate dead-letter entries by queue/reason rather than keeping one record per event.
+- A message can traverse multiple queues/DLXs.
+- Dead-letter headers are broker metadata, not a business schema guaranteed intact by every messaging hop.
+- When an app explicitly republishes a new message, it can alter or lose earlier metadata.
 
-Thực hành tốt là **tách hai lớp thông tin**:
+Best practice is to **separate two layers of metadata**:
 
-| Nhóm | Ví dụ | Vai trò |
+| Group | Examples | Role |
 |---|---|---|
-| Metadata theo delivery | `receivedExchange`, `receivedRoutingKey`, `consumerQueue`, `deliveryTag` | Trả lời “message này đang được nhận ở đâu, như thế nào?” |
-| Metadata nghiệp vụ xuyên vòng đời | `eventId`, `originalRoutingKey`, `correlationId`, `eventVersion` | Trả lời “đây là sự kiện nào, bắt đầu từ đâu, thuộc quy trình nào?” |
+| Per-delivery metadata | `receivedExchange`, `receivedRoutingKey`, `consumerQueue`, `deliveryTag` | Answers "where and how is this message currently being received?" |
+| Cross-lifecycle business metadata | `eventId`, `originalRoutingKey`, `correlationId`, `eventVersion` | Answers "which event is this, where did it originate, and which workflow does it belong to?" |
 
-Nếu producer không đáng tin cậy, hãy validate metadata nghiệp vụ và tránh dùng nguyên header tự khai báo cho quyết định phân quyền.
+If producers are untrusted, validate business metadata and avoid relying blindly on self-declared headers for authorization decisions.
 
-## 11. Quan sát trong RabbitMQ Management và log ứng dụng
+## 11. Observing in RabbitMQ Management and Application Logs
 
-Bạn có thể mở RabbitMQ Management ở `http://localhost:15672` khi chạy image có Management và map cổng như ví dụ.
+You can open RabbitMQ Management at `http://localhost:15672` when running an image with Management enabled and ports mapped as shown.
 
-1. Vào **Exchanges**, tìm `demo.order.events` và kiểm tra các binding từ exchange đến hai queue. Tại đây bạn sẽ thấy `order.created` và `order.*` là **binding keys**.
-2. Vào **Queues and Streams**, xác nhận `demo.billing.orders` và `demo.audit.orders` đã tồn tại, có consumer và các message được nhận.
-3. Xem consumer count, message `Ready` và `Unacked`. Nếu listener xử lý nhanh, `Ready` có thể bằng 0 dù message đã publish đúng.
-4. So sánh với application log có `receivedRoutingKey`, `consumerQueue` và `messageId`.
-5. Nếu test redelivery, dùng một queue test riêng với acknowledgement mode/chính sách requeue được kiểm soát. Không cố ý tạo vòng requeue vô hạn trên production.
+1. Go to **Exchanges**, find `demo.order.events`, and inspect bindings from the exchange to both queues. Here you will see `order.created` and `order.*` as **binding keys**.
+2. Go to **Queues and Streams**, confirm `demo.billing.orders` and `demo.audit.orders` exist, have consumers, and receive messages.
+3. Check consumer count, `Ready`, and `Unacked` counts. If listeners process quickly, `Ready` may stay at 0 even though messages published cleanly.
+4. Compare against application logs showing `receivedRoutingKey`, `consumerQueue`, and `messageId`.
+5. When testing redelivery, use a dedicated test queue with controlled acknowledgement mode/requeue policy. Never intentionally create infinite requeue loops in production.
 
-### Nên log những trường nào?
+### Which fields should you log?
 
-Ví dụ một log có cấu trúc:
+Example structured log:
 
 ```text
 eventId=event-42
@@ -854,31 +854,31 @@ redelivered=false
 processingStatus=SUCCESS
 ```
 
-Nếu dùng `deliveryTag` trong log để điều tra manual ack, hãy đi kèm nhận diện channel/consumer thích hợp; tag **không duy nhất toàn hệ thống**. Không dùng routing key hoặc tên queue làm nhãn metric cardinality vô hạn nếu chúng chứa ID động như mã người dùng, mã đơn hàng.
+If logging `deliveryTag` to debug manual acks, include matching channel/consumer identification; tags are **not globally unique**. Never use routing keys or queue names as unbounded-cardinality metric labels if they embed dynamic IDs such as user IDs or order IDs.
 
-**Đừng log nguyên payload hoặc toàn bộ headers** khi chúng có dữ liệu cá nhân, token hoặc thông tin nội bộ nhạy cảm. Các application headers là nguồn dữ liệu đầu vào, không mặc nhiên an toàn để ghi log.
+**Do not log raw payloads or all headers** when they contain personal data, tokens, or sensitive internal details. Application headers are untrusted inputs and not inherently safe to log.
 
-## 12. Các lỗi thường gặp khi đọc thông tin phía nhận
+## 12. Common Mistakes Reading Consumer-Side Metadata
 
-| Triệu chứng/hiểu lầm | Nguyên nhân | Hướng xử lý |
+| Symptom / Misconception | Cause | How to Handle |
 |---|---|---|
-| Log `receivedRoutingKey=order.created` dù audit binding là `order.*` | Received key là key của message, không phải binding pattern | Đọc topology trên broker để biết binding key |
-| Tưởng `receivedRoutingKey` luôn bằng tên queue | Chỉ tình cờ đúng trong một số trường hợp, đặc biệt default exchange | Đọc `consumerQueue` để lấy queue thực tế |
-| `receivedExchange=""` | Publisher gửi qua default exchange | Chuỗi rỗng là tên exchange hợp lệ, không nhất thiết là dữ liệu thiếu |
-| Không thấy `consumerQueue` trong `MessageProperties.getHeaders()` | Nó là received/container metadata có getter riêng | Dùng `getConsumerQueue()` hoặc `AmqpHeaders.CONSUMER_QUEUE` |
-| Đọc `@Header("routingKey")` nhưng giá trị thiếu | Tự gõ sai tên header hoặc nhầm application header | Dùng `AmqpHeaders.RECEIVED_ROUTING_KEY` |
-| Sau DLQ, received routing key khác routing key ban đầu | DLX có thể thay đổi routing key | Gắn `originalRoutingKey`/event ID riêng nếu cần trace |
-| Dùng `deliveryTag` làm ID vĩnh viễn trong database | Tag chỉ có phạm vi channel consumer | Dùng business event ID/idempotency key |
-| Hai consumer cùng queue không đều nhận mọi message | Competing consumer phân chia deliveries | Muốn mỗi dịch vụ nhận bản sao, tạo queue riêng |
-| `redelivered=false` nhưng nghiệp vụ xử lý trùng | Publisher gửi cùng sự kiện nhiều lần hoặc app tự republish | Idempotency dựa trên event ID, không chỉ redelivery flag |
-| Chuyển `Message<String>` thành `Message<OrderDto>` mà lỗi | Chưa cấu hình JSON converter/type mapping | Kiểm tra converter và schema payload |
-| `@Header` yêu cầu bắt buộc nhưng header không tồn tại | Producer không gắn header hoặc adapter không ánh xạ | Dùng `required=false` nếu hợp lý, hoặc bổ sung cấu hình/contract |
-| `basicAck` báo unknown delivery tag | Ack sai channel, ack hai lần hoặc tag không hợp lệ | Ack đúng tag trên channel nhận, thiết kế rõ ack ownership |
-| Chỉ nhìn tên queue đoán producer ban đầu | Queue có thể nhận từ nhiều exchange/publisher | Sử dụng event ID, correlation và application metadata được kiểm chứng |
+| Log shows `receivedRoutingKey=order.created` even though audit binding is `order.*` | Received key is the message's key, not the binding pattern | Inspect broker topology to see binding keys |
+| Assuming `receivedRoutingKey` always equals queue name | Only coincidental in some cases, notably the default exchange | Read `consumerQueue` for the actual queue |
+| `receivedExchange=""` | Publisher sent through the default exchange | Empty string is a valid exchange name, not necessarily missing data |
+| `consumerQueue` not found in `MessageProperties.getHeaders()` | It is received/container metadata with its own getter | Use `getConsumerQueue()` or `AmqpHeaders.CONSUMER_QUEUE` |
+| Reading `@Header("routingKey")` returns missing value | Typo in header name or confusion with application headers | Use `AmqpHeaders.RECEIVED_ROUTING_KEY` |
+| After DLQ, received routing key differs from initial key | DLX can overwrite the routing key | Attach `originalRoutingKey`/event ID separately if tracing is needed |
+| Storing `deliveryTag` as a permanent database ID | Tag is scoped to a consumer channel | Use a business event ID/idempotency key |
+| Two consumers on one queue do not both get every message | Competing consumers split deliveries | Create separate queues if each service needs copies |
+| `redelivered=false` yet business logic processes duplicate | Publisher sent the same event multiple times or app republished | Base idempotency on event ID, not only the redelivery flag |
+| Switching `Message<String>` to `Message<OrderDto>` fails | Missing JSON converter/type mapping | Check converter and payload schema |
+| Required `@Header` fails because header is absent | Producer omitted header or adapter did not map it | Use `required=false` if appropriate, or fix config/contract |
+| `basicAck` reports unknown delivery tag | Wrong channel, double ack, or invalid tag | Ack the right tag on the receiving channel with clear ack ownership |
+| Guessing the original producer from queue name alone | A queue can receive from many exchanges/publishers | Use verified event IDs, correlation, and application metadata |
 
-## 13. Bài tập suy luận và tự kiểm tra
+## 13. Reasoning Exercises and Self-Check
 
-### Bài 1. Một routing key, hai binding
+### Exercise 1. One routing key, two bindings
 
 Publisher:
 
@@ -895,58 +895,58 @@ shop.events (topic)
   └── key order.*       --> audit.orders
 ```
 
-**Câu hỏi:** Consumer Audit sẽ nhận giá trị gì cho `receivedRoutingKey` và `consumerQueue`?
+**Question:** What values will the Audit consumer receive for `receivedRoutingKey` and `consumerQueue`?
 
-**Đáp án:** `receivedRoutingKey = "order.created"`; `consumerQueue = "audit.orders"`. `order.*` là binding pattern, không phải key gốc.
+**Answer:** `receivedRoutingKey = "order.created"`; `consumerQueue = "audit.orders"`. `order.*` is the binding pattern, not the original routing key.
 
-### Bài 2. Default exchange
+### Exercise 2. Default exchange
 
-Publisher gửi `convertAndSend("", "reports.ready", payload)`; listener đọc queue `reports.ready`. Hỏi tại sao routing key và tên queue trùng nhau?
+A publisher sends `convertAndSend("", "reports.ready", payload)`; the listener reads queue `reports.ready`. Why do the routing key and queue name match?
 
-**Đáp án:** Default exchange dùng binding ngầm theo **tên queue**. Đây là đặc điểm của default exchange, không phải vì `getConsumerQueue()` luôn bằng `getReceivedRoutingKey()`.
+**Answer:** The default exchange uses an implicit binding matching the **queue name**. This is specific to the default exchange, not because `getConsumerQueue()` always equals `getReceivedRoutingKey()`.
 
-### Bài 3. Tag và idempotency
+### Exercise 3. Tags and idempotency
 
-Một message có `messageId="event-123"` được giao lần đầu với `deliveryTag=7`. Sau sự cố, message được giao lại trên channel khác với `deliveryTag=2`. Hỏi nên dùng khóa nào để phát hiện trùng sự kiện?
+A message with `messageId="event-123"` is first delivered with `deliveryTag=7`. After an error, it is redelivered on another channel with `deliveryTag=2`. Which key should detect duplicate events?
 
-**Đáp án:** Dùng **business event ID ổn định**, ví dụ `event-123` nếu hệ thống có quy tắc tạo/kiểm chứng ID tin cậy. `deliveryTag` không giữ nguyên qua các channel và không phù hợp làm idempotency key.
+**Answer:** Use a **stable business event ID**, such as `event-123` if the system enforces reliable ID generation/validation. `deliveryTag` does not persist across channels and is unfit as an idempotency key.
 
-### Bài 4. Routing key trong DLQ
+### Exercise 4. Routing keys in a DLQ
 
-Message ban đầu có routing key `payment.failed`, nhưng queue chính có `x-dead-letter-routing-key="payments.retry"`. DLQ consumer có thể thấy `receivedRoutingKey` nào?
+A message originally had routing key `payment.failed`, while the main queue sets `x-dead-letter-routing-key="payments.retry"`. What `receivedRoutingKey` might the DLQ consumer see?
 
-**Đáp án:** Có thể là `payments.retry` theo cấu hình định tuyến lại qua DLX. Nếu cần key ban đầu `payment.failed`, phải quản lý thông tin này qua một hợp đồng metadata/trace phù hợp, không mặc định `receivedRoutingKey` luôn giữ giá trị của lần publish đầu tiên.
+**Answer:** Likely `payments.retry` per the DLX re-routing configuration. If the original `payment.failed` key is needed, preserve it via an explicit metadata/trace contract rather than assuming `receivedRoutingKey` always retains the first publish's value.
 
-### Bài 5. Hai listener trên cùng queue
+### Exercise 5. Two listeners on the same queue
 
-Hai instance cùng dùng `@RabbitListener(queues = "billing.orders")`. Có phải mỗi message được gửi tới cả hai instance?
+Two instances both use `@RabbitListener(queues = "billing.orders")`. Does every message go to both instances?
 
-**Đáp án:** Không. Các consumer trên cùng một queue thường **cạnh tranh nhận**; broker giao mỗi delivery cho một consumer ở một thời điểm. Muốn mỗi nhánh nhận một bản sao, cần queue riêng và binding thích hợp.
+**Answer:** No. Consumers on the same queue **compete for deliveries**; the broker sends each delivery to one consumer at a time. To give each branch a copy, use separate queues and appropriate bindings.
 
-### Bài 6. Phân biệt hai header
+### Exercise 6. Distinguishing two headers
 
-Producer tự đặt:
+The producer explicitly sets:
 
 ```java
 message.getMessageProperties().setHeader(
         "originalRoutingKey", "order.created");
 ```
 
-Khi nhận, listener đọc `AmqpHeaders.RECEIVED_ROUTING_KEY` và application header `originalRoutingKey`. Hai giá trị có bắt buộc luôn bằng nhau?
+On receipt, the listener reads `AmqpHeaders.RECEIVED_ROUTING_KEY` and the application header `originalRoutingKey`. Must these two values always be equal?
 
-**Đáp án:** Không. Trong đường publish thông thường chúng có thể bằng nhau. Sau dead-lettering hoặc republish với key mới, received routing key có thể thay đổi trong khi application header được giữ nguyên theo chính sách ứng dụng/broker. Header ứng dụng cũng phải được xem là dữ liệu đầu vào cần kiểm tra.
+**Answer:** No. Along a normal publish path they may match. After dead-lettering or republishing with a new key, the received routing key can change while the application header stays preserved per app/broker policy. Application headers must also be treated as input data requiring validation.
 
-### Bài 7. Manual ack
+### Exercise 7. Manual ack
 
-Listener có `deliveryTag=5` ở channel A, nhưng code gọi `basicAck(5, false)` trên channel B. Điều gì sai?
+A listener gets `deliveryTag=5` on channel A, yet code calls `basicAck(5, false)` on channel B. What is wrong?
 
-**Đáp án:** Delivery tag có phạm vi **channel**, nên ack trên channel khác là sai. Broker có thể đóng channel với lỗi protocol như unknown delivery tag, tùy trạng thái tag trên channel B. Phải ack trên chính channel đã nhận delivery.
+**Answer:** Delivery tags are scoped to a **channel**, so ACKing on another channel is invalid. The broker may close the channel with a protocol error such as unknown delivery tag, depending on tag state on channel B. You must ACK on the exact channel that received the delivery.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **`receivedRoutingKey` là routing key được báo cho lần delivery hiện tại**; trong publish thông thường nó là routing key publisher đã gửi, **không phải binding key** và không mặc định là tên queue.
-- **`consumerQueue` là queue thực sự được listener container đọc**. Nó rất hữu ích khi một consumer xử lý nhiều queue, khi cần logging/metrics, hoặc khi phân biệt queue chính với retry/DLQ.
-- `receivedExchange`, `consumerTag`, `deliveryTag` và `redelivered` mô tả **thông tin nhận/giao**; đừng dùng chúng thay business event ID hoặc idempotency key.
-- Dùng **`MessageProperties` trên Spring AMQP `Message`** hoặc **`@Header(AmqpHeaders.*)` / Spring Messaging `Message<T>`** để truy cập metadata đúng tầng.
-- **Dead-lettering có thể thay đổi routing key của lần delivery sau**. Khi cần trace hành trình sự kiện xuyên các exchange/queue, thiết kế metadata `eventId`, `originalRoutingKey`, `correlationId` rõ ràng và kiểm chứng được.
-- Những metadata này hỗ trợ chẩn đoán định tuyến, consumer acknowledgement, retry, dead-letter và quan sát hệ thống; bản thân chúng **không bảo đảm exactly-once**, giao dịch hay độ bền message.
+- **`receivedRoutingKey` is the routing key reported for the current delivery**; in normal publishing it is the routing key sent by the publisher, **not the binding key** and not the queue name by default.
+- **`consumerQueue` is the actual queue being read by the listener container**. It is especially useful when one consumer handles multiple queues, for logging/metrics, or for distinguishing primary queues from retry/DLQ queues.
+- `receivedExchange`, `consumerTag`, `deliveryTag`, and `redelivered` describe **receipt/delivery metadata**; never use them as replacements for business event IDs or idempotency keys.
+- Use **`MessageProperties` on Spring AMQP `Message`** or **`@Header(AmqpHeaders.*)` / Spring Messaging `Message<T>`** to access metadata at the proper layer.
+- **Dead-lettering can change the routing key of subsequent deliveries.** When tracing an event's journey across exchanges and queues, design explicit, verifiable `eventId`, `originalRoutingKey`, and `correlationId` metadata.
+- This metadata aids routing diagnostics, consumer acknowledgements, retries, dead-lettering, and system observability; by itself, it **does not guarantee exactly-once processing**, transactions, or message durability.

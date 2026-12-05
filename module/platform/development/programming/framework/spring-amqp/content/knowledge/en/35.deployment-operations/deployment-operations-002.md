@@ -1,119 +1,119 @@
-# Readiness, liveness và quyết định khi broker chưa sẵn sàng
+# Readiness, Liveness, and Decisions When the Broker Is Unavailable
 
-## 1. Bài toán: RabbitMQ ngừng hoạt động thì có nên khởi động lại ứng dụng?
+## 1. The Problem: Should the Application Restart When RabbitMQ Goes Down?
 
-Trong chương **Triển khai và vận hành** của **SPRING_AMQP**, hệ thống thường có nhiều ứng dụng trao đổi sự kiện qua RabbitMQ. Một service phát thông điệp bằng `RabbitTemplate`, service khác xử lý với `@RabbitListener`; exchange, queue và binding định tuyến dữ liệu, còn publisher confirms, acknowledgement, retry và dead-letter giúp xử lý lỗi đáng tin cậy.
+In the **Deployment and Operations** chapter of **SPRING_AMQP**, systems typically have multiple applications exchanging events over RabbitMQ. One service emits messages with `RabbitTemplate`, another processes them with `@RabbitListener`; exchanges, queues, and bindings route data, while publisher confirms, acknowledgments, retries, and dead-lettering enable reliable error handling.
 
-Hãy hình dung một cụm Kubernetes gồm ba replica của Orders API và hai replica của Payment Worker. Khi RabbitMQ không nhận kết nối trong hai phút:
+Imagine a Kubernetes cluster with three replicas of Orders API and two replicas of Payment Worker. When RabbitMQ stops accepting connections for two minutes:
 
-- **Orders API** còn nhận HTTP request, database vẫn hoạt động nhưng không gửi được `OrderCreated` ngay.
-- **Payment Worker** vẫn là một tiến trình Java khỏe mạnh nhưng `@RabbitListener` tạm thời không nhận được delivery.
-- Spring AMQP có thể thử kết nối lại, nhưng việc tạo lại connection chưa chứng minh topology, consumer và tác dụng phụ nghiệp vụ đã phục hồi.
-- Nếu liveness gọi tới RabbitMQ rồi trả lỗi, Kubernetes có thể restart **toàn bộ pod cùng lúc**, làm sự cố lan rộng hơn.
-- Nếu readiness của mọi Orders API đều chuyển `DOWN` khi RabbitMQ lỗi, Kubernetes có thể ngừng định tuyến HTTP tới **tất cả** replica, kể cả endpoint vẫn có thể đáp ứng nhờ transactional outbox.
+- **Orders API** still receives HTTP requests and its database is healthy, but it cannot immediately send `OrderCreated`.
+- **Payment Worker** is still a healthy Java process, yet `@RabbitListener` temporarily receives no deliveries.
+- Spring AMQP can attempt to reconnect, but re-establishing a connection does not prove that topology, consumers, and business side effects have recovered.
+- If liveness probes query RabbitMQ and fail, Kubernetes may restart **all pods simultaneously**, widening the outage.
+- If readiness on every Orders API replica flips `DOWN` when RabbitMQ fails, Kubernetes may stop routing HTTP traffic to **all** replicas—even endpoints that could still respond via a transactional outbox.
 
-Vì vậy, không có một quy tắc chung kiểu **“RabbitMQ down thì health down”**. Cần phân biệt **liveness**, **readiness**, **startup**, **broker health** và **khả năng hoàn thành hợp đồng nghiệp vụ** của từng ứng dụng.
+Therefore, there is no one-size-fits-all rule like **"RabbitMQ down means health down."** You must distinguish **liveness**, **readiness**, **startup**, **broker health**, and each application's **ability to fulfill its business contract**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Giải thích Kubernetes dùng liveness/readiness/startup probes để làm gì và tại sao các probe không thể thay thế nhau.
-2. Hiểu Spring Boot Actuator `ApplicationAvailability` và các endpoint `/actuator/health/liveness`, `/actuator/health/readiness`.
-3. Quyết định **có đưa RabbitMQ vào readiness hay không** theo vai trò producer, consumer, API đồng bộ, request–reply và outbox.
-4. Viết cấu hình Spring Boot/Kubernetes, xem tín hiệu của listener, publisher confirms và topology mà không tạo vòng lặp restart.
-5. Thiết kế hành vi degrade, retry, circuit breaker, graceful shutdown, backlog recovery, metrics và runbook xử lý sự cố.
-6. Thử nghiệm broker unavailable lúc startup và lúc runtime, rồi kiểm chứng hệ thống hồi phục ở **mức nghiệp vụ**, không chỉ mức kết nối.
+1. Explain what Kubernetes uses liveness/readiness/startup probes for and why these probes are not interchangeable.
+2. Understand Spring Boot Actuator's `ApplicationAvailability` and `/actuator/health/liveness`, `/actuator/health/readiness` endpoints.
+3. Decide **whether to include RabbitMQ in readiness** based on producer, consumer, synchronous API, request–reply, and outbox roles.
+4. Write Spring Boot/Kubernetes configurations and observe listener signals, publisher confirms, and topology without creating restart loops.
+5. Design degradation, retries, circuit breakers, graceful shutdown, backlog recovery, metrics, and incident runbooks.
+6. Test broker unavailability at startup and at runtime, and verify system recovery at the **business level**, not just the connection level.
 
-## 2. Liveness, readiness, startup: ba câu hỏi khác nhau
+## 2. Liveness, Readiness, Startup: Three Different Questions
 
-| Probe | Câu hỏi trả lời | Nếu Kubernetes thấy thất bại liên tiếp | Có nên phụ thuộc RabbitMQ? |
+| Probe | Question Answered | If Kubernetes Sees Repeated Failures | Should It Depend on RabbitMQ? |
 |---|---|---|---|
-| **Liveness** | Tiến trình này có bị hỏng đến mức **restart chính nó** có thể giúp được không? | Kubelet restart container theo policy | **Không**, broker là dependency bên ngoài |
-| **Readiness** | Pod này có thể **nhận loại traffic được Kubernetes chuyển tới** và đáp ứng hợp đồng không? | Pod bị loại khỏi endpoint phục vụ traffic của Service; không tự restart chỉ vì unready | **Tùy hợp đồng của service**, không mặc định |
-| **Startup** | Ứng dụng có hoàn tất giai đoạn khởi động trong thời gian cho phép? | Nếu vượt ngưỡng, kubelet restart container | Thường kiểm khả năng startup của ứng dụng, không buộc broker khỏe |
+| **Liveness** | Is this process broken to the point where **restarting itself** could fix it? | Kubelet restarts the container per policy | **No**, the broker is an external dependency |
+| **Readiness** | Can this pod **receive the traffic Kubernetes routes to it** and honor its contract? | The pod is removed from Service endpoints; it is not restarted solely for being unready | **Depends on service contract**, not by default |
+| **Startup** | Did the application complete initialization within the allowed budget? | If exceeded, kubelet restarts the container | Usually checks app startup, not broker health |
 
-**Điểm quan trọng:** Readiness failure **không làm pod chết**. Liveness failure mới là tín hiệu để kubelet restart container. Startup probe, nếu khai báo, tạm hoãn liveness/readiness probe cho tới khi startup thành công hoặc quá giới hạn.
+**Key point:** A readiness failure **does not kill the pod**. Only a liveness failure signals kubelet to restart the container. A startup probe, when configured, holds off liveness/readiness probes until startup succeeds or exceeds its threshold.
 
-### 2.1. Vòng đời hợp lý
+### 2.1. A Sensible Lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> STARTING
-    STARTING --> READY: App khởi tạo xong, hợp đồng sẵn sàng
-    STARTING --> STARTING: Startup probe còn trong ngân sách
-    READY --> NOT_READY: Mất năng lực phục vụ traffic yêu cầu
-    NOT_READY --> READY: Dependency/logic phục hồi
+    STARTING --> READY: App initialized, contract ready
+    STARTING --> STARTING: Startup probe within budget
+    READY --> NOT_READY: Lost capacity to serve required traffic
+    NOT_READY --> READY: Dependency/logic recovered
     READY --> STOPPING: SIGTERM / rollout
     NOT_READY --> STOPPING: SIGTERM
-    STOPPING --> [*]: Dừng có kiểm soát
+    STOPPING --> [*]: Controlled shutdown
     note right of READY
-        Liveness vẫn OK khi broker
-        tạm gián đoạn nhưng app còn sống
+        Liveness stays OK when the broker
+        is temporarily disrupted while app is alive
     end note
 ```
 
-Khi broker mất kết nối, consumer có thể đang ở trạng thái **recovering**. Đây không mặc nhiên là dấu hiệu process cần restart. Hãy để Spring AMQP thực hiện kết nối lại, đồng thời dùng monitor/alert và chính sách xử lý công việc đang dở.
+When the broker disconnects, a consumer may enter a **recovering** state. This is not automatically a sign that the process needs a restart. Let Spring AMQP reconnect while monitoring/alerting and applying your in-flight work policy.
 
-### 2.2. Kubernetes readiness không điều khiển RabbitMQ consumer
+### 2.2. Kubernetes Readiness Does Not Control RabbitMQ Consumers
 
-Readiness của pod được Kubernetes dùng để quyết định có đưa pod vào các **Service endpoints** phục vụ lưu lượng mạng hay không. Nó **không gửi lệnh** tới RabbitMQ để dừng consumer, không tự gọi `RabbitListenerEndpointRegistry.stop()` và không cắt kết nối AMQP.
+Pod readiness tells Kubernetes whether to include the pod in **Service endpoints** receiving network traffic. It **does not send commands** to RabbitMQ to stop consumers, does not call `RabbitListenerEndpointRegistry.stop()`, and does not close AMQP connections.
 
-Một pod chỉ có `@RabbitListener`, không cung cấp HTTP business API, có thể vẫn nhận RabbitMQ delivery dù Kubernetes readiness là `false` — miễn listener còn hoạt động và broker đang gửi message. Nếu cần chủ động tạm dừng consumer vì bảo trì hoặc điều kiện nghiệp vụ, phải quản lý **listener container lifecycle** riêng.
+A `@RabbitListener`-only pod with no HTTP business API can still receive RabbitMQ deliveries even when Kubernetes readiness is `false`—as long as the listener is running and the broker is dispatching messages. If you need to actively pause consumers for maintenance or business conditions, manage the **listener container lifecycle** separately.
 
-## 3. Bốn mức “khỏe” của một ứng dụng Spring AMQP
+## 3. Four Levels of "Health" in a Spring AMQP Application
 
-Không đánh đồng các tín hiệu:
+Do not conflate these signals:
 
-| Mức | Có thể quan sát gì? | Điều **chưa** được chứng minh |
+| Level | What Can Be Observed? | What Is **Not** Yet Proven |
 |---|---|---|
-| **JVM/web sống** | `/actuator/health/liveness` trả `UP`; HTTP server đáp ứng | Có kết nối RabbitMQ hay không |
-| **Broker cơ bản truy cập được** | Rabbit health indicator có thể mở/tương tác connection | Exchange, queue, binding, quyền publish/consume đã đúng |
-| **Đường truyền đang hoạt động** | Publisher confirm + return, consumer count, listener events | Message đã commit database hoặc xử lý đúng một lần |
-| **Nghiệp vụ phục hồi** | Event ID hoàn thành, outbox drain, DB đúng, backlog/DLQ có kiểm soát | Không nhất thiết mọi endpoint nghiệp vụ đều có cùng SLO |
+| **JVM/web alive** | `/actuator/health/liveness` returns `UP`; HTTP server responds | Whether RabbitMQ is connected |
+| **Broker basically reachable** | Rabbit health indicator can open/interact with a connection | Exchanges, queues, bindings, publish/consume permissions are valid |
+| **Data path active** | Publisher confirms + returns, consumer count, listener events | Message committed to database or processed once |
+| **Business recovered** | Event IDs completed, outbox drained, DB consistent, backlog/DLQ controlled | Not every business endpoint necessarily shares the same SLO |
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng trả liveness UP"] --> B{"RabbitMQ có truy cập được?"}
-    B -->|Không| C["Liveness vẫn UP; degrade/alert/retry"]
-    B -->|Có| D{"Topology, listener và publish path đúng?"}
-    D -->|Không| E["Readiness theo hợp đồng; sửa route/consumer"]
-    D -->|Có| F{"Business result và backlog đúng SLO?"}
-    F -->|Không| G["Reconcile/outbox/DLQ/drain; báo degraded"]
-    F -->|Có| H["Xác nhận phục hồi end-to-end"]
+    A["App returns liveness UP"] --> B{"Is RabbitMQ reachable?"}
+    B -->|No| C["Liveness stays UP; degrade/alert/retry"]
+    B -->|Yes| D{"Are topology, listeners, and publish path valid?"}
+    D -->|No| E["Readiness per contract; fix route/consumer"]
+    D -->|Yes| F{"Are business results and backlog within SLO?"}
+    F -->|No| G["Reconcile/outbox/DLQ/drain; report degraded"]
+    F -->|Yes| H["Confirm end-to-end recovery"]
 ```
 
-**Publisher confirm** xác nhận broker đã tiếp nhận publish ở mức giao thức, không phải consumer xử lý thành công. Với `mandatory=true`, một message unroutable có thể vẫn được broker confirm; cần xem **publisher returns**. Consumer `@RabbitListener` có thể chạy nhưng exception/retry liên tục; chỉ kiểm connection không đủ.
+A **publisher confirm** confirms the broker accepted the publish at the protocol level, not that a consumer processed it. With `mandatory=true`, an unroutable message can still be broker-confirmed; you must inspect **publisher returns**. A `@RabbitListener` consumer can be running while throwing exceptions and retrying continuously; checking the connection alone is not enough.
 
-## 4. Ra quyết định readiness theo vai trò service
+## 4. Deciding Readiness by Service Role
 
-Hãy trả lời câu hỏi: **nếu broker unavailable, ứng dụng còn hoàn thành được những yêu cầu mà Kubernetes sắp chuyển tới nó không?**
+Answer this question: **if the broker is unavailable, can the application still fulfill the requests Kubernetes is about to route to it?**
 
-| Kiểu ứng dụng | Hành vi khi broker down | Readiness nên phụ thuộc RabbitMQ? | Điều cần theo dõi |
+| Application Type | Behavior When Broker Is Down | Should Readiness Depend on RabbitMQ? | What to Monitor |
 |---|---|---|---|
-| **HTTP API bắt buộc gửi message ngay để hoàn thành request** | Không được báo thành công giả; trả lỗi tạm thời/giảm tải hoặc queue bền ở tầng phù hợp | **Cân nhắc có**, nhưng tránh làm tất cả replica cùng biến mất khỏi Service khi chung một broker | Publisher confirm/return, lỗi publish, tỷ lệ API 503 |
-| **HTTP API có transactional outbox** | Vẫn có thể commit yêu cầu + outbox và trả `202 Accepted` nếu hợp đồng cho phép xử lý muộn | Thường **không**: readiness phụ thuộc DB/outbox capacity hơn broker | Outbox age/count, relay failures, business lag |
-| **Service chỉ consume từ RabbitMQ** | Listener recovery, không có HTTP traffic để nhận | Readiness HTTP thường **không kiểm soát được việc consume**; theo dõi consumer health riêng | Active consumer, delivery/ack rate, backlog, DLQ |
-| **API request–reply qua RabbitMQ** | RPC timeout hoặc không có reply; không thể coi như xử lý xong | Cân nhắc broker trong readiness **hoặc** xử lý lỗi theo request/circuit breaker | RPC timeout, correlation, reply queue, SLO |
-| **Hybrid API gồm endpoint không phụ thuộc RabbitMQ** | Một phần API vẫn dùng được | Tránh đánh sập toàn bộ ingress chỉ do một chức năng | Readiness tổng, health theo capability, tỷ lệ lỗi từng route |
-| **Batch/relay gửi từ outbox** | Tạm hoãn publish, retry có kiểm soát sau khi broker hồi | Kubernetes readiness thường không phải tín hiệu chính; monitor tiến độ relay | Pending events, oldest age, confirm latency |
+| **HTTP API requiring immediate publish to complete request** | Must not fake success; return transient error/shed load or persist at an appropriate tier | **Consider yes**, but avoid dropping all replicas from the Service when sharing one broker | Publisher confirms/returns, publish errors, API 503 rate |
+| **HTTP API with transactional outbox** | Can still commit request + outbox and return `202 Accepted` if contract allows deferred processing | Usually **no**: readiness depends more on DB/outbox capacity than the broker | Outbox age/count, relay failures, business lag |
+| **RabbitMQ consumer-only service** | Listener recovery, no inbound HTTP traffic to receive | HTTP readiness generally **cannot control consumption**; monitor consumer health separately | Active consumers, delivery/ack rate, backlog, DLQ |
+| **Request–reply API over RabbitMQ** | RPC timeout or missing reply; cannot treat as completed | Consider broker in readiness **or** handle per-request failures/circuit breaker | RPC timeouts, correlation, reply queues, SLO |
+| **Hybrid API with RabbitMQ-independent endpoints** | Part of the API remains usable | Avoid taking down the entire ingress over one feature | Overall readiness, per-capability health, per-route error rates |
+| **Outbox batch/relay** | Defer publishing, retry with bounded backoff after broker recovers | Kubernetes readiness is usually not the primary signal; monitor relay progress | Pending events, oldest age, confirm latency |
 
-### 4.1. Nếu mọi replica chung một broker, có nên để readiness của tất cả xuống?
+### 4.1. If All Replicas Share One Broker, Should All Readiness Probes Go Down?
 
-Đưa `rabbit` vào readiness của ba replica Orders API có thể làm **cả ba** trở thành `NotReady` khi broker có sự cố chung. Với Service ClusterIP/NodePort, có thể không còn endpoint khả dụng và caller không nhận được một phản hồi HTTP nghiệp vụ có cấu trúc như `503 Retry-After`; kết nối tới Service có thể thất bại trước khi vào ứng dụng.
+Adding `rabbit` to the readiness of three Orders API replicas can turn **all three** `NotReady` during a shared broker outage. With a ClusterIP/NodePort Service, zero endpoints may remain available and callers will not even receive a structured business HTTP response like `503 Retry-After`; connections to the Service may fail before reaching the application.
 
-Vì vậy có hai chính sách hợp lệ tùy yêu cầu:
+Thus there are two valid policies depending on requirements:
 
-- **Fail at ingress:** Chỉ sẵn sàng khi dependency bắt buộc sẵn sàng. Hữu ích nếu nhận traffic luôn thất bại và có tuyến failover khác, nhưng phải chấp nhận việc toàn bộ endpoints có thể biến mất.
-- **Fail at request boundary:** Tiếp tục nhận traffic, trả `503`/`429` có kiểm soát cho các endpoint phụ thuộc RabbitMQ, trong khi endpoint độc lập vẫn dùng được. Phù hợp khi muốn giữ khả năng thông báo lỗi chính xác hoặc có fallback.
+- **Fail at ingress:** Report ready only when mandatory dependencies are ready. Useful when incoming traffic would always fail and an external failover route exists, accepting that all endpoints may vanish.
+- **Fail at request boundary:** Keep receiving traffic, returning controlled `503`/`429` responses on RabbitMQ-dependent endpoints while independent endpoints stay available. Appropriate when preserving structured error reporting or fallbacks.
 
-Không chọn chính sách chỉ theo khẩu hiệu “readiness phải kiểm mọi dependency”; quyết định thuộc **hợp đồng API, SLO và khả năng fallback**.
+Do not pick a policy based on a slogan like "readiness must check every dependency"; the decision belongs to **the API contract, SLOs, and fallback options**.
 
-## 5. Spring Boot Actuator: cấu hình probe đúng
+## 5. Spring Boot Actuator: Configuring Probes Properly
 
-Spring Boot quản lý trạng thái `LivenessState` và `ReadinessState` thông qua `ApplicationAvailability`. Khi dùng Spring Boot Actuator ở môi trường Kubernetes, các nhóm health liveness/readiness được bật; ngoài Kubernetes có thể bật tường minh để kiểm tra local/staging.
+Spring Boot tracks `LivenessState` and `ReadinessState` via `ApplicationAvailability`. When using Spring Boot Actuator in a Kubernetes environment, liveness/readiness health groups are enabled automatically; outside Kubernetes they can be enabled explicitly for local/staging checks.
 
-### 5.1. Dependency và cấu hình cơ bản
+### 5.1. Dependencies and Baseline Configuration
 
 ```xml
 <dependency>
@@ -126,7 +126,7 @@ Spring Boot quản lý trạng thái `LivenessState` và `ReadinessState` thông
 </dependency>
 ```
 
-Ví dụ `application.yml` cho Spring Boot có Actuator, cùng producer/consumer Spring AMQP:
+Example `application.yml` for Spring Boot with Actuator and a Spring AMQP producer/consumer:
 
 ```yaml
 server:
@@ -157,18 +157,18 @@ management:
           include: "readinessState"
 ```
 
-Với cấu hình này:
+With this configuration:
 
-- `GET /actuator/health/liveness`: kiểm liveness của ứng dụng.
-- `GET /actuator/health/readiness`: kiểm readiness state của ứng dụng.
-- `GET /livez` và `GET /readyz`: các đường probe phụ trên **main server port** khi `add-additional-paths=true`.
-- Việc ghi `include: "readinessState"` làm rõ chính sách cơ bản: **không tự thêm broker hoặc DB** vào readiness. Mặc định Spring Boot cũng không tự thêm những indicator bên ngoài vào nhóm readiness.
+- `GET /actuator/health/liveness`: checks application liveness.
+- `GET /actuator/health/readiness`: checks application readiness state.
+- `GET /livez` and `GET /readyz`: additional probe paths on the **main server port** when `add-additional-paths=true`.
+- Explicitly writing `include: "readinessState"` clarifies the baseline policy: **do not automatically add broker or DB** to readiness. By default, Spring Boot also does not automatically add external indicators to the readiness group.
 
-**Không đưa `rabbit` vào liveness**. Nếu broker tạm mất, tất cả pod có thể bị restart dù JVM vẫn khỏe và listener đủ khả năng tự recover.
+**Do not add `rabbit` to liveness**. If the broker drops briefly, every pod may get restarted even though the JVM is healthy and listeners can self-recover.
 
-### 5.2. Cấu hình readiness phụ thuộc RabbitMQ: chỉ khi có lý do
+### 5.2. Configuring RabbitMQ-Dependent Readiness: Only When Justified
 
-Nếu một API thực sự không thể phục vụ bất kỳ request nào khi RabbitMQ unavailable **và nhóm đã quyết định muốn loại pod khỏi traffic**, có thể dùng:
+If an API genuinely cannot serve any request when RabbitMQ is unavailable **and the team explicitly decides to pull pods out of traffic**, you can use:
 
 ```yaml
 management:
@@ -179,21 +179,21 @@ management:
           include: "readinessState,rabbit"
 ```
 
-Đây là **phương án thay thế**, không chồng thêm lên ví dụ mặc định một cách vô thức. Chỉ dùng khi Spring Boot tạo health contributor tên `rabbit` (ví dụ RabbitMQ health indicator được auto-configure cùng AMQP dependency). Kiểm tra trong `/actuator/health` hoặc tài liệu phiên bản ứng dụng trước khi triển khai.
+This is an **alternative option**, not something to layer onto the default example unthinkingly. Use it only when Spring Boot registers a health contributor named `rabbit` (e.g., the RabbitMQ health indicator auto-configured alongside the AMQP dependency). Verify in `/actuator/health` or your version's docs before deploying.
 
-RabbitMQ health indicator chỉ là một **probe kết nối/khả năng tương tác với broker**. Nó không khẳng định queue/binding đúng, consumer active, publisher confirm end-to-end, hay consumer đã ghi dữ liệu nghiệp vụ.
+The RabbitMQ health indicator is only a **connection/broker-reachability probe**. It does not verify that queues/bindings are valid, consumers are active, publisher confirms succeed end-to-end, or consumers are writing business data.
 
-Nếu service dùng outbox bền, cân nhắc giữ `readinessState` (và chỉ bổ sung thành phần như DB khi hợp đồng đòi hỏi) thay vì `rabbit`. Broker down phải thể hiện trên **health/metrics riêng** và cảnh báo outbox, không nhất thiết làm HTTP readiness fail.
+If the service uses a durable outbox, consider keeping `readinessState` (adding components like DB only when the contract requires it) rather than `rabbit`. Broker downtime should appear in **separate health/metrics** and outbox alerts, not necessarily fail HTTP readiness.
 
-### 5.3. Đừng dùng một management port độc lập để che lỗi main web port
+### 5.3. Do Not Use a Separate Management Port to Mask Main Web Port Failures
 
-Nếu `management.server.port` khác `server.port`, health endpoint trên management context có thể trả `UP` dù web connector chính không phục vụ được request. `management.endpoint.health.probes.add-additional-paths=true` đưa `/livez` và `/readyz` lên **main server port**, giúp probe đi qua hạ tầng HTTP thực tế cần giám sát.
+If `management.server.port` differs from `server.port`, health endpoints on the management context may return `UP` even when the main web connector cannot serve requests. `management.endpoint.health.probes.add-additional-paths=true` exposes `/livez` and `/readyz` on the **main server port**, routing probes through the actual HTTP stack under test.
 
-Không công khai toàn bộ actuator `/env`, `/beans`, `/configprops` cho Internet. Đường health/probes nên nằm trong mạng quản trị hoặc được kiểm soát truy cập phù hợp; tránh trả chi tiết thông tin broker, credentials hay topology cho caller không tin cậy.
+Never expose actuator `/env`, `/beans`, or `/configprops` to the public Internet. Health/probe paths should sit on an administrative network or be access-controlled appropriately; avoid returning broker details, credentials, or topology to untrusted callers.
 
-## 6. Ví dụ Deployment trên Kubernetes
+## 6. Kubernetes Deployment Example
 
-Một cấu hình minh họa cho HTTP service lắng nghe cổng 8080:
+An illustrative configuration for an HTTP service listening on port 8080:
 
 ```yaml
 apiVersion: apps/v1
@@ -241,19 +241,19 @@ spec:
             timeoutSeconds: 2
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Startup probe cho tối đa khoảng `5 × 24 = 120 giây` (chưa tính các chi tiết thực thi/timeouts) để ứng dụng bắt đầu đáp ứng; trước khi startup probe thành công, kubelet chưa dùng liveness/readiness probe theo cách thông thường.
-2. Liveness dùng `/livez` **không kiểm RabbitMQ**, tránh restart vòng lặp khi broker lỗi.
-3. Readiness dùng `/readyz`, có thể từ chối traffic nếu ứng dụng chưa sẵn sàng, đang shutdown hoặc điều kiện nghiệp vụ cần thiết chưa đáp ứng.
-4. `terminationGracePeriodSeconds` phải đủ cho graceful shutdown, container stop và commit/ack các message còn đang xử lý. Giá trị 60 giây là ví dụ, cần đo thực tế.
-5. `image: example.invalid/...` là **placeholder**, không phải image tồn tại hay được triển khai trong bài.
+1. The startup probe grants up to roughly `5 × 24 = 120 seconds` (excluding execution/timeout details) for the app to begin responding; until the startup probe succeeds, kubelet holds off regular liveness/readiness checks.
+2. Liveness uses `/livez` **without checking RabbitMQ**, preventing restart loops when the broker fails.
+3. Readiness uses `/readyz`, rejecting traffic when the app is unready, shutting down, or missing required business preconditions.
+4. `terminationGracePeriodSeconds` must cover graceful shutdown, container stopping, and committing/acking in-flight messages. 60 seconds is an example and must be measured in practice.
+5. `image: example.invalid/...` is a **placeholder**, not an existing image deployed in this lesson.
 
-**Lưu ý:** Nếu runtime của worker **không mở web server**, các HTTP probe trên không dùng trực tiếp được. Có thể mở management HTTP server phục vụ health riêng hoặc dùng probe phù hợp khác; dù chọn cách nào, readiness Kubernetes vẫn không thay thế quản lý AMQP consumer.
+**Note:** If a worker runtime **does not open a web server**, these HTTP probes cannot be used directly. You can open a dedicated management HTTP server for health checks or use another suitable probe mechanism; either way, Kubernetes readiness still does not replace AMQP consumer management.
 
-## 7. Kiểm tra trạng thái listener khi broker mất và phục hồi
+## 7. Checking Listener State When the Broker Drops and Recovers
 
-Spring AMQP `RabbitListenerEndpointRegistry` cho phép tra cứu container dựa trên `id` đã khai báo:
+Spring AMQP's `RabbitListenerEndpointRegistry` lets you look up a container by its declared `id`:
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -264,12 +264,12 @@ public class PaymentEventListener {
     @RabbitListener(id = "paymentEventsListener",
             queues = "payments.events")
     public void handle(String event) {
-        // Parse, transaction, idempotency và xử lý nghiệp vụ.
+        // Parse, transaction, idempotency, and business processing.
     }
 }
 ```
 
-Một health indicator **riêng cho lifecycle** có thể dùng để chẩn đoán:
+A **lifecycle-specific** health indicator can be used for diagnostics:
 
 ```java
 import org.springframework.amqp.rabbit.listener.MessageListenerContainer;
@@ -309,14 +309,14 @@ public class PaymentListenerLifecycleHealth implements HealthIndicator {
 }
 ```
 
-Đây **không phải bằng chứng listener có consumer active**. `isRunning()` phản ánh trạng thái lifecycle ở phía Spring; ngay cả khi container running, việc tạo consumer/channel hoặc khai báo queue có thể đang bị lỗi. Để kiểm đầy đủ cần kết hợp:
+This is **not proof that the listener has an active consumer**. `isRunning()` reflects Spring-side lifecycle state; even when the container is running, creating consumers/channels or declaring queues may be failing. Full verification requires combining:
 
-- **Broker:** consumer count/active consumer trên **queue cụ thể**, connection/channel events.
-- **Spring AMQP:** `ListenerContainerConsumerFailedEvent`, failure reason, recovery attempts.
-- **Data plane:** một canary gửi tới tuyến nghiệp vụ đã kiểm soát hoặc quan sát sự kiện mới được xử lý.
-- **Business plane:** `eventId` được commit ở DB, backlog giảm, DLQ/retry không tăng bất thường.
+- **Broker:** consumer count/active consumers on the **specific queue**, connection/channel events.
+- **Spring AMQP:** `ListenerContainerConsumerFailedEvent`, failure reasons, recovery attempts.
+- **Data plane:** a controlled canary sent along the business route or observing newly processed events.
+- **Business plane:** `eventId` committed in DB, backlog shrinking, DLQ/retries not spiking abnormally.
 
-Nếu cần đưa indicator vào readiness của **một kiểu service đặc biệt**:
+If you need to include this indicator in readiness for **a special service type**:
 
 ```yaml
 management:
@@ -327,11 +327,11 @@ management:
           include: "readinessState,paymentListenerLifecycle"
 ```
 
-Đây vẫn chỉ là **tín hiệu lifecycle hạn chế** và **không phải cấu hình khuyến nghị cho consumer-only mặc định**. Trước khi chọn, phải trả lời readiness dùng để điều khiển **traffic nào**: Kubernetes không dừng RabbitMQ deliveries chỉ vì pod unready.
+This remains a **limited lifecycle signal** and **is not the default recommended config for consumer-only services**. Before choosing it, answer **what traffic** readiness controls: Kubernetes does not stop RabbitMQ deliveries just because a pod is unready.
 
-### 7.1. Theo dõi consumer failure events
+### 7.1. Tracking Consumer Failure Events
 
-Spring AMQP phát các sự kiện như `ListenerContainerConsumerFailedEvent` khi consumer gặp lỗi. Có thể đếm failure và báo metric:
+Spring AMQP emits events such as `ListenerContainerConsumerFailedEvent` when a consumer fails. You can count failures and emit metrics:
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -346,8 +346,8 @@ public class ConsumerFailureCounter {
     @EventListener
     public void failed(ListenerContainerConsumerFailedEvent event) {
         failures.incrementAndGet();
-        // Chuyển sang Micrometer counter có queue/consumer alias an toàn
-        // trong sản phẩm thực tế.
+        // Forward to a Micrometer counter with safe queue/consumer aliases
+        // in production code.
     }
 
     public long totalFailures() {
@@ -356,16 +356,16 @@ public class ConsumerFailureCounter {
 }
 ```
 
-Đừng gắn raw exception, payload, email hay token vào metric tags. Với event `fatal=false` container có thể thử recovery; với `fatal=true` cần xem nguyên nhân, không tự giả định rằng restart pod sửa được misconfigured credentials hay missing queue.
+Never put raw exceptions, payloads, emails, or tokens into metric tags. When `fatal=false`, the container can attempt recovery; when `fatal=true`, investigate the root cause rather than assuming a pod restart will fix misconfigured credentials or a missing queue.
 
-## 8. Producer khi broker unavailable: không báo “gửi thành công” sai
+## 8. Producer When the Broker Is Unavailable: Never Falsely Report "Sent Successfully"
 
-`RabbitTemplate.convertAndSend(...)` không ném exception **không chứng minh** message đã vào queue và được xử lý. Khi đường đi quan trọng cần độ tin cậy cao, phân biệt:
+`RabbitTemplate.convertAndSend(...)` not throwing an exception **does not prove** the message entered a queue and was processed. For high-reliability critical paths, distinguish:
 
-1. Lệnh publish được gọi từ client.
-2. Broker xác nhận publish qua publisher confirm.
-3. Message có route vào queue hay bị returned khi bật `mandatory`.
-4. Consumer nhận, commit nghiệp vụ và ack.
+1. Client invokes publish.
+2. Broker acknowledges publish via publisher confirm.
+3. Message routes to a queue vs. is returned when `mandatory` is enabled.
+4. Consumer receives, commits business work, and acks.
 
 ```mermaid
 sequenceDiagram
@@ -378,26 +378,26 @@ sequenceDiagram
     A->>T: convertAndSend
     T->>B: publish
     B-->>T: publisher confirm
-    Note over T,A: Confirm chưa nói consumer hoàn tất
+    Note over T,A: Confirm does not mean consumer finished
     B->>C: delivery
     C->>D: commit operationId
     C-->>B: ack
-    Note over A,D: Khi mạng lỗi, confirm/ack có thể chưa rõ
+    Note over A,D: On network loss, confirm/ack may be unknown
 ```
 
-### 8.1. API phải publish trực tiếp
+### 8.1. APIs That Must Publish Directly
 
-Giả sử hợp đồng HTTP là **không nhận yêu cầu nếu không thể enqueue chắc chắn**:
+Suppose the HTTP contract is **do not accept the request unless it can be reliably enqueued**:
 
-- Khi không thể kết nối hoặc publisher confirm timeout, **không** trả response “operation completed” giả.
-- Có thể trả `503 Service Unavailable` và `Retry-After` phù hợp nếu thực sự không phục vụ được, hoặc trả một trạng thái “unknown/pending” khi việc publish có thể đã xảy ra.
-- Với retry, sử dụng `operationId` ổn định và idempotency để tránh duplicate; timeout **không chứng minh** broker chưa nhận publish.
-- Có thể dùng circuit breaker để fail fast thay vì để request thread chờ kéo dài.
-- Nếu toàn bộ API không hoạt động khi RabbitMQ down, đánh giá kỹ ưu/nhược của readiness phụ thuộc `rabbit` (đặc biệt khi có nhiều replica).
+- When unable to connect or publisher confirm times out, **never** return a false "operation completed" response.
+- Return `503 Service Unavailable` with an appropriate `Retry-After` if truly unserviceable, or return an "unknown/pending" status if publishing may already have occurred.
+- On retries, use a stable `operationId` and idempotency to prevent duplicates; a timeout **does not prove** the broker never received the publish.
+- Consider a circuit breaker to fail fast instead of tying up request threads indefinitely.
+- If the entire API is non-functional when RabbitMQ is down, carefully weigh the pros/cons of `rabbit`-dependent readiness (especially across multiple replicas).
 
-### 8.2. API có transactional outbox
+### 8.2. APIs with a Transactional Outbox
 
-Một cách triển khai khác: chấp nhận yêu cầu và lưu **outbox cùng database transaction** với thay đổi nghiệp vụ. API có thể trả `202 Accepted` **sau khi DB commit thành công**, còn worker/relay publish message sau.
+An alternative implementation: accept the request and persist an **outbox record in the same database transaction** as the business change. The API can return `202 Accepted` **after the DB commit succeeds**, while a worker/relay publishes the message later.
 
 ```mermaid
 flowchart LR
@@ -410,79 +410,79 @@ flowchart LR
     C --> ST["Business state COMPLETED"]
 ```
 
-Khi RabbitMQ down:
+When RabbitMQ is down:
 
-- API vẫn có thể **ready** nếu DB và năng lực ghi outbox còn đủ để đảm bảo hợp đồng.
-- Relay tiếp tục retry có backoff/budget, không gửi dồn vô hạn vào bộ nhớ.
-- `outbox_pending_count` và `oldest_pending_age` tăng; đây là dấu hiệu degraded và cần cảnh báo theo SLO.
-- Sau broker hồi, relay gửi tiếp; consumer xử lý idempotent và ứng dụng đối soát `operationId`.
-- Nếu DB đầy, outbox không ghi được hoặc backlog vượt quota/hạn xử lý, **API có thể phải từ chối yêu cầu mới**: readiness/route-specific policy phải phản ánh năng lực thực tế.
+- The API can stay **ready** if the DB and outbox write capacity suffice to uphold the contract.
+- The relay keeps retrying with bounded backoff/budget instead of buffering endlessly in memory.
+- `outbox_pending_count` and `oldest_pending_age` rise; this indicates degradation and must alert per SLO.
+- Once the broker returns, the relay resumes publishing; consumers process idempotently and the application reconciles `operationId`.
+- If the DB fills up, outbox writes fail, or backlog exceeds quotas/processing limits, **the API may have to reject new requests**: readiness/route-specific policies must reflect actual capacity.
 
-**Đừng coi outbox là lời hứa xử lý tức thì.** Caller cần biết response `202` nghĩa là **đã nhận bền để xử lý sau**, không phải tác vụ downstream đã hoàn tất.
+**Do not treat an outbox as an instant-processing promise.** Callers must understand that `202` means **durably accepted for deferred processing**, not that downstream work has finished.
 
-## 9. Broker down ở thời điểm startup: fail fast hay tiếp tục khởi động?
+## 9. Broker Down at Startup: Fail Fast or Continue Booting?
 
-Hai chiến lược đều có chỗ dùng:
+Both strategies have their place:
 
-| Chiến lược | Dùng khi | Rủi ro/cần kiểm soát |
+| Strategy | Use When | Risks / Controls Needed |
 |---|---|---|
-| **Fail fast** khi topology/credential sai | Thiếu queue là lỗi cấu hình không nên chạy | Nếu broker chỉ tạm down, có thể tạo crash loop |
-| **Start và recovery khi broker tạm unavailable** | Ứng dụng có outbox, API degrade hoặc listener đủ khả năng recover | Có thể process đã lên nhưng chức năng AMQP chưa sẵn sàng; cần monitor rõ |
+| **Fail fast** on bad topology/credentials | Missing queues are a configuration error that should block startup | If the broker is only briefly down, can cause a crash loop |
+| **Start and recover when broker is temporarily unavailable** | App uses an outbox, degraded API mode, or self-recovering listeners | Process may be up while AMQP features are unavailable; requires clear monitoring |
 
-Một số thuộc tính của listener container ảnh hưởng hành vi:
+Several listener container properties shape this behavior:
 
-- `missingQueuesFatal`: nếu không tìm thấy queue yêu cầu khi broker **có thể truy cập**, việc thiếu queue có thể được coi là lỗi fatal tùy container/cấu hình.
-- `recoveryInterval` hoặc `recoveryBackOff`: khoảng thử khởi động lại consumer sau lỗi không fatal, tùy loại container.
-- `RabbitAdmin`: có thể khai báo topology do Spring quản lý; nhưng thiếu quyền hoặc **queue arguments không khớp** có thể làm redeclare thất bại.
-- `requested-heartbeat` và connection timeout: ảnh hưởng thời điểm phát hiện sự cố, **không bảo đảm business recovery**.
+- `missingQueuesFatal`: if required queues are missing when the broker **is reachable**, missing queues can be treated as fatal depending on container/settings.
+- `recoveryInterval` or `recoveryBackOff`: interval between consumer restart attempts after non-fatal errors, depending on container type.
+- `RabbitAdmin`: can declare Spring-managed topology; however, missing permissions or **mismatched queue arguments** will fail redeclaration.
+- `requested-heartbeat` and connection timeout: affect how quickly failures are detected, **not business recovery guarantees**.
 
-Không bật `missingQueuesFatal=false` chỉ để che dấu migration topology sai. Nếu dùng cơ chế recovery vô hạn, bắt buộc có alerts cho listener không active, consumer count bằng 0, backlog tăng và health nghiệp vụ giảm.
+Never set `missingQueuesFatal=false` merely to mask a broken topology migration. If using infinite recovery, you must alert on inactive listeners, zero consumer count, rising backlog, and degraded business health.
 
-**Trường hợp broker hoàn toàn unavailable lúc khởi động:** xử lý exception do không kết nối được có thể khác so với broker kết nối được nhưng không có queue; không gộp cả hai thành một lỗi “RabbitMQ down” trong runbook.
+**When the broker is completely unreachable at startup:** handling a connection failure differs from connecting to a broker that lacks the queue; do not lump both into a single "RabbitMQ down" error in runbooks.
 
-## 10. Điều gì xảy ra khi mọi instance mất RabbitMQ cùng lúc?
+## 10. What Happens When All Instances Lose RabbitMQ Simultaneously?
 
-Một outage dùng chung thường diễn ra theo thời gian:
+A shared outage typically unfolds over phases:
 
 ```text
-t0: Broker mất kết nối
-    - Liveness ứng dụng: UP nếu JVM vẫn khỏe
-    - Rabbit health: DOWN/không truy cập được
-    - Consumer: không nhận được message
-    - API direct publish: cần fail/degrade
-    - API outbox: có thể tiếp tục nhận, backlog bắt đầu tăng
+t0: Broker loses connectivity
+    - App liveness: UP if JVM remains healthy
+    - Rabbit health: DOWN / unreachable
+    - Consumers: receiving no messages
+    - Direct-publish API: must fail/degrade
+    - Outbox API: may keep accepting, backlog starts growing
 
-t1: Broker/network trở lại
-    - Connection/channel có thể phục hồi
-    - Queue/binding/consumer registration cần kiểm lại
-    - Publisher confirm/return và delivery mới cần kiểm thật
-    - Outbox relay tiếp tục gửi
+t1: Broker/network returns
+    - Connections/channels may recover
+    - Queues/bindings/consumer registrations must be re-verified
+    - Publisher confirms/returns and new deliveries must be truly tested
+    - Outbox relay resumes sending
 
 t2: Business recovery
-    - Backlog giảm, delivery được ack
-    - Không side effect trùng do redelivery
-    - DLQ được phân loại, eventId chưa rõ được đối soát
-    - SLO latency và error rate quay lại ngưỡng bình thường
+    - Backlog shrinks, deliveries get acked
+    - No duplicate side effects from redelivery
+    - DLQ triaged, unknown eventIds reconciled
+    - SLO latency and error rate return to normal thresholds
 ```
 
-Sau `t1` chưa nên tuyên bố “sự cố kết thúc” nếu listener vẫn chưa xử lý event hoặc outbox pending liên tục tăng. Một probe kết nối xanh không thay thế việc kiểm **business completion**.
+Right after `t1`, do not declare "incident resolved" if listeners still are not processing events or outbox pending counts keep climbing. A green connection probe does not replace verifying **business completion**.
 
-### 10.1. Backlog và thời gian phục hồi
+### 10.1. Backlog and Recovery Time
 
-Ví dụ một worker nhận mới 400 message/giây, nhưng chỉ xử lý 300 message/giây sau khi broker trở lại. Backlog sẽ **tăng khoảng 100 message/giây**, không thể tự drain. Nếu worker xử lý được 650 message/giây, backlog giảm lý tưởng khoảng `650 − 400 = 250 message/giây`, chưa tính retry/requeue và giới hạn DB.
+Suppose a worker receives 400 new messages/second, yet processes only 300 messages/second after the broker returns. Backlog will **grow by roughly 100 messages/second** and never self-drain. If the worker processes 650 messages/second, backlog shrinks ideally at roughly `650 − 400 = 250 messages/second`, before accounting for retries/requeues and DB limits.
 
-Để tính Recovery Time Objective (RTO), phải đo **tốc độ xử lý thực và tuổi message**, không chỉ nhìn số lượng ready ở queue. Tăng concurrency vô tội vạ có thể làm DB quá tải, gây retry nhiều hơn và giảm thông lượng hữu ích.
+To estimate Recovery Time Objective (RTO), measure **actual processing throughput and message age**, not just queue ready counts. Cranking up concurrency indiscriminately can overload the DB, trigger more retries, and lower useful throughput.
 
-## 11. Graceful shutdown và rolling deployment
+## 11. Graceful Shutdown and Rolling Deployments
 
-Khi Kubernetes gửi `SIGTERM` để thay pod:
+When Kubernetes sends `SIGTERM` to replace a pod:
 
-1. Ứng dụng chuyển sang **không nhận công việc mới** theo hợp đồng; Spring Boot readiness state có thể phản ánh giai đoạn shutdown.
-2. HTTP server ngừng nhận thêm request mới, hoàn tất request đang chạy theo timeout cấu hình.
-3. Listener container dừng nhận thêm delivery và xử lý/dọn các message đang giữ theo chính sách stop/prefetch của Spring AMQP.
-4. Database transaction đã commit mới được ack; nếu mất connection giữa commit và ack, broker có thể redeliver và handler phải idempotent.
-5. Producer theo dõi publish chưa xác nhận, outbox relay ghi lại `PENDING/UNKNOWN` cho lần chạy sau.
-6. Tài nguyên connection/channel và executor được đóng trong deadline, tránh kill đột ngột khi vẫn còn xử lý.
+1. The application stops accepting new work per its contract; Spring Boot's readiness state can reflect the shutdown phase.
+2. The HTTP server stops accepting new requests and finishes in-flight requests within the configured timeout.
+3. Listener containers stop accepting new deliveries and process/drain held messages according to Spring AMQP stop/prefetch policies.
+4. Only committed database transactions should be acked; if the connection drops between commit and ack, the broker may redeliver and handlers must be idempotent.
+5. Producers track unconfirmed publishes, while outbox relays leave `PENDING/UNKNOWN` rows for subsequent runs.
+6. Connections/channels and executors close within the deadline, avoiding abrupt kills mid-processing.
 
 ```mermaid
 sequenceDiagram
@@ -492,64 +492,64 @@ sequenceDiagram
     participant B as RabbitMQ
     participant D as Database
     K->>A: SIGTERM
-    A-->>K: Readiness -> không nhận HTTP mới
+    A-->>K: Readiness -> stop new HTTP traffic
     A->>L: Stop / drain
-    B->>L: Có delivery đang xử lý
+    B->>L: In-flight delivery
     L->>D: Commit transaction
-    L-->>B: Ack nếu connection còn hoạt động
-    L-->>A: Container dừng
-    A-->>K: Process exit trong grace period
-    Note over B,D: Mất ack -> redelivery, cần idempotency
+    L-->>B: Ack if connection still open
+    L-->>A: Container stopped
+    A-->>K: Process exit within grace period
+    Note over B,D: Lost ack -> redelivery, idempotency required
 ```
 
-Spring AMQP mặc định khi stop listener container thường cố xử lý các message đã prefetch trước khi dừng. Tùy phiên bản có tùy chọn `forceStop` dừng sau message hiện tại và requeue các delivery prefetched. Hãy đo thời gian drain, lựa chọn prefetch/concurrency thích hợp và kiểm tra trong staging; không giả định một lần shutdown luôn hoàn tất mọi việc.
+By default when stopping a listener container, Spring AMQP typically tries to finish already-prefetched messages before stopping. Depending on version, `forceStop` stops after the current message and requeues prefetched deliveries. Measure drain duration, size prefetch/concurrency appropriately, and test in staging; never assume a shutdown always finishes everything.
 
-`server.shutdown=graceful` và `spring.lifecycle.timeout-per-shutdown-phase` điều phối nhiều phần của quá trình Spring shutdown, nhưng **không thể tạo giao dịch nguyên tử giữa RabbitMQ ack và DB commit**. `terminationGracePeriodSeconds` phải lớn hơn ngân sách dừng thực tế (bao gồm request, listener và những bước teardown cần thiết), có dự phòng.
+`server.shutdown=graceful` and `spring.lifecycle.timeout-per-shutdown-phase` coordinate many phases of Spring shutdown, but **cannot create an atomic transaction across RabbitMQ ack and DB commit**. `terminationGracePeriodSeconds` must exceed your real shutdown budget (covering requests, listeners, and required teardown), with buffer.
 
-**Không dùng liveness failure như công tắc tắt traffic:** liveness gây restart, không phải graceful drain. Để rollout, dùng cơ chế shutdown/readiness phù hợp và theo dõi message chưa ack.
+**Never use liveness failure as a traffic-drain switch:** liveness triggers restarts, not graceful draining. For rollouts, use proper shutdown/readiness mechanisms and monitor unacked messages.
 
-## 12. Giám sát: tách probe phục vụ Kubernetes khỏi cảnh báo vận hành
+## 12. Monitoring: Separating Kubernetes Probes from Operational Alerts
 
-### 12.1. Những metric quan trọng
+### 12.1. Critical Metrics
 
-| Thành phần | Metric/điểm quan sát | Khi nào đáng cảnh báo? |
+| Component | Metric / Observation Point | When to Alert? |
 |---|---|---|
-| Spring Boot | Liveness, readiness, startup duration | Pod crash loop hoặc readiness không phục hồi |
-| RabbitMQ | Broker/node available, connection/channel count | Mất broker chung, auth/TLS failures |
-| Listener | Active consumer count, consumer failures, recovery attempts | Consumer count = 0 bất thường hoặc fail liên tục |
-| Queue | `messages_ready`, `messages_unacknowledged`, tuổi message | Backlog tăng/giữ lâu dù broker healthy |
-| Producer | Confirm ack/nack/timeout, publisher returns | Publish không được xác nhận hoặc unroutable |
-| Retry/DLQ | Retry attempts, DLQ depth/age, requeue loop | Poison message tăng, replay không giải quyết lỗi |
-| Transaction | DB failures, duplicate event ID, rollback | Data plane hoạt động nhưng business không commit |
-| Outbox | Pending count, oldest pending age, relay attempts | API tiếp tục nhận nhưng chậm xử lý vượt SLO |
-| Business | Operation completion lag, error rate, throughput hữu ích | Recovery ở hạ tầng xong nhưng nghiệp vụ còn degraded |
+| Spring Boot | Liveness, readiness, startup duration | Pod crash-looping or readiness failing to recover |
+| RabbitMQ | Broker/node availability, connection/channel count | Cluster-wide broker loss, auth/TLS failures |
+| Listener | Active consumer count, consumer failures, recovery attempts | Consumer count unexpectedly 0 or repeated failures |
+| Queue | `messages_ready`, `messages_unacknowledged`, message age | Backlog growing/stagnating despite healthy broker |
+| Producer | Confirm ack/nack/timeout, publisher returns | Unconfirmed publishes or unroutable messages |
+| Retry/DLQ | Retry attempts, DLQ depth/age, requeue loops | Rising poison messages, replays failing to resolve |
+| Transaction | DB failures, duplicate event IDs, rollbacks | Data plane active yet business commits failing |
+| Outbox | Pending count, oldest pending age, relay attempts | API keeps accepting while deferred processing breaches SLO |
+| Business | Operation completion lag, error rate, useful throughput | Infra recovered yet business remains degraded |
 
-Nên có dashboard theo **service, môi trường, queue alias và release version**. Không gắn email, token, customer ID hay raw payload vào metric labels, trace attributes hoặc log. Correlation ID nên là UUID vô hại có thể đối chiếu với trạng thái nghiệp vụ được lưu.
+Build dashboards segmented by **service, environment, queue alias, and release version**. Never include emails, tokens, customer IDs, or raw payloads in metric labels, trace attributes, or logs. Correlation IDs should be harmless UUIDs cross-referenceable with stored business state.
 
-### 12.2. Readiness flapping và thundering herd
+### 12.2. Readiness Flapping and Thundering Herds
 
-Nếu readiness phụ thuộc một TCP check quá nhạy, mạng chập chờn có thể khiến pod liên tục `Ready ↔ NotReady`. Điều chỉnh `periodSeconds`, `failureThreshold` và `successThreshold` theo SLO. Nếu custom readiness lưu trạng thái kết nối, dùng hysteresis/budget phù hợp và không query RabbitMQ tốn kém mỗi vài giây.
+If readiness relies on an overly sensitive TCP check, brief network jitter can make pods flap `Ready ↔ NotReady`. Tune `periodSeconds`, `failureThreshold`, and `successThreshold` to your SLO. If custom readiness caches connection state, use hysteresis/budgets and avoid expensive RabbitMQ queries every few seconds.
 
-Khi broker hồi, hàng trăm replica có thể cùng reconnect/redeclare/retry publish. Dùng **backoff + jitter**, giới hạn in-flight và concurrency để tránh thundering herd; theo dõi broker disk/memory alarm và throughput thực.
+When the broker recovers, hundreds of replicas may reconnect/redeclare/retry publishing simultaneously. Use **backoff + jitter**, bound in-flight work and concurrency to prevent thundering herds, and watch broker disk/memory alarms alongside real throughput.
 
-## 13. Kịch bản thử lỗi bắt buộc trước khi triển khai
+## 13. Mandatory Failure Scenarios Before Deployment
 
-Thực hiện trong **local/staging cô lập**, không chủ động ngắt broker production. Kịch bản nên kiểm trạng thái probe **và** hệ quả nghiệp vụ:
+Execute these in **isolated local/staging**, never intentionally killing a production broker. Scenarios should verify both probe states **and** business outcomes:
 
-| Thử nghiệm | Liveness mong đợi | Readiness mong đợi | Bằng chứng nghiệp vụ cần có |
+| Test | Expected Liveness | Expected Readiness | Required Business Evidence |
 |---|---|---|---|
-| Broker chưa mở khi app start | Có thể chưa trả probe lúc app chưa start; sau khi JVM ổn định thì UP | Phụ thuộc policy producer/consumer và hợp đồng | App không crash loop ngoài dự kiến; có log/alert reconnect |
-| Broker mất khi app đang chạy | **UP** nếu app vẫn tiến triển | Outbox API có thể vẫn ready; direct-publish API tùy policy | Không báo success giả, pending/outbox tăng có kiểm soát |
-| Broker hồi nhưng listener không subscribe được | UP | Không kết luận chỉ từ broker health | Consumer count, missing queue/permission và backlog được phát hiện |
-| Publisher gửi nhầm routing key | UP | Broker health có thể UP | Publisher return/canary bắt lỗi; không báo publish-to-queue success |
-| Consumer commit DB rồi mất ack | UP | Tùy khả năng service nhận traffic | Redelivery không gây side effect trùng |
-| DB mất, broker vẫn khỏe | UP nếu process còn sống | Outbox/API phụ thuộc DB cần degrade | Không nhận yêu cầu khi không thể lưu bền |
-| DLQ tăng sau recovery | UP | Thường không phải lý do restart | Poison events được phân loại và replay có kiểm soát |
-| Rolling restart pod | Startup rồi UP | Bỏ traffic trong shutdown/startup | Không mất event, in-flight xử lý idempotent |
+| Broker not yet up at app startup | May not respond before app starts; UP once JVM stabilizes | Depends on producer/consumer policy and contract | App does not unexpectedly crash-loop; reconnect logs/alerts appear |
+| Broker drops while app is running | **UP** if app still makes progress | Outbox API may stay ready; direct-publish API per policy | No false success reported; pending/outbox grows controllably |
+| Broker recovers but listener fails to subscribe | UP | Do not conclude solely from broker health | Consumer count, missing queue/permissions, and backlog detected |
+| Publisher sends wrong routing key | UP | Broker health may be UP | Publisher return/canary catches error; no false queue-publish success |
+| Consumer commits DB then loses ack | UP | Depends on service ability to take traffic | Redelivery produces no duplicate side effects |
+| DB drops while broker stays healthy | UP if process is alive | DB-dependent outbox/API must degrade | Rejects requests when durable persistence is impossible |
+| DLQ grows after recovery | UP | Usually not a reason to restart | Poison events triaged and replayed controllably |
+| Rolling pod restart | Startup then UP | Drains traffic during shutdown/startup | Zero lost events, in-flight handled idempotently |
 
-### 13.1. Các phép kiểm tra local/staging
+### 13.1. Local/Staging Verification Commands
 
-Với ứng dụng chạy cổng 8080 và `add-additional-paths=true`:
+For an app running on port 8080 with `add-additional-paths=true`:
 
 ```bash
 curl -i http://localhost:8080/livez
@@ -557,7 +557,7 @@ curl -i http://localhost:8080/readyz
 curl -i http://localhost:8080/actuator/health
 ```
 
-Trong staging Kubernetes:
+In staging Kubernetes:
 
 ```bash
 kubectl -n staging get pods -l app=orders-api
@@ -565,103 +565,103 @@ kubectl -n staging describe pod <POD_NAME>
 kubectl -n staging logs deploy/orders-api --tail=100
 ```
 
-`<POD_NAME>` là placeholder. Câu lệnh chỉ để người học chạy với quyền truy cập hợp lệ; bài không giả định đã thực thi hoặc có kết quả đo thực tế.
+`<POD_NAME>` is a placeholder. Commands are for learners to run with valid access; this lesson does not assume they were executed or report measured results.
 
-Khi thử broker down/up trên môi trường test, quan sát **HTTP probe, pod restart count, RabbitMQ consumer count, publisher confirms/returns, outbox pending age và DB result** cùng một timeline. Không chỉ chụp một lần `/readyz` trả `200` rồi kết luận test pass.
+When testing broker down/up in a test environment, observe **HTTP probes, pod restart count, RabbitMQ consumer count, publisher confirms/returns, outbox pending age, and DB results** on a unified timeline. Never snapshot a single `200` from `/readyz` and declare the test passed.
 
-### 13.2. Fault injection chính xác hơn ping broker
+### 13.2. Fault Injection More Precise Than Pinging the Broker
 
-- **Mất publisher confirm:** broker có thể đã lưu message trước khi connection chết; producer retry dùng cùng `eventId`, consumer idempotent.
-- **Mất consumer ack:** DB commit xong nhưng ack chưa đến broker; sau redelivery, DB không bị ghi trùng.
-- **Mất binding:** connection và health vẫn UP nhưng message không tới queue; phải quan sát returns/routing.
-- **Broker recovered nhưng backlog quá lớn:** kiểm thời gian drain và giới hạn throughput thực tế, không chỉ consumer isRunning.
-- **Thiếu quyền/queue argument mismatch:** listener/container có thể fail khi topology không tương thích, restart không tự sửa vấn đề.
+- **Lost publisher confirm:** broker may have persisted the message before the connection died; producer retries with the same `eventId`, consumer handles idempotently.
+- **Lost consumer ack:** DB committed but ack never reached the broker; after redelivery, DB suffers no duplicate writes.
+- **Missing binding:** connection and health stay UP yet messages never reach the queue; must monitor returns/routing.
+- **Broker recovered with huge backlog:** measure drain time and actual throughput ceiling, not merely consumer `isRunning`.
+- **Missing permissions / queue argument mismatch:** listeners/containers can fail on incompatible topology; restarts will not self-heal the issue.
 
-## 14. Runbook: xử lý khi RabbitMQ chưa sẵn sàng
+## 14. Runbook: Handling an Unavailable RabbitMQ
 
-| Bước | Cần làm | Tránh làm |
+| Step | Do | Avoid |
 |---|---|---|
-| **1. Phân loại phạm vi** | Broker/down toàn cụm hay chỉ một pod? Kiểm latency, DNS, TLS, auth, virtual host | Restart tất cả ứng dụng ngay |
-| **2. Đọc probe đúng nghĩa** | Liveness có UP? Readiness fail vì state app hay rabbit indicator? | Coi mọi health DOWN là JVM chết |
-| **3. Kiểm broker/topology** | Node/quorum, disk/memory alarms, queue/binding, permission, consumer count | Xóa queue production để “sửa nhanh” |
-| **4. Kiểm đường producer** | Confirm ack/nack/timeout, publisher returns, outbox unknown | Gửi lại với event ID mới tạo duplicate |
-| **5. Kiểm đường consumer** | Listener lifecycle, failed events, ack rate, unacked, retry/DLQ | Coi container isRunning là đã xử lý được |
-| **6. Đối soát dữ liệu** | Event IDs đã commit, outbox pending, backlog, duplicate | Tuyên bố recovered chỉ vì connection green |
-| **7. Khôi phục có kiểm soát** | Retry/backoff, tăng consumer có đo lường, quản lý replay DLQ | Replay ồ ạt khi chưa biết lỗi gốc |
-| **8. Xác nhận SLO** | Không còn xu hướng backlog/DLQ tăng, publish và business latency ổn | Bỏ qua job pending sau khi pod Ready |
+| **1. Triage scope** | Cluster-wide broker outage or single pod? Check latency, DNS, TLS, auth, virtual host | Immediately restarting all applications |
+| **2. Read probes accurately** | Is liveness UP? Did readiness fail on app state or rabbit indicator? | Treating every DOWN health as a dead JVM |
+| **3. Check broker/topology** | Nodes/quorum, disk/memory alarms, queues/bindings, permissions, consumer count | Deleting production queues for a "quick fix" |
+| **4. Check producer path** | Confirm ack/nack/timeout, publisher returns, unknown outbox state | Resending with a new event ID creating duplicates |
+| **5. Check consumer path** | Listener lifecycle, failed events, ack rate, unacked, retry/DLQ | Assuming `isRunning` means work is being processed |
+| **6. Reconcile data** | Committed event IDs, outbox pending, backlog, duplicates | Declaring recovery just because connections turned green |
+| **7. Controlled recovery** | Bounded retry/backoff, measured consumer scaling, managed DLQ replay | Mass-replaying before understanding the root cause |
+| **8. Verify SLOs** | Backlog/DLQ no longer trending up, publish and business latency normal | Ignoring pending jobs once pods become Ready |
 
-### 14.1. Khi nào **nên** restart pod?
+### 14.1. When **Should** You Restart a Pod?
 
-Restart là lựa chọn hợp lý khi **lỗi ở chính tiến trình** không thể hồi phục bằng cơ chế thường: deadlock không tiến triển, resource leak, listener container bị dừng hẳn và không thể khởi động lại do trạng thái runtime, hoặc process/connector kẹt sau khi dependency đã khỏe (và có bằng chứng).
+Restarting is reasonable when **the process itself is stuck** and cannot recover via normal mechanisms: an unrecoverable deadlock, resource leak, permanently stopped listener container unable to restart due to runtime state, or a wedged process/connector after the dependency is proven healthy (with evidence).
 
-**Không restart chỉ vì RabbitMQ down**: nhiều replica cùng restart không làm broker hồi sớm hơn. Đối với lỗi missing queue/permissions, phải sửa topology/secret/role; restart trước khi sửa nguyên nhân có thể tạo crash loop.
+**Never restart merely because RabbitMQ is down**: restarting multiple replicas together will not bring the broker back sooner. For missing queues or permissions errors, fix topology/secrets/roles first; restarting before fixing the cause creates a crash loop.
 
-### 14.2. Khi nào **nên** chuyển pod sang NotReady?
+### 14.2. When **Should** You Mark a Pod NotReady?
 
-Khi pod **không thể đáp ứng hợp đồng của traffic được Kubernetes chuyển tới nó**, không có đường degrade chấp nhận được, và việc loại khỏi traffic thực sự cải thiện trải nghiệm/khả năng failover. Với lỗi chung của broker, phải xét tình huống **tất cả pod** cùng unready. Nếu API vẫn có thể lưu outbox bền, giữ ready và phản ánh tình trạng xử lý muộn qua trạng thái operation/metrics có thể tốt hơn.
+When the pod **cannot honor the contract of the traffic Kubernetes routes to it**, has no acceptable degraded mode, and pulling it out of rotation genuinely improves user experience or failover. For shared broker failures, evaluate the **all-pods-unready** scenario. If the API can still write durably to an outbox, staying ready and surfacing deferred processing via operation status and metrics may be preferable.
 
-## 15. Sai lầm thường gặp
+## 15. Common Pitfalls
 
-**Sai lầm 1 — Đưa RabbitMQ vào liveness.** Kubelet restart mọi pod khi một dependency chung tạm lỗi. Để liveness đo khả năng tự tiến triển của process.
+**Pitfall 1 — Putting RabbitMQ in liveness.** Kubelet restarts every pod when a shared dependency blips. Let liveness measure the process's own ability to make progress.
 
-**Sai lầm 2 — Nghĩ Boot mặc định kiểm RabbitMQ trong readiness.** Spring Boot không tự thêm các external health indicator vào nhóm readiness. Muốn thêm phải cấu hình tường minh và hiểu hệ quả.
+**Pitfall 2 — Assuming Boot checks RabbitMQ in readiness by default.** Spring Boot does not automatically include external health indicators in the readiness group. Adding it requires explicit configuration and understanding the consequences.
 
-**Sai lầm 3 — Coi readiness=false là ngừng AMQP consumer.** Kubernetes chỉ điều khiển endpoint/traffic của Service; `@RabbitListener` không bị tự động stop.
+**Pitfall 3 — Assuming readiness=false stops AMQP consumers.** Kubernetes only governs Service endpoints/traffic; `@RabbitListener` is not automatically stopped.
 
-**Sai lầm 4 — Dựa trên `RabbitListenerEndpointRegistry.isRunning()` để tuyên bố tuyến nghiệp vụ khỏe.** Còn cần queue binding, active consumer, confirm/returns và business commit.
+**Pitfall 4 — Relying on `RabbitListenerEndpointRegistry.isRunning()` to declare the business path healthy.** You also need valid queue bindings, active consumers, confirms/returns, and business commits.
 
-**Sai lầm 5 — Tắt tất cả HTTP endpoint khi broker unavailable.** Với outbox, read-only API hoặc tính năng độc lập, đây có thể là cách giảm availability không cần thiết.
+**Pitfall 5 — Shutting down all HTTP endpoints when the broker is unavailable.** For outbox APIs, read-only routes, or independent features, this needlessly degrades availability.
 
-**Sai lầm 6 — Coi `convertAndSend` không exception là đã xử lý xong.** Publisher confirm và consumer commit là hai tín hiệu khác nhau; timeout có thể để lại trạng thái chưa rõ.
+**Pitfall 6 — Treating exception-free `convertAndSend` as completed processing.** Publisher confirms and consumer commits are separate signals; timeouts can leave outcomes unknown.
 
-**Sai lầm 7 — Khởi động broker lên là đã recovery xong.** Có thể còn queue/binding sai, backlog, DLQ, outbox pending và duplicate delivery.
+**Pitfall 7 — Assuming restarting the broker finishes recovery.** Misconfigured queues/bindings, backlogs, DLQs, pending outbox rows, and duplicate deliveries may still remain.
 
-**Sai lầm 8 — Stop pod không đợi in-flight hoặc quên idempotency.** Force kill có thể làm ack thất lạc; message sẽ được giao lại và không được gây side effect lặp.
+**Pitfall 8 — Stopping pods without waiting for in-flight work or forgetting idempotency.** Force-killing can drop acks; messages will redeliver and must not cause duplicate side effects.
 
-**Sai lầm 9 — Dùng readiness làm hệ thống cảnh báo duy nhất.** Pod Ready chưa nói được tuổi outbox, DLQ hay transaction failure; cần dashboard/alerts riêng.
+**Pitfall 9 — Using readiness as the sole alerting system.** A Ready pod reveals nothing about outbox age, DLQ depth, or transaction failures; maintain separate dashboards and alerts.
 
-**Sai lầm 10 — Đặt timeout/probe threshold quá thấp.** Startup chậm hoặc mạng dao động nhẹ gây crash loop/flapping. Dùng startupProbe và budget được đo.
+**Pitfall 10 — Setting probe timeouts/thresholds too low.** Slow startups or minor network blips trigger crash loops or flapping. Use `startupProbe` and measured budgets.
 
-## 16. Checklist trước production rollout
+## 16. Pre-Production Rollout Checklist
 
-1. Có phân loại rõ API **direct publish**, API **outbox**, worker **consumer-only**, RPC và hybrid service chưa?
-2. Liveness chỉ kiểm tiến trình, không phụ thuộc RabbitMQ/DB/HTTP backend bên ngoài?
-3. Readiness phản ánh **traffic thật được Kubernetes định tuyến** và có quyết định rõ khi dependency chung unavailable?
-4. Startup probe đủ thời gian cho cold start/migration và không kéo dài liveness timeout vô hạn?
-5. Spring Boot Actuator health paths đúng main/management port; chỉ expose các endpoint cần thiết?
-6. RabbitMQ health indicator được thêm vào readiness **có chủ đích**, không vì mặc định cài starter?
-7. Broker topology, queue arguments, quyền publish/consume và binding được provision/migrate có kiểm soát?
-8. Publisher confirms/returns, consumer active count, retry/DLQ và event ID được quan sát tách biệt?
-9. Outbox có SLA về `oldest_pending_age`, quota và chính sách không nhận thêm việc khi storage không đủ?
-10. Service có backoff/jitter, circuit breaker, bounded in-flight và idempotency cho duplicate delivery?
-11. SIGTERM/graceful shutdown, prefetch, container stop và `terminationGracePeriodSeconds` đã được thử nghiệm?
-12. Có thử broker down lúc startup, down lúc runtime, fail routing, lost confirm/ack và backlog drain trong staging?
-13. Alert phân biệt broker outage diện rộng với lỗi một pod, và runbook ưu tiên sửa nguyên nhân thay vì restart hàng loạt?
-14. Có tiêu chí **business recovery**: event complete, database đúng, backlog/DLQ ổn định và latency trong SLO?
+1. Have APIs been clearly classified as **direct publish**, **outbox**, **consumer-only** worker, RPC, or hybrid?
+2. Does liveness check only process health without depending on RabbitMQ/DB/external HTTP backends?
+3. Does readiness reflect **actual Kubernetes-routed traffic** with an explicit policy when shared dependencies are unavailable?
+4. Does the startup probe allow sufficient budget for cold starts/migrations without inflating liveness timeouts indefinitely?
+5. Are Spring Boot Actuator health paths on the intended main/management port, exposing only necessary endpoints?
+6. Was the RabbitMQ health indicator added to readiness **intentionally**, not blindly by starter default?
+7. Are broker topology, queue arguments, publish/consume permissions, and bindings provisioned/migrated controllably?
+8. Are publisher confirms/returns, active consumer counts, retry/DLQ metrics, and event IDs observed separately?
+9. Does the outbox enforce SLAs on `oldest_pending_age`, quotas, and policies to reject new work when storage runs low?
+10. Does the service use backoff/jitter, circuit breakers, bounded in-flight limits, and idempotency for duplicate deliveries?
+11. Have SIGTERM/graceful shutdown, prefetch, container stopping, and `terminationGracePeriodSeconds` been tested?
+12. Have broker-down-at-startup, broker-down-at-runtime, routing failures, lost confirms/acks, and backlog draining been tested in staging?
+13. Do alerts distinguish a wide broker outage from a single-pod fault, and do runbooks fix root causes instead of mass-restarting?
+14. Are **business recovery** criteria defined: events completed, database consistent, backlog/DLQ stable, and latency within SLO?
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-1. Một service chỉ có `@RabbitListener`, không có HTTP API. Vì sao Kubernetes readiness=false không tự dừng việc consumer nhận message? Nếu cần pause phải làm gì?
-2. Cả ba replica HTTP API dùng chung một RabbitMQ. Nếu đưa `rabbit` vào readiness và broker down, điều gì xảy ra với các Service endpoints? Khi nào đây là quyết định có chủ đích?
-3. Tại sao Spring Boot mặc định chỉ có `readinessState` trong nhóm readiness mà không thêm mọi dependency?
-4. Phân biệt `/livez` với `/readyz`. Khi broker down nhưng JVM còn tiến triển, liveness nên trả trạng thái nào?
-5. Một Orders API có transactional outbox và DB vẫn khỏe. API có thể nhận yêu cầu không? Những metric nào cho biết xử lý hậu trường đang chậm?
-6. `RabbitListenerEndpointRegistry.getListenerContainer(id).isRunning()` có chứng minh broker có active consumer không? Nêu ít nhất ba tín hiệu cần bổ sung.
-7. Publisher có confirm ack nhưng không có consumer nhận message. Hãy kiểm tra exchange, binding, routing key và publisher returns theo trình tự.
-8. Một broker vừa hồi, producer gửi 400 msg/s trong khi consumer xử lý 300 msg/s. Backlog có giảm không? Điều đó tác động đến quyết định recovery thế nào?
-9. Vì sao restart pod sau khi consumer đã commit DB nhưng chưa ack có thể gây redelivery? Hãy đề xuất idempotency boundary.
-10. Thiết kế kịch bản fault injection chứng minh API direct publish trả lỗi chính xác, trong khi API outbox vẫn trả `202` khi broker unavailable.
-11. Khi nào nên dùng `startupProbe` thay vì tăng `initialDelaySeconds` của liveness? Nêu cách đo ngân sách startup.
-12. Xây runbook 5 bước khi `/readyz` báo DOWN nhưng `/livez` vẫn UP, queue ready tăng và RabbitMQ management hiển thị không có consumer.
+1. A service runs only `@RabbitListener` with no HTTP API. Why does Kubernetes `readiness=false` not stop the consumer from receiving messages? What must you do if you need to pause it?
+2. Three HTTP API replicas share one RabbitMQ broker. If `rabbit` is included in readiness and the broker goes down, what happens to Service endpoints? When is this an intentional choice?
+3. Why does Spring Boot include only `readinessState` in the readiness group by default instead of adding every dependency?
+4. Distinguish `/livez` from `/readyz`. When the broker is down while the JVM still progresses, what should liveness return?
+5. An Orders API uses a transactional outbox and the DB is healthy. Can the API keep accepting requests? Which metrics indicate background processing is falling behind?
+6. Does `RabbitListenerEndpointRegistry.getListenerContainer(id).isRunning()` prove the broker has active consumers? Name at least three additional signals required.
+7. A publisher receives a confirm ack, yet no consumer receives the message. Trace how to check exchanges, bindings, routing keys, and publisher returns in order.
+8. A broker just recovered; producers send 400 msg/s while consumers process 300 msg/s. Will the backlog shrink? How does this affect recovery decisions?
+9. Why can restarting a pod after a consumer commits to the DB but before sending the ack cause redelivery? Propose an idempotency boundary.
+10. Design a fault-injection scenario proving a direct-publish API returns an accurate error while an outbox API still returns `202` when the broker is unavailable.
+11. When should you use `startupProbe` instead of raising liveness `initialDelaySeconds`? Explain how to size the startup budget.
+12. Write a 5-step runbook for when `/readyz` reports DOWN while `/livez` stays UP, queue ready count rises, and RabbitMQ management shows zero consumers.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Spring Boot Actuator — Kubernetes Probes và Checking External State](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): `ApplicationAvailability`, liveness/readiness health groups, `add-additional-paths` và cảnh báo khi đưa external systems vào probe.
-- [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): cơ chế kubelet restart, loại endpoint khỏi Service và startup budget.
-- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): `RabbitListenerEndpointRegistry` và điều khiển lifecycle listener.
-- [Spring AMQP — Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): `ListenerContainerConsumerFailedEvent` và dấu hiệu consumer recover/fatal.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `missingQueuesFatal`, recovery/backoff, stop và prefetch.
-- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): phân biệt publish confirmation, routing và kết quả business.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): giới hạn khi mất connection, recovery và message safety.
+- [Spring Boot Actuator — Kubernetes Probes and Checking External State](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): `ApplicationAvailability`, liveness/readiness health groups, `add-additional-paths`, and warnings about putting external systems in probes.
+- [Kubernetes — Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/): kubelet restarts, removing endpoints from Services, and startup budgets.
+- [Spring AMQP — Container Management](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/container-management.html): `RabbitListenerEndpointRegistry` and listener lifecycle control.
+- [Spring AMQP — Consumer Events](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/consumer-events.html): `ListenerContainerConsumerFailedEvent` and consumer recovery/fatal signals.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `missingQueuesFatal`, recovery/backoff, stopping, and prefetch.
+- [Spring AMQP — Publisher Confirms and Returns](https://docs.spring.io/spring-amqp/reference/amqp/publisher-confirms-returns.html): distinguishing publish confirmations, routing, and business outcomes.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): limits on connection loss, recovery, and message safety.
 
-**Ghi nhớ:** **Liveness trả lời “có nên restart tiến trình này?”; readiness trả lời “có nên chuyển traffic tới pod này?”**. RabbitMQ chưa sẵn sàng không đồng nghĩa JVM hỏng. Với Spring AMQP, hãy quyết định readiness dựa trên **hợp đồng thực của producer/consumer**, tránh restart toàn cụm vì broker lỗi, dùng outbox hoặc fail-fast theo từng API và xác nhận phục hồi bằng **publisher/consumer telemetry, backlog và kết quả nghiệp vụ**, không chỉ một lần health check chuyển xanh.
+**Key takeaway:** **Liveness answers "should this process be restarted?"; readiness answers "should traffic be routed to this pod?"**. RabbitMQ being unavailable does not mean the JVM is broken. With Spring AMQP, base readiness on **the actual producer/consumer contract**, avoid cluster-wide restarts over broker faults, use an outbox or fail-fast per API, and verify recovery via **publisher/consumer telemetry, backlogs, and business outcomes**, not a single green health check.

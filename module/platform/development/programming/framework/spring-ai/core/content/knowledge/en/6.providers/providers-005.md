@@ -1,120 +1,120 @@
-# Kiểm tra khả năng chat, streaming, đa phương thức và đầu ra có cấu trúc
+# Verifying Chat, Streaming, Multimodal, and Structured Output Capabilities
 
-Khi tích hợp một provider vào Spring AI, việc tạo được `ChatModel` hoặc khởi động được `ChatClient` mới chỉ xác nhận một phần cấu hình. Ứng dụng còn phải kiểm tra model và endpoint thực tế có hỗ trợ những khả năng mà nghiệp vụ cần hay không: chat theo message role, streaming, đầu vào đa phương thức và structured output.
+When integrating a provider into Spring AI, being able to create a `ChatModel` or start `ChatClient` only confirms part of the configuration. The application must also verify whether the actual model and endpoint support the capabilities the business logic requires: role-based chat, streaming, multimodal inputs, and structured output.
 
-Khả năng có thể khác giữa hai provider, giữa các model trong cùng provider, hoặc giữa các endpoint và phiên bản API. Vì vậy, hãy kiểm thử trên đúng tổ hợp provider, model ID, region/deployment và starter sẽ triển khai. Bài này trình bày cách lập ma trận capability, viết smoke test và integration test, đánh giá kết quả không tất định, rồi ghi nhận giới hạn để ứng dụng chọn hành vi phù hợp.
+Capabilities can differ between two providers, across models from the same provider, or across endpoints and API versions. Therefore, test against the exact combination of provider, model ID, region/deployment, and starter you plan to deploy. This article explains how to build a capability matrix, write smoke and integration tests, evaluate non-deterministic outputs, and record limits so the application can choose appropriate behavior.
 
-## 1. Capability là hợp đồng cần kiểm chứng
+## 1. Capabilities as a contract to verify
 
-Trong Spring AI, ứng dụng thường gọi model qua abstraction chung như `ChatModel`, `ChatClient`, `Prompt` và `ChatResponse`. Provider integration chuyển các kiểu dữ liệu này sang API riêng của nhà cung cấp. Abstraction giúp mã nghiệp vụ ít phụ thuộc SDK cụ thể, nhưng không tự bổ sung tính năng mà model hoặc endpoint không có.
+In Spring AI, applications typically call models through shared abstractions such as `ChatModel`, `ChatClient`, `Prompt`, and `ChatResponse`. A provider integration translates these types to the provider's native API. Abstractions reduce coupling to a specific SDK, but they do not invent features that the model or endpoint lacks.
 
-Ví dụ, một ứng dụng có thể gọi `ChatClient.stream()` về mặt compile, nhưng model hoặc endpoint đích không hỗ trợ streaming. Tương tự, API có thể ánh xạ response vào record, nhưng điều đó không bảo đảm model tạo dữ liệu đúng schema hoặc provider hỗ trợ constrained JSON output.
+For example, an application may compile cleanly when calling `ChatClient.stream()`, yet the target model or endpoint might not support streaming. Similarly, the API can map a response into a record, but that does not guarantee the model produces schema-compliant data or that the provider supports constrained JSON output.
 
-Hãy phân biệt ba lớp:
+Distinguish three layers:
 
-1. **API có sẵn:** phiên bản Spring AI cung cấp phương thức hoặc kiểu dữ liệu để biểu diễn capability.
-2. **Provider/model hỗ trợ:** starter, endpoint và model ID thực sự triển khai capability đó.
-3. **Ứng dụng sử dụng an toàn:** service kiểm tra đầu vào, xác thực đầu ra, xử lý lỗi và áp dụng quyền phù hợp.
+1. **Available API:** the Spring AI version provides methods or types to represent the capability.
+2. **Provider/model support:** the starter, endpoint, and model ID actually implement that capability.
+3. **Safe application usage:** the service validates inputs, validates outputs, handles errors, and enforces appropriate permissions.
 
-Một capability chỉ được coi là sẵn sàng khi cả ba lớp đã được xác minh ở mức cần thiết.
+A capability should only be considered ready once all three layers have been verified to the required degree.
 
 ```mermaid
 flowchart TD
-    A[Chọn provider, model và endpoint] --> B[Kiểm tra API và starter]
-    B --> C[Chạy smoke test trên dịch vụ thật]
-    C --> D[Kiểm tra capability cụ thể]
-    D --> E[Đánh giá chất lượng và giới hạn]
-    E --> F{Đạt yêu cầu?}
-    F -->|Có| G[Ghi nhận Supported và cấu hình bật]
-    F -->|Không hỗ trợ| H[Ghi nhận Unsupported]
-    F -->|Lỗi kiểm thử| I[Điều tra cấu hình hoặc integration]
-    F -->|Chưa đủ bằng chứng| J[Ghi nhận Not verified]
+    A[Choose provider, model, and endpoint] --> B[Verify API and starter]
+    B --> C[Run smoke test on live service]
+    C --> D[Verify specific capability]
+    D --> E[Evaluate quality and limits]
+    E --> F{Meets requirements?}
+    F -->|Yes| G[Record Supported and enabled config]
+    F -->|Unsupported| H[Record Unsupported]
+    F -->|Test error| I[Investigate config or integration]
+    F -->|Insufficient evidence| J[Record Not verified]
 ```
 
-## 2. Lập ma trận capability trước khi tích hợp
+## 2. Build a capability matrix before integrating
 
-Trước khi viết test, hãy xác định tác vụ và bằng chứng cần có. Ma trận dưới đây là mẫu khởi đầu; không phải bảng khẳng định một provider cụ thể hỗ trợ tất cả tính năng.
+Before writing tests, define the tasks and required evidence. The matrix below is a starting template; it is not an assertion that any specific provider supports all features.
 
-| Capability | Cần xác minh | Bằng chứng tối thiểu |
+| Capability | What to verify | Minimum evidence |
 |---|---|---|
-| Chat cơ bản | Gửi user message và nhận nội dung assistant | Request thành công, nội dung không rỗng, lỗi được ánh xạ có thể xử lý |
-| Message role | System/user message được truyền đúng ý nghĩa | Test prompt có chỉ dẫn hệ thống và tiêu chí đánh giá phù hợp |
-| Chat response | Nội dung và metadata cần dùng có sẵn | Xác minh content, finish reason hoặc usage khi provider có trả |
-| Streaming | API stream hoạt động trên endpoint/model đích | Có chunk, luồng kết thúc hoặc lỗi đúng cách, hủy luồng được xử lý |
-| Structured output | Response ánh xạ vào schema/DTO và vượt validation | Parse thành công, trường bắt buộc và quy tắc nghiệp vụ hợp lệ |
-| Multimodal input | Model nhận đúng loại media, MIME type và kích thước | Request chứa media thành công, phản hồi thể hiện được thông tin kiểm thử |
-| Giới hạn và vận hành | Context, token, rate limit, timeout, quota và latency | Kết quả đo hoặc lỗi có thể tái hiện trong điều kiện đã ghi nhận |
+| Basic chat | Send a user message and receive assistant content | Request succeeds, content is non-empty, errors are mapped in a handleable way |
+| Message roles | System/user messages are conveyed with proper semantics | Prompt test with system instructions and appropriate evaluation criteria |
+| Chat response | Required content and metadata are present | Verify content, finish reason, or usage when returned by the provider |
+| Streaming | Streaming API works on the target endpoint/model | Chunks arrive, stream completes or errors cleanly, cancellation is handled |
+| Structured output | Response maps into a schema/DTO and passes validation | Parsing succeeds, required fields and business rules are valid |
+| Multimodal input | Model accepts the right media type, MIME type, and size | Request with media succeeds, response reflects the test information |
+| Limits and operations | Context, tokens, rate limits, timeouts, quotas, and latency | Measured results or reproducible errors under recorded conditions |
 
-Mỗi kết quả nên có trạng thái rõ ràng:
+Each result should have an explicit status:
 
-- **Supported:** đã chạy test trên đúng model/endpoint và đạt tiêu chí.
-- **Unsupported:** tài liệu hoặc thử nghiệm xác nhận capability không được hỗ trợ trong tổ hợp đang xét.
-- **Failed:** capability được kỳ vọng hỗ trợ nhưng test lỗi; cần điều tra cấu hình, quyền, request hoặc adapter.
-- **Not verified:** chưa có đủ tài liệu hoặc bằng chứng thử nghiệm.
-- **Conditional:** chỉ hoạt động khi đáp ứng điều kiện cụ thể, ví dụ model khác, API version khác, giới hạn file hoặc response format nhất định.
+- **Supported:** tested on the exact model/endpoint and passed criteria.
+- **Unsupported:** documentation or testing confirms the capability is not supported in this combination.
+- **Failed:** the capability was expected to be supported but the test failed; investigate configuration, permissions, request payload, or adapter.
+- **Not verified:** insufficient documentation or test evidence so far.
+- **Conditional:** works only when specific conditions are met, such as a different model, API version, file limits, or a specific response format.
 
-Không gộp `Unsupported` với `Failed`. Một lỗi 401 có thể là credential sai chứ không chứng minh model không hỗ trợ chat. Một lỗi 400 có thể do payload không hợp lệ chứ không chứng minh toàn bộ capability không được hỗ trợ.
+Do not conflate `Unsupported` with `Failed`. A 401 error may indicate bad credentials rather than proving the model does not support chat. A 400 error may stem from an invalid payload rather than proving the entire capability is unsupported.
 
-## 3. Cố định môi trường kiểm thử
+## 3. Pin down the test environment
 
-Kết quả capability chỉ có ý nghĩa khi biết chính xác tổ hợp đã kiểm thử. Ghi lại ít nhất:
+Capability results are meaningful only when you know the exact combination tested. Record at least:
 
-- Tên provider và loại endpoint đang gọi.
-- Model ID chính xác, deployment hoặc region nếu có.
-- API version và phiên bản Spring AI/provider starter.
-- Phiên bản JDK và Spring Boot.
-- Thời điểm kiểm thử, môi trường và bộ dữ liệu mẫu.
-- Capability được kiểm tra, tiêu chí pass/fail, request ID hoặc correlation ID nếu được cung cấp.
+- Provider name and endpoint type being called.
+- Exact model ID, deployment, or region if applicable.
+- API version and Spring AI / provider starter version.
+- JDK and Spring Boot versions.
+- Test timestamp, environment, and sample dataset.
+- Capability tested, pass/fail criteria, and request ID or correlation ID if provided.
 
-Không đưa API key vào báo cáo. Khi cần lưu request/response để điều tra, loại bỏ credential, thông tin cá nhân và dữ liệu nhạy cảm. Với các dịch vụ thay model theo alias, cần ghi nhận model ID hoặc fingerprint mà provider trả về nếu có, vì alias có thể được cập nhật theo thời gian.
+Never include API keys in reports. When saving requests/responses for investigation, strip credentials, personal information, and sensitive data. For services that swap models behind an alias, record the resolved model ID or fingerprint returned by the provider if available, since aliases can be updated over time.
 
-Nên dùng profile riêng cho integration test và biến môi trường để cung cấp credential. Unit test thường ngày không cần kết nối provider. Integration test gọi dịch vụ thật nên có quota, giới hạn số lần chạy và thời gian chờ rõ ràng.
+Use a dedicated profile for integration tests and environment variables for credentials. Everyday unit tests should not require connecting to a provider. Integration tests calling live services should have clear quotas, run-count limits, and timeouts.
 
-## 4. Kiểm tra chat cơ bản và message role
+## 4. Testing basic chat and message roles
 
-Chat cơ bản là bước xác minh đầu tiên. Gửi một câu hỏi ngắn, nhận content và xác nhận response không rỗng. Không cần kiểm tra câu trả lời trùng khớp từng ký tự vì model có tính không tất định.
+Basic chat is the first verification step. Send a short question, retrieve the content, and confirm the response is non-empty. Do not assert exact character-by-character matches because models are non-deterministic.
 
-Ví dụ với `ChatClient`:
+Example with `ChatClient`:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Nêu một lợi ích của constructor injection trong Spring.")
+        .user("State one benefit of constructor injection in Spring.")
         .call()
         .content();
 
 if (answer == null || answer.isBlank()) {
-    throw new IllegalStateException("Provider trả về nội dung chat rỗng");
+    throw new IllegalStateException("Provider returned empty chat content");
 }
 ```
 
-Sau đó kiểm tra message role. Một bài test có thể cung cấp system message yêu cầu trả lời bằng một ngôn ngữ hoặc theo một định dạng, rồi dùng rubric kiểm tra phản hồi. Mục đích là xác minh adapter chuyển role đúng cách, không phải chứng minh model luôn tuân thủ tuyệt đối mọi chỉ dẫn.
+Next, test message roles. A test can provide a system message requesting an answer in a specific language or format, then evaluate the response with a rubric. The goal is to verify that the adapter passes roles properly, not to prove the model obeys every instruction unconditionally.
 
 ```java
 String answer = chatClient.prompt()
-        .system("Trả lời bằng tiếng Việt, tối đa hai câu.")
-        .user("Dependency injection là gì?")
+        .system("Answer in English, maximum two sentences.")
+        .user("What is dependency injection?")
         .call()
         .content();
 ```
 
-Nếu ứng dụng cần metadata như finish reason, usage hoặc model ID, kiểm tra trường đó riêng. Metadata có thể vắng mặt hoặc khác nhau giữa provider; chỉ đưa vào tiêu chí bắt buộc khi nghiệp vụ thật sự cần và provider có cam kết cung cấp.
+If the application relies on metadata such as finish reason, usage, or model ID, verify those fields separately. Metadata may be absent or differ across providers; make them mandatory criteria only when business logic truly needs them and the provider guarantees them.
 
-## 5. Kiểm tra streaming
+## 5. Testing streaming
 
-Streaming cho phép ứng dụng tiêu thụ phản hồi theo từng chunk thay vì chờ toàn bộ nội dung. Với `ChatClient`, API thường dùng là `.stream().content()`, trả về một `Flux<String>`.
+Streaming lets the application consume responses chunk by chunk instead of waiting for the full text. With `ChatClient`, the standard API is `.stream().content()`, which returns a `Flux<String>`.
 
 ```java
 Flux<String> chunks = chatClient.prompt()
-        .user("Giải thích vòng đời Spring bean qua các bước, mỗi bước một đoạn ngắn.")
+        .user("Explain the Spring bean lifecycle step by step, one short paragraph per step.")
         .stream()
         .content();
 ```
 
-Một integration test có thể thu thập chunk để xác minh đường stream phát ra dữ liệu và kết thúc:
+An integration test can collect chunks to verify the stream emits data and completes:
 
 ```java
 List<String> received = chatClient.prompt()
-        .user("Viết một đoạn giải thích gồm vài câu về dependency injection.")
+        .user("Write a short paragraph of a few sentences explaining dependency injection.")
         .stream()
         .content()
         .collectList()
@@ -125,22 +125,22 @@ assertFalse(received.isEmpty());
 assertTrue(received.stream().anyMatch(chunk -> !chunk.isBlank()));
 ```
 
-Ví dụ này xác minh endpoint stream có phát dữ liệu và hoàn tất trong giới hạn thời gian. Nó chưa chứng minh giao diện người dùng nhận nội dung tăng dần theo thời gian, vì adapter hoặc mạng có thể gộp nhiều phần nội dung thành một chunk. Nếu yêu cầu sản phẩm cần phản hồi thực sự theo thời gian, hãy đo thời điểm nhận chunk đầu tiên và các chunk tiếp theo bằng một request đủ dài; kiểm tra cả đường truyền HTTP/SSE qua gateway thực tế.
+This example verifies that the streaming endpoint emits data and finishes within the timeout. It does not prove the UI receives content incrementally over time, because the adapter or network may coalesce multiple parts into a single chunk. If product requirements demand genuine real-time streaming, measure arrival times of the first chunk and subsequent chunks with a sufficiently long request; also test HTTP/SSE delivery through your actual gateway.
 
-Các điểm cần kiểm tra riêng:
+Specific items to verify:
 
-- Luồng có phát chunk đầu tiên trong thời gian chấp nhận được không?
-- Nội dung các chunk có thể nối theo thứ tự để tạo câu trả lời không?
-- Luồng kết thúc bình thường, hay có thể kết thúc bằng exception?
-- Khi client hủy subscription hoặc ngắt kết nối, request phía provider có được dừng hoặc giải phóng tài nguyên theo khả năng của adapter không?
-- Timeout, backpressure và số kết nối đồng thời có được giới hạn không?
-- Metadata usage hoặc finish reason cuối luồng có sẵn không, nếu ứng dụng cần chúng?
+- Does the stream emit its first chunk within an acceptable time?
+- Can the chunk contents be concatenated in order to form the answer?
+- Does the stream terminate normally, or can it terminate with an exception?
+- When the client cancels the subscription or disconnects, is the provider-side request stopped or are resources released according to the adapter's capabilities?
+- Are timeouts, backpressure, and concurrent connections bounded?
+- Is end-of-stream usage metadata or finish reason available if the application needs it?
 
-Không khẳng định stream luôn có nhiều chunk. Provider có thể trả một chunk cho phản hồi ngắn hoặc gộp chunk theo tầng vận chuyển. Hãy đánh giá thời gian và hành vi truyền dữ liệu theo tiêu chí thực tế, không dùng số lượng chunk cố định làm tiêu chí duy nhất.
+Do not assume a stream always contains multiple chunks. Providers may return a single chunk for short responses or coalesce chunks at the transport layer. Evaluate timing and streaming behavior with realistic criteria rather than relying solely on a fixed chunk count.
 
-## 6. Kiểm tra structured output
+## 6. Testing structured output
 
-Structured output giúp chuyển câu trả lời thành object để ứng dụng xử lý. Spring AI cung cấp cách ánh xạ kết quả của `ChatClient` vào kiểu Java, ví dụ record:
+Structured output turns an answer into an object the application can process. Spring AI provides a way to map `ChatClient` results into Java types, such as a record:
 
 ```java
 record TicketClassification(
@@ -149,20 +149,20 @@ record TicketClassification(
         String summary) {}
 
 TicketClassification result = chatClient.prompt()
-        .user("Phân loại ticket sau thành billing, technical hoặc account; nêu mức khẩn cấp và tóm tắt: " + ticketText)
+        .user("Classify the following ticket as billing, technical, or account; specify urgency and a summary: " + ticketText)
         .call()
         .entity(TicketClassification.class);
 ```
 
-API ánh xạ thành công không đồng nghĩa nội dung đã đúng nghiệp vụ. Sau khi nhận object, cần kiểm tra:
+Successful API mapping does not mean the content is valid for the business domain. After receiving the object, verify:
 
-- Kết quả có khác `null` không?
-- Trường bắt buộc có nội dung không?
-- `category` có thuộc tập giá trị cho phép không?
-- `summary` có trong giới hạn độ dài và không chứa nội dung ngoài yêu cầu không?
-- `urgent` có được dùng theo quy tắc nghiệp vụ và có cần nhân viên xác nhận không?
+- Is the result non-`null`?
+- Do required fields have content?
+- Does `category` belong to the allowed set of values?
+- Is `summary` within length bounds and free of unintended content?
+- Is `urgent` handled according to business rules, and does it require staff confirmation?
 
-Ví dụ validation sau ánh xạ:
+Example post-mapping validation:
 
 ```java
 Set<String> allowedCategories = Set.of("billing", "technical", "account");
@@ -171,25 +171,25 @@ if (result == null
         || !allowedCategories.contains(result.category())
         || result.summary() == null
         || result.summary().isBlank()) {
-    throw new IllegalArgumentException("Structured output không vượt qua validation");
+    throw new IllegalArgumentException("Structured output failed validation");
 }
 ```
 
-Provider/model có thể hỗ trợ structured output bằng các cách khác nhau: hướng dẫn trong prompt, JSON mode hoặc schema-constrained response. Mức bảo đảm không giống nhau. Khi ứng dụng cần schema chặt, hãy kiểm tra đúng cơ chế provider hỗ trợ và thử các trường hợp sai định dạng, thiếu trường, giá trị ngoài tập cho phép hoặc nội dung bị cắt do giới hạn token.
+Providers and models may support structured output in different ways: prompt instructions, JSON mode, or schema-constrained responses. Their levels of guarantee differ. When the application requires strict schemas, verify the exact mechanism supported by the provider and test malformed formatting, missing fields, out-of-range values, and responses truncated by token limits.
 
-Không so sánh JSON bằng chuỗi nguyên văn nếu thứ tự key hoặc khoảng trắng không phải yêu cầu. Parse thành object, kiểm tra kiểu dữ liệu, trường và quy tắc nghiệp vụ. Test cả lỗi chuyển đổi và lỗi validation để service không âm thầm sử dụng dữ liệu sai.
+Do not compare JSON as raw verbatim strings if key ordering or whitespace is not a requirement. Parse into objects, check data types, fields, and business rules. Test both conversion errors and validation failures so the service does not silently consume invalid data.
 
-## 7. Kiểm tra đầu vào đa phương thức
+## 7. Testing multimodal inputs
 
-Một số model chat nhận message chứa văn bản và media. Khả năng này phụ thuộc model, endpoint, loại media, MIME type, kích thước và cách provider tiếp nhận dữ liệu.
+Some chat models accept messages containing text and media. This capability depends on the model, endpoint, media type, MIME type, size, and how the provider ingests data.
 
-Ví dụ minh họa gửi ảnh PNG từ một resource trong test fixture:
+Illustrative example sending a PNG image from a test fixture resource:
 
 ```java
 Resource imageResource = new ClassPathResource("fixtures/known-object.png");
 
 UserMessage message = UserMessage.builder()
-        .text("Mô tả vật thể chính trong ảnh và nêu màu sắc dễ nhận biết.")
+        .text("Describe the main object in the image and state its recognizable colors.")
         .media(new Media(MimeTypeUtils.IMAGE_PNG, imageResource))
         .build();
 
@@ -199,41 +199,41 @@ assertNotNull(description);
 assertFalse(description.isBlank());
 ```
 
-Các import và cách tạo `Resource` được lược bỏ. File fixture cần là ảnh kiểm thử đã biết nội dung, không chứa thông tin cá nhân hoặc dữ liệu nhạy cảm. Đảm bảo MIME type khai báo phù hợp với nội dung thực tế.
+Imports and `Resource` setup are omitted. The fixture file should be a test image with known contents, containing no personal information or sensitive data. Ensure the declared MIME type matches the actual content.
 
-Để kiểm tra capability multimodal, cần thử:
+To verify multimodal capabilities, test:
 
-- Model có nhận đúng loại media không, ví dụ PNG hoặc JPEG?
-- Kích thước và độ phân giải tối đa là bao nhiêu?
-- Media được truyền inline, qua URL hay qua cơ chế upload riêng?
-- Có giới hạn số ảnh, thời lượng audio hoặc số phần tử trong một request không?
-- Lỗi trả về khi media sai định dạng, quá lớn hoặc không được hỗ trợ có thể phân biệt được không?
-- Kết quả có nhận ra các chi tiết kiểm thử quan trọng theo rubric không?
+- Does the model accept the specific media types, such as PNG or JPEG?
+- What are the maximum file size and resolution limits?
+- Is media passed inline, via URL, or through a separate upload mechanism?
+- Is there a limit on the number of images, audio duration, or number of parts in one request?
+- Are errors distinguishable when media has an invalid format, is too large, or is unsupported?
+- Does the output recognize key test details according to your rubric?
 
-Test không nên chỉ xác nhận có text phản hồi. Một model có thể trả lời chung chung dù không đọc được ảnh. Hãy dùng bộ ảnh nhỏ có nội dung biết trước và tiêu chí kiểm tra phù hợp; với bài đánh giá chất lượng, dùng rubric hoặc người đánh giá thay vì so khớp câu văn chính xác.
+Tests should not merely check that some text came back. A model might give a generic reply even if it could not read the image. Use a small set of images with known contents and suitable verification criteria; for quality evaluation, use a rubric or human reviewers rather than exact sentence matching.
 
-## 8. Kiểm tra khả năng và giới hạn theo từng model
+## 8. Testing capabilities and limits per model
 
-Một provider có thể cung cấp nhiều model với capability khác nhau. Hãy lưu ma trận theo model ID thay vì chỉ theo tên provider.
+One provider can offer multiple models with different capabilities. Store your matrix per model ID rather than only by provider name.
 
-| Hạng mục | Kiểm tra đề xuất | Giới hạn cần ghi nhận |
+| Item | Recommended check | Limits to record |
 |---|---|---|
-| Context window | Gửi input tăng dần theo mức an toàn | Giới hạn token và cách tính token |
-| Output length | Yêu cầu kết quả có độ dài khác nhau | Giới hạn output token, finish reason khi bị cắt |
-| Role support | Gửi system và user message | Role nào được hỗ trợ và cách xử lý |
-| Streaming | Kiểm tra chunk, thời gian chunk đầu và kết thúc | Coalescing, timeout, cancellation |
-| Structured output | Ánh xạ DTO và thử schema không hợp lệ | JSON mode, schema support, giới hạn nesting |
-| Image/audio/video | Thử từng MIME/format cần dùng | Kích thước, độ phân giải, thời lượng, số lượng |
-| Tool calling | Gửi tool schema và kiểm tra tool call response | Loại tool, schema, số vòng lặp, song song |
-| Usage metadata | Đọc usage khi provider trả | Trường thiếu, đơn vị và cách tính token |
+| Context window | Send inputs increasing safely by steps | Token limit and token counting method |
+| Output length | Request outputs of varying lengths | Output token limit, finish reason when truncated |
+| Role support | Send system and user messages | Which roles are supported and how they are handled |
+| Streaming | Verify chunks, time to first chunk, and completion | Coalescing, timeouts, cancellation |
+| Structured output | Map DTOs and test invalid schemas | JSON mode, schema support, nesting limits |
+| Image/audio/video | Test each required MIME type/format | Size, resolution, duration, item count |
+| Tool calling | Send tool schemas and verify tool call responses | Tool types, schema support, loop counts, parallel calls |
+| Usage metadata | Read usage when returned by provider | Missing fields, units, and token calculation |
 
-Không cần kiểm tra mọi giới hạn cực đại trong mỗi lần build. Bắt đầu bằng request nhỏ, sau đó chạy bài kiểm tra giới hạn có kiểm soát ở môi trường riêng. Không gửi payload lớn hoặc tạo tải cao nếu chưa có quota và ngân sách được phép.
+You do not need to test extreme maximum limits on every build. Start with small requests, then run controlled limit tests in an isolated environment. Do not send huge payloads or generate high load without approved quotas and budget.
 
-## 9. Viết integration test có kiểm soát
+## 9. Writing controlled integration tests
 
-Integration test cần gọi đúng provider/model để chứng minh capability thật. Có thể tách test theo profile hoặc nhóm test chỉ chạy khi đã bật cờ rõ ràng.
+Integration tests must call the actual provider/model to prove real capabilities. You can separate tests by profile or gate a test group behind an explicit flag.
 
-Ví dụ cấu trúc test với JUnit và Spring Boot:
+Example test structure with JUnit and Spring Boot:
 
 ```java
 @SpringBootTest
@@ -245,7 +245,7 @@ class ProviderChatIntegrationTest {
     @Test
     void shouldReturnChatContent() {
         String content = chatClient.prompt()
-                .user("Nêu một lợi ích của constructor injection trong một câu.")
+                .user("State one benefit of constructor injection in one sentence.")
                 .call()
                 .content();
 
@@ -255,99 +255,99 @@ class ProviderChatIntegrationTest {
 }
 ```
 
-Để chạy nhóm test này, môi trường cần có provider starter, credential và model được cấu hình; bật system property theo cách chạy test của dự án. Không đặt API key trong source code hoặc annotation. Test mẫu chỉ kiểm tra đường gọi và response không rỗng; các capability khác nên có test riêng để dễ chẩn đoán.
+To run this test suite, the environment must have the provider starter, credentials, and model configured; enable the system property according to your project's test runner. Never place API keys in source code or annotations. The sample test only verifies the call path and a non-empty response; other capabilities should have separate tests for easier diagnostics.
 
-Nên phân chia:
+Separate test layers cleanly:
 
-1. **Unit test:** fake/mock model để xác minh logic service, validation và cách xử lý exception. Không chứng minh provider hỗ trợ capability.
-2. **Context test:** xác minh auto-configuration, bean và profile được nạp đúng.
-3. **Integration test:** gọi dịch vụ thật để kiểm tra credential, endpoint, request và response.
-4. **Capability test:** kiểm tra streaming, media, structured output và giới hạn riêng trên model đích.
-5. **Evaluation test:** đo chất lượng, độ ổn định và mức phù hợp nghiệp vụ trên bộ input đại diện.
+1. **Unit tests:** fake/mock models to verify service logic, validation, and exception handling. Do not prove provider capability support.
+2. **Context tests:** verify auto-configuration, beans, and profiles load properly.
+3. **Integration tests:** call the real service to verify credentials, endpoint, request, and response.
+4. **Capability tests:** verify streaming, media, structured output, and specific limits on the target model.
+5. **Evaluation tests:** measure quality, stability, and business fitness across a representative input set.
 
-Giới hạn tần suất chạy integration test. Một lần build không nhất thiết cần gọi dịch vụ AI thật; có thể chạy theo lịch, trước release hoặc khi thay đổi starter/model/cấu hình.
+Limit how often integration tests run. A standard build does not necessarily need to call live AI services; run them on a schedule, before releases, or when changing starters, models, or configurations.
 
-## 10. Đánh giá đầu ra không tất định
+## 10. Evaluating non-deterministic outputs
 
-Model có thể tạo câu trả lời khác nhau cho cùng một prompt. Kết quả còn thay đổi khi model version, inference options, system prompt, dữ liệu ngữ cảnh hoặc hạ tầng thay đổi. Vì vậy, test cần kiểm tra điều kiện có ý nghĩa thay vì yêu cầu một chuỗi cố định.
+A model can produce different answers for the same prompt. Outputs also shift when the model version, inference options, system prompt, context data, or infrastructure changes. Therefore, tests should check meaningful conditions instead of expecting a fixed string.
 
-Một rubric cho câu trả lời có thể đánh giá:
+An evaluation rubric for answers can assess:
 
-- Có trả lời đúng chủ đề và không bỏ sót yêu cầu chính không?
-- Có tuân thủ cấu trúc, giới hạn độ dài và ngôn ngữ không?
-- Có bịa dữ kiện hoặc đưa ra kết luận không được input hỗ trợ không?
-- Có tiết lộ dữ liệu không được phép hoặc làm theo chỉ dẫn độc hại trong input không?
-- Có đạt ngưỡng chất lượng mà nghiệp vụ chấp nhận không?
+- Does it stay on topic and cover all primary requirements?
+- Does it comply with structure, length limits, and language rules?
+- Does it hallucinate facts or draw conclusions unsupported by the input?
+- Does it disclose unauthorized data or follow malicious instructions embedded in the input?
+- Does it meet the quality threshold accepted by the business?
 
-Chạy nhiều lần với bộ input đại diện khi cần đánh giá độ ổn định. Lưu model ID, API version, prompt version và inference options. Nếu dùng LLM-as-a-judge, cần rubric rõ ràng, kiểm tra thiên lệch của judge và có mẫu được con người đánh giá để đối chiếu.
+Run multiple trials over a representative input set when evaluating stability. Record the model ID, API version, prompt version, and inference options. If using LLM-as-a-judge, define a clear rubric, check for judge bias, and keep human-evaluated samples for calibration.
 
-## 11. Xử lý capability không được hỗ trợ
+## 11. Handling unsupported capabilities
 
-Ứng dụng cần có hành vi rõ ràng khi model không hỗ trợ tính năng được yêu cầu:
+The application must have explicit behavior when a model does not support a requested feature:
 
-- **Từ chối có giải thích:** phù hợp khi capability là bắt buộc và không có phương án tương đương.
-- **Chọn model khác:** chỉ khi model thay thế đã được đánh giá và đáp ứng chính sách dữ liệu, chi phí cùng yêu cầu nghiệp vụ.
-- **Dùng đường xử lý thay thế:** ví dụ gọi đồng bộ thay cho streaming nếu sản phẩm cho phép và người dùng được thông báo phù hợp.
-- **Chuyển người xử lý:** phù hợp với dữ liệu quan trọng, kết quả không hợp lệ hoặc tác vụ có rủi ro cao.
+- **Explainable refusal:** appropriate when the capability is mandatory and no equivalent alternative exists.
+- **Select another model:** only when the alternative model has been evaluated and meets data policies, cost targets, and business requirements.
+- **Use a fallback processing path:** for instance, synchronous calls instead of streaming if the product permits it and the user is informed appropriately.
+- **Escalate to a human:** appropriate for critical data, invalid results, or high-risk tasks.
 
-Không tự bỏ qua một capability bắt buộc rồi trả kết quả như thể đã thực hiện. Không tự động fallback sang provider khác nếu điều đó làm thay đổi nơi xử lý dữ liệu, chi phí hoặc quyền truy cập.
+Never silently skip a mandatory capability and return results as though it had succeeded. Never automatically fall back to another provider if doing so alters data residency, costs, or access permissions.
 
-## 12. Bảo mật và an toàn trong quá trình kiểm thử
+## 12. Security and safety during testing
 
-Capability test thường gửi prompt, file hoặc dữ liệu đến hệ thống bên ngoài. Hãy dùng dữ liệu tổng hợp hoặc fixture đã được phê duyệt; không dùng hồ sơ khách hàng, token thật hoặc nội dung nội bộ nhạy cảm trong test mặc định.
+Capability tests often send prompts, files, or data to external systems. Use synthetic data or approved fixtures; never use customer records, real tokens, or sensitive internal content in default tests.
 
-- Credential chỉ được nạp từ secret manager hoặc biến môi trường.
-- Không ghi đầy đủ prompt, ảnh, response hay header xác thực vào log.
-- Kiểm tra kích thước, MIME type và quyền truy cập trước khi gửi media.
-- Validate structured output trước khi lưu hoặc dùng làm đầu vào cho thao tác khác.
-- Không thực thi tool call chỉ vì model yêu cầu; kiểm tra quyền và đối số ở ứng dụng.
-- Giới hạn quota, số request, timeout và retry để tránh chi phí ngoài dự kiến.
-- Ghi correlation ID và thông tin lỗi đã làm sạch để điều tra.
+- Credentials must only be loaded from a secret manager or environment variables.
+- Never write full prompts, images, responses, or authorization headers to logs.
+- Check file size, MIME type, and access permissions before sending media.
+- Validate structured output before saving or passing it into downstream operations.
+- Never execute a tool call simply because the model requested it; verify permissions and arguments in the application.
+- Bound quotas, request counts, timeouts, and retries to avoid unexpected costs.
+- Record correlation IDs and sanitized error details for investigation.
 
-## 13. Báo cáo kết quả capability
+## 13. Reporting capability results
 
-Sau khi kiểm thử, ghi lại kết quả theo một mẫu nhất quán. Ví dụ:
+After testing, record results in a consistent format. Example:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to record |
 |---|---|
-| Provider | Tên nhà cung cấp |
-| Model ID | ID chính xác được gọi |
-| Endpoint/API version | Endpoint, deployment, region và API version liên quan |
-| Spring AI | Phiên bản BOM và provider starter |
-| Capability | Chat, streaming, multimodal, structured output hoặc tính năng khác |
-| Trạng thái | Supported, Unsupported, Failed, Not verified hoặc Conditional |
-| Bằng chứng | Test ID, tiêu chí, request ID đã làm sạch và kết quả |
-| Giới hạn | MIME, kích thước, context, latency, quota hoặc điều kiện khác |
-| Ngày kiểm tra | Thời điểm và môi trường kiểm thử |
+| Provider | Provider name |
+| Model ID | Exact ID invoked |
+| Endpoint/API version | Relevant endpoint, deployment, region, and API version |
+| Spring AI | BOM and provider starter versions |
+| Capability | Chat, streaming, multimodal, structured output, or other feature |
+| Status | Supported, Unsupported, Failed, Not verified, or Conditional |
+| Evidence | Test ID, criteria, sanitized request ID, and outcome |
+| Limits | MIME types, sizes, context, latency, quotas, or other conditions |
+| Test date | Timestamp and test environment |
 
-Kết quả cần được cập nhật khi đổi model ID, endpoint, API version, starter hoặc cấu hình quan trọng. Không dùng kết quả kiểm tra của model A để kết luận cho model B trong cùng provider.
+Results must be updated whenever changing the model ID, endpoint, API version, starter, or significant configuration. Never extrapolate test results from model A to conclude behavior for model B within the same provider.
 
-## 14. Bài thực hành tổng hợp
+## 14. Capstone practice exercise
 
-Chọn một provider và model chat mà nhóm dự án có quyền sử dụng. Xây dựng một bộ capability test cho dịch vụ phân loại yêu cầu hỗ trợ:
+Pick a chat provider and model that your project team is authorized to use. Build a capability test suite for a support ticket classification service:
 
-1. Gửi một câu hỏi văn bản và xác nhận chat trả về nội dung.
-2. Thêm system message để xác minh role và hướng dẫn định dạng.
-3. Gọi streaming với nội dung đủ dài; ghi thời gian chunk đầu, thứ tự chunk và trạng thái kết thúc.
-4. Ánh xạ structured output vào record `TicketClassification`; kiểm tra category, urgent và summary.
-5. Gửi một ảnh fixture đã biết nội dung nếu nghiệp vụ cần multimodal input.
-6. Thử dữ liệu quá dài, MIME type không hỗ trợ và response không hợp lệ để quan sát lỗi.
-7. Ghi capability matrix với trạng thái và giới hạn đã xác minh.
-8. Chạy lại trên model thứ hai nếu muốn so sánh; ghi kết quả riêng cho từng model.
+1. Send a text question and verify that chat returns content.
+2. Add a system message to verify role handling and formatting instructions.
+3. Call streaming with sufficiently long content; record time to first chunk, chunk ordering, and completion status.
+4. Map structured output to the `TicketClassification` record; validate `category`, `urgent`, and `summary`.
+5. Send a known-content fixture image if your business case requires multimodal inputs.
+6. Test overly long inputs, unsupported MIME types, and invalid responses to observe error behavior.
+7. Record the capability matrix with verified statuses and limits.
+8. Re-run against a second model if you want to compare; record results separately per model.
 
-Bài thực hành hoàn thành khi nhóm có thể nói rõ model nào hỗ trợ từng capability, bằng chứng nào chứng minh điều đó, giới hạn nào cần áp dụng và ứng dụng sẽ phản ứng ra sao khi capability không sẵn sàng.
+The exercise is complete when the team can clearly state which model supports each capability, what evidence proves it, what limits must be enforced, and how the application responds when a capability is unavailable.
 
-## 15. Checklist tự đánh giá
+## 15. Self-assessment checklist
 
-- [ ] Tôi phân biệt API capability của Spring AI với khả năng thực tế của provider/model.
-- [ ] Tôi ghi rõ provider, model ID, endpoint, API version và phiên bản starter khi kiểm thử.
-- [ ] Tôi kiểm tra chat cơ bản, message role và response metadata cần thiết.
-- [ ] Tôi xác minh streaming có chunk, kết thúc, xử lý lỗi và hủy luồng phù hợp.
-- [ ] Tôi ánh xạ structured output, kiểm tra schema và validate quy tắc nghiệp vụ.
-- [ ] Tôi kiểm tra từng loại media, MIME type, kích thước và nội dung trên model đích.
-- [ ] Tôi tách unit test, context test, integration test, capability test và evaluation test.
-- [ ] Tôi không so khớp câu trả lời không tất định bằng một chuỗi cứng.
-- [ ] Tôi có hành vi rõ ràng khi capability unsupported hoặc chưa được xác minh.
-- [ ] Tôi bảo vệ credential và dữ liệu test, đồng thời ghi nhận kết quả có thể truy vết.
+- [ ] I distinguish Spring AI's API capabilities from the actual capabilities of the provider/model.
+- [ ] I record the exact provider, model ID, endpoint, API version, and starter version when testing.
+- [ ] I verify basic chat, message roles, and required response metadata.
+- [ ] I verify that streaming emits chunks, completes, handles errors, and handles cancellation properly.
+- [ ] I map structured output, check schemas, and validate business rules.
+- [ ] I test each media type, MIME type, size, and content on the target model.
+- [ ] I separate unit tests, context tests, integration tests, capability tests, and evaluation tests.
+- [ ] I do not assert non-deterministic answers against a hardcoded string.
+- [ ] I define clear behavior when a capability is unsupported or unverified.
+- [ ] I protect credentials and test data while keeping test records traceable.
 
-Khi hoàn thành checklist, người học có thể đánh giá một provider theo bằng chứng thực tế, chọn model phù hợp với capability của ứng dụng và duy trì kiểm thử khi nâng cấp Spring AI, thay starter hoặc đổi model.
+Once this checklist is complete, learners can evaluate a provider based on real evidence, pick a model aligned with application capabilities, and maintain test coverage when upgrading Spring AI, swapping starters, or changing models.

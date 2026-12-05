@@ -1,47 +1,47 @@
-# Kiểm chứng API bằng `curl` mà không làm lộ giá trị bí mật
+# Verifying the API with `curl` Without Exposing Secret Values
 
-Spring Cloud Config Server cung cấp cấu hình cho ứng dụng qua HTTP API. Khi kiểm tra API, người vận hành cần xác nhận đúng ứng dụng, profile, label, trạng thái HTTP và các property source được trả về. Response có thể chứa mật khẩu, token hoặc thông tin nội bộ, vì vậy một lệnh `curl` tiện lợi nhưng in toàn bộ response ra terminal, log CI hoặc ticket có thể làm lộ dữ liệu nhạy cảm.
+Spring Cloud Config Server serves configuration to applications over an HTTP API. When verifying the API, operators need to confirm the right application, profile, label, HTTP status, and returned property sources. Responses can contain passwords, tokens, or internal information, so a convenient `curl` command that prints the entire response to a terminal, CI log, or ticket can leak sensitive data.
 
-Mục tiêu của kiểm chứng an toàn là thu thập đủ bằng chứng để biết request có thành công và cấu hình có đúng cấu trúc hay không, đồng thời giữ response trong vùng lưu trữ được bảo vệ và chỉ kiểm tra những thông tin cần thiết. Không cần in giá trị bí mật để chứng minh một key có mặt hoặc API trả về đúng bộ cấu hình.
+The goal of safe verification is to gather enough evidence to know whether the request succeeded and whether the configuration has the right structure, while keeping the response in protected storage and inspecting only what is necessary. You do not need to print secret values to prove that a key is present or that the API returns the right configuration set.
 
-## 1. Xác định endpoint cần kiểm tra
+## 1. Identifying the Endpoint to Verify
 
-Endpoint Environment phổ biến của Config Server có dạng:
+The common Environment endpoint of Config Server has the form:
 
 ```text
 /{application}/{profile}/{label}
 ```
 
-Trong đó:
+Where:
 
-- `application` là tên ứng dụng, thường khớp với `spring.application.name` của Config Client.
-- `profile` là một hoặc nhiều profile mà client yêu cầu, ví dụ `staging` hoặc `production`.
-- `label` xác định phiên bản backend, thường là branch, tag hoặc commit khi dùng Git.
+- `application` is the application name, typically matching the Config Client's `spring.application.name`.
+- `profile` is one or more profiles requested by the client, such as `staging` or `production`.
+- `label` identifies the backend version, typically a branch, tag, or commit when using Git.
 
-Ví dụ kiểm tra cấu hình production của `order-service` tại tag `config-release-2026.11.0`:
+Example verifying production configuration of `order-service` at tag `config-release-2026.11.0`:
 
 ```text
 https://config.example.internal/order-service/production/config-release-2026.11.0
 ```
 
-Request cần dùng đúng application, profile và label của môi trường đang điều tra. Gọi sai profile hoặc label có thể trả về một bộ cấu hình hợp lệ nhưng không phải bộ mà instance production đang sử dụng.
+The request must use the exact application, profile, and label of the environment being investigated. Calling the wrong profile or label can return a valid configuration set that is not the one production instances actually use.
 
-Config Server cũng có thể cung cấp các endpoint theo định dạng file như YAML hoặc properties tùy phiên bản và cách cấu hình. Với kiểm tra tự động, endpoint Environment trả JSON thường thuận tiện hơn vì có cấu trúc `name`, `profiles`, `label`, `version` và `propertySources`. Cần xác minh endpoint và định dạng trên đúng phiên bản Spring Cloud Config của hệ thống.
+Config Server can also expose file-format endpoints such as YAML or properties depending on version and configuration. For automated checks, the Environment JSON endpoint is usually more convenient because it includes `name`, `profiles`, `label`, `version`, and `propertySources`. Verify the endpoints and formats on your system's exact Spring Cloud Config version.
 
-## 2. Chuẩn bị xác thực và TLS
+## 2. Preparing Authentication and TLS
 
-Trước khi gọi API, hãy xác định cơ chế xác thực mà Config Server yêu cầu: HTTP Basic, Bearer token, client certificate hoặc cơ chế do reverse proxy/API gateway cung cấp. Dùng danh tính chỉ có quyền đọc cấu hình cần kiểm tra.
+Before calling the API, identify the authentication mechanism required by Config Server: HTTP Basic, Bearer token, client certificate, or a mechanism provided by a reverse proxy/API gateway. Use an identity that only has read permission for the configuration being verified.
 
-Với HTTP Basic, có thể yêu cầu `curl` hỏi mật khẩu tương tác bằng cách chỉ truyền username:
+With HTTP Basic, you can have `curl` prompt interactively for the password by passing only the username:
 
 ```bash
 curl --user "$CONFIG_USER" \
   --url "https://config.example.internal/order-service/production/config-release-2026.11.0"
 ```
 
-Khi không truyền phần password, `curl` có thể hỏi mật khẩu trong terminal tương tác. Không viết `--user username:password` với mật khẩu thật trong câu lệnh vì nội dung có thể xuất hiện trong shell history, danh sách tiến trình hoặc log công cụ.
+When the password part is omitted, `curl` can prompt for the password in an interactive terminal. Do not write `--user username:password` with a real password in the command because its contents can appear in shell history, process listings, or tool logs.
 
-Trong pipeline không tương tác, dùng credential được cấp từ secret manager hoặc file cấu hình xác thực có quyền truy cập hạn chế. Với Basic Auth, file netrc được provision riêng cho job có thể có dạng:
+In non-interactive pipelines, use credentials supplied from a secret manager or an authentication configuration file with restricted permissions. With Basic Auth, a netrc file provisioned specifically for the job may look like:
 
 ```text
 machine config.example.internal
@@ -49,15 +49,15 @@ login CONFIG_USER
 password CONFIG_PASSWORD
 ```
 
-Các giá trị trên chỉ là placeholder. File thật phải được tạo từ secret store bên ngoài repository, chỉ job cần thiết mới đọc được và có quyền tương đương `0600` trên hệ thống Unix-like. Truyền đường dẫn bằng `--netrc-file "$CURL_NETRC"`; không in nội dung file và không upload nó thành artifact CI. Với Bearer token, có thể dùng `--config` chứa header đã được provision an toàn.
+The values above are placeholders only. The real file must be generated from a secret store outside the repository, readable only by the required job, and have permissions equivalent to `0600` on Unix-like systems. Pass the path with `--netrc-file "$CURL_NETRC"`; do not print the file contents and do not upload it as a CI artifact. With Bearer tokens, you can use `--config` containing a securely provisioned header.
 
-Luôn xác minh chứng thư TLS của server. Nếu dùng CA nội bộ, cung cấp CA hợp lệ bằng `--cacert /path/to/internal-ca.pem`. Không dùng `-k` hoặc `--insecure` để bỏ kiểm tra chứng thư trong quy trình vận hành; cách đó làm mất khả năng xác thực endpoint và có thể khiến credential gửi tới máy chủ giả mạo.
+Always verify the server's TLS certificate. If using an internal CA, provide the valid CA via `--cacert /path/to/internal-ca.pem`. Do not use `-k` or `--insecure` to bypass certificate verification in operational procedures; doing so disables endpoint verification and can send credentials to a spoofed server.
 
-Nếu hệ thống dùng mutual TLS, có thể truyền đường dẫn tới client certificate và private key được bảo vệ bằng `--cert` và `--key`. Không đưa nội dung private key vào câu lệnh, tài liệu hoặc log.
+If the system uses mutual TLS, pass paths to the protected client certificate and private key via `--cert` and `--key`. Do not put private key contents into commands, documentation, or logs.
 
-## 3. Gọi API và chỉ in trạng thái HTTP
+## 3. Calling the API and Printing Only the HTTP Status
 
-Để tránh in response body, dùng `--output` ghi body vào file tạm có quyền truy cập riêng và `--write-out` chỉ in mã trạng thái HTTP. Ví dụ dưới đây dùng Bash:
+To avoid printing the response body, use `--output` to write the body to a temporary file with private permissions and `--write-out` to print only the HTTP status code. The example below uses Bash:
 
 ```bash
 set +x
@@ -85,22 +85,22 @@ else
 fi
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `--silent --show-error` tắt progress meter nhưng vẫn hiển thị lỗi kết nối cần thiết.
-- `--fail` làm `curl` trả mã lỗi với HTTP 4xx/5xx; response body không được in ra terminal.
-- `--output` giữ response trong file thay vì stdout.
-- `--write-out '%{http_code}'` chỉ xuất mã trạng thái.
-- `umask 077` giúp file tạm được tạo với quyền truy cập hạn chế trên hệ thống Unix-like.
-- `trap` xóa file tạm khi script kết thúc bình thường hoặc nhận tín hiệu được xử lý.
+- `--silent --show-error` disables the progress meter while still displaying necessary connection errors.
+- `--fail` causes `curl` to exit with an error code on HTTP 4xx/5xx; the response body is not printed to the terminal.
+- `--output` keeps the response in a file instead of stdout.
+- `--write-out '%{http_code}'` outputs only the status code.
+- `umask 077` ensures the temporary file is created with restricted permissions on Unix-like systems.
+- `trap` deletes the temporary file when the script exits normally or receives a handled signal.
 
-Response file vẫn là dữ liệu nhạy cảm. Chỉ dùng vùng lưu trữ tạm được bảo vệ, không đặt nó trong thư mục chia sẻ, không đính kèm vào ticket và không lưu như artifact CI. Xóa file không đảm bảo ghi đè vật lý dữ liệu trên SSD hoặc snapshot; môi trường xử lý cần có chính sách lưu trữ phù hợp.
+The response file is still sensitive data. Use only protected temporary storage, do not place it in a shared directory, do not attach it to tickets, and do not save it as a CI artifact. Deleting a file does not guarantee physical overwriting on SSDs or snapshots; the processing environment must have appropriate storage policies.
 
-Nếu muốn xác minh cả content type, có thể thêm `%{content_type}` vào `--write-out`, nhưng chỉ in metadata cần thiết. Tránh in toàn bộ response headers nếu không cần vì header cũng có thể chứa cookie hoặc thông tin xác thực.
+If you also want to verify the content type, you can add `%{content_type}` to `--write-out`, but print only necessary metadata. Avoid printing full response headers unnecessarily because headers can also contain cookies or authentication details.
 
-## 4. Kiểm tra JSON mà không in giá trị
+## 4. Inspecting JSON Without Printing Values
 
-Response Environment thường có dạng rút gọn như sau:
+The Environment response typically has a condensed form like:
 
 ```json
 {
@@ -120,16 +120,16 @@ Response Environment thường có dạng rút gọn như sau:
 }
 ```
 
-Response thực tế có thể có nhiều property source và nhiều trường khác. Không dùng `jq .`, `cat`, `type` hoặc `Get-Content` để in toàn bộ response khi nó có thể chứa secret.
+Actual responses may contain many property sources and many other fields. Do not use `jq .`, `cat`, `type`, or `Get-Content` to print the entire response when it may contain secrets.
 
-Có thể dùng `jq` để kiểm tra cấu trúc và chỉ xuất kết quả boolean:
+You can use `jq` to validate structure and emit only boolean results:
 
 ```bash
-# Xác nhận có ít nhất một property source
+# Confirm at least one property source exists
 jq -e '(.propertySources | type == "array") and (.propertySources | length > 0)' \
   "$response_file" >/dev/null
 
-# Xác nhận key cần thiết tồn tại mà không đọc/in giá trị của key
+# Confirm the required key exists without reading/printing the key's value
 if jq -e 'any(.propertySources[]?.source?; has("checkout.timeout"))' \
   "$response_file" >/dev/null; then
   echo "checkout.timeout is present"
@@ -138,14 +138,14 @@ else
   exit 1
 fi
 
-# Chỉ kiểm tra sự hiện diện của secret key, không xuất secret value
+# Check only the presence of a secret key, without outputting the secret value
 jq -e 'any(.propertySources[]?.source?; has("spring.datasource.password"))' \
   "$response_file" >/dev/null
 ```
 
-Phép kiểm tra cuối chỉ xác nhận key có mặt. Nó không chứng minh secret có giá trị hợp lệ, còn hạn hay có thể đăng nhập được. Muốn kiểm tra khả năng kết nối, hãy dùng một health check hoặc smoke test có kiểm soát, không in credential và không ghi nó vào log.
+The final check only confirms the key is present. It does not prove the secret has a valid value, is unexpired, or can authenticate. To verify connectivity, use a controlled health check or smoke test without printing or logging credentials.
 
-Nếu cần kiểm tra application, profile và label, có thể so sánh các trường metadata không nhạy cảm:
+If you need to check application, profile, and label, compare the non-sensitive metadata fields:
 
 ```bash
 jq -e '
@@ -155,13 +155,13 @@ jq -e '
 ' "$response_file" >/dev/null
 ```
 
-Đoạn lệnh chỉ trả exit code. Pipeline có thể báo request metadata đúng hoặc sai mà không xuất nội dung property source.
+This snippet returns only an exit code. The pipeline can report whether request metadata is right or wrong without printing property source contents.
 
-## 5. Kiểm tra một giá trị không nhạy cảm theo allowlist
+## 5. Checking a Non-Sensitive Value Against an Allowlist
 
-Đôi khi cần xác nhận giá trị cấu hình cụ thể, chẳng hạn feature flag hoặc timeout. Chỉ đọc các key được xác định trước là không nhạy cảm và được phép hiển thị.
+Sometimes you need to verify a specific configuration value, such as a feature flag or timeout. Read only keys predefined as non-sensitive and permitted for display.
 
-Ví dụ:
+Example:
 
 ```bash
 jq -r '
@@ -171,9 +171,9 @@ jq -r '
 ' "$response_file" | head -n 1
 ```
 
-Chỉ dùng cách này khi `checkout.timeout` đã được phân loại là an toàn để hiển thị. Không áp dụng cách lấy value chung cho mọi key, không xuất cả object `source` và không dùng allowlist chứa mật khẩu, token, private key hoặc dữ liệu cá nhân.
+Use this only when `checkout.timeout` has been classified as safe to display. Do not apply generic value extraction to arbitrary keys, do not print the entire `source` object, and do not put passwords, tokens, private keys, or personal data in an allowlist.
 
-Với kiểm tra tự động, tốt hơn là so sánh với giá trị mong đợi mà không in giá trị thực:
+For automated checks, it is even better to compare against an expected value without printing the actual value:
 
 ```bash
 if jq -e 'any(.propertySources[]?.source?; .["checkout.timeout"] == "2s")' \
@@ -185,51 +185,51 @@ else
 fi
 ```
 
-Nếu giá trị có thể được biểu diễn bằng nhiều kiểu JSON, chẳng hạn boolean hoặc number, hãy kiểm tra đúng kiểu dữ liệu mà Config Server thực tế trả về. Không ép tất cả thành chuỗi nếu điều đó che giấu lỗi schema.
+If a value can be represented in multiple JSON types, such as boolean or number, check the exact data type Config Server actually returns. Do not coerce everything to strings if doing so hides schema errors.
 
-## 6. Hiểu response và mã trạng thái HTTP
+## 6. Understanding Responses and HTTP Status Codes
 
-| Trạng thái | Ý nghĩa thường gặp | Hướng kiểm tra |
+| Status | Common Meaning | Investigation Direction |
 |---|---|---|
-| `200` | Config Server xử lý request thành công | Kiểm tra metadata và property source cần thiết |
-| `400` | Request không hợp lệ hoặc tham số không được chấp nhận | Kiểm tra URL, application, profile, label và định dạng |
-| `401` | Chưa xác thực hoặc credential không hợp lệ | Kiểm tra danh tính và cơ chế authentication |
-| `403` | Đã xác thực nhưng không có quyền | Kiểm tra authorization, ACL hoặc policy |
-| `404` | Không tìm thấy tài nguyên/cấu hình theo request | Kiểm tra tên ứng dụng, profile, label và backend path |
-| `5xx` | Lỗi phía Config Server hoặc backend phụ thuộc | Kiểm tra server log đã được bảo vệ, Git/secret backend và health |
-| Timeout/connection error | Không kết nối được hoặc server phản hồi quá chậm | Kiểm tra DNS, network, TLS, timeout và tính sẵn sàng |
+| `200` | Config Server processed the request successfully | Verify metadata and required property sources |
+| `400` | Invalid request or unaccepted parameters | Check URL, application, profile, label, and format |
+| `401` | Unauthenticated or invalid credentials | Check identity and authentication mechanism |
+| `403` | Authenticated but lacking permission | Check authorization, ACLs, or policies |
+| `404` | Resource/configuration not found for request | Check application name, profile, label, and backend path |
+| `5xx` | Error on Config Server or dependent backend | Check protected server logs, Git/secret backend, and health |
+| Timeout/connection error | Unable to connect or server responded too slowly | Check DNS, network, TLS, timeouts, and availability |
 
-Không nên kết luận `200` đồng nghĩa ứng dụng đã sử dụng đúng cấu hình. `200` chỉ cho biết API đã trả response thành công. Cần kiểm tra metadata, property source và sau đó kiểm chứng client nếu đang điều tra giá trị cuối cùng tại runtime.
+Do not assume `200` means the application is using the right configuration. `200` only tells you the API returned a successful response. Check metadata, property sources, and then verify the client if investigating final runtime values.
 
-Endpoint health như `/actuator/health` có thể cho biết trạng thái của Config Server, nhưng không xác nhận request cho một application/profile/label cụ thể sẽ trả đúng cấu hình. Hãy kiểm tra cả health và endpoint cấu hình khi điều tra sự cố.
+Health endpoints like `/actuator/health` can indicate Config Server's status, but do not confirm that a request for a specific application/profile/label will return the right configuration. Check both health and the configuration endpoint when troubleshooting incidents.
 
-## 7. Phân biệt cấu hình Config Server trả về và giá trị cuối ở Client
+## 7. Distinguishing Config Server Responses from Final Client Values
 
-Response từ Config Server cho biết các property source server cung cấp. Khi khởi động, Config Client còn có thể nhận các nguồn cấu hình khác như file local, biến môi trường, system properties và tham số dòng lệnh. Thứ tự ưu tiên cuối cùng phụ thuộc vào cơ chế Config Data và các tùy chọn override đang dùng.
+The response from Config Server shows the property sources supplied by the server. At startup, the Config Client can also receive other configuration sources such as local files, environment variables, system properties, and command-line arguments. The final precedence order depends on the Config Data mechanism and active override options.
 
-Vì vậy, khi Config Server trả `checkout.timeout=2s` nhưng ứng dụng hoạt động như thể timeout là `5s`, hãy kiểm tra Environment cuối ở client. Có thể một biến môi trường hoặc tham số khởi chạy đang có độ ưu tiên cao hơn remote source. Đừng giải quyết bằng cách in toàn bộ `/actuator/env`; hãy truy vấn có giới hạn, bảo vệ endpoint và chỉ kiểm tra metadata hoặc key không nhạy cảm cần thiết.
+Therefore, when Config Server returns `checkout.timeout=2s` yet the application behaves as if the timeout were `5s`, inspect the final Environment on the client. An environment variable or launch argument might hold higher precedence than the remote source. Do not solve this by printing all of `/actuator/env`; query narrowly, secure the endpoint, and inspect only necessary metadata or non-sensitive keys.
 
-Các endpoint Actuator `env` và `configprops` có thể tiết lộ cấu hình nhạy cảm. Trong production, cần giới hạn exposure, authentication và authorization, cấu hình masking phù hợp, đồng thời tránh ghi response của chúng vào log hoặc hệ thống quan sát công khai.
+Actuator `env` and `configprops` endpoints can disclose sensitive configuration. In production, restrict exposure, authentication, and authorization, configure proper masking, and avoid writing their responses to logs or public observability systems.
 
-## 8. Những lệnh và thói quen cần tránh
+## 8. Commands and Habits to Avoid
 
-| Thói quen | Rủi ro | Cách thay thế |
+| Habit | Risk | Alternative |
 |---|---|---|
-| `curl -v` hoặc `--trace` | Có thể ghi header, thông tin xác thực và dữ liệu trao đổi vào log | Chỉ in status/content type bằng `--write-out` |
-| `curl -i` | In response headers cùng body ra terminal | Dùng `--output` cho body và chỉ xuất metadata cần thiết |
-| `curl ... | tee response.json` | Sao chép response nhạy cảm vào terminal và file log | Ghi body vào file tạm có quyền hạn chế |
-| `jq . response.json` | In toàn bộ property values | Dùng `jq -e` để kiểm tra boolean hoặc metadata allowlist |
-| `curl -u user:password` | Lộ credential trong history hoặc process arguments | Prompt tương tác hoặc dùng credential file được bảo vệ |
-| Đặt token trong URL/query string | URL có thể xuất hiện trong proxy log, history và telemetry | Dùng Authorization header qua cơ chế credential an toàn |
-| `curl -k` | Bỏ xác minh danh tính server | Dùng CA tin cậy qua `--cacert` |
-| Bật `set -x` trong script | Lệnh sau khi mở rộng biến có thể bị ghi vào log | Tắt shell tracing khi xử lý credential và response nhạy cảm |
-| Upload response làm CI artifact | Người có quyền tải artifact có thể đọc secrets | Chỉ giữ file tạm trong job và xóa sau kiểm tra |
+| `curl -v` or `--trace` | Can write headers, credentials, and exchanged data into logs | Print only status/content type with `--write-out` |
+| `curl -i` | Prints response headers along with body to terminal | Use `--output` for body and output only required metadata |
+| `curl ... | tee response.json` | Copies sensitive response to terminal and log files | Write body to a temporary file with restricted permissions |
+| `jq . response.json` | Prints all property values | Use `jq -e` for boolean checks or metadata allowlists |
+| `curl -u user:password` | Leaks credentials in history or process arguments | Prompt interactively or use a protected credential file |
+| Putting tokens in URL/query string | URLs can appear in proxy logs, history, and telemetry | Use Authorization header via a secure credential mechanism |
+| `curl -k` | Skips server identity verification | Use a trusted CA via `--cacert` |
+| Enabling `set -x` in scripts | Commands after variable expansion can be logged | Disable shell tracing when handling credentials and sensitive responses |
+| Uploading response as a CI artifact | Anyone able to download artifacts can read secrets | Keep temp file only within the job and delete after checking |
 
-Không đưa token, password hoặc nội dung response vào tên file, commit message, issue, chat hay ảnh chụp màn hình. Khi cần báo lỗi, chỉ ghi endpoint đã loại bỏ thông tin nhạy cảm, application/profile/label, HTTP status và request correlation ID nếu có.
+Do not include tokens, passwords, or response contents in filenames, commit messages, issues, chat, or screenshots. When reporting errors, include only the sanitized endpoint, application/profile/label, HTTP status, and request correlation ID if available.
 
-## 9. Ví dụ script kiểm tra an toàn hoàn chỉnh
+## 9. Complete Safe Verification Script Example
 
-Ví dụ Bash sau kiểm tra response JSON của một ứng dụng. Script chỉ in status và kết quả boolean; response body được giữ trong file tạm có quyền hạn chế và được xóa khi kết thúc.
+The following Bash example verifies an application's JSON response. The script prints only status and boolean check results; the response body is kept in a temporary file with restricted permissions and deleted on exit.
 
 ```bash
 #!/usr/bin/env bash
@@ -275,34 +275,34 @@ jq -e '
 printf 'Config metadata and required property checks passed\n'
 ```
 
-Trong CI, `CURL_NETRC` phải trỏ tới netrc file được cấp từ secret store và chỉ job đó đọc được. Nếu dùng Bearer token, cấp header qua curl config file được bảo vệ hoặc cơ chế credential an toàn của runner. Không ghi token trực tiếp vào script hoặc biến lệnh được in ra log.
+In CI, `CURL_NETRC` must point to a netrc file provisioned from a secret store and readable only by that job. If using a Bearer token, supply the header through a protected curl config file or the runner's secure credential mechanism. Do not write tokens directly into scripts or command variables that get printed to logs.
 
-Script chỉ chứng minh API trả JSON có property source, đúng metadata và có key `checkout.timeout`. Nó không kiểm tra giá trị timeout có hợp lệ về nghiệp vụ hay client đã áp dụng nó. Các kiểm tra đó cần bước riêng và chỉ được phép hiển thị giá trị thuộc allowlist.
+The script only proves the API returns JSON with property sources, the right metadata, and the `checkout.timeout` key. It does not check whether the timeout value is business-valid or whether the client applied it. Those checks require separate steps and may only display allowlisted values.
 
-## 10. Checklist trước khi chia sẻ kết quả kiểm tra
+## 10. Checklist Before Sharing Verification Results
 
-Trước khi gửi log hoặc báo cáo cho nhóm khác, xác nhận:
+Before sending logs or reports to another team, confirm:
 
-- [ ] URL không chứa password, token hoặc query secret.
-- [ ] Đã dùng HTTPS và xác minh certificate.
-- [ ] Credential được lấy từ nguồn bảo vệ, không viết trực tiếp vào lệnh.
-- [ ] Không bật verbose/trace hoặc shell tracing khi xử lý dữ liệu nhạy cảm.
-- [ ] Response body không được in vào terminal, CI log hoặc chat.
-- [ ] File response tạm có quyền truy cập hạn chế và được dọn sau kiểm tra.
-- [ ] Chỉ kiểm tra metadata, sự hiện diện key hoặc giá trị trong allowlist.
-- [ ] Đã phân biệt response Config Server với Environment cuối của Client.
-- [ ] Endpoint Actuator và log được bảo vệ nếu cần kiểm tra phía client.
+- [ ] URLs contain no passwords, tokens, or secret query parameters.
+- [ ] HTTPS is used and certificates are verified.
+- [ ] Credentials are pulled from protected sources, not written directly into commands.
+- [ ] Verbose/trace flags or shell tracing are disabled when handling sensitive data.
+- [ ] Response bodies are not printed to the terminal, CI logs, or chat.
+- [ ] Temporary response files have restricted access permissions and are cleaned up after verification.
+- [ ] Only metadata, key presence, or allowlisted values are checked.
+- [ ] Config Server responses are distinguished from the final Client Environment.
+- [ ] Actuator endpoints and logs are protected if client-side inspection is needed.
 
-## 11. Mục tiêu cần đạt sau bài học
+## 11. Learning Outcomes After This Lesson
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Xác định đúng endpoint Config Server theo application, profile và label.
-- Gọi API bằng `curl` với xác thực và TLS phù hợp.
-- Chỉ xuất mã trạng thái và metadata HTTP trong khi giữ response body ở vùng tạm được bảo vệ.
-- Dùng `jq` kiểm tra cấu trúc, metadata và sự hiện diện của key mà không in secret value.
-- Phân biệt lỗi HTTP, lỗi xác thực, lỗi phân quyền, lỗi backend và timeout.
-- Giải thích vì sao response của Config Server có thể khác Environment cuối ở Config Client.
-- Nhận diện các lệnh nguy hiểm như `-v`, `-i`, `tee`, `jq .`, `-k` và `set -x` khi xử lý cấu hình nhạy cảm.
+- Identify the right Config Server endpoint by application, profile, and label.
+- Call the API with `curl` using appropriate authentication and TLS.
+- Output only HTTP status codes and metadata while keeping the response body in protected temporary storage.
+- Use `jq` to validate structure, metadata, and key presence without printing secret values.
+- Distinguish HTTP errors, authentication errors, authorization errors, backend errors, and timeouts.
+- Explain why a Config Server response can differ from the final Environment on the Config Client.
+- Recognize risky flags and commands such as `-v`, `-i`, `tee`, `jq .`, `-k`, and `set -x` when handling sensitive configuration.
 
-**Tự kiểm tra:** Config Server trả `200` cho `order-service/production/config-release-2026.11.0`, nhưng nhóm cần xác nhận `spring.datasource.password` có mặt mà không để lộ giá trị. Hãy đề xuất cách lưu response, câu lệnh kiểm tra sự hiện diện key, thông tin nào có thể ghi vào CI log và những bước cần kiểm tra thêm nếu ứng dụng vẫn kết nối database thất bại.
+**Self-Check:** Config Server returns `200` for `order-service/production/config-release-2026.11.0`, yet the team needs to confirm `spring.datasource.password` is present without exposing its value. Propose how to store the response, the command to verify key presence, what information may be written to CI logs, and what additional steps to check if the application still fails to connect to the database.

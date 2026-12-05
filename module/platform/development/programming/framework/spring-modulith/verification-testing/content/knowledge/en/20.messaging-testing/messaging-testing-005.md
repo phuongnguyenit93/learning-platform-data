@@ -1,82 +1,82 @@
-# Awaitility hoặc cơ chế chờ điều kiện khi kiểm thử messaging trong Spring Modulith
+# Awaitility or Conditional Waiting Mechanisms When Testing Messaging in Spring Modulith
 
-## 1. Vì sao bài test bất đồng bộ cần một cơ chế chờ đúng?
+## 1. Why Do Asynchronous Tests Need a Proper Waiting Mechanism?
 
-Trong ứng dụng Spring Modulith, module `ordering` có thể phát một sự kiện `OrderPlaced`. Module `payment` xử lý sự kiện để tạo yêu cầu thanh toán. Nếu listener làm việc bất đồng bộ, được gọi sau transaction commit, hoặc nhận message từ Kafka/RabbitMQ, **kết quả nghiệp vụ có thể xuất hiện sau thời điểm phương thức publish trả về**.
+In a Spring Modulith application, the `ordering` module may publish an `OrderPlaced` event. The `payment` module processes the event to create a payment request. If the listener runs asynchronously, is invoked after transaction commit, or receives a message from Kafka/RabbitMQ, **the business outcome may appear after the publish method returns**.
 
-Một bài test kiểm tra ngay lập tức rất dễ thất bại dù hệ thống hoạt động đúng:
+A test that checks immediately can easily fail even though the system works properly:
 
 ```java
 events.publishEvent(new OrderPlaced(orderId, amount));
 
-// Nguy cơ race condition: listener có thể chưa xử lý xong.
+// Race condition risk: the listener may not have finished processing yet.
 assertThat(paymentStatus.hasRequest(orderId)).isTrue();
 ```
 
-Một cách chữa tạm thời nhưng thiếu tin cậy là đặt `Thread.sleep(500)` trước assertion. Trên máy developer, listener có thể hoàn thành trong 50 ms; trên máy CI đang tải cao, 500 ms có thể chưa đủ. Kết quả là bài test vừa **chậm** vừa **flaky**.
+An unreliable workaround is placing `Thread.sleep(500)` before the assertion. On a developer's machine, the listener might finish in 50 ms; on a heavily loaded CI runner, 500 ms might not be enough. The result is a test that is both **slow** and **flaky**.
 
-Cách tốt hơn là **chờ đến khi một điều kiện xác định được thỏa**, nhưng không chờ vô thời hạn. Thư viện **Awaitility** cung cấp cú pháp polling với deadline; Spring Modulith cũng có **`Scenario`** để kích hoạt stimulus và chờ sự kiện/trạng thái theo kịch bản.
+A better approach is **waiting until a defined condition is satisfied**, without waiting indefinitely. The **Awaitility** library provides a polling syntax with a deadline; Spring Modulith also provides **`Scenario`** to trigger stimuli and wait for events/states according to a scenario.
 
-Bài nằm trong chương **Messaging testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là kiểm chứng ranh giới kiến trúc qua `ApplicationModules.verify()`, luyện `@ApplicationModuleTest`, kiểm thử event, database và tích hợp, rồi đặt các bài kiểm tra vào quality gate CI để ngăn phụ thuộc sai và hồi quy hành vi.
+This lesson is in the **Messaging testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` course. The goal of the course is to verify architectural boundaries via `ApplicationModules.verify()`, practice `@ApplicationModuleTest`, test events, databases, and integrations, and then place those tests into CI quality gates to prevent invalid dependencies and behavioral regressions.
 
-**Sau bài này, bạn sẽ:**
+**After this lesson, you will:**
 
-1. Phân biệt **sleep cố định** với **chờ điều kiện có deadline**.
-2. Dùng `Awaitility.await().until(...)` và `untilAsserted(...)` trong JUnit.
-3. Chọn `Scenario.publish(...)` hoặc `Scenario.stimulate(...)` khi kiểm thử event của Spring Modulith.
-4. Chọn trạng thái, event hoặc tác động nghiệp vụ **thật sự cần quan sát**, tránh test tự xác nhận stimulus của chính mình.
-5. Thiết kế timeout/polling hợp lý và chẩn đoán khi test hết thời gian chờ.
-6. Xử lý đúng các đặc thù `@Async`, `@TransactionalEventListener` và message broker.
-7. Kết hợp test async với `ApplicationModules.verify()`, test database/integration và CI.
+1. Distinguish **fixed sleeps** from **conditional waiting with a deadline**.
+2. Use `Awaitility.await().until(...)` and `untilAsserted(...)` in JUnit.
+3. Choose `Scenario.publish(...)` or `Scenario.stimulate(...)` when testing Spring Modulith events.
+4. Select the state, event, or business effect that **truly needs to be observed**, avoiding tests that merely verify their own stimulus.
+5. Design sensible timeouts/polling intervals and diagnose test timeouts.
+6. Properly handle the specifics of `@Async`, `@TransactionalEventListener`, and message brokers.
+7. Combine async tests with `ApplicationModules.verify()`, database/integration tests, and CI.
 
-## 2. Bản chất race condition trong một bài messaging test
+## 2. The Nature of Race Conditions in a Messaging Test
 
-Xét một luồng bất đồng bộ:
+Consider an asynchronous flow:
 
 ```mermaid
 sequenceDiagram
     participant Test as JUnit test
     participant Pub as Spring event publisher
     participant Listener as Payment listener (async)
-    participant State as Trạng thái thanh toán
+    participant State as Payment status
     Test->>Pub: publish OrderPlaced
-    Pub-->>Test: publishEvent trả về
-    Test->>State: Đọc trạng thái ngay
-    Note over Test,State: Có thể chưa có kết quả
-    Pub->>Listener: Chuyển event
-    Listener->>State: Lưu/cập nhật kết quả
-    Test->>State: Poll lại đến khi đúng hoặc timeout
-    State-->>Test: Đã thấy trạng thái mong đợi
+    Pub-->>Test: publishEvent returns
+    Test->>State: Read status immediately
+    Note over Test,State: Outcome might not exist yet
+    Pub->>Listener: Deliver event
+    Listener->>State: Save/update outcome
+    Test->>State: Poll again until matched or timeout
+    State-->>Test: Expected state observed
 ```
 
-Điểm cần phân biệt: **`publishEvent(...)` trả về** không mặc nhiên đồng nghĩa với **toàn bộ listener đã hoàn tất**. Với `@EventListener` đồng bộ thông thường, listener có thể được chạy ngay trong luồng publish. Nhưng khi có `@Async`, multicaster bất đồng bộ, listener sau commit hoặc adapter broker, thứ tự thời điểm quan sát thay đổi.
+Key distinction: **`publishEvent(...)` returning** does not automatically mean **all listeners have completed**. With a regular synchronous `@EventListener`, the listener may run directly on the publishing thread. However, with `@Async`, an asynchronous multicaster, after-commit listeners, or broker adapters, the timing of observation changes.
 
-Một bài kiểm thử cần nói rõ:
+A test needs to specify clearly:
 
-- **Stimulus:** hành động nào bắt đầu luồng? Ví dụ publish `OrderPlaced` hoặc gọi use case xác nhận đơn.
-- **Kết quả quan sát:** điều gì chứng minh consumer hoàn thành? Ví dụ bản ghi `PaymentRequest` tồn tại với trạng thái `PENDING`.
-- **Thời hạn chờ:** tối đa bao lâu trước khi coi test thất bại?
-- **Tần suất quan sát:** có cần polling sau 50 ms, 100 ms hay khoảng khác?
-- **Điều kiện dừng:** khi kết quả chính xác xuất hiện, kết thúc ngay; không ngủ thêm vô ích.
+- **Stimulus:** what action starts the flow? E.g., publishing `OrderPlaced` or calling the order confirmation use case.
+- **Observable outcome:** what proves the consumer finished? E.g., a `PaymentRequest` record exists with `PENDING` status.
+- **Wait deadline:** how long at most before considering the test failed?
+- **Observation frequency:** should polling happen every 50 ms, 100 ms, or another interval?
+- **Stop condition:** once the right outcome appears, finish immediately; do not sleep unnecessarily.
 
-Không phải tất cả sự kiện đều cần chờ. Nếu xử lý chắc chắn đồng bộ và test cần kiểm tra giá trị ngay, assertion trực tiếp đơn giản hơn. **Chờ điều kiện giải quyết sự bất định về thời điểm**, không phải thay thế mọi assertion của JUnit.
+Not every event requires waiting. If processing is guaranteed to be synchronous and the test needs to check a value right away, direct assertions are simpler. **Conditional waiting solves timing uncertainty**, not replace every JUnit assertion.
 
-## 3. So sánh `Thread.sleep`, Awaitility và `Scenario`
+## 3. Comparing `Thread.sleep`, Awaitility, and `Scenario`
 
-| Cách tiếp cận | Cơ chế | Khi phù hợp | Hạn chế |
+| Approach | Mechanism | When Suitable | Limitations |
 | --- | --- | --- | --- |
-| `Thread.sleep(500)` | Chờ cố định 500 ms, không xét trạng thái | Hiếm khi cần mô phỏng độ trễ có chủ đích | Có thể quá ngắn hoặc quá dài; không khẳng định điều kiện |
-| `Awaitility.await().until(...)` | Poll một biểu thức `boolean` đến khi đúng hoặc hết hạn | Chờ cờ trạng thái, số bản ghi, API truy vấn, kết quả broker | Phải chọn điều kiện quan sát đúng và thread-safe |
-| `Awaitility.await().untilAsserted(...)` | Lặp lại các assertion đến khi tất cả đạt | AssertJ/JUnit trên trạng thái nhiều thuộc tính | Assertion/exception phải phù hợp, tránh che lỗi thật |
-| `Scenario.publish(...)` | Publish event vào Spring context rồi chờ phản ứng | Test phía consumer trong `@ApplicationModuleTest` | Không tự kiểm thử Kafka/RabbitMQ thật |
-| `Scenario.stimulate(...)` | Gọi một hành vi thật rồi theo dõi kết quả | Test publisher hoặc use case phát event | Cần Spring context/module bootstrap phù hợp |
-| Latch/future | Đồng bộ qua tín hiệu completion trong test | Kiểm thử component cấp thấp, cần một lần báo hoàn thành | Dễ làm test phụ thuộc chi tiết triển khai |
+| `Thread.sleep(500)` | Fixed 500 ms wait regardless of state | Rarely, when simulating intentional delay | Can be too short or too long; asserts no condition |
+| `Awaitility.await().until(...)` | Polls a `boolean` expression until true or expired | Waiting for status flags, record counts, query APIs, broker outcomes | Must pick an accurate, thread-safe condition to observe |
+| `Awaitility.await().untilAsserted(...)` | Repeats assertions until all pass | AssertJ/JUnit checks on multi-attribute state | Assertions/exceptions must be appropriate, avoiding masking real bugs |
+| `Scenario.publish(...)` | Publishes event into Spring context and waits for reaction | Testing consumers in `@ApplicationModuleTest` | Does not test real Kafka/RabbitMQ by itself |
+| `Scenario.stimulate(...)` | Invokes real behavior and tracks outcome | Testing publishers or event-emitting use cases | Requires appropriate Spring context/module bootstrap |
+| Latch/future | Synchronizes via completion signal in test | Low-level component tests needing one-shot completion notification | Easily couples tests to implementation details |
 
-**Awaitility** là cơ chế chờ điều kiện tổng quát. **Scenario** là công cụ hướng kịch bản thuộc Spring Modulith; khi test sự kiện trong module, nó thường diễn đạt ý định rõ hơn. Hai lựa chọn không xung đột: sử dụng công cụ gần nhất với **loại kết quả muốn quan sát**.
+**Awaitility** is a general-purpose conditional waiting mechanism. **Scenario** is Spring Modulith's scenario-oriented tool; when testing intra-module events, it often expresses intent more clearly. The two options do not conflict: choose the tool closest to the **type of outcome you want to observe**.
 
-## 4. Thêm Awaitility vào bài test
+## 4. Adding Awaitility to Tests
 
-Một dự án Spring Boot dùng JUnit Jupiter có thể khai báo Awaitility ở test scope.
+A Spring Boot project using JUnit Jupiter can declare Awaitility in test scope.
 
 **Maven (`pom.xml`):**
 
@@ -96,9 +96,9 @@ dependencies {
 }
 ```
 
-Các ví dụ giả định dự án đã cấu hình **dependency management/BOM** cung cấp phiên bản phù hợp. Nếu build không quản lý phiên bản Awaitility, cần khai báo một phiên bản tương thích với Java, JUnit và thư viện hiện có. `spring-boot-starter-test` trong nhiều phiên bản Spring Boot đã đem theo Awaitility, nhưng **nên kiểm tra dependency graph thực tế**, không mặc định mọi project đều có.
+These examples assume the project has configured **dependency management/BOM** providing compatible versions. If the build does not manage Awaitility's version, declare a version compatible with your Java, JUnit, and existing libraries. `spring-boot-starter-test` in many Spring Boot versions already pulls in Awaitility, though **you should check the actual dependency graph** rather than assuming every project includes it.
 
-Import thường dùng:
+Common imports:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -106,11 +106,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.Duration;
 ```
 
-Awaitility không cần annotation Spring riêng. Nó có thể được dùng trong unit test, `@ApplicationModuleTest`, `@SpringBootTest` hoặc integration test với message broker.
+Awaitility requires no special Spring annotations. It can be used in unit tests, `@ApplicationModuleTest`, `@SpringBootTest`, or integration tests with a message broker.
 
-## 5. `until(...)`: chờ một điều kiện boolean
+## 5. `until(...)`: Waiting for a Boolean Condition
 
-Ví dụ có một API đọc trạng thái:
+Suppose there is a status-reading API:
 
 ```java
 // com/example/shop/payment/PaymentStatusQuery.java
@@ -123,7 +123,7 @@ public interface PaymentStatusQuery {
 }
 ```
 
-Bài test cần chờ khi listener đã tạo yêu cầu thanh toán:
+The test needs to wait until the listener has created the payment request:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -136,23 +136,23 @@ await()
         .until(() -> paymentStatus.hasRequest(orderId));
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `atMost(5 seconds)` đặt **deadline**, tránh chờ mãi.
-2. `pollInterval(50 ms)` chọn khoảng giữa các lần kiểm tra.
-3. `until(...)` tính lại điều kiện vào những lần poll tiếp theo.
-4. Khi điều kiện trả `true`, lời gọi hoàn thành sớm.
-5. Nếu hết thời hạn mà điều kiện chưa đạt, Awaitility báo lỗi timeout để JUnit thất bại.
+1. `atMost(5 seconds)` sets a **deadline**, avoiding waiting forever.
+2. `pollInterval(50 ms)` selects the interval between checks.
+3. `until(...)` re-evaluates the condition on subsequent polls.
+4. When the condition returns `true`, the call completes early.
+5. If the deadline expires before the condition is met, Awaitility throws a timeout error so JUnit fails.
 
-Đây là **đoạn test body**, giả định `events` và `paymentStatus` đã được inject và `amount` đã chuẩn bị. Ở phần sau ta viết một bài `@ApplicationModuleTest` đầy đủ hơn.
+This is a **test body snippet**, assuming `events` and `paymentStatus` are injected and `amount` is prepared. In a later section we write a more complete `@ApplicationModuleTest`.
 
-Không cần tự viết vòng lặp vô hạn bằng `while (!condition)`; điều đó có thể tiêu hao CPU hoặc khiến CI treo khi listener không hoạt động.
+Avoid writing manual infinite loops with `while (!condition)`; that can burn CPU or hang CI when a listener does not run.
 
-## 6. `untilAsserted(...)`: chờ toàn bộ assertion cùng đúng
+## 6. `untilAsserted(...)`: Waiting Until All Assertions Pass Together
 
-Trong nhiều trường hợp, kiểm tra mỗi `hasRequest(orderId)` quá yếu. Ta còn muốn xác nhận `amount`, `status` và correlation key.
+In many cases, checking only `hasRequest(orderId)` is too weak. We also want to verify `amount`, `status`, and correlation keys.
 
-Với một API đọc trạng thái trả về `Optional<PaymentView>`, có thể viết:
+With a status query API returning `Optional<PaymentView>`, we can write:
 
 ```java
 await()
@@ -168,25 +168,25 @@ await()
         });
 ```
 
-Đây là **ví dụ thích nghi theo domain**: `payments.findByOrderId` và `PaymentView` là những API minh họa, cần được cung cấp bởi ứng dụng của bạn. Awaitility lặp lại khối assertion đến khi thành công hoặc timeout.
+This is a **domain-adapted example**: `payments.findByOrderId` and `PaymentView` are illustrative APIs that must be provided by your application. Awaitility repeats the assertion block until it succeeds or times out.
 
-`untilAsserted(...)` có ích khi trạng thái thay đổi từng bước: lúc đầu chưa có record, sau đó có record nhưng status chưa đúng, cuối cùng đạt tất cả điều kiện.
+`untilAsserted(...)` is useful when state transitions in steps: initially no record exists, then the record exists without the final status, and finally all conditions pass.
 
-Tuy nhiên, đừng để một predicate khó đọc hoặc một khối assertion có tác dụng phụ làm thay đổi hệ thống. **Các lần poll chỉ nên quan sát trạng thái**, không được vô tình tạo thêm thanh toán, gửi lại message hoặc sửa dữ liệu.
+However, avoid unreadable predicates or assertion blocks with side effects that mutate the system. **Polling checks should only observe state**, never accidentally create extra payments, resend messages, or alter data.
 
-### `until` hay `untilAsserted`?
+### `until` or `untilAsserted`?
 
-- Dùng **`until`** khi điều kiện là biểu thức `boolean` dễ đọc: `repository.countByOrderId(orderId) == 1`.
-- Dùng **`untilAsserted`** khi cần nhiều assertion giàu thông báo lỗi: số lượng, trạng thái, số tiền, ID.
-- Tránh biến chờ điều kiện thành một bài test “đợi bất kỳ thứ gì xảy ra”; phải xác định **điều kiện chính xác**.
+- Use **`until`** when the condition is a clear `boolean` expression: `repository.countByOrderId(orderId) == 1`.
+- Use **`untilAsserted`** when you need multiple assertions with rich failure messages: counts, status, amounts, IDs.
+- Avoid turning conditional waiting into a test that “waits for anything to happen”; specify the **exact condition**.
 
-Nếu trạng thái là tập hợp nhiều record, nhớ lọc theo `orderId`/`eventId` của bài test để không vô tình khớp dữ liệu của test khác.
+If state consists of a collection of records, remember to filter by the test's `orderId`/`eventId` so you do not accidentally match data from another test.
 
-## 7. Ví dụ Spring Modulith: một listener xử lý bất đồng bộ
+## 7. Spring Modulith Example: An Asynchronous Listener
 
-Ta xây dựng một ví dụ đơn giản để thấy Awaitility hoạt động cùng `@ApplicationModuleTest`.
+Let us build a simple example showing Awaitility working alongside `@ApplicationModuleTest`.
 
-Sơ đồ package:
+Package layout:
 
 ```text
 com.acme.shop
@@ -201,7 +201,7 @@ com.acme.shop
         └── AsyncEventsConfiguration.java
 ```
 
-Event công khai của module `ordering`:
+Public event of the `ordering` module:
 
 ```java
 // com/acme/shop/ordering/OrderPlaced.java
@@ -214,7 +214,7 @@ public record OrderPlaced(UUID orderId, BigDecimal amount) {
 }
 ```
 
-API đọc công khai do `payment` sở hữu:
+Public read API owned by `payment`:
 
 ```java
 // com/acme/shop/payment/PaymentStatusQuery.java
@@ -227,7 +227,7 @@ public interface PaymentStatusQuery {
 }
 ```
 
-Một implementation **chỉ dành cho minh họa điều kiện chờ**, dùng cấu trúc dữ liệu thread-safe:
+An implementation **solely for illustrating conditional waiting**, using a thread-safe data structure:
 
 ```java
 // com/acme/shop/payment/internal/PaymentRequests.java
@@ -255,9 +255,9 @@ class PaymentRequests implements PaymentStatusQuery {
 }
 ```
 
-`ConcurrentHashMap.newKeySet()` giúp truy cập trạng thái an toàn khi thread listener và thread test khác nhau. Trong hệ thống thật, dữ liệu thanh toán không nên chỉ được lưu trong bộ nhớ process; thay bằng repository/database và test transaction thích hợp.
+`ConcurrentHashMap.newKeySet()` keeps state access thread-safe when the listener thread and test thread differ. In a real system, payment data should not live only in process memory; replace it with repositories/databases and appropriate transaction tests.
 
-Listener bất đồng bộ của `payment`:
+Asynchronous listener of `payment`:
 
 ```java
 // com/acme/shop/payment/internal/PaymentOnOrderPlaced.java
@@ -291,7 +291,7 @@ class PaymentOnOrderPlaced {
 }
 ```
 
-Để `@Async` có hiệu lực, cần bật hỗ trợ async trong Spring context:
+For `@Async` to take effect, enable async support in the Spring context:
 
 ```java
 // com/acme/shop/payment/internal/AsyncEventsConfiguration.java
@@ -306,13 +306,13 @@ class AsyncEventsConfiguration {
 }
 ```
 
-**Điều kiện quan trọng:** `@Async` chỉ hoạt động khi cơ chế proxy/task executor phù hợp đã được Spring cấu hình; đừng suy ra chỉ thêm annotation là mọi môi trường đã chạy bất đồng bộ. Bài `@ApplicationModuleTest` sẽ giúp phát hiện lỗi wiring hoặc cấu hình async, nhưng nếu chỉ quan sát kết quả cuối thì không tự chứng minh listener chạy trên một thread cụ thể.
+**Important condition:** `@Async` only works when Spring configures the appropriate proxy/task executor mechanism; do not assume merely adding the annotation guarantees asynchronous execution in every environment. `@ApplicationModuleTest` helps catch wiring or async configuration bugs, though observing only the final outcome does not by itself prove the listener ran on a specific thread.
 
-Ví dụ trên cố ý không thêm `Thread.sleep` vào listener. Một bài test bất đồng bộ tốt nên ổn định dù listener xử lý nhanh, chứ không cần thêm độ trễ giả để chứng minh Awaitility có khả năng poll.
+The example intentionally omits `Thread.sleep` inside the listener. A good async test should remain stable even when the listener finishes fast, without injecting artificial delays just to prove Awaitility can poll.
 
-## 8. Bài `@ApplicationModuleTest` dùng Awaitility để đợi trạng thái
+## 8. `@ApplicationModuleTest` Using Awaitility to Wait for State
 
-Đặt bài test tại package gốc của module `payment`:
+Place the test in the root package of the `payment` module:
 
 ```java
 // src/test/java/com/acme/shop/payment/PaymentAsyncEventTests.java
@@ -357,25 +357,25 @@ class PaymentAsyncEventTests {
 }
 ```
 
-Bài test kiểm chứng một luồng end-to-end nhỏ **bên trong Spring context của module payment**:
+The test verifies a small end-to-end flow **inside the Spring context of the payment module**:
 
-- Listener được tạo như bean, vì test không gọi thủ công `new PaymentOnOrderPlaced(...)`.
-- Event thực sự được publish qua `ApplicationEventPublisher`.
-- Kết quả quan sát được là trạng thái do listener tạo ra, không phải event đầu vào mà test tự phát.
-- Test không phụ thuộc một khoảng ngủ cố định; nếu listener xử lý sớm, phép chờ kết thúc sớm.
-- Nếu bean listener thiếu hoặc không được kích hoạt, điều kiện không đạt và test timeout.
+- The listener is instantiated as a bean, since the test never manually calls `new PaymentOnOrderPlaced(...)`.
+- The event is genuinely published via `ApplicationEventPublisher`.
+- The observed outcome is state created by the listener, not the input event published by the test itself.
+- The test does not rely on a fixed sleep; if the listener finishes early, waiting finishes early.
+- If the listener bean is missing or untriggered, the condition is not met and the test times out.
 
-**Giới hạn:** trạng thái đang dùng bộ nhớ, chưa chứng minh persistence, rollback hoặc broker. Khi dùng database, thay `PaymentStatusQuery` bằng API truy vấn phù hợp và bổ sung integration test.
+**Limitation:** state is in-memory, so persistence, rollbacks, and brokers are not proven yet. When using a database, replace `PaymentStatusQuery` with an appropriate query API and add integration tests.
 
-### Vì sao không kiểm tra thread ID để khẳng định async?
+### Why Not Assert Thread IDs to Verify Async Execution?
 
-Trong một số test, mục tiêu là **hành vi sau khi event được xử lý**, không phải test implementation của `@Async`. Việc hardcode “thread ID phải khác” có thể gây coupling với cách cấu hình task executor. Nếu yêu cầu thực sự là listener **không chặn publisher**, hãy viết một bài test riêng đo hoặc điều phối bằng tín hiệu đồng bộ có kiểm soát, tránh kiểm tra timing mong manh.
+In many tests, the goal is **behavior after the event is processed**, not testing the `@Async` implementation detail. Hardcoding “thread ID must differ” can couple tests to task executor configuration. If the requirement is genuinely that the listener **must not block the publisher**, write a dedicated test measuring or coordinating with controlled synchronization signals, avoiding fragile timing checks.
 
-## 9. `Scenario` của Spring Modulith: chờ event đầu ra
+## 9. Spring Modulith `Scenario`: Waiting for an Output Event
 
-Nếu listener **phát một event kết quả** như `PaymentRequested`, `Scenario` có thể diễn đạt test rõ hơn việc tự thiết lập Awaitility.
+If a listener **publishes an outcome event** such as `PaymentRequested`, `Scenario` can express the test more clearly than setting up Awaitility manually.
 
-Giả sử module `payment` công bố:
+Suppose the `payment` module exposes:
 
 ```java
 // com/acme/shop/payment/PaymentRequested.java
@@ -387,7 +387,7 @@ public record PaymentRequested(UUID orderId) {
 }
 ```
 
-Khi listener được thiết kế phát `PaymentRequested` sau xử lý, có thể viết **test minh họa cho một biến thể của listener**:
+When the listener is designed to emit `PaymentRequested` after processing, you can write an **illustrative test for that listener variant**:
 
 ```java
 package com.acme.shop.payment;
@@ -416,13 +416,13 @@ class PaymentEventScenarioTests {
 }
 ```
 
-**Lưu ý về tính nhất quán ví dụ:** listener ở mục 7 chỉ ghi trạng thái trong `PaymentRequests`, **chưa publish `PaymentRequested`**. Test `PaymentEventScenarioTests` vì thế chỉ áp dụng khi ứng dụng đã bổ sung việc phát event kết quả; không được chạy nguyên xi với implementation mục 7 rồi kỳ vọng test đạt.
+**Note on example consistency:** the listener in section 7 only records state in `PaymentRequests` and **does not yet publish `PaymentRequested`**. Therefore, `PaymentEventScenarioTests` applies only after the application adds emission of the outcome event; do not run it verbatim against section 7's implementation expecting it to pass.
 
-Bài test `Scenario` hữu ích khi kết quả quan sát chính là **một event khác**. Với trạng thái database hoặc cờ nghiệp vụ, Awaitility và test truy vấn trạng thái thường dễ đọc hơn.
+`Scenario` tests are useful when the main observable outcome is **another event**. For database state or business flags, Awaitility and state-query tests are often easier to read.
 
-### Tránh test tự quan sát stimulus
+### Avoid Tests That Observe Their Own Stimulus
 
-Một test yếu:
+A weak test:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, amount))
@@ -430,16 +430,16 @@ scenario.publish(new OrderPlaced(orderId, amount))
         .toArrive();
 ```
 
-Test này có thể chỉ thấy **`OrderPlaced` do chính nó publish**, mà không chứng minh consumer đã thực hiện gì. Hãy chờ **event đầu ra**, hoặc trạng thái nghiệp vụ mà listener thay đổi.
+This test can merely observe **`OrderPlaced` published by itself**, without proving the consumer did anything. Wait for the **output event**, or the business state modified by the listener.
 
-## 10. `Scenario.stimulate(...)`: chờ kết quả từ hành vi thật
+## 10. `Scenario.stimulate(...)`: Waiting for Outcomes from Real Behavior
 
-`Scenario.publish(...)` phù hợp để **cô lập consumer**: tạo sự kiện đầu vào trực tiếp, không cần chạy toàn bộ luồng `ordering`.
+`Scenario.publish(...)` fits **isolating a consumer**: injecting the input event directly without running the full `ordering` flow.
 
-Khi cần kiểm chứng phía **publisher**, stimulus nên là hành vi nghiệp vụ thật. Ví dụ module `ordering` có `OrderApplicationService.confirm(...)` phát `OrderPlaced`:
+When verifying the **publisher** side, the stimulus should be real business behavior. For example, if the `ordering` module has `OrderApplicationService.confirm(...)` emitting `OrderPlaced`:
 
 ```java
-// Ví dụ test publisher: giả định đã có OrderApplicationService.
+// Publisher test example: assumes OrderApplicationService exists.
 scenario.stimulate(
             () -> orders.confirm(orderId, amount)
         )
@@ -448,22 +448,22 @@ scenario.stimulate(
         .toArrive();
 ```
 
-Tùy phiên bản Spring Modulith, `Scenario` có các cách hỗ trợ quan sát event hoặc trạng thái. Hãy dùng API tương ứng với phiên bản dự án và lựa chọn **stimulus phản ánh điều cần chứng minh**:
+Depending on the Spring Modulith version, `Scenario` supports ways to observe events or state. Use the API matching your project's version and pick a **stimulus reflecting what must be proven**:
 
-| Mục đích | Stimulus | Điều chờ |
+| Purpose | Stimulus | What to Wait For |
 | --- | --- | --- |
-| Consumer xử lý `OrderPlaced` | Publish `OrderPlaced` | `PaymentRequested` hoặc trạng thái payment |
-| Publisher phát `OrderPlaced` | Gọi `orders.confirm(...)` | `OrderPlaced` được tạo từ use case |
-| Listener ghi database | Publish event qua Spring context | Payment request được lưu và commit |
-| Consumer Kafka nhận message | Gửi message qua broker thật | Business effect/record được consumer ghi nhận |
+| Consumer handles `OrderPlaced` | Publish `OrderPlaced` | `PaymentRequested` or payment state |
+| Publisher emits `OrderPlaced` | Call `orders.confirm(...)` | `OrderPlaced` produced by the use case |
+| Listener writes to database | Publish event via Spring context | Payment request persisted and committed |
+| Kafka consumer receives message | Send message via real broker | Business effect/record persisted by consumer |
 
-**Awaitility và Scenario không phải hai phiên bản của cùng một API.** `Scenario` bao gồm bước điều khiển kịch bản Spring Modulith; Awaitility cung cấp điều kiện chờ tổng quát. Chọn công cụ theo kết quả muốn quan sát và mức tích hợp cần kiểm chứng.
+**Awaitility and Scenario are not two versions of the same API.** `Scenario` includes Spring Modulith scenario orchestration steps; Awaitility provides general conditional waiting. Pick the tool based on the outcome to observe and the integration level being tested.
 
-## 11. Timeout và polling: đặt thế nào cho đáng tin?
+## 11. Timeouts and Polling: How to Set Them Reliably?
 
-Không có một con số chung đúng cho mọi test. Với in-memory async listener, deadline vài giây thường đủ; với database/broker container mới khởi động, thời gian có thể lớn hơn. Quan trọng hơn con số là **lý do chọn** và **điều kiện thất bại có thể chẩn đoán**.
+There is no single magic number right for every test. For in-memory async listeners, a deadline of a few seconds is usually enough; for newly started database/broker containers, it may take longer. More important than the number itself is the **reason for choosing it** and **diagnosable failure conditions**.
 
-Ví dụ một cấu hình rõ ràng:
+Example of an explicit configuration:
 
 ```java
 await()
@@ -472,39 +472,39 @@ await()
         .atMost(Duration.ofSeconds(10))
         .untilAsserted(() ->
                 assertThat(paymentStatus.hasRequest(orderId))
-                        .as("Yêu cầu thanh toán cho đơn %s", orderId)
+                        .as("Payment request for order %s", orderId)
                         .isTrue());
 ```
 
-| Cấu hình | Tác động | Lưu ý |
+| Configuration | Effect | Notes |
 | --- | --- | --- |
-| `atMost(...)` | Deadline tối đa của phép chờ | Không bỏ qua; chờ vô hạn làm CI treo |
-| `pollInterval(...)` | Khoảng giữa các lần quan sát | Poll quá dày có thể tốn CPU/DB |
-| `pollDelay(...)` | Thời gian trước lần kiểm tra đầu | Thường không cần đặt trễ lớn |
-| `until(...)` | Dừng khi predicate trả true | Predicate nên ít tác dụng phụ |
-| `untilAsserted(...)` | Dừng khi khối assertion không còn fail | Dùng để kiểm tra nhiều thuộc tính |
-| Correlation key | Chỉ nhận đúng sự kiện/record của test | Tránh xanh giả do dữ liệu cũ hoặc test khác |
+| `atMost(...)` | Maximum wait deadline | Never omit; infinite waiting hangs CI |
+| `pollInterval(...)` | Interval between checks | Polling too aggressively wastes CPU/DB |
+| `pollDelay(...)` | Delay before the first check | Usually no large delay is needed |
+| `until(...)` | Stops when predicate returns true | Predicate should be side-effect-free |
+| `untilAsserted(...)` | Stops when assertion block no longer fails | Useful for checking multiple attributes |
+| Correlation key | Accepts only events/records belonging to this test | Prevents false greens from old data or other tests |
 
-Một ngưỡng `atMost(30 seconds)` không tự tốt hơn `atMost(5 seconds)`. Khi test thường phải dùng gần hết 30 giây mới đạt, có thể tồn tại vấn đề hiệu năng, transaction, scheduling hoặc readiness cần giải quyết.
+An `atMost(30 seconds)` threshold is not inherently better than `atMost(5 seconds)`. When a test routinely takes nearly 30 seconds to pass, there may be a performance, transaction, scheduling, or readiness issue that needs addressing.
 
-### Polling database cần lưu ý gì?
+### What to Watch Out for When Polling a Database?
 
-Một predicate như `repository.findByOrderId(orderId)` có thể truy vấn database nhiều lần. Hãy dùng index/correlation ID phù hợp, chọn interval hợp lý và đảm bảo mỗi lần đọc nhìn thấy **trạng thái đã commit** theo isolation thực tế.
+A predicate like `repository.findByOrderId(orderId)` may query the database many times. Use appropriate indexes/correlation IDs, choose a sensible interval, and ensure each read sees **committed state** under actual isolation levels.
 
-Không nên đặt thao tác ghi vào polling lambda:
+Never put write operations inside a polling lambda:
 
 ```java
-// Sai ý tưởng: mỗi lần poll lại tạo thêm yêu cầu thanh toán.
+// Bad idea: every poll creates another payment request.
 await().until(() -> paymentService.requestPayment(orderId));
 ```
 
-Điều kiện chờ phải **quan sát**, không gây side effect hoặc kích hoạt lại nghiệp vụ.
+Wait conditions must **observe**, never cause side effects or re-trigger business logic.
 
-## 12. Transaction: `AFTER_COMMIT` phải có commit thật
+## 12. Transactions: `AFTER_COMMIT` Requires a Real Commit
 
-Một listener dùng `@TransactionalEventListener(phase = AFTER_COMMIT)` chỉ chạy khi có transaction liên quan **commit thành công**, theo cấu hình mặc định.
+A listener using `@TransactionalEventListener(phase = AFTER_COMMIT)` runs only when an associated transaction **commits successfully**, under default configuration.
 
-Ví dụ annotation:
+Annotation example:
 
 ```java
 import org.springframework.transaction.event.TransactionPhase;
@@ -512,21 +512,21 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
 void on(OrderPlaced event) {
-    // Xử lý sau khi transaction publish event đã commit.
+    // Process after the event-publishing transaction has committed.
 }
 ```
 
-Đây là **đoạn minh họa thay thế listener** chứ không phải annotation thêm vào test in-memory ở mục 8. Khi listener làm việc sau commit, test publish sự kiện ngoài transaction có thể **không kích hoạt listener**; việc tăng `atMost` lên vài phút cũng không giải quyết được.
+This is an **illustrative listener replacement**, not an annotation to paste onto the in-memory test in section 8. When a listener executes after commit, tests publishing events outside a transaction may **never trigger the listener**; raising `atMost` to several minutes will not solve it.
 
-Một cách kích hoạt commit rõ ràng trong integration test có transaction manager:
+A clear way to trigger a commit in an integration test with a transaction manager:
 
 ```java
-// Bên trong test có transactionManager và events được inject.
+// Inside a test with transactionManager and events injected.
 TransactionTemplate template = new TransactionTemplate(transactionManager);
 
 template.executeWithoutResult(status -> {
     events.publishEvent(new OrderPlaced(orderId, amount));
-}); // Transaction do template điều khiển được commit khi callback thành công.
+}); // Transaction managed by template commits when the callback succeeds.
 
 await()
         .atMost(Duration.ofSeconds(5))
@@ -534,43 +534,43 @@ await()
                 assertThat(paymentStatus.hasRequest(orderId)).isTrue());
 ```
 
-`TransactionTemplate` thuộc `org.springframework.transaction.support.TransactionTemplate`. Ví dụ giả định Spring context có `PlatformTransactionManager` phù hợp. Nếu test bị bọc trong một **outer transaction** của `@Transactional`, cấu hình propagation có thể khiến ý định “commit” chưa thật sự diễn ra theo cách bạn nghĩ; cần xem lại ranh giới transaction.
+`TransactionTemplate` belongs to `org.springframework.transaction.support.TransactionTemplate`. The example assumes the Spring context has an appropriate `PlatformTransactionManager`. If the test is wrapped in an **outer `@Transactional` transaction**, propagation settings may prevent the intended “commit” from happening as expected; review transaction boundaries.
 
-Đối với bài test `AFTER_COMMIT`, nên kiểm tra **cả ca commit** lẫn **ca rollback**. Tuy nhiên, việc không thấy kết quả trong một khoảng thời gian ngắn **không đủ để chứng minh tuyệt đối rằng hành vi sẽ không bao giờ xảy ra**.
+For `AFTER_COMMIT` tests, test **both commit cases** and **rollback cases**. However, observing no outcome over a short period **is not absolute proof that the behavior will never occur**.
 
-### Transaction đọc cũng ảnh hưởng polling
+### Read Transactions Also Affect Polling
 
-Nếu thread test giữ một transaction có snapshot cũ, các lần truy vấn trong cùng transaction có thể không thấy dữ liệu đã commit từ thread listener. Khi cần xác nhận persistence bất đồng bộ, hãy dùng một API truy vấn chạy ở **transaction đọc mới** hoặc cấu hình isolation phù hợp, thay vì cứ tăng timeout.
+If the test thread holds a transaction with an old snapshot, queries within that same transaction may fail to see data committed by the listener thread. When verifying asynchronous persistence, use a query API running in a **fresh read transaction** or configure appropriate isolation, rather than repeatedly increasing timeouts.
 
-## 13. Message broker: chờ consumer hoàn thành, không chỉ chờ producer gửi
+## 13. Message Brokers: Wait for Consumer Completion, Not Just Producer Send
 
-Với Kafka/RabbitMQ, có ít nhất ba mốc khác nhau:
+With Kafka/RabbitMQ, there are at least three distinct milestones:
 
-1. Producer gọi API gửi message.
-2. Broker xác nhận hoặc lưu bản ghi theo chính sách.
-3. Consumer nhận, xử lý và commit tác động nghiệp vụ.
+1. The producer invokes the message-sending API.
+2. The broker acknowledges or persists the record per policy.
+3. The consumer receives, processes, and commits the business effect.
 
-`KafkaTemplate.send(...)` hoàn thành **không chứng minh mốc 3**. Đó là lý do một broker integration test thường cần Awaitility hoặc cơ chế chờ trạng thái.
+`KafkaTemplate.send(...)` completing **does not prove milestone 3**. That is why broker integration tests commonly need Awaitility or a state-waiting mechanism.
 
 ```mermaid
 flowchart LR
-    TEST["Test gửi message"] --> SEND["KafkaTemplate.send(...)"]
+    TEST["Test sends message"] --> SEND["KafkaTemplate.send(...)"]
     SEND --> BROKER[("Kafka broker")]
-    BROKER --> CONSUMER["Consumer xử lý"]
-    CONSUMER --> STATE["Ghi business state"]
-    TEST -.->|"Awaitility poll theo orderId"| STATE
+    BROKER --> CONSUMER["Consumer processes"]
+    CONSUMER --> STATE["Persist business state"]
+    TEST -.->|"Awaitility polls by orderId"| STATE
 ```
 
-Ví dụ **test body minh họa** với Spring Boot integration test đã cấu hình Kafka và database:
+**Illustrative test body** example with a Spring Boot integration test configuring Kafka and a database:
 
 ```java
 var message = new PaymentRequestedMessage(eventId, orderId, amount);
 
-// Chờ producer gửi thành công, chưa phải chờ nghiệp vụ.
+// Wait for producer send success, not yet business completion.
 kafka.send("payment.requested.v1", orderId.toString(), message)
         .get(10, TimeUnit.SECONDS);
 
-// Chờ trạng thái sau khi consumer xử lý và transaction commit.
+// Wait for state after consumer processing and transaction commit.
 await()
         .atMost(Duration.ofSeconds(20))
         .pollInterval(Duration.ofMillis(200))
@@ -583,22 +583,22 @@ await()
         });
 ```
 
-`PaymentRequestedMessage`, `paymentQuery` và `PaymentView` ở đây là **hợp đồng minh họa**, không phải các lớp tích hợp mặc định của Spring Modulith. Test thật phải có serializer/deserializer, topic, group, broker container, repository và transaction được cấu hình phù hợp.
+`PaymentRequestedMessage`, `paymentQuery`, and `PaymentView` here are **illustrative contracts**, not default Spring Modulith integration classes. Real tests must properly configure serializers/deserializers, topics, groups, broker containers, repositories, and transactions.
 
-Nếu consumer bị lỗi deserialize hoặc subscribe nhầm topic, Awaitility timeout. Khi đó cần xem **consumer log, topic, group ID và error handler**, không chỉ nâng timeout.
+If the consumer hits a deserialization error or subscribes to the wrong topic, Awaitility times out. Inspect **consumer logs, topic, group ID, and error handlers**, rather than merely increasing timeouts.
 
-## 14. Điều kiện chờ phải có khả năng phân biệt dữ liệu của bài test
+## 14. Wait Conditions Must Distinguish This Test's Data
 
-Một lỗi hay gặp là chờ “bất kỳ payment request nào tồn tại”:
+A common mistake is waiting for “any payment request to exist”:
 
 ```java
-// Assertion yếu: có thể nhận nhầm dữ liệu cũ hoặc test khác.
+// Weak assertion: can falsely match old data or another test.
 await().until(() -> paymentQuery.count() > 0);
 ```
 
-Test sẽ xanh dù listener không xử lý event vừa phát, nếu database đã có record trước đó.
+The test will turn green even if the listener never processed the emitted event, provided the database already contained an earlier record.
 
-Thay bằng:
+Replace with:
 
 ```java
 UUID orderId = UUID.randomUUID();
@@ -608,23 +608,23 @@ await()
         .until(() -> paymentQuery.existsByOrderId(orderId));
 ```
 
-**Khóa tương quan** (`orderId`, `eventId`, correlation ID) là một phần của thiết kế bài test. Khi có nhiều event cùng lúc, một predicate dựa trên event type đơn thuần có thể nhận nhầm message của test khác.
+**Correlation keys** (`orderId`, `eventId`, correlation ID) are part of test design. When multiple events occur concurrently, a predicate checking event type alone can catch another test's message.
 
-Các biện pháp giảm nhiễu:
+Noise-reduction practices:
 
-- Tạo ID mới cho mỗi test.
-- Dùng database fixture và cleanup có kiểm soát.
-- Cô lập topic/consumer group trong broker integration test.
-- Chỉ quan sát record có đúng correlation key.
-- Nếu có xử lý lại sự kiện, kiểm tra `eventId` để phân biệt cùng event với một sự kiện mới cho cùng đơn hàng.
+- Generate fresh IDs for every test.
+- Use controlled database fixtures and cleanup.
+- Isolate topics/consumer groups in broker integration tests.
+- Observe only records matching the right correlation key.
+- When reprocessing events, check `eventId` to distinguish the same event from a new event for the same order.
 
-Đừng phụ thuộc vào thứ tự test hoặc vào dữ liệu còn sót từ một lần CI trước.
+Do not depend on test execution order or leftover data from a previous CI run.
 
-## 15. Chờ trạng thái ổn định và ca âm: `during(...)`, `atLeast(...)`
+## 15. Waiting for Stable State and Negative Cases: `during(...)`, `atLeast(...)`
 
-Đôi khi yêu cầu không chỉ là “điều kiện **đã từng** đúng” mà là “điều kiện **duy trì** đúng trong một khoảng quan sát”.
+Sometimes the requirement is not merely “the condition **was once** true” but “the condition **remains** true over an observation window”.
 
-Awaitility hỗ trợ cơ chế chờ liên tục trong một khoảng thời gian, ví dụ:
+Awaitility supports continuous waiting over a period, for example:
 
 ```java
 await()
@@ -633,91 +633,91 @@ await()
         .until(() -> paymentQuery.countByOrderId(orderId) == 1);
 ```
 
-Ví dụ này kiểm tra điều kiện `count == 1` duy trì trong khoảng quan sát mà Awaitility thực hiện. **Nó không chứng minh không bao giờ có bản ghi thứ hai sau khi test kết thúc.** Nếu cần bảo đảm chống xử lý trùng, phải có ràng buộc dữ liệu và test idempotency/concurrency phù hợp.
+This example verifies that `count == 1` holds throughout the observation window executed by Awaitility. **It does not prove a second record can never appear after the test finishes.** If duplicate prevention must be guaranteed, use database constraints and proper idempotency/concurrency tests.
 
-`atLeast(...)` có thể dùng trong những test muốn phát hiện điều kiện xảy ra **quá sớm** so với một giới hạn được đặc tả. Đây không phải cách chờ mặc định và thường không cần thiết cho test messaging.
+`atLeast(...)` can be used in tests meant to detect conditions happening **too early** relative to a specified bound. It is not the default wait style and is usually unnecessary for messaging tests.
 
-### Ca âm: “listener không nên hành động”
+### Negative Case: “The Listener Should Not Act”
 
-Giả sử event có amount bằng 0 nên listener phải bỏ qua. Đừng đơn giản chờ 100 ms, không thấy record rồi kết luận đã chứng minh không có tác dụng phụ.
+Suppose an event has amount 0 so the listener must ignore it. Do not simply wait 100 ms, see no record, and conclude you proved no side effects exist.
 
-Các cách kiểm tra đáng tin hơn:
+More reliable ways to test:
 
-1. **Unit test nhánh xử lý:** gọi listener trực tiếp với mock collaborator và `verifyNoInteractions(...)` khi dữ liệu không hợp lệ.
-2. **Kiểm tra trạng thái sau mốc hoàn tất rõ ràng:** nếu luồng có completion/ack/reconciliation, chỉ assert sau khi biết xử lý đã qua ranh giới đó.
-3. **Test transaction và dữ liệu:** xác nhận invariant bằng unique constraint, rollback rule hoặc truy vấn sau commit.
+1. **Unit test the branch:** call the listener directly with a mocked collaborator and `verifyNoInteractions(...)` on invalid input.
+2. **Check state after a clear completion milestone:** if the flow has completion/ack/reconciliation signals, assert only after knowing processing has crossed that boundary.
+3. **Transaction and data tests:** verify invariants using unique constraints, rollback rules, or post-commit queries.
 
-Với xử lý async không có tín hiệu hoàn tất, assertion “không có gì xảy ra” trong một thời hạn hữu hạn chỉ tạo **bằng chứng giới hạn theo khoảng quan sát**, không phải bảo đảm tuyệt đối.
+For async processing with no completion signal, a “nothing happened” assertion within a finite window provides only **evidence bounded by the observation window**, not an absolute guarantee.
 
-## 16. Những sai lầm khiến Awaitility test flaky hoặc xanh giả
+## 16. Mistakes That Make Awaitility Tests Flaky or False-Green
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `Thread.sleep(200)` rồi assert | Máy CI chậm dễ fail, máy nhanh đợi thừa | Awaitility/Scenario chờ điều kiện |
-| Chờ `count() > 0` | Dữ liệu của test khác có thể làm xanh giả | Lọc theo `orderId`/`eventId` riêng |
-| Poll bằng lệnh ghi | Một test có thể tạo nhiều side effect | Chỉ đọc trạng thái trong polling |
-| Timeout cực dài | Che lỗi listener không chạy, chậm CI | Deadline dựa trên rủi ro và log chẩn đoán |
-| Poll interval 1 ms vào DB | Tăng tải, nhiễu hoặc gây contention | Dùng interval hợp lý, truy vấn nhẹ |
-| Bắt mọi exception rồi trả true | Che lỗi serialization/database | Chỉ xử lý exception được mong đợi |
-| Test tự publish rồi chờ lại cùng event | Không chứng minh consumer đã chạy | Chờ event kết quả hoặc business state |
-| Chờ event trước khi transaction commit | Listener AFTER_COMMIT chưa được kích hoạt | Setup commit đúng ranh giới |
-| Đọc trong transaction snapshot cũ | Không thấy dữ liệu mới dù đã commit | Đọc ở transaction phù hợp |
-| Gửi Kafka xong coi nghiệp vụ hoàn tất | Consumer có thể chưa xử lý | Chờ hiệu ứng business sau consumer |
-| Dùng state không thread-safe | Test có thể quan sát bất nhất | Dùng thread-safe state hoặc DB |
-| Tắt test khó bằng `@Disabled` | CI xanh nhưng không kiểm chứng được | Sửa môi trường/luồng, giữ required check |
+| `Thread.sleep(200)` then assert | Slow CI fails easily; fast machines wait needlessly | Awaitility/Scenario conditional waiting |
+| Waiting for `count() > 0` | Data from other tests causes false greens | Filter by dedicated `orderId`/`eventId` |
+| Polling with a write command | One test creates multiple side effects | Only read state inside polling |
+| Extremely long timeout | Masks non-running listener bugs, slows CI | Risk-based deadline and diagnostic logs |
+| 1 ms DB poll interval | Increases load, noise, or contention | Use reasonable interval, lightweight query |
+| Catching all exceptions and returning true | Hides serialization/database errors | Handle only expected exceptions |
+| Test publishes and waits for same event | Does not prove consumer ran | Wait for output event or business state |
+| Waiting for event before transaction commit | `AFTER_COMMIT` listener has not triggered yet | Set up commit at the right boundary |
+| Reading in an old snapshot transaction | Fails to see newly committed data | Read in an appropriate transaction |
+| Treating Kafka send as business completion | Consumer may not have processed yet | Wait for business effect after consumer |
+| Using non-thread-safe state | Test observes inconsistent state | Use thread-safe state or DB |
+| Disabling hard tests with `@Disabled` | Green CI with zero verification | Fix environment/flow, keep required check |
 
-Trong Awaitility, có thể chủ động bỏ qua **những ngoại lệ tạm thời, được mong đợi** trong lúc hệ thống chưa sẵn sàng. Nhưng đừng dùng cơ chế bỏ qua mọi exception để che lỗi cấu hình, deserialization hoặc nghiệp vụ thật.
+In Awaitility, you can proactively ignore **expected transient exceptions** while the system is not ready yet. However, never use broad exception-ignoring to hide configuration, deserialization, or real business bugs.
 
-Ví dụ chỉ nên bỏ qua `NoSuchElementException` khi một API truy vấn được thiết kế ném exception đó trong lúc chưa có dữ liệu. Tốt hơn hết, nếu có thể, dùng API `Optional` hoặc `existsBy...` để biểu diễn “chưa thấy dữ liệu” một cách minh bạch.
+For example, only ignore `NoSuchElementException` when a query API is intentionally designed to throw it while data is absent. Better yet, if possible, use `Optional` or `existsBy...` APIs to represent “data not present yet” explicitly.
 
-## 17. Chẩn đoán khi `ConditionTimeoutException` xuất hiện
+## 17. Diagnosing When `ConditionTimeoutException` Occurs
 
-Khi Awaitility hết thời hạn chờ, nguyên nhân có thể nằm ở nhiều tầng. Hãy phân loại trước khi đổi timeout.
+When Awaitility times out, the root cause can lie in multiple layers. Categorize before changing timeouts.
 
 ```mermaid
 flowchart TD
-    TIMEOUT["Awaitility timeout"] --> B{"Listener là Spring bean?"}
-    B -->|"Không"| REGISTER["Kiểm tra component scan / module bootstrap"]
-    B -->|"Có"| T{"Transaction/time phase đúng?"}
-    T -->|"Không"| COMMIT["Kiểm tra AFTER_COMMIT và rollback"]
-    T -->|"Có"| M{"Event/message đến consumer?"}
-    M -->|"Không"| ROUTE["Kiểm tra publisher, broker, topic, group"]
-    M -->|"Có"| C{"Có exception trong xử lý?"}
-    C -->|"Có"| ERROR["Xem logs, retry, error handler"]
-    C -->|"Không"| QUERY["Kiểm tra predicate, correlation, read transaction"]
+    TIMEOUT["Awaitility timeout"] --> B{"Is listener a Spring bean?"}
+    B -->|"No"| REGISTER["Check component scan / module bootstrap"]
+    B -->|"Yes"| T{"Transaction/time phase right?"}
+    T -->|"No"| COMMIT["Check AFTER_COMMIT and rollback"]
+    T -->|"Yes"| M{"Did event/message reach consumer?"}
+    M -->|"No"| ROUTE["Check publisher, broker, topic, group"]
+    M -->|"Yes"| C{"Exception during processing?"}
+    C -->|"Yes"| ERROR["Inspect logs, retries, error handler"]
+    C -->|"No"| QUERY["Check predicate, correlation, read transaction"]
 ```
 
-Checklist thực hành:
+Practical checklist:
 
-1. **Bean/annotation:** listener có `@Component`, `@EventListener`/`@KafkaListener`, được bootstrap trong test?
-2. **Event thực sự phát chưa:** gọi use case thật hay chỉ mock một publisher?
-3. **Thời điểm:** xử lý đồng bộ, async hay after-commit? Test có commit không?
-4. **Broker:** topic, serializer, consumer group, partition assignment và error handler đã đúng?
-5. **Tác động:** listener đã xử lý nhưng database rollback hoặc chưa flush/commit?
-6. **Điều kiện chờ:** predicate có tham chiếu đúng `orderId`, số tiền, status không?
-7. **Test isolation:** message hoặc dữ liệu có bị test khác tiêu thụ/ghi đè?
-8. **Log lỗi nền:** exception trong executor/listener async có bị xử lý bằng error handler mà không tới thread JUnit?
+1. **Bean/annotation:** does the listener have `@Component`, `@EventListener`/`@KafkaListener`, and get bootstrapped in the test?
+2. **Was the event actually emitted:** did you call the real use case or only mock a publisher?
+3. **Timing:** is processing synchronous, async, or after-commit? Did the test commit?
+4. **Broker:** are topic, serializer, consumer group, partition assignment, and error handler right?
+5. **Effect:** did the listener run while the database rolled back or had not flushed/committed yet?
+6. **Wait condition:** does the predicate check the right `orderId`, amount, and status?
+7. **Test isolation:** was the message or data consumed/overwritten by another test?
+8. **Background error logs:** was an exception inside an async executor/listener swallowed by an error handler without reaching the JUnit thread?
 
-**`ConditionTimeoutException` chỉ nói điều kiện chưa đạt trong thời hạn**, không tự chỉ ra nguyên nhân. Đọc log Spring, broker, database và thông báo assertion đi kèm để tìm đúng tầng lỗi.
+**`ConditionTimeoutException` only states the condition was not satisfied within the deadline**, not the root cause. Read Spring, broker, and database logs along with the accompanying assertion message to locate the right layer.
 
-### Đừng lạm dụng việc bỏ qua exception trong Awaitility
+### Do Not Overuse Ignoring Exceptions in Awaitility
 
-Khi gọi `untilAsserted(...)`, Awaitility sẽ lặp lại các assertion chưa thành công theo cơ chế của nó. Nhưng nếu API truy vấn ném lỗi connection refused hoặc schema missing, cần xác định đây là trạng thái **tạm thời dự kiến** hay lỗi cấu hình. Không nên làm nó biến mất chỉ bằng một `ignoreExceptions()` rộng rồi để bài test chờ đến timeout.
+When calling `untilAsserted(...)`, Awaitility retries failed assertions automatically. However, if a query API throws connection refused or schema missing, determine whether it is an **expected transient state** or a configuration error. Do not silence it with a broad `ignoreExceptions()` and let the test wait until timeout.
 
-## 18. Mối quan hệ giữa `verify()`, `@ApplicationModuleTest` và Awaitility
+## 18. Relationship Between `verify()`, `@ApplicationModuleTest`, and Awaitility
 
-Ba công cụ giải quyết ba khía cạnh khác nhau:
+Three tools address three different aspects:
 
-| Công cụ | Câu hỏi | Có cần đợi kết quả async? |
+| Tool | Question | Need to Wait for Async Outcomes? |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Có chu kỳ module, truy cập API nội bộ hoặc phụ thuộc ngoài giới hạn không? | Thông thường không; phân tích kiến trúc tĩnh |
-| `@ApplicationModuleTest` | Các bean và hành vi trong phạm vi module có chạy đúng? | Có thể, nếu listener/event xử lý sau |
-| `Scenario` | Stimulus có tạo event/trạng thái mong đợi không? | Có cơ chế chờ theo kịch bản |
-| `Awaitility` | Một điều kiện quan sát cụ thể cuối cùng có đúng không? | Chính là chức năng chính |
-| Broker/database integration test | Message và dữ liệu có đi qua hạ tầng thật? | Thường cần chờ consumer/commit |
-| CI required check | Test có chạy và làm build thất bại khi điều kiện không đạt? | Phải cấu hình job và runtime phù hợp |
+| `ApplicationModules.verify()` | Are there module cycles, internal API accesses, or out-of-bounds dependencies? | Typically no; static architectural analysis |
+| `@ApplicationModuleTest` | Do beans and behavior inside module scope run properly? | Possibly, if listeners/events execute asynchronously |
+| `Scenario` | Does the stimulus produce the expected event/state? | Has scenario-based waiting mechanisms |
+| `Awaitility` | Does a specific observable condition eventually become true? | This is its primary function |
+| Broker/database integration test | Do messages and data traverse real infrastructure? | Usually must wait for consumer/commit |
+| CI required check | Do tests run and fail the build when conditions are unmet? | Job and runtime must be properly configured |
 
-Ví dụ test kiến trúc:
+Architecture test example:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -735,28 +735,28 @@ class ModuleArchitectureTests {
 }
 ```
 
-Ở ví dụ, `payment.internal.PaymentOnOrderPlaced` tham chiếu `ordering.OrderPlaced`. Spring Modulith có thể nhận diện cạnh **`payment → ordering`**; kiểm tra rằng kiểu event thuộc API được xuất bản, phụ thuộc được phép nếu có `allowedDependencies`, và đồ thị không có vòng.
+In the example, `payment.internal.PaymentOnOrderPlaced` references `ordering.OrderPlaced`. Spring Modulith can detect the **`payment → ordering`** edge; checking that the event type belongs to the exposed API, the dependency is allowed under `allowedDependencies` if configured, and the graph has no cycles.
 
-Tuy nhiên, `verify()` **không chuyển event**, không khởi động executor và không chờ database. Đó là trách nhiệm của module/event/integration test. Một test async xanh cũng không chứng minh đồ thị module tuân thủ kiến trúc; cần cả hai lớp kiểm chứng.
+However, `verify()` **does not dispatch events**, start executors, or wait on databases. That is the job of module/event/integration tests. Nor does a green async test prove the module graph obeys architectural rules; both verification layers are needed.
 
-## 19. Chiến lược CI cho test async đáng tin
+## 19. CI Strategy for Reliable Async Tests
 
-Cần hai điều kiện để test async có giá trị: **kết quả có thể lặp lại** và **lỗi làm pipeline không đạt**.
+Two conditions make async tests valuable: **repeatable results** and **failures causing the pipeline to fail**.
 
 ```mermaid
 flowchart LR
     PR["Pull request"] --> ARCH["JUnit: ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Không merge"]
+    ARCH -->|"Fail"| BLOCK["Do not merge"]
     ARCH -->|"Pass"| MOD["Module/Scenario tests"]
     MOD -->|"Fail / timeout"| BLOCK
     MOD -->|"Pass"| DB["DB/event transaction tests"]
     DB -->|"Fail / timeout"| BLOCK
     DB -->|"Pass"| BROKER["Broker integration tests"]
     BROKER -->|"Fail / timeout"| BLOCK
-    BROKER -->|"Pass"| PASS["Các required checks đạt"]
+    BROKER -->|"Pass"| PASS["Required checks passed"]
 ```
 
-Lệnh build thường dùng:
+Common build commands:
 
 ```bash
 # Maven Wrapper
@@ -766,77 +766,77 @@ Lệnh build thường dùng:
 ./gradlew test
 ```
 
-Với broker integration test, runner cần Docker/Testcontainers hoặc hạ tầng broker thử nghiệm. Những test này thường lâu hơn nên có thể nằm trong job riêng, nhưng job cần được cấu hình là **required check** nếu đây là điều kiện chất lượng bắt buộc.
+For broker integration tests, runners need Docker/Testcontainers or a test broker infrastructure. Because those tests take longer, they can run in a separate job, yet that job should be configured as a **required check** if it is a mandatory quality gate.
 
-Các thực hành giúp giảm flaky:
+Practices that reduce flakiness:
 
-- Đặt ID mới cho mỗi event, dữ liệu và test.
-- Chờ theo **business condition**, không dùng sleep tùy tiện.
-- Không share Kafka consumer group giữa các test cạnh tranh.
-- Truy vấn database ở transaction phù hợp.
-- Tách timeout cho in-memory listener và broker integration test theo mức độ phức tạp.
-- Thu thập báo cáo JUnit, log listener và log broker khi timeout.
-- Không bật `continue-on-error: true` hoặc nuốt exception của Awaitility.
-- Kiểm tra lớp test thực sự được khám phá/chạy, không bị `@Disabled` hoặc skip.
+- Generate fresh IDs per event, record, and test.
+- Wait on **business conditions**, never arbitrary sleeps.
+- Do not share Kafka consumer groups across competing tests.
+- Query databases in an appropriate transaction.
+- Separate timeouts for in-memory listeners and broker integration tests according to complexity.
+- Collect JUnit reports, listener logs, and broker logs on timeout.
+- Never enable `continue-on-error: true` or swallow Awaitility exceptions.
+- Verify test classes are actually discovered and run, not `@Disabled` or skipped.
 
-**Mốc kiểm chứng quan trọng:** một bài test có điều kiện không bao giờ đúng phải **failed** khi hết hạn. Nếu build vẫn xanh, cần xem test có chạy, exception có bị nuốt hoặc job CI có được phép bỏ qua lỗi không.
+**Key verification milestone:** a test whose condition never becomes true must **fail** upon timeout. If the build stays green, check whether the test actually ran, exceptions were swallowed, or the CI job is allowed to ignore failures.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-**Tình huống:** `ordering` phát `OrderPlaced(orderId, 125000)`. Listener `payment` chạy async và ghi payment request. Bài test có thể truy vấn `PaymentStatusQuery` hoặc database.
+**Scenario:** `ordering` publishes `OrderPlaced(orderId, 125000)`. The `payment` listener runs asynchronously and records a payment request. The test can query `PaymentStatusQuery` or the database.
 
-**Câu 1.** Vì sao `Thread.sleep(500)` trước assertion là cách không đáng tin?
+**Question 1.** Why is `Thread.sleep(500)` before an assertion unreliable?
 
-**Đáp án:** Không có quan hệ tất yếu giữa 500 ms và lúc listener hoàn thành. Máy nhanh sẽ chờ thừa, máy CI chậm có thể kiểm tra quá sớm. Nên chờ trạng thái có deadline.
+**Answer:** There is no guaranteed relationship between 500 ms and when the listener finishes. Fast machines wait needlessly; slow CI machines may assert too early. Wait for state with a deadline instead.
 
-**Câu 2.** Khi nào dùng `await().until(...)` và khi nào dùng `untilAsserted(...)`?
+**Question 2.** When should you use `await().until(...)` vs. `untilAsserted(...)`?
 
-**Đáp án:** `until` phù hợp một biểu thức boolean; `untilAsserted` phù hợp nhiều assertion về kết quả như số tiền, trạng thái và ID.
+**Answer:** `until` fits a single boolean expression; `untilAsserted` fits multiple assertions on outcomes such as amount, status, and ID.
 
-**Câu 3.** Test publish `OrderPlaced` rồi chờ chính `OrderPlaced` có kiểm chứng được listener không?
+**Question 3.** Does a test that publishes `OrderPlaced` and waits for `OrderPlaced` itself verify the listener?
 
-**Đáp án:** Chưa chắc. Có thể chỉ quan sát lại event do test tự publish. Cần chờ `PaymentRequested` từ listener hoặc trạng thái mà listener tạo ra.
+**Answer:** Not necessarily. It may simply observe the event the test itself published. Wait for `PaymentRequested` from the listener or the state created by the listener.
 
-**Câu 4.** `@TransactionalEventListener(AFTER_COMMIT)` không chạy khi publish ngoài transaction. Tăng timeout có giúp không?
+**Question 4.** `@TransactionalEventListener(AFTER_COMMIT)` does not run when published outside a transaction. Will increasing the timeout help?
 
-**Đáp án:** Không. Cần phát event trong transaction thật sự commit hoặc cấu hình khác có chủ đích; timeout không tạo ra commit.
+**Answer:** No. You must emit the event inside a transaction that genuinely commits or intentionally configure fallback behavior; a timeout does not create a commit.
 
-**Câu 5.** `KafkaTemplate.send(...).get(...)` trả thành công. Có thể khẳng định consumer đã cập nhật DB không?
+**Question 5.** `KafkaTemplate.send(...).get(...)` returns success. Can you claim the consumer updated the DB?
 
-**Đáp án:** Không. Nó xác nhận mức producer/broker theo send result, chưa xác nhận consumer business effect. Cần chờ trạng thái DB hoặc output của consumer.
+**Answer:** No. It confirms at the producer/broker send-result level, not the consumer business effect. Wait for DB state or consumer output.
 
-**Câu 6.** Vì sao nên dùng `orderId` riêng khi polling database?
+**Question 6.** Why use a unique `orderId` when polling the database?
 
-**Đáp án:** Tránh việc dữ liệu từ lần test trước hoặc test song song khiến assertion xanh giả.
+**Answer:** To avoid data from previous runs or parallel tests turning assertions falsely green.
 
-**Câu 7.** Muốn chứng minh listener không tạo record khi amount bằng 0, chỉ chờ 200 ms rồi thấy DB rỗng có đủ không?
+**Question 7.** To prove a listener creates no record when amount is 0, is waiting 200 ms and seeing an empty DB enough?
 
-**Đáp án:** Chưa đủ để chứng minh không bao giờ có record. Nên unit test nhánh với `verifyNoInteractions` và kiểm tra invariant/trạng thái sau một mốc xử lý được xác định rõ khi cần.
+**Answer:** Not enough to prove a record can never appear. Unit test the branch with `verifyNoInteractions` and check invariants/state after a well-defined processing milestone when needed.
 
-**Câu 8.** Test Awaitility thường timeout trên CI nhưng qua ở local. Những nguyên nhân nên kiểm tra?
+**Question 8.** An Awaitility test frequently times out on CI while passing locally. What causes should you inspect?
 
-**Đáp án:** Listener không được bootstrap, khác biệt transaction, broker chưa sẵn sàng, group cạnh tranh, truy vấn snapshot cũ, lỗi async không truyền đến JUnit, correlation sai hoặc deadline không phù hợp.
+**Answer:** Listener not bootstrapped, transaction differences, broker not ready, competing consumer groups, querying an old snapshot, async errors not propagated to JUnit, wrong correlation, or an unsuitable deadline.
 
-**Câu 9.** `ApplicationModules.verify()` đạt có thay thế `@ApplicationModuleTest` dùng Awaitility không?
+**Question 9.** Does a passing `ApplicationModules.verify()` replace `@ApplicationModuleTest` using Awaitility?
 
-**Đáp án:** Không. `verify()` kiểm chứng kiến trúc tĩnh; test Awaitility/module kiểm chứng hành vi event và trạng thái runtime.
+**Answer:** No. `verify()` checks static architecture; Awaitility/module tests check runtime event behavior and state.
 
-**Câu 10.** `Awaitility` có tự làm mọi bài test bất đồng bộ thành deterministic không?
+**Question 10.** Does `Awaitility` automatically make every async test deterministic?
 
-**Đáp án:** Không. Kết quả còn phụ thuộc vào điều kiện quan sát đúng, dữ liệu cô lập, transaction, cấu hình listener, broker và giới hạn thời gian phù hợp. Awaitility chỉ giúp diễn đạt polling có deadline.
+**Answer:** No. Reliability also depends on accurate observable conditions, isolated data, transactions, listener configuration, brokers, and sensible deadlines. Awaitility only expresses polling with a deadline.
 
-## 21. Checklist trước khi merge một bài messaging test có chờ điều kiện
+## 21. Pre-Merge Checklist for Conditional-Wait Messaging Tests
 
-- **Chọn stimulus:** event đầu vào cho consumer hoặc lệnh nghiệp vụ thật cho publisher.
-- **Chọn observable:** event kết quả, business state đã commit hoặc tác động có ý nghĩa.
-- **Correlation:** `orderId`/`eventId` của test phải riêng và có trong predicate.
-- **Deadline:** mọi phép chờ có `atMost` hoặc cơ chế timeout tương đương.
-- **Polling:** interval đủ nhẹ cho database/broker, không gây side effect.
-- **Async:** executor/listener thật sự được đăng ký; không dùng `Thread.sleep` để chữa lỗi logic.
-- **Transaction:** phân biệt event thường và `@TransactionalEventListener(AFTER_COMMIT)`; tạo commit phù hợp khi cần.
-- **Broker:** producer send result không thay thế consumer outcome; test broker thật khi contract yêu cầu.
-- **Negative cases:** kiểm tra nhánh không hành động bằng unit/invariant test, hiểu giới hạn của việc “không thấy gì” trong một khoảng ngắn.
-- **Kiến trúc:** duy trì `ApplicationModules.verify()` để chặn vòng phụ thuộc và truy cập API nội bộ.
-- **CI:** test/module/DB/broker chạy thật, timeout hoặc assertion fail làm required check đỏ.
+- **Choose stimulus:** input event for consumers or real business command for publishers.
+- **Choose observable:** outcome event, committed business state, or meaningful effect.
+- **Correlation:** the test's `orderId`/`eventId` is unique and included in the predicate.
+- **Deadline:** every wait specifies `atMost` or an equivalent timeout mechanism.
+- **Polling:** interval is light enough on the database/broker and has no side effects.
+- **Async:** executor/listener is genuinely registered; never use `Thread.sleep` to mask logic bugs.
+- **Transactions:** distinguish standard events from `@TransactionalEventListener(AFTER_COMMIT)`; produce real commits when needed.
+- **Broker:** producer send results do not replace consumer outcomes; test against a real broker when contracts require it.
+- **Negative cases:** test non-acting branches with unit/invariant tests, understanding the limits of “nothing observed” over a short window.
+- **Architecture:** maintain `ApplicationModules.verify()` to block dependency cycles and internal API access.
+- **CI:** module/DB/broker tests genuinely run, and timeouts or assertion failures fail the required check.
 
-**Ghi nhớ:** Awaitility và cơ chế chờ điều kiện giúp bài test Spring Modulith **đợi đúng kết quả nghiệp vụ thay vì đoán thời gian**. Dùng `until(...)` cho predicate, `untilAsserted(...)` cho các assertion, và `Scenario` khi kích hoạt/chờ event trong phạm vi module. Chọn correlation ID, transaction và deadline rõ ràng; kết hợp `ApplicationModules.verify()`, `@ApplicationModuleTest`, kiểm thử database/broker và CI để bảo vệ đồng thời ranh giới kiến trúc lẫn hành vi messaging bất đồng bộ.
+**Key takeaway:** Awaitility and conditional waiting help Spring Modulith tests **wait for the right business outcome rather than guessing timing**. Use `until(...)` for predicates, `untilAsserted(...)` for assertions, and `Scenario` when triggering/waiting for events within a module. Choose explicit correlation IDs, transactions, and deadlines; combine `ApplicationModules.verify()`, `@ApplicationModuleTest`, database/broker tests, and CI to protect both architectural boundaries and asynchronous messaging behavior.

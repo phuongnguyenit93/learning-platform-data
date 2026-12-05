@@ -1,79 +1,79 @@
-# Lưu nguồn dữ liệu và thời điểm đọc để hỗ trợ kiểm chứng
+# Recording Data Sources and Retrieval Timestamps for Verification
 
-Kết quả một tool có thể đúng tại thời điểm truy vấn nhưng đã cũ khi người dùng đọc câu trả lời. Model cũng có thể diễn giải dữ liệu mà không giữ được thông tin nguồn nếu callback chỉ trả về một chuỗi hoặc một con số. Vì vậy, kết quả tool nên mang theo thông tin nguồn gốc và thời điểm ứng dụng lấy dữ liệu để người dùng, hệ thống và người kiểm tra có thể xác minh câu trả lời.
+A tool result may be accurate at query time yet already stale when the user reads the answer. The model can also interpret data without preserving source attribution if the callback returns only a plain string or number. Therefore, tool results should carry provenance and the timestamp when the application retrieved the data so users, systems, and auditors can verify the answer.
 
-Trong Spring AI, callback chịu trách nhiệm trả kết quả cho luồng tool calling. Ứng dụng quyết định cấu trúc kết quả đó, cách ghi nhận provenance và cách lưu audit. Một kết quả có thể gồm dữ liệu nghiệp vụ, mã bằng chứng, tên nguồn, thời điểm đọc, thời điểm nguồn cập nhật và trạng thái độ mới. Model có thể dùng các trường này để diễn giải kết quả; backend vẫn cần giữ bản ghi đáng tin cậy và ánh xạ mã bằng chứng sang nguồn đã được kiểm soát.
+In Spring AI, the callback is responsible for returning a result to the tool calling flow. The application decides how that result is structured, how provenance is recorded, and how auditing is stored. A result can contain business data, an evidence ID, source name, retrieval timestamp, source update timestamp, and freshness status. The model can use these fields when explaining results; the backend still needs to maintain trustworthy records and map evidence IDs to verified sources.
 
-## Sau bài học, bạn có thể
+## After this lesson, you will be able to
 
-- Phân biệt thời điểm ứng dụng đọc dữ liệu với thời điểm nguồn cập nhật hoặc công bố dữ liệu.
-- Thiết kế DTO kết quả tool có provenance và evidence ID.
-- Ghi nhận timestamp theo UTC bằng `Instant` và `Clock`.
-- Giữ thông tin nguồn khi một tool tổng hợp nhiều bản ghi hoặc nhiều dịch vụ.
-- Xử lý nguồn thiếu timestamp, dữ liệu cache và kết quả đã cũ.
-- Cung cấp bằng chứng cho model mà không để model tự tạo URL hoặc nguồn trích dẫn.
-- Lưu audit phục vụ kiểm chứng mà không ghi lộ dữ liệu nhạy cảm.
-- Kiểm thử thời điểm đọc, độ mới và ánh xạ bằng chứng.
+- Distinguish when the application read the data from when the source updated or published it.
+- Design tool result DTOs with provenance and evidence IDs.
+- Record UTC timestamps using `Instant` and `Clock`.
+- Preserve source attribution when a tool aggregates multiple records or services.
+- Handle sources lacking timestamps, cached data, and stale results.
+- Provide evidence to the model without letting the model fabricate URLs or citations.
+- Store audit records for verification without leaking sensitive data.
+- Test retrieval timestamps, freshness, and evidence mapping.
 
-## Vì sao kết quả tool cần provenance?
+## Why do tool results need provenance?
 
-Giả sử người dùng hỏi: “Đơn hàng DH-1024 hiện đang ở đâu?”. Tool truy vấn dịch vụ vận chuyển và trả về trạng thái `IN_TRANSIT`. Chỉ có trạng thái này thì chưa đủ để xác định:
+Suppose a user asks: "Where is order DH-1024 right now?". The tool queries the shipping service and returns status `IN_TRANSIT`. That status alone is insufficient to determine:
 
-- Dữ liệu đến từ hệ thống vận chuyển nào?
-- Ứng dụng đọc trạng thái lúc mấy giờ?
-- Nguồn đã cập nhật trạng thái lần cuối khi nào?
-- Dữ liệu được đọc trực tiếp hay lấy từ cache?
-- Có mã tham chiếu nào để kiểm tra lại bản ghi gốc?
-- Kết quả có đủ mới để đưa ra câu trả lời “hiện tại” không?
+- Which shipping system did the data come from?
+- What time did the application read the status?
+- When did the source last update that status?
+- Was the data read live or served from a cache?
+- Is there a reference ID to inspect the original record?
+- Is the result fresh enough to give a "current" answer?
 
-Provenance (thông tin nguồn gốc) trả lời những câu hỏi này. Nó giúp phân biệt nội dung nghiệp vụ với bằng chứng về nơi và thời điểm nội dung được lấy.
+Provenance answers these questions. It separates business content from evidence of where and when that content was obtained.
 
-Một kết quả tool nên có ít nhất hai nhóm thông tin:
+A tool result should carry at least two groups of information:
 
-1. **Dữ liệu nghiệp vụ:** trạng thái đơn hàng, số dư, thông tin khách hàng hoặc kết quả tính toán.
-2. **Thông tin kiểm chứng:** nguồn, thời điểm đọc, thời điểm cập nhật từ nguồn nếu có, mã bản ghi hoặc evidence ID, và trạng thái độ mới.
+1. **Business data:** order status, balance, customer details, or computed output.
+2. **Verification information:** source, retrieval timestamp, source update timestamp if available, record reference or evidence ID, and freshness status.
 
 ~~~mermaid
 flowchart TD
-    A[Tool nhận yêu cầu] --> B[Đọc nguồn dữ liệu]
-    B --> C[Dữ liệu nghiệp vụ]
-    B --> D[Metadata nguồn và timestamp]
-    C --> E[Kết quả có provenance]
+    A[Tool receives request] --> B[Read data source]
+    B --> C[Business data]
+    B --> D[Source metadata and timestamps]
+    C --> E[Result with provenance]
     D --> E
-    E --> F[ToolCallback trả kết quả]
-    F --> G[Model diễn giải cùng bằng chứng]
+    E --> F[ToolCallback returns result]
+    F --> G[Model interprets with evidence]
     E --> H[Audit store / evidence registry]
-    G --> I[Câu trả lời có dẫn chiếu]
-    H --> J[Ứng dụng xác minh evidence ID]
+    G --> I[Answer with citations]
+    H --> J[Application verifies evidence ID]
 ~~~
 
-Thông tin provenance không chứng minh dữ liệu chắc chắn đúng. Nó cho biết dữ liệu được lấy từ đâu và vào thời điểm nào để người kiểm tra có thể đánh giá độ tin cậy, độ mới và khả năng truy vết.
+Provenance does not prove the data is guaranteed accurate. It tells reviewers where the data came from and when it was retrieved so they can assess reliability, freshness, and traceability.
 
-## Phân biệt các loại thời điểm
+## Distinguishing timestamp types
 
-Không dùng một trường timestamp cho nhiều ý nghĩa. Những thời điểm sau thường khác nhau:
+Do not overload a single timestamp field with multiple meanings. The following timestamps are usually distinct:
 
-| Trường | Ý nghĩa | Ai cung cấp |
+| Field | Meaning | Provided by |
 |---|---|---|
-| `sourcePublishedAt` | Thời điểm nguồn công bố tài liệu hoặc bản ghi | Hệ thống nguồn |
-| `sourceUpdatedAt` | Thời điểm dữ liệu ở nguồn được cập nhật gần nhất | Hệ thống nguồn |
-| `retrievedAt` | Thời điểm ứng dụng đọc dữ liệu từ nguồn | Ứng dụng |
-| `servedAt` | Thời điểm ứng dụng trả dữ liệu cho caller | Ứng dụng |
-| `originFetchedAt` | Thời điểm dữ liệu được lấy từ nguồn gốc trước khi đưa vào cache | Cache/client metadata |
-| `eventOccurredAt` | Thời điểm sự kiện nghiệp vụ thực sự xảy ra | Hệ thống phát sinh sự kiện |
+| `sourcePublishedAt` | When the source published the document or record | Source system |
+| `sourceUpdatedAt` | When the data at the source was most recently updated | Source system |
+| `retrievedAt` | When the application read the data from the source | Application |
+| `servedAt` | When the application returned the data to the caller | Application |
+| `originFetchedAt` | When the data was fetched from the origin before entering cache | Cache/client metadata |
+| `eventOccurredAt` | When the business event actually occurred | Event-emitting system |
 
-Ví dụ, một đơn hàng được giao lúc 09:00, hệ thống vận chuyển cập nhật bản ghi lúc 09:03, ứng dụng đọc lúc 09:05 và trả câu trả lời lúc 09:05:02. Bốn thời điểm này không thể thay thế cho nhau.
+For instance, an order is delivered at 09:00, the shipping system updates the record at 09:03, the application reads it at 09:05, and returns the answer at 09:05:02. These four instants are not interchangeable.
 
-Đặc biệt:
+In particular:
 
-- Không đặt tên `retrievedAt` cho timestamp do upstream gửi.
-- Không thay `sourceUpdatedAt` bị thiếu bằng `Instant.now()`; điều đó tạo ấn tượng sai rằng nguồn vừa cập nhật.
-- Không dùng thời điểm model trả lời làm thời điểm dữ liệu được đọc.
-- Nếu không biết thời điểm nguồn cập nhật, biểu diễn là không có giá trị hoặc trạng thái `UNKNOWN`, đồng thời giữ `retrievedAt` do ứng dụng ghi nhận.
+- Do not label an upstream-supplied timestamp as `retrievedAt`.
+- Do not substitute `Instant.now()` for a missing `sourceUpdatedAt`; doing so gives the false impression that the source just updated.
+- Do not use the time the model answered as the time the data was read.
+- If the source update time is unknown, represent it as absent or status `UNKNOWN`, while keeping the application-recorded `retrievedAt`.
 
-## Thiết kế DTO kết quả có provenance
+## Designing a result DTO with provenance
 
-Với method `@Tool`, nên trả về một DTO có cấu trúc thay vì chỉ trả một chuỗi đã ghép. Ví dụ:
+For `@Tool` methods, return a structured DTO instead of a concatenated string. For example:
 
 ~~~java
 public record SourceEvidence(
@@ -99,26 +99,26 @@ public record OrderStatusToolResult(
 }
 ~~~
 
-Ý nghĩa của các trường:
+Field meanings:
 
-- `evidenceId`: mã duy nhất do ứng dụng tạo để tra cứu bản ghi bằng chứng.
-- `sourceId`: định danh nguồn ổn định trong registry nội bộ.
-- `sourceLabel`: tên nguồn đã được ứng dụng xác định.
-- `retrievedAt`: thời điểm ứng dụng lấy dữ liệu.
-- `sourceUpdatedAt`: timestamp nguồn cung cấp, có thể không có.
-- `sourceVersion`: phiên bản hoặc revision nếu nguồn hỗ trợ.
-- `recordReference`: mã tham chiếu bản ghi đã được làm sạch.
-- `cacheHit` và `cacheAgeSeconds`: thông tin cache nếu kết quả đến từ cache.
+- `evidenceId`: unique ID generated by the application to look up the evidence record.
+- `sourceId`: stable source identifier in the internal registry.
+- `sourceLabel`: application-determined source name.
+- `retrievedAt`: timestamp when the application fetched the data.
+- `sourceUpdatedAt`: source-provided timestamp, optional.
+- `sourceVersion`: version or revision if supported by the source.
+- `recordReference`: sanitized record reference code.
+- `cacheHit` and `cacheAgeSeconds`: cache details if the result came from cache.
 
-Không phải tool nào cũng cần tất cả trường. Chọn những metadata có ý nghĩa đối với nguồn cụ thể. Nếu không dùng cache, có thể bỏ các trường cache. Nếu nguồn không có version, để trường đó vắng mặt thay vì tự tạo giá trị giả.
+Not every tool needs every field. Pick metadata meaningful for the specific source. If caching is not used, omit cache fields. If the source lacks versioning, leave that field absent rather than fabricating a dummy value.
 
-DTO trả về phải phù hợp với cách Spring AI serialize kết quả tool. Với method-based tool, dùng kiểu dữ liệu có thể serialize; với function callback, dùng POJO/record được hỗ trợ. Nếu dùng custom result converter, kiểm tra output thực tế mà model nhận được để chắc chắn provenance không bị loại bỏ.
+The returned DTO must align with how Spring AI serializes tool results. For method-based tools, use serializable types; for function callbacks, use supported POJOs/records. If using a custom result converter, inspect the actual output the model receives to ensure provenance is not stripped out.
 
-## Ghi retrievedAt từ ứng dụng
+## Recording retrievedAt from the application
 
-Ứng dụng nên tự ghi nhận thời điểm hoàn tất việc đọc dữ liệu từ nguồn. Dùng `Instant` để lưu thời điểm tuyệt đối theo UTC và inject `Clock` để test có thể điều khiển thời gian.
+The application itself should record when reading from the source completed. Use `Instant` to store absolute UTC instants and inject `Clock` so tests can control time.
 
-Ví dụ service đọc trạng thái đơn hàng:
+Example service reading order status:
 
 ~~~java
 @Service
@@ -150,7 +150,7 @@ public class OrderQueryService {
         SourceEvidence evidence = new SourceEvidence(
                 evidenceIdGenerator.nextId(),
                 "shipping-provider",
-                "Hệ thống vận chuyển",
+                "Shipping System",
                 retrievedAt,
                 snapshot.updatedAt(),
                 freshness,
@@ -170,13 +170,13 @@ public class OrderQueryService {
 }
 ~~~
 
-Ở đây `snapshot.updatedAt()` là timestamp do nguồn vận chuyển cung cấp; `clock.instant()` là thời điểm ứng dụng đọc xong snapshot. Hai trường được giữ riêng để người đọc biết dữ liệu nguồn cũ bao lâu tại thời điểm truy vấn.
+Here `snapshot.updatedAt()` is the timestamp supplied by the shipping source; `clock.instant()` is when the application finished reading the snapshot. Keeping the two fields separate tells readers how old the source data was at query time.
 
-Trong dự án thực tế, `ShippingSnapshot`, `EvidenceIdGenerator` và `ShippingGateway` là các kiểu của ứng dụng. Hãy bảo đảm gateway chỉ trả timestamp nguồn sau khi xác minh response và định dạng timestamp hợp lệ.
+In a real project, `ShippingSnapshot`, `EvidenceIdGenerator`, and `ShippingGateway` are application types. Ensure the gateway returns source timestamps only after verifying the response and validating timestamp formats.
 
-### Cấu hình Clock
+### Configuring Clock
 
-Có thể cung cấp clock UTC bằng Spring bean:
+You can provide a UTC clock as a Spring bean:
 
 ~~~java
 @Configuration(proxyBeanMethods = false)
@@ -189,7 +189,7 @@ public class TimeConfiguration {
 }
 ~~~
 
-Trong unit test, dùng clock cố định:
+In unit tests, use a fixed clock:
 
 ~~~java
 Clock fixedClock = Clock.fixed(
@@ -198,11 +198,11 @@ Clock fixedClock = Clock.fixed(
 );
 ~~~
 
-Cách này giúp test timestamp ổn định, không phụ thuộc thời điểm chạy test hoặc timezone của máy. Lưu timestamp ở UTC; chỉ chuyển sang múi giờ địa phương khi hiển thị cho người dùng.
+This keeps timestamp tests deterministic regardless of when tests run or the machine's timezone. Store timestamps in UTC; convert to local timezones only when displaying to users.
 
-## Gắn provenance vào method @Tool
+## Attaching provenance to @Tool methods
 
-Tool nên trả về kết quả có evidence thay vì chỉ trả dữ liệu nghiệp vụ:
+Tools should return results with evidence rather than business data alone:
 
 ~~~java
 @Component
@@ -214,9 +214,9 @@ public class OrderTools {
         this.orderQueryService = orderQueryService;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng và thông tin nguồn cập nhật")
+    @Tool(description = "Look up order status and source update metadata")
     public OrderStatusToolResult getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId,
+            @ToolParam(description = "Order ID to look up") String orderId,
             ToolContext toolContext) {
 
         String tenantId = (String) toolContext.getContext().get("tenantId");
@@ -226,22 +226,22 @@ public class OrderTools {
 }
 ~~~
 
-Trong ví dụ này, tool nhận `orderId` từ JSON do model tạo và `tenantId` từ context do ứng dụng thiết lập. Dịch vụ phải xác thực quyền xem đơn hàng trước khi truy vấn. Không đưa tenant ID vào tham số mà model tự tạo.
+In this example, the tool receives `orderId` from model-generated JSON and `tenantId` from application-populated context. The service must verify permission to view the order before querying. Do not place tenant IDs in model-generated parameters.
 
-Kết quả tool mang `evidence` về nguồn và thời điểm đọc. Khi model tổng hợp câu trả lời, nó có thể diễn đạt: “Theo hệ thống vận chuyển, đơn hàng đang trên đường giao; dữ liệu được đọc lúc 20:00 UTC và nguồn cập nhật lúc 19:58 UTC.” Ứng dụng nên chuyển timestamp sang timezone người dùng và kiểm tra định dạng trước khi hiển thị.
+The tool result carries `evidence` about the source and read time. When synthesizing the answer, the model can say: "According to the Shipping System, the order is in transit; the data was read at 20:00 UTC and the source updated it at 19:58 UTC." The application should convert timestamps to the user's timezone and validate formatting before display.
 
-## Phân biệt thời điểm đọc trực tiếp và thời điểm phục vụ từ cache
+## Distinguishing direct reads from cache-served reads
 
-Khi dữ liệu đến từ cache, `retrievedAt` dễ bị hiểu sai. Nếu ứng dụng đọc một bản cache lúc 10:05, điều đó không có nghĩa dữ liệu gốc vừa được lấy lúc 10:05.
+When data comes from a cache, `retrievedAt` is easily misunderstood. If the application reads a cached entry at 10:05, that does not mean the origin data was just fetched at 10:05.
 
-Nên ghi rõ:
+Record explicitly:
 
-- `servedAt`: thời điểm request hiện tại lấy dữ liệu từ cache.
-- `originFetchedAt`: thời điểm cache/client lấy dữ liệu từ nguồn gốc.
-- `sourceUpdatedAt`: thời điểm nguồn gốc nói rằng bản ghi được cập nhật.
-- `cacheAgeSeconds`: tuổi của bản cache tại thời điểm phục vụ.
+- `servedAt`: when the current request read the data from cache.
+- `originFetchedAt`: when the cache/client fetched the data from the origin.
+- `sourceUpdatedAt`: when the origin says the record was updated.
+- `cacheAgeSeconds`: age of the cached entry at serve time.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record CachedSourceEvidence(
@@ -256,19 +256,19 @@ public record CachedSourceEvidence(
 }
 ~~~
 
-Nếu cache trả về `originFetchedAt=10:00` và request đọc cache lúc 10:05, `cacheAgeSeconds` xấp xỉ 300 giây. Nếu chỉ lưu `retrievedAt=10:05`, model có thể hiểu nhầm dữ liệu đã được lấy từ nguồn gốc lúc 10:05.
+If the cache returns `originFetchedAt=10:00` and the request reads the cache at 10:05, `cacheAgeSeconds` is approximately 300 seconds. Recording only `retrievedAt=10:05` could mislead the model into thinking the data came live from the origin at 10:05.
 
-Cache metadata phải được tạo từ cache layer đáng tin cậy. Không để model tự điền `cacheHit` hoặc `cacheAgeSeconds`. Nếu không biết thời điểm fetch gốc, hãy ghi `UNKNOWN` hoặc bỏ trường đó, không suy đoán từ thời điểm cache được đọc.
+Cache metadata must originate from a trustworthy cache layer. Never let the model fill in `cacheHit` or `cacheAgeSeconds`. If the origin fetch time is unknown, record `UNKNOWN` or omit the field rather than guessing from the cache read time.
 
-## Tính và diễn đạt độ mới của dữ liệu
+## Computing and expressing data freshness
 
-Độ mới có thể được đánh giá từ chênh lệch giữa thời điểm hiện tại và timestamp phù hợp. Chọn timestamp theo ý nghĩa dữ liệu:
+Freshness can be evaluated from the difference between the current time and the appropriate timestamp. Pick the timestamp matching the data's semantics:
 
-- Với bản ghi nguồn, dùng `sourceUpdatedAt`.
-- Với dữ liệu chỉ có thể xác định lúc ứng dụng truy vấn, dùng `retrievedAt` và nói rõ đó là thời điểm đọc.
-- Với cache, cân nhắc cả `originFetchedAt` và `cacheAgeSeconds`.
+- For source records, use `sourceUpdatedAt`.
+- For data determinable only at query time, use `retrievedAt` and state clearly that it is the read time.
+- For caches, consider both `originFetchedAt` and `cacheAgeSeconds`.
 
-Ví dụ một chính sách đơn giản:
+Example simple policy:
 
 ~~~java
 public enum Freshness {
@@ -298,24 +298,24 @@ public Freshness evaluateFreshness(
 }
 ~~~
 
-Timestamp tương lai có thể xuất phát từ clock skew hoặc lỗi dữ liệu; không nên tự coi nó là dữ liệu mới. Đánh dấu `UNKNOWN` và ghi nhận bất thường để điều tra.
+A future timestamp can stem from clock skew or corrupt data; do not treat it as fresh. Mark it `UNKNOWN` and log the anomaly for investigation.
 
-Ngưỡng `maxAge` phải theo nghiệp vụ. Giá chứng khoán có thể cần vài giây; trạng thái hồ sơ hành chính có thể chấp nhận vài phút; tài liệu chính sách có thể chấp nhận ngày hoặc tháng. Không áp dụng một ngưỡng freshness chung cho mọi tool.
+The `maxAge` threshold must match the business domain. Stock prices may require seconds; administrative record statuses may allow minutes; policy documents may allow days or months. Do not apply one freshness threshold across all tools.
 
-Nếu dữ liệu đã cũ, ứng dụng có thể:
+If data is stale, the application can:
 
-- Trả kết quả kèm trạng thái `STALE` để model thông báo rõ.
-- Thử làm mới nguồn nếu còn ngân sách thời gian.
-- Từ chối trả kết luận “hiện tại” khi dữ liệu vượt ngưỡng quan trọng.
-- Yêu cầu người dùng xác nhận hoặc thực hiện tra cứu lại.
+- Return the result tagged `STALE` so the model communicates it clearly.
+- Attempt to refresh from the source if time budget permits.
+- Refuse to state a "current" conclusion when data exceeds a critical threshold.
+- Ask the user to confirm or trigger a fresh lookup.
 
-Không bỏ metadata freshness chỉ vì dữ liệu vẫn có giá trị tham khảo. Model cần biết sự khác nhau giữa “trạng thái hiện tại” và “trạng thái ở lần đọc gần nhất”.
+Do not omit freshness metadata just because stale data still has reference value. The model must know the difference between "current state" and "state at last read."
 
-## Giữ provenance khi tổng hợp nhiều nguồn
+## Preserving provenance when aggregating multiple sources
 
-Một tool có thể đọc nhiều nguồn, hoặc model có thể gọi nhiều tool trong cùng một lượt. Không gộp nhiều nguồn thành một trường `source` duy nhất nếu mỗi phần dữ liệu đến từ nguồn khác nhau.
+A single tool may read multiple sources, or the model may invoke multiple tools in one turn. Do not collapse multiple sources into a single `source` field when different parts of the data originate from different systems.
 
-Ví dụ kết quả tổng hợp:
+Example aggregated result:
 
 ~~~java
 public record EvidenceReference(
@@ -334,17 +334,17 @@ public record CustomerOverviewResult(
 }
 ~~~
 
-Nếu thông tin hồ sơ đến từ CRM và đơn hàng đến từ Order Service, danh sách evidence phải giữ cả hai nguồn. Mỗi evidence ID liên kết với bản ghi nguồn cụ thể và thời điểm đọc riêng.
+If profile information comes from CRM and orders come from the Order Service, the evidence list must retain both sources. Each evidence ID links to a specific source record and its own retrieval timestamp.
 
-Với nhiều tool call chạy song song, mỗi callback nên tạo metadata cho kết quả của chính nó. Khi ứng dụng tổng hợp, giữ nguyên evidence ID và timestamp của từng phần. Không gán thời điểm hoàn thành cuối cùng của toàn bộ hội thoại cho tất cả nguồn vì thời gian đọc thực tế có thể khác nhau.
+When multiple tool calls run concurrently, each callback should generate metadata for its own result. When the application aggregates them, preserve each part's evidence ID and timestamp. Do not stamp the final conversation completion time onto every source because actual read times may differ.
 
-Nếu cần một thời điểm tổng hợp, có thể thêm `assembledAt` hoặc `responseGeneratedAt`, nhưng vẫn giữ `retrievedAt` riêng của từng evidence.
+If a combined timestamp is needed, you can add `assembledAt` or `responseGeneratedAt` while preserving each piece of evidence's individual `retrievedAt`.
 
-## Để model dẫn chiếu bằng evidence ID
+## Letting the model cite by evidence ID
 
-Một cách an toàn là cho model thấy mã bằng chứng và metadata đã được ứng dụng tạo, sau đó yêu cầu model nhắc mã đó khi đưa ra kết luận. Backend dùng mã này để lấy nguồn tham chiếu đáng tin cậy.
+A safe pattern is exposing application-generated evidence IDs and metadata to the model and instructing it to cite those IDs when stating conclusions. The backend uses those IDs to look up verified references.
 
-Ví dụ nội dung tool result:
+Example tool result content:
 
 ~~~json
 {
@@ -352,7 +352,7 @@ Ví dụ nội dung tool result:
   "status": "IN_TRANSIT",
   "evidence": {
     "evidenceId": "ev-8f13",
-    "sourceLabel": "Hệ thống vận chuyển",
+    "sourceLabel": "Shipping System",
     "retrievedAt": "2026-11-27T13:00:00Z",
     "sourceUpdatedAt": "2026-11-27T12:58:00Z",
     "freshness": "FRESH"
@@ -360,15 +360,15 @@ Ví dụ nội dung tool result:
 }
 ~~~
 
-Model có thể trả lời rằng trạng thái được lấy từ nguồn vận chuyển và dẫn chiếu `[ev-8f13]`. Ứng dụng kiểm tra evidence ID có tồn tại trong registry của request hay không rồi mới render liên kết hoặc citation.
+The model can state that the status came from the shipping source and cite `[ev-8f13]`. The application verifies that the evidence ID exists in the current request's registry before rendering links or citations.
 
-Không để model tự tạo URL trích dẫn từ tên nguồn. Model có thể tạo URL sai hoặc dẫn tới domain không đáng tin. Backend nên ánh xạ `evidenceId` sang URL hoặc trang chi tiết đã được xác minh, áp dụng allowlist domain và loại bỏ query parameter có thể chứa token.
+Never let the model synthesize citation URLs from a source name. Models can hallucinate broken URLs or link to untrusted domains. The backend should map `evidenceId` to a verified URL or detail page, enforce a domain allowlist, and strip query parameters that could contain tokens.
 
-Nếu tool result được chuyển về model dưới dạng plain text, giữ JSON hoặc format có cấu trúc nhất quán để model nhận diện evidence ID. Đồng thời lưu cùng metadata ở backend; không dựa vào nội dung model nhắc lại như nguồn audit duy nhất.
+If tool results are passed back to the model as plain text, maintain JSON or a consistent structured format so the model recognizes evidence IDs reliably. Store the same metadata on the backend as well; never rely on what the model repeats as the sole audit record.
 
-## Lưu audit để có thể kiểm chứng sau này
+## Storing audit records for later verification
 
-Tool result trong hội thoại không thay thế audit log. Nếu cần điều tra hoặc tái lập câu trả lời, ứng dụng nên lưu một audit event có cấu trúc:
+Tool results in conversation history do not replace audit logs. When investigations or answer reproducibility are needed, the application should persist a structured audit event:
 
 ~~~java
 public record ToolEvidenceAuditEvent(
@@ -388,39 +388,39 @@ public record ToolEvidenceAuditEvent(
 }
 ~~~
 
-Các trường audit giúp trả lời:
+These audit fields help answer:
 
-- Request nào đã gọi tool?
-- Tool nào đã được thực thi?
-- Người dùng và tenant nào thực hiện?
-- Dữ liệu được lấy từ nguồn nào?
-- Ứng dụng đọc lúc nào và nguồn cập nhật lúc nào?
-- Phiên bản hoặc revision nào đã được dùng?
-- Tool thành công, thất bại hay trả dữ liệu cũ?
+- Which request invoked the tool?
+- Which tool executed?
+- Which user and tenant triggered it?
+- Which source provided the data?
+- When did the application read it and when did the source update it?
+- Which version or revision was used?
+- Did the tool succeed, fail, or return stale data?
 
-Không mặc định lưu toàn bộ tool input/output. Dữ liệu có thể chứa thông tin cá nhân, access token hoặc nội dung nhạy cảm. Hãy lưu ID tham chiếu, timestamp, trạng thái và hash nếu cần đối chiếu; áp dụng retention, kiểm soát truy cập và mã hóa theo chính sách dữ liệu.
+Do not store raw tool inputs/outputs by default. Data may contain personal information, access tokens, or sensitive content. Store reference IDs, timestamps, statuses, and hashes when reconciliation is required; enforce retention, access control, and encryption per data policy.
 
-Nếu cần bảo đảm tính toàn vẹn cao hơn, có thể lưu hash của payload đã chuẩn hóa cùng version/schema. Hash giúp phát hiện payload thay đổi khi có bản gốc để đối chiếu; nó không chứng minh nguồn bên ngoài là chính xác hoặc đã được xác thực.
+If stronger integrity guarantees are needed, store a hash of the canonicalized payload alongside the schema version. A hash detects payload tampering when compared against an original; it does not prove that an external source was accurate or authenticated.
 
-## Xử lý nguồn thiếu hoặc không đáng tin cậy
+## Handling missing or untrusted sources
 
-Không phải nguồn nào cũng cung cấp timestamp hoặc định danh ổn định. Hãy mô tả chính xác giới hạn:
+Not every source provides timestamps or stable identifiers. Represent limitations accurately:
 
-| Tình huống | Cách biểu diễn | Cách diễn giải |
+| Scenario | Representation | Interpretation |
 |---|---|---|
-| Có sourceUpdatedAt hợp lệ | Ghi timestamp nguồn | Có thể tính tuổi dữ liệu |
-| Nguồn không cung cấp timestamp | Để trống và freshness=UNKNOWN | Chỉ biết thời điểm ứng dụng đọc |
-| Timestamp nguồn sai định dạng | Đánh dấu lỗi metadata | Không dùng để kết luận độ mới |
-| Timestamp nằm trong tương lai | Freshness=UNKNOWN và ghi cảnh báo | Có thể có clock skew hoặc lỗi nguồn |
-| Nguồn chỉ có version | Lưu sourceVersion | Có thể đối chiếu revision, không suy ra thời gian |
-| Nguồn là cache | Ghi servedAt, originFetchedAt và cacheAge | Phân biệt thời điểm đọc cache với thời điểm fetch gốc |
-| Nguồn không xác thực được | Không quảng bá như bằng chứng đáng tin | Dừng hoặc đánh dấu kết quả không xác minh |
+| Valid `sourceUpdatedAt` present | Record source timestamp | Data age can be computed |
+| Source provides no timestamp | Leave absent and `freshness=UNKNOWN` | Only application read time is known |
+| Malformed source timestamp | Flag metadata error | Do not use to judge freshness |
+| Future timestamp | `Freshness=UNKNOWN` and log warning | Possible clock skew or source bug |
+| Source provides only version | Store `sourceVersion` | Revision can be reconciled, not time |
+| Source is a cache | Record `servedAt`, `originFetchedAt`, and `cacheAge` | Distinguish cache read time from origin fetch time |
+| Unauthenticated source | Do not promote as trusted evidence | Halt or mark result unverified |
 
-Không nâng mức tin cậy chỉ vì dữ liệu có URL hoặc timestamp. Nguồn phải được xác thực theo cơ chế kết nối của ứng dụng: TLS, chứng thực service, chữ ký payload hoặc allowlist tùy hệ thống.
+Do not elevate trust merely because data includes a URL or timestamp. Sources must be authenticated via the application's connection mechanisms: TLS, service authentication, payload signatures, or allowlists depending on the system.
 
-## Kiểm thử provenance và timestamp
+## Testing provenance and timestamps
 
-Inject `Clock` giúp kiểm thử thời điểm đọc mà không phụ thuộc đồng hồ thật. Ví dụ:
+Injecting `Clock` makes read-time testing independent of the wall clock. Example:
 
 ~~~java
 @Test
@@ -455,59 +455,58 @@ void shouldRecordReadTimeSeparatelyFromSourceUpdateTime() {
 }
 ~~~
 
-Các test nên bao gồm:
+Tests should cover:
 
-- Timestamp đọc được ghi từ clock do ứng dụng quản lý.
-- Timestamp nguồn được giữ riêng và không bị thay bằng retrievedAt.
-- Nguồn thiếu timestamp trả freshness UNKNOWN.
-- Timestamp tương lai không bị đánh dấu FRESH.
-- Cache hit giữ originFetchedAt và tính cache age đúng.
-- Nhiều nguồn giữ evidence ID và thời điểm riêng.
-- Backend chỉ render citation khi evidence ID tồn tại và thuộc request hiện tại.
-- Không rò rỉ secret hoặc dữ liệu cá nhân trong evidence và audit log.
-- Tool trả dữ liệu cũ được gắn nhãn hoặc xử lý theo freshness policy.
+- Read timestamps recorded from the application-managed clock.
+- Source timestamps preserved separately rather than overwritten with `retrievedAt`.
+- Sources lacking timestamps yielding `freshness = UNKNOWN`.
+- Future timestamps never marked `FRESH`.
+- Cache hits preserving `originFetchedAt` and calculating cache age properly.
+- Multiple sources keeping separate evidence IDs and timestamps.
+- Backend rendering citations only when the evidence ID exists and belongs to the current request.
+- No secrets or personal data leaking into evidence or audit logs.
+- Stale tool results labeled or handled per freshness policy.
 
-Ngoài unit test, nên có integration test xác minh tool result converter giữ nguyên các trường provenance. Nếu model nhận kết quả dưới dạng chuỗi JSON, kiểm tra chuỗi thực tế chứa `evidenceId`, `retrievedAt` và `sourceUpdatedAt` khi các trường đó có sẵn.
+Beyond unit tests, write integration tests verifying that the tool result converter preserves provenance fields. When the model receives JSON strings, verify the actual string contains `evidenceId`, `retrievedAt`, and `sourceUpdatedAt` whenever those fields are present.
 
-## Những lỗi thường gặp
+## Common mistakes
 
-- **Dùng retrievedAt thay cho sourceUpdatedAt:** ứng dụng vừa đọc dữ liệu không có nghĩa nguồn vừa cập nhật.
-- **Không lưu thời điểm đọc:** không thể xác định dữ liệu được lấy lúc nào để đánh giá freshness.
-- **Dùng LocalDateTime không có timezone:** timestamp có thể bị hiểu khác giữa máy hoặc hệ thống. Lưu Instant UTC.
-- **Để model tự tạo source URL hoặc timestamp:** metadata không còn đáng tin. Ứng dụng phải tạo và xác minh.
-- **Gộp nhiều nguồn thành một source:** mất quan hệ giữa từng dữ liệu và nguồn tương ứng. Giữ evidence list.
-- **Không phân biệt cache read và origin fetch:** dữ liệu cache cũ có thể bị mô tả như vừa lấy từ nguồn.
-- **Coi timestamp là bằng chứng xác thực:** timestamp chỉ là metadata; cần xác thực nguồn và tính toàn vẹn riêng.
-- **Không kiểm tra evidence ID:** model có thể nhắc mã không tồn tại hoặc thuộc request khác. Backend phải tra registry.
-- **Ghi toàn bộ payload vào audit:** có thể làm lộ dữ liệu nhạy cảm và tăng rủi ro lưu trữ. Lưu metadata tối thiểu.
-- **Dùng timestamp hiện tại khi nguồn không có timestamp:** tạo độ mới giả. Để UNKNOWN và nói rõ giới hạn.
+- **Using `retrievedAt` in place of `sourceUpdatedAt`:** just because the application read the data now does not mean the source updated it now.
+- **Not recording read time:** impossible to determine when the data was fetched to evaluate freshness.
+- **Using `LocalDateTime` without timezone:** timestamps can be misinterpreted across machines or systems. Store UTC `Instant`.
+- **Letting the model fabricate source URLs or timestamps:** metadata ceases to be trustworthy. The application must produce and verify it.
+- **Collapsing multiple sources into one `source`:** loses the link between individual facts and their respective sources. Keep an evidence list.
+- **Failing to distinguish cache reads from origin fetches:** stale cached data may be presented as freshly fetched from the origin.
+- **Treating timestamps as authentication proof:** timestamps are only metadata; authenticate sources and verify integrity separately.
+- **Not validating evidence IDs:** the model may cite nonexistent IDs or IDs from another request. The backend must check the registry.
+- **Logging full payloads to audit:** risks exposing sensitive data and increases storage liability. Store minimal metadata.
+- **Using current time when the source lacks a timestamp:** fabricates freshness. Use `UNKNOWN` and state the limitation clearly.
 
-## Checklist trước khi phát hành tool
+## Pre-release checklist for tools
 
-- [ ] Kết quả tool có dữ liệu nghiệp vụ và metadata provenance riêng.
-- [ ] Source ID và evidence ID được tạo hoặc xác minh ở backend.
-- [ ] retrievedAt được ghi bởi ứng dụng sau khi đọc dữ liệu.
-- [ ] sourceUpdatedAt chỉ lấy từ nguồn và có thể để trống.
-- [ ] Timestamp dùng Instant UTC và Clock có thể inject trong test.
-- [ ] Cache metadata phân biệt servedAt, originFetchedAt và cache age.
-- [ ] Nhiều nguồn giữ danh sách evidence riêng.
-- [ ] Model chỉ nhận metadata cần thiết và không tự tạo citation URL.
-- [ ] Backend ánh xạ evidence ID sang nguồn/link đã xác minh.
-- [ ] Audit log có request ID, tool, source, timestamp và outcome.
-- [ ] Không lưu secret hoặc payload nhạy cảm không cần thiết.
-- [ ] Có test cho timestamp, freshness, cache, evidence mapping và converter.
+- [ ] Tool results include business data and separate provenance metadata.
+- [ ] Source IDs and evidence IDs are generated or verified on the backend.
+- [ ] `retrievedAt` is recorded by the application after reading data.
+- [ ] `sourceUpdatedAt` comes strictly from the source and may be absent.
+- [ ] Timestamps use UTC `Instant` and an injectable `Clock` in tests.
+- [ ] Cache metadata distinguishes `servedAt`, `originFetchedAt`, and cache age.
+- [ ] Multiple sources keep separate evidence entries.
+- [ ] Model receives only necessary metadata and never generates citation URLs itself.
+- [ ] Backend maps evidence IDs to verified sources/links.
+- [ ] Audit logs contain request ID, tool, source, timestamp, and outcome.
+- [ ] Unnecessary secrets or sensitive payloads are never persisted.
+- [ ] Tests cover timestamps, freshness, caching, evidence mapping, and converters.
 
-## Ghi nhớ khi thiết kế
+## Design takeaways
 
-Kết quả tool có thể được model dùng để đưa ra kết luận, nhưng người dùng cần biết dữ liệu đến từ đâu và được đọc lúc nào. Hãy giữ riêng `retrievedAt` do ứng dụng ghi nhận, `sourceUpdatedAt` do nguồn cung cấp và timestamp nghiệp vụ như `eventOccurredAt`. Với cache, lưu thêm thời điểm fetch gốc và tuổi cache.
+Tool results may be used by the model to draw conclusions, yet users need to know where the data came from and when it was read. Keep application-recorded `retrievedAt`, source-provided `sourceUpdatedAt`, and business timestamps like `eventOccurredAt` separate. For caches, also record the origin fetch time and cache age.
 
-Đưa provenance vào DTO kết quả tool, tạo evidence ID ở backend, lưu audit có kiểm soát và để backend ánh xạ evidence ID sang nguồn đã xác minh. Nếu không có timestamp nguồn, biểu diễn UNKNOWN thay vì suy đoán. Cách làm này giúp câu trả lời dễ kiểm chứng mà vẫn giữ được ranh giới giữa dữ liệu model diễn giải và bằng chứng do ứng dụng quản lý.
+Embed provenance into tool result DTOs, mint evidence IDs on the backend, store controlled audit logs, and let the backend map evidence IDs to verified sources. When source timestamps are missing, express `UNKNOWN` instead of guessing. This makes answers verifiable while preserving the boundary between model-interpreted data and application-managed evidence.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI Reference — Tool Calling và Tool Results](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI Reference — Tool Calling and Tool Results](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Java SE — Instant](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html)
 - [Java SE — Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html)
 - [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/)
-

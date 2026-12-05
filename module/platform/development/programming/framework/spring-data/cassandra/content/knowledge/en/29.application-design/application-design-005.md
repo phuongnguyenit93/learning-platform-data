@@ -1,55 +1,55 @@
-# Tính lũy đẳng, khóa chống trùng và xử lý yêu cầu gửi lại
+# Idempotency, Deduplication Keys, and Handling Retried Requests
 
-Trong ứng dụng sử dụng **Spring Data Cassandra**, một yêu cầu có thể được gửi đến máy chủ nhiều lần dù người dùng chỉ thực hiện một thao tác. Nguyên nhân thường là mạng bị ngắt, client tự retry, gateway gửi lại request, consumer đọc lại message hoặc máy chủ gặp lỗi đúng lúc trả phản hồi. Bài học này trình bày cách thiết kế **tính lũy đẳng (idempotency)** ở tầng nghiệp vụ, lưu dấu yêu cầu trong **Apache Cassandra**, kiểm soát tranh chấp bằng **lightweight transaction (LWT)** và khôi phục sau lỗi trong hệ thống phân tán.
+In applications built with **Spring Data Cassandra**, a request can reach the server multiple times even though the user performed only one action. Typical causes include network drops, automatic client retries, API gateway resends, message consumers redelivering messages, or server failures right while sending a response. This lesson covers designing **idempotency** at the business layer, persisting request markers in **Apache Cassandra**, controlling contention via **lightweight transactions (LWT)**, and recovering from failures in distributed systems.
 
-## 1. Vấn đề: thao tác đã thành công nhưng client không biết
+## 1. The Problem: Operation Succeeded, Client Does Not Know
 
-Giả sử API `POST /reservations` tạo một đơn đặt chỗ:
+Suppose a `POST /reservations` API creates a reservation:
 
-1. Client gửi yêu cầu với khóa `Idempotency-Key: req-7f2...`.
-2. Server đã ghi đơn đặt chỗ vào Cassandra.
-3. Kết nối bị ngắt trước khi phản hồi `201 Created` đến client.
-4. Client gửi lại yêu cầu. Nếu server tạo đơn mới, hệ thống xuất hiện hai đơn cho cùng một ý định.
+1. The client sends a request with `Idempotency-Key: req-7f2...`.
+2. The server writes the reservation to Cassandra.
+3. The connection drops before the `201 Created` response reaches the client.
+4. The client retries the request. If the server creates a new reservation, the system ends up with two reservations for one intent.
 
-Không thể suy ra rằng thao tác trước đó thất bại chỉ vì client nhận timeout. Một timeout có thể xảy ra **trước khi xử lý**, **khi đang xử lý** hoặc **sau khi đã ghi thành công**. Bài toán này cũng xuất hiện khi ứng dụng nhận message theo cơ chế *at-least-once delivery*.
+You cannot assume the prior attempt failed merely because the client timed out. A timeout can happen **before processing**, **during processing**, or **after a successful write**. This same challenge arises when consuming messages under *at-least-once delivery*.
 
-**Mục tiêu thực tế:** các lần gửi cùng một *yêu cầu logic* phải cùng dẫn đến một kết quả nghiệp vụ, hoặc trả về trạng thái đang xử lý có thể truy vết, thay vì âm thầm tạo thêm tác động phụ.
+**Practical goal:** repeated submissions of the same *logical request* must lead to the same business outcome, or return a traceable in-progress status, rather than silently producing duplicate side effects.
 
-## 2. Phân biệt các khái niệm
+## 2. Distinguishing Core Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Thao tác lũy đẳng | Thực hiện lại cùng thao tác không làm thay đổi kết quả cuối cùng ngoài lần đầu | Gán `status = 'CONFIRMED'` nhiều lần |
-| Khóa chống trùng (*idempotency key*) | Định danh ổn định của một yêu cầu logic qua nhiều lần gửi | Header `Idempotency-Key` hoặc `event_id` |
-| Bản ghi chống trùng (*deduplication record*) | Dấu vết đã tiếp nhận/đang xử lý/hoàn tất yêu cầu | Hàng `PROCESSING` hoặc `COMPLETED` trong Cassandra |
-| Khóa phân vùng (*partition key*) | Xác định phân vùng dữ liệu Cassandra, phục vụ phân phối và truy vấn | `PRIMARY KEY ((tenant_id, operation, request_key))` |
-| LWT | Ghi có điều kiện dựa trên cơ chế đồng thuận Paxos tại phân vùng liên quan | `INSERT ... IF NOT EXISTS` |
+| Idempotent operation | Re-executing the same operation produces no extra effect beyond the first execution | Setting `status = 'CONFIRMED'` multiple times |
+| Idempotency key | Stable identifier for one logical request across retries | `Idempotency-Key` header or `event_id` |
+| Deduplication record | Durable marker recording received/processing/completed request state | A `PROCESSING` or `COMPLETED` row in Cassandra |
+| Partition key | Identifies the Cassandra partition for data distribution and lookups | `PRIMARY KEY ((tenant_id, operation, request_key))` |
+| LWT | Conditional write using Paxos consensus on the target partition | `INSERT ... IF NOT EXISTS` |
 
-**Khóa chống trùng và partition key không đồng nghĩa.** Ta có thể đặt khóa chống trùng vào partition key để tra cứu theo định danh chính xác, nhưng chúng phục vụ hai mục tiêu khác nhau.
+**An idempotency key and a partition key are not synonymous.** You can place the idempotency key in the partition key for exact point lookups, yet they serve distinct purposes.
 
-Cũng cần phân biệt **lũy đẳng ở mức câu lệnh CQL** và **lũy đẳng ở mức nghiệp vụ**:
+Also distinguish **CQL statement-level idempotency** from **business-level idempotency**:
 
-- `UPDATE ... SET status = 'PAID'` với cùng giá trị thường lũy đẳng về trạng thái; `counter = counter + 1` hoặc thêm phần tử vào `list` có thể tạo kết quả khác khi chạy lại.
-- `INSERT` thông thường trong Cassandra có ngữ nghĩa **upsert**: cùng primary key có thể ghi đè ô dữ liệu. Điều đó không ngăn hai đơn nghiệp vụ khác nhau khi mỗi lần retry tạo một UUID mới.
-- `Repository.save(...)` và `CassandraTemplate` hỗ trợ ánh xạ entity và ghi dữ liệu; bản thân việc gọi `save` không cung cấp cam kết xử lý đúng một lần cho toàn bộ quy trình.
-- Ghi có điều kiện bằng LWT giúp **một request giành quyền xử lý**; nó không tự biến các thao tác giữa nhiều bảng hoặc lời gọi dịch vụ ngoài thành một giao dịch nguyên tử.
+- `UPDATE ... SET status = 'PAID'` with the same value is typically state-idempotent; `counter = counter + 1` or appending to a `list` can produce different results on replay.
+- Standard `INSERT` in Cassandra has **upsert semantics**: identical primary keys can overwrite cells. That does not prevent duplicate business orders if every retry mints a fresh UUID.
+- `Repository.save(...)` and `CassandraTemplate` handle entity mapping and writes; calling `save` alone does not give an entire workflow once-only guarantees.
+- Conditional writes with LWT let **one request win processing ownership**; they do not turn multi-table operations or external service calls into an atomic transaction.
 
-## 3. Thiết kế khóa chống trùng
+## 3. Designing the Idempotency Key
 
-Khóa cần đại diện cho **ý định nghiệp vụ** và phải giữ nguyên trong mọi lần retry của cùng ý định.
+The key must represent the **business intent** and remain unchanged across all retries of that intent.
 
-- Với HTTP API, client tạo một khóa ngẫu nhiên đủ khó đoán (chẳng hạn UUID/ULID), gửi qua `Idempotency-Key` và **tái sử dụng chính khóa đó** khi retry. Yêu cầu mới cần khóa mới.
-- Với event/message, dùng định danh sự kiện bất biến do producer tạo và giữ nguyên qua các lần phát lại.
-- Phạm vi khóa thường bao gồm tenant, loại thao tác và khóa yêu cầu: `(tenant_id, operation, request_key)`. Với API có phân quyền chi tiết, cân nhắc thêm định danh chủ thể được phép thực hiện thao tác.
-- Tính `payload_hash` từ nội dung đầu vào đã **chuẩn hóa** (ví dụ JSON có thứ tự trường ổn định, quy tắc thống nhất cho số và ngày giờ). Hash có thể dùng SHA-256; nội dung cùng ý nghĩa phải cho cùng hash.
+- For HTTP APIs, the client generates a sufficiently unpredictable random key (such as UUID/ULID), sends it via `Idempotency-Key`, and **reuses that exact key** on retries. A new request requires a new key.
+- For events/messages, use an immutable event identifier generated by the producer and preserved across redeliveries.
+- Key scope typically includes tenant, operation type, and request key: `(tenant_id, operation, request_key)`. For fine-grained authorization APIs, consider including the authorized principal identity.
+- Compute `payload_hash` from **canonicalized** input (e.g., deterministic JSON field ordering and uniform rules for numbers and timestamps). Use a hash like SHA-256; semantically identical payloads must yield the same hash.
 
-Khi một khóa được dùng lại với payload khác, trả lỗi xung đột (ví dụ HTTP `409 Conflict`) thay vì xem là lần retry hợp lệ. Hash **không thay thế bước xác thực và kiểm tra quyền**; không được trả kết quả đã lưu cho người gọi không có quyền.
+When a key is reused with a different payload, return a conflict error (e.g., HTTP `409 Conflict`) instead of treating it as a valid retry. The hash **does not replace authentication and authorization checks**; never return stored results to an unauthorized caller.
 
-Không dùng timestamp nhận request hoặc UUID mới được tạo ở **mỗi lần retry** làm khóa chống trùng, vì những giá trị đó thay đổi và làm mất khả năng phát hiện gửi lại.
+Never use the server-received timestamp or a freshly generated UUID on **each retry** as the idempotency key, since changing values defeat duplicate detection.
 
-## 4. Thiết kế bảng Cassandra theo kiểu truy vấn cần thực hiện
+## 4. Designing the Cassandra Table Around Required Queries
 
-Các truy vấn chính của luồng chống trùng gồm: **giành quyền** cho một khóa, **tra kết quả** theo đúng khóa đó và **đánh dấu hoàn tất** với điều kiện người ghi vẫn sở hữu yêu cầu. Thiết kế một hàng cho mỗi khóa logic:
+The core queries of a deduplication flow are: **claiming ownership** of a key, **looking up status** by that exact key, and **marking completion** conditionally while still owning the request. Design one row per logical key:
 
 ```sql
 CREATE TABLE idempotency_requests (
@@ -68,20 +68,20 @@ CREATE TABLE idempotency_requests (
 );
 ```
 
-Ý nghĩa các cột:
+Column meanings:
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| `tenant_id`, `operation`, `request_key` | Phạm vi duy nhất để nhận diện một yêu cầu |
-| `payload_hash` | Phát hiện trường hợp tái sử dụng khóa cho nội dung khác |
-| `state` | `PROCESSING`, `COMPLETED`; có thể thêm trạng thái lỗi rõ nghĩa theo hợp đồng API |
-| `owner_token` | Token của lượt xử lý được phép chuyển trạng thái; hỗ trợ kiểm soát worker cũ |
-| `resource_id` | ID của tài nguyên nghiệp vụ liên quan, dùng cho đối soát khi có lỗi |
-| `http_status`, `response_json` | Kết quả cần trả lại cho các lần gửi lặp; có thể thay bằng tham chiếu nếu dữ liệu lớn/nhạy cảm |
+| `tenant_id`, `operation`, `request_key` | Unique scope identifying a single request |
+| `payload_hash` | Detects key reuse with different payload content |
+| `state` | `PROCESSING`, `COMPLETED`; optionally explicit failure states per API contract |
+| `owner_token` | Token of the execution attempt allowed to transition state; guards against stale workers |
+| `resource_id` | ID of the target business resource, used for reconciliation after failures |
+| `http_status`, `response_json` | Cached response for replays; replace with a reference if payloads are large or sensitive |
 
-Với primary key trên, tra cứu theo đầy đủ ba thành phần là truy vấn điểm, không cần `ALLOW FILTERING`. Khóa có độ phân tán tốt giúp tránh một partition duy nhất chứa tất cả request của tenant. Không gom toàn bộ yêu cầu của một tenant vào cùng một partition lớn chỉ để tiện tìm kiếm.
+With this primary key, lookups supplying all three components are single-partition point reads requiring no `ALLOW FILTERING`. Well-distributed keys avoid cramming all requests for a tenant into one giant partition. Never group every request of a tenant into one wide partition just for browsing convenience.
 
-Ví dụ giành quyền xử lý, sử dụng **LWT**:
+Example ownership claim using **LWT**:
 
 ```sql
 INSERT INTO idempotency_requests (
@@ -92,11 +92,11 @@ INSERT INTO idempotency_requests (
 ) IF NOT EXISTS;
 ```
 
-- Nếu kết quả `[applied] = true`, lượt gọi này đã tạo bản ghi và được phép tiếp tục.
-- Nếu `[applied] = false`, đã có bản ghi cùng khóa. Đọc trạng thái của bản ghi đó; **không tự thực hiện lại tác động nghiệp vụ**.
-- Nếu LWT bị timeout hoặc trả lỗi không xác định, không đoán là đã thất bại. Cần đối soát bằng **cùng khóa** trước khi quyết định xử lý tiếp.
+- If `[applied] = true`, this invocation created the record and may proceed.
+- If `[applied] = false`, a record with this key already exists. Read that record's state; **do not re-execute the business mutation blindly**.
+- If the LWT times out or throws an indeterminate error, do not assume failure. Reconcile using **the same key** before deciding next steps.
 
-Đánh dấu hoàn tất cũng nên là cập nhật có điều kiện:
+Marking completion should also be a conditional update:
 
 ```sql
 UPDATE idempotency_requests
@@ -110,56 +110,56 @@ WHERE tenant_id = ?
 IF state = 'PROCESSING' AND owner_token = ?;
 ```
 
-Điều kiện `owner_token` ngăn một worker không còn quyền cập nhật kết quả sau khi quyền xử lý đã được chuyển sang lượt khác. Nếu cập nhật không áp dụng, phải đọc lại trạng thái và đối soát; không được mặc định thao tác hoàn tất đã được lưu.
+The `owner_token` predicate prevents a displaced worker from overwriting results after ownership transferred to another attempt. If the update is not applied, re-read state and reconcile; never assume completion was saved.
 
-## 5. Luồng xử lý một HTTP request
+## 5. Processing Flow for an HTTP Request
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as Spring API
     participant G as Cassandra - dedup
-    participant B as Dữ liệu nghiệp vụ
+    participant B as Business data
 
     C->>A: POST + Idempotency-Key
-    A->>A: Xác thực, chuẩn hóa payload, tính hash
+    A->>A: Authenticate, canonicalize payload, compute hash
     A->>G: INSERT IF NOT EXISTS (PROCESSING)
     alt [applied] = true
-        G-->>A: Đã giành quyền
-        A->>B: Tạo/đối soát tài nguyên theo ID ổn định
-        B-->>A: Kết quả nghiệp vụ
+        G-->>A: Ownership claimed
+        A->>B: Create/reconcile resource with stable ID
+        B-->>A: Business outcome
         A->>G: UPDATE COMPLETED IF owner_token
-        G-->>A: Đã lưu kết quả
-        A-->>C: 201 Created + kết quả
+        G-->>A: Result stored
+        A-->>C: 201 Created + result
     else [applied] = false
-        G-->>A: Khóa đã tồn tại
-        A->>G: SELECT theo khóa
+        G-->>A: Key already exists
+        A->>G: SELECT by key
         G-->>A: payload_hash, state, response
-        alt Hash khác
+        alt Different hash
             A-->>C: 409 Conflict
         else COMPLETED
-            A-->>C: Trả lại kết quả đã lưu
+            A-->>C: Replay stored response
         else PROCESSING
             A-->>C: 202 Accepted + Retry-After
         end
     end
 ```
 
-Một quy trình triển khai rõ ràng:
+A clear implementation sequence:
 
-1. **Kiểm tra đầu vào và phân quyền.** Ràng buộc kích thước/định dạng khóa; tính hash từ payload chuẩn hóa. Nếu không thể xác định khóa ổn định, yêu cầu client gửi khóa hợp lệ.
-2. **Claim bằng LWT.** Chỉ request giành quyền mới tiến hành xử lý; các request còn lại chuyển sang nhánh đọc trạng thái.
-3. **Áp dụng nghiệp vụ có khả năng đối soát.** Tạo trước một `resource_id` ổn định và lưu cùng bản ghi claim. Khi xử lý bị ngắt rồi phục hồi, tra cứu tài nguyên theo ID này thay vì tạo ID khác.
-4. **Ghi kết quả và hoàn tất có điều kiện.** Chỉ trả kết quả thành công chắc chắn khi cả nghiệp vụ lẫn trạng thái hoàn tất đã được xác minh. Nếu cập nhật marker lỗi, cần cơ chế đối soát khi retry.
-5. **Trả lại kết quả.** Với cùng khóa + cùng payload, trả mã/trạng thái và tài nguyên nhất quán với lần trước. Nếu đang xử lý, trả trạng thái chờ theo hợp đồng API.
+1. **Validate input and permissions.** Enforce key size/format bounds; compute hash from canonicalized payload. If no stable key can be established, require a valid key from the client.
+2. **Claim via LWT.** Only the winning request proceeds with execution; concurrent/subsequent requests branch to reading state.
+3. **Apply business logic reconcilably.** Pre-generate a stable `resource_id` and store it with the claim record. When recovering from interruptions, inspect the resource by this ID instead of minting a new ID.
+4. **Persist result and complete conditionally.** Return final success only after both the business write and completion state are verified. If updating the marker fails, reconcile on retry.
+5. **Return consistent responses.** For the same key and payload, return the same status code and resource representation as before. While still in flight, return an in-progress status per API contract.
 
-Một quy ước HTTP có thể áp dụng: lần đầu thành công trả `201 Created`, lần gửi lại sau khi hoàn tất trả cùng kết quả đã lưu; đang xử lý trả `202 Accepted` cùng `Retry-After`; khóa trùng nhưng nội dung khác trả `409 Conflict`. Đây là **quy ước thiết kế API**, không phải một cơ chế tự có của Cassandra.
+A common HTTP convention: return `201 Created` on initial success, replay the stored response on retries after completion, return `202 Accepted` with `Retry-After` while processing, and return `409 Conflict` when the key matches but payload differs. These are **API design conventions**, not built-in Cassandra behaviors.
 
-## 6. Triển khai claim trong Spring Data Cassandra
+## 6. Implementing the Claim in Spring Data Cassandra
 
-Spring Data Cassandra có `CassandraRepository` và `CassandraTemplate` cho thao tác entity thông thường. Với trường hợp cần biết chính xác kết quả điều kiện `IF NOT EXISTS`, có thể dùng trực tiếp **DataStax Java Driver** qua `CqlSession` do ứng dụng Spring quản lý.
+Spring Data Cassandra provides `CassandraRepository` and `CassandraTemplate` for regular entity operations. When you need exact inspection of `IF NOT EXISTS` results, you can use the **DataStax Java Driver** directly via the Spring-managed `CqlSession`.
 
-Ví dụ dưới đây chỉ minh họa bước **claim**, không thay thế các bước đọc lại, xử lý nghiệp vụ và hoàn tất đã nêu:
+The example below illustrates only the **claim** step; it does not replace the read-back, business execution, and completion steps described above:
 
 ```java
 import java.time.Instant;
@@ -202,86 +202,86 @@ public class IdempotencyClaimStore {
             .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM)
             .setSerialConsistencyLevel(DefaultConsistencyLevel.LOCAL_SERIAL);
 
-        // false = bản ghi đã tồn tại; exception/timeout = chưa rõ kết quả.
+        // false = record already exists; exception/timeout = outcome unknown.
         return session.execute(statement).wasApplied();
     }
 }
 ```
 
-`LOCAL_QUORUM` và `LOCAL_SERIAL` trong ví dụ phù hợp khi cơ chế giành quyền được điều phối **nhất quán trong cùng datacenter**. Nếu cùng khóa có thể được claim độc lập ở nhiều datacenter, cần thiết kế nhất quán xuyên datacenter (ví dụ cân nhắc `SERIAL`), thay vì mặc định rằng `LOCAL_SERIAL` đủ cho phạm vi toàn cầu. LWT có chi phí phối hợp cao hơn ghi thông thường; chỉ dùng ở điểm thực sự cần bảo đảm điều kiện.
+`LOCAL_QUORUM` and `LOCAL_SERIAL` in this example fit when ownership claims are coordinated **consistently within a single datacenter**. If the same key can be claimed independently across multiple datacenters, design cross-datacenter consistency (e.g., considering `SERIAL`) rather than assuming `LOCAL_SERIAL` suffices globally. LWT carries higher coordination cost than normal writes; reserve it for steps genuinely needing conditional enforcement.
 
-Khi dùng Spring MVC/WebFlux, nên đặt phần kiểm tra khóa, hash, truy vấn trạng thái và phân loại lỗi trong một service chuyên trách. Controller chỉ chuyển kết quả của service sang HTTP; không phân tán logic chống trùng vào nhiều endpoint.
+In Spring MVC/WebFlux, encapsulate key validation, hashing, state lookup, and error classification in a dedicated service. Controllers only map service outcomes to HTTP; avoid scattering deduplication logic across endpoints.
 
-## 7. Retry an toàn, crash recovery và giới hạn của LWT
+## 7. Safe Retries, Crash Recovery, and LWT Limits
 
-Điểm dễ sai nhất là **khoảng trống giữa ghi nghiệp vụ và đánh dấu `COMPLETED`**:
+The most error-prone spot is **the gap between applying the business write and marking `COMPLETED`**:
 
 ```text
-Claim PROCESSING thành công
-    -> ghi tài nguyên nghiệp vụ thành công
-    -> server crash
-    -> chưa kịp UPDATE marker thành COMPLETED
+Claim PROCESSING succeeds
+    -> business resource write succeeds
+    -> server crashes
+    -> never updated marker to COMPLETED
 ```
 
-Khi retry, marker vẫn `PROCESSING`, nhưng tài nguyên đã tồn tại. Nếu xóa marker hoặc để request mới tự xử lý lại từ đầu, có thể tạo trùng. Cần chọn một chiến lược phục hồi:
+On retry, the marker still reads `PROCESSING`, yet the resource already exists. Deleting the marker or letting a new request start from scratch can create duplicates. Pick a recovery strategy:
 
-**A. Gộp trạng thái và kết quả vào một thực thể có khóa ổn định khi mô hình nghiệp vụ cho phép.** Nếu việc ghi chính là thao tác duy nhất và có thể biểu diễn bằng một hàng Cassandra với primary key ổn định, `INSERT ... IF NOT EXISTS` trên hàng đó có thể vừa tạo tài nguyên vừa loại bỏ tạo trùng. Đây là mô hình đơn giản nhất khi thỏa điều kiện.
+**A. Combine state and outcome into one entity with a stable key when the domain allows.** If the primary write is the sole operation and fits one Cassandra row with a stable primary key, `INSERT ... IF NOT EXISTS` on that row both creates the resource and prevents duplicates. This is the simplest pattern when applicable.
 
-**B. Giữ marker riêng và đối soát tài nguyên nghiệp vụ.** Lưu `resource_id` từ khi claim; bản ghi tài nguyên dùng cùng ID ổn định. Lần phục hồi đọc tài nguyên đó: nếu đã tạo và trạng thái hợp lệ, hoàn tất marker; nếu chưa, thực hiện thao tác bảo đảm lũy đẳng trên cùng ID. Nếu bản ghi nghiệp vụ được ghi vào partition khác, quá trình này là **saga/đối soát theo trạng thái**, không phải giao dịch ACID xuyên partition.
+**B. Keep a separate marker and reconcile the business resource.** Persist `resource_id` at claim time; the resource row uses that same stable ID. Recovery reads the resource: if created and valid, finalize the marker; otherwise run idempotent creation on that same ID. When the resource lives in another partition, this is **state-based saga/reconciliation**, not a cross-partition ACID transaction.
 
-**C. Với tác động bên ngoài** (thanh toán, gửi email, gọi dịch vụ khác), truyền khóa chống trùng sang dịch vụ đích nếu được hỗ trợ, hoặc dùng một cơ chế job/outbox có trạng thái bền vững và đối soát. Một marker trong Cassandra **không thể tự bảo đảm exactly-once** cho lời gọi bên ngoài đã được thực thi nhưng phản hồi bị mất.
+**C. For external side effects** (payments, emails, downstream services), propagate an idempotency key downstream if supported, or use a durable stateful job/outbox with reconciliation. A marker in Cassandra **cannot by itself guarantee exactly-once execution** for external calls that executed before their response was lost.
 
-Để phục hồi `PROCESSING` bị treo lâu:
+To recover stuck `PROCESSING` markers:
 
-- Lưu thời điểm bắt đầu, thời điểm cập nhật và — nếu cần — thông tin *lease* cùng `owner_token`.
-- Chỉ trao quyền lại bằng một thao tác cập nhật có điều kiện sau khi kiểm tra lease và kết quả nghiệp vụ. Worker cũ có thể vẫn chạy sau khi lease hết hạn; cơ chế **fencing** hoặc tính lũy đẳng của tác động nghiệp vụ mới bảo vệ được trạng thái cuối cùng.
-- Không coi việc **TTL làm biến mất marker** là đủ để xác nhận tác động trước đó chưa xảy ra. TTL có thể hết hạn khi nghiệp vụ vẫn đang chạy hoặc khi kết quả đã được tạo nhưng chưa đối soát.
-- Khi client gặp timeout/`5xx`, retry với **cùng khóa và cùng payload**, theo exponential backoff có jitter và giới hạn số lần chờ. Không tự sinh khóa mới để “vượt qua” một marker đang xử lý.
+- Record start time, update time, and—when needed—*lease* metadata alongside `owner_token`.
+- Reassign ownership only via conditional update after verifying lease expiration and business outcome. An old worker may still be running after lease expiry; **fencing** or idempotent business operations are required to protect final state.
+- Never treat **TTL expiration removing the marker** as proof that earlier side effects never occurred. TTL can expire while work is still running or after creation completed without reconciliation.
+- When clients receive timeouts/`5xx`, retry with **the exact same key and payload**, using exponential backoff with jitter and bounded attempts. Never generate a fresh key to "bypass" an in-progress marker.
 
-### TTL và thời gian lưu chống trùng
+### TTL and Deduplication Retention
 
-Khóa chỉ có thể chống trùng trong **khoảng thời gian marker còn được duy trì**. Chọn thời gian lưu lớn hơn cửa sổ retry tối đa (kể cả độ trễ queue, quá trình phục hồi và trường hợp client ngoại tuyến). Với yêu cầu cần khả năng truy vết dài hạn, có thể cần lưu dấu vết bền vững hơn một bảng dedup có TTL ngắn.
+A key prevents duplicates only **while the marker remains retained**. Set retention longer than the maximum retry window (including queue delays, recovery lags, and offline client retries). For long-term auditability, maintain a more durable trail than a short-TTL dedup table.
 
-Cassandra áp dụng TTL theo **ô dữ liệu**. Nếu thiết lập TTL cho một số cột nhưng cập nhật cột khác mà không duy trì cùng chính sách hết hạn, bản ghi có thể còn một phần dữ liệu và mất `payload_hash` hay kết quả trước khi toàn bộ dấu vết biến mất. Cần thiết kế vòng đời của **toàn bộ các cột dùng để ra quyết định**, không chỉ đặt TTL tùy ý vào câu lệnh claim. Việc hết hạn/xóa cũng tạo tombstone; đo lường chi phí đọc và compaction khi lưu lượng lớn.
+Cassandra applies TTL **per cell**. Setting TTL on some columns while updating others without matching expiration policies can leave partial rows missing `payload_hash` or cached responses before the whole record disappears. Design the lifecycle of **every decision-critical column**, not just arbitrary TTLs on the claim insert. Expirations and deletes also create tombstones; measure read and compaction impact at high volume.
 
-## 8. Tính nhất quán và hiệu năng trong Cassandra
+## 8. Consistency and Performance in Cassandra
 
-| Vấn đề | Cách tiếp cận |
+| Issue | Approach |
 | --- | --- |
-| Hai request cùng khóa chạy đồng thời | Một LWT `IF NOT EXISTS` trên cùng partition để chọn người được xử lý |
-| Đọc marker sau claim bị từ chối | Đọc theo primary key với consistency phù hợp; nếu chưa xác nhận được trạng thái, yêu cầu retry chậm thay vì tự chạy nghiệp vụ |
-| Nhiều datacenter cùng xử lý khóa | Chọn phạm vi đồng thuận serial và định tuyến request nhất quán với kiến trúc triển khai |
-| LWT bị dùng cho mọi thao tác | Chỉ dùng cho bước giành quyền/chuyển trạng thái cần CAS; dữ liệu bình thường vẫn dùng truy vấn đơn giản khi phù hợp |
-| Partition nóng hoặc quá lớn | Dùng khóa phân vùng phân tán theo request, giới hạn kích thước payload/response, tránh gom mọi request cùng tenant vào một partition |
-| Hàng dedup tăng không giới hạn | Chính sách lưu giữ, đối soát trước khi dọn và theo dõi tombstone/đĩa |
+| Two requests with the same key run concurrently | One LWT `IF NOT EXISTS` on the partition selects the single owner |
+| Reading marker after claim is rejected | Read by primary key at matching consistency; if state is unresolved, tell caller to retry later instead of running business logic |
+| Multiple datacenters handling the same key | Align serial consensus scope and request routing with deployment topology |
+| LWT used for every operation | Restrict to ownership claims/state transitions needing CAS; use regular queries elsewhere |
+| Hot or oversized partitions | Distribute partition keys by request, bound payload/response sizes, avoid dumping all tenant requests into one partition |
+| Unbounded dedup row growth | Enforce retention policies, reconcile before cleanup, and monitor tombstones/disk |
 
-Không xem **logged batch** là giao dịch đa bảng có isolation tương đương hệ quản trị quan hệ; batch không giải quyết được việc lời gọi ngoài Cassandra bị thực thi trùng. Tương tự, thay mức consistency thông thường thành `QUORUM` không thể thay thế điều kiện `IF NOT EXISTS` khi nhiều request tranh quyền.
+Do not treat a **logged batch** as a multi-table transaction with relational isolation; batches do not prevent duplicate external calls. Likewise, switching regular consistency to `QUORUM` cannot replace `IF NOT EXISTS` when concurrent requests race for ownership.
 
-Các chỉ số đáng theo dõi gồm: tỷ lệ claim thành công/bị trùng, số lần cùng khóa khác hash, số marker `PROCESSING` quá hạn, thời gian LWT p95/p99, timeout/`Unavailable`, tỷ lệ đối soát thành công, độ lớn dữ liệu dedup và chi phí tombstone. Cảnh báo khi số marker treo tăng hoặc khi khối lượng LWT làm tăng độ trễ API.
+Useful metrics to monitor include: claim success/duplicate rates, key-reuse hash mismatches, expired `PROCESSING` markers, LWT p95/p99 latency, timeouts/`Unavailable`, reconciliation success rate, dedup table size, and tombstone overhead. Alert when stuck markers climb or LWT volume degrades API latency.
 
-## 9. Tình huống kiểm thử bắt buộc
+## 9. Mandatory Test Scenarios
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Gửi hai request đồng thời với cùng khóa và cùng payload | Chỉ một request claim thành công; không có hai tài nguyên nghiệp vụ |
-| Gửi lại khóa sau khi đã `COMPLETED` | Trả đúng tài nguyên/kết quả đã lưu; không tạo thêm |
-| Dùng cùng khóa nhưng đổi payload | Bị phát hiện xung đột, không ghi nghiệp vụ |
-| Timeout sau `INSERT IF NOT EXISTS`, chưa biết claim thành công hay chưa | Retry cùng khóa, đối soát trạng thái, không tự thực thi hai lần |
-| Crash sau khi ghi tài nguyên nhưng trước khi hoàn tất marker | Phục hồi theo `resource_id`; marker có thể hoàn tất mà không tạo tài nguyên mới |
-| Lease hết hạn khi worker cũ còn chạy | Worker cũ không ghi đè kết quả của chủ sở hữu mới; tác động nghiệp vụ có fencing/lũy đẳng |
-| Retry sau khi vượt thời gian giữ dedup | Hợp đồng API quy định rõ giới hạn bảo đảm; không ngầm coi khóa đã hết hạn là bảo vệ vĩnh viễn |
-| Lỗi Cassandra hoặc không đạt consistency cần thiết | Không suy đoán thành công/thất bại; trả lỗi có thể retry hoặc trạng thái chưa xác định |
+| Two concurrent requests with same key and payload | At most one claim succeeds; no duplicate business resources created |
+| Retrying key after `COMPLETED` | Returns stored resource/response; no extra mutations |
+| Same key reused with modified payload | Conflict detected; business write blocked |
+| Timeout after `INSERT IF NOT EXISTS`, claim outcome unknown | Retry with same key, reconcile state, never execute twice |
+| Crash after business write before completing marker | Recover via `resource_id`; marker completes without creating a second resource |
+| Lease expires while old worker still runs | Old worker cannot overwrite new owner's outcome; side effects are fenced/idempotent |
+| Retry after dedup retention window expires | API contract states retention bounds clearly; never assume expired keys protect forever |
+| Cassandra error or unmet consistency | Do not guess success/failure; return retryable error or indeterminate status |
 
-Với bài kiểm thử đồng thời, hãy phát nhiều request thực tế vào cùng một `(tenant_id, operation, request_key)` và kiểm tra **số tài nguyên nghiệp vụ cuối cùng**, thay vì chỉ khẳng định rằng phương thức `tryClaim` trả về một giá trị `true`.
+For concurrency tests, fire real concurrent requests against the same `(tenant_id, operation, request_key)` and verify the **final business resource count**, rather than merely asserting `tryClaim` returned `true` once.
 
-## 10. Checklist thiết kế trước khi đưa vào production
+## 10. Pre-Production Design Checklist
 
-1. **Định danh:** khóa được tạo một lần cho một ý định, có phạm vi tenant/operation rõ ràng và cùng payload qua các retry.
-2. **Dữ liệu:** bảng được thiết kế cho truy vấn điểm; lưu hash, trạng thái, chủ sở hữu và định danh tài nguyên đủ để đối soát.
-3. **Đồng thời:** dùng LWT tại thời điểm giành quyền; cập nhật kết quả với điều kiện phù hợp; thống nhất cách dùng consistency giữa các node/datacenter.
-4. **Phục hồi:** có đường xử lý khi timeout, crash sau ghi nghiệp vụ, marker treo và worker mất quyền.
-5. **Tác động phụ:** ghi nghiệp vụ có ID ổn định hoặc downstream hỗ trợ idempotency; không tuyên bố exactly-once chỉ nhờ marker.
-6. **Vòng đời:** xác định thời gian lưu khóa, TTL/cleanup, giới hạn kích thước và phương án theo dõi hiệu năng.
-7. **API:** trả kết quả rõ ràng cho `COMPLETED`, `PROCESSING`, hash không khớp và trạng thái chưa xác định; client retry cùng khóa với backoff.
+1. **Identity:** keys are generated once per intent, scoped cleanly by tenant/operation, and paired with identical payloads across retries.
+2. **Data:** table supports point lookups; stores hash, state, owner, and resource ID sufficient for reconciliation.
+3. **Concurrency:** LWT guards ownership claims; completion updates are conditional; consistency matches node/datacenter topology.
+4. **Recovery:** paths exist for timeouts, post-write crashes, stuck markers, and displaced workers.
+5. **Side effects:** business writes use stable IDs or downstream idempotency; never claim exactly-once from markers alone.
+6. **Lifecycle:** retention window, TTL/cleanup, payload caps, and performance monitoring are defined.
+7. **API:** clear responses for `COMPLETED`, `PROCESSING`, hash mismatch, and unknown state; clients retry with the same key and backoff.
 
-**Kết luận:** Trong Spring Data Cassandra, xử lý yêu cầu gửi lại an toàn là sự kết hợp giữa **khóa chống trùng ổn định**, **bản ghi theo truy vấn điểm**, **LWT để phân xử yêu cầu đồng thời** và **cơ chế đối soát nghiệp vụ sau lỗi**. LWT giúp tránh nhiều worker cùng giành một khóa; tính lũy đẳng của toàn bộ quy trình chỉ đạt được khi các bước tạo tài nguyên, cập nhật kết quả và gọi dịch vụ phụ thuộc đều được thiết kế để có thể kiểm tra và thực hiện lại một cách an toàn.
+**Conclusion:** In Spring Data Cassandra, safe retry handling combines **stable deduplication keys**, **point-lookup tables**, **LWT to arbitrate concurrent requests**, and **post-failure business reconciliation**. LWT prevents multiple workers from claiming the same key simultaneously; end-to-end idempotency is achieved only when resource creation, result recording, and downstream service calls are all designed to be safely inspected and re-executed.

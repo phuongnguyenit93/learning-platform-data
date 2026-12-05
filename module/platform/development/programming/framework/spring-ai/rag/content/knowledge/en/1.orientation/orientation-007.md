@@ -1,178 +1,178 @@
-# Giới hạn của RAG: có tài liệu liên quan chưa bảo đảm câu trả lời đúng
+# Limitations of RAG: Having Relevant Documents Does Not Guarantee a Correct Answer
 
-Retrieval-Augmented Generation (RAG) giúp ứng dụng tìm thông tin trong kho tài liệu rồi đưa phần thông tin đó vào ngữ cảnh để mô hình ngôn ngữ tạo câu trả lời. Với **SPRING_AI_RAG**, Spring AI cung cấp các thành phần để xây dựng pipeline nạp tài liệu, chia nhỏ, tạo embedding, lưu vector, truy xuất và kết hợp ngữ cảnh với mô hình. Cách làm này giúp câu trả lời có cơ sở từ dữ liệu của ứng dụng, nhưng bản thân việc tìm được tài liệu có vẻ phù hợp không chứng minh rằng câu trả lời cuối cùng là đúng.
+Retrieval-Augmented Generation (RAG) enables an application to find information in a document repository and inject that information into context so a language model can generate an answer. With **SPRING_AI_RAG**, Spring AI provides the components to build a pipeline for document ingestion, splitting, embedding generation, vector storage, retrieval, and combining context with the model. This approach grounds answers in the application's data, yet merely finding documents that appear relevant does not prove the final answer is right.
 
-Điểm cần nhớ là **độ liên quan của kết quả truy xuất và độ đúng của câu trả lời là hai thuộc tính khác nhau**. Một đoạn văn có thể nói về cùng chủ đề nhưng không chứa câu trả lời, áp dụng cho đối tượng khác, đã hết hiệu lực hoặc thiếu điều kiện quan trọng. Mô hình vẫn có thể nối các chi tiết đó thành một câu trả lời trôi chảy nhưng sai.
+The key point to remember is that **retrieval relevance and answer correctness are two separate properties**. A passage may cover the same topic yet omit the actual answer, apply to a different subject, be expired, or lack a critical condition. Even then, the model can weave those details into a fluent yet wrong answer.
 
-Sau bài học này, người xây dựng RAG cần nhận biết được giới hạn ở từng công đoạn, đánh giá riêng chất lượng truy xuất và chất lượng sinh câu trả lời, đồng thời thiết kế cách trả lời có căn cứ, dẫn nguồn và từ chối khi thiếu bằng chứng.
+After this lesson, RAG builders should be able to recognize limitations at each stage, separately evaluate retrieval quality and answer generation quality, and design grounded, citation-backed responses that abstain when evidence is insufficient.
 
-## 1. Tài liệu liên quan không đồng nghĩa với bằng chứng đủ
+## 1. Relevant Documents Do Not Equal Sufficient Evidence
 
-Truy xuất ngữ nghĩa thường tìm những đoạn có ý nghĩa gần với câu hỏi. Embedding biểu diễn văn bản thành vector để hệ thống so sánh mức độ tương đồng. Cơ chế này hữu ích khi câu hỏi và tài liệu dùng từ khác nhau, nhưng nó không thực hiện phép chứng minh rằng nội dung được tìm thấy kéo theo kết luận mà người dùng đang hỏi.
+Semantic retrieval typically locates passages whose meanings are close to the question. Embeddings represent text as vectors so the system can compare similarity. While helpful when the question and document use different wording, this mechanism does not prove that the retrieved content logically entails the conclusion the user is asking for.
 
-Hãy phân biệt các khái niệm sau:
+Distinguish the following concepts:
 
-| Khái niệm | Câu hỏi cần trả lời |
+| Concept | Question to Answer |
 |---|---|
-| Liên quan (relevance) | Đoạn văn có cùng chủ đề hoặc gần về ý nghĩa với câu hỏi không? |
-| Đủ bằng chứng (sufficiency) | Đoạn văn có trực tiếp hỗ trợ kết luận cần trả lời không? |
-| Đúng phạm vi (scope) | Đoạn văn nói về đúng sản phẩm, người dùng, loại dữ liệu, môi trường và điều kiện được hỏi không? |
-| Đáng tin cậy (authority) | Nguồn có được phê duyệt, có nguồn gốc rõ ràng và phù hợp để làm căn cứ không? |
-| Còn hiệu lực (validity) | Nội dung có đúng phiên bản và thời điểm áp dụng không? |
-| Nhất quán (consistency) | Các đoạn được truy xuất có mâu thuẫn nhau hoặc thiếu điều kiện bổ sung không? |
+| Relevance | Does the passage share the same topic or sit close in meaning to the question? |
+| Sufficiency | Does the passage directly support the conclusion required to answer? |
+| Scope | Does the passage address the exact product, user, data type, environment, and conditions asked about? |
+| Authority | Is the source approved, clearly attributed, and appropriate to serve as evidence? |
+| Validity | Is the content the right version and currently in effect? |
+| Consistency | Do the retrieved passages contradict one another or omit additional conditions? |
 
-Ví dụ, câu hỏi “Dữ liệu hồ sơ khách hàng được lưu trong bao lâu?” có thể khiến bộ truy xuất chọn được đoạn “Nhật ký ứng dụng được lưu trong 30 ngày để phục vụ điều tra sự cố”. Hai đoạn có liên hệ về chủ đề lưu trữ dữ liệu và thời hạn, nhưng đoạn được tìm thấy nói về nhật ký ứng dụng, không phải hồ sơ khách hàng. Nếu mô hình trả lời “30 ngày”, câu trả lời đã suy rộng ngoài bằng chứng.
+For example, the question “How long are customer profile records retained?” might lead the retriever to pick the passage “Application logs are retained for 30 days to support incident investigation.” Both touch on data retention and duration, yet the retrieved passage describes application logs rather than customer profiles. If the model answers “30 days,” it has extrapolated beyond the evidence.
 
-Một câu trả lời phù hợp trong trường hợp này là: “Tài liệu hiện có chỉ nêu thời hạn lưu nhật ký ứng dụng; chưa có căn cứ để xác định thời hạn lưu hồ sơ khách hàng.” Câu trả lời như vậy hữu ích hơn một con số được suy đoán.
+An appropriate answer in this scenario is: “Available documents only specify the retention period for application logs; there is insufficient evidence to determine the retention period for customer profiles.” Such an answer is far more useful than a guessed figure.
 
-## 2. Vì sao RAG có thể trả lời sai dù đã tìm thấy tài liệu?
+## 2. Why Can RAG Produce Wrong Answers Even When Documents Are Found?
 
-Một câu trả lời RAG đi qua nhiều công đoạn. Sai lệch ở bất kỳ công đoạn nào cũng có thể ảnh hưởng đến kết quả cuối cùng.
+A RAG answer passes through multiple stages. An error at any stage can degrade the final result.
 
-| Công đoạn | Vấn đề thường gặp | Hệ quả |
+| Stage | Common Issue | Consequence |
 |---|---|---|
-| Nạp và phân tích tài liệu | Bỏ sót trang, lỗi OCR, mất bảng hoặc tiêu đề, đọc sai định dạng | Kho tri thức thiếu hoặc sai nội dung ngay từ đầu |
-| Chia nhỏ (chunking) | Cắt rời điều kiện, ngoại lệ, tiêu đề hoặc phần giải thích | Đoạn được truy xuất mất ngữ cảnh cần thiết |
-| Embedding và tìm kiếm | Hai nội dung gần nghĩa nhưng khác đối tượng hoặc mục đích | Kết quả có vẻ liên quan nhưng không trả lời câu hỏi |
-| Lọc và xếp hạng | Bộ lọc metadata sai, top-k quá nhỏ hoặc thứ tự xếp hạng chưa tốt | Bỏ lỡ tài liệu quan trọng hoặc chọn nhầm tài liệu |
-| Ghép ngữ cảnh | Đoạn trùng lặp, mâu thuẫn, bị cắt do giới hạn token | Mô hình nhận được bằng chứng thiếu hoặc khó phân biệt |
-| Sinh câu trả lời | Mô hình tự lấp khoảng trống, suy diễn điều kiện hoặc hòa trộn nguồn | Câu trả lời nghe hợp lý nhưng không được tài liệu hỗ trợ |
-| Dẫn nguồn | Gắn nhầm đoạn, trang hoặc tài liệu cho một nhận định | Người đọc không thể kiểm chứng, hoặc kiểm chứng ra nội dung khác |
+| Document ingestion and parsing | Missing pages, OCR errors, lost tables or headings, misread formatting | Knowledge base starts incomplete or corrupted |
+| Chunking | Splitting away conditions, exceptions, headings, or explanations | Retrieved chunk loses necessary context |
+| Embedding and search | Two passages sound similar yet differ in subject or purpose | Results look relevant but fail to answer the question |
+| Filtering and ranking | Wrong metadata filter, too-small top-k, or poor ranking order | Important documents are missed or wrong ones selected |
+| Context assembly | Duplicate or conflicting chunks, or truncation due to token limits | Model receives incomplete or confusing evidence |
+| Answer generation | Model fills gaps, infers conditions, or blends incompatible sources | Answer sounds plausible yet lacks document support |
+| Citation | Attributing the wrong chunk, page, or document to a claim | Readers cannot verify, or verify against contradicting content |
 
-Các lỗi này có thể cộng dồn. Chẳng hạn, tài liệu được nạp đúng nhưng bị chia nhỏ ngay tại câu chứa ngoại lệ; bộ truy xuất lấy phần quy tắc chung; mô hình không nhìn thấy ngoại lệ nên tạo câu trả lời sai. Chỉ kiểm tra câu trả lời cuối cùng sẽ khó xác định nguyên nhân nằm ở bước nào.
+These errors can compound. For instance, a document is ingested cleanly but split right at the sentence containing an exception; the retriever pulls the general rule; the model never sees the exception and produces a wrong answer. Inspecting only the final answer makes locating which step failed very difficult.
 
-### 2.1. Giới hạn của embedding và điểm tương đồng
+### 2.1. Limitations of Embeddings and Similarity Scores
 
-Điểm tương đồng đo mức gần nhau theo một hàm so sánh vector. Nó không phải xác suất câu trả lời đúng, không phải điểm tin cậy của nguồn và cũng không phải phép kiểm tra sự thật.
+Similarity scores measure proximity under a vector comparison function. They are neither probabilities of answer correctness, nor source trustworthiness scores, nor fact checks.
 
-Một đoạn có điểm tương đồng cao vẫn có thể:
+A passage with a high similarity score can still:
 
-- Nói về một phiên bản cũ trong khi câu hỏi yêu cầu phiên bản hiện hành.
-- Nói về môi trường thử nghiệm trong khi người dùng hỏi môi trường sản xuất.
-- Nói về một loại dữ liệu hoặc nhóm người dùng khác.
-- Chỉ chứa từ khóa chung mà không chứa mệnh đề cần thiết để trả lời.
-- Đưa ra quy tắc chung nhưng bỏ qua ngoại lệ nằm ở đoạn khác.
+- Refer to an old version when the question asks about the current version.
+- Describe a staging/test environment when the user asks about production.
+- Address a different data category or user group.
+- Share general keywords without containing the assertion needed to answer.
+- State a general rule while omitting an exception located in another passage.
 
-Vì vậy, không nên diễn giải ngưỡng similarity như “trên 0,8 thì câu trả lời chắc chắn đúng”. Ngưỡng chỉ là một tham số của bộ truy xuất, cần được hiệu chỉnh trên tập câu hỏi và tài liệu thực tế.
+Therefore, never interpret a similarity threshold as “above 0.8 means the answer is guaranteed to be right.” A threshold is merely a retriever parameter that must be calibrated against realistic questions and documents.
 
-### 2.2. Giới hạn của chunking và ngữ cảnh
+### 2.2. Limitations of Chunking and Context
 
-Một đoạn tài liệu thường được chia nhỏ để embedding và truy xuất hiệu quả. Tuy nhiên, ranh giới chunk có thể làm mất quan hệ giữa các câu. Ví dụ, chunk đầu chứa “Thời hạn mặc định là 30 ngày”, còn chunk kế tiếp mới chứa “Quy định này không áp dụng cho dữ liệu khách hàng thuộc hợp đồng đặc biệt”. Nếu chỉ chunk đầu được đưa vào prompt, mô hình không thể áp dụng ngoại lệ mà nó chưa được cung cấp.
+A document is typically split into smaller chunks for efficient embedding and retrieval. However, chunk boundaries can sever relationships between sentences. For example, the first chunk states “The default retention period is 30 days,” while only the next chunk adds “This rule does not apply to customer data under special contracts.” If only the first chunk enters the prompt, the model cannot apply an exception it was never given.
 
-Chunk quá lớn cũng có vấn đề: nhiều nội dung không liên quan chiếm chỗ trong context window, làm tăng chi phí và khiến mô hình khó tập trung. Chunk quá nhỏ có thể tách rời định nghĩa, điều kiện, bảng biểu hoặc tham chiếu. Kích thước chunk và overlap cần được chọn theo cấu trúc tài liệu, sau đó kiểm tra bằng các câu hỏi đại diện.
+Oversized chunks also cause trouble: irrelevant content occupies space in the context window, raising cost and making it harder for the model to focus. Undersized chunks can separate definitions, conditions, tables, or cross-references. Chunk size and overlap should follow document structure and then be validated against representative questions.
 
-### 2.3. Giới hạn của mô hình sinh
+### 2.3. Limitations of the Generative Model
 
-Mô hình ngôn ngữ được tối ưu để tạo văn bản mạch lạc. Khi ngữ cảnh không có câu trả lời đầy đủ, mô hình có thể dùng kiến thức đã học, mẫu ngôn ngữ hoặc suy luận để lấp chỗ trống. Câu trả lời vẫn có thể tự tin và trôi chảy.
+Language models are optimized to produce coherent text. When context lacks a complete answer, the model may fall back on learned knowledge, linguistic patterns, or inference to fill gaps—producing an answer that still reads confidently and fluently.
 
-Prompt như “chỉ sử dụng tài liệu được cung cấp” giúp định hướng hành vi, nhưng không bảo đảm mô hình luôn tuân thủ. Nếu cần mức tin cậy cao, phải kết hợp hướng dẫn prompt với kiểm tra bằng chứng, xác thực trích dẫn, quy tắc từ chối và đánh giá thực nghiệm.
+Prompt instructions like “only use the provided documents” guide behavior, yet do not guarantee strict compliance. When high reliability is required, combine prompt instructions with evidence verification, citation validation, abstention rules, and empirical evaluation.
 
-## 3. Ví dụ: kết quả tìm kiếm đúng chủ đề nhưng sai đối tượng
+## 3. Example: Search Result Matches the Topic but Targets the Wrong Subject
 
-Giả sử kho tri thức của ứng dụng có đoạn sau:
+Suppose the application's knowledge base contains the following passage:
 
 ```text
-Nguồn: Quy trình vận hành hệ thống
-Mục: Lưu trữ nhật ký
-Nội dung: Nhật ký ứng dụng được lưu trong 30 ngày để phục vụ điều tra sự cố.
+Source: System Operations Procedure
+Section: Log Retention
+Content: Application logs are retained for 30 days to support incident investigation.
 ```
 
-Người dùng hỏi: “Hồ sơ khách hàng được lưu trong bao lâu?”
+A user asks: “How long are customer profiles retained?”
 
-Bộ truy xuất chọn đoạn trên vì có các khái niệm gần với câu hỏi như dữ liệu, lưu trữ và thời hạn. Tuy nhiên, tài liệu không nêu thời hạn lưu hồ sơ khách hàng. Nếu mô hình trả lời “Hồ sơ khách hàng được lưu trong 30 ngày” thì nó đã chuyển quy tắc của nhật ký ứng dụng sang một loại dữ liệu khác.
+The retriever selects the passage above because it contains concepts close to the question—data, retention, and duration. However, the document does not state the retention period for customer profiles. If the model answers “Customer profiles are retained for 30 days,” it has misapplied the rule for application logs to a completely different data type.
 
-Có thể xử lý tình huống theo trình tự:
+This situation can be handled in the following sequence:
 
-1. Kiểm tra metadata của đoạn: nguồn, mục, loại tài liệu, phiên bản và phạm vi áp dụng.
-2. So sánh đối tượng trong câu hỏi với đối tượng trong bằng chứng: “hồ sơ khách hàng” khác “nhật ký ứng dụng”.
-3. Xác định không có đoạn nào hỗ trợ trực tiếp cho thời hạn được hỏi.
-4. Trả lời rằng chưa đủ thông tin và nêu rõ tài liệu hiện tìm thấy chỉ nói về nhật ký ứng dụng.
-5. Nếu phù hợp, yêu cầu người dùng cung cấp phạm vi hoặc tìm kiếm thêm trong nguồn quy định về hồ sơ khách hàng.
+1. Inspect the passage's metadata: source, section, document type, version, and applicability scope.
+2. Compare the subject in the question against the subject in the evidence: “customer profiles” differs from “application logs.”
+3. Determine that no passage directly supports the queried retention period.
+4. Answer that information is insufficient and clearly note that the retrieved document only addresses application logs.
+5. If appropriate, ask the user to clarify scope or search further within customer-profile policy sources.
 
-Ví dụ này cho thấy một kết quả truy xuất có thể hữu ích để định hướng tìm kiếm tiếp theo nhưng chưa đủ điều kiện để trở thành câu trả lời.
+This example shows that a retrieval result can help guide follow-up search without yet qualifying as sufficient grounds for an answer.
 
-## 4. Đánh giá riêng chất lượng truy xuất và chất lượng câu trả lời
+## 4. Evaluating Retrieval Quality Separately from Answer Quality
 
-Không nên dùng một chỉ số duy nhất để kết luận hệ thống RAG hoạt động tốt. Cần đánh giá ít nhất hai lớp: bộ truy xuất có tìm được bằng chứng phù hợp hay không, và mô hình có sử dụng bằng chứng đó đúng cách hay không.
+Do not use a single metric to conclude that a RAG system works well. Evaluate at least two layers: whether the retriever finds appropriate evidence, and whether the model uses that evidence properly.
 
-| Lớp đánh giá | Chỉ số hoặc tiêu chí | Ý nghĩa |
+| Evaluation Layer | Metric or Criterion | Meaning |
 |---|---|---|
-| Truy xuất | Recall@k | Trong top-k kết quả có tìm thấy các tài liệu/đoạn cần thiết hay không |
-| Truy xuất | Precision@k | Tỷ lệ kết quả trong top-k thực sự liên quan |
-| Truy xuất | MRR hoặc nDCG | Kết quả quan trọng có xuất hiện ở vị trí đủ cao hay không |
-| Sinh câu trả lời | Correctness | Câu trả lời có đúng theo nguồn chuẩn hoặc người đánh giá hay không |
-| Sinh câu trả lời | Faithfulness/groundedness | Các nhận định có được ngữ cảnh truy xuất hỗ trợ hay không |
-| Sinh câu trả lời | Completeness | Câu trả lời có bỏ sót điều kiện, ngoại lệ hoặc phần quan trọng không |
-| Dẫn nguồn | Citation accuracy | Trích dẫn có trỏ đúng tài liệu và thực sự hỗ trợ nhận định đi kèm không |
-| Từ chối | Abstention quality | Hệ thống có nhận ra trường hợp thiếu bằng chứng và từ chối đúng lúc không |
+| Retrieval | Recall@k | Whether required documents/passages appear within the top-k results |
+| Retrieval | Precision@k | Proportion of top-k results that are genuinely relevant |
+| Retrieval | MRR or nDCG | Whether critical results appear sufficiently high in the ranking |
+| Answer generation | Correctness | Whether the answer is accurate relative to authoritative sources or evaluators |
+| Answer generation | Faithfulness/groundedness | Whether claims are supported by the retrieved context |
+| Answer generation | Completeness | Whether the answer omits conditions, exceptions, or essential parts |
+| Citation | Citation accuracy | Whether citations point to the right document and genuinely support the attached claim |
+| Abstention | Abstention quality | Whether the system recognizes insufficient evidence and abstains appropriately |
 
-Recall@k cao không đồng nghĩa câu trả lời đúng: hệ thống có thể tìm thấy đoạn cần thiết nhưng mô hình vẫn diễn giải sai. Ngược lại, câu trả lời đúng trong một vài ví dụ không chứng minh bộ truy xuất ổn định; mô hình có thể đã đoán đúng nhờ kiến thức nền.
+A high Recall@k does not guarantee a right answer: the system might locate the needed passage while the model still misinterprets it. Conversely, getting a few examples right does not prove the retriever is reliable; the model might have guessed correctly from parametric knowledge.
 
-### 4.1. Xây dựng tập đánh giá
+### 4.1. Building an Evaluation Dataset
 
-Tập đánh giá nên có câu hỏi thực tế và đáp án chuẩn được người có hiểu biết về miền nghiệp vụ xác nhận. Với mỗi câu hỏi, lưu lại nguồn hoặc đoạn bằng chứng được chấp nhận, điều kiện áp dụng và trường hợp hệ thống cần từ chối.
+An evaluation dataset should contain realistic questions and reference answers verified by domain experts. For each question, record acceptable source documents or evidence passages, applicability conditions, and cases where the system ought to abstain.
 
-Đưa vào tập kiểm thử nhiều dạng tình huống:
+Include diverse scenarios in the test suite:
 
-- Có một đoạn trả lời trực tiếp và còn hiệu lực.
-- Có nhiều đoạn liên quan nhưng không đoạn nào trả lời trực tiếp.
-- Có tài liệu cũ và tài liệu mới mâu thuẫn nhau.
-- Câu trả lời nằm trong bảng, danh sách, tiêu đề hoặc nhiều đoạn liên tiếp.
-- Câu hỏi thiếu đối tượng, thời điểm hoặc phạm vi áp dụng.
-- Câu hỏi dùng từ đồng nghĩa, viết tắt, lỗi chính tả hoặc ngôn ngữ khác với tài liệu.
-- Người dùng không có quyền đọc một số tài liệu trong kho.
+- A single effective passage provides a direct answer.
+- Multiple related passages exist, yet none answers directly.
+- Outdated and current documents contradict each other.
+- The answer resides in a table, list, heading, or across consecutive chunks.
+- The question omits the target subject, timeframe, or applicability scope.
+- The question uses synonyms, abbreviations, typos, or a different language than the document.
+- The user lacks permission to read certain documents in the repository.
 
-Đánh giá cả kết quả truy xuất lẫn câu trả lời cuối cùng. Khi câu trả lời sai, ghi nhận lỗi thuộc bước nạp, chia nhỏ, truy xuất, ghép ngữ cảnh, sinh câu trả lời hay dẫn nguồn. Cách phân loại này giúp chọn đúng biện pháp sửa chữa thay vì chỉ tăng top-k hoặc đổi prompt.
+Evaluate both retrieval results and the final answer. When an answer fails, tag whether the fault lies in ingestion, chunking, retrieval, context assembly, answer generation, or citation. This breakdown points to the right fix rather than blindly increasing top-k or tweaking prompts.
 
-## 5. Thiết kế pipeline để giảm câu trả lời thiếu căn cứ
+## 5. Designing Pipelines to Reduce Ungrounded Answers
 
-### 5.1. Quản lý nguồn và metadata
+### 5.1. Source and Metadata Management
 
-Mỗi tài liệu nên có định danh và metadata đủ để kiểm tra nguồn gốc, ví dụ:
+Each document should carry identifiers and metadata sufficient to verify provenance, such as:
 
-- Mã tài liệu, tên nguồn và đường dẫn hoặc vị trí gốc.
-- Phiên bản, ngày ban hành, ngày hiệu lực và trạng thái còn hiệu lực.
-- Chương, mục, trang hoặc vị trí của đoạn trích.
-- Loại tài liệu, sản phẩm, môi trường và phạm vi nghiệp vụ áp dụng.
-- Phạm vi người dùng hoặc quyền truy cập được phép.
+- Document ID, source name, and original path or location.
+- Version, issue date, effective date, and active/effective status.
+- Chapter, section, page, or excerpt position.
+- Document type, product, environment, and applicable business scope.
+- Permitted user scope or access permissions.
 
-Metadata giúp hệ thống lọc theo phạm vi và giải thích vì sao một đoạn được chọn. Nếu tài liệu thay đổi, cần có quy trình cập nhật hoặc loại bỏ embedding cũ để kết quả truy xuất không trộn lẫn các phiên bản.
+Metadata lets the system filter by scope and explain why a passage was selected. When documents change, establish a workflow to update or remove stale embeddings so retrieval results never blend conflicting versions.
 
-### 5.2. Chia nhỏ có giữ ngữ nghĩa
+### 5.2. Structure-Preserving Chunking
 
-Khi chia tài liệu, cố gắng giữ tiêu đề, định nghĩa, điều kiện và ngoại lệ cùng với nội dung mà chúng bổ nghĩa. Với bảng, cần giữ tên cột và đơn vị đo; với quy trình, cần giữ quan hệ giữa bước và điều kiện. Overlap có thể giúp giảm mất mạch ở ranh giới chunk, nhưng không thay thế việc phân tích cấu trúc tài liệu.
+When splitting documents, try to keep headings, definitions, conditions, and exceptions together with the content they qualify. For tables, retain column names and units; for procedures, preserve relationships between steps and conditions. Overlap can reduce continuity loss across chunk boundaries, yet it does not replace analyzing document structure.
 
-Kiểm tra trực tiếp các chunk sau khi nạp. Nếu người đọc không hiểu đoạn đó đang nói về đối tượng nào hoặc điều kiện nào, mô hình cũng có thể gặp khó khăn tương tự.
+Inspect chunks directly after ingestion. If a human reader cannot tell which subject or condition a passage addresses, the model will likely struggle in the same way.
 
-### 5.3. Truy xuất theo nhiều tín hiệu
+### 5.3. Multi-Signal Retrieval
 
-Tùy loại dữ liệu, có thể kết hợp tìm kiếm vector với tìm kiếm từ khóa (hybrid search), lọc metadata và reranking. Tìm kiếm từ khóa hữu ích với mã lỗi, tên API, số hiệu chính sách hoặc thuật ngữ chính xác; tìm kiếm vector hữu ích với câu hỏi diễn đạt khác từ trong tài liệu.
+Depending on data characteristics, combine vector search with keyword search (hybrid search), metadata filtering, and reranking. Keyword search excels for error codes, API names, policy numbers, or exact terminology; vector search excels for questions phrased differently from document text.
 
-Reranker có thể sắp xếp lại các ứng viên dựa trên mức phù hợp với truy vấn. Dù vậy, reranker cũng không xác nhận nguồn có hiệu lực hay chứng minh nội dung kéo theo câu trả lời. Bộ lọc theo phiên bản, tenant, quyền truy cập và phạm vi nghiệp vụ vẫn cần được áp dụng đúng.
+A reranker can reorder candidates by relevance to the query. Even so, a reranker neither verifies that a source is currently in effect nor proves the content entails the answer. Filters for version, tenant, access permissions, and business scope must still be properly enforced.
 
-### 5.4. Ghép ngữ cảnh có kiểm soát
+### 5.4. Controlled Context Assembly
 
-Trước khi gửi cho mô hình:
+Before sending context to the model:
 
-- Loại bỏ đoạn trùng lặp và ưu tiên các đoạn bổ sung thông tin cho nhau.
-- Giữ thông tin nguồn và vị trí trích dẫn cùng mỗi đoạn.
-- Nhận diện các đoạn mâu thuẫn; áp dụng quy tắc chọn nguồn có thẩm quyền và còn hiệu lực, hoặc nêu rõ mâu thuẫn khi chưa thể phân giải.
-- Giới hạn số token theo ngân sách, nhưng không cắt mất điều kiện hay ngoại lệ cần thiết.
-- Không đưa tài liệu vượt quyền của người dùng vào ngữ cảnh.
+- Deduplicate repeated passages and prioritize complementary passages.
+- Keep source info and citation locations attached to each passage.
+- Detect conflicting passages; apply rules to select the authoritative and effective source, or clearly report the conflict when it cannot be resolved.
+- Enforce token budgets without cutting off essential conditions or exceptions.
+- Never place documents exceeding the user's permissions into context.
 
-Không nên tăng top-k một cách máy móc. Nhiều đoạn hơn có thể tăng khả năng tìm thấy bằng chứng, nhưng cũng có thể đưa thêm nội dung nhiễu, mâu thuẫn và chi phí token.
+Avoid increasing top-k mechanically. More passages may raise the odds of including evidence, yet can also inject noise, contradictions, and token cost.
 
-### 5.5. Hướng dẫn mô hình và kiểm tra đầu ra
+### 5.5. Model Guidance and Output Validation
 
-Prompt nên quy định rõ rằng mô hình chỉ được đưa ra nhận định thực tế khi ngữ cảnh hỗ trợ nhận định đó; cần dẫn nguồn cho các thông tin quan trọng; phải nói rõ khi thiếu căn cứ; và không được tự tạo tên tài liệu, số trang hay trích dẫn.
+Prompts should explicitly state that the model may make factual claims only when supported by context; must cite sources for key statements; must state clearly when evidence is missing; and must never invent document names, page numbers, or citations.
 
-Có thể yêu cầu đầu ra theo cấu trúc gồm câu trả lời, bằng chứng, nguồn và trạng thái đủ/thiếu bằng chứng. Sau khi sinh, ứng dụng nên kiểm tra các mã nguồn được trích dẫn có tồn tại trong tập tài liệu đã truy xuất hay không. Với nghiệp vụ quan trọng, cần thêm bước kiểm tra xem từng nhận định có thực sự được đoạn dẫn nguồn hỗ trợ hay không.
+You can request structured output containing the answer, evidence, sources, and a sufficiency/insufficiency status. After generation, the application should verify that all cited source IDs exist within the retrieved document set. For high-stakes business workflows, add a verification step checking whether each claim is genuinely supported by its cited passage.
 
-Một lời nhắc tốt làm giảm rủi ro nhưng không thay thế kiểm thử. Bộ xác thực cũng cần được đánh giá vì một bộ kiểm tra tự động có thể bỏ sót lỗi ngữ nghĩa hoặc xác nhận nhầm một trích dẫn chỉ vì nó tồn tại.
+A good prompt lowers risk, yet never replaces testing. Validators themselves must also be evaluated, because an automated checker can miss semantic errors or rubber-stamp a citation merely because its ID exists.
 
-## 6. Áp dụng trong ứng dụng Spring AI
+## 6. Applying This in a Spring AI Application
 
-Spring AI cung cấp các abstraction để kết nối mô hình embedding và vector store. Ở tầng truy xuất, ứng dụng có thể tạo yêu cầu tìm kiếm và nhận về các đối tượng tài liệu cùng metadata. Ví dụ minh họa dưới đây tập trung vào việc quan sát kết quả truy xuất trước khi quyết định đưa chúng vào prompt:
+Spring AI provides abstractions for connecting embedding models and vector stores. At the retrieval layer, an application can build a search request and receive document objects along with metadata. The illustrative example below focuses on inspecting retrieval results before deciding whether to inject them into a prompt:
 
 ```java
 SearchRequest request = SearchRequest.builder()
@@ -186,56 +186,56 @@ List<Document> candidates = vectorStore.similaritySearch(request);
 for (Document document : candidates) {
     Map<String, Object> metadata = document.getMetadata();
 
-    // Kiểm tra nguồn, phiên bản và phạm vi trước khi dùng làm bằng chứng.
+    // Verify source, version, and scope before using as evidence.
     Object source = metadata.get("source");
     Object version = metadata.get("version");
     Object section = metadata.get("section");
 
-    // Ghi nhận định danh và điểm truy xuất theo cơ chế quan sát của ứng dụng.
+    // Record identifiers and retrieval scores per the application's observability mechanism.
 }
 ```
 
-Đây là ví dụ minh họa cho bước tìm kiếm; `topK` và `similarityThreshold` chỉ là giá trị khởi đầu, cần hiệu chỉnh theo dữ liệu và tập đánh giá. Kết quả `similaritySearch` là các ứng viên được truy xuất. Ứng dụng vẫn cần kiểm tra metadata, quyền truy cập, thời hạn hiệu lực, tính đầy đủ và khả năng hỗ trợ câu trả lời trước khi gửi chúng cho mô hình.
+This snippet illustrates the search step; `topK` and `similarityThreshold` are purely starting values to calibrate against your data and evaluation set. The `similaritySearch` output represents retrieved candidates. The application must still verify metadata, access permissions, effective dates, completeness, and whether the passages actually support answering the question before passing them to the model.
 
-Trong một ứng dụng thực tế, có thể tổ chức các bước xử lý thành các thành phần riêng:
+In a real-world application, processing can be structured into distinct components:
 
-1. **Ingestion:** đọc tài liệu, chuẩn hóa nội dung, chia chunk và gắn metadata.
-2. **Indexing:** tạo embedding và ghi tài liệu vào `VectorStore`.
-3. **Retrieval:** tạo truy vấn, áp dụng bộ lọc, tìm kiếm và xếp hạng ứng viên.
-4. **Evidence validation:** kiểm tra quyền, nguồn, phiên bản, phạm vi và mâu thuẫn.
-5. **Context assembly:** chọn các đoạn đủ liên quan, giữ thông tin trích dẫn và giới hạn token.
-6. **Generation:** yêu cầu mô hình trả lời theo bằng chứng và thể hiện rõ khi chưa đủ thông tin.
-7. **Answer validation:** kiểm tra nguồn trích dẫn và các quy tắc đầu ra trước khi trả kết quả.
+1. **Ingestion:** read documents, normalize content, split into chunks, and attach metadata.
+2. **Indexing:** generate embeddings and write documents to `VectorStore`.
+3. **Retrieval:** construct queries, apply filters, search, and rank candidates.
+4. **Evidence validation:** verify permissions, sources, versions, scope, and conflicts.
+5. **Context assembly:** select sufficiently relevant passages, preserve citation info, and enforce token limits.
+6. **Generation:** instruct the model to answer based on evidence and clearly state when information is insufficient.
+7. **Answer validation:** verify citations and output rules before returning results.
 
-Với trường hợp đơn giản, các advisor RAG có sẵn của Spring AI có thể giúp kết nối truy xuất với lời gọi mô hình. Khi cần quy tắc riêng về phiên bản tài liệu, quyền truy cập, xử lý mâu thuẫn hoặc xác thực trích dẫn, nên tổ chức các bước đó thành logic ứng dụng có thể quan sát và kiểm thử. Tên lớp và cách cấu hình cụ thể cần đối chiếu với phiên bản Spring AI mà dự án đang sử dụng.
+For simpler cases, Spring AI's built-in RAG advisors help wire retrieval into model calls. When custom rules are needed for document versioning, access control, conflict resolution, or citation verification, structure those steps as observable, testable application logic. Exact class names and configuration details should be verified against the Spring AI version your project uses.
 
-## 7. Quan sát pipeline và tối ưu chi phí
+## 7. Pipeline Observability and Cost Optimization
 
-Để tìm nguyên nhân khi câu trả lời sai, mỗi lần chạy RAG nên có dấu vết đủ để tái hiện: câu hỏi sau chuẩn hóa, bộ lọc đã áp dụng, định danh các chunk ứng viên, điểm xếp hạng, các chunk được chọn, phiên bản prompt và mô hình, số token, thời gian từng bước, nguồn được trích dẫn và kết quả cuối cùng.
+To diagnose why an answer went wrong, each RAG run should leave enough trace data to reproduce it: normalized question, applied filters, candidate chunk IDs, ranking scores, selected chunks, prompt and model versions, token counts, per-step durations, cited sources, and final output.
 
-Khi ghi log, cần cân nhắc dữ liệu nhạy cảm trong câu hỏi và nội dung tài liệu. Ưu tiên định danh, metadata và số liệu cần cho chẩn đoán; giới hạn quyền truy cập và thời gian lưu log theo chính sách dữ liệu của ứng dụng.
+When logging, account for sensitive data in questions and document contents. Favor identifiers, metadata, and diagnostic metrics; restrict log access and retention in accordance with your application's data policies.
 
-Một số cách tối ưu chi phí mà vẫn giữ chất lượng:
+Ways to optimize cost while preserving quality:
 
-- Đo chất lượng theo tập đánh giá trước và sau khi thay đổi top-k, ngưỡng similarity hoặc chunk size.
-- Chỉ dùng reranker hoặc bước kiểm tra bổ sung cho các truy vấn cần thiết.
-- Loại bỏ chunk trùng lặp và giới hạn ngữ cảnh theo mức cần thiết.
-- Cache kết quả embedding hoặc truy xuất khi dữ liệu và quyền truy cập cho phép.
-- Theo dõi token đầu vào, token đầu ra, độ trễ và tỷ lệ phải truy xuất lại.
-- Đánh giá tác động của mỗi tối ưu lên recall, groundedness, correctness và khả năng từ chối.
+- Measure quality on an evaluation set before and after changing top-k, similarity thresholds, or chunk size.
+- Run rerankers or extra verification steps only on queries that need them.
+- Remove duplicate chunks and trim context to what is truly necessary.
+- Cache embedding or retrieval outputs when data freshness and access permissions permit.
+- Track input tokens, output tokens, latency, and re-retrieval rates.
+- Evaluate the impact of every optimization on recall, groundedness, correctness, and abstention quality.
 
-Giảm số đoạn hoặc token có thể giảm chi phí nhưng cũng có thể làm mất bằng chứng. Tăng số đoạn có thể cải thiện recall nhưng gây nhiễu. Mọi điều chỉnh cần được kiểm tra trên cùng một tập đánh giá để thấy rõ sự đánh đổi.
+Reducing chunks or tokens lowers cost yet risks dropping evidence. Increasing chunks may boost recall yet introduces noise. Every adjustment should be tested on the same evaluation set to see the trade-offs clearly.
 
-## 8. Cách quyết định có nên trả lời
+## 8. Deciding Whether to Answer
 
-Trước khi trả lời, pipeline nên xác định:
+Before answering, the pipeline should determine:
 
-1. Câu hỏi đã rõ đối tượng, phạm vi và thời điểm chưa?
-2. Các nguồn được chọn có đúng quyền truy cập, đáng tin cậy và còn hiệu lực không?
-3. Có đoạn nào hỗ trợ trực tiếp cho từng nhận định chính không?
-4. Các điều kiện, ngoại lệ và nguồn mâu thuẫn đã được xử lý chưa?
-5. Trích dẫn có trỏ đến đúng tài liệu và đúng vị trí không?
+1. Are the subject, scope, and timeframe of the question clear?
+2. Are selected sources authorized, authoritative, and currently in effect?
+3. Does a passage directly support each major claim?
+4. Have conditions, exceptions, and conflicting sources been addressed?
+5. Do citations point to the right document and exact location?
 
-Nếu thiếu bằng chứng, hệ thống nên nói rõ phần nào chưa xác định được, nêu giới hạn của tài liệu đã tìm thấy và hỏi thêm thông tin khi cần. Nếu các nguồn mâu thuẫn mà không có quy tắc phân giải đáng tin cậy, nên trình bày sự mâu thuẫn hoặc chuyển sang bước xác minh thay vì tự chọn một kết luận.
+If evidence is insufficient, the system should explicitly state what cannot be determined, describe the limitations of the retrieved documents, and ask for more details when necessary. If sources conflict without a reliable resolution rule, present the conflict or escalate to verification instead of picking a conclusion arbitrarily.
 
-RAG làm cho câu trả lời có cơ hội dựa trên tài liệu của ứng dụng. Mức độ đáng tin cậy cuối cùng vẫn phụ thuộc vào chất lượng dữ liệu, cách truy xuất, cách ghép ngữ cảnh, hành vi của mô hình và cơ chế kiểm chứng. Vì vậy, một hệ thống RAG tốt phải biết cả khi nào có đủ bằng chứng để trả lời và khi nào cần dừng lại vì tài liệu liên quan chưa đủ để kết luận.
+RAG gives answers the opportunity to rest on the application's documents. Ultimate reliability still depends on data quality, retrieval strategy, context assembly, model behavior, and verification mechanisms. Thus, a sound RAG system must know both when it has enough evidence to answer and when to stop because relevant documents are still insufficient to conclude.

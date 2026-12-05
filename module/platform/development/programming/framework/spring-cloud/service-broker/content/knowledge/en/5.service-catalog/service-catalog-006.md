@@ -1,80 +1,80 @@
-# Cài đặt CatalogService cho danh mục lấy từ nguồn dữ liệu động
+# Implementing CatalogService for catalogs from dynamic data sources
 
-Trong một service broker thực tế, danh mục dịch vụ thường được quản lý từ cơ sở dữ liệu, hệ thống cấu hình hoặc một dịch vụ quản trị nội bộ. Khi đó, broker cần đọc dữ liệu nguồn, chuyển đổi thành mô hình catalog của Open Service Broker API (OSB API) và trả về cho platform thông qua endpoint **GET /v2/catalog**.
+In a real-world service broker, the service catalog is often managed from a database, a configuration system, or an internal administration service. In that case, the broker must read the source data, transform it into the Open Service Broker API (OSB API) catalog model, and return it to the platform through the **GET /v2/catalog** endpoint.
 
-Spring Cloud Open Service Broker (SCOSB) cung cấp abstraction **CatalogService** để xử lý phần này. Thay vì gắn cứng danh sách service offering và plan trong mã nguồn, ta có thể triển khai một **CatalogService** tùy chỉnh, truy vấn nguồn dữ liệu tại thời điểm cần thiết, chuyển bản ghi thành **Catalog**, **ServiceDefinition** và **Plan**, rồi trả kết quả theo kiểu reactive của framework.
+Spring Cloud Open Service Broker (SCOSB) provides the **CatalogService** abstraction to handle this part. Instead of hardcoding the list of service offerings and plans in source code, you can implement a custom **CatalogService**, query the data source when needed, map records to **Catalog**, **ServiceDefinition**, and **Plan**, and return the result using the framework's reactive types.
 
-Bài học tập trung vào cách tổ chức nguồn dữ liệu, cài đặt **CatalogService**, giữ định danh ổn định, xử lý thay đổi danh mục, cache và kiểm thử. Phạm vi thuộc module **SPRING_CLOUD_SERVICE_BROKER**, nơi broker công bố catalog và quản lý các thao tác provision, update, binding và deprovision theo OSB API.
+This lesson focuses on organizing the data source, implementing **CatalogService**, keeping identifiers stable, handling catalog changes, caching, and testing. The scope falls under the **SPRING_CLOUD_SERVICE_BROKER** module, where the broker publishes the catalog and manages provision, update, binding, and deprovision operations per the OSB API.
 
-## 1. CatalogService nằm ở đâu trong luồng xử lý?
+## 1. Where does CatalogService fit in the processing flow?
 
-Platform không đọc trực tiếp database quản lý catalog của broker. Platform gửi HTTP request đến broker. Controller do SCOSB cung cấp tiếp nhận request, gọi **CatalogService**, rồi chuyển kết quả thành response theo OSB API.
+The platform does not read the broker's catalog management database directly. The platform sends an HTTP request to the broker. The controller provided by SCOSB receives the request, calls **CatalogService**, and converts the result into an OSB API response.
 
 ~~~mermaid
 flowchart LR
-    A["Quản trị viên / hệ thống quản lý dịch vụ"] -->|"Cập nhật offering và plan"| D[("Nguồn dữ liệu catalog")]
+    A["Administrator / service management system"] -->|"Updates offerings and plans"| D[("Catalog data source")]
     D --> R["CatalogRepository"]
-    R --> C["CatalogService tùy chỉnh"]
+    R --> C["Custom CatalogService"]
     C --> M["Catalog / ServiceDefinition / Plan"]
     P["Platform"] -->|"GET /v2/catalog"| H["SCOSB Catalog Controller"]
     H --> C
     C --> H
-    H -->|"200 OK + JSON catalog"| P
+    H -->|"200 OK + catalog JSON"| P
 ~~~
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Nguồn dữ liệu catalog | Lưu service offering, plan, trạng thái công bố, mô tả và thuộc tính hiển thị |
-| Repository hoặc client | Truy vấn database, config store hoặc API quản trị |
-| CatalogService | Điều phối truy vấn, chuyển dữ liệu nguồn sang mô hình SCOSB và xử lý trường hợp không tìm thấy |
-| SCOSB controller | Nhận request OSB API, gọi service và tạo HTTP response |
-| Platform | Đọc catalog, hiển thị các dịch vụ và plan có thể lựa chọn |
+| Catalog data source | Stores service offerings, plans, publication status, descriptions, and display attributes |
+| Repository or client | Queries the database, config store, or management API |
+| CatalogService | Coordinates queries, transforms source data into SCOSB models, and handles not-found cases |
+| SCOSB controller | Receives OSB API requests, calls the service, and builds the HTTP response |
+| Platform | Reads the catalog and displays selectable services and plans |
 
-**CatalogService** thuộc lớp nghiệp vụ của broker. Nó không tạo database hay cấp credential cho ứng dụng. Nó chỉ mô tả những offering và plan mà broker công bố. Các thao tác provision, update và binding sẽ sử dụng ID service và plan được định nghĩa trong catalog.
+**CatalogService** belongs to the broker's business layer. It does not create databases or issue credentials to applications. It solely describes the offerings and plans that the broker publishes. Provision, update, and binding operations will use the service and plan IDs defined in the catalog.
 
-## 2. Hiểu hợp đồng CatalogService
+## 2. Understanding the CatalogService contract
 
-Trong Spring Cloud Open Service Broker, interface **org.springframework.cloud.servicebroker.service.CatalogService** cung cấp hai thao tác chính:
+In Spring Cloud Open Service Broker, the **org.springframework.cloud.servicebroker.service.CatalogService** interface provides two main operations:
 
-| Phương thức | Kết quả | Mục đích |
+| Method | Return type | Purpose |
 |---|---|---|
-| **getCatalog()** | **Mono<Catalog>** | Trả về toàn bộ danh mục service offering broker công bố |
-| **getServiceDefinition(serviceId)** | **Mono<ServiceDefinition>** | Tra cứu một service definition theo ID |
+| **getCatalog()** | **Mono<Catalog>** | Returns the entire catalog of service offerings published by the broker |
+| **getServiceDefinition(serviceId)** | **Mono<ServiceDefinition>** | Looks up a single service definition by ID |
 
-**getCatalog()** được controller sử dụng để xử lý request lấy catalog. Kết quả gồm danh sách service offering và các plan nằm trong từng offering.
+**getCatalog()** is used by the controller to handle catalog retrieval requests. The result contains the list of service offerings and the plans within each offering.
 
-**getServiceDefinition(serviceId)** giúp framework và các phần nghiệp vụ tra cứu service definition tương ứng với ID. Nếu ID không tồn tại, implementation nên trả về publisher rỗng bằng cách để kết quả **Mono.empty()**; không nên tạo một service definition giả để làm request tiếp tục.
+**getServiceDefinition(serviceId)** enables the framework and business components to look up the service definition matching an ID. If the ID does not exist, the implementation should return an empty publisher by returning **Mono.empty()**; never fabricate a dummy service definition to let a request proceed.
 
-Các kiểu dữ liệu chính nằm trong package **org.springframework.cloud.servicebroker.model.catalog**:
+Core data types reside in the **org.springframework.cloud.servicebroker.model.catalog** package:
 
-- **Catalog**: tập hợp các service offering được broker công bố.
-- **ServiceDefinition**: mô tả một loại dịch vụ, gồm ID, tên, mô tả, khả năng binding và danh sách plan.
-- **Plan**: mô tả một lựa chọn cấu hình của service offering, gồm ID, tên, mô tả và thuộc tính như plan miễn phí hay tính phí.
+- **Catalog**: the collection of service offerings published by the broker.
+- **ServiceDefinition**: describes a service type, including ID, name, description, binding capability, and list of plans.
+- **Plan**: describes a configuration option of a service offering, including ID, name, description, and attributes such as whether the plan is free or paid.
 
-Các kiểu trả về của SCOSB sử dụng Reactor. Vì vậy, implementation nên trả về **Mono** và **Flux** theo cách phù hợp với nguồn dữ liệu. Với Spring Data R2DBC hoặc reactive client, có thể ghép trực tiếp các publisher. Với JPA hoặc JDBC blocking, cần đưa thao tác blocking ra scheduler phù hợp, không chạy nó trên event loop của WebFlux.
+SCOSB return types use Reactor. Therefore, implementations should return **Mono** and **Flux** in a manner suited to the data source. With Spring Data R2DBC or reactive clients, publishers can be composed directly. With blocking JPA or JDBC, blocking operations must be offloaded to an appropriate scheduler rather than executed on the WebFlux event loop.
 
-## 3. Chọn nguồn dữ liệu động
+## 3. Choosing a dynamic data source
 
-Catalog có thể được nạp từ nhiều nguồn khác nhau. Việc chọn nguồn phụ thuộc vào cách tổ chức quản trị dịch vụ:
+The catalog can be loaded from various sources. Choosing the source depends on how service governance is organized:
 
-| Nguồn | Khi phù hợp | Điểm cần lưu ý |
+| Source | When suitable | Key considerations |
 |---|---|---|
-| Cơ sở dữ liệu quan hệ | Offering và plan được quản trị qua trang quản trị hoặc quy trình phê duyệt | Cần transaction, truy vấn hiệu quả và cơ chế công bố dữ liệu |
-| Reactive database như R2DBC | Broker dùng WebFlux hoặc muốn xử lý I/O không blocking | Repository cần trả về publisher và quản lý connection pool |
-| Config store hoặc file cấu hình | Danh mục nhỏ, thay đổi cùng quy trình phát hành | Cần reload có kiểm soát và xác thực cấu hình trước khi áp dụng |
-| API của hệ thống quản trị dịch vụ | Catalog do một control plane khác quản lý | Cần timeout, retry có giới hạn, xác thực và cache |
-| Registry nội bộ | Nhiều broker hoặc nhóm sản phẩm chia sẻ dữ liệu offering | Cần quản lý phiên bản schema và tính nhất quán |
+| Relational database | Offerings and plans are managed via an admin portal or approval workflow | Requires transactions, efficient queries, and a data publication mechanism |
+| Reactive database like R2DBC | The broker uses WebFlux or wants non-blocking I/O | Repository must return publishers and manage connection pools |
+| Config store or configuration files | Small catalog that changes alongside release processes | Needs controlled reloads and configuration validation before applying |
+| Service management system API | Catalog is managed by another control plane | Needs timeouts, bounded retries, authentication, and caching |
+| Internal registry | Multiple brokers or product teams share offering data | Requires schema versioning and consistency management |
 
-Ví dụ trong bài sử dụng một repository reactive làm nguồn dữ liệu. Cấu trúc dữ liệu có thể gồm hai nhóm bản ghi:
+The examples in this lesson use a reactive repository as the data source. The data structure can consist of two record groups:
 
-| Bản ghi | Trường gợi ý | Ý nghĩa |
+| Record | Suggested fields | Meaning |
 |---|---|---|
-| Service offering | id, name, description, bindable, published | Một loại dịch vụ mà broker có thể cung cấp |
-| Service plan | id, service_id, name, description, free, enabled | Một lựa chọn cấu hình thuộc offering |
+| Service offering | id, name, description, bindable, published | A type of service the broker can provide |
+| Service plan | id, service_id, name, description, free, enabled | A configuration choice belonging to an offering |
 
-Ví dụ dữ liệu:
+Sample data:
 
 ~~~text
 service_offering
@@ -95,11 +95,11 @@ service_plan
 +----------------+----------------+-----------+------------------------------+-------+---------+
 ~~~
 
-ID là định danh nghiệp vụ dùng xuyên suốt vòng đời service. Không nên tạo ID từ tên hiển thị theo cách có thể thay đổi khi người quản trị đổi tên offering hoặc plan. Ví dụ, nếu đổi tên hiển thị từ **postgresql** thành **postgres**, ID **svc-postgresql** vẫn cần được giữ nguyên để các service instance đã tồn tại tiếp tục tham chiếu được.
+An ID is a business identifier used throughout the service lifecycle. Never derive IDs from display names in a way that changes when an administrator renames an offering or plan. For example, if the display name changes from **postgresql** to **postgres**, the ID **svc-postgresql** must remain unchanged so existing service instances can still reference it.
 
-## 4. Tạo mô hình dữ liệu cho repository
+## 4. Creating data models for the repository
 
-Đầu tiên, định nghĩa kiểu dữ liệu nội bộ biểu diễn offering và plan. Đây là mô hình minh họa; dự án có thể thay bằng entity JPA, entity R2DBC hoặc DTO nhận từ API quản trị.
+First, define internal data types representing offerings and plans. This is an illustrative model; a project can replace it with JPA entities, R2DBC entities, or DTOs received from an admin API.
 
 ~~~java
 import java.util.List;
@@ -122,7 +122,7 @@ public record OfferingRecord(
 }
 ~~~
 
-Repository cung cấp hai cách đọc:
+The repository provides two read methods:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -130,22 +130,22 @@ import reactor.core.publisher.Mono;
 
 public interface CatalogRepository {
 
-    // Chỉ lấy offering đang được công bố cùng các plan đang bật.
+    // Retrieve only published offerings along with enabled plans.
     Flux<OfferingRecord> findPublished();
 
-    // Tra cứu theo ID ổn định, có thể bao gồm offering đã ngừng công bố
-    // để hỗ trợ kiểm tra vòng đời của instance cũ.
+    // Look up by stable ID, possibly including unpublished offerings
+    // to support lifecycle checks for existing instances.
     Mono<OfferingRecord> findById(String serviceId);
 }
 ~~~
 
-Trong ứng dụng thật, repository có thể ghép offering với danh sách plan bằng join hoặc truy vấn riêng. Cần tránh N+1 query: nếu catalog có nhiều offering, không nên phát sinh thêm một truy vấn cho từng offering mà không có kế hoạch tối ưu. Có thể tải dữ liệu bằng một truy vấn join, batch query theo danh sách service ID hoặc dùng projection đã tổng hợp.
+In a real application, the repository can join offerings with their plan lists or query them separately. Avoid N+1 queries: if the catalog has many offerings, do not issue an extra query per offering without an optimization plan. You can load data via a join query, a batch query by service ID list, or an aggregated projection.
 
-**findPublished()** lọc dữ liệu dùng để công bố ra platform. Chỉ offering được phê duyệt và plan còn hiệu lực mới xuất hiện trong catalog. **findById()** phục vụ tra cứu một service definition theo ID; tùy chính sách vòng đời, nguồn dữ liệu có thể vẫn giữ các offering đã ngừng công bố để broker xử lý những instance cũ.
+**findPublished()** filters data intended for publication to the platform. Only approved offerings and active plans appear in the catalog. **findById()** handles looking up a service definition by ID; depending on lifecycle policies, the data source may retain unpublished offerings so the broker can still process existing instances.
 
-## 5. Cài đặt CatalogService tùy chỉnh
+## 5. Implementing a custom CatalogService
 
-Khi catalog được lưu trong nguồn dữ liệu động, triển khai một Spring bean thực hiện interface **CatalogService**. Ví dụ dưới đây dùng reactive repository để không chặn luồng xử lý.
+When the catalog is stored in a dynamic data source, implement a Spring bean fulfilling the **CatalogService** interface. The example below uses a reactive repository to avoid blocking the execution thread.
 
 ~~~java
 import java.util.List;
@@ -204,24 +204,24 @@ public class DynamicCatalogService implements CatalogService {
 }
 ~~~
 
-Phân tích implementation:
+Implementation breakdown:
 
-1. **Constructor injection:** repository được Spring inject vào service. Nhờ đó, phần chuyển đổi catalog có thể được kiểm thử độc lập bằng repository giả hoặc mock.
-2. **Đọc dữ liệu công bố:** **findPublished()** chỉ trả các offering đang được phép xuất hiện trên platform.
-3. **Chuyển đổi từng offering:** **map(this::toServiceDefinition)** chuyển từng bản ghi nguồn thành **ServiceDefinition**.
-4. **Thu thập danh sách:** **collectList()** gom các service definition thành danh sách hoàn chỉnh cho một response catalog.
-5. **Tạo Catalog:** **Catalog.builder()** tạo đối tượng response mà controller của SCOSB sẽ serialize thành JSON.
-6. **Tra cứu theo ID:** **getServiceDefinition()** dùng cùng hàm chuyển đổi để dữ liệu tra cứu có cùng cấu trúc với dữ liệu trong catalog.
+1. **Constructor injection:** the repository is injected by Spring into the service. Consequently, the catalog conversion logic can be tested independently with a fake or mock repository.
+2. **Reading published data:** **findPublished()** returns only offerings permitted to appear on the platform.
+3. **Mapping each offering:** **map(this::toServiceDefinition)** transforms each source record into a **ServiceDefinition**.
+4. **Collecting the list:** **collectList()** gathers the service definitions into a complete list for a catalog response.
+5. **Building Catalog:** **Catalog.builder()** creates the response object that the SCOSB controller serializes to JSON.
+6. **Lookup by ID:** **getServiceDefinition()** uses the same mapping function so looked-up data shares the exact structure as catalog data.
 
-Điểm quan trọng là cả hai phương thức sử dụng cùng quy tắc chuyển đổi. Nếu **getCatalog()** công bố một service definition nhưng **getServiceDefinition()** lại tạo ra plan hoặc thuộc tính khác, platform có thể nhìn thấy một cấu hình trong catalog nhưng broker lại xử lý request theo cấu hình khác.
+The critical point is that both methods apply the same conversion rules. If **getCatalog()** publishes one service definition while **getServiceDefinition()** produces different plans or attributes, the platform might see one configuration in the catalog while the broker processes requests using another.
 
-Trong dự án dùng một catalog tĩnh, có thể cung cấp một bean **Catalog** và dùng **BeanCatalogService** để bọc catalog đó. Khi cần dữ liệu động từ repository hoặc API, dùng implementation riêng như ví dụ trên. Tránh đăng ký nhiều bean **CatalogService** cạnh tranh nhau; hãy xác định rõ bean nào là nguồn xử lý catalog được controller sử dụng.
+In a project using a static catalog, you can provide a **Catalog** bean and use **BeanCatalogService** to wrap that catalog. When dynamic data from a repository or API is needed, use a custom implementation like the example above. Avoid registering multiple competing **CatalogService** beans; explicitly designate which bean serves as the catalog source used by the controller.
 
-## 6. Đọc catalog từ nguồn dữ liệu blocking
+## 6. Reading the catalog from a blocking data source
 
-Không phải hệ thống nào cũng dùng reactive database. Nếu nguồn dữ liệu hiện tại là JPA/JDBC hoặc SDK blocking, vẫn có thể cung cấp **Mono<Catalog>**, nhưng phải trì hoãn thao tác đọc và đưa nó sang scheduler dành cho blocking I/O.
+Not every system uses a reactive database. If the existing data source is blocking JPA/JDBC or a blocking SDK, you can still return **Mono<Catalog>**, provided you defer the read operation and offload it to a scheduler dedicated to blocking I/O.
 
-Ví dụ adapter cho repository blocking:
+Example adapter for a blocking repository:
 
 ~~~java
 import java.util.List;
@@ -264,17 +264,17 @@ public class BlockingCatalogAdapter implements CatalogService {
 }
 ~~~
 
-Trong ví dụ này, **Mono.fromCallable()** trì hoãn lời gọi repository cho đến khi có subscription. **subscribeOn(Schedulers.boundedElastic())** đưa công việc blocking sang scheduler phù hợp. **flatMap(Mono::justOrEmpty)** chuyển kết quả có thể null thành publisher rỗng khi không tìm thấy ID.
+In this example, **Mono.fromCallable()** defers the repository call until subscription. **subscribeOn(Schedulers.boundedElastic())** shifts the blocking work onto an appropriate scheduler. **flatMap(Mono::justOrEmpty)** converts a potentially null result into an empty publisher when the ID is not found.
 
-Không dùng **Mono.just(repository.findPublished())** cho một lời gọi blocking. Biểu thức repository được thực thi ngay khi tạo Mono, vì vậy công việc blocking vẫn xảy ra trên thread gọi phương thức. Cũng không nên dùng **Schedulers.parallel()** cho JDBC/JPA blocking.
+Do not use **Mono.just(repository.findPublished())** for a blocking call. The repository expression executes eagerly when creating the Mono, causing blocking work to still run on the caller thread. Also do not use **Schedulers.parallel()** for blocking JDBC/JPA work.
 
-Nếu có thể lựa chọn công nghệ lưu trữ mới cho broker WebFlux, reactive repository thường giúp luồng xử lý nhất quán hơn. Tuy nhiên, không cần chuyển toàn bộ hệ thống sang reactive chỉ để xây dựng catalog; adapter blocking có giới hạn rõ ràng vẫn là một giải pháp hợp lệ.
+When choosing a new storage technology for a WebFlux broker, a reactive repository generally keeps the execution pipeline more uniform. However, there is no need to rewrite the entire system to reactive solely for catalog construction; a clearly bounded blocking adapter remains a valid solution.
 
-## 7. Catalog được trả về cho platform
+## 7. Catalog returned to the platform
 
-Khi platform gọi **GET /v2/catalog**, controller của SCOSB gọi **CatalogService.getCatalog()** và serialize kết quả thành JSON theo OSB API.
+When the platform calls **GET /v2/catalog**, the SCOSB controller calls **CatalogService.getCatalog()** and serializes the result to JSON according to the OSB API.
 
-Ví dụ response rút gọn từ dữ liệu ở phần trước:
+Condensed example response from the data in the previous section:
 
 ~~~json
 {
@@ -317,93 +317,93 @@ Ví dụ response rút gọn từ dữ liệu ở phần trước:
 }
 ~~~
 
-Một số thuộc tính cần được hiểu đúng:
+Several attributes must be understood properly:
 
-- **id** là định danh ổn định mà platform dùng để tham chiếu offering trong những request sau.
-- **name** là tên thân thiện cho CLI hoặc giao diện marketplace. Không dùng tên này làm khóa thay cho ID.
-- **bindable** cho biết service có hỗ trợ binding hay không. Chỉ công bố **true** khi broker thực sự triển khai luồng bind và unbind tương ứng.
-- **plans** là các lựa chọn thuộc offering. Mỗi plan có ID ổn định và mô tả cấu hình mà broker có thể cấp phát.
-- **free** cho biết plan có tính phí hay không theo metadata catalog; trường này không thay thế hệ thống tính giá hoặc kiểm soát quota của broker.
+- **id** is the stable identifier the platform uses to reference the offering in subsequent requests.
+- **name** is a user-friendly name for the CLI or marketplace UI. Do not use this name as a key in place of the ID.
+- **bindable** indicates whether the service supports binding. Publish **true** only when the broker actually implements the corresponding bind and unbind flows.
+- **plans** are options belonging to the offering. Each plan has a stable ID and describes a configuration the broker can provision.
+- **free** indicates whether the plan is paid or free per catalog metadata; this field does not replace the broker's billing system or quota enforcement.
 
-Catalog là dữ liệu công khai cho platform và người dùng có quyền xem marketplace. Không đặt password, token, khóa API, endpoint quản trị nội bộ hoặc thông tin bí mật của provider vào **description**, **metadata**, tên plan hay các trường catalog khác.
+The catalog is public data for the platform and users authorized to view the marketplace. Never put passwords, tokens, API keys, internal management endpoints, or provider secrets into **description**, **metadata**, plan names, or other catalog fields.
 
-## 8. Xử lý thay đổi danh mục theo thời gian
+## 8. Handling catalog changes over time
 
-Ưu điểm của catalog động là quản trị viên có thể thêm offering, bật/tắt plan hoặc cập nhật mô tả mà không cần build lại broker. Tuy nhiên, thay đổi catalog phải được quản lý như thay đổi hợp đồng mà platform và broker cùng sử dụng.
+The advantage of a dynamic catalog is that administrators can add offerings, toggle plans, or update descriptions without rebuilding the broker. However, catalog changes must be managed as contract changes shared between the platform and the broker.
 
-### Thêm service offering hoặc plan
+### Adding a service offering or plan
 
-Quy trình công bố có thể gồm:
+A publication workflow can include:
 
-1. Quản trị viên tạo offering và một hoặc nhiều plan trong hệ thống quản lý.
-2. Hệ thống kiểm tra ID không trùng, tên hợp lệ, plan thuộc đúng offering và các thuộc tính bắt buộc đã có.
-3. Offering được chuyển sang trạng thái **published** sau khi được phê duyệt.
-4. **getCatalog()** đọc snapshot mới và đưa offering vào response.
-5. Platform truy vấn lại catalog theo lịch hoặc quy trình đồng bộ của nó, sau đó hiển thị service và plan mới.
+1. An administrator creates an offering and one or more plans in the management system.
+2. The system verifies there are no duplicate IDs, names are valid, plans belong to the right offering, and required attributes are present.
+3. The offering transitions to the **published** state after approval.
+4. **getCatalog()** reads the new snapshot and includes the offering in the response.
+5. The platform re-queries the catalog on its schedule or sync cycle, then displays the new service and plans.
 
-### Ngừng công bố một plan hoặc offering
+### Discontinuing a plan or offering
 
-Khi plan không còn được cung cấp cho instance mới, có thể đặt **enabled=false** để loại plan khỏi catalog. Khi offering ngừng nhận provision mới, đặt **published=false** để không tiếp tục quảng bá offering.
+When a plan is no longer offered for new instances, you can set **enabled=false** to exclude the plan from the catalog. When an offering stops accepting new provisions, set **published=false** to stop advertising it.
 
-Không nên xóa vật lý ngay các bản ghi đang được service instance cũ tham chiếu. Một instance có thể được tạo từ plan đã ngừng công bố và vẫn cần được fetch, update theo chính sách hoặc deprovision. Hãy giữ lịch sử ID và thông tin plan cần thiết để xử lý vòng đời của tài nguyên đã tồn tại. Phần nghiệp vụ provision phải kiểm tra trạng thái công bố để từ chối yêu cầu tạo mới từ offering đã ngừng nhận đăng ký.
+Do not physically delete records still referenced by existing service instances immediately. An instance may have been created from a retired plan and still need to be fetched, updated per policy, or deprovisioned. Retain ID history and necessary plan information to manage existing resource lifecycles. Provisioning business logic must re-check publication status to reject new creation requests for offerings no longer accepting registrations.
 
-### Cập nhật mô tả và cấu hình plan
+### Updating descriptions and plan configurations
 
-Có thể cập nhật các trường hiển thị như description hoặc metadata, nhưng cần cân nhắc tác động đến platform đang cache catalog. Không đổi ID chỉ vì đổi tên hiển thị. Nếu thay đổi mang ý nghĩa cấu hình không tương thích, hãy cân nhắc tạo plan ID mới và ngừng công bố plan cũ theo một lộ trình có thời hạn.
+Display fields such as description or metadata can be updated, while considering the impact on platforms caching the catalog. Do not change IDs solely because a display name changes. If a change alters configuration semantics incompatibly, consider creating a new plan ID and deprecating the old plan on a defined timeline.
 
-Theo OSB API, platform có thể truy vấn catalog định kỳ. Khi so sánh các phiên bản catalog, platform phải dùng ID của service offering và service plan để nhận diện tài nguyên; các trường mô tả và tên có thể thay đổi. Vì vậy, ID cần ổn định qua các lần công bố. [Open Service Broker API Specification — Catalog Management](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md).
+Per the OSB API, platforms may poll the catalog periodically. When comparing catalog versions, platforms must use service offering and service plan IDs to identify resources; description and name fields may change. Thus, IDs must stay stable across publications. [Open Service Broker API Specification — Catalog Management](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md).
 
-## 9. Cache catalog và tính nhất quán
+## 9. Catalog caching and consistency
 
-Truy vấn database hoặc API quản trị ở mỗi request có thể làm tăng độ trễ của **GET /v2/catalog**. Catalog thường thay đổi ít hơn tần suất platform đọc nó, vì vậy có thể cache một snapshot đã xác thực.
+Querying a database or admin API on every request can increase latency for **GET /v2/catalog**. The catalog typically changes far less frequently than platforms read it, so you can cache a validated snapshot.
 
-Một chiến lược thường dùng:
+A common strategy:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn dữ liệu catalog"] --> B["Tải dữ liệu và kiểm tra"]
-    B --> C{"Snapshot hợp lệ?"}
-    C -->|"Có"| D["Tạo Catalog snapshot mới"]
-    D --> E["Thay snapshot đang phục vụ một cách nguyên tử"]
-    C -->|"Không"| F["Ghi nhận lỗi, giữ snapshot tốt gần nhất theo chính sách"]
+    A["Catalog data source"] --> B["Load data and validate"]
+    B --> C{"Valid snapshot?"}
+    C -->|"Yes"| D["Create new Catalog snapshot"]
+    D --> E["Atomically swap active snapshot"]
+    C -->|"No"| F["Log error, keep last known good snapshot per policy"]
     P["GET /v2/catalog"] --> G["CatalogService"]
-    G --> H["Đọc snapshot hiện hành"]
+    G --> H["Read current snapshot"]
     E --> H
     F --> H
-    H --> R["Response catalog"]
+    H --> R["Catalog response"]
 ~~~
 
-Có thể triển khai cache bằng Caffeine, một cache phân tán hoặc một snapshot trong bộ nhớ được cập nhật từ event quản trị. Dù dùng công cụ nào, cần xác định rõ:
+Caching can be implemented with Caffeine, a distributed cache, or an in-memory snapshot updated from admin events. Regardless of the tool chosen, clearly define:
 
-- **TTL hoặc chu kỳ refresh:** catalog được làm mới sau bao lâu.
-- **Invalidation:** sự kiện nào làm cache mất hiệu lực khi offering hoặc plan thay đổi.
-- **Snapshot nguyên tử:** request đang chạy chỉ nhìn thấy một phiên bản catalog hoàn chỉnh, không thấy nửa dữ liệu cũ và nửa dữ liệu mới.
-- **Last known good:** khi nguồn dữ liệu tạm lỗi, có được phép tiếp tục trả snapshot tốt gần nhất hay phải báo lỗi.
-- **Observability:** ghi nhận thời điểm refresh thành công gần nhất, tuổi snapshot, số offering/plan và số lần refresh lỗi.
+- **TTL or refresh interval:** how often the catalog is refreshed.
+- **Invalidation:** which events invalidate the cache when an offering or plan changes.
+- **Atomic snapshots:** in-flight requests see only a complete catalog version, never half-old and half-new data.
+- **Last known good:** when the data source experiences a transient failure, whether serving the latest valid snapshot is allowed or an error must be reported.
+- **Observability:** record the last successful refresh time, snapshot age, number of offerings/plans, and refresh failure counts.
 
-Không nên biến lỗi nguồn dữ liệu thành catalog rỗng. Một response rỗng có thể khiến platform hiểu rằng broker đã chủ động rút toàn bộ offering. Nếu nguồn dữ liệu không truy cập được, hãy áp dụng chính sách rõ ràng: trả snapshot hợp lệ gần nhất nếu vẫn còn trong giới hạn stale cho phép, hoặc trả lỗi server phù hợp để platform thử lại. Ghi log và metric để đội vận hành nhận biết catalog đang cũ.
+Never turn a data source error into an empty catalog. An empty response can cause the platform to assume the broker has actively withdrawn all offerings. If the data source is unreachable, apply a clear policy: serve the latest valid snapshot if within acceptable staleness bounds, or return an appropriate server error so the platform retries. Emit logs and metrics so operations teams know the catalog is stale.
 
-## 10. Bảo đảm catalog nhất quán với provision và plan
+## 10. Ensuring catalog consistency with provisioning and plans
 
-Catalog không chỉ là dữ liệu hiển thị. Platform dùng ID trong catalog để gửi request provision, update và binding. Vì vậy, broker cần bảo đảm dữ liệu mà **CatalogService** công bố phù hợp với các service xử lý vòng đời.
+The catalog is not just display data. The platform uses IDs from the catalog to send provision, update, and binding requests. Therefore, the broker must ensure the data published by **CatalogService** aligns with the lifecycle handling services.
 
-Một số nguyên tắc:
+Several principles:
 
-- ID service và plan phải ổn định, không tái sử dụng ID cũ cho một sản phẩm có ý nghĩa khác.
-- Mỗi plan phải thuộc đúng service offering; repository không được ghép plan nhầm service.
-- Offering công bố **bindable=true** phải có implementation binding tương ứng.
-- Chỉ công bố plan mà broker có khả năng thực hiện provision theo cấu hình đã mô tả.
-- Khi ngừng công bố, giữ dữ liệu lịch sử cần thiết để nhận diện các instance đã được tạo trước đó.
-- Phần provision phải kiểm tra lại trạng thái offering/plan ở thời điểm thực thi; không chỉ tin vào catalog mà platform đã cache.
-- Nếu cấu hình plan thay đổi, xác định rõ thay đổi áp dụng cho instance mới hay cả instance đang tồn tại.
+- Service and plan IDs must be stable; never reuse an old ID for a product with a different meaning.
+- Each plan must belong to the right service offering; the repository must not associate a plan with the wrong service.
+- Offerings declaring **bindable=true** must have a corresponding binding implementation.
+- Advertise only plans that the broker can actually provision according to the described configuration.
+- When retiring offerings or plans, keep historical data needed to recognize previously created instances.
+- Provisioning logic must re-validate offering/plan status at execution time; do not blindly trust a catalog cached by the platform.
+- If a plan configuration changes, clearly define whether the change applies only to new instances or also to existing ones.
 
-Ví dụ: plan **plan-pg-small** có giới hạn 20 GB tại thời điểm provision. Nếu quản trị viên thay đổi mô tả plan thành 50 GB nhưng không thay ID, broker cần quyết định chính sách nâng cấp. Nếu 50 GB chỉ áp dụng cho instance mới, dữ liệu instance cũ phải lưu cấu hình thực tế đã cấp. Nếu thay đổi làm thay đổi ý nghĩa hoặc chi phí của plan, tạo ID mới thường giúp platform và broker tránh hiểu nhầm.
+For example: the **plan-pg-small** plan had a 20 GB limit at the time of provisioning. If an administrator updates the plan description to 50 GB without changing the ID, the broker must decide the upgrade policy. If 50 GB applies only to new instances, old instance records must store the actual provisioned configuration. If a change alters the plan's semantics or cost, creating a new ID generally prevents misunderstandings between the platform and the broker.
 
-## 11. Kiểm thử CatalogService
+## 11. Testing CatalogService
 
-Có thể kiểm thử service độc lập bằng mock repository và Reactor Test. Các ca quan trọng gồm catalog có dữ liệu, catalog rỗng, service ID không tồn tại, offering bị ẩn và nguồn dữ liệu phát sinh lỗi.
+You can test the service independently using a mock repository and Reactor Test. Key test cases include a populated catalog, an empty catalog, a non-existent service ID, hidden offerings, and data source errors.
 
-Ví dụ kiểm thử bằng JUnit và StepVerifier:
+Testing example using JUnit and StepVerifier:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -463,42 +463,42 @@ class DynamicCatalogServiceTest {
 }
 ~~~
 
-Các test trên kiểm tra mapping cơ bản và trường hợp không tìm thấy service. Trong dự án thực, nên bổ sung:
+The tests above verify basic mapping and the missing-service case. In a real project, add:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test case | Expected result |
 |---|---|
-| Không có offering được công bố | Catalog hợp lệ với danh sách services rỗng |
-| Offering có nhiều plan | Tất cả plan hợp lệ xuất hiện đúng offering |
-| Plan đã tắt | Không xuất hiện trong catalog công bố |
-| ID offering trùng | Dữ liệu bị từ chối khi publish hoặc validation báo lỗi |
-| Plan tham chiếu service không tồn tại | Không publish snapshot sai |
-| Nguồn dữ liệu timeout | Lỗi được ghi nhận; áp dụng chính sách cache đã định |
-| Offering đã ngừng công bố nhưng còn instance | Catalog không quảng bá mới; vòng đời instance cũ vẫn tra cứu được |
-| Catalog thay đổi trong lúc request | Mỗi response nhận một snapshot nhất quán |
+| No published offerings | Valid catalog with an empty `services` list |
+| Offering with multiple plans | All valid plans appear under the correct offering |
+| Disabled plan | Does not appear in the published catalog |
+| Duplicate offering ID | Data is rejected on publish or validation reports an error |
+| Plan referencing non-existent service | Invalid snapshot is not published |
+| Data source timeout | Error is logged; configured cache policy is applied |
+| Unpublished offering with remaining instances | Catalog does not advertise it for new use; existing instance lifecycles still resolve |
+| Catalog changes during a request | Each response receives a consistent snapshot |
 
-Ngoài unit test, nên kiểm thử HTTP integration qua **GET /v2/catalog** để xác minh controller SCOSB serialize đúng response, header API version được kiểm tra và lỗi nguồn dữ liệu được ánh xạ phù hợp. Một contract test với platform hoặc bộ test OSB API giúp phát hiện khác biệt giữa catalog và hành vi provision thật.
+In addition to unit tests, run HTTP integration tests via **GET /v2/catalog** to verify that the SCOSB controller serializes the response properly, API version headers are checked, and data source errors are mapped appropriately. Contract tests with the platform or an OSB API test suite help uncover discrepancies between the catalog and actual provisioning behavior.
 
-## 12. Lỗi thường gặp khi triển khai catalog động
+## 12. Common mistakes when implementing a dynamic catalog
 
-**Catalog thay đổi ID khi đổi tên.** Platform có thể xem offering cũ và mới là hai dịch vụ khác nhau. Giữ ID ổn định và chỉ cập nhật trường tên/mô tả khi phù hợp.
+**Changing catalog IDs when renaming.** The platform may treat the old and new offerings as two separate services. Keep IDs stable and update only name/description fields when appropriate.
 
-**Chỉ lọc dữ liệu trong getCatalog() nhưng tra cứu ID từ một nguồn khác.** Hai phương thức có thể trả cấu hình không đồng nhất. Dùng chung quy tắc mapping và nguồn dữ liệu có thẩm quyền.
+**Filtering data only in getCatalog() while looking up IDs from a different source.** The two methods may return inconsistent configurations. Share the same mapping rules and authoritative data source.
 
-**Dùng blocking repository trên WebFlux event loop.** Điều này có thể làm giảm throughput và gây nghẽn request. Dùng reactive repository hoặc offload blocking I/O bằng bounded elastic scheduler.
+**Using a blocking repository on the WebFlux event loop.** This degrades throughput and blocks requests. Use a reactive repository or offload blocking I/O using a bounded elastic scheduler.
 
-**Trả catalog rỗng khi database lỗi.** Platform có thể hiểu nhầm broker không còn cung cấp dịch vụ nào. Trả snapshot tốt gần nhất theo chính sách hoặc báo lỗi server có kiểm soát.
+**Returning an empty catalog on database failure.** The platform may mistakenly conclude the broker no longer offers any services. Serve the last known good snapshot per policy or return a controlled server error.
 
-**Xóa plan ngay khi ngừng công bố.** Instance đã provision có thể vẫn cần dữ liệu plan để fetch, update hoặc deprovision. Dùng trạng thái retired/disabled và lưu lịch sử cần thiết.
+**Deleting plans immediately upon retiring them.** Provisioned instances may still need plan data for fetch, update, or deprovision. Use a retired/disabled status and retain necessary history.
 
-**Đặt credential trong metadata.** Catalog có thể được platform cache và hiển thị cho nhiều người dùng. Chỉ đưa thông tin mô tả không nhạy cảm vào catalog; credential chỉ được cấp qua luồng binding có kiểm soát.
+**Putting credentials into metadata.** The catalog may be cached by the platform and visible to many users. Include only non-sensitive descriptive details in the catalog; issue credentials solely through controlled binding flows.
 
-**Không kiểm tra dữ liệu trước khi publish.** ID trùng, plan mồ côi hoặc offering bindable nhưng chưa hỗ trợ binding có thể khiến platform nhận catalog không thể sử dụng. Validation cần chạy trước khi thay snapshot hiện hành.
+**Not validating data before publishing.** Duplicate IDs, orphaned plans, or offerings marked bindable without binding support can cause the platform to receive an unusable catalog. Validation must run before swapping the active snapshot.
 
-## Kết luận
+## Conclusion
 
-Để cài đặt **CatalogService** với nguồn dữ liệu động, hãy tách nguồn dữ liệu, repository, lớp chuyển đổi mô hình và interface SCOSB. **getCatalog()** tải các offering được công bố và chuyển thành **Catalog**; **getServiceDefinition()** tra cứu theo ID ổn định để các thao tác vòng đời sử dụng cùng định nghĩa. Khi dữ liệu thay đổi, quản lý trạng thái công bố, giữ lịch sử cho instance cũ, cache snapshot nhất quán và xác minh catalog bằng unit test cùng HTTP contract test. Nhờ vậy, broker có thể cập nhật danh mục theo dữ liệu quản trị mà vẫn giữ hợp đồng ổn định với platform.
+To implement **CatalogService** with a dynamic data source, separate the data source, repository, model mapping layer, and SCOSB interface. **getCatalog()** loads published offerings and converts them into **Catalog**; **getServiceDefinition()** looks up by stable ID so lifecycle operations use the exact same definition. As data changes, manage publication states, retain history for existing instances, cache consistent snapshots, and verify the catalog using unit tests and HTTP contract tests. As a result, the broker can update its catalog from administrative data while preserving a stable contract with the platform.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Open Service Broker — Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/)
 - [Spring Cloud Open Service Broker — CatalogService API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/service/CatalogService.html)
@@ -506,4 +506,3 @@ Ngoài unit test, nên kiểm thử HTTP integration qua **GET /v2/catalog** đ�
 - [Spring Cloud Open Service Broker — Catalog model API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/catalog/Catalog.html)
 - [Spring Cloud Open Service Broker — ServiceDefinition model API](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/apidocs/org/springframework/cloud/servicebroker/model/catalog/ServiceDefinition.html)
 - [Open Service Broker API Specification — Catalog Management](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md)
-

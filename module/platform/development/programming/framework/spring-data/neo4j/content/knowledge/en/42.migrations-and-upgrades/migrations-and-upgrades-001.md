@@ -1,46 +1,46 @@
-# Đọc release notes và ma trận tương thích Boot–SDN–driver–Neo4j
+# Reading Release Notes and the Boot–SDN–Driver–Neo4j Compatibility Matrix
 
-Khi nâng cấp một ứng dụng Spring Data Neo4j (SDN), không thể chỉ chọn phiên bản mới nhất của từng thư viện rồi ghép chúng lại. Ứng dụng chịu ràng buộc từ nhiều lớp: Spring Boot, Spring Framework, Spring Data release train, Spring Data Neo4j, Neo4j Java Driver và Neo4j Server. Mỗi lớp có chu kỳ phát hành và quy tắc tương thích riêng.
+When upgrading a Spring Data Neo4j (SDN) application, you cannot simply pick the latest version of each library and combine them. The application is constrained across multiple layers: Spring Boot, Spring Framework, the Spring Data release train, Spring Data Neo4j, Neo4j Java Driver, and Neo4j Server. Each layer has its own release cycle and compatibility rules.
 
-Spring Boot quản lý nhiều dependency thông qua BOM (Bill of Materials). SDN cần một thế hệ Spring Framework và Spring Data Commons phù hợp. Neo4j Java Driver giao tiếp với Neo4j Server qua Bolt, trong khi cú pháp Cypher và tính năng database còn phụ thuộc phiên bản server. Vì vậy, một cặp Driver–Server kết nối được chưa chắc đã chạy được mọi câu query của ứng dụng.
+Spring Boot manages many dependencies through a BOM (Bill of Materials). SDN requires a compatible generation of Spring Framework and Spring Data Commons. The Neo4j Java Driver communicates with Neo4j Server over Bolt, while Cypher syntax and database features also depend on the server version. Therefore, a Driver–Server pair that can connect is not guaranteed to run every query in the application.
 
-Bài học này hướng dẫn cách đọc release notes, xây dựng ma trận tương thích, xác định phiên bản thực tế mà build đang resolve và lập kế hoạch nâng cấp theo từng lớp. Các phiên bản trong ma trận là ví dụ đã đối chiếu tại ngày 26/11/2026; khi triển khai dự án, cần kiểm tra lại trang phát hành tương ứng.
+This lesson explains how to read release notes, build a compatibility matrix, identify the actual versions resolved by the build, and plan a layered upgrade. The versions in the matrix are examples cross-checked as of November 26, 2026; when implementing a project, always re-verify against the corresponding release pages.
 
-## 1. Vì sao cần ma trận tương thích?
+## 1. Why Is a Compatibility Matrix Needed?
 
-Giả sử một ứng dụng đang dùng Spring Boot 3.5.x, Spring Data Neo4j 7.5.x, Neo4j Java Driver 5.28.x và Neo4j Server 5.26 LTS. Nhóm phát triển muốn nâng cấp Neo4j Server lên 2025.01 và đồng thời chuyển ứng dụng sang Spring Boot 4.2.0.
+Suppose an application currently uses Spring Boot 3.5.x, Spring Data Neo4j 7.5.x, Neo4j Java Driver 5.28.x, and Neo4j Server 5.26 LTS. The development team wants to upgrade Neo4j Server to 2025.01 and simultaneously migrate the application to Spring Boot 4.2.0.
 
-Nếu chỉ đổi version của Boot, nhiều dependency nền tảng cũng thay đổi theo: Spring Framework, Spring Data Commons, SDN và Neo4j Java Driver.
+If you only change the Boot version, many underlying dependencies change as well: Spring Framework, Spring Data Commons, SDN, and Neo4j Java Driver.
 
-Các câu hỏi cần trả lời trước khi nâng cấp:
+Questions to answer before upgrading:
 
-1. Spring Boot đích quản lý Spring Framework và SDN phiên bản nào?
-2. SDN đích yêu cầu Spring Framework tối thiểu bao nhiêu?
-3. Driver mà Boot quản lý có tương thích với Neo4j Server đích không?
-4. Phiên bản server đích có còn hỗ trợ JVM đang chạy database không?
-5. Câu Cypher, procedure, index hoặc transaction mà ứng dụng sử dụng có thay đổi không?
-6. Neo4j Server có yêu cầu chuyển store format, cluster discovery hoặc cấu hình trước khi nâng cấp không?
+1. Which versions of Spring Framework and SDN does the target Spring Boot manage?
+2. What is the minimum Spring Framework version required by the target SDN?
+3. Is the Driver managed by Boot compatible with the target Neo4j Server?
+4. Does the target server version still support the JVM running the database?
+5. Have the Cypher queries, procedures, indexes, or transactions used by the application changed?
+6. Does Neo4j Server require store format conversion, cluster discovery changes, or configuration updates before upgrading?
 
-Ma trận giúp kiểm tra các ràng buộc này trước khi sửa build và trước khi thay đổi database production.
+The matrix helps verify these constraints before modifying the build and before changing the production database.
 
-## 2. Hiểu vai trò và cách đánh số phiên bản của từng thành phần
+## 2. Understanding the Role and Versioning Scheme of Each Component
 
-| Thành phần | Vai trò | Cách đánh số thường gặp |
+| Component | Role | Common Versioning Scheme |
 |---|---|---|
-| Spring Boot | Nền tảng ứng dụng và dependency management | 3.5.x, 4.0.x, 4.2.x |
-| Spring Framework | Container, DI, transaction, AOP, web và các API nền | 6.2.x, 7.0.x, 7.1.x |
-| Spring Data release train | Bộ phiên bản tương thích của các module Spring Data | CalVer như 2025.0.x, 2026.0.x, 2026.1.x |
-| Spring Data Neo4j | Mapping, repository, template, client và transaction integration | 7.5.x, 8.0.x, 8.2.x |
-| Neo4j Java Driver | Giao tiếp ứng dụng với database qua Bolt | 5.28.x, 6.x |
-| Neo4j Server | Database engine, Cypher, store format và cluster | 4.4.x, 5.x, 2025.x, 2026.x |
+| Spring Boot | Application platform and dependency management | 3.5.x, 4.0.x, 4.2.x |
+| Spring Framework | Container, DI, transactions, AOP, web, and foundational APIs | 6.2.x, 7.0.x, 7.1.x |
+| Spring Data release train | Compatible version set of Spring Data modules | CalVer such as 2025.0.x, 2026.0.x, 2026.1.x |
+| Spring Data Neo4j | Mapping, repositories, template, client, and transaction integration | 7.5.x, 8.0.x, 8.2.x |
+| Neo4j Java Driver | Application communication with the database over Bolt | 5.28.x, 6.x |
+| Neo4j Server | Database engine, Cypher, store format, and clustering | 4.4.x, 5.x, 2025.x, 2026.x |
 
-Không so sánh các con số giữa các dòng như thể chúng cùng một sản phẩm. SDN 8.2 không có nghĩa là Neo4j Server 8.2; Spring Data train 2026.1 cũng không phải phiên bản Spring Boot.
+Do not compare version numbers across rows as if they belonged to the same product. SDN 8.2 does not mean Neo4j Server 8.2; Spring Data train 2026.1 is not a Spring Boot version either.
 
-### Spring Boot và BOM
+### Spring Boot and the BOM
 
-Spring Boot cung cấp dependency management thông qua BOM. Khi dùng starter, các thư viện Spring và driver được chọn theo bộ phiên bản mà bản Boot đó đã kiểm thử và quản lý.
+Spring Boot provides dependency management through a BOM. When using a starter, Spring libraries and drivers are selected from the version set tested and managed by that Boot release.
 
-Ví dụ, dependency sau không cần khai báo version riêng nếu dự án đã nhập Spring Boot dependency management:
+For example, the following dependency does not need an explicit version if the project has already imported Spring Boot dependency management:
 
 ```xml
 <dependency>
@@ -49,174 +49,174 @@ Ví dụ, dependency sau không cần khai báo version riêng nếu dự án đ
 </dependency>
 ```
 
-Starter đưa SDN và các thành phần kết nối cần thiết vào dependency graph; BOM của Boot quyết định version được resolve.
+The starter brings SDN and the required connection components into the dependency graph; Boot's BOM determines the resolved versions.
 
-### Spring Data release train và SDN
+### Spring Data Release Train and SDN
 
-Các module Spring Data có thể mang số major/minor khác nhau vì chúng được phát triển và phát hành theo nhịp riêng. Spring Data dùng release train BOM để gom các version tương thích.
+Spring Data modules can carry different major/minor numbers because they are developed and released on their own cadence. Spring Data uses a release train BOM to group compatible versions together.
 
-Ví dụ, release train 2025.0.13 quản lý SDN 7.5.13; release train 2026.1.0 quản lý SDN 8.2.0. Không chọn riêng spring-data-neo4j rồi giữ các module Spring Data khác ở một train không tương thích.
+For example, release train 2025.0.13 manages SDN 7.5.13; release train 2026.1.0 manages SDN 8.2.0. Do not pick `spring-data-neo4j` individually while leaving other Spring Data modules on an incompatible train.
 
-Nếu dùng Spring Boot, mặc định hãy để Boot quản lý bộ Spring Data. Chỉ override spring-data-bom.version khi có yêu cầu rõ ràng và đã xác nhận release train mới tương thích với Spring Framework mà Boot đang dùng.
+If you use Spring Boot, let Boot manage the Spring Data suite by default. Only override `spring-data-bom.version` when there is a clear requirement and you have confirmed that the new release train is compatible with the Spring Framework version used by Boot.
 
-### Neo4j Java Driver và Neo4j Server
+### Neo4j Java Driver and Neo4j Server
 
-Driver và server nói chuyện với nhau qua Bolt. Trong handshake, hai bên thương lượng phiên bản Bolt mới nhất mà cả hai cùng hỗ trợ. Cơ chế này giúp một driver có thể giao tiếp với nhiều thế hệ server.
+The driver and server communicate over Bolt. During the handshake, both sides negotiate the latest Bolt version that both support. This mechanism allows a single driver to communicate with multiple generations of servers.
 
-Tuy nhiên, Bolt handshake chỉ xác nhận giao thức kết nối. Nó không làm cho một server cũ hiểu cú pháp Cypher mới, procedure mới, vector index mới hoặc thay đổi schema được giới thiệu ở server mới hơn.
+However, the Bolt handshake only confirms the connection protocol. It does not make an older server understand new Cypher syntax, new procedures, new vector indexes, or schema changes introduced in a newer server.
 
-## 3. Ma trận ví dụ theo dependency management chính thức
+## 3. Example Matrix Based on Official Dependency Management
 
-Bảng sau lấy version từ các trang Managed Dependency Coordinates của Spring Boot và tài liệu Spring Data. Đây là các bộ dependency do Boot quản lý, không phải lời khẳng định rằng mọi phiên bản Neo4j Server đều hỗ trợ mọi tính năng của ứng dụng.
+The following table takes versions from Spring Boot's Managed Dependency Coordinates pages and Spring Data documentation. These are dependency sets managed by Boot, not a guarantee that every Neo4j Server version supports every feature of your application.
 
-| Spring Boot | Spring Framework | Spring Data Neo4j được quản lý | Neo4j Java Driver được quản lý | Neo4j Server cần kiểm tra |
+| Spring Boot | Spring Framework | Managed Spring Data Neo4j | Managed Neo4j Java Driver | Neo4j Server to Verify |
 |---|---:|---:|---:|---|
-| 3.5.16 | 6.2.19 | 7.5.13 | 5.28.13 | Driver 5.28 có forward compatibility với 2025.x và 2026.x; kiểm tra ma trận chính xác cho server cũ hơn |
-| 4.0.10 | 7.0.11 | 8.0.9 | 6.1.0 | Driver 6.x hỗ trợ 4.4.x, 5.x, 2025.x và 2026.x |
-| 4.2.0 | 7.1.0 | 8.2.0 | 6.3.0 | Driver 6.x hỗ trợ 4.4.x, 5.x, 2025.x và 2026.x |
+| 3.5.16 | 6.2.19 | 7.5.13 | 5.28.13 | Driver 5.28 has forward compatibility with 2025.x and 2026.x; check the exact matrix for older servers |
+| 4.0.10 | 7.0.11 | 8.0.9 | 6.1.0 | Driver 6.x supports 4.4.x, 5.x, 2025.x, and 2026.x |
+| 4.2.0 | 7.1.0 | 8.2.0 | 6.3.0 | Driver 6.x supports 4.4.x, 5.x, 2025.x, and 2026.x |
 
-Các bộ version này được đối chiếu từ:
+These version sets were cross-checked from:
 
-- Spring Boot 3.5.16 quản lý Spring Framework 6.2.19, Spring Data Neo4j 7.5.13 và Neo4j Java Driver 5.28.13.
-- Spring Boot 4.0.10 quản lý Spring Framework 7.0.11, Spring Data Neo4j 8.0.9 và Neo4j Java Driver 6.1.0.
-- Spring Boot 4.2.0 quản lý Spring Framework 7.1.0, Spring Data Neo4j 8.2.0 và Neo4j Java Driver 6.3.0.
+- Spring Boot 3.5.16 manages Spring Framework 6.2.19, Spring Data Neo4j 7.5.13, and Neo4j Java Driver 5.28.13.
+- Spring Boot 4.0.10 manages Spring Framework 7.0.11, Spring Data Neo4j 8.0.9, and Neo4j Java Driver 6.1.0.
+- Spring Boot 4.2.0 manages Spring Framework 7.1.0, Spring Data Neo4j 8.2.0, and Neo4j Java Driver 6.3.0.
 
-Các phiên bản Boot, Framework, SDN và Driver trong bảng là những giá trị được Boot BOM quản lý tại thời điểm đối chiếu. Nếu build dùng thêm BOM khác, version catalog, dependency constraint hoặc explicit version, kết quả thực tế có thể khác bảng.
+The Boot, Framework, SDN, and Driver versions in the table are the values managed by the Boot BOM at the time of verification. If your build uses additional BOMs, a version catalog, dependency constraints, or explicit versions, the actual result may differ from the table.
 
-### Đọc cột Neo4j Server
+### Reading the Neo4j Server Column
 
-Neo4j Java Driver 6.x hiện hỗ trợ kết nối đến Neo4j Server 4.4.x, 5.x, 2025.x và 2026.x. Driver 5.28 được công bố forward-compatible với Neo4j Server 2025.x và 2026.x.
+Neo4j Java Driver 6.x currently supports connecting to Neo4j Server 4.4.x, 5.x, 2025.x, and 2026.x. Driver 5.28 is announced as forward-compatible with Neo4j Server 2025.x and 2026.x.
 
-Khi dùng Driver 5.28, hãy đọc tài liệu compatibility của đúng nhánh driver để xác nhận server cũ đang chạy. Khi dùng Driver 6.x, vẫn phải kiểm tra Cypher feature, edition, store format và yêu cầu JVM của server.
+When using Driver 5.28, read the compatibility documentation for that exact driver branch to confirm older servers currently running. When using Driver 6.x, you must still verify Cypher features, edition, store format, and server JVM requirements.
 
-Không suy ra rằng “Driver hỗ trợ Server 2026” đồng nghĩa với “ứng dụng chạy trên Server 2026 mà không cần thay đổi”. Query dùng cú pháp chỉ xuất hiện trong Neo4j 2026 vẫn sẽ lỗi khi chạy trên Neo4j 5.x.
+Do not infer that "Driver supports Server 2026" means "the application runs on Server 2026 without any changes." A query using syntax introduced only in Neo4j 2026 will still fail when executed against Neo4j 5.x.
 
-## 4. Phân biệt JVM của ứng dụng và JVM của Neo4j Server
+## 4. Distinguishing the Application JVM from the Neo4j Server JVM
 
-Đây là hai môi trường chạy độc lập:
+These are two independent runtime environments:
 
-- JVM của ứng dụng chạy Spring Boot, SDN và Neo4j Java Driver.
-- JVM của database chạy Neo4j Server.
+- The application JVM runs Spring Boot, SDN, and Neo4j Java Driver.
+- The database JVM runs Neo4j Server.
 
-Neo4j Java Driver 6.x yêu cầu Java 17 trở lên. Trong khi đó, Neo4j Server 2025.01 yêu cầu Java 21; Neo4j 2025.10 hỗ trợ Java 21 và Java 25. Neo4j 5.26 LTS hỗ trợ Java 17 và Java 21.
+Neo4j Java Driver 6.x requires Java 17 or higher. Meanwhile, Neo4j Server 2025.01 requires Java 21; Neo4j 2025.10 supports Java 21 and Java 25. Neo4j 5.26 LTS supports Java 17 and Java 21.
 
-Do đó, ứng dụng có thể chạy trên Java 17 nhưng database server phải chạy trên Java 21 khi nâng lên Neo4j 2025.01. Không lấy yêu cầu Java của Driver để kết luận JVM của server đã đáp ứng.
+Therefore, the application can run on Java 17 while the database server must run on Java 21 when upgrading to Neo4j 2025.01. Do not use the Driver's Java requirement to conclude that the server's JVM already satisfies the requirement.
 
-| Thành phần | Cần xác minh |
+| Component | What to Verify |
 |---|---|
-| Spring Boot | Java baseline của dòng Boot đích |
-| Neo4j Java Driver | Java runtime tối thiểu của nhánh driver |
-| Neo4j Server | JVM được hỗ trợ cho đúng bản server |
-| Build và CI | JDK dùng để compile, test và đóng gói |
-| Production | JDK thực tế trong image/container chạy ứng dụng và database |
+| Spring Boot | Java baseline of the target Boot line |
+| Neo4j Java Driver | Minimum Java runtime of the driver branch |
+| Neo4j Server | Supported JVM for the exact server version |
+| Build and CI | JDK used for compiling, testing, and packaging |
+| Production | Actual JDK inside the image/container running the application and database |
 
-Với Neo4j 2025.01, còn cần kiểm tra các yêu cầu nâng cấp từ 5.26 LTS như chuyển cluster discovery service v1 sang v2 trước khi nâng cấp. Những yêu cầu này thuộc về database operations, không thể giải quyết chỉ bằng cách cập nhật dependency Java.
+For Neo4j 2025.01, you also need to check upgrade prerequisites from 5.26 LTS, such as migrating the cluster discovery service from v1 to v2 before upgrading. These requirements belong to database operations and cannot be resolved merely by updating Java dependencies.
 
-## 5. Những nguồn release notes cần đọc
+## 5. Release Notes Sources to Read
 
-Một lần nâng cấp SDN nên đọc tài liệu từ cả phía Spring và Neo4j. Mỗi nguồn trả lời một nhóm câu hỏi khác nhau.
+An SDN upgrade should include reading documentation from both the Spring and Neo4j sides. Each source answers a different set of questions.
 
-| Nguồn | Cần tìm thông tin gì? |
+| Source | What Information to Look For |
 |---|---|
-| Spring Boot Release Notes | Dependency upgrades, Java baseline, auto-configuration, property changes, deprecations và breaking changes |
-| Spring Boot Managed Dependency Coordinates | Version Boot thực sự quản lý cho SDN, Driver và các thư viện Spring |
-| Spring Data Release Notes | Thay đổi chung trong Commons và release train |
-| Spring Data Neo4j Reference / Changelog | API mapping, repository, template, transaction, query và dependency upgrades |
-| Neo4j Java Driver Upgrade Guide / Changelog | Breaking changes giữa major driver, Java baseline, Bolt, API và behavior |
-| Neo4j Server Upgrade & Migration Guide | Cypher changes, store format, cluster, authentication, configuration, Java runtime và quy trình upgrade database |
-| Neo4j Cypher Compatibility | Cú pháp, function, clause và behavior theo phiên bản Cypher/server |
+| Spring Boot Release Notes | Dependency upgrades, Java baseline, auto-configuration, property changes, deprecations, and breaking changes |
+| Spring Boot Managed Dependency Coordinates | Actual versions Boot manages for SDN, Driver, and Spring libraries |
+| Spring Data Release Notes | Common changes across Commons and the release train |
+| Spring Data Neo4j Reference / Changelog | Mapping, repository, template, transaction, query APIs, and dependency upgrades |
+| Neo4j Java Driver Upgrade Guide / Changelog | Breaking changes between driver majors, Java baseline, Bolt, APIs, and behavior |
+| Neo4j Server Upgrade & Migration Guide | Cypher changes, store format, clustering, authentication, configuration, Java runtime, and database upgrade procedure |
+| Neo4j Cypher Compatibility | Syntax, functions, clauses, and behavior by Cypher/server version |
 
-Không chỉ đọc trang What's New của phiên bản đích. Khi nâng qua nhiều major/minor, hãy đọc các ghi chú từ phiên bản hiện tại đến phiên bản đích, bao gồm cả các bước trung gian.
+Do not read only the What's New page of the target version. When upgrading across multiple major/minor versions, read the notes from the current version to the target version, including intermediate steps.
 
-### Đọc release notes theo thứ tự
+### Order for Reading Release Notes
 
-1. Ghi lại version hiện tại đã resolve trong build và version server đang chạy.
-2. Chọn version đích của Spring Boot và Neo4j Server.
-3. Mở release notes của Boot từ version hiện tại đến version đích.
-4. Đối chiếu các dependency mà Boot đích quản lý.
-5. Đọc Spring Data release train và SDN changelog tương ứng.
-6. Đọc Neo4j Java Driver upgrade guide, đặc biệt khi đổi major từ 5.x sang 6.x.
-7. Đọc Neo4j Server upgrade guide cho từng bước nâng server.
-8. Ghi lại breaking change, deprecation, default change và yêu cầu vận hành có liên quan đến ứng dụng.
-9. Lập test plan cho từng thay đổi có ảnh hưởng.
+1. Record the current resolved versions in the build and the running server version.
+2. Choose the target versions of Spring Boot and Neo4j Server.
+3. Open Boot release notes from the current version through the target version.
+4. Cross-check the dependencies managed by the target Boot version.
+5. Read the corresponding Spring Data release train and SDN changelog.
+6. Read the Neo4j Java Driver upgrade guide, especially when changing major versions from 5.x to 6.x.
+7. Read the Neo4j Server upgrade guide for each server upgrade step.
+8. Record breaking changes, deprecations, default changes, and operational requirements relevant to the application.
+9. Create a test plan for each impactful change.
 
-### Tìm kiếm từ khóa nào trong release notes?
+### Which Keywords to Search For in Release Notes?
 
-- Breaking changes: API hoặc behavior không còn tương thích.
-- Deprecated / Removed: API cũ còn cảnh báo hay đã bị xóa.
-- Dependency upgrades: version thư viện được Boot hoặc SDN thay đổi.
-- Java: yêu cầu JDK mới hoặc API Java bị thay đổi.
-- Bolt / Protocol: thay đổi giao thức giao tiếp.
-- Cypher: cú pháp, function, clause hoặc semantics.
-- Transaction / Bookmark: behavior transaction và causal consistency.
-- Mapping / Repository: thay đổi cách SDN hydrate, persist hoặc tạo query.
-- Store format / Cluster: thay đổi ảnh hưởng database và vận hành.
-- Configuration / Default: property, giá trị mặc định hoặc cấu hình bị thay đổi.
+- Breaking changes: APIs or behavior that are no longer compatible.
+- Deprecated / Removed: old APIs that now emit warnings or have been deleted.
+- Dependency upgrades: library versions changed by Boot or SDN.
+- Java: new JDK requirements or changed Java APIs.
+- Bolt / Protocol: communication protocol changes.
+- Cypher: syntax, functions, clauses, or semantics.
+- Transaction / Bookmark: transaction behavior and causal consistency.
+- Mapping / Repository: changes in how SDN hydrates, persists, or generates queries.
+- Store format / Cluster: changes affecting the database and operations.
+- Configuration / Default: properties, default values, or configuration changes.
 
-Sau khi tìm thấy mục liên quan, đọc phần giải thích và migration instruction xung quanh. Một tiêu đề dependency upgrade có thể kéo theo thay đổi Java baseline hoặc API transitively.
+After finding a relevant entry, read the surrounding explanation and migration instructions. A dependency upgrade headline may transitively pull in a Java baseline change or API change.
 
-## 6. Xây dựng ma trận cho một dự án cụ thể
+## 6. Building a Matrix for a Specific Project
 
-Không chỉ ghi version. Ma trận tốt cần có nguồn xác nhận và trạng thái kiểm tra:
+Do not record only version numbers. A good matrix needs a verification source and a check status:
 
-| Thành phần | Hiện tại | Mục tiêu | Nguồn kiểm tra | Trạng thái |
+| Component | Current | Target | Verification Source | Status |
 |---|---|---|---|---|
-| Spring Boot | 3.5.16 | 4.2.0 | Boot release notes và BOM | Chưa kiểm tra |
-| Spring Framework | 6.2.19 | 7.1.0 | Boot BOM, Framework requirements | Chưa kiểm tra |
-| Spring Data Neo4j | 7.5.13 | 8.2.0 | Spring Data BOM, SDN dependencies | Chưa kiểm tra |
-| Neo4j Java Driver | 5.28.13 | 6.3.0 | Boot BOM, Driver upgrade guide | Chưa kiểm tra |
-| Neo4j Server | 5.26 LTS | 2025.10 | Driver compatibility, Server upgrade guide | Chưa kiểm tra |
-| Java ứng dụng | 17 | 17 hoặc cao hơn | Boot và Driver requirements | Chưa kiểm tra |
-| Java database | 17 | 21 hoặc 25 | Neo4j Server requirements | Chưa kiểm tra |
+| Spring Boot | 3.5.16 | 4.2.0 | Boot release notes and BOM | Not checked |
+| Spring Framework | 6.2.19 | 7.1.0 | Boot BOM, Framework requirements | Not checked |
+| Spring Data Neo4j | 7.5.13 | 8.2.0 | Spring Data BOM, SDN dependencies | Not checked |
+| Neo4j Java Driver | 5.28.13 | 6.3.0 | Boot BOM, Driver upgrade guide | Not checked |
+| Neo4j Server | 5.26 LTS | 2025.10 | Driver compatibility, Server upgrade guide | Not checked |
+| Application Java | 17 | 17 or higher | Boot and Driver requirements | Not checked |
+| Database Java | 17 | 21 or 25 | Neo4j Server requirements | Not checked |
 
-Các trạng thái có thể dùng:
+Statuses you can use:
 
-- PASS: đã có tài liệu xác nhận và test phù hợp.
-- REVIEW: có hỗ trợ nhưng cần đọc thêm migration note hoặc xác minh behavior.
-- BLOCKED: version hoặc yêu cầu không tương thích.
-- NOT APPLICABLE: không dùng thành phần hoặc tính năng đó.
+- PASS: confirmed by documentation and appropriate tests.
+- REVIEW: supported, but requires reading further migration notes or verifying behavior.
+- BLOCKED: incompatible version or requirement.
+- NOT APPLICABLE: that component or feature is not used.
 
-Không đánh dấu PASS chỉ vì ứng dụng compile. Cần có test kết nối và integration test trên đúng Neo4j Server đích.
+Do not mark PASS just because the application compiles. Connection tests and integration tests against the exact target Neo4j Server are required.
 
-## 7. Xác định version thực tế mà build sử dụng
+## 7. Identifying the Actual Versions Used by the Build
 
-Version khai báo trong file build chưa chắc là version cuối cùng được resolve. Version có thể đến từ:
+The version declared in a build file is not necessarily the final resolved version. A version may come from:
 
-- Spring Boot parent hoặc dependency BOM.
-- Spring Data BOM.
-- Một BOM khác được import.
-- Explicit dependency version.
-- Gradle version catalog hoặc dependency constraint.
-- Dependency bắc cầu của một thư viện khác.
+- A Spring Boot parent or dependency BOM.
+- The Spring Data BOM.
+- Another imported BOM.
+- An explicit dependency version.
+- A Gradle version catalog or dependency constraint.
+- A transitive dependency of another library.
 
-Vì vậy, cần xem dependency graph sau khi build tool giải quyết xong.
+Therefore, inspect the dependency graph after the build tool finishes resolving it.
 
 ### Maven
 
-Xem dependency tree cho ba thành phần quan trọng:
+View the dependency tree for the three key components:
 
 ```bash
 ./mvnw dependency:tree \
   -Dincludes=org.springframework.data:spring-data-neo4j,org.neo4j.driver:neo4j-java-driver,org.springframework:spring-core
 ```
 
-Xem effective POM để kiểm tra version management:
+View the effective POM to check version management:
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-Trong Windows PowerShell, dùng mvnw.cmd thay cho ./mvnw nếu wrapper của dự án là file batch.
+In Windows PowerShell, use `mvnw.cmd` instead of `./mvnw` if your project's wrapper is a batch file.
 
 ### Gradle
 
-Xem dependency tree của runtime:
+View the runtime dependency tree:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Xem lý do một version cụ thể được chọn:
+View why a specific version was selected:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-data-neo4j --configuration runtimeClasspath
@@ -224,11 +224,11 @@ Xem lý do một version cụ thể được chọn:
 ./gradlew dependencyInsight --dependency spring-core --configuration runtimeClasspath
 ```
 
-Nếu kết quả khác version trong Boot BOM, hãy tìm dependency nào đã ép version hoặc đưa BOM khác vào build.
+If the result differs from the version in the Boot BOM, find which dependency forced the version or brought another BOM into the build.
 
-## 8. Quản lý dependency đúng cách với Spring Boot
+## 8. Managing Dependencies Properly with Spring Boot
 
-Khi dùng Spring Boot, nên khai báo starter và để BOM quản lý version:
+When using Spring Boot, declare the starter and let the BOM manage versions:
 
 ```xml
 <parent>
@@ -246,9 +246,9 @@ Khi dùng Spring Boot, nên khai báo starter và để BOM quản lý version:
 </dependencies>
 ```
 
-Không cần khai báo version riêng cho spring-data-neo4j hoặc neo4j-java-driver nếu dependency management của Boot đã quản lý chúng.
+You do not need to declare separate versions for `spring-data-neo4j` or `neo4j-java-driver` if Boot's dependency management already manages them.
 
-Nếu dùng Gradle với Spring Boot plugin:
+If using Gradle with the Spring Boot plugin:
 
 ```kotlin
 plugins {
@@ -261,7 +261,7 @@ dependencies {
 }
 ```
 
-Nếu không dùng Spring Boot, có thể import Spring Data BOM trực tiếp:
+If not using Spring Boot, you can import the Spring Data BOM directly:
 
 ```xml
 <dependencyManagement>
@@ -277,44 +277,44 @@ Nếu không dùng Spring Boot, có thể import Spring Data BOM trực tiếp:
 </dependencyManagement>
 ```
 
-Khi dùng Spring Data BOM độc lập, cần tự bảo đảm Spring Framework và các dependency nền khác tương thích với release train. BOM Spring Data không thay thế BOM của Spring Boot.
+When using the standalone Spring Data BOM, you must ensure Spring Framework and other foundational dependencies are compatible with the release train. The Spring Data BOM does not replace the Spring Boot BOM.
 
-### Khi cần override Spring Data BOM trong Boot
+### When You Need to Override the Spring Data BOM in Boot
 
-Spring Boot cho phép dùng property spring-data-bom.version để chọn release train Spring Data khác với version mặc định mà Boot quản lý. Chỉ dùng khi có lý do cụ thể, ví dụ cần một bug fix của SDN đã phát hành nhưng chưa nằm trong Boot BOM hiện tại.
+Spring Boot allows using the `spring-data-bom.version` property to select a Spring Data release train different from the default managed by Boot. Use this only with a specific reason, such as needing a released SDN bug fix that is not yet included in the current Boot BOM.
 
-Trước khi override:
+Before overriding:
 
-1. Kiểm tra SDN phiên bản đích yêu cầu Spring Framework tối thiểu nào.
-2. Kiểm tra Spring Data Commons cùng train.
-3. Kiểm tra Neo4j Java Driver mà SDN phiên bản đó sử dụng.
-4. Kiểm tra Boot auto-configuration có còn tương thích không.
-5. Chạy dependency tree và integration test.
+1. Check the minimum Spring Framework version required by the target SDN version.
+2. Check Spring Data Commons in the same train.
+3. Check the Neo4j Java Driver used by that SDN version.
+4. Check whether Boot auto-configuration remains compatible.
+5. Run the dependency tree check and integration tests.
 
-Không dùng property này để kéo một SDN mới vào một Boot cũ nếu SDN yêu cầu Spring Framework major mới hơn. Việc override BOM không tự nâng Spring Framework theo đúng thế hệ.
+Do not use this property to pull a newer SDN into an older Boot if SDN requires a newer Spring Framework major version. Overriding the BOM does not automatically upgrade Spring Framework to the matching generation.
 
-## 9. Đọc compatibility Driver–Server đúng cách
+## 9. Reading Driver–Server Compatibility Correctly
 
-Neo4j Java Driver dùng Bolt để giao tiếp với Neo4j Server. Tài liệu Driver công bố compatibility theo major line:
+Neo4j Java Driver uses Bolt to communicate with Neo4j Server. Driver documentation publishes compatibility by major line:
 
-| Driver line | Server compatibility được tài liệu hiện hành nêu |
+| Driver Line | Server Compatibility Stated in Current Documentation |
 |---|---|
-| 5.28 | Forward-compatible với Neo4j 2025.x và 2026.x |
-| 6.x | Neo4j 4.4.x, 5.x, 2025.x và 2026.x |
+| 5.28 | Forward-compatible with Neo4j 2025.x and 2026.x |
+| 6.x | Neo4j 4.4.x, 5.x, 2025.x, and 2026.x |
 
-Đây là compatibility về kết nối và giao thức. Vẫn cần kiểm tra phiên bản server cụ thể, đặc biệt khi dùng tính năng mới hoặc phiên bản cũ hơn.
+This is connection and protocol compatibility. You still need to check the specific server version, especially when using new features or older server versions.
 
-Ví dụ:
+For example:
 
-- Driver 6.x có thể kết nối Neo4j 5.x, nhưng query dùng SEARCH hoặc cú pháp chỉ có trong Neo4j 2026 vẫn không chạy trên server 5.x.
-- Driver 5.28 forward-compatible với server 2025/2026, nhưng không có nghĩa API Java mới chỉ có trong Driver 6.x sẽ xuất hiện trong Driver 5.28.
-- Server có thể chấp nhận kết nối Bolt nhưng từ chối procedure, function hoặc syntax mà phiên bản server chưa hỗ trợ.
+- Driver 6.x can connect to Neo4j 5.x, but a query using `SEARCH` or syntax available only in Neo4j 2026 will still not run on a 5.x server.
+- Driver 5.28 is forward-compatible with 2025/2026 servers, but that does not mean new Java APIs introduced only in Driver 6.x will appear in Driver 5.28.
+- A server may accept a Bolt connection yet reject procedures, functions, or syntax not yet supported by that server version.
 
-Khi nâng server, hãy đọc mục deprecations/additions/removals của Cypher và kiểm tra mọi query custom trong @Query, Neo4jClient và Neo4jTemplate.
+When upgrading the server, read the Cypher deprecations/additions/removals section and inspect every custom query in `@Query`, `Neo4jClient`, and `Neo4jTemplate`.
 
-## 10. Ví dụ đọc release notes khi nâng từ Boot 3.5 lên Boot 4.2
+## 10. Example of Reading Release Notes When Upgrading from Boot 3.5 to Boot 4.2
 
-Giả sử ứng dụng đang ở bộ version sau:
+Suppose the application is on the following version set:
 
 ```text
 Spring Boot             3.5.16
@@ -324,7 +324,7 @@ Neo4j Java Driver       5.28.13
 Neo4j Server            5.26 LTS
 ```
 
-Mục tiêu là:
+The target is:
 
 ```text
 Spring Boot             4.2.0
@@ -334,171 +334,171 @@ Neo4j Java Driver       6.3.0
 Neo4j Server            2025.10
 ```
 
-Không nên thay toàn bộ version rồi chỉ chạy compile. Hãy chia thành các nhóm thay đổi:
+Do not replace all versions at once and just run a compile. Divide them into change groups:
 
-### Nhóm 1: Spring Boot và Spring Framework
+### Group 1: Spring Boot and Spring Framework
 
-Boot 4.2.0 chuyển sang Spring Framework 7.1.0 và Spring Data 2026.1.0. Đọc Boot 4.0, 4.1 và 4.2 release notes để không bỏ qua thay đổi từ các phiên bản trung gian.
+Boot 4.2.0 moves to Spring Framework 7.1.0 and Spring Data 2026.1.0. Read Boot 4.0, 4.1, and 4.2 release notes so you do not miss changes from intermediate versions.
 
-Đối chiếu:
+Cross-check:
 
-- Java baseline và build plugin.
-- API Spring Framework bị deprecate hoặc remove.
-- Auto-configuration và configuration property.
-- Thay đổi package/module hoặc starter.
-- Test infrastructure, transaction và observability.
+- Java baseline and build plugins.
+- Deprecated or removed Spring Framework APIs.
+- Auto-configuration and configuration properties.
+- Package/module or starter changes.
+- Test infrastructure, transactions, and observability.
 
-### Nhóm 2: SDN 7.5 lên 8.2
+### Group 2: SDN 7.5 to 8.2
 
-SDN 8.2 thuộc Spring Data 2026.1 và yêu cầu Spring Framework 7.1.0. Đọc SDN changelog và upgrade notes để xác định thay đổi trong mapping, repository, template, client và transaction.
+SDN 8.2 belongs to Spring Data 2026.1 and requires Spring Framework 7.1.0. Read the SDN changelog and upgrade notes to identify changes in mapping, repositories, template, client, and transactions.
 
-Không chỉ tìm thay đổi ở annotation. Một thay đổi trong Spring Data Commons có thể ảnh hưởng repository behavior dù SDN không đổi tên API.
+Do not look only for annotation changes. A change in Spring Data Commons can affect repository behavior even if SDN does not rename an API.
 
-### Nhóm 3: Driver 5.28 lên 6.3
+### Group 3: Driver 5.28 to 6.3
 
-Đây là thay đổi major. Đọc Driver 5.28-to-6.x upgrade guide và changelog. Kiểm tra:
+This is a major change. Read the Driver 5.28-to-6.x upgrade guide and changelog. Check:
 
 - Java baseline.
-- API đã deprecated hoặc bị xóa.
-- Cách xử lý giá trị, record và type mapping.
-- Authentication, encryption và TLS.
-- Metrics, logging, tracing và observation.
-- Reactive API và session/transaction behavior.
+- Deprecated or removed APIs.
+- Handling of values, records, and type mapping.
+- Authentication, encryption, and TLS.
+- Metrics, logging, tracing, and observation.
+- Reactive APIs and session/transaction behavior.
 
-Nếu ứng dụng dùng trực tiếp Driver ngoài SDN, hãy kiểm tra mọi chỗ tạo Driver, Session, Transaction hoặc gọi API driver. Nếu chỉ dùng SDN abstraction, vẫn cần kiểm thử behavior vì driver là dependency nền của SDN.
+If the application uses the Driver directly outside SDN, inspect every place that creates a `Driver`, `Session`, `Transaction`, or calls driver APIs. Even if you only use SDN abstractions, you still need to test behavior because the driver is SDN's underlying dependency.
 
-### Nhóm 4: Neo4j Server 5.26 lên 2025.10
+### Group 4: Neo4j Server 5.26 to 2025.10
 
-Đọc hướng dẫn nâng từ Neo4j 5.26 LTS sang 2025.01 và các bản 2025.x tiếp theo.
+Read the guide for upgrading from Neo4j 5.26 LTS to 2025.01 and subsequent 2025.x releases.
 
-Ví dụ các điều kiện phải kiểm tra:
+Examples of conditions to verify:
 
-- Neo4j 2025.01 yêu cầu Java 21 cho JVM của database; 2025.10 hỗ trợ Java 21 và Java 25.
-- Cluster discovery service v1 bị loại bỏ từ 2025.01; chuyển sang v2 phải hoàn tất trước khi nâng.
-- Store format cần được xem xét, đặc biệt với database cũ và môi trường Enterprise.
-- Cypher query, procedure và configuration có thể cần cập nhật.
+- Neo4j 2025.01 requires Java 21 for the database JVM; 2025.10 supports Java 21 and Java 25.
+- Cluster discovery service v1 is removed starting in 2025.01; migrating to v2 must be completed before upgrading.
+- Store format needs to be reviewed, especially for older databases and Enterprise environments.
+- Cypher queries, procedures, and configurations may need updates.
 
-Driver mới chỉ giải quyết lớp kết nối. Nó không tự chuyển store format, không thay đổi cluster discovery và không sửa câu Cypher.
+A new driver only addresses the connection layer. It does not automatically convert store formats, change cluster discovery, or fix Cypher queries.
 
-### Kết quả của việc đọc release notes
+### Output of Reading Release Notes
 
-Sau khi đọc, tạo danh sách thay đổi có chủ sở hữu và bằng chứng:
+After reading, create a change list with owners and evidence:
 
-| Thay đổi | Tác động | Việc cần làm |
+| Change | Impact | Action Required |
 |---|---|---|
-| Spring Framework 7.1 | Có thể ảnh hưởng API hoặc integration | Compile, test context, test transaction |
-| SDN 8.2 | Có thể ảnh hưởng mapping/repository | Integration test entity, relationship, custom query |
-| Driver 6.3 | Major API và runtime change | Kiểm tra API trực tiếp, test Bolt/TLS/auth |
-| Neo4j 2025.10 | Server JVM và feature change | Chuẩn bị Java 21/25, cluster, store, Cypher |
+| Spring Framework 7.1 | May affect APIs or integration | Compile, test context, test transactions |
+| SDN 8.2 | May affect mapping/repositories | Integration test entities, relationships, custom queries |
+| Driver 6.3 | Major API and runtime changes | Check direct API calls, test Bolt/TLS/auth |
+| Neo4j 2025.10 | Server JVM and feature changes | Prepare Java 21/25, cluster, store, Cypher |
 
-## 11. Thứ tự nâng cấp và chiến lược giảm rủi ro
+## 11. Upgrade Order and Risk-Reduction Strategy
 
-Neo4j khuyến nghị có thể nâng Driver trước khi nâng Server vì việc rollback ứng dụng thường dễ hơn rollback database. Driver 5.28 còn forward-compatible với Neo4j 2025/2026, giúp một số hệ thống có thể triển khai theo từng bước.
+Neo4j recommends upgrading the Driver before upgrading the Server when possible, because rolling back an application is usually easier than rolling back a database. Driver 5.28 is also forward-compatible with Neo4j 2025/2026, enabling some systems to roll out in stages.
 
-Với ứng dụng SDN, cần thêm một ràng buộc: Driver là dependency mà SDN sử dụng. Không tự ý override major version của Driver trong khi giữ nguyên SDN nếu cặp version đó chưa được xác nhận tương thích.
+For SDN applications, add one constraint: the Driver is a dependency used by SDN. Do not arbitrarily override the Driver major version while keeping SDN unchanged if that pair has not been confirmed compatible.
 
-Một kế hoạch có thể chia thành các đợt:
+A plan can be divided into phases:
 
-1. **Chuẩn bị:** chụp dependency tree, backup database, xác nhận restore, lập ma trận và chạy test baseline.
-2. **Nâng ứng dụng:** nâng Boot/SDN/Driver theo một bộ BOM tương thích, giữ server ở version hiện tại nếu driver đích hỗ trợ server đó.
-3. **Kiểm thử ứng dụng:** chạy integration test trên đúng server version đang dùng, xác minh mapping, transaction, query, cluster và authentication.
-4. **Chuẩn bị database:** kiểm tra Java server runtime, cluster discovery, store format, plugins, extensions và Cypher migration.
-5. **Nâng server:** thực hiện theo upgrade guide của Neo4j, theo dõi log và trạng thái cluster.
-6. **Kiểm thử sau nâng cấp:** chạy smoke test, repository integration test, query regression và kiểm tra performance.
+1. **Preparation:** capture the dependency tree, back up the database, verify restore, build the matrix, and run baseline tests.
+2. **Application upgrade:** upgrade Boot/SDN/Driver together using a compatible BOM set, keeping the server on its current version if the target driver supports that server.
+3. **Application testing:** run integration tests against the exact current server version, verifying mapping, transactions, queries, clustering, and authentication.
+4. **Database preparation:** check the server Java runtime, cluster discovery, store format, plugins, extensions, and Cypher migrations.
+5. **Server upgrade:** follow the Neo4j upgrade guide, monitoring logs and cluster status.
+6. **Post-upgrade testing:** run smoke tests, repository integration tests, query regression tests, and performance checks.
 
-Nếu ứng dụng đang ở SDN 7.x và cần chuyển sang SDN 8.x, không ép riêng Driver 6.x vào SDN 7.x để đi trước. Hãy dùng bộ version mà Boot BOM hoặc SDN release train xác nhận tương thích, rồi kiểm thử toàn bộ ứng dụng.
+If the application is on SDN 7.x and needs to move to SDN 8.x, do not force Driver 6.x alone into SDN 7.x to go first. Use the version set confirmed compatible by the Boot BOM or SDN release train, then test the entire application.
 
-## 12. Những kiểm thử cần có trước và sau nâng cấp
+## 12. Tests Needed Before and After Upgrading
 
-### Kiểm thử dependency và khởi động
+### Dependency and Startup Tests
 
-- Build resolve đúng Boot, Framework, SDN và Driver dự kiến.
-- Application context khởi động với cấu hình Neo4j production-like.
-- Driver kết nối được tới đúng server version.
-- Authentication, TLS và routing hoạt động.
+- The build resolves the expected Boot, Framework, SDN, and Driver versions.
+- The application context starts with a production-like Neo4j configuration.
+- The driver connects to the exact target server version.
+- Authentication, TLS, and routing work.
 
-### Kiểm thử SDN mapping và persistence
+### SDN Mapping and Persistence Tests
 
-- Tạo, đọc, cập nhật và xóa node.
-- Lưu relationship đơn và relationship có property.
-- Kiểm tra identity, version và optimistic locking.
-- Kiểm tra projection và custom repository query.
-- Kiểm tra custom Cypher và DTO mapping.
+- Create, read, update, and delete nodes.
+- Save simple relationships and relationships with properties.
+- Verify identity, version, and optimistic locking.
+- Verify projections and custom repository queries.
+- Verify custom Cypher and DTO mapping.
 
-### Kiểm thử transaction và cluster
+### Transaction and Cluster Tests
 
-- Commit và rollback.
-- Read-your-writes và bookmark.
-- Read-only transaction, routing đến replica.
-- Retry khi transient failure.
-- Transaction timeout và lỗi kết nối.
+- Commit and rollback.
+- Read-your-writes and bookmarks.
+- Read-only transactions, routing to replicas.
+- Retries on transient failures.
+- Transaction timeouts and connection errors.
 
-### Kiểm thử tính năng Neo4j
+### Neo4j Feature Tests
 
-- Index và constraint.
-- Cypher function/procedure đang dùng.
-- Vector/full-text/spatial search nếu có.
-- APOC hoặc plugin ngoài.
-- Store format và cluster behavior.
+- Indexes and constraints.
+- Cypher functions/procedures in use.
+- Vector/full-text/spatial search if applicable.
+- APOC or external plugins.
+- Store format and cluster behavior.
 
-### Kiểm thử vận hành
+### Operational Tests
 
-- Health check và readiness.
-- Metrics, logging và tracing.
-- Connection pool và session lifecycle.
+- Health checks and readiness.
+- Metrics, logging, and tracing.
+- Connection pool and session lifecycle.
 - Backup/restore.
-- Latency và query plan của các truy vấn quan trọng.
+- Latency and query plans of critical queries.
 
-Mock repository không đủ để xác minh nâng cấp SDN hoặc Driver. Cần integration test với Neo4j Server thực tế, thường dùng Testcontainers hoặc môi trường staging có version khớp production.
+Mock repositories are not sufficient to verify an SDN or Driver upgrade. Integration tests against a real Neo4j Server are required, typically using Testcontainers or a staging environment whose version matches production.
 
-## 13. Những lỗi thường gặp khi đọc ma trận tương thích
+## 13. Common Mistakes When Reading a Compatibility Matrix
 
-| Sai lầm | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | How to Handle It |
 |---|---|---|
-| Chọn SDN mới nhất mà không kiểm tra Boot | SDN có thể yêu cầu Spring Framework major mới | Đối chiếu Boot BOM, Framework và SDN dependencies |
-| Chỉ nâng spring-data-neo4j mà không nâng Commons | Các module Spring Data được phát hành theo release train | Dùng Boot BOM hoặc Spring Data BOM |
-| Override Driver major độc lập với SDN | SDN có thể được build/test với driver line khác | Dùng dependency management tương thích và kiểm tra dependency tree |
-| Thấy Driver kết nối được nên cho rằng Cypher query đều chạy | Bolt compatibility khác Cypher feature compatibility | Đọc Cypher compatibility và test query |
-| Chỉ đọc release notes của phiên bản đích | Có thể bỏ lỡ migration step ở phiên bản trung gian | Đọc tất cả release notes giữa source và target |
-| Dùng milestone hoặc RC trong production như GA | API và dependency có thể còn thay đổi | Chọn bản GA/service release trừ khi có chính sách riêng |
-| Dùng JDK ứng dụng để suy ra JDK server | Hai JVM có yêu cầu độc lập | Kiểm tra Boot/Driver và Neo4j Server riêng |
-| Nâng database mà chưa đọc migration guide | Có thể bỏ sót store format hoặc cluster prerequisite | Thực hiện checklist server upgrade |
-| Chỉ chạy compile | Compile không xác minh Bolt, Cypher, mapping hoặc transaction | Chạy integration và regression test |
-| Không kiểm tra dependency đã resolve | Transitive dependency có thể thắng version dự kiến | Dùng Maven dependency tree hoặc Gradle dependencyInsight |
+| Picking the latest SDN without checking Boot | SDN may require a newer Spring Framework major version | Cross-check Boot BOM, Framework, and SDN dependencies |
+| Upgrading only `spring-data-neo4j` without upgrading Commons | Spring Data modules are released as a release train | Use the Boot BOM or Spring Data BOM |
+| Overriding the Driver major version independently of SDN | SDN may be built/tested against a different driver line | Use compatible dependency management and check the dependency tree |
+| Assuming all Cypher queries will run just because the Driver connects | Bolt compatibility differs from Cypher feature compatibility | Read Cypher compatibility notes and test queries |
+| Reading release notes only for the target version | You may miss migration steps in intermediate versions | Read all release notes between source and target |
+| Using milestone or RC releases in production like GA | APIs and dependencies may still change | Choose GA/service releases unless a specific policy applies |
+| Inferring server JDK from application JDK | The two JVMs have independent requirements | Check Boot/Driver and Neo4j Server separately |
+| Upgrading the database without reading the migration guide | You may miss store format or cluster prerequisites | Follow a server upgrade checklist |
+| Running only a compile check | Compiling does not verify Bolt, Cypher, mapping, or transactions | Run integration and regression tests |
+| Not inspecting resolved dependencies | Transitive dependencies can override expected versions | Use Maven dependency tree or Gradle `dependencyInsight` |
 
-## 14. Checklist trước khi chốt một bộ version
+## 14. Checklist Before Locking a Version Set
 
-1. Đã ghi lại version thực tế của Boot, Framework, SDN, Driver, Server và JDK chưa?
-2. Boot BOM có quản lý đúng SDN và Driver mà build đang resolve không?
-3. SDN có tương thích với Spring Framework và Spring Data Commons trong cùng release train không?
-4. Driver có hỗ trợ đúng Neo4j Server version không?
-5. Câu Cypher và procedure có được server đích hỗ trợ không?
-6. JVM của ứng dụng và JVM của Neo4j Server có đáp ứng yêu cầu riêng không?
-7. Đã đọc release notes của tất cả phiên bản trung gian chưa?
-8. Đã đọc breaking changes, deprecations, removals và default changes chưa?
-9. Nếu nâng server, đã kiểm tra store format, cluster, plugin và backup/restore chưa?
-10. Dependency tree đã được lưu lại để review chưa?
-11. Integration test có chạy trên đúng Neo4j Server version đích không?
-12. Có kế hoạch rollback ứng dụng và kế hoạch phục hồi database không?
+1. Have you recorded the actual versions of Boot, Framework, SDN, Driver, Server, and JDK?
+2. Does the Boot BOM manage the exact SDN and Driver resolved by the build?
+3. Is SDN compatible with Spring Framework and Spring Data Commons in the same release train?
+4. Does the Driver support the exact Neo4j Server version?
+5. Are the Cypher queries and procedures supported by the target server?
+6. Do the application JVM and Neo4j Server JVM meet their respective requirements?
+7. Have you read the release notes for all intermediate versions?
+8. Have you reviewed breaking changes, deprecations, removals, and default changes?
+9. If upgrading the server, have you checked store format, clustering, plugins, and backup/restore?
+10. Has the dependency tree been saved for review?
+11. Do integration tests run against the exact target Neo4j Server version?
+12. Do you have an application rollback plan and a database recovery plan?
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Vì sao không thể chỉ chọn version mới nhất của Boot, SDN, Driver và Neo4j Server một cách độc lập?
-2. Spring Boot BOM quản lý những dependency nào trong ứng dụng SDN?
-3. Spring Data release train BOM giải quyết vấn đề gì khi các module có số version khác nhau?
-4. Vì sao SDN 8.2 cần được ghép với thế hệ Spring Framework phù hợp?
-5. Driver 6.x hiện hỗ trợ những dòng Neo4j Server nào?
-6. Driver–Server tương thích Bolt có bảo đảm mọi Cypher query của ứng dụng đều chạy không? Vì sao?
-7. Vì sao phải kiểm tra JVM của ứng dụng và JVM của Neo4j Server riêng?
-8. Khi nâng từ SDN 7.5 lên 8.2, những nguồn release notes nào cần đọc?
-9. Vì sao cần xem dependency tree sau khi build resolve?
-10. Tại sao không nên override major version của Neo4j Java Driver một cách độc lập với SDN?
-11. Khi nâng Neo4j 5.26 lên 2025.01, các yêu cầu server-side nào cần được xem xét?
-12. Vì sao compile thành công chưa đủ để kết luận nâng cấp an toàn?
+1. Why can't you simply pick the latest versions of Boot, SDN, Driver, and Neo4j Server independently?
+2. Which dependencies does the Spring Boot BOM manage in an SDN application?
+3. What problem does the Spring Data release train BOM solve when modules have different version numbers?
+4. Why must SDN 8.2 be paired with the appropriate Spring Framework generation?
+5. Which Neo4j Server lines does Driver 6.x currently support?
+6. Does Driver–Server Bolt compatibility guarantee that all Cypher queries in the application will run? Why?
+7. Why must the application JVM and the Neo4j Server JVM be checked separately?
+8. When upgrading from SDN 7.5 to 8.2, which release notes sources should you read?
+9. Why is it necessary to inspect the dependency tree after the build resolves dependencies?
+10. Why shouldn't you override the major version of the Neo4j Java Driver independently of SDN?
+11. When upgrading Neo4j 5.26 to 2025.01, what server-side requirements must be considered?
+12. Why is a successful compile not enough to conclude an upgrade is safe?
 
-Khi đọc release notes theo từng lớp và xác nhận các ràng buộc bằng dependency graph, người học có thể xây dựng ma trận Boot–SDN–Driver–Neo4j có căn cứ, phát hiện sớm xung đột version và tổ chức nâng cấp theo từng bước có thể kiểm thử và rollback.
+By reading release notes layer by layer and confirming constraints via the dependency graph, learners can build an evidence-based Boot–SDN–Driver–Neo4j matrix, detect version conflicts early, and organize upgrades in testable, rollback-safe stages.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html)
 - [Spring Boot 4.2.0 — Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes)

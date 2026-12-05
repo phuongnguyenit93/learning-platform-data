@@ -1,237 +1,237 @@
-# Preload và sự khác biệt với chỉ gửi chỉ thị trong header
+# Preload and How It Differs from Merely Sending the Directive in a Header
 
-> **Chương:** HTTPS và HSTS  
-> **Học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt với Spring Security, bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session trên Servlet và Reactive WebFlux.  
-> **Trọng tâm:** phân biệt **phát `Strict-Transport-Security` có directive `preload`**, **đáp ứng điều kiện và gửi yêu cầu vào danh sách preload**, **được tích hợp trong dữ liệu trình duyệt**, và **trình duyệt thật sự thực thi HTTPS trước lần truy cập đầu tiên**; quản lý triển khai, rút lui và kiểm thử theo đúng ranh giới trách nhiệm.
+> **Chapter:** HTTPS and HSTS  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying Spring Security's HTTP and browser defense layers, including CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection on Servlet and Reactive WebFlux.  
+> **Focus:** distinguishing **emitting `Strict-Transport-Security` with the `preload` directive**, **meeting criteria and submitting to the preload list**, **being bundled into browser data**, and **browsers actually enforcing HTTPS before the very first visit**; managing rollout, removal, and testing within clear responsibility boundaries.
 
-## 1. Vấn đề: có chữ preload nhưng lần truy cập đầu vẫn là HTTP
+## 1. Problem: The Header Says preload Yet the First Visit Still Uses HTTP
 
-Giả sử nhóm bảo mật của dịch vụ ngân hàng thử nghiệm `https://accounts.example.com` thấy:
+Suppose a banking security team checks `https://accounts.example.com` and sees:
 
 ```http
 HTTP/1.1 200 OK
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-Một kỹ sư kết luận: “Đã có `preload` trong header, trình duyệt nào cũng biết host này phải dùng HTTPS từ lần đầu.” Nhóm bỏ qua kiểm thử public HTTP và xem policy đã được triển khai xong.
+An engineer concludes: "Since `preload` is in the header, every browser knows this host must use HTTPS from the very first visit." The team skips public HTTP testing and considers the policy deployed.
 
-Kết luận đó **không đúng**.
+That conclusion is **false**.
 
-Có ít nhất **ba trạng thái** hoàn toàn khác nhau:
+There are at least **three completely distinct states**:
 
-1. Website **phát header HSTS** qua HTTPS, trong đó có token `preload`. Trình duyệt truy cập site có thể học **dynamic HSTS** theo `max-age`.
-2. Chủ domain **đăng ký/được chấp nhận** vào chương trình quản lý danh sách HSTS preload, sau khi đạt yêu cầu HTTPS, subdomains và redirect. Trạng thái submit/accept là một bước của chương trình, **không phải bằng chứng mọi browser đã có entry**.
-3. Một bản build của trình duyệt **thực sự chứa danh sách preload** có tên domain hoặc ancestor bao phủ domain, nên browser có thể áp HTTPS **trước khi tải response đầu tiên** từ website.
+1. The website **emits an HSTS header** over HTTPS containing the `preload` token. Browsers visiting the site learn **dynamic HSTS** for `max-age`.
+2. The domain owner **submits and is accepted** into the HSTS preload list program after meeting HTTPS, subdomain, and redirect requirements. Submit/accept status is a program state, **not proof that every browser holds the entry**.
+3. A browser release **actually bundles a preload list** containing the domain or a covering ancestor, so the browser enforces HTTPS **before loading the first response** from the website.
 
-Một domain có thể ở trạng thái (1) nhưng chưa có (2)/(3). Một browser cũ có thể chưa tích hợp entry dù người quản trị đã submit thành công. Ngược lại, một browser có thể vẫn ép HTTPS do **preload entry đã được phân phối từ trước** ngay cả khi site vừa xóa `preload` khỏi header.
+A domain can be in state (1) without (2) or (3). An older browser may not yet include the entry even after successful submission. Conversely, a browser may keep enforcing HTTPS via a **previously distributed preload entry** even after the site removes `preload` from its header.
 
-### 1.1. Câu hỏi nghiệp vụ của bài
+### 1.1. The Real Question of This Lesson
 
-Câu hỏi không phải chỉ là “Header đã có `preload` chưa?”, mà là:
+The question is not merely "Is `preload` in the header?", but:
 
-> **“Tên miền của chúng ta đã được browser hiện tại nhận biết sẵn nhờ danh sách preload chưa, trong khi vẫn duy trì HTTPS hợp lệ cho toàn bộ tên miền con và có khả năng xử lý sự cố nếu cần rút khỏi danh sách?”**
+> **"Is our domain already pre-recognized by current browsers via the preload list while maintaining valid HTTPS across every subdomain and keeping the ability to handle incidents if removal becomes necessary?"**
 
-### 1.2. Sau bài học, người học có thể
+### 1.2. After This Lesson, Learners Can
 
-1. Nêu khác biệt giữa **HSTS động**, **directive `preload`**, **submission/acceptance**, **bản build trình duyệt có entry tĩnh** và **HTTPS-first browser behavior**.
-2. Giải thích vì sao preload làm giảm **first-visit downgrade gap** nhưng không thay thế TLS validation, CSRF, authorization hay các phòng vệ HTTP khác.
-3. Đọc đúng các điều kiện đăng ký theo `hstspreload.org`, đặc biệt `max-age >= 31536000`, `includeSubDomains`, `preload`, HTTPS cho mọi subdomain và STS trên redirect HTTPS.
-4. Hiểu mẫu `63072000` là **ví dụ 2 năm**, **không phải** ngưỡng tối thiểu hiện hành mà mọi hồ sơ phải dùng.
-5. Giải thích vì sao trang vận hành preload hiện hành khuyến nghị **HSTS nhưng không khuyến nghị preload như mặc định** do lợi ích bổ sung nhỏ và rollback khó.
-6. Thiết kế chính sách cho apex, `www`, deep subdomains, tenant domains, DNS delegation và internal HTTP services.
-7. Cấu hình header trên Spring Security Servlet/WebFlux hoặc edge mà không nhầm việc “bật writer” là “đã được preloaded”.
-8. Tạo bộ test tách bạch **header validation**, **preload list status**, **fresh browser behavior**, **preloaded browser behavior** và **removal propagation**.
-9. Lập kế hoạch đăng ký và gỡ bỏ có trách nhiệm, không tạo outage do certificate, proxy, session hay hostname.
-10. Duy trì kiểm thử CSRF, CORS, CSP, HSTS, HTTP firewall, cookie và object-level authorization dù HTTPS được nâng cấp tự động.
+1. State the differences among **dynamic HSTS**, the **`preload` directive**, **submission/acceptance**, **a browser build containing the static entry**, and **HTTPS-first browser behavior**.
+2. Explain why preload narrows the **first-visit downgrade gap** yet never replaces TLS validation, CSRF, authorization, or other HTTP defenses.
+3. Read `hstspreload.org` eligibility requirements accurately, especially `max-age >= 31536000`, `includeSubDomains`, `preload`, HTTPS on every subdomain, and STS on HTTPS redirects.
+4. Understand that `63072000` is an **illustrative 2-year example**, **not** the current minimum threshold every submission must match.
+5. Explain why the current preload program site recommends **HSTS in general yet does not recommend preloading by default**, given small incremental gain and hard rollback.
+6. Design policies covering the apex, `www`, deep subdomains, tenant domains, DNS delegation, and internal HTTP services.
+7. Configure headers in Spring Security Servlet/WebFlux or at the edge without mistaking "enabled the writer" for "already preloaded."
+8. Build test suites separating **header validation**, **preload list status**, **fresh browser behavior**, **preloaded browser behavior**, and **removal propagation**.
+9. Plan enrollment and removal responsibly without triggering certificate, proxy, session, or hostname outages.
+10. Maintain tests for CSRF, CORS, CSP, HSTS, HTTP firewall, cookies, and object-level authorization even when HTTPS upgrades automatically.
 
-## 2. Nhắc lại: HSTS thường hoạt động như thế nào?
+## 2. Recap: How Does Standard HSTS Work?
 
-HSTS được mô tả trong [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797). Một hostname công bố chính sách qua **HTTPS response hợp lệ**:
+HSTS is specified in [RFC 6797](https://www.rfc-editor.org/rfc/rfc6797). A hostname announces its policy via **a valid HTTPS response**:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Nếu browser hỗ trợ, nhận header và TLS certificate hợp lệ, nó có thể ghi nhớ rằng những lần mở HTTP URL tương lai của hostname này phải được nâng sang HTTPS **trước khi gửi request HTTP ra mạng**. Với `includeSubDomains`, descendants phù hợp theo DNS labels cũng bị áp.
+If a supporting browser receives the header alongside a valid TLS certificate, it caches that future HTTP URLs for this hostname must upgrade to HTTPS **before sending an HTTP request onto the wire**. With `includeSubDomains`, matching descendants by DNS labels are also covered.
 
-Điểm yếu: một browser chưa từng kết nối HTTPS với hostname đó **chưa chắc đã biết dynamic HSTS policy**.
+The gap: a browser that has never connected to that hostname over HTTPS **does not yet know the dynamic HSTS policy**.
 
 ```mermaid
 sequenceDiagram
-    participant B as Browser chưa có HSTS
+    participant B as HSTS-naive browser
     participant H as HTTP endpoint
     participant S as HTTPS endpoint
-    Note over B,S: Trước khi browser học dynamic HSTS
+    Note over B,S: Before browser learns dynamic HSTS
     B->>H: GET http://accounts.example.com
     H-->>B: 301/308 Location: https://accounts.example.com
     B->>S: HTTPS GET + TLS/certificate validation
     S-->>B: HTTPS response + STS max-age=31536000
-    Note over B: Browser lưu policy động của host
-    Note over B,S: Lượt truy cập sau khi policy còn hiệu lực
-    B->>B: http URL được đổi sang https ngay
-    B->>S: HTTPS GET không cần HTTP request đầu tiên
+    Note over B: Browser caches host dynamic policy
+    Note over B,S: Subsequent visit while policy stays active
+    B->>B: Rewrites http URL to https immediately
+    B->>S: HTTPS GET without initial HTTP request
 ```
 
-Trong lượt HTTP đầu, một đối tượng kiểm soát đường truyền có thể tìm cách sửa/chặn redirect thông thường (**SSL stripping/protocol downgrade**). HSTS động bảo vệ các lượt sau khi policy đã được học nhưng không tự giải quyết toàn bộ khoảng trống ở lần đầu.
+On the first HTTP hop, an on-path attacker can attempt to tamper with or block the initial redirect (**SSL stripping / protocol downgrade**). Dynamic HSTS protects subsequent visits once learned, without closing the entire first-visit gap by itself.
 
-### 2.1. Browser có thể tự ưu tiên HTTPS mà không cần preload
+### 2.1. Browsers May Upgrade to HTTPS Without Preload
 
-Một số browser hiện đại có cơ chế HTTPS-first/HTTPS-only hoặc tự nâng điều hướng HTTP. **Không được lấy hiện tượng browser tự nâng một URL làm bằng chứng HSTS preload đã có hiệu lực.** Đó có thể là một chính sách browser độc lập.
+Many modern browsers ship HTTPS-first/HTTPS-only modes or automatic HTTP navigation upgrades. **Never treat a browser self-upgrading a URL as proof that HSTS preload is active.** That can come from an independent browser feature.
 
-Khi đo first-visit gap, ghi rõ browser/version/settings, policy doanh nghiệp và preload status. HSTS preload hữu ích nhất trong những tình huống hành vi nâng HTTPS khác có thể bị vô hiệu hóa hoặc bị attacker cản trở.
+When measuring the first-visit gap, record browser/version/settings, enterprise policies, and preload status. HSTS preload helps most in scenarios where other upgrade mechanisms are disabled or thwarted by an attacker.
 
-### 2.2. HSTS không tự tạo mã hóa
+### 2.2. HSTS Does Not Create Encryption
 
-`Strict-Transport-Security` chỉ ảnh hưởng **lựa chọn HTTPS của client**. Server vẫn cần:
+`Strict-Transport-Security` affects only **the client's choice of HTTPS**. The server still needs:
 
-- DNS và public HTTPS listener.
-- Chứng chỉ TLS hợp lệ cho hostname.
-- Cấu hình SNI/routing đúng.
-- Chính sách HTTP→HTTPS redirect/reject hợp lý cho client chưa có HSTS.
-- Bảo vệ hop từ edge đến backend phù hợp với threat model.
-- Authentication/authorization, session/cookie và CSRF.
+- DNS and a public HTTPS listener.
+- A valid TLS certificate for the hostname.
+- Accurate SNI and routing config.
+- Sound HTTP→HTTPS redirect/reject policy for clients without HSTS.
+- Edge-to-backend hop protection matching the threat model.
+- Authentication/authorization, sessions/cookies, and CSRF.
 
-Nếu browser HSTS/preloaded ép HTTPS nhưng host không có certificate, kết quả có thể là **không truy cập được**, không phải “được mã hóa tự động”.
+If a browser with HSTS/preload forces HTTPS while the host lacks a certificate, the result is **an outage**, not "automatic encryption."
 
-## 3. Directive preload là gì và không phải là gì?
+## 3. What Is the preload Directive, and What Is It Not?
 
-Ví dụ:
+Example:
 
 ```http
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-Ba directive cần hiểu:
+Three directives to understand:
 
-| Thành phần | Ý nghĩa | Browser/site vận hành thế nào |
+| Component | Meaning | How Browser/Site Operates |
 | --- | --- | --- |
-| `max-age=63072000` | Dynamic HSTS được nhớ khoảng 730 ngày sau khi nhận HTTPS STS hợp lệ | Tác động HSTS runtime thông thường |
-| `includeSubDomains` | Áp chính sách của hostname sang mọi hậu duệ theo DNS labels | Tác động HSTS runtime thông thường |
-| `preload` | Biểu thị mong muốn đủ điều kiện đăng ký preload list | **Không tự tạo static entry** trong browser |
+| `max-age=63072000` | Dynamic HSTS remembered ~730 days after valid HTTPS STS receipt | Affects standard runtime HSTS |
+| `includeSubDomains` | Extends hostname policy to all descendants by DNS labels | Affects standard runtime HSTS |
+| `preload` | Signals eligibility/intent to join the preload list | **Does not create a static entry** in browsers by itself |
 
-`preload` **không phải** một lời gọi API đến Google/Chromium; server chỉ gửi text trong HTTP response. Trình duyệt không tự liên hệ dịch vụ đăng ký và phê duyệt chỉ vì thấy chữ này.
+`preload` **is not** an API call to Google or Chromium; the server merely emits text in an HTTP response. Browsers do not automatically contact a registry to enroll your domain just because they see that token.
 
-### 3.1. HSTS preload không nằm trong phần cơ bản của RFC 6797
+### 3.1. HSTS Preload Is Not Part of Core RFC 6797
 
-RFC 6797 định nghĩa HSTS policy và dynamic tracking; cơ chế preload theo danh sách do các browser vendor duy trì là **một cơ chế bổ sung, không phải bước bắt buộc của HSTS RFC**.
+RFC 6797 defines HSTS policies and dynamic tracking; preload lists maintained by browser vendors are **a supplementary mechanism, not a mandatory part of the HSTS RFC**.
 
-Những điều sau đều đúng:
+All of these statements are true:
 
-- Website dùng HSTS có thể **không** tham gia preload.
-- Website có thể gửi `preload` nhưng **không** có tên trong danh sách.
-- Browser có thể có preload entry cho domain ngay cả trước khi người dùng truy cập domain.
-- Một hệ sinh thái browser có thể không có cùng snapshot preload list ở cùng thời điểm.
-- Xóa `preload` khỏi response **không xóa ngay entry tĩnh** đã được browser phân phối.
+- A site using HSTS does **not** have to join preload.
+- A site can emit `preload` while **not** being on the list.
+- A browser can already hold a preload entry for a domain before a user ever visits it.
+- Different browser ecosystems may carry different preload-list snapshots at any point in time.
+- Removing `preload` from responses **does not immediately delete static entries** already shipped inside browsers.
 
-### 3.2. Bảng so sánh ba cách một browser bắt buộc HTTPS
+### 3.2. Comparison of Three Ways Browsers Enforce HTTPS
 
-| Cơ chế | Điều kiện browser biết chính sách | HTTP URL đầu tiên | Hạn sử dụng/khả năng rollback |
+| Mechanism | How Browser Learns Policy | First HTTP URL | Lifetime / Rollback |
 | --- | --- | --- | --- |
-| **Không HSTS**, chỉ HTTP redirect | Server nhận HTTP rồi gửi 3xx | Có thể gửi HTTP request trước | Sửa redirect ở server có tác dụng với requests mới nhưng dễ bị can thiệp lượt đầu |
-| **Dynamic HSTS** | Browser đã nhận STS qua HTTPS hợp lệ | Nếu chưa học policy, có thể gửi HTTP trước | Dynamic policy theo `max-age`, có thể cập nhật hoặc xóa bằng HTTPS `max-age=0` |
-| **HSTS preload list** | Browser build/list có entry sẵn cho host/ancestor | Browser dùng HTTPS từ đầu khi entry áp | Chỉ gỡ khỏi danh sách qua quy trình riêng; triển khai tới browser có độ trễ |
-| **HTTPS-first/HTTPS-only** | Browser setting/feature, không nhất thiết có STS | Có thể nâng URL trước network | Phụ thuộc policy/browser; không đồng nghĩa preload |
+| **No HSTS**, HTTP redirect only | Server receives HTTP and returns 3xx | Sends HTTP request first | Server redirect changes apply to new requests, yet first hop is exposed |
+| **Dynamic HSTS** | Browser received STS over valid HTTPS | Sends HTTP first if unlearned | Dynamic per `max-age`; updatable or clearable via HTTPS `max-age=0` |
+| **HSTS preload list** | Browser build/list ships an entry for host/ancestor | Uses HTTPS from the start when entry applies | Removed only via separate removal process with browser release lag |
+| **HTTPS-first / HTTPS-only** | Browser setting/feature, with or without STS | Can upgrade URLs pre-network | Depends on browser/policy; not synonymous with preload |
 
-Trên cùng host, **nhiều cơ chế có thể đồng thời áp dụng**. Nếu browser đã preloaded parent, việc xóa dynamic child không làm host con quay lại HTTP.
+On a single host, **multiple mechanisms can apply simultaneously**. If browsers preload the parent, clearing the dynamic child never reverts the child host to HTTP.
 
-### 3.3. Ba câu khẳng định khác nhau trong tài liệu triển khai
+### 3.3. Three Distinct Claims in Deployment Documentation
 
-**Khẳng định A:** “Ứng dụng trả STS có `preload`.”  
-Chỉ chứng minh HTTP header được cấu hình và phát ở response tương ứng.
+**Claim A:** "The app returns STS with `preload`."  
+Proves only that the HTTP header is configured and emitted on that response.
 
-**Khẳng định B:** “Tên miền đã được danh sách preload chấp nhận hoặc đang chờ đưa vào.”  
-Cần bằng chứng từ kênh trạng thái chính thức; chưa chứng minh browser của user đã nhận dữ liệu.
+**Claim B:** "The domain was accepted or queued by the preload list."  
+Requires evidence from official status channels; does not yet prove user browsers carry the data.
 
-**Khẳng định C:** “Bản build Chrome/Firefox/Safari cụ thể có entry và thực thi HTTPS ngay lần đầu.”  
-Cần kiểm tra **trình duyệt/version thực** và cách nâng HTTPS tương ứng; không suy từ A/B.
+**Claim C:** "Specific Chrome/Firefox/Safari builds include the entry and enforce HTTPS on the very first visit."  
+Requires verifying **actual browser builds/versions** and upgrade mechanism; never infer from A or B.
 
-Một bài kiểm thử đạt A **không được tự nâng thành PASS ở C**.
+A test passing A **must never be promoted to PASS for C**.
 
-## 4. Sự thật quan trọng trong hướng dẫn preload hiện hành
+## 4. Key Facts in Current Preload Guidance
 
-Trang chính thức [HSTS Preload List Submission](https://hstspreload.org/) mô tả cả lợi ích và rủi ro. Trang hiện khẳng định **HSTS nói chung được khuyến nghị**, nhưng **HSTS preloading không được khuyến nghị như một bước mặc định**, vì nhiều trình duyệt hiện tự nâng HTTP navigation và lợi ích bảo vệ bổ sung của preload trong thực tế hạn chế so với HSTS; đồng thời việc thu hồi preload lâu và khó.
+The official [HSTS Preload List Submission](https://hstspreload.org/) page outlines both benefits and risks. It currently states that **HSTS itself is recommended**, whereas **HSTS preloading is not recommended by default**, because many browsers already auto-upgrade HTTP navigations, making preload's incremental real-world security benefit modest compared to HSTS while removal remains slow and painful.
 
-Điều này không có nghĩa “preload vô dụng” hoặc “không ai được dùng”. Nó có nghĩa quyết định preload cần **phân tích rủi ro/giá trị riêng**, ngoài việc bật HSTS thường. Các trang hướng dẫn khác có thể nhấn mạnh khả năng bảo vệ lần đầu; đội triển khai nên ưu tiên **yêu cầu và cảnh báo hiện tại của chính chương trình preload** khi quyết định có gửi hồ sơ hay không.
+This does not mean "preload is useless" or "nobody may use it." It means preloading requires its own **risk-vs-value assessment** beyond enabling normal HSTS. Other guides may emphasize first-visit defense; engineering teams should prioritize **current criteria and warnings on the preload program site** when deciding whether to submit.
 
-### 4.1. Khi nào preload có giá trị rõ?
+### 4.1. When Does Preload Add Clear Value?
 
-Trong các trường hợp browser đã có preload entry, không phải chờ website phát STS response lần đầu nên policy HSTS áp trước khi kết nối tới site. Điều này hữu ích nếu:
+When browsers ship a preload entry, HSTS applies before the very first connection without waiting for an initial STS response. That helps when:
 
-- Client có thể bắt đầu bằng HTTP URL.
-- Có kẻ tấn công trên đường truyền cố ngăn SSL stripping protection bằng cách chặn 3xx.
-- Các cơ chế HTTPS-first khác không đủ để đảm bảo upgrade cho trường hợp đó.
-- Hostname và tất cả descendants có HTTPS hợp lệ lâu dài.
+- Clients might start from an HTTP URL.
+- An on-path attacker tries to strip SSL by intercepting 3xx responses.
+- Other HTTPS-first mechanisms are insufficient to guarantee upgrades in that scenario.
+- The hostname and every descendant have reliable long-term HTTPS.
 
-### 4.2. Khi nào chi phí preload vượt lợi ích?
+### 4.2. When Do Preload Costs Outweigh Benefits?
 
-Đặc biệt khi:
+Especially when:
 
-- Một parent domain chứa nhiều legacy/internal subdomains không quản lý tập trung.
-- Subdomains có DNS delegation cho đối tác hoặc tenant.
-- Nhiều cổng HTTP nội bộ vẫn được sử dụng thông qua hostname con.
-- Certificate renewal và routing nhiều vùng chưa ổn định.
-- Cần rollback/đổi kiến trúc hostname liên tục.
-- Không biết toàn bộ chủ thể có thể tạo thêm child hosts sau này.
-- Đội vận hành hiểu nhầm `max-age=0` có thể xóa preload khỏi browser ngay lập tức.
+- A parent domain contains legacy or internal subdomains outside centralized management.
+- Subdomains have DNS delegation to partners or tenants.
+- Internal HTTP ports are still accessed through child hostnames.
+- Certificate renewal and multi-region routing are not yet rock-solid.
+- Frequent hostname architecture changes or rollbacks are needed.
+- You do not know every party authorized to create child hosts later.
+- Operations mistakenly believes `max-age=0` erases preload from browsers instantly.
 
-**Khuyến nghị kiến trúc:** bật HTTPS và dynamic HSTS phù hợp trước; chỉ quyết định preload sau khi xác minh lợi ích thật sự và quy trình chịu ràng buộc dài hạn cho toàn bộ cây hostname.
+**Architectural guidance:** deploy HTTPS and appropriate dynamic HSTS first; submit to preload only after verifying concrete benefits and long-term operational readiness across the entire hostname tree.
 
-## 5. Điều kiện đăng ký tại hstspreload.org
+## 5. Submission Requirements at hstspreload.org
 
-Các điều kiện dưới đây được đối chiếu với [trang đăng ký chính thức](https://hstspreload.org/) tại thời điểm soạn. Yêu cầu có thể thay đổi, nên **trước khi submit thật phải chạy checker/đọc quy định hiện hành**; đừng sao chép checklist của một bài học cũ làm cam kết hồ sơ chắc chắn được nhận.
+The requirements below were checked against the [official submission page](https://hstspreload.org/) at the time of writing. Criteria can evolve, so **before submitting for real, run the checker and read current rules**; never treat an old lesson checklist as a guarantee of acceptance.
 
-| Điều kiện hiện hành | Giải thích | Điều cần kiểm tra |
+| Current Requirement | Explanation | What to Verify |
 | --- | --- | --- |
-| Certificate hợp lệ | HTTPS thực sự xác thực server | TLS chain, SAN/hostname, hết hạn, SNI |
-| Nếu port 80 có listener, HTTP→HTTPS redirect **trên cùng hostname** | Browser chưa có HSTS vẫn được nâng đúng host thay vì qua host không rõ | Status/`Location` của HTTP response, không chứa dữ liệu riêng tư |
-| **Tất cả subdomains** có HTTPS | Bao gồm nested/internal subdomains, không chỉ những host public dễ thấy | DNS/host inventory, delegation, wildcard, cert và routing |
-| `www` có HTTPS nếu có DNS record | `www` là child bắt buộc sẵn sàng khi tồn tại | HTTPS và certificate của `www.example.com` |
-| Base domain phát STS trên HTTPS responses | Chương trình kiểm tra domain xin đăng ký | Header trên HTTPS response cuối của base domain |
-| `max-age >= 31536000` giây | Tối thiểu **một năm** theo yêu cầu công khai hiện hành | Không nhầm 2 năm là tối thiểu |
-| `includeSubDomains` có mặt | Preload phạm vi toàn cây | Không còn HTTP-only descendants |
-| `preload` có mặt | Header thể hiện mong muốn xin preload | Chỉ là điều kiện header, chưa phải membership |
-| Nếu HTTPS endpoint còn redirect, **redirect HTTPS response vẫn phải mang STS** | Không chỉ trang 200 cuối có header | Test 301/302/307/308 trên HTTPS hop |
-| Duy trì các điều kiện sau khi submit | Điều kiện không chỉ tại thời điểm checker | Monitoring cert, domains, edge headers lâu dài |
+| Valid certificate | HTTPS genuinely authenticates the server | TLS chain, SAN/hostname, expiry, SNI |
+| If listening on port 80, HTTP→HTTPS redirect **on the same hostname** | HSTS-naive browsers upgrade to the right host rather than jumping elsewhere | HTTP response status/`Location`, no private data |
+| **All subdomains** support HTTPS | Covers nested/internal subdomains, not just visible public ones | DNS/host inventory, delegation, wildcards, certs, routing |
+| `www` serves HTTPS if a DNS record exists | `www` is a mandatory ready child whenever present | `www.example.com` HTTPS and certificate |
+| Base domain emits STS on HTTPS responses | Program checks the submitted domain | Header on final HTTPS response of base domain |
+| `max-age >= 31536000` seconds | Minimum **one year** per current published rules | Do not confuse 2 years for the minimum |
+| `includeSubDomains` present | Preloads the entire tree | No HTTP-only descendants remain |
+| `preload` present | Header signals preload submission intent | Header prerequisite only, not membership |
+| If HTTPS endpoint redirects, **the HTTPS redirect response must still carry STS** | Not only the final 200 page | Test 301/302/307/308 on HTTPS hops |
+| Maintain conditions after submission | Requirements continue beyond check time | Long-term monitoring of certs, domains, edge headers |
 
-### 5.1. Đừng nhầm mức tối thiểu một năm với ví dụ hai năm
+### 5.1. Do Not Mistake the One-Year Minimum for the Two-Year Example
 
-Trang chính thức nêu:
+The official site displays:
 
 ```http
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-Đó là **header minh họa 730 ngày**. Ngưỡng tối thiểu được niêm yết đối với hồ sơ theo quy tắc hiện hành là:
+That is a **730-day illustrative header**. The published minimum duration under current rules is:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Tức **365 ngày**. Một số tài liệu cũ hoặc yêu cầu lịch sử khác nhau có thể khiến các con số không nhất quán; khi submit, dùng checker chính thức của chương trình.
+Namely **365 days**. Older articles or historical rule changes can introduce inconsistent figures; always verify with the program's live checker when submitting.
 
-### 5.2. HTTP redirect cùng hostname là điều kiện riêng
+### 5.2. Same-Host HTTP Redirect Is a Separate Requirement
 
-Giả sử submit `example.com`. Khi có listener HTTP port 80:
+Suppose you submit `example.com`. When listening on HTTP port 80:
 
 ```http
 GET / HTTP/1.1
 Host: example.com
 ```
 
-Response theo hướng dẫn:
+Expected response per guidance:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
 Location: https://example.com/
 ```
 
-Không chuyển trước sang `https://www.example.com` nếu như thế vi phạm điều kiện *same-host redirect* của chương trình; canonical host migration cần được đánh giá lại. Cần kiểm tra **đúng hostname đang submit**, không suy từ các rules của hostname khác.
+Do not jump straight to `https://www.example.com` if doing so violates the program's *same-host redirect* rule; evaluate canonical host transitions carefully. Test **the exact submitted hostname** rather than inferring from another hostname's rules.
 
-Lưu ý: không thể bảo vệ dữ liệu nhạy cảm đã gửi trong HTTP request đầu bằng một redirect 3xx; browser/app phải **dùng HTTPS trực tiếp** cho login POST, API calls mang token và các unsafe requests.
+Note: 3xx redirects cannot protect secrets already transmitted in an initial HTTP request; browsers/apps must **send login POSTs, tokenized API calls, and unsafe requests over HTTPS directly**.
 
-### 5.3. HTTPS redirect cũng phải có STS
+### 5.3. HTTPS Redirects Must Also Carry STS
 
-Nếu client vào `https://example.com` và server trả:
+If a client hits `https://example.com` and the server returns:
 
 ```http
 HTTP/1.1 301 Moved Permanently
@@ -239,11 +239,11 @@ Location: https://www.example.com/
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-header STS ở **HTTPS response của example.com** là quan trọng: nếu chỉ trang cuối trên `www` có header, browser học policy của `www`, không tự học policy của apex `example.com`. Đó cũng là nguyên nhân preload checker yêu cầu STS trên HTTPS redirects của base host.
+the STS header on **`example.com`'s HTTPS response** is essential: if only the final page on `www` emits the header, browsers learn `www`'s policy without learning apex `example.com`'s policy. That is why the preload checker requires STS on base-host HTTPS redirects.
 
-### 5.4. “Mọi subdomain” bao gồm host không public
+### 5.4. "All Subdomains" Includes Non-Public Hosts
 
-Chương trình cảnh báo rõ **internal subdomains không truy cập công khai cũng nằm trong phạm vi preload**. Nếu browser có static preload entry cho `example.com` với includeSubDomains, các HTTP URLs kiểu:
+The program explicitly warns that **internal subdomains unreachable from the public Internet still fall inside preload scope**. Once a browser ships a static preload entry for `example.com` with `includeSubDomains`, HTTP URLs like:
 
 ```text
 http://intranet.example.com
@@ -251,142 +251,142 @@ http://grafana.infra.example.com
 http://test.customer.example.com
 ```
 
-có thể bị ép HTTPS khi user-agent mở từ mạng nơi host resolve được. HSTS không quan tâm DNS zone do nhóm nào sở hữu, IP có private hay public, hoặc app là Spring Boot hay sản phẩm bên thứ ba.
+are forced onto HTTPS whenever a user agent accesses them from a network that resolves those names. HSTS does not care which team owns the DNS zone, whether IPs are private or public, or whether the app is Spring Boot or third-party software.
 
-Phải chuẩn bị TLS hợp lệ cho các host có HTTP URLs, không “loại trừ internal” bằng cách chỉ kiểm tra một crawler public.
+Provision valid TLS for all hosts with HTTP URLs rather than "excluding internal" just because a public crawler cannot reach them.
 
-## 6. Quy trình từ cấu hình header đến browser được preload
+## 6. Workflow from Configuring the Header to Browser Preload
 
-Một tiến trình có nhiều điểm dừng:
+A multi-stage process:
 
 ```mermaid
 flowchart TD
-    A["Triển khai HTTPS hợp lệ mọi subdomains"] --> B["Phát STS trên base HTTPS\nmax-age≥1 năm + includeSubDomains + preload"]
-    B --> C["Tự đánh giá readiness\nHTTP same-host redirect, cert, HTTPS redirects có STS"]
-    C --> D{"Kiểm tra chính thức\nhstspreload.org"}
-    D -- Không đạt --> F["Sửa lỗi, đánh giá lại\nChưa submit"]
+    A["Deploy valid HTTPS on all subdomains"] --> B["Emit STS on base HTTPS\nmax-age>=1yr + includeSubDomains + preload"]
+    B --> C["Self-audit readiness\nsame-host HTTP redirect, certs, STS on HTTPS redirects"]
+    C --> D{"Official checker\nhstspreload.org"}
+    D -- Fails --> F["Fix gaps, re-verify\nDo not submit yet"]
     F --> C
-    D -- Đạt --> E["Chủ domain tự quyết định\ncó submit hay không"]
-    E -- Không submit --> N["Dynamic HSTS vẫn có thể hoạt động\nKhông phải preloaded"]
-    E -- Có submit --> G["Gửi yêu cầu và theo dõi trạng thái"]
-    G --> H{"Đã chấp thuận/đưa vào nguồn list?"}
-    H -- Chưa --> G
-    H -- Có --> I["Chờ browser vendor cập nhật\nsnapshot và release"]
-    I --> J["Kiểm chứng bản browser cụ thể\nentry/preloaded behavior"]
+    D -- Passes --> E["Domain owner decides\nwhether to submit"]
+    E -- Do not submit --> N["Dynamic HSTS still operates\nNot preloaded"]
+    E -- Submit --> G["Submit request and monitor status"]
+    G --> H{"Accepted / merged into source list?"}
+    H -- Not yet --> G
+    H -- Yes --> I["Wait for browser vendor snapshots\nand releases"]
+    I --> J["Verify specific browser build\nentry and preloaded behavior"]
 ```
 
-Sơ đồ chỉ mô tả luồng quản lý, không ngụ ý tỷ lệ chấp thuận hay SLA cố định.
+This diagram illustrates governance flow without implying guaranteed acceptance or fixed SLAs.
 
-### 6.1. “Hợp lệ để submit” khác “đã submit”
+### 6.1. "Eligible to Submit" Differs from "Submitted"
 
-Một domain vượt qua kiểm tra điều kiện không có nghĩa tự động được đăng ký. Việc submit là một quyết định **có hệ quả lâu dài** và cần người có thẩm quyền sở hữu domain thực hiện qua quy trình tương ứng.
+Passing the eligibility checker does not automatically enroll a domain. Submitting is a **long-impact decision** that must be executed by authorized domain owners through formal change processes.
 
-Nếu tổ chức chưa phê duyệt preload, có thể dừng lại ở dynamic HSTS **không `preload`**, hoặc thậm chí trước khi bật `includeSubDomains` trên root.
+If the organization has not approved preloading, stop at dynamic HSTS **without `preload`**, or even before enabling `includeSubDomains` on the root.
 
-### 6.2. “Đã submit” khác “đã được chấp thuận”
+### 6.2. "Submitted" Differs from "Accepted"
 
-Danh sách có thể có trạng thái chờ xử lý, không đạt, đang chờ đưa vào, hoặc trạng thái tương đương. Đừng tự tuyên bố một domain đã preloaded chỉ vì form trả xác nhận đã nhận yêu cầu.
+Listings move through pending, failed, queued for inclusion, or equivalent states. Never declare a domain preloaded just because a submission form acknowledged receipt.
 
-### 6.3. “Đã được đưa vào nguồn list” khác “mọi browser đã có”
+### 6.3. "Merged into Source List" Differs from "Every Browser Has It"
 
-Dữ liệu preload đi qua các bản build/release/cập nhật của browser. Trang chính thức lưu ý có thể mất **nhiều tháng** để một entry mới đến stable Chrome; Chromium cũng không bảo đảm thời hạn cụ thể cho thêm/xóa danh sách ngoài.
+Preload data ships through browser builds, releases, and updates. The official site notes it can take **months** for a new entry to reach Chrome stable; Chromium likewise offers no guaranteed timeline for external list additions or removals.
 
-Cần kiểm tra browser/version hiện diện ở user population. Firefox, Safari và các client khác không nhất thiết có cùng snapshot/nhịp phát hành.
+Check actual browser versions in your user population. Firefox, Safari, and other clients do not share identical snapshots or release schedules.
 
-## 7. Một ma trận trạng thái tránh tuyên bố quá mức
+## 7. State Matrix Preventing Overstated Claims
 
-| Header có `preload`? | Trạng thái chương trình | Browser đang dùng có preload entry? | Hành vi HTTP URL có thể thấy |
+| Header Has `preload`? | Program Status | Active Browser Has Preload Entry? | Observed HTTP URL Behavior |
 | --- | --- | --- | --- |
-| Không | Chưa submit | Không, chưa có dynamic HSTS | Có thể HTTP ở lượt đầu hoặc HTTPS-first nâng riêng |
-| Có | Chưa submit | Không | Browser vẫn có thể học **dynamic HSTS** khi đã nhận HTTPS STS; không có static preload bảo đảm |
-| Có | Checker đạt, chưa submit | Không | Tương tự hàng trên |
-| Có | Đã submit, đang chờ | Không | Không được khẳng định preloaded |
-| Có | Đã chấp thuận vào list upstream | Browser build chưa chứa entry | Vẫn chưa có bảo đảm preload của build đó |
-| Có | Đã chấp thuận | Có entry | Browser thực thi HTTPS ngay từ HTTP URL theo entry đó |
-| Không | Chưa gỡ list dù đã yêu cầu | Có entry | Browser vẫn có thể ép HTTPS nhờ preload |
-| `max-age=0` ở host | Preload entry vẫn tồn tại | Có | Dynamic entry riêng có thể xóa; static preload vẫn có thể chi phối |
-| Child không có header | Parent preloaded với includeSubDomains | Có entry parent | Child vẫn được ép HTTPS |
-| Chỉ child có HSTS động | Parent chưa preloaded/chưa được học | Không | Child sau khi học có HSTS riêng; không suy ra parent bảo vệ |
+| No | Not submitted | No, no dynamic HSTS | May send HTTP first or browser HTTPS-first upgrades independently |
+| Yes | Not submitted | No | Browser learns **dynamic HSTS** upon HTTPS STS receipt; no static preload guarantee |
+| Yes | Checker passes, not submitted | No | Same as above |
+| Yes | Submitted, pending | No | Cannot claim preloaded |
+| Yes | Accepted into upstream list | Browser build lacks entry yet | Still no preload guarantee in that build |
+| Yes | Accepted | Has entry | Browser enforces HTTPS immediately on HTTP URLs per entry |
+| No | Not yet removed from list after request | Has entry | Browser still enforces HTTPS via preload |
+| `max-age=0` on host | Preload entry remains | Has entry | Host dynamic entry clears; static preload still governs |
+| Child omits header | Parent preloaded with `includeSubDomains` | Has parent entry | Child still forced onto HTTPS |
+| Only child has dynamic HSTS | Parent neither preloaded nor learned | No | Child gets its own HSTS after visit; parent does not protect automatically |
 
-### 7.1. Browser self-upgrade là bằng chứng yếu nếu thiếu phân loại
+### 7.1. Browser Self-Upgrade Is Weak Evidence Without Classification
 
-Một browser mới mở `http://example.com` thành `https://example.com`. Chưa thể kết luận domain **đã có trong preload list** vì browser cũng có thể dùng:
+A fresh browser turning `http://example.com` into `https://example.com` does not prove the domain **is in the preload list**, because the browser could also be using:
 
 - HTTPS-first/HTTPS-only mode.
-- Dynamic HSTS từ trước trong profile.
-- HSTS của một parent hoặc TLD.
-- Enterprise policy/extension.
-- Cache/redirect browser riêng.
+- Previously cached dynamic HSTS in the profile.
+- HSTS from a parent or TLD.
+- Enterprise policies or extensions.
+- Browser-internal caches/redirects.
 
-Cần tách profile state, browser version và nguồn chính sách (static preload/dynamic) bằng những công cụ phù hợp phiên bản.
+Isolate profile state, browser version, and policy source (static preload vs. dynamic) using version-appropriate tools.
 
-### 7.2. Header `preload` cũng không phải câu lệnh bắt browser ghim chứng chỉ
+### 7.2. The `preload` Header Does Not Pin Certificates
 
-HSTS preload không phải **certificate pinning**. Browser vẫn dùng hệ thống xác minh TLS certificate/hostname/chain tin cậy của nó. Preload khiến HTTPS bắt buộc và certificate errors trở nên nghiêm ngặt, nhưng không ghim một public key hoặc certificate fingerprint cố định.
+HSTS preload is not **certificate pinning**. Browsers still run standard TLS certificate, hostname, and trust-chain validation. Preload makes HTTPS mandatory and certificate errors un-bypassable, without pinning a fixed public key or certificate fingerprint.
 
-Tránh trộn preload với cơ chế HPKP cũ hoặc việc pin certificates của ứng dụng mobile. Cả hai có vòng đời/rủi ro riêng.
+Do not confuse preload with deprecated HPKP or mobile app certificate pinning—both have separate lifecycles and risks.
 
-## 8. Preload ở miền cha làm phạm vi HTTPS khác biệt như thế nào?
+## 8. How Parent Preload Changes HTTPS Scope
 
-Giả sử `example.com` được preloaded với includeSubDomains trong browser đang dùng:
+Suppose `example.com` is preloaded with `includeSubDomains` in the active browser:
 
 ```mermaid
 flowchart TD
     R["example.com\nStatic preload + includeSubDomains"] --> WWW["www.example.com\nHTTPS-only"]
     R --> API["api.example.com\nHTTPS-only"]
-    R --> LEG["legacy.example.com\nHTTPS-only, kể cả HTTP-only backend"]
+    R --> LEG["legacy.example.com\nHTTPS-only, even if HTTP-only backend"]
     API --> DEEP["v2.api.example.com\nHTTPS-only"]
-    R --> INT["intranet.example.com\nHTTPS-only nếu browser truy cập"]
-    EXT["customer.example.net\nngoài cây"] -. "Không bị entry này trực tiếp áp" .- R
+    R --> INT["intranet.example.com\nHTTPS-only if visited by browser"]
+    EXT["customer.example.net\noutside tree"] -. "Not directly covered by this entry" .- R
 ```
 
-Khác HSTS động ở parent: **browser đã được phân phối list có thể biết policy ngay khi profile mới**, không cần từng kết nối đến `https://example.com`.
+Unlike dynamic parent HSTS: **browsers shipping the list enforce the policy even in a brand-new profile**, with zero prior connections to `https://example.com`.
 
-### 8.1. Scope theo hostname, không theo DNS owner
+### 8.1. Scope Follows Hostname, Not DNS Owner
 
-- `api.example.com` nằm dưới `example.com` dù CNAME tới một SaaS khác.
-- `partners.example.com` vẫn là descendant dù DNS delegation tới đối tác.
-- `legacy.example.com` vẫn bị browser ép HTTPS dù chỉ có HTTP listener.
-- `customer.example.net` **không** thuộc cây, dù trỏ cùng IP/CDN với `example.com`.
-- `shop.example.com` có `includeSubDomains` thì chỉ ảnh hưởng descendants của **shop**, không lan lên parent/sibling.
+- `api.example.com` sits under `example.com` even if CNAMEd to another SaaS.
+- `partners.example.com` remains a descendant even with DNS delegation to a partner.
+- `legacy.example.com` stays forced onto HTTPS even with only an HTTP listener.
+- `customer.example.net` is **outside** the tree, even if sharing an IP/CDN with `example.com`.
+- `shop.example.com` having `includeSubDomains` covers only descendants of **shop**, never climbing to parent or siblings.
 
-Browser so khớp domain labels, không xem backend có cùng Spring Boot application hay không.
+Browsers match domain labels regardless of whether backends share a Spring Boot application.
 
-### 8.2. Không có excludeSubDomains tiêu chuẩn
+### 8.2. No Standard `excludeSubDomains` Exists
 
-Đừng giả định child có thể “tự opt-out” khỏi parent preload bằng:
+Never assume a child can "opt out" of parent preload with:
 
 ```http
 Strict-Transport-Security: max-age=0
 ```
 
-Lệnh trên qua HTTPS hợp lệ chỉ ảnh hưởng **dynamic policy riêng của child**; không gỡ một parent static preload entry đang áp xuống descendants.
+Sent over valid HTTPS, that command affects only **the child's own dynamic policy**; it does not remove a static parent preload entry cascading down to descendants.
 
-Nếu có một HTTP-only child dưới parent preloaded, giải pháp đúng thường là **triển khai HTTPS cho child hoặc thay đổi kiến trúc hostname**, không phải cố tắt HSTS trong child Spring Security chain.
+If an HTTP-only child sits under a preloaded parent, the real fix is **enabling HTTPS for the child or changing hostname architecture**, not trying to disable HSTS in the child's Spring Security chain.
 
-### 8.3. Scope rộng hơn wildcard certificate
+### 8.3. Scope Is Broader Than Wildcard Certificates
 
-Một certificate `*.example.com` thường khớp hostname một nhãn con như `api.example.com`, **không** khớp `deep.api.example.com`. Preload parent includeSubDomains có thể ép HTTPS cho cả deep hosts.
+A `*.example.com` certificate normally matches one child label like `api.example.com`, **not** `deep.api.example.com`. Parent preload with `includeSubDomains` forces HTTPS on deep hosts too.
 
-| Tên host | Parent `example.com` preload bao phủ? | Chỉ có cert `*.example.com` đủ cho TLS? |
+| Host Name | Covered by Parent `example.com` Preload? | Is `*.example.com` Cert Alone Enough for TLS? |
 | --- | --- | --- |
-| `example.com` | Có | Không, cần SAN apex |
-| `www.example.com` | Có | Thường có |
-| `api.example.com` | Có | Thường có |
-| `v2.api.example.com` | Có | Không |
-| `deep.v2.api.example.com` | Có | Không |
-| `customer.example.net` | Không do entry parent này | Không |
+| `example.com` | Yes | No, needs apex SAN |
+| `www.example.com` | Yes | Usually yes |
+| `api.example.com` | Yes | Usually yes |
+| `v2.api.example.com` | Yes | No |
+| `deep.v2.api.example.com` | Yes | No |
+| `customer.example.net` | No (from this parent entry) | No |
 
-HSTS preload không hạ tiêu chuẩn TLS hostname verification để “cho qua” những hosts thiếu cert.
+HSTS preload never relaxes TLS hostname verification to "let through" hosts missing matching certificates.
 
-## 9. Vai trò của max-age khi domain đã được preloaded
+## 9. Role of max-age Once a Domain Is Preloaded
 
-Hai nguồn policy khác nhau:
+Two distinct policy sources:
 
-- **Dynamic HSTS**: browser nhận `Strict-Transport-Security` từ HTTPS response; `max-age` điều khiển thời hạn lưu.
-- **Static preload**: trình duyệt đã có entry theo preload list mà nó nhận cùng build/update, không được xóa chỉ bằng header của server.
+- **Dynamic HSTS**: browser learns `Strict-Transport-Security` from HTTPS responses; `max-age` governs retention.
+- **Static preload**: browser ships the entry in its bundled/updated preload list, unaffected simply by changing server headers.
 
-Các giá trị:
+These headers:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
@@ -394,134 +394,134 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 Strict-Transport-Security: max-age=0
 ```
 
-là ba ví dụ thay thế nhau; dòng thứ ba chỉ thị xóa dynamic policy nếu nhận qua HTTPS hợp lệ.
+are three alternatives; the third clears dynamic policy if delivered over valid HTTPS.
 
-### 9.1. Khi server phát max-age=0 trên một host đã preloaded
+### 9.1. When a Preloaded Host Emits max-age=0
 
-Browser có thể xóa dynamic entry đã học từ host đó, nhưng **không tự xóa một entry tĩnh đã được phân phối từ preload list**. Client vẫn có thể ép HTTPS do preload.
+The browser deletes any dynamic entry learned from that host, yet **does not delete static entries distributed via the preload list**. Clients continue enforcing HTTPS due to preload.
 
-Do vậy rollback preload không tương đương dynamic HSTS rollback, và không thể dựa vào thử `max-age=0` trong MockMvc để kết luận browsers ngoài Internet đã hết bị buộc HTTPS.
+Thus preload rollback is not dynamic HSTS rollback, and passing `max-age=0` in `MockMvc` proves nothing about whether Internet browsers stopped enforcing HTTPS.
 
-### 9.2. Khi server xóa directive preload nhưng giữ max-age dương
+### 9.2. When the Server Removes `preload` Yet Keeps Positive max-age
 
-Ví dụ chuyển:
+Suppose you change:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-thành:
+to:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-Dynamic HSTS **vẫn hoạt động** theo header mới. Trên hstspreload.org, việc bỏ directive `preload` có thể khiến domain **đủ điều kiện gửi yêu cầu gỡ**, nhưng **không tự gỡ static entry khỏi các bản browser đã phát hành**.
+Dynamic HSTS **continues operating** per the new header. On hstspreload.org, dropping the `preload` directive can make the domain **eligible to request removal**, without **removing static entries from already-shipped browsers**.
 
-### 9.3. Khi server giảm max-age từ một năm xuống một ngày
+### 9.3. When the Server Cuts max-age from One Year to One Day
 
-Browser nhận policy động mới có thể điều chỉnh thời hạn dynamic entry của host, nhưng preload entry vẫn có thể ép HTTPS. Hơn nữa, giảm dưới ngưỡng tối thiểu của chương trình có thể làm site không còn đáp ứng điều kiện duy trì preload.
+Browsers receiving the new dynamic policy adjust their host dynamic entry duration, yet static preload entries keep enforcing HTTPS. Moreover, dropping below the program's minimum violates ongoing preload criteria.
 
-Không xem việc giảm duration như một cách “tắt dần preload” chắc chắn thành công.
+Never treat shortening `max-age` as a reliable way to "gradually fade out preload."
 
-## 10. Quy trình gỡ preload: vì sao chậm và khó
+## 10. Preload Removal Process: Why It Is Slow and Difficult
 
-Trang chính thức cảnh báo việc remove entry có thể **mất hàng tháng** để đến với người dùng Chrome qua bản cập nhật, không bảo đảm thời hạn đối với các browser khác. Trong khi chờ, thiết bị đang có static entry vẫn có thể buộc HTTPS.
+The official site warns that entry removal can **take months** to reach Chrome users via updates, with no timeline guarantee for other browsers. Meanwhile, devices holding the static entry continue forcing HTTPS.
 
-### 10.1. Các bước gỡ theo nguyên tắc
+### 10.1. Principled Removal Steps
 
-1. **Xác định vấn đề thật**: subdomain không thể hỗ trợ HTTPS, thay đổi domain strategy, hoặc ràng buộc vận hành khác.
-2. **Khôi phục TLS/certificate** cho các host đang outage nếu khả thi — không phụ thuộc việc gỡ list đến kịp.
-3. Kiểm tra **preload status** và các ancestor/TLD entries liên quan; domain có thể bị bao phủ từ một nguồn lớn hơn.
-4. Thực hiện thay đổi header theo **điều kiện removal hiện hành**; trang chính thức nêu việc bỏ directive `preload` giúp domain đủ điều kiện gửi removal form.
-5. Chủ sở hữu domain **gửi yêu cầu removal** qua [removal form](https://hstspreload.org/removal/), nếu URL/quy trình còn áp dụng tại thời điểm thực tế.
-6. Theo dõi trạng thái, source list và các browser releases tương ứng.
-7. Duy trì HTTPS/certificates cho tới khi đã có bằng chứng đủ các browser/clients quan trọng không còn bị entry áp — có thể kéo dài.
-8. Đánh giá riêng dynamic HSTS `max-age` và policy của parent/child; gỡ static entry không tự xóa dynamic entries.
-9. Ghi lại incident, quyết định owner cấp domain và regression tests cho onboarding các subdomains trong tương lai.
+1. **Identify the real problem**: a subdomain cannot support HTTPS, domain strategy changed, or another operational constraint.
+2. **Restore TLS/certificates** on outage-hit hosts if possible—never wait around assuming list removal arrives in time.
+3. Check **preload status** and ancestor/TLD entries; the domain may be covered by a broader listing.
+4. Update headers per **current removal criteria**; the official site notes removing the `preload` directive makes the domain eligible for the removal form.
+5. Domain owner **submits a removal request** via the [removal form](https://hstspreload.org/removal/), if that URL/process remains current at execution time.
+6. Monitor status, source lists, and browser releases.
+7. Maintain HTTPS/certificates until sufficient evidence shows key browsers/clients no longer enforce the entry—which can take a long time.
+8. Evaluate dynamic HSTS `max-age` and parent/child policies separately; removing the static entry does not clear dynamic entries.
+9. Document the incident, domain-level owners, and regression tests for future subdomain onboarding.
 
-**Không thể đưa ra một ngày hẹn gỡ preload bảo đảm.** Ngay cả khi upstream đã xóa, các browser cũ hoặc không cập nhật có thể tiếp tục chứa static entry.
+**You cannot promise a guaranteed removal date.** Even after upstream deletion, older or un-updated browsers retain static entries.
 
-### 10.2. Header và removal đều không thể vá một HTTPS endpoint đã hỏng ngay lập tức
+### 10.2. Neither Headers Nor Removal Can Immediately Patch a Broken HTTPS Endpoint
 
-Browser preloaded muốn kết nối HTTPS. Nếu certificate hết hạn hoặc hostname không hợp lệ, browser có thể không cho tiếp tục/không cho fallback HTTP. Khi sự cố ảnh hưởng availability:
+Preloaded browsers insist on HTTPS. If a certificate expires or mismatches hostname, browsers block access and forbid HTTP fallback. During availability outages:
 
-- Sửa DNS, SNI, TLS listener và certificate ngay ở hostname lỗi.
-- Nếu cần, chuyển lưu lượng sang một HTTPS host có chứng chỉ hợp lệ qua route phù hợp.
-- Sau khi khôi phục, mới thực hiện chính sách/removal theo kế hoạch.
-- Không hướng dẫn người dùng tắt certificate validation hay “click through” cảnh báo bảo mật.
+- Fix DNS, SNI, TLS listeners, and certificates on the broken hostname immediately.
+- If necessary, route traffic to an HTTPS host holding a valid certificate.
+- Only after recovery, proceed with planned policy or removal changes.
+- Never tell users to disable certificate validation or "click through" security warnings.
 
-### 10.3. Preload removal là thay đổi bảo mật có ảnh hưởng chéo
+### 10.3. Preload Removal Is a Cross-Cutting Security Change
 
-Một hostname đã preloaded có thể được dùng bởi nhiều apps, browsers, tenant portals hoặc đối tác. Removal có thể làm mất bảo vệ first-visit mà trước đó hệ thống trông đợi, đồng thời **không** chứng minh tất cả clients đều thay đổi ngay.
+A preloaded hostname may serve multiple apps, browsers, tenant portals, or partners. Removal drops first-visit protections the system previously relied upon while **not** guaranteeing all clients update immediately.
 
-Nên đánh giá cùng chủ DNS/domain, security, platform, service owners, browser support và kế hoạch communications.
+Review jointly with DNS/domain owners, security, platform, service teams, browser support, and communications plans.
 
-## 11. TLD/public suffix preload: một trường hợp ít được nhắc
+## 11. TLD / Public Suffix Preload: An Often Overlooked Case
 
-Trang chính thức cũng có cơ chế dành cho chủ quản lý TLD/public suffix. Nếu một TLD hoặc public suffix được preloaded theo chính sách bao gồm descendants, những hostnames nằm bên dưới có thể phải dùng HTTPS khi trình duyệt áp list, **ngay cả khi chủ một subdomain không tự submit**.
+The official program also handles TLD/public suffix operators. When a TLD or public suffix is preloaded including descendants, hostnames beneath it require HTTPS in browsers applying the list, **even if a subdomain owner never submitted anything**.
 
-Điều này là một nguồn khác cần xét khi một hostname vẫn bị HTTPS-only dù site chưa bao giờ phát STS hoặc gửi `max-age=0`. Không giả định mọi preloaded behavior đều bắt đầu từ một tên miền đăng ký do ứng dụng sở hữu.
+This is another source to inspect whenever a hostname stays HTTPS-only despite never emitting STS or sending `max-age=0`. Never assume all preloaded behavior originates from an application-owned domain submission.
 
-### 11.1. Kiểm tra ancestry đầy đủ
+### 11.1. Check Full Ancestry
 
-Khi điều tra `a.b.example.tld`:
+When investigating `a.b.example.tld`:
 
-- Có static entry đúng `a.b.example.tld` không?
-- Có dynamic entry của `b.example.tld` hoặc `example.tld` bao descendants không?
-- Có preload entry của ancestor không?
-- Có browser HTTPS-first/enterprise policy không?
-- Browser đang dùng bản list nào?
+- Does an exact static entry exist for `a.b.example.tld`?
+- Does a dynamic entry exist for `b.example.tld` or `example.tld` covering descendants?
+- Does an ancestor preload entry exist?
+- Is a browser HTTPS-first or enterprise policy active?
+- Which preload list snapshot does the browser build carry?
 
-Chỉ nhìn mỗi `a.b.example.tld` trong một trang checker không đủ nếu entry của ancestor đang bao phủ nó.
+Checking only `a.b.example.tld` in a checker is insufficient if an ancestor entry covers it.
 
-### 11.2. Không tự áp các quy tắc của chương trình TLD cho một website bình thường
+### 11.2. Do Not Confuse TLD Program Rules with Regular Site Config
 
-Chủ gTLD/ccTLD hoặc public suffix có quyền kiểm soát rộng hơn một chủ `example.com` thông thường. Việc đánh giá preloading cấp TLD cần chương trình/phối hợp đặc biệt; không coi đó là một tùy chọn `preload(true)` ở Spring Security.
+gTLD/ccTLD or public suffix operators govern much broader scope than an ordinary `example.com` owner. TLD-level preloading requires specialized coordination; never treat it like toggling `preload(true)` in Spring Security.
 
-## 12. Lợi ích bảo mật của preload và giới hạn đe dọa
+## 12. Security Benefits of Preload and Threat Boundaries
 
-### 12.1. Mô hình attacker trên mạng
+### 12.1. On-Path Network Attacker Model
 
-Kịch bản: Alice có browser profile chưa từng ghé `login.example.com`, được gửi một liên kết HTTP tới dịch vụ. Mallory kiểm soát Wi-Fi công cộng, có khả năng chặn/sửa HTTP.
+Scenario: Alice has a fresh browser profile that never visited `login.example.com` and clicks an HTTP link to the service. Mallory controls public Wi-Fi and can intercept/modify HTTP traffic.
 
-Không HSTS/preload:
+Without HSTS/preload:
 
-1. Browser có thể gửi HTTP request tới host.
-2. Mallory có thể can thiệp HTTP 3xx và cố giữ client trên HTTP.
-3. Nếu một ứng dụng sai thiết kế gửi token/cookie/credential qua HTTP, dữ liệu có thể bị lộ hoặc sửa.
+1. The browser may send an HTTP request to the host.
+2. Mallory can intercept the HTTP 3xx and try keeping the client on HTTP.
+3. If a badly designed app sends tokens/cookies/credentials over HTTP, data is exposed or altered.
 
-Có preload entry đã nằm trong browser:
+With a preload entry already inside the browser:
 
-1. Browser nhận HTTP URL nhưng **đổi sang HTTPS trước network**.
-2. Mallory không có cơ hội sửa một HTTP redirect đầu tiên vì không có request HTTP đó.
-3. Browser xác minh certificate TLS của hostname.
-4. Nếu TLS không hợp lệ, trình duyệt HSTS không chấp nhận downgrade để tiếp tục HTTP.
+1. The browser receives the HTTP URL and **rewrites it to HTTPS pre-network**.
+2. Mallory gets no chance to tamper with an initial HTTP redirect because no HTTP request leaves the client.
+3. The browser verifies the hostname's TLS certificate.
+4. If TLS fails, an HSTS browser refuses to downgrade to HTTP.
 
-**Preload không khiến Mallory biến mất**, và không giải quyết XSS, phishing trên một domain khác hoặc service authorization bugs.
+**Preload does not eliminate Mallory**, and does not solve XSS, phishing on lookalike domains, or service authorization bugs.
 
-### 12.2. Những kiểu tấn công preload không chặn
+### 12.2. Attacks Preload Does Not Stop
 
-| Tấn công/sự cố | HSTS preload giúp gì? | Cần thêm |
+| Attack / Incident | How Does HSTS Preload Help? | Additional Controls Required |
 | --- | --- | --- |
-| SSL stripping tại HTTP lượt đầu | Giảm cơ hội khi entry đã có trong browser | TLS/cert hợp lệ, HTTPS links |
-| XSS trên HTTPS site | Không chặn JS độc hại trong trang | CSP, output encoding/sanitization |
-| CSRF gửi POST hợp lệ về HTTPS origin bằng cookie | Không chứng minh ý định user | CSRF token, SameSite, origin checks theo threat model |
-| Broken Access Control/IDOR | Không quyết định ai đọc tài nguyên nào | Object/tenant authorization |
-| Credential stuffing | Không thay chống brute force | Rate limits, MFA, monitoring |
-| CORS quá rộng | Không thay browser same-origin policy | CORS allowlist, credentials policy |
-| HTTP firewall bypass do path parsing | Không chuẩn hóa path | Firewall, URL handling nhất quán |
-| Cache leak user A→B ở CDN | Không thay cache key | Cache-Control, edge policy |
-| API token leak từ XSS | Không chặn JS có quyền origin | CSP/XSS mitigation và token architecture |
-| Session fixation/replay | Không rotate/invalidate session | Session security |
-| Proxy forward header spoof | Không tự xác thực internal metadata | Trusted proxy boundary |
-| Subdomain HTTPS cert outage | **Có thể tăng tác động outage** | TLS inventory/renewal/failover |
+| SSL stripping on first HTTP visit | Reduces exposure once entry is in browser | Valid TLS/certs, HTTPS links |
+| XSS on an HTTPS site | Does not block malicious JS inside the page | CSP, output encoding/sanitization |
+| CSRF sending valid HTTPS POST with cookies | Does not verify user intent | CSRF tokens, `SameSite`, origin checks per threat model |
+| Broken Access Control / IDOR | Does not decide who may read which resource | Object/tenant authorization |
+| Credential stuffing | Does not replace brute-force defenses | Rate limits, MFA, monitoring |
+| Overly broad CORS | Does not alter browser same-origin policy | CORS allowlists, credentials policies |
+| HTTP firewall bypass via path parsing | Does not normalize paths | Firewall, consistent URL handling |
+| CDN cache leak user A→B | Does not fix cache keys | `Cache-Control`, edge policies |
+| API token leaked via XSS | Does not block JS running on the origin | CSP/XSS mitigation and token architecture |
+| Session fixation / replay | Does not rotate or invalidate sessions | Session security |
+| Proxy forwarded-header spoofing | Does not authenticate internal metadata | Trusted proxy boundaries |
+| Subdomain HTTPS cert outage | **Can amplify outage impact** | TLS inventory/renewal/failover |
 
-Khi user khác tenant đọc được file qua HTTPS, đây **không phải** lý do tắt preload: đó là lỗ hổng authorization cần sửa ở service layer.
+When a cross-tenant user reads files over HTTPS, that is **never** a reason to disable preload—it is an authorization bug to fix in the service layer.
 
-## 13. Preload, includeSubDomains và certificate wildcard không đồng nghĩa nhau
+## 13. Preload, includeSubDomains, and Wildcard Certificates Are Not Equivalent
 
-Một chủ domain nghĩ certificate `*.example.com` đã đủ để preload `example.com`, nhưng còn các hosts:
+A domain owner assumes a `*.example.com` certificate suffices to preload `example.com`, overlooking hosts such as:
 
 ```text
 example.com
@@ -532,151 +532,151 @@ internal.ops.example.com
 tenant-123.example.com
 ```
 
-Certificate `*.example.com` thường chỉ hợp lệ cho **một nhãn phía trước** như `api.example.com`, không tự hợp lệ cho apex hoặc `deep.api.example.com`. Preload parent với includeSubDomains lại có thể ép HTTPS cho **mọi cấp sâu**.
+A `*.example.com` certificate typically matches **one leading label** like `api.example.com`, neither matching the apex nor `deep.api.example.com`. Parent preload with `includeSubDomains` forces HTTPS across **every depth**.
 
-### 13.1. Những công việc cần hoàn thành trước khi đề nghị preload
+### 13.1. Tasks Required Before Proposing Preload
 
-- Kiểm kê DNS records và wildcard DNS behavior.
-- Kiểm kê NS delegations/CNAME tới bên thứ ba.
-- Liệt kê hostname nội bộ và môi trường staging/preview.
-- Đảm bảo certificate SAN/TLS/SNI đúng cho **mỗi host**.
-- Kiểm tra HTTPS reverse proxies, internal ports và redirects.
-- Bảo đảm quy trình tạo tenant hostname tự cấp TLS hợp lệ.
-- Rà các child services do vendor hoặc khách hàng vận hành.
-- Kiểm tra hostnames dự kiến được tạo trong tương lai.
-- Phân công owner có quyền phê duyệt thay đổi cho toàn bộ domain.
-- Có test và kế hoạch khôi phục nếu một child bị lỗi TLS.
+- Inventory DNS records and wildcard DNS behavior.
+- Inventory NS delegations/CNAMEs to third parties.
+- List internal hostnames and staging/preview environments.
+- Ensure valid certificate SANs/TLS/SNI for **every host**.
+- Audit HTTPS reverse proxies, internal ports, and redirects.
+- Ensure tenant-hostname provisioning automates valid TLS issuance.
+- Review child services run by vendors or customers.
+- Account for hostnames expected to be created later.
+- Designate an owner authorized to approve domain-wide changes.
+- Prepare tests and recovery plans if a child hits a TLS outage.
 
-Không có “excludeSubDomains=legacy.example.com” trong HSTS RFC. Nếu chưa sẵn sàng, **đừng submit parent** hoặc thay đổi kiến trúc hostname trước.
+No `excludeSubDomains=legacy.example.com` exists in the HSTS RFC. If unready, **do not submit the parent** or fix hostname architecture first.
 
-### 13.2. Cookie Domain không liên quan đến phạm vi preload
+### 13.2. Cookie Domain Is Unrelated to Preload Scope
 
-HSTS parent bao children **không có nghĩa** nên đặt `Cookie: Domain=.example.com` cho mọi app. Cookie Domain mở phạm vi gửi cookie và có thể tạo rủi ro giữa subdomains không tin cậy. Ưu tiên host-only cookies nếu không có yêu cầu chia sẻ thực sự, và giữ `Secure`/`HttpOnly`/`SameSite` phù hợp.
+Parent HSTS covering children **does not mean** setting `Cookie: Domain=.example.com` across apps. Cookie `Domain` widens cookie transmission and creates risks across untrusted subdomains. Prefer host-only cookies absent genuine cross-subdomain sharing requirements, keeping appropriate `Secure`/`HttpOnly`/`SameSite`.
 
-## 14. Quy tắc port khi browser đã preloaded
+## 14. Port Rules Once a Browser Preloads a Domain
 
-Cơ chế HTTPS upgrade của HSTS có semantics cho port:
+HSTS HTTPS upgrades carry explicit port semantics:
 
-| URL HTTP ban đầu | URL theo HSTS | Diễn giải |
+| Initial HTTP URL | Upgraded URL Under HSTS | Explanation |
 | --- | --- | --- |
-| `http://example.com/path` | `https://example.com/path` | Cổng mặc định HTTPS |
-| `http://example.com:80/path` | `https://example.com:443/path` | 80 đổi thành 443 |
-| `http://example.com:8080/path` | `https://example.com:8080/path` | Cổng **không phải 80** được giữ |
-| `http://deep.example.com/path` | `https://deep.example.com/path` | Parent includeSubDomains áp child |
-| `https://example.com/path` | Giữ HTTPS | Không có HTTP để nâng |
+| `http://example.com/path` | `https://example.com/path` | Default HTTPS port |
+| `http://example.com:80/path` | `https://example.com:443/path` | 80 maps to 443 |
+| `http://example.com:8080/path` | `https://example.com:8080/path` | **Non-80 port** preserved |
+| `http://deep.example.com/path` | `https://deep.example.com/path` | Parent `includeSubDomains` covers child |
+| `https://example.com/path` | Stays HTTPS | No HTTP scheme to upgrade |
 
-HSTS preload không dùng Java Servlet `PortMapper` để suy `8080→8443`; PortMapper là cơ chế server-side redirect riêng.
+HSTS preload never consults Java Servlet's `PortMapper` to infer `8080→8443`; `PortMapper` is a separate server-side redirect mechanism.
 
-Điều này có thể làm hỏng những internal admin UIs nằm ở `http://infra.example.com:8080`: browser preloaded cố TLS trên **cổng 8080**, có thể lỗi vì server chỉ nói HTTP. Dùng HTTPS endpoint/port được thiết kế rõ thay vì mong browser tự đoán.
+This can break internal admin UIs at `http://infra.example.com:8080`: preloaded browsers attempt TLS on **port 8080**, failing if the server speaks only HTTP there. Expose proper HTTPS endpoints/ports instead of expecting browsers to guess.
 
-### 14.1. Browser không biến mọi protocol thành HTTPS
+### 14.1. Browsers Do Not Convert Every Protocol to HTTPS
 
-HSTS chủ yếu áp với HTTP URIs/nguồn liên quan trong user agents hỗ trợ; nó **không tự biến SSH/SMTP/TCP services thành HTTPS**, không thay mTLS giữa services. Với WebSocket, hãy dùng `wss://` và test behavior riêng theo browser/client, không dựa vào suy đoán toàn bộ giao thức từ một STS header.
+HSTS governs HTTP URIs and related fetches in supporting user agents; it **does not turn SSH/SMTP/raw TCP services into HTTPS** or replace service-to-service mTLS. For WebSockets, use `wss://` directly and test client/browser behavior rather than assuming STS governs every protocol.
 
-## 15. Chuẩn bị domain inventory theo cách có thể phê duyệt
+## 15. Preparing an Approvable Domain Inventory
 
-Để preload một root domain, nên tạo một bảng ownership cho **tất cả** nhánh tên miền.
+Before preloading a root domain, build an ownership table covering **every** branch of the domain tree.
 
-| DNS name / pattern | Chủ quản lý | Có HTTP web? | HTTPS + SAN hợp lệ? | Được bao bởi root? | Việc cần hoàn tất |
+| DNS Name / Pattern | Owner | Serves HTTP Web? | Valid HTTPS + SAN? | Covered by Root? | Action Required |
 | --- | --- | --- | --- | --- | --- |
-| `example.com` | Platform | Có | Có | Exact | Kiểm tra same-host HTTP redirect, HTTPS STS |
-| `www.example.com` | Frontend | Có | Có | Có | Test STS/redirect, cert |
-| `api.example.com` | API | Có | Có | Có | Test API CORS/auth, TLS |
-| `deep.api.example.com` | API infra | Có | Chưa | Có | SAN và SNI routing |
-| `legacy.example.com` | Legacy team | Có | Chưa | Có | Migrate TLS hoặc đổi kiến trúc |
-| `intranet.example.com` | IT | Chỉ internal | Chưa | Có | Private CA/trust/client policy cần đánh giá |
-| `tenant-*.example.com` | SaaS platform | Có | Chưa bảo đảm | Có | Automated cert onboarding |
-| `partner.example.com` | External vendor | Có | Không rõ | Có | Rà ownership/delegation/contract |
-| `customer.example.net` | Khách hàng | Có | Có | Không bởi example.com | HSTS riêng nếu cần |
+| `example.com` | Platform | Yes | Yes | Exact | Verify same-host HTTP redirect, HTTPS STS |
+| `www.example.com` | Frontend | Yes | Yes | Yes | Test STS/redirect, cert |
+| `api.example.com` | API | Yes | Yes | Yes | Test API CORS/auth, TLS |
+| `deep.api.example.com` | API infra | Yes | Not yet | Yes | Add SAN and SNI routing |
+| `legacy.example.com` | Legacy team | Yes | Not yet | Yes | Migrate TLS or change architecture |
+| `intranet.example.com` | IT | Internal only | Not yet | Yes | Evaluate private CA/trust/client policy |
+| `tenant-*.example.com` | SaaS platform | Yes | Unverified | Yes | Automate cert onboarding |
+| `partner.example.com` | External vendor | Yes | Unknown | Yes | Audit ownership/delegation/contract |
+| `customer.example.net` | Customer | Yes | Yes | No (under `example.com`) | Separate HSTS if desired |
 
-Bảng này là **dữ liệu giả định để thực hành**, không phải kết quả scan DNS thật. Không coi wildcard certificate hoặc route của CDN là bằng chứng toàn bộ subdomains đã sẵn sàng.
+This table holds **illustrative practice data**, not real DNS scan output. Never accept wildcard certs or CDN routing alone as proof every subdomain is ready.
 
-### 15.1. Đặc biệt nguy hiểm: public suffix và tenant-controlled names
+### 15.1. Special Hazard: Public Suffixes and Tenant-Controlled Names
 
-Một nền tảng lưu trang khách hàng dưới `tenant-X.platform.example.com` có thể có hàng nghìn child hosts và delegation riêng. Preload `platform.example.com` khiến **mọi tenant** phải duy trì HTTPS và certificate hợp lệ. Lỗi ở một tenant có thể làm tenant đó không truy cập được trong một số browser.
+A platform hosting customer sites under `tenant-X.platform.example.com` may have thousands of child hosts and custom delegations. Preloading `platform.example.com` obligates **every tenant** to maintain valid HTTPS and certificates. A certificate failure on one tenant can make that tenant unreachable in browsers.
 
-Tuy nhiên, điều đó **không** có nghĩa tenant nào cũng được phép đọc dữ liệu người khác. HSTS là transport policy; tenant isolation vẫn phải được kiểm tra tại router, authentication và service authorization.
+Conversely, shared HSTS scope **never** implies one tenant may read another tenant's data. HSTS is a transport policy; tenant isolation still requires verification at routers, authentication, and service authorization.
 
-### 15.2. Lỗi ở host con không chỉ do HSTS
+### 15.2. Child-Host Failures Are Not Caused by HSTS Alone
 
-Bật preload có thể làm lộ những vấn đề sẵn có:
+Enabling preload often exposes pre-existing issues:
 
-- CNAME tới provider chưa có certificate cho custom host.
-- TLS cert chỉ có `*.example.com` nhưng host sâu hơn.
-- SNI mapping trỏ nhầm chứng chỉ.
-- Edge redirect chéo host/port.
-- Login OIDC callback vẫn dùng HTTP.
-- Cookie Domain/Path/SameSite không phù hợp.
-- Browser CSP chặn mixed active content.
-- API URL còn `http://` trong SPA.
+- CNAME pointing to a provider without a cert for the custom host.
+- TLS cert limited to `*.example.com` for deeper hostnames.
+- SNI routing serving the wrong certificate.
+- Edge redirects crossing hosts or ports wrongly.
+- OIDC login callbacks still using HTTP.
+- Misconfigured Cookie `Domain`/`Path`/`SameSite`.
+- Browser CSP blocking mixed active content.
+- SPA still hardcoding `http://` API URLs.
 
-**Không nới CORS/CSRF/certificate validation chỉ để dịch vụ “tạm chạy”.** Sửa đúng lớp và giữ bằng chứng kiểm thử.
+**Never relax CORS, CSRF, or certificate validation just to "get things working."** Fix the exact broken layer and keep test evidence.
 
-## 16. Chiến lược phù hợp: dynamic HSTS trước, preload chỉ khi thực sự cần
+## 16. Right Strategy: Dynamic HSTS First, Preload Only If Genuinely Needed
 
-Một quy trình chuẩn bị có thể gồm:
+A sound preparation workflow includes:
 
-1. **Tắt HTTP xử lý dữ liệu nhạy cảm**; mọi login form/API client dùng HTTPS trực tiếp.
-2. **TLS readiness:** public HTTPS với certificate hợp lệ, gia hạn tự động.
-3. **Dynamic HSTS rollout nhỏ:** phát `max-age=300` trên HTTPS, monitor lỗi.
-4. **Tăng thời hạn có kiểm soát:** ví dụ 1 tuần rồi 1 tháng; thử cả browser profile mới và profile đã học.
-5. **Thẩm định includeSubDomains:** kiểm kê toàn bộ hậu duệ trước khi mở rộng root.
-6. **Đánh giá lợi ích preload:** browser population, first-visit threat model, mức bảo đảm của HTTPS-first, chi phí thay đổi domain.
-7. **Chỉ nếu có phê duyệt:** đáp ứng điều kiện và gửi request qua chương trình chính thức.
-8. **Theo dõi status và browser builds:** không tuyên bố đã preloaded trước khi có bằng chứng.
-9. **Duy trì liên tục:** cert rotation, edge response headers, new-subdomain onboarding và removal plan.
+1. **Stop processing sensitive data over HTTP**; all login forms and API clients use HTTPS directly.
+2. **TLS readiness:** public HTTPS with valid certificates and automated renewal.
+3. **Small dynamic HSTS rollout:** emit `max-age=300` over HTTPS and monitor errors.
+4. **Controlled duration ramp-up:** e.g. 1 week then 1 month, testing both fresh and primed browser profiles.
+5. **Audit `includeSubDomains`:** inventory all descendants before broadening the root.
+6. **Evaluate preload value:** browser population, first-visit threat model, HTTPS-first coverage, and domain-change cost.
+7. **Only with approval:** satisfy criteria and submit via the official program.
+8. **Track status and browser builds:** never claim preloaded before verification.
+9. **Continuous maintenance:** cert rotation, edge headers, new-subdomain onboarding, and removal plans.
 
-Trang hstspreload.org nêu lộ trình gia tăng `max-age` kiểu 5 phút → 1 tuần → 1 tháng, kèm theo dõi metrics và chờ hết mỗi giai đoạn trước khi tăng. Đây là **quy trình triển khai được khuyến nghị**, không phải định nghĩa HSTS RFC hay đảm bảo mọi hệ thống nên preload.
+The hstspreload.org page outlines ramping `max-age` such as 5 minutes → 1 week → 1 month while monitoring metrics and waiting out each stage before advancing. That is **recommended deployment guidance**, not an HSTS RFC requirement or endorsement that every system should preload.
 
-### 16.1. Khi không nên đăng ký
+### 16.1. When Not to Enroll
 
-- Chưa kiểm soát được tất cả DNS subdomains.
-- Có HTTP-only legacy/internal services không thể thay đổi.
-- Không có khả năng cấp TLS certificates cho host mới trong tương lai.
-- Cần rollback nhanh trong thời gian thử nghiệm.
-- Không có owner cấp domain chịu trách nhiệm.
-- Phần lớn clients đã dùng HTTPS trực tiếp và rủi ro first-visit không tạo đủ giá trị bổ sung.
-- Chưa có regression suite qua browser/edge và test TLS hostname.
+- Cannot govern every DNS subdomain.
+- Unchangeable HTTP-only legacy or internal services exist.
+- Future child hosts lack automated TLS certificate issuance.
+- Fast rollback is needed during experimentation.
+- No domain-level owner accepts accountability.
+- Most clients already use HTTPS directly and first-visit risk adds little marginal value.
+- No regression suite covers browsers, edge, and TLS hostnames yet.
 
-**Đừng biến `preload` thành default** của Spring Security template dùng chung cho mọi tổ chức.
+**Never turn `preload` into a default** in an organization-wide Spring Security starter template.
 
-## 17. Thiết kế ownership: ai được phép quyết định preload?
+## 17. Designing Ownership: Who May Authorize Preload?
 
-Preload không phải tính năng của một controller hay của một API service. Nó là một quyết định **toàn hostname và những descendants**.
+Preload is not a controller feature or a single API service toggle. It is a **hostname-wide and descendant-wide** commitment.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Domain/DNS owner | Kiểm kê root/child, delegations, hostnames mới và phê duyệt scope |
-| Security team | Threat model first-visit, duration/includeSubDomains, rollback risk |
-| Platform/edge team | TLS certificates, redirect, STS headers cuối, error responses |
-| Application teams | HTTPS-only URLs, authn/authz/CSRF, cookie, CSP, CORS, API behavior |
-| QA/browser team | Test fresh/preloaded browsers và state sources |
-| Incident response | Khôi phục TLS/route, theo dõi removal và tác động user |
-| Compliance/operations | Lưu bằng chứng change review, rotation và owners |
+| Domain/DNS owner | Inventories root/children, delegations, future hostnames, and approves scope |
+| Security team | Assesses first-visit threat model, duration/`includeSubDomains`, rollback risk |
+| Platform/edge team | Manages TLS certs, redirects, final STS headers, error responses |
+| Application teams | Maintain HTTPS-only URLs, authn/authz/CSRF, cookies, CSP, CORS, API behavior |
+| QA/browser team | Tests fresh/preloaded browsers and policy state sources |
+| Incident response | Restores TLS/routing, tracks removal and user impact |
+| Compliance/operations | Retains change-review evidence, rotation logs, and ownership records |
 
-Một developer của `api.example.com` không nên tự submit `example.com` lên preload list chỉ vì có quyền sửa `ServerHttpSecurity.headers(...)` trong API backend.
+One developer on `api.example.com` must never submit `example.com` to the preload list simply because they can edit `ServerHttpSecurity.headers(...)` in the API backend.
 
-### 17.1. Header owner cũng cần rõ
+### 17.1. Header Ownership Must Also Be Clear
 
-Nếu CDN và Spring Boot cùng phát STS khác nhau trên cùng public hostname, browser có thể nhận policy không nhất quán. Chọn **một chủ sở hữu** trên HTTPS public response và test các nhánh:
+If a CDN and Spring Boot emit conflicting STS headers on one public hostname, browsers see inconsistent policies. Pick **one owner** for public HTTPS responses and verify all branches:
 
-- HTTP :80 redirect (header STS trên HTTP không được browser tin).
-- HTTPS :443 trả 200 HTML/JSON.
+- HTTP :80 redirects (STS on HTTP is ignored by browsers).
+- HTTPS :443 returning 200 HTML/JSON.
 - HTTPS 301/302/307/308 canonical redirects.
 - HTTPS 401/403 authentication/CSRF errors.
-- HTTPS 404 và 502/503 do edge sinh.
-- Static assets/CDN cache hits.
-- DNS-geo/region-specific edge nodes.
+- HTTPS 404 and edge-generated 502/503 responses.
+- Static assets and CDN cache hits.
+- Geo-routed/regional edge POPs.
 
-### 17.2. Mỗi domain có trách nhiệm riêng
+### 17.2. Each Domain Has Separate Accountability
 
-`api.example.com` phát `preload` không tự đăng ký `example.com`, `shop.example.com` hay custom domain `customer.example.net`. Nếu muốn preloading toàn parent, phải đánh giá và đăng ký **parent hostname** theo quy trình chính thức.
+`api.example.com` emitting `preload` does not enroll `example.com`, `shop.example.com`, or custom domain `customer.example.net`. Preloading the entire parent requires evaluating and submitting **the parent hostname** through the official process.
 
-## 18. Servlet Spring Security: phát HSTS header khác với được preload
+## 18. Spring Security Servlet: Emitting the HSTS Header Differs from Being Preloaded
 
-Spring Security Servlet có `HstsHeaderWriter`, được cấu hình qua `HttpSecurity.headers(...)`. Một bean `SecurityFilterChain` có thể tạo STS header chứa `preload` nếu request được xem là **secure**.
+Spring Security Servlet provides `HstsHeaderWriter`, configured via `HttpSecurity.headers(...)`. A `SecurityFilterChain` bean can emit an STS header containing `preload` when requests are seen as **secure**.
 
-### 18.1. Cấu hình minh họa đủ các directive của header
+### 18.1. Illustrative Config Including All Header Directives
 
 ```java
 package example.security;
@@ -713,17 +713,17 @@ class ServletHstsHeaderConfig {
 }
 ```
 
-Khi HTTPS request đi qua chain với các điều kiện phù hợp, response có thể chứa:
+When an HTTPS request traverses this chain under matching conditions, responses can carry:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-**Cảnh báo:** đây là **mẫu học API**, không phải khuyến nghị bật `preload(true)` trên project mặc định. Hãy chỉ áp sau quyết định của **chủ domain**, kiểm kê toàn bộ subdomains và hoàn tất thẩm định. Không có phần nào trong bean này **gửi đơn đăng ký hoặc chèn domain vào browser list**.
+**Warning:** this is an **API learning sample**, not a recommendation to enable `preload(true)` by default. Apply it only after **domain-owner** approval, full subdomain inventory, and readiness checks. Nothing in this bean **submits a form or inserts the domain into browser lists**.
 
-### 18.2. Mẫu thận trọng cho giai đoạn rollout dynamic HSTS
+### 18.2. Cautious Pattern During Dynamic HSTS Rollout
 
-Trước khi xem xét preload, có thể cấu hình:
+Before considering preload, configure:
 
 ```java
 .headers(headers -> headers
@@ -735,17 +735,17 @@ Trước khi xem xét preload, có thể cấu hình:
 )
 ```
 
-Browser nhận HTTPS response có thể học **dynamic HSTS** cho hostname hiện tại. Điều này không ngụ ý domain đủ điều kiện preload: duration còn dưới ngưỡng, chưa includeSubDomains, chưa phát token preload, và chưa qua checker.
+Browsers receiving HTTPS responses learn **dynamic HSTS** for that hostname alone. This does not imply preload readiness: duration is below threshold, subdomains are excluded, the `preload` token is absent, and the checker has not run.
 
-### 18.3. Điều kiện request secure
+### 18.3. Secure Request Condition
 
-`HstsHeaderWriter` mặc định chỉ phát STS khi `ServletRequest.isSecure() == true`. Nếu browser đã dùng HTTPS tại reverse proxy, nhưng proxy gửi HTTP nội bộ vào Servlet container mà không có trusted forwarding, request có thể bị coi là insecure và writer **không phát STS**.
+By default, `HstsHeaderWriter` emits STS only when `ServletRequest.isSecure() == true`. If browsers connect over HTTPS to a reverse proxy that forwards plain HTTP to the Servlet container without trusted forwarding, requests appear non-secure and the writer **omits STS**.
 
-Không sửa bằng cách đặt writer `requestMatcher(request -> true)` trên cả HTTP public, vì browser bỏ qua HSTS trên HTTP và lớp HTTPS trust vẫn sai.
+Never fix that by setting `requestMatcher(request -> true)` on public HTTP too, since browsers ignore HSTS over HTTP and your HTTPS trust layer remains broken.
 
-### 18.4. Chỉ tắt HSTS writer nếu edge thật sự sở hữu
+### 18.4. Disable the HSTS Writer Only If the Edge Truly Owns It
 
-Nếu ingress/CDN sở hữu HSTS theo public hostname, application có thể tránh duplicate:
+When ingress/CDN owns HSTS on public hostnames, the app can avoid duplicates:
 
 ```java
 .headers(headers -> headers
@@ -753,22 +753,22 @@ Nếu ingress/CDN sở hữu HSTS theo public hostname, application có thể tr
 )
 ```
 
-Nhưng phải đo HTTPS response cuối thực sự có STS và các response do edge sinh đều được xử lý. **Không** tắt toàn bộ security headers với `headers().disable()` khi chỉ muốn thay HSTS owner.
+Verify final public HTTPS responses actually carry STS, including edge-generated error responses. **Never** disable all security headers with `headers().disable()` just to move HSTS ownership.
 
-### 18.5. Mặc định và trách nhiệm thẩm định
+### 18.5. Defaults and Audit Responsibility
 
-`HstsHeaderWriter` mặc định phổ biến: max-age khoảng một năm, `includeSubDomains=true`, `preload=false`. Vì thế:
+Common defaults on `HstsHeaderWriter` are ~1 year `max-age`, `includeSubDomains=true`, and `preload=false`. Therefore:
 
-- Mặc định writer **không tự** thêm token `preload`.
-- Dù không có preload, `includeSubDomains` vẫn có thể ảnh hưởng descendants khi browser đã học dynamic policy của parent.
-- Nếu deploy ở apex root, cần xem xét rủi ro host con ngay cả khi chưa submit preload.
-- Cấu hình phải được kiểm thử **trên đúng phiên bản Spring Security** đang dùng; không mặc định API 5.x, 6.x, 7.x có overload và deprecation giống nhau.
+- The writer **does not** add `preload` by default.
+- Even without `preload`, `includeSubDomains` cascades to descendants once browsers learn the parent's dynamic policy.
+- Deploying at the apex root requires assessing child-host risk even before submitting to preload.
+- Always test configs **against your exact Spring Security version**; do not assume 5.x, 6.x, and 7.x share identical overloads or deprecations.
 
-## 19. Reactive WebFlux: hsts(...).preload(true) cũng chỉ tạo header
+## 19. Reactive WebFlux: hsts(...).preload(true) Also Only Emits a Header
 
-Với Spring Security Reactive, sử dụng `ServerHttpSecurity` và `SecurityWebFilterChain`, không dùng Servlet `HstsHeaderWriter`.
+In Spring Security Reactive, use `ServerHttpSecurity` and `SecurityWebFilterChain`, never Servlet's `HstsHeaderWriter`.
 
-### 19.1. Một cấu hình Reactive tạo STS đầy đủ
+### 19.1. Reactive Config Emitting Full STS Directives
 
 ```java
 package example.security;
@@ -803,17 +803,17 @@ class ReactiveHstsHeaderConfig {
 }
 ```
 
-Khi điều kiện secure của Reactive writer đáp ứng, response có thể mang:
+When the Reactive writer's secure condition is met, responses can carry:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Giống Servlet, **đây là ví dụ minh họa cú pháp Java và HSTS header**, không phải cấu hình hoàn chỉnh cho mọi ứng dụng và **không phải thao tác đăng ký vào preload list**.
+As in Servlet, **this illustrates Java syntax and HSTS header formatting**, not a complete config for every app and **not an enrollment action on the preload list**.
 
-### 19.2. Tên API không hoàn toàn giống Servlet
+### 19.2. API Names Differ Slightly from Servlet
 
-| Thuộc tính | Servlet | Reactive |
+| Property | Servlet | Reactive |
 | --- | --- | --- |
 | HTTP builder | `HttpSecurity` | `ServerHttpSecurity` |
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
@@ -825,95 +825,95 @@ Giống Servlet, **đây là ví dụ minh họa cú pháp Java và HSTS header*
 | Request type | `HttpServletRequest` | `ServerWebExchange` |
 | Common test | `MockMvc` | `WebTestClient` |
 
-Nếu code được copy giữa hai stacks, lỗi viết hoa của `includeSubDomains`/`includeSubdomains` hoặc thiếu `Duration` có thể làm dự án không biên dịch. Kiểm tra method signatures theo version đã ghim.
+Copying snippets between stacks fails compilation on `includeSubDomains` vs. `includeSubdomains` capitalization or missing `Duration`. Check signatures for your pinned version.
 
-### 19.3. Reactive HSTS không thay CSRF/CORS
+### 19.3. Reactive HSTS Does Not Replace CSRF/CORS
 
-Một API WebFlux dùng JWT bearer có thể có CSRF threat model khác ứng dụng dùng cookie-session. Cấu hình HSTS không quyết định chuyện tắt/bật CSRF. Nếu browser gửi cookies tự động cho unsafe requests, vẫn phải thiết kế CSRF phù hợp.
+A WebFlux API using JWT bearer tokens has a different CSRF threat model than a cookie-session app. Configuring HSTS never determines whether CSRF can be disabled. Whenever browsers attach cookies automatically on unsafe requests, keep CSRF protection intact.
 
-Tương tự, một SPA ở `https://portal.example.com` gọi `https://api.example.com` vẫn cần CORS allowlist. Việc hai host nằm dưới một preloaded parent không biến chúng thành cùng origin.
+Similarly, a SPA on `https://portal.example.com` calling `https://api.example.com` still requires a CORS allowlist. Sharing a preloaded parent does not merge two subdomains into the same origin.
 
-### 19.4. Không suy browser preloaded từ response WebTestClient
+### 19.4. Never Infer Browser Preload from WebTestClient Responses
 
-`WebTestClient` có thể khẳng định Reactive chain phát một STS header, nhưng không biết hstspreload.org đã chấp nhận domain hay static preload list của browser cụ thể có entry. Những bằng chứng đó thuộc **các kiểm thử khác**.
+`WebTestClient` can confirm the Reactive chain emits an STS header, yet cannot tell whether hstspreload.org accepted the domain or a specific browser's static preload list carries it. Those belong to **separate verification layers**.
 
-## 20. TLS termination và hạ tầng: owner của STS phải đúng
+## 20. TLS Termination and Infrastructure: STS Must Have the Right Owner
 
-Hệ thống điển hình:
+Typical system:
 
 ```mermaid
 flowchart LR
-    B["Browser có hoặc không có preload list"] -->|"HTTPS public :443"| C["CDN / WAF / Ingress\nTLS termination"]
-    C -->|"HTTP hoặc TLS nội bộ"| A["Spring Boot Servlet/WebFlux"]
+    B["Browser with or without preload list"] -->|"Public HTTPS :443"| C["CDN / WAF / Ingress\nTLS termination"]
+    C -->|"Internal HTTP or TLS"| A["Spring Boot Servlet/WebFlux"]
     A --> H["Spring Security HSTS writer"]
     H --> C
     C --> B
 ```
 
-Điểm cần nhớ:
+Key reminders:
 
-- Browser chỉ tiếp nhận **response HTTPS cuối cùng** theo hostname mà nó truy cập.
-- Nếu proxy terminate TLS, backend có thể thấy `http://internal:8080`.
-- Servlet writer dựa `request.isSecure()`; Reactive writer dựa điều kiện secure trong `ServerWebExchange`.
-- TLS public hợp lệ không chứng minh hop nội bộ cũng mã hóa; cần network policy/TLS/mTLS theo threat model.
-- Một 502 do CDN sinh ra trước backend **không** đi qua Spring Security writer.
+- Browsers see only **the final HTTPS response** for the hostname they request.
+- When proxies terminate TLS, backends may see `http://internal:8080`.
+- The Servlet writer checks `request.isSecure()`; the Reactive writer checks secure status on `ServerWebExchange`.
+- Valid public TLS does not prove internal hops are encrypted; enforce network policy/TLS/mTLS per threat model.
+- A CDN-generated `502` before reaching the backend **never** passes through Spring Security's writer.
 
-### 20.1. Mô hình A: Edge là HSTS policy owner
+### 20.1. Model A: Edge Owns HSTS Policy
 
-Edge sở hữu hostname public và có thể phát STS trên HTTPS response cuối, bao gồm redirects/errors của chính nó. Để tránh rối, không cho backend ghi một HSTS policy khác.
+The edge owns the public hostname and emits STS on final HTTPS responses, including its own redirects and error responses. To avoid confusion, prevent the backend from emitting a separate HSTS policy.
 
-Điều kiện tối thiểu:
+Minimum requirements:
 
-1. HTTPS listener/cert trên public hostname hợp lệ.
-2. Nginx/Ingress/CDN cấu hình STS header đúng duration và directives đã phê duyệt.
-3. Header hiện diện cả trên **HTTPS redirect** nếu muốn thỏa điều kiện preload checker.
-4. HTTP listener chuyển hướng cùng hostname khi áp điều kiện đăng ký, không phục vụ dữ liệu nhạy cảm.
-5. Không bị trùng STS do app hoặc location config.
-6. Các edge-generated 4xx/5xx có policy nhất quán theo ownership.
-7. Multi-region/CDN POPs phát cùng policy.
-8. TLS certificate renewal/monitoring trên tất cả subdomains.
-9. Truy cập trực tiếp backend bị giới hạn theo network design.
+1. Valid HTTPS listener/cert on the public hostname.
+2. Nginx/Ingress/CDN emits STS with approved duration and directives.
+3. Header also appears on **HTTPS redirects** if aiming to pass the preload checker.
+4. HTTP listener redirects to the same hostname if meeting submission rules, never serving sensitive data.
+5. No duplicate STS headers from the app or nested location blocks.
+6. Edge-generated 4xx/5xx responses follow consistent policy ownership.
+7. Multi-region/CDN POPs emit identical policies.
+8. Automated TLS cert renewal/monitoring across all subdomains.
+9. Direct backend access restricted per network design.
 
-### 20.2. Mô hình B: App là HSTS policy owner
+### 20.2. Model B: App Owns HSTS Policy
 
-Cần:
+Requirements:
 
-1. Edge làm sạch `Forwarded` và `X-Forwarded-*` do client chưa tin gửi.
-2. Backend chỉ nhận connections từ trusted proxies.
-3. Framework/container khôi phục external scheme/host/port đáng tin trước security filter.
-4. App ghi STS đúng trên những HTTPS responses được xử lý.
-5. CDN không bỏ STS hoặc thêm header mâu thuẫn.
-6. HTTPS 301/302/307/308 từ app phải có STS nếu parent đăng ký preload.
-7. Edge errors không đi qua app cần kế hoạch riêng.
+1. Edge strips `Forwarded` and `X-Forwarded-*` from untrusted clients.
+2. Backend accepts connections only from trusted proxies.
+3. Framework/container restores trusted external scheme/host/port before security filters.
+4. App emits STS properly on app-handled HTTPS responses.
+5. CDN neither strips STS nor adds conflicting headers.
+6. App-emitted HTTPS 301/302/307/308 redirects carry STS if the parent applies for preload.
+7. Edge errors bypassing the app have a separate coverage plan.
 
-Spring Boot có lựa chọn minh họa:
+Reference Spring Boot option:
 
 ```yaml
-# Chỉ sau khi đã xác thực ranh giới tin cậy ở edge!
+# ONLY after verifying the edge trust boundary!
 server:
   forward-headers-strategy: framework
 ```
 
-Servlet có `ForwardedHeaderFilter`/container integration; WebFlux có `ForwardedHeaderTransformer`/runtime integration. **Bật thuộc tính này không tự biến forwarded headers thành đáng tin.**
+Servlet provides `ForwardedHeaderFilter`/container integration; WebFlux provides `ForwardedHeaderTransformer`/runtime integration. **Enabling this property never makes untrusted forwarded headers trustworthy.**
 
-### 20.3. Tránh vòng lặp HTTPS
+### 20.3. Avoid HTTPS Redirect Loops
 
-Nếu browser đã preloaded `example.com` và gửi HTTPS tới ingress, backend vẫn nghĩ đó là HTTP, một filter redirect có thể trả:
+If a browser preloads `example.com` and sends HTTPS to ingress while the backend still thinks it is HTTP, a redirect filter may return:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://example.com/account
 ```
 
-cho chính URL browser đang dùng, tạo vòng lặp. Preload không vá lỗi external scheme và càng không nên được coi là lý do tắt CSRF/firewall/headers. Chọn redirect owner và phục hồi trusted scheme đúng.
+for the exact URL the browser already requested, triggering a loop. Preload does not fix external scheme bugs and must never excuse turning off CSRF, firewalls, or security headers. Assign redirect ownership and restore trusted schemes cleanly.
 
-## 21. Nginx: header đủ điều kiện nhưng chưa phải enrollment
+## 21. Nginx: Header Meets Eligibility, Not Yet Enrollment
 
-Ví dụ cho base domain `example.com` với TLS hợp lệ và HTTP listener:
+Example for base domain `example.com` with valid TLS and an HTTP listener:
 
 ```nginx
-# Mẫu học thuật. Chỉ bật các giá trị preload sau khi DNS/TLS
-# của TOÀN BỘ subdomains đã được kiểm kê và phê duyệt.
+# Educational sample. Enable preload values ONLY after DNS/TLS
+# for ALL subdomains have been inventoried and approved.
 server {
     listen 80;
     server_name example.com;
@@ -927,14 +927,14 @@ server {
     ssl_certificate     /etc/tls/example/fullchain.pem;
     ssl_certificate_key /etc/tls/example/privkey.pem;
 
-    # Chỉ minh họa header của một ứng viên xin preload.
+    # Illustrates header of a preload candidate only.
     add_header Strict-Transport-Security \
         "max-age=31536000; includeSubDomains; preload" always;
 
     location / {
         proxy_pass http://127.0.0.1:8080;
 
-        # Edge chịu trách nhiệm HSTS; tránh trùng từ backend.
+        # Edge owns HSTS; hide backend copy to prevent duplicates.
         proxy_hide_header Strict-Transport-Security;
 
         proxy_set_header Host example.com;
@@ -947,61 +947,61 @@ server {
 }
 ```
 
-**Giới hạn ví dụ:**
+**Sample limitations:**
 
-- Không phải cấu hình hoàn chỉnh về TLS versions/ciphers, rate limiting, backend access hay TLS certificate lifecycle.
-- Một virtual host khác `www.example.com` cần HTTPS/cert độc lập nếu DNS record tồn tại.
-- Các subdomains khác phải được phục vụ HTTPS; Nginx block apex không tự thiết lập chúng.
-- `add_header ... always` có inheritance/override semantics tùy Nginx version và `location` context; **đo response thực**, đừng chỉ đọc config.
-- HTTP 308 có thể không phù hợp mọi client POST, đặc biệt nếu dữ liệu nhạy cảm đã gửi HTTP; client phải dùng HTTPS trực tiếp.
-- STS **không được browser học từ HTTP :80 response**, chỉ từ HTTPS.
-- **Không được submit** chỉ vì snippet đã chạy; vẫn cần quyết định quản trị, checker và quy trình đăng ký chính thức.
+- Not a complete guide for TLS versions/ciphers, rate limiting, backend access controls, or cert lifecycles.
+- Another virtual host like `www.example.com` needs its own HTTPS/cert if its DNS record exists.
+- Other subdomains must also serve HTTPS; an apex Nginx block does not provision them.
+- `add_header ... always` has inheritance/override quirks depending on Nginx version and `location` context; **measure live responses** instead of only reading config files.
+- HTTP 308 may not fit every POST client, especially if sensitive payloads already traveled over HTTP; clients must use HTTPS directly.
+- Browsers **do not learn STS from HTTP :80 responses**, only over HTTPS.
+- **Do not submit** merely because the snippet runs; governance approval, checker verification, and formal submission are still required.
 
-### 21.1. Redirect HTTPS tại apex cần kiểm tra riêng
+### 21.1. Apex HTTPS Redirects Need Dedicated Inspection
 
-Nhiều hệ thống muốn canonical `www`:
+Many architectures canonicalize to `www`:
 
 ```text
 https://example.com  ->  https://www.example.com
 ```
 
-Nếu HTTPS response đầu từ `example.com` không có STS, browser chỉ nhận header ở `www` có thể học dynamic HSTS cho **www**, không phải apex. Preload checker yêu cầu STS trên HTTPS redirect của base domain. Phải kiểm tra hop đầu thật sự có header.
+If `example.com`'s initial HTTPS response lacks STS, browsers receiving the header only from `www` learn dynamic HSTS for **www**, not the apex. The preload checker requires STS on the base domain's HTTPS redirect. Verify that first hop actually carries the header.
 
-### 21.2. Một cấu hình CDN/Ingress chỉ tiêu biểu cho một địa điểm
+### 21.2. One CDN/Ingress Config Covers Only One Vantage Point
 
-Domain có nhiều CDN POPs, edge geo routes hoặc failover regions. Một POP trả STS một năm, POP khác trả `max-age=0` hoặc thiếu `includeSubDomains` có thể làm policy dynamic không ổn định. Checker có thể truy cập một đường trong khi người dùng đi đường khác.
+Domains span multiple CDN POPs, geo-routes, and failover regions. If one POP returns one-year STS while another returns `max-age=0` or omits `includeSubDomains`, dynamic policies destabilize. The checker may hit one path while users hit another.
 
-Cần giám sát theo vùng/hostname/loại response, không chỉ kiểm thử localhost.
+Monitor across regions, hostnames, and response types—not just localhost.
 
-## 22. Kiểm thử kỹ thuật phải chia thành bốn cấp bằng chứng
+## 22. Technical Verification Must Split into Four Evidence Tiers
 
-### Cấp A — Header của ứng dụng
+### Tier A — Application Header
 
-`MockMvc`/`WebTestClient` xác nhận Spring Security đã cấu hình header đúng cho mock secure request; không xác nhận TLS, preload eligibility hay browser list.
+`MockMvc`/`WebTestClient` confirms Spring Security is configured to emit the header on mocked secure requests; does not verify TLS, preload eligibility, or browser lists.
 
-### Cấp B — HTTPS public và điều kiện đăng ký
+### Tier B — Public HTTPS and Submission Criteria
 
-`curl`/TLS client kiểm tra certificate, same-host HTTP redirect, HTTPS redirect có STS, all relevant subdomains. Một số yêu cầu có thể cần đánh giá thủ công (internal zones/tenant hosts), không chỉ một crawler.
+`curl`/TLS clients verify certificates, same-host HTTP redirects, STS on HTTPS redirects, and all relevant subdomains. Some requirements need manual verification (internal zones/tenant hosts), not just a public crawler.
 
-### Cấp C — Trạng thái chương trình và dữ liệu upstream
+### Tier C — Program Status and Upstream List Data
 
-Chủ domain dùng hstspreload.org **read-only checker/status** để xác định eligible, pending, included hoặc removal status. Phải ghi thời điểm tra cứu; kết quả chương trình không tự chứng minh một browser cũ đã cập nhật.
+Domain owners use hstspreload.org's **read-only checker/status** to check eligible, pending, included, or removal states. Timestamp every lookup; program acceptance does not prove an older browser has updated.
 
-### Cấp D — Browser-specific preloaded behavior
+### Tier D — Browser-Specific Preloaded Behavior
 
-Kiểm chứng bản browser và preload list thực tế, tách:
+Verify real browser builds and preload lists, isolating:
 
-- Profile mới chưa học HSTS động.
+- Fresh profiles with no dynamic HSTS learned.
 - Parent/child dynamic state.
 - HTTPS-first mode.
-- Static list entry hoặc một trường hợp test có static policy được kiểm soát.
-- HTTP access logs để biết có gửi HTTP request ra mạng không.
+- Static list entries or controlled static policy test setups.
+- HTTP access logs proving zero HTTP requests hit the wire.
 
-**Không thể thay cấp D bằng việc thấy chữ `preload` trong header.**
+**Never substitute seeing `preload` in a header for Tier D.**
 
-## 23. Servlet: MockMvc kiểm thử chỉ thị, không kiểm thử danh sách
+## 23. Servlet: MockMvc Tests the Directive, Not the List
 
-Giả sử ứng dụng có `GET /health` trả 200 và `SecurityFilterChain` cấu hình `maxAgeInSeconds(31536000)`, `includeSubDomains(true)`, `preload(true)`.
+Assumes an app with `GET /health` returning 200 and a `SecurityFilterChain` configured with `maxAgeInSeconds(31536000)`, `includeSubDomains(true)`, and `preload(true)`.
 
 ```java
 package example.security;
@@ -1052,24 +1052,24 @@ class ServletPreloadHeaderTest {
 }
 ```
 
-**Chú ý mã:** các `import static` được xuống dòng để trình bày cần được **gộp lại thành một dòng cú pháp Java hợp lệ** trước khi copy vào source file. Test giả định route công khai và không có filter HTTPS redirect làm HTTP test đi nhánh khác; nếu có, sửa status assertions đúng policy.
+**Code note:** wrapped `import static` lines formatted for readability must be **joined onto single valid Java lines** before copying into source files. The test assumes a public route with no HTTPS redirect filter diverting HTTP requests onto another branch; otherwise adjust status assertions per policy.
 
-### 23.1. Ý nghĩa chính xác của PASS
+### 23.1. Exact Meaning of PASS
 
-- App/chain có HSTS writer và sinh header trên mock secure request.
-- `max-age`, `includeSubDomains`, `preload` xuất hiện như mong đợi.
-- Mock HTTP request không được sử dụng như một nguồn policy HSTS.
+- The app/chain has an HSTS writer emitting the header on mocked secure requests.
+- `max-age`, `includeSubDomains`, and `preload` appear as configured.
+- Mocked HTTP requests are not used as an HSTS policy source.
 
-**Không chứng minh**:
+**Does not prove**:
 
-- Domain đã được submit.
-- Domain đủ tiêu chí HTTPS trên mọi host con.
-- Domain có mặt trong static preload list.
-- Browser đã dùng HTTPS trước lần đầu.
-- TLS certificate hợp lệ trên public ingress.
-- Parent/child policy thật đã được browser lưu.
+- The domain was submitted.
+- The domain meets HTTPS criteria across every child host.
+- The domain is in static preload lists.
+- Browsers use HTTPS prior to the first visit.
+- Public ingress TLS certificates are valid.
+- Real parent/child policies are cached by browsers.
 
-### 23.2. Unit test HstsHeaderWriter để cô lập DSL
+### 23.2. Unit Testing HstsHeaderWriter to Isolate the DSL
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1118,11 +1118,11 @@ class HstsPreloadWriterTest {
 }
 ```
 
-Test này chủ động minh họa một Java writer. Nó không có quyền gọi hstspreload.org và không truy cập browser list.
+This test deliberately focuses on a Java writer class. It has no ability to query hstspreload.org or inspect browser lists.
 
-## 24. Reactive: WebTestClient kiểm thử cấu hình HSTS
+## 24. Reactive: WebTestClient Tests HSTS Configuration
 
-Với `ServerHttpSecurity.headers(...).hsts(...)`, test trên `WebTestClient` đã gắn `SecurityWebFilterChain`:
+With `ServerHttpSecurity.headers(...).hsts(...)`, test on a `WebTestClient` wired with `SecurityWebFilterChain`:
 
 ```java
 @Test
@@ -1139,55 +1139,55 @@ void reactiveHttpsResponseHasPreloadHeaderToken() {
 }
 ```
 
-Trong test setup cụ thể, header formatting có thể khác; nếu cần kiểm đúng nội dung thay vì byte exact, dùng assertions kiểm các directives. Dù test PASS, chưa có gì chứng minh `api.example.com` được Chrome/Firefox/Safari đưa vào static list.
+In your setup, header formatting may vary; if checking directives rather than exact byte formatting, assert each directive individually. Even if the test passes, it proves nothing about whether Chrome/Firefox/Safari added `api.example.com` to static lists.
 
-### 24.1. WebFlux headers và Reactive request secure
+### 24.1. WebFlux Headers and Reactive Secure Requests
 
-Một `WebTestClient` bind-to-application với URI HTTPS có thể chỉ **mô phỏng scheme**, không TLS handshake. Trước khi kết luận, phải kiểm tra response qua public hostname bằng TLS client có hostname verification.
+A `WebTestClient` bound-to-application with an HTTPS URI may simply **simulate the scheme** with no TLS handshake. Before concluding, test responses at the public hostname with a TLS client enforcing hostname verification.
 
-Nếu Reactive service sau TLS proxy chỉ thấy HTTP, writer có thể thiếu STS. Sửa trusted external scheme hoặc giao edge phát HSTS; không coi `max-age`/`preload` là công cụ xử lý forwarding.
+If a Reactive service behind a TLS proxy sees only HTTP, the writer omits STS. Fix the trusted external scheme or let the edge emit HSTS; never treat `max-age`/`preload` as forwarding fixes.
 
-### 24.2. Không biến test thành hành động đăng ký
+### 24.2. Never Turn Tests into Submission Actions
 
-Không viết integration test tự submit domain vào hstspreload.org khi chạy CI. Đăng ký/removal là thay đổi bên ngoài có tác động lâu dài, chỉ chủ domain được phê duyệt mới thực hiện. CI chỉ nên kiểm tra **read-only eligibility/evidence** nếu phù hợp giới hạn truy cập và chính sách của tổ chức.
+Never write CI integration tests that automatically submit domains to hstspreload.org. Enrollment and removal are external mutations with long-lived consequences that only authorized domain owners may execute. CI should check only **read-only eligibility/evidence** within organizational access policies.
 
-## 25. TLS/redirect checklist bằng HTTP client
+## 25. TLS/Redirect Checklist Using an HTTP Client
 
-Chỉ thực hiện trên hostname thuộc quyền quản lý hoặc được phép kiểm tra, và dùng endpoint GET vô hại. Không gửi credentials, cookies hay bearer tokens qua HTTP.
+Run only against owned or authorized hostnames using harmless GET endpoints. Never send credentials, cookies, or bearer tokens over HTTP.
 
-### 25.1. Bước 1 — HTTP URL của base domain
+### 25.1. Step 1 — Base Domain HTTP URL
 
 ```bash
 curl -sS -D - -o /dev/null \
   http://example.com/health
 ```
 
-Kiểm tra:
+Verify:
 
-- Nếu port 80 đang nghe, response redirect sang **HTTPS trên cùng hostname** khi đây là ứng viên submit preload.
-- Không phát dữ liệu riêng tư qua HTTP.
-- Không chứa `Location` từ raw `Host` chưa validate dẫn sang attacker domain.
-- Status/`Location` đúng policy; tránh loop.
+- If port 80 listens, responses redirect to **HTTPS on the same hostname** when preparing a preload candidate.
+- No private data returned over HTTP.
+- No `Location` built from an unvalidated `Host` pointing to an attacker domain.
+- Status/`Location` match policy with no loops.
 
-### 25.2. Bước 2 — HTTPS response của base domain
+### 25.2. Step 2 — Base Domain HTTPS Response
 
 ```bash
 curl -v -D - -o /dev/null \
   https://example.com/health
 ```
 
-Kiểm tra certificate validation, hostname, duration, các directives và không có duplicated/conflicting STS. Nếu base domain có HTTPS redirect, đo ngay **redirect response này**, không chỉ trang sau cùng.
+Check certificate validation, hostname, duration, directives, and absence of duplicate/conflicting STS. If the base domain redirects over HTTPS, inspect **that redirect response directly**, not just the final landing page.
 
-### 25.3. Bước 3 — Chứng minh HTTPS redirect chứa STS
+### 25.3. Step 3 — Prove HTTPS Redirects Carry STS
 
 ```bash
 curl -sS -D - -o /dev/null \
   https://example.com/
 ```
 
-**Không** mặc định dùng `-L` cho bước này; cần nhìn response 3xx đầu của HTTPS origin và STS header trên chính hop đó. Sau đó có thể dùng `-L --max-redirs 8` cho một GET vô hại để kiểm tra toàn redirect chain.
+**Omit** `-L` by default on this step; you must inspect the initial 3xx response of the HTTPS origin and verify the STS header on that exact hop. Afterward, you can run `-L --max-redirs 8` with a harmless GET to trace the entire redirect chain.
 
-### 25.4. Bước 4 — TLS certificate ở subdomains
+### 25.4. Step 4 — TLS Certificates on Subdomains
 
 ```bash
 openssl s_client \
@@ -1197,248 +1197,248 @@ openssl s_client \
   -verify_hostname api.example.com
 ```
 
-Phải kiểm tra cả www, deep/internal/tenant hosts theo inventory; tùy OpenSSL version, options có thể khác. **Không dùng `curl -k`/`--insecure`** trong phép thử tuyên bố TLS verification PASS.
+Check `www`, deep, internal, and tenant hosts per inventory; flags vary across OpenSSL versions. **Never use `curl -k`/`--insecure`** in checks claiming TLS verification passed.
 
-### 25.5. Bước 5 — Không coi lệnh kiểm tra như giấy chứng nhận preload
+### 25.5. Step 5 — Do Not Treat Inspection Commands as Preload Certificates
 
-Những lệnh trên có thể cung cấp bằng chứng điều kiện HTTP/TLS/header tại thời điểm chạy. Chúng **không xác nhận domain đã có trong source list hoặc browser binary**.
+These commands provide point-in-time evidence of HTTP, TLS, and headers. They **do not verify the domain sits in source preload lists or browser binaries**.
 
-## 26. Đọc trạng thái preload theo hai nguồn khác nhau
+## 26. Reading Preload Status from Two Separate Sources
 
-### 26.1. Hệ thống đăng ký
+### 26.1. Submission Registry
 
-Tra cứu tại [hstspreload.org](https://hstspreload.org/) theo hostname **mà bạn sở hữu**. Ghi:
+Look up the hostname **you own** at [hstspreload.org](https://hstspreload.org/). Record:
 
-- Domain chính xác.
-- Ngày/giờ tra cứu.
-- Trạng thái checker/eligibility.
-- Đã submit chưa, tình trạng chờ/chấp nhận hay request removal nếu có.
-- Những ràng buộc chưa đáp ứng.
-- URL nguồn và ai là owner.
+- Exact domain.
+- Lookup timestamp.
+- Checker/eligibility status.
+- Submission status (not submitted, pending, accepted, or removal requested).
+- Unmet requirements.
+- Source URL and designated owner.
 
-Một kết quả “đủ điều kiện đăng ký” **không** được báo cáo như “đã preloaded”.
+An "eligible to submit" result must **never** be reported as "preloaded."
 
-### 26.2. Preload data của bản browser
+### 26.2. Browser Build Preload Data
 
-Để chứng minh browser thực sự có entry, cần kiểm tra **bản browser cụ thể** hoặc tính năng introspection còn được hỗ trợ. Một số browser/build có công cụ truy vấn transport security state, nhưng đường dẫn UI (ví dụ `chrome://net-internals/#hsts` trong tài liệu cũ) có thể thay đổi/không còn sẵn ở phiên bản khác.
+To prove a browser actually ships an entry, inspect **that specific browser build** or supported introspection tools. Some browsers/builds offer transport-security state lookup tools, though UI paths (such as `chrome://net-internals/#hsts` in older docs) can change or disappear across versions.
 
-Không dùng kết quả của browser trên máy test để khẳng định mọi Safari/Firefox/Chrome/Edge của khách hàng đã cập nhật cùng list. Nếu dùng source list upstream, phải phân biệt **source upstream** với **dữ liệu bundled trong release** của browser.
+Never take one test machine's browser result and claim every user's Safari/Firefox/Chrome/Edge has the same list. When inspecting upstream source lists, distinguish **upstream source** from **data bundled in a released browser build**.
 
-### 26.3. Browser tự upgrade không đủ để chứng minh static preload
+### 26.3. Browser Self-Upgrade Alone Cannot Prove Static Preload
 
-Dùng browser profile sạch chưa từng nhận dynamic HSTS là một bước tốt, nhưng vẫn cần tách HTTPS-first/default-upgrade và parent policies. Khi công cụ cho phép, xác minh nguồn static entry qua browser/list introspection. Nếu không có cách tách đáng tin:
+Using a clean profile that never received dynamic HSTS is a solid step, yet you still must separate HTTPS-first/default-upgrade and parent policies. Where tooling permits, confirm the static entry source via browser/list introspection. Absent a reliable way to separate them:
 
-- Kết luận “Browser đã dùng HTTPS trước khi gửi HTTP request” là hợp lệ nếu có network evidence.
-- **Không** kết luận “Do static HSTS preload entry” nếu chưa chứng minh nguyên nhân.
+- Claiming "the browser used HTTPS before sending any HTTP request" is valid given network evidence.
+- **Do not** claim "caused by a static HSTS preload entry" unless that cause is verified.
 
-Đó là khác biệt giữa **observed behavior** và **causal attribution** trong bảo mật.
+That is the difference between **observed behavior** and **causal attribution** in security testing.
 
-## 27. Thiết kế browser E2E test: dynamic HSTS vs static preload
+## 27. Designing Browser E2E Tests: Dynamic HSTS vs. Static Preload
 
-Thực hành với hai nhóm host/điều kiện có kiểm soát.
+Test across two controlled setups.
 
-### 27.1. Lab A — Một hostname chỉ dùng dynamic HSTS
+### 27.1. Lab A — Hostname Using Only Dynamic HSTS
 
-Ví dụ `hsts-lab.example.net`, có HTTPS/cert hợp lệ nhưng **không** có static preload hoặc parent HSTS áp dụng.
+For example `hsts-lab.example.net`, with valid HTTPS/certs yet **no** static preload or parent HSTS applying.
 
-1. Mở browser profile mới chưa học dynamic policy.
-2. Gọi HTTPS endpoint trả `max-age=300`, không cần token preload.
-3. Nhập HTTP URL cùng hostname bằng endpoint GET vô hại.
-4. Quan sát browser nâng lên HTTPS trước network khi dynamic entry còn hiệu lực.
-5. Chờ hết `max-age` theo điều kiện lab hoặc gửi `max-age=0` trên HTTPS hợp lệ.
-6. Quan sát browser không còn **dynamic entry đó**, nếu không còn nguồn policy khác.
-7. Ghi browser/version/profile/HTTPS-first settings và edge HTTP access logs.
+1. Open a fresh browser profile with no dynamic policy learned.
+2. Hit the HTTPS endpoint returning `max-age=300` without the preload token.
+3. Enter the HTTP URL for the same hostname hitting a harmless GET endpoint.
+4. Observe the browser upgrading to HTTPS pre-network while the dynamic entry remains active.
+5. Wait out `max-age` in lab conditions or serve `max-age=0` over valid HTTPS.
+6. Observe the browser stops applying **that dynamic entry**, absent other policy sources.
+7. Record browser/version/profile/HTTPS-first settings and edge HTTP access logs.
 
-**Ý nghĩa:** test mô hình HSTS động và cách server header ảnh hưởng browser store. Nó **không** chứng minh danh sách preload được cập nhật.
+**Purpose:** tests dynamic HSTS and how server headers govern the browser store. It **does not** test preload list updates.
 
-### 27.2. Lab B — Xác minh entry thực có trong preload list
+### 27.2. Lab B — Verifying an Actual Preload List Entry
 
-Dùng một hostname **đã được xác minh là preloaded trong browser/version đang kiểm**, hoặc một browser test build có static HSTS policy được kiểm soát (nếu môi trường test hỗ trợ). Không tự đăng ký hostname production chỉ để tạo test.
+Use a hostname **verified as preloaded in the tested browser/version**, or a test browser build with controlled static HSTS data (if your test harness supports it). Never enroll a production hostname solely for testing.
 
-1. Xác nhận static entry và phạm vi parent/child bằng nguồn phù hợp.
-2. Dùng profile test không có dynamic HSTS liên quan.
-3. Mở HTTP URL của hostname bằng GET không nhạy cảm.
-4. Xác minh browser thực hiện HTTPS ngay, không gửi HTTP request đầu tiên.
-5. Kiểm tra certificate/TLS vẫn được xác minh.
-6. Phân biệt HTTPS-first feature với static entry nếu có thể.
-7. Đưa nguồn static status vào report, không chỉ ảnh Network.
+1. Confirm the static entry and parent/child scope via appropriate sources.
+2. Use a test profile holding no relevant dynamic HSTS.
+3. Open an HTTP URL on that hostname with a non-sensitive GET.
+4. Confirm the browser connects via HTTPS immediately without sending an initial HTTP request.
+5. Confirm TLS/certificates are still validated.
+6. Distinguish HTTPS-first features from the static entry where possible.
+7. Cite the static-status source in the report, not merely a Network screenshot.
 
-### 27.3. Lab C — Header preload nhưng host chưa nằm trong danh sách
+### 27.3. Lab C — Header Has `preload` Yet Host Is Not Listed
 
-Một test hostname **không được đăng ký** có thể phát:
+An **unsubmitted** test hostname can emit:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 ```
 
-Sau khi browser nhận HTTPS response, nó có thể học **dynamic HSTS**. Nhưng một browser profile khác chưa nhận header sẽ không tự có static entry nhờ token preload đó. Nếu profile khác vẫn nâng ngay do HTTPS-first, cần phân biệt nguyên nhân.
+After receiving the HTTPS response, that browser learns **dynamic HSTS**. Meanwhile, a separate browser profile that never received the header does not gain a static entry from that `preload` token. If the other profile still upgrades via HTTPS-first, document the real cause.
 
-Đây là test trực tiếp cho ngộ nhận “chỉ gửi chỉ thị trong header là đã preload”.
+This directly refutes the misconception that "emitting the directive in the header means preloaded."
 
-### 27.4. Lab D — Browser có parent preloaded, child HTTP-only
+### 27.4. Lab D — Preloaded Parent, HTTP-Only Child
 
-Trên một domain thuộc môi trường test được phép, mô phỏng hoặc quan sát parent static entry (trong test build phù hợp) áp child. Browser kết nối HTTPS cho child; nếu child không có TLS/cert đúng, kết nối thất bại. **Đó là dấu hiệu hạ tầng chưa sẵn sàng, không phải lý do bảo browser bỏ qua lỗi certificate.**
+On an authorized test domain, simulate or observe a static parent entry (in a suitable test build) covering a child. The browser connects over HTTPS to the child; without valid TLS/cert, the connection fails. **That indicates unready infrastructure, not a reason to tell browsers to ignore certificate errors.**
 
-### 27.5. Test không được làm điều gì?
+### 27.5. What Must Tests Never Do?
 
-- Không đăng ký hoặc gỡ một domain thật chỉ để “thử xem sao”.
-- Không tác động preload của một root domain có users thực mà thiếu phê duyệt.
-- Không gửi session cookie/token/password qua HTTP test request.
-- Không vô hiệu TLS hostname validation.
-- Không chỉnh permanent browser state của profile người dùng thật.
-- Không đánh đồng “bản browser đã upgrade” với “mọi client đang dùng preload”.
-- Không dùng test static preload như bằng chứng CSRF/authorization đã đúng.
+- Never submit or remove a real domain just to "try it out."
+- Never alter preload status of a root domain serving live users without approval.
+- Never send session cookies, tokens, or passwords in HTTP test requests.
+- Never disable TLS hostname validation.
+- Never tamper with permanent browser state in real users' profiles.
+- Never equate "our test browser upgraded" with "every client uses preload."
+- Never treat static preload tests as proof that CSRF or authorization works.
 
-## 28. Thử thách debug: browser preloaded nhưng form login vẫn lỗi
+## 28. Debugging Challenge: Browser Is Preloaded Yet Login Form Still Fails
 
-Một SPA có:
+A SPA setup:
 
 ```text
 https://portal.example.com
 https://api.example.com
 ```
 
-Domain `example.com` preloaded với includeSubDomains. Browser đã nâng mọi URL HTTP tự động. Tuy vậy khi submit form `POST /api/orders`, server trả 403. Dev nghĩ preload gây lỗi và đề xuất tắt CSRF.
+`example.com` is preloaded with `includeSubDomains`. Browsers upgrade all HTTP URLs automatically. Yet submitting `POST /api/orders` returns 403. A developer blames preload and suggests disabling CSRF.
 
-**Phân tích đúng:**
+**Accurate diagnosis:**
 
-- Preload chỉ chọn HTTPS trước request.
-- Browser có thể thiếu CSRF token, session cookie bị `SameSite`/`Domain`/`Path`/`Secure` hạn chế, hoặc principal thiếu quyền.
-- CORS preflight có thể bị reject do thiếu origin allowlist hoặc handler thứ tự sai.
-- Nếu token đúng nhưng user không được phép đọc order của tenant khác, trả 403 có thể là expected authorization.
-- Preload không làm browser tự thêm `X-CSRF-TOKEN` hoặc cấp quyền.
+- Preload only forces HTTPS before sending requests.
+- The browser may lack the CSRF token, the session cookie may be blocked by `SameSite`/`Domain`/`Path`/`Secure`, or the principal lacks permissions.
+- CORS preflights may be rejected due to missing origin allowlists or misordered handlers.
+- Even with a valid token, if a user tries to access another tenant's order, 403 is the expected authorization denial.
+- Preload neither attaches `X-CSRF-TOKEN` nor grants permissions.
 
-### 28.1. Quy trình phân biệt
+### 28.1. Triage Procedure
 
-1. Xác nhận network request là HTTPS và TLS/cert hợp lệ.
-2. Ghi method, status, response type và location — không log secrets.
-3. Kiểm tra cookie attributes và browser thực gửi cookie nào (ẩn giá trị).
-4. Kiểm tra token CSRF có được cấp/refresh đúng sau login/logout/session rotation không.
-5. Kiểm tra preflight CORS ở HTTPS API origin.
-6. Xác định exception/handler authn, authorization hoặc CSRF từ server logs an toàn.
-7. Thử request hợp lệ đủ quyền + token; thử request thiếu token và thiếu quyền riêng biệt.
-8. **Không** tắt preload/CSRF/authorization để che triệu chứng.
+1. Confirm network requests use HTTPS with valid TLS/certificates.
+2. Record method, status, response type, and `Location`—without logging secrets.
+3. Inspect cookie attributes and which cookies the browser actually sends (redacting values).
+4. Verify CSRF token issuance/refresh after login, logout, and session rotation.
+5. Check CORS preflight on the HTTPS API origin.
+6. Identify authn, authorization, or CSRF handler exceptions from sanitized server logs.
+7. Test valid authorized+tokenized requests separately from missing-token and unauthorized requests.
+8. **Never** disable preload, CSRF, or authorization to hide symptoms.
 
-### 28.2. Preload và CORS khác origin
+### 28.2. Preload and Cross-Origin CORS
 
-`https://portal.example.com` và `https://api.example.com` vẫn là **hai origin khác nhau** dù cùng parent preloaded. `Origin` gồm scheme, host, port. CORS vẫn cần allowlist chính xác và credentials policy phù hợp; không sử dụng wildcard `Access-Control-Allow-Origin: *` khi credentialed CORS response yêu cầu origin cụ thể.
+`https://portal.example.com` and `https://api.example.com` remain **two different origins** despite sharing a preloaded parent. `Origin` comprises scheme, host, and port. CORS still requires exact allowlists and credentials policies; never use wildcard `Access-Control-Allow-Origin: *` on credentialed CORS responses requiring specific origins.
 
-### 28.3. Secure cookies vẫn bắt buộc
+### 28.3. Secure Cookies Remain Mandatory
 
 ```http
 Set-Cookie: SESSION=<opaque-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-HSTS preload không tự gắn `Secure` cho cookie. Browser khác/preload list khác và HTTP clients có thể có hành vi không giống nhau; cookie và session security phải có chính sách độc lập. `HttpOnly` không thay phòng chống XSS, `SameSite` không thay CSRF validation trong mọi kịch bản.
+HSTS preload does not automatically add `Secure` to cookies. Browsers, preload snapshots, and non-browser HTTP clients differ; cookie and session security require independent enforcement. `HttpOnly` does not replace XSS defenses, and `SameSite` does not replace CSRF validation in all scenarios.
 
-## 29. HTTP firewall, CSP và CDN cũng không được bỏ qua
+## 29. HTTP Firewall, CSP, and CDNs Must Not Be Overlooked
 
-Preload là transport policy, không chặn:
+Preload is a transport policy and does not stop:
 
-- XSS trong JavaScript/HTML đã tải thành công qua HTTPS.
-- Nội dung không tin cậy được render trong document thiếu CSP.
-- Encoded URL/path ambiguity qua CDN, Servlet container hay WebFlux router.
-- Broken object-level authorization/IDOR giữa tenants.
-- Cache key sai khiến CDN phát nội dung A cho B.
-- Host header injection hoặc spoofed `X-Forwarded-Host` tạo open redirect.
-- Session replay/logout không invalidated.
-- Misconfigured Content-Type/MIME sniffing.
+- XSS inside HTML/JavaScript validly downloaded over HTTPS.
+- Untrusted content rendered in a document lacking CSP.
+- Encoded URL/path ambiguity across CDNs, Servlet containers, or WebFlux routers.
+- Broken object-level authorization / IDOR across tenants.
+- Wrong CDN cache keys leaking user A's content to user B.
+- Host header injection or spoofed `X-Forwarded-Host` causing open redirects.
+- Session replay when logout fails to invalidate sessions.
+- Misconfigured `Content-Type`/MIME sniffing.
 
-**Các lớp bảo vệ còn cần:** CSP trên HTML document, output encoding, `X-Content-Type-Options`, `Cache-Control`, HTTP firewall, CSRF, authorization theo owner/tenant, session rotation/invalidation và trusted forwarding.
+**Controls still needed:** CSP on HTML documents, output encoding, `X-Content-Type-Options`, `Cache-Control`, HTTP firewall, CSRF, owner/tenant authorization, session rotation/invalidation, and trusted forwarding.
 
-### 29.1. Một kiểm thử cần có trước/ sau preload
+### 29.1. Mandatory Pre/Post-Preload Test
 
-User Bob không có quyền xem đơn hàng của Alice. Bob gửi:
+User Bob lacks permission to view Alice's order. Bob sends:
 
 ```http
 GET /api/orders/42 HTTP/1.1
 Host: api.example.com
 ```
 
-dù browser ép HTTPS nhờ parent preload, API vẫn phải từ chối Bob theo ACL/tenant. “HTTPS connection secure” không được xem là đồng nghĩa “user có quyền”.
+Even when parent preload enforces HTTPS, the API must deny Bob per ACL/tenant checks. "Secure HTTPS connection" never means "authorized user."
 
-### 29.2. Browser CSP và mixed content
+### 29.2. Browser CSP and Mixed Content
 
-Frontend vẫn phải dùng API base URL **https://** và asset URLs HTTPS. HSTS không phải cách đúng để tiếp tục hard-code HTTP URLs trong ứng dụng. CSP `upgrade-insecure-requests` là cơ chế document-level riêng, không tương đương preload list theo hostname.
+Frontends must still configure **`https://`** API base URLs and HTTPS asset URLs. HSTS is not an excuse to keep hardcoded HTTP URLs in app code. CSP `upgrade-insecure-requests` is a separate document-level directive, not equivalent to hostname preload lists.
 
-## 30. Ma trận kiểm thử HSTS preload: tách trạng thái và lớp hệ thống
+## 30. HSTS Preload Test Matrix: Separating State and System Layers
 
-Các ca bên dưới là **test cases cần triển khai**, không phải kết quả đã chạy. Mỗi ca cần ghi tên browser/build/profile, public hostname, thời điểm, môi trường và bằng chứng quan sát.
+The cases below are **test cases to implement**, not executed results. Each record must log browser/build/profile, public hostname, timestamp, environment, and observed evidence.
 
-| ID | Mục tiêu | Input/điều kiện | Bằng chứng PASS mong đợi |
+| ID | Objective | Input / Condition | Expected PASS Evidence |
 | --- | --- | --- | --- |
-| PL-01 | Dynamic HSTS cơ bản | Browser sạch nhận HTTPS `max-age=300` | Browser học entry sau response |
-| PL-02 | Dynamic first-visit | Browser chưa biết host, URL ban đầu HTTP | Phân biệt HTTP request/redirect với HTTPS-first |
-| PL-03 | Directive không tự enroll | Host phát `preload`, chưa submit | Không tuyên bố có static preload entry |
-| PL-04 | Checker eligibility | `max-age<31536000` | Không được xem là đủ ngưỡng đăng ký |
-| PL-05 | Header minimum | `max-age=31536000; includeSubDomains; preload` | Đúng ngưỡng header tối thiểu hiện hành |
-| PL-06 | Header example | `max-age=63072000; includeSubDomains; preload` | Hiểu là ví dụ 2 năm, không phải mức tối thiểu |
-| PL-07 | Header thiếu directive | Không có `includeSubDomains` | Không đáp ứng yêu cầu submission |
-| PL-08 | Header thiếu preload | Không có `preload` | Dynamic HSTS vẫn có thể hoạt động; không đáp ứng submission |
-| PL-09 | Same-host redirect | HTTP :80 trên base hostname | `Location` sang HTTPS trên **cùng hostname** nếu đang nghe :80 |
-| PL-10 | HTTPS redirect mang STS | Base HTTPS trả 301/308 | STS có trên **response redirect**, không chỉ trang cuối |
-| PL-11 | Chứng chỉ | TLS cert/SAN sai | Không đạt TLS validation |
-| PL-12 | Subdomain www | Có DNS record `www` | HTTPS/cert hợp lệ cho www |
-| PL-13 | Deep subdomain | `v2.api.example.com` | HTTPS/cert hợp lệ dù wildcard nông không đủ |
-| PL-14 | Internal host | `intranet.example.com` resolve nội bộ | HTTPS readiness đã được rà |
-| PL-15 | Delegated child | `partners.example.com` tới vendor | Host vẫn thuộc cây và cần TLS |
-| PL-16 | Future tenant host | Tạo `tenant-new.example.com` | TLS/cert sẵn trước onboarding |
-| PL-17 | CNAME custom domain | `customer.example.net` tới cùng CDN | Không suy parent example.com áp host ngoài cây |
-| PL-18 | Header duplicate | Edge và app trả STS mâu thuẫn | Một policy owner, một giá trị cuối nhất quán |
-| PL-19 | Edge status | Public HTTPS 502 | STS đúng theo policy owner |
-| PL-20 | Dynamic browser | Nhận STS mới cùng host | Gia hạn theo `max-age` mới |
-| PL-21 | max-age=0 | HTTPS STS 0 ở host không preloaded | Dynamic entry được xóa; không suy static list |
-| PL-22 | Preloaded & max-age=0 | Static entry còn trong browser | Có thể vẫn HTTPS-only do static entry |
-| PL-23 | Parent preloaded | Child không tự gửi STS | HTTP child URL vẫn nâng HTTPS |
-| PL-24 | Child max-age=0 | Parent preloaded includeSubDomains | Child vẫn bị parent ép HTTPS |
-| PL-25 | Status pending | Đã submit, chưa có browser entry | Báo PENDING, không báo PRELOADED |
-| PL-26 | Status accepted | Có trong upstream source list | Phân biệt với browser release chưa cập nhật |
-| PL-27 | Browser static entry | Browser version đã chứa entry | HTTP URL nâng trước network với nguồn policy được xác minh |
-| PL-28 | Browser HTTPS-first | Profile nâng HTTP nhưng không có entry | Không gán nhầm nguyên nhân là preload |
-| PL-29 | Removal-ready | HTTPS HSTS hợp lệ, **không** `preload` | Đủ điều kiện header cho removal checker |
-| PL-30 | Removal pending | Đã gửi removal request | Browser cũ có thể vẫn ép HTTPS |
-| PL-31 | Browser sau removal | Bản browser đã cập nhật list | Tách kết quả khỏi dynamic HSTS/ancestor/TLD |
-| PL-32 | TLS outage | Host preloaded, cert lỗi | Browser fail closed; cần sửa cert |
-| PL-33 | Port 80 | HTTP URL host :80 | HSTS nâng sang HTTPS :443 |
-| PL-34 | Custom port | HTTP URL host :8080 | HSTS giữ port 8080, không dùng PortMapper |
-| PL-35 | Servlet header | `MockMvc.secure(true)` | Header có directive theo config, không suy static list |
-| PL-36 | WebFlux header | `WebTestClient` HTTPS exchange | Header theo Reactive DSL, không suy static list |
-| PL-37 | Proxy scheme | TLS public, backend HTTP | STS không mất và không HTTPS redirect loop |
-| PL-38 | Forwarded spoof | Client gửi `X-Forwarded-Proto: https` | Không bypass HTTPS/security decision |
-| PL-39 | Host spoof | Client gửi `X-Forwarded-Host` giả | Không open redirect hay policy host lạ |
-| PL-40 | Browser session | Cookie Secure và SameSite | Auth flow đúng dù preloaded |
-| PL-41 | CSRF | POST HTTPS dùng cookie không token | Từ chối và state không đổi |
-| PL-42 | Authorization | Bob đọc dữ liệu tenant Alice | Từ chối dù transport HTTPS |
-| PL-43 | CORS | SPA gọi API khác origin | Origin/method/credentials allowlist đúng |
-| PL-44 | CSP | Trang HTML HTTPS với inline script trái policy | CSP vẫn áp theo document |
-| PL-45 | HTTP firewall | Encoded/ambiguous URL | Không bypass route/object security |
-| PL-46 | CDN cache | Hai user cùng endpoint | Không rò dữ liệu giữa sessions |
-| PL-47 | Multiple browser builds | Chrome/Firefox/Safari khác phiên bản | Trạng thái list/behavior được ghi riêng |
-| PL-48 | Preload TLD/ancestor | Host không có exact static entry | Tìm nguồn policy từ ancestor/public suffix |
-| PL-49 | Dynamic child độc lập | Parent bỏ static, child còn dynamic | Child vẫn có thể ép HTTPS |
-| PL-50 | Operational rollback | DNS/TLS và removal plan | Không hứa deadline gỡ đảm bảo cho mọi client |
+| PL-01 | Basic dynamic HSTS | Clean browser receives HTTPS `max-age=300` | Browser caches entry after response |
+| PL-02 | Dynamic first visit | Browser naive to host, starts on HTTP URL | Separates HTTP request/redirect from HTTPS-first |
+| PL-03 | Directive does not enroll | Host emits `preload`, unsubmitted | Never claim static preload entry exists |
+| PL-04 | Checker eligibility | `max-age<31536000` | Not treated as meeting submission threshold |
+| PL-05 | Minimum header | `max-age=31536000; includeSubDomains; preload` | Meets current minimum header threshold |
+| PL-06 | Example header | `max-age=63072000; includeSubDomains; preload` | Understood as 2-year example, not minimum |
+| PL-07 | Missing directive | Lacks `includeSubDomains` | Fails submission criteria |
+| PL-08 | Missing preload | Lacks `preload` | Dynamic HSTS can still work; fails submission |
+| PL-09 | Same-host redirect | HTTP :80 on base hostname | `Location` points to HTTPS on **same hostname** when listening on :80 |
+| PL-10 | HTTPS redirect carries STS | Base HTTPS returns 301/308 | STS appears on **redirect response**, not just final page |
+| PL-11 | Certificate | Invalid TLS cert/SAN | Fails TLS validation |
+| PL-12 | Subdomain `www` | `www` DNS record exists | Valid HTTPS/cert for `www` |
+| PL-13 | Deep subdomain | `v2.api.example.com` | Valid HTTPS/cert even where shallow wildcard falls short |
+| PL-14 | Internal host | `intranet.example.com` resolves internally | HTTPS readiness verified |
+| PL-15 | Delegated child | `partners.example.com` to vendor | Still inside tree and needs TLS |
+| PL-16 | Future tenant host | Create `tenant-new.example.com` | TLS/cert ready before onboarding |
+| PL-17 | CNAME custom domain | `customer.example.net` to same CDN | Do not assume `example.com` parent covers external host |
+| PL-18 | Header duplication | Edge and app return conflicting STS | Single owner, one consistent final value |
+| PL-19 | Edge status | Public HTTPS 502 | STS matches policy owner |
+| PL-20 | Dynamic browser | Receives refreshed STS on same host | Extends per new `max-age` |
+| PL-21 | `max-age=0` | HTTPS STS 0 on non-preloaded host | Dynamic entry cleared; no static list inferred |
+| PL-22 | Preloaded & `max-age=0` | Static entry remains in browser | Stays HTTPS-only due to static entry |
+| PL-23 | Preloaded parent | Child omits STS | HTTP child URL still upgrades to HTTPS |
+| PL-24 | Child `max-age=0` | Parent preloaded with `includeSubDomains` | Child remains forced onto HTTPS by parent |
+| PL-25 | Status pending | Submitted, not yet in browser build | Reported as PENDING, not PRELOADED |
+| PL-26 | Status accepted | Present in upstream source list | Distinguished from un-updated browser builds |
+| PL-27 | Browser static entry | Browser build ships the entry | HTTP URL upgrades pre-network with verified policy source |
+| PL-28 | Browser HTTPS-first | Profile upgrades HTTP without entry | Not misattributed to preload |
+| PL-29 | Removal-ready | Valid HTTPS HSTS **without** `preload` | Meets header condition for removal checker |
+| PL-30 | Removal pending | Removal request submitted | Older browsers may still enforce HTTPS |
+| PL-31 | Post-removal browser | Updated browser build drops entry | Isolated from dynamic HSTS/ancestor/TLD |
+| PL-32 | TLS outage | Preloaded host, broken cert | Browser fails closed; fix cert |
+| PL-33 | Port 80 | HTTP URL host :80 | HSTS upgrades to HTTPS :443 |
+| PL-34 | Custom port | HTTP URL host :8080 | HSTS preserves port 8080, ignores `PortMapper` |
+| PL-35 | Servlet header | `MockMvc.secure(true)` | Header reflects config directives; proves no static list |
+| PL-36 | WebFlux header | `WebTestClient` HTTPS exchange | Header matches Reactive DSL; proves no static list |
+| PL-37 | Proxy scheme | Public TLS, HTTP backend | STS preserved and no HTTPS redirect loop |
+| PL-38 | Forwarded spoof | Client sends `X-Forwarded-Proto: https` | Cannot bypass HTTPS/security decisions |
+| PL-39 | Host spoof | Client sends forged `X-Forwarded-Host` | No open redirect or foreign-host policy |
+| PL-40 | Browser session | `Secure` and `SameSite` cookies | Auth flow works even when preloaded |
+| PL-41 | CSRF | Cookie HTTPS POST missing token | Rejected, state unchanged |
+| PL-42 | Authorization | Bob reads Alice's tenant data | Denied despite HTTPS transport |
+| PL-43 | CORS | SPA calls cross-origin API | Accurate origin/method/credentials allowlist |
+| PL-44 | CSP | HTTPS HTML page with disallowed inline script | CSP still enforced per document |
+| PL-45 | HTTP firewall | Encoded/ambiguous URL | Cannot bypass route/object security |
+| PL-46 | CDN cache | Two users call same endpoint | No cross-session data leakage |
+| PL-47 | Multiple browser builds | Different Chrome/Firefox/Safari versions | List status/behavior tracked individually |
+| PL-48 | TLD/ancestor preload | Host has no exact static entry | Traces policy source to ancestor/public suffix |
+| PL-49 | Independent dynamic child | Parent drops static, child keeps dynamic | Child can still enforce HTTPS |
+| PL-50 | Operational rollback | DNS/TLS and removal plan | Promises no guaranteed removal deadline across all clients |
 
-### 30.1. Nhóm test nào phù hợp công cụ nào?
+### 30.1. Which Tool Matches Which Verification?
 
-| Công cụ | Kiểm chứng chính | Điều không được suy ra |
+| Tool | Primary Verification | Must Not Be Inferred |
 | --- | --- | --- |
-| Unit test `HstsHeaderWriter` | Writer tạo đúng STS trên mock secure | Không biết browser list |
-| `MockMvc` | Servlet chain viết header theo policy | Không có TLS handshake |
-| `WebTestClient` | Reactive headers theo secure exchange | Không chứng minh browser preloaded |
-| `curl` với TLS validation | Public HTTPS/cert/header/redirect | Không chứng minh static browser list |
-| OpenSSL/TLS checker | Certificate hostname/SNI/chain | Không kiểm chứng HSTS storage |
-| hstspreload.org | Requirements/checker/submission/removal status | Không có SLA cho mọi browser |
-| Browser introspection/build list | Static/dynamic state trên build cụ thể | Không đại diện mọi client |
-| Browser E2E + edge logs | Upgrade trước network + hành vi thực | Không tự chứng minh nguyên nhân nếu HTTPS-first cũng bật |
-| API/DB integration tests | CSRF/authz/session/cache invariants | Không thay kiểm thử TLS/preload |
+| `HstsHeaderWriter` unit test | Writer formats STS on mocked secure request | Knows nothing about browser lists |
+| `MockMvc` | Servlet chain writes header per policy | Performs no TLS handshake |
+| `WebTestClient` | Reactive headers on secure exchange | Does not prove browser preload |
+| `curl` with TLS validation | Public HTTPS/certs/headers/redirects | Does not prove static browser lists |
+| OpenSSL/TLS checker | Certificate hostname/SNI/chain | Does not test HSTS storage |
+| hstspreload.org | Criteria/checker/submission/removal status | Sets no SLA for all browsers |
+| Browser introspection/build list | Static/dynamic state in that build | Does not represent every client |
+| Browser E2E + edge logs | Pre-network upgrade + live behavior | Does not prove cause alone if HTTPS-first is on |
+| API/DB integration tests | CSRF/authz/session/cache invariants | Does not replace TLS/preload checks |
 
-### 30.2. Test đủ điều kiện không giống test đã phát hành
+### 30.2. Passing Eligibility Is Not Being Shipped
 
-Một hệ thống có thể đạt **tất cả PL-04 tới PL-19** và vẫn ở trạng thái **chưa submit**. Bài kiểm thử HSTS preload đúng phải mô tả trạng thái theo **thời điểm**:
+A system can pass **PL-04 through PL-19** and remain **unsubmitted**. Accurate HSTS preload reporting captures state **at a point in time**:
 
 ```text
 Domain: example.com
-Header HTTPS: valid
+HTTPS Header: valid
 Submission requirements: met
 Submission status: not submitted
 Upstream preload list: no verified entry
@@ -1447,350 +1447,350 @@ Browser first-visit test: HTTP redirect observed / HTTPS-first observed
 Conclusion: HSTS header configuration READY; preload NOT PROVEN.
 ```
 
-Không báo “Preload enabled” như một cờ Boolean duy nhất.
+Never report "Preload enabled" as a single boolean flag.
 
-## 31. Chẩn đoán lỗi phổ biến
+## 31. Common Error Diagnosis
 
-| Triệu chứng | Phỏng đoán sai | Khả năng thực tế cần kiểm tra |
+| Symptom | Wrong Guess | Real Possibilities to Check |
 | --- | --- | --- |
-| Header có `preload` nhưng browser mới vẫn gửi HTTP | “Browser bỏ qua header” | Chưa submit/list chưa tới browser; HTTPS-first khác nhau |
-| Scanner chấm PASS nhưng preload checker báo chưa đủ | “Checker lỗi” | Scanner chỉ nhìn header, checker kiểm cert/subdomains/redirect |
-| Thêm preload mà không thấy khác biệt | “Preload không hoạt động” | Browser đã HTTPS-first hoặc dynamic HSTS từ trước |
-| Submit thành công nhưng browser cũ không nâng | “Server config chưa cập nhật” | Static list chưa đến release/browser đó |
-| Đã xóa directive nhưng Chrome vẫn buộc HTTPS | “Chrome cache lỗi” | Static preload entry còn, removal chưa phát hành |
-| `max-age=0` vẫn bị HTTPS | “Spring Security không xóa được HSTS” | Browser static entry hoặc parent/TLD HSTS |
-| Internal host bị TLS error | “HSTS tự sinh SSL lỗi” | Preloaded parent ép HTTPS tới host chưa có TLS/cert |
-| Deep child certificate bị từ chối | “Wildcard phải bao mọi cấp” | `*.example.com` không khớp deep hostname |
-| Apex HTTPS redirect không có STS | “Trang cuối có STS là đủ” | Preload checker yêu cầu header trên HTTPS redirect |
-| HTTP redirect sang www bị checker từ chối | “3xx nào cũng hợp lệ” | Điều kiện same-host HTTP→HTTPS tại base hostname |
-| Public HTTPS có STS, app mock không có | “Header sai” | Edge sở hữu policy, backend không cần writer |
-| App mock có STS, CDN public thiếu | “Browser bug” | TLS termination, edge stripped/overrode headers |
-| HTTPS request loop | “Preload làm browser lặp” | Backend thấy HTTP sau proxy, tạo same-URL redirect |
-| Browser thấy 307 Internal Redirect | “Server trả 307” | Có thể browser HSTS/HTTPS-first nội bộ, cần xem actual network |
-| Sau removal vẫn lỗi ở child | “Removal chưa chạy” | Child dynamic entry/ancestor khác/cert lỗi |
-| Thời gian gỡ kéo dài | “Form chưa xử lý” | Browser release propagation, client không cập nhật |
-| CORS error từ SPA | “Preload ảnh hưởng origin” | HTTPS API URL/CORS allowlist/credentials sai |
-| POST 403 sau login | “HSTS làm hỏng CSRF” | CSRF token/session cookie/authorization khác |
-| App mất session khi đổi host | “Preload xóa cookie” | Cookie Domain/Path/SameSite/redirect host thay đổi |
-| Response HTTPS 502 thiếu STS | “HeaderWriterFilter bị lỗi” | 502 do CDN sinh, Spring Security không được gọi |
-| Static resource bị mixed content | “Bật preload là đủ” | HTML CSP và HTTPS asset/API URLs chưa đúng |
-| Tenant mới không truy cập được | “Domain chưa được preload đúng” | TLS cert provisioning không kịp trước hostname activation |
+| Header has `preload` yet fresh browser sends HTTP | "Browser ignored the header" | Not submitted / list not in build yet; HTTPS-first differs |
+| Scanner marks PASS yet preload checker fails | "Checker bug" | Scanner reads header only; checker verifies certs/subdomains/redirects |
+| Adding `preload` produced no visible change | "Preload doesn't work" | Browser already ran HTTPS-first or prior dynamic HSTS |
+| Submission succeeded yet older browser skips upgrade | "Server config didn't deploy" | Static list has not reached that browser/release |
+| Removed directive yet Chrome keeps forcing HTTPS | "Chrome cache bug" | Static preload entry remains; removal not yet shipped |
+| `max-age=0` still forces HTTPS | "Spring Security failed to clear HSTS" | Browser static entry or parent/TLD HSTS |
+| Internal host hits TLS error | "HSTS broke SSL itself" | Preloaded parent forced HTTPS onto host missing TLS/cert |
+| Deep child cert rejected | "Wildcard must cover every depth" | `*.example.com` does not match deep hostnames |
+| Apex HTTPS redirect lacks STS | "STS on final page is enough" | Preload checker requires STS on HTTPS redirects |
+| HTTP redirect to `www` rejected by checker | "Any 3xx is valid" | Same-host HTTP→HTTPS requirement on base hostname |
+| Public HTTPS has STS, app mock lacks it | "Broken header" | Edge owns policy; backend needs no writer |
+| App mock has STS, public CDN lacks it | "Browser bug" | TLS termination, edge stripped/overrode headers |
+| HTTPS request loops | "Preload makes browser loop" | Backend sees HTTP behind proxy, emits same-URL redirect |
+| Browser shows 307 Internal Redirect | "Server returned 307" | Browser-internal HSTS/HTTPS-first; inspect real wire traffic |
+| Child still fails after removal | "Removal didn't run" | Child dynamic entry / other ancestor / broken cert |
+| Removal drags on | "Form didn't submit" | Browser release propagation and un-updated clients |
+| SPA CORS error | "Preload broke origin" | Wrong HTTPS API URL / CORS allowlist / credentials |
+| Post-login POST returns 403 | "HSTS broke CSRF" | Separate CSRF token / session cookie / authorization issue |
+| App loses session after host change | "Preload deleted cookie" | Cookie `Domain`/`Path`/`SameSite`/redirect host mismatch |
+| HTTPS 502 lacks STS | "HeaderWriterFilter broke" | 502 generated by CDN, bypassing Spring Security |
+| Static asset hits mixed content | "Enabling preload is enough" | HTML CSP and HTTPS asset/API URLs need fixing |
+| New tenant unreachable | "Domain wasn't preloaded right" | TLS cert provisioning lagged behind hostname activation |
 
-### 31.1. Quy trình điều tra 12 bước
+### 31.1. 12-Step Investigation Workflow
 
-1. Ghi **public hostname** cần kiểm, không dùng internal backend hostname để suy preload.
-2. Xem browser/version/profile và có HTTPS-first/enterprise policy không.
-3. Phân loại HTTP URL thuộc exact/static parent/TLD hay dynamic child entry nào.
-4. Đo public HTTPS response TLS/certificate thực (không dùng `-k`).
-5. Đọc HSTS header trên **HTTPS redirect đầu**, trang 200 cuối và errors.
-6. So sánh `max-age`, `includeSubDomains`, `preload` với yêu cầu chính thức hiện hành.
-7. Kiểm tra HTTP :80 same-host redirect khi domain có listener.
-8. Kiểm kê HTTPS/certificate trên `www`/deep/internal/tenant subdomains.
-9. Tra **submission/removal status** tại hstspreload.org.
-10. Tra static list/bundled policy theo **browser build cụ thể**; không suy trực tiếp từ checker.
-11. Nếu app có lỗi, kiểm tra trusted forwarding, CSP/CORS/CSRF/cookie/session/authorization riêng.
-12. Sửa và bổ sung regression tests, ghi rõ giới hạn bằng chứng, đừng chỉ đổi một dòng header.
+1. Record the **public hostname** under test; never infer preload from internal backend hostnames.
+2. Check browser/version/profile and any active HTTPS-first/enterprise policies.
+3. Determine whether HTTP upgrades come from exact static, ancestor/TLD static, or dynamic child entries.
+4. Measure live public HTTPS TLS/certificates (without `-k`).
+5. Inspect HSTS headers on the **first HTTPS redirect**, final 200 page, and error pages.
+6. Compare `max-age`, `includeSubDomains`, and `preload` against current official rules.
+7. Check HTTP :80 same-host redirects whenever a listener exists.
+8. Inventory HTTPS/certificates across `www`, deep, internal, and tenant subdomains.
+9. Check **submission/removal status** at hstspreload.org.
+10. Inspect static lists/bundled policies in **specific browser builds**, not only the checker.
+11. For app errors, check trusted forwarding, CSP/CORS/CSRF/cookies/sessions/authorization separately.
+12. Fix and add regression tests while noting evidence limits—never just tweak one header line.
 
-## 32. Bài tập tình huống tổng hợp: công ty muốn “bật preload cho nhanh”
+## 32. Comprehensive Case Study: Company Wants to "Enable Preload Quickly"
 
-### 32.1. Bối cảnh
+### 32.1. Context
 
-Một công ty vận hành:
+A company operates:
 
-- `example.com`: landing HTTPS sau CDN.
-- `www.example.com`: shop frontend HTTPS.
-- `api.example.com`: Spring Security Servlet, session và CSRF.
-- `events.example.com`: Spring WebFlux, Reactive API.
-- `legacy.example.com`: HTTP-only app, chưa có HTTPS.
-- `intranet.example.com`: IT console HTTP nội bộ.
-- `tenant-*.example.com`: customer subdomains cấp tự động.
-- `deep.api.example.com`: hostname sâu nhưng chỉ có wildcard cert `*.example.com`.
-- `customer.example.net`: custom domain bên ngoài cây.
+- `example.com`: HTTPS landing page behind CDN.
+- `www.example.com`: HTTPS shop frontend.
+- `api.example.com`: Spring Security Servlet with sessions and CSRF.
+- `events.example.com`: Spring WebFlux Reactive API.
+- `legacy.example.com`: HTTP-only app without HTTPS.
+- `intranet.example.com`: internal HTTP IT console.
+- `tenant-*.example.com`: dynamically provisioned customer subdomains.
+- `deep.api.example.com`: deep hostname covered only by `*.example.com`.
+- `customer.example.net`: custom domain outside the tree.
 
-Một developer thêm `preload(true)` vào Servlet API app, rồi nói “Toàn domain đã an toàn ở lần truy cập đầu”. Security scanner báo STS header đã có. CTO yêu cầu hoàn thành preload trong ngày và muốn gỡ ngay nếu phát sinh sự cố.
+A developer adds `preload(true)` to the Servlet API app and announces: "The whole domain is now protected on the first visit." A security scanner reports the STS header is present. The CTO asks to finish preload today and wants instant rollback if anything breaks.
 
-### 32.2. Phân tích theo bốn lớp
+### 32.2. Four-Layer Analysis
 
-**Lớp 1 — Header:** `api.example.com` phát preload directive trên HTTPS. Browser đã ghé API có thể học dynamic HSTS **cho api và descendants**, không phải apex.
+**Layer 1 — Header:** `api.example.com` emits the `preload` directive over HTTPS. Browsers visiting the API learn dynamic HSTS **for `api` and its descendants**, not the apex.
 
-**Lớp 2 — Submission eligibility:** `example.com` chưa đáp ứng điều kiện toàn subdomain vì legacy/intranet HTTP-only, deep API cert không phù hợp, tenant provisioning chưa được chứng minh.
+**Layer 2 — Submission eligibility:** `example.com` fails subdomain readiness because `legacy`/`intranet` are HTTP-only, `deep.api` lacks a matching cert, and tenant provisioning is unproven.
 
-**Lớp 3 — Chương trình preload:** Developer chưa gửi request từ domain owner; không có bằng chứng base domain được accepted.
+**Layer 3 — Preload program:** the developer made no request from the domain owner; no evidence exists of base-domain acceptance.
 
-**Lớp 4 — Browser behavior:** Các browser có thể nâng HTTPS nhờ HTTPS-first/dynamic HSTS nhưng không có căn cứ khẳng định static preload đã được phân phối.
+**Layer 4 — Browser behavior:** browsers may upgrade HTTPS via HTTPS-first/dynamic HSTS, with zero basis to claim static preload is distributed.
 
-**Kết luận:** status phù hợp là **NOT READY / NOT SUBMITTED**, không phải “PRELOADED”.
+**Conclusion:** accurate status is **NOT READY / NOT SUBMITTED**, not "PRELOADED."
 
-### 32.3. Kế hoạch sửa có tính khả thi
+### 32.3. Feasible Remediation Plan
 
-1. Không tự submit root domain trong tình trạng này.
-2. Duy trì HTTPS trực tiếp cho mọi login/API URL; public HTTP chỉ redirect/reject.
-3. Triển khai TLS/cert đúng cho legacy và intranet nếu vẫn nằm trong root tree, hoặc thay đổi kiến trúc hostname với đánh giá tác động.
-4. Sửa certificate `deep.api.example.com`; wildcard `*.example.com` không đủ.
-5. Tự động cấp TLS trước khi tenant host có thể được truy cập.
-6. Rà DNS delegations, custom domains và future child creation.
-7. Chọn owner HSTS theo hostname (edge hoặc app), tránh duplicate policies.
-8. Rollout dynamic HSTS theo stages và monitor browser certificate/redirect errors.
-9. Đánh giá ích lợi preload riêng so với HTTPS-first browsers và rủi ro gỡ chậm.
-10. Nếu quyết định tiếp tục, chạy checker/approval, submit theo quy trình và theo dõi list→browser release.
-11. Không hứa preloading hoàn tất trong ngày; thời gian phân phối không do backend Spring Security điều khiển.
-12. Giữ regression tests của CSRF/CORS/CSP, cookies, session, firewall và tenant authorization.
+1. Do not submit the root domain in this state.
+2. Keep direct HTTPS on all login/API URLs; public HTTP only redirects/rejects.
+3. Deploy valid TLS/certs for `legacy` and `intranet` if staying in the root tree, or relocate hostnames with impact analysis.
+4. Fix `deep.api.example.com`'s certificate; `*.example.com` is insufficient.
+5. Automate TLS issuance before any tenant host becomes reachable.
+6. Audit DNS delegations, custom domains, and future child creation.
+7. Pick an HSTS owner per hostname (edge or app) and avoid duplicate policies.
+8. Roll out dynamic HSTS in stages while monitoring browser certificate/redirect errors.
+9. Weigh preload's incremental benefit against HTTPS-first browsers and slow removal risk.
+10. If proceeding, pass the checker/approvals, submit formally, and track list→browser release propagation.
+11. Never promise same-day preloading; distribution timelines sit outside Spring Security's control.
+12. Keep regression tests for CSRF/CORS/CSP, cookies, sessions, firewall, and tenant authorization.
 
-### 32.4. Bằng chứng nghiệm thu
+### 32.4. Acceptance Criteria
 
-| Quyết định | Điều kiện nghiệm thu |
+| Decision | Acceptance Condition |
 | --- | --- |
-| Header đúng | HTTPS public base response và HTTPS redirects mang STS thống nhất |
-| DNS/TLS sẵn sàng | All descendant hosts dùng HTTPS hợp lệ và cert đúng SAN |
-| Eligibility | Checker hiện hành chấp nhận, trạng thái được ghi với timestamp |
-| Submit có thẩm quyền | Domain owner/security change approval |
-| Enrollment | Có bằng chứng accepted/included từ program |
-| Browser thực thi | Có static entry trên browser build cụ thể và HTTP URL nâng trước network |
-| Rollback chuẩn bị | Khả năng khôi phục cert/TLS và removal plan không hứa SLA |
-| App security không suy giảm | CSRF, CORS, CSP, session, authz và cache tests đạt |
+| Valid header | Public base HTTPS responses and HTTPS redirects emit consistent STS |
+| DNS/TLS ready | All descendant hosts serve valid HTTPS with SAN-matching certs |
+| Eligibility | Current checker passes; timestamped lookup recorded |
+| Authorized submission | Domain owner and security change approval |
+| Enrollment | Program evidence confirming accepted/included |
+| Browser enforcement | Static entry verified in specific browser builds and HTTP URLs upgrade pre-network |
+| Rollback prepared | Cert/TLS recovery capability and removal plan without SLA promises |
+| App security intact | CSRF, CORS, CSP, session, authz, and cache tests pass |
 
-### 32.5. Vì sao “đổi header là xong” đặc biệt rủi ro?
+### 32.5. Why "Just Change the Header" Is Especially Risky
 
-Một số browser của user có thể đã nhận header một năm từ API host nên còn dynamic HSTS lâu ngay cả nếu team tắt writer. Nếu parent sau này được preload, thời gian phụ thuộc browser release; static list không bị xóa bởi `max-age=0`. Không thể quyết định rollback chỉ dựa trên cấu hình trong một bean `HttpSecurity`.
+Some users' browsers may already have cached a one-year header from the API host and retain dynamic HSTS even after disabling the writer. If the parent is later preloaded, removal depends on browser release cycles; static lists are unaffected by `max-age=0`. Rollback can never be decided merely inside one `HttpSecurity` bean.
 
-## 33. Bài tập thực hành
+## 33. Hands-On Exercises
 
-### Bài 1 — Header và static list
+### Exercise 1 — Header vs. Static List
 
-Một website có:
+A site emits:
 
 ```http
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-nhưng chưa từng submit tới hstspreload.org.
+yet has never submitted to hstspreload.org.
 
-**Câu hỏi:** browser mới có chắc biết static preload policy không? Browser đã ghé HTTPS site có thể học gì?
+**Question:** will a fresh browser definitely know the static preload policy? What can a browser that already visited the HTTPS site learn?
 
-**Đáp án gợi ý:** không có bằng chứng static entry. Browser đã ghé có thể học dynamic HSTS `max-age=63072000` cho host và descendants.
+**Suggested answer:** no static entry is present. A visiting browser learns dynamic HSTS `max-age=63072000` for the host and descendants.
 
-### Bài 2 — Phân biệt yêu cầu tối thiểu
+### Exercise 2 — Distinguish Minimum Requirements
 
-Kiểm tra hai headers:
+Compare two headers:
 
 ```http
 Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
 Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
 ```
 
-**Câu hỏi:** cái nào thấp hơn yêu cầu max-age tối thiểu của hstspreload.org hiện hành?
+**Question:** which one falls below hstspreload.org's current minimum `max-age`?
 
-**Đáp án:** cả hai đều **không** thấp hơn một năm. Hai năm là ví dụ thường gặp, không phải ngưỡng tối thiểu bắt buộc hiện hành.
+**Answer:** neither falls below one year. Two years is a common example, not the current mandatory minimum.
 
-### Bài 3 — Redirect hai hostname
+### Exercise 3 — Cross-Hostname Redirect
 
-`http://example.com` trả 301 tới `https://www.example.com`, còn HTTPS apex trả 301 tiếp tới www nhưng không có STS trên hop apex.
+`http://example.com` returns 301 to `https://www.example.com`, while HTTPS apex returns 301 to `www` without STS on the apex hop.
 
-**Câu hỏi:** có thể đạt checker như vậy không? Cần thay những gì?
+**Question:** will this pass the checker? What needs fixing?
 
-**Gợi ý:** HTTP→HTTPS nên cùng host ở bước đầu khi đang nghe :80; HTTPS apex redirect vẫn cần STS header của apex; www cũng cần TLS.
+**Hint:** HTTP→HTTPS should stay on the same host on the first hop when listening on :80; the HTTPS apex redirect must include the apex's STS header; `www` also needs TLS.
 
-### Bài 4 — Chrome tự nâng URL
+### Exercise 4 — Chrome Auto-Upgrades URL
 
-Một browser mới nhập `http://sample.example.com` và lập tức mở HTTPS.
+A fresh browser receives `http://sample.example.com` and opens HTTPS immediately.
 
-**Câu hỏi:** bằng chứng nào còn thiếu để kết luận static preload?
+**Question:** what evidence is still missing before concluding static preload?
 
-**Gợi ý:** static list status của browser/version, parent/TLD entries, dynamic state và HTTPS-first mode.
+**Hint:** static list status for that browser/version, parent/TLD entries, dynamic state, and HTTPS-first mode.
 
-### Bài 5 — Child đang HTTP-only
+### Exercise 5 — HTTP-Only Child
 
-Parent đã preloaded với includeSubDomains, child chưa có TLS.
+Parent is preloaded with `includeSubDomains`; child lacks TLS.
 
-**Câu hỏi:** child có thể phát `max-age=0` qua HTTP để thoát parent không?
+**Question:** can the child emit `max-age=0` over HTTP to escape the parent?
 
-**Đáp án:** không. Browser không tin STS từ HTTP và child không xóa parent/static policy. Cần khôi phục TLS cho child hoặc migration/rollout/removal theo kế hoạch.
+**Answer:** no. Browsers distrust STS over HTTP, and children cannot erase parent/static policies. Restore TLS on the child or follow planned migration/rollout/removal.
 
-### Bài 6 — Spring Security
+### Exercise 6 — Spring Security
 
-Viết Servlet bean và Reactive bean phát STS `max-age=31536000; includeSubDomains; preload`. Sau khi hai integration tests đều PASS, chọn phát biểu đúng:
+Write Servlet and Reactive beans emitting STS `max-age=31536000; includeSubDomains; preload`. After both integration tests pass, pick the true statement:
 
-- A: Cả hai domain đã được Chrome preload.
-- B: Hai app đã cấu hình phát HSTS header theo policy.
-- C: Tất cả internal subdomains có certificate đúng.
+- A: Both domains are now preloaded in Chrome.
+- B: Both apps are configured to emit the HSTS header per policy.
+- C: All internal subdomains hold valid certificates.
 
-**Đáp án:** B trong phạm vi test; A/C cần chứng cứ ngoài framework.
+**Answer:** B within test scope; A and C require evidence outside the framework.
 
-### Bài 7 — Removal khác max-age=0
+### Exercise 7 — Removal Differs from max-age=0
 
-Chủ domain bỏ `preload` nhưng giữ `max-age=31536000; includeSubDomains`, rồi gửi removal request.
+A domain owner drops `preload` while keeping `max-age=31536000; includeSubDomains`, then submits a removal request.
 
-**Câu hỏi:** một bản browser cũ còn static entry có thể tiếp tục ép HTTPS không? Dynamic policy có còn không?
+**Question:** can an older browser build with the static entry keep forcing HTTPS? Does dynamic policy remain?
 
-**Gợi ý:** có thể còn static entry. Browser nhận HTTPS response mới vẫn có dynamic HSTS theo `max-age` dương.
+**Hint:** yes, static entries can remain in older builds. Browsers receiving the updated HTTPS response also retain dynamic HSTS per positive `max-age`.
 
-### Bài 8 — Preload và CORS/CSRF
+### Exercise 8 — Preload and CORS/CSRF
 
-Một SPA được phục vụ từ `https://portal.example.com` gọi `https://api.example.com` bằng cookie-session. Parent đã preloaded. POST vẫn trả 403 khi thiếu CSRF token.
+A SPA served from `https://portal.example.com` calls `https://api.example.com` with cookie sessions. The parent is preloaded. POSTs still return 403 when missing CSRF tokens.
 
-**Câu hỏi:** sửa gì?
+**Question:** what should be fixed?
 
-**Đáp án:** kiểm tra token issuance/replay, cookie và CORS; không tắt CSRF hay preload tùy tiện.
+**Answer:** inspect token issuance/replay, cookies, and CORS; never disable CSRF or preload recklessly.
 
-### Bài 9 — Phân biệt checker và release
+### Exercise 9 — Distinguish Checker vs. Release
 
-Checker trả “pending inclusion”, nhưng bản browser trên máy test đã upgrade HTTP URL.
+The checker reports "pending inclusion," yet the test machine's browser already upgraded HTTP URLs.
 
-**Câu hỏi:** đây có phải bằng chứng browser đã có entry từ request mới không?
+**Question:** is this proof the browser already ships the new entry?
 
-**Gợi ý:** không; có thể có dynamic HSTS hoặc HTTPS-first/ancestor. Kiểm nguồn static list thực tế.
+**Hint:** no; dynamic HSTS, HTTPS-first, or an ancestor could explain it. Inspect the actual static list source.
 
-### Bài 10 — Vòng đời thay đổi domain
+### Exercise 10 — Domain Change Lifecycle
 
-Bạn có thể tạo một hostname child mới sau khi parent được preloaded. Hãy thiết kế pipeline tạo DNS → certificate → ingress route → backend → browser E2E, sao cho không có giai đoạn host public nhưng HTTPS chưa sẵn sàng.
+You may provision a new child hostname after the parent is preloaded. Design a pipeline creating DNS → certificate → ingress route → backend → browser E2E so no phase exposes a public hostname lacking ready HTTPS.
 
-**Gợi ý:** TLS provisioning và readiness phải xảy ra **trước** việc hostname/route được thông báo cho user.
+**Hint:** TLS provisioning and readiness must complete **before** announcing the hostname/route to users.
 
-### Bài 11 — Nginx và 502
+### Exercise 11 — Nginx and 502
 
-Nginx thêm STS trong application response nhưng 502 do gateway sinh không có header.
+Nginx adds STS to application responses, yet gateway-generated 502 errors omit the header.
 
-**Câu hỏi:** điều kiện preload checker/hardening có bị ảnh hưởng không? Nên sửa ở đâu?
+**Question:** does this affect preload checker/hardening compliance? Where should it be fixed?
 
-**Gợi ý:** kiểm tra response cuối và HSTS ownership ở edge; `add_header ... always`, inheritance và WAF/CDN behavior cần được kiểm thực.
+**Hint:** check final responses and edge HSTS ownership; verify `add_header ... always`, inheritance, and WAF/CDN behavior in live tests.
 
-### Bài 12 — Tình huống ưu tiên remediation
+### Exercise 12 — Remediation Priority
 
-Một preloaded host có certificate hết hạn; đội vận hành muốn yêu cầu removal ngay và chờ browser cập nhật.
+A preloaded host has an expired certificate; operations wants to request removal immediately and wait for browser updates.
 
-**Câu hỏi:** bước đầu tiên là gì?
+**Question:** what is the very first step?
 
-**Đáp án:** **khôi phục certificate/TLS hợp lệ** tại hostname bị ảnh hưởng. Removal có thể mất nhiều phiên bản browser, không giúp user đang bị outage ngay.
+**Answer:** **restore a valid certificate/TLS** on the affected hostname. Removal can take multiple browser release cycles and will not rescue users currently facing an outage.
 
-## 34. Checklist ra quyết định có đăng ký preload hay không
+## 34. Checklist for Deciding Whether to Enroll in Preload
 
-- [ ] Đã hiểu **token `preload` trong header không phải static preload entry**.
-- [ ] Đã phân biệt đủ điều kiện, submit, pending, upstream inclusion và browser release.
-- [ ] Đã đọc cảnh báo hiện hành của hstspreload.org về lợi ích/chi phí preload.
-- [ ] Có threat model chứng minh preload bổ sung giá trị so với HTTPS/dynamic HSTS/HTTPS-first.
-- [ ] Quyết định preload được chủ DNS/domain và security owner phê duyệt, không bật theo mặc định.
-- [ ] Public HTTPS certificate hợp lệ trên base domain.
-- [ ] Nếu nghe HTTP port 80, redirect sang HTTPS **cùng host** theo điều kiện chương trình.
-- [ ] HTTPS redirect response trên base domain mang STS, không chỉ trang cuối.
-- [ ] STS có `max-age >= 31536000`, `includeSubDomains` và `preload` theo checker hiện hành.
-- [ ] Không nhầm `63072000` là mức tối thiểu duy nhất.
-- [ ] Đã kiểm kê **mọi** subdomains, nested, internal, delegated, tenant và host tương lai.
-- [ ] `www` có HTTPS hợp lệ nếu DNS record tồn tại.
-- [ ] Không có HTTP-only host bị parent preload ép TLS mà chưa có kế hoạch chuyển đổi.
-- [ ] Certificate SAN/wildcard depth đúng cho host sâu nhiều cấp.
-- [ ] SNI, public HTTPS listeners, DNS routing và renewal đã kiểm thử.
-- [ ] Có TLS readiness gate khi tạo hostname mới.
-- [ ] Đã xét public suffix/TLD hoặc ancestor static entries.
-- [ ] Mỗi custom domain ngoài parent tree có TLS/HSTS policy riêng nếu cần.
-- [ ] Có một HSTS header owner trên mỗi public hostname (edge hoặc application).
-- [ ] Không có duplicate/conflicting STS giữa CDN, Nginx và Spring Security.
-- [ ] HTTPS 200/3xx/4xx/5xx responses được kiểm tra theo owner.
-- [ ] Backend sau TLS proxy hiểu external scheme đáng tin khi app sở hữu STS.
-- [ ] Proxy xóa/ghi đè `Forwarded`/`X-Forwarded-*` của client chưa tin.
-- [ ] Không có HTTPS redirect loop hoặc `Location` host/port sai.
-- [ ] Đã test Servlet `HstsHeaderWriter` và Reactive `StrictTransportSecurityServerHttpHeadersWriter` đúng version.
-- [ ] `MockMvc`/`WebTestClient` PASS chỉ được ghi là **header test**, không phải preload membership test.
-- [ ] Có test hstspreload.org checker/status trong khung quyền phù hợp.
-- [ ] Có bằng chứng browser/version cụ thể chứa static entry trước khi báo “preloaded”.
-- [ ] Browser E2E tách dynamic HSTS, static preload và HTTPS-first.
-- [ ] Test browser với profile sạch và profile đã nhận HSTS.
-- [ ] Mọi client SDK/service-to-service dùng HTTPS trực tiếp, không phụ thuộc browser preload.
-- [ ] Có kế hoạch xử lý certificate outage trước khi removal hoàn tất.
-- [ ] Đã biết removal form cần HSTS HTTPS hợp lệ **không có preload directive** theo điều kiện hiện hành.
-- [ ] Không coi `max-age=0` là công cụ xóa static preload khỏi mọi browser ngay.
-- [ ] Không hứa thời gian removal/propagation chính xác cho mọi browser.
-- [ ] Có owner theo dõi browser release/list changes sau submission hoặc removal.
-- [ ] Login form, OAuth callback, SPA API base URLs dùng HTTPS ngay từ đầu.
-- [ ] Cookie `Secure`, `HttpOnly`, `SameSite`, Domain/Path đúng theo session threat model.
-- [ ] CSRF vẫn bảo vệ unsafe cookie-session requests.
-- [ ] CORS allowlist không bị nới quá rộng chỉ vì các hosts nằm dưới cùng parent.
-- [ ] CSP và output encoding bảo vệ HTML, không lẫn với HSTS preload.
-- [ ] HTTP firewall/matchers không bị thay đổi trái policy khi sửa HTTPS.
-- [ ] Object/tenant authorization và CDN cache có negative tests.
-- [ ] Logs/trace không chứa bearer token, session ID, password, OAuth code hoặc CSRF secrets.
-- [ ] Báo cáo triển khai dùng trạng thái **cụ thể**, không ghi “Preload ON” chỉ từ header.
-
-## 35. Câu hỏi tự đánh giá
-
-**1. Gửi `preload` trong header HSTS có tự đưa domain vào Chrome static list không?**  
-Không. Nó là điều kiện/mong muốn tham gia chương trình, còn phải đủ tiêu chí, submit, được chấp thuận và phân phối qua browser builds.
-
-**2. Browser đã ghé HTTPS host có header `preload` nhưng chưa có static list entry thì sao?**  
-Browser có thể học **dynamic HSTS** theo `max-age` và `includeSubDomains`; không có bảo đảm first-visit static preload.
-
-**3. `max-age=63072000` có phải ngưỡng tối thiểu duy nhất để submit hiện nay không?**  
-Không. hstspreload.org hiện liệt kê ít nhất `31536000` giây, còn 2 năm là một ví dụ header.
-
-**4. Khi base HTTPS trả redirect sang www, STS chỉ có ở www đủ không?**  
-Không theo điều kiện đăng ký nêu tại hstspreload.org; HTTPS redirect của base phải có STS.
-
-**5. Nếu HTTP port 80 đang nghe, hướng redirect nào được chương trình yêu cầu?**  
-HTTP→HTTPS trên **cùng hostname** theo yêu cầu công khai hiện hành.
-
-**6. Parent preloaded có ép HTTPS với deep/internal subdomain không?**  
-Có khi entry bao descendants; bao gồm internal hosts mà browser có thể truy cập.
-
-**7. Child `max-age=0` có thoát parent preload không?**  
-Không. Dynamic entry của child không xóa static/ancestor entry.
-
-**8. Chỉ bỏ `preload` khỏi header có làm browser cũ quên ngay không?**  
-Không. Đó là một bước đủ điều kiện để yêu cầu removal, nhưng browser list phải cập nhật/phát hành.
-
-**9. `max-age=0` có xóa dynamic HSTS không?**  
-Có thể xóa entry động của host khi nhận qua HTTPS hợp lệ; nó không tự xóa static preload entry.
-
-**10. Vì sao website preloaded có thể không truy cập được khi chứng chỉ hết hạn?**  
-Browser bị buộc HTTPS và có thể không cho bypass certificate error; cần khôi phục TLS/cert.
-
-**11. Browser tự nâng HTTP URL có chứng minh preload không?**  
-Không; có thể do dynamic HSTS, HTTPS-first, ancestor/TLD entry hoặc policy khác.
-
-**12. Cấu hình Servlet `preload(true)` khác submit thế nào?**  
-Servlet chỉ phát text trong STS header; submission là quy trình bên ngoài do owner có thẩm quyền.
-
-**13. WebFlux `hsts(...).preload(true)` có ảnh hưởng danh sách Firefox tức thì không?**  
-Không. Response chỉ quảng bá directive; browser list update theo vendor/release.
-
-**14. Wildcard TLS `*.example.com` có đủ cho mọi descendant của parent preload không?**  
-Không. Nó thường không bao apex hoặc hostname sâu nhiều cấp.
-
-**15. Preload có làm `api.example.com` và `portal.example.com` thành cùng origin không?**  
-Không. CORS vẫn so scheme/host/port và cần allowlist phù hợp.
-
-**16. Có preload có thể bỏ cookie Secure hoặc CSRF không?**  
-Không. Transport policy không thay cookie/session/CSRF threat models.
-
-**17. Một site ở trạng thái “pending inclusion” có thể báo đã preloaded không?**  
-Không nếu không có bằng chứng static entry trên browser build liên quan.
-
-**18. Khi muốn gỡ preload, cần làm gì trước nếu một child đang lỗi TLS?**  
-Khôi phục TLS/cert và phục vụ user; removal propagation không phải biện pháp khẩn cấp.
-
-**19. Tại sao hstspreload.org hiện không khuyến nghị bật preload mặc định?**  
-Trang vận hành nêu nhiều browsers đã tự nâng HTTP navigations, lợi ích bổ sung của preload tương đối nhỏ so với HSTS, trong khi triển khai và gỡ entry có chi phí đáng kể.
-
-**20. Một bộ test PASS như thế nào mới đủ phát biểu về preload?**  
-Phải có bằng chứng **header/HTTPS public**, **program status** và **browser build/static policy + behavior**, tách khỏi dynamic HSTS/HTTPS-first.
-
-## 36. Nguồn tra cứu chính thức và phạm vi áp dụng
-
-Các tiêu chí đăng ký/gỡ preload và cách phân phối có thể đổi theo thời gian. Tài liệu này ghi nhận chính sách hiển thị trên trang chương trình tại thời điểm soạn; **trước một quyết định live cần kiểm lại trực tiếp**. Các ví dụ Servlet/WebFlux minh họa API, không tuyên bố đã biên dịch hoặc test trên project cụ thể.
-
-### 36.1. HSTS preload và trình duyệt
-
-- [HSTS Preload List Submission](https://hstspreload.org/) — tiêu chí tiếp nhận, yêu cầu HTTPS/cert, same-host redirect, STS trên HTTPS redirects, thời hạn tối thiểu và **cảnh báo không bật preload mặc định**.
-- [HSTS Preload List Removal](https://hstspreload.org/removal/) — điều kiện removal: tên miền preloaded/pending, HTTPS certificate hợp lệ, HSTS hợp lệ **không có preload directive**, và độ trễ cập nhật browser.
-- [Chromium HSTS documentation](https://chromium.googlesource.com/website/+/HEAD/site/hsts/index.md) — khái niệm dynamic HSTS so với preloaded HSTS.
-- [Chromium Security FAQ](https://chromium.googlesource.com/chromium/src/+/main/docs/security/faq.md) — browser không cam kết thời điểm cập nhật danh sách ngoài.
-- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) — syntax/preload/dynamic HSTS, certificate errors và parent policy.
-- [MDN — TLS/HTTPS guidance](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Transport_Layer_Security) — first-visit downgrade và preload.
-- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797) — semantics chuẩn của HSTS, max-age/includeSubDomains/host matching; preload list là cơ chế bổ sung.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — redirect status, methods và HTTP request semantics.
+- [ ] Understood **the `preload` token in headers is not a static preload entry**.
+- [ ] Distinguished eligibility, submission, pending, upstream inclusion, and browser release.
+- [ ] Read current hstspreload.org warnings on preload benefits vs. costs.
+- [ ] Threat model justifies preload's incremental value over HTTPS/dynamic HSTS/HTTPS-first.
+- [ ] Preload decision approved by DNS/domain and security owners, never enabled by default.
+- [ ] Valid public HTTPS certificate on the base domain.
+- [ ] If listening on HTTP port 80, redirects to HTTPS **on the same host** per program rules.
+- [ ] HTTPS redirect responses on the base domain carry STS, not just the final landing page.
+- [ ] STS has `max-age >= 31536000`, `includeSubDomains`, and `preload` per current checker.
+- [ ] Never confused `63072000` for the sole minimum threshold.
+- [ ] Inventoried **all** subdomains: nested, internal, delegated, tenant, and future hosts.
+- [ ] `www` has valid HTTPS whenever a DNS record exists.
+- [ ] No HTTP-only host is trapped by parent preload without a migration plan.
+- [ ] Certificate SANs/wildcard depth match multi-level deep hosts.
+- [ ] SNI, public HTTPS listeners, DNS routing, and renewal tested.
+- [ ] TLS readiness gate exists when provisioning new hostnames.
+- [ ] Accounted for public suffix/TLD or ancestor static entries.
+- [ ] Each custom domain outside the parent tree has its own TLS/HSTS policy as needed.
+- [ ] One HSTS header owner per public hostname (edge or application).
+- [ ] No duplicate/conflicting STS across CDN, Nginx, and Spring Security.
+- [ ] HTTPS 200/3xx/4xx/5xx responses verified per owner.
+- [ ] Backend behind TLS proxy resolves trusted external scheme when app owns STS.
+- [ ] Proxy strips/overwrites `Forwarded`/`X-Forwarded-*` from untrusted clients.
+- [ ] No HTTPS redirect loops or wrong host/port in `Location`.
+- [ ] Tested version-appropriate Servlet `HstsHeaderWriter` and Reactive `StrictTransportSecurityServerHttpHeadersWriter`.
+- [ ] `MockMvc`/`WebTestClient` PASS recorded strictly as **header test**, never preload membership.
+- [ ] Checked hstspreload.org checker/status under authorized permissions.
+- [ ] Verified static entry in specific browser builds before reporting "preloaded."
+- [ ] Browser E2E isolates dynamic HSTS, static preload, and HTTPS-first.
+- [ ] Tested browsers with both fresh profiles and HSTS-primed profiles.
+- [ ] All SDK/service-to-service clients use HTTPS directly without relying on browser preload.
+- [ ] Outage recovery plan handles certificate issues without waiting for removal.
+- [ ] Understood removal form requires valid HTTPS HSTS **without the `preload` directive** per current criteria.
+- [ ] Never treated `max-age=0` as an immediate static-preload eraser across browsers.
+- [ ] Promised no exact removal/propagation deadline across all browsers.
+- [ ] Assigned owner to monitor browser releases/list updates after submission or removal.
+- [ ] Login forms, OAuth callbacks, and SPA API base URLs use HTTPS from the start.
+- [ ] `Secure`, `HttpOnly`, `SameSite`, `Domain`/`Path` cookies match session threat model.
+- [ ] CSRF continues protecting unsafe cookie-session requests.
+- [ ] CORS allowlist is not overly broadened merely because hosts share a parent.
+- [ ] CSP and output encoding protect HTML independently of HSTS preload.
+- [ ] HTTP firewall/matchers remain intact when updating HTTPS configs.
+- [ ] Negative tests cover object/tenant authorization and CDN caching.
+- [ ] Logs/traces omit bearer tokens, session IDs, passwords, OAuth codes, and CSRF secrets.
+- [ ] Deployment reports state **concrete status**, never "Preload ON" solely from headers.
+
+## 35. Self-Assessment Questions
+
+**1. Does sending `preload` in the HSTS header automatically add a domain to Chrome's static list?**  
+No. It is a prerequisite/signal of intent; you still must meet all criteria, submit, be accepted, and wait for distribution in browser builds.
+
+**2. What happens when a browser visits an HTTPS host emitting `preload` before it enters static lists?**  
+The browser learns **dynamic HSTS** for `max-age` and `includeSubDomains`; there is no first-visit static preload guarantee yet.
+
+**3. Is `max-age=63072000` the sole minimum threshold for submission today?**  
+No. hstspreload.org currently specifies at least `31536000` seconds; 2 years is an illustrative example header.
+
+**4. When base HTTPS redirects to `www`, is STS only on `www` enough?**  
+Not under hstspreload.org submission criteria; the base HTTPS redirect response must carry STS.
+
+**5. If HTTP port 80 listens, which redirect target does the program require?**  
+HTTP→HTTPS on **the same hostname** per current published requirements.
+
+**6. Does a preloaded parent enforce HTTPS on deep or internal subdomains?**  
+Yes when the entry covers descendants, including internal hosts reachable by browsers.
+
+**7. Does child `max-age=0` escape parent preload?**  
+No. Clearing the child's dynamic entry does not remove static or ancestor entries.
+
+**8. Does simply dropping `preload` from the header make older browsers forget immediately?**  
+No. That satisfies the header prerequisite for requesting removal, yet browser lists still have to update and ship.
+
+**9. Does `max-age=0` delete dynamic HSTS?**  
+It clears the host's dynamic entry when delivered over valid HTTPS; it does not delete static preload entries.
+
+**10. Why can a preloaded site become unreachable when its certificate expires?**  
+Browsers enforce HTTPS and disallow bypassing certificate errors; TLS/certs must be restored.
+
+**11. Does a browser auto-upgrading an HTTP URL prove preload?**  
+No; it could be dynamic HSTS, HTTPS-first, an ancestor/TLD entry, or another policy.
+
+**12. How does Servlet `preload(true)` config differ from submission?**  
+Servlet only emits text in the STS header; submission is an external step performed by an authorized owner.
+
+**13. Does WebFlux `hsts(...).preload(true)` update Firefox's list immediately?**  
+No. Responses only advertise the directive; browser lists update per vendor release schedules.
+
+**14. Does wildcard TLS `*.example.com` suffice for all descendants of a preloaded parent?**  
+No. It generally covers neither the apex nor multi-level nested hostnames.
+
+**15. Does preload merge `api.example.com` and `portal.example.com` into one origin?**  
+No. CORS still checks scheme/host/port and requires an accurate allowlist.
+
+**16. Once preloaded, can you drop `Secure` cookies or CSRF?**  
+No. Transport policies do not alter cookie, session, or CSRF threat models.
+
+**17. Should a site in "pending inclusion" status be reported as preloaded?**  
+No, unless verified in a static entry on relevant browser builds.
+
+**18. During removal, what must come first if a child has broken TLS?**  
+Restore valid TLS/certs and serve users; removal propagation is not an emergency fix.
+
+**19. Why does hstspreload.org currently advise against enabling preload by default?**  
+The program notes that many browsers already auto-upgrade HTTP navigations, preload adds relatively little over HSTS alone, and both deployment and removal carry substantial operational costs.
+
+**20. What test evidence is sufficient to make a claim about preload?**  
+Evidence across **public headers/HTTPS**, **program status**, and **browser build/static policy + behavior**, isolated from dynamic HSTS and HTTPS-first.
+
+## 36. Official Reference Sources and Scope
+
+Preload submission/removal criteria and distribution mechanics can change over time. This lesson reflects policies shown on the program site at writing time; **re-verify directly before live decisions**. Servlet/WebFlux snippets illustrate APIs and are not claimed to be compiled or tested against a specific project.
+
+### 36.1. HSTS Preload and Browsers
+
+- [HSTS Preload List Submission](https://hstspreload.org/) — inclusion criteria, HTTPS/cert rules, same-host redirects, STS on HTTPS redirects, minimum lifetime, and **warning against enabling preload by default**.
+- [HSTS Preload List Removal](https://hstspreload.org/removal/) — removal criteria: preloaded/pending domain, valid HTTPS cert, valid HSTS **without the `preload` directive**, and browser update lag.
+- [Chromium HSTS documentation](https://chromium.googlesource.com/website/+/HEAD/site/hsts/index.md) — dynamic HSTS vs. preloaded HSTS concepts.
+- [Chromium Security FAQ](https://chromium.googlesource.com/chromium/src/+/main/docs/security/faq.md) — browser does not guarantee external list update timelines.
+- [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security) — syntax/preload/dynamic HSTS, certificate errors, and parent policies.
+- [MDN — TLS/HTTPS guidance](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Transport_Layer_Security) — first-visit downgrade and preload.
+- [RFC 6797 — HTTP Strict Transport Security](https://www.rfc-editor.org/rfc/rfc6797) — standard HSTS semantics, `max-age`/`includeSubDomains`/host matching; preload lists are supplementary.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) — redirect statuses, methods, and HTTP request semantics.
 
 ### 36.2. Spring Security Servlet/WebFlux
 
-- [Spring Security — Servlet Security Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) — `HttpSecurity.headers()` và HSTS.
-- [Spring Security — HstsHeaderWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/HstsHeaderWriter.html) — secure matcher, preload, duration, includeSubDomains.
+- [Spring Security — Servlet Security Response Headers](https://docs.spring.io/spring-security/reference/servlet/exploits/headers.html) — `HttpSecurity.headers()` and HSTS.
+- [Spring Security — HstsHeaderWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/header/writers/HstsHeaderWriter.html) — secure matcher, preload, duration, `includeSubDomains`.
 - [Spring Security — HeadersConfigurer.HstsConfig Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/annotation/web/configurers/HeadersConfigurer.HstsConfig.html).
 - [Spring Security — Reactive Security Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html) — `ServerHttpSecurity.headers().hsts(...)`.
 - [Spring Security — StrictTransportSecurityServerHttpHeadersWriter Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/header/StrictTransportSecurityServerHttpHeadersWriter.html).
@@ -1806,16 +1806,11 @@ Các tiêu chí đăng ký/gỡ preload và cách phân phối có thể đổi 
 - [Spring Framework — Servlet Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webmvc/filters.html#filters-forwarded-headers).
 - [Spring Framework — WebFlux Forwarded Headers](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html#webflux-filters-forwarded-headers).
 
-### 36.3. Vấn đề liên quan cần tra cứu riêng
+### 36.3. Related Topics to Check Separately
 
 - [MDN — Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie): `Secure`, `HttpOnly`, `SameSite`.
 - [MDN — Content-Security-Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Security-Policy): script/resource restrictions.
-- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): origin allowlist, preflight và credentials.
-- [OWASP HSTS Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html): triển khai HSTS có trách nhiệm.
+- [MDN — CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS): origin allowlist, preflight, and credentials.
+- [OWASP HSTS Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Strict_Transport_Security_Cheat_Sheet.html): responsible HSTS deployment.
 
-**Kết luận:** `preload` trong `Strict-Transport-Security` là **một directive được phát từ server**, không phải phép màu đưa tên miền vào static HSTS preload list. Preload thực sự đòi **domain đủ điều kiện, chủ domain submit và được tiếp nhận, dữ liệu danh sách được phân phối trong browser build, và browser áp policy khi chưa từng ghé site**. Trước khi lựa chọn, phải cân nhắc cảnh báo của chương trình chính thức: **dynamic HSTS được khuyến nghị, nhưng preloading không nên bật mặc định** khi lợi ích bổ sung không tương xứng rủi ro gỡ chậm và áp HTTPS bắt buộc cho mọi subdomain. Spring Security Servlet/WebFlux và edge có thể giúp tạo **header đúng**, còn **browser membership, first-visit behavior, TLS/certificate readiness, removal propagation** phải được kiểm chứng độc lập. Dù preload thành công, hệ thống vẫn phải duy trì CSRF, CORS, CSP, HTTP firewall, cookie/session, HTTPS trust và object-level authorization.
-
-
-
-
-
+**Conclusion:** `preload` in `Strict-Transport-Security` is **a server-emitted directive**, not magic that inserts your domain into static HSTS preload lists. True preload requires **domain eligibility, owner submission and acceptance, list distribution inside browser builds, and browsers enforcing the policy before ever visiting the site**. Before choosing it, weigh the official program's warning: **dynamic HSTS is recommended, yet preloading should not be enabled by default** where modest incremental benefit does not justify slow removal and mandatory HTTPS across every subdomain. Spring Security Servlet/WebFlux and the edge can emit **the right header**, while **browser membership, first-visit behavior, TLS/certificate readiness, and removal propagation** must be verified independently. Even when preloaded, systems must still enforce CSRF, CORS, CSP, HTTP firewall, cookies/sessions, HTTPS trust, and object-level authorization.

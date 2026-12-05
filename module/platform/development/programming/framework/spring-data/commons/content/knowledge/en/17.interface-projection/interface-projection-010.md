@@ -1,86 +1,86 @@
-# Kiểm chứng dữ liệu thực sự được tải ở store
+# Verifying what data is actually loaded at the store
 
-Một interface chỉ có hai getter chưa chứng minh database chỉ trả về hai trường. Một response JSON nhỏ cũng chưa chứng minh ứng dụng không tải cả entity, document lớn hoặc các quan hệ liên quan trước khi tạo response.
+An interface with only two getters does not prove the database returns only two fields. Nor does a small JSON response prove the application did not load an entire entity, large document, or related associations before building that response.
 
-Trong Spring Data Commons, interface projection cung cấp hợp đồng nhìn vào một phần dữ liệu. Module của từng kho dữ liệu quyết định cách lấy dữ liệu và tạo đối tượng projection. Muốn xác nhận hiệu quả, phải quan sát truy vấn, kết quả truyền về, cách ánh xạ và các truy vấn phát sinh trong toàn bộ quá trình sử dụng projection.
+In Spring Data Commons, an interface projection provides a contract for viewing a subset of data. Each datastore module decides how to fetch data and construct projection objects. To verify efficiency, you must inspect the executed queries, returned payloads, mapping behavior, and any additional queries triggered throughout the full lifecycle of using the projection.
 
-Bài học này hướng dẫn thiết kế phép kiểm chứng cho projection. Các đoạn cấu hình và mã là ví dụ để áp dụng trong dự án tương ứng, không phải báo cáo một phép đo đã được thực hiện.
+This lesson shows how to design verification for projections. Configuration snippets and code examples are intended for application in your project, not reports of measurements already run.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách dữ liệu ứng dụng nhìn thấy khỏi dữ liệu store thực sự truy xuất và trả về.
-- Kiểm tra select list hoặc field projection thay vì suy từ getter.
-- So sánh closed projection, open projection và projection lồng nhau bằng bằng chứng thực thi.
-- Nhận biết ảnh hưởng của cache, lazy loading, serialization và ánh xạ alias.
-- Lập một phép kiểm chứng có thể lặp lại trên module và driver đang dùng.
+- Separate the data visible to the application from the data the store actually retrieves and returns.
+- Inspect the select list or field projection instead of guessing from getters.
+- Compare closed projections, open projections, and nested projections using execution evidence.
+- Recognize the effects of caching, lazy loading, serialization, and alias mapping.
+- Build a repeatable verification process for the module and driver in use.
 
-## 1. “Được tải” có nhiều tầng ý nghĩa
+## 1. "Loaded" has multiple layers of meaning
 
-Trước khi kết luận projection có tối ưu hay không, phải xác định đang nói đến tầng nào.
+Before concluding whether a projection is optimal, specify which layer you are talking about.
 
-| Tầng quan sát | Câu hỏi cần trả lời | Bằng chứng phù hợp |
+| Observation layer | Question to answer | Appropriate evidence |
 |---|---|---|
-| Hợp đồng Java | Projection cho phép gọi getter nào? | Interface, kiểu trả về repository |
-| Lệnh gửi store | Query yêu cầu cột, field, quan hệ nào? | SQL, command, query options |
-| Kết quả store trả về | Những giá trị nào đi từ server về driver? | Result metadata, command projection, quan sát driver khi cần |
-| Ánh xạ trong ứng dụng | Hạ tầng tạo tuple, entity, document hay proxy nào? | Mapping, thống kê provider, quan sát đối tượng trong ngữ cảnh |
-| Sử dụng kết quả | Đọc getter hoặc serialize có tải thêm không? | Truy vấn và tín hiệu quan sát ở từng pha |
-| Công việc vật lý của store | Store đọc bao nhiêu page, document hoặc mục index? | Kế hoạch thực thi và số liệu của store |
+| Java contract | Which getters does the projection allow calling? | Interface, repository return type |
+| Command sent to store | Which columns, fields, or associations does the query request? | SQL, command, query options |
+| Data returned by store | Which values travel from server to driver? | Result metadata, command projection, driver inspection if needed |
+| Application mapping | Does infrastructure instantiate tuples, entities, documents, or proxies? | Mapping, provider statistics, inspecting objects in context |
+| Result usage | Does reading getters or serializing trigger extra loads? | Queries and observational signals per phase |
+| Physical store work | How many pages, documents, or index entries does the store read? | Execution plans and store-level metrics |
 
-Ví dụ, SQL chỉ chọn `id` và `display_name` có thể chứng minh select list nhỏ. Nó chưa chứng minh engine chỉ đọc hai giá trị từ thiết bị lưu trữ: kho lưu theo hàng có thể vẫn phải đọc các page chứa toàn bộ hàng.
+For example, SQL selecting only `id` and `display_name` proves a small select list. It does not prove the storage engine read only two values from disk: a row-oriented store may still read pages containing whole rows.
 
-Ngược lại, việc storage engine đọc một page rộng không có nghĩa mọi cột trên page được truyền về ứng dụng. Giảm dữ liệu trả về và giảm I/O vật lý là hai mục tiêu liên quan nhưng cần bằng chứng riêng.
+Conversely, a storage engine reading a wide page does not mean every column on that page was sent over the wire to the application. Reducing returned payload and reducing physical I/O are related goals that require separate evidence.
 
-Không dùng một phép đo để thay thế mọi tầng còn lại. Số truy vấn ít chưa chứng minh số cột ít; JSON nhỏ chưa chứng minh ít dữ liệu được tải.
+Never substitute one measurement for all other layers. Few queries do not prove few columns; small JSON does not prove little data was loaded.
 
-## 2. Viết kỳ vọng trước khi quan sát
+## 2. State expectations before observing
 
-Giả sử hệ thống có khách hàng với các thuộc tính:
+Suppose a system has customers with the following properties:
 
-| Thuộc tính | Vai trò trong ví dụ |
+| Property | Role in example |
 |---|---|
-| `id` | Định danh |
-| `tenantId` | Phạm vi lọc |
-| `displayName` | Tên cần hiển thị |
-| `email` | Dữ liệu không cần ở danh sách này |
-| `profileText` | Nội dung có thể lớn |
-| `address` | Quan hệ hoặc cấu trúc lồng nhau, tùy store |
+| `id` | Identifier |
+| `tenantId` | Filter scope |
+| `displayName` | Name to display |
+| `email` | Data not needed on this list |
+| `profileText` | Content that may be large |
+| `address` | Association or nested structure, depending on store |
 
-Màn hình danh sách chỉ cần `id` và `displayName`. Một kỳ vọng kiểm chứng rõ ràng là:
+The list screen needs only `id` and `displayName`. A clear verification expectation is:
 
 ```text
-Đúng khách hàng của tenant đã chọn
-+ thứ tự kết quả xác định
-+ truy vấn nội dung chỉ yêu cầu các trường cần thiết theo mapping
-+ không tải profileText chỉ để tạo projection
-+ không phát sinh truy vấn quan hệ ngoài dự kiến khi đọc/serialize
+Only customers of the selected tenant
++ deterministic result order
++ content query requests only the required fields per mapping
++ profileText is not loaded just to build the projection
++ no unexpected association queries occur during reading/serialization
 ```
 
-Đây là kỳ vọng để đối chiếu với thực tế, chưa phải một bảo đảm tự động của Commons.
+This is an expectation to compare against reality, not an automatic guarantee provided by Commons.
 
-### 2.1. Bộ dữ liệu nên làm lộ việc tải thừa
+### 2.1. Test data should expose over-fetching
 
-Một bộ dữ liệu kiểm chứng nhỏ nhưng có chủ đích có thể gồm:
+A small, purposeful test dataset can include:
 
-- Khách hàng có `profileText` dài và có giá trị nhận biết rõ.
-- Nhiều khách hàng để nhận diện số truy vấn tăng theo số kết quả.
-- Khách hàng không có địa chỉ và khách hàng có địa chỉ đầy đủ.
-- Trường tùy chọn có null, và với document store có trường bị thiếu nếu mapping cho phép.
-- Hai tenant có dữ liệu khác nhau để kiểm tra bộ lọc.
+- Customers with a long, easily recognizable `profileText` value.
+- Multiple customers so query counts scaling with result count become visible.
+- Customers without an address and customers with a full address.
+- Nullable optional fields, and for document stores, omitted fields if the mapping allows it.
+- Two tenants with distinct data to verify filtering.
 
-Nếu mọi trường không cần thiết đều rỗng hoặc rất nhỏ, một phép đo bộ nhớ hay kích thước phản hồi dễ che mất vấn đề. Dù vậy, không cần tạo tập dữ liệu khổng lồ chỉ để xác nhận select list có chứa một cột hay không.
+If all unneeded fields are null or tiny, memory or response-size measurements easily mask problems. Even so, you do not need a massive dataset merely to check whether a select list includes an extra column.
 
-### 2.2. Ghi môi trường cùng với kết quả
+### 2.2. Record the environment alongside results
 
-Kết quả cần gắn với module Spring Data, phiên bản, provider/driver, kiểu query, mapping, fetch plan, cấu hình cache và dữ liệu thử.
+Results must be tied to the Spring Data module, version, provider/driver, query type, mapping, fetch plan, cache settings, and test data.
 
-Cùng một interface có thể được xử lý khác nhau giữa JPA, MongoDB hoặc custom repository. Không suy rộng kết luận của một module sang mọi kho dữ liệu chỉ vì cùng dùng `Repository` và interface projection.
+The exact same interface can be handled differently across JPA, MongoDB, or a custom repository. Do not extrapolate one module's conclusion to every datastore simply because both use `Repository` and interface projections.
 
-## 3. Bắt đầu bằng closed projection đơn giản
+## 3. Start with a simple closed projection
 
-### 3.1. Interface chỉ có các accessor cần thiết
+### 3.1. Interface containing only required accessors
 
-Ví dụ trong Spring Data JPA, giả sử `Customer` là entity đã được ánh xạ:
+Example in Spring Data JPA, assuming `Customer` is a mapped entity:
 
 ```java
 public interface CustomerSummary {
@@ -89,7 +89,7 @@ public interface CustomerSummary {
 }
 ```
 
-Repository dùng một derived query riêng:
+Repository using a dedicated derived query:
 
 ```java
 import java.util.List;
@@ -104,15 +104,15 @@ public interface CustomerRepository
 }
 ```
 
-`CustomerSummary` là closed projection khi các accessor tương ứng với thuộc tính domain và không có biểu thức mở cần truy cập tùy ý vào target.
+`CustomerSummary` is a closed projection when its accessors correspond to domain properties and there are no open expressions requiring arbitrary access to the target.
 
-Trong module có khả năng tối ưu trường hợp này, hạ tầng có thể dùng thông tin projection để giảm dữ liệu cần chọn. Chính query sinh ra mới xác nhận điều đó đã xảy ra.
+In a module capable of optimizing this case, the infrastructure can use projection metadata to reduce selected data. Only the generated query confirms that this actually happened.
 
-Tên phương thức riêng cũng giúp phân biệt truy vấn projection với phương thức CRUD cơ sở. Không mặc định việc khai báo lại một phương thức CRUD với ý định “trả projection” sẽ làm mọi module chuyển nó thành projection query; cần tôn trọng chữ ký và cơ chế phương thức cơ sở của module.
+A separate method name also distinguishes the projection query from base CRUD methods. Do not assume redeclaring a CRUD method with the intent to "return a projection" will make every module turn it into a projection query; respect the module's base-method signatures and mechanics.
 
-### 3.2. Đối chiếu SQL, không chỉ đối chiếu kiểu trả về
+### 3.2. Check the SQL, not just the return type
 
-Một SQL mong đợi có thể có dạng:
+An expected SQL statement might look like:
 
 ```sql
 SELECT c.id, c.display_name
@@ -122,22 +122,22 @@ ORDER BY c.id ASC
 LIMIT ?;
 ```
 
-Đây là SQL minh họa; alias, tên cột và cú pháp giới hạn phụ thuộc mapping và dialect.
+This is illustrative SQL; aliases, column names, and limit syntax depend on mapping and dialect.
 
-Khi kiểm tra, ghi nhận:
+When inspecting, note:
 
-- Select list có `profile_text`, `email` hoặc cột ngoài dự kiến không?
-- Có join vào bảng địa chỉ hoặc bảng khác không?
-- Có thêm truy vấn nội dung, đếm hoặc truy vấn quan hệ không?
-- Có phải SQL quan sát được thuộc đúng lời gọi repository đang thử không?
+- Does the select list contain `profile_text`, `email`, or unexpected columns?
+- Is there a join to the address table or other tables?
+- Are there extra content queries, count queries, or association queries?
+- Does the observed SQL genuinely correspond to the repository call under test?
 
-Các cột dùng trong `WHERE` hoặc `ORDER BY` không nhất thiết phải được trả về như cột kết quả. Vì vậy, thấy `tenant_id` trong SQL chưa đủ để nói nó đã được tải vào projection; cần xem nó nằm ở select list hay chỉ ở điều kiện lọc.
+Columns used in `WHERE` or `ORDER BY` do not have to be returned as result columns. Therefore, seeing `tenant_id` in the SQL is not enough to say it was loaded into the projection; check whether it is in the select list or solely in the filter predicate.
 
-Một số query cần chọn thêm trường cho định danh, sort hoặc cơ chế tiếp tục. Nếu có trường bổ sung, phải xác định lý do và hỗ trợ của module, thay vì chỉ so số getter với số cột rồi đánh dấu sai.
+Some queries need to select extra fields for identity, sorting, or continuation mechanisms. If extra fields appear, determine the reason and module support rather than blindly counting getters vs. columns and marking it wrong.
 
-### 3.3. Có getter đúng chưa chắc có giá trị đúng
+### 3.3. Having the right getters does not guarantee the right values
 
-Ngoài số trường, cần xác minh giá trị:
+In addition to field count, verify values:
 
 ```java
 List<CustomerSummary> summaries = repository
@@ -150,15 +150,15 @@ for (CustomerSummary summary : summaries) {
 }
 ```
 
-`consume` là thao tác kiểm tra hoặc xử lý của ứng dụng. Cần đọc getter thực sự trong phạm vi quan sát, vì một proxy có thể trì hoãn một phần hành vi đến lúc gọi accessor.
+`consume` represents your application's check or processing step. Actually invoke the getters within the observation window, because a proxy can defer part of its behavior until accessor invocation.
 
-Nếu một getter trả null dù dữ liệu nguồn có giá trị, có thể là lỗi alias, tên thuộc tính hoặc mapping kiểu. Null không chứng minh store đã không đọc cột đó. Ngược lại, giá trị getter đúng cũng chưa chứng minh không có cột thừa trong query.
+If a getter returns null even though the source data has a value, the issue may be an alias, property name, or type-mapping mismatch. Null does not prove the store skipped reading that column. Conversely, getting valid getter values does not prove there are no extra columns in the query.
 
-## 4. Quan sát JPA theo từng pha
+## 4. Observing JPA phase by phase
 
-### 4.1. Bật công cụ phù hợp với provider
+### 4.1. Enable provider-appropriate tooling
 
-Ví dụ với Hibernate có hỗ trợ các category và thuộc tính bên dưới:
+Example for Hibernate supporting the categories and properties below:
 
 ```yaml
 spring:
@@ -174,30 +174,30 @@ logging:
     org.hibernate.orm.jdbc.bind: TRACE
 ```
 
-Cấu hình này là ví dụ provider-specific. Nếu dự án dùng provider hoặc phiên bản khác, cần dùng category tương ứng. Không có một logger do Spring Data Commons cung cấp để chứng minh mọi loại store chỉ tải đúng các getter của projection.
+This configuration is a provider-specific example. If your project uses another provider or version, use the corresponding categories. There is no single logger provided by Spring Data Commons to prove every store type loads only a projection's getters.
 
-SQL giúp xem select list; bind logging giúp liên hệ tham số với truy vấn. Giá trị bind không cho biết đầy đủ dữ liệu trả về và không cần được ghi lại nếu chỉ đang kiểm tra danh sách cột.
+SQL lets you inspect the select list; bind logging helps correlate parameters with queries. Bind values do not show the full returned data and do not need to be logged if you are only checking column lists.
 
-Cần biết nguồn log là SQL do provider sinh, SQL đi qua datasource hay số liệu từ server. Mỗi nguồn phản ánh một đoạn khác nhau của đường đi; các logger trùng nhau có thể in cùng một câu lệnh nhiều lần.
+Know whether a log source represents SQL generated by the provider, SQL passing through the datasource, or server-side metrics. Each source reflects a different segment of the pipeline; overlapping loggers can print the same statement multiple times.
 
-### 4.2. Tách truy vấn khỏi việc đọc và serialize
+### 4.2. Separate querying from reading and serialization
 
-Một lần kiểm chứng nên chia thành:
+A verification run should be divided into phases:
 
 ```text
-Pha A: gọi repository
-Pha B: đọc các getter mà nghiệp vụ sử dụng
-Pha C: tạo DTO hoặc serialize đúng đường đi của ứng dụng
-Pha D: đối chiếu query, entity load và dữ liệu quan sát được
+Phase A: invoke repository
+Phase B: read the getters used by business logic
+Phase C: construct DTO or serialize along the application's real path
+Phase D: reconcile queries, entity loads, and observed data
 ```
 
-Nếu pha A có một query nhưng pha B phát sinh thêm 20 query địa chỉ, kết luận “projection chỉ chạy một query” là thiếu phạm vi.
+If Phase A has one query while Phase B triggers 20 additional address queries, concluding "the projection runs only one query" is incomplete in scope.
 
-Nếu chỉ serialize sau khi transaction đã kết thúc, có thể xuất hiện lỗi lazy loading thay vì query bổ sung. Nếu tầng web giữ persistence context lâu hơn, serialization lại có thể tải thêm dữ liệu. Cả hai đều là hành vi cần ghi nhận, không phải lý do để bỏ qua pha serialize.
+If serialization runs only after the transaction ends, lazy-loading exceptions may occur instead of extra queries. If the web layer keeps the persistence context open longer, serialization may load additional data. Both are behaviors to record, not reasons to skip the serialization phase.
 
-### 4.3. Thống kê Hibernate là bằng chứng bổ trợ
+### 4.3. Hibernate statistics as supporting evidence
 
-Ví dụ quan sát thống kê trong một môi trường kiểm chứng có kiểm soát:
+Example observing statistics in a controlled test environment:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -224,36 +224,36 @@ long statementsAfterGetters = statistics.getPrepareStatementCount();
 long entitiesAfterGetters = statistics.getEntityLoadCount();
 ```
 
-Đoạn mã giả định `entityManagerFactory`, `repository`, `tenantId` và `consume` đã có trong ngữ cảnh kiểm chứng. Các số liệu phải được đọc cùng SQL và giá trị getter, không dùng riêng lẻ để suy toàn bộ hành vi.
+This snippet assumes `entityManagerFactory`, `repository`, `tenantId`, and `consume` exist in the verification context. Numbers must be read alongside SQL and getter values, never in isolation to infer full behavior.
 
-Lưu ý khi diễn giải:
+Notes on interpretation:
 
-- Thống kê thường thuộc phạm vi SessionFactory, nên hoạt động đồng thời có thể làm nhiễu phép đo.
-- Số prepared statement không phải số byte mạng hay số page vật lý được đọc.
-- `entityLoadCount` bằng 0 không chứng minh không có dữ liệu được trả về; query scalar/tuple vẫn có kết quả.
-- Entity load ít không chứng minh query không chọn cột lớn.
-- Provider khác có công cụ và chỉ số khác; đây không phải API thống kê chung của Commons.
+- Statistics are usually scoped to the `SessionFactory`, so concurrent activity can skew counts.
+- Prepared statement count is not network bytes or physical pages read.
+- `entityLoadCount` of 0 does not prove no data was returned; scalar/tuple queries still return results.
+- Low entity load counts do not prove the query omitted wide columns.
+- Other providers have different tools and metrics; this is not a generic Commons statistics API.
 
-### 4.4. Kiểm soát cache và dữ liệu chuẩn bị
+### 4.4. Control caching and fixture setup
 
-Một lần thử sau khi vừa tải toàn bộ entity có thể dùng lại dữ liệu trong persistence context hoặc cache. Khi đó, “không thấy query” không chứng minh projection đã tạo một truy vấn tối ưu.
+A test run right after loading full entities may reuse data in the persistence context or caches. In that case, "seeing no queries" does not prove the projection produced an optimal query.
 
-Một quy trình rõ ràng là:
+A clean procedure is:
 
-1. Chuẩn bị và lưu fixture trước pha đo.
-2. Hoàn tất hoặc flush các thay đổi cần thiết theo thiết kế thử nghiệm.
-3. Dùng persistence context mới hoặc clear context ở ranh giới phù hợp.
-4. Xác định trạng thái cache tầng hai và query cache nếu được bật.
-5. Bắt đầu ghi nhận truy vấn và reset số liệu quan sát.
-6. Gọi đúng một đường đọc rồi tiêu thụ kết quả.
+1. Prepare and persist test fixtures before the measurement phase.
+2. Complete or flush any necessary changes per the test design.
+3. Use a fresh persistence context or clear the context at an appropriate boundary.
+4. Establish the state of second-level cache and query cache if enabled.
+5. Start capturing queries and reset observation counters.
+6. Execute strictly one read path and consume the results.
 
-`clear()` của persistence context không đồng nghĩa xóa cache tầng hai, cũng không làm cache database trở nên lạnh. Khi đo hiệu năng, cần báo trạng thái cache riêng; khi kiểm tra select list, chỉ cần bảo đảm đã quan sát đúng query cần kiểm tra.
+Calling `clear()` on a persistence context does not clear second-level caches, nor does it make database buffer caches cold. When benchmarking performance, report cache state separately; when verifying select lists, simply ensure you capture the exact query under test.
 
-Không để SQL ghi fixture, chạy migration hoặc query nền lẫn vào số truy vấn của projection.
+Do not let fixture-insert SQL, migrations, or background queries leak into the projection's query count.
 
-## 5. Các biến thể cần kiểm chứng riêng
+## 5. Variants requiring separate verification
 
-### 5.1. Default method dựa trên các accessor đã khai báo
+### 5.1. Default methods based on declared accessors
 
 ```java
 public interface CustomerSummary {
@@ -267,11 +267,11 @@ public interface CustomerSummary {
 }
 ```
 
-Default method này chỉ tính từ dữ liệu accessor đã có. Trong cơ chế hỗ trợ closed projection, nó không tự đòi thêm `email` hoặc `profileText` từ target.
+This default method computes solely from already-declared accessors. In mechanisms supporting closed projections, it does not itself request `email` or `profileText` from the target.
 
-Dù vậy, vẫn cần kiểm tra query và đường serialization thực tế. Việc thêm một getter mới trong tương lai có thể thay đổi hợp đồng dữ liệu mà hạ tầng sử dụng.
+Still, verify the actual query and serialization path. Adding another getter in the future can alter the data contract used by the infrastructure.
 
-### 5.2. Open projection dùng biểu thức
+### 5.2. Open projections using expressions
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -284,13 +284,13 @@ public interface CustomerLabel {
 }
 ```
 
-Ở đây, `getLabel()` cần dữ liệu từ target thông qua biểu thức. Hạ tầng không thể chỉ suy mọi nhu cầu dữ liệu từ tên getter như với closed projection đơn giản.
+Here, `getLabel()` needs data from `target` via an expression. The infrastructure cannot infer all data needs purely from getter names as with simple closed projections.
 
-Không kỳ vọng cùng khả năng giảm trường chỉ vì interface vẫn có ít phương thức. Module có thể cần target đầy đủ hơn; biểu thức gọi bean khác cũng có thể thực hiện thêm công việc khi getter được gọi.
+Do not expect the same field-reduction capability merely because the interface still has few methods. The module may need a fuller target; expressions calling other beans can also perform extra work when getters are invoked.
 
-Cần quan sát cả query đầu tiên lẫn thời điểm đọc `getLabel()`. Một giá trị nhãn được tạo đúng chỉ chứng minh biểu thức có đủ dữ liệu, chưa chứng minh dữ liệu được tải tối thiểu.
+Observe both the initial query and when `getLabel()` is read. A correctly formed label only proves the expression had enough data; it does not prove minimal data was loaded.
 
-### 5.3. Projection lồng nhau và join
+### 5.3. Nested projections and joins
 
 ```java
 public interface CustomerWithAddress {
@@ -304,31 +304,31 @@ public interface CustomerWithAddress {
 }
 ```
 
-Người đọc có thể kỳ vọng chỉ có ba cột khách hàng và một cột thành phố. Với JPA, một thuộc tính lồng nhau có thể dẫn đến join và materialize dữ liệu của quan hệ rộng hơn dự kiến. Trong cách truy cập khác, getter có thể kích hoạt tải quan hệ riêng.
+Readers might expect only three customer columns and one city column. In JPA, a nested property can trigger joins and materialize more of the associated data than expected. In other access paths, the getter can trigger a separate association load.
 
-Do đó, cần kiểm tra:
+Therefore, check:
 
-- Join nào xuất hiện trong SQL?
-- Select list của bảng liên quan gồm những cột nào?
-- Đọc `getAddress().getCity()` có phát sinh query mới không?
-- Quan hệ null được biểu diễn ra sao?
-- Nếu mở rộng sang collection, số query hoặc số hàng kết quả tăng như thế nào?
+- Which joins appear in the SQL?
+- Which columns appear in the select list for joined tables?
+- Does reading `getAddress().getCity()` issue a new query?
+- How are null associations represented?
+- If expanded to a collection, how do query counts or result row counts scale?
 
-Không mặc định nested projection tương đương một truy vấn chọn đúng từng field lá trong mọi store. Mapping của association trong JPA và embedded document trong MongoDB có cơ chế khác nhau.
+Never assume a nested projection equals a query selecting strictly leaf fields in every store. Association mapping in JPA and embedded documents in MongoDB operate under different mechanics.
 
-### 5.4. Fetch plan và query tự khai báo
+### 5.4. Fetch plans and explicitly declared queries
 
-Entity graph, eager association, fetch join, query native hoặc custom repository có thể thay đổi dữ liệu được lấy. Một projection được sử dụng ở cuối không tự xóa những yêu cầu tải dữ liệu đã được query hoặc code trước đó áp đặt.
+Entity graphs, eager associations, fetch joins, native queries, or custom repositories can change what data is fetched. A projection applied at the end does not erase data-loading instructions imposed earlier by the query or code.
 
-Nếu custom repository tải entity rồi mới gọi projection factory, số getter của proxy chỉ giới hạn giao diện nhìn thấy; việc tải entity đã diễn ra. Tương tự, tải `List<Customer>` đầy đủ rồi map sang DTO không chứng minh truy vấn ban đầu đã giảm cột.
+If a custom repository loads entities and then calls a projection factory, the proxy's getter count only limits the visible interface; entity loading already happened. Similarly, loading a full `List<Customer>` and mapping to a DTO does not prove the initial query narrowed columns.
 
-## 6. Kiểm chứng field projection trong MongoDB
+## 6. Verifying field projection in MongoDB
 
-### 6.1. Tách interface projection khỏi field projection gửi server
+### 6.1. Separate interface projections from server-side field projections
 
-Một interface có thể được tạo từ một document đầy đủ hoặc từ một kết quả đã được server giới hạn field. Hai trường hợp có thể cho cùng giá trị getter nhưng khác lượng dữ liệu truyền và ánh xạ.
+An interface can be backed by a full document or by a server-projected result. Both can yield identical getter values while transferring and mapping very different amounts of data.
 
-Ví dụ độc lập với mapping MongoDB, giả sử `CustomerDocument` có id kiểu `String`:
+Standalone MongoDB mapping example, assuming `CustomerDocument` has a `String` ID:
 
 ```java
 public interface CustomerDocumentSummary {
@@ -337,7 +337,7 @@ public interface CustomerDocumentSummary {
 }
 ```
 
-Một query khai báo tường minh các field:
+A query explicitly declaring fields:
 
 ```java
 import java.util.List;
@@ -355,273 +355,273 @@ public interface CustomerDocumentRepository
 }
 ```
 
-Đoạn mã tập trung minh họa trường trả về, không phải một API đã thiết kế đầy đủ cho số lượng dữ liệu lớn. Giới hạn, sort và cách đọc nhiều kết quả phải được bổ sung theo nhu cầu thực tế.
+This snippet focuses on illustrating returned fields, not a complete API designed for large datasets. Limits, sorting, and multi-result pagination must be added according to real needs.
 
-Trong ví dụ, `_id` được khai báo tường minh và mapping cần chuyển nó sang thuộc tính id. Nếu domain đổi tên field bằng mapping, command ở server có thể dùng tên khác với tên accessor Java.
+In the example, `_id` is explicitly specified and mapping translates it to the `id` property. If the domain renames fields via mapping annotations, the server command may use different field names from the Java accessor names.
 
-### 6.2. Quan sát command thực tế
+### 6.2. Inspect the actual command
 
-Có thể dùng logging phù hợp của module hoặc command monitoring của MongoDB driver để xác định:
+You can use appropriate module logging or MongoDB driver command monitoring to verify:
 
 ```text
-filter:     tenantId bằng giá trị đang thử
-projection: _id và displayName được chọn
-sort:       nếu query có yêu cầu thứ tự
-limit:      nếu query có giới hạn
+filter:     tenantId equals the test value
+projection: _id and displayName are selected
+sort:       if the query requests ordering
+limit:      if the query specifies a limit
 ```
 
-Đừng chỉ xem query filter: phần quyết định trường trả về nằm trong projection hoặc các stage tương ứng của aggregation.
+Do not look solely at the query filter: what determines returned fields sits in the projection or corresponding aggregation stages.
 
-Nếu dùng aggregation, cần đọc pipeline thực tế. Một `$project` ở cuối có thể làm nhỏ kết quả trả về, nhưng các stage trước vẫn có thể đọc, join hoặc xử lý nhiều dữ liệu. Cần kiểm tra stage như `$lookup` và vị trí của chúng nếu đang đánh giá tổng công việc.
+If using aggregation, inspect the full pipeline. A `$project` at the end can shrink the returned payload, yet earlier stages may still read, join, or process large amounts of data. Check stages like `$lookup` and their placement when evaluating total work.
 
-Đối với trường hợp không khai báo `fields` tường minh mà dựa vào khả năng suy ra projection của module, càng cần quan sát command để biết module có thực sự giảm field ở server hay chỉ tạo proxy sau khi đọc document.
+When you do not specify `fields` explicitly and rely on the module's ability to infer a projection, inspecting the command is even more critical to tell whether the module trimmed fields on the server or merely wrapped a full document in a proxy.
 
-### 6.3. Phân biệt field được trả về với document được đọc
+### 6.3. Distinguish returned fields from read documents
 
-Một projection server-side có thể giảm kích thước BSON trả về và chi phí giải mã. Nó không bảo đảm storage engine không đọc document đầy đủ bên trong.
+A server-side projection can reduce returned BSON payload and decoding overhead. It does not guarantee the storage engine avoided reading full documents internally.
 
-Để đánh giá công việc của MongoDB, có thể xem kế hoạch và thống kê thực thi của query tương đương, gồm các thông tin như:
+To evaluate MongoDB's work, examine the execution plan and stats for the equivalent query, including:
 
-- Số document trả về.
-- Số document được xem xét.
-- Số mục index được xem xét.
-- Có phải đọc document ngoài index hay không.
-- Index có bao phủ được filter, thứ tự và field trả về trong trường hợp cụ thể không.
+- Documents returned.
+- Documents examined.
+- Index keys examined.
+- Whether non-index document fetches (`FETCH`) are required.
+- Whether an index covers the filter, sort, and returned fields in that specific case.
 
-Khi dựng query phục vụ giải thích kế hoạch, giữ tương đương filter, projection, sort và limit. Một query chỉ cùng filter nhưng thiếu projection không thay thế được phép kiểm chứng đang làm.
+When constructing a query for plan explanation, match filter, projection, sort, and limit identically. A query with the same filter but missing the projection does not substitute for the verification you are running.
 
-`explain` giúp hiểu kế hoạch và công việc; command của lời gọi repository giúp xác nhận query thực sự được gửi. Cần dùng chúng bổ sung cho nhau.
+`explain` illuminates the plan and work; driver commands from the repository call confirm what query was actually sent. Use both together.
 
-### 6.4. Batch của driver không tự là N+1
+### 6.4. Driver batches are not N+1 by themselves
 
-Đọc một cursor có thể gồm lệnh ban đầu và các lần lấy thêm batch, chẳng hạn `getMore`. Không nên đếm mỗi batch là một truy vấn quan hệ N+1.
+Reading a cursor can involve an initial command and subsequent batch fetches such as `getMore`. Do not count each batch as an N+1 association query.
 
-Ngược lại, nếu đọc từng kết quả lại phát sinh một query khác để lấy đối tượng tham chiếu, cần tách các query đó khỏi việc lấy batch của cùng cursor.
+Conversely, if reading each item fires another query to fetch a referenced object, separate those queries from batch fetches of the same cursor.
 
-Nhận diện loại command và mục đích của nó quan trọng hơn việc chỉ cộng số dòng log.
+Identifying command types and their purpose matters far more than simply counting log lines.
 
-## 7. Query tự khai báo, alias và module reactive
+## 7. Explicitly declared queries, aliases, and reactive modules
 
-### 7.1. Query có select list tường minh vẫn cần kiểm tra mapping
+### 7.1. Queries with explicit select lists still require mapping checks
 
-Với JPQL hoặc native SQL, phải đối chiếu ba thứ:
+With JPQL or native SQL, align three things:
 
 ```text
-Biểu thức được chọn
-    → alias/metadata kết quả
-    → accessor của projection
+Selected expression
+    → output alias / result metadata
+    → projection accessor
 ```
 
-Ví dụ, một accessor `getDisplayName()` cần được mapping đúng với thuộc tính hoặc alias mà module dùng. Cột `display_name` được database trả về không tự bảo đảm mọi driver và query path đều ánh xạ nó sang cùng một alias Java.
+For instance, a `getDisplayName()` accessor must map properly to the property or alias used by the module. A `display_name` column returned by the database does not guarantee every driver and query path maps it to the same Java alias.
 
-Nếu getter bị null hoặc sai kiểu, kiểm tra tên alias, quy tắc chữ hoa/thường, chuyển đổi kiểu và dữ liệu thực tế. Không kết luận rằng lỗi đó chứng minh projection đã loại cột khỏi truy vấn.
+If a getter returns null or the wrong type, check alias names, case rules, type conversions, and actual data. Do not conclude the error proves the projection excluded the column from the query.
 
-Đồng thời, một query `SELECT *` vẫn có thể được ánh xạ thành interface ít getter. Interface nhỏ không làm select list tường minh rộng trở nên hẹp một cách tự động.
+At the same time, a `SELECT *` query can still be mapped to an interface with few getters. A small interface does not make an explicitly wide select list narrow itself automatically.
 
-### 7.2. Không dùng entity làm bước trung gian mà bỏ qua chi phí
+### 7.2. Do not treat entities as a hidden middle step and ignore the cost
 
-So sánh hai đường đi:
+Compare two paths:
 
 ```text
-Đường A:
-store chọn các giá trị cần thiết
-  → tuple/document giới hạn
+Path A:
+store selects only required values
+  → narrow tuple/document
   → interface projection
 
-Đường B:
-store trả entity/document đầy đủ
-  → ứng dụng tạo projection hoặc DTO
+Path B:
+store returns full entity/document
+  → application builds projection or DTO
 ```
 
-Cả hai có thể cho cùng response. Khi mục tiêu là giảm tải ở store, cần nhận biết đang chạy đường nào.
+Both can produce the exact same response. When the goal is reducing load at the store, identify which path is actually running.
 
-Một projection factory được gọi bằng tay có thể hữu ích để tạo một view trong ứng dụng. Nó không chứng minh đã có pushdown xuống query. Tương tự, annotation serialization chỉ điều khiển dữ liệu xuất ra theo cơ chế serializer, không tự thay đổi query trước đó.
+A manually invoked projection factory can be useful for building an in-application view. It does not prove query pushdown occurred. Similarly, serialization annotations only control output formatting at the serializer; they do not alter the preceding query.
 
-### 7.3. Reactive repository cần được tiêu thụ trong phạm vi quan sát
+### 7.3. Reactive repositories must be consumed within the observation window
 
-Với module reactive, việc tạo publisher thông thường chưa đồng nghĩa query đã thực thi. Nếu chỉ gọi repository rồi dừng thu thập log trước subscription, có thể kết luận nhầm rằng query không cần dữ liệu.
+With reactive modules, merely creating a publisher does not mean the query has executed. If you call the repository and stop capturing logs before subscribing, you might mistakenly conclude the query needed no data.
 
-Một phép kiểm chứng cần:
+A verification run needs to:
 
-1. Chuẩn bị môi trường và bắt đầu ghi nhận.
-2. Tạo và đăng ký publisher theo cơ chế phù hợp.
-3. Tiêu thụ các giá trị/getter cần kiểm tra.
-4. Chờ hoàn tất hoặc lỗi trong phạm vi kiểm chứng.
-5. Sau đó mới tổng hợp command, mapping và truy vấn phát sinh.
+1. Prepare the environment and begin capturing.
+2. Create and subscribe to the publisher using the appropriate mechanism.
+3. Consume the values and getters being verified.
+4. Wait for completion or error within the test scope.
+5. Only then aggregate commands, mappings, and triggered queries.
 
-Không thêm `block()` vào đường chạy production chỉ để có log thuận tiện. Công cụ kiểm chứng có thể sở hữu subscription, còn code ứng dụng cần giữ mô hình thực thi của nó.
+Do not insert `block()` into production paths just for convenient logging. Verification harnesses can own the subscription, while application code preserves its reactive execution model.
 
-Nếu subscriber hủy sớm sau vài phần tử, số liệu chỉ phản ánh phần đã thực thi cùng khả năng buffer/prefetch. Không dùng nó để khẳng định toàn bộ nguồn sẽ luôn tải cùng lượng dữ liệu.
+If a subscriber cancels early after a few items, metrics reflect only what executed plus buffering/prefetch behavior. Never use an early-cancelled run to claim the full source always loads the same amount of data.
 
-## 8. Lập ma trận kiểm chứng thay vì thử một trường hợp
+## 8. Build a verification matrix instead of testing a single case
 
-Một ma trận hữu ích có thể bắt đầu như sau:
+A useful matrix can start like this:
 
-| Trường hợp | Nội dung cần quan sát | Kết luận chỉ đưa ra sau khi có bằng chứng |
+| Case | What to observe | Conclusion allowed only after evidence |
 |---|---|---|
-| Closed projection với scalar getter | Select list/field projection, giá trị getter | Có giảm trường ở query path này không |
-| Default method dùng accessor sẵn có | Query trước và sau gọi default method | Có thêm dữ liệu hoặc query không |
-| Open projection với biểu thức | Target cần thiết, truy vấn khi đọc getter | Tối ưu trường có còn như closed projection không |
-| Nested projection | Join, cột/document lồng nhau, query phụ | Quan hệ được tải rộng đến đâu |
-| Query native hoặc tự khai báo | Select list, alias và kiểu dữ liệu | Kết quả ánh xạ có đúng không |
-| Custom projection factory | Nguồn target trước khi tạo proxy | Projection diễn ra trước hay sau khi tải đầy đủ |
-| Cache lạnh/ấm theo định nghĩa thử nghiệm | Query thực sự chạy và cache được dùng | Bằng chứng có bị cache che khuất không |
-| Serialize theo đường ứng dụng | Getter được gọi và query phát sinh | Response nhỏ có đi cùng truy xuất gọn không |
+| Closed projection with scalar getters | Select list / field projection, getter values | Whether fields are narrowed on this query path |
+| Default method using existing accessors | Queries before and after invoking default method | Whether extra data or queries occur |
+| Open projection with expression | Required target, queries when reading getter | Whether field optimization matches closed projection |
+| Nested projection | Joins, nested columns/documents, extra queries | How broadly associations are loaded |
+| Native or explicitly declared query | Select list, aliases, and data types | Whether result mapping is accurate |
+| Custom projection factory | Target source prior to proxy creation | Whether projection happens before or after full loading |
+| Cold/warm cache per test definition | Actually executed queries and cache hits | Whether evidence is obscured by caching |
+| Serialization along application path | Invoked getters and triggered queries | Whether small response pairs with lean retrieval |
 
-Không cần chạy mọi ô cho mọi thay đổi nhỏ. Chọn những biến thể có mặt trong đường đọc đang đánh giá, rồi ghi rõ phần chưa được kiểm chứng.
+You do not need to run every cell for every tiny change. Pick the variants present in the read path being evaluated, and note clearly what remains unverified.
 
-### 8.1. Tránh thay nhiều yếu tố cùng lúc
+### 8.1. Avoid changing multiple variables at once
 
-Nếu muốn đánh giá ảnh hưởng của projection, nên giữ tương đương:
+To isolate the impact of a projection, keep equivalent:
 
-- Bộ lọc và tham số.
-- Thứ tự và giới hạn.
-- Dữ liệu nguồn.
-- Fetch plan, index và cấu hình quan trọng.
-- Trạng thái cache theo kịch bản đã chọn.
-- Công việc xử lý sau khi nhận kết quả.
+- Filters and parameters.
+- Ordering and limits.
+- Source data.
+- Fetch plans, indexes, and key settings.
+- Cache state matching the chosen scenario.
+- Post-query processing work.
 
-Nếu một bên đọc 50 khách hàng còn bên kia đọc 5.000 khách hàng, khác biệt thời gian không chỉ đến từ projection. Nếu một bên serialize cả quan hệ còn bên kia chỉ đọc id, cần báo rõ sự khác biệt về đường tiêu thụ.
+If one side reads 50 customers and the other reads 5,000, timing differences do not come solely from projections. If one side serializes full associations while the other reads only IDs, report the difference in consumption path clearly.
 
-### 8.2. Tách count query và query phụ
+### 8.2. Separate count queries and secondary queries
 
-Một phương thức trả `Page<Projection>` có thể cần query đếm. Điều đó khác với tải thừa một trường lớn trong query nội dung và cũng khác N+1 do quan hệ.
+A method returning `Page<Projection>` may need a count query. That is different from over-fetching a large field in the content query, and also different from association N+1 queries.
 
-Khi báo số truy vấn, nên phân loại:
+When reporting query counts, categorize them:
 
 ```text
-Query nội dung
-Query đếm nếu có
-Query nạp quan hệ
-Query hoặc command lấy batch
-Hoạt động ngoài phạm vi phép thử
+Content query
+Count query (if present)
+Association-loading queries
+Batch-fetching queries or commands
+Out-of-scope background activity
 ```
 
-Không áp một kỳ vọng “phải đúng một query” cho mọi loại store, kiểu trả về và mapping. Chọn kỳ vọng theo hợp đồng, rồi kiểm tra đúng phần công việc cần ngăn tăng ngoài dự kiến.
+Do not impose a rigid "must be exactly one query" expectation across every store type, return type, and mapping. Set expectations based on the contract, then verify the exact work you want to prevent from growing unexpectedly.
 
-## 9. Từ bằng chứng đến kết luận
+## 9. From evidence to conclusion
 
-### 9.1. Mẫu ghi nhận một lần kiểm chứng
+### 9.1. Template for recording a verification run
 
 ```text
-Repository và phương thức:
-Module/provider/driver và phiên bản:
-Loại projection:
-Dữ liệu, filter, sort, limit:
-Trạng thái cache và transaction:
+Repository and method:
+Module/provider/driver and version:
+Projection type:
+Data, filter, sort, limit:
+Cache and transaction state:
 
-Pha gọi repository:
-  Query/command nội dung:
-  Select list hoặc field projection:
-  Query phụ và lý do:
+Repository call phase:
+  Content query/command:
+  Select list or field projection:
+  Secondary queries and reasons:
 
-Pha đọc getter:
-  Getter đã gọi:
-  Query phát sinh:
-  Giá trị/mapping có đúng không:
+Getter reading phase:
+  Getters invoked:
+  Triggered queries:
+  Were values/mappings accurate:
 
-Pha serialize hoặc tạo DTO:
-  Đường xử lý đã dùng:
-  Query phát sinh:
+Serialization or DTO-building phase:
+  Processing path used:
+  Triggered queries:
 
-Kế hoạch và công việc của store nếu đã đo:
-Kết luận trong phạm vi đã quan sát:
-Những điều chưa được chứng minh:
+Store plan and work if measured:
+Conclusion within observed scope:
+What has not been proven:
 ```
 
-Mẫu này giúp phân biệt bằng chứng thực thi với suy luận từ code. Không cần lưu toàn bộ dữ liệu trả về nếu mục tiêu chỉ là xác định trường, số query và mapping.
+This template separates execution evidence from code-reading assumptions. You do not need to store full returned payloads if the goal is solely verifying fields, query counts, and mapping.
 
-### 9.2. Các kết luận có phạm vi rõ ràng
+### 9.2. Well-scoped conclusions
 
-Một kết luận phù hợp có thể là:
+An appropriate conclusion might read:
 
-> Với derived query và mapping đang dùng, query nội dung chỉ chọn id và tên hiển thị. Việc đọc hai getter và serialize đường đã thử không phát sinh query quan hệ. Chưa có số liệu để kết luận về I/O vật lý của storage engine.
+> With the derived query and mapping in use, the content query selects only `id` and display name. Reading the two getters and serializing along the tested path triggered no association queries. No metrics were collected to draw conclusions about physical storage-engine I/O.
 
-Một kết luận khác có thể là:
+Another conclusion might read:
 
-> Interface trả đúng hai giá trị, nhưng query thực tế vẫn chọn cột profile lớn. Projection hiện chỉ làm nhỏ giao diện ứng dụng trong đường đọc này; cần thay query path hoặc cơ chế được module hỗ trợ nếu muốn giảm dữ liệu trả từ store.
+> The interface returns the two expected values, yet the actual query still selects the large `profile` column. In this read path, the projection currently only narrows the application interface; switching the query path or using a module-supported mechanism is required to reduce data returned by the store.
 
-Đây là các mẫu cách diễn đạt, không phải kết quả đã đo cho những đoạn code trong bài.
+These are phrasing examples, not measured outputs from the snippets in this lesson.
 
-Tránh kết luận “projection không tải entity ở mọi nơi” chỉ từ một trường hợp closed projection. Open projection, nested projection, query tự khai báo và custom repository có thể đi theo đường khác.
+Avoid claiming "projections never load entities anywhere" from a single closed-projection case. Open projections, nested projections, custom queries, and custom repositories can behave differently.
 
-### 9.3. Phân biệt đúng dữ liệu với nhanh hơn
+### 9.3. Distinguish accurate data from faster execution
 
-Một query chọn ít trường hơn có thể giảm payload và chi phí ánh xạ. Thời gian tổng vẫn có thể bị chi phối bởi lọc, sort, join, mạng hoặc công việc khác.
+A query selecting fewer fields can reduce payload and mapping overhead. Total runtime can still be dominated by filtering, sorting, joins, networking, or other work.
 
-Ngược lại, một query nhanh hơn trong một lần thử chưa chứng minh giảm field. Cache hoặc kế hoạch truy vấn khác có thể tạo ra khác biệt đó.
+Conversely, a query running faster in one test run does not prove fewer fields were selected. Caching or a different query plan can explain that difference.
 
-Nếu mục tiêu là hiệu năng, đo riêng độ trễ, số byte hoặc kích thước kết quả khi quan sát được, bộ nhớ, entity load và công việc store. Giữ bằng chứng về trường đã chọn để giải thích nguyên nhân thay vì chỉ báo một con số thời gian.
+If performance is the goal, measure latency, byte/payload size where observable, memory, entity loads, and store work separately. Keep field-selection evidence to explain the cause rather than reporting a single timing figure.
 
-## 10. Chẩn đoán những dấu hiệu dễ gây hiểu nhầm
+## 10. Diagnosing misleading signals
 
-| Dấu hiệu | Chưa thể kết luận | Hướng kiểm tra |
+| Signal | What cannot be concluded yet | Where to check |
 |---|---|---|
-| JSON không có `profileText` | Store không tải profile | Select list/field projection và query phụ |
-| Getter trả null | Cột đã được loại khỏi query | Alias, mapping, kiểu dữ liệu, giá trị nguồn |
-| Không có SQL mới | Projection không cần truy vấn | Cache, subscription, phạm vi logger và context |
-| Chỉ có một SQL | Query chỉ lấy ít dữ liệu | Số cột, số hàng, join và độ rộng kết quả |
-| Không có entity load | Không có dữ liệu được tải | Tuple/scalar/document và kết quả trả về |
-| Có nhiều command | Chắc chắn N+1 | Phân biệt query phụ, count và cursor batch |
-| Interface chỉ có nested city | Store chỉ lấy field city | Join hoặc projection của cấu trúc lồng nhau |
-| Query có `tenant_id` | Tenant id được trả về | Phân biệt SELECT với WHERE/ORDER BY |
-| Truy vấn nhanh ở fixture nhỏ | Projection đã tối ưu ở quy mô thật | Kế hoạch, dữ liệu lớn và chi phí ánh xạ |
-| Không thấy query lúc tạo Flux | Không cần truy cập store | Subscription và thời điểm hoàn tất |
+| JSON lacks `profileText` | Store did not load `profile` | Select list / field projection and secondary queries |
+| Getter returns null | Column was omitted from query | Aliases, mapping, data types, source values |
+| No new SQL appeared | Projection required no query | Caching, subscription, logger scope, and context |
+| Only one SQL statement ran | Query fetched little data | Column count, row count, joins, and result width |
+| Zero entity loads | No data was loaded | Tuple/scalar/document counts and returned results |
+| Multiple commands ran | Definitely N+1 | Distinguish secondary queries, count queries, and cursor batches |
+| Interface has only nested `city` | Store fetched only the `city` field | Joins or projection of nested structures |
+| Query contains `tenant_id` | `tenant_id` was returned | Distinguish `SELECT` from `WHERE`/`ORDER BY` |
+| Query is fast on small fixture | Projection is optimal at real scale | Execution plans, large data, and mapping cost |
+| No query seen when creating `Flux` | Store access not needed | Subscription and completion timing |
 
-Projection giúp thiết kế shape dữ liệu. Nó không thay thế bộ lọc phạm vi, phân quyền hoặc chính sách truy cập dữ liệu ở đường repository. Khi chỉnh query để giảm trường, vẫn phải giữ nguyên điều kiện nghiệp vụ cần thiết.
+Projections help shape data. They do not replace scope filters, authorization, or data-access policies at the repository path. When tuning a query to fetch fewer fields, preserve all required business conditions.
 
-## 11. Duy trì kiểm chứng khi code thay đổi
+## 11. Maintaining verification as code changes
 
-Sau khi đã hiểu query path, có thể thêm kiểm chứng hồi quy có mục tiêu trong dự án tương ứng. Những điều đáng giữ là:
+Once you understand a query path, you can add targeted regression checks in the project. Worth guarding:
 
-- Getter trả đúng giá trị với dữ liệu đặc trưng.
-- Query nội dung không chọn cột lớn ngoài hợp đồng ở đường đã kiểm chứng.
-- Đọc hoặc serialize không tạo số query quan hệ tăng ngoài dự kiến.
-- Alias và chuyển đổi kiểu tiếp tục đúng với query tự khai báo.
-- Nested projection và trường null được xử lý theo hợp đồng đã chọn.
+- Getters return right values for representative data.
+- Content queries do not select large out-of-contract columns on verified paths.
+- Reading or serialization does not trigger unexpected growth in association queries.
+- Aliases and type conversions continue working on explicitly declared queries.
+- Nested projections and null fields follow the chosen contract.
 
-Tránh so sánh nguyên văn toàn bộ SQL có alias do provider sinh chỉ để bảo vệ hai cột cần thiết. Alias, khoảng trắng hoặc cú pháp giới hạn có thể đổi mà hành vi không đổi. Phép kiểm tra nên tập trung vào điều quan trọng đối với đường đọc, dùng công cụ capture/quan sát phù hợp với store.
+Avoid brittle literal comparisons of full provider-generated SQL with generated aliases just to guard two columns. Aliases, whitespace, or limit syntax can change without altering behavior. Checks should focus on what matters for the read path, using capture/inspection tools suited to your store.
 
-Những thay đổi cần xem lại bằng chứng gồm thêm getter, thêm `@Value`, thêm nested projection, sửa fetch plan, đổi loại query hoặc nâng cấp module/provider. Đây là các thay đổi có thể làm khác query path, không chỉ khác giao diện Java.
+Changes that require re-checking evidence include adding getters, adding `@Value`, adding nested projections, editing fetch plans, changing query types, or upgrading modules/providers. These changes can alter the query path, not merely the Java interface.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercises
 
-### Bài tập 1: Hai getter nhưng SQL rộng
+### Exercise 1: Two getters, wide SQL
 
-`CustomerSummary` chỉ có id và tên. SQL lại chọn cả email và profile lớn, còn JSON chỉ có hai trường. Điều gì đã được chứng minh?
+`CustomerSummary` has only `id` and name. The SQL selects `email` and the large `profile` too, while JSON shows only two fields. What has been proven?
 
-**Gợi ý lời giải:** Response được giới hạn và getter có thể đúng, nhưng truy vấn chưa giảm cột như kỳ vọng. Cần xem projection được tạo từ entity đầy đủ, open projection hay custom query/path nào đang được dùng.
+**Solution hint:** The response is narrowed and getters may be right, but the query has not reduced columns as expected. Check whether the projection was created from a full entity, an open projection, or a custom query/path.
 
-### Bài tập 2: Một query trước khi đọc getter
+### Exercise 2: One query before reading getters
 
-Một phép thử đếm được một query ngay sau lời gọi repository. Khi serializer chạy, mỗi khách hàng lại có thêm một query địa chỉ. Báo cáo ban đầu thiếu gì?
+A test counts one query right after the repository call. When the serializer runs, each customer triggers an extra address query. What was missing from the initial report?
 
-**Gợi ý lời giải:** Phạm vi quan sát chưa bao gồm tiêu thụ projection. Cần ghi nhận query ở pha getter và serialize, rồi phân tích nested projection, lazy association hoặc biểu thức liên quan.
+**Solution hint:** The observation scope omitted projection consumption. Capture queries during getter and serialization phases, then inspect nested projections, lazy associations, or related expressions.
 
-### Bài tập 3: MongoDB chỉ trả hai field
+### Exercise 3: MongoDB returns only two fields
 
-Command có projection `_id` và `displayName`. Có thể kết luận storage engine không đọc document đầy đủ không?
+The command has projection `_id` and `displayName`. Can we conclude the storage engine did not read full documents?
 
-**Gợi ý lời giải:** Chưa. Command giúp xác nhận field được yêu cầu trả về. Công việc vật lý cần xem kế hoạch và thống kê thực thi, nhất là việc có cần fetch document ngoài index hay không.
+**Solution hint:** Not yet. The command confirms which fields were requested back. Physical work requires checking the execution plan and stats, especially whether non-index document fetches occurred.
 
-### Bài tập 4: Getter bị null trong native query
+### Exercise 4: Null getter in a native query
 
-Database có tên hiển thị nhưng projection trả null. Một người cho rằng đó là bằng chứng cột không được tải. Cần kiểm tra gì?
+The database has a display name, yet the projection returns null. Someone claims that proves the column was not fetched. What should be checked?
 
-**Gợi ý lời giải:** Kiểm tra select list trước, sau đó alias, quy tắc tên/case, kiểu dữ liệu và cách module ánh xạ accessor. Null do mapping không tương đương việc database không chọn cột.
+**Solution hint:** Check the select list first, then aliases, naming/casing rules, data types, and how the module maps accessors. Null caused by mapping is not equivalent to the database omitting the column.
 
-### Bài tập 5: Cache che mất query
+### Exercise 5: Cache hides the query
 
-Trước khi đo projection, test vừa tải toàn bộ khách hàng trong cùng persistence context. Không thấy SQL mới. Có thể kết luận projection không gây tải dữ liệu không?
+Before measuring the projection, the test just loaded all customers in the same persistence context. No new SQL appears. Can we conclude the projection triggers no data loading?
 
-**Gợi ý lời giải:** Không. Dữ liệu có thể đã có sẵn. Cần tách fixture, dùng context/cache theo kịch bản rõ ràng và quan sát một lần thực thi phù hợp trước khi kết luận về query sinh ra.
+**Solution hint:** No. Data may already be cached in context. Separate fixtures, configure context/cache under an explicit scenario, and observe a clean execution before drawing conclusions about generated queries.
 
-## 13. Những điều cần ghi nhớ
+## 13. Key takeaways
 
-- Interface ít getter là hợp đồng nhìn dữ liệu, chưa phải bằng chứng store chỉ trả ít field.
-- Kiểm chứng theo các tầng: query, dữ liệu trả về, mapping, sử dụng getter/serialize và công việc vật lý của store.
-- Closed projection tạo cơ hội tối ưu trong module hỗ trợ; query thực tế xác nhận cơ hội đó có được sử dụng không.
-- Open projection, nested projection, fetch plan và custom repository cần được kiểm tra riêng.
-- Cache, query đếm, cursor batch và hoạt động nền có thể làm sai cách đọc số liệu nếu không phân loại.
-- Query ít cột, payload nhỏ, entity load thấp và I/O vật lý thấp là những kết luận khác nhau.
-- Gắn kết luận với module, phiên bản, mapping và đường tiêu thụ đã thử; không suy rộng một kết quả cho mọi store.
+- An interface with few getters is a data-view contract, not proof the store returns few fields.
+- Verify across layers: query, returned data, mapping, getter/serialization usage, and physical store work.
+- Closed projections create optimization opportunities in supporting modules; actual queries confirm whether that opportunity was used.
+- Open projections, nested projections, fetch plans, and custom repositories require separate verification.
+- Caching, count queries, cursor batches, and background activity can distort metrics if not categorized.
+- Fewer queried columns, smaller payloads, fewer entity loads, and lower physical I/O are distinct conclusions.
+- Tie conclusions to the tested module, version, mapping, and consumption path; do not generalize one result across all stores.

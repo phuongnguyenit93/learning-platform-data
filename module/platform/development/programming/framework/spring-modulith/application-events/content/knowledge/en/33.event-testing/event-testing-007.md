@@ -1,62 +1,62 @@
-# Kiểm thử idempotency
+# Testing Idempotency
 
-Trong hệ thống hướng sự kiện, cùng một message có thể được giao nhiều lần. Producer có thể gửi lại sau khi không nhận được xác nhận; broker có thể redeliver khi consumer mất kết nối trước khi ack; Event Publication Registry có thể phục hồi publication chưa hoàn tất; một thao tác replay cũng có thể phát lại event cũ. Vì vậy, listener cần xử lý an toàn khi nhận cùng một sự kiện nhiều lần.
+In an event-driven system, the same message can be delivered multiple times. A producer may resend after failing to receive an acknowledgement; a broker may redeliver when a consumer disconnects before acking; the Event Publication Registry may recover incomplete publications; or a replay operation may re-emit older events. Therefore, listeners must handle receiving the same event multiple times safely.
 
-**Idempotency** là thuộc tính bảo đảm một thao tác có cùng kết quả nghiệp vụ khi được thực hiện lặp lại với cùng định danh hoặc cùng yêu cầu. Trong Spring Modulith, kiểm thử idempotency phải xác minh rằng event được giao lại không tạo thêm reservation, payment, notification, audit record hoặc chuyển trạng thái lặp ngoài ý muốn.
+**Idempotency** is the property ensuring an operation produces the same business outcome when executed repeatedly with the same identifier or the same request. In Spring Modulith, idempotency testing must verify that redelivered events do not create extra reservations, payments, notifications, audit records, or repeated state transitions unintentionally.
 
-Kiểm thử cần tập trung vào kết quả đã lưu và tác động thực tế. Việc xác minh listener được gọi một lần trong unit test không chứng minh hệ thống idempotent, vì duplicate có thể xuất hiện qua transaction retry, concurrency, restart hoặc broker redelivery.
+Tests should focus on persisted outcomes and real side effects. Verifying that a listener was called once in a unit test does not prove the system is idempotent, because duplicates can arise from transaction retries, concurrency, restarts, or broker redeliveries.
 
-## 1. Idempotency bảo vệ điều gì?
+## 1. What does idempotency protect?
 
-Giả sử module Orders phát `OrderPlaced` và module Inventory nhận event để giữ hàng. Nếu listener giữ hàng thành công nhưng consumer mất kết nối trước khi acknowledgement được broker ghi nhận, message có thể được giao lại. Nếu listener giữ hàng lần thứ hai mà không kiểm tra duplicate, tồn kho có thể bị trừ hai lần.
+Suppose the Orders module emits `OrderPlaced` and the Inventory module listens to reserve stock. If the listener reserves stock successfully but the consumer disconnects before the broker records the acknowledgement, the message may be redelivered. If the listener reserves stock a second time without checking for duplicates, inventory could be deducted twice.
 
-Một luồng khác có thể xảy ra với publisher: broker đã nhận message nhưng ứng dụng bị timeout trước khi ghi nhận publish thành công. Publisher retry có thể gửi cùng event thêm lần nữa. Ở phía consumer, event ID cần được dùng để nhận diện cùng một sự kiện nghiệp vụ qua các lần gửi.
+Another scenario can occur on the publisher side: the broker received the message, yet the application timed out before recording a successful publish. A publisher retry may send the same event again. On the consumer side, the event ID must be used to recognize the same business event across deliveries.
 
-Idempotency giúp bảo vệ:
+Idempotency helps protect:
 
-- Số dư, tồn kho, reservation và các invariant tài chính.
-- Trạng thái aggregate/process khi listener nhận event lặp.
-- Các lệnh gửi email, thông báo, thanh toán hoặc tạo shipment.
-- Read model, projection, audit record và dữ liệu tổng hợp.
-- Luồng phục hồi publication sau restart hoặc replay từ DLQ.
+- Balances, inventory counts, reservations, and financial invariants.
+- Aggregate/process state when listeners receive duplicate events.
+- Commands that send emails, notifications, payments, or create shipments.
+- Read models, projections, audit records, and aggregated metrics.
+- Publication recovery flows after restarts or DLQ replays.
 
-Idempotency không có nghĩa là bỏ qua mọi message có payload giống nhau. Hai event khác nhau có thể mang dữ liệu giống hệt nhưng đại diện cho hai hành động hợp lệ. Khóa chống trùng phải phản ánh danh tính của một lần phát sinh nghiệp vụ, không chỉ so sánh nội dung JSON.
+Idempotency does not mean ignoring every message with an identical payload. Two distinct events may carry identical data yet represent two valid actions. The deduplication key must reflect the identity of a single business occurrence rather than merely comparing JSON content.
 
-## 2. Phân biệt event ID, command ID và business key
+## 2. Distinguishing event ID, command ID, and business key
 
-Một thiết kế kiểm thử tốt bắt đầu bằng việc xác định định danh nào được dùng để chống trùng.
+Good test design starts by identifying which identifier is used for deduplication.
 
-| Định danh | Mục đích | Ví dụ |
+| Identifier | Purpose | Example |
 |---|---|---|
-| `eventId` | Nhận diện một event cụ thể qua retry/replay | Một `InventoryReserved` có UUID ổn định |
-| `commandId` | Nhận diện một yêu cầu xử lý để participant không thực hiện lặp | Một `ReserveInventoryCommand` |
-| `processId` | Nhận diện một lần chạy quy trình/Saga | Quy trình fulfillment của một đơn hàng |
-| `businessKey` | Định danh đối tượng nghiệp vụ | `orderId`, `paymentId` |
-| `correlationId` | Liên kết nhiều message cùng một luồng | Chuỗi xử lý của một request |
+| `eventId` | Identifies a specific event across retries/replays | An `InventoryReserved` with a stable UUID |
+| `commandId` | Identifies a processing request so a participant does not repeat it | A `ReserveInventoryCommand` |
+| `processId` | Identifies a single workflow/Saga execution | The fulfillment workflow for an order |
+| `businessKey` | Identifies a business entity | `orderId`, `paymentId` |
+| `correlationId` | Links multiple messages in the same flow | The processing chain of a single request |
 
-Không dùng `correlationId` làm khóa dedup nếu một correlation có thể chứa nhiều event hợp lệ. Không dùng `orderId` làm khóa duy nhất nếu một đơn hàng có thể phát nhiều event `OrderUpdated` hợp lệ. Với consumer, cặp `(consumerName, eventId)` thường là một khóa phù hợp. Nếu event ID chỉ duy nhất trong phạm vi tenant, cần đưa tenant vào khóa.
+Do not use `correlationId` as a deduplication key if one correlation can span multiple valid events. Do not use `orderId` as the sole key if an order can emit multiple valid `OrderUpdated` events. For a consumer, the pair `(consumerName, eventId)` is usually an appropriate key. If event IDs are unique only within a tenant, include the tenant in the key.
 
-Một event được retry phải giữ nguyên `eventId`. Nếu mỗi lần retry tạo UUID mới, consumer sẽ coi đó là event mới và không thể nhận diện duplicate. Ngược lại, nếu hai hành động nghiệp vụ độc lập vô tình dùng chung event ID, một hành động có thể bị bỏ qua.
+A retried event must keep the same `eventId`. If every retry generates a new UUID, consumers treat it as a new event and cannot detect duplicates. Conversely, if two independent business actions accidentally share an event ID, one action may be skipped.
 
-## 3. Phân biệt idempotency và exactly-once
+## 3. Distinguishing idempotency from exactly-once
 
-Message broker và application event infrastructure thường cung cấp các cơ chế giao nhận có thể phát lại. Kafka producer idempotence, RabbitMQ acknowledgement, transaction của broker và Event Publication Registry giải quyết những phần khác nhau của luồng.
+Message brokers and application event infrastructure often provide delivery mechanisms that can replay messages. Kafka producer idempotence, RabbitMQ acknowledgements, broker transactions, and the Event Publication Registry address different parts of the pipeline.
 
-Không nên suy luận rằng listener chỉ chạy một lần vì producer đã bật idempotence hoặc publication đã được đánh dấu hoàn tất. Một consumer có thể commit database rồi mất kết nối trước ack; publisher có thể không nhận được confirm dù broker đã nhận message; worker có thể phục hồi publication sau khi ứng dụng restart.
+Do not infer that a listener runs only once because the producer enabled idempotence or a publication was marked complete. A consumer can commit its database and disconnect before acking; a publisher can miss a confirmation even though the broker accepted the message; a worker can recover a publication after an application restart.
 
-Một thiết kế thực tế thường hướng tới **at-least-once delivery kết hợp idempotent processing**:
+A practical design usually aims for **at-least-once delivery combined with idempotent processing**:
 
-1. Hệ thống lưu event hoặc publication đủ bền vững để có thể thử lại.
-2. Consumer nhận message và kiểm tra event ID.
-3. Inbox/dedup record và thay đổi nghiệp vụ được commit cùng transaction.
-4. Nếu message được giao lại, consumer nhận ra event đã xử lý và không lặp tác động.
-5. Consumer chỉ ack sau khi xử lý hoặc xác nhận duplicate đã được xử lý an toàn.
+1. The system persists events or publications durably enough to allow retries.
+2. The consumer receives a message and inspects the event ID.
+3. The Inbox/dedup record and business changes commit in the same transaction.
+4. If the message is redelivered, the consumer recognizes the event as already processed and does not repeat side effects.
+5. The consumer acknowledges only after processing or confirming a duplicate was handled safely.
 
-Exactly-once end-to-end qua database, broker và dịch vụ ngoài là một bảo đảm rất mạnh, không tự xuất hiện chỉ nhờ một cờ cấu hình. Idempotency tạo ra hiệu quả nghiệp vụ một lần trong phạm vi được thiết kế và kiểm thử.
+End-to-end exactly-once across databases, brokers, and external services is a very strong guarantee that does not appear automatically from a single configuration flag. Idempotency achieves a once-only business effect within the scope designed and tested.
 
-## 4. Mô hình Inbox để chống xử lý trùng
+## 4. The Inbox pattern to prevent duplicate processing
 
-Inbox là nơi consumer lưu các event ID đã được xử lý. Một schema minh họa:
+An Inbox is where a consumer stores processed event IDs. An illustrative schema:
 
 ```sql
 CREATE TABLE processed_event (
@@ -67,29 +67,29 @@ CREATE TABLE processed_event (
 );
 ```
 
-Khóa chính bảo đảm một consumer chỉ ghi nhận một lần cho một event ID. Nếu ID chỉ duy nhất trong tenant scope, có thể thêm `tenant_id` vào khóa chính. Tên consumer cần ổn định qua deploy; đổi tên consumer có thể làm mất tác dụng dedup đối với dữ liệu đã xử lý nếu bảng Inbox được dùng chung.
+The primary key guarantees a consumer records an event ID only once. If IDs are unique only within a tenant scope, add `tenant_id` to the primary key. Consumer names must remain stable across deployments; renaming a consumer can break deduplication for already-processed data if the Inbox table is shared.
 
-Điểm quan trọng là ghi Inbox và thay đổi dữ liệu nghiệp vụ trong cùng transaction database. Nếu ghi Inbox commit trước rồi cập nhật nghiệp vụ thất bại, lần giao lại sẽ bị bỏ qua dù tác động chưa hoàn tất. Nếu cập nhật nghiệp vụ commit trước rồi ghi Inbox thất bại, lần giao lại có thể lặp tác động.
+The critical point is writing the Inbox record and mutating business data in the same database transaction. If the Inbox write commits first and the business update fails, redelivery will skip the event even though the business effect never completed. If the business update commits first and the Inbox write fails, redelivery may repeat the side effect.
 
-Một luồng xử lý khái quát:
+A high-level flow:
 
 ```mermaid
 flowchart TD
-    A[Consumer nhận event] --> B[BEGIN transaction]
-    B --> C[Insert consumerName + eventId vào Inbox]
-    C --> D{Insert thành công?}
-    D -->|Không, duplicate| E[Không lặp tác động]
-    D -->|Có| F[Thực hiện thay đổi nghiệp vụ]
+    A[Consumer receives event] --> B[BEGIN transaction]
+    B --> C[Insert consumerName + eventId into Inbox]
+    C --> D{Insert succeeded?}
+    D -->|No, duplicate| E[Do not repeat side effects]
+    D -->|Yes| F[Apply business changes]
     F --> G[COMMIT Inbox + business state]
     E --> H[Acknowledge message]
     G --> H
 ```
 
-Nếu transaction rollback, cả Inbox và thay đổi nghiệp vụ đều rollback. Message có thể được giao lại và consumer sẽ thử xử lý lại từ đầu.
+If the transaction rolls back, both the Inbox write and the business changes roll back. The message can be redelivered and the consumer will attempt processing again from the beginning.
 
-## 5. Ví dụ consumer idempotent
+## 5. Example of an idempotent consumer
 
-Ví dụ sau minh họa transaction boundary. Các repository và kiểu dữ liệu là thành phần ứng dụng định nghĩa; cách insert-if-absent cần được triển khai phù hợp với database đang dùng.
+The following example illustrates the transaction boundary. Repositories and types are application-defined components; insert-if-absent must be implemented appropriately for the database in use.
 
 ```java
 @Service
@@ -125,15 +125,15 @@ class InventoryEventHandler {
 }
 ```
 
-`insertIfAbsent` phải dựa trên unique constraint hoặc thao tác database nguyên tử. Không triển khai bằng cặp lệnh `existsBy...()` rồi `save()` riêng biệt mà không có constraint, vì hai transaction đồng thời có thể cùng thấy chưa tồn tại và cùng thực hiện tác động.
+`insertIfAbsent` must rely on a unique constraint or atomic database operation. Do not implement it as separate `existsBy...()` followed by `save()` without a constraint, because two concurrent transactions can both observe absence and both apply the side effect.
 
-Khi transaction commit, Inbox và reservation cùng được lưu. Khi reservation ném exception, transaction rollback cả Inbox. Khi event được giao lại sau commit, insert Inbox trả về duplicate và listener không giữ hàng lần nữa.
+When the transaction commits, both Inbox and reservation are saved together. When reservation throws an exception, the transaction rolls back the Inbox insert as well. When the event is redelivered after commit, the Inbox insert reports a duplicate and the listener does not reserve stock again.
 
-## 6. Kiểm thử lần giao đầu tiên và lần giao lặp
+## 6. Testing first delivery and duplicate delivery
 
-Bộ kiểm thử cơ bản phải gửi cùng event ID ít nhất hai lần và xác minh trạng thái nghiệp vụ chỉ thay đổi một lần.
+A baseline test suite must send the same event ID at least twice and verify that business state changes only once.
 
-Ví dụ kiểm thử service:
+Example service test:
 
 ```java
 @SpringBootTest
@@ -160,121 +160,121 @@ class InventoryEventHandlerTests {
 }
 ```
 
-Đây là ví dụ minh họa; test data và repository cần khớp với ứng dụng. Nếu test method chạy trong một transaction bao ngoài, cả hai lần gọi có thể dùng chung transaction và không mô phỏng chính xác hai lần giao độc lập. Với integration test, nên kiểm tra transaction boundary thật hoặc dùng hai lần xử lý tách transaction.
+This is an illustrative example; test data and repositories must match the application. If the test method runs inside an outer transaction, both calls may share the same transaction and fail to simulate two independent deliveries accurately. In integration tests, verify real transaction boundaries or execute two deliveries in separate transactions.
 
-Các assertion cần tập trung vào hiệu quả nghiệp vụ:
+Assertions should focus on business outcomes:
 
-- Chỉ có một reservation cho command/event đó.
-- Số lượng tồn chỉ giảm một lần.
-- Không có hai payment/shipment được tạo.
-- Process state chỉ chuyển một lần.
-- Inbox chỉ có một bản ghi cho consumer và event ID.
+- Only one reservation exists for that command/event.
+- Stock quantity decreases only once.
+- Two payments/shipments are not created.
+- Process state transitions only once.
+- Inbox contains only one record for the consumer and event ID.
 
-Chỉ assert rằng `inventory.reserve()` được gọi một lần ở mock test là chưa đủ. Một mock không kiểm tra được atomicity, unique constraint hoặc rollback của database.
+Asserting only that `inventory.reserve()` was called once in a mock test is insufficient. A mock cannot test database atomicity, unique constraints, or rollbacks.
 
-## 7. Kiểm thử event ID khác nhau nhưng payload giống nhau
+## 7. Testing different event IDs with identical payloads
 
-Một lỗi thường gặp là dùng hash payload làm khóa chống trùng. Điều này có thể làm mất hai hành động hợp lệ có nội dung giống nhau.
+A common mistake is using a payload hash as the deduplication key. This can drop two valid actions that happen to have identical content.
 
-Ví dụ, hai lần người dùng đặt cùng một sản phẩm với cùng số lượng có thể tạo hai event có payload giống nhau nhưng event ID khác nhau. Consumer phải xử lý cả hai nếu nghiệp vụ cho phép.
+For example, a user ordering the same product with the same quantity twice can produce two events with identical payloads yet different event IDs. The consumer must process both if business rules allow it.
 
-Kiểm thử cần xác minh:
+Tests should verify:
 
-1. Gửi event A với `eventId=A` và payload X.
-2. Gửi event B với `eventId=B` và cùng payload X.
-3. Xác minh hai hành động nghiệp vụ được áp dụng theo đúng quy tắc.
-4. Gửi lại event A với cùng ID và payload X.
-5. Xác minh lần gửi lại không tạo thêm tác động.
+1. Send event A with `eventId=A` and payload X.
+2. Send event B with `eventId=B` and the same payload X.
+3. Verify both business actions are applied according to business rules.
+4. Resend event A with the same ID and payload X.
+5. Verify the resend produces no additional effect.
 
-Ngược lại, nếu cùng event ID nhưng payload khác, đó là dấu hiệu producer vi phạm contract hoặc dữ liệu bị sửa. Consumer không nên âm thầm coi đây là duplicate hợp lệ. Có thể lưu checksum/payload fingerprint cùng Inbox để phát hiện cùng ID nhưng nội dung không khớp, sau đó quarantine và cảnh báo.
+Conversely, if the same event ID carries a different payload, that indicates a producer contract violation or tampered data. The consumer should not silently treat it as a valid duplicate. You can store a payload checksum/fingerprint alongside the Inbox entry to detect same-ID/mismatched-content conflicts, then quarantine and alert.
 
-## 8. Kiểm thử cạnh tranh đồng thời
+## 8. Testing concurrent contention
 
-Hai consumer instance có thể nhận cùng event gần như đồng thời, ví dụ khi message được redeliver trong lúc consumer trước vẫn đang xử lý hoặc khi publication được gửi lại. Kiểm thử tuần tự không phát hiện được race condition giữa `exists` và `insert`.
+Two consumer instances can receive the same event almost simultaneously, for example when a message is redelivered while an earlier consumer is still processing or when a publication is resent. Sequential tests cannot uncover race conditions between `exists` and `insert`.
 
-Một bài test concurrency nên:
+A concurrency test should:
 
-1. Chuẩn bị cùng event ID và trạng thái database ban đầu.
-2. Khởi chạy hai transaction/worker độc lập.
-3. Dùng barrier hoặc latch để hai worker cùng tiến tới thao tác Inbox.
-4. Cho cả hai tiếp tục đồng thời.
-5. Chờ cả hai hoàn tất và đọc trạng thái từ transaction mới.
-6. Xác minh chỉ một worker tạo tác động nghiệp vụ.
+1. Prepare the same event ID and initial database state.
+2. Start two independent transactions/workers.
+3. Use a barrier or latch so both workers reach the Inbox operation together.
+4. Let both proceed concurrently.
+5. Wait for both to finish and read state from a fresh transaction.
+6. Verify only one worker produced the business effect.
 
-Các cơ chế cần được kiểm tra:
+Mechanisms to verify:
 
-- Unique constraint ngăn hai Inbox row cùng khóa.
-- Insert-if-absent có kết quả rõ ràng khi xung đột.
-- Transaction thua cuộc không thực hiện business effect.
-- Optimistic/pessimistic locking bảo vệ invariant liên quan.
-- Duplicate exception được xử lý như kết quả idempotent, không làm consumer retry vô hạn.
+- Unique constraint prevents two Inbox rows with the same key.
+- Insert-if-absent returns an unambiguous result on conflict.
+- The losing transaction performs no business effect.
+- Optimistic/pessimistic locking protects related invariants.
+- Duplicate exceptions are handled as idempotent outcomes rather than causing infinite consumer retries.
 
-Không dùng một database mock hoặc repository fake để kết luận race condition đã được giải quyết. Hãy chạy integration test trên database engine tương ứng, vì semantics unique constraint, isolation và locking phụ thuộc database.
+Do not use a mocked database or fake repository to conclude a race condition is solved. Run integration tests against the actual database engine, because unique constraint, isolation, and locking semantics are database-dependent.
 
-## 9. Kiểm thử rollback và retry
+## 9. Testing rollbacks and retries
 
-Idempotency phải hoạt động đúng cả khi lần xử lý đầu tiên thất bại giữa chừng.
+Idempotency must work properly even when the first processing attempt fails midway.
 
-Một kịch bản quan trọng:
+An important scenario:
 
-1. Consumer insert Inbox.
-2. Consumer bắt đầu cập nhật nghiệp vụ.
-3. Một thao tác nghiệp vụ ném exception.
-4. Transaction rollback.
-5. Xác minh Inbox row không tồn tại và dữ liệu nghiệp vụ không thay đổi một phần.
-6. Gửi lại cùng event ID sau khi dependency phục hồi.
-7. Xác minh event được xử lý thành công đúng một lần.
+1. Consumer inserts into Inbox.
+2. Consumer starts updating business state.
+3. A business operation throws an exception.
+4. Transaction rolls back.
+5. Verify the Inbox row does not exist and business data has no partial changes.
+6. Resend the same event ID after the dependency recovers.
+7. Verify the event is processed successfully exactly once.
 
-Kịch bản đối lập cũng cần kiểm tra: lần xử lý đầu tiên commit thành công nhưng acknowledgement bị mất. Khi gửi lại cùng event, Inbox phải nhận ra duplicate và consumer có thể ack mà không lặp tác động.
+The opposite scenario must also be tested: the first attempt commits successfully yet the acknowledgement is lost. When the same event is redelivered, the Inbox must recognize the duplicate so the consumer can ack without repeating side effects.
 
-Nếu code bắt exception rồi trả về bình thường, framework có thể xem listener thành công và không retry. Test cần xác minh lỗi cần retry được truyền tới infrastructure hoặc được chuyển sang trạng thái phục hồi bền vững theo thiết kế.
+If code catches an exception and returns normally, the framework may treat the listener as succeeded and not retry. Tests must verify that retryable errors propagate to infrastructure or transition to a durable recovery state per design.
 
-## 10. Kiểm thử Event Publication Registry
+## 10. Testing the Event Publication Registry
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới listener được quản lý. Với persistence implementation phù hợp, registry lưu trạng thái publication để nhận diện công việc chưa hoàn tất và hỗ trợ phục hồi theo cơ chế của phiên bản đang dùng.
+The Spring Modulith Event Publication Registry tracks publications of application events to managed listeners. With an appropriate persistence implementation, the registry persists publication state to identify incomplete work and support recovery according to the mechanism of the version in use.
 
-Registry và Inbox giải quyết hai vấn đề khác nhau:
+The Registry and Inbox solve two different problems:
 
-| Cơ chế | Trách nhiệm |
+| Mechanism | Responsibility |
 |---|---|
-| Event Publication Registry | Theo dõi publication tới listener và trạng thái hoàn tất |
-| Inbox/dedup store | Ngăn cùng event tạo tác động nghiệp vụ lặp ở consumer |
-| Outbox | Lưu intent phát event/message cùng transaction nghiệp vụ |
-| Broker acknowledgement | Xác nhận consumer đã xử lý message theo semantics broker |
+| Event Publication Registry | Tracks publications to listeners and completion state |
+| Inbox/dedup store | Prevents the same event from repeating business effects on the consumer |
+| Outbox | Persists event/message publishing intent in the business transaction |
+| Broker acknowledgement | Confirms the consumer processed a message per broker semantics |
 
-Registry không tự deduplicate mọi business effect. Một publication có thể được phục hồi và listener có thể được gọi lại; Inbox hoặc state guard ở consumer vẫn cần thiết.
+The Registry does not automatically deduplicate every business effect. A publication can be recovered and a listener invoked again; an Inbox or state guard on the consumer is still needed.
 
-Các integration test nên xác minh:
+Integration tests should verify:
 
-- Publication được ghi nhận theo persistence configuration.
-- Listener thành công khiến publication được đánh dấu hoàn tất theo lifecycle.
-- Listener thất bại không bị đánh dấu thành công nhầm.
-- Publication có thể được phục hồi sau khi ứng dụng restart theo API được hỗ trợ.
-- Khi publication được giao lại, consumer Inbox ngăn tác động nghiệp vụ lặp.
-- Hai publication độc lập có event ID khác nhau vẫn được xử lý riêng.
+- Publications are recorded according to persistence configuration.
+- Listener success marks the publication complete per its lifecycle.
+- Listener failure does not falsely mark the publication succeeded.
+- Publications can be recovered after an application restart via supported APIs.
+- When a publication is redelivered, the consumer Inbox prevents duplicate business effects.
+- Two independent publications with different event IDs are still processed separately.
 
-Không sửa trực tiếp bảng registry để tạo tình huống test. Dùng API, persistence adapter và recovery mechanism công khai của phiên bản Spring Modulith đang dùng.
+Do not edit registry tables directly to manufacture test scenarios. Use public APIs, persistence adapters, and recovery mechanisms of the Spring Modulith version in use.
 
-## 11. Kiểm thử process manager và state transition
+## 11. Testing process managers and state transitions
 
-Process manager/Saga cũng cần idempotency. Một event kết quả như `PaymentAuthorized` có thể được giao lại và nếu handler không kiểm tra state, nó có thể phát `CreateShipmentCommand` nhiều lần.
+Process managers/Sagas also need idempotency. An outcome event such as `PaymentAuthorized` can be redelivered, and if the handler does not check state, it might emit `CreateShipmentCommand` multiple times.
 
-Kiểm thử nên bao gồm:
+Tests should cover:
 
-- Cùng event ID được giao lại khi process đang ở trạng thái đã chuyển tiếp.
-- Hai event kết quả cùng process đến đồng thời.
-- Event cũ đến sau khi process đã ở trạng thái terminal.
-- Command được phát lại sau khi publication chưa hoàn tất.
-- Process state đã commit nhưng dispatcher chưa gửi command.
-- Command participant được giao lại sau timeout hoặc mất confirm.
+- Same event ID redelivered when the process has already advanced.
+- Two outcome events for the same process arriving concurrently.
+- Stale event arriving after the process reached a terminal state.
+- Command re-emitted after an incomplete publication.
+- Process state committed while the dispatcher has not yet sent the command.
+- Participant command redelivered after timeout or lost confirmation.
 
-Inbox có thể chống duplicate theo event ID, còn state machine bảo vệ transition hợp lệ. Participant cũng cần deduplicate command theo `commandId` hoặc một business key phù hợp. Hai lớp này bổ trợ nhau: event dedup không thay thế invariant của state machine, và state guard không luôn thay thế dedup cho các side effect ngoài database.
+An Inbox can deduplicate by event ID, while a state machine protects valid transitions. Participants also need to deduplicate commands by `commandId` or an appropriate business key. These two layers complement each other: event dedup does not replace state-machine invariants, and state guards do not always replace dedup for out-of-database side effects.
 
-## 12. Idempotency với side effect ngoài database
+## 12. Idempotency for out-of-database side effects
 
-Một transaction database không thể tự rollback email đã gửi, payment đã thực hiện hoặc HTTP request đã được dịch vụ khác chấp nhận. Nếu consumer gọi hệ thống ngoài rồi transaction local thất bại, lần retry có thể gọi side effect lần nữa.
+A database transaction cannot automatically roll back a sent email, an executed payment, or an HTTP request accepted by another service. If a consumer calls an external system and then the local transaction fails, a retry may invoke that side effect again.
 
-Ví dụ, module Payments gửi yêu cầu charge tới payment gateway. Cần dùng idempotency key ổn định theo payment command/event:
+For example, the Payments module sends a charge request to a payment gateway. Use a stable idempotency key tied to the payment command/event:
 
 ```java
 paymentGateway.charge(
@@ -283,103 +283,103 @@ paymentGateway.charge(
 );
 ```
 
-API thực tế của gateway phụ thuộc provider; ví dụ chỉ minh họa nguyên tắc. Nếu provider hỗ trợ idempotency key, mọi retry của cùng một command phải dùng lại key đó. Không tạo key mới mỗi lần retry.
+Actual gateway APIs depend on the provider; the example illustrates the principle. If the provider supports idempotency keys, every retry of the same command must reuse that key. Do not generate a new key on each retry.
 
-Nếu hệ thống đích không hỗ trợ idempotency, cần lưu operation state và có quy trình inquiry/reconciliation để xác định request trước đã thành công hay chưa trước khi gửi lại. Với email/notification, có thể dùng notification outbox với unique key theo business action để tránh gửi lặp.
+If the target system does not support idempotency, persist operation state and implement an inquiry/reconciliation step to determine whether the previous request succeeded before resending. For emails/notifications, use a notification outbox with a unique key per business action to avoid duplicate sends.
 
-Kiểm thử cần mô phỏng tình huống hệ thống ngoài đã nhận request nhưng client timeout trước khi nhận response. Khi retry, xác minh provider chỉ tạo một giao dịch hoặc ứng dụng thực hiện đối soát trước khi gửi lại.
+Tests must simulate the case where the external system received the request yet the client timed out before getting a response. On retry, verify the provider executes only one transaction or the application reconciles before resending.
 
-## 13. Kiểm thử Outbox và publisher retry
+## 13. Testing Outbox and publisher retries
 
-Outbox lưu message cần gửi cùng transaction thay đổi nghiệp vụ. Dispatcher có thể gửi thành công nhưng dừng trước khi đánh dấu outbox row đã publish. Sau restart, row có thể được gửi lại.
+An Outbox stores outgoing messages in the same transaction as business changes. A dispatcher may send successfully yet stop before marking the outbox row published. After a restart, the row may be sent again.
 
-Do đó, outbox thường cung cấp khả năng phát bền vững theo hướng at-least-once; consumer vẫn cần idempotency.
+Consequently, an outbox generally provides durable at-least-once publishing; consumers still require idempotency.
 
-Các tình huống cần kiểm thử:
+Scenarios to test:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Business transaction rollback | Không có outbox row |
-| Business transaction commit | Có đúng một outbox row theo event ID |
-| Dispatcher gửi lỗi trước khi broker nhận | Row vẫn chờ để retry |
-| Broker nhận nhưng confirm bị mất | Có thể gửi lại cùng event ID; consumer deduplicate |
-| Dispatcher gửi thành công và đánh dấu row | Row chuyển trạng thái published theo policy |
-| Hai dispatcher cùng claim row | Chỉ một claim hợp lệ hoặc duplicate được xử lý an toàn |
-| Replay outbox row | Không tạo business effect lặp ở consumer |
+| Business transaction rolls back | No outbox row |
+| Business transaction commits | Exactly one outbox row per event ID |
+| Dispatcher fails before broker receives | Row remains pending for retry |
+| Broker receives but confirmation is lost | Resend keeps same event ID; consumer deduplicates |
+| Dispatcher sends successfully and marks row | Row transitions to published per policy |
+| Two dispatchers claim the same row | Only one claim succeeds or duplicate is handled safely |
+| Outbox row replay | No duplicate business effect on consumers |
 
-Không kiểm thử outbox chỉ bằng cách xác minh method `send()` được gọi. Cần kiểm tra trạng thái row, event ID, transaction rollback và hành vi khi kết quả gửi không xác định.
+Do not test an outbox merely by verifying `send()` was called. Verify row state, event ID, transaction rollback, and behavior when the send outcome is uncertain.
 
-## 14. Idempotency cho read model và projection
+## 14. Idempotency for read models and projections
 
-Projection consumer thường cộng dồn số liệu hoặc cập nhật trạng thái từ event. Nếu event bị xử lý hai lần, tổng doanh thu, số lượng đơn hoặc trạng thái hiển thị có thể sai.
+Projection consumers often accumulate numbers or update state from events. If an event is processed twice, total revenue, order counts, or displayed status can become wrong.
 
-Ví dụ phép cộng không idempotent:
+Example of a non-idempotent addition:
 
 ```java
 summary.increaseOrderCount(1);
 summary.addRevenue(event.total());
 ```
 
-Nếu cùng event chạy hai lần, count và revenue tăng gấp đôi. Có thể bảo vệ bằng Inbox trong cùng transaction với projection update. Một lựa chọn khác là projection được tính lại từ event store có event ID duy nhất, nhưng vẫn cần xác định cách deduplicate nguồn.
+If the same event runs twice, count and revenue double. Protect this with an Inbox in the same transaction as the projection update. Another option is recomputing projections from an event store with unique event IDs, though source deduplication must still be defined.
 
-Kiểm thử nên gửi cùng event nhiều lần và xác minh tổng số đơn, doanh thu và version projection không thay đổi sau lần đầu. Cũng cần gửi event ID khác nhau với cùng giá trị để xác minh hai sự kiện hợp lệ vẫn được cộng riêng.
+Tests should send the same event multiple times and verify that order counts, revenue, and projection version do not change after the first delivery. Also send different event IDs with identical values to verify two valid events are still accumulated separately.
 
-## 15. Kiểm thử audit và notification
+## 15. Testing audits and notifications
 
-Audit record thường cần deduplicate theo event ID để retry không tạo nhiều bản ghi cho cùng hành động. Tuy nhiên, không nên gộp hai lần truy cập riêng biệt chỉ vì cùng actor, resource và action; mỗi lần thử truy cập là một hành động độc lập và cần event ID riêng.
+Audit records usually need deduplication by event ID so retries do not create multiple entries for the same action. However, do not merge two distinct access attempts solely because actor, resource, and action match; each access attempt is an independent action and needs its own event ID.
 
-Notification cũng cần xác định semantics:
+Notifications also need clear semantics:
 
-- Một notification cho mỗi event ID.
-- Một notification cho mỗi business action.
-- Có cho phép gửi lại khi người dùng yêu cầu resend hay không.
+- One notification per event ID.
+- One notification per business action.
+- Whether resending is allowed when a user explicitly requests a resend.
 
-Nếu người dùng chủ động resend, đó có thể là command mới với ID mới dù nội dung thông báo giống nhau. Kiểm thử phải phân biệt resend có chủ ý với retry kỹ thuật của cùng một notification request.
+If a user actively requests a resend, that can be a new command with a new ID even when the notification text is identical. Tests must distinguish intentional user resends from technical retries of the same notification request.
 
-## 16. Thời hạn lưu dedup record
+## 16. Retention period for dedup records
 
-Inbox cần giữ event ID đủ lâu để bao phủ mọi khả năng retry/replay. Nếu xóa Inbox row quá sớm, một event cũ được replay sau đó có thể tạo tác động nghiệp vụ lặp.
+The Inbox must retain event IDs long enough to cover every possible retry/replay window. If an Inbox row is purged too early, an older event replayed later can trigger duplicate business effects.
 
-Thời hạn retention nên dựa trên:
+Retention periods should be based on:
 
-- Message retention của broker.
-- Thời gian publication có thể được phục hồi.
-- Retry window và DLQ retention.
-- Thời gian cho phép replay/backfill.
-- Yêu cầu audit và nghiệp vụ.
-- Khả năng lưu trữ và partition dữ liệu Inbox.
+- Broker message retention.
+- Duration over which publications can be recovered.
+- Retry windows and DLQ retention.
+- Allowed replay/backfill windows.
+- Audit and business requirements.
+- Storage capacity and Inbox table partitioning.
 
-Nếu event có thể được replay nhiều tháng sau, retention vài ngày là không đủ. Với dữ liệu lớn, có thể partition Inbox theo thời gian hoặc lưu dedup key trong kho chuyên dụng; nhưng cần bảo đảm thời hạn thực tế khớp với replay policy.
+If events can be replayed months later, a few days of retention is insufficient. For high data volumes, partition the Inbox by time or store dedup keys in a dedicated store, ensuring the effective retention matches the replay policy.
 
-Không xóa Inbox row chỉ dựa trên `processed_at` mà chưa kiểm tra message còn có thể xuất hiện lại từ broker, outbox, registry hoặc công cụ vận hành.
+Do not delete Inbox rows based solely on `processed_at` without verifying whether messages can still reappear from brokers, outboxes, registries, or operational tools.
 
-## 17. Kiểm thử event ID bị tái sử dụng sai
+## 17. Testing improper reuse of event IDs
 
-Event ID phải duy nhất cho một event và không đổi qua retry. Một lỗi producer có thể tái sử dụng ID cho payload khác. Nếu consumer chỉ kiểm tra ID, event mới có thể bị bỏ qua và lỗi bị che giấu.
+An event ID must be unique to one event and stay immutable across retries. A producer bug might reuse an ID for a different payload. If the consumer checks only the ID, the new event may be skipped and the bug hidden.
 
-Có thể lưu checksum của payload hoặc các trường contract quan trọng cùng Inbox. Khi event ID đã tồn tại:
+You can store a checksum of the payload or critical contract fields alongside the Inbox entry. When the event ID already exists:
 
-- Nếu checksum khớp, coi là duplicate hợp lệ.
-- Nếu checksum khác, ghi nhận integrity violation và quarantine.
+- If the checksum matches, treat it as a valid duplicate.
+- If the checksum differs, record an integrity violation and quarantine.
 
-Kiểm thử cần gửi hai payload khác nhau nhưng cùng event ID và xác minh consumer không âm thầm xử lý như duplicate bình thường. Không cần hash toàn bộ payload nếu contract có một fingerprint ổn định và an toàn; lựa chọn phải bảo đảm phát hiện thay đổi có ý nghĩa.
+Tests must send two different payloads sharing the same event ID and verify the consumer does not silently treat it as a normal duplicate. You do not need to hash the entire payload if the contract has a stable and safe fingerprint; the choice must ensure meaningful changes are detected.
 
-## 18. Kiểm thử với Spring Modulith
+## 18. Testing with Spring Modulith
 
-Trong modular monolith, có thể kết hợp unit test cho handler/state transition với integration test cho event publication và persistence.
+In a modular monolith, combine unit tests for handlers/state transitions with integration tests for event publication and persistence.
 
-Các công cụ/thành phần thường tham gia:
+Common tools/components involved:
 
-- Spring Boot Test để dựng application context và dependency thật.
-- JUnit và AssertJ để mô tả hành vi và kiểm tra kết quả.
-- Test transaction/database để xác minh Inbox cùng business state commit/rollback.
-- Spring Modulith integration testing để kiểm tra module event interactions.
-- Persistence implementation của Event Publication Registry để kiểm tra publication lifecycle.
-- Broker test hoặc Testcontainers khi event được externalize.
+- Spring Boot Test to build the application context and real dependencies.
+- JUnit and AssertJ to describe behavior and verify outcomes.
+- Test transactions/databases to verify Inbox and business state commit/rollback together.
+- Spring Modulith integration testing to test module event interactions.
+- Persistence implementation of the Event Publication Registry to test the publication lifecycle.
+- Test brokers or Testcontainers when events are externalized.
 
-Một test kiến trúc có thể xác minh module boundaries, nhưng không tự chứng minh idempotency. Một test dùng mock event publisher có thể kiểm tra event được phát đúng, nhưng không kiểm tra listener bị giao lại. Hãy chọn test layer theo rủi ro cần xác minh.
+An architecture test can verify module boundaries, yet it does not prove idempotency by itself. A test using a mock event publisher can check that an event was emitted properly, yet it does not test listener redelivery. Choose test layers according to the risks being verified.
 
-Ví dụ dùng `ApplicationModules` để kiểm tra cấu trúc module:
+Example using `ApplicationModules` to verify module structure:
 
 ```java
 class ModularityTests {
@@ -391,34 +391,34 @@ class ModularityTests {
 }
 ```
 
-Đây là kiểm tra kiến trúc, không phải idempotency test. Nó giúp bảo vệ ranh giới module trong khi các integration test riêng xác minh duplicate delivery và transaction behavior.
+This is an architectural check, not an idempotency test. It protects module boundaries while separate integration tests verify duplicate delivery and transaction behavior.
 
-## 19. Ma trận kiểm thử idempotency
+## 19. Idempotency test matrix
 
-Một ma trận bao phủ các tình huống thường gặp:
+A matrix covering common scenarios:
 
-| Nhóm | Tình huống | Assertion chính |
+| Category | Scenario | Primary assertion |
 |---|---|---|
-| Duplicate tuần tự | Cùng event ID được gửi hai lần | Business effect chỉ xảy ra một lần |
-| Payload giống, ID khác | Hai event độc lập cùng nội dung | Cả hai được xử lý theo nghiệp vụ |
-| ID giống, payload khác | Producer tái sử dụng ID sai | Phát hiện conflict và quarantine |
-| Concurrency | Hai worker xử lý cùng ID đồng thời | Chỉ một transaction tạo tác động |
-| Rollback | Lỗi sau khi insert Inbox | Inbox và business state cùng rollback |
-| Retry | Gửi lại sau khi dependency phục hồi | Event hoàn tất một lần |
-| Ack bị mất | DB commit nhưng broker redeliver | Không lặp business effect |
-| Restart | Ứng dụng dừng giữa các bước | Recovery không tạo tác động trùng |
-| Outbox | Broker nhận nhưng confirm bị mất | Retry giữ event ID và consumer deduplicate |
-| Registry | Publication incomplete được resubmit | Listener idempotent |
-| External side effect | Provider nhận request nhưng client timeout | Dùng idempotency key hoặc reconciliation |
-| Retention | Replay sau thời gian dài | Dedup policy vẫn bảo vệ hoặc replay được kiểm soát |
-| Projection | Event được áp dụng lại | Aggregate/read model không cộng dồn hai lần |
-| Process manager | Event kết quả bị giao lại | State transition và command tiếp theo không lặp |
+| Sequential duplicate | Same event ID sent twice | Business effect occurs only once |
+| Same payload, different ID | Two independent events with identical content | Both are processed per business rules |
+| Same ID, different payload | Producer improperly reuses ID | Conflict detected and quarantined |
+| Concurrency | Two workers process same ID concurrently | Only one transaction applies the effect |
+| Rollback | Error after Inbox insert | Inbox and business state both roll back |
+| Retry | Resend after dependency recovers | Event completes once |
+| Lost ack | DB commits but broker redelivers | No duplicate business effect |
+| Restart | Application stops mid-flow | Recovery creates no duplicate effects |
+| Outbox | Broker receives yet confirmation is lost | Retry keeps event ID and consumer deduplicates |
+| Registry | Incomplete publication is resubmitted | Listener is idempotent |
+| External side effect | Provider receives request yet client times out | Uses idempotency key or reconciliation |
+| Retention | Replay after a long interval | Dedup policy still protects or replay is controlled |
+| Projection | Event re-applied | Aggregate/read model does not accumulate twice |
+| Process manager | Outcome event redelivered | State transition and next command do not repeat |
 
-## 20. Cách tổ chức test fixture và dữ liệu
+## 20. Organizing test fixtures and data
 
-Test fixture cần tạo event có ID cố định để dễ mô phỏng duplicate. Tránh factory luôn sinh UUID ngẫu nhiên nếu test cần gửi lại cùng event. Có thể cho factory nhận event ID và thời gian từ test.
+Test fixtures should produce events with fixed IDs to simulate duplicates easily. Avoid factories that always generate random UUIDs when tests need to resend the same event. Allow factories to accept event ID and timestamp from the test.
 
-Ví dụ:
+Example:
 
 ```java
 static OrderPlaced orderPlaced(UUID eventId, UUID orderId) {
@@ -430,40 +430,40 @@ static OrderPlaced orderPlaced(UUID eventId, UUID orderId) {
 }
 ```
 
-Khi test hai event độc lập, dùng hai event ID khác nhau. Khi test retry, giữ nguyên cả event ID và payload. Khi test ID conflict, giữ nguyên ID nhưng thay payload có chủ đích.
+When testing two independent events, use two distinct event IDs. When testing retries, keep both event ID and payload unchanged. When testing ID conflicts, keep the ID unchanged while intentionally altering the payload.
 
-Mỗi test integration nên có dữ liệu database độc lập, dọn Inbox và business state theo transaction/test lifecycle. Với test concurrency, không để một transaction test bao ngoài toàn bộ worker vì các thread khác có thể không nhìn thấy dữ liệu setup hoặc không commit đúng semantics. Hãy chuẩn bị dữ liệu commit trước khi bắt đầu các worker.
+Each integration test should have isolated database data, cleaning up Inbox and business state according to transaction/test lifecycles. For concurrency tests, do not wrap all workers inside a single outer test transaction, because other threads may not see setup data or commit with real semantics. Prepare and commit setup data before starting workers.
 
-## 21. Những lỗi phổ biến trong test idempotency
+## 21. Common mistakes in idempotency tests
 
-- **Chỉ test gọi listener hai lần trong cùng transaction:** không mô phỏng redelivery qua hai transaction độc lập.
-- **Chỉ mock repository:** không kiểm tra unique constraint và race condition.
-- **Dùng payload hash làm event identity:** có thể bỏ qua hai event độc lập có nội dung giống nhau.
-- **Tạo event ID mới mỗi lần retry:** dedup không nhận ra cùng event.
-- **Commit Inbox riêng:** có thể bỏ qua event dù business transaction rollback.
-- **Commit business state trước Inbox:** có thể lặp tác động khi Inbox insert thất bại.
-- **Không test provider timeout:** side effect ngoài database có thể bị thực hiện hai lần.
-- **Retention quá ngắn:** replay cũ có thể gây tác động lặp sau khi dedup row bị xóa.
-- **Chỉ kiểm tra số lần method được gọi:** không chứng minh trạng thái cuối cùng đúng.
-- **Cho rằng Event Publication Registry tự chống duplicate:** registry theo dõi publication, còn consumer cần bảo vệ business effect.
+- **Only testing by calling the listener twice in the same transaction:** fails to simulate redelivery across two independent transactions.
+- **Only mocking repositories:** fails to test unique constraints and race conditions.
+- **Using payload hashes as event identity:** can drop two independent events with identical content.
+- **Generating a new event ID on each retry:** deduplication cannot recognize the same event.
+- **Committing the Inbox separately:** can skip events even if the business transaction rolled back.
+- **Committing business state before the Inbox:** can duplicate effects when the Inbox insert fails.
+- **Failing to test provider timeouts:** out-of-database side effects may execute twice.
+- **Too-short retention:** late replays can trigger duplicate effects after dedup rows are deleted.
+- **Asserting only method invocation counts:** does not prove final state is accurate.
+- **Assuming the Event Publication Registry automatically prevents duplicates:** the registry tracks publications, while consumers must protect business effects.
 
-## 22. Checklist trước khi phát hành
+## 22. Pre-release checklist
 
-- [ ] Event ID ổn định và duy nhất cho một event nghiệp vụ.
-- [ ] Command ID/business key được chọn đúng cho participant.
-- [ ] Consumer Inbox có khóa duy nhất phù hợp phạm vi consumer/tenant.
-- [ ] Inbox insert và business state update nằm trong cùng transaction.
-- [ ] Database constraint bảo vệ race condition khi xử lý đồng thời.
-- [ ] Duplicate cùng ID không lặp side effect.
-- [ ] Hai event khác ID nhưng payload giống nhau vẫn được xử lý đúng.
-- [ ] Cùng ID nhưng payload khác được phát hiện.
-- [ ] Rollback không để lại Inbox row hoặc business update một phần.
-- [ ] Redelivery sau commit/ack loss không lặp tác động.
-- [ ] External side effect dùng idempotency key hoặc reconciliation.
-- [ ] Event Publication Registry/outbox được kiểm thử với recovery.
-- [ ] Process manager và projection có state guard/dedup phù hợp.
-- [ ] Retention Inbox bao phủ retry và replay window.
-- [ ] Có integration test concurrency trên database thực tế.
-- [ ] Có metric/log cho duplicate, ID conflict, retry và replay.
+- [ ] Event ID is stable and unique per business event.
+- [ ] Command ID/business key is chosen appropriately for participants.
+- [ ] Consumer Inbox has a unique key matching consumer/tenant scope.
+- [ ] Inbox insert and business state update share the same transaction.
+- [ ] Database constraints protect against race conditions under concurrent processing.
+- [ ] Duplicates with the same ID do not repeat side effects.
+- [ ] Two events with different IDs and identical payloads are still processed properly.
+- [ ] Same ID with different payloads is detected.
+- [ ] Rollback leaves no Inbox row or partial business update.
+- [ ] Redelivery after commit/ack loss does not duplicate effects.
+- [ ] External side effects use idempotency keys or reconciliation.
+- [ ] Event Publication Registry/outbox is tested with recovery.
+- [ ] Process managers and projections have appropriate state guards/dedup.
+- [ ] Inbox retention covers retry and replay windows.
+- [ ] Concurrency integration tests run against a real database.
+- [ ] Metrics/logs exist for duplicates, ID conflicts, retries, and replays.
 
-Kiểm thử idempotency phải chứng minh cùng một event có thể được giao lại mà không làm lặp tác động nghiệp vụ. Trong Spring Modulith, Event Publication Registry hỗ trợ theo dõi và phục hồi publication, còn Inbox, unique constraint, transaction boundary và state guard bảo vệ consumer. Kết hợp test duplicate tuần tự, concurrency, rollback, ack loss, restart, outbox và side effect ngoài database giúp phát hiện các lỗi chỉ xuất hiện khi hệ thống chạy bất đồng bộ và phục hồi sau sự cố.
+Testing idempotency must prove that the same event can be redelivered without duplicating business effects. In Spring Modulith, the Event Publication Registry assists with tracking and recovering publications, while an Inbox, unique constraints, transaction boundaries, and state guards protect the consumer. Combining tests for sequential duplicates, concurrency, rollbacks, lost acks, restarts, outboxes, and out-of-database side effects catches bugs that appear only under asynchronous execution and failure recovery.

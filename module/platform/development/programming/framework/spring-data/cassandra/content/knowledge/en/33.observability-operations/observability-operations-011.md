@@ -1,12 +1,12 @@
-# Giới hạn chi phí tracing và dữ liệu nhạy cảm trong log của Spring Data Cassandra
+# Bounding Tracing Costs and Sensitive Data in Spring Data Cassandra Logs
 
-Khi vận hành hệ thống sử dụng **Spring Data Cassandra**, chúng ta cần biết truy vấn CQL nào chậm, request thất bại ở đâu, partition nào bị dồn tải và nguyên nhân các lỗi như `ReadTimeout`, `Unavailable` hoặc `Overloaded`. Tuy nhiên, việc bật tracing chi tiết cho toàn bộ traffic và ghi mọi tham số truy vấn vào log có thể làm tăng CPU, I/O, độ trễ, chi phí lưu trữ và nguy cơ lộ dữ liệu.
+When operating a system using **Spring Data Cassandra**, we need to know which CQL queries are slow, where requests fail, which partitions bear concentrated load, and what causes errors like `ReadTimeout`, `Unavailable`, or `Overloaded`. However, enabling detailed tracing for all traffic and writing every query parameter to logs can drive up CPU, I/O, latency, storage costs, and data exposure risks.
 
-Bài học này tập trung vào hai mục tiêu phải được thực hiện cùng lúc: **đủ thông tin để điều tra sự cố** và **kiểm soát chi phí, quyền truy cập cũng như dữ liệu nhạy cảm**. Ví dụ sử dụng Spring Data Cassandra, Java Driver 4.x, CQL, log có cấu trúc và các khái niệm OpenTelemetry/Reactor. Các mức sampling, retention và thời gian được nêu là giá trị minh họa để đo và điều chỉnh, không phải cấu hình mặc định phù hợp mọi hệ thống.
+This lesson focuses on two goals that must be achieved simultaneously: **sufficient information for incident investigation** and **controlling costs, access permissions, and sensitive data**. Examples use Spring Data Cassandra, Java Driver 4.x, CQL, structured logging, and OpenTelemetry/Reactor concepts. Cited sampling rates, retention periods, and durations are illustrative benchmarks to measure and tune, not universal defaults suitable for every system.
 
-## 1. Hiểu rõ tracing và logging đang thu thập dữ liệu ở lớp nào
+## 1. Understanding Which Layer Collects Tracing and Logging Data
 
-Một request HTTP có thể đi qua service, repository, Java Driver, coordinator và nhiều replica. Mỗi lớp cung cấp tín hiệu quan sát khác nhau.
+An HTTP request can traverse services, repositories, the Java Driver, a coordinator, and multiple replicas. Each layer provides distinct observability signals.
 
 ~~~mermaid
 flowchart LR
@@ -17,94 +17,94 @@ flowchart LR
     C --> P1["Replica 1"]
     C --> P2["Replica 2"]
 
-    S -. "log cấu trúc / trace ứng dụng" .-> O["Nền tảng observability"]
+    S -. "structured logs / app traces" .-> O["Observability platform"]
     D -. "metrics / request tracker" .-> O
-    C -. "query trace chọn lọc" .-> T["system_traces"]
+    C -. "selective query trace" .-> T["system_traces"]
     P1 -. "trace events" .-> T
     P2 -. "trace events" .-> T
 ~~~
 
-| Nguồn | Ghi nhận gì? | Chi phí và giới hạn cần nhớ |
+| Source | What does it record? | Costs and limitations to remember |
 | --- | --- | --- |
-| **Metrics** của API, driver và Cassandra | Số request, tỉ lệ lỗi, latency p50/p95/p99, queue, timeout, load replica. | Thường thích hợp để giám sát liên tục nếu nhãn có cardinality thấp; metrics không cho biết đầy đủ diễn biến một request. |
-| **Application log** qua SLF4J/Logback | Thao tác nào, kết quả, loại lỗi, thời gian, request/trace ID. | Log nhiều, stack trace dài hoặc dữ liệu nhạy cảm gây tốn tiền, khó tìm và rủi ro bảo mật. |
-| **Distributed tracing** (ví dụ OpenTelemetry) | Các span từ HTTP → service → database/client, quan hệ cha-con và thời gian từng chặng. | Có chi phí tạo span, xử lý exporter, truyền dữ liệu, lưu và tìm kiếm; việc sampling phải được thiết kế có ngân sách. |
-| **Cassandra query tracing** | Các sự kiện nội bộ coordinator/replica trong một truy vấn CQL cụ thể. | Phát sinh công việc và ghi thêm dữ liệu lên Cassandra; chỉ bật chọn lọc để điều tra. |
-| **Driver request tracker / request logger** | Kết quả, thời gian, lỗi của các request đi qua `CqlSession`. | Có thể tạo log với CQL, bound values hoặc exception; phải kiểm soát cấu hình và quyền truy cập. |
-| **Audit log** | Hoạt động theo chính sách kiểm toán/quản trị. | Có mục đích, độ đầy đủ và yêu cầu retention riêng; tracing lấy mẫu không thay thế audit logging. |
+| **Metrics** from API, driver, and Cassandra | Request counts, error rates, p50/p95/p99 latency, queues, timeouts, replica load. | Usually suitable for continuous monitoring when labels have low cardinality; metrics do not show the full flow of one request. |
+| **Application logs** via SLF4J/Logback | Operation name, outcome, error type, timestamp, request/trace ID. | High log volume, long stack traces, or sensitive data inflate cost, hinder search, and pose security risks. |
+| **Distributed tracing** (e.g., OpenTelemetry) | Spans across HTTP → service → database/client, parent-child relationships, and per-hop timing. | Incurs span creation, exporter processing, transport, storage, and search costs; sampling must have a budget. |
+| **Cassandra query tracing** | Internal coordinator/replica events during a specific CQL query. | Adds work and writes extra data to Cassandra; enable selectively for investigation only. |
+| **Driver request tracker / request logger** | Outcomes, timing, and errors for requests passing through `CqlSession`. | Can log CQL, bound values, or exceptions; configuration and access must be tightly controlled. |
+| **Audit logs** | Activity recorded for compliance/governance policies. | Separate purpose, completeness, and retention requirements; sampled tracing never replaces audit logging. |
 
-**Điểm phân biệt quan trọng:** một `trace_id` trong HTTP distributed tracing và `tracingId` do Cassandra tạo ra cho query tracing là **hai định danh khác nhau**. Có thể lưu chúng cạnh nhau để tương quan, nhưng không giả định chúng có cùng giá trị hoặc cùng cơ chế retention.
+**Key distinction:** a `trace_id` in HTTP distributed tracing and a `tracingId` generated by Cassandra for query tracing are **two separate identifiers**. You can log them side by side for correlation, yet never assume they share the same value or retention lifecycle.
 
-Không xem kết quả `Mono.empty()` của một phép đọc như một lỗi database. Ngược lại, `ReadTimeout` không chứng minh rằng bản ghi không tồn tại. Các log và metrics phải phân biệt ít nhất `success`, `not_found` (khi đọc thực sự hoàn tất không có hàng) và `failure`.
+Never treat a `Mono.empty()` read result as a database error. Conversely, a `ReadTimeout` does not prove a record does not exist. Logs and metrics must distinguish at least `success`, `not_found` (when a read genuinely completes with zero rows), and `failure`.
 
-## 2. Vì sao bật tracing toàn bộ traffic gây quá tải?
+## 2. Why Does Tracing All Traffic Cause Overload?
 
-Query tracing của Cassandra được **tắt theo mặc định**. Bật tracing cho từng CQL statement khiến Cassandra thu thập các sự kiện nội bộ của yêu cầu, rồi lưu thông tin trong các bảng hệ thống `system_traces.sessions` và `system_traces.events`. Việc đọc chi tiết trace sau đó cũng có thể phát sinh **truy vấn bổ sung**; các sự kiện trace có thể xuất hiện bất đồng bộ.
+Cassandra query tracing is **disabled by default**. Enabling tracing on individual CQL statements instructs Cassandra to capture internal execution events for that request and persist them into `system_traces.sessions` and `system_traces.events`. Reading trace details afterward also generates **additional queries**; trace events may appear asynchronously.
 
-Giả sử hệ thống xử lý 4.000 yêu cầu/giây, sampling query trace là 1%. Số request được đánh dấu tracing trung bình là:
-
-\[
-4000 \times 1\% = 40\ \text{trace/giây}
-\]
-
-Trong 1 giờ, con số kỳ vọng là:
+Suppose a system handles 4,000 requests/sec with 1% query-trace sampling. The average rate of requests flagged for tracing is:
 
 \[
-40 \times 3600 = 144\,000\ \text{trace}
+4000 \times 1\% = 40\ \text{traces/sec}
 \]
 
-Đây chỉ là **số request được chọn**, không phải số event hay byte lưu thực tế. Một request có thể sinh nhiều trace events, và đọc chi tiết từ `system_traces` cũng tạo thêm tải. Nếu số request tăng gấp mười, sampling theo tỉ lệ cố định sẽ tạo thêm gấp mười trace. Vì vậy **sampling phần trăm phải đi cùng giới hạn tuyệt đối**, nhất là trong sự cố traffic cao.
-
-Công thức ước lượng khối lượng lưu trữ:
+Over 1 hour, the expected count is:
 
 \[
-\text{Bytes/ngày} \approx \text{RPS} \times \text{sample rate}
-\times 86400 \times \text{bytes trung bình/trace}
+40 \times 3600 = 144\,000\ \text{traces}
 \]
 
-Ví dụ minh họa: 1.000 request/giây, lấy mẫu 0,1% và trung bình 20 KiB/trace (giả định đo được), khối lượng thô khoảng **1,65 GiB/ngày** trước replication, index, nén và metadata. Không dùng kích thước 20 KiB này như một hằng số: nội dung trace, số node tham gia, hệ thống collector và định dạng lưu trữ quyết định chi phí thực.
+This is only the **number of selected requests**, not the actual event count or stored bytes. A single request can emit many trace events, and reading details from `system_traces` adds extra load. If traffic jumps tenfold, a fixed percentage sampling rate generates ten times as many traces. Therefore, **percentage sampling must be paired with an absolute cap**, especially during high-traffic incidents.
 
-Ngoài storage, cần quan sát:
+Storage volume estimation formula:
 
-- **Thời gian xử lý thêm** tại coordinator/replica và độ trễ của request có tracing so với request thường.
-- **Khối lượng sự kiện và dòng log** được tạo, chuyển sang collector, index và retention.
-- **Chi phí truy vấn lại trace** nếu ứng dụng liên tục gọi API fetch trace chi tiết.
-- **Tác động lúc sự cố**: khi node vốn đã quá tải, việc bật rộng tracing có thể làm khả năng phục hồi kém hơn.
+\[
+\text{Bytes/day} \approx \text{RPS} \times \text{sample rate}
+\times 86400 \times \text{average bytes/trace}
+\]
 
-Hạn chế cost bằng sampling **ở nguồn**, trước khi tạo span/log chi tiết hoặc bật cờ tracing của CQL. Sampling chỉ ở exporter vẫn có thể khiến ứng dụng tiêu tốn công tạo dữ liệu trước khi bị loại.
+Illustrative example: at 1,000 requests/sec, 0.1% sampling, and an assumed measured average of 20 KiB/trace, raw volume is roughly **1.65 GiB/day** before replication, indexing, compression, and metadata. Do not treat 20 KiB as a universal constant: trace contents, participating node count, collector pipelines, and storage formats dictate real costs.
 
-## 3. Chính sách tracing nhiều tầng với ngân sách rõ ràng
+Beyond storage, monitor:
 
-Nên bắt đầu từ **metrics có cardinality thấp** để biết tình trạng tổng thể, dùng log cấu trúc cho lỗi hoặc thao tác chậm theo quy tắc, rồi bật distributed tracing/query tracing theo mức độ cần thiết.
+- **Additional processing time** on coordinators/replicas and latency of traced requests compared to normal requests.
+- **Volume of events and log lines** generated, shipped to collectors, indexed, and retained.
+- **Trace re-query cost** if tooling continuously calls APIs to fetch detailed traces.
+- **Incident impact**: when nodes are already overloaded, broad tracing can degrade recovery.
 
-| Mức | Khi nào dùng? | Quy tắc gợi ý |
+Control costs by sampling **at the source**, before creating detailed spans/logs or setting the CQL tracing flag. Sampling only at the exporter still wastes application work building data before discarding it.
+
+## 3. Multi-Tiered Tracing Policy with Explicit Budgets
+
+Start from **low-cardinality metrics** for overall health, use structured logs for errors or slow operations per rules, and enable distributed tracing/query tracing only as needed.
+
+| Tier | When to use? | Suggested rules |
 | --- | --- | --- |
-| **Bình thường** | Hệ thống khỏe, theo dõi SLO. | Metrics thường xuyên; application trace được lấy mẫu nhỏ; Cassandra query tracing mặc định tắt. |
-| **Điều tra một nhóm truy vấn** | p99 tăng ở `orders.find_by_id` hoặc lỗi tập trung ở một table. | Giới hạn theo operation, môi trường, thời lượng và ngân sách trace/phút; ưu tiên truy vấn ít nhạy cảm. |
-| **Điều tra một request đã biết** | Có request/operation ID từ cảnh báo hoặc ticket. | Tạo phiên debug có hạn sử dụng và quyền truy cập phù hợp; không bật tracing toàn ứng dụng. |
-| **Sự cố diện rộng** | `Overloaded`/`ReadTimeout` tăng nhanh, queue dài. | Giảm tải và thu metrics/log tối thiểu trước; bật query tracing ở tỉ lệ rất thấp nếu cluster còn đủ năng lực. |
-| **Kiểm toán/bảo mật** | Cần truy vết truy cập theo chính sách. | Dùng audit logging thích hợp; không dựa vào query trace lấy mẫu làm bằng chứng đầy đủ. |
+| **Normal** | Healthy system, tracking SLOs. | Continuous metrics; small application trace sample; Cassandra query tracing off by default. |
+| **Investigating one query group** | p99 spikes on `orders.find_by_id` or errors cluster on one table. | Scope by operation, environment, duration, and traces/minute budget; prefer low-sensitivity queries. |
+| **Investigating a known request** | Have a request/operation ID from an alert or ticket. | Open a time-bounded debug session with proper access controls; never enable app-wide tracing. |
+| **Widespread incident** | `Overloaded`/`ReadTimeout` climbs rapidly, queues back up. | Shed load and collect minimal metrics/logs first; use very low query-trace sampling only if cluster has headroom. |
+| **Audit/security** | Policy-mandated access tracking required. | Use dedicated audit logging; never rely on sampled query traces as complete evidence. |
 
-Một chính sách thực tế cần xác định:
+A practical policy must define:
 
-1. **Ai được bật** tracing và được xem kết quả, trong môi trường nào?
-2. **Phạm vi**: một operation đã định danh, keyspace/table hoặc nhóm API; không chọn theo toàn bộ payload người dùng.
-3. **Ngân sách**: xác suất sampling, số trace tối đa/phút trên từng instance và trên toàn hệ thống, kích thước/log volume tối đa.
-4. **Thời hạn**: tự tắt phiên debug sau một khoảng ngắn; có cảnh báo khi ngân sách bị vượt.
-5. **Dữ liệu**: trường nào được lưu, trường nào bị cấm, thời gian giữ, cơ chế xóa và giới hạn người xem.
-6. **Điều kiện dừng**: khi timeout/CPU/overloaded tăng, phải giảm hoặc tắt sampling chi tiết.
+1. **Who may enable** tracing and view outputs, and in which environments?
+2. **Scope**: named operations, keyspaces/tables, or API groups; never select by arbitrary user payloads.
+3. **Budget**: sampling probability, max traces/minute per instance and cluster-wide, max size/log volume.
+4. **Expiration**: auto-disable debug sessions after a short window; alert if budgets are exceeded.
+5. **Data rules**: allowed fields, prohibited fields, retention duration, deletion mechanics, and viewer restrictions.
+6. **Circuit-breaker stop conditions**: when timeouts, CPU, or overload rise, throttle down or disable detailed sampling.
 
-### Head sampling, tail sampling và sampling lỗi
+### Head Sampling, Tail Sampling, and Error Sampling
 
-- **Head sampling** quyết định ghi trace ngay từ đầu request. Phù hợp khi muốn tiết kiệm tài nguyên tại nguồn và đặc biệt cần thiết với **Cassandra query tracing**, vì cờ tracing phải được đặt **trước khi gửi** CQL.
-- **Tail sampling** có thể quyết định giữ distributed trace sau khi biết request kết thúc chậm hoặc thất bại. Tuy nhiên span và dữ liệu cần được giữ/xử lý tạm ở upstream hoặc collector, nên vẫn có chi phí; cần giới hạn buffer, thời gian chờ và số trace xuất.
-- **Error sampling** ưu tiên những request lỗi; với query trace Cassandra, không thể retroactively bật tracing cho request đã trả `ReadTimeout`. Có thể thu exception class/metrics trước, rồi **chỉ định lấy mẫu các lần chạy tiếp theo** của operation đang lỗi, có kiểm soát.
+- **Head sampling** decides whether to record a trace at request start. Ideal for saving resources at the source and strictly required for **Cassandra query tracing**, because the tracing flag must be set **before sending** CQL.
+- **Tail sampling** decides whether to keep a distributed trace after observing a slow or failed request. However, spans and data must still be buffered/processed upstream or in collectors, incurring cost; bound buffers, wait times, and exported trace rates.
+- **Error sampling** prioritizes failed requests; for Cassandra query traces, you cannot retroactively enable tracing on a request that already threw `ReadTimeout`. Capture exception classes/metrics first, then **selectively sample subsequent executions** of the failing operation under strict controls.
 
-Một tỉ lệ mẫu cố định còn có thể tạo thiên lệch: 0,1% của truy vấn cực phổ biến có thể chiếm phần lớn ngân sách, trong khi truy vấn hiếm nhưng chậm gần như không xuất hiện. Thực tế nên phân bổ **quota theo operation class** như `orders.read_by_id`, `orders.page_by_customer`, `orders.write_state`, và giữ một mức chung cho lưu lượng đột biến.
+A uniform fixed rate can also skew coverage: 0.1% of an ultra-high-volume query can consume most of the budget, while a rare yet slow query scarcely appears. In practice, allocate **quotas per operation class** such as `orders.read_by_id`, `orders.page_by_customer`, and `orders.write_state`, alongside a global cap for traffic spikes.
 
-## 4. Bật Cassandra query tracing theo từng statement
+## 4. Enabling Cassandra Query Tracing per Statement
 
-Ví dụ Java Driver 4.x, giả sử đã có `CqlSession` kết nối đúng keyspace với bảng `orders_by_id(order_id uuid PRIMARY KEY, state text)`. Câu CQL đọc theo partition key giúp phép đo phản ánh một access pattern rõ ràng.
+Java Driver 4.x example, assuming a `CqlSession` connected to the target keyspace containing `orders_by_id(order_id uuid PRIMARY KEY, state text)`. Reading by partition key ensures the measurement reflects a clean access pattern.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -139,8 +139,8 @@ final class TracedOrderReader {
         ResultSet result = session.execute(statement);
         UUID cassandraTraceId = result.getExecutionInfo().getTracingId();
 
-        // Khi không bật tracing, cassandraTraceId là null.
-        // Chỉ xuất ID và tên operation đã định danh; không ghi orderId.
+        // When tracing is disabled, cassandraTraceId is null.
+        // Emit only the ID and defined operation name; never log orderId.
         if (cassandraTraceId != null) {
             recordSampledQueryTraceId("orders.read_state", cassandraTraceId);
         }
@@ -149,19 +149,19 @@ final class TracedOrderReader {
     }
 
     private void recordSampledQueryTraceId(String operation, UUID traceId) {
-        // Chỉ metadata, trong kênh log nội bộ có kiểm soát quyền xem.
+        // Metadata only, written to an access-controlled internal log channel.
         log.info("event=cassandra.query_trace operation={} trace_id={}",
             operation, traceId);
-        // Không tự động đọc mọi event hoặc log toàn bộ nội dung trace.
+        // Do not automatically read every event or log full trace contents.
     }
 }
 ~~~
 
-`Statement` và builder của driver dùng cách cấu hình bất biến: gọi `.setTracing(...)` trên bản statement và sử dụng kết quả trả về. Với Spring Data repository/template, không giả định có thể bật server-side query tracing bằng một annotation Java chung cho mọi phiên bản; nếu thật sự cần tracing của một câu CQL cụ thể, nên kiểm soát statement qua cơ chế được phiên bản Spring Data và driver hỗ trợ, hoặc thực hiện lời gọi `CqlSession` có chủ đích như ví dụ.
+Driver `Statement` objects and builders use immutable configuration: call `.setTracing(...)` on the builder/statement and use the returned instance. With Spring Data repositories/templates, do not assume server-side query tracing can be toggled via a single universal Java annotation across all versions; when tracing a specific CQL query is genuinely required, control the statement through mechanisms supported by your Spring Data/driver versions or make a targeted `CqlSession` call as illustrated.
 
-### Giới hạn cả xác suất và số trace mỗi phút
+### Bounding Both Probability and Traces per Minute
 
-Lớp `QueryTraceGate` minh họa cách dùng đồng thời xác suất và quota **trong một instance**. Đồng hồ được tiêm vào để dễ kiểm thử.
+`QueryTraceGate` demonstrates combining probability and a quota **within one instance**. The `Clock` is injected for testability.
 
 ~~~java
 import java.time.Clock;
@@ -204,17 +204,17 @@ final class QueryTraceGate {
 }
 ~~~
 
-Ví dụ `new QueryTraceGate(Clock.systemUTC(), 0.001, 30)` lấy mẫu xác suất 0,1% nhưng nhiều nhất 30 request query tracing/phút **trong một JVM**. Đây là bộ điều tiết tối giản:
+For example, `new QueryTraceGate(Clock.systemUTC(), 0.001, 30)` samples at 0.1% probability capped at 30 query-traced requests/minute **inside a single JVM**. This is a minimal rate limiter:
 
-- Quota tính theo cửa sổ phút cố định; có thể xảy ra burst ở ranh giới hai cửa sổ. Hệ thống cần hạn mức mượt hơn có thể dùng token bucket.
-- Một cụm 20 pod, mỗi pod có hạn mức 30/phút, vẫn có thể tạo **600 trace/phút**. Tổng quota cần được tính ở cấp ứng dụng/cluster.
-- Quyết định random không gắn với một request ID cụ thể, do đó không bảo đảm tất cả span của distributed trace cùng được chọn. Hệ thống dùng OpenTelemetry phải tuân thủ quyết định sampling và propagation của tracer riêng.
-- Nếu cần bảo đảm privacy theo table/tenant, **kiểm tra allowlist và quyền** trước khi gọi `shouldTrace()`; chỉ quota không đủ.
-- Khi request có nhiều attempt/retry hoặc speculative execution, một lựa chọn tracing ở mức statement có thể kéo theo nhiều tác vụ hơn dự kiến; cần đo bằng metrics.
+- Quotas align to fixed minute windows; boundary bursts can happen across adjacent minutes. Systems needing smoother limits can use a token bucket.
+- A 20-pod deployment with 30/min per pod can still emit **600 traces/minute**. Calculate total quotas at the application/cluster level.
+- Random decisions are unbound to a specific request ID, so they do not guarantee all spans of a distributed trace are sampled together. Systems using OpenTelemetry must follow their tracer's own sampling and propagation rules.
+- If privacy guarantees are required per table/tenant, **check allowlists and permissions** before calling `shouldTrace()`; quotas alone are insufficient.
+- When a request undergoes retries or speculative execution, tracing at the statement level can trigger more trace activity than expected; monitor via metrics.
 
-### Lấy chi tiết query trace cũng là một thao tác tốn tài nguyên
+### Fetching Query Trace Details Is Also Resource-Intensive
 
-Sau khi truy vấn thành công và có `tracingId`, Java Driver hỗ trợ `getQueryTraceAsync()` để truy xuất các sự kiện trace từ Cassandra. Các sự kiện được lưu bất đồng bộ; driver có thể thử fetch lại theo cấu hình của nó.
+After a query succeeds and returns a `tracingId`, the Java Driver provides `getQueryTraceAsync()` to retrieve trace events from Cassandra. Events persist asynchronously; the driver may retry fetching according to its configuration.
 
 ~~~java
 import com.datastax.oss.driver.api.core.cql.ExecutionInfo;
@@ -225,20 +225,20 @@ ExecutionInfo info = result.getExecutionInfo();
 UUID traceId = info.getTracingId();
 if (traceId != null && authorizedForTraceDetail) {
     CompletionStage<?> details = info.getQueryTraceAsync();
-    // Chỉ một luồng điều tra có quota mới xử lý 'details'.
-    // Không dump toàn bộ trace events vào application log.
+    // Only a quota-governed investigation workflow should process 'details'.
+    // Never dump full trace events into application logs.
 }
 ~~~
 
-Đoạn mã này minh họa điểm gọi API trong **cùng scope có biến `result` và `authorizedForTraceDetail`**; không phải một chương trình hoàn chỉnh. Không gọi `getQueryTrace()` đồng bộ trên thread của driver, vì API này có thể chờ I/O. Không truy vấn `system_traces` theo vòng lặp vô hạn hoặc tăng số attempt lấy trace chỉ vì sự kiện chưa xuất hiện tức thì.
+This snippet illustrates the API call within a **scope holding `result` and `authorizedForTraceDetail`**; it is not a complete standalone program. Never call synchronous `getQueryTrace()` on driver threads, as it blocks on I/O. Never poll `system_traces` in unbounded loops or crank up fetch attempts simply because events have not materialized instantaneously.
 
-Các bảng `system_traces.sessions` và `system_traces.events` lưu trên Cassandra chịu chi phí replication, TTL và quyền đọc của cluster. Cần kiểm tra phiên bản Cassandra, cấu hình retention và quyền thực tế; không cho rằng dữ liệu ở đây đã được làm sạch như log ứng dụng.
+`system_traces.sessions` and `system_traces.events` stored in Cassandra carry cluster replication, TTL, and read-permission costs. Check your Cassandra version, retention settings, and effective permissions; never assume data there is sanitized like application logs.
 
-## 5. Cấu hình request logging của Java Driver an toàn
+## 5. Configuring Java Driver Request Logging Safely
 
-Java Driver 4.x cung cấp `RequestTracker` và `RequestLogger` tùy chọn. Đây là cơ chế ghi nhận kết quả yêu cầu, **khác với Cassandra query tracing**. Khi cần bật để điều tra lỗi hoặc slow requests, cấu hình nên giảm dữ liệu ngay tại nguồn.
+Java Driver 4.x provides an optional `RequestTracker` and `RequestLogger`. This records request outcomes and **differs from Cassandra query tracing**. When enabling it to investigate errors or slow queries, configure it to minimize data at the source.
 
-Ví dụ HOCON cho Java Driver 4.x, cần kiểm tra tên tùy chọn theo phiên bản đang triển khai:
+HOCON example for Java Driver 4.x (verify exact option keys for your deployed version):
 
 ~~~hocon
 datastax-java-driver {
@@ -259,67 +259,67 @@ datastax-java-driver {
 }
 ~~~
 
-Ý nghĩa:
+Meaning of these settings:
 
-- **`success.enabled = false`**: không in log cho mọi yêu cầu thành công; metrics vẫn đo tổng số request.
-- **`slow.enabled` + `threshold`**: tập trung vào nhóm truy vấn chậm. Ngưỡng 1 giây chỉ minh họa; phải dựa trên SLO và độ trễ thực tế từng loại truy vấn.
-- **`error.enabled = true`**: hỗ trợ điều tra lỗi, nhưng khi xảy ra sự cố diện rộng cần thêm cơ chế giới hạn tốc độ log ở pipeline.
-- **`show-values = false`**: không ghi giá trị tham số bind do request logger lấy ra. Đây là **mặc định mong muốn về bảo mật** trong ví dụ.
-- **`max-query-length`** và **`show-stack-traces = false`**: kiểm soát kích thước log và tránh tạo dòng log lớn; stack trace có thể được ghi có kiểm soát tại biên xử lý lỗi khác.
+- **`success.enabled = false`**: suppresses logs for every successful request; metrics still count total requests.
+- **`slow.enabled` + `threshold`**: focuses on slow queries. The 1-second threshold is illustrative; calibrate against SLOs and real query latencies.
+- **`error.enabled = true`**: aids error investigation, though widespread outages still need pipeline log rate-limiting.
+- **`show-values = false`**: omits bound parameter values from the request logger. This is the **recommended security default** in this example.
+- **`max-query-length`** and **`show-stack-traces = false`**: bound log line sizes and avoid massive entries; stack traces can be logged selectively at another error-handling boundary.
 
-**Cảnh báo:** `show-values = false` không tự động xóa **literal nằm trực tiếp trong CQL**. Nếu code tự nối chuỗi như `"SELECT ... WHERE email = 'alice@example.com'"`, chính văn bản câu query đã chứa dữ liệu nhạy cảm. Hãy dùng placeholder `?` với binding và tuyệt đối không dựa vào cắt ngắn `max-query-length` như một cơ chế che dữ liệu.
+**Warning:** `show-values = false` does not strip **literals embedded directly in CQL**. If code concatenates strings like `"SELECT ... WHERE email = 'alice@example.com'"`, the query text itself contains sensitive data. Always use `?` placeholders with parameter binding, and never rely on `max-query-length` truncation as a data-masking mechanism.
 
 ~~~java
-// Nên dùng binding: giá trị được gửi riêng khỏi CQL template.
+// Prefer binding: values are sent separately from the CQL template.
 SimpleStatement safeQuery = SimpleStatement.builder(
         "SELECT state FROM orders_by_id WHERE order_id = ?")
     .addPositionalValue(orderId)
     .build();
 
-// Không dùng nối chuỗi giá trị người dùng vào CQL.
+// Avoid concatenating user values directly into CQL.
 // "SELECT ... WHERE email = '" + email + "'"
 ~~~
 
-Việc ghi toàn bộ stack trace và các exception message cũng có thể làm lộ keyspace, table, CQL text hoặc chi tiết hạ tầng. Mã ứng dụng chỉ nên log các thuộc tính đã được đánh giá, để lỗi gốc nằm trong kênh nội bộ có giới hạn quyền khi thật sự cần phân tích.
+Logging full stack traces and exception messages can also leak keyspaces, tables, CQL text, or infrastructure details. Application code should only log vetted attributes, keeping root exception details inside access-restricted internal channels when genuinely needed for analysis.
 
-## 6. Quy tắc xử lý dữ liệu nhạy cảm trong log
+## 6. Rules for Handling Sensitive Data in Logs
 
-**Log, trace span và event metadata đều là dữ liệu được lưu lại.** Bất kỳ trường nào được xuất ra collector sẽ tạo thêm một bản sao ngoài database chính. Các trường nhạy cảm không nên được đưa vào log dù chỉ là môi trường debug, trừ khi có căn cứ nghiệp vụ rõ, được kiểm soát quyền và retention.
+**Logs, trace spans, and event metadata are all persisted data.** Every field shipped to a collector creates another copy outside the primary database. Sensitive fields must not enter logs even in debug environments unless backed by clear business justification, access controls, and retention enforcement.
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý khuyến nghị |
+| Data class | Examples | Recommended handling |
 | --- | --- | --- |
-| **Bí mật xác thực** | Password, token, API key, session cookie, private key. | **Không ghi** vào log/span/metric; phát hiện và chặn ở nguồn. |
-| **Dữ liệu cá nhân** | Email, số điện thoại, địa chỉ, giấy tờ, IP gắn với người dùng theo chính sách. | Không log raw; dùng tên operation, ID kỹ thuật được phép hoặc token hóa có kiểm soát. |
-| **Dữ liệu nghiệp vụ nhạy cảm** | Nội dung đơn hàng, số tài khoản, giá trị thanh toán, ghi chú người dùng. | Không log payload/entity/bind values. Chỉ log outcome và trường metadata đã qua allowlist. |
-| **Partition key / clustering key** | `customer_id`, `order_id`, mã giao dịch. | Không mặc định là vô hại: khóa có thể định danh cá nhân hoặc cho phép truy ngược hành vi. |
-| **CQL text** | Query với literal, comment, tên bảng bí mật. | Ưu tiên tên thao tác có kiểm soát như `orders.find_by_id`; nếu buộc lưu CQL, phải bảo đảm query đã được chuẩn hóa. |
-| **Stack trace / exception** | Thông tin connection, tên host, câu query, message chứa tham số. | Giới hạn nơi lưu, quyền xem, lấy mẫu và redaction; tránh gửi trực tiếp ra response công khai. |
-| **Trace/correlation ID** | UUID ngẫu nhiên của một request. | Có thể dùng để nối log nếu tạo độc lập, không mã hóa thông tin khách hàng và có thời hạn lưu hợp lý. |
+| **Authentication secrets** | Passwords, tokens, API keys, session cookies, private keys. | **Never log** to logs/spans/metrics; detect and block at the source. |
+| **Personal data** | Emails, phone numbers, addresses, IDs, user-linked IPs per policy. | Never log raw values; use operation names, approved technical IDs, or controlled tokenization. |
+| **Sensitive business data** | Order contents, account numbers, payment amounts, user notes. | Never log payloads/entities/bind values. Log only outcomes and allowlisted metadata fields. |
+| **Partition key / clustering key** | `customer_id`, `order_id`, transaction codes. | Never assume harmless: keys can identify individuals or allow behavior correlation. |
+| **CQL text** | Queries with literals, comments, confidential table names. | Prefer controlled operation names like `orders.find_by_id`; if CQL must be stored, ensure parameterized templates only. |
+| **Stack traces / exceptions** | Connection info, hostnames, query strings, parameter-bearing messages. | Restrict storage location, viewer access, sampling, and redaction; never send raw details in public responses. |
+| **Trace/correlation IDs** | Random per-request UUIDs. | Safe for log correlation if generated independently, encoding no customer data, and subject to sensible retention. |
 
-**Redaction theo allowlist** an toàn hơn việc tìm và thay thế bằng regex trên toàn bộ log sau khi dữ liệu đã rời ứng dụng. Regex có thể bỏ sót biến thể encoding, payload JSON lồng nhau, URL escape hoặc tên field mới. Nếu trường thật sự cần được tương quan qua nhiều request, hãy đánh giá tokenization, HMAC có khóa quản lý riêng hoặc ID ngẫu nhiên. Hash thông thường của email/số điện thoại có không gian giá trị nhỏ có thể bị đoán bằng từ điển; **hash không mặc nhiên biến dữ liệu thành ẩn danh**.
+**Allowlist-based redaction** is far safer than running regex search-and-replace across logs after data leaves the application. Regexes miss encoding variants, nested JSON payloads, URL escapes, or new field names. When a field genuinely needs cross-request correlation, evaluate tokenization, keyed HMACs with managed keys, or random IDs. Plain hashes of emails/phone numbers come from small input spaces vulnerable to dictionary attacks; **hashing does not automatically anonymize data**.
 
-### Các điểm dễ rò rỉ khi dùng Spring Data Cassandra
+### Common Leak Points in Spring Data Cassandra
 
-1. **Log entity/DTO:** `log.info("order={}", order)` có thể gọi `toString()` in cả trường nhạy cảm; tránh log cả entity ánh xạ bởi `@Table`.
-2. **Log bind values:** driver request logger hoặc interceptor tự viết có thể xuất tham số của `PreparedStatement`/`BoundStatement`.
-3. **CQL nối chuỗi:** giá trị nhạy cảm bị chèn thẳng vào văn bản câu query nên ngay cả việc tắt `show-values` cũng không đủ.
-4. **Reactive logging:** `Flux.log()`/`doOnNext(value -> log.info(...))` có thể in từng entity và làm bùng nổ log; chỉ log metadata được phép.
-5. **Exception và retry:** mỗi retry có thể log cùng lỗi nhiều lần, làm tăng dữ liệu nhạy cảm, số dòng và chi phí.
-6. **Distributed trace attributes:** không đặt `db.query.parameter.*`, request body, raw user ID hoặc partition key vào span nếu chúng chưa được phê duyệt.
-7. **CQL paging state:** đây là token điều hướng trạng thái truy vấn và có thể chứa thông tin nội bộ; không log raw hoặc đưa vào metrics tag. Giữ trong luồng paging phù hợp và bảo vệ khi gửi qua API.
+1. **Logging entities/DTOs:** `log.info("order={}", order)` invokes `toString()` and can print sensitive fields; avoid logging whole `@Table`-mapped entities.
+2. **Logging bind values:** driver request loggers or custom interceptors may emit `PreparedStatement`/`BoundStatement` parameters.
+3. **String-concatenated CQL:** sensitive values sit inside the query text itself, rendering `show-values = false` insufficient.
+4. **Reactive logging:** `Flux.log()`/`doOnNext(value -> log.info(...))` can print every emitted entity and flood logs; log only approved metadata.
+5. **Exceptions and retries:** each retry may re-log the same error repeatedly, multiplying sensitive exposure, line volume, and cost.
+6. **Distributed trace attributes:** never attach `db.query.parameter.*`, request bodies, raw user IDs, or partition keys to spans unless explicitly approved.
+7. **CQL paging state:** this opaque cursor tracks query continuation and may hold internal details; never log it raw or place it in metric tags. Keep it in proper paging flows and protect it if sent across APIs.
 
-Trong xử lý dữ liệu phân tán, một partition key hợp lệ như `customer_id` là tín hiệu tốt để driver định tuyến, nhưng **không phải nhãn tốt cho metrics**: số lượng giá trị không giới hạn vừa có thể lộ danh tính vừa tạo cardinality rất cao.
+In distributed data processing, a valid partition key like `customer_id` is essential for driver routing, yet it is a **poor metric label**: unbounded cardinality both risks identity exposure and explodes time-series counts.
 
-## 7. Log cấu trúc: đủ thông tin để vận hành, không ghi payload
+## 7. Structured Logging: Enough Context to Operate, Without Logging Payloads
 
-Một record log hữu ích cho thao tác Cassandra thường chỉ cần:
+A useful log record for a Cassandra operation typically only needs:
 
-- `operation`: tên hữu hạn do developer định nghĩa, ví dụ `orders.find_by_id`.
-- `result`: `success`, `not_found`, `timeout`, `unavailable`, `overloaded` hoặc `other_error`.
-- `elapsed_ms`, `attempt_count`, `consistency_level` và tên table/keyspace **nếu được phép**.
-- `request_id` hoặc `trace_id` ngẫu nhiên dùng để tương quan giữa các lớp; không dùng raw user ID.
+- `operation`: bounded developer-defined name, e.g., `orders.find_by_id`.
+- `result`: `success`, `not_found`, `timeout`, `unavailable`, `overloaded`, or `other_error`.
+- `elapsed_ms`, `attempt_count`, `consistency_level`, and table/keyspace names **where permitted**.
+- Random `request_id` or `trace_id` to correlate across layers; never raw user IDs.
 
-**Ví dụ log mong muốn:**
+**Desired log example:**
 
 ~~~json
 {
@@ -334,9 +334,9 @@ Một record log hữu ích cho thao tác Cassandra thường chỉ cần:
 }
 ~~~
 
-Đây là ví dụ về **các field ứng dụng tự chọn**, không khẳng định Spring Data/driver tự phát đúng JSON này. Cần cấu hình encoder JSON cho Logback/Log4j hoặc pipeline logging đang sử dụng.
+This illustrates **application-chosen fields**; do not claim Spring Data/the driver emits this exact JSON by default. Configure your Logback/Log4j JSON encoder or logging pipeline accordingly.
 
-### Ví dụ Java với tên thao tác và outcome được giới hạn
+### Java Example with Bounded Operation Names and Outcomes
 
 ~~~java
 import org.slf4j.Logger;
@@ -368,8 +368,8 @@ final class SafeLoggedOrderReader {
             return Optional.ofNullable(value);
         } catch (DataAccessException error) {
             outcome = "database_error";
-            // Chỉ phân loại lỗi nội bộ; không log entity, orderId,
-            // bound values, raw CQL hay exception message ở đây.
+            // Classify only internal error category; never log entity, orderId,
+            // bound values, raw CQL, or exception message here.
             throw error;
         } finally {
             long elapsedMs =
@@ -383,15 +383,15 @@ final class SafeLoggedOrderReader {
 }
 ~~~
 
-Giả định đã có entity `OrderById` ánh xạ tới bảng có `order_id` là primary key. Ví dụ minh họa cách ghi **metadata có kiểm soát**; production có thể thêm phân loại lỗi thành nhóm hữu hạn `ReadTimeout`/`Unavailable`/`Overloaded` (lần theo cause của `DataAccessException` và driver exception) và đo metric tương ứng.
+Assume an `OrderById` entity mapped to a table keyed by `order_id`. This snippet demonstrates logging **controlled metadata**; production code can refine error classification into bounded categories such as `ReadTimeout`/`Unavailable`/`Overloaded` (inspecting the cause chain of `DataAccessException` and driver exceptions) and emit matching metrics.
 
-Trong dịch vụ thực, cần có nguồn tạo `requestId` tin cậy: chẳng hạn ID ngẫu nhiên do hệ thống sinh và chỉ chấp nhận các header tương quan từ client sau khi kiểm tra định dạng/giới hạn độ dài. **Không đưa nguyên văn header tùy ý của client** vào log vì có nguy cơ log injection và làm giả record. Tránh đặt toàn bộ stack trace tại mọi request khi xảy ra sự cố hàng loạt; nếu cần lưu lỗi chi tiết, sử dụng log level/limiter và hệ thống quyền xem thích hợp.
+In real services, generate `requestId` from a trusted source: for example, a system-generated random ID, accepting client-supplied correlation headers only after validating format and length bounds. **Never log arbitrary raw client headers**, which risks log injection and record spoofing. Avoid dumping full stack traces on every request during mass outages; when detailed errors must be stored, apply log-level/rate limiters and strict access controls.
 
-### Reactive: không giả định ThreadLocal/MDC theo request tự lan truyền
+### Reactive: Never Assume Per-Request ThreadLocal/MDC Propagates Automatically
 
-Trong Reactor, thread có thể thay đổi giữa các tín hiệu. Nếu app dùng MDC của SLF4J thuần ThreadLocal, việc đặt `MDC.put("request_id", ...)` ở thread HTTP rồi mặc nhiên cho rằng mọi `map`/`flatMap` sẽ thấy ID đó là không đáng tin cậy.
+In Reactor, threads can switch between signals. If an app relies on pure ThreadLocal SLF4J MDC, calling `MDC.put("request_id", ...)` on an HTTP thread and assuming every `map`/`flatMap` sees that ID is unreliable.
 
-Reactor `Context` và tích hợp tracing/context propagation được hỗ trợ có thể mang correlation metadata theo subscription; logging ở `doOnError`/`doFinally` phải đọc đúng context hoặc dùng instrumentation đã cấu hình.
+Reactor `Context` and supported tracing/context propagation integrations can carry correlation metadata with each subscription; logging in `doOnError`/`doFinally` must read the proper context or rely on configured instrumentation.
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -399,18 +399,18 @@ import reactor.core.publisher.Mono;
 Mono<OrderById> readOrder(UUID id, String requestId) {
     return repository.findById(id)
         .doOnError(error -> {
-            // Log tên operation và nhóm lỗi từ bộ phân loại.
-            // Không log nguyên object OrderById hoặc biến 'id'.
+            // Log operation name and error category from classifier.
+            // Never log the full OrderById object or 'id' variable.
         })
         .contextWrite(context -> context.put("request_id", requestId));
 }
 ~~~
 
-`contextWrite` cung cấp metadata cho luồng Reactor; **nó không tự động chuyển mọi key trong Context thành MDC hoặc span attributes**. Các bước tích hợp quan sát phải được thiết lập rõ và kiểm thử ở nơi có đổi scheduler.
+`contextWrite` attaches metadata to the Reactor stream; **it does not automatically copy every Context key into MDC or span attributes**. Observability propagation hooks must be explicitly configured and tested wherever schedulers switch.
 
-## 8. Tracing trong Spring Data Cassandra: nên gắn span ở đâu?
+## 8. Tracing in Spring Data Cassandra: Where to Attach Spans?
 
-Trong distributed tracing, các span hợp lý thường phản ánh:
+In distributed tracing, clean span hierarchies typically reflect:
 
 ~~~text
 HTTP GET /orders/{id}              [server span]
@@ -422,82 +422,82 @@ HTTP GET /orders/{id}              [server span]
            + outcome = "success" | "timeout" | ...
 ~~~
 
-Tên attribute chỉ mang tính ví dụ cho semantic convention đang sử dụng; cần theo đúng phiên bản OpenTelemetry/instrumentation đã triển khai. Cùng một ứng dụng có thể được instrumentation tự động cho driver hoặc Spring, do đó **không tạo span thủ công trùng lặp** nếu đã có span client từ instrumentation.
+Attribute names illustrate semantic conventions; align with the exact OpenTelemetry/instrumentation versions deployed. Automatic instrumentation for the driver or Spring may already exist in the same application, so **avoid creating duplicate manual spans** when instrumentation already produces client spans.
 
-Quy tắc thiết kế:
+Design rules:
 
-- Tên span và operation có **cardinality thấp**: `orders.read_by_id`, không tạo tên `orders.read_550e8400-...`.
-- Attribute phục vụ điều tra như `db.system`, tên thao tác, trạng thái lỗi, duration, số attempt thường hữu ích hơn raw CQL.
-- Không đưa partition key, bound values, user ID, request body hay access token vào span.
-- Thu thập lỗi với **error class được chuẩn hóa**; kiểm soát việc ghi exception stack/message chi tiết.
-- Tách rõ **cơ chế sampling distributed trace** với cờ `Statement.setTracing(true)` của Cassandra; không bật query tracing cho toàn bộ request chỉ vì parent HTTP span được sample.
-- Nếu dùng trace propagation qua nhiều service, dùng định dạng context chuẩn và chỉ tin tưởng dữ liệu ở trust boundary đã kiểm soát.
+- Keep span and operation names **low-cardinality**: `orders.read_by_id`, never `orders.read_550e8400-...`.
+- Diagnostic attributes like `db.system`, operation name, error status, duration, and attempt count are usually more useful than raw CQL.
+- Never put partition keys, bound values, user IDs, request bodies, or access tokens onto spans.
+- Capture errors with **normalized error classes**; control detailed exception stack/message recording.
+- Keep **distributed trace sampling** separate from Cassandra's `Statement.setTracing(true)`; never enable Cassandra query tracing on every request merely because the parent HTTP span was sampled.
+- When propagating trace context across services, use standard formats and trust incoming headers only at verified trust boundaries.
 
-### Span, log và metrics có vai trò khác nhau
+### Spans, Logs, and Metrics Play Different Roles
 
-Metrics tốt để biết `orders.read_by_id` có p99 cao. Span lấy mẫu giúp định vị đoạn nào trong một request chậm. Query trace Cassandra chuyên sâu giúp xem coordinator/replica làm gì bên trong một truy vấn cụ thể. Application log cung cấp các sự kiện nghiệp vụ hoặc lỗi đã chuẩn hóa. Kết hợp đúng các lớp cho tín hiệu đủ mạnh mà không cần log từng entity/row.
+Metrics excel at showing `orders.read_by_id` has high p99. Sampled spans pinpoint which segment of one request was slow. Deep Cassandra query traces reveal what coordinators and replicas did inside a specific query. Application logs supply normalized business or failure events. Combining these layers properly yields strong visibility without logging individual entities or rows.
 
-Không dùng một span cho **mỗi hàng** trong truy vấn Cassandra có hàng nghìn row hoặc mỗi phần tử của `Flux`; chi phí instrumentation và xuất dữ liệu có thể vượt chính tác vụ đang đo. Với paging, có thể thu `page_count`, `total_rows_bucket` hoặc duration theo truy vấn ở một nhóm nhãn hữu hạn nếu nghiệp vụ cần.
+Never create one span **per row** in a Cassandra query returning thousands of rows or per element of a `Flux`; instrumentation and export overhead can exceed the work being measured. For paging, collect `page_count`, `total_rows_bucket`, or per-query duration over bounded labels if business monitoring needs them.
 
-## 9. Metrics: giám sát liên tục nhưng kiểm soát cardinality
+## 9. Metrics: Continuous Monitoring with Controlled Cardinality
 
-Không nên phụ thuộc hoàn toàn vào tracing vì traffic không được sample vẫn có thể gặp lỗi. Metrics với nhãn hữu hạn cho phép quan sát toàn bộ dòng yêu cầu.
+Never rely solely on tracing because unsampled traffic can still fail. Low-cardinality metrics observe 100% of request flow.
 
-| Metric gợi ý | Nhãn được phép | Tuyệt đối tránh dùng làm nhãn |
+| Suggested metric | Allowed labels | Strictly avoid as labels |
 | --- | --- | --- |
-| `cassandra_requests_total` | `operation`, `result`, `consistency` | `order_id`, `customer_id`, CQL query string có literal. |
-| `cassandra_request_duration_seconds` | `operation`, `result` | request ID, trace ID, partition key. |
-| `cassandra_driver_inflight` | `service`, `session` (tên hữu hạn) | address động không chuẩn hóa, ID mỗi request. |
-| `cassandra_driver_throttled_total` | `operation`, `reason` (enum hữu hạn) | exception message thô. |
-| `cassandra_query_trace_selected_total` | `operation`, `decision` | trace ID, user ID. |
-| `observability_export_failures_total` | `exporter`, `reason` (enum) | full URL mang query parameters/token. |
+| `cassandra_requests_total` | `operation`, `result`, `consistency` | `order_id`, `customer_id`, CQL strings with literals. |
+| `cassandra_request_duration_seconds` | `operation`, `result` | Request IDs, trace IDs, partition keys. |
+| `cassandra_driver_inflight` | `service`, `session` (bounded names) | Unnormalized dynamic addresses, per-request IDs. |
+| `cassandra_driver_throttled_total` | `operation`, `reason` (bounded enum) | Raw exception messages. |
+| `cassandra_query_trace_selected_total` | `operation`, `decision` | Trace IDs, user IDs. |
+| `observability_export_failures_total` | `exporter`, `reason` (enum) | Full URLs carrying query parameters/tokens. |
 
-Có thể triển khai các tên metric này bằng Micrometer hoặc framework quan sát hiện tại; chúng là **tên minh họa do ứng dụng tự định nghĩa**, không phải danh sách chắc chắn có sẵn trong Java Driver.
+These metrics can be implemented using Micrometer or your existing observability framework; they are **illustrative application-defined names**, not a guaranteed list built into the Java Driver.
 
-Giả sử metric `cassandra_requests_total` thêm nhãn `order_id` và mỗi ngày có 1 triệu đơn hàng, số time series có thể tăng lên mức rất lớn khi nhân tiếp với kết quả, method, instance... Hãy để correlation ID trong log/span có retention hợp lý; metric chỉ lưu **nhóm** hành vi.
+Suppose `cassandra_requests_total` adds an `order_id` label with 1 million orders per day—the time-series count explodes when multiplied further by outcomes, methods, and instances. Keep correlation IDs in retention-managed logs/spans; metrics should aggregate **groups** of behavior only.
 
-Chỉ số vận hành quan trọng:
+Key operational indicators:
 
-1. Latency p50/p95/p99 và throughput theo operation; đọc, ghi và paging nên được phân biệt khi có access pattern khác nhau.
-2. Tỉ lệ `ReadTimeout`, `WriteTimeout`, `Unavailable`, `Overloaded`, `RequestThrottlingException`; không gom mọi lỗi thành `500`.
-3. Số request in-flight, queue, connection pool, retry/speculative execution và timeout ở driver.
-4. CPU, I/O, GC, compaction, tombstone, pending tasks và dropped messages trên các Cassandra node.
-5. Traces/giây được chọn, traces bị loại do quota, lượng byte xuất, tốc độ ingest, độ trễ collector và dung lượng storage.
+1. p50/p95/p99 latency and throughput by operation; separate reads, writes, and paging when access patterns differ.
+2. Rates of `ReadTimeout`, `WriteTimeout`, `Unavailable`, `Overloaded`, and `RequestThrottlingException`; never lump all failures into `500`.
+3. In-flight requests, queues, connection pools, retries/speculative executions, and driver timeouts.
+4. CPU, I/O, GC, compaction, tombstones, pending tasks, and dropped messages across Cassandra nodes.
+5. Selected traces/sec, quota-dropped traces, exported bytes, ingest rates, collector latency, and storage growth.
 
-**Mục tiêu:** muốn giảm tracing cost thì đo **chi phí thực của tracing** và ảnh hưởng latency/CPU, không chỉ đo độ lớn của file log.
+**Goal:** to cut tracing costs, measure **actual tracing overhead** and latency/CPU impact, not merely log file sizes.
 
-## 10. Retention, quyền truy cập và đường đời dữ liệu quan sát
+## 10. Retention, Access Control, and Observability Data Lifecycle
 
-Mỗi loại dữ liệu cần lifecycle rõ ràng từ lúc tạo đến khi xóa:
+Every data type needs a clear lifecycle from creation to deletion:
 
 ~~~mermaid
 flowchart LR
-    A["Phát sinh metric/log/span/trace"] --> B{"Allowlist + sampling + quota"}
-    B -- "Loại" --> X["Không xuất"]
-    B -- "Giữ" --> C["Collector / transport bảo vệ"]
-    C --> D["Storage có phân quyền"]
+    A["Emit metric/log/span/trace"] --> B{"Allowlist + sampling + quota"}
+    B -- "Drop" --> X["Do not export"]
+    B -- "Keep" --> C["Protected collector / transport"]
+    C --> D["Access-controlled storage"]
     D --> E["TTL / retention policy"]
-    E --> F["Xóa theo vòng đời"]
+    E --> F["Lifecycle deletion"]
 ~~~
 
-Những kiểm soát nên có:
+Essential controls:
 
-- **Data minimization:** chỉ gửi trường phục vụ vận hành. Redact **trước khi rời ứng dụng** hoặc collector tin cậy; không xem retention ngắn là biện pháp thay thế.
-- **Phân quyền:** giới hạn người bật tracing, người truy cập trace, log search và dashboard; kiểm toán quyền truy cập nếu cần.
-- **Transport/storage:** dùng kết nối an toàn, mã hóa ở nơi lưu khi phù hợp, giữ secret của exporter bên ngoài log và cấu hình build.
-- **Retention theo loại:** metrics tổng hợp có thể cần giữ khác với debug logs hoặc query traces; cấu hình theo yêu cầu pháp lý và chính sách tổ chức, không dùng một thời hạn cho mọi dữ liệu.
-- **Xóa và kiểm soát bản sao:** trace/log có thể được chuyển tiếp qua queue, object storage, backup và hệ thống phân tích; xóa ở dashboard không bảo đảm mọi bản sao đã bị xóa.
-- **Debug có thời hạn:** cấu hình tracing tạm phải tự hết hạn, có người chịu trách nhiệm và dấu vết thay đổi.
+- **Data minimization:** ship only operationally necessary fields. Redact **before leaving the application** or at a trusted collector; never treat short retention as a substitute for minimization.
+- **Access control:** restrict who can enable tracing, view traces, search logs, and read dashboards; audit access where required.
+- **Transport/storage:** use encrypted channels, encryption at rest where appropriate, and keep exporter secrets out of logs and build configs.
+- **Per-type retention:** aggregate metrics often need different retention than debug logs or query traces; configure per legal and organizational policies rather than one blanket TTL.
+- **Deletion and copy control:** traces/logs may flow through queues, object storage, backups, and analytics platforms; deleting from one dashboard does not guarantee all copies are purged.
+- **Time-bounded debugging:** temporary tracing configs must auto-expire with a designated owner and change audit trail.
 
-Đối với `system_traces`, cần kiểm tra TTL và retention do phiên bản Cassandra/cluster quản lý. Không tự sửa schema hay TTL của keyspace hệ thống để giảm dung lượng mà chưa đánh giá tác động. Dữ liệu query tracing có thể chứa metadata nội bộ nhạy cảm và chỉ nên cấp quyền đọc cho nhóm vận hành cần thiết.
+For `system_traces`, verify TTL and retention managed by your Cassandra version/cluster. Never alter system keyspace schemas or TTLs to save space without evaluating impact. Query trace data can hold sensitive internal metadata and should be readable only by authorized operations personnel.
 
-### Nếu đã vô tình log thông tin nhạy cảm
+### If Sensitive Data Was Accidentally Logged
 
-Không chỉ thêm regex để che những log mới. Cần xác định **nguồn rò**, tắt đoạn instrumentation/logging gây rò, giới hạn ngay quyền truy cập bản ghi cũ, kiểm tra đường xuất/bản sao, thực hiện quy trình xử lý sự cố dữ liệu và xóa hoặc quản lý retention theo chính sách. Nếu token/secret bị lộ, cần luân chuyển hoặc vô hiệu hóa theo quy trình quản trị secret. Ghi nhận sự cố bằng metadata tối thiểu để không tiếp tục nhân bản dữ liệu nhạy cảm trong ticket.
+Do not merely add a regex to mask future logs. Identify the **leak source**, disable the offending instrumentation/logging, immediately lock down access to existing records, trace downstream exports/copies, follow data-incident procedures, and purge or enforce retention per policy. If tokens or secrets leaked, rotate or revoke them via secret-management runbooks. Document incidents using minimal metadata to avoid duplicating sensitive data inside tickets.
 
-## 11. Kiểm thử ngân sách và kiểm soát dữ liệu
+## 11. Testing Tracing Budgets and Data Controls
 
-Lớp `QueryTraceGate` có thể được test **không cần Cassandra** bằng JUnit và `Clock.fixed`:
+`QueryTraceGate` can be unit-tested **without Cassandra** using JUnit and `Clock.fixed`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -533,69 +533,69 @@ class QueryTraceGateTest {
 }
 ~~~
 
-Hai test này xác minh hạn mức và khả năng tắt sampling, không kiểm thử xác suất ngẫu nhiên hay khả năng giới hạn **toàn bộ cụm ứng dụng**. Với triển khai thực tế, bổ sung test chạy đồng thời ở nhiều thread để kiểm tra hạn mức dưới cạnh tranh, kiểm thử cấu hình debug hết hạn và xác minh không có trace nào được chọn khi ứng dụng đang ở chế độ bảo vệ quá tải.
+These two tests verify local quota enforcement and disabling sampling; they do not test random probability distributions or **cluster-wide** limits across instances. In real deployments, add concurrent multi-threaded tests under contention, tests for debug expiration, and tests verifying zero traces are selected when overload protection is active.
 
-### Kiểm thử không rò dữ liệu trong log
+### Testing Zero Sensitive Data Leaks in Logs
 
-Nên thiết kế integration test có thể **bắt log output** bằng một appender test rồi kiểm tra các chuỗi sentinel như `TEST_SECRET_TOKEN_123` không xuất hiện ở bất kỳ record nào khi:
+Design integration tests that **capture log output** via a test appender and assert sentinel strings like `TEST_SECRET_TOKEN_123` never appear in any emitted record when:
 
-1. Gọi query thành công với parameter chứa dữ liệu sentinel trong môi trường kiểm thử.
-2. Truy vấn thất bại vì timeout hoặc lỗi schema, tạo exception từ Spring Data/driver.
-3. Bật request logger ở mức thử nghiệm và kiểm tra `show-values = false`.
-4. Gọi reactive pipeline có `doOnError`/`doFinally`, thay đổi scheduler và subscriber.
-5. Gọi endpoint debug có quyền hạn, kiểm tra cả HTTP response, trace spans và event attributes.
+1. Executing a successful query with parameters containing sentinel data in a test environment.
+2. Failing a query due to timeout or schema errors, generating Spring Data/driver exceptions.
+3. Enabling the request logger in test mode and verifying `show-values = false`.
+4. Running reactive pipelines with `doOnError`/`doFinally` across scheduler and subscriber switches.
+5. Calling authorized debug endpoints, checking HTTP responses, trace spans, and event attributes.
 
-Thay vì chỉ assert `log.contains("***")`, hãy bảo đảm **secret thật không xuất hiện** trong serialized JSON/log, span exporter và HTTP error body. Kiểm tra cả raw CQL literal, entity `toString()`, exception message và header độc hại chứa newline; test nên fail nếu các nguồn này thoát ra khỏi allowlist.
+Instead of merely asserting `log.contains("***")`, assert that **no real sentinel/secret appears** in serialized JSON/logs, span exporters, or HTTP error bodies. Test raw CQL literals, entity `toString()`, exception messages, and malicious headers containing newlines; tests should fail if any bypass the allowlist.
 
-### Kiểm thử hiệu năng trước và sau khi bật tracing
+### Benchmarking Performance Before and After Enabling Tracing
 
-Trong môi trường kiểm soát, chạy cùng một workload với (a) tracing tắt, (b) sampling nhỏ có quota, (c) sampling cao hơn trong phạm vi an toàn. Đo:
+In a controlled environment, run the identical workload with (a) tracing off, (b) low-rate quota-bounded sampling, and (c) higher sampling within safe limits. Measure:
 
-| Chỉ số | Điều cần xác minh |
+| Metric | What to verify |
 | --- | --- |
-| Throughput thành công và latency p95/p99 | Tracing không làm tăng độ trễ vượt ngân sách cho phép. |
-| CPU/I/O/heap client và Cassandra | Trace events và exporter không làm quá tải node hoặc JVM. |
-| Trace events, byte/giây, storage growth | Tổng lượng dữ liệu phù hợp ngân sách theo thời gian. |
-| Dropped spans/logs, exporter errors | Pipeline quan sát có bị nghẽn hoặc mất dữ liệu không? |
-| Số request tracing thực tế | Có giữ được giới hạn tuyệt đối và quota per-operation không? |
-| Độ chính xác điều tra | Một trace được chọn có đủ ngữ cảnh để xác định coordinator, lỗi và phần chậm không? |
+| Successful throughput and p95/p99 latency | Tracing does not add latency exceeding allowed budgets. |
+| Client & Cassandra CPU/I/O/heap | Trace events and exporters do not overload nodes or JVMs. |
+| Trace events, bytes/sec, storage growth | Total data volume stays within budget over time. |
+| Dropped spans/logs, exporter errors | Observability pipeline is neither congested nor losing data. |
+| Actual traced request counts | Absolute caps and per-operation quotas hold. |
+| Investigation accuracy | A sampled trace provides enough context to identify coordinator, errors, and slow segments. |
 
-Không dùng production làm nơi thử nghiệm trace 100% khi Cassandra đã quá tải. Tốt hơn nên tạo traffic, partition distribution, page size và consistency level đại diện trong môi trường thử nghiệm, rồi dùng tính năng debug hạn chế trên production chỉ khi cần và có người chịu trách nhiệm.
+Never test 100% tracing in production when Cassandra is already overloaded. Reproduce representative traffic, partition distributions, page sizes, and consistency levels in test environments, and use tightly scoped production debugging only when necessary with a clear owner.
 
-## 12. Quy trình xử lý sự cố: p99 tăng và ReadTimeout xuất hiện
+## 12. Incident Handling Workflow: p99 Spikes and ReadTimeout Appears
 
-**Tình huống:** API đọc trạng thái đơn hàng bằng `ReactiveCassandraRepository.findById(orderId)` có p99 tăng từ 150 ms lên 2,5 giây; lỗi `ReadTimeout` tăng sau khi chạy một chiến dịch. Bảng `orders_by_id` có `order_id` làm partition key và API yêu cầu `LOCAL_QUORUM`.
+**Scenario:** An order-status API using `ReactiveCassandraRepository.findById(orderId)` sees p99 jump from 150 ms to 2.5 seconds; `ReadTimeout` errors rise after launching a campaign. Table `orders_by_id` uses `order_id` as its partition key, and the API requires `LOCAL_QUORUM`.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. **Xác nhận ảnh hưởng bằng metrics:** tỉ lệ request lỗi, latency p99 theo operation, mức tải coordinator/replica, queue, timeout và retry rate. Không bật tracing tất cả request để bắt đầu điều tra.
-2. **Xác định phạm vi:** xem lỗi tập trung ở table, cluster/datacenter, coordinator hoặc một nhóm partition. Đối chiếu RF, CL, trạng thái replica, GC/compaction và dropped messages.
-3. **Thu log tối thiểu:** `operation=orders.find_by_id`, `result=read_timeout`, `elapsed_ms` và `request_id` đã được tạo an toàn. Không log `orderId`, entity hoặc dữ liệu bind.
-4. **Bật tracing chọn lọc:** ví dụ sampling 0,1% kèm quota 10 query traces/phút/instance, chỉ cho operation đang bị ảnh hưởng trong một cửa sổ ngắn. Hai con số là ví dụ; chọn theo kết quả đo và số instance. Nếu cluster rất yếu, ưu tiên metric/log hiện có và giảm tải trước.
-5. **Tương quan ID:** lưu một Cassandra `tracingId` riêng từ `ExecutionInfo` và một application/distributed `trace_id` nếu được sample. Giới hạn người được phép xem chi tiết trong `system_traces`.
-6. **Đọc dấu hiệu:** so thời gian coordinator/replica, số request pending, tombstone, kích thước partition và pattern query. Nếu một partition quá nóng, thay đổi mô hình dữ liệu hoặc phân phối workload; thêm tracing không sửa được hot partition.
-7. **Khắc phục và tắt debug:** sửa nút thắt, kiểm tra throughput/latency/tỉ lệ lỗi trở về SLO, vô hiệu hóa phiên trace tăng cường và xác minh dữ liệu quan sát có retention đúng chính sách.
+1. **Confirm impact via metrics:** error rate, p99 latency per operation, coordinator/replica load, queues, timeouts, and retry rate. Never turn on tracing for all requests to start an investigation.
+2. **Determine scope:** check whether errors cluster on one table, cluster/datacenter, coordinator, or group of partitions. Inspect RF, CL, replica health, GC/compaction, and dropped messages.
+3. **Collect minimal logs:** `operation=orders.find_by_id`, `result=read_timeout`, `elapsed_ms`, and a safely generated `request_id`. Do not log `orderId`, entities, or bind values.
+4. **Enable selective tracing:** e.g., 0.1% sampling capped at 10 query traces/minute/instance solely for the impacted operation during a short window. These figures are illustrative; tune to measurements and instance count. If the cluster is severely strained, rely on existing metrics/logs and shed load first.
+5. **Correlate IDs:** store Cassandra's `tracingId` from `ExecutionInfo` alongside the application/distributed `trace_id` when sampled. Restrict who can query `system_traces`.
+6. **Read clues:** compare coordinator/replica timings, pending requests, tombstones, partition sizes, and query patterns. If one partition is too hot, change the data model or traffic distribution; adding tracing does not cure hot partitions.
+7. **Remediate and disable debugging:** fix the bottleneck, verify throughput/latency/error rates return within SLOs, disable elevated tracing, and confirm observability data obeys retention policies.
 
-Nếu một phép **ghi** trả `WriteTimeout`, không log raw payload để đối soát và không retry mù. Có thể một số replica đã áp dụng mutation. Dùng operation ID/idempotency key phù hợp với nghiệp vụ để xác định trạng thái; observability không thay thế cơ chế xử lý trạng thái ghi chưa xác định.
+If a **write** returns `WriteTimeout`, never log raw payloads to reconcile and never retry blindly. Some replicas may have applied the mutation. Use business-appropriate operation IDs/idempotency keys to determine state; observability does not replace handling indeterminate write outcomes.
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-| Câu hỏi | Kết quả mong muốn |
+| Question | Desired outcome |
 | --- | --- |
-| Query tracing có bị bật mặc định cho mọi request không? | **Không**; chỉ bật có phạm vi, quota và thời hạn. |
-| RequestLogger có ghi bound values hoặc query literal chứa thông tin cá nhân không? | **Không**; dùng prepared/bound parameters, tắt `show-values` và kiểm soát CQL template. |
-| Tên span, metric tag có chứa partition key/user ID/trace ID không? | **Không**; tag có cardinality thấp, dùng operation đã định nghĩa. |
-| Có phân biệt Cassandra query tracing với distributed tracing không? | **Có**; biết rõ ID, chỗ lưu và chi phí từng loại. |
-| Lấy chi tiết `system_traces` có được giới hạn và phân quyền không? | **Có**; chỉ fetch khi cần điều tra, không dump toàn bộ events. |
-| Có deadline và phương án tự tắt debug không? | **Có**; có người chịu trách nhiệm và cảnh báo vượt ngân sách. |
-| Có kiểm thử không lộ secret trong log/span và HTTP error body không? | **Có**; test có sentinel ở đường thành công và đường lỗi. |
-| Có đo overhead thực khi bật sampling không? | **Có**; latency, tài nguyên, ingest, byte và tỉ lệ dữ liệu hữu ích. |
+| Is query tracing enabled by default for all requests? | **No**; enabled only with scope, quotas, and expiration. |
+| Does `RequestLogger` log bound values or query literals with personal data? | **No**; uses prepared/bound parameters, `show-values = false`, and controlled CQL templates. |
+| Do span names or metric tags contain partition keys, user IDs, or trace IDs? | **No**; low-cardinality tags using predefined operations. |
+| Are Cassandra query tracing and distributed tracing clearly separated? | **Yes**; distinct IDs, storage, and costs are understood. |
+| Is fetching `system_traces` details bounded and access-controlled? | **Yes**; fetched only when investigating, never dumping all events. |
+| Are deadlines and auto-expiration in place for debugging? | **Yes**; clear owner and budget-breach alerts exist. |
+| Are logs, spans, and HTTP error bodies tested against secret leaks? | **Yes**; tests use sentinels across both success and failure paths. |
+| Was real overhead measured with sampling enabled? | **Yes**; latency, resources, ingest, bytes, and useful-signal ratio verified. |
 
-## 14. Kết luận
+## 14. Conclusion
 
-Quan sát tốt trong Spring Data Cassandra bắt đầu bằng **metrics và log có cấu trúc**, rồi dùng distributed tracing hoặc Cassandra query tracing có chọn lọc khi cần phân tích đường đi và hoạt động nội bộ. Bật toàn bộ tracing, xuất mọi bind value hoặc log từng entity đều làm tăng chi phí và có thể mở rộng phạm vi rò dữ liệu. Đặt sampling có quota tuyệt đối, hạn chế trace detail, chuẩn hóa tên operation, kiểm soát cardinality, dùng allowlist cho log/span và thực hiện retention cùng phân quyền rõ ràng. Khi điều tra hiệu năng, luôn quay lại những yếu tố nền tảng của Cassandra: **partition key, RF/consistency level, paging, hot partition, tombstone và tải coordinator/replica**.
+Effective observability in Spring Data Cassandra starts with **metrics and structured logs**, adding distributed tracing or selective Cassandra query tracing only when tracing execution paths and internal operations is needed. Tracing everything, exporting every bound value, or logging whole entities drives up costs and widens data-leak exposure. Enforce quota-bounded sampling, limit trace detail fetches, standardize operation names, control cardinality, use allowlists for logs/spans, and enforce explicit retention alongside access controls. When investigating performance, always return to Cassandra fundamentals: **partition keys, RF/consistency levels, paging, hot partitions, tombstones, and coordinator/replica load**.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Cassandra Java Driver 4.18 — Query tracing](https://apache.github.io/cassandra-java-driver/4.18.0/core/tracing/).
 - [Java Driver 4.17 — Request tracker](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/request_tracker/).

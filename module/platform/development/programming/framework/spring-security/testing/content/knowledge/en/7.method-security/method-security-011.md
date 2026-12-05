@@ -1,56 +1,56 @@
-# Không mock chính phương thức đang cần kiểm tra phân quyền
+# Do Not Mock the Very Method Under Authorization Testing
 
-## 1. Vì sao mock nhầm đối tượng làm test bảo mật mất ý nghĩa?
+## 1. Why Does Mocking the Wrong Object Render Security Tests Meaningless?
 
-Trong module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng spring-security-test trên ứng dụng Servlet và Reactive. Một test method security cần chứng minh rằng Spring thực sự đánh giá quyền trước khi cho phép phương thức nghiệp vụ chạy.
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive applications. A method security test needs to prove that Spring genuinely evaluates permissions before allowing the business method to run.
 
-Lỗi phổ biến là mock chính service đang chứa annotation bảo mật. Ví dụ ReportService.read() có @PreAuthorize, nhưng test thay ReportService bằng Mockito mock rồi cấu hình when(read(...)).thenReturn(...). Khi đó test chủ yếu kiểm tra hành vi của mock hoặc cách controller gọi dependency. Nó không còn chứng minh rằng thân phương thức thật đã đi qua method-security interceptor và chính sách đã được thực thi.
+A common mistake is mocking the very service that carries the security annotation. For example, `ReportService.read()` has `@PreAuthorize`, yet the test replaces `ReportService` with a Mockito mock and configures `when(read(...)).thenReturn(...)`. At that point the test mainly verifies mock behavior or how the controller invokes its dependency. It no longer proves that the real method body passed through the method-security interceptor and that the policy was enforced.
 
-Nguyên tắc quan trọng:
+Key principles:
 
-- **Giữ bean chứa phương thức được bảo vệ là bean thật do Spring quản lý.**
-- **Mock dependency bên dưới** như repository, gateway hoặc client HTTP để kiểm soát dữ liệu và tránh phụ thuộc hạ tầng.
-- Gọi service qua Spring proxy trong test; dùng @WithMockUser hoặc request post-processor để cung cấp Authentication.
-- Có cả test được phép và test bị từ chối. Ca bị từ chối phải chứng minh phương thức nghiệp vụ không chạy, chẳng hạn repository không được gọi.
+- **Keep the bean containing the protected method as a real Spring-managed bean.**
+- **Mock downstream dependencies** such as repositories, gateways, or HTTP clients to control data and avoid infrastructure dependencies.
+- Invoke the service through the Spring proxy in tests; use `@WithMockUser` or request post-processors to supply `Authentication`.
+- Include both allowed and denied tests. Denied cases must prove the business method did not run—for instance, that the repository was never called.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mock service được bảo vệ với mock repository mà service sử dụng.
-- Giải thích vì sao @Mock, @InjectMocks, @MockBean hoặc @MockitoBean trên service có thể làm test bỏ qua logic bảo mật.
-- Viết @SpringBootTest giữ service thật và thay dependency bằng @MockitoBean.
-- Kiểm tra ca đủ authority, thiếu authority và anonymous bằng @WithMockUser/@WithAnonymousUser.
-- Kiểm thử đường HTTP với MockMvc mà vẫn giữ controller và service thật.
-- Áp dụng cùng nguyên tắc cho WebFlux, Mono và WebTestClient.
-- Biết khi nào mock service là hợp lý cho controller slice test, và vì sao test đó không thay thế authorization integration test.
+- Distinguish mocking the protected service from mocking the repository that the service uses.
+- Explain why `@Mock`, `@InjectMocks`, `@MockBean`, or `@MockitoBean` on the service can cause tests to skip security logic.
+- Write a `@SpringBootTest` keeping the real service while replacing dependencies with `@MockitoBean`.
+- Test sufficient authority, missing authority, and anonymous cases using `@WithMockUser`/`@WithAnonymousUser`.
+- Verify the HTTP path with `MockMvc` while keeping both the controller and service real.
+- Apply the same principle to WebFlux, `Mono`, and `WebTestClient`.
+- Know when mocking a service is appropriate for controller slice tests, and why those tests do not replace authorization integration tests.
 
-> **Phiên bản ví dụ:** Các ví dụ Servlet chính dùng Spring Boot 3.4+ / Spring Framework 6.2+ để minh họa @MockitoBean từ Spring Test. Với Spring Boot 3.3 trở xuống, dùng @MockBean của Spring Boot. Ví dụ Reactive cần WebFlux và Reactive Method Security được bật riêng. Hãy dùng API tương ứng với phiên bản dependency của dự án.
+> **Example versions:** Main Servlet examples use Spring Boot 3.4+ / Spring Framework 6.2+ to demonstrate `@MockitoBean` from Spring Test. On Spring Boot 3.3 and earlier, use Spring Boot's `@MockBean`. Reactive examples require WebFlux and Reactive Method Security enabled separately. Use the API matching your project's dependency versions.
 
-## 2. Ranh giới giữa đối tượng thật và dependency giả lập
+## 2. The Boundary Between Real Objects and Mocked Dependencies
 
-Một service được bảo vệ thường có cấu trúc:
+A protected service typically has this structure:
 
 ~~~mermaid
 flowchart LR
-    A["Test / Controller"] --> B["Spring proxy của ReportService"]
+    A["Test / Controller"] --> B["Spring proxy of ReportService"]
     B --> C["Method-security interceptor"]
-    C --> D["ReportService thật"]
-    D --> E["ReportRepository mock"]
+    C --> D["Real ReportService"]
+    D --> E["Mock ReportRepository"]
     E --> D
     D --> B
     B --> A
 ~~~
 
-Test cần giữ nguyên đường đi từ caller qua proxy và interceptor đến service thật. Repository mock chỉ cung cấp kết quả dữ liệu có thể dự đoán.
+Tests must preserve the path from caller through proxy and interceptor to the real service. The mock repository merely supplies predictable data results.
 
-| Thành phần | Trong test method security | Lý do |
+| Component | In a method security test | Reason |
 |---|---|---|
-| ReportService có @PreAuthorize | Bean thật, được Spring inject | Đây là đối tượng cần kiểm tra interceptor và chính sách. |
-| ReportRepository | Mockito mock | Kiểm soát dữ liệu, xác minh truy vấn có chạy hay bị chặn. |
-| Controller | Bean thật trong HTTP integration test | Xác minh request thực sự gọi service được bảo vệ. |
-| Authentication | @WithMockUser hoặc request post-processor | Tạo principal và authority xác định. |
-| Database, remote API | Có thể thay bằng mock/fake phù hợp | Không cần hạ tầng thật để kiểm tra quyết định method security. |
+| `ReportService` with `@PreAuthorize` | Real bean, injected by Spring | This is the object whose interceptor and policy are under test. |
+| `ReportRepository` | Mockito mock | Controls data and verifies whether the query ran or was blocked. |
+| Controller | Real bean in HTTP integration tests | Verifies requests actually invoke the protected service. |
+| `Authentication` | `@WithMockUser` or request post-processor | Supplies deterministic principal and authorities. |
+| Database, remote API | Can be replaced with appropriate mocks/fakes | Real infrastructure is unnecessary to test method security decisions. |
 
-Ví dụ service:
+Example service:
 
 ~~~java
 import java.util.Optional;
@@ -88,7 +88,7 @@ public class ReportService {
 }
 ~~~
 
-Cấu hình method security:
+Method security configuration:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -100,11 +100,11 @@ public class MethodSecurityConfig {
 }
 ~~~
 
-Khi test ReportService.read(), không mock ReportService. Thay vào đó, mock ReportRepository và gọi ReportService thật thông qua field được @Autowired.
+When testing `ReportService.read()`, do not mock `ReportService`. Instead, mock `ReportRepository` and call the real `ReportService` through an `@Autowired` field.
 
-## 3. Anti-pattern: mock chính service đang cần kiểm tra
+## 3. Anti-Pattern: Mocking the Very Service Under Test
 
-Ví dụ không phù hợp cho mục tiêu kiểm tra method security:
+An example unsuitable for testing method security:
 
 ~~~java
 @SpringBootTest
@@ -129,11 +129,11 @@ class ReportControllerTest {
 }
 ~~~
 
-Test này có thể hữu ích nếu mục tiêu chỉ là kiểm tra controller ánh xạ response hoặc gọi đúng service. Nhưng nó không chứng minh @PreAuthorize("hasAuthority('report:read')") trên implementation thật đã được áp dụng. Mockito mock có thể trả dữ liệu đã cấu hình mà không thực thi thân ReportService.read().
+This test can be useful if the goal is solely checking how the controller maps responses or invokes its dependency. However, it does not prove `@PreAuthorize("hasAuthority('report:read')")` on the real implementation is enforced. A Mockito mock can return stubbed data without running the body of `ReportService.read()`.
 
-Tùy cách bean được thay thế và proxy được tạo, chi tiết runtime có thể khác nhau; điểm cần nhớ là **không thể dùng mock service làm bằng chứng rằng policy trên implementation thật đã chạy**. Một test bảo mật phải giữ service thật trong application context và xác minh cả kết quả cho phép lẫn từ chối.
+Depending on how beans are replaced and proxies are built, runtime details can vary; the key takeaway is that **you cannot use a mocked service as proof that policies on the real implementation ran**. A security test must keep the real service in the application context and verify both allowed and denied outcomes.
 
-Các dạng sau cũng có cùng vấn đề nếu dùng để thay chính đối tượng đang kiểm tra:
+The following forms have the same problem if used to replace the very object under test:
 
 ~~~java
 @Mock
@@ -143,20 +143,20 @@ ReportService reportService;
 ReportController controller;
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 @MockBean
 ReportService reportService;
 ~~~
 
-@Mock tạo Mockito mock ngoài Spring context. @InjectMocks tạo đối tượng theo cơ chế Mockito, không tự thêm Spring method-security proxy. @MockBean/@MockitoBean thay bean trong context bằng mock. Cả ba đều không phù hợp để chứng minh interceptor của ReportService thật hoạt động.
+`@Mock` creates a Mockito mock outside the Spring context. `@InjectMocks` constructs an object via Mockito without adding a Spring method-security proxy. `@MockBean`/`@MockitoBean` replaces the bean in the context with a mock. None of the three is suitable for proving the real `ReportService` interceptor works.
 
-## 4. Cách đúng: mock repository, giữ service thật
+## 4. The Right Way: Mock the Repository, Keep the Real Service
 
-### 4.1. Dùng @MockitoBean với Spring Framework 6.2+
+### 4.1. Using `@MockitoBean` with Spring Framework 6.2+
 
-@MockitoBean thay thế dependency trong Spring context bằng Mockito mock. Đặt annotation trên repository, không đặt lên service cần kiểm tra:
+`@MockitoBean` replaces a dependency in the Spring context with a Mockito mock. Place the annotation on the repository, not on the service under test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -229,13 +229,13 @@ class ReportServiceMethodSecurityTest {
 }
 ~~~
 
-Điểm quan trọng trong test thứ hai và thứ ba là verifyNoInteractions(repository). Nó cho thấy quyết định từ chối xảy ra trước khi thân phương thức gọi repository. Nếu service bị thay bằng mock, test không còn chứng minh được thứ tự này.
+The crucial check in the second and third tests is `verifyNoInteractions(repository)`. It demonstrates that the denial occurred before the method body ever called the repository. If the service were replaced by a mock, the test could no longer prove this ordering.
 
-Spring Security Test thiết lập Authentication cho test thông qua @WithMockUser hoặc @WithAnonymousUser. Spring method-security proxy bao quanh ReportService thật; Mockito chỉ thay ReportRepository. @SpringBootTest phải nạp cấu hình có @EnableMethodSecurity.
+Spring Security Test sets up `Authentication` for the test via `@WithMockUser` or `@WithAnonymousUser`. The Spring method-security proxy wraps the real `ReportService`; Mockito replaces only `ReportRepository`. `@SpringBootTest` must load a configuration with `@EnableMethodSecurity`.
 
-### 4.2. Dùng @MockBean trên phiên bản Spring Boot cũ
+### 4.2. Using `@MockBean` on Older Spring Boot Versions
 
-Với Spring Boot 3.3 trở xuống, có thể dùng @MockBean:
+On Spring Boot 3.3 and earlier, use `@MockBean`:
 
 ~~~java
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -249,15 +249,15 @@ class ReportServiceMethodSecurityTest {
     @MockBean
     ReportRepository repository;
 
-    // Các test và Mockito stubbing/assertion giống ví dụ trên.
+    // Tests and Mockito stubbing/assertions are identical to the example above.
 }
 ~~~
 
-Spring Boot 3.4 đánh dấu @MockBean deprecated để chuyển sang @MockitoBean của Spring Framework. Hãy theo API sẵn có trong phiên bản dự án; nguyên tắc không đổi: mock repository hoặc collaborator, giữ service có @PreAuthorize là bean thật.
+Spring Boot 3.4 deprecated `@MockBean` in favor of Spring Framework's `@MockitoBean`. Follow whichever API your project version provides; the principle stays the same: mock the repository or collaborator, and keep the `@PreAuthorize` service as a real bean.
 
-### 4.3. Tại sao không chỉ dùng unit test thuần Mockito?
+### 4.3. Why Not Use Pure Mockito Unit Tests Alone?
 
-Một unit test thuần có thể kiểm tra logic service với repository mock:
+A plain unit test can test service logic with a mocked repository:
 
 ~~~java
 @ExtendWith(MockitoExtension.class)
@@ -281,25 +281,25 @@ class ReportServiceUnitTest {
 }
 ~~~
 
-Test này không có Spring context, không có @EnableMethodSecurity và không có proxy. Nó kiểm tra thân phương thức Java; nó không phải method-security test. Nếu chạy với SecurityContext trống, tùy cách gọi và cơ chế, method vẫn có thể chạy như Java object thông thường.
+This test has no Spring context, no `@EnableMethodSecurity`, and no proxy. It tests the Java method body; it is not a method-security test. Even with an empty `SecurityContext`, depending on how it is invoked, the method runs as a plain Java object.
 
-Giữ unit test thuần cho logic nghiệp vụ nếu cần, nhưng bổ sung integration test với Spring proxy để xác minh annotation bảo mật.
+Keep plain unit tests for business logic if helpful, but add integration tests with the Spring proxy to verify security annotations.
 
-## 5. Test phải chứng minh cả hai nhánh
+## 5. Tests Must Prove Both Branches
 
-Một test chỉ kiểm tra user hợp lệ có thể xanh ngay cả khi method security chưa được bật. Vì thế cần negative test: caller thiếu quyền phải bị chặn.
+A test covering only valid users can pass even when method security is disabled. That is why negative tests are essential: callers lacking permission must be blocked.
 
-| Tình huống | Authentication | Kết quả mong đợi | Repository |
+| Scenario | Authentication | Expected result | Repository |
 |---|---|---|---|
-| Được phép | report:read | Trả Report | Được gọi |
-| Thiếu quyền | report:write | AccessDeniedException | Không được gọi |
-| Anonymous | AnonymousAuthenticationToken | AccessDeniedException trong test method | Không được gọi |
-| Không tìm thấy dữ liệu sau khi được phép | report:read | Lỗi nghiệp vụ/not found | Được gọi |
-| Không có Authentication trong context | Context trống | Bị từ chối theo cấu hình method security hiện đại | Không được gọi |
+| Authorized | `report:read` | Returns `Report` | Invoked |
+| Missing permission | `report:write` | `AccessDeniedException` | Not invoked |
+| Anonymous | `AnonymousAuthenticationToken` | `AccessDeniedException` in method test | Not invoked |
+| Data not found after authorization succeeds | `report:read` | Business/not-found error | Invoked |
+| No `Authentication` in context | Empty context | Denied under modern method security configuration | Not invoked |
 
-Ca “không tìm thấy dữ liệu” khác với ca “thiếu quyền”: người dùng đã vượt qua authorization, thân phương thức được chạy, rồi repository mới không tìm thấy bản ghi. Không assert AccessDeniedException cho lỗi nghiệp vụ này.
+The "data not found" case differs from "missing permission": the user passed authorization, the method body ran, and only then did the repository fail to find a record. Do not assert `AccessDeniedException` for that business error.
 
-Có thể thêm test cho SecurityContext trống:
+You can also add a test for an empty `SecurityContext`:
 
 ~~~java
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -317,11 +317,11 @@ void emptySecurityContextDoesNotReachRepository() {
 }
 ~~~
 
-Với Spring Security hiện đại dùng authorization manager, biểu thức không được cấp quyền có thể tạo AccessDeniedException/AuthorizationDeniedException. Một interceptor hoặc cấu hình legacy có thể ném AuthenticationCredentialsNotFoundException khi context trống. Nếu dự án có hành vi khác, assert exception theo đúng interceptor/version đang dùng; điều quan trọng của test là xác minh repository không được gọi.
+In modern Spring Security using authorization managers, an ungranted expression typically raises `AccessDeniedException`/`AuthorizationDeniedException`. A legacy interceptor or configuration may throw `AuthenticationCredentialsNotFoundException` on an empty context. If your project behaves differently, assert the exception matching your active interceptor/version; the key verification is that the repository is never called.
 
-## 6. Kiểm thử HTTP bằng MockMvc mà không mock service
+## 6. Testing HTTP with `MockMvc` Without Mocking the Service
 
-Khi kiểm tra HTTP, giữ cả controller và ReportService thật. Chỉ thay repository:
+When testing HTTP, keep both the controller and `ReportService` real. Replace only the repository:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -346,7 +346,7 @@ public class ReportController {
 }
 ~~~
 
-Cấu hình HTTP test cho phép request đi tới controller để method security quyết định:
+Test HTTP configuration letting requests reach the controller so method security decides:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -369,9 +369,9 @@ public class TestHttpSecurityConfig {
 }
 ~~~
 
-Cấu hình permitAll() chỉ để cô lập method security trong bài thực hành. Ứng dụng thật phải định nghĩa URL authorization phù hợp.
+`permitAll()` is only to isolate method security in this exercise. Real applications must define appropriate URL authorization.
 
-Test MockMvc:
+`MockMvc` test:
 
 ~~~java
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -428,46 +428,46 @@ class ReportControllerSecurityTest {
 }
 ~~~
 
-Đây là integration test có ý nghĩa: request đi qua MockMvc, controller thật gọi service thật, proxy method security kiểm tra authority, và repository mock giúp xác minh thân service không chạy khi bị từ chối.
+This is a meaningful integration test: the request goes through `MockMvc`, the real controller calls the real service, the method-security proxy checks authorities, and the mock repository proves the service body did not run upon denial.
 
-Nếu test chỉ dùng @WebMvcTest(ReportController.class) rồi @MockitoBean ReportService, đó là controller slice test. Nó vẫn hữu ích để kiểm tra JSON mapping hoặc HTTP contract, nhưng không kiểm tra @PreAuthorize trên ReportService. Hãy đặt tên test theo đúng mục tiêu để người bảo trì không nhầm phạm vi bảo đảm.
+If a test uses `@WebMvcTest(ReportController.class)` with `@MockitoBean ReportService`, that is a controller slice test. It remains useful for checking JSON mapping or HTTP contracts, yet it does not test `@PreAuthorize` on `ReportService`. Name tests accurately for their scope so maintainers do not misunderstand what is guaranteed.
 
-## 7. Khi nào mock service là hợp lý?
+## 7. When Is Mocking a Service Reasonable?
 
-Mock service không phải lúc nào cũng sai. Nó sai khi test được dùng làm bằng chứng cho chính sách method security nằm trên service đó.
+Mocking a service is not always wrong. It is wrong when the test is used as evidence for method security policies declared on that service.
 
-Các trường hợp phù hợp:
+Appropriate cases:
 
-- Controller slice test chỉ kiểm tra request mapping, validation đầu vào, status/response và việc controller gọi service.
-- Test một client hoặc adapter khác gọi service interface và chỉ cần kiểm tra orchestration.
-- Test UI/API contract độc lập với triển khai service.
+- Controller slice tests checking only request mapping, input validation, status/response formatting, and that the controller delegates to the service.
+- Testing another client or adapter that invokes a service interface and only needs to verify orchestration.
+- UI/API contract tests independent of service implementation.
 
-Các trường hợp không phù hợp:
+Inappropriate cases:
 
-- Muốn chứng minh @PreAuthorize trên service thực sự chặn user thiếu authority.
-- Muốn kiểm tra @PostAuthorize trên giá trị trả về của service thật.
-- Muốn xác minh @PreFilter/@PostFilter đã lọc tham số hoặc kết quả.
-- Muốn chứng minh method-security proxy được kích hoạt trên đường gọi production.
+- Proving `@PreAuthorize` on a service actually blocks callers lacking an authority.
+- Testing `@PostAuthorize` against return values of the real service.
+- Verifying `@PreFilter`/`@PostFilter` filtered arguments or results.
+- Proving the method-security proxy is active along the production call path.
 
-| Mục tiêu test | Service | Repository/gateway | Công cụ phù hợp |
+| Test goal | Service | Repository/gateway | Appropriate tool |
 |---|---|---|---|
-| Logic Java thuần | Đối tượng thật tạo bằng Mockito | Mock | JUnit + Mockito |
-| Method security | Bean thật qua Spring proxy | Mock | @SpringBootTest + @WithMockUser |
-| Controller mapping | Có thể mock | Không liên quan | @WebMvcTest |
-| HTTP + method security | Bean thật | Mock | @SpringBootTest + MockMvc |
-| Reactive method security | Bean Reactive thật qua proxy | Mock | @SpringBootTest + WebTestClient |
+| Pure Java logic | Real object instantiated with Mockito | Mock | JUnit + Mockito |
+| Method security | Real bean via Spring proxy | Mock | `@SpringBootTest` + `@WithMockUser` |
+| Controller mapping | May be mocked | Irrelevant | `@WebMvcTest` |
+| HTTP + method security | Real bean | Mock | `@SpringBootTest` + `MockMvc` |
+| Reactive method security | Real Reactive bean via proxy | Mock | `@SpringBootTest` + `WebTestClient` |
 
-## 8. Cẩn trọng với @SpyBean và Mockito spy
+## 8. Caution with `@SpyBean` and Mockito Spies
 
-Mockito spy gọi method thật theo mặc định khi method không được stub. Tuy nhiên, kết hợp spy với Spring AOP proxy có thể tạo nhiều lớp proxy hoặc khiến thứ tự advice khó nhìn thấy. Cách stub như when(spy.read(...)).thenReturn(...) còn có thể gọi method thật ngay trong lúc thiết lập stub.
+A Mockito spy calls real methods by default when unstubbed. However, combining spies with Spring AOP proxies can stack multiple proxy layers or obscure advice ordering. Stubbing like `when(spy.read(...)).thenReturn(...)` can even invoke the real method while configuring the stub.
 
-Nếu mục tiêu là kiểm tra method security, không cần spy service để xác minh method được gọi. Hãy mock collaborator và dùng verify trên collaborator. Nếu cần quan sát side effect của service, có thể dùng repository mock, event publisher mock hoặc một recorder test riêng.
+If the goal is testing method security, you do not need to spy on the service to verify a method was called. Mock the collaborator and call `verify` on the collaborator. To observe service side effects, use a mock repository, mock event publisher, or a dedicated test recorder.
 
-Với Spring Framework 6.2+, @MockitoSpyBean có thể thay thế một bean bằng spy; Spring Boot cũ có @SpyBean. Các công cụ này phù hợp cho một số integration test, nhưng không nên dùng để thay thế test với bean method-security thật và đường gọi proxy rõ ràng. Khi buộc phải dùng spy, viết test âm tính xác minh caller thiếu quyền vẫn bị từ chối trước khi collaborator chạy.
+With Spring Framework 6.2+, `@MockitoSpyBean` can wrap a bean in a spy; older Spring Boot versions provide `@SpyBean`. These tools fit certain integration tests, yet should not replace tests using real method-security beans and clear proxy call paths. When forced to use a spy, write a negative test verifying unauthorized callers are still denied before collaborators run.
 
-## 9. Reactive WebFlux: giữ service thật, mock reactive repository
+## 9. Reactive WebFlux: Keep the Real Service, Mock the Reactive Repository
 
-Nguyên tắc tương tự áp dụng cho WebFlux. Không mock service Reactive có @PreAuthorize nếu đang kiểm tra reactive method security. Hãy giữ service thật và mock repository trả Mono.
+The same principle applies to WebFlux. Do not mock a Reactive service with `@PreAuthorize` if you are testing reactive method security. Keep the service real and mock the `Mono`-returning repository.
 
 Reactive repository:
 
@@ -479,7 +479,7 @@ public interface ReactiveReportRepository {
 }
 ~~~
 
-Service Reactive:
+Reactive service:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -502,7 +502,7 @@ public class ReactiveReportService {
 }
 ~~~
 
-Bật Reactive Method Security:
+Enabling Reactive Method Security:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -527,7 +527,7 @@ public class ReactiveTestSecurityConfig {
 }
 ~~~
 
-Controller Reactive:
+Reactive controller:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -553,7 +553,7 @@ public class ReactiveReportController {
 }
 ~~~
 
-Test WebTestClient với @MockitoBean trên repository:
+`WebTestClient` test with `@MockitoBean` on the repository:
 
 ~~~java
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -620,46 +620,45 @@ class ReactiveReportMethodSecurityTest {
 }
 ~~~
 
-Ví dụ yêu cầu ứng dụng chạy WebFlux, nạp ReactiveTestSecurityConfig, controller và service thật. WebTestClient subscribe publisher và cung cấp Authentication qua Reactive SecurityContext. Repository mock trả Mono để service giữ mô hình reactive; không gọi block() trong service hoặc policy.
+The example requires running WebFlux and loading `ReactiveTestSecurityConfig`, the real controller, and the real service. `WebTestClient` subscribes to the publisher and supplies `Authentication` via Reactive `SecurityContext`. The mock repository returns a `Mono` so the service stays reactive; do not call `block()` inside the service or policy.
 
-Nếu dùng Spring Boot 3.3 trở xuống, thay @MockitoBean bằng @MockBean từ Spring Boot Test. Vẫn giữ ReactiveReportService thật trong application context.
+On Spring Boot 3.3 and earlier, replace `@MockitoBean` with `@MockBean` from Spring Boot Test. Still keep the real `ReactiveReportService` in the application context.
 
-## 10. Những lỗi thường gặp và cách xử lý
+## 10. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 |---|---|---|
-| User thiếu quyền vẫn nhận dữ liệu trong test. | Service có @PreAuthorize đã bị thay bằng mock. | Giữ service thật; chỉ mock repository/gateway. |
-| Test @WithMockUser chạy xanh nhưng không chứng minh method security. | Test gọi đối tượng tạo bằng new hoặc @InjectMocks. | Dùng Spring context, inject bean proxy và có negative test. |
-| Test controller slice trả 200 cho user sai quyền. | @WebMvcTest đang dùng mock service, nên method annotation trên implementation không chạy. | Dùng @SpringBootTest + MockMvc cho authorization integration test. |
-| Repository được gọi dù caller thiếu authority. | Method security chưa bật, đường gọi bypass proxy hoặc test đang gọi mock service. | Kiểm tra @EnableMethodSecurity, bean thật và verifyNoInteractions. |
-| @MockitoBean không tìm thấy annotation. | Spring Framework/Spring Boot của dự án quá cũ. | Dùng @MockBean theo phiên bản; nâng framework nếu muốn dùng @MockitoBean. |
-| @MockitoBean đặt trên ReportService làm test chỉ trả dữ liệu stub. | Bean được thay bằng mock; thân method thật và policy không được kiểm chứng. | Chuyển mock sang ReportRepository. |
-| Spy gọi method thật ngay khi stubbing. | Dùng when(spy.method()) trên spy. | Tránh spy service; nếu thực sự cần spy, hiểu doReturn và kiểm tra proxy riêng. |
-| Test âm tính nhận lỗi database thay vì AccessDeniedException. | Repository mock chưa được stub hoặc method body đã chạy. | Stub dữ liệu cho ca được phép; với ca từ chối, xác minh repository không được gọi. |
-| WebFlux test không từ chối user sai quyền. | Service bị mock hoặc Reactive Method Security chưa bật. | Giữ service thật, bật @EnableReactiveMethodSecurity và dùng WebTestClient mockUser. |
-| Mockito mock reactive repository trả null. | Chưa stub Mono/Flux cho ca được phép. | Trả Mono.just(...), Mono.empty() hoặc publisher phù hợp. |
-| Chỉ có test user hợp lệ. | Nếu interceptor tắt, happy path vẫn có thể xanh. | Bắt buộc có test thiếu authority và xác minh collaborator không chạy. |
+| User lacking permission still receives data in tests. | Service with `@PreAuthorize` was replaced with a mock. | Keep the real service; mock only the repository/gateway. |
+| `@WithMockUser` test passes green without proving method security. | Test invokes an object created with `new` or `@InjectMocks`. | Use a Spring context, inject the proxied bean, and add negative tests. |
+| Controller slice test returns 200 for an unauthorized user. | `@WebMvcTest` uses a mocked service, so method annotations on the implementation never run. | Use `@SpringBootTest` + `MockMvc` for authorization integration tests. |
+| Repository is called despite caller lacking authority. | Method security not enabled, call bypasses proxy, or test invokes a mock service. | Check `@EnableMethodSecurity`, real bean, and `verifyNoInteractions`. |
+| `@MockitoBean` annotation not found. | Project's Spring Framework/Spring Boot version is older. | Use `@MockBean` for your version, or upgrade framework if `@MockitoBean` is desired. |
+| `@MockitoBean` placed on `ReportService` makes tests return only stubbed data. | Bean was replaced by a mock; real method body and policy are untested. | Move the mock to `ReportRepository`. |
+| Spy calls real method during stubbing. | Using `when(spy.method())` on a spy. | Avoid spying on the service; if truly needed, understand `doReturn` and test proxying separately. |
+| Negative test receives a database error instead of `AccessDeniedException`. | Mock repository was unstubbed or method body executed. | Stub data for allowed cases; for denied cases, verify the repository was never called. |
+| WebFlux test does not deny wrong-authority users. | Service is mocked or Reactive Method Security is not enabled. | Keep the real service, enable `@EnableReactiveMethodSecurity`, and use `WebTestClient` with `mockUser`. |
+| Mockito mock of reactive repository returns `null`. | `Mono`/`Flux` was not stubbed for the allowed case. | Return `Mono.just(...)`, `Mono.empty()`, or an appropriate publisher. |
+| Only valid-user tests exist. | If the interceptor is disabled, happy paths can still pass. | Require missing-authority tests and verify collaborators did not run. |
 
-## 11. Bài thực hành và tiêu chí hoàn thành
+## 11. Practice Exercises and Completion Criteria
 
-1. Tạo ReportRepository, ReportService có @PreAuthorize("hasAuthority('report:read')") và bật @EnableMethodSecurity.
-2. Viết một test sai mục tiêu bằng cách thay ReportService bằng Mockito mock. Quan sát rằng test này chỉ chứng minh mock trả dữ liệu, không chứng minh policy trên implementation.
-3. Viết lại với @SpringBootTest, @Autowired ReportService thật và @MockitoBean ReportRepository.
-4. Dùng @WithMockUser(authorities = "report:read") để xác minh người được phép đọc nhận dữ liệu từ repository mock.
-5. Dùng @WithMockUser(authorities = "report:write") để xác minh caller thiếu quyền nhận AccessDeniedException và repository không có tương tác.
-6. Dùng @WithAnonymousUser để kiểm tra anonymous bị chặn.
-7. Tạo controller thật, dùng MockMvc và chỉ mock repository; kiểm tra request được phép trả 200, request thiếu quyền trả 403.
-8. Trên WebFlux, tạo ReactiveReportService trả Mono, giữ service thật và mock ReactiveReportRepository; dùng WebTestClient kiểm tra authority đúng/sai.
-9. Đổi repository mock thành implementation test fake nếu cần kiểm thử truy vấn phức tạp; không thay service đang được bảo vệ.
-10. Đặt tên test theo phạm vi: unit test nghiệp vụ, controller slice test hoặc method-security integration test để reviewer hiểu chính xác điều đã được chứng minh.
+1. Create `ReportRepository`, `ReportService` with `@PreAuthorize("hasAuthority('report:read')")`, and enable `@EnableMethodSecurity`.
+2. Write a misplaced test replacing `ReportService` with a Mockito mock. Observe that this test only proves the mock returns stubbed data, not that the policy on the implementation is enforced.
+3. Rewrite it with `@SpringBootTest`, `@Autowired` real `ReportService`, and `@MockitoBean ReportRepository`.
+4. Use `@WithMockUser(authorities = "report:read")` to verify an authorized reader receives data from the mock repository.
+5. Use `@WithMockUser(authorities = "report:write")` to verify an unauthorized caller receives `AccessDeniedException` and the repository sees zero interactions.
+6. Use `@WithAnonymousUser` to verify anonymous callers are blocked.
+7. Add the real controller, use `MockMvc`, and mock only the repository; verify authorized requests return 200 and unauthorized requests return 403.
+8. On WebFlux, create `ReactiveReportService` returning `Mono`, keep the service real while mocking `ReactiveReportRepository`, and use `WebTestClient` to test valid and invalid authorities.
+9. Replace the mock repository with a fake test implementation if complex queries must be tested; never replace the protected service itself.
+10. Name tests according to their scope—business unit test, controller slice test, or method-security integration test—so reviewers know precisely what is proven.
 
-**Tiêu chí hoàn thành:** Test phải gọi method trên bean Spring thật có annotation bảo mật. Dependency được mock để điều khiển dữ liệu. Người có authority phù hợp được phép; người thiếu authority hoặc anonymous bị từ chối trước khi repository chạy. Với HTTP, controller và service đều là bean thật; với Reactive, publisher được subscribe trong Reactor SecurityContext qua WebTestClient.
+**Completion criteria:** Tests must invoke methods on the real Spring bean carrying the security annotation. Dependencies are mocked to control data. Callers with matching authorities are allowed; callers lacking authorities or anonymous callers are denied before the repository runs. For HTTP, both controller and service are real beans; for Reactive, publishers are subscribed within Reactor `SecurityContext` via `WebTestClient`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security 6.5 — Method Security](https://docs.spring.io/spring-security/reference/6.5/servlet/authorization/method-security.html)
 - [Spring Security 6.5 — Testing Method Security](https://docs.spring.io/spring-security/reference/6.5/servlet/test/method.html)
 - [Spring Framework 6.2 — MockitoBean API](https://docs.spring.io/spring-framework/docs/6.2.0/javadoc-api/org/springframework/test/context/bean/override/mockito/MockitoBean.html)
 - [Spring Boot 3.4 — MockBean API](https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/test/mock/mockito/MockBean.html)
 - [Spring Security 6.5 — Reactive Method Security](https://docs.spring.io/spring-security/reference/6.5/reactive/authorization/method.html)
-

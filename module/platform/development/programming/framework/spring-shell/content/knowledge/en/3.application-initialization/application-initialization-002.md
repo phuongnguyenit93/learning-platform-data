@@ -1,52 +1,52 @@
-# Khai báo phụ thuộc bằng Maven hoặc Gradle
+# Declaring Dependencies with Maven or Gradle
 
-Để xây dựng ứng dụng dòng lệnh bằng Spring Shell, dự án Java cần có các thư viện Spring Boot và Spring Shell trên classpath. Maven và Gradle đều quản lý việc khai báo, tải xuống, chọn phiên bản và đưa các thư viện này vào quá trình biên dịch cũng như chạy ứng dụng.
+To build a command-line application with Spring Shell, a Java project needs the Spring Boot and Spring Shell libraries on the classpath. Both Maven and Gradle manage declaring, downloading, resolving versions, and including these libraries during compilation and runtime.
 
-Bài học thuộc chương **Khởi tạo ứng dụng** của Spring Shell. Nội dung hướng dẫn chọn starter phù hợp, quản lý phiên bản bằng BOM, khai báo dependency trong Maven hoặc Gradle và xác minh ứng dụng sau khi thêm thư viện.
+This lesson belongs to the **Application Initialization** chapter of Spring Shell. It guides you through selecting the appropriate starter, managing versions with a BOM, declaring dependencies in Maven or Gradle, and verifying the application after adding the libraries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định dependency chính cần có để khởi tạo ứng dụng Spring Shell 3.x.
-- Khai báo `spring-shell-starter` trong `pom.xml` hoặc file build Gradle.
-- Quản lý phiên bản các module Spring Shell bằng `spring-shell-dependencies` BOM.
-- Kiểm tra dependency tree, build và chạy ứng dụng để phát hiện lỗi cấu hình.
-- Nhận biết thay đổi về chế độ tương tác trong các phiên bản Spring Shell 3.x.
+- Identify the primary dependencies required to initialize a Spring Shell 3.x application.
+- Declare `spring-shell-starter` in `pom.xml` or a Gradle build file.
+- Manage Spring Shell module versions using the `spring-shell-dependencies` BOM.
+- Inspect the dependency tree, build, and run the application to catch configuration errors.
+- Recognize changes regarding interactive mode across Spring Shell 3.x versions.
 
-## Thành phần cần thêm vào dự án
+## Components to Add to the Project
 
-Spring Shell tích hợp với Spring Boot để khởi tạo application context, nạp cấu hình và cung cấp các thành phần cần thiết cho command line. Với một ứng dụng Spring Boot thông thường, dependency cơ bản gồm:
+Spring Shell integrates with Spring Boot to initialize the application context, load configuration, and provide the necessary components for the command line. For a typical Spring Boot application, the core dependencies include:
 
-| Dependency | Vai trò |
+| Dependency | Role |
 | --- | --- |
-| `org.springframework.boot:spring-boot-starter` | Cung cấp nền tảng Spring Boot và các thành phần cơ bản để khởi tạo ứng dụng. |
-| `org.springframework.shell:spring-shell-starter` | Tập hợp các module Spring Shell cần thiết để xây dựng ứng dụng shell. |
-| `org.springframework.boot:spring-boot-starter-test` | Cung cấp thư viện kiểm thử cho mã ứng dụng và integration test. Dependency này thuộc cấu hình kiểm thử. |
+| `org.springframework.boot:spring-boot-starter` | Provides the Spring Boot foundation and basic components for application initialization. |
+| `org.springframework.shell:spring-shell-starter` | Aggregates the Spring Shell modules needed to build a shell application. |
+| `org.springframework.boot:spring-boot-starter-test` | Provides testing libraries for application code and integration tests. This dependency belongs to the test configuration. |
 
-Nếu dự án đã được tạo từ Spring Initializr với Spring Boot, `spring-boot-starter` thường đã có trong cấu hình. Khi đó, công việc chính là thêm `spring-shell-starter` và quản lý phiên bản tương ứng.
+If the project was generated from Spring Initializr with Spring Boot, `spring-boot-starter` is usually already in the configuration. In that case, the main task is adding `spring-shell-starter` and managing its version accordingly.
 
-Không nên thêm riêng từng module nội bộ của Spring Shell khi chưa có nhu cầu rõ ràng. Starter là điểm bắt đầu phù hợp vì nó tập hợp các thành phần cơ bản và giúp giảm nguy cơ bỏ sót dependency cần thiết.
+Do not add individual internal Spring Shell modules separately unless there is a clear need. The starter is the right starting point because it bundles the core components and helps reduce the risk of missing a required dependency.
 
-## Quản lý phiên bản Spring Shell
+## Managing Spring Shell Versions
 
-Spring Shell 3.x được phát triển trên nền tảng Spring Boot 3.x và yêu cầu JDK 17 theo baseline của dòng phiên bản này. Phiên bản Spring Shell cụ thể còn gắn với các phiên bản Spring Boot và Spring Framework tương ứng. Vì vậy, cần chọn một bộ phiên bản tương thích thay vì nâng riêng lẻ từng thư viện Spring.
+Spring Shell 3.x is built on Spring Boot 3.x and requires JDK 17 as the baseline for this release line. A specific Spring Shell version is also tied to corresponding Spring Boot and Spring Framework versions. Therefore, you should choose a compatible version set rather than upgrading individual Spring libraries in isolation.
 
-Spring Shell cung cấp BOM có tọa độ:
+Spring Shell provides a BOM with the coordinates:
 
 ```text
 org.springframework.shell:spring-shell-dependencies:<spring-shell-version>
 ```
 
-BOM (Bill of Materials) tập trung thông tin phiên bản của các dependency thuộc Spring Shell. Khi import BOM, các dependency do BOM quản lý có thể được khai báo mà không phải lặp lại version ở từng dòng. Cách này giúp các module Spring Shell sử dụng những phiên bản đã được kiểm tra cùng nhau.
+A BOM (Bill of Materials) centralizes version information for Spring Shell dependencies. When you import the BOM, dependencies managed by the BOM can be declared without repeating the version on every line. This ensures Spring Shell modules use versions that have been tested together.
 
-Trong các ví dụ bên dưới, `3.x.y` là ký hiệu giữ chỗ cho một phiên bản Spring Shell 3.x đã phát hành. Hãy thay nó bằng phiên bản thực tế tương thích với Spring Boot và JDK của dự án. Không đưa nguyên văn `3.x.y` vào build file vì đây không phải một phiên bản artifact cụ thể.
+In the examples below, `3.x.y` is a placeholder for a released Spring Shell 3.x version. Replace it with an actual version compatible with your project's Spring Boot and JDK versions. Do not put `3.x.y` literally into your build file, as it is not a real artifact version.
 
-## Khai báo dependency bằng Maven
+## Declaring Dependencies with Maven
 
-Maven đọc cấu hình dự án từ file `pom.xml`. Phần `dependencies` khai báo thư viện mà ứng dụng sử dụng; phần `dependencyManagement` quản lý phiên bản và metadata của dependency.
+Maven reads project configuration from `pom.xml`. The `dependencies` section declares libraries used by the application; the `dependencyManagement` section manages dependency versions and metadata.
 
-### Import Spring Shell BOM
+### Importing the Spring Shell BOM
 
-Ví dụ sau giả định dự án đã khai báo parent hoặc dependency management phù hợp của Spring Boot. BOM của Spring Shell được import để quản lý phiên bản các module Spring Shell:
+The following example assumes the project already declares a suitable Spring Boot parent or dependency management. The Spring Shell BOM is imported to manage Spring Shell module versions:
 
 ```xml
 <properties>
@@ -85,14 +85,14 @@ Ví dụ sau giả định dự án đã khai báo parent hoặc dependency mana
 </dependencies>
 ```
 
-Các phần chính:
+Key parts:
 
-1. `spring-shell.version` giữ phiên bản Spring Shell tại một vị trí để dễ nâng cấp.
-2. `spring-shell-dependencies` được import với `type` là `pom` và `scope` là `import`. Đây là cách Maven nhập quy tắc quản lý dependency từ BOM.
-3. `spring-shell-starter` không cần khai báo version riêng vì BOM đã quản lý phiên bản của nó.
-4. `spring-boot-starter-test` có scope `test`, do đó chỉ được dùng trong quá trình biên dịch và chạy kiểm thử.
+1. `spring-shell.version` keeps the Spring Shell version in one place for easier upgrades.
+2. `spring-shell-dependencies` is imported with `type` as `pom` and `scope` as `import`. This is how Maven imports dependency management rules from a BOM.
+3. `spring-shell-starter` does not need a separate version declaration because the BOM manages its version.
+4. `spring-boot-starter-test` has scope `test`, so it is only used when compiling and running tests.
 
-Khi dự án không import BOM, có thể khai báo version trực tiếp trên `spring-shell-starter`:
+When a project does not import the BOM, you can declare the version directly on `spring-shell-starter`:
 
 ```xml
 <dependency>
@@ -102,32 +102,32 @@ Khi dự án không import BOM, có thể khai báo version trực tiếp trên 
 </dependency>
 ```
 
-Chọn một cách quản lý phiên bản rõ ràng. Nếu đã import BOM, không cần lặp lại cùng version ở từng dependency Spring Shell trừ khi có chủ đích ghi đè phiên bản.
+Choose one clear version management strategy. If you have imported the BOM, do not repeat the same version on individual Spring Shell dependencies unless you intentionally want to override a version.
 
-### Build và kiểm tra bằng Maven
+### Building and Verifying with Maven
 
-Với Maven Wrapper có sẵn trong dự án, có thể dùng các lệnh sau từ thư mục chứa `pom.xml`:
+With the Maven Wrapper included in the project, you can run the following commands from the directory containing `pom.xml`:
 
 ```bash
-# Hiển thị các dependency thuộc Spring Shell
+# Show dependencies belonging to Spring Shell
 ./mvnw dependency:tree -Dincludes=org.springframework.shell
 
-# Biên dịch, chạy kiểm thử và đóng gói
+# Compile, run tests, and package
 ./mvnw clean package
 
-# Chạy ứng dụng trong môi trường phát triển
+# Run the application in the development environment
 ./mvnw spring-boot:run
 ```
 
-`dependency:tree` cho biết starter và các module Spring Shell nào được kéo vào thông qua dependency bắc cầu. Nếu dự án dùng Windows, có thể chạy `mvnw.cmd` thay cho `./mvnw`. Lệnh `spring-boot:run` yêu cầu dự án đã cấu hình Spring Boot Maven Plugin.
+`dependency:tree` shows which starter and Spring Shell modules are pulled in through transitive dependencies. If your project runs on Windows, you can run `mvnw.cmd` instead of `./mvnw`. The `spring-boot:run` command requires the project to have the Spring Boot Maven Plugin configured.
 
-## Khai báo dependency bằng Gradle
+## Declaring Dependencies with Gradle
 
-Gradle khai báo thư viện trong khối `dependencies`. Với thư viện mà mã ứng dụng cần khi biên dịch và lúc chạy, cấu hình thông dụng là `implementation`. Có thể import BOM bằng `platform(...)` để quản lý phiên bản tập trung.
+Gradle declares libraries in the `dependencies` block. For libraries needed by application code at both compile time and runtime, the standard configuration is `implementation`. You can import the BOM using `platform(...)` for centralized version management.
 
 ### Gradle Groovy DSL
 
-Trong file `build.gradle`:
+In `build.gradle`:
 
 ```groovy
 dependencies {
@@ -142,7 +142,7 @@ dependencies {
 
 ### Gradle Kotlin DSL
 
-Trong file `build.gradle.kts`:
+In `build.gradle.kts`:
 
 ```kotlin
 dependencies {
@@ -155,9 +155,9 @@ dependencies {
 }
 ```
 
-Ở cả hai DSL, `platform(...)` đưa BOM vào dependency graph của Gradle. Các dependency Spring Shell được quản lý phiên bản theo BOM nên không cần thêm version riêng vào `spring-shell-starter`.
+In both DSLs, `platform(...)` brings the BOM into Gradle's dependency graph. Spring Shell dependencies have their versions managed by the BOM, so there is no need to add a separate version to `spring-shell-starter`.
 
-Nếu không dùng BOM, có thể chỉ định version trực tiếp:
+If you are not using a BOM, you can specify the version directly:
 
 ```kotlin
 dependencies {
@@ -165,64 +165,64 @@ dependencies {
 }
 ```
 
-Tương tự Maven, hãy thay `3.x.y` bằng một phiên bản thực tế và duy trì cùng một chiến lược quản lý phiên bản trong toàn dự án.
+As with Maven, replace `3.x.y` with a real version and maintain the same version management strategy across the entire project.
 
-### Build và kiểm tra bằng Gradle
+### Building and Verifying with Gradle
 
-Với Gradle Wrapper có sẵn, chạy lệnh từ thư mục chứa `build.gradle` hoặc `build.gradle.kts`:
+With the Gradle Wrapper available, run commands from the directory containing `build.gradle` or `build.gradle.kts`:
 
 ```bash
-# Xem cây dependency của runtime classpath
+# View the dependency tree of the runtime classpath
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Xem lý do một phiên bản Spring Shell được chọn
+# See why a specific Spring Shell version was selected
 ./gradlew dependencyInsight --dependency spring-shell-starter --configuration runtimeClasspath
 
-# Build và chạy kiểm thử
+# Build and run tests
 ./gradlew clean build
 
-# Chạy ứng dụng trong môi trường phát triển
+# Run the application in the development environment
 ./gradlew bootRun
 ```
 
-`dependencyInsight` hữu ích khi nhiều dependency bắc cầu yêu cầu các phiên bản khác nhau. Lệnh `bootRun` cần dự án đã cấu hình Spring Boot Gradle Plugin. Trên Windows, dùng `gradlew.bat`.
+`dependencyInsight` is helpful when multiple transitive dependencies request different versions. The `bootRun` task requires the project to have the Spring Boot Gradle Plugin configured. On Windows, use `gradlew.bat`.
 
-## Chọn cấu hình phù hợp
+## Choosing the Right Configuration
 
-| Tiêu chí | Maven | Gradle |
+| Criterion | Maven | Gradle |
 | --- | --- | --- |
-| File cấu hình | `pom.xml` | `build.gradle` hoặc `build.gradle.kts` |
-| Khai báo thư viện | Thẻ `dependency` trong `dependencies` | `implementation(...)` trong `dependencies` |
-| Import BOM | `dependencyManagement` với `type=pom`, `scope=import` | `platform(...)` hoặc plugin quản lý dependency tương ứng |
-| Kiểm tra dependency | `dependency:tree` | `dependencies`, `dependencyInsight` |
-| Build phổ biến | `./mvnw clean package` | `./gradlew clean build` |
+| Configuration file | `pom.xml` | `build.gradle` or `build.gradle.kts` |
+| Library declaration | `dependency` element in `dependencies` | `implementation(...)` in `dependencies` |
+| BOM import | `dependencyManagement` with `type=pom`, `scope=import` | `platform(...)` or the corresponding dependency management plugin |
+| Dependency inspection | `dependency:tree` | `dependencies`, `dependencyInsight` |
+| Common build | `./mvnw clean package` | `./gradlew clean build` |
 
-Hai công cụ có cùng mục tiêu là tạo classpath nhất quán cho dự án. Việc chọn Maven hay Gradle thường phụ thuộc vào công cụ mà nhóm đang dùng, cấu trúc build hiện tại và mức độ tùy biến cần thiết.
+Both tools share the goal of creating a consistent classpath for the project. Choosing Maven or Gradle usually depends on the tool your team already uses, the existing build structure, and the degree of customization needed.
 
-## Khởi chạy ứng dụng sau khi thêm dependency
+## Running the Application After Adding Dependencies
 
-Sau khi dependency được phân giải thành công, Spring Boot có thể tạo application context và Spring Shell đăng ký các thành phần shell. Có thể đóng gói ứng dụng thành executable JAR rồi gọi lệnh tích hợp `help` để xác minh:
+Once dependencies resolve successfully, Spring Boot can create the application context and Spring Shell registers the shell components. You can package the application into an executable JAR and invoke the built-in `help` command to verify:
 
 ```bash
-# Maven: sau khi package
-java -jar target/<ten-ung-dung>.jar help
+# Maven: after packaging
+java -jar target/<app-name>.jar help
 
-# Gradle: sau khi build
-java -jar build/libs/<ten-ung-dung>.jar help
+# Gradle: after building
+java -jar build/libs/<app-name>.jar help
 ```
 
-Tên file JAR thực tế phụ thuộc vào `artifactId`, `version` và cấu hình archive của dự án. Nếu ứng dụng khởi động thành công và hiển thị danh sách lệnh tích hợp, dependency cơ bản đã được nạp. Khi chưa có command do ứng dụng tự định nghĩa, danh sách vẫn có thể chứa các lệnh tích hợp của Spring Shell.
+The actual JAR filename depends on `artifactId`, `version`, and the project's archive configuration. If the application starts up successfully and displays the list of built-in commands, the core dependencies have been loaded. Even before any custom application commands exist, the list can still contain Spring Shell's built-in commands.
 
-### Chế độ tương tác trong Spring Shell 3.x
+### Interactive Mode in Spring Shell 3.x
 
-Khi khởi tạo ứng dụng, cần phân biệt chế độ chạy lệnh đơn với REPL tương tác. REPL (Read-Eval-Print Loop) đọc lệnh từ terminal, thực thi rồi hiển thị kết quả trong cùng một phiên.
+When initializing the application, it is important to distinguish single-command execution mode from the interactive REPL. A REPL (Read-Eval-Print Loop) reads commands from the terminal, executes them, and displays results within the same session.
 
-Spring Shell 3.x có thay đổi mặc định giữa các nhánh nhỏ:
+Spring Shell 3.x has a change in defaults between minor branches:
 
-- Đến dòng 3.2.x, các shell runner được bật mặc định.
-- Từ dòng 3.3.x, `NonInteractiveShellRunner` được bật mặc định; muốn mở REPL cần bật `InteractiveShellRunner`.
+- Up through the 3.2.x line, shell runners are enabled by default.
+- Starting in the 3.3.x line, `NonInteractiveShellRunner` is enabled by default; to open a REPL, you need to enable `InteractiveShellRunner`.
 
-Để bật chế độ tương tác ở dòng 3.3.x, thêm cấu hình vào `application.yml`:
+To enable interactive mode in the 3.3.x line, add configuration to `application.yml`:
 
 ```yaml
 spring:
@@ -231,37 +231,37 @@ spring:
       enabled: true
 ```
 
-Khi chạy `java -jar <file.jar>` trong terminal, ứng dụng có thể hiển thị dấu nhắc để người dùng nhập nhiều lệnh. Khi truyền tên command sau tên JAR, chẳng hạn `java -jar <file.jar> help`, ứng dụng thực thi theo chế độ không tương tác rồi kết thúc.
+When running `java -jar <file.jar>` in a terminal, the application can display a prompt for the user to enter multiple commands. When passing a command name after the JAR filename, such as `java -jar <file.jar> help`, the application executes in non-interactive mode and then exits.
 
-Trong kiểm thử tự động, không bật REPL tương tác nếu test chỉ cần khởi tạo application context hoặc gọi command theo cách không tương tác. Nếu integration test bị treo hoặc không kết thúc, hãy kiểm tra runner đang được bật và cấu hình profile test trước khi kết luận dependency bị lỗi.
+In automated tests, do not enable the interactive REPL if the test only needs to initialize the application context or invoke a command non-interactively. If an integration test hangs or does not terminate, check which runners are enabled and review the test profile configuration before concluding that dependencies are broken.
 
-## Lỗi thường gặp khi khai báo dependency
+## Common Dependency Declaration Errors
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không tìm thấy `spring-shell-starter` | Sai group ID, artifact ID hoặc phiên bản chưa được phát hành. | Kiểm tra tọa độ `org.springframework.shell:spring-shell-starter` và phiên bản trong BOM. |
-| Maven báo thiếu version | Dependency chưa được BOM quản lý và cũng chưa có version trực tiếp. | Import `spring-shell-dependencies` hoặc khai báo version cho dependency. |
-| Gradle không phân giải được version | Chưa import BOM bằng `platform(...)` hoặc thiếu version trực tiếp. | Kiểm tra khối `dependencies` và tọa độ BOM. |
-| Lỗi tương thích Spring Boot hoặc Java | Chọn Spring Shell, Spring Boot hoặc JDK không cùng bộ tương thích. | Đối chiếu tài liệu và ghi chú phát hành của phiên bản Spring Shell định dùng. |
-| Có nhiều phiên bản Spring Shell trong dependency tree | Dependency bắc cầu kéo vào phiên bản khác hoặc dự án ghi đè version. | Dùng `dependency:tree` hoặc `dependencyInsight` để xác định nguồn và điều chỉnh BOM/constraint. |
-| Ứng dụng chạy lệnh đơn nhưng không hiện dấu nhắc | Interactive runner chưa được bật trong nhánh 3.3.x. | Kiểm tra `spring.shell.interactive.enabled` và cấu hình môi trường chạy. |
-| Integration test không kết thúc | Runner tương tác được bật trong môi trường kiểm thử hoặc test khởi tạo shell không phù hợp. | Tách cấu hình test và không bật REPL nếu bài kiểm thử không cần terminal tương tác. |
+| `spring-shell-starter` not found | Incorrect group ID, artifact ID, or unreleased version. | Check the `org.springframework.shell:spring-shell-starter` coordinates and version in the BOM. |
+| Maven reports missing version | Dependency is not managed by a BOM and has no direct version. | Import `spring-shell-dependencies` or declare a version for the dependency. |
+| Gradle cannot resolve version | BOM not imported with `platform(...)` or direct version missing. | Check the `dependencies` block and BOM coordinates. |
+| Spring Boot or Java compatibility error | Selected Spring Shell, Spring Boot, or JDK are not from a compatible set. | Consult the documentation and release notes for the intended Spring Shell version. |
+| Multiple Spring Shell versions in dependency tree | Transitive dependency pulls in another version or project overrides the version. | Use `dependency:tree` or `dependencyInsight` to identify the source and adjust the BOM/constraint. |
+| Application runs single commands but shows no prompt | Interactive runner is not enabled in the 3.3.x branch. | Check `spring.shell.interactive.enabled` and runtime environment configuration. |
+| Integration test never finishes | Interactive runner is enabled in the test environment or test initializes the shell inappropriately. | Separate test configuration and disable the REPL when tests do not require an interactive terminal. |
 
-## Quy trình thực hành đề xuất
+## Recommended Practice Workflow
 
-Khi tạo một dự án Spring Shell mới, có thể thực hiện theo trình tự sau:
+When creating a new Spring Shell project, you can follow this sequence:
 
-1. Xác định phiên bản JDK và phiên bản Spring Boot mà dự án sử dụng.
-2. Chọn phiên bản Spring Shell 3.x tương thích với bộ nền tảng đó.
-3. Thêm `spring-shell-starter` và import `spring-shell-dependencies` BOM trong Maven hoặc Gradle.
-4. Đồng bộ dependency và xem dependency tree để xác nhận đúng phiên bản được chọn.
-5. Build ứng dụng, sau đó chạy JAR với command `help` để kiểm tra khả năng khởi tạo.
-6. Nếu cần REPL, kiểm tra cấu hình interactive runner theo nhánh Spring Shell đang sử dụng.
-7. Giữ cấu hình kiểm thử không tương tác để các bài test có thể chạy tự động và kết thúc ổn định.
+1. Identify the JDK version and Spring Boot version used by the project.
+2. Select a Spring Shell 3.x version compatible with that platform set.
+3. Add `spring-shell-starter` and import the `spring-shell-dependencies` BOM in Maven or Gradle.
+4. Sync dependencies and inspect the dependency tree to confirm the exact versions selected.
+5. Build the application, then run the JAR with the `help` command to verify initialization.
+6. If a REPL is needed, check the interactive runner configuration for the Spring Shell branch in use.
+7. Keep test configuration non-interactive so automated tests run and terminate reliably.
 
-Việc khai báo dependency là bước đầu để Spring Shell tham gia vào application context. Khi starter và BOM được cấu hình đúng, dự án có thể sử dụng các API khai báo command, xử lý input, trợ giúp và tự hoàn thành ở những bài học tiếp theo.
+Declaring dependencies is the first step for Spring Shell to participate in the application context. Once the starter and BOM are properly configured, the project can use the APIs for declaring commands, handling input, help, and auto-completion in subsequent lessons.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): ví dụ khai báo dependency Maven/Gradle, BOM và cấu hình interactive runner.
-- [Spring Shell Reference Documentation](https://docs.spring.io/spring-shell/reference/): tài liệu tham chiếu và hướng dẫn theo phiên bản Spring Shell.
+- [Spring Shell 3.3 — Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): examples of Maven/Gradle dependency declarations, BOM, and interactive runner configuration.
+- [Spring Shell Reference Documentation](https://docs.spring.io/spring-shell/reference/): reference documentation and guides by Spring Shell version.

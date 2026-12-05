@@ -1,126 +1,126 @@
-# Đo chuẩn bằng tải đại diện cho đọc, ghi, đăng nhập và hết hạn
+# Benchmarking with Representative Workloads for Reads, Writes, Logins, and Expirations
 
-Benchmark Spring Session cần mô phỏng cách người dùng thực sự tạo, sử dụng và kết thúc phiên. Một bài test chỉ gửi nhiều request GET tới một endpoint không phản ánh đầy đủ chi phí của session: request đọc có thể vẫn cập nhật `lastAccessedTime`, đăng nhập phải xác thực credentials và lưu `SecurityContext`, request ghi có thể serialize attributes lớn, còn hết hạn liên quan tới TTL hoặc tác vụ cleanup của backend.
+Benchmarking Spring Session needs to simulate how users actually create, use, and end sessions. A test that only sends GET requests to a single endpoint does not capture the full cost of a session: read requests may still update `lastAccessedTime`, logins must verify credentials and store `SecurityContext`, write requests may serialize large attributes, and expirations involve backend TTLs or cleanup jobs.
 
-Mục tiêu của đo chuẩn là trả lời được: hệ thống phục vụ được bao nhiêu người dùng đồng thời với tỷ lệ đọc/ghi/đăng nhập nào, latency ở percentile cao ra sao, backend session chịu tải thế nào, và khi tăng số node hoặc thay đổi cấu hình thì giới hạn hiệu năng nằm ở đâu.
+The goal of benchmarking is to answer: how many concurrent users can the system serve at a given read/write/login ratio, what does high-percentile latency look like, how does the session backend hold up under load, and where are the performance limits when scaling node counts or changing configuration.
 
-## 1. Xác định câu hỏi benchmark trước khi chạy
+## 1. Define benchmark questions before running
 
-Một benchmark hữu ích bắt đầu bằng giả thuyết hoặc câu hỏi đo lường cụ thể. Ví dụ:
+A useful benchmark starts with a specific hypothesis or measurement question. For example:
 
-- Với 2.000 session đang hoạt động, repository Redis/JDBC xử lý được bao nhiêu request mỗi giây?
-- Khi mỗi session chứa `SecurityContext` và một số attributes nghiệp vụ, p95/p99 của lookup và save là bao nhiêu?
-- Đăng nhập đồng thời tạo tải CPU từ password hashing tới mức nào, và session store chiếm bao nhiêu thời gian?
-- Khi một nhóm lớn session hết hạn cùng lúc, Redis expiration hoặc JDBC cleanup có làm tăng latency của request đang hoạt động không?
-- Tăng từ hai lên bốn application instances có cải thiện throughput hay chỉ làm database/Redis quá tải?
-- Cấu hình serializer, flush/save mode hoặc connection pool nào làm thay đổi chi phí ghi session?
+- With 2,000 active sessions, how many requests per second can the Redis/JDBC repository handle?
+- When each session holds a `SecurityContext` and several business attributes, what are the p95/p99 latencies for lookup and save?
+- How much CPU load do concurrent logins create from password hashing, and how much time does the session store take?
+- When a large batch of sessions expires together, does Redis expiration or JDBC cleanup raise latency for active requests?
+- Does scaling from two to four application instances improve throughput or simply overload the database/Redis?
+- Which serializer, flush/save mode, or connection pool settings change session write cost?
 
-Không gộp mọi câu hỏi vào một con số “requests per second”. Mỗi phép đo cần nêu rõ workload, kích thước dữ liệu, số session, topology, thời gian chạy, mức lỗi và điều kiện đạt SLA.
+Do not collapse every question into a single "requests per second" number. Every measurement must state the workload, data size, session count, topology, run duration, error rate, and SLA passing criteria.
 
-## 2. Tách các loại thao tác cần đo
+## 2. Separate the operation types to measure
 
-Ít nhất nên có bốn nhóm workload riêng, sau đó mới ghép chúng thành một luồng người dùng tổng hợp.
+Have at least four distinct workload groups before combining them into a composite user flow.
 
-| Workload | Hoạt động | Chi phí cần quan sát |
+| Workload | Activity | Costs to observe |
 |---|---|---|
-| Đọc session | Request mang cookie, repository tìm session và ứng dụng đọc attributes | Lookup latency, deserialize, cập nhật last access, write phát sinh nếu có |
-| Ghi session | Thêm/sửa/xóa attributes và lưu session | Serialize, bytes ghi, Redis command hoặc SQL update, transaction latency |
-| Đăng nhập | Xác thực credentials, tạo/đổi session ID, lưu `SecurityContext`, phát cookie | Password hashing, authentication provider, session creation/save, cookie/redirect |
-| Hết hạn | Để session idle quá timeout, kiểm tra bị từ chối, dọn dữ liệu vật lý | Expiration detection, TTL, cleanup throughput, event delay và ảnh hưởng tới request khác |
+| Session read | Request carrying a cookie; repository looks up session and app reads attributes | Lookup latency, deserialization, last-access updates, any triggered writes |
+| Session write | Adding/updating/removing attributes and saving the session | Serialization, bytes written, Redis commands or SQL updates, transaction latency |
+| Login | Verifying credentials, creating/rotating session ID, saving `SecurityContext`, issuing cookie | Password hashing, authentication provider, session creation/save, cookie/redirect |
+| Expiration | Letting sessions sit idle past timeout, verifying rejection, physical data cleanup | Expiration detection, TTL, cleanup throughput, event lag, and impact on other requests |
 
-Một endpoint “đọc” không nhất thiết là read-only đối với repository. Khi Spring Session truy cập session, `lastAccessedTime` có thể được cập nhật và metadata có thể phải được ghi lại. Hành vi cụ thể phụ thuộc repository, flush mode, save mode và phiên bản. Vì vậy, phải đo số lần đọc và ghi backend thực tế thay vì suy luận từ HTTP method GET.
+A "read" endpoint is not necessarily read-only for the repository. When Spring Session accesses a session, `lastAccessedTime` may be updated and metadata may need to be persisted. Exact behavior depends on repository, flush mode, save mode, and version. Therefore, measure actual backend reads and writes instead of inferring from HTTP method GET.
 
-## 3. Xây dựng workload đại diện người dùng
+## 3. Build a representative user workload
 
-Benchmark nên mô tả một phiên người dùng từ lúc đăng nhập tới khi kết thúc:
+Benchmarks should model a user session from login to end:
 
-1. Người dùng mở ứng dụng và đăng nhập.
-2. Trình duyệt giữ cookie session ID.
-3. Người dùng thực hiện nhiều request đọc hồ sơ, trang chính hoặc dữ liệu cá nhân.
-4. Một phần request cập nhật giỏ hàng, tùy chọn hoặc trạng thái phiên.
-5. Người dùng có thể logout hoặc ngừng hoạt động cho tới khi session hết hạn.
+1. The user opens the application and logs in.
+2. The browser retains the session ID cookie.
+3. The user issues multiple requests reading profile, home page, or personal data.
+4. A fraction of requests updates the cart, preferences, or session state.
+5. The user either logs out or goes idle until the session expires.
 
-Tỷ lệ giữa các hoạt động phải lấy từ log/metrics đã được ẩn danh hoặc giả định sản phẩm được xác nhận. Ví dụ, nếu một lần đăng nhập tạo ra hàng chục request đọc và vài request ghi, benchmark cần giữ tỷ lệ gần như vậy. Không chọn tỷ lệ 50% login chỉ vì dễ tạo tải; đăng nhập có password hashing thường có profile CPU khác với request đọc session.
+Ratios across activities should come from anonymized logs/metrics or validated product assumptions. For example, if one login leads to dozens of read requests and a few write requests, the benchmark should maintain a similar ratio. Do not pick 50% logins just because it is easy to script; logins with password hashing have a very different CPU profile from session-reading requests.
 
-Hãy ghi rõ:
+Specify explicitly:
 
-- Số người dùng ảo đồng thời và số session đang tồn tại.
-- Tỷ lệ đăng nhập mới, session đã đăng nhập, đọc, ghi, logout và idle expiry.
-- Think time giữa các request.
-- Kích thước session attribute nhỏ, trung bình và lớn.
-- Số lượng attributes và kiểu dữ liệu thực tế.
-- Tỷ lệ session hoạt động lại so với session mới.
-- Tỷ lệ request tới từng application instance.
-- Tỷ lệ session hết hạn trong mỗi phút.
+- Concurrent virtual users and existing session count.
+- Ratios of new logins, authenticated sessions, reads, writes, logouts, and idle expirations.
+- Think time between requests.
+- Small, medium, and large session attribute sizes.
+- Realistic attribute counts and data types.
+- Ratio of returning active sessions to new sessions.
+- Request distribution across application instances.
+- Session expiration rate per minute.
 
-Mỗi virtual user cần có cookie jar riêng hoặc cơ chế lưu cookie riêng. Nếu mọi virtual user dùng cùng session ID, kết quả sẽ bị méo bởi contention trên một session và không đại diện cho hàng nghìn người dùng.
+Every virtual user must have its own cookie jar or cookie storage. If all virtual users share the same session ID, results are skewed by contention on a single session and do not represent thousands of users.
 
-## 4. Chuẩn bị dữ liệu session thực tế
+## 4. Prepare realistic session data
 
-Session benchmark cần gần với dữ liệu production nhưng không được dùng cookie, password, principal hoặc attributes thật của người dùng.
+Benchmark sessions should resemble production data without ever using real user cookies, passwords, principals, or attributes.
 
-Tạo các nhóm dữ liệu giả:
+Create synthetic dataset tiers:
 
-| Nhóm | Nội dung giả lập | Mục đích |
+| Group | Synthetic content | Purpose |
 |---|---|---|
-| Nhỏ | Principal ID giả, vài authority, locale | Đo chi phí tối thiểu |
-| Trung bình | Security context giả lập phù hợp, cart ID, preferences, feature flags | Gần với phiên thông thường |
-| Lớn | Nhiều attributes hoặc payload DTO lớn có version | Tìm giới hạn serialization và network |
-| Nhiều thuộc tính | Nhiều key nhỏ, tổng byte có thể không lớn | Đo overhead quản lý attribute và SQL/Redis operations |
+| Small | Synthetic principal ID, a few authorities, locale | Measure baseline minimum cost |
+| Medium | Representative synthetic security context, cart ID, preferences, feature flags | Match typical sessions |
+| Large | Many attributes or a large versioned DTO payload | Find serialization and network limits |
+| Attribute-heavy | Many small keys whose total bytes may stay modest | Measure attribute-management and SQL/Redis operation overhead |
 
-Không lưu entity graph lớn hoặc dữ liệu nghiệp vụ không cần thiết chỉ để tạo payload benchmark. Nếu production đang lưu object lớn, benchmark phải phản ánh điều đó và kết quả nên dẫn tới quyết định giảm payload hoặc chuyển dữ liệu sang kho nghiệp vụ.
+Do not store large entity graphs or unnecessary business data merely to inflate benchmark payloads. If production currently stores large objects, the benchmark should reflect that and drive decisions to shrink payloads or move data to business stores.
 
-Đo cả số byte serialized và số attribute. Hai session có cùng tổng kích thước nhưng khác số lượng attributes có thể tạo số thao tác backend khác nhau, đặc biệt khi repository lưu attribute riêng lẻ.
+Measure both serialized bytes and attribute counts. Two sessions of identical total size but differing attribute counts can produce different numbers of backend operations, especially when the repository stores attributes individually.
 
-## 5. Cố định môi trường để so sánh có ý nghĩa
+## 5. Keep environments fixed for meaningful comparisons
 
-Một lần chạy chỉ có giá trị so sánh khi các yếu tố quan trọng được ghi lại và giữ ổn định.
+A benchmark run is only comparable when key variables are recorded and held steady.
 
-**Application:** cùng build, JDK, Spring Boot, Spring Session, Spring Security, serializer, cấu hình timeout và logging. Ghi lại CPU/memory limit và số instance.
+**Application:** same build, JDK, Spring Boot, Spring Session, Spring Security, serializer, timeout config, and logging. Record CPU/memory limits and instance count.
 
-**Session store:** cùng loại Redis/JDBC, phiên bản, topology, persistence, eviction policy, schema/index, connection pool và network path như môi trường mục tiêu.
+**Session store:** same Redis/JDBC engine, version, topology, persistence, eviction policy, schema/indexes, connection pool, and network path as the target environment.
 
-**Load generator:** đủ CPU/network để không trở thành bottleneck. Nếu generator quá tải, số request phát ra thấp hơn cấu hình và latency đo được có thể sai lệch.
+**Load generator:** sufficient CPU/network so it never becomes the bottleneck. If the generator saturates, emitted request rates fall short of configuration and measured latencies skew.
 
-**Network:** ghi lại RTT giữa application và Redis/database, TLS, proxy và load balancer. Không so sánh một lần chạy local loopback với một lần chạy qua nhiều subnet rồi kết luận khác biệt do serializer.
+**Network:** record RTT between application and Redis/database, TLS, proxies, and load balancers. Never compare a local loopback run with a multi-subnet run and attribute the difference to the serializer.
 
-**Dữ liệu:** dùng cùng số session hoạt động, payload distribution, TTL và trạng thái warm/cold giữa các lần so sánh.
+**Data:** keep active session count, payload distribution, TTL, and warm/cold state consistent across comparison runs.
 
-Không chạy benchmark cạnh một workload không kiểm soát trên cùng Redis/database. Nếu backend được dùng chung, phải đo và ghi lại tải nền.
+Never run benchmarks alongside an uncontrolled workload on the same Redis/database. If the backend is shared, measure and record background load.
 
-## 6. Đo riêng chi phí repository và chi phí endpoint
+## 6. Measure repository cost and endpoint cost separately
 
-Hai phép đo bổ sung cho nhau:
+Two complementary measurements:
 
-- **Repository-level benchmark:** gọi thao tác tạo, tìm, lưu và xóa session qua repository trong môi trường kiểm thử được kiểm soát. Nó giúp cô lập serializer, backend và connection pool.
-- **End-to-end benchmark:** gửi HTTP qua load balancer, security filters và ứng dụng như người dùng thật. Nó đo toàn bộ chi phí gồm TLS, authentication, controller, session filter, repository và response.
+- **Repository-level benchmark:** invoke create, find, save, and delete operations via the repository in a controlled test harness. This isolates the serializer, backend, and connection pool.
+- **End-to-end benchmark:** send HTTP through load balancers, security filters, and the application like real users. This measures total cost including TLS, authentication, controllers, session filters, repository, and response.
 
-Repository-level benchmark không thay thế end-to-end vì có thể bỏ qua cookie, filter, SecurityContext và logic cập nhật last access. End-to-end không luôn chỉ ra bottleneck nằm ở đâu. Dùng cả hai để phân rã thời gian.
+A repository-level benchmark does not replace end-to-end because it skips cookies, filters, `SecurityContext`, and last-access update logic. End-to-end does not always reveal where the bottleneck sits. Use both to decompose durations.
 
-Với đăng nhập, nên đo riêng:
+For logins, measure separately:
 
-1. Authentication/password verification không lưu session (trong test cô lập).
-2. Tạo session và lưu SecurityContext bằng repository.
-3. Toàn bộ POST login thực tế qua Spring Security.
+1. Authentication/password verification without saving a session (in an isolated test).
+2. Creating a session and saving `SecurityContext` via the repository.
+3. Full real POST login through Spring Security.
 
-Password encoder có thể tiêu tốn CPU đáng kể. Nếu chỉ đo login end-to-end, không thể kết luận toàn bộ latency là chi phí của Spring Session.
+Password encoders can consume heavy CPU. Measuring only end-to-end login makes it impossible to tell how much latency comes from Spring Session.
 
-## 7. Chọn mô hình tải: số người dùng hay tốc độ đến
+## 7. Choosing a load model: user count vs. arrival rate
 
-Hai mô hình phổ biến trả lời những câu hỏi khác nhau:
+Two common models answer different questions:
 
-| Mô hình | Cách tạo tải | Phù hợp |
+| Model | How load is generated | Best suited for |
 |---|---|---|
-| Closed workload | Giữ một số virtual users; mỗi user gửi request rồi chờ think time | Mô phỏng tập người dùng đồng thời có hành vi tương tác |
-| Open workload | Phát request theo arrival rate định trước, không giảm tốc độ chỉ vì hệ thống phản hồi chậm | Kiểm tra khả năng chịu tốc độ đến ổn định và phát hiện queueing/saturation |
+| Closed workload | Maintains a fixed virtual user count; each user sends a request then waits think time | Simulating a concurrent user population with interactive behavior |
+| Open workload | Issues requests at a target arrival rate without slowing down when the server responds slowly | Testing capacity to sustain a steady arrival rate and spotting queueing/saturation |
 
-Closed workload có thể tự giảm tốc độ khi server chậm vì mỗi VU phải chờ response trước khi gửi request kế tiếp. Điều này đôi khi che giấu overload. Open workload giúp kiểm tra hệ thống ở arrival rate mục tiêu, nhưng cần load generator đủ mạnh và cấu hình đủ VU để giữ tốc độ đó.
+Closed workloads naturally throttle down when the server slows because each VU waits for a response before sending the next request. That can sometimes mask overload. Open workloads test the system at a target arrival rate, though they require a strong load generator and enough VUs configured to sustain that rate.
 
-Trong k6, `ramping-vus` thường dùng cho closed workload; `constant-arrival-rate` hoặc `ramping-arrival-rate` dùng cho open workload. Gatling và JMeter có các mô hình tương đương. Chọn mô hình theo câu hỏi, không chỉ theo công cụ quen thuộc.
+In k6, `ramping-vus` is typically used for closed workloads; `constant-arrival-rate` or `ramping-arrival-rate` is used for open workloads. Gatling and JMeter have equivalent models. Pick the model that fits the question, not just the familiar tool.
 
-## 8. Ví dụ k6 cho luồng session đã đăng nhập
+## 8. k6 example for an authenticated session flow
 
-Ví dụ sau mô phỏng mỗi VU đăng nhập một lần, sau đó lặp lại request đọc và ghi bằng cookie mà VU nhận được. k6 giữ cookie jar riêng cho từng VU. Endpoint và payload cần điều chỉnh theo ứng dụng thật.
+The following example simulates each VU logging in once, then repeating read and write requests using the cookie that VU received. k6 keeps a separate cookie jar per VU. Adjust endpoints and payloads to match your real application.
 
 ```javascript
 import http from 'k6/http';
@@ -177,7 +177,7 @@ export default function () {
 
   const write = http.post(
     `${BASE_URL}/api/session/preferences`,
-    JSON.stringify({ theme: 'dark', locale: 'vi' }),
+    JSON.stringify({ theme: 'dark', locale: 'en' }),
     {
       headers: { 'Content-Type': 'application/json' },
       tags: { operation: 'write' }
@@ -189,277 +189,277 @@ export default function () {
 }
 ```
 
-Các ngưỡng p95 trong ví dụ chỉ là giá trị minh họa, không phải SLA chung cho Spring Session. Chọn ngưỡng từ yêu cầu sản phẩm và baseline hiện tại.
+The p95 thresholds in the example are illustrative values, not universal SLAs for Spring Session. Pick thresholds from product requirements and current baselines.
 
-Đối với form login Spring Security có CSRF, script cần GET trang login, lấy CSRF token và cookie liên quan trước khi POST credentials. Endpoint test không được bỏ qua authentication path nếu mục tiêu là đo login production. Dùng pool tài khoản kiểm thử riêng; không để hàng trăm VU cập nhật cùng một tài khoản hoặc cùng một session. Không đặt credentials thật trong source; truyền qua secret/env được quản lý và che khỏi log.
+For Spring Security form login with CSRF, the script needs to GET the login page and extract the CSRF token and associated cookies before POSTing credentials. Test endpoints must not bypass the authentication path if the goal is measuring production login. Use a dedicated pool of test accounts; do not have hundreds of VUs update the same account or same session. Never place real credentials in source code; pass them via managed secrets/env vars and mask them from logs.
 
-Biến `authenticated` ở đây giữ trạng thái trong vòng đời VU. Script mẫu không tự đăng nhập lại sau khi session hết hạn; hãy thêm logic re-login nếu workload cần mô phỏng hành vi đó hoặc chạy kịch bản expiration riêng.
+Here the `authenticated` variable holds state for the VU's lifetime. This sample script does not automatically re-authenticate after session expiration; add re-login logic if the workload needs to simulate that behavior or run a dedicated expiration scenario.
 
-## 9. Đo workload đăng nhập riêng
+## 9. Benchmarking login workloads separately
 
-Đăng nhập có profile khác với request đọc session. Một login có thể bao gồm:
+Logins have a different profile from session-reading requests. A login may include:
 
-- Đọc và xác minh credentials.
+- Reading and verifying credentials.
 - Password hashing/verification.
-- Gọi user store hoặc identity provider.
-- Session fixation protection và đổi session ID.
-- Tạo session, ghi `SecurityContext` và phát cookie.
-- Redirect hoặc trả response sau xác thực.
+- Calling a user store or identity provider.
+- Session fixation protection and rotating session ID.
+- Creating a session, writing `SecurityContext`, and issuing a cookie.
+- Redirecting or returning the post-auth response.
 
-Tạo một scenario riêng để tăng tốc độ login theo từng nấc. Dùng tài khoản kiểm thử độc lập, tránh lockout và tránh contention trên một user record. Đo tỷ lệ login thành công, p50/p95/p99, CPU ứng dụng, latency user store và số session được tạo.
+Create a separate scenario stepping up login rate incrementally. Use independent test accounts to avoid lockouts and contention on a single user record. Measure login success rate, p50/p95/p99, application CPU, user-store latency, and created session counts.
 
-Không benchmark password hashing bằng mật khẩu yếu hoặc encoder khác production rồi dùng kết quả để dự đoán production. Giữ thuật toán và cost factor tương ứng với cấu hình thật, nhưng chỉ dùng credentials giả.
+Never benchmark password hashing with weak passwords or a weaker encoder than production and use the results to project production capacity. Keep the algorithm and cost factor matching production config, using synthetic credentials only.
 
-## 10. Đo workload đọc và ghi
+## 10. Benchmarking read and write workloads
 
-### Đọc
+### Reads
 
-Để đo read path:
+To measure the read path:
 
-1. Tạo trước một tập session đủ lớn và phân bố cookie theo VU.
-2. Mỗi VU dùng cookie của chính nó để gọi endpoint cần session.
-3. Giữ tỷ lệ session hit/miss gần với thực tế.
-4. Ghi nhận session payload size và số attributes.
-5. Đo repository lookup, deserialize và mọi write metadata do last access.
+1. Pre-create a sufficiently large set of sessions and distribute cookies across VUs.
+2. Each VU uses its own cookie to call endpoints needing the session.
+3. Keep session hit/miss ratios close to reality.
+4. Record session payload size and attribute count.
+5. Measure repository lookup, deserialization, and any metadata writes caused by last access.
 
-Không chỉ đo một session duy nhất vì cache nóng và contention trên cùng key có thể làm kết quả quá lạc quan hoặc không đại diện.
+Do not measure just a single session, because hot caches and contention on one key produce overly optimistic or unrepresentative results.
 
-### Ghi
+### Writes
 
-Đo riêng các kiểu cập nhật:
+Measure update patterns separately:
 
-- Thay một attribute nhỏ.
-- Thay nhiều attributes.
-- Cập nhật attribute lớn.
-- Xóa attribute.
-- Tạo session mới và lưu lần đầu.
+- Changing one small attribute.
+- Changing multiple attributes.
+- Updating a large attribute.
+- Removing an attribute.
+- Creating a new session and saving it the first time.
 
-Với Spring Session, cấu hình save/flush ảnh hưởng số thao tác backend và thời điểm ghi. Hãy ghi lại `SaveMode`/`FlushMode` nếu repository có hỗ trợ và so sánh trong các lần chạy tách biệt. Không thay đổi nhiều cấu hình cùng lúc vì sẽ không biết yếu tố nào tạo ra khác biệt.
+With Spring Session, save/flush configuration affects backend operation counts and write timing. Record `SaveMode`/`FlushMode` when supported by the repository and compare across isolated runs. Do not change multiple settings at once, or you will not know which factor caused the difference.
 
-## 11. Đo hết hạn và cleanup
+## 11. Measuring expiration and cleanup
 
-Hết hạn cần ít nhất hai phép đo khác nhau:
+Expiration needs at least two distinct measurements:
 
-1. **Expiration correctness:** session idle quá timeout có bị từ chối khi request tiếp theo tới không?
-2. **Physical cleanup:** dữ liệu hết hạn được xóa khỏi Redis/JDBC nhanh tới đâu và chi phí cleanup ảnh hưởng workload đang hoạt động thế nào?
+1. **Expiration correctness:** is a session idle past timeout rejected when the next request arrives?
+2. **Physical cleanup:** how fast is expired data removed from Redis/JDBC, and how does cleanup cost affect active workloads?
 
-Với Redis, theo dõi TTL/expiration và event/cleanup behavior của repository. Redis có thể dùng lazy và active expiration; thời điểm key bị xóa vật lý không nhất thiết trùng chính xác deadline idle timeout.
+With Redis, observe repository TTL/expiration and event/cleanup behavior. Redis uses both lazy and active expiration; the exact moment a key is physically deleted does not necessarily match the idle timeout deadline.
 
-Với JDBC, đo `cleanupCron`, số hàng bị xóa, thời lượng query, lock wait và tác động tới connection pool. Cleanup thường chạy theo lịch; session phải bị coi là hết hạn logic ngay cả khi hàng vật lý chưa được xóa.
+With JDBC, measure `cleanupCron`, rows deleted, query durations, lock waits, and connection pool impact. Cleanup normally runs on a schedule; sessions must be treated as logically expired even before physical rows are deleted.
 
-Kịch bản test expiration:
+Expiration test scenario:
 
-- Dùng timeout ngắn trong môi trường test riêng, ví dụ 30 giây.
-- Đăng nhập và lưu session.
-- Không gửi request làm mới last-access trong thời gian chờ.
-- Chờ vượt idle timeout một khoảng biên an toàn.
-- Gửi request protected và xác nhận session không còn được chấp nhận.
-- Quan sát thời điểm dữ liệu được cleanup riêng, không yêu cầu nó bị xóa đúng mili giây timeout.
+- Use a short timeout in a dedicated test environment, such as 30 seconds.
+- Log in and save the session.
+- Send no requests refreshing last-access during the wait window.
+- Wait past the idle timeout with a safety margin.
+- Send a protected request and confirm the session is no longer accepted.
+- Observe physical cleanup timing separately without requiring deletion at the exact timeout millisecond.
 
-Không dùng timeout rất ngắn trong benchmark tổng hợp nếu điều đó làm thay đổi workload theo cách không giống production. Kịch bản expiry nên tách riêng hoặc dùng tỷ lệ expiry được xác định trước.
+Do not use tiny timeouts inside composite benchmarks if doing so alters the workload in ways unlike production. Expiry scenarios should be isolated or driven at a predefined expiration rate.
 
-## 12. Đo tác động của một đợt hết hạn lớn
+## 12. Measuring the impact of a mass expiration wave
 
-Một hệ thống có thể có nhiều session cùng được tạo trong một khoảng thời gian, ví dụ sau một đợt campaign hoặc sau khi tăng traffic. Khi timeout đồng loạt, backend có thể phát sinh lượng expiration/cleanup lớn.
+A system can accumulate many sessions created within a short window, such as after a marketing campaign or traffic spike. When they time out together, the backend can experience a wave of expirations/cleanup.
 
-Thiết kế thử nghiệm:
+Experiment design:
 
-1. Tạo một cohort session với thời điểm tạo và timeout được kiểm soát.
-2. Giữ một cohort session khác vẫn đang hoạt động làm tải nền.
-3. Để cohort đầu hết hạn trong một khoảng thời gian ngắn.
-4. Đo cleanup throughput, số key/row hết hạn, event delay và tài nguyên backend.
-5. Đồng thời đo p95/p99 của request đọc/ghi trên cohort còn hoạt động.
-6. Lặp lại với số session và độ phân tán thời gian hết hạn khác nhau.
+1. Create a cohort of sessions with controlled creation times and timeouts.
+2. Keep a second cohort of active sessions running as background load.
+3. Let the first cohort expire within a narrow window.
+4. Measure cleanup throughput, expired keys/rows, event delay, and backend resources.
+5. Simultaneously measure p95/p99 read/write latency on the still-active cohort.
+6. Repeat with varying session counts and expiration time spreads.
 
-Mục tiêu là phát hiện expiration storm, cleanup query quá lớn, lock contention hoặc Redis CPU spike. Không chỉ đo tổng thời gian xóa hết session; cần đo tác động tới người dùng vẫn đang hoạt động.
+The goal is catching expiration storms, oversized cleanup queries, lock contention, or Redis CPU spikes. Do not measure only total time to delete all sessions; measure the impact on still-active users.
 
-## 13. Warm-up, ramp-up và thời gian đo ổn định
+## 13. Warm-up, ramp-up, and steady-state duration
 
-Một lần chạy benchmark nên chia thành các pha:
+A benchmark run should be divided into phases:
 
-| Pha | Mục tiêu | Hành động |
+| Phase | Goal | Action |
 |---|---|---|
-| Baseline | Biết hệ thống nhàn rỗi | Ghi CPU, memory, pool, Redis/DB metrics khi chưa có tải |
-| Warm-up | Nạp class, JIT, connection pool và cache cần thiết | Chạy tải thấp, không dùng phần này làm kết quả chính |
-| Ramp-up | Tăng tải từ thấp lên mục tiêu | Tăng VU hoặc arrival rate theo từng nấc |
-| Steady state | Đo khi tải ổn định | Giữ tải đủ lâu để thấy GC, pool, cleanup và queue behavior |
-| Stress | Tìm giới hạn và failure mode | Tăng vượt tải mục tiêu có kiểm soát |
-| Recovery | Đánh giá hệ thống sau khi giảm tải | Giảm tải về thấp/0 và đo thời gian backlog, pool, CPU phục hồi |
+| Baseline | Know the idle system | Record CPU, memory, pools, Redis/DB metrics with no load |
+| Warm-up | Load classes, JIT, connection pools, and needed caches | Run low load; exclude this phase from primary results |
+| Ramp-up | Increase load from low to target | Step up VUs or arrival rate incrementally |
+| Steady state | Measure under sustained load | Hold load long enough to expose GC, pool, cleanup, and queue behavior |
+| Stress | Find limits and failure modes | Push past target load in a controlled manner |
+| Recovery | Evaluate system after load drops | Drop load to low/0 and measure backlog, pool, and CPU recovery time |
 
-Không chỉ chạy 30 giây rồi kết luận. Một số vấn đề chỉ xuất hiện khi session population tăng, Redis memory tiến gần maxmemory, connection pool bị giữ lâu hoặc cleanup chạy theo cron.
+Do not run for 30 seconds and draw conclusions. Some problems appear only as session population grows, Redis memory approaches `maxmemory`, connection pools stay occupied, or cron cleanup fires.
 
-Chạy mỗi cấu hình nhiều lần, giữ cùng dữ liệu và điều kiện. Ghi median của các lần chạy cùng với độ biến thiên; nếu kết quả dao động lớn, tìm nguyên nhân trước khi so sánh cấu hình.
+Run each configuration multiple times with identical data and conditions. Report the median across runs along with variance; if results fluctuate widely, find out why before comparing configurations.
 
-## 14. Chỉ số cần thu thập
+## 14. Metrics to collect
 
-### 14.1. Từ load generator
+### 14.1. From the load generator
 
-- Throughput: requests/second và iterations/second.
-- Latency: p50, p90, p95, p99 và max.
-- Error rate: HTTP status, timeout, connection error và check failure.
-- VU/arrival rate thực tế so với mục tiêu.
-- Data sent/received và thời gian DNS/TLS/connect nếu công cụ hỗ trợ.
+- Throughput: requests/second and iterations/second.
+- Latency: p50, p90, p95, p99, and max.
+- Error rates: HTTP statuses, timeouts, connection errors, and check failures.
+- Actual VU/arrival rate versus target.
+- Data sent/received and DNS/TLS/connect times if supported by the tool.
 
-Không chỉ nhìn average latency. Một hệ thống có average thấp nhưng p99 rất cao vẫn có thể tạo trải nghiệm xấu khi nhiều request chờ backend.
+Never look solely at average latency. A system with a low average yet high p99 still delivers a poor experience when many requests wait on the backend.
 
-### 14.2. Từ application
+### 14.2. From the application
 
-- CPU, heap, non-heap, garbage collection và allocation rate.
-- Số thread, request queue và connection pool.
-- Thời gian authentication/password hashing.
-- Session repository lookup/save/delete latency và error count.
-- Serialize/deserialize time và payload bytes.
-- Số session active/created/expired nếu có metric đáng tin cậy.
-- Request latency theo endpoint và operation tag.
+- CPU, heap, non-heap, garbage collection, and allocation rate.
+- Thread counts, request queues, and connection pools.
+- Authentication/password hashing duration.
+- Session repository lookup/save/delete latency and error counts.
+- Serialization/deserialization duration and payload bytes.
+- Active/created/expired session counts if reliable metrics exist.
+- Request latency by endpoint and operation tag.
 
-### 14.3. Từ Redis
+### 14.3. From Redis
 
-- `used_memory`, `maxmemory`, fragmentation và `evicted_keys`.
-- `expired_keys`, command rate, CPU và network throughput.
-- Client connections, blocked clients và latency distribution.
-- Replication lag/failover events nếu có replica.
-- Slow log hoặc latency monitor phù hợp với môi trường.
+- `used_memory`, `maxmemory`, fragmentation, and `evicted_keys`.
+- `expired_keys`, command rate, CPU, and network throughput.
+- Client connections, blocked clients, and latency distribution.
+- Replication lag/failover events if replicas exist.
+- Slow log or latency monitor appropriate for the environment.
 
-### 14.4. Từ JDBC database
+### 14.4. From the JDBC database
 
-- Query latency, transaction rate và rows affected.
-- Connection pool active/idle/pending và acquisition time.
-- Lock waits, deadlocks, rollback và transaction log pressure.
-- CPU, I/O, buffer/cache hit và dung lượng bảng/index.
-- Execution plan của truy vấn lookup/cleanup.
+- Query latency, transaction rate, and rows affected.
+- Connection pool active/idle/pending and acquisition time.
+- Lock waits, deadlocks, rollbacks, and transaction log pressure.
+- CPU, I/O, buffer/cache hits, and table/index sizes.
+- Execution plans for lookup/cleanup queries.
 
-Đồng bộ timestamp giữa load generator, application và backend để đối chiếu spike theo thời gian. Không ghi session ID, cookie hoặc payload nhạy cảm vào logs/metrics.
+Synchronize timestamps across the load generator, application, and backend to correlate spikes in time. Never write session IDs, cookies, or sensitive payloads into logs/metrics.
 
-## 15. Đo latency theo từng operation
+## 15. Measuring latency per operation
 
-Đừng gộp login, read, write và expiry thành một histogram duy nhất. Gắn tag hoặc metric riêng cho mỗi operation:
+Do not lump login, read, write, and expiry into one histogram. Attach a tag or separate metric to each operation:
 
-| Operation | Thời điểm bắt đầu/kết thúc nên đo |
+| Operation | Start/end boundaries to measure |
 |---|---|
-| Login | Từ lúc gửi credentials tới response authentication hoàn tất |
-| Session read | Từ lúc request vào tới lúc session được repository khôi phục; nếu cần, đo riêng backend lookup |
-| Session write | Từ lúc bắt đầu cập nhật tới khi repository xác nhận lưu xong |
-| Expiration detection | Từ request sau idle timeout tới kết quả session bị từ chối |
-| Physical cleanup | Thời gian một chu kỳ cleanup và số session được xóa |
-| Logout | Từ request logout tới khi repository xác nhận invalidation và response hoàn tất |
+| Login | From sending credentials to authentication response completion |
+| Session read | From request entry to repository session restoration; optionally measure backend lookup separately |
+| Session write | From update start to repository save confirmation |
+| Expiration detection | From post-idle-timeout request to rejected-session response |
+| Physical cleanup | Duration of one cleanup cycle and sessions deleted |
+| Logout | From logout request to repository invalidation confirmation and response completion |
 
-End-to-end latency và repository-only latency không giống nhau. Ví dụ login có thể chậm do password encoder, user database hoặc external identity provider. Hãy dùng tracing hoặc instrumentation để tách các span, nhưng tránh thêm instrumentation nặng chỉ trong một cấu hình benchmark.
+End-to-end latency and repository-only latency are not the same. For instance, login may be slow due to the password encoder, user database, or external identity provider. Use tracing or instrumentation to isolate spans, while avoiding adding heavy instrumentation exclusively in one benchmark configuration.
 
-## 16. So sánh Redis và JDBC công bằng
+## 16. Comparing Redis and JDBC fairly
 
-Khi so sánh Redis với JDBC, dùng cùng:
+When comparing Redis against JDBC, keep identical:
 
-- Application build và session attributes.
-- Số session đang hoạt động và số request.
-- Cookie, timeout, serializer/converter semantics.
-- Số application instances và CPU/memory limits.
-- Network topology và khoảng cách tới backend tương đương nhất có thể.
-- Persistence/replication/HA requirements được ghi rõ.
-- Load generator và thời gian warm-up/steady-state.
+- Application build and session attributes.
+- Active session count and request count.
+- Cookie, timeout, and serializer/converter semantics.
+- Application instance count and CPU/memory limits.
+- Network topology and distance to the backend as closely as possible.
+- Explicitly documented persistence/replication/HA requirements.
+- Load generator and warm-up/steady-state durations.
 
-Không so sánh Redis đơn node không persistence với JDBC cluster có HA rồi chỉ nhìn latency. Đó là hai cấu hình có mức đảm bảo và chi phí khác nhau. Báo cáo phải tách hiệu năng thuần với mức durability/availability được cung cấp.
+Never compare single-node Redis without persistence against an HA JDBC cluster and look only at latency. Those two setups offer different durability guarantees and costs. Reports must separate raw performance from the durability/availability guarantees provided.
 
-JDBC thường có transaction và index/query behavior; Redis có command latency và memory/eviction behavior. Chỉ số nội bộ khác nhau, nhưng tiêu chí người dùng như throughput, p95/p99, lỗi và khả năng giữ session qua sự cố vẫn có thể so sánh.
+JDBC typically exhibits transaction and index/query behavior; Redis exhibits command latency and memory/eviction behavior. Internal metrics differ, yet user-facing criteria such as throughput, p95/p99, error rates, and session survival across failures remain comparable.
 
-## 17. Các yếu tố cấu hình nên thay đổi có kiểm soát
+## 17. Configuration factors to vary deliberately
 
-Mỗi lần chạy chỉ thay một nhóm yếu tố:
+Change only one factor group per run:
 
-- Session payload size và số attributes.
-- Số active sessions và tốc độ tạo session mới.
-- Tỷ lệ read/write/login/logout.
-- Idle timeout và tốc độ session expiry.
-- Redis serializer hoặc JDBC conversion strategy.
-- Spring Session `FlushMode`/`SaveMode` khi repository hỗ trợ.
-- Redis maxmemory/eviction policy hoặc JDBC index/cleanup schedule.
+- Session payload size and attribute count.
+- Active session count and new session creation rate.
+- Read/write/login/logout ratios.
+- Idle timeout and session expiration rate.
+- Redis serializer or JDBC conversion strategy.
+- Spring Session `FlushMode`/`SaveMode` where supported by the repository.
+- Redis `maxmemory`/eviction policy or JDBC indexes/cleanup schedule.
 - Application instance count.
-- Redis connection/client pool hoặc JDBC connection pool.
-- Compression/encryption nếu production có sử dụng.
+- Redis connection/client pool or JDBC connection pool.
+- Compression/encryption if enabled in production.
 
-Ghi lại cấu hình chính xác và version. Không thay serializer, pool size và số node cùng lúc rồi gán toàn bộ cải thiện cho một thay đổi.
+Record exact configurations and versions. Never change serializer, pool size, and node count simultaneously and credit all improvement to one change.
 
-## 18. Phát hiện bottleneck từ kết quả
+## 18. Identifying bottlenecks from results
 
-| Dấu hiệu | Bottleneck có thể | Bước xác minh |
+| Symptom | Possible bottleneck | Verification step |
 |---|---|---|
-| App CPU cao, Redis/DB nhàn | Password hashing, serialization, GC hoặc business logic | Profile CPU, allocation và tách login/session spans |
-| Redis CPU/latency cao | Command rate, payload lớn, network hoặc Redis shared workload | Kiểm tra command stats, slow log, payload bytes và network |
-| JDBC pool pending tăng | Pool nhỏ, query chậm hoặc DB không đủ connection | Xem acquisition time, query plan và DB max connections |
-| p99 tăng nhưng p50 ổn | Queueing, lock wait, GC pause hoặc backend tail latency | Đối chiếu traces, GC logs, DB lock và Redis latency |
-| Login chậm hơn read nhiều | Password hashing hoặc identity provider | Đo authentication riêng và giữ cost factor production |
-| Read path vẫn tạo nhiều writes | Last-access update, flush mode hoặc save policy | Kiểm tra repository operations và SQL/Redis command trace |
-| Expiry làm request đang hoạt động chậm | Cleanup/expiration storm, lock hoặc CPU cạnh tranh | Tách cohort expiry và đo cleanup impact |
-| Throughput không tăng khi thêm node | Backend store đã bão hòa hoặc load generator giới hạn | So sánh app CPU, backend capacity và generator utilization |
-| Session miss tăng khi tải cao | Backend timeout, eviction, serialization lỗi hoặc cookie issue | Phân biệt lookup miss với backend error và deserialize failure |
+| App CPU high, Redis/DB idle | Password hashing, serialization, GC, or business logic | Profile CPU, allocations, and separate login/session spans |
+| Redis CPU/latency high | Command rate, large payloads, network, or shared Redis workload | Inspect command stats, slow log, payload bytes, and network |
+| JDBC pool pending rises | Small pool, slow queries, or insufficient DB connections | Check acquisition time, query plans, and DB max connections |
+| p99 rises while p50 is steady | Queueing, lock waits, GC pauses, or backend tail latency | Cross-reference traces, GC logs, DB locks, and Redis latency |
+| Login much slower than reads | Password hashing or identity provider | Measure authentication separately while keeping production cost factor |
+| Read path still generates many writes | Last-access updates, flush mode, or save policy | Inspect repository operations and SQL/Redis command traces |
+| Expiry slows active requests | Cleanup/expiration storm, locks, or CPU contention | Isolate expiry cohort and measure cleanup impact |
+| Throughput stops scaling when adding nodes | Backend store saturated or load generator capped | Compare app CPU, backend capacity, and generator utilization |
+| Session misses spike under high load | Backend timeouts, evictions, serialization errors, or cookie issues | Separate lookup misses from backend errors and deserialization failures |
 
-Không tăng pool size một cách máy móc. Pool lớn hơn có thể làm database quá tải do số connection tổng cộng từ mọi instance tăng lên. Tương tự, thêm application node có thể tăng áp lực lên Redis/JDBC thay vì cải thiện throughput.
+Never raise pool size mechanically. A larger pool can overload the database as total connections across all instances climb. Similarly, adding application nodes can increase pressure on Redis/JDBC instead of improving throughput.
 
-## 19. Lập báo cáo benchmark có thể lặp lại
+## 19. Producing repeatable benchmark reports
 
-Mỗi báo cáo nên có các trường:
+Every report should record:
 
-| Nhóm | Thông tin cần ghi |
+| Section | Information to record |
 |---|---|
 | Build | Commit/build ID, JDK, Spring Boot, Spring Session, Spring Security |
-| Topology | Số app nodes, load balancer, Redis/JDBC topology, network location |
-| Session | Số active sessions, payload size distribution, attributes, idle timeout |
-| Workload | Read/write/login/logout/expiry ratios, think time, VU hoặc arrival rate |
+| Topology | App node count, load balancer, Redis/JDBC topology, network placement |
+| Session | Active sessions, payload size distribution, attributes, idle timeout |
+| Workload | Read/write/login/logout/expiry ratios, think time, VUs or arrival rate |
 | Test phases | Warm-up, ramp-up, steady-state, stress, recovery durations |
-| Results | Throughput, p50/p95/p99, error rate, resource utilization |
-| Backend | Redis memory/eviction/latency hoặc JDBC pool/query/lock metrics |
-| SLA | Ngưỡng chấp nhận và pass/fail theo từng operation |
-| Notes | Anomaly, tải nền, thay đổi môi trường và giới hạn phép đo |
+| Results | Throughput, p50/p95/p99, error rates, resource utilization |
+| Backend | Redis memory/evictions/latency or JDBC pool/query/lock metrics |
+| SLA | Acceptance thresholds and pass/fail per operation |
+| Notes | Anomalies, background load, environment changes, measurement caveats |
 
-Ví dụ bảng kết quả (số liệu giả lập, không phải benchmark Spring Session thực tế):
+Example results table (illustrative synthetic figures, not an actual Spring Session benchmark):
 
-| Cấu hình | Read p95 | Write p95 | Login p95 | Lỗi | Kết luận |
+| Configuration | Read p95 | Write p95 | Login p95 | Errors | Conclusion |
 |---|---:|---:|---:|---:|---|
-| A: 2 app nodes, Redis nhỏ | 35 ms | 62 ms | 240 ms | 0.1% | Đạt tải cơ sở |
-| B: 2 app nodes, Redis tăng capacity | 31 ms | 48 ms | 235 ms | 0.05% | Write cải thiện; login gần như không đổi |
-| C: 4 app nodes, Redis giữ nguyên | 54 ms | 91 ms | 260 ms | 1.8% | Backend trở thành bottleneck |
+| A: 2 app nodes, small Redis | 35 ms | 62 ms | 240 ms | 0.1% | Meets baseline load |
+| B: 2 app nodes, scaled Redis capacity | 31 ms | 48 ms | 235 ms | 0.05% | Writes improve; login largely unchanged |
+| C: 4 app nodes, Redis unchanged | 54 ms | 91 ms | 260 ms | 1.8% | Backend becomes the bottleneck |
 
-Không dùng số liệu minh họa này làm cam kết hiệu năng. Báo cáo thực tế phải đính kèm script, dữ liệu test giả, cấu hình, timestamp và kết quả raw để người khác có thể chạy lại.
+Never treat these illustrative numbers as performance guarantees. Real reports must attach scripts, synthetic test data generators, configs, timestamps, and raw outputs so others can reproduce the run.
 
-## 20. Quy trình benchmark từ đầu tới cuối
+## 20. End-to-end benchmarking workflow
 
-1. Xác định SLA, câu hỏi đo và workload đại diện.
-2. Tạo user/session data giả với kích thước gần production.
-3. Cố định build, topology, serializer, timeout và backend configuration.
-4. Kiểm tra load generator đủ năng lực và cookie jar riêng cho từng VU.
-5. Chạy baseline không tải và warm-up.
-6. Đo riêng read, write, login và expiry.
-7. Chạy workload tổng hợp với tỷ lệ đã xác định.
-8. Tăng tải theo từng nấc và giữ steady state đủ lâu.
-9. Thu metrics từ generator, application và Redis/JDBC đồng thời.
-10. Chạy stress/recovery có kiểm soát để tìm giới hạn và thời gian phục hồi.
-11. Lặp lại để xác nhận kết quả ổn định.
-12. So sánh một biến cấu hình mỗi lần và lưu báo cáo có thể tái lập.
+1. Define SLAs, measurement questions, and a representative workload.
+2. Generate synthetic user/session data matching production sizes.
+3. Pin build, topology, serializer, timeouts, and backend configuration.
+4. Verify the load generator has sufficient capacity and separate cookie jars per VU.
+5. Run an idle baseline and warm-up.
+6. Measure read, write, login, and expiry independently.
+7. Run the composite workload at defined ratios.
+8. Step up load incrementally and hold steady state long enough.
+9. Collect metrics from generator, application, and Redis/JDBC simultaneously.
+10. Run controlled stress/recovery to find limits and recovery times.
+11. Repeat runs to verify result stability.
+12. Vary one configuration variable at a time and archive repeatable reports.
 
-## 21. Những sai lầm làm benchmark sai lệch
+## 21. Mistakes that invalidate benchmarks
 
-- Dùng một session ID cho mọi VU, tạo contention không giống người dùng thật.
-- Chỉ đo GET và gọi đó là read-only dù repository vẫn cập nhật last access.
-- Dùng in-memory repository để dự đoán Redis/JDBC production.
-- Bỏ qua password hashing hoặc dùng encoder yếu hơn production trong login test.
-- Chỉ đo average latency, bỏ qua p95/p99 và error rate.
-- Chạy quá ngắn, không có warm-up hoặc không chờ cleanup/expiration cycle.
-- Để load generator bị CPU/network saturation mà không nhận ra.
-- So sánh backend có topology, persistence hoặc HA khác nhau nhưng không ghi rõ.
-- Dùng payload session quá nhỏ hoặc quá lớn so với production.
-- Bỏ qua session expiry và cleanup, khiến benchmark không phản ánh churn dài hạn.
-- Thay nhiều cấu hình cùng lúc, không thể xác định nguyên nhân cải thiện.
-- Dùng dữ liệu hoặc cookie thật của người dùng trong test.
+- Sharing one session ID across all VUs, creating artificial contention unlike real users.
+- Measuring only GET requests and calling it read-only even when the repository updates last access.
+- Using an in-memory repository to project production Redis/JDBC capacity.
+- Skipping password hashing or using a weaker encoder than production in login tests.
+- Measuring only average latency while ignoring p95/p99 and error rates.
+- Running too briefly, without warm-up, or without waiting for cleanup/expiration cycles.
+- Letting the load generator hit CPU/network saturation unnoticed.
+- Comparing backends with differing topology, persistence, or HA without stating it explicitly.
+- Using session payloads far smaller or larger than production.
+- Ignoring session expiry and cleanup so benchmarks miss long-term churn.
+- Changing multiple configuration settings simultaneously, making attribution impossible.
+- Using real user data or cookies in tests.
 
-## 22. Nguyên tắc cần nhớ
+## 22. Key principles to remember
 
-- Đo riêng đọc, ghi, đăng nhập, logout và hết hạn trước khi ghép thành workload tổng hợp.
-- Request đọc session có thể vẫn ghi metadata do cập nhật `lastAccessedTime`; đo backend operations thực tế.
-- Mỗi virtual user phải có session/cookie riêng và payload giả gần với production.
-- Đo repository-level để cô lập storage và end-to-end để thấy filter, security, cookie và ứng dụng.
-- Login cần giữ password encoder và authentication path tương đương production; tách chi phí password hashing khỏi session save khi phân tích.
-- Kiểm tra cả expiration correctness lẫn physical cleanup; không yêu cầu cleanup xảy ra chính xác tại thời điểm TTL.
-- Dùng closed workload và open workload theo câu hỏi đo; theo dõi tốc độ phát thực tế.
-- Thu p50/p95/p99, throughput, error rate, CPU/GC, pool, Redis/JDBC và payload size.
-- Giữ môi trường, dữ liệu và topology cố định; warm-up, ramp-up, steady-state, stress và recovery.
-- Thay một biến mỗi lần, chạy lặp lại và lưu script/cấu hình/raw result.
-- Không dùng benchmark một node/in-memory để suy ra năng lực production nhiều node với Redis/JDBC.
+- Measure reads, writes, logins, logouts, and expirations individually before combining them into a composite workload.
+- Session-reading requests may still write metadata due to `lastAccessedTime` updates; measure actual backend operations.
+- Every virtual user must have its own session/cookie and synthetic payloads close to production.
+- Measure at the repository level to isolate storage and end-to-end to see filters, security, cookies, and application overhead.
+- Logins must retain production-equivalent password encoders and authentication paths; separate password hashing cost from session saves during analysis.
+- Test both expiration correctness and physical cleanup; do not require cleanup to happen at the exact TTL millisecond.
+- Choose closed vs. open workloads based on the measurement question; verify actual achieved request rate.
+- Collect p50/p95/p99, throughput, error rates, CPU/GC, pools, Redis/JDBC metrics, and payload sizes.
+- Hold environment, data, and topology constant; run warm-up, ramp-up, steady-state, stress, and recovery phases.
+- Vary one variable at a time, repeat runs, and archive scripts/configs/raw outputs.
+- Never extrapolate multi-node Redis/JDBC production capacity from a single-node or in-memory benchmark.

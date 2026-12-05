@@ -1,33 +1,33 @@
-# Giữ ngữ cảnh auditing và mã theo dõi yêu cầu
+# Preserving Auditing Context and Request Tracking IDs
 
-Khi xây dựng API bằng **Spring WebFlux + Spring Data Cassandra**, lập trình viên thường muốn biết: **ai** đã tạo hoặc chỉnh sửa một entity, **khi nào** thay đổi xảy ra, và **HTTP request nào** dẫn tới các truy vấn Cassandra tương ứng. Ở mô hình servlet/đồng bộ, nhiều dự án từng dựa vào `ThreadLocal` hoặc `MDC` để mang thông tin người dùng và request ID. Trong mô hình **reactive**, một luồng xử lý có thể chuyển qua nhiều thread và sử dụng chung event loop. Giữ ngữ cảnh chỉ bằng biến gắn với thread rất dễ làm mất thông tin hoặc, nghiêm trọng hơn, trộn ngữ cảnh của hai request.
+When building APIs with **Spring WebFlux + Spring Data Cassandra**, developers often need to know: **who** created or modified an entity, **when** the change happened, and **which HTTP request** led to the corresponding Cassandra queries. In the synchronous servlet model, many projects relied on `ThreadLocal` or `MDC` to carry user identity and request IDs. In the **reactive** model, a single execution flow can hop across multiple threads and share an event loop. Storing context solely in thread-bound variables easily loses data or, worse, mixes context between two concurrent requests.
 
-**Project Reactor** cung cấp **`Context`** gắn với *subscriber* của chuỗi reactive. **Spring Security** có thể đặt security context trong Reactor context để API như `ReactiveSecurityContextHolder` truy cập được. **Spring Data Cassandra** có hỗ trợ auditing cho các thao tác mapping reactive thông qua `ReactiveAuditorAware` và những annotation như `@CreatedBy`, `@LastModifiedBy`. Còn **request ID/correlation ID** phục vụ quan sát log, trace và các lệnh gọi qua service; nó không tự là một trường auditing và không tự di chuyển vào SLF4J MDC.
+**Project Reactor** provides a **`Context`** attached to the *subscriber* of a reactive chain. **Spring Security** places the security context inside the Reactor context so APIs like `ReactiveSecurityContextHolder` can access it. **Spring Data Cassandra** supports auditing on reactive mapping operations via `ReactiveAuditorAware` and annotations like `@CreatedBy` and `@LastModifiedBy`. Meanwhile, **request ID / correlation ID** supports log correlation, tracing, and cross-service calls; it is not automatically an auditing field and does not automatically populate SLF4J MDC.
 
-Bài thuộc chương **Truy cập phản ứng** của module **SPRING_DATA_CASSANDRA**. Ta sẽ kết nối các khái niệm đó thành một đường đi có thể kiểm thử từ WebFlux đến `ReactiveCassandraRepository`, `ReactiveCassandraTemplate` và Cassandra Java Driver; nhận diện những trường hợp ngữ cảnh bị mất khi dùng `subscribe()` tùy tiện, `CompletableFuture`, `@Async` hoặc raw CQL; đồng thời thiết kế logging/tracing không gây rò rỉ dữ liệu.
+This lesson belongs to the **Reactive Access** chapter of the **SPRING_DATA_CASSANDRA** module. We connect these concepts into a testable path from WebFlux to `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, and the Cassandra Java Driver; identify places where context is lost via careless `subscribe()`, `CompletableFuture`, `@Async`, or raw CQL; and design leak-free logging and tracing.
 
-> **Nguyên tắc cốt lõi:** Với Reactive Spring, ngữ cảnh yêu cầu phải được truyền qua **Reactor Context** hoặc được truyền như tham số tường minh; không giả định một thread cố định. **Auditor** lấy danh tính từ nguồn đã được xác thực; **request ID** dùng để truy vết; **operation/idempotency ID** dùng để nhận diện một thao tác nghiệp vụ qua retry. Ba giá trị này có vai trò khác nhau.
+> **Core principle:** In Reactive Spring, request context must flow via **Reactor Context** or be passed as explicit parameters; never assume a fixed thread. **Auditor** reads identity from an authenticated source; **request ID** is for tracing; **operation/idempotency ID** identifies a business operation across retries. These three values serve distinct roles.
 
-## 1. Mục tiêu và phạm vi bài học
+## 1. Learning objectives and scope
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Reactor Context` với Java `ThreadLocal`, SLF4J MDC và Spring Security context.
-2. Tạo/đưa request ID vào pipeline WebFlux bằng `WebFilter` và đọc nó trong service qua `Mono.deferContextual`.
-3. Cấu hình **reactive auditing** với `ReactiveAuditorAware`, `@CreatedBy`, `@CreatedDate`, `@LastModifiedBy` và `@LastModifiedDate`.
-4. Xác định chỗ nào auditing của Spring Data Cassandra hoạt động và chỗ nào raw CQL/bulk update bỏ qua entity callbacks.
-5. Tích hợp `ReactiveCassandraRepository`, `ReactiveCassandraTemplate` và Java Driver không làm mất context.
-6. Ghi log có correlation ID mà không để MDC cũ tồn tại trên thread tái sử dụng.
-7. Mang ngữ cảnh qua các reactive operators, outbound HTTP, retries và background jobs.
-8. Phân biệt tracing ID với idempotency key, đồng thời ngăn request headers giả mạo danh tính.
-9. Viết test chứng minh hai request đồng thời không bị trộn auditor/request ID.
-10. Xử lý trường hợp subscription bị hủy, lỗi timeout và side effects ghi dữ liệu chưa rõ kết quả.
+1. Distinguish `Reactor Context` from Java `ThreadLocal`, SLF4J MDC, and Spring Security context.
+2. Generate/inject a request ID into the WebFlux pipeline via `WebFilter` and read it in services via `Mono.deferContextual`.
+3. Configure **reactive auditing** with `ReactiveAuditorAware`, `@CreatedBy`, `@CreatedDate`, `@LastModifiedBy`, and `@LastModifiedDate`.
+4. Identify where Spring Data Cassandra auditing runs and where raw CQL or bulk updates bypass entity callbacks.
+5. Integrate `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, and the Java Driver without dropping context.
+6. Log with correlation IDs without leaving stale MDC values on reused threads.
+7. Propagate context across reactive operators, outbound HTTP calls, retries, and background jobs.
+8. Distinguish tracing IDs from idempotency keys while preventing spoofed identity headers.
+9. Write tests proving two concurrent requests never mix auditors or request IDs.
+10. Handle subscription cancellations, timeouts, and writes with indeterminate outcomes.
 
-Các ví dụ giả định **Spring Framework 6 / Spring Boot 3, Spring Data Cassandra reactive, Project Reactor và Java 17+** trong một kiến trúc tương thích. **API và cấu hình cụ thể phụ thuộc phiên bản** dự án; hãy đối chiếu dependency đang sử dụng trước khi đưa đoạn ví dụ vào production. Bài chỉ mô tả thao tác reactive Cassandra, không hứa Cassandra cung cấp transaction SQL nhiều partition.
+Examples assume **Spring Framework 6 / Spring Boot 3, Spring Data Cassandra reactive, Project Reactor, and Java 17+** in a compatible setup. **Exact APIs and configuration depend on your project version**; verify against your actual dependencies before deploying to production. This lesson covers reactive Cassandra access only and does not imply Cassandra provides multi-partition SQL transactions.
 
-## 2. Một request đi qua các tầng nào?
+## 2. Which layers does a request traverse?
 
-Giả sử người dùng đã đăng nhập gọi:
+Suppose an authenticated user calls:
 
 ```http
 PATCH /api/orders/22222222-2222-2222-2222-222222222222
@@ -37,104 +37,104 @@ Content-Type: application/json
 {"status":"PAID"}
 ```
 
-Ứng dụng cần:
+The application needs to:
 
-- Xác định **tenant** và actor từ authentication/authorization context đã được kiểm tra.
-- Ghi `status` của đơn hàng vào Cassandra.
-- Đặt `updated_by` và `updated_at` thông qua auditing khi đi qua thao tác entity mapping phù hợp.
-- Ghi `last_request_id` nếu nghiệp vụ muốn giữ liên kết với HTTP request.
-- Đưa `request_id` vào log của các tầng để tìm được toàn bộ diễn biến.
-- Trả cùng request ID qua response header hoặc thông tin quan sát phù hợp, không đưa dữ liệu bí mật ra ngoài.
+- Determine **tenant** and actor from a verified authentication/authorization context.
+- Write the order's `status` to Cassandra.
+- Populate `updated_by` and `updated_at` via auditing when going through an eligible entity-mapping operation.
+- Record `last_request_id` if business logic tracks the triggering HTTP request.
+- Include `request_id` in logs across layers to trace the entire execution.
+- Return the same request ID in a response header or observability metadata without leaking secrets.
 
 ```mermaid
 flowchart TD
     A["HTTP request / WebFlux"]
-    B["Spring Security xác thực"]
-    C["WebFilter thêm request ID vào Reactor Context"]
-    D["Controller trả Mono/Flux"]
-    E["Service đọc Context khi subscribe"]
-    F["ReactiveAuditorAware lấy actor tin cậy"]
+    B["Spring Security authenticates"]
+    C["WebFilter adds request ID to Reactor Context"]
+    D["Controller returns Mono/Flux"]
+    E["Service reads Context on subscribe"]
+    F["ReactiveAuditorAware reads trusted actor"]
     G["ReactiveCassandraRepository / Template"]
-    H["Mapping + auditing callbacks khi phù hợp"]
+    H["Mapping + auditing callbacks where applicable"]
     I["Java Driver / Cassandra replicas"]
-    J["Log / trace liên kết theo request ID"]
+    J["Logs / traces correlated by request ID"]
     A --> B --> C --> D --> E --> G --> H --> I
     E --> F --> H
     E -.-> J
     G -.-> J
 ```
 
-Sơ đồ biểu diễn **luồng logic**. Thứ tự thực của WebFilter và security filter chain cần được kiểm tra theo cấu hình ứng dụng; đừng dựa vào vị trí của một filter trong danh sách class để suy rằng mọi request luôn có principal.
+This diagram shows **logical flow**. Actual execution order of `WebFilter` and the security filter chain must be verified against application configuration; never rely solely on class order to assume every request always has a principal.
 
-## 3. Vì sao ThreadLocal không còn là lời giải mặc định?
+## 3. Why is ThreadLocal no longer the default answer?
 
-Một thread trong ứng dụng WebFlux có thể xử lý xen kẽ nhiều request. Một pipeline cũng có thể đổi thread khi có `publishOn`, `subscribeOn`, I/O không chặn hoặc khi bridge sang API bất đồng bộ.
+A thread in a WebFlux app can interleave work from many requests. A single pipeline can also hop threads across `publishOn`, `subscribeOn`, non-blocking I/O, or async bridges.
 
 ```text
 Thread reactor-http-nio-2:
-    T0 xử lý một tín hiệu của request A
-    T1 xử lý một tín hiệu của request B
-    T2 xử lý tiếp tín hiệu của request A
+    T0 handles a signal for request A
+    T1 handles a signal for request B
+    T2 handles the next signal for request A
 
-Một request có thể đi qua:
+One request can execute on:
     reactor-http-nio-2
     parallel-3
     reactor-http-nio-1
 ```
 
-Nếu code làm:
+If code does:
 
 ```java
-// Mẫu cần tránh trong reactive request context:
+// Pattern to avoid in reactive request context:
 static final ThreadLocal<String> REQUEST_ID =
     new ThreadLocal<>();
 
 REQUEST_ID.set(requestId);
 
-// Sau các async boundaries:
-String id = REQUEST_ID.get(); // Có thể null hoặc giá trị không phù hợp.
+// Across async boundaries:
+String id = REQUEST_ID.get(); // May be null or belong to another request.
 ```
 
-thì không có cơ sở bảo đảm thread của lần `get()` trùng với thread đã `set()`.
+there is no guarantee that `get()` runs on the same thread as `set()`.
 
-**Rủi ro còn lớn hơn mất log:** một `ThreadLocal` hoặc MDC không được xóa có thể được thread pool tái sử dụng, khiến request B nhìn thấy ID/actor của A. Với dữ liệu nhiều tenant, đó có thể là vấn đề bảo mật.
+**Even worse than missing logs:** an un-cleared `ThreadLocal` or MDC on a pooled thread can cause request B to see request A's ID or actor. In multi-tenant systems, that becomes a security issue.
 
-### Reactor Context khác gì?
+### How is Reactor Context different?
 
-`Reactor Context` gắn với **subscriber**, không gắn với thread. Context mang dữ liệu bất biến theo cấu trúc được chia sẻ qua pipeline, và các operator có thể đọc nó lúc subscription/signal.
+`Reactor Context` is bound to the **subscriber**, not to a thread. Context holds immutable structured metadata shared along the pipeline, which operators read at subscription/signal time.
 
-Hai API thường gặp:
+Two common APIs:
 
-- `contextWrite(...)`: bổ sung/biến đổi context cho **chuỗi upstream** tại vị trí operator.
-- `Mono.deferContextual(contextView -> ...)` hoặc `Flux.deferContextual(...)`: trì hoãn đọc context tới **lúc subscribe**, thay vì đọc một biến thread-local khi xây pipeline.
+- `contextWrite(...)`: enriches/transforms context for **upstream** in the chain from that operator's position.
+- `Mono.deferContextual(contextView -> ...)` or `Flux.deferContextual(...)`: defers reading context until **subscribe time**, instead of reading a thread-local at assembly time.
 
-Thực tế `Context` gần như “truyền dữ liệu từ downstream đến upstream” trong quá trình subscription. Nếu đặt `contextWrite` sai vị trí, operator mong đợi ở downstream có thể không đọc thấy giá trị.
+In practice, `Context` flows "from downstream to upstream" during subscription. Placing `contextWrite` in the wrong spot means downstream operators expecting it will miss the value.
 
-## 4. Reactor Context, Security Context, MDC và trace không đồng nhất
+## 4. Reactor Context, Security Context, MDC, and traces are not identical
 
-| Khái niệm | Gắn với | Mục đích | Điều không nên giả định |
+| Concept | Bound to | Purpose | What not to assume |
 | --- | --- | --- | --- |
-| **Reactor Context** | Subscriber/chuỗi reactive | Truyền metadata ngầm định xuyên operator hợp lệ | Tự đi vào mọi `ThreadLocal` hoặc `CompletableFuture` callback |
-| **Reactive Security Context** | Thường được tích hợp với Reactor Context | Truy cập `Authentication` đã được framework thiết lập | Đồng nghĩa `SecurityContextHolder` thread-local |
-| **SLF4J MDC** | Thông thường là `ThreadLocal` | Gắn cặp key/value vào log đồng bộ trên thread hiện tại | Tự mang qua `publishOn`/I/O |
-| **Trace ID / span ID** | Tracing instrumentation/span context | Theo dõi luồng phân tán nhiều service | Là mã định danh nghiệp vụ hoặc quyền truy cập |
-| **Request/correlation ID** | Một HTTP request hay luồng nghiệp vụ theo quy ước | Nối log, hỗ trợ, truy lỗi | Tự ngăn retry trùng |
-| **Idempotency/operation ID** | Một operation nghiệp vụ có thể retry | Đánh dấu tác vụ để dedup/đối soát | Luôn giống request ID hoặc trace ID |
+| **Reactor Context** | Subscriber / reactive chain | Propagates implicit metadata across reactive operators | Automatically populates every `ThreadLocal` or `CompletableFuture` callback |
+| **Reactive Security Context** | Typically integrated with Reactor Context | Accesses framework-populated `Authentication` | Same as thread-local `SecurityContextHolder` |
+| **SLF4J MDC** | Typically `ThreadLocal` | Attaches key/value pairs to synchronous logs on current thread | Automatically survives `publishOn` / I/O |
+| **Trace ID / span ID** | Tracing instrumentation / span context | Traces distributed multi-service flows | Serves as a business identity or access grant |
+| **Request / correlation ID** | An HTTP request or defined business flow | Correlates logs, support, and debugging | Prevents duplicate retries automatically |
+| **Idempotency / operation ID** | A retryable business operation | Marks an operation for dedup/reconciliation | Always equals request ID or trace ID |
 
-Ví dụ một thao tác thanh toán:
+Example payment operation:
 
 ```text
-auditor     = "account:9f2c..."       (actor đã xác thực)
-requestId   = "req-9b3d..."           (mỗi HTTP request)
-traceId     = "d5cc..."               (mã trace liên dịch vụ)
-operationId = "payment-op-8421"       (giữ ổn định qua retry)
+auditor     = "account:9f2c..."       (authenticated actor)
+requestId   = "req-9b3d..."           (per HTTP request)
+traceId     = "d5cc..."               (cross-service trace ID)
+operationId = "payment-op-8421"       (kept fixed across retries)
 ```
 
-Nếu client gửi lại thao tác với **request mới**, request ID và đôi khi trace ID có thể đổi, nhưng **operation ID phải giữ nguyên** nếu muốn nhận ra đây là cùng một thanh toán. Không được dùng request ID như một khóa chống thu tiền hai lần.
+If a client resends the operation in a **new request**, the request ID and sometimes trace ID change, yet **`operationId` must stay identical** to recognize the same payment. Never use request ID as a key to prevent double charging.
 
-## 5. Thiết kế bảng Cassandra có các cột audit
+## 5. Designing a Cassandra table with audit columns
 
-Một bảng tra đơn theo ID và tenant:
+An order lookup table scoped by ID and tenant:
 
 ```sql
 CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_id (
@@ -151,20 +151,20 @@ CREATE TABLE IF NOT EXISTS commerce_ks.orders_by_id (
 );
 ```
 
-Ở đây:
+Here:
 
-- `(tenant_id, order_id)` là **composite partition key**. Query theo ID phải cung cấp đầy đủ hai thành phần.
-- `created_by` và `updated_by` là **actor của thay đổi** theo policy auditing.
-- `created_at` và `updated_at` là dấu mốc **ứng dụng/auditing**, không phải commit timestamp chung của mọi replica.
-- `last_request_id` lưu request gây ra lần ghi gần nhất, nhưng **không phải lịch sử đầy đủ**. Mỗi lần ghi mới có thể thay thế giá trị cũ.
-- Những cột audit là **regular columns**. Chúng không tạo secondary index, unique constraint hoặc transaction chỉ vì tên gọi.
-- **Không lưu access token** hay toàn bộ request headers vào bảng để “dễ truy vết”.
+- `(tenant_id, order_id)` is the **composite partition key**. ID lookups must supply both components.
+- `created_by` and `updated_by` capture the **change actor** per auditing policy.
+- `created_at` and `updated_at` are **application/auditing timestamps**, not a global commit timestamp across all replicas.
+- `last_request_id` records the request behind the most recent write, **not a full history**. Each new write overwrites the previous value.
+- Audit columns are **regular columns**. Their names do not create secondary indexes, uniqueness constraints, or transactions.
+- **Never store access tokens** or raw request headers in tables "for easier tracing."
 
-### Last request ID không phải audit log bất biến
+### Last request ID is not an immutable audit log
 
-Một đơn có thể thay đổi nhiều lần. Nếu chỉ có `last_request_id`, bạn biết ID gần nhất **theo giá trị đang còn**, không có lịch sử từng thay đổi. Muốn audit trail đầy đủ, cần thiết kế bảng/event ledger riêng với khóa phù hợp, retention và cách xử lý dữ liệu nhạy cảm.
+An order can change many times. Storing only `last_request_id` shows the latest surviving request ID, not every historical change. For a complete audit trail, design a dedicated audit event ledger table with proper keys, retention, and sensitive-data handling.
 
-Ví dụ read model lịch sử:
+Example history read model:
 
 ```sql
 CREATE TABLE IF NOT EXISTS commerce_ks.order_audit_events_by_order (
@@ -183,11 +183,11 @@ CREATE TABLE IF NOT EXISTS commerce_ks.order_audit_events_by_order (
 );
 ```
 
-Bảng này là **một read model riêng** và không được tự đồng bộ khi `orders_by_id` thay đổi. Việc ghi nhiều bảng cần workflow/idempotency/reconciliation; không nên gọi reactive auditing annotations là một “transaction lịch sử” mà chúng không cung cấp.
+This table is a **separate read model** and is not automatically kept in sync when `orders_by_id` changes. Writing multiple tables requires workflows, idempotency, and reconciliation; never treat reactive auditing annotations as a "history transaction" they do not provide.
 
-## 6. Entity Spring Data Cassandra có trường auditing
+## 6. Spring Data Cassandra entity with auditing fields
 
-Với mapping entity, bạn có thể dùng các annotation của Spring Data Commons:
+With entity mapping, you can use Spring Data Commons annotations:
 
 ```java
 import java.math.BigDecimal;
@@ -232,33 +232,33 @@ public class OrderDocument {
     @Column("last_request_id")
     private String lastRequestId;
 
-    // Constructors, getters và phương thức cập nhật có kiểm soát.
+    // Constructors, getters, and controlled update methods.
 }
 ```
 
-`OrderKey` là một `@PrimaryKeyClass` chứa `tenantId` và `orderId` với `@PrimaryKeyColumn(type = PARTITIONED)` đúng schema. Ví dụ tập trung vào **audit fields** nên không lặp lại toàn bộ class khóa.
+`OrderKey` is a `@PrimaryKeyClass` holding `tenantId` and `orderId` annotated with `@PrimaryKeyColumn(type = PARTITIONED)` matching the schema. The example focuses on **audit fields** and omits repeating the full key class.
 
-### Các annotation làm việc gì?
+### What do these annotations do?
 
-| Annotation | Ý nghĩa | Lưu ý |
+| Annotation | Meaning | Notes |
 | --- | --- | --- |
-| `@CreatedBy` | Actor của lần tạo entity theo auditing callback | Cần `ReactiveAuditorAware` trả actor phù hợp |
-| `@CreatedDate` | Thời điểm entity được audit là mới | Không phải Cassandra commit time |
-| `@LastModifiedBy` | Actor của lần chỉnh sửa theo auditing | Phụ thuộc mapping operation và newness |
-| `@LastModifiedDate` | Dấu thời gian chỉnh sửa | Có thể thay đổi ngay cả khi thao tác bị retry |
-| `@Column` | Mapping tên field Java sang CQL column | Không tự tạo cột/index hoặc bật schema migration |
+| `@CreatedBy` | Actor of entity creation via auditing callback | Requires `ReactiveAuditorAware` returning an appropriate actor |
+| `@CreatedDate` | Timestamp when entity was audited as new | Not Cassandra's internal commit time |
+| `@LastModifiedBy` | Actor of modification via auditing | Depends on mapping operation and newness |
+| `@LastModifiedDate` | Modification timestamp | Can change even when an operation retries |
+| `@Column` | Maps Java field name to CQL column | Does not auto-create columns/indexes or run migrations |
 
-### Entity “mới” là quyết định quan trọng
+### Entity "newness" is a critical decision
 
-Spring Data xác định entity mới/cũ theo chiến lược new-entity detection của version và mapping, ví dụ `@Id`/`@PrimaryKey`, `@Version` khi hỗ trợ, hoặc `Persistable`. Với **primary key do ứng dụng gán sẵn**, không nên mặc định `@CreatedBy`/`@CreatedDate` chắc chắn được kích hoạt ở lần `save(...)` đầu theo mọi phiên bản/cấu hình.
+Spring Data decides whether an entity is new or existing based on the version's new-entity detection strategy—such as `@Id`/`@PrimaryKey`, `@Version` where supported, or `Persistable`. With **application-assigned primary keys**, never assume `@CreatedBy`/`@CreatedDate` automatically trigger on the first `save(...)` across every version and configuration.
 
-Do đó, **integration test** phải xác minh lần tạo đầu ghi đúng `created_by/created_at` và lần cập nhật sau chỉ thay `updated_by/updated_at` theo policy. Nếu dùng `Persistable`, phải triển khai `isNew()` và lifecycle của cờ newness cẩn thận để không đánh dấu một entity đã lưu là “mới” sau khi đọc lại.
+Therefore, **integration tests** must verify that initial creation populates `created_by/created_at` and subsequent updates modify only `updated_by/updated_at` per policy. If implementing `Persistable`, manage `isNew()` and its lifecycle flag carefully so a loaded entity is never mistakenly treated as "new" after reading it back.
 
-**Không nhận `createdBy` hoặc `updatedBy` từ JSON body để đưa thẳng vào entity.** Đây là metadata cần lấy từ security/auditing context tin cậy.
+**Never accept `createdBy` or `updatedBy` from a JSON request body straight into an entity.** Those values must come from a trusted security/auditing context.
 
-## 7. Bật reactive auditing
+## 7. Enabling reactive auditing
 
-Trong phiên bản Spring Data Cassandra hỗ trợ reactive auditing, cấu hình điển hình sử dụng `@EnableReactiveCassandraAuditing` và một bean `ReactiveAuditorAware<T>`.
+In Spring Data Cassandra versions supporting reactive auditing, typical configuration uses `@EnableReactiveCassandraAuditing` and a `ReactiveAuditorAware<T>` bean.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -272,23 +272,23 @@ public class ReactiveCassandraAuditConfiguration {
 }
 ```
 
-Annotation cần được khai báo trong application context có cấu hình reactive Cassandra repository/operations tương ứng. **Chỉ thêm `@CreatedBy` trên class mà chưa bật auditing chưa đủ**.
+Declare the annotation in the application context configuring the corresponding reactive Cassandra repositories/operations. **Merely adding `@CreatedBy` to a class without enabling auditing is not enough**.
 
-### Phân biệt auditing sync và reactive
+### Distinguishing sync and reactive auditing
 
-| Trường hợp | Đường API tương ứng |
+| Case | Corresponding API path |
 | --- | --- |
-| Cassandra đồng bộ | `@EnableCassandraAuditing` và `AuditorAware<T>` khi hỗ trợ |
-| Cassandra reactive | `@EnableReactiveCassandraAuditing` và `ReactiveAuditorAware<T>` khi hỗ trợ |
-| Raw `CqlSession.execute(...)` | Không đi qua entity auditing callbacks |
-| `@Query` cập nhật trực tiếp bằng CQL | Cần xác minh callbacks; không mặc định có entity auditing |
-| Custom event/ledger service | Cần cung cấp actor/request ID rõ theo hợp đồng |
+| Synchronous Cassandra | `@EnableCassandraAuditing` and `AuditorAware<T>` where supported |
+| Reactive Cassandra | `@EnableReactiveCassandraAuditing` and `ReactiveAuditorAware<T>` where supported |
+| Raw `CqlSession.execute(...)` | Bypasses entity auditing callbacks |
+| Repository `@Query` direct CQL update | Verify callbacks; do not assume entity auditing runs |
+| Custom event/ledger service | Must supply actor/request ID explicitly per contract |
 
-Các chính sách cấu hình có thể khác theo phiên bản Spring Data Cassandra. Không nên tạo cả hai auditor providers trùng lặp rồi không biết callback nào được dùng.
+Configuration details can vary across Spring Data Cassandra versions. Never register duplicate auditor beans leaving it ambiguous which callback runs.
 
-## 8. Lấy người thực hiện bằng ReactiveAuditorAware
+## 8. Obtaining the actor with ReactiveAuditorAware
 
-Thông thường actor đáng tin nằm trong authentication context do **Spring Security** cung cấp. Trong WebFlux reactive, dùng `ReactiveSecurityContextHolder` thay vì cố lấy `SecurityContextHolder.getContext()` từ một thread bất kỳ.
+Usually the trusted actor lives in **Spring Security**'s authentication context. In reactive WebFlux, use `ReactiveSecurityContextHolder` instead of attempting to read `SecurityContextHolder.getContext()` from arbitrary threads.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -317,27 +317,27 @@ public class AuditActorConfiguration {
 }
 ```
 
-Trong code trên:
+In this code:
 
-1. `ReactiveAuditorAware<String>` trả một publisher cung cấp actor khi Spring Data cần audit.
-2. `ReactiveSecurityContextHolder.getContext()` đọc security context trong **subscription chain**, không dựa vào thread-local.
-3. `Authentication.getName()` là tên actor theo cấu hình Spring Security. Trong production có thể cần một **stable internal user ID** từ claims/identity service thay vì tên hiển thị có thể đổi.
-4. Anonymous/unauthenticated không được chấp nhận làm actor của một thao tác cần authentication.
-5. Nếu không có authentication context, publisher có thể **rỗng**. Hệ thống phải quyết định thao tác có bị chặn hay dùng actor hệ thống theo policy; đừng âm thầm giả mạo một người dùng.
+1. `ReactiveAuditorAware<String>` returns a publisher supplying the actor whenever Spring Data runs auditing.
+2. `ReactiveSecurityContextHolder.getContext()` reads the security context from the **subscription chain**, not a thread-local.
+3. `Authentication.getName()` returns the actor identifier per Spring Security configuration. In production, prefer a **stable internal user ID** from claims/identity services rather than mutable display names.
+4. Anonymous/unauthenticated callers must not be accepted as valid actors for authenticated operations.
+5. If no authentication context exists, the publisher completes **empty**. Policy must decide whether to reject the operation or apply a system actor—never silently spoof a user.
 
-### Không coi auditor là cơ chế authorization
+### Never treat auditor as an authorization mechanism
 
-`ReactiveAuditorAware` giúp điền metadata. Nó **không kiểm tra** người gọi có được phép sửa `tenant_id/order_id` hay không. Service và Spring Security phải thực hiện authorization trước, và không cho client đổi actor bằng header `X-User` không đáng tin.
+`ReactiveAuditorAware` populates metadata. It **does not check** whether the caller is permitted to modify `tenant_id/order_id`. Services and Spring Security must enforce authorization beforehand, and never let clients override the actor via an untrusted `X-User` header.
 
-### Principal có thể là dữ liệu nhạy cảm
+### Principals can contain sensitive data
 
-Tránh ghi email, token, session ID hoặc tên đầy đủ vào `created_by` theo mặc định. Dùng định danh nội bộ ổn định với quyền truy cập và retention phù hợp. Nếu principal chứa claims nhạy cảm, không serialize trực tiếp đối tượng `Authentication` vào bảng audit.
+Avoid writing emails, tokens, session IDs, or full names into `created_by` by default. Use a stable internal identifier with appropriate access controls and retention. If a principal holds sensitive claims, never serialize the whole `Authentication` object into audit tables.
 
-## 9. Audit actor cho scheduled job và message consumer
+## 9. Audit actors for scheduled jobs and message consumers
 
-Scheduled jobs, retry workers và message consumers **không có HTTP authentication context** giống một WebFlux request. Nếu `ReactiveAuditorAware` chỉ đọc `ReactiveSecurityContextHolder`, những tác vụ này có thể không có actor.
+Scheduled jobs, retry workers, and message consumers **lack an HTTP authentication context** like a WebFlux request. If `ReactiveAuditorAware` only inspects `ReactiveSecurityContextHolder`, those jobs will have no actor.
 
-Một cách mở rộng có kiểm soát là dùng **một khóa Reactor Context dành riêng cho actor hệ thống**. Khóa này chỉ được set bởi code nội bộ đã được tin cậy.
+A controlled extension uses a **dedicated Reactor Context key for system actors**, set exclusively by trusted internal code.
 
 ```java
 public final class AuditContextKeys {
@@ -349,7 +349,7 @@ public final class AuditContextKeys {
 }
 ```
 
-Bean auditor kết hợp actor hệ thống và authentication:
+Auditor bean combining system actors and user authentication:
 
 ```java
 @Bean("reactiveAuditorAware")
@@ -371,9 +371,9 @@ ReactiveAuditorAware<String> reactiveAuditorAware() {
 }
 ```
 
-Đoạn trên là **một phương án thay thế** cho bean ở phần 8, **không phải khai báo thêm một bean cùng tên trong cùng ứng dụng**. Chọn một implementation phù hợp với security policy.
+This snippet is an **alternative** to the bean in Section 8, **not a second bean with the same name in the same application**. Pick one implementation aligned with your security policy.
 
-Job nội bộ có thể set:
+An internal job can set:
 
 ```java
 Mono<Void> job = updateDailyAggregate()
@@ -383,20 +383,20 @@ Mono<Void> job = updateDailyAggregate()
     );
 ```
 
-Ở đây `updateDailyAggregate()` là phương thức nghiệp vụ minh họa, trả `Mono<Void>`. **Không lấy `SYSTEM_ACTOR` từ request header, JSON body hay queue message do client kiểm soát.** Nếu actor hệ thống được phép override principal, giới hạn quyền chỉ ở đường chạy nội bộ.
+Here `updateDailyAggregate()` is an illustrative business method returning `Mono<Void>`. **Never populate `SYSTEM_ACTOR` from request headers, JSON bodies, or client-controlled queue messages.** If a system actor can override principals, restrict it strictly to internal execution paths.
 
-### Khi job không có auditing actor
+### When a job lacks an auditing actor
 
-Đưa ra policy rõ ràng:
+Define a clear policy:
 
-- **Reject** nếu thao tác cần actor nhưng không có authenticated/system actor.
-- Hoặc dùng một **service account** đã được cấu hình sẵn và chỉ ở đường tin cậy.
-- Không mặc định actor = `unknown` rồi dùng nó để bỏ qua mọi kiểm soát.
-- Nếu sự kiện đến từ user ở thời điểm trước, cần xác định lưu actor ban đầu trong event đã xác minh và cách projector sử dụng actor đó.
+- **Reject** operations requiring an actor if neither an authenticated user nor a trusted system actor is present.
+- Or assign a pre-configured **service account** strictly on trusted paths.
+- Never default to `unknown` and bypass checks.
+- If an async event originated from an earlier user action, define how the verified original actor is persisted in the event and propagated by projectors.
 
-## 10. Tạo correlation ID trong WebFlux WebFilter
+## 10. Generating correlation IDs in a WebFlux WebFilter
 
-Một filter có thể tạo ID nội bộ cho mỗi HTTP request và đặt vào Reactor Context. Sử dụng `UUID` để minh họa một ID đủ phân biệt ở phạm vi ứng dụng:
+A filter can generate an internal ID per HTTP request and attach it to Reactor Context. Here we use `UUID` to illustrate an application-scoped unique ID:
 
 ```java
 import java.util.UUID;
@@ -433,21 +433,21 @@ public final class RequestIdFilter implements WebFilter {
 }
 ```
 
-Đây là **cách đơn giản để tạo correlation ID nội bộ**. Nó cố tình **không tin `X-Request-Id` do client gửi**; ứng dụng có thể giữ một external request ID đã sanitize riêng, nhưng không dùng trực tiếp dữ liệu tùy ý đó làm log context/bằng chứng định danh.
+This is a **simple way to generate internal correlation IDs**. It intentionally **does not trust client-supplied `X-Request-Id` headers**; an app can record a sanitized external request ID separately, but never treat arbitrary client headers as authoritative log context or identity proof.
 
-### Vì sao dùng contextWrite ở đây?
+### Why use contextWrite here?
 
-`chain.filter(exchange)` trả một `Mono<Void>` cho chuỗi xử lý downstream. `contextWrite` bổ sung giá trị mà các publisher trong chuỗi có thể đọc qua Reactor Context khi được subscribe.
+`chain.filter(exchange)` returns a `Mono<Void>` representing downstream processing. `contextWrite` attaches the value so publishers in the chain can read it from Reactor Context upon subscription.
 
-Phải kiểm tra **thứ tự và phạm vi filter** nếu security context hoặc tracing instrumentation được thêm ở tầng khác. Việc code filter được gọi không có nghĩa người dùng đã được xác thực; đó là một bước riêng.
+Verify **filter ordering and scope** if security contexts or tracing instrumentation are added at other layers. A filter running does not mean the user has been authenticated yet; that is a separate step.
 
-### Cần có request ID ngay khi filter bị lỗi?
+### Need request IDs even when early filters fail?
 
-Nếu lỗi xảy ra trước filter trong pipeline hoặc response header đã commit ở tầng khác, header có thể không được set như kỳ vọng. Với production, nên xác định filter ordering, exception handling và log strategy bao gồm cả lỗi rất sớm. Không xem một filter đơn lẻ là thay thế toàn bộ cơ chế observability của gateway/tracing.
+If an error happens before this filter runs or response headers were already committed elsewhere, the header might not be set as expected. In production, design filter ordering, global exception handling, and logging strategies to cover early failures as well. Never treat a single filter as a replacement for gateway/tracing observability.
 
-## 11. Đọc request ID trong service đúng thời điểm
+## 11. Reading the request ID at the right time in services
 
-Dùng `Mono.deferContextual`, không đọc từ `ThreadLocal` hoặc lấy ID một lần lúc cấu hình bean.
+Use `Mono.deferContextual`; never read from `ThreadLocal` or capture the ID once during bean wiring.
 
 ```java
 import org.springframework.stereotype.Service;
@@ -479,21 +479,21 @@ public final class OrderTraceService {
 }
 ```
 
-`ReactiveOrderRepository`, `OrderDocument.withLastRequestId(...)` và entity constructors cần được định nghĩa theo dự án; ví dụ tập trung vào **cơ chế Context**. Với immutable entity, phương thức `withLastRequestId` nên trả instance mới; với mutable entity, tránh chia sẻ cùng instance giữa hai request đồng thời.
+`ReactiveOrderRepository`, `OrderDocument.withLastRequestId(...)`, and entity constructors must be implemented per project; the snippet focuses on **Context mechanics**. For immutable entities, `withLastRequestId` returns a new instance; for mutable entities, never share the same instance across concurrent requests.
 
-**Dữ liệu auditing và request ID được xử lý khác nhau**:
+**Auditing metadata and request IDs are handled differently**:
 
-- `ReactiveAuditorAware` điền `created_by/updated_by` từ actor tin cậy khi callback auditing chạy.
-- Service điền `last_request_id` một cách tường minh vì **`@CreatedBy` không được thiết kế để chứa correlation ID**.
-- Không cho request body cung cấp hoặc ghi đè `last_request_id` nếu chính sách đòi request ID nội bộ.
+- `ReactiveAuditorAware` populates `created_by/updated_by` from a trusted actor when auditing callbacks run.
+- The service populates `last_request_id` explicitly because **`@CreatedBy` is not meant to hold correlation IDs**.
+- Never let a request body supply or overwrite `last_request_id` if policy mandates an internal request ID.
 
-### Hãy đọc ngữ cảnh lúc subscribe
+### Read context at subscription time
 
-`Mono.deferContextual` trì hoãn việc đọc context. Nếu tạo Mono từ một biến `requestId` lấy bằng thread-local trước đó, rồi mới `contextWrite` ở controller, pipeline vẫn có thể mang ID sai. Context cần được đọc **bên trong** publisher đang được subscribe.
+`Mono.deferContextual` defers reading the context. If you construct a `Mono` from a `requestId` variable pulled earlier from a thread-local and only attach `contextWrite` at the controller, the pipeline will still carry the wrong ID. Context must be read **inside** the subscribed publisher.
 
-## 12. Reactive Repository và CassandraTemplate
+## 12. Reactive Repository and CassandraTemplate
 
-Một reactive repository:
+A reactive repository:
 
 ```java
 import org.springframework.data.cassandra.repository.ReactiveCassandraRepository;
@@ -503,7 +503,7 @@ public interface ReactiveOrderRepository
 }
 ```
 
-Controller/service trả publisher thay vì gọi `subscribe()` thủ công:
+Controllers/services return the publisher rather than calling `subscribe()` manually:
 
 ```java
 public Mono<OrderDocument> updateOrder(
@@ -521,9 +521,9 @@ public Mono<OrderDocument> updateOrder(
 }
 ```
 
-Ví dụ trên chỉ mô tả composition. **Read–modify–save thông thường không phải compare-and-set**; nếu có hai writer cạnh tranh, Cassandra conflict resolution vẫn áp dụng. Nếu nghiệp vụ yêu cầu “chỉ đổi PENDING sang PAID khi vẫn còn PENDING”, cần xem **LWT/conditional update** cùng workflow thích hợp; auditing không tạo transaction.
+This snippet illustrates composition only. **Standard read-modify-save is not compare-and-set**; if two writers compete, Cassandra conflict resolution still applies. If business rules require "transition PENDING to PAID only while still PENDING," use **LWT/conditional updates** and an appropriate workflow; auditing does not create transactions.
 
-Với reactive template:
+With reactive template:
 
 ```java
 import org.springframework.data.cassandra.core.ReactiveCassandraOperations;
@@ -544,27 +544,27 @@ public final class OrderTemplateService {
 }
 ```
 
-`ReactiveCassandraOperations`/`ReactiveCassandraTemplate` tương ứng cho phép mapping và thao tác reactive. Tuy nhiên, **không phải mọi method của mọi version đều cung cấp auditing callback như nhau**. Phải phân biệt object mapping `save/insert/update` với raw CQL/statement và kiểm tra hành vi cụ thể trong integration test.
+`ReactiveCassandraOperations`/`ReactiveCassandraTemplate` supports entity mapping and reactive operations. However, **not every method across every version fires identical auditing callbacks**. Distinguish object-mapped `save/insert/update` from raw CQL/statements, and verify exact behavior in integration tests.
 
-### Reactor Context không được truyền như một cột CQL tự động
+### Reactor Context is not automatically persisted as a CQL column
 
-Cassandra **không tự lưu** `requestId` hoặc principal chỉ vì Reactor Context chứa các giá trị đó. Phải có audit callback/mapper hoặc service bind đúng cột. Tương tự, Spring Security không tự thêm `tenant_id` vào `WHERE`: đó là trách nhiệm authorization/query design của ứng dụng.
+Cassandra **does not automatically save** `requestId` or principals merely because Reactor Context contains them. An auditing callback, mapper, or service must explicitly bind the columns. Likewise, Spring Security does not automatically inject `tenant_id` into `WHERE` clauses: that belongs to application authorization and query design.
 
-## 13. Auditing callbacks hoạt động trong trường hợp nào?
+## 13. When do auditing callbacks run?
 
-**Auditing annotations** do Spring Data xử lý ở **đường persistence có entity mapping và callback được kích hoạt**. Một số đường khác đi thẳng tới Cassandra và **không gọi lifecycle auditing của entity**.
+**Auditing annotations** are handled by Spring Data along **entity-mapped persistence paths where callbacks fire**. Other paths go straight to Cassandra and **skip entity auditing lifecycles**.
 
-| Đường ghi | Có nên giả định auditing tự chạy? | Cách đảm bảo |
+| Write path | Assume auditing runs automatically? | How to ensure coverage |
 | --- | --- | --- |
-| `ReactiveCassandraRepository.save(entity)` | Có thể khi reactive auditing được bật và callback áp dụng | Integration test created/modified fields |
-| `ReactiveCassandraTemplate.insert/update(entity)` | Phụ thuộc operation và version; thường là đường mapping | Kiểm tra callback và CQL thực |
-| Repository `@Query` trực tiếp `UPDATE` | **Không mặc định** | Bind audit columns tường minh hoặc custom write path |
-| Raw `CqlSession.execute(stmt)` | **Không** | Lấy actor/context và bind CQL rõ ràng |
-| Driver `executeAsync(stmt)` | **Không** | Tương tự raw CQL, đồng thời quản lý async boundary |
-| CQL BATCH nhiều statements | **Không tự chạy per-entity auditing callback** | Xác định audit fields cho từng statement |
-| Ghi bằng service khác/CLI | Không phụ thuộc Spring callbacks | Thống nhất hợp đồng audit với các writers |
+| `ReactiveCassandraRepository.save(entity)` | Possible when reactive auditing is enabled and callbacks apply | Integration-test created/modified fields |
+| `ReactiveCassandraTemplate.insert/update(entity)` | Depends on operation and version; usually mapped | Verify callbacks and generated CQL |
+| Repository `@Query` direct `UPDATE` | **Not by default** | Bind audit columns explicitly or use custom write path |
+| Raw `CqlSession.execute(stmt)` | **No** | Extract actor/context and bind CQL explicitly |
+| Driver `executeAsync(stmt)` | **No** | Same as raw CQL, while managing async boundaries |
+| Multi-statement CQL `BATCH` | **Does not auto-run per-entity auditing callbacks** | Set audit fields per statement |
+| Writes from another service/CLI | Independent of Spring callbacks | Standardize audit contracts across all writers |
 
-### Ví dụ raw CQL bỏ qua @LastModifiedBy
+### Example: raw CQL bypassing @LastModifiedBy
 
 ```sql
 UPDATE commerce_ks.orders_by_id
@@ -573,9 +573,9 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ```
 
-Cassandra chỉ nhận các cột trong statement. Nó **không biết** annotation `@LastModifiedBy` ở Java, và không tự điền `updated_by` hay `updated_at`.
+Cassandra sees only the columns in the statement. It **has no awareness** of Java's `@LastModifiedBy` annotation and never auto-fills `updated_by` or `updated_at`.
 
-Nếu service chuyển sang raw CQL để tối ưu một đường nóng, phải **duy trì các audit columns một cách có chủ đích** hoặc chấp nhận documented limitation. Ví dụ:
+If a service switches to raw CQL to optimize a hot path, it must **maintain audit columns deliberately** or accept a documented limitation. Example:
 
 ```sql
 UPDATE commerce_ks.orders_by_id
@@ -586,46 +586,46 @@ SET status = ?,
 WHERE tenant_id = ? AND order_id = ?;
 ```
 
-Actor và request ID ở đây phải lấy từ **trusted application context**, không bind từ tham số HTTP body tùy ý. Timestamp có thể do ứng dụng sinh với clock policy phù hợp; nó không đồng nghĩa Cassandra cell write timestamp.
+Actor and request ID must come from a **trusted application context**, never bound from arbitrary HTTP body fields. The timestamp comes from the application under a consistent clock policy and is not equivalent to Cassandra's cell write timestamp.
 
-## 14. Một số khác biệt giữa audit timestamps và Cassandra timestamps
+## 14. Differences between audit timestamps and Cassandra timestamps
 
-`@CreatedDate`, `@LastModifiedDate` thường mô tả **thời gian ứng dụng/auditing** ghi nhận thao tác. Cassandra còn có **cell write timestamp** (microseconds trong CQL `WRITETIME(column)` khi hỗ trợ) để giải quyết các mutation cạnh tranh.
+`@CreatedDate` and `@LastModifiedDate` typically record **application/auditing time** when the operation was processed. Cassandra also maintains **cell write timestamps** (microseconds via CQL `WRITETIME(column)` where supported) to resolve competing mutations.
 
-Hai giá trị này không nhất thiết bằng nhau:
+These two values are not necessarily equal:
 
-- Audit date có thể lấy từ clock của service.
-- CQL write timestamp có thể được chọn theo driver/coordinator hoặc được cung cấp tường minh.
-- Request timeout có thể dẫn đến retry; audit timestamp lần retry có thể khác.
-- Clock skew có thể làm thứ tự sự kiện theo `updated_at` khác thứ tự Cassandra chọn khi giải quyết conflict.
-- Cùng một entity có thể gồm các cell cập nhật ở thời điểm khác nhau.
+- Audit dates may come from the service's clock.
+- CQL write timestamps may be assigned by the driver/coordinator or provided explicitly.
+- Timeouts can lead to retries, producing a newer audit timestamp on retry.
+- Clock skew can cause `updated_at` order to diverge from the order Cassandra picked during LWW conflict resolution.
+- One entity can contain cells updated at different timestamps.
 
-**Không dùng `updated_at` như optimistic lock tự động.** Để bảo đảm state transition có điều kiện, xem LWT/CAS và quy tắc cập nhật của Cassandra.
+**Never use `updated_at` as an automatic optimistic lock.** To guard state transitions conditionally, use LWT/CAS and Cassandra's update rules.
 
-### CreatedBy không phải người “đầu tiên từng gọi endpoint”
+### CreatedBy is not "whoever first called the endpoint"
 
-Tính đúng của `created_by` phụ thuộc entity newness, auditing callback, write đầu và các thao tác từ các dịch vụ khác. Nếu một key đã tồn tại nhưng ứng dụng nhầm entity là mới và ghi lại, các audit fields có thể bị đặt lại không đúng ý định. Muốn **lịch sử bất biến**, cần cơ chế audit event/event ledger riêng với chính sách và kiểm thử phù hợp.
+Accuracy of `created_by` depends on entity newness detection, auditing callbacks, the initial write, and writes from other services. If a row already existed yet the app mistakes the entity as new and saves it, audit fields can be overwritten unintentionally. For **immutable history**, build a dedicated audit event/ledger table with explicit rules and tests.
 
-## 15. Request ID không phải user identity, tenant key hay secret
+## 15. Request ID is not user identity, tenant key, or a secret
 
-Một request ID hữu ích phải:
+A useful request ID must:
 
-- Đủ phân biệt trong phạm vi yêu cầu quan sát.
-- Không chứa email, số điện thoại, tên khách, access token hoặc PII.
-- Không được coi là bằng chứng một người dùng đã đăng nhập.
-- Có thể đưa vào response header theo chính sách, nhưng không phải bí mật.
-- Bị giới hạn định dạng/độ dài nếu chấp nhận từ bên ngoài.
-- Không dùng làm **partition key** duy nhất cho dữ liệu chính chỉ vì muốn tìm log nhanh.
-- Không dùng làm **idempotency key** cho một operation phải tồn tại qua nhiều request.
+- Be sufficiently unique within the observability window.
+- Contain no email, phone number, customer name, access token, or PII.
+- Never be treated as proof an actor is authenticated.
+- Optionally appear in response headers per policy, without acting as a secret.
+- Be bounded in format and length if accepted from external callers.
+- Never serve as the sole **partition key** for primary domain data just to speed up log lookups.
+- Never serve as an **idempotency key** for operations spanning retries across requests.
 
-Một hệ thống có thể chọn **trace ID** của OpenTelemetry/Micrometer Tracing để nối nhiều service, cộng thêm request ID nội bộ nếu sản phẩm cần. Không nhất thiết tạo hai ID giống chức năng; hãy thống nhất tên và propagation policy để tránh log rối.
+A system may use an OpenTelemetry/Micrometer Tracing **trace ID** across services, alongside an internal request ID if needed. Avoid creating two redundant IDs with identical roles; standardize naming and propagation policies to keep logs clean.
 
 
-## 16. Đưa request ID vào log mà không để rò rỉ MDC
+## 16. Including request ID in logs without leaking MDC
 
-**SLF4J MDC** thường dùng `ThreadLocal`. Khi sử dụng WebFlux, không nên đặt MDC một lần tại đầu request rồi kỳ vọng nó tự theo mọi `publishOn` hoặc bước I/O.
+**SLF4J MDC** normally relies on `ThreadLocal`. With WebFlux, never set MDC once at request start expecting it to survive every `publishOn` or I/O hop automatically.
 
-Cách đơn giản, dễ kiểm soát cho một log statement là lấy ID từ Reactor Context rồi **chỉ đặt MDC trong phạm vi thực hiện log**:
+A simple, controlled pattern for a log statement reads the ID from Reactor Context and **scopes MDC strictly around the log call**:
 
 ```java
 import org.slf4j.Logger;
@@ -664,18 +664,18 @@ public final class OrderLoggingService {
 }
 ```
 
-**Vì sao an toàn hơn một `MDC.put(...)` ở đầu controller?**
+**Why is this safer than `MDC.put(...)` at the top of a controller?**
 
-- Reactor Context được đọc tại thời điểm subscribe.
-- `requestId` được đưa vào một scope ngắn, chỉ trong lúc log.
-- `MDCCloseable` đóng scope khi kết thúc, kể cả khi code log ném lỗi.
-- MDC không bị để lại trên thread phục vụ request tiếp theo.
+- Reactor Context is read at subscription time.
+- `requestId` is placed into a tight scope solely for that log statement.
+- `MDCCloseable` clears the entry upon exit, even if logging throws.
+- No stale MDC leaks onto a thread serving the next request.
 
-Tuy nhiên, ví dụ này chỉ bao phủ **lời log trong callback đó**. Nó không tự đồng bộ MDC cho toàn bộ framework logs hoặc driver logs.
+However, this example only covers **log calls inside that callback**. It does not automatically sync MDC across all framework or driver logs.
 
-### Logging trong doOnEach
+### Logging inside doOnEach
 
-Một hướng khác là dùng `doOnEach(signal -> ...)` và `signal.getContextView()` để lấy ID từ context tại mỗi tín hiệu:
+Another approach uses `doOnEach(signal -> ...)` and `signal.getContextView()` to read context on each signal:
 
 ```java
 return repository.findById(key)
@@ -701,68 +701,68 @@ return repository.findById(key)
     });
 ```
 
-Đây là **đoạn code bên trong một class có logger và repository**, không phải file Java độc lập.
+This is a **code fragment inside a class with logger and repository**, not a standalone Java file.
 
-Trong những phiên bản Reactor/Micrometer có **context-propagation integration**, có thể thiết lập bridge giữa Reactor Context và MDC/ThreadLocal theo tài liệu tương ứng. Cách đó cần cấu hình, kiểm thử và kiểm soát cleanup; không nên tuyên bố auto-propagation luôn bật trong mọi Spring Boot version.
+In Reactor/Micrometer versions featuring **context-propagation integration**, you can configure a bridge between Reactor Context and MDC/ThreadLocal per the official documentation. That requires explicit setup, testing, and cleanup verification—never assume auto-propagation is enabled out of the box in every Spring Boot version.
 
-### Những sai lầm hay gặp với MDC
+### Common MDC mistakes
 
-- `MDC.put("request_id", id)` trong WebFilter nhưng không `remove` trong `finally`.
-- Gắn actor/tenant vào MDC rồi dùng nó làm nguồn **authorization**.
-- Dùng `MDC.get(...)` làm nguồn dữ liệu để ghi `created_by` trong reactive callback.
-- Đặt MDC ở một thread rồi mong callback của `CompletableFuture` có giá trị.
-- Ghi access token, toàn bộ principal claims, IP hoặc PII vào MDC không kiểm soát.
+- Calling `MDC.put("request_id", id)` in a `WebFilter` without `remove` in `finally`.
+- Storing actor/tenant in MDC and trusting it as an **authorization** source.
+- Reading `MDC.get(...)` to populate `created_by` inside a reactive callback.
+- Setting MDC on one thread and expecting a `CompletableFuture` callback to see it.
+- Stuffing access tokens, full principal claims, IPs, or PII into MDC unchecked.
 
-**MDC phục vụ log, không phải nguồn dữ liệu có thẩm quyền để audit hay kiểm soát quyền.**
+**MDC is for logging, never an authoritative data source for auditing or access control.**
 
-## 17. Correlation ID so với distributed tracing
+## 17. Correlation ID vs. distributed tracing
 
-Trong một hệ thống microservices, một HTTP request có thể trải qua gateway, order service, payment service và Cassandra. **Distributed tracing** dùng **trace ID** để liên kết spans và **span ID** để phân biệt bước.
+In microservices, an HTTP request can flow through a gateway, order service, payment service, and Cassandra. **Distributed tracing** uses a **trace ID** to group spans and **span IDs** to distinguish steps.
 
-Ví dụ:
+Example:
 
 ```text
-traceId = 8c79...     (toàn bộ hành trình)
+traceId = 8c79...     (entire journey)
   spanId = 001...     (gateway)
   spanId = 002...     (order service)
-  spanId = 003...     (HTTP outbound)
-  spanId = 004...     (database operation, nếu instrumented)
+  spanId = 003...     (outbound HTTP)
+  spanId = 004...     (database operation, if instrumented)
 
 requestId = req-ab3...
 operationId = payment-384...
 ```
 
-Khi đã dùng **Micrometer Tracing/OpenTelemetry** và propagation được cấu hình, có thể không cần tự sinh một correlation ID nữa nếu trace ID đáp ứng nhu cầu. Nếu vẫn cần một ID ứng dụng, hãy giữ rõ quan hệ và đừng tự ghi đè `traceparent` theo ý client.
+When using **Micrometer Tracing / OpenTelemetry** with propagation configured, you may not need a separate custom correlation ID if the trace ID covers your needs. If an application-level ID is still required, keep their relationship clear and never let clients arbitrarily overwrite `traceparent`.
 
-### Trace context không đồng nghĩa Reactor Context
+### Trace context is not automatically Reactor Context
 
-Instrumentation có thể lưu/propagate tracing context qua những cơ chế tích hợp với Reactor. Nhưng không nên suy rằng:
+Instrumentation can store/propagate trace context through Reactor integration hooks. Still, never assume:
 
 ```java
 MDC.get("traceId")
 ```
 
-luôn có giá trị đúng trong mọi reactive operator mà không cần bridge/configuration. Cần kiểm thử thực tế trên các phiên bản Micrometer/OTel/Reactor đang dùng.
+always returns the right value in every reactive operator without verifying bridge configuration. Test on your exact Micrometer/OTel/Reactor versions.
 
-### CQL tracing của Cassandra là một công cụ khác
+### Cassandra CQL tracing is a different tool
 
-Java Driver/Cassandra có khả năng tracing ở tầng database theo cơ chế được hỗ trợ, nhưng **CQL tracing không phải trace phân tán của ứng dụng** và có overhead. Không bật tracing chi tiết cho mọi request production chỉ để tìm một request ID.
+The Java Driver and Cassandra support database-level CQL tracing, yet **CQL tracing is not application distributed tracing** and carries notable overhead. Never turn on detailed CQL tracing for every production request just to track a request ID.
 
-Một thiết kế observability tốt thường kết hợp:
+Solid observability combines:
 
-- Trace/span instrumentation trên HTTP và database operations.
-- Log có request/trace ID theo policy.
-- Metrics tổng hợp theo operation/table/latency/error.
-- Metadata audit do application chủ động ghi.
-- Operation ID để xử lý retry nghiệp vụ.
+- Trace/span instrumentation on HTTP and database operations.
+- Logs carrying request/trace IDs per policy.
+- Aggregated metrics by operation, table, latency, and error type.
+- Explicit application-recorded audit metadata.
+- Operation IDs for business retry reconciliation.
 
-**Không đưa request ID/trace ID thành metric tag không giới hạn cardinality** như `request_id=req-...` cho mỗi request. Histogram và counters nên gắn các chiều có cardinality thấp như operation, status, error category, route được chuẩn hóa.
+**Never attach request IDs or trace IDs as unbounded-cardinality metric tags** like `request_id=req-...` per request. Histograms and counters should use low-cardinality dimensions such as operation, status, error category, and normalized route.
 
-## 18. Propagate correlation ID sang WebClient
+## 18. Propagating correlation IDs to WebClient
 
-Nếu order service gọi một downstream HTTP service, Reactor Context **không tự biến thành HTTP header** chỉ vì WebClient được dùng trong cùng pipeline. Cần cấu hình propagation.
+When the order service calls a downstream HTTP service, Reactor Context **does not automatically become an HTTP header** just because `WebClient` runs in the same pipeline. You must configure propagation.
 
-Ví dụ một `ExchangeFilterFunction` đọc ID từ Reactor Context và gắn header outbound:
+Example `ExchangeFilterFunction` reading the ID from Reactor Context and setting an outbound header:
 
 ```java
 import org.springframework.web.reactive.function.client.ClientRequest;
@@ -802,24 +802,24 @@ public final class CorrelatedWebClient {
 }
 ```
 
-Ở đây:
+Here:
 
-- Service outbound dùng **ID nội bộ đã được tạo/kiểm tra**, không nhận lại một header không tin cậy.
-- `Mono.deferContextual` đọc ID khi request được subscribe.
-- Nếu không có request ID, filter không tự bịa actor hoặc giả mạo identity.
-- Authentication/authorization outbound dùng cơ chế riêng (service credential, token exchange, mTLS...) chứ không dựa trên `X-Request-Id`.
+- Outbound calls attach the **internally generated/validated ID**, not blindly forwarding untrusted headers.
+- `Mono.deferContextual` reads the ID when the request is subscribed.
+- If no request ID exists, the filter never invents an actor or spoofs identity.
+- Outbound authentication/authorization uses dedicated mechanisms (service credentials, token exchange, mTLS, etc.), never `X-Request-Id`.
 
-Nếu đã bật OpenTelemetry propagation, hãy để instrumentation quản lý các header tracing chuẩn (ví dụ `traceparent`) thay vì thủ công tạo trace context khác với span đang hoạt động.
+If OpenTelemetry propagation is enabled, let instrumentation manage standard tracing headers (e.g., `traceparent`) rather than manually forging trace contexts out of sync with active spans.
 
-### Downstream có nên tin X-Request-Id?
+### Should downstream trust X-Request-Id?
 
-Không nên coi nó là bằng chứng bảo mật. Một upstream có thể truyền ID không hợp lệ hoặc trùng. Service downstream cần quy ước rõ liệu giữ external correlation ID hay sinh ID nội bộ, kiểm soát độ dài/ký tự và log injection.
+Never treat it as a security credential. An upstream caller may send malformed or colliding IDs. Downstream services should define whether to retain sanitized external correlation IDs or generate internal ones, enforcing length/character limits against log injection.
 
-## 19. Truyền request ID qua message và background consumer
+## 19. Carrying request IDs across messages and background consumers
 
-Khi một HTTP request đẩy một message vào queue, subscriber của consumer **không còn là cùng subscriber Reactor** của HTTP request. Context ban đầu không tự vượt qua boundary queue.
+When an HTTP request publishes a message to a queue, the consumer's subscriber **is no longer the HTTP request's Reactor subscriber**. Original context does not cross queue boundaries automatically.
 
-Muốn tiếp tục truy vết, cần đưa **metadata đã kiểm tra** vào message envelope:
+To preserve traceability, include **validated metadata** in the message envelope:
 
 ```json
 {
@@ -831,18 +831,18 @@ Muốn tiếp tục truy vết, cần đưa **metadata đã kiểm tra** vào me
 }
 ```
 
-Đây là ví dụ envelope, **không phải định dạng bắt buộc của Kafka/RabbitMQ**.
+This is an envelope example, **not a mandatory Kafka/RabbitMQ format**.
 
-Consumer cần:
+Consumers must:
 
-1. Xác minh message source, schema và quyền truy cập.
-2. Phân biệt **actor gốc đã được xác thực** với actor hệ thống đang chạy projection.
-3. Tạo Reactor Context mới cho consumer pipeline, hoặc truyền metadata thành tham số tường minh.
-4. Giữ `operationId` ổn định qua retries.
-5. Đưa correlation ID vào log/trace theo chính sách.
-6. Không coi tên user trong payload không ký/xác thực là auditor tin cậy.
+1. Verify message source, schema, and access permissions.
+2. Distinguish the **authenticated originating actor** from the system actor executing projections.
+3. Populate a fresh Reactor Context for the consumer pipeline, or pass metadata as explicit parameters.
+4. Keep `operationId` stable across retries.
+5. Include correlation ID in logs/traces per policy.
+6. Never treat an unsigned/unverified username inside a payload as a trusted auditor.
 
-Một cách tạo ngữ cảnh cho job đáng tin:
+Example setting context for a trusted job:
 
 ```java
 public Mono<Void> handle(OrderPaidMessage message) {
@@ -856,17 +856,17 @@ public Mono<Void> handle(OrderPaidMessage message) {
 }
 ```
 
-`OrderPaidMessage` và `applyProjection` là những thành phần ứng dụng giả định. **Chỉ sử dụng correlation ID từ message nếu nó đã được validate/sanitize và nguồn message tin cậy**. Actor hệ thống là một constant do consumer chọn, không lấy trực tiếp từ client payload.
+`OrderPaidMessage` and `applyProjection` are illustrative application types. **Use the message's correlation ID only after validation/sanitization from a trusted message source**. The system actor is a constant chosen by the consumer, never read from client payloads.
 
-### Một request khác một operation
+### A request differs from an operation
 
-Retry một message có thể tạo nhiều attempts, mỗi attempt có một trace/span riêng. Operation ID phải là danh tính chung của nghiệp vụ; correlation ID chỉ phục vụ liên kết log. Muốn exactly-once theo event cần deduplication/checkpoint có thể phục hồi, không chỉ giữ giống nhau request ID.
+Retrying a message can create multiple attempts, each with its own trace/span. Operation ID identifies the shared business action; correlation ID only links logs. Exactly-once event processing requires durable deduplication/checkpoints, not just preserving the same request ID.
 
-## 20. Context propagation qua flatMap, publishOn và subscribeOn
+## 20. Context propagation across flatMap, publishOn, and subscribeOn
 
-Một điểm mạnh của Reactor Context là giá trị có thể truyền qua những async operators **trong cùng subscription chain**.
+A major strength of Reactor Context is propagating values across async operators **within the same subscription chain**.
 
-Ví dụ:
+Example:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -886,11 +886,11 @@ Mono<String> chain = Mono.just("start")
     );
 ```
 
-Nếu pipeline được subscribe đúng cách, `deferContextual` đọc được `req-123` dù đã có `publishOn`. Đây là điểm khác với `ThreadLocal`.
+When subscribed properly, `deferContextual` reads `req-123` even after `publishOn`. That contrasts sharply with `ThreadLocal`.
 
-### Lưu ý vị trí contextWrite
+### Watch contextWrite placement
 
-`contextWrite` làm context mới khả dụng **theo hướng upstream** cho các operators khi subscribe.
+`contextWrite` makes the updated context visible **upstream** to operators at subscription time.
 
 ```java
 Mono<String> correct = Mono.deferContextual(ctx ->
@@ -899,7 +899,7 @@ Mono<String> correct = Mono.deferContextual(ctx ->
     .contextWrite(ctx -> ctx.put("key", "value"));
 ```
 
-Còn ví dụ sau đọc thiếu nếu không có context khác từ subscriber:
+Whereas this reads missing unless supplied by another outer context:
 
 ```java
 Mono<String> incorrect = Mono.deferContextual(ctx ->
@@ -908,35 +908,35 @@ Mono<String> incorrect = Mono.deferContextual(ctx ->
     .contextWrite(ctx -> ctx.delete("key"));
 ```
 
-Nếu muốn minh họa **đặt contextWrite phía ngoài phạm vi của operator cần đọc**, hãy lưu ý điều đó thường xuất hiện khi tách publisher và tạo subscription độc lập; không nên kết luận chỉ từ sự xuất hiện của `contextWrite` mà mọi chỗ trong graph đều nhìn thấy key.
+When placing `contextWrite` outside the scope of an operator that needs it—such as when splitting publishers into independent subscriptions—never assume simply having `contextWrite` somewhere in the graph makes the key visible everywhere.
 
-### Context không phải mutable global map
+### Context is not a mutable global map
 
-Mỗi lần `ctx.put(...)` tạo context mới theo mô hình API, không sửa biến static dùng chung. Tránh:
+Each `ctx.put(...)` produces a new immutable context instance per the API model rather than mutating a shared static variable. Avoid:
 
 ```java
 static String currentRequestId;
 ```
 
-vì hai request đồng thời có thể ghi đè lẫn nhau.
+because concurrent requests overwrite each other.
 
-Cũng không nhồi cả HTTP request object, payload lớn hoặc mutable entity vào Reactor Context. Context dành cho **metadata nhỏ, hữu ích ở nhiều tầng**.
+Likewise, never stuff whole HTTP request objects, large payloads, or mutable entities into Reactor Context. Context is for **small metadata needed across layers**.
 
-## 21. Những chỗ làm mất hoặc hiểu sai ngữ cảnh
+## 21. Places where context is lost or misunderstood
 
-### Gọi subscribe() trong service
+### Calling subscribe() inside a service
 
 ```java
-// Sai về quyền sở hữu subscription:
+// Wrong subscription ownership:
 public Mono<Void> update(OrderDocument draft) {
     repository.save(draft).subscribe();
     return Mono.empty();
 }
 ```
 
-Đoạn code này tạo một **subscription thứ hai** do service tự quản lý. WebFlux không còn đợi/kiểm soát lỗi từ save, correlation/security context của request có thể không được truyền như mong muốn, và retry/cancellation trở nên khó hiểu.
+This creates a **second subscription** owned by the service. WebFlux can no longer await or handle errors from `save`, request correlation/security contexts may not propagate as intended, and retries/cancellation break down.
 
-**Đúng hơn:** trả publisher để framework hoặc outer pipeline subscribe:
+**Better:** return the publisher so the framework or outer pipeline subscribes:
 
 ```java
 public Mono<OrderDocument> update(OrderDocument draft) {
@@ -944,7 +944,7 @@ public Mono<OrderDocument> update(OrderDocument draft) {
 }
 ```
 
-### Tạo CompletableFuture không mang theo Reactor Context
+### Creating CompletableFuture without carrying Reactor Context
 
 ```java
 Mono<String> work = Mono.deferContextual(ctx -> {
@@ -954,49 +954,49 @@ Mono<String> work = Mono.deferContextual(ctx -> {
 
     return Mono.fromFuture(
         CompletableFuture.supplyAsync(() -> {
-            // Không đọc requestId bằng MDC/ThreadLocal ở đây.
+            // Do not read requestId via MDC/ThreadLocal here.
             return externalCall(requestId);
         })
     );
 });
 ```
 
-`externalCall` là method giả định. Ví dụ **truyền requestId tường minh** vào callback; không dựa vào thread-local ở executor. Với callback đọc security identity, tốt hơn là lấy **định danh đã được xác thực trước boundary** và truyền dưới một contract rõ thay vì tự tái tạo `SecurityContextHolder` ở worker thread.
+`externalCall` is an illustrative method. This snippet **passes `requestId` explicitly** into the callback rather than relying on thread-locals on the executor. For callbacks needing security identity, extract the **authenticated identifier before the boundary** and pass it explicitly under a clear contract instead of trying to rebuild `SecurityContextHolder` on worker threads.
 
-### @Async và thread pools
+### @Async and thread pools
 
-Một method `@Async` dùng executor khác không tự nhận Reactor Context như một phần của hợp đồng Java. Nếu cần tích hợp legacy blocking work, hãy dùng adapter có kiểm soát, truyền metadata tường minh hoặc context-propagation bridge được cấu hình/kiểm thử. Không đặt actor/tenant trong thread-local rồi đợi Spring Data reactive tự đọc đúng.
+An `@Async` method running on a separate executor does not automatically inherit Reactor Context as part of Java's contract. When integrating legacy blocking work, use controlled adapters, pass metadata explicitly, or configure and test a context-propagation bridge. Never stash actor/tenant in a thread-local expecting reactive Spring Data to read it.
 
-### subscribeOn không giống publishOn về phạm vi
+### subscribeOn differs from publishOn in scope
 
-Cả hai thay đổi scheduling theo cách khác nhau; chúng **không phải lý do để bỏ Reactor Context**. Nhưng callback ngoài publisher (future listeners, raw executors, library code tự tạo threads) có thể mất ngữ cảnh nếu không có bridge.
+Both shift execution onto schedulers differently, and neither is a reason to abandon Reactor Context. Still, callbacks outside publishers (future listeners, raw executors, third-party thread pools) lose context without an explicit bridge.
 
-## 22. Tránh block() trong WebFlux request pipeline
+## 22. Avoiding block() in WebFlux request pipelines
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// Tránh trong handler/reactive service:
+// Avoid inside handlers and reactive services:
 OrderDocument order = repository.findById(key).block();
 return Mono.just(order);
 ```
 
-`block()` đợi kết quả đồng bộ và có thể tạo subscription riêng, làm mất lợi ích non-blocking và gây vấn đề ngữ cảnh nếu dùng sai phạm vi. Trên event-loop thread, nó có thể gây lỗi hoặc nghẽn.
+`block()` waits synchronously and creates its own subscription, defeating non-blocking execution and causing context issues if misused. On event-loop threads, it can throw or stall throughput.
 
-Thay bằng composition:
+Replace with composition:
 
 ```java
 return repository.findById(key)
     .flatMap(order -> repository.save(order.withStatus("PAID")));
 ```
 
-Cách này giữ một chuỗi Publisher mà WebFlux có thể quản lý về cancellation, error propagation và Reactor Context.
+This keeps one Publisher chain whose cancellation, error propagation, and Reactor Context are managed by WebFlux.
 
-**Lưu ý:** Reactive pipeline giữ context đúng không có nghĩa hoạt động ghi đã hoàn tất khi tạo Mono. **Publisher thường cold**; hành động được thực thi khi subscribe. Nhiều subscription có thể khiến ghi lặp lại nếu publisher tái thực hiện side effect.
+**Note:** preserving context in a reactive pipeline does not mean the write ran when the `Mono` was created. **Publishers are usually cold**; execution happens on subscribe. Multiple subscriptions can replay writes if the publisher re-executes side effects.
 
-## 23. Retry, repeat và nhiều subscription làm gì với auditing?
+## 23. What do retry, repeat, and multiple subscriptions do to auditing?
 
-Giả sử:
+Suppose:
 
 ```java
 Mono<OrderDocument> write =
@@ -1006,119 +1006,119 @@ Mono<OrderDocument> retried =
     write.retry(2);
 ```
 
-Khi gặp lỗi, `retry` có thể **subscribe lại** upstream. Những gì xảy ra với auditing, thời gian ghi, request ID và Cassandra mutation phụ thuộc callback/persistence lifecycle:
+On failure, `retry` **re-subscribes** upstream. What happens to auditing, timestamps, request IDs, and Cassandra mutations depends on callback/persistence lifecycles:
 
-- `@LastModifiedDate` có thể được tính ở mỗi attempt hoặc gắn với entity state theo implementation.
-- Cùng một request ID vẫn có thể đi theo chain nếu `contextWrite` bao phủ subscriptions.
-- Cassandra write timeout **không luôn có nghĩa mutation chưa được áp dụng**.
-- Retry có thể viết cùng entity lần nữa với timestamp mới.
-- Nếu có counter increment hoặc side effect ngoài Cassandra, retry có thể gây trùng.
-- Tạo audit event mới trong mỗi attempt có thể làm duplicate audit rows nếu `event_id` không ổn định.
+- `@LastModifiedDate` may recompute per attempt or stay bound to entity state depending on implementation.
+- The same request ID still travels with the chain if `contextWrite` wraps the subscriptions.
+- A Cassandra write timeout **does not prove the mutation did not apply**.
+- Retries can re-write the same entity with a newer timestamp.
+- If counter increments or external side effects are involved, retries can duplicate them.
+- Generating a fresh audit event on every attempt can insert duplicate audit rows unless `event_id` is stable.
 
-### Request ID ≠ operation ID
+### Request ID != operation ID
 
-Một retry bên trong cùng WebFlux request thường giữ request ID nhưng vẫn có thể tạo nhiều Cassandra mutations. Một retry HTTP bên ngoài có thể có request ID khác nhưng cùng operation ID.
+An internal retry within one WebFlux request retains the same request ID yet can still issue multiple Cassandra mutations. An external HTTP retry gets a new request ID yet represents the same operation ID.
 
-Muốn chống trùng mutation hoặc audit event, cần:
+To prevent duplicate mutations or audit events:
 
-1. Một **operation/idempotency ID** được xác định theo nghiệp vụ.
-2. Khóa/ledger/dedup theo chính operation đó.
-3. Hiểu các hạn chế LWT/CAS khi cập nhật có điều kiện.
-4. Xử lý `UNKNOWN` sau timeout và đối soát trạng thái.
-5. Không đánh đồng logs có cùng request ID với “chỉ có một lần ghi DB”.
+1. Define a business-level **operation/idempotency ID**.
+2. Key locks, ledgers, or dedup records on that operation ID.
+3. Understand LWT/CAS constraints on conditional updates.
+4. Treat timeouts as `UNKNOWN` and reconcile state.
+5. Never equate logs sharing one request ID with "only one DB write occurred."
 
-### Timeout và cancellation
+### Timeouts and cancellation
 
-Nếu client hủy request hoặc gateway timeout, publisher có thể nhận signal cancel. Nhưng Cassandra mutation **có thể đã được gửi và áp dụng** trước khi cancellation được quan sát. Vì vậy:
+If a client cancels or a gateway times out, the publisher receives a cancel signal. Yet the Cassandra mutation **may already have been sent and applied** before cancellation was observed. Therefore:
 
-- Cancellation không phải rollback.
-- Không xóa audit metadata vì cho rằng DB không ghi.
-- Không tự retry counter hoặc thanh toán sau cancel.
-- Với workflow dài, dùng operation ID và reconciliation để xác định outcome.
+- Cancellation is not rollback.
+- Never delete audit metadata assuming the DB did not write.
+- Never auto-retry counters or payments after cancellation.
+- For multi-step workflows, use operation IDs and reconciliation to verify outcomes.
 
-## 24. Khi reactive auditing không có actor: xử lý như thế nào?
+## 24. When reactive auditing has no actor: how to handle it?
 
-Một số tình huống điển hình:
+Common scenarios:
 
-| Tình huống | Vì sao thiếu actor | Hướng xử lý |
+| Scenario | Why actor is missing | How to handle |
 | --- | --- | --- |
-| Unit test không tạo security context | Không có principal trong subscriber | Dùng `ReactiveSecurityContextHolder.withAuthentication(...)` ở test |
-| Scheduled job | Không đi qua WebFlux security filter | Trusted system actor context |
-| Kafka consumer | Subscription khác HTTP request | Actor/service identity từ nguồn tin cậy |
-| Application gọi `subscribe()` rời | Mất context từ outer pipeline | Trả publisher; không fire-and-forget bừa |
-| Raw Java Driver statement | Bỏ qua entity callback | Bind `updated_by` tường minh |
-| Anonymous endpoint | Không có user được xác thực | Chính sách `public/anonymous/system` rõ ràng |
-| Token hết hạn/không hợp lệ | Spring Security không tạo principal hợp lệ | Chặn ghi theo authorization policy |
-| Driver/SDK callback từ executor khác | Không có Reactor Context bridge | Truyền metadata tường minh |
-| Writer dùng phiên bản framework khác | Callback/auditing config không đồng nhất | Integration test + hợp đồng audit cross-service |
+| Unit test without security context | No principal on subscriber | Use `ReactiveSecurityContextHolder.withAuthentication(...)` in tests |
+| Scheduled job | Bypasses WebFlux security filter | Trusted system actor context |
+| Kafka consumer | Subscription separate from HTTP request | Actor/service identity from trusted source |
+| App calls detached `subscribe()` | Loses outer pipeline context | Return publisher; avoid fire-and-forget |
+| Raw Java Driver statement | Bypasses entity callbacks | Bind `updated_by` explicitly |
+| Anonymous endpoint | No authenticated user | Explicit `public/anonymous/system` policy |
+| Expired/invalid token | Spring Security produces no valid principal | Reject writes per authorization policy |
+| Driver/SDK callback on external executor | No Reactor Context bridge | Pass metadata explicitly |
+| Writer running a different framework version | Inconsistent callback/auditing setup | Integration tests + cross-service audit contract |
 
-### Không lấy auditor từ MDC
+### Never pull auditor from MDC
 
-Đây là anti-pattern dễ tạo lỗi phân quyền:
+This anti-pattern invites authorization bugs:
 
 ```java
-// Không nên làm:
+// Do not do this:
 String actor = MDC.get("user_id");
 ```
 
-Giá trị có thể thiếu hoặc thuộc request khác nếu quản lý thread-local sai; MDC cũng không có chứng cứ authentication. Actor phải được lấy từ **trusted security context** hoặc một system identity nội bộ được quy định rõ.
+The value may be missing or belong to a different request if thread-locals leak; MDC also carries no proof of authentication. Actors must come from a **trusted security context** or an explicitly governed internal system identity.
 
-### Nếu actor vắng mặt, có nên ghi “unknown”?
+### If the actor is absent, should you write "unknown"?
 
-Tùy nghiệp vụ. Đối với bảng audit quan trọng, nên **fail closed** nếu không thể xác định actor hợp lệ. Với một job maintenance không có user, dùng identity hệ thống cố định. Không silently biến mọi request không xác thực thành “system” chỉ để callback auditing không trả Mono rỗng.
+It depends on business rules. For critical audit tables, **fail closed** when no valid actor can be resolved. For userless maintenance jobs, use a fixed system identity. Never silently turn unauthenticated requests into "system" just to stop auditing callbacks from returning an empty `Mono`.
 
-## 25. Bảo mật và cách ly tenant khi mang ngữ cảnh
+## 25. Security and tenant isolation when carrying context
 
-Một `Context` chứa `tenantId` từ token hoặc authentication chỉ có ích nếu **nguồn dữ liệu đã xác thực** và service thực thi authorization.
+A `Context` carrying `tenantId` from a token or authentication only helps if **the data source is verified** and services enforce authorization.
 
-Sai lầm:
+Mistake:
 
 ```java
-// Không được tin header như bằng chứng tenant:
+// Never trust a header as proof of tenant:
 String tenantId = request.getHeaders()
     .getFirst("X-Tenant-Id");
 ```
 
-Nếu client tự đổi header, họ có thể truy cập partition của tenant khác. Phải lấy tenant theo claims/identity đã kiểm tra và so với tài nguyên yêu cầu.
+If a client alters that header, they could read another tenant's partition. Derive the tenant from verified claims/identity and validate against the target resource.
 
-### Auditing và authorization cần hai kiểm soát riêng
+### Auditing and authorization need separate controls
 
-1. **Authentication:** Ai đang gọi?
-2. **Authorization:** Actor được thao tác với tenant/order nào?
-3. **Auditing:** Ai thực hiện thay đổi, khi nào?
-4. **Correlation:** Request/trace nào đã kích hoạt?
-5. **Idempotency:** Operation nào có thể được retry mà không lặp side effect?
+1. **Authentication:** Who is calling?
+2. **Authorization:** Which tenant/order can this actor touch?
+3. **Auditing:** Who made the change, and when?
+4. **Correlation:** Which request/trace triggered it?
+5. **Idempotency:** Which operation can retry without repeating side effects?
 
-`@CreatedBy` chỉ thuộc mục 3. `X-Request-Id` chỉ thuộc mục 4. Không được dùng một mục thay mục khác.
+`@CreatedBy` belongs solely to #3. `X-Request-Id` belongs solely to #4. Never substitute one for another.
 
-### Context key collision và giả mạo
+### Context key collisions and spoofing
 
-Dùng tên key có namespace hoặc object key ổn định, tránh `"user"`/`"id"` quá chung. Chỉ cho phép **trusted code** đặt `SYSTEM_ACTOR`; không map trực tiếp JSON fields lên Reactor Context.
+Use namespaced key names or typed key objects instead of generic `"user"` or `"id"`. Allow **only trusted code** to set `SYSTEM_ACTOR`; never map raw JSON fields straight into Reactor Context.
 
-Đặc biệt, khi viết helper nhận `Context` hoặc `ContextView` từ nơi khác, không cho caller tùy ý ghi đè security context. Nên dùng API nghiệp vụ explicit parameters và kiểm tra authorization để giảm bề mặt sai sót.
+Especially when writing helpers accepting external `Context` or `ContextView` instances, never let callers arbitrarily override security contexts. Prefer business APIs with explicit parameters and authorization checks to shrink the error surface.
 
-## 26. Hiệu năng, bộ nhớ và log volume
+## 26. Performance, memory, and log volume
 
-`Reactor Context` phù hợp với metadata nhỏ, ít biến đổi. Nó không phải nơi để lưu object graph lớn hay giữ dữ liệu request body trong suốt một stream dài.
+`Reactor Context` fits small, largely static metadata. It is not a place to store large object graphs or carry request bodies across long streams.
 
-Các điểm cần tối ưu:
+Points to optimize:
 
-- Đưa vào Context **ID ngắn, actor đã chuẩn hóa**, không cho cả DTO/payload.
-- Không log **mọi row** của một `Flux` lớn từ Cassandra. Dùng sampling và log theo operation/page khi cần.
-- Không gọi `MDC.put` quá thường xuyên trong hot path chỉ để đo performance.
-- Không label `requestId` hoặc `traceId` trong metrics histogram; high cardinality có thể làm hệ đo quá tải.
-- Không materialize `Flux.collectList()` vô hạn để lưu metadata/log.
-- Dùng paging và partition key phù hợp; reactive không sửa query `ALLOW FILTERING` đắt.
-- Kiểm soát `flatMap` concurrency và in-flight Cassandra requests; không giả định backpressure downstream luôn chặn ngay mọi I/O đang chạy.
-- Giới hạn structured log payload, sanitize nội dung người dùng và không log PII không cần thiết.
+- Store only **short IDs and normalized actors** in Context—never full DTOs or payloads.
+- Never log **every row** of a large Cassandra `Flux`. Sample or log per operation/page when needed.
+- Never call `MDC.put` excessively on hot paths just for micro-profiling.
+- Never attach `requestId` or `traceId` as metric histogram labels; high cardinality overloads telemetry backends.
+- Never materialize unbounded `Flux.collectList()` just to log metadata.
+- Use proper paging and partition keys; reactive does not fix expensive `ALLOW FILTERING` queries.
+- Bound `flatMap` concurrency and in-flight Cassandra requests; never assume downstream backpressure halts all running I/O immediately.
+- Cap structured log payload sizes, sanitize user inputs, and avoid logging unnecessary PII.
 
-### Context propagation không giải quyết mọi vấn đề vận hành
+### Context propagation does not solve every operational issue
 
-Ngay cả khi request ID được truyền đúng, một query có thể timeout do partition quá lớn, tombstones, compaction, replica lỗi hoặc consistency level không phù hợp. Correlation ID giúp **điều tra**, nhưng không tự tăng throughput hay giải quyết distributed consistency.
+Even when request IDs propagate flawlessly, queries can still time out from oversized partitions, tombstones, compaction, failed replicas, or mismatched consistency levels. Correlation IDs aid **investigation**, not throughput or distributed consistency.
 
-## 27. Kiểm thử Reactor Context không cần Cassandra
+## 27. Testing Reactor Context without Cassandra
 
-Bắt đầu từ một publisher đơn giản:
+Start with a simple publisher:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1147,9 +1147,9 @@ class ReactorContextTest {
 }
 ```
 
-Bài test này chứng minh `contextWrite` và `deferContextual` hoạt động trong một subscription chain, **chưa chứng minh** Spring Data Cassandra auditing được bật hay database ghi đúng metadata.
+This proves `contextWrite` and `deferContextual` work in a subscription chain; it **does not prove** Spring Data Cassandra auditing is enabled or the database stores the metadata.
 
-### Kiểm thử auditor từ Reactive SecurityContextHolder
+### Testing auditor from ReactiveSecurityContextHolder
 
 ```java
 import java.util.List;
@@ -1186,30 +1186,30 @@ class ReactiveAuditorTest {
 }
 ```
 
-Ví dụ cần imports `ReactiveAuditorAware` và class config cùng package/phạm vi truy cập. Authentication trong test được tạo dưới dạng authenticated token bằng constructor có collection authorities, không dùng nó thay production authentication flow.
+This requires importing `ReactiveAuditorAware` and having the config class in an accessible package. Authentication in the test uses the authenticated constructor accepting authorities; never use it in place of real production authentication flows.
 
-**Nên có thêm test** không có principal, anonymous authentication và trusted system actor để đảm bảo chính sách fail-closed/fallback được thực hiện đúng.
+**Add further tests** for missing principals, anonymous authentication, and trusted system actors to verify fail-closed/fallback behavior.
 
-## 28. Integration test với Spring Data Cassandra reactive
+## 28. Integration tests with reactive Spring Data Cassandra
 
-Vì audited fields được viết qua mapping callbacks, cần kiểm tra trên **Cassandra thật** hoặc test cluster tương thích. Mock repository không chứng minh database chứa đúng metadata.
+Because audited fields are populated via mapping callbacks, test against **real Cassandra** or a compatible test cluster. Mocked repositories do not prove the database receives the right metadata.
 
-Một kịch bản:
+A scenario:
 
-1. Tạo keyspace test với `orders_by_id` theo schema.
-2. Bật reactive auditing và bean `ReactiveAuditorAware`.
-3. Tạo một order mới bằng đường entity mapping, với tenant/order key hợp lệ.
-4. Gọi `repository.save(order)` trong publisher có:
-   - Security context cho user A.
+1. Create the test keyspace with `orders_by_id` matching the schema.
+2. Enable reactive auditing and register `ReactiveAuditorAware`.
+3. Create a new order via entity mapping with valid tenant/order keys.
+4. Call `repository.save(order)` inside a publisher with:
+   - Security context for user A.
    - `requestId = req-A`.
-5. Đọc lại bằng `repository.findById(key)`.
-6. Xác minh `created_by`, `created_at` theo rule “new entity”, và `last_request_id` nếu service đã set.
-7. Gọi update cùng key bằng user B, request ID B.
-8. Xác minh `updated_by`, `updated_at` thay đổi theo policy, `created_by` không bị ghi đè ngoài ý muốn.
-9. So với raw CQL update chỉ ghi `status`, xác minh audit columns **không tự đổi** khi bypass callbacks.
-10. Thử concurrent requests với hai keys khác nhau và xác minh **không trộn actor/request IDs**.
+5. Read back via `repository.findById(key)`.
+6. Verify `created_by`, `created_at` per "new entity" rules, and `last_request_id` if set by the service.
+7. Call update on the same key as user B with request ID B.
+8. Verify `updated_by` and `updated_at` change per policy without accidentally overwriting `created_by`.
+9. Compare against a raw CQL update writing only `status`, confirming audit columns **do not auto-update** when callbacks are bypassed.
+10. Run concurrent requests on two distinct keys and verify **actors and request IDs never mix**.
 
-### Test cô lập ngữ cảnh khi chạy song song
+### Testing context isolation under parallel execution
 
 ```java
 Mono<OrderDocument> writeA =
@@ -1240,164 +1240,163 @@ StepVerifier.create(Mono.zip(writeA, writeB))
     .verifyComplete();
 ```
 
-Đây là **test fragment**; cần tạo `draftA/draftB` trên các keys riêng, `authA/authB` và cấu hình test thực. Ngoài assertion object trả về, phải **đọc lại Cassandra** để kiểm tra các cột audit được lưu đúng.
+This is a **test fragment**; initialize distinct `draftA/draftB` keys, `authA/authB`, and a real test fixture. Beyond asserting returned objects, **re-read from Cassandra** to confirm audit columns persisted properly.
 
-### Test entity newness
+### Testing entity newness
 
-Với Cassandra thường cấp primary key trước khi save. Tạo một test riêng cho entity có assigned key; nếu Spring Data nhận nhầm “đã tồn tại” và không ghi created audit fields, cần sửa chiến lược newness (`Persistable` hoặc mapping policy phù hợp) chứ không chỉ thay auditor.
+With Cassandra, primary keys are usually assigned before calling `save`. Write a dedicated test for entities with pre-assigned keys; if Spring Data misclassifies them as "already existing" and skips created audit fields, fix the newness strategy (`Persistable` or matching mapping policy) rather than changing the auditor.
 
-### Test timeout và cancellation
+### Testing timeouts and cancellation
 
-- Giả lập timeout sau khi CQL có thể đã được gửi.
-- Xác minh service không biến lỗi thành “đã rollback”.
-- Dùng operation ID và reconciliation nếu write có side effect quan trọng.
-- Hủy subscriber, kiểm tra cleanup của reactive resources/log context.
-- Không đánh dấu Cassandra entity là chưa từng được ghi chỉ vì HTTP client ngắt kết nối.
+- Simulate a timeout after CQL may already have been sent.
+- Verify the service does not treat the error as "rolled back."
+- Use operation IDs and reconciliation when writes carry important side effects.
+- Cancel subscribers and verify cleanup of reactive resources and log context.
+- Never mark a Cassandra entity as unwritten merely because the HTTP client disconnected.
 
-## 29. Bài tập thực hành
+## 29. Practice exercises
 
-### Bài 1 — vì sao MDC mất?
+### Exercise 1 — Why was MDC lost?
 
-WebFilter gọi `MDC.put("user", "alice")`. Service sử dụng `publishOn(Schedulers.parallel())` và đọc lại MDC, nhận `null` hoặc giá trị khác. Vì sao?
+A `WebFilter` calls `MDC.put("user", "alice")`. A service calls `publishOn(Schedulers.parallel())` and reads MDC back, getting `null` or a stale value. Why?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-MDC thường dựa trên ThreadLocal, trong khi một reactive request có thể được xử lý bởi nhiều thread. Dùng Reactor Context hoặc cơ chế context-propagation bridge được cấu hình/kiểm thử; chỉ đặt MDC trong scope ngắn khi log và luôn cleanup. Không dùng MDC làm nguồn auditor/authorization.
+MDC is normally ThreadLocal-backed, whereas a reactive request can execute across multiple threads. Use Reactor Context or a tested context-propagation bridge; scope MDC tightly around logging with guaranteed cleanup. Never use MDC as an auditor or authorization source.
 
 </details>
 
-### Bài 2 — correlation ID và auditor
+### Exercise 2 — Correlation ID vs. auditor
 
-Một HTTP request có `X-Request-Id=req-123` và authentication principal `user-42`. Nên đặt gì vào `@CreatedBy`?
+An HTTP request carries `X-Request-Id=req-123` and authenticated principal `user-42`. What should go into `@CreatedBy`?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Actor từ authentication đã xác thực, ví dụ `user-42` hoặc stable internal user ID. Request ID chỉ dùng để truy vết; không lưu nó vào `created_by`. Nếu header do client gửi, cần validate/sanitize hoặc tạo ID nội bộ.
+The verified actor from authentication, such as `user-42` or a stable internal user ID. Request ID is only for tracing; never store it in `created_by`. If an external header is accepted, validate/sanitize it or generate an internal ID.
 
 </details>
 
-### Bài 3 — raw CQL có tự audit không?
+### Exercise 3 — Does raw CQL audit automatically?
 
-Một service gọi `CqlSession.execute(...)` với câu `UPDATE orders_by_id SET status = ? WHERE ...`. Entity Java có `@LastModifiedBy`. Database có tự cập nhật `updated_by` không?
+A service calls `CqlSession.execute(...)` with `UPDATE orders_by_id SET status = ? WHERE ...`. The Java entity has `@LastModifiedBy`. Does the database automatically update `updated_by`?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không. Raw CQL không chạy entity auditing callbacks. Cần bind `updated_by`, `updated_at` hoặc dùng đường mapped entity persistence được bật auditing và kiểm chứng bằng integration test.
+No. Raw CQL skips entity auditing callbacks. Explicitly bind `updated_by` and `updated_at`, or use an entity-mapped persistence path with auditing enabled and verified by integration tests.
 
 </details>
 
-### Bài 4 — contextWrite ở đâu?
+### Exercise 4 — Where does contextWrite go?
 
-Một service trả `Mono.deferContextual(ctx -> Mono.just(ctx.get("requestId")))`. Controller subscribe/return chain nhưng quên `contextWrite`, điều gì xảy ra?
+A service returns `Mono.deferContextual(ctx -> Mono.just(ctx.get("requestId")))`. The controller subscribes/returns the chain but forgets `contextWrite`. What happens?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Nếu subscriber context không có key, `ctx.get(...)` có thể phát lỗi. Đặt `contextWrite` trong phạm vi chain phù hợp (ví dụ WebFilter), hoặc dùng `getOrDefault` với policy rõ. Không mặc định mỗi request luôn có ID nếu request có thể vào qua job/consumer.
+If the subscriber context lacks the key, `ctx.get(...)` throws an error. Add `contextWrite` at an appropriate outer point in the chain (e.g., a `WebFilter`), or use `getOrDefault` with an explicit policy. Never assume every path has a request ID if jobs/consumers can also invoke the service.
 
 </details>
 
-### Bài 5 — user A và user B đồng thời
+### Exercise 5 — Concurrent user A and user B
 
-Hai request cùng chạy trên event loop, một request ghi user A vào ThreadLocal, request khác ghi user B. Lỗi nghiêm trọng có thể xảy ra là gì?
+Two requests run concurrently on the event loop; one puts user A into a `ThreadLocal` and the other puts user B. What serious bugs can happen?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Ngữ cảnh có thể bị lẫn hoặc mất, khiến audit field sai actor, log trộn request và có nguy cơ rò rỉ thông tin nhiều tenant. Dùng Reactive SecurityContextHolder/Reactor Context và authorization độc lập theo tài nguyên.
+Context can be lost or swapped, corrupting audit actors, mixing request logs, and risking multi-tenant data exposure. Use `ReactiveSecurityContextHolder` / Reactor Context along with resource-level authorization checks.
 
 </details>
 
-### Bài 6 — scheduled job có ai là auditor?
+### Exercise 6 — Who is the auditor for a scheduled job?
 
-Một job hàng đêm lưu entity qua reactive repository, nhưng không có HTTP authentication. Có nên tự đặt `created_by = "alice"` từ một biến static không?
+A nightly job saves entities via a reactive repository with no HTTP authentication. Should you set `created_by = "alice"` from a static field?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không. Dùng một trusted system actor như `system:nightly-aggregator` theo policy rõ, được set bởi code nội bộ trong Context hoặc truyền tường minh. Không dùng identity của người dùng ngẫu nhiên hay header không đáng tin.
+No. Use a trusted system actor like `system:nightly-aggregator` per policy, placed in Context by internal code or passed explicitly. Never use a random user's identity or untrusted header.
 
 </details>
 
-### Bài 7 — request ID chống duplicate?
+### Exercise 7 — Can request ID prevent duplicates?
 
-Một HTTP client retry thao tác thanh toán vì timeout. Request ID mới khác request trước, nhưng đó là cùng một operation. Dùng request ID làm idempotency key có an toàn không?
+An HTTP client retries a payment after a timeout. The new request ID differs from the first, yet both represent the same operation. Is using request ID as an idempotency key safe?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không. Request ID có thể thay đổi qua HTTP retry. Cần operation/idempotency ID ổn định theo nghiệp vụ, ghi/claim/dedup và reconciliation. Correlation ID chỉ giúp tìm log liên quan.
+No. Request IDs change across HTTP retries. You need a business-stable operation/idempotency ID with recording, deduplication, and reconciliation. Correlation IDs only help locate related logs.
 
 </details>
 
-### Bài 8 — subscribe() trong service
+### Exercise 8 — subscribe() in a service
 
-Service gọi `repository.save(entity).subscribe()` rồi trả `Mono.empty()` cho controller. Vì sao sai?
+A service calls `repository.save(entity).subscribe()` and returns `Mono.empty()` to the controller. Why is this wrong?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Service tạo subscription tách khỏi request pipeline, làm mất quyền quản lý context/error/cancellation của WebFlux và có thể báo thành công trước khi ghi xong. Nên trả `repository.save(entity)` hoặc compose publisher để outer chain subscribe.
+The service creates a detached subscription outside the request pipeline, losing WebFlux's control over context, errors, and cancellation, and potentially reporting success before persistence completes. Return `repository.save(entity)` or compose the publisher so the outer chain subscribes.
 
 </details>
 
-### Bài 9 — retry auditing và Cassandra
+### Exercise 9 — Auditing retries and Cassandra
 
-`repository.save(entity).retry(2)` được gọi và lần đầu gặp write timeout. Có chắc Cassandra chưa ghi lần đầu không?
+`repository.save(entity).retry(2)` is called and the first attempt hits a write timeout. Can you be sure Cassandra did not write on the first attempt?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không. Write timeout là outcome chưa rõ; mutation có thể đã áp dụng. Retry có thể tạo timestamp/audit events trùng hoặc gây side effects bổ sung. Cần idempotency và đối soát phù hợp; với counter/payment đặc biệt tránh retry mù.
+No. A write timeout is an indeterminate outcome; the mutation may have applied. Retrying can generate duplicate timestamps/audit events or extra side effects. Enforce idempotency and reconciliation; especially avoid blind retries on counters and payments.
 
 </details>
 
-### Bài 10 — MDC và logging hiệu năng
+### Exercise 10 — MDC and logging performance
 
-Một service gắn `request_id` vào tất cả metric labels để dễ xem mỗi request. Tác hại có thể là gì?
+A service attaches `request_id` to every metric label so each request is easy to inspect. What damage can this cause?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Mỗi request ID thường là một giá trị mới, tạo metric cardinality cực lớn, tăng memory/storage và tải hệ quan sát. Đưa request ID vào structured logs/traces, còn metrics nên gắn các label có cardinality thấp như route và operation.
+Every request ID is typically a brand-new value, exploding metric cardinality and overloading memory, storage, and telemetry backends. Put request IDs in structured logs and traces, while keeping metric labels low-cardinality (such as route and operation).
 
 </details>
 
-## 30. Checklist trước khi triển khai
+## 30. Pre-deployment checklist
 
-- [ ] Biết chính xác `menuLevel2` là **giữ ngữ cảnh auditing và mã theo dõi yêu cầu** trong truy cập reactive.
-- [ ] Phân biệt Reactor Context, Reactive Security Context, MDC, trace ID và operation ID.
-- [ ] Không dùng `ThreadLocal` hay MDC như nguồn auditor tin cậy trong WebFlux.
-- [ ] Đã bật reactive Cassandra auditing đúng phiên bản khi dùng entity mapping.
-- [ ] Có `ReactiveAuditorAware` đọc actor từ authenticated `ReactiveSecurityContextHolder`.
-- [ ] Có chính sách rõ với anonymous, scheduled jobs và service accounts.
-- [ ] Không cho client tự đặt `SYSTEM_ACTOR` hoặc `updated_by`.
-- [ ] Đã kiểm chứng entity newness với assigned composite primary key.
-- [ ] Đã kiểm chứng created/modified audit fields ở cả insert và update.
-- [ ] Biết raw CQL, direct update và driver statements không tự kích hoạt entity auditing.
-- [ ] Có request ID được sinh/kiểm tra ở ingress, không tin header tùy ý.
-- [ ] Dùng `Mono.deferContextual`/`Flux.deferContextual` để đọc context khi subscribe.
-- [ ] Đặt `contextWrite` ở phạm vi có thể phục vụ upstream cần đọc.
-- [ ] Không tạo `subscribe()` rời trong controller/service chỉ để chạy side effect.
-- [ ] Tránh `block()` trên WebFlux event loop.
-- [ ] Nếu bridge sang CompletableFuture/@Async, đã truyền metadata tường minh hoặc có bridge đáng tin.
-- [ ] Scoped MDC khi log và cleanup, không để dữ liệu của request cũ trên thread.
-- [ ] Có tracing propagation chuẩn nếu sử dụng Micrometer/OTel.
-- [ ] Không nhầm Cassandra CQL tracing với distributed application tracing.
-- [ ] Đưa correlation ID vào WebClient/message theo quy ước và kiểm tra nguồn.
-- [ ] Không dùng request ID hay trace ID làm idempotency key của payment/workflow.
-- [ ] Có operation ID ổn định qua retry và đường reconciliation cho write outcome UNKNOWN.
-- [ ] Có authorization độc lập theo tenant/partition key.
-- [ ] Không lưu PII/token/claims tùy tiện vào audit columns, Context hoặc logs.
-- [ ] Không gắn ID có cardinality cao vào metric labels.
-- [ ] Đã kiểm thử hai subscriber đồng thời không lẫn request ID/actor.
-- [ ] Đã kiểm thử background job, anonymous request, HTTP retry và subscription cancellation.
-- [ ] Đã đọc lại Cassandra để xác minh auditing fields thật, không chỉ mock objects.
-- [ ] Đã kiểm soát partition key, CL, paging và backpressure của query reactive.
-- [ ] Không coi reactive auditing là transaction nhiều bảng hoặc audit event ledger bất biến.
+- [ ] Clearly identify `menuLevel2` as **preserving auditing context and request tracking IDs** in reactive access.
+- [ ] Distinguish Reactor Context, Reactive Security Context, MDC, trace ID, and operation ID.
+- [ ] Never use `ThreadLocal` or MDC as a trusted auditor source in WebFlux.
+- [ ] Enable reactive Cassandra auditing appropriately for your version when using entity mapping.
+- [ ] Implement `ReactiveAuditorAware` reading actors from authenticated `ReactiveSecurityContextHolder`.
+- [ ] Define clear policies for anonymous requests, scheduled jobs, and service accounts.
+- [ ] Never allow clients to set `SYSTEM_ACTOR` or `updated_by`.
+- [ ] Verify entity newness detection with assigned composite primary keys.
+- [ ] Verify created/modified audit fields on both inserts and updates.
+- [ ] Remember raw CQL, direct updates, and driver statements do not trigger entity auditing automatically.
+- [ ] Generate/validate request IDs at ingress without trusting arbitrary headers.
+- [ ] Use `Mono.deferContextual`/`Flux.deferContextual` to read context upon subscription.
+- [ ] Place `contextWrite` where it covers upstream operators that read it.
+- [ ] Never call detached `subscribe()` in controllers/services just to run side effects.
+- [ ] Avoid `block()` on the WebFlux event loop.
+- [ ] When bridging to `CompletableFuture`/`@Async`, pass metadata explicitly or use a reliable bridge.
+- [ ] Scope MDC strictly around log statements with cleanup so old request data never lingers on threads.
+- [ ] Configure standard tracing propagation when using Micrometer/OTel.
+- [ ] Never confuse Cassandra CQL tracing with application distributed tracing.
+- [ ] Propagate correlation IDs to `WebClient` and messages per contract after validating sources.
+- [ ] Never use request ID or trace ID as a payment/workflow idempotency key.
+- [ ] Keep operation IDs stable across retries with reconciliation for `UNKNOWN` write outcomes.
+- [ ] Enforce independent authorization on tenant and partition keys.
+- [ ] Never log or store arbitrary PII, tokens, or raw claims in audit columns, Context, or logs.
+- [ ] Never put high-cardinality IDs into metric labels.
+- [ ] Test two concurrent subscribers to verify request IDs and actors never mix.
+- [ ] Test background jobs, anonymous requests, HTTP retries, and subscription cancellation.
+- [ ] Re-read Cassandra directly to verify real audit columns rather than relying solely on mocks.
+- [ ] Control partition keys, CL, paging, and backpressure on reactive queries.
+- [ ] Never treat reactive auditing as a multi-table transaction or an immutable audit event ledger.
 
-**Kết luận:** Trong truy cập **Spring Data Cassandra reactive**, **Reactor Context** là công cụ quan trọng để đưa metadata theo đúng subscription khi pipeline chuyển thread. **ReactiveAuditorAware** nên lấy actor từ **Reactive SecurityContextHolder** hoặc một trusted system context, trong khi request/correlation ID được tạo/kiểm tra ở ingress và có thể được ghi vào log, HTTP outbound hoặc entity field theo policy. **MDC** chỉ được sử dụng qua bridge được kiểm chứng hoặc scope logging ngắn; **raw CQL** không tự chạy auditing callbacks; **retry và cancellation** không đồng nghĩa Cassandra đã rollback. Giữ rõ ranh giới giữa auditing, tracing, authorization và idempotency sẽ giúp log có thể đối chiếu, dữ liệu audit đáng tin và ứng dụng reactive vận hành an toàn trong môi trường phân tán.
-
+**Conclusion:** In **reactive Spring Data Cassandra**, **Reactor Context** is essential for carrying metadata reliably across a subscription as pipelines switch threads. **`ReactiveAuditorAware`** should pull actors from **`ReactiveSecurityContextHolder`** or a trusted system context, while request/correlation IDs are generated or validated at ingress and propagated to logs, outbound HTTP, or entity fields per policy. **MDC** should only be used via verified bridges or tight logging scopes; **raw CQL** does not fire auditing callbacks; and **retries or cancellation** never imply Cassandra rolled back. Keeping crisp boundaries between auditing, tracing, authorization, and idempotency keeps logs traceable, audit data trustworthy, and reactive Cassandra apps safe in distributed environments.

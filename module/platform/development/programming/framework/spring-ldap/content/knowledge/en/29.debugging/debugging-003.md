@@ -1,32 +1,32 @@
-# Khoanh vùng lỗi ở ContextSource, template hay mapper trong Spring LDAP
+# Isolating Failures in ContextSource, Template, or Mapper in Spring LDAP
 
-Một lời gọi `LdapTemplate.search(...)` có thể thất bại vì không kết nối được LDAP server, vì truy vấn sai phạm vi hoặc vì mã chuyển đổi entry sang đối tượng Java bị lỗi. Ba tình huống này đôi khi đều xuất hiện ở tầng service dưới dạng “không tìm được người dùng”, nhưng cách sửa hoàn toàn khác nhau.
+An `LdapTemplate.search(...)` call can fail because it cannot connect to the LDAP server, because the query targets the wrong scope, or because the code converting entries to Java objects breaks. All three situations can sometimes appear at the service layer as "user not found", yet their fixes are completely different.
 
-Trong Spring LDAP, có thể hình dung đường đi của một truy vấn:
+In Spring LDAP, you can picture the path of a query as follows:
 
 ```mermaid
 flowchart LR
-    A[Service gọi tìm kiếm] --> B[ContextSource<br/>URL, TLS, bind, base]
+    A[Service invokes search] --> B[ContextSource<br/>URL, TLS, bind, base]
     B --> C[LdapTemplate / LdapClient<br/>DN, filter, scope, controls]
-    C --> D[LDAP server<br/>entry và attributes]
+    C --> D[LDAP server<br/>entries and attributes]
     D --> E[AttributesMapper / ContextMapper / ODM]
-    E --> F[Đối tượng Java trả về]
+    E --> F[Returned Java objects]
 ```
 
-Mục tiêu khi debug là xác định **giai đoạn sớm nhất chưa hoạt động đúng**. Đừng thay đồng thời cấu hình kết nối, filter và mapper: làm vậy sẽ khó biết nguyên nhân thực sự của vấn đề.
+The goal when debugging is to identify the **earliest stage that is not working properly**. Do not change connection configuration, filters, and mappers all at once: doing so makes it hard to know the true root cause of the issue.
 
-## 1. Nhìn dấu hiệu để chọn lớp cần kiểm tra
+## 1. Using Symptoms to Choose the Layer to Inspect
 
-| Giai đoạn | Trách nhiệm chính | Dấu hiệu lỗi thường gặp | Cần chứng minh |
+| Stage | Primary Responsibility | Common Failure Symptoms | What Must Be Proven |
 |---|---|---|---|
-| **`ContextSource`** | Cung cấp `DirContext` với URL, xác thực, base DN và cấu hình kết nối | Không kết nối, lỗi TLS, bind thất bại, kết nối chập chờn | Ứng dụng tạo được context và thao tác LDAP tối thiểu dưới đúng danh tính hay không. |
-| **`LdapTemplate` / `LdapClient`** | Gửi thao tác LDAP với base, filter, scope và search controls | Không tìm thấy entry, filter sai, nhầm nhánh hoặc giới hạn tìm kiếm | Truy vấn đơn giản có tìm được đúng entry trước khi thực hiện ánh xạ nghiệp vụ không. |
-| **`AttributesMapper` / `ContextMapper` / ODM** | Chuyển thuộc tính LDAP hoặc context thành DTO/entity Java | `NullPointerException`, sai kiểu, thiếu field, giá trị mapping sai | Cùng entry đó có đọc và chuyển đổi được các thuộc tính thực sự trả về không. |
-| **Logic sau khi tìm kiếm** | Lọc, sắp xếp, kết hợp hoặc kiểm tra quyền ở ứng dụng | LDAP trả về entry nhưng service trả danh sách rỗng | Có bước xử lý sau mapper làm mất kết quả không. |
+| **`ContextSource`** | Provides `DirContext` with URL, authentication, base DN, and connection config | Cannot connect, TLS errors, bind failure, intermittent connections | Whether the application can create a context and perform a minimal LDAP operation under the right identity. |
+| **`LdapTemplate` / `LdapClient`** | Sends LDAP operations with base, filter, scope, and search controls | Entry not found, wrong filter, wrong branch, or search limits | Whether a simple query finds the right entry before any business mapping runs. |
+| **`AttributesMapper` / `ContextMapper` / ODM** | Converts LDAP attributes or context into Java DTOs/entities | `NullPointerException`, wrong types, missing fields, incorrect mapped values | Whether the same entry's actually returned attributes can be read and converted. |
+| **Post-search logic** | Filtering, sorting, combining, or permission checks in the application | LDAP returns entries, but the service returns an empty list | Whether a post-mapper processing step drops the results. |
 
-**Điểm phân biệt:** `ContextSource` hoạt động không có nghĩa là filter đúng; `LdapTemplate` trả về entry không có nghĩa là mapper đúng; mapper đúng cũng không bảo đảm service giữ nguyên kết quả.
+**Key distinction:** `ContextSource` working does not mean the filter is right; `LdapTemplate` returning entries does not mean the mapper is right; and a working mapper does not guarantee the service preserves the results.
 
-Ví dụ xuyên suốt bài dùng cây thư mục giả định:
+The examples throughout this lesson use a hypothetical directory tree:
 
 ```text
 dc=example,dc=com
@@ -38,49 +38,49 @@ dc=example,dc=com
     └── uid=reader
 ```
 
-Giả sử `ContextSource.base = dc=example,dc=com`, tài khoản bind là `uid=reader,ou=system,dc=example,dc=com` và ta muốn tìm `uid=lan` bên dưới `ou=people`. Các tên và tài khoản chỉ minh họa; cần dùng server thử nghiệm và thông tin xác thực được cấp an toàn.
+Suppose `ContextSource.base = dc=example,dc=com`, the bind account is `uid=reader,ou=system,dc=example,dc=com`, and we want to find `uid=lan` under `ou=people`. The names and accounts are illustrative only; use a test server and securely provisioned credentials.
 
-## 2. Chuẩn bị một phép kiểm tra có thể lặp lại
+## 2. Preparing a Repeatable Check
 
-Trước khi sửa, ghi lại thông tin chẩn đoán ở dạng đã che dữ liệu:
+Before making changes, record diagnostic information in a redacted form:
 
-- `operationId`: mã nghiệp vụ cố định, ví dụ `directory.findPersonByUid`.
-- `connectionId`: mã cấu hình kết nối đã được kiểm soát, không ghi URL chứa credential.
-- `baseId` và **base DN hiệu lực** đã xác nhận bằng cấu hình; tránh đưa DN người dùng vào log.
-- `filterId`, `scope`, giới hạn thời gian và số lượng kết quả.
-- `resultCount` hoặc `outcome`, thời gian thực hiện và **mã lỗi được chuẩn hóa**.
-- `traceId` do hệ thống tạo, dùng để ghép các bước của một truy vấn.
+- `operationId`: a fixed business operation code, e.g., `directory.findPersonByUid`.
+- `connectionId`: a controlled connection configuration identifier; do not log URLs containing credentials.
+- `baseId` and the **effective base DN** verified from configuration; avoid putting user DNs into logs.
+- `filterId`, `scope`, time limits, and result count limits.
+- `resultCount` or `outcome`, execution duration, and a **normalized error code**.
+- A system-generated `traceId`, used to correlate steps of a single query.
 
-Không in nguyên `uid`, filter chứa giá trị thật, bind password, entry DN cá nhân hoặc toàn bộ đối tượng `Attributes` vào log. Khi cần so sánh hai lần chạy, giữ nguyên server, bind identity, base, scope và filter kiểm thử; chỉ đổi **một biến**.
+Do not print raw `uid`, filters containing real values, bind passwords, personal entry DNs, or entire `Attributes` objects to logs. When comparing two runs, hold the server, bind identity, base, scope, and test filter constant; change only **one variable**.
 
-Bảng kiểm tra đầu tiên có thể thực hiện độc lập theo thứ tự:
+The initial checklist can be followed independently in order:
 
 ```mermaid
 flowchart TD
-    S[Truy vấn có lỗi] --> A{Tạo context và đọc base được?}
-    A -->|Không| B[Kiểm tra URL, TLS, bind, base, ACL]
-    A -->|Có| C{Search với mapper tối giản trả entry?}
-    C -->|Không| D[Kiểm tra base tương đối, filter, scope, limit, ACL]
-    C -->|Có| E{Mapper nghiệp vụ có xử lý được entry?}
-    E -->|Không| F[Kiểm tra thuộc tính trả về, kiểu, DN mapping và ODM]
-    E -->|Có| G[Kiểm tra xử lý sau mapper hoặc dữ liệu đầu vào khác nhau]
+    S[Query fails] --> A{Can create context and read base?}
+    A -->|No| B[Check URL, TLS, bind, base, ACL]
+    A -->|Yes| C{Search with minimal mapper returns entries?}
+    C -->|No| D[Check relative base, filter, scope, limits, ACL]
+    C -->|Yes| E{Does business mapper handle the entry?}
+    E -->|No| F[Check returned attributes, types, DN mapping, and ODM]
+    E -->|Yes| G[Check post-mapper processing or differing input data]
 ```
 
-Các câu trả lời “có” chỉ chứng minh phép thử tương ứng, không tự động xác nhận mọi quyền, mọi entry hoặc mọi truy vấn khác.
+A "Yes" answer only proves that specific check; it does not automatically confirm all permissions, all entries, or all other queries.
 
-## 3. Kiểm tra `ContextSource`: kết nối, bind và base
+## 3. Checking `ContextSource`: Connection, Bind, and Base
 
-`ContextSource` quản lý cách ứng dụng lấy context LDAP. Với `LdapContextSource`, những giá trị nên đối chiếu với cấu hình **đang chạy** gồm:
+`ContextSource` manages how the application obtains an LDAP context. With `LdapContextSource`, the values to verify against the **running** configuration include:
 
-| Cấu hình | Ý nghĩa khi debug |
+| Setting | Meaning When Debugging |
 |---|---|
-| `url`/`urls` | Đúng hostname, cổng và môi trường LDAP; `ldap://`/`ldaps://` có đúng với server không. |
-| `base` | DN gốc tương đối cho thao tác qua `LdapTemplate`; sai base có thể gây `No such object`. |
-| `userDn` và thông tin bind | Tài khoản ứng dụng có xác thực thành công và có quyền tìm/đọc hay không. |
-| TLS/StartTLS và truststore | Kiểm tra xác thực chứng chỉ, hostname, CA tin cậy và chính sách TLS. |
-| Timeout, referral, pooling | Kết nối treo, referral chưa được xử lý hoặc context cũ có thể gây lỗi không ổn định. |
+| `url`/`urls` | Correct hostname, port, and LDAP environment; whether `ldap://`/`ldaps://` matches the server. |
+| `base` | Relative root DN for operations via `LdapTemplate`; a wrong base can cause `No such object`. |
+| `userDn` and bind credentials | Whether the application account authenticates successfully and has search/read permissions. |
+| TLS/StartTLS and truststore | Check certificate validation, hostname, trusted CAs, and TLS policy. |
+| Timeouts, referrals, pooling | Hung connections, unhandled referrals, or stale contexts can cause intermittent failures. |
 
-Ví dụ kiểm tra tối thiểu, dùng `ContextSource` thực sự được inject cho ứng dụng:
+Minimal verification example, using the actual `ContextSource` injected into the application:
 
 ```java
 import javax.naming.NamingException;
@@ -97,7 +97,7 @@ public final class LdapConnectionProbe {
     public void verifyConfiguredBase() throws NamingException {
         DirContext context = contextSource.getReadOnlyContext();
         try {
-            // Thử một thao tác LDAP thực để kiểm tra base có thể đọc.
+            // Attempt an actual LDAP operation to check whether the base is readable.
             context.getAttributes("", new String[] {"objectClass"});
         } finally {
             context.close();
@@ -106,19 +106,19 @@ public final class LdapConnectionProbe {
 }
 ```
 
-Phép thử này kiểm tra nhiều hơn việc Spring tạo bean thành công: nó buộc context thực hiện thao tác trên entry tương ứng với base đã cấu hình. Tuy nhiên, **không nên kết luận “kết nối hỏng” chỉ từ việc đọc base thất bại**. Nếu tài khoản không được phép xem entry base, phép đọc có thể bị từ chối dù network và bind đều đúng. Tách kết quả thành “không lấy được context”, “lấy được context nhưng không đọc được base” và “đọc được base”.
+This check verifies more than Spring creating the bean successfully: it forces the context to execute an operation on the entry corresponding to the configured base. However, **do not conclude "connection broken" solely from a failed base read**. If the account is not permitted to view the base entry, the read may be denied even though networking and bind succeeded. Separate outcomes into "cannot obtain context", "obtained context but cannot read base", and "base read succeeded".
 
-Phân tích lỗi theo thời điểm:
+Analyzing failures by when they occur:
 
-1. Không lấy được context: kiểm tra DNS, URL, cổng, firewall, TLS và bind; so sánh với client LDAP độc lập.
-2. Lấy được context nhưng thao tác `getAttributes` lỗi: kiểm tra base DN, ACL, trạng thái directory/referral và quyền đọc.
-3. Kết nối đôi khi thành công, đôi khi lỗi: đo timeout, server được chọn trong danh sách URLs, trạng thái network và pooling; tránh giả định mọi request dùng cùng server hoặc cùng context.
+1. Cannot obtain context: check DNS, URL, port, firewall, TLS, and bind; compare with a standalone LDAP client.
+2. Obtained context but `getAttributes` fails: check base DN, ACLs, directory/referral state, and read permissions.
+3. Connection sometimes succeeds, sometimes fails: measure timeouts, which server was picked from the URLs list, network state, and pooling; avoid assuming every request uses the same server or context.
 
-Thông báo như `AuthenticationException`, `CommunicationException`, lỗi bắt tay SSL hoặc `NameNotFoundException` có thể xuất hiện dưới dạng exception đã được Spring LDAP dịch/bao bọc. Đọc **loại exception và nguyên nhân gốc**, nhưng không đưa message có thể chứa credential, DN hay filter vào log công khai.
+Messages such as `AuthenticationException`, `CommunicationException`, SSL handshake errors, or `NameNotFoundException` may appear as exceptions translated/wrapped by Spring LDAP. Inspect the **exception type and root cause**, but do not put messages that could contain credentials, DNs, or filters into public logs.
 
-## 4. Kiểm tra `LdapTemplate`: search tối giản, chưa dùng mapper nghiệp vụ
+## 4. Checking `LdapTemplate`: Minimal Search Without Business Mapper
 
-Sau khi context có thể thực hiện thao tác phù hợp, kiểm tra **đúng truy vấn LDAP** với một mapper rất đơn giản. Mapper dưới đây chỉ trả `Boolean.TRUE` cho mỗi entry được server tìm thấy; nó không truy cập `uid`, `cn` hay tạo đối tượng nghiệp vụ.
+Once the context can execute an appropriate operation, test the **exact LDAP query** with a very simple mapper. The mapper below only returns `Boolean.TRUE` for each entry found by the server; it does not access `uid`, `cn`, or construct business objects.
 
 ```java
 import java.util.List;
@@ -150,17 +150,17 @@ public final class LdapSearchProbe {
 }
 ```
 
-Ở đây `uid` được đưa vào `LdapQueryBuilder` qua toán tử `is` để được escape như một **giá trị filter**. Phương thức `LdapQueryBuilder.searchScope(...)` nhận enum `SearchScope` (ví dụ `SearchScope.ONELEVEL`); overload `LdapTemplate.search(..., int searchScope, ...)` khác mới nhận hằng số `SearchControls.ONELEVEL_SCOPE` của JNDI. Đoạn code không in `uid` hoặc query ra log. Nếu trả về số phần tử lớn hơn 0, có bằng chứng rằng **base + scope + filter + quyền tìm kiếm** đã tìm được entry trong điều kiện của phép thử. Nếu vẫn trả về 0, mã ánh xạ thuộc tính nghiệp vụ **chưa phải điểm nghi vấn chính**, bởi mapper tối giản không phụ thuộc field nào.
+Here `uid` is passed to `LdapQueryBuilder` via the `is` operator so it is escaped as a **filter value**. The `LdapQueryBuilder.searchScope(...)` method takes the `SearchScope` enum (e.g., `SearchScope.ONELEVEL`); a different `LdapTemplate.search(..., int searchScope, ...)` overload takes JNDI's `SearchControls.ONELEVEL_SCOPE` constant. The code does not print `uid` or the query to logs. If it returns a count greater than 0, you have evidence that **base + scope + filter + search permission** found entries under the test conditions. If it still returns 0, the business attribute-mapping code is **not yet the primary suspect**, because the minimal mapper depends on no fields.
 
-Một số câu hỏi quan trọng trong lớp tìm kiếm:
+Important questions to check in the search layer:
 
-- **Base DN hiệu lực là gì?** Nếu `ContextSource.base` đã là `dc=example,dc=com`, thì `.base("ou=people")` tìm dưới `ou=people,dc=example,dc=com`. Đừng đặt trùng hậu tố DN đầy đủ trong tham số tương đối.
-- **Scope có đi đúng độ sâu?** `ONELEVEL_SCOPE` chỉ xét entry con trực tiếp; `uid=minh` ở dưới `ou=partners` cần `SUBTREE_SCOPE` hoặc đổi base sang `ou=partners,ou=people`.
-- **Filter có khớp dữ liệu và schema?** Tránh giả định mọi entry đều có `uid`; đối chiếu `objectClass` và thuộc tính thực trên server.
-- **Giới hạn có cắt kết quả?** Rà soát `SearchControls`/`LdapQuery` về size/time limit, attributes được yêu cầu và cách xử lý referral.
-- **Có lỗi quyền ở lúc search?** Bind được chưa chắc được phép tìm nhánh đó; ACL có thể làm kết quả rỗng hoặc trả lỗi tùy server.
+- **What is the effective base DN?** If `ContextSource.base` is already `dc=example,dc=com`, then `.base("ou=people")` searches under `ou=people,dc=example,dc=com`. Do not duplicate the full DN suffix in the relative parameter.
+- **Does the scope reach the right depth?** `ONELEVEL_SCOPE` only considers direct child entries; `uid=minh` under `ou=partners` requires `SUBTREE_SCOPE` or changing the base to `ou=partners,ou=people`.
+- **Does the filter match the data and schema?** Avoid assuming every entry has `uid`; verify `objectClass` and actual attributes on the server.
+- **Are limits truncating results?** Review `SearchControls`/`LdapQuery` for size/time limits, requested attributes, and referral handling.
+- **Is there a permission failure at search time?** Being able to bind does not guarantee permission to search that branch; ACLs can cause empty results or errors depending on the server.
 
-Để kiểm tra bên ngoài Spring trên **server kiểm thử**, dùng cùng bind identity và DN đầy đủ với `ldapsearch`:
+To test outside Spring against a **test server**, use the same bind identity and full DN with `ldapsearch`:
 
 ```bash
 ldapsearch -LLL -x \
@@ -170,13 +170,13 @@ ldapsearch -LLL -x \
   -s one "(uid=lan)" dn
 ```
 
-`-W` yêu cầu nhập mật khẩu riêng, tránh đặt secret vào câu lệnh; TLS cần xác thực chứng chỉ đúng. `-b` của `ldapsearch` ở ví dụ là **DN đầy đủ**, trong khi `.base("ou=people")` của Spring LDAP là đường dẫn tương đối với `ContextSource.base`.
+`-W` prompts for the password separately, avoiding putting secrets in the command line; TLS requires valid certificate verification. `-b` in `ldapsearch` in the example is the **full DN**, whereas `.base("ou=people")` in Spring LDAP is a path relative to `ContextSource.base`.
 
-Nếu `ldapsearch` tìm thấy Lan nhưng `LdapTemplate` trả 0, hãy đối chiếu từng yếu tố: endpoint thực tế, danh tính bind, base hiệu lực, filter, scope, alias/referral, giới hạn, quyền truy cập và chính sách TLS. Đừng kết luận mapper sai khi query tối giản vẫn không thấy entry.
+If `ldapsearch` finds Lan while `LdapTemplate` returns 0, compare each factor one by one: actual endpoint, bind identity, effective base, filter, scope, aliases/referrals, limits, access permissions, and TLS policy. Do not conclude the mapper is broken when the minimal query still finds no entries.
 
-## 5. Kiểm tra `AttributesMapper`: entry đã tìm thấy nhưng DTO sai
+## 5. Checking `AttributesMapper`: Entry Found, Wrong DTO
 
-Khi phép search tối giản tìm thấy entry mà ứng dụng lại lỗi hoặc trả dữ liệu sai, đưa **mapper nghiệp vụ** vào phép kiểm tra. Mapper chỉ nhìn thấy các thuộc tính mà server cho phép trả về và client đã yêu cầu; `attrs.get("cn")` có thể là `null` ngay cả khi entry tồn tại.
+When the minimal search finds entries but the application throws an error or returns wrong data, bring the **business mapper** into the check. A mapper only sees the attributes that the server allows to be returned and the client requested; `attrs.get("cn")` can be `null` even when the entry exists.
 
 ```java
 import java.util.List;
@@ -226,59 +226,59 @@ public final class PersonReader {
 }
 ```
 
-Mẫu này yêu cầu Java hỗ trợ `record` (Java 16+). Tùy ứng dụng có thể thay `record` bằng POJO. Những điểm dễ gây lỗi:
+This snippet requires a Java version supporting `record` (Java 16+). Depending on the application, you can replace `record` with a POJO. Common failure points:
 
-| Triệu chứng mapping | Giả thuyết cần kiểm tra |
+| Mapping Symptom | Hypothesis to Test |
 |---|---|
-| `attrs.get("cn") == null` | Entry không có `cn`, ACL ẩn thuộc tính, hoặc `returningAttributes` đã loại `cn`. |
-| `get()` trả giá trị ngoài dự kiến | Thuộc tính đa giá trị; thứ tự và ý nghĩa “giá trị đầu tiên” không luôn ổn định. |
-| `ClassCastException` | Thuộc tính là kiểu binary/collection khác kỳ vọng, mapper ép kiểu sai. |
-| Java field bị `null` dù LDAP đã có dữ liệu | Tên thuộc tính trong mapper sai hoặc ODM mapping không tương ứng schema. |
-| Mapper ném exception nhưng phép search tối giản có kết quả | Lỗi nằm ở xử lý entry/attributes hoặc giả định DTO; kiểm tra stack trace trong môi trường kiểm thử. |
-| Search trả danh sách đúng nhưng service trả rỗng | Có thể có `stream().filter(...)`, phân trang hoặc điều kiện nghiệp vụ sau mapper. |
+| `attrs.get("cn") == null` | The entry lacks `cn`, an ACL hides the attribute, or `returningAttributes` excluded `cn`. |
+| `get()` returns an unexpected value | Multi-valued attribute; the order and meaning of "the first value" are not always stable. |
+| `ClassCastException` | The attribute is binary/a different collection type than expected, and the mapper casts it incorrectly. |
+| Java field is `null` even though LDAP has data | Attribute name in the mapper is wrong or ODM mapping does not match the schema. |
+| Mapper throws an exception while minimal search finds results | Bug is in entry/attribute handling or DTO assumptions; inspect the stack trace in a test environment. |
+| Search returns the right list, yet service returns empty | There may be `stream().filter(...)`, pagination, or post-mapper business conditions. |
 
-**Phải so sánh cùng một truy vấn.** Nếu phiên bản dùng mapper nghiệp vụ yêu cầu tập thuộc tính khác với phiên bản tối giản, sự khác biệt có thể đến từ `returningAttributes` hoặc ACL chứ chưa hẳn do code mapper. Thử yêu cầu đúng các field nghiệp vụ (`uid`, `cn`) rồi dùng mapper chỉ trả `true`; nếu tìm thấy entry nhưng `cn` vắng mặt, hãy kiểm tra schema và quyền đọc trước khi kết luận bug Java.
+**You must compare the exact same query.** If the version using the business mapper requests a different set of attributes than the minimal version, the difference could come from `returningAttributes` or ACLs rather than mapper code. Try requesting the exact business fields (`uid`, `cn`) with a mapper that only returns `true`; if the entry is found yet `cn` is absent, check the schema and read permissions before concluding there is a Java bug.
 
-Đối với `ContextMapper` hoặc **ODM**, cũng phải tách bước nhận entry và bước tạo entity. `ContextMapper` có thể truy cập ngữ cảnh và DN của entry; ODM còn có quy tắc annotation (như `@Entry`, `@Attribute`, `@Id`), constructor và kiểu dữ liệu. Khi ODM không tạo được entity, hãy kiểm tra tên thuộc tính, objectClass phù hợp, annotation và cách biểu diễn DN. Không thay kết nối hay filter nếu bước tìm entry thấp hơn đã thành công với cùng tham số.
+For `ContextMapper` or **ODM**, also separate the entry retrieval step from the entity construction step. `ContextMapper` can access the entry's context and DN; ODM also involves annotation rules (such as `@Entry`, `@Attribute`, `@Id`), constructors, and data types. When ODM fails to create an entity, inspect attribute names, matching objectClass, annotations, and DN representation. Do not change connection settings or filters if the lower-level entry search already succeeded with the same parameters.
 
-## 6. Đọc mã lỗi để giảm số giả thuyết
+## 6. Reading Error Codes to Narrow Hypotheses
 
-| Lỗi/biểu hiện | Vùng nghi vấn đầu tiên | Hành động ưu tiên |
+| Error / Symptom | First Suspect Area | Priority Action |
 |---|---|---|
-| Không kết nối/SSL handshake/timeout | `ContextSource`, network, TLS, server | Thử thao tác LDAP tối thiểu và kiểm tra chứng chỉ, URL, timeout. |
-| LDAP **49** — `invalidCredentials` | Xác thực/bind | Kiểm tra bind DN và cơ chế cung cấp secret; không log mật khẩu. |
-| LDAP **32** — `noSuchObject` | Base DN hoặc entry không tồn tại/không nhìn thấy | Tính lại base hiệu lực; thử base-scope trên nhánh đúng bằng tài khoản phù hợp. |
-| LDAP **87** — `filterError` | Cú pháp filter hoặc tạo query | Dùng `LdapQueryBuilder`, thử filter hằng số trên dữ liệu giả. |
-| LDAP **50** — `insufficientAccessRights` | Quyền của bind identity | Kiểm tra ACL và quyền đọc; không khắc phục bằng cách mở rộng scope. |
-| LDAP **3/4** — time/size limit exceeded | `LdapTemplate`, server controls, tập kết quả | Giảm phạm vi, xem limit và cách xử lý kết quả từng phần. |
-| `PartialResultException` | Referral hoặc kết quả không đầy đủ | So sánh referral handling và cấu hình server giữa hai client. |
-| Query tối giản có kết quả, mapper ném `NullPointerException` | `AttributesMapper`/`ContextMapper`/ODM | Xem tên/kiểu/mức truy cập của thuộc tính thực nhận. |
-| Query có kết quả, mapper đúng, service rỗng | Logic sau mapper | Kiểm tra post-filter và nghiệp vụ của caller. |
+| Cannot connect / SSL handshake / timeout | `ContextSource`, network, TLS, server | Try a minimal LDAP operation and inspect certificates, URL, and timeouts. |
+| LDAP **49** — `invalidCredentials` | Authentication / bind | Verify bind DN and secret provisioning mechanism; do not log passwords. |
+| LDAP **32** — `noSuchObject` | Base DN or entry does not exist / is not visible | Recompute effective base; test base-scope on the right branch with an appropriate account. |
+| LDAP **87** — `filterError` | Filter syntax or query construction | Use `LdapQueryBuilder`; test constant filters on synthetic data. |
+| LDAP **50** — `insufficientAccessRights` | Permissions of the bind identity | Check ACLs and read permissions; do not work around it by widening scope. |
+| LDAP **3/4** — time/size limit exceeded | `LdapTemplate`, server controls, result set | Narrow scope, inspect limits, and review partial result handling. |
+| `PartialResultException` | Referrals or incomplete results | Compare referral handling and server configuration between the two clients. |
+| Minimal query succeeds, mapper throws `NullPointerException` | `AttributesMapper`/`ContextMapper`/ODM | Check name/type/accessibility of the attributes actually received. |
+| Query succeeds, mapper is right, service returns empty | Post-mapper logic | Inspect caller post-filters and business logic. |
 
-Spring LDAP có thể chuyển các exception của JNDI thành exception runtime của chính thư viện; một vài trường hợp còn được bọc lại bởi lớp service. Dùng **cause chain** để định vị nguồn gốc, nhưng không dựa hoàn toàn vào chuỗi thông báo hoặc suy luận rằng một mã LDAP duy nhất chỉ có một nguyên nhân.
+Spring LDAP may translate JNDI exceptions into its own runtime exceptions; in some cases they are also wrapped by the service layer. Use the **cause chain** to locate the source, rather than relying solely on message strings or assuming a single LDAP result code has only one cause.
 
-## 7. Ví dụ điều tra một lỗi thực tế
+## 7. Walkthrough of Investigating a Real Bug
 
-**Tình huống:** API trả HTTP 404 khi tìm `uid=minh`. Cấu hình `ContextSource.base` là `dc=example,dc=com`, search base là `ou=people` và scope là `SearchScope.ONELEVEL`.
+**Scenario:** An API returns HTTP 404 when looking up `uid=minh`. `ContextSource.base` is `dc=example,dc=com`, search base is `ou=people`, and scope is `SearchScope.ONELEVEL`.
 
-1. Kiểm tra `getReadOnlyContext()` và đọc một thuộc tính của base: thành công với service account. Khả năng lỗi kết nối/bind cho phép thử này được loại trừ.
-2. Chạy search tối giản với `SearchScope.ONELEVEL`: nhận `0`. Mapper ứng dụng chưa được gọi nên không phải nguyên nhân trực tiếp của phép thử.
-3. Giữ nguyên bind/filter/base, đổi sang `SearchScope.SUBTREE` trên nhánh thử nghiệm: nhận `1`. Entry `uid=minh` nằm sâu dưới `ou=partners`.
-4. Chạy mapper nghiệp vụ với `SearchScope.SUBTREE`: nhận đối tượng nhưng `displayName` sai. Kiểm tra `cn` được trả về và quy tắc chọn giá trị của thuộc tính đa giá trị.
-5. Giữ scope đúng nghiệp vụ và sửa mapper cho `cn`. Kiểm tra lại từng bước để tách hai lỗi độc lập: **scope quá hẹp** và **mapping thuộc tính không phù hợp**.
+1. Check `getReadOnlyContext()` and read an attribute of the base: succeeds with the service account. Connection/bind failure for this check is ruled out.
+2. Run the minimal search with `SearchScope.ONELEVEL`: returns `0`. The application mapper has not been invoked yet, so it is not the direct cause of this failure.
+3. Keep bind/filter/base unchanged, switch to `SearchScope.SUBTREE` on a test branch: returns `1`. The `uid=minh` entry resides deeper under `ou=partners`.
+4. Run the business mapper with `SearchScope.SUBTREE`: returns an object, but `displayName` is wrong. Inspect the returned `cn` values and the selection rule for multi-valued attributes.
+5. Keep the scope matching business requirements and fix the mapper for `cn`. Re-test step by step to separate the two independent bugs: **scope too narrow** and **unsuitable attribute mapping**.
 
-Trong trường hợp khác, nếu ngay bước 1 báo lỗi TLS, tập trung điều tra truststore, hostname, CA và endpoint trước. Không có lý do sửa mapper khi chưa thiết lập được thao tác directory.
+In another case, if step 1 immediately reports a TLS error, focus on investigating the truststore, hostname, CA, and endpoint first. There is no reason to edit a mapper before directory operations can be established.
 
-## 8. Kiểm thử theo từng lớp để lỗi dễ tái hiện
+## 8. Layer-by-Layer Testing for Reproducible Bugs
 
-| Mức kiểm thử | Dữ liệu | Cần chứng minh |
+| Test Level | Data | What Must Be Proven |
 |---|---|---|
-| **Unit test mapper** | `BasicAttributes`/`BasicAttribute` tạo trong bộ nhớ | Mapper xử lý field thiếu, field đa giá trị và kiểu dữ liệu không đúng như thế nào. |
-| **Integration test LDAP** | Directory thử nghiệm chứa cây DN và entry cố định | `ContextSource` bind được; `LdapTemplate` tìm đúng base/filter/scope; mapper nhận đúng thuộc tính. |
-| **Kiểm thử cấu hình môi trường** | Endpoint và secret được cấp theo chính sách | TLS/StartTLS, referral, timeout và ACL hoạt động đúng với service account thực. |
-| **Kiểm thử service** | Response đã biết từ tầng LDAP (hoặc test double) | Không có lọc/ngắt kết quả ngoài ý muốn sau mapper. |
+| **Mapper unit test** | In-memory `BasicAttributes`/`BasicAttribute` | How the mapper handles missing fields, multi-valued fields, and unexpected data types. |
+| **LDAP integration test** | Test directory containing a fixed DN tree and entries | `ContextSource` can bind; `LdapTemplate` searches the right base/filter/scope; mapper receives the expected attributes. |
+| **Environment config test** | Endpoints and secrets provisioned per policy | TLS/StartTLS, referrals, timeouts, and ACLs work properly with the real service account. |
+| **Service test** | Known response from the LDAP layer (or test double) | No unintended post-mapper filtering or truncation occurs. |
 
-Ví dụ unit test cho trường hợp thiếu `cn` có thể tách khỏi LDAP server hoàn toàn bằng cách gọi trực tiếp hàm ánh xạ nhận `Attributes`:
+For example, a unit test for the missing `cn` case can be completely decoupled from an LDAP server by calling the mapping function that takes `Attributes` directly:
 
 ```java
 import javax.naming.directory.Attributes;
@@ -287,24 +287,24 @@ import javax.naming.directory.BasicAttributes;
 
 Attributes attrs = new BasicAttributes(true);
 attrs.put(new BasicAttribute("uid", "lan"));
-// Không thêm cn: phép thử phải kích hoạt nhánh thiếu thuộc tính.
+// Omit cn: the test should trigger the missing-attribute branch.
 
-// Có thể đưa hàm mapPerson sang một mapper riêng để unit test trực tiếp.
-// Tránh kiểm thử tình huống này bằng cách thay credential hoặc gọi server thật.
+// mapPerson can be extracted into a dedicated mapper class for direct unit testing.
+// Avoid testing this scenario by changing credentials or calling a live server.
 ```
 
-Đối với dữ liệu thật, hạn chế log DN, filter, thuộc tính LDAP và message lỗi nguyên vẹn. Ghi mã bước (`context-probe`, `search-probe`, `mapper`), kết quả và trace ID giúp quan sát đủ mà vẫn giữ dữ liệu nhạy cảm trong luồng xử lý được cấp phép.
+With real data, restrict logging of DNs, filters, LDAP attributes, and verbatim error messages. Recording a step code (`context-probe`, `search-probe`, `mapper`), outcome, and trace ID gives enough observability while keeping sensitive data inside authorized processing paths.
 
-## 9. Bài thực hành tự kiểm tra
+## 9. Self-Check Exercise
 
-Trên một LDAP server kiểm thử có cây thư mục giả định ở đầu bài, thực hiện các phép thử sau:
+On a test LDAP server with the hypothetical directory tree from the beginning of the lesson, perform the following experiments:
 
-1. **Sai endpoint:** chuyển endpoint trong cấu hình kiểm thử sang một cổng không có LDAP server. Xác định lỗi nào xảy ra trước khi search/mapper được gọi.
-2. **Sai search scope:** tìm `uid=minh` với `SearchScope.ONELEVEL` tại `ou=people`, sau đó với `SearchScope.SUBTREE`. Giải thích vì sao count thay đổi.
-3. **Thiếu thuộc tính:** bỏ `cn` khỏi danh sách thuộc tính yêu cầu hoặc dùng một entry kiểm thử không có field tùy chọn. So sánh mapper `Boolean.TRUE` với mapper nghiệp vụ cần `cn`.
-4. **Sai base:** với `ContextSource.base = dc=example,dc=com`, vô tình cung cấp `ou=people,dc=example,dc=com` làm base tương đối. Tính DN hiệu lực và xác định phép kiểm tra nào bộc lộ lỗi.
-5. **Lỗi sau mapper:** để mapper trả đúng một DTO nhưng service lọc mất DTO. Ghi rõ bằng chứng giúp phân biệt service với LDAP.
+1. **Wrong endpoint:** change the endpoint in the test configuration to a port with no LDAP server. Identify which error occurs before search/mapper is called.
+2. **Wrong search scope:** search for `uid=minh` with `SearchScope.ONELEVEL` at `ou=people`, then with `SearchScope.SUBTREE`. Explain why the count changes.
+3. **Missing attribute:** remove `cn` from the requested attributes list or use a test entry without the optional field. Compare the `Boolean.TRUE` mapper with the business mapper requiring `cn`.
+4. **Wrong base:** with `ContextSource.base = dc=example,dc=com`, accidentally pass `ou=people,dc=example,dc=com` as the relative base. Compute the effective DN and identify which check reveals the error.
+5. **Post-mapper bug:** let the mapper return a valid DTO, but have the service filter it out. Record the evidence that distinguishes the service layer from LDAP.
 
-Với mỗi tình huống, ghi lại **thao tác thấp nhất thành công**, **thao tác đầu tiên thất bại**, **tham số khác biệt** và **cách khắc phục tối thiểu**. Đây là cách hiệu quả để khoanh vùng lỗi Spring LDAP mà không thay nhiều lớp cùng lúc.
+For each scenario, record the **lowest operation that succeeds**, the **first operation that fails**, the **differing parameter**, and the **minimal fix**. This is an effective way to isolate Spring LDAP bugs without changing multiple layers at once.
 
-> **Ghi nhớ:** xác minh `ContextSource` bằng thao tác directory tối thiểu; xác minh `LdapTemplate` bằng search với mapper không phụ thuộc thuộc tính; sau đó mới đưa `AttributesMapper`, `ContextMapper` hoặc ODM vào kiểm tra. Dùng cùng dữ liệu, danh tính và tham số qua các phép thử để kết luận lớp nào thực sự gây lỗi.
+> **Takeaway:** verify `ContextSource` with a minimal directory operation; verify `LdapTemplate` with a search using an attribute-independent mapper; only then test `AttributesMapper`, `ContextMapper`, or ODM. Hold data, identity, and parameters constant across checks to conclude which layer actually caused the failure.

@@ -1,45 +1,45 @@
 # Resubmission
 
-*Gửi lại các event publication chưa hoàn tất trong Spring Modulith*
+*Resubmitting incomplete event publications in Spring Modulith*
 
-Trong một ứng dụng chia thành nhiều module, publisher thường phát application event trong transaction nghiệp vụ, còn listener xử lý sau khi transaction đó commit. Cách tổ chức này giúp module phát sự kiện không phải gọi trực tiếp module nhận. Tuy vậy, listener vẫn có thể thất bại vì dịch vụ bên ngoài tạm ngừng, kết nối cơ sở dữ liệu bị gián đoạn hoặc tiến trình ứng dụng dừng giữa chừng.
+In an application split into multiple modules, a publisher typically emits an application event inside a business transaction, while a listener processes it after that transaction commits. This structure avoids the publishing module calling the receiving module directly. However, a listener can still fail because an external service is temporarily down, a database connection drops, or the application process stops mid-flight.
 
-Spring Modulith cung cấp **event publication registry** để theo dõi việc giao từng event đến từng transactional listener. Khi một publication chưa được đánh dấu hoàn tất, ứng dụng có thể **resubmit** publication đó để listener xử lý lại. Cơ chế này giúp khôi phục việc giao sự kiện đáng tin cậy sau lỗi, nhưng mỗi lần gửi lại vẫn có thể chạy listener nhiều hơn một lần. Vì vậy, listener phải được thiết kế idempotent và quy trình retry cần có giới hạn, quan sát được.
+Spring Modulith provides the **event publication registry** to track the delivery of each event to each transactional listener. When a publication has not been marked completed, the application can **resubmit** that publication so the listener processes it again. This mechanism helps recover reliable event delivery after failures, though each resubmission can still run the listener more than once. Therefore, listeners must be designed to be idempotent, and the retry workflow must be bounded and observable.
 
-## 1. Phân biệt event chưa được phát và publication chưa hoàn tất
+## 1. Distinguishing unpublished events from incomplete publications
 
-Hai tình huống này cần cách xử lý khác nhau:
+These two situations require different handling:
 
-| Tình huống | Điều đã xảy ra | Cách xử lý phù hợp |
+| Situation | What happened | Appropriate handling |
 |---|---|---|
-| Transaction của publisher rollback | Thay đổi nghiệp vụ và việc phát event chưa commit | Điều tra transaction gốc; không có publication đã commit để resubmit |
-| Event đã commit, listener xử lý thất bại | Registry còn publication chưa hoàn tất cho listener đó | Khắc phục nguyên nhân rồi resubmit publication |
-| Listener đã xử lý xong nhưng ứng dụng dừng trước khi ghi nhận hoàn tất | Tác động nghiệp vụ có thể đã xảy ra, trạng thái publication vẫn chưa hoàn tất | Resubmit an toàn nhờ idempotency và khóa chống trùng |
-| Payload không còn tương thích hoặc dữ liệu event bị lỗi | Listener không thể xử lý event ngay cả khi được gọi lại | Sửa tương thích dữ liệu hoặc xử lý thủ công theo quy trình nghiệp vụ |
+| Publisher transaction rolled back | Business changes and event publication did not commit | Investigate the origin transaction; there is no committed publication to resubmit |
+| Event committed, listener failed | Registry still holds an incomplete publication for that listener | Fix the cause, then resubmit the publication |
+| Listener finished, but app stopped before recording completion | Business effect may have occurred; publication state remains incomplete | Resubmit safely using idempotency and deduplication keys |
+| Payload no longer compatible or event data invalid | Listener cannot process the event even when called again | Fix data compatibility or handle manually per business workflow |
 
-Resubmission chỉ giải quyết việc giao lại một publication đã được registry ghi nhận. Nó không tạo lại event đã mất trước commit, không rollback transaction publisher và cũng không tự sửa dữ liệu nghiệp vụ sai.
+Resubmission only addresses redelivering a publication already recorded by the registry. It does not recreate events lost prior to commit, roll back the publisher transaction, or automatically fix invalid business data.
 
-## 2. Registry theo dõi từng listener như thế nào?
+## 2. How does the registry track each listener?
 
-Với transactional event listener được Spring Modulith quản lý, registry ghi nhận publication cho từng listener nhận event. Một event có ba listener có thể tạo ra ba publication riêng. Do đó, hai listener hoàn tất và một listener thất bại sẽ có trạng thái riêng; khi khôi phục, chỉ publication chưa hoàn tất cần được gửi lại.
+For transactional event listeners managed by Spring Modulith, the registry records one publication per listener receiving the event. An event with three listeners can create three separate publications. Thus, two succeeding listeners and one failing listener have independent states; during recovery, only the incomplete publication needs to be resubmitted.
 
-Luồng xử lý thường diễn ra như sau:
+The typical flow proceeds as follows:
 
-1. Publisher phát event trong transaction nghiệp vụ.
-2. Registry ghi nhận publication cho các transactional listener liên quan trong cùng ranh giới transaction.
-3. Khi transaction commit, listener được gọi theo cấu hình của nó. `@ApplicationModuleListener` là lựa chọn thường dùng trong Spring Modulith cho listener chạy bất đồng bộ và trong transaction riêng sau commit.
-4. Khi listener xử lý thành công, registry đánh dấu publication tương ứng đã hoàn tất.
-5. Nếu listener ném exception hoặc tiến trình dừng trước khi trạng thái hoàn tất được lưu, publication vẫn được xem là chưa hoàn tất và có thể được tìm để resubmit.
+1. The publisher emits an event inside a business transaction.
+2. The registry records publications for the associated transactional listeners within the same transaction boundary.
+3. Once the transaction commits, each listener is invoked according to its configuration. `@ApplicationModuleListener` is a common choice in Spring Modulith for listeners running asynchronously in a separate transaction after commit.
+4. When a listener completes successfully, the registry marks the corresponding publication completed.
+5. If a listener throws an exception or the process stops before completion state is persisted, the publication remains incomplete and can be queried for resubmission.
 
-Trạng thái hoàn tất gắn với từng cặp event và listener, không phải một cờ duy nhất cho toàn bộ event. Điều này cho phép khôi phục một nhánh giao sự kiện bị lỗi mà không cần phát lại các nhánh đã hoàn thành.
+Completion state is bound to each event-and-listener pair, rather than a single flag for the whole event. This enables recovering a failed event-delivery branch without replaying branches that already succeeded.
 
-Ví dụ, module đơn hàng phát `OrderPlaced`. Module kho xử lý thành công, nhưng module thông báo gặp lỗi kết nối email. Registry có thể giữ publication của listener thông báo ở trạng thái chưa hoàn tất. Sau khi dịch vụ email hoạt động lại, ứng dụng resubmit publication đó; listener kho không cần chạy lại chỉ vì listener thông báo đã thất bại.
+For example, the order module emits `OrderPlaced`. The inventory module processes it successfully, while the notification module hits an email connection error. The registry keeps the notification listener's publication in an incomplete state. After the email service comes back online, the application resubmits that publication; the inventory listener does not need to run again just because the notification listener failed.
 
-## 3. Resubmit publication bằng Spring Modulith
+## 3. Resubmitting publications with Spring Modulith
 
-Spring Modulith cung cấp `IncompleteEventPublications` để tìm và resubmit các publication chưa hoàn tất. Có thể giới hạn việc gửi lại theo loại event hoặc điều kiện phù hợp với quy trình vận hành.
+Spring Modulith provides `IncompleteEventPublications` to find and resubmit incomplete publications. Resubmission can be scoped by event type or criteria appropriate to operational procedures.
 
-Giả sử ứng dụng có event bất biến sau:
+Suppose the application has the following immutable event:
 
 ```java
 import java.time.Instant;
@@ -52,7 +52,7 @@ public record PaymentCaptured(
 ) {}
 ```
 
-Listener xử lý event có thể được khai báo như sau:
+The listener handling the event can be declared as follows:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -74,7 +74,7 @@ class PaymentProjectionListener {
 }
 ```
 
-Một thành phần phục hồi có thể gửi lại các publication của `PaymentCaptured`:
+A recovery component can resubmit publications of `PaymentCaptured`:
 
 ```java
 import org.springframework.modulith.events.IncompleteEventPublications;
@@ -98,34 +98,34 @@ class PaymentPublicationRecovery {
 }
 ```
 
-Đoạn mã minh họa cách chọn publication theo loại event. Trong ứng dụng thực tế, chỉ gọi thao tác này sau khi đã kiểm tra nguyên nhân lỗi và xác định phạm vi cần khôi phục. API cụ thể và cấu hình lưu publication phụ thuộc phiên bản Spring Modulith cùng module lưu trữ mà ứng dụng sử dụng; hãy đối chiếu dependency đang triển khai trước khi tích hợp.
+This snippet illustrates selecting publications by event type. In a real application, invoke this operation only after checking the root cause and confirming the scope needing recovery. Exact APIs and publication persistence configuration depend on the Spring Modulith version and storage module in use; verify against your deployed dependencies before integrating.
 
-Không nên tạo một event mới bằng cách gọi publisher lần nữa chỉ để thay thế resubmission. Event mới có danh tính và vòng đời publication mới, có thể kích hoạt tất cả listener và tạo tác động nghiệp vụ trùng lặp. Resubmit sử dụng publication chưa hoàn tất mà registry đã theo dõi.
+Do not create a new event by calling the publisher again just to replace resubmission. A new event gets a new identity and publication lifecycle, which can trigger all listeners and produce duplicate business effects. Resubmission uses the incomplete publication already tracked by the registry.
 
-## 4. Thiết kế retry có kiểm soát
+## 4. Designing controlled retries
 
-Registry cung cấp dữ liệu về publication chưa hoàn tất và cơ chế gửi lại. Chính sách retry của ứng dụng cần quyết định thời điểm, số lần, phạm vi và cách xử lý lỗi kéo dài.
+The registry supplies data on incomplete publications and the resubmission mechanism. The application's retry policy must determine timing, attempt limits, scope, and how to handle persistent errors.
 
-**Phân loại lỗi trước khi retry.** Timeout, lỗi mạng hoặc dịch vụ phụ thuộc tạm ngừng thường có thể thử lại. Event không hợp lệ, vi phạm quy tắc nghiệp vụ hoặc payload không tương thích cần được điều tra và sửa nguyên nhân trước. Gửi lại liên tục một event lỗi vĩnh viễn chỉ làm tăng tải và gây nhiễu log.
+**Classify errors before retrying.** Timeouts, network errors, or temporarily unavailable dependencies are usually retryable. Invalid events, business rule violations, or incompatible payloads need investigation and fixing of the root cause first. Repeatedly resubmitting a permanently failing event only adds load and log noise.
 
-**Dùng backoff và giới hạn lần thử.** Với lỗi tạm thời, có thể tăng dần khoảng chờ giữa các lần thử, thêm jitter để nhiều instance không đồng loạt gọi lại dịch vụ, và đặt giới hạn số lần tự động. Khi vượt giới hạn, giữ publication để người vận hành điều tra và quyết định bước tiếp theo. Registry không thay thế chính sách phân loại lỗi, backoff hay quy trình xử lý thủ công của ứng dụng.
+**Use backoff and attempt limits.** For transient errors, progressively increase wait times between attempts, add jitter so multiple instances do not call a service back in unison, and cap automatic attempts. When the limit is exceeded, retain the publication so operators can investigate and decide the next step. The registry does not replace the application's error classification, backoff policy, or manual handling workflow.
 
-**Chọn đúng phạm vi.** Lọc theo loại event, listener hoặc điều kiện nghiệp vụ cần thiết; xử lý theo batch nếu số lượng lớn. Tránh resubmit toàn bộ publication chưa hoàn tất trong một thao tác không giới hạn. Với nhiều instance ứng dụng, cần phối hợp lịch retry hoặc cơ chế khóa phù hợp để tránh nhiều instance cùng khởi chạy một đợt phục hồi.
+**Choose the right scope.** Filter by event type, listener, or necessary business criteria; process in batches if volumes are large. Avoid resubmitting all incomplete publications in a single unbounded operation. With multiple application instances, coordinate retry schedules or locking mechanisms to avoid multiple instances triggering the same recovery batch simultaneously.
 
-**Giữ exception có ý nghĩa.** Nếu listener bắt exception rồi bỏ qua, framework có thể xem lần gọi đó là thành công và publication được đánh dấu hoàn tất. Chỉ bắt lỗi khi listener thực sự xử lý được hoặc chuyển lỗi sang một trạng thái được theo dõi rõ ràng; nếu chưa xử lý được, hãy để lỗi truyền ra theo cơ chế transaction của listener.
+**Keep exceptions meaningful.** If a listener catches an exception and swallows it, the framework may treat that invocation as successful and mark the publication completed. Only catch an error when the listener truly handles it or transitions it to an explicitly tracked state; if it cannot be handled, let the error propagate according to the listener's transaction semantics.
 
-## 5. Idempotency bảo vệ tác động nghiệp vụ
+## 5. Idempotency protects business effects
 
-Resubmission có ngữ nghĩa giao ít nhất một lần trong các tình huống lỗi. Ví dụ, listener đã gọi dịch vụ thanh toán thành công nhưng tiến trình dừng trước khi registry lưu trạng thái hoàn tất. Lần resubmit tiếp theo có thể gọi listener lần nữa. Vì vậy, không được giả định rằng một event chỉ được xử lý đúng một lần.
+Resubmission has at-least-once delivery semantics under failure scenarios. For instance, a listener may call a payment service successfully, yet the process stops before the registry saves completion state. The subsequent resubmission may invoke the listener again. Therefore, never assume an event is processed strictly once.
 
-Một listener idempotent cho cùng kết quả khi nhận lại cùng một event. Có thể triển khai bằng các cách sau:
+An idempotent listener produces the same outcome when receiving the same event again. This can be implemented in the following ways:
 
-- Dùng `eventId` ổn định làm khóa idempotency; lưu dấu event đã áp dụng với ràng buộc unique trong cùng transaction cập nhật dữ liệu nghiệp vụ.
-- Với thao tác cập nhật trạng thái, kiểm tra trạng thái hiện tại và chỉ chuyển trạng thái khi điều kiện hợp lệ.
-- Khi gọi hệ thống bên ngoài, truyền `eventId` làm idempotency key nếu API đích hỗ trợ. Nếu không hỗ trợ, cần thiết kế bảng ghi nhận yêu cầu hoặc quy trình đối soát phù hợp.
-- Tránh tạo side effect không thể đảo ngược trước khi xác định cách xử lý trường hợp listener chạy lại.
+- Use a stable `eventId` as an idempotency key; persist the applied-event marker with a unique constraint inside the same transaction as business data updates.
+- For status updates, inspect current state and transition only when conditions are valid.
+- When calling external systems, pass `eventId` as an idempotency key if the target API supports it. If not, design a request log table or an appropriate reconciliation workflow.
+- Avoid creating irreversible side effects before deciding how to handle listener re-execution.
 
-Ví dụ, thao tác áp dụng projection có thể kiểm tra event đã được ghi nhận:
+For example, a projection update operation can check whether the event has already been recorded:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -141,39 +141,39 @@ public void apply(PaymentCaptured event) {
 }
 ```
 
-Việc cập nhật projection và lưu `ProcessedEvent` phải nằm trong cùng transaction để tránh tình huống một thao tác đã commit nhưng dấu chống trùng chưa được lưu, hoặc ngược lại. Với side effect ở hệ thống bên ngoài, transaction cơ sở dữ liệu cục bộ không thể bảo đảm tính nguyên tử; hãy dùng idempotency key, API có khả năng tra cứu kết quả hoặc quy trình đối soát.
+Updating the projection and saving `ProcessedEvent` must happen within the same transaction to prevent committing one change without saving the deduplication marker, or vice versa. For side effects in external systems, a local database transaction cannot guarantee atomicity; use idempotency keys, result-lookup APIs, or reconciliation workflows.
 
-## 6. Quan sát và quy trình vận hành
+## 6. Observability and operational procedures
 
-Một quy trình phục hồi đáng tin cậy cần cho người vận hành biết publication nào đang chờ, chờ bao lâu và listener nào gặp lỗi. Tối thiểu nên theo dõi:
+A reliable recovery process must show operators which publications are waiting, how long they have waited, and which listeners are failing. At a minimum, monitor:
 
-- Số publication chưa hoàn tất, phân nhóm theo loại event và listener.
-- Tuổi của publication chưa hoàn tất lâu nhất và số lượng vượt ngưỡng thời gian xử lý.
-- Số lần resubmit, tỷ lệ hoàn tất sau retry và các lỗi lặp lại.
-- Nguyên nhân lỗi gần nhất, mã tương quan và event ID; tránh ghi payload chứa dữ liệu nhạy cảm vào log.
+- Number of incomplete publications, grouped by event type and listener.
+- Age of the oldest incomplete publication and count exceeding processing time thresholds.
+- Resubmission counts, post-retry completion rate, and recurring errors.
+- Most recent error cause, correlation ID, and event ID; avoid logging payloads containing sensitive data.
 
-Khi xử lý sự cố, người vận hành nên xác định listener và event bị ảnh hưởng, đọc nguyên nhân lỗi, khôi phục dependency hoặc sửa dữ liệu cần thiết, xác nhận listener có thể chạy lặp an toàn, rồi resubmit một phạm vi nhỏ. Sau đó kiểm tra trạng thái publication và kết quả nghiệp vụ ở module nhận. Nếu vẫn thất bại, dừng retry tự động theo chính sách và chuyển sang xử lý thủ công.
+When troubleshooting an incident, operators should identify the affected listener and event, read the error cause, restore the dependency or fix required data, verify that the listener can re-run safely, and then resubmit a narrow scope. Afterward, inspect publication state and business results in the receiving module. If failures persist, halt automatic retries per policy and move to manual handling.
 
-Không xóa publication chưa hoàn tất chỉ để làm sạch màn hình giám sát. Xóa dấu vết có thể khiến ứng dụng mất khả năng phục hồi hoặc đối soát. Chỉ dọn publication theo chính sách lưu trữ đã xác định, sau khi kết quả nghiệp vụ và yêu cầu kiểm toán cho phép.
+Do not delete incomplete publications just to clear a monitoring screen. Deleting records can cause the application to lose recovery or reconciliation capability. Only clean up publications according to an established retention policy, once business outcomes and audit requirements permit.
 
-## 7. Kiểm thử resubmission
+## 7. Testing resubmission
 
-Kiểm thử nên xác nhận cả trạng thái registry lẫn tác động nghiệp vụ. Với cơ sở dữ liệu kiểm thử tương thích với cấu hình lưu publication của ứng dụng, có thể xây dựng các tình huống sau:
+Tests should verify both registry state and business effects. Using a test database compatible with the application's publication store configuration, build the following scenarios:
 
-1. **Listener thất bại rồi phục hồi:** cho listener ném exception ở lần đầu, xác nhận publication còn chưa hoàn tất, sau đó resubmit và xác nhận publication hoàn tất.
-2. **Nhiều listener, một listener lỗi:** xác nhận publication của listener thành công vẫn hoàn tất; resubmit chỉ kích hoạt listener còn lỗi.
-3. **Gửi lại cùng event:** resubmit lặp lại một event và xác nhận dữ liệu nghiệp vụ chỉ thay đổi một lần nhờ idempotency.
-4. **Publisher rollback:** xác nhận transaction publisher rollback không để lại event đã commit cần phục hồi.
-5. **Lỗi kéo dài:** xác nhận chính sách giới hạn retry, cảnh báo và chuyển xử lý thủ công hoạt động như dự kiến.
+1. **Listener fails then recovers:** make the listener throw an exception on the first attempt, verify the publication remains incomplete, then resubmit and verify the publication completes.
+2. **Multiple listeners, one fails:** verify the succeeding listener's publication stays completed; resubmission only triggers the failing listener.
+3. **Resubmitting the same event:** resubmit the same event repeatedly and verify business data changes only once thanks to idempotency.
+4. **Publisher rollback:** verify a rolled-back publisher transaction leaves no committed event needing recovery.
+5. **Persistent failure:** verify retry-limit policy, alerting, and escalation to manual handling work as expected.
 
-Không chỉ kiểm tra rằng phương thức resubmit được gọi. Bài kiểm thử cần xác nhận listener thực sự chạy lại, publication chuyển sang trạng thái hoàn tất khi thành công và kết quả nghiệp vụ không bị nhân đôi.
+Do not only assert that the resubmit method was called. Tests must verify that the listener actually executes again, the publication transitions to completed upon success, and business effects are not duplicated.
 
-## 8. Những điểm cần nhớ
+## 8. Key takeaways
 
-- Registry theo dõi publication cho từng transactional listener; một event có thể có listener hoàn tất và listener chưa hoàn tất.
-- Resubmission gửi lại publication đã tồn tại, không phát một event nghiệp vụ mới.
-- Retry cần phân loại lỗi, backoff, giới hạn, lọc phạm vi và quan sát được.
-- Listener phải idempotent vì lần gửi lại có thể lặp lại side effect đã xảy ra trước khi trạng thái hoàn tất được ghi nhận.
-- Kiểm thử cả vòng đời publication và kết quả nghiệp vụ để chứng minh khả năng phục hồi.
+- The registry tracks publications per transactional listener; a single event can have both completed and incomplete listeners.
+- Resubmission redelivers an existing publication rather than publishing a new business event.
+- Retries require error classification, backoff, limits, scope filtering, and observability.
+- Listeners must be idempotent because resubmission may repeat side effects that occurred before completion state was recorded.
+- Test both the publication lifecycle and business outcomes to prove recoverability.
 
-Khi kết hợp publisher và listener theo ranh giới module, xử lý sau commit, publication registry và quy trình resubmission có kiểm soát, Spring Modulith giúp ứng dụng khôi phục việc giao application event sau sự cố mà vẫn giữ được tính nhất quán của nghiệp vụ.
+By combining module-bounded publishers and listeners, post-commit execution, the publication registry, and controlled resubmission workflows, Spring Modulith helps applications recover application event delivery after failures while preserving business consistency.

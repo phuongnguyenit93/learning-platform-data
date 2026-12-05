@@ -1,50 +1,50 @@
-# Kiểm thử tài khoản bị khóa, hết hạn hoặc bị vô hiệu hóa
+# Testing Locked, Expired, or Disabled Accounts
 
-Một hệ thống có thể nhận đúng tên đăng nhập và mật khẩu nhưng vẫn phải từ chối truy cập: tài khoản đã bị quản trị viên khóa, người dùng đã hết hạn sử dụng, mật khẩu cần đổi hoặc tài khoản đã bị vô hiệu hóa. Trong Spring Security, đây là các **lỗi xác thực (authentication)**, khác với trường hợp người dùng đã đăng nhập nhưng **không đủ quyền (authorization)**.
+A system can receive a valid username and password yet still must deny access: the account was locked by an administrator, the user account has expired, the password needs to be changed, or the account was disabled. In Spring Security, these are **authentication failures**, distinct from the case where a user is already logged in but **lacks sufficient permissions (authorization)**.
 
-Bài học này sử dụng `spring-security-test` để kiểm chứng hành vi HTTP thực tế trên hai mô hình: **Servlet với MockMvc** và **Reactive với WebTestClient**. Mục tiêu là kiểm tra yêu cầu có thực sự đi qua bộ lọc bảo mật và cơ chế xác thực hay không; đồng thời nhận biết lúc nào `@WithMockUser`, `mockUser()` hoặc JWT/OAuth2 giả lập chỉ phù hợp để kiểm tra phân quyền.
+This lesson uses `spring-security-test` to verify actual HTTP behavior across two models: **Servlet with MockMvc** and **Reactive with WebTestClient**. The goal is to verify whether requests actually pass through the security filter and authentication mechanism; while recognizing when `@WithMockUser`, `mockUser()`, or mocked JWT/OAuth2 are only appropriate for testing authorization.
 
-## 1. Bốn trạng thái tài khoản trong `UserDetails`
+## 1. Four Account States in `UserDetails`
 
-Đối với xác thực tên đăng nhập/mật khẩu dựa trên `UserDetailsService` và `DaoAuthenticationProvider`, Spring Security xét bốn điều kiện sau:
+For username/password authentication based on `UserDetailsService` and `DaoAuthenticationProvider`, Spring Security evaluates four conditions:
 
-| Phương thức trong `UserDetails` | Ý nghĩa khi trả về `false` | Ngoại lệ xác thực thường gặp |
+| Method in `UserDetails` | Meaning When Returning `false` | Typical Authentication Exception |
 | --- | --- | --- |
-| `isAccountNonLocked()` | Tài khoản **bị khóa**; ví dụ khóa do nhập sai nhiều lần hoặc quyết định của quản trị viên | `LockedException` |
-| `isEnabled()` | Tài khoản **bị vô hiệu hóa**; ví dụ chưa kích hoạt hoặc đã ngừng cung cấp dịch vụ | `DisabledException` |
-| `isAccountNonExpired()` | **Tài khoản hết hạn**; thời hạn của chính tài khoản đã kết thúc | `AccountExpiredException` |
-| `isCredentialsNonExpired()` | **Thông tin đăng nhập hết hạn**; thường là mật khẩu cần được thay đổi | `CredentialsExpiredException` |
+| `isAccountNonLocked()` | The account is **locked**; e.g., locked due to repeated invalid attempts or an administrator decision | `LockedException` |
+| `isEnabled()` | The account is **disabled**; e.g., not yet activated or service has been deactivated | `DisabledException` |
+| `isAccountNonExpired()` | **Account expired**; the validity period of the account itself has ended | `AccountExpiredException` |
+| `isCredentialsNonExpired()` | **Credentials expired**; typically the password must be changed | `CredentialsExpiredException` |
 
-Tên phương thức dùng dạng phủ định: `isAccountNonLocked() == true` nghĩa là tài khoản *không bị khóa*. Vì vậy, khi dùng bộ dựng `User` trong ví dụ, `accountLocked(true)` sẽ tạo ra đối tượng có `isAccountNonLocked() == false`.
+The method names use negated phrasing: `isAccountNonLocked() == true` means the account is *not locked*. Therefore, when using the `User` builder in examples, `accountLocked(true)` creates an instance with `isAccountNonLocked() == false`.
 
-Trong luồng chuẩn của `DaoAuthenticationProvider`, bộ kiểm tra *trước khi so khớp mật khẩu* xem xét trạng thái khóa, vô hiệu hóa và hết hạn tài khoản; sau khi mật khẩu hợp lệ, bộ kiểm tra tiếp theo xem xét thời hạn thông tin đăng nhập. Nếu một tài khoản đồng thời vi phạm nhiều điều kiện, ngoại lệ đầu tiên theo thứ tự kiểm tra có thể che các điều kiện còn lại. Vì vậy hãy tạo **một trạng thái lỗi độc lập cho mỗi ca kiểm thử**.
+In the standard `DaoAuthenticationProvider` flow, the *pre-authentication* check inspects locked, disabled, and account-expired status before matching the password; after the password is verified, the *post-authentication* check inspects credential expiration. If an account violates multiple conditions at once, the first exception in check order can mask the remaining conditions. Therefore, create **one independent failure state per test case**.
 
-Một tài khoản bị khóa không đồng nghĩa với một tài khoản bị vô hiệu hóa. Hai trạng thái có thể được quản lý và mở lại theo quy trình nghiệp vụ khác nhau. Tương tự, **hết hạn tài khoản** không giống **hết hạn mật khẩu**.
+A locked account is not the same as a disabled account. The two states can be managed and reopened under different business workflows. Similarly, **account expiration** is not the same as **password expiration**.
 
-## 2. Kỳ vọng ở lớp HTTP: phân biệt 401, 403 và chuyển hướng
+## 2. Expectations at the HTTP Layer: Distinguishing 401, 403, and Redirects
 
-Kết quả HTTP phụ thuộc vào kiểu xác thực và `AuthenticationEntryPoint` / `AccessDeniedHandler` được cấu hình:
+The HTTP outcome depends on the authentication style and the configured `AuthenticationEntryPoint` / `AccessDeniedHandler`:
 
-| Tình huống | HTTP Basic hoặc REST API thông thường | Form Login mặc định | Giải thích |
+| Scenario | Typical HTTP Basic or REST API | Default Form Login | Explanation |
 | --- | --- | --- | --- |
-| Tài khoản hợp lệ, có quyền | `200 OK` | Đăng nhập thành công rồi chuyển hướng | Đã xác thực và được cấp quyền |
-| Tài khoản bị khóa, vô hiệu hóa, hết hạn | `401 Unauthorized` | Chuyển hướng tới `/login?error` | Không tạo phiên đăng nhập hợp lệ |
-| Sai mật khẩu hoặc không có thông tin xác thực | Thường là `401` | Thất bại đăng nhập hoặc chuyển tới trang đăng nhập | Không xác thực thành công |
-| Đã xác thực nhưng thiếu vai trò được yêu cầu | `403 Forbidden` | Thường là `403` | Xác thực thành công, phân quyền thất bại |
-| Yêu cầu thay đổi dữ liệu thiếu CSRF token khi CSRF được bật | Có thể là `403` | Có thể là `403` | Bộ lọc CSRF từ chối yêu cầu, không chứng minh tài khoản bị khóa |
+| Valid account, authorized | `200 OK` | Login succeeds then redirects | Authenticated and authorized |
+| Locked, disabled, or expired account | `401 Unauthorized` | Redirects to `/login?error` | No valid login session created |
+| Wrong password or missing credentials | Typically `401` | Login fails or redirects to login page | Authentication did not succeed |
+| Authenticated but missing required role | `403 Forbidden` | Typically `403` | Authentication succeeded, authorization failed |
+| State-changing request missing CSRF token when CSRF enabled | May be `403` | May be `403` | CSRF filter rejected request, does not prove account is locked |
 
-Với endpoint phục vụ trình duyệt và API trong cùng một ứng dụng, `Accept: text/html` có thể dẫn tới chuyển hướng đăng nhập, còn yêu cầu API thường nhận `401`. Không khẳng định mọi ứng dụng đều dùng đúng một mã trạng thái: cấu hình entry point, bộ xử lý lỗi và cơ chế xác thực của dự án mới quyết định hành vi cuối cùng.
+With endpoints serving both browsers and APIs in the same application, `Accept: text/html` may lead to a login redirect, while API requests typically receive `401`. Do not assert that every application uses the exact same status code: the project's entry point configuration, error handlers, and authentication mechanism determine the final behavior.
 
-`spring-security-test` giúp viết các kiểm thử có ý nghĩa ở hai cấp:
+`spring-security-test` helps write meaningful tests at two levels:
 
-1. **Kiểm thử xác thực thật:** gửi username/password qua HTTP Basic hoặc form login để `AuthenticationManager` và `UserDetailsService` được sử dụng.
-2. **Kiểm thử phân quyền:** đặt sẵn một `Authentication` giả lập bằng `@WithMockUser` hoặc `mockUser()` rồi kiểm tra endpoint được phép hay bị chặn.
+1. **Real authentication tests:** send username/password via HTTP Basic or form login so `AuthenticationManager` and `UserDetailsService` are exercised.
+2. **Authorization tests:** pre-populate a mocked `Authentication` using `@WithMockUser` or `mockUser()` and verify whether endpoints allow or block access.
 
-Hai cấp này bổ sung cho nhau nhưng không thay thế lẫn nhau.
+These two levels complement each other but do not replace each other.
 
-## 3. Ví dụ Servlet: thiết lập tài khoản và endpoint
+## 3. Servlet Example: Setting Up Accounts and Endpoints
 
-Trong ứng dụng Spring Boot dùng Spring MVC, cần có dependency kiểm thử:
+In a Spring Boot application using Spring MVC, test dependencies are required:
 
 ~~~kotlin
 dependencies {
@@ -53,7 +53,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ cấu hình dưới đây sử dụng `{noop}` chỉ để minh họa trong môi trường kiểm thử. Ứng dụng thật phải dùng bộ mã hóa mật khẩu thích hợp, chẳng hạn BCrypt, và lưu trữ trạng thái tài khoản từ nguồn dữ liệu đáng tin cậy.
+The configuration example below uses `{noop}` purely for illustration in a test environment. Real applications must use a proper password encoder, such as BCrypt, and store account status in a trusted data source.
 
 ~~~java
 @Configuration
@@ -107,13 +107,13 @@ class ProfileController {
 }
 ~~~
 
-Các lớp trên sử dụng những import tương ứng thuộc `org.springframework.security.*`, `org.springframework.context.annotation.*` và `org.springframework.web.bind.annotation.*`. Trong ứng dụng thật, tích hợp `ServletSecurityConfig` và `ProfileController` vào component scan trước khi chạy kiểm thử.
+These classes use the corresponding imports from `org.springframework.security.*`, `org.springframework.context.annotation.*`, and `org.springframework.web.bind.annotation.*`. In a real application, include `ServletSecurityConfig` and `ProfileController` in component scanning before running tests.
 
-Endpoint `/profile` yêu cầu đăng nhập. Endpoint `/admin` yêu cầu authority `ROLE_ADMIN`. Mọi tài khoản thử nghiệm đều có `ROLE_USER`, nhờ đó ta phân biệt được trường hợp **xác thực bị từ chối** với trường hợp **đã xác thực nhưng thiếu quyền**.
+Endpoint `/profile` requires login. Endpoint `/admin` requires authority `ROLE_ADMIN`. Every test account has `ROLE_USER`, allowing us to distinguish **authentication rejected** from **authenticated but lacking permission**.
 
-## 4. MockMvc: kiểm tra trạng thái thông qua bộ lọc xác thực thật
+## 4. MockMvc: Checking Status Through the Real Authentication Filter
 
-`@SpringBootTest` kết hợp `@AutoConfigureMockMvc` tải ứng dụng và tích hợp Spring Security filter chain. `httpBasic(username, password)` tạo header `Authorization: Basic ...` để bộ lọc xác thực xử lý yêu cầu.
+`@SpringBootTest` combined with `@AutoConfigureMockMvc` loads the application and wires the Spring Security filter chain. `httpBasic(username, password)` creates the `Authorization: Basic ...` header so the authentication filter processes the request.
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -196,17 +196,17 @@ class AccountStatusMvcTest {
 }
 ~~~
 
-Trong bài kiểm thử `nonActiveAccountCannotAuthenticate`, cả bốn tài khoản đều dùng **đúng mật khẩu** nhưng vẫn bị từ chối. Đây là bằng chứng HTTP cho việc xác thực không thành công do trạng thái tài khoản, khi được kết hợp với dữ liệu `UserDetails` đã thiết lập. Kiểm thử `activeAccountCanAccessProfile` là đối chứng dương, giúp phát hiện cấu hình sai khiến tất cả tài khoản đều bị từ chối.
+In the `nonActiveAccountCannotAuthenticate` test, all four accounts use the **correct password** yet are still rejected. Combined with the configured `UserDetails` data, this is HTTP evidence that authentication fails due to account status. The `activeAccountCanAccessProfile` test serves as a positive control, catching misconfigurations that reject all accounts.
 
-Ca `lockedAccountCannotLogInWithForm` sử dụng `formLogin()` của `spring-security-test`, vốn tạo yêu cầu form đăng nhập phù hợp với cấu hình mặc định. Nếu ứng dụng đổi `loginProcessingUrl`, tham số username/password hoặc URL thất bại, phải sửa request builder và kỳ vọng cho đúng cấu hình thực tế.
+The `lockedAccountCannotLogInWithForm` case uses `formLogin()` from `spring-security-test`, which builds a form login request matching the default configuration. If the application changes `loginProcessingUrl`, username/password parameters, or the failure URL, adjust the request builder and expectations to match the actual configuration.
 
-**Điểm rất dễ nhầm:** `@WithMockUser(username = "locked")` tự đặt một người dùng đã được xác thực vào `SecurityContext` của bài kiểm thử. Nó không hỏi `UserDetailsService` liệu username `locked` có bị khóa hay không và không chạy bước kiểm tra trạng thái của `DaoAuthenticationProvider`. Vì vậy bài kiểm thử cuối **cố ý trả về `200`**. Đây là cách kiểm tra phân quyền, không phải cách chứng minh rằng tài khoản bị khóa vẫn đăng nhập được.
+**A very common pitfall:** `@WithMockUser(username = "locked")` puts an already authenticated user into the test's `SecurityContext`. It does not ask `UserDetailsService` whether username `locked` is locked and does not run `DaoAuthenticationProvider`'s status checks. Therefore, the last test **intentionally returns `200`**. This is a way to test authorization, not a way to prove that a locked account can still log in.
 
-Tương tự, `user("locked")` của MockMvc hoặc `@WithUserDetails("locked")` cũng đặt ngữ cảnh xác thực phục vụ test; riêng `@WithUserDetails` có đọc `UserDetailsService` nhưng không biến thao tác đó thành một lần đăng nhập qua `AuthenticationManager`.
+Similarly, MockMvc's `user("locked")` or `@WithUserDetails("locked")` sets up a security context for testing; `@WithUserDetails` specifically reads `UserDetailsService`, yet does not turn that operation into a login through `AuthenticationManager`.
 
-## 5. Muốn khẳng định đúng loại ngoại lệ thì kiểm tra ở tầng xác thực
+## 5. To Assert the Exact Exception Type, Test at the Authentication Layer
 
-Mã HTTP `401` không cho biết nguyên nhân là `LockedException`, `DisabledException` hay sai mật khẩu, vì ứng dụng thường cố tình trả về thông báo lỗi chung để tránh tiết lộ trạng thái tài khoản. Nếu yêu cầu nghiệp vụ phải phân biệt nội bộ từng nguyên nhân, có thể kiểm thử trực tiếp `DaoAuthenticationProvider`:
+An HTTP `401` status does not reveal whether the cause was `LockedException`, `DisabledException`, or a wrong password, since applications often intentionally return a generic error message to avoid leaking account status. If business requirements demand distinguishing each internal cause, you can test `DaoAuthenticationProvider` directly:
 
 ~~~java
 @Test
@@ -229,13 +229,13 @@ void providerRejectsLockedAccount() {
 }
 ~~~
 
-Đoạn ví dụ dùng `assertThatThrownBy` của AssertJ và các lớp tương ứng trong `org.springframework.security.authentication.*`, `org.springframework.security.core.userdetails.*`, `org.springframework.security.crypto.factory.*`. Có thể viết các test tương tự cho `DisabledException`, `AccountExpiredException` và `CredentialsExpiredException`.
+This example uses AssertJ's `assertThatThrownBy` and the corresponding classes in `org.springframework.security.authentication.*`, `org.springframework.security.core.userdetails.*`, and `org.springframework.security.crypto.factory.*`. Similar tests can be written for `DisabledException`, `AccountExpiredException`, and `CredentialsExpiredException`.
 
-Kiểm thử provider giúp tìm đúng nguyên nhân ở lớp xác thực; kiểm thử MockMvc chứng minh hành vi mà client nhận được sau khi yêu cầu đi qua filter chain. Hai loại kiểm thử trả lời hai câu hỏi khác nhau.
+Provider tests pinpoint the exact cause at the authentication layer; MockMvc tests prove the behavior the client receives after the request traverses the filter chain. The two test types answer two different questions.
 
-## 6. Reactive: xác thực HTTP Basic với WebTestClient
+## 6. Reactive: HTTP Basic Authentication with WebTestClient
 
-Với Spring WebFlux, chuỗi lọc bảo mật là `SecurityWebFilterChain` và nguồn tài khoản có thể là `MapReactiveUserDetailsService`. Ví dụ sau dùng một **ứng dụng Reactive riêng** với endpoint `/profile`, không cấu hình đồng thời chuỗi Servlet trong cùng bài thử.
+In Spring WebFlux, the security filter chain is `SecurityWebFilterChain` and the account source can be `MapReactiveUserDetailsService`. The following example uses a **separate Reactive application** with a `/profile` endpoint, without configuring a Servlet chain in the same test.
 
 ~~~java
 @Configuration
@@ -283,9 +283,9 @@ class ReactiveProfileController {
 }
 ~~~
 
-`Mono` thuộc Reactor, `Principal` thuộc `java.security`; các lớp security reactive thuộc `org.springframework.security.config.web.server.*`, `org.springframework.security.web.server.*` và `org.springframework.security.core.userdetails.*`.
+`Mono` is from Reactor, `Principal` is from `java.security`; reactive security classes are from `org.springframework.security.config.web.server.*`, `org.springframework.security.web.server.*`, and `org.springframework.security.core.userdetails.*`.
 
-Có thể dùng `WebTestClient` để thực sự gửi yêu cầu HTTP tới ứng dụng WebFlux đang chạy trong kiểm thử Spring Boot:
+You can use `WebTestClient` to send real HTTP requests to the running WebFlux application in a Spring Boot test:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -319,57 +319,57 @@ class AccountStatusWebFluxTest {
 }
 ~~~
 
-Lớp kiểm thử này cần các import JUnit Jupiter, `@SpringBootTest`, `@AutoConfigureWebTestClient`, `@Autowired` và `org.springframework.test.web.reactive.server.WebTestClient`. Một ứng dụng WebFlux cần các dependency WebFlux, Security và Security Test phù hợp. Khi dùng server thật (`RANDOM_PORT`), header Basic được gửi qua HTTP và cơ chế xác thực Reactive sẽ xử lý nó.
+This test class requires JUnit Jupiter imports, `@SpringBootTest`, `@AutoConfigureWebTestClient`, `@Autowired`, and `org.springframework.test.web.reactive.server.WebTestClient`. A WebFlux application needs the matching WebFlux, Security, and Security Test dependencies. When using a real server (`RANDOM_PORT`), the Basic header is sent over HTTP and the Reactive authentication mechanism processes it.
 
-`mockUser()` và `mockAuthentication()` của `SecurityMockServerConfigurers` dùng khi `WebTestClient` được gắn với ứng dụng hoặc controller mock có áp dụng `springSecurity()`. Chúng tạo danh tính trong test, tương tự `@WithMockUser` trên Servlet, nên **không xác minh** tài khoản trong `MapReactiveUserDetailsService` có bị khóa hay không. Với mục tiêu kiểm tra khóa tài khoản, hãy dùng đường xác thực thật như ví dụ Basic ở trên.
+`mockUser()` and `mockAuthentication()` from `SecurityMockServerConfigurers` are used when `WebTestClient` is bound to an application or mocked controller with `springSecurity()` applied. They create an identity in the test, much like `@WithMockUser` on Servlet, and therefore **do not verify** whether an account in `MapReactiveUserDetailsService` is locked. When the goal is to test account locking, use a real authentication path like the Basic example above.
 
-## 7. JWT, OAuth2 và OIDC: trạng thái tài khoản không tự suy ra từ token giả
+## 7. JWT, OAuth2, and OIDC: Account Status Is Not Inferred from Mocked Tokens
 
-Spring Security Test có các công cụ như `jwt()`, `oauth2Login()` và `oidcLogin()`. Chúng hữu ích để kiểm thử request đã có danh tính, claims hoặc authorities mong muốn. Tuy nhiên:
+Spring Security Test provides tools such as `jwt()`, `oauth2Login()`, and `oidcLogin()`. They are useful for testing requests with a desired identity, claims, or authorities. However:
 
-- `jwt()` trong MockMvc tạo trạng thái `JwtAuthenticationToken` giả lập; nó không tự kiểm tra người dùng đang bị vô hiệu hóa trong database.
-- `oauth2Login()` và `oidcLogin()` giả lập phiên đăng nhập OAuth2/OIDC thành công; chúng không chứng minh quá trình gọi nhà cung cấp danh tính đã từ chối một tài khoản bị khóa.
-- Token JWT hết hạn (`exp`) là vấn đề **hiệu lực token**, không đồng nhất với `isAccountNonExpired()` hoặc `isCredentialsNonExpired()` của tài khoản nội bộ.
-- Nếu API cần chặn ngay một tài khoản đã bị khóa trong lúc access token còn hạn, ứng dụng phải có chính sách thực thi riêng, chẳng hạn tra trạng thái user lúc xử lý yêu cầu, hủy phiên, thu hồi token hoặc kiểm tra trạng thái qua authorization logic. Chỉ tạo `jwt()` với một claim tự đặt không kiểm thử được chính sách đó.
+- `jwt()` in MockMvc creates a mocked `JwtAuthenticationToken` state; it does not automatically check whether a user is disabled in the database.
+- `oauth2Login()` and `oidcLogin()` simulate a successful OAuth2/OIDC login session; they do not prove that calling the identity provider rejected a locked account.
+- An expired JWT token (`exp`) is a **token validity** issue, not identical to an internal account's `isAccountNonExpired()` or `isCredentialsNonExpired()`.
+- If an API must immediately block a locked account while an access token is still valid, the application needs an explicit enforcement policy, such as looking up user status during request handling, invalidating sessions, revoking tokens, or checking status via authorization logic. Creating `jwt()` with a self-defined claim alone does not test that policy.
 
-Để kiểm thử việc từ chối JWT **thật sự không hợp lệ**, cần cho request đi qua Resource Server với decoder và các validator thực tế hoặc được cấu hình cho test; `jwt()` là công cụ bỏ qua khâu decode. Để kiểm thử trạng thái tài khoản trong hệ thống OIDC, cần kiểm tra hành vi của integration thực tế hoặc quy tắc ánh xạ/truy vấn trạng thái mà ứng dụng triển khai. Không suy luận hành vi này chỉ từ một request có identity giả lập.
+To test rejecting **genuinely invalid** JWTs, pass requests through the Resource Server with a real or test-configured decoder and validators; `jwt()` is a tool that skips decoding. To test account status in an OIDC system, test the behavior of the actual integration or the status-mapping/lookup rules implemented by the application. Do not infer that behavior solely from a request with a mocked identity.
 
-## 8. Bộ ca kiểm thử nên có
+## 8. Recommended Test Suite
 
-| Ca | Cách kích hoạt phù hợp | Điều cần xác nhận |
+| Case | Appropriate Trigger | What to Verify |
 | --- | --- | --- |
-| Đăng nhập thành công | Basic hoặc Form với tài khoản `active` | Được phép vào endpoint cần xác thực |
-| Bị khóa | Basic/Form với `accountLocked(true)` | Xác thực thất bại, không truy cập endpoint bảo vệ |
-| Bị vô hiệu hóa | Basic/Form với `disabled(true)` | Xác thực thất bại |
-| Hết hạn tài khoản | Basic/Form với `accountExpired(true)` | Xác thực thất bại |
-| Hết hạn thông tin đăng nhập | Basic/Form với `credentialsExpired(true)` | Xác thực thất bại |
-| Sai mật khẩu | Basic/Form với `active` nhưng sai password | Xác thực thất bại, tránh nhầm nguyên nhân |
-| Có danh tính nhưng thiếu quyền | Xác thực user thường rồi GET `/admin` | `403`, tách biệt lỗi authorization |
-| Mock user trùng tên tài khoản bị khóa | `@WithMockUser` hoặc `mockUser()` | Endpoint có thể trả `200` vì đã bỏ qua provider |
-| Đổi trạng thái khi đã có session/token | Giữ phiên/token cũ rồi khóa user | Hành vi đúng với chính sách thu hồi phiên/token của ứng dụng |
+| Successful login | Basic or Form with `active` account | Permitted into protected endpoint |
+| Locked | Basic/Form with `accountLocked(true)` | Authentication fails, no access to protected endpoint |
+| Disabled | Basic/Form with `disabled(true)` | Authentication fails |
+| Account expired | Basic/Form with `accountExpired(true)` | Authentication fails |
+| Credentials expired | Basic/Form with `credentialsExpired(true)` | Authentication fails |
+| Wrong password | Basic/Form with `active` and wrong password | Authentication fails, avoid confusing causes |
+| Authenticated but lacking permission | Authenticate regular user then GET `/admin` | `403`, isolates authorization error |
+| Mock user matching locked username | `@WithMockUser` or `mockUser()` | Endpoint may return `200` because provider was bypassed |
+| Status change with existing session/token | Keep old session/token then lock user | Behavior matches app's session/token revocation policy |
 
-Với trường hợp cuối, thay đổi `UserDetails` trong kho dữ liệu **không mặc nhiên** khiến mọi session đã đăng nhập hoặc mọi JWT còn hạn bị từ chối ở request tiếp theo. Nếu yêu cầu bảo mật đòi hỏi có hiệu lực ngay, cần kiểm thử riêng cơ chế vô hiệu hóa session, tra cứu trạng thái hoặc thu hồi token.
+For the last case, changing `UserDetails` in the data store **does not automatically** cause every already-logged-in session or still-valid JWT to be rejected on the next request. If security requirements demand immediate effect, separately test the session invalidation, status lookup, or token revocation mechanism.
 
-## 9. Những lỗi phổ biến làm bài kiểm thử đánh lừa người viết
+## 9. Common Mistakes That Mislead Test Authors
 
-**Dùng `@WithMockUser` để thử tài khoản bị khóa.** Annotation đặt sẵn danh tính hợp lệ, nên test `200` không phải là bằng chứng hệ thống đã bỏ qua chính sách khóa tài khoản ở lần đăng nhập thật.
+**Using `@WithMockUser` to test a locked account.** The annotation pre-populates a valid identity, so a `200` test result is not evidence that the system bypassed account-locking policies during a real login.
 
-**Chỉ kiểm tra `403` cho mọi trường hợp bị từ chối.** Với HTTP Basic, không thể xác thực thường là `401`; đã xác thực nhưng thiếu quyền mới thường là `403`. Với Form Login, lỗi đăng nhập thường là chuyển hướng chứ không nhất thiết là `401`.
+**Asserting `403` for every rejection case.** With HTTP Basic, failed authentication is typically `401`; authenticated but lacking permission is typically `403`. With Form Login, login failure is usually a redirect rather than necessarily `401`.
 
-**Quên security filter chain trong test.** Nếu tự dựng `MockMvc` bằng `standaloneSetup` mà không gắn Spring Security, yêu cầu có thể đi thẳng vào controller. Hãy dùng `@AutoConfigureMockMvc` trong kiểm thử tích hợp hoặc áp dụng `springSecurity()` khi tự `webAppContextSetup`.
+**Forgetting the security filter chain in tests.** If building `MockMvc` manually with `standaloneSetup` without attaching Spring Security, requests can go straight to the controller. Use `@AutoConfigureMockMvc` in integration tests or apply `springSecurity()` when using `webAppContextSetup`.
 
-**Vô hiệu hóa CSRF chỉ để test đăng nhập chạy qua.** Khi kiểm thử form login, nên dùng `formLogin()` hoặc gửi đúng CSRF token bằng `csrf()` nếu request được dựng thủ công. Đừng biến lỗi `403` do thiếu CSRF thành kết luận về trạng thái tài khoản.
+**Disabling CSRF just to make login tests pass.** When testing form login, use `formLogin()` or pass a valid CSRF token via `csrf()` if building the request manually. Do not turn a `403` from missing CSRF into a conclusion about account status.
 
-**Khẳng định nội dung lỗi quá chi tiết.** Một API có thể chủ động trả thông báo chung cho mọi thất bại đăng nhập để tránh tiết lộ rằng username nào đang tồn tại, bị khóa hay bị vô hiệu hóa. Kiểm tra chi tiết ngoại lệ tại tầng provider, còn ở HTTP kiểm tra hợp đồng phản hồi công khai của ứng dụng.
+**Asserting overly detailed error messages.** An API may deliberately return a generic message for every login failure to avoid disclosing whether a username exists, is locked, or is disabled. Verify exception details at the provider layer, while at the HTTP layer assert the application's public response contract.
 
-**Dùng cùng một user vi phạm nhiều cờ trạng thái.** Bài test lúc đó chỉ quan sát được ngoại lệ được ném đầu tiên. Hãy tạo các tài khoản thử riêng với đúng một điều kiện bất hợp lệ.
+**Using one user violating multiple status flags.** The test then only observes whichever exception is thrown first. Create separate test accounts with exactly one invalid condition each.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-1. Bổ sung tài khoản `wrongPassword` còn hiệu lực và viết test Basic dùng mật khẩu sai. So sánh kết quả HTTP với `locked` để thấy rằng cùng `401` không đồng nghĩa cùng nguyên nhân nội bộ.
-2. Viết test riêng với `DaoAuthenticationProvider` để xác nhận `DisabledException`, `AccountExpiredException` và `CredentialsExpiredException`. Dùng mỗi lần đúng một cờ trạng thái sai.
-3. Thêm endpoint `/admin` có `hasRole("ADMIN")`. Đối chiếu hai ca: tài khoản `active` với `ROLE_USER` nhận `403`, còn user giả lập có `ROLE_ADMIN` được phép truy cập.
-4. Với WebFlux, lặp lại bảng kiểm thử HTTP Basic bằng `WebTestClient` rồi thử `mockUser("locked")` trong client gắn với application context. Giải thích vì sao hai cách cho kết quả khác nhau.
-5. Nếu hệ thống đang dùng session hoặc JWT, xác định yêu cầu nghiệp vụ khi quản trị viên khóa một tài khoản đã đăng nhập, rồi viết kiểm thử tích hợp cho chính cơ chế hủy hoặc từ chối session/token đó.
+1. Add a valid `wrongPassword` case and write a Basic test with a wrong password. Compare the HTTP result with `locked` to see that the same `401` does not mean the same internal cause.
+2. Write separate tests against `DaoAuthenticationProvider` to verify `DisabledException`, `AccountExpiredException`, and `CredentialsExpiredException`. Flip exactly one status flag invalid each time.
+3. Add an `/admin` endpoint with `hasRole("ADMIN")`. Contrast two cases: the `active` account with `ROLE_USER` receives `403`, while a mocked user with `ROLE_ADMIN` is permitted access.
+4. For WebFlux, repeat the HTTP Basic test matrix using `WebTestClient`, then try `mockUser("locked")` on a client bound to the application context. Explain why the two approaches yield different results.
+5. If a system uses sessions or JWTs, define the business requirement when an administrator locks an already logged-in account, then write an integration test for that exact session/token invalidation or rejection mechanism.
 
-Khi hoàn thành, người học phải phân biệt được **trạng thái tài khoản trong nguồn dữ liệu**, **kết quả xác thực của provider**, **phản hồi HTTP của chuỗi lọc bảo mật** và **danh tính giả lập phục vụ kiểm thử phân quyền**. Đây là bốn lớp quan sát khác nhau và cần các phép kiểm thử phù hợp với từng lớp.
+When finished, learners should be able to distinguish **account state in the data store**, **provider authentication outcome**, **HTTP response from the security filter chain**, and **mocked identities used for authorization testing**. These are four distinct observation layers, each requiring appropriate tests.

@@ -1,24 +1,24 @@
-# `previous_values` và đối chiếu cấu hình trước khi thay đổi
+# `previous_values` and Reconciling Configuration Before Changes
 
-## Vì sao phải biết trạng thái trước khi update?
+## Why Must We Know the Prior State Before Updating?
 
-Trong Open Service Broker API (OSB API), nền tảng dùng `PATCH /v2/service_instances/{instance_id}` để yêu cầu broker cập nhật một service instance đã được provision. Một lần update có thể đổi service plan, điều chỉnh tham số cấu hình hoặc áp dụng phiên bản bảo trì mới. Trước khi thực hiện, broker cần xác định instance hiện đang ở trạng thái nào và request đang giả định trạng thái trước đó ra sao.
+In the Open Service Broker API (OSB API), a platform uses `PATCH /v2/service_instances/{instance_id}` to ask a broker to update a provisioned service instance. An update may change the service plan, adjust configuration parameters, or apply a new maintenance version. Before executing it, the broker must determine what state the instance is currently in and what prior state the request assumes.
 
-Trường `previous_values` trong request cung cấp một phần thông tin mà nền tảng biết về service instance trước khi cập nhật. Broker dùng thông tin này để đối chiếu với dữ liệu đã lưu, phát hiện request dựa trên trạng thái cũ và tránh áp dụng một thay đổi lên nhầm phiên bản cấu hình.
+The `previous_values` field in the request provides partial information that the platform knows about the service instance prior to the update. The broker uses this information to cross-check against stored data, detect requests based on stale state, and avoid applying changes onto the wrong configuration version.
 
-Module `SPRING_CLOUD_SERVICE_BROKER` sử dụng Spring Cloud Open Service Broker để xây dựng broker quản lý catalog, plan và vòng đời tài nguyên. Vì vậy, xử lý `previous_values` cần gắn với kho trạng thái của broker, quy tắc tương thích plan, quản lý tham số, idempotency và kiểm soát các request update đến đồng thời.
+The `SPRING_CLOUD_SERVICE_BROKER` module uses Spring Cloud Open Service Broker to build brokers managing catalogs, plans, and resource lifecycles. Therefore, handling `previous_values` must tie into the broker's state store, plan compatibility rules, parameter management, idempotency, and concurrency control for incoming update requests.
 
-## Endpoint update và cấu trúc request
+## Update Endpoint and Request Structure
 
-Endpoint update service instance có dạng:
+The service instance update endpoint has the form:
 
 ```http
 PATCH /v2/service_instances/{instance_id}
 ```
 
-`instance_id` nằm trong path và xác định service instance cần thay đổi. Body chứa service đang được tham chiếu, plan đích nếu có thay đổi, tham số mới và `previous_values` mô tả một số giá trị trước update.
+`instance_id` is in the path and identifies the service instance to modify. The body contains the referenced service, the target plan if changing, new parameters, and `previous_values` describing certain pre-update values.
 
-Ví dụ request rút gọn:
+Abbreviated request example:
 
 ```http
 PATCH /v2/service_instances/inst-orders-001?accepts_incomplete=true HTTP/1.1
@@ -43,40 +43,40 @@ X-Broker-API-Version: 2.17
 }
 ```
 
-Trong ví dụ, nền tảng muốn chuyển instance `inst-orders-001` từ `plan-standard` sang `plan-ha`, đồng thời gửi cấu hình đích. `previous_values.plan_id` mô tả plan trước update mà nền tảng đang ghi nhận; `plan_id` ở cấp cao nhất của body là plan đích được yêu cầu.
+In this example, the platform wants to transition instance `inst-orders-001` from `plan-standard` to `plan-ha`, while sending the target configuration. `previous_values.plan_id` describes the pre-update plan recorded by the platform; `plan_id` at the top level of the body is the requested target plan.
 
-Các giá trị ID chỉ là ví dụ. Broker phải dùng ID ổn định đã công bố trong catalog và tra cứu theo `instance_id` đã được nền tảng cấp.
+ID values are purely illustrative. The broker must use stable IDs published in the catalog and look up by the platform-assigned `instance_id`.
 
-## Phân biệt dữ liệu mới và `previous_values`
+## Distinguishing New Data from `previous_values`
 
-Hai nhóm dữ liệu có mục đích khác nhau:
+The two data groups serve different purposes:
 
-| Dữ liệu | Ý nghĩa | Cách broker sử dụng |
+| Data | Meaning | How the broker uses it |
 |---|---|---|
-| `service_id` | Service offering mà request update tham chiếu. | Xác nhận service đúng với instance và service catalog hiện tại. |
-| `plan_id` | Plan đích nếu request yêu cầu thay đổi plan. | Kiểm tra plan tồn tại, thuộc service và có thể chuyển đổi từ trạng thái hiện tại. |
-| `parameters` | Tham số cấu hình mới do nền tảng gửi. | Validate schema, chuẩn hóa và tính toán phần cấu hình cần thay đổi. |
-| `previous_values` | Một số giá trị trước update mà nền tảng gửi. | Đối chiếu với bản ghi instance do broker lưu để phát hiện trạng thái cũ hoặc request không nhất quán. |
+| `service_id` | Service offering referenced by the update request. | Confirm the service matches the instance and current service catalog. |
+| `plan_id` | Target plan if the request asks for a plan change. | Verify the plan exists, belongs to the service, and can transition from the current state. |
+| `parameters` | New configuration parameters sent by the platform. | Validate schema, normalize, and compute the configuration delta to apply. |
+| `previous_values` | Certain pre-update values sent by the platform. | Cross-check against the broker's stored instance record to detect stale state or inconsistent requests. |
 
-`previous_values` không phải bản sao đầy đủ của toàn bộ cấu hình instance. Theo hợp đồng OSB API, object này mang các giá trị trước đó như `service_id`, `plan_id`, `organization_id`, `space_id` và có thể có `maintenance_info` khi luồng bảo trì được sử dụng. Nó không thay thế kho dữ liệu nội bộ của broker và không phải nơi chứa toàn bộ tham số cũ.
+`previous_values` is not a complete copy of the entire instance configuration. Per the OSB API contract, this object carries prior values such as `service_id`, `plan_id`, `organization_id`, `space_id`, and possibly `maintenance_info` when maintenance workflows are used. It does not replace the broker's internal datastore and does not hold all previous parameters.
 
-Đặc biệt, nếu broker cần so sánh tham số cũ với `parameters` mới, nó phải lấy tham số đã lưu trong bản ghi instance hoặc cấu hình thực tế từ provider. Không nên giả định `previous_values` chứa mọi trường đã gửi trong request provision.
+In particular, if the broker needs to compare old parameters with new `parameters`, it must read stored parameters from the instance record or actual configuration from the provider. Never assume `previous_values` contains every field submitted during provisioning.
 
-## Ý nghĩa của từng trường trong `previous_values`
+## Meaning of Each Field in `previous_values`
 
-| Trường | Thông tin trước update | Cách đối chiếu |
+| Field | Pre-update information | How to cross-check |
 |---|---|---|
-| `service_id` | Service offering đã dùng khi provision hoặc update trước đó. | Kiểm tra instance có đang thuộc service mà request tham chiếu hay không. |
-| `plan_id` | Plan hiện tại trước khi áp dụng plan đích. | Xác nhận nền tảng và broker đang nói về cùng một trạng thái plan. |
-| `organization_id` | Tổ chức mà instance được tạo trong ngữ cảnh nền tảng. | Đối chiếu tenant/quota và phạm vi sở hữu khi broker có lưu trường này. |
-| `space_id` | Space hoặc vùng logic mà instance thuộc về. | Đối chiếu ngữ cảnh triển khai và chính sách cô lập. |
-| `maintenance_info` | Thông tin bảo trì trước đó nếu được dùng trong catalog/plan. | Xác định phiên bản bảo trì hiện tại mà nền tảng đang kỳ vọng. |
+| `service_id` | Service offering used during provisioning or prior update. | Verify the instance belongs to the service referenced by the request. |
+| `plan_id` | Current plan before applying the target plan. | Confirm the platform and broker agree on the same plan state. |
+| `organization_id` | Organization in which the instance was created within platform context. | Cross-check tenant/quota and ownership scope when stored by the broker. |
+| `space_id` | Space or logical scope the instance belongs to. | Cross-check deployment context and isolation policies. |
+| `maintenance_info` | Prior maintenance info if used in the catalog/plan. | Identify the current maintenance version expected by the platform. |
 
-Các trường trong `previous_values` phản ánh dữ liệu mà nền tảng gửi theo hợp đồng và phiên bản API. Không phải mọi nền tảng đều cung cấp mọi trường trong mọi tình huống. Broker cần xử lý trường tùy chọn theo đúng đặc tả đang hỗ trợ, đồng thời không tự suy diễn một giá trị bị thiếu thành giá trị mặc định.
+Fields in `previous_values` reflect data sent by the platform per the contract and API version. Not every platform supplies every field in every situation. The broker must handle optional fields according to the supported specification, and never infer a missing value as a default value.
 
-## Đối chiếu với trạng thái broker đã lưu
+## Cross-Checking Against Stored Broker State
 
-Broker cần duy trì bản ghi service instance sau provision. Một bản ghi tối thiểu có thể gồm:
+The broker needs to maintain a service instance record after provisioning. A minimal record might contain:
 
 ```text
 instance_id
@@ -92,20 +92,20 @@ revision
 updated_at
 ```
 
-Các trường là mô hình nội bộ minh họa; hệ thống thực tế có thể dùng tên khác hoặc lưu dữ liệu trong nhiều bảng. `revision` là phiên bản nội bộ do broker quản lý để kiểm soát cập nhật đồng thời.
+These fields are an illustrative internal model; real systems may use different names or store data across multiple tables. `revision` is an internal version managed by the broker to control concurrent updates.
 
-Khi nhận request update, broker có thể thực hiện trình tự:
+Upon receiving an update request, the broker can follow this sequence:
 
-1. Tìm instance bằng `instance_id` trong kho trạng thái.
-2. Xác minh instance tồn tại và đang ở trạng thái cho phép update.
-3. Đối chiếu `previous_values.service_id` với service đã lưu.
-4. Đối chiếu `previous_values.plan_id` với plan hiện tại nếu trường được gửi.
-5. Đối chiếu `organization_id`, `space_id` và `maintenance_info` khi có trong request và có dữ liệu tương ứng trong mô hình broker.
-6. Đọc cấu hình cũ từ kho trạng thái hoặc provider để so sánh với `parameters` mới.
-7. Xác định chính xác các thay đổi được yêu cầu, kiểm tra quyền và khả năng chuyển đổi.
-8. Ghi nhận update operation và thực hiện thay đổi theo mô hình đồng bộ hoặc bất đồng bộ.
+1. Look up the instance by `instance_id` in the state store.
+2. Verify the instance exists and is in a state that allows updates.
+3. Compare `previous_values.service_id` against the stored service.
+4. Compare `previous_values.plan_id` against the current plan if sent.
+5. Compare `organization_id`, `space_id`, and `maintenance_info` when present in the request and stored in the broker model.
+6. Read the old configuration from the state store or provider to compare with new `parameters`.
+7. Determine the exact requested changes, checking authorization and transition feasibility.
+8. Record the update operation and execute the change synchronously or asynchronously.
 
-Ví dụ logic đối chiếu:
+Example verification logic:
 
 ```java
 StoredInstance current = instanceRepository.findById(instanceId)
@@ -127,13 +127,13 @@ UpdatePlan target = resolveTargetPlan(request, current);
 validateTransition(current, target, request.getParameters());
 ```
 
-Đây là pseudocode mô tả nguyên tắc, không phải chữ ký API cố định của Spring Cloud Open Service Broker. Tên getter, kiểu `PreviousValues` và exception thực tế phụ thuộc phiên bản thư viện và lớp domain của ứng dụng.
+This is pseudocode illustrating principles, not fixed API signatures of Spring Cloud Open Service Broker. Actual getter names, `PreviousValues` types, and exceptions depend on the library version and application domain classes.
 
-## `previous_values` không phải dữ liệu có thẩm quyền tuyệt đối
+## `previous_values` Is Not Absolute Authoritative Data
 
-Nền tảng gửi `previous_values` để broker hiểu trạng thái mà nền tảng đang tham chiếu. Tuy nhiên, dữ liệu này vẫn là dữ liệu trong request. Broker phải so sánh nó với bản ghi do chính broker quản lý và trạng thái provider khi cần.
+The platform sends `previous_values` so the broker understands the state the platform is referencing. However, this data is still request input. The broker must compare it against its own managed record and provider state when needed.
 
-Ví dụ, broker đang lưu:
+For example, the broker has stored:
 
 ```json
 {
@@ -144,7 +144,7 @@ Ví dụ, broker đang lưu:
 }
 ```
 
-Nhưng request gửi:
+Yet the request sends:
 
 ```json
 {
@@ -157,76 +157,76 @@ Nhưng request gửi:
 }
 ```
 
-Broker nhận thấy `previous_values.plan_id` là `plan-standard`, trong khi trạng thái đang lưu là `plan-ha`. Đây có thể là request dựa trên dữ liệu cũ, một update khác vừa hoàn tất hoặc một sai lệch trong quá trình đồng bộ nền tảng. Broker cần xử lý theo chính sách xung đột, không được giả định plan hiện tại vẫn là `plan-standard` và ghi đè trạng thái đang có.
+The broker sees that `previous_values.plan_id` is `plan-standard`, while stored state is `plan-ha`. This could be a request based on stale data, another update that just finished, or a platform synchronization mismatch. The broker must handle this according to conflict policy and never assume the current plan is still `plan-standard` and overwrite existing state.
 
-Tương tự, không nên tin `organization_id` hoặc `space_id` trong request để cấp quyền truy cập. Những giá trị này có thể giúp xác định phạm vi, nhưng quyền của caller và quan hệ sở hữu phải được xác minh bằng thông tin xác thực và dữ liệu broker tin cậy.
+Similarly, do not trust `organization_id` or `space_id` in the request to grant access. Those values may help identify scope, but caller authorization and ownership relationships must be verified using authentication credentials and trusted broker data.
 
-## Kiểm soát thay đổi plan
+## Controlling Plan Changes
 
-Một update có thể thay đổi plan, nhưng không phải service nào cũng cho phép. Catalog có thể công bố capability `plan_updateable` để cho nền tảng biết việc đổi plan có được hỗ trợ hay không.
+An update can change the plan, though not every service permits it. The catalog can advertise the `plan_updateable` capability to inform the platform whether plan changes are supported.
 
-Khi request chứa `plan_id` đích, broker cần:
+When a request contains a target `plan_id`, the broker must:
 
-- Xác nhận plan đích tồn tại và thuộc đúng service.
-- Xác nhận service/plan hỗ trợ cập nhật plan theo catalog và chính sách thực tế.
-- So sánh plan hiện tại trong kho trạng thái với `previous_values.plan_id`.
-- Kiểm tra hướng chuyển đổi, ví dụ nâng cấp từ gói nhỏ lên gói lớn có được phép hay không.
-- Kiểm tra quota, giới hạn tài nguyên, điều kiện downtime và khả năng rollback.
-- Cập nhật plan trong trạng thái broker sau khi provider xác nhận thay đổi thành công.
+- Confirm the target plan exists and belongs to the right service.
+- Confirm the service/plan supports plan updates per the catalog and actual policies.
+- Compare the current plan in the state store with `previous_values.plan_id`.
+- Check transition direction, such as whether upgrading from a smaller plan to a larger plan is allowed.
+- Check quotas, resource limits, downtime conditions, and rollback feasibility.
+- Update the plan in broker state only after the provider confirms the change succeeded.
 
-Không được đổi `plan_id` trong database của broker trước rồi mới gọi provider mà không có trạng thái trung gian. Nếu provider từ chối hoặc timeout, dữ liệu broker sẽ cho biết một plan mới trong khi tài nguyên thực tế vẫn dùng plan cũ. Nên dùng trạng thái `UPDATING`, operation record và cơ chế reconciliation để quản lý khoảng thời gian chuyển tiếp.
+Never change `plan_id` in the broker database first and then call the provider without an intermediate state. If the provider rejects or times out, broker data would indicate a new plan while actual resources still run on the old plan. Use an `UPDATING` state, an operation record, and reconciliation to manage the transition window.
 
-## Đối chiếu và hợp nhất `parameters`
+## Comparing and Merging `parameters`
 
-`parameters` trong request update mô tả các giá trị mà nền tảng muốn áp dụng. Chúng có thể là một phần cấu hình hoặc tập tham số mới tùy theo schema của service. Broker phải xác định semantics của từng tham số: thay thế toàn bộ, cập nhật một phần hay có giá trị mặc định.
+`parameters` in an update request describe the values the platform wants to apply. They may be a partial configuration or a new parameter set depending on the service schema. The broker must define the semantics of each parameter: full replacement, partial update, or defaulted.
 
-Một cách tiếp cận an toàn:
+A safe approach:
 
-1. Đọc cấu hình hiện tại từ kho trạng thái.
-2. Chuẩn hóa tham số request theo schema của plan đích.
-3. So sánh từng trường để xác định giá trị thêm, sửa hoặc giữ nguyên.
-4. Kiểm tra các ràng buộc chéo, chẳng hạn `storage_gb` không vượt quota hoặc backup yêu cầu một loại storage cụ thể.
-5. Tạo cấu hình đích hoàn chỉnh và lưu fingerprint để nhận diện request lặp.
-6. Gửi lệnh cập nhật tới provider.
-7. Chỉ công bố cấu hình mới là trạng thái hiệu lực sau khi có kết quả xác nhận phù hợp.
+1. Read the current configuration from the state store.
+2. Normalize request parameters against the target plan's schema.
+3. Compare each field to identify added, modified, or unchanged values.
+4. Check cross-field constraints, such as `storage_gb` not exceeding quota or backups requiring a specific storage type.
+5. Produce a complete target configuration and save a fingerprint to detect duplicate requests.
+6. Send the update command to the provider.
+7. Only promote the new configuration as effective state after receiving proper confirmation.
 
-Ví dụ cấu hình hiện tại và cấu hình đích:
+Example current vs. target configuration:
 
-| Thuộc tính | Đang lưu | Request mới | Cách xử lý |
+| Property | Stored | New request | Handling |
 |---|---:|---:|---|
-| `storage_gb` | 20 | 100 | Kiểm tra quota và khả năng tăng dung lượng. |
-| `backup_enabled` | `false` | `true` | Kiểm tra plan có hỗ trợ backup và bật chính sách backup. |
-| `database_name` | `orders` | Không gửi | Giữ nguyên nếu schema định nghĩa đây là tham số không đổi khi update. |
+| `storage_gb` | 20 | 100 | Check quota and capacity scaling support. |
+| `backup_enabled` | `false` | `true` | Verify plan supports backups and enable backup policy. |
+| `database_name` | `orders` | Not sent | Preserve if schema defines this as immutable on update. |
 
-Không phải mọi tham số đều có thể thay đổi sau provision. Có tham số chỉ được dùng lúc tạo tài nguyên, có tham số yêu cầu restart hoặc migration, và có tham số không thể đảo ngược. Broker cần mô tả rõ khả năng cập nhật trong tài liệu service/plan và trả lỗi phù hợp nếu request yêu cầu thay đổi không được hỗ trợ.
+Not all parameters can be changed after provisioning. Some are creation-only, some require restarts or migrations, and some are irreversible. The broker must document updatability clearly in service/plan docs and return appropriate errors if a request asks for an unsupported change.
 
-## Phát hiện update cũ và xử lý cạnh tranh
+## Detecting Stale Updates and Handling Concurrency
 
-`previous_values` giúp nhận ra một số request được xây dựng dựa trên trạng thái trước đó, nhưng nó không tự tạo ra khóa đồng bộ. Hai request update có thể cùng đọc plan cũ rồi đồng thời yêu cầu hai thay đổi khác nhau.
+`previous_values` helps catch requests constructed from prior state, but it does not create a synchronization lock by itself. Two update requests might read the old plan together and concurrently request two conflicting changes.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant DB as Broker state
-    A->>DB: Đọc plan=standard, revision=8
-    B->>DB: Đọc plan=standard, revision=8
-    A->>DB: Update sang plan=ha, revision=9
-    B->>DB: Update dựa trên previous_values=standard
-    DB-->>B: Phát hiện trạng thái đã đổi
-    B-->>B: Từ chối hoặc yêu cầu nền tảng đồng bộ lại
+    A->>DB: Read plan=standard, revision=8
+    B->>DB: Read plan=standard, revision=8
+    A->>DB: Update to plan=ha, revision=9
+    B->>DB: Update based on previous_values=standard
+    DB-->>B: Detect state already changed
+    B-->>B: Reject or ask platform to resync
 ```
 
-Nên dùng một hoặc nhiều cơ chế:
+One or more mechanisms should be used:
 
-- **Optimistic locking:** cập nhật với điều kiện `revision` vẫn bằng giá trị đã đọc; nếu không, không ghi đè.
-- **Pessimistic lock hoặc khóa theo instance:** tuần tự hóa các thay đổi trên cùng `instance_id`.
-- **Unique operation / request fingerprint:** nhận diện request lặp và tránh khởi tạo cùng một update nhiều lần.
-- **Reconciliation:** đối chiếu trạng thái provider sau timeout để biết thay đổi đã áp dụng hay chưa.
+- **Optimistic locking:** update only if `revision` still equals the read value; otherwise abort the overwrite.
+- **Pessimistic lock or per-instance lock:** serialize changes targeting the same `instance_id`.
+- **Unique operation / request fingerprint:** detect duplicate requests and avoid starting the same update multiple times.
+- **Reconciliation:** inspect provider state after a timeout to learn whether the change took effect.
 
-Ví dụ cập nhật có điều kiện:
+Example conditional update:
 
 ```sql
 UPDATE service_instance
@@ -237,33 +237,33 @@ WHERE instance_id = :instance_id
   AND revision = :expected_revision;
 ```
 
-Nếu số dòng được cập nhật bằng 0, trạng thái đã thay đổi hoặc instance không còn tồn tại theo điều kiện truy vấn. Broker cần đọc lại và trả kết quả xung đột thích hợp. Câu SQL chỉ minh họa kỹ thuật optimistic locking; schema và transaction cụ thể phụ thuộc hệ lưu trữ.
+If the number of updated rows is 0, the state changed or the instance no longer matches the query condition. The broker must re-read and return an appropriate conflict result. This SQL statement only illustrates the optimistic locking technique; exact schema and transactions depend on the storage engine.
 
-## Xử lý đồng bộ và bất đồng bộ
+## Synchronous and Asynchronous Processing
 
-Nếu update hoàn tất nhanh, broker có thể xử lý đồng bộ và trả response thành công sau khi provider xác nhận. Nếu thao tác kéo dài, nền tảng có thể gửi `accepts_incomplete=true`; broker tiếp nhận, ghi operation và trả `202 Accepted` theo hợp đồng.
+If the update finishes quickly, the broker can process synchronously and return a success response once the provider confirms. If the operation takes a long time, the platform may send `accepts_incomplete=true`; the broker accepts it, records an operation, and returns `202 Accepted` per contract.
 
 ```mermaid
 flowchart TD
-    R["PATCH update request"] --> V["Validate và đọc instance"]
-    V --> C["So sánh previous_values với trạng thái hiện tại"]
-    C --> D{"Có thay đổi hợp lệ?"}
-    D -->|"Không"| N["Trả kết quả phù hợp / không thay đổi"]
-    D -->|"Có"| A{"Cần xử lý lâu?"}
-    A -->|"Không"| SY["Gọi provider đồng bộ"]
-    SY --> OK["Lưu trạng thái mới và trả thành công"]
-    A -->|"Có, accepts_incomplete=true"| AS["Lưu operation và job bền vững"]
-    AS --> AC["Trả 202 Accepted"]
-    A -->|"Có, không cho phép async"| ER["Trả lỗi AsyncRequired"]
+    R["PATCH update request"] --> V["Validate and read instance"]
+    V --> C["Compare previous_values with current state"]
+    C --> D{"Valid change present?"}
+    D -->|"No"| N["Return appropriate result / no-op"]
+    D -->|"Yes"| A{"Long-running processing needed?"}
+    A -->|"No"| SY["Call provider synchronously"]
+    SY --> OK["Save new state and return success"]
+    A -->|"Yes, accepts_incomplete=true"| AS["Save operation and durable job"]
+    AS --> AC["Return 202 Accepted"]
+    A -->|"Yes, async not allowed"| ER["Return AsyncRequired error"]
 ```
 
-Trong lúc update bất đồng bộ, broker nên lưu cả trạng thái trước và cấu hình đích, operation ID, revision và lỗi gần nhất. Khi polling `last_operation`, response phải phản ánh tiến trình thật. Khi thao tác thành công, broker chuyển cấu hình hiệu lực sang giá trị đích; khi thất bại, broker phải biết provider đang ở cấu hình cũ, cấu hình mới một phần hay trạng thái không xác định để xử lý phục hồi.
+During an asynchronous update, the broker should store both the prior state and target configuration, operation ID, revision, and latest error. When polling `last_operation`, the response must reflect true progress. When the operation succeeds, the broker promotes the effective configuration to the target values; when it fails, the broker must know whether the provider holds the old configuration, a partial new configuration, or an indeterminate state in order to recover.
 
-## Tích hợp xử lý update bằng Spring Cloud Open Service Broker
+## Integrating Update Handling with Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp abstraction để ứng dụng xử lý update service instance, thường thông qua `ServiceInstanceService` và request model tương ứng của phiên bản framework. Handler nhận request từ lớp giao thức; domain service của ứng dụng chịu trách nhiệm so sánh trạng thái, kiểm tra transition và gọi provider.
+Spring Cloud Open Service Broker provides abstractions for applications to handle service instance updates, typically via `ServiceInstanceService` and the framework version's request model. The handler receives requests from the protocol layer; the application's domain service is responsible for comparing state, validating transitions, and calling the provider.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 @Service
@@ -288,48 +288,48 @@ public class PostgresUpdateService {
 }
 ```
 
-Đây là pseudocode cho domain layer, không phải chữ ký interface cố định của framework. `UpdateRequest`, `UpdateResult`, repository, coordinator và các exception là lớp do ứng dụng định nghĩa. Trong adapter của Spring Cloud Open Service Broker, ánh xạ request framework sang domain request và domain result sang response model tương ứng với version đang dùng.
+This is pseudocode for the domain layer, not fixed framework interface signatures. `UpdateRequest`, `UpdateResult`, repositories, coordinator, and exceptions are application-defined classes. Inside the Spring Cloud Open Service Broker adapter, map the framework request to the domain request and the domain result to the response model matching your library version.
 
-Nên tách các phần sau để dễ kiểm thử:
+Separate the following responsibilities for testability:
 
-- `PreviousValuesVerifier`: kiểm tra dữ liệu trước update với bản ghi broker.
-- `UpdatePolicy`: xác định plan/parameter nào được thay đổi.
-- `UpdateCoordinator`: quản lý đồng bộ, bất đồng bộ và operation.
-- `InstanceRepository`: lưu trạng thái, revision và cấu hình.
-- `InfrastructureAdapter`: áp dụng thay đổi lên database, cloud API hoặc Kubernetes operator.
-- `ReconciliationService`: đối soát sau timeout, retry hoặc lỗi không xác định.
+- `PreviousValuesVerifier`: checks pre-update data against the broker record.
+- `UpdatePolicy`: determines which plans/parameters may change.
+- `UpdateCoordinator`: manages synchronous, asynchronous, and operation lifecycles.
+- `InstanceRepository`: persists state, revision, and configuration.
+- `InfrastructureAdapter`: applies changes to databases, cloud APIs, or Kubernetes operators.
+- `ReconciliationService`: reconciles after timeouts, retries, or indeterminate errors.
 
-## Các trường hợp lỗi cần xử lý
+## Error Cases to Handle
 
-| Trường hợp | Nguyên nhân | Hướng xử lý |
+| Scenario | Cause | Handling approach |
 |---|---|---|
-| Instance không tồn tại | `instance_id` không được broker quản lý. | Trả lỗi theo hợp đồng update. |
-| `service_id` không khớp | Request tham chiếu service khác với instance đã lưu. | Từ chối request và ghi nhận xung đột. |
-| `previous_values.plan_id` cũ | Một update khác đã thay đổi plan trước đó. | Đọc lại trạng thái, không áp dụng trên dữ liệu stale. |
-| Plan đích không tồn tại hoặc không thuộc service | Request sai catalog. | Trả lỗi validation phù hợp. |
-| Plan không cho phép update | Capability hoặc policy không hỗ trợ đổi plan. | Từ chối trước khi gọi provider. |
-| Parameters vi phạm schema | Giá trị thiếu, sai kiểu hoặc vượt quota. | Trả lỗi tham số có thể hành động được. |
-| Provider timeout | Không biết thay đổi đã được áp dụng hay chưa. | Đối soát trạng thái trước khi retry. |
-| Hai request update đồng thời | Cả hai dựa trên cùng revision cũ. | Dùng lock hoặc optimistic concurrency control. |
-| Update thất bại giữa chừng | Provider đã áp dụng một phần thay đổi. | Lưu trạng thái trung gian và thực hiện rollback/reconciliation theo khả năng. |
+| Instance does not exist | `instance_id` is not managed by the broker. | Return error per update contract. |
+| `service_id` mismatch | Request references a different service than the stored instance. | Reject request and record conflict. |
+| Stale `previous_values.plan_id` | Another update already changed the plan previously. | Re-read state; do not apply onto stale data. |
+| Target plan missing or belongs to wrong service | Request violates catalog. | Return appropriate validation error. |
+| Plan does not permit update | Capability or policy does not support plan changes. | Reject before calling provider. |
+| Parameters violate schema | Missing values, wrong types, or exceeding quota. | Return actionable parameter error. |
+| Provider timeout | Unknown whether changes were applied. | Reconcile state before retrying. |
+| Two concurrent update requests | Both rely on the same old revision. | Use locks or optimistic concurrency control. |
+| Update fails midway | Provider applied partial changes. | Save intermediate state and run rollback/reconciliation as possible. |
 
-Không nên trả thành công chỉ vì broker đã ghi nhận request. Với thao tác đồng bộ, phải xác nhận hoàn tất. Với thao tác bất đồng bộ, chỉ trả accepted khi job và operation đã được lưu bền vững để tiếp tục xử lý.
+Do not return success simply because the broker recorded the request. For synchronous operations, confirm completion. For asynchronous operations, return accepted only after the job and operation have been durably persisted for continued execution.
 
-## Checklist kiểm tra `previous_values`
+## `previous_values` Verification Checklist
 
-1. Request update có `instance_id`, `service_id` và `previous_values` hợp lệ theo hợp đồng.
-2. Broker tìm đúng instance và so sánh service ID trước khi thay đổi.
-3. Plan cũ trong `previous_values` được đối chiếu với plan broker đang lưu.
-4. Trường tổ chức, space và maintenance được xử lý đúng khi xuất hiện.
-5. Broker không coi `previous_values` là toàn bộ snapshot tham số cũ.
-6. Plan đích được kiểm tra capability và quy tắc chuyển đổi.
-7. Parameters mới được validate và so sánh với cấu hình hiện tại.
-8. Request dựa trên trạng thái cũ bị phát hiện, không ghi đè thay đổi mới hơn.
-9. Hai request đồng thời trên một instance được tuần tự hóa hoặc phát hiện xung đột.
-10. Timeout và retry không làm áp dụng cùng một thay đổi nhiều lần ngoài ý muốn.
-11. Update bất đồng bộ lưu operation và trạng thái trung gian bền vững.
-12. Log và response không làm lộ secret hoặc dữ liệu nhạy cảm.
+1. Update request includes valid `instance_id`, `service_id`, and `previous_values` per contract.
+2. Broker locates the exact instance and compares service ID before making changes.
+3. Old plan in `previous_values` is checked against the broker's stored plan.
+4. Organization, space, and maintenance fields are handled properly when present.
+5. Broker does not treat `previous_values` as a full snapshot of old parameters.
+6. Target plan is checked for capability and transition compatibility rules.
+7. New parameters are validated and diffed against current configuration.
+8. Requests based on stale state are detected without overwriting newer changes.
+9. Two concurrent requests on the same instance are serialized or flagged as conflicts.
+10. Timeouts and retries do not accidentally apply the same change multiple times.
+11. Asynchronous updates durably persist the operation and intermediate state.
+12. Logs and responses do not leak secrets or sensitive data.
 
-## Kết luận
+## Conclusion
 
-`previous_values` giúp broker hiểu trạng thái trước update mà nền tảng đang tham chiếu. Giá trị này có ích nhất khi được đối chiếu với bản ghi service instance và cấu hình thực tế mà broker lưu giữ. Bằng cách xác minh service/plan, kiểm tra tham số, dùng revision hoặc khóa để kiểm soát cạnh tranh và lưu operation bền vững, broker có thể thực hiện update an toàn, phát hiện request stale và giữ trạng thái nhất quán giữa nền tảng, Spring Cloud Open Service Broker và hệ thống hạ tầng phía sau.
+`previous_values` helps the broker understand the pre-update state that the platform is referencing. This information is most useful when cross-checked against the service instance record and actual configuration retained by the broker. By verifying service/plan, validating parameters, using revisions or locks to control concurrency, and persisting operations durably, the broker can execute updates safely, detect stale requests, and maintain consistent state across the platform, Spring Cloud Open Service Broker, and the underlying infrastructure.

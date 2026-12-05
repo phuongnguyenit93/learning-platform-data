@@ -1,52 +1,52 @@
-# Thứ tự tạo UDT, bảng và chỉ mục
+# Creation Order for UDTs, Tables, and Indexes
 
-Một ứng dụng **Spring Data Cassandra** có thể dùng entity mapping, `CassandraRepository`, `CassandraTemplate` và truy vấn CQL để truy cập Apache Cassandra. Tuy vậy, trước khi đọc hoặc ghi được dữ liệu, **lược đồ CQL (schema)** phải tồn tại và các thành phần của nó phải được tạo theo **đúng thứ tự phụ thuộc**.
+A **Spring Data Cassandra** application can use entity mapping, `CassandraRepository`, `CassandraTemplate`, and CQL queries to access Apache Cassandra. However, before data can be read or written, the **CQL schema** must exist and its components must be created in **exact dependency order**.
 
-Khi bảng có cột thuộc kiểu do người dùng định nghĩa (**User-Defined Type – UDT**), Cassandra cần biết kiểu đó trước khi tạo bảng. Khi tạo **secondary index**, Cassandra cần bảng và cột đích đã tồn tại. Nếu còn thiếu keyspace, cả kiểu, bảng và chỉ mục đều không thể được tạo tại vị trí mong muốn.
+When a table has a column of a **User-Defined Type (UDT)**, Cassandra needs that type defined before creating the table. When creating a **secondary index**, Cassandra needs the target table and column to already exist. Without the keyspace, neither types, tables, nor indexes can be created in the desired namespace.
 
-Bài học này tập trung vào quy tắc:
+This lesson focuses on the rule:
 
-**Keyspace → UDT nền tảng → UDT phụ thuộc → bảng → chỉ mục → nạp dữ liệu và sử dụng từ ứng dụng.**
+**Keyspace → base UDTs → dependent UDTs → tables → indexes → load data and consume from the application.**
 
-Đó là thứ tự **triển khai mới từ trạng thái trống**. Khi nâng cấp hệ thống đang chạy, có thể cần nhiều đợt migration và backfill, nhưng quan hệ phụ thuộc giữa các đối tượng CQL vẫn phải được tôn trọng.
+That is the order for **greenfield deployment from an empty state**. When upgrading a live system, multiple migration and backfill waves may be needed, yet dependency relationships among CQL objects must still be respected.
 
-Sau bài này, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Vẽ được đồ thị phụ thuộc giữa keyspace, UDT lồng nhau, bảng và index.
-- Viết bộ CQL tạo schema có thể áp dụng theo thứ tự.
-- Giải thích vì sao `IF NOT EXISTS` không đồng nghĩa kiểm tra schema tương thích.
-- Biết lúc nào dùng secondary index, lúc nào cần bảng theo hướng truy vấn.
-- Ánh xạ UDT và bảng bằng Spring Data Cassandra mà không phụ thuộc việc startup tự sửa schema.
-- Thiết kế migration, kiểm tra schema agreement, xử lý lỗi triển khai và thay đổi schema đã có dữ liệu.
+- Draw the dependency graph across keyspaces, nested UDTs, tables, and indexes.
+- Write a set of CQL schema creation scripts that apply cleanly in order.
+- Explain why `IF NOT EXISTS` is not equivalent to checking schema compatibility.
+- Know when to use a secondary index versus when a query-driven table is needed.
+- Map UDTs and tables in Spring Data Cassandra without relying on startup to auto-repair schemas.
+- Design migrations, verify schema agreement, handle deployment errors, and evolve schemas that already contain data.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-| Khái niệm | Vai trò | Phụ thuộc vào |
+| Concept | Role | Depends On |
 | --- | --- | --- |
-| **UDT (`CREATE TYPE`)** | Định nghĩa một kiểu CQL chứa các trường có tên, ví dụ địa điểm buổi học | Keyspace; có thể phụ thuộc UDT khác |
-| **Bảng (`CREATE TABLE`)** | Lưu các hàng Cassandra, với partition key, clustering columns và cột dữ liệu | Keyspace và mọi UDT được tham chiếu trong cột |
-| **Chỉ mục (`CREATE INDEX`)** | Thêm đường truy cập theo cột cho một số kiểu truy vấn được hỗ trợ | Bảng, cột đích, loại index được phiên bản Cassandra hỗ trợ |
+| **UDT (`CREATE TYPE`)** | Defines a CQL type containing named fields, e.g., session location | Keyspace; may depend on other UDTs |
+| **Table (`CREATE TABLE`)** | Stores Cassandra rows, with partition key, clustering columns, and data columns | Keyspace and every UDT referenced in columns |
+| **Index (`CREATE INDEX`)** | Adds a column-based access path for certain supported query forms | Table, target column, index type supported by Cassandra version |
 
-UDT là **kiểu dữ liệu**, không phải bảng. Tạo UDT không tạo ra các hàng độc lập để truy vấn. Nếu muốn tìm mọi địa điểm có cùng `building`, việc có trường `building` bên trong UDT không tự tạo một chỉ mục hay bảng truy vấn theo `building`.
+A UDT is a **data type**, not a table. Creating a UDT does not create standalone rows to query. If you want to find all sessions at the same `building`, having a `building` field inside a UDT does not automatically create an index or table keyed by `building`.
 
-Chỉ mục cũng không phải primary key. **Partition key** của bảng vẫn điều khiển cách Cassandra phân phối dữ liệu; index thêm khả năng tìm kiếm trên cột theo cơ chế cụ thể và có chi phí riêng.
+Nor is an index a primary key. The table's **partition key** still governs how Cassandra distributes data; an index adds column-lookup capability under a specific mechanism and carries its own cost.
 
-### Ví dụ xuyên suốt: lịch học theo khóa học
+### Running Example: Course Schedule
 
-Hệ thống học tập cần API:
+A learning platform needs an API:
 
 ```text
 GET /tenants/{tenantId}/courses/{courseId}/sessions
 ```
 
-API trả về các buổi học của một khóa học, sắp theo thời gian, có thể hiển thị địa điểm (tòa nhà, phòng) và trạng thái. Ta thiết kế:
+The API returns a course's sessions ordered by time, optionally displaying location (building, room) and status. We design:
 
-- `geo_point`: UDT lưu tọa độ vĩ độ/kinh độ.
-- `session_location`: UDT lưu tên cơ sở, tòa nhà, phòng và `geo_point`.
-- `sessions_by_course`: bảng có partition key `(tenant_id, course_id)`, clustering keys `(starts_at, session_id)`, cột `location` kiểu `session_location`.
-- `sessions_by_course_status_idx`: một **chỉ mục tùy chọn** trên `status`, chỉ triển khai nếu nhu cầu truy vấn và phiên bản Cassandra thực sự phù hợp.
+- `geo_point`: UDT storing latitude/longitude coordinates.
+- `session_location`: UDT storing campus, building, room, and `geo_point`.
+- `sessions_by_course`: table with partition key `(tenant_id, course_id)`, clustering keys `(starts_at, session_id)`, and column `location` of type `session_location`.
+- `sessions_by_course_status_idx`: an **optional index** on `status`, deployed only if query requirements and the Cassandra version genuinely justify it.
 
-Sơ đồ phụ thuộc:
+Dependency diagram:
 
 ```mermaid
 flowchart TD
@@ -55,28 +55,28 @@ flowchart TD
     K --> L
     L --> T["Table sessions_by_course"]
     K --> T
-    T --> I["Index trên status (tùy chọn)"]
-    T --> A["Dữ liệu + Spring Data repositories"]
-    I -. "Chỉ khi truy vấn cần và đã kiểm chứng" .-> A
+    T --> I["Index on status (optional)"]
+    T --> A["Data + Spring Data repositories"]
+    I -. "Only when query needs it and verified" .-> A
 ```
 
-Nếu tạo `session_location` trước `geo_point`, CQL thiếu kiểu `geo_point`. Nếu tạo bảng trước `session_location`, CQL thiếu kiểu cột `location`. Nếu tạo index trước bảng hoặc trước khi bảng có cột `status`, index không có đối tượng để bám vào.
+If `session_location` is created before `geo_point`, CQL lacks the `geo_point` type. If the table is created before `session_location`, CQL lacks the type for the `location` column. If the index is created before the table or before the table has the `status` column, the index has no target to attach to.
 
-## 2. Bước 0: xác định đúng cluster, phiên bản và keyspace
+## 2. Step 0: Verify the Right Cluster, Version, and Keyspace
 
-Trước khi thay đổi schema, cần biết **mình đang kết nối tới cluster nào**. Mỗi môi trường local, test, staging và production nên có keyspace/credentials được kiểm soát độc lập.
+Before changing any schema, know **which cluster you are connecting to**. Each environment—local, test, staging, and production—should have independently controlled keyspaces and credentials.
 
-Cần kiểm tra:
+Verify:
 
-1. Phiên bản Apache Cassandra thực tế và những tính năng index được hỗ trợ. Trong Apache Cassandra nguồn mở, **SAI (Storage-Attached Indexing) được tích hợp trong Cassandra 5.0**; ở các bản cũ như 4.1, không dùng cùng câu lệnh SAI trừ khi bản phân phối có hỗ trợ riêng.
-2. Tên keyspace, datacenter và replication policy.
-3. Quyền tạo type/table/index của tài khoản migration.
-4. Schema đã có những đối tượng nào; không giả định môi trường đang trống.
-5. Mức tải và thời điểm triển khai nếu tạo index trên bảng đã chứa nhiều dữ liệu.
+1. The actual Apache Cassandra version and supported index features. In open-source Apache Cassandra, **SAI (Storage-Attached Indexing) is integrated in Cassandra 5.0**; on older releases such as 4.1, do not use the same SAI syntax unless your distribution specifically supports it.
+2. Keyspace name, datacenter, and replication policy.
+3. Type/table/index creation privileges on the migration account.
+4. Which objects already exist in the schema; never assume the environment is empty.
+5. Current load and deployment timing if creating an index on a table that already holds significant data.
 
-### Tạo keyspace trước các đối tượng con
+### Create the Keyspace Before Child Objects
 
-Ví dụ **local development một node**:
+Example for **single-node local development**:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS learning
@@ -86,15 +86,15 @@ WITH replication = {
 };
 ```
 
-Trong production nhiều node/datacenter, phải chọn `NetworkTopologyStrategy` và replication factor theo topology thật, không sao chép RF=1 từ local.
+In multi-node/multi-datacenter production, you must choose `NetworkTopologyStrategy` and replication factors matching the real topology, rather than copying RF=1 from local.
 
-Keyspace là phạm vi tên của cả UDT, bảng và index. Có thể sử dụng tên đủ chuẩn `learning.geo_point` và `learning.sessions_by_course` trong script, giảm phụ thuộc `USE learning` hoặc keyspace mặc định của tool đang chạy.
+The keyspace is the naming scope for UDTs, tables, and indexes alike. Using qualified names like `learning.geo_point` and `learning.sessions_by_course` in scripts reduces reliance on `USE learning` or a tool's active default keyspace.
 
-> **Lưu ý:** `CREATE KEYSPACE IF NOT EXISTS` chỉ tránh lỗi khi keyspace đã tồn tại. Nó không so sánh replication policy hiện có với cấu hình mong muốn. Trong một migration production, vẫn cần kiểm tra schema thực tế và quyết định cách xử lý khác biệt.
+> **Note:** `CREATE KEYSPACE IF NOT EXISTS` only avoids an error when the keyspace already exists. It does not compare the existing replication policy against your desired configuration. In a production migration, still inspect the actual schema and decide how to handle differences.
 
-## 3. Bước 1: tạo UDT nền tảng
+## 3. Step 1: Create Base UDTs
 
-UDT mô tả một nhóm thuộc tính có ý nghĩa cùng nhau. Ở đây, vị trí của cơ sở học tập có tọa độ:
+A UDT describes a group of attributes that belong together semantically. Here, a campus location includes coordinates:
 
 ```sql
 CREATE TYPE IF NOT EXISTS learning.geo_point (
@@ -103,23 +103,23 @@ CREATE TYPE IF NOT EXISTS learning.geo_point (
 );
 ```
 
-`geo_point` có hai trường `double`. Kiểu này chỉ mô tả cấu trúc dữ liệu; nó **không tạo tọa độ cho mọi khóa học** và không có partition key.
+`geo_point` has two `double` fields. This type only describes a data structure; it **does not create coordinates for every course** and has no partition key.
 
-### Khi nào nên dùng UDT?
+### When Should You Use a UDT?
 
-UDT có thể thích hợp cho một giá trị có cấu trúc nhỏ, ví dụ địa chỉ giao hàng, địa điểm buổi học hoặc liên hệ người hướng dẫn, khi ứng dụng thường đọc/ghi như một phần của một hàng.
+A UDT can fit a small structured value—such as a shipping address, session location, or instructor contact—when the application typically reads and writes it as part of a row.
 
-Không nên dùng UDT như cách thay thế bảng riêng cho một tập phần tử **tăng không giới hạn**. Ví dụ, lưu hàng triệu buổi học vào một collection UDT của một hàng sẽ khiến truy cập và cập nhật ngày càng khó kiểm soát; thay vào đó, thiết kế bảng có clustering columns.
+Do not use a UDT as a substitute for a separate table when storing an **unboundedly growing** collection of elements. For example, storing millions of sessions inside a UDT collection on one row makes reads and writes increasingly unwieldy; instead, design a table with clustering columns.
 
-### Frozen UDT và hệ quả cập nhật
+### Frozen UDTs and Update Implications
 
-Trong ví dụ tiếp theo, ta dùng `frozen<...>` cho UDT lồng nhau và cột của bảng. `frozen` làm cho giá trị UDT được xem như **một giá trị hợp nhất** ở vị trí khai báo, phù hợp khi địa điểm thường được ghi/đọc cùng nhau.
+In the next example, we use `frozen<...>` for nested UDTs and table columns. `frozen` treats the UDT value as **a single unified value** where declared, which fits when location details are usually read and written together.
 
-Đối với một cột `frozen<session_location>`, muốn thay một trường con như `room` thường cần ghi lại **toàn bộ giá trị UDT** của cột đó; không giả định có thể cập nhật độc lập từng field như một cột thường. Quy tắc chi tiết về frozen/non-frozen UDT tùy phiên bản CQL, nên lựa chọn phải tương thích với phiên bản Cassandra đang triển khai.
+For a `frozen<session_location>` column, changing a sub-field such as `room` typically requires rewriting **the entire UDT value** for that column; do not assume individual fields can be updated independently like regular columns. Detailed rules for frozen/non-frozen UDTs depend on the CQL version, so choices must align with the deployed Cassandra version.
 
-## 4. Bước 2: tạo UDT phụ thuộc vào UDT trước đó
+## 4. Step 2: Create UDTs That Depend on Earlier UDTs
 
-Giờ tạo `session_location`, có trường `point` dùng kiểu `geo_point` vừa tạo:
+Now create `session_location`, whose `point` field uses the `geo_point` type just created:
 
 ```sql
 CREATE TYPE IF NOT EXISTS learning.session_location (
@@ -130,25 +130,25 @@ CREATE TYPE IF NOT EXISTS learning.session_location (
 );
 ```
 
-Vì cả hai kiểu cùng thuộc keyspace `learning`, trường `point` có thể tham chiếu `geo_point` theo tên trong phạm vi keyspace. UDT phụ thuộc phải được tạo **sau** UDT mà nó sử dụng.
+Because both types belong to the `learning` keyspace, the `point` field can reference `geo_point` by name within the keyspace scope. A dependent UDT must be created **after** the UDT it uses.
 
-Thứ tự đúng:
+Correct order:
 
 ```text
 1. CREATE TYPE learning.geo_point
 2. CREATE TYPE learning.session_location
 ```
 
-Thứ tự sai:
+Wrong order:
 
 ```text
-1. CREATE TYPE learning.session_location  -- tham chiếu geo_point chưa tồn tại
+1. CREATE TYPE learning.session_location  -- references geo_point before it exists
 2. CREATE TYPE learning.geo_point
 ```
 
-### Lập đồ thị phụ thuộc khi có nhiều UDT
+### Building a Dependency Graph with Multiple UDTs
 
-Một hệ thống có thể có:
+A system might have:
 
 ```mermaid
 flowchart LR
@@ -158,19 +158,19 @@ flowchart LR
     C --> T
 ```
 
-Khi đó, `geo_point` và `phone_number` có thể được tạo độc lập trước; `session_location` và `contact_details` chỉ được tạo khi kiểu của chúng đã có; bảng chờ tất cả UDT mà nó tham chiếu.
+Here, `geo_point` and `phone_number` can be created independently first; `session_location` and `contact_details` can be created once their underlying types exist; the table waits for all UDTs it references.
 
-Đây là **topological order** của một đồ thị có hướng. Không nên chọn thứ tự theo tên file, tên class hay alphabetical order nếu chúng không phản ánh phụ thuộc. Đặt migration version theo quan hệ này để việc chạy lại trên cluster sạch có kết quả xác định.
+This is a **topological order** of a directed graph. Do not order by filename, class name, or alphabetical order unless they reflect dependencies. Assign migration versions along this graph so replaying on a clean cluster yields deterministic results.
 
-### Vì sao không đổi tên trường tùy tiện?
+### Why Not Rename Fields Arbitrarily?
 
-UDT là một phần của **hợp đồng dữ liệu CQL**. Cả Java mapping và các bảng đang sử dụng đều phụ thuộc tên trường/kiểu trường. Một thao tác `ALTER TYPE` ảnh hưởng tới mọi vị trí đang dùng UDT trong keyspace, không chỉ một repository.
+A UDT is part of the **CQL data contract**. Both Java mappings and existing tables depend on its field names and types. An `ALTER TYPE` operation affects every place using that UDT across the keyspace, not just a single repository.
 
-Nên chọn tên rõ ràng và xây kế hoạch tương thích khi sửa schema. Việc thêm field thường dễ xử lý hơn thay đổi ngữ nghĩa field đã có.
+Choose clear names upfront and establish compatibility plans when evolving schemas. Adding a field is generally easier to handle than changing the meaning of an existing field.
 
-## 5. Bước 3: tạo bảng sau khi các UDT đã sẵn sàng
+## 5. Step 3: Create Tables Once UDTs Are Ready
 
-Bảng phục vụ truy vấn buổi học theo khóa học:
+Table serving course session queries:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.sessions_by_course (
@@ -187,14 +187,14 @@ CREATE TABLE IF NOT EXISTS learning.sessions_by_course (
 ) WITH CLUSTERING ORDER BY (starts_at ASC, session_id ASC);
 ```
 
-Đọc schema:
+Reading the schema:
 
-- `(tenant_id, course_id)` là **partition key ghép**. Một tenant/khóa học xác định tập buổi học cần đọc.
-- `starts_at` và `session_id` là **clustering columns**, quyết định thứ tự và định danh các hàng bên trong partition.
-- `title`, `status` là regular columns.
-- `location` có kiểu `frozen<session_location>`. Nếu UDT `session_location` chưa được tạo, câu `CREATE TABLE` này không thể được xử lý hợp lệ.
+- `(tenant_id, course_id)` is the **composite partition key**. One tenant/course identifies the set of sessions to read.
+- `starts_at` and `session_id` are **clustering columns**, determining row ordering and identity inside the partition.
+- `title` and `status` are regular columns.
+- `location` has type `frozen<session_location>`. If the `session_location` UDT has not been created yet, this `CREATE TABLE` statement cannot be processed validly.
 
-### Truy vấn chính đã có đường truy cập tốt
+### The Primary Query Already Has a Good Access Path
 
 ```sql
 SELECT starts_at, session_id, title, status, location
@@ -202,9 +202,9 @@ FROM learning.sessions_by_course
 WHERE tenant_id = ? AND course_id = ?;
 ```
 
-Cassandra có thể định vị đúng logical partition từ khóa ghép. Đây là cách đọc chính mà bảng được thiết kế, không cần secondary index.
+Cassandra can locate the exact logical partition from the composite key. This is the primary read pattern the table was designed for, requiring no secondary index.
 
-Có thể giới hạn khoảng thời gian bằng clustering column:
+You can bound the time range using the clustering column:
 
 ```sql
 SELECT starts_at, session_id, title, location
@@ -213,36 +213,36 @@ WHERE tenant_id = ? AND course_id = ?
   AND starts_at >= ? AND starts_at < ?;
 ```
 
-Việc giới hạn khoảng clustering phải tuân theo thứ tự clustering và quy tắc CQL. Nên dùng driver paging nếu khóa học có nhiều buổi học, không tải tất cả vào bộ nhớ ứng dụng.
+Clustering range predicates must follow clustering order and CQL rules. Use driver paging if a course has many sessions instead of loading everything into application memory.
 
-### Có cần bảng khác nếu truy vấn đổi hướng?
+### Do You Need Another Table If Queries Change Direction?
 
-Nếu API mới yêu cầu “các buổi học của một giảng viên trong tháng”, bảng trên không có partition key theo giảng viên. Đừng tự ý thêm index chỉ vì bảng đã có sẵn. Cân nhắc bảng `sessions_by_instructor_month` hoặc một mô hình đọc khác được thiết kế từ truy vấn thực tế.
+If a new API asks for "sessions taught by an instructor in a month," the table above does not have an instructor partition key. Do not slap on an index simply because the table already exists. Consider a `sessions_by_instructor_month` table or another read model designed around the actual query.
 
-**UDT và index không sửa được partition key đã chọn sai**. Đây là nguyên tắc quan trọng của Cassandra khi thiết kế theo truy vấn.
+**UDTs and indexes cannot fix a poorly chosen partition key.** This is a core principle of query-driven Cassandra design.
 
-## 6. Bước 4: tạo chỉ mục khi bảng đã tồn tại
+## 6. Step 4: Create Indexes Once the Table Exists
 
-Chỉ mục phụ thuộc vào **bảng cụ thể** và **cột cụ thể**. Không thể tạo index khi `sessions_by_course` hoặc `status` chưa có.
+An index depends on a **specific table** and a **specific column**. You cannot create an index before `sessions_by_course` or `status` exists.
 
-Tuy nhiên, **thứ tự phụ thuộc đúng không đồng nghĩa cần tạo chỉ mục**. Trước hết hãy xác định truy vấn chưa được bảng đáp ứng và đánh giá cardinality, phân bố dữ liệu, selectivity, quy mô cluster, tần suất đọc/ghi và loại index.
+However, **proper dependency order does not mean an index should be created**. First identify queries not served by the table, and evaluate cardinality, data distribution, selectivity, cluster size, read/write ratio, and index type.
 
-### 6.1. Secondary index truyền thống (2i)
+### 6.1. Traditional Secondary Index (2i)
 
-Với Apache Cassandra có hỗ trợ loại secondary index truyền thống, cú pháp minh họa:
+For Apache Cassandra versions supporting traditional secondary indexes, illustrative syntax is:
 
 ```sql
 CREATE INDEX IF NOT EXISTS sessions_by_course_status_2i_idx
 ON learning.sessions_by_course (status);
 ```
 
-Index này được tạo **sau** bảng. Dù câu lệnh có thể hợp lệ, dùng 2i cho một cột có rất ít giá trị như `status` (ví dụ `DRAFT`, `PUBLISHED`) và quét diện rộng trên nhiều partition thường là lựa chọn kém hiệu quả. Không tự chuyển một báo cáo “tất cả buổi học đã xuất bản toàn hệ thống” sang 2i mà chưa kiểm chứng bằng dữ liệu/tải thật.
+This index is created **after** the table. Although the statement may be valid, using 2i on a low-cardinality column such as `status` (e.g., `DRAFT`, `PUBLISHED`) and scanning broadly across many partitions is usually inefficient. Never push a "system-wide report of all published sessions" onto 2i without validating on real data and load.
 
-Một số tình huống 2i dễ xử lý hơn khi truy vấn vẫn giới hạn bằng partition key và dữ liệu có phân bố phù hợp. Hiệu năng và giới hạn của 2i phụ thuộc phiên bản và workload; cần benchmark.
+In some cases 2i behaves better when queries remain bounded by the partition key and data distribution is favorable. 2i performance and limits depend on version and workload; benchmark first.
 
-### 6.2. Storage-Attached Indexing (SAI) của Cassandra 5.0
+### 6.2. Cassandra 5.0 Storage-Attached Indexing (SAI)
 
-Trên **Apache Cassandra 5.0** hỗ trợ SAI, thay vì dùng 2i truyền thống, có thể tạo một SAI index trên cột tương ứng:
+On **Apache Cassandra 5.0** with SAI support, instead of traditional 2i, you can create an SAI index on the corresponding column:
 
 ```sql
 CREATE INDEX IF NOT EXISTS sessions_by_course_status_sai_idx
@@ -250,15 +250,15 @@ ON learning.sessions_by_course (status)
 USING 'sai';
 ```
 
-**Hai đoạn `CREATE INDEX` ở trên là hai lựa chọn minh họa; không phải yêu cầu tạo cả hai index trên cùng cột.** Chọn một cách phù hợp với phiên bản đang chạy, query patterns và yêu cầu vận hành.
+**The two `CREATE INDEX` snippets above are alternative illustrations; do not create both indexes on the same column.** Pick the approach suited to your running version, query patterns, and operational requirements.
 
-SAI tích hợp với lưu trữ SSTable và có phạm vi tính năng khác 2i. Dù vậy, SAI **không phải công cụ tìm kiếm toàn văn tổng quát**, không biến Cassandra thành RDBMS có JOIN, và không loại bỏ nhu cầu thiết kế partition theo truy vấn. Cấu hình index, loại dữ liệu được index và điều kiện `WHERE` hợp lệ phải kiểm chứng theo **đúng phiên bản**.
+SAI integrates with SSTable storage and offers a different feature profile than 2i. Even so, SAI is **not a general-purpose full-text search engine**, does not turn Cassandra into an RDBMS with JOINs, and does not eliminate the need for query-driven partition design. Index configuration, indexable data types, and valid `WHERE` predicates must be verified against your **exact version**.
 
-Ở Apache Cassandra 4.1 nguồn mở, không giả định câu `USING 'sai'` hoạt động. Một số bản phân phối có tính năng indexing riêng; phải phân biệt rõ tài liệu của hệ quản trị được triển khai.
+On open-source Apache Cassandra 4.1, do not assume `USING 'sai'` works. Some distributions ship proprietary indexing features; distinguish carefully between your deployed database's docs and upstream Apache Cassandra.
 
-### 6.3. Thử nghiệm truy vấn có index
+### 6.3. Testing Queries with an Index
 
-Giả sử ứng dụng muốn lọc trạng thái **trong một khóa học**:
+Suppose the application wants to filter by status **within a single course**:
 
 ```sql
 SELECT starts_at, session_id, title
@@ -268,25 +268,25 @@ WHERE tenant_id = ?
   AND status = ?;
 ```
 
-Khả năng thực thi trực tiếp câu này và chi phí thực tế phụ thuộc loại index và phiên bản. Không nên mặc định CQL hợp lệ trong mọi phiên bản hay index tự tạo đường đọc tối ưu. Hãy chạy truy vấn trên cluster test cùng loại index đã chọn, quan sát kế hoạch/thực thi phù hợp và đánh giá dữ liệu đại diện.
+Whether this executes directly and its actual cost depend on the index type and version. Do not assume the CQL is valid in every version or that an index automatically provides an optimal read path. Run the query on a test cluster with the chosen index type, observe execution behavior, and evaluate representative data.
 
-Với bảng có số buổi học nhỏ, có thể đọc theo đầy đủ partition key rồi lọc một số trạng thái tại tầng ứng dụng nếu chi phí chấp nhận được. Với yêu cầu truy vấn thường xuyên, khối lượng lớn, một bảng `sessions_by_course_status` được thiết kế riêng có thể đáng cân nhắc.
+For tables with small session counts per course, reading by the full partition key and filtering a few statuses at the application layer may be acceptable. For high-frequency, high-volume queries, a dedicated `sessions_by_course_status` table may be worth considering.
 
-### 6.4. Index build không có nghĩa ứng dụng đã sẵn sàng
+### 6.4. Index Build Does Not Mean the Application Is Ready
 
-Tạo index trên bảng đã có dữ liệu có thể cần xây dựng cấu trúc index cho các hàng cũ. **Schema agreement** cho biết metadata schema đã hội tụ giữa các node theo cơ chế Cassandra; nó **không đồng nghĩa** mọi index đã hoàn tất xây dựng, mọi dữ liệu đã backfill hay query đã đạt latency mong muốn.
+Creating an index on a table that already contains data may require building index structures for existing rows. **Schema agreement** indicates that schema metadata has converged across nodes per Cassandra's protocol; it **does not mean** all indexes have finished building, all data is backfilled, or queries meet target latency.
 
-Trước khi chuyển traffic sang truy vấn phụ thuộc index mới:
+Before shifting traffic to queries relying on a new index:
 
-1. Xác minh index đã có trong schema.
-2. Xác minh index ở trạng thái sử dụng được theo cơ chế/metrics của loại index và phiên bản.
-3. Thử truy vấn với dữ liệu thực tế đại diện.
-4. Theo dõi tải index build, read latency, write latency, disk/memory và lỗi.
-5. Chỉ bật đường đọc mới khi các điều kiện rollout đã đạt.
+1. Verify the index exists in the schema.
+2. Verify the index is in a queryable state according to the index type and version's mechanisms/metrics.
+3. Test queries against representative real data.
+4. Monitor index build load, read latency, write latency, disk/memory usage, and errors.
+5. Enable the new read path only once rollout criteria are met.
 
-## 7. Bộ migration CQL theo thứ tự hoàn chỉnh
+## 7. Complete Ordered CQL Migration Set
 
-Tổ chức các file migration có version để cùng một bộ schema có thể dựng lại từ môi trường trống. Ví dụ quy ước:
+Organize versioned migration files so the exact same schema can be rebuilt from scratch. Example convention:
 
 ```text
 db/cassandra/
@@ -298,22 +298,22 @@ db/cassandra/
   V006__seed_demo_sessions.cql
 ```
 
-`V001`, `V002`... chỉ là **quy ước đặt tên**. Spring Data Cassandra không tự phát hiện/chạy các file này. Cần pipeline hoặc migration runner chuyên biệt hỗ trợ Cassandra và có cơ chế ghi nhận migration đã chạy.
+`V001`, `V002`, etc. are only a **naming convention**. Spring Data Cassandra does not automatically discover or execute these files. You need a dedicated pipeline or migration runner that supports Cassandra and records which migrations have run.
 
-| Migration | DDL/hoạt động | Điều kiện bắt buộc trước đó |
+| Migration | DDL / Activity | Required Precondition |
 | --- | --- | --- |
-| `V001` | `CREATE KEYSPACE learning` | Có cluster và quyền tạo keyspace |
+| `V001` | `CREATE KEYSPACE learning` | Running cluster and keyspace creation privileges |
 | `V002` | `CREATE TYPE learning.geo_point` | Keyspace `learning` |
 | `V003` | `CREATE TYPE learning.session_location` | UDT `geo_point` |
-| `V004` | `CREATE TABLE learning.sessions_by_course` | UDT `session_location` và keyspace |
-| `V005` | `CREATE INDEX ... ON sessions_by_course` | Bảng/cột đích và hỗ trợ loại index |
-| `V006` | Nạp dữ liệu demo (chỉ ở môi trường phù hợp) | Bảng và mapping đã sẵn sàng |
+| `V004` | `CREATE TABLE learning.sessions_by_course` | UDT `session_location` and keyspace |
+| `V005` | `CREATE INDEX ... ON sessions_by_course` | Target table/column and index-type support |
+| `V006` | Seed demo data (appropriate environments only) | Table and mappings ready |
 
-**Không nạp fixture demo vào production chỉ vì file tồn tại.** Dữ liệu seed cần được điều khiển theo môi trường. Một bộ migration production phải tách schema migrations khỏi test/demo fixtures.
+**Do not load demo fixtures into production merely because the file exists.** Seed data must be gated by environment. A production migration suite must separate schema migrations from test/demo fixtures.
 
-### Script đầy đủ dành cho local Cassandra 5.0
+### Complete Script for Local Cassandra 5.0
 
-Đoạn sau thể hiện thứ tự có thể thực thi trong một keyspace local một node, **với lựa chọn SAI của Cassandra 5.0**:
+The snippet below demonstrates an executable sequence in a single-node local keyspace, **using Cassandra 5.0's SAI option**:
 
 ```sql
 -- 1. Keyspace
@@ -323,13 +323,13 @@ WITH replication = {
     'replication_factor': 1
 };
 
--- 2. UDT nền tảng
+-- 2. Base UDT
 CREATE TYPE IF NOT EXISTS learning.geo_point (
     latitude double,
     longitude double
 );
 
--- 3. UDT phụ thuộc
+-- 3. Dependent UDT
 CREATE TYPE IF NOT EXISTS learning.session_location (
     campus text,
     building text,
@@ -337,7 +337,7 @@ CREATE TYPE IF NOT EXISTS learning.session_location (
     point frozen<geo_point>
 );
 
--- 4. Bảng
+-- 4. Table
 CREATE TABLE IF NOT EXISTS learning.sessions_by_course (
     tenant_id uuid,
     course_id uuid,
@@ -349,19 +349,19 @@ CREATE TABLE IF NOT EXISTS learning.sessions_by_course (
     PRIMARY KEY ((tenant_id, course_id), starts_at, session_id)
 ) WITH CLUSTERING ORDER BY (starts_at ASC, session_id ASC);
 
--- 5. Index là tùy chọn, chỉ khi yêu cầu truy vấn đã được xác minh
+-- 5. Index is optional; include only when the query requirement is verified
 CREATE INDEX IF NOT EXISTS sessions_by_course_status_sai_idx
 ON learning.sessions_by_course (status)
 USING 'sai';
 ```
 
-**Để áp dụng trên Cassandra 4.1**, bỏ lệnh tạo SAI ở cuối và chỉ sử dụng index được phiên bản hỗ trợ nếu thật sự cần. Phần keyspace, UDT và table ở trên vẫn minh họa được đúng quan hệ phụ thuộc.
+**To apply on Cassandra 4.1**, omit the SAI creation statement at the end and only use a version-supported index if truly needed. The keyspace, UDT, and table sections above still demonstrate the exact dependency order.
 
-Trong production, cần thay replication local, kiểm tra tên DC, quyền, đường truy cập và schema hiện có; không sao chép nguyên script local vào một cluster đang phục vụ dữ liệu thật.
+In production, replace local replication, verify DC names, permissions, access paths, and existing schemas; never copy a local script verbatim onto a cluster serving real data.
 
-### Tại sao `IF NOT EXISTS` chưa đủ cho migration?
+### Why Is `IF NOT EXISTS` Not Enough for Migrations?
 
-Giả sử `learning.session_location` đã tồn tại nhưng thiếu trường `room`. Khi chạy lại:
+Suppose `learning.session_location` already exists without the `room` field. Re-running:
 
 ```sql
 CREATE TYPE IF NOT EXISTS learning.session_location (
@@ -372,19 +372,19 @@ CREATE TYPE IF NOT EXISTS learning.session_location (
 );
 ```
 
-Cassandra có thể bỏ qua lệnh vì type đã tồn tại, **không sửa type thành định nghĩa mới**. Tương tự, `CREATE TABLE IF NOT EXISTS` không chứng minh primary key hay kiểu cột khớp với entity Java; `CREATE INDEX IF NOT EXISTS` cũng không xác minh index hiện có dùng đúng loại và options mong muốn.
+Cassandra skips the command because the type already exists and **does not alter the type to the new definition**. Likewise, `CREATE TABLE IF NOT EXISTS` does not verify that the primary key or column types match the Java entity; `CREATE INDEX IF NOT EXISTS` does not verify that an existing index uses the desired type or options.
 
-Vì vậy:
+Therefore:
 
-- Dùng migration **có phiên bản và lịch sử áp dụng**.
-- Kiểm tra schema thực tế thay vì dựa vào no-op của `IF NOT EXISTS`.
-- Với khác biệt không tương thích, báo lỗi triển khai rõ ràng; đừng âm thầm cho app tiếp tục với schema cũ.
+- Use **versioned migrations with an execution history**.
+- Inspect the actual schema instead of relying on `IF NOT EXISTS` no-ops.
+- Fail deployments explicitly on incompatible differences rather than silently letting the app run against an outdated schema.
 
-## 8. Spring Data Cassandra tham gia vào quá trình này thế nào?
+## 8. How Does Spring Data Cassandra Participate in This Process?
 
-Spring Data Cassandra ánh xạ Java classes sang UDT và bảng CQL. Mapping giúp tạo truy vấn/đọc ghi thuận tiện, nhưng **không thay thế thứ tự tồn tại của các đối tượng trên Cassandra**.
+Spring Data Cassandra maps Java classes to CQL UDTs and tables. Mapping makes queries and reads/writes convenient, but **does not replace the existence ordering of objects in Cassandra**.
 
-### 8.1. Mapping UDT nền tảng
+### 8.1. Mapping the Base UDT
 
 ```java
 import org.springframework.data.cassandra.core.mapping.UserDefinedType;
@@ -398,7 +398,7 @@ public class GeoPoint {
 }
 ```
 
-### 8.2. Mapping UDT phụ thuộc
+### 8.2. Mapping the Dependent UDT
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Frozen;
@@ -417,9 +417,9 @@ public class SessionLocation {
 }
 ```
 
-`@UserDefinedType` xác định tên UDT. `@Frozen` biểu diễn giá trị UDT frozen ở đúng vị trí cần thiết trong mapping. Mọi class cần được scan/cấu hình bởi Spring Data và tương thích với schema CQL của keyspace đang kết nối.
+`@UserDefinedType` specifies the UDT name. `@Frozen` represents a frozen UDT value at the exact position required in the mapping. Every class must be scanned/configured by Spring Data and match the CQL schema in the connected keyspace.
 
-### 8.3. Mapping bảng có composite primary key
+### 8.3. Mapping a Table with a Composite Primary Key
 
 ```java
 import java.io.Serializable;
@@ -481,7 +481,7 @@ public class CourseSession {
 }
 ```
 
-Các class Java trên là ví dụ mapping rút gọn; đặt trong file riêng và bổ sung constructor/accessors cần thiết. `Instant` ánh xạ sang CQL `timestamp` theo khả năng của phiên bản Spring Data/driver đang dùng. Đừng tự suy ra schema đúng chỉ vì source Java compile.
+The Java classes above are abbreviated mapping examples; place each in its own file and add required constructors and accessors. `Instant` maps to CQL `timestamp` per your Spring Data and driver version's capabilities. Do not assume the schema is valid merely because Java source compiles.
 
 Repository:
 
@@ -493,86 +493,86 @@ public interface CourseSessionRepository
 }
 ```
 
-Repository sử dụng mapping để đọc/ghi dữ liệu; nó cần keyspace, type và table đã tồn tại nếu không dùng schema generation. CQL tạo index không tự phát sinh chỉ vì ứng dụng có method `findByStatus`.
+The repository uses mappings to read and write data; it requires keyspaces, types, and tables to already exist when schema generation is disabled. Index-creation CQL is not automatically emitted simply because the application declares a `findByStatus` method.
 
-### 8.4. `SchemaAction`: dùng sao cho đúng?
+### 8.4. `SchemaAction`: How to Use It Properly
 
-Spring Data Cassandra hỗ trợ nhiều chế độ quản lý schema qua `SchemaAction`, thường được cấu hình trong Spring Boot bằng `spring.cassandra.schema-action`.
+Spring Data Cassandra supports several schema management modes via `SchemaAction`, typically configured in Spring Boot with `spring.cassandra.schema-action`.
 
-| Chế độ | Ý nghĩa khái quát | Phạm vi nên cân nhắc |
+| Mode | General Meaning | Scope to Consider |
 | --- | --- | --- |
-| `none` / `NONE` | Không tự tạo hoặc xóa schema | Khuyến nghị khi schema do migration quản lý |
-| `create` / `CREATE` | Tạo các đối tượng schema từ metadata mapping | Môi trường được kiểm soát, cân nhắc đối tượng đã tồn tại |
-| `create_if_not_exists` / `CREATE_IF_NOT_EXISTS` | Tạo khi chưa có, bỏ qua đối tượng đã tồn tại | Tiện cho bootstrap đơn giản, **không** tự đồng bộ schema cũ |
-| `recreate` / `RECREATE` | Xóa và tạo lại các đối tượng được quản lý | Chỉ trong môi trường test/dev dùng dữ liệu có thể hủy |
-| `recreate_drop_unused` / `RECREATE_DROP_UNUSED` | Xóa mạnh hơn và tái tạo theo metadata được biết | Có thể làm mất dữ liệu, không dùng tùy tiện |
+| `none` / `NONE` | Do not automatically create or drop schema | Recommended when schemas are managed by migrations |
+| `create` / `CREATE` | Create schema objects from mapping metadata | Controlled environments; watch out for existing objects |
+| `create_if_not_exists` / `CREATE_IF_NOT_EXISTS` | Create if absent; skip existing objects | Convenient for simple bootstrap; does **not** sync old schemas |
+| `recreate` / `RECREATE` | Drop and recreate managed objects | Strictly test/dev environments with disposable data |
+| `recreate_drop_unused` / `RECREATE_DROP_UNUSED` | Drop more aggressively and rebuild from known metadata | Can cause data loss; do not use casually |
 
-Tên property/các giá trị được chấp nhận cần đối chiếu đúng dòng Spring Boot đang chạy. Những lựa chọn `RECREATE` và `RECREATE_DROP_UNUSED` có thể **xóa bảng/type và mất dữ liệu**.
+Exact property names and accepted values should be checked against the Spring Boot version in use. `RECREATE` and `RECREATE_DROP_UNUSED` can **drop tables/types and destroy data**.
 
-Spring Data có thể hỗ trợ sinh UDT, bảng và một số loại index từ annotation (chẳng hạn `@Indexed`, `@SaiIndexed` ở phiên bản phù hợp). Nhưng khi muốn một migration sản xuất có lịch sử, thứ tự phụ thuộc rõ ràng, index options xác định và review CQL trước rollout, nên sử dụng **schema-action: none** cùng pipeline CQL versioned.
+Spring Data can generate UDTs, tables, and certain index types from annotations (such as `@Indexed` or `@SaiIndexed` in supporting versions). However, when you need production migrations with audit history, explicit dependency ordering, specific index options, and pre-rollout CQL review, use **`schema-action: none`** with a versioned CQL pipeline.
 
-Chỉ thêm `@UserDefinedType` trong code **không làm UDT tự xuất hiện** khi schema-action là `none`. Tương tự, annotation ánh xạ không chuyển đổi một cột UDT đã tồn tại sang kiểu khác.
+Simply adding `@UserDefinedType` in code **does not make the UDT appear** when `schema-action` is `none`. Likewise, mapping annotations will not convert an existing UDT column to another type.
 
-## 9. Thay đổi UDT, bảng và index đã có dữ liệu
+## 9. Modifying UDTs, Tables, and Indexes That Already Hold Data
 
-Tạo mới và **nâng cấp schema** là hai tình huống khác nhau. Sau khi dữ liệu thật xuất hiện, cần tính đến code cũ, code mới, schema trên cluster, cách backfill và khả năng rollback.
+Creating fresh objects and **upgrading an existing schema** are two different scenarios. Once live data exists, you must account for old code, new code, cluster schema, backfill strategy, and rollback options.
 
-### 9.1. Thêm field vào UDT
+### 9.1. Adding a Field to a UDT
 
-Ví dụ địa điểm cần thêm tầng (`floor`):
+For example, adding `floor` to location:
 
 ```sql
 ALTER TYPE learning.session_location
 ADD floor int;
 ```
 
-Đây là thay đổi thường có thể tương thích nếu code xử lý field mới **có thể vắng/null** trong dữ liệu cũ. Theo CQL, giá trị UDT được tạo trước khi field xuất hiện có thể thiếu giá trị field mới; không coi field là bắt buộc ngay lập tức.
+This change is typically compatible if code handles the new field being **absent/null** in older data. Under CQL semantics, UDT values written before the field existed lack a value for the new field; do not treat the field as immediately mandatory.
 
-Trình tự hợp lý:
+A sensible sequence:
 
-1. Triển khai `ALTER TYPE` trước khi code bắt đầu phụ thuộc field `floor`.
-2. Chờ schema agreement và xác minh định nghĩa thực tế.
-3. Deploy code đọc được cả UDT cũ lẫn mới.
-4. Nếu nghiệp vụ cần giá trị cho lịch sử, backfill có kiểm soát.
-5. Chỉ áp dụng validation bắt buộc ở API khi dữ liệu và luồng ghi đã sẵn sàng.
+1. Deploy `ALTER TYPE` before code begins depending on `floor`.
+2. Wait for schema agreement and verify the actual definition.
+3. Deploy code able to read both old and new UDT values.
+4. If historical values are needed by business logic, run a controlled backfill.
+5. Enforce required validation in the API only once data and write paths are ready.
 
-Đổi tên hoặc bỏ field cần đánh giá sâu hơn vì nhiều entity/bảng có thể đang tham chiếu. Không xem `DROP TYPE` là bước sửa lỗi vô hại khi UDT đã dùng trong bảng.
+Renaming or removing a field requires deeper evaluation since multiple entities/tables may reference it. Never treat `DROP TYPE` as a harmless fix when a UDT is already used in tables.
 
-### 9.2. Thêm cột thường vào bảng
+### 9.2. Adding a Regular Column to a Table
 
 ```sql
 ALTER TABLE learning.sessions_by_course
 ADD presenter_name text;
 ```
 
-Code cũ không biết `presenter_name` thường vẫn có thể hoạt động; code mới cần chấp nhận `null` cho hàng cũ. Đây là một ví dụ của rollout **expand trước, chuyển code sau**.
+Old code unaware of `presenter_name` can normally continue running; new code must accept `null` for existing rows. This illustrates **expand first, switch code later**.
 
-Ngược lại, nếu cần đổi partition key, Cassandra không cho phép coi đó là thao tác chỉnh annotation/migration nhỏ. Phải tạo **bảng khác** với key mới, ghi/backfill dữ liệu rồi chuyển truy vấn đọc.
+Conversely, if you need to change the partition key, Cassandra does not allow treating it as a minor annotation edit or simple migration. You must create a **new table** with the new key, write/backfill data, and switch read queries.
 
-### 9.3. Thay đổi index
+### 9.3. Modifying an Index
 
-Tùy loại index và phiên bản, một thay đổi về option, loại hoặc target có thể đòi hỏi **drop và tạo lại**. Với SAI, tài liệu Apache Cassandra mô tả việc thay đổi index thông qua drop/recreate, không có lệnh `ALTER INDEX` tùy ý như bảng quan hệ.
+Depending on index type and version, changing options, type, or target may require **dropping and recreating** it. For SAI, Apache Cassandra documentation describes modifying indexes via drop/recreate rather than an arbitrary `ALTER INDEX` statement as in relational databases.
 
-Đặc biệt lưu ý:
+Pay special attention to:
 
-- Build/rebuild index trên bảng lớn có thể tiêu tốn CPU, disk, I/O và ảnh hưởng latency.
-- Nếu drop index trong lúc ứng dụng còn phụ thuộc truy vấn đó, các request có thể lỗi hoặc buộc phải đổi đường đọc.
-- Nếu cần thay 2i bằng SAI, phải chứng minh target version hỗ trợ SAI và chuẩn bị cutover có kiểm soát; không chỉ thay câu CQL giữa hai lần startup.
+- Building/rebuilding an index on a large table can consume heavy CPU, disk, and I/O and hurt latency.
+- Dropping an index while the application still relies on that query can fail requests or force read-path changes.
+- Replacing 2i with SAI requires verifying target-version SAI support and planning a controlled cutover—not merely swapping CQL statements between restarts.
 
-### 9.4. Gỡ schema: phụ thuộc theo thứ tự ngược
+### 9.4. Tearing Down Schema: Reverse Dependency Order
 
-Ở **môi trường test dùng dữ liệu có thể xóa**, nếu chủ động tháo toàn bộ mô hình ví dụ, thứ tự phụ thuộc ngược lại là:
+In a **test environment with disposable data**, if intentionally tearing down the entire example model, the reverse dependency order is:
 
 ```text
-1. Dừng code/query còn sử dụng mô hình.
-2. DROP INDEX trên bảng.
-3. DROP TABLE phụ thuộc vào UDT.
+1. Stop code/queries still using the model.
+2. DROP INDEX on the table.
+3. DROP TABLE depending on the UDT.
 4. DROP TYPE session_location.
 5. DROP TYPE geo_point.
-6. Chỉ sau cùng mới cân nhắc DROP KEYSPACE nếu cần xóa toàn bộ.
+6. Only consider DROP KEYSPACE last if removing everything.
 ```
 
-Ví dụ lệnh **phá hủy dữ liệu** (chỉ để hiểu phụ thuộc; không chạy trên production):
+Example **data-destroying** commands (strictly to illustrate dependencies; do not run in production):
 
 ```sql
 DROP INDEX IF EXISTS learning.sessions_by_course_status_sai_idx;
@@ -581,27 +581,27 @@ DROP TYPE IF EXISTS learning.session_location;
 DROP TYPE IF EXISTS learning.geo_point;
 ```
 
-Các lệnh drop khác có thể đã có phụ thuộc từ đối tượng khác trong cùng keyspace; cần kiểm tra thực tế trước khi thực thi. Cassandra từ chối drop UDT còn đang được bảng/UDT khác sử dụng. `DROP TABLE` làm mất dữ liệu của bảng; `DROP KEYSPACE` phá hủy toàn bộ nội dung trong keyspace. Không coi “có thể chạy lại CREATE” là cơ chế backup/khôi phục.
+Other objects in the same keyspace may hold additional dependencies; inspect actual references before running. Cassandra rejects dropping a UDT still referenced by another table or UDT. `DROP TABLE` deletes table data; `DROP KEYSPACE` destroys everything inside the keyspace. Never treat "we can re-run `CREATE`" as a backup or recovery strategy.
 
-## 10. Schema agreement và kiểm tra sau từng bước
+## 10. Schema Agreement and Step-by-Step Verification
 
-Cassandra là hệ phân tán, metadata schema cần được phổ biến tới các node. Khi thực thi nhiều DDL liên tiếp, migration runner cần bảo đảm **bước phụ thuộc được nhận diện đầy đủ** trước khi chạy bước tiếp theo.
+Cassandra is distributed, so schema metadata must propagate to all nodes. When executing multiple DDL statements sequentially, the migration runner must ensure **each prerequisite step is fully recognized** before executing the next step.
 
-Một kịch bản lỗi thường gặp:
+A common failure scenario:
 
 ```text
-Node A đã áp dụng CREATE TYPE geo_point
-Node B còn metadata cũ
+Node A has applied CREATE TYPE geo_point
+Node B still holds old metadata
 
-Pipeline lập tức gửi CREATE TYPE session_location qua node B
-=> Có thể gặp lỗi kiểu chưa tồn tại hoặc schema chưa hội tụ
+Pipeline immediately sends CREATE TYPE session_location to Node B
+=> May fail with unknown type or non-converged schema
 ```
 
-Cần có cơ chế chờ/kiểm tra schema agreement theo driver/tool đang dùng. Chỉ thêm `sleep 5` không phải bảo đảm đáng tin cậy khi cluster nhiều node hoặc đang tải nặng.
+You need a mechanism to wait for and verify schema agreement via your driver or tooling. Simply adding `sleep 5` is not a reliable guarantee on multi-node clusters or under heavy load.
 
-### Kiểm tra bằng `cqlsh`
+### Inspecting with `cqlsh`
 
-Sau migration, có thể dùng các lệnh của **cqlsh**:
+After migrating, you can use **`cqlsh`** commands:
 
 ```sql
 DESCRIBE KEYSPACE learning;
@@ -610,9 +610,9 @@ DESCRIBE TYPE learning.session_location;
 DESCRIBE TABLE learning.sessions_by_course;
 ```
 
-`DESCRIBE` là tiện ích của `cqlsh`, không phải câu SELECT dữ liệu nghiệp vụ gửi từ repository. Nếu cần truy vấn metadata hệ thống, Cassandra có các bảng `system_schema` với phạm vi và quyền truy cập tùy môi trường.
+`DESCRIBE` is a `cqlsh` utility, not a business-data `SELECT` sent from a repository. To query system metadata programmatically, Cassandra provides `system_schema` tables, subject to environment scope and permissions.
 
-Ví dụ kiểm tra đối tượng đã tồn tại:
+Example checking that objects exist:
 
 ```sql
 SELECT type_name
@@ -628,11 +628,11 @@ FROM system_schema.indexes
 WHERE keyspace_name = 'learning';
 ```
 
-Các truy vấn metadata trên dùng để xác minh sự hiện diện. Chúng **không đủ** để chứng minh mapping Java hợp lệ, index hoàn tất xây dựng hay một truy vấn lớn đã có hiệu năng tốt.
+These metadata queries verify presence only. They are **not enough** to prove Java mappings are valid, indexes have finished building, or large queries perform well.
 
-### Smoke test từ Java Driver
+### Smoke Test from the Java Driver
 
-Ví dụ sau có thể chạy **sau khi schema đã tồn tại** bằng `CqlSession` do Spring Boot quản lý:
+The following check can run **after the schema exists** using the Spring Boot-managed `CqlSession`:
 
 ```java
 import java.util.UUID;
@@ -660,60 +660,60 @@ public class SessionSchemaSmokeCheck {
 }
 ```
 
-Ví dụ giả định keyspace mặc định là `learning`, hoặc có thể dùng tên bảng đủ `learning.sessions_by_course`. Truy vấn `SELECT` với kết quả rỗng vẫn có ích để kiểm tra bảng/cột tồn tại và câu CQL hợp lệ; nó không kiểm tra tính đúng đắn của dữ liệu nghiệp vụ.
+This example assumes the default keyspace is `learning`, or you can use the qualified name `learning.sessions_by_course`. A `SELECT` returning zero rows is still useful to confirm the table/columns exist and the CQL is valid; it does not verify business-data correctness.
 
-Không nên chạy smoke check như một lệnh schema migration tự động trên mọi request; nó thuộc kiểm tra sau triển khai hoặc health/readiness được kiểm soát phù hợp.
+Do not run smoke checks as an automatic schema migration on every request; they belong in post-deploy verification or properly gated health/readiness checks.
 
-## 11. Vì sao migration không nên phụ thuộc mỗi lần startup ứng dụng?
+## 11. Why Shouldn't Migrations Depend on Every Application Startup?
 
-Giả sử deployment chạy 10 instance Spring Boot. Nếu cả 10 instance đều cố tạo UDT, bảng và index ngay khi khởi động, các trường hợp sau dễ phát sinh:
+Suppose a deployment runs 10 Spring Boot instances. If all 10 instances try to create UDTs, tables, and indexes at startup, several problems readily arise:
 
-- Nhiều tác nhân cùng thay đổi schema, gây lỗi “already exists” hoặc làm kết quả khó dự đoán.
-- Cấu hình `CREATE_IF_NOT_EXISTS` che giấu sự khác biệt giữa schema thực tế và mapping mong muốn.
-- Tạo index trên bảng lớn có thể kéo dài, trong khi instance đã bắt đầu nhận traffic.
-- Các instance code cũ/mới có mapping khác nhau, vô tình tạo sự phụ thuộc vào thứ tự startup.
-- Tài khoản ứng dụng phải có quyền DDL không cần thiết cho truy cập thường ngày.
+- Multiple actors mutate the schema concurrently, causing "already exists" errors or unpredictable outcomes.
+- `CREATE_IF_NOT_EXISTS` hides mismatches between the physical schema and desired mappings.
+- Building an index on a large table can take time while instances are already taking traffic.
+- Old and new code instances with differing mappings accidentally create startup-order dependencies.
+- Application accounts must hold unnecessary DDL privileges for everyday traffic.
 
-Với production, nên tách **migration step** có quyền và lịch sử riêng, thực hiện trước khi phiên bản code mới phụ thuộc schema. Ứng dụng dùng `schema-action: none` và tài khoản chỉ có quyền `SELECT`/`MODIFY` theo chức năng. Lệnh DDL được review, theo dõi và rollback/forward fix có kế hoạch.
+In production, separate a **migration step** with its own privileges and audit history, executed before new schema-dependent code versions roll out. Applications use `schema-action: none` and an account restricted to functional `SELECT`/`MODIFY` rights. DDL commands are reviewed, tracked, and paired with planned rollback or forward-fix procedures.
 
-Pipeline gợi ý:
+Suggested pipeline:
 
 ```mermaid
 flowchart TD
-    A["Build + unit/integration tests"] --> B["Validate CQL migration và phiên bản Cassandra"]
-    B --> C["Kiểm tra keyspace, quyền, cluster health"]
-    C --> D["Apply UDT nền tảng"]
-    D --> E["Chờ schema agreement"]
-    E --> F["Apply UDT phụ thuộc"]
-    F --> G["Chờ schema agreement"]
-    G --> H["Apply table"]
-    H --> I["Chờ schema agreement"]
-    I --> J["Apply index nếu đã được phê duyệt"]
-    J --> K["Xác minh index readiness + truy vấn"]
-    K --> L["Triển khai ứng dụng / cutover"]
-    L --> M["Theo dõi latency, lỗi, resource"]
+    A["Build + unit/integration tests"] --> B["Validate CQL migrations and Cassandra version"]
+    B --> C["Verify keyspace, permissions, cluster health"]
+    C --> D["Apply base UDTs"]
+    D --> E["Wait for schema agreement"]
+    E --> F["Apply dependent UDTs"]
+    F --> G["Wait for schema agreement"]
+    G --> H["Apply tables"]
+    H --> I["Wait for schema agreement"]
+    I --> J["Apply approved indexes"]
+    J --> K["Verify index readiness + queries"]
+    K --> L["Deploy application / cutover"]
+    L --> M["Monitor latency, errors, resources"]
 ```
 
-Trong thực tế, các bước này được quản lý bằng versioned migrations và workflow triển khai; không nhất thiết có một stage CI cho từng DDL nhỏ. Điều bắt buộc là **không phá vỡ thứ tự phụ thuộc** và không chuyển traffic sớm.
+In practice, these steps are managed through versioned migrations and deployment workflows; you do not necessarily need a separate CI stage for every tiny DDL statement. What is mandatory is **never breaking dependency order** and never shifting traffic prematurely.
 
-## 12. Kiểm thử migration với Cassandra thật
+## 12. Testing Migrations Against Real Cassandra
 
-Unit test cho service không kiểm tra được thứ tự tạo UDT/bảng/index. Cần integration test dùng **Cassandra thực**, chẳng hạn Testcontainers với đúng phiên bản target và CQL script dựng lại schema.
+Unit tests for a service cannot verify UDT/table/index creation order. You need integration tests using **real Cassandra**, such as Testcontainers matching the exact target version and CQL scripts rebuilding the schema.
 
-Kịch bản test hữu ích:
+Useful test scenario:
 
-1. Khởi động Cassandra test độc lập, tạo keyspace.
-2. Áp dụng tuần tự các migration.
-3. Xác minh các UDT có đúng tên/field.
-4. Xác minh bảng và primary key/clustering order đúng như entity.
-5. Xác minh index phù hợp phiên bản; chờ trạng thái sẵn sàng nếu test yêu cầu truy vấn qua index.
-6. Ghi một hàng có `SessionLocation` chứa `GeoPoint` bằng repository/template.
-7. Đọc lại bằng partition key, kiểm tra nested UDT đã được mapping đúng.
-8. Chạy lại theo lịch sử migration để bảo đảm không có bước vô tình bị lặp; đồng thời kiểm tra một schema lệch không bị âm thầm chấp nhận.
+1. Start an isolated test Cassandra instance and create the keyspace.
+2. Apply migrations sequentially.
+3. Verify UDTs have exact expected names and fields.
+4. Verify tables and primary key/clustering order match entities.
+5. Verify version-appropriate indexes; wait for readiness if tests query via the index.
+6. Write a row with `SessionLocation` containing `GeoPoint` via repository/template.
+7. Read it back by partition key, verifying the nested UDT mapped properly.
+8. Replay against migration history to confirm steps are not erroneously re-executed, and verify that schema drift is not silently accepted.
 
-### Ví dụ dữ liệu với UDT
+### Example Data with UDTs
 
-Sau khi schema đã được tạo, có thể thêm một buổi học trong `cqlsh` hoặc bằng prepared statement (ở đây dùng CQL literal để minh họa):
+Once the schema exists, you can insert a session in `cqlsh` or via a prepared statement (CQL literals shown here for illustration):
 
 ```sql
 INSERT INTO learning.sessions_by_course (
@@ -729,10 +729,10 @@ INSERT INTO learning.sessions_by_course (
     22222222-2222-2222-2222-222222222222,
     '2026-12-01T09:00:00Z',
     33333333-3333-3333-3333-333333333333,
-    'Cassandra và thiết kế theo truy vấn',
+    'Cassandra and query-driven design',
     'PUBLISHED',
     {
-        campus: 'Cơ sở A',
+        campus: 'Campus A',
         building: 'B1',
         room: '301',
         point: { latitude: 10.78, longitude: 106.69 }
@@ -740,7 +740,7 @@ INSERT INTO learning.sessions_by_course (
 );
 ```
 
-Đọc theo đúng partition key:
+Read using the exact partition key:
 
 ```sql
 SELECT starts_at, session_id, title, status, location
@@ -749,80 +749,80 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND course_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-Trong ứng dụng, nên dùng prepared statement/bound parameters để truyền UUID, timestamp và UDT thay vì nối chuỗi CQL từ input người dùng.
+In applications, use prepared statements and bound parameters for UUIDs, timestamps, and UDTs instead of concatenating user input into CQL strings.
 
-**Chú ý:** Testcontainers Cassandra 4.1 có thể kiểm chứng UDT và bảng nhưng không kiểm chứng SAI của Apache Cassandra 5.0. Nếu production dùng SAI, test tích hợp liên quan index phải chạy trên phiên bản/cấu hình hỗ trợ SAI hoặc một môi trường tương đương.
+**Note:** Testcontainers Cassandra 4.1 can validate UDTs and tables, but cannot validate Apache Cassandra 5.0 SAI. If production uses SAI, index-related integration tests must run on a version/configuration supporting SAI or an equivalent environment.
 
-## 13. Chẩn đoán các lỗi thường gặp
+## 13. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Unknown keyspace` | Chưa tạo keyspace, trỏ nhầm môi trường, tên không đúng | Kiểm tra kết nối và chạy migration keyspace trước |
-| `Unknown type` khi tạo UDT khác | UDT được tham chiếu chưa tồn tại | Sắp thứ tự UDT theo phụ thuộc |
-| `Unknown type` khi tạo bảng | Chưa tạo `session_location` hoặc đang ở keyspace khác | Kiểm tra UDT và tên keyspace |
-| `Unknown table` khi tạo index | Index chạy trước `CREATE TABLE` | Chạy table migration trước index |
-| `Unknown column` trong index | Bảng chưa có cột được index | Xem CQL table thực tế, áp dụng `ALTER TABLE` nếu cần |
-| `CREATE INDEX ... USING 'sai'` thất bại | Cassandra không hỗ trợ SAI hoặc cấu hình/index type sai | Kiểm tra phiên bản và tài liệu đúng bản phân phối |
-| Migration báo thành công nhưng Java mapping lỗi | Schema tồn tại nhưng khác CQL/UDT metadata Java mong đợi | Đối chiếu type/table/field, kiểm tra version migration |
-| `IF NOT EXISTS` không sửa định nghĩa cũ | Câu lệnh đã bị bỏ qua | Dùng `ALTER` có chủ đích hoặc migration tương thích |
-| API lỗi ngay sau index creation | Index chưa hoàn tất xây dựng, query không được hỗ trợ hoặc không đúng điều kiện | Kiểm tra readiness, query, metrics và cutover |
-| Câu truy vấn chậm sau khi thêm index | Phân bố dữ liệu/cardinality không phù hợp, đọc nhiều partition, tăng tải | Benchmark và cân nhắc bảng theo truy vấn |
-| Drop UDT bị từ chối | Bảng/UDT khác vẫn tham chiếu | Xem dependency graph; không drop dữ liệu thật tùy tiện |
-| Ứng dụng startup cố sửa schema production | `schema-action` hoặc quyền DDL cấu hình không phù hợp | Chuyển sang migration step riêng, dùng `schema-action: none` |
+| `Unknown keyspace` | Keyspace not yet created, wrong environment targeted, misspelled name | Check connection and run keyspace migration first |
+| `Unknown type` when creating another UDT | Referenced UDT does not exist yet | Order UDTs by dependency |
+| `Unknown type` when creating a table | `session_location` not yet created or wrong keyspace active | Check UDT and keyspace name |
+| `Unknown table` when creating an index | Index ran before `CREATE TABLE` | Run table migration before index migration |
+| `Unknown column` in index | Table lacks the indexed column | Inspect actual CQL table; apply `ALTER TABLE` if needed |
+| `CREATE INDEX ... USING 'sai'` fails | Cassandra does not support SAI or index config/type is wrong | Check version and exact distribution documentation |
+| Migration succeeds, yet Java mapping fails | Existing schema differs from CQL/UDT metadata expected by Java | Compare types/tables/fields and check migration history |
+| `IF NOT EXISTS` does not fix old definition | Statement was skipped | Use intentional `ALTER` or compatible migration |
+| API fails right after index creation | Index not finished building, unsupported query, or invalid predicate | Check readiness, query, metrics, and cutover |
+| Queries slow down after adding index | Unfavorable data distribution/cardinality, multi-partition reads, extra load | Benchmark and consider a query-driven table |
+| Dropping UDT is rejected | Another table or UDT still references it | Inspect dependency graph; never drop live data casually |
+| App startup tries to alter production schema | Misconfigured `schema-action` or excessive DDL privileges | Move to a separate migration step; use `schema-action: none` |
 
-Một lỗi DDL nên được xử lý bằng việc **xem schema thực tế và quan hệ phụ thuộc** trước khi chạy lại. Không nên giải quyết lỗi “unknown type” bằng cách drop cả keyspace, và không nên chọn `RECREATE` trên cluster có dữ liệu thật.
+Handle any DDL error by **inspecting the actual schema and dependencies** before retrying. Never resolve an "unknown type" error by dropping an entire keyspace, and never choose `RECREATE` on a cluster holding real data.
 
-## 14. Bài tập thiết kế và đáp án gợi ý
+## 14. Design Exercise and Suggested Answers
 
-Giả sử nền tảng học tập có yêu cầu mới:
+Suppose the learning platform gets new requirements:
 
-- Thêm `contact_info` kiểu UDT chứa số điện thoại và email của người hướng dẫn.
-- Bảng `sessions_by_course` cần thêm cột `contact` với kiểu này.
-- API cần lọc các buổi học theo trạng thái `PUBLISHED` trong một khóa học.
-- Production hiện chạy Cassandra 4.1, dự kiến nâng cấp lên 5.0 sau này.
+- Add a `contact_info` UDT holding the instructor's phone number and email.
+- Add a `contact` column of this type to `sessions_by_course`.
+- The API needs to filter sessions by `PUBLISHED` status within a course.
+- Production currently runs Cassandra 4.1, with a planned upgrade to 5.0 later.
 
-Hãy trả lời:
+Answer the following:
 
-1. Cần tạo đối tượng nào trước khi dùng `contact_info` trong bảng?
-2. Nếu `contact_info` có trường `phone` là UDT `phone_number`, thứ tự giữa hai UDT là gì?
-3. Nếu bảng `sessions_by_course` đã tồn tại, có cần tạo lại để thêm cột `contact` không? Câu CQL nào hợp lý?
-4. Trong Cassandra 4.1, có thể dùng ngay cú pháp `USING 'sai'` trong migration production không?
-5. Nếu dùng index lọc `status`, có cần benchmark không? Nếu không muốn index, ứng dụng có phương án truy cập nào?
-6. Vì sao `CREATE TABLE IF NOT EXISTS` không xác nhận schema đang phù hợp với mapping Spring Data?
-7. Khi nào mới cho phép code đọc field `contact` hoặc dựa vào index mới?
-8. Nếu cần gỡ `contact_info` sau này, vì sao không thể `DROP TYPE` ngay khi vẫn có bảng dùng nó?
+1. Which object must be created before using `contact_info` in the table?
+2. If `contact_info` has a `phone` field of UDT `phone_number`, what is the order between the two UDTs?
+3. If `sessions_by_course` already exists, do you need to recreate it to add `contact`? What CQL statement makes sense?
+4. On Cassandra 4.1, can you immediately use `USING 'sai'` in a production migration?
+5. If using an index to filter `status`, do you need benchmarks? If you prefer not to use an index, what access options does the app have?
+6. Why does `CREATE TABLE IF NOT EXISTS` not confirm that the schema matches Spring Data mappings?
+7. When is code allowed to read the `contact` field or rely on a new index?
+8. If you later need to remove `contact_info`, why can't you run `DROP TYPE` immediately while a table still uses it?
 
-**Hướng giải:**
+**Solution outline:**
 
-- Tạo `phone_number` trước, sau đó tạo `contact_info`, rồi thêm cột bảng bằng `ALTER TABLE ... ADD contact frozen<contact_info>` sau khi các UDT có mặt; kiểm tra schema agreement và khả năng tương thích với code cũ.
-- Cassandra 4.1 nguồn mở không hỗ trợ SAI như Cassandra 5.0, vì vậy không triển khai câu `USING 'sai'` theo ví dụ 5.0. Chỉ chọn index được phiên bản hỗ trợ và phải có benchmark. Nếu chỉ cần lọc trong một partition nhỏ, có thể đọc theo partition key rồi lọc trong ứng dụng; nếu tải lớn, cân nhắc bảng theo truy vấn.
-- Chỉ bật code phụ thuộc field/index khi migration đã hoàn tất, schema/đường đọc sẵn sàng và dữ liệu có ý nghĩa theo hợp đồng.
-- Muốn drop UDT cần loại bỏ mọi phụ thuộc ở bảng/UDT khác, đồng thời có kế hoạch xử lý dữ liệu.
+- Create `phone_number` first, then `contact_info`, then add the column with `ALTER TABLE ... ADD contact frozen<contact_info>` once the UDTs exist; verify schema agreement and backward compatibility with older code.
+- Open-source Cassandra 4.1 does not support SAI like Cassandra 5.0, so do not deploy `USING 'sai'` from the 5.0 example. Choose only an index supported by your version and benchmark it. If filtering within a small partition, you can read by partition key and filter in the application; for heavy load, consider a query-driven table.
+- Enable code depending on the new field/index only after the migration finishes, the schema/read path is ready, and data satisfies the contract.
+- Dropping a UDT requires removing all references in dependent tables/UDTs first, along with a data handling plan.
 
-## 15. Checklist ngắn trước khi triển khai
+## 15. Short Pre-Deployment Checklist
 
-- [ ] Đã xác nhận Cassandra version, keyspace, DC và replication phù hợp môi trường.
-- [ ] Đã xác định đồ thị phụ thuộc giữa UDT lồng nhau, bảng và index.
-- [ ] Migration tạo **keyspace → UDT nền tảng → UDT phụ thuộc → bảng → index** theo đúng thứ tự.
-- [ ] Không sử dụng `IF NOT EXISTS` để che giấu schema drift.
-- [ ] Index chỉ được tạo khi truy vấn, khả năng hỗ trợ và chi phí đã được xác minh.
-- [ ] Đã có kiểm tra schema agreement và readiness của index nếu có.
-- [ ] Spring Data mapping khớp với CQL schema, `schema-action` được kiểm soát.
-- [ ] Đã thử migration từ môi trường trống và môi trường có phiên bản schema cũ.
-- [ ] Có kế hoạch rollout/backfill/rollback hoặc forward fix cho thay đổi đã có dữ liệu.
-- [ ] Không sử dụng `DROP`/`RECREATE` tùy tiện trên môi trường production.
+- [ ] Verified Cassandra version, keyspace, DC, and replication match the target environment.
+- [ ] Mapped the dependency graph across nested UDTs, tables, and indexes.
+- [ ] Migrations create **keyspace → base UDTs → dependent UDTs → tables → indexes** in exact order.
+- [ ] Never use `IF NOT EXISTS` to mask schema drift.
+- [ ] Indexes are created only after verifying query need, version support, and cost.
+- [ ] Added checks for schema agreement and index readiness where applicable.
+- [ ] Spring Data mappings match the CQL schema, with `schema-action` under control.
+- [ ] Tested migrations from both a clean environment and an earlier schema version.
+- [ ] Prepared rollout/backfill/rollback or forward-fix plans for changes affecting existing data.
+- [ ] Never run arbitrary `DROP`/`RECREATE` in production environments.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Thứ tự tạo schema trong Cassandra được quyết định bởi quan hệ phụ thuộc của đối tượng CQL.** Keyspace phải tồn tại trước UDT, UDT nền tảng phải có trước UDT tham chiếu nó, bảng phải có mọi kiểu cột cần thiết, và index phải có bảng/cột đích.
+**Schema creation order in Cassandra is dictated by dependency relationships among CQL objects.** Keyspaces must exist before UDTs, base UDTs must exist before UDTs referencing them, tables must have all required column types, and indexes require their target table and column.
 
-Spring Data Cassandra giúp ánh xạ `@UserDefinedType`, `@Frozen`, `@Table`, repository và `CassandraTemplate`, nhưng cấu hình schema generation không thay thế một quy trình migration production có phiên bản, schema agreement và kiểm tra tương thích.
+Spring Data Cassandra assists with `@UserDefinedType`, `@Frozen`, `@Table`, repositories, and `CassandraTemplate`, yet schema generation settings do not replace a versioned production migration process with schema agreement and compatibility checks.
 
-**Index là quyết định tối ưu truy vấn, không phải bước bắt buộc của mọi bảng.** Hãy ưu tiên mô hình bảng theo partition key; chỉ tạo 2i hoặc SAI khi phiên bản hỗ trợ, truy vấn có lợi và chi phí vận hành được kiểm chứng.
+**An index is a query optimization choice, not a mandatory step for every table.** Prioritize partition-key-driven table design; only create 2i or SAI when supported by your version, beneficial to the query, and operationally validated.
 
-### Tài liệu tham khảo
+### References
 
-- [Apache Cassandra — Data Types và User-Defined Types](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/types.html)
+- [Apache Cassandra — Data Types and User-Defined Types](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/types.html)
 - [Apache Cassandra — Data Definition Language](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html)
 - [Apache Cassandra — Indexing Concepts](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/indexing-concepts.html)
 - [Apache Cassandra — Storage-Attached Indexing](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/indexing/sai/sai-overview.html)

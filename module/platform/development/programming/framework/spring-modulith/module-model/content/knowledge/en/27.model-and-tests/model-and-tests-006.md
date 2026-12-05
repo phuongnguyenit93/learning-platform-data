@@ -1,32 +1,32 @@
-# Phát hiện test truy cập internal package
+# Detecting Tests That Access Internal Packages
 
-Một application module có thể giữ các package con như `internal`, `persistence` hoặc `infrastructure` làm chi tiết triển khai. Spring Modulith kiểm tra để code của module khác không tham chiếu các type trong những package đó. Tuy nhiên, kiểm tra mặc định chỉ phân tích production code. Nếu một test của module `inventory` import trực tiếp `orders.internal.OrderRepository`, lời gọi `ApplicationModules.of(ShopApplication.class).verify()` thông thường sẽ không nhìn thấy quan hệ do test tạo ra.
+An application module can keep sub-packages such as `internal`, `persistence`, or `infrastructure` as implementation details. Spring Modulith checks that code in other modules does not reference types in those packages. However, the default check only analyzes production code. If a test in the `inventory` module directly imports `orders.internal.OrderRepository`, a standard `ApplicationModules.of(ShopApplication.class).verify()` call will not see the relationship created by the test.
 
-Để phát hiện loại phụ thuộc này, cần tạo module model với `ImportOption` cho phép import cả production classes và test classes. Sau đó gọi `verify()` trên model đã bao gồm test source. Nhờ vậy, một test vượt qua ranh giới module cũng tạo ra architectural violation và có thể làm test kiến trúc thất bại.
+To detect this kind of dependency, you need to construct the module model with an `ImportOption` that allows importing both production classes and test classes, and then call `verify()` on the model that includes test sources. This ensures that a test crossing module boundaries also produces an architectural violation and can fail the architecture test.
 
-## 1. Vì sao verification mặc định không thấy test-only dependency?
+## 1. Why does default verification not see test-only dependencies?
 
-Lời gọi phổ biến:
+The common invocation:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.verify();
 ```
 
-được thiết kế để kiểm tra cấu trúc production. Spring Modulith sử dụng import option loại trừ test classes theo quy ước thư mục build thông dụng của Maven, Gradle và IntelliJ. Vì vậy, các tham chiếu chỉ xuất hiện trong `src/test/java` không được đưa vào dependency model mặc định.
+is designed to check production structure. Spring Modulith uses an import option that excludes test classes according to standard build directory conventions for Maven, Gradle, and IntelliJ. Consequently, references appearing only in `src/test/java` are omitted from the default dependency model.
 
-Điều này tạo ra hai kết quả khác nhau:
+This leads to two different outcomes:
 
-| Loại tham chiếu | Verification mặc định |
+| Reference type | Default verification |
 |---|---|
-| `OrderManagement` trong production của `inventory` import `orders.internal.OrderRepository` | Được phát hiện và báo vi phạm |
-| `InventoryTests` trong test source của `inventory` import `orders.internal.OrderRepository` | Không được phát hiện nếu dùng `ApplicationModules.of(ShopApplication.class)` mặc định |
+| `OrderManagement` in `inventory` production code imports `orders.internal.OrderRepository` | Detected and reported as a violation |
+| `InventoryTests` in `inventory` test source imports `orders.internal.OrderRepository` | Not detected when using default `ApplicationModules.of(ShopApplication.class)` |
 
-Lý do cần tách hai trường hợp là test source được loại khỏi mô hình production có chủ đích. Nhưng nếu mục tiêu là bảo vệ ranh giới cả trong test, architecture test phải yêu cầu import test classes một cách tường minh.
+The reason for separating these two cases is that test sources are intentionally excluded from the production model. However, if the goal is to enforce boundaries in tests as well, the architecture test must explicitly request importing test classes.
 
-## 2. Dùng ImportOption để đưa test classes vào module model
+## 2. Using `ImportOption` to include test classes in the module model
 
-Từ Spring Modulith 1.2, `ApplicationModules.of(...)` có overload nhận `com.tngtech.archunit.core.importer.ImportOption`. Có thể truyền `ImportOption.Predefined.DO_NOT_INCLUDE_ARCHIVES` để import các class nằm trong thư mục output của dự án, bao gồm cả production classes và test classes, đồng thời loại JAR và JRT archive.
+Since Spring Modulith 1.2, `ApplicationModules.of(...)` provides an overload accepting `com.tngtech.archunit.core.importer.ImportOption`. You can pass `ImportOption.Predefined.DO_NOT_INCLUDE_ARCHIVES` to import classes located in the project's output directories, including both production classes and test classes, while excluding JAR and JRT archives.
 
 ```java
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -39,9 +39,9 @@ ApplicationModules modules = ApplicationModules.of(
 modules.verify();
 ```
 
-Khác với factory mặc định, overload này dùng import option được truyền vào để quyết định class location nào được phân tích. `DO_NOT_INCLUDE_ARCHIVES` không loại test output directory, vì vậy test classes có thể tham gia module model cùng với production classes.
+Unlike the default factory, this overload uses the supplied import option to decide which class locations are analyzed. `DO_NOT_INCLUDE_ARCHIVES` does not exclude the test output directory, so test classes can participate in the module model alongside production classes.
 
-Đặt đoạn kiểm tra trong một architecture test của JUnit:
+Place this check inside a JUnit architecture test:
 
 ```java
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -60,13 +60,13 @@ class ModuleArchitectureTests {
 }
 ```
 
-Khi test classes được import, dependency graph bao gồm cả những tham chiếu được khai báo trong test. Nếu một test của module này sử dụng type nội bộ của module khác, `verify()` có thể phát hiện quan hệ đó như một vi phạm truy cập API.
+Once test classes are imported, the dependency graph includes references declared in tests. If a test in one module uses an internal type from another module, `verify()` can catch that relationship as an API access violation.
 
-## 3. Đặt test trong package của module sở hữu nó
+## 3. Placing tests in the package of their owning module
 
-Spring Modulith xác định module nguồn dựa trên package của class. Vì vậy, test cần nằm trong package của module mà nó kiểm thử để dependency được gán đúng module nguồn.
+Spring Modulith determines the source module based on a class's package. Therefore, a test must live in the package of the module it tests so dependencies are attributed to the proper source module.
 
-Ví dụ cấu trúc Maven:
+Example Maven layout:
 
 ```text
 src/main/java
@@ -86,13 +86,13 @@ src/test/java
         └── InventoryTests.java
 ```
 
-`InventoryTests` thuộc package `com.acme.shop.inventory`, nên Spring Modulith xem các tham chiếu của test là dependency xuất phát từ module `inventory`. Test kiến trúc ở package gốc chỉ đóng vai trò khởi chạy verification.
+`InventoryTests` belongs to package `com.acme.shop.inventory`, so Spring Modulith treats its references as dependencies originating from the `inventory` module. The architecture test in the root package only serves to trigger verification.
 
-Với Gradle, cấu trúc tương ứng thường nằm trong `src/main/java` và `src/test/java`; output đã biên dịch ở `build/classes/java/main` và `build/classes/java/test`. Maven thường dùng `target/classes` và `target/test-classes`. ArchUnit nhận diện các thư mục test phổ biến này khi áp dụng import option mặc định, còn `DO_NOT_INCLUDE_ARCHIVES` cho phép import cả hai nhóm class location.
+With Gradle, the corresponding structure typically resides in `src/main/java` and `src/test/java`; compiled outputs are in `build/classes/java/main` and `build/classes/java/test`. Maven usually uses `target/classes` and `target/test-classes`. ArchUnit recognizes these standard test directories when applying the default import option, whereas `DO_NOT_INCLUDE_ARCHIVES` allows importing both sets of class locations.
 
-## 4. Ví dụ test vô tình truy cập internal package
+## 4. Example of a test accidentally accessing an internal package
 
-Giả sử module `orders` có một repository nội bộ:
+Suppose the `orders` module has an internal repository:
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/OrderRepository.java
@@ -104,9 +104,9 @@ public interface OrderRepository {
 }
 ```
 
-Type có thể cần `public` để các thành phần trong module `orders` ở package khác sử dụng. Nhưng package `orders.internal` vẫn là phần triển khai nội bộ của module `orders`.
+The type may need to be `public` so components inside the `orders` module in other packages can use it. Even so, `orders.internal` remains an internal implementation detail of the `orders` module.
 
-Một test ở module `inventory` tham chiếu trực tiếp type này:
+A test in the `inventory` module directly references this type:
 
 ```java
 // src/test/java/com/acme/shop/inventory/InventoryTests.java
@@ -120,7 +120,7 @@ class InventoryTests {
     @Test
     void readsOrderInternals() {
         OrderRepository repository = obtainRepository();
-        // Test đang phụ thuộc vào chi tiết triển khai của orders.
+        // The test depends on orders's implementation details.
     }
 
     private OrderRepository obtainRepository() {
@@ -129,9 +129,9 @@ class InventoryTests {
 }
 ```
 
-Đây là test-only dependency: production code của `inventory` có thể không import bất kỳ type nào từ `orders.internal`, nhưng test source vẫn tạo ra tham chiếu đó. Khi dùng module model có import cả test classes, `verify()` phát hiện test của `inventory` đang phụ thuộc type không được expose của `orders`.
+This is a test-only dependency: production code in `inventory` might not import anything from `orders.internal`, yet the test source still introduces that reference. When using a module model that imports test classes as well, `verify()` detects that `inventory`'s test depends on an unexposed type of `orders`.
 
-Thông báo vi phạm có thể có dạng:
+The violation message may look like:
 
 ```text
 Module 'inventory' depends on non-exposed type
@@ -139,11 +139,11 @@ Module 'inventory' depends on non-exposed type
 within module 'orders'!
 ```
 
-Thông báo thực tế phụ thuộc tên module, type và vị trí tham chiếu trong dự án. Hãy đọc toàn bộ thông báo để tìm test class, field, constructor, method parameter hoặc method body tạo ra dependency.
+The actual message depends on module names, types, and reference sites in your project. Read the full message to locate the test class, field, constructor, method parameter, or method body creating the dependency.
 
-## 5. Sửa test để chỉ sử dụng module API
+## 5. Fixing the test to use only module APIs
 
-Test của `inventory` nên kiểm tra hành vi qua hợp đồng công khai của `orders`. Ví dụ, nếu `orders` cung cấp `OrderLookup` trong package API:
+Tests in `inventory` should verify behavior through `orders`'s public contract. For example, if `orders` provides `OrderLookup` in its API package:
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderLookup.java
@@ -157,7 +157,7 @@ public interface OrderLookup {
 }
 ```
 
-Test có thể phụ thuộc vào hợp đồng đó:
+The test can depend on that contract:
 
 ```java
 package com.acme.shop.inventory;
@@ -180,73 +180,73 @@ class InventoryTests {
 }
 ```
 
-Ví dụ này minh họa ranh giới type. Cách khởi tạo test fixture thực tế có thể dùng Mockito, Spring test context hoặc `@ApplicationModuleTest` tùy mục tiêu kiểm thử. Điểm quan trọng là test của module tiêu thụ chỉ tham chiếu type được expose từ module cung cấp.
+This example illustrates type boundaries. Real test fixture setup might use Mockito, a Spring test context, or `@ApplicationModuleTest` depending on the testing goal. The key point is that a consuming module's test only references exposed types from the providing module.
 
-Nếu API nằm trong named interface, module tiêu thụ cần khai báo `allowedDependencies` tương ứng, ví dụ `orders::order-api`. Việc import test classes cũng khiến quy tắc allowlist được áp dụng cho dependency phát sinh từ test; do đó, test cần tuân thủ chính sách phụ thuộc giống production code.
+If the API lives in a named interface, the consuming module needs the corresponding `allowedDependencies` declaration, such as `orders::order-api`. Importing test classes also applies allowlist rules to dependencies originating from tests; therefore, tests must obey the same dependency policy as production code.
 
-## 6. Phân biệt test nội bộ hợp lệ và test vượt ranh giới
+## 6. Distinguishing valid internal tests from boundary-crossing tests
 
-Không phải mọi test truy cập internal package đều sai. Test nằm trong chính module đang kiểm thử có thể cần kiểm tra implementation nội bộ của module đó. Spring Modulith cho phép quan hệ nội bộ trong cùng module; điều cần phát hiện là truy cập từ module khác.
+Not every test accessing an internal package is wrong. Tests located inside the module under test itself may need to verify that module's internal implementation. Spring Modulith permits internal references within the same module; what must be caught is access from another module.
 
-| Test source | Type được tham chiếu | Đánh giá |
+| Test source | Referenced type | Assessment |
 |---|---|---|
-| `orders.OrderManagementTests` | `orders.internal.OrderRepository` | Cùng module; có thể hợp lệ khi test implementation nội bộ |
-| `inventory.InventoryTests` | `orders.internal.OrderRepository` | Khác module; vi phạm ranh giới `orders` nếu package đó không được expose |
-| `inventory.InventoryTests` | `orders.OrderLookup` trong API package | Hợp lệ nếu dependency được phép |
-| `inventory.InventoryTests` | Type trong named interface `orders::order-api` | Hợp lệ khi named interface được công khai và allowlist cho phép |
+| `orders.OrderManagementTests` | `orders.internal.OrderRepository` | Same module; may be valid when testing internal implementation |
+| `inventory.InventoryTests` | `orders.internal.OrderRepository` | Different module; violates `orders`'s boundary if that package is not exposed |
+| `inventory.InventoryTests` | `orders.OrderLookup` in API package | Valid if the dependency is allowed |
+| `inventory.InventoryTests` | Type in named interface `orders::order-api` | Valid when the named interface is public and permitted by the allowlist |
 
-Điều này giúp test vẫn có thể kiểm tra chi tiết nội bộ của module sở hữu, trong khi ngăn test của module khác gắn chặt vào implementation mà module đó không cam kết duy trì.
+This allows tests to still verify internal details of the owning module while preventing tests in other modules from coupling to implementations that the owning module does not commit to maintaining.
 
-## 7. Phân biệt ApplicationModules.verify() với @ApplicationModuleTest
+## 7. Distinguishing `ApplicationModules.verify()` from `@ApplicationModuleTest`
 
-Hai cơ chế hỗ trợ hai mục tiêu khác nhau:
+These two mechanisms serve different goals:
 
-| Cơ chế | Mục tiêu |
+| Mechanism | Purpose |
 |---|---|
-| `ApplicationModules.verify()` với import option bao gồm test | Kiểm tra tĩnh các tham chiếu giữa module trong production và test source |
-| `@ApplicationModuleTest` | Khởi động Spring context giới hạn trong module đang được kiểm thử, cùng các dependency được chọn theo bootstrap mode |
+| `ApplicationModules.verify()` with an import option including tests | Statically checks cross-module references in production and test sources |
+| `@ApplicationModuleTest` | Starts a Spring context scoped to the module under test, plus dependencies chosen via bootstrap mode |
 
-`@ApplicationModuleTest` không tự động thay thế việc kiểm tra test source có import internal package hay không. Annotation này tập trung vào phạm vi Spring context và tích hợp module. Một test có thể chạy trong module context hợp lệ nhưng vẫn tham chiếu một type nội bộ của module khác ở mức Java.
+`@ApplicationModuleTest` does not automatically replace checking whether test sources import internal packages. That annotation focuses on Spring context scope and module integration. A test can run inside a valid module context and still reference an internal type of another module at the Java level.
 
-Khi module test cần một Spring bean từ module khác nhưng module đó không được đưa vào bootstrap, có thể dùng `@MockitoBean` để thay bean phụ thuộc. Nếu nhiều test cần mở rộng bootstrap để lấy nhiều bean của module khác, hãy xem lại mức độ coupling và cân nhắc hợp đồng API hoặc domain event phù hợp.
+When a module test needs a Spring bean from another module that is not included in the bootstrap, you can use `@MockitoBean` to substitute the dependent bean. If many tests need to expand the bootstrap to pull in numerous beans from another module, review coupling and consider an appropriate API contract or domain event.
 
-## 8. Các quy tắc khác cũng được áp dụng cho test source
+## 8. Other rules also apply to test sources
 
-Khi đưa test classes vào `ApplicationModules`, toàn bộ verification chạy trên mô hình mở rộng. Điều đó có nghĩa test-only dependency có thể tạo ra nhiều loại vi phạm:
+When test classes are included in `ApplicationModules`, full verification runs over the expanded model. That means test-only dependencies can trigger several kinds of violations:
 
-- **Truy cập internal package:** test của module `inventory` tham chiếu `orders.internal`.
-- **Dependency không được allowlist:** module `inventory` chỉ cho phép `catalog`, nhưng test lại import API của `customers`.
-- **Chu trình module:** test của `orders` tham chiếu API `inventory`, trong khi production `inventory` đã phụ thuộc `orders`.
+- **Internal package access:** an `inventory` module test references `orders.internal`.
+- **Non-allowlisted dependency:** the `inventory` module only allows `catalog`, yet a test imports an API from `customers`.
+- **Module cycle:** an `orders` test references an `inventory` API while `inventory` production code already depends on `orders`.
 
-Các vi phạm đó có thể là dấu hiệu test đang gắn với module ngoài phạm vi trách nhiệm. Không nên giải quyết bằng cách mở toàn bộ module thành `OPEN` chỉ để test có thể import type nội bộ. Hãy xác định test cần xác minh hợp đồng nào và sử dụng API được công khai phù hợp.
+Those violations can indicate that a test is coupling to a module outside its scope of responsibility. Do not resolve this by making the whole module `OPEN` merely so tests can import internal types. Identify which contract the test needs to verify and use the appropriate exposed API.
 
-Một hệ quả cần lưu ý: module graph có test source sẽ có nhiều dependency record hơn graph production-only. Khi dùng graph để sinh tài liệu production, tiếp tục dùng import mặc định hoặc một model chỉ chứa production classes. Dùng model bao gồm test cho architecture test chuyên kiểm tra ranh giới của test source.
+One consequence to keep in mind: a module graph with test sources contains more dependency records than a production-only graph. When using the graph to generate production documentation, continue using the default import or a model containing only production classes. Use the test-inclusive model for architecture tests specifically checking test source boundaries.
 
-## 9. Tùy chọn import và giới hạn nhận diện test
+## 9. Import options and test detection limits
 
-ArchUnit cung cấp các `ImportOption.Predefined` khác nhau:
+ArchUnit provides different `ImportOption.Predefined` options:
 
-| Import option | Phạm vi |
+| Import option | Scope |
 |---|---|
-| `DO_NOT_INCLUDE_TESTS` | Loại test classes; phù hợp với verification production-only và là hành vi mặc định của Spring Modulith |
-| `DO_NOT_INCLUDE_ARCHIVES` | Loại JAR/JRT archive nhưng giữ class location trong thư mục dự án, gồm production và test output |
-| `ONLY_INCLUDE_TESTS` | Chỉ import test classes; không phù hợp để tự tạo đầy đủ module model nếu thiếu production metadata |
+| `DO_NOT_INCLUDE_TESTS` | Excludes test classes; suitable for production-only verification and is Spring Modulith's default behavior |
+| `DO_NOT_INCLUDE_ARCHIVES` | Excludes JAR/JRT archives while keeping class locations in project directories, including production and test outputs |
+| `ONLY_INCLUDE_TESTS` | Imports only test classes; unsuitable for building a complete module model on its own if production metadata is missing |
 
-ArchUnit nhận diện test location theo các quy ước build phổ biến, như Maven `target/test-classes`, Gradle `build/classes/.../test` và IntelliJ `out/test`. Với source set hoặc build layout tùy chỉnh, cần kiểm tra location thực tế và có thể viết `ImportOption` riêng. Đảm bảo import option luôn trả về kết quả ổn định cho cùng một location để không gây vấn đề với cơ chế cache của ArchUnit.
+ArchUnit detects test locations using common build conventions such as Maven's `target/test-classes`, Gradle's `build/classes/.../test`, and IntelliJ's `out/test`. For custom source sets or build layouts, check actual locations and write a custom `ImportOption` if needed. Ensure the import option always returns consistent results for the same location so it does not interfere with ArchUnit's caching mechanism.
 
-Overload `ApplicationModules.of(Class, ImportOption)` nhận một import option. Nếu cần kết hợp nhiều điều kiện lọc, có thể tạo một implementation `ImportOption` duy nhất với predicate kết hợp, thay vì giả định overload này nhận danh sách option.
+The `ApplicationModules.of(Class, ImportOption)` overload accepts a single import option. If you need to combine multiple filter conditions, create a single `ImportOption` implementation with a combined predicate rather than assuming the overload accepts a list of options.
 
-## 10. Quy trình đưa kiểm tra test source vào CI
+## 10. Workflow for integrating test-source checks into CI
 
-1. **Đặt test đúng package:** test thuộc `inventory` nằm dưới package `com.acme.shop.inventory` trong test source set.
-2. **Tạo architecture test riêng:** dùng `ApplicationModules.of(ShopApplication.class, ImportOption.Predefined.DO_NOT_INCLUDE_ARCHIVES)`.
-3. **Chạy verification:** gọi `verify()` để kiểm tra cả production và test classes.
-4. **Đọc violation:** xác định module nguồn, module đích, type nội bộ và test class tạo dependency.
-5. **Sửa test:** chuyển test sang API/named interface công khai hoặc giữ test ở module sở hữu implementation nếu mục tiêu là kiểm thử nội bộ.
-6. **Giữ production verification riêng khi cần:** một test dùng model mặc định có thể tiếp tục bảo vệ production-only dependency graph và sinh tài liệu kiến trúc.
-7. **Đưa architecture test vào CI:** bảo đảm test chạy trên mỗi thay đổi để test-only coupling không tích lũy.
+1. **Place tests in the proper package:** tests belonging to `inventory` reside under `com.acme.shop.inventory` in the test source set.
+2. **Create a dedicated architecture test:** use `ApplicationModules.of(ShopApplication.class, ImportOption.Predefined.DO_NOT_INCLUDE_ARCHIVES)`.
+3. **Run verification:** call `verify()` to check both production and test classes.
+4. **Read violations:** identify the source module, target module, internal type, and test class creating the dependency.
+5. **Fix the test:** switch the test to a public API/named interface, or move the test into the module owning the implementation if the goal is internal testing.
+6. **Keep separate production verification if needed:** a test using the default model can continue guarding the production-only dependency graph and generating architecture documentation.
+7. **Add the architecture test to CI:** ensure the test runs on every change so test-only coupling does not accumulate.
 
-Ví dụ test tổng hợp cho CI:
+Combined CI test example:
 
 ```java
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -266,37 +266,37 @@ class ModuleBoundaryTests {
 }
 ```
 
-Khi test này thất bại, CI dừng tại architecture test và hiển thị `Violations`. Sau khi sửa dependency, chạy lại test để xác nhận cả production lẫn test source tuân thủ module boundary.
+When this test fails, CI stops at the architecture test and displays `Violations`. After fixing the dependency, re-run the test to confirm that both production and test sources adhere to module boundaries.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| `ApplicationModules.of(...).verify()` mặc định kiểm tra cả test code | Factory mặc định loại test classes; cần overload nhận `ImportOption` để đưa test vào |
-| Chỉ dùng `ONLY_INCLUDE_TESTS` để tạo module model đầy đủ | Option này loại production classes và có thể thiếu metadata cần thiết; dùng option giữ cả main và test class locations |
-| Test trong module nào cũng được import như module đó | Package của test quyết định module nguồn; đặt test dưới package của module sở hữu |
-| Test truy cập internal của module chính nó luôn là vi phạm | Tham chiếu trong cùng module được phép; cần chú ý dependency đi qua ranh giới module |
-| `@ApplicationModuleTest` tự kiểm tra visibility của test source | Annotation giới hạn Spring context; static verification cần `ApplicationModules.verify()` với import option phù hợp |
-| `DO_NOT_INCLUDE_ARCHIVES` chỉ import test classes | Nó giữ cả production và test class locations trong dự án, đồng thời loại archive |
-| Mở module thành `OPEN` là cách sửa nhanh cho test | `OPEN` mở rộng bề mặt API; ưu tiên dùng API hoặc named interface được thiết kế rõ |
-| Thêm test dependency không ảnh hưởng dependency graph | Khi import test source, dependency của test tham gia verification và có thể tạo chu trình hoặc vi phạm allowlist |
+| `ApplicationModules.of(...).verify()` checks test code by default | The default factory excludes test classes; you need the overload taking `ImportOption` to include tests |
+| `ONLY_INCLUDE_TESTS` alone builds a complete module model | This option excludes production classes and may lack required metadata; use an option keeping both main and test class locations |
+| Any test anywhere is imported as belonging to the module it tests | The test's package determines the source module; place tests under the owning module's package |
+| A test accessing its own module's internals is always a violation | References within the same module are allowed; watch out for dependencies crossing module boundaries |
+| `@ApplicationModuleTest` checks visibility of test sources | The annotation scopes the Spring context; static verification requires `ApplicationModules.verify()` with an appropriate import option |
+| `DO_NOT_INCLUDE_ARCHIVES` imports only test classes | It retains both production and test class locations in the project while excluding archives |
+| Marking a module as `OPEN` is a quick fix for tests | `OPEN` widens the API surface; prefer a well-designed API or named interface |
+| Adding test dependencies has no effect on the dependency graph | Once test sources are imported, test dependencies participate in verification and can introduce cycles or allowlist violations |
 
-## 12. Checklist phát hiện test truy cập internal package
+## 12. Checklist for detecting tests accessing internal packages
 
-- [ ] Test class được đặt trong package của module sở hữu nó.
-- [ ] Đã xác định test có cần truy cập internal của chính module hay đang tham chiếu module khác.
-- [ ] Architecture test dùng overload `ApplicationModules.of(Class, ImportOption)`.
-- [ ] Import option giữ cả production và test classes, ví dụ `DO_NOT_INCLUDE_ARCHIVES`.
-- [ ] Đã gọi `verify()` trên module model bao gồm test source.
-- [ ] Đã đọc toàn bộ `Violations` để tìm test class tạo ra dependency.
-- [ ] Test liên module chỉ sử dụng package gốc hoặc named interface được công khai.
-- [ ] Đã kiểm tra `allowedDependencies` cho các dependency phát sinh từ test.
-- [ ] Không dùng `OPEN` để che giấu một test đang phụ thuộc implementation nội bộ.
-- [ ] Architecture test được chạy trong CI cùng test suite.
+- [ ] Test class is placed in the package of its owning module.
+- [ ] Determined whether the test needs internal access to its own module or is referencing another module.
+- [ ] Architecture test uses the `ApplicationModules.of(Class, ImportOption)` overload.
+- [ ] Import option preserves both production and test classes, e.g. `DO_NOT_INCLUDE_ARCHIVES`.
+- [ ] `verify()` is called on the module model that includes test sources.
+- [ ] Full `Violations` output has been read to locate the test class creating the dependency.
+- [ ] Cross-module tests use only the root package or exposed named interfaces.
+- [ ] `allowedDependencies` has been checked for dependencies originating from tests.
+- [ ] `OPEN` is not used to mask a test depending on internal implementation details.
+- [ ] Architecture test runs in CI alongside the test suite.
 
-Verification mặc định bảo vệ module boundary của production code. Khi bổ sung import option để đưa test classes vào cùng module model, nhóm có thể phát hiện cả những tham chiếu nội bộ chỉ xuất hiện trong test. Điều này giúp test kiểm tra hợp đồng mà module cung cấp, thay vì vô tình khóa chặt vào implementation của module khác.
+Default verification protects module boundaries in production code. By adding an import option to include test classes in the same module model, teams can also catch internal references that appear only in tests. This keeps tests verifying the contracts a module provides instead of accidentally locking onto another module's implementation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

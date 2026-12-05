@@ -1,12 +1,12 @@
-# Chờ xử lý bất đồng bộ
+# Waiting for asynchronous processing
 
-Trong Spring Modulith, application event thường được xử lý bất đồng bộ để module phát event không phải chờ mọi listener hoàn tất. Cách tổ chức này giúp giảm phụ thuộc thời gian chạy, nhưng làm cho kết quả của listener không nhất thiết xuất hiện ngay sau lời gọi publish. Khi viết scenario test, bài kiểm thử phải chờ đúng điều kiện nghiệp vụ cần xác minh thay vì giả định công việc nền đã hoàn tất.
+In Spring Modulith, application events are often processed asynchronously so the publishing module does not have to wait for every listener to finish. This design reduces runtime coupling, but means a listener's outcome does not necessarily appear immediately after the publish call. When writing scenario tests, the test must wait for the exact business condition under verification rather than assuming background work has already completed.
 
-Chờ xử lý bất đồng bộ là một phần của việc kiểm thử hành vi hệ thống: kích hoạt use case, đợi event hoặc trạng thái đích xuất hiện trong một khoảng thời gian giới hạn, sau đó xác minh kết quả. Một bài test tốt phải kết thúc nhanh khi điều kiện đạt, thất bại rõ ràng khi hết thời gian và không phụ thuộc vào tốc độ máy chạy test.
+Waiting for asynchronous processing is part of testing system behavior: trigger a use case, wait for the target event or state to appear within a bounded timeframe, and then verify the result. A good test completes quickly once the condition is met, fails clearly when time expires, and does not depend on the speed of the machine running the test.
 
-## 1. Vì sao scenario test phải chờ?
+## 1. Why must scenario tests wait?
 
-Giả sử module Orders xác nhận đơn hàng và publish `OrderConfirmed`. Module Inventory nhận event để cập nhật projection tồn kho. Lời gọi `orders.confirm(orderId)` có thể trả về sau khi transaction Orders commit, trong khi listener Inventory vẫn đang chạy trên executor khác.
+Suppose the Orders module confirms an order and publishes `OrderConfirmed`. The Inventory module receives the event to update an inventory projection. The call `orders.confirm(orderId)` may return as soon as the Orders transaction commits, while the Inventory listener is still running on a different executor.
 
 ~~~mermaid
 sequenceDiagram
@@ -19,24 +19,24 @@ sequenceDiagram
     O->>DB: Update order
     DB-->>O: Commit
     O-->>T: Return
-    Note over T,L: Listener vẫn đang chạy bất đồng bộ
+    Note over T,L: Listener is still running asynchronously
     O-->>L: OrderConfirmed
     L->>P: Update projection
     P-->>L: Commit
-    T->>P: Chờ điều kiện projection được cập nhật
+    T->>P: Wait for projection update condition
 ~~~
 
-Nếu test đọc projection ngay sau khi `confirm` trả về, nó có thể quan sát dữ liệu cũ. Kết quả phụ thuộc lịch chạy thread và tải của môi trường; test có thể lúc xanh lúc đỏ dù code không thay đổi.
+If the test reads the projection right after `confirm` returns, it may observe stale data. The result depends on thread scheduling and environment load; the test can randomly pass or fail even when no code changes.
 
-Chờ bất đồng bộ cần có ba thành phần:
+Asynchronous waiting requires three components:
 
-1. **Trigger:** hành động kích hoạt công việc, ví dụ gọi use case hoặc publish event.
-2. **Condition:** kết quả quan sát được cần chờ, ví dụ event đã tới listener, projection có version mới hoặc task chuyển sang COMPLETED.
-3. **Timeout:** thời gian tối đa cho phép condition xuất hiện; khi hết hạn, test phải thất bại với thông tin đủ để điều tra.
+1. **Trigger:** the action that initiates the work, such as calling a use case or publishing an event.
+2. **Condition:** the observable outcome to wait for, such as the event reaching a listener, the projection having a new version, or a task transitioning to COMPLETED.
+3. **Timeout:** the maximum duration allowed for the condition to appear; upon expiry, the test must fail with enough information to investigate.
 
-## 2. Chờ condition thay vì ngủ cố định
+## 2. Waiting on a condition instead of a fixed sleep
 
-Cách đơn giản nhưng không đáng tin cậy là gọi `Thread.sleep` sau khi publish event:
+A simple but unreliable approach is calling `Thread.sleep` after publishing an event:
 
 ~~~java
 orders.confirm(orderId);
@@ -44,9 +44,9 @@ Thread.sleep(1_000);
 assertThat(projections.findByOrderId(orderId)).isPresent();
 ~~~
 
-Đoạn test này luôn chờ một giây dù listener hoàn tất sau 20 ms. Nếu môi trường CI chậm hơn một giây, test vẫn có thể đọc quá sớm. Tăng thời gian ngủ làm suite chậm hơn nhưng không loại bỏ được race condition.
+This test always waits one full second even when the listener finishes in 20 ms. If the CI environment takes longer than one second, the test can still read too early. Increasing the sleep slows down the suite without eliminating the race condition.
 
-Thay vào đó, hãy chờ một condition cụ thể với timeout:
+Instead, wait for a concrete condition with a timeout:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,15 +61,15 @@ await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 .isPresent());
 ~~~
 
-`untilAsserted` chạy lại assertion cho tới khi assertion thành công hoặc hết timeout. Test kết thúc ngay khi projection xuất hiện. Nếu listener không chạy hoặc bị lỗi, Awaitility ném assertion/timeout failure thay vì để test treo vô hạn.
+`untilAsserted` re-runs the assertion until it succeeds or the timeout expires. The test finishes immediately once the projection appears. If the listener never runs or errors out, Awaitility throws an assertion/timeout failure instead of hanging forever.
 
-Chọn timeout dựa trên SLA và môi trường test. Với listener nội bộ chạy nhanh, vài giây có thể đủ; với integration test dùng broker hoặc container, cần khoảng thời gian lớn hơn. Timeout phải hữu hạn và đủ ngắn để lỗi được phát hiện sớm.
+Choose the timeout based on SLAs and the test environment. For fast internal listeners, a few seconds may suffice; for integration tests using brokers or containers, a larger window is needed. The timeout must be finite and short enough to catch bugs early.
 
-## 3. Dùng Scenario API của Spring Modulith
+## 3. Using the Spring Modulith Scenario API
 
-Spring Modulith cung cấp `Scenario` trong test support để kích hoạt một hành động và chờ event được phát sinh. API này phù hợp khi test muốn mô tả luồng nghiệp vụ theo kiểu Given/When/Then mà không tự quản lý polling cho event.
+Spring Modulith provides `Scenario` in its test support to trigger an action and wait for resulting events. This API works well when tests describe business flows in a Given/When/Then style without manually managing polling for events.
 
-Ví dụ scenario test chờ `OrderConfirmed` sau khi gọi use case:
+Example scenario test waiting for `OrderConfirmed` after calling a use case:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -99,15 +99,15 @@ class OrderConfirmationScenarioTests {
 }
 ~~~
 
-`Scenario` kích hoạt hành động trong test và chờ event thuộc kiểu mong đợi. Predicate `matching` giúp phân biệt event của use case hiện tại với event khác có thể được phát đồng thời trong cùng application context.
+`Scenario` triggers the action in the test and waits for an event of the expected type. The `matching` predicate distinguishes the current use case's event from other events that might be published concurrently in the same application context.
 
-Scenario API phù hợp để xác minh event đã được phát và quan sát được. Nếu mục tiêu là xác minh listener đã cập nhật database hoặc tạo side effect, hãy chờ trạng thái đích đó nữa. Event được publish không đồng nghĩa mọi listener đã hoàn tất.
+The Scenario API is suited for verifying that an event was published and observed. If the goal is verifying that a listener updated the database or produced a side effect, wait for that target state as well. An event being published does not mean every listener has finished.
 
-API và cách cấu hình test support có thể khác giữa các phiên bản Spring Modulith; dùng phiên bản thư viện đồng bộ với ứng dụng và kiểm tra import `org.springframework.modulith.test` tương ứng.
+APIs and test support configuration may vary across Spring Modulith versions; use a library version aligned with the application and verify the corresponding `org.springframework.modulith.test` imports.
 
-## 4. Chờ kết quả listener, không chỉ chờ event
+## 4. Waiting for listener outcomes, not just events
 
-Một scenario thường cần xác minh tác động cuối cùng. Ví dụ, sau `OrderConfirmed`, Inventory listener cập nhật read model. Có thể gọi use case rồi chờ projection đạt trạng thái mong đợi:
+A scenario often needs to verify the final effect. For example, after `OrderConfirmed`, the Inventory listener updates a read model. You can call the use case and wait for the projection to reach the expected state:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -142,27 +142,27 @@ class InventoryProjectionScenarioTests {
 }
 ~~~
 
-Không đánh dấu test thành công chỉ vì listener method đã được gọi. Hãy xác minh kết quả quan trọng với người dùng hoặc module tiêu thụ: row đã được ghi, trạng thái đã đổi, message đã được gửi hoặc task đã chuyển sang trạng thái mong đợi.
+Do not mark a test as successful merely because the listener method was invoked. Verify the outcome that matters to users or consuming modules: a row was written, a status changed, a message was sent, or a task transitioned to the expected state.
 
-Nếu listener tạo nhiều thay đổi, chờ một điều kiện đại diện cho trạng thái hoàn chỉnh. Chờ một row xuất hiện trong khi các row liên quan chưa được ghi có thể khiến test kết thúc quá sớm.
+If a listener makes multiple changes, wait for a condition representing the complete state. Waiting for a single row to appear before related rows are written can cause the test to finish prematurely.
 
-## 5. Chọn điều kiện chờ ổn định
+## 5. Choosing stable wait conditions
 
-Condition cần phản ánh kết quả nghiệp vụ và có thể đọc lặp lại an toàn. Các condition phù hợp:
+A condition must reflect a business outcome and be safe for repeated reads. Suitable conditions include:
 
-- Một projection có aggregate version bằng hoặc lớn hơn version của event.
-- Một task có trạng thái COMPLETED.
-- Một bản ghi outbox được đánh dấu SENT.
-- Một event phản hồi có correlation ID tương ứng đã tới.
-- Một số lượng bản ghi đạt giá trị mong đợi.
+- A projection whose aggregate version equals or exceeds the event's version.
+- A task with status COMPLETED.
+- An outbox record marked SENT.
+- A reply event with the matching correlation ID having arrived.
+- A record count reaching the expected value.
 
-Tránh dùng condition không ổn định như số thread hiện tại, thời gian CPU hoặc một log line tình cờ. Các tín hiệu này có thể thay đổi mà không chứng minh nghiệp vụ đã hoàn tất.
+Avoid unstable conditions such as active thread count, CPU time, or an incidental log line. Such signals can change without proving that the business work completed.
 
-Nếu test chỉ cần chờ event, dùng Scenario API. Nếu cần chờ database hoặc một trạng thái bên ngoài, dùng Awaitility hoặc cơ chế đồng bộ hóa phù hợp với tài nguyên đó.
+If a test only needs to wait for an event, use the Scenario API. If it needs to wait on a database or external state, use Awaitility or a synchronization mechanism tailored to that resource.
 
-## 6. Cấu hình Awaitility rõ ràng
+## 6. Configuring Awaitility explicitly
 
-Awaitility cho phép cấu hình thời gian chờ tối đa, khoảng polling và độ trễ trước lần kiểm tra đầu:
+Awaitility allows configuring the maximum wait time, polling interval, and initial delay before the first check:
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -177,21 +177,21 @@ await()
                         .isPresent());
 ~~~
 
-Khoảng polling quá ngắn có thể tạo nhiều truy vấn database hoặc tải không cần thiết. Khoảng quá dài làm test phản hồi chậm khi condition đã đạt. Chọn giá trị vừa phải theo chi phí kiểm tra và độ trễ dự kiến.
+Too short a polling interval can generate excessive database queries or unnecessary load. Too long an interval makes tests sluggish after the condition is already met. Pick a moderate value based on check cost and expected latency.
 
-Có thể đặt timeout mặc định ở cấp test suite, nhưng test quan trọng nên thể hiện timeout của chính nó để người đọc hiểu kỳ vọng. Không dùng timeout cực lớn để che giấu listener bị treo.
+A default timeout can be set at the test suite level, yet important tests should state their own timeout so readers understand the expectation. Never use massive timeouts to mask a hung listener.
 
-## 7. Tránh transaction test giữ event chưa được commit
+## 7. Avoiding test transactions holding back uncommitted events
 
-Spring Modulith thường xử lý application event sau khi transaction phát event commit. Nếu test được đánh dấu `@Transactional`, transaction của test có thể chưa commit cho tới khi phương thức test kết thúc; nhiều test framework còn rollback transaction đó. Khi đó listener đăng ký `AFTER_COMMIT` sẽ không chạy trong lúc test đang chờ.
+Spring Modulith typically processes application events after the publishing transaction commits. If a test is annotated with `@Transactional`, the test's transaction may not commit until the test method finishes; many test frameworks even roll back that transaction. In that case, listeners registered for `AFTER_COMMIT` will not run while the test is waiting.
 
-Với scenario kiểm tra xử lý sau commit:
+For scenarios testing post-commit processing:
 
-- Ưu tiên để use case tự mở và commit transaction của nó; không bọc toàn bộ test trong một transaction ngoài.
-- Nếu cần kiểm soát transaction trong test, chủ động commit bằng cơ chế test transaction phù hợp trước khi chờ listener.
-- Không chờ event từ một transaction chưa commit rồi kết luận listener bị lỗi.
+- Prefer letting the use case open and commit its own transaction; do not wrap the entire test in an outer transaction.
+- If transaction control inside the test is needed, commit explicitly with the appropriate test transaction mechanism before waiting for listeners.
+- Do not wait for events from an uncommitted transaction and conclude that the listener is broken.
 
-Ví dụ test không có `@Transactional` ở lớp hoặc phương thức:
+Example test without `@Transactional` on the class or method:
 
 ~~~java
 @SpringBootTest
@@ -204,7 +204,7 @@ class AfterCommitEventTests {
     void listenerRunsAfterBusinessCommit() {
         UUID orderId = UUID.randomUUID();
 
-        orders.confirm(orderId); // Transaction trong use case commit khi method return.
+        orders.confirm(orderId); // Use case transaction commits when method returns.
 
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
                 assertThat(projections.findByOrderId(orderId)).isPresent());
@@ -212,23 +212,23 @@ class AfterCommitEventTests {
 }
 ~~~
 
-Điều này giúp test quan sát đúng ranh giới transaction của production. Nếu cần test rollback, hãy viết scenario riêng xác minh event không được xử lý khi transaction nguồn rollback.
+This lets the test observe the real production transaction boundary. When testing rollback behavior, write a separate scenario verifying that the event is not processed when the source transaction rolls back.
 
-## 8. Chờ listener chạy song song và tránh race condition
+## 8. Waiting on concurrent listeners and avoiding race conditions
 
-Listener bất đồng bộ có thể chạy trên executor khác thread test. Vì vậy:
+Asynchronous listeners can run on an executor thread different from the test thread. Therefore:
 
-- Không đọc hoặc ghi một `ArrayList`/`HashMap` dùng chung mà không có đồng bộ phù hợp.
-- Dùng repository hoặc cấu trúc thread-safe để quan sát kết quả.
-- Mỗi test dùng ID duy nhất để tránh nhầm dữ liệu do test khác tạo.
-- Không dùng một `AtomicInteger` singleton dùng chung giữa nhiều test song song nếu không reset/cô lập.
-- Chờ theo ID hoặc correlation ID của scenario thay vì chỉ chờ tổng số event toàn hệ thống.
+- Do not read or write a shared `ArrayList`/`HashMap` without proper synchronization.
+- Use a repository or thread-safe structure to observe results.
+- Give each test unique IDs to avoid picking up data created by other tests.
+- Do not share a singleton `AtomicInteger` across parallel tests without resetting/isolating it.
+- Wait by the scenario's ID or correlation ID rather than waiting on a global total event count.
 
-Test song song có thể làm một listener nhận event của scenario khác. Predicate theo aggregate ID hoặc event ID giúp điều kiện chờ gắn đúng luồng.
+Parallel tests can cause a listener to receive events from another scenario. A predicate on aggregate ID or event ID keeps the wait condition tied to the right flow.
 
-## 9. Dùng CountDownLatch khi cần đồng bộ tại một điểm
+## 9. Using CountDownLatch for single-point synchronization
 
-Trong một số test cấp thấp, cần xác nhận callback đã đi qua một điểm cụ thể. `CountDownLatch` có thể cung cấp tín hiệu rõ ràng:
+In some low-level tests, you need to confirm that a callback passed through a specific point. `CountDownLatch` can provide a clear signal:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -236,31 +236,31 @@ import java.util.concurrent.TimeUnit;
 
 CountDownLatch handled = new CountDownLatch(1);
 
-// Test listener giảm latch khi đã tới điểm cần xác minh.
+// Test listener decrements the latch once it reaches the verification point.
 boolean completed = handled.await(5, TimeUnit.SECONDS);
 
 assertThat(completed).isTrue();
 ~~~
 
-Latch phải có timeout; không gọi `await()` vô hạn. Nó phù hợp cho một tín hiệu một lần, còn Awaitility phù hợp hơn khi cần polling trạng thái repository hoặc condition có thể thay đổi theo thời gian. Không dùng latch để bỏ qua việc kiểm tra kết quả nghiệp vụ.
+A latch must have a timeout; never call `await()` unboundedly. It fits a one-time signal, whereas Awaitility fits polling repository state or conditions that evolve over time. Do not use a latch to skip verifying business outcomes.
 
-## 10. Chờ retry và publication phục hồi
+## 10. Waiting for retries and publication recovery
 
-Khi listener lỗi tạm thời, Event Publication Registry có thể giữ publication ở trạng thái chưa hoàn tất để ứng dụng phục hồi hoặc resubmit theo chính sách. Scenario test có thể kiểm tra các giai đoạn:
+When a listener suffers a transient failure, the Event Publication Registry can keep the publication in an incomplete state so the application can recover or resubmit it according to policy. Scenario tests can verify the stages:
 
-1. Publish event và chờ lần xử lý đầu tiên thất bại.
-2. Xác minh publication vẫn incomplete.
-3. Kích hoạt cơ chế resubmit hoặc retry được ứng dụng cấu hình.
-4. Chờ listener hoàn tất.
-5. Xác minh publication không còn incomplete và side effect chỉ xuất hiện một lần.
+1. Publish the event and wait for the first processing attempt to fail.
+2. Verify the publication remains incomplete.
+3. Trigger the retry or resubmission mechanism configured by the application.
+4. Wait for the listener to finish.
+5. Verify the publication is no longer incomplete and the side effect appears only once.
 
-Không giả định registry tự tạo lịch retry theo một khoảng thời gian cụ thể nếu ứng dụng chưa cấu hình scheduler hoặc quy trình resubmit. Test nên kích hoạt cơ chế retry thật của ứng dụng hoặc gọi abstraction điều phối retry mà hệ thống sở hữu.
+Do not assume the registry automatically schedules retries at a specific interval if the application has not configured a scheduler or resubmission flow. Tests should trigger the application's real retry mechanism or invoke the retry-coordinating abstraction owned by the system.
 
-Với retry có backoff, không chờ một khoảng cố định rồi đoán rằng retry đã xảy ra. Hãy quan sát attempt, trạng thái publication hoặc side effect và đặt timeout lớn hơn retry budget dự kiến.
+For backoff retries, do not wait a fixed duration and guess that a retry occurred. Observe the attempts, publication state, or side effects, and set a timeout larger than the expected retry budget.
 
-## 11. Kiểm thử externalization và consumer bất đồng bộ
+## 11. Testing externalization and asynchronous consumers
 
-Khi event được externalize sang Kafka hoặc broker khác, có nhiều chặng bất đồng bộ:
+When an event is externalized to Kafka or another broker, there are multiple asynchronous hops:
 
 ~~~mermaid
 flowchart LR
@@ -271,53 +271,53 @@ flowchart LR
     E --> F[Consumer database]
 ~~~
 
-Test cần chờ đúng ranh giới:
+Tests need to wait at the appropriate boundary:
 
-- Nếu kiểm tra publisher/adapter, chờ send result hoặc message xuất hiện ở broker test.
-- Nếu kiểm tra consumer, chờ trạng thái trong database của consumer hoặc event phản hồi.
-- Nếu kiểm tra end-to-end, chờ kết quả nghiệp vụ cuối cùng bằng correlation ID.
+- When testing the publisher/adapter, wait for the send result or the message appearing in the test broker.
+- When testing the consumer, wait for state in the consumer's database or a reply event.
+- When testing end-to-end, wait for the final business outcome using a correlation ID.
 
-Không dùng trạng thái externalization listener completed làm bằng chứng consumer đã xử lý. Với Kafka, consumer lag và offset commit là tín hiệu vận hành; test nghiệp vụ nên ưu tiên xác minh trạng thái mà consumer ghi ra.
+Do not treat the externalization listener completing as proof that the consumer processed the message. With Kafka, consumer lag and offset commits are operational signals; business tests should prioritize verifying the state written by the consumer.
 
-## 12. Timeout và thông tin khi test thất bại
+## 12. Timeouts and diagnostics when tests fail
 
-Timeout là một phần của hợp đồng test. Khi hết thời gian, failure cần giúp phân biệt:
+A timeout is part of the test contract. When time expires, the failure should help distinguish:
 
-- Trigger không chạy hoặc transaction chưa commit.
-- Event không được publish.
-- Listener không được đăng ký hoặc không được gọi.
-- Listener đang chạy nhưng bị treo ở dependency.
-- Listener đã lỗi và publication còn incomplete.
-- Listener hoàn tất nhưng test đang đọc nhầm database, tenant hoặc ID.
+- The trigger never ran or the transaction did not commit.
+- The event was never published.
+- The listener was not registered or was not invoked.
+- The listener is running but blocked on a dependency.
+- The listener failed and the publication remains incomplete.
+- The listener completed, yet the test is querying the wrong database, tenant, or ID.
 
-Trong thông báo lỗi, có thể thêm event ID, aggregate ID, listener, timeout và trạng thái mong đợi. Không đưa payload nhạy cảm vào assertion message hoặc log test.
+In failure messages, include the event ID, aggregate ID, listener, timeout, and expected state. Never log or embed sensitive payloads in assertion messages or test logs.
 
-Tránh tăng timeout ngay khi test đỏ. Trước hết xác định condition có đúng không, listener có được kích hoạt không, transaction đã commit chưa và dependency có phản hồi không. Chỉ tăng timeout khi độ trễ hợp lệ của môi trường thực sự lớn hơn.
+Avoid immediately raising the timeout when a test turns red. First check whether the condition is right, whether the listener was triggered, whether the transaction committed, and whether dependencies respond. Increase timeouts only when legitimate environment latency is genuinely higher.
 
-## 13. Kiểm thử dọn dẹp và cô lập dữ liệu
+## 13. Test cleanup and data isolation
 
-Listener có thể tiếp tục chạy sau khi test method đã kết thúc nếu test timeout hoặc cleanup quá sớm. Để tránh test sau bị ảnh hưởng:
+Listeners may continue executing after a test method finishes if the test timed out or cleaned up too early. To avoid affecting subsequent tests:
 
-- Chờ listener đạt trạng thái kết thúc trước khi xóa dữ liệu fixture.
-- Dùng ID duy nhất cho từng test và lọc truy vấn theo ID.
-- Dọn dữ liệu projection, processed event và task sau khi đã xác nhận xử lý hoàn tất.
-- Cô lập executor hoặc reset fake dependency khi test context được chia sẻ.
-- Không xóa publication đang pending trong khi listener vẫn có thể xử lý.
+- Wait for listeners to reach a terminal state before deleting fixture data.
+- Use unique IDs per test and filter queries by ID.
+- Clean up projections, processed events, and tasks only after confirming processing completed.
+- Isolate executors or reset fake dependencies when the test context is shared.
+- Do not delete pending publications while a listener might still process them.
 
-Nếu test chạy song song, cân nhắc tắt song song cho các scenario chia sẻ tài nguyên toàn cục hoặc cung cấp namespace riêng cho mỗi test.
+If tests run in parallel, consider disabling parallelism for scenarios sharing global resources or provide a dedicated namespace per test.
 
-## 14. Những sai lầm cần tránh
+## 14. Mistakes to avoid
 
-- Dùng `Thread.sleep` để đoán listener đã chạy xong.
-- Chỉ chờ event được publish trong khi mục tiêu là kết quả của listener.
-- Chờ không có timeout khiến test suite treo vô hạn.
-- Bọc test trong transaction chưa commit khi kiểm tra listener `AFTER_COMMIT`.
-- Dùng ID cố định làm các test song song đọc nhầm dữ liệu của nhau.
-- Chờ tổng số event thay vì event có ID/correlation ID của scenario.
-- Coi publication completed là consumer bên ngoài đã hoàn tất.
-- Retry test bằng cách gọi listener trực tiếp rồi kết luận event pipeline đã được kiểm chứng.
-- Tăng timeout để che lỗi trigger, transaction hoặc dependency.
+- Using `Thread.sleep` to guess that a listener finished.
+- Waiting only for event publication when the test goal is the listener's outcome.
+- Waiting without a timeout, causing the test suite to hang indefinitely.
+- Wrapping the test in an uncommitted transaction when testing `AFTER_COMMIT` listeners.
+- Using hardcoded IDs that cause parallel tests to read each other's data.
+- Waiting for a total event count instead of events matching the scenario's ID/correlation ID.
+- Treating a completed publication as proof that an external consumer finished.
+- Testing retries by calling the listener directly and concluding the event pipeline is verified.
+- Increasing timeouts to hide trigger, transaction, or dependency bugs.
 
-## Kết luận
+## Conclusion
 
-Scenario test cho xử lý bất đồng bộ cần kích hoạt use case, chờ một condition quan sát được và giới hạn thời gian chờ. Dùng Scenario API của Spring Modulith để chờ event, Awaitility để chờ trạng thái projection hoặc database, và latch khi cần tín hiệu đồng bộ một lần. Kiểm tra transaction đã commit, gắn condition với event ID/correlation ID, cô lập dữ liệu và phân biệt publication, listener, broker với consumer. Cách chờ có chủ đích giúp test ổn định, nhanh và chỉ ra chính xác chặng xử lý chưa hoàn tất.
+Scenario tests for asynchronous processing must trigger the use case, wait for an observable condition, and bound the wait duration. Use Spring Modulith's Scenario API to wait for events, Awaitility to wait for projection or database state, and a latch when a one-time synchronization signal is needed. Verify that transactions commit, tie wait conditions to event ID/correlation ID, isolate data, and distinguish publication, listener, broker, and consumer responsibilities. Intentional waiting keeps tests stable, fast, and precise in pinpointing which processing stage failed to complete.

@@ -1,38 +1,38 @@
-# Ánh xạ khóa đơn thành thuộc tính Spring
+# Mapping Single Keys to Spring Properties
 
-Trong chương **ConfigMap** của module **SPRING_CLOUD_KUBERNETES**, cách khai báo trực tiếp từng khóa cấu hình là điểm bắt đầu đơn giản để tích hợp ứng dụng Spring với Kubernetes. Ví dụ, một khóa `catalog.client.timeout` trong ConfigMap có thể trở thành giá trị mà Spring đọc qua `Environment`, inject qua `@Value` hoặc bind vào một đối tượng `@ConfigurationProperties`.
+In the **ConfigMap** chapter of the **SPRING_CLOUD_KUBERNETES** module, directly declaring individual configuration keys is a simple starting point for integrating a Spring application with Kubernetes. For example, a `catalog.client.timeout` key in a ConfigMap can become a value that Spring reads via `Environment`, injects with `@Value`, or binds into a `@ConfigurationProperties` object.
 
-Bài này hướng dẫn đường đi đó bằng cấu hình không nhạy cảm của một dịch vụ danh mục sản phẩm. Kiến thức áp dụng được khi cấu hình thành phần nghiệp vụ cũng như các tính năng DiscoveryClient, Spring Cloud LoadBalancer hay theo dõi sức khỏe Pod; mỗi tính năng vẫn cần dependency và điều kiện kích hoạt tương ứng.
+This lesson walks through that path using non-sensitive configuration of a product catalog service. The knowledge applies to configuring business components as well as features like DiscoveryClient, Spring Cloud LoadBalancer, or Pod health monitoring; each feature still requires its corresponding dependencies and activation conditions.
 
-## 1. Một khóa trong ConfigMap đi vào Spring như thế nào?
+## 1. How does a key in a ConfigMap enter Spring?
 
-Giả sử có dữ liệu:
+Suppose we have the following data:
 
 ```yaml
 data:
   catalog.client.timeout: "1500ms"
 ```
 
-Với cách đọc qua Kubernetes API của Spring Cloud Kubernetes, đường đi cần có là:
+With Spring Cloud Kubernetes reading via the Kubernetes API, the required flow is:
 
 ```mermaid
 flowchart LR
-    A["ConfigMap.data<br/>catalog.client.timeout = 1500ms"] --> B["Spring Cloud Kubernetes đọc resource"]
+    A["ConfigMap.data<br/>catalog.client.timeout = 1500ms"] --> B["Spring Cloud Kubernetes reads resource"]
     B --> C["PropertySource"]
     C --> D["Environment"]
-    D --> E["Đọc chuỗi hoặc bind sang Duration"]
-    E --> F["Bean sử dụng timeout"]
+    D --> E["Read as string or bind to Duration"]
+    E --> F["Bean uses timeout"]
 ```
 
-Trong cách ánh xạ trực tiếp đang xét, khóa được cung cấp cho Spring là `catalog.client.timeout`. Nó không trở thành `data.catalog.client.timeout` và không tự mang tên ConfigMap ở phía trước.
+In this direct mapping approach, the key exposed to Spring is `catalog.client.timeout`. It does not become `data.catalog.client.timeout`, nor does it automatically get prefixed with the ConfigMap name.
 
-Kubernetes lưu dữ liệu; Spring Cloud Kubernetes đưa dữ liệu vào nguồn cấu hình; Spring thực hiện phân giải và chuyển kiểu. Chỉ tạo ConfigMap trong cluster chưa đủ để ứng dụng nhìn thấy thuộc tính. Cần một đường nạp đã được cấu hình.
+Kubernetes stores the data; Spring Cloud Kubernetes exposes the data to a property source; Spring performs resolution and type conversion. Merely creating a ConfigMap in the cluster is not enough for the application to see the properties. A configured loading path is required.
 
-Spring Cloud Kubernetes hỗ trợ các thuộc tính riêng lẻ bên cạnh nội dung file YAML/properties nhúng. Bài này sử dụng dạng thuộc tính riêng lẻ, như được trình bày trong [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+Spring Cloud Kubernetes supports individual properties alongside embedded YAML/properties file contents. This lesson uses the individual properties form, as presented in [Using a ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-## 2. Khai báo ConfigMap bằng các khóa phẳng
+## 2. Declaring a ConfigMap with flat keys
 
-Ví dụ đầy đủ cho dữ liệu cấu hình:
+A complete example for configuration data:
 
 ```yaml
 apiVersion: v1
@@ -41,28 +41,28 @@ metadata:
   name: catalog-settings
   namespace: learning
 data:
-  catalog.banner: "Danh mục sản phẩm"
+  catalog.banner: "Product catalog"
   catalog.client.base-url: "https://inventory.example.invalid"
   catalog.client.timeout: "1500ms"
   catalog.client.max-attempts: "3"
   catalog.client.retry-enabled: "false"
 ```
 
-Có ba loại tên khác nhau:
+There are three different kinds of names:
 
-| Thành phần | Giá trị trong ví dụ | Vai trò |
+| Component | Value in example | Role |
 | --- | --- | --- |
-| Tên ConfigMap | `catalog-settings` | Chọn resource cần đọc |
-| Namespace | `learning` | Xác định phạm vi chứa resource |
-| Khóa thuộc tính | `catalog.client.timeout` | Tên mà ứng dụng dùng để tìm cấu hình |
+| ConfigMap name | `catalog-settings` | Selects the resource to read |
+| Namespace | `learning` | Defines the scope containing the resource |
+| Property key | `catalog.client.timeout` | Name the application uses to look up the setting |
 
-`metadata.name` không phải prefix nghiệp vụ. Khi không bật cơ chế thêm prefix của nguồn, ứng dụng tìm `catalog.client.timeout`, không tìm `catalog-settings.catalog.client.timeout`.
+`metadata.name` is not a business prefix. Without enabling the source name prefix mechanism, the application looks up `catalog.client.timeout`, not `catalog-settings.catalog.client.timeout`.
 
-### Giá trị trong data là chuỗi
+### Values in data are strings
 
-Trường `data` của ConfigMap chứa chuỗi UTF-8. Khóa chấp nhận ký tự chữ/số, dấu chấm, dấu gạch nối và dấu gạch dưới; vì thế các tên như `catalog.client.max-attempts` phù hợp. Xem [cấu trúc ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/).
+The `data` field of a ConfigMap holds UTF-8 strings. Keys accept alphanumeric characters, dots, hyphens, and underscores; therefore, names like `catalog.client.max-attempts` are valid. See [Kubernetes ConfigMap structure](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Nên đặt giá trị vô hướng trong dấu nháy để thể hiện rõ kiểu chuỗi:
+Scalar values should be quoted to explicitly express the string type:
 
 ```yaml
 data:
@@ -70,39 +70,39 @@ data:
   catalog.client.retry-enabled: "false"
 ```
 
-Sau khi YAML được đọc, hai giá trị là các chuỗi `3` và `false`, không bao gồm dấu nháy. Spring mới chuyển chúng sang số và boolean ở bước sử dụng hoặc binding.
+After YAML is parsed, the two values are the strings `3` and `false`, without the quotes. Spring converts them to a number and a boolean at the usage or binding step.
 
-Cách khai báo sau dễ sai kiểu ở mức manifest:
+The following declaration is prone to manifest-level type errors:
 
 ```yaml
-# Không dùng dạng này cho data của ConfigMap.
+# Do not use this form for ConfigMap data.
 data:
   catalog.client.max-attempts: 3
   catalog.client.retry-enabled: false
 ```
 
-YAML có thể diễn giải chúng là số và boolean, trong khi API yêu cầu giá trị chuỗi. Tránh phụ thuộc vào một công cụ trung gian tự sửa kiểu.
+YAML can interpret these as a number and a boolean, whereas the API requires string values. Avoid relying on an intermediate tool to automatically fix types.
 
-### Khóa phẳng không phải object YAML lồng nhau
+### Flat keys are not nested YAML objects
 
-Cấu trúc sau không hợp lệ cho `data` vì giá trị `catalog` là một object:
+The following structure is invalid for `data` because the value of `catalog` is an object:
 
 ```yaml
-# Không hợp lệ: data yêu cầu các giá trị chuỗi.
+# Invalid: data requires string values.
 data:
   catalog:
     client:
       timeout: "1500ms"
 ```
 
-Để tiếp tục sử dụng khóa đơn, hãy đặt đầy đủ tên thuộc tính:
+To continue using single keys, specify the full property name:
 
 ```yaml
 data:
   catalog.client.timeout: "1500ms"
 ```
 
-Nếu chọn lưu cả tài liệu YAML nhúng, đó là một cách biểu diễn khác. Không chỉ chuyển object thành chuỗi nhiều dòng rồi kỳ vọng mọi khóa con đều tự trở thành thuộc tính Spring:
+If you choose to store an embedded YAML document instead, that is a different representation. Do not simply turn an object into a multiline string and expect all child keys to automatically become Spring properties:
 
 ```yaml
 data:
@@ -110,31 +110,31 @@ data:
     timeout: 1500ms
 ```
 
-Trong dạng khóa thường này, `catalog.client` có giá trị là một chuỗi nhiều dòng. Nó không tương đương với khóa `catalog.client.timeout`.
+In this plain key form, `catalog.client` has a multiline string value. It is not equivalent to the `catalog.client.timeout` key.
 
-## 3. Xác định hợp đồng ánh xạ trước khi viết Java
+## 3. Define the mapping contract before writing Java
 
-Với ConfigMap mẫu, hợp đồng mong muốn là:
+With the sample ConfigMap, the desired contract is:
 
-| Khóa trong ConfigMap.data | Chuỗi đầu vào | Trường Java đích | Kiểu mong muốn |
+| Key in ConfigMap.data | Input string | Target Java field | Expected type |
 | --- | --- | --- | --- |
-| `catalog.banner` | `Danh mục sản phẩm` | Tham số banner | `String` |
+| `catalog.banner` | `Product catalog` | Banner parameter | `String` |
 | `catalog.client.base-url` | `https://inventory.example.invalid` | `baseUrl` | `URI` |
 | `catalog.client.timeout` | `1500ms` | `timeout` | `Duration` |
 | `catalog.client.max-attempts` | `3` | `maxAttempts` | `Integer` |
 | `catalog.client.retry-enabled` | `false` | `retryEnabled` | `Boolean` |
 
-Đây là hợp đồng do ứng dụng quy định. Kubernetes không biết `1500ms` là thời lượng hoặc `max-attempts` phải lớn hơn hay bằng một.
+This is a contract defined by the application. Kubernetes does not know that `1500ms` is a duration or that `max-attempts` must be greater than or equal to one.
 
-Việc dùng dấu chấm giúp nhóm cấu hình theo ngữ nghĩa; dùng kebab-case cho từng phần nhiều từ giúp thống nhất cách đặt tên. Prefix `catalog.client` phân biệt nhóm này với cấu hình của client khác.
+Using dots helps group configurations semantically; using kebab-case for multi-word segments keeps naming consistent. The `catalog.client` prefix distinguishes this group from another client's configuration.
 
-Không đổi tên thuộc tính chỉ để giống tên resource. Một ConfigMap có thể chứa nhiều nhóm khóa, và tên resource có thể thay đổi giữa các môi trường mà hợp đồng thuộc tính của mã Java vẫn giữ nguyên.
+Do not rename properties just to match the resource name. A single ConfigMap can hold multiple key groups, and the resource name can change across environments while the Java code's property contract remains unchanged.
 
-## 4. Cấu hình để Spring đọc đúng ConfigMap
+## 4. Configuring Spring to read the right ConfigMap
 
-Ví dụ sử dụng cơ chế Config Data của Spring Boot và Spring Cloud Kubernetes Config. Ứng dụng cần starter phù hợp với Kubernetes client đã chọn, chẳng hạn `spring-cloud-starter-kubernetes-fabric8-config` khi dùng Fabric8. Chọn bộ phiên bản Spring Boot và Spring Cloud tương thích trong dự án.
+This example uses Spring Boot's Config Data mechanism and Spring Cloud Kubernetes Config. The application needs the starter matching the chosen Kubernetes client, such as `spring-cloud-starter-kubernetes-fabric8-config` when using Fabric8. Choose compatible Spring Boot and Spring Cloud versions in your project.
 
-Cấu hình khởi động trong `application.yaml` của ứng dụng:
+Startup configuration in the application's `application.yaml`:
 
 ```yaml
 spring:
@@ -155,23 +155,23 @@ spring:
         enabled: false
 ```
 
-Ở đây:
+Here:
 
-- `spring.application.name` định danh ứng dụng.
-- `config.name` chọn ConfigMap `catalog-settings`, dù tên này khác tên ứng dụng.
-- `config.namespace` chỉ rõ namespace của ConfigMap.
-- `use-name-as-prefix: false` thể hiện cách ánh xạ trực tiếp đang sử dụng.
-- Ví dụ chỉ thực hành đọc ConfigMap; Secret và discovery được tắt.
+- `spring.application.name` identifies the application.
+- `config.name` selects the `catalog-settings` ConfigMap, even though this name differs from the application name.
+- `config.namespace` specifies the ConfigMap's namespace.
+- `use-name-as-prefix: false` reflects the direct mapping approach in use.
+- The example only practices reading a ConfigMap; Secrets and discovery are disabled.
 
-`spring.config.import: "kubernetes:"` cần được khai báo để dùng đường nạp này; chuỗi có dấu hai chấm nên được đặt trong dấu nháy khi viết YAML. Không đồng thời dùng legacy bootstrap để nạp cùng các Kubernetes properties. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+`spring.config.import: "kubernetes:"` must be declared to use this loading path; a string containing a colon should be quoted in YAML. Do not simultaneously use legacy bootstrap to load the same Kubernetes properties. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Những lựa chọn để tìm resource phải có sẵn trước lúc đọc ConfigMap. Không đặt duy nhất `config.name` hoặc namespace cần tìm bên trong chính resource chưa được xác định.
+Options used to locate the resource must be available before reading the ConfigMap. Do not place `config.name` or the target namespace exclusively inside the yet-to-be-located resource itself.
 
-Ví dụ giả định không có cấu hình sources hay prefix khác ghi đè các lựa chọn trên. Khi tích hợp vào ứng dụng hiện có, cần xem các giá trị khởi động thực sự được cung cấp cho tiến trình.
+This example assumes no other sources or prefix configuration overrides the options above. When integrating into an existing application, check the actual startup values supplied to the process.
 
-## 5. Cấp quyền đọc cho ServiceAccount
+## 5. Granting read permissions to the ServiceAccount
 
-Đọc qua API cần quyền của ServiceAccount mà Pod sử dụng. Ví dụ sau dành cho namespace `learning` đã tồn tại:
+Reading via the API requires permissions on the ServiceAccount used by the Pod. The following example targets an existing `learning` namespace:
 
 ```yaml
 apiVersion: v1
@@ -205,7 +205,7 @@ roleRef:
   name: catalog-config-reader
 ```
 
-Gắn ServiceAccount vào Pod template của Deployment:
+Attach the ServiceAccount to the Deployment's Pod template:
 
 ```yaml
 spec:
@@ -214,29 +214,29 @@ spec:
       serviceAccountName: catalog-reader
 ```
 
-Đoạn Pod template trên là phần bổ sung cho Deployment hiện có, không phải một Deployment hoàn chỉnh.
+The Pod template snippet above is an addition to an existing Deployment, not a complete Deployment.
 
-Role cho phép `get` và `list` ConfigMap trong namespace vì cơ chế đọc của client có thể cần liệt kê resource trước khi chọn nguồn. Đây không phải quyền chỉ đọc riêng `catalog-settings`: `list` có phạm vi các ConfigMap trong namespace.
+The Role allows `get` and `list` on ConfigMaps in the namespace because the client's reading mechanism may need to list resources before selecting a source. This is not permission to read only `catalog-settings`: `list` applies across ConfigMaps in the namespace.
 
-Bài không cấu hình theo dõi sự kiện nên không thêm `watch`. Nếu bật cơ chế theo dõi sau này, phải xác định lại quyền cần thiết. Không cấp quyền Secret hoặc quyền ghi ConfigMap chỉ để thực hiện ví dụ đọc cấu hình này.
+This lesson does not configure event watching, so `watch` is not added. If you enable watching later, you must re-evaluate the required permissions. Do not grant Secret permissions or ConfigMap write permissions just to run this configuration-reading example.
 
-Vai trò của Role và RoleBinding được mô tả trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+The roles of Role and RoleBinding are described in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-## 6. Đọc và bind các thuộc tính trong ứng dụng
+## 6. Reading and binding properties in the application
 
-Có thể chọn cách tiêu thụ theo nhu cầu:
+You can choose the consumption method based on your needs:
 
-| Cách đọc | Phù hợp khi |
+| Reading method | Suitable when |
 | --- | --- |
-| `Environment.getProperty(...)` | Cần tra cứu trực tiếp hoặc điều tra một khóa |
-| `@Value` | Inject một vài giá trị riêng lẻ |
-| `@ConfigurationProperties` | Nhóm nhiều thuộc tính có kiểu và validation |
+| `Environment.getProperty(...)` | Direct lookup or inspecting a single key is needed |
+| `@Value` | Injecting a few individual values |
+| `@ConfigurationProperties` | Grouping multiple typed and validated properties |
 
-Đọc được thuộc tính không tự làm một HTTP client sử dụng nó. Mã tạo client vẫn phải nhận các giá trị cấu hình và áp dụng chúng vào builder hoặc constructor tương ứng.
+Reading a property does not automatically make an HTTP client use it. The client creation code still needs to accept the configuration values and apply them to the corresponding builder or constructor.
 
-### Ví dụ Java tự chứa
+### Self-contained Java example
 
-Mẫu dưới dùng Java 17 trở lên, Spring Boot với Jakarta Validation, dependency validation và Kubernetes Config tương thích. Đặt lớp vào dự án ứng dụng demo đã có cấu hình khởi động ở trên:
+The sample below uses Java 17 or higher, Spring Boot with Jakarta Validation, validation dependencies, and a compatible Kubernetes Config dependency. Place this class into the demo application project that already has the startup configuration above:
 
 ```java
 package example.catalog;
@@ -298,9 +298,9 @@ public class CatalogApplication {
 }
 ```
 
-`@EnableConfigurationProperties` đăng ký record cấu hình để Spring Boot bind dữ liệu. Chỉ tạo một record có các trường giống tên thuộc tính nhưng không đăng ký nó thì chưa đủ.
+`@EnableConfigurationProperties` registers the configuration record so Spring Boot binds data to it. Simply creating a record with fields matching property names without registering it is not enough.
 
-`@ConfigurationProperties(prefix = "catalog.client")` làm cho:
+`@ConfigurationProperties(prefix = "catalog.client")` maps:
 
 ```text
 catalog.client.base-url      -> baseUrl
@@ -309,12 +309,12 @@ catalog.client.max-attempts  -> maxAttempts
 catalog.client.retry-enabled -> retryEnabled
 ```
 
-Đây là binding theo tên thuộc tính, không phụ thuộc vào thứ tự các dòng trong ConfigMap hoặc thứ tự khóa mà Kubernetes API trả về. Vai trò của prefix được giải thích trong [API ConfigurationProperties](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/context/properties/ConfigurationProperties.html).
+This is binding by property name, independent of line order in the ConfigMap or key order returned by the Kubernetes API. The role of the prefix is explained in the [ConfigurationProperties API](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/context/properties/ConfigurationProperties.html).
 
-Dự kiến khi không có nguồn nào khác ghi đè:
+Expected output when no other source overrides it:
 
 ```text
-banner = Danh mục sản phẩm
+banner = Product catalog
 environment timeout = 1500ms
 environment attempts = 3
 bound baseUrl = https://inventory.example.invalid
@@ -323,15 +323,15 @@ bound maxAttempts = 3
 bound retryEnabled = false
 ```
 
-Đây là kết quả dự kiến của ví dụ, không phải log của một lần chạy đã thực hiện.
+This is the expected output of the example, not a log from an executed run.
 
-`1500ms` và `PT1.5S` thể hiện cùng khoảng thời gian. Dòng đầu giữ chuỗi cấu hình; dòng sau in đối tượng `Duration` sau binding.
+`1500ms` and `PT1.5S` represent the same duration. The first line retains the configuration string; the later line prints the `Duration` object after binding.
 
-Địa chỉ thuộc miền `example.invalid` chỉ để minh họa. Chuyển thành `URI` không kiểm tra dịch vụ có tồn tại hay kết nối được.
+The address under the `example.invalid` domain is illustrative only. Converting to `URI` does not verify that the service exists or is reachable.
 
-### Đọc khóa đơn bằng @Value
+### Reading a single key with @Value
 
-Một thuộc tính riêng lẻ có thể được inject vào constructor:
+An individual property can be injected into a constructor:
 
 ```java
 public BannerService(@Value("${catalog.banner}") String banner) {
@@ -339,41 +339,41 @@ public BannerService(@Value("${catalog.banner}") String banner) {
 }
 ```
 
-Đoạn này là constructor minh họa bên trong một bean `BannerService` có trường `banner`. Nếu thuộc tính thực sự tùy chọn, placeholder có thể có mặc định:
+This snippet is an illustrative constructor inside a `BannerService` bean that has a `banner` field. If the property is genuinely optional, the placeholder can have a default:
 
 ```java
-@Value("${catalog.banner:Danh mục}")
+@Value("${catalog.banner:Catalog}")
 ```
 
-Không thêm mặc định cho mọi khóa chỉ để ứng dụng khởi động được, vì điều đó có thể che việc chưa đọc đúng ConfigMap. Cú pháp inject và giá trị mặc định được mô tả trong [Using @Value](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/value-annotations.html).
+Do not add defaults to every key just to make the application start, because that can mask failure to read the right ConfigMap. Injection syntax and default values are described in [Using @Value](https://docs.spring.io/spring-framework/reference/core/beans/annotation-config/value-annotations.html).
 
-## 7. Đặt tên đúng: ConfigMap key, Java field và biến môi trường
+## 7. Proper naming: ConfigMap key, Java field, and environment variable
 
-Với dữ liệu khóa đơn, nên lưu tên thuộc tính dạng chữ thường, dùng dấu chấm phân nhóm và dấu gạch nối giữa các từ:
+For single-key data, store property names in lowercase, using dots to group segments and hyphens between words:
 
 ```text
 catalog.client.max-attempts
 ```
 
-Khi bind sang Java, `max-attempts` tương ứng với `maxAttempts`. Khi dùng placeholder, cũng nên tham chiếu tên canonical:
+When binding to Java, `max-attempts` corresponds to `maxAttempts`. When using a placeholder, also reference the canonical name:
 
 ```java
 @Value("${catalog.client.max-attempts}")
 ```
 
-Biến môi trường là một đường cung cấp khác. Theo quy tắc đặt tên của Spring Boot, khi chuyển tên canonical sang biến môi trường, thay dấu chấm bằng gạch dưới, bỏ dấu gạch nối và chuyển thành chữ hoa:
+Environment variables are a different provisioning path. Under Spring Boot's naming rules, when converting a canonical name to an environment variable, replace dots with underscores, remove hyphens, and convert to uppercase:
 
-| Tên thuộc tính canonical | Tên biến môi trường tương ứng |
+| Canonical property name | Corresponding environment variable name |
 | --- | --- |
 | `catalog.client.timeout` | `CATALOG_CLIENT_TIMEOUT` |
 | `catalog.client.base-url` | `CATALOG_CLIENT_BASEURL` |
 | `catalog.client.max-attempts` | `CATALOG_CLIENT_MAXATTEMPTS` |
 
-Quy tắc binding tùy loại nguồn được trình bày trong [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Source-specific binding rules are covered in [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Đừng đổi tất cả khóa trong ConfigMap API thành dạng `CATALOG_CLIENT_TIMEOUT` chỉ vì từng dùng dạng đó trong `env`. Nguồn Kubernetes đọc trực tiếp và nguồn môi trường không phải cùng một cách đưa dữ liệu vào Spring.
+Do not convert all keys in the ConfigMap API to `CATALOG_CLIENT_TIMEOUT` format just because you used that format in `env`. Direct Kubernetes API reading and environment variables are not the same way of feeding data into Spring.
 
-Nếu muốn đưa một khóa ConfigMap vào biến môi trường, có thể ánh xạ tên tường minh trong container:
+If you want to expose a ConfigMap key as an environment variable, you can map the name explicitly in the container:
 
 ```yaml
 env:
@@ -384,61 +384,61 @@ env:
         key: catalog.client.timeout
 ```
 
-Ở đây, Kubernetes lấy giá trị của khóa `catalog.client.timeout` và tạo biến môi trường `CATALOG_CLIENT_TIMEOUT`. Không phải Spring Cloud Kubernetes tự đổi tên khóa trong ConfigMap.
+Here, Kubernetes takes the value of the `catalog.client.timeout` key and creates the `CATALOG_CLIENT_TIMEOUT` environment variable. Spring Cloud Kubernetes is not automatically renaming keys inside the ConfigMap.
 
-Với ứng dụng đang đọc ConfigMap qua `kubernetes:`, tránh đồng thời đưa cùng khóa vào môi trường nếu không có chủ đích rõ ràng. Hai đường này có thứ tự ưu tiên và đặc tính cập nhật khác nhau.
+For an application reading a ConfigMap via `kubernetes:`, avoid simultaneously injecting the same key into the environment without a clear intention. Those two paths have different precedence and update characteristics.
 
-## 8. Chuyển kiểu và validation là hai bước riêng
+## 8. Type conversion and validation are two separate steps
 
-Xét các thay đổi độc lập đối với ví dụ:
+Consider independent changes to the example:
 
-| Giá trị ConfigMap | Điều xảy ra với hợp đồng Java mẫu |
+| ConfigMap value | What happens to the sample Java contract |
 | --- | --- |
-| `catalog.client.max-attempts: "3"` | Bind thành `Integer` có giá trị 3 |
-| `catalog.client.max-attempts: "abc"` | Không chuyển được sang `Integer` |
-| `catalog.client.max-attempts: "0"` | Chuyển kiểu được nhưng vi phạm `@Min(1)` |
-| `catalog.client.timeout: "fast"` | Không phải định dạng thời lượng mà ví dụ mong đợi |
-| Bỏ `catalog.client.retry-enabled` khỏi mọi nguồn | Thiếu giá trị cho trường có `@NotNull` |
+| `catalog.client.max-attempts: "3"` | Binds to `Integer` with value 3 |
+| `catalog.client.max-attempts: "abc"` | Cannot be converted to `Integer` |
+| `catalog.client.max-attempts: "0"` | Converts cleanly but violates `@Min(1)` |
+| `catalog.client.timeout: "fast"` | Not the duration format expected by the example |
+| Removing `catalog.client.retry-enabled` from all sources | Missing value for field annotated with `@NotNull` |
 
-Các constraint trong mẫu cần dependency validation, chẳng hạn `spring-boot-starter-validation`. Chỉ import annotation mà không có hạ tầng validation phù hợp không tạo được đầy đủ hành vi kiểm tra mong muốn.
+The constraints in the sample require a validation dependency, such as `spring-boot-starter-validation`. Importing annotations alone without appropriate validation infrastructure will not produce the full expected checking behavior.
 
-Dùng `Integer` và `Boolean` thay cho kiểu nguyên thủy ở đây để biểu diễn được trạng thái thiếu bằng `null`; `@NotNull` giúp yêu cầu cung cấp giá trị. Nếu dùng `boolean` có giá trị mặc định `false`, có thể khó nhận ra khóa đã bị bỏ sót.
+Using `Integer` and `Boolean` instead of primitives here allows representing the missing state with `null`; `@NotNull` helps enforce providing a value. Using a `boolean` with a default value of `false` can make it hard to notice that a key was omitted.
 
-`@NotNull` chỉ kiểm tra hiện diện. Nó không yêu cầu timeout dương và không bảo đảm URI dùng HTTPS. Những ràng buộc nghiệp vụ đó cần được bổ sung riêng nếu ứng dụng yêu cầu.
+`@NotNull` only checks presence. It does not require a positive timeout and does not ensure the URI uses HTTPS. Those business constraints must be added separately if the application requires them.
 
-### Không có khóa khác với chuỗi rỗng
+### A missing key differs from an empty string
 
-Hai cấu hình dưới có ý nghĩa khác nhau:
+The two configurations below have different meanings:
 
 ```yaml
-# Không khai báo catalog.banner.
+# catalog.banner is not declared.
 data:
   catalog.client.timeout: "1500ms"
 ```
 
 ```yaml
-# Có khai báo catalog.banner, giá trị là chuỗi rỗng.
+# catalog.banner is declared, value is an empty string.
 data:
   catalog.banner: ""
   catalog.client.timeout: "1500ms"
 ```
 
-Với thuộc tính chuỗi, đừng giả định giá trị mặc định cho khóa thiếu cũng tự thay thế chuỗi rỗng. Nếu banner bắt buộc phải có nội dung, cần kiểm tra điều kiện đó rõ ràng, ví dụ đưa nó vào nhóm cấu hình được validation với `@NotBlank`.
+For string properties, do not assume a default value for a missing key also automatically replaces an empty string. If the banner must have content, check that condition explicitly, for instance by placing it in a configuration group validated with `@NotBlank`.
 
-Các giá trị `"null"`, `"false"` và `"0"` cũng không đồng nghĩa với việc xóa khóa. Chúng là dữ liệu đầu vào và sẽ được xử lý theo kiểu đích.
+Values `"null"`, `"false"`, and `"0"` are also not equivalent to deleting a key. They are input data and will be processed according to the target type.
 
-## 9. Khóa đã ánh xạ nhưng giá trị vẫn không như mong đợi
+## 9. The key is mapped yet the value is still unexpected
 
-Ánh xạ đúng tên không bảo đảm ConfigMap là nguồn thắng cuối cùng. Với Config Data, biến môi trường, JVM system properties và tham số ứng dụng có thể ưu tiên cao hơn cấu hình import. Đây là quy tắc được nêu trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Mapping the exact name does not guarantee the ConfigMap is the final winning source. With Config Data, environment variables, JVM system properties, and application arguments can take higher precedence than imported configuration. This is the rule stated in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Ví dụ ConfigMap vẫn đặt:
+For example, the ConfigMap still sets:
 
 ```yaml
 data:
   catalog.client.timeout: "1500ms"
 ```
 
-Nhưng container có:
+But the container has:
 
 ```yaml
 env:
@@ -446,100 +446,100 @@ env:
     value: "3s"
 ```
 
-Khi giữ cơ chế ưu tiên mặc định và không có nguồn cao hơn nữa, ứng dụng có thể nhận `3s`. Trường `timeout` bind thành `PT3S`; đây là ghi đè nguồn, không phải lỗi đổi đơn vị.
+When keeping the default precedence mechanism and with no higher-priority source present, the application can receive `3s`. The `timeout` field binds to `PT3S`; this is a source override, not a unit conversion bug.
 
-Một lỗi khác là gõ nhầm khóa:
+Another mistake is a typo in the key:
 
 ```yaml
 data:
   catalog.client.max-attemps: "3"
 ```
 
-Khóa này thiếu chữ `t` trong `attempts`, nên không đáp ứng hợp đồng `maxAttempts`. Nếu một nguồn khác đã cung cấp đúng khóa, ứng dụng vẫn có thể chạy và che mất lỗi chính tả. Nếu không có nguồn bổ sung, constraint bắt buộc trong mẫu giúp phát hiện thiếu giá trị.
+This key is missing the letter `t` in `attempts`, so it does not satisfy the `maxAttempts` contract. If another source already supplies the correct key, the application can still run and hide the typo. Without a fallback source, the mandatory constraints in the sample help detect the missing value.
 
-Kubernetes kiểm tra cấu trúc resource, không kiểm tra khóa có đúng tên mà mã Java mong đợi. Cần phân biệt “manifest hợp lệ” với “hợp đồng cấu hình được đáp ứng”.
+Kubernetes validates resource structure, not whether keys match the exact names expected by Java code. Distinguish between a "valid manifest" and a "satisfied configuration contract".
 
-## 10. Giới hạn của cách khai báo từng khóa
+## 10. Limitations of declaring individual keys
 
-Khóa đơn phù hợp với số lượng vừa phải các giá trị vô hướng, cần dễ tìm kiếm và thay đổi độc lập. Có một số giới hạn cần biết:
+Single keys suit a moderate number of scalar values that need to be easy to search and change independently. There are some limitations to know:
 
-- Không dùng object hoặc array làm giá trị trực tiếp trong `data`.
-- Không phải mọi tên thuộc tính Spring biểu diễn được bằng khóa ConfigMap. Chẳng hạn dấu ngoặc trong `catalog.endpoints[0]` không thuộc bộ ký tự cho phép của khóa.
-- Đặt khóa không hợp lệ trong dấu nháy YAML không làm nó hợp lệ với Kubernetes API.
-- Khóa chỉ gồm từ chung như `timeout` dễ xung đột khi một ứng dụng đọc nhiều nhóm cấu hình.
-- Tên như `application.yaml` có thể được loader xử lý như nội dung file cấu hình; không nên dùng chúng làm tên khóa nghiệp vụ thông thường.
+- Do not use objects or arrays as direct values in `data`.
+- Not every Spring property name can be represented as a ConfigMap key. For instance, brackets in `catalog.endpoints[0]` are not in the allowed key character set.
+- Wrapping an invalid key in YAML quotes does not make it valid for the Kubernetes API.
+- Generic single-word keys like `timeout` easily collide when an application reads multiple configuration groups.
+- Names like `application.yaml` can be processed by the loader as configuration file content; do not use them as ordinary business key names.
 
-Giới hạn tên khóa được định nghĩa ở [ConfigMap API](https://kubernetes.io/docs/reference/kubernetes-api/core/config-map-v1/). Khi cần cấu trúc phức tạp, hãy chọn cách lưu tài liệu cấu hình nhúng hoặc cách cung cấp khác phù hợp; không ép cấu trúc đó thành các khóa Kubernetes không hợp lệ.
+Key naming restrictions are defined in the [ConfigMap API](https://kubernetes.io/docs/reference/kubernetes-api/core/config-map-v1/). When complex structures are needed, choose embedded configuration documents or another suitable provisioning method; do not force those structures into invalid Kubernetes keys.
 
-ConfigMap dành cho dữ liệu không nhạy cảm. Mật khẩu, token và khóa truy cập cần cách quản lý Secret cùng chính sách truy cập thích hợp, thay vì được đưa vào ví dụ ConfigMap này.
+ConfigMap is for non-sensitive data. Passwords, tokens, and access keys require Secret management along with appropriate access policies, rather than being placed in this ConfigMap example.
 
-## 11. Quan sát và chẩn đoán theo từng tầng
+## 11. Observing and diagnosing layer by layer
 
-Các lệnh dưới dành cho môi trường thực hành đã có resource tương ứng; tên file manifest là tên minh họa nếu người học lưu ví dụ thành file riêng.
+The commands below are for a practice environment with the corresponding resources already in place; manifest filenames are illustrative names if learners save examples into separate files.
 
-### Tầng 1: resource có đúng dữ liệu không?
+### Layer 1: does the resource have the right data?
 
-Kiểm tra cấu trúc với API server trước khi áp dụng:
+Validate structure with the API server before applying:
 
 ```bash
 kubectl apply --dry-run=server -f catalog-configmap.yaml
 ```
 
-Đọc lại resource đúng namespace:
+Read back the resource in the right namespace:
 
 ```bash
 kubectl -n learning get configmap catalog-settings -o yaml
 ```
 
-Để chỉ lấy một khóa có dấu chấm:
+To fetch only a single key containing dots:
 
 ```bash
 kubectl -n learning get configmap catalog-settings -o 'jsonpath={.data.catalog\.client\.timeout}'
 ```
 
-Trong JSONPath này, dấu chấm thuộc tên khóa được escape. Giá trị mong đợi với manifest ban đầu là `1500ms`.
+In this JSONPath, dots belonging to the key name are escaped. The expected value with the initial manifest is `1500ms`.
 
-### Tầng 2: Pod có đúng danh tính và quyền không?
+### Layer 2: does the Pod have the right identity and permissions?
 
-Xác nhận Pod sử dụng `catalog-reader` và RoleBinding trỏ đến đúng ServiceAccount, namespace. Nếu tài khoản thao tác được phép impersonate, có thể kiểm tra:
+Verify the Pod uses `catalog-reader` and the RoleBinding points to the right ServiceAccount and namespace. If the operating account is allowed to impersonate, you can check:
 
 ```bash
 kubectl auth can-i get configmaps -n learning --as=system:serviceaccount:learning:catalog-reader
 kubectl auth can-i list configmaps -n learning --as=system:serviceaccount:learning:catalog-reader
 ```
 
-Quyền của tài khoản đang chạy `kubectl` không chứng minh ứng dụng có quyền tương tự. Khi lệnh impersonation bị từ chối, cần phân biệt lỗi đó với quyền đọc của ServiceAccount.
+Permissions of the account running `kubectl` do not prove the application has the same permissions. When an impersonation command is denied, distinguish that error from the ServiceAccount's read permissions.
 
-### Tầng 3: Spring có nạp và phân giải được khóa không?
+### Layer 3: can Spring load and resolve the key?
 
-Dùng runner trong ví dụ để đọc đúng `catalog.client.timeout`. Nếu không có giá trị, kiểm tra dependency Config, import, tên resource, namespace và prefix trước khi đổi kiểu Java.
+Use the runner in the example to read `catalog.client.timeout` directly. If no value is found, check the Config dependency, import, resource name, namespace, and prefix before changing Java types.
 
-Nếu giá trị tồn tại nhưng khác mong đợi, kiểm tra biến môi trường, arguments và những nguồn cấu hình khác có cùng khóa. Chỉ log các thuộc tính đã xác định là không nhạy cảm.
+If the value exists but differs from expectations, check environment variables, arguments, and other property sources containing the same key. Only log properties confirmed to be non-sensitive.
 
-### Tầng 4: đối tượng sử dụng có nhận giá trị không?
+### Layer 4: does the consumer object receive the value?
 
-So sánh chuỗi từ `Environment` với giá trị đã bind. Nếu cả hai đúng mà hành vi client vẫn khác, xem chỗ tạo client có thực sự dùng `CatalogClientProperties` hay vẫn giữ hằng số trong mã.
+Compare the string from `Environment` with the bound value. If both are right yet client behavior still differs, check whether the client construction code actually uses `CatalogClientProperties` or still keeps hardcoded constants.
 
-Bảng định hướng nhanh:
+Quick triage table:
 
-| Dấu hiệu | Tầng nên kiểm tra trước |
+| Symptom | Layer to check first |
 | --- | --- |
-| API từ chối manifest vì sai kiểu | Cấu trúc `data` và cách quote giá trị |
-| Lỗi Forbidden khi nạp | ServiceAccount, Role và RoleBinding |
-| Không tìm thấy thuộc tính | Chọn nguồn, tên khóa, prefix và import |
-| Giá trị lấy được là `3s` thay vì `1500ms` | Nguồn ghi đè |
-| Lỗi chuyển `abc` sang số | Kiểu dữ liệu đầu vào |
-| Giá trị 0 bị từ chối | Validation của hợp đồng cấu hình |
-| Bean đúng nhưng client dùng timeout cũ | Cách tạo và vòng đời client |
+| API rejects manifest for wrong type | `data` structure and value quoting |
+| Forbidden error during loading | ServiceAccount, Role, and RoleBinding |
+| Property not found | Source selection, key name, prefix, and import |
+| Retrieved value is `3s` instead of `1500ms` | Overriding source |
+| Error converting `abc` to number | Input data type |
+| Value 0 rejected | Configuration contract validation |
+| Bean is right but client uses old timeout | Client construction and lifecycle |
 
-## 12. Thay đổi ConfigMap sau khi ứng dụng đã chạy
+## 12. Changing the ConfigMap after the application is running
 
-Bài này thiết lập hợp đồng ánh xạ và đọc cấu hình khi khởi động. Record được bind và runner được gọi ở giai đoạn khởi động; chúng không phải một cơ chế tự theo dõi mọi thay đổi trong cluster.
+This lesson establishes the mapping contract and reads configuration at startup. The record is bound and the runner is invoked during startup; they are not a mechanism that automatically watches every change in the cluster.
 
-Khi cập nhật ConfigMap, cần xác định ứng dụng sẽ nạp lại bằng cách nào: tạo Pod mới, cơ chế refresh được hỗ trợ hay Configuration Watcher đã cấu hình đầy đủ. Việc resource đã đổi không chứng minh rằng bean hoặc client đang chạy cũng đã cập nhật.
+When updating a ConfigMap, determine how the application will reload: creating new Pods, a supported refresh mechanism, or a fully configured Configuration Watcher. The fact that the resource changed does not prove that running beans or clients have updated.
 
-Configuration Watcher là một phần riêng của hệ thống, có yêu cầu về nhãn theo dõi, quyền truy cập và đường kích hoạt refresh. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher is a separate part of the system, with requirements for watch labels, access permissions, and refresh triggers. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Với một ứng dụng chỉ cần cấu hình ở lúc khởi động, hãy xác định rõ quy trình triển khai để phiên bản Pod mới nhận cấu hình. Khi cần thay đổi động, phải quan sát cả nguồn hiệu lực lẫn đối tượng sử dụng; một override từ biến môi trường vẫn có thể tiếp tục thắng sau khi ConfigMap thay đổi.
+For an application that only needs configuration at startup, clearly define the deployment process so new Pod versions pick up the configuration. When dynamic updates are needed, observe both the effective source and the consuming object; an environment variable override can still continue to win after the ConfigMap changes.
 
-Cách ánh xạ dễ kiểm soát bắt đầu từ một hợp đồng rõ ràng: **tên resource để tìm dữ liệu, tên khóa để Spring phân giải, kiểu Java để sử dụng và constraint để phát hiện dữ liệu không đáp ứng yêu cầu**.
+A controllable mapping approach starts with a clear contract: **a resource name to locate the data, a key name for Spring to resolve, a Java type to consume, and constraints to catch non-compliant data**.

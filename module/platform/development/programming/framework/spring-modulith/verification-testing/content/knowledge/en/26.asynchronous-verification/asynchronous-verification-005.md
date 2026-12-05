@@ -1,38 +1,38 @@
-# Xử lý eventual consistency trong assertion
+# Handling Eventual Consistency in Assertions
 
-> **Chương:** Async verification  
-> **Chương trình:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Trọng tâm:** Viết assertion đúng khi một module Spring Modulith đã commit dữ liệu nhưng module khác, read model hoặc hệ thống tích hợp **chưa kịp phản ánh thay đổi**. Bài học kết hợp `ApplicationModules`, `@ApplicationModuleTest`, event sau commit, JPA, integration test và quality gate CI.
+> **Chapter:** Async verification  
+> **Curriculum:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Focus:** Writing accurate assertions when one Spring Modulith module has committed data while another module, read model, or integrated system **has not yet reflected the change**. This lesson combines `ApplicationModules`, `@ApplicationModuleTest`, post-commit events, JPA, integration tests, and CI quality gates.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **eventual consistency** và phân biệt nó với lỗi mất dữ liệu, transaction chưa commit, hoặc cache đọc sai.
-2. Xác định **điểm quan sát** và **điều kiện hoàn thành** đúng cho một assertion bất đồng bộ, bao gồm entity ID, trạng thái và phiên bản.
-3. Viết `Awaitility.untilAsserted(...)` cho read model cuối cùng sẽ nhất quán, không dùng `Thread.sleep(...)` đoán thời gian.
-4. Phân biệt việc producer **publish event**, commit transaction và consumer **commit projection**.
-5. Thiết kế integration test cho luồng `orders → orderviews` bằng `@ApplicationModuleListener`, JPA và public query API.
-6. Phát hiện false positive do dữ liệu cũ, đọc nhầm ID, phiên bản thấp, assertion quá yếu, hoặc một transaction giữ snapshot cũ.
-7. Kiểm thử lỗi terminal, retry, duplicate và event đến sai thứ tự; nhận biết giới hạn của việc assert dữ liệu **không tồn tại**.
-8. Chọn phạm vi `@ApplicationModuleTest`, full integration, Testcontainers và HTTP E2E theo mệnh đề cần chứng minh.
-9. Đưa kiểm chứng eventual consistency và ranh giới dependency vào quality gate CI.
+1. Explain **eventual consistency** and distinguish it from lost data, uncommitted transactions, or stale-read caches.
+2. Identify the right **observation point** and **completion criterion** for an asynchronous assertion, including entity ID, state, and version.
+3. Write `Awaitility.untilAsserted(...)` for eventually consistent read models instead of guessing durations with `Thread.sleep(...)`.
+4. Distinguish producer **event publication**, transaction commit, and consumer **projection commit**.
+5. Design integration tests for an `orders → orderviews` flow using `@ApplicationModuleListener`, JPA, and a public query API.
+6. Detect false positives caused by stale data, wrong IDs, lower versions, overly weak assertions, or transactions holding stale snapshots.
+7. Test terminal failures, retries, duplicates, and out-of-order events; recognize the limits of asserting data **does not exist**.
+8. Choose `@ApplicationModuleTest`, full integration, Testcontainers, and HTTP E2E scopes according to the claim to prove.
+9. Integrate eventual consistency verification and dependency boundaries into CI quality gates.
 
-**Câu hỏi trọng tâm:** API đặt hàng trả về một `orderId` hợp lệ nhưng endpoint đọc đơn từ một read model khác module trả “chưa có dữ liệu” trong vài trăm mili giây. **Test nên báo lỗi ngay, đợi cố định, hay chờ một điều kiện có giới hạn?**
+**Central question:** The order API returns a valid `orderId`, yet the endpoint reading from another module's read model returns “not found” for a few hundred milliseconds. **Should the test fail immediately, sleep a fixed time, or await a bounded condition?**
 
-Câu trả lời phụ thuộc vào **hợp đồng nhất quán** của hệ thống. Nếu read model được thiết kế cập nhật cuối cùng (*eventually*), test phải cho phép độ trễ được chấp nhận nhưng không được chấp nhận kết quả sai vô thời hạn.
+The answer depends on the system's **consistency contract**. If the read model is designed to update eventually, the test must allow acceptable lag while rejecting incorrect outcomes indefinitely.
 
-## 2. Eventual consistency là gì trong một modular monolith?
+## 2. What Is Eventual Consistency in a Modular Monolith?
 
-Trong Spring Modulith, các application module chạy trong cùng ứng dụng nhưng có thể có **transaction boundary và thời điểm xử lý khác nhau**. Dù không có Kafka, việc xử lý event bất đồng bộ sau commit đã đủ tạo khoảng thời gian dữ liệu giữa các module chưa đồng nhất.
+In Spring Modulith, application modules run inside the same application yet can have **distinct transaction boundaries and execution timings**. Even without Kafka, asynchronous post-commit event handling creates a window where data across modules is temporarily out of sync.
 
-Ví dụ:
+Example:
 
-- `orders` là **nguồn sự thật** của đơn đặt hàng.
-- `orderviews` sở hữu **read model** phục vụ truy vấn nhanh.
-- `orders` publish `OrderPlaced` trong transaction tạo đơn.
-- `orderviews` dùng `@ApplicationModuleListener` xử lý sau commit và tạo projection trong transaction riêng.
-- Một lời gọi GET ngay sau POST có thể chưa tìm thấy projection dù order ở `orders` đã tồn tại.
+- `orders` is the **source of truth** for orders.
+- `orderviews` owns the **read model** optimized for fast queries.
+- `orders` publishes `OrderPlaced` inside the order creation transaction.
+- `orderviews` uses `@ApplicationModuleListener` to run after commit and build the projection in a separate transaction.
+- A GET right after POST may not yet find the projection even though the order in `orders` already exists.
 
 ~~~mermaid
 sequenceDiagram
@@ -44,93 +44,93 @@ sequenceDiagram
     participant DB2 as Projection DB
 
     C->>O: place(customerId)
-    O->>DB1: INSERT order trong T1
+    O->>DB1: INSERT order in T1
     O->>EV: publish OrderPlaced
     O->>DB1: COMMIT T1
     O-->>C: orderId
-    C->>V: find(orderId) lần 1
+    C->>V: find(orderId) attempt 1
     V-->>C: Optional.empty
-    Note over C,V: Đây có thể là độ trễ hợp lệ
-    EV-->>V: @ApplicationModuleListener sau commit
-    V->>DB2: UPSERT projection trong T2
+    Note over C,V: This may be valid lag
+    EV-->>V: @ApplicationModuleListener after commit
+    V->>DB2: UPSERT projection in T2
     V->>DB2: COMMIT T2
-    C->>V: find(orderId) lần 2
+    C->>V: find(orderId) attempt 2
     V-->>C: OrderView(sourceVersion=1, PLACED)
 ~~~
 
-**Điểm cốt lõi:** `Optional.empty()` ở lần đọc đầu **chưa chắc là lỗi** nếu contract tuyên bố read model cập nhật bất đồng bộ. Nhưng nếu hệ thống yêu cầu *read-your-writes* ngay lập tức, hành vi trên có thể là lỗi thiết kế hoặc bug.
+**Core point:** `Optional.empty()` on the first read **is not necessarily a bug** if the contract states the read model updates asynchronously. However, if the system promises immediate *read-your-writes*, that behavior could be a design flaw or a bug.
 
-### Hai loại nhất quán không nên trộn
+### Two Consistency Models Not to Conflate
 
-| Yêu cầu | Phép quan sát mong muốn | Test phù hợp |
+| Requirement | Expected observation | Appropriate test |
 | --- | --- | --- |
-| **Strong/transactional consistency** | Sau khi API đồng bộ trả thành công, đọc ngay từ nguồn authoritative phải thấy dữ liệu | Assert tức thời trong boundary đã cam kết |
-| **Eventual consistency** | Projection sẽ bắt kịp trạng thái nguồn trong một thời hạn hợp lý | Await điều kiện trên read model, có deadline |
-| **Session read-your-writes** | Một client cụ thể đọc được thay đổi của chính mình | Test session/token/routing theo contract |
-| **Monotonic reads** | Client không thấy version cũ hơn version đã thấy | Kiểm tra version/routing/cache |
-| **Causal ordering** | Projection không áp dụng event cũ đè event mới | Test version/out-of-order |
-| **Durable recovery** | Sau lỗi/restart, projection cuối cùng hội tụ | Persistent publication + recovery integration |
+| **Strong/transactional consistency** | Right after synchronous API success, reading from the authoritative source sees the data | Immediate assertion within committed boundary |
+| **Eventual consistency** | Projection catches up to source state within a reasonable deadline | Condition await on read model with deadline |
+| **Session read-your-writes** | A specific client reads its own writes | Test session/token/routing per contract |
+| **Monotonic reads** | Client never sees an older version than already observed | Verify version/routing/caching |
+| **Causal ordering** | Projection does not let an older event overwrite a newer event | Version/out-of-order tests |
+| **Durable recovery** | After failure/restart, projection eventually converges | Persistent publication + recovery integration |
 
-*Eventual consistency* không có nghĩa “mọi thứ rồi sẽ đúng” một cách vô điều kiện. Hệ thống cần event delivery phù hợp, consumer có khả năng hồi phục, logic idempotent và quan sát được trạng thái khi quá trình hội tụ thất bại.
+*Eventual consistency* does not mean “everything will unconditionally be fine eventually”. The system needs reliable event delivery, recoverable consumers, idempotent logic, and observable status when convergence fails.
 
-## 3. Phân biệt ba sự thật: source committed, event published, projection visible
+## 3. Distinguishing Three Facts: Source Committed, Event Published, Projection Visible
 
-Với một lệnh tạo order, có ít nhất ba assertion khác nhau:
+For one order creation command, there are at least three distinct assertions:
 
 ~~~text
 P — Published:
-    OrderPlaced(orderId, sourceVersion=1) đã được publish.
+    OrderPlaced(orderId, sourceVersion=1) was published.
 
 S — Source committed:
-    OrderEntity(orderId) đã commit trong orders.
+    OrderEntity(orderId) committed in orders.
 
 V — View visible:
     OrderView(orderId, sourceVersion=1, state=PLACED)
-    đã commit trong orderviews và đọc được.
+    committed in orderviews and is readable.
 ~~~
 
-| Mốc | Bằng chứng | Không được suy diễn |
+| Milestone | Evidence | Do not infer |
 | --- | --- | --- |
-| `publishEvent(...)` được gọi | Producer đã công bố event trong cơ chế hiện tại | Transaction T1 chắc chắn commit |
-| `PublishedEvents` chứa event | Test quan sát event producer phát | Listener consumer chạy thành công |
-| Order đọc được sau T1 | Dữ liệu nguồn đã commit | Projection đã đồng bộ |
-| Listener được gọi | Consumer bắt đầu xử lý | Transaction T2 đã commit |
-| Read model trả đúng ID, version, state | Projection có kết quả mong muốn | Event registry bền qua restart |
-| Registry publication completed | Listener xử lý xong theo semantics của registry | Mọi bước nghiệp vụ bên ngoài đã xong |
+| `publishEvent(...)` called | Producer emitted event in current mechanism | Transaction T1 definitely committed |
+| `PublishedEvents` contains event | Test observed producer-emitted event | Consumer listener succeeded |
+| Order readable after T1 | Source data committed | Projection already synchronized |
+| Listener invoked | Consumer began processing | Transaction T2 committed |
+| Read model returns matching ID, version, state | Projection holds desired result | Event registry survives restarts |
+| Registry publication completed | Listener finished per registry semantics | All external business steps finished |
 
-Một test chỉ kiểm tra **P** có thể xanh trong khi **V** thất bại. Điều đó không mâu thuẫn: chúng là **hai mệnh đề khác nhau**.
+A test verifying only **P** can pass while **V** fails. There is no contradiction: they are **two independent claims**.
 
-### Khi nào assertion được coi là thành công?
+### When Is an Assertion Considered Successful?
 
-Trong ví dụ, completion criterion là:
+In this example, the completion criterion is:
 
-> “Với `orderId` vừa tạo, public query API của `orderviews` trả một projection có **cùng ID**, **cùng customerId**, **sourceVersion = 1** và **state = PLACED** trong ngân sách chờ đã thỏa thuận.”
+> “For the newly created `orderId`, the public query API of `orderviews` returns a projection with the **same ID**, **same customerId**, **`sourceVersion = 1`**, and **`state = PLACED`** within the agreed wait budget.”
 
-Nó mạnh hơn “`findAll()` có ít nhất một row” hoặc “listener log thành công”, vì chứng minh đúng **request**, đúng **dữ liệu** và đúng **phiên bản**.
+This is stronger than “`findAll()` has at least one row” or “listener logged success”, because it proves the exact **request**, exact **data**, and exact **version**.
 
-## 4. Bẫy của assertion tức thời
+## 4. The Trap of Immediate Assertions
 
-Sai lầm thường gặp:
+Common mistake:
 
 ~~~java
 UUID orderId = orders.place("CUS-01");
 
-// Có thể chạy trước khi consumer T2 commit.
+// May run before consumer T2 commits.
 assertThat(orderViews.find(orderId)).isPresent();
 ~~~
 
-Nếu `orderviews` cập nhật bất đồng bộ, kết quả có thể:
+Because `orderviews` updates asynchronously, results can vary:
 
 ~~~text
-Run 1: projection đã commit trước khi assert -> PASS
-Run 2: listener chưa được schedule       -> FAIL
-Run 3: DB pool đang bận                  -> FAIL
-Run 4: context warm, thread pool rảnh    -> PASS
+Run 1: projection committed before assert -> PASS
+Run 2: listener not yet scheduled       -> FAIL
+Run 3: DB pool busy                     -> FAIL
+Run 4: warm context, idle thread pool   -> PASS
 ~~~
 
-**Đó là flaky test do assertion không phù hợp consistency contract.** Không nhất thiết business logic sai.
+**This is a flaky test caused by an assertion mismatched with the consistency contract.** Not necessarily broken business logic.
 
-### Sai lầm khác: thêm Thread.sleep
+### Another Mistake: Adding Thread.sleep
 
 ~~~java
 UUID orderId = orders.place("CUS-01");
@@ -138,18 +138,18 @@ Thread.sleep(2_000);
 assertThat(orderViews.find(orderId)).isPresent();
 ~~~
 
-- Consumer xử lý trong 20 ms → test vẫn lãng phí 2 giây.
-- Consumer xử lý trong 2.100 ms → test fail dù hợp đồng cho phép.
-- Consumer không bao giờ xử lý → test chỉ báo absence, ít diagnostic.
-- Consumer cập nhật **sai version** → assertion `isPresent()` vẫn xanh.
+- Consumer finishes in 20 ms → test still wastes 2 seconds.
+- Consumer finishes in 2,100 ms → test fails even when permitted by contract.
+- Consumer never runs → test only reports absence with poor diagnostics.
+- Consumer updates the **wrong version** → `isPresent()` still passes.
 
-**Giải pháp:** Chờ **kết quả phù hợp hợp đồng**, không chờ một khoảng thời gian cố định.
+**Solution:** Wait for **contract-compliant outcomes**, not a fixed duration.
 
-## 5. Mẫu assertion cơ bản với Awaitility
+## 5. Basic Assertion Patterns with Awaitility
 
-Awaitility thử lại một predicate hoặc assertion đến khi đạt điều kiện, hoặc đến hết deadline.
+Awaitility retries a predicate or assertion until the condition holds or the deadline expires.
 
-### 5.1. Chờ sự tồn tại đúng ID
+### 5.1. Waiting for Existence by Exact ID
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -164,9 +164,9 @@ await()
                 assertThat(orderViews.find(orderId)).isPresent());
 ~~~
 
-Điều kiện này tốt hơn `Thread.sleep` và chờ đúng `orderId`. Nhưng nó **chỉ chứng minh tồn tại**; nếu dữ liệu projection có thể stale hoặc sai, cần assertion mạnh hơn.
+This condition improves on `Thread.sleep` and checks the exact `orderId`. Yet it **only proves existence**; if the projection can be stale or wrong, stronger assertions are needed.
 
-### 5.2. Chờ snapshot đầy đủ
+### 5.2. Waiting for a Complete Snapshot
 
 ~~~java
 await()
@@ -184,9 +184,9 @@ await()
         });
 ~~~
 
-**Điểm mạnh:** Mỗi lần poll lấy một snapshot rồi kiểm tra **ID + payload + version + state trên cùng snapshot**. Không vô tình assert hai trạng thái lấy từ hai lần query khác nhau.
+**Strength:** Each poll fetches one snapshot and validates **ID + payload + version + state on that same snapshot**. It avoids accidentally mixing states from two separate queries.
 
-### 5.3. Dạng predicate với until
+### 5.3. Predicate Form with until
 
 ~~~java
 await()
@@ -198,28 +198,28 @@ await()
                 .isPresent());
 ~~~
 
-`until` gọn khi predicate là boolean. `untilAsserted` thường cho failure message giàu ngữ nghĩa khi cần kiểm tra nhiều trường. Chọn **một** phong cách đủ rõ cho mục tiêu.
+`until` is concise for boolean predicates. `untilAsserted` usually produces richer failure messages when checking multiple fields. Pick **one** style clear enough for your goal.
 
-### 5.4. Không tự ý ignore mọi exception
+### 5.4. Do Not Blindly Ignore All Exceptions
 
-Nếu database tạm thời unavailable, ứng dụng có thể quyết định thử lại theo một policy. Nhưng nếu query bị `SQLGrammarException` vì thiếu bảng, hoặc HTTP trả 401 do auth sai, việc ignore mọi exception có thể biến lỗi rõ ràng thành một timeout mơ hồ.
+If the database is briefly unavailable, an application may retry according to policy. However, if a query hits `SQLGrammarException` from a missing table or HTTP 401 from bad auth, ignoring all exceptions turns a crisp defect into a vague timeout.
 
-Hãy phân loại:
+Classify them:
 
-- **Trạng thái tạm thời hợp lệ:** `Optional.empty()` hoặc `PROCESSING` theo contract → poll tiếp.
-- **Lỗi transient có policy:** 429/503, kết nối bị ngắt theo kịch bản resilience → retry giới hạn và có log.
-- **Lỗi terminal/bug:** Schema mismatch, sai quyền truy cập, payload không giải mã được → fail rõ, không nuốt lỗi.
+- **Valid temporary states:** `Optional.empty()` or `PROCESSING` per contract → keep polling.
+- **Transient policy-covered errors:** 429/503, dropped connections in resilience scenarios → bounded retries with logging.
+- **Terminal errors / bugs:** Schema mismatch, access denied, unparseable payload → fail clearly without swallowing errors.
 
-Không thêm `ignoreExceptions()` một cách mù quáng chỉ để test “ổn định”.
+Never add `ignoreExceptions()` blindly just to make tests “stable”.
 
-## 6. Tổ chức module mẫu: orders → orderviews
+## 6. Sample Module Layout: orders → orderviews
 
-Cấu trúc dự án minh họa:
+Illustrative project structure:
 
 ~~~text
 com.example.shop
 ├── ShopApplication.java
-├── orders/                               # Application module nguồn
+├── orders/                               # Source application module
 │   ├── OrderCommands.java                 # Public API
 │   ├── OrderPlaced.java                   # Public event
 │   └── internal/
@@ -227,7 +227,7 @@ com.example.shop
 │       └── persistence/
 │           ├── OrderEntity.java
 │           └── OrderRepository.java
-└── orderviews/                            # Application module read model
+└── orderviews/                            # Read-model application module
     ├── OrderViews.java                   # Public query API
     ├── OrderView.java                    # Public snapshot
     ├── OrderViewState.java               # Public enum
@@ -239,20 +239,20 @@ com.example.shop
             └── OrderViewRepository.java
 ~~~
 
-Spring Modulith thường phát hiện các package trực tiếp dưới application root là application modules. Package root là API mặc định; `internal` giữ implementation riêng.
+Spring Modulith typically detects direct subpackages under the application root as application modules. Root packages form default APIs; `internal` holds private implementation.
 
-### Quy ước ownership
+### Ownership Conventions
 
-- `orders` sở hữu **dữ liệu nghiệp vụ authoritative** cho order.
-- `orderviews` sở hữu projection phục vụ truy vấn; không sửa trực tiếp source-of-truth order.
-- Consumer được import `orders.OrderPlaced` nhưng **không** import `orders.internal.persistence.OrderRepository`.
-- Projection có thể tạm thời **đi sau** source. Điều đó phải được mô tả trong contract API.
+- `orders` owns the **authoritative business data** for orders.
+- `orderviews` owns the query projection; it never directly mutates source-of-truth orders.
+- The consumer may import `orders.OrderPlaced` but **must not** import `orders.internal.persistence.OrderRepository`.
+- The projection may temporarily **lag behind** the source. That must be documented in the API contract.
 
-Với hệ thống cần read-your-writes ngay, có thể truy vấn trực tiếp authoritative module hoặc thiết kế response trả snapshot đã commit từ producer. Không dùng eventual read model như một câu trả lời tức thời chỉ vì tiện.
+For systems requiring immediate read-your-writes, query the authoritative module directly or design the command response to return the committed producer snapshot. Do not treat an eventual read model as an instant source merely for convenience.
 
-## 7. Mã nguồn producer: nguồn sự thật và public event
+## 7. Producer Source Code: Source of Truth and Public Event
 
-### 7.1. Spring Boot application
+### 7.1. Spring Boot Application
 
 **`src/main/java/com/example/shop/ShopApplication.java`**
 
@@ -273,9 +273,9 @@ public class ShopApplication {
 }
 ~~~
 
-`@EnableAsync` cho phép Spring dùng executor cho listener async theo cấu hình. Nó **không tự bật** durable event registry, retry vô hạn hay exactly-once delivery.
+`@EnableAsync` lets Spring use an executor for async listeners as configured. It **does not automatically enable** a durable event registry, infinite retries, or exactly-once delivery.
 
-### 7.2. Public API orders
+### 7.2. Public API of orders
 
 **`src/main/java/com/example/shop/orders/OrderCommands.java`**
 
@@ -302,9 +302,9 @@ public record OrderPlaced(
         long sourceVersion) {}
 ~~~
 
-Event record thuộc public API và có revision rõ ràng để consumer biết projection đang phản ánh phiên bản nguồn nào.
+The event record belongs to the public API and includes an explicit revision so the consumer knows which source version the projection reflects.
 
-### 7.3. Persistence nguồn
+### 7.3. Source Persistence
 
 **`src/main/java/com/example/shop/orders/internal/persistence/OrderEntity.java`**
 
@@ -366,9 +366,9 @@ public interface OrderRepository
         extends JpaRepository<OrderEntity, UUID> {}
 ~~~
 
-Ví dụ dùng Java 17+, Jakarta Persistence và JPA provider hỗ trợ `GenerationType.UUID`. Với ID kiểu khác, thay theo database mà không ảnh hưởng lập luận về eventual consistency.
+The example uses Java 17+, Jakarta Persistence, and a JPA provider supporting `GenerationType.UUID`. For other ID types, adjust to your database without affecting eventual consistency reasoning.
 
-### 7.4. Service tạo order, publish trong T1
+### 7.4. Service Creating Orders and Publishing Inside T1
 
 **`src/main/java/com/example/shop/orders/internal/OrderApplicationService.java`**
 
@@ -420,11 +420,11 @@ class OrderApplicationService implements OrderCommands {
 }
 ~~~
 
-`publishEvent(...)` được gọi **trước thời điểm commit T1** trong body của service. Khi service được gọi qua transaction proxy và không có transaction bao ngoài, T1 thường được commit khi lệnh hoàn tất thành công. Nhưng read model `orderviews` vẫn cần transaction T2 riêng để cập nhật.
+`publishEvent(...)` is invoked **before T1 commits** inside the service body. When called via the transaction proxy with no outer transaction, T1 commits once the method succeeds. Still, the `orderviews` read model needs its own transaction T2 to update.
 
-## 8. Mã nguồn consumer: read model có thể lag sau nguồn
+## 8. Consumer Source Code: Read Model That May Lag the Source
 
-### 8.1. Public snapshot và query API
+### 8.1. Public Snapshot and Query API
 
 **`src/main/java/com/example/shop/orderviews/OrderViewState.java`**
 
@@ -463,9 +463,9 @@ public interface OrderViews {
 }
 ~~~
 
-`Optional.empty()` chỉ có nghĩa **projection chưa được quan sát tại thời điểm đọc**. Nó không thể tự phân biệt order ID không tồn tại, consumer đang chạy, consumer lỗi hoặc event đã mất. Khi đưa read model lên API công khai, cần một chiến lược diễn đạt UNKNOWN/PENDING/FAILED phù hợp.
+`Optional.empty()` only means **the projection was not yet observed at read time**. It cannot by itself distinguish a non-existent order ID, a running consumer, a failed consumer, or a lost event. When exposing read models over a public API, design an appropriate strategy for expressing `UNKNOWN`/`PENDING`/`FAILED`.
 
-### 8.2. Entity và repository của projection
+### 8.2. Projection Entity and Repository
 
 **`src/main/java/com/example/shop/orderviews/internal/persistence/OrderViewEntity.java`**
 
@@ -536,7 +536,7 @@ public interface OrderViewRepository
         extends JpaRepository<OrderViewEntity, UUID> {}
 ~~~
 
-### 8.3. Listener cập nhật projection sau commit
+### 8.3. After-Commit Projection Listener
 
 **`src/main/java/com/example/shop/orderviews/internal/OrderPlacedProjectionListener.java`**
 
@@ -573,11 +573,11 @@ class OrderPlacedProjectionListener {
 }
 ~~~
 
-Listener này được dùng theo mô hình Spring Modulith phổ biến: **sau commit**, **bất đồng bộ**, **trong transaction riêng**. Do đó query `order_views` ngay sau `orders.place(...)` có thể tạm thời trả rỗng.
+This listener follows Spring Modulith's common model: **after commit**, **asynchronous**, and **in its own transaction**. Hence querying `order_views` right after `orders.place(...)` can temporarily return empty.
 
-**Giới hạn quan trọng của code mẫu:** `existsById` rồi `save` là implementation minh họa cho **một event tạo mới**, chưa phải upsert production an toàn với duplicate/concurrent delivery hoặc event version cao hơn. Khi cần idempotency, update version có điều kiện và database constraint, xem mục 15–16.
+**Important limitation of this sample code:** `existsById` then `save` illustrates a **single creation event**, not a production-safe upsert under duplicate/concurrent delivery or higher-version updates. When idempotency, conditional version updates, and database constraints are needed, see sections 15–16.
 
-### 8.4. Service đọc projection qua API
+### 8.4. Service Reading the Projection via API
 
 **`src/main/java/com/example/shop/orderviews/internal/OrderViewQueryService.java`**
 
@@ -612,11 +612,11 @@ class OrderViewQueryService implements OrderViews {
 }
 ~~~
 
-Một lần gọi `OrderViews.find(...)` trả snapshot immutable, không để test giữ entity JPA managed và mong entity ấy tự refresh. Khi test không mở outer transaction dài, mỗi lần poll có thể mở transaction đọc phù hợp để nhìn thấy dữ liệu mới commit.
+Each call to `OrderViews.find(...)` returns an immutable snapshot, preventing tests from holding a managed JPA entity expecting it to refresh automatically. When the test has no long-lived outer transaction, each poll opens an appropriate read transaction able to observe newly committed rows.
 
-## 9. Producer module test: xác minh event, chưa chờ read model
+## 9. Producer Module Test: Verify Event, Do Not Wait for Read Model
 
-Đặt test trong package `com.example.shop.orders`:
+Place the test in package `com.example.shop.orders`:
 
 **`src/test/java/com/example/shop/orders/OrderPublicationTest.java`**
 
@@ -670,15 +670,15 @@ class OrderPublicationTest {
 }
 ~~~
 
-**Đã chứng minh:** Producer publish một event `OrderPlaced` phù hợp type, customerId, orderId và revision.
+**What is proven:** The producer publishes an `OrderPlaced` event with matching type, `customerId`, `orderId`, and revision.
 
-**Chưa chứng minh:** Listener `orderviews` được nạp, projection đã commit, event bền vững qua restart hoặc đúng một event duy nhất được publish. `anySatisfy(...)` chỉ đòi **ít nhất một** event khớp. Nếu yêu cầu cardinality, thêm assertion đếm event theo API phiên bản sử dụng.
+**What is not proven:** That the `orderviews` listener is loaded, the projection committed, the event survives restarts, or only one unique event was published. `anySatisfy(...)` only requires **at least one** matching event. If cardinality is required, add a count assertion using the API for your library version.
 
-**Tại sao không thêm Awaitility vào đây?** Claim của bài test nằm ở producer publication; một module test giới hạn phạm vi có thể không bootstrap `orderviews`. Chờ projection ở test này vừa không đúng boundary vừa làm test chậm/khó chẩn đoán.
+**Why not add Awaitility here?** The test's claim covers producer publication; a module-scoped test may not bootstrap `orderviews`. Waiting for a projection here violates boundaries and makes the test slower/harder to diagnose.
 
-## 10. Consumer integration test: chờ dữ liệu hội tụ
+## 10. Consumer Integration Test: Waiting for Data Convergence
 
-Để kiểm tra `orders → event → orderviews`, dùng context có cả hai module, transaction manager và database thật.
+To verify `orders → event → orderviews`, use a context with both modules, a transaction manager, and a real database.
 
 **`src/test/java/com/example/shop/OrderProjectionIntegrationTest.java`**
 
@@ -741,52 +741,52 @@ class OrderProjectionIntegrationTest {
 }
 ~~~
 
-### Tại sao đây là assertion eventual consistency?
+### Why Is This an Eventual Consistency Assertion?
 
-- **Nguồn tạo mới:** `orders.place(...)` commit transaction do service quản lý.
-- **Điểm quan sát:** API `OrderViews.find(orderId)` của module read model.
-- **Thời gian:** Awaitility cho phép khoảng lag có giới hạn.
-- **Correlation:** ID và customer ID lấy từ chính lệnh vừa thực hiện.
-- **Version:** `sourceVersion=1` xác minh projection đại diện đúng revision của nguồn.
-- **State:** `PLACED` là kết quả nghiệp vụ được định nghĩa.
-- **Lỗi rõ ràng:** Nếu listener mất, query sai, version sai hoặc transaction T2 rollback, điều kiện không đạt và test thất bại.
+- **Fresh source:** `orders.place(...)` commits a transaction managed by the service.
+- **Observation point:** The `OrderViews.find(orderId)` API of the read-model module.
+- **Time:** Awaitility allows bounded lag.
+- **Correlation:** ID and customer ID come from the exact command just run.
+- **Version:** `sourceVersion=1` verifies the projection matches the expected source revision.
+- **State:** `PLACED` is the defined business outcome.
+- **Clear failure:** If the listener is missing, query is wrong, version mismatches, or T2 rolls back, the condition fails.
 
-### Vì sao không dùng @Transactional trên test?
+### Why Not Use @Transactional on the Test?
 
-Nếu method test có `@Transactional`, lời gọi `orders.place(...)` có thể tham gia outer transaction của test rồi bị Spring Test rollback sau cùng. Listener `AFTER_COMMIT` khi ấy không có commit để kích hoạt. Hơn nữa, một transaction đọc kéo dài có thể giữ snapshot cũ, khiến polling không thấy projection dù consumer đã commit.
+If the test method has `@Transactional`, `orders.place(...)` can join the outer test transaction and get rolled back by Spring Test afterward. `AFTER_COMMIT` listeners then have no commit to trigger on. Moreover, a long-running read transaction can hold a stale snapshot, preventing polling from seeing committed projections.
 
-Bài test trên **không gắn `@Transactional`** để service producer tự commit và mỗi query được thực hiện qua Spring bean public API.
+The test above **omits `@Transactional`** so the producer service commits for real and each query executes through the public API Spring bean.
 
-### Ngân sách 10 giây có nghĩa gì?
+### What Does the 10-Second Budget Mean?
 
-`atMost(10s)` chỉ giới hạn thời gian polling **sau khi `place(...)` trả về**. Nếu yêu cầu là “từ lúc HTTP request bắt đầu tới projection sẵn sàng dưới 10 giây”, phải bắt đồng hồ từ trước request. Giá trị 10 giây trong bài là minh họa; production SLO cần đo phân phối độ trễ và tải phù hợp.
+`atMost(10s)` only bounds polling **after `place(...)` returns**. If the requirement is “from HTTP request start to projection readiness under 10 seconds”, start the clock before the request. The 10-second figure here is illustrative; production SLAs require measuring latency distributions under representative load.
 
-## 11. Bảng phản mẫu assertion và cách sửa
+## 11. Assertion Anti-Patterns and How to Fix Them
 
-| Assertion hoặc thói quen | Vì sao sai/yếu | Sửa thế nào |
+| Assertion or habit | Why it is wrong/weak | How to fix |
 | --- | --- | --- |
-| `assertThat(find(id)).isPresent()` ngay sau producer | Projection có thể chưa kịp cập nhật | Await trạng thái với deadline |
-| `Thread.sleep(2000)` rồi assert | Dễ flaky, luôn đợi đủ và không giúp chẩn đoán | Await điều kiện có ý nghĩa |
-| `await().until(() -> countAll() > 0)` | Có thể thấy dữ liệu từ test cũ | Query theo correlation ID |
-| `await().until(() -> find(id).isPresent())` | Có thể chỉ thấy phiên bản stale | Assert version + state + payload |
-| `await().until(() -> view.version() >= 2)` | Version 3 có thể là trạng thái khác; chưa chắc đúng kỳ vọng | Gắn version với state/correlation contract |
-| Đọc entity một lần rồi chờ field thay đổi | Entity/snapshot không tự refresh | Query snapshot mới trong mỗi poll |
-| Giữ transaction test xuyên các lần poll | Snapshot cũ hoặc ngăn commit source | Transaction đọc ngắn, không bao T1 |
-| `ignoreExceptions()` cho mọi loại lỗi | Che lỗi schema/auth/serialization | Chỉ retry lỗi transient đã định nghĩa |
-| `await().until(() -> !find(id).isPresent())` | Có thể true ngay trước khi consumer chạy | Test âm có kiểm soát, xem mục 19 |
-| Chỉ kiểm tra `PublishedEvents` | Chưa có bằng chứng read model cập nhật | Cross-module integration test |
-| Kết luận timeout = event mất | Timeout chỉ là “chưa thấy trong deadline” | Quan sát transaction, listener và registry |
-| Bỏ `ApplicationModules.verify()` vì integration xanh | Vẫn có thể import package `internal` sai | Giữ architecture gate riêng |
+| `assertThat(find(id)).isPresent()` right after producer | Projection may not be updated yet | Await state with deadline |
+| `Thread.sleep(2000)` then assert | Flaky, always waits full duration, poor diagnostics | Await meaningful condition |
+| `await().until(() -> countAll() > 0)` | Can pass from stale test data | Query by correlation ID |
+| `await().until(() -> find(id).isPresent())` | May only observe a stale version | Assert version + state + payload |
+| `await().until(() -> view.version() >= 2)` | Version 3 might be a different state; not necessarily expected | Tie version to state/correlation contract |
+| Read entity once and wait for fields to change | Entity/snapshot does not auto-refresh | Query a fresh snapshot on each poll |
+| Keep test transaction across polls | Stale snapshot or blocks source commit | Short read transactions; do not wrap T1 |
+| `ignoreExceptions()` for all errors | Hides schema/auth/serialization bugs | Retry only defined transient errors |
+| `await().until(() -> !find(id).isPresent())` | Can be true right before consumer runs | Controlled negative test; see section 19 |
+| Check only `PublishedEvents` | No evidence read model updated | Cross-module integration test |
+| Conclude timeout = lost event | Timeout only means “not seen within deadline” | Inspect transactions, listener, and registry |
+| Drop `ApplicationModules.verify()` because integration passes | Still allows illegal `internal` imports | Keep architecture gate separate |
 
-Một assertion tốt phải có khả năng **bị bác bỏ** bởi lỗi quan trọng của use case. Nếu đổi event payload thành sai `customerId` mà test vẫn xanh, assertion chưa đủ mạnh.
+A good assertion must be **falsifiable** by significant use-case bugs. If changing the event payload to the wrong `customerId` still lets the test pass, the assertion is too weak.
 
-## 12. Mỗi lần poll phải tạo một phép đọc mới có ý nghĩa
+## 12. Every Poll Must Perform a Meaningful Fresh Read
 
-Có một lỗi tưởng khó hiểu: task/projection đã commit trong database, nhưng test vẫn đọc trạng thái cũ cho tới timeout.
+A seemingly puzzling failure occurs when a task/projection has committed to the database, yet the test keeps reading old state until timeout.
 
-### 12.1. Không giữ snapshot lấy trước Awaitility
+### 12.1. Do Not Reuse a Snapshot Captured Before Awaitility
 
-Sai:
+Wrong:
 
 ~~~java
 var snapshot = orderViews.find(orderId);
@@ -796,9 +796,9 @@ await()
         .until(() -> snapshot.isPresent());
 ~~~
 
-`snapshot` là một `Optional` đã được tính trước khi chờ. Lặp lại predicate **không gọi lại query**, nên kết quả không bao giờ thay đổi.
+`snapshot` is an `Optional` evaluated before waiting. Repeating the predicate **never re-runs the query**, so the result never changes.
 
-Đúng:
+Right:
 
 ~~~java
 await()
@@ -806,27 +806,27 @@ await()
         .until(() -> orderViews.find(orderId).isPresent());
 ~~~
 
-### 12.2. Không giữ JPA entity managed cũ
+### 12.2. Do Not Hold Stale Managed JPA Entities
 
-Trong persistence context, JPA có first-level cache. Nếu test giữ một entity/projection cũ và gọi getter liên tục, nó có thể không phản ánh thay đổi đã commit từ transaction khác.
+Inside a persistence context, JPA maintains a first-level cache. If a test holds an old entity/projection and repeatedly calls getters, it may miss commits from other transactions.
 
-**Giải pháp:** Query lại qua một public read API trả snapshot immutable; tùy setup có thể cần `EntityManager.clear()`, refresh hoặc transaction ngắn riêng, nhưng không ép module khác lộ EntityManager/repository nội bộ chỉ để assertion dễ viết.
+**Solution:** Re-query via a public read API returning immutable snapshots; depending on setup, `EntityManager.clear()`, refresh, or short isolated transactions may be needed, without forcing modules to expose internal `EntityManager` or repositories solely to simplify assertions.
 
-### 12.3. Chú ý transaction isolation
+### 12.3. Watch Transaction Isolation
 
-| Isolation/điểm đọc | Rủi ro với polling | Điều cần kiểm tra |
+| Isolation / read point | Polling risk | What to check |
 | --- | --- | --- |
-| Read committed, transaction ngắn | Mỗi query thường nhìn dữ liệu đã commit mới | Vẫn cần kiểm tra cache và replica |
-| Repeatable read với transaction dài | Có thể giữ snapshot cũ | Không poll trong một outer transaction kéo dài |
-| Query qua read replica | Có thể có replication lag | Chọn observation point đúng contract |
-| Cache ứng dụng TTL dài | Query luôn trả dữ liệu stale cho đến khi hết TTL | Invalidation, version/token, TTL |
-| Test database in-memory | Không đại diện hoàn toàn DB production | Dùng Testcontainers nếu isolation/locking quan trọng |
+| Read committed, short transactions | Each query usually sees latest committed data | Still check caches and replicas |
+| Repeatable read with long transaction | Can pin an old snapshot | Do not poll inside a long outer transaction |
+| Querying via read replica | May have replication lag | Choose observation point per contract |
+| Long-TTL application cache | Queries return stale data until TTL expires | Invalidation, version/token, TTL |
+| In-memory test database | Does not fully match production DB | Use Testcontainers if isolation/locking matters |
 
-**Đợi lâu không sửa được một vòng polling chỉ đọc snapshot cũ.** Lỗi nằm ở **cách quan sát**, không phải con số timeout.
+**Waiting longer cannot fix a polling loop that only reads a stale snapshot.** The bug lies in **how you observe**, not in the timeout number.
 
-## 13. Nhất quán cuối cùng phải có giới hạn và khả năng chẩn đoán
+## 13. Eventual Consistency Must Be Bounded and Diagnosable
 
-Một test đúng không chờ mãi:
+A proper test never waits forever:
 
 ~~~java
 await()
@@ -836,28 +836,28 @@ await()
                 assertThat(orderViews.find(orderId)).isPresent());
 ~~~
 
-### Vai trò của atMost và pollInterval
+### Roles of atMost and pollInterval
 
-- `atMost` là ngân sách tối đa cho phép test quan sát dữ liệu hội tụ.
-- `pollInterval` quyết định tần suất query; quá ngắn gây tải, quá dài làm test phản hồi chậm.
-- Condition có thể thành công sớm, không đợi hết timeout.
-- Timeout của một HTTP GET/DB query riêng cần có giới hạn phù hợp; Awaitility không tự là thay thế hoàn hảo cho network read timeout.
+- `atMost` is the maximum budget allowing the test to observe convergence.
+- `pollInterval` sets query cadence; too short adds load, too long slows feedback.
+- The condition can succeed early without waiting out the timeout.
+- Individual HTTP GET / DB query timeouts must still be bounded; Awaitility is not a complete replacement for network read timeouts.
 
-### Gợi ý lựa chọn theo loại test, không phải chuẩn mặc định
+### Suggested Starting Points by Test Type, Not Defaults
 
-| Môi trường | Timeout ban đầu có thể thử | Poll interval ban đầu có thể thử |
+| Environment | Trial initial timeout | Trial initial poll interval |
 | --- | --- | --- |
-| In-process consumer + H2 | 5–10 giây | 50–200 ms |
-| PostgreSQL Testcontainers đã sẵn sàng | 5–15 giây | 100–250 ms |
-| HTTP `RANDOM_PORT` + local DB | 10–20 giây | 100–500 ms |
-| Broker/registry có retry | Theo tổng backoff hợp lệ | Theo retry schedule |
-| External provider sandbox | Theo hợp đồng và latency đo thực tế | Rate limit/backoff phù hợp |
+| In-process consumer + H2 | 5–10 seconds | 50–200 ms |
+| Ready PostgreSQL Testcontainers | 5–15 seconds | 100–250 ms |
+| HTTP `RANDOM_PORT` + local DB | 10–20 seconds | 100–500 ms |
+| Broker/registry with retries | Per valid total backoff | Per retry schedule |
+| External provider sandbox | Per contract and measured latency | Suitable rate limit/backoff |
 
-Những giá trị là điểm bắt đầu cho phép **đo**. Không tự đặt “CI gấp đôi local”; hãy dùng các số liệu như p95/p99 với cỡ mẫu đủ, tải đại diện và baseline. Functional test eventual success và performance SLO test không nhất thiết có cùng ngưỡng.
+These values are starting points for **measurement**. Never blindly set “CI = twice local”; use metrics like p95/p99 with sufficient sample sizes, representative load, and baselines. Functional eventual-success tests and performance SLO tests do not necessarily share the same thresholds.
 
-### Khi timeout, cần báo gì?
+### What Should Be Reported on Timeout?
 
-Một diagnostic có ích:
+Useful diagnostics:
 
 ~~~text
 workflowId=...
@@ -872,11 +872,11 @@ publicationPending=...
 elapsedWaitMs=...
 ~~~
 
-Các trường trên là **mẫu instrumentation do ứng dụng/test bổ sung**, không phải log tự động có sẵn nguyên dạng của Spring Modulith. Không đưa dữ liệu nhạy cảm vào log không cần thiết.
+These fields are **application/test-added instrumentation examples**, not built-in Spring Modulith logs verbatim. Avoid putting sensitive data into logs unnecessarily.
 
-## 14. Assertion cho read model có revision lớn hơn 1
+## 14. Assertions for Read Models Beyond Revision 1
 
-Một projection thường được cập nhật nhiều lần:
+A projection is often updated multiple times:
 
 ~~~text
 OrderPlaced(orderId, revision=1, state=PLACED)
@@ -884,11 +884,11 @@ OrderPaid  (orderId, revision=2, state=PAID)
 OrderShipped(orderId, revision=3, state=SHIPPED)
 ~~~
 
-Nếu test cần xác minh read model đã bắt kịp **revision 2**, chỉ assert `find(id).isPresent()` là quá yếu: projection revision 1 đã tồn tại từ trước.
+If a test must verify the read model caught up to **revision 2**, asserting `find(id).isPresent()` is too weak: the revision 1 projection already existed.
 
-### Chờ version cụ thể
+### Waiting for a Specific Version
 
-Một dạng condition:
+One condition form:
 
 ~~~java
 long expectedRevision = 2L;
@@ -906,19 +906,19 @@ await()
         });
 ~~~
 
-**Đoạn trên là ví dụ cho mô hình mở rộng**, cần bổ sung `PAID` trong `OrderViewState` và các event/handler tương ứng. Không copy nguyên vào source tạo order revision 1 ở mục 7–8 rồi kỳ vọng chạy.
+**The snippet above is for an extended model**, requiring `PAID` in `OrderViewState` and corresponding events/handlers. Do not paste it directly into the revision-1 code from sections 7–8 expecting it to run.
 
-### Dùng >= hay ==?
+### Use >= or ==?
 
-- `version == expected` phù hợp khi test muốn quan sát **snapshot chính xác** ở một mốc, và không có update mới hợp lệ chạy đồng thời.
-- `version >= expected` phù hợp khi contract là “read model đã bắt kịp **ít nhất** revision đó”, nhưng **không tự bảo đảm state của revision mong đợi** còn hiện diện sau một update mới.
-- Nếu nhiều cập nhật cạnh tranh, thiết kế assertion theo **bất biến nghiệp vụ của trạng thái mới nhất**, không ép state trung gian phải xuất hiện.
+- `version == expected` fits when the test wants to observe an **exact snapshot** at a checkpoint with no concurrent newer updates.
+- `version >= expected` fits when the contract is “the read model caught up to **at least** that revision”, though it **does not guarantee the expected revision's state** remains visible after a subsequent update.
+- When multiple updates race, assert **business invariants of the latest state** rather than forcing intermediate states to appear.
 
-Ví dụ nếu projection đã lên revision 3 `SHIPPED` thì assertion “đến revision 2 và state=PAID” không nên fail nếu **yêu cầu thực** chỉ là “đã xử lý tối thiểu revision 2”. Khi ấy chọn điều kiện `sourceVersion >= 2` **và một trạng thái hợp lệ theo business progression**, không assert `PAID` đúng lúc có thể bị bỏ qua.
+For instance, if the projection already reached revision 3 `SHIPPED`, an assertion demanding “revision 2 and state=PAID” should not fail if the **real requirement** is simply “processed at least revision 2”. In that case check `sourceVersion >= 2` **plus a valid state along business progression**, rather than asserting `PAID` which may be bypassed.
 
-### Khi nào cần revision từ API?
+### When Should an API Return a Revision?
 
-Có thể để lệnh update trả `expectedRevision` hoặc một read token. Client/test dùng token đó để chờ view bắt kịp, không đoán bằng thời gian hay thứ tự tác vụ.
+Update commands can return `expectedRevision` or a read token. Clients/tests use that token to await view catch-up rather than guessing by time or execution order.
 
 ~~~text
 POST command -> 202 Accepted
@@ -930,29 +930,29 @@ GET projection:
 { orderId, sourceVersion: 2, state: "PAID" }     # caught up
 ~~~
 
-Đây là **hợp đồng JSON minh họa**, không phải API Spring Modulith tạo sẵn. Ứng dụng phải định nghĩa token/version và quyết định việc client được poll hay không.
+This is an **illustrative JSON contract**, not an API generated by Spring Modulith. Applications must define tokens/versions and decide whether clients poll.
 
-## 15. Event đến trùng hoặc sai thứ tự: hội tụ không tự xảy ra
+## 15. Duplicate or Out-of-Order Events: Convergence Is Not Automatic
 
-Trong hệ thống bất đồng bộ, event có thể được giao lại và có thể đến khác thứ tự, đặc biệt khi có retry hoặc nhiều consumer/executor. Nếu handler luôn ghi đè projection mà không kiểm tra revision, một event cũ có thể **làm read model đi lùi**.
+In asynchronous systems, events can be redelivered and arrive out of order, especially with retries or multiple consumers/executors. If a handler always overwrites the projection without checking revision, an old event can **regress the read model**.
 
 ~~~text
 Event revision 2 -> projection state PAID, version 2
-Event revision 1 đến muộn -> projection state PLACED, version 1
-=> Read model thụt lùi dù cả hai handler "thành công".
+Late event revision 1 -> projection state PLACED, version 1
+=> Read model regressed even though both handlers "succeeded".
 ~~~
 
-### Bất biến cần bảo vệ
+### Invariants to Protect
 
-1. **Không ghi đè bằng version cũ:** Khi đã áp dụng revision 2, event revision 1 không làm state lùi.
-2. **Replay idempotent:** Event revision 2 được xử lý lại không nhân đôi side effect.
-3. **Phát hiện gap:** Khi nhận revision 4 trong khi projection mới revision 2, policy phải rõ: áp dụng snapshot đầy đủ, đợi revision 3, hay rebuild từ source.
-4. **Atomicity:** Điều kiện kiểm tra version và ghi phải an toàn dưới concurrency.
-5. **Correlation:** Không lấy revision của order A để suy luận trạng thái order B.
+1. **Never overwrite with an older version:** Once revision 2 is applied, revision 1 must not roll state backward.
+2. **Idempotent replay:** Reprocessing revision 2 does not duplicate side effects.
+3. **Gap detection:** Receiving revision 4 while the projection is at revision 2 requires an explicit policy: apply full snapshot, wait for revision 3, or rebuild from source.
+4. **Atomicity:** Version checking and writing must be safe under concurrency.
+5. **Correlation:** Never infer order B's state from order A's revision.
 
-### Ví dụ SQL upsert có điều kiện cho PostgreSQL
+### Example Conditional SQL Upsert for PostgreSQL
 
-Giả sử event mang **snapshot đầy đủ** tương ứng một revision và bảng có unique/primary key `order_id`:
+Assuming each event carries a **full snapshot** for its revision and the table has unique/primary key `order_id`:
 
 ~~~sql
 INSERT INTO order_views
@@ -967,9 +967,9 @@ DO UPDATE SET
 WHERE order_views.source_version < EXCLUDED.source_version;
 ~~~
 
-**Tác dụng:** Một update mới hơn có thể thắng; event trùng revision hoặc cũ hơn không ghi đè state mới. Nhưng đây là **chiến lược chỉ phù hợp nếu mỗi event là snapshot đủ dữ liệu**. Nếu event là *delta* cần áp dụng theo thứ tự, bỏ qua event cũ/gap có thể làm sai projection; khi đó cần ordering, version continuity, outbox hoặc rebuild policy khác.
+**Effect:** Newer updates win; duplicate-revision or older events do not overwrite newer state. However, this **strategy fits only when every event is a complete snapshot**. If events are ordered *deltas*, skipping old events or gaps can corrupt the projection; you then need ordering, version continuity, outbox, or rebuild policies.
 
-### Không dùng “check-then-save” để bảo đảm concurrency
+### Do Not Rely on “Check-Then-Save” for Concurrency
 
 ~~~java
 if (incomingVersion > currentVersion) {
@@ -977,61 +977,61 @@ if (incomingVersion > currentVersion) {
 }
 ~~~
 
-Nếu hai transaction cùng đọc current version 1, rồi ghi version 2 và 3 không có khóa/optimistic locking, kết quả cuối có thể bị ghi lùi về 2. Cần **atomic compare-and-set**, database conditional update, khóa phù hợp hoặc optimistic locking được xử lý đúng.
+If two transactions both read current version 1, then write versions 2 and 3 without locking/optimistic locking, the final row can regress to 2. Use **atomic compare-and-set**, database conditional updates, proper locking, or properly handled optimistic locking.
 
-### Test out-of-order
+### Out-of-Order Tests
 
-| Kịch bản | Oracle đáng tin |
+| Scenario | Trustworthy oracle |
 | --- | --- |
-| Apply revision 1 rồi 2 | Projection cuối version 2, state mới |
-| Apply revision 2 rồi 1 | Projection không đi lùi về 1 |
-| Apply revision 2 hai lần | Một business effect và không lỗi replay không xử lý |
-| Hai event revision khác nhau đồng thời | Final state đúng policy, không lost update |
-| Thiếu revision trung gian | State/quy trình gap xử lý đúng hợp đồng |
+| Apply revision 1 then 2 | Final projection at version 2, new state |
+| Apply revision 2 then 1 | Projection does not regress to 1 |
+| Apply revision 2 twice | Single business effect and no unhandled replay failure |
+| Two different revision events concurrently | Final state matches policy, no lost update |
+| Missing intermediate revision | Gap state/workflow handled per contract |
 
-**Không thể kết luận idempotency chỉ vì assertion Awaitility cuối cùng thấy version 2.** Có thể handler đã ném lỗi nhiều lần rồi trạng thái may mắn đúng. Reliability test phải quan sát exception, retry và publication state theo policy.
+**You cannot conclude idempotency just because an Awaitility assertion eventually sees version 2.** The handler may have thrown repeated errors before happening to settle on the right state. Reliability tests must inspect exceptions, retries, and publication state per policy.
 
-## 16. Consumer terminal failure và retry phải có assertion riêng
+## 16. Consumer Terminal Failures and Retries Need Dedicated Assertions
 
-Một projection chậm chưa chắc hỏng; nhưng consumer cũng có thể gặp lỗi **không thể phục hồi**.
+A slow projection is not necessarily broken; yet consumers can hit **unrecoverable errors**.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING
     PENDING --> PROCESSING
-    PROCESSING --> APPLIED: Projection commit
-    PROCESSING --> RETRY_WAIT: Lỗi tạm thời
+    PROCESSING --> APPLIED: Projection committed
+    PROCESSING --> RETRY_WAIT: Transient error
     RETRY_WAIT --> PROCESSING: Retry
-    PROCESSING --> FAILED: Lỗi terminal
-    RETRY_WAIT --> FAILED: Hết retry policy
+    PROCESSING --> FAILED: Terminal error
+    RETRY_WAIT --> FAILED: Retry policy exhausted
     APPLIED --> [*]
     FAILED --> [*]
 ~~~
 
-Đây là mô hình trạng thái giám sát **minh họa**, không phải enum được Spring Modulith tự sinh. Một ứng dụng không có workflow state table có thể chỉ thấy projection vắng mặt; khi đó test cần thêm log, failure injection hoặc publication registry để phân biệt **lag bình thường** với **error**.
+This is an **illustrative monitoring state model**, not an enum auto-generated by Spring Modulith. Applications without a workflow state table may only observe missing projections; tests then need logs, failure injection, or the publication registry to separate **normal lag** from **errors**.
 
-### Nếu có public workflow state
+### When a Public Workflow State Exists
 
 ~~~text
-PENDING / PROCESSING / RETRY_WAIT -> tiếp tục poll
-APPLIED và sourceVersion phù hợp -> thành công
-FAILED terminal                  -> fail sớm, hiển thị reason
-Hết deadline chưa terminal       -> timeout/unknown
+PENDING / PROCESSING / RETRY_WAIT -> continue polling
+APPLIED with matching sourceVersion -> success
+Terminal FAILED                    -> fail fast, display reason
+Deadline expired non-terminal      -> timeout/unknown
 ~~~
 
-Không nên dùng `untilAsserted` chỉ kiểm tra `APPLIED` mà quên trạng thái `FAILED` đã rõ; test sẽ đợi vô ích.
+Do not write `untilAsserted` checking only `APPLIED` while ignoring an explicit `FAILED` state; the test will wait needlessly.
 
-### Khi nào ignore exception?
+### When to Ignore Exceptions?
 
-- Transient database/network exception được chấp nhận trong kịch bản resilience đã định nghĩa: có thể retry có giới hạn.
-- Schema validation error, missing bean, serialization bug, HTTP 401/403: thường phải fail rõ.
-- Mọi exception được ignore: dễ biến bug xác định thành một timeout mơ hồ.
+- Transient database/network exceptions permitted in a defined resilience scenario: bounded retries are reasonable.
+- Schema validation errors, missing beans, serialization bugs, HTTP 401/403: should fail clearly.
+- Ignoring all exceptions: turns deterministic bugs into vague timeouts.
 
-Khi API/framework hỗ trợ fail-fast, dùng đúng semantics và version; nếu không, triển khai phân loại trạng thái/lỗi ngoài vòng polling một cách rõ ràng.
+When the API/framework supports fail-fast checks, use the version's exact semantics; otherwise implement explicit state/error classification outside the polling loop.
 
-## 17. HTTP API E2E: không đòi read-after-write tức thời khi contract là eventual
+## 17. HTTP API E2E: Do Not Demand Immediate Read-After-Write for Eventual Contracts
 
-Một API có thể tạo order rồi trả:
+An API can create an order and return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -1040,18 +1040,18 @@ Content-Type: application/json
 {"orderId":"...", "expectedVersion":1}
 ~~~
 
-Client sau đó poll một **read model status resource**:
+The client then polls a **read-model status resource**:
 
 ~~~text
 GET /api/order-views/{id}
 
-Lần đầu: 202/PENDING hoặc 404 theo contract
-Lần sau: 200 + {id, sourceVersion:1, state:"PLACED"}
+Initially: 202/PENDING or 404 per contract
+Later:     200 + {id, sourceVersion:1, state:"PLACED"}
 ~~~
 
-Một số API luôn trả HTTP 200 cho status resource kèm `state=PENDING`; một số dùng HTTP 404 cho projection chưa tồn tại. **Không có một quy ước bắt buộc chung**. Test phải phản ánh hợp đồng đã công bố và không coi mọi 404 là transient nếu nó có thể nghĩa ID không tồn tại.
+Some APIs always return HTTP 200 for status resources with `state=PENDING`; others return HTTP 404 when the projection does not exist yet. **There is no single mandatory convention.** Tests must follow the published contract and avoid treating every 404 as transient if it could mean a non-existent ID.
 
-### Khung E2E kiểm tra eventual consistency qua HTTP
+### E2E Skeleton Testing Eventual Consistency over HTTP
 
 ~~~java
 package com.example.shop;
@@ -1125,27 +1125,27 @@ class OrderReadModelHttpTest {
 }
 ~~~
 
-**Đây là test skeleton theo REST contract giả định**: các source ở mục 7–8 chỉ gồm Java API và JPA, **chưa triển khai controllers**. Khi dùng thực tế phải tạo HTTP endpoints, security, JSON schema và datasource phù hợp. Nếu GET trong trạng thái pending trả HTTP 404 hoặc 202, Awaitility sẽ thử lại assertion; cần quyết định status nào được phép chờ và status nào phải fail-fast.
+**This is a test skeleton following a hypothetical REST contract**: the sources in sections 7–8 only include Java APIs and JPA, **not controllers yet**. In practice, implement HTTP endpoints, security, JSON schema, and an appropriate test datasource. If GET returns HTTP 404 or 202 while pending, Awaitility retries the assertion; decide explicitly which statuses allow waiting and which must fail fast.
 
-**Cẩn trọng:** HTTP connect/read timeout của từng GET phải được cấu hình riêng; `atMost(15s)` không tự bảo đảm một network call đang block bị hủy chính xác lúc deadline.
+**Caution:** HTTP connect/read timeouts for each GET must be configured separately; `atMost(15s)` does not guarantee a blocked network call cancels right at the deadline.
 
-## 18. Kiểm thử rollback: absence không chứng minh tất cả
+## 18. Rollback Testing: Absence Does Not Prove Everything
 
-Tình huống:
+Scenario:
 
 ~~~text
 BEGIN T1
     INSERT order
     publish OrderPlaced
-    một bước sau đó ném exception
+    subsequent step throws exception
 ROLLBACK T1
 ~~~
 
-Với listener `AFTER_COMMIT`, projection không nên được tạo cho transaction rollback. Tuy nhiên, một test thấy `PublishedEvents` chứa `OrderPlaced` **không** mâu thuẫn với rollback: event đã được publish trước khi T1 bị hủy.
+With an `AFTER_COMMIT` listener, no projection should be created for a rolled-back transaction. However, seeing `OrderPlaced` in `PublishedEvents` **does not** contradict rollback: the event was published before T1 aborted.
 
-### Tạo rollback bằng transaction thật
+### Triggering Rollback with a Real Transaction
 
-Trích đoạn trong integration test đã inject `OrderCommands` và `TransactionTemplate`:
+Snippet in an integration test injecting `OrderCommands` and `TransactionTemplate`:
 
 ~~~java
 @Autowired
@@ -1161,19 +1161,19 @@ void rolls_back_order_after_event_publication() {
 
     assertThat(id).isNotNull();
 
-    // Bổ sung public query của orders hoặc fixture database
-    // để xác nhận row đã rollback.
+    // Add an orders public query or database fixture
+    // to confirm the row rolled back.
 }
 ~~~
 
-Đây chỉ là **trích đoạn kích hoạt rollback**, chưa đủ là test hoàn chỉnh bảo đảm consumer không tạo projection. Để có bằng chứng phù hợp:
+This is only a **rollback-triggering snippet**, insufficient as a complete test ensuring the consumer never creates a projection. To gain sound evidence:
 
-1. Xác nhận transaction nguồn **thật sự rollback**.
-2. Xác nhận listener dùng `AFTER_COMMIT` và fallback policy như mong đợi.
-3. Kiểm soát/quan sát dispatch lifecycle hoặc publication state theo thiết kế.
-4. Không khẳng định “sẽ không có row về sau” chỉ dựa trên một lần đọc âm tức thời.
+1. Verify the source transaction **actually rolled back**.
+2. Verify the listener uses `AFTER_COMMIT` and fallback policy matches expectations.
+3. Control/observe dispatch lifecycle or publication state per design.
+4. Never claim “no row will ever appear later” based solely on one immediate negative read.
 
-### Bẫy until(!condition)
+### The until(!condition) Trap
 
 ~~~java
 await()
@@ -1181,38 +1181,38 @@ await()
         .until(() -> orderViews.find(id).isEmpty());
 ~~~
 
-Phép thử này có thể pass **ngay lập tức** trước khi consumer kịp làm gì, kể cả khi một listener bị cấu hình sai sẽ ghi projection sau đó.
+This check can pass **immediately** before the consumer does anything, even if a misconfigured listener writes the projection moments later.
 
-Nếu contract chỉ cần chứng minh “projection không xuất hiện trong một cửa sổ”, Awaitility có thể dùng `during(Duration)` theo version hỗ trợ, nhưng một cửa sổ hữu hạn **không tương đương** chứng minh “không bao giờ”. Với rollback, kết hợp transaction semantics/controlled executor/registry mới có bằng chứng mạnh.
+If the contract only requires proving “projection does not appear within a window”, Awaitility supports `during(Duration)` depending on version, yet a finite window **is not equivalent** to proving “never”. For rollbacks, combine transaction semantics, controlled executors, or registry checks for strong evidence.
 
-## 19. Event publication registry, retry và độ bền cuối cùng
+## 19. Event Publication Registry, Retries, and Eventual Durability
 
-Spring Modulith hỗ trợ **event publication registry** và adapter lưu trữ tương ứng. Với cấu hình phù hợp, publications có thể được theo dõi và phục hồi. Nhưng cần phân biệt:
+Spring Modulith supports an **event publication registry** and corresponding storage adapters. When properly configured, publications can be tracked and recovered. Distinguish:
 
-| Tín hiệu | Nó chứng minh | Nó không chứng minh |
+| Signal | What it proves | What it does not prove |
 | --- | --- | --- |
-| `PublishedEvents` ghi nhận event | Producer đã publish | Consumer đã commit projection |
-| Publication pending | Có publication chưa được đánh dấu xử lý xong theo registry | Business chắc chắn đã thất bại |
-| Publication completed | Listener xử lý xong theo semantics registry | Projection đúng payload/version nếu listener có bug |
-| Projection đạt revision mong muốn | Read model đã hội tụ cho snapshot được kiểm tra | Publication sống qua restart |
-| External provider receipt | Bước ngoài được xác nhận theo contract | Mọi internal projection đều đúng |
+| `PublishedEvents` records event | Producer published | Consumer committed projection |
+| Publication pending | A publication is not yet marked complete per registry | Business definitely failed |
+| Publication completed | Listener finished per registry semantics | Projection has right payload/version if listener has bugs |
+| Projection reaches expected revision | Read model converged for inspected snapshot | Publication survives restarts |
+| External provider receipt | External step confirmed per contract | All internal projections are accurate |
 
-### Test phục hồi khi đó là cam kết
+### Recovery Testing When Promised
 
-1. Dùng adapter registry persistent và database/hạ tầng thích hợp.
-2. Cố ý làm consumer fail sau producer commit.
-3. Xác nhận publication pending theo API của adapter.
-4. Gỡ lỗi, resubmit/restart theo **cơ chế được hỗ trợ của phiên bản dự án**.
-5. Await projection đạt revision/state mong muốn.
-6. Xác minh handler idempotent và publication hoàn tất theo policy.
+1. Use a persistent registry adapter and suitable database/infrastructure.
+2. Intentionally fail the consumer after producer commit.
+3. Confirm the publication is pending via the adapter's API.
+4. Clear the fault and resubmit/restart using the **mechanism supported by your project version**.
+5. Await the projection reaching the expected revision/state.
+6. Verify handler idempotency and publication completion per policy.
 
-Không giả định `@ApplicationModuleListener` tự retry vô hạn, không giả định tất cả adapter dùng một bảng/tên API và không suy ra exactly-once delivery từ việc projection cuối cùng đúng.
+Never assume `@ApplicationModuleListener` retries infinitely by itself, never assume every adapter shares one table/API name, and never infer exactly-once delivery just because the final projection is correct.
 
-## 20. Testcontainers khi visibility/isolation thuộc rủi ro
+## 20. Testcontainers When Visibility / Isolation Is a Risk
 
-H2 giúp thử nhanh ví dụ. Tuy nhiên PostgreSQL/MySQL có khác biệt về isolation, unique constraint, SQL dialect và locking. Nếu eventual consistency assertion fail vì transaction visibility hoặc out-of-order updates, cần test với database production-like.
+H2 lets examples run quickly. However, PostgreSQL/MySQL differ in isolation levels, unique constraints, SQL dialects, and locking. When eventual consistency assertions fail due to transaction visibility or out-of-order updates, test on a production-like database.
 
-Khung dùng PostgreSQL Testcontainers:
+PostgreSQL Testcontainers skeleton:
 
 ~~~java
 package com.example.shop;
@@ -1233,63 +1233,63 @@ class OrderProjectionPostgresTest {
     static PostgreSQLContainer<?> postgres =
             new PostgreSQLContainer<>("postgres:16-alpine");
 
-    // Inject OrderCommands và OrderViews.
-    // Dùng cùng oracle id + sourceVersion + state như mục 10.
+    // Inject OrderCommands and OrderViews.
+    // Use the same id + sourceVersion + state oracle from section 10.
 }
 ~~~
 
-**Đây là khung cấu hình**, chưa có test method. Cần Testcontainers Jupiter/PostgreSQL, Spring Boot Testcontainers, JDBC driver và Docker/container runtime. `@ServiceConnection` được Spring Boot hỗ trợ từ 3.1, phải dùng version tương thích.
+**This is a configuration skeleton** without test methods yet. It requires Testcontainers Jupiter/PostgreSQL, Spring Boot Testcontainers, a JDBC driver, and Docker/container runtime. `@ServiceConnection` is supported since Spring Boot 3.1; use a compatible version.
 
-Nếu production dùng Flyway/Liquibase, integration test quan trọng nên chạy migration thật thay vì chỉ `hibernate.ddl-auto=create-drop`. Test event replay/out-of-order phải chạy concurrent transaction với database thật khi atomicity là mệnh đề.
+If production uses Flyway/Liquibase, critical integration tests should execute real migrations rather than only `hibernate.ddl-auto=create-drop`. Replay and out-of-order tests must exercise concurrent transactions on a real database when atomicity is part of the claim.
 
-### Không trộn container startup với thời gian hội tụ
+### Do Not Mix Container Startup with Convergence Time
 
-- **Container readiness:** DB đã start và sẵn sàng nhận kết nối.
-- **Context bootstrap:** Spring tạo entity manager, repositories, listeners.
-- **Projection convergence:** Từ lệnh/commit đến khi projection đạt version mong đợi.
+- **Container readiness:** DB started and accepts connections.
+- **Context bootstrap:** Spring initializes entity manager, repositories, listeners.
+- **Projection convergence:** From command/commit until projection reaches expected version.
 
-Ba khoảng này khác nhau. Tăng `Awaitility.atMost` để che Docker image pull, migration lỗi hoặc container lifecycle không hợp lệ là sửa sai tầng.
+These three durations are distinct. Raising `Awaitility.atMost` to cover Docker image pulls, migration errors, or broken container lifecycles addresses the wrong layer.
 
-### TestContext cache và container lifecycle
+### TestContext Cache and Container Lifecycles
 
-Spring TestContext cache có thể giữ application context giữa các test class; Testcontainers có vòng đời container riêng. Nếu context còn được cache nhưng container cũ đã dừng, query sẽ fail. Đừng xem đó là “eventual consistency chậm”; cần thiết kế lifecycle theo mô hình tương thích.
+Spring's TestContext cache can retain application contexts across test classes; Testcontainers manages container lifecycles separately. If a context stays cached while an earlier class's container stopped, queries fail. Do not mistake that for “slow eventual consistency”; design compatible lifecycle management.
 
-## 21. Khi nào dùng @ApplicationModuleTest và khi nào dùng full integration?
+## 21. When to Use @ApplicationModuleTest vs. Full Integration?
 
-| Bằng chứng | Test type thích hợp | Quan sát cần có |
+| Evidence | Appropriate test type | Required observation |
 | --- | --- | --- |
-| Domain logic của orders | Unit test | Giá trị/exception đồng bộ |
-| Producer phát event đúng | `@ApplicationModuleTest` + `PublishedEvents` | Type, payload, version |
-| Read model query mapping đúng | Repository/slice test | `OrderViewEntity → OrderView` |
-| Consumer tiếp nhận event và cập nhật projection | Cross-module integration | Snapshot sau commit |
-| Projection xử lý out-of-order/replay | Consumer reliability integration | Version không lùi, no duplicate effect |
-| PostgreSQL upsert/locking | Testcontainers integration | Atomicity ở DB production-like |
-| HTTP client đọc eventual projection | `@SpringBootTest(RANDOM_PORT)` | API contract, polling theo ID/version |
-| Module không import implementation nội bộ | `ApplicationModules.verify()` | Dependency graph hợp lệ |
-| Publication hồi phục qua restart | Registry/recovery integration | Pending được phục hồi đúng policy |
+| Domain logic of `orders` | Unit test | Synchronous value/exception |
+| Producer emits right event | `@ApplicationModuleTest` + `PublishedEvents` | Type, payload, version |
+| Read model query mapping | Repository/slice test | `OrderViewEntity → OrderView` |
+| Consumer handles event and updates projection | Cross-module integration | Post-commit snapshot |
+| Projection handles out-of-order/replay | Consumer reliability integration | Version never regresses, no duplicate effect |
+| PostgreSQL upsert/locking | Testcontainers integration | Atomicity in production-like DB |
+| HTTP client reads eventual projection | `@SpringBootTest(RANDOM_PORT)` | API contract, polling by ID/version |
+| Modules do not import other internals | `ApplicationModules.verify()` | Valid dependency graph |
+| Publications recover across restarts | Registry/recovery integration | Pending recovers per policy |
 
-### Một lưu ý về bootstrap mode
+### A Note on Bootstrap Modes
 
-`@ApplicationModuleTest` mặc định chỉ bootstrap phạm vi module liên quan; có các mode như `STANDALONE`, `DIRECT_DEPENDENCIES`, `ALL_DEPENDENCIES`. **Không mặc định nghĩ module consumer được nạp** khi đặt test trong producer: chiều dependency tĩnh của event listener thường là `orderviews → orders`, không phải `orders → orderviews`.
+`@ApplicationModuleTest` defaults to bootstrapping only the relevant module scope; modes include `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES`. **Do not assume the consumer module is loaded** when placing tests inside the producer: static dependency direction of an event listener is typically `orderviews → orders`, not `orders → orderviews`.
 
-Nếu mục đích là kiểm tra cả producer và projection từ entry point ứng dụng, `@SpringBootTest(webEnvironment = NONE)` là lựa chọn rõ ràng. Một module test trong `orderviews` có thể dùng dependency mode phù hợp nếu muốn kiểm tra consumer với producer, nhưng phải xác minh module graph thực tế.
+When the goal is testing both producer and projection from the application entry point, `@SpringBootTest(webEnvironment = NONE)` is an explicit choice. A module test inside `orderviews` can use an appropriate dependency mode to test consumer with producer, provided you verify the actual module graph.
 
-## 22. Architectural verification: giữ public event API
+## 22. Architectural Verification: Preserving the Public Event API
 
-Consumer `orderviews` được phép import event công khai:
+Consumer `orderviews` may import the public event:
 
 ~~~java
 import com.example.shop.orders.OrderPlaced;
 ~~~
 
-Nhưng không nên import JPA implementation của producer:
+Yet must not import the producer's JPA implementation:
 
 ~~~java
-// Vi phạm ranh giới module mặc định:
+// Violates default module boundaries:
 import com.example.shop.orders.internal.persistence.OrderEntity;
 ~~~
 
-Bài kiểm thử kiến trúc:
+Architecture verification test:
 
 **`src/test/java/com/example/shop/ModuleArchitectureTest.java`**
 
@@ -1308,9 +1308,9 @@ class ModuleArchitectureTest {
 }
 ~~~
 
-`verify()` kiểm tra các quy tắc kiến trúc Spring Modulith, như vòng phụ thuộc và truy cập ngoài public API. Nó **không** kiểm tra eventual consistency hay listener commit. Cần chạy song song **architecture test** và **event integration test**.
+`verify()` validates Spring Modulith architectural rules such as dependency cycles and access outside public APIs. It does **not** verify eventual consistency or listener commits. Run **architecture tests** alongside **event integration tests**.
 
-Nếu `orderviews` chỉ được phụ thuộc `orders`, có thể khai báo:
+If `orderviews` may only depend on `orders`, declare:
 
 ~~~java
 @ApplicationModule(allowedDependencies = "orders")
@@ -1319,9 +1319,9 @@ package com.example.shop.orderviews;
 import org.springframework.modulith.ApplicationModule;
 ~~~
 
-Whitelist phản ánh kiến trúc được review; không mở rộng bừa để test xanh. Nếu event nằm trong một named interface `orders::events`, whitelist phải theo tên interface đã khai báo thực tế.
+The whitelist reflects reviewed architecture; never widen it casually to make tests pass. If events reside in a named interface `orders::events`, configure the whitelist using the declared interface name.
 
-## 23. CI quality gate cho read model eventually consistent
+## 23. CI Quality Gates for Eventually Consistent Read Models
 
 ~~~mermaid
 flowchart LR
@@ -1331,155 +1331,155 @@ flowchart LR
     C --> R["Replay / ordering / retry tests"]
     R --> DB["Production-like DB tests"]
     DB --> E["Critical HTTP E2E"]
-    E --> G{"Mọi gate bắt buộc đạt?"}
-    G -- "Có" --> OK["Merge/release"]
-    G -- "Không" --> FIX["Sửa lỗi hoặc hồi quy"]
+    E --> G{"All required gates pass?"}
+    G -- "Yes" --> OK["Merge/release"]
+    G -- "No" --> FIX["Fix bugs or regressions"]
 ~~~
 
-| Gate | Rủi ro bảo vệ | Tần suất gợi ý |
+| Gate | Risk guarded | Suggested cadence |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Phụ thuộc API/package sai | Mọi PR, bắt buộc |
-| Producer module + `PublishedEvents` | Event thiếu/sai ID, payload, version | Mọi PR liên quan orders |
-| Projection integration | Listener không chạy, T2 rollback, mapping sai | Mọi PR liên quan read model |
-| Contract/version test | Version/snapshot semantics đổi | Mọi PR ảnh hưởng event contract |
-| Reliability | Duplicate, out-of-order, retry, recovery | Theo rủi ro, đặc biệt trước release |
-| PostgreSQL Testcontainers | Atomic upsert/isolation/constraint | Khi DB semantics quan trọng |
-| HTTP E2E | POST rồi GET read model cuối | Một số hành trình công khai |
+| `ApplicationModules.verify()` | Illegal API/package dependencies | Every PR, mandatory |
+| Producer module + `PublishedEvents` | Missing/wrong event ID, payload, version | Every PR touching `orders` |
+| Projection integration | Listener absent, T2 rollback, bad mapping | Every PR touching read model |
+| Contract/version tests | Changed version/snapshot semantics | Every PR affecting event contract |
+| Reliability | Duplicates, out-of-order, retries, recovery | Risk-based, especially pre-release |
+| PostgreSQL Testcontainers | Atomic upserts/isolation/constraints | When DB semantics matter |
+| HTTP E2E | POST followed by GET final read model | Selected public journeys |
 
-### Kỷ luật về timeout
+### Discipline Around Timeouts
 
-- Đặt deadline hữu hạn theo **độ trễ đã đo** và hợp đồng, không theo một con số sao chép.
-- Poll theo ID/version để tránh false positive.
-- Tách container/context startup khỏi thời gian hội tụ.
-- Theo dõi timeout rate và time-to-version p50/p95/p99 nếu đủ dữ liệu.
-- Điều tra lỗi schema, missed event, retry hay stale snapshot **trước khi** tăng timeout.
-- Không dùng `Thread.sleep` hàng loạt khiến suite chậm.
-- Không tắt test flaky vô thời hạn; xác định đó là bug race hay hạ tầng chậm.
-- Không coi một test eventual success là đủ để chứng minh durable recovery.
+- Set finite deadlines grounded in **measured latency** and contracts, not copy-pasted numbers.
+- Poll by ID/version to avoid false positives.
+- Separate container/context startup from convergence time.
+- Track timeout rate and time-to-version p50/p95/p99 when data permits.
+- Investigate schema errors, missed events, retries, or stale snapshots **before** raising timeouts.
+- Avoid widespread `Thread.sleep` slowing down the suite.
+- Never disable flaky tests indefinitely; determine whether the cause is a race bug or slow infrastructure.
+- Never treat an eventual-success test as sufficient proof of durable recovery.
 
-### Negative controls có giá trị
+### Valuable Negative Controls
 
-Trong một nhánh thực hành:
+In a practice branch:
 
-1. Bỏ dòng publish `OrderPlaced` → producer test phải đỏ.
-2. Bỏ `@ApplicationModuleListener` → producer test có thể vẫn xanh, projection integration phải đỏ.
-3. Đổi `sourceVersion` trong event thành sai số → assertion version phải đỏ.
-4. Đổi `customerId` projection thành giá trị khác → assertion payload phải đỏ.
-5. Thêm import từ `orderviews` tới `orders.internal` → architecture test phải đỏ.
+1. Remove the `OrderPlaced` publish line → producer test must fail.
+2. Remove `@ApplicationModuleListener` → producer test may still pass, projection integration must fail.
+3. Change `sourceVersion` in the event to a wrong number → version assertion must fail.
+4. Change projection `customerId` to another value → payload assertion must fail.
+5. Add an import from `orderviews` to `orders.internal` → architecture test must fail.
 
-Các thí nghiệm này cho thấy từng test bảo vệ một **mệnh đề độc lập**, không chỉ “test suite có nhiều class”.
+These experiments demonstrate each test protects an **independent claim**, not merely “a test suite with many classes”.
 
-## 24. Troubleshooting eventual consistency assertion
+## 24. Troubleshooting Eventual Consistency Assertions
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation path |
 | --- | --- | --- |
-| `PublishedEvents` xanh, projection mãi rỗng | Listener không đăng ký hoặc transaction T2 lỗi | Context, annotation, log listener và DB |
-| Projection hiện sau lần 2 nhưng test fail lần 1 | Assert tức thời dù contract eventual | Await đúng condition |
-| Awaitility mãi đọc empty dù DB đã có | Snapshot lấy trước polling, transaction/cache cũ | Query lại mỗi lần, transaction đọc ngắn |
-| Test pass nhờ dữ liệu cũ | Query `countAll() > 0` hoặc ID fixture cố định | Correlation ID duy nhất |
-| Projection tồn tại nhưng revision thấp | Consumer chưa bắt kịp hoặc lost event | Assert version, xem publication state |
-| Revision cao nhưng state bất hợp lệ | Out-of-order hoặc mapping bug | Version conditional update + business assertion |
-| Listener đã gọi nhưng read model chưa thấy | T2 chưa commit hoặc rollback | Query/transaction/exception |
-| Timeout chỉ trên CI | Executor/DB contention, stale read hoặc flaky fixture | Logs, p95/p99, pool metrics |
-| Mọi HTTP 500 bị biến thành timeout | Retry exceptions quá rộng | Phân loại terminal/transient |
-| Event trùng gây unique violation | Check-then-insert race | DB constraint + upsert/idempotency |
-| Event cũ ghi đè state mới | Không kiểm tra revision atomically | CAS/versioned upsert |
-| Transaction test có `@Transactional` | Không có producer commit/AFTER_COMMIT | Loại outer rollback khỏi consumer test |
-| Registry completed nhưng projection sai payload | Listener thành công về kỹ thuật nhưng logic sai | Assert snapshot đầy đủ |
-| PostgreSQL khác H2 | Locking/isolation/SQL khác | Testcontainers production-like |
-| Integration xanh nhưng architecture đỏ | Consumer import `orders.internal` | Sửa ranh giới API |
+| `PublishedEvents` green, projection always empty | Listener not registered or T2 failed | Context, annotations, listener logs, and DB |
+| Projection appears on attempt 2, test fails on attempt 1 | Immediate assertion despite eventual contract | Await proper condition |
+| Awaitility keeps reading empty despite DB row | Pre-polling snapshot, old transaction/cache | Re-query each poll, short read transaction |
+| Test passes from old data | `countAll() > 0` query or fixed ID fixture | Unique correlation ID |
+| Projection exists with lower version | Consumer lagging or lost event | Assert version, inspect publication state |
+| High version with invalid state | Out-of-order or mapping bug | Version-conditional update + business assertion |
+| Listener invoked yet read model missing | T2 uncommitted or rolled back | Query/transaction/exceptions |
+| Timeout only on CI | Executor/DB contention, stale reads, or flaky fixtures | Logs, p95/p99, pool metrics |
+| Every HTTP 500 turns into timeout | Overly broad exception retries | Classify terminal vs. transient |
+| Duplicate event triggers unique violation | Check-then-insert race | DB constraints + upsert/idempotency |
+| Old event overwrites new state | No atomic revision check | CAS/versioned upsert |
+| Test uses `@Transactional` | No producer commit / `AFTER_COMMIT` | Remove outer rollback from consumer test |
+| Registry completed yet projection payload wrong | Listener technically succeeded with bad logic | Assert full snapshot |
+| PostgreSQL differs from H2 | Different locking/isolation/SQL | Production-like Testcontainers |
+| Integration green yet architecture red | Consumer imports `orders.internal` | Fix API boundary |
 
-**Hướng chẩn đoán theo thứ tự:** Producer commit → event publish → listener được nạp/chạy → consumer transaction commit → query đúng ID → sourceVersion/state → cache/isolation/replica → registry/retry → môi trường và deadline.
+**Ordered diagnostic path:** Producer commit → event published → listener loaded/invoked → consumer transaction committed → query right ID → `sourceVersion`/state → cache/isolation/replica → registry/retries → environment and deadline.
 
-Đừng kết luận “eventual consistency nghĩa là cứ đợi lâu hơn” khi có bằng chứng query sai, event mất hoặc trạng thái đã FAILED terminal.
+Never conclude “eventual consistency just means waiting longer” when evidence points to wrong queries, lost events, or terminal `FAILED` states.
 
-## 25. Bài thực hành
+## 25. Practice Exercises
 
-### Bài A — Chuyển assertion tức thời thành eventual assertion
+### Exercise A — Convert an Immediate Assertion to an Eventual Assertion
 
-Cho:
+Given:
 
 ~~~java
 UUID id = orders.place("CUS-A");
 assertThat(orderViews.find(id)).isPresent();
 ~~~
 
-Hãy chuyển sang Awaitility với `untilAsserted`, `atMost` và `pollInterval`. Bổ sung assertion về `orderId`, `sourceVersion=1` và `state=PLACED`.
+Convert it to Awaitility using `untilAsserted`, `atMost`, and `pollInterval`. Add assertions on `orderId`, `sourceVersion=1`, and `state=PLACED`.
 
-**Tiêu chí đạt:** Test phải đỏ nếu listener bị bỏ annotation, version sai hoặc customerId sai; không chỉ chờ một row bất kỳ.
+**Pass criterion:** The test must fail if the listener annotation is removed, version is wrong, or `customerId` is wrong; not just waiting for any row.
 
-### Bài B — Bắt false positive do dữ liệu test cũ
+### Exercise B — Catch False Positives from Stale Test Data
 
-Tạo hai đơn có `orderId` khác nhau. Viết một test sai dùng `countAll() > 0` và một test đúng dùng `find(secondOrderId)`. Giải thích vì sao test sai có thể pass trước khi projection của đơn thứ hai xuất hiện.
+Create two orders with distinct `orderId`s. Write a flawed test using `countAll() > 0` and a proper test using `find(secondOrderId)`. Explain why the flawed test can pass before the second order's projection appears.
 
-### Bài C — Chứng minh việc poll một snapshot cũ là sai
+### Exercise C — Prove Polling a Stale Snapshot Is Wrong
 
-Gọi `OrderViews.find(id)` đúng một lần trước Awaitility rồi giữ `Optional` trong biến. Cho consumer cập nhật projection ở một thread khác; kiểm tra predicate trên biến cũ không bao giờ đổi. Sửa bằng việc gọi `find(id)` bên trong mỗi lần poll.
+Call `OrderViews.find(id)` once before Awaitility and keep the `Optional` in a variable. Have the consumer update the projection on another thread; observe the predicate on the stale variable never changes. Fix it by calling `find(id)` inside each poll.
 
-### Bài D — Bắt phiên bản read model bị trễ
+### Exercise D — Catch a Lagging Read Model Version
 
-Thiết kế một event cập nhật revision 2 và public API trả `sourceVersion`. Cho revision 1 đã tồn tại, tạm chặn listener revision 2 bằng controlled port/latch. Kiểm tra assertion chỉ `isPresent()` sẽ xanh sai, còn assertion `version>=2` chưa xanh. Release listener rồi xác nhận điều kiện đạt.
+Design a revision-2 update event and public API returning `sourceVersion`. With revision 1 already present, temporarily block the revision-2 listener using a controlled port/latch. Verify an `isPresent()`-only assertion passes falsely while `version>=2` does not pass yet. Release the listener and confirm convergence.
 
-### Bài E — Event đến sai thứ tự
+### Exercise E — Out-of-Order Events
 
-Tạo event snapshot revision 2 rồi phát lại revision 1. Kiểm tra projection không lùi version/state. Viết database conditional update hoặc optimistic-locking policy và test concurrent delivery.
+Create a revision-2 snapshot event and then replay revision 1. Verify the projection does not regress in version/state. Implement a database conditional update or optimistic-locking policy and test concurrent delivery.
 
-### Bài F — Negative assertion sau rollback
+### Exercise F — Negative Assertion After Rollback
 
-Dùng `TransactionTemplate` để tạo order, publish event rồi rollback. Giải thích vì sao `await().until(find(id).isEmpty())` có thể pass giả; bổ sung kiểm tra rollback nguồn và phase `AFTER_COMMIT`, điều khiển dispatch khi cần.
+Use `TransactionTemplate` to create an order, publish the event, and roll back. Explain why `await().until(find(id).isEmpty())` can pass falsely; add checks for source rollback and `AFTER_COMMIT` phase, controlling dispatch when needed.
 
-### Bài G — Xử lý consumer failure
+### Exercise G — Handling Consumer Failure
 
-Cho listener lỗi một lần. Nếu dự án cấu hình durable event publication registry, quan sát pending, resubmit và cuối cùng projection đúng version sau khi lỗi được gỡ. Tách business `FAILED` với timeout của test.
+Make the listener fail once. If the project configures a durable event publication registry, observe pending state, resubmit, and verify the projection reaches the right version after clearing the fault. Separate business `FAILED` from test timeouts.
 
-### Bài H — HTTP polling contract
+### Exercise H — HTTP Polling Contract
 
-Thiết kế `POST /orders` trả `orderId` và `expectedVersion`, `GET /order-views/{id}` trả trạng thái. Viết E2E theo ID/version, xử lý trạng thái pending và lỗi 401/403/404/429 rõ ràng. Không ignore mọi response rồi chờ một deadline chung.
+Design `POST /orders` returning `orderId` and `expectedVersion`, and `GET /order-views/{id}` returning state. Write E2E tests keyed by ID/version, handling pending states and 401/403/404/429 errors explicitly. Avoid ignoring all responses and waiting for one shared timeout.
 
-### Bài I — Bảo vệ ranh giới module
+### Exercise I — Protect Module Boundaries
 
-Chạy `ApplicationModules.verify()`. Thử để consumer import `orders.internal.persistence.OrderEntity`; xác nhận architecture test đỏ. Sửa bằng public event `OrderPlaced` và public query API của `orderviews`.
+Run `ApplicationModules.verify()`. Try making the consumer import `orders.internal.persistence.OrderEntity`; verify the architecture test fails. Fix it using the public event `OrderPlaced` and `orderviews`'s public query API.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao một read model `Optional.empty()` ngay sau POST chưa chắc là bug?
-2. `PublishedEvents` khác assertion projection đã commit như thế nào?
-3. Tại sao `Thread.sleep(...)` làm test chậm và flaky?
-4. Vì sao `findAll().size() > 0` có thể tạo false positive?
-5. Khi nào cần assert cả ID, version, state và payload?
-6. `sourceVersion >= 2` có đủ chứng minh state chính xác của revision 2 không?
-7. Vì sao transaction dài hoặc cache cũ làm polling không thấy cập nhật?
-8. Vì sao `until(find(id).isEmpty())` chưa phải kiểm tra âm đáng tin?
-9. Upsert chỉ dựa vào version phù hợp khi event là snapshot hay delta?
-10. Khi nào cần test persistent registry và Testcontainers?
-11. Vì sao hết timeout không đồng nghĩa workflow `FAILED`?
-12. Tại sao integration test xanh vẫn phải có `ApplicationModules.verify()`?
+1. Why is `Optional.empty()` from a read model right after POST not necessarily a bug?
+2. How does `PublishedEvents` differ from asserting a committed projection?
+3. Why does `Thread.sleep(...)` make tests slow and flaky?
+4. Why can `findAll().size() > 0` produce false positives?
+5. When must you assert ID, version, state, and payload together?
+6. Is `sourceVersion >= 2` sufficient to prove the exact state of revision 2?
+7. Why do long transactions or stale caches prevent polling from seeing updates?
+8. Why is `until(find(id).isEmpty())` not a trustworthy negative test?
+9. Is version-only upsert suitable for snapshot events or delta events?
+10. When should you test with a persistent registry and Testcontainers?
+11. Why does timing out not equal workflow `FAILED`?
+12. Why is `ApplicationModules.verify()` still needed even when integration tests pass?
 
-## 26. Checklist trước khi phê duyệt assertion eventual consistency
+## 26. Checklist Before Approving Eventual Consistency Assertions
 
-- [ ] Đã xác định nguồn dữ liệu authoritative và read model nào có thể lag.
-- [ ] Contract nói rõ đọc tức thời hay eventual, không lẫn hai kiểu consistency.
-- [ ] Completion criterion là kết quả nghiệp vụ quan sát được, không chỉ listener invoked.
-- [ ] Assertion dùng đúng correlation ID của request hiện tại.
-- [ ] Có kiểm tra source version/revision khi read model có thể đã tồn tại từ trước.
-- [ ] Có kiểm tra state và payload đủ mạnh để bắt sai mapping/ngữ nghĩa.
-- [ ] Mỗi lần poll thực sự query một snapshot mới.
-- [ ] Test không giữ outer transaction/snapshot cũ không cần thiết.
-- [ ] Deadline hữu hạn, poll interval hợp lý, không dùng `Thread.sleep` đoán.
-- [ ] Không ignore mọi exception HTTP/database một cách mù quáng.
-- [ ] Có phân biệt trạng thái terminal FAILED với timeout/unknown.
-- [ ] Negative assertion không pass ngay trước khi consumer bắt đầu.
-- [ ] Event duplicate/out-of-order có idempotency/version policy nếu cần.
-- [ ] Database constraint và atomicity được test trên engine phù hợp với production.
-- [ ] `@ApplicationModuleTest` + `PublishedEvents` chỉ được dùng làm bằng chứng producer.
-- [ ] Consumer integration test có listener thật và transaction commit thật.
-- [ ] Durable/recovery chỉ kết luận khi persistent registry và restart đã được kiểm thử.
-- [ ] Public API/dependency được kiểm tra bằng `ApplicationModules.verify()`.
-- [ ] Quality gate CI thực sự chạy các bài test quan trọng và giữ log chẩn đoán.
-- [ ] Có negative control khiến test đỏ khi publisher, listener hoặc version bị phá.
+- [ ] Authoritative data source and lagging read models are clearly identified.
+- [ ] Contract explicitly specifies immediate vs. eventual consistency without conflating them.
+- [ ] Completion criterion is an observable business outcome, not merely listener invocation.
+- [ ] Assertions use the current request's exact correlation ID.
+- [ ] Source version/revision is checked when the read model may already exist.
+- [ ] State and payload checks are strong enough to catch mapping/semantic errors.
+- [ ] Each poll actually queries a fresh snapshot.
+- [ ] Tests do not hold unnecessary outer transactions or stale snapshots.
+- [ ] Deadline is finite with sensible poll intervals; no guessed `Thread.sleep`.
+- [ ] HTTP/database exceptions are not blindly ignored.
+- [ ] Terminal `FAILED` state is distinguished from timeout/unknown.
+- [ ] Negative assertions cannot pass immediately before the consumer starts.
+- [ ] Duplicate/out-of-order events have idempotency/version policies when needed.
+- [ ] Database constraints and atomicity are tested on a production-like engine.
+- [ ] `@ApplicationModuleTest` + `PublishedEvents` are used solely as producer evidence.
+- [ ] Consumer integration tests use real listeners and real committed transactions.
+- [ ] Durability/recovery is claimed only after testing a persistent registry and restarts.
+- [ ] Public APIs/dependencies are verified with `ApplicationModules.verify()`.
+- [ ] CI quality gates actually run critical tests and retain diagnostic logs.
+- [ ] Negative controls fail tests when publisher, listener, or version is broken.
 
-## 27. Ghi nhớ
+## 27. Key Takeaways
 
-**Eventual consistency trong assertion** không phải chờ “thật lâu” cho tới khi kết quả xuất hiện. Cần biết **dữ liệu nào có thể trễ**, **phiên bản nào được mong đợi**, **kết quả nào được coi là hoàn thành**, và **điểm quan sát có thực sự đọc dữ liệu mới hay không**. Awaitility giúp chờ một điều kiện với deadline hữu hạn; nó không sửa được event mất, stale snapshot, version ghi lùi hoặc lỗi transaction.
+**Eventual consistency in assertions** does not mean waiting “a long time” until a result shows up. You must know **which data can lag**, **which version is expected**, **which outcome counts as complete**, and **whether the observation point actually reads fresh data**. Awaitility lets you wait for a condition with a finite deadline; it cannot fix lost events, stale snapshots, regressed versions, or broken transactions.
 
-Trong Spring Modulith, `@ApplicationModuleTest` và `PublishedEvents` kiểm tra producer phát event; integration test với `@ApplicationModuleListener` và database kiểm tra projection hội tụ sau commit; reliability test kiểm tra duplicate, out-of-order, retry và restart. Kết hợp `ApplicationModules.verify()` và quality gate CI để ngăn phụ thuộc sai lẫn hồi quy của read model bất đồng bộ.
+In Spring Modulith, `@ApplicationModuleTest` and `PublishedEvents` verify producer event publication; integration tests with `@ApplicationModuleListener` and a database verify post-commit projection convergence; reliability tests verify duplicates, out-of-order events, retries, and restarts. Combine `ApplicationModules.verify()` with CI quality gates to prevent both illegal dependencies and regressions in asynchronous read models.

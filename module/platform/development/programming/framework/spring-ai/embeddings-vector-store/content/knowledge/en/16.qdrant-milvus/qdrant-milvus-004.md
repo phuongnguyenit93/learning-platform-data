@@ -1,25 +1,25 @@
-# Metadata payload, chỉ mục lọc và tìm kiếm trong Qdrant
+# Metadata Payloads, Filter Indexes, and Search in Qdrant
 
-Một vector store không chỉ lưu embedding. Khi truy xuất tài liệu, ứng dụng thường cần giới hạn kết quả theo tenant, loại tài liệu, trạng thái xuất bản, thời gian hiệu lực hoặc nguồn dữ liệu. Những thuộc tính này được lưu cùng point dưới dạng **payload** trong Qdrant. Để lọc nhanh, Qdrant cho phép tạo **payload index** theo từng field; bộ máy tìm kiếm kết hợp index payload với vector index để chọn chiến lược truy vấn phù hợp.
+A vector store does not store embeddings alone. When retrieving documents, applications often need to restrict results by tenant, document type, publication status, effective date, or data source. These attributes are stored alongside each point as a **payload** in Qdrant. For fast filtering, Qdrant allows creating a **payload index** per field; the search engine combines payload indexes with the vector index to select an appropriate query strategy.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, `QdrantVectorStore` của Spring AI giúp lưu `Document`, tạo embedding qua `EmbeddingModel` và tìm kiếm tương đồng. Qdrant quản lý collection, vector index và payload index ở tầng database. Hiểu cách thiết kế payload, chọn kiểu index, tạo filter và kiểm tra kết quả giúp ứng dụng vừa tìm đúng nội dung vừa giới hạn dữ liệu theo điều kiện nghiệp vụ.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, Spring AI's `QdrantVectorStore` helps store `Document` instances, generate embeddings via `EmbeddingModel`, and run similarity search. Qdrant manages collections, vector indexes, and payload indexes at the database layer. Understanding how to design payloads, choose index types, construct filters, and verify results helps applications both find the right content and constrain data by business rules.
 
-## 1. Payload là gì?
+## 1. What Is a Payload?
 
-Trong Qdrant, một **point** là đơn vị dữ liệu được lưu trong collection. Point thường gồm ba thành phần:
+In Qdrant, a **point** is the unit of data stored in a collection. A point typically consists of three parts:
 
-- **ID:** định danh point.
-- **Vector:** một hoặc nhiều vector số dùng cho tìm kiếm tương đồng.
-- **Payload:** object JSON chứa các thuộc tính mô tả point.
+- **ID:** the point identifier.
+- **Vector:** one or more numeric vectors used for similarity search.
+- **Payload:** a JSON object containing attributes describing the point.
 
-Ví dụ point của một chunk tài liệu:
+Example point for a document chunk:
 
 ```json
 {
   "id": "hr-policy-v3-chunk-0007",
   "vector": [0.012, -0.084, 0.031],
   "payload": {
-    "doc_content": "Nhân viên gửi yêu cầu nghỉ phép cho quản lý trực tiếp.",
+    "doc_content": "Employees submit leave requests to their direct manager.",
     "tenantId": "acme",
     "department": "hr",
     "documentType": "policy",
@@ -31,13 +31,13 @@ Ví dụ point của một chunk tài liệu:
 }
 ```
 
-Vector trong ví dụ chỉ có ba phần tử để minh họa cấu trúc; vector thực tế phải có đúng số chiều của collection và `EmbeddingModel`. Payload có thể chứa text để trả lại cho ứng dụng, cùng metadata dùng để lọc hoặc truy vết.
+The vector in the example has only three elements to illustrate structure; real vectors must match the exact dimensions of the collection and `EmbeddingModel`. The payload can store text to return to the application, alongside metadata used for filtering or traceability.
 
-Khi dùng Spring AI `QdrantVectorStore`, nội dung document mặc định được lưu trong payload field `doc_content`; có thể đổi tên bằng `content-field-name` hoặc `contentFieldName(...)` khi tích hợp collection có schema sẵn. Metadata của `Document` được chuyển thành các payload field để filter. Ví dụ `metadata` có key `tenantId` thì filter Spring AI dùng key `tenantId`, không tự thêm tiền tố `metadata.` như một số backend lưu metadata dưới object lồng nhau.
+When using Spring AI `QdrantVectorStore`, document content is stored by default in the `doc_content` payload field; this can be renamed via `content-field-name` or `contentFieldName(...)` when integrating an existing collection with a predefined schema. `Document` metadata entries become payload fields for filtering. For example, if `metadata` has a `tenantId` key, Spring AI filters use the key `tenantId` directly without adding a `metadata.` prefix as some backends that nest metadata under a sub-object do.
 
-### Cấu hình QdrantVectorStore trong Spring AI
+### Configuring QdrantVectorStore in Spring AI
 
-Thêm starter Qdrant tương ứng với BOM Spring AI mà dự án đang sử dụng:
+Add the Qdrant starter matching the Spring AI BOM used by your project:
 
 ```xml
 <dependency>
@@ -46,7 +46,7 @@ Thêm starter Qdrant tương ứng với BOM Spring AI mà dự án đang sử d
 </dependency>
 ```
 
-Ví dụ cấu hình kết nối trong `application.yml`:
+Example connection configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -63,70 +63,70 @@ spring:
         initialize-schema: false
 ```
 
-`port` trong cấu hình này là cổng gRPC. `dimensions` phải khớp với vector do `EmbeddingModel` tạo ra. `initialize-schema` mặc định là `false`; nếu collection chưa tồn tại, hãy tạo trước bằng Qdrant API hoặc bật initialization có chủ đích trong môi trường phù hợp. Với production, nên quản lý collection và payload index bằng quy trình triển khai riêng.
+`port` in this configuration is the gRPC port. `dimensions` must match the vectors produced by `EmbeddingModel`. `initialize-schema` defaults to `false`; if the collection does not exist yet, create it beforehand via the Qdrant API or enable initialization intentionally in the appropriate environment. In production, manage collections and payload indexes via a separate deployment process.
 
-`initialize-schema` giúp `QdrantVectorStore` tạo collection với cấu hình vector; nó không thay thế bước khai báo payload index cho từng metadata field cần lọc. Các lệnh tạo payload index trong phần sau vẫn cần được chạy cho collection tương ứng.
+`initialize-schema` lets `QdrantVectorStore` create the collection with vector settings; it does not replace declaring payload indexes for each metadata field that needs filtering. The payload index creation commands in later sections still must be executed for the target collection.
 
-## 2. Phân biệt payload với vector index
+## 2. Distinguishing Payload Indexes from Vector Indexes
 
-Qdrant dùng hai nhóm index phối hợp với nhau:
+Qdrant uses two index groups working together:
 
-| Nhóm index | Tối ưu cho | Ví dụ |
+| Index Group | Optimized For | Examples |
 |---|---|---|
-| Vector index | Tìm các vector gần vector truy vấn | HNSW cho nearest-neighbor search |
-| Payload index | Tìm point thỏa điều kiện metadata | `tenantId`, `status`, `publishedYear` |
+| Vector index | Finding vectors close to the query vector | HNSW for nearest-neighbor search |
+| Payload index | Finding points matching metadata conditions | `tenantId`, `status`, `publishedYear` |
 
-Vector index giúp tìm kiếm theo ngữ nghĩa; payload index giúp xác định nhanh tập point thỏa filter. Chỉ có vector index không đủ để đảm bảo filter hiệu quả. Qdrant còn dùng payload index để ước lượng cardinality — số point dự kiến khớp điều kiện — từ đó chọn cách thực thi phù hợp.
+The vector index enables semantic search; the payload index quickly identifies the set of points matching filters. Having only a vector index is insufficient to guarantee efficient filtering. Qdrant also uses payload indexes to estimate cardinality — the expected number of points matching a condition — and choose the best execution strategy.
 
-Ví dụ, truy vấn “quy trình nghỉ phép” có thể tìm được nhiều vector gần nhau. Filter `tenantId == 'acme'` và `status == 'PUBLISHED'` giới hạn kết quả vào tài liệu đã xuất bản của tenant hiện tại. Vector ranking vẫn quyết định độ gần trong tập ứng viên hợp lệ.
+For example, the query "leave request procedure" might match many nearby vectors. Filtering by `tenantId == 'acme'` and `status == 'PUBLISHED'` restricts results to published documents belonging to the current tenant. Vector ranking still determines closeness within the valid candidate set.
 
-## 3. Chọn kiểu payload index theo kiểu dữ liệu
+## 3. Choosing Payload Index Types by Data Type
 
-Qdrant hỗ trợ nhiều loại payload index. Kiểu index phải phù hợp với kiểu giá trị và phép lọc mà ứng dụng dùng.
+Qdrant supports multiple payload index types. The index type must match the value type and the filtering operations your application uses.
 
-| Kiểu index | Dữ liệu phù hợp | Điều kiện được hỗ trợ thường gặp | Ví dụ field |
+| Index Type | Suitable Data | Commonly Supported Conditions | Example Fields |
 |---|---|---|---|
-| `keyword` | Chuỗi cần so khớp chính xác | Match, substring và tùy chọn prefix | `tenantId`, `status`, `documentType` |
-| `integer` | Số nguyên | Match và range | `publishedYear`, `page`, `priority` |
-| `float` | Số thực | Range | `price`, `score`, `weight` |
-| `bool` | Boolean | Match | `isPublic`, `isArchived` |
-| `datetime` | Thời điểm | Range theo thời gian | `publishedAt`, `expiresAt` |
-| `geo` | Tọa độ địa lý | Bounding box, radius | `location` |
-| `text` | Chuỗi cần tìm theo từ/ngữ | Full-text filtering | `title`, `summary` |
-| `uuid` | UUID | Match tối ưu cho UUID | `sourceUuid` |
+| `keyword` | Strings requiring exact matching | Match, substring, and optional prefix | `tenantId`, `status`, `documentType` |
+| `integer` | Integers | Match and range | `publishedYear`, `page`, `priority` |
+| `float` | Floating-point numbers | Range | `price`, `score`, `weight` |
+| `bool` | Booleans | Match | `isPublic`, `isArchived` |
+| `datetime` | Timestamps | Time-based range | `publishedAt`, `expiresAt` |
+| `geo` | Geographic coordinates | Bounding box, radius | `location` |
+| `text` | Strings searched by words/phrases | Full-text filtering | `title`, `summary` |
+| `uuid` | UUIDs | Optimized matching for UUIDs | `sourceUuid` |
 
-Hai loại chuỗi cần phân biệt:
+Two string types must be distinguished:
 
-- `keyword` dùng để so khớp giá trị nguyên vẹn, ví dụ `status = PUBLISHED` hoặc `tenantId = acme`.
-- `text` là full-text index; nội dung được tokenize để tìm từ hoặc cụm từ theo cấu hình tokenizer.
+- `keyword` is for exact whole-value matching, such as `status = PUBLISHED` or `tenantId = acme`.
+- `text` is a full-text index; content is tokenized to search for words or phrases according to the tokenizer configuration.
 
-Không dùng `text` thay cho `keyword` nếu yêu cầu là so khớp chính xác ID, trạng thái hoặc mã phân loại. Ngược lại, không dùng `keyword` nếu cần tìm các từ xuất hiện trong một đoạn mô tả dài.
+Do not use `text` instead of `keyword` when you need exact matching on IDs, statuses, or classification codes. Conversely, do not use `keyword` if you need to search for words inside a long description.
 
-## 4. Thiết kế payload schema cho tài liệu RAG
+## 4. Designing a Payload Schema for RAG Documents
 
-Một payload schema tốt nên ổn định, có kiểu dữ liệu rõ ràng và phản ánh các điều kiện truy xuất thực tế. Ví dụ:
+A good payload schema is stable, strongly typed, and reflects real retrieval conditions. Example:
 
-| Field | Kiểu payload | Dùng cho |
+| Field | Payload Type | Used For |
 |---|---|---|
-| `tenantId` | `keyword` | Cách ly dữ liệu theo tenant |
-| `department` | `keyword` | Giới hạn theo phòng ban |
-| `documentType` | `keyword` | Phân loại policy, guide, FAQ |
-| `status` | `keyword` | Chỉ lấy tài liệu đã xuất bản |
-| `publishedYear` | `integer` | Lọc theo khoảng năm |
-| `publishedAt` | `datetime` | Lọc theo thời điểm hiệu lực |
-| `isPublic` | `bool` | Lọc tài liệu công khai |
-| `sourceId` | `keyword` hoặc `uuid` | Truy vết và xóa theo nguồn |
-| `title` | `text` hoặc `keyword` | Full-text hoặc so khớp tên chính xác tùy nhu cầu |
+| `tenantId` | `keyword` | Data isolation per tenant |
+| `department` | `keyword` | Scoping by department |
+| `documentType` | `keyword` | Classifying policy, guide, FAQ |
+| `status` | `keyword` | Retrieving only published documents |
+| `publishedYear` | `integer` | Filtering by year range |
+| `publishedAt` | `datetime` | Filtering by effective timestamp |
+| `isPublic` | `bool` | Filtering public documents |
+| `sourceId` | `keyword` or `uuid` | Traceability and deletion by source |
+| `title` | `text` or `keyword` | Full-text or exact title matching depending on needs |
 
-Nên chuẩn hóa tên field và kiểu dữ liệu trước khi nạp số lượng lớn document. Nếu cùng một field lúc được ghi là số, lúc lại là chuỗi số, filter range hoặc payload index có thể không hoạt động như mong đợi.
+Standardize field names and data types before ingesting large document volumes. If the same field is written sometimes as a number and other times as a numeric string, range filters or payload indexes may fail to behave as expected.
 
-Không đưa mọi metadata vào index chỉ vì chúng tồn tại. Chỉ mục những field thật sự xuất hiện trong filter hoặc cần full-text search. Payload vẫn có thể chứa field không được index; chúng có thể được trả về cùng kết quả, nhưng truy vấn filter trên field không index có thể chậm hoặc bị từ chối khi strict mode được bật.
+Do not index every metadata field just because it exists. Index only fields that actually appear in filters or require full-text search. Payloads can still hold unindexed fields; they can be returned with results, though filtering on unindexed fields may be slow or rejected when strict mode is enabled.
 
-## 5. Tạo payload index bằng REST API
+## 5. Creating Payload Indexes via the REST API
 
-Qdrant tạo payload index theo từng collection và field. Ví dụ tạo index cho `tenantId` kiểu keyword:
+Qdrant creates payload indexes per collection and field. Example creating a `keyword` index for `tenantId`:
 
-Nếu collection chưa tồn tại, tạo collection trước với vector size và distance metric phù hợp:
+If the collection does not exist yet, create it first with the appropriate vector size and distance metric:
 
 ```bash
 curl -X PUT "http://localhost:6333/collections/knowledge" \
@@ -139,7 +139,7 @@ curl -X PUT "http://localhost:6333/collections/knowledge" \
   }'
 ```
 
-Ví dụ dùng một vector không đặt tên. Nếu collection dùng named vectors hoặc nhiều vector field, cấu hình collection và cách ghi vector phải khớp schema đó; không dùng cấu hình đơn vector này cho collection đa vector.
+The example uses a single unnamed vector. If the collection uses named vectors or multiple vector fields, collection configuration and vector writes must match that schema; do not use this single-vector configuration for a multi-vector collection.
 
 ```bash
 curl -X PUT "http://localhost:6333/collections/knowledge/index?wait=true" \
@@ -150,7 +150,7 @@ curl -X PUT "http://localhost:6333/collections/knowledge/index?wait=true" \
   }'
 ```
 
-Tạo index cho các field thường dùng trong truy xuất tài liệu:
+Create indexes for fields commonly used in document retrieval:
 
 ```bash
 curl -X PUT "http://localhost:6333/collections/knowledge/index?wait=true" \
@@ -168,51 +168,51 @@ curl -X PUT "http://localhost:6333/collections/knowledge/index?wait=true" \
   }'
 ```
 
-Tham số `wait=true` yêu cầu API chờ thao tác tạo index hoàn tất trước khi trả kết quả. Trong production, cần xác thực bằng API key hoặc cơ chế bảo vệ endpoint tương ứng; không mở REST API quản trị Qdrant ra Internet mà không có lớp bảo vệ.
+The `wait=true` parameter asks the API to wait until index creation finishes before returning. In production, authenticate with an API key or appropriate endpoint protection; never expose Qdrant's administrative REST API to the Internet without protection.
 
-Nếu field nằm trong object lồng nhau, Qdrant hỗ trợ dot notation, ví dụ `attributes.tenantId`. Tuy nhiên, với payload do Spring AI `QdrantVectorStore` tạo theo metadata map thông thường, hãy kiểm tra cấu trúc payload thực tế trước khi dùng path lồng nhau; metadata key thường được đưa lên payload ở cấp field trực tiếp.
+If a field is inside a nested object, Qdrant supports dot notation such as `attributes.tenantId`. However, with payloads created by Spring AI `QdrantVectorStore` from a flat metadata map, check the actual payload structure before using nested paths; metadata keys are usually placed at the top level of the payload.
 
-## 6. Tạo payload index trước khi nạp dữ liệu
+## 6. Creating Payload Indexes Before Data Ingestion
 
-Thứ tự tạo index ảnh hưởng tới khả năng tìm kiếm có filter của HNSW. Qdrant khuyến nghị tạo payload index sau khi tạo collection và trước khi nạp point. Khi payload index đã tồn tại trong lúc dữ liệu được đưa vào, Qdrant có thể tạo thêm các cạnh filter-aware trong HNSW graph.
+Index creation order impacts HNSW's filtered search capability. Qdrant recommends creating payload indexes after creating the collection and before ingesting points. When payload indexes already exist as data is inserted, Qdrant can build additional filter-aware edges in the HNSW graph.
 
-Nếu tạo payload index sau khi đã nạp dữ liệu, index payload vẫn có thể phục vụ filter và query planning. Tuy nhiên, HNSW graph cũ không tự có toàn bộ các cạnh được xây dựng dựa trên index mới. Muốn tận dụng filter-aware edges, cần rebuild HNSW index theo hướng dẫn vận hành của Qdrant.
+If payload indexes are created after data has already been loaded, the payload index can still serve filters and query planning. However, the existing HNSW graph will not automatically gain all edges built from the new index. To leverage filter-aware edges, you must rebuild the HNSW index according to Qdrant's operational documentation.
 
-Quy trình khuyến nghị:
+Recommended workflow:
 
-1. Tạo collection với vector size và distance metric phù hợp embedding model.
-2. Tạo payload index cho các field filter chính như `tenantId`, `status`, `documentType`.
-3. Nạp document và metadata qua `VectorStore.add(...)`.
-4. Kiểm tra payload schema và số lượng point được lập chỉ mục.
-5. Chạy truy vấn có filter và đo latency, recall, số kết quả.
+1. Create the collection with vector size and distance metric matching the embedding model.
+2. Create payload indexes for primary filter fields such as `tenantId`, `status`, and `documentType`.
+3. Ingest documents and metadata via `VectorStore.add(...)`.
+4. Inspect the actual payload schema and indexed point count.
+5. Run filtered queries and measure latency, recall, and result counts.
 
-Không tạo index cho mọi field dự đoán có thể dùng trong tương lai. Mỗi payload index tiêu tốn CPU, bộ nhớ và dung lượng lưu trữ. Hãy chọn field có tần suất filter cao và khả năng thu hẹp tập kết quả tốt.
+Do not create indexes for every field you speculate might be used in the future. Each payload index consumes CPU, memory, and storage. Choose fields with high filter frequency and strong result-narrowing power.
 
-## 7. Query planner sử dụng payload index như thế nào?
+## 7. How Does the Query Planner Use Payload Indexes?
 
-Khi nhận truy vấn có filter, Qdrant ước lượng số point khớp từng điều kiện. Với nhiều điều kiện, query planner có thể ưu tiên index có tính chọn lọc cao nhất trước.
+When receiving a filtered query, Qdrant estimates how many points match each condition. With multiple conditions, the query planner can prioritize the most selective index first.
 
-Ví dụ:
+Example:
 
 ```text
-tenantId = "acme"          -> 1.5% số point
-status = "PUBLISHED"       -> 80% số point
-documentType = "policy"    -> 12% số point
+tenantId = "acme"          -> 1.5% of points
+status = "PUBLISHED"       -> 80% of points
+documentType = "policy"    -> 12% of points
 ```
 
-Trong ví dụ, `tenantId` có thể thu hẹp tập ứng viên mạnh hơn `status`. Index giúp Qdrant xác định các point phù hợp và chọn chiến lược tìm kiếm trên vector index. Kết quả thực tế phụ thuộc cardinality, số segment, cấu hình HNSW và phiên bản Qdrant; không nên giả định planner luôn dùng cùng một thứ tự hoặc cùng một thuật toán.
+In this example, `tenantId` narrows the candidate set much more strongly than `status`. Indexes help Qdrant identify matching points and choose a search strategy over the vector index. Actual behavior depends on cardinality, segment count, HNSW settings, and Qdrant version; do not assume the planner always uses the exact same order or algorithm.
 
-Payload index có chi phí. Nếu index một field có rất ít giá trị khác nhau và gần như mọi point đều có cùng giá trị, mức giảm ứng viên có thể thấp. Hãy dùng thống kê filter và benchmark để quyết định field nào đáng index.
+Payload indexes have a cost. Indexing a field with very few distinct values where nearly every point shares the same value yields low candidate reduction. Use filter statistics and benchmarks to decide which fields are worth indexing.
 
-## 8. Kết hợp filter với tìm kiếm tương đồng
+## 8. Combining Filters with Similarity Search
 
-Qdrant hỗ trợ các clause chính:
+Qdrant supports three main clauses:
 
-- `must`: mọi điều kiện đều phải đúng, tương đương AND.
-- `should`: ít nhất một điều kiện phải đúng, tương đương OR.
-- `must_not`: loại các point thỏa điều kiện được liệt kê.
+- `must`: every condition must be true, equivalent to AND.
+- `should`: at least one condition must be true, equivalent to OR.
+- `must_not`: excludes points matching the listed conditions.
 
-Ví dụ filter native Qdrant:
+Native Qdrant filter example:
 
 ```json
 {
@@ -227,11 +227,11 @@ Ví dụ filter native Qdrant:
 }
 ```
 
-Các điều kiện có thể lồng nhau để tạo biểu thức phức tạp. Qdrant còn hỗ trợ match, range, geo, full-text, kiểm tra null/rỗng và điều kiện ID tùy loại truy vấn. Các field filter quan trọng nên có payload index tương ứng.
+Conditions can be nested to form complex expressions. Qdrant also supports match, range, geo, full-text, null/empty checks, and ID conditions depending on query type. Important filter fields should have corresponding payload indexes.
 
-## 9. Dùng FilterExpressionBuilder với Spring AI
+## 9. Using FilterExpressionBuilder with Spring AI
 
-Spring AI cung cấp metadata filter portable. `QdrantVectorStore` chuyển biểu thức chung sang filter riêng của Qdrant. Ví dụ:
+Spring AI provides portable metadata filters. `QdrantVectorStore` translates portable expressions into Qdrant-specific filters. Example:
 
 ```java
 import java.util.List;
@@ -274,20 +274,20 @@ public class KnowledgeSearchService {
 }
 ```
 
-Ở đây, `tenantId`, `status` và `publishedYear` phải tồn tại trong payload của document. Filter expression chỉ mô tả điều kiện; để truy vấn hiệu quả, collection cần payload index với kiểu `keyword` cho hai field chuỗi và `integer` cho `publishedYear`.
+Here, `tenantId`, `status`, and `publishedYear` must exist in the document payload. The filter expression only describes the condition; for efficient querying, the collection needs `keyword` payload indexes for the two string fields and an `integer` index for `publishedYear`.
 
-`tenantId` trong ví dụ phải được lấy từ principal đã xác thực ở phía server, không lấy trực tiếp từ input chưa kiểm tra của client. Metadata filter giúp giới hạn tập truy xuất, nhưng không thay thế xác thực, phân quyền hoặc ACL của ứng dụng.
+`tenantId` in this example must come from a server-side authenticated principal, never directly from unverified client input. Metadata filters help restrict the retrieval set, but they do not replace application authentication, authorization, or ACLs.
 
-## 10. Kiểm tra payload index bằng collection info
+## 10. Inspecting Payload Indexes via Collection Info
 
-Có thể xem schema payload của collection bằng API thông tin collection:
+You can inspect a collection's payload schema using the collection info API:
 
 ```bash
 curl "http://localhost:6333/collections/knowledge" \
   -H "api-key: ${QDRANT_API_KEY}"
 ```
 
-Trong phản hồi, phần `payload_schema` cho biết các field đã được index và kiểu dữ liệu của chúng. Ví dụ:
+In the response, the `payload_schema` section shows indexed fields and their data types. Example:
 
 ```json
 {
@@ -299,26 +299,26 @@ Trong phản hồi, phần `payload_schema` cho biết các field đã được 
 }
 ```
 
-Kiểm tra này giúp xác nhận field name và type đúng với filter mà ứng dụng gửi. Nếu `publishedYear` vô tình được index thành `keyword`, điều kiện range có thể không hoạt động như dự kiến.
+This check confirms that field names and types match the filters sent by the application. If `publishedYear` was accidentally indexed as `keyword`, range conditions may not behave as expected.
 
-## 11. Strict mode và filter trên field chưa index
+## 11. Strict Mode and Filtering on Unindexed Fields
 
-Qdrant có thể thực thi filter trên payload field chưa được index bằng cách đọc payload của các point ứng viên. Điều này có thể chậm và tiêu tốn tài nguyên, đặc biệt khi collection lớn.
+Qdrant can execute filters on unindexed payload fields by reading the payloads of candidate points. This can be slow and resource-intensive, especially in large collections.
 
-Strict mode cho phép từ chối các truy vấn filter trên field chưa index bằng cấu hình `unindexed_filtering_retrieve: false`. Cách này giúp phát hiện sớm việc thiếu payload index thay vì âm thầm để một truy vấn chậm ảnh hưởng các request khác.
+Strict mode allows rejecting filter queries on unindexed fields via `unindexed_filtering_retrieve: false`. This catches missing payload indexes early instead of silently letting a slow query degrade other requests.
 
-Khi bật strict mode:
+When enabling strict mode:
 
-- Kiểm tra tất cả filter field đã được index đúng kiểu.
-- Thêm test cho các filter mới trước khi triển khai.
-- Theo dõi lỗi truy vấn do field chưa index.
-- Cập nhật schema/index có kiểm soát khi thêm field nghiệp vụ.
+- Verify all filter fields are indexed with the right types.
+- Add tests for new filters before deployment.
+- Monitor query errors caused by unindexed fields.
+- Update schemas/indexes in a controlled way when adding business fields.
 
-Không bật chế độ từ chối filter chưa index nếu chưa có inventory đầy đủ các truy vấn hiện tại; nếu không, các truy vấn đang hoạt động có thể bắt đầu lỗi sau khi cấu hình được áp dụng.
+Do not enable rejection of unindexed filters without a complete inventory of existing queries; otherwise, working queries may start failing once the configuration takes effect.
 
-## 12. Nested payload và điều kiện trên cùng phần tử
+## 12. Nested Payloads and Same-Element Conditions
 
-Payload có thể chứa object hoặc array lồng nhau. Ví dụ một document có danh sách các quyền truy cập:
+Payloads can contain nested objects or arrays. For example, a document might have a list of access permissions:
 
 ```json
 {
@@ -329,15 +329,15 @@ Payload có thể chứa object hoặc array lồng nhau. Ví dụ một documen
 }
 ```
 
-Nếu điều kiện yêu cầu cùng một phần tử trong array phải có `role = manager` và `department = hr`, dùng nested filter để giữ quan hệ giữa các field trong cùng object. Nếu chỉ dùng hai filter phẳng, một điều kiện có thể khớp phần tử thứ nhất và điều kiện còn lại khớp phần tử thứ hai, dẫn đến kết quả sai ý nghĩa.
+If a condition requires the same array element to have `role = manager` and `department = hr`, use a nested filter to preserve the relationship between fields within the same object. If you only use two flat filters, one condition could match the first element and the other match the second element, yielding semantically wrong results.
 
-Với nested filter hiệu năng cao, Qdrant hỗ trợ per-element payload index cho field trong array object ở các phiên bản phù hợp. Chỉ dùng khi schema thực tế và điều kiện nested cần thiết; index thường trên các field riêng lẻ có thể chỉ thu hẹp ứng viên và Qdrant vẫn cần đọc payload để xác minh cùng phần tử.
+For high-performance nested filtering, Qdrant supports per-element payload indexes for fields in object arrays in supported versions. Use this only when your actual schema and nested conditions require it; standard indexes on individual fields may only narrow candidates while Qdrant still reads payloads to verify same-element matches.
 
-## 13. Full-text index khác keyword index
+## 13. Full-Text Index vs. Keyword Index
 
-Nếu muốn tìm các từ trong `title` hoặc `summary`, Qdrant hỗ trợ full-text payload index với kiểu `text`. Có thể cấu hình tokenizer, lowercase, stemming, stopwords và phrase matching tùy nhu cầu.
+If you want to search for words within `title` or `summary`, Qdrant supports a full-text payload index of type `text`. You can configure tokenizers, lowercasing, stemming, stopwords, and phrase matching as needed.
 
-Ví dụ tạo full-text index:
+Example creating a full-text index:
 
 ```bash
 curl -X PUT "http://localhost:6333/collections/knowledge/index?wait=true" \
@@ -352,21 +352,21 @@ curl -X PUT "http://localhost:6333/collections/knowledge/index?wait=true" \
   }'
 ```
 
-`keyword` phù hợp với `title = 'Spring AI Guide'` nếu cần so khớp nguyên văn. `text` phù hợp với điều kiện tìm từ hoặc cụm từ bên trong tiêu đề. Hai loại index giải quyết hai yêu cầu khác nhau; không nên tạo cả hai nếu ứng dụng không có truy vấn tương ứng.
+`keyword` fits `title = 'Spring AI Guide'` when exact string matching is required. `text` fits conditions searching for words or phrases inside the title. The two index types solve different requirements; do not create both unless the application performs both kinds of queries.
 
-## 14. Payload index ảnh hưởng HNSW như thế nào?
+## 14. How Payload Indexes Affect HNSW
 
-Qdrant có thể tạo thêm các cạnh filter-aware trong HNSW dựa trên payload index. Điều này hỗ trợ tìm kiếm khi filter giới hạn một phần dữ liệu trong đồ thị.
+Qdrant can build additional filter-aware edges in HNSW based on payload indexes. This aids search when filters restrict a subset of data in the graph.
 
-Nếu payload index được tạo trước khi ingestion, HNSW có thể tận dụng các field đó khi xây dựng đồ thị. Nếu payload index được thêm sau, cần cân nhắc rebuild HNSW để có thêm các cạnh filter-aware. Rebuild index tiêu tốn tài nguyên và thời gian, vì vậy cần lên lịch vận hành và theo dõi trạng thái.
+If payload indexes are created prior to ingestion, HNSW can leverage those fields while building the graph. If payload indexes are added afterward, consider rebuilding HNSW to gain filter-aware edges. Index rebuilds consume resources and time, so schedule them operationally and monitor status.
 
-Với các tổ hợp filter rất chặt hoặc nhiều điều kiện, graph vẫn có thể khó đi qua đủ vùng phù hợp. Qdrant cung cấp ACORN search algorithm cho một số trường hợp filtered search khó; đây là cấu hình nâng cao cần benchmark theo dữ liệu và phiên bản, không phải mặc định cần bật cho mọi collection.
+With very tight filter combinations or many conditions, the graph may still struggle to traverse enough matching regions. Qdrant provides the ACORN search algorithm for certain challenging filtered search scenarios; this is an advanced setting that should be benchmarked per dataset and version rather than enabled blindly on every collection.
 
-## 15. Khi nào nên dùng native Qdrant client?
+## 15. When to Use the Native Qdrant Client?
 
-`VectorStore` và `FilterExpressionBuilder` cung cấp API portable cho các thao tác phổ biến. Tuy nhiên, một số tính năng riêng của Qdrant như tạo payload index, cấu hình index chuyên sâu, nested condition, per-element index hoặc ACORN có thể cần native client hoặc REST API.
+`VectorStore` and `FilterExpressionBuilder` provide a portable API for common operations. However, Qdrant-specific capabilities such as creating payload indexes, advanced index settings, nested conditions, per-element indexes, or ACORN may require the native client or REST API.
 
-Spring AI `QdrantVectorStore` cung cấp `getNativeClient()` để truy cập `QdrantClient` khi bean thực tế là `QdrantVectorStore`:
+Spring AI's `QdrantVectorStore` provides `getNativeClient()` to access `QdrantClient` when the underlying bean is `QdrantVectorStore`:
 
 ```java
 import java.util.Optional;
@@ -387,32 +387,32 @@ public class QdrantNativeOperations {
 
         if (nativeClient.isPresent()) {
             QdrantClient client = nativeClient.get();
-            // Dùng API native cho payload index hoặc tính năng riêng của Qdrant.
+            // Use the native API for payload indexes or Qdrant-specific features.
         }
     }
 }
 ```
 
-Nếu cần tạo index trong quá trình triển khai, nên tách migration/index provisioning khỏi request runtime. Cấp quyền quản trị index cho tài khoản triển khai; tài khoản ứng dụng chỉ nên có quyền đọc/ghi và truy vấn cần thiết.
+If indexes must be created during deployment, separate migration/index provisioning from runtime request handling. Grant index administration privileges to deployment credentials; application credentials should only have the necessary read/write and query permissions.
 
-## 16. Quy trình thiết kế payload index
+## 16. Payload Index Design Workflow
 
-Một quy trình triển khai có thể thực hiện theo thứ tự:
+A deployment workflow can proceed in this order:
 
-1. Liệt kê filter trong các use case tìm kiếm: tenant, trạng thái, loại tài liệu, ngày, phòng ban.
-2. Chuẩn hóa tên field và kiểu dữ liệu trong `Document.metadata`.
-3. Tạo collection với vector size và distance metric khớp `EmbeddingModel`.
-4. Tạo payload index cho field filter quan trọng trước khi nạp point.
-5. Nạp một tập document mẫu qua `VectorStore.add(...)`.
-6. Kiểm tra payload thực tế và `payload_schema`.
-7. Chạy similarity search không filter và có filter để đối chiếu kết quả.
-8. Đo latency, recall và số kết quả sau filter.
-9. Bật strict mode nếu muốn bắt buộc các truy vấn dùng field đã index, sau khi đã kiểm tra toàn bộ query path.
-10. Theo dõi kích thước payload index và điều chỉnh field được index theo workload.
+1. List filters across search use cases: tenant, status, document type, date, department.
+2. Standardize field names and data types in `Document.metadata`.
+3. Create the collection with vector size and distance metric matching `EmbeddingModel`.
+4. Create payload indexes for key filter fields before ingesting points.
+5. Ingest a sample set of documents via `VectorStore.add(...)`.
+6. Inspect actual payloads and `payload_schema`.
+7. Run unfiltered and filtered similarity search to compare results.
+8. Measure latency, recall, and post-filter result counts.
+9. Enable strict mode if you want to enforce indexed-field queries, after verifying all query paths.
+10. Monitor payload index sizes and adjust indexed fields according to workload.
 
-## 17. Kiểm thử metadata filtering
+## 17. Testing Metadata Filtering
 
-Nên chuẩn bị dữ liệu kiểm thử có các giá trị khác nhau để chứng minh filter thực sự giới hạn đúng tập point:
+Prepare test data with distinct values to prove that filters actually restrict the point set accurately:
 
 | ID | tenantId | status | documentType | publishedYear |
 |---|---|---|---|---:|
@@ -421,35 +421,35 @@ Nên chuẩn bị dữ liệu kiểm thử có các giá trị khác nhau để 
 | `p3` | `acme` | `PUBLISHED` | `guide` | 2023 |
 | `p4` | `globex` | `PUBLISHED` | `policy` | 2025 |
 
-Truy vấn `tenantId = acme AND status = PUBLISHED AND publishedYear >= 2024` chỉ được phép trả `p1`. Bộ kiểm thử nên xác nhận:
+The query `tenantId = acme AND status = PUBLISHED AND publishedYear >= 2024` must return only `p1`. The test suite should verify:
 
-- Kết quả không chứa point của tenant khác.
-- Point có trạng thái `DRAFT` bị loại.
-- Điều kiện range dùng đúng kiểu số/ngày.
-- Filter không làm mất kết quả hợp lệ do schema hoặc kiểu index sai.
-- Field chưa index được phát hiện trong môi trường strict mode.
-- Truy vấn không filter vẫn trả kết quả tương đồng như baseline.
+- Results do not include points from another tenant.
+- Points with status `DRAFT` are excluded.
+- Range conditions use proper numeric/date types.
+- Filters do not drop valid results due to wrong schema or index types.
+- Unindexed fields are caught in strict-mode environments.
+- Unfiltered queries still return similarity results matching the baseline.
 
-Ngoài tính đúng, đo latency p50/p95 và số kết quả theo từng nhóm filter. Payload index làm tăng chi phí lưu trữ và cập nhật; chỉ giữ những index mang lại lợi ích cho workload thật.
+Beyond correctness, measure p50/p95 latency and result counts per filter group. Payload indexes add storage and update overhead; keep only indexes that deliver measurable value for real workloads.
 
-## 18. Lỗi thường gặp
+## 18. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Mitigation |
 |---|---|---|
-| Chỉ tạo HNSW, không tạo payload index | Filter có thể phải đọc payload của nhiều point | Tạo payload index cho field filter thường dùng |
-| Tạo payload index sau khi nạp dữ liệu | HNSW cũ thiếu filter-aware edges | Cân nhắc rebuild HNSW theo hướng dẫn Qdrant |
-| Dùng `text` cho tenant/status | Tokenization khiến semantics so khớp không còn là exact match | Dùng `keyword` |
-| Dùng `keyword` cho range số | Không hỗ trợ range theo kiểu số đúng nghĩa | Dùng `integer` hoặc `float` |
-| Index mọi metadata field | Tốn bộ nhớ, disk và chi phí cập nhật | Chỉ index field có truy vấn thực tế |
-| Filter key không khớp payload | Không có kết quả hoặc truy vấn lỗi | Kiểm tra payload field name và mapping Spring AI |
-| Tin filter là cơ chế phân quyền duy nhất | Có nguy cơ truy cập chéo tenant nếu server tạo filter sai | Lấy tenant/ACL từ principal và kiểm soát ở tầng ứng dụng |
-| Bật strict mode khi chưa kiểm kê query | Truy vấn hiện tại có thể bị từ chối | Kiểm thử và bổ sung index trước khi bật |
+| Creating only HNSW without payload indexes | Filters may have to read payloads across many points | Create payload indexes for frequently filtered fields |
+| Creating payload indexes after data ingestion | Existing HNSW lacks filter-aware edges | Consider rebuilding HNSW per Qdrant documentation |
+| Using `text` for tenant/status | Tokenization breaks exact-match semantics | Use `keyword` |
+| Using `keyword` for numeric ranges | True numeric range comparisons are unsupported | Use `integer` or `float` |
+| Indexing every metadata field | Wastes memory, disk, and update overhead | Index only fields actually queried |
+| Filter key mismatches payload | No results or query errors | Verify payload field names and Spring AI mapping |
+| Treating filters as the sole authorization mechanism | Risk of cross-tenant access if server builds filter wrong | Derive tenant/ACL from principal and enforce at application layer |
+| Enabling strict mode before auditing queries | Existing queries may be rejected | Test and add missing indexes before enabling |
 
-## 19. Kết luận
+## 19. Conclusion
 
-Payload là metadata JSON đi kèm mỗi point trong Qdrant; payload index giúp lọc nhanh và cung cấp thông tin cardinality cho query planner. Hãy chọn kiểu index đúng với dữ liệu: `keyword` cho so khớp chính xác, `integer`/`float` cho range, `bool` cho trạng thái, `datetime` cho thời gian, `geo` cho vị trí và `text` cho full-text filtering. Tạo payload index trước khi ingestion để HNSW có thể xây dựng các cạnh hỗ trợ filter-aware search. Trong Spring AI, dùng `FilterExpressionBuilder` cho các điều kiện portable; khi cần tính năng đặc thù, truy cập native Qdrant client. Thiết kế metadata ổn định, bảo vệ tenant filter ở phía server và đo chất lượng truy xuất giúp Qdrant tìm đúng point với chi phí hợp lý.
+A payload is the JSON metadata attached to each point in Qdrant; payload indexes accelerate filtering and provide cardinality estimates to the query planner. Choose the index type that fits your data: `keyword` for exact matching, `integer`/`float` for ranges, `bool` for flags, `datetime` for timestamps, `geo` for locations, and `text` for full-text filtering. Create payload indexes prior to ingestion so HNSW can build filter-aware edges. In Spring AI, use `FilterExpressionBuilder` for portable conditions; when specialized features are needed, access the native Qdrant client. Designing stable metadata, securing tenant filters server-side, and measuring retrieval quality let Qdrant find the right points at reasonable cost.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI Qdrant VectorStore](https://docs.spring.io/spring-ai/reference/api/vectordbs/qdrant.html)
 - [Qdrant Payload](https://qdrant.tech/documentation/manage-data/payload/)

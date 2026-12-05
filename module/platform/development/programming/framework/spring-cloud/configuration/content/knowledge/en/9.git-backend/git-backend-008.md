@@ -1,40 +1,40 @@
-# refresh-rate và đánh đổi giữa độ mới dữ liệu với số lần fetch
+# refresh-rate and the Trade-off Between Data Freshness and Fetch Frequency
 
-Spring Cloud Config Server dùng Git backend thường giữ một bản clone cục bộ của repository cấu hình. Khi client yêu cầu Environment, server đọc cấu hình từ bản clone này và có thể fetch thay đổi mới từ remote Git. Thuộc tính `spring.cloud.config.server.git.refresh-rate` điều khiển khoảng thời gian tối thiểu giữa các lần fetch, giúp cân bằng độ mới của cấu hình với tải mạng và tải lên Git server.
+Spring Cloud Config Server using a Git backend typically maintains a local clone of the configuration repository. When a client requests an Environment, the server reads configuration from this clone and can fetch new changes from the Git remote. The `spring.cloud.config.server.git.refresh-rate` property controls the minimum interval between fetches, helping balance configuration freshness against network and Git server load.
 
-Giá trị mặc định `0` có nghĩa server fetch remote trong mỗi lần yêu cầu cấu hình. Khi đặt một giá trị dương, server chỉ kiểm tra remote khi đã qua khoảng thời gian đó; các yêu cầu đến trong khoảng thời gian chờ có thể dùng bản clone hiện có. Cơ chế này giảm số lần fetch khi Config Client hoặc người vận hành gọi API thường xuyên, nhưng cũng làm một commit mới có thể chưa xuất hiện ngay trong phản hồi.
+The default value `0` means the server fetches from the remote on every configuration request. When set to a positive value, the server only checks the remote once that duration has elapsed; requests arriving during the waiting window can use the existing clone. This mechanism reduces fetch frequency when Config Clients or operators call the API frequently, though it also means a new commit may not appear immediately in responses.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `refresh-rate` điều khiển việc fetch Git của Config Server.
-- Cấu hình `refresh-rate` theo đơn vị giây và hiểu giá trị mặc định.
-- Ước lượng tác động của refresh interval đến độ trễ cập nhật và số lần fetch.
-- Chọn interval dựa trên yêu cầu freshness, lưu lượng request và năng lực Git server.
-- Phân biệt fetch Git ở Config Server với refresh Environment ở Config Client và Spring Cloud Bus.
-- Theo dõi revision, kiểm tra thay đổi và xử lý tình huống cấu hình bị cũ.
+- Explain how `refresh-rate` controls Git fetching in Config Server.
+- Configure `refresh-rate` in seconds and understand the default value.
+- Estimate the impact of the refresh interval on update latency and fetch count.
+- Choose an interval based on freshness requirements, request traffic, and Git server capacity.
+- Distinguish Git fetching on Config Server from Environment refresh on Config Client and Spring Cloud Bus.
+- Track revisions, verify changes, and handle stale configuration situations.
 
-## 1. Luồng cấu hình qua Git backend
+## 1. Configuration flow through the Git backend
 
-Với Git backend, Config Server không nhất thiết clone repository lại cho mỗi request. Server duy trì working copy cục bộ, cập nhật nó từ remote rồi đọc các tệp phù hợp với application, profile và label.
+With a Git backend, Config Server does not necessarily re-clone the repository for each request. The server maintains a local working copy, updates it from the remote, and reads files matching the application, profile, and label.
 
 ```mermaid
 flowchart LR
-    A[Git remote repository] -->|clone / fetch| B[Local clone trên Config Server]
+    A[Git remote repository] -->|clone / fetch| B[Local clone on Config Server]
     B --> C[EnvironmentRepository]
-    D[Config Client hoặc REST caller] -->|application / profile / label| C
+    D[Config Client or REST caller] -->|application / profile / label| C
     C --> E[Environment response]
     E --> F[Config Client Environment]
 ```
 
-`refresh-rate` nằm ở bước fetch từ Git remote đến local clone. Nó không quyết định Config Client gọi Config Server khi nào, và cũng không tự phát thông báo đến các instance ứng dụng.
+`refresh-rate` sits at the fetch step from the Git remote to the local clone. It does not determine when Config Clients call Config Server, nor does it broadcast notifications to application instances on its own.
 
-Một request đến Config Server có thể sử dụng bản clone hiện có nếu khoảng thời gian refresh chưa hết. Khi đủ điều kiện fetch, server liên hệ remote để lấy commit mới rồi đọc cấu hình từ working copy được cập nhật. Việc fetch phụ thuộc vào request; đây không phải lịch polling nền chạy đều kể cả khi không có ai yêu cầu cấu hình.
+A request to Config Server can use the existing clone if the refresh window has not expired. Once eligible to fetch, the server contacts the remote to pull new commits and reads configuration from the updated working copy. Fetching is request-driven; it is not a periodic background poll that runs even when nobody requests configuration.
 
-## 2. Thuộc tính spring.cloud.config.server.git.refresh-rate
+## 2. The spring.cloud.config.server.git.refresh-rate property
 
-Khai báo trong cấu hình của chính Config Server:
+Declare it in Config Server's own configuration:
 
 ```yaml
 spring:
@@ -48,105 +48,105 @@ spring:
           refresh-rate: 30
 ```
 
-`refresh-rate` là số giây tối thiểu giữa các lần fetch remote của Git backend. Trong ví dụ, Config Server có thể dùng bản clone hiện tại cho các request tiếp theo và chỉ fetch lại khi đã qua khoảng 30 giây kể từ lần fetch trước.
+`refresh-rate` is the minimum number of seconds between remote fetches by the Git backend. In this example, Config Server can serve subsequent requests from the current clone and only re-fetches once roughly 30 seconds have passed since the previous fetch.
 
-| Giá trị | Hành vi | Đánh đổi |
+| Value | Behavior | Trade-off |
 |---|---|---|
-| `0` | Fetch remote trong mỗi request cấu hình | Cấu hình remote được kiểm tra thường xuyên; số lần fetch và độ trễ mạng có thể tăng mạnh. |
-| Số dương nhỏ, ví dụ `5` | Cho phép fetch lại sau khoảng ngắn | Cấu hình mới xuất hiện nhanh hơn, đổi lại Git server nhận nhiều lần fetch hơn. |
-| Số dương vừa, ví dụ `30` | Giới hạn fetch theo cửa sổ khoảng 30 giây | Giảm tải khi có nhiều request; chấp nhận một khoảng stale ngắn. |
-| Số dương lớn, ví dụ `300` | Chỉ fetch lại sau khoảng 5 phút | Giảm tải Git tốt hơn nhưng thay đổi cấu hình có thể đến chậm hơn. |
+| `0` | Fetch remote on every config request | Remote config is checked constantly; fetch count and network latency can spike sharply. |
+| Small positive number, e.g., `5` | Allows re-fetching after a short interval | New configuration surfaces quickly, at the cost of more fetches hitting the Git server. |
+| Moderate positive number, e.g., `30` | Throttles fetches to roughly a 30-second window | Reduces load under high request volume; accepts a brief staleness window. |
+| Large positive number, e.g., `300` | Re-fetches only after roughly 5 minutes | Better Git load reduction, though config changes arrive more slowly. |
 
-Đơn vị của thuộc tính là giây. Không nhầm `refresh-rate` với `spring.cloud.config.server.git.timeout`: `timeout` điều khiển thời gian chờ khi kết nối/trao đổi với remote Git theo backend, còn `refresh-rate` điều khiển khoảng cách giữa các lần fetch.
+The unit of this property is seconds. Do not confuse `refresh-rate` with `spring.cloud.config.server.git.timeout`: `timeout` controls how long to wait when connecting/communicating with the Git remote per backend settings, whereas `refresh-rate` controls the interval between fetches.
 
-### Giá trị mặc định bằng 0
+### Default value of 0
 
-Khi không khai báo `refresh-rate`, Git backend mặc định dùng giá trị `0`. Điều đó có nghĩa mỗi request đến Git Environment Repository đều có thể kích hoạt fetch remote để kiểm tra cập nhật. Hành vi này đơn giản và phù hợp khi ưu tiên tính mới của cấu hình hoặc lưu lượng thấp.
+When `refresh-rate` is not declared, the Git backend defaults to `0`. This means each request to the Git Environment Repository can trigger a remote fetch to check for updates. This behavior is straightforward and suitable when configuration freshness is prioritized or traffic is low.
 
-Ở hệ thống có nhiều client, nhiều replica hoặc các công cụ liên tục gọi Environment API, fetch mỗi request có thể tạo tải không cần thiết lên remote Git. Khi đó, đặt một interval dương giúp gom nhiều request vào cùng một khoảng sử dụng local clone.
+In systems with many clients, multiple replicas, or tools continuously polling the Environment API, fetching on every request can generate unnecessary load on the Git remote. In those cases, setting a positive interval groups multiple requests into the same window using the local clone.
 
-## 3. Cửa sổ refresh hoạt động như thế nào?
+## 3. How does the refresh window work?
 
-Giả sử `refresh-rate: 30`. Config Server vừa fetch Git thành công tại thời điểm 10:00:00. Các request đến trong khoảng 30 giây tiếp theo có thể dùng local clone đó. Khi có request sau khi khoảng này đã hết, server mới có cơ hội fetch remote để cập nhật bản clone.
+Suppose `refresh-rate: 30`. Config Server has just fetched Git successfully at 10:00:00. Requests arriving over the next 30 seconds can use that local clone. Only when a request arrives after this window expires does the server have an opportunity to fetch the remote to update the clone.
 
 ```text
-Thời điểm       10:00:00       10:00:10       10:00:25       10:00:32
+Time            10:00:00       10:00:10       10:00:25       10:00:32
                   |              |              |              |
-Git fetch         FETCH          không           không          FETCH
+Git fetch         FETCH          no             no             FETCH
                   |              |              |              |
 Request           R1             R2             R3             R4
-Nguồn trả về      clone mới      clone hiện có  clone hiện có  clone sau fetch
+Served from       fresh clone    current clone  current clone  post-fetch clone
 ```
 
-Sơ đồ minh họa luồng request đều đặn. Nếu không có request sau khi cửa sổ hết hạn, server không nhất thiết fetch đúng tại giây thứ 30; lần fetch tiếp theo thường chỉ diễn ra khi có request phù hợp đến server.
+The diagram illustrates a steady request stream. If no request arrives after the window expires, the server does not necessarily fetch right at the 30th second; the next fetch typically occurs only when a qualifying request reaches the server.
 
-Giả sử commit mới được push lên Git ngay sau lần fetch lúc 10:00:00. Với interval 30 giây và có request đều đặn, commit đó có thể chưa xuất hiện trong phản hồi trước lần fetch tiếp theo. Sau khi cửa sổ hết hạn, request kế tiếp có thể kích hoạt fetch và nhận commit mới. Thời gian hiển thị thực tế còn phụ thuộc thời gian kết nối Git, fetch, xử lý request và lưu lượng truy cập.
+Suppose a new commit is pushed to Git right after the 10:00:00 fetch. With a 30-second interval and steady requests, that commit may not appear in responses before the next fetch. After the window expires, the following request can trigger a fetch and pick up the new commit. Actual visibility time also depends on Git connection time, fetch duration, request processing, and traffic patterns.
 
-## 4. Độ mới dữ liệu và độ trễ cập nhật
+## 4. Data freshness and update latency
 
-Độ mới của cấu hình là khoảng thời gian từ lúc commit được đưa lên remote đến lúc Config Server bắt đầu trả về giá trị từ commit đó. Với refresh interval dương, có thể ước lượng:
+Configuration freshness is the duration from when a commit is pushed to the remote until Config Server begins returning values from that commit. With a positive refresh interval, this can be estimated as:
 
 \[
 T_{visible} \approx T_{wait} + T_{fetch} + T_{process}
 \]
 
-Trong đó:
+Where:
 
-- `T_wait`: thời gian chờ đến khi có request đủ điều kiện kích hoạt fetch tiếp theo.
-- `T_fetch`: thời gian Config Server kết nối remote và lấy dữ liệu mới.
-- `T_process`: thời gian xử lý repository và tạo Environment response.
+- `T_wait`: waiting time until a request arrives that is eligible to trigger the next fetch.
+- `T_fetch`: time for Config Server to connect to the remote and download new data.
+- `T_process`: time to process the repository and build the Environment response.
 
-Khi request đến liên tục, `T_wait` thường bị giới hạn xấp xỉ bởi `refresh-rate`. Khi request thưa, thời gian có thể dài hơn interval vì server không chạy fetch nền chỉ để kiểm tra thay đổi. Nếu remote Git không truy cập được, lần fetch có thể thất bại và việc cập nhật còn phụ thuộc chính sách lỗi cùng trạng thái local clone.
+When requests arrive continuously, `T_wait` is roughly bounded by `refresh-rate`. When requests are sparse, it can be longer than the interval because the server does not run background fetches solely to check for changes. If the Git remote is unreachable, the fetch can fail and update behavior also depends on error policies and local clone state.
 
-Vì vậy, `refresh-rate: 30` không phải cam kết rằng mọi commit sẽ xuất hiện trong đúng 30 giây. Nó là khoảng cách tối thiểu giữa các lần fetch theo cơ chế Git backend. Hãy dùng SLO freshness thực tế để chọn giá trị và kiểm thử trong điều kiện mạng của môi trường triển khai.
+Therefore, `refresh-rate: 30` is not a guarantee that every commit will appear within exactly 30 seconds. It is the minimum interval between fetches in the Git backend mechanism. Use your actual freshness SLO to choose a value and test under your deployment environment's network conditions.
 
-## 5. Số lần fetch và tải lên Git server
+## 5. Fetch count and load on the Git server
 
-Khi `refresh-rate` bằng `0`, số lần fetch có thể tăng gần với số request cấu hình đến Git backend. Nếu 20 client cùng khởi động lại hoặc liên tục lấy Environment, server có thể phải thực hiện nhiều lần trao đổi với Git remote.
+When `refresh-rate` is `0`, the number of fetches can approach the number of configuration requests reaching the Git backend. If 20 clients restart simultaneously or repeatedly fetch the Environment, the server may have to perform many round trips to the Git remote.
 
-Với interval dương, nhiều request trong cùng cửa sổ có thể dùng chung local clone. Khi một Config Server instance nhận lưu lượng đều và interval là `T` giây, số lần fetch trong một khoảng thời gian dài thường gần mức tối đa một lần mỗi cửa sổ `T`, thay vì một lần cho mỗi request. Đây là ước lượng vận hành; request thưa, nhiều repository, nhiều instance, lỗi fetch và các lần khởi động lại có thể làm số thực tế khác đi.
+With a positive interval, multiple requests within the same window share the local clone. When one Config Server instance receives steady traffic and the interval is `T` seconds, the number of fetches over a long period is roughly capped near one per window `T`, rather than once per request. This is an operational estimate; sparse requests, multiple repositories, multiple instances, fetch failures, and restarts can alter actual numbers.
 
-Ví dụ so sánh với 600 request trong 10 phút đến một Git repository trên một Config Server instance:
+Comparison example for 600 requests over 10 minutes to one Git repository on a single Config Server instance:
 
-| Cấu hình | Hành vi dự kiến | Ý nghĩa |
+| Configuration | Expected behavior | Implication |
 |---|---|---|
-| `refresh-rate: 0` | Có thể gần 600 lần fetch | Độ mới cao nhưng tải Git và chi phí kết nối lớn. |
-| `refresh-rate: 30` | Khoảng tối đa 20 cửa sổ fetch trong 10 phút nếu có request ở mỗi cửa sổ | Giảm đáng kể số lần fetch khi lưu lượng đều. |
-| `refresh-rate: 300` | Khoảng tối đa 2 cửa sổ fetch trong 10 phút nếu có request ở mỗi cửa sổ | Tải thấp hơn, đổi lại cấu hình có thể cũ lâu hơn. |
+| `refresh-rate: 0` | Potentially close to 600 fetches | High freshness, but heavy Git load and connection overhead. |
+| `refresh-rate: 30` | Roughly up to 20 fetch windows in 10 minutes if requests hit every window | Significantly reduces fetches under steady traffic. |
+| `refresh-rate: 300` | Roughly up to 2 fetch windows in 10 minutes if requests hit every window | Lower load, at the trade-off of longer stale configuration windows. |
 
-Các con số trên là phép tính theo cửa sổ thời gian, không phải benchmark hay cam kết số fetch chính xác của mọi phiên bản. Hãy quan sát log Git backend và metrics của hệ thống để đo thực tế.
+These figures are window-based calculations, not benchmarks or exact fetch-count guarantees across all versions. Observe Git backend logs and system metrics to measure actual behavior.
 
-### Khi có nhiều Config Server instance
+### With multiple Config Server instances
 
-Trong triển khai nhiều replica, mỗi Config Server instance thường có local clone và trạng thái refresh riêng. Nếu có bốn instance, mỗi instance có thể fetch theo interval riêng khi nhận request. Vì vậy, tổng số fetch lên Git remote có thể tăng theo số instance và thời điểm request được phân phối.
+In a multi-replica deployment, each Config Server instance usually maintains its own local clone and refresh state. With four instances, each instance may fetch on its own interval when receiving requests. Thus, total fetches against the Git remote can scale with the number of instances and request distribution timing.
 
-Điều này cũng có nghĩa các replica có thể cập nhật local clone ở những thời điểm khác nhau. Ngay sau khi một commit được push, request đến instance A có thể đã kích hoạt fetch trong khi instance B vẫn đang trong cửa sổ refresh. Trong khoảng chuyển tiếp, hai instance có thể trả về revision khác nhau.
+This also means replicas may update their local clones at different times. Right after a commit is pushed, a request hitting instance A might trigger a fetch while instance B is still inside its refresh window. During that transition window, the two instances can return different revisions.
 
-Khi cần tính nhất quán vận hành, hãy:
+When operational consistency is required:
 
-- Chọn interval phù hợp với yêu cầu freshness và số replica.
-- Ghi nhận revision Git mà mỗi instance phục vụ.
-- Theo dõi lỗi fetch và thời gian fetch theo từng instance.
-- Tránh phát hành nhiều thay đổi liên tiếp nhanh hơn khả năng cập nhật của backend.
-- Cân nhắc webhook/monitor hoặc một quy trình đồng bộ có kiểm soát nếu cần cập nhật nhanh trên nhiều replica.
+- Choose an interval suited to freshness requirements and replica count.
+- Track the Git revision served by each instance.
+- Monitor fetch failures and fetch durations per instance.
+- Avoid releasing multiple consecutive changes faster than the backend can update.
+- Consider webhooks/monitors or a controlled synchronization workflow if rapid updates across multiple replicas are needed.
 
-## 6. Chọn refresh-rate theo yêu cầu vận hành
+## 6. Choosing refresh-rate for operational requirements
 
-Không có một giá trị tối ưu cho mọi hệ thống. Hãy xác định trước mức trễ cấu hình mà ứng dụng có thể chấp nhận.
+There is no single optimal value for every system. First define the configuration propagation delay your applications can tolerate.
 
-| Bối cảnh | Cân nhắc | Hướng chọn ban đầu |
+| Context | Considerations | Starting guideline |
 |---|---|---|
-| Phát triển local | Cần thấy thay đổi nhanh, lưu lượng nhỏ | Có thể giữ `0` hoặc dùng interval ngắn. |
-| Kiểm thử tích hợp | Cần kết quả lặp lại và không muốn fetch thừa | Dùng interval ngắn hoặc cố định revision bằng label trong test. |
-| Production ít thay đổi | Ưu tiên giảm tải Git, thay đổi có lịch | Dùng interval dài hơn, dựa trên SLO freshness. |
-| Production cần cập nhật nhanh | Cấu hình thay đổi thường xuyên và phải lan truyền sớm | Dùng interval ngắn kết hợp cơ chế thông báo/refresh được kiểm soát. |
-| Nhiều replica Config Server | Có thể nhân số lần fetch và thời điểm cập nhật khác nhau | Đo tải tổng thể và theo dõi revision trên từng replica. |
+| Local development | Need to see changes quickly, low traffic | Can keep `0` or use a short interval. |
+| Integration testing | Need repeatable results without redundant fetches | Use a short interval or pin revision by label in tests. |
+| Low-churn production | Prioritize reducing Git load, scheduled changes | Use a longer interval, guided by freshness SLOs. |
+| Fast-update production | Frequent config changes needing rapid propagation | Use a short interval paired with controlled notification/refresh mechanisms. |
+| Multiple Config Server replicas | Can multiply fetch count and stagger update times | Measure aggregate load and monitor revision per replica. |
 
-Ví dụ, nhóm có thể bắt đầu thử nghiệm với `refresh-rate: 30`, đo số lần fetch, thời gian phản hồi và độ trễ từ Git commit đến Environment API. Sau đó điều chỉnh lên 60 hoặc 120 giây nếu tải Git cao và SLO cho phép; giảm xuống nếu độ trễ cấu hình ảnh hưởng đến quy trình triển khai. Đây là điểm khởi đầu để đo, không phải giá trị mặc định bắt buộc.
+For example, a team can start experimenting with `refresh-rate: 30`, measure fetch count, response time, and latency from Git commit to Environment API. Then adjust up to 60 or 120 seconds if Git load is high and the SLO permits; reduce it if config delay affects deployment workflows. This is a baseline for measurement, not a mandatory default.
 
-## 7. Cấu hình hoàn chỉnh cho Config Server
+## 7. Complete Config Server configuration
 
-Ví dụ sau đặt interval 60 giây cho Git backend:
+The following example sets a 60-second interval for the Git backend:
 
 ```yaml
 server:
@@ -166,121 +166,121 @@ spring:
           timeout: 10
 ```
 
-Các thuộc tính có vai trò khác nhau:
+Each property has a distinct role:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `uri` | Địa chỉ Git repository mà server dùng làm backend. |
-| `default-label` | Label được chọn khi request không chỉ định label. |
-| `clone-on-start` | Yêu cầu clone repository khi Config Server khởi động để phát hiện lỗi truy cập sớm. |
-| `refresh-rate` | Khoảng thời gian tối thiểu giữa các lần fetch remote, tính bằng giây. |
-| `timeout` | Thời gian chờ kết nối/trao đổi với remote Git theo cấu hình backend. |
+| `uri` | Address of the Git repository used by the server as its backend. |
+| `default-label` | Label chosen when the request does not specify a label. |
+| `clone-on-start` | Instructs Config Server to clone the repository at startup to catch access errors early. |
+| `refresh-rate` | Minimum interval between remote fetches, in seconds. |
+| `timeout` | Wait timeout for connecting/communicating with the Git remote per backend configuration. |
 
-Nếu repository private, thông tin xác thực phải được cấp từ secret store hoặc biến môi trường được bảo vệ. Không commit token hay mật khẩu Git vào file cấu hình trong repository.
+If the repository is private, credentials must be supplied from a secret store or protected environment variables. Never commit Git tokens or passwords into configuration files in the repository.
 
-`clone-on-start` điều khiển việc clone lúc khởi động. Nó không thay thế `refresh-rate`: sau khi clone ban đầu hoàn tất, các lần fetch tiếp theo vẫn tuân theo chính sách refresh của Git backend.
+`clone-on-start` controls cloning at startup. It does not replace `refresh-rate`: once the initial clone completes, subsequent fetches still follow the Git backend's refresh policy.
 
-## 8. refresh-rate không phải cơ chế refresh của Client
+## 8. refresh-rate is not the Client refresh mechanism
 
-Trong Spring Cloud Configuration có nhiều bước cập nhật khác nhau. Cần phân biệt rõ:
+Spring Cloud Configuration has several distinct update steps. Distinguish them clearly:
 
-| Cơ chế | Thành phần | Tác dụng |
+| Mechanism | Component | Effect |
 |---|---|---|
-| Git `refresh-rate` | Config Server Git backend | Quyết định khi nào server fetch remote để cập nhật local clone. |
-| Config Client fetch | Config Client | Gửi request lấy Environment từ Config Server, thường lúc khởi động hoặc khi được yêu cầu refresh. |
-| `@RefreshScope` / refresh endpoint | Ứng dụng client | Cho phép cập nhật các bean/giá trị được hỗ trợ sau khi Environment được refresh. |
-| Spring Cloud Bus | Các client được kết nối Bus | Phân phối sự kiện refresh đến nhiều ứng dụng/instance. |
+| Git `refresh-rate` | Config Server Git backend | Decides when the server fetches the remote to update its local clone. |
+| Config Client fetch | Config Client | Sends requests to fetch the Environment from Config Server, typically at startup or when told to refresh. |
+| `@RefreshScope` / refresh endpoint | Client application | Allows supported beans/values to update after the Environment is refreshed. |
+| Spring Cloud Bus | Bus-connected clients | Distributes refresh events across multiple applications/instances. |
 
-Ví dụ, Git repository vừa nhận commit mới nhưng Config Server vẫn đang ở trong cửa sổ 60 giây. Nếu client nhận sự kiện Bus và gọi quy trình refresh, client sẽ yêu cầu Environment từ Config Server; tuy nhiên server vẫn có thể trả dữ liệu từ local clone cũ nếu chưa đến lúc fetch tiếp theo. Bus không tự bỏ qua `refresh-rate` và cũng không tự fetch Git remote.
+For example, suppose the Git repository just received a new commit, yet Config Server is still within its 60-second window. If a client receives a Bus event and invokes the refresh flow, the client will request the Environment from Config Server; however, the server may still return data from the old local clone if the next fetch window has not arrived. Bus does not bypass `refresh-rate` and does not fetch the Git remote itself.
 
-Một luồng cập nhật đầy đủ có thể là:
+A complete update flow might look like:
 
 ```mermaid
 flowchart TD
-    A[Push commit lên Git] --> B[Config Server cập nhật local clone khi đủ điều kiện fetch]
-    B --> C[Kiểm tra Environment response và revision]
-    C --> D[Phát refresh event qua endpoint hoặc Bus]
-    D --> E[Config Client yêu cầu Environment mới]
-    E --> F[Client refresh các bean được hỗ trợ]
+    A[Push commit to Git] --> B[Config Server updates local clone when eligible to fetch]
+    B --> C[Verify Environment response and revision]
+    C --> D[Emit refresh event via endpoint or Bus]
+    D --> E[Config Client requests new Environment]
+    E --> F[Client refreshes supported beans]
 ```
 
-Sơ đồ cho thấy thứ tự cần bảo đảm khi triển khai: Config Server phải nhìn thấy revision mới trước khi client được yêu cầu tải lại Environment. Trong thực tế, webhook/monitor hoặc pipeline có thể giúp kích hoạt bước cập nhật local clone; Bus phân phối refresh event sau khi server đã phục vụ đúng revision.
+The diagram shows the order that must be ensured during rollout: Config Server must see the new revision before clients are instructed to reload their Environment. In practice, a webhook/monitor or pipeline can help trigger updating the local clone; Bus distributes the refresh event after the server already serves the target revision.
 
-## 9. Khi nào cần cập nhật cấu hình nhanh?
+## 9. When do you need fast configuration updates?
 
-Nếu yêu cầu nghiệp vụ cần thay đổi cấu hình xuất hiện nhanh hơn refresh interval, có một số lựa chọn:
+If business requirements demand config changes appear faster than the refresh interval, you have several options:
 
-1. Giảm `refresh-rate` để Config Server kiểm tra Git thường xuyên hơn.
-2. Dùng webhook hoặc monitor endpoint phù hợp với Git provider và phiên bản Spring Cloud để báo cho hệ thống khi repository thay đổi.
-3. Dùng pipeline phát hành cấu hình để gọi một quy trình refresh có kiểm soát sau khi commit hoặc tag đã sẵn sàng.
-4. Sau khi xác nhận Config Server đã nhận revision mới, dùng refresh endpoint hoặc Spring Cloud Bus để yêu cầu client nạp lại Environment.
+1. Lower `refresh-rate` so Config Server checks Git more frequently.
+2. Use a webhook or monitor endpoint compatible with your Git provider and Spring Cloud version to notify the system when the repository changes.
+3. Have the config release pipeline invoke a controlled refresh workflow once the commit or tag is ready.
+4. After confirming Config Server serves the new revision, use the refresh endpoint or Spring Cloud Bus to ask clients to reload their Environment.
 
-Webhook và Bus giải quyết các phần khác nhau. Webhook/monitor giúp Config Server nhận biết thay đổi từ Git; Bus giúp phân phối sự kiện refresh đến client. Cần cấu hình xác thực cho webhook và giới hạn quyền gọi endpoint refresh. Không mở endpoint quản trị công khai để đổi lấy tốc độ cập nhật.
+Webhooks and Bus solve different pieces. Webhooks/monitors help Config Server learn about Git changes; Bus distributes refresh events to clients. Configure webhook authentication and restrict access to refresh endpoints. Do not expose management endpoints publicly in exchange for update speed.
 
-Nếu không có webhook hoặc cơ chế đồng bộ riêng, một cách vận hành đơn giản là chờ qua interval rồi gửi request Environment đến Config Server để kích hoạt lần fetch tiếp theo. Trước khi refresh hàng loạt client, hãy kiểm tra `version` hoặc label trong Environment response để chắc chắn server đã phục vụ revision mong muốn.
+Without a webhook or dedicated sync mechanism, a simple operational practice is waiting past the interval and sending an Environment request to Config Server to trigger the next fetch. Before refreshing clients in bulk, inspect `version` or `label` in the Environment response to confirm the server already serves the intended revision.
 
-## 10. Xử lý lỗi fetch và cấu hình bị cũ
+## 10. Handling fetch failures and stale configuration
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation approach |
 |---|---|---|
-| Commit mới chưa xuất hiện | Chưa hết refresh interval hoặc chưa có request kích hoạt fetch | Kiểm tra `refresh-rate`, thời điểm fetch gần nhất và gửi request Environment có kiểm soát. |
-| Fetch chậm | Mạng, DNS, TLS, Git server hoặc repository lớn | Đo thời gian kết nối/fetch, kiểm tra `timeout` và dung lượng repository. |
-| Fetch thất bại | Token hết hạn, quyền Git bị thu hồi hoặc remote không sẵn sàng | Kiểm tra log server, credentials và quyền đọc repository. |
-| Các replica trả revision khác nhau | Local clone của từng instance được fetch ở thời điểm khác nhau | So sánh `version`, log fetch và trạng thái từng replica. |
-| Client vẫn dùng giá trị cũ | Server chưa fetch revision mới hoặc client chưa refresh Environment | Kiểm tra lần lượt server response rồi mới refresh client. |
+| New commit has not appeared | Refresh interval has not elapsed or no request triggered a fetch | Check `refresh-rate`, timestamp of last fetch, and send a controlled Environment request. |
+| Slow fetch | Network, DNS, TLS, Git server, or large repository | Measure connect/fetch time, inspect `timeout`, and check repository size. |
+| Fetch fails | Expired token, revoked Git permissions, or remote unavailable | Check server logs, credentials, and repository read permissions. |
+| Replicas return different revisions | Each instance's local clone fetched at a different time | Compare `version`, fetch logs, and state of each replica. |
+| Client still uses old values | Server has not fetched new revision or client has not refreshed Environment | Check server response first, then refresh client. |
 
-Đừng chỉ dựa vào thời gian commit hoặc việc pipeline báo push thành công. Hãy truy vấn Environment endpoint theo application, profile và label cụ thể, sau đó kiểm tra trường `version` và `propertySources`. Nếu server vẫn trả revision cũ, vấn đề nằm ở quá trình cập nhật backend hoặc chọn label; refresh client thêm lần nữa không giải quyết được nguyên nhân đó.
+Do not rely solely on commit timestamps or pipeline push success reports. Query the Environment endpoint for the exact application, profile, and label, then inspect `version` and `propertySources`. If the server still returns an old revision, the problem lies in backend updating or label selection; refreshing the client again will not fix that root cause.
 
-Nếu Git remote tạm thời không sẵn sàng, Config Server có thể không cập nhật được clone. Chính sách lỗi và khả năng tiếp tục phục vụ bản clone hiện có phụ thuộc trạng thái repository cùng phiên bản triển khai. Hãy xác định rõ ứng dụng có thể chấp nhận cấu hình gần nhất hay phải từ chối khởi động/refresh khi không lấy được revision bắt buộc.
+If the Git remote is temporarily unavailable, Config Server may be unable to update its clone. Error handling and whether it continues serving the existing clone depend on repository state and deployed version. Clearly define whether applications can tolerate the latest cached configuration or must fail startup/refresh when a required revision cannot be retrieved.
 
-## 11. Quan sát và đo lường
+## 11. Observability and measurement
 
-Để chọn interval có cơ sở, cần theo dõi cả tải Git lẫn độ trễ cập nhật:
+To choose an interval with evidence, track both Git load and update latency:
 
-- Số lần fetch thành công và thất bại theo Config Server instance.
-- Thời gian fetch và thời gian phản hồi Environment API.
-- Revision Git (`version`) mà mỗi instance đang phục vụ.
-- Thời gian từ commit được phát hành đến lúc Environment API trả revision mới.
-- Tỷ lệ lỗi khi client khởi động hoặc refresh cấu hình.
-- Số request Environment theo application và profile để hiểu tải thực tế.
+- Successful and failed fetch counts per Config Server instance.
+- Fetch duration and Environment API response time.
+- Git revision (`version`) served by each instance.
+- Elapsed time from commit release until the Environment API returns the new revision.
+- Error rates when clients start up or refresh configuration.
+- Environment request counts by application and profile to understand actual traffic.
 
-Trong log, ghi tên application, profile, label và revision ở mức phù hợp. Tránh ghi toàn bộ nội dung `propertySources`, vì chúng có thể chứa URL nội bộ hoặc thông tin bí mật. Metrics nên tổng hợp dữ liệu vận hành, không gắn nhãn bằng giá trị secret hoặc dữ liệu có độ phân mảnh quá cao.
+In logs, record application name, profile, label, and revision at an appropriate level. Avoid logging full `propertySources` contents, as they may contain internal URLs or secrets. Metrics should aggregate operational data without high-cardinality labels or secret values.
 
-Một thử nghiệm đơn giản để chọn interval:
+A simple experiment to select an interval:
 
-1. Chạy Config Server với một giá trị refresh-rate ban đầu.
-2. Gửi một lượng request Environment đại diện cho tải dự kiến.
-3. Push một commit thay đổi thuộc tính thử nghiệm.
-4. Ghi lại thời điểm push, lần fetch tiếp theo và thời điểm response thể hiện revision mới.
-5. Lặp lại với interval khác và so sánh fetch count, latency, freshness.
-6. Chọn giá trị đáp ứng SLO và còn dự phòng khi Git remote chậm hoặc có nhiều replica.
+1. Run Config Server with an initial `refresh-rate` value.
+2. Send a volume of Environment requests representative of expected traffic.
+3. Push a commit modifying a test property.
+4. Record push timestamp, next fetch timestamp, and when the response reflects the new revision.
+5. Repeat with other intervals and compare fetch count, latency, and freshness.
+6. Select a value that satisfies your SLO with headroom for slow Git remotes or multiple replicas.
 
-## 12. Thực hành chọn interval cho catalog-service
+## 12. Exercise: choosing an interval for catalog-service
 
-Giả sử `catalog-service` có 12 instance client và 3 replica Config Server. Các client thường lấy cấu hình lúc khởi động, nhưng đội vận hành cũng có dashboard gọi Environment API định kỳ. Git repository được cập nhật vài lần mỗi ngày.
+Suppose `catalog-service` has 12 client instances and 3 Config Server replicas. Clients mostly fetch configuration at startup, while the operations team also has a dashboard polling the Environment API periodically. The Git repository is updated a few times per day.
 
-Nếu giữ `refresh-rate: 0`, các lần khởi động đồng thời và request từ dashboard có thể tạo nhiều fetch đến Git remote. Đặt interval 60 giây sẽ gom các request gần nhau tại mỗi Config Server instance, nhưng ba replica vẫn có lịch fetch riêng và có thể thấy commit mới lệch nhau trong một khoảng ngắn.
+Keeping `refresh-rate: 0` could let simultaneous restarts and dashboard polls generate many fetches against the Git remote. Setting a 60-second interval batches nearby requests at each Config Server instance, though the three replicas still have independent fetch schedules and may see a new commit slightly apart for a brief period.
 
-Nhóm có thể chọn quy trình:
+The team can adopt this workflow:
 
-1. Dùng label phát hành bất biến cho production.
-2. Đặt `refresh-rate` 60 giây làm giá trị thử nghiệm ban đầu.
-3. Sau khi push commit, gọi Environment API tới từng replica hoặc qua cơ chế quan sát để kiểm tra `version`.
-4. Chỉ sau khi các server phục vụ revision mong muốn mới phát sự kiện Bus để refresh các client.
-5. Theo dõi trạng thái client và rollback label nếu cấu hình mới gây lỗi.
+1. Use immutable release labels for production.
+2. Set `refresh-rate` to 60 seconds as an initial test baseline.
+3. After pushing a commit, query the Environment API on each replica or through observability tools to verify `version`.
+4. Only after the servers serve the target revision, emit a Bus event to refresh clients.
+5. Monitor client status and roll back the label if the new configuration causes errors.
 
-Nếu yêu cầu freshness là vài giây, interval 60 giây không đáp ứng được; cần giảm interval hoặc triển khai cơ chế webhook/monitor và đồng bộ phù hợp. Nếu cấu hình chỉ thay đổi theo release và có thể chờ vài phút, interval dài hơn có thể giảm tải mà vẫn đáp ứng vận hành.
+If freshness requirements are just a few seconds, a 60-second interval will not suffice; lower the interval or implement a suitable webhook/monitor and synchronization setup. If configuration changes only per release and a few minutes of delay is acceptable, a longer interval can reduce load while still meeting operational needs.
 
-## 13. Những điểm cần ghi nhớ
+## 13. Key takeaways
 
-- `spring.cloud.config.server.git.refresh-rate` là khoảng tối thiểu giữa các lần fetch Git, đơn vị giây.
-- Giá trị mặc định `0` khiến Git backend fetch remote trong mỗi request cấu hình.
-- Giá trị dương giảm số lần fetch bằng cách tái sử dụng local clone trong cửa sổ refresh.
-- Fetch thường được kích hoạt khi có request sau khi interval hết; đây không phải polling nền chính xác theo lịch.
-- Với nhiều Config Server replica, mỗi local clone có thể cập nhật ở thời điểm khác nhau.
-- `refresh-rate` ở server khác với refresh Environment ở client và sự kiện Spring Cloud Bus.
-- Hãy đo freshness, fetch count, thời gian fetch và revision thực tế trước khi chốt interval production.
+- `spring.cloud.config.server.git.refresh-rate` is the minimum interval between Git fetches, in seconds.
+- The default value `0` causes the Git backend to fetch the remote on every config request.
+- Positive values reduce fetch frequency by reusing the local clone within the refresh window.
+- Fetches are typically triggered when a request arrives after the interval expires; it is not an exact scheduled background poll.
+- With multiple Config Server replicas, each local clone may update at different times.
+- Server-side `refresh-rate` differs from client-side Environment refresh and Spring Cloud Bus events.
+- Measure freshness, fetch counts, fetch duration, and actual revisions before locking in a production interval.
 
-Chọn `refresh-rate` là quyết định vận hành giữa độ mới cấu hình và chi phí cập nhật Git. Khi hiểu rõ local clone, request-triggered fetch và refresh ở phía client, nhóm có thể đặt interval phù hợp, kiểm tra revision có chủ đích và phân phối cấu hình nhất quán hơn cho các ứng dụng Spring Boot.
+Choosing `refresh-rate` is an operational decision balancing configuration freshness against Git update overhead. By understanding the local clone, request-triggered fetches, and client-side refresh, teams can pick an appropriate interval, verify revisions intentionally, and distribute configuration more consistently across Spring Boot applications.

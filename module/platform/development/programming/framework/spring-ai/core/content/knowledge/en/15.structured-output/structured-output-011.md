@@ -1,21 +1,21 @@
-# Kiểm tra schema và ràng buộc nghiệp vụ sau chuyển đổi
+# Validating Schemas and Business Constraints After Conversion
 
-Trong module **SPRING_AI_CORE**, Spring AI cho phép ứng dụng Spring Boot yêu cầu mô hình trả kết quả theo cấu trúc và chuyển kết quả đó thành kiểu Java thông qua `ChatClient`, `ChatModel` và các output converter. Ví dụ, một trợ lý phân loại yêu cầu hỗ trợ có thể trả về `TicketClassification` thay vì một đoạn văn bản tự do.
+In the **SPRING_AI_CORE** module, Spring AI allows Spring Boot applications to request structured results from a model and convert them into Java types via `ChatClient`, `ChatModel`, and output converters. For example, a support ticket classification assistant can return a `TicketClassification` instead of a free-form paragraph.
 
-Tuy nhiên, chuyển đổi thành công chỉ cho biết nội dung có thể được ánh xạ sang kiểu dữ liệu mong muốn. Nó không chứng minh giá trị là hợp lệ theo nghiệp vụ, nguồn tham chiếu có thật, dữ liệu còn hiệu lực hay người dùng có quyền thực hiện hành động tiếp theo. Ứng dụng phải kiểm tra schema, ràng buộc trường, quan hệ giữa các trường và quy tắc nghiệp vụ sau khi nhận kết quả.
+However, successful conversion only indicates that the content could be mapped to the target data type. It does not prove the values are business-valid, that referenced sources exist, that data is still current, or that the user is authorized to perform the next action. The application must validate schemas, field constraints, cross-field relationships, and business rules after receiving the result.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt chuyển đổi structured output với xác thực dữ liệu.
-- Kiểm tra trường bắt buộc, kiểu dữ liệu, miền giá trị và giới hạn độ dài.
-- Sử dụng Jakarta Bean Validation để kiểm tra DTO sau chuyển đổi.
-- Bổ sung kiểm tra nghiệp vụ, tham chiếu nguồn và trạng thái dữ liệu hiện hành.
-- Xử lý đầu ra không hợp lệ mà không tự động thực thi hành động nguy hiểm.
-- Kiểm thử validator và quan sát lỗi structured output trong ứng dụng Spring Boot.
+- Distinguish structured output conversion from data validation.
+- Check required fields, data types, value ranges, and length limits.
+- Use Jakarta Bean Validation to validate DTOs after conversion.
+- Add business validation, source reference checks, and current-state checks.
+- Handle invalid output without automatically executing dangerous actions.
+- Test validators and observe structured output errors in a Spring Boot application.
 
-## 1. Chuyển đổi thành công không có nghĩa dữ liệu hợp lệ
+## 1. Successful Conversion Does Not Mean Valid Data
 
-Giả sử ứng dụng yêu cầu mô hình phân loại một yêu cầu hỗ trợ thành đối tượng Java:
+Suppose an application asks a model to classify a support request into a Java object:
 
 ```java
 public record TicketClassification(
@@ -27,19 +27,19 @@ public record TicketClassification(
 ) {}
 ```
 
-Mô hình có thể trả về JSON đúng cú pháp và converter có thể tạo được đối tượng `TicketClassification`. Nhưng các giá trị vẫn có thể sai:
+The model may return syntactically valid JSON and the converter may instantiate a `TicketClassification` object. Yet the values can still be wrong:
 
-- `category` là một nhãn không được ứng dụng hỗ trợ.
-- `priority` nằm ngoài tập mức ưu tiên cho phép.
-- `summary` rỗng hoặc dài vượt giới hạn giao diện.
-- `evidenceIds` chứa mã tài liệu không tồn tại hoặc không được truy xuất trong request.
-- `requiresHumanReview` là `false` dù loại yêu cầu bắt buộc phải có nhân viên xem xét.
+- `category` is a label unsupported by the application.
+- `priority` falls outside the allowed priority levels.
+- `summary` is empty or exceeds UI length limits.
+- `evidenceIds` contains document IDs that do not exist or were not retrieved in the request.
+- `requiresHumanReview` is `false` even though the request type requires human review.
 
-Vì vậy, cần tách ít nhất ba giai đoạn:
+Therefore, separate at least three stages:
 
-1. **Chuyển đổi:** đọc nội dung đầu ra và ánh xạ sang kiểu Java.
-2. **Xác thực dữ liệu:** kiểm tra kiểu, trường bắt buộc, định dạng, kích thước và miền giá trị.
-3. **Kiểm tra nghiệp vụ:** kiểm tra quan hệ giữa các trường, quyền truy cập, tham chiếu, trạng thái hiện tại và điều kiện được phép thực hiện hành động.
+1. **Conversion:** read output content and map it to a Java type.
+2. **Data validation:** check types, required fields, formats, sizes, and value ranges.
+3. **Business validation:** check cross-field relationships, access permissions, references, current state, and preconditions for action execution.
 
 ```mermaid
 flowchart TD
@@ -56,27 +56,27 @@ flowchart TD
     H --> I[Use result within approved workflow]
 ```
 
-Mỗi giai đoạn có mục đích riêng. Không bỏ qua xác thực chỉ vì provider hỗ trợ JSON Schema hoặc chế độ structured output nghiêm ngặt.
+Each stage serves a distinct purpose. Never skip validation just because a provider supports JSON Schema or strict structured output mode.
 
-## 2. Schema kiểm soát hình dạng dữ liệu
+## 2. Schemas Govern Data Shape
 
-Schema mô tả cấu trúc mà đầu ra cần tuân theo, chẳng hạn:
+A schema describes the structure output must conform to, such as:
 
-- Tên trường và kiểu dữ liệu.
-- Trường bắt buộc hoặc có thể vắng mặt.
-- Enum hoặc tập giá trị được phép.
-- Kiểu phần tử của mảng và cấu trúc lồng nhau.
-- Một số giới hạn định dạng hoặc kích thước nếu schema/provider hỗ trợ.
+- Field names and data types.
+- Required or optional fields.
+- Enums or allowed value sets.
+- Array element types and nested structures.
+- Certain format or size bounds if supported by the schema/provider.
 
-Structured output của provider có thể dùng JSON Schema hoặc cơ chế tương tự để ràng buộc định dạng sinh. Spring AI cũng có thể dùng converter để hướng dẫn mô hình và chuyển kết quả thành kiểu Java. Khả năng hỗ trợ schema, các từ khóa được chấp nhận và mức độ cưỡng chế khác nhau theo model/provider.
+Provider structured output can use JSON Schema or similar mechanisms to constrain generation format. Spring AI can also use converters to guide the model and convert results to Java types. Schema support, accepted keywords, and enforcement strength vary by model/provider.
 
-Schema giúp giảm lỗi hình dạng, nhưng không thể tự xác minh mọi quy tắc nghiệp vụ. Ví dụ, schema có thể yêu cầu `evidenceIds` là mảng chuỗi, nhưng không biết một ID có thuộc tập tài liệu mà backend vừa truy xuất cho người dùng này hay không. Điều đó cần được kiểm tra bằng dữ liệu của ứng dụng.
+Schemas reduce shape errors, but cannot verify all business rules on their own. For example, a schema can require `evidenceIds` to be an array of strings, yet cannot know whether an ID belongs to the documents the backend actually retrieved for this user. That must be checked against application data.
 
-## 3. Thiết kế DTO với Jakarta Bean Validation
+## 3. Designing DTOs with Jakarta Bean Validation
 
-Hãy biểu diễn những ràng buộc thuộc về bản thân dữ liệu ngay trong DTO. Spring Boot hỗ trợ Jakarta Bean Validation khi dự án thêm dependency validation tương ứng.
+Express constraints intrinsic to the data itself directly on the DTO. Spring Boot supports Jakarta Bean Validation when the corresponding validation dependency is added to the project.
 
-Ví dụ với các enum và record:
+Example with enums and a record:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -108,21 +108,21 @@ record TicketClassification(
 ) {}
 ```
 
-Các annotation có ý nghĩa:
+Annotation meanings:
 
-| Ràng buộc | Ý nghĩa |
+| Constraint | Meaning |
 |---|---|
-| `@NotNull` | Giá trị phải tồn tại. |
-| `@NotBlank` | Chuỗi phải có ít nhất một ký tự không phải khoảng trắng. |
-| `@Size(max = 500)` | Chuỗi không được dài hơn 500 ký tự. |
-| `@Size(max = 5)` | Danh sách có tối đa năm phần tử. |
-| `List<@NotBlank String>` | Mỗi phần tử trong danh sách phải là chuỗi không rỗng/không chỉ có khoảng trắng. |
+| `@NotNull` | Value must be present. |
+| `@NotBlank` | String must contain at least one non-whitespace character. |
+| `@Size(max = 500)` | String must not exceed 500 characters. |
+| `@Size(max = 5)` | List has at most five elements. |
+| `List<@NotBlank String>` | Each list element must be a non-empty/non-blank string. |
 
-Ở đây `requiresHumanReview` dùng `Boolean` thay vì `boolean`. Nếu mô hình bỏ sót trường, converter có thể để giá trị tham chiếu là `null`; `@NotNull` giúp phát hiện thiếu dữ liệu. Với kiểu nguyên thủy `boolean`, giá trị mặc định `false` có thể làm ứng dụng không phân biệt được trường bị thiếu với lựa chọn `false` có chủ đích.
+Here `requiresHumanReview` uses `Boolean` instead of `boolean`. If the model omits the field, the converter can leave the reference value as `null`; `@NotNull` detects missing data. With primitive `boolean`, the default value `false` can prevent the application from distinguishing a missing field from an intentional `false` selection.
 
-Enum giới hạn `category` và `priority` vào tập giá trị đã khai báo. Nếu đầu ra chứa một giá trị enum không nhận diện được, quá trình chuyển đổi có thể thất bại trước khi Bean Validation chạy. Ứng dụng cần xử lý cả lỗi chuyển đổi lẫn lỗi validation.
+Enums restrict `category` and `priority` to declared values. If the output contains an unrecognized enum value, conversion may fail before Bean Validation runs. The application must handle both conversion errors and validation errors.
 
-Dependency Maven cho Bean Validation trong Spring Boot:
+Maven dependency for Bean Validation in Spring Boot:
 
 ```xml
 <dependency>
@@ -131,24 +131,24 @@ Dependency Maven cho Bean Validation trong Spring Boot:
 </dependency>
 ```
 
-Với Gradle, dùng dependency `implementation("org.springframework.boot:spring-boot-starter-validation")` theo cách quản lý dependency của dự án. Khi starter đã được thêm, Spring Boot có thể cung cấp bean `jakarta.validation.Validator` để inject vào service.
+For Gradle, use `implementation("org.springframework.boot:spring-boot-starter-validation")` per your project's dependency management setup. Once the starter is added, Spring Boot provides a `jakarta.validation.Validator` bean to inject into services.
 
-## 4. Chuyển structured output thành DTO
+## 4. Converting Structured Output into a DTO
 
-Với `ChatClient`, có thể yêu cầu chuyển kết quả sang kiểu Java bằng `.entity(...)`:
+With `ChatClient`, you can request conversion to a Java type via `.entity(...)`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
 
 TicketClassification candidate = chatClient.prompt()
     .user(user -> user.text("""
-        Phân loại yêu cầu hỗ trợ dưới đây.
-        Chọn category và priority trong các enum đã định nghĩa.
-        Chỉ dùng evidence ID nằm trong danh sách được cung cấp.
-        Không tự đặt requiresHumanReview thành false nếu chưa đủ căn cứ.
+        Classify the support request below.
+        Choose category and priority from the defined enums.
+        Use only evidence IDs from the provided list.
+        Do not set requiresHumanReview to false without sufficient facts.
 
-        Danh sách evidence ID hợp lệ: {allowedEvidenceIds}
-        Nội dung yêu cầu: {ticketText}
+        Valid evidence IDs: {allowedEvidenceIds}
+        Request content: {ticketText}
         """)
         .param("allowedEvidenceIds", allowedEvidenceIds)
         .param("ticketText", ticketText))
@@ -156,13 +156,13 @@ TicketClassification candidate = chatClient.prompt()
     .entity(TicketClassification.class);
 ```
 
-Ví dụ minh họa điểm chuyển đổi sang DTO. `allowedEvidenceIds` phải được tạo ở backend từ những tài liệu đã truy xuất và kiểm tra quyền; không lấy danh sách ID do người dùng tự khai báo làm nguồn đáng tin cậy. Trong một số phiên bản hoặc provider, cách khai báo schema/structured output có thể cần cấu hình converter hay response format riêng.
+This example illustrates the DTO conversion boundary. `allowedEvidenceIds` must be generated on the backend from retrieved, permission-checked documents; never treat user-supplied ID lists as authoritative. In some versions or providers, declaring schemas/structured output may require configuring a specific converter or response format.
 
-Sau `.entity(TicketClassification.class)`, hãy xem `candidate` là dữ liệu chưa được xác thực. Không lưu trực tiếp vào cơ sở dữ liệu, không cập nhật trạng thái ticket và không kích hoạt quy trình hoàn tiền chỉ vì converter trả về một đối tượng.
+After `.entity(TicketClassification.class)`, treat `candidate` as unverified data. Never persist directly to the database, update ticket status, or trigger refund workflows just because the converter returned an object.
 
-## 5. Chạy Bean Validation sau chuyển đổi
+## 5. Running Bean Validation After Conversion
 
-Việc đặt annotation trên DTO chưa tự động có nghĩa mọi lời gọi `.entity(...)` đều chạy validation. Hãy gọi `Validator.validate(...)` một cách tường minh ở ranh giới nhận dữ liệu từ mô hình:
+Putting annotations on a DTO does not automatically cause every `.entity(...)` call to run validation. Call `Validator.validate(...)` explicitly at the boundary receiving data from the model:
 
 ```java
 import jakarta.validation.ConstraintViolation;
@@ -176,7 +176,7 @@ public TicketClassification validateFields(
         Validator validator) {
 
     if (candidate == null) {
-        throw new InvalidAiOutputException("Model không trả về dữ liệu phân loại");
+        throw new InvalidAiOutputException("Model returned no classification data");
     }
 
     Set<ConstraintViolation<TicketClassification>> violations =
@@ -187,7 +187,7 @@ public TicketClassification validateFields(
             .map(v -> v.getPropertyPath() + ": " + v.getMessage())
             .collect(Collectors.joining("; "));
         throw new InvalidAiOutputException(
-            "Structured output không đạt kiểm tra trường: " + details
+            "Structured output failed field validation: " + details
         );
     }
 
@@ -195,21 +195,21 @@ public TicketClassification validateFields(
 }
 ```
 
-`InvalidAiOutputException` là exception do ứng dụng định nghĩa. Khi ghi log, nên lưu tên trường và mã lỗi validation cần thiết; tránh ghi toàn bộ nội dung ticket hoặc dữ liệu cá nhân vào thông báo lỗi. Có thể chuyển lỗi validation thành mã lỗi nội bộ để dashboard thống kê mà không lộ dữ liệu đầu vào.
+`InvalidAiOutputException` is an application-defined exception. When logging, record field names and necessary validation error codes; avoid putting full ticket contents or personal data into error messages. Validation errors can be mapped to internal error codes for dashboards without leaking input data.
 
-Nếu DTO có object lồng nhau, đặt `@Valid` trên trường chứa object để Bean Validation tiếp tục kiểm tra các ràng buộc bên trong. Ví dụ, `record CustomerContact(@NotBlank String email) {}` và `record TicketResult(@Valid @NotNull CustomerContact contact) {}`. Với dữ liệu lồng nhau, cần kiểm tra cả trường hợp object hoặc danh sách bị thiếu.
+If a DTO contains nested objects, place `@Valid` on the field holding the object so Bean Validation cascades into inner constraints. For example, `record CustomerContact(@NotBlank String email) {}` and `record TicketResult(@Valid @NotNull CustomerContact contact) {}`. With nested data, also check for missing objects or lists.
 
-## 6. Kiểm tra ràng buộc nghiệp vụ
+## 6. Validating Business Constraints
 
-Bean Validation phù hợp với các ràng buộc cục bộ như bắt buộc, độ dài và định dạng. Quy tắc phụ thuộc nhiều trường hoặc dữ liệu bên ngoài nên được kiểm tra trong service/domain layer.
+Bean Validation fits local constraints such as presence, length, and format. Rules spanning multiple fields or external data should be checked in the service/domain layer.
 
-Với ví dụ phân loại ticket, giả sử nghiệp vụ quy định:
+In the ticket classification example, suppose business rules state:
 
-- `BILLING_DISPUTE` và `SECURITY_INCIDENT` luôn cần nhân viên xem xét.
-- Mọi `evidenceId` phải thuộc tập tài liệu backend đã truy xuất cho request.
-- Không được dùng nhãn phân loại để tự thay đổi trạng thái hoặc quyền của ticket.
+- `BILLING_DISPUTE` and `SECURITY_INCIDENT` always require human review.
+- Every `evidenceId` must belong to the documents the backend retrieved for the request.
+- Classification labels must not directly alter ticket status or permissions.
 
-Có thể triển khai:
+This can be implemented as:
 
 ```java
 import java.util.ArrayList;
@@ -229,11 +229,11 @@ void validateBusinessRules(
     ).contains(candidate.category());
 
     if (highRiskCategory && !Boolean.TRUE.equals(candidate.requiresHumanReview())) {
-        errors.add("Loại ticket này bắt buộc cần nhân viên xem xét");
+        errors.add("This ticket category strictly requires human review");
     }
 
     if (!allowedEvidenceIds.containsAll(candidate.evidenceIds())) {
-        errors.add("Có evidence ID không thuộc tập nguồn được phép");
+        errors.add("Contains evidence ID outside the allowed source set");
     }
 
     if (!errors.isEmpty()) {
@@ -242,27 +242,27 @@ void validateBusinessRules(
 }
 ```
 
-Phương thức này giả định Bean Validation đã chạy thành công, vì vậy `category` và `evidenceIds` không còn `null`. Trong service hoàn chỉnh, gọi kiểm tra trường trước rồi mới gọi `validateBusinessRules(...)`.
+This method assumes Bean Validation has already passed, so `category` and `evidenceIds` are no longer `null`. In a complete service, run field validation first and then call `validateBusinessRules(...)`.
 
-Quy tắc nghiệp vụ nên dựa trên chính sách và trạng thái hiện tại của ứng dụng. Nếu yêu cầu thuộc nhóm bảo mật, backend vẫn phải xác định quyền truy cập và chuyển nhân viên xử lý; không giao quyền quyết định cho cờ do mô hình sinh. Tương tự, nếu đầu ra có mã nguồn, cần kiểm tra ID có tồn tại, có hiệu lực và người dùng hiện tại được phép tham chiếu hay không.
+Business rules should rely on current application policies and state. If a request belongs to security, the backend must still determine access permissions and route to human handling; do not delegate decision authority to a model-generated flag. Likewise, if output contains source IDs, verify that each ID exists, is active, and is authorized for the current user.
 
-## 7. Kiểm tra trạng thái hiện hành và quyền trước hành động
+## 7. Checking Current State and Permissions Before Acting
 
-Một DTO có thể vượt qua schema và quy tắc nghiệp vụ nhưng vẫn không đủ điều kiện để thực hiện hành động. Ví dụ, mô hình phân loại ticket thành `GENERAL`, nhưng ticket đã đóng; hoặc kết quả chứa `evidenceId` hợp lệ trong hệ thống nhưng người dùng không có quyền xem tài liệu đó.
+A DTO can pass both schema and business rules yet still be ineligible for execution. For example, the model classifies a ticket as `GENERAL`, but the ticket is already closed; or the result references a valid system `evidenceId` that the current user lacks permission to read.
 
-Trước khi ghi dữ liệu hoặc thực hiện hành động, backend cần kiểm tra:
+Before writing data or taking action, the backend must check:
 
-- Người dùng hiện tại có quyền trên ticket và tài nguyên liên quan không?
-- Ticket/đơn hàng còn ở trạng thái cho phép thao tác không?
-- Dữ liệu nguồn có còn hiệu lực tại thời điểm xử lý không?
-- Hành động có cần nhân viên hoặc cấp quản lý phê duyệt không?
-- Request có bị xử lý lặp do retry hoặc gửi lại hay không?
+- Does the current user have permissions on the ticket and related resources?
+- Is the ticket/order still in a state permitting the operation?
+- Is the source data still valid at processing time?
+- Does the action require staff or manager approval?
+- Is the request a duplicate due to retries or resubmission?
 
-Các kiểm tra này phải dùng dữ liệu hệ thống hiện hành và quy tắc xác định. Không dùng nội dung do mô hình sinh làm căn cứ duy nhất cho quyền truy cập, trạng thái hoặc phê duyệt.
+These checks must use current system data and deterministic rules. Never use model-generated content as the sole basis for access control, state checks, or approvals.
 
-## 8. Tổ chức luồng validation trong service
+## 8. Organizing the Validation Flow in a Service
 
-Có thể gom các bước vào một service chuyên xử lý kết quả AI:
+You can group the steps into a dedicated service handling AI outputs:
 
 ```java
 import jakarta.validation.Validator;
@@ -290,9 +290,9 @@ public class TicketClassificationService {
 
         TicketClassification candidate = chatClient.prompt()
             .user(user -> user.text("""
-                Phân loại yêu cầu hỗ trợ thành TicketClassification.
-                Chỉ dùng evidence ID trong danh sách sau: {ids}
-                Yêu cầu: {ticket}
+                Classify the support request into TicketClassification.
+                Use only evidence IDs from the following list: {ids}
+                Request: {ticket}
                 """)
                 .param("ids", String.join(", ", allowedEvidenceIds))
                 .param("ticket", ticketText))
@@ -306,48 +306,48 @@ public class TicketClassificationService {
 }
 ```
 
-Đây là ví dụ tổ chức luồng; các enum, record, hàm validation và exception được khai báo như những phần trước. Trong ứng dụng thực tế, `allowedEvidenceIds` phải được tạo ở backend sau khi xác thực quyền và truy xuất tài liệu. Service chỉ trả DTO sau khi hai lớp validation đã thành công; tầng nghiệp vụ tiếp theo vẫn phải kiểm tra trạng thái và quyền trước khi thực hiện side effect.
+This illustrates flow organization; the enums, record, validation methods, and exception are declared as in earlier sections. In a real application, `allowedEvidenceIds` must be produced on the backend after authenticating permissions and retrieving documents. The service returns the DTO only after both validation layers succeed; the downstream business layer must still check state and permissions before executing side effects.
 
-Nếu ứng dụng dùng nhiều `ChatClient`, hãy inject client theo chức năng bằng `@Qualifier`. Không để controller tự chọn client hoặc tự bỏ qua validator.
+If the application uses multiple `ChatClient` beans, inject the client for the role via `@Qualifier`. Do not let controllers select clients arbitrarily or bypass validators.
 
-## 9. Phân biệt lỗi chuyển đổi, lỗi validation và lỗi nghiệp vụ
+## 9. Distinguishing Conversion, Validation, and Business Errors
 
-Ba nhóm lỗi cần được phân loại riêng để xử lý và quan sát đúng:
+The three error groups must be classified separately for proper handling and observability:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Group | Example | Handling |
 |---|---|---|
-| Lỗi chuyển đổi/schema | JSON sai cú pháp, enum không nhận diện, thiếu cấu trúc mà converter yêu cầu. | Ghi nhận lỗi parse/conversion; có thể yêu cầu tạo lại một lần nếu tác vụ cho phép. |
-| Lỗi Bean Validation | Summary rỗng, danh sách quá dài, trường bắt buộc bị thiếu. | Từ chối DTO; ghi mã trường vi phạm và không chuyển sang nghiệp vụ. |
-| Lỗi nghiệp vụ | Ticket bảo mật không yêu cầu review, evidence ID ngoài tập được phép. | Từ chối hoặc chuyển xem xét; không tự sửa giá trị để ép qua quy tắc. |
-| Lỗi quyền/trạng thái | Người dùng không có quyền, ticket đã đóng, nguồn đã hết hiệu lực. | Backend chặn hành động và trả trạng thái nghiệp vụ phù hợp. |
+| Conversion/schema error | Malformed JSON, unrecognized enum, missing converter-required structure. | Record parse/conversion error; optionally request one regeneration if the task permits. |
+| Bean Validation error | Blank summary, oversized list, missing required field. | Reject DTO; log violating field codes and do not proceed to business logic. |
+| Business error | Security ticket missing review flag, evidence ID outside allowed set. | Reject or escalate to review; never auto-edit values to force rules to pass. |
+| Permission/state error | User lacks permission, ticket closed, source expired. | Backend blocks the action and returns the appropriate business status. |
 
-Không nên bắt mọi exception rồi trả một object rỗng hoặc một DTO mặc định. Làm như vậy có thể biến lỗi thành dữ liệu có vẻ hợp lệ và khiến các bước sau xử lý sai. Hãy giữ nguyên nhóm lỗi trong nội bộ, trả thông báo an toàn và dễ hiểu ở API bên ngoài.
+Do not catch every exception and return an empty object or default DTO. Doing so turns errors into seemingly valid data and causes downstream steps to behave incorrectly. Preserve error categories internally while returning safe, understandable messages on external APIs.
 
-## 10. Có nên yêu cầu mô hình sửa đầu ra không hợp lệ?
+## 10. Should You Ask the Model to Fix Invalid Output?
 
-Với lỗi định dạng hoặc thiếu trường, ứng dụng có thể cân nhắc một lần gọi sửa có giới hạn, cung cấp thông báo lỗi cấu trúc đã loại bỏ dữ liệu nhạy cảm. Ví dụ: yêu cầu mô hình trả lại JSON với `priority` thuộc enum được cho phép. Nhưng cần lưu ý:
+For formatting errors or missing fields, an application may consider a bounded repair call providing structural error details stripped of sensitive data—for example, asking the model to return JSON with `priority` within the allowed enum. Keep in mind:
 
-- Một lần sinh lại có thể tạo ra kết quả khác và vẫn có thể sai.
-- Không dùng retry để thay thế quy tắc nghiệp vụ hoặc quyền backend.
-- Không yêu cầu mô hình “sửa” bằng cách thay đổi dữ kiện thực tế hoặc tự bịa evidence.
-- Giới hạn số lần retry để tránh vòng lặp và chi phí không kiểm soát.
-- Chạy lại toàn bộ validation sau mỗi lần chuyển đổi.
+- A regeneration can produce a different result and can still be wrong.
+- Never use retries to bypass business rules or backend permissions.
+- Never ask the model to "fix" errors by altering real facts or fabricating evidence.
+- Cap retry counts to avoid loops and uncontrolled costs.
+- Re-run full validation after every conversion.
 
-Với lỗi nghiệp vụ như evidence ID không thuộc tập nguồn hoặc yêu cầu nhạy cảm cần review, thường nên từ chối hoặc chuyển người có thẩm quyền xử lý thay vì yêu cầu mô hình thử giá trị khác. Không bao giờ tự động thực hiện hành động có tác động chỉ vì lần sinh lại vượt qua schema.
+For business errors such as out-of-set evidence IDs or sensitive requests needing review, usually reject or escalate to an authorized human rather than asking the model to try another value. Never automatically trigger impactful actions simply because a regeneration passed schema checks.
 
-## 11. Kiểm thử schema và ràng buộc nghiệp vụ
+## 11. Testing Schemas and Business Constraints
 
-Nên kiểm thử độc lập từng lớp để biết chính xác lỗi nằm ở đâu:
+Test each layer independently so you know exactly where a failure lies:
 
-| Loại kiểm thử | Trường hợp cần bao phủ |
+| Test Type | Scenarios to Cover |
 |---|---|
-| Kiểm thử chuyển đổi | JSON hợp lệ, JSON sai cú pháp, enum không nhận diện, trường thiếu hoặc kiểu không tương thích. |
-| Kiểm thử Bean Validation | Chuỗi rỗng, quá dài, trường `null`, danh sách quá nhiều phần tử hoặc có phần tử trắng. |
-| Kiểm thử nghiệp vụ | Nhóm rủi ro cao thiếu cờ review, evidence ID không được phép, các trường có quan hệ mâu thuẫn. |
-| Kiểm thử quyền và trạng thái | Tài nguyên thuộc người dùng khác, ticket đã đóng, nguồn hết hiệu lực. |
-| Kiểm thử tích hợp model | Provider có trả đúng kiểu, converter có ánh xạ được và lỗi được phân loại đúng. |
+| Conversion tests | Valid JSON, malformed JSON, unrecognized enum, missing field, or incompatible type. |
+| Bean Validation tests | Blank string, oversized string, `null` field, oversized list, or blank list element. |
+| Business tests | High-risk category missing review flag, disallowed evidence ID, contradictory cross-field values. |
+| Permission and state tests | Resource owned by another user, closed ticket, expired source. |
+| Model integration tests | Provider returns the right type, converter maps it, and errors are properly categorized. |
 
-Unit test cho validation nên dùng DTO dựng sẵn, không cần gọi model thật. Ví dụ:
+Unit tests for validation should use pre-built DTOs without calling a real model. Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -379,46 +379,46 @@ class TicketClassificationValidationTest {
 }
 ```
 
-Trong test suite đầy đủ, nên đóng `ValidatorFactory` sau khi hoàn tất hoặc inject `Validator` do Spring quản lý. Bổ sung test cho trường thiếu, danh sách có ID lạ, category bắt buộc review và lỗi chuyển đổi enum. Với model thật, dùng bộ đánh giá riêng và không kiểm thử bằng cách đòi hỏi một chuỗi đầu ra duy nhất.
+In a full test suite, close `ValidatorFactory` afterward or inject the Spring-managed `Validator`. Add tests for missing fields, lists with unknown IDs, categories requiring review, and enum conversion errors. For real models, use a separate evaluation suite and do not test by asserting a single fixed output string.
 
-## 12. Quan sát lỗi mà không làm lộ dữ liệu
+## 12. Observing Errors Without Leaking Data
 
-Để theo dõi chất lượng structured output, có thể ghi nhận:
+To monitor structured output quality, record:
 
-- Provider/model và phiên bản prompt.
-- Correlation ID hoặc request ID.
-- Trạng thái chuyển đổi: success/failure.
-- Số lượng lỗi Bean Validation theo loại trường.
-- Số lượng lỗi nghiệp vụ theo mã quy tắc.
-- Trạng thái được chuyển sang review hoặc từ chối.
-- Thời gian gọi model và thời gian validation.
+- Provider/model and prompt version.
+- Correlation ID or request ID.
+- Conversion status: success/failure.
+- Bean Validation failure counts by field type.
+- Business rule failure counts by rule code.
+- Escalation-to-review or rejection status.
+- Model call duration and validation duration.
 
-Không ghi toàn bộ prompt, ticket text, dữ liệu khách hàng hoặc JSON thô vào log phổ thông. Dùng mã lỗi ổn định và metadata tối thiểu; nếu cần lưu mẫu để đánh giá, phải che dữ liệu nhạy cảm, giới hạn quyền truy cập và thời hạn lưu trữ. Metric tag nên có số lượng giá trị hữu hạn; không dùng ID người dùng hoặc nội dung văn bản làm tag.
+Do not write full prompts, ticket text, customer data, or raw JSON into standard logs. Use stable error codes and minimal metadata; if samples must be stored for evaluation, redact sensitive data, restrict access permissions, and enforce retention limits. Metric tags should have bounded cardinality; never use user IDs or text content as tags.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| `.entity(...)` trả DTO nhưng dữ liệu sai | Chuyển đổi không chạy Bean Validation hoặc không có kiểm tra nghiệp vụ. | Gọi `Validator.validate(...)` rồi chạy domain validation. |
-| Trường thiếu trở thành `false` | DTO dùng primitive boolean và giá trị mặc định che mất trường bị thiếu. | Dùng `Boolean` cùng `@NotNull` khi cần phân biệt thiếu với false. |
-| Enum không ánh xạ được | Model trả nhãn ngoài tập enum. | Bắt lỗi conversion, kiểm soát enum trong schema và không tự chọn giá trị thay thế. |
-| ID nguồn không tồn tại | Chỉ kiểm tra kiểu chuỗi mà không kiểm tra tập ID backend truy xuất. | Kiểm tra membership và quyền truy cập bằng dữ liệu phía server. |
-| Validation annotation không chạy | Chỉ khai báo annotation nhưng không gọi validator tại luồng xử lý. | Inject `Validator` và gọi tường minh sau chuyển đổi. |
-| Kết quả hợp lệ nhưng thao tác bị từ chối | Trạng thái nghiệp vụ hoặc quyền đã thay đổi. | Kiểm tra lại trạng thái và quyền ngay trước side effect. |
-| Retry tạo vòng lặp | Không giới hạn lần sinh lại hoặc không phân loại lỗi. | Giới hạn retry và chỉ cân nhắc với lỗi chuyển đổi có thể khắc phục. |
+| `.entity(...)` returns a DTO with bad data | Conversion does not run Bean Validation or business checks. | Call `Validator.validate(...)` and then run domain validation. |
+| Missing field becomes `false` | DTO uses primitive boolean and default value masks missing field. | Use `Boolean` with `@NotNull` when missing must be distinguished from false. |
+| Enum fails to map | Model returned a label outside the enum set. | Catch conversion error, constrain enums in schema, and never pick a substitute silently. |
+| Nonexistent source ID | Checked string type without checking backend-retrieved ID set. | Verify membership and access permissions using server-side data. |
+| Validation annotations do not run | Declared annotations without invoking the validator in the flow. | Inject `Validator` and invoke explicitly after conversion. |
+| Valid result yet operation rejected | Business state or permissions changed. | Re-check state and permissions immediately before side effects. |
+| Retries cause a loop | Unbounded regenerations or uncategorized errors. | Cap retries and consider only for recoverable conversion errors. |
 
-## 14. Checklist trước khi sử dụng structured output
+## 14. Pre-Production Checklist for Structured Output
 
-- [ ] DTO phản ánh rõ kiểu dữ liệu và các trường bắt buộc.
-- [ ] Enum và giới hạn kích thước được định nghĩa theo nghiệp vụ.
-- [ ] Trường có thể bị thiếu dùng kiểu cho phép phát hiện `null` khi cần.
-- [ ] Ứng dụng phân biệt lỗi chuyển đổi với lỗi validation.
-- [ ] Bean Validation được chạy tường minh sau khi chuyển đổi.
-- [ ] Quy tắc nhiều trường và quy tắc phụ thuộc dữ liệu bên ngoài được kiểm tra ở domain/service layer.
-- [ ] ID tham chiếu được kiểm tra tồn tại, hiệu lực và quyền truy cập.
-- [ ] Backend kiểm tra trạng thái hiện hành và quyền trước mọi side effect.
-- [ ] Retry có giới hạn và mọi kết quả sinh lại đều được xác thực từ đầu.
-- [ ] Log/metric không làm lộ prompt, dữ liệu cá nhân hoặc JSON nhạy cảm.
-- [ ] Unit test bao phủ dữ liệu hợp lệ, thiếu trường, sai enum và vi phạm nghiệp vụ.
+- [ ] DTO clearly reflects data types and required fields.
+- [ ] Enums and size bounds are defined per business requirements.
+- [ ] Potentially missing fields use types that detect `null` when needed.
+- [ ] Application distinguishes conversion errors from validation errors.
+- [ ] Bean Validation runs explicitly after conversion.
+- [ ] Cross-field rules and external-data rules are checked in the domain/service layer.
+- [ ] Referenced IDs are verified for existence, validity, and access permissions.
+- [ ] Backend checks current state and permissions before any side effect.
+- [ ] Retries are bounded and every regenerated result is validated from scratch.
+- [ ] Logs/metrics do not expose prompts, personal data, or sensitive JSON.
+- [ ] Unit tests cover valid data, missing fields, wrong enums, and business rule violations.
 
-Structured output giúp ứng dụng Spring AI nhận dữ liệu có hình dạng rõ ràng để xử lý tiếp. Để sử dụng an toàn, hãy xem đối tượng sau chuyển đổi là dữ liệu ứng viên: kiểm tra schema và trường bằng Bean Validation, kiểm tra quy tắc nghiệp vụ bằng logic của ứng dụng, rồi xác thực quyền và trạng thái hiện hành trước khi lưu hoặc thực hiện hành động.
+Structured output lets Spring AI applications receive clearly shaped data for downstream processing. To use it safely, treat the converted object as candidate data: verify schema and fields with Bean Validation, check business rules with application logic, and validate permissions and current state before persisting or taking action.

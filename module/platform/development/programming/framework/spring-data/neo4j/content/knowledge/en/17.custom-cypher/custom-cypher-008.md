@@ -1,27 +1,27 @@
-# Truy vấn CREATE, MERGE, SET hoặc DELETE qua repository
+# CREATE, MERGE, SET, or DELETE Queries via Repository
 
-Spring Data Neo4j (SDN) cung cấp `Neo4jRepository` cho các thao tác CRUD thông thường. Khi một nghiệp vụ cần kiểm soát chính xác cách tạo node, tạo relationship, cập nhật thuộc tính hoặc xóa dữ liệu, ta có thể khai báo Cypher trực tiếp bằng annotation `@Query` trên repository method.
+Spring Data Neo4j (SDN) provides `Neo4jRepository` for routine CRUD operations. When a business requirement needs precise control over creating nodes, creating relationships, updating properties, or deleting data, you can declare Cypher directly using the `@Query` annotation on a repository method.
 
-Các lệnh `CREATE`, `MERGE`, `SET` và `DELETE` cho phép mô tả thay đổi đồ thị sát với nghiệp vụ. `CREATE` tạo cấu trúc mới; `MERGE` tìm hoặc tạo theo mẫu; `SET` cập nhật property hoặc label; `DELETE` xóa relationship hoặc node. Khi dùng chúng qua repository, cần chú ý bind tham số, kiểu dữ liệu trả về, transaction, tính lặp an toàn và tác động của truy vấn tới entity đang được ánh xạ.
+The `CREATE`, `MERGE`, `SET`, and `DELETE` clauses let you express graph changes closely aligned with business logic. `CREATE` creates new structures; `MERGE` matches or creates a pattern; `SET` updates properties or labels; `DELETE` removes relationships or nodes. When using them via a repository, pay attention to parameter binding, return types, transactions, safe idempotency, and the effect of queries on mapped entities.
 
-Bài học sử dụng ví dụ danh mục phim: node `Movie` và `Person` được nối bằng relationship `ACTED_IN`. Một lượt diễn xuất lưu thêm thuộc tính `role` trên relationship.
+This lesson uses a movie catalog example: `Movie` and `Person` nodes connected by an `ACTED_IN` relationship. Each acting credit stores an additional `role` property on the relationship.
 
-## 1. Khi nào cần Cypher tùy chỉnh trong repository?
+## 1. When Is Custom Cypher Needed in a Repository?
 
-Với thao tác đơn giản, các method có sẵn như `save`, `findById`, `deleteById` hoặc derived query thường là lựa chọn phù hợp. Dùng `@Query` khi nghiệp vụ cần một hoặc nhiều thao tác Cypher được điều khiển rõ ràng, ví dụ:
+For simple operations, built-in methods such as `save`, `findById`, `deleteById`, or derived queries are usually the right choice. Use `@Query` when the business case requires one or more explicitly controlled Cypher operations, for example:
 
-- Tạo một node với những thuộc tính xác định và trả lại node vừa tạo.
-- Dùng `MERGE` để upsert theo khóa nghiệp vụ.
-- Tạo hoặc cập nhật relationship và property của relationship trong một câu lệnh.
-- Cập nhật một vài property mà không phải tải cả aggregate về Java.
-- Xóa một relationship cụ thể hoặc xóa node cùng các relationship gắn với nó.
-- Kết hợp nhiều bước ghi trong một query để giảm số lần round trip tới database.
+- Creating a node with specific properties and returning the newly created node.
+- Using `MERGE` to upsert by a business key.
+- Creating or updating a relationship and its properties in a single statement.
+- Updating a few properties without loading the entire aggregate into Java.
+- Deleting a specific relationship or deleting a node along with its attached relationships.
+- Combining multiple write steps in a single query to reduce round trips to the database.
 
-`@Query` nhận câu lệnh Cypher và bind tham số từ các đối số của method. Kết quả được SDN ánh xạ theo kiểu trả về nếu query có `RETURN`. Với method chỉ thực hiện lệnh ghi và không cần kết quả, có thể khai báo kiểu trả về `void`.
+`@Query` takes a Cypher statement and binds parameters from method arguments. Results are mapped by SDN according to the return type if the query has a `RETURN` clause. For methods that only execute writes and need no result, the return type can be declared as `void`.
 
-## 2. Mô hình dữ liệu và repository
+## 2. Data Model and Repository
 
-Ví dụ dùng mã nghiệp vụ `code` làm ID của node. Mã này phải ổn định và duy nhất. Ta tạo unique constraint ở Neo4j để database bảo vệ quy tắc đó, kể cả khi có nhiều request ghi đồng thời.
+The example uses a business key `code` as the node ID. This code must be stable and unique. We create unique constraints in Neo4j so the database enforces that rule even under concurrent write requests.
 
 ```cypher
 CREATE CONSTRAINT movie_code_unique IF NOT EXISTS
@@ -33,7 +33,7 @@ FOR (p:Person)
 REQUIRE p.code IS UNIQUE;
 ```
 
-Entity `Movie`:
+`Movie` entity:
 
 ```java
 import java.util.HashSet;
@@ -73,7 +73,7 @@ public class Movie {
 }
 ```
 
-Entity `Person`:
+`Person` entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -99,7 +99,7 @@ public class Person {
 }
 ```
 
-Relationship có thuộc tính:
+Relationship with properties:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipId;
@@ -124,9 +124,9 @@ public class ActingCredit {
 }
 ```
 
-Trong mô hình này, hướng relationship là `Person -[:ACTED_IN]-> Movie`. Collection `cast` đặt trên `Movie` vì vậy dùng `INCOMING`. `role` mô tả vai diễn trong một phim cụ thể nên thuộc về relationship, không phải thuộc tính dùng chung của `Person` hoặc `Movie`.
+In this model, the relationship direction is `Person -[:ACTED_IN]-> Movie`. The `cast` collection lives on `Movie`, so it uses `INCOMING`. `role` describes the role in a specific movie and therefore belongs to the relationship rather than being a shared property of `Person` or `Movie`.
 
-Repository sẽ khai báo `@Query` để chạy các câu Cypher. Các ví dụ sau có thể đặt trong `MovieRepository`:
+The repository declares `@Query` to run the Cypher statements. The examples below can be placed in `MovieRepository`:
 
 ```java
 import java.util.Optional;
@@ -136,11 +136,11 @@ import org.springframework.data.neo4j.repository.query.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface MovieRepository extends Neo4jRepository<Movie, String> {
-    // Các method CREATE, MERGE, SET và DELETE được khai báo ở phần sau.
+    // CREATE, MERGE, SET, and DELETE methods are declared in the following sections.
 }
 ```
 
-Repository cho `Person` có thể khai báo một upsert riêng:
+The repository for `Person` can declare a dedicated upsert:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -162,11 +162,11 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-## 3. CREATE — tạo node hoặc relationship mới
+## 3. CREATE — Creating New Nodes or Relationships
 
-`CREATE` luôn tạo một node hoặc relationship mới theo mẫu được chỉ định. Nếu chạy cùng một lệnh nhiều lần, Neo4j sẽ tạo thêm dữ liệu ở mỗi lần chạy. Vì vậy, hãy dùng `CREATE` khi ứng dụng thực sự muốn tạo một thực thể mới và đã có quy tắc kiểm soát trùng lặp.
+`CREATE` always creates a new node or relationship matching the specified pattern. If executed multiple times, Neo4j creates additional data on each run. Therefore, use `CREATE` when the application genuinely intends to create a new entity and already has duplicate-prevention rules.
 
-Ví dụ tạo phim:
+Example creating a movie:
 
 ```java
 @Query("""
@@ -184,9 +184,9 @@ Movie createMovie(
 );
 ```
 
-`RETURN m` trả node vừa tạo để SDN ánh xạ thành `Movie`. Các tham số `$code`, `$title` và `$releaseYear` được bind từ method argument. Nếu `code` đã tồn tại, unique constraint sẽ khiến thao tác thất bại; service có thể chuyển lỗi đó thành phản hồi nghiệp vụ như “mã phim đã được sử dụng”.
+`RETURN m` returns the newly created node so SDN maps it to `Movie`. Parameters `$code`, `$title`, and `$releaseYear` are bound from method arguments. If `code` already exists, the unique constraint causes the operation to fail; the service can translate that error into a business response such as "movie code is already in use".
 
-Tạo relationship mới giữa hai node đã tồn tại:
+Creating a new relationship between two existing nodes:
 
 ```java
 @Query("""
@@ -202,15 +202,15 @@ long createActingCredit(
 );
 ```
 
-Nếu cả hai node được tìm thấy, query tạo relationship và trả số relationship đã tạo. Nếu một node không tồn tại, `MATCH` không tạo dòng kết quả nên không có relationship nào được tạo; kết quả tổng hợp là `0`. Nếu nghiệp vụ yêu cầu báo lỗi khi thiếu node, service cần kiểm tra kết quả hoặc thực hiện bước xác minh riêng trong cùng transaction.
+If both nodes are found, the query creates the relationship and returns the number of relationships created. If either node does not exist, `MATCH` produces no rows so no relationship is created; the aggregated result is `0`. If business logic requires raising an error when a node is missing, the service must check the return value or perform a separate verification step within the same transaction.
 
-`CREATE` không kiểm tra xem một relationship cùng loại giữa hai node đã có hay chưa. Nếu query bị gửi lại, có thể xuất hiện nhiều relationship `ACTED_IN` giống nhau. Với thao tác có thể retry hoặc nhận thông điệp lặp, cân nhắc `MERGE` ở phần tiếp theo.
+`CREATE` does not check whether a relationship of the same type already exists between two nodes. If the query is retried, duplicate `ACTED_IN` relationships may be created. For retryable operations or duplicate messages, consider `MERGE` in the next section.
 
-## 4. MERGE — tìm hoặc tạo theo khóa ổn định
+## 4. MERGE — Matching or Creating by a Stable Key
 
-`MERGE` tìm mẫu trong graph. Nếu mẫu chưa tồn tại, Neo4j tạo mẫu đó; nếu đã tồn tại, Neo4j sử dụng phần tử phù hợp. Đây là công cụ phổ biến để thực hiện upsert.
+`MERGE` searches for a pattern in the graph. If the pattern does not exist yet, Neo4j creates it; if it already exists, Neo4j reuses the matching element. This is the standard tool for performing upserts.
 
-Ví dụ tạo mới hoặc cập nhật phim theo `code`:
+Example creating or updating a movie by `code`:
 
 ```java
 @Query("""
@@ -233,23 +233,23 @@ Movie upsertMovie(
 );
 ```
 
-`code` là khóa ổn định dùng để xác định phim. `ON CREATE SET` chạy khi node mới được tạo; `ON MATCH SET` chạy khi node đã tồn tại. Các thuộc tính có thể thay đổi như `title` và `releaseYear` được cập nhật bên ngoài mẫu `MERGE`.
+`code` is the stable key used to identify the movie. `ON CREATE SET` runs when a new node is created; `ON MATCH SET` runs when the node already exists. Mutable properties like `title` and `releaseYear` are updated outside the `MERGE` pattern.
 
-Không nên đưa tất cả thuộc tính thay đổi vào mẫu `MERGE`:
+Avoid placing all mutable properties inside the `MERGE` pattern:
 
 ```cypher
-// Không phù hợp nếu title có thể thay đổi.
+// Unsuitable if title can change.
 MERGE (m:Movie {code: $code, title: $title})
 RETURN m;
 ```
 
-`MERGE` so khớp toàn bộ mẫu. Nếu cùng `code` nhưng tiêu đề khác, mẫu có thể không khớp node hiện có và tạo node khác. Hãy dùng khóa định danh ổn định trong mẫu, sau đó dùng `ON CREATE SET`, `ON MATCH SET` hoặc `SET` để cập nhật thuộc tính mô tả.
+`MERGE` matches the entire pattern. If the `code` is the same but the title differs, the pattern will not match the existing node and will create another node. Use the stable identifier in the pattern, then use `ON CREATE SET`, `ON MATCH SET`, or `SET` to update descriptive attributes.
 
-Unique constraint vẫn cần thiết. `MERGE` giúp diễn đạt tìm-hoặc-tạo, nhưng constraint là cơ chế database bảo vệ tính duy nhất khi có transaction đồng thời.
+Unique constraints remain necessary. `MERGE` expresses match-or-create semantics, while constraints are the database mechanism enforcing uniqueness under concurrent transactions.
 
-### MERGE node và relationship trong cùng nghiệp vụ
+### MERGE Nodes and Relationships in One Operation
 
-Giả sử ứng dụng nhận sự kiện diễn viên tham gia phim. Có thể tìm hoặc tạo hai node, rồi tìm hoặc tạo relationship:
+Suppose the application receives an event indicating an actor joined a movie. You can match or create both nodes, then match or create the relationship:
 
 ```java
 @Query("""
@@ -275,9 +275,9 @@ long upsertActingCredit(
 );
 ```
 
-Ví dụ giả định mỗi cặp diễn viên–phim chỉ có một relationship `ACTED_IN`. Nếu nghiệp vụ cho phép một người đóng nhiều vai trong cùng phim và mỗi vai cần một relationship riêng, phải đưa khóa phân biệt lượt diễn xuất vào mô hình và mẫu `MERGE` theo quy tắc đó. Không dùng thuộc tính thay đổi như `role` làm khóa nếu muốn cập nhật vai diễn trên relationship hiện có.
+This example assumes each actor–movie pair has only one `ACTED_IN` relationship. If business rules allow a person to play multiple roles in the same movie with each role needing a separate relationship, introduce a distinguishing key for each acting credit in the model and adjust the `MERGE` pattern accordingly. Do not use a mutable property like `role` as the key if you want to update the role on an existing relationship.
 
-Trong trường hợp node đã được tạo bởi các repository method khác, có thể chỉ `MATCH` hai node rồi `MERGE` relationship. Ví dụ method này có thể được gọi sau `upsertMovie` và `upsertPerson` trong cùng service transaction:
+When nodes have already been created by other repository methods, you can simply `MATCH` both nodes and `MERGE` the relationship. For example, this method can be called after `upsertMovie` and `upsertPerson` in the same service transaction:
 
 ```java
 @Query("""
@@ -295,9 +295,9 @@ long linkExistingActor(
 );
 ```
 
-## 5. SET — cập nhật property và label
+## 5. SET — Updating Properties and Labels
 
-`SET` cập nhật property của node hoặc relationship. Ví dụ đổi tiêu đề và năm phát hành của phim:
+`SET` updates properties on nodes or relationships. For example, changing a movie's title and release year:
 
 ```java
 @Query("""
@@ -314,9 +314,9 @@ Optional<Movie> updateMovie(
 );
 ```
 
-Nếu không tìm thấy phim, `MATCH` không tạo dòng kết quả và method trả `Optional.empty()`. Service có thể chuyển trường hợp đó thành lỗi “không tìm thấy phim” hoặc phản hồi phù hợp với API. Query chỉ trả về node `m`, không trả các relationship `ACTED_IN`; vì vậy không xem kết quả này là một aggregate đã được nạp đầy đủ để lưu lại với mục đích đồng bộ toàn bộ graph.
+If no movie is found, `MATCH` produces no rows and the method returns `Optional.empty()`. The service can translate that case into a "movie not found" error or an appropriate API response. The query only returns the `m` node without `ACTED_IN` relationships; therefore, do not treat this result as a fully loaded aggregate to be saved back for synchronizing the entire graph.
 
-Cập nhật thuộc tính relationship cũng dùng `SET`:
+Updating relationship properties also uses `SET`:
 
 ```java
 @Query("""
@@ -333,7 +333,7 @@ long updateActingRole(
 );
 ```
 
-Có thể cập nhật nhiều property từ một map tham số:
+Multiple properties can be updated from a parameter map:
 
 ```cypher
 MATCH (m:Movie {code: $code})
@@ -341,14 +341,14 @@ SET m += $properties
 RETURN m;
 ```
 
-Phân biệt hai cách gán map:
+Distinguish the two map assignment forms:
 
-- `SET m += $properties` thêm hoặc cập nhật các key có trong map và giữ lại các property khác của node.
-- `SET m = $properties` thay thế toàn bộ map property hiện có bằng map mới. Những property không có trong map sẽ bị loại bỏ.
+- `SET m += $properties` adds or updates keys present in the map while preserving other properties on the node.
+- `SET m = $properties` replaces the entire existing property map with the new map. Properties absent from the map are removed.
 
-Trong Cypher, gán một property bằng `null` sẽ xóa property đó. Vì vậy, nếu map truyền vào có key với giá trị `null`, thao tác cập nhật có thể xóa property tương ứng. Hãy kiểm tra dữ liệu đầu vào trước khi dùng map update, đặc biệt với request PATCH cần phân biệt trường không được gửi và trường được yêu cầu xóa.
+In Cypher, setting a property to `null` removes that property. Therefore, if the passed map contains keys with `null` values, the update operation may delete those properties. Validate input data before using map updates, especially for PATCH requests that must distinguish omitted fields from fields requested for deletion.
 
-`SET` cũng có thể gắn label:
+`SET` can also add labels:
 
 ```cypher
 MATCH (m:Movie {code: $code})
@@ -356,11 +356,11 @@ SET m:Featured
 RETURN m;
 ```
 
-Query này thêm label `Featured` cho node. Nếu label thuộc schema cố định của ứng dụng, nên quản lý nó có chủ đích trong domain model hoặc migration; không dùng dữ liệu đầu vào tùy ý làm label hay tên relationship.
+This query adds the `Featured` label to the node. If a label belongs to the application's fixed schema, manage it intentionally in the domain model or migrations; do not allow arbitrary input data to act as label or relationship names.
 
-## 6. DELETE — xóa relationship hoặc node
+## 6. DELETE — Removing Relationships or Nodes
 
-Trong đồ thị, xóa relationship và xóa node là hai thao tác khác nhau. Có thể xóa một lượt diễn xuất mà vẫn giữ cả diễn viên lẫn phim:
+In a graph, deleting a relationship and deleting a node are distinct operations. You can delete an acting credit while keeping both the actor and the movie:
 
 ```java
 @Query(value = """
@@ -374,9 +374,9 @@ void deleteActingCredit(
 );
 ```
 
-Thuộc tính `delete = true` đánh dấu custom query này là truy vấn xóa của SDN. Cypher `DELETE r` chỉ xóa relationship được match; node `Person` và `Movie` vẫn tồn tại.
+The `delete = true` attribute marks this custom query as an SDN delete query. Cypher's `DELETE r` removes only the matched relationship; the `Person` and `Movie` nodes remain intact.
 
-Neo4j không cho phép xóa node còn relationship gắn vào nó bằng `DELETE`. Nếu muốn xóa phim cùng mọi relationship gắn trực tiếp với phim, dùng `DETACH DELETE`:
+Neo4j does not allow deleting a node that still has relationships attached using plain `DELETE`. If you want to delete a movie along with every relationship directly attached to it, use `DETACH DELETE`:
 
 ```java
 @Query(value = """
@@ -386,13 +386,13 @@ Neo4j không cho phép xóa node còn relationship gắn vào nó bằng `DELETE
 void deleteMovieAndRelationships(@Param("code") String code);
 ```
 
-`DETACH DELETE m` xóa node phim và tất cả relationship gắn với node đó. Các node ở đầu kia của relationship, ví dụ `Person`, vẫn tồn tại. Đây là thao tác có phạm vi rộng hơn xóa một relationship, nên cần chắc chắn nghiệp vụ cho phép xóa các liên kết đó.
+`DETACH DELETE m` deletes the movie node and all relationships attached to that node. Nodes on the other side of those relationships, such as `Person`, still remain. This operation has a broader scope than deleting a single relationship, so make sure business rules permit removing all those links.
 
-Nếu muốn xóa node nhưng bảo toàn một số quan hệ, hãy xóa có chọn lọc các relationship cần bỏ trước, kiểm tra node còn relationship nào rồi mới dùng `DELETE`. Không dùng `DETACH DELETE` như một cách né lỗi khi chưa hiểu tác động tới graph.
+If you want to delete a node while preserving certain relationships, selectively delete the removable relationships first, verify no relationships remain on the node, and then use `DELETE`. Do not use `DETACH DELETE` simply to bypass errors without understanding its impact on the graph.
 
-## 7. Gắn tham số an toàn cho repository method
+## 7. Safe Parameter Binding for Repository Methods
 
-Tham số Cypher dùng cú pháp `$parameterName`. Spring Data Neo4j bind giá trị từ method argument; nên dùng `@Param` để chỉ rõ tên tham số khi muốn code dễ đọc và không phụ thuộc vào việc compiler giữ tên tham số.
+Cypher parameters use the `$parameterName` syntax. Spring Data Neo4j binds values from method arguments; use `@Param` to specify parameter names explicitly when you want readable code that does not depend on compiler parameter-name retention.
 
 ```java
 @Query("""
@@ -406,18 +406,18 @@ Optional<Movie> renameMovie(
 );
 ```
 
-Không ghép chuỗi đầu vào vào Cypher:
+Do not concatenate input strings into Cypher:
 
 ```java
-// Không làm theo cách này.
+// Do not do this.
 String cypher = "MATCH (m:Movie {code: '" + code + "'}) RETURN m";
 ```
 
-Ghép chuỗi vừa làm tăng nguy cơ Cypher injection, vừa khiến query khó tái sử dụng và khó kiểm soát. Dùng parameter binding cho giá trị. Label và relationship type không thể bind như property value thông thường; hãy giữ chúng tĩnh trong query hoặc dùng cơ chế literal có kiểm soát và whitelist nếu thực sự cần tên động.
+String concatenation increases Cypher injection risk and makes queries harder to reuse and control. Use parameter binding for values. Labels and relationship types cannot be bound like ordinary property values; keep them static in queries or use controlled literal mechanisms with an allowlist if dynamic names are genuinely required.
 
-## 8. Transaction khi có nhiều lệnh ghi
+## 8. Transactions Across Multiple Write Statements
 
-Một nghiệp vụ có thể gồm nhiều query: tạo phim, tìm hoặc tạo diễn viên, rồi nối relationship. Nếu một bước thất bại, có thể cần rollback toàn bộ thay đổi để graph không ở trạng thái dở dang. Đặt transaction ở ranh giới service:
+A business operation may span multiple queries: creating a movie, matching or creating an actor, and then linking the relationship. If one step fails, the entire set of changes may need to roll back so the graph is not left in a half-updated state. Place the transaction boundary at the service layer:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -451,24 +451,24 @@ public class MovieCatalogService {
 }
 ```
 
-Đây là ví dụ minh họa transaction bao quanh nhiều repository method. `PersonRepository.upsertPerson` được khai báo ở phần mô hình; `MovieRepository.linkExistingActor` là method dùng `MATCH` hai node đã tồn tại rồi `MERGE` relationship. Khi tất cả lời gọi tham gia cùng transaction manager của Neo4j, một lỗi trong phương thức service sẽ khiến các thay đổi thuộc transaction đó được rollback theo quy tắc rollback của Spring.
+This example illustrates a transaction spanning multiple repository methods. `PersonRepository.upsertPerson` was declared in the model section; `MovieRepository.linkExistingActor` is the method that uses `MATCH` on two existing nodes and `MERGE` on the relationship. When all calls participate in the same Neo4j transaction manager, an error in the service method rolls back all changes in that transaction according to Spring's rollback rules.
 
-Không đánh dấu write method là `@Transactional(readOnly = true)`. SDN không phân tích Cypher tùy chỉnh để tự xác định query có ghi hay không; custom query có thể chứa `MERGE` hoặc procedure có side effect. Với query chỉ đọc, hãy khai báo read-only rõ ràng ở method hoặc service tương ứng.
+Never mark a write method with `@Transactional(readOnly = true)`. SDN does not parse custom Cypher to automatically detect whether a query performs writes; a custom query might contain `MERGE` or a side-effecting procedure. For read-only queries, declare read-only explicitly on the corresponding method or service.
 
-Không cần dùng `@Modifying` của Spring Data JPA cho các method Cypher của Spring Data Neo4j. Với custom delete method, SDN cung cấp thuộc tính `delete` trên `@Query`; phần còn lại được diễn đạt bằng câu lệnh Cypher tương ứng.
+You do not need Spring Data JPA's `@Modifying` annotation on Spring Data Neo4j Cypher methods. For custom delete methods, SDN provides the `delete` attribute on `@Query`; the rest is expressed through the Cypher statement itself.
 
-## 9. Hiểu kết quả trả về và trạng thái entity
+## 9. Understanding Return Values and Entity State
 
-Khi custom query trả về node hoặc relationship, tên alias và cấu trúc record phải phù hợp với kiểu Java cần ánh xạ.
+When a custom query returns nodes or relationships, aliases and record structure must fit the target Java return type.
 
-| Query result | Kiểu method phù hợp | Ý nghĩa |
+| Query result | Appropriate method type | Meaning |
 |---|---|---|
-| `RETURN m` với một node `Movie` | `Movie` hoặc `Optional<Movie>` | Ánh xạ node thành entity |
-| `RETURN count(r) AS updatedCount` | `long` hoặc `Long` | Trả một giá trị tổng hợp |
-| Query ghi không có `RETURN` | `void` | Chỉ quan tâm thao tác hoàn tất |
-| `RETURN m, collect(r), collect(p)` | Entity root có relationship mapping | Trả một record cho root cùng các relationship và node liên quan |
+| `RETURN m` with a `Movie` node | `Movie` or `Optional<Movie>` | Maps the node into an entity |
+| `RETURN count(r) AS updatedCount` | `long` or `Long` | Returns an aggregated value |
+| Write query with no `RETURN` | `void` | Only cares that the operation completed |
+| `RETURN m, collect(r), collect(p)` | Root entity with relationship mapping | Returns one record for the root along with related relationships and nodes |
 
-Nếu muốn SDN ánh xạ một `Movie` cùng danh sách diễn viên, tránh trả một dòng riêng cho mỗi diễn viên vì nhiều record có cùng root node có thể tạo kết quả lặp hoặc không ánh xạ graph như mong muốn. Hãy gom relationship và node liên quan trong một record:
+If you want SDN to map a `Movie` together with its cast list, avoid returning a separate row per actor because multiple records sharing the same root node can yield duplicate results or fail to map the graph as intended. Collect relationships and related nodes into a single record:
 
 ```cypher
 MATCH (m:Movie {code: $code})
@@ -476,34 +476,34 @@ OPTIONAL MATCH (m)<-[r:ACTED_IN]-(p:Person)
 RETURN m, collect(r), collect(p);
 ```
 
-Đối với query ghi trả về entity, hãy trả về node cần ánh xạ. Nếu chỉ cần một con số hoặc trạng thái, trả scalar/projection thay vì tải toàn bộ graph.
+For write queries returning an entity, return the node to be mapped. If you only need a count or status, return a scalar or projection instead of loading the entire graph.
 
-Một custom Cypher query thay đổi database không tự sửa những object Java đã được tải trước đó. Nếu cần trạng thái mới sau khi ghi, hãy đọc lại entity bằng repository hoặc trả dữ liệu cần thiết trực tiếp từ query. Tránh lấy một entity chỉ được tải một phần rồi lưu ngược lại như thể nó là toàn bộ graph; việc lưu aggregate có thể đồng bộ relationship theo mô hình đã ánh xạ và làm mất những quan hệ mà query trước đó không tải.
+A custom Cypher query that modifies the database does not automatically update Java objects loaded earlier. If you need fresh state after a write, re-read the entity via the repository or return the required data directly from the query. Avoid taking a partially loaded entity and saving it back as if it represented the whole graph; saving an aggregate may synchronize relationships according to the mapped model and lose relationships that the earlier query never loaded.
 
-## 10. CREATE, MERGE, SET và DELETE khác nhau thế nào?
+## 10. How Do CREATE, MERGE, SET, and DELETE Differ?
 
-| Lệnh | Hành vi | Khi nên dùng | Rủi ro cần kiểm soát |
+| Clause | Behavior | When to Use | Risks to Control |
 |---|---|---|---|
-| `CREATE` | Luôn tạo node/relationship mới | Tạo thực thể hoặc quan hệ mới theo yêu cầu rõ ràng | Chạy lặp có thể tạo dữ liệu trùng |
-| `MERGE` | Tìm mẫu hoặc tạo nếu chưa có | Upsert theo khóa ổn định, xử lý sự kiện gửi lặp | Mẫu so khớp sai hoặc thiếu unique constraint có thể tạo bản ghi không mong muốn |
-| `SET` | Gán property hoặc label | Cập nhật node/relationship hiện có | Gán `null` xóa property; `SET n = map` thay toàn bộ property map |
-| `DELETE` | Xóa relationship hoặc node không còn relationship | Xóa liên kết cụ thể hoặc node đã được tháo liên kết | Xóa node còn relationship sẽ lỗi |
-| `DETACH DELETE` | Xóa node cùng tất cả relationship gắn trực tiếp | Xóa node theo chính sách xóa toàn bộ liên kết | Có thể xóa nhiều quan hệ hơn dự kiến |
+| `CREATE` | Always creates a new node/relationship | Creating new entities or relationships on explicit demand | Re-running can create duplicate data |
+| `MERGE` | Matches a pattern or creates it if absent | Upserting by a stable key, handling retried events | Wrong match pattern or missing unique constraint can create unwanted records |
+| `SET` | Assigns properties or labels | Updating existing nodes/relationships | Setting `null` removes properties; `SET n = map` replaces the entire property map |
+| `DELETE` | Deletes a relationship or a node without relationships | Removing specific links or already-detached nodes | Deleting a node that still has relationships fails |
+| `DETACH DELETE` | Deletes a node and all directly attached relationships | Deleting a node under a policy that removes all links | Can delete more relationships than intended |
 
-Một quy trình ghi thường có thể kết hợp các lệnh: `MERGE` tìm hoặc tạo node, `SET` cập nhật thuộc tính, `MERGE` relationship và `DELETE` những quan hệ cũ không còn hợp lệ. Hãy viết query sao cho khóa so khớp, phạm vi cập nhật và phạm vi xóa đều thể hiện rõ.
+A write workflow can combine multiple clauses: `MERGE` matches or creates nodes, `SET` updates properties, `MERGE` creates relationships, and `DELETE` removes obsolete links. Write queries so that match keys, update scope, and deletion scope are all explicit.
 
-## 11. Kiểm tra query sau khi thực hiện
+## 11. Verifying Queries After Execution
 
-Sau mỗi thao tác ghi, có thể xác minh dữ liệu trực tiếp bằng Neo4j Browser hoặc Cypher Shell.
+After each write operation, you can verify the data directly in Neo4j Browser or Cypher Shell.
 
-Kiểm tra phim:
+Check the movie:
 
 ```cypher
 MATCH (m:Movie {code: $code})
 RETURN m.code, m.title, m.releaseYear, m.createdAt, m.updatedAt;
 ```
 
-Kiểm tra lượt diễn xuất:
+Check the acting credit:
 
 ```cypher
 MATCH (p:Person {code: $personCode})-[r:ACTED_IN]->
@@ -511,7 +511,7 @@ MATCH (p:Person {code: $personCode})-[r:ACTED_IN]->
 RETURN p.name AS actor, r.role AS role, m.title AS movie;
 ```
 
-Kiểm tra số relationship còn lại của phim:
+Check remaining relationships on the movie:
 
 ```cypher
 MATCH (m:Movie {code: $code})
@@ -519,56 +519,56 @@ OPTIONAL MATCH (p:Person)-[r:ACTED_IN]->(m)
 RETURN count(r) AS actingCreditCount;
 ```
 
-Kiểm tra node đã bị xóa:
+Check that the node was deleted:
 
 ```cypher
 MATCH (m:Movie {code: $code})
 RETURN count(m) AS remainingMovies;
 ```
 
-Nếu `remainingMovies` bằng `0`, không còn node phim mang mã đó. Sau `DETACH DELETE`, có thể kiểm tra node `Person` để xác nhận các node đầu kia vẫn còn nếu đó là yêu cầu nghiệp vụ.
+If `remainingMovies` is `0`, no movie node with that code remains. After `DETACH DELETE`, you can inspect `Person` nodes to confirm the nodes on the opposite end remain intact if required by business rules.
 
-## 12. Lỗi thường gặp và cách khắc phục
+## 12. Common Pitfalls and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Gọi lại API tạo nhiều node giống nhau | Dùng `CREATE` cho thao tác có thể retry | Dùng `MERGE` theo khóa ổn định và tạo unique constraint |
-| `MERGE` vẫn tạo node khác khi tên thay đổi | Đưa thuộc tính mô tả vào mẫu `MERGE` | Chỉ `MERGE` theo ID/key ổn định; cập nhật tên bằng `SET` |
-| Query không tạo relationship | Một trong hai `MATCH` không tìm thấy node | Kiểm tra mã node, database và kết quả match |
-| Cập nhật làm mất property khác | Dùng `SET n = $map` thay cho `SET n += $map` | Chọn đúng semantics map update và lọc key null |
-| Không xóa được node | Node vẫn còn relationship gắn vào | Xóa relationship cần thiết hoặc dùng `DETACH DELETE` nếu nghiệp vụ cho phép |
-| Entity Java không phản ánh dữ liệu mới | Object đã tải trước custom Cypher write | Đọc lại entity hoặc trả kết quả mới từ query |
-| Kết quả entity có node root bị lặp | Query trả nhiều record cho cùng root | Dùng `collect(relationship)` và `collect(node)` để tạo một record cho root |
-| Query lỗi do trùng mã khi ghi đồng thời | Chưa có unique constraint hoặc chưa xử lý lỗi constraint | Tạo constraint và xử lý xung đột theo nghiệp vụ |
+| Retrying API creates duplicate identical nodes | Using `CREATE` for a retryable operation | Use `MERGE` on a stable key and add a unique constraint |
+| `MERGE` still creates another node when title changes | Including descriptive properties in the `MERGE` pattern | `MERGE` only on stable ID/key; update title with `SET` |
+| Query does not create relationship | One of the two `MATCH` clauses found no node | Check node codes, database, and match results |
+| Update wipes out other properties | Using `SET n = $map` instead of `SET n += $map` | Choose the right map-update semantics and filter null keys |
+| Cannot delete node | Node still has attached relationships | Delete required relationships first or use `DETACH DELETE` if business rules permit |
+| Java entity does not reflect new data | Object was loaded before custom Cypher write | Re-read entity or return fresh results from the query |
+| Entity result has duplicate root nodes | Query returns multiple records for the same root | Use `collect(relationship)` and `collect(node)` to return one record per root |
+| Query fails on duplicate code under concurrent writes | Missing unique constraint or unhandled constraint violation | Create constraint and handle conflicts according to business rules |
 
-## 13. Quy trình thiết kế write query
+## 13. Write Query Design Checklist
 
-Trước khi thêm method ghi Cypher vào repository, hãy làm rõ các điểm sau:
+Before adding a Cypher write method to a repository, clarify the following points:
 
-1. Xác định node hoặc relationship cần thay đổi và khóa dùng để tìm chúng.
-2. Chọn `CREATE` nếu luôn tạo mới; chọn `MERGE` nếu cần tìm hoặc tạo theo một mẫu ổn định.
-3. Tạo unique constraint cho khóa nghiệp vụ để bảo vệ tính duy nhất ở database.
-4. Đưa giá trị đầu vào qua named parameter, không nối chuỗi Cypher.
-5. Dùng `SET` để cập nhật thuộc tính; xác định rõ giữ hay thay toàn bộ property map.
-6. Dùng `DELETE` cho relationship cụ thể và chỉ dùng `DETACH DELETE` khi chấp nhận xóa mọi liên kết của node.
-7. Chọn kiểu trả về: entity, projection, scalar hoặc `void`.
-8. Đặt transaction ở service nếu nghiệp vụ có nhiều thao tác ghi cần nguyên tử.
-9. Kiểm tra query bằng integration test, kể cả trường hợp node không tồn tại, request lặp và dữ liệu trùng.
-10. Đọc lại graph sau thao tác để xác minh đúng node, relationship và property đã thay đổi.
+1. Identify the nodes or relationships to modify and the keys used to locate them.
+2. Choose `CREATE` when always creating new items; choose `MERGE` when matching or creating by a stable pattern.
+3. Add unique constraints for business keys to enforce uniqueness at the database level.
+4. Pass input values via named parameters rather than concatenating Cypher strings.
+5. Use `SET` to update properties; decide explicitly whether to merge into or replace the entire property map.
+6. Use `DELETE` for specific relationships and only use `DETACH DELETE` when deleting all links of a node is acceptable.
+7. Choose the return type: entity, projection, scalar, or `void`.
+8. Place transactions in the service layer when a business flow requires multiple atomic write operations.
+9. Verify queries with integration tests, covering missing nodes, retried requests, and duplicate data.
+10. Re-read the graph after the operation to verify only the intended nodes, relationships, and properties changed.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Khác biệt giữa `CREATE` và `MERGE` là gì khi một request có thể được gửi lặp?
-2. Vì sao `MERGE (m:Movie {code: $code, title: $title})` có thể tạo node mới khi tiêu đề thay đổi?
-3. Unique constraint bổ sung bảo vệ điều gì khi nhiều transaction cùng upsert một node?
-4. Khác biệt giữa `SET m += $properties` và `SET m = $properties` là gì?
-5. Vì sao gán `null` cho property trong Cypher có thể làm dữ liệu biến mất?
-6. Khi nào nên dùng `DELETE r`, khi nào nên dùng `DETACH DELETE m`?
-7. `@Query(delete = true)` có ý nghĩa gì với một custom delete method trong SDN?
-8. Vì sao một query ánh xạ entity root có nhiều relationship nên gom các node và relationship vào một record?
-9. Vì sao cần `@Transactional` ở service khi một nghiệp vụ gọi nhiều repository write method?
+1. What is the difference between `CREATE` and `MERGE` when a request can be retried?
+2. Why can `MERGE (m:Movie {code: $code, title: $title})` create a new node when the title changes?
+3. What extra protection does a unique constraint provide when concurrent transactions upsert the same node?
+4. What is the difference between `SET m += $properties` and `SET m = $properties`?
+5. Why can assigning `null` to a property in Cypher cause data to disappear?
+6. When should you use `DELETE r` versus `DETACH DELETE m`?
+7. What does `@Query(delete = true)` mean for a custom delete method in SDN?
+8. Why should a query mapping a root entity with multiple relationships collect nodes and relationships into a single record?
+9. Why is `@Transactional` needed on a service method when a business flow calls multiple repository write methods?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Custom Queries](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)
 - [Spring Data Neo4j — `@Query` API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/query/Query.html)

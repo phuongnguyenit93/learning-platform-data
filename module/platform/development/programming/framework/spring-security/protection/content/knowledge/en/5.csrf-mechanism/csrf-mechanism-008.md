@@ -1,22 +1,22 @@
-# Bảo vệ yêu cầu đăng nhập và đăng xuất
+# Protecting Login and Logout Requests
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học thuộc chương **Cơ chế CSRF**, người học có thể:
+After this lesson in the **CSRF Mechanism** chapter, learners can:
 
-- Giải thích vì sao **đăng nhập** và **đăng xuất** là những thao tác cần bảo vệ CSRF, dù đăng nhập có thể xảy ra khi người dùng chưa có phiên xác thực.
-- Phân tích **login CSRF** (ép trình duyệt đăng nhập vào tài khoản do kẻ tấn công kiểm soát) và **logout CSRF** (ép người dùng rời khỏi phiên hiện tại), cùng tác động thực tế của từng trường hợp.
-- Hiểu hành vi mặc định với `POST /login`, `POST /logout` và `GET /logout` trong Spring Security khi CSRF đang bật; phân biệt **trang xác nhận đăng xuất** với thao tác đăng xuất thật.
-- Tạo form login/logout đúng cách, gửi token qua hidden field hoặc header và dùng các cơ chế chuẩn của Spring Security **Servlet** và **Reactive/WebFlux**.
-- Mô tả việc CSRF token có thể bị xóa hoặc thay sau xác thực, đăng xuất, thay phiên; thiết kế luồng **lấy lại token** cho trang server-rendered và SPA.
-- Kiểm thử các request thiếu/sai CSRF token, login/logout thành công, phiên cũ và xung đột bảo mật khi triển khai qua nhiều filter chain hoặc reverse proxy.
-- Phân biệt logout phiên của ứng dụng với **thu hồi access/refresh token**, phiên tại Identity Provider và luồng OAuth2/OIDC.
+- Explain why **login** and **logout** are operations requiring CSRF protection, even though login can occur before a user has an authenticated session.
+- Analyze **login CSRF** (forcing a browser to log into an attacker-controlled account) and **logout CSRF** (forcing a user out of their active session), along with the practical impact of each.
+- Understand default behavior for `POST /login`, `POST /logout`, and `GET /logout` in Spring Security when CSRF is enabled; distinguish a **logout confirmation page** from the actual logout action.
+- Build login/logout forms properly, transmit tokens via hidden fields or headers, and use standard mechanisms of Spring Security **Servlet** and **Reactive/WebFlux**.
+- Describe how CSRF tokens can be cleared or rotated after authentication, logout, and session changes; design flows to **re-acquire tokens** for server-rendered pages and SPAs.
+- Test requests with missing/invalid CSRF tokens, successful login/logout, stale sessions, and security conflicts when deploying behind multiple filter chains or reverse proxies.
+- Distinguish application session logout from **access/refresh token revocation**, Identity Provider sessions, and OAuth2/OIDC flows.
 
-## 1. Vì sao đăng nhập và đăng xuất thuộc phạm vi CSRF?
+## 1. Why Are Login and Logout Within CSRF Scope?
 
-Khi nói đến CSRF, nhiều người nghĩ ngay đến chuyển tiền hoặc đổi email. Tuy nhiên **đăng nhập cũng tạo ra trạng thái bảo mật mới**, còn **đăng xuất làm thay đổi trạng thái phiên hiện tại**. Vì vậy, cả hai cần được đánh giá như những thao tác có tác động, thường thực hiện bằng **HTTP POST kèm CSRF token**.
+When discussing CSRF, many immediately think of money transfers or email changes. However, **logging in also establishes a new security state**, and **logging out alters the current session state**. Therefore, both must be treated as impactful operations, typically performed via **HTTP POST accompanied by a CSRF token**.
 
-Ví dụ ứng dụng `https://app.example.com` dùng form login và cookie phiên:
+For example, an application `https://app.example.com` uses form login and a session cookie:
 
 ~~~http
 POST /login HTTP/1.1
@@ -26,9 +26,9 @@ Content-Type: application/x-www-form-urlencoded
 username=alice&password=secret
 ~~~
 
-Request không nhất thiết có cookie phiên đã xác thực: đây là bước **tạo ngữ cảnh đăng nhập**. Nếu server tiếp nhận POST từ bất kỳ trang nào mà không kiểm tra CSRF, một website ngoài có thể cố tình gửi thông tin đăng nhập của **một tài khoản do attacker sở hữu** tới endpoint đó.
+The request does not necessarily carry an authenticated session cookie: this step **creates the login context**. If the server accepts POSTs from any page without checking CSRF, an external website can deliberately submit credentials of **an account owned by the attacker** to that endpoint.
 
-Với đăng xuất:
+For logout:
 
 ~~~http
 POST /logout HTTP/1.1
@@ -36,22 +36,22 @@ Host: app.example.com
 Cookie: JSESSIONID=session-of-alice
 ~~~
 
-Trình duyệt có thể tự gắn cookie phiên vào request nếu chính sách cookie cho phép. Nếu server không kiểm tra nguồn hợp lệ của yêu cầu, người dùng có thể bị **ép đăng xuất** chỉ vì họ mở trang độc hại.
+The browser can automatically attach the session cookie to the request if cookie policies permit. If the server does not verify the legitimate origin of the request, the user can be **forced to log out** merely by opening a malicious page.
 
-> **Nguyên tắc:** CSRF kiểm tra tính hợp lệ của **yêu cầu thay đổi trạng thái bảo mật**. Một endpoint không tự an toàn chỉ vì nó không chuyển tiền, và việc người dùng chưa đăng nhập không đồng nghĩa POST đăng nhập không cần CSRF.
+> **Principle:** CSRF validates the legitimacy of **requests that change security state**. An endpoint is not inherently safe simply because it does not transfer money, and a user not yet being logged in does not mean a login POST needs no CSRF check.
 
-Trong module **SPRING_SECURITY_HTTP_PROTECTION**, bảo vệ login/logout là một phần của phòng vệ HTTP/trình duyệt cùng CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Spring Security cung cấp cơ chế cho cả **Servlet** và **Reactive**; trách nhiệm của người triển khai là giữ các luồng login/logout đi qua chain phù hợp và cấp CSRF token đúng cách.
+In the **SPRING_SECURITY_HTTP_PROTECTION** module, protecting login/logout is part of HTTP/browser defense alongside CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. Spring Security provides mechanisms for both **Servlet** and **Reactive**; the implementer's responsibility is routing login/logout flows through the proper chain and supplying CSRF tokens correctly.
 
-## 2. Login CSRF: ép nạn nhân đăng nhập vào tài khoản do attacker kiểm soát
+## 2. Login CSRF: Forcing a Victim to Log Into an Attacker-Controlled Account
 
-### 2.1. Diễn tiến của một cuộc login CSRF
+### 2.1. Progression of a Login CSRF Attack
 
-Giả sử attacker có tài khoản `attacker-account` trong hệ thống mua sắm. Họ muốn nạn nhân sử dụng phiên của tài khoản ấy rồi vô tình lưu lịch sử hoạt động, thông tin tìm kiếm hoặc dữ liệu cá nhân vào nơi attacker có thể xem.
+Suppose an attacker holds an `attacker-account` in a shopping system. They want the victim to use that account's session and inadvertently save browsing history, search queries, or personal details where the attacker can view them.
 
-Nếu endpoint login không kiểm tra CSRF, trang attacker có thể dựng form:
+If the login endpoint lacks CSRF checking, the attacker's page can build a form:
 
 ~~~html
-<!-- Minh họa kịch bản tấn công: không dùng trong hệ thống thật. -->
+<!-- Attack scenario illustration: do not use in production systems. -->
 <form id="forced-login" method="post"
       action="https://shop.example.com/login">
   <input type="hidden" name="username" value="attacker-account">
@@ -62,142 +62,142 @@ Nếu endpoint login không kiểm tra CSRF, trang attacker có thể dựng for
 </script>
 ~~~
 
-Nếu trình duyệt gửi request và ứng dụng xử lý login, server có thể tạo hoặc thay đổi ngữ cảnh xác thực, rồi trả cookie phiên tương ứng tài khoản của attacker. Nạn nhân tiếp tục thao tác trên website tưởng rằng mình đang ở tài khoản của mình.
+If the browser sends the request and the application processes the login, the server can create or replace the authentication context and return a session cookie tied to the attacker's account. The victim continues interacting with the website believing they are in their own account.
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Nạn nhân
-    participant B as Trình duyệt
-    participant X as Trang attacker
-    participant S as Ứng dụng đích
+    actor U as Victim
+    participant B as Browser
+    participant X as Attacker Page
+    participant S as Target Application
 
-    U->>B: Mở trang do attacker điều khiển
-    B->>X: Tải HTML
-    X-->>B: Form POST /login có credential của attacker
+    U->>B: Open attacker-controlled page
+    B->>X: Load HTML
+    X-->>B: Form POST /login with attacker's credentials
     B->>S: POST /login
-    alt Login không có CSRF protection
-        S->>S: Xác thực tài khoản attacker
-        S-->>B: Phản hồi login/cookie phiên theo policy
-        U->>S: Tiếp tục hoạt động dưới tài khoản attacker
-    else Login yêu cầu CSRF token hợp lệ
-        S-->>B: Từ chối request thiếu/sai token
+    alt Login lacks CSRF protection
+        S->>S: Authenticate attacker account
+        S-->>B: Login response/session cookie per policy
+        U->>S: Continue operating under attacker's account
+    else Login requires valid CSRF token
+        S-->>B: Reject request missing/invalid token
     end
 ~~~
 
-**Kết quả cần hiểu đúng:** Login CSRF thường **không trực tiếp cấp cho attacker quyền đăng nhập vào tài khoản nạn nhân**. Nguy cơ là làm nạn nhân tương tác trong **tài khoản attacker**, từ đó làm rò rỉ dữ liệu người dùng nhập, liên kết không đúng tài khoản hoặc sai lệch quy trình.
+**Outcome to understand accurately:** Login CSRF generally **does not directly grant the attacker access to log into the victim's account**. The danger is causing the victim to interact inside the **attacker's account**, leaking user-entered data, linking the wrong accounts, or distorting workflows.
 
-Tác động cụ thể phụ thuộc thiết kế sản phẩm. Ví dụ:
+Specific impacts depend on product design. For instance:
 
-- Lịch sử duyệt, tìm kiếm, nội dung được lưu trong tài khoản attacker.
-- Người dùng vô tình đưa địa chỉ, tài liệu hoặc dữ liệu cá nhân vào tài khoản không thuộc mình.
-- Một chức năng **liên kết tài khoản** tin vào ngữ cảnh đăng nhập không phù hợp, gây nhầm lẫn hoặc liên kết ngoài ý muốn.
-- Ứng dụng hiển thị trạng thái đăng nhập mới nhưng người dùng không nhận ra danh tính hiện tại.
+- Browsing history, searches, and content get saved under the attacker's account.
+- The user inadvertently enters an address, documents, or personal data into an account they do not own.
+- An **account-linking** feature trusts an inappropriate login context, causing confusion or unintended linking.
+- The app shows a logged-in state while the user does not recognize the active identity.
 
-### 2.2. Vì sao login CSRF vẫn đáng quan tâm khi chưa có session đăng nhập?
+### 2.2. Why Does Login CSRF Still Matter Without an Existing Login Session?
 
-Đây là điểm khác với CSRF thay đổi hồ sơ. Trong login CSRF, **request POST có thể chính là request tạo session đã xác thực**. Vì vậy attacker không nhất thiết cần browser tự gửi cookie xác thực đã tồn tại.
+This differs from profile-modifying CSRF. In login CSRF, **the POST request itself can be the request that establishes an authenticated session**. Thus the attacker does not necessarily need the browser to automatically send an already-existing auth cookie.
 
-Cookie `SameSite=Lax` có thể loại cookie hiện có khỏi một cross-site POST, nhưng điều đó **không tự ngăn server xử lý một POST login và phát một session cookie mới**, nếu trình duyệt và ngữ cảnh điều hướng chấp nhận. Cần quan sát chính sách cookie và hành vi browser thật thay vì kết luận chỉ bằng một thuộc tính.
+A `SameSite=Lax` cookie may exclude existing cookies from a cross-site POST, yet that **does not by itself stop the server from processing a login POST and issuing a new session cookie**, if browser and navigation context allow. Observe actual cookie policies and real browser behavior rather than concluding from a single attribute.
 
-Để bảo vệ, trang login hợp lệ có thể cấp **CSRF token cho phiên chưa xác thực** (anonymous/pre-authentication session). Khi người dùng POST credentials, server kiểm chứng token **trước khi xác thực**. Token không cần được phát sau login mới có tác dụng; nếu đợi đến lúc đăng nhập xong mới kiểm tra, đã bỏ sót chính request cần bảo vệ.
+For defense, a legitimate login page can issue a **CSRF token for an unauthenticated session** (anonymous/pre-authentication session). When the user POSTs credentials, the server verifies the token **before authenticating**. The token cannot wait until after login to take effect; waiting until login succeeds misses the exact request needing protection.
 
-### 2.3. Một request login hợp lệ
+### 2.3. A Valid Login Request
 
-Trang `GET /login` cung cấp token:
+The `GET /login` page provides the token:
 
 ~~~html
 <form action="/login" method="post">
-  <label for="username">Tên đăng nhập</label>
+  <label for="username">Username</label>
   <input id="username" name="username" autocomplete="username" required>
 
-  <label for="password">Mật khẩu</label>
+  <label for="password">Password</label>
   <input id="password" name="password" type="password"
          autocomplete="current-password" required>
 
   <input type="hidden" name="_csrf" value="CSRF_TOKEN_FROM_APPLICATION">
-  <button type="submit">Đăng nhập</button>
+  <button type="submit">Log in</button>
 </form>
 ~~~
 
-`CSRF_TOKEN_FROM_APPLICATION` là ký hiệu; thực tế phải là token được Spring Security phát hành và đưa vào form. **Token CSRF không phải mật khẩu** và **không thay thế kiểm tra credentials**. Request có CSRF token hợp lệ nhưng username/password sai vẫn phải thất bại ở bước xác thực.
+`CSRF_TOKEN_FROM_APPLICATION` is a placeholder symbol; in practice it must be a token issued by Spring Security and embedded into the form. **A CSRF token is not a password** and **does not replace credential verification**. A request with a valid CSRF token yet wrong username/password must still fail authentication.
 
-## 3. Logout CSRF: ép người dùng rời phiên
+## 3. Logout CSRF: Forcing a User Out of Their Session
 
-### 3.1. Hậu quả của logout CSRF
+### 3.1. Consequences of Logout CSRF
 
-Một attacker có thể dụ nạn nhân truy cập một URL nhằm kích hoạt logout. Nếu ứng dụng cho phép `GET /logout` **thực hiện đăng xuất ngay**, một điều hướng đơn giản có thể gây tác động.
+An attacker can lure a victim into visiting a URL that triggers logout. If the application lets `GET /logout` **execute logout immediately**, a simple navigation can cause impact.
 
 ~~~html
-<!-- Trang ngoài có thể khiến browser điều hướng tới URL này. -->
+<!-- External page can cause browser to navigate to this URL. -->
 <a href="https://app.example.com/logout">
-  Xem nội dung ưu đãi
+  View promotional offer
 </a>
 ~~~
 
-Nếu thao tác logout được kích hoạt qua GET, browser có thể gửi cookie trong một số điều hướng cấp cao, kể cả khi cookie dùng `SameSite=Lax`. Đây là một trong các lý do không dùng GET cho thao tác có tác động.
+If logout is triggered via GET, the browser may send cookies on certain top-level navigations even when cookies use `SameSite=Lax`. That is one reason never to use GET for side-effecting operations.
 
-Với endpoint POST logout không kiểm tra CSRF, attacker có thể thử auto-submit form. Việc có thành công hay không phụ thuộc cookie, `SameSite`, tình huống cross-origin/cross-site và cấu hình server.
+With a POST logout endpoint lacking CSRF checks, an attacker can attempt to auto-submit a form. Whether it succeeds depends on cookies, `SameSite`, cross-origin/cross-site context, and server configuration.
 
-Logout CSRF thường gây **gián đoạn phiên**, mất dữ liệu form chưa lưu, trải nghiệm kém hoặc buộc người dùng thực hiện lại một luồng xác thực. Nó cũng có thể được dùng phối hợp với kỹ thuật giả mạo giao diện, lừa người dùng nhập lại thông tin ở nơi không đáng tin cậy. Không vì thiệt hại có thể nhỏ hơn chuyển tiền mà bỏ bảo vệ.
+Logout CSRF typically causes **session interruption**, loss of unsaved form data, poor user experience, or forcing the user through another authentication flow. It can also be paired with UI spoofing to trick users into re-entering credentials on an untrusted site. Never skip protection merely because the damage seems smaller than a money transfer.
 
-### 3.2. POST logout kèm token: cách làm khuyến nghị
+### 3.2. POST Logout with Token: Recommended Approach
 
 ~~~html
 <form action="/logout" method="post">
   <input type="hidden" name="_csrf" value="CSRF_TOKEN_FROM_APPLICATION">
-  <button type="submit">Đăng xuất</button>
+  <button type="submit">Log out</button>
 </form>
 ~~~
 
-Hành vi cần đạt:
+Desired behavior:
 
-1. Trình duyệt nhận form có token thật từ ứng dụng.
-2. Khi người dùng bấm **Đăng xuất**, browser gửi `POST /logout` kèm cookie phiên nếu đủ điều kiện **và** giá trị `_csrf`.
-3. Spring Security kiểm chứng CSRF trước khi tiến hành logout.
-4. Nếu token hợp lệ, các handler đăng xuất thực hiện việc dọn trạng thái tương ứng.
-5. Sau logout, token gắn với ngữ cảnh cũ thường không được tiếp tục chấp nhận.
+1. The browser receives a form containing a real token from the application.
+2. When the user clicks **Log out**, the browser sends `POST /logout` with the session cookie if eligible **and** the `_csrf` value.
+3. Spring Security verifies CSRF before proceeding with logout.
+4. If the token is valid, logout handlers clean up the corresponding state.
+5. After logout, tokens tied to the old context are generally no longer accepted.
 
-Không nên dùng một thẻ `<a href="/logout">` rồi sửa server để **GET tự động đăng xuất**. Nếu cần giao diện trông giống liên kết, có thể dùng một nút trong form POST, hoặc JavaScript kích hoạt form POST có token. Nếu người dùng tắt JavaScript, vẫn có thể dùng form POST thuần HTML.
+Do not use an `<a href="/logout">` link and modify the server so **GET automatically logs out**. If a link-like appearance is desired, style a button inside a POST form, or have JavaScript submit a POST form carrying the token. If a user disables JavaScript, a pure HTML POST form still works.
 
-## 4. Hành vi mặc định Spring Security khi bật CSRF
+## 4. Default Spring Security Behavior When CSRF Is Enabled
 
-Với cấu hình web dựa trên form login thông dụng, Spring Security mặc định bật CSRF protection. Các yêu cầu dùng phương thức có tác động như `POST` thường cần token; các phương thức được coi là an toàn như `GET` thường không bị kiểm tra token. Điều đó đặt yêu cầu thiết kế: **không dùng GET để thay đổi trạng thái**.
+In standard web configurations based on form login, Spring Security enables CSRF protection by default. Requests using state-changing methods like `POST` usually require a token; methods considered safe like `GET` normally do not undergo token checks. That imposes a design requirement: **never use GET to change state**.
 
-| URL + phương thức | Vai trò điển hình | Khi CSRF bật và form login/logout được cấu hình chuẩn |
+| URL + Method | Typical Role | With CSRF Enabled and Standard Form Login/Logout Config |
 |---|---|---|
-| `GET /login` | Hiển thị trang đăng nhập | Cho phép xem form và nhận token; nếu dùng trang login tùy biến, ứng dụng phải render trang này |
-| `POST /login` | Gửi username/password để xác thực | **Yêu cầu CSRF token** trước khi xử lý login |
-| `GET /logout` | Trang xác nhận đăng xuất trong cấu hình mặc định có hỗ trợ | **Không thực hiện logout ngay**; cung cấp giao diện xác nhận có thể gửi POST kèm token |
-| `POST /logout` | Thực hiện logout | **Yêu cầu CSRF token**, rồi xử lý logout nếu phù hợp |
-| `GET /profile` | Đọc thông tin | Không đòi CSRF theo mặc định; vẫn cần kiểm tra truy cập |
-| `POST /profile` | Thay đổi thông tin | Đòi CSRF nếu thuộc phạm vi bảo vệ |
+| `GET /login` | Display login page | Allows viewing the form and receiving a token; if using a custom login page, the app must render it |
+| `POST /login` | Submit username/password to authenticate | **Requires CSRF token** before processing login |
+| `GET /logout` | Logout confirmation page in default supported config | **Does not log out immediately**; provides a confirmation UI that can submit a POST with token |
+| `POST /logout` | Perform logout | **Requires CSRF token**, then executes logout if valid |
+| `GET /profile` | Read info | Does not require CSRF by default; still requires access checks |
+| `POST /profile` | Modify info | Requires CSRF if within protection scope |
 
-**Phân biệt rất quan trọng:** Spring Security **có thể phản hồi `GET /logout` bằng một trang xác nhận**. Điều này **không có nghĩa** nó cho phép GET để đăng xuất. Chỉ khi người dùng xác nhận bằng **POST có token** thì logout mới được thực thi theo luồng mặc định.
+**Critical distinction:** Spring Security **may respond to `GET /logout` with a confirmation page**. That **does not mean** it allows GET to log out. Only when the user confirms via a **POST with token** is logout executed under the default flow.
 
-Nếu vô hiệu hóa CSRF hoặc tự cấu hình matcher logout nhận GET, hành vi này có thể thay đổi: GET có thể trực tiếp kích hoạt logout. Đừng kết luận từ tên endpoint rằng GET đã được bảo vệ; hãy kiểm tra cấu hình thực tế.
+If CSRF is disabled or a custom logout matcher accepts GET, this behavior can change: GET may directly trigger logout. Never infer from an endpoint's name that GET is protected; inspect the actual configuration.
 
-### 4.1. Vì sao `permitAll()` không bỏ kiểm tra CSRF?
+### 4.1. Why Doesn't `permitAll()` Bypass CSRF Checks?
 
-Một login page cần cho người chưa đăng nhập truy cập, nên cấu hình thường cho phép `/login`. Nhưng **authorization** và **CSRF** là hai cơ chế khác nhau:
+A login page must be accessible to unauthenticated users, so configurations typically permit `/login`. However, **authorization** and **CSRF** are two distinct mechanisms:
 
-- `permitAll()` cho phép request đi qua điều kiện **phân quyền** mà không yêu cầu người dùng đã đăng nhập.
-- `CsrfFilter` hoặc `CsrfWebFilter` vẫn có thể yêu cầu token cho POST tương ứng.
+- `permitAll()` lets a request pass **authorization** checks without requiring a logged-in user.
+- `CsrfFilter` or `CsrfWebFilter` can still require a token on the corresponding POST.
 
-Nói cách khác, **POST login có thể vừa được phép truy cập bởi anonymous user, vừa bắt buộc có CSRF token hợp lệ**. Điều này không mâu thuẫn.
+In other words, **POST login can be both permitted for anonymous users and required to carry a valid CSRF token**. There is no contradiction here.
 
-## 5. Cấu hình và giao diện đăng nhập/đăng xuất cho Servlet
+## 5. Login/Logout Configuration and UI for Servlet
 
-### 5.1. Giữ cơ chế mặc định khi dùng form login
+### 5.1. Preserving Defaults with Form Login
 
-Trong Spring Security Servlet, các thành phần thường gặp gồm:
+In Spring Security Servlet, common components include:
 
-- `UsernamePasswordAuthenticationFilter`: xử lý form login theo matcher đã cấu hình.
-- `CsrfFilter`: kiểm tra CSRF trên POST login/logout và các unsafe request thuộc phạm vi bảo vệ.
-- `LogoutFilter`: nhận request logout hợp lệ theo matcher.
-- `SecurityContextLogoutHandler`: dọn security context, session khi cấu hình chuẩn.
-- `CsrfAuthenticationStrategy` và `CsrfLogoutHandler`: quản lý việc xóa token CSRF ở các ranh giới bảo mật thích hợp.
+- `UsernamePasswordAuthenticationFilter`: processes form login matching the configured URL.
+- `CsrfFilter`: enforces CSRF validation on login/logout POSTs and protected unsafe requests.
+- `LogoutFilter`: handles valid logout requests matching the configured matcher.
+- `SecurityContextLogoutHandler`: clears security context and session in standard setups.
+- `CsrfAuthenticationStrategy` and `CsrfLogoutHandler`: manage clearing CSRF tokens at appropriate security boundaries.
 
-Ví dụ cấu hình Servlet chọn form login và để CSRF hoạt động:
+Example Servlet config enabling form login while keeping CSRF active:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -225,11 +225,11 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Đoạn này dùng trang login/logout được Spring Security cung cấp theo cấu hình thông dụng; cần có cơ chế xác thực user phù hợp (ví dụ `UserDetailsService`) và dependency thực tế. `csrf(Customizer.withDefaults())` **làm rõ ý định giữ CSRF**; nhiều cấu hình web mặc định đã bật mà không cần dòng này.
+This snippet uses the standard login/logout pages supplied by Spring Security; an appropriate user authentication mechanism (such as `UserDetailsService`) and real dependencies are required. `csrf(Customizer.withDefaults())` **makes the intent to retain CSRF explicit**; many default web configs already enable it without this line.
 
-### 5.2. Tạo trang login tùy biến cho Servlet
+### 5.2. Creating a Custom Login Page for Servlet
 
-Nếu muốn giao diện riêng:
+To use a custom UI:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -258,13 +258,13 @@ class CustomLoginSecurityConfig {
                 .permitAll()
             );
 
-        // Không disable hoặc ignore CSRF ở /login và /logout.
+        // Do not disable or ignore CSRF on /login and /logout.
         return http.build();
     }
 }
 ~~~
 
-Với `loginPage("/login")`, chính ứng dụng phải cung cấp **GET /login**. Không tạo controller POST `/login` để tự gọi xác thực lần hai: bộ lọc Spring Security xử lý URL POST theo `loginProcessingUrl("/login")`.
+With `loginPage("/login")`, the application itself must serve **`GET /login`**. Do not create a POST `/login` controller to manually perform authentication a second time: Spring Security's filter handles the POST URL per `loginProcessingUrl("/login")`.
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -280,15 +280,15 @@ class LoginPageController {
 }
 ~~~
 
-Template Thymeleaf hiển thị token do Spring Security cung cấp:
+Thymeleaf template rendering the token provided by Spring Security:
 
 ~~~html
 <!-- templates/auth/login.html -->
 <form action="/login" method="post">
-  <label for="username">Tên đăng nhập</label>
+  <label for="username">Username</label>
   <input id="username" name="username" required autocomplete="username">
 
-  <label for="password">Mật khẩu</label>
+  <label for="password">Password</label>
   <input id="password" name="password" type="password"
          required autocomplete="current-password">
 
@@ -296,42 +296,42 @@ Template Thymeleaf hiển thị token do Spring Security cung cấp:
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
 
-  <button type="submit">Đăng nhập</button>
+  <button type="submit">Log in</button>
 </form>
 ~~~
 
-Form gửi tên trường mặc định `username` và `password` cho cơ chế form login; nếu đã tùy chỉnh `usernameParameter` hoặc `passwordParameter` thì cần sửa form tương ứng. Thuộc tính `action` ở đây được viết trực tiếp cho dễ thấy; ứng dụng có context path cần tạo URL đúng.
+The form submits default field names `username` and `password` for form login; if `usernameParameter` or `passwordParameter` is customized, update the form accordingly. The `action` attribute is written directly for clarity; applications with a context path must generate URLs properly.
 
-Tích hợp Spring MVC/Thymeleaf có thể tự thêm hidden CSRF field khi dùng `th:action`. Hãy kiểm tra HTML render cuối cùng để tránh hai trường `_csrf` trùng nhau. Nếu tự render token, **không hardcode một giá trị cố định**.
+Spring MVC/Thymeleaf integrations can automatically insert a hidden CSRF field when `th:action` is used. Inspect the final rendered HTML to avoid duplicate `_csrf` fields. When rendering the token manually, **never hardcode a static value**.
 
-### 5.3. Form đăng xuất tùy biến
+### 5.3. Custom Logout Form
 
-Một trang đã xác thực có thể đặt nút:
+An authenticated page can place a button:
 
 ~~~html
 <form action="/logout" method="post">
   <input type="hidden"
          th:name="${_csrf.parameterName}"
          th:value="${_csrf.token}">
-  <button type="submit">Đăng xuất</button>
+  <button type="submit">Log out</button>
 </form>
 ~~~
 
-Việc logout theo form mặc định do `LogoutFilter` xử lý, không cần tự tạo `@PostMapping("/logout")`. Một logout handler tùy biến quá mức có thể bỏ sót việc xóa `SecurityContext`, session, token CSRF hoặc remember-me. Nếu cần bổ sung dọn dữ liệu, ưu tiên tích hợp qua cấu hình logout/handlers của Spring Security.
+Standard form logout is handled by `LogoutFilter`, requiring no manual `@PostMapping("/logout")`. An overly custom logout handler risks skipping cleanup of `SecurityContext`, session, CSRF tokens, or remember-me. If extra cleanup is needed, prefer integrating via Spring Security's logout/handler configuration.
 
-### 5.4. GET /logout trong ứng dụng có giao diện riêng
+### 5.4. `GET /logout` in Applications with Custom UI
 
-Với trang xác nhận mặc định, `GET /logout` có thể trả giao diện yêu cầu người dùng xác nhận và cung cấp CSRF token cho POST. Nếu đã tùy biến login page, UI hoặc security chain, **không nên mặc định trang logout xác nhận luôn được sinh tự động như trước**. Ứng dụng có thể tự render một trang xác nhận logout, trong đó **nút xác nhận dùng POST có token**.
+With the default confirmation page, `GET /logout` can return a UI asking the user to confirm and supplying a CSRF token for POST. Once you customize the login page, UI, or security chain, **do not assume the default logout confirmation page is always auto-generated as before**. The application can render its own logout confirmation page where **the confirm button submits a POST with a token**.
 
-Nếu product chỉ cần nút Đăng xuất ngay trong thanh điều hướng, đặt trực tiếp form POST là đủ; không nhất thiết phải qua một trang GET xác nhận.
+If the product simply needs a Log out button right in the navigation bar, placing a POST form directly is sufficient; a separate GET confirmation page is not mandatory.
 
-## 6. Cấu hình Reactive/WebFlux
+## 6. Reactive/WebFlux Configuration
 
-### 6.1. CSRF áp dụng cho login/logout ở WebFlux
+### 6.1. CSRF Applies to Login/Logout in WebFlux
 
-Với WebFlux, các thành phần tương ứng gồm `CsrfWebFilter`, `LogoutWebFilter`, `ServerHttpSecurity` và cơ chế `WebSession`/`ServerSecurityContextRepository`. Spring Security WebFlux bật CSRF theo cấu hình mặc định và bảo vệ login/logout trong luồng form tương ứng. Logout mặc định được kích hoạt bằng **POST**, không phải một GET thực hiện thay đổi trạng thái.
+In WebFlux, corresponding components include `CsrfWebFilter`, `LogoutWebFilter`, `ServerHttpSecurity`, and `WebSession`/`ServerSecurityContextRepository`. Spring Security WebFlux enables CSRF by default and protects login/logout in corresponding form flows. Default logout is triggered by **POST**, not a state-changing GET.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -360,11 +360,11 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-Ví dụ dùng các trang mặc định; ứng dụng thực tế cần cấu hình nguồn người dùng (ví dụ `ReactiveUserDetailsService`). Với trang login tùy biến, dùng `formLogin(login -> login.loginPage("/login"))` rồi **tự render GET /login**, tương tự Servlet.
+This example uses default pages; real applications must configure a user source (such as `ReactiveUserDetailsService`). With a custom login page, use `formLogin(login -> login.loginPage("/login"))` and **render `GET /login` yourself**, similar to Servlet.
 
-### 6.2. Hiển thị CSRF token trong một view WebFlux
+### 6.2. Rendering CSRF Tokens in a WebFlux View
 
-Khi request đã đi qua `CsrfWebFilter`, một `Mono<CsrfToken>` có thể được cung cấp qua exchange attribute để controller giải quyết khi render view:
+Once a request passes through `CsrfWebFilter`, a `Mono<CsrfToken>` can be exposed via an exchange attribute for controllers to resolve when rendering views:
 
 ~~~java
 import org.springframework.security.web.server.csrf.CsrfToken;
@@ -390,20 +390,20 @@ class ReactiveLoginPage {
 }
 ~~~
 
-Ví dụ giả định exchange attribute chứa `Mono<CsrfToken>` theo cơ chế filter/version được dùng. Cần bảo đảm route đã được security web filter xử lý; nếu tích hợp view cung cấp sẵn token, có thể dùng trực tiếp cách tích hợp đó. Template gửi token qua hidden field như ví dụ Servlet nhưng xử lý bởi stack WebFlux.
+This example assumes the exchange attribute holds `Mono<CsrfToken>` per the active filter/version. Ensure the route is processed by the security web filter; if view integration already provides tokens automatically, use that integration directly. Templates submit the token via a hidden field like the Servlet example, handled by the WebFlux stack.
 
-### 6.3. WebFlux logout có thể cần chủ động hủy WebSession
+### 6.3. WebFlux Logout May Need to Explicitly Invalidate WebSession
 
-Tài liệu Spring Security Reactive mô tả việc logout mặc định dọn security context và kho CSRF token, **nhưng hủy toàn bộ WebSession có thể cần cấu hình thêm** khi ứng dụng yêu cầu semantics đó. Điều này khác với hành vi mặc định thường thấy ở Servlet, nơi `SecurityContextLogoutHandler` có thể vô hiệu hóa `HttpSession`.
+Spring Security Reactive documentation notes that default logout clears the security context and CSRF token repository, **yet invalidating the entire `WebSession` may require extra configuration** when an application requires those semantics. This differs from typical default Servlet behavior, where `SecurityContextLogoutHandler` can invalidate `HttpSession`.
 
-Nếu ứng dụng cần hủy WebSession khi logout, có thể kết hợp các handler được cung cấp:
+If an application needs to invalidate `WebSession` on logout, combine the provided handlers:
 
 ~~~java
 import org.springframework.security.web.server.authentication.logout.DelegatingServerLogoutHandler;
 import org.springframework.security.web.server.authentication.logout.SecurityContextServerLogoutHandler;
 import org.springframework.security.web.server.authentication.logout.WebSessionServerLogoutHandler;
 
-// Đưa vào cấu hình .logout(...) của ServerHttpSecurity:
+// Placed inside ServerHttpSecurity's .logout(...) configuration:
 .logout(logout -> logout.logoutHandler(
     new DelegatingServerLogoutHandler(
         new SecurityContextServerLogoutHandler(),
@@ -412,70 +412,70 @@ import org.springframework.security.web.server.authentication.logout.WebSessionS
 ))
 ~~~
 
-Đây là **đoạn cấu hình thay thế** cho `.logout(Customizer.withDefaults())` khi có yêu cầu hủy session rõ ràng; không đặt hai cấu hình logout cạnh nhau. Các handler có thể cần điều chỉnh nếu ứng dụng dùng custom session store hoặc cơ chế đăng xuất khác. Quan trọng là giữ **POST logout có CSRF token** và kiểm thử được sự thay đổi trạng thái xác thực thực tế.
+This **replaces** `.logout(Customizer.withDefaults())` when explicit session invalidation is required; do not place both logout configurations side by side. Handlers may need adjustments if the app uses custom session stores or alternate logout mechanisms. The priority is keeping **POST logout protected by a CSRF token** and testing actual authentication state transitions.
 
-## 7. Vòng đời CSRF token trước và sau đăng nhập/đăng xuất
+## 7. CSRF Token Lifecycle Before and After Login/Logout
 
-### 7.1. Token trước đăng nhập
+### 7.1. Pre-Login Token
 
-Trang login thường cần lấy token khi người dùng **chưa đăng nhập**. Với mẫu synchronizer token, repository có thể lưu một giá trị theo phiên chưa xác thực. Token này giúp server xác minh POST login đến từ luồng đã được ứng dụng phát hành.
+A login page often needs to obtain a token while the user is **not yet logged in**. With the synchronizer token pattern, the repository can store a value in an unauthenticated session. This token helps the server verify that the login POST came from an application-issued flow.
 
-Không nhầm **phiên chưa xác thực** với **phiên đã xác thực**. Một anonymous session có thể được tạo chỉ để lưu CSRF token hoặc các dữ liệu cần thiết cho luồng bảo mật; sự tồn tại của session chưa đồng nghĩa user đã login.
+Do not confuse an **unauthenticated session** with an **authenticated session**. An anonymous session may be created solely to hold a CSRF token or data needed for security flows; the mere existence of a session does not mean the user is logged in.
 
-### 7.2. Khi xác thực thành công
+### 7.2. Upon Successful Authentication
 
-Trong Spring Security Servlet, `CsrfAuthenticationStrategy` có thể xóa CSRF token cũ tại ranh giới xác thực. Theo cấu hình thông dụng, Spring Security cũng có cơ chế bảo vệ **session fixation**, có thể thay session ID khi đăng nhập.
+In Spring Security Servlet, `CsrfAuthenticationStrategy` can clear the old CSRF token at the authentication boundary. In standard configurations, Spring Security also enforces **session fixation** protection, which may rotate the session ID on login.
 
-Mục đích:
+Purpose:
 
-- Không tiếp tục tái sử dụng một token đã phát trước khi danh tính được xác thực trong những ngữ cảnh không phù hợp.
-- Cho phép token mới được cấp theo phiên/ngữ cảnh sau đăng nhập.
-- Giữ ranh giới giữa **CSRF token** và **session identifier**: hai giá trị có thể được thay đổi theo những cơ chế khác nhau.
+- Prevent reusing a token issued before identity authentication in inappropriate contexts.
+- Allow a fresh token to be issued for the post-login session/context.
+- Maintain separation between **CSRF tokens** and **session identifiers**: both can rotate via distinct mechanisms.
 
-Với trang server-rendered, GET trang sau khi login có thể render một token mới ngay khi cần. Với SPA, **token đang lưu ở memory hoặc cookie có thể trở nên lỗi thời**.
+With server-rendered pages, a GET page after login can immediately render a fresh token when needed. With SPAs, **a token held in memory or a cookie can become stale**.
 
-### 7.3. Khi đăng xuất
+### 7.3. Upon Logout
 
-Khi logout thành công, ứng dụng xóa/trả về trạng thái không đăng nhập theo cấu hình. Các thành phần như `CsrfLogoutHandler` ở Servlet tham gia xóa token CSRF đã lưu.
+When logout succeeds, the application clears or resets authentication state per configuration. Components such as `CsrfLogoutHandler` on Servlet clear stored CSRF tokens.
 
-Client không nên tiếp tục sử dụng token trước logout như thể đang ở cùng một phiên xác thực. Nếu ứng dụng sau logout vẫn cho phép hiển thị form login, nó cần đảm bảo **token mới phù hợp** được phát cho request login tiếp theo.
+Clients must not keep using a pre-logout token as if still within the same authenticated session. If the application displays a login form after logout, it must ensure an **appropriate fresh token** is issued for the next login request.
 
-### 7.4. Token được tải/sinh theo yêu cầu
+### 7.4. Tokens Loaded/Generated on Demand
 
-Spring Security Servlet hiện đại có cơ chế **deferred CSRF token**, nghĩa là token không nhất thiết được tải hoặc tạo ở mọi GET. Nó thường được cần đến khi render một form hoặc kiểm tra một request unsafe.
+Modern Spring Security Servlet features **deferred CSRF tokens**, meaning tokens are not necessarily loaded or created on every GET. They are typically needed when rendering a form or checking an unsafe request.
 
-Hệ quả với SPA:
+Consequence for SPAs:
 
-1. SPA có token `T0` trước đăng nhập.
-2. POST login kèm `T0` thành công.
-3. Cơ chế authentication xóa token cũ.
-4. SPA muốn gửi ngay POST nghiệp vụ nhưng vẫn giữ `T0`.
-5. POST có thể trả `403` vì `T0` không còn hợp lệ.
+1. The SPA holds token `T0` before login.
+2. POST login with `T0` succeeds.
+3. Authentication mechanisms clear the old token.
+4. The SPA immediately sends a business POST while still holding `T0`.
+5. The POST may return `403` because `T0` is no longer valid.
 
-**Cách xử lý:** client nhận/khởi tạo token mới sau login, rồi mới gửi unsafe request tiếp theo. Tương tự, sau logout hoặc khi chuyển ngữ cảnh phiên, client cần làm mới token khi thao tác tiếp theo đòi CSRF.
+**Resolution:** the client fetches/initializes a new token after login before sending subsequent unsafe requests. Likewise, after logout or session transitions, the client must refresh the token when subsequent actions require CSRF.
 
-Không xử lý bằng cách vô hiệu hóa CSRF trên các endpoint hậu đăng nhập.
+Never resolve this by disabling CSRF on post-login endpoints.
 
-### 7.5. Bảng vòng đời
+### 7.5. Lifecycle Table
 
-| Thời điểm | Phiên/xác thực | CSRF token | Hành động của UI |
+| Stage | Session / Authentication | CSRF Token | UI Action |
 |---|---|---|---|
-| Trước login, mở trang login | Chưa xác thực; có thể có anonymous session | Cấp token cho form khi cần | Render hidden field/header đúng |
-| Gửi POST login | Chưa xác thực trước request | Phải gửi token hợp lệ | Gửi credentials **và** token |
-| Login thành công | Ngữ cảnh xác thực mới | Token cũ có thể bị xóa/rotate | Lấy token mới trước unsafe request tiếp |
-| Đã login | Session xác thực hợp lệ | Token theo session/ngữ cảnh hiện hành | Gửi token với POST/PUT/PATCH/DELETE |
-| Gửi POST logout | Phiên xác thực đang hoạt động | Gửi token hiện hành | Submit form/header có token |
-| Logout thành công | Xóa ngữ cảnh xác thực; hủy session tùy stack/cấu hình | Token cũ bị xóa/vô hiệu theo policy | Xóa trạng thái UI, khi cần tạo form login với token mới |
-| Phiên timeout | Phiên/token cũ hết hiệu lực | Token trên form cũ có thể sai | Thông báo và tải lại form/token |
+| Pre-login, opening login page | Unauthenticated; may have anonymous session | Issue token for form when needed | Render proper hidden field/header |
+| Submitting POST login | Unauthenticated prior to request | Must send valid token | Send credentials **and** token |
+| Login succeeds | New authentication context | Old token may be cleared/rotated | Fetch new token before next unsafe request |
+| Logged in | Valid authenticated session | Token for active session/context | Send token on POST/PUT/PATCH/DELETE |
+| Submitting POST logout | Active authenticated session | Send current token | Submit form/header carrying token |
+| Logout succeeds | Auth context cleared; session destroyed depending on stack/config | Old token cleared/invalidated per policy | Clear UI state; if showing login form, supply fresh token |
+| Session timeout | Old session/token expired | Token on old form may be invalid | Notify user and reload form/token |
 
-## 8. Login/logout bằng SPA hoặc ứng dụng dùng JSON
+## 8. Login/Logout via SPAs or JSON-Based Applications
 
-### 8.1. Dùng header CSRF thay hidden field
+### 8.1. Using a CSRF Header Instead of a Hidden Field
 
-Với SPA, client có thể gửi token qua header:
+In an SPA, the client can send the token via header:
 
 ~~~javascript
-// Hàm minh họa: token và headerName phải được cấp từ ứng dụng.
+// Illustrative function: token and headerName must be supplied by the application.
 async function submitLogin(username, password, token, headerName) {
   const data = new URLSearchParams({ username, password });
 
@@ -494,11 +494,11 @@ async function submitLogin(username, password, token, headerName) {
 }
 ~~~
 
-Form login chuẩn của Spring Security thường nhận `application/x-www-form-urlencoded` với các trường `username` và `password`; **không mặc nhiên nhận JSON**. Nếu backend định nghĩa endpoint JSON login riêng, cần dùng authentication filter/handler phù hợp và giữ CSRF nếu có credential trình duyệt tự gửi.
+Spring Security's standard form login expects `application/x-www-form-urlencoded` with `username` and `password` fields; it **does not accept JSON by default**. If a backend defines a custom JSON login endpoint, use an appropriate authentication filter/handler and preserve CSRF if browser-auto-sent credentials exist.
 
-`redirect: "manual"` trong ví dụ chỉ minh họa việc client tự quyết định xử lý kết quả điều hướng. Trong browser thật, response redirect có thể được biểu diễn theo cơ chế opaque redirect và không dễ đọc `Location`; ứng dụng SPA cần thiết kế hành vi điều hướng/nhận kết quả rõ ràng. Với form login truyền thống, để browser tự xử lý redirect thường đơn giản hơn.
+`redirect: "manual"` in the example simply illustrates the client handling navigation results explicitly. In real browsers, redirect responses may appear as opaque redirects where `Location` is not easily readable; SPAs need clear navigation/result-handling design. For traditional form login, letting the browser follow redirects automatically is usually simpler.
 
-### 8.2. POST logout qua fetch
+### 8.2. POST Logout via Fetch
 
 ~~~javascript
 async function submitLogout(token, headerName) {
@@ -509,100 +509,100 @@ async function submitLogout(token, headerName) {
   });
 
   if (!response.ok) {
-    throw new Error("Logout chưa hoàn thành");
+    throw new Error("Logout did not complete");
   }
 
-  // Ứng dụng cần cập nhật UI và trạng thái client theo kết quả thực tế.
+  // The application must update UI and client state based on the actual outcome.
   window.location.assign("/login?logout");
 }
 ~~~
 
-Đoạn này chỉ hợp với frontend và backend cùng origin, và token đã được lấy hợp lệ. `fetch` có thể tự theo redirect logout; kiểm tra `response.ok`/URL và cách xử lý giao diện phải phù hợp với ứng dụng. Với các API logout trả `204`, handler và cách điều hướng có thể khác.
+This snippet fits only when frontend and backend share an origin and a valid token has already been acquired. `fetch` may follow logout redirects automatically; check `response.ok`/URL and handle UI updates appropriately for your app. For logout APIs returning `204`, handlers and navigation differ.
 
-Đừng chỉ xóa một biến `accessToken` ở JavaScript rồi coi là đã logout khỏi cookie session của server; client-side state và server-side session/token revocation là các bước khác nhau.
+Never merely clear an `accessToken` variable in JavaScript and assume the user is logged out of the server's cookie session; client-side state cleanup and server-side session/token revocation are separate steps.
 
-### 8.3. CookieCsrfTokenRepository và token raw sau login
+### 8.3. CookieCsrfTokenRepository and Raw Tokens After Login
 
-Ứng dụng có thể dùng `CookieCsrfTokenRepository` (Servlet) hoặc `CookieServerCsrfTokenRepository` (Reactive) cho SPA đọc token từ cookie và gửi qua header. Khi đó cần lưu ý:
+Applications can use `CookieCsrfTokenRepository` (Servlet) or `CookieServerCsrfTokenRepository` (Reactive) for SPAs reading tokens from cookies and sending headers. Key points:
 
-- Cookie CSRF đọc được từ JavaScript **khác** cookie xác thực nên đặt `HttpOnly`.
-- Cookie CSRF được đọc là **raw token**; handler trong một số cấu hình Spring Security có thể dùng **XOR/masked token** khi render HTML. Cần request handler phù hợp cho header raw hoặc form masked.
-- Sau xác thực/đăng xuất, cookie chứa token cũ có thể bị xóa. Với deferred token, **phải có bước cấp lại** để request tiếp theo có token hợp lệ.
-- `CookieCsrfTokenRepository` đơn thuần không tự triển khai **signed double-submit HMAC gắn phiên**. Nếu mô hình đe dọa cần giải pháp đó, phải thiết kế và kiểm chứng riêng.
+- A CSRF cookie readable by JavaScript **differs** from authentication cookies, which should set `HttpOnly`.
+- The CSRF cookie read is a **raw token**; handlers in some Spring Security versions may use **XOR/masked tokens** when rendering HTML. Configure a request handler supporting raw headers alongside masked forms.
+- After authentication/logout, the cookie holding the old token may be cleared. With deferred tokens, **there must be a reissuance step** so the next request has a valid token.
+- Plain `CookieCsrfTokenRepository` does not automatically implement **session-bound signed double-submit HMAC**. If your threat model requires that, design and verify it separately.
 
-Các công cụ như browser DevTools giúp xác nhận token có thực sự xuất hiện trong header trước khi POST và response nào đã xóa hoặc cấp cookie mới.
+Tools such as browser DevTools confirm whether the token actually appeared in the header before POST and which responses cleared or issued new cookies.
 
-## 9. Vì sao không nên tắt CSRF cho /login và /logout?
+## 9. Why Should You Not Disable CSRF for `/login` and `/logout`?
 
-Khi gặp `403` trong login/logout, một giải pháp dễ làm nhưng sai mô hình thường là:
+When encountering `403` during login/logout, a tempting yet flawed shortcut is:
 
 ~~~java
-// Ví dụ cấu hình nguy hiểm nếu dùng để "sửa" login/logout 403:
+// Dangerous configuration example if used to "fix" login/logout 403:
 http.csrf(csrf -> csrf
     .ignoringRequestMatchers("/login", "/logout")
 );
 ~~~
 
-Hoặc tắt toàn bộ:
+Or disabling globally:
 
 ~~~java
-// Không dùng làm giải pháp mặc định cho web dựa trên cookie/session:
+// Do not use as a default solution for cookie/session-based web apps:
 http.csrf(csrf -> csrf.disable());
 ~~~
 
-**Hậu quả:** POST login không còn lớp kiểm soát login CSRF; POST logout có thể bị kích hoạt mà không có token. Nếu cùng lúc matcher logout được mở cho GET, một điều hướng có thể trực tiếp logout.
+**Consequence:** POST login loses login-CSRF controls; POST logout can be triggered without a token. If at the same time the logout matcher accepts GET, a simple navigation can directly log the user out.
 
-Thay vì loại bỏ bảo vệ, hãy xác định nguyên nhân:
+Instead of removing protection, diagnose the root cause:
 
-- Trang login tùy biến đã render hidden token chưa?
-- Form có submit đến đúng `loginProcessingUrl` và security chain tương ứng không?
-- SPA gửi header đúng tên/token chưa, đã lấy token mới sau login/logout chưa?
-- Session cookie có đúng host/path/protocol và còn hiệu lực không?
-- Request bị chặn bởi CSRF hay bởi authentication/authorization/CORS?
-- Ứng dụng có nhiều `SecurityFilterChain` hoặc `SecurityWebFilterChain` với matcher chồng lấn không?
+- Did the custom login page render the hidden token?
+- Does the form submit to the exact `loginProcessingUrl` and matching security chain?
+- Did the SPA send the right header name/token, and refresh the token after login/logout?
+- Does the session cookie match host/path/protocol and remain valid?
+- Was the request blocked by CSRF, or by authentication/authorization/CORS?
+- Does the app have multiple `SecurityFilterChain` or `SecurityWebFilterChain` beans with overlapping matchers?
 
-Với API **thực sự chỉ nhận bearer token do client chủ động gắn vào `Authorization`**, không dùng cookie/credential browser tự gửi, có thể có quyết định CSRF khác cho **phạm vi API riêng biệt**. Điều đó không phải lý do miễn CSRF cho form login/logout của ứng dụng session.
+For an API **genuinely accepting only client-attached bearer tokens in `Authorization`** with no browser-auto-sent cookies/credentials, a different CSRF decision may apply to **that isolated API scope**. That is never a reason to exempt form login/logout in a session-based app from CSRF.
 
-## 10. Cần dọn những gì khi logout?
+## 10. What Needs to Be Cleaned Up on Logout?
 
-Bảo vệ CSRF cho POST logout chỉ giải quyết **request có hợp lệ hay không**. Khi request hợp lệ, còn phải xử lý đầy đủ trạng thái xác thực.
+CSRF protection on POST logout addresses only **whether the request is legitimate**. Once valid, full authentication state must be cleaned up.
 
-| Loại trạng thái | Điều thường cần thực hiện | Lưu ý |
+| State Type | What Typically Needs to Happen | Notes |
 |---|---|---|
-| `SecurityContext` | Xóa ngữ cảnh xác thực ở request/kho lưu phù hợp | Không chỉ chuyển hướng UI |
-| `HttpSession` Servlet | Thường vô hiệu hóa phiên trong logout handler mặc định | Có thể tùy chỉnh; cần test phiên thật |
-| `WebSession` Reactive | Có thể cần cấu hình thêm handler để vô hiệu hóa toàn bộ WebSession | Không mặc định áp hành vi Servlet cho WebFlux |
-| Remember-me cookie/token | Dọn theo cơ chế remember-me đã cấu hình | Không quên đường đăng nhập tự động |
-| CSRF token | Xóa/vô hiệu token thuộc ngữ cảnh cũ | Phát lại token mới khi cần form/login |
-| Access token/refresh token | Thu hồi hoặc để hết hạn theo chính sách token riêng | Logout web không tự thu hồi mọi token ở các thiết bị |
-| Session tại Identity Provider | Phải dùng luồng logout phối hợp nếu ứng dụng yêu cầu single sign-out | Local logout không đồng nghĩa SSO logout |
-| UI/browser cache | Cập nhật trạng thái user, dữ liệu cache, điều hướng | Không coi đây là thay thế server logout |
+| `SecurityContext` | Clear authentication context in request/store as appropriate | Do not merely redirect the UI |
+| Servlet `HttpSession` | Typically invalidated by default logout handler | Configurable; test with real sessions |
+| Reactive `WebSession` | May need extra handler configuration to invalidate the entire `WebSession` | Do not assume Servlet behavior applies by default to WebFlux |
+| Remember-me cookie/token | Clear per configured remember-me mechanism | Do not overlook automatic re-login paths |
+| CSRF token | Clear/invalidate token from old context | Reissue a fresh token when login/forms are needed |
+| Access token/refresh token | Revoke or let expire per dedicated token policy | Web logout does not auto-revoke all tokens across devices |
+| Session at Identity Provider | Must use coordinated logout flow if single sign-out is required | Local logout does not equal SSO logout |
+| UI/browser cache | Clear user state, cached data, navigate | Never treat this as replacing server logout |
 
-**Trường hợp OAuth2/OIDC:** Tham số `state` và PKCE bảo vệ luồng đăng nhập qua chuyển hướng/authorization code; chúng **không thay thế** CSRF token cho các POST nghiệp vụ của phiên ứng dụng. OAuth2 login callback có thể là GET theo giao thức và cần bảo vệ bằng state/nonce và cơ chế phù hợp với luồng đó, không phải cứ GET là phải nhét `_csrf`.
+**OAuth2/OIDC case:** `state` and PKCE protect the login flow across redirects/authorization codes; they **do not replace** CSRF tokens on business POSTs of the application session. The OAuth2 login callback can be GET by protocol and must be protected using state/nonce and flow-appropriate checks—not by stuffing `_csrf` into every GET.
 
-Logout tại ứng dụng (RP/local logout), logout tại Identity Provider và thu hồi token có thể là **ba hoạt động riêng**. Kiểm tra yêu cầu dự án và các endpoint được áp dụng tương ứng; không giả định `POST /logout` đã thu hồi mọi phiên SSO hoặc refresh token.
+Application logout (RP/local logout), Identity Provider logout, and token revocation can be **three separate actions**. Verify project requirements and corresponding endpoints; never assume `POST /logout` revoked all SSO sessions or refresh tokens.
 
-## 11. Kiểm thử login/logout với Spring Security Servlet
+## 11. Testing Login/Logout with Spring Security Servlet
 
-### 11.1. Ma trận hành vi kỳ vọng
+### 11.1. Expected Behavior Matrix
 
-| Tình huống | CSRF token | Kỳ vọng |
+| Scenario | CSRF Token | Expected Outcome |
 |---|---|---|
-| `POST /login` với credentials đúng, token thiếu | Thiếu | Bị từ chối trước bước login, thường `403` |
-| `POST /login` với credentials đúng, token sai | Sai | Bị từ chối |
-| `POST /login` với credentials sai, token đúng | Hợp lệ | Qua bước CSRF nhưng thất bại xác thực (ví dụ redirect `/login?error`) |
-| `POST /login` với credentials đúng, token đúng | Hợp lệ | Đăng nhập thành công theo cấu hình |
-| `GET /logout` trên cấu hình mặc định có CSRF | Không yêu cầu token cho GET | Hiển thị bước xác nhận, **không logout trực tiếp** |
-| `POST /logout` của người đã login, token thiếu | Thiếu | Bị từ chối, session còn hợp lệ |
-| `POST /logout` của người đã login, token đúng | Hợp lệ | Đăng xuất, dọn trạng thái và trả response theo cấu hình |
-| `POST /logout` dùng token từ phiên khác | Không khớp phiên | Bị từ chối nếu repository token gắn theo phiên |
-| Form mở trước khi phiên hết hạn | Token cũ | Phải xử lý hết hạn phiên, không thực hiện thao tác dưới session cũ |
+| `POST /login` with valid credentials, missing token | Missing | Rejected before login step, usually `403` |
+| `POST /login` with valid credentials, wrong token | Wrong | Rejected |
+| `POST /login` with wrong credentials, valid token | Valid | Passes CSRF step, fails authentication (e.g., redirect `/login?error`) |
+| `POST /login` with valid credentials, valid token | Valid | Logs in successfully per config |
+| `GET /logout` in default CSRF-enabled config | Not required for GET | Shows confirmation step, **does not log out directly** |
+| `POST /logout` while logged in, missing token | Missing | Rejected; session remains active |
+| `POST /logout` while logged in, valid token | Valid | Logs out, cleans state, and responds per config |
+| `POST /logout` using token from another session | Session mismatch | Rejected if token repository is session-bound |
+| Form opened before session expired | Old token | Must handle session expiration without acting under old session |
 
-Bảng giả định bảo vệ CSRF đang bật và các endpoint thực sự chạy qua filter chain tiêu chuẩn. Response cụ thể phụ thuộc authentication entry point, success/failure handler hoặc cấu hình ứng dụng.
+This table assumes CSRF protection is active and endpoints actually traverse the standard filter chain. Exact responses depend on authentication entry points, success/failure handlers, and application configuration.
 
-### 11.2. MockMvc: kiểm tra token thiếu/sai trước khi login
+### 11.2. MockMvc: Checking Missing/Invalid Tokens Before Login
 
-Ví dụ dùng `spring-security-test`, `MockMvc` được cấu hình dùng security filter chain. `POST /login` do form login xử lý; với credentials cố ý sai, một token đúng sẽ cho phép request tới bước **xác thực thất bại**, thay vì bị chặn ở CSRF:
+Example using `spring-security-test` with `MockMvc` configured to run the security filter chain. `POST /login` is handled by form login; with deliberately wrong credentials, a valid token lets the request reach **authentication failure** instead of being blocked at CSRF:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -649,9 +649,9 @@ class LoginCsrfServletTests {
 }
 ~~~
 
-Test cuối dựa trên giả định form login chuẩn **chuyển hướng khi credentials sai**. Nó chứng minh POST đã qua CSRF để đến bước xác thực, **không chứng minh login thành công**. Test login thành công cần user test hợp lệ và xác minh `SecurityContext`/session sau đăng nhập.
+The final test relies on standard form login **redirecting when credentials fail**. It proves the POST cleared CSRF to reach authentication, **not that login succeeded**. Testing successful login requires a valid test user and verifying `SecurityContext`/session afterward.
 
-### 11.3. MockMvc: xác minh POST logout
+### 11.3. MockMvc: Verifying POST Logout
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -687,11 +687,11 @@ class LogoutCsrfServletTests {
 }
 ~~~
 
-`with(user("alice"))` mô phỏng authentication để kiểm tra filter. Để chứng minh logout **thật sự vô hiệu hóa session**, hãy bổ sung test tích hợp: login thật, lưu cookie/session trước logout, POST logout với token thật, rồi truy cập endpoint bảo vệ bằng cookie cũ và xác nhận không còn phiên xác thực.
+`with(user("alice"))` simulates authentication to test the filter. To prove logout **actually invalidates the session**, add an integration test: perform a real login, save the pre-logout cookie/session, POST logout with a real token, then access a protected endpoint with the old cookie and confirm the session is no longer authenticated.
 
-## 12. Kiểm thử Reactive/WebFlux bằng WebTestClient
+## 12. Testing Reactive/WebFlux with WebTestClient
 
-Dùng `springSecurity()` để WebTestClient đi qua security web filter chain. Ví dụ với form login/logout và xử lý redirect mặc định:
+Use `springSecurity()` so `WebTestClient` traverses the security web filter chain. Example with form login/logout and default redirect handling:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -756,66 +756,66 @@ class LoginLogoutCsrfReactiveTests {
 }
 ~~~
 
-Ví dụ giả định Spring Security WebFlux sử dụng các endpoint form/login/logout chuẩn và các luồng success/failure trả redirect. `mutateWith(csrf())` kiểm tra bước CSRF trong môi trường test; nó **không thay** test browser thật về cookie, giá trị token lấy qua GET và kết quả hủy WebSession.
+This example assumes Spring Security WebFlux uses standard form login/logout endpoints and success/failure flows redirect. `mutateWith(csrf())` tests the CSRF step in tests; it **does not replace** real browser testing of cookies, tokens obtained via GET, and `WebSession` invalidation outcomes.
 
-Để kiểm chứng WebSession bị vô hiệu hóa sau logout, dùng một luồng tích hợp thật với cookie từ POST login rồi xác nhận POST logout và request có cookie cũ không còn được xem là đã xác thực. Nếu yêu cầu hủy WebSession, bảo đảm đã cấu hình handler tương ứng.
+To verify `WebSession` invalidation after logout, run a real integration flow with cookies from POST login, confirm POST logout, and verify requests with the old cookie are no longer treated as authenticated. If `WebSession` invalidation is required, ensure the appropriate handler is configured.
 
-## 13. Chẩn đoán những lỗi thường gặp
+## 13. Diagnosing Common Failures
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| Trang `GET /login` hoạt động nhưng POST trả `403` | Form không có hidden CSRF field hoặc token sai | Kiểm tra HTML cuối, request body, nơi lưu expected token |
-| Trang login tùy biến submit nhưng không vào luồng xác thực | `loginProcessingUrl` khác `action` hoặc security chain khác nhận request | Đồng bộ URL và matcher, không tạo POST controller trùng filter |
-| Login hợp lệ nhưng POST ngay sau đó `403` | Token cũ bị xóa sau xác thực, deferred token chưa cấp lại | Fetch/render token mới sau login |
-| Logout bằng link GET không xảy ra | Cấu hình mặc định yêu cầu POST có CSRF; GET chỉ xác nhận | Dùng form POST; không mở GET logout để “sửa” |
-| GET /logout làm logout ngay | CSRF bị tắt hoặc matcher logout đã mở GET | Rà soát CSRF và logout matcher, đưa về POST có token |
-| POST logout thiếu token, user vẫn đăng nhập | Bộ lọc đã từ chối trước khi logout | Cấp token hợp lệ cho form/header |
-| POST logout trả redirect nhưng cookie cũ vẫn truy cập được | Dọn session/security context chưa đủ, có cơ chế remember-me hoặc WebSession riêng | Kiểm tra handler, cơ chế xác thực thực tế và test session thật |
-| WebFlux logout rồi vẫn thấy WebSession tồn tại | Default logout có thể không vô hiệu hóa toàn bộ WebSession | Cân nhắc `WebSessionServerLogoutHandler` |
-| SPA gọi /logout trả CORS/preflight error | Frontend/API khác origin, header/credentials/CORS chưa phù hợp | Phân biệt CORS với CSRF, sửa policy hợp lệ |
-| Sau logout form login mới tiếp tục `403` | Client giữ token CSRF cũ, cookie token bị xóa | Nhận token mới sau logout |
-| Test với `csrf()` pass nhưng browser thật fail | Test helper không mô phỏng đầy đủ cookie/DOM/redirect | Thêm test tích hợp lấy token từ GET và dùng cookie thật |
-| Nhiều node xảy ra lỗi ngẫu nhiên | Session store hoặc khóa/cookie không nhất quán | Kiểm tra replication/affinity, proxy và cookie scope |
+| `GET /login` works, yet POST returns `403` | Form lacks hidden CSRF field or wrong token | Inspect final HTML, request body, and expected token store |
+| Custom login form submits yet skips authentication flow | `loginProcessingUrl` differs from `action`, or another security chain matches | Align URL and matchers; do not add duplicate POST controller |
+| Login succeeds, yet immediate next POST `403` | Old token cleared post-auth; deferred token not reissued | Fetch/render fresh token after login |
+| Logout via GET link does nothing | Default config requires POST with CSRF; GET only confirms | Use POST form; never open GET logout as a "fix" |
+| `GET /logout` logs out immediately | CSRF disabled or logout matcher opened to GET | Review CSRF and logout matchers; revert to POST with token |
+| POST logout missing token, user stays logged in | Filter rejected request before logout | Supply valid token to form/header |
+| POST logout redirects, yet old cookie still grants access | Incomplete session/security context cleanup, remember-me, or separate `WebSession` | Inspect handlers, actual auth mechanisms, and test real sessions |
+| WebFlux logout leaves `WebSession` alive | Default logout may not invalidate entire `WebSession` | Consider `WebSessionServerLogoutHandler` |
+| SPA `/logout` fails with CORS/preflight error | Frontend/API differ in origin; misaligned headers/credentials/CORS | Separate CORS from CSRF and fix valid policy |
+| New login form post-logout keeps returning `403` | Client kept stale CSRF token while cookie token cleared | Fetch a new token after logout |
+| Tests with `csrf()` pass while real browser fails | Test helper does not simulate full cookies/DOM/redirects | Add integration tests fetching tokens from GET with real cookies |
+| Random failures across multiple nodes | Inconsistent session store or keys/cookies | Inspect replication/affinity, proxies, and cookie scope |
 
-**Quan sát có kiểm soát:** Khi phân tích `403`, xác định nó xảy ra ở CSRF filter hay authorization. Không log giá trị thực của session ID, CSRF token hoặc access token. Có thể ghi nhận **đường dẫn, phương thức, token có/không, tên header/field, chain áp dụng và loại lỗi**.
+**Controlled observability:** When analyzing `403`, determine whether it came from the CSRF filter or authorization. Never log raw values of session IDs, CSRF tokens, or access tokens. You may record **path, method, token presence/absence, header/field name, matching chain, and error class**.
 
-Một lỗi `401`, một redirect tới trang login hoặc một lỗi CORS có thể xuất phát từ nguyên nhân khác; không coi tất cả là CSRF. Với Servlet, một số dấu hiệu liên quan là `MissingCsrfTokenException`/`InvalidCsrfTokenException`; với Reactive cần kiểm tra `CsrfWebFilter` và request handler/configuration.
+A `401`, redirect to login, or CORS failure can originate from other causes; do not attribute everything to CSRF. On Servlet, relevant indicators include `MissingCsrfTokenException`/`InvalidCsrfTokenException`; on Reactive, inspect `CsrfWebFilter` and request handler/configuration.
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-Check Scenarios
 
-**Tình huống A — chưa đăng nhập thì không cần CSRF?** Ứng dụng bỏ CSRF ở `POST /login` vì user chưa có session xác thực.
+**Scenario A — unauthenticated users need no CSRF?** An app skips CSRF on `POST /login` because users have no authenticated session yet.
 
-**Giải thích:** Không phù hợp với form login trên browser. Login CSRF có thể ép user vào tài khoản attacker; trang GET login nên cấp token ngay cả trước khi user được xác thực.
+**Explanation:** Unsuitable for browser form login. Login CSRF can force a user into an attacker's account; `GET /login` should issue a token even before authentication.
 
-**Tình huống B — GET logout tiện hơn.** Nhóm chuyển `GET /logout` thành thao tác logout trực tiếp để dùng thẻ link trong menu.
+**Scenario B — GET logout is more convenient.** A team changes `GET /logout` to log out directly so menu links can use `<a href>`.
 
-**Giải thích:** GET là phương thức an toàn, có thể được kích hoạt qua điều hướng/đường dẫn. Thực hiện logout qua GET mở đường logout CSRF; nên dùng POST có token.
+**Explanation:** GET is a safe method that navigations/links can trigger. Performing logout over GET opens logout CSRF; use POST with a token instead.
 
-**Tình huống C — CSRF token đúng nhưng mật khẩu sai.** POST login chứa `_csrf` hợp lệ và sai password.
+**Scenario C — valid CSRF token yet wrong password.** Login POST includes a valid `_csrf` and wrong password.
 
-**Giải thích:** Token chỉ giúp vượt bước kiểm tra CSRF. Bước authentication vẫn phải từ chối; không được coi token CSRF là bằng chứng đăng nhập.
+**Explanation:** The token only clears the CSRF check. Authentication must still reject it; never treat a CSRF token as login proof.
 
-**Tình huống D — SPA login xong POST đầu tiên thất bại.** Login có token hợp lệ, sau đó SPA tiếp tục dùng token trước login.
+**Scenario D — first POST after SPA login fails.** Login succeeds with a valid token, and then the SPA keeps using the pre-login token.
 
-**Giải thích:** CSRF token cũ có thể bị xóa khi xác thực thành công. SPA phải nhận token mới theo cách repository/handler đang dùng, đặc biệt với deferred token.
+**Explanation:** Old CSRF tokens can be cleared upon successful authentication. The SPA must fetch a new token per repository/handler design, especially with deferred tokens.
 
-**Tình huống E — logout WebFlux không vô hiệu hóa WebSession.** Ứng dụng đã gọi POST logout thành công nhưng vẫn có dữ liệu WebSession còn sống.
+**Scenario E — WebFlux logout does not invalidate `WebSession`.** POST logout succeeds, yet `WebSession` data remains alive.
 
-**Giải thích:** Logout reactive mặc định có thể dọn security context/CSRF token mà không hủy toàn bộ WebSession. Nếu chính sách yêu cầu vô hiệu hóa WebSession, cấu hình và kiểm thử thêm handler phù hợp.
+**Explanation:** Default reactive logout may clear security context/CSRF tokens without destroying the entire `WebSession`. If policy demands invalidating `WebSession`, configure and test an appropriate handler.
 
-**Tình huống F — logout khỏi ứng dụng có nghĩa đã logout khỏi Identity Provider?** Người dùng đã POST `/logout` của ứng dụng, nhưng đăng nhập lại qua SSO không hỏi mật khẩu.
+**Scenario F — logging out of the app means logging out of the Identity Provider?** A user POSTs `/logout` on the app, yet SSO re-login proceeds without prompting for a password.
 
-**Giải thích:** Local logout và phiên SSO tại Identity Provider là hai ngữ cảnh khác nhau. Cần luồng RP-initiated logout/single logout phù hợp nếu sản phẩm yêu cầu, bên cạnh bảo vệ CSRF của các endpoint liên quan.
+**Explanation:** Local logout and the Identity Provider's SSO session are two separate contexts. Implement RP-initiated logout/single logout if product requirements call for it, alongside CSRF protection on relevant endpoints.
 
-## Tổng kết
+## Summary
 
-**Đăng nhập và đăng xuất đều cần được xem là những yêu cầu thay đổi trạng thái bảo mật.** Login CSRF có thể khiến nạn nhân sử dụng tài khoản attacker; logout CSRF có thể ép nạn nhân rời phiên hoặc gây gián đoạn. Vì vậy form login/logout trong ứng dụng dựa vào trình duyệt nên gửi **POST có CSRF token hợp lệ**, kể cả khi người dùng chưa xác thực trước login.
+**Both login and logout must be treated as requests that change security state.** Login CSRF can trap a victim inside an attacker's account; logout CSRF can force a victim out of their session or disrupt work. Therefore, login/logout forms in browser-based apps should submit **POST requests with valid CSRF tokens**, even when the user is unauthenticated prior to login.
 
-Spring Security **Servlet** sử dụng `CsrfFilter`, cơ chế form login/logout, session và các handler liên quan; Spring Security **Reactive/WebFlux** dùng `CsrfWebFilter`, `LogoutWebFilter` và WebSession/security context tương ứng. Trong cấu hình chuẩn có CSRF, `GET /logout` là bước xác nhận thay vì hành động đăng xuất, còn `POST /logout` là thao tác cần token. Sau login/logout, token cũ có thể không còn hợp lệ và SPA cần lấy token mới. Kiểm thử thực tế phải bao gồm tính hợp lệ của request, trạng thái xác thực sau logout, tính toàn vẹn phiên và những tương tác với CORS, cookie, SSO và các lớp HTTP protection khác.
+Spring Security **Servlet** uses `CsrfFilter`, form login/logout mechanisms, sessions, and related handlers; Spring Security **Reactive/WebFlux** uses `CsrfWebFilter`, `LogoutWebFilter`, and corresponding `WebSession`/security contexts. In standard CSRF-enabled setups, `GET /logout` is a confirmation step rather than the logout action, while `POST /logout` requires a token. After login/logout, old tokens may become invalid and SPAs must acquire fresh tokens. Practical testing must cover request legitimacy, post-logout authentication state, session integrity, and interactions with CORS, cookies, SSO, and other HTTP protection layers.
 
-## Tham khảo tài liệu Spring Security
+## Spring Security Documentation References
 
-- [CSRF protection — Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): logging in/out, token, form, SPA, deferred token.
+- [CSRF protection — Servlet](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): logging in/out, tokens, forms, SPAs, deferred tokens.
 - [Handling Logouts — Servlet](https://docs.spring.io/spring-security/reference/servlet/authentication/logout.html): POST logout, GET confirmation, logout handlers.
-- [CSRF protection — WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): bảo vệ login/logout trong reactive.
-- [Logout — Reactive](https://docs.spring.io/spring-security/reference/reactive/authentication/logout.html): logout filters, security context, WebSession logout handler.
+- [CSRF protection — WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html): protecting login/logout in reactive applications.
+- [Logout — Reactive](https://docs.spring.io/spring-security/reference/reactive/authentication/logout.html): logout filters, security context, `WebSession` logout handler.

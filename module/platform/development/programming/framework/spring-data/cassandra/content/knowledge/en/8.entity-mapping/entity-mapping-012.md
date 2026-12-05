@@ -1,31 +1,31 @@
-# Dữ liệu chưa có, giá trị null và giới hạn của thuộc tính nguyên thủy
+# Missing Data, Null Values, and Limits of Primitive Properties
 
-Trong **Spring Data Cassandra**, một entity Java không nhất thiết có giá trị cho mọi cột của bảng Apache Cassandra. Một hàng có thể chỉ được ghi một phần các cột, một cột có thể chưa từng được ghi, đã bị xóa hoặc hết hạn bởi TTL. Khi đọc qua **CQL**, **Java Driver**, `CassandraTemplate` hay `CassandraRepository`, những trường hợp đó thường xuất hiện dưới dạng **`null`** ở phía Java.
+In **Spring Data Cassandra**, a Java entity does not necessarily hold a value for every column in an Apache Cassandra table. A row may have only a subset of columns written, or a column may have never been written, been deleted, or expired due to TTL. When reading through **CQL**, the **Java Driver**, `CassandraTemplate`, or `CassandraRepository`, those cases typically surface as **`null`** on the Java side.
 
-Điều này trở nên nguy hiểm khi entity sử dụng thuộc tính nguyên thủy như `int` và `boolean`: kiểu nguyên thủy **không có trạng thái `null`**, chỉ có các giá trị như `0` và `false`. Nếu dữ liệu chưa được ghi bị biến thành `0` hoặc `false`, service có thể hiểu nhầm “chưa biết” thành một quyết định nghiệp vụ thật.
+This becomes dangerous when an entity uses primitive properties like `int` and `boolean`: primitive types **have no `null` state**, only values such as `0` and `false`. If unwritten data silently turns into `0` or `false`, a service can misinterpret "unknown" as an explicit business fact.
 
-Bài học giải thích cách phân biệt **dữ liệu chưa có**, **CQL `NULL`**, **tham số `UNSET`**, **giá trị mặc định của Java**, và các giới hạn khi ánh xạ entity. Đây là kiến thức nền tảng khi dùng Spring Data Cassandra với bảng thiết kế theo truy vấn, partition key, consistency, paging và tối ưu hiệu năng của mô hình dữ liệu phân tán.
+This lesson explains how to distinguish **missing data**, **CQL `NULL`**, **`UNSET` parameters**, **Java default values**, and entity mapping constraints. It is foundational knowledge when using Spring Data Cassandra with query-driven tables, partition keys, consistency, paging, and distributed performance optimization.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **hàng không tồn tại**, **cột không có giá trị** và **giá trị hợp lệ bằng `0`/`false`/chuỗi rỗng**.
-- Chọn `Integer`/`Boolean`/`Long` thay cho `int`/`boolean`/`long` khi dữ liệu có thể vắng.
-- Hiểu vì sao `NULL` và `UNSET` tạo hành vi ghi khác nhau, liên hệ với tombstone và cập nhật một phần.
-- Đọc dữ liệu nullable an toàn bằng Spring Data Cassandra và Java Driver.
-- Thiết kế API cập nhật sao cho phân biệt **không truyền trường**, **xóa trường** và **cập nhật bằng giá trị mới**.
-- Xây dựng chiến lược kiểm thử cho bảng có dữ liệu cũ, cột mới, TTL, giá trị thiếu và truy vấn phân trang.
+- Distinguish a **non-existent row**, a **column with no value**, and **explicit values of `0`/`false`/empty string**.
+- Choose `Integer`/`Boolean`/`Long` instead of `int`/`boolean`/`long` when data can be absent.
+- Understand why `NULL` and `UNSET` produce different write behavior, including tombstones and partial updates.
+- Read nullable data safely using Spring Data Cassandra and the Java Driver.
+- Design update APIs that separate **omitted field**, **clear field**, and **update to new value**.
+- Build a testing strategy for tables with legacy rows, newly added columns, TTL, missing values, and paginated queries.
 
-## 1. Ví dụ xuyên suốt: tiến độ học viên
+## 1. Running Example: Student Course Progress
 
-Một nền tảng học tập cần API:
+A learning platform needs an API:
 
 ```text
 GET /tenants/{tenantId}/students/{studentId}/progress
 ```
 
-Mỗi học viên có một hàng tiến độ cho từng khóa học; hệ thống cần biết số bài học hoàn thành, trạng thái chứng nhận, điểm và ghi chú của người hướng dẫn.
+Each student has one progress row per course; the system tracks completed lessons count, certification status, score, and an instructor note.
 
-Giả sử keyspace `learning` đã được tạo, bảng CQL như sau:
+Suppose the `learning` keyspace already exists and the CQL table is:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.course_progress_by_student (
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS learning.course_progress_by_student (
 );
 ```
 
-`(tenant_id, student_id)` là **partition key ghép**, còn `course_id` là **clustering column**. Bảng được thiết kế để đọc tiến độ của một học viên trong một tenant, ví dụ:
+`(tenant_id, student_id)` is a **composite partition key**, and `course_id` is a **clustering column**. The table is designed to read a student's progress within a tenant, for example:
 
 ```sql
 SELECT course_id, completed_lessons, certified,
@@ -52,43 +52,43 @@ FROM learning.course_progress_by_student
 WHERE tenant_id = ? AND student_id = ?;
 ```
 
-Dấu `?` đại diện tham số được bind bằng Java Driver; chúng không phải biến có sẵn trong `cqlsh`.
+`?` placeholders represent parameters bound via the Java Driver; they are not built-in variables in `cqlsh`.
 
-Trong thực tế, việc khởi tạo tiến độ có thể chỉ biết `tenant_id`, `student_id` và `course_id`. Số bài học hoàn thành chưa được tính, bài kiểm tra chưa được chấm, còn `certified` chưa được hệ thống quyết định. Những cột này **không nên mặc nhiên là `0` hoặc `false`** nếu nghiệp vụ muốn phân biệt “chưa xử lý”.
+In practice, initializing progress might only know `tenant_id`, `student_id`, and `course_id`. The completed lesson count is not computed yet, tests are not graded yet, and `certified` has not been decided yet. These columns **must not default to `0` or `false`** if business logic distinguishes "not yet processed".
 
-Để hiểu đúng, cần nhìn dữ liệu từ ba tầng khác nhau:
+To reason clearly, inspect data across three separate layers:
 
 ```mermaid
 flowchart TD
-    A["CQL: regular column có giá trị hoặc chưa có giá trị sống"] --> B["Java Driver: Row + isNull/get(...)"]
+    A["CQL: regular column has a value or no live value"] --> B["Java Driver: Row + isNull/get(...)"]
     B --> C["Spring Data: MappingCassandraConverter"]
-    C --> D["Entity Java: Integer, Boolean, Double, String..."]
-    D --> E["Service: quy tắc nghiệp vụ"]
-    E --> F["API DTO: phân biệt unknown / 0 / false"]
-    G["CQL: hàng chưa tồn tại"] --> H["Không có Row trong kết quả"]
+    C --> D["Java Entity: Integer, Boolean, Double, String..."]
+    D --> E["Service: business rules"]
+    E --> F["API DTO: distinguish unknown / 0 / false"]
+    G["CQL: row does not exist"] --> H["No Row in result"]
     H --> I["Repository.findById: Optional.empty"]
 ```
 
-## 2. “Chưa có dữ liệu” có ít nhất ba nghĩa
+## 2. "Missing Data" Has at Least Three Meanings
 
-Cassandra sử dụng mô hình lưu trữ **sparse**: hàng không bắt buộc có giá trị cho tất cả regular columns. Một cột không được ghi, bị xóa hoặc hết hạn TTL có thể đều được trả về như một giá trị `NULL` khi đọc ở mức CQL. Nhưng **hàng không tồn tại** là tình huống khác.
+Cassandra uses a **sparse** storage model: rows do not need values in every regular column. An unwritten column, a deleted column, and a TTL-expired column can all return `NULL` when read at the CQL level. By contrast, a **non-existent row** is a different case.
 
-| Trường hợp | Trong Cassandra/CQL | Trong ứng dụng nên hiểu thế nào? |
+| Case | In Cassandra/CQL | How Should the App Interpret It? |
 | --- | --- | --- |
-| Không tồn tại hàng với primary key cần tìm | Truy vấn theo khóa không trả về hàng | Không tìm thấy bản ghi tiến độ |
-| Hàng tồn tại, chưa từng ghi `completed_lessons` | Cột không có giá trị sống; đọc được `NULL` | Chưa có số bài học hoàn thành |
-| Hàng tồn tại, `completed_lessons` đã bị xóa | Giá trị hiện tại không còn; đọc được `NULL` | Không thể từ riêng kết quả đọc suy ra lý do bị xóa |
-| Hàng tồn tại, `completed_lessons = 0` | Có giá trị số nguyên bằng `0` | Đã xác nhận tiến độ là 0, nếu đó là quy ước nghiệp vụ |
-| Hàng tồn tại, `certified = false` | Có giá trị boolean `false` | Đã xác nhận chưa đạt chứng nhận |
-| Hàng tồn tại, `certified` chưa có giá trị | `NULL` | Trạng thái chưa được quyết định hoặc chưa có dữ liệu |
-| Hàng tồn tại, `teacher_note = ''` | Chuỗi rỗng có chủ đích | Đã lưu giá trị chuỗi rỗng, khác với không có ghi chú |
-| Hàng tồn tại, `teacher_note` không có giá trị | `NULL` | Chưa có ghi chú hoặc đã bị xóa |
+| No row exists for the target primary key | Keyed lookup returns no row | Progress record not found |
+| Row exists, `completed_lessons` never written | Column has no live cell; reads as `NULL` | Completed lesson count is not yet recorded |
+| Row exists, `completed_lessons` was deleted | Live value is gone; reads as `NULL` | Read result alone cannot tell why it was deleted |
+| Row exists, `completed_lessons = 0` | Holds integer value `0` | Confirmed progress is 0, per business contract |
+| Row exists, `certified = false` | Holds boolean value `false` | Confirmed not certified |
+| Row exists, `certified` has no value | `NULL` | Status not decided yet or missing data |
+| Row exists, `teacher_note = ''` | Deliberate empty string | Empty string stored, distinct from no note |
+| Row exists, `teacher_note` has no value | `NULL` | No note yet or note was deleted |
 
-**Cassandra không ghi “`NULL` là một giá trị nghiệp vụ thứ ba” theo cách lưu riêng một cell thông thường.** Ghi `NULL` vào regular column thường có ngữ nghĩa xóa giá trị và tạo tombstone để các replica biết giá trị cũ đã bị loại bỏ. Nếu ứng dụng cần phân biệt “chưa từng gửi” với “người dùng đã chủ động xóa”, **một cột nullable là chưa đủ**; phải lưu thêm trạng thái/sự kiện hoặc quy ước nghiệp vụ.
+**Cassandra does not store "`NULL` as a third business value" in the way regular cells are written.** Writing `NULL` to a regular column carries deletion semantics and creates a tombstone so replicas know the previous value was removed. If an app must distinguish "never submitted" from "explicitly cleared by user", **a single nullable column is not enough**; store an explicit status/event or convention.
 
-### 2.1. Hàng không tồn tại khác với cột rỗng
+### 2.1. A Non-Existent Row Differs from an Empty Column
 
-Giả sử repository có:
+Suppose the repository is:
 
 ```java
 import java.util.UUID;
@@ -99,39 +99,39 @@ public interface CourseProgressRepository
 }
 ```
 
-Nếu tìm bằng đầy đủ khóa và Cassandra không trả về hàng, `findById(key)` trả về `Optional.empty()`. Nếu hàng tồn tại nhưng `score_percent` chưa được ghi, repository có thể trả về `Optional` chứa entity với `scorePercent == null`.
+When looking up by the full key and Cassandra returns no row, `findById(key)` returns `Optional.empty()`. If the row exists but `score_percent` was never written, the repository returns an `Optional` holding an entity with `scorePercent == null`.
 
-Vì vậy:
+Therefore:
 
-- `Optional.empty()` từ `findById` mô tả **không tìm thấy entity**.
-- `entity.getScorePercent() == null` mô tả **thiếu giá trị của thuộc tính đó** trong entity đã đọc.
+- `Optional.empty()` from `findById` means **the entity was not found**.
+- `entity.getScorePercent() == null` means **that property has no value** in the loaded entity.
 
-Không dùng `orElse(new CourseProgress(...))` một cách tùy tiện rồi xem entity mặc định là bản ghi đã tồn tại. Điều đó khiến API khó phân biệt bản ghi chưa tạo với bản ghi có giá trị mặc định.
+Never casually call `orElse(new CourseProgress(...))` and treat the fallback entity as a persisted record. That makes it hard for APIs to tell an uncreated record apart from one with default values.
 
-### 2.2. CQL NULL không phải SQL NULL ở mọi ngữ cảnh
+### 2.2. CQL NULL Is Not SQL NULL in Every Context
 
-Cassandra hỗ trợ thao tác với dữ liệu thiếu theo quy tắc riêng của CQL, không cung cấp đầy đủ cơ chế SQL quan hệ hay khả năng lọc tùy ý tất cả hàng thiếu một cột.
+Cassandra handles missing data under CQL's own rules and does not offer full relational SQL semantics or arbitrary filtering for rows missing a column.
 
-Ví dụ, không nên kỳ vọng truy vấn sau là cách hiệu quả/hợp lệ để tìm mọi học viên chưa được chứng nhận:
+For instance, do not expect this query to be a valid or efficient way to find every uncertified student:
 
 ```sql
--- Không dùng kiểu lọc này như một truy vấn Cassandra thông thường:
+-- Do not use this filter as a regular Cassandra query:
 SELECT *
 FROM learning.course_progress_by_student
 WHERE certified = null;
 ```
 
-Hướng truy cập của bảng là `(tenant_id, student_id)`, không phải quét toàn bộ dữ liệu theo `certified`. Nếu sản phẩm cần danh sách học viên “chưa xử lý chứng nhận”, hãy định nghĩa **trạng thái nghiệp vụ rõ ràng** và thiết kế bảng theo truy vấn đó, hoặc xây dựng projection/luồng xử lý phù hợp.
+The table's access path is `(tenant_id, student_id)`, not scanning all data by `certified`. If the product needs a list of students "pending certification", define an **explicit business status** and design a query-aligned table or suitable projection/stream.
 
-`NULL` không tự tạo partition key, không hoạt động như index, và không biến Cassandra thành cơ sở dữ liệu quan hệ hỗ trợ `JOIN`, `IS NULL` tùy ý.
+`NULL` does not create a partition key, does not act as an index, and does not turn Cassandra into a relational database supporting `JOIN`s or arbitrary `IS NULL` predicates.
 
-## 3. Ghi thiếu cột, ghi NULL và ghi UNSET
+## 3. Omitting a Column, Writing NULL, and Writing UNSET
 
-Ba thao tác sau nghe có vẻ giống nhau nhưng **không tương đương**.
+These three operations sound similar, yet **they are not equivalent**.
 
-### 3.1. Ghi hàng chỉ có một phần cột
+### 3.1. Inserting a Row with Only a Subset of Columns
 
-Một hàng tiến độ có thể được tạo mà chưa biết kết quả:
+A progress row can be initialized before results exist:
 
 ```sql
 INSERT INTO learning.course_progress_by_student (
@@ -144,9 +144,9 @@ INSERT INTO learning.course_progress_by_student (
 );
 ```
 
-Vì lệnh này không có `completed_lessons`, `certified` hay `score_percent`, nó **không gán `0`, `false` hay `0.0`** cho những cột đó. Khi đọc, các cột chưa có giá trị thường được trả về `NULL`.
+Because this statement omits `completed_lessons`, `certified`, and `score_percent`, it **does not assign `0`, `false`, or `0.0`** to those columns. On read, unwritten columns return `NULL`.
 
-Nếu sau đó ghi:
+If you later write:
 
 ```sql
 UPDATE learning.course_progress_by_student
@@ -156,11 +156,11 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND course_id = 33333333-3333-3333-3333-333333333333;
 ```
 
-`0` và `false` là **giá trị được ghi rõ ràng**. Chúng không đồng nghĩa với chưa có dữ liệu.
+`0` and `false` are **explicitly written values**. They do not mean missing data.
 
-### 3.2. Ghi CQL NULL: xóa giá trị cột
+### 3.2. Writing CQL NULL: Deleting a Column Value
 
-Giả sử `teacher_note` đang lưu một ghi chú. Khi muốn xóa ghi chú:
+Suppose `teacher_note` currently holds a note. To clear the note:
 
 ```sql
 UPDATE learning.course_progress_by_student
@@ -170,7 +170,7 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND course_id = 33333333-3333-3333-3333-333333333333;
 ```
 
-Với regular column, lệnh xóa giá trị kiểu này được Cassandra biểu diễn bằng **tombstone**. Một cách CQL khác để xóa riêng cột là:
+For regular columns, clearing a value like this is represented by Cassandra as a **tombstone**. Another CQL syntax to delete an individual column is:
 
 ```sql
 DELETE teacher_note
@@ -180,27 +180,27 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND course_id = 33333333-3333-3333-3333-333333333333;
 ```
 
-Khi đọc lại, `teacher_note` có thể là `null` ở Java. Nhưng chỉ nhìn `null` thì **không phân biệt được** ghi chú chưa từng tồn tại, đã bị xóa bằng `DELETE` hoặc đã hết hạn TTL.
+On re-read, `teacher_note` is `null` in Java. Looking at `null` alone **cannot distinguish** whether the note never existed, was deleted via `DELETE`, or expired via TTL.
 
-### 3.3. UNSET: bỏ qua cập nhật cột đó
+### 3.3. UNSET: Skipping Updates to That Column
 
-Ở các phiên bản Cassandra/Java Driver hiện đại hỗ trợ native protocol tương ứng, **UNSET** là trạng thái của **bind variable** dùng trong prepared statement. UNSET cho phép lệnh INSERT/UPDATE **bỏ qua** cột tương ứng, thay vì gán CQL `NULL`.
+In modern Cassandra/Java Driver versions supporting the corresponding native protocol, **UNSET** is a state of a **bind variable** in a prepared statement. UNSET tells INSERT/UPDATE statements to **skip** that column instead of writing CQL `NULL`.
 
-Ví dụ bảng đã có:
+Suppose the table currently holds:
 
 ```text
 completed_lessons = 12
-teacher_note       = "Tiến bộ tốt"
+teacher_note       = "Good progress"
 ```
 
-Một cập nhật chỉ muốn thay `completed_lessons = 13`. Có hai cách quan trọng:
+An update only wants to set `completed_lessons = 13`. Two very different choices exist:
 
-- **UNSET `teacher_note`:** không tác động tới ghi chú hiện tại.
-- **SET TO NULL `teacher_note`:** xóa ghi chú hiện tại; ghi tạo tombstone.
+- **UNSET `teacher_note`:** leaves the existing note untouched.
+- **SET TO NULL `teacher_note`:** deletes the existing note and writes a tombstone.
 
-Nếu dùng query đã viết sẵn có cả hai placeholder, Java Driver có thể quyết định bind variable nào là giá trị thật, `NULL` hoặc `UNSET`.
+When reusing a prepared query containing both placeholders, the Java Driver lets you decide per bind variable whether to bind a real value, `NULL`, or `UNSET`.
 
-Ví dụ với **Java Driver 4.x**:
+Example with **Java Driver 4.x**:
 
 ```java
 import java.util.UUID;
@@ -244,29 +244,29 @@ public class ProgressColumnWriter {
 }
 ```
 
-Ví dụ giả định `CqlSession` có keyspace mặc định là `learning`. Nếu session không có keyspace mặc định, hãy dùng `learning.course_progress_by_student` trong câu CQL. Các `BoundStatement` của Java Driver 4 theo API immutable; phương thức setter trả về statement mới như trong chuỗi gọi trên.
+This example assumes `CqlSession` has `learning` configured as its default keyspace. Without a default keyspace, use `learning.course_progress_by_student` in the CQL. `BoundStatement` in Java Driver 4 follows an immutable API; each setter returns a new statement as chained above.
 
-**Điểm dễ nhầm:** UNSET không phải kiểu dữ liệu có thể đọc lại trong Cassandra và không phải một giá trị nghiệp vụ lưu trong cell. Nó nói với Cassandra **không thực hiện mutation tương ứng** khi xử lý statement. Không dùng UNSET cho primary key hoặc các vị trí CQL yêu cầu giá trị khóa thực.
+**Common pitfall:** UNSET is not a readable data type in Cassandra and not a business value stored in a cell. It tells Cassandra **not to apply a mutation** for that binding when executing the statement. Never use UNSET for primary keys or CQL positions requiring real key values.
 
-| Đầu vào của phép ghi | Kết quả mong đợi đối với regular column đã có giá trị |
+| Write Input | Expected Outcome on a Populated Regular Column |
 | --- | --- |
-| Cột không xuất hiện trong câu INSERT/UPDATE | Giữ nguyên giá trị cũ |
-| Bind variable được đánh dấu UNSET | Giữ nguyên giá trị cũ |
-| Ghi giá trị cụ thể `0`, `false`, chuỗi `""` | Thay bằng đúng giá trị đó |
-| Ghi CQL `NULL` | Xóa giá trị cũ, có thể tạo tombstone |
-| `DELETE` riêng cột | Xóa giá trị cũ bằng mutation tạo tombstone |
+| Column omitted from INSERT/UPDATE | Keeps existing value |
+| Bind variable marked UNSET | Keeps existing value |
+| Explicit value `0`, `false`, or `""` | Replaced with that exact value |
+| CQL `NULL` written | Removes existing value; creates a tombstone |
+| Column-level `DELETE` | Removes existing value via a tombstone mutation |
 
-### 3.4. Vì sao khác biệt này ảnh hưởng hiệu năng?
+### 3.4. Why Does This Difference Impact Performance?
 
-Tombstone giúp các replica nhận biết rằng giá trị cũ đã bị xóa; chúng là thành phần bình thường của cơ chế phân tán Cassandra. Nhưng nếu ứng dụng liên tục ghi `NULL` cho hàng trăm cột không có thay đổi, nó có thể sinh nhiều tombstone không cần thiết. Điều đó ảnh hưởng tới đọc, compaction và độ trễ, đặc biệt với partition lớn hoặc workload nhiều update.
+Tombstones notify replicas that an old value was deleted; they are a normal part of Cassandra's distributed mechanics. However, if an application repeatedly writes `NULL` across hundreds of unchanged columns, it generates unnecessary tombstones. That hurts read performance, compaction, and latency—especially on large partitions or update-heavy workloads.
 
-**Đừng dùng NULL làm “không cập nhật”**. Khi muốn giữ giá trị cũ, hãy tạo statement chỉ chứa cột cần sửa, hoặc dùng bind variables UNSET nếu driver/protocol hỗ trợ.
+**Never use NULL to mean "do not update."** When preserving existing values, build statements containing only the modified columns or use UNSET bind variables when supported by the driver/protocol.
 
-## 4. Giới hạn của kiểu nguyên thủy Java
+## 4. Limits of Java Primitive Types
 
-Java có hai nhóm kiểu cần phân biệt:
+Java has two type categories to keep distinct:
 
-| CQL type | Java primitive | Giá trị khởi tạo mặc định của primitive | Java wrapper có thể null |
+| CQL Type | Java Primitive | Default Primitive Initial Value | Nullable Java Wrapper |
 | --- | --- | --- | --- |
 | `int` | `int` | `0` | `Integer` |
 | `boolean` | `boolean` | `false` | `Boolean` |
@@ -276,9 +276,9 @@ Java có hai nhóm kiểu cần phân biệt:
 | `smallint` | `short` | `0` | `Short` |
 | `tinyint` | `byte` | `0` | `Byte` |
 
-Những giá trị mặc định trên là **quy tắc khởi tạo field primitive của Java**, không phải default constraint được Cassandra tự gán. Cassandra không tự chuyển cột `completed_lessons` vắng mặt thành CQL `0`.
+Those default values are **Java primitive field initialization rules**, not default constraints enforced by Cassandra. Cassandra does not convert an absent `completed_lessons` column into CQL `0`.
 
-### 4.1. Ví dụ entity có rủi ro
+### 4.1. Risky Entity Example
 
 ```java
 @Table("course_progress_by_student")
@@ -294,13 +294,13 @@ public class CourseProgressUnsafe {
 }
 ```
 
-Nếu tạo `new CourseProgressUnsafe()`, Java đặt `completedLessons = 0` và `certified = false` dù chương trình **chưa đọc Cassandra**. Khi mapping một hàng có các cột CQL `NULL` sang field primitive, hành vi còn tùy cơ chế đọc/converter: có thể gặp lỗi chuyển đổi/đặt giá trị, hoặc một đường đọc cho ra mặc định primitive. **Không nên phụ thuộc vào bất cứ hành vi ngầm nào** để suy ra ý nghĩa nghiệp vụ.
+Constructing `new CourseProgressUnsafe()` sets `completedLessons = 0` and `certified = false` before the program **even reads Cassandra**. When mapping a row whose CQL columns are `NULL` into primitive fields, exact behavior depends on the read path/converter: it can throw a conversion/assignment error, or silently leave the primitive default. **Never rely on implicit defaults** to infer business meaning.
 
-Khi sau đó service gọi `save()` lên entity chứa các giá trị mặc định, có nguy cơ biến “chưa biết số bài học” thành “đã biết bằng 0” hoặc “chưa xử lý chứng nhận” thành “đã xác nhận false”.
+If the service subsequently calls `save()` on an entity holding those defaults, it risks turning "unknown lesson count" into "confirmed 0" or "certification pending" into "confirmed false".
 
-### 4.2. Chọn wrapper cho dữ liệu nullable
+### 4.2. Choosing Wrappers for Nullable Data
 
-Một entity phù hợp hơn khi các cột đó có thể thiếu:
+A safer entity when those columns can be missing:
 
 ```java
 import java.time.Instant;
@@ -337,11 +337,11 @@ public class CourseProgress {
     public String getTeacherNote() { return teacherNote; }
     public Instant getLastOpenedAt() { return lastOpenedAt; }
 
-    // Bổ sung constructor, setter và phương thức domain cần thiết.
+    // Add constructors, getters/setters, and required domain methods.
 }
 ```
 
-Khóa ghép được mapping riêng:
+The composite key is mapped separately:
 
 ```java
 import java.io.Serializable;
@@ -372,60 +372,60 @@ public class StudentCourseKey implements Serializable {
         this.courseId = courseId;
     }
 
-    // Getters/setters, equals và hashCode theo các trường khóa.
+    // Getters/setters, equals, and hashCode across the key fields.
 }
 ```
 
-Khi sử dụng hai class Java này, bổ sung toàn bộ constructor, setter, `equals`/`hashCode` và quy tắc immutability theo nhu cầu của dự án; các đoạn được rút gọn để tập trung vào kiểu thuộc tính nullable.
+When using these two Java classes, supply full constructors, setters, `equals`/`hashCode`, and immutability rules per project conventions; the snippets are trimmed to focus on nullable property types.
 
-Với `Integer` và `Boolean`, ứng dụng phân biệt được:
+With `Integer` and `Boolean`, the application can distinguish:
 
 ```java
 Integer count = progress.getCompletedLessons();
 if (count == null) {
-    // Chưa có số liệu hoặc giá trị đã bị xóa/hết hạn.
+    // No metric yet, or value was deleted/expired.
 } else if (count == 0) {
-    // Có số liệu: học viên hoàn thành đúng 0 bài.
+    // Metric present: student completed exactly 0 lessons.
 } else {
-    // Có số liệu: đã hoàn thành nhiều hơn 0 bài.
+    // Metric present: completed more than 0 lessons.
 }
 
 Boolean certified = progress.getCertified();
 if (certified == null) {
-    // Chưa có quyết định.
+    // No decision yet.
 } else if (certified) {
-    // Đã được xác nhận đạt.
+    // Confirmed passed.
 } else {
-    // Đã được xác nhận chưa đạt.
+    // Confirmed not passed.
 }
 ```
 
-**Không được viết** `if (progress.getCertified())` khi `getCertified()` có thể trả về null: Java sẽ tự unbox và có thể ném `NullPointerException`. Nếu nghiệp vụ chỉ cần kiểm tra điều kiện đúng, dùng `Boolean.TRUE.equals(progress.getCertified())`, nhưng nhớ rằng biểu thức đó coi cả `false` lẫn `null` là “không đúng”; không dùng khi cần phân biệt hai trạng thái.
+**Never write** `if (progress.getCertified())` when `getCertified()` can return null: Java auto-unboxes it and throws a `NullPointerException`. If business logic only checks truthiness, use `Boolean.TRUE.equals(progress.getCertified())`, keeping in mind that it treats both `false` and `null` identically as "not true"; do not use it when you must distinguish the two.
 
-### 4.3. Có nên mặc định 0 trong entity?
+### 4.3. Should Entities Default to 0?
 
-Chỉ nên dùng mặc định `0` nếu hợp đồng nghiệp vụ thực sự quy định: **hàng vừa tạo luôn có tiến độ ban đầu là 0**, và luồng ghi bảo đảm giá trị này được lưu hoặc có quy tắc tái tạo tin cậy.
+Only default to `0` if the business contract truly guarantees: **newly created rows always start at progress 0**, and write flows ensure that value is stored or reliably reconstructed.
 
-Nếu trạng thái “chưa tính” phải được tách khỏi “đã tính bằng 0”, thì mặc định `0` làm mất thông tin quan trọng. Thay vào đó:
+If "not computed yet" must remain separate from "computed as 0", defaulting to `0` destroys vital information. Instead:
 
-- Giữ `Integer completedLessons` nullable, hoặc
-- Dùng trường trạng thái riêng như `progress_calculation_status = 'PENDING' | 'READY' | 'FAILED'`, và
-- Chỉ coi `completedLessons` là hợp lệ khi trạng thái đã `READY`.
+- Keep `Integer completedLessons` nullable, or
+- Use a dedicated status field such as `progress_calculation_status = 'PENDING' | 'READY' | 'FAILED'`, and
+- Treat `completedLessons` as valid only once the status is `READY`.
 
-Ví dụ thêm cột trạng thái:
+Example adding a status column:
 
 ```sql
 ALTER TABLE learning.course_progress_by_student
 ADD progress_calculation_status text;
 ```
 
-Khi các hàng cũ chưa có cột đó, `progress_calculation_status` cũng có thể là `NULL`. Do đó cần thiết kế **cách diễn giải dữ liệu cũ và backfill**, không mặc định đổi schema là tất cả hàng ngay lập tức có trạng thái `PENDING`.
+For existing rows lacking that column, `progress_calculation_status` will also be `NULL`. Design **how legacy rows are interpreted and backfilled** rather than assuming a schema change immediately sets every row to `PENDING`.
 
-## 5. NULL khi đọc qua Java Driver
+## 5. NULL When Reading via the Java Driver
 
-Java Driver có các API khác nhau cho primitive và object.
+The Java Driver provides separate APIs for primitives and objects.
 
-Ví dụ đọc trực tiếp bằng `CqlSession`:
+Direct read example with `CqlSession`:
 
 ```java
 import java.util.Optional;
@@ -450,7 +450,7 @@ public class ProgressLookup {
         )).one();
 
         if (row == null) {
-            return Optional.empty();  // Không tìm thấy row.
+            return Optional.empty();  // Row not found.
         }
 
         Integer count = row.get("completed_lessons", Integer.class);
@@ -459,17 +459,17 @@ public class ProgressLookup {
 }
 ```
 
-Trong ví dụ này, `Optional.empty()` có thể xuất hiện trong **hai trường hợp**: không có hàng và có hàng nhưng `completed_lessons` là NULL. Nếu API cần phân biệt, **không nên chỉ trả về `Optional<Integer>`**; trả về kết quả chứa cờ `rowExists` hoặc một kiểu kết quả có trạng thái rõ ràng.
+Here, `Optional.empty()` happens in **two distinct cases**: no row exists, or the row exists with `completed_lessons` equal to NULL. If an API must tell them apart, **do not return just `Optional<Integer>`**; return a result carrying a `rowExists` flag or an explicit status type.
 
-### 5.1. Primitive getter có thể che mất NULL
+### 5.1. Primitive Getters Can Mask NULL
 
-Trong Java Driver 4.x, các getter primitive có hành vi cụ thể:
+In Java Driver 4.x, primitive getters have specific behavior:
 
-- `row.getInt("completed_lessons")` trả về `0` khi CQL value là NULL.
-- `row.getBoolean("certified")` trả về `false` khi CQL value là NULL.
-- `row.getDouble("score_percent")` trả về `0.0` khi CQL value là NULL.
+- `row.getInt("completed_lessons")` returns `0` when the CQL value is NULL.
+- `row.getBoolean("certified")` returns `false` when the CQL value is NULL.
+- `row.getDouble("score_percent")` returns `0.0` when the CQL value is NULL.
 
-Vì vậy phải kiểm tra `row.isNull("...")` trước khi gọi getter primitive nếu cần phân biệt:
+Always check `row.isNull("...")` before calling a primitive getter if you need to tell them apart:
 
 ```java
 Integer count = row.isNull("completed_lessons")
@@ -481,11 +481,11 @@ Boolean certified = row.isNull("certified")
         : row.getBoolean("certified");
 ```
 
-Hoặc sử dụng getter object như `row.get("completed_lessons", Integer.class)` và `row.get("certified", Boolean.class)`. Đó là lý do wrapper Java phù hợp với dữ liệu có thể chưa được ghi.
+Or use object getters such as `row.get("completed_lessons", Integer.class)` and `row.get("certified", Boolean.class)`. That is why Java wrappers fit data that may be unwritten.
 
-### 5.2. Cột không được SELECT khác cột SELECT trả về NULL
+### 5.2. Unselected Columns Differ from Selected Columns Returning NULL
 
-Một truy vấn projection có thể chỉ chọn vài cột:
+A projection query may select only a few columns:
 
 ```sql
 SELECT tenant_id, student_id, course_id, completed_lessons
@@ -493,24 +493,24 @@ FROM learning.course_progress_by_student
 WHERE tenant_id = ? AND student_id = ?;
 ```
 
-Kết quả **không bao gồm** `teacher_note` hoặc `certified` trong metadata của `Row`. Điều đó khác với việc hai cột được SELECT nhưng có giá trị NULL.
+The `Row` metadata **does not contain** `teacher_note` or `certified`. That differs from selecting both columns and finding NULL values.
 
-- Với cột **không được SELECT**, đọc bằng tên qua driver có thể gây lỗi “không có cột trong kết quả”.
-- Với cột **đã được SELECT nhưng NULL**, `row.isNull(name)` có thể trả về true.
+- For an **unselected** column, reading it by name through the driver fails with a missing-column error.
+- For a **selected column that is NULL**, `row.isNull(name)` returns true.
 
-Khi Spring Data mapping một kết quả chỉ chứa một số cột vào entity đầy đủ, các thuộc tính không có trong result có thể giữ giá trị mặc định Java hoặc không được nạp theo cơ chế mapping. **Không xem một entity partial như bản snapshot đầy đủ có thể lưu ngược an toàn**.
+When Spring Data maps a partial-column result into a full entity, properties absent from the result keep Java defaults or stay unpopulated per mapping mechanics. **Never treat a partial entity as a complete snapshot safe to save back.**
 
-Để đọc ít cột nhằm giảm payload, hãy dùng DTO/projection chỉ chứa các trường thực sự cần. Để cập nhật, dùng statement chỉ cập nhật cột được yêu cầu; tránh lấy entity thiếu cột rồi `save()` toàn bộ.
+To trim network payloads, use a DTO/projection containing only the needed fields. To update, issue a statement updating only the target columns; avoid loading a partial entity and calling `save()` on the whole object.
 
-## 6. Spring Data Cassandra mapping null theo nguyên tắc nào?
+## 6. How Does Spring Data Cassandra Map Nulls?
 
-Spring Data Cassandra sử dụng `MappingCassandraConverter` để ánh xạ CQL Row và các giá trị sang Java object. Nó dựa vào metadata như `@Table`, `@PrimaryKey`, `@Column` và cơ chế khởi tạo/điền thuộc tính.
+Spring Data Cassandra uses `MappingCassandraConverter` to map CQL `Row` values to Java objects using metadata like `@Table`, `@PrimaryKey`, `@Column`, and instantiation/population hooks.
 
-### 6.1. Constructor, field và null
+### 6.1. Constructors, Fields, and Null
 
-Spring Data có thể tạo entity qua no-args constructor, persistence constructor hoặc factory phù hợp, rồi điền giá trị của các persistent properties. Với persistence constructor, một giá trị database NULL có thể đi vào tham số `Integer` dưới dạng `null`; nhưng không thể truyền null hợp lệ vào tham số `int`.
+Spring Data can instantiate an entity via a no-arg constructor, persistence constructor, or factory, then populate persistent properties. With a persistence constructor, a database NULL maps to `null` for an `Integer` parameter, whereas null cannot validly be passed to an `int` parameter.
 
-Ví dụ constructor có kiểm tra miền giá trị:
+Example constructor with range validation:
 
 ```java
 public CourseProgress(
@@ -526,54 +526,54 @@ public CourseProgress(
 }
 ```
 
-Đoạn này cho phép chưa có số liệu nhưng từ chối số âm. Nếu có nhiều constructor, cần tuân thủ quy tắc constructor selection của Spring Data và dùng `@PersistenceCreator` khi cần. Không thêm constructor overload một cách tùy tiện khiến mapping trở nên mơ hồ.
+This allows a missing count while rejecting negative values. When multiple constructors exist, follow Spring Data's constructor selection rules and add `@PersistenceCreator` where needed. Avoid adding arbitrary overloaded constructors that create mapping ambiguity.
 
-Nếu entity được định nghĩa bằng **Java record** có primitive components, record cũng chịu giới hạn primitive: không thể biểu diễn một component `int` bằng null. Dùng wrapper hoặc domain type khi dữ liệu có thể thiếu.
+If an entity is defined as a **Java record** with primitive components, records suffer the same primitive limit: an `int` component cannot hold null. Use wrapper or domain types when data can be absent.
 
-### 6.2. `@Column` không tạo ràng buộc NOT NULL
+### 6.2. `@Column` Does Not Create a NOT NULL Constraint
 
-Ví dụ:
+Example:
 
 ```java
 @Column("completed_lessons")
 private Integer completedLessons;
 ```
 
-`@Column` xác định ánh xạ tên cột; nó không tự buộc Cassandra lưu giá trị khác NULL. Spring Data có thể có các cơ chế validation bổ sung nếu ứng dụng cấu hình, nhưng không được giả định rằng annotation Java `@NotNull` tự biến thành constraint CQL trên cluster.
+`@Column` declares column name mapping; it does not force Cassandra to store non-NULL values. Even if an application configures validation frameworks, never assume a Java `@NotNull` annotation turns into a cluster-level CQL constraint.
 
-Nếu dữ liệu bắt buộc sau một bước nghiệp vụ nhất định, hãy kiểm tra ở **service/command DTO**, thiết kế quy trình ghi nhất quán và có integration test. Dữ liệu lịch sử, TTL hoặc thay đổi schema vẫn có thể khiến khi đọc lại có giá trị thiếu.
+When a field becomes mandatory after a certain business step, validate at the **service/command DTO**, keep write flows consistent, and cover it with integration tests. Historical rows, TTLs, or schema changes can still yield missing values on read.
 
-### 6.3. `@Transient` và `@ReadOnlyProperty` là quyết định mapping, không phải giá trị null
+### 6.3. `@Transient` and `@ReadOnlyProperty` Are Mapping Decisions, Not Null Values
 
-- `@Transient` loại thuộc tính khỏi persistence mapping. Giá trị field này có thể null theo Java, nhưng không có cột tương ứng do Spring Data tự quản lý.
-- `@ReadOnlyProperty` cho phép property được đọc từ store nhưng không được đưa vào các câu entity-bound INSERT/UPDATE. Nó hữu ích với cột chỉ hiển thị hay do luồng khác quản lý.
-- `@Column` chỉ khai báo tên cột và thông tin mapping; không làm biến mất giới hạn của primitive.
+- `@Transient` removes a property from persistent mapping. Its Java field may be null, and there is no Spring Data–managed column behind it.
+- `@ReadOnlyProperty` allows reading a property from the store while omitting it from entity-bound INSERT/UPDATE statements. Useful for display-only columns or columns managed by another workflow.
+- `@Column` only specifies column names and mapping metadata; it does not remove primitive limits.
 
-Không dùng `@Transient` như một cách “xử lý null” cho trường mà nghiệp vụ thật sự cần lưu.
+Do not use `@Transient` as a workaround to "handle nulls" on fields the business actually needs to persist.
 
-### 6.4. Đừng nhầm nhiều mapper khác nhau
+### 6.4. Do Not Confuse Different Mappers
 
-Spring Data Cassandra có **entity mapping converter** và cả một số `RowMapper` tiện ích cho CQL. Ví dụ `BeanPropertyRowMapper` có cấu hình liên quan default primitive khi gặp NULL; hành vi của một mapper cụ thể không phải hợp đồng chung cho mọi cách truy cập dữ liệu.
+Spring Data Cassandra provides its **entity mapping converter** as well as helper `RowMapper` utilities for CQL. For instance, `BeanPropertyRowMapper` has its own settings regarding primitive defaults on NULL; behavior in one mapper is not a universal contract across every access method.
 
-Vì thế, nếu test cho thấy giá trị null làm ném lỗi hoặc bị biến thành `0`, hãy xác định **đường mapping cụ thể** (repository entity converter, `CassandraTemplate`, `CqlSession` trực tiếp hay custom RowMapper). Không kết luận mọi phương thức Spring Data đều hoạt động giống nhau.
+Therefore, if tests show nulls throwing exceptions or turning into `0`, identify the **exact mapping path** (repository entity converter, `CassandraTemplate`, direct `CqlSession`, or custom `RowMapper`). Do not assume every Spring Data API behaves identically.
 
-## 7. Cập nhật một phần và bẫy của `save()`
+## 7. Partial Updates and the `save()` Trap
 
-Cassandra có ngữ nghĩa **upsert** đối với INSERT/UPDATE thông thường. Khi ứng dụng muốn sửa đúng một trường, câu hỏi quan trọng không phải chỉ là “entity đang có những giá trị gì”, mà là:
+Cassandra uses **upsert** semantics for normal INSERT/UPDATE operations. When updating a single field, the key question is not merely "what values are on this entity?", but rather:
 
-> **Statement nào thật sự được gửi tới Cassandra, cột nào có giá trị, cột nào là NULL, và cột nào được UNSET?**
+> **Which exact statement is sent to Cassandra, which columns receive values, which receive NULL, and which are UNSET?**
 
-### 7.1. Ví dụ gây mất dữ liệu
+### 7.1. Data-Loss Example
 
-Giả sử hàng ban đầu:
+Suppose the initial row is:
 
 ```text
 completed_lessons = 12
 certified          = true
-teacher_note       = "Đã phê duyệt"
+teacher_note       = "Approved"
 ```
 
-Client gửi request chỉ muốn đổi số bài hoàn thành thành 13:
+A client sends a request intending to update only the completed lesson count to 13:
 
 ```json
 {
@@ -581,13 +581,13 @@ Client gửi request chỉ muốn đổi số bài hoàn thành thành 13:
 }
 ```
 
-Nếu code tạo một entity mới chỉ có key và `completedLessons = 13`, để `certified` và `teacherNote` bằng null rồi gọi `repository.save(entity)`, kết quả phụ thuộc vào **câu CQL thực tế do Spring Data tạo, phiên bản và chính sách ghi null**. Một phép ghi đưa NULL vào cột không chủ định có thể **xóa dữ liệu cũ** và tạo tombstone.
+If code constructs a fresh entity with only the key and `completedLessons = 13`, leaving `certified` and `teacherNote` null, and calls `repository.save(entity)`, the result depends on the **actual CQL generated by Spring Data, its version, and null-write policies**. A write sending unintended NULLs can **wipe existing data** and create tombstones.
 
-Không giả định tất cả phương thức `save` là “merge mọi field không null” theo một quy tắc cố định xuyên phiên bản. Hãy kiểm tra behavior API và statement thực tế. Tránh sử dụng entity partial để đại diện cho lệnh PATCH nếu không kiểm soát được điều gì sẽ được ghi.
+Never assume every `save` method performs a "merge all non-null fields" uniformly across versions. Check the actual API behavior and generated statements. Avoid using partial entities to represent PATCH requests unless you control exactly what gets written.
 
-### 7.2. Cách rõ ràng: chỉ sửa đúng cột được yêu cầu
+### 7.2. The Clear Approach: Update Only Requested Columns
 
-Nếu chỉ thay số bài học hoàn thành, CQL có thể là:
+To update only the completed lesson count, CQL can be:
 
 ```sql
 UPDATE learning.course_progress_by_student
@@ -595,22 +595,22 @@ SET completed_lessons = ?
 WHERE tenant_id = ? AND student_id = ? AND course_id = ?;
 ```
 
-Lệnh không đề cập `certified` hoặc `teacher_note`, nên không tác động đến các cột đó. Spring Data Cassandra có thể dùng API update linh hoạt qua `CassandraTemplate`, hoặc Java Driver trực tiếp như ví dụ trước. Lựa chọn nào cũng phải đảm bảo CQL có đầy đủ primary key và chỉ chứa mutation mong muốn.
+The statement never mentions `certified` or `teacher_note`, leaving those columns untouched. Spring Data Cassandra offers flexible update APIs via `CassandraTemplate`, or you can use the Java Driver directly as shown earlier. Either way, ensure CQL specifies the full primary key and only the intended mutations.
 
-Lưu ý: Cassandra `UPDATE` thông thường có thể **tạo row mới** nếu khóa chưa tồn tại, vì nó có ngữ nghĩa upsert. Nếu nghiệp vụ phải từ chối khi chưa có progress, cần kiểm tra/thiết kế cơ chế điều kiện thích hợp, cân nhắc chi phí và consistency; một lần đọc trước rồi UPDATE không mặc nhiên bảo đảm atomicity khi có ghi đồng thời.
+Note: a standard Cassandra `UPDATE` **creates a new row** if the key does not exist yet, due to upsert semantics. If business rules must reject updates when no progress record exists, design an appropriate conditional check while weighing cost and consistency; a read-before-UPDATE does not guarantee atomicity under concurrent writes.
 
-### 7.3. Ba trạng thái của PATCH API
+### 7.3. Three States of a PATCH API
 
-Một yêu cầu cập nhật từng phần cần định nghĩa rõ:
+A partial update request must clearly define three states:
 
-| Trạng thái request | Ý nghĩa | Hành động CQL |
+| Request State | Meaning | CQL Action |
 | --- | --- | --- |
-| Không có field `teacherNote` | Không thay đổi ghi chú | Không đưa cột vào statement hoặc UNSET |
-| Có `"teacherNote": null` | Người dùng muốn xóa ghi chú | Ghi CQL NULL hoặc DELETE column |
-| Có `"teacherNote": "Đã xem"` | Cập nhật ghi chú | Ghi chuỗi cụ thể |
-| Có `"teacherNote": ""` | Cập nhật thành chuỗi rỗng | Ghi chuỗi rỗng nếu hợp đồng cho phép |
+| `teacherNote` field omitted | Keep note unchanged | Omit column from statement or mark UNSET |
+| `"teacherNote": null` present | User wants to clear note | Write CQL NULL or `DELETE` column |
+| `"teacherNote": "Reviewed"` present | Update note | Write the given string |
+| `"teacherNote": ""` present | Update to empty string | Write empty string if contract permits |
 
-Một DTO kiểu:
+A DTO such as:
 
 ```java
 public record ProgressPatch(
@@ -619,32 +619,32 @@ public record ProgressPatch(
 ) {}
 ```
 
-**Không phân biệt được** request không có `teacherNote` với request có `"teacherNote": null` nếu JSON binder map cả hai thành Java null. Do đó dùng một cơ chế biểu diễn **presence** độc lập (ví dụ `JsonNode`, tri-state wrapper, nullable-aware binding) nếu API cần cả ba hành vi.
+**cannot distinguish** an omitted `teacherNote` from `"teacherNote": null` if a JSON binder maps both to Java null. Use an explicit **presence** representation (such as `JsonNode`, a tri-state wrapper, or presence-aware binding) when the API needs all three behaviors.
 
-Ví dụ kiểm tra presence ở tầng HTTP với Jackson:
+Example checking presence at the HTTP layer with Jackson:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
 
 public void inspectPatch(JsonNode payload) {
     if (!payload.has("teacherNote")) {
-        // Không thay đổi cột teacher_note.
+        // Leave teacher_note column unchanged.
     } else if (payload.get("teacherNote").isNull()) {
-        // Xóa teacher_note: CQL NULL/DELETE.
+        // Clear teacher_note: CQL NULL/DELETE.
     } else if (payload.get("teacherNote").isTextual()) {
         String newNote = payload.get("teacherNote").asText();
-        // Ghi giá trị newNote, kể cả chuỗi rỗng nếu được cho phép.
+        // Write newNote value, including empty string if allowed.
     } else {
         throw new IllegalArgumentException("teacherNote must be string or null");
     }
 }
 ```
 
-Đoạn trên mô tả ý nghĩa request; trong ứng dụng thực cần ràng buộc authorization, độ dài chuỗi, validation và chuyển request thành statement đúng primary key.
+This snippet illustrates request semantics; production code also needs authorization, string length bounds, validation, and translating into statements with the full primary key.
 
-### 7.4. Null không tự biểu đạt quy tắc nghiệp vụ
+### 7.4. Null Alone Does Not Express Business Rules
 
-Trong API, có thể cần thêm trạng thái:
+In APIs, you may need an explicit status field:
 
 ```json
 {
@@ -653,7 +653,7 @@ Trong API, có thể cần thêm trạng thái:
 }
 ```
 
-Đây là một hợp đồng khác với:
+This is a different contract from:
 
 ```json
 {
@@ -662,57 +662,57 @@ Trong API, có thể cần thêm trạng thái:
 }
 ```
 
-Đừng để frontend tự suy “null chắc là zero” nếu sản phẩm cần phân biệt chưa tính, lỗi tính toán và số liệu thật.
+Never let the frontend infer "null probably means zero" if the product must distinguish uncomputed, calculation failed, and real values.
 
-## 8. Null, TTL, tombstone và tính nhất quán
+## 8. Null, TTL, Tombstones, and Consistency
 
-### 8.1. TTL làm giá trị biến mất theo thời gian
+### 8.1. TTL Makes Values Disappear Over Time
 
-Cassandra hỗ trợ TTL cho dữ liệu phù hợp. Ví dụ:
+Cassandra supports TTL for expiring data. Example:
 
 ```sql
 UPDATE learning.course_progress_by_student
 USING TTL 3600
-SET teacher_note = 'Ghi chú tạm thời'
+SET teacher_note = 'Temporary note'
 WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND student_id = 22222222-2222-2222-2222-222222222222
   AND course_id = 33333333-3333-3333-3333-333333333333;
 ```
 
-Sau khi hết hạn, cột `teacher_note` không còn giá trị sống và ứng dụng có thể đọc lại `null`. Đó không đồng nghĩa với việc client vừa gửi request xóa ghi chú. TTL và xóa dữ liệu đều tạo tombstone theo cơ chế Cassandra.
+Once expired, `teacher_note` has no live value and the application reads `null`. That does not mean a client just submitted a note-deletion request. Both TTL expirations and explicit deletes produce tombstones in Cassandra.
 
-Vì vậy, nếu một API cần lý do trường bị thiếu, hãy ghi **trạng thái/vòng đời** theo một mô hình phù hợp. Đừng cố suy ra lý do từ `null` ở entity.
+If an API needs to know *why* a field is absent, record **status/lifecycle metadata** in an appropriate model rather than guessing from entity `null`s.
 
-### 8.2. Tombstone không phải lỗi, nhưng số lượng lớn là cảnh báo
+### 8.2. Tombstones Are Normal, Yet High Counts Are a Warning
 
-Tombstone phục vụ cơ chế xóa dữ liệu trong cluster phân tán. Tuy nhiên, việc ghi nhiều NULL không cần thiết, TTL quá ngắn hoặc xóa dữ liệu số lượng lớn có thể tạo áp lực cho truy vấn đọc và compaction.
+Tombstones implement deletes across a distributed cluster. Still, writing unnecessary NULLs, overly short TTLs, or bulk deletes strains reads and compaction.
 
-Các dấu hiệu cần quan sát:
+Signals to monitor:
 
-- Read latency tăng trên những partition có nhiều giá trị bị xóa/hết hạn.
-- Tombstone warnings hoặc failure threshold theo cấu hình Cassandra.
-- Partition tăng không kiểm soát và page size quá lớn.
-- Mutation thừa do repository hoặc batch writer ghi NULL cho các cột không cần thay.
+- Rising read latency on partitions with many deleted/expired cells.
+- Tombstone warnings or failure threshold alerts per Cassandra configuration.
+- Unbounded partition growth and oversized pages.
+- Redundant mutations from repositories or batch writers emitting NULLs for unchanged columns.
 
-Giải pháp tùy nguyên nhân: dùng UNSET/partial statement, xem lại TTL, bucket cho partition lớn, hoặc thiết kế lại đường đọc. Không tăng `tombstone_warn_threshold` để che giấu một mô hình ghi không phù hợp.
+Remedies depend on root cause: use UNSET/partial statements, adjust TTLs, bucket large partitions, or redesign the read path. Never raise `tombstone_warn_threshold` to mask a flawed write pattern.
 
-### 8.3. Consistency không làm NULL thành zero hay ngược lại
+### 8.3. Consistency Does Not Turn NULL into Zero or Vice Versa
 
-Mức như `LOCAL_ONE` và `LOCAL_QUORUM` liên quan số replica tham gia đọc/ghi và mức nhất quán theo thiết kế cluster. Trong một số khoảng thời gian, các replica có thể chưa nhìn thấy cùng phiên bản dữ liệu, khiến ứng dụng đọc được kết quả khác nhau tùy consistency và thời điểm.
+Levels like `LOCAL_ONE` and `LOCAL_QUORUM` govern how many replicas participate in reads/writes and consistency guarantees across the cluster. During transient windows, replicas may not observe the exact same version yet, causing reads to vary by consistency and timing.
 
-Nhưng dù đọc từ replica nào, **CQL NULL không mang ý nghĩa “bằng 0”**. Mapping Java có thể làm hai giá trị trông giống nhau nếu sử dụng primitive getter hoặc primitive field. Hãy xử lý đúng ranh giới dữ liệu trước khi quy lỗi cho consistency.
+Regardless of which replica responds, **CQL NULL never means "equal to 0"**. Java mapping can make the two look identical if you use primitive getters or primitive fields. Fix data boundaries first before blaming consistency.
 
-### 8.4. Không có transaction quan hệ cho nhiều projection
+### 8.4. No Relational Transactions Across Multiple Projections
 
-Giả sử tiến độ của một học viên được lưu ở cả `course_progress_by_student` và bảng `students_by_course` để phục vụ truy vấn khác. Một phép cập nhật có thể thành công ở bảng thứ nhất, thất bại ở bảng thứ hai. Ghi cả hai bằng Spring Data repository không tự tạo transaction ACID đa bảng giống JPA.
+Suppose student progress lives in both `course_progress_by_student` and a `students_by_course` table to serve another query. An update can succeed on the first table and fail on the second. Writing both through Spring Data repositories does not create a JPA-style multi-table ACID transaction.
 
-Nếu thuộc tính thiếu vì projection chưa đồng bộ, service phải có hợp đồng eventual consistency, retry và đối soát. Không thể dùng `Integer` wrapper để khắc phục logic đồng bộ còn thiếu; wrapper chỉ giúp **biểu diễn đúng** giá trị đọc được.
+If a property is missing because projections are out of sync, the service needs an eventual consistency contract, retries, and reconciliation. An `Integer` wrapper cannot fix missing synchronization logic; wrappers only **represent** what was read accurately.
 
-## 9. Dữ liệu cũ và thay đổi schema
+## 9. Legacy Data and Schema Evolution
 
-Vấn đề thiếu giá trị xuất hiện nhiều khi thêm cột vào một bảng đã tồn tại.
+Missing-value bugs commonly surface when adding columns to an existing table.
 
-Giả sử lúc đầu chỉ lưu:
+Suppose the table initially stored only:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.progress_legacy (
@@ -724,64 +724,64 @@ CREATE TABLE IF NOT EXISTS learning.progress_legacy (
 );
 ```
 
-Sau vài tháng, thêm `certified`:
+Months later, `certified` is added:
 
 ```sql
 ALTER TABLE learning.progress_legacy
 ADD certified boolean;
 ```
 
-Lệnh `ALTER TABLE` **không tự backfill false** cho tất cả hàng cũ. Khi đọc dữ liệu lịch sử, `certified` có thể là NULL.
+`ALTER TABLE` **does not backfill `false`** onto historical rows. Reading older data returns `NULL` for `certified`.
 
-Một lộ trình nâng cấp hợp lý:
+A sensible upgrade path:
 
-1. **Thêm cột** trước khi code mới bắt đầu đọc hoặc ghi nó.
-2. **Đổi entity** sang `Boolean certified` để chấp nhận dữ liệu cũ chưa có.
-3. **Xác định ý nghĩa của dữ liệu cũ**: “chưa có quyết định” hay “mặc định không đạt”?
-4. **Backfill có kiểm soát** nếu nghiệp vụ thực sự cần giá trị; tránh cập nhật toàn bộ partition cùng lúc gây tải cao.
-5. **Kiểm thử cả hàng cũ và mới**, rồi mới áp dụng ràng buộc ở service/API nếu cần.
-6. Nếu tương lai muốn dùng `boolean`, chỉ cân nhắc khi có bảo đảm chắc chắn về mọi đường đọc và cách xử lý hàng mới chưa đầy đủ. Với môi trường phân tán có dữ liệu thiếu theo thời gian, giữ `Boolean` thường an toàn hơn.
+1. **Add the column** before new code starts reading or writing it.
+2. **Change the entity** to `Boolean certified` to accept unpopulated legacy rows.
+3. **Define what legacy missing data means**: "not decided yet" or "default not passed"?
+4. **Controlled backfill** if business logic truly needs values; avoid hammering all partitions at once.
+5. **Test both old and new rows** before enforcing constraints in services/APIs.
+6. If considering `boolean` in the future, only do so with airtight guarantees across every read path and incomplete-row case. In distributed systems where missing values occur over time, keeping `Boolean` is usually safer.
 
-**Không backfill `false` chỉ để tránh `NullPointerException`** khi `false` có nghĩa “đã kiểm tra và không đạt”. Đó là làm biến dạng dữ liệu nghiệp vụ.
+**Never backfill `false` just to dodge a `NullPointerException`** when `false` means "evaluated and failed." That corrupts business data.
 
-## 10. Mapping trong kết quả phân trang và projection
+## 10. Mapping in Paginated Results and Projections
 
-Cassandra thường trả dữ liệu theo page để tránh tải một partition quá lớn. Paging state giúp tiếp tục **cùng CQL và các bind parameters**; nó không thay đổi cách Java biểu diễn các giá trị NULL.
+Cassandra commonly returns results in pages to avoid loading an entire large partition. Paging state resumes the **exact same CQL and bound parameters**; it does not alter how Java represents NULLs.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-- Trang đầu và trang sau có cả hàng được tạo trước/sau khi thêm cột.
-- Entity/projection ở trang sau không mất thông tin vì chọn thiếu cột.
-- Code không dùng `getInt` rồi nhầm NULL thành `0`.
-- API không tự lấy `Optional.empty()` từ một thuộc tính làm tín hiệu “không còn dữ liệu để lấy trang sau”.
-- Token paging được dùng với đúng câu CQL và cùng ngữ cảnh request, không gắn cho một truy vấn khác.
+- First page and later pages mixing rows written before and after a column was added.
+- Entities/projections on later pages do not lose fields due to omitted columns.
+- Code never calls `getInt` and mistakes NULL for `0`.
+- APIs do not treat `Optional.empty()` from a single property as "no more pages left."
+- Paging tokens are used strictly with the same CQL and request context, never transferred to another query.
 
-Nếu chỉ cần `course_id` và `completed_lessons`, có thể tạo projection/DTO thay vì mapping vào một entity có các trường nullable khác. Điều đó vừa giảm payload vừa tránh vô tình lưu ngược bản ghi không đầy đủ.
+If you only need `course_id` and `completed_lessons`, build a projection/DTO instead of mapping into a full entity with other nullable fields. That cuts payload size and prevents accidentally saving back an incomplete record.
 
-Tuy nhiên, **chỉ select ít cột không tự bảo đảm một query hiệu quả**. Query vẫn phải khớp partition key, clustering constraints và giới hạn Cassandra; không dựa vào `ALLOW FILTERING` như giải pháp mặc định.
+Even so, **selecting fewer columns alone does not make a query efficient**. Queries must still align with partition keys, clustering bounds, and Cassandra limits; do not rely on `ALLOW FILTERING` as a default shortcut.
 
-## 11. Kiểm thử bắt buộc cho dữ liệu có thể thiếu
+## 11. Mandatory Testing for Potentially Missing Data
 
-Một integration test nên dùng Cassandra thật (chẳng hạn Testcontainers) và kiểm tra khác biệt giữa không có hàng, cột NULL, `0`, `false` và UNSET. Unit test chỉ mock repository không kiểm chứng được cách driver/converter xử lý CQL.
+An integration test should run against real Cassandra (e.g., Testcontainers) and verify the difference between a missing row, a NULL column, `0`, `false`, and UNSET. Unit tests mocking repositories cannot verify how drivers/converters handle CQL.
 
-| Ca kiểm thử | Chuẩn bị | Kết quả cần xác minh |
+| Test Case | Setup | Expected Outcome |
 | --- | --- | --- |
-| Không có hàng | Truy vấn primary key chưa được ghi | `findById` trả `Optional.empty()` |
-| Có hàng, chưa ghi `completed_lessons` | INSERT key + cột khác | `Integer completedLessons == null` |
-| Đã ghi số 0 | UPDATE `completed_lessons = 0` | `Integer.valueOf(0)`, không phải null |
-| Có hàng, chưa ghi `certified` | INSERT không chứa `certified` | `Boolean certified == null` |
-| Đã ghi `certified = false` | UPDATE boolean | `Boolean.FALSE`, không phải null |
-| Xóa riêng cột | `DELETE teacher_note` hoặc SET NULL | Thuộc tính về null |
-| UNSET một placeholder | Có giá trị cũ, UPDATE cột khác với placeholder UNSET | Giá trị cũ được giữ |
-| Java primitive getter trên NULL | Row có column NULL | `getInt` trả 0/`getBoolean` trả false; `isNull` là true |
-| Partial SELECT | Chỉ lấy key + count | Không tự lưu lại như full entity |
-| Cột mới trên dữ liệu cũ | ALTER TABLE ADD certified | Hàng cũ có thể null |
-| TTL hết hạn | Ghi cột có TTL trong test được kiểm soát | Cột không còn giá trị sống |
-| Phân trang nhiều hàng | Hơn một page, có null và non-null | Giữ nguyên phân biệt qua các page |
+| Missing row | Query an unwritten primary key | `findById` returns `Optional.empty()` |
+| Row exists, `completed_lessons` unwritten | INSERT key + another column | `Integer completedLessons == null` |
+| Explicit 0 written | UPDATE `completed_lessons = 0` | `Integer.valueOf(0)`, not null |
+| Row exists, `certified` unwritten | INSERT omitting `certified` | `Boolean certified == null` |
+| Explicit `certified = false` written | UPDATE boolean | `Boolean.FALSE`, not null |
+| Column-level delete | `DELETE teacher_note` or SET NULL | Property becomes null |
+| UNSET a placeholder | Existing value, UPDATE another column with UNSET | Existing value preserved |
+| Java primitive getter on NULL | Row has NULL column | `getInt` returns 0 / `getBoolean` returns false; `isNull` is true |
+| Partial SELECT | Select only key + count | Never save back as a full entity |
+| New column on old rows | `ALTER TABLE ADD certified` | Old rows can read null |
+| Expired TTL | Write column with short TTL in controlled test | Column has no live value left |
+| Multi-page pagination | More than one page mixing null and non-null | Distinction preserved across pages |
 
-### 11.1. Ví dụ assertion qua repository
+### 11.1. Repository Assertion Example
 
-Đoạn sau chỉ minh họa cách kiểm tra giá trị nullable sau khi test đã tạo keyspace/table, có entity `CourseProgress` cùng constructor/accessor cần thiết:
+The following shows how to assert nullable values after the test creates the keyspace/table and defines `CourseProgress` with required constructors/accessors:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -791,7 +791,7 @@ CourseProgress progress = repository.findById(key).orElseThrow();
 assertThat(progress.getCompletedLessons()).isNull();
 assertThat(progress.getCertified()).isNull();
 
-// Sau khi UPDATE đúng hàng:
+// After updating the same row:
 // completed_lessons = 0, certified = false
 CourseProgress updated = repository.findById(key).orElseThrow();
 
@@ -799,88 +799,88 @@ assertThat(updated.getCompletedLessons()).isEqualTo(0);
 assertThat(updated.getCertified()).isFalse();
 ```
 
-Đừng viết test kiểu `assertThat(progress.getCompletedLessons() == 0)` cho trường nullable: nó có thể gây unboxing `NullPointerException` và không diễn tả được tình huống dữ liệu chưa có.
+Never write assertions like `assertThat(progress.getCompletedLessons() == 0)` for nullable fields: it risks an unboxing `NullPointerException` and fails to express the missing-data case.
 
-### 11.2. Tránh test làm lệch hành vi
+### 11.2. Avoiding Misleading Tests
 
-Test nên có:
+Tests should have:
 
-- Schema CQL được tạo rõ ràng, không phụ thuộc phiên bản entity vô tình auto-create.
-- Khóa thử nghiệm riêng và fixture có cả trường hợp “không ghi cột”, “ghi NULL”, “ghi 0/false”.
-- Truy vấn kiểm tra **cùng primary key**; không scan bảng để tìm dữ liệu test.
-- Kiểm chứng Spring Data mapping **và** Java Driver trực tiếp nếu ứng dụng sử dụng cả hai.
-- Không dùng chung cluster production hoặc dữ liệu của người khác.
-- Cleanup chỉ tác động tới dữ liệu do test sở hữu.
+- Explicitly created CQL schemas rather than relying on accidental entity auto-creation.
+- Isolated test keys and fixtures covering "column omitted", "NULL written", and "0/false written".
+- Verification queries using the **exact same primary key**; do not scan tables to locate test data.
+- Coverage of both Spring Data mapping **and** direct Java Driver queries if the application uses both.
+- Zero shared state with production clusters or other developers' data.
+- Cleanup scoped strictly to test-owned keys.
 
-Việc khởi tạo một entity mới `new CourseProgress()` rồi kiểm tra mặc định Java **không đủ** để xác minh mapper đọc cột NULL từ Cassandra.
+Simply instantiating `new CourseProgress()` in memory and inspecting Java defaults **does not verify** how the mapper reads NULL columns from Cassandra.
 
-## 12. Quy tắc thiết kế thực tế
+## 12. Practical Design Rules
 
-Trước khi chọn kiểu field Java, hãy trả lời ba câu hỏi:
+Before picking a Java field type, answer three questions:
 
-1. **Giá trị có thể thiếu hợp lệ không?** Nếu có, ưu tiên wrapper hoặc kiểu miền biểu diễn presence/trạng thái.
-2. **`0`/`false` có ý nghĩa khác “chưa biết” không?** Nếu khác, tuyệt đối không dùng primitive để biểu diễn cả hai.
-3. **Ứng dụng cần giữ, xóa hay cập nhật khi request không gửi field?** Nếu có cả ba hành vi, thiết kế tri-state PATCH và CQL tương ứng.
+1. **Can the value legitimately be absent?** If yes, prefer wrappers or domain types representing presence/status.
+2. **Does `0`/`false` mean something different from "unknown"?** If yes, never use a primitive to represent both.
+3. **Must the app preserve, clear, or update when a request omits a field?** If all three behaviors are needed, design a tri-state PATCH and matching CQL.
 
-Một bảng quyết định ngắn:
+A quick decision table:
 
-| Nhu cầu | Thiết kế gợi ý |
+| Requirement | Suggested Design |
 | --- | --- |
-| Tiến độ luôn được ghi `0` ngay lúc tạo, coi `0` là giá trị hợp lệ | Có thể dùng `int` sau khi đã kiểm chứng mọi đường đọc/ghi và data migration |
-| Tiến độ có thể “chưa tính” | `Integer` + trạng thái tính toán nếu cần |
-| Chứng nhận có ba trạng thái pending/pass/fail | `Boolean` nullable hoặc enum trạng thái rõ ràng |
-| Ghi chú có thể trống | `String`, làm rõ null khác chuỗi rỗng |
-| PATCH không chứa field thì giữ nguyên | CQL chỉ cập nhật cột được chỉ định hoặc UNSET bind variable |
-| PATCH gửi field null thì xóa | CQL NULL/DELETE với chính sách cho phép |
-| Dữ liệu có TTL | Mapping nullable và logic vòng đời theo yêu cầu |
-| Đọc từ projection có thiếu cột | DTO/projection riêng; không save như full entity |
-| Dữ liệu nullable nhưng API muốn trả default | Chỉ quyết định default ở DTO/service, không âm thầm thay đổi giá trị lưu |
-| Cần truy vấn các bản ghi pending theo trạng thái | Trường trạng thái và bảng theo truy vấn; tránh lọc NULL trên toàn cluster |
+| Progress is always written as `0` on creation and `0` is valid | `int` may be used after verifying all read/write paths and migrations |
+| Progress can be "not calculated yet" | `Integer` + calculation status if needed |
+| Certification has pending/pass/fail states | Nullable `Boolean` or explicit status enum |
+| Note can be blank | `String`, clarifying null vs. empty string |
+| PATCH omitting a field keeps it | CQL updating only specified columns or UNSET bind variables |
+| PATCH sending null clears the field | CQL NULL/DELETE under an explicit policy |
+| Data uses TTL | Nullable mapping and lifecycle logic per requirements |
+| Reading from a partial projection | Dedicated DTO/projection; never save as a full entity |
+| Nullable data where API wants a default | Apply default at DTO/service layer without silently altering stored data |
+| Need to query pending records by status | Explicit status field and query-aligned table; avoid cluster-wide NULL filtering |
 
-## 13. Bài tập tự thực hành
+## 13. Self-Guided Practice Exercise
 
-Hãy giả sử bảng `course_progress_by_student` có ba hàng:
+Suppose `course_progress_by_student` contains three rows:
 
 | course_id | completed_lessons | certified | teacher_note |
 | --- | --- | --- | --- |
-| C1 | NULL (chưa tính) | NULL (chưa quyết định) | NULL |
-| C2 | 0 | false | Chuỗi rỗng |
-| C3 | 12 | true | `"Đã hoàn thành"` |
+| C1 | NULL (not calculated) | NULL (undecided) | NULL |
+| C2 | 0 | false | Empty string |
+| C3 | 12 | true | `"Completed"` |
 
-Trả lời:
+Answer:
 
-1. Nếu Java entity dùng `int completedLessons` và `boolean certified`, những hàng nào có thể bị diễn giải sai? Vì sao?
-2. Nếu dùng `Integer` và `Boolean`, biểu diễn Java của C1, C2 có khác nhau không?
-3. Với `CqlSession`, tại sao `row.getInt("completed_lessons")` không đủ để phân biệt C1 và C2?
-4. Gửi PATCH `{"teacherNote": null}` cho C3 phải làm gì? Nếu không gửi field `teacherNote` thì sao?
-5. Sau khi đổi `completed_lessons` của C3 thành 13, làm sao bảo đảm `teacher_note` vẫn giữ nguyên?
-6. Nếu thêm cột `score_percent` vào bảng đang có dữ liệu, tại sao các hàng cũ không tự có `0.0`?
-7. Nếu `certified` bị xóa hoặc TTL hết hạn, kết quả `NULL` có nói được lý do bị thiếu không?
-8. Tại sao `Optional.empty()` của `findById` khác với `getCertified() == null` ở một entity tồn tại?
-9. Khi một service cập nhật hai bảng phi chuẩn hóa, việc dùng `Boolean` có giúp hai bản sao tự đồng bộ không?
-10. Muốn liệt kê tất cả khóa học chưa được chứng nhận của mọi học viên, chỉ thêm method `findByCertifiedNull()` có giải quyết được bài toán partition không?
+1. If the Java entity uses `int completedLessons` and `boolean certified`, which rows can be misinterpreted? Why?
+2. If it uses `Integer` and `Boolean`, how do the Java representations of C1 and C2 differ?
+3. With `CqlSession`, why isn't `row.getInt("completed_lessons")` sufficient to distinguish C1 and C2?
+4. When sending PATCH `{"teacherNote": null}` for C3, what must happen? What if `teacherNote` is omitted?
+5. When changing C3's `completed_lessons` to 13, how do you guarantee `teacher_note` stays intact?
+6. If `score_percent` is added to a populated table, why don't existing rows automatically get `0.0`?
+7. If `certified` was deleted or expired by TTL, can `NULL` reveal the reason it is missing?
+8. Why does `Optional.empty()` from `findById` differ from `getCertified() == null` on an existing entity?
+9. When a service updates two denormalized tables, does using `Boolean` automatically keep both copies synchronized?
+10. To list all uncertified courses across all students, does simply adding `findByCertifiedNull()` solve the partitioning problem?
 
-**Gợi ý trả lời:**
+**Answer Hints:**
 
-- C1 cần được biểu diễn bằng nullable wrappers hoặc trạng thái riêng, vì `0` và `false` ở C2 là giá trị thật.
-- Java Driver primitive getters cho giá trị mặc định khi NULL; dùng `isNull` hoặc object getter.
-- PATCH gửi null chủ động xóa; thiếu field nghĩa là giữ nguyên, sử dụng partial CQL/UNSET phù hợp.
-- `ALTER TABLE ADD` không backfill các hàng lịch sử. NULL không mang thông tin nguyên nhân bị thiếu.
-- Không tìm thấy row khác với có row nhưng thiếu một thuộc tính.
-- Nullable mapping không thay thế việc thiết kế bảng theo truy vấn, cập nhật projection hay chính sách consistency.
+- C1 requires nullable wrappers or a separate status, because `0` and `false` in C2 are real values.
+- Java Driver primitive getters return defaults on NULL; use `isNull` or object getters.
+- PATCH sending null actively clears; omitting the field preserves existing data using partial CQL/UNSET.
+- `ALTER TABLE ADD` does not backfill legacy rows. NULL carries no reason for why a value is absent.
+- Row not found differs from row found with a missing property.
+- Nullable mapping never replaces query-driven table design, projection synchronization, or consistency policies.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Dữ liệu chưa có không đồng nghĩa với số 0 hoặc `false`.** Cassandra cho phép hàng thiếu nhiều regular columns; khi đọc, các cột không có giá trị sống được biểu diễn là `NULL`. Java primitive không thể giữ `null`, vì vậy dễ làm mất sự khác biệt nghiệp vụ quan trọng.
+**Missing data does not equal zero or `false`.** Cassandra allows rows to omit regular columns; on read, columns without live values appear as `NULL`. Java primitives cannot hold `null`, easily erasing critical business distinctions.
 
-**Khi ghi, hãy phân biệt rõ `NULL` và `UNSET`.** CQL NULL/DELETE loại bỏ giá trị cũ và có thể tạo tombstone; UNSET bỏ qua cập nhật bind variable tương ứng. Tránh vô tình biến một PATCH thành thao tác xóa cột thông qua entity partial và `save()`.
+**When writing, clearly separate `NULL` and `UNSET`.** CQL NULL/DELETE removes the previous value and can create tombstones; UNSET skips updating the corresponding bind variable. Never accidentally turn a PATCH into column deletion via a partial entity and `save()`.
 
-**Spring Data Cassandra hỗ trợ entity mapping, repository và template, nhưng lựa chọn kiểu Java, hợp đồng API và chiến lược cập nhật vẫn thuộc trách nhiệm ứng dụng.** Đối với trường có thể thiếu, wrapper types, trạng thái nghiệp vụ và truy vấn CQL rõ ràng là cách bảo vệ ý nghĩa dữ liệu xuyên suốt từ Cassandra đến API.
+**Spring Data Cassandra provides entity mapping, repositories, and templates, yet Java type choices, API contracts, and update strategies remain the application's responsibility.** For potentially absent fields, wrapper types, explicit business statuses, and clear CQL queries protect data semantics end-to-end from Cassandra to your API.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html)
-- [Apache Cassandra — JSON, DEFAULT NULL và DEFAULT UNSET](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/json.html)
+- [Apache Cassandra — JSON, DEFAULT NULL and DEFAULT UNSET](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/json.html)
 - [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html)
-- [Apache Cassandra Java Driver — Prepared Statements và UNSET](https://docs.datastax.com/en/developer/java-driver/4.14/manual/core/statements/prepared/)
+- [Apache Cassandra Java Driver — Prepared Statements and UNSET](https://docs.datastax.com/en/developer/java-driver/4.14/manual/core/statements/prepared/)
 - [Apache Cassandra Java Driver — GettableByIndex](https://docs.datastax.com/en/drivers/java/latest/com/datastax/oss/driver/api/core/data/GettableByIndex.html)

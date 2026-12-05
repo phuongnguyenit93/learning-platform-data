@@ -1,18 +1,18 @@
-# Tái sử dụng fragment giữa nhiều repository
+# Reusing Fragments Across Multiple Repositories
 
-Khi nhiều repository cần cùng một nhóm hành vi, không nên sao chép các phương thức truy vấn và phần triển khai sang từng interface. Spring Data hỗ trợ ghép repository từ các thành phần nhỏ gọi là **repository fragments**. Mỗi fragment có interface riêng và implementation tương ứng; một repository có thể kết hợp fragment dùng chung với fragment chuyên biệt cho domain của nó.
+When multiple repositories need the same group of behaviors, you should not copy query methods and implementations into each interface. Spring Data supports composing repositories from small building blocks called **repository fragments**. Each fragment has its own interface and corresponding implementation; a repository can combine shared fragments with fragments specialized for its domain.
 
-Trong Spring Data Neo4j (SDN), cách tổ chức này hữu ích khi nhiều aggregate cùng cần một khả năng như tra cứu lịch sử thay đổi, tìm dữ liệu theo quy tắc chung hoặc thực thi một nhóm Cypher dùng chung. Fragment giữ phần hành vi tái sử dụng ở một nơi, trong khi repository vẫn giữ các thao tác đặc thù của từng entity.
+In Spring Data Neo4j (SDN), this organization is useful when multiple aggregates need the same capability, such as tracking change history, querying data under a common rule, or executing a shared set of Cypher statements. Fragments keep reusable behavior in one place while each repository retains operations specific to its entity.
 
-## 1. Repository composition là gì?
+## 1. What Is Repository Composition?
 
-Một repository Spring Data thường kết hợp nhiều phần:
+A Spring Data repository typically combines several parts:
 
-- Interface repository khai báo kiểu entity và ID, đồng thời kế thừa các thao tác CRUD như phương thức tìm theo ID, lưu và xóa.
-- Các repository fragment bổ sung hành vi tùy chỉnh.
-- Spring Data ghép các thành phần này thành một proxy repository mà ứng dụng inject và sử dụng.
+- The repository interface declares the entity and ID types and inherits CRUD operations such as find-by-ID, save, and delete methods.
+- Repository fragments add custom behavior.
+- Spring Data composes these components into a single repository proxy that the application injects and uses.
 
-Ví dụ, MovieRepository có thể cần tìm phim theo tiêu chí riêng, trong khi cả MovieRepository và ActorRepository đều cần ghi và đọc lịch sử thay đổi. Fragment lịch sử có thể được dùng lại ở cả hai repository.
+For example, MovieRepository might need custom movie search criteria, while both MovieRepository and ActorRepository need to record and read change history. The audit history fragment can be reused across both repositories.
 
 ```mermaid
 flowchart TD
@@ -25,15 +25,15 @@ flowchart TD
     MOVIE --> MIMPL["MovieSearchFragmentImpl"]
 ```
 
-Repository composition cho phép một fragment được ghép vào nhiều repository. Fragment không cần kế thừa Neo4jRepository và cũng không cần biết toàn bộ cấu trúc của repository chứa nó.
+Repository composition allows one fragment to be composed into multiple repositories. A fragment does not need to extend Neo4jRepository, nor does it need to know the full structure of the repositories that host it.
 
-Fragment khác với custom repository base class. Base class tùy chỉnh thường thay đổi nền tảng triển khai cho toàn bộ repository trong phạm vi cấu hình. Fragment được ghép có chọn lọc: repository nào kế thừa fragment interface thì nhận hành vi đó. Vì vậy, fragment phù hợp khi muốn chia sẻ một năng lực giữa một số repository mà không áp dụng nó cho mọi repository trong ứng dụng.
+Fragments differ from a custom repository base class. A custom base class typically alters the foundational implementation for all repositories within a configuration scope. Fragments are composed selectively: whichever repository extends a fragment interface receives that behavior. Therefore, fragments fit well when you want to share a capability across a subset of repositories without applying it to every repository in the application.
 
-## 2. Tạo fragment interface dùng chung
+## 2. Creating a Shared Fragment Interface
 
-Hãy bắt đầu bằng một hành vi có ý nghĩa giống nhau ở nhiều aggregate. Ví dụ, ứng dụng cần lưu lịch sử thay đổi cho phim và diễn viên. Mỗi lịch sử có loại aggregate, ID aggregate, hành động và thời điểm xảy ra.
+Start with a behavior that has the same meaning across multiple aggregates. For example, the application needs to store change history for movies and actors. Each history entry has an aggregate type, aggregate ID, action, and timestamp.
 
-Khai báo fragment interface:
+Declare the fragment interface:
 
 ```java
 public interface AuditTrailFragment {
@@ -49,7 +49,7 @@ public interface AuditTrailFragment {
 }
 ```
 
-DTO trả về:
+Returned DTO:
 
 ```java
 public record AuditEntry(
@@ -61,13 +61,13 @@ public record AuditEntry(
 }
 ```
 
-AuditTrailFragment mô tả khả năng dùng chung, không mô tả một loại node nghiệp vụ cụ thể. aggregateType phân biệt Movie, Actor hoặc các loại aggregate khác; aggregateId xác định đối tượng cần xem lịch sử.
+AuditTrailFragment describes a shared capability rather than a specific business node type. aggregateType distinguishes Movie, Actor, or other aggregate types; aggregateId identifies the instance whose history is queried.
 
-Trong ví dụ này, mỗi lịch sử được lưu thành node AuditEvent độc lập, chứa loại và ID aggregate. Nếu nghiệp vụ cần duyệt lịch sử bằng relationship trực tiếp từ node aggregate, có thể mở rộng mô hình bằng một fragment chuyên biệt hoặc một cơ chế liên kết phù hợp với từng loại node.
+In this example, each history record is stored as an independent AuditEvent node holding the aggregate type and ID. If business requirements call for traversing history via direct relationships from aggregate nodes, the model can be extended with a specialized fragment or a linking mechanism tailored to each node type.
 
-## 3. Cài đặt fragment một lần
+## 3. Implementing the Fragment Once
 
-Implementation của fragment sử dụng Neo4jClient để ghi và đọc các node AuditEvent. Cách này phù hợp vì kết quả đọc là DTO AuditEntry, không phải entity nghiệp vụ của repository gọi fragment.
+The fragment implementation uses Neo4jClient to write and read AuditEvent nodes. This fits well because the read result is the AuditEntry DTO rather than a business entity of the calling repository.
 
 ```java
 public class AuditTrailFragmentImpl implements AuditTrailFragment {
@@ -135,13 +135,13 @@ public class AuditTrailFragmentImpl implements AuditTrailFragment {
 }
 ```
 
-Implementation chỉ phụ thuộc vào Neo4jClient, không giữ trạng thái riêng của MovieRepository hay ActorRepository. Vì vậy cùng một fragment có thể phục vụ nhiều repository. randomUUID() tạo mã cho event; datetime() lưu thời điểm theo kiểu temporal của Neo4j.
+The implementation depends only on Neo4jClient and holds no state specific to MovieRepository or ActorRepository. As a result, the same fragment can serve multiple repositories. randomUUID() generates an event identifier; datetime() stores the timestamp using Neo4j's temporal type.
 
-Các tham số được bind riêng. Không nối aggregateType, aggregateId hoặc action vào chuỗi Cypher. aggregateType trong ví dụ là giá trị property, không phải label được chèn động vào cú pháp MATCH.
+Parameters are bound separately. Never concatenate aggregateType, aggregateId, or action into the Cypher string. aggregateType in this example is a property value, not a label dynamically interpolated into the MATCH syntax.
 
-## 4. Ghép fragment vào nhiều repository
+## 4. Composing the Fragment into Multiple Repositories
 
-Repository chỉ cần kế thừa fragment interface:
+Each repository simply extends the fragment interface:
 
 ```java
 public interface MovieRepository
@@ -155,7 +155,7 @@ public interface ActorRepository
 }
 ```
 
-Hai repository đều có các phương thức recordChange và findHistory, cùng được cung cấp bởi AuditTrailFragmentImpl. Mỗi repository vẫn có thể khai báo thêm fragment riêng cho hành vi đặc thù:
+Both repositories expose recordChange and findHistory, provided by the same AuditTrailFragmentImpl. Each repository can still declare additional fragments for specialized behavior:
 
 ```java
 public interface MovieRepository
@@ -165,7 +165,7 @@ public interface MovieRepository
 }
 ```
 
-Khi gọi qua repository, code sử dụng fragment như một phần của API repository:
+When invoked through a repository, callers use the fragment as part of the repository API:
 
 ```java
 movieRepository.recordChange("Movie", movieId, "PUBLISHED");
@@ -176,20 +176,20 @@ List<AuditEntry> history =
         movieRepository.findHistory("Movie", movieId);
 ```
 
-Không cần viết lại truy vấn audit trong từng repository. Cả hai đều gọi cùng hợp đồng fragment và implementation.
+There is no need to rewrite audit queries in each repository. Both call the same fragment contract and implementation.
 
-## 5. Quy tắc đặt tên và vị trí implementation
+## 5. Naming Rules and Implementation Placement
 
-Theo quy ước mặc định của Spring Data, implementation của fragment có tên interface cộng hậu tố Impl. Với fragment AuditTrailFragment, tên implementation là AuditTrailFragmentImpl.
+By Spring Data's default convention, a fragment implementation is named after the interface plus the Impl suffix. For the AuditTrailFragment fragment, the implementation name is AuditTrailFragmentImpl.
 
-Một số lưu ý khi tổ chức package:
+A few notes on package organization:
 
-- Đặt fragment interface ở package có thể được repository sử dụng.
-- Đặt implementation theo quy ước discovery của Spring Data, thường cùng package hoặc package con phù hợp với repository scanning.
-- Nếu cần dùng implementation được khai báo ở package khác, cấu hình bean và repository composition tường minh theo cách tổ chức của ứng dụng.
-- Hậu tố mặc định là Impl, có thể thay đổi bằng cấu hình repository implementation postfix.
+- Place the fragment interface in a package accessible to the repositories.
+- Place the implementation according to Spring Data's discovery convention, usually in the same package or a subpackage covered by repository scanning.
+- If an implementation must live in a different package, configure bean registration and repository composition explicitly according to the application's structure.
+- The default suffix is Impl and can be changed via the repository implementation postfix configuration.
 
-Ví dụ cấu trúc đơn giản:
+Example of a simple layout:
 
 ```text
 com.example.persistence
@@ -201,11 +201,11 @@ com.example.persistence
 └── MovieSearchFragmentImpl.java
 ```
 
-Đừng nhầm fragment implementation với một lớp MovieRepositoryImpl chứa tất cả custom method. Repository composition khuyến khích chia hành vi thành các phần nhỏ có hợp đồng riêng, giúp tái sử dụng và kiểm thử dễ hơn.
+Do not confuse a fragment implementation with a single MovieRepositoryImpl class holding every custom method. Repository composition encourages splitting behavior into small parts with dedicated contracts, making reuse and testing easier.
 
-## 6. Transaction cho fragment dùng chung
+## 6. Transactions for Shared Fragments
 
-Fragment có thể được gọi từ nhiều service khác nhau. Ranh giới transaction nên đặt theo nghiệp vụ ở service gọi fragment, đặc biệt khi thay đổi aggregate và ghi audit cần cùng commit hoặc rollback.
+A fragment may be called from many different services. Transaction boundaries should be placed at the business level on the service calling the fragment, especially when updating an aggregate and writing an audit record must commit or roll back together.
 
 ```java
 @Service
@@ -229,34 +229,34 @@ public class MovieService {
 }
 ```
 
-Nếu save hoặc thao tác ghi audit thất bại và exception làm transaction rollback, cả hai thay đổi Neo4j trong cùng transaction đều được hoàn tác. Một service khác có thể dùng ActorRepository và gọi cùng fragment với aggregateType là Actor.
+If save or the audit write fails and an exception triggers a transaction rollback, both Neo4j changes within the same transaction are reverted. Another service can use ActorRepository and call the same fragment with aggregateType set to Actor.
 
-Không nên giả định chỉ vì method nằm trong fragment mà mọi lời gọi tự động có cùng transaction với caller. Hãy khai báo @Transactional ở service để thể hiện unit of work. Nếu fragment method được gọi độc lập, xác định rõ transaction policy cho trường hợp đó.
+Do not assume that simply because a method resides in a fragment, every call automatically shares a transaction with its caller. Declare @Transactional on the service to define the unit of work. If a fragment method is invoked standalone, define an explicit transaction policy for that case.
 
-## 7. Fragment dùng chung và fragment chuyên biệt
+## 7. Shared Fragments vs. Specialized Fragments
 
-Không phải mọi hành vi đều nên đưa vào fragment dùng chung. Một fragment nên được chia sẻ khi:
+Not every behavior belongs in a shared fragment. A fragment should be shared when:
 
-- Nhiều repository thực sự cần cùng một hợp đồng hành vi.
-- Các phương thức có ý nghĩa nhất quán với mọi repository sử dụng.
-- Implementation có thể hoạt động mà không dựa vào trạng thái ngầm của repository cụ thể.
-- Kiểu dữ liệu đầu vào và kết quả có thể dùng chung hoặc được mô hình hóa rõ ràng.
+- Multiple repositories genuinely need the exact same behavioral contract.
+- The methods carry consistent meaning across every repository that uses them.
+- The implementation can operate without relying on implicit state of a specific repository.
+- Input and output types can be shared or cleanly modeled.
 
-Ví dụ:
+Examples:
 
-| Hành vi | Phạm vi phù hợp |
+| Behavior | Appropriate scope |
 |---|---|
-| Ghi và đọc audit event cho nhiều loại aggregate | Fragment dùng chung |
-| Tìm phim theo diễn viên và năm phát hành | Fragment riêng cho Movie |
-| Tìm diễn viên theo vai diễn | Fragment riêng cho Actor hoặc Casting |
-| Quy tắc phân trang chung cho cùng một kiểu dữ liệu | Có thể dùng fragment chung nếu hợp đồng thực sự giống nhau |
-| Quy tắc nghiệp vụ chỉ có ý nghĩa với một aggregate | Đặt ở repository/service chuyên biệt |
+| Writing and reading audit events across multiple aggregate types | Shared fragment |
+| Finding movies by actor and release year | Specialized fragment for Movie |
+| Finding actors by role | Specialized fragment for Actor or Casting |
+| Common pagination rules for the same data shape | Shared fragment possible if the contract is truly identical |
+| Business rules meaningful only to a single aggregate | Place in a dedicated repository/service |
 
-Không tạo một fragment khổng lồ chứa mọi truy vấn của hệ thống. Fragment quá rộng sẽ làm các repository phụ thuộc vào nhiều API không liên quan và khó thay đổi độc lập.
+Avoid creating a giant fragment containing every query in the system. An overly broad fragment couples repositories to unrelated APIs and makes independent evolution harder.
 
-## 8. Kết hợp nhiều fragment trong một repository
+## 8. Combining Multiple Fragments in One Repository
 
-Một repository có thể kết hợp nhiều fragment:
+A repository can combine multiple fragments:
 
 ```java
 public interface MovieSearchFragment {
@@ -272,21 +272,21 @@ public interface MovieRepository
 }
 ```
 
-Implementation MovieSearchFragmentImpl có thể dùng Neo4jTemplate hoặc Cypher-DSL để xây truy vấn động. AuditTrailFragmentImpl tiếp tục phụ trách audit. Mỗi fragment tập trung vào một nhóm trách nhiệm, còn repository ghép chúng thành API phù hợp cho domain.
+MovieSearchFragmentImpl can use Neo4jTemplate or Cypher-DSL to build dynamic queries, while AuditTrailFragmentImpl continues handling auditing. Each fragment focuses on one responsibility group, and the repository combines them into a domain-appropriate API.
 
-Khi nhiều fragment có phương thức cùng tên và cùng chữ ký, cần tránh xung đột. Hãy đặt tên method phản ánh rõ hành vi hoặc tổ chức interface để không tạo hai implementation cạnh tranh cho cùng một method. Với method trùng giữa fragment và base repository, cần kiểm tra quy tắc ưu tiên của Spring Data; không dựa vào thứ tự extends để mong có hành vi không tường minh.
+When multiple fragments declare methods with the same name and signature, conflicts must be avoided. Name methods to clearly reflect their behavior or structure interfaces so two implementations do not compete for the same method. For signature collisions between a fragment and the base repository, check Spring Data's precedence rules; do not rely on extends order for implicit behavior.
 
-## 9. Khi nào cần generic fragment?
+## 9. When Are Generic Fragments Needed?
 
-Có thể tạo fragment generic khi cùng một hành vi áp dụng cho nhiều kiểu entity và implementation có cách xác định domain type rõ ràng. Tuy nhiên, generic fragment phức tạp hơn fragment không generic vì implementation cần biết entity class, metadata hoặc cách ánh xạ kết quả tương ứng.
+You can create a generic fragment when the same behavior applies to multiple entity types and the implementation has a clear way to determine the domain type. However, generic fragments are more complex than non-generic ones because the implementation must know the entity class, metadata, or corresponding result mapping.
 
-Nếu method chỉ thao tác trên một mô hình dữ liệu chung như AuditEvent, không cần generic theo entity gốc. Ví dụ AuditTrailFragment nhận aggregateType và aggregateId, nên cùng implementation có thể làm việc cho nhiều repository mà không cần suy ra T.
+If a method operates solely on a common data model such as AuditEvent, generics over the root entity are unnecessary. For instance, AuditTrailFragment accepts aggregateType and aggregateId, so the same implementation works across repositories without inferring T.
 
-Nếu thật sự cần generic entity fragment, hãy kiểm tra khả năng lấy domain type từ repository metadata của phiên bản Spring Data đang dùng và thiết kế rõ cách fragment được khởi tạo. Tránh lưu Class<T> theo cách dùng chung singleton nếu giá trị đó thực chất khác nhau giữa từng repository. Một fragment adapter riêng cho từng domain có thể kế thừa một base implementation dùng chung khi việc binding domain type cần được thực hiện lúc khởi tạo.
+If a generic entity fragment is truly required, verify how domain type resolution from repository metadata works in your Spring Data version and design fragment instantiation carefully. Avoid storing Class<T> in a shared singleton if that value actually differs across repositories. A domain-specific fragment adapter can extend a shared base implementation when domain type binding must happen at initialization time.
 
-## 10. Kiểm thử fragment tái sử dụng
+## 10. Testing Reusable Fragments
 
-Nên kiểm tra rằng hai repository khác nhau gọi được cùng fragment implementation và dữ liệu được phân biệt theo aggregate type cùng ID.
+Verify that two distinct repositories can invoke the same fragment implementation and that data is separated by aggregate type and ID.
 
 ```java
 @DataNeo4jTest
@@ -321,52 +321,52 @@ class AuditTrailFragmentTest {
 }
 ```
 
-Ví dụ giả định test context đã cấu hình Neo4j và các repository entity Movie, Actor. Test xác minh hai repository đều có fragment method và lịch sử được phân biệt theo cặp loại aggregate/ID.
+This example assumes the test context configures Neo4j and the Movie and Actor repositories. The test verifies that both repositories expose the fragment methods and that histories are isolated by aggregate type/ID pair.
 
-Nên bổ sung kiểm thử:
+Additional tests to consider:
 
-- Gọi fragment từ nhiều repository trong cùng service transaction.
-- Một thao tác ghi audit thất bại làm rollback thay đổi aggregate khi cùng transaction.
-- Lịch sử của hai aggregate có cùng ID nhưng khác aggregateType không bị trộn.
-- Alias và mapper trả đúng thời gian, action và ID.
-- Repository có thể kết hợp fragment dùng chung với fragment riêng mà không xung đột method.
+- Calling the fragment from multiple repositories within the same service transaction.
+- An audit write failure rolling back the aggregate change when sharing a transaction.
+- Histories of two aggregates sharing the same ID but having different aggregateType values not mixing together.
+- Aliases and mappers returning accurate timestamps, actions, and IDs.
+- A repository combining shared and specialized fragments without method conflicts.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Sao chép cùng truy vấn sang từng repository | Logic bị phân tán, sửa một nơi dễ quên nơi khác | Đưa hành vi chung vào fragment |
-| Fragment chứa logic chỉ phù hợp một aggregate | Repository khác có API khó hiểu hoặc không dùng được | Tách fragment chuyên biệt |
-| Đặt sai tên implementation | Spring Data không tìm thấy fragment implementation theo quy ước | Dùng tên interface + postfix Impl hoặc cấu hình discovery rõ ràng |
-| Fragment implementation giữ trạng thái riêng của một repository | Khi tái sử dụng, dữ liệu có thể bị dùng nhầm giữa repository | Giữ implementation stateless, inject dependency qua constructor |
-| Dùng generic fragment nhưng không xác định được domain type | Mapping sai hoặc cần cấu hình phức tạp | Dùng fragment domain-independent hoặc adapter chuyên biệt |
-| Đưa mọi custom method vào một RepositoryImpl lớn | Khó tái sử dụng và bảo trì | Chia thành các fragment theo trách nhiệm |
-| Không xác định transaction ở service | Các bước nghiệp vụ có thể commit riêng | Đặt @Transactional ở unit of work |
-| Dùng cùng ID cho nhiều loại aggregate mà không phân biệt type | Truy vấn audit có thể trả lịch sử của đối tượng khác | Lọc theo cả aggregateType và aggregateId |
-| Ghép dữ liệu request trực tiếp vào Cypher | Rủi ro injection | Bind parameter cho mọi giá trị |
+| Copying the same query into each repository | Logic fragments across files; updates in one place are missed elsewhere | Extract shared behavior into a fragment |
+| Fragment contains logic suited to only one aggregate | Other repositories expose confusing or unusable APIs | Split into a specialized fragment |
+| Incorrect implementation name | Spring Data fails to find the fragment implementation by convention | Use interface name + Impl postfix or configure discovery explicitly |
+| Fragment implementation holds repository-specific state | During reuse, data can bleed across repositories | Keep implementations stateless; inject dependencies via constructor |
+| Using a generic fragment without resolving the domain type | Incorrect mapping or complex configuration | Use a domain-independent fragment or specialized adapters |
+| Putting all custom methods into one large RepositoryImpl | Hard to reuse and maintain | Split into responsibility-focused fragments |
+| Not defining transactions at the service layer | Business steps may commit separately | Place @Transactional on the unit of work |
+| Using the same ID across aggregate types without filtering by type | Audit queries may return history from another entity type | Filter by both aggregateType and aggregateId |
+| Concatenating request data directly into Cypher | Injection risk | Bind parameters for all values |
 
-## 12. Checklist thiết kế fragment dùng chung
+## 12. Shared Fragment Design Checklist
 
-1. Có ít nhất hai repository cần cùng một hành vi thực sự không?
-2. Hợp đồng fragment có ý nghĩa nhất quán ở mọi repository sử dụng không?
-3. Fragment có thể hoạt động mà không lưu trạng thái riêng theo repository không?
-4. Implementation có được đặt tên và package để Spring Data phát hiện đúng không?
-5. Truy vấn có bind parameter thay vì nối chuỗi không?
-6. Kiểu kết quả là entity, DTO hay scalar; mapping đã rõ chưa?
-7. Transaction boundary có được đặt ở service theo nghiệp vụ không?
-8. Các fragment có method trùng tên hoặc xung đột với base repository không?
-9. Integration test đã xác minh cùng fragment hoạt động qua nhiều repository chưa?
+1. Do at least two repositories genuinely need the same behavior?
+2. Does the fragment contract have consistent meaning across every repository using it?
+3. Can the fragment operate without storing repository-specific state?
+4. Is the implementation named and packaged for Spring Data to discover it properly?
+5. Do queries bind parameters instead of concatenating strings?
+6. Is the return type (entity, DTO, or scalar) and its mapping clearly defined?
+7. Are transaction boundaries placed at the service layer according to business logic?
+8. Do any fragments have colliding method names or conflicts with the base repository?
+9. Have integration tests verified the same fragment working across multiple repositories?
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Repository fragment khác gì một custom base repository class?
-2. Một fragment interface được ghép vào nhiều repository bằng cách nào?
-3. Quy ước đặt tên mặc định cho implementation của AuditTrailFragment là gì?
-4. Vì sao implementation dùng chung nên tránh lưu trạng thái riêng của repository gọi nó?
-5. Khi nào nên tạo fragment dùng chung và khi nào nên tạo fragment chuyên biệt?
-6. Vì sao ví dụ audit cần lọc theo cả aggregateType và aggregateId?
-7. Transaction boundary nên được đặt ở fragment hay service? Giải thích theo unit of work.
-8. Generic fragment cần cân nhắc điều gì khi implementation cần biết domain type?
-9. Làm thế nào kiểm thử cùng một fragment hoạt động qua MovieRepository và ActorRepository?
+1. How does a repository fragment differ from a custom base repository class?
+2. How is a single fragment interface composed into multiple repositories?
+3. What is the default naming convention for the implementation of AuditTrailFragment?
+4. Why should a shared implementation avoid storing state specific to the calling repository?
+5. When should you create a shared fragment versus a specialized fragment?
+6. Why does the audit example need to filter by both aggregateType and aggregateId?
+7. Should transaction boundaries be placed on the fragment or the service? Explain in terms of unit of work.
+8. What must be considered for a generic fragment when the implementation needs the domain type?
+9. How do you test the same fragment working through both MovieRepository and ActorRepository?
 
-Khi biết chia repository thành các fragment theo trách nhiệm, người học có thể tái sử dụng hành vi dùng chung giữa nhiều repository SDN, giữ implementation độc lập với domain cụ thể và kết hợp các năng lực chung với truy vấn chuyên biệt mà không nhân bản mã.
+By learning to split repositories into responsibility-driven fragments, learners can reuse shared behavior across multiple SDN repositories, keep implementations independent of specific domains, and combine common capabilities with specialized queries without duplicating code.

@@ -1,22 +1,22 @@
-# Chọn transaction manager với `@SpringSessionTransactionManager`
+# Selecting a Transaction Manager with `@SpringSessionTransactionManager`
 
-Spring Session JDBC cần một transaction manager để thực hiện các thao tác lưu session trong database. Ứng dụng Spring Boot có thể đồng thời dùng nhiều `PlatformTransactionManager`: một manager cho database nghiệp vụ, một manager cho database session, hoặc các manager riêng cho từng hệ thống dữ liệu. Nếu Spring Session chọn nhầm manager, thao tác đọc/ghi session có thể chạy trên sai DataSource, lỗi khi lấy connection hoặc không dùng transaction boundary mà kiến trúc mong muốn.
+Spring Session JDBC needs a transaction manager to execute session persistence operations in the database. A Spring Boot application can simultaneously use multiple `PlatformTransactionManager` beans: one manager for the business database, one manager for the session database, or separate managers for each data system. If Spring Session picks the wrong manager, session read/write operations may run against the wrong `DataSource`, fail to acquire a connection, or miss the transaction boundaries intended by the architecture.
 
-`@SpringSessionTransactionManager` là qualifier để đánh dấu bean `PlatformTransactionManager` dành cho Spring Session. Spring Boot có thể dùng qualifier này khi auto-configure Spring Session JDBC, nhờ đó ứng dụng chỉ rõ manager nào phải được repository session sử dụng. Annotation giúp chọn bean; nó không tự tạo transaction manager, không tạo DataSource và không biến hai database thành một transaction phân tán.
+`@SpringSessionTransactionManager` is a qualifier that marks the `PlatformTransactionManager` bean dedicated to Spring Session. Spring Boot can use this qualifier when auto-configuring Spring Session JDBC, allowing the application to specify which manager the session repository must use. The annotation helps select the bean; it does not create a transaction manager, does not create a `DataSource`, and does not turn two databases into a distributed transaction.
 
-Bài học này trình bày vai trò của transaction manager trong Spring Session JDBC, cách dùng annotation khi có một hoặc nhiều manager, quan hệ với `@Primary` và `@Transactional`, các ranh giới transaction cần hiểu rõ, cùng cách kiểm tra cấu hình trong ứng dụng nhiều DataSource.
+This lesson explains the role of the transaction manager in Spring Session JDBC, how to use the annotation when there is one or multiple managers, its relationship with `@Primary` and `@Transactional`, the transaction boundaries to understand clearly, and how to verify configuration in a multi-DataSource application.
 
-## 1. Vì sao Spring Session JDBC cần chọn transaction manager?
+## 1. Why Does Spring Session JDBC Need to Select a Transaction Manager?
 
-Spring Session JDBC lưu session và session attributes trong các bảng quan hệ. Repository dùng JDBC để tải session, lưu thay đổi, xóa phiên và dọn các bản ghi hết hạn. Những câu lệnh này cần chạy trên một `DataSource` cụ thể và trong transaction phù hợp.
+Spring Session JDBC stores sessions and session attributes in relational tables. The repository uses JDBC to load sessions, save changes, delete sessions, and clean up expired records. These statements must run against a specific `DataSource` and inside an appropriate transaction.
 
-Trong ứng dụng đơn giản, chỉ có một `DataSource` và một `PlatformTransactionManager`. Spring Boot thường có thể dùng manager đó cho cả các thao tác nghiệp vụ lẫn Spring Session. Khi ứng dụng mở rộng, có thể có nhiều manager:
+In a simple application, there is only one `DataSource` and one `PlatformTransactionManager`. Spring Boot can usually use that manager for both business operations and Spring Session. As the application grows, there may be several managers:
 
-- `businessTransactionManager` quản lý database đơn hàng.
-- `sessionTransactionManager` quản lý database Spring Session.
-- `auditTransactionManager` quản lý database audit hoặc báo cáo.
+- `businessTransactionManager` manages the orders database.
+- `sessionTransactionManager` manages the Spring Session database.
+- `auditTransactionManager` manages the audit or reporting database.
 
-Khi có nhiều bean cùng kiểu `PlatformTransactionManager`, Spring cần quy tắc chọn bean. `@Primary` xác định bean ưu tiên chung cho các điểm inject không chỉ rõ qualifier. Tuy nhiên, Spring Session có thể cần một manager riêng, không nhất thiết là manager `@Primary` của nghiệp vụ. `@SpringSessionTransactionManager` cung cấp dấu hiệu chuyên biệt cho auto-configuration của Spring Boot.
+When there are multiple beans of type `PlatformTransactionManager`, Spring needs a selection rule. `@Primary` designates the generally preferred bean for injection points without an explicit qualifier. However, Spring Session may need a dedicated manager rather than the `@Primary` business manager. `@SpringSessionTransactionManager` provides a dedicated marker for Spring Boot auto-configuration.
 
 ```mermaid
 flowchart TD
@@ -31,17 +31,17 @@ flowchart TD
     I --> J[Business DataSource]
 ```
 
-Chọn đúng manager giúp repository session dùng đúng tài nguyên và transaction strategy. Nó cũng làm cấu hình dễ đọc hơn: người bảo trì có thể nhìn vào bean được đánh dấu và biết transaction manager nào dành cho Spring Session.
+Selecting the right manager ensures the session repository uses the right resources and transaction strategy. It also makes configuration easier to read: maintainers can look at the annotated bean and see which transaction manager is dedicated to Spring Session.
 
-## 2. `@SpringSessionTransactionManager` là qualifier, không phải transaction manager
+## 2. `@SpringSessionTransactionManager` Is a Qualifier, Not a Transaction Manager
 
-Annotation này thuộc Spring Boot và được dùng để đánh dấu bean `PlatformTransactionManager` mà Spring Session nên sử dụng. Trong các phiên bản Spring Boot có hỗ trợ annotation, package thường dùng là:
+This annotation belongs to Spring Boot and is used to mark the `PlatformTransactionManager` bean that Spring Session should use. In Spring Boot versions that support the annotation, the typical package is:
 
 ```java
 import org.springframework.boot.autoconfigure.session.SpringSessionTransactionManager;
 ```
 
-Một ví dụ tối giản:
+A minimal example:
 
 ```java
 @Bean
@@ -51,24 +51,24 @@ PlatformTransactionManager sessionTransactionManager(DataSource dataSource) {
 }
 ```
 
-Trong ví dụ, `new JdbcTransactionManager(dataSource)` tạo transaction manager thực sự. `@SpringSessionTransactionManager` chỉ đánh dấu bean đó để Spring Boot chọn làm manager cho Spring Session JDBC.
+In this example, `new JdbcTransactionManager(dataSource)` creates the actual transaction manager. `@SpringSessionTransactionManager` only marks that bean so Spring Boot selects it as the manager for Spring Session JDBC.
 
-Annotation không làm các việc sau:
+The annotation does not do the following:
 
-- Không tạo hoặc cấu hình `DataSource`.
-- Không mở transaction ngay tại thời điểm ApplicationContext khởi động.
-- Không tự áp dụng cho mọi phương thức `@Transactional` trong ứng dụng.
-- Không thay thế `@Primary` hoặc qualifier dùng cho injection nghiệp vụ.
-- Không cung cấp distributed transaction giữa nhiều database.
-- Không bảo đảm thao tác lưu session luôn commit cùng transaction nghiệp vụ.
+- It does not create or configure a `DataSource`.
+- It does not open a transaction at `ApplicationContext` startup.
+- It does not automatically apply to all `@Transactional` methods in the application.
+- It does not replace `@Primary` or qualifiers used for business injection.
+- It does not provide distributed transactions across multiple databases.
+- It does not guarantee that saving a session always commits together with a business transaction.
 
-Hãy dùng annotation trên bean transaction manager, không đặt nó lên service method hoặc repository method. Cũng cần xác nhận phiên bản Spring Boot đang dùng có annotation này; với phiên bản cũ chưa hỗ trợ, dùng cách cấu hình thủ công phù hợp với API của phiên bản đó hoặc nâng cấp theo dependency management của dự án.
+Apply the annotation on the transaction manager bean, not on a service method or repository method. Also confirm that the Spring Boot version in use includes this annotation; on older unsupported versions, use manual configuration matching that version's API or upgrade according to your project's dependency management.
 
-## 3. Trường hợp chỉ có một transaction manager
+## 3. When There Is Only One Transaction Manager
 
-Nếu ứng dụng có một `DataSource` và một transaction manager JDBC, thường không cần đánh dấu manager riêng cho Spring Session. Auto-configuration có thể dùng manager duy nhất có sẵn.
+If the application has one `DataSource` and one JDBC transaction manager, you generally do not need to mark a separate manager for Spring Session. Auto-configuration can use the single available manager.
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration
@@ -81,15 +81,15 @@ public class DatabaseConfiguration {
 }
 ```
 
-Trong một ứng dụng Spring Boot thông thường, bean `DataSource` và transaction manager có thể đã được tự cấu hình; ví dụ trên chỉ minh họa trường hợp ứng dụng tự khai báo manager. Khi chỉ có một manager, việc thêm qualifier không đem lại nhiều giá trị và có thể làm cấu hình phức tạp hơn mức cần thiết.
+In a typical Spring Boot application, the `DataSource` and transaction manager beans may already be auto-configured; the example above merely illustrates an application declaring its own manager. When only one manager exists, adding the qualifier provides little value and can make configuration unnecessarily complex.
 
-Trước khi tạo bean mới, kiểm tra xem Boot đã tạo transaction manager chưa. Nếu vừa có manager auto-configured vừa thêm một manager tùy chỉnh, có thể xuất hiện nhiều bean và làm việc chọn manager trở nên mơ hồ. Chỉ tự khai báo khi cần cấu hình cụ thể, chẳng hạn có nhiều DataSource hoặc cần thay đổi loại manager.
+Before creating a new bean, check whether Boot already creates a transaction manager. Having both an auto-configured manager and an added custom manager can introduce multiple beans and make manager selection ambiguous. Only declare one explicitly when specific configuration is needed, such as having multiple DataSources or changing the manager type.
 
-## 4. Đánh dấu manager riêng khi có nhiều DataSource
+## 4. Marking a Separate Manager When Multiple DataSources Exist
 
-Một kiến trúc phổ biến tách database session khỏi database nghiệp vụ. Khi đó cần đánh dấu cả DataSource và transaction manager dành cho session. Spring Boot cung cấp `@SpringSessionDataSource` cho DataSource và `@SpringSessionTransactionManager` cho transaction manager trong các phiên bản có hỗ trợ.
+A common architecture separates the session database from the business database. In that case, you must mark both the `DataSource` and the transaction manager dedicated to sessions. Spring Boot provides `@SpringSessionDataSource` for the `DataSource` and `@SpringSessionTransactionManager` for the transaction manager in supported versions.
 
-Ví dụ cấu hình hai DataSource:
+Example configuring two DataSources:
 
 ```java
 import javax.sql.DataSource;
@@ -142,16 +142,16 @@ public class MultiDatabaseConfiguration {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `businessDataSource` là `@Primary`, nên các injection không có qualifier thường nhận database nghiệp vụ.
-- `sessionDataSource` được đánh dấu `@SpringSessionDataSource` để Spring Boot chọn cho Spring Session JDBC.
-- `businessTransactionManager` là `@Primary`, phù hợp với các service nghiệp vụ dùng `@Transactional` mặc định.
-- `sessionTransactionManager` được đánh dấu `@SpringSessionTransactionManager` để auto-configuration Spring Session chọn manager tương ứng.
+- `businessDataSource` is `@Primary`, so unqualified injections generally receive the business database.
+- `sessionDataSource` is marked `@SpringSessionDataSource` so Spring Boot chooses it for Spring Session JDBC.
+- `businessTransactionManager` is `@Primary`, matching business services using default `@Transactional`.
+- `sessionTransactionManager` is marked `@SpringSessionTransactionManager` so Spring Session auto-configuration picks the corresponding manager.
 
-Khi có nhiều bean cùng kiểu, việc đánh dấu `@Primary` cho manager nghiệp vụ tránh làm các service `@Transactional` không chỉ rõ manager bị chọn nhầm manager session. Đồng thời, qualifier chuyên biệt giúp Spring Session không phải dùng manager `@Primary` nếu manager đó quản lý DataSource khác.
+When multiple beans of the same type exist, marking the business manager `@Primary` prevents unqualified `@Transactional` services from accidentally picking the session manager. At the same time, the dedicated qualifier prevents Spring Session from having to use the `@Primary` manager when that manager governs a different `DataSource`.
 
-Ví dụ property:
+Properties example:
 
 ```yaml
 app:
@@ -168,27 +168,27 @@ app:
       maximum-pool-size: 10
 ```
 
-Các prefix `app.datasource.*` là cấu hình do ứng dụng tự đặt. Spring Boot không tự bind chúng vào hai pool nếu không có các bean `@ConfigurationProperties` như ví dụ. Trong hệ thống thật, có thể cần cấu hình thêm driver, pool timeout, health check và secret management.
+The `app.datasource.*` prefixes are application-defined configuration. Spring Boot does not bind them automatically into two pools without `@ConfigurationProperties` beans as shown. In real systems, you may also need to configure drivers, pool timeouts, health checks, and secret management.
 
-## 5. Quan hệ giữa `@SpringSessionTransactionManager` và `@Primary`
+## 5. Relationship Between `@SpringSessionTransactionManager` and `@Primary`
 
-Hai annotation có mục đích khác nhau:
+The two annotations serve different purposes:
 
-| Annotation | Phạm vi lựa chọn | Ý nghĩa |
+| Annotation | Selection Scope | Meaning |
 | --- | --- | --- |
-| `@Primary` | Injection chung khi có nhiều bean cùng kiểu và điểm inject không chỉ rõ qualifier | Bean mặc định được ưu tiên |
-| `@SpringSessionTransactionManager` | Spring Boot auto-configuration của Spring Session JDBC | Đánh dấu manager dành cho các thao tác repository session |
-| `@Qualifier("...")` | Điểm inject cụ thể trong code ứng dụng | Chọn bean theo tên/qualifier được chỉ định |
+| `@Primary` | General injection when multiple beans of the same type exist and the injection point specifies no qualifier | Default preferred bean |
+| `@SpringSessionTransactionManager` | Spring Boot auto-configuration of Spring Session JDBC | Marks the manager dedicated to session repository operations |
+| `@Qualifier("...")` | Specific injection point in application code | Selects a bean by the specified name/qualifier |
 
-Một bean có thể mang cả `@Primary` và `@SpringSessionTransactionManager` nếu cùng một transaction manager thực sự phù hợp cho cả nghiệp vụ lẫn session. Nhưng khi hai database tách biệt, thường nên có manager riêng: manager nghiệp vụ là `@Primary`, manager session mang qualifier Spring Session.
+A single bean can carry both `@Primary` and `@SpringSessionTransactionManager` if the same transaction manager is truly appropriate for both business logic and sessions. However, when two databases are separate, you should usually have distinct managers: the business manager as `@Primary`, and the session manager carrying the Spring Session qualifier.
 
-Không dùng `@Primary` trên session manager chỉ để Spring Session nhận ra nó. Điều đó có thể khiến mọi service `@Transactional` mặc định chạy trên database session, gây lỗi hoặc ghi dữ liệu nghiệp vụ sai nơi. Hãy xác định rõ manager mặc định cho ứng dụng và manager chuyên biệt cho session.
+Do not place `@Primary` on the session manager just so Spring Session recognizes it. Doing so can cause every default `@Transactional` service to run against the session database, causing errors or writing business data to the wrong place. Clearly distinguish the application's default manager from the session-specific manager.
 
-## 6. Chỉ rõ transaction manager cho `@Transactional`
+## 6. Specifying the Transaction Manager for `@Transactional`
 
-`@SpringSessionTransactionManager` không thay đổi quy tắc chọn manager cho mọi `@Transactional` trong ứng dụng. Các service nghiệp vụ vẫn nên chỉ rõ manager nếu có nhiều nguồn dữ liệu, hoặc dùng manager `@Primary` nếu đó là lựa chọn mặc định có chủ ý.
+`@SpringSessionTransactionManager` does not alter the manager selection rules for all `@Transactional` annotations in the application. Business services should still specify a manager when multiple data sources exist, or use the `@Primary` manager if that is an intentional default choice.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -196,66 +196,66 @@ public class OrderService {
 
     @Transactional("businessTransactionManager")
     public void submitOrder(long orderId) {
-        // Cập nhật đơn hàng trong business database.
+        // Update the order in the business database.
     }
 }
 ```
 
-Nếu một service thực sự thao tác trên database session (một trường hợp ít gặp ở code nghiệp vụ thông thường), có thể chỉ rõ manager session:
+If a service genuinely operates on the session database (an uncommon case in typical business code), it can specify the session manager:
 
 ```java
 @Transactional("sessionTransactionManager")
 public void performSessionStoreMaintenance() {
-    // Thao tác bảo trì dữ liệu session qua đúng repository/API được hỗ trợ.
+    // Perform session data maintenance via supported repository/API.
 }
 ```
 
-Không nên truy cập trực tiếp bảng Spring Session bằng SQL trong service chỉ để sử dụng manager này. Hãy ưu tiên `SessionRepository` hoặc API Spring Session để tránh phụ thuộc schema nội bộ. Ví dụ `@Transactional` thứ hai chỉ minh họa cách chọn manager cho một phương thức cần thao tác trực tiếp với session database trong trường hợp có chủ đích.
+Avoid querying Spring Session tables directly with SQL in a service just to use this manager. Prefer `SessionRepository` or Spring Session APIs to avoid coupling to the internal schema. The second `@Transactional` example only illustrates how to select a manager for a method that intentionally interacts with the session database.
 
-## 7. Transaction manager của session có đồng bộ với transaction nghiệp vụ không?
+## 7. Does the Session Transaction Manager Synchronize with Business Transactions?
 
-Đây là điểm cần hiểu rõ nhất khi chọn manager. Transaction manager điều khiển transaction trên tài nguyên mà nó quản lý. Nếu session và nghiệp vụ dùng hai DataSource khác nhau, hai transaction manager tạo ra hai transaction độc lập. Commit ở database nghiệp vụ không tự commit hoặc rollback database session.
+This is the most important concept to understand when choosing a manager. A transaction manager controls transactions on the resource it manages. If sessions and business logic use two different DataSources, two transaction managers create two independent transactions. A commit on the business database does not automatically commit or roll back the session database.
 
-Trong luồng Servlet phổ biến:
+In a typical Servlet flow:
 
-1. Filter đọc session từ repository trước khi controller xử lý.
-2. Service nghiệp vụ mở transaction qua `@Transactional`.
-3. Service cập nhật database nghiệp vụ và commit.
-4. Request tiếp tục hoàn tất.
-5. Spring Session filter lưu thay đổi session qua transaction manager đã chọn cho Spring Session.
+1. The filter reads the session from the repository before the controller runs.
+2. The business service opens a transaction via `@Transactional`.
+3. The service updates the business database and commits.
+4. Request processing continues to completion.
+5. The Spring Session filter saves session changes through the transaction manager chosen for Spring Session.
 
-Vì save session thường diễn ra ở cuối request, sau khi transaction của service đã hoàn tất, hai thao tác thường không cùng một transaction. Có thể xảy ra tình huống đơn hàng đã commit nhưng việc lưu session thất bại; response có thể lỗi dù giao dịch nghiệp vụ đã thành công. Ngược lại, việc lưu một thuộc tính session không nên được xem là bằng chứng rằng giao dịch nghiệp vụ đã commit.
+Because session saving typically occurs at the end of the request after the service transaction has finished, the two operations are usually not in the same transaction. An order can commit while saving the session fails; the response may error even though the business transaction succeeded. Conversely, saving a session attribute must never be treated as proof that a business transaction committed.
 
-Nếu session và nghiệp vụ dùng chung một DataSource và cùng transaction manager, các thao tác có thể tham gia cùng transaction khi thực sự được gọi trong cùng transaction context và propagation phù hợp. Nhưng không được suy ra điều đó chỉ từ việc chúng trỏ đến cùng database. Filter lifecycle và thời điểm repository save là yếu tố quyết định.
+If sessions and business logic share a single `DataSource` and the same transaction manager, operations can participate in the same transaction when actually invoked within the same transaction context with matching propagation. However, do not infer that solely because they point to the same database. Filter lifecycle and repository save timing are the deciding factors.
 
-Nếu cần cập nhật dữ liệu nghiệp vụ và trạng thái quan trọng theo cách nguyên tử, hãy lưu cả hai trong bảng nghiệp vụ thuộc cùng transaction. Session nên giữ dữ liệu giao diện hoặc tham chiếu có thể tái tạo. Nếu thực sự cần giao dịch phân tán giữa hai database, phải thiết kế giải pháp distributed transaction hoặc saga/outbox phù hợp; qualifier không cung cấp chức năng đó.
+If business data and critical state must be updated atomically, store both in business tables within the same transaction. Sessions should hold UI state or reproducible references. If a distributed transaction across two databases is genuinely required, design an appropriate distributed transaction or saga/outbox workflow; the qualifier does not provide that capability.
 
-## 8. Điều gì xảy ra nếu không có bean được đánh dấu?
+## 8. What Happens If No Bean Is Marked?
 
-Hành vi auto-configuration phụ thuộc phiên bản Spring Boot và số lượng bean hiện có. Trong trường hợp chỉ có một transaction manager phù hợp, Boot thường có thể dùng manager duy nhất. Khi có nhiều manager, qualifier chuyên biệt giúp chọn manager cho Spring Session. Nếu không có bean phù hợp hoặc cấu hình nhiều manager mơ hồ, ứng dụng có thể không khởi động, repository có thể không được tạo đúng hoặc manager được chọn không phải manager mong muốn.
+Auto-configuration behavior depends on the Spring Boot version and how many beans exist. When only one matching transaction manager exists, Boot can usually use that single manager. When multiple managers exist, the dedicated qualifier helps choose the manager for Spring Session. If no suitable bean exists or multi-manager configuration is ambiguous, the application may fail to start, the repository may fail to initialize properly, or the selected manager may not be the one intended.
 
-Khi chẩn đoán:
+When diagnosing:
 
-- Kiểm tra số bean `PlatformTransactionManager` trong ApplicationContext.
-- Ghi nhận tên bean, loại manager và DataSource mà nó quản lý.
-- Kiểm tra bean nào mang `@Primary`.
-- Kiểm tra bean nào mang `@SpringSessionTransactionManager`.
-- Kiểm tra DataSource session có mang `@SpringSessionDataSource` khi có nhiều DataSource.
-- Kiểm tra điều kiện auto-configuration và log khởi động của Spring Boot.
+- Check the number of `PlatformTransactionManager` beans in the `ApplicationContext`.
+- Note each bean's name, manager type, and the `DataSource` it manages.
+- Check which bean carries `@Primary`.
+- Check which bean carries `@SpringSessionTransactionManager`.
+- Check whether the session `DataSource` carries `@SpringSessionDataSource` when multiple DataSources exist.
+- Inspect Spring Boot's auto-configuration conditions and startup logs.
 
-Không chỉ nhìn vào tên bean như `transactionManager` hoặc `sessionTransactionManager` để kết luận. Spring chọn theo type, qualifier và điều kiện auto-configuration. Tên bean tự nó không có ý nghĩa đặc biệt nếu không được cấu hình hoặc tham chiếu rõ ràng.
+Do not jump to conclusions from bean names like `transactionManager` or `sessionTransactionManager` alone. Spring selects by type, qualifiers, and auto-configuration conditions. A bean name carries no special effect by itself unless explicitly configured or referenced.
 
-## 9. Cấu hình thủ công ngoài Spring Boot auto-configuration
+## 9. Manual Configuration Outside Spring Boot Auto-Configuration
 
-`@SpringSessionTransactionManager` là tiện ích của Spring Boot. Nếu ứng dụng không dùng Boot auto-configuration hoặc đang cấu hình Spring Session JDBC thủ công, cần tạo và truyền transaction operations/manager vào repository theo API của phiên bản Spring Session đang dùng.
+`@SpringSessionTransactionManager` is a Spring Boot convenience. If an application does not use Boot auto-configuration or configures Spring Session JDBC manually, you must create and pass transaction operations/managers into the repository according to the API of your Spring Session version.
 
-Ở mức khái niệm, repository JDBC cần:
+Conceptually, a JDBC repository needs:
 
-- `JdbcOperations` được kết nối đến session DataSource.
-- `TransactionOperations` được tạo từ transaction manager quản lý chính DataSource đó.
-- Cấu hình repository và filter Servlet được đăng ký một lần.
+- `JdbcOperations` connected to the session `DataSource`.
+- `TransactionOperations` built from the transaction manager governing that exact `DataSource`.
+- Repository configuration and the Servlet filter registered once.
 
-Ví dụ tạo `TransactionTemplate` tường minh:
+Example explicitly creating a `TransactionTemplate`:
 
 ```java
 @Bean
@@ -266,28 +266,28 @@ TransactionOperations sessionTransactionOperations(
 }
 ```
 
-Đây là một bean `TransactionOperations` có thể được dùng khi tự cấu hình repository. Cách nối bean này vào constructor hoặc custom configuration của `JdbcIndexedSessionRepository` phụ thuộc phiên bản API Spring Session. Với Spring Boot, thường nên để auto-configuration sử dụng qualifier thay vì tự tạo repository/filter song song.
+This is a `TransactionOperations` bean that can be used when configuring the repository manually. How this bean is wired into `JdbcIndexedSessionRepository`'s constructor or custom configuration depends on the Spring Session API version. With Spring Boot, it is usually better to let auto-configuration use qualifiers rather than manually constructing a parallel repository/filter.
 
-Nếu dùng cấu hình thuần Spring Session, không giả định annotation Boot sẽ tự chọn manager vì auto-configuration của Boot có thể không tham gia. Khi đó, phải truyền đúng `TransactionOperations` vào repository hoặc dùng cơ chế cấu hình được phiên bản Spring Session cung cấp. Đọc API của phiên bản đang dùng và tránh đăng ký hai `SessionRepositoryFilter`.
+If using plain Spring Session configuration, do not assume Boot annotations will automatically pick the manager because Boot auto-configuration may not be active. In that case, pass the right `TransactionOperations` into the repository or use the configuration mechanism provided by your Spring Session version. Check your version's API and avoid registering two `SessionRepositoryFilter` beans.
 
-## 10. Kiểm thử manager được chọn
+## 10. Testing the Selected Manager
 
-Kiểm thử cần xác nhận không chỉ ApplicationContext khởi động thành công mà repository thực sự dùng đúng DataSource/manager.
+Tests must verify not only that the `ApplicationContext` starts successfully, but that the repository actually uses the intended `DataSource`/manager.
 
-Một số bước hữu ích:
+Useful verification steps:
 
-1. Khởi động context có cả business và session DataSource.
-2. Xác nhận `businessTransactionManager` là bean `@Primary` và `sessionTransactionManager` mang `@SpringSessionTransactionManager`.
-3. Kiểm tra mỗi manager gắn với đúng DataSource.
-4. Tạo session qua HTTP và xác nhận row được ghi vào session database.
-5. Thực hiện một transaction nghiệp vụ và xác nhận dữ liệu chỉ xuất hiện trong business database.
-6. Tạo lỗi có kiểm soát trong thao tác session hoặc repository test để xác minh rollback thuộc đúng database và không vô tình rollback transaction nghiệp vụ đã commit.
-7. Chạy hai instance với cùng session DataSource để xác nhận cả hai đọc/ghi cùng phiên.
-8. Kiểm tra startup failure khi cố tình bỏ qualifier hoặc cấu hình bean mơ hồ trong test context, nếu dự án muốn bảo vệ cấu hình bằng test.
+1. Start a context containing both business and session DataSources.
+2. Verify that `businessTransactionManager` is `@Primary` and `sessionTransactionManager` carries `@SpringSessionTransactionManager`.
+3. Verify each manager is bound to the correct `DataSource`.
+4. Create a session over HTTP and confirm the row is written to the session database.
+5. Execute a business transaction and confirm the data appears only in the business database.
+6. Induce a controlled error in a session operation or repository test to verify rollback occurs on the right database and does not accidentally roll back an already committed business transaction.
+7. Run two instances against the same session `DataSource` to verify both read/write the same session.
+8. Test startup failure when intentionally omitting the qualifier or configuring ambiguous beans in a test context, if the project wishes to guard configuration with tests.
 
-Ví dụ kiểm tra metadata của hai DataSource bằng test có thể lấy `Connection` từ từng bean và xác nhận database product/catalog phù hợp. Không log JDBC URL có chứa credential, password hoặc thông tin kết nối nhạy cảm.
+For instance, a test checking metadata of both DataSources can obtain a `Connection` from each bean and verify the expected database product/catalog. Do not log JDBC URLs containing credentials, passwords, or sensitive connection details.
 
-Một test có thể kiểm tra qualifier bằng cách truy vấn bean theo annotation hoặc inject theo qualifier:
+A test can verify qualifiers by querying beans by annotation or injecting with qualifiers:
 
 ```java
 @Autowired
@@ -299,47 +299,47 @@ PlatformTransactionManager sessionTransactionManager;
 PlatformTransactionManager businessTransactionManager;
 ```
 
-Test này xác nhận bean được đánh dấu có thể được inject. Để xác nhận repository thực sự sử dụng manager đó, cần kiểm tra hành vi ghi session trên đúng database hoặc theo dõi transaction ở integration test.
+This test confirms the annotated bean can be injected. To confirm the repository actually uses that manager, verify session write behavior on the right database or trace transactions in an integration test.
 
-## 11. Các lỗi thường gặp
+## 11. Common Mistakes
 
-- **Đánh dấu sai manager:** session repository có thể chạy transaction trên DataSource nghiệp vụ hoặc không tìm thấy tài nguyên cần thiết.
-- **Chỉ đánh dấu DataSource mà quên transaction manager:** khi có nhiều manager, việc chọn manager vẫn có thể mơ hồ hoặc không như dự kiến.
-- **Dùng `@Primary` thay cho qualifier chuyên biệt:** manager nghiệp vụ mặc định có thể bị chọn làm manager session dù session database riêng.
-- **Cho rằng annotation tạo manager:** bean `PlatformTransactionManager` vẫn phải được khai báo hoặc auto-configure.
-- **Cho rằng `@Transactional` nghiệp vụ tự dùng session manager:** annotation này dành cho lựa chọn manager của Spring Session auto-configuration, không thay quy tắc mặc định của service.
-- **Cho rằng hai manager trên hai database commit nguyên tử:** cần distributed transaction hoặc thiết kế nghiệp vụ khác; qualifier không đồng bộ commit.
-- **Tạo nhiều manager cho cùng DataSource mà không có lý do:** có thể làm transaction resource binding khó hiểu và cấu hình mơ hồ.
-- **Chỉ kiểm tra bean mà không kiểm tra repository:** ApplicationContext có bean đúng chưa đủ chứng minh session row được ghi vào đúng database.
-- **Dùng annotation Boot trong cấu hình không có Boot auto-configuration:** annotation có thể không được thành phần nào sử dụng; cần cấu hình repository thủ công.
+- **Marking the wrong manager:** the session repository may run transactions on the business `DataSource` or fail to find required resources.
+- **Marking only the DataSource and forgetting the transaction manager:** when multiple managers exist, manager selection can remain ambiguous or behave unexpectedly.
+- **Using `@Primary` instead of the dedicated qualifier:** the default business manager may be chosen as the session manager despite a separate session database, or vice versa.
+- **Assuming the annotation creates a manager:** the `PlatformTransactionManager` bean must still be declared or auto-configured.
+- **Assuming business `@Transactional` automatically uses the session manager:** this annotation is for Spring Session auto-configuration's manager selection, not for changing default service rules.
+- **Assuming two managers on two databases commit atomically:** a distributed transaction or different business design is required; the qualifier does not synchronize commits.
+- **Creating multiple managers for the same DataSource without reason:** can make transaction resource binding confusing and configuration ambiguous.
+- **Checking only the bean without checking the repository:** having the right bean in the `ApplicationContext` is not enough to prove session rows are written to the right database.
+- **Using Boot annotations in a setup without Boot auto-configuration:** the annotation may go unused; the repository must be configured manually.
 
-## 12. Checklist triển khai
+## 12. Deployment Checklist
 
-Trước khi phát hành, xác nhận:
+Before releasing, verify:
 
-- [ ] Đã xác định số lượng `DataSource` và `PlatformTransactionManager` trong ứng dụng.
-- [ ] Khi có một manager, đã tránh tạo bean dư thừa.
-- [ ] Khi có nhiều manager, đã đánh dấu manager session bằng `@SpringSessionTransactionManager` nếu phiên bản Boot hỗ trợ.
-- [ ] DataSource session được đánh dấu bằng `@SpringSessionDataSource` khi cần chọn riêng.
-- [ ] Manager nghiệp vụ mặc định được đánh dấu `@Primary` hoặc được chỉ rõ bằng qualifier.
-- [ ] Mỗi transaction manager quản lý đúng DataSource.
-- [ ] Đã hiểu transaction lưu session và transaction nghiệp vụ có thể commit ở hai thời điểm khác nhau.
-- [ ] Không kỳ vọng annotation cung cấp distributed transaction.
-- [ ] Đã kiểm thử session row đi vào đúng database và business row đi vào đúng database.
-- [ ] Đã kiểm thử nhiều instance cùng sử dụng session database.
-- [ ] Nếu không dùng Boot auto-configuration, repository được cấu hình với `TransactionOperations` đúng và filter chỉ đăng ký một lần.
+- [ ] The number of `DataSource` and `PlatformTransactionManager` beans in the application has been identified.
+- [ ] When there is one manager, redundant bean declarations have been avoided.
+- [ ] When there are multiple managers, the session manager is marked with `@SpringSessionTransactionManager` if supported by the Boot version.
+- [ ] The session `DataSource` is marked with `@SpringSessionDataSource` when separate selection is needed.
+- [ ] The default business manager is marked `@Primary` or explicitly referenced via a qualifier.
+- [ ] Each transaction manager manages the right `DataSource`.
+- [ ] It is understood that session save transactions and business transactions may commit at different times.
+- [ ] The annotation is not expected to provide distributed transactions.
+- [ ] Tests verify session rows go to the right database and business rows go to the right database.
+- [ ] Multiple instances sharing the session database have been tested.
+- [ ] If not using Boot auto-configuration, the repository is configured with the right `TransactionOperations` and the filter is registered only once.
 
-## 13. Tự kiểm tra kiến thức
+## 13. Knowledge Self-Check
 
-Bạn đã hiểu bài học nếu có thể trả lời:
+You have understood this lesson if you can answer:
 
-- `@SpringSessionTransactionManager` đánh dấu loại bean nào và phục vụ thành phần nào?
-- Vì sao annotation là qualifier chứ không phải một transaction manager?
-- Khi nào Spring Boot có thể dùng manager duy nhất mà không cần qualifier chuyên biệt?
-- `@Primary` khác `@SpringSessionTransactionManager` như thế nào?
-- Vì sao ứng dụng nhiều DataSource nên đánh dấu riêng session DataSource và session transaction manager?
-- `@SpringSessionTransactionManager` có làm các service `@Transactional` tự động dùng manager session không?
-- Vì sao transaction của session có thể độc lập với transaction nghiệp vụ dù cùng ứng dụng Spring?
-- Cần kiểm tra gì để chứng minh session repository đang ghi vào đúng database?
+- What bean type does `@SpringSessionTransactionManager` mark and which component does it serve?
+- Why is the annotation a qualifier rather than a transaction manager itself?
+- When can Spring Boot use a single manager without a dedicated qualifier?
+- How does `@Primary` differ from `@SpringSessionTransactionManager`?
+- Why should a multi-DataSource application separately mark the session `DataSource` and session transaction manager?
+- Does `@SpringSessionTransactionManager` make `@Transactional` services automatically use the session manager?
+- Why can a session transaction be independent of a business transaction even within the same Spring application?
+- What must be checked to prove the session repository is writing to the right database?
 
-`@SpringSessionTransactionManager` giúp Spring Boot chọn đúng transaction manager cho Spring Session JDBC trong ứng dụng có nhiều manager. Hãy coi nó là một dấu hiệu chọn bean rõ ràng: transaction manager vẫn phải quản lý đúng DataSource, `@Primary` vẫn phục vụ lựa chọn mặc định của ứng dụng và transaction session không tự động trở thành transaction nghiệp vụ. Kiểm thử repository với database thật là bước xác nhận cuối cùng rằng cấu hình đang hoạt động như kiến trúc dự kiến.
+`@SpringSessionTransactionManager` helps Spring Boot choose the right transaction manager for Spring Session JDBC in applications with multiple managers. Treat it as an explicit bean selection marker: the transaction manager must still govern the right `DataSource`, `@Primary` still serves the application's default choice, and session transactions do not automatically become business transactions. Testing the repository against a real database is the final confirmation that the configuration works as intended by the architecture.

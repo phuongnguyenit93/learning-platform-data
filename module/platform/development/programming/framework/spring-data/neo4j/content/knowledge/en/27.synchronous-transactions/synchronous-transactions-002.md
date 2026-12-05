@@ -1,42 +1,42 @@
-# Giao dịch mặc định của CRUD và phương thức truy vấn tự khai báo
+# Default CRUD Transactions and Custom-Declared Query Methods
 
-Spring Data Neo4j (SDN) cung cấp transaction mặc định cho các thao tác CRUD kế thừa từ repository. Những thao tác đọc cơ bản được đánh dấu read-only; các thao tác ghi như `save()` và `delete()` mở transaction đọc/ghi. Phương thức truy vấn do ứng dụng tự khai báo cần được xem xét riêng: SDN không thể suy luận mọi câu Cypher có chỉ đọc hay có thay đổi graph, vì vậy cần khai báo rõ transaction phù hợp.
+Spring Data Neo4j (SDN) provides default transactions for CRUD operations inherited from repositories. Basic read operations are marked read-only; write operations such as `save()` and `delete()` open read/write transactions. Custom query methods declared by the application require separate consideration: SDN cannot infer whether every Cypher statement is read-only or mutates the graph, so the appropriate transaction configuration must be declared explicitly.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ví dụ dùng `Person`, `Movie` và `ACTED_IN` để phân biệt transaction mặc định của CRUD với transaction cho derived query hoặc `@Query`, đồng thời thiết kế ranh giới giao dịch đồng bộ ở tầng service.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building a graph data layer using node entities, relationships, repositories, and Cypher. The examples use `Person`, `Movie`, and `ACTED_IN` to distinguish default CRUD transactions from transactions for derived queries or `@Query`, while designing synchronous transaction boundaries at the service layer.
 
-## 1. Vì sao thao tác repository cần transaction?
+## 1. Why Do Repository Operations Need Transactions?
 
-Neo4j là cơ sở dữ liệu giao dịch. Một thao tác ghi cần được thực hiện trong transaction để Neo4j có thể commit hoặc rollback thay đổi. SDN tích hợp với transaction manager của Spring để các lời gọi repository, template và client có thể tham gia cùng một đơn vị công việc.
+Neo4j is a transactional database. A write operation must be executed inside a transaction so that Neo4j can commit or roll back changes. SDN integrates with Spring's transaction manager so that repository, template, and client calls can participate in the same unit of work.
 
-Trong ứng dụng đồng bộ (*imperative*), transaction được quản lý theo luồng thực thi đồng bộ và thường được mở qua `@Transactional` hoặc `TransactionTemplate`. `Neo4jTransactionManager` kết nối transaction của Spring với transaction của Neo4j.
+In a synchronous (*imperative*) application, transactions are managed along the synchronous execution thread and are typically opened via `@Transactional` or `TransactionTemplate`. `Neo4jTransactionManager` connects Spring's transaction to Neo4j's transaction.
 
-Một lời gọi repository độc lập vẫn có thể được quản lý bởi transaction mặc định của chính phương thức CRUD. Tuy nhiên, nếu một use case gồm nhiều lần đọc/ghi, cần đặt transaction ở tầng service để các bước cùng commit hoặc cùng rollback.
+An independent repository call can still be managed by the default transaction of the CRUD method itself. However, if a use case consists of multiple reads and writes, a transaction must be placed at the service layer so all steps commit or roll back together.
 
-## 2. Transaction mặc định của CRUD repository
+## 2. Default Transactions of CRUD Repositories
 
-Implementation mặc định của repository SDN là `SimpleNeo4jRepository`. Lớp này được đánh dấu `@Transactional(readOnly = true)`. Các phương thức ghi ghi đè cấu hình đó bằng `@Transactional` thông thường, tức transaction đọc/ghi.
+The default implementation of an SDN repository is `SimpleNeo4jRepository`. This class is annotated with `@Transactional(readOnly = true)`. Write methods override that configuration with standard `@Transactional`, meaning a read/write transaction.
 
-| Phương thức CRUD | Transaction mặc định | Ý nghĩa |
+| CRUD Method | Default Transaction | Meaning |
 |---|---|---|
-| `findById(id)` | Read-only | Đọc entity theo ID |
-| `findAll()` / `findAllById(ids)` | Read-only | Đọc một hoặc nhiều entity |
-| `findAll(Pageable)` / `findAll(Sort)` | Read-only | Đọc entity có phân trang hoặc sắp xếp |
-| `existsById(id)` | Read-only | Kiểm tra sự tồn tại |
-| `count()` | Read-only | Đếm entity của repository |
-| `save(entity)` / `saveAll(entities)` | Read/write | Tạo mới hoặc cập nhật graph |
-| `delete(entity)` / `deleteById(id)` | Read/write | Xóa entity |
-| `deleteAll(...)` / `deleteAllById(...)` | Read/write | Xóa theo tập đầu vào hoặc toàn bộ domain type |
+| `findById(id)` | Read-only | Read entity by ID |
+| `findAll()` / `findAllById(ids)` | Read-only | Read one or more entities |
+| `findAll(Pageable)` / `findAll(Sort)` | Read-only | Read entities with pagination or sorting |
+| `existsById(id)` | Read-only | Check existence |
+| `count()` | Read-only | Count entities of the repository |
+| `save(entity)` / `saveAll(entities)` | Read/write | Create or update graph |
+| `delete(entity)` / `deleteById(id)` | Read/write | Delete entity |
+| `deleteAll(...)` / `deleteAllById(...)` | Read/write | Delete by input collection or all of the domain type |
 
-Các phương thức đọc CRUD kế thừa cấu hình read-only của lớp repository. Những phương thức ghi được đánh dấu `@Transactional` riêng để ghi đè `readOnly = true` của lớp.
+CRUD read methods inherit the read-only configuration of the repository class. Write methods are individually annotated with `@Transactional` to override the class's `readOnly = true`.
 
-Ví dụ:
+Example:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Không cần thêm annotation cho mỗi phương thức CRUD chuẩn:
+There is no need to add annotations to each standard CRUD method:
 
 ```java
 Person person = personRepository.findById(personId)
@@ -46,17 +46,17 @@ person.setName("Keanu Reeves");
 Person saved = personRepository.save(person);
 ```
 
-Lời gọi `findById()` dùng transaction đọc mặc định; `save()` dùng transaction ghi mặc định nếu chưa có transaction bên ngoài. Khi hai lời gọi được đặt trong một service có `@Transactional`, cả hai tham gia transaction bên ngoài đó.
+The `findById()` call uses the default read transaction; `save()` uses the default write transaction if there is no outer transaction. When both calls are placed inside a service annotated with `@Transactional`, both join that outer transaction.
 
-## 3. Phương thức truy vấn tự khai báo không tự được đánh dấu read-only
+## 3. Custom-Declared Query Methods Are Not Automatically Marked Read-Only
 
-Một repository có thể khai báo derived query:
+A repository can declare a derived query:
 
 ```java
 List<Person> findByNameContaining(String fragment);
 ```
 
-Hoặc truy vấn Cypher tùy chỉnh:
+Or a custom Cypher query:
 
 ```java
 @Query("""
@@ -67,16 +67,16 @@ Hoặc truy vấn Cypher tùy chỉnh:
 List<Person> findActorsForMovie(String title);
 ```
 
-Mặc dù tên `find...` hoặc nội dung truy vấn có vẻ chỉ đọc, SDN không phân tích Cypher để kết luận mọi phương thức tự khai báo là read-only. Một truy vấn `@Query` có thể dùng `MERGE`, `CREATE`, `SET`, `DELETE` hoặc gọi procedure có tác dụng ghi. Vì vậy, không nên giả định phương thức truy vấn tự khai báo được gắn `readOnly = true` giống các phương thức đọc CRUD dựng sẵn.
+Even though the `find...` name or query body appears read-only, SDN does not parse Cypher to conclude that every custom-declared method is read-only. A `@Query` statement can use `MERGE`, `CREATE`, `SET`, `DELETE`, or call a procedure with write effects. Therefore, you should not assume custom-declared query methods carry `readOnly = true` like built-in CRUD read methods.
 
-Nếu biết chắc phương thức chỉ đọc, hãy đánh dấu rõ:
+If you know for sure that a method is read-only, mark it explicitly:
 
 ```java
 @Transactional(readOnly = true)
 List<Person> findByNameContaining(String fragment);
 ```
 
-Nếu phương thức thực hiện thay đổi graph, hãy dùng transaction đọc/ghi:
+If the method modifies the graph, use a read/write transaction:
 
 ```java
 @Transactional
@@ -87,11 +87,11 @@ Nếu phương thức thực hiện thay đổi graph, hãy dùng transaction đ
 void renamePerson(String personId, String newName);
 ```
 
-`@Transactional` không truyền `readOnly = true` tương đương cấu hình transaction ghi mặc định. Khai báo rõ ràng giúp người đọc biết phương thức có thể thay đổi graph và tránh vô tình chạy nó trong transaction chỉ đọc.
+`@Transactional` without `readOnly = true` corresponds to the default write transaction configuration. Explicit declaration informs readers that the method can modify the graph and prevents accidentally running it inside a read-only transaction.
 
-## 4. Đặt mặc định read-only ở cấp repository
+## 4. Setting Read-Only as the Default at the Repository Level
 
-Nếu hầu hết phương thức tự khai báo trong repository chỉ đọc, có thể đặt `@Transactional(readOnly = true)` trên interface:
+If most custom-declared methods in a repository are read-only, you can place `@Transactional(readOnly = true)` on the interface:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -119,30 +119,30 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Hai phương thức tìm kiếm dùng cấu hình read-only ở cấp interface. `renamePerson()` ghi đè cấu hình đó bằng `@Transactional` để có transaction đọc/ghi.
+The two search methods use the interface-level read-only configuration. `renamePerson()` overrides that configuration with `@Transactional` to get a read/write transaction.
 
-Đây là một quy ước tiện lợi khi repository chủ yếu phục vụ truy vấn. Nếu repository có nhiều phương thức ghi hoặc mỗi phương thức có yêu cầu khác nhau, khai báo annotation trên từng method có thể rõ ràng hơn.
+This is a convenient convention when the repository primarily serves queries. If the repository has many write methods or each method has different requirements, declaring annotations on each method can be clearer.
 
-## 5. Read-only có ý nghĩa gì trong Neo4j?
+## 5. What Does Read-Only Mean in Neo4j?
 
-`readOnly = true` mô tả ý định truy cập dữ liệu của transaction. Nó không phải cơ chế phân quyền thay thế tài khoản Neo4j và cũng không nên được dùng như một cách kiểm tra bảo mật rằng câu Cypher chắc chắn không ghi.
+`readOnly = true` describes the data access intent of a transaction. It is not an authorization mechanism replacing Neo4j database accounts and should not be used as a security check guaranteeing that a Cypher statement cannot write.
 
-Trong môi trường Neo4j cluster có primary và read replica, thông tin read-only đặc biệt quan trọng: các truy vấn đọc có thể được định tuyến phù hợp tới thành phần phục vụ đọc, còn thao tác ghi phải được gửi tới primary. SDN và Neo4j Java Driver không phân tích nội dung Cypher để tự đoán câu lệnh là đọc hay ghi; mặc định hệ thống cần an toàn cho cả trường hợp truy vấn có thay đổi dữ liệu.
+In a Neo4j cluster environment with a primary and read replicas, read-only metadata is especially important: read queries can be routed appropriately to read-serving members, whereas write operations must be sent to the primary. SDN and the Neo4j Java Driver do not parse Cypher contents to guess whether a statement is a read or write; by default, the system must stay safe in case a query modifies data.
 
-Vì vậy:
+Therefore:
 
-- Đánh dấu `readOnly = true` cho truy vấn chắc chắn chỉ đọc.
-- Dùng `@Transactional` thông thường cho truy vấn ghi hoặc procedure có tác dụng ghi.
-- Không đặt toàn bộ repository là read-only nếu bên trong có method ghi mà chưa ghi đè.
-- Không dùng read-only như ranh giới bảo mật; quyền thực tế vẫn phải được cấu hình ở Neo4j.
+- Mark queries that are guaranteed to be read-only with `readOnly = true`.
+- Use standard `@Transactional` for write queries or procedures with write side effects.
+- Do not mark an entire repository as read-only if it contains write methods without overrides.
+- Do not treat read-only as a security boundary; actual permissions must still be configured in Neo4j.
 
-Nếu chạy một truy vấn ghi trong transaction được đánh dấu read-only, hành vi không phải là một cách được hỗ trợ để “thử xem có ghi được không”. Truy vấn có thể thất bại hoặc bị định tuyến không phù hợp trong cluster. Hãy khai báo đúng access mode ngay từ đầu.
+If you run a write query inside a transaction marked read-only, the behavior is not a supported way to "test whether writing is allowed". The query may fail or be routed improperly in a cluster. Declare the correct access mode from the start.
 
-## 6. Gộp nhiều repository call trong transaction của service
+## 6. Grouping Multiple Repository Calls in a Service Transaction
 
-Các transaction mặc định ở repository bảo vệ từng lời gọi CRUD độc lập. Chúng không tự biến nhiều lời gọi liên tiếp thành một transaction chung nếu service không đặt ranh giới giao dịch.
+Default transactions on a repository protect each individual CRUD call. They do not automatically turn multiple consecutive calls into a shared transaction if the service does not establish a transaction boundary.
 
-Ví dụ, một use case đọc người, tìm các phim đã tham gia rồi tạo một bản ghi audit cần một transaction đọc/ghi chung:
+For example, a use case that reads a person, finds the movies they acted in, and then creates an audit record needs a shared read/write transaction:
 
 ```java
 import java.util.List;
@@ -184,24 +184,24 @@ public class PersonService {
 }
 ```
 
-Ví dụ giả định repository và entity phụ trợ đã được khai báo. `@Transactional` trên service tạo một đơn vị công việc: các lời gọi repository tham gia cùng transaction hiện tại. Nếu thao tác lưu audit thất bại và exception làm transaction rollback, các thao tác ghi trong cùng transaction cũng được hoàn tác.
+This example assumes the supporting repositories and entities are already declared. `@Transactional` on the service creates a unit of work: the repository calls join the same current transaction. If saving the audit record fails and an exception rolls back the transaction, the write operations within that same transaction are also undone.
 
-Nếu use case chỉ đọc, có thể đánh dấu:
+If the use case is read-only, it can be annotated as:
 
 ```java
 @Transactional(readOnly = true)
 public PersonDetails getPersonDetails(Long personId) {
-    // Đọc Person và các Movie liên quan trong cùng transaction.
+    // Read Person and related Movies in the same transaction.
 }
 ```
 
-Đặt ranh giới ở service giúp transaction bao trùm đúng nghiệp vụ, thay vì phụ thuộc vào từng lần gọi repository riêng lẻ.
+Placing the boundary at the service ensures the transaction covers the entire business operation instead of depending on individual repository calls.
 
-## 7. Cấu hình ở transaction bên ngoài có ưu tiên
+## 7. Outer Transaction Configuration Takes Precedence
 
-Spring mặc định dùng propagation `REQUIRED` cho `@Transactional`. Khi một service đã mở transaction, repository method được gọi bên trong thường tham gia transaction hiện tại thay vì mở transaction độc lập mới.
+Spring uses `REQUIRED` propagation by default for `@Transactional`. When a service has already opened a transaction, repository methods called inside typically join the current transaction rather than opening a new independent transaction.
 
-Điều đó có nghĩa cấu hình của transaction bên ngoài quyết định hành vi thực tế của đơn vị công việc. Ví dụ:
+This means the outer transaction's configuration determines the actual behavior of the unit of work. For example:
 
 ```java
 @Transactional(readOnly = true)
@@ -212,9 +212,9 @@ public PersonDetails loadDetailsAndUpdate(Long personId) {
 }
 ```
 
-Đoạn code này thiết kế sai: lời gọi `save()` bên trong không tự chuyển transaction read-only bên ngoài thành transaction ghi. Không đặt thao tác thay đổi graph trong một service transaction được đánh dấu read-only.
+This code is poorly designed: the inner `save()` call does not automatically convert the outer read-only transaction into a write transaction. Do not place graph-mutating operations inside a service transaction marked read-only.
 
-Hãy dùng transaction ghi cho use case có bất kỳ thao tác thay đổi dữ liệu nào:
+Use a write transaction for use cases that perform any data modification:
 
 ```java
 @Transactional
@@ -225,11 +225,11 @@ public Person rename(Long personId, String newName) {
 }
 ```
 
-Nếu cần tách phần đọc và ghi, hãy thiết kế các service/use case riêng với transaction boundary rõ ràng. Không trông chờ annotation ở repository con ghi đè access mode của transaction đã mở ở tầng trên.
+If reads and writes need to be separated, design separate services/use cases with clear transaction boundaries. Do not expect annotations on a child repository to override the access mode of a transaction already opened at a higher layer.
 
-## 8. Tùy chỉnh transaction của CRUD method
+## 8. Customizing CRUD Method Transactions
 
-Nếu một CRUD method cần timeout hoặc thuộc tính transaction khác, có thể redeclare method trong repository và thêm annotation phù hợp:
+If a CRUD method needs a timeout or other transaction attributes, you can redeclare the method in the repository and add the appropriate annotation:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -244,30 +244,30 @@ public interface MovieRepository extends Neo4jRepository<Movie, Long> {
 }
 ```
 
-Ví dụ minh họa cách redeclare để điều chỉnh metadata transaction. Chỉ đặt timeout khi có yêu cầu vận hành cụ thể và giá trị phù hợp với thời gian truy vấn thực tế. Khi method được gọi bên trong transaction service đã tồn tại, transaction bên ngoài vẫn chi phối theo propagation.
+This example illustrates redeclaring to adjust transaction metadata. Only set a timeout when there is a specific operational requirement and the value fits actual query execution times. When the method is called inside an existing service transaction, the outer transaction still governs behavior according to propagation.
 
-## 9. Transaction qua proxy và lời gọi nội bộ
+## 9. Transactions via Proxy and Internal Calls
 
-`@Transactional` dạng annotation được Spring áp dụng thông qua proxy/AOP. Lời gọi từ bên ngoài bean đi qua proxy mới được xử lý theo cấu hình transaction. Một method trong cùng class gọi trực tiếp method khác (`self-invocation`) thường không đi qua proxy, nên annotation trên method được gọi nội bộ có thể không được áp dụng như mong đợi.
+Annotation-based `@Transactional` is applied by Spring through proxies/AOP. Calls from outside the bean go through the proxy and are processed according to the transaction configuration. One method in the same class calling another directly (`self-invocation`) usually bypasses the proxy, so the annotation on the internally called method may not take effect as expected.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 @Service
 public class ImportService {
 
     public void importAll() {
-        importOne(); // Gọi nội bộ, không đi qua proxy.
+        importOne(); // Internal call, does not go through proxy.
     }
 
     @Transactional
     public void importOne() {
-        // Ghi graph.
+        // Write to the graph.
     }
 }
 ```
 
-Nếu cần transaction cho toàn bộ import, hãy đặt annotation trên phương thức public được gọi từ bên ngoài:
+If a transaction is needed for the entire import, place the annotation on the public method called from outside:
 
 ```java
 @Transactional
@@ -276,11 +276,11 @@ public void importAll() {
 }
 ```
 
-Hoặc tách thao tác thành một Spring bean khác để lời gọi đi qua proxy. Với logic nội bộ cần điều khiển transaction bằng code, dùng `TransactionTemplate` là một lựa chọn rõ ràng.
+Or extract the operation into another Spring bean so the call goes through the proxy. For internal logic that requires programmatic transaction control, using `TransactionTemplate` is a clear option.
 
-## 10. Dùng TransactionTemplate khi cần điều khiển bằng code
+## 10. Using TransactionTemplate When Programmatic Control Is Needed
 
-`TransactionTemplate` hữu ích khi ranh giới giao dịch không thể biểu diễn thuận tiện bằng proxy annotation, ví dụ cần chạy một đoạn code nội bộ trong transaction read-only:
+`TransactionTemplate` is useful when transaction boundaries cannot be conveniently expressed with proxy annotations, such as running an internal block of code inside a read-only transaction:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -313,65 +313,65 @@ public class PersonReadService {
 }
 ```
 
-`TransactionTemplate` sử dụng transaction manager được inject. Trong ứng dụng có nhiều transaction manager, cần inject đúng bean Neo4j. Không cần dùng `TransactionTemplate` cho mọi repository call; `@Transactional` trên service vẫn là cách đơn giản và phổ biến cho ranh giới nghiệp vụ.
+`TransactionTemplate` uses the injected transaction manager. In an application with multiple transaction managers, inject the right Neo4j bean. There is no need to use `TransactionTemplate` for every repository call; `@Transactional` on the service remains the simplest and most common approach for business boundaries.
 
-## 11. Quy tắc rollback mặc định
+## 11. Default Rollback Rules
 
-Khi transaction Spring gặp lỗi, quy tắc rollback quyết định các thay đổi được commit hay hoàn tác. Mặc định, Spring đánh dấu rollback khi có `RuntimeException` hoặc `Error`. Checked exception không tự động kích hoạt rollback theo quy tắc mặc định.
+When a Spring transaction encounters an error, rollback rules determine whether changes are committed or undone. By default, Spring marks a transaction for rollback on `RuntimeException` or `Error`. Checked exceptions do not automatically trigger a rollback under the default rules.
 
-Nếu use case cần rollback cả checked exception, khai báo:
+If a use case needs to roll back on checked exceptions as well, declare:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
 public void importPeople() throws Exception {
-    // Nhiều thao tác ghi graph.
+    // Multiple graph write operations.
 }
 ```
 
-Không bắt exception rồi bỏ qua nếu nghiệp vụ yêu cầu rollback. Nếu cần chuyển đổi lỗi, hãy ném lại exception phù hợp hoặc chủ động đánh dấu transaction rollback-only.
+Do not catch an exception and ignore it if the business logic requires a rollback. If error translation is needed, rethrow an appropriate exception or explicitly mark the transaction as rollback-only.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ mọi query method có `find` đều tự read-only | Custom `@Query` có thể chứa `MERGE` hoặc thao tác ghi | Đánh dấu `@Transactional(readOnly = true)` khi chắc chắn chỉ đọc |
-| Nghĩ class-level read-only tự áp dụng đúng cho mọi method tự khai báo | Method query có thể có access mode không phù hợp | Khai báo transaction rõ ở repository hoặc service |
-| Đặt repository read-only nhưng không ghi đè method ghi | Write method chạy trong transaction read-only | Thêm `@Transactional` cho method ghi hoặc chuyển boundary lên service |
-| Gọi nhiều repository method và kỳ vọng chúng tự chung một transaction | Mỗi lời gọi độc lập có thể có transaction riêng | Đặt `@Transactional` trên service/facade |
-| Gọi `save()` bên trong service read-only | Transaction bên ngoài vẫn chi phối | Đổi service sang transaction ghi |
-| Coi `readOnly` là quyền cấm ghi | Nhầm access mode với cơ chế phân quyền | Quản lý quyền tại Neo4j và khai báo đúng transaction |
-| Dùng `@Transactional` ở method private hoặc self-invocation | Proxy có thể không áp dụng annotation | Dùng public boundary qua proxy hoặc `TransactionTemplate` |
-| Dùng checked exception và mong tự rollback | Transaction có thể commit theo mặc định | Cấu hình `rollbackFor` hoặc ném unchecked exception phù hợp |
-| Dùng sai transaction manager trong ứng dụng nhiều database | Lời gọi không tham gia transaction Neo4j mong muốn | Chỉ định đúng bean transaction manager |
+| Assuming every query method starting with `find` is automatically read-only | A custom `@Query` may contain `MERGE` or write operations | Mark `@Transactional(readOnly = true)` when guaranteed read-only |
+| Assuming class-level read-only automatically applies properly to all custom methods | Query methods may get an inappropriate access mode | Declare transactions explicitly on the repository or service |
+| Marking a repository read-only without overriding write methods | Write methods run in a read-only transaction | Add `@Transactional` to write methods or move the boundary up to the service |
+| Calling multiple repository methods and expecting them to share a transaction automatically | Each independent call may get its own transaction | Place `@Transactional` on the service/facade |
+| Calling `save()` inside a read-only service | The outer transaction still governs | Change the service to a write transaction |
+| Treating `readOnly` as write-protection permission | Confuses access mode with authorization | Manage permissions in Neo4j and declare the proper transaction |
+| Using `@Transactional` on private methods or via self-invocation | Proxy may not apply the annotation | Use a public boundary through the proxy or `TransactionTemplate` |
+| Using checked exceptions and expecting automatic rollback | Transaction may commit by default | Configure `rollbackFor` or throw an appropriate unchecked exception |
+| Using the wrong transaction manager in a multi-database application | Calls do not join the intended Neo4j transaction | Specify the correct transaction manager bean |
 
-## 13. Checklist thiết kế transaction đồng bộ
+## 13. Synchronous Transaction Design Checklist
 
-- Xác định method đang dùng CRUD kế thừa hay query method tự khai báo.
-- Nhớ rằng `SimpleNeo4jRepository` mặc định read-only; các CRUD method ghi có annotation ghi đè.
-- Đánh dấu rõ query method chỉ đọc bằng `@Transactional(readOnly = true)`.
-- Dùng `@Transactional` thông thường cho query method có thay đổi graph.
-- Đặt transaction boundary tại service khi một use case gồm nhiều repository/client call.
-- Không đặt thao tác ghi bên trong transaction read-only bên ngoài.
-- Dùng đúng transaction manager Neo4j nếu ứng dụng có nhiều manager.
-- Đảm bảo lời gọi transactional đi qua Spring proxy; cân nhắc `TransactionTemplate` cho logic nội bộ.
-- Xác định rollback rule cho checked exception nếu use case cần.
-- Kiểm thử cả trường hợp commit và rollback với Neo4j integration test.
+- Identify whether a method is an inherited CRUD method or a custom-declared query method.
+- Remember that `SimpleNeo4jRepository` defaults to read-only; CRUD write methods have overriding annotations.
+- Explicitly mark read-only query methods with `@Transactional(readOnly = true)`.
+- Use standard `@Transactional` for query methods that mutate the graph.
+- Place the transaction boundary at the service when a use case comprises multiple repository/client calls.
+- Do not place write operations inside an outer read-only transaction.
+- Use the correct Neo4j transaction manager if the application has multiple managers.
+- Ensure transactional calls go through the Spring proxy; consider `TransactionTemplate` for internal logic.
+- Define rollback rules for checked exceptions if the use case requires them.
+- Test both commit and rollback cases with Neo4j integration tests.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Tạo `PersonRepository` và liệt kê các CRUD method đọc, ghi có transaction mặc định nào.
-2. Viết `findByNameContaining` và đánh dấu `@Transactional(readOnly = true)`.
-3. Viết `@Query` dùng `SET p.name = $newName`; đánh dấu `@Transactional` và giải thích vì sao không được read-only.
-4. Đặt `@Transactional(readOnly = true)` ở cấp repository rồi ghi đè một method cập nhật bằng `@Transactional`.
-5. Tạo service gọi `PersonRepository` và `MovieRepository` trong cùng một transaction read-only.
-6. Tạo service lưu entity và ghi audit trong một transaction; cố ý phát sinh exception để kiểm tra rollback.
-7. Thử gọi method ghi bên trong service read-only và giải thích vì sao annotation của method con không chuyển transaction bên ngoài thành read/write.
-8. Tạo một method private được đánh dấu `@Transactional`, gọi nội bộ và quan sát proxy behavior; sau đó sửa bằng `TransactionTemplate`.
-9. Thêm checked exception vào use case và cấu hình `rollbackFor` để kiểm chứng rollback.
+1. Create `PersonRepository` and list which read and write CRUD methods have which default transactions.
+2. Write `findByNameContaining` and annotate it with `@Transactional(readOnly = true)`.
+3. Write a `@Query` using `SET p.name = $newName`; annotate it with `@Transactional` and explain why it must not be read-only.
+4. Place `@Transactional(readOnly = true)` at the repository level and override an update method with `@Transactional`.
+5. Create a service calling `PersonRepository` and `MovieRepository` in the same read-only transaction.
+6. Create a service that saves an entity and writes an audit record in one transaction; intentionally throw an exception to verify rollback.
+7. Try calling a write method inside a read-only service and explain why the child method's annotation does not convert the outer transaction to read/write.
+8. Create a private method annotated with `@Transactional`, call it internally, and observe proxy behavior; then fix it using `TransactionTemplate`.
+9. Add a checked exception to a use case and configure `rollbackFor` to verify rollback.
 
-Khi hoàn thành, bạn cần phân biệt được transaction mặc định của CRUD kế thừa với transaction của phương thức truy vấn tự khai báo. CRUD ghi có transaction đọc/ghi, CRUD đọc chuẩn được đánh dấu read-only; còn query method cần được đánh dấu theo đúng bản chất Cypher. Đặt transaction ở service giúp nhiều thao tác graph trở thành một đơn vị công việc nhất quán.
+Upon completion, you should be able to distinguish default inherited CRUD transactions from custom-declared query method transactions. CRUD write operations have read/write transactions, standard CRUD reads are marked read-only, while query methods must be annotated according to the true nature of their Cypher. Placing transactions at the service turns multiple graph operations into a consistent unit of work.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — FAQ: read-only transactions and repository methods](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — SimpleNeo4jRepository API 8.1.x](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/support/SimpleNeo4jRepository.html)

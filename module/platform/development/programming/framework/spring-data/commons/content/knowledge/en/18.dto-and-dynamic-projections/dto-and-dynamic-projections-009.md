@@ -1,53 +1,53 @@
-# Lựa chọn entity, interface projection hoặc DTO theo ca sử dụng
+# Choosing Entity, Interface Projection, or DTO by Use Case
 
-Trong chương **DTO và projection động** của module **SPRING_DATA_COMMONS**, kiểu kết quả repository cần xuất phát từ công việc phía gọi sẽ thực hiện. Một lệnh hủy đơn hàng, một bảng danh sách và một tệp xuất dữ liệu có thể cùng dùng dữ liệu đơn hàng nhưng cần những hợp đồng khác nhau.
+In the **DTOs and Dynamic Projections** chapter of the **SPRING_DATA_COMMONS** module, the repository return type should follow from the work the caller will perform. An order cancellation command, a list table, and a data export file may all use order data while requiring different contracts.
 
-**Chọn entity khi cần làm việc với hành vi và trạng thái của aggregate; cân nhắc interface projection cho góc nhìn đọc theo property; chọn DTO khi cần một cấu trúc giá trị được kiểm soát rõ.** Một ca sử dụng cũng có thể đọc bằng projection rồi chuyển thành DTO ở ranh giới phản hồi. Không bắt buộc một lựa chọn phải được dùng cho mọi tầng.
+**Choose an entity when working with aggregate behavior and state; consider an interface projection for a property-based read view; choose a DTO when you need a clearly controlled value structure.** A use case can also read via a projection and convert into a DTO at the response boundary. No single option is forced across every layer.
 
-## 1. So sánh theo trách nhiệm
+## 1. Comparing by responsibility
 
-Spring Data cho phép query method trả về các góc nhìn riêng của aggregate thay vì luôn trả aggregate root. Interface projection được cung cấp bằng proxy; class-based projection tạo instance DTO qua cơ chế khởi tạo phù hợp. Xem [Spring Data Commons — Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
+Spring Data allows query methods to return custom views of an aggregate instead of always returning the aggregate root. Interface projections are supplied via proxies; class-based projections instantiate DTOs via the appropriate creation mechanism. See [Spring Data Commons — Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
 
-| Tiêu chí | Entity/aggregate | Interface projection | DTO/class/record |
+| Criterion | Entity/aggregate | Interface projection | DTO/class/record |
 | --- | --- | --- | --- |
-| Mục đích chính | Biểu diễn đối tượng nghiệp vụ và trạng thái được lưu | Đọc một góc nhìn qua accessor | Mang một tập giá trị có hình dạng xác định |
-| Hợp đồng nổi bật | Định danh, trạng thái, hành vi | Getter khớp dữ liệu nguồn hoặc cơ chế tính toán được hỗ trợ | Constructor, component và API đọc dữ liệu |
-| Cách sử dụng thường gặp | Áp dụng quy tắc rồi lưu thay đổi | Đọc các trường cần cho chức năng nội bộ | Phản hồi API, xuất dữ liệu, kết quả báo cáo |
-| Điều cần chú ý | Giao dịch, vòng đời và mapping của store | Nguồn proxy, null, property lồng | Cách tạo DTO, tên/kiểu tham số, dữ liệu đã được sao chép đến mức nào |
-| Có tự bảo đảm truy vấn nhẹ hơn không? | Không | Không | Không |
+| Primary purpose | Represent business object and persisted state | Read a view through accessors | Carry a value set with a fixed shape |
+| Prominent contract | Identity, state, behavior | Getters matching source data or supported computation | Constructor, components, and data-reading API |
+| Common usage | Enforce rules and persist changes | Read fields needed for internal features | API responses, data exports, report rows |
+| Things to watch | Transactions, lifecycle, and store mapping | Proxy source, nulls, nested properties | How DTO is built, parameter names/types, depth of copying |
+| Automatically guarantees lighter queries? | No | No | No |
 
-Các cột là định hướng thiết kế, không phải một luật rằng DTO chỉ dùng ngoài hệ thống hay interface chỉ dùng trong repository.
+The columns are design guidelines, not a rigid rule that DTOs are only for external callers or interfaces are only for repositories.
 
-### Entity không đồng nghĩa với một đồ thị đã tải hết
+### Entities do not equate to a fully loaded graph
 
-“Trả entity” mô tả kiểu đối tượng nhận được, không cam kết mọi quan hệ và collection đều đã tải. Ngược lại, một projection có ít getter cũng không cam kết mọi store chỉ đọc đúng số field tương ứng.
+"Returning an entity" describes the type of object received, not a guarantee that all relationships and collections have been loaded. Conversely, a projection with few getters does not guarantee every store reads only that exact number of fields.
 
-Vòng đời entity còn phụ thuộc store. Không mang giả định về JPA persistence context, lazy loading hoặc dirty checking áp dụng chung cho tất cả module Spring Data.
+Entity lifecycle also depends on the store. Do not carry assumptions about the JPA persistence context, lazy loading, or dirty checking indiscriminately to every Spring Data module.
 
-### DTO có hai cách xuất hiện khác nhau
+### DTOs appear in two distinct ways
 
-Cần tách rõ:
+Keep these separate:
 
-1. **DTO projection tại query:** repository yêu cầu trả một kiểu DTO; store và hạ tầng query quyết định cách tạo dữ liệu đó.
-2. **DTO phản hồi do ứng dụng tạo:** service ánh xạ từ entity hoặc projection đã đọc sang cấu trúc bên gọi cần.
+1. **DTO projection at query time:** the repository is declared to return a DTO type; the store and query infrastructure determine how that data is built.
+2. **Response DTO created by the application:** a service maps from an already-read entity or projection into the structure the caller needs.
 
-Hai cách có thể cho JSON giống nhau nhưng đọc dữ liệu tại nguồn theo những đường khác nhau. Nhìn hình dạng phản hồi không đủ kết luận hiệu năng truy vấn.
+Both approaches can produce identical JSON while reading source data via different paths. Looking at the response shape alone is not enough to infer query performance.
 
-## 2. Một mô hình đơn hàng, ba nhu cầu
+## 2. One order model, three needs
 
-Giả sử domain type `PurchaseOrder` đã được ánh xạ trong ứng dụng:
+Suppose a `PurchaseOrder` domain type is mapped in the application:
 
-| Property | Kiểu Java | Vai trò |
+| Property | Java type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh đơn |
-| `customerName` | `String` | Tên khách hàng |
-| `status` | `OrderStatus` | Trạng thái đơn |
-| `total` | `BigDecimal` | Giá trị đơn |
-| `currency` | `String` | Mã tiền tệ |
-| `createdAt` | `Instant` | Thời điểm tạo |
-| `internalNote` | `String` | Ghi chú xử lý nội bộ |
+| `id` | `Long` | Order identifier |
+| `customerName` | `String` | Customer name |
+| `status` | `OrderStatus` | Order status |
+| `total` | `BigDecimal` | Order total |
+| `currency` | `String` | Currency code |
+| `createdAt` | `Instant` | Creation timestamp |
+| `internalNote` | `String` | Internal processing note |
 
-Enum minh họa:
+Illustrative enum:
 
 ```java
 public enum OrderStatus {
@@ -57,30 +57,30 @@ public enum OrderStatus {
 }
 ```
 
-Ba ca sử dụng:
+Three use cases:
 
-| Ca sử dụng | Việc cần làm | Dữ liệu hoặc hành vi cần |
+| Use case | Work to perform | Data or behavior needed |
 | --- | --- | --- |
-| Hủy một đơn | Kiểm tra quy tắc trạng thái và ghi thay đổi | Hành vi hủy của aggregate |
-| Xem danh sách đơn đã thanh toán | Hiển thị các giá trị đơn giản | Mã, khách, trạng thái, tổng tiền, tiền tệ |
-| Xuất dữ liệu đơn đã thanh toán | Tạo các hàng có cấu trúc ổn định | Các giá trị trên và thời điểm tạo |
+| Cancel an order | Check status rules and persist change | Aggregate cancellation behavior |
+| View paid order list | Display simple values | ID, customer, status, total, currency |
+| Export paid order data | Produce rows with a stable structure | The values above plus creation timestamp |
 
-Trong bài, giả định `PurchaseOrder.cancel()` chứa quy tắc chỉ cho phép hủy đơn ở trạng thái `NEW`. Đây là quy tắc nghiệp vụ của ví dụ, không phải chức năng Spring Data tự cung cấp.
+In this lesson, assume `PurchaseOrder.cancel()` enforces a rule allowing cancellation only in `NEW` status. That is an example business rule, not a built-in Spring Data feature.
 
-Các kiểu Java bên dưới được dùng trong cùng package ví dụ. Domain type và cấu hình store đã có sẵn; đoạn mã không lựa chọn annotation ánh xạ dành cho một store cụ thể.
+The Java types below are used within the same example package. The domain type and store configuration are assumed in place; the snippets do not pick store-specific mapping annotations.
 
-## 3. Ca sử dụng có hành vi: làm việc với entity
+## 3. Use cases with behavior: working with entities
 
-Với thao tác hủy, cần một đối tượng có hành vi nghiệp vụ chứ không chỉ một tập getter cho màn hình.
+For cancellation, you need an object carrying business behavior rather than merely a set of getters for a screen.
 
-Kết quả phản hồi của lệnh có thể rất nhỏ:
+The command's response can be very small:
 
 ```java
 public record OrderCommandResult(Long id, OrderStatus status) {
 }
 ```
 
-Phần xử lý minh họa trong service:
+Illustrative processing in a service:
 
 ```java
 public OrderCommandResult cancel(Long orderId) {
@@ -98,27 +98,27 @@ public OrderCommandResult cancel(Long orderId) {
 }
 ```
 
-Ở đây `repository` là `OrderRepository` khai báo ở mục 6; giả định entity cung cấp các getter tương ứng. Luồng xử lý cần ranh giới giao dịch và kiểm soát cạnh tranh phù hợp với store.
+Here `repository` is the `OrderRepository` declared in section 6; assume the entity provides the corresponding getters. The flow needs transaction boundaries and concurrency control appropriate for the store.
 
-`CrudRepository` định nghĩa các thao tác tìm và lưu theo kiểu domain của repository. Khi cần tiếp tục sử dụng đối tượng đã lưu, dùng instance trả về từ `save`. Xem [API CrudRepository](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
+`CrudRepository` defines find and save operations in terms of the repository's domain type. When you need to continue using the saved object, use the instance returned from `save`. See [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
 
-Với JPA, service thường là nơi xác định transaction bao trùm các lời gọi repository của một đơn vị công việc. Quy tắc giao dịch cụ thể thuộc module JPA; xem [Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
+With JPA, the service is usually where transactions spanning the repository calls of a unit of work are demarcated. Specific transaction rules belong to the JPA module; see [Transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
 
-### Vì sao không đọc một view rồi tự dựng entity để lưu?
+### Why not read a view and construct an entity to save?
 
-Giả sử view danh sách không có `internalNote` và các trạng thái liên quan khác của aggregate. Tạo một `PurchaseOrder` mới từ view rồi gọi `save` không có nghĩa các giá trị thiếu sẽ tự được giữ nguyên.
+Suppose the list view lacks `internalNote` and other related aggregate state. Creating a new `PurchaseOrder` from the view and calling `save` does not mean missing values will automatically be preserved.
 
-Khi cần cập nhật, chọn một đường ghi có hợp đồng rõ ràng. Ví dụ này dùng aggregate để giữ quy tắc hủy tại đúng nơi; không dùng góc nhìn đọc làm bản thay thế ngầm cho toàn bộ đối tượng được lưu.
+When updates are needed, pick a write path with an explicit contract. This example uses the aggregate to keep cancellation rules in the right place; do not use a read view as an implicit substitute for the whole persisted object.
 
-### Entity trong xử lý không buộc phải là phản hồi ngoài cùng
+### Entities in processing do not have to be the outward response
 
-Service đã dùng entity để thực hiện hành vi nhưng chỉ trả `OrderCommandResult`. Đây là một kết hợp hợp lý: đối tượng dùng để quyết định và cập nhật có trách nhiệm khác với dữ liệu thông báo kết quả.
+The service used the entity to execute behavior yet returned only `OrderCommandResult`. That is a sound combination: the object used to decide and update has a different responsibility from the data reporting the outcome.
 
-Nếu entity đã có sẵn sau thao tác, việc tạo phản hồi từ nó cũng có thể tránh một truy vấn projection chỉ để đọc lại vài giá trị vừa nhận được.
+If the entity is already available after the operation, building the response from it can also avoid a projection query just to re-read a few values already in hand.
 
-## 4. Góc nhìn đọc theo property: interface projection
+## 4. Property-based read view: interface projection
 
-Bảng danh sách không hủy đơn, không cần ghi chú nội bộ và không cần toàn bộ API của aggregate. Có thể biểu đạt tập dữ liệu cần đọc:
+The list table does not cancel orders, does not need internal notes, and does not need the aggregate's full API. You can express the data set to read as:
 
 ```java
 import java.math.BigDecimal;
@@ -137,32 +137,32 @@ public interface OrderListView {
 }
 ```
 
-Các accessor khớp các property của `PurchaseOrder`. Interface này được thiết kế như một projection riêng, nằm ngoài hệ thống kế thừa của domain type.
+The accessors match properties on `PurchaseOrder`. This interface is designed as a separate projection outside the domain type's inheritance hierarchy.
 
-Ưu điểm trong ca sử dụng này:
+Advantages in this use case:
 
-- Chữ ký đọc cho thấy đúng những giá trị bảng cần.
-- Phần sử dụng view không có các phương thức hủy hoặc cập nhật đơn.
-- Tập property dễ đối chiếu với yêu cầu hiển thị.
-- Có thể mở rộng phần đọc mà không trả thêm toàn bộ cấu trúc domain.
+- The read signature shows the exact values the table needs.
+- View consumers do not see methods to cancel or modify orders.
+- The property set is easy to align with display requirements.
+- Reads can be extended without returning the entire domain structure.
 
-Tuy nhiên, proxy projection vẫn có nguồn dữ liệu đằng sau. Getter có thể đọc từ map, đối tượng hoặc kết quả do store thích nghi. Một interface chỉ có getter không tự tạo một bản sao bất biến của mọi dữ liệu nguồn.
+However, a projection proxy still has a backing data source. Getters may read from a map, an object, or a store-adapted result. An interface with only getters does not automatically create an immutable copy of all source data.
 
-### Khi interface là lựa chọn gọn
+### When an interface is a concise choice
 
-Một service nội bộ đọc vài property rồi tính toán hoặc tạo response ngay có thể dùng interface projection thuận tiện. Không cần tự tạo một class chỉ để chứa đúng các getter này.
+An internal service that reads a few properties and immediately computes or builds a response can use an interface projection conveniently. There is no need to write a class just to hold those exact getters.
 
-Nếu yêu cầu chuyển sang một kết quả có quy tắc equality theo giá trị, cần được tạo thủ công ở nhiều nơi hoặc cần rời ngữ cảnh đọc dưới dạng dữ liệu độc lập, DTO có thể diễn đạt hợp đồng rõ hơn.
+If requirements shift toward value-based equality, manual construction in multiple places, or leaving the read context as standalone data, a DTO may express the contract more clearly.
 
-### Giữ getter phục vụ một nhu cầu cụ thể
+### Keep getters serving a concrete need
 
-Không thêm danh sách dòng hàng, toàn bộ khách hàng, lịch sử thanh toán và metadata chỉ để dùng một interface cho mọi màn hình. Mỗi getter mới có thể mở rộng lượng dữ liệu hoặc đường truy cập mà query cần hỗ trợ.
+Do not add line-item lists, full customer records, payment history, and metadata just to reuse one interface across every screen. Each added getter can expand the data volume or access paths the query must support.
 
-Một interface projection tốt không nhất thiết là nhỏ nhất có thể; nó cần đủ dữ liệu cho một nhu cầu đọc đã xác định. View quá hẹp khiến service phải truy vấn bổ sung cho từng hàng cũng là một thiết kế cần xem lại.
+A good interface projection is not necessarily the smallest possible one; it needs enough data for a defined read need. A view that is too narrow, forcing the service to issue extra queries per row, is also a design to revisit.
 
-## 5. Hợp đồng giá trị rõ ràng: DTO và record
+## 5. Explicit value contracts: DTOs and records
 
-Với tệp xuất dữ liệu, ứng dụng cần một hàng gồm các giá trị cụ thể. Record minh họa sau dùng Java 17 trở lên:
+For data exports, the application needs a row holding concrete values. The illustrative record below uses Java 17 or later:
 
 ```java
 import java.math.BigDecimal;
@@ -178,23 +178,23 @@ public record OrderExportRow(
 }
 ```
 
-Đây là cấu trúc dữ liệu của hàng xuất, không phải entity đơn hàng. Nó không cần biết cách hủy đơn hoặc lưu thay đổi.
+This is the data structure of an export row, not the order entity. It does not need to know how to cancel orders or persist changes.
 
-Java record cung cấp các component, canonical constructor và các phương thức theo giá trị như `equals`, `hashCode`, `toString`. Record có tính bất biến nông; xem [Java Record](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html).
+Java records provide components, a canonical constructor, and value-based methods such as `equals`, `hashCode`, and `toString`. Records are shallowly immutable; see [Java Record](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html).
 
-Trong ví dụ, các component dùng kiểu giá trị phù hợp để mang dữ liệu đã đọc. Nếu một DTO chứa collection mutable hoặc một entity bên trong, bản thân việc khai báo record không biến các đối tượng được tham chiếu thành bất biến.
+In the example, components use appropriate value types to carry read data. If a DTO holds a mutable collection or an entity inside, merely declaring a record does not make the referenced objects immutable.
 
-### DTO có thể tạo tại query hoặc sau khi đọc
+### DTOs can be built at query time or after reading
 
-Repository có thể trả trực tiếp `OrderExportRow` nếu store và loại query hỗ trợ DTO projection. Khi đó hợp đồng constructor/component tham gia vào quá trình ánh xạ kết quả.
+A repository can return `OrderExportRow` directly if the store and query type support DTO projections. In that case, the constructor/component contract participates in result mapping.
 
-Ứng dụng cũng có thể tạo DTO từ entity hoặc interface projection đã đọc. Lựa chọn này ổn định hình dạng dữ liệu đầu ra, nhưng không làm giảm ngược lượng dữ liệu của truy vấn đã hoàn tất.
+The application can also construct the DTO from an already-read entity or interface projection. This option stabilizes the output data shape, yet it does not retroactively reduce the data fetched by the completed query.
 
-Nếu DTO là class nhiều constructor thay vì record, cần bảo đảm framework nhận diện đúng constructor dùng cho projection, chẳng hạn dùng `@PersistenceCreator` khi cần. Việc chọn constructor và ánh xạ giá trị vẫn phải theo hợp đồng query của store.
+If the DTO is a multi-constructor class instead of a record, ensure the framework recognizes the constructor meant for projection, such as using `@PersistenceCreator` when needed. Constructor selection and value mapping must still follow the store's query contract.
 
-### DTO phù hợp cho kết quả tổng hợp riêng
+### DTOs fit dedicated aggregated results
 
-Một báo cáo doanh thu theo trạng thái và tiền tệ có thể cần:
+A revenue report grouped by status and currency might need:
 
 ```java
 import java.math.BigDecimal;
@@ -207,13 +207,13 @@ public record RevenueSummaryRow(
 }
 ```
 
-Một hàng như vậy tổng hợp nhiều đơn; nó không phải một `PurchaseOrder` bị bỏ bớt field. Chọn một kiểu báo cáo riêng giúp tránh tạo entity có định danh hoặc trạng thái không còn đúng ý nghĩa.
+Such a row aggregates multiple orders; it is not a `PurchaseOrder` with fields omitted. Choosing a dedicated report type avoids fabricating an entity whose identity or status no longer makes sense.
 
-Truy vấn tổng hợp và kiểu giá trị trả về phải được thiết kế theo store. Mã trên chỉ biểu đạt cấu trúc mong muốn; nó không tự thực hiện việc đếm hay cộng doanh thu.
+The aggregation query and returned value types must be designed for the store. The code above only declares the desired shape; it does not perform counting or revenue summing itself.
 
-## 6. Một repository có thể phục vụ nhiều kiểu kết quả
+## 6. One repository can serve multiple result types
 
-Giả sử các kiểu ví dụ nằm trong cùng package và ứng dụng đã cấu hình module store phù hợp:
+Suppose the example types reside in the same package and the application has configured an appropriate store module:
 
 ```java
 import java.util.List;
@@ -235,20 +235,20 @@ public interface OrderRepository
 }
 ```
 
-Ý nghĩa của các phương thức:
+Meaning of each method:
 
-| Đường sử dụng | Kiểu kết quả | Ca sử dụng |
+| Usage path | Result type | Use case |
 | --- | --- | --- |
-| `findById` kế thừa từ CRUD | `Optional<PurchaseOrder>` | Lấy aggregate để xử lý nghiệp vụ |
-| Query trả `OrderListView` | Interface projection | Danh sách đọc nội bộ |
-| Query trả `OrderExportRow` | DTO projection | Hàng xuất dữ liệu |
-| Query nhận `Class<T>` | Kiểu được chọn lúc gọi | Nhiều góc nhìn trên cùng một điều kiện đọc |
+| `findById` inherited from CRUD | `Optional<PurchaseOrder>` | Load aggregate for business processing |
+| Query returning `OrderListView` | Interface projection | Internal read list |
+| Query returning `OrderExportRow` | DTO projection | Data export rows |
+| Query accepting `Class<T>` | Type selected at call time | Multiple views over the same read criteria |
 
-Phần `Export` trước `By` trong tên query method mang tính mô tả; điều kiện vẫn là property `status`. Nó giúp phân biệt phương thức trả DTO với phương thức trả interface mà không thay hợp đồng CRUD.
+The `Export` part before `By` in the query method name is descriptive; the predicate remains the `status` property. It distinguishes the DTO-returning method from the interface-returning method without altering CRUD contracts.
 
-Không khai báo lại một base method như `findById` với kiểu trả về không tương thích rồi kỳ vọng biến nó thành projection query. Hãy giữ đường entity và đặt query method riêng cho góc nhìn cần đọc.
+Do not redeclare a base method like `findById` with an incompatible return type expecting to turn it into a projection query. Keep the entity path and add dedicated query methods for read views.
 
-### Lời gọi cố định thể hiện mục đích ngay trong API
+### Fixed calls express intent directly in the API
 
 ```java
 List<OrderListView> views =
@@ -260,9 +260,9 @@ List<OrderExportRow> rows =
                 OrderStatus.PAID);
 ```
 
-Hai phương thức có cùng bộ lọc nghiệp vụ nhưng trả hai cấu trúc phục vụ hai nơi dùng khác nhau. Đây có thể là lựa chọn rõ ràng hơn một phương thức tổng quát nếu service chỉ có vài nhu cầu ổn định.
+Both methods share the same business filter yet return two structures serving two different consumers. This can be clearer than a single generic method when a service only has a few stable needs.
 
-### Projection động giúp chọn hình dạng lúc gọi
+### Dynamic projections choose the shape at call time
 
 ```java
 List<OrderExportRow> rows =
@@ -271,13 +271,13 @@ List<OrderExportRow> rows =
                 OrderExportRow.class);
 ```
 
-`Class<T>` lựa chọn kiểu kết quả, không tự thay đổi điều kiện `status` hoặc các quy tắc nghiệp vụ. Kiểu được chọn vẫn phải có cấu trúc projection mà store xử lý được.
+`Class<T>` selects the result type without changing the `status` predicate or business rules. The chosen type must still have a projection structure that the store can process.
 
-Projection động phù hợp khi việc chọn góc nhìn theo lời gọi mang lại lợi ích rõ. Nó không có nghĩa một repository method sẽ hỗ trợ tùy ý mọi class ứng dụng truyền vào.
+Dynamic projections fit when selecting a view per call provides clear benefit. It does not mean a repository method will arbitrarily support every application class passed in.
 
-## 7. Kết hợp interface ở lớp đọc với DTO phản hồi
+## 7. Combining an interface at the read layer with a response DTO
 
-Giả sử API muốn tên trường khác property domain:
+Suppose the API wants field names different from domain properties:
 
 ```java
 import java.math.BigDecimal;
@@ -300,7 +300,7 @@ public record OrderCard(
 }
 ```
 
-Service có thể ánh xạ rõ ràng:
+The service can map explicitly:
 
 ```java
 List<OrderCard> cards = repository
@@ -310,121 +310,121 @@ List<OrderCard> cards = repository
         .toList();
 ```
 
-Trong luồng này:
+In this flow:
 
-| Tầng | Kiểu | Tên dữ liệu tiêu biểu |
+| Layer | Type | Representative data names |
 | --- | --- | --- |
-| Domain và query | `PurchaseOrder` | `id`, `customerName`, `total` |
-| Góc nhìn đọc | `OrderListView` | Getter tương ứng với property nguồn |
-| Hợp đồng phản hồi | `OrderCard` | `orderId`, `customer`, `amount` |
+| Domain and query | `PurchaseOrder` | `id`, `customerName`, `total` |
+| Read view | `OrderListView` | Getters matching source properties |
+| Response contract | `OrderCard` | `orderId`, `customer`, `amount` |
 
-Không truyền `OrderCard.class` vào một derived dynamic projection rồi mặc định các tên `orderId`, `customer`, `amount` sẽ tự ánh xạ sang các property khác tên. Đoạn mapper trên thể hiện chính xác sự tương ứng đó. Một query tự khai báo có thể có hợp đồng mapping khác, nhưng cần thiết kế riêng.
+Do not pass `OrderCard.class` to a derived dynamic projection and assume names like `orderId`, `customer`, and `amount` will automatically map to differently named properties. The mapper above explicitly expresses that correspondence. A custom-declared query may have a different mapping contract, yet it must be designed separately.
 
-### Khi nào cần bước ánh xạ này?
+### When is this mapping step useful?
 
-Nó hữu ích khi hợp đồng phản hồi cần được đặt tên và phát triển độc lập với mô hình đọc repository, hoặc khi cần tạo một đối tượng giá trị cụ thể để sử dụng sau bước đọc.
+It is useful when the response contract must be named and evolved independently of the repository read model, or when a concrete value object is needed for downstream steps after reading.
 
-Nếu một chức năng nội bộ chỉ dùng vài getter ngay tại nơi gọi và không cần hợp đồng dữ liệu riêng, có thể dùng `OrderListView` trực tiếp. Không cần tạo thêm DTO chỉ vì mọi tầng trong sơ đồ đều phải có một class khác nhau.
+If an internal feature only consumes a few getters right at the call site and needs no separate data contract, `OrderListView` can be used directly. There is no need to create extra DTOs merely so every layer in a diagram has a distinct class.
 
-DTO phản hồi cũng không phải cơ chế tự bảo đảm tính nhất quán của nhiều lần đọc. Một record có các giá trị đã nhận không tạo ra transaction hoặc snapshot dữ liệu cho cả một loạt truy vấn trước đó.
+A response DTO is also not a mechanism that guarantees consistency across multiple reads. A record holding received values does not create a transaction or data snapshot across a series of prior queries.
 
-## 8. Ma trận lựa chọn theo ca sử dụng
+## 8. Selection matrix by use case
 
-| Tình huống | Lựa chọn nên cân nhắc trước | Điều kiện hoặc giới hạn |
+| Situation | Option to consider first | Conditions or limits |
 | --- | --- | --- |
-| Hủy đơn theo quy tắc trạng thái | Entity/aggregate trong luồng ghi | Có ranh giới giao dịch và cơ chế lưu phù hợp |
-| Bảng nội bộ chỉ đọc các property đơn giản | Interface projection | Getter khớp dữ liệu và store hỗ trợ query đó |
-| Phản hồi API có tên trường và cấu trúc riêng | DTO phản hồi | Có bước ánh xạ rõ từ nguồn |
-| Tệp xuất có cấu trúc hàng ổn định | DTO/record | Chọn cách tạo trực tiếp tại query hoặc ánh xạ sau đọc |
-| Báo cáo tổng hợp nhiều đơn | Kiểu DTO báo cáo riêng | Query tổng hợp có kiểu, nhóm và đơn vị dữ liệu rõ |
-| Một màn hình chi tiết chỉ đọc | Projection hoặc DTO đủ cho màn hình | Không bắt buộc entity chỉ vì tên màn hình là “chi tiết” |
-| Cần kiểm tra tồn tại | `existsBy…` phù hợp | Không cần tạo một đối tượng kết quả nhiều field |
-| Chỉ cần số lượng | Truy vấn đếm phù hợp | Kết quả là giá trị số |
-| Entity đã được tải để xử lý lệnh | Tạo phản hồi từ entity hiện có nếu đủ | Không mặc định phải truy vấn lại projection |
-| Nhiều cách hiển thị cùng bộ lọc | Projection động hoặc các query method riêng | Chọn theo mức độ rõ ràng của API và khả năng store |
+| Cancel order per status rules | Entity/aggregate in a write flow | Requires transaction boundary and proper persistence mechanism |
+| Internal table reading simple properties | Interface projection | Getters match data and store supports that query |
+| API response with custom field names and structure | Response DTO | Explicit mapping step from source |
+| Export file with stable row structure | DTO/record | Choose direct query construction or post-read mapping |
+| Summary report across multiple orders | Dedicated report DTO type | Aggregation query has explicit types, grouping, and data unit |
+| Read-only detail screen | Projection or DTO sufficient for the screen | An entity is not mandatory just because the screen is called "details" |
+| Need to check existence | Appropriate `existsBy…` | No need to construct a multi-field result object |
+| Need only a count | Appropriate count query | Result is a numeric value |
+| Entity already loaded for command processing | Build response from existing entity if sufficient | Do not assume you must re-query a projection |
+| Multiple display shapes for same filter | Dynamic projection or separate query methods | Choose based on API clarity and store capabilities |
 
-Các dạng trả về như scalar, collection, projection và các wrapper được mô tả trong [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html). Danh sách đó là khả năng chung; cần đối chiếu module store để biết tổ hợp thực sự hỗ trợ.
+Return forms such as scalars, collections, projections, and wrappers are described in [Repository query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html). That list covers general capabilities; verify against the store module to know which combinations are actually supported.
 
-Để dùng ma trận, hãy bắt đầu bằng câu hỏi nghiệp vụ. “Cần hủy đơn” và “cần hiện trạng thái đơn” là hai yêu cầu khác nhau dù cùng có property `status`.
+To use the matrix, start with the business question. "Need to cancel an order" and "need to display order status" are two distinct requirements even though both involve the `status` property.
 
-## 9. Đánh giá chi phí truy vấn theo nhiều chiều
+## 9. Evaluating query cost across multiple dimensions
 
-Không xếp hạng cố định “DTO nhanh nhất, interface đứng thứ hai, entity chậm nhất”. Kết quả phụ thuộc query, dữ liệu, mapping, provider và cách sử dụng.
+Do not adopt a fixed ranking of "DTO is fastest, interface is second, entity is slowest". Outcomes depend on the query, data, mapping, provider, and usage pattern.
 
-### Số thuộc tính mỗi kết quả
+### Properties per result
 
-Closed interface projection có các accessor khớp property giúp hạ tầng xác định dữ liệu cần thiết. DTO projection có hợp đồng constructor/component cho mục tiêu tương tự. Tuy nhiên, dùng biểu thức động hoặc query tự khai báo có thể thay đổi khả năng tối ưu.
+A closed interface projection with property-matching accessors helps the infrastructure determine required data. A DTO projection uses a constructor/component contract for a similar aim. However, dynamic expressions or explicitly declared queries can alter optimization behavior.
 
-Đối với JPA, lựa chọn các property cấp cao nhất và việc truy cập property lồng có các giới hạn khác nhau; property lồng dẫn đến join có thể khiến phần join được materialize rộng hơn mong đợi. Xem [Projections với JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
+For JPA, selecting top-level properties and accessing nested properties carry different constraints; nested properties leading to joins can cause joined parts to be materialized more broadly than expected. See [Projections with JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
 
-### Số hàng kết quả
+### Number of result rows
 
-Một DTO nhỏ cho mỗi đơn vẫn không giải quyết bài toán tải hàng triệu đơn vào một `List`. Thiết kế phân trang, slicing hoặc scrolling độc lập với việc chọn entity/projection/DTO.
+A small DTO per order still does not solve loading millions of orders into a `List`. Designing pagination, slicing, or scrolling is orthogonal to choosing entity vs. projection vs. DTO.
 
-Các ví dụ dùng `List` để minh họa với tập dữ liệu có giới hạn. Với danh sách tăng lớn, chọn wrapper và cơ chế lấy từng phần phù hợp với store.
+The examples use `List` to illustrate bounded datasets. For growing lists, choose a wrapper and chunked retrieval mechanism suited to the store.
 
-### Số lượt truy vấn
+### Number of query round-trips
 
-Một projection quá hẹp có thể khiến service truy vấn thêm entity cho từng hàng. Ví dụ, đọc 100 view rồi gọi `findById` 100 lần để lấy phần dữ liệu còn thiếu tạo thêm 100 lời gọi đọc.
+An overly narrow projection can force the service to query entities row by row. For example, reading 100 views and then calling `findById` 100 times for missing fields creates 100 extra read round-trips.
 
-Cần xác định đủ dữ liệu cho chức năng ngay từ thiết kế query, hoặc chọn một cách tải bổ sung có chủ đích. Không đánh giá hiệu quả chỉ bằng số getter của view đầu tiên.
+Include sufficient data for the feature from query design time, or pick an intentional batch-loading strategy. Do not judge efficiency solely by the getter count of the initial view.
 
-### Chi phí tạo đối tượng và sử dụng sau khi đọc
+### Object-creation cost and post-read usage
 
-Interface projection có cơ chế proxy; DTO có chi phí tạo và giữ các giá trị. Mapper phản hồi tạo thêm các đối tượng đầu ra. Đây là các chi phí cần quan sát theo dữ liệu thực tế, không phải lý do để tự động bỏ một thiết kế có hợp đồng rõ.
+Interface projections involve proxy mechanics; DTOs incur allocation and value-holding costs. Response mappers allocate additional output objects. These are costs to observe against real data, not reasons to abandon a design with clear contracts.
 
-Khi đánh giá tại dự án, đối chiếu query thực thi, dữ liệu truyền, số lượt đọc và thời gian xử lý với cùng yêu cầu chức năng. Không so sánh hai query lấy dữ liệu khác nhau rồi kết luận một kiểu kết quả luôn ưu việt hơn.
+When evaluating in a project, compare executed queries, data transferred, read round-trips, and processing time for the same functional requirement. Do not compare two queries fetching different data and conclude one result type is always superior.
 
-## 10. Những nhầm lẫn dẫn đến chọn sai kiểu
+## 10. Misconceptions that lead to wrong type choices
 
-### “Chỉ đọc thì luôn dùng projection”
+### "Always use a projection for reads"
 
-Một luồng đọc có thể đã có entity cần thiết, hoặc cần dùng hành vi tính toán của mô hình trên trạng thái phù hợp. Chọn projection chỉ vì đó là thao tác đọc có thể làm phát sinh lần đọc lại không cần thiết.
+A read flow may already hold the needed entity or need the model's domain calculations over proper state. Picking a projection merely because an operation is a read can trigger unnecessary re-reads.
 
-Ngược lại, một màn hình chi tiết không cần hành vi domain vẫn có thể dùng một DTO hoặc view dành riêng. Quyết định cần dựa trên công việc thực tế.
+Conversely, a detail screen that needs no domain behavior can still use a dedicated DTO or view. Base the decision on the actual work required.
 
-### “Interface chỉ có getter nên là snapshot bất biến”
+### "Getter-only interfaces are immutable snapshots"
 
-Projection proxy có nguồn đằng sau; không có setter trong interface chỉ giới hạn API mà bên gọi sử dụng. Nó không tự sao chép hoặc đóng băng mọi đối tượng nguồn.
+A projection proxy has a backing source; lacking setters on the interface only restricts the API visible to callers. It does not automatically copy or freeze every source object.
 
-Nếu cần kết quả độc lập để truyền qua ranh giới ứng dụng, hãy thiết kế dữ liệu DTO và thời điểm ánh xạ rõ ràng. Với DTO chứa tham chiếu mutable, tiếp tục xác định mức sao chép cần thiết.
+If you need a self-contained result to pass across application boundaries, design explicit DTO data and mapping timing. For DTOs holding mutable references, continue checking what copying depth is needed.
 
-### “DTO là entity nhưng ít field hơn”
+### "A DTO is an entity with fewer fields"
 
-DTO không phải một phần trạng thái an toàn để tùy ý chuyển ngược thành entity rồi lưu. Các giá trị không có trong DTO cần được xử lý theo luồng cập nhật được thiết kế rõ.
+A DTO is not a safe partial state to arbitrarily convert back into an entity and save. Values absent from the DTO must be handled by a deliberately designed update flow.
 
-Trong ví dụ, `OrderExportRow` phục vụ xuất dữ liệu. Nó không thể thay cho hợp đồng hủy đơn của `PurchaseOrder`.
+In the example, `OrderExportRow` serves data exports. It cannot stand in for `PurchaseOrder`'s cancellation contract.
 
-### “DTO equality cũng chính là định danh nghiệp vụ”
+### "DTO equality is the same as business identity"
 
-Record sinh equality theo các component. Nếu yêu cầu là mỗi đơn xuất hiện một lần theo `id`, cần biểu đạt quy tắc đó bằng định danh đơn.
+Records generate equality across all components. If the requirement is that each order appears once by `id`, express that rule using the order identifier.
 
-Hai hàng có cùng `id` nhưng khác giá trị được đọc ở hai thời điểm có thể không bằng nhau theo equality của record. Ngược lại, một DTO báo cáo có thể không đại diện cho một đơn riêng lẻ để dùng `id` theo cách đó.
+Two rows with the same `id` but different values read at two points in time may not be equal under record equality. Conversely, a report DTO may not represent a single order at all for `id` to be used that way.
 
-### “Thêm tất cả getter sẽ dùng chung được lâu hơn”
+### "Adding all getters makes a view reusable longer"
 
-Một view bao phủ mọi màn hình thường tăng dần dữ liệu cần đọc và sự phụ thuộc. Một DTO quá nhỏ nhưng buộc mọi bên gọi lấy thêm dữ liệu cũng gây khó khăn.
+A single interface covering every screen tends to accumulate fetched data and coupling over time. An overly tiny DTO that forces callers to fetch more data also causes friction.
 
-Thiết kế hợp đồng vừa đủ cho một nhóm ca sử dụng có yêu cầu giống nhau, đặt tên rõ và xem lại khi nhu cầu thay đổi. Không tối ưu số lượng class bằng cách che các khác biệt nghiệp vụ.
+Design contracts sized cleanly for a group of use cases with shared needs, name them clearly, and revisit when needs evolve. Do not minimize class count by hiding business distinctions.
 
-### “Đổi kiểu trả về là đủ cho mọi store”
+### "Changing the return type works identically across all stores"
 
-Cùng khai báo Commons không đồng nghĩa mọi query của JPA, MongoDB hoặc store khác có cùng khả năng projection, constructor mapping và xử lý quan hệ.
+The same Commons declaration does not mean every query in JPA, MongoDB, or other stores shares the exact same projection, constructor-mapping, and relationship-handling capabilities.
 
-Khi tích hợp, xác nhận đúng module, loại query và phiên bản. Với DTO nhiều constructor, native query hoặc kết quả tổng hợp, kiểm tra thêm hợp đồng tạo đối tượng thay vì chỉ đổi generic của `List`.
+When integrating, confirm the exact module, query form, and version. For multi-constructor DTOs, native queries, or aggregated results, verify the object-creation contract as well rather than only changing the generic parameter of `List`.
 
-## 11. Bài thực hành lựa chọn và giải thích
+## 11. Practice: choosing and explaining
 
-Dùng mô hình đơn hàng trong bài, thực hiện lần lượt:
+Using the order model from this lesson, work through each step:
 
-1. Mô tả dữ liệu và hành vi cần cho thao tác hủy, danh sách đơn thanh toán và tệp xuất.
-2. Chọn kiểu đọc cho từng ca sử dụng; giải thích bằng trách nhiệm thay vì độ ngắn của mã.
-3. Khai báo `OrderListView`, `OrderExportRow` và các query method tương ứng.
-4. Giữ `findById` của CRUD cho luồng làm việc với entity.
-5. Ánh xạ view sang `OrderCard`; chỉ ra vì sao tên trường phản hồi không cần trùng property domain ở bước này.
-6. Dùng phương thức projection động với `OrderExportRow.class`; xác định điều kiện và thứ tự truy vấn vẫn giữ nguyên.
-7. Thiết kế riêng hình dạng một hàng báo cáo theo trạng thái và tiền tệ, thay vì dùng entity giả cho kết quả tổng hợp.
-8. Xác định cách lấy từng phần nếu số đơn lớn; không chỉ thu hẹp field rồi tải toàn bộ.
-9. Nêu dữ liệu cần quan sát trước khi kết luận lựa chọn projection hoặc DTO giúp giảm chi phí đọc.
+1. Describe the data and behavior needed for cancellation, the paid orders list, and the export file.
+2. Pick a read type for each use case; justify by responsibility rather than code brevity.
+3. Declare `OrderListView`, `OrderExportRow`, and the corresponding query methods.
+4. Keep CRUD's `findById` for workflows operating on entities.
+5. Map the view to `OrderCard`; explain why response field names do not need to match domain properties at this step.
+6. Use the dynamic projection method with `OrderExportRow.class`; note that query predicates and ordering remain unchanged.
+7. Design a dedicated report row shape by status and currency instead of misusing an entity for aggregated results.
+8. Identify how to fetch chunks if order counts grow large, rather than merely narrowing fields and loading everything.
+9. List the metrics/evidence to inspect before concluding that a projection or DTO choice reduced read cost.
 
-Các đoạn mã và tình huống là ví dụ thiết kế, không phải báo cáo chạy kiểm thử hay benchmark. Kết quả cần đạt là một hợp đồng phù hợp ở mỗi ranh giới: đúng đối tượng để thực hiện nghiệp vụ, đủ dữ liệu để hoàn thành việc đọc và cấu trúc phản hồi có ý nghĩa với bên sử dụng.
+The code snippets and scenarios are design examples, not test or benchmark reports. The goal is a fitting contract at every boundary: the right object to execute business rules, sufficient data to fulfill reads, and a meaningful response structure for consumers.

@@ -1,43 +1,43 @@
-# Elasticsearch và OpenSearch khi cần kết hợp hạ tầng tìm kiếm hiện có
+# Elasticsearch and OpenSearch When Leveraging Existing Search Infrastructure
 
-Không phải hệ thống nào cũng cần triển khai một vector database riêng. Nếu tổ chức đã vận hành Elasticsearch hoặc OpenSearch để lập chỉ mục nội dung, tìm kiếm toàn văn, lọc metadata, phân tích log hay cung cấp search API, bạn có thể mở rộng hạ tầng đó để lưu embedding và tìm kiếm ngữ nghĩa. Cách tiếp cận này giúp kết hợp lexical search, vector search và dữ liệu nghiệp vụ trong cùng một nền tảng.
+Not every system needs to deploy a separate vector database. If an organization already operates Elasticsearch or OpenSearch for indexing content, full-text search, metadata filtering, log analytics, or providing search APIs, you can extend that infrastructure to store embeddings and run semantic search. This approach lets you combine lexical search, vector search, and business data on a single platform.
 
-Spring AI cung cấp hai implementation riêng là `ElasticsearchVectorStore` và `OpenSearchVectorStore`. Cả hai đều triển khai abstraction `VectorStore`, cho phép ứng dụng thêm `Document`, tìm kiếm tương đồng, xóa và upsert theo capability của implementation. Tuy nhiên, Elasticsearch và OpenSearch đã phát triển thành hai hệ sinh thái độc lập; mapping, client, engine k-NN, filter và một số tính năng nâng cao không thể xem là tương thích hoàn toàn.
+Spring AI provides two separate implementations: `ElasticsearchVectorStore` and `OpenSearchVectorStore`. Both implement the `VectorStore` abstraction, allowing applications to add `Document`s, perform similarity search, delete, and upsert according to each implementation's capabilities. However, Elasticsearch and OpenSearch have evolved into two independent ecosystems; mappings, clients, k-NN engines, filters, and advanced features cannot be assumed to be interchangeable.
 
-Trong module `SPRING_AI_EMBEDDINGS_VECTOR_STORE`, bài học này tập trung vào cách lựa chọn engine, cấu hình Spring AI, thiết kế index, sử dụng metadata filter và mở rộng sang hybrid search khi hệ thống cần kết hợp BM25 với vector ranking.
+Within the `SPRING_AI_EMBEDDINGS_VECTOR_STORE` module, this lesson focuses on choosing an engine, configuring Spring AI, designing indexes, using metadata filters, and extending into hybrid search when a system needs to combine BM25 with vector ranking.
 
-## 1. Vì sao dùng Elasticsearch hoặc OpenSearch cho vector search?
+## 1. Why Use Elasticsearch or OpenSearch for Vector Search?
 
-Elasticsearch và OpenSearch vốn là các search engine hướng document. Ngoài vector, chúng có thể lưu nội dung văn bản, field có cấu trúc, metadata và dữ liệu phục vụ các truy vấn nghiệp vụ khác.
+Elasticsearch and OpenSearch are fundamentally document-oriented search engines. Beyond vectors, they store text content, structured fields, metadata, and data serving other business queries.
 
-Một index tìm kiếm có thể hỗ trợ đồng thời:
+A single search index can simultaneously support:
 
-- **Lexical search:** tìm từ khóa, cụm từ, fuzzy match, analyzer, synonym và BM25.
-- **Dense vector search:** tìm các document gần query embedding bằng k-NN.
-- **Sparse/neural search:** truy xuất dựa trên biểu diễn thưa hoặc mô hình semantic tùy engine và phiên bản.
-- **Metadata filtering:** giới hạn theo tenant, trạng thái, category, thời gian, quyền truy cập hoặc field nghiệp vụ.
-- **Aggregations và facets:** tổng hợp kết quả theo loại, trạng thái, nhãn hoặc khoảng thời gian.
-- **Hybrid search:** kết hợp kết quả lexical và semantic thành một danh sách xếp hạng.
+- **Lexical search:** keywords, phrases, fuzzy matching, analyzers, synonyms, and BM25.
+- **Dense vector search:** finding documents close to a query embedding using k-NN.
+- **Sparse/neural search:** retrieval based on sparse representations or semantic models depending on engine and version.
+- **Metadata filtering:** scoping by tenant, status, category, timestamp, access permissions, or business fields.
+- **Aggregations and facets:** summarizing results by type, status, label, or time range.
+- **Hybrid search:** combining lexical and semantic results into a unified ranked list.
 
-Ví dụ, một cổng tài liệu nội bộ có thể dùng BM25 để tìm chính xác mã lỗi `ERR-1042`, dùng vector search để tìm câu hỏi diễn đạt khác từ nhưng cùng ý nghĩa, rồi kết hợp cả hai để trả về một danh sách kết quả.
+For example, an internal documentation portal can use BM25 to match the exact error code `ERR-1042`, use vector search to match differently worded questions with the same meaning, and combine both into a single result list.
 
-### 1.1. Khi nào phù hợp?
+### 1.1. When Are They a Good Fit?
 
-Elasticsearch/OpenSearch thường đáng cân nhắc khi:
+Elasticsearch/OpenSearch are typically worth considering when:
 
-- Hệ thống đã có cluster, quy trình vận hành, backup, monitoring và phân quyền tương ứng.
-- Search API hiện tại đã dùng analyzer, synonym, field boosting, aggregations hoặc query DSL.
-- Ứng dụng cần lexical, vector và structured filtering trong cùng một request.
-- Đội ngũ muốn dùng một nền tảng tìm kiếm chung cho ứng dụng, catalog, knowledge base và các workload khác.
-- Cần truy cập tính năng native ngoài hợp đồng `VectorStore`, ví dụ hybrid retriever, pipeline ranking, script score hoặc search template.
+- The system already has a cluster along with operations, backup, monitoring, and access control processes.
+- Existing search APIs already rely on analyzers, synonyms, field boosting, aggregations, or query DSL.
+- The application needs lexical, vector, and structured filtering within the same request.
+- The team wants a shared search platform across applications, catalogs, knowledge bases, and other workloads.
+- You need native capabilities beyond the `VectorStore` contract, such as hybrid retrievers, ranking pipelines, script scoring, or search templates.
 
-### 1.2. Khi nào nên cân nhắc vector database chuyên dụng?
+### 1.2. When Should You Consider a Dedicated Vector Database?
 
-Nếu workload chủ yếu là vector search, cần tối ưu sâu cho ANN, collection isolation, vector-specific operations hoặc vận hành một kho vector độc lập, hãy so sánh thêm PGvector, Qdrant và Milvus. Không nên chọn Elasticsearch/OpenSearch chỉ vì chúng đã lưu log; cần đo memory, index size, query latency, recall, write throughput và chi phí cluster trên corpus thực tế.
+If the workload is primarily vector search and requires deep optimization for ANN, collection isolation, vector-specific operations, or operating an independent vector store, also compare PGvector, Qdrant, and Milvus. Do not pick Elasticsearch/OpenSearch simply because they already store logs; measure memory, index size, query latency, recall, write throughput, and cluster cost on your actual corpus.
 
-## 2. Vị trí của hai engine trong kiến trúc Spring AI
+## 2. Where the Two Engines Fit in Spring AI Architecture
 
-Spring AI cung cấp adapter để chuyển `Document` và embedding sang index của từng engine. Ứng dụng nghiệp vụ có thể phụ thuộc vào `VectorStore` nếu chỉ cần các thao tác vector chung.
+Spring AI provides adapters to map `Document`s and embeddings to each engine's index. Business services can depend on `VectorStore` when only common vector operations are needed.
 
 ```mermaid
 flowchart TD
@@ -58,32 +58,32 @@ flowchart TD
     J --> T
 ```
 
-Một deployment thông thường chỉ chọn một backend làm bean `VectorStore` mặc định. Nếu ứng dụng cần chạy song song hai engine để migration hoặc so sánh, hãy đặt hai bean có tên/qualifier rõ ràng và không để service inject một bean mơ hồ.
+A typical deployment configures one backend as the default `VectorStore` bean. If the application must run both engines side by side for migration or comparison, assign explicit bean names/qualifiers and ensure services do not inject an ambiguous bean.
 
-Spring AI quản lý embedding và ánh xạ Document ở tầng adapter. Engine vẫn chịu trách nhiệm lưu index, xây dựng vector index, chạy truy vấn và áp dụng filter. Các tính năng đặc thù như RRF retriever, search pipeline, analyzer tùy chỉnh hoặc truy vấn nhiều nhánh cần client native của engine.
+Spring AI handles embedding generation and `Document` mapping at the adapter layer. The engine remains responsible for storing the index, building vector indexes, executing queries, and applying filters. Engine-specific features such as RRF retrievers, search pipelines, custom analyzers, or multi-branch queries require the engine's native client.
 
-## 3. Elasticsearch và OpenSearch có gì khác nhau?
+## 3. How Do Elasticsearch and OpenSearch Differ?
 
-OpenSearch được phát triển từ một nhánh của Elasticsearch và đã có API, plugin, client và vòng đời release riêng. Tên gọi tương tự không có nghĩa mapping hoặc request body có thể thay thế trực tiếp.
+OpenSearch originated as a fork of Elasticsearch and now has its own APIs, plugins, clients, and release lifecycle. Similar terminology does not mean mappings or request bodies can be swapped directly.
 
-| Khía cạnh | Elasticsearch | OpenSearch |
+| Aspect | Elasticsearch | OpenSearch |
 |---|---|---|
-| Vector field | `dense_vector` | `knn_vector` trong k-NN plugin |
-| ANN | HNSW và các chiến lược/index option theo phiên bản Elastic | k-NN plugin với engine như Lucene, Faiss; NMSLIB đã deprecated |
-| Exact search | `script_score` hoặc các đường tìm kiếm phù hợp phiên bản | Exact/brute-force k-NN qua cấu hình Spring AI hoặc query native |
-| Similarity config | `cosine`, `l2_norm`, `dot_product` trong dense vector | `cosinesimil`, `l1`, `l2`, `linf`, `innerproduct` tùy engine |
-| Metadata filter | Query DSL/filter và filter trong kNN | Query DSL; efficient k-NN filter phụ thuộc engine/method/version |
-| Hybrid search | Retriever tree, RRF, linear retriever và các semantic workflow | `hybrid` query, normalization processor, score ranker/RRF tùy version |
+| Vector field | `dense_vector` | `knn_vector` in the k-NN plugin |
+| ANN | HNSW and index options/strategies by Elastic version | k-NN plugin with engines such as Lucene, Faiss; NMSLIB is deprecated |
+| Exact search | `script_score` or version-appropriate search paths | Exact/brute-force k-NN via Spring AI config or native query |
+| Similarity config | `cosine`, `l2_norm`, `dot_product` on dense vector | `cosinesimil`, `l1`, `l2`, `linf`, `innerproduct` depending on engine |
+| Metadata filter | Query DSL/filters and filters inside kNN | Query DSL; efficient k-NN filtering depends on engine/method/version |
+| Hybrid search | Retriever tree, RRF, linear retriever, and semantic workflows | `hybrid` query, normalization processor, score ranker/RRF depending on version |
 | Spring AI adapter | `ElasticsearchVectorStore` | `OpenSearchVectorStore` |
 | Native client | Elasticsearch Java API Client | OpenSearch Java Client |
 
-Không dùng Elasticsearch client để giả định có thể quản trị OpenSearch đầy đủ, hoặc ngược lại. Hãy dùng starter/client tương ứng với server đang vận hành và kiểm tra ma trận tương thích của phiên bản cụ thể.
+Do not assume an Elasticsearch client can fully manage OpenSearch, or vice versa. Use the starter and client matching your running server and verify the compatibility matrix for that specific version.
 
-## 4. Dense vector và dimension
+## 4. Dense Vectors and Dimensions
 
-Embedding là mảng số thực có độ dài cố định. Nếu `EmbeddingModel` trả vector 1.536 chiều thì field vector trong index phải chấp nhận đúng 1.536 phần tử. Query vector và document vector cũng phải thuộc cùng embedding space.
+An embedding is a fixed-length array of floating-point numbers. If `EmbeddingModel` outputs 1,536-dimensional vectors, the index vector field must accept exactly 1,536 elements. Query vectors and document vectors must also belong to the same embedding space.
 
-Elasticsearch dùng field `dense_vector`. Ví dụ mapping native:
+Elasticsearch uses the `dense_vector` field. Native mapping example:
 
 ```json
 PUT knowledge-es
@@ -103,9 +103,9 @@ PUT knowledge-es
 }
 ```
 
-`dims` là dimension của model thực tế, không phải giá trị mặc định cần sao chép. Elasticsearch có thể tự chọn chiến lược vector index theo phiên bản và loại phần tử; `index_options` cho phép cấu hình cụ thể hơn ở các phiên bản hỗ trợ.
+`dims` represents the actual model dimensions, not a fixed default to copy blindly. Elasticsearch can automatically choose a vector index strategy based on version and element type; `index_options` enables finer configuration on supported versions.
 
-OpenSearch dùng field `knn_vector`. Ví dụ mapping với HNSW và engine Lucene:
+OpenSearch uses the `knn_vector` field. Example mapping with HNSW and the Lucene engine:
 
 ```json
 PUT knowledge-os
@@ -137,27 +137,27 @@ PUT knowledge-os
 }
 ```
 
-Đây là hai mapping minh họa cho hai engine khác nhau. Không copy mapping `dense_vector` của Elasticsearch sang OpenSearch hoặc `knn_vector` sang Elasticsearch.
+These are two illustrative mappings for two different engines. Do not copy an Elasticsearch `dense_vector` mapping into OpenSearch or a `knn_vector` mapping into Elasticsearch.
 
-### 4.1. Chọn similarity function
+### 4.1. Choosing a Similarity Function
 
-Chọn metric theo cách embedding model được huấn luyện và tài liệu của provider:
+Select a metric based on how the embedding model was trained and its provider documentation:
 
-| Engine | Giá trị thường dùng | Ý nghĩa |
+| Engine | Common Values | Meaning |
 |---|---|---|
-| Elasticsearch | `cosine` | Độ tương đồng góc; thường là điểm bắt đầu cho text embedding. |
-| Elasticsearch | `l2_norm` | Khoảng cách Euclidean; giá trị distance thấp hơn tương ứng gần hơn. |
-| Elasticsearch | `dot_product` | Tích vô hướng; cần tuân theo yêu cầu chuẩn hóa của engine/model. |
+| Elasticsearch | `cosine` | Angular similarity; commonly a starting point for text embeddings. |
+| Elasticsearch | `l2_norm` | Euclidean distance; lower distance values mean closer matches. |
+| Elasticsearch | `dot_product` | Dot product; must follow engine/model normalization requirements. |
 | OpenSearch | `cosinesimil` | Cosine similarity. |
 | OpenSearch | `l2` | Euclidean distance. |
 | OpenSearch | `innerproduct` | Inner product. |
-| OpenSearch | `l1`, `linf` | Manhattan và Chebyshev distance. |
+| OpenSearch | `l1`, `linf` | Manhattan and Chebyshev distances. |
 
-Không so sánh score thô của hai engine như cùng một thang đo. Engine có thể chuyển distance thành `_score` theo quy tắc riêng; điều cần so sánh là thứ hạng và chất lượng truy xuất trên cùng bộ query.
+Do not treat raw scores from the two engines as sharing the same scale. Each engine may convert distance into `_score` using its own rules; compare ranking order and retrieval quality on the same query set instead.
 
-## 5. Thêm dependency Spring AI
+## 5. Adding Spring AI Dependencies
 
-Spring AI 2.1 cung cấp starter riêng cho mỗi backend. Quản lý version bằng Spring AI BOM tương thích với Spring Boot của dự án; không tự trộn các phiên bản artifact.
+Spring AI 2.1 provides a separate starter for each backend. Manage versions via the Spring AI BOM compatible with your project's Spring Boot version; do not mix artifact versions manually.
 
 ### 5.1. Elasticsearch
 
@@ -197,13 +197,13 @@ dependencies {
 }
 ```
 
-Cả hai starter cần một `EmbeddingModel` bean đã được cấu hình. Starter vector store không tự cung cấp model embedding.
+Both starters require a configured `EmbeddingModel` bean. The vector store starter does not supply an embedding model on its own.
 
-## 6. Cấu hình ElasticsearchVectorStore
+## 6. Configuring ElasticsearchVectorStore
 
-Elasticsearch client sử dụng các thuộc tính `spring.elasticsearch.*`; cấu hình vector store nằm dưới `spring.ai.vectorstore.elasticsearch.*`.
+The Elasticsearch client uses `spring.elasticsearch.*` properties; vector store settings reside under `spring.ai.vectorstore.elasticsearch.*`.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -223,29 +223,29 @@ spring:
         initialize-schema: false
 ```
 
-Các thuộc tính quan trọng:
+Key properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.elasticsearch.uris` | Danh sách endpoint Elasticsearch. |
-| `spring.elasticsearch.username/password` | Thông tin xác thực client. |
-| `spring.elasticsearch.connection-timeout` | Thời gian chờ kết nối. |
-| `spring.elasticsearch.socket-timeout` | Thời gian chờ socket. |
-| `spring.ai.vectorstore.elasticsearch.index-name` | Tên index lưu Document và embedding. |
-| `spring.ai.vectorstore.elasticsearch.dimensions` | Số chiều vector. |
-| `spring.ai.vectorstore.elasticsearch.similarity` | `cosine`, `l2_norm` hoặc `dot_product`. |
-| `spring.ai.vectorstore.elasticsearch.embedding-field-name` | Tên field vector. |
-| `spring.ai.vectorstore.elasticsearch.initialize-schema` | Cho phép adapter tự tạo index/schema. |
+| `spring.elasticsearch.uris` | List of Elasticsearch endpoints. |
+| `spring.elasticsearch.username/password` | Client authentication credentials. |
+| `spring.elasticsearch.connection-timeout` | Connection timeout. |
+| `spring.elasticsearch.socket-timeout` | Socket timeout. |
+| `spring.ai.vectorstore.elasticsearch.index-name` | Index name storing `Document`s and embeddings. |
+| `spring.ai.vectorstore.elasticsearch.dimensions` | Vector dimensions. |
+| `spring.ai.vectorstore.elasticsearch.similarity` | `cosine`, `l2_norm`, or `dot_product`. |
+| `spring.ai.vectorstore.elasticsearch.embedding-field-name` | Vector field name. |
+| `spring.ai.vectorstore.elasticsearch.initialize-schema` | Allows the adapter to automatically create the index/schema. |
 
-Trong Spring AI 2.1, schema initialization là opt-in và mặc định `false`. Khi index đã được tạo qua template/migration riêng, giữ `initialize-schema: false`. Nếu muốn Spring AI tự tạo mapping cơ bản, bật `true` và xác nhận mapping được tạo đúng với dimension/metric của model.
+In Spring AI 2.1, schema initialization is opt-in and defaults to `false`. When the index is already provisioned through a separate template/migration, keep `initialize-schema: false`. If you want Spring AI to create a basic mapping automatically, set it to `true` and verify the generated mapping matches your model's dimensions and metric.
 
-Nếu cần analyzer, custom field, nested object hoặc vector index options riêng, nên tạo index bằng Elasticsearch client trước khi kết nối adapter. Custom mapping của index hiện hữu không tự được viết lại chỉ vì thay đổi property ở ứng dụng.
+If you need custom analyzers, custom fields, nested objects, or specific vector index options, create the index with the Elasticsearch client before connecting the adapter. An existing index's custom mapping is not rewritten merely by changing application properties.
 
-## 7. Cấu hình OpenSearchVectorStore
+## 7. Configuring OpenSearchVectorStore
 
-OpenSearch cấu hình kết nối và vector store dưới `spring.ai.vectorstore.opensearch.*`.
+OpenSearch configures both connection and vector store settings under `spring.ai.vectorstore.opensearch.*`.
 
-Ví dụ self-managed:
+Self-managed example:
 
 ```yaml
 spring:
@@ -266,36 +266,36 @@ spring:
           enabled: false
 ```
 
-`aws.enabled: false` hữu ích cho self-managed cluster nếu AWS SDK có mặt trên classpath do dependency khác. Nếu không, auto-configuration có thể chọn nhánh AWS authentication theo điều kiện classpath/configuration.
+`aws.enabled: false` is helpful for self-managed clusters if the AWS SDK is on the classpath via another dependency. Otherwise, auto-configuration may select the AWS authentication branch based on classpath/configuration conditions.
 
-Các thuộc tính chính:
+Main properties:
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `uris` | Endpoint OpenSearch. |
-| `username/password` | Basic authentication nếu cluster dùng cách này. |
-| `index-name` | Tên index lưu vector. |
-| `dimensions` | Dimension dùng cho validation và mapping. |
+| `uris` | OpenSearch endpoint(s). |
+| `username/password` | Basic authentication if the cluster uses it. |
+| `index-name` | Name of the index storing vectors. |
+| `dimensions` | Dimensions used for validation and mapping. |
 | `similarity-function` | `cosinesimil`, `l1`, `l2`, `linf`, `innerproduct`. |
-| `use-approximate-knn` | Bật HNSW approximate k-NN; `false` dùng exact brute-force theo implementation. |
-| `mapping-json` | Custom JSON mapping khi adapter tạo index mới. |
-| `initialize-schema` | Cho phép adapter tự tạo mapping/index. |
-| `connect-timeout/read-timeout` | Timeout kết nối và phản hồi. |
-| `path-prefix` | Prefix khi API đi qua reverse proxy. |
-| `ssl-bundle` | SSL bundle do Spring Boot quản lý. |
-| `aws.*` | Cấu hình truy cập Amazon OpenSearch Service. |
+| `use-approximate-knn` | Enables HNSW approximate k-NN; `false` uses exact brute-force depending on implementation. |
+| `mapping-json` | Custom JSON mapping used when the adapter creates a new index. |
+| `initialize-schema` | Allows the adapter to automatically create the mapping/index. |
+| `connect-timeout/read-timeout` | Connection and response timeouts. |
+| `path-prefix` | Prefix when the API sits behind a reverse proxy. |
+| `ssl-bundle` | SSL bundle managed by Spring Boot. |
+| `aws.*` | Configuration for accessing Amazon OpenSearch Service. |
 
-Trong Spring AI 2.1, `initialize-schema` mặc định `false`; `use-approximate-knn` mặc định `false`. Nếu muốn ANN HNSW, hãy bật rõ ràng và kiểm tra engine/method mà mapping thực tế sử dụng. Nếu muốn exact search trên tập nhỏ hoặc để làm baseline, giữ chế độ exact.
+In Spring AI 2.1, `initialize-schema` defaults to `false`; `use-approximate-knn` defaults to `false`. If you want ANN HNSW, enable it explicitly and verify which engine/method the resulting mapping uses. If you want exact search on small datasets or as a baseline, keep exact mode.
 
-### 7.1. Lưu ý về mapping-json
+### 7.1. Notes on mapping-json
 
-`mapping-json` cho phép kiểm soát mapping index khi `OpenSearchVectorStore` tạo index. Nếu mapping đã có dimension cố định, property `dimensions` phải trùng với giá trị đó; property không ghi đè một dimension cố định trong JSON mapping. Nếu muốn adapter thay placeholder dimension, dùng placeholder theo cú pháp được tài liệu Spring AI phiên bản tương ứng hỗ trợ.
+`mapping-json` lets you control index mappings when `OpenSearchVectorStore` creates an index. If the mapping already specifies a fixed dimension, the `dimensions` property must match that value; the property does not overwrite a hardcoded dimension inside the JSON mapping. If you want the adapter to substitute a dimension placeholder, use the placeholder syntax supported by your Spring AI version's documentation.
 
-Custom mapping chỉ được áp dụng khi adapter tạo index. Nó không thay đổi mapping của index đã tồn tại. Với index production đã có dữ liệu, thay đổi type hoặc dimension thường cần index mới và migration/reindex.
+Custom mappings are only applied when the adapter creates the index. They do not modify mappings on an existing index. For production indexes with data, changing field types or dimensions typically requires a new index and migration/reindexing.
 
-## 8. Dùng VectorStore API chung
+## 8. Using the Common VectorStore API
 
-Sau khi cấu hình một backend, service có thể phụ thuộc vào `VectorStore`:
+Once a backend is configured, services can depend on `VectorStore`:
 
 ```java
 import java.util.List;
@@ -319,7 +319,7 @@ public class KnowledgeSearchService {
         List<Document> documents = List.of(
             new Document(
                 "spring-ai-vector-001",
-                "Spring AI cung cấp VectorStore để lưu và truy vấn embedding.",
+                "Spring AI provides VectorStore to store and query embeddings.",
                 Map.of(
                     "sourceId", "spring-ai-guide",
                     "category", "framework",
@@ -343,13 +343,13 @@ public class KnowledgeSearchService {
 }
 ```
 
-`add` nhận nội dung và metadata; adapter dùng `EmbeddingModel` được cấu hình để tạo vector rồi ghi vào index. Khi search bằng query text, adapter tạo query embedding và thực hiện truy vấn vector. Hãy giữ cùng model/version, dimension và preprocessing giữa ingestion với query.
+`add` accepts content and metadata; the adapter uses the configured `EmbeddingModel` to generate vectors and write them to the index. When searching with query text, the adapter generates a query embedding and executes the vector query. Keep the same model/version, dimensions, and preprocessing between ingestion and querying.
 
-Ví dụ trên giả định chỉ có một bean `VectorStore`. Nếu cả Elasticsearch và OpenSearch cùng được cấu hình trong một application context, cần đặt bean có qualifier rõ ràng hoặc dùng profile để chọn backend.
+The example above assumes a single `VectorStore` bean. If both Elasticsearch and OpenSearch are configured in the same application context, define explicitly qualified beans or use profiles to select the backend.
 
-## 9. Metadata filtering
+## 9. Metadata Filtering
 
-Spring AI cung cấp `FilterExpressionBuilder` và filter expression dạng chuỗi. Hai adapter chuyển biểu thức portable thành truy vấn filter riêng của engine.
+Spring AI provides `FilterExpressionBuilder` and string-based filter expressions. Both adapters translate portable expressions into engine-specific filter queries.
 
 ```java
 import java.util.List;
@@ -381,49 +381,49 @@ public List<Document> searchPublished(
 }
 ```
 
-Với Elasticsearch, Spring AI chuyển filter portable thành Elasticsearch Query string query trên metadata. Với OpenSearch, adapter cũng chuyển filter sang Query string query tương ứng.
+For Elasticsearch, Spring AI translates portable filters into an Elasticsearch query string query over metadata. For OpenSearch, the adapter likewise translates filters into the corresponding query string query.
 
-Các biểu thức này giúp dùng chung logic cơ bản, nhưng không đảm bảo mọi capability filter native của từng engine đều được expose. Ví dụ, OpenSearch có efficient k-NN filtering với một số engine/method/version khi filter nằm bên trong `knn` clause. Filter được chuyển qua abstraction `VectorStore` không đồng nghĩa ứng dụng đang sử dụng mọi tối ưu native đó.
+These expressions let you share basic filtering logic, but they do not guarantee every native filter capability of each engine is exposed. For instance, OpenSearch supports efficient k-NN filtering with certain engines/methods/versions when the filter sits inside the `knn` clause. Translating a filter through the `VectorStore` abstraction does not imply the application is utilizing all of those native optimizations.
 
-`authenticatedTenantId` phải được lấy từ principal/security context ở server. Không nhận tenant, role hoặc filter expression nguyên vẹn từ client. Metadata filter không thay thế authorization; hãy xác minh quyền đọc trên nguồn chuẩn trước khi trả chunk hoặc đưa nó vào LLM.
+`authenticatedTenantId` must be obtained from the server-side principal/security context. Never accept raw tenant IDs, roles, or filter expressions directly from the client. Metadata filtering does not replace authorization; verify read permissions against the authoritative source before returning chunks or passing them to an LLM.
 
-## 10. Exact k-NN và approximate k-NN
+## 10. Exact k-NN vs. Approximate k-NN
 
-Hai engine đều có đường tìm kiếm exact và approximate, nhưng tên property và cách triển khai khác nhau.
+Both engines support exact and approximate search paths, though property names and implementations differ.
 
 ### 10.1. Elasticsearch
 
-Elasticsearch lưu dense vector trong `dense_vector`. Vector có thể được dùng trong `script_score` để tính exact similarity bằng cách quét tập document đã lọc. Với ANN, field vector được index và truy vấn bằng kNN search.
+Elasticsearch stores dense vectors in `dense_vector`. Vectors can be used in `script_score` to compute exact similarity by scanning a filtered set of documents. For ANN, the vector field is indexed and queried via kNN search.
 
-Indexing vector có chi phí CPU, bộ nhớ và thời gian ingest. Cấu hình index options, quantization và thuật toán nội bộ phụ thuộc phiên bản Elastic và loại vector. Không giả định một index mapping được tạo trên phiên bản cũ có cùng chiến lược vật lý như phiên bản mới.
+Indexing vectors incurs CPU, memory, and ingestion time overhead. Index options, quantization, and internal algorithms depend on Elastic version and vector type. Do not assume an index mapping created on an older version uses the same physical strategy as a newer version.
 
 ### 10.2. OpenSearch
 
-OpenSearch k-NN plugin hỗ trợ exact và approximate search. `OpenSearchVectorStore` dùng `use-approximate-knn` để chọn chế độ theo implementation. Với ANN, mapping `knn_vector` có thể chỉ định method/engine như HNSW với Lucene hoặc Faiss.
+The OpenSearch k-NN plugin supports exact and approximate search. `OpenSearchVectorStore` uses `use-approximate-knn` to select the mode according to its implementation. For ANN, the `knn_vector` mapping can specify a method/engine such as HNSW with Lucene or Faiss.
 
-OpenSearch có các cách áp dụng filter khác nhau:
+OpenSearch offers different ways to apply filters:
 
-- Efficient k-NN filtering: filter được áp dụng trong quá trình ANN search; khả năng hỗ trợ phụ thuộc engine, method và phiên bản.
-- Post-filter: filter sau khi ANN tạo ứng viên; kết quả có thể ít hơn K nếu filter quá chặt.
-- Scoring script: lọc trước rồi tính exact similarity trên tập con; có thể chậm khi tập con lớn.
+- Efficient k-NN filtering: the filter is applied during ANN search; support depends on engine, method, and version.
+- Post-filter: filtering happens after ANN generates candidates; fewer than K results may be returned if the filter is too restrictive.
+- Scoring script: pre-filters first and then computes exact similarity over the subset; can be slow when the subset is large.
 
-Ví dụ OpenSearch hiện hỗ trợ efficient filter với Lucene HNSW từ 2.4+, Faiss HNSW từ 2.9+ và Faiss IVF từ 2.10+. NMSLIB đã deprecated. Hãy kiểm tra phiên bản server và engine cụ thể trước khi thiết kế truy vấn.
+For example, OpenSearch currently supports efficient filtering with Lucene HNSW from 2.4+, Faiss HNSW from 2.9+, and Faiss IVF from 2.10+. NMSLIB is deprecated. Check your specific server version and engine before designing queries.
 
-### 10.3. Chọn chế độ dựa trên workload
+### 10.3. Choosing a Mode Based on Workload
 
-| Workload | Hướng bắt đầu |
+| Workload | Recommended Starting Point |
 |---|---|
-| Corpus nhỏ, cần ground truth | Exact search. |
-| Corpus lớn, ưu tiên latency | ANN HNSW hoặc engine phù hợp, đo Recall@K. |
-| Filter chọn lọc mạnh | Kiểm tra filter execution mode và số candidate; có thể exact search trên tập con nhanh hơn. |
-| Hybrid keyword + vector | Native hybrid/retriever API của engine. |
-| Cần so sánh chất lượng | Exact search làm baseline, ANN làm candidate retrieval. |
+| Small corpus requiring ground truth | Exact search. |
+| Large corpus prioritizing latency | ANN HNSW or an appropriate engine, measuring Recall@K. |
+| Highly selective filters | Check filter execution mode and candidate count; exact search over the subset may be faster. |
+| Hybrid keyword + vector | The engine's native hybrid/retriever API. |
+| Quality benchmarking | Exact search as the baseline, ANN for candidate retrieval. |
 
-Không bật ANN chỉ vì index hỗ trợ nó. Hãy so sánh latency, recall, memory, indexing cost và tỷ lệ kết quả sau filter.
+Do not enable ANN just because the index supports it. Compare latency, recall, memory, indexing cost, and post-filter result counts.
 
-## 11. Hybrid search: kết hợp BM25 và vector
+## 11. Hybrid Search: Combining BM25 and Vectors
 
-Vector search hiểu ý nghĩa nhưng có thể yếu khi cần khớp chính xác mã, tên riêng, SKU, phiên bản hoặc chuỗi kỹ thuật. BM25/lexical search mạnh ở token, phrase, analyzer và synonym nhưng có thể bỏ sót câu hỏi diễn đạt khác. Hybrid search chạy cả hai nhánh rồi hợp nhất kết quả.
+Vector search captures semantic meaning but can struggle with exact matches on codes, proper names, SKUs, versions, or technical strings. BM25/lexical search excels at tokens, phrases, analyzers, and synonyms but can miss differently phrased questions. Hybrid search executes both branches and merges the results.
 
 ```mermaid
 flowchart TD
@@ -436,11 +436,11 @@ flowchart TD
     E --> F["Final ranked results"]
 ```
 
-Không cộng trực tiếp BM25 score và vector score nếu chưa chuẩn hóa, vì hai score có phân bố và ý nghĩa khác nhau. Reciprocal Rank Fusion (RRF) là điểm bắt đầu tốt: nó hợp nhất theo thứ hạng của mỗi nhánh thay vì so sánh score thô.
+Do not sum BM25 scores and vector scores directly without normalization, as the two scores have different distributions and meanings. Reciprocal Rank Fusion (RRF) is a solid starting point: it merges based on rank within each branch rather than comparing raw scores.
 
-### 11.1. Hybrid search trên Elasticsearch
+### 11.1. Hybrid Search on Elasticsearch
 
-Elasticsearch hỗ trợ retriever tree để kết hợp `standard` lexical query và `knn` retriever. Ví dụ RRF:
+Elasticsearch supports a retriever tree to combine a `standard` lexical query and a `knn` retriever. RRF example:
 
 ```json
 GET knowledge-es/_search
@@ -452,7 +452,7 @@ GET knowledge-es/_search
           "standard": {
             "query": {
               "multi_match": {
-                "query": "ERR-1042 không thể kết nối database",
+                "query": "ERR-1042 unable to connect to database",
                 "fields": ["title^3", "content"]
               }
             }
@@ -475,15 +475,15 @@ GET knowledge-es/_search
 }
 ```
 
-Vector trong ví dụ chỉ minh họa hình dạng request; phải thay bằng query embedding đúng dimension của index. `rank_window_size` điều khiển số kết quả mỗi nhánh đưa vào fusion; `rank_constant` ảnh hưởng mức đóng góp của tài liệu ở các rank thấp hơn.
+The vector in this example only illustrates request shape; replace it with a query embedding matching your index dimensions. `rank_window_size` controls how many results from each branch enter fusion; `rank_constant` affects how much lower-ranked documents contribute.
 
-Elasticsearch cũng có linear retriever để kết hợp score sau normalization và các workflow semantic/hybrid khác. Chọn RRF khi chưa có cơ sở hiệu chỉnh score; chỉ chuyển sang weighted/linear fusion khi có tập đánh giá và biết tác động của từng nhánh.
+Elasticsearch also offers linear retrievers for combining normalized scores along with other semantic/hybrid workflows. Choose RRF when you lack a basis for score calibration; switch to weighted/linear fusion only once you have an evaluation set and understand each branch's impact.
 
-### 11.2. Hybrid search trên OpenSearch
+### 11.2. Hybrid Search on OpenSearch
 
-OpenSearch hỗ trợ `hybrid` query kết hợp nhiều query clause. Search pipeline có thể dùng `normalization-processor` để chuẩn hóa score rồi kết hợp; `score-ranker-processor` hỗ trợ RRF trên các phiên bản có plugin phù hợp.
+OpenSearch supports the `hybrid` query combining multiple query clauses. A search pipeline can use `normalization-processor` to normalize scores before combining them; `score-ranker-processor` supports RRF on versions with the appropriate plugin.
 
-Tạo search pipeline dùng min-max normalization và arithmetic mean:
+Create a search pipeline using min-max normalization and arithmetic mean:
 
 ```json
 PUT /_search/pipeline/knowledge-hybrid-pipeline
@@ -507,7 +507,7 @@ PUT /_search/pipeline/knowledge-hybrid-pipeline
 }
 ```
 
-Gọi hybrid query:
+Execute the hybrid query:
 
 ```json
 GET knowledge-os/_search?search_pipeline=knowledge-hybrid-pipeline
@@ -517,7 +517,7 @@ GET knowledge-os/_search?search_pipeline=knowledge-hybrid-pipeline
       "queries": [
         {
           "multi_match": {
-            "query": "ERR-1042 không thể kết nối database",
+            "query": "ERR-1042 unable to connect to database",
             "fields": ["title^3", "content"]
           }
         },
@@ -536,45 +536,45 @@ GET knowledge-os/_search?search_pipeline=knowledge-hybrid-pipeline
 }
 ```
 
-OpenSearch hybrid query được giới thiệu từ 2.11. `normalization-processor` có từ 2.10; RRF score ranker processor có từ 2.19. Các phiên bản mới còn có fusion mode và thay đổi capability theo release. Hãy chọn cách fusion phù hợp với server version thay vì sao chép query từ tài liệu latest sang cluster cũ.
+OpenSearch hybrid queries were introduced in 2.11. `normalization-processor` has been available since 2.10; the RRF score ranker processor arrived in 2.19. Newer releases introduce additional fusion modes and capability changes per release. Choose a fusion approach compatible with your server version instead of copying queries from latest docs onto an older cluster.
 
-### 11.3. Vai trò của Spring AI trong hybrid search
+### 11.3. Spring AI's Role in Hybrid Search
 
-`VectorStore.similaritySearch()` tập trung vào truy xuất vector. Nó không phải một API portable để biểu diễn mọi query DSL của Elasticsearch/OpenSearch, search pipeline hay retriever tree.
+`VectorStore.similaritySearch()` focuses on vector retrieval. It is not a portable API for expressing every Elasticsearch/OpenSearch query DSL construct, search pipeline, or retriever tree.
 
-Khi cần hybrid search:
+When hybrid search is required:
 
-1. Dùng Spring AI `EmbeddingModel` để tạo query embedding nếu engine không tự tạo embedding.
-2. Dùng native Elasticsearch/OpenSearch client để gửi request hybrid.
-3. Đưa phần gọi native vào adapter/service riêng.
-4. Ánh xạ kết quả native về DTO chung của ứng dụng.
-5. Giữ riêng lexical score, vector score, rank từng nhánh và final score để debug.
+1. Use Spring AI's `EmbeddingModel` to generate the query embedding if the engine does not compute embeddings itself.
+2. Use the native Elasticsearch/OpenSearch client to send the hybrid request.
+3. Encapsulate native calls inside a dedicated adapter/service.
+4. Map native results to a shared application DTO.
+5. Preserve lexical score, vector score, per-branch rank, and final score for debugging.
 
-Không nhồi toàn bộ query DSL vào metadata filter hoặc cố ép `VectorStore` thành một abstraction bao phủ mọi tính năng search.
+Do not cram entire query DSL structures into metadata filters or force `VectorStore` to cover every search feature.
 
-## 12. Upsert và quản lý ID
+## 12. Upserts and ID Management
 
-Elasticsearch và OpenSearch adapters của Spring AI hỗ trợ `upsert(List<EmbeddedDocument>)` trong phiên bản 2.1. API này nhận `Document` cùng embedding đã được ứng dụng tính trước; ghi lại cùng ID sẽ thay thế document hiện tại trong các điều kiện hỗ trợ của implementation.
+Spring AI's Elasticsearch and OpenSearch adapters support `upsert(List<EmbeddedDocument>)` in version 2.1. This API takes a `Document` along with precomputed embeddings from the application; writing with the same ID replaces the existing document under conditions supported by the implementation.
 
-Với OpenSearch, upsert phụ thuộc `manageDocumentIds=true` (mặc định). Nếu để OpenSearch tự sinh ID, adapter không thể thay thế một document theo ID nghiệp vụ mà ứng dụng không quản lý.
+For OpenSearch, upserts rely on `manageDocumentIds=true` (the default). If OpenSearch generates IDs automatically, the adapter cannot replace a document by a business ID not managed by the application.
 
-ID nên ổn định, ví dụ:
+IDs should be deterministic/stable, for example:
 
 ```text
 sourceId + ":" + sourceRevision + ":" + chunkIndex
 ```
 
-Hoặc dùng UUID deterministic/content hash theo chiến lược của ứng dụng. ID ổn định giúp retry ingestion không tạo duplicate ngoài ý muốn và giúp xóa các chunk thuộc một revision.
+Or use deterministic UUIDs/content hashes according to your application's strategy. Stable IDs prevent accidental duplicates on ingestion retries and make it straightforward to delete chunks belonging to a specific revision.
 
-Nếu cần dùng vector do pipeline khác tạo, có thể gọi `upsert` với `EmbeddedDocument` khi backend hỗ trợ. Nếu dùng `add`, adapter sẽ tạo embedding bằng `EmbeddingModel` đã cấu hình.
+If you need to ingest vectors generated by another pipeline, call `upsert` with `EmbeddedDocument` where supported by the backend. When calling `add`, the adapter generates embeddings using the configured `EmbeddingModel`.
 
-## 13. Quản lý index, mapping và migration
+## 13. Index, Mapping, and Migration Management
 
-Index của search engine là schema có vòng đời. Một số thay đổi như thêm field có thể thực hiện trực tiếp; thay đổi kiểu field, dimension vector hoặc cấu hình vector index thường cần index mới và reindex.
+Search engine indexes are schemas with a lifecycle. Some changes, such as adding fields, can be applied in place; changing field types, vector dimensions, or vector index configurations typically requires a new index and reindexing.
 
-### 13.1. Tách index theo version
+### 13.1. Versioning Indexes
 
-Một cách triển khai an toàn là dùng index versioned:
+A safe pattern is using versioned indexes:
 
 ```text
 knowledge-chunks-v1
@@ -582,124 +582,124 @@ knowledge-chunks-v2
 knowledge-chunks-current  -> alias
 ```
 
-Quy trình migration:
+Migration workflow:
 
-1. Tạo index v2 với mapping mới, dimension và similarity đã xác nhận.
-2. Rebuild chunk/embedding hoặc copy dữ liệu nếu vector space còn tương thích.
-3. Chạy kiểm thử query, filter, aggregation và authorization.
-4. So sánh recall, latency và kết quả hybrid với index hiện tại.
-5. Chuyển alias `knowledge-chunks-current` sang v2 bằng thao tác alias phù hợp.
-6. Theo dõi sau chuyển đổi và giữ v1 trong khoảng rollback.
-7. Xóa v1 sau khi hết thời gian giữ và xác nhận không còn consumer sử dụng.
+1. Create index `v2` with the verified new mapping, dimensions, and similarity metric.
+2. Rebuild chunks/embeddings, or copy data if the vector space remains compatible.
+3. Run query, filter, aggregation, and authorization tests.
+4. Compare recall, latency, and hybrid results against the current index.
+5. Switch the `knowledge-chunks-current` alias to `v2` using an atomic alias operation.
+6. Monitor after cutover and retain `v1` during the rollback window.
+7. Delete `v1` after the retention period expires and you confirm no consumers still use it.
 
-Alias giúp ứng dụng dùng tên ổn định trong khi index vật lý được thay đổi. Kiểm tra alias và write alias riêng nếu ingestion và query có yêu cầu khác nhau.
+Aliases let the application target a stable name while the physical index changes underneath. Consider separate read and write aliases if ingestion and querying have different requirements.
 
-### 13.2. Bulk ingestion và refresh
+### 13.2. Bulk Ingestion and Refreshing
 
-Không nên index từng chunk bằng một HTTP request nhỏ nếu có thể gửi batch. Dùng batching strategy phù hợp với số token/payload, giới hạn provider embedding và giới hạn bulk request của cluster.
+Avoid indexing chunks one by one in individual HTTP requests when batching is possible. Use a batching strategy aligned with token/payload counts, embedding provider limits, and cluster bulk request limits.
 
-Refresh làm document mới có thể tìm kiếm được, nhưng refresh quá thường xuyên làm tăng chi phí segment và merge. Trong bulk ingestion, có thể tạm điều chỉnh refresh interval hoặc dùng cơ chế bulk phù hợp, sau đó refresh khi cần xác nhận index. Đừng đặt `refresh=wait_for` cho từng document trong luồng throughput cao nếu không cần read-after-write ngay lập tức.
+Refreshing makes new documents searchable, but refreshing too frequently increases segment and merge overhead. During bulk ingestion, you can temporarily adjust the refresh interval or use appropriate bulk practices, then trigger a refresh when index visibility is needed. Avoid setting `refresh=wait_for` per document in high-throughput pipelines unless immediate read-after-write is strictly required.
 
-### 13.3. Mapping không tự thay đổi khi đổi property
+### 13.3. Mappings Do Not Change Automatically via Properties
 
-Nếu index đã tồn tại, đổi `dimensions`, `similarity` hoặc `mapping-json` trong `application.yml` không tự sửa mapping cũ. Tạo index mới hoặc thực hiện migration được engine hỗ trợ. Không ghi vector dimension khác vào field cũ.
+If an index already exists, updating `dimensions`, `similarity`, or `mapping-json` in `application.yml` will not alter the existing mapping. Create a new index or perform an engine-supported migration. Never write vectors of a different dimension into an old field.
 
-## 14. Bảo mật và phân quyền
+## 14. Security and Access Control
 
-Elasticsearch và OpenSearch thường chứa nhiều loại dữ liệu dùng chung. Cần thiết kế quyền theo index, document và field phù hợp với engine/license/deployment đang dùng.
+Elasticsearch and OpenSearch often store diverse shared datasets. Design index-, document-, and field-level permissions appropriate for your engine, license, and deployment model.
 
-- Dùng TLS khi truyền dữ liệu và xác thực bằng service account riêng.
-- Cấp quyền tối thiểu: ingestion cần quyền ghi index; query service chỉ cần quyền đọc/search nếu có thể tách.
-- Không để client gửi tùy ý index name, tenant filter hoặc query DSL.
-- Lấy `tenantId` và access scope từ identity đã xác thực ở server.
-- Lưu metadata phục vụ filter nhưng vẫn kiểm tra quyền nguồn chuẩn trước khi trả nội dung.
-- Tránh đưa API key/password vào YAML commit; dùng secret manager hoặc biến môi trường.
-- Hạn chế quyền truy cập native client vì native API có thể thực hiện thao tác rộng hơn `VectorStoreRetriever`.
-- Xem xét snapshot, backup và log search như dữ liệu nhạy cảm vì chúng có thể chứa nội dung tài liệu và metadata.
+- Enforce TLS in transit and authenticate using dedicated service accounts.
+- Apply least privilege: ingestion needs index write permissions; query services only need read/search permissions when separable.
+- Never allow clients to supply arbitrary index names, tenant filters, or query DSL.
+- Derive `tenantId` and access scopes from the authenticated server-side identity.
+- Store metadata for filtering, yet still verify permissions against the authoritative source before returning content.
+- Avoid committing API keys or passwords in YAML files; use a secret manager or environment variables.
+- Restrict access to native clients, since native APIs allow broader operations than `VectorStoreRetriever`.
+- Treat snapshots, backups, and search logs as sensitive data, as they may contain document contents and metadata.
 
-Với Amazon OpenSearch Service, authentication/signing và endpoint có thể khác self-managed cluster. Cấu hình Spring AI có nhánh AWS riêng; không giả định basic username/password luôn là cách kết nối duy nhất.
+For Amazon OpenSearch Service, authentication/signing and endpoints can differ from self-managed clusters. Spring AI's configuration includes a dedicated AWS branch; do not assume basic username/password is always the sole connection mechanism.
 
-## 15. Kiểm thử và quan sát
+## 15. Testing and Observability
 
-Một integration test nên chạy trên đúng engine và version mà ứng dụng triển khai. Test với mock hoặc `SimpleVectorStore` chỉ kiểm tra logic chung; nó không xác nhận mapping, query DSL, filter hay ANN engine native.
+Integration tests should run against the exact engine and version your application deploys. Testing with mocks or `SimpleVectorStore` only checks generic logic; it does not validate mappings, query DSL, filters, or native ANN engines.
 
-Các kiểm tra nên có:
+Recommended test coverage:
 
-| Nhóm | Kiểm tra |
+| Category | Checks |
 |---|---|
-| Schema | Index tồn tại, field vector đúng type, dimension và similarity. |
-| Ingestion | Add/upsert tạo document, metadata và ID đúng. |
-| Retrieval | Query trả về source/chunk mong đợi trong Top K. |
-| Filter | Tenant, category, status và range filter hoạt động đúng. |
-| Update/delete | Retry với ID ổn định không tạo duplicate; xóa đúng chunk. |
-| Hybrid | Lexical-only, vector-only và hybrid có ranking phù hợp. |
-| Security | User/tenant không truy cập được document ngoài phạm vi. |
-| Performance | Đo p95/p99, throughput, memory, refresh/merge và recall. |
-| Migration | Alias switch và rollback không làm mất dữ liệu. |
+| Schema | Index exists; vector field has the right type, dimensions, and similarity. |
+| Ingestion | Add/upsert creates documents, metadata, and expected IDs. |
+| Retrieval | Queries return expected sources/chunks within Top K. |
+| Filter | Tenant, category, status, and range filters work accurately. |
+| Update/delete | Retries with stable IDs do not create duplicates; deletes target exact chunks. |
+| Hybrid | Lexical-only, vector-only, and hybrid paths produce sensible rankings. |
+| Security | Users/tenants cannot access documents outside their scope. |
+| Performance | Measure p95/p99 latency, throughput, memory, refresh/merge impact, and recall. |
+| Migration | Alias switching and rollback complete without data loss. |
 
-Theo dõi ít nhất:
+Monitor at minimum:
 
-- Request rate, latency p50/p95/p99 và error rate.
-- Embedding latency, quota/rate limit và retry.
-- Indexing throughput, bulk failures và refresh time.
-- Search thread pool, rejected tasks, queue và node heap.
-- Vector index size, segment/merge hoặc k-NN graph memory theo engine.
-- Số kết quả sau filter, empty-result rate và Recall@K trên tập đánh giá.
+- Request rate, p50/p95/p99 latency, and error rate.
+- Embedding latency, quotas/rate limits, and retries.
+- Indexing throughput, bulk failures, and refresh duration.
+- Search thread pools, rejected tasks, queues, and node heap.
+- Vector index size, segment/merge activity, or k-NN graph memory per engine.
+- Post-filter result counts, empty-result rate, and Recall@K on an evaluation set.
 
-Spring AI có observability cho thao tác `VectorStore`; engine metrics vẫn cần được theo dõi riêng. Metric adapter không thay thế monitoring node, shard, JVM, disk và search thread pool.
+Spring AI provides observability for `VectorStore` operations; engine metrics still need to be monitored separately. Adapter metrics do not replace monitoring nodes, shards, JVM, disk, and search thread pools.
 
-## 16. Chọn engine theo yêu cầu
+## 16. Choosing an Engine Based on Requirements
 
-| Nhu cầu | Hướng cân nhắc |
+| Need | Recommended Direction |
 |---|---|
-| Tổ chức đã chuẩn hóa Elastic Stack và Elastic Cloud | ElasticsearchVectorStore để tích hợp với index/search hiện có. |
-| Muốn dùng nền tảng Apache 2.0 và hệ sinh thái OpenSearch | OpenSearchVectorStore. |
-| Cần lexical + vector + RRF/retriever tree theo Elastic | Dùng Elasticsearch native retriever API bên cạnh Spring AI. |
-| Cần hybrid query/search pipeline trong OpenSearch | Dùng native hybrid query và pipeline theo version/plugin. |
-| Cần API vector CRUD cơ bản, code ít phụ thuộc engine | Dùng `VectorStore` abstraction. |
-| Cần filter ANN native, mapping hoặc plugin đặc thù | Dùng native client adapter và integration test theo engine. |
-| Chỉ cần vector storage/search và không cần full-text ecosystem | So sánh PGvector, Qdrant, Milvus theo workload trước khi chọn search engine tổng quát. |
+| Organization already standardized on Elastic Stack and Elastic Cloud | `ElasticsearchVectorStore` to integrate with existing indexes/search. |
+| Desire Apache 2.0 platform and OpenSearch ecosystem | `OpenSearchVectorStore`. |
+| Need lexical + vector + RRF/retriever trees in Elastic | Use the Elasticsearch native retriever API alongside Spring AI. |
+| Need hybrid queries/search pipelines in OpenSearch | Use native hybrid queries and pipelines supported by your version/plugins. |
+| Need basic vector CRUD API with minimal engine coupling | Use the `VectorStore` abstraction. |
+| Need native ANN filters, custom mappings, or specific plugins | Use a native client adapter and engine-specific integration tests. |
+| Need only vector storage/search without a full-text ecosystem | Compare PGvector, Qdrant, and Milvus against your workload before picking a general search engine. |
 
-Không chọn theo tên sản phẩm hoặc benchmark tổng quát. Hãy dùng cùng corpus, model, dimension, query set, filter và SLO để so sánh hai engine.
+Do not decide based on product name or generic benchmarks. Compare both engines using the same corpus, model, dimensions, query set, filters, and SLOs.
 
-## 17. Các lỗi thường gặp
+## 17. Common Pitfalls
 
-- **Dùng nhầm starter hoặc client:** Elasticsearch và OpenSearch có adapter riêng. Dùng đúng artifact theo server.
-- **Coi hai engine tương thích hoàn toàn:** `dense_vector` và `knn_vector` có mapping khác nhau; hybrid API cũng khác. Quản lý schema và client riêng.
-- **Không cấu hình dimension rõ ràng:** model và index có thể không khớp. Xác minh dimension trước ingestion.
-- **Đổi mapping qua application properties trên index đã tồn tại:** mapping cũ không tự thay đổi. Tạo index version mới và reindex.
-- **Cho rằng initialize-schema tự bật:** Spring AI 2.1 mặc định không tự khởi tạo schema. Bật rõ hoặc quản lý DDL/mapping riêng.
-- **Không bật ANN khi cần:** OpenSearch adapter mặc định `use-approximate-knn=false`. Chọn chế độ có chủ đích và benchmark.
-- **Bật ANN mà không đo recall:** latency có thể giảm nhưng bỏ sót kết quả. So sánh exact baseline với ANN.
-- **Dùng filter portable rồi kỳ vọng mọi native filter optimization:** filter converter không biểu diễn mọi engine capability. Dùng native query khi cần efficient k-NN filtering.
-- **Cộng BM25 score với vector score trực tiếp:** hai thang điểm khác nhau. Dùng RRF hoặc normalization có đánh giá.
-- **Nghĩ VectorStore API có hybrid search portable:** hybrid retriever và search pipeline là native capability. Đặt trong adapter/service riêng.
-- **Không quản lý ID OpenSearch:** upsert cần ID do ứng dụng quản lý. Dùng stable IDs và kiểm tra `manageDocumentIds`.
-- **Dùng AWS auto-configuration cho self-managed cluster:** AWS SDK trên classpath có thể kích hoạt nhánh AWS. Đặt `aws.enabled=false` khi cần.
-- **Tạo quá nhiều index/alias không có lifecycle:** tăng shard overhead và gây khó quản trị. Định nghĩa retention và rollover.
-- **Chỉ test bằng SimpleVectorStore:** không phát hiện lỗi mapping, query DSL, filter hoặc plugin. Có integration test trên server thực.
-- **Không đo refresh/merge và heap:** vector indexing có thể tiêu thụ nhiều memory/CPU. Theo dõi cả cluster metrics và query SLO.
+- **Using the wrong starter or client:** Elasticsearch and OpenSearch have separate adapters. Match the artifact to your server.
+- **Treating both engines as fully compatible:** `dense_vector` and `knn_vector` have different mappings; hybrid APIs differ too. Manage schemas and clients separately.
+- **Omitting explicit dimension configuration:** Model and index may mismatch. Verify dimensions prior to ingestion.
+- **Changing mappings via application properties on an existing index:** Existing mappings do not auto-update. Create a versioned index and reindex.
+- **Assuming `initialize-schema` is enabled automatically:** Spring AI 2.1 disables automatic schema initialization by default. Enable it explicitly or manage DDL/mappings separately.
+- **Leaving ANN disabled when needed:** The OpenSearch adapter defaults `use-approximate-knn=false`. Choose your mode intentionally and benchmark.
+- **Enabling ANN without measuring recall:** Latency may drop while missing relevant results. Compare ANN against an exact baseline.
+- **Expecting portable filters to trigger all native filter optimizations:** The filter converter cannot represent every engine capability. Use native queries when efficient k-NN filtering is needed.
+- **Adding BM25 scores and vector scores directly:** Their scales differ. Use RRF or evaluated score normalization.
+- **Assuming `VectorStore` provides portable hybrid search:** Hybrid retrievers and search pipelines are native capabilities. Place them in a dedicated adapter/service.
+- **Failing to manage OpenSearch IDs:** Upserts require application-managed IDs. Use stable IDs and verify `manageDocumentIds`.
+- **Triggering AWS auto-configuration on self-managed clusters:** Having the AWS SDK on the classpath can activate the AWS branch. Set `aws.enabled=false` when needed.
+- **Creating excessive indexes/aliases without lifecycle policies:** Increases shard overhead and complicates management. Define retention and rollover policies.
+- **Testing solely with `SimpleVectorStore`:** Misses mapping, query DSL, filter, and plugin errors. Run integration tests against a real server.
+- **Ignoring refresh/merge overhead and heap usage:** Vector indexing consumes significant memory/CPU. Monitor both cluster metrics and query SLOs.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Xác định rõ chọn Elasticsearch hay OpenSearch theo hệ sinh thái đang vận hành.
-- [ ] Dùng Spring AI BOM và starter đúng backend/version.
-- [ ] Cấu hình `EmbeddingModel` và xác minh model/version/dimension.
-- [ ] Tạo mapping đúng: `dense_vector` cho Elasticsearch hoặc `knn_vector` cho OpenSearch.
-- [ ] Chọn similarity function theo embedding model.
-- [ ] Quyết định exact hay approximate k-NN và benchmark Recall@K.
-- [ ] Đặt `initialize-schema` có chủ đích; không kỳ vọng nó sửa mapping cũ.
-- [ ] Thiết kế metadata và filter từ identity server-side.
-- [ ] Dùng stable document IDs và kiểm tra upsert capability.
-- [ ] Dùng native client cho hybrid search, RRF và query DSL đặc thù.
-- [ ] Đánh giá refresh, bulk indexing, memory và index lifecycle.
-- [ ] Có integration test trên đúng engine/plugin/version.
-- [ ] Theo dõi latency, throughput, error rate, node health và retrieval quality.
-- [ ] Có kế hoạch index versioning, alias switch và rollback.
+- [ ] Decide explicitly between Elasticsearch and OpenSearch based on your operating ecosystem.
+- [ ] Use the Spring AI BOM and the starter matching your backend and version.
+- [ ] Configure `EmbeddingModel` and verify model, version, and dimensions.
+- [ ] Create the appropriate mapping: `dense_vector` for Elasticsearch or `knn_vector` for OpenSearch.
+- [ ] Choose a similarity function matching your embedding model.
+- [ ] Decide between exact and approximate k-NN and benchmark Recall@K.
+- [ ] Set `initialize-schema` intentionally; never expect it to alter existing mappings.
+- [ ] Design metadata and filters derived from server-side identity.
+- [ ] Use stable document IDs and verify upsert behavior.
+- [ ] Use the native client for hybrid search, RRF, and specialized query DSL.
+- [ ] Evaluate refresh intervals, bulk indexing, memory, and index lifecycle.
+- [ ] Maintain integration tests against the exact engine, plugins, and version.
+- [ ] Monitor latency, throughput, error rates, node health, and retrieval quality.
+- [ ] Establish plans for index versioning, alias switching, and rollback.
 
-Elasticsearch và OpenSearch phù hợp khi vector search là một phần của hệ thống tìm kiếm rộng hơn. Spring AI giúp chuẩn hóa vòng đời `Document` và các thao tác vector cơ bản; native API của từng engine vẫn cần thiết cho hybrid search, ranking và tối ưu truy vấn chuyên sâu. Khi giữ rõ ranh giới đó, ứng dụng có thể tận dụng hạ tầng search hiện có mà vẫn kiểm soát được dimension, mapping, recall, latency và khả năng nâng cấp.
+Elasticsearch and OpenSearch fit best when vector search is part of a broader search platform. Spring AI standardizes `Document` lifecycles and core vector operations, while each engine's native API remains essential for hybrid search, ranking, and deep query optimization. Keeping that boundary clear lets your application leverage existing search infrastructure while maintaining control over dimensions, mappings, recall, latency, and upgrade paths.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 Reference: Elasticsearch Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/elasticsearch.html)
 - [Spring AI 2.1 Reference: OpenSearch Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/opensearch.html)

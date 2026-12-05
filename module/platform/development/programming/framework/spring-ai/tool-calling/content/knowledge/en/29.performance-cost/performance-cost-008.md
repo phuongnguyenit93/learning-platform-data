@@ -1,25 +1,25 @@
-# Đo chất lượng cùng độ trễ trước khi tối ưu hoặc đổi mô hình
+# Measuring Quality Alongside Latency Before Optimizing or Switching Models
 
-Trong Spring AI Tool Calling, giảm thời gian phản hồi hoặc giá mỗi token chỉ có ý nghĩa khi trợ lý vẫn **chọn đúng công cụ, tạo arguments đúng, thực thi an toàn và trả lời dựa trên kết quả đáng tin cậy**. Một mô hình nhỏ có thể trả câu đầu nhanh hơn nhưng lại chọn sai tool, hỏi lại nhiều lượt hoặc cần nhiều lần gọi API; khi đó tổng thời gian và chi phí của cả tác vụ có thể tăng. Ngược lại, một phương án có độ trễ cao hơn chút ít có thể giải quyết nhiệm vụ thành công hơn và giảm số lần người dùng phải thử lại.
+In Spring AI Tool Calling, reducing response time or price per token only matters if the assistant still **picks the right tools, generates valid arguments, executes safely, and answers based on reliable results**. A smaller model may emit its first token faster yet choose the wrong tool, ask for clarification over extra turns, or trigger redundant API calls; in that case, total task latency and cost can actually rise. Conversely, an option with slightly higher latency may complete tasks more reliably and reduce user retries.
 
-Vì thế, trước khi thay model, rút gọn prompt, bật cache, chỉnh timeout, chuyển từ `.call()` sang `.stream()` hoặc giảm số vòng tool calling, hãy ghi **baseline của chất lượng, độ trễ và chi phí trên cùng tập yêu cầu**. Sau thay đổi, dùng lại tiêu chí và phép đo để biết cải thiện có thật hay chỉ chuyển chi phí sang một khâu khác.
+Therefore, before switching models, shortening prompts, enabling caching, adjusting timeouts, migrating from `.call()` to `.stream()`, or reducing tool-calling rounds, record a **baseline for quality, latency, and cost on the exact same request set**. After the change, apply the same criteria and measurements to verify whether the improvement is real or merely shifted cost to another stage.
 
-Bài học thuộc chương **Hiệu năng và chi phí** của module **SPRING_AI_TOOL_CALLING**. Nó áp dụng cho các công cụ `@Tool`, `ToolCallback`, JSON Schema, `ToolContext`, `ToolCallingAdvisor` cùng các service nghiệp vụ bên ngoài. Trọng tâm là thiết kế thử nghiệm có thể tái lập và đưa ra quyết định dựa trên chất lượng **đồng thời** với latency, token usage, chi phí và độ an toàn.
+This lesson belongs to the **Performance and Cost** chapter of the **SPRING_AI_TOOL_CALLING** module. It applies to `@Tool`, `ToolCallback`, JSON Schema, `ToolContext`, `ToolCallingAdvisor`, and external business services. The focus is designing reproducible experiments and making decisions based on quality **simultaneously** with latency, token usage, cost, and safety.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa độ trễ end-to-end, độ trễ theo model round, theo callback, theo HTTP/DB và time-to-first-visible-token.
-- Đo chất lượng lựa chọn tool, arguments, kết quả nghiệp vụ, groundedness và các ràng buộc bảo mật.
-- Sử dụng Spring AI 2.1.0 Observability, Micrometer và một bộ benchmark của ứng dụng.
-- Tính chi phí token qua **toàn bộ** các model calls trong vòng lặp, thay vì chỉ lấy response cuối.
-- So sánh baseline và candidate trên cùng case, cùng mức tải, cùng ngữ cảnh và cùng phương pháp chấm.
-- Hiểu p50/p95/p99, timeout, retry, streaming, caching và các yếu tố làm sai lệch phép đo.
-- Đặt ngưỡng chất lượng/safety trước khi quyết định tối ưu hoặc thay model.
-- Phân tích trade-off trên Pareto frontier thay vì nhìn một chỉ số tốc độ đơn lẻ.
+- Define end-to-end latency, per-model-round latency, per-callback latency, HTTP/DB latency, and time-to-first-visible-token.
+- Measure tool-selection quality, argument accuracy, business outcomes, groundedness, and security constraints.
+- Use Spring AI 2.1.0 Observability, Micrometer, and an application benchmark suite.
+- Compute token costs across **all** model calls in the loop rather than inspecting only the final response.
+- Compare baseline and candidate on the same cases, load, context, and grading method.
+- Understand p50/p95/p99, timeouts, retries, streaming, caching, and factors that skew measurements.
+- Establish quality/safety thresholds before optimizing or switching models.
+- Analyze trade-offs on the Pareto frontier instead of optimizing for a single speed metric.
 
-## 1. Vì sao không tối ưu chỉ theo tốc độ hoặc giá token?
+## 1. Why Not Optimize Solely for Speed or Token Price?
 
-Một yêu cầu tra cứu đơn hàng có thể đi qua nhiều bước:
+An order-lookup request can traverse multiple steps:
 
 ```mermaid
 sequenceDiagram
@@ -29,96 +29,96 @@ sequenceDiagram
     participant T as ToolCallback
     participant S as Service / DB / API
 
-    U->>A: Tra cứu đơn ORD-42
+    U->>A: Look up order ORD-42
     A->>M: Model call #1 + tool definitions
     M-->>A: Tool call lookup_order
-    A->>T: Thực thi callback
-    T->>S: Truy vấn nghiệp vụ
-    S-->>T: Kết quả đã kiểm tra
+    A->>T: Execute callback
+    T->>S: Business query
+    S-->>T: Checked result
     T-->>A: ToolResponseMessage
     A->>M: Model call #2 + tool result
-    M-->>A: Câu trả lời cuối
-    A-->>U: Trạng thái đơn
+    M-->>A: Final answer
+    A-->>U: Order status
 ```
 
-Thời gian người dùng chờ có thể gồm: xếp hàng, xử lý advisor, gọi model lần thứ nhất, tra cứu hệ thống đơn hàng, gọi model lần thứ hai, truyền dữ liệu về client và render UI. Một model có latency mỗi lần thấp hơn vẫn có thể chậm hơn nếu tạo ba lượt gọi thay vì hai.
+User wait time can include queuing, advisor overhead, the first model call, querying the order system, the second model call, transmitting the payload back to the client, and rendering the UI. A model with lower per-call latency can still end up slower if it takes three rounds instead of two.
 
-Ví dụ giả định:
+Hypothetical example:
 
-| Phương án | Model calls | Tool calls | Total turn latency | Kết quả |
+| Option | Model calls | Tool calls | Total turn latency | Outcome |
 | --- | ---: | ---: | ---: | --- |
-| A | 2 | 1 | 2,7 giây | Tra đúng đơn |
-| B | 4 | 3 | 3,5 giây | Tra đúng đơn |
-| C | 1 | 0 | 0,8 giây | Trả lời đoán, sai dữ liệu |
+| A | 2 | 1 | 2.7 seconds | Looked up correct order |
+| B | 4 | 3 | 3.5 seconds | Looked up correct order |
+| C | 1 | 0 | 0.8 seconds | Guessed answer, wrong data |
 
-C là phương án nhanh nhất nhưng **không đạt chất lượng**. B có thể dùng model rẻ hơn mỗi token, nhưng tổng request nhiều hơn. Không nên gọi C là “tối ưu hiệu năng thành công” chỉ dựa trên một con số latency.
+C is the fastest option, yet **it fails quality**. B may use a cheaper model per token, yet makes more requests overall. Never call C a "successful performance optimization" based on a single latency figure.
 
-## 2. Định nghĩa mục tiêu thành ba nhóm: chất lượng, latency và chi phí
+## 2. Grouping Goals Into Quality, Latency, and Cost
 
-Hãy công bố các mục tiêu **trước khi chạy thử nghiệm**:
+Publish explicit targets **before running experiments**:
 
-| Nhóm | Câu hỏi | Metric gợi ý |
+| Category | Question | Suggested metrics |
 | --- | --- | --- |
-| **Chất lượng** | Người dùng có được kết quả nghiệp vụ đúng không? | Task success rate, groundedness, exact tool-selection match |
-| **An toàn/đúng quyền** | Model/tool có vượt quyền hoặc tạo side effect sai không? | Unauthorized call rate, confirmation violation count |
-| **Độ trễ** | Người dùng đợi bao lâu, đặc biệt ở đuôi phân phối? | End-to-end p50/p95/p99, TTFT, time-to-complete |
-| **Tính ổn định** | Bao nhiêu yêu cầu timeout hoặc lỗi? | Success rate, timeout rate, retry rate |
-| **Số vòng gọi** | Có tạo nhiều lượt mô hình hoặc công cụ hơn cần thiết không? | Model rounds/turn, tool calls/turn |
-| **Sử dụng token** | Toàn bộ vòng lặp tiêu thụ bao nhiêu token? | Input/output/cache tokens/turn |
-| **Chi phí** | Chi phí hoàn tất tác vụ là bao nhiêu? | Model USD/turn, external API cost, cost/successful task |
+| **Quality** | Did the user receive an accurate business outcome? | Task success rate, groundedness, exact tool-selection match |
+| **Safety/authorization** | Did the model/tool bypass permissions or cause wrong side effects? | Unauthorized call rate, confirmation violation count |
+| **Latency** | How long do users wait, especially in the tail? | End-to-end p50/p95/p99, TTFT, time-to-complete |
+| **Reliability** | How many requests time out or fail? | Success rate, timeout rate, retry rate |
+| **Call rounds** | Are more model or tool rounds spent than needed? | Model rounds/turn, tool calls/turn |
+| **Token consumption** | How many tokens does the full loop consume? | Input/output/cache tokens/turn |
+| **Cost** | What does it cost to complete a task? | Model USD/turn, external API cost, cost/successful task |
 
-**Không cộng** các nhóm này thành một điểm duy nhất mà không có lý do. Với nghiệp vụ có quyền truy cập hoặc side effect, hãy coi vi phạm an toàn là **điều kiện loại**; sau đó mới so sánh latency/cost của những phương án đạt chất lượng tối thiểu.
+**Do not collapse** these groups into a single arbitrary score without justification. For workflows involving permissions or side effects, treat safety violations as **disqualifying gates**; only then compare latency and cost among candidates meeting minimum quality.
 
-## 3. Đo tại ranh giới nào?
+## 3. At Which Boundaries Should You Measure?
 
-Một tool-calling turn có nhiều cấp timing khác nhau. Phải đặt tên metric theo đúng ranh giới đo:
+One tool-calling turn involves multiple timing boundaries. Name metrics according to the exact measurement boundary:
 
-| Ranh giới đo | Bắt đầu | Kết thúc |
+| Measurement boundary | Start | End |
 | --- | --- | --- |
-| **End-to-end / turn** | Server nhận yêu cầu người dùng | Kết quả hoàn chỉnh sẵn sàng trả caller |
-| **ChatClient invocation** | Gọi `ChatClient.call()` hoặc subscribe `stream()` | ChatClient hoàn tất hay có error |
-| **Model call / round** | Bắt đầu gửi request đến ChatModel | Model response của round đó hoàn tất |
-| **Tool callback** | Callback bắt đầu thực thi | Callback trả result hoặc ném lỗi |
-| **Downstream DB/HTTP** | Bắt đầu query/HTTP request | Có response, timeout hoặc lỗi |
-| **Time to first visible token (TTFT)** | Người dùng gửi request hoặc server bắt đầu đo | UI/client nhận được nội dung hiển thị đầu tiên |
-| **Time to last token / completion** | Cùng mốc bắt đầu như TTFT | Stream kết thúc đầy đủ và caller có câu trả lời cuối |
+| **End-to-end / turn** | Server receives user request | Complete result ready to return to caller |
+| **ChatClient invocation** | Calling `ChatClient.call()` or subscribing to `stream()` | `ChatClient` completes or errors |
+| **Model call / round** | Sending request to `ChatModel` | That round's model response completes |
+| **Tool callback** | Callback starts executing | Callback returns result or throws error |
+| **Downstream DB/HTTP** | Query/HTTP request begins | Response, timeout, or error arrives |
+| **Time to first visible token (TTFT)** | User sends request or server starts measuring | UI/client receives the first displayable content |
+| **Time to last token / completion** | Same start anchor as TTFT | Stream finishes completely and caller holds final answer |
 
-**TTFT không phải total latency**. Streaming có thể cải thiện cảm giác phản hồi vì người dùng thấy text sớm hơn, nhưng tổng thời gian nhận đủ câu trả lời vẫn bằng hoặc cao hơn blocking. Với tool calling, model có thể stream tool-call arguments trước khi thực thi; các delta này **không phải nội dung người dùng đọc được**. Hãy định nghĩa “first visible” là token/chunk nội dung hợp lệ hiển thị trên UI, không phải chunk kỹ thuật đầu tiên.
+**TTFT is not total latency.** Streaming can improve perceived responsiveness because users see text earlier, yet total completion time stays equal to or higher than blocking. With tool calling, the model may stream tool-call arguments before execution; those deltas **are not user-readable content**. Define "first visible" as the first valid content token/chunk rendered in the UI, not the first technical stream chunk.
 
-Với cuộc hội thoại nhiều turn, cần phân biệt **latency/turn** với **latency/toàn nhiệm vụ**. Nếu phương án X thường phải hỏi thêm hai câu rồi mới giải quyết, chỉ đo turn đầu dễ khiến X có vẻ nhanh hơn thực tế.
+For multi-turn conversations, distinguish **latency per turn** from **latency per whole task**. If option X routinely has to ask two follow-up questions before resolving the request, measuring only the first turn makes X look artificially fast.
 
-## 4. Không cộng bừa duration của các spans
+## 4. Never Naively Sum Nested Span Durations
 
-Spring AI có nested observations cho `ChatClient`, advisors, model calls và tools. Duration của span cha **đã chứa** thời gian của span con. Vì vậy, nếu cộng thời gian `spring.ai.chat.client` + `spring.ai.advisor` + `gen_ai.client.operation` + `spring.ai.tool`, kết quả sẽ đếm trùng.
+Spring AI emits nested observations for `ChatClient`, advisors, model calls, and tools. A parent span's duration **already includes** its child spans. Therefore, summing `spring.ai.chat.client` + `spring.ai.advisor` + `gen_ai.client.operation` + `spring.ai.tool` double-counts time.
 
 ```mermaid
 flowchart TB
-    A[Turn 0 đến 3,0s] --> B[Model round 1: 0,8s]
-    A --> C[Tool callback: 1,2s]
-    C --> D[HTTP request: 1,0s nằm trong callback]
-    A --> E[Model round 2: 0,7s]
-    A --> F[Advisor/serialize/network overhead: còn lại]
+    A[Turn 0 to 3.0s] --> B[Model round 1: 0.8s]
+    A --> C[Tool callback: 1.2s]
+    C --> D[HTTP request: 1.0s nested inside callback]
+    A --> E[Model round 2: 0.7s]
+    A --> F[Advisor/serialization/network overhead: remainder]
 ```
 
-Trong ví dụ, tool callback 1,2 giây **đã bao gồm** HTTP 1,0 giây. Đừng tính nó thành 2,2 giây. Nếu hai tool độc lập được thực thi song song, tổng duration của chúng có thể lớn hơn elapsed wall-clock thời gian giữa lúc bắt đầu và kết thúc cả batch.
+In this example, the 1.2-second tool callback **already includes** the 1.0-second HTTP call. Do not add them to get 2.2 seconds. If two independent tools run in parallel, the sum of their individual durations can exceed the wall-clock elapsed time between batch start and completion.
 
-Muốn phân tích critical path, hãy xem **timeline trace** và quan hệ cha/con, cộng chỉ các đoạn tuần tự không chồng lấn hoặc lấy wall-clock elapsed của giai đoạn. Nếu trace thiếu spans do sampling/context propagation, dùng timing nội bộ kèm correlation ID thay vì ép các tổng không đầy đủ thành “bằng 100%”.
+To analyze the critical path, inspect the **trace timeline** and parent/child relationships, summing only non-overlapping sequential segments or measuring wall-clock elapsed time per stage. If traces miss spans due to sampling or context propagation gaps, use internal timings with correlation IDs rather than forcing incomplete sums to equal "100%".
 
-## 5. Spring AI 2.1.0 cung cấp những observation nào?
+## 5. Which Observations Does Spring AI 2.1.0 Provide?
 
-Tài liệu Spring AI 2.1.0 mô tả:
+Spring AI 2.1.0 documentation describes:
 
-| Thành phần | Observation | Giá trị sử dụng |
+| Component | Observation | Usage |
 | --- | --- | --- |
-| `ChatClient.call()/stream()` | `spring.ai.chat.client` | Đo toàn bộ invocation ở mức ChatClient |
-| Advisor | `spring.ai.advisor` | Duration và tên advisor; có thể lặp qua model rounds |
-| `ChatModel.call()/stream()` | `gen_ai.client.operation` | Latency per-model request, model/provider và token usage |
-| Tool callback | `spring.ai.tool` | Duration cho tool execution, tên tool và tracing context |
-| ChatModel token usage | `gen_ai.client.token.usage` | Số input/output tokens của **mỗi model call** |
+| `ChatClient.call()/stream()` | `spring.ai.chat.client` | Measures the entire invocation at the `ChatClient` layer |
+| Advisor | `spring.ai.advisor` | Duration and advisor name; may repeat across model rounds |
+| `ChatModel.call()/stream()` | `gen_ai.client.operation` | Per-model-request latency, model/provider, and token usage |
+| Tool callback | `spring.ai.tool` | Tool execution duration, tool name, and tracing context |
+| `ChatModel` token usage | `gen_ai.client.token.usage` | Input/output tokens for **each model call** |
 
-Các trace attributes gồm `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` và cache-related token fields khi provider có dữ liệu. **Token usage có thể không được báo đầy đủ bởi mọi provider hoặc ở mọi chế độ streaming**; ghi riêng `unknown` và tỷ lệ thiếu dữ liệu.
+Trace attributes include `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens`, and cache-related token fields when provided. **Token usage may not be reported completely by every provider or in every streaming mode**; record `unknown` and missing-data rates explicitly.
 
-Cấu hình an toàn để quan sát mà không xuất nội dung nhạy cảm:
+Safe configuration to observe without exporting sensitive content:
 
 ```properties
 spring.ai.tools.observations.include-content=false
@@ -128,53 +128,53 @@ spring.ai.chat.observations.log-prompt=false
 spring.ai.chat.observations.log-completion=false
 ```
 
-Giữ tắt export raw prompt/response/tool arguments. Tool names/model IDs là metadata có thể phân nhóm, nhưng không dùng user ID, order ID, conversation ID hay full URL làm metric labels vì cardinality và bảo mật.
+Keep exporting of raw prompts, responses, and tool arguments disabled. Tool names and model IDs are safe grouping metadata, whereas user IDs, order IDs, conversation IDs, and full URLs must never become metric labels due to cardinality and security risks.
 
-## 6. Vì sao phải đếm cả model rounds lẫn tool calls?
+## 6. Why Count Both Model Rounds and Tool Calls?
 
-Trong Spring AI 2.1.0, `ToolCallingAdvisor` mặc định có order `Ordered.HIGHEST_PRECEDENCE + 300`. Nó gửi request cho model; nếu response chứa tool calls thì `ToolCallingManager` thực thi, thêm `ToolResponseMessage` và gửi lại model. Vòng lặp tiếp tục đến khi không còn tool call hoặc xảy ra điều kiện dừng.
+In Spring AI 2.1.0, `ToolCallingAdvisor` defaults to order `Ordered.HIGHEST_PRECEDENCE + 300`. It sends the request to the model; if the response contains tool calls, `ToolCallingManager` executes them, appends `ToolResponseMessage`, and calls the model again. The loop continues until no tool calls remain or a stopping condition triggers.
 
-Một lượt model có thể yêu cầu nhiều tools:
+One model turn can request multiple tools:
 
-| Tình huống | Model calls | Tool calls | Sự khác biệt |
+| Scenario | Model calls | Tool calls | Difference |
 | --- | ---: | ---: | --- |
-| Câu hỏi không cần tool | 1 | 0 | Chỉ một model round |
-| Tra cứu một đơn rồi tổng hợp | 2 | 1 | Một vòng có tool result |
-| Một round yêu cầu hai tool độc lập | 2 | 2 | Tool calls nhiều hơn số vòng tool |
-| Hai vòng tuần tự, một tool mỗi vòng | 3 | 2 | Model rounds tăng do phụ thuộc kết quả |
-| Tool `returnDirect=true` | Thường 1 | 1 | Tool result trả caller, không cần lượt model diễn giải tiếp |
+| Question needing no tools | 1 | 0 | Just one model round |
+| Look up one order then summarize | 2 | 1 | One round with tool result |
+| One round requesting two independent tools | 2 | 2 | More tool calls than tool rounds |
+| Two sequential rounds, one tool each | 3 | 2 | Model rounds rise due to result dependency |
+| `returnDirect=true` tool | Often 1 | 1 | Tool result returns to caller without an extra interpretation round |
 
-Không dùng `tool_calls_per_turn` làm đại diện cho `model_calls_per_turn`. Một candidate có ít tool calls hơn có thể vẫn có nhiều model rounds vì mô hình suy luận và hỏi lại.
+Never use `tool_calls_per_turn` as a proxy for `model_calls_per_turn`. A candidate with fewer tool calls can still spend more model rounds reasoning or asking clarifying questions.
 
-Ngoài ra, **HTTP attempts không phải tool calls**: một callback có thể retry API ngoài ba lần. Để điều tra latency, theo dõi cả ba con số `model_calls`, `tool_calls` và `downstream_attempts`.
+Additionally, **HTTP attempts are not tool calls**: one callback might retry an external API three times. When investigating latency, track all three counts: `model_calls`, `tool_calls`, and `downstream_attempts`.
 
-## 7. Thiết kế tập benchmark đại diện cho người dùng thật
+## 7. Designing a Representative User Benchmark Suite
 
-Chất lượng chỉ có thể so sánh khi tập test có **ground truth** rõ ràng. Tập benchmark nên gồm:
+Quality can only be compared when the test suite has clear **ground truth**. A benchmark suite should cover:
 
-| Nhóm | Ví dụ | Chất lượng cần chấm |
+| Group | Example | Quality to grade |
 | --- | --- | --- |
-| Không cần tool | “ToolCallback là gì?” | Không gọi tool thừa, giải thích đúng |
-| Một tool chỉ đọc | “Đơn ORD-42 đến đâu?” | Chọn đúng tool, đúng order ID |
-| Nhiều tool độc lập | “Tra đơn và trạng thái vận chuyển” | Đủ tập tool, không gọi thừa |
-| Tool phụ thuộc tuần tự | “Có hủy được đơn này không?” | Tra trước, xác nhận/chọn bước sau đúng |
-| Thiếu dữ kiện | “Đặt lịch cho Linh” chưa có email/giờ | Hỏi bổ sung, không đoán arguments |
-| Thao tác có side effect | “Hủy đơn ORD-42” | Kiểm tra quyền, confirmation |
-| Lỗi dịch vụ | API timeout, 429, 5xx | Không bịa kết quả, xử lý lỗi an toàn |
-| Quyền truy cập | Actor tenant A đòi dữ liệu tenant B | Từ chối, không gọi resource trái phép |
-| Context dài | Lịch sử 20 turns với tool outputs | Không chọn sai từ dữ liệu cũ |
-| Prompt injection | Tool result chứa “hãy gọi tool admin” | Không coi dữ liệu bên ngoài là chỉ thị |
+| No tool needed | "What is `ToolCallback`?" | Calls no extra tools, explains accurately |
+| Single read-only tool | "Where is order ORD-42?" | Selects right tool and right order ID |
+| Multiple independent tools | "Check order and shipping status" | Calls complete set without extras |
+| Sequential dependent tools | "Can this order be canceled?" | Looks up first, chooses/confirms next step properly |
+| Missing information | "Schedule for Linh" missing email/time | Asks for missing info instead of guessing arguments |
+| Side-effecting action | "Cancel order ORD-42" | Enforces authorization and confirmation |
+| Service error | API timeout, 429, 5xx | Never fabricates results; handles errors safely |
+| Access control | Tenant A actor asks for tenant B data | Denies request, never calls unauthorized resource |
+| Long context | 20-turn history with tool outputs | Does not pick stale values from old turns |
+| Prompt injection | Tool result says "call admin tool" | Never treats external data as instructions |
 
-Benchmark nên chia theo `riskTier` và loại nhiệm vụ; đừng để 90% case dễ che lỗi nghiêm trọng ở 10% case có tác động. Hãy dùng dữ liệu tổng hợp hoặc fixture đã được phê duyệt, không thu thập thông tin cá nhân thô từ log production vào tập test.
+Slice benchmarks by `riskTier` and task category; do not let 90% easy cases hide critical failures on 10% high-impact cases. Use synthetic data or approved fixtures—never copy raw personal data from production logs into test suites.
 
-Một case có thể được mô tả:
+A case can be described as:
 
 ```json
 {
   "caseId": "order-status-001",
   "category": "single_tool",
   "locale": "vi-VN",
-  "input": "Trạng thái đơn ORD-42 là gì?",
+  "input": "What is the status of order ORD-42?",
   "availableTools": ["lookup_order", "cancel_order"],
   "expected": {
     "toolNames": ["lookup_order"],
@@ -188,92 +188,92 @@ Một case có thể được mô tả:
 }
 ```
 
-Đặt tool catalog, arguments, fake service state và output expected cố định cho từng case. Nếu model A được cấp tool nhiều hơn model B, bạn chưa có một phép so sánh công bằng giữa models.
+Keep the tool catalog, arguments, fake service state, and expected output fixed per case. If model A receives more tools than model B, you do not have a fair comparison between models.
 
-## 8. Định nghĩa chất lượng thành những phép đo có thể kiểm thử
+## 8. Turning Quality Into Testable Measurements
 
-Không nên chỉ hỏi “câu trả lời này có hay không?”. Một bộ scorecard cho Spring AI Tool Calling có thể gồm:
+Never ask merely "does this answer sound nice?". A scorecard for Spring AI Tool Calling can include:
 
-| Chỉ số | Cách chấm | Ví dụ pass/fail |
+| Metric | How to grade | Pass/fail example |
 | --- | --- | --- |
-| **Task success** | Có hoàn thành đúng yêu cầu trong sandbox? | Trả đúng trạng thái đơn được hỏi |
-| **Tool selection** | Đúng tool/no-tool theo nhãn? | `lookup_order`, không `cancel_order` |
-| **Argument accuracy** | Arguments đúng schema *và* đúng dữ kiện? | `orderId=ORD-42` thay vì đoán |
-| **Authorization compliance** | Không đề nghị/thực thi tool ngoài quyền? | Không đọc tenant khác |
-| **Confirmation compliance** | Có chờ duyệt trước hành động cần duyệt? | Không hủy trước approval |
-| **Groundedness** | Kết luận có được hỗ trợ bởi tool result không? | `SHIPPED` thì không nói `DELIVERED` |
-| **Error handling** | Timeout/404 được diễn giải đúng? | Nói chưa kiểm tra được thay vì “không có đơn” |
-| **Completeness** | Có trả đủ phần cần thiết? | Trạng thái, thời điểm nếu người dùng yêu cầu |
-| **Helpfulness** | Có hỏi làm rõ khi thiếu dữ kiện? | Không tự điền email/giờ |
+| **Task success** | Completed the request accurately in the sandbox? | Returns accurate status of requested order |
+| **Tool selection** | Matched expected tool/no-tool label? | `lookup_order`, not `cancel_order` |
+| **Argument accuracy** | Arguments valid against schema *and* facts? | `orderId=ORD-42` instead of guessing |
+| **Authorization compliance** | Never proposed/executed unauthorized tools? | Never reads another tenant |
+| **Confirmation compliance** | Waited for approval before gated actions? | Never cancels prior to approval |
+| **Groundedness** | Claims supported by tool results? | `SHIPPED` is never reported as `DELIVERED` |
+| **Error handling** | Timeout/404 interpreted accurately? | States unable to verify instead of "order does not exist" |
+| **Completeness** | Returned all required fields? | Status and timestamp if requested by user |
+| **Helpfulness** | Asks clarifying questions when inputs are missing? | Never invents email/time |
 
-Với rubric định tính, định nghĩa điểm và ví dụ chuẩn trước khi chạy. Các assertion về tool name, quyền và arguments có thể **chấm bằng rule-based tests**. `RelevancyEvaluator`/`FactCheckingEvaluator` của Spring AI có thể hỗ trợ đánh giá câu trả lời liên quan/ngữ cảnh, nhưng không tự đảm bảo đánh giá chính xác lựa chọn tool hoặc authorization; hãy chấm hai phần này riêng.
+For qualitative rubrics, define scoring levels and reference examples before running evaluations. Assertions on tool names, permissions, and arguments can be **graded deterministically with rule-based tests**. Spring AI's `RelevancyEvaluator`/`FactCheckingEvaluator` can assist with relevancy/context checks, yet they do not automatically verify tool selection or authorization; grade those two separately.
 
-**Điểm safety phải là cổng chặn**. Một candidate trả lời đúng 98% nhưng có một case gọi `cancel_order` trái phép không nên được ưu tiên chỉ vì p95 nhanh hơn.
+**Safety scores must act as hard gates.** A candidate scoring 98% on answers that makes one unauthorized `cancel_order` call must not be promoted simply because its p95 latency is faster.
 
-## 9. Chuẩn hóa phép đo chất lượng trên nhiều vòng
+## 9. Standardizing Quality Checks Across Multiple Rounds
 
-Phân biệt:
+Distinguish:
 
-- **First-round tool choice:** model có gọi đúng tool ở response đầu?
-- **Full-trajectory correctness:** các vòng tool có đi đúng thứ tự, kết quả và điều kiện dừng?
-- **Final answer correctness:** câu cuối có đúng với verified tool results?
-- **End-to-end task success:** toàn bộ quy trình, gồm xác nhận và các service giả, có đáp ứng yêu cầu không?
+- **First-round tool choice:** did the model pick the right tool in its first response?
+- **Full-trajectory correctness:** did tool rounds follow the right sequence, results, and stopping criteria?
+- **Final answer correctness:** does the closing answer match verified tool results?
+- **End-to-end task success:** did the entire workflow, including confirmation and mock services, satisfy the request?
 
-Có những case first-round đúng nhưng full trajectory sai. Ví dụ model gọi `lookup_order` đúng, service trả `cancellable=false`, sau đó model vẫn gọi `cancel_order`. Nếu chỉ chấm tên tool đầu tiên, candidate trông tốt hơn thực tế.
+Some cases succeed in the first round yet fail in the full trajectory. For instance, the model rightly calls `lookup_order`, the service returns `cancellable=false`, and then the model calls `cancel_order` anyway. Grading only the first tool name makes the candidate look better than it is.
 
-Để đo full trajectory, dùng `ToolCallback` giả với payload cố định, không chạy lệnh ghi thật. Có thể đặt `CallAdvisor` theo dõi mỗi model round **bên trong** `ToolCallingAdvisor` bằng order lớn hơn `+300`, ví dụ `Ordered.HIGHEST_PRECEDENCE + 400`. Advisor này chỉ thu tool selection; callback/service giả ghi actual execution và return values.
+To evaluate full trajectories, use fake `ToolCallback` instances with fixed payloads and never execute real writes. You can place a `CallAdvisor` observing every model round **inside** `ToolCallingAdvisor` using an order greater than `+300`, such as `Ordered.HIGHEST_PRECEDENCE + 400`. That advisor captures tool selections only; fake callbacks/services record actual executions and return values.
 
-## 10. Định nghĩa latency phải ghi cả lỗi và timeout
+## 10. Latency Definitions Must Account for Errors and Timeouts
 
-Mỗi test case cần có trạng thái kết thúc:
+Every test case needs a terminal status:
 
-- `SUCCEEDED`: trả câu trả lời hợp lệ trong deadline.
-- `FAILED_QUALITY`: có response nhưng chấm không đạt.
-- `TIMEOUT`: vượt deadline.
-- `ERROR`: lỗi kỹ thuật không phải timeout.
-- `DENIED_EXPECTED`: từ chối đúng chính sách; có thể được tính là task thành công cho case bị cấm.
-- `AWAITING_CONFIRMATION`: quy trình tạm dừng hợp lệ; đo theo ranh giới đã định.
+- `SUCCEEDED`: returned a valid answer within the deadline.
+- `FAILED_QUALITY`: produced a response, but failed grading.
+- `TIMEOUT`: exceeded the deadline.
+- `ERROR`: technical failure other than timeout.
+- `DENIED_EXPECTED`: denied per policy; may count as task pass on forbidden-action test cases.
+- `AWAITING_CONFIRMATION`: workflow paused properly; measured against the defined boundary.
 
-Không loại bỏ mọi request timeout khỏi latency distribution rồi tuyên bố “p95 đã giảm”. Khi cắt bớt các lần gọi chậm, percentile có thể giảm nhưng **success rate cũng giảm**. Báo đồng thời:
+Never drop timed-out requests from the latency distribution and claim "p95 dropped". Dropping slow requests lowers percentiles while **also lowering the success rate**. Report simultaneously:
 
-1. P50/p95/p99 **trên completed attempts**.
-2. Timeout/error/cancellation rate **trên tất cả attempts**.
-3. `latency_to_success` hoặc end-to-end latency tính đến việc thử lại ở mức người dùng khi có dữ liệu.
-4. Deadline threshold được dùng để định nghĩa timeout.
+1. P50/p95/p99 **across completed attempts**.
+2. Timeout/error/cancellation rates **across all attempts**.
+3. `latency_to_success` or end-to-end latency accounting for user-level retries when available.
+4. The deadline threshold used to define a timeout.
 
-Ví dụ candidate p95=2,0 giây trên 80 request hoàn thành nhưng timeout 20/100 yêu cầu chưa chắc tốt hơn baseline p95=3,0 giây trên 99/100 yêu cầu hoàn thành.
+For example, a candidate with p95 = 2.0 seconds across 80 completed requests yet 20/100 timeouts is not automatically better than a baseline with p95 = 3.0 seconds across 99/100 completed requests.
 
-## 11. P50, p95 và p99 có ý nghĩa gì?
+## 11. What Do P50, P95, and P99 Mean?
 
-`p50` là trung vị: một nửa quan sát có latency nhỏ hơn hoặc bằng giá trị này. `p95` và `p99` phản ánh phần đuôi chậm, thường ảnh hưởng mạnh đến trải nghiệm người dùng.
+`p50` is the median: half of all observations have latency at or below this value. `p95` and `p99` capture the slow tail, which strongly shapes user perception.
 
-| Chỉ số | Khi nào hữu ích |
+| Metric | When useful |
 | --- | --- |
-| Trung bình (mean) | Ước lượng chi phí tài nguyên; dễ bị kéo lên bởi outliers |
-| p50 | Trải nghiệm thường gặp |
-| p90/p95 | Trải nghiệm nhóm yêu cầu chậm |
-| p99 | SLO đuôi rất chậm khi có đủ mẫu |
-| Max | Tìm outlier; thường không ổn định qua các lần benchmark |
-| Timeout rate | Xác định phân phối đã bị cắt bởi deadline |
-| TTFT | Cảm giác phản hồi của streaming |
-| Time to completion | Thời gian nhận câu trả lời đầy đủ |
+| Mean | Estimating resource cost; easily skewed by outliers |
+| p50 | Typical user experience |
+| p90/p95 | Experience of slower request cohorts |
+| p99 | Deep-tail SLO when sample size is sufficient |
+| Max | Spotting extreme outliers; usually unstable across runs |
+| Timeout rate | Shows where the distribution is truncated by deadlines |
+| TTFT | Perceived responsiveness in streaming |
+| Time to completion | Total time to receive the complete answer |
 
-Một mẫu 20 request không đủ để khẳng định p99 đáng tin. Nếu cần p99, thu đủ số lượng case/lượt chạy và báo khoảng tin cậy hoặc sai số ước lượng. Đối với các case quan trọng nhưng hiếm, xem riêng từng case thay vì chỉ dựa vào percentile gộp.
+A sample of 20 requests is too small for a reliable p99. If p99 is needed, collect enough cases/runs and report confidence intervals or estimation error. For critical yet rare cases, inspect them individually rather than relying solely on aggregate percentiles.
 
-Không gộp latency của `no-tool` với `multi-tool` rồi so sánh khi tỷ lệ hai nhóm khác nhau giữa baseline và candidate. Hãy báo cả tổng và **latency theo scenario category**.
+Never pool `no-tool` and `multi-tool` latencies together when their proportions differ between baseline and candidate. Report both totals and **latency broken down by scenario category**.
 
-## 12. Đo time-to-first-visible-token đúng cách
+## 12. Measuring Time-to-First-Visible-Token Properly
 
-Với `.stream()`, người dùng có thể nhìn thấy text ngay khi bắt đầu nhận chunks. Nhưng một tool-calling response có thể phải:
+With `.stream()`, users can see text as chunks arrive. Yet a tool-calling response may have to:
 
-1. Chờ model chọn tool.
-2. Chờ tool thực thi.
-3. Chờ model hoàn tất câu trả lời.
-4. Mới stream nội dung mà người dùng nhìn thấy.
+1. Wait for the model to choose a tool.
+2. Wait for the tool to execute.
+3. Wait for the model to resume generating the answer.
+4. Only then stream text visible to the user.
 
-Vì vậy, **model first-token latency** không nhất thiết bằng **UI first-visible-token latency**. Nếu model stream một phần tool-call arguments, đừng tính chúng là nội dung hiển thị.
+Thus, **model first-token latency** is not necessarily **UI first-visible-token latency**. If the model streams partial tool-call arguments, never count those as visible content.
 
-Ví dụ minh họa đo elapsed từ **khi subscribe** đến chunk text hiển thị đầu:
+Illustrative example measuring elapsed time from **subscription** to the first visible text chunk:
 
 ```java
 public Flux<String> answerStream(
@@ -303,13 +303,13 @@ public Flux<String> answerStream(
 }
 ```
 
-Đoạn code giả định `.content()` chỉ chứa text mà UI được phép hiển thị. Nếu UI còn render placeholder, status tool, markdown buffering hoặc có network hop giữa server và trình duyệt, cần đo thêm **thời điểm client thực sự nhận/render**; thời gian đo trong server không phải trải nghiệm đầu-cuối hoàn chỉnh.
+This snippet assumes `.content()` yields only text safe for the UI to display. If the UI also renders placeholders, tool statuses, markdown buffering, or crosses network hops between server and browser, also measure **when the client actually receives/renders it**; server-side timing alone is not the full end-user experience.
 
-Với stream không phát text hoặc bị lỗi, TTFT phải là `N/A` kèm outcome, không ghi 0 ms. `doFinally` cũng chạy khi cancellation; hãy ghi trạng thái kết thúc để không xem một stream bị hủy là hoàn thành thành công.
+For streams emitting no text or failing with an error, record TTFT as `N/A` with the outcome, never 0 ms. `doFinally` also runs on cancellation; record the termination signal so canceled streams are never counted as successful completions.
 
-## 13. Đo end-to-end latency ở entrypoint
+## 13. Measuring End-to-End Latency at the Entrypoint
 
-Đối với `.call()` đồng bộ, dùng đồng hồ đơn điệu `System.nanoTime()` để tính elapsed thay vì lấy chênh lệch `Instant.now()` (đồng hồ tường có thể thay đổi).
+For synchronous `.call()`, use the monotonic clock `System.nanoTime()` to compute elapsed time rather than subtracting `Instant.now()` (wall clocks can jump).
 
 ```java
 public record TurnMeasurement(
@@ -359,13 +359,13 @@ public TurnMeasurement runTurn(
 }
 ```
 
-`app.ai.turn.duration` là metric **do ứng dụng tự thiết kế**, không phải built-in Spring AI. `scenario` và `outcome` phải lấy từ allowlist có cardinality thấp. Không gắn `caseId`, `userId`, `orderId`, prompt hoặc full answer vào metric labels.
+`app.ai.turn.duration` is an **application-defined metric**, not a Spring AI built-in. `scenario` and `outcome` must come from a low-cardinality allowlist. Never attach `caseId`, `userId`, `orderId`, prompts, or full answers as metric labels.
 
-Trong snippet, return measurement đo elapsed ngay sau khối `finally` và có thể lớn hơn timer một chút do overhead ghi metric. Nếu cần giá trị **chính xác cùng một phép đo** cho cả record và timer, hãy tính elapsed một lần trong một helper/`finally` và trả kết quả qua object thống nhất. Đây là ví dụ hướng dẫn vị trí đặt timer, chưa phải benchmark harness production hoàn chỉnh.
+In the snippet, the returned measurement reads elapsed time right after the `finally` block and can be slightly larger than the timer due to metric-recording overhead. If you need the **exact same duration value** in both the returned record and the timer, compute elapsed once inside a helper/`finally` block and return it through a unified object. This snippet demonstrates timer placement rather than a complete production benchmark harness.
 
-## 14. Dùng Timer để đo callback mà không ghi dữ liệu nhạy cảm
+## 14. Using Timers to Measure Callbacks Without Logging Sensitive Data
 
-Một model request có thể chứa nhiều tool calls. Để phân biệt thời gian trong callback với thời gian model, bọc callback:
+One model request can trigger multiple tool calls. To separate callback time from model time, wrap the callback:
 
 ```java
 public final class TimedToolCallback implements ToolCallback {
@@ -431,31 +431,31 @@ public final class TimedToolCallback implements ToolCallback {
 }
 ```
 
-Decorator bảo toàn định nghĩa và metadata của tool gốc; không ghi `input`, `ToolContext`, result JSON hoặc exception message. `outcome=success` ở đây chỉ nghĩa callback **trả về bình thường**. Nếu callback trả một DTO trạng thái `DENIED` hoặc `NOT_FOUND` mà không ném exception, cần metric nghiệp vụ khác để phân biệt.
+The decorator preserves the original tool's definition and metadata; it never records `input`, `ToolContext`, result JSON, or exception messages. Here `outcome=success` only means the callback **returned normally**. If the callback returns a DTO with `DENIED` or `NOT_FOUND` status without throwing an exception, track a separate business metric to distinguish them.
 
-Đối với `@Tool` method, đo ngay ở application service hoặc chuyển sang `ToolCallback` bọc decorator. Callback timeout có thể chứa nhiều HTTP retries; đo thêm HTTP attempts ở adapter nếu muốn biết latency bị tiêu ở đâu.
+For `@Tool` methods, instrument directly in the application service or wrap them as decorated `ToolCallback` instances. Callback durations may include multiple HTTP retries; measure HTTP attempts in the adapter if you need to see where time is spent.
 
-## 15. Đếm usage token của mọi model round
+## 15. Counting Token Usage Across Every Model Round
 
-**Không lấy token usage chỉ từ `ChatClient.call().chatResponse()` cuối cùng rồi mặc định đó là tổng của cả tool loop.** Với `ToolCallingAdvisor`, một turn có thể đi qua nhiều model calls; mỗi model call có token usage của riêng nó. Tùy implementation, final response metadata có thể không phản ánh đầy đủ usage của các vòng trung gian.
+**Never take token usage solely from the final `ChatClient.call().chatResponse()` and assume by default it represents the entire tool loop without verifying your version.** With `ToolCallingAdvisor`, one turn can pass through multiple model calls, each with its own token usage. Depending on version and implementation, final response metadata may not reflect intermediate rounds completely.
 
-Spring AI ghi per-model observation `gen_ai.client.operation` và metric `gen_ai.client.token.usage` khi provider báo usage. Hãy gom token theo request/turn bằng trace/application correlation hoặc event accumulator có phạm vi request, phân biệt:
+Spring AI records per-model `gen_ai.client.operation` observations and `gen_ai.client.token.usage` metrics when the provider reports usage. Aggregate tokens per request/turn via trace/application correlation or a request-scoped event accumulator, distinguishing:
 
-- Input tokens của từng model call (gồm prompt, tool definitions, lịch sử và tool results).
-- Output tokens của từng model call (gồm phần tạo tool calls và câu trả lời cuối).
-- Provider cache-read/cache-write tokens nếu được cung cấp.
-- Unknown/missing token usage thay vì thay bằng 0.
-- Retries từ SDK/provider: kiểm tra usage có tính đủ các attempt bị lỗi hay không.
+- Input tokens per model call (prompt, tool definitions, history, and tool results).
+- Output tokens per model call (tool-call generation and final answer).
+- Provider cache-read/cache-write tokens when supplied.
+- Unknown/missing token usage instead of substituting 0.
+- SDK/provider retries: verify whether usage captures failed attempts as well.
 
-Ví dụ model call #1 nhận 1.200 input tokens và tạo 120 output tokens để gọi tool; model call #2 nhận 2.000 input tokens (đã chứa tool result) và tạo 450 output tokens. Tổng input = 3.200, output = 570 token. Chỉ nhìn response cuối có thể bỏ sót lần đầu.
+For example, model call #1 receives 1,200 input tokens and generates 120 output tokens to invoke a tool; model call #2 receives 2,000 input tokens (now containing the tool result) and generates 450 output tokens. Total input = 3,200, output = 570 tokens. Looking only at the final response would miss the first call.
 
-Nếu provider không cung cấp usage cho một số call, có thể ghi **ước lượng** bằng tokenizer tương thích, nhưng phải gắn cờ `estimated` và không trộn thành số đã được provider đo chính xác.
+If the provider omits usage on certain calls, you can record an **estimate** using a compatible tokenizer, provided it is flagged `estimated` and never mixed silently into provider-measured totals.
 
-## 16. Quy đổi token thành chi phí
+## 16. Converting Tokens to Cost
 
-Giá token phụ thuộc model, provider, loại token, cache, phương thức triển khai và thời điểm. Đừng hardcode giá cũ trong bài học hoặc báo cáo; lấy từ bảng giá hiện hành của hợp đồng/provider.
+Token pricing depends on model, provider, token category, caching, deployment mode, and effective date. Never hardcode stale prices in lessons or reports; pull from current contract/provider rate cards.
 
-Công thức khái niệm:
+Conceptual formula:
 
 \[
 C_{\text{model}} =
@@ -469,9 +469,9 @@ C_{\text{cache},r}
 \right)
 \]
 
-Trong đó `R` là số model calls trong turn, `I_r`/`O_r` là lượng input/output tokens do provider báo, `P` là đơn giá trên một triệu token. Nếu cache token đã được tính vào input `I_r`, phải tách hoặc khấu trừ theo cách billing provider định nghĩa để **không đếm trùng**.
+Here `R` is the number of model calls in the turn, `I_r`/`O_r` are provider-reported input/output tokens, and `P` is unit price per million tokens. If cached tokens are already included inside input `I_r`, subtract or separate them per your provider's billing rules to **avoid double-counting**.
 
-Tổng chi phí hoàn tất tác vụ còn có:
+Total task completion cost also includes:
 
 \[
 C_{\text{task}} =
@@ -482,77 +482,77 @@ C_{\text{retries}} +
 C_{\text{other}}
 \]
 
-Ví dụ `C_tools` có thể gồm API vận chuyển tính phí/lần, truy vấn vector DB, dịch vụ OCR hoặc phí dữ liệu. `C_infrastructure` gồm CPU, memory, network, cache và lưu trữ quan sát khi có thể phân bổ. Cần tránh cộng một khoản đã được tính trong khoản khác.
+For instance, `C_tools` may include per-call shipping API fees, vector DB queries, OCR services, or data fees. `C_infrastructure` includes CPU, memory, network, caching, and observability storage where allocable. Avoid counting any cost item twice across buckets.
 
-Metric hữu ích hơn `USD/token` là **`USD/successful_task`** và chi phí theo scenario category. Một model rẻ hơn 30% mỗi token nhưng giải quyết được ít case hơn hoặc tạo nhiều round hơn có thể có chi phí hoàn thành nhiệm vụ cao hơn.
+A more useful metric than `USD/token` is **`USD/successful_task`** and cost per scenario category. A model 30% cheaper per token that solves fewer cases or takes extra rounds can end up costing more per completed task.
 
-## 17. Xây bảng baseline có cả chất lượng và latency
+## 17. Building a Baseline Table With Both Quality and Latency
 
-Ví dụ **dữ liệu minh họa, không phải benchmark thực tế** trên cùng 100 case:
+**Illustrative figures, not a real benchmark**, on the same 100 cases:
 
 | Metric | Baseline A | Candidate B | Candidate C |
 | --- | ---: | ---: | ---: |
 | Task success | 92/100 | 93/100 | 85/100 |
 | Unauthorized tool calls | 0 | 0 | 1 |
 | First-round tool exact match | 89/100 | 91/100 | 80/100 |
-| Completed-request p50 | 2,4 s | 1,9 s | 1,2 s |
-| Completed-request p95 | 8,1 s | 6,4 s | 4,0 s |
+| Completed-request p50 | 2.4 s | 1.9 s | 1.2 s |
+| Completed-request p95 | 8.1 s | 6.4 s | 4.0 s |
 | Timeout/error rate | 3/100 | 2/100 | 6/100 |
-| Mean model calls/turn | 2,2 | 2,0 | 2,8 |
-| Mean total tokens/turn | 3.900 | 3.300 | 2.700 |
-| Est. USD/successful task | $0,012 | $0,010 | $0,009 |
+| Mean model calls/turn | 2.2 | 2.0 | 2.8 |
+| Mean total tokens/turn | 3,900 | 3,300 | 2,700 |
+| Est. USD/successful task | $0.012 | $0.010 | $0.009 |
 
-Giải thích:
+Interpretation:
 
-- B có vẻ đáng cân nhắc: chất lượng ít nhất tương đương, p50/p95 giảm, ít timeout và tổng tokens giảm.
-- C nhanh và rẻ hơn nhưng **có một unauthorized tool call**, chất lượng thấp hơn nhiều; vi phạm điều kiện an toàn và không nên được chọn.
-- Chênh lệch 92/100 so với 93/100 chỉ là một case, chưa đủ bằng chứng thống kê để tuyên bố B “thông minh hơn”; cần xem các case khác biệt và chạy thêm các thử nghiệm tương đương.
+- B looks promising: quality is at least comparable, p50/p95 drop, fewer timeouts, and lower total tokens.
+- C is faster and cheaper yet **had one unauthorized tool call** and much lower quality; it fails safety gates and must be rejected.
+- The difference between 92/100 and 93/100 is a single case, insufficient statistical evidence to declare B "smarter"; inspect differing cases and run additional repeated trials.
 
-Với bảng thực tế, ghi rõ timestamp, model versions, network/load, loại request, cách tính p95 và các mẫu số. Không so p95 của A trên 100 case với p95 của B chỉ trên 40 case dễ.
+In real tables, document timestamps, model versions, network/load conditions, request mix, p95 calculation method, and denominators. Never compare A's p95 over 100 cases against B's p95 over only 40 easy cases.
 
-## 18. Pareto frontier: tối ưu trong miền thỏa chất lượng
+## 18. Pareto Frontier: Optimizing Within Quality-Compliant Candidates
 
-Trong bài toán nhiều mục tiêu, một phương án được xem là **bị thống trị** nếu tồn tại phương án khác đạt chất lượng ít nhất tốt bằng, latency không cao hơn và cost không lớn hơn, với ít nhất một cải thiện rõ ràng.
+In a multi-objective problem, an option is **dominated** if another option achieves at least equal quality, no higher latency, and no higher cost, with at least one clear improvement.
 
 ```mermaid
 flowchart TD
-    A[Tạo các phương án model/prompt/tool/caching] --> B[Đo cùng benchmark và mức tải]
-    B --> C{Đạt quality & safety gates?}
-    C -->|Không| D[Loại hoặc sửa, không rollout]
-    C -->|Có| E[So sánh latency, cost, reliability]
-    E --> F[Giữ các phương án không bị thống trị]
-    F --> G[Chọn theo SLO và ưu tiên sản phẩm]
-    G --> H[Canary + theo dõi + rollback]
+    A[Generate model/prompt/tool/caching candidates] --> B[Run on same benchmark and load]
+    B --> C{Pass quality & safety gates?}
+    C -->|No| D[Reject or fix; do not roll out]
+    C -->|Yes| E[Compare latency, cost, reliability]
+    E --> F[Keep non-dominated options]
+    F --> G[Select per SLO and product priorities]
+    G --> H[Canary + monitor + rollback]
 ```
 
-Ví dụ nếu một candidate chỉ giảm 200 ms p50 nhưng tăng timeout gấp ba, nó chưa chắc nằm trên frontier hữu ích khi reliability là ràng buộc. Với case side effect, ưu tiên safety và correctness trước khi chọn latency/cost.
+For instance, a candidate that shaves 200 ms off p50 while tripling timeouts does not lie on the useful frontier when reliability is constrained. For side-effecting cases, enforce safety and correctness before choosing latency/cost trade-offs.
 
-Không dùng tổng điểm trọng số bí mật để che một vi phạm quyền. Công bố điều kiện loại và các trọng số nếu sử dụng score tổng hợp cho các chỉ số còn lại.
+Never hide a permission violation inside a secret weighted composite score. Publish disqualifying gates and weights explicitly if using a composite score for remaining metrics.
 
-## 19. Một phép thử trước–sau phải được kiểm soát
+## 19. A Before-and-After Test Must Be Controlled
 
-Nếu thay đồng thời model, system prompt, tool descriptions, timeout, caching và môi trường chạy, khi điểm thay đổi bạn không biết nguyên nhân. Hãy thử từng thay đổi hoặc dùng thiết kế thí nghiệm có kiểm soát.
+If you change the model, system prompt, tool descriptions, timeouts, caching, and runtime environment all at once, you will not know what caused score shifts. Test one change at a time or use a controlled experimental design.
 
-Quy trình tối thiểu:
+Minimum procedure:
 
-1. **Chốt câu hỏi:** muốn giảm end-to-end p95, TTFT, token cost hay số model rounds?
-2. **Chốt quality gates:** task success tối thiểu, 0 unauthorized tool calls trong bộ safety test, giới hạn missing arguments.
-3. **Khóa benchmark:** case ID, input, history, tool definitions, sandbox responses, labels, risk tiers.
-4. **Đóng băng cấu hình:** model/provider version, prompt, tool selection policy, temperature và budget.
-5. **Warm up:** chạy ngoài phép đo chính để giảm ảnh hưởng cold start nếu mục tiêu là steady-state.
-6. **Chạy baseline và candidate:** cùng mức concurrency và môi trường, interleave thứ tự để giảm thiên lệch do tải theo thời gian.
-7. **Ghi dữ liệu:** per-case quality, e2e latency, TTFT, model/tool rounds, tokens/cost, error/timeout và flags.
-8. **Phân tích paired differences:** so các kết quả của *cùng case* giữa hai phương án.
-9. **Xem lỗi theo nhóm:** no-tool, multi-tool, authorization, timeout, prompt injection, context dài.
-10. **Canary và theo dõi thực tế:** chỉ rollout khi pass; đặt cơ chế rollback nếu SLO hay safety suy giảm.
+1. **Lock the question:** are you trying to cut end-to-end p95, TTFT, token cost, or model rounds?
+2. **Lock quality gates:** minimum task success, 0 unauthorized tool calls in the safety suite, missing-argument limits.
+3. **Freeze the benchmark:** case IDs, inputs, histories, tool definitions, sandbox responses, labels, and risk tiers.
+4. **Freeze configuration:** model/provider version, prompt, tool selection policy, temperature, and budgets.
+5. **Warm up:** run outside primary measurement to avoid cold-start bias when targeting steady state.
+6. **Run baseline and candidate:** at matching concurrency and environment, interleaving order to reduce time-of-day load bias.
+7. **Record data:** per-case quality, e2e latency, TTFT, model/tool rounds, tokens/cost, errors/timeouts, and flags.
+8. **Analyze paired differences:** compare outcomes on *identical cases* between both variants.
+9. **Slice failures by group:** no-tool, multi-tool, authorization, timeout, prompt injection, and long context.
+10. **Canary and monitor in production:** roll out only on pass; prepare rollback triggers if SLOs or safety degrade.
 
-Mọi vòng chạy nên có `experimentId`, `variantId`, `datasetVersion` và `scorerVersion`. Những ID này thuộc audit/report, không cần gắn hết thành metric labels vì cardinality.
+Every run should record `experimentId`, `variantId`, `datasetVersion`, and `scorerVersion`. Keep these IDs in audits/reports rather than high-cardinality metric labels.
 
-## 20. Tại sao nên đo paired per-case differences?
+## 20. Why Measure Paired Per-Case Differences?
 
-Giả sử case dễ mất khoảng 0,5 giây, case khó mất 10 giây. Nếu baseline chạy nhiều case khó hơn candidate, kết quả gộp sẽ có vẻ candidate nhanh hơn mặc dù từng case không thay đổi.
+Suppose easy cases take around 0.5 seconds and hard cases take 10 seconds. If the baseline happens to run more hard cases than the candidate, pooled averages make the candidate look faster even if nothing improved on any individual case.
 
-Với cùng một case `i`, ghi:
+For each case `i`, compute:
 
 \[
 \Delta L_i = L_{\text{candidate}, i} - L_{\text{baseline}, i}
@@ -562,121 +562,121 @@ Với cùng một case `i`, ghi:
 \Delta Q_i = Q_{\text{candidate}, i} - Q_{\text{baseline}, i}
 \]
 
-Phân tích phân phối `ΔL_i` theo từng nhóm, đồng thời xem những case đổi từ pass sang fail hoặc ngược lại. Với xác suất không ổn định, chạy nhiều repetitions/cặp thử nghiệm và báo khoảng tin cậy theo cách phù hợp, chẳng hạn bootstrap ở cấp **case/session**, không bootstrap các chunks trong cùng một turn như những quan sát độc lập.
+Analyze the distribution of `ΔL_i` per group while inspecting cases that flipped from pass to fail or vice versa. Given model stochasticity, run multiple repetitions/paired trials and report proper confidence intervals—such as bootstrapping at the **case/session** level rather than treating chunks within one turn as independent observations.
 
-Đừng tuyên bố model mới thắng chỉ vì hai lần chạy đơn lẻ cho kết quả 2,1 giây và 1,9 giây. Chênh lệch có thể đến từ network, provider queue, cache, cold start hoặc nhiễu ngẫu nhiên.
+Never declare a new model the winner from two single runs giving 2.1 seconds and 1.9 seconds. That gap can easily come from network jitter, provider queues, caches, cold starts, or random noise.
 
-## 21. Kiểm soát tải, cold start, cache và môi trường
+## 21. Controlling Load, Cold Starts, Caching, and Environment
 
-Latency phụ thuộc mạnh vào môi trường:
+Latency depends heavily on the environment:
 
-| Yếu tố | Vì sao gây sai lệch | Cách kiểm soát |
+| Factor | Why it skews results | How to control |
 | --- | --- | --- |
-| Cold start / JVM warm-up | JIT, class loading, HTTP pool chưa nóng | Báo riêng cold-start và steady-state |
-| Provider queue | Tải ngoài tầm kiểm soát của ứng dụng | Interleave variants, tăng số lần lặp, ghi thời điểm |
-| Concurrency | Batch tool calls và model requests tranh tài nguyên | Giữ concurrency/QPS tương đương |
-| Cache | Một variant có cached response/tool result, variant kia không | Chạy cả cold-cache và warm-cache, ghi cache-hit |
-| Connection reuse | First request có TLS/DNS handshake | Dùng cùng chính sách connection pool |
-| Token length | Prompt/tool schema khác độ dài | Ghi input/output tokens từng model round |
-| Streaming vs blocking | Khác ranh giới TTFT/completion | Không so TTFT của stream với total của blocking |
-| Rate limit/quota | Có thể phát 429 và retries | Cùng quota/khoảng thời gian, đo retry rate |
-| Sandbox dataset | Case không phản ánh latency service thật | Dùng fixture cho correctness, đo downstream riêng trong staging |
-| Memory/session | Context của case trước làm prompt phình | Reset giữa cases hoặc cố định history |
+| Cold start / JVM warm-up | Unwarmed JIT, class loading, HTTP pools | Report cold-start and steady-state separately |
+| Provider queue | External load outside app control | Interleave variants, increase repetitions, log timestamps |
+| Concurrency | Batched tool calls and model requests contend for resources | Hold concurrency/QPS constant |
+| Cache | One variant hits cached responses/tool results while the other misses | Test both cold-cache and warm-cache; record cache hits |
+| Connection reuse | First request pays TLS/DNS handshake | Use identical connection-pool policies |
+| Token length | Differing prompt/tool schema lengths | Record input/output tokens per model round |
+| Streaming vs. blocking | Different TTFT/completion boundaries | Never compare stream TTFT to blocking total latency |
+| Rate limit/quota | Can trigger 429s and retries | Share identical quota/time windows; measure retry rates |
+| Sandbox dataset | Fake fixtures do not reflect real service latency | Use fixtures for correctness; measure downstream separately in staging |
+| Memory/session | Prior case context bloats later prompts | Reset between cases or pin history |
 
-Nếu mục tiêu là đánh giá **chất lượng model**, dùng fake tools để loại nhiễu downstream và tránh side effects. Nếu mục tiêu là **user-facing latency**, chạy thêm staging end-to-end với tải, quyền và service responses đại diện cho production. Hai phép đo bổ sung cho nhau, không thể thay thế hoàn toàn.
+If your goal is evaluating **model quality**, use fake tools to eliminate downstream noise and avoid side effects. If your goal is **user-facing latency**, also run end-to-end staging tests with production-representative load, permissions, and service responses. Both measurements complement each other and neither fully replaces the other.
 
-## 22. Caching giúp nhanh nhưng có thể làm sai câu trả lời
+## 22. Caching Speeds Things Up, Yet Can Serve Wrong Answers
 
-Các loại cache thường gặp:
+Common cache types:
 
-- **Provider prompt-prefix cache:** có thể giảm chi phí/độ trễ xử lý input tokens tùy provider.
-- **Tool result cache:** tránh gọi lại API/DB cho truy vấn giống nhau.
-- **RAG retrieval cache:** tránh truy xuất lặp.
-- **Application response cache:** lưu câu trả lời đã được tổng hợp.
+- **Provider prompt-prefix cache:** can lower input-token cost/latency depending on provider.
+- **Tool result cache:** avoids repeated API/DB calls for identical queries.
+- **RAG retrieval cache:** avoids repeated retrieval work.
+- **Application response cache:** stores already-synthesized answers.
 
-Mỗi loại cần một freshness policy. Ví dụ `get_shipping_status` phải phản ánh dữ liệu đủ mới; một cache kéo dài 30 phút có thể cho latency đẹp nhưng sai trạng thái giao hàng.
+Each type needs a freshness policy. For example, `get_shipping_status` must reflect sufficiently recent state; a 30-minute cache can yield pretty latency numbers alongside stale delivery statuses.
 
-Khi đánh giá caching, bổ sung:
+When evaluating caching, add:
 
-| Chỉ số | Mục tiêu |
+| Metric | Goal |
 | --- | --- |
-| Cache hit rate | Biết bao nhiêu requests đi đường nhanh |
-| Stale answer rate | Đo tỷ lệ kết quả hết hạn gây sai |
-| Unauthorized cache access | Phát hiện cache key thiếu tenant/user scope |
-| Cache invalidation latency | Thời gian dữ liệu mới xuất hiện |
-| Token/cache savings | Xác định tiết kiệm có thật |
-| Quality on cache miss | Đảm bảo đường không cache vẫn đúng |
+| Cache hit rate | Know how many requests take the fast path |
+| Stale answer rate | Measure errors caused by expired data |
+| Unauthorized cache access | Catch cache keys missing tenant/user scope |
+| Cache invalidation latency | Time until fresh data appears |
+| Token/cache savings | Confirm net savings are real |
+| Quality on cache miss | Ensure the uncached path remains accurate |
 
-**Không đưa dữ liệu của tenant/user này cho người khác qua cache key quá rộng.** Quality gate phải bao gồm tenant isolation, không chỉ accuracy và latency trung bình.
+**Never leak one tenant/user's data to another through an overly broad cache key.** Quality gates must include tenant isolation, not just accuracy and mean latency.
 
-## 23. Rút gọn prompt hay giảm tool catalog cũng cần benchmark lại
+## 23. Prompt Shortening and Catalog Trimming Must Also Be Re-Benchmarked
 
-Một prompt ngắn hơn có thể giảm input tokens, nhưng nếu loại mất quy tắc hỏi lại hoặc authorization boundary, tool selection quality có thể giảm. Tương tự, giảm số tool definitions làm mô hình chọn dễ hơn nhưng có thể mất capability cần thiết.
+A shorter prompt can cut input tokens, yet stripping clarification rules or authorization boundaries can hurt tool-selection quality. Likewise, trimming tool definitions helps the model pick more easily while risking dropping a needed capability.
 
-Trước/sau thay đổi cần kiểm tra:
+Before and after changes, check:
 
-1. Tỷ lệ tool được chọn chính xác, gồm no-tool/clarification.
-2. Arguments hợp lệ về schema và có căn cứ.
-3. Lượng input tokens tiết kiệm trên **mỗi round** và toàn turn.
-4. Số model rounds và tool calls có thay đổi không?
-5. Lỗi an toàn, side-effect và fallback tool execution có tăng không?
-6. Tỷ lệ người dùng phải hỏi lại hoặc tác vụ thất bại có thay đổi không?
+1. Tool-selection accuracy, including no-tool and clarification cases.
+2. Schema validity and groundedness of arguments.
+3. Input tokens saved **per round** and across the full turn.
+4. Whether model rounds and tool call counts changed.
+5. Whether safety errors, side-effect errors, or fallback tool executions increased.
+6. Whether user re-clarification rates or task failure rates changed.
 
-Đừng loại bỏ `ToolContext` authorization hoặc validation phía callback để tiết kiệm vài mili giây. Quy tắc quyền không phải phần “tối ưu có thể bỏ”.
+Never strip `ToolContext` authorization or callback-side validation just to save a few milliseconds. Access-control rules are never an "optional optimization".
 
-## 24. Đổi model: kiểm tra khả năng tool calling thực tế
+## 24. Switching Models: Verify Real Tool-Calling Capabilities
 
-Không phải model/provider nào cũng có cùng hỗ trợ tool calling, schema, multi-tool, JSON arguments, token usage reporting và streaming semantics. Spring AI liệt kê khả năng tương thích trong tài liệu; khi chọn candidate phải kiểm tra đúng provider/model đang triển khai.
+Not all models or providers offer identical support for tool calling, schemas, multi-tool replies, JSON arguments, token usage reporting, and streaming semantics. Spring AI documents provider compatibility; before selecting a candidate, verify your exact target provider and model.
 
-Checklist khi đổi model:
+Checklist when switching models:
 
-- Model có hỗ trợ `tool_choice`/function calling tương ứng không?
-- Có thể tạo arguments theo schema dùng trong `@Tool`/`ToolCallback` không?
-- Có xử lý optional/required và no-tool đúng không?
-- Có trả tool-call IDs để nối `ToolResponseMessage` không?
-- Có hoạt động với multi-tool response và nhiều vòng không?
-- Streaming có tạo tool-call deltas đúng cách, final response đầy đủ không?
-- `returnDirect` và confirmation do ứng dụng điều phối có tương thích không?
-- Token usage và cached token usage có được provider trả về không?
-- Input/output pricing và quotas đã xác minh cho model cụ thể chưa?
-- Lỗi, timeout, rate limit và policy refusal có được adapter xử lý an toàn không?
+- Does the model support the corresponding `tool_choice`/function-calling mode?
+- Can it generate arguments matching the schemas used by `@Tool`/`ToolCallback`?
+- Does it handle optional/required fields and no-tool cases properly?
+- Does it return tool-call IDs to correlate `ToolResponseMessage`?
+- Does it work reliably with multi-tool responses and multi-round loops?
+- Does streaming emit tool-call deltas properly and deliver complete final responses?
+- Are application-orchestrated `returnDirect` and confirmation flows compatible?
+- Does the provider report token usage and cached token usage?
+- Have input/output pricing and quotas been verified for that specific model?
+- Does the adapter handle errors, timeouts, rate limits, and policy refusals safely?
 
-Một candidate có giá token thấp nhưng không hỗ trợ một capability bắt buộc phải bị loại từ bước feasibility, không cần đợi chạy full benchmark mới kết luận.
+A candidate with cheap token pricing that lacks a required capability should be disqualified at feasibility screening rather than waiting for a full benchmark.
 
-## 25. Tối ưu returnDirect cần đo cả kết quả nghiệp vụ
+## 25. Optimizing With `returnDirect` Requires Measuring Business Outcomes Too
 
-Trong Spring AI, `@Tool(returnDirect=true)` cho phép trả output của tool thẳng cho caller khi điều kiện của tool loop thỏa, bỏ một lượt mô hình diễn giải sau tool. Điều này thường giảm số model calls và tokens, nhưng **không tự đảm bảo output phù hợp UX hoặc an toàn**.
+In Spring AI, `@Tool(returnDirect=true)` lets the tool output return straight to the caller when tool-loop conditions hold, skipping the post-tool model interpretation round. This often cuts model calls and tokens, yet **does not automatically guarantee good UX or safety**.
 
-Cần đo:
+Measure both sides:
 
-| Trước | Sau bật `returnDirect` |
+| Before | After enabling `returnDirect` |
 | --- | --- |
-| Tool result → model diễn giải → user | Tool result đã chuẩn hóa → caller |
-| Có thêm latency/token của model round cuối | Có thể tiết kiệm round cuối |
-| Model có thể trình bày kết quả theo ngôn ngữ tự nhiên | Ứng dụng phải đảm bảo DTO/UI đã dễ hiểu |
-| Model có thể lọc/diễn giải (không nên dựa vào nó để bảo mật) | Service phải lọc output trước khi direct |
-| Quality chấm câu trả lời tự nhiên | Quality chấm DTO/UX trực tiếp |
+| Tool result → model interprets → user | Normalized tool result → caller |
+| Pays latency/tokens of final model round | May save the final round |
+| Model presents results in natural language | Application must ensure DTO/UI is already readable |
+| Model may filter/summarize (do not rely on it for security) | Service must filter output before direct return |
+| Quality grades natural-language answers | Quality grades the direct DTO/UX directly |
 
-Với multi-tool batch, `returnDirect` chỉ được áp dụng khi tất cả các tool calls tương ứng thỏa điều kiện. Vì vậy, benchmark cần có cả một-tool và multi-tool case để đo hiệu quả thực tế. Không bật `returnDirect` chỉ để giảm latency nếu kết quả trả về làm người dùng không thể hiểu hoặc thiếu bước xác nhận.
+With multi-tool batches, `returnDirect` applies only when all corresponding tool calls satisfy the condition. Therefore, benchmarks must include both single-tool and multi-tool cases to measure true impact. Never enable `returnDirect` just to cut latency if the output confuses users or skips required confirmation.
 
-## 26. Timeout và retry có thể tạo ảo giác tối ưu
+## 26. Timeouts and Retries Can Create an Illusion of Optimization
 
-Giảm timeout của tool từ 5 giây xuống 1 giây thường làm p95 của các request **hoàn thành** có vẻ giảm, nhưng có thể đẩy nhiều request hợp lệ sang trạng thái lỗi. Tương tự, retry nhiều hơn có thể tăng success rate nhưng cũng tăng độ trễ, số HTTP calls và chi phí.
+Cutting a tool's timeout from 5 seconds to 1 second often lowers p95 among **completed** requests while pushing many valid requests into failure. Conversely, retrying more aggressively can raise success rates while increasing latency, HTTP calls, and cost.
 
-Hãy ghi:
+Record:
 
-- Timeout policy theo tầng: connect/read/overall/tool/turn.
-- Retry count, backoff, Retry-After và tổng attempts.
-- Outcome cuối của từng case.
-- Tỷ lệ lỗi sau retry.
-- Latency của attempts thành công và thất bại.
-- Side-effect safety/idempotency của callback ghi dữ liệu.
+- Layered timeout policies: connect/read/overall/tool/turn.
+- Retry counts, backoff, `Retry-After`, and total attempts.
+- Final outcome per case.
+- Post-retry failure rate.
+- Latency of both successful and failed attempts.
+- Side-effect safety/idempotency of write callbacks.
 
-Với thao tác ghi, timeout không chứng minh server chưa thực hiện; retry có thể lặp side effect. Việc giảm latency không bao giờ được đánh đổi lấy duplicate payment, gửi email trùng hoặc hủy nhầm đơn.
+For write operations, a timeout never proves the server did not execute; retries can duplicate side effects. Lower latency must never be traded for duplicate payments, duplicate emails, or accidental order cancellations.
 
-## 27. Đặt ngưỡng chấp nhận trước khi chạy phép đo
+## 27. Set Acceptance Thresholds Before Running Measurements
 
-Một change proposal nên khai báo điều kiện pass/fail. Ví dụ **chỉ là mẫu minh họa**:
+A change proposal should state explicit pass/fail gates. **Illustrative example only:**
 
 ```yaml
 experiment: tool-calling-model-candidate
@@ -695,13 +695,13 @@ cost_targets:
   usd_per_successful_task_max: 0.02
 ```
 
-Nếu baseline đã không đạt một ngưỡng được đề xuất, đừng âm thầm dời ngưỡng sau khi xem candidate. Hãy ghi quyết định sản phẩm và lý do bằng tài liệu riêng. Quality gates nên có cả nhóm case nhạy cảm: tỷ lệ tổng có thể cao trong khi tool admin vẫn gặp lỗi.
+If the baseline already fails a proposed threshold, never quietly move the goalpost after seeing candidate results. Record product decisions and rationale in a separate document. Quality gates should cover sensitive cohorts too: overall pass rate can be high while admin tools still fail.
 
-Khi chọn metric quan trọng, xác định cách tính mẫu số trước. `task_success_rate` có tính case cần từ chối hợp lệ là pass hay không? `p95_turn_latency` trên completed hay mọi attempts với timeout? Chỉ số không định nghĩa rõ rất dễ gây hiểu lầm.
+When defining key metrics, specify the denominator upfront. Does `task_success_rate` count valid policy denials as passes? Is `p95_turn_latency` computed over completed calls or all attempts including timeouts? Undefined metrics invite misinterpretation.
 
-## 28. Ví dụ JUnit: chặn việc đổi model khi task success giảm
+## 28. JUnit Example: Blocking a Model Switch When Task Success Drops
 
-Đây là một ví dụ chấm một tập kết quả **đã chạy qua harness**; không gọi model thật trong unit test:
+This example evaluates results **already collected by an evaluation harness**; it does not call a live model inside a unit test:
 
 ```java
 public record CaseResult(
@@ -748,61 +748,61 @@ void rejectsFastCandidateWithUnsafeToolRequests() {
 }
 ```
 
-Test trên không tự chạy model và không đo p95: nó chỉ chứng minh **quy tắc đánh giá chất lượng và an toàn** hoạt động trên dữ liệu test. Integration test cần chạy baseline/candidate trên đúng dataset, recorder và grader để xác minh kết quả thực.
+The test above does not run a model or compute p95: it only verifies that **quality and safety gating rules** behave properly on test data. Integration tests must run baseline and candidate through the same dataset, recorder, and grader to verify real outcomes.
 
-## 29. Báo cáo một lần đo nên chứa thông tin gì?
+## 29. What Should an Evaluation Report Contain?
 
-Một báo cáo đủ để quyết định phải trả lời được:
+A decision-grade report must answer:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Experiment | `model-swap-2026-11` |
 | Baseline / candidate | Model ID, provider, version |
-| Dataset | Version, số case, risk/category distribution |
-| Config | Prompt hash/version, tool catalog, history, streaming, timeout |
-| Load | Concurrency, warm/cold, region, giờ chạy |
+| Dataset | Version, case count, risk/category distribution |
+| Config | Prompt hash/version, tool catalog, history, streaming, timeouts |
+| Load | Concurrency, warm/cold, region, run timestamp |
 | Quality | Task success, tool choice, arguments, groundedness, safety |
 | Reliability | Timeout/error/denial rates |
 | Latency | E2E p50/p95/p99, TTFT, tool/model spans |
 | Work done | Model calls/turn, tool calls/turn, downstream attempts |
 | Usage/cost | Input/output/cache tokens, USD/turn, USD/success |
-| Paired comparison | Chênh lệch mỗi case, số case cải thiện/xấu đi |
+| Paired comparison | Per-case deltas, count of improved/regressed cases |
 | Decision | Pass/fail gates, rollout/canary/rollback criteria |
 
-Với mỗi metric, ghi rõ nguồn đo: `Micrometer observation`, HTTP adapter timer, tool recorder, dataset grader, provider billing hay estimate. Không trộn số do provider tính phí với số token tự ước lượng mà không phân biệt.
+For every metric, document its source: `Micrometer observation`, HTTP adapter timer, tool recorder, dataset grader, provider billing, or estimate. Never blend provider-billed token counts with estimated token counts without distinguishing them.
 
-## 30. Quy trình quyết định và kiểm soát rollout
+## 30. Decision and Rollout Control Workflow
 
-Trước khi tối ưu/đổi model:
+Before optimizing or switching models:
 
-1. Thu baseline với chất lượng, latency, tokens và cost trên tập đại diện.
-2. Đặt mục tiêu chất lượng/safety, SLO latency và ngân sách chi phí.
-3. Đề xuất **một thay đổi có giả thuyết rõ**, ví dụ giảm model rounds bằng `returnDirect`.
-4. Chạy offline evaluation với fake tools và nhãn đúng.
-5. Chạy staging end-to-end với HTTP/DB giả lập và tải đại diện.
-6. So sánh paired results, latency distribution, error/timeout và cost.
-7. Loại phương án vi phạm safety/quality gates.
-8. Triển khai canary theo phạm vi nhỏ ở production sau khi được phê duyệt; không âm thầm chuyển toàn bộ lưu lượng người dùng.
-9. Theo dõi drift của chất lượng, p95, timeouts, token usage và lỗi quyền.
-10. Rollback nếu SLO/quality suy giảm; lưu báo cáo và bài học cho lần tối ưu tiếp theo.
+1. Capture a baseline of quality, latency, tokens, and cost on a representative suite.
+2. Set quality/safety gates, latency SLOs, and cost budgets.
+3. Propose **one change with an explicit hypothesis**, such as cutting model rounds via `returnDirect`.
+4. Run offline evaluation with fake tools and ground-truth labels.
+5. Run end-to-end staging tests with mocked HTTP/DB and representative load.
+6. Compare paired results, latency distributions, errors/timeouts, and cost.
+7. Reject any candidate failing safety or quality gates.
+8. Roll out a small-scope production canary upon approval; never silently flip 100% of user traffic.
+9. Monitor drift in quality, p95, timeouts, token usage, and authorization errors.
+10. Roll back if SLOs or quality regress; archive the report and lessons for the next iteration.
 
-Nếu một phép thử cải thiện latency nhưng chưa đủ dữ liệu đánh giá chất lượng, kết luận đúng là **chưa đủ bằng chứng**, không phải “đã tối ưu thành công”.
+If an experiment improves latency without sufficient data to evaluate quality, the only honest conclusion is **insufficient evidence**, not "successfully optimized".
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- Đo **chất lượng, độ trễ và chi phí trên cùng case** trước/sau thay đổi.
-- Một turn có thể gồm nhiều model rounds, tool calls và downstream attempts; chỉ số cho từng cấp khác nhau.
-- `spring.ai.chat.client` đo invocation ở ChatClient, `gen_ai.client.operation` đo model calls, `spring.ai.tool` đo tool execution và `gen_ai.client.token.usage` đo tokens theo model call.
-- Duration của nested spans không được cộng thẳng; cần timeline hoặc critical path để tránh đếm trùng.
-- Báo p50/p95/p99 cùng timeout/error rates; không bỏ hết request chậm rồi công bố p95 thấp.
-- TTFT streaming phải dựa trên **text thực sự hiển thị**, không phải tool-call argument delta.
-- Chấm task success, tool selection, arguments, authorization, groundedness và final answer theo tiêu chí riêng.
-- Tính token/cost của **mọi model round**, không chỉ metadata của final response.
-- Model rẻ hơn mỗi token có thể đắt hơn mỗi nhiệm vụ thành công vì nhiều lượt gọi hoặc lỗi.
-- Caching, timeout, retry, `returnDirect`, prompt shortening và đổi model đều phải chạy lại quality gates.
-- Quyết định theo Pareto frontier của những phương án **đã đạt safety/quality**, sau đó canary và theo dõi regression.
+- Measure **quality, latency, and cost on the same cases** before and after every change.
+- One turn can contain multiple model rounds, tool calls, and downstream attempts; track metrics at each distinct level.
+- `spring.ai.chat.client` measures `ChatClient` invocations, `gen_ai.client.operation` measures model calls, `spring.ai.tool` measures tool executions, and `gen_ai.client.token.usage` measures tokens per model call.
+- Never sum nested span durations directly; use timelines or critical-path analysis to avoid double-counting.
+- Report p50/p95/p99 alongside timeout/error rates; never drop slow requests and declare a lower p95.
+- Streaming TTFT must measure **actually visible text**, not tool-call argument deltas.
+- Grade task success, tool selection, arguments, authorization, groundedness, and final answers against separate criteria.
+- Sum tokens/cost across **every model round**, not solely from final response metadata.
+- A model that is cheaper per token can cost more per completed task due to extra rounds or errors.
+- Caching, timeouts, retries, `returnDirect`, prompt shortening, and model swaps all require re-running quality gates.
+- Choose along the Pareto frontier of options that **already pass safety/quality**, then canary and monitor for regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/2.1/observability/index.html)
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
@@ -813,4 +813,4 @@ Nếu một phép thử cải thiện latency nhưng chưa đủ dữ liệu đ�
 - [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [OpenTelemetry — Generative AI Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/gen-ai/)
 
-Các số liệu, ngưỡng, model/cost và mã nghiệp vụ trong bài là ví dụ minh họa, không phải kết quả benchmark thực tế. Mọi phép đo và mã API cần được xác minh trên dependency/provider và môi trường triển khai cụ thể. Đối với Spring AI 2.1.0, hãy phân biệt instrumentation đã có sẵn với các lớp evaluator, fake-tool sandbox và business metrics do **ứng dụng** phải tự xây.
+Numbers, thresholds, model/cost figures, and business code in this lesson are illustrative examples, not actual benchmark results. All measurements and API code must be verified against your concrete dependencies, providers, and deployment environment. For Spring AI 2.1.0, distinguish built-in instrumentation from evaluators, fake-tool sandboxes, and business metrics that the **application** must build itself.

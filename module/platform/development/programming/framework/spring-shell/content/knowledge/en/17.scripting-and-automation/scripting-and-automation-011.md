@@ -1,32 +1,32 @@
-# Tách log, màu sắc và thông báo tiến trình khỏi luồng dữ liệu
+# Separating Logs, Colors, and Progress Messages from the Data Stream
 
-Một CLI thường vừa tạo dữ liệu cho chương trình khác xử lý, vừa cần hiển thị thông tin vận hành cho người dùng. Ví dụ, command xuất JSON cần ghi JSON ra `stdout`, trong khi log khởi động, cảnh báo, lỗi và tiến trình tải dữ liệu cần hiển thị riêng. Nếu trộn tất cả vào cùng một luồng, lệnh pipe như `| jq` hoặc chuyển hướng `> report.json` sẽ nhận cả log, màu ANSI và progress spinner, khiến dữ liệu không còn hợp lệ.
+A CLI often both generates data for another program to process and needs to display operational information for users. For example, a command exporting JSON needs to write JSON to `stdout`, while startup logs, warnings, errors, and loading progress need to be shown separately. If everything is mixed into the same stream, a pipe like `| jq` or redirection `> report.json` will receive logs, ANSI colors, and progress spinners as well, rendering the data invalid.
 
-Bài học thuộc chương **Script và tự động hóa**. Nội dung tập trung vào cách phân chia `stdout` và `stderr`, sử dụng output writer của Spring Shell, định tuyến logging, kiểm soát ANSI color, hiển thị progress trong terminal và kiểm thử đầu ra khi chạy qua pipe hoặc CI.
+This lesson belongs to the **Scripting and Automation** chapter. It focuses on splitting `stdout` and `stderr`, using Spring Shell's output writer, routing logging, controlling ANSI colors, displaying progress in the terminal, and testing output when run through pipes or CI.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu command, log chẩn đoán và thông báo tiến trình.
-- Sử dụng `CommandContext.outputWriter()` để ghi output theo cơ chế của Spring Shell.
-- Định tuyến log sang `stderr` hoặc file để giữ `stdout` sạch.
-- Chuyển hướng và kết hợp luồng bằng cú pháp shell.
-- Tắt màu ANSI khi output được chuyển vào file hoặc pipeline.
-- Chọn progress indicator phù hợp với terminal và non-interactive mode.
-- Kiểm thử riêng dữ liệu đầu ra và thông báo chẩn đoán.
+- Distinguish command data, diagnostic logs, and progress indicators.
+- Use `CommandContext.outputWriter()` to write output via Spring Shell's mechanism.
+- Route logs to `stderr` or files to keep `stdout` clean.
+- Redirect and combine streams using shell syntax.
+- Disable ANSI colors when output is redirected to files or pipelines.
+- Choose progress indicators suitable for terminals and non-interactive mode.
+- Test data output and diagnostic messages separately.
 
-## Ba loại nội dung CLI cần tách biệt
+## Three Types of CLI Output to Separate
 
-Trước khi chọn API ghi dữ liệu, hãy xác định nội dung nào thuộc từng nhóm:
+Before picking an output API, classify which content belongs in each category:
 
-| Loại nội dung | Ví dụ | Nơi phù hợp |
+| Content type | Example | Appropriate destination |
 | --- | --- | --- |
-| Dữ liệu kết quả | JSON, CSV, danh sách ID, nội dung file xuất | `stdout` hoặc output writer của command |
-| Log chẩn đoán | Bắt đầu kết nối, retry, exception, thời gian xử lý | Logging framework; thường định tuyến sang `stderr` hoặc file |
-| Tín hiệu giao diện | Spinner, progress bar, màu sắc, trạng thái đang tải | Terminal/TUI; không đưa vào dữ liệu máy đọc |
+| Result data | JSON, CSV, ID list, exported file content | `stdout` or the command's output writer |
+| Diagnostic logs | Connection start, retries, exceptions, elapsed time | Logging framework; typically routed to `stderr` or a file |
+| UI signals | Spinner, progress bar, colors, loading status | Terminal/TUI; never placed in machine-readable data |
 
-Một command xuất JSON nên tạo đúng một tài liệu JSON trên output chính. Log `INFO`, cảnh báo và progress không nên xuất hiện giữa các dấu `{}` hoặc giữa các dòng CSV. Tương tự, ANSI escape sequence dùng để tô màu terminal không phải dữ liệu nghiệp vụ và không nên được ghi vào file JSON/CSV.
+A command exporting JSON should emit exactly one JSON document on its primary output. `INFO` logs, warnings, and progress must not appear inside `{}` blocks or between CSV rows. Likewise, ANSI escape sequences used to colorize the terminal are not business data and must not be written into JSON/CSV files.
 
-Mô hình luồng cơ bản:
+Basic stream model:
 
 ```mermaid
 flowchart LR
@@ -34,19 +34,19 @@ flowchart LR
     A --> C[Diagnostic logs]
     A --> D[Terminal progress]
     B --> E[stdout / Shell output]
-    C --> F[stderr hoặc log file]
+    C --> F[stderr or log file]
     D --> G[TTY / TUI]
-    E --> H[Pipe, file hoặc chương trình tiếp theo]
+    E --> H[Pipe, file, or next program]
 ```
 
-## stdout và stderr của tiến trình
+## Process stdout and stderr
 
-JVM cung cấp hai luồng chuẩn thường dùng cho CLI:
+The JVM provides two standard streams commonly used by CLIs:
 
-- `System.out` là luồng output chuẩn. Shell thường chuyển hướng luồng này vào file hoặc truyền cho command tiếp theo trong pipeline.
-- `System.err` là luồng lỗi chuẩn. Luồng này có thể được hiển thị riêng trên terminal hoặc chuyển hướng độc lập với output chuẩn.
+- `System.out` is the standard output stream. Shells typically redirect this stream into a file or pipe it to the next command in a pipeline.
+- `System.err` is the standard error stream. This stream can be displayed separately on the terminal or redirected independently of standard output.
 
-Ví dụ với Bash:
+Bash example:
 
 ```bash
 java -jar report-cli.jar report export --format json \
@@ -54,9 +54,9 @@ java -jar report-cli.jar report export --format json \
   2> report.log
 ```
 
-Trong lệnh trên, `report.json` nhận stdout và `report.log` nhận stderr. Người dùng có thể xử lý file JSON mà không phải loại bỏ các dòng log.
+In the command above, `report.json` receives stdout and `report.log` receives stderr. Consumers can process the JSON file without stripping log lines.
 
-Pipe mặc định truyền stdout sang chương trình tiếp theo:
+By default, pipes pass stdout to the next program:
 
 ```bash
 java -jar report-cli.jar report export --format json \
@@ -64,22 +64,22 @@ java -jar report-cli.jar report export --format json \
   | jq '.items[]'
 ```
 
-`jq` chỉ nhận dữ liệu từ stdout. Log được chuyển vào `report.log`. Nếu muốn xem log trực tiếp trên terminal, bỏ phần `2> report.log`; stderr vẫn được hiển thị riêng khi stdout đi qua pipe.
+`jq` receives only data from stdout. Logs are redirected to `report.log`. If you want to watch logs directly on the terminal, omit `2> report.log`; stderr is still shown separately while stdout flows through the pipe.
 
-Có thể chuyển hướng cả hai luồng vào cùng một file bằng `2>&1`:
+You can redirect both streams to the same file with `2>&1`:
 
 ```bash
 java -jar report-cli.jar report export --format json \
   > combined.log 2>&1
 ```
 
-Đây là cách gom output để chẩn đoán, không phù hợp khi file cần chứa dữ liệu JSON/CSV thuần. Khi dùng `2>&1`, log và dữ liệu cùng đi vào một luồng.
+This combines output for troubleshooting and is not appropriate when a file must contain pure JSON/CSV data. When using `2>&1`, logs and data go into the same stream.
 
-Trên Windows Command Prompt, cú pháp chuyển hướng `>`, `2>` và `2>&1` cũng có ý nghĩa tương tự. Với PowerShell, hành vi chuyển hướng luồng native phụ thuộc phiên bản; khi cần tách stderr của tiến trình native, nên kiểm tra phiên bản PowerShell đang chạy và thử với một command nhỏ trước khi dùng trong pipeline production.
+On Windows Command Prompt, the redirection syntax `>`, `2>`, and `2>&1` has the same meaning. In PowerShell, native stream redirection behavior varies by version; when separating stderr of a native process, check the running PowerShell version and test with a small command before using it in a production pipeline.
 
-## Ghi output qua CommandContext
+## Writing Output via CommandContext
 
-Trong Spring Shell 4.x, `CommandContext` cung cấp `PrintWriter` qua `outputWriter()`. Đây là cách được tài liệu Spring Shell khuyến nghị để ghi nội dung vào shell:
+In Spring Shell 4.x, `CommandContext` provides a `PrintWriter` via `outputWriter()`. This is the approach recommended by the Spring Shell documentation for writing output to the shell:
 
 ```java
 import org.springframework.shell.core.command.CommandContext;
@@ -95,13 +95,13 @@ class ReportCommands {
 }
 ```
 
-`CommandContext.outputWriter()` ghi qua output abstraction của Spring Shell. Cách này phù hợp với command output và giúp các tiện ích kiểm thử của Spring Shell thu nhận nội dung. Gọi trực tiếp `System.out.println()` sẽ ghi thẳng vào stream của JDK và có thể đi vòng qua output writer mà shell/test client đang quản lý.
+`CommandContext.outputWriter()` writes through Spring Shell's output abstraction. This fits command output and lets Spring Shell's testing utilities capture the content. Calling `System.out.println()` directly writes straight to the JDK stream and may bypass the output writer managed by the shell or test client.
 
-Một command cũng có thể trả về giá trị; Spring Shell sẽ in giá trị trả về ra shell output. Với dữ liệu có cấu trúc, hãy tạo output nhất quán, ví dụ một JSON document hoặc một bảng CSV, rồi ghi qua writer hoặc trả về chuỗi đã serialize.
+A command can also return a value; Spring Shell prints the return value to shell output. For structured data, produce consistent output—such as one JSON document or one CSV table—and write it through the writer or return the serialized string.
 
-### Command xuất dữ liệu và log chẩn đoán
+### Command Outputting Data and Diagnostic Logs
 
-Ví dụ dưới đây dùng SLF4J cho log và `CommandContext` cho dữ liệu:
+The example below uses SLF4J for logging and `CommandContext` for data:
 
 ```java
 import org.slf4j.Logger;
@@ -122,26 +122,26 @@ class ReportCommands {
 
     @Command(name = "report export")
     public void export(CommandContext context) {
-        log.info("Bắt đầu tạo báo cáo");
+        log.info("Starting report generation");
 
         String json = reportService.exportJson();
         context.outputWriter().println(json);
         context.outputWriter().flush();
 
-        log.info("Đã tạo báo cáo thành công");
+        log.info("Report generated successfully");
     }
 }
 ```
 
-Trong ví dụ, JSON là dữ liệu chính; hai log message là thông tin vận hành. Cần cấu hình logging để log không làm bẩn stdout khi command được dùng trong pipeline.
+In this example, JSON is the primary data; the two log messages are operational information. Logging must be configured so logs do not pollute stdout when the command is used in a pipeline.
 
-`CommandContext` có một `PrintWriter outputWriter()` cho output command, không cung cấp một `errorWriter()` riêng. Vì vậy, hãy dùng logging framework với appender được định tuyến phù hợp cho log chẩn đoán. Với lỗi đơn giản trong một chương trình Java thuần, `System.err` có thể dùng trực tiếp; trong ứng dụng Spring, logger thường dễ quản lý level, format, file và vòng đời hơn.
+`CommandContext` provides a single `PrintWriter outputWriter()` for command output and does not provide a separate `errorWriter()`. Therefore, use a logging framework with an appender routed appropriately for diagnostic logs. For simple errors in a plain Java program, `System.err` can be used directly; in Spring applications, loggers are usually easier to manage for levels, formatting, files, and lifecycle.
 
-## Định tuyến log sang stderr
+## Routing Logs to stderr
 
-Spring Boot mặc định cấu hình logging ghi ra console. Nếu command output được chuyển vào file hoặc pipeline, log console có thể xuất hiện cùng output dữ liệu tùy cách appender được cấu hình. Một cách tách rõ ràng là định tuyến console appender của Logback sang `System.err`.
+Spring Boot configures console logging by default. When command output is redirected to a file or pipeline, console logs may appear alongside data output depending on how the appender is configured. A clean separation is to route Logback's console appender to `System.err`.
 
-Với ứng dụng dùng Logback, tạo file `src/main/resources/logback-spring.xml`:
+For an application using Logback, create `src/main/resources/logback-spring.xml`:
 
 ```xml
 <configuration>
@@ -160,7 +160,7 @@ Với ứng dụng dùng Logback, tạo file `src/main/resources/logback-spring.
 </configuration>
 ```
 
-Appender trên ghi log vào stderr. Khi chạy:
+This appender writes logs to stderr. When running:
 
 ```bash
 java -jar report-cli.jar report export --format json \
@@ -168,11 +168,11 @@ java -jar report-cli.jar report export --format json \
   2> report.log
 ```
 
-`report.json` nhận output command, còn `report.log` nhận log của ứng dụng. Cấu hình này dành cho Logback và Spring Boot; nếu dùng Log4j2 hoặc JDK logging, cần cấu hình appender/handler tương ứng.
+`report.json` receives the command output, while `report.log` receives the application logs. This configuration applies to Logback and Spring Boot; if using Log4j2 or JDK logging, configure the corresponding appender/handler.
 
-### Ghi log vào file
+### Writing Logs to a File
 
-Spring Boot có thể ghi log ra file bằng `logging.file.name` hoặc `logging.file.path`:
+Spring Boot can write logs to a file using `logging.file.name` or `logging.file.path`:
 
 ```yaml
 logging:
@@ -180,7 +180,7 @@ logging:
     name: logs/report-cli.log
 ```
 
-Khi khai báo `logging.file.name`, Spring Boot ghi log ra file đồng thời vẫn có thể giữ console logging. Nếu muốn chỉ ghi log vào file và không ghi console, có thể tắt console logging:
+When `logging.file.name` is set, Spring Boot writes logs to the file while still potentially keeping console logging active. If you want to log only to a file and not to the console, disable console logging:
 
 ```yaml
 logging:
@@ -190,7 +190,7 @@ logging:
     name: logs/report-cli.log
 ```
 
-Có thể điều chỉnh mức log theo package hoặc root logger:
+You can adjust log levels per package or on the root logger:
 
 ```yaml
 logging:
@@ -199,13 +199,13 @@ logging:
     com.example.report: INFO
 ```
 
-Đối với CLI chạy trong CI, log file hữu ích khi cần lưu lịch sử chẩn đoán. Hãy chọn đường dẫn có quyền ghi, chính sách xoay vòng và thời gian lưu phù hợp với môi trường triển khai.
+For CLIs running in CI, log files are useful when you need to retain diagnostic history. Choose a writable path, rotation policy, and retention period suited to the deployment environment.
 
-## Tách màu ANSI khỏi dữ liệu
+## Separating ANSI Colors from Data
 
-ANSI escape sequence là chuỗi điều khiển terminal dùng để đổi màu chữ, kiểu chữ hoặc vị trí con trỏ. Terminal có thể hiển thị chúng như màu sắc; file văn bản hoặc parser JSON có thể nhận nguyên các byte điều khiển đó.
+ANSI escape sequences are terminal control sequences used to change text color, font style, or cursor position. Terminals render them as colors; text files or JSON parsers receive those raw control bytes verbatim.
 
-Spring Shell 4.x có hệ thống theme để định nghĩa style và figure. Theme mặc định tên `default`; theme tích hợp `dump` không dùng styling màu và cố gắng không dùng các figure đặc biệt. Có thể chọn theme bằng:
+Spring Shell 4.x has a theme system to define styles and figures. The default theme is named `default`; the built-in `dump` theme uses no color styling and avoids special figures. You can select a theme with:
 
 ```yaml
 spring:
@@ -214,17 +214,17 @@ spring:
       name: dump
 ```
 
-Điều này hữu ích khi muốn output shell đơn giản, dễ đọc trong log hoặc môi trường terminal hạn chế. Nếu ứng dụng tự in ANSI escape sequence trong command, theme không tự loại bỏ các chuỗi do ứng dụng tự ghi.
+This is useful when you want simple shell output that reads cleanly in logs or constrained terminal environments. If the application manually prints ANSI escape sequences inside a command, the theme does not automatically strip sequences written by application code.
 
-Spring Boot có thuộc tính `spring.output.ansi.enabled` với ba giá trị:
+Spring Boot has the `spring.output.ansi.enabled` property with three values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `DETECT` | Tự phát hiện khả năng hỗ trợ ANSI; đây là mặc định của `AnsiOutput`. |
-| `ALWAYS` | Luôn bật ANSI color. |
-| `NEVER` | Tắt ANSI color của Spring Boot. |
+| `DETECT` | Auto-detect ANSI support; this is the default of `AnsiOutput`. |
+| `ALWAYS` | Always enable ANSI color. |
+| `NEVER` | Disable Spring Boot ANSI color. |
 
-Ví dụ tắt màu khi chạy trong CI hoặc xuất file:
+Example disabling colors when running in CI or exporting to files:
 
 ```yaml
 spring:
@@ -236,29 +236,29 @@ spring:
       name: dump
 ```
 
-Hai cấu hình trên điều khiển hai lớp khác nhau: `spring.output.ansi.enabled` điều khiển ANSI output của Spring Boot; `spring.shell.theme.name` chọn theme của Spring Shell. Nếu dùng cả logging console và shell styling, hãy kiểm tra cả hai.
+These two settings control two distinct layers: `spring.output.ansi.enabled` controls Spring Boot's ANSI output; `spring.shell.theme.name` selects Spring Shell's theme. If you use both console logging and shell styling, check both settings.
 
-Trong cấu hình Logback mặc định của Spring Boot, `%clr` là conversion word dùng để tô màu theo log level hoặc màu/style chỉ định. Nếu tự viết pattern có `%clr`, việc tắt ANSI của Spring Boot giúp loại bỏ mã màu khi môi trường không hỗ trợ hoặc khi cần log thuần.
+In Spring Boot's default Logback configuration, `%clr` is the conversion word used to colorize by log level or specified colors/styles. If you write custom patterns with `%clr`, disabling Spring Boot ANSI removes color codes when the environment does not support them or when plain logs are required.
 
-Không nên tự nối chuỗi ANSI vào JSON hoặc CSV. Nếu muốn đánh dấu trạng thái trong dữ liệu máy đọc, dùng field dữ liệu như `"status":"warning"`; phần giao diện terminal có thể tô màu khi hiển thị field đó.
+Never manually embed ANSI sequences into JSON or CSV. If you want to represent a status in machine-readable data, use a data field such as `"status":"warning"`; the terminal UI layer can colorize that field when rendering it.
 
-## Tách progress indicator khỏi stdout
+## Separating Progress Indicators from stdout
 
-Progress indicator như spinner, thanh phần trăm hoặc dòng cập nhật tại chỗ phù hợp với terminal có khả năng điều khiển con trỏ. Chúng thường ghi đè dòng hiện tại bằng ký tự `\r`, ANSI escape sequence hoặc thao tác terminal. Khi đưa các ký tự đó vào file hay pipeline, kết quả có thể khó đọc hoặc không parse được.
+Progress indicators such as spinners, percentage bars, or in-place status updates are designed for terminals with cursor control. They commonly overwrite the current line using `\r`, ANSI escape sequences, or terminal operations. When those characters enter a file or pipeline, the result becomes hard to read or unparseable.
 
-Spring Shell 4.x có TUI `ProgressView` trong module JLine. `ProgressView` hỗ trợ các item tích hợp `text`, `spinner` và `percent`; trạng thái có giá trị bắt đầu, kết thúc, phần trăm và thời điểm cập nhật. API cung cấp `start()`, `stop()`, `setDescription(...)`, `setTickValue(...)` và `tickAdvance(...)` để điều khiển tiến trình.
+Spring Shell 4.x includes the `ProgressView` TUI component in the JLine module. `ProgressView` supports built-in `text`, `spinner`, and `percent` items; its state tracks start, end, percentage, and update ticks. The API provides `start()`, `stop()`, `setDescription(...)`, `setTickValue(...)`, and `tickAdvance(...)` to control progress.
 
-Ví dụ khởi tạo view theo tài liệu:
+Example view initialization per the documentation:
 
 ```java
 import org.springframework.shell.jline.tui.component.view.control.ProgressView;
 
 ProgressView progress = new ProgressView();
-progress.setDescription("Đang tải dữ liệu");
+progress.setDescription("Loading data");
 progress.start();
 
 try {
-    // Thực hiện công việc và cập nhật tiến độ.
+    // Perform work and update progress.
     progress.setTickValue(50);
 }
 finally {
@@ -266,20 +266,20 @@ finally {
 }
 ```
 
-Để sử dụng `ProgressView`, ứng dụng cần các thành phần JLine/TUI tương ứng và phải gắn view vào luồng hiển thị terminal của ứng dụng. Đoạn code trên minh họa vòng đời view; cách bố trí và render cụ thể phụ thuộc TUI container mà ứng dụng sử dụng.
+To use `ProgressView`, the application needs the corresponding JLine/TUI components and must attach the view to the application's terminal display loop. The snippet above illustrates the view lifecycle; concrete layout and rendering depend on the TUI container the application uses.
 
-Khi command chạy trong non-interactive mode hoặc stdout được chuyển hướng, nên chọn một trong các cách sau:
+When a command runs in non-interactive mode or stdout is redirected, pick one of these strategies:
 
-- Tắt progress UI và chỉ ghi dữ liệu kết quả.
-- Ghi các mốc tiến trình thưa, dễ đọc vào stderr.
-- Ghi log tiến trình qua logger để có timestamp và level.
-- Dùng một option như `--quiet` hoặc `--no-progress` để người gọi chủ động tắt giao diện.
+- Disable progress UI and write only the result data.
+- Write sparse, readable progress milestones to stderr.
+- Log progress via a logger so entries have timestamps and levels.
+- Provide an option such as `--quiet` or `--no-progress` so callers can explicitly disable UI output.
 
-Không nên cập nhật spinner liên tục qua `CommandContext.outputWriter()` nếu output chính đang được dùng làm JSON/CSV. Việc ghi nhiều dòng trạng thái vào output writer sẽ làm thay đổi dữ liệu command.
+Never continuously update a spinner through `CommandContext.outputWriter()` while primary output is used for JSON/CSV. Writing multiple status lines into the output writer corrupts the command's data output.
 
-## Thiết kế option quiet và no-progress
+## Designing quiet and no-progress Options
 
-CLI có thể cung cấp option để người dùng chọn mức hiển thị:
+A CLI can offer options allowing users to control verbosity:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -295,29 +295,29 @@ class ExportCommands {
             @Option(longName = "no-progress", defaultValue = "false") boolean noProgress) {
 
         if (!quiet) {
-            // Ghi log bắt đầu/kết thúc qua logger.
+            // Log start/completion through the logger.
         }
 
-        // Nếu noProgress=false và terminal hỗ trợ TUI, có thể hiển thị progress.
+        // If noProgress=false and the terminal supports TUI, progress can be shown.
         return "{\"status\":\"ok\"}";
     }
 }
 ```
 
-Trong thiết kế thực tế, `quiet` thường giảm log mức thông tin; lỗi vẫn cần được báo để người gọi biết tác vụ thất bại. `no-progress` chỉ tắt giao diện tiến trình. Hai option này không nên tắt dữ liệu kết quả của command.
+In practical designs, `quiet` typically suppresses informational logs; errors still must be reported so callers know the task failed. `no-progress` disables only the progress UI. Neither option should suppress the command's actual result data.
 
-Với CLI dùng trong pipeline, một quy ước hữu ích là:
+For CLIs used in pipelines, a helpful convention is:
 
-- stdout: chỉ dữ liệu kết quả.
-- stderr: cảnh báo, lỗi và thông tin tiến trình.
-- file log: lịch sử chẩn đoán chi tiết.
-- terminal TUI: spinner hoặc progress bar khi chạy tương tác.
+- stdout: result data only.
+- stderr: warnings, errors, and progress updates.
+- log file: detailed diagnostic history.
+- terminal TUI: spinner or progress bar during interactive runs.
 
-## Ví dụ hoàn chỉnh: xuất JSON và chuyển log riêng
+## Complete Example: Exporting JSON with Separate Logging
 
-Giả sử command xuất JSON qua output writer và dùng SLF4J để ghi log. Logback được cấu hình để gửi log ra stderr như phần trước.
+Suppose the command exports JSON via the output writer and uses SLF4J for logging. Logback is configured to route logs to stderr as shown in the earlier section.
 
-Chạy command và lưu dữ liệu:
+Run the command and save the data:
 
 ```bash
 java -jar report-cli.jar report export --format json \
@@ -325,19 +325,19 @@ java -jar report-cli.jar report export --format json \
   2> report.log
 ```
 
-Kiểm tra dữ liệu:
+Inspect the data:
 
 ```bash
 jq . report.json
 ```
 
-Đọc log:
+Read the logs:
 
 ```bash
 tail -f report.log
 ```
 
-Hoặc truyền dữ liệu trực tiếp cho một chương trình khác:
+Or pipe data directly into another program:
 
 ```bash
 java -jar report-cli.jar report export --format json \
@@ -345,59 +345,59 @@ java -jar report-cli.jar report export --format json \
   | jq -r '.items[].id'
 ```
 
-Nếu lệnh chạy thành công, `jq` chỉ nhận JSON. Nếu command ghi thêm dòng `INFO: Starting export` vào stdout, JSON sẽ không còn hợp lệ. Đây là lý do cần kiểm tra routing của logging trước khi dùng CLI như một thành phần pipeline.
+If the command succeeds, `jq` receives only JSON. If the command also wrote `INFO: Starting export` to stdout, the JSON would no longer be valid. This is why logging routing must be verified before using a CLI as a pipeline component.
 
-## Kiểm thử output và log riêng biệt
+## Testing Output and Logs Separately
 
-Nên kiểm tra cả nội dung command và cách tiến trình xuất dữ liệu:
+Test both command content and how the process emits data:
 
-1. Dùng `ShellTestClient` để xác nhận output được ghi qua `CommandContext.outputWriter()`.
-2. Dùng integration test với process thật để chuyển hướng stdout và stderr vào hai file riêng.
-3. Parse stdout như JSON hoặc CSV để phát hiện log/banner/ANSI bị lẫn vào dữ liệu.
-4. Kiểm tra stderr có log chẩn đoán cần thiết.
-5. Chạy với `spring.output.ansi.enabled=never` và theme `dump`, sau đó kiểm tra file output không chứa ANSI escape sequence.
-6. Chạy trong môi trường không có TTY hoặc khi stdout được pipe để xác nhận progress UI không làm hỏng dữ liệu.
-7. Kiểm tra `--quiet` và `--no-progress` nếu ứng dụng cung cấp các option này.
+1. Use `ShellTestClient` to verify output is written through `CommandContext.outputWriter()`.
+2. Use integration tests with a real child process redirecting stdout and stderr to two separate files.
+3. Parse stdout as JSON or CSV to catch logs, banners, or ANSI leaking into data.
+4. Check stderr for expected diagnostic logs.
+5. Run with `spring.output.ansi.enabled=never` and the `dump` theme, then verify the output file contains no ANSI escape sequences.
+6. Run in a no-TTY environment or with stdout piped to verify progress UI does not corrupt data.
+7. Test `--quiet` and `--no-progress` if the application provides those options.
 
-Spring Shell cung cấp `ShellTestClient`, `ShellScreen` và `ShellAssertions` để mô phỏng input, thu output shell và xác nhận nội dung. Với kiểm thử ở cấp tiến trình, hãy dùng process test để xác minh chính xác stdout, stderr và exit code vì shell test screen không thay thế hoàn toàn việc kiểm tra redirection của hệ điều hành.
+Spring Shell provides `ShellTestClient`, `ShellScreen`, and `ShellAssertions` to simulate input, capture shell output, and assert content. For process-level testing, use process tests to verify exact stdout, stderr, and exit codes, because shell test screens do not fully replace testing OS stream redirection.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to resolve |
 | --- | --- | --- |
-| JSON không parse được | Log hoặc banner xuất cùng stdout. | Chuyển log sang stderr/file và chỉ ghi JSON vào output chính. |
-| CSV có dòng lạ ở đầu | Command in thông báo tiến trình vào output writer. | Ghi tiến trình qua logger/stderr hoặc tắt progress khi xuất dữ liệu. |
-| File có ký tự `ESC` hoặc mã `\u001b` | ANSI color được ghi vào file hoặc pipeline. | Tắt ANSI và dùng theme `dump`; không tự nối escape sequence vào dữ liệu. |
-| `jq` báo lỗi khi pipe | stdout chứa nhiều dòng log hoặc progress. | Kiểm tra log routing và bảo đảm command chạy non-interactive. |
-| Log không xuất hiện trong file stderr | Logging appender vẫn ghi vào stdout hoặc file khác. | Kiểm tra `logback-spring.xml`, `target` của ConsoleAppender và logging config thực tế. |
-| Test không bắt được output command | Code dùng `System.out` thay vì shell output writer. | Dùng `CommandContext.outputWriter()` cho nội dung command. |
-| Progress bar nhấp nháy hoặc phá output | TUI được bật trong môi trường không có terminal thật hoặc output bị pipe. | Tắt progress UI trong non-interactive mode hoặc dùng log mốc trên stderr. |
-| Log quá nhiều làm khó đọc terminal | Log level quá thấp hoặc progress cập nhật quá thường xuyên. | Điều chỉnh `logging.level`, throttle progress và cung cấp `--quiet`. |
-| Mất log khi tắt console logging | Đã tắt console nhưng chưa cấu hình file appender. | Cấu hình `logging.file.name` hoặc appender file tương ứng. |
+| JSON fails to parse | Logs or banners emitted to stdout. | Route logs to stderr/file and write only JSON to primary output. |
+| CSV has unexpected leading lines | Command prints progress messages to output writer. | Write progress via logger/stderr or disable progress when exporting data. |
+| File contains `ESC` characters or `\u001b` codes | ANSI colors written to file or pipe. | Disable ANSI and use the `dump` theme; never concatenate escape sequences into data. |
+| `jq` errors on pipe | stdout contains log lines or progress output. | Check log routing and ensure the command runs non-interactively. |
+| Logs missing from stderr file | Logging appender still writes to stdout or another file. | Check `logback-spring.xml`, ConsoleAppender `target`, and active logging config. |
+| Tests fail to capture command output | Code uses `System.out` instead of the shell output writer. | Use `CommandContext.outputWriter()` for command output. |
+| Progress bar flickers or garbles output | TUI enabled without a real terminal or while output is piped. | Disable progress UI in non-interactive mode or log milestones to stderr. |
+| Excessive logs make terminal unreadable | Log level too verbose or progress updates too frequent. | Tune `logging.level`, throttle progress updates, and offer `--quiet`. |
+| Logs lost after disabling console logging | Console disabled without configuring a file appender. | Configure `logging.file.name` or an equivalent file appender. |
 
-## Checklist trước khi phát hành CLI
+## Pre-Release Checklist for CLI Output
 
-- [ ] Đã xác định dữ liệu command phải đi ra stdout/output writer.
-- [ ] Log chẩn đoán được định tuyến sang stderr hoặc file.
-- [ ] Không ghi log hoặc progress vào JSON/CSV.
-- [ ] Command dùng `CommandContext.outputWriter()` thay vì tự ghi `System.out` khi cần shell output.
-- [ ] ANSI color được tự phát hiện hoặc tắt trong CI/pipeline.
-- [ ] Spring Shell dùng theme `dump` khi cần output không styling.
-- [ ] Progress UI chỉ bật khi môi trường có terminal phù hợp.
-- [ ] Có option `--quiet` hoặc `--no-progress` nếu người dùng cần điều khiển output.
-- [ ] Đã kiểm tra redirection `>`, `2>` và `2>&1`.
-- [ ] Integration test xác nhận stdout parse được và stderr chứa log mong muốn.
+- [ ] Defined that command data goes to stdout/output writer.
+- [ ] Diagnostic logs are routed to stderr or a file.
+- [ ] Logs and progress are never written into JSON/CSV.
+- [ ] Commands use `CommandContext.outputWriter()` instead of raw `System.out` for shell output.
+- [ ] ANSI color is auto-detected or disabled in CI/pipelines.
+- [ ] Spring Shell uses the `dump` theme when unstyled output is required.
+- [ ] Progress UI is enabled only when a suitable terminal is present.
+- [ ] `--quiet` or `--no-progress` options are available if users need output control.
+- [ ] Verified redirection with `>`, `2>`, and `2>&1`.
+- [ ] Integration tests confirm stdout parses cleanly and stderr contains expected logs.
 
-## Ghi nhớ
+## Key Takeaways
 
-Hãy dành stdout cho dữ liệu command, stderr hoặc file cho log chẩn đoán, và terminal/TUI cho màu sắc cùng progress. Trong Spring Shell 4.x, dùng `CommandContext.outputWriter()` để ghi output qua shell abstraction. Với Spring Boot/Logback, định tuyến console appender sang `System.err` nếu cần giữ stdout sạch. Dùng `spring.shell.theme.name=dump` và `spring.output.ansi.enabled=never` khi cần output không màu; tắt progress UI khi chạy trong pipeline. Một CLI có luồng output rõ ràng sẽ dễ kết hợp với `jq`, công cụ xử lý CSV, shell script và CI/CD.
+Reserve stdout for command data, stderr or files for diagnostic logs, and the terminal/TUI for colors and progress. In Spring Shell 4.x, use `CommandContext.outputWriter()` to write output through the shell abstraction. With Spring Boot/Logback, route the console appender to `System.err` when you need to keep stdout clean. Use `spring.shell.theme.name=dump` and `spring.output.ansi.enabled=never` when uncolored output is needed; disable progress UI when running in pipelines. A CLI with clean stream separation integrates effortlessly with `jq`, CSV tools, shell scripts, and CI/CD.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.2 — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html): dùng `CommandContext.outputWriter()` thay cho ghi trực tiếp qua `System.out`.
-- [Spring Shell 4.0.3 — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html): truy cập output writer và input reader trong command.
-- [Spring Shell 4.0.3 — Theming](https://docs.spring.io/spring-shell/reference/customization/styling.html): theme `default`, theme `dump`, style, figure và `ThemeResolver`.
-- [Spring Shell 4.0.4 — ProgressView](https://docs.spring.io/spring-shell/reference/tui/views/progress.html): progress text, spinner, percent và vòng đời progress view.
-- [Spring Boot 4 — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): console logging, ANSI color, file output, log level và custom logging configuration.
-- [Spring Boot 4 API — `AnsiOutput.Enabled`](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/ansi/AnsiOutput.Enabled.html): các chế độ `ALWAYS`, `DETECT` và `NEVER`.
-- [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `ShellTestClient`, `ShellScreen` và `ShellAssertions` để kiểm thử output.
+- [Spring Shell 4.0.2 — Writing Output](https://docs.spring.io/spring-shell/reference/commands/writing.html): using `CommandContext.outputWriter()` instead of writing directly via `System.out`.
+- [Spring Shell 4.0.3 — Command Context](https://docs.spring.io/spring-shell/reference/commands/context.html): accessing the output writer and input reader inside commands.
+- [Spring Shell 4.0.3 — Theming](https://docs.spring.io/spring-shell/reference/customization/styling.html): `default` theme, `dump` theme, styles, figures, and `ThemeResolver`.
+- [Spring Shell 4.0.4 — ProgressView](https://docs.spring.io/spring-shell/reference/tui/views/progress.html): progress text, spinner, percent, and progress view lifecycle.
+- [Spring Boot 4 — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): console logging, ANSI colors, file output, log levels, and custom logging configuration.
+- [Spring Boot 4 API — `AnsiOutput.Enabled`](https://docs.spring.io/spring-boot/api/java/org/springframework/boot/ansi/AnsiOutput.Enabled.html): `ALWAYS`, `DETECT`, and `NEVER` modes.
+- [Spring Shell 4.0.3 — Testing](https://docs.spring.io/spring-shell/reference/testing.html): `ShellTestClient`, `ShellScreen`, and `ShellAssertions` for testing output.

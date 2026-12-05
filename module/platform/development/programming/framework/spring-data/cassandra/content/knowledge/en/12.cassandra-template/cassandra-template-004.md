@@ -1,28 +1,28 @@
-# Query, Criteria và dựng điều kiện theo khóa với CassandraTemplate
+# Query, Criteria, and Building Key-Based Conditions with CassandraTemplate
 
-Trong **Spring Data Cassandra**, `CassandraTemplate` cung cấp API truy cập Apache Cassandra ở mức thấp hơn repository nhưng vẫn hỗ trợ ánh xạ entity và chuyển đổi kiểu. Hai đối tượng thường gặp nhất khi cần dựng truy vấn là **`Query`** và **`Criteria`**: `Criteria` mô tả điều kiện trên cột; `Query` tập hợp các điều kiện cùng giới hạn hoặc tùy chọn thực thi; `CassandraTemplate` gửi truy vấn và ánh xạ kết quả về Java.
+In **Spring Data Cassandra**, `CassandraTemplate` provides an Apache Cassandra access API at a lower level than repositories while still supporting entity mapping and type conversion. The two most common objects when building queries are **`Query`** and **`Criteria`**: `Criteria` describes column conditions; `Query` groups conditions together with limits or execution options; and `CassandraTemplate` executes the query and maps results back to Java.
 
-Điểm quan trọng là **Query/Criteria không biến Cassandra thành cơ sở dữ liệu SQL cho phép lọc tùy ý**. Điều kiện dựng trong Java phải tuân theo cấu trúc **partition key**, **clustering columns**, quy tắc CQL và giới hạn thực tế của hệ phân tán. Nếu dựng đúng cú pháp API nhưng thiếu thành phần khóa, truy vấn vẫn có thể bị Cassandra từ chối hoặc có chi phí quá lớn.
+The critical point is that **Query/Criteria does not turn Cassandra into a SQL database allowing arbitrary filtering**. Conditions constructed in Java must obey the **partition key** structure, **clustering columns**, CQL rules, and practical constraints of a distributed system. Even with syntactically valid API usage, omitting key components can still cause Cassandra to reject the query or incur prohibitive costs.
 
-Bài này thuộc chương **CassandraTemplate** của module **SPRING_DATA_CASSANDRA**. Chúng ta sẽ dùng một ví dụ xuyên suốt để học cách thiết kế bảng theo truy vấn, dựng điều kiện tĩnh và động, đọc một hàng hoặc nhiều hàng, xử lý thời gian, paging, tính nhất quán và kiểm soát hiệu năng.
+This lesson belongs to the **CassandraTemplate** chapter of the **SPRING_DATA_CASSANDRA** module. We will use a running example to learn how to design tables around queries, build static and dynamic conditions, read single or multiple rows, handle timestamps, manage paging, consider consistency, and control performance.
 
-## 1. Vai trò của Query, Criteria và CassandraTemplate
+## 1. Roles of Query, Criteria, and CassandraTemplate
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| `Criteria` | Biểu diễn phép so sánh trên một cột | `Criteria.where("tenant_id").is(tenantId)` |
-| `Query` | Gom điều kiện và giới hạn/trình bày truy vấn | `Query.query(criteria).limit(20)` |
-| `CassandraOperations` | Giao diện các thao tác với entity và truy vấn | `operations.select(query, OrderRow.class)` |
-| `CassandraTemplate` | Triển khai phổ biến của `CassandraOperations` | Bean được inject vào service |
-| `CqlSession` | API Java Driver để chạy CQL trực tiếp | Prepared `SELECT ... WHERE ...` |
+| `Criteria` | Represents a comparison on a column | `Criteria.where("tenant_id").is(tenantId)` |
+| `Query` | Aggregates conditions, limits, and query presentation | `Query.query(criteria).limit(20)` |
+| `CassandraOperations` | Interface for entity and query operations | `operations.select(query, OrderRow.class)` |
+| `CassandraTemplate` | Common implementation of `CassandraOperations` | Bean injected into a service |
+| `CqlSession` | Java Driver API for running CQL directly | Prepared `SELECT ... WHERE ...` |
 
-Luồng dữ liệu:
+Data flow:
 
 ~~~text
-HTTP / nghiệp vụ
+HTTP / business layer
     |
     v
-Service xác định tenant, customer, month, giới hạn
+Service resolves tenant, customer, month, limit
     |
     v
 Query + Criteria  ---> Spring Data Cassandra Mapping
@@ -38,24 +38,24 @@ Query + Criteria  ---> Spring Data Cassandra Mapping
           Cassandra replicas
                 |
                 v
-          Row -> entity Java
+          Row -> Java entity
 ~~~
 
-`CassandraTemplate` hữu ích khi một service cần điều kiện được xây dựng trong mã Java, thay vì khai báo một phương thức repository riêng cho từng tổ hợp bộ lọc. Tuy nhiên, **mọi tổ hợp điều kiện được phép** vẫn phải có đường truy cập hợp lý theo schema; không nên cho phép client gửi tên cột và toán tử tùy ý rồi đưa thẳng vào `Criteria`.
+`CassandraTemplate` is useful when a service needs conditions built dynamically in Java code instead of declaring a separate repository method for every filter combination. However, **every allowed combination of conditions** must still have a valid access path under the schema; do not let clients supply arbitrary column names and operators directly into `Criteria`.
 
-## 2. Bắt đầu bằng truy vấn nghiệp vụ và thiết kế bảng
+## 2. Starting from Business Queries and Table Design
 
-Giả sử API cần:
+Suppose an API requires:
 
 ~~~text
 GET /tenants/{tenantId}/customers/{customerId}/orders
     ?month=2026-11
     &limit=20
 
-Kết quả: các đơn hàng mới nhất của khách trong tháng.
+Result: the customer's most recent orders in that month.
 ~~~
 
-Một bảng CQL đáp ứng trực tiếp:
+A CQL table serving this directly:
 
 ~~~sql
 CREATE TABLE orders_by_customer_month (
@@ -74,17 +74,17 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-`tenant_id`, `customer_id`, `month_bucket` là ba thành phần **composite partition key**. `created_at` và `order_id` là **clustering columns**, lần lượt giúp sắp xếp theo thời gian và phân biệt những đơn cùng thời điểm tạo.
+`tenant_id`, `customer_id`, and `month_bucket` form the three-part **composite partition key**. `created_at` and `order_id` are **clustering columns**, enabling chronological ordering and distinguishing orders created at the same timestamp, respectively.
 
-| Thành phần khóa | Giá trị minh họa | Hệ quả |
+| Key Component | Illustrative Value | Effect |
 |---|---|---|
-| `tenant_id` | Tenant A | Không lẫn khách giữa các tenant |
-| `customer_id` | Khách C1 | Phạm vi một khách hàng |
-| `month_bucket` | Ngày đầu tháng 11/2026 | Giới hạn kích thước partition theo tháng |
-| `created_at` | 2026-11-25T09:10:00Z | Đọc đơn mới hơn trước |
-| `order_id` | UUID đơn hàng | Giúp định danh duy nhất một hàng khi cùng timestamp |
+| `tenant_id` | Tenant A | Isolates customers across tenants |
+| `customer_id` | Customer C1 | Scopes to a single customer |
+| `month_bucket` | First day of Nov 2026 | Bounds partition size by month |
+| `created_at` | `2026-11-25T09:10:00Z` | Reads newer orders first |
+| `order_id` | Order UUID | Uniquely identifies a row when timestamps collide |
 
-CQL tương ứng với hợp đồng API:
+CQL matching the API contract:
 
 ~~~sql
 SELECT tenant_id, customer_id, month_bucket,
@@ -96,13 +96,13 @@ WHERE tenant_id = ?
 LIMIT 20;
 ~~~
 
-Truy vấn có **đủ partition key** để Cassandra định vị partition, rồi đọc các hàng đầu tiên theo clustering order. Nếu muốn lịch sử tháng 10 và tháng 11, phải xử lý **hai partition** (và việc ghép/trộn kết quả) thay vì tưởng rằng một paging state của tháng 11 dùng được cho tháng 10.
+The query supplies the **complete partition key** so Cassandra can locate the partition, then reads the leading rows in clustering order. If you want history across both October and November, you must handle **two partitions** (and merge results) rather than expecting a November paging state to work for October.
 
-**Chọn khóa theo truy vấn trước, viết `Criteria` sau.** Đó là thứ tự làm việc giúp tránh thiết kế API linh hoạt trên giấy nhưng không phù hợp với Cassandra khi chạy thật.
+**Choose keys around queries first; write `Criteria` afterward.** This workflow avoids designing APIs that look flexible on paper but fail against Cassandra in practice.
 
-## 3. Entity mapping cho bảng có khóa ghép
+## 3. Entity Mapping for a Composite-Key Table
 
-Để template chuyển một `Row` thành object, cần một entity có metadata đúng schema. Mô hình khóa ghép:
+For the template to convert a `Row` into an object, an entity needs metadata matching the schema. Composite key model:
 
 ~~~java
 package example.orders;
@@ -142,12 +142,12 @@ public class CustomerMonthOrderKey implements Serializable {
 
     public CustomerMonthOrderKey() {}
 
-    // Bổ sung constructor, getters/setters, equals/hashCode trên cả năm field
-    // trước khi đưa lớp khóa này vào ứng dụng thực tế.
+    // Add constructor, getters/setters, and equals/hashCode across all five fields
+    // before using this key class in a real application.
 }
 ~~~
 
-Ở đây, các ordinal **0, 1, 2, 3, 4** mô tả thứ tự toàn bộ primary key. Giá trị `PrimaryKeyType.PARTITIONED` hoặc `CLUSTERED` cho biết từng cột thuộc phần nào của khóa. Kiểu `PrimaryKeyType` được import từ package `org.springframework.data.cassandra.core.cql`.
+Here, ordinals **0, 1, 2, 3, 4** define the order of the entire primary key. `PrimaryKeyType.PARTITIONED` or `CLUSTERED` specifies which part of the key each column belongs to. `PrimaryKeyType` is imported from `org.springframework.data.cassandra.core.cql`.
 
 Entity:
 
@@ -187,13 +187,13 @@ public class CustomerMonthOrder {
 }
 ~~~
 
-Các đoạn mã ánh xạ trên trình bày cấu trúc thiết yếu; lớp khóa phải được hoàn thiện (accessors, equality, cách tạo ID ổn định) trước khi dùng trong ví dụ chạy thực. `Instant` tương ứng CQL `timestamp` với độ chính xác mili giây; nếu dùng giá trị có nano giây, cần chính sách chuẩn hóa/kiểm chứng rõ ràng.
+The mapping snippets above present the essential structure; the key class must be completed (accessors, equality, stable ID generation) before running in a live example. `Instant` maps to CQL `timestamp` with millisecond precision; if using values with nanoseconds, apply a clear normalization/validation policy.
 
-`@Table` và `@PrimaryKeyClass` không tự bảo đảm schema đã tồn tại. Trong production, keyspace và bảng thường được tạo bằng migration CQL có kiểm soát; template chỉ dùng mapping để truy vấn và chuyển đổi dữ liệu.
+`@Table` and `@PrimaryKeyClass` do not guarantee the schema already exists. In production, keyspaces and tables are usually created via controlled CQL migrations; the template only uses the mapping for querying and data conversion.
 
-## 4. Tiêm CassandraOperations vào service
+## 4. Injecting CassandraOperations into a Service
 
-Thông thường Spring Boot cấu hình `CqlSession`, các thành phần Spring Data Cassandra và bean template tương ứng khi có dependency/cấu hình phù hợp. Service nên phụ thuộc vào **giao diện `CassandraOperations`**:
+Typically Spring Boot configures `CqlSession`, Spring Data Cassandra components, and the template bean when appropriate dependencies and configuration are present. Services should depend on the **`CassandraOperations` interface**:
 
 ~~~java
 import org.springframework.data.cassandra.core.CassandraOperations;
@@ -207,18 +207,18 @@ public class OrderQueryService {
         this.operations = operations;
     }
 
-    // Các phương thức Query/Criteria ở phần tiếp theo
-    // được đặt trong service này.
+    // Query/Criteria methods in the next sections
+    // belong in this service.
 }
 ~~~
 
-`CassandraTemplate` là triển khai phổ biến của `CassandraOperations`. **Không cần tạo `CqlSession` mới cho mỗi HTTP request**: session quản lý metadata, kết nối và tài nguyên driver; hãy dùng bean được quản lý vòng đời.
+`CassandraTemplate` is the common implementation of `CassandraOperations`. **Do not create a new `CqlSession` per HTTP request**: the session manages metadata, connections, and driver resources; use a lifecycle-managed bean.
 
-Nếu ứng dụng có nhiều template/session cho nhiều keyspace, nên cấu hình bean rõ ràng và tránh inject nhầm template vào keyspace khác.
+If the application has multiple templates/sessions for multiple keyspaces, configure beans explicitly and avoid injecting a template wired to the wrong keyspace.
 
-## 5. Tạo truy vấn theo toàn bộ partition key
+## 5. Creating a Query with the Complete Partition Key
 
-Các import cần dùng:
+Required imports:
 
 ~~~java
 import java.time.LocalDate;
@@ -229,7 +229,7 @@ import org.springframework.data.cassandra.core.query.Criteria;
 import org.springframework.data.cassandra.core.query.Query;
 ~~~
 
-Phương thức trong `OrderQueryService`:
+Method in `OrderQueryService`:
 
 ~~~java
 public List<CustomerMonthOrder> findRecent(
@@ -244,23 +244,23 @@ public List<CustomerMonthOrder> findRecent(
 }
 ~~~
 
-Đối chiếu từng thành phần:
+Mapping each part:
 
-| Java API | Phần CQL tương ứng | Ý nghĩa |
+| Java API | Corresponding CQL Part | Meaning |
 |---|---|---|
-| `Criteria.where("tenant_id").is(tenantId)` | `tenant_id = ?` | Thành phần 1 của partition key |
-| `.and(Criteria.where("customer_id").is(customerId))` | `AND customer_id = ?` | Thành phần 2 |
-| `.and(Criteria.where("month_bucket").is(monthBucket))` | `AND month_bucket = ?` | Thành phần 3 |
-| `.limit(20)` | `LIMIT 20` | Giới hạn số hàng trong kết quả |
-| `operations.select(...)` | Chạy truy vấn và ánh xạ các hàng | `List<CustomerMonthOrder>` |
+| `Criteria.where("tenant_id").is(tenantId)` | `tenant_id = ?` | Partition key component 1 |
+| `.and(Criteria.where("customer_id").is(customerId))` | `AND customer_id = ?` | Component 2 |
+| `.and(Criteria.where("month_bucket").is(monthBucket))` | `AND month_bucket = ?` | Component 3 |
+| `.limit(20)` | `LIMIT 20` | Caps the number of rows in the result |
+| `operations.select(...)` | Executes the query and maps rows | `List<CustomerMonthOrder>` |
 
-`Criteria` chọn **tên cột CQL** đúng với schema/mapping; không tùy ý dùng tên Java `monthBucket` khi trong bảng tên thật là `month_bucket`. Nên tránh tạo tên cột từ chuỗi người dùng nhập.
+`Criteria` uses the **CQL column name** matching the schema/mapping; do not arbitrarily pass the Java field name `monthBucket` when the table column is `month_bucket`. Avoid constructing column names from user-supplied strings.
 
-Trong ví dụ này, `LocalDate.of(2026, 11, 1)` đại diện cho tháng 11. Cả writer và reader phải dùng cùng quy tắc bucket (ví dụ luôn ngày 1), không dùng ngày hiện tại ngẫu nhiên rồi mong truy vấn sẽ tìm được dữ liệu.
+In this example, `LocalDate.of(2026, 11, 1)` represents November. Both writers and readers must follow the same bucketing rule (e.g., always the 1st of the month), rather than passing an arbitrary current date and expecting the query to find data.
 
-### 5.1. Truy vấn một hàng và nhiều hàng khác nhau thế nào?
+### 5.1. How Do Single-Row and Multi-Row Queries Differ?
 
-`select(query, Entity.class)` trả danh sách hàng. `selectOne(query, Entity.class)` chỉ thích hợp khi **truy vấn được thiết kế để trả tối đa một hàng**. Chẳng hạn, nếu đã biết đầy đủ năm thành phần primary key:
+`select(query, Entity.class)` returns a list of rows. `selectOne(query, Entity.class)` is only appropriate when **the query is designed to return at most one row**. For instance, when all five primary key components are known:
 
 ~~~java
 public CustomerMonthOrder findExact(
@@ -277,13 +277,13 @@ public CustomerMonthOrder findExact(
 }
 ~~~
 
-Cần import `java.time.Instant` cho ví dụ. Khi không có hàng, kết quả của `selectOne` có thể là `null`, vì vậy service nên chuyển sang `Optional` hoặc chính sách 404/not found ở tầng phù hợp, thay vì mặc định đối tượng luôn tồn tại.
+Import `java.time.Instant` for this example. When no row exists, `selectOne` may return `null`, so the service should convert it to `Optional` or a 404/not-found policy at the appropriate layer instead of assuming the object always exists.
 
-**Sai lầm cần tránh:** không dùng `selectOne` chỉ vì UI “hiện một đơn” nhưng truy vấn thiếu clustering key. Nếu query có thể trả nhiều hàng, phải quyết định thứ tự, `LIMIT` và quy tắc chọn hàng trước.
+**Mistake to avoid:** do not use `selectOne` merely because the UI "displays one order" when the query lacks clustering keys. If a query can return multiple rows, decide the ordering, `LIMIT`, and row-selection rules upfront.
 
-## 6. Dựng điều kiện trên clustering columns
+## 6. Building Conditions on Clustering Columns
 
-Vì `created_at` là clustering column đầu tiên, ứng dụng có thể lọc khoảng thời gian **bên trong một partition đã biết**. Ví dụ sản phẩm muốn lấy đơn từ 09:00 đến trước 12:00 UTC trong ngày 25/11:
+Because `created_at` is the first clustering column, the application can filter a time range **within a known partition**. For example, fetching orders from 09:00 to before 12:00 UTC on Nov 25:
 
 ~~~sql
 SELECT *
@@ -296,7 +296,7 @@ WHERE tenant_id = ?
 LIMIT 100;
 ~~~
 
-Sử dụng `gte` (*greater than or equal*) và `lt` (*less than*) trong API `Criteria`:
+Use `gte` (*greater than or equal*) and `lt` (*less than*) in the `Criteria` API:
 
 ~~~java
 public List<CustomerMonthOrder> findInWindow(
@@ -319,41 +319,41 @@ public List<CustomerMonthOrder> findInWindow(
 }
 ~~~
 
-Đoạn code minh họa cú pháp `Query/Criteria` với hai điều kiện biên trên một cột. Khi triển khai thật, hãy kiểm tra hành vi tạo statement trong phiên bản Spring Data Cassandra đang sử dụng; có thể dùng CQL có tham số qua driver khi muốn kiểm soát chính xác cấu trúc câu lệnh.
+This snippet demonstrates `Query/Criteria` syntax with two boundary conditions on one column. In real deployments, verify statement generation behavior in your Spring Data Cassandra version; you can use parameterized CQL via the driver when exact control over statement structure is needed.
 
-Tại sao lại dùng **khoảng nửa mở** `[from, to)`? Vì hai khoảng liên tiếp như `[09:00, 10:00)` và `[10:00, 11:00)` không trùng ở mốc 10:00. Tuy nhiên, độ chính xác `timestamp` của Cassandra là mili giây; phải đồng nhất chính sách làm tròn/chuẩn hóa `Instant` khi ghi và lọc.
+Why use a **half-open interval** `[from, to)`? Because consecutive intervals such as `[09:00, 10:00)` and `[10:00, 11:00)` do not overlap at 10:00. However, Cassandra `timestamp` precision is milliseconds; standardize rounding/normalization of `Instant` across writes and filters.
 
-### 6.1. Điều kiện được phép theo thứ tự khóa
+### 6.1. Valid Conditions by Key Order
 
-Với schema minh họa:
+With the illustrative schema:
 
 ~~~text
 Partition key:  tenant_id, customer_id, month_bucket
 Clustering:     created_at, order_id
 ~~~
 
-Các trường hợp tiêu biểu:
+Typical cases:
 
-| Điều kiện `WHERE` | Có phù hợp với primary-key path không? | Giải thích |
+| `WHERE` Condition | Matches Primary-Key Path? | Explanation |
 |---|---|---|
-| Ba thành phần partition key | **Có** | Định vị đúng partition |
-| Partition key + `created_at >= ?` | **Có** | Range trên clustering column đầu |
-| Partition key + `created_at = ? AND order_id = ?` | **Có** | Đủ khóa của một hàng |
-| Chỉ `customer_id = ?` | **Không** | Thiếu `tenant_id` và `month_bucket` |
-| Partition key + `order_id = ?`, bỏ `created_at` | **Không theo lối chuẩn** | Bỏ qua clustering column đứng trước |
-| Partition key + `status = 'PAID'` | **Không theo lối chuẩn** | `status` là cột thường, chưa có index hỗ trợ |
-| Partition key + `ORDER BY total_amount DESC` | **Không** | `total_amount` không phải clustering column |
+| All three partition key components | **Yes** | Locates the exact partition |
+| Partition key + `created_at >= ?` | **Yes** | Range on the first clustering column |
+| Partition key + `created_at = ? AND order_id = ?` | **Yes** | Complete key of a single row |
+| Only `customer_id = ?` | **No** | Missing `tenant_id` and `month_bucket` |
+| Partition key + `order_id = ?`, omitting `created_at` | **Not standard path** | Skips the preceding clustering column |
+| Partition key + `status = 'PAID'` | **Not standard path** | `status` is a regular column without a supporting index |
+| Partition key + `ORDER BY total_amount DESC` | **No** | `total_amount` is not a clustering column |
 
-Không phải mọi truy vấn không khớp primary-key path đều **bị từ chối trong mọi cấu hình**: index hoặc tính năng đặc thù phiên bản có thể mở rộng cách lọc. Nhưng nếu mục tiêu là truy vấn tải cao với độ trễ dễ dự đoán, hãy ưu tiên đường truy cập được thiết kế sẵn theo partition/clustering.
+Not every query outside the primary-key path is **rejected in every configuration**: indexes or version-specific features may expand filtering options. Still, when aiming for high-throughput queries with predictable latency, prefer pre-designed partition/clustering access paths.
 
-## 7. Điều kiện động: cái gì có thể tùy chọn, cái gì phải bắt buộc?
+## 7. Dynamic Conditions: What Can Be Optional and What Must Be Mandatory?
 
-Một API có thể nhận khoảng thời gian tùy chọn nhưng **không được** cho phép thiếu một phần partition key một cách vô tình. Tách hai nhóm:
+An API may accept an optional time window, yet **must never** accidentally allow omitting part of the partition key. Separate two groups:
 
-- **Bắt buộc:** `tenantId`, `customerId`, `monthBucket`; thiếu giá trị thì báo lỗi request trước khi tạo `Query`.
-- **Tùy chọn có kiểm soát:** một mốc thời gian `created_at` để lấy đơn từ thời điểm đó trở đi; giá trị phải nằm trong tháng/bucket theo hợp đồng.
+- **Mandatory:** `tenantId`, `customerId`, `monthBucket`; if any is missing, reject the request before building `Query`.
+- **Controlled optional:** a `created_at` timestamp to fetch orders from that point onward; the value must fall within the month/bucket per the contract.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Objects;
@@ -381,18 +381,18 @@ public List<CustomerMonthOrder> search(
 }
 ~~~
 
-Đây là ví dụ **điều kiện động nhưng vẫn có đường đọc cố định**: luôn biết partition, chỉ thêm bộ lọc clustering hợp lệ. Việc clamp `limit` minh họa cách giới hạn số hàng; trong API thực tế có thể **từ chối** giá trị không hợp lệ thay vì tự sửa thầm, tùy hợp đồng của sản phẩm.
+This is an example of **dynamic conditions with a fixed read path**: the partition is always known, and only valid clustering filters are added. Clamping `limit` illustrates bounding row counts; in real APIs you may prefer **rejecting** invalid values instead of silently adjusting them, depending on your product contract.
 
-### 7.1. Khi client muốn thêm `status` thì sao?
+### 7.1. What When the Client Wants to Filter by `status`?
 
-Không nên tự động viết:
+Do not blindly write:
 
 ~~~java
-// Cách dễ sai với schema hiện tại:
+// Error-prone approach with the current schema:
 query.and(Criteria.where("status").is("PAID"));
 ~~~
 
-`status` không thuộc primary key, chưa có index và không tạo đường đọc theo trạng thái. Với nhu cầu “20 đơn `PAID` mới nhất của một khách trong tháng” xuất hiện thường xuyên, một bảng truy cập phù hợp hơn:
+`status` is not part of the primary key, has no index, and provides no status-based read path. If "the 20 newest `PAID` orders for a customer in a month" is a frequent requirement, a dedicated read table is more appropriate:
 
 ~~~sql
 CREATE TABLE orders_by_customer_status_month (
@@ -410,7 +410,7 @@ CREATE TABLE orders_by_customer_status_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT * FROM orders_by_customer_status_month
@@ -421,21 +421,21 @@ WHERE tenant_id = ?
 LIMIT 20;
 ~~~
 
-Trong thiết kế mới, `status` **là thành phần partition key**, nên phù hợp. Đánh đổi: đơn hàng đổi trạng thái phải được phản ánh vào bảng projection, có thể cần xóa hàng ở partition trạng thái cũ và ghi hàng ở partition mới. Cần idempotency, đối soát, quản lý tombstone và chính sách consistency; `Query` trong Java không tự đồng bộ dữ liệu giữa hai bảng.
+In the new design, `status` **is part of the partition key**, so the access path fits. Trade-off: status transitions on an order must be reflected in the projection table, potentially deleting the row from the old status partition and inserting into the new partition. You need idempotency, reconciliation, tombstone management, and consistency policies; Java `Query` objects do not automatically keep two tables in sync.
 
-Nếu nhu cầu theo trạng thái hiếm và dữ liệu giới hạn chặt trong một partition nhỏ, có thể đánh giá lọc ở tầng ứng dụng hoặc index tương thích, nhưng phải đo chi phí và bảo đảm kết quả đúng với `LIMIT`. **Không dùng `ALLOW FILTERING` như giải pháp mặc định** để vượt qua thiết kế khóa không phù hợp.
+If status filtering is rare and data is strictly bounded within a small partition, you can evaluate application-level filtering or a compatible index, but measure the cost and verify correctness with `LIMIT`. **Do not use `ALLOW FILTERING` as a default workaround** for an unsuitable key design.
 
-## 8. Template khác repository và CQL trực tiếp ra sao?
+## 8. How Does Template Differ from Repository and Direct CQL?
 
-Cả ba cách đều truy cập cùng dữ liệu CQL, nhưng có điểm mạnh khác nhau:
+All three access the same CQL data, with different strengths:
 
-| Cách viết | Phù hợp khi | Điểm cần kiểm soát |
+| Approach | Best Suited When | What to Control |
 |---|---|---|
-| `CassandraRepository` | CRUD theo ID, phương thức truy vấn ổn định | Không viết method name tùy ý vượt khả năng của schema |
-| `CassandraTemplate` + `Query/Criteria` | Dựng bộ lọc hợp lệ, ánh xạ nhiều entity, dùng DSL | Đảm bảo mọi nhánh động có đủ khóa và giới hạn |
-| `CqlSession` + prepared CQL | Cần kiểm soát chính xác statement, driver options hoặc CQL đặc biệt | Bind đúng kiểu, mapping thủ công hoặc dùng converter |
+| `CassandraRepository` | ID-based CRUD, stable query methods | Do not invent arbitrary method names beyond what the schema supports |
+| `CassandraTemplate` + `Query/Criteria` | Building valid filters, mapping multiple entities, using a DSL | Ensure every dynamic branch supplies full keys and limits |
+| `CqlSession` + prepared CQL | Need exact control over statements, driver options, or special CQL | Bind proper types; map manually or via a converter |
 
-Ví dụ repository tương đương câu truy vấn theo partition:
+Equivalent repository example for the partition query:
 
 ~~~java
 import java.time.LocalDate;
@@ -456,9 +456,9 @@ public interface CustomerMonthOrderRepository
 }
 ~~~
 
-Nếu chỉ cần truy vấn trên, repository có thể là lựa chọn đơn giản nhất. Template có ích khi thêm **các bộ lọc clustering tùy chọn có kiểm soát** mà vẫn muốn mapping về entity.
+If only that query is needed, a repository may be the simplest option. The template becomes useful when adding **controlled optional clustering filters** while preserving entity mapping.
 
-Ví dụ CQL trực tiếp:
+Direct CQL example:
 
 ~~~java
 import java.time.LocalDate;
@@ -482,15 +482,15 @@ public ResultSet findRaw(
 }
 ~~~
 
-Đây là **minh họa phương thức**, không phải class Java độc lập. Trong production, prepared statement thường nên được chuẩn bị và tái sử dụng phù hợp với vòng đời session thay vì prepare lại trên mọi request. Driver giúp bind tham số kiểu UUID/date; đừng nối trực tiếp giá trị chưa tin cậy vào chuỗi CQL.
+This is a **method illustration**, not a standalone Java class. In production, prepared statements should usually be prepared once and reused over the session lifecycle rather than re-prepared on every request. The driver binds UUID/date parameters safely; never concatenate untrusted values into CQL strings.
 
-`ResultSet` ở API driver không tự chuyển thành `CustomerMonthOrder` như `CassandraTemplate`; nếu dùng CQL trực tiếp, ứng dụng phải xác định cách giải mã `Row` hoặc sử dụng mapping phù hợp.
+A driver `ResultSet` does not automatically convert into `CustomerMonthOrder` like `CassandraTemplate`; when using raw CQL, the application must define how to decode `Row` objects or invoke an appropriate mapper.
 
-## 9. Query/Criteria và paging: hai trách nhiệm khác nhau
+## 9. Query/Criteria and Paging: Two Distinct Responsibilities
 
-Một truy vấn hợp lệ vẫn có thể trả về rất nhiều hàng trong cùng partition. Với Cassandra, phân trang đi theo **paging state** chứ không phải cơ chế `OFFSET` tùy ý. `LIMIT` hạn chế số hàng trả về của truy vấn, còn paging kiểm soát việc đọc kết quả theo từng trang.
+Even a valid query can return very many rows within a single partition. In Cassandra, pagination follows **paging state** rather than arbitrary `OFFSET`. `LIMIT` caps the total rows returned by a query, while paging controls reading results across pages.
 
-Ví dụ dùng repository có thể trả `Slice<T>`:
+Repository example returning `Slice<T>`:
 
 ~~~java
 import java.time.LocalDate;
@@ -501,14 +501,14 @@ import org.springframework.data.cassandra.repository.Query;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Slice;
 
-// Phương thức trong CustomerMonthOrderRepository:
+// Method in CustomerMonthOrderRepository:
 @Query("SELECT * FROM orders_by_customer_month "
      + "WHERE tenant_id = ?0 AND customer_id = ?1 AND month_bucket = ?2")
 Slice<CustomerMonthOrder> findInMonth(
         UUID tenantId, UUID customerId, LocalDate monthBucket,
         Pageable pageable);
 
-// Đoạn gọi trong service:
+// Call site in service:
 Slice<CustomerMonthOrder> first =
         repository.findInMonth(
                 tenantId, customerId, monthBucket,
@@ -522,53 +522,53 @@ if (first.hasNext()) {
 }
 ~~~
 
-Ví dụ cố ý trình bày **chữ ký repository và lời gọi service cùng một khối** cho dễ theo dõi; khi triển khai hãy đặt chúng ở class phù hợp. API paging của template/repository cần đối chiếu với phiên bản Spring Data Cassandra đang dùng.
+The example intentionally shows **the repository signature and service call in one block** for readability; in real code, place them in their respective classes. Verify template/repository paging APIs against your Spring Data Cassandra version.
 
-Một số nguyên tắc:
+Key principles:
 
-- **Paging state thuộc về truy vấn**, gồm keyspace, bảng, điều kiện, giá trị tham số và cách thực thi tương thích; không tái dùng cho customer hoặc tháng khác.
-- Nếu dùng `Query/Criteria` với template, hãy chọn API paging phù hợp của phiên bản thư viện để lấy tiếp trang. **Không** lấy `select(...)` toàn bộ rồi `subList` để giả làm paging.
-- Nếu cần liệt kê nhiều partition/tháng, ứng dụng phải quản lý trạng thái riêng và hợp nhất kết quả theo chính sách thứ tự; không có cursor toàn cục tự động.
-- Page size không sửa được hot partition; cần đo kích thước partition, lượng dữ liệu trên mỗi truy vấn và số request song song.
+- **Paging state belongs to a specific query**, including keyspace, table, conditions, parameter values, and compatible execution settings; never reuse it for another customer or month.
+- When using `Query/Criteria` with the template, use the paging API provided by your library version to fetch subsequent pages. **Do not** fetch everything via `select(...)` and call `subList` to fake pagination.
+- When listing across multiple partitions/months, the application must manage its own state and merge results per ordering rules; there is no automatic global cursor.
+- Page size does not fix a hot partition; measure partition sizes, data volume per query, and concurrent request rates.
 
-## 10. Consistency, timeout và truy vấn phân tán
+## 10. Consistency, Timeouts, and Distributed Queries
 
-`CassandraTemplate` làm việc trên Java Driver nhưng không tự quyết định mức nhất quán nghiệp vụ. Các mức như `LOCAL_ONE` và `LOCAL_QUORUM` mô tả số phản hồi replica cần thiết theo chính sách read/write và replication factor của keyspace. Chúng độc lập với lựa chọn `Query`, `Criteria` hay repository.
+`CassandraTemplate` operates over the Java Driver, yet does not dictate business consistency levels on its own. Levels such as `LOCAL_ONE` and `LOCAL_QUORUM` define how many replica responses are required per read/write policy and keyspace replication factor. They are independent of choosing `Query`, `Criteria`, or a repository.
 
-Giả sử keyspace có replication factor 3 trong local DC. `LOCAL_QUORUM` thường cần **hai replica ở local DC** đáp ứng, đổi lại có thể tăng chi phí so với `LOCAL_ONE`. Đây chỉ là ví dụ: lựa chọn thực tế phải cân nhắc yêu cầu nhất quán, lỗi node và độ trễ.
+Suppose a keyspace has replication factor 3 in the local DC. `LOCAL_QUORUM` typically requires **two replicas in the local DC** to respond, trading slightly higher coordination cost compared to `LOCAL_ONE`. This is just an illustration: actual choices must balance consistency needs, node failure tolerance, and latency.
 
-Khi cần kiểm soát statement-specific consistency, timeout hoặc fetch size, hãy kiểm tra khả năng cấu hình tại tầng Spring Data đang dùng hoặc dùng Java Driver trực tiếp cho thao tác đặc biệt. Không nên gán tùy tiện consistency khác nhau cho hai phần của cùng một quy trình nghiệp vụ rồi giả định dữ liệu luôn nhìn thấy đồng thời giữa nhiều bảng.
+When you need per-statement consistency, timeouts, or fetch sizes, check configuration options in your Spring Data layer or use the Java Driver directly for specialized operations. Do not assign mismatched consistency levels arbitrarily across two steps of the same business flow and assume data is always simultaneously visible across multiple tables.
 
-### 10.1. Những chỉ số hiệu năng cần quan sát
+### 10.1. Performance Metrics to Monitor
 
-- p50/p95/p99 latency khi đọc đúng một partition và khi đọc nhiều partition.
-- Số request đang xử lý, timeout, retry và kết quả timeout chưa rõ đã thực thi hay chưa.
-- Kích thước partition theo percentile, hot key/hot partition và tombstones.
-- Số hàng trả về, số trang đọc, fetch size, payload/network traffic và heap/GC.
-- Tần suất truy vấn sai đường khóa, truy vấn cần `ALLOW FILTERING` hoặc bộ lọc ứng dụng đọc quá nhiều hàng.
-- Độ trễ cập nhật giữa các bảng projection, nếu một đơn được lưu dưới nhiều access pattern.
+- p50/p95/p99 latency for single-partition reads versus multi-partition reads.
+- In-flight requests, timeouts, retries, and ambiguous timeouts where execution status is unknown.
+- Partition size percentiles, hot keys/hot partitions, and tombstones.
+- Returned row counts, pages read, fetch size, payload/network traffic, and heap/GC pressure.
+- Frequency of off-key queries, queries requiring `ALLOW FILTERING`, or application filters scanning excessive rows.
+- Replication lag between projection tables when an order is stored under multiple access patterns.
 
-Không tăng timeout vô hạn hoặc tăng số luồng để che đi một truy vấn thiếu partition key. Cần đo dữ liệu và schema trước, sau đó tinh chỉnh concurrency/driver nếu cần.
+Do not raise timeouts indefinitely or add threads to mask a query missing its partition key. Measure data and schema behavior first, then tune concurrency/driver settings if warranted.
 
-## 11. Sai lầm thường gặp khi dựng Query và Criteria
+## 11. Common Mistakes When Building Query and Criteria
 
-| Sai lầm | Hiện tượng | Hướng sửa |
+| Mistake | Symptom | Fix |
 |---|---|---|
-| Thiếu một thành phần composite partition key | Query không thực thi theo đường primary key | Validate đủ `tenantId/customerId/monthBucket` |
-| Dùng field Java thay cho tên cột CQL | Cột không tồn tại hoặc mapping không như dự định | Dùng tên cột đúng schema; kiểm tra `@Column` |
-| Xây `Criteria` theo filter tùy ý của client | Lọc trên cột thường, quét ngoài kiểm soát | Whitelist query pattern, thiết kế access table/index |
-| Lọc `order_id` nhưng bỏ `created_at` | Không đi theo clustering order | Dùng toàn bộ khóa hoặc truy cập bảng theo ID |
-| Dùng `ORDER BY total_amount` | CQL không hỗ trợ sort theo cột thường | Bảng đọc theo tổng tiền hoặc giải pháp phù hợp |
-| `selectOne` trên query có thể trả nhiều hàng | Kết quả không phản ánh contract | Định nghĩa đầy đủ khóa hoặc thứ tự và giới hạn |
-| Tin rằng `LIMIT 20` luôn làm máy chủ đọc 20 hàng | Lọc hậu kiểm có thể phải đọc nhiều hơn | Tránh lọc không theo khóa, đo số hàng quét |
-| Dùng `ALLOW FILTERING` để sửa mọi lỗi | Độ trễ bất ổn, có thể đọc quá nhiều | Thiết kế bảng theo truy vấn hoặc index đã benchmark |
-| Lấy `List` lớn rồi `subList` | Tốn bộ nhớ, không paging ở Cassandra | Dùng paging state / `Slice` |
-| Tự tạo `CqlSession` trong mỗi lần gọi | Quá nhiều kết nối và tài nguyên | Dùng bean session/template chia sẻ |
-| Retry thao tác ghi với ID được sinh mới | Tạo hàng trùng nghiệp vụ | Giữ ID và payload ổn định, cân nhắc idempotency |
+| Missing one component of a composite partition key | Query does not follow the primary-key path | Validate all of `tenantId`/`customerId`/`monthBucket` |
+| Using Java field names instead of CQL column names | Unknown column or unintended mapping | Use exact schema column names; check `@Column` |
+| Building `Criteria` from arbitrary client filters | Filtering on regular columns, unbounded scans | Whitelist query patterns; design access tables/indexes |
+| Filtering `order_id` while omitting `created_at` | Does not follow clustering order | Supply full key or query an ID-indexed table |
+| Using `ORDER BY total_amount` | CQL does not support sorting by non-clustering columns | Build a read table ordered by amount or an appropriate solution |
+| Calling `selectOne` on a multi-row query | Results do not reflect the contract | Specify full key or explicit ordering and limit |
+| Believing `LIMIT 20` always reads only 20 rows on the server | Post-read filtering can scan far more rows | Avoid unkeyed filters; measure scanned row counts |
+| Using `ALLOW FILTERING` to patch every error | Unstable latency, risk of large scans | Design tables around queries or benchmarked indexes |
+| Fetching a large `List` then calling `subList` | High memory usage, no Cassandra paging | Use paging state / `Slice` |
+| Creating a new `CqlSession` on every call | Excessive connections and resource exhaustion | Reuse shared session/template beans |
+| Retrying writes with newly generated IDs | Creates duplicate business records | Keep IDs and payloads stable; ensure idempotency |
 
-### 11.1. Phân biệt lọc ở CQL với lọc ở Java
+### 11.1. Distinguishing CQL Filtering from Java Filtering
 
-Giả sử ứng dụng viết:
+Suppose an application writes:
 
 ~~~java
 List<CustomerMonthOrder> orders = operations.select(query, CustomerMonthOrder.class);
@@ -577,27 +577,27 @@ List<CustomerMonthOrder> paid = orders.stream()
         .toList();
 ~~~
 
-Đây là **lọc ở Java** sau khi Cassandra đã trả dữ liệu. Nếu `query.limit(20)` thì `paid` có thể chứa 0–20 đơn `PAID`, **không phải 20 đơn `PAID` mới nhất** của tháng. Lọc ứng dụng chỉ phù hợp nếu toàn bộ tập đầu vào nhỏ, có giới hạn chặt và hợp đồng API chấp nhận kết quả ấy. Với yêu cầu lấy chính xác 20 đơn đã thanh toán gần nhất, cần access table theo trạng thái hoặc chiến lược đọc được chứng minh tương đương về mặt kết quả.
+This is **filtering in Java** after Cassandra has already returned rows. If `query.limit(20)` was set, `paid` may contain anywhere from 0 to 20 `PAID` orders, **not the 20 newest `PAID` orders** of the month. Application-side filtering is appropriate only when the entire input set is small, tightly bounded, and the API contract allows it. To reliably return the 20 most recent paid orders, use a status-keyed access table or a read strategy proven equivalent.
 
-## 12. Kiểm thử truy vấn và kiểm tra CQL thật
+## 12. Testing Queries and Verifying Real CQL
 
-Việc viết `Criteria` đúng về mặt Java chưa chứng minh Cassandra hỗ trợ truy vấn. Một quy trình kiểm thử nên bao gồm:
+Writing syntactically valid `Criteria` in Java does not prove Cassandra supports the query. A testing workflow should cover:
 
-1. **Xác nhận schema**: bảng, keyspace, partition key và clustering order.
-2. **Kiểm tra query contract**: các thành phần khóa bắt buộc luôn có mặt; limit được giới hạn.
-3. **Thử dữ liệu thật**: có nhiều đơn trong cùng tháng, hai đơn cùng `created_at`, nhiều khách và nhiều tenant.
-4. **So sánh kết quả template với CQL có tham số**: cùng tenant/customer/month cho cùng kết quả và thứ tự hợp lệ.
-5. **Thử giá trị biên**: đầu/cuối tháng, `Instant` ở UTC, tháng không có dữ liệu, UUID không tồn tại.
-6. **Đo tải**: p95/p99, paging, hot partition, timeout và số truy vấn song song.
+1. **Verify schema**: table, keyspace, partition key, and clustering order.
+2. **Check query contract**: mandatory key components are always present; limits are bounded.
+3. **Test realistic data**: multiple orders in the same month, two orders sharing `created_at`, multiple customers, and multiple tenants.
+4. **Compare template output with parameterized CQL**: same tenant/customer/month yields matching results and valid ordering.
+5. **Test boundary cases**: start/end of month, `Instant` in UTC, empty months, non-existent UUIDs.
+6. **Load test**: p95/p99 latency, paging, hot partitions, timeouts, and concurrent queries.
 
-Kiểm tra cấu trúc schema trong `cqlsh`:
+Inspect schema structure in `cqlsh`:
 
 ~~~text
--- DESCRIBE là lệnh của cqlsh, không phải CQL prepared statement.
+-- DESCRIBE is a cqlsh command, not a CQL prepared statement.
 DESCRIBE TABLE orders_by_customer_month;
 ~~~
 
-Hoặc đọc system schema:
+Or query system schema:
 
 ~~~sql
 SELECT column_name, kind, position, type
@@ -606,32 +606,32 @@ WHERE keyspace_name = 'app_data'
   AND table_name = 'orders_by_customer_month';
 ~~~
 
-Thay `app_data` bằng keyspace đang dùng. Kết quả phải cho thấy ba cột `partition_key` và hai cột `clustering` theo thứ tự được thiết kế. Việc dùng `@PrimaryKeyClass` trong Java không tự thay primary key của bảng Cassandra đã có dữ liệu.
+Replace `app_data` with your active keyspace. The output should show three `partition_key` columns and two `clustering` columns in the designed positions. Defining `@PrimaryKeyClass` in Java does not automatically alter the primary key of an existing Cassandra table.
 
-### 12.1. Một khung integration test
+### 12.1. Integration Test Skeleton
 
-Khi dự án có Cassandra test instance và schema fixture, có thể viết:
+When a project has a test Cassandra instance and schema fixtures, you can write:
 
 ~~~java
 @Test
 void findRecentUsesTheExpectedPartitionAndOrder() {
-    // Given: fixture đã ghi ba đơn cùng tenant/customer/month,
-    // hai đơn ở tháng khác và một đơn thuộc tenant khác.
+    // Given: fixture inserted three orders for the same tenant/customer/month,
+    // two orders in a different month, and one order for a different tenant.
     List<CustomerMonthOrder> result =
             service.findRecent(tenantId, customerId, monthBucket);
 
     assertEquals(3, result.size());
-    // Kiểm tra mọi result có cùng partition key.
-    // Kiểm tra thứ tự created_at giảm dần,
-    // và order_id làm khóa phá hòa theo CQL.
+    // Verify all results share the same partition key.
+    // Verify descending created_at ordering,
+    // and order_id as tie-breaker per CQL.
 }
 ~~~
 
-Ví dụ là **khung test**: cần tạo fixture, thực thi với Cassandra thật và bổ sung assertions cụ thể trong dự án, không được coi là test đã chạy. Unit test mock `CassandraOperations` giúp kiểm tra nhánh dựng query nhưng không thay thế integration test vì mock không xác minh quy tắc CQL.
+This is a **test skeleton**: you must populate fixtures, run against a real Cassandra instance, and add concrete assertions in your project—do not treat it as a test that has already run. Unit tests mocking `CassandraOperations` help verify query-building branches, but do not replace integration tests because mocks do not validate CQL rules.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Một hệ thống logistics có API:
+A logistics system exposes the API:
 
 ~~~text
 GET /packages/{packageId}/events?day=2026-11-25&limit=50
@@ -651,15 +651,15 @@ CREATE TABLE package_events_by_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết `Query.query(Criteria.where("package_id").is(packageId))`, bổ sung điều kiện `event_day`, giới hạn 50 và gọi `operations.select(query, PackageEvent.class)`.
-2. Bổ sung bộ lọc tùy chọn `occurred_at >= fromInclusive` nhưng vẫn luôn có **đầy đủ partition key**.
-3. Giải thích vì sao truy vấn chỉ có `hub_id = ?` không phù hợp bảng này.
-4. Thiết kế bảng `events_by_hub_day` nếu cần đọc 50 sự kiện mới nhất của một kho trong một ngày; cân nhắc bucket/shard khi một kho quá nóng.
-5. Nêu cách phân trang 500 sự kiện, và vì sao không lấy 500 hàng rồi chia thành mười `List` ở service.
+1. Write `Query.query(Criteria.where("package_id").is(packageId))`, add the `event_day` condition, limit to 50, and call `operations.select(query, PackageEvent.class)`.
+2. Add an optional `occurred_at >= fromInclusive` filter while always supplying the **complete partition key**.
+3. Explain why querying solely with `hub_id = ?` does not fit this table.
+4. Design an `events_by_hub_day` table if you need to read the 50 newest events for a warehouse on a given day; consider bucketing/sharding if a warehouse becomes hot.
+5. Describe how to paginate 500 events, and why fetching 500 rows and splitting them into ten `List`s in the service should be avoided.
 
-Một lời giải khung cho (1)–(2):
+A skeleton solution for (1)–(2):
 
 ~~~java
 Query query = Query.query(Criteria.where("package_id").is(packageId))
@@ -673,37 +673,37 @@ query.limit(50);
 List<PackageEvent> events = operations.select(query, PackageEvent.class);
 ~~~
 
-Với (3), `hub_id` chỉ là cột thường: không định vị được partition. Với (4), cần một đường đọc có `hub_id` và ngày/bucket trong partition key, cùng clustering theo thời điểm sự kiện. Với (5), paging phải diễn ra ở Cassandra thông qua paging state và truy vấn tương thích.
+For (3), `hub_id` is only a regular column: it cannot locate a partition. For (4), you need a read path with `hub_id` and day/bucket in the partition key, clustered by event timestamp. For (5), paging must happen in Cassandra using paging state and a compatible query.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `Criteria` và `Query` khác nhau ở vai trò nào?
-2. Vì sao `Query.query(Criteria.where("customer_id").is(id))` không đủ với partition key `(tenant_id, customer_id, month_bucket)`?
-3. Khi nào nên dùng `selectOne` thay vì `select`?
-4. `created_at >= ?` có nên đặt trước khi xác định partition key không?
-5. Tại sao một `Criteria` trên `status` không tự tạo index?
-6. Vì sao `LIMIT 20` rồi lọc `status == PAID` ở Java không trả đúng 20 đơn `PAID` mới nhất?
-7. Paging state có thể dùng lại cho customer hoặc tháng khác không?
-8. Chuyển từ `CassandraTemplate` sang `ReactiveCassandraTemplate` có sửa được một query sai primary key không?
+1. How do `Criteria` and `Query` differ in responsibility?
+2. Why is `Query.query(Criteria.where("customer_id").is(id))` insufficient for partition key `(tenant_id, customer_id, month_bucket)`?
+3. When should you use `selectOne` instead of `select`?
+4. Should `created_at >= ?` be applied without first identifying the partition key?
+5. Why does a `Criteria` on `status` not automatically create an index?
+6. Why does `LIMIT 20` followed by filtering `status == PAID` in Java fail to return the 20 newest `PAID` orders?
+7. Can paging state be reused for a different customer or month?
+8. Does switching from `CassandraTemplate` to `ReactiveCassandraTemplate` fix a query with an invalid primary key?
 
-**Đáp án gợi ý:** (1) `Criteria` biểu diễn điều kiện, `Query` gom điều kiện và giới hạn; (2) thiếu các thành phần partition key; (3) khi truy vấn được thiết kế trả tối đa một hàng; (4) nên giới hạn một partition trước; (5) DSL không thay đổi schema; (6) điều kiện đã áp sau khi lấy 20 hàng không phù hợp; (7) không; (8) không, chỉ đổi mô hình xử lý I/O.
+**Suggested answers:** (1) `Criteria` expresses conditions, while `Query` combines conditions and limits; (2) partition key components are missing; (3) when the query is designed to return at most one row; (4) restrict to a partition first; (5) the DSL does not alter the schema; (6) the filter runs after fetching 20 arbitrary rows; (7) no; (8) no, it only changes the I/O execution model.
 
-## 14. Checklist khi dựng Query theo khóa
+## 14. Checklist When Building Key-Based Queries
 
-- [ ] Xác định query contract trước khi xây `Criteria`.
-- [ ] Hiểu đúng **toàn bộ partition key** và thứ tự clustering của bảng.
-- [ ] Validate đủ thành phần partition key ở mọi nhánh query động.
-- [ ] Dùng tên cột CQL/mapping chính xác; không lấy tên cột tùy ý từ client.
-- [ ] Chỉ thêm range filter trên clustering column theo khả năng CQL của schema.
-- [ ] Không dùng `status`, `total_amount` như cột lọc/sort nếu chưa có đường truy cập phù hợp.
-- [ ] Áp giới hạn số hàng, kích thước partition, request concurrency và paging có chủ đích.
-- [ ] Phân biệt `select` (nhiều hàng) với `selectOne` (tối đa một hàng).
-- [ ] Khi yêu cầu mới không phù hợp bảng, đánh giá access table/index thay vì tự thêm `ALLOW FILTERING`.
-- [ ] Kiểm tra readback bằng CQL/test instance, so sánh đúng thứ tự và dữ liệu biên.
-- [ ] Đo p95/p99, timeout, tombstones, hot partitions và tác động consistency.
-- [ ] Không coi status của một bài hay ví dụ là chứng nhận đã chạy QA/benchmark production.
+- [ ] Define the query contract before writing `Criteria`.
+- [ ] Understand the **complete partition key** and clustering order of the table.
+- [ ] Validate all partition key components across every dynamic query branch.
+- [ ] Use exact CQL/mapped column names; never accept arbitrary column names from clients.
+- [ ] Only add range filters on clustering columns within the schema's CQL capabilities.
+- [ ] Do not treat `status` or `total_amount` as filter/sort columns without a supporting access path.
+- [ ] Enforce explicit row limits, partition sizes, request concurrency, and paging.
+- [ ] Distinguish `select` (many rows) from `selectOne` (at most one row).
+- [ ] When new requirements do not fit the table, evaluate a new access table/index instead of adding `ALLOW FILTERING`.
+- [ ] Verify readbacks via CQL/test instances, checking ordering and edge cases.
+- [ ] Measure p95/p99 latency, timeouts, tombstones, hot partitions, and consistency effects.
+- [ ] Never treat an article or example as certification of production QA/benchmark readiness.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra — Cassandra Template](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html).
 - [Spring Data Cassandra — Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html).

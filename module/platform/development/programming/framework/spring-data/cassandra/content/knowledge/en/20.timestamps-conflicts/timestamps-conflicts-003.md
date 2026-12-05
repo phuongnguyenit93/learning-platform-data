@@ -1,29 +1,29 @@
-# Nguồn tạo timestamp từ Driver hoặc coordinator
+# Timestamp Generation from Driver or Coordinator
 
-Trong **Apache Cassandra**, một thao tác ghi không chỉ mang theo giá trị và khóa mà còn gắn với **write timestamp** để giải quyết xung đột khi nhiều phiên bản dữ liệu đến các replica theo những thứ tự khác nhau. Khi hai thao tác cùng sửa một ô dữ liệu, Cassandra thường chọn phiên bản có timestamp lớn hơn theo nguyên tắc **last-write-wins (LWW)**. “Last” ở đây **không nhất thiết là request đến cuối cùng**, cũng không mặc nhiên là nghiệp vụ mới nhất: nó là thứ tự theo **timestamp của mutation**.
+In **Apache Cassandra**, a write operation carries not only values and keys, but also a **write timestamp** to resolve conflicts when multiple data versions reach replicas in different orders. When two operations modify the same data cell, Cassandra generally picks the version with the larger timestamp under the **last-write-wins (LWW)** rule. "Last" here **does not necessarily mean the request that arrived last**, nor does it automatically mean the latest business action: it is the order by **mutation timestamp**.
 
-Trong ứng dụng dùng **Spring Data Cassandra**, nguồn của timestamp có thể nằm ở **Apache Cassandra Java Driver trên client** hoặc **coordinator node phía server**. Ngoài hai nguồn tự động đó, lập trình viên còn có thể chỉ định timestamp tường minh qua CQL `USING TIMESTAMP` hoặc API `Statement.setQueryTimestamp(...)`. Hiểu được nguồn nào đang có hiệu lực là điều kiện cần để giải thích các lỗi như “đã cập nhật thành công nhưng đọc vẫn thấy giá trị cũ”, “ghi sau lại thua ghi trước” hoặc “xóa rồi dữ liệu không biến mất như mong đợi”.
+In an application using **Spring Data Cassandra**, the timestamp source can be the **Apache Cassandra Java Driver on the client** or the **coordinator node on the server**. Beyond those two automatic sources, developers can also specify an explicit timestamp via CQL `USING TIMESTAMP` or the `Statement.setQueryTimestamp(...)` API. Knowing which source is active is essential for explaining bugs such as "update succeeded yet reads still return the old value," "later write lost to earlier write," or "data did not disappear as expected after deletion."
 
-Bài học thuộc chương **Timestamp và xung đột** của module **SPRING_DATA_CASSANDRA**, liên kết trực tiếp với entity mapping, repository, `CassandraTemplate`, CQL, consistency, paging và khả năng vận hành mô hình dữ liệu phân tán. Trọng tâm là **nguồn tạo timestamp từ Driver hoặc coordinator**, thứ tự ưu tiên, sự khác biệt về clock, giới hạn của cơ chế monotonic và cách kiểm chứng dữ liệu thật.
+This lesson belongs to the **Timestamps and Conflicts** chapter of the **SPRING_DATA_CASSANDRA** module and connects directly with entity mapping, repositories, `CassandraTemplate`, CQL, consistency, paging, and distributed data modeling operations. The focus is on **timestamp generation from the Driver or coordinator**, precedence order, clock differences, monotonicity limits, and verifying real data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **write timestamp**, giá trị CQL kiểu `timestamp`, event time và thời điểm request đến server.
-2. Giải thích khi nào **Driver** gắn timestamp và khi nào **coordinator** phải tự tạo timestamp.
-3. Nêu thứ tự ưu tiên giữa **CQL `USING TIMESTAMP`**, **`setQueryTimestamp(...)`**, **TimestampGenerator** và **server-side generation**.
-4. Cấu hình `AtomicTimestampGenerator`, `ThreadLocalTimestampGenerator` hoặc `ServerSideTimestampGenerator` trên Java Driver 4.x.
-5. Hiểu vì sao timestamp **microsecond** và cơ chế tăng đơn điệu trong một process không tạo thứ tự toàn cục giữa nhiều service.
-6. Quan sát timestamp thực tế với `WRITETIME(...)` và tái hiện trường hợp write timestamp lớn hơn thắng dù request đến trước.
-7. Nhận biết rủi ro **clock skew**, timestamp tương lai, tombstone, TTL và dữ liệu lịch sử được backfill.
-8. Giải thích vì sao **LWT/conditional statements** có quy tắc khác và không chấp nhận custom write timestamp thông thường.
-9. Thiết kế retry, consistency, logging và integration test phù hợp với Cassandra nhiều replica.
-10. Chọn cách quản lý timestamp an toàn cho repository, `CassandraTemplate` và đường gọi `CqlSession` trực tiếp.
+1. Distinguish **write timestamp**, CQL `timestamp` column values, event time, and request arrival time at the server.
+2. Explain when the **Driver** attaches a timestamp and when the **coordinator** must generate one.
+3. State the precedence order among **CQL `USING TIMESTAMP`**, **`setQueryTimestamp(...)`**, **`TimestampGenerator`**, and **server-side generation**.
+4. Configure `AtomicTimestampGenerator`, `ThreadLocalTimestampGenerator`, or `ServerSideTimestampGenerator` in Java Driver 4.x.
+5. Understand why **microsecond** timestamps and per-process monotonic generation do not create a global ordering across multiple services.
+6. Observe actual timestamps with `WRITETIME(...)` and reproduce cases where a larger write timestamp wins even if the request arrived earlier.
+7. Recognize the risks of **clock skew**, future timestamps, tombstones, TTL, and backfilled historical data.
+8. Explain why **LWT/conditional statements** follow different rules and do not accept regular custom write timestamps.
+9. Design retries, consistency, logging, and integration tests suitable for multi-replica Cassandra.
+10. Choose safe timestamp management practices for repositories, `CassandraTemplate`, and direct `CqlSession` calls.
 
-## 2. Ba khái niệm thời gian không nên đánh đồng
+## 2. Three Time Concepts Not to Conflate
 
-Giả sử ứng dụng đăng ký khóa học có bảng:
+Suppose a course enrollment application has this table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
@@ -37,50 +37,50 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_student (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, enrollment_id ASC);
 ```
 
-Ta dễ gặp ít nhất ba loại thời gian:
+We easily encounter at least three kinds of time:
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 | --- | --- | --- |
-| **Event time** | `enrolled_at` trong primary key | Thời điểm nghiệp vụ xảy ra, cũng tham gia clustering/order |
-| **Write timestamp** | `WRITETIME(enrollment_status)` | Phiên bản mutation dùng để phân xử xung đột LWW |
-| **Wall-clock/processing time** | Đồng hồ máy client hoặc coordinator | Có thể được dùng để *tạo* write timestamp nếu không có giá trị tường minh |
+| **Event time** | `enrolled_at` in the primary key | Business occurrence time; also participates in clustering/ordering |
+| **Write timestamp** | `WRITETIME(enrollment_status)` | Mutation version used to arbitrate LWW conflicts |
+| **Wall-clock / processing time** | Client or coordinator machine clock | Can be used to *generate* a write timestamp if no explicit value is provided |
 
-Một giá trị CQL có kiểu `timestamp` thường dùng để biểu diễn **mốc thời gian nghiệp vụ** (độ chính xác CQL timestamp ở mức millisecond), trong khi **write timestamp** của mutation được biểu diễn bằng số nguyên **microsecond từ Unix epoch**.
+A CQL value of type `timestamp` is typically used to represent a **business point in time** (CQL `timestamp` has millisecond precision), whereas a mutation's **write timestamp** is represented as an integer in **microseconds since Unix epoch**.
 
-Ví dụ:
+Example:
 
 ```text
 enrolled_at:
   2026-11-25T09:30:00Z
-  Là thời gian học viên đăng ký; được lưu như dữ liệu trong bảng.
+  The time the student enrolled; stored as table data.
 
-write timestamp của enrollment_status:
+write timestamp of enrollment_status:
   1795599000000000
-  Là số microsecond minh họa dùng để quyết định version của giá trị.
+  An illustrative microsecond value used to decide the value's version.
 
-Ngày giờ request đến coordinator:
-  Có thể trước hoặc sau event time.
-  Không mặc nhiên bằng write timestamp khi client đã gửi timestamp.
+Date/time the request reached the coordinator:
+  May be before or after event time.
+  Not automatically equal to the write timestamp when the client sent a timestamp.
 ```
 
-Số microsecond ở ví dụ là **giá trị minh họa**, không phải timestamp được đọc từ cluster thực tế.
+The microsecond number in the example is an **illustrative value**, not a timestamp read from a live cluster.
 
-**Không dùng `enrolled_at` để suy ra `WRITETIME(enrollment_status)`.** Một hàng có thể được tạo lúc 09:30 nhưng trạng thái chuyển từ ACTIVE sang COMPLETED nhiều giờ sau; hai khái niệm sẽ có giá trị và mục đích khác nhau.
+**Do not use `enrolled_at` to infer `WRITETIME(enrollment_status)`.** A row might be created at 09:30 while its status transitions from ACTIVE to COMPLETED hours later; the two concepts have different values and purposes.
 
-### 2.1. Đơn vị là một nguồn gây lỗi nghiêm trọng
+### 2.1. Units Are a Major Source of Serious Bugs
 
-| Giá trị | Đơn vị / ý nghĩa |
+| Value | Unit / Meaning |
 | --- | --- |
-| `Instant.toEpochMilli()` | Millisecond kể từ Unix epoch |
-| `System.currentTimeMillis()` | Millisecond, phụ thuộc đồng hồ hệ điều hành |
-| `Statement.setQueryTimestamp(long)` | **Microsecond** kể từ Unix epoch |
-| `USING TIMESTAMP 123...` | **Microsecond** kể từ Unix epoch |
-| `WRITETIME(column)` | **Microsecond** của giá trị cột đang lưu |
-| CQL `timestamp` | Kiểu dữ liệu mốc thời gian, không phải mutation timestamp |
+| `Instant.toEpochMilli()` | Milliseconds since Unix epoch |
+| `System.currentTimeMillis()` | Milliseconds, dependent on OS clock |
+| `Statement.setQueryTimestamp(long)` | **Microseconds** since Unix epoch |
+| `USING TIMESTAMP 123...` | **Microseconds** since Unix epoch |
+| `WRITETIME(column)` | **Microseconds** of the currently stored column value |
+| CQL `timestamp` | Point-in-time data type, not a mutation timestamp |
 
-Nhầm `millisecond` thành `microsecond` có thể đặt dữ liệu vào một mốc gần năm 1970 hoặc tương lai khác thường, khiến kết quả LWW khó hiểu.
+Confusing `milliseconds` with `microseconds` can place data near 1970 or in an unusual future, producing perplexing LWW outcomes.
 
-Nếu cần chuyển một `Instant` thành microsecond:
+If you need to convert an `Instant` to microseconds:
 
 ```java
 import java.time.Instant;
@@ -93,13 +93,13 @@ public static long toEpochMicros(Instant instant) {
 }
 ```
 
-Method trên **cắt phần nano nhỏ hơn một microsecond**. Việc tự lấy `Instant.now()` rồi dùng làm timestamp ghi phải có chủ đích; khi không cần chính sách timestamp riêng, hãy để driver generator đã được cấu hình thực hiện nhiệm vụ đó.
+This method **truncates sub-microsecond nanoseconds**. Manually calling `Instant.now()` as a write timestamp should be deliberate; when no custom timestamp policy is needed, let the configured driver generator handle it.
 
-## 3. Cassandra dùng timestamp để phân xử xung đột như thế nào?
+## 3. How Does Cassandra Use Timestamps to Arbitrate Conflicts?
 
-Cassandra phân phối cùng logical partition tới các replica theo replication factor của keyspace. Replica có thể nhận mutation ở những thời điểm khác nhau vì network latency, retry, hàng đợi, node tạm lỗi hoặc những lần ghi đến coordinator khác nhau.
+Cassandra distributes the same logical partition across replicas according to the keyspace's replication factor. Replicas may receive mutations at different times due to network latency, retries, queues, temporarily unavailable nodes, or writes sent through different coordinators.
 
-Cassandra dùng timestamp của dữ liệu để hòa giải các phiên bản. Với những ghi thông thường, **giá trị có timestamp lớn hơn thắng giá trị có timestamp nhỏ hơn ở mức ô/cột liên quan**.
+Cassandra uses data timestamps to reconcile versions. For regular writes, **the value with the larger timestamp beats the value with the smaller timestamp at the level of the affected cell/column**.
 
 ```mermaid
 flowchart TD
@@ -107,96 +107,96 @@ flowchart TD
     A --> RB["Replica 2"]
     B["Client B: status=COMPLETED, ts=200"] --> RB
     B --> RA
-    RA --> M["Reconciliation theo timestamp"]
+    RA --> M["Reconciliation by timestamp"]
     RB --> M
-    M --> W["Giá trị sống: COMPLETED vì 200 > 100"]
+    M --> W["Live value: COMPLETED because 200 > 100"]
 ```
 
-Đây là minh họa **hai mutation tới cùng một cột của cùng một primary key**. Không phải mọi trường hợp đồng thời trong Cassandra đều biến cả hàng thành một version duy nhất; các regular columns có thể được cập nhật độc lập.
+This illustrates **two mutations targeting the same column of the same primary key**. Not every concurrent case in Cassandra turns the entire row into a single version; regular columns can be updated independently.
 
-### 3.1. Ghi sau có thể thua ghi trước
+### 3.1. A Later Write Can Lose to an Earlier Write
 
-Giả sử:
+Suppose:
 
 ```text
-09:00:00.000  Writer A gửi status=COMPLETED với ts=500.
-09:00:00.100  Writer B gửi status=ACTIVE    với ts=400.
-09:00:00.200  Cả hai thao tác đã được replica xử lý.
+09:00:00.000  Writer A sends status=COMPLETED with ts=500.
+09:00:00.100  Writer B sends status=ACTIVE    with ts=400.
+09:00:00.200  Both operations have been processed by replicas.
 
-Kết quả của cùng cột:
-  COMPLETED (ts=500) vẫn thắng.
+Result for that column:
+  COMPLETED (ts=500) still wins.
 ```
 
-Vì vậy, “request B đến sau” không phải nguyên tắc thắng. Chỉ timestamp **có hiệu lực** mới quyết định phiên bản ưu tiên, trừ những quy tắc hòa giải đặc thù ở tình huống timestamp bằng nhau.
+Thus, "request B arrived later" is not the winning rule. Only the **effective** timestamp decides the preferred version, aside from specific reconciliation rules when timestamps are equal.
 
-### 3.2. Hai cột có thể thắng theo hai nguồn khác nhau
+### 3.2. Two Columns Can Win from Two Different Sources
 
-Giả sử cùng enrollment:
+Suppose on the same enrollment:
 
 ```text
 Writer A: status = COMPLETED, ts=500.
 Writer B: teacher_note = "Good progress", ts=450.
 ```
 
-Nếu mỗi mutation sửa một regular column khác nhau, cả hai thay đổi có thể cùng xuất hiện trong kết quả đọc. **LWW không có nghĩa cả row bị thay thế bởi lần ghi có timestamp cao nhất**.
+If each mutation modifies a different regular column, both changes can appear together in the read result. **LWW does not mean the whole row is replaced by whichever write had the highest timestamp.**
 
-Điều này quan trọng khi dùng `repository.save(...)` trên một entity mà một số property có `null`: kiểu statement được tạo, các cột thực sự ghi và write timestamp trên từng cột có thể ảnh hưởng đến dữ liệu còn lại.
+This matters when calling `repository.save(...)` on an entity where some properties are `null`: the generated statement type, which columns are actually written, and per-column write timestamps can affect the remaining data.
 
-### 3.3. Timestamp bằng nhau không phải trường hợp muốn chủ động tạo
+### 3.3. Equal Timestamps Are Not Something to Create Intentionally
 
-Nếu cùng cột nhận hai giá trị có **cùng write timestamp**, Cassandra cần quy tắc hòa giải tất định. Theo tài liệu Cassandra, tombstone/deletion thắng giá trị sống trong một số tie tương ứng, còn giữa hai live values có quy tắc so sánh giá trị để quyết định winner.
+If the same column receives two values with the **same write timestamp**, Cassandra needs a deterministic reconciliation rule. Per Cassandra documentation, tombstones/deletions beat live values in corresponding ties, while between two live values a value comparison rule determines the winner.
 
-**Không coi quy tắc tie-break là “lần ghi sau thắng” hoặc quy tắc ưu tiên nghiệp vụ.** Nếu thứ tự cập nhật thực sự quan trọng, cần có ID/version nghiệp vụ, kiểm soát đồng thời hoặc LWT phù hợp thay vì dựa vào việc hai timestamps tình cờ bằng nhau.
+**Do not treat tie-breaking as "later write wins" or a business priority rule.** If update order truly matters, use a business ID/version, concurrency control, or appropriate LWT rather than relying on two timestamps happening to match.
 
-## 4. Bốn nguồn timestamp và thứ tự ưu tiên
+## 4. Four Timestamp Sources and Precedence Order
 
-Java Driver 4.x định nghĩa rõ thứ tự nguồn timestamp cho mutation thông thường:
+Java Driver 4.x clearly defines the timestamp source precedence for regular mutations:
 
 ```mermaid
 flowchart TD
-    A["Thực thi statement ghi Cassandra"] --> B{"CQL có USING TIMESTAMP?"}
-    B -->|Có| C["Dùng timestamp tường minh trong CQL"]
-    B -->|Không| D{"Statement.setQueryTimestamp() đã đặt?"}
-    D -->|Có| E["Dùng timestamp trong statement"]
-    D -->|Không| F{"TimestampGenerator phát timestamp?"}
-    F -->|Có| G["Dùng client timestamp từ driver"]
-    F -->|Không| H["Coordinator tạo server-side timestamp"]
-    C --> I["Mutation với timestamp đã chọn"]
+    A["Execute Cassandra write statement"] --> B{"Does CQL have USING TIMESTAMP?"}
+    B -->|Yes| C["Use explicit timestamp in CQL"]
+    B -->|No| D{"Is Statement.setQueryTimestamp() set?"}
+    D -->|Yes| E["Use timestamp on the statement"]
+    D -->|No| F{"Does TimestampGenerator emit a timestamp?"}
+    F -->|Yes| G["Use client timestamp from driver"]
+    F -->|No| H["Coordinator generates server-side timestamp"]
+    C --> I["Mutation with chosen timestamp"]
     E --> I
     G --> I
     H --> I
 ```
 
-Bảng ưu tiên:
+Precedence table:
 
-| Ưu tiên | Nguồn | Do ai quyết định? | Khi nào dùng? |
+| Priority | Source | Decided by whom? | When to use? |
 | --- | --- | --- | --- |
-| **1 – cao nhất** | CQL `USING TIMESTAMP` | Câu CQL do ứng dụng tạo | Ghi cần timestamp tường minh tại mức CQL |
-| **2** | `Statement.setQueryTimestamp(long)` | Java application/Driver statement | Ghi với timestamp cụ thể nhưng không thay CQL text |
-| **3** | `TimestampGenerator` | Java Driver cấu hình trong session/profile | Đường ghi thông thường khi không override |
-| **4 – fallback** | Coordinator/server-side timestamp | Node điều phối request phía Cassandra | Driver không gửi timestamp |
+| **1 – highest** | CQL `USING TIMESTAMP` | CQL query constructed by application | Writes needing explicit CQL-level timestamps |
+| **2** | `Statement.setQueryTimestamp(long)` | Java application / Driver statement | Writes with a specific timestamp without altering CQL text |
+| **3** | `TimestampGenerator` | Java Driver configured on session/profile | Normal write path when not overridden |
+| **4 – fallback** | Coordinator / server-side timestamp | Cassandra node coordinating the request | Driver sends no timestamp |
 
-**Điểm dễ nhầm:** coordinator **không mặc nhiên** tạo timestamp cho mọi mutation. Khi client đã cung cấp timestamp hợp lệ, server dùng timestamp đó theo các quy tắc của statement/operation.
+**Common misconception:** the coordinator **does not automatically** generate timestamps for every mutation. When the client supplies a valid timestamp, the server uses it according to the statement/operation rules.
 
-Quy tắc này áp dụng cho những mutation thông thường có cho phép timestamp client; **conditional write/LWT là ngoại lệ quan trọng**, sẽ xét ở phần 11.
+This rule applies to regular mutations that permit client timestamps; **conditional writes/LWT are an important exception**, covered in Section 11.
 
-### 4.1. Vì sao cần biết chính xác nguồn?
+### 4.1. Why Know the Exact Source?
 
-Khi có hai instance Spring Boot ghi cùng khóa, vấn đề có thể đến từ:
+When two Spring Boot instances write to the same key, issues can arise because:
 
-- instance A sử dụng driver timestamp từ đồng hồ chạy nhanh hơn;
-- instance B sử dụng coordinator timestamp với clock khác;
-- một câu `@Query` có `USING TIMESTAMP` do code đặt cố định;
-- một service tự `setQueryTimestamp` theo event time, service khác để driver tự sinh;
-- một luồng backfill ghi timestamp lịch sử, bị mutation mới có timestamp cao hơn che mất.
+- instance A uses a driver timestamp from a faster-running clock;
+- instance B uses a coordinator timestamp with a different clock;
+- a `@Query` statement hardcodes `USING TIMESTAMP` in code;
+- one service calls `setQueryTimestamp` from event time while another lets the driver generate it;
+- a backfill stream writes historical timestamps, which get shadowed by newer mutations with higher timestamps.
 
-Điều tra mà không kiểm tra nguồn timestamp sẽ dẫn tới kết luận sai rằng Cassandra “ghi không đúng thứ tự”.
+Investigating without checking the timestamp source leads to the false conclusion that Cassandra "writes out of order."
 
-## 5. Khi Driver tạo timestamp phía client
+## 5. When the Driver Generates Timestamps Client-Side
 
-Trong Apache Cassandra Java Driver 4.x, **`AtomicTimestampGenerator`** là lựa chọn mặc định theo tài liệu driver. Nó tạo timestamp phía client và bảo đảm **tăng đơn điệu trong một instance generator được chia sẻ**, bao gồm nhiều application threads.
+In Apache Cassandra Java Driver 4.x, **`AtomicTimestampGenerator`** is the default according to driver documentation. It generates client-side timestamps and guarantees **monotonicity within a shared generator instance**, across multiple application threads.
 
-Ví dụ HOCON tương ứng của Java Driver:
+Corresponding Java Driver HOCON example:
 
 ```hocon
 datastax-java-driver {
@@ -206,46 +206,46 @@ datastax-java-driver {
 }
 ```
 
-Đây là cấu hình **Java Driver**, không phải property có tên y hệt trong `application.yml` của Spring Boot. File và cách tải cấu hình driver phụ thuộc Boot/application wiring, profile và cách `CqlSession` được tạo. Hãy xác minh cấu hình thực sự được session sử dụng.
+This is a **Java Driver** configuration, not an identically named property in Spring Boot's `application.yml`. How driver configuration is loaded depends on Boot/application wiring, profiles, and how `CqlSession` is constructed. Always verify the effective configuration used by the session.
 
-### 5.1. AtomicTimestampGenerator hoạt động ra sao?
+### 5.1. How Does `AtomicTimestampGenerator` Work?
 
-Ý tưởng:
+Idea:
 
-1. Đọc thời gian từ clock hệ điều hành hoặc nguồn thời gian được driver sử dụng.
-2. Chuyển về đơn vị **microsecond**.
-3. Nếu thời gian mới chưa lớn hơn lần phát gần nhất, tăng giá trị để giữ tính đơn điệu.
-4. Trả timestamp cho request mới.
+1. Read time from the OS clock or the time source used by the driver.
+2. Convert to **microseconds**.
+3. If the new time is not greater than the last emitted value, increment the value to preserve monotonicity.
+4. Return the timestamp for the new request.
 
 ```text
-Ứng dụng A, một CqlSession/AtomicTimestampGenerator:
+Application A, one CqlSession/AtomicTimestampGenerator:
 
 Request 1  ->  1_800_000_000_000_000
 Request 2  ->  1_800_000_000_000_001
 Request 3  ->  1_800_000_000_000_002
 
-Những giá trị trên minh họa trình tự tăng,
-không phải dữ liệu từ đồng hồ thật.
+These values illustrate an increasing sequence,
+not data from a real clock.
 ```
 
-**Giới hạn:** tăng đơn điệu trong generator không đồng nghĩa với thứ tự nghiệp vụ toàn cục. Một instance ứng dụng khác có generator riêng và clock riêng; nó có thể phát timestamp thấp hoặc cao hơn không theo thứ tự business event.
+**Limitation:** monotonicity within a generator does not mean global business ordering. Another application instance has its own generator and its own clock; it can emit lower or higher timestamps out of business event order.
 
-### 5.2. Monotonicity có thể làm timestamp trôi vào tương lai
+### 5.2. Monotonicity Can Cause Timestamps to Drift into the Future
 
-Nếu ứng dụng phát nhiều mutation hơn số microsecond mà clock có thể phân biệt, hoặc **đồng hồ hệ điều hành bị lùi**, generator có thể tăng timestamp nhân tạo để giữ tính đơn điệu.
+If an application emits more mutations than the number of microseconds the clock can distinguish, or if the **OS clock steps backward**, the generator may artificially increment timestamps to preserve monotonicity.
 
-Hệ quả:
+Consequences:
 
-- Timestamp được tạo có thể **đi trước wall clock** một khoảng.
-- Driver có cảnh báo **clock skew/drift** khi vượt ngưỡng cấu hình.
-- Một writer khác với clock bình thường có thể ghi các mutation mang timestamp thấp hơn và thua xung đột trên cùng cột.
-- Việc tăng đơn điệu không sửa clock skew giữa **hai host**.
+- Generated timestamps can **run ahead of wall clock** by some margin.
+- The driver logs **clock skew/drift** warnings when crossing a configured threshold.
+- Another writer with a normal clock can write mutations with lower timestamps and lose conflicts on the same column.
+- Monotonic incrementing does not fix clock skew between **two hosts**.
 
-Đừng xử lý cảnh báo bằng cách chỉ tắt log. Kiểm tra đồng bộ thời gian bằng NTP/chrony, trạng thái host/VM, tốc độ phát request và cấu hình generator trước.
+Do not silence the problem merely by suppressing warnings. Check NTP/chrony time sync, host/VM state, request rate, and generator settings first.
 
-### 5.3. ThreadLocalTimestampGenerator
+### 5.3. `ThreadLocalTimestampGenerator`
 
-Java Driver cũng cung cấp `ThreadLocalTimestampGenerator`, bảo đảm timestamp tăng theo **từng thread**, nhưng không bảo đảm tăng/không trùng giữa mọi thread như generator atomic dùng chung.
+The Java Driver also offers `ThreadLocalTimestampGenerator`, which guarantees increasing timestamps **per thread**, rather than across all threads like the shared atomic generator.
 
 ```hocon
 datastax-java-driver {
@@ -255,15 +255,15 @@ datastax-java-driver {
 }
 ```
 
-Nó có thể giảm contention trong một số workload, nhưng **không nên đổi chỉ vì muốn tối ưu sớm** khi nhiều thread cùng sửa một cell hoặc khi application cần thứ tự ghi dễ dự đoán hơn trong cùng process.
+It can reduce contention in some workloads, but **do not switch just for premature optimization** when multiple threads modify the same cell or when the application needs more predictable write ordering within the same process.
 
-Cả hai kiểu generator đều **không tạo global consensus clock** giữa các application instances, các JVM hay nhiều datacenter.
+Neither generator creates a **global consensus clock** across application instances, JVMs, or multiple datacenters.
 
-## 6. Khi coordinator tạo timestamp phía server
+## 6. When the Coordinator Generates Timestamps Server-Side
 
-Khi **không có timestamp phía client**, coordinator của Cassandra dùng clock của node để tạo timestamp cho mutation mà nó điều phối.
+When **no client timestamp is present**, the Cassandra coordinator uses the node's clock to generate a timestamp for the mutation it coordinates.
 
-Trong Java Driver 4.x, có thể yêu cầu cơ chế này bằng:
+In Java Driver 4.x, you can request this behavior with:
 
 ```hocon
 datastax-java-driver {
@@ -273,86 +273,86 @@ datastax-java-driver {
 }
 ```
 
-`ServerSideTimestampGenerator` **không phát timestamp client**, để Cassandra gán giá trị server-side. Một cách nhìn tương đương: Driver quyết định **không cung cấp** timestamp mặc định, và coordinator quyết định timestamp thực tế.
+`ServerSideTimestampGenerator` **emits no client timestamp**, leaving Cassandra to assign the value server-side. Equivalently: the Driver chooses **not to supply** a default timestamp, and the coordinator determines the actual timestamp.
 
-### 6.1. Lợi ích và giới hạn
+### 6.1. Benefits and Limitations
 
-Ưu điểm trong một số môi trường:
+Advantages in some environments:
 
-- Tránh phụ thuộc vào độ lệch clock giữa nhiều host chạy client ứng dụng.
-- Phù hợp khi khó kiểm soát clock của các client hoặc muốn tập trung việc phát timestamp ở Cassandra.
-- Không cần tự viết logic tạo timestamp ở service.
+- Avoids depending on clock skew across many application client hosts.
+- Useful when client clocks are hard to control or when centralizing timestamp assignment in Cassandra.
+- No custom timestamp-generation logic needed in services.
 
-Giới hạn:
+Limitations:
 
-- **Các request có thể đi qua các coordinator khác nhau.** Clock giữa coordinator nodes cũng có thể lệch.
-- Network delay và thứ tự xử lý request có thể khiến hai lần gọi liên tiếp nhận timestamp không theo thứ tự client mong đợi.
-- Không có bảo đảm timestamp toàn cục tăng theo business event giữa mọi coordinator.
-- Cluster vẫn cần đồng bộ thời gian; server-side không miễn trừ yêu cầu NTP/chrony.
+- **Requests can go through different coordinators.** Clocks across coordinator nodes can also drift.
+- Network delay and request scheduling can cause two consecutive calls to receive timestamps out of the client's expected order.
+- There is no global guarantee that timestamps increase with business events across all coordinators.
+- The cluster still requires time synchronization; server-side does not waive the need for NTP/chrony.
 
-**Server-side generation không phải một giải pháp “strong consistency” cho thứ tự sự kiện.** Nó chỉ đổi nơi tạo timestamp, không thay đổi thuật toán LWW và không bổ sung transaction.
+**Server-side generation is not a "strong consistency" solution for event ordering.** It only moves where the timestamp is created; it does not change LWW or add transactions.
 
-### 6.2. Cùng JVM gửi hai write liên tiếp chưa đủ đảm bảo thứ tự
+### 6.2. Sending Two Sequential Writes from the Same JVM Still Does Not Guarantee Order
 
-Giả sử:
+Suppose:
 
 ```text
 Client:
-    write 1 -> coordinator A, trạng thái PENDING
-    write 2 -> coordinator B, trạng thái PAID
+    write 1 -> coordinator A, status PENDING
+    write 2 -> coordinator B, status PAID
 
-Nếu clock(B) chậm hơn clock(A):
-    write 2 có thể nhận timestamp thấp hơn write 1.
+If clock(B) lags behind clock(A):
+    write 2 can receive a lower timestamp than write 1.
 
-Kết quả:
-    PENDING có thể vẫn là version thắng theo LWW,
-    dù ứng dụng đã gửi PAID sau.
+Result:
+    PENDING can still remain the LWW winner,
+    even though the application sent PAID afterward.
 ```
 
-Đó là một tình huống minh họa rủi ro, không phải khẳng định mọi cluster sẽ gặp lỗi. Cơ chế monotonic phía client có thể giảm vấn đề này cho request phát từ **cùng generator**, nhưng không loại bỏ cạnh tranh giữa các instance.
+This illustrates the risk, not a claim that every cluster will fail. Client-side monotonicity can reduce this for requests issued from the **same generator**, though it does not eliminate contention across instances.
 
-## 7. So sánh hai nguồn timestamp
+## 7. Comparing the Two Timestamp Sources
 
-| Tiêu chí | Driver/client-side | Coordinator/server-side |
+| Criterion | Driver / client-side | Coordinator / server-side |
 | --- | --- | --- |
-| Clock được dùng | Client host/nguồn thời gian driver | Clock của coordinator node |
-| Lựa chọn Java Driver 4.x | `AtomicTimestampGenerator` mặc định | `ServerSideTimestampGenerator` |
-| Thứ tự trong cùng generator | Atomic bảo đảm đơn điệu trong instance | Không có generator client để bảo đảm |
-| Thứ tự giữa nhiều client | **Không bảo đảm** | **Không bảo đảm** |
-| Ảnh hưởng clock skew client | Có | Ít trực tiếp hơn |
-| Ảnh hưởng clock skew coordinator | Có thể ảnh hưởng các cơ chế khác; TS đã do client đặt | Có, trực tiếp tới timestamp gán |
-| Ghi conditional/LWT | Timestamp client không dùng như ghi thường | Server quản lý theo quy tắc LWT |
-| Phù hợp | Ứng dụng kiểm soát clock và muốn monotonic per-session | Môi trường client clocks khó đồng bộ |
-| Rủi ro cần theo dõi | Client drift vào tương lai, nhiều JVM | Nhiều coordinator clocks, request reorder |
+| Clock used | Client host / driver time source | Coordinator node's clock |
+| Java Driver 4.x option | `AtomicTimestampGenerator` (default) | `ServerSideTimestampGenerator` |
+| Order within same generator | Atomic guarantees monotonicity within the instance | No client generator to guarantee it |
+| Order across multiple clients | **Not guaranteed** | **Not guaranteed** |
+| Impact of client clock skew | Yes | Less direct |
+| Impact of coordinator clock skew | May affect other mechanisms; TS already set by client | Yes, directly affects assigned timestamp |
+| Conditional writes / LWT | Client timestamp not used like regular writes | Server manages per LWT rules |
+| Best suited for | Apps with controlled clocks wanting per-session monotonicity | Environments where client clocks are hard to synchronize |
+| Risks to monitor | Client drifting into the future, multiple JVMs | Multiple coordinator clocks, request reordering |
 
-### 7.1. Cần thống nhất policy giữa các writer
+### 7.1. Policies Must Be Aligned Across Writers
 
-Trong một nền tảng có nhiều service, có thể có:
+In a platform with multiple services, you may have:
 
-- API Spring Boot dùng `AtomicTimestampGenerator` mặc định.
-- Batch ETL dùng `USING TIMESTAMP` từ file lịch sử.
-- Công cụ admin dùng `ServerSideTimestampGenerator`.
-- Một service cũ dùng driver/phiên bản khác.
+- a Spring Boot API using the default `AtomicTimestampGenerator`;
+- a batch ETL using `USING TIMESTAMP` from historical files;
+- an admin tool using `ServerSideTimestampGenerator`;
+- a legacy service using a different driver or version.
 
-Nếu tất cả ghi **cùng primary key và cột**, chúng đang cạnh tranh bằng timestamp theo các nguồn khác nhau. Do đó cần **tài liệu hóa policy timestamp theo nguồn ghi và loại dữ liệu**, không chỉ chọn một config rồi mặc định hệ thống đã nhất quán.
+If all write to **the same primary key and column**, they compete using timestamps from different sources. Therefore, **document the timestamp policy by write path and data type**, rather than picking one config and assuming system-wide consistency.
 
-Một lựa chọn có chủ đích có thể là:
+An intentional policy might be:
 
-- Các mutation thông thường dùng client generator mặc định, với NTP và giám sát clock drift.
-- ETL/backfill dùng timestamp tường minh khi thật sự muốn bảo tồn version lịch sử, sau khi xác minh semantics.
-- Conditional writes dùng LWT và để server điều phối timestamp.
-- Các writer có quyền ghi dữ liệu production phải tuân theo cùng hợp đồng thời gian, version và retry.
+- Regular mutations use the default client generator, with NTP and clock-drift monitoring.
+- ETL/backfills use explicit timestamps only when genuinely preserving historical versions after verifying semantics.
+- Conditional writes use LWT and let the server coordinate timestamps.
+- Every writer authorized to mutate production data must follow the same contract for time, versioning, and retries.
 
-Không có một policy duy nhất luôn đúng. Điều quan trọng là **nhất quán và kiểm chứng các đường ghi thực tế**.
+There is no single universally right policy. What matters is **consistency and verification of actual write paths**.
 
-## 8. CQL USING TIMESTAMP: override cao nhất
+## 8. CQL `USING TIMESTAMP`: Highest Override
 
-Cassandra hỗ trợ chỉ định timestamp khi thực hiện những mutation phù hợp.
+Cassandra supports specifying a timestamp on eligible mutations.
 
-Ví dụ:
+Examples:
 
 ```sql
--- INSERT với timestamp microsecond tường minh.
+-- INSERT with an explicit microsecond timestamp.
 INSERT INTO learning.enrollments_by_student (
     tenant_id, student_id, enrolled_at, enrollment_id,
     course_id, enrollment_status
@@ -361,7 +361,7 @@ USING TIMESTAMP ?;
 ```
 
 ```sql
--- UPDATE với timestamp do ứng dụng chọn.
+-- UPDATE with an application-chosen timestamp.
 UPDATE learning.enrollments_by_student
 USING TIMESTAMP ?
 SET enrollment_status = ?
@@ -372,7 +372,7 @@ WHERE tenant_id = ?
 ```
 
 ```sql
--- DELETE dùng timestamp tường minh.
+-- DELETE using an explicit timestamp.
 DELETE FROM learning.enrollments_by_student
 USING TIMESTAMP ?
 WHERE tenant_id = ?
@@ -381,13 +381,13 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-**Lưu ý cú pháp:** `USING TIMESTAMP` nằm ở vị trí do CQL quy định cho từng loại statement. Query với `IF`/LWT có giới hạn khác; không copy `USING TIMESTAMP` sang conditional update.
+**Syntax note:** `USING TIMESTAMP` sits in the position specified by CQL for each statement type. Queries with `IF`/LWT have different restrictions; do not copy `USING TIMESTAMP` onto conditional updates.
 
-### 8.1. Có thể bind giá trị timestamp không?
+### 8.1. Can the Timestamp Value Be Bound?
 
-Có thể dùng bind variable `?` cho timestamp trong những statement CQL hỗ trợ, thay vì nối trực tiếp một giá trị từ request.
+You can use a `?` bind variable for the timestamp in supported CQL statements, instead of interpolating a raw value from a request.
 
-Ví dụ khi dùng Java Driver:
+Example with Java Driver:
 
 ```java
 import java.time.Instant;
@@ -424,26 +424,26 @@ public void updateWithExplicitTimestamp(
 }
 ```
 
-Đây là đoạn phương thức trong class DAO/service; phải có kết nối Cassandra được cấu hình riêng và authorization của người dùng/tenant ở tầng phù hợp.
+This is a method snippet inside a DAO/service class; it assumes a separately configured Cassandra connection and user/tenant authorization at the appropriate layer.
 
-**Không nhận `timestampMicros` tùy ý từ HTTP client** để cho phép người dùng đặt timestamp rất xa tương lai. Một giá trị quá cao có thể áp đảo các cập nhật hợp lệ tiếp theo trên cùng cột, gây lỗi dữ liệu kéo dài.
+**Never accept arbitrary `timestampMicros` from an HTTP client** allowing callers to set timestamps far in the future. An excessively high value can override subsequent legitimate updates on the same column, causing prolonged data issues.
 
-### 8.2. Khi nào nên dùng USING TIMESTAMP?
+### 8.2. When Should You Use `USING TIMESTAMP`?
 
-Tình huống có thể hợp lý:
+Reasonable scenarios:
 
-- Migrate/backfill dữ liệu mà policy yêu cầu bảo toàn thời điểm/version mutation.
-- Ghi lại sự kiện ở một thứ tự đã được xác nhận bởi một nguồn có thẩm quyền.
-- Test LWW và tie-breaking trên môi trường cô lập.
-- Xây một workflow cần điều khiển timestamp ghi mà các tầng abstract không cung cấp trực tiếp.
+- Data migrations/backfills whose policy requires preserving mutation time/version.
+- Replaying events in an order confirmed by an authoritative source.
+- Testing LWW and tie-breaking in an isolated environment.
+- Building a workflow requiring explicit write timestamp control not exposed directly by higher-level abstractions.
 
-Không nên dùng khi chỉ muốn “đảm bảo ghi mới thắng” bằng cách cộng một số rất lớn vào đồng hồ. Timestamp tương lai có thể khiến những cập nhật sau mất tác dụng cho đến khi clock bắt kịp hoặc dữ liệu được sửa có kiểm soát.
+Do not use it merely to "make sure new writes win" by adding a huge offset to the clock. Future timestamps can render subsequent updates ineffective until the clock catches up or the data is repaired in a controlled way.
 
-## 9. Statement.setQueryTimestamp(...) trong Java Driver 4.x
+## 9. `Statement.setQueryTimestamp(...)` in Java Driver 4.x
 
-Java Driver 4.x cho phép đặt timestamp ngay trên `Statement` mà không phải chèn `USING TIMESTAMP` vào CQL string.
+Java Driver 4.x lets you set the timestamp directly on a `Statement` without embedding `USING TIMESTAMP` into the CQL string.
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.Instant;
@@ -481,17 +481,17 @@ public void updateWithStatementTimestamp(
 }
 ```
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `setQueryTimestamp` nhận **microsecond Unix epoch**.
-- Với statement có giá trị này, driver **không cần gọi generator để quyết định timestamp hiệu lực** cho mutation thông thường.
-- Nếu chính câu CQL cũng có `USING TIMESTAMP`, **CQL override** theo thứ tự ưu tiên.
-- Trong driver 4.x, statement có API **immutable-style**; lời gọi setter trả một statement mới hoặc thay thế dạng phù hợp API, nên phải giữ giá trị trả về.
-- Không nhầm timestamp statement với TTL, page size, consistency level hay thời gian của clustering key.
+- `setQueryTimestamp` takes **microseconds since Unix epoch**.
+- For a statement with this value set, the driver **does not need to invoke the generator to determine the effective timestamp** for regular mutations.
+- If the CQL itself also contains `USING TIMESTAMP`, **CQL overrides** per precedence rules.
+- In driver 4.x, statements follow an **immutable-style** API; setter calls return a new statement (or updated copy per the API), so you must retain the returned value.
+- Do not confuse statement timestamps with TTL, page size, consistency level, or clustering key times.
 
-### 9.1. PreparedStatement và BoundStatement
+### 9.1. `PreparedStatement` and `BoundStatement`
 
-Với câu CQL lặp lại nhiều lần, dùng `PreparedStatement` giúp tránh prepare lặp:
+For frequently executed CQL, `PreparedStatement` avoids repeated preparation:
 
 ```java
 import java.time.Instant;
@@ -516,13 +516,13 @@ BoundStatement bound = prepared.bind(
 session.execute(bound);
 ```
 
-Đây là **trích đoạn trong class đã có session và các biến đầu vào**. Prepared statement chỉ mô tả query template; mỗi lần bind có thể nhận timestamp riêng. Không chia sẻ một mutable builder giữa nhiều thread nếu đang tự tùy biến statement.
+This is an **excerpt inside a class that already holds `session` and the input variables**. A prepared statement only defines the query template; each bound execution can receive its own timestamp. Do not share a mutable builder across multiple threads when customizing statements.
 
-**Lợi ích của `setQueryTimestamp`:** không cần thay CQL text theo từng timestamp, phù hợp reuse prepared statement. Nhưng ứng dụng vẫn phải chịu trách nhiệm lựa chọn timestamp đúng policy.
+**Benefit of `setQueryTimestamp`:** no need to vary CQL text per timestamp, making prepared statement reuse easy. The application remains responsible for choosing timestamps according to policy.
 
-## 10. Spring Data Cassandra: timestamp đến từ đâu?
+## 10. Spring Data Cassandra: Where Do Timestamps Come From?
 
-Một ứng dụng Spring Boot có thể sử dụng:
+A Spring Boot application may use:
 
 ```java
 public interface EnrollmentRepository
@@ -530,26 +530,26 @@ public interface EnrollmentRepository
 }
 ```
 
-hoặc:
+or:
 
 ```java
 EnrollmentByStudent saved = repository.save(enrollment);
 ```
 
-`repository.save(...)` làm việc với entity mapping của Spring Data. Nhưng mutation cuối cùng vẫn được gửi qua Java Driver/Cassandra. Khi không có timestamp tường minh ở tầng Spring Data/CQL/statement, **timestamp được quyết định theo configuration của driver hoặc coordinator**.
+`repository.save(...)` works with Spring Data entity mapping, yet the final mutation is still sent via Java Driver/Cassandra. When no explicit timestamp is set at the Spring Data/CQL/statement layer, **the timestamp is determined by driver or coordinator configuration**.
 
-Điều này đúng về mặt cơ chế cả khi gọi từ:
+Mechanically, this holds whether invoked through:
 
 - `CassandraRepository`.
 - `CassandraTemplate`/`CassandraOperations`.
 - `CqlTemplate`/`CqlOperations`.
-- `CqlSession` trực tiếp.
+- `CqlSession` directly.
 
-Khác biệt là **mỗi tầng cung cấp những cách khác nhau để xây statement và override timestamp**.
+The difference is that **each layer exposes different ways to build statements and override timestamps**.
 
-### 10.1. Đừng giả định @Table hoặc @PrimaryKey tự đặt write timestamp
+### 10.1. Do Not Assume `@Table` or `@PrimaryKey` Sets the Write Timestamp
 
-Ví dụ entity có:
+Suppose an entity has:
 
 ```java
 @Table("enrollments_by_student")
@@ -561,35 +561,35 @@ public class EnrollmentByStudent {
     @Column("enrollment_status")
     private String enrollmentStatus;
 
-    // Constructor và accessor.
+    // Constructor and accessors.
 }
 ```
 
-Các annotation mapping mô tả **bảng, khóa và cột**, không tự định nghĩa một timestamp LWW theo event time. Nếu developer thêm field `updatedAt` có kiểu `Instant`, field đó cũng chỉ là **một giá trị dữ liệu**, không tự trở thành mutation timestamp.
+Mapping annotations describe **tables, keys, and columns**, and do not define an LWW timestamp from event time. Adding an `Instant updatedAt` field only creates **a data value**, not an automatic mutation timestamp.
 
-Nếu ứng dụng cần set timestamp cụ thể, phải dùng một API write options/statement phù hợp với **phiên bản Spring Data Cassandra** hoặc dùng CQL/Java Driver trực tiếp ở nơi cần kiểm soát.
+If the application needs to set a specific timestamp, use a write options/statement API supported by your **Spring Data Cassandra version**, or use CQL/Java Driver directly where tight control is needed.
 
-### 10.2. Thận trọng với @Query và write timestamp
+### 10.2. Be Careful with `@Query` and Write Timestamps
 
-`@Query` có thể khai báo CQL tường minh cho repository. Nếu sử dụng CQL `USING TIMESTAMP` trong method ghi, phải xác minh:
+`@Query` can declare explicit CQL on a repository method. If using CQL `USING TIMESTAMP` in a write method, verify:
 
-1. Cú pháp CQL của thao tác đó hỗ trợ timestamp.
-2. Method được khai báo/đánh dấu phù hợp cho write query trong phiên bản Spring Data đang dùng.
-3. Tham số timestamp là **long microsecond**, không phải `Instant`/millisecond đưa vào mà chưa chuyển.
-4. Method được gọi qua Spring Data repository proxy thật sự chạy CQL dự kiến.
-5. Không dùng `USING TIMESTAMP` với LWT/conditional update.
+1. The operation's CQL syntax supports timestamps.
+2. The method is declared/annotated appropriately for write queries in your Spring Data version.
+3. The timestamp parameter is a **microsecond `long`**, not an unconverted `Instant`/millisecond value.
+4. Calling the method through the Spring Data repository proxy actually executes the intended CQL.
+5. Do not combine `USING TIMESTAMP` with LWT/conditional updates.
 
-Đừng giả định Spring Data tự phát timestamp dựa vào một annotation `@UpdatedDate` hoặc cơ chế auditing: **auditing field khác write timestamp nội bộ của Cassandra**.
+Do not assume Spring Data emits write timestamps from an `@UpdatedDate` annotation or auditing callbacks: **auditing fields are separate from Cassandra's internal write timestamps**.
 
-### 10.3. Một bean CqlSession dùng nhiều đường ghi
+### 10.3. One `CqlSession` Bean Shared Across Write Paths
 
-Nếu `CassandraRepository` và một custom DAO đều dùng **cùng `CqlSession`/driver profile**, chúng thường chia sẻ cấu hình timestamp generator tương ứng. Nhưng trong ứng dụng có nhiều session, cluster hoặc execution profiles, **cấu hình có thể khác nhau**.
+If `CassandraRepository` and a custom DAO use **the same `CqlSession`/driver profile**, they usually share the same timestamp generator configuration. However, in applications with multiple sessions, clusters, or execution profiles, **configurations can differ**.
 
-Ví dụ một DAO chỉ định execution profile `server-side` còn repository dùng default profile `atomic`. Khi hai bên ghi cùng cell, chính sách timestamp khác nhau sẽ có tác động. Cần kiểm tra bean graph, profile và driver configuration thực tế; không kết luận chỉ dựa trên `application.yml`.
+For instance, a DAO might specify a `server-side` execution profile while the repository uses the default `atomic` profile. When both write to the same cell, differing timestamp policies interact. Inspect the actual bean graph, profiles, and driver configuration rather than judging solely from `application.yml`.
 
-## 11. LWT: conditional update là ngoại lệ quan trọng
+## 11. LWT: Conditional Updates Are an Important Exception
 
-**Lightweight transactions (LWT)** dùng conditional statements như:
+**Lightweight transactions (LWT)** use conditional statements such as:
 
 ```sql
 UPDATE learning.enrollments_by_student
@@ -601,125 +601,125 @@ WHERE tenant_id = ?
 IF enrollment_status = 'ACTIVE';
 ```
 
-Với conditional writes, Cassandra sử dụng cơ chế phối hợp để xác định điều kiện được áp dụng hay không. Tài liệu Java Driver nêu rõ:
+For conditional writes, Cassandra uses a coordination protocol to determine whether the condition applies. The Java Driver documentation explicitly notes:
 
-- **Không được dùng CQL `USING TIMESTAMP` tường minh cho LWT**; server sẽ từ chối câu CQL.
-- Nếu client driver có generator phát timestamp cho request LWT, **timestamp client được bỏ qua và server quyết định timestamp** theo cơ chế conditional statement.
+- **Explicit CQL `USING TIMESTAMP` is not allowed on LWT**; the server rejects the query.
+- Even if the client driver has a generator producing timestamps for an LWT request, **the client timestamp is ignored and the server assigns the timestamp** under the conditional statement protocol.
 
-Điều này có nghĩa một hệ thống dùng `AtomicTimestampGenerator` mặc định **không tự áp dụng thứ tự client timestamp cho LWT như với UPDATE thường**.
+This means a system using the default `AtomicTimestampGenerator` **does not apply client-timestamp ordering to LWT the same way it does to regular UPDATEs**.
 
-### 11.1. Không dùng LWT chỉ để “timestamp tăng đúng”
+### 11.1. Do Not Use LWT Just to "Keep Timestamps Increasing Properly"
 
-LWT thích hợp khi nghiệp vụ cần điều kiện đồng thời, ví dụ chuyển ACTIVE → COMPLETED chỉ khi hiện tại là ACTIVE. Nó có chi phí và semantics khác ghi thường.
+LWT is appropriate when business logic requires conditional concurrency, such as transitioning ACTIVE -> COMPLETED only if the current value is ACTIVE. It has different costs and semantics from regular writes.
 
-Đừng bật LWT cho mọi thao tác chỉ vì muốn tránh suy nghĩ về đồng hồ. Hãy xác định rõ yêu cầu:
+Do not enable LWT for every operation just to avoid thinking about clocks. Define your requirements clearly:
 
-- Có cần compare-and-set/không ghi đè trạng thái ngoài ý muốn không?
-- Có giá trị version nghiệp vụ để so sánh không?
-- Có thể chấp nhận chi phí latency/throughput của LWT không?
-- Điều kiện đã được giới hạn bởi primary key và đường truy vấn hợp lệ chưa?
+- Do you need compare-and-set / preventing unintended state overwrites?
+- Is there a business version value to check?
+- Can you tolerate LWT's latency/throughput cost?
+- Is the condition scoped to a valid primary key and query path?
 
-Một LWT trên một bảng cũng **không tự tạo transaction ACID giữa hai bảng projection** mà hệ thống phi chuẩn hóa cần cập nhật.
+An LWT on one table also **does not create an ACID transaction across two denormalized projection tables** that the system updates.
 
-## 12. Clock skew: tình huống gây mất cập nhật tưởng như vô lý
+## 12. Clock Skew: Seemingly Illogical Lost Updates
 
-Clock skew là sự lệch nhau giữa đồng hồ các máy. Trong một hệ thống có nhiều application instances và coordinator nodes, lệch vài giây hoặc vài phút có thể ảnh hưởng trực tiếp đến LWW.
+Clock skew is divergence between machine clocks. In a system with multiple application instances and coordinator nodes, skew of even a few seconds or minutes directly impacts LWW.
 
-### 12.1. Một client chạy nhanh hơn 5 phút
+### 12.1. A Client Running 5 Minutes Fast
 
-Giả sử:
+Suppose:
 
 ```text
-App A (clock nhanh +5 phút):
-  Ghi status = ACTIVE
+App A (clock +5 minutes fast):
+  Writes status = ACTIVE
   ts = 1_800_000_300_000_000
 
-App B (clock gần đúng):
-  Sau đó ghi status = COMPLETED
+App B (accurate clock):
+  Later writes status = COMPLETED
   ts = 1_800_000_000_500_000
 
 Cassandra:
-  ACTIVE có ts lớn hơn, nên thắng.
+  ACTIVE has the larger ts, so it wins.
 ```
 
-Dù người dùng thấy B đã cập nhật thành công, đọc lại có thể vẫn là ACTIVE. **Write acknowledgement không có nghĩa giá trị vừa ghi là winner khi có mutation timestamp lớn hơn đang tồn tại**.
+Even if the user sees B's update succeed, subsequent reads may still show ACTIVE. **A write acknowledgment does not mean the just-written value is the winner when a higher mutation timestamp already exists.**
 
-Đổi consistency từ `LOCAL_ONE` sang `LOCAL_QUORUM` có thể ảnh hưởng số replica tham gia và khả năng quan sát dữ liệu, nhưng **không đảo ngược quy tắc timestamp thắng**.
+Switching consistency from `LOCAL_ONE` to `LOCAL_QUORUM` affects replica participation and visibility, but **does not reverse the winning-timestamp rule**.
 
-### 12.2. Đồng hồ lùi trong khi AtomicTimestampGenerator đang chạy
+### 12.2. Clock Stepping Backward While `AtomicTimestampGenerator` Runs
 
-Khi đồng hồ host lùi, generator có thể tiếp tục phát giá trị tăng từ timestamp cuối để bảo vệ monotonicity trong process. Nếu chênh lệch lớn, timestamp có thể **trôi về tương lai** so với clock mới; driver có thể log cảnh báo.
+When the host clock steps backward, the generator can continue emitting increasing values from the last timestamp to preserve in-process monotonicity. If the gap is large, timestamps can **drift into the future** relative to the new clock, and the driver may log warnings.
 
-Các việc vận hành:
+Operational actions:
 
-1. Cấu hình NTP/chrony và theo dõi đồng bộ thời gian cả client lẫn Cassandra nodes.
-2. Theo dõi clock skew/drift warnings từ driver.
-3. Kiểm tra virtual machine/container host clock và các sự kiện suspend/resume.
-4. Không reset/chuyển generator tùy tiện để “xóa cảnh báo” khi dữ liệu đã có timestamp tương lai.
-5. Kiểm tra các writer khác và việc sử dụng `USING TIMESTAMP` thủ công.
+1. Configure NTP/chrony and monitor time sync on both client hosts and Cassandra nodes.
+2. Monitor clock skew/drift warnings from the driver.
+3. Inspect VM/container host clocks and suspend/resume events.
+4. Do not arbitrarily reset or swap generators just to "clear warnings" when data already has future timestamps.
+5. Check other writers and any manual `USING TIMESTAMP` usage.
 
-### 12.3. Không phải mọi thứ tự sự kiện đều là thứ tự thời gian vật lý
+### 12.3. Not Every Event Order Is Physical Wall-Clock Order
 
-Hai service có thể xử lý event out-of-order:
+Two services can process events out of order:
 
 ```text
-Event #20: status = COMPLETED, xử lý trước.
-Event #19: status = ACTIVE, xử lý trễ.
+Event #20: status = COMPLETED, processed first.
+Event #19: status = ACTIVE, processed late.
 
-Nếu cả hai dùng "bây giờ" ở mỗi service để tạo timestamp:
-  event #19 được xử lý sau có thể có ts lớn hơn event #20.
+If both use "now" on each service as the timestamp:
+  event #19 processed later can get a larger ts than event #20.
 ```
 
-Đó là lỗi **thứ tự nghiệp vụ**, không chỉ clock skew. Dùng client hay server timestamp tự động không giải quyết được. Cần version/sequence theo aggregate, xử lý event có thứ tự hoặc conditional update phù hợp nếu trạng thái phải đi theo một state machine.
+That is a **business ordering bug**, not merely clock skew. Neither automatic client timestamps nor server timestamps solve it. You need per-aggregate versions/sequences, ordered event processing, or conditional updates if state must follow a state machine.
 
-## 13. TTL, NULL và tombstone liên quan thế nào?
+## 13. How Do TTL, NULL, and Tombstones Relate?
 
-Timestamp của mutation không chỉ ảnh hưởng hai live values, mà còn liên quan xóa dữ liệu và hòa giải giữa các replica.
+Mutation timestamps affect not only two live values, but also deletions and replica reconciliation.
 
-### 13.1. DELETE và tombstone
+### 13.1. `DELETE` and Tombstones
 
-Cassandra ghi **tombstone** cho deletion để replica có thể biết dữ liệu cũ đã bị xóa. Một tombstone có timestamp cao hơn một live value có thể che giá trị cũ đó khi đọc.
+Cassandra writes a **tombstone** for deletions so replicas know old data was deleted. A tombstone with a higher timestamp than a live value shadows that older value on reads.
 
-Ví dụ:
+Example:
 
 ```text
 T1: status = ACTIVE, write ts=100.
 T2: DELETE status, write ts=200.
-T3: Một request lỗi thời ghi status = ACTIVE, write ts=150.
+T3: A stale request writes status = ACTIVE, write ts=150.
 
-Khi hòa giải:
-  Tombstone ts=200 thắng live value ts=150.
-  Cột vẫn được xem là đã xóa.
+During reconciliation:
+  Tombstone ts=200 beats live value ts=150.
+  The column remains deleted.
 ```
 
-Điều này giải thích vì sao một lần ghi “thành công” chưa chắc làm cột xuất hiện trở lại nếu có tombstone mới hơn.
+This explains why a "successful" write may fail to make a column reappear if a newer tombstone exists.
 
-**Không dùng timestamp cố định quá thấp để “khôi phục” dữ liệu** nếu tombstone có timestamp cao hơn. Cần xử lý theo cơ chế migration hoặc quy tắc nghiệp vụ đúng.
+**Do not use an overly low fixed timestamp to "restore" data** when a higher-timestamp tombstone exists. Handle recovery via proper migrations or business rules.
 
-### 13.2. Ghi NULL có thể là xóa
+### 13.2. Writing NULL Can Mean Deletion
 
-Trong Cassandra, `UPDATE table SET column = null ...` có ngữ nghĩa xóa regular column chứ không chỉ lưu một đối tượng Java null như database hỗ trợ null theo cách quan hệ.
+In Cassandra, `UPDATE table SET column = null ...` deletes a regular column rather than storing a relational-style null object.
 
-Nếu API PATCH không có field `status`, đừng tự map thành CQL NULL khi mục tiêu là giữ nguyên trạng thái. Cần phân biệt:
+If a PATCH API omits the `status` field, do not map it to CQL NULL when the goal is to keep the existing status. Distinguish clearly:
 
-| Ý nghĩa request | Mutation mong muốn |
+| Request meaning | Desired mutation |
 | --- | --- |
-| Không gửi field | Không sửa cột đó / dùng UNSET khi phù hợp |
-| Gửi status hợp lệ | Ghi giá trị với write timestamp có hiệu lực |
-| Gửi null để xóa (nếu được phép) | Mutation xóa/tombstone theo contract |
-| Muốn kiểm tra trạng thái trước khi ghi | Conditional statement/LWT hoặc quy tắc version |
+| Field omitted | Leave column untouched / use UNSET where appropriate |
+| Valid status provided | Write value with effective write timestamp |
+| Explicit null to clear (if permitted) | Deletion/tombstone mutation per contract |
+| Must check state before writing | Conditional statement/LWT or version check |
 
-Converter và repository mapping có thể làm mờ sự khác biệt giữa “chưa được gửi” và “được gửi null” nếu entity dựng một phần. Kiểm tra CQL thực tế trước khi dùng `save(...)` cho partial update.
+Converters and repository mapping can blur the distinction between "not sent" and "sent as null" on partially populated entities. Inspect the actual CQL before using `save(...)` for partial updates.
 
-### 13.3. TTL là vòng đời dữ liệu, không phải thứ tự nghiệp vụ
+### 13.3. TTL Is Data Lifecycle, Not Business Ordering
 
-TTL cho phép dữ liệu hết hạn và cuối cùng được xử lý như giá trị đã xóa. TTL/expiration chịu ảnh hưởng thời gian wall clock và logic của Cassandra; nó không tự giải quyết xung đột giữa hai mutation có timestamp khác nhau theo business event.
+TTL lets data expire and eventually be treated as deleted. TTL/expiration depends on wall-clock time and Cassandra's storage logic; it does not resolve conflicts between two mutations carrying business-event timestamps.
 
-Đừng dùng TTL như cách “chờ timestamp tương lai hết hiệu lực”. Một giá trị có timestamp sai cần được chẩn đoán và sửa theo chính sách dữ liệu rõ ràng, không chờ ngẫu nhiên.
+Do not use TTL as a way to "wait out a future timestamp." A record with an erroneous timestamp must be diagnosed and repaired under a clear data policy, rather than waiting passively.
 
-## 14. Kiểm chứng với WRITETIME(...) và CQL
+## 14. Verifying with `WRITETIME(...)` and CQL
 
-Cassandra cung cấp hàm `WRITETIME(column)` để đọc write timestamp của một cột phù hợp. Với bảng ví dụ:
+Cassandra provides `WRITETIME(column)` to inspect the write timestamp of an eligible column. Using the example table:
 
 ```sql
 SELECT enrollment_status,
@@ -731,21 +731,21 @@ WHERE tenant_id = ?
   AND enrollment_id = ?;
 ```
 
-`status_write_ts` là timestamp microsecond đang gắn với giá trị cột, **không phải** `enrolled_at` của sự kiện. Với một cột đã bị xóa/không còn giá trị sống, kết quả không nên được diễn giải như timestamp của tombstone bằng cách chỉ nhìn vào giá trị `WRITETIME`; có thể cần công cụ phân tích chuyên biệt tùy mục tiêu điều tra.
+`status_write_ts` is the microsecond timestamp currently attached to the column value, **not** the event's `enrolled_at`. For a deleted column with no live value left, the output should not be interpreted as the tombstone's timestamp just by looking at `WRITETIME`; specialized inspection tools may be needed depending on the investigation goal.
 
-Một số giới hạn:
+Some limitations:
 
-- `WRITETIME` áp dụng cho **regular/static column được hỗ trợ**, không dùng như phép quan sát write timestamp trực tiếp cho các thành phần **primary key**.
-- Cần chú ý các kiểu collection, counter và khả năng hỗ trợ theo phiên bản.
-- Timestamp có thể thay đổi sau khi một mutation mới thắng xung đột; nó không phải lịch sử audit đầy đủ.
-- `WRITETIME` chỉ phản ánh **winner đang đọc được**, không liệt kê mọi mutation từng gửi.
+- `WRITETIME` applies to **supported regular/static columns**, not as a direct write-timestamp lookup for **primary key** components.
+- Watch for collection types, counters, and version-specific support.
+- The timestamp changes whenever a newer mutation wins a conflict; it is not a complete audit trail.
+- `WRITETIME` only reflects **the currently readable winner**, not every mutation ever sent.
 
-### 14.1. Ví dụ thử xung đột có timestamp tường minh
+### 14.1. Conflict Test Example with Explicit Timestamps
 
-Tạo một hàng test với khóa đầy đủ, sau đó ghi hai giá trị cho cùng cột:
+Create a test row with its full key, then write two values to the same column:
 
 ```sql
--- Các khóa UUID/timestamp là fixture trong test.
+-- UUID/timestamp keys are test fixtures.
 UPDATE learning.enrollments_by_student
 USING TIMESTAMP 1700000000000200
 SET enrollment_status = 'COMPLETED'
@@ -754,7 +754,7 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND enrolled_at = '2026-11-25T09:00:00Z'
   AND enrollment_id = 33333333-3333-3333-3333-333333333333;
 
--- Statement đến sau nhưng timestamp nhỏ hơn.
+-- Later statement with a smaller timestamp.
 UPDATE learning.enrollments_by_student
 USING TIMESTAMP 1700000000000100
 SET enrollment_status = 'ACTIVE'
@@ -764,7 +764,7 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND enrollment_id = 33333333-3333-3333-3333-333333333333;
 ```
 
-Đọc:
+Read back:
 
 ```sql
 SELECT enrollment_status,
@@ -776,173 +776,173 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
   AND enrollment_id = 33333333-3333-3333-3333-333333333333;
 ```
 
-Kết quả mong đợi khi không có mutation nào khác cạnh tranh:
+Expected result when no other mutations compete:
 
 ```text
 enrollment_status = COMPLETED
 write_ts          = 1700000000000200
 ```
 
-Đây là ví dụ **CQL test có chủ đích**, không dùng một UUID/khóa chung trên production. Chọn timestamp test trong môi trường cô lập và dọn dữ liệu fixture sau khi chạy.
+This is an **intentional CQL test**; never reuse production UUIDs/keys. Pick test timestamps in an isolated environment and clean up fixtures afterward.
 
-### 14.2. Khi xem timestamp phải nhìn cả nguồn ghi
+### 14.2. Always Trace the Write Source When Inspecting Timestamps
 
-Nếu `WRITETIME` trả một giá trị rất lớn hoặc bất thường, hãy kiểm tra:
+If `WRITETIME` returns an unexpectedly large or unusual value, check:
 
-1. Có câu `USING TIMESTAMP` tường minh không?
-2. Có `setQueryTimestamp` ở custom DAO hoặc event replay không?
-3. Driver dùng `AtomicTimestampGenerator` hay `ServerSideTimestampGenerator`?
-4. Có nhiều `CqlSession` hoặc execution profiles khác nhau không?
-5. NTP/chrony và đồng hồ host có lệch không?
-6. Có backfill/restore với timestamp cũ hoặc tương lai không?
-7. Có dữ liệu bị xóa/tombstone và request ghi cũ chạy lại không?
+1. Is there an explicit `USING TIMESTAMP` clause?
+2. Is `setQueryTimestamp` used in a custom DAO or event replay?
+3. Does the driver use `AtomicTimestampGenerator` or `ServerSideTimestampGenerator`?
+4. Are there multiple `CqlSession` instances or execution profiles?
+5. Are NTP/chrony and host clocks skewed?
+6. Did a backfill/restore write old or future timestamps?
+7. Was data deleted/tombstoned while an old write retried?
 
-**Không kết luận dựa trên thứ tự log của HTTP requests** khi chưa xem timestamp thực của mutation.
+**Do not draw conclusions solely from HTTP request log order** without checking the actual mutation timestamps.
 
-## 15. Đơn vị và timestamp policy trong Java
+## 15. Units and Timestamp Policy in Java
 
-### 15.1. Tránh chuyển đổi thiếu chính xác
+### 15.1. Avoid Imprecise Conversions
 
-Đoạn sau không sai về đơn vị nếu nhân `1_000`, nhưng chỉ giữ được độ chính xác millisecond:
+The snippet below has the right unit when multiplied by `1_000`, yet keeps only millisecond precision:
 
 ```java
 long micros = System.currentTimeMillis() * 1_000L;
 ```
 
-Nếu nhiều mutation xảy ra trong cùng một millisecond, có thể sinh timestamp trùng nhau. Vì vậy Java Driver có generator được thiết kế cho mục đích này; **đừng thay nó bằng một dòng `System.currentTimeMillis() * 1000` cho mọi request**.
+If multiple mutations happen within the same millisecond, they can produce duplicate timestamps. That is why the Java Driver has a dedicated generator; **do not replace it with `System.currentTimeMillis() * 1000` on every request**.
 
-Cũng đừng dùng `Instant.toEpochMilli()` trực tiếp làm `setQueryTimestamp` vì API này mong **microsecond**, không phải millisecond.
+Also never pass `Instant.toEpochMilli()` directly to `setQueryTimestamp`, because that API expects **microseconds**, not milliseconds.
 
-### 15.2. Không đồng nhất event time với write timestamp
+### 15.2. Do Not Equate Event Time with Write Timestamp
 
-Có thể có yêu cầu lưu event từ năm 2020 vào Cassandra năm 2026. Nếu ETL dùng **event time năm 2020 như write timestamp**, trong khi dữ liệu đã có cột cùng khóa được cập nhật năm 2026, mutation lịch sử có thể thua và không xuất hiện.
+You may need to store an event from 2020 into Cassandra in 2026. If an ETL job uses **2020 event time as the write timestamp**, while the same key's column already has a 2026 update, the historical mutation can lose and fail to appear.
 
-Trong nhiều trường hợp, chiến lược phù hợp là:
+In many cases, the right strategy is:
 
-- Lưu `event_occurred_at`/`enrolled_at` như **dữ liệu nghiệp vụ**.
-- Dùng driver/coordinator timestamp hiện tại cho **thời điểm cập nhật dữ liệu**.
-- Nếu cần version theo event sequence, dùng một trường version/luồng xử lý có kiểm soát.
-- Chỉ dùng explicit write timestamp để replay lịch sử nếu mô hình hòa giải đã được thiết kế cho nó.
+- Store `event_occurred_at`/`enrolled_at` as **business data**.
+- Use the current driver/coordinator timestamp for **when the data was written**.
+- If versioning by event sequence is required, use an explicit version field and controlled pipeline.
+- Use explicit write timestamps for historical replays only if the reconciliation model is specifically designed for it.
 
-### 15.3. Timestamp càng lớn không phải “càng đúng”
+### 15.3. A Larger Timestamp Is Not "More Correct"
 
-LWW so sánh số timestamp, không biết giá trị nghiệp vụ nào mới nhất. Ghi timestamp rất lớn để “force update” có thể khiến những mutation tương lai hợp lệ không thể thắng.
+LWW compares timestamp numbers; it does not know which business value is logically newest. Writing huge timestamps to "force an update" can block future valid mutations from winning.
 
-Nếu cần sửa một record đang có timestamp bất thường, phải xác định đúng:
+If you must repair a record holding an abnormal timestamp, determine:
 
-- Giá trị/tombstone đang thắng và timestamp của nó.
-- Các writer còn đang hoạt động.
-- Hậu quả của việc tạo mutation sửa chữa ở timestamp mới.
-- Tác động lên TTL, backup, replica và những bảng projection khác.
+- The currently winning value/tombstone and its timestamp.
+- Which writers are still active.
+- The impact of issuing a corrective mutation at a new timestamp.
+- Effects on TTL, backups, replicas, and other projection tables.
 
-Không khuyến khích vận hành ad hoc bằng timestamp cực lớn mà không có kế hoạch.
+Ad-hoc fixes using huge timestamps without a plan are strongly discouraged.
 
-## 16. Retry, idempotency và consistency
+## 16. Retries, Idempotency, and Consistency
 
-### 16.1. Timeout không có nghĩa mutation chưa xảy ra
+### 16.1. A Timeout Does Not Mean the Mutation Did Not Happen
 
-Cassandra có thể đã ghi vào một số replica nhưng client nhận timeout vì không đủ xác nhận kịp thời. Retry sau đó có thể tạo **một mutation mới**.
+Cassandra may have written to some replicas while the client timed out before receiving enough acknowledgments. A subsequent retry can issue **a new mutation**.
 
-Với cùng primary key, nếu retry dùng timestamp mới, giá trị có thể thắng phiên bản trước. Điều này thường tương thích với upsert idempotent đơn giản, nhưng không tự đảm bảo đúng đối với:
+With the same primary key, if the retry uses a new timestamp, its value can beat the previous attempt. That often works for simple idempotent upserts, but does not automatically guarantee correctness for:
 
-- Nhiều sự kiện thay đổi trạng thái bị xử lý out-of-order.
-- Counter hoặc thao tác không có tính idempotent.
-- Lệnh cập nhật có side effects bên ngoài Cassandra.
-- Ghi vào nhiều bảng denormalized projections.
-- Retry sinh một UUID/timestamp clustering mới.
+- Multiple state-changing events processed out of order.
+- Counters or non-idempotent operations.
+- Update commands with side effects outside Cassandra.
+- Writes across multiple denormalized projection tables.
+- Retries that generate a new UUID or clustering timestamp.
 
-Đặc biệt, **timestamp được tạo cho lần thực thi mới** không nên được coi là version nghiệp vụ của sự kiện gốc.
+In particular, **a timestamp generated for a retry attempt** should not be treated as the business version of the original event.
 
-### 16.2. Cố định primary key cho cùng một sự kiện
+### 16.2. Keep Primary Keys Stable for the Same Event
 
-Một enrollment có `enrollment_id` ổn định và `enrolled_at` không đổi sẽ có cùng primary key khi retry. Nếu mỗi retry tạo ID mới, Cassandra sẽ lưu nhiều hàng nghiệp vụ giống nhau, và LWW trên **cùng một cell** không thể hợp nhất các hàng ở những khóa khác nhau.
+An enrollment with a stable `enrollment_id` and unchanged `enrolled_at` targets the same primary key on retry. Generating a new ID per retry causes Cassandra to store multiple duplicate business rows, and per-cell LWW **cannot merge rows under different keys**.
 
-Thiết kế an toàn:
+Safe design:
 
-1. Tạo event/enrollment ID một lần.
-2. Định nghĩa version hoặc trạng thái hợp lệ trong domain.
-3. Đảm bảo handler có idempotency với cùng event ID.
-4. Chọn write timestamp policy nhất quán giữa các writer.
-5. Dùng reconciliation cho những bảng projection có thể ghi không đồng bộ.
+1. Generate the event/enrollment ID once.
+2. Define valid domain versions or state transitions.
+3. Make handlers idempotent by event ID.
+4. Use a consistent write timestamp policy across writers.
+5. Reconcile denormalized projection tables that may be written asynchronously.
 
-### 16.3. Consistency không quyết định winner
+### 16.3. Consistency Does Not Decide the Winner
 
-`LOCAL_ONE`, `LOCAL_QUORUM` hoặc các mức khác thay đổi yêu cầu xác nhận replica đối với đọc/ghi. Chúng **không** làm Cassandra chọn giá trị có timestamp thấp hơn nếu đã có mutation hợp lệ với timestamp cao hơn.
+`LOCAL_ONE`, `LOCAL_QUORUM`, and other levels change how many replicas must acknowledge reads/writes. They **do not** make Cassandra choose a lower-timestamp value when a valid higher-timestamp mutation already exists.
 
-Một hệ thống có consistency mạnh hơn có thể giảm một số trường hợp đọc thấy trạng thái cũ do replication lag, nhưng **không thay thế logic đồng thời/ordering nghiệp vụ**.
+Stronger consistency can reduce stale reads caused by replication lag, but **cannot replace business concurrency/ordering logic**.
 
-### 16.4. Hai bảng phi chuẩn hóa vẫn phải đồng bộ riêng
+### 16.4. Two Denormalized Tables Still Require Separate Synchronization
 
-Giả sử hệ thống có:
+Suppose the system maintains:
 
 ```text
 enrollments_by_student
 students_by_course
 ```
 
-Khi một event đổi trạng thái, hai bảng có thể được ghi ở các thời điểm khác nhau. Dùng cùng write timestamp cho cả hai bảng **không biến chúng thành transaction ACID**; sự cố giữa hai lệnh vẫn có thể khiến một bảng chưa được cập nhật.
+When an event updates status, the two tables may be written at different times. Using the same write timestamp for both tables **does not make them an ACID transaction**; a failure between the two writes can leave one table out of date.
 
-Cần retry có giới hạn, event log hoặc outbox/workflow bền vững, đối soát và chính sách dữ liệu nguồn rõ ràng.
+You still need bounded retries, an event log or durable outbox/workflow, reconciliation, and a clear source-of-truth policy.
 
-## 17. Đồng hồ hệ thống và vận hành production
+## 17. System Clocks and Production Operations
 
-### 17.1. Những gì phải giám sát
+### 17.1. What to Monitor
 
-| Tín hiệu | Rủi ro nếu bỏ qua | Hành động phù hợp |
+| Signal | Risk if ignored | Appropriate action |
 | --- | --- | --- |
-| NTP/chrony không đồng bộ ở app hosts | Client timestamps không so sánh đúng với các writer khác | Kiểm tra clock offset và health |
-| Coordinator clock lệch | Server-side timestamp không có thứ tự dự kiến | Sửa đồng bộ thời gian ở Cassandra nodes |
-| Driver `MonotonicTimestampGenerator` drift warning | Generator có thể phát timestamp tương lai | Điều tra clock rollback/tải |
-| `WRITETIME` vượt xa thời gian hiện tại | Mutation tương lai có thể che updates hợp lệ | Xác định nguồn ghi và sửa theo policy |
-| Update thành công nhưng giá trị không đổi | Ghi thua timestamp cao hơn hoặc bị tombstone che | Đọc `WRITETIME`, kiểm tra delete/conflict |
-| Timeout/retry tăng | Mutation trùng và out-of-order | Kiểm tra policy retry và idempotency |
-| Projection lag | Hai bảng đọc không đồng bộ | Monitoring, reconciliation và retry |
-| Tăng tombstone warnings | Delete/TTL nhiều gây đọc chậm | Kiểm tra retention, compaction, partition |
-| Driver version/config thay đổi | Timestamp source khác đi sau deploy | Regression test và kiểm tra config effective |
+| Out-of-sync NTP/chrony on app hosts | Client timestamps do not compare reliably against other writers | Check clock offset and sync health |
+| Coordinator clock drift | Server-side timestamps lack expected ordering | Fix time synchronization on Cassandra nodes |
+| Driver `MonotonicTimestampGenerator` drift warning | Generator may emit future timestamps | Investigate clock rollbacks / load |
+| `WRITETIME` far ahead of current time | Future mutations can shadow valid updates | Identify write source and remediate per policy |
+| Update succeeds yet value stays stale | Write lost to higher timestamp or shadowed by tombstone | Check `WRITETIME`, deletes, and conflicts |
+| Rising timeouts/retries | Duplicate and out-of-order mutations | Review retry policy and idempotency |
+| Projection lag | Denormalized read tables out of sync | Monitoring, reconciliation, and retries |
+| Increasing tombstone warnings | Heavy deletes/TTLs slowing reads | Check retention, compaction, and partitions |
+| Driver version/config change | Timestamp source changes after deploy | Regression tests and effective config checks |
 
-Đừng chỉ quan sát timestamp trên JVM. Khi đang dùng server-side generation, **coordinator clock** là nguồn trực tiếp của mutation timestamp, nên điều tra cần theo cả Cassandra nodes.
+Do not inspect timestamps on the JVM alone. When using server-side generation, the **coordinator clock** directly supplies mutation timestamps, so investigations must include Cassandra nodes too.
 
-### 17.2. Configuration drift giữa môi trường
+### 17.2. Configuration Drift Across Environments
 
-Dev có thể dùng `AtomicTimestampGenerator` mặc định, staging cấu hình `ServerSideTimestampGenerator` và production có nhiều execution profiles. Một test chức năng đơn giản có thể vẫn pass ở cả ba nhưng behavior xung đột khác nhau dưới tải.
+Dev may use the default `AtomicTimestampGenerator`, staging may configure `ServerSideTimestampGenerator`, and production may define multiple execution profiles. Simple functional tests can pass in all three while conflict behavior diverges under load.
 
-Checklist trước deploy:
+Pre-deployment checklist:
 
-- Ghi nhận timestamp generator class hiệu lực cho từng session/profile.
-- Kiểm tra phiên bản Java Driver và Spring Data Cassandra.
-- Kiểm tra các method dùng `setQueryTimestamp` hoặc CQL `USING TIMESTAMP`.
-- Kiểm tra điều kiện LWT và ràng buộc timestamp.
-- Kiểm tra NTP/clock drift ở client/coordinator.
-- Kiểm tra test suite có case xung đột timestamp và retry.
+- Record the effective timestamp generator class per session/profile.
+- Verify Java Driver and Spring Data Cassandra versions.
+- Audit methods calling `setQueryTimestamp` or CQL `USING TIMESTAMP`.
+- Review LWT conditions and timestamp constraints.
+- Verify NTP/clock drift on clients and coordinators.
+- Include timestamp conflict and retry cases in the test suite.
 
-### 17.3. Query tracing và logging có giới hạn
+### 17.3. Bounded Query Tracing and Logging
 
-Khi debug, có thể log một **request ID**, entity key đã được che/hashed phù hợp, query type, timestamp source, execution profile, latency và exception class.
+When debugging, log a **request ID**, appropriately masked/hashed entity keys, query type, timestamp source, execution profile, latency, and exception class.
 
-**Không log raw sensitive data** hoặc câu CQL đã nội suy với tenant/user PII chỉ để xác minh timestamp. Không bật tracing nặng trên toàn production khi đang có sự cố tải cao; dùng sampling/công cụ thích hợp.
+**Never log raw sensitive data** or CQL interpolated with tenant/user PII just to verify timestamps. Do not enable heavy cluster-wide tracing during a high-load production incident; use sampling and targeted diagnostics.
 
-## 18. Test sự khác nhau giữa Driver và coordinator
+## 18. Testing the Difference Between Driver and Coordinator
 
-Unit test chỉ gọi một Java method chuyển `Instant` thành microsecond không chứng minh Cassandra nhận timestamp từ nguồn nào. Cần **integration test** với Cassandra thật, ví dụ Testcontainers hoặc một cluster kiểm thử cô lập.
+A unit test converting `Instant` to microseconds does not prove which source Cassandra actually uses for timestamps. You need **integration tests** against real Cassandra, such as Testcontainers or an isolated test cluster.
 
-### 18.1. Test timestamp tường minh và LWW
+### 18.1. Testing Explicit Timestamps and LWW
 
-Chuẩn bị:
+Setup:
 
-1. Tạo bảng `enrollments_by_student`.
-2. Chọn UUID/test primary key riêng.
-3. Ghi `status=COMPLETED` tại `ts=200` (dùng một timestamp microsecond hợp lệ trong môi trường test).
-4. Ghi `status=ACTIVE` tại `ts=100`.
-5. Đọc `enrollment_status` và `WRITETIME(enrollment_status)`.
-6. Xác minh `COMPLETED` và `ts=200` là winner.
-7. Ghi tại `ts=300`, xác minh giá trị mới thắng.
-8. Dọn dữ liệu fixture và không dùng timestamp quá xa tương lai trên cluster thật.
+1. Create `enrollments_by_student`.
+2. Choose dedicated test UUIDs/primary keys.
+3. Write `status=COMPLETED` at `ts=200` (using a valid microsecond timestamp in the test environment).
+4. Write `status=ACTIVE` at `ts=100`.
+5. Read `enrollment_status` and `WRITETIME(enrollment_status)`.
+6. Verify `COMPLETED` and `ts=200` win.
+7. Write at `ts=300` and verify the new value wins.
+8. Clean up fixture data and avoid timestamps far in the future on shared clusters.
 
-Giá trị 100/200/300 ở mô tả là **thứ tự tương đối**, không dùng chúng làm Unix epoch timestamps production; code test nên dùng giá trị microsecond thực tế có kiểm soát.
+The values 100/200/300 in this outline denote **relative ordering**; do not use them as production Unix epoch timestamps—test code should use controlled, realistic microsecond values.
 
-### 18.2. Test ghi bằng Statement.setQueryTimestamp
+### 18.2. Testing Writes with `Statement.setQueryTimestamp`
 
-Khung test (giả định đã có `session` và các giá trị key):
+Test body (assuming `session` and key variables exist):
 
 ```java
 long base = 1_700_000_000_000_000L;
@@ -992,81 +992,81 @@ assertThat(row.getString("enrollment_status"))
 assertThat(row.getLong("ts")).isEqualTo(newer);
 ```
 
-Đây là **đoạn thân integration test**: cần import `SimpleStatement`, `Row`, `assertThat`, thiết lập `session` và fixture, cùng chuẩn bị keyspace/table. Test sử dụng timestamp tường minh **cao hơn** để thắng và một thao tác đến sau **thấp hơn** để xác minh LWW; không phụ thuộc vào đồng hồ hiện tại.
+This is an **integration test body snippet**: it requires importing `SimpleStatement`, `Row`, `assertThat`, setting up `session` and fixtures, and creating the keyspace/table. The test uses an explicitly **higher** timestamp to win followed by a **lower** one to verify LWW without depending on the current wall clock.
 
-### 18.3. Test server-side generator
+### 18.3. Testing the Server-Side Generator
 
-Để kiểm chứng server-side timestamp thực tế:
+To verify actual server-side timestamps:
 
-1. Tạo một `CqlSession` dành riêng cho test có cấu hình `ServerSideTimestampGenerator`.
-2. Ghi một regular column không có `USING TIMESTAMP` và không `setQueryTimestamp`.
-3. Dùng `WRITETIME(...)` đọc timestamp được tạo.
-4. Kiểm tra giá trị hợp lý so với clock cluster trong dung sai test đã chọn.
-5. Đảm bảo test không có một writer khác ghi cùng khóa cạnh tranh.
+1. Create a dedicated test `CqlSession` configured with `ServerSideTimestampGenerator`.
+2. Write a regular column without `USING TIMESTAMP` and without `setQueryTimestamp`.
+3. Query `WRITETIME(...)` to read the generated timestamp.
+4. Check that the value falls within an expected tolerance of the cluster's clock.
+5. Ensure no other writer competes on the same key during the test.
 
-**Không thể chứng minh nguồn timestamp chỉ bằng cách thấy số microsecond gần hiện tại**: driver client timestamp cũng thường gần wall clock. Test phải **kiểm soát và xác minh cấu hình generator/session** trước.
+**You cannot prove the timestamp source merely by seeing a microsecond number close to the current time**: client-side driver timestamps are also close to wall clock. Tests must **explicitly control and verify the generator/session configuration** first.
 
-### 18.4. Test client-side generator
+### 18.4. Testing the Client-Side Generator
 
-Tương tự, dùng `AtomicTimestampGenerator` trong session test và không override statement/CQL. Có thể kiểm tra khả năng phát timestamp đơn điệu của generator ở **unit-level** (với chính generator được cấu hình) và kiểm chứng query lưu giá trị có `WRITETIME` ở **integration-level**.
+Similarly, use `AtomicTimestampGenerator` in a test session without statement or CQL overrides. You can test monotonic timestamp generation at the **unit level** (against the configured generator itself) and verify persistence with `WRITETIME` at the **integration level**.
 
-Không nên dựa vào một test chạy nhanh với hai service để kết luận thứ tự toàn cục. Hai JVM hoặc hai coordinator có thể có clocks và latency khác; tính đơn điệu ở mỗi generator là thuộc tính **local**.
+Do not rely on a quick two-service test to claim global ordering. Two JVMs or two coordinators can have different clocks and latencies; monotonicity in each generator is a **local** property.
 
-### 18.5. Ma trận kiểm thử tối thiểu
+### 18.5. Minimum Test Matrix
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Outcome to verify |
 | --- | --- |
-| Driver mặc định | `AtomicTimestampGenerator` được dùng khi không có override |
-| Coordinator/server-side | Không có client timestamp; server gán mutation timestamp |
-| `USING TIMESTAMP` | Override timestamp statement/generator đúng precedence |
-| `setQueryTimestamp` | Override generator khi CQL không có `USING TIMESTAMP` |
-| Giá trị lớn ghi trước, nhỏ ghi sau | Giá trị với timestamp lớn vẫn thắng |
-| Hai cột cập nhật độc lập | Mỗi cột giữ winner theo timestamp của chính nó |
-| Cùng timestamp | Không dựa vào arrival order; đánh giá tie behavior rõ |
-| LWT + `USING TIMESTAMP` | CQL bị từ chối theo giới hạn conditional write |
-| LWT + generator client | Server quản lý timestamp, không coi generator là quyền override |
-| DELETE và ghi cũ | Tombstone có thể che live value cũ |
-| Retry với cùng primary key | Không sinh thêm hàng chỉ vì retry |
-| Clock skew giữa writers | Nhận diện nguy cơ timestamp tương lai |
-| Backfill dữ liệu cũ | Không vô tình ghi đè dữ liệu mới hoặc thua âm thầm |
-| `WRITETIME` trên regular column | Đọc đúng đơn vị microsecond |
-| Multi-replica consistency | Test riêng trên topology đại diện, không kết luận từ một node |
+| Default driver | `AtomicTimestampGenerator` is used when no override exists |
+| Coordinator / server-side | No client timestamp sent; server assigns mutation timestamp |
+| `USING TIMESTAMP` | Overrides statement/generator timestamp per precedence |
+| `setQueryTimestamp` | Overrides generator when CQL lacks `USING TIMESTAMP` |
+| Higher value written first, lower second | Higher-timestamp value still wins |
+| Two columns updated independently | Each column keeps the winner for its own timestamp |
+| Equal timestamps | Does not depend on arrival order; tie behavior explicitly assessed |
+| LWT + `USING TIMESTAMP` | CQL rejected per conditional-write restrictions |
+| LWT + client generator | Server manages timestamp; generator does not override it |
+| DELETE and stale write | Tombstone can shadow older live value |
+| Retry with same primary key | No extra rows created due to retry |
+| Clock skew across writers | Risk of future timestamps identified |
+| Historical backfill | Does not unintentionally overwrite newer data or silently lose |
+| `WRITETIME` on regular column | Read in correct microsecond unit |
+| Multi-replica consistency | Tested on representative topology, not concluded from one node |
 
-## 19. Những lỗi thường gặp
+## 19. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| Ghi UPDATE thành công nhưng status vẫn cũ | Mutation mới có timestamp thấp hơn version đang thắng | Đọc `WRITETIME`, kiểm tra nguồn timestamp |
-| Timestamp trên cột cách hiện tại nhiều phút | Client clock skew, generator drift hoặc explicit timestamp | Kiểm tra NTP, driver warning, CQL/statement |
-| Driver đổi config nhưng dữ liệu vẫn bị ghi với ts khác | `USING TIMESTAMP` hoặc `setQueryTimestamp` override | Xác minh precedence của từng statement |
-| Dùng `Instant.toEpochMilli` cho `setQueryTimestamp` | Sai đơn vị milli/micro | Chuyển sang microsecond chính xác |
-| Chọn server-side nhưng vẫn có reorder | Nhiều coordinator clocks/network | Đồng bộ clocks, version nghiệp vụ hoặc LWT |
-| Chọn Atomic nhưng hai service tranh chấp | Monotonic chỉ trong một generator instance | Dùng policy toàn hệ thống, business ordering |
-| Thêm `USING TIMESTAMP` vào LWT bị lỗi | Conditional write cấm explicit timestamp | Bỏ custom timestamp, dùng LWT đúng quy tắc |
-| Delete xong ghi lại không xuất hiện | Tombstone timestamp mới hơn live mutation | Kiểm tra delete/WRITETIME và chính sách phục hồi |
-| Retry sinh nhiều enrollment | Primary key mới mỗi lần | Tạo ID/time ổn định theo sự kiện |
-| `@Table` có field `updatedAt` nhưng LWW khác | Field ngày giờ không phải write timestamp | Kiểm tra write path và query timestamp |
-| Hai bảng denormalized trả dữ liệu khác | Một projection chưa được ghi/đối soát | Event/retry/reconciliation |
-| Đổi consistency vẫn không thắng xung đột | Consistency không thay thuật toán LWW | Sửa timestamp policy/business version |
-| Testcontainers một node pass nhưng production khác | Multi-writer/multi-coordinator clocks khác | Test topology, quan sát clock skew |
-| Lỗi sau backfill | ETL dùng timestamp lịch sử/future override | Lập kế hoạch replay và migration |
-| Timestamp trùng gây winner lạ | Tie-breaking không dựa vào arrival order | Tránh tự tạo timestamp trùng, dùng business version |
+| UPDATE succeeds yet status stays stale | New mutation has lower timestamp than winning version | Read `WRITETIME`, check timestamp source |
+| Column timestamp differs from now by minutes | Client clock skew, generator drift, or explicit timestamp | Check NTP, driver warnings, CQL/statements |
+| Driver config changed yet writes keep old TS behavior | `USING TIMESTAMP` or `setQueryTimestamp` override | Verify precedence per statement |
+| `Instant.toEpochMilli` passed to `setQueryTimestamp` | Millisecond/microsecond unit mismatch | Convert accurately to microseconds |
+| Server-side chosen yet reordering still happens | Multiple coordinator clocks / network delays | Sync clocks, use business versions or LWT |
+| Atomic chosen yet two services conflict | Monotonicity applies only within one generator instance | Use system-wide policy and business ordering |
+| Adding `USING TIMESTAMP` to LWT fails | Conditional writes forbid explicit timestamps | Remove custom timestamp; use LWT properly |
+| Re-writing after delete does not appear | Tombstone timestamp is newer than live mutation | Check delete/`WRITETIME` and recovery policy |
+| Retries create duplicate enrollments | New primary key generated each attempt | Derive stable ID/time per event |
+| `@Table` has `updatedAt` yet LWW differs | Date field is not the write timestamp | Inspect write paths and query timestamps |
+| Two denormalized tables return different data | One projection missed an update/reconciliation | Events/retries/reconciliation |
+| Changing consistency fails to resolve conflict | Consistency does not change LWW rules | Fix timestamp policy / business versioning |
+| Single-node Testcontainers passes, prod differs | Multi-writer / multi-coordinator clocks differ | Test realistic topology; monitor clock skew |
+| Bug after backfill | ETL used historical/future overriding timestamps | Plan replays and migrations carefully |
+| Equal timestamps yield surprising winner | Tie-breaking ignores arrival order | Avoid colliding timestamps; use business versions |
 
-### Quy trình điều tra
+### Investigation Procedure
 
-1. Xác định **primary key và cột cụ thể** có kết quả sai.
-2. Kiểm tra `WRITETIME(column)` nếu cột còn live value.
-3. Đọc CQL/statement thực tế có `USING TIMESTAMP` hay `setQueryTimestamp` không.
-4. Kiểm tra **generator** và execution profile của từng `CqlSession`.
-5. Kiểm tra đồng hồ **client hosts và coordinators**.
-6. Xác định có writer khác/backfill/delete/TTL đang tác động không.
-7. Tái hiện bằng **hai mutation timestamp tường minh** trong cluster test.
-8. Sửa **nguồn gốc** (clock, policy, version, retry), không chỉ tăng timeout hoặc consistency.
-9. Bổ sung regression test và giám sát sau deploy.
+1. Identify the exact **primary key and column** showing unexpected results.
+2. Check `WRITETIME(column)` if the column still has a live value.
+3. Inspect the actual CQL/statement for `USING TIMESTAMP` or `setQueryTimestamp`.
+4. Check the **generator** and execution profile on each `CqlSession`.
+5. Check clocks on **client hosts and coordinators**.
+6. Determine whether another writer, backfill, delete, or TTL is interacting with the key.
+7. Reproduce with **two explicit-timestamp mutations** in a test cluster.
+8. Fix the **root cause** (clock, policy, version, retry), rather than merely increasing timeouts or consistency.
+9. Add regression tests and post-deploy monitoring.
 
-## 20. Bài tập tự thực hành
+## 20. Hands-On Exercises
 
-Cho bảng:
+Given the table:
 
 ```sql
 CREATE TABLE learning.progress_by_student (
@@ -1079,64 +1079,64 @@ CREATE TABLE learning.progress_by_student (
 );
 ```
 
-Hệ thống có hai Spring Boot instances và một job import lịch sử. Các writer có thể dùng `CassandraRepository`, `CassandraTemplate` hoặc gọi `CqlSession` trực tiếp.
+The system has two Spring Boot instances and one historical import job. Writers may use `CassandraRepository`, `CassandraTemplate`, or direct `CqlSession` calls.
 
-Hãy trả lời:
+Answer the following:
 
-1. Write timestamp của `completed_lessons` có nhất thiết bằng giá trị `updated_at` không? Vì sao?
-2. Nếu Driver 4.x dùng `AtomicTimestampGenerator` mặc định, nguồn clock ở đâu?
-3. Nếu đổi sang `ServerSideTimestampGenerator`, node nào sẽ tạo timestamp?
-4. Viết thứ tự ưu tiên giữa `USING TIMESTAMP`, `setQueryTimestamp`, generator và coordinator.
-5. `setQueryTimestamp(1700000000000000L)` nhận đơn vị gì? Nó khác `Instant.toEpochMilli()` thế nào?
-6. Monotonicity của một Atomic generator có bảo đảm writer B trên JVM khác luôn phát timestamp lớn hơn writer A không?
-7. Nếu coordinator A chạy nhanh hơn coordinator B 2 phút, hai request server-side gửi theo thứ tự có chắc thắng theo thứ tự đó không?
-8. Tại sao ghi `completed_lessons=10` với ts=200 rồi ghi `completed_lessons=5` với ts=100 lại có thể vẫn đọc được 10?
-9. Nếu `completed_lessons` có `WRITETIME=300` và code gửi một mutation mới ts=250, kết quả có thể thế nào?
-10. `WRITETIME(updated_at)` và giá trị `updated_at` nói về hai thời gian khác nhau ra sao?
-11. Vì sao không được gửi `USING TIMESTAMP` tùy ý trong LWT `UPDATE ... IF ...`?
-12. Nếu muốn kiểm tra tiến độ chỉ tăng, timestamp LWW có phải giải pháp đầy đủ không? Cần cơ chế miền/conditional update gì?
-13. Khi API PATCH không gửi `completed_lessons`, vì sao không được tự ghi NULL vào cột?
-14. Nếu một DELETE có timestamp lớn hơn các INSERT, tại sao việc ghi lại với timestamp cũ có thể không thấy dữ liệu?
-15. Vì sao đổi `LOCAL_ONE` sang `LOCAL_QUORUM` không tự giải quyết timestamp clock skew?
-16. Khi replay một event lịch sử từ năm 2020 vào năm 2026, nên cân nhắc tách event time và write timestamp như thế nào?
-17. Test nào chứng minh Driver 4.x không dùng coordinator khi generator đang phát timestamp?
-18. Những metrics/logs nào giúp phát hiện timestamp tương lai?
-19. Khi hai bảng đọc có dữ liệu lặp, cùng một write timestamp có đủ bảo đảm atomicity giữa chúng không?
-20. Nếu nghiệp vụ đòi thứ tự trạng thái chính xác giữa nhiều writer, vì sao cần version hoặc LWT thay vì chỉ dựa vào timestamp vật lý?
+1. Must the write timestamp of `completed_lessons` equal the `updated_at` value? Why or why not?
+2. If Driver 4.x uses the default `AtomicTimestampGenerator`, where is the clock source?
+3. If switched to `ServerSideTimestampGenerator`, which node generates the timestamp?
+4. Write the precedence order among `USING TIMESTAMP`, `setQueryTimestamp`, generator, and coordinator.
+5. What unit does `setQueryTimestamp(1700000000000000L)` expect? How does it differ from `Instant.toEpochMilli()`?
+6. Does one Atomic generator's monotonicity guarantee that writer B on another JVM always emits a higher timestamp than writer A?
+7. If coordinator A runs 2 minutes ahead of coordinator B, are two server-side requests sent in order guaranteed to win in that order?
+8. Why can writing `completed_lessons=10` at ts=200 followed by `completed_lessons=5` at ts=100 still read back 10?
+9. If `completed_lessons` has `WRITETIME=300` and code sends a new mutation at ts=250, what will the outcome be?
+10. How do `WRITETIME(updated_at)` and the `updated_at` value describe two different times?
+11. Why can't an arbitrary `USING TIMESTAMP` be sent on an LWT `UPDATE ... IF ...`?
+12. If progress must only increase monotonically, is LWW timestamp alone a complete solution? What domain/conditional-update mechanism is needed?
+13. When a PATCH API omits `completed_lessons`, why must it not write NULL into the column?
+14. If a DELETE has a higher timestamp than INSERTs, why can re-writing with an older timestamp fail to make the data visible?
+15. Why does switching from `LOCAL_ONE` to `LOCAL_QUORUM` not automatically fix timestamp clock skew?
+16. When replaying a historical event from 2020 in 2026, how should you separate event time from write timestamp?
+17. Which test proves Driver 4.x is not using the coordinator when the generator is emitting timestamps?
+18. Which metrics/logs help detect future timestamps?
+19. When two read tables duplicate data, is sharing the same write timestamp enough to guarantee atomicity between them?
+20. If business logic requires strict state ordering across multiple writers, why do you need versioning or LWT instead of relying solely on physical timestamps?
 
-**Gợi ý:** Timestamp mutation có đơn vị microsecond và dùng để hòa giải dữ liệu ở mức ô/cột. Driver 4.x mặc định có `AtomicTimestampGenerator` đơn điệu trong một generator, không toàn cluster. Nếu không có client timestamp, coordinator phát timestamp. CQL `USING TIMESTAMP` có ưu tiên cao hơn `setQueryTimestamp`, rồi tới generator, cuối cùng server. LWT có cơ chế timestamp riêng. `WRITETIME` giúp quan sát version live column; consistency không thay quy tắc LWW.
+**Hint:** Mutation timestamps are in microseconds and reconcile data per cell/column. Driver 4.x defaults to `AtomicTimestampGenerator`, which is monotonic within one generator, not cluster-wide. Without a client timestamp, the coordinator generates one. CQL `USING TIMESTAMP` has higher priority than `setQueryTimestamp`, then generator, and finally server. LWT has its own timestamp handling. `WRITETIME` inspects live column versions; consistency does not alter LWW rules.
 
-## 21. Checklist trước khi triển khai
+## 21. Pre-Deployment Checklist
 
-- [ ] Đã phân biệt **event time**, **CQL timestamp type** và **write timestamp**.
-- [ ] Đã xác định rõ nguồn timestamp cho mỗi đường ghi.
-- [ ] Đã kiểm tra default `AtomicTimestampGenerator` hoặc config override.
-- [ ] Đã biết khi nào coordinator phát timestamp.
-- [ ] Không nhầm milli/nano với **microsecond** trong CQL/Driver.
-- [ ] Không cho client HTTP tùy ý chọn timestamp tương lai.
-- [ ] Có đồng bộ thời gian NTP/chrony cho application hosts và Cassandra nodes.
-- [ ] Theo dõi clock skew/driver drift warnings.
-- [ ] Không dựa vào monotonicity local để đảm bảo business ordering toàn hệ thống.
-- [ ] Có policy rõ khi dùng `USING TIMESTAMP` và `setQueryTimestamp`.
-- [ ] Không gắn timestamp tùy ý vào LWT/conditional writes.
-- [ ] Có handling cho tombstone, NULL, TTL và partial update.
-- [ ] Retry dùng khóa nghiệp vụ ổn định, có idempotency phù hợp.
-- [ ] Đã xác định nguồn sự thật và đối soát các bảng denormalized.
-- [ ] Kiểm chứng `WRITETIME(...)` trên regular column bằng Cassandra thật.
-- [ ] Có test xung đột timestamp cao/thấp và nhiều writer.
-- [ ] Không coi consistency level là một cơ chế sửa write timestamp sai.
-- [ ] Có kế hoạch migration/backfill tránh phiên bản lịch sử che hoặc bị che ngoài ý muốn.
-- [ ] Đã ghi nhận driver/Spring Data/cluster version và execution profile hiệu lực.
+- [ ] Distinguished **event time**, **CQL timestamp type**, and **write timestamp**.
+- [ ] Identified the exact timestamp source for every write path.
+- [ ] Checked the default `AtomicTimestampGenerator` or configuration overrides.
+- [ ] Understood when the coordinator generates timestamps.
+- [ ] Avoided confusing milliseconds/nanoseconds with **microseconds** in CQL/Driver.
+- [ ] Prevented HTTP clients from arbitrarily picking future timestamps.
+- [ ] Enabled NTP/chrony time sync on application hosts and Cassandra nodes.
+- [ ] Monitored clock skew / driver drift warnings.
+- [ ] Avoided relying on local monotonicity for system-wide business ordering.
+- [ ] Established a clear policy for `USING TIMESTAMP` and `setQueryTimestamp`.
+- [ ] Avoided attaching arbitrary timestamps to LWT/conditional writes.
+- [ ] Handled tombstones, NULLs, TTLs, and partial updates properly.
+- [ ] Used stable business keys on retries with proper idempotency.
+- [ ] Identified the source of truth and reconciliation for denormalized tables.
+- [ ] Verified `WRITETIME(...)` on regular columns against real Cassandra.
+- [ ] Added tests for high/low timestamp conflicts and multiple writers.
+- [ ] Avoided treating consistency levels as a fix for incorrect write timestamps.
+- [ ] Planned migrations/backfills so historical versions do not unexpectedly shadow or get shadowed.
+- [ ] Documented effective driver/Spring Data/cluster versions and execution profiles.
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-**Nguồn tạo timestamp trong Cassandra phụ thuộc đường ghi.** Với Java Driver 4.x, `AtomicTimestampGenerator` mặc định phát client-side microsecond timestamp; nếu driver không gửi timestamp, coordinator tạo giá trị server-side. Timestamp tường minh trong **CQL `USING TIMESTAMP`** có ưu tiên cao nhất, tiếp theo là **`Statement.setQueryTimestamp()`**, rồi **driver generator**, cuối cùng mới là **coordinator**.
+**Where Cassandra timestamps come from depends on the write path.** In Java Driver 4.x, `AtomicTimestampGenerator` generates client-side microsecond timestamps by default; if the driver sends no timestamp, the coordinator generates one server-side. Explicit **CQL `USING TIMESTAMP`** has highest priority, followed by **`Statement.setQueryTimestamp()`**, then the **driver generator**, and finally the **coordinator**.
 
-**Last-write-wins không có nghĩa request đến sau luôn thắng.** Winner của một cột phụ thuộc write timestamp và quy tắc hòa giải khi timestamp bằng nhau. Clock skew, timestamp tương lai và nhiều writer có policy khác nhau có thể khiến một cập nhật mới thua phiên bản cũ. Monotonicity của một JVM không phải thứ tự toàn cầu.
+**Last-write-wins does not mean the last-arriving request always wins.** A column's winner depends on its write timestamp and tie-breaking rules when timestamps match. Clock skew, future timestamps, and multiple writers using different policies can cause a newer update to lose to an older version. Monotonicity within one JVM is not global order.
 
-**Spring Data mapping, consistency và paging không tự sửa được xung đột timestamp.** Khi nghiệp vụ cần thứ tự hoặc kiểm tra điều kiện, cần thiết kế version/sequence, LWT phù hợp, idempotency và reconciliation. Đo timestamp bằng `WRITETIME`, theo dõi đồng hồ ở cả client/coordinator và kiểm chứng trên Cassandra thật.
+**Spring Data mapping, consistency, and paging do not automatically resolve timestamp conflicts.** When business logic requires strict ordering or preconditions, design versions/sequences, appropriate LWTs, idempotency, and reconciliation. Measure timestamps with `WRITETIME`, monitor clocks on both clients and coordinators, and verify against real Cassandra.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Apache Cassandra Java Driver 4.19 — Query Timestamps](https://apache.github.io/cassandra-java-driver/4.19.0/core/query_timestamps/)
 - [Apache Cassandra Java Driver — Reference Configuration](https://apache.github.io/cassandra-java-driver/4.19.0/core/configuration/reference/)

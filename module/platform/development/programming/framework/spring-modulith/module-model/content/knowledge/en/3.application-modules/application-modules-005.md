@@ -1,17 +1,17 @@
-# Duyệt ApplicationModule bằng stream
+# Iterating Over ApplicationModule with Streams
 
-Khi cần quan sát cấu trúc của một modular monolith, ta thường muốn liệt kê các mô-đun, tìm mô-đun theo tên, lọc một nhóm mô-đun hoặc tạo báo cáo về mô hình kiến trúc. Spring Modulith biểu diễn cấu trúc đó bằng `ApplicationModules` và từng phần tử `ApplicationModule`. Có thể duyệt tập mô-đun bằng Java Stream API để thực hiện các thao tác này theo một pipeline rõ ràng.
+When you need to inspect the structure of a modular monolith, you often want to list modules, look up a module by name, filter a group of modules, or generate a report on the architectural model. Spring Modulith represents that structure with `ApplicationModules` and individual `ApplicationModule` elements. You can iterate over the module set using the Java Stream API to perform these operations in a clear pipeline.
 
-Trong phạm vi **SPRING_MODULITH_MODULE_MODEL**, `ApplicationModules` giúp xác định ranh giới nghiệp vụ, API công khai và phụ thuộc giữa các package trong ứng dụng Spring Boot. Việc duyệt `ApplicationModule` bằng stream là cách khai thác mô hình đã được khám phá: ta có thể chọn đúng những mô-đun cần quan sát, chuyển chúng thành dữ liệu phục vụ báo cáo hoặc tìm một mô-đun đáp ứng điều kiện. Stream không tự kiểm chứng kiến trúc; khi cần xác nhận các quy tắc phụ thuộc, vẫn phải gọi `verify()` riêng.
+Within the scope of **SPRING_MODULITH_MODULE_MODEL**, `ApplicationModules` helps identify business boundaries, public APIs, and dependencies between packages in a Spring Boot application. Iterating over `ApplicationModule` via streams is a way to query the discovered model: you can select the exact modules to inspect, transform them into data for reporting, or find a module matching a condition. Streams do not verify the architecture on their own; when you need to validate dependency rules, you still must call `verify()` separately.
 
-## 1. Phân biệt ApplicationModules và ApplicationModule
+## 1. Distinguishing ApplicationModules and ApplicationModule
 
-Hai kiểu dữ liệu có vai trò khác nhau:
+The two types serve different roles:
 
-- `ApplicationModules` đại diện cho mô hình gồm các application module được Spring Modulith khám phá trong ứng dụng.
-- `ApplicationModule` đại diện cho một mô-đun cụ thể, chẳng hạn `orders`, `inventory` hoặc `customers`.
+- `ApplicationModules` represents the model containing the application modules discovered by Spring Modulith in the application.
+- `ApplicationModule` represents a specific module, such as `orders`, `inventory`, or `customers`.
 
-Ta tạo mô hình từ lớp ứng dụng Spring Boot:
+You create the model from the Spring Boot application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -19,7 +19,7 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-`ShopApplication` là lớp ứng dụng gốc trong ví dụ. Spring Modulith dùng cấu trúc package của ứng dụng để khám phá các mô-đun theo quy ước và metadata đã khai báo. Sau khi có `ApplicationModules`, ta có thể duyệt các phần tử bằng `stream()`:
+`ShopApplication` is the root application class in this example. Spring Modulith uses the application's package structure to discover modules according to conventions and declared metadata. Once you have `ApplicationModules`, you can iterate through its elements using `stream()`:
 
 ```java
 import org.springframework.modulith.core.ApplicationModule;
@@ -31,17 +31,17 @@ modules.stream()
     .forEach(module -> System.out.println(module.getName()));
 ```
 
-Mỗi phần tử trong stream là một `ApplicationModule`. `getName()` trả về tên mô-đun, thuận tiện để hiển thị, lọc hoặc chuyển thành dữ liệu đơn giản. Ví dụ, nếu ứng dụng có các mô-đun `orders`, `inventory` và `customers`, pipeline trên sẽ in tên từng mô-đun.
+Each element in the stream is an `ApplicationModule`. `getName()` returns the module name, which is convenient for display, filtering, or converting into simple data. For example, if the application has the `orders`, `inventory`, and `customers` modules, the pipeline above prints each module's name.
 
-## 2. Hiểu pipeline của Stream API
+## 2. Understanding the Stream API Pipeline
 
-Một pipeline stream thường có ba phần:
+A stream pipeline typically consists of three parts:
 
-1. **Nguồn dữ liệu:** `modules.stream()` tạo stream từ các mô-đun đã được khám phá.
-2. **Các thao tác trung gian:** `filter`, `map`, `sorted`, `distinct` biến đổi hoặc chọn phần tử. Chúng trả về một stream mới và thường được thực thi lười.
-3. **Thao tác kết thúc:** `forEach`, `collect`, `count`, `findFirst`, `anyMatch` tiêu thụ stream và tạo kết quả hoặc thực hiện hành động cuối cùng.
+1. **Data source:** `modules.stream()` creates a stream from the discovered modules.
+2. **Intermediate operations:** `filter`, `map`, `sorted`, and `distinct` transform or select elements. They return a new stream and are typically evaluated lazily.
+3. **Terminal operation:** `forEach`, `collect`, `count`, `findFirst`, and `anyMatch` consume the stream and produce a result or perform a final action.
 
-Ví dụ, chỉ lấy tên mô-đun rồi sắp xếp trước khi in:
+For example, extracting only module names and sorting them before printing:
 
 ```java
 modules.stream()
@@ -50,24 +50,24 @@ modules.stream()
     .forEach(System.out::println);
 ```
 
-`map` chuyển mỗi `ApplicationModule` thành một chuỗi tên. `sorted` sắp xếp các chuỗi đó. `forEach` là thao tác kết thúc khiến pipeline được thực thi.
+`map` transforms each `ApplicationModule` into a name string. `sorted` sorts those strings. `forEach` is the terminal operation that triggers execution of the pipeline.
 
-Các thao tác trung gian không tự duyệt toàn bộ dữ liệu ngay khi được gọi. Vì vậy, đoạn sau chưa in gì cho đến khi có thao tác kết thúc:
+Intermediate operations do not traverse the data on their own when called. Therefore, the following snippet prints nothing until a terminal operation is invoked:
 
 ```java
 var names = modules.stream()
     .map(ApplicationModule::getName)
     .sorted();
 
-// Pipeline chưa được tiêu thụ tại đây.
+// The pipeline has not been consumed here yet.
 names.forEach(System.out::println);
 ```
 
-Một stream chỉ được tiêu thụ một lần. Sau khi gọi `forEach`, `collect` hoặc một thao tác kết thúc khác, không thể dùng lại chính stream đó. Nếu cần chạy một phép xử lý khác, hãy gọi `modules.stream()` để tạo stream mới.
+A stream can only be consumed once. After calling `forEach`, `collect`, or another terminal operation, that same stream cannot be reused. If you need to run another processing step, call `modules.stream()` to create a new stream.
 
-## 3. Lọc mô-đun bằng filter
+## 3. Filtering Modules with filter
 
-`filter` giữ lại các phần tử thỏa mãn một điều kiện. Ví dụ, tìm những mô-đun có tên bắt đầu bằng `order`:
+`filter` retains elements that satisfy a condition. For example, finding modules whose names start with `order`:
 
 ```java
 modules.stream()
@@ -75,7 +75,7 @@ modules.stream()
     .forEach(module -> System.out.println(module.getName()));
 ```
 
-Điều kiện trong `filter` nhận một `ApplicationModule` và trả về `boolean`. Có thể kết hợp nhiều điều kiện:
+The condition inside `filter` receives an `ApplicationModule` and returns a `boolean`. You can chain multiple conditions:
 
 ```java
 modules.stream()
@@ -85,13 +85,13 @@ modules.stream()
     .forEach(System.out::println);
 ```
 
-Hai thao tác `filter` được áp dụng nối tiếp. Cách viết này giúp mỗi điều kiện có một mục đích rõ ràng. Nếu điều kiện ngắn và liên quan chặt chẽ, cũng có thể kết hợp chúng trong một predicate.
+Two `filter` operations are applied sequentially. This style gives each condition a clear purpose. If the conditions are short and closely related, you can also combine them into a single predicate.
 
-Lọc theo tên phù hợp khi cần tạo danh sách theo quy ước đặt tên hoặc chọn một nhóm đã biết. Nếu logic chọn mô-đun dựa trên trách nhiệm nghiệp vụ, hãy cân nhắc biểu diễn trách nhiệm đó bằng metadata hoặc cấu trúc mô-đun phù hợp; tránh phụ thuộc lâu dài vào quy tắc đặt tên mong manh.
+Filtering by name is suitable when you need to build a list based on naming conventions or select a known group. If module selection logic is based on business responsibilities, consider representing that responsibility using metadata or appropriate module structure instead of relying long-term on fragile naming rules.
 
-## 4. Chuyển mô-đun thành dữ liệu bằng map
+## 4. Transforming Modules into Data with map
 
-Không phải lúc nào phần còn lại của chương trình cũng cần giữ toàn bộ đối tượng `ApplicationModule`. Khi tạo báo cáo, log hoặc danh sách hiển thị, thường chỉ cần một vài giá trị như tên mô-đun.
+The rest of your program does not always need to keep full `ApplicationModule` objects. When producing reports, logs, or display lists, you often only need a few values such as module names.
 
 ```java
 import java.util.List;
@@ -103,9 +103,9 @@ List<String> moduleNames = modules.stream()
     .collect(Collectors.toList());
 ```
 
-Sau thao tác `collect`, `moduleNames` là một danh sách tên độc lập để truyền cho lớp báo cáo hoặc dùng trong kiểm thử. `map` thay đổi kiểu phần tử của stream từ `ApplicationModule` sang `String`.
+After the `collect` operation, `moduleNames` is a standalone list of names ready to be passed to a reporting layer or used in tests. `map` changes the stream's element type from `ApplicationModule` to `String`.
 
-Có thể ánh xạ thành một dòng báo cáo có định dạng riêng:
+You can map each module to a custom formatted report line:
 
 ```java
 List<String> reportLines = modules.stream()
@@ -114,11 +114,11 @@ List<String> reportLines = modules.stream()
     .collect(Collectors.toList());
 ```
 
-Trong ví dụ này, sắp xếp diễn ra khi phần tử vẫn là `ApplicationModule`, sau đó `map` chuyển mỗi mô-đun thành một dòng văn bản. Việc sắp xếp giúp kết quả ổn định, dễ đọc và dễ so sánh giữa các lần chạy.
+In this example, sorting happens while elements are still `ApplicationModule` instances, and then `map` converts each module into a line of text. Sorting keeps the output deterministic, readable, and easy to compare across runs.
 
-## 5. Tìm kiếm và kiểm tra điều kiện
+## 5. Searching and Checking Conditions
 
-Khi cần lấy một mô-đun thỏa mãn điều kiện, dùng `findFirst()`:
+When you need to retrieve a single module that satisfies a condition, use `findFirst()`:
 
 ```java
 import java.util.Optional;
@@ -132,37 +132,37 @@ orders.ifPresent(module ->
 );
 ```
 
-`findFirst()` trả về `Optional<ApplicationModule>` vì có thể không có phần tử nào phù hợp. Dùng `ifPresent`, `orElse` hoặc `orElseThrow` để xử lý trường hợp có và không có kết quả. Không nên gọi `get()` trực tiếp nếu chưa kiểm tra `Optional`.
+`findFirst()` returns `Optional<ApplicationModule>` because there may be no matching element. Use `ifPresent`, `orElse`, or `orElseThrow` to handle both present and absent cases. Avoid calling `get()` directly without checking the `Optional`.
 
-Nếu chỉ cần biết có tồn tại mô-đun thỏa mãn điều kiện hay không, dùng `anyMatch`:
+If you only need to know whether at least one module satisfies a condition, use `anyMatch`:
 
 ```java
 boolean hasOrdersModule = modules.stream()
     .anyMatch(module -> module.getName().equals("orders"));
 ```
 
-Các thao tác kiểm tra khác có thể dùng trong tình huống tương ứng:
+Other matching and inspection operations can be used for corresponding scenarios:
 
-| Thao tác | Ý nghĩa | Kết quả |
+| Operation | Meaning | Result |
 |---|---|---|
-| `anyMatch(predicate)` | Có ít nhất một mô-đun thỏa điều kiện? | `boolean` |
-| `allMatch(predicate)` | Tất cả mô-đun có thỏa điều kiện? | `boolean` |
-| `noneMatch(predicate)` | Không có mô-đun nào thỏa điều kiện? | `boolean` |
-| `findFirst()` | Lấy phần tử đầu tiên theo thứ tự duyệt | `Optional<ApplicationModule>` |
-| `count()` | Đếm số mô-đun | `long` |
+| `anyMatch(predicate)` | Does at least one module satisfy the condition? | `boolean` |
+| `allMatch(predicate)` | Do all modules satisfy the condition? | `boolean` |
+| `noneMatch(predicate)` | Does no module satisfy the condition? | `boolean` |
+| `findFirst()` | Retrieve the first element in encounter order | `Optional<ApplicationModule>` |
+| `count()` | Count the number of modules | `long` |
 
-Các thao tác như `anyMatch` và `findFirst` có thể dừng sớm khi đã có kết quả. Điều này hữu ích khi chỉ cần trả lời một câu hỏi thay vì tạo toàn bộ danh sách.
+Operations such as `anyMatch` and `findFirst` can short-circuit as soon as a result is determined. This is useful when you only need to answer a single question rather than materialize an entire list.
 
-## 6. Tổng hợp thông tin và tạo báo cáo
+## 6. Aggregating Information and Generating Reports
 
-Stream cũng hữu ích khi cần tổng hợp thông tin từ mô hình mô-đun. Ví dụ, đếm số mô-đun được khám phá:
+Streams are also useful when aggregating information from the module model. For example, counting the number of discovered modules:
 
 ```java
 long moduleCount = modules.stream().count();
 System.out.println("Application modules: " + moduleCount);
 ```
 
-Hoặc tạo danh sách tên đã sắp xếp để hiển thị trong báo cáo kiến trúc:
+Or generating a sorted list of names to display in an architectural report:
 
 ```java
 List<String> moduleNames = modules.stream()
@@ -175,13 +175,13 @@ System.out.println("Discovered modules:");
 moduleNames.forEach(name -> System.out.println("- " + name));
 ```
 
-`distinct()` loại bỏ giá trị trùng theo quy tắc `equals` và `hashCode` của phần tử trong stream. Với ví dụ tên mô-đun, thao tác này không phải lúc nào cũng cần thiết vì tên mô-đun vốn được định danh trong mô hình; nó minh họa cách khử trùng lặp khi pipeline có thể tạo ra dữ liệu lặp.
+`distinct()` removes duplicates according to the `equals` and `hashCode` rules of the stream elements. For the module name example, this operation is not always necessary because module names are already distinct identifiers in the model; it illustrates how to deduplicate when a pipeline might produce repeated data.
 
-Nếu cần nhiều chỉ số từ cùng một mô hình, hãy cân nhắc tạo một đối tượng kết quả báo cáo sau khi thực hiện các phép tổng hợp cần thiết. Không nên thu thập toàn bộ đối tượng vào nhiều danh sách chỉ để tính một giá trị đơn giản.
+If you need multiple metrics from the same model, consider building a report result object after performing the necessary aggregations. Avoid collecting all objects into multiple lists just to compute a simple value.
 
-## 7. Ví dụ hoàn chỉnh trong một bài kiểm thử
+## 7. Complete Example in a Test
 
-Một bài kiểm thử có thể dùng stream để xác nhận ứng dụng đã khám phá được những mô-đun mong đợi và tạo danh sách tên ổn định:
+A test can use streams to confirm that the application has discovered the expected modules and to produce a deterministic list of names:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -209,27 +209,27 @@ class ApplicationModuleStreamTests {
 }
 ```
 
-Ví dụ giả định ứng dụng có các mô-đun `orders` và `inventory`. Trong dự án thực tế, thay `ShopApplication.class` bằng lớp ứng dụng gốc và thay các tên trong assertion bằng tên mô-đun đã khai báo. Bài kiểm thử này kiểm tra kết quả khám phá và cách chuyển dữ liệu bằng stream; nó chưa kiểm tra các quy tắc phụ thuộc giữa mô-đun.
+The example assumes the application has `orders` and `inventory` modules. In a real project, replace `ShopApplication.class` with your root application class and replace the names in the assertion with your declared module names. This test checks discovery results and stream data transformation; it does not yet verify dependency rules between modules.
 
-Nếu muốn xác minh cả cấu trúc kiến trúc, hãy thực hiện kiểm tra riêng:
+If you also want to verify the architectural structure, run the check separately:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 modules.verify();
 ```
 
-`verify()` kiểm tra mô hình theo các quy tắc kiến trúc Spring Modulith áp dụng. Việc duyệt stream và việc xác minh kiến trúc giải quyết hai nhu cầu khác nhau: một bên giúp truy vấn hoặc trình bày mô hình, bên kia kiểm tra tính hợp lệ của cấu trúc.
+`verify()` checks the model against the architectural rules enforced by Spring Modulith. Stream iteration and architectural verification address two different needs: one helps query or present the model, while the other checks the validity of the structure.
 
-## 8. Lưu ý khi sử dụng stream
+## 8. Notes When Using Streams
 
-- **Tạo stream mới cho mỗi lần duyệt.** Không lưu một stream đã tiêu thụ để tái sử dụng. Hãy giữ `ApplicationModules` làm mô hình nguồn và gọi `stream()` cho từng pipeline.
-- **Ưu tiên pipeline không có side effect.** Dùng `map` để chuyển đổi và `filter` để chọn phần tử. Hạn chế cập nhật trạng thái bên ngoài trong các thao tác trung gian.
-- **Không dùng `peek` cho logic nghiệp vụ.** `peek` có thể hữu ích khi gỡ lỗi pipeline, nhưng hành vi của nó phụ thuộc vào việc pipeline có được tiêu thụ và phần tử có đi qua vị trí đó hay không.
-- **Sắp xếp khi cần kết quả ổn định.** Nếu xuất báo cáo, sinh snapshot hoặc so sánh kết quả kiểm thử, hãy dùng `sorted()` thay vì dựa vào thứ tự duyệt mặc định.
-- **Chọn thao tác phù hợp với kết quả cần có.** Dùng `anyMatch` nếu chỉ cần câu trả lời đúng/sai; dùng `findFirst` nếu cần một phần tử; dùng `collect` nếu thực sự cần danh sách.
-- **Tránh parallel stream cho mô hình nhỏ.** Duyệt metadata mô-đun thường không phải tác vụ tính toán nặng. Parallel stream có thể làm luồng xử lý khó hiểu hơn mà không mang lại lợi ích đáng kể.
-- **Không nhầm truy vấn mô hình với kiểm chứng mô hình.** Lọc được một mô-đun hoặc in ra toàn bộ tên không chứng minh rằng các phụ thuộc đều hợp lệ. Hãy gọi `verify()` khi mục tiêu là kiểm tra quy tắc kiến trúc.
+- **Create a new stream for each traversal.** Do not store a consumed stream for reuse. Keep `ApplicationModules` as the source model and call `stream()` for each pipeline.
+- **Prefer side-effect-free pipelines.** Use `map` for transformations and `filter` for selecting elements. Avoid mutating external state inside intermediate operations.
+- **Do not use `peek` for business logic.** `peek` can be helpful when debugging a pipeline, but its execution depends on whether the pipeline is consumed and whether elements reach that stage.
+- **Sort when deterministic output is required.** If you export reports, generate snapshots, or compare test results, use `sorted()` rather than relying on the default iteration order.
+- **Choose the operation that matches the needed result.** Use `anyMatch` if you only need a true/false answer; use `findFirst` if you need one element; use `collect` if you genuinely need a list.
+- **Avoid parallel streams for small models.** Iterating over module metadata is rarely CPU-bound. Parallel streams can make execution flow harder to follow without providing meaningful benefits.
+- **Do not confuse querying the model with verifying the model.** Filtering a module or printing all names does not prove that dependencies are valid. Call `verify()` when the goal is checking architectural rules.
 
-## Kết luận
+## Conclusion
 
-`ApplicationModules.stream()` cung cấp cách tự nhiên để duyệt các `ApplicationModule` đã được Spring Modulith khám phá. Kết hợp `filter`, `map`, `sorted`, `findFirst`, `anyMatch` và `collect`, ta có thể tìm mô-đun, tạo danh sách, kiểm tra điều kiện và xây dựng báo cáo kiến trúc bằng những pipeline ngắn, dễ đọc. Hãy xem `ApplicationModules` là nguồn của mô hình, tạo stream mới cho mỗi phép xử lý và dùng `verify()` riêng khi cần bảo vệ các quy tắc phụ thuộc của modular monolith.
+`ApplicationModules.stream()` provides a natural way to iterate over the `ApplicationModule` instances discovered by Spring Modulith. By combining `filter`, `map`, `sorted`, `findFirst`, `anyMatch`, and `collect`, you can search for modules, build lists, evaluate conditions, and generate architectural reports using short, readable pipelines. Treat `ApplicationModules` as the source model, create a fresh stream for each processing pass, and use `verify()` separately when you need to safeguard the dependency rules of a modular monolith.

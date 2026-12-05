@@ -1,23 +1,23 @@
-# Java record và giới hạn cần kiểm tra khi entity có metadata thay đổi trong Spring Data Couchbase
+# Java Records and Limits to Verify When Entities Have Changing Metadata in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `record` phù hợp với **value object** và có thể dùng làm **root entity Couchbase** trong những điều kiện nhất định.
-2. Ánh xạ record qua `@Document`, `@Id`, `@Field`, `@Version` và canonical constructor của Java.
-3. Phân biệt dữ liệu **bất biến trong object Java** với metadata **có thể đổi sau khi ghi** của Couchbase, đặc biệt là CAS và expiry.
-4. Thiết kế thao tác thay đổi bằng cách **tạo record mới**, giữ đúng document key và phiên bản CAS đã đọc; nhận lại instance sau `save`.
-5. Xác định những điểm cần kiểm chứng khi dùng generated ID, version, collection lồng nhau, schema evolution, SQL++ projection và API reactive.
-6. Viết kiểm thử đọc–ghi và ghi đồng thời để quyết định **record**, immutable class hay mutable entity là lựa chọn đúng.
+1. Explain why a `record` fits **value objects** well and can serve as a **Couchbase root entity** under certain conditions.
+2. Map a record via `@Document`, `@Id`, `@Field`, `@Version`, and Java's canonical constructor.
+3. Distinguish **immutable data inside a Java object** from **mutable metadata after writes** in Couchbase, especially CAS and expiry.
+4. Design mutating operations by **creating a new record**, preserving the loaded document key and CAS version; capture the returned instance after `save`.
+5. Identify what must be verified when using generated IDs, versions, nested collections, schema evolution, SQL++ projections, and reactive APIs.
+6. Write read–write and concurrent-write tests to decide whether a **record**, an immutable class, or a mutable entity is the right choice.
 
-Đây là bài thuộc chương **Mô hình tài liệu** của module **SPRING_DATA_COUCHBASE**. Module dùng Spring Data để ánh xạ Java document, thao tác bằng repository/`CouchbaseTemplate`, truy vấn SQL++ và vận hành Couchbase theo bucket/scope/collection, index, TTL, CAS, transaction hoặc reactive API. Record không thay đổi các khả năng này; nó thay đổi **cách object Java được tạo và cách ứng dụng nhận trạng thái mới**.
+This lesson belongs to the **Document Modeling** chapter of the **SPRING_DATA_COUCHBASE** module. The module uses Spring Data to map Java documents, interact via repositories/`CouchbaseTemplate`, run SQL++ queries, and operate Couchbase with bucket/scope/collection, indexes, TTL, CAS, transactions, or reactive APIs. Records do not alter these capabilities; they change **how Java objects are instantiated and how the application receives new state**.
 
-## 1. Bản chất của record: bất biến tham chiếu, không phải bất biến toàn hệ thống
+## 1. Nature of Records: Reference Immutability, Not System-Wide Immutability
 
-Java `record` là một loại class đặc biệt dùng biểu diễn dữ liệu. Các component sinh ra field `private final`, accessor, canonical constructor cùng `equals`, `hashCode` và `toString`.
+A Java `record` is a special kind of class designed to model data. Components generate `private final` fields, accessors, a canonical constructor, along with `equals`, `hashCode`, and `toString`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record ProductSummary(String sku, String displayName, long priceVnd) {
@@ -25,15 +25,15 @@ public record ProductSummary(String sku, String displayName, long priceVnd) {
         if (sku == null || sku.isBlank()
                 || displayName == null || displayName.isBlank()
                 || priceVnd < 0) {
-            throw new IllegalArgumentException("ProductSummary không hợp lệ");
+            throw new IllegalArgumentException("Invalid ProductSummary");
         }
     }
 }
 ~~~
 
-Bạn đọc dữ liệu bằng `summary.sku()` chứ không mặc nhiên có `summary.getSku()`. Không có setter vì các component không thể được gán lại sau khi khởi tạo.
+You read fields via `summary.sku()` rather than `summary.getSku()` by default. There are no setters because components cannot be reassigned after construction.
 
-Nhưng điều đó **chỉ bảo đảm bất biến nông** (*shallow immutability*):
+However, this **only guarantees shallow immutability**:
 
 ~~~java
 public record Basket(List<String> skus) {}
@@ -41,11 +41,11 @@ public record Basket(List<String> skus) {}
 List<String> source = new ArrayList<>(List.of("coffee250"));
 Basket basket = new Basket(source);
 
-source.add("cup01");       // Có thể làm thay đổi nội dung basket.skus().
-basket.skus().add("tea01"); // Cũng có thể thay đổi danh sách nếu là ArrayList.
+source.add("cup01");       // May mutate the contents of basket.skus().
+basket.skus().add("tea01"); // May also mutate the list if it is an ArrayList.
 ~~~
 
-Với collection mutable, record chỉ giữ một reference bất biến. Để phòng ngừa sửa qua reference, dùng defensive copy ở compact constructor:
+For mutable collections, a record only holds an immutable reference. To guard against mutation through the reference, perform a defensive copy in the compact constructor:
 
 ~~~java
 public record Basket(List<String> skus) {
@@ -55,60 +55,60 @@ public record Basket(List<String> skus) {
 }
 ~~~
 
-`List.copyOf` tạo danh sách không thể thêm/xóa phần tử và từ chối phần tử `null`. Nếu phần tử là object mutable, cần chọn value object bất biến hoặc sao chép sâu khi thật sự cần.
+`List.copyOf` produces a list that forbids adding/removing elements and rejects `null` elements. If elements are mutable objects, choose immutable value objects or deep-copy when truly needed.
 
-**Giới hạn quan trọng:** record không khiến JSON trong Couchbase bất biến. Một process khác vẫn có thể cập nhật document qua SDK/SQL++; CAS thay đổi dù record Java của bạn không hề bị sửa. Đó là lý do phải tách biệt **object state** và **persistence metadata**.
+**Crucial limit:** records do not make JSON in Couchbase immutable. Another process can still update the document via SDK/SQL++; CAS changes even though your Java record was untouched. That is why **object state** must be separated from **persistence metadata**.
 
-## 2. Phân biệt record, entity và metadata Couchbase
+## 2. Distinguishing Records, Entities, and Couchbase Metadata
 
-Một document Couchbase có:
+A Couchbase document has:
 
-- **Document key:** định danh document trong một collection, dùng cho các lệnh KV.
-- **JSON body:** các field miền nghiệp vụ; có thể được ánh xạ thành record components.
-- **CAS:** số phiên bản opaque do Couchbase quản lý, thay đổi khi document bị mutation; Spring Data có thể ánh xạ qua `@Version`.
-- **Expiry / TTL:** thời điểm hết hạn hoặc chính sách thời hạn của document; không phải Java record component mặc định.
-- **Thông tin kiểu ánh xạ:** ví dụ `_class` trong JSON body nếu Spring Data type mapper ghi nó; khác document key/CAS.
+- **Document key:** identifies a document in a collection, used for KV commands.
+- **JSON body:** business domain fields; can be mapped to record components.
+- **CAS:** an opaque version token managed by Couchbase that changes when the document mutates; Spring Data can map it via `@Version`.
+- **Expiry / TTL:** expiration time or retention policy of the document; not a Java record component by default.
+- **Type mapping info:** e.g., `_class` in the JSON body if written by Spring Data's type mapper; distinct from document key/CAS.
 
 ~~~mermaid
 flowchart LR
     R["Java record Product\nid, cas, name, price"] -->|"save"| K["Couchbase document"]
     K --> M["Metadata: key / CAS / expiry"]
     K --> B["JSON body: display_name / price_vnd / _class"]
-    K -->|"read + mapping"| R2["Record Product mới"]
-    R2 -->|"rename() tạo bản sao"| R3["Record mới, giữ key/CAS"]
-    R3 -->|"save, CAS kiểm tra"| K
+    K -->|"read + mapping"| R2["New Product record"]
+    R2 -->|"rename() creates copy"| R3["New record, keeps key/CAS"]
+    R3 -->|"save, CAS checked"| K
 ~~~
 
-Đối với entity record, annotation quyết định component nào đi đến đâu:
+For an entity record, annotations decide where each component maps:
 
-| Record component | Annotation | Nguồn/đích |
+| Record Component | Annotation | Source/Target |
 | --- | --- | --- |
-| `String id` | `@Id` của Spring Data | Document key (metadata), **không tự là field JSON** |
-| `Long cas` | `@Version` | CAS (metadata), dùng cho optimistic locking |
-| `String displayName` | `@Field("display_name")` | Field JSON `display_name` |
-| `long priceVnd` | `@Field("price_vnd")` | Field JSON `price_vnd` |
-| `List<String> tags` | `@Field` | Mảng JSON `tags` |
-| `Instant createdAt` | `@Field("created_at")` | Field JSON với biểu diễn do converter quyết định |
+| `String id` | Spring Data `@Id` | Document key (metadata), **not automatically a JSON field** |
+| `Long cas` | `@Version` | CAS (metadata), used for optimistic locking |
+| `String displayName` | `@Field("display_name")` | JSON field `display_name` |
+| `long priceVnd` | `@Field("price_vnd")` | JSON field `price_vnd` |
+| `List<String> tags` | `@Field` | JSON array `tags` |
+| `Instant createdAt` | `@Field("created_at")` | JSON field formatted by converter |
 
-**Không sử dụng `@Version` như schema version.** Một trường JSON `schema_version` mô tả phiên bản cấu trúc dữ liệu và do ứng dụng quản lý; CAS mô tả phiên bản ghi vật lý của *một document*. Một record cùng key được lưu lại sẽ có CAS mới ngay cả khi schema không đổi.
+**Do not use `@Version` as a schema version.** A JSON field `schema_version` describes the data structure version managed by the application; CAS describes the physical write version of *one document*. Re-saving a record under the same key receives a new CAS even when the schema has not changed.
 
-## 3. Khi nào record là lựa chọn tốt?
+## 3. When Is a Record a Good Choice?
 
-| Đối tượng | Có nên dùng record? | Lý do và ràng buộc |
+| Object | Should You Use Record? | Rationale and Constraints |
 | --- | --- | --- |
-| Value object nhúng: `Dimensions`, `Money`, `AddressSnapshot` | **Rất phù hợp** | Giá trị nhỏ, khởi tạo đầy đủ, ít metadata do store thay đổi |
-| DTO/API response, SQL++ projection | **Phù hợp** | Truyền dữ liệu đọc, không cần lifecycle `@Id`/`@Version` |
-| Root entity có ID tạo trước, update theo copy-on-write | **Có thể** | Phải kiểm tra cách mapper nạp/trả CAS và ghi entity bất biến |
-| Root entity cần auto-generated key sau save | **Cần thử kỹ** | `id` final; framework phải tạo instance mới hoặc dùng cơ chế immutable property population |
-| Aggregate có nhiều thao tác cập nhật trạng thái | **Cân nhắc** | Mỗi thay đổi tạo record mới; có thể phù hợp, nhưng dễ làm mất CAS nếu copy sai |
-| Đối tượng kế thừa base class có state | **Không phù hợp trực tiếp** | Record là final và không extend class nghiệp vụ khác |
-| Entity có field mutable và cần sửa tại chỗ bằng setter | **Không phù hợp với lối viết đó** | Không có setters; phải đổi thiết kế cập nhật |
+| Embedded value objects: `Dimensions`, `Money`, `AddressSnapshot` | **Great fit** | Small values, initialized completely, no store-mutated metadata |
+| DTO/API responses, SQL++ projections | **Good fit** | Transfers read data, no `@Id`/`@Version` lifecycle needed |
+| Root entity with pre-assigned ID, copy-on-write updates | **Possible** | Must verify how mapper loads/returns CAS and persists immutable entities |
+| Root entity needing auto-generated key after save | **Test thoroughly** | `id` is final; framework must create a new instance or use immutable property population |
+| Aggregate with frequent state mutations | **Consider carefully** | Every change allocates a new record; easy to drop CAS if copied incorrectly |
+| Object extending a stateful base class | **Not directly suitable** | Records are final and cannot extend another business class |
+| Entity with mutable fields needing in-place setter edits | **Incompatible with that style** | No setters; update design must change |
 
-Không có quy tắc “cứ Spring Data là phải dùng POJO mutable” hay “mọi entity nên đổi thành record”. Đối với root có metadata **thay đổi khi save** và các ràng buộc vận hành đặc biệt, hãy đánh giá phiên bản Spring Data Couchbase hiện dùng qua integration test, không suy từ khả năng compile.
+There is no rule that "Spring Data requires mutable POJOs" or "every entity should become a record." For roots with metadata **mutated on save** and special operational constraints, evaluate your active Spring Data Couchbase version via integration tests rather than assuming compile-time compatibility suffices.
 
-## 4. Ví dụ root entity record: ID ứng dụng tạo sẵn, CAS do Couchbase cấp
+## 4. Root Entity Record Example: App-Assigned ID, Couchbase-Issued CAS
 
-Giả sử sản phẩm nằm trong bucket `shop`, scope `catalog`, collection `products`. Bucket được cấu hình tại kết nối; scope/collection được khai báo trên entity.
+Suppose products live in bucket `shop`, scope `catalog`, collection `products`. The bucket is configured at the connection layer; scope/collection are declared on the entity.
 
 ### 4.1. Product.java
 
@@ -138,27 +138,27 @@ public record Product(
     @Field List<String> tags,
     @Field("created_at") Instant createdAt
 ) {
-    // Compact canonical constructor: chạy cả khi tạo mới lẫn khi đọc document.
+    // Compact canonical constructor: runs both on creation and when reading a document.
     public Product {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("Document key không hợp lệ");
+            throw new IllegalArgumentException("Invalid document key");
         }
         if (displayName == null || displayName.isBlank() || priceVnd < 0) {
-            throw new IllegalArgumentException("Thông tin sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product information");
         }
         Objects.requireNonNull(createdAt, "createdAt");
         tags = List.copyOf(Objects.requireNonNull(tags, "tags"));
     }
 
-    // Factory NGHIỆP VỤ: chỉ dùng khi tạo product mới.
+    // BUSINESS factory: only used when creating a new product.
     public static Product create(
             String sku, String name, long priceVnd) {
         if (sku == null || !sku.matches("[a-z0-9-]+")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         return new Product(
             "product::" + sku,
-            null, // Chưa có CAS do Couchbase trả về.
+            null, // No CAS returned from Couchbase yet.
             name,
             priceVnd,
             List.of(),
@@ -176,13 +176,13 @@ public record Product(
 
     public Product addTag(String tag) {
         if (tag == null || !tag.matches("[a-z0-9-]+")) {
-            throw new IllegalArgumentException("Tag không hợp lệ");
+            throw new IllegalArgumentException("Invalid tag");
         }
         if (tags.contains(tag)) {
             return this;
         }
         if (tags.size() >= 20) {
-            throw new IllegalStateException("Quá nhiều tag");
+            throw new IllegalStateException("Too many tags");
         }
         var next = new ArrayList<>(tags);
         next.add(tag);
@@ -191,79 +191,79 @@ public record Product(
 }
 ~~~
 
-**Những quyết định quan trọng:**
+**Key decisions:**
 
-1. `@Id` lấy **document key** từ `id`. Constructor không sinh ID khi đọc; factory tạo `product::` + SKU chỉ lúc tạo mới.
-2. `@Version` đánh dấu **CAS**. Dùng `Long` để biểu diễn trạng thái chưa có phiên bản bằng `null`; không đặt giá trị CAS tùy ý.
-3. `rename`, `changePrice` và `addTag` tạo bản sao **giữ nguyên `id` và `cas`** của snapshot đã đọc. Đổi `cas` bằng phép cộng hoặc tự lấy timestamp sẽ phá cơ chế optimistic locking.
-4. `createdAt` có mặt trong canonical constructor. Không gọi `Instant.now()` mỗi lần materialize document cũ.
-5. `tags = List.copyOf(tags)` tạo bản sao phòng ngừa mutation ngoài ý muốn. Các phần tử ở đây là `String` bất biến.
-6. Constructor từ chối dữ liệu không hợp lệ; đây là lợi ích, nhưng cũng khiến việc đọc **document cũ thiếu field** có thể thất bại cho tới khi migration.
+1. `@Id` binds **document key** from `id`. The constructor does not generate IDs on reads; the factory creates `product::` + SKU only on creation.
+2. `@Version` marks **CAS**. Use `Long` so an unsaved state is represented as `null`; never invent arbitrary CAS values.
+3. `rename`, `changePrice`, and `addTag` create copies **preserving `id` and `cas`** from the loaded snapshot. Incrementing `cas` or stamping a timestamp breaks optimistic locking.
+4. `createdAt` is part of the canonical constructor. Do not call `Instant.now()` every time an old document is materialized.
+5. `tags = List.copyOf(tags)` makes a defensive copy against accidental mutation. Elements here are immutable `String`s.
+6. The constructor rejects invalid data; that is beneficial, yet means reading **older documents missing fields** can fail until migrated.
 
-**Giới hạn cần xác minh:** cách Spring Data Couchbase sử dụng record component có `@Id`/`@Version`, khôi phục CAS và cấp bản sao với CAS mới sau ghi phụ thuộc tương thích của mapper với phiên bản framework đang chạy. Đoạn mã thể hiện một thiết kế cần kiểm thử tích hợp, không phải cam kết rằng mọi phiên bản Spring Data Couchbase đều hỗ trợ trọn vẹn lifecycle này.
+**Limit to verify:** how Spring Data Couchbase handles record components with `@Id`/`@Version`, restores CAS, and returns a copy with the refreshed CAS after writes depends on mapper compatibility in your active framework version. This code illustrates a design needing integration tests, not a guarantee that every Spring Data Couchbase version supports this full lifecycle identically.
 
-### 4.2. Document và metadata sau khi lưu
+### 4.2. Document and Metadata After Saving
 
-Với `Product.create("coffee250", "Cà phê hạt 250 g", 150000)`, body JSON có thể có dạng:
+With `Product.create("coffee250", "Coffee Beans 250 g", 150000)`, the JSON body can look like:
 
 ~~~text
 Bucket:        shop
 Scope:         catalog
 Collection:    products
 Document key:  product::coffee250
-CAS:           Couchbase cấp sau mutation
+CAS:           Issued by Couchbase after mutation
 ~~~
 
 ~~~json
 {
   "_class": "com.example.shop.catalog.Product",
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "price_vnd": 150000,
   "tags": [],
   "created_at": "2026-11-25T03:15:00Z"
 }
 ~~~
 
-`_class` là ví dụ về thông tin type mapper trong JSON; có thể khác theo cấu hình. `created_at` ở đây minh họa dạng ISO-8601; biểu diễn thời gian thực tế phải kiểm tra với converter được dùng. `id` và `cas` không xuất hiện trong body vì chúng thuộc document key và CAS metadata.
+`_class` illustrates type mapper metadata in JSON; it can vary by configuration. `created_at` here shows ISO-8601 form; verify actual timestamp formatting with the active converter. `id` and `cas` do not appear in the body because they belong to document key and CAS metadata.
 
-Dữ liệu sau khi đọc lại có thể được biểu diễn trong Java thành một **instance record mới**, với `id() = "product::coffee250"` và `cas()` mang giá trị CAS mà Spring Data chuyển về kiểu `Long`.
+Upon reading back, data is represented in Java as a **new record instance**, with `id() = "product::coffee250"` and `cas()` holding the CAS converted to `Long` by Spring Data.
 
-## 5. Canonical constructor: lợi thế và rủi ro khi materialize
+## 5. Canonical Constructor: Benefits and Risks During Materialization
 
-Java record có **canonical constructor** tương ứng chính xác với các component. Spring Data Commons có quy tắc ưu tiên canonical constructor của record khi xác định đường khởi tạo persistence. Bạn không cần tự thêm constructor rỗng; record cũng không thể dùng kiểu setter-based population như POJO mutable.
+A Java record has a **canonical constructor** matching its components exactly. Spring Data Commons prioritizes a record's canonical constructor when resolving persistence instantiation. You do not need to add a no-arg constructor; records also cannot use setter-based population like mutable POJOs.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record Dimensions(int widthMm, int heightMm, int depthMm) {
     public Dimensions {
         if (widthMm <= 0 || heightMm <= 0 || depthMm <= 0) {
-            throw new IllegalArgumentException("Kích thước phải dương");
+            throw new IllegalArgumentException("Dimensions must be positive");
         }
     }
 }
 ~~~
 
-Khi JSON có đủ `widthMm`, `heightMm`, `depthMm`, mapper có thể dùng canonical constructor tạo object con. Nếu dữ liệu thiếu `heightMm`, constructor có thể nhận giá trị mặc định hoặc lỗi chuyển đổi theo mapper; những kiểm tra `> 0` trong ví dụ giúp phát hiện dữ liệu thiếu/sai thay vì tạo object có kích thước vô nghĩa.
+When JSON provides `widthMm`, `heightMm`, and `depthMm`, the mapper uses the canonical constructor to instantiate the child object. If data lacks `heightMm`, the constructor may receive a default or fail conversion depending on the mapper; the `> 0` checks in the example catch missing/corrupt data instead of silently creating nonsensical dimensions.
 
-### 5.1. @PersistenceCreator có cần trên record?
+### 5.1. Is @PersistenceCreator Needed on Records?
 
-Không cần đánh dấu `@PersistenceCreator` cho canonical constructor chỉ để Spring Data nhận ra record thông thường. Khi thiết kế các constructor/factory phức tạp, Spring Data cũng có cơ chế `@PersistenceCreator`:
+You do not need `@PersistenceCreator` on the canonical constructor just for Spring Data to recognize a standard record. When designing complex constructors or factories, Spring Data also supports `@PersistenceCreator`:
 
 ~~~java
 import org.springframework.data.annotation.PersistenceCreator;
 ~~~
 
-Nhưng đừng gắn annotation đó lên một factory **chỉ dành cho tạo mới**, ví dụ factory sinh ID ngẫu nhiên hoặc lấy thời gian hiện tại. Nếu persistence materialize bằng factory ấy, dữ liệu đọc từ Couchbase có thể bị sửa ý nghĩa.
+However, never place that annotation on a **creation-only** factory, such as one generating random IDs or reading current time. If persistence materializes via that factory, loading records from Couchbase will corrupt their meaning.
 
-Với root record, cách dễ dự đoán nhất thường là:
+For root records, the most predictable pattern is usually:
 
-- Canonical constructor chứa đầy đủ **persistent components**.
-- Static factory nghiệp vụ tạo object mới, bao gồm ID và timestamp ban đầu.
-- Các phương thức thay đổi trả record mới, giữ metadata đã đọc.
-- Query/projection có payload đủ để mapper dựng canonical constructor.
+- Canonical constructor taking all **persistent components**.
+- Business static factory creating new objects, including initial ID and timestamp.
+- Mutating methods returning new records while keeping loaded metadata.
+- Queries/projections returning payloads sufficient for the mapper to invoke the canonical constructor.
 
-### 5.2. Tên Java và tên JSON
+### 5.2. Java Names and JSON Names
 
 ~~~java
 public record ProductView(
@@ -272,13 +272,13 @@ public record ProductView(
 ) {}
 ~~~
 
-Constructor component dùng **tên Java** `displayName`, còn field lưu trữ trong Couchbase dùng `display_name`. Spring Data ánh xạ thông qua metadata `@Field`. Record giữ tên component trong metadata của Java; vẫn phải xác nhận cấu hình compiler/module access và converter thích hợp với môi trường thực.
+The constructor component uses the **Java name** `displayName`, whereas the persisted field in Couchbase uses `display_name`. Spring Data maps via `@Field` metadata. Records preserve component names in Java bytecode metadata; still verify compiler/module access configuration and converters in your runtime environment.
 
-`@Field` ở đây là annotation của `org.springframework.data.couchbase.core.mapping.Field`, không phải annotation của thư viện MongoDB/JPA. API Jackson dùng để tạo HTTP JSON có thể áp dụng quy tắc khác; response DTO không mặc nhiên giống JSON body của Couchbase.
+`@Field` here is `org.springframework.data.couchbase.core.mapping.Field`, not MongoDB's or JPA's annotation. Jackson rules used for HTTP JSON may differ; a response DTO does not inherently mirror the Couchbase document body.
 
-## 6. Repository: save trả về trạng thái mới, record cũ không đổi
+## 6. Repositories: `save` Returns New State, Old Record Stays Unchanged
 
-Định nghĩa repository cho root:
+Declare a repository for the root:
 
 ~~~java
 package com.example.shop.catalog;
@@ -289,7 +289,7 @@ public interface ProductRepository extends CouchbaseRepository<Product, String> 
 }
 ~~~
 
-Service minh họa:
+Illustrative service:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -309,7 +309,7 @@ public class ProductService {
 
     public Product rename(String key, String newName) {
         Product current = products.findById(key)
-            .orElseThrow(() -> new IllegalArgumentException("Không thấy Product"));
+            .orElseThrow(() -> new IllegalArgumentException("Product not found"));
 
         Product next = current.rename(newName);
         return products.save(next);
@@ -317,46 +317,46 @@ public class ProductService {
 }
 ~~~
 
-Không làm như sau:
+Do not do this:
 
 ~~~java
 Product loaded = products.findById(key).orElseThrow();
-loaded.rename("Tên mới");       // BỎ KẾT QUẢ: loaded không đổi.
-products.save(loaded);          // Có thể ghi lại trạng thái cũ.
+loaded.rename("New Name");       // DISCARDED RESULT: loaded is unchanged.
+products.save(loaded);          // May overwrite with stale state.
 ~~~
 
-Cách đúng:
+Correct approach:
 
 ~~~java
 Product loaded = products.findById(key).orElseThrow();
-Product next = loaded.rename("Tên mới");
+Product next = loaded.rename("New Name");
 Product saved = products.save(next);
 ~~~
 
-**Vì sao quan trọng?** CAS của Couchbase có thể đổi sau mỗi mutation, còn `cas` là một final record component. Framework không thể gọi `setCas(...)` trên instance cũ. Hãy kiểm tra **instance được trả về từ `save`** có metadata mới và liệu nó có cùng reference với instance truyền vào không; đừng dựa vào việc framework sửa record tại chỗ.
+**Why does this matter?** Couchbase's CAS changes on every mutation, while `cas` is a final record component. The framework cannot call `setCas(...)` on the old instance. Verify whether the **instance returned by `save`** holds refreshed metadata and whether it is a different reference from the passed-in instance; never assume the framework mutates a record in place.
 
-Trên một số đường ghi, giải pháp an toàn nhất khi cần chắc chắn CAS mới là **đọc lại document theo key**; phải đo overhead và xác minh cách repo/template phiên bản đang dùng trả metadata. Không bao giờ tự sinh một CAS mới trong Java.
+On some write paths, the safest way to be sure of the fresh CAS is to **re-read the document by key**; measure the overhead and verify how your repo/template version returns metadata. Never fabricate a new CAS in Java.
 
-### 6.1. Lifecycle các instance record
+### 6.1. Lifecycle of Record Instances
 
-| Thời điểm | `id()` | `cas()` | Đối tượng Java |
+| Moment | `id()` | `cas()` | Java Object |
 | --- | --- | --- | --- |
-| Factory tạo mới | `product::coffee250` | `null` | Record mới, chưa persist |
-| Sau `save` thành công | Cùng key | CAS mới (cần xác minh trả về) | Có thể là instance mới |
-| `findById` đọc lại | Cùng key | CAS thực tế của document | Record materialize mới |
-| `rename` trên bản vừa đọc | Cùng key | Giữ CAS hiện tại | Bản sao mới, chưa ghi |
-| `save` bản sao | Cùng key | Dùng CAS cũ để kiểm tra, Couchbase cấp CAS mới | Cần dùng kết quả/đọc lại |
-| Writer khác sửa trước | Cùng key | CAS của bạn đã cũ | Có thể lỗi optimistic locking |
+| Created by factory | `product::coffee250` | `null` | New record, unsaved |
+| After successful `save` | Same key | New CAS (verify returned value) | Potentially a new instance |
+| Reloaded via `findById` | Same key | Actual document CAS | Newly materialized record |
+| `rename` on loaded copy | Same key | Keeps current CAS | New copy, unsaved |
+| `save` copy | Same key | Uses old CAS to check, Couchbase issues new CAS | Capture result or reload |
+| Another writer edits first | Same key | Your CAS is stale | May raise optimistic locking error |
 
-Đây là **đường đi logic cần kiểm chứng**, không phải chi tiết rằng `save` bắt buộc phải trả instance khác trên mọi phiên bản. Kết luận chắc chắn là **record cũ không thể bị thay đổi giá trị component tại chỗ**.
+This is a **logical lifecycle to verify**, not a claim that `save` must return a distinct reference in every version. What is guaranteed is that **the old record cannot have its component values mutated in place**.
 
-### 6.2. Không nhầm save với insert-only
+### 6.2. Do Not Confuse `save` with Insert-Only
 
-`save` có ngữ nghĩa tạo/cập nhật tùy trạng thái entity và cơ chế persistence của phiên bản. Nếu yêu cầu “một SKU chỉ được tạo đúng một lần”, hãy dùng thao tác có ngữ nghĩa **insert-only** và xử lý key đã tồn tại. Với entity có `@Version Long cas`, việc `cas == null` có thể là dấu hiệu “chưa lưu”; đừng tự điền một CAS bất kỳ để ép framework nhận đó là update.
+`save` carries create/update semantics depending on entity state and persistence version. If business rules require "an SKU may be created strictly once," use an **insert-only** operation and handle key-already-exists errors. With `@Version Long cas`, `cas == null` can signal "unsaved"; never fill in an arbitrary CAS to force the framework to treat it as an update.
 
-## 7. CAS / @Version: record không giải quyết ghi đồng thời
+## 7. CAS / @Version: Records Do Not Solve Concurrent Writes
 
-Giả sử hai request đọc cùng document ở CAS A:
+Suppose two requests read the same document at CAS A:
 
 ~~~mermaid
 sequenceDiagram
@@ -368,14 +368,14 @@ sequenceDiagram
     DB-->>A: Product CAS=A
     DB-->>B: Product CAS=A
     A->>DB: save(rename, expected CAS=A)
-    DB-->>A: Thành công, CAS=B
+    DB-->>A: Success, CAS=B
     B->>DB: save(changePrice, expected CAS=A)
     DB-->>B: CAS mismatch / conflict
 ~~~
 
-Không có `@Version` hoặc cơ chế CAS phù hợp, một writer ghi snapshot cũ có thể **ghi đè thay đổi** của writer khác. Với `@Version`, Spring Data Couchbase có thể sử dụng CAS để thực hiện optimistic locking; khi xung đột, tầng ứng dụng xử lý `OptimisticLockingFailureException`.
+Without `@Version` or an appropriate CAS mechanism, a writer saving a stale snapshot can **overwrite changes** made by another writer. With `@Version`, Spring Data Couchbase can use CAS for optimistic locking; on conflict, the application layer catches `OptimisticLockingFailureException`.
 
-Ví dụ mẫu xử lý **báo xung đột**:
+Illustrative **conflict reporting** pattern:
 
 ~~~java
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -387,85 +387,85 @@ public Product renameSafely(String key, String name) {
         return products.save(changed);
     } catch (OptimisticLockingFailureException conflict) {
         throw new IllegalStateException(
-            "Product đã được cập nhật bởi request khác", conflict
+            "Product was updated by another request", conflict
         );
     }
 }
 ~~~
 
-Nếu cần **retry**, phải đọc lại document, xây lại record, đánh giá lại điều kiện nghiệp vụ và chỉ thử trong số lần giới hạn. Không retry bằng cách gọi lại `save(staleRecord)` nhiều lần. Tránh chạy lặp side effect như gửi email, trừ tiền hoặc publish sự kiện nếu chưa có idempotency.
+If **retrying**, re-read the document, rebuild the record, re-evaluate business conditions, and cap retry attempts. Never retry by calling `save(staleRecord)` repeatedly. Avoid repeating side effects like sending emails, charging payments, or publishing events without idempotency.
 
-### 7.1. Vì sao equals/hashCode sinh tự động của record cần chú ý?
+### 7.1. Why Watch Auto-Generated `equals`/`hashCode` on Records?
 
-Record sinh `equals` và `hashCode` từ **toàn bộ components**, bao gồm `cas`, danh sách, giá và tên. Hai record có cùng document key nhưng CAS khác nhau có thể **không bằng nhau** theo `equals`.
+A record generates `equals` and `hashCode` from **all components**, including `cas`, lists, price, and name. Two records with the same document key but different CAS values will **not be equal** under `equals`.
 
 ~~~java
-// Cùng id nhưng khác version hoặc displayName:
+// Same id but different version or displayName:
 boolean sameIdentity = first.id().equals(second.id());
-// sameIdentity có thể true trong khi first.equals(second) là false.
+// sameIdentity can be true while first.equals(second) is false.
 ~~~
 
-Bởi vậy:
+Therefore:
 
-- Đừng dùng `record.equals()` như phép kiểm tra **cùng entity identity** khi entity có metadata/trạng thái thay đổi.
-- Tránh dùng record root làm **key của HashMap/HashSet có vòng đời qua nhiều lần save** nếu code dựa vào identity bằng document key.
-- Khi đối chiếu entity sau cập nhật, kiểm tra `id()` cho định danh và so trạng thái/CAS một cách tường minh.
+- Do not use `record.equals()` to check **same entity identity** when entities have changing metadata or state.
+- Avoid using root records as **keys in a `HashMap`/`HashSet` spanning multiple saves** if code relies on document-key identity.
+- When comparing entities after updates, check `id()` for identity and compare state/CAS explicitly.
 
-Đây không phải lỗi của record: đó là khác biệt giữa **value equality** và **entity identity**.
+This is not a bug in records: it is the difference between **value equality** and **entity identity**.
 
-## 8. Generated ID và @Version là điểm cần kiểm chứng kỹ nhất
+## 8. Generated IDs and @Version Need the Most Verification
 
-### 8.1. Nếu ID được tạo trước khi save
+### 8.1. If ID Is Assigned Before `save`
 
-Cách ít phức tạp là ứng dụng tạo key ổn định trong factory:
+The least complex pattern has the application build a stable key in a factory:
 
 ~~~java
-Product p = Product.create("coffee250", "Cà phê hạt", 150000);
+Product p = Product.create("coffee250", "Coffee Beans", 150000);
 // p.id() = "product::coffee250"; p.cas() = null
 Product saved = repository.save(p);
 ~~~
 
-Không cần đợi store gán một ID vào field final. `@Id` chỉ chọn component dùng làm document key, **không tự sinh** key nếu thiếu cơ chế rõ ràng.
+No waiting for the store to populate a final field with an ID. `@Id` merely marks the component acting as the document key; it **does not auto-generate** keys without an explicit mechanism.
 
-### 8.2. Nếu dùng @GeneratedValue của Spring Data Couchbase
+### 8.2. If Using Spring Data Couchbase's @GeneratedValue
 
-Spring Data Couchbase có annotation `@GeneratedValue` và các chiến lược tạo key. Với record root có `@Id String id` final, mapper có thể phải **tạo một record mới chứa ID đã sinh** hoặc sử dụng cơ chế immutable property population phù hợp. Không có setter để gán ID vào bản cũ.
+Spring Data Couchbase provides `@GeneratedValue` and key generation strategies. For a root record with a final `@Id String id`, the mapper must **create a new record containing the generated ID** or use immutable property population. There is no setter to assign an ID onto the old instance.
 
-Vì vậy trước khi dùng record cùng generated ID, cần xác minh:
+Therefore, before pairing records with generated IDs, verify:
 
-1. Cơ chế tạo key trên **đúng phiên bản** Spring Data Couchbase.
-2. Record dùng canonical constructor có thể nhận ID/CAS đã tạo hay không.
-3. `save` trả lại đúng instance/giá trị ID đã sinh hay phải đọc lại.
-4. `isNew` detection có phân biệt create/update đúng với `@Version` nullable.
-5. Repository, template và reactive API có cùng kết quả với cấu hình đó không.
+1. Key generation behavior on your **exact** Spring Data Couchbase version.
+2. Whether the record's canonical constructor can accept the generated ID/CAS.
+3. Whether `save` returns the instance with the generated ID or requires reloading.
+4. Whether `isNew` detection distinguishes create vs. update properly with nullable `@Version`.
+5. Whether repositories, templates, and reactive APIs behave consistently under that configuration.
 
-Nếu một tình huống không được framework hỗ trợ ổn định, đừng cố “lách” bằng reflection sửa `final`. Thay vào đó **tạo ID ở service trước khi xây record**, hoặc dùng immutable class có phương thức `withId`/`withVersion` và kiểm thử mapping, hoặc chuyển sang entity mutable có kiểm soát.
+If a case is not cleanly supported by your framework version, do not hack around `final` with reflection. Instead, **generate the ID in the service before building the record**, use an immutable class with `withId`/`withVersion` methods and verify mapping, or switch to a controlled mutable entity.
 
-### 8.3. Với record, CAS cũng cần một bản sao mới
+### 8.3. For Records, CAS Also Requires a New Copy
 
-Ngay cả khi ID đã có từ đầu, `@Version Long cas` là metadata sẽ thay đổi. Record không thể cập nhật component `cas` tại chỗ. Muốn thực hiện nhiều lần cập nhật nối tiếp, service phải giữ record **được cập nhật CAS qua mapper** hoặc đọc lại từ store.
+Even with a pre-assigned ID, `@Version Long cas` is mutable metadata. A record cannot update its `cas` component in place. To perform consecutive updates, the service must keep the record **with refreshed CAS returned via the mapper** or reload from the store.
 
-Không nên:
+Do not do this:
 
 ~~~java
-// Sai: tự tăng CAS như version nghiệp vụ.
+// Wrong: manually incrementing CAS like a business version.
 Product fakeNewVersion = new Product(
     old.id(), old.cas() + 1,
     old.displayName(), old.priceVnd(), old.tags(), old.createdAt()
 );
 ~~~
 
-CAS là opaque token do Couchbase quản lý, **không phải bộ đếm tăng 1** do ứng dụng tự ghi. Câu trên còn có thể ném lỗi khi `old.cas() == null`.
+CAS is an opaque token managed by Couchbase, **not a `+1` counter** incremented by application code. The snippet above will also throw if `old.cas() == null`.
 
-### 8.4. TTL là metadata không có trong record
+### 8.4. TTL Is Metadata Outside the Record
 
-Khi khai báo `@Document(expiry = 3600)` cho một entity được phép hết hạn, thời gian hết hạn áp dụng cho **document**, không cần field `expiry` trong JSON. Việc đưa một component `expiresAt` vào record có ý nghĩa **nghiệp vụ**, không tự áp TTL cho Couchbase trừ khi bạn cấu hình/áp dụng expiry tương ứng qua API.
+When declaring `@Document(expiry = 3600)` on an expiring entity, expiration applies to the **document**, requiring no `expiry` JSON field. Adding an `expiresAt` component to a record has **business** meaning; it does not automatically set Couchbase TTL unless you configure or apply expiry through the appropriate API.
 
-Nếu TTL thay đổi khi ghi lại, record được materialize thường không chứa toàn bộ ngữ cảnh expiry nếu ứng dụng chỉ ánh xạ `@Id` và `@Version`. Những hệ thống cần giữ chính xác thời điểm hết hạn phải có chiến lược đọc/ghi expiry rõ ràng qua SDK/template và kiểm thử, không suy từ bất biến Java.
+If TTL refreshes on writes, a materialized record will not contain the full expiry context if the application only maps `@Id` and `@Version`. Systems needing exact expiration timestamps must explicitly read/write expiry via SDK/template and test it, rather than inferring from Java immutability.
 
-## 9. Value object record lồng nhau thường đơn giản hơn root record
+## 9. Nested Value-Object Records Are Usually Simpler Than Root Records
 
-Record phát huy ưu thế rõ nhất khi **không trực tiếp mang metadata do Couchbase thay đổi**:
+Records shine brightest when they **do not directly carry metadata mutated by Couchbase**:
 
 ~~~java
 package com.example.shop.catalog;
@@ -479,20 +479,20 @@ public record Dimensions(
 ) {
     public Dimensions {
         if (widthMm <= 0 || heightMm <= 0 || depthMm <= 0) {
-            throw new IllegalArgumentException("Kích thước phải dương");
+            throw new IllegalArgumentException("Dimensions must be positive");
         }
     }
 }
 ~~~
 
-Trong entity:
+On an entity:
 
 ~~~java
 @Field
 private Dimensions dimensions;
 ~~~
 
-Body JSON có thể chứa:
+The JSON body can contain:
 
 ~~~json
 {
@@ -504,11 +504,11 @@ Body JSON có thể chứa:
 }
 ~~~
 
-`Dimensions` không phải root document, không cần `@Document`, `@Id` hay `@Version`. Nếu muốn thay `widthMm`, ứng dụng tạo `new Dimensions(...)` rồi ghi bản Product chứa value object mới. CAS vẫn thuộc root Product, không thuộc Dimensions.
+`Dimensions` is not a root document and needs no `@Document`, `@Id`, or `@Version`. To change `widthMm`, the application creates `new Dimensions(...)` and saves the `Product` holding the new value object. CAS still belongs to the root `Product`, not `Dimensions`.
 
-### 9.1. List và Map trong record
+### 9.1. List and Map Inside Records
 
-Nếu record chứa `List<OrderLine>` hoặc `Map<String, String>`, phải phòng ngừa mutable reference:
+If a record contains `List<OrderLine>` or `Map<String, String>`, guard against mutable references:
 
 ~~~java
 public record CartSnapshot(
@@ -524,31 +524,31 @@ public record CartSnapshot(
 public record CartLine(String sku, int quantity) {
     public CartLine {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("CartLine không hợp lệ");
+            throw new IllegalArgumentException("Invalid CartLine");
         }
     }
 }
 ~~~
 
-Đặt hai record `public` vào **hai tệp Java khác nhau** (hoặc dùng record lồng nhau phù hợp). `Map.copyOf` không bảo đảm thứ tự iteration; nếu thứ tự entry quan trọng cho UI, chọn biểu diễn có thứ tự rõ ràng như `List`.
+Place the two `public` records in **two separate Java files** (or use appropriate nested records). `Map.copyOf` does not guarantee iteration order; if entry order matters to the UI, choose an ordered representation like `List`.
 
-Cấu trúc JSON vẫn là array/object như với POJO. Record không làm converter tự kiểm soát tính duy nhất của mọi phần tử hay áp TTL riêng lên item lồng nhau.
+JSON structure remains arrays/objects just like POJOs. Records do not cause converters to enforce element uniqueness or apply separate TTLs to nested items.
 
-## 10. Schema evolution: constructor bất biến có thể từ chối dữ liệu cũ
+## 10. Schema Evolution: Immutable Constructors Can Reject Legacy Data
 
-Couchbase cho phép nhiều phiên bản JSON cùng tồn tại. Record là một kiểu cố định có canonical constructor với đúng số component; điều này làm những yêu cầu bắt buộc trở nên rõ ràng, nhưng cũng tạo **rủi ro materialization** khi schema thay đổi.
+Couchbase allows multiple JSON versions to coexist. A record is a fixed type whose canonical constructor expects the exact component count; this makes required contracts explicit, yet introduces **materialization risks** when schemas evolve.
 
-Ví dụ document cũ:
+Example legacy document:
 
 ~~~json
 {
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "price_vnd": 150000,
   "created_at": "2026-11-20T01:00:00Z"
 }
 ~~~
 
-Record mới đòi `tags`:
+A new record requires `tags`:
 
 ~~~java
 public Product {
@@ -556,48 +556,48 @@ public Product {
 }
 ~~~
 
-Nếu JSON cũ thiếu `tags`, mapper có thể đưa `null` vào constructor và ném lỗi. **Không nên gọi đó là lỗi Couchbase**; đó là xung đột giữa dữ liệu cũ và hợp đồng đối tượng mới.
+If legacy JSON omits `tags`, the mapper may pass `null` into the constructor and throw. **Do not call that a Couchbase bug**; it is a mismatch between old data and the new object contract.
 
-Lựa chọn xử lý:
+Handling options:
 
-| Cách | Khi áp dụng | Điều cần thận trọng |
+| Approach | When to Apply | Precautions |
 | --- | --- | --- |
-| Migration JSON trước khi triển khai | Có thể chuyển dữ liệu theo lô và kiểm soát writer | Kiểm chứng số lượng/missing; không ghi đè dữ liệu mới |
-| Canonical constructor có default hợp lệ | Trường mới thật sự là optional, mặc định có ý nghĩa | Phân biệt missing, JSON null và dữ liệu sai |
-| Reading converter tương thích nhiều schema | Dữ liệu cũ nhiều biến thể cần chuẩn hóa khi đọc | Phải có test cho từng version và mapping metadata |
-| DTO đọc cũ, chuyển sang miền mới | Cần decouple persistence schema và model bất biến | Có lớp chuyển đổi rõ ràng và kế hoạch loại schema cũ |
+| Migrate JSON before deployment | Batch transformation possible and writers controlled | Verify counts/missing fields; never overwrite newer writes |
+| Canonical constructor with valid defaults | New field is genuinely optional and default is meaningful | Distinguish missing, JSON null, and invalid data |
+| Multi-schema compatible reading converter | Old data has variants requiring normalization on read | Test every version and mapping metadata |
+| Read old DTO, convert to new domain model | Need decoupling between persistence schema and immutable model | Maintain clear conversion layer and retirement plan for old schema |
 
-Ví dụ **chỉ khi quy tắc miền cho phép** mặc định danh sách rỗng:
+Example **only when domain rules permit** defaulting to an empty list:
 
 ~~~java
 public Product {
     if (id == null || id.isBlank() || priceVnd < 0) {
-        throw new IllegalArgumentException("Product không hợp lệ");
+        throw new IllegalArgumentException("Invalid Product");
     }
     tags = tags == null ? List.of() : List.copyOf(tags);
     Objects.requireNonNull(createdAt, "createdAt");
 }
 ~~~
 
-Cẩn thận: `null` có thể đến từ JSON `null` **hoặc** field không tồn tại, tùy converter. Nếu hai trường hợp cần cách xử lý khác nhau, đừng ép cả hai thành list rỗng mà không phân biệt ở tầng dữ liệu.
+Be careful: `null` can originate from JSON `null` **or** a missing field, depending on the converter. If both cases require different semantics, do not collapse both into an empty list without distinguishing them in the data layer.
 
-### 10.1. Đổi tên field bằng @Field không tự migration
+### 10.1. Renaming Fields with @Field Does Not Auto-Migrate
 
 ~~~java
 @Field("display_name") String displayName
 ~~~
 
-Không tự biến JSON cũ `"displayName": "..."` thành `"display_name": "..."`. Khi record mới yêu cầu non-null, một phép rename schema chưa di trú có thể gây lỗi đọc ngay lập tức. Phải chuẩn bị reader tương thích hoặc migration và kiểm tra SQL++/index theo tên field thật.
+Does not automatically transform legacy JSON `"displayName": "..."` into `"display_name": "..."`. When a new record requires non-null values, an unmigrated field rename causes immediate read failures. Prepare compatible readers or migrations and verify SQL++/indexes against actual field names.
 
-### 10.2. Primitive và boxed type
+### 10.2. Primitives vs. Boxed Types
 
-`long priceVnd` không biểu diễn được “chưa có giá” bằng `null`. Trong một số mapping, field số thiếu có thể dẫn đến lỗi hoặc giá trị mặc định `0`; nếu `0` là giá trị hợp lệ, lỗi dữ liệu có thể khó nhận biết.
+`long priceVnd` cannot represent "no price yet" as `null`. Under some mappings, missing numeric fields cause errors or default to `0`; if `0` is a valid price, data corruption becomes hard to spot.
 
-Với trường optional, cân nhắc `Long`/kiểu miền có quy tắc rõ. Với trường bắt buộc, migration và validation phải xác nhận dữ liệu hiện hữu trước khi đổi constructor.
+For optional fields, consider `Long` or domain types with explicit rules. For required fields, migrations and validation must verify existing data before tightening constructors.
 
-### 10.3. Đừng sinh lại thời điểm hoặc khóa khi đọc
+### 10.3. Do Not Regenerate Timestamps or Keys on Reads
 
-Sai:
+Wrong:
 
 ~~~java
 public Product {
@@ -606,13 +606,13 @@ public Product {
 }
 ~~~
 
-Canonical constructor chạy khi **đọc lại** document. Việc tính lại ID/thời gian tại đây có thể khiến object Java không còn phản ánh key và lịch sử thực tế của Couchbase.
+The canonical constructor runs when **reloading** documents. Recomputing IDs or timestamps here makes the Java object diverge from the actual key and history in Couchbase.
 
-Đúng: factory mới sinh key/createdAt, còn canonical constructor khôi phục những giá trị đã lưu. Nếu dữ liệu cũ thiếu `createdAt`, dùng migration có căn cứ, không mặc định bằng thời điểm đọc.
+Right: factories generate new keys/`createdAt` values, while the canonical constructor restores persisted values. If legacy data lacks `createdAt`, run a justified migration instead of defaulting to read time.
 
-## 11. SQL++, repository projection và record DTO
+## 11. SQL++, Repository Projections, and Record DTOs
 
-Record rất tiện cho **projection đọc** vì không có vòng đời cập nhật metadata:
+Records are great for **read projections** since they have no metadata-update lifecycle:
 
 ~~~java
 public record ProductListItem(
@@ -622,7 +622,7 @@ public record ProductListItem(
 ) {}
 ~~~
 
-Một truy vấn SQL++ minh họa cho màn hình catalog:
+Illustrative SQL++ query for a catalog screen:
 
 ~~~sql
 SELECT META(p).id AS documentKey,
@@ -634,25 +634,25 @@ ORDER BY p.price_vnd ASC
 LIMIT 20;
 ~~~
 
-Đây là dữ liệu để ánh xạ **DTO/projection**, không phải một entity `Product` đầy đủ. Truy vấn thiếu `tags`, `created_at` và metadata CAS/type có thể làm materialization của record root thất bại hoặc tạo dữ liệu không đầy đủ. Khi dùng `@Query` trả entity, tuân thủ quy tắc chọn trường/metadata của Spring Data Couchbase, không chỉ lấy ba cột màn hình cần.
+This maps to a **DTO/projection**, not a full `Product` entity. Queries omitting `tags`, `created_at`, and CAS/type metadata fail to materialize the full root record or produce incomplete state. When using `@Query` to return entities, follow Spring Data Couchbase's field/metadata selection rules rather than fetching only three UI columns.
 
-`findById("product::coffee250")` thường đi qua đường KV theo key và không cần secondary index. Truy vấn theo `display_name`/`price_vnd` dùng SQL++ và cần index theo workload. **Record không thay đổi lựa chọn KV so với SQL++**, chỉ thay đổi cách converter dựng kết quả.
+`findById("product::coffee250")` normally goes via KV by key and requires no secondary index. Queries on `display_name`/`price_vnd` use SQL++ and need workload-aligned indexes. **Records do not change KV vs. SQL++ routing**, only how converters construct results.
 
-Một DTO record dùng cho HTTP JSON với Jackson cũng **không mặc nhiên** giống document JSON do Spring Data Couchbase ghi. Dùng lớp phản hồi riêng khi cần kiểm soát field bảo mật, tên hiển thị và API contract.
+A DTO record used for HTTP JSON with Jackson also **does not automatically match** the JSON document written by Spring Data Couchbase. Use dedicated response classes to control security fields, display names, and API contracts.
 
-## 12. Khi nào immutable class thay record sẽ phù hợp hơn?
+## 12. When Is an Immutable Class Better Than a Record?
 
-Record ngắn gọn nhưng có giới hạn:
+Records are concise, yet have limits:
 
-- **Không thể kế thừa class** chứa state/behavior; record là final.
-- Không có field instance tùy ý ngoài record components; các thông tin persistence quan trọng phải được thể hiện trong component hoặc quản lý ở lớp khác.
-- `equals/hashCode` theo toàn bộ state, đôi khi không phù hợp với entity identity chỉ dựa vào key.
-- Không có setter; framework phải hỗ trợ tái tạo instance khi ID/CAS được cấp hoặc thay đổi.
-- Schema thay đổi làm canonical constructor phải xử lý thêm component; dữ liệu cũ có thể không đáp ứng.
-- Nested object vẫn cần defensive copy nếu chứa mutable elements.
-- Một số cơ chế mapping/converter/version cụ thể có thể chưa được kiểm thử đầy đủ với record trong phiên bản đang dùng.
+- **Cannot extend a class** holding state/behavior; records are final.
+- No arbitrary instance fields outside record components; important persistence metadata must appear as components or live elsewhere.
+- `equals`/`hashCode` spans all state, which sometimes conflicts with key-based entity identity.
+- No setters; the framework must support re-instantiation when IDs/CAS are generated or updated.
+- Schema changes force the canonical constructor to handle new components; legacy data may not conform.
+- Nested objects still need defensive copies if they hold mutable elements.
+- Some specific mapping/converter/version mechanisms may not be thoroughly tested with records in your active version.
 
-Một **immutable class thông thường** có thể cung cấp API `withId`, `withVersion`, constructor `@PersistenceCreator` tường minh hoặc `equals` dựa trên identity theo quy tắc miền. Nó cho phép điều khiển property population/lifecycle nhiều hơn:
+A regular **immutable class** can offer `withId`, `withVersion`, explicit `@PersistenceCreator` constructors, or domain-based identity `equals`. It gives greater control over property population and lifecycle:
 
 ~~~java
 @Document
@@ -681,50 +681,50 @@ public final class ProductEntity {
 }
 ~~~
 
-Các `with...` trên là **phương thức tạo bản sao theo thiết kế**, không phải bảo đảm rằng mọi bản Spring Data Couchbase sẽ tự gọi chúng. Cần kiểm tra tích hợp nếu framework dự kiến dùng cơ chế đó để gán ID/CAS.
+These `with...` methods are **copy-returning methods by design**, not a guarantee that every Spring Data Couchbase version invokes them automatically. Run integration tests if expecting the framework to populate ID/CAS that way.
 
-Với entity mutable, có thể dùng field cập nhật nội bộ và bảo vệ invariant bằng phương thức miền. Chọn cách ít phức tạp nhất vẫn đáp ứng **tính đúng đắn của lifecycle**, không đổi record chỉ vì cú pháp ngắn.
+With mutable entities, internal field updates and invariant-enforcing domain methods remain straightforward. Choose the simplest model that preserves **lifecycle correctness**, rather than forcing records purely for shorter syntax.
 
-## 13. Metadata thay đổi khác với chuyển trạng thái nghiệp vụ
+## 13. Metadata Mutations Differ from Business State Transitions
 
-Đây là điểm dễ lẫn nhất khi thiết kế entity bất biến:
+This is the easiest point to confuse when designing immutable entities:
 
-| Loại thay đổi | Có phải ghi vào JSON body? | Cách tiếp cận |
+| Change Type | Written to JSON Body? | Approach |
 | --- | --- | --- |
-| `displayName` đổi | Có | Tạo record mới, giữ ID/CAS cũ, lưu dưới cùng key |
-| `priceVnd` đổi | Có | Kiểm tra nghiệp vụ, copy-on-write, CAS |
-| CAS đổi sau mutation | Không, là metadata | Nhận qua mapper/SDK, **không tự tính** |
-| Expiry đổi | Metadata document | Cấu hình TTL/SDK/template phù hợp |
-| Document key đổi | Không thể chỉ sửa field JSON | Tạo document key mới và xử lý tham chiếu/migration |
-| `schema_version` tăng | Nếu dùng thì là field nghiệp vụ/format trong JSON | Nâng schema/migration có kiểm soát |
-| `_class`/type alias thay | Type mapping trong JSON body | Cần tương thích đọc hoặc migration |
-| Thêm field bắt buộc | JSON body mới | Chuyển dữ liệu cũ trước khi constructor mới từ chối |
+| `displayName` changed | Yes | Create new record, keep old ID/CAS, save under same key |
+| `priceVnd` changed | Yes | Validate business rules, copy-on-write, CAS |
+| CAS changed after mutation | No, metadata | Receive via mapper/SDK, **never compute manually** |
+| Expiry changed | Document metadata | Configure TTL/SDK/template appropriately |
+| Document key changed | Cannot just edit a JSON field | Create new document key and handle references/migration |
+| `schema_version` incremented | If used, JSON business/format field | Controlled schema upgrade/migration |
+| `_class`/type alias changed | Type mapping in JSON body | Requires compatible reader or migration |
+| Added required field | New JSON body | Migrate legacy data before new constructor rejects it |
 
-**Ví dụ:** khi đổi `displayName`, record được tạo lại là chuyện Java. Nhưng CAS mới chỉ tồn tại sau ghi vào Couchbase; không đồng bộ CAS đúng thì lần cập nhật thứ hai có thể thất bại. Ngược lại, việc thêm `@Field("expiry") Instant expiresAt` chỉ tạo một trường JSON nghiệp vụ, không đồng nghĩa thiết lập TTL thật.
+**Example:** when `displayName` changes, reconstructing the record is purely in Java. Yet the new CAS only exists after writing to Couchbase; failing to capture the refreshed CAS causes the next update to fail. Conversely, adding `@Field("expiry") Instant expiresAt` only creates a business JSON field, not an actual Couchbase TTL.
 
-## 14. Kiểm thử tích hợp bắt buộc cho record root
+## 14. Mandatory Integration Tests for Record Roots
 
-Không nên chỉ viết unit test gọi `new Product(...)`. Mục tiêu là xác nhận **Spring Data Couchbase phiên bản dự án thực sự ánh xạ, lưu, đọc và cập nhật metadata đúng**.
+Do not stop at unit tests calling `new Product(...)`. The goal is to confirm **your project's version of Spring Data Couchbase actually maps, persists, loads, and refreshes metadata accurately**.
 
-### 14.1. Danh sách kiểm thử tối thiểu
+### 14.1. Minimum Test Matrix
 
-| Kịch bản | Cách kiểm tra | Kết quả cần đạt |
+| Scenario | How to Test | Expected Outcome |
 | --- | --- | --- |
-| Lưu Product mới | Factory `cas=null`, `repository.save` | Key đúng, JSON body đúng, không mất field |
-| Đọc lại Product | `findById` | Constructor nhận ID và CAS, `tags` không null |
-| Metadata sau save | So `saved.cas()` và record đọc lại | Không dựa vào record cũ; biết cách có CAS hiện hành |
-| Rename/cập nhật giá | `saved.rename` rồi `save` | Cùng key, trạng thái mới, CAS thay đổi |
-| Ghi đồng thời | Hai bản từ cùng CAS cùng save | Có cơ chế conflict theo CAS khi hỗ trợ `@Version` |
-| Document cũ thiếu tags | Chèn JSON cũ vào collection thử nghiệm | Default/migration hoặc lỗi có chủ đích |
-| Document cũ sai kiểu | `price_vnd` là string hoặc null | Lỗi rõ ràng, không âm thầm mất tiền |
-| Record nested | Product có Dimensions hoặc List value records | Ghi–đọc đúng giá trị lồng nhau |
-| Generated ID (nếu dùng) | Save record ID chưa gán | ID mới và CAS có thể truy xuất hợp lệ |
-| TTL | Đặt expiry ngắn trên entity thử nghiệm | Document hết hạn theo chính sách, không phải một field |
-| Reactive API (nếu dùng) | Save/get/update với reactive repository | Mapping và CAS tương đương đường blocking |
+| Save new Product | Factory `cas=null`, `repository.save` | Correct key, valid JSON body, no dropped fields |
+| Reload Product | `findById` | Constructor receives ID and CAS, `tags` non-null |
+| Metadata after save | Compare `saved.cas()` and reloaded record | Do not rely on stale record; verify how current CAS is obtained |
+| Rename/price update | `saved.rename` then `save` | Same key, new state, CAS changes |
+| Concurrent writes | Two copies from same CAS both save | CAS conflict raised when `@Version` is supported |
+| Legacy doc missing tags | Insert old JSON into test collection | Default/migration or intentional error |
+| Legacy doc wrong type | `price_vnd` as string or null | Clear error, no silent zeroing |
+| Nested records | Product with Dimensions or List of value records | Nested values write and read back accurately |
+| Generated ID (if used) | Save record with unassigned ID | New ID and CAS retrieved cleanly |
+| TTL | Set short expiry on test entity | Document expires per policy, not just a JSON field |
+| Reactive API (if used) | Save/get/update via reactive repository | Mapping and CAS match blocking path |
 
-### 14.2. Pseudocode JUnit cho ghi–đọc và CAS
+### 14.2. JUnit Pseudocode for Round-Trip and CAS
 
-Giả sử ứng dụng đã có `ProductRepository`, cấu hình Couchbase test riêng và test fixture có ID duy nhất:
+Assume the app has `ProductRepository`, isolated Couchbase test configuration, and unique test fixture IDs:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -732,17 +732,17 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.OptimisticLockingFailureException;
 
-// Giả định: @SpringBootTest với Couchbase test đã kết nối,
-// repo được inject và test fixture dùng key riêng biệt.
+// Assumption: @SpringBootTest with connected test Couchbase,
+// repository injected and test fixture uses an isolated key.
 @Test
 void productRecordRoundTripAndCas() {
     Product inserted = repository.save(
-        Product.create("coffee-test-01", "Cà phê test", 150000)
+        Product.create("coffee-test-01", "Test Coffee", 150000)
     );
 
     Product loaded = repository.findById(inserted.id()).orElseThrow();
 
-    assertEquals("Cà phê test", loaded.displayName());
+    assertEquals("Test Coffee", loaded.displayName());
     assertEquals(150000, loaded.priceVnd());
     assertEquals(List.of(), loaded.tags());
     assertNotNull(loaded.cas());
@@ -750,8 +750,8 @@ void productRecordRoundTripAndCas() {
     Product copy1 = repository.findById(inserted.id()).orElseThrow();
     Product copy2 = repository.findById(inserted.id()).orElseThrow();
 
-    Product updated = repository.save(copy1.rename("Cà phê mới"));
-    assertEquals("Cà phê mới", updated.displayName());
+    Product updated = repository.save(copy1.rename("New Coffee"));
+    assertEquals("New Coffee", updated.displayName());
 
     assertThrows(
         OptimisticLockingFailureException.class,
@@ -760,11 +760,11 @@ void productRecordRoundTripAndCas() {
 }
 ~~~
 
-Đây là **phác thảo kiểm thử tích hợp**, không phải test độc lập có thể chạy ngay khi thiếu test environment, import `List`, fixture cleanup và injection repository. Hãy dùng Testcontainers/môi trường Couchbase kiểm thử và database cô lập để tránh đụng dữ liệu thật. Nếu `save` không trả CAS phù hợp ở bản framework đang dùng, kiểm tra bằng lần đọc lại; đó là dấu hiệu cần điều chỉnh mô hình record/root, không nên giả vờ CAS đã tự có.
+This is an **integration test sketch**, not a standalone runnable test without test environment setup, `List` import, fixture cleanup, and repository injection. Use Testcontainers or an isolated test Couchbase instance to avoid touching production data. If `save` does not return the refreshed CAS in your framework version, verify via reload; that signals the record/root model needs adjustment rather than pretending CAS refreshed automatically.
 
-### 14.3. Kiểm tra JSON/metadata bằng SDK
+### 14.3. Inspecting JSON/Metadata with the SDK
 
-Cùng một key có thể được đọc bằng Couchbase Java SDK để đối chiếu:
+The same key can be inspected with the Couchbase Java SDK for verification:
 
 ~~~java
 var collection = cluster.bucket("shop")
@@ -778,41 +778,41 @@ System.out.println(body.getString("display_name"));
 System.out.println(result.cas());
 ~~~
 
-Giá trị `result.cas()` là metadata của document, còn `body.getString("display_name")` là field JSON. Document key được cung cấp bằng đối số `get(...)`, **không cần có field `id` trong body**.
+`result.cas()` is document metadata, while `body.getString("display_name")` is a JSON field. The document key is passed via `get(...)`, **requiring no `id` field in the body**.
 
-So CAS đọc bằng SDK với CAS đi vào record `@Version` để xác định cơ chế mapping ở phiên bản đang dùng.
+Compare the CAS read by the SDK with the CAS populated into the record's `@Version` to verify mapping behavior in your active version.
 
-## 15. Các lỗi thường gặp và cách khắc phục
+## 15. Common Errors and How to Fix Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Resolution |
 | --- | --- | --- |
-| Record compile nhưng `save`/read thất bại | Mapper/constructor/version không hỗ trợ tình huống cụ thể | Kiểm tra phiên bản, converter và integration test; cân nhắc immutable class |
-| `cas()` luôn null sau save | Record cũ không thể mutate, mapper không trả instance có CAS | Dùng kết quả `save`, đọc lại, xác minh ánh xạ `@Version` |
-| Save lần thứ hai bị conflict | Dùng record mang CAS cũ | Tải lại, copy trạng thái mới và xử lý concurrency |
-| Rename không có hiệu lực | Bỏ kết quả trả từ `rename` | Lưu record mới thay vì record cũ |
-| Giá trị tags bị đổi ngoài ý muốn | Chỉ `final` reference, không defensive copy | `List.copyOf`, dùng phần tử bất biến |
-| Document cũ đọc lỗi ở compact constructor | Thiếu field `tags` hoặc `created_at` | Migration/schema compatibility |
-| `@Version` bị dùng làm schema version | Nhầm CAS với field nghiệp vụ | Tách `schemaVersion` dạng field JSON |
-| ID tự đổi khi đọc lại | Sinh ID trong canonical constructor | Chỉ sinh ở factory tạo mới |
-| Test so hai record cùng key bị false | `equals` tính CAS và field khác | So `id()` để xác định entity identity |
-| Lấy SQL++ projection để dựng Product root | Thiếu field/cas cần cho constructor | Dùng DTO record cho projection hoặc SELECT theo mapping |
-| Thiếu dữ liệu record component mới | Schema đã đổi mà chưa migrate | Quy định default có căn cứ hoặc reading converter |
-| Record cần setter cho ID do store sinh | Không có setter và không có cơ chế tạo bản sao phù hợp | Tạo ID trước, dùng immutable class/wither hoặc entity mutable |
-| TTL hết hạn dù record không đổi | Expiry thuộc Couchbase metadata | Kiểm tra chính sách TTL, không suy từ Java object |
-| Dùng `record.equals` làm key map qua nhiều lần update | Value equality thay đổi theo state/CAS | Dùng document key dạng `String` làm map key |
+| Record compiles yet `save`/read fails | Mapper/constructor/version unsupported in scenario | Check versions, converters, and integration tests; consider immutable class |
+| `cas()` stays null after save | Old record cannot mutate; mapper did not return CAS-populated instance | Capture `save` result, reload, verify `@Version` mapping |
+| Second save hits conflict | Reused record holding stale CAS | Reload, copy fresh state, and handle concurrency |
+| Rename has no effect | Discarded return value from `rename` | Save the new record instead of the old one |
+| `tags` values change unexpectedly | Only `final` reference, no defensive copy | Use `List.copyOf` and immutable elements |
+| Legacy doc fails in compact constructor | Missing `tags` or `created_at` field | Migration or schema compatibility |
+| `@Version` treated as schema version | Confused CAS with business field | Separate `schemaVersion` as a JSON field |
+| ID changes upon reload | Generated ID inside canonical constructor | Generate only in creation factory |
+| Test comparing two records with same key is false | `equals` includes CAS and other fields | Compare `id()` for entity identity |
+| Using SQL++ projection to construct Product root | Missing constructor fields/CAS | Use DTO record for projections or SELECT per mapper rules |
+| Missing data for new record component | Schema changed without migration | Define justified defaults or reading converter |
+| Record needs setter for store-generated ID | No setter and no copy-population mechanism | Pre-generate ID, use immutable class/wither, or mutable entity |
+| TTL expires even though record didn't change | Expiry lives in Couchbase metadata | Inspect TTL policies rather than Java objects |
+| Using `record.equals` as map key across updates | Value equality shifts with state/CAS | Use `String` document key as the map key |
 
-## 16. Bài thực hành: giỏ hàng bất biến với snapshot có CAS
+## 16. Practice Exercise: Immutable Cart Snapshot with CAS
 
-**Đề bài:** một ứng dụng cần lưu giỏ hàng trong `shop.sales.carts` theo key `cart::u100`. Một giỏ có `customerId`, danh sách `CartLine`, thời gian tạo và CAS. Giỏ hàng có TTL 1 giờ; thêm dòng không được thay đổi record gốc. Hai request cùng đọc rồi sửa giỏ phải được phát hiện xung đột khi sử dụng `@Version`.
+**Prompt:** an application stores carts in `shop.sales.carts` under key `cart::u100`. A cart has `customerId`, a list of `CartLine`s, creation time, and CAS. Carts have a 1-hour TTL; adding lines must not mutate the original record. Two requests concurrently reading and editing the cart must trigger conflict detection using `@Version`.
 
-Hãy thiết kế:
+Design:
 
-1. Record `CartLine` với `sku`, `quantity` được kiểm tra.
-2. Root record `Cart` có `@Document(expiry = 3600)`, `@Id`, `@Version`, `@Scope`, `@Collection`.
-3. Factory tạo mới, phương thức `addLine` trả record mới, giữ nguyên key và CAS.
-4. Test `save` → `findById` → `addLine` → `save` và test hai writer đồng thời.
+1. Record `CartLine` with validated `sku` and `quantity`.
+2. Root record `Cart` with `@Document(expiry = 3600)`, `@Id`, `@Version`, `@Scope`, `@Collection`.
+3. Creation factory and `addLine` returning a new record preserving key and CAS.
+4. Flow for `save` → `findById` → `addLine` → `save` and testing two concurrent writers.
 
-### Lời giải gợi ý
+### Suggested Solution
 
 ~~~java
 package com.example.shop.sales;
@@ -820,7 +820,7 @@ package com.example.shop.sales;
 public record CartLine(String sku, int quantity) {
     public CartLine {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Dòng giỏ hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid cart line");
         }
     }
 }
@@ -854,7 +854,7 @@ public record Cart(
     public Cart {
         if (id == null || id.isBlank()
                 || customerId == null || customerId.isBlank()) {
-            throw new IllegalArgumentException("Định danh giỏ hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid cart identifier");
         }
         lines = List.copyOf(Objects.requireNonNull(lines, "lines"));
         Objects.requireNonNull(createdAt, "createdAt");
@@ -872,7 +872,7 @@ public record Cart(
 
     public Cart addLine(CartLine line) {
         if (line == null || lines.size() >= 30) {
-            throw new IllegalArgumentException("Không thể thêm dòng");
+            throw new IllegalArgumentException("Cannot add line");
         }
         var updated = new ArrayList<>(lines);
         updated.add(line);
@@ -881,9 +881,9 @@ public record Cart(
 }
 ~~~
 
-Đây là một ví dụ học tập: cần giới hạn/chuẩn hóa `customerId`, quyết định cách gộp hai dòng cùng SKU và không đặt thông tin nhạy cảm trong document key. `@Document(expiry = 3600)` là TTL ở cấp **toàn document**; nó không làm một `CartLine` riêng lẻ hết hạn sau 1 giờ. Nếu mỗi thao tác ghi làm mới expiry, hãy kiểm chứng chính sách thực tế theo API/version, không suy từ code Java.
+This is a learning example: normalize/bound `customerId`, decide how to merge two lines with the same SKU, and avoid placing sensitive data in document keys. `@Document(expiry = 3600)` is a **document-level** TTL; it does not make an individual `CartLine` expire after 1 hour. If each write refreshes expiry, verify actual behavior for your API/version rather than inferring from Java code.
 
-Repository và luồng thao tác:
+Repository and operation flow:
 
 ~~~java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -891,57 +891,57 @@ import org.springframework.data.couchbase.repository.CouchbaseRepository;
 public interface CartRepository extends CouchbaseRepository<Cart, String> {
 }
 
-// Tạo (hoặc dùng insert-only nếu không được phép ghi đè key).
+// Create (or use insert-only if overwriting the key is disallowed).
 Cart inserted = carts.save(Cart.create("u100"));
 
-// Đọc để có CAS do Couchbase cung cấp.
+// Read to obtain the CAS supplied by Couchbase.
 Cart current = carts.findById(inserted.id()).orElseThrow();
 
-// Tạo record mới, giữ CAS hiện tại và lưu.
+// Create a new record, preserve current CAS, and save.
 Cart updated = carts.save(
     current.addLine(new CartLine("coffee250", 2))
 );
 ~~~
 
-**Trường hợp hai writer:** đọc `Cart a` và `Cart b` cùng key trước khi có ghi; sau `save(a.addLine(...))`, thử `save(b.addLine(...))`. Kỳ vọng phát hiện conflict khi `@Version`/CAS hoạt động đúng trên bản Spring Data Couchbase sử dụng. Nếu không có conflict, xem lại mapping và chiến lược ghi; **đừng suy đoán** record tự cung cấp optimistic locking.
+**Two-writer case:** read `Cart a` and `Cart b` from the same key before any write; after `save(a.addLine(...))`, attempt `save(b.addLine(...))`. Expect a conflict when `@Version`/CAS works properly on your Spring Data Couchbase version. If no conflict occurs, inspect mapping and write strategy; **never assume** records automatically supply optimistic locking.
 
-### Tự kiểm tra
+### Self-Check
 
-1. **Record có setter cho `cas` không?** Không; phải materialize instance mới khi metadata đổi.
-2. **`@Id` được lưu trong JSON body hay ở metadata?** Là document key do Couchbase quản lý, không tự là field JSON.
-3. **Có thể tự tăng `cas` để cập nhật record không?** Không. CAS do Couchbase cấp, dùng như token kiểm tra.
-4. **Vì sao `List.copyOf` cần có trong compact constructor?** Tránh một `List` mutable bên ngoài đổi dữ liệu của record.
-5. **Vì sao `Cart.create` dùng `Instant.now()` còn canonical constructor không?** Factory tạo đối tượng mới; constructor persistence phải khôi phục thời gian đã lưu.
-6. **Hai record cùng ID nhưng CAS khác nhau có `equals` bằng nhau không?** Không nhất thiết; record so toàn bộ components.
-7. **TTL của Cart có tự áp riêng cho từng CartLine không?** Không, TTL là metadata cấp document.
-8. **Khi cần generated ID sau save, điều gì phải được thử?** Framework có trả/tạo được bản sao record chứa ID và CAS mới không.
-9. **SQL++ projection ba cột có tự dựng được root record với sáu component không?** Không nên giả định; dùng DTO hoặc SELECT đầy đủ theo mapper.
-10. **Reactive repository có thay đổi rủi ro CAS/immutable không?** Không; chỉ thay cách xử lý I/O.
+1. **Does a record have a setter for `cas`?** No; a new instance must be materialized when metadata changes.
+2. **Is `@Id` stored in the JSON body or in metadata?** It is the Couchbase-managed document key, not automatically a JSON field.
+3. **Can you manually increment `cas` to update a record?** No. CAS is issued by Couchbase and acts as a concurrency check token.
+4. **Why is `List.copyOf` needed in the compact constructor?** To prevent an external mutable `List` from mutating the record's data.
+5. **Why does `Cart.create` use `Instant.now()` while the canonical constructor does not?** The factory creates new objects; the persistence constructor must restore persisted timestamps.
+6. **Do two records with the same ID and different CAS compare equal with `equals`?** Not necessarily; records compare all components.
+7. **Does Cart's TTL expire individual CartLines separately?** No, TTL is document-level metadata.
+8. **When needing generated IDs after save, what must be tested?** Whether the framework returns/builds a record copy containing the new ID and CAS.
+9. **Can a three-column SQL++ projection construct a six-component root record?** Do not assume so; use a DTO or SELECT matching mapper requirements.
+10. **Does a reactive repository eliminate CAS/immutability caveats?** No; it only changes I/O execution.
 
-## 17. Checklist quyết định đưa record entity vào dự án
+## 17. Checklist for Adopting Record Entities
 
-- [ ] Xác định record là **value object**, **DTO** hay **root entity** có lifecycle metadata.
-- [ ] Kiểm tra phiên bản Java và Spring Data Couchbase có hỗ trợ mapping record component/annotation đang dùng.
-- [ ] Với root, gắn đúng `@Id` và `@Version` nếu cần CAS; không nhầm `version` với schema version.
-- [ ] Ưu tiên ID ứng dụng tạo sẵn nếu generated ID trên immutable record chưa được kiểm chứng.
-- [ ] Không sinh ID, thời gian tạo hoặc side effect trong canonical constructor.
-- [ ] Dùng defensive copy cho List/Map/Set và value object bất biến bên trong.
-- [ ] Mọi phương thức thay đổi trạng thái trả record mới và **giữ đúng ID + CAS**.
-- [ ] Luôn dùng kết quả `save` hoặc đọc lại để lấy metadata hiện hành trước cập nhật tiếp.
-- [ ] Kiểm thử CAS conflict bằng hai snapshot độc lập, có xử lý retry hợp lệ.
-- [ ] Kiểm thử document thiếu field, JSON null, sai kiểu, rename `@Field` và schema cũ.
-- [ ] Không dựa vào `record.equals` cho entity identity qua nhiều phiên bản.
-- [ ] Hiểu TTL là metadata của document, không phải trường JSON mặc định.
-- [ ] Dùng DTO record cho SQL++ projection; đừng ép projection thiếu field vào root entity.
-- [ ] Chỉ tạo index cho truy vấn theo thuộc tính; `findById` theo KV không cần secondary index.
-- [ ] Nếu mapper/lifecycle khó dự đoán, cân nhắc immutable class có withers hoặc POJO mutable được kiểm soát.
+- [ ] Classify whether the record is a **value object**, **DTO**, or **root entity** with metadata lifecycle.
+- [ ] Verify your Java and Spring Data Couchbase versions support mapping the record components and annotations used.
+- [ ] For roots, apply `@Id` and `@Version` properly when CAS is needed; never confuse `version` with schema version.
+- [ ] Prefer application-generated IDs if generated IDs on immutable records have not been verified.
+- [ ] Never generate IDs, creation timestamps, or side effects inside the canonical constructor.
+- [ ] Use defensive copies for List/Map/Set and immutable nested value objects.
+- [ ] Ensure every state-changing method returns a new record and **preserves ID + CAS**.
+- [ ] Always use the `save` result or reload to get current metadata before the next update.
+- [ ] Test CAS conflicts with two independent snapshots and valid retry handling.
+- [ ] Test documents with missing fields, JSON nulls, wrong types, `@Field` renames, and old schemas.
+- [ ] Never rely on `record.equals` for entity identity across versions.
+- [ ] Treat TTL as document metadata, not a default JSON field.
+- [ ] Use DTO records for SQL++ projections; do not force partial projections into root entities.
+- [ ] Create indexes only for attribute queries; `findById` via KV needs no secondary index.
+- [ ] If mapper/lifecycle behavior is unpredictable, consider immutable classes with withers or controlled mutable POJOs.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java Language Specification — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10): canonical constructor, final components và quy tắc record.
-- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor resolution, Java record, immutable property population, wither và mapping.
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Version`, `@Field`, type metadata và entity lifecycle.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): truy cập KV theo ID, query và entity save.
-- [Spring Data Couchbase — Auto Generating Keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): chiến lược tạo key và giới hạn cần thử với ID bất biến.
+- [Java Language Specification — Record Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10): canonical constructors, final components, and record rules.
+- [Spring Data Commons — Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): constructor resolution, Java records, immutable property population, withers, and mapping.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Version`, `@Field`, type metadata, and entity lifecycle.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): KV access by ID, queries, and entity saving.
+- [Spring Data Couchbase — Auto Generating Keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): key generation strategies and limits to test with immutable IDs.
 - [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): bucket/scope/collection mapping.
-- [Couchbase — Key-Value Operations](https://docs.couchbase.com/server/current/guides/kv-operations.html): document key, CAS, mutation và expiry.
+- [Couchbase — Key-Value Operations](https://docs.couchbase.com/server/current/guides/kv-operations.html): document keys, CAS, mutations, and expiry.

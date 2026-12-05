@@ -1,78 +1,78 @@
-# webAppContextSetup và standaloneSetup khác nhau về phạm vi cấu hình
+# webAppContextSetup vs. standaloneSetup: Differences in Configuration Scope
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Thiết lập MockMvc** của mô-đun **SPRING_SECURITY_TESTING**, ta học cách kiểm chứng xác thực, phân quyền và các cơ chế bảo vệ HTTP bằng `spring-security-test`. Với ứng dụng **Servlet/Spring MVC**, một quyết định ban đầu rất quan trọng là tạo `MockMvc` bằng `webAppContextSetup(...)` hay `standaloneSetup(...)`. Hai cách đều xử lý request giả lập trong JVM, nhưng chúng lấy **cấu hình MVC và Spring Security** từ những nguồn khác nhau.
+In the **MockMvc Setup** chapter of the **SPRING_SECURITY_TESTING** module, we learn how to verify authentication, authorization, and HTTP protection mechanisms using `spring-security-test`. For **Servlet/Spring MVC** applications, an important initial decision is whether to create `MockMvc` via `webAppContextSetup(...)` or `standaloneSetup(...)`. Both process mock requests inside the JVM, but they obtain their **MVC and Spring Security configurations** from different sources.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác phạm vi của hai builder và mối quan hệ với `WebApplicationContext`.
-2. Biết thành phần nào có mặt mặc định, thành phần nào phải đăng ký thủ công: controller, `@ControllerAdvice`, message converter, validator, interceptor và servlet filter.
-3. Hiểu vì sao một phép thử `standaloneSetup` có thể cho **200 OK** ở route đáng lẽ cần xác thực.
-4. Thiết lập `webAppContextSetup(...).apply(springSecurity())` để thử `SecurityFilterChain` thực sự của **test application context**.
-5. Chọn mức kiểm thử phù hợp giữa `standaloneSetup`, `@WebMvcTest`, `@SpringBootTest` và kiểm thử có HTTP server thật.
+1. Explain the exact scope of both builders and their relationship with `WebApplicationContext`.
+2. Know which components are present by default and which must be registered manually: controllers, `@ControllerAdvice`, message converters, validators, interceptors, and servlet filters.
+3. Understand why a `standaloneSetup` test can return **200 OK** on a route that should require authentication.
+4. Set up `webAppContextSetup(...).apply(springSecurity())` to test the actual `SecurityFilterChain` of the **test application context**.
+5. Choose the appropriate testing level among `standaloneSetup`, `@WebMvcTest`, `@SpringBootTest`, and testing with a real HTTP server.
 
-## 1. Cùng là MockMvc, nhưng khác nguồn cấu hình
+## 1. Same MockMvc, Different Configuration Sources
 
-`MockMvcBuilders` có hai điểm vào thường dùng:
+`MockMvcBuilders` has two commonly used entry points:
 
 ~~~java
-// Sử dụng hạ tầng Spring MVC từ một WebApplicationContext đã khởi tạo:
+// Use Spring MVC infrastructure from an initialized WebApplicationContext:
 MockMvc mvc = MockMvcBuilders.webAppContextSetup(webApplicationContext)
     .build();
 
-// Dựng môi trường MVC thử nghiệm quanh controller được chỉ định:
+// Build a test MVC environment around the specified controller:
 MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
     .build();
 ~~~
 
-Cả hai cách đều sử dụng đối tượng `MockHttpServletRequest` / `MockHttpServletResponse` để gọi pipeline Spring MVC **không qua cổng TCP**. Khác biệt là cách tạo `DispatcherServlet` và các thành phần MVC đi kèm:
+Both approaches use `MockHttpServletRequest` / `MockHttpServletResponse` objects to invoke the Spring MVC pipeline **without going through a TCP port**. The difference lies in how `DispatcherServlet` and the accompanying MVC components are created:
 
 ~~~mermaid
 flowchart TB
     A["MockMvcBuilders"] --> B["webAppContextSetup(context)"]
     A --> C["standaloneSetup(controller)"]
-    B --> D["WebApplicationContext của test"]
-    D --> E["MVC beans + cấu hình<br/>có mặt trong context"]
-    C --> F["Controller được cung cấp<br/>+ MVC mặc định cơ bản"]
-    C --> G["Các tùy biến được khai báo<br/>trực tiếp trên builder"]
+    B --> D["Test's WebApplicationContext"]
+    D --> E["MVC beans + configuration<br/>present in the context"]
+    C --> F["Provided controller<br/>+ basic default MVC setup"]
+    C --> G["Customizations declared<br/>directly on the builder"]
     E --> H["MockMvc.perform(...)"]
     F --> H
     G --> H
 ~~~
 
-**`webAppContextSetup`** dùng các bean và cấu hình MVC của `WebApplicationContext` đã tải: `HandlerMapping`, `HandlerAdapter`, `ViewResolver`, `@ControllerAdvice`, bộ chuyển đổi dữ liệu và các cấu hình liên quan mà context cung cấp. Phạm vi chính xác tùy loại context đã tải: một `@SpringBootTest` đầy đủ và một `@WebMvcTest` chỉ tải một phần ứng dụng.
+**`webAppContextSetup`** uses the MVC beans and configuration from the loaded `WebApplicationContext`: `HandlerMapping`, `HandlerAdapter`, `ViewResolver`, `@ControllerAdvice`, data converters, and related configurations provided by the context. The exact scope depends on the type of context loaded: a full `@SpringBootTest` versus a `@WebMvcTest` that loads only a slice of the application.
 
-**`standaloneSetup`** lấy controller được truyền trực tiếp và dựng một cấu hình MVC mặc định phục vụ kiểm thử. Nó vẫn nhận diện `@GetMapping`, `@PostMapping`, binding và nhiều hành vi MVC cơ bản. Nhưng nó **không tự quét toàn bộ bean của ứng dụng**, cũng không tự thừa hưởng những tùy biến MVC/Security đã khai báo trong application context. Muốn dùng phần nào, bạn phải cung cấp hoặc đăng ký phần đó rõ ràng.
+**`standaloneSetup`** takes the directly passed controller(s) and builds a default MVC configuration for testing. It still recognizes `@GetMapping`, `@PostMapping`, binding, and many basic MVC behaviors. However, it **does not automatically scan all application beans**, nor does it automatically inherit MVC/Security customizations declared in the application context. Whatever you want to use must be explicitly provided or registered.
 
-Một ranh giới quan trọng: **`webAppContextSetup` không tự đồng nghĩa với việc Security Filter Chain đã được nối đúng vào MockMvc**. Khi dựng builder thủ công, hãy tích hợp Spring Security bằng `.apply(springSecurity())`; với `@AutoConfigureMockMvc`, Spring Boot thường đăng ký các filter từ test context theo cấu hình mặc định.
+An important boundary: **`webAppContextSetup` does not automatically mean the Security Filter Chain is properly wired into MockMvc**. When building with the builder manually, integrate Spring Security via `.apply(springSecurity())`; with `@AutoConfigureMockMvc`, Spring Boot typically registers filters from the test context under its default configuration.
 
-## 2. Bảng so sánh phạm vi cấu hình
+## 2. Configuration Scope Comparison Table
 
-| Khía cạnh | `webAppContextSetup(context)` | `standaloneSetup(controller)` |
+| Aspect | `webAppContextSetup(context)` | `standaloneSetup(controller)` |
 | --- | --- | --- |
-| Đầu vào | `WebApplicationContext` đã khởi tạo | Một hoặc nhiều instance controller |
-| Quá trình khởi tạo | Cần Spring TestContext/web context | Có thể chạy mà không khởi động Spring context |
-| Controller và dependency | Sử dụng bean/proxy đã được Spring tạo và inject | Dùng instance được truyền; phải tự cấp dependency nếu dựng bằng `new` |
-| `@ControllerAdvice` / exception handler toàn cục | Lấy từ những bean có trong context | Cần `setControllerAdvice(...)` nếu muốn dùng riêng |
-| Message converters / định dạng JSON | Theo cấu hình MVC trong test context | Bộ mặc định của standalone hoặc `setMessageConverters(...)` |
-| Formatter, converter, validator, argument resolver | Theo cấu hình MVC trong test context | Chỉ các phần mặc định và những phần chủ động thêm bằng builder |
-| Interceptors | Theo cấu hình MVC được nạp | Đăng ký thêm bằng `addInterceptors(...)` |
-| Servlet filters | Có thể kết nối filter chain của context khi tích hợp đúng | Không tự lấy filters ứng dụng; phải thêm thủ công |
-| Spring Security authorization ở HTTP layer | Kiểm thử được với `SecurityFilterChain` thực của test context khi được gắn vào MockMvc | Không có `SecurityFilterChain` trừ khi bạn chủ động tích hợp |
-| Method security như `@PreAuthorize` | Có thể kiểm thử nếu proxy và method security được bật trong context | Không tự tạo proxy bảo mật cho controller/service do `new` dựng |
-| Mục tiêu điển hình | Kiểm tra hành vi MVC + cấu hình bảo mật đã nối vào test context | Kiểm tra controller biệt lập, mapping, serialization, kết quả và lỗi |
-| Phát hiện lỗi cấu hình ứng dụng | Tốt hơn trong phạm vi context thực sự tải | Hạn chế, vì có thể bỏ qua cấu hình ứng dụng |
+| Input | An initialized `WebApplicationContext` | One or more controller instances |
+| Startup process | Requires a Spring TestContext/web context | Can run without starting a Spring context |
+| Controller and dependencies | Uses beans/proxies created and injected by Spring | Uses the passed instance; dependencies must be supplied manually if instantiated with `new` |
+| `@ControllerAdvice` / global exception handlers | Pulled from beans present in the context | Requires `setControllerAdvice(...)` to use custom ones |
+| Message converters / JSON formatting | Follows the MVC configuration in the test context | Standalone defaults or `setMessageConverters(...)` |
+| Formatters, converters, validators, argument resolvers | Follows the MVC configuration in the test context | Only defaults and those explicitly added via the builder |
+| Interceptors | Follows the loaded MVC configuration | Registered manually via `addInterceptors(...)` |
+| Servlet filters | Can connect the context's filter chain when properly integrated | Does not automatically pull application filters; must be added manually |
+| Spring Security authorization at HTTP layer | Testable with the test context's real `SecurityFilterChain` when attached to MockMvc | No `SecurityFilterChain` unless you explicitly integrate one |
+| Method security such as `@PreAuthorize` | Testable if proxies and method security are enabled in the context | Does not automatically create security proxies for controllers/services built with `new` |
+| Typical goal | Testing MVC behavior + security configuration wired into the test context | Testing an isolated controller, mapping, serialization, results, and errors |
+| Detecting application config errors | Better within the scope of the context actually loaded | Limited, because application configuration may be bypassed |
 
-Đừng suy luận rằng `standaloneSetup` có **zero** cấu hình MVC: nó dựng các thành phần mặc định cần thiết để vận hành controller. Khác biệt nằm ở việc **cấu hình riêng của ứng dụng có được thừa hưởng hay không**.
+Do not infer that `standaloneSetup` has **zero** MVC configuration: it sets up the default components needed to run a controller. The difference lies in **whether the application's own configuration is inherited**.
 
-## 3. Ví dụ thực tế: cùng endpoint nhưng kết quả bảo mật khác nhau
+## 3. Practical Example: Same Endpoint, Different Security Outcomes
 
-Giả sử ứng dụng có endpoint công khai và một endpoint chỉ dành cho `ADMIN`. Ta sẽ tạo hai `MockMvc` trong cùng lớp kiểm thử, cùng hướng đến controller như nhau, để thấy rõ vai trò của filter chain.
+Suppose an application has a public endpoint and an `ADMIN`-only endpoint. We will create two `MockMvc` instances in the same test class targeting the exact same controller, to clearly see the role of the filter chain.
 
-### 3.1. Ứng dụng Servlet mẫu
+### 3.1. Sample Servlet Application
 
-Ví dụ sử dụng Spring Boot, Spring MVC và Spring Security hiện đại (cú pháp `SecurityFilterChain`). Tệp `src/main/java/example/DemoApplication.java`:
+The example uses modern Spring Boot, Spring MVC, and Spring Security (`SecurityFilterChain` syntax). File `src/main/java/example/DemoApplication.java`:
 
 ~~~java
 package example;
@@ -123,9 +123,9 @@ class SecurityConfig {
 }
 ~~~
 
-Với cấu hình HTTP Basic này, `GET /api/admin` không có người dùng phải bị **401 Unauthorized**, người dùng đã xác thực nhưng thiếu `ROLE_ADMIN` phải bị **403 Forbidden**, còn người có quyền `ADMIN` được nhận **200 OK**. Các con số này gắn với **cấu hình trong ví dụ**, không phải luật cố định cho mọi ứng dụng (form login có thể redirect 302).
+With this HTTP Basic configuration, `GET /api/admin` without a user must return **401 Unauthorized**, an authenticated user lacking `ROLE_ADMIN` must receive **403 Forbidden**, and a user with the `ADMIN` role receives **200 OK**. These numbers are tied to **the configuration in this example**, not a fixed rule for every application (form login can redirect with 302).
 
-Các dependency kiểm thử Gradle thường dùng:
+Commonly used Gradle test dependencies:
 
 ~~~kotlin
 dependencies {
@@ -134,11 +134,11 @@ dependencies {
 }
 ~~~
 
-Ứng dụng cần `spring-boot-starter-web` và `spring-boot-starter-security` ở runtime. Nếu dùng Maven, thêm các phụ thuộc kiểm thử tương ứng với scope `test`.
+The application requires `spring-boot-starter-web` and `spring-boot-starter-security` at runtime. If using Maven, add the corresponding test dependencies in the `test` scope.
 
-### 3.2. Hai builder trong một lớp test
+### 3.2. Two Builders in One Test Class
 
-Tệp `src/test/java/example/MockMvcScopeTest.java`:
+File `src/test/java/example/MockMvcScopeTest.java`:
 
 ~~~java
 package example;
@@ -181,7 +181,7 @@ class MockMvcScopeTest {
 
     @Test
     void standaloneDoesNotAutomaticallyLoadSecurityFilters() throws Exception {
-        // Controller chạy được, nhưng không có lớp phân quyền HTTP.
+        // The controller runs, but there is no HTTP authorization layer.
         standaloneMvc.perform(get("/api/admin"))
             .andExpect(status().isOk())
             .andExpect(content().string("admin"));
@@ -218,27 +218,27 @@ class MockMvcScopeTest {
 }
 ~~~
 
-Test đầu tiên **cố ý minh họa một thiếu sót về phạm vi kiểm thử**: nó cho 200 ở `/api/admin` vì builder standalone đã đăng ký controller nhưng **chưa đăng ký servlet security filters**. Đó không phải lỗ hổng đã được chứng minh của ứng dụng đang chạy; nó là dấu hiệu bài test không kiểm chứng được phân quyền HTTP.
+The first test **intentionally demonstrates a test-scope gap**: it returns 200 on `/api/admin` because the standalone builder registered the controller but **did not register the servlet security filters**. That is not a proven vulnerability in the running application; it is a sign that the test fails to verify HTTP authorization.
 
-Ở các test dùng `contextMvc`, `springSecurity()` tích hợp `springSecurityFilterChain` từ `WebApplicationContext`, nhờ vậy chính sách `hasRole("ADMIN")` được áp dụng. `@WithMockUser` tạo danh tính trong `SecurityContext` để thử phân quyền; nó **không kiểm chứng mật khẩu hay luồng đăng nhập thật**.
+In the tests using `contextMvc`, `springSecurity()` integrates `springSecurityFilterChain` from `WebApplicationContext`, so the `hasRole("ADMIN")` policy is enforced. `@WithMockUser` creates an identity in `SecurityContext` to test authorization; it **does not verify passwords or the real login flow**.
 
-> Trong ví dụ, `standaloneSetup(controller)` nhận controller đã được Spring inject vì cả lớp test được chạy với `@SpringBootTest`. Khi kiểm thử standalone đúng nghĩa để tiết kiệm chi phí khởi tạo context, bạn thường tự tạo controller bằng constructor cùng các mock dependency. Việc dùng cùng một Spring context ở đây chỉ nhằm so sánh hai builder trong điều kiện dễ quan sát.
+> In the example, `standaloneSetup(controller)` receives a Spring-injected controller because the test class runs with `@SpringBootTest`. When writing a true standalone test to save context startup cost, you usually instantiate the controller yourself via its constructor along with mock dependencies. Using the same Spring context here is solely to compare the two builders under easily observable conditions.
 
-### 3.3. Kết quả mong đợi
+### 3.3. Expected Results
 
-| Phép thử | Builder | Kết quả trong ví dụ | Vì sao |
+| Test case | Builder | Result in example | Why |
 | --- | --- | --- | --- |
-| `GET /api/admin`, ẩn danh | `standaloneSetup` thuần | 200 | Không có filter kiểm tra vai trò |
-| `GET /api/admin`, ẩn danh | `webAppContextSetup` + Security | 401 | HTTP Basic yêu cầu xác thực |
-| `GET /api/admin`, `VIEWER` | `webAppContextSetup` + Security | 403 | Thiếu `ROLE_ADMIN` |
-| `GET /api/admin`, `ADMIN` | `webAppContextSetup` + Security | 200 | Đã xác thực và đủ quyền |
-| `GET /api/public`, ẩn danh | Cả hai | 200 | Controller hoạt động, route công khai |
+| `GET /api/admin`, anonymous | Plain `standaloneSetup` | 200 | No filter checks roles |
+| `GET /api/admin`, anonymous | `webAppContextSetup` + Security | 401 | HTTP Basic requires authentication |
+| `GET /api/admin`, `VIEWER` | `webAppContextSetup` + Security | 403 | Missing `ROLE_ADMIN` |
+| `GET /api/admin`, `ADMIN` | `webAppContextSetup` + Security | 200 | Authenticated with sufficient role |
+| `GET /api/public`, anonymous | Both | 200 | Controller works, route is public |
 
-Điểm mấu chốt là **cùng controller, cùng request, nhưng quy trình xử lý khác vì cấu hình filter khác**. Kết quả chỉ được xem là bằng chứng bảo vệ endpoint khi test thực sự đi qua các cơ chế bảo mật cần kiểm tra.
+The key takeaway is **same controller, same request, yet different processing pipelines because the filter configurations differ**. A result only counts as evidence of endpoint protection when the test actually traverses the security mechanisms under verification.
 
-## 4. Nếu phải dùng standaloneSetup, thêm cấu hình thế nào?
+## 4. If You Must Use standaloneSetup, How Do You Add Configuration?
 
-`standaloneSetup` phù hợp với ca test nhỏ tập trung vào controller. Với controller có phụ thuộc, ưu tiên constructor injection để test dễ cung cấp mock:
+`standaloneSetup` suits small test cases focused on a controller. For controllers with dependencies, prefer constructor injection so tests can easily supply mocks:
 
 ~~~java
 OrderService service = mock(OrderService.class);
@@ -248,21 +248,21 @@ MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
     .build();
 ~~~
 
-Đây là **mẫu cấu trúc minh họa**, giả sử dự án đã định nghĩa `OrderService`, `OrderController` và dùng Mockito. Ví dụ nhấn mạnh rằng builder không tự tìm bean dịch vụ để cấp cho controller được tạo bằng `new`.
+This is an **illustrative structural pattern**, assuming the project already defines `OrderService`, `OrderController`, and uses Mockito. The example emphasizes that the builder does not automatically look up service beans to supply a controller created with `new`.
 
-Những hook cấu hình hữu ích:
+Useful configuration hooks:
 
-| API của `StandaloneMockMvcBuilder` | Mục đích |
+| `StandaloneMockMvcBuilder` API | Purpose |
 | --- | --- |
-| `setControllerAdvice(...)` | Đưa exception handler/controller advice cụ thể vào phép thử |
-| `setMessageConverters(...)` | Cấu hình chuyển đổi JSON/XML/body cần thử |
-| `setValidator(...)` | Dùng validator tùy biến cho `@Valid` / `@Validated` |
-| `setConversionService(...)` | Dùng converter/formatter tự chọn |
-| `setCustomArgumentResolvers(...)` | Thêm argument resolver của ứng dụng |
-| `addInterceptors(...)` | Chèn `HandlerInterceptor` cần thử |
-| `addFilters(...)` | Thêm một hoặc nhiều servlet filter |
+| `setControllerAdvice(...)` | Bring specific exception handlers/controller advice into the test |
+| `setMessageConverters(...)` | Configure JSON/XML/body conversion to test |
+| `setValidator(...)` | Use a custom validator for `@Valid` / `@Validated` |
+| `setConversionService(...)` | Use a custom converter/formatter |
+| `setCustomArgumentResolvers(...)` | Add the application's argument resolvers |
+| `addInterceptors(...)` | Insert a `HandlerInterceptor` to test |
+| `addFilters(...)` | Add one or more servlet filters |
 
-Ví dụ khai báo một số phần MVC với các instance do test cung cấp:
+Example declaring several MVC parts with test-supplied instances:
 
 ~~~java
 MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
@@ -273,14 +273,14 @@ MockMvc mvc = MockMvcBuilders.standaloneSetup(controller)
     .build();
 ~~~
 
-Ở đây `errorAdvice`, `jsonConverter`, `validator` và `auditInterceptor` là các object test phải tạo/cấp sẵn; mã nhằm minh họa API cấu hình. Chúng **không được tự động tải** từ Spring context.
+Here `errorAdvice`, `jsonConverter`, `validator`, and `auditInterceptor` are objects the test must create/provide beforehand; the code illustrates the configuration API. They are **not automatically loaded** from the Spring context.
 
-### Bổ sung Spring Security vào standalone có đủ không?
+### Is Adding Spring Security to standalone Enough?
 
-Kỹ thuật có thể dùng là truyền chính `Filter` thuộc bean `springSecurityFilterChain` và tích hợp bằng phiên bản `springSecurity(filter)`:
+A technique you can use is passing the actual `Filter` from the `springSecurityFilterChain` bean and integrating it with the `springSecurity(filter)` overload:
 
 ~~~java
-// Trong test có WebApplicationContext:
+// In a test with WebApplicationContext:
 Filter securityFilterChain =
     context.getBean("springSecurityFilterChain", Filter.class);
 
@@ -290,53 +290,53 @@ MockMvc securedStandaloneMvc = MockMvcBuilders
     .build();
 ~~~
 
-Các import tương ứng: `jakarta.servlet.Filter`; `MockMvcBuilders` và `SecurityMockMvcConfigurers.springSecurity`. `springSecurity(filter)` kết nối filter đã truyền cùng hỗ trợ Spring Security Test cho `MockMvc`. Cách làm này cần ứng dụng đã cung cấp đúng filter chain; nó **không tự mang theo toàn bộ cấu hình MVC** từ context, và nếu test cũng phải tải đầy đủ context chỉ để lấy filter thì lợi ích tốc độ của standalone giảm đi.
+Corresponding imports: `jakarta.servlet.Filter`; `MockMvcBuilders` and `SecurityMockMvcConfigurers.springSecurity`. `springSecurity(filter)` connects the passed filter along with Spring Security Test support for `MockMvc`. This approach requires the application to have provided the right filter chain; it **does not automatically bring along the entire MVC configuration** from the context, and if the test still has to load the full context just to obtain the filter, the speed advantage of standalone diminishes.
 
-Đối với test chỉ nhằm kiểm tra mapping/JSON của một controller, cấu hình standalone gọn là hợp lý. Nhưng để chứng minh endpoint được bảo vệ đúng theo chính sách của ứng dụng, `webAppContextSetup` và security config từ test context thường là đường đi ít sai sót hơn.
+For tests aimed purely at verifying a controller's mappings or JSON, a compact standalone setup makes sense. However, to prove an endpoint is protected according to application policy, `webAppContextSetup` and the security configuration from the test context are usually the less error-prone path.
 
-## 5. Tác động tới các lớp bảo mật khác
+## 5. Impact on Other Security Layers
 
-### 5.1. SecurityContext và giả lập danh tính
+### 5.1. SecurityContext and Identity Mocking
 
-Trong `spring-security-test`, các công cụ như `@WithMockUser`, `with(user("alice"))`, `with(jwt())`, `with(oauth2Login())` và `with(oidcLogin())` giúp tạo trạng thái xác thực **giả lập**. Chúng đặc biệt hữu ích cho test phân quyền vì không cần trải qua login flow hoặc nhà cung cấp danh tính bên ngoài.
+In `spring-security-test`, utilities such as `@WithMockUser`, `with(user("alice"))`, `with(jwt())`, `with(oauth2Login())`, and `with(oidcLogin())` help create **mocked** authentication state. They are especially useful for authorization tests because you do not need to go through a login flow or external identity provider.
 
-Nhưng **tạo người dùng giả lập không thay thế việc gắn `SecurityFilterChain`**. Một ca dùng `@WithMockUser(roles = "ADMIN")` rồi gọi `standaloneSetup(controller)` không được tự động xem là phép thử role-based security. Khi filter chain vắng mặt, test có thể chỉ kiểm tra mã của controller.
+However, **creating a mock user does not replace attaching `SecurityFilterChain`**. A test using `@WithMockUser(roles = "ADMIN")` and calling `standaloneSetup(controller)` cannot automatically be considered a role-based security test. When the filter chain is absent, the test may only be exercising controller code.
 
-Với JWT/OAuth2/OIDC, cần tách hai mục đích:
+For JWT/OAuth2/OIDC, separate two goals:
 
-- **Authorization test:** giả lập principal/authorities để kiểm tra route, scope và role; sử dụng pipeline bảo mật đã tích hợp.
-- **Authentication test:** gửi credentials hoặc token qua cơ chế xác thực thực sự của ứng dụng để kiểm tra decoder, validator, provider, error handling. `with(jwt())` không tự xác minh chữ ký, issuer, audience hoặc hạn sử dụng của token thật.
+- **Authorization test:** mock the principal/authorities to check routes, scopes, and roles; use the integrated security pipeline.
+- **Authentication test:** send credentials or tokens through the application's actual authentication mechanism to test the decoder, validator, provider, and error handling. `with(jwt())` does not automatically verify the signature, issuer, audience, or expiration of a real token.
 
-### 5.2. Method security khác servlet filter
+### 5.2. Method Security Differs from Servlet Filters
 
-`@PreAuthorize` và các annotation method security được Spring áp dụng qua proxy/interceptor khi method security được bật, chẳng hạn bằng `@EnableMethodSecurity`. Nếu bạn tự tạo một service/controller bằng `new` rồi đưa vào standalone, proxy đó không xuất hiện tự động, nên annotation có thể không được thực thi.
+`@PreAuthorize` and method security annotations are applied by Spring via proxies/interceptors when method security is enabled, such as with `@EnableMethodSecurity`. If you instantiate a service/controller with `new` and pass it into standalone, that proxy does not appear automatically, so annotations may not be enforced.
 
-Ngược lại, nếu truyền vào standalone một **bean đã được proxy bảo mật** lấy từ context, một phần method security có thể vẫn hoạt động dù servlet filter chưa được nối. Vì thế không nên khẳng định “standalone luôn bỏ qua mọi bảo mật”; phải xác định **chính xác layer đang được thử** và cách object được tạo. Với kiểm chứng bảo vệ HTTP, hãy quan sát đường đi qua `SecurityFilterChain`.
+Conversely, if you pass into standalone a **security-proxied bean** obtained from the context, some method security may still execute even when servlet filters are not wired in. Therefore, you should not claim "standalone always skips all security"; you must identify **the exact layer under test** and how objects are created. To verify HTTP protection, observe the path through `SecurityFilterChain`.
 
-### 5.3. CSRF, CORS và security headers
+### 5.3. CSRF, CORS, and Security Headers
 
-CSRF, CORS và nhiều security headers được xử lý ở tầng filter. Khi standalone chưa có filter thích hợp:
+CSRF, CORS, and many security headers are handled at the filter layer. When standalone lacks the appropriate filters:
 
-- `POST` không có CSRF token có thể đi thẳng vào controller.
-- CORS preflight hoặc response header có thể khác ứng dụng đang chạy.
-- Những header do Spring Security thêm, chẳng hạn `X-Content-Type-Options`, có thể không xuất hiện.
+- A `POST` without a CSRF token can go straight into the controller.
+- CORS preflight or response headers may differ from the running application.
+- Headers added by Spring Security, such as `X-Content-Type-Options`, may not appear.
 
-Ví dụ với `SecurityFilterChain` có CSRF đang bật, `POST` vào endpoint cần ghi thường phải có token phù hợp; trong MockMvc, có thể dùng `with(csrf())` để tạo request hợp lệ và `with(csrf().useInvalidToken())` để tạo ca từ chối. Chỉ kết luận cơ chế CSRF được kiểm tra khi security filter liên quan có mặt và test bao phủ cả trường hợp hợp lệ lẫn không hợp lệ.
+For example, with a `SecurityFilterChain` where CSRF is enabled, a `POST` to a write endpoint generally requires a valid token; in MockMvc, you can use `with(csrf())` for a valid request and `with(csrf().useInvalidToken())` for a rejection case. Only conclude that CSRF protection is tested when the relevant security filter is present and tests cover both valid and invalid cases.
 
-## 6. So sánh với @WebMvcTest và @SpringBootTest
+## 6. Comparison with @WebMvcTest and @SpringBootTest
 
-Hai builder là **cách dựng MockMvc**; hai annotation dưới đây lại là **cách tải Spring test context**. Chúng ở các tầng quyết định khác nhau.
+The two builders are **ways to construct MockMvc**; the two annotations below are **ways to load the Spring test context**. They live at different decision layers.
 
-| Lựa chọn | Spring context được tải | MockMvc dùng cấu hình ở đâu? | Phù hợp khi |
+| Option | Spring context loaded | Where does MockMvc get its configuration? | Suitable when |
 | --- | --- | --- | --- |
-| `standaloneSetup(new Controller(...))` | Không bắt buộc | Các mặc định standalone + phần khai báo thủ công | Thử controller độc lập, phụ thuộc đã mock |
-| `@WebMvcTest(SomeController.class)` + `@AutoConfigureMockMvc` (thường do Boot tự áp dụng) | Web/MVC slice; một số bean/cấu hình khác không được tải | Từ web context của slice | Thử controller và MVC/Security config thuộc slice |
-| `@SpringBootTest(webEnvironment = MOCK)` + `@AutoConfigureMockMvc` | Application context rộng hơn, tùy cấu hình test | Từ web context đã tải | Thử tích hợp MVC/Security trong ứng dụng |
-| `@SpringBootTest(webEnvironment = RANDOM_PORT)` + HTTP client | Ứng dụng và embedded web server chạy trên cổng thật | Request đi qua HTTP và servlet container | Thử behavior qua server, cookie, hạ tầng mạng/container |
+| `standaloneSetup(new Controller(...))` | Not required | Standalone defaults + manual declarations | Testing an isolated controller with mocked dependencies |
+| `@WebMvcTest(SomeController.class)` + `@AutoConfigureMockMvc` (often auto-applied by Boot) | Web/MVC slice; some other beans/configs are not loaded | From the slice's web context | Testing a controller and the MVC/Security config belonging to the slice |
+| `@SpringBootTest(webEnvironment = MOCK)` + `@AutoConfigureMockMvc` | Broader application context, depending on test config | From the loaded web context | Testing MVC/Security integration within the application |
+| `@SpringBootTest(webEnvironment = RANDOM_PORT)` + HTTP client | Application and embedded web server running on a real port | Requests go through HTTP and the servlet container | Testing server behavior, cookies, network/container infrastructure |
 
-Trong Spring Boot, `@WebMvcTest` thường tự cấu hình MockMvc và chỉ nạp các bean liên quan tới web layer, bao gồm cấu hình Spring Security được slice chọn/nạp. Tuy nhiên **slice có thể thiếu SecurityFilterChain, service hoặc những dependency/cấu hình cần cho hành vi production**. Hãy khai báo import hoặc mock các dependency cần thiết và xác minh bằng test truy cập bị từ chối.
+In Spring Boot, `@WebMvcTest` typically auto-configures MockMvc and loads only web-layer-related beans, including the Spring Security configuration selected/loaded by the slice. However, **the slice may lack `SecurityFilterChain`, services, or dependencies/configurations required for production behavior**. Declare imports or mock the needed dependencies and verify with an access-denied test.
 
-Ví dụ với `@SpringBootTest`:
+Example with `@SpringBootTest`:
 
 ~~~java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
@@ -347,58 +347,58 @@ class BootMvcTest {
 }
 ~~~
 
-`@AutoConfigureMockMvc` để Boot tạo `MockMvc` từ context; mặc định các filter đã đăng ký được đưa vào MockMvc (trừ khi bạn tắt, ví dụ `addFilters = false`). Khác với builder viết bằng tay, ở đây bạn không phải gọi `webAppContextSetup(...)` trong test. Không nên trộn `MockMvc` do Boot cấp với một `standaloneSetup` riêng rồi mặc nhiên cho rằng hai instance có cùng cấu hình.
+`@AutoConfigureMockMvc` lets Boot create `MockMvc` from the context; by default registered filters are included in MockMvc (unless disabled, e.g., `addFilters = false`). Unlike manual builder calls, you do not have to call `webAppContextSetup(...)` in the test. Avoid mixing a Boot-provided `MockMvc` with a separate `standaloneSetup` and assuming both instances share the same configuration.
 
-**Với ứng dụng Reactive/WebFlux**, công cụ thích hợp là `WebTestClient` chứ không phải `MockMvc`. `WebTestClient.bindToController(...)` và `WebTestClient.bindToApplicationContext(...)` cũng thể hiện sự khác biệt giữa cấu hình cho controller riêng và cấu hình từ context, nhưng phải dùng cơ chế tích hợp reactive security tương ứng. `WebTestClient.bindToServer()` mới tạo client giao tiếp với HTTP server đang chạy.
+**For Reactive/WebFlux applications**, the appropriate tool is `WebTestClient`, not `MockMvc`. `WebTestClient.bindToController(...)` and `WebTestClient.bindToApplicationContext(...)` likewise reflect the difference between per-controller configuration and context-based configuration, but you must use the corresponding reactive security integration. Only `WebTestClient.bindToServer()` creates a client communicating with a running HTTP server.
 
-Lưu ý: **`WebEnvironment.MOCK` vẫn không có HTTP server thật**. `webAppContextSetup` có thể kiểm tra logic Spring Security rất sát ứng dụng trong test context, nhưng không thực hiện TCP/TLS handshake, proxy forwarding hay trao đổi với một servlet container chạy thực tế. Khi cần kiểm chứng những phần này, chuyển sang `RANDOM_PORT` và gửi request bằng HTTP client thực.
+Note: **`WebEnvironment.MOCK` still has no real HTTP server**. `webAppContextSetup` can test Spring Security logic very close to the application inside the test context, but it does not perform TCP/TLS handshakes, proxy forwarding, or interaction with a running servlet container. When those must be verified, switch to `RANDOM_PORT` and send requests with a real HTTP client.
 
-## 7. Chọn builder theo câu hỏi cần trả lời
+## 7. Choosing a Builder Based on the Question to Answer
 
 ~~~mermaid
 flowchart TD
-    A["Bạn muốn kiểm chứng gì?"] --> B{"Chỉ logic controller,<br/>binding, JSON, error handling?"}
-    B -->|Có| C["standaloneSetup<br/>+ cấu hình cần thiết"]
-    B -->|Không| D{"Cần MVC config +<br/>Spring Security của test context?"}
-    D -->|Có| E["webAppContextSetup(context)<br/>.apply(springSecurity())"]
-    D -->|Không| F{"Cần server HTTP / TLS<br/>/ proxy hoặc network?"}
-    F -->|Có| G["RANDOM_PORT + HTTP client<br/>và hạ tầng phù hợp"]
-    F -->|Không| H["Unit test / method security test<br/>theo mục tiêu cụ thể"]
+    A["What do you want to verify?"] --> B{"Only controller logic,<br/>binding, JSON, error handling?"}
+    B -->|Yes| C["standaloneSetup<br/>+ required configuration"]
+    B -->|No| D{"Need MVC config +<br/>test context's Spring Security?"}
+    D -->|Yes| E["webAppContextSetup(context)<br/>.apply(springSecurity())"]
+    D -->|No| F{"Need HTTP server / TLS<br/>/ proxy or network?"}
+    F -->|Yes| G["RANDOM_PORT + HTTP client<br/>and appropriate infrastructure"]
+    F -->|No| H["Unit test / method security test<br/>for the specific target"]
 ~~~
 
-Trong một dự án có nhiều controller và các luật phân quyền, cách tổ chức hiệu quả thường là:
+In a project with multiple controllers and authorization rules, an effective organization is typically:
 
-1. Dùng `standaloneSetup` cho những ca controller thuần túy, khi bạn kiểm soát chính xác dependency và MVC customization cần thiết.
-2. Dùng `@WebMvcTest` hoặc `webAppContextSetup` để kiểm tra MVC configuration, advice, formatter và filter theo phạm vi context đã chọn.
-3. Dùng `@SpringBootTest` + security filters cho các ca bảo mật quan trọng: ẩn danh bị chặn, sai role/scope bị chặn, đủ quyền được phép, CSRF hợp lệ/sai và lỗi xác thực.
-4. Bổ sung phép thử HTTP thực khi yêu cầu phụ thuộc container, session cookie qua proxy, TLS hoặc tích hợp với bên ngoài.
+1. Use `standaloneSetup` for pure controller tests where you precisely control the required dependencies and MVC customizations.
+2. Use `@WebMvcTest` or `webAppContextSetup` to check MVC configuration, advice, formatters, and filters within the chosen context scope.
+3. Use `@SpringBootTest` + security filters for critical security cases: anonymous blocked, wrong role/scope blocked, sufficient permissions allowed, valid/invalid CSRF, and authentication failures.
+4. Supplement with real HTTP tests when requirements depend on the container, session cookies across proxies, TLS, or external system integrations.
 
-### Tự kiểm tra một bài test bảo mật
+### Self-Check for a Security Test
 
-Trước khi tin vào kết quả test, hãy trả lời:
+Before trusting a test result, answer:
 
-- Test có tải đúng `SecurityFilterChain` cần dùng không?
-- `MockMvc` đang được lấy từ context hay builder standalone? Filter có thực sự được nối vào instance đó không?
-- Có ca ẩn danh hoặc người dùng thiếu quyền **bị từ chối** theo cơ chế xác thực đã chọn chưa?
-- `@WithMockUser` hoặc `jwt()` đang được dùng để thử phân quyền, hay ta đang nhầm chúng với kiểm thử xác thực thật?
-- Các bean `@ControllerAdvice`, converter, validation và method-security proxy cần thiết có mặt trong phạm vi test không?
+- Does the test load the right `SecurityFilterChain`?
+- Is `MockMvc` obtained from the context or a standalone builder? Are filters actually wired into that instance?
+- Is there an anonymous or insufficiently privileged user test case that **gets denied** under the chosen authentication mechanism?
+- Are `@WithMockUser` or `jwt()` being used to test authorization, or are we confusing them with testing real authentication?
+- Are the necessary `@ControllerAdvice`, converters, validation, and method-security proxy beans present in the test scope?
 
-Một test `status().isOk()` trên controller chạy standalone có thể rất hữu ích để xác nhận response. Nhưng chính test đó **không đủ làm bằng chứng** route được bảo vệ bởi Spring Security nếu pipeline bảo mật chưa được tích hợp.
+A `status().isOk()` test on a standalone controller can be very useful for confirming a response. Yet that same test is **insufficient as evidence** that the route is protected by Spring Security if the security pipeline is not integrated.
 
-## 8. Bài tập thực hành
+## 8. Practice Exercises
 
-**Bài 1 — Phát hiện kết quả dương tính giả.** Từ ứng dụng ở mục 3, viết thêm test `standaloneMvc.perform(get("/api/admin")).andExpect(status().isUnauthorized())`. Giải thích vì sao test thất bại và vì sao lỗi nằm ở giả định về phạm vi test, không nhất thiết ở cấu hình ứng dụng.
+**Exercise 1 — Spotting a false positive.** Starting from the application in section 3, add a test `standaloneMvc.perform(get("/api/admin")).andExpect(status().isUnauthorized())`. Explain why the test fails and why the mistake lies in the test-scope assumption rather than necessarily in the application configuration.
 
-**Bài 2 — Kiểm tra phân quyền theo hai vai trò.** Thêm `GET /api/reports` chỉ cho `REPORT_VIEWER`. Viết một ca bị từ chối và một ca được phép bằng `contextMvc` cùng `@WithMockUser`.
+**Exercise 2 — Testing role-based authorization with two roles.** Add `GET /api/reports` for `REPORT_VIEWER` only. Write one denied case and one allowed case using `contextMvc` with `@WithMockUser`.
 
-**Bài 3 — Kiểm tra CSRF.** Thêm endpoint `POST /api/admin` cho `ADMIN`. Với `contextMvc`, phân biệt phản hồi của request có `with(csrf())`, thiếu token và token không hợp lệ. Giải thích tại sao test standalone chưa có filter không chứng minh được CSRF.
+**Exercise 3 — Testing CSRF.** Add a `POST /api/admin` endpoint for `ADMIN`. Using `contextMvc`, distinguish the responses for requests with `with(csrf())`, without a token, and with an invalid token. Explain why a standalone test without filters cannot prove CSRF protection.
 
-**Bài 4 — So sánh MVC configuration.** Thêm một `@RestControllerAdvice` chuyển exception thành JSON có cấu trúc. Kiểm tra response bằng `webAppContextSetup` và `standaloneSetup`; sau đó đăng ký advice thủ công cho standalone và so sánh lại.
+**Exercise 4 — Comparing MVC configuration.** Add a `@RestControllerAdvice` that converts exceptions into structured JSON. Check the response with `webAppContextSetup` and `standaloneSetup`; then register the advice manually on standalone and compare again.
 
-**Bài 5 — Đánh giá phạm vi.** Thay `@SpringBootTest` bằng `@WebMvcTest(AdminController.class)` và bổ sung những dependency hoặc security configuration cần thiết cho slice. Xác định từng thay đổi trong phạm vi được tải và xác minh lại ca `401/403/200`.
+**Exercise 5 — Evaluating scope.** Replace `@SpringBootTest` with `@WebMvcTest(AdminController.class)` and supply any dependencies or security configuration needed for the slice. Identify each change in loaded scope and re-verify the `401/403/200` cases.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-`webAppContextSetup` dùng **cấu hình MVC đã có trong WebApplicationContext của test**, vì vậy phù hợp để kiểm tra hành vi ứng dụng cùng các bean bảo mật thực sự được tải. `standaloneSetup` dựng **một môi trường MVC nhỏ quanh controller được cung cấp**, thuận tiện cho kiểm thử biệt lập nhưng dễ bỏ sót filter, advice, converter hoặc proxy nếu test không đăng ký chúng.
+`webAppContextSetup` uses **the MVC configuration already present in the test's WebApplicationContext**, making it suitable for testing application behavior alongside the actually loaded security beans. `standaloneSetup` builds **a minimal MVC environment around the provided controller**, which is convenient for isolated testing but easily misses filters, advice, converters, or proxies unless the test registers them.
 
-Với **SPRING_SECURITY_TESTING**, việc quan trọng nhất là xác định **request kiểm thử đã đi qua đúng `SecurityFilterChain` chưa**. Một endpoint trả 200 trong test chỉ chứng minh controller xử lý thành công tại **phạm vi cấu hình của test đó**; để kết luận luật xác thực/phân quyền hoạt động, phải kiểm tra cả các ca được phép và bị từ chối trên pipeline bảo mật tương ứng.
+For **SPRING_SECURITY_TESTING**, the most important step is verifying **whether the test request passes through the right `SecurityFilterChain`**. An endpoint returning 200 in a test only proves that the controller succeeded within **that test's configuration scope**; to conclude that authentication/authorization rules work, you must test both allowed and denied cases against the corresponding security pipeline.

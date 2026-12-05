@@ -1,39 +1,39 @@
-# Xử lý lỗi nghiệp vụ, hủy thao tác và cập nhật một phần
+# Handling Business Errors, Cancellation, and Partial Updates
 
-Trong thực tế, một command có thể xử lý hàng trăm hoặc hàng nghìn dòng dữ liệu. Một dòng sai không nhất thiết phải làm mất kết quả hợp lệ đã ghi trước đó; người vận hành cũng cần biết tiến độ và có cách yêu cầu dừng một tác vụ dài. Bài thực hành này xây dựng CLI nhập dữ liệu tồn kho từ CSV, phân biệt lỗi nghiệp vụ với lỗi kỹ thuật, cho phép tiếp tục hoặc dừng khi gặp lỗi, hủy tác vụ an toàn và báo cáo phần đã cập nhật.
+In practice, a command may process hundreds or thousands of rows of data. One bad row should not discard valid results committed earlier; operators also need visibility into progress and a way to request stopping a long-running task. This practice exercise builds a CSV inventory import CLI that distinguishes business errors from technical errors, allows continuing or stopping on error, cancels tasks safely, and reports partial updates.
 
-Ta dùng Spring Shell 3.x với mô hình annotation legacy (`@ShellComponent`, `@ShellMethod`, `@ShellOption`) để tập trung vào luồng nghiệp vụ. Spring Shell 4 đã loại bỏ các annotation legacy này; khi dùng 4.x cần chuyển command sang `@Command`, `@Option` và API tương ứng. Các nguyên tắc transaction, operation state và cancellation vẫn áp dụng.
+We use Spring Shell 3.x with the legacy annotation model (`@ShellComponent`, `@ShellMethod`, `@ShellOption`) to stay focused on the business workflow. Spring Shell 4 removed these legacy annotations; when using 4.x, migrate commands to `@Command`, `@Option`, and the corresponding APIs. The transaction, operation state, and cancellation principles still apply.
 
-## Mục tiêu và tình huống thực hành
+## Objectives and Practice Scenario
 
-Một nhân viên vận hành chạy lệnh nhập tồn kho từ file CSV. Mỗi dòng chứa mã SKU, đơn giá và số lượng mới. Một số dòng có thể sai vì mã SKU không tồn tại, sản phẩm đã ngừng kinh doanh, đơn giá âm hoặc số lượng âm. Trong lúc chạy, người dùng cần xem tiến độ hoặc yêu cầu dừng.
+An operations engineer runs a command to import stock levels from a CSV file. Each row contains a SKU code, unit price, and new quantity. Some rows may be invalid because the SKU does not exist, the product is discontinued, the unit price is negative, or the quantity is negative. While the job runs, the user needs to check progress or request cancellation.
 
-Sau bài thực hành, ứng dụng có các khả năng:
+After this practice exercise, the application supports:
 
-- Khởi chạy một operation nhập dữ liệu và nhận `operation-id` để tra cứu.
-- Chọn chính sách `continue` hoặc `stop` khi gặp lỗi của từng dòng.
-- Phân biệt lỗi nghiệp vụ có thể dự đoán với lỗi kỹ thuật bất ngờ.
-- Commit từng dòng hợp lệ trong transaction riêng để các dòng trước không bị rollback bởi dòng sau.
-- Ghi kết quả từng dòng cùng transaction với thay đổi tồn kho.
-- Cho phép gửi yêu cầu hủy và dừng tại ranh giới giữa hai dòng.
-- Báo cáo số dòng đã đọc, thành công, bị từ chối, lỗi và bị bỏ qua.
-- Cung cấp chế độ chạy đồng bộ phù hợp cho script/CI.
+- Starting an import operation and receiving an `operation-id` for tracking.
+- Selecting a `continue` or `stop` policy when a row fails.
+- Distinguishing predictable business errors from unexpected technical failures.
+- Committing each valid row in its own transaction so earlier rows are not rolled back by later failures.
+- Recording each row's outcome in the same transaction as the inventory update.
+- Sending a cancellation request that stops safely at a boundary between two rows.
+- Reporting counts of rows read, applied, rejected, failed, and skipped.
+- Providing a synchronous execution mode suitable for scripts and CI.
 
-### Hợp đồng command
+### Command Contract
 
-| Command | Mục đích | Ví dụ |
+| Command | Purpose | Example |
 |---|---|---|
-| `inventory-import-start` | Khởi chạy tác vụ nền trong REPL | `inventory-import-start --file data/stock.csv --on-error continue` |
-| `inventory-import-run` | Chạy đồng bộ, đợi tới khi hoàn tất | `inventory-import-run --file data/stock.csv --on-error stop` |
-| `inventory-import-status` | Xem trạng thái và số liệu operation | `inventory-import-status --operation-id op-123` |
-| `inventory-import-cancel` | Yêu cầu hủy operation đang chạy | `inventory-import-cancel --operation-id op-123` |
-| `inventory-import-results` | Xem kết quả theo từng dòng | `inventory-import-results --operation-id op-123` |
+| `inventory-import-start` | Start a background task in the REPL | `inventory-import-start --file data/stock.csv --on-error continue` |
+| `inventory-import-run` | Run synchronously and wait for completion | `inventory-import-run --file data/stock.csv --on-error stop` |
+| `inventory-import-status` | View operation status and counters | `inventory-import-status --operation-id op-123` |
+| `inventory-import-cancel` | Request cancellation of a running operation | `inventory-import-cancel --operation-id op-123` |
+| `inventory-import-results` | View row-by-row outcomes | `inventory-import-results --operation-id op-123` |
 
-`start` phù hợp với người dùng đang ở REPL vì command trả về nhanh để họ có thể gọi `status` hoặc `cancel`. `run` phù hợp với script và CI vì process đợi tới khi có summary cuối cùng. Nếu chạy `run` trực tiếp trong REPL, phiên shell đang bận trong lúc xử lý nên người dùng không thể nhập command `cancel` ở cùng phiên đó.
+`start` fits interactive REPL users because the command returns quickly so they can invoke `status` or `cancel`. `run` fits scripts and CI because the process waits for the final summary. If you invoke `run` directly in the REPL, the shell session stays busy during processing and the user cannot type `cancel` in that same session.
 
-## Chuẩn bị dữ liệu CSV
+## Preparing CSV Data
 
-Tạo file `data/stock.csv`:
+Create `data/stock.csv`:
 
 ```csv
 sku,unit_price,quantity
@@ -44,86 +44,86 @@ SKU-003,95000,0
 SKU-004,72000,-3
 ```
 
-Giả sử database có `SKU-001`, `SKU-002`, `SKU-003`, `SKU-004`; `SKU-404` không tồn tại. Quy tắc nghiệp vụ:
+Assume the database contains `SKU-001`, `SKU-002`, `SKU-003`, and `SKU-004`; `SKU-404` does not exist. Business rules:
 
-1. `sku` bắt buộc và phải trỏ tới một sản phẩm đang hoạt động.
-2. `unit_price` phải lớn hơn hoặc bằng 0.
-3. `quantity` phải lớn hơn hoặc bằng 0.
-4. Một dòng vi phạm quy tắc bị đánh dấu `REJECTED` và không thay đổi sản phẩm.
-5. Lỗi kết nối database hoặc lỗi lập trình được ghi là lỗi kỹ thuật (`FAILED`), không biến thành lỗi validation.
+1. `sku` is required and must point to an active product.
+2. `unit_price` must be greater than or equal to 0.
+3. `quantity` must be greater than or equal to 0.
+4. A row violating a rule is marked `REJECTED` and does not modify the product.
+5. Database connection errors or programming bugs are recorded as technical errors (`FAILED`), never turned into validation errors.
 
-Với dữ liệu mẫu, `SKU-001` và `SKU-003` có thể được cập nhật; `SKU-002`, `SKU-404` và `SKU-004` bị từ chối. Kết quả cuối cùng phụ thuộc chính sách `continue` hay `stop`.
+With the sample data, `SKU-001` and `SKU-003` can be updated; `SKU-002`, `SKU-404`, and `SKU-004` are rejected. The final outcome depends on whether the `continue` or `stop` policy is chosen.
 
-## Kiến trúc xử lý
+## Processing Architecture
 
-Tách command adapter, điều phối operation, worker và transaction xử lý từng dòng:
+Separate the command adapter, operation coordinator, worker, and per-row transaction processor:
 
 ```mermaid
 flowchart TD
-    A[Spring Shell commands] --> B[ImportCoordinator]
-    B -->|start async| C[TaskExecutor]
-    B -->|run sync| D[ImportWorker]
+    A["Spring Shell commands"] --> B["ImportCoordinator"]
+    B -->|"start async"| C["TaskExecutor"]
+    B -->|"run sync"| D["ImportWorker"]
     C --> D
-    D --> E{Cancel requested?}
-    E -->|Yes| F[Finalize cancelled summary]
-    E -->|No| G[RowProcessor]
-    G --> H[Validate business rules]
-    H -->|Rejected| I[Persist REJECTED row result]
-    H -->|Valid| J[Update inventory + APPLIED result]
-    J --> K[Commit row transaction]
-    I --> L[Apply continue/stop policy]
+    D --> E{"Cancel requested?"}
+    E -->|"Yes"| F["Finalize cancelled summary"]
+    E -->|"No"| G["RowProcessor"]
+    G --> H["Validate business rules"]
+    H -->|"Rejected"| I["Persist REJECTED row result"]
+    H -->|"Valid"| J["Update inventory + APPLIED result"]
+    J --> K["Commit row transaction"]
+    I --> L["Apply continue/stop policy"]
     K --> L
-    L -->|Next row| E
-    L -->|Stop/end| M[Persist operation summary]
+    L -->|"Next row"| E
+    L -->|"Stop/end"| M["Persist operation summary"]
     F --> M
 ```
 
-Operation và kết quả từng dòng cần được lưu bền vững trong database. Không chỉ giữ tiến độ trong biến của worker, vì người dùng cần tra cứu sau khi command kết thúc và ứng dụng có thể bị restart.
+Operations and per-row results must be persisted in a database. Do not store progress only in worker instance fields, because users need to inspect status after the command returns and the application may restart.
 
-### Trạng thái operation và trạng thái dòng
+### Operation States and Row States
 
-Operation có thể dùng các trạng thái:
+An operation can use these states:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `QUEUED` | Đã nhận yêu cầu, chờ worker |
-| `RUNNING` | Worker đang xử lý |
-| `CANCEL_REQUESTED` | Người vận hành đã yêu cầu dừng; worker sẽ kiểm tra ở ranh giới an toàn |
-| `COMPLETED` | Tất cả dòng cần xử lý đã hoàn tất và không có lỗi |
-| `PARTIAL` | Một phần dòng đã cập nhật, một phần bị từ chối/lỗi hoặc bị bỏ qua do policy stop |
-| `CANCELLED` | Đã dừng theo yêu cầu và chưa có dòng nào được áp dụng |
-| `CANCELLED_PARTIAL` | Đã dừng theo yêu cầu sau khi một hoặc nhiều dòng đã commit |
-| `FAILED` | Operation không thể tiếp tục do lỗi kỹ thuật nghiêm trọng |
+| `QUEUED` | Request accepted, waiting for a worker |
+| `RUNNING` | Worker is actively processing |
+| `CANCEL_REQUESTED` | Operator requested stop; worker checks at a safe boundary |
+| `COMPLETED` | All rows finished with zero errors |
+| `PARTIAL` | Some rows updated, some rejected/failed or skipped due to stop policy |
+| `CANCELLED` | Stopped by request before any row was applied |
+| `CANCELLED_PARTIAL` | Stopped by request after one or more rows were committed |
+| `FAILED` | Operation could not proceed due to a severe technical error |
 
-Mỗi dòng có một kết quả độc lập:
+Each row has an independent outcome:
 
-| Trạng thái dòng | Ý nghĩa |
+| Row Status | Meaning |
 |---|---|
-| `APPLIED` | Thay đổi tồn kho đã commit |
-| `REJECTED` | Dữ liệu hoặc quy tắc nghiệp vụ không hợp lệ |
-| `FAILED` | Lỗi kỹ thuật làm transaction của dòng rollback |
-| `SKIPPED` | Chưa xử lý vì policy `stop` hoặc operation đã bị hủy |
+| `APPLIED` | Inventory change committed |
+| `REJECTED` | Invalid data or business rule violation |
+| `FAILED` | Technical error caused the row transaction to roll back |
+| `SKIPPED` | Not processed because of `stop` policy or operation cancellation |
 
-`CANCELLED_PARTIAL` vẫn là trạng thái hủy, không phải thất bại toàn bộ. Summary cần cho biết rõ bao nhiêu dòng đã commit trước khi dừng.
+`CANCELLED_PARTIAL` is still a cancelled state, not a total failure. The summary must clearly report how many rows were committed before stopping.
 
-Quy tắc finalize nên thống nhất:
+Finalization rules should stay consistent:
 
-- `COMPLETED`: tất cả dòng hợp lệ đã được áp dụng, không có dòng bị từ chối hoặc bỏ qua.
-- `PARTIAL`: operation đã xử lý ít nhất một dòng nhưng có dòng bị `REJECTED`, `FAILED` hoặc `SKIPPED`; trạng thái này vẫn phù hợp khi chưa có dòng nào `APPLIED` nhưng file có các kết quả nghiệp vụ bị từ chối.
-- `FAILED`: operation không thể bắt đầu hoặc gặp lỗi kỹ thuật nghiêm trọng trước khi có kết quả dòng nào được ghi nhận.
-- `CANCELLED`/`CANCELLED_PARTIAL`: yêu cầu hủy đã được chấp nhận; phân biệt theo số dòng `APPLIED`.
+- `COMPLETED`: all valid rows were applied, with zero rejected or skipped rows.
+- `PARTIAL`: the operation processed at least one row, with some rows `REJECTED`, `FAILED`, or `SKIPPED`; this state still applies even if zero rows were `APPLIED` while the file produced business rejections.
+- `FAILED`: the operation could not start or hit a severe technical error before any row result was recorded.
+- `CANCELLED`/`CANCELLED_PARTIAL`: a cancellation request was honored; distinguished by whether any rows were `APPLIED`.
 
-Nếu lỗi kỹ thuật xảy ra sau khi đã có dòng commit, giữ các thay đổi đó và finalize thành `PARTIAL`. Không gán `FAILED` toàn bộ rồi khiến người vận hành hiểu nhầm rằng không có dữ liệu nào đã thay đổi.
+If a technical error occurs after some rows have already committed, keep those committed changes and finalize as `PARTIAL`. Never mark the whole operation `FAILED` in a way that misleads operators into thinking no data changed.
 
-## Thiết kế lưu trữ để hỗ trợ cập nhật một phần
+## Storage Design for Partial Updates
 
-Tối thiểu cần hai nhóm dữ liệu:
+At minimum, two data entities are required:
 
-**Import operation** lưu `operation_id`, file name hoặc file checksum, policy, trạng thái, thời điểm bắt đầu/kết thúc và actor đã yêu cầu chạy.
+**Import operation** stores `operation_id`, file name or checksum, policy, status, start/end timestamps, and the requesting actor.
 
-**Import row result** lưu `operation_id`, `row_number`, SKU, trạng thái, error code, thông báo đã lọc và thời điểm xử lý. Tạo unique constraint trên `(operation_id, row_number)` để cùng một dòng không được áp dụng hai lần khi worker phục hồi hoặc nhận lại task.
+**Import row result** stores `operation_id`, `row_number`, SKU, status, error code, sanitized message, and processing timestamp. Place a unique constraint on `(operation_id, row_number)` so the same row can never be applied twice if a worker recovers or re-claims the task.
 
-Ví dụ schema rút gọn:
+Abbreviated schema example:
 
 ```sql
 CREATE TABLE inventory_import_operation (
@@ -149,43 +149,43 @@ CREATE TABLE inventory_import_row_result (
 );
 ```
 
-Đây là schema minh họa; kiểu dữ liệu timestamp và khóa ngoại cần điều chỉnh theo database. File checksum giúp xác nhận file không bị thay đổi nếu operation được phục hồi sau restart. Không lưu nội dung dòng CSV nhạy cảm nếu chỉ cần SKU và mã lỗi để đối soát.
+This is an illustrative schema; adjust timestamp types and foreign keys to match your database. File checksums confirm the input file did not change if an operation resumes after a restart. Avoid storing sensitive raw CSV row contents if only SKU and error code are needed for reconciliation.
 
-## Phân biệt lỗi nghiệp vụ và lỗi kỹ thuật
+## Distinguishing Business Errors from Technical Errors
 
-Lỗi nghiệp vụ là kết quả dự đoán được khi kiểm tra dữ liệu hoặc trạng thái miền. Ví dụ: SKU không tồn tại, sản phẩm đã ngừng bán, giá âm hoặc số lượng không hợp lệ. Những lỗi này nên trở thành `REJECTED` với error code ổn định.
+Business errors are predictable outcomes from validating data or domain state. Examples: missing SKU, discontinued product, negative price, or invalid quantity. These should become `REJECTED` with a stable error code.
 
-Lỗi kỹ thuật là sự cố hạ tầng hoặc lỗi không dự kiến: database timeout, mất kết nối, lỗi serialization, file không đọc được giữa chừng hoặc bug. Những lỗi này nên được ghi là `FAILED`, giữ exception trong log kỹ thuật đã lọc dữ liệu và áp dụng chính sách dừng/tiếp tục phù hợp.
+Technical errors are infrastructure incidents or unexpected failures: database timeouts, lost connections, serialization errors, files becoming unreadable mid-stream, or bugs. These should be recorded as `FAILED`, logged with sanitized exception details in technical logs, and handled according to the stop/continue policy.
 
-| Tình huống | Phân loại | Xử lý |
+| Scenario | Classification | Handling |
 |---|---|---|
-| SKU không tồn tại | Nghiệp vụ | `REJECTED / SKU_NOT_FOUND` |
-| Giá âm | Nghiệp vụ | `REJECTED / PRICE_MUST_BE_NON_NEGATIVE` |
-| Sản phẩm đã ngừng kinh doanh | Nghiệp vụ | `REJECTED / PRODUCT_INACTIVE` |
-| Trùng mã SKU trong cùng file nếu policy không cho phép | Nghiệp vụ | `REJECTED / DUPLICATE_SKU` |
-| Database timeout | Kỹ thuật | Rollback dòng hiện tại, ghi `FAILED` nếu có thể |
-| Không đọc được file | Kỹ thuật | Operation `FAILED` hoặc `PARTIAL` nếu đã xử lý một phần |
-| `NullPointerException` do bug | Kỹ thuật | Log stack trace, dừng hoặc chuyển manual review |
+| SKU does not exist | Business | `REJECTED / SKU_NOT_FOUND` |
+| Negative price | Business | `REJECTED / PRICE_MUST_BE_NON_NEGATIVE` |
+| Discontinued product | Business | `REJECTED / PRODUCT_INACTIVE` |
+| Duplicate SKU in the same file when disallowed | Business | `REJECTED / DUPLICATE_SKU` |
+| Database timeout | Technical | Roll back current row, record `FAILED` if possible |
+| File unreadable | Technical | Operation `FAILED`, or `PARTIAL` if some rows succeeded |
+| `NullPointerException` from a bug | Technical | Log stack trace, halt or escalate for manual review |
 
-Không bắt mọi `RuntimeException` rồi ghi thành `REJECTED`. Làm vậy che giấu lỗi hệ thống và khiến người vận hành tưởng dữ liệu đầu vào sai.
+Do not catch every `RuntimeException` and turn it into `REJECTED`. Doing so hides system bugs and misleads operators into blaming input data.
 
-## Chọn transaction boundary cho từng dòng
+## Choosing Per-Row Transaction Boundaries
 
-Nếu đặt một transaction lớn bao quanh toàn bộ file, một lỗi ở dòng cuối có thể rollback tất cả dòng trước đó. Bài thực hành chọn một transaction cho mỗi dòng:
+Wrapping the entire file in one large transaction lets a failure on the final row roll back every preceding row. This exercise chooses one transaction per row:
 
-1. Đọc một dòng và kiểm tra định dạng cơ bản.
-2. Mở transaction của dòng.
-3. Kiểm tra quy tắc nghiệp vụ.
-4. Nếu hợp lệ, cập nhật sản phẩm và lưu kết quả `APPLIED`.
-5. Nếu không hợp lệ, lưu kết quả `REJECTED` mà không cập nhật sản phẩm.
-6. Commit transaction của dòng.
-7. Sang dòng tiếp theo.
+1. Read a row and perform basic format parsing.
+2. Open the row transaction.
+3. Validate business rules.
+4. If valid, update the product and persist an `APPLIED` result.
+5. If invalid, persist a `REJECTED` result without updating the product.
+6. Commit the row transaction.
+7. Move to the next row.
 
-Điều quan trọng là thay đổi tồn kho và bản ghi `APPLIED` phải commit trong cùng transaction. Nếu update sản phẩm thành công nhưng ghi row result thất bại, transaction rollback cả hai. Nhờ vậy operation ledger không báo `APPLIED` khi thay đổi chưa được lưu, và không mất checkpoint khi mutation đã commit.
+Crucially, the inventory update and the `APPLIED` record must commit inside the same transaction. If updating the product succeeds but writing the row result fails, the transaction rolls back both. That ensures the operation ledger never claims `APPLIED` when the mutation was not saved, and never loses a checkpoint when a mutation committed.
 
-Spring hỗ trợ `Propagation.REQUIRES_NEW` để mỗi lần gọi tạo transaction vật lý độc lập với transaction bên ngoài. Dùng một bean `RowProcessor` riêng và gọi qua Spring proxy; không tự gọi method `@Transactional` khác trong cùng object vì self-invocation không đi qua proxy transaction mặc định.
+Spring supports `Propagation.REQUIRES_NEW` so each call creates a physical transaction independent of any outer transaction. Place this in a separate `RowProcessor` bean and call it through the Spring proxy; never call another `@Transactional` method inside the same object because self-invocation bypasses default transaction proxies.
 
-### Ví dụ RowProcessor
+### RowProcessor Example
 
 ```java
 import org.springframework.stereotype.Service;
@@ -220,11 +220,11 @@ class InventoryRowProcessor {
             validator.validate(row);
             InventoryItem item = inventoryRepository.findBySku(row.sku())
                     .orElseThrow(() -> new BusinessRuleException(
-                            "SKU_NOT_FOUND", "Không tìm thấy SKU."));
+                            "SKU_NOT_FOUND", "SKU not found."));
 
             if (!item.isActive()) {
                 throw new BusinessRuleException(
-                        "PRODUCT_INACTIVE", "Sản phẩm đã ngừng kinh doanh.");
+                        "PRODUCT_INACTIVE", "Product is inactive.");
             }
 
             item.updateStock(row.unitPrice(), row.quantity());
@@ -241,40 +241,40 @@ class InventoryRowProcessor {
 }
 ```
 
-`InventoryRowValidator`, `InventoryRepository`, `ImportRowResultRepository`, `InventoryItem` và `ImportRowResult` là các thành phần miền cần triển khai trong project. `BusinessRuleException` chỉ chứa mã lỗi và thông báo an toàn dành cho người dùng. Lỗi kỹ thuật không bị bắt ở đây nên transaction rollback và worker có thể ghi nhận thất bại bằng một transaction khác.
+`InventoryRowValidator`, `InventoryRepository`, `ImportRowResultRepository`, `InventoryItem`, and `ImportRowResult` are domain components to implement in the project. `BusinessRuleException` carries only an error code and a user-safe message. Technical errors are not caught here so the transaction rolls back and the worker can record the failure in a separate transaction.
 
-Validation phải hoàn tất trước khi thay đổi entity. Phương thức `updateStock()` nên kiểm tra toàn bộ precondition trước khi gán field để không thể ném `BusinessRuleException` sau khi đã sửa một phần object trong persistence context.
+Validation must finish before mutating the entity. `updateStock()` should check all preconditions before assigning fields so it cannot throw `BusinessRuleException` after partially modifying an object in the persistence context.
 
-Việc kiểm tra row result trước khi áp dụng giúp worker không cập nhật lại cùng một dòng khi phục hồi operation. Unique constraint `(operation_id, row_number)` vẫn cần thiết để bảo vệ trước race condition; kiểm tra `find` đơn thuần không thay thế constraint.
+Checking for an existing row result before applying prevents the worker from re-applying the same row during recovery. The unique constraint `(operation_id, row_number)` is still required to guard against race conditions; a plain `find` check does not replace the constraint.
 
-## Chính sách continue và stop
+## The continue and stop Policies
 
-Chính sách `continue` xử lý tất cả dòng có thể đọc được khi gặp lỗi nghiệp vụ như validation hoặc SKU không hợp lệ. Dòng sai được đánh dấu `REJECTED`, worker tiếp tục dòng sau. Kết quả cuối là `PARTIAL` nếu có dòng bị từ chối. Lỗi kỹ thuật bất ngờ dừng worker theo mặc định; chỉ retry lỗi kỹ thuật đã phân loại là transient với số lần thử và deadline giới hạn.
+The `continue` policy processes all readable rows when encountering business errors such as validation or missing SKUs. The failing row is marked `REJECTED`, and the worker advances to the next row. The final status is `PARTIAL` if any row was rejected. Unexpected technical errors stop the worker by default; retry only technical errors classified as transient with bounded retry attempts and deadlines.
 
-Chính sách `stop` dừng ở dòng đầu tiên có kết quả `REJECTED`. Các dòng chưa xử lý được ghi `SKIPPED` hoặc được biểu diễn rõ bằng phạm vi chưa xử lý trong operation summary. Không được đánh dấu những dòng chưa chạy thành `REJECTED` vì chúng chưa được validation.
+The `stop` policy halts on the first row producing `REJECTED`. Remaining unprocessed rows are recorded as `SKIPPED` or explicitly represented as an unprocessed range in the operation summary. Never mark unexecuted rows as `REJECTED` because they were never validated.
 
-| Chính sách | Khi gặp lỗi dòng | Các dòng sau |
+| Policy | On Row Error | Remaining Rows |
 |---|---|---|
-| `continue` | Ghi `REJECTED` rồi tiếp tục | Tiếp tục xử lý |
-| `stop` | Ghi `REJECTED` rồi dừng | Đánh dấu `SKIPPED` |
+| `continue` | Record `REJECTED` and continue | Continue processing |
+| `stop` | Record `REJECTED` and halt | Mark as `SKIPPED` |
 
-Chỉ chấp nhận hai giá trị `continue` và `stop`; từ chối giá trị khác trước khi tạo operation. Không tự mặc định một chuỗi bất kỳ thành `continue`.
+Accept only `continue` and `stop`; reject any other value before creating the operation. Never silently default an arbitrary string to `continue`.
 
-## Hủy operation tại ranh giới an toàn
+## Cancelling an Operation at Safe Boundaries
 
-Hủy operation là một yêu cầu điều phối, không phải lệnh rollback toàn bộ những dòng đã commit. Command `inventory-import-cancel` chỉ cập nhật trạng thái operation thành `CANCEL_REQUESTED`. Worker kiểm tra cờ này trước khi bắt đầu dòng tiếp theo.
+Cancelling an operation is a coordination request, not a command to roll back already-committed rows. The `inventory-import-cancel` command simply updates the operation state to `CANCEL_REQUESTED`. The worker checks this flag before starting the next row.
 
-Quy ước hủy:
+Cancellation rules:
 
-- Nếu worker chưa bắt đầu dòng tiếp theo, nó dừng ngay.
-- Nếu worker đang xử lý một dòng, transaction của dòng hiện tại được phép hoàn tất hoặc rollback.
-- Sau khi dòng hiện tại kết thúc, worker kiểm tra lại cờ hủy và không bắt đầu dòng tiếp theo.
-- Các dòng đã `APPLIED` vẫn được giữ nguyên.
-- Operation kết thúc `CANCELLED` hoặc `CANCELLED_PARTIAL` tùy số dòng đã commit.
+- If the worker has not yet started the next row, it stops immediately.
+- If the worker is currently processing a row, that row's transaction is allowed to complete or roll back.
+- Once the current row finishes, the worker checks the cancellation flag again and does not start another row.
+- Already `APPLIED` rows remain intact.
+- The operation ends as `CANCELLED` or `CANCELLED_PARTIAL` depending on how many rows committed.
 
-Không gọi `Thread.stop()` hoặc hủy cưỡng bức transaction đang ghi database. Hủy hợp tác tại ranh giới giữa các dòng giúp dữ liệu không bị dừng ở trạng thái cập nhật nửa chừng.
+Never call `Thread.stop()` or forcibly abort an active database write transaction. Cooperative cancellation at row boundaries keeps data from ending in a half-updated state.
 
-### State transition
+### State Transitions
 
 ```text
 QUEUED --> RUNNING --> COMPLETED
@@ -288,9 +288,9 @@ QUEUED --> RUNNING --> COMPLETED
                                       +----> CANCELLED_PARTIAL
 ```
 
-Chuyển trạng thái phải được thực hiện bằng update có điều kiện để không ghi đè trạng thái terminal. Lệnh cancel cập nhật `QUEUED` hoặc `RUNNING` thành `CANCEL_REQUESTED`; nếu operation đã terminal, yêu cầu hủy bị từ chối hoặc trả thông báo operation đã kết thúc. `tryMarkRunning()` chỉ đổi `QUEUED` thành `RUNNING`. `claimNextRowUnlessCancelled()` dùng cùng cơ chế khóa/CAS để cấp quyền bắt đầu dòng kế tiếp nếu state vẫn là `RUNNING`. Như vậy, cancel xảy ra sau khi row đã được claim sẽ chờ row đó hoàn tất, còn cancel xảy ra trước claim sẽ ngăn worker bắt đầu row mới.
+State transitions must use conditional updates so terminal states are never overwritten. The cancel command updates `QUEUED` or `RUNNING` to `CANCEL_REQUESTED`; if the operation is already terminal, the cancel request is rejected or reports that the operation has finished. `tryMarkRunning()` transitions only `QUEUED` to `RUNNING`. `claimNextRowUnlessCancelled()` uses the same locking/CAS mechanism to grant permission to start the next row only while state remains `RUNNING`. Thus, a cancel arriving after a row was claimed waits for that row to finish, whereas a cancel arriving before claiming prevents the worker from starting a new row.
 
-### Worker kiểm tra hủy giữa các dòng
+### Worker Checking for Cancellation Between Rows
 
 ```java
 @Service
@@ -363,15 +363,15 @@ class InventoryImportWorker {
 }
 ```
 
-Đây là skeleton điều phối; phần đọc CSV, lưu operation và xử lý lỗi cần hoàn thiện theo schema thật. `recordTechnicalFailure` phải ghi bằng transaction riêng sau khi transaction dòng rollback. Trong ví dụ này, lỗi kỹ thuật dừng worker; `--on-error continue|stop` điều khiển lỗi nghiệp vụ của từng dòng. Chỉ retry lỗi kỹ thuật đã được phân loại là transient, có giới hạn lần thử và deadline. Nếu database đang mất kết nối và không thể lưu row result, ghi log kỹ thuật với operation ID và để operation ở trạng thái cần đối soát; không giả vờ rằng checkpoint đã được lưu.
+This is a coordination skeleton; CSV reading, operation persistence, and error handling should be completed to match your actual schema. `recordTechnicalFailure` must write in a separate transaction after the row transaction rolls back. In this example, technical errors halt the worker; `--on-error continue|stop` governs per-row business errors. Retry only technical errors classified as transient, with bounded attempts and deadlines. If the database connection drops and the row result cannot be saved, log the technical error with the operation ID and leave the operation in a state requiring reconciliation; never pretend a checkpoint was saved.
 
-`tryMarkRunning()` chỉ chuyển `QUEUED` sang `RUNNING`; nếu cancel đã chuyển operation sang `CANCEL_REQUESTED` khi task còn trong queue, worker kết thúc mà không đọc dòng nào. `claimNextRowUnlessCancelled()` phải khóa/cập nhật operation atomically để chỉ cấp quyền bắt đầu dòng mới khi state vẫn là `RUNNING`. Nếu cancel xảy ra sau khi row đã được claim, dòng đó được xem là dòng hiện tại và được phép hoàn tất/rollback. `finishFromCurrentState()` cũng phải đọc state và ghi trạng thái cuối trong cùng transaction để không ghi đè một yêu cầu cancel đến sát thời điểm kết thúc.
+`tryMarkRunning()` transitions only `QUEUED` to `RUNNING`; if cancellation moved the operation to `CANCEL_REQUESTED` while the task sat in the queue, the worker exits without reading any rows. `claimNextRowUnlessCancelled()` must lock/update the operation atomically so it grants permission for a new row only when the state is still `RUNNING`. If cancellation arrives after a row is claimed, that row is treated as the current row and allowed to complete or roll back. `finishFromCurrentState()` must also read state and write the final status inside the same transaction so it does not overwrite a cancel request arriving near completion.
 
-`markFatalFailure()` ở nhánh catch ngoài cùng cần tính lại summary trước khi chọn trạng thái cuối: dùng `FAILED` nếu chưa có kết quả dòng nào được ghi, hoặc `PARTIAL` nếu đã có dòng commit/kết quả trước khi lỗi đọc file hay lỗi hệ thống xảy ra.
+`markFatalFailure()` in the outer catch branch must recompute the summary before picking a final status: use `FAILED` if no row results were recorded yet, or `PARTIAL` if rows had already committed/recorded results before the file read or system failure occurred.
 
-## Tạo TaskExecutor cho operation nền
+## Creating a TaskExecutor for Background Operations
 
-Để người dùng có thể gọi `status` và `cancel` trong khi import đang chạy, command `start` gửi công việc tới `TaskExecutor` có giới hạn số thread và queue:
+So users can call `status` and `cancel` while an import is running, the `start` command submits work to a `TaskExecutor` with bounded thread and queue limits:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -395,13 +395,13 @@ class ImportTaskConfiguration {
 }
 ```
 
-Pool và queue ở đây chỉ là ví dụ cho một CLI nội bộ; chọn giới hạn theo thời gian xử lý, connection pool và số operation đồng thời. Không dùng queue vô hạn. Khi ứng dụng đóng, executor có thời gian chờ hữu hạn; operation chưa hoàn tất cần được đối soát khi process khởi động lại.
+The pool and queue sizes here are just examples for an internal CLI; size limits based on processing time, connection pool capacity, and concurrent operations. Never use an unbounded queue. When the application shuts down, the executor waits for a bounded time; unfinished operations must be reconciled on restart.
 
-`TaskExecutor` là abstraction nhận `Runnable`; `ThreadPoolTaskExecutor` cung cấp cấu hình core/max pool và queue. Không cần `@EnableAsync` nếu coordinator gọi trực tiếp `taskExecutor.execute(...)`; `@EnableAsync` chỉ cần khi dùng cơ chế proxy `@Async`.
+`TaskExecutor` is an abstraction accepting `Runnable`; `ThreadPoolTaskExecutor` configures core/max pool sizes and queue capacity. `@EnableAsync` is not required when the coordinator calls `taskExecutor.execute(...)` directly; `@EnableAsync` is only needed when using `@Async` proxy interception.
 
-## Coordinator: tạo operation và gửi worker
+## Coordinator: Creating Operations and Submitting Workers
 
-Coordinator lưu operation trước rồi mới submit task. Nếu executor từ chối task vì queue đầy hoặc đang shutdown, cập nhật operation thành `FAILED`/`REJECTED` thay vì để lại record `QUEUED` vô thời hạn.
+The coordinator persists the operation first and only then submits the task. If the executor rejects the task because the queue is full or shutting down, update the operation to `FAILED`/`REJECTED` rather than leaving a `QUEUED` record indefinitely.
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -433,7 +433,7 @@ class InventoryImportCoordinator {
         } catch (TaskRejectedException ex) {
             operationRepository.markSubmissionFailed(operation.id());
             throw new ImportSubmissionException(
-                    "Không thể xếp operation vào hàng đợi. Hãy thử lại sau.", ex);
+                    "Unable to queue operation. Please try again later.", ex);
         }
     }
 
@@ -445,11 +445,11 @@ class InventoryImportCoordinator {
 }
 ```
 
-`ImportOperationRepository` phải tạo ID duy nhất, lưu checksum file và policy. `ImportSubmissionException` là lỗi kỹ thuật dành cho command adapter. Không trả stack trace hoặc đường dẫn nội bộ nhạy cảm cho người dùng; log chi tiết ở tầng vận hành.
+`ImportOperationRepository` must generate a unique ID and persist the file checksum and policy. `ImportSubmissionException` is a technical error meant for the command adapter. Never expose stack traces or sensitive internal paths to users; log details at the operations layer.
 
-## Tạo command Spring Shell
+## Creating the Spring Shell Commands
 
-Các command sau dùng annotation legacy của Spring Shell 3.x:
+The following commands use Spring Shell 3.x legacy annotations:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -471,31 +471,31 @@ class InventoryImportCommands {
 
     @ShellMethod(
             key = "inventory-import-start",
-            value = "Khởi chạy nhập tồn kho ở chế độ nền.")
+            value = "Start inventory import in the background.")
     public String start(
-            @ShellOption(value = {"--file"}, help = "Đường dẫn file CSV.") String file,
+            @ShellOption(value = {"--file"}, help = "Path to the CSV file.") String file,
             @ShellOption(value = {"--on-error"}, defaultValue = "continue",
-                    help = "Chính sách khi gặp lỗi: continue hoặc stop.") String onError) {
+                    help = "Error handling policy: continue or stop.") String onError) {
         ImportRequest request = ImportRequest.from(file, onError);
         String operationId = coordinator.start(request, currentActor());
-        return "Đã nhận operation " + operationId
-                + ". Dùng inventory-import-status --operation-id " + operationId;
+        return "Accepted operation " + operationId
+                + ". Use inventory-import-status --operation-id " + operationId;
     }
 
     @ShellMethod(
             key = "inventory-import-run",
-            value = "Chạy nhập tồn kho đồng bộ và chờ kết quả.")
+            value = "Run inventory import synchronously and wait for the result.")
     public String run(
-            @ShellOption(value = {"--file"}, help = "Đường dẫn file CSV.") String file,
+            @ShellOption(value = {"--file"}, help = "Path to the CSV file.") String file,
             @ShellOption(value = {"--on-error"}, defaultValue = "continue",
-                    help = "Chính sách khi gặp lỗi: continue hoặc stop.") String onError) {
+                    help = "Error handling policy: continue or stop.") String onError) {
         ImportRequest request = ImportRequest.from(file, onError);
         return operationService.format(coordinator.run(request, currentActor()));
     }
 
     @ShellMethod(
             key = "inventory-import-status",
-            value = "Xem trạng thái một operation nhập tồn kho.")
+            value = "View the status of an inventory import operation.")
     public String status(
             @ShellOption(value = {"--operation-id"}) String operationId) {
         return operationService.format(operationService.getSummary(operationId));
@@ -503,32 +503,32 @@ class InventoryImportCommands {
 
     @ShellMethod(
             key = "inventory-import-cancel",
-            value = "Yêu cầu dừng operation nhập tồn kho.")
+            value = "Request stopping an inventory import operation.")
     public String cancel(
             @ShellOption(value = {"--operation-id"}) String operationId) {
         return operationService.requestCancel(operationId)
-                ? "Đã gửi yêu cầu hủy " + operationId
-                : "Operation đã kết thúc hoặc không thể hủy: " + operationId;
+                ? "Requested cancellation for " + operationId
+                : "Operation has already finished or cannot be cancelled: " + operationId;
     }
 
     @ShellMethod(
             key = "inventory-import-results",
-            value = "Xem kết quả từng dòng của operation.")
+            value = "View row-by-row results of an operation.")
     public String results(
             @ShellOption(value = {"--operation-id"}) String operationId) {
         return operationService.formatRows(operationId);
     }
 
     private String currentActor() {
-        // Lấy actor từ cơ chế xác thực của ứng dụng; không nhận actor tùy ý từ command.
+        // Obtain actor from the application's authentication mechanism; do not accept an arbitrary actor from the command.
         return "operator-from-security-context";
     }
 }
 ```
 
-`currentActor()` là chỗ tích hợp với cơ chế xác thực thực tế; chuỗi minh họa không phải danh tính dùng trong production. Command adapter không trực tiếp sửa database hay quyết định transaction boundary. Nó chuyển input đã parse sang coordinator/service và trình bày kết quả.
+`currentActor()` is the integration point with actual authentication; the illustrative string is not a production identity. The command adapter does not modify the database directly or decide transaction boundaries. It passes parsed input to the coordinator/service and formats output.
 
-`ImportRequest.from()` phải parse policy thành enum và validate file trước khi tạo operation:
+`ImportRequest.from()` must parse the policy into an enum and validate the file before creating an operation:
 
 ```java
 import java.util.Locale;
@@ -541,17 +541,17 @@ enum ErrorPolicy {
             return ErrorPolicy.valueOf(value.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException(
-                    "--on-error chỉ nhận continue hoặc stop.");
+                    "--on-error accepts only continue or stop.");
         }
     }
 }
 ```
 
-Kiểm tra file tồn tại, là regular file, đọc được, có giới hạn kích thước và nằm trong thư mục import được phép. Chuẩn hóa đường dẫn để tránh path traversal nếu người dùng không được phép đọc mọi file trên máy.
+Verify that the file exists, is a regular file, is readable, stays within size limits, and resides within an allowed import directory. Normalize paths to prevent path traversal if users are not permitted to read arbitrary files on the host.
 
-## Hiển thị summary và kết quả từng dòng
+## Displaying the Summary and Per-Row Results
 
-Ví dụ summary khi dùng `continue`:
+Example summary when using `continue`:
 
 ```text
 Operation: op-123
@@ -565,9 +565,9 @@ Skipped: 0
 Duration: 1.42s
 ```
 
-Ví dụ bảng kết quả:
+Example result table:
 
-| Dòng | SKU | Status | Error code |
+| Row | SKU | Status | Error code |
 |---:|---|---|---|
 | 2 | SKU-001 | APPLIED | — |
 | 3 | SKU-002 | REJECTED | PRICE_MUST_BE_NON_NEGATIVE |
@@ -575,29 +575,29 @@ Ví dụ bảng kết quả:
 | 5 | SKU-003 | APPLIED | — |
 | 6 | SKU-004 | REJECTED | QUANTITY_MUST_BE_NON_NEGATIVE |
 
-Không đưa stack trace vào bảng kết quả người dùng. Error code ổn định giúp script hoặc hệ thống hỗ trợ phân loại lỗi; thông báo ngắn giải thích cách sửa dữ liệu. Stack trace và thông tin kết nối chỉ nằm trong log đã được lọc secret.
+Never include stack traces in user-facing result tables. Stable error codes let scripts or support tooling categorize failures; short messages explain how to fix data. Stack traces and connection details belong strictly in secret-sanitized logs.
 
-## Hành vi theo từng kịch bản
+## Behavior by Scenario
 
-### Kịch bản A: continue
+### Scenario A: continue
 
 ```text
 inventory-import-run --file data/stock.csv --on-error continue
 ```
 
-Worker xử lý mọi dòng. Dòng hợp lệ được commit; dòng không hợp lệ lưu `REJECTED`. Operation kết thúc `PARTIAL` vì có cả kết quả thành công và bị từ chối. Không rollback các dòng đã `APPLIED`.
+The worker processes every row. Valid rows commit; invalid rows save `REJECTED`. The operation finishes as `PARTIAL` because both successful and rejected results occurred. Already `APPLIED` rows are not rolled back.
 
-### Kịch bản B: stop
+### Scenario B: stop
 
 ```text
 inventory-import-run --file data/stock.csv --on-error stop
 ```
 
-Worker dừng sau lỗi đầu tiên. Với dữ liệu mẫu, dòng 2 được áp dụng, dòng 3 bị từ chối và các dòng còn lại được đánh dấu `SKIPPED`. Operation kết thúc `PARTIAL` vì đã có cập nhật trước khi dừng.
+The worker stops after the first failure. With the sample data, row 2 is applied, row 3 is rejected, and remaining rows are marked `SKIPPED`. The operation finishes as `PARTIAL` because an update committed before stopping.
 
-### Kịch bản C: hủy operation đang chạy
+### Scenario C: Cancelling a Running Operation
 
-Trong REPL:
+In the REPL:
 
 ```text
 inventory-import-start --file data/large-stock.csv --on-error continue
@@ -607,49 +607,49 @@ inventory-import-status --operation-id op-123
 inventory-import-results --operation-id op-123
 ```
 
-Worker hoàn tất transaction của dòng hiện tại rồi dừng trước dòng tiếp theo. Nếu đã có dòng commit, trạng thái cuối là `CANCELLED_PARTIAL`; nếu chưa có dòng nào commit, là `CANCELLED`.
+The worker completes the current row's transaction and then halts before the next row. If any rows committed, the final status is `CANCELLED_PARTIAL`; if none committed, it is `CANCELLED`.
 
-Không dùng `Ctrl+C` làm cơ chế hủy duy nhất cho operation chạy nền. Khi `start` đã trả về, worker là tác vụ riêng; `Ctrl+C` có thể chỉ ngắt thao tác nhập của shell. Dùng command cancel để gửi yêu cầu có trạng thái và có thể audit.
+Do not rely on `Ctrl+C` as the sole cancellation mechanism for background operations. Once `start` returns, the worker runs as a separate task; `Ctrl+C` may only interrupt shell input. Use the cancel command so the request carries state and can be audited.
 
-### Kịch bản D: lỗi kỹ thuật giữa operation
+### Scenario D: Technical Error Mid-Operation
 
-Giả sử dòng 4 gặp database timeout. Transaction của dòng 4 rollback; worker ghi `FAILED` nếu database còn hoạt động để lưu kết quả. Với policy `continue`, dòng sau có thể tiếp tục nếu lỗi được phân loại là tạm thời và chính sách retry cho phép. Với policy `stop`, worker dừng và đánh dấu các dòng còn lại `SKIPPED`.
+Suppose row 4 hits a database timeout. Row 4's transaction rolls back; the worker records `FAILED` if the database remains reachable to persist the outcome. Under the `continue` policy, subsequent rows can proceed if the error is classified as transient and retry policy permits. Under the `stop` policy, the worker halts and marks remaining rows `SKIPPED`.
 
-Không retry vô hạn. Nếu retry một dòng, dùng cùng operation ID và row number; kiểm tra row result hiện có trước khi áp dụng lại. Nếu không thể xác định transaction trước đã commit hay chưa, chuyển operation sang trạng thái cần đối soát thay vì đoán.
+Never retry indefinitely. When retrying a row, reuse the same operation ID and row number, and check existing row results before re-applying. If it cannot be determined whether the previous transaction committed, transition the operation to a reconciliation-needed state rather than guessing.
 
-## Kiểm thử tích hợp
+## Integration Testing
 
-Test cần chứng minh transaction boundary, policy và cancellation behavior. Chỉ mock repository sẽ không chứng minh được row mutation và row result thực sự commit/rollback cùng nhau.
+Tests must verify transaction boundaries, policies, and cancellation behavior. Simply mocking repositories will not prove that row mutations and row results actually commit or roll back together.
 
-| Kịch bản test | Điều cần xác nhận |
+| Test Scenario | What to Verify |
 |---|---|
-| Tất cả dòng hợp lệ | Tất cả `APPLIED`, operation `COMPLETED` |
-| Một dòng sai nghiệp vụ, policy continue | Dòng sai `REJECTED`; các dòng sau vẫn xử lý |
-| Một dòng sai nghiệp vụ, policy stop | Dòng sai `REJECTED`; dòng sau `SKIPPED` |
-| Lỗi kỹ thuật trong một dòng | Transaction dòng đó rollback; dòng trước đã commit vẫn còn |
-| Lưu row result thất bại sau update | Cả update sản phẩm và row result rollback cùng transaction |
-| Yêu cầu cancel trước dòng đầu | Không có dòng nào được áp dụng; operation `CANCELLED` |
-| Yêu cầu cancel trong khi dòng đang chạy | Dòng hiện tại hoàn tất/rollback; dòng kế tiếp không bắt đầu |
-| Cancel sau khi operation terminal | Yêu cầu bị từ chối hoặc báo đã kết thúc |
-| Cùng operation/row được xử lý lại | Unique key và row result ngăn áp dụng trùng |
-| Executor queue đầy | Operation không bị treo ở `QUEUED` vô thời hạn |
-| File bị thay đổi trước khi resume | Checksum không khớp; yêu cầu đối soát hoặc tạo operation mới |
-| Người dùng không có quyền hủy operation | Request bị từ chối và không thay đổi state |
+| All rows valid | All `APPLIED`, operation `COMPLETED` |
+| One row fails business rule, continue policy | Failing row `REJECTED`; subsequent rows still processed |
+| One row fails business rule, stop policy | Failing row `REJECTED`; subsequent rows `SKIPPED` |
+| Technical error inside one row | That row's transaction rolls back; earlier committed rows remain |
+| Saving row result fails after update | Both product update and row result roll back in the same transaction |
+| Cancel requested before first row | Zero rows applied; operation `CANCELLED` |
+| Cancel requested while a row is running | Current row finishes/rolls back; next row does not start |
+| Cancel after operation is terminal | Request rejected or reports already finished |
+| Same operation/row re-processed | Unique key and row result check prevent duplicate application |
+| Executor queue full | Operation does not stay `QUEUED` indefinitely |
+| File modified before resume | Checksum mismatch; requires reconciliation or a new operation |
+| User lacks permission to cancel operation | Request rejected and state unchanged |
 
-### Kiểm thử transaction cho từng dòng
+### Testing Per-Row Transactions
 
-Dùng database test thực tế hoặc Testcontainers để xác minh:
+Use a real test database or Testcontainers to verify:
 
-1. Gọi `rowProcessor.apply()` với dòng hợp lệ và kiểm tra sản phẩm cùng row result được commit.
-2. Gọi với dòng sai nghiệp vụ và kiểm tra row result `REJECTED`, sản phẩm không đổi.
-3. Mô phỏng lỗi kỹ thuật sau khi thay đổi entity nhưng trước khi lưu row result; xác nhận cả hai thay đổi rollback.
-4. Gọi lại cùng `operationId` và `rowNumber`; xác nhận không cập nhật lần hai.
+1. Call `rowProcessor.apply()` with a valid row and verify both the product and row result commit.
+2. Call with a business-invalid row and verify the `REJECTED` row result is saved while the product remains unchanged.
+3. Simulate a technical failure after modifying the entity but before saving the row result; verify both changes roll back.
+4. Call again with the same `operationId` and `rowNumber`; verify no second update occurs.
 
-Đảm bảo test gọi `InventoryRowProcessor` qua Spring bean/proxy để `@Transactional(REQUIRES_NEW)` thực sự được áp dụng. Không tạo object bằng `new` rồi mong đợi transaction annotation hoạt động.
+Ensure tests invoke `InventoryRowProcessor` through a Spring bean/proxy so `@Transactional(REQUIRES_NEW)` actually applies. Never instantiate the object with `new` and expect transaction annotations to take effect.
 
-### Kiểm thử command bằng ShellTestClient
+### Testing Commands with ShellTestClient
 
-Với Spring Shell 3.x, `@ShellTest` và `ShellTestClient` giúp kiểm tra command adapter mà không cần mở terminal thật:
+With Spring Shell 3.x, `@ShellTest` and `ShellTestClient` test the command adapter without opening a real terminal:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -689,85 +689,85 @@ class InventoryImportCommandTests {
                 "--on-error", "continue").run();
 
         assertThat(session.screen().lines())
-                .anyMatch(line -> line.contains("Đã nhận operation"));
+                .anyMatch(line -> line.contains("Accepted operation"));
         assertThat(session.screen().lines())
                 .anyMatch(line -> line.contains("inventory-import-status"));
     }
 }
 ```
 
-Trong Spring Shell 3.4.2 trở lên, method được đổi tên thành `nonInteractive(...)`; các minor version trước đó dùng tên `nonInterative(...)` (chính tả API cũ). Mock coordinator hoặc dùng test fixture riêng để test command adapter không khởi chạy worker thật. Dùng integration test riêng để kiểm tra executor, transaction và database.
+In Spring Shell 3.4.2 and later, the method was renamed to `nonInteractive(...)`; earlier minor versions used `nonInterative(...)` (the older API spelling). Mock the coordinator or use a dedicated test fixture to test the command adapter without launching a real worker. Use separate integration tests to verify the executor, transactions, and database.
 
-## Xử lý shutdown và phục hồi sau restart
+## Handling Shutdown and Recovery After Restart
 
-`TaskExecutor` trong process CLI không phải durable job queue. Nếu process bị kill, máy mất điện hoặc container bị xóa, task đang chạy có thể dừng giữa hai dòng. Vì vậy:
+An in-process CLI `TaskExecutor` is not a durable job queue. If the process is killed, power fails, or the container is removed, a running task can stop between rows. Therefore:
 
-- Lưu operation và row result trong database, không chỉ giữ trong heap.
-- Ghi row result `APPLIED` cùng transaction với thay đổi tồn kho.
-- Khi khởi động lại, tìm operation còn `RUNNING` hoặc `CANCEL_REQUESTED` quá thời hạn và đánh dấu cần đối soát.
-- Chỉ tiếp tục khi file checksum khớp và row result cho biết rõ dòng nào đã commit.
-- Nếu tác vụ cần chạy xuyên restart hoặc nhiều instance, dùng durable queue/job scheduler thay vì executor trong CLI process.
+- Persist operations and row results in a database rather than keeping them only in heap memory.
+- Write the `APPLIED` row result in the same transaction as the inventory mutation.
+- On restart, find operations stuck in `RUNNING` or `CANCEL_REQUESTED` past a timeout and mark them for reconciliation.
+- Resume only when the file checksum matches and row results clearly identify which rows committed.
+- If jobs must survive restarts or span multiple instances, use a durable queue/job scheduler instead of an in-process CLI executor.
 
-Khi đóng ứng dụng, executor có thể chờ một khoảng thời gian hữu hạn. Nếu worker chưa hoàn tất sau deadline, process vẫn có thể bị dừng. Không tuyên bố graceful shutdown bảo đảm mọi operation hoàn tất; hãy có quy trình phục hồi dựa trên operation ledger.
+On shutdown, the executor can wait for a bounded interval. If the worker has not finished by the deadline, the process may still exit. Do not claim graceful shutdown guarantees every operation finishes; maintain a recovery procedure backed by the operation ledger.
 
-## Bảo mật và vận hành
+## Security and Operations
 
-- Chỉ người có quyền phù hợp mới được xem kết quả hoặc hủy operation.
-- Kiểm tra quyền truy cập file và thư mục import; không cho phép path traversal.
-- Giới hạn dung lượng file, số dòng và số operation đồng thời.
-- Không ghi toàn bộ CSV, dữ liệu cá nhân hoặc secret vào log.
-- Ghi actor, operation ID, file checksum, policy và thời điểm hủy vào audit record.
-- Không để thông báo nghiệp vụ chứa SQL, stack trace hoặc chi tiết hạ tầng.
-- Không cho phép cancel một operation terminal hoặc operation thuộc actor/tenant khác nếu policy không cho phép.
-- Đặt retention cho operation và row result; giữ đủ lâu cho đối soát và audit.
+- Only authorized users may view results or cancel operations.
+- Verify file permissions and allowed import directories; disallow path traversal.
+- Cap file size, row count, and concurrent operations.
+- Never write full CSV payloads, personal data, or secrets to logs.
+- Record actor, operation ID, file checksum, policy, and cancellation timestamp in audit logs.
+- Never leak SQL, stack traces, or infrastructure details in business messages.
+- Disallow cancelling terminal operations or operations belonging to another actor/tenant unless policy permits.
+- Define retention policies for operations and row results; keep them long enough for reconciliation and auditing.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Một dòng lỗi làm rollback toàn file | Một transaction bao quanh toàn bộ batch | Tách transaction theo dòng hoặc theo batch nhỏ có chủ đích |
-| Dòng bị từ chối nhưng không có kết quả | Exception nghiệp vụ thoát khỏi transaction mà không ghi row result | Bắt business exception và lưu `REJECTED` trong transaction dòng |
-| Lỗi database bị ghi thành validation | Catch mọi exception và coi là lỗi nghiệp vụ | Phân loại business exception và technical exception riêng |
-| Cancel nhưng worker vẫn cập nhật nhiều dòng | Chỉ kiểm tra cờ hủy ở đầu operation | Kiểm tra giữa các dòng và trước khi finalize |
-| Cancel làm mất các dòng đã commit | Cố rollback transaction lớn hoặc xóa kết quả cũ | Hủy hợp tác; giữ nguyên row transaction đã commit |
-| Hai worker áp dụng cùng dòng | Thiếu unique constraint/claim operation | Unique key theo operation/row và atomic claim |
-| Operation hiển thị RUNNING sau khi process chết | Trạng thái chỉ được cập nhật trong memory | Persist operation ledger và có reconciliation khi restart |
-| `@Transactional` không có tác dụng | Self-invocation hoặc object tạo bằng `new` | Gọi qua Spring proxy/bean riêng |
-| Executor từ chối task nhưng operation vẫn QUEUED | Không xử lý `TaskRejectedException` | Đánh dấu submission failed và trả thông báo rõ |
-| Command start trả về rồi process script thoát | Tác vụ nền gắn với vòng đời process CLI | Dùng command `run` đồng bộ cho script hoặc durable worker riêng |
-| Ctrl+C không hủy operation nền | Interrupt shell không đồng nghĩa cancel worker | Dùng `inventory-import-cancel` |
-| Kết quả file thay đổi khi phục hồi | Không lưu checksum/identity của input | Lưu SHA-256 và yêu cầu file khớp khi resume |
+| One failing row rolls back the entire file | Single transaction wrapping the whole batch | Split transactions per row or per intentional small batch |
+| Rejected row has no recorded result | Business exception exits transaction without saving row result | Catch business exception and save `REJECTED` inside the row transaction |
+| Database error recorded as validation | Catching every exception and treating it as a business error | Separate business exceptions from technical exceptions |
+| Cancelled, yet worker updates many more rows | Cancellation flag checked only at operation start | Check between rows and before finalizing |
+| Cancellation loses already-committed rows | Trying to roll back a giant transaction or delete old results | Use cooperative cancellation; preserve committed row transactions |
+| Two workers apply the same row | Missing unique constraint/operation claim | Add unique key on operation/row and atomic claiming |
+| Operation shows RUNNING after process died | State updated only in memory | Persist operation ledger and reconcile on restart |
+| `@Transactional` has no effect | Self-invocation or object created with `new` | Call through a separate Spring proxy/bean |
+| Executor rejects task while operation stays QUEUED | `TaskRejectedException` unhandled | Mark submission failed and return a clear message |
+| Start command returns and script process exits | Background task tied to CLI process lifetime | Use synchronous `run` command for scripts or a separate durable worker |
+| Ctrl+C does not cancel background operation | Interrupting the shell does not cancel the worker | Use `inventory-import-cancel` |
+| File contents changed before recovery | Input checksum/identity not stored | Store SHA-256 and require file match on resume |
 
-## Bài tập mở rộng
+## Extension Exercises
 
-1. Thêm `--dry-run` để validation toàn bộ file nhưng không cập nhật tồn kho.
-2. Thêm `--max-errors` để dừng khi số lỗi vượt ngưỡng.
-3. Thêm command `inventory-import-export-errors` để xuất CSV các dòng `REJECTED`/`FAILED`.
-4. Thêm retry có giới hạn cho lỗi transient, giữ nguyên operation ID và row number.
-5. Thêm optimistic locking cho sản phẩm để tránh ghi đè thay đổi của người dùng khác trong lúc import.
-6. Thêm command `inventory-import-reconcile` cho operation bị gián đoạn khi process dừng.
-7. Thêm audit log cho actor gửi yêu cầu cancel và kết quả cuối cùng.
-8. Viết test cạnh tranh khi hai operation cùng cập nhật một SKU.
+1. Add `--dry-run` to validate the entire file without updating inventory.
+2. Add `--max-errors` to halt once error counts exceed a threshold.
+3. Add an `inventory-import-export-errors` command to export `REJECTED`/`FAILED` rows to CSV.
+4. Add bounded retries for transient errors while keeping the same operation ID and row number.
+5. Add optimistic locking to products to avoid overwriting concurrent user updates during an import.
+6. Add an `inventory-import-reconcile` command for operations interrupted when the process stopped.
+7. Add audit logging for the actor requesting cancellation and the final outcome.
+8. Write concurrency tests where two operations update the same SKU simultaneously.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Có thể chạy import bằng `inventory-import-start` trong REPL và nhận operation ID.
-- [ ] Có thể chạy `inventory-import-run` đồng bộ cho script/CI.
-- [ ] Chấp nhận `continue` và `stop`; từ chối policy không hợp lệ.
-- [ ] Phân biệt lỗi nghiệp vụ (`REJECTED`) và lỗi kỹ thuật (`FAILED`).
-- [ ] Mỗi dòng hợp lệ được commit độc lập; lỗi dòng sau không rollback dòng trước.
-- [ ] Inventory update và row result `APPLIED` nằm trong cùng transaction.
-- [ ] Có thể xem trạng thái, summary và kết quả từng dòng.
-- [ ] Cancel dừng ở ranh giới an toàn; các dòng đã commit được giữ nguyên.
-- [ ] Có test cho partial update, stop policy, cancellation, executor rejection và duplicate row processing.
-- [ ] Có cơ chế đối soát operation còn dang dở sau restart.
+- [ ] Can start imports with `inventory-import-start` in the REPL and receive an operation ID.
+- [ ] Can run `inventory-import-run` synchronously for scripts and CI.
+- [ ] Accepts `continue` and `stop`; rejects invalid policies.
+- [ ] Distinguishes business errors (`REJECTED`) from technical errors (`FAILED`).
+- [ ] Each valid row commits independently; later row failures do not roll back earlier rows.
+- [ ] Inventory updates and `APPLIED` row results commit in the same transaction.
+- [ ] Can inspect status, summary, and row-by-row results.
+- [ ] Cancellation stops at safe boundaries while preserving committed rows.
+- [ ] Tests cover partial updates, stop policy, cancellation, executor rejection, and duplicate row processing.
+- [ ] A reconciliation mechanism exists for incomplete operations after restart.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 — Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): đăng ký command bằng `@ShellComponent`, `@ShellMethod` và `@ShellOption`.
-- [Spring Shell 3.4 — Options](https://docs.spring.io/spring-shell/reference/3.4/options/index.html): option, positional parameter và binding cho command method.
-- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): semantics của `REQUIRED`, `REQUIRES_NEW` và transaction độc lập.
-- [Spring Framework 6.2 — Propagation API](https://docs.spring.io/spring-framework/docs/6.2.7/javadoc-api/org/springframework/transaction/annotation/Propagation.html): enum `Propagation` dùng trong `@Transactional`.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `TaskExecutor`, `ThreadPoolTaskExecutor`, cấu hình pool và lifecycle.
-- [Spring Framework 6.2 — ThreadPoolTaskExecutor API](https://docs.spring.io/spring-framework/docs/6.2.5/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max pool, queue capacity, task submission và monitoring.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction abstraction và declarative transaction management.
+- [Spring Shell 3.3 — Legacy Annotation](https://docs.spring.io/spring-shell/reference/3.3/commands/registration/legacyannotation.html): registering commands with `@ShellComponent`, `@ShellMethod`, and `@ShellOption`.
+- [Spring Shell 3.4 — Options](https://docs.spring.io/spring-shell/reference/3.4/options/index.html): options, positional parameters, and command method binding.
+- [Spring Framework — Transaction Propagation](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html): semantics of `REQUIRED`, `REQUIRES_NEW`, and independent transactions.
+- [Spring Framework 6.2 — Propagation API](https://docs.spring.io/spring-framework/docs/6.2.7/javadoc-api/org/springframework/transaction/annotation/Propagation.html): `Propagation` enum used in `@Transactional`.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `TaskExecutor`, `ThreadPoolTaskExecutor`, pool configuration, and lifecycle.
+- [Spring Framework 6.2 — ThreadPoolTaskExecutor API](https://docs.spring.io/spring-framework/docs/6.2.5/javadoc-api/org/springframework/scheduling/concurrent/ThreadPoolTaskExecutor.html): core/max pool, queue capacity, task submission, and monitoring.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): transaction abstraction and declarative transaction management.

@@ -1,118 +1,118 @@
-# Constructor, accessor, nullability hoặc converter không khớp dữ liệu
+# Constructor, accessor, nullability, or converter mismatch with data
 
-## 1. Truy vấn thành công chưa có nghĩa đối tượng được tạo thành công
+## 1. A successful query does not mean object creation succeeded
 
-Trong chương **Lỗi và chẩn đoán** của **SPRING_DATA_COMMONS**, cần phân biệt lỗi tìm dữ liệu với lỗi chuyển dữ liệu thành đối tượng ứng dụng.
+In the **Errors and diagnostics** chapter of **SPRING_DATA_COMMONS**, distinguish errors in finding data from errors in converting data into application objects.
 
-Store có thể đã trả về một bản ghi hợp lệ về mặt lưu trữ, nhưng ứng dụng vẫn thất bại vì:
+A store may have returned a storage-wise valid record, yet the application still fails because:
 
-- Không chọn được constructor hoặc factory phù hợp.
-- Không gắn được dữ liệu với tham số khởi tạo.
-- Không ghi hoặc đọc được property theo chiến lược access đang dùng.
-- Null đi vào một vị trí không chấp nhận null.
-- Không có converter cho kiểu dữ liệu thực tế.
-- Converter chạy nhưng từ chối giá trị.
-- Projection hoặc getter không phù hợp với kết quả query.
+- No suitable constructor or factory could be selected.
+- Data could not be bound to constructor parameters.
+- A property could not be written or read under the active access strategy.
+- `null` reached a position that does not accept `null`.
+- No converter exists for the actual data type.
+- A converter ran but rejected the value.
+- A projection or getter does not match the query result.
 
-Repository và CRUD là abstraction chung; cơ chế materialization, annotation mapping và kiểu dữ liệu gốc vẫn phụ thuộc module/store.
+Repositories and CRUD are shared abstractions; materialization mechanics, mapping annotations, and native data types still depend on the module/store.
 
-Bài học này hướng dẫn tìm điểm không khớp giữa **dữ liệu thực tế**, **metadata mapping** và **hợp đồng domain**, thay vì sửa ngẫu nhiên constructor hoặc thêm setter cho đến khi hết exception.
+This lesson guides you to pinpoint mismatches between **actual data**, **mapping metadata**, and **domain contracts**, rather than randomly editing constructors or adding setters until the exception vanishes.
 
-## 2. Hình dung các checkpoint của quá trình đọc
+## 2. Visualize checkpoints of the read process
 
 ~~~text
-Dữ liệu gốc từ store
-  → Nhận diện kiểu và tên field/cột
-    → Chuyển đổi giá trị cần thiết
-      → Cung cấp đối số cho constructor/factory
-        → Hoàn tất các property còn lại
-          → Trả entity hoặc projection
-            → Getter, mapper và serializer sử dụng kết quả
+Raw data from store
+  → Identify field/column names and types
+    → Convert values as needed
+      → Supply arguments to constructor/factory
+        → Populate remaining properties
+          → Return entity or projection
+            → Getters, mappers, and serializers consume the result
 ~~~
 
-Đây là các checkpoint để chẩn đoán, không phải thứ tự nội bộ bắt buộc của mọi module. Conversion, khởi tạo và property population có thể đan xen theo implementation.
+These are checkpoints for diagnosis, not a mandatory internal order across every module. Conversion, instantiation, and property population can interleave depending on the implementation.
 
-Cần xác định lỗi xuất hiện tại đâu:
+Identify where the error occurs:
 
-| Thời điểm | Nhóm nguyên nhân đáng kiểm tra |
+| Timing | Cause group worth checking |
 | --- | --- |
-| Khởi tạo metadata/context | Creator nhập nhằng, mapping không hợp lệ |
-| Đọc một bản ghi cụ thể | Kiểu thực tế, dữ liệu cũ, null hoặc giá trị không hợp lệ |
-| Sau khi entity đã được tạo | Accessor, getter tính toán, lazy reference |
-| Khi đọc projection | Alias, kiểu accessor hoặc constructor DTO |
-| Khi serialize response | Getter, serializer hoặc tài nguyên không còn hợp lệ |
-| Khi ghi dữ liệu | Writing converter, property access hoặc kiểu store không hỗ trợ |
+| Metadata/context initialization | Ambiguous creator, invalid mapping |
+| Reading a specific record | Actual type, legacy data, `null`, or invalid value |
+| After entity creation | Accessor, computed getter, lazy reference |
+| Reading a projection | Alias, accessor type, or DTO constructor |
+| Serializing a response | Getter, serializer, or stale resource |
+| Writing data | Writing converter, property access, or unsupported store type |
 
-Không đổi converter lưu trữ chỉ vì lỗi nằm trong serializer HTTP. Cần giữ đúng ranh giới của vấn đề.
+Do not change a persistence converter simply because the failure occurred inside the HTTP serializer. Keep the boundary of the issue clear.
 
-## 3. Đọc exception theo điểm thất bại
+## 3. Read exceptions by failure point
 
-Một số nhóm exception có thể gặp:
+Some exception groups you may encounter:
 
-| Nhóm lỗi | Ý nghĩa cần tìm hiểu |
+| Error group | What to investigate |
 | --- | --- |
-| MappingInstantiationException | Không tạo được instance theo cơ chế mapping đang dùng |
-| ConverterNotFoundException | Không tìm được conversion phù hợp giữa các kiểu |
-| ConversionFailedException | Conversion được thử nhưng không hoàn tất |
-| MappingException | Có vấn đề mapping; cần đọc nguyên nhân cụ thể |
-| IllegalArgumentException | Constructor, accessor hoặc converter có thể từ chối giá trị |
-| NullPointerException | Có thể do invariant, unboxing hoặc getter; không chỉ do một nguyên nhân |
-| Exception của provider/driver | Có thể phát sinh trước hoặc trong materialization |
+| `MappingInstantiationException` | Unable to create an instance under the active mapping mechanism |
+| `ConverterNotFoundException` | No matching conversion found between types |
+| `ConversionFailedException` | Conversion was attempted but failed to complete |
+| `MappingException` | Mapping issue; read the underlying cause |
+| `IllegalArgumentException` | Constructor, accessor, or converter may have rejected the value |
+| `NullPointerException` | Could stem from an invariant, unboxing, or getter; not from a single cause |
+| Provider/driver exception | Can arise before or during materialization |
 
-Tên và cách bọc exception khác nhau giữa các module và provider. Không yêu cầu mọi lỗi constructor phải có cùng chuỗi wrapper.
+Exception names and wrapping vary across modules and providers. Do not expect every constructor failure to show the same wrapper chain.
 
-Khi đọc lỗi, tìm:
+When reading an error, find:
 
-1. Kiểu domain hoặc projection đang được tạo.
-2. Constructor/factory được lựa chọn.
-3. Property hoặc tham số liên quan.
-4. Kiểu nguồn và kiểu đích của conversion.
-5. Nguyên nhân gốc mà mã domain hoặc converter ném ra.
-6. Bản ghi nào có hình dạng dữ liệu gây lỗi.
+1. The domain or projection type being instantiated.
+2. The selected constructor/factory.
+3. The relevant property or parameter.
+4. The source and target types of conversion.
+5. The root cause thrown by domain code or a converter.
+6. Which record has the data shape triggering the error.
 
-Một MappingInstantiationException có thể chỉ là lớp bọc cho việc constructor từ chối displayName rỗng. Thêm constructor khác không tự sửa dữ liệu đó.
+A `MappingInstantiationException` may merely wrap a constructor rejecting an empty `displayName`. Adding another constructor will not fix that data by itself.
 
-## 4. Ví dụ dữ liệu cũ không khớp mô hình mới
+## 4. Example of legacy data mismatching a new model
 
-Giả sử một document cũ có dạng:
+Suppose a legacy document looks like:
 
 ~~~json
 {
   "_id": "customer-42",
-  "display_name": "Nguyễn An",
+  "display_name": "Nguyen An",
   "birth_year": null,
   "credit_limit": "1.234,50"
 }
 ~~~
 
-Mô hình mới mong đợi:
+The new model expects:
 
 ~~~text
 id: String
-displayName: String bắt buộc
-birthYear: Integer có thể null
-creditLimit: value object từ chuỗi số thập phân chuẩn
+displayName: required String
+birthYear: nullable Integer
+creditLimit: value object from a canonical decimal string
 ~~~
 
-Có nhiều khả năng không khớp độc lập:
+There are several independent potential mismatches:
 
-| Thay đổi trong code | Điều cần kiểm tra |
+| Change in code | What to inspect |
 | --- | --- |
-| Đổi display_name thành displayName ở domain | Mapping alias còn trỏ đúng field cũ không? |
-| Dùng int cho birthYear | Null được biểu diễn hoặc từ chối thế nào? |
-| Đưa creditLimit thành value object | Converter có nhận đúng kiểu String không? |
-| Chỉ chấp nhận chuỗi như 1234.50 | Dữ liệu 1.234,50 theo định dạng cũ được xử lý thế nào? |
-| Thêm constructor có invariant mới | Bản ghi cũ có đáp ứng invariant không? |
+| Renaming `display_name` to `displayName` in domain | Does the mapping alias still point to the old field? |
+| Using `int` for `birthYear` | How is `null` represented or rejected? |
+| Turning `creditLimit` into a value object | Does the converter accept the right `String` source type? |
+| Accepting only strings like `1234.50` | How is legacy-formatted data `1.234,50` handled? |
+| Adding a constructor with new invariants | Do legacy records satisfy the invariant? |
 
-Không sửa tất cả cùng lúc mà không giữ một trường hợp tái hiện. Nên cô lập từng bất tương thích và chọn cách xử lý theo chính sách dữ liệu.
+Do not fix everything at once without keeping a reproducible case. Isolate each incompatibility and decide how to handle it according to data policy.
 
-Bản ghi mới do ứng dụng hiện tại tạo ra có thể đọc được, trong khi một bản ghi lịch sử thất bại. Đây là dấu hiệu quan trọng cho vấn đề tương thích dữ liệu, không chỉ vấn đề wiring.
+New records created by the current application may read cleanly while historical records fail. This is an important signal of a data compatibility issue, not just a wiring issue.
 
-## 5. Constructor: chọn đúng creator và đúng đối số
+## 5. Constructors: pick the right creator and arguments
 
-Các module mapping của Spring Data có cơ chế chọn constructor hoặc factory theo metadata được hỗ trợ. Có thể sử dụng PersistenceCreator để chỉ rõ một creator trong trường hợp phù hợp.
+Spring Data mapping modules have mechanisms to pick a constructor or factory from supported metadata. `PersistenceCreator` can be used to designate a creator explicitly where supported.
 
-Ví dụ dưới đây chọn **mapping MongoDB** để minh họa cụ thể:
+The example below uses **MongoDB mapping** for concrete illustration:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -144,7 +144,7 @@ public class CustomerProfile {
 
         if (displayName == null || displayName.isBlank()) {
             throw new IllegalArgumentException(
-                    "displayName là thông tin bắt buộc");
+                    "displayName is required");
         }
 
         this.id = id;
@@ -164,40 +164,40 @@ public class CustomerProfile {
 }
 ~~~
 
-CreditLimit sẽ được định nghĩa ở phần converter. Ví dụ cho phép birthYear và creditLimit chưa có giá trị, nhưng yêu cầu displayName hợp lệ.
+`CreditLimit` will be defined in the converter section. The example allows `birthYear` and `creditLimit` to have no value yet, while requiring a valid `displayName`.
 
-Đoạn này tập trung vào việc đọc đối tượng có ID đã có trong dữ liệu. Nếu cần cấp ID cho một immutable entity mới, phải dùng cơ chế tái tạo/copy hoặc wither mà module hỗ trợ, không suy ra final field luôn có thể được gán lại.
+This snippet focuses on reading objects that already have an ID in the data. If a new immutable entity needs an ID assigned, use a copy/recreation or wither mechanism supported by the module rather than assuming final fields can always be reassigned.
 
-### Tên tham số và tên lưu trữ khác nhau
+### Parameter names differ from storage names
 
-Constructor dùng displayName, là tên property domain. Field được mapping sang display_name.
+The constructor uses `displayName`, the domain property name. The field is mapped to `display_name`.
 
-Không đổi tham số thành display_name chỉ vì document có tên đó. Cần để hạ tầng mapping nối property domain với biểu diễn lưu trữ theo metadata.
+Do not rename the parameter to `display_name` just because the document uses that name. Let the mapping infrastructure connect domain properties to storage representations via metadata.
 
-Module có thể cần thông tin tên tham số trong bytecode hoặc metadata được hỗ trợ để bind đối số. Khi build không giữ thông tin cần thiết, một constructor nhìn đúng trên mã nguồn vẫn có thể không được bind như dự kiến.
+A module may need parameter name information in bytecode or supported metadata to bind arguments. When a build drops the required parameter info, a constructor that looks right in source can still fail to bind as expected.
 
-PersistenceCreator giúp chọn creator trong cơ chế hỗ trợ nó; annotation không tự sửa tên property, kiểu dữ liệu hoặc dữ liệu thiếu.
+`PersistenceCreator` helps select the creator within mechanisms that support it; the annotation does not automatically fix property names, data types, or missing data.
 
-### Không thêm no-arg constructor theo phản xạ
+### Do not add a no-arg constructor reflexively
 
-Thêm constructor rỗng có thể:
+Adding an empty constructor can:
 
-- Làm thay đổi creator được lựa chọn.
-- Đưa quá trình sang property population.
-- Cho phép trạng thái tạm thời không hợp lệ.
-- Che vấn đề dữ liệu thiếu mà constructor cũ đã phát hiện.
+- Change which creator is selected.
+- Shift the flow into property population.
+- Permit invalid intermediate states.
+- Hide missing-data issues that the previous constructor caught.
 
-Chỉ thêm khi đó là thiết kế phù hợp với module và domain.
+Only add one when it fits the design of the module and domain.
 
-### JPA là trường hợp cần phân biệt
+### JPA is a case to distinguish
 
-JPA entity được khởi tạo theo cơ chế của JPA provider và mapping của nó, bao gồm yêu cầu constructor thích hợp của entity. PersistenceCreator không thay thế cơ chế đó.
+JPA entities are instantiated according to the JPA provider's mechanism and its mapping, including entity constructor requirements. `PersistenceCreator` does not replace that mechanism.
 
-DTO/constructor projection của JPA cũng có hợp đồng riêng. Không lấy một ví dụ constructor mapping của MongoDB rồi mặc định áp dụng nguyên vẹn cho JPA entity.
+JPA DTO/constructor projections also have their own contracts. Do not take a MongoDB constructor-mapping example and assume it applies verbatim to JPA entities.
 
-## 6. Record và immutable object vẫn có invariant
+## 6. Records and immutable objects still enforce invariants
 
-Record có canonical constructor; các module hỗ trợ record có thể sử dụng thông tin đó khi materialize.
+Records have canonical constructors; modules supporting records can use that information during materialization.
 
 ~~~java
 public record CustomerSnapshot(
@@ -208,42 +208,42 @@ public record CustomerSnapshot(
     public CustomerSnapshot {
         if (displayName == null || displayName.isBlank()) {
             throw new IllegalArgumentException(
-                    "displayName không được thiếu");
+                    "displayName must not be missing");
         }
     }
 }
 ~~~
 
-Nếu dữ liệu cũ không có displayName, canonical constructor vẫn có thể từ chối. Việc đổi class thành record không làm dữ liệu tự trở nên hợp lệ.
+If legacy data lacks `displayName`, the canonical constructor can still reject it. Converting a class to a record does not make invalid data valid.
 
-Với immutable object, cần kiểm tra:
+With immutable objects, check:
 
-- Mọi property cần thiết có được cung cấp qua creator không?
-- Các tên và kiểu đối số có khớp không?
-- Có property final nào bị để lại cho bước population mà cơ chế hiện tại không xử lý được không?
-- Wither hoặc copy mechanism có trả instance mới đúng dữ liệu không?
-- Caller có sử dụng instance được thao tác lưu trả về không?
+- Are all needed properties supplied through the creator?
+- Do parameter names and types match?
+- Is any final property left for a population step that the current mechanism cannot handle?
+- Does a wither or copy mechanism return a new instance with the right data?
+- Does the caller use the instance returned by the save operation?
 
-Không cho rằng getter đầy đủ thì đối tượng chắc chắn có thể được tạo. Đọc property và khởi tạo property là hai khả năng khác nhau.
+Do not assume having all getters guarantees an object can be instantiated. Reading properties and initializing properties are two different capabilities.
 
-## 7. Accessor: cần biết hạ tầng dùng field hay property
+## 7. Accessors: know whether the infrastructure uses fields or properties
 
-Một domain có field, getter và setter không có nghĩa mọi module sẽ chọn cùng chiến lược access.
+A domain class having fields, getters, and setters does not mean every module selects the same access strategy.
 
-Có thể có:
+Options can include:
 
 ~~~text
-Đọc/ghi trực tiếp field.
-Gọi getter/setter.
-Cung cấp giá trị qua constructor.
-Tạo bản sao bằng cơ chế immutable được hỗ trợ.
+Direct field read/write.
+Getter/setter invocation.
+Supplying values via constructor.
+Creating copies via supported immutable mechanisms.
 ~~~
 
-Điểm cần kiểm tra là chiến lược **thực sự có hiệu lực**.
+What needs checking is the strategy **actually in effect**.
 
-### Getter không phản ánh field
+### Getters not reflecting fields directly
 
-Ví dụ:
+For example:
 
 ~~~java
 public String getDisplayName() {
@@ -251,68 +251,68 @@ public String getDisplayName() {
 }
 ~~~
 
-Nếu displayName bị null, getter ném lỗi dù mapping đã tạo được object. Stack trace lúc này có thể dẫn qua DTO mapper hoặc serializer.
+If `displayName` is `null`, the getter throws an error even though mapping already created the object. The stack trace may then wind through a DTO mapper or serializer.
 
-Không nên kết luận constructor hỏng chỉ vì object không serialize được.
+Do not conclude the constructor is broken just because the object failed to serialize.
 
-Một getter cũng có thể trả kiểu hoặc giá trị khác với field mà metadata đang sử dụng. Với property access, việc này có thể ảnh hưởng conversion hoặc giá trị lưu.
+A getter can also return a different type or value from the field metadata relies on. With property access, this can affect conversion or persisted values.
 
-### Setter có validation hoặc side effect
+### Setters with validation or side effects
 
-Nếu mapping dùng setter, các kiểm tra trong setter có thể được kích hoạt khi đọc dữ liệu. Một giá trị lịch sử không hợp lệ theo quy tắc mới có thể bị từ chối ở đây thay vì constructor.
+If mapping uses setters, checks inside a setter may fire when reading data. A historical value invalid under new rules can be rejected there instead of in the constructor.
 
-Cần xác định domain muốn:
+Decide whether the domain intends to:
 
-- Từ chối dữ liệu không hợp lệ.
-- Chuyển đổi dữ liệu cũ qua một đường tương thích.
-- Hay migration dữ liệu trước khi đọc bằng mô hình mới.
+- Reject invalid data.
+- Transform legacy data through a compatibility path.
+- Or migrate data before reading with the new model.
 
-Không xóa validation chỉ để dữ liệu lỗi đi qua mà chưa xác định ngữ nghĩa.
+Do not delete validation just to let bad data pass without defining the semantics.
 
-### Kế thừa và property cùng tên
+### Inheritance and same-named properties
 
-Class con có property cùng tên nhưng khác kiểu hoặc getter không tương thích có thể làm metadata khó hiểu.
+A subclass with a same-named property of a different type or an incompatible getter can confuse metadata.
 
-Khi lỗi nói kiểu đích khác điều bạn dự kiến, hãy kiểm tra cả superclass, property bị che và accessor được chọn, không chỉ field trong class đang mở.
+When an error reports an unexpected target type, inspect superclasses, shadowed properties, and selected accessors, not only the field in the currently open file.
 
-## 8. Nullability: thiếu field, null và giá trị mặc định là ba chuyện khác nhau
+## 8. Nullability: missing field, `null`, and default values are three different things
 
-Cần phân biệt:
+Distinguish:
 
-| Dữ liệu | Ý nghĩa có thể có |
+| Data | Possible meaning |
 | --- | --- |
-| Không có field | Dữ liệu từ phiên bản cũ hoặc thuộc tính chưa được ghi |
-| Field có giá trị null | Có thể biểu thị chưa biết hoặc chưa được cấu hình |
-| Chuỗi rỗng | Có giá trị chuỗi nhưng có thể không hợp lệ |
-| Số 0 | Một giá trị số cụ thể, không tự đồng nghĩa chưa biết |
+| Field absent | Data from an older version or property not yet written |
+| Field with value `null` | May represent unknown or unconfigured |
+| Empty string | Has a string value, though potentially invalid |
+| Number `0` | A concrete numeric value, not automatically synonymous with unknown |
 
-Store và mapping có thể xử lý missing/null theo cách khác nhau. Nếu sự khác biệt quan trọng, cần kiểm tra sự hiện diện của field ở biểu diễn gốc.
+Stores and mappings can handle missing vs. `null` differently. If the distinction matters, inspect field presence in the raw representation.
 
-### Primitive và wrapper
+### Primitives and wrappers
 
-Nếu birthYear có thể chưa biết, Integer biểu đạt được null; int không biểu đạt được trạng thái đó.
+If `birthYear` can be unknown, `Integer` can represent `null`; `int` cannot represent that state.
 
-Tùy cơ chế mapping, null vào primitive có thể gây lỗi hoặc dẫn đến một hành vi mặc định. Không dựa vào giả định rằng mọi trường hợp đều ném cùng exception.
+Depending on the mapping mechanism, passing `null` to a primitive may fail or fall back to a default behavior. Do not rely on assuming every case throws the exact same exception.
 
-Đổi null thành 0 chỉ để hết lỗi có thể tạo một năm sinh không có nghĩa nghiệp vụ. Giá trị mặc định phải có chính sách rõ, không phải mẹo kỹ thuật.
+Turning `null` into `0` just to stop an error can create a meaningless birth year. Default values require an explicit policy, not a technical workaround.
 
-### Annotation không tự tạo mọi ràng buộc
+### Annotations do not automatically enforce all constraints
 
-Một annotation nullability ở Java không tự tạo constraint database. Ngược lại, một constraint store không giải thích toàn bộ khả năng null của projection hoặc dữ liệu cũ.
+A Java nullability annotation does not automatically create a database constraint. Conversely, a store constraint does not explain every possible null in projections or legacy data.
 
-Bean Validation cũng chỉ có tác dụng ở những điểm mà hạ tầng validation thực sự được kích hoạt. Không mặc định mọi lần materialize đều tự chạy mọi annotation kiểm tra.
+Bean Validation also runs only at points where validation infrastructure is actually enabled. Do not assume every materialization pass automatically executes every validation annotation.
 
-### Optional ở repository không bảo vệ mọi property
+### `Optional` on a repository does not guard every property
 
-Optional<CustomerProfile> có thể biểu đạt không có kết quả. Nó không chứng minh các property bên trong CustomerProfile đều khác null.
+`Optional<CustomerProfile>` can express the absence of a matching record. It does not guarantee that properties inside `CustomerProfile` are all non-null.
 
-Một truy vấn có bản ghi nhưng không materialize được vẫn là lỗi mapping, không phải Optional.empty theo nghĩa “không tìm thấy”.
+A query finding a record that fails to materialize is still a mapping error, not `Optional.empty()` meaning "not found."
 
-Với Kotlin, nullability và giá trị mặc định của tham số có thể tham gia cơ chế mapping theo hỗ trợ của module. Cần kiểm tra metadata và hợp đồng cụ thể; không coi default parameter là cách tự động sửa mọi dữ liệu không hợp lệ.
+With Kotlin, parameter nullability and default values may participate in mapping as supported by the module. Check specific metadata and contracts; do not treat default parameters as an automatic repair for all invalid data.
 
-## 9. Converter: đối chiếu kiểu nguồn thực tế trước khi sửa logic
+## 9. Converters: match the actual source type before rewriting logic
 
-Giả sử credit_limit cần lưu bằng chuỗi số thập phân chuẩn, ví dụ 1234.50.
+Suppose `credit_limit` needs to be stored as a canonical decimal string, such as `1234.50`.
 
 Value object:
 
@@ -328,7 +328,7 @@ public record CreditLimit(BigDecimal amount) {
 
         if (amount.signum() < 0) {
             throw new IllegalArgumentException(
-                    "Hạn mức không được âm");
+                    "Credit limit cannot be negative");
         }
 
         amount = amount.setScale(2, RoundingMode.UNNECESSARY);
@@ -336,9 +336,9 @@ public record CreditLimit(BigDecimal amount) {
 }
 ~~~
 
-Chính sách ví dụ yêu cầu giá trị không âm và biểu diễn được với hai chữ số thập phân mà không làm tròn mất thông tin.
+The example policy requires a non-negative value representable with two decimal places without lossy rounding.
 
-Converter đọc:
+Reading converter:
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -355,7 +355,7 @@ public class CreditLimitReadConverter
 }
 ~~~
 
-Converter ghi:
+Writing converter:
 
 ~~~java
 import org.springframework.data.convert.WritingConverter;
@@ -371,58 +371,58 @@ public class CreditLimitWriteConverter
 }
 ~~~
 
-Các converter cần được đăng ký qua cơ chế custom conversions của module. Annotation về chiều conversion không tự chứng minh cấu hình thực tế đã đăng ký chúng.
+Converters must be registered via the module's custom conversions mechanism. Direction annotations alone do not prove the active configuration registered them.
 
-### Tách các loại lỗi
+### Separate failure types
 
-| Dữ liệu thực tế | Khả năng gây lỗi |
+| Actual data | Potential failure mode |
 | --- | --- |
-| String 1234.50 | Phù hợp converter minh họa |
-| String 1.234,50 | Không thuộc định dạng BigDecimal(String) mong đợi |
-| String không phải số | Logic conversion từ chối |
-| Số native của store | Có thể không chọn converter có source type String |
-| Document lồng | Cần mapping/conversion khác hoặc migration |
-| Null | Cần xem hạ tầng bỏ qua hay xử lý theo chính sách nào |
+| String `1234.50` | Matches illustrative converter |
+| String `1.234,50` | Does not match expected `BigDecimal(String)` format |
+| Non-numeric string | Conversion logic rejects it |
+| Store native number | May not match a converter with `String` source type |
+| Nested document | Needs different mapping/conversion or migration |
+| `null` | Check whether infrastructure skips or applies a policy |
 
-Nếu converter không được chọn vì source type khác, sửa thân convert(String) sẽ không giải quyết được đường gọi đó.
+If a converter is never picked because the source type differs, editing the body of `convert(String)` will not fix that call path.
 
-Nếu converter được gọi và ném NumberFormatException, vấn đề khác với ConverterNotFoundException. Cần đọc cả source type và giá trị theo đúng định dạng, không chỉ tên field.
+If the converter is called and throws `NumberFormatException`, that differs from `ConverterNotFoundException`. Read both the source type and the formatted value, not just the field name.
 
-### Đừng chuẩn hóa số theo cách mơ hồ
+### Do not normalize numbers ambiguously
 
-Tự xóa dấu chấm và dấu phẩy có thể làm thay đổi ý nghĩa. Một chuỗi có thể mang quy ước locale khác hoặc đã là số thập phân chuẩn.
+Blindly stripping dots and commas can alter meaning. A string might follow another locale convention or already be a canonical decimal.
 
-Nếu hỗ trợ dữ liệu cũ, hãy định nghĩa định dạng được chấp nhận và quy tắc phân biệt rõ. Nếu không thể xác định ý nghĩa, cần xử lý dữ liệu đó theo chính sách thay vì đoán.
+If supporting legacy data, define accepted formats and clear disambiguation rules. If meaning cannot be determined reliably, handle that data via policy rather than guessing.
 
-Không dùng double làm bước trung gian mặc định cho dữ liệu cần độ chính xác thập phân.
+Do not use `double` as a default intermediate step for data needing decimal precision.
 
-## 10. Đọc đúng không đủ: cần kiểm tra cả biểu diễn ghi
+## 10. Reading right is not enough: check the writing representation too
 
-Một converter đọc có thể nhận được dữ liệu mới, nhưng writing converter lại ghi ra hình dạng khác.
+A reading converter may accept new data while the writing converter writes out a different shape.
 
-Ví dụ:
+For example:
 
 ~~~text
-Đọc mong đợi: String.
-Ghi thực tế: object/document chứa amount.
+Expected read: String.
+Actual write: object/document containing amount.
 ~~~
 
-Round trip với cùng một mapping có thể che một số khác biệt nếu cả hai chiều đều dùng biểu diễn không đúng hợp đồng đã thỏa thuận.
+A round trip through the same mapping can hide mismatches if both directions use a representation that breaks the agreed contract.
 
-Nên kiểm tra:
+Verify:
 
-1. Giá trị domain sau khi đọc.
-2. Biểu diễn raw sau khi ghi.
-3. Khả năng đọc dữ liệu từ phiên bản trước.
-4. Độ chính xác và ngữ nghĩa sau round trip.
+1. The domain value after reading.
+2. The raw representation after writing.
+3. Ability to read data from prior versions.
+4. Precision and semantics after a round trip.
 
-Một converter quá rộng có thể ảnh hưởng nhiều property khác ngoài nơi đang sửa. Nên dùng kiểu domain cụ thể và chiều conversion rõ khi phù hợp.
+An overly broad converter can affect many properties beyond the one being fixed. Use specific domain types and explicit conversion directions where appropriate.
 
-Với thời gian, cần thêm chính sách timezone và precision. Chuỗi thời gian cũ không có timezone không tự chỉ ra một Instant duy nhất; dùng timezone mặc định của máy có thể tạo kết quả khác giữa môi trường.
+For time values, also specify timezone and precision policies. Legacy timestamps without timezones do not denote a single `Instant`; relying on the host's default timezone can produce different results across environments.
 
-## 11. Projection có thể có lỗi riêng dù entity mapping đúng
+## 11. Projections can have their own errors even when entity mapping is valid
 
-Giả sử entity đọc được, nhưng projection khai báo:
+Suppose the entity reads cleanly, yet a projection declares:
 
 ~~~java
 public interface CustomerView {
@@ -431,83 +431,83 @@ public interface CustomerView {
 }
 ~~~
 
-Nếu dữ liệu birthYear là null, accessor int không biểu đạt được giá trị đó. Lỗi có thể chỉ xuất hiện khi gọi getter.
+If `birthYear` is `null` in the data, the `int` accessor cannot represent that value. The error may appear only when invoking the getter.
 
-Với query tường minh hoặc native query, alias cũng có thể không khớp accessor projection. Ví dụ result mang tên display_name nhưng cơ chế projection đang kỳ vọng displayName theo hợp đồng của dạng query đó.
+With explicit or native queries, aliases can also mismatch projection accessors. For example, the result carries `display_name` while the projection mechanism expects `displayName` under that query style's contract.
 
-Cần kiểm tra:
+Check:
 
-- Tên alias.
-- Kiểu trả về của accessor.
+- Alias names.
+- Accessor return types.
 - Nullability.
-- Kiểu dữ liệu thực tế từ driver/provider.
-- Constructor và thứ tự/metadata của DTO projection nếu áp dụng.
+- Actual data types returned by the driver/provider.
+- DTO projection constructor and parameter order/metadata if applicable.
 
-Quy tắc alias của một loại query không phải quy tắc chung cho mọi store. Không sửa entity constructor nếu lỗi chỉ nằm trong một projection không dùng constructor đó.
+Alias rules for one query type are not universal across all stores. Do not modify the entity constructor if the error lives solely inside a projection that does not use that constructor.
 
-## 12. Quy trình chẩn đoán từng bước
+## 12. Step-by-step diagnostic workflow
 
-### Bước 1: Cố định một trường hợp tái hiện
+### Step 1: Pin down a reproducible case
 
-Xác định ID hoặc điều kiện chọn đúng bản ghi thất bại. Giữ lại hình dạng dữ liệu tối thiểu có liên quan và thao tác repository đang chạy.
+Identify the exact ID or condition selecting the failing record. Keep the minimal relevant data shape and the repository operation being executed.
 
-Nếu chỉ một số bản ghi lỗi, so sánh một bản ghi đọc được và một bản ghi không đọc được.
+If only some records fail, compare a readable record with an unreadable record.
 
-### Bước 2: Xem biểu diễn gốc
+### Step 2: Inspect the raw representation
 
-Đối chiếu tên field/cột, sự hiện diện và kiểu dữ liệu thực tế. Không chỉ nhìn JSON đã được DTO mapper chuyển đổi.
+Check field/column names, presence, and actual data types. Do not inspect only JSON transformed by a DTO mapper.
 
-Dữ liệu nhìn giống số trên màn hình có thể là String, kiểu số native hoặc document chứa số. Các trường hợp này chọn conversion khác nhau.
+Data that looks like a number on screen might be a `String`, a native numeric type, or a document holding a number. Each selects a different conversion.
 
-### Bước 3: Xác định creator và access strategy
+### Step 3: Identify creator and access strategy
 
-Tìm constructor/factory được chọn, tên tham số, kiểu đối số và chiến lược population của module.
+Find the selected constructor/factory, parameter names, argument types, and the module's population strategy.
 
-Phân biệt lỗi không chọn được creator với lỗi creator đã được gọi rồi từ chối dữ liệu.
+Distinguish failing to select a creator from the creator being called and rejecting the data.
 
-### Bước 4: Kiểm tra nullability theo từng vị trí
+### Step 4: Check nullability at every position
 
-Không chỉ kiểm tra annotation. Đối chiếu primitive/wrapper, invariant constructor, getter và schema dữ liệu cũ.
+Do not check annotations alone. Cross-check primitives/wrappers, constructor invariants, getters, and legacy data schemas.
 
-### Bước 5: Kiểm tra conversion
+### Step 5: Check conversion
 
-Xác định source type, target type, converter đăng ký và chiều conversion. Kiểm tra converter có thực sự được gọi trong đường đọc đang xét không.
+Verify source type, target type, registered converters, and conversion direction. Confirm whether the converter is actually invoked on the active read path.
 
-### Bước 6: Xác định lớp gây lỗi cuối
+### Step 6: Pinpoint the final failing layer
 
-Nếu entity tạo thành công, kiểm tra mapper, projection và serializer. Không quy mọi exception sau query cho persistence constructor.
+If the entity instantiates cleanly, inspect mappers, projections, and serializers. Do not blame every post-query exception on the persistence constructor.
 
-### Bước 7: Chọn cách sửa đúng hợp đồng
+### Step 7: Pick a contract-preserving fix
 
-Có thể sửa code, mapping hoặc dữ liệu. Lựa chọn cần giải thích vì sao dữ liệu cũ và dữ liệu mới sẽ được đọc/ghi nhất quán.
+You may adjust code, mapping, or data. The choice must explain how both legacy and new data will be read/written consistently.
 
-### Bước 8: Kiểm chứng với cả dữ liệu đại diện và dữ liệu biên
+### Step 8: Verify with both representative and boundary data
 
-Không chỉ thử lại bản ghi đã sửa. Cần có missing, null, giá trị hợp lệ, giá trị không hợp lệ và representation của phiên bản cũ nếu được hỗ trợ.
+Do not retry only the single fixed record. Include missing, `null`, valid, invalid, and legacy-version representations if supported.
 
-## 13. Chọn giữa sửa mapping, tương thích đọc và migration
+## 13. Choose among fixing mapping, read compatibility, and migration
 
-| Nguyên nhân | Hướng xử lý phù hợp |
+| Cause | Appropriate handling direction |
 | --- | --- |
-| Alias sai | Sửa metadata mapping theo schema/field đã thỏa thuận |
-| Creator nhập nhằng | Chọn creator rõ theo cơ chế module |
-| Thiếu metadata tham số | Sửa cách cung cấp metadata cần thiết |
-| Null là trạng thái hợp lệ | Dùng mô hình biểu đạt được trạng thái đó |
-| Null vi phạm nghiệp vụ | Sửa dữ liệu hoặc từ chối với chẩn đoán rõ |
-| Representation cũ có quy tắc xác định | Converter tương thích hoặc migration có kiểm soát |
-| Representation không xác định được ý nghĩa | Phân loại và xử lý dữ liệu theo chính sách |
-| Projection sai kiểu/alias | Sửa hợp đồng projection |
-| Immutable object thiếu đường cập nhật | Dùng cơ chế copy/wither/constructor phù hợp |
+| Wrong alias | Fix mapping metadata to match the agreed schema/field |
+| Ambiguous creator | Select creator explicitly via module mechanism |
+| Missing parameter metadata | Fix how required metadata is supplied |
+| `null` is a valid state | Use a model capable of representing that state |
+| `null` violates business rules | Fix data or reject with clear diagnostics |
+| Legacy representation follows deterministic rules | Compatibility converter or controlled migration |
+| Legacy representation has ambiguous meaning | Classify and process data according to policy |
+| Projection type/alias mismatch | Fix projection contract |
+| Immutable object lacks update path | Use appropriate copy/wither/constructor mechanism |
 
-Một reader chấp nhận cả định dạng cũ và mới có thể hỗ trợ giai đoạn chuyển đổi. Writer nên có một định dạng chuẩn được xác định rõ, nếu đó là chính sách đã chọn.
+A reader accepting both old and new formats can support a transition period. Writers should use one clearly defined canonical format if that is the chosen policy.
 
-Cần đánh giá tương thích khi nhiều phiên bản ứng dụng cùng hoạt động: bản cũ có đọc được dữ liệu do writer mới tạo không? Không chỉ kiểm tra chiều “code mới đọc dữ liệu cũ”.
+Evaluate compatibility when multiple application versions run concurrently: can the older version read data produced by the new writer? Do not test only the "new code reads old data" direction.
 
-Migration cũng cần kiểm tra tính đầy đủ và khả năng chạy lại theo yêu cầu. Không âm thầm coi mọi giá trị không parse được là 0 hoặc null.
+Migrations also need completeness and idempotency checks as required. Never silently coerce every unparseable value to `0` or `null`.
 
-## 14. Kiểm thử từ logic đơn vị đến repository thật
+## 14. Testing from unit logic up to the real repository
 
-### Converter unit test
+### Converter unit tests
 
 ~~~java
 @Test
@@ -529,92 +529,92 @@ void rejectsUnsupportedLegacyNumberFormat() {
 }
 ~~~
 
-Đây là minh họa với JUnit Jupiter và AssertJ. Test thứ hai chứng minh chính sách hiện tại từ chối định dạng đó; nếu sản phẩm phải hỗ trợ nó, cần thay chính sách và test tương ứng.
+This illustrates JUnit Jupiter and AssertJ. The second test proves current policy rejects that format; if the product must support it, update both the policy and the test.
 
-### Mapping test từ dữ liệu raw
+### Mapping test from raw data
 
-Với bean Mongo converter đã được cấu hình đúng:
+With a properly configured Mongo converter bean:
 
 ~~~java
 org.bson.Document raw = new org.bson.Document("_id", "customer-42")
-        .append("display_name", "Nguyễn An")
+        .append("display_name", "Nguyen An")
         .append("birth_year", null)
         .append("credit_limit", "1234.50");
 
 CustomerProfile profile =
         mongoConverter.read(CustomerProfile.class, raw);
 
-assertThat(profile.getDisplayName()).isEqualTo("Nguyễn An");
+assertThat(profile.getDisplayName()).isEqualTo("Nguyen An");
 assertThat(profile.getBirthYear()).isNull();
 assertThat(profile.getCreditLimit().amount())
         .isEqualByComparingTo("1234.50");
 ~~~
 
-Test này đi qua cấu hình converter/mapping được cung cấp, nhưng chưa chứng minh repository, driver và store thật đang dùng cùng cấu hình.
+This test exercises the supplied converter/mapping configuration, yet does not yet prove the real repository, driver, and store use the same configuration.
 
-Không tạo một converter độc lập với cấu hình khác rồi coi kết quả là bằng chứng cho bean production.
+Do not construct a standalone converter with different configuration and treat the result as evidence for the production bean.
 
-### Integration test với dữ liệu được chèn ở biểu diễn lưu trữ
+### Integration test with data inserted in storage representation
 
-Một phép kiểm chứng mạnh hơn cho dữ liệu lịch sử là:
+A stronger verification for historical data is:
 
 ~~~text
-Chèn raw document/row theo fixture.
-Đọc qua repository thật.
-Kiểm tra đối tượng và các invariant.
-Ghi lại nếu đó là một phần use case.
-Đọc raw representation để kiểm tra writer.
+Insert raw document/row via fixture.
+Read through the real repository.
+Verify the object and its invariants.
+Write back if that is part of the use case.
+Read raw representation to verify the writer.
 ~~~
 
-Chỉ tạo domain object mới rồi save có thể bỏ qua chính hình dạng dữ liệu cũ đang gây lỗi. Fixture raw giúp tránh việc writer hiện tại tự chuẩn hóa mọi giá trị trước khi test đọc.
+Creating a new domain object and saving it can bypass the exact legacy data shape causing the bug. Raw fixtures prevent the current writer from normalizing values before the test reads them.
 
-Với JPA, cần kiểm soát persistence context khi kiểm tra đường đọc thật. Với MongoDB hoặc module khác, dùng cơ chế phù hợp của module, không sao chép flush/clear của JPA một cách máy móc.
+With JPA, manage the persistence context when testing the real read path. With MongoDB or other modules, use that module's mechanism rather than copying JPA's flush/clear mechanically.
 
-## 15. Ma trận dữ liệu cần kiểm tra
+## 15. Data matrix to verify
 
-| Trường hợp | Điều cần chứng minh |
+| Case | What to prove |
 | --- | --- |
-| Đủ field và kiểu chuẩn | Đường đọc/ghi thông thường đúng |
-| Thiếu field tùy chọn | Mô hình biểu đạt được trạng thái chưa có |
-| Field tùy chọn bằng null | Null không bị biến thành giá trị nghiệp vụ sai |
-| Thiếu field bắt buộc | Thất bại rõ hoặc được migration theo chính sách |
-| Giá trị rỗng | Được phân biệt với missing/null |
-| Source type khác phiên bản mới | Converter tương thích hoặc từ chối rõ |
-| Giá trị vượt precision/range | Không mất thông tin âm thầm |
-| Constructor có invariant | Invariant được giữ khi materialize |
-| Getter có xử lý | Không lỗi muộn ngoài dự kiến |
-| Projection có field null | Accessor và kiểu trả về phù hợp |
-| Enum có giá trị lịch sử | Chính sách tương thích được kiểm chứng |
-| Timestamp khác biểu diễn | Timezone/precision được xử lý có chủ đích |
+| Complete fields and canonical types | Normal read/write path works |
+| Missing optional field | Model represents absent state |
+| Optional field set to `null` | `null` is not coerced into a wrong business value |
+| Missing required field | Fails clearly or migrates per policy |
+| Empty string | Distinguished from missing/`null` |
+| Legacy source type differs from current | Compatibility converter or explicit rejection |
+| Value exceeding precision/range | No silent data loss |
+| Constructor with invariants | Invariants enforced on materialization |
+| Getter with logic | No unexpected late failure |
+| Projection with `null` field | Accessor and return type fit |
+| Enum with historical values | Compatibility policy verified |
+| Timestamp in alternate format | Timezone/precision handled intentionally |
 
-Một test chỉ assert object khác null thường không đủ. Cần kiểm tra các field có ý nghĩa và biểu diễn có khả năng bị sai.
+A test asserting only that the object is non-null is usually insufficient. Verify meaningful fields and representations prone to mismatch.
 
-Mock repository trả một object đã được new thành công không xác minh constructor binding, mapping hoặc conversion từ dữ liệu gốc.
+A mock repository returning a manually instantiated object does not verify constructor binding, mapping, or conversion from raw data.
 
-## 16. Những cách xử lý dễ che mất nguyên nhân
+## 16. Fixes that tend to hide the cause
 
-- Thêm constructor rỗng mà chưa biết creator hiện tại vì sao thất bại.
-- Thêm setter cho mọi final field mà chưa xác định mô hình immutable.
-- Đổi mọi primitive thành wrapper nhưng không kiểm tra nghiệp vụ.
-- Gán 0, chuỗi rỗng hoặc ngày hiện tại cho dữ liệu thiếu.
-- Bắt mọi lỗi mapping rồi trả Optional.empty.
-- Bỏ qua converter bị lỗi và dùng giá trị mặc định.
-- Xóa validation constructor để chấp nhận dữ liệu không có nghĩa.
-- Chỉ kiểm tra bản ghi mới, bỏ qua dữ liệu lịch sử.
-- Sửa serializer trong khi lỗi xảy ra trước khi entity được tạo.
-- Cho rằng annotation converter tự bảo đảm mọi đường đọc/ghi đã đăng ký nó.
+- Adding a no-arg constructor without understanding why the current creator failed.
+- Adding setters to every final field without establishing an immutability model.
+- Changing every primitive to a wrapper without checking business rules.
+- Assigning `0`, empty string, or the current date to missing data.
+- Catching all mapping errors and returning `Optional.empty`.
+- Skipping failing converters and falling back to default values.
+- Removing constructor validation to accept meaningless data.
+- Testing only newly created records while ignoring historical data.
+- Editing serializers when the error happened before entity creation.
+- Assuming converter annotations guarantee every read/write path registered them.
 
-Những thay đổi này có thể làm exception biến mất nhưng để lại dữ liệu sai hoặc làm mất thông tin. Mục tiêu là khôi phục hợp đồng đúng, không chỉ làm đường chạy tiếp tục.
+Such changes can make the exception vanish while leaving corrupted data or losing information. The goal is to restore the right contract, not merely keep execution moving.
 
-## 17. Bài tập áp dụng
+## 17. Practice exercises
 
-1. Dựng một raw record có birthYear null và so sánh mô hình int với Integer.
-2. Tạo constructor có invariant displayName và xác định lỗi khi field bị thiếu.
-3. Mapping display_name sang displayName rồi kiểm chứng bind constructor.
-4. Đăng ký converter CreditLimit và kiểm tra source type String cùng một source type khác.
-5. So sánh định dạng 1234.50 với định dạng lịch sử 1.234,50 và chọn chính sách xử lý.
-6. Đọc entity thật, sau đó gọi projection/getter để phân biệt lỗi materialization với lỗi sử dụng kết quả.
-7. Kiểm tra cả raw representation sau ghi lẫn domain sau đọc.
-8. Viết một kết luận chẩn đoán nêu rõ bản ghi, field, kiểu dữ liệu, creator/converter và hướng sửa.
+1. Build a raw record with `null` `birthYear` and compare `int` vs. `Integer` models.
+2. Create a constructor with a `displayName` invariant and identify the failure when the field is missing.
+3. Map `display_name` to `displayName` and verify constructor binding.
+4. Register the `CreditLimit` converter and test both a `String` source type and another source type.
+5. Compare format `1234.50` with legacy format `1.234,50` and choose a handling policy.
+6. Read a real entity, then invoke a projection/getter to distinguish materialization errors from consumption errors.
+7. Inspect both the raw representation after writing and the domain object after reading.
+8. Write a diagnostic summary stating the record, field, data type, creator/converter, and fix direction.
 
-Chẩn đoán mapping hiệu quả cần nối được dữ liệu gốc với hợp đồng khởi tạo và sử dụng đối tượng. Constructor, accessor, nullability và converter phải cùng thống nhất với dữ liệu thực tế cùng khả năng của module store đang dùng.
+Effective mapping diagnosis connects raw data to object initialization and consumption contracts. Constructors, accessors, nullability, and converters must align with actual data and the capabilities of the store module in use.

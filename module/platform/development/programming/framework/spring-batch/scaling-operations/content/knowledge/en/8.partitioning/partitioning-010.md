@@ -1,86 +1,86 @@
-# Partitioning cho workload IO-intensive
+# Partitioning for I/O-Intensive Workloads
 
-## 1. Khi nào I/O trở thành nút thắt của batch job?
+## 1. When Does I/O Become the Batch Job Bottleneck?
 
-Trong chương **Partitioning** thuộc module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu là mở rộng Spring Batch để xử lý dữ liệu lớn nhưng vẫn kiểm soát thread safety, retry/restart và tài nguyên vận hành. Một tình huống rất phổ biến là **workload I/O-intensive (I/O-bound)**: thời gian xử lý item chủ yếu dùng để **đợi** database, dịch vụ HTTP, object storage, ổ đĩa hoặc mạng, chứ không phải chạy tính toán CPU.
+In the **Partitioning** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal is to scale Spring Batch for large data volumes while maintaining control over thread safety, retry/restart, and operational resources. A very common scenario is an **I/O-intensive (I/O-bound) workload**: item processing time is spent mostly **waiting** on databases, HTTP services, object storage, disks, or networks rather than running CPU computations.
 
-Ví dụ một job xử lý 4 triệu đơn hàng:
+For example, a job processes 4 million orders:
 
-1. Đọc đơn hàng từ database nguồn.
-2. Gọi dịch vụ HTTP để lấy thông tin rủi ro cho từng đơn.
-3. Ghi kết quả vào database đích.
+1. Read orders from the source database.
+2. Call an HTTP service to fetch risk information for each order.
+3. Write results to the target database.
 
-Nếu CPU mỗi item chỉ cần 10 ms nhưng phải chờ HTTP và database 190 ms, chạy từng item một khiến CPU rảnh phần lớn thời gian. **Partitioning** chia tập dữ liệu thành những vùng độc lập để nhiều worker có thể đọc/xử lý/ghi **đồng thời**, che lấp một phần thời gian đợi I/O.
+If CPU per item takes only 10 ms while waiting on HTTP and databases takes 190 ms, processing one item at a time leaves the CPU idle most of the time. **Partitioning** divides the dataset into independent slices so multiple workers can read/process/write **concurrently**, overlapping part of the I/O wait time.
 
-Tuy nhiên, tăng số worker không đồng nghĩa tốc độ tăng vô hạn. Mọi worker có thể cùng chờ một connection pool, rate limit API, khóa database hoặc giới hạn IOPS. Thiết kế đúng là **chia việc có thể phục hồi, giới hạn concurrency bằng tài nguyên thật, và đo thông lượng trước khi mở rộng**.
+However, adding workers does not yield infinite speedups. All workers may contend on one connection pool, API rate limit, database lock, or IOPS ceiling. Sound design means **splitting work recoverably, bounding concurrency by real resources, and measuring throughput before scaling out**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt workload I/O-bound và CPU-bound; nhận diện đúng điểm nghẽn.
-- Giải thích lý do partitioning có thể tăng throughput khi worker thường xuyên đợi I/O.
-- Thiết kế `Partitioner` với dải dữ liệu không chồng lấn, tên partition ổn định và `ExecutionContext` riêng.
-- Cấu hình local partitioning bằng Spring Batch 5.x với `@StepScope` cho reader và executor có giới hạn.
-- Biết cách đưa xử lý sang remote partitioning khi một JVM hoặc một máy không đủ tài nguyên.
-- Đo thời gian chờ I/O, connection pool, queue, API rate limit, retry và thời gian partition chậm nhất.
-- Xử lý restart, checkpoint, dữ liệu nguồn biến động và khả năng ghi lặp an toàn.
+- Distinguish I/O-bound from CPU-bound workloads and identify the true bottleneck.
+- Explain why partitioning can increase throughput when workers frequently wait on I/O.
+- Design a `Partitioner` with non-overlapping data ranges, stable partition names, and dedicated `ExecutionContext`s.
+- Configure local partitioning in Spring Batch 5.x with `@StepScope` readers and a bounded executor.
+- Understand how to move processing to remote partitioning when one JVM or host lacks sufficient resources.
+- Measure I/O wait times, connection pools, queues, API rate limits, retries, and the slowest partition's runtime.
+- Handle restarts, checkpoints, mutating source data, and safe replay writes.
 
-> **Ý chính:** Partitioning không làm từng truy vấn hay từng HTTP call nhanh hơn. Nó **cho phép nhiều vùng dữ liệu được xử lý cùng lúc** để sử dụng tốt thời gian chờ I/O, miễn các dịch vụ phía sau đủ sức chịu tải và partition có ranh giới/restart rõ ràng.
+> **Core idea:** Partitioning does not make any individual query or HTTP call faster. It **allows multiple data slices to be processed simultaneously** to utilize I/O wait time, provided downstream services can handle the load and partitions have clean boundaries and restartability.
 
-## 2. Đặc trưng của workload IO-intensive
+## 2. Characteristics of I/O-Intensive Workloads
 
-Một worker thực hiện liên tiếp nhiều thao tác:
+A worker performs multiple operations sequentially:
 
 ```text
 Worker A:
-  [CPU] [   đợi DB   ] [CPU] [       đợi HTTP       ] [ ghi DB ]
+  [CPU] [  wait DB  ] [CPU] [       wait HTTP       ] [ write DB ]
 ```
 
-Phần `đợi DB/HTTP` có thể lớn hơn rất nhiều so với phần `CPU`. Nếu có các partition độc lập, executor có thể chạy worker khác trong thời gian một worker đang đợi:
+The `wait DB/HTTP` portion can be far larger than the `CPU` portion. With independent partitions, the executor can run other workers while one worker is waiting:
 
 ```mermaid
 gantt
-    title Minh họa che lấp thời gian chờ I/O
+    title Illustrating Overlapping I/O Wait Times
     dateFormat X
     axisFormat %s
     section Partition 0
-    CPU, đọc và gọi API   :a1, 0, 2
-    Chờ I/O              :a2, 2, 7
-    Ghi kết quả          :a3, 7, 9
+    CPU, read, and API call   :a1, 0, 2
+    I/O wait                  :a2, 2, 7
+    Write results             :a3, 7, 9
     section Partition 1
-    CPU, đọc và gọi API   :b1, 0, 3
-    Chờ I/O              :b2, 3, 7
-    Ghi kết quả          :b3, 7, 9
+    CPU, read, and API call   :b1, 0, 3
+    I/O wait                  :b2, 3, 7
+    Write results             :b3, 7, 9
     section Partition 2
-    CPU, đọc và gọi API   :c1, 0, 1
-    Chờ I/O              :c2, 1, 6
-    Ghi kết quả          :c3, 6, 8
+    CPU, read, and API call   :c1, 0, 1
+    I/O wait                  :c2, 1, 6
+    Write results             :c3, 6, 8
 ```
 
-Sơ đồ chỉ minh họa các hoạt động có thể **chồng lấn**; không phải benchmark hay thứ tự chính xác của Spring Batch. Với lập trình blocking JDBC/HTTP, thread thường bị chiếm trong khi chờ; việc dùng nhiều worker tạo ra nhiều request đang chờ cùng lúc. Do đó **concurrency hữu ích** phải được cân bằng với giới hạn kết nối và request của hệ thống phía sau.
+The diagram only illustrates activities that can **overlap**; it is neither a benchmark nor the exact execution order of Spring Batch. With blocking JDBC/HTTP programming, a thread remains occupied while waiting; running more workers creates more in-flight waiting requests simultaneously. Thus **useful concurrency** must be balanced against downstream connection and request limits.
 
-| Dấu hiệu quan sát | Khả năng nguyên nhân | Kiểm tra tiếp |
+| Observed Symptom | Likely Cause | What to Check Next |
 | --- | --- | --- |
-| CPU thấp nhưng job chạy lâu | Worker thường đợi I/O | HTTP latency, DB query time, connection wait, storage |
-| Nhiều thread `WAITING` hoặc đợi socket | I/O blocking hoặc queue | Thread dump, metric client, timeout |
-| Thêm worker tăng item/s lúc đầu | Có thể che lấp thời gian chờ | Giám sát API QPS, DB connections, CPU |
-| Thêm worker chỉ tăng timeout và lỗi 429 | API có rate limit hoặc đang quá tải | QPS, token bucket, retry-after, circuit breaker |
-| Thêm worker làm database chậm hơn | Pool, lock, IOPS hoặc log ghi bị bão hòa | Pending connections, lock wait, slow queries |
-| Một partition chạy lâu gấp nhiều lần | Dữ liệu lệch hoặc shard/endpoint chậm | Duration và item count theo partition |
+| Low CPU yet long job runtime | Workers frequently waiting on I/O | HTTP latency, DB query time, connection waits, storage |
+| Many threads `WAITING` or blocked on sockets | Blocking I/O or queues | Thread dumps, client metrics, timeouts |
+| Adding workers raises items/s initially | Successfully overlapping wait times | Monitor API QPS, DB connections, CPU |
+| Adding workers only increases timeouts and 429s | API has a rate limit or is overloaded | QPS, token bucket, retry-after, circuit breaker |
+| Adding workers slows down the database | Pool, locks, IOPS, or write log saturated | Pending connections, lock waits, slow queries |
+| One partition runs many times longer | Skewed data or slow shard/endpoint | Per-partition duration and item counts |
 
-**Không phân loại workload chỉ từ CPU tổng của máy.** CPU thấp có thể do lock contention, thiếu connection hoặc một thread xử lý tuần tự, không nhất thiết vì network latency. Hãy đo các giai đoạn `read`, `process`, `write` và `commit` trước khi quyết định.
+**Do not classify a workload solely from host CPU utilization.** Low CPU can stem from lock contention, connection starvation, or single-threaded sequential processing rather than network latency. Measure `read`, `process`, `write`, and `commit` phases before deciding.
 
-## 3. Partitioning tăng concurrency ở cấp nào?
+## 3. At What Level Does Partitioning Increase Concurrency?
 
-Trong Spring Batch, `Partitioner` tạo một map **tên partition → `ExecutionContext`**. Manager dùng splitter và `PartitionHandler` để tạo/điều phối các worker `StepExecution`. Mỗi worker thường có reader, context và checkpoint riêng, xử lý một phạm vi dữ liệu cụ thể.
+In Spring Batch, `Partitioner` creates a map of **partition name → `ExecutionContext`**. The manager uses a splitter and `PartitionHandler` to create/coordinate worker `StepExecution`s. Each worker typically has its own reader, context, and checkpoint, handling a specific slice of data.
 
 ```mermaid
 flowchart LR
     M["Manager PartitionStep<br/>gridSize = 8"] --> P["Partitioner"]
     P --> C0["partition0<br/>ID 1..125000"]
     P --> C1["partition1<br/>ID 125001..250000"]
-    P --> CN["... 6 partition khác"]
+    P --> CN["... 6 other partitions"]
     C0 --> H["PartitionHandler"]
     C1 --> H
     CN --> H
@@ -92,74 +92,74 @@ flowchart LR
     W3 --> DB
 ```
 
-Trong ví dụ, `gridSize=8` và partitioner **quyết định tạo tám context**; không có nghĩa chỉ có ba partition vì sơ đồ chỉ vẽ ba worker đại diện. Số worker chạy cùng lúc do executor hoặc remote workers quyết định. Mỗi worker vẫn thực hiện nhiều chunk bên trong partition.
+In this example, `gridSize=8` and the partitioner **decides to create eight contexts**; the diagram showing three representative workers does not mean only three partitions exist. How many workers run simultaneously is governed by the executor or remote workers. Each worker still executes multiple chunks within its partition.
 
-### Các tham số không được nhầm
+### Parameters Not to Confuse
 
-| Tham số | Điều khiển | Không bảo đảm |
+| Parameter | Controls | Does Not Guarantee |
 | --- | --- | --- |
-| `gridSize` | Gợi ý cho `Partitioner.partition(gridSize)` | Đúng `gridSize` partition hoặc thread |
-| `partitionCount` thực | Số entry trong map partitioner trả về | Số worker thực thi đồng thời |
-| `poolSize` / số remote consumers | Năng lực chạy đồng thời | Database/API đủ sức phục vụ |
-| `chunkSize` | Số item tối đa được gom cho một chu kỳ chunk/transaction thông thường | Số partition hoặc số HTTP call |
-| `connectionPoolSize` | Số kết nối đồng thời được pool quản lý | Throughput tuyến tính theo số connection |
-| Rate limit | Số request được hệ thống bên ngoài chấp nhận theo đơn vị thời gian | Mọi request đều thành công hoặc latency cố định |
+| `gridSize` | Hint passed to `Partitioner.partition(gridSize)` | Exactly `gridSize` partitions or threads |
+| Actual `partitionCount` | Number of entries returned in the partitioner's map | Number of concurrently executing workers |
+| `poolSize` / remote consumers | Concurrent execution capacity | That the database/API can sustain the load |
+| `chunkSize` | Max items batched per normal chunk/transaction cycle | Partition count or HTTP call count |
+| `connectionPoolSize` | Concurrent connections managed by the pool | Linear throughput scaling with connections |
+| Rate limit | Requests accepted by an external system per unit time | Every request succeeds or constant latency |
 
-Partitioning phù hợp khi có thể xác định **những tập dữ liệu độc lập** và mỗi worker được phép xử lý tập của mình. Nó không phù hợp nếu tất cả worker đều phải cập nhật cùng một bản ghi tổng hợp theo cách gây khóa nóng hoặc ghi vào cùng một stream duy nhất.
+Partitioning fits when **independent datasets** can be identified and each worker can safely process its own slice. It is a poor fit if all workers must update the same summary record in a way that creates hot locks or write to the same single stream.
 
-## 4. Thiết kế khóa phân vùng cho workload nhiều I/O
+## 4. Designing Partition Keys for I/O-Heavy Workloads
 
-Một partition an toàn cần:
+A safe partition needs:
 
-1. **Không chồng lấn:** Không có item nghiệp vụ nào thuộc hai partition trong cùng một lần chạy.
-2. **Bao phủ đầy đủ:** Không bỏ sót item thuộc snapshot/kỳ dữ liệu cần xử lý.
-3. **Có thể tái tạo:** Tên partition và phạm vi ổn định khi restart cùng `JobInstance`.
-4. **Có mức tải hợp lý:** Tránh một partition cực lớn làm manager phải chờ lâu.
-5. **Có thể checkpoint:** Reader/writer giữ được tiến độ riêng của partition.
-6. **Không tranh tài nguyên không cần thiết:** Tách file, shard, key hoặc giới hạn ghi theo đúng khả năng đích.
+1. **No overlap:** No business item belongs to two partitions within the same run.
+2. **Full coverage:** No item in the target snapshot/period is skipped.
+3. **Reproducibility:** Partition names and ranges remain stable on restart of the same `JobInstance`.
+4. **Reasonable load balance:** Avoid one giant partition making the manager wait.
+5. **Checkpointability:** Readers/writers preserve per-partition progress.
+6. **No unnecessary resource contention:** Separate files, shards, keys, or cap writes to match target capacity.
 
-### Các chiến lược phân vùng
+### Partitioning Strategies
 
-| Phương pháp | Ví dụ | Ưu điểm | Điểm cần chú ý |
+| Method | Example | Advantages | Watch Out For |
 | --- | --- | --- | --- |
-| Dải ID | `id BETWEEN fromId AND toId` | Dễ lập index và truyền context | ID phân bố không đều, nguồn thay đổi |
-| Khoảng thời gian | Mỗi ngày/tháng một partition | Phù hợp dữ liệu giao dịch | Chênh tải theo ngày, timezone, late arrivals |
-| Tenant/shard | Mỗi tenant hoặc shard | Có thể khớp tài nguyên độc lập | Tenant lớn gây straggler |
-| Danh sách file | Mỗi file trong object storage | I/O độc lập theo object | Số file nhỏ rất lớn làm tăng overhead |
-| Hash/modulo | `MOD(id, N) = partitionIndex` | Phân bố tương đối đều theo khóa | Cần cân nhắc index/query plan và N khi restart |
+| ID ranges | `id BETWEEN fromId AND toId` | Easy indexing and context passing | Uneven ID distribution, mutating source |
+| Time ranges | One partition per day/month | Fits transactional data well | Daily load skew, timezones, late arrivals |
+| Tenant/shard | Per tenant or shard | Aligns with independent resources | Large tenants cause stragglers |
+| File list | One file per object in storage | Object-level independent I/O | Huge counts of tiny files add overhead |
+| Hash/modulo | `MOD(id, N) = partitionIndex` | Relatively uniform key distribution | Consider index/query plans and fixed `N` on restart |
 
-**Không nên dùng tên thread hoặc số thứ tự nhận task làm partition key.** Lịch chạy task có thể thay đổi; khóa phân vùng cần phản ánh **phạm vi dữ liệu**, không phải worker nào được giao việc.
+**Do not use thread names or task arrival sequence numbers as partition keys.** Task scheduling order can vary; partition keys must reflect **the data slice**, not which worker picked up the task.
 
-### Ví dụ phân dải ID không chồng lấn
+### Non-Overlapping ID-Range Example
 
-Với ID 1 đến 1.000.000 và tám partition:
+For IDs 1 through 1,000,000 and eight partitions:
 
 | Partition | `fromId` | `toId` |
 | --- | ---: | ---: |
-| `partition0` | 1 | 125.000 |
-| `partition1` | 125.001 | 250.000 |
-| `partition2` | 250.001 | 375.000 |
-| `partition3` | 375.001 | 500.000 |
-| `partition4` | 500.001 | 625.000 |
-| `partition5` | 625.001 | 750.000 |
-| `partition6` | 750.001 | 875.000 |
-| `partition7` | 875.001 | 1.000.000 |
+| `partition0` | 1 | 125,000 |
+| `partition1` | 125,001 | 250,000 |
+| `partition2` | 250,001 | 375,000 |
+| `partition3` | 375,001 | 500,000 |
+| `partition4` | 500,001 | 625,000 |
+| `partition5` | 625,001 | 750,000 |
+| `partition6` | 750,001 | 875,000 |
+| `partition7` | 875,001 | 1,000,000 |
 
-Mỗi reader dùng predicate `WHERE id BETWEEN ? AND ? ORDER BY id`. Cách này đơn giản nhưng **không tự tạo snapshot nhất quán**: nếu dữ liệu được chèn/sửa/xóa trong lúc chạy, tập thực đọc có thể khác kỳ vọng. Với hệ thống tài chính, nên đóng băng kỳ dữ liệu bằng watermark, snapshot, trạng thái nguồn hoặc một tập business ID bất biến.
+Each reader uses `WHERE id BETWEEN ? AND ? ORDER BY id`. This approach is simple, yet **does not automatically create a consistent snapshot**: if rows are inserted/updated/deleted mid-run, the actual set read can diverge from expectations. For financial systems, freeze the run period via a watermark, snapshot, source status, or an immutable list of business IDs.
 
-## 5. Mã Spring Batch 5.x: local partitioning cho DB + HTTP + DB
+## 5. Spring Batch 5.x Code: Local Partitioning for DB + HTTP + DB
 
-Ví dụ dưới đây mô tả một job lấy các đơn hàng, gọi dịch vụ HTTP chỉ-đọc để lấy điểm rủi ro và ghi bảng kết quả. Đây là mô hình I/O-bound với hai dạng I/O: **JDBC** và **HTTP**.
+The example below illustrates a job reading orders, calling a read-only HTTP service for risk scores, and writing to a target table. This is an I/O-bound pipeline with two I/O types: **JDBC** and **HTTP**.
 
-**Giả định trước khi chạy:**
+**Assumptions before running:**
 
-- Dự án dùng Java 17+, Spring Batch 5.x và Spring Framework 6.1+ nếu sử dụng `RestClient`.
-- Đã cấu hình `JobRepository`, `PlatformTransactionManager` và `DataSource`.
-- Database có bảng `order_source(id, amount)` và `order_score(order_id, amount, risk_score)` với `order_score.order_id` là khóa duy nhất.
-- Có bean `RestClient` kết nối dịch vụ rủi ro; HTTP client có connect/read timeout hữu hạn và hạn mức concurrency/QPS phù hợp.
-- Dải ID 1–1.000.000 là **dữ liệu mẫu ổn định**, không phải phép quét metadata tự động.
+- Project uses Java 17+, Spring Batch 5.x, and Spring Framework 6.1+ if using `RestClient`.
+- `JobRepository`, `PlatformTransactionManager`, and `DataSource` are configured.
+- Database has tables `order_source(id, amount)` and `order_score(order_id, amount, risk_score)` with `order_score.order_id` as a unique key.
+- A `RestClient` bean connects to the risk service; the HTTP client has finite connect/read timeouts and appropriate concurrency/QPS limits.
+- The ID range 1–1,000,000 is **stable sample data**, not an automatic metadata scan.
 
-### 5.1. Partitioner và reader riêng theo StepExecution
+### 5.1. Partitioner and Dedicated Reader per StepExecution
 
 ```java
 import java.math.BigDecimal;
@@ -238,9 +238,9 @@ class OrderIoComponents {
 }
 ```
 
-**Vì sao `@StepScope` quan trọng?** Mỗi worker partition có một `StepExecution` và context riêng, nên mỗi `JdbcCursorItemReader` nhận dải ID thích hợp. Reader chứa cursor/trạng thái; chia sẻ một reader singleton không thread-safe giữa các partition dễ gây race condition. `@StepScope` tách instance **theo StepExecution**, không phải theo mỗi thread tùy ý.
+**Why is `@StepScope` important?** Each worker partition has its own `StepExecution` and context, so each `JdbcCursorItemReader` receives the appropriate ID range. Readers hold cursors/state; sharing a non-thread-safe singleton reader across partitions easily causes race conditions. `@StepScope` isolates instances **per StepExecution**, not per arbitrary thread.
 
-### 5.2. Processor có I/O HTTP và writer JDBC
+### 5.2. Processor with HTTP I/O and JDBC Writer
 
 ```java
 import org.springframework.batch.item.ItemProcessor;
@@ -250,13 +250,13 @@ import org.springframework.beans.factory.annotation.Bean;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.web.client.RestClient;
 
-// Các kiểu OrderRow, ScoredOrder và RiskResponse
-// là những record trong OrderIoComponents ở mục trước.
+// OrderRow, ScoredOrder, and RiskResponse
+// are the records in OrderIoComponents from the previous section.
 
 @Bean
 ItemProcessor<OrderRow, ScoredOrder> riskProcessor(RestClient riskClient) {
     return order -> {
-        // Endpoint chỉ-đọc, ví dụ GET /risk/{orderId}.
+        // Read-only endpoint, e.g., GET /risk/{orderId}.
         RiskResponse risk = riskClient.get()
             .uri("/risk/{id}", order.id())
             .retrieve()
@@ -287,11 +287,11 @@ JdbcBatchItemWriter<ScoredOrder> orderScoreWriter(DataSource dataSource) {
 }
 ```
 
-Các bean trên chỉ trình bày logic; để biên dịch ví dụ thành một file Java, đặt các phương thức và record trong cùng `@Configuration` hoặc import các DTO từ một package dùng chung. `riskClient` phải được cấu hình ở ứng dụng với base URL, authentication, pool HTTP, timeout và metric.
+These beans illustrate only the core logic; to compile the example into a single Java file, place the methods and records inside the same `@Configuration` or import DTOs from a shared package. `riskClient` must be configured in the application with base URL, authentication, HTTP connection pool, timeouts, and metrics.
 
-`JdbcBatchItemWriter` có thể chia sẻ cho nhiều worker khi được cấu hình hoàn tất và không bị thay đổi trong lúc chạy; nó dùng các connection/transaction phù hợp với runtime. **Nhưng database vẫn có thể nghẽn** do pool, lock, index hoặc write-ahead log, dù writer Java là thread-safe.
+`JdbcBatchItemWriter` can be shared across workers once fully configured and immutable at runtime; it uses connections/transactions appropriate to the runtime. **Still, the database can bottleneck** on pools, locks, indexes, or write-ahead logs, even when the Java writer is thread-safe.
 
-### 5.3. Worker step, executor và manager step
+### 5.3. Worker Step, Executor, and Manager Step
 
 ```java
 import org.springframework.batch.core.Job;
@@ -361,29 +361,29 @@ Job orderIoJob(
 }
 ```
 
-Với `gridSize(12)`, partitioner trong ví dụ trả về 12 dải và executor cho phép tối đa **sáu worker task** hoạt động cùng lúc; các partition còn lại chờ được giao. `queueCapacity(16)` là số task có thể xếp hàng, **không phải 16 thread chạy thêm**. Mỗi worker tiến hành nhiều chunk 100 item theo transaction manager đã truyền.
+With `gridSize(12)`, the partitioner in the example returns 12 ranges and the executor allows at most **six worker tasks** active at once; the remaining partitions wait to be dispatched. `queueCapacity(16)` is the number of queued tasks, **not 16 extra running threads**. Each worker runs multiple 100-item chunks under the supplied transaction manager.
 
-**Lưu ý về xử lý thật:** Việc gọi HTTP bên trong `ItemProcessor` diễn ra trong vòng đời xử lý chunk và có thể kéo dài transaction hoặc thời gian chiếm các tài nguyên đọc/ghi. Không để timeout HTTP vô hạn. Nếu dữ liệu phải được enrich bằng API chậm, cân nhắc bước staging/enrichment riêng hoặc kiến trúc I/O bất đồng bộ có backpressure, thay vì chỉ tiếp tục tăng số worker.
+**Practical processing note:** Calling HTTP inside `ItemProcessor` occurs within the chunk-processing lifecycle and can prolong transactions or hold read/write resources longer. Never leave HTTP timeouts unbounded. If data must be enriched via a slow API, consider a separate staging/enrichment step or asynchronous I/O architecture with backpressure instead of merely adding more workers.
 
-## 6. Ước lượng concurrency: nhiều thread giúp tới mức nào?
+## 6. Estimating Concurrency: How Much Do More Threads Help?
 
-### 6.1. Che lấp thời gian chờ
+### 6.1. Overlapping Wait Time
 
-Giả sử một worker chỉ thực hiện **một HTTP call đang chờ tại một thời điểm**, với latency trung bình `L` giây/request. Với `C` worker đang gọi API, trần throughput theo latency trong điều kiện lý tưởng là:
+Suppose each worker performs **one in-flight HTTP call at a time**, with average latency `L` seconds/request. With `C` workers calling the API, the ideal latency-bound throughput ceiling is:
 
 \[
-R_{\text{latency}} \lesssim \frac{C}{L}\quad\text{request/giây}.
+R_{\text{latency}} \lesssim \frac{C}{L}\quad\text{requests/sec}.
 \]
 
-Ví dụ:
+For example:
 
-- HTTP latency trung bình `L = 0,25` giây.
-- Có `C = 8` worker đồng thời.
-- Giới hạn lý tưởng riêng từ việc đợi HTTP là `8 / 0,25 = 32` request/giây.
+- Average HTTP latency `L = 0.25` seconds.
+- `C = 8` concurrent workers.
+- Ideal limit from HTTP wait alone is `8 / 0.25 = 32` requests/sec.
 
-Nhưng nếu API chỉ cho phép **20 request/giây**, throughput bền vững không thể vượt giới hạn đó, bất kể có 8 hay 80 worker. Nếu DB đích chỉ ghi ổn định 15 item/giây, giới hạn lại còn thấp hơn.
+However, if the API only allows **20 requests/sec**, sustainable throughput cannot exceed that cap regardless of whether you have 8 or 80 workers. If the target DB only writes 15 items/sec steadily, the ceiling drops even lower.
 
-Mô hình gần đúng:
+Approximate model:
 
 \[
 R_{\text{job}} \lesssim
@@ -391,162 +391,162 @@ R_{\text{job}} \lesssim
 R_{\text{destination}},\, R_{\text{other}}).
 \]
 
-Đây là **ước lượng trực giác** ở trạng thái ổn định, không bao gồm overhead, retry, nhiều I/O tuần tự trong mỗi item và phân bố tail latency. Khi đo thực tế hãy dùng item/s hoàn tất thành công và latency P95/P99, không chỉ giá trị trung bình.
+This is a **steady-state intuitive estimate**, excluding overhead, retries, multiple sequential I/O calls per item, and tail-latency distributions. In real measurements, track successfully completed items/sec and P95/P99 latency rather than averages alone.
 
-### 6.2. Little's Law và backlog
+### 6.2. Little's Law and Backlog
 
-Ở hệ thống ổn định, Little's Law phát biểu:
+In a stable system, Little's Law states:
 
 \[
 N \approx \lambda W,
 \]
 
-trong đó `N` là số yêu cầu trung bình đang ở trong hệ thống, `\lambda` là throughput hoàn tất yêu cầu/giây, còn `W` là thời gian lưu lại trung bình của một yêu cầu trong hệ thống.
+where `N` is the average number of requests in the system, `\lambda` is completion throughput in requests/sec, and `W` is the average residence time of a request in the system.
 
-Ví dụ cần xử lý 40 request/giây ở latency trung bình 300 ms, lượng request đang tồn tại trung bình vào khoảng `40 × 0,3 = 12`. Nhưng không nên thiết lập ngay 12/20/50 worker mà chưa kiểm tra **API quota, HTTP connection pool, bộ nhớ và DB pool**. Nếu đích quá tải, latency tăng làm backlog tăng thêm; số worker cao có thể **khuếch đại sự cố** thay vì cải thiện.
+For example, to sustain 40 requests/sec at 300 ms average latency, average in-flight requests are roughly `40 × 0.3 = 12`. Yet you should not blindly set 12/20/50 workers without checking **API quotas, HTTP connection pools, memory, and DB pools**. If the target saturates, rising latency inflates the backlog further; high worker counts can **amplify an incident** instead of improving speed.
 
-### 6.3. Vì sao tăng gridSize chưa đủ?
+### 6.3. Why Increasing gridSize Is Not Enough
 
-| Cấu hình minh họa | Partition | Worker song song tối đa | Khả năng hữu ích |
+| Illustrative Configuration | Partitions | Max Parallel Workers | Practical Effect |
 | --- | ---: | ---: | --- |
-| `gridSize=2, poolSize=8` | 2 | 2 | Sáu thread không có partition để làm |
-| `gridSize=8, poolSize=8` | 8 | 8 | Tận dụng đủ tám worker nếu I/O còn công suất |
-| `gridSize=16, poolSize=8` | 16 | 8 | Có thể giảm lệch tải, worker xử lý nhiều partition nối tiếp |
-| `gridSize=128, poolSize=8` | 128 | 8 | Tăng overhead metadata/khởi tạo, chưa chắc nhanh hơn |
-| `gridSize=16, poolSize=2` | 16 | 2 | Phần lớn partition chờ; không có 16 worker thực thi |
+| `gridSize=2, poolSize=8` | 2 | 2 | Six threads have no partitions to process |
+| `gridSize=8, poolSize=8` | 8 | 8 | Uses all eight workers if I/O has capacity |
+| `gridSize=16, poolSize=8` | 16 | 8 | May reduce skew; workers process partitions back-to-back |
+| `gridSize=128, poolSize=8` | 128 | 8 | Increases metadata/startup overhead, not necessarily faster |
+| `gridSize=16, poolSize=2` | 16 | 2 | Most partitions wait; 16 workers never run together |
 
-`gridSize` chỉ là gợi ý đưa cho `Partitioner`; số partition thật do map được trả về. Ví dụ này giả định partitioner tôn trọng gợi ý. Tối ưu số partition có thể lớn hơn số worker một chút để cân bằng tải, nhưng cần đo vì tạo quá nhiều `StepExecution`, connection và reader cũng tiêu tốn tài nguyên.
+`gridSize` is only a hint passed to `Partitioner`; actual partition count comes from the returned map. This table assumes the partitioner honors the hint. Setting partition count slightly higher than worker count can improve load balance, but measure carefully because creating excessive `StepExecution`s, connections, and readers also consumes resources.
 
-## 7. Kiểm soát connection pool, rate limit và timeout
+## 7. Controlling Connection Pools, Rate Limits, and Timeouts
 
-### 7.1. Database connection pool
+### 7.1. Database Connection Pool
 
-Một worker đọc bằng `JdbcCursorItemReader` có thể giữ connection/cursor trong thời gian step. Cùng lúc worker còn ghi dữ liệu theo transaction và Spring Batch cập nhật metadata trong `JobRepository`. Tùy cấu hình datasource, transaction và cách reader mở cursor, **một worker có thể tạo áp lực lên hơn một connection hoặc nhiều pool khác nhau**.
+A worker reading with `JdbcCursorItemReader` may hold a connection/cursor for the duration of the step. Simultaneously, the worker writes data transactionally and Spring Batch updates metadata in `JobRepository`. Depending on datasource, transaction, and cursor configuration, **one worker can exert pressure on more than one connection or across multiple pools**.
 
-Không áp dụng công thức cứng “poolSize bằng số worker” cho mọi ứng dụng. Hãy đo connection đang dùng và connection pending, rồi dự trù chỗ cho:
+Do not apply a rigid "poolSize equals worker count" formula everywhere. Measure active and pending connections, then reserve capacity for:
 
-- Cursor hoặc truy vấn của reader.
-- Transaction và batch write.
-- Metadata transaction của `JobRepository`.
-- Các job/step khác dùng cùng datasource.
-- Kết nối dành cho quản trị và dự phòng khi lỗi.
+- Reader cursors or queries.
+- Transactions and batch writes.
+- `JobRepository` metadata transactions.
+- Other jobs/steps sharing the same datasource.
+- Admin and failover headroom.
 
-Nếu tăng worker từ 4 lên 16 mà pool chỉ có 8 connection, các thread có thể dành phần lớn thời gian đợi pool. Nhiều transaction kéo dài còn làm tăng lock wait.
+If workers scale from 4 to 16 while the pool only has 8 connections, threads may spend most of their time waiting on the pool. Long-lived transactions also increase lock waits.
 
-### 7.2. HTTP rate limit là giới hạn toàn hệ thống
+### 7.2. HTTP Rate Limits Are System-Wide Limits
 
-Mỗi JVM tự đặt rate limiter `20 request/giây` không tạo được **giới hạn tổng** 20 request/giây khi có 5 worker JVM: nếu không phối hợp, hệ thống có thể phát tới 100 request/giây. Với remote partitioning cần limiter tập trung hoặc phân bổ quota cho từng node, và vẫn xử lý phản hồi `429 Too Many Requests`, `Retry-After` theo hợp đồng API.
+A per-JVM rate limiter set to `20 requests/sec` does not enforce a **global limit** of 20 requests/sec across 5 worker JVMs: uncoordinated, the cluster can burst to 100 requests/sec. In remote partitioning, use a centralized limiter or allocate per-node quotas, and still handle `429 Too Many Requests` and `Retry-After` responses per the API contract.
 
-**Không retry vô hạn:** retry đồng loạt có thể tạo *retry storm*. Nên dùng backoff có jitter, giới hạn số lần thử và tổng thời gian; phân loại lỗi tạm thời với lỗi nghiệp vụ không thể phục hồi.
+**Never retry infinitely:** synchronized retries can trigger a *retry storm*. Use backoff with jitter, cap retry counts and total time, and separate transient errors from unrecoverable business errors.
 
-### 7.3. Timeout và failure isolation
+### 7.3. Timeouts and Failure Isolation
 
-Mỗi HTTP/JDBC client phải có timeout hữu hạn phù hợp SLA. Các tình huống:
+Every HTTP/JDBC client must have finite timeouts aligned with SLAs. Common scenarios:
 
-| Tình huống | Rủi ro | Biện pháp |
+| Scenario | Risk | Mitigation |
 | --- | --- | --- |
-| HTTP endpoint ngừng phản hồi | Worker giữ thread và transaction quá lâu | Connect/read timeout, bounded concurrency |
-| API trả `429` | Quota đã cạn, retry ngay càng quá tải | Rate limit, `Retry-After`, jitter |
-| API trả lỗi 4xx do dữ liệu sai | Retry nhiều lần vô ích | Phân loại non-retryable, skip/failed record theo chính sách |
-| DB bị deadlock | Chunk rollback, xử lý lại | Transaction ngắn, thứ tự cập nhật, retry có giới hạn |
-| Worker mất kết nối remote | Manager không rõ worker đã commit tới đâu | Đối chiếu repository và đích, idempotency |
-| Object storage chậm | Tail latency kéo dài cả partition | Theo dõi P95/P99, giảm concurrency hoặc chia lại vùng dữ liệu |
+| HTTP endpoint stops responding | Worker holds threads and transactions too long | Connect/read timeouts, bounded concurrency |
+| API returns `429` | Quota exhausted; immediate retry worsens overload | Rate limiting, `Retry-After`, jitter |
+| API returns 4xx due to bad data | Endless pointless retries | Classify non-retryable, skip/fail records per policy |
+| DB deadlock | Chunk rolls back and replays | Short transactions, consistent update ordering, bounded retries |
+| Remote worker loses connectivity | Manager unsure how far worker committed | Reconcile repository and target, idempotency |
+| Slow object storage | Tail latency drags out entire partition | Watch P95/P99, reduce concurrency or re-split data regions |
 
-Trong worker chunk step, có thể cấu hình retry có chọn lọc:
+Inside a worker chunk step, selective retries can be configured:
 
 ```java
-// Chỉ là ví dụ về chính sách retry cho lỗi kết nối HTTP tạm thời.
-// Cần kiểm tra exception thực tế của HTTP client đang dùng.
+// Example only of a retry policy for transient HTTP connection errors.
+// Verify the actual exceptions thrown by the HTTP client in use.
 .faultTolerant()
 .retry(org.springframework.web.client.ResourceAccessException.class)
 .retryLimit(3)
 ```
 
-Đoạn trên là phần nối vào `StepBuilder.chunk(...)`, **không phải một bean độc lập**. Không retry tất cả `Exception` một cách vô điều kiện; phân loại `4xx`, lỗi validation, lỗi dữ liệu không hợp lệ, lỗi authentication và cả thao tác có side effect trước khi áp dụng. Mỗi retry có thể làm tăng số lần gọi API và kéo dài transaction.
+This snippet attaches to `StepBuilder.chunk(...)`—**it is not a standalone bean**. Never unconditionally retry all `Exception`s; classify `4xx`, validation errors, invalid data, authentication errors, and side-effecting calls before applying retries. Each retry adds API calls and lengthens transactions.
 
-## 8. Thread safety: tách partition chưa loại bỏ mọi xung đột
+## 8. Thread Safety: Separating Partitions Does Not Eliminate All Contention
 
-Partitioning thường dễ kiểm soát hơn việc nhiều thread cùng gọi một reader/writer có trạng thái vì **mỗi partition có `StepExecution` riêng**. Với `@StepScope`, các reader có thể có state riêng. Nhưng vẫn còn các lớp chia sẻ:
+Partitioning is usually easier to reason about than multiple threads calling one stateful reader/writer because **each partition has its own `StepExecution`**. With `@StepScope`, readers get isolated state. Still, shared layers remain:
 
-1. **Đích ghi:** nhiều writer cùng ghi một bảng, index hoặc một hàng tổng hợp có thể lock lẫn nhau.
-2. **Singleton processor:** không được chia sẻ mutable collection, mutable sequence hoặc cache không thread-safe.
-3. **HTTP client/pool:** phải dùng loại hỗ trợ đồng thời và có pool/timeout giới hạn.
-4. **Filesystem:** hai partition không nên cùng mở file output không hỗ trợ concurrent write.
-5. **Kho metadata:** nhiều `StepExecution` làm tăng ghi vào `JobRepository` và dùng connection.
-6. **Kết hợp multi-threaded step bên trong partition:** `@StepScope` vẫn chỉ có một target instance **cho mỗi StepExecution**, không bảo đảm writer/reader an toàn nếu nhiều chunk thread trong cùng partition.
+1. **Write target:** multiple writers updating the same table, index, or summary row can lock against one another.
+2. **Singleton processors:** never share mutable collections, mutable sequences, or non-thread-safe caches.
+3. **HTTP clients/pools:** must be thread-safe with bounded pools and timeouts.
+4. **Filesystem:** two partitions must never open the same output file without concurrent write support.
+5. **Metadata store:** many `StepExecution`s increase writes and connections against `JobRepository`.
+6. **Combining multi-threaded steps inside a partition:** `@StepScope` still produces only one target instance **per StepExecution**, which does not make readers/writers safe if multiple chunk threads run inside the same partition.
 
-**Quy tắc thiết kế:** chia dữ liệu/đích trước, chọn scope bean sau, kiểm tra transaction cuối cùng. Nếu mọi worker cùng phải update một counter row, partitioning có thể dồn tất cả contention về database dù mã Java không có data race.
+**Design rule:** split data/targets first, choose bean scopes second, verify transactions last. If every worker must update a single counter row, partitioning can funnel all contention straight into the database even with race-free Java code.
 
-## 9. Restart, checkpoint và idempotency khi nhiều I/O
+## 9. Restart, Checkpoints, and Idempotency Under Heavy I/O
 
-### 9.1. Trạng thái riêng cho từng partition
+### 9.1. Per-Partition State
 
-Một partition thường có:
+A partition typically has:
 
-- Tên `paymentWorker:partition0` (ví dụ), dùng nhận diện phần việc.
-- `ExecutionContext` chứa `fromId`/`toId` và checkpoint reader.
-- `StepExecution` với `BatchStatus`, `ExitStatus`, số đếm read/write/skip/commit/rollback và thông tin lỗi.
+- Name `paymentWorker:partition0` (for example), identifying the work slice.
+- `ExecutionContext` holding `fromId`/`toId` and reader checkpoints.
+- `StepExecution` with `BatchStatus`, `ExitStatus`, read/write/skip/commit/rollback counts, and error info.
 
-`JobRepository` lưu những thông tin này. Khi restart **cùng `JobInstance`**, Spring Batch có thể bỏ qua partition đã `COMPLETED` và thực thi lại phần chưa hoàn tất theo chính sách restart. Tuy nhiên tên partition và phạm vi phải ổn định.
+`JobRepository` persists this information. When restarting **the same `JobInstance`**, Spring Batch can skip `COMPLETED` partitions and rerun incomplete slices per restart policy. However, partition names and bounds must remain stable.
 
-### 9.2. Vấn đề đặc biệt: dữ liệu nguồn đang thay đổi
+### 9.2. Special Concern: Mutating Source Data
 
-Reader `JdbcCursorItemReader` có thể lưu vị trí đọc phục vụ restart, nhưng vị trí đọc chỉ có ý nghĩa nếu **trật tự và tập nguồn ổn định**. Nếu trong lúc chạy có các đơn mới, đơn bị xóa hoặc giá trị sắp xếp thay đổi, tiếp tục từ “item thứ 523” có thể dẫn tới thiếu hoặc trùng.
+`JdbcCursorItemReader` can save its read position for restarts, yet positional checkpoints only remain meaningful when **ordering and the source dataset stay stable**. If new orders arrive, rows are deleted, or sort columns mutate mid-run, resuming from "item #523" can skip or duplicate records.
 
-Giải pháp tùy nghiệp vụ:
+Solutions based on business needs:
 
-- Chốt watermark tại thời điểm bắt đầu job, ví dụ chỉ xử lý các ID hợp lệ trước một mốc thời gian.
-- Dùng một bảng staging chứa danh sách business ID bất biến của kỳ chạy.
-- Dùng snapshot/read consistency của DB theo yêu cầu.
-- Giữ cấu hình `gridSize`, partition key, predicate và thứ tự đọc tương thích khi restart.
-- Đối chiếu output bằng business key, không chỉ dựa vào read/write count.
+- Lock a watermark at job start, e.g., process only orders eligible before a cutoff timestamp.
+- Use a staging table holding an immutable list of business IDs for the run.
+- Use database snapshot/read consistency as required.
+- Keep `gridSize`, partition keys, predicates, and read ordering compatible on restart.
+- Reconcile output by business key rather than relying solely on read/write counts.
 
-### 9.3. I/O có side effect ngoài transaction
+### 9.3. I/O with Out-of-Transaction Side Effects
 
-Trong ví dụ trên, HTTP call là `GET` chỉ-đọc; việc lặp lại khi retry thường có thể chấp nhận nếu API phù hợp. Nếu worker gọi **POST thanh toán, phát thông báo hoặc tạo hóa đơn**, một lần chunk rollback **không tự rollback side effect ở hệ thống bên ngoài**. Khi phát lại, thao tác có thể thực hiện hai lần.
+In the earlier example, the HTTP call is a read-only `GET`; repeating it on retry is usually acceptable if the API allows it. If workers execute **payment POSTs, send notifications, or issue invoices**, a chunk rollback **does not roll back external side effects**. On replay, the operation can execute twice.
 
-Các lựa chọn an toàn hơn gồm:
+Safer options include:
 
-- Idempotency key ổn định theo business operation.
-- Transactional outbox cho việc phát sự kiện từ database.
-- Deduplication ở đích dựa trên business key.
-- Staging và một bước publish tách biệt, có kiểm tra trạng thái toàn job.
-- Cơ chế bù và reconciliation khi không có giao dịch phân tán.
+- Stable idempotency keys tied to the business operation.
+- Transactional outbox for publishing events from the database.
+- Target-side deduplication by business key.
+- Staging plus a separate publish step guarded by job-wide status checks.
+- Compensation and reconciliation when distributed transactions are absent.
 
-**`saveState(true)` không có nghĩa exactly-once business effect.** Checkpoint giúp khôi phục tiến độ kỹ thuật; đúng-một-lần về nghiệp vụ phụ thuộc thiết kế end-to-end.
+**`saveState(true)` does not mean exactly-once business effects.** Checkpoints recover technical progress; business-level once-only semantics depend on end-to-end design.
 
-### 9.4. Tình huống lỗi một partition
+### 9.4. Single-Partition Failure Scenario
 
-Ví dụ 12 partition, trong đó 11 `COMPLETED`, một `FAILED` vì HTTP timeout:
+For example, 12 partitions where 11 are `COMPLETED` and one is `FAILED` due to an HTTP timeout:
 
-1. Các partition hoàn thành đã có thể commit dữ liệu thật.
-2. Manager tổng hợp trạng thái và job có thể thất bại.
-3. Khi khắc phục endpoint và restart cùng `JobInstance`, partition lỗi thường được xem xét chạy lại theo checkpoint; 11 partition hoàn tất thường được bỏ qua theo mặc định.
-4. Nếu worker đã ghi một số chunk trước khi thất bại, writer/đích phải xử lý việc tiếp tục hoặc replay.
-5. Kiểm tra tổng business key và nguồn trước khi cho step công bố kết quả chạy tiếp.
+1. Completed partitions may already have committed real data.
+2. Manager aggregates status and the job may fail.
+3. After fixing the endpoint and restarting the same `JobInstance`, the failed partition is typically eligible to rerun from its checkpoint; the 11 completed partitions are skipped by default.
+4. If the worker already wrote several chunks before failing, the writer/target must handle continuation or replay safely.
+5. Verify business key totals and source records before letting downstream steps publish results.
 
-Nếu thay đổi `gridSize` giữa lần lỗi và restart khiến cùng tên partition chuyển sang dải ID khác, checkpoint cũ có thể không còn phù hợp. **Không đổi thuật toán chia dữ liệu của một JobInstance đang dang dở** nếu chưa có chiến lược migration trạng thái rõ ràng.
+If you alter `gridSize` between failure and restart so the same partition name shifts to a different ID range, old checkpoints may no longer fit. **Do not alter the data-splitting algorithm of an in-flight JobInstance** without an explicit state-migration strategy.
 
-## 10. Local partitioning hay remote partitioning cho I/O-bound?
+## 10. Local vs. Remote Partitioning for I/O-Bound Workloads?
 
-| Tiêu chí | Local partitioning | Remote partitioning |
+| Criterion | Local Partitioning | Remote Partitioning |
 | --- | --- | --- |
-| Nơi chạy worker | Cùng JVM với manager | JVM/host khác qua messaging |
-| Nút thắt thường gặp | Thread/heap/JDBC pool chung, CPU và I/O của một máy | Network/broker, API quota toàn hệ thống, DB chung |
-| Độ phức tạp triển khai | Thấp hơn | Cao hơn: broker, worker deployment, metadata |
-| Scale | Giới hạn bởi máy và khả năng datasource chung | Có thể scale thêm node nhưng không vượt quota của đích |
-| Retry/restart | `JobRepository` và checkpoint theo partition | Thêm delivery, redelivery, timeout, worker mất kết nối |
-| Khi phù hợp | I/O latency cao nhưng hệ thống còn sức chứa trên một JVM | Cần tách môi trường/địa lý/tài nguyên hoặc vượt giới hạn một máy |
+| Where workers run | Same JVM as manager | Separate JVMs/hosts via messaging |
+| Typical bottlenecks | Shared threads/heap/JDBC pool, CPU, and I/O of one machine | Network/broker, system-wide API quotas, shared DB |
+| Deployment complexity | Lower | Higher: broker, worker deployments, metadata |
+| Scaling | Bounded by one machine and shared datasource capacity | Can add nodes, yet still cannot exceed target quotas |
+| Retry/restart | `JobRepository` and per-partition checkpoints | Adds delivery, redelivery, timeouts, disconnected workers |
+| When suitable | High I/O latency while a single JVM still has headroom | Need environment/geo/resource isolation or exceed one host's limits |
 
-Remote partitioning giao **partition/`StepExecution`** cho worker; mỗi worker tự đọc nguồn của mình. Đây là khác biệt quan trọng so với **remote chunking**, trong đó manager đọc và gửi chunk cho worker. Nếu reader nguồn có thể chạy song song theo các dải ID và chính nguồn đó là bottleneck của một reader trung tâm, remote partitioning thường phù hợp hơn remote chunking.
+Remote partitioning assigns a **partition/`StepExecution`** to each worker; every worker reads its own source slice. This differs fundamentally from **remote chunking**, where the manager reads and ships chunks to workers. When the source reader can run in parallel across ID ranges and a single centralized reader would be the bottleneck, remote partitioning usually fits better than remote chunking.
 
-**Không chọn remote chỉ vì đã có nhiều máy.** Nếu mọi worker cùng bị giới hạn bởi một API tối đa 100 request/giây, thêm 10 máy không biến quota thành 1.000 request/giây. Trước khi mở rộng node, đo hệ thống đích và chi phí vận hành broker/repository.
+**Do not choose remote simply because multiple machines are available.** If every worker shares one API capped at 100 requests/sec, adding 10 machines will not turn that quota into 1,000 requests/sec. Before adding nodes, measure target capacity and broker/repository operational overhead.
 
-## 11. Đo throughput và xác định cấu hình tốt nhất
+## 11. Measuring Throughput and Finding the Best Configuration
 
-### 11.1. Đọc metadata từng worker
+### 11.1. Reading Per-Worker Metadata
 
-Mỗi `StepExecution` lưu status, read/write count và thời gian. Có thể truy vấn:
+Each `StepExecution` persists status, read/write counts, and timestamps. You can query:
 
 ```sql
 SELECT
@@ -565,93 +565,93 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY START_TIME, STEP_EXECUTION_ID;
 ```
 
-Trong kết quả, các tên worker thường có dạng `orderIoWorker:partition0`, `orderIoWorker:partition1` ...; manager step có một `StepExecution` riêng. Manager có thể được tổng hợp count từ các worker nên **đừng cộng manager count với toàn bộ worker count** nếu không muốn đếm trùng.
+In the results, worker names typically look like `orderIoWorker:partition0`, `orderIoWorker:partition1`…; the manager step has its own `StepExecution`. The manager may hold aggregated counts from workers, so **do not add manager counts to all worker counts** if you want to avoid double-counting.
 
-### 11.2. Bộ metric nên có
+### 11.2. Essential Metric Set
 
-| Metric | Đo tại | Câu hỏi |
+| Metric | Measured At | Question |
 | --- | --- | --- |
-| Item/s, chunk/s, thời gian job | Batch manager | Có tăng hiệu năng thật không? |
-| Duration và read/write count từng partition | `JobRepository`, APM | Partition nào là straggler? |
-| JDBC query/commit latency | DB và worker | Đọc hay ghi đang chậm? |
-| Connection active/idle/pending | Connection pool | Worker có đang chờ lấy connection? |
-| HTTP request rate, P50/P95/P99 latency, timeout, 429 | HTTP client/API gateway | Có vượt quota hoặc gặp tail latency? |
-| Thread active, queue size, heap, GC | Executor/JVM | Tăng worker có quá tải ứng dụng? |
-| DB lock wait, IOPS, WAL/redo | Database/storage | Đích đã tới giới hạn vật lý? |
-| Retry count, skip count, rollback count | Worker StepExecution | Có retry storm hoặc dữ liệu lỗi? |
-| Business-key duplicates/missing, checksum | Bảng đích/reconciliation | Dữ liệu sau restart có đúng không? |
+| Items/s, chunks/s, job duration | Batch manager | Did performance genuinely improve? |
+| Per-partition duration and read/write counts | `JobRepository`, APM | Which partition is the straggler? |
+| JDBC query/commit latency | DB and workers | Are reads or writes slow? |
+| Active/idle/pending connections | Connection pool | Are workers waiting for connections? |
+| HTTP request rate, P50/P95/P99 latency, timeouts, 429s | HTTP client/API gateway | Are quotas exceeded or tail latencies spiking? |
+| Active threads, queue size, heap, GC | Executor/JVM | Is adding workers overloading the app? |
+| DB lock waits, IOPS, WAL/redo | Database/storage | Has the target hit physical limits? |
+| Retry, skip, and rollback counts | Worker StepExecution | Is there a retry storm or bad data? |
+| Business-key duplicates/missing, checksums | Target table/reconciliation | Is data accurate after restarts? |
 
-### 11.3. Thực nghiệm có kiểm soát
+### 11.3. Controlled Experiments
 
-Thử các cấu hình với cùng snapshot dữ liệu và một chính sách timeout/retry:
+Test configurations against the exact same data snapshot and timeout/retry policy:
 
-| Thí nghiệm | `gridSize` | Pool worker | Mục đích |
+| Experiment | `gridSize` | Worker Pool | Purpose |
 | --- | ---: | ---: | --- |
-| A | 2 | 2 | Baseline gần tuần tự |
-| B | 4 | 4 | Kiểm tra lợi ích ban đầu của overlap I/O |
-| C | 8 | 4 | Kiểm tra nhiều partition hơn worker có giảm skew không |
-| D | 12 | 6 | Kiểm tra mức tăng concurrency vừa phải |
-| E | 24 | 12 | Kiểm tra ngưỡng database/API bắt đầu quá tải |
+| A | 2 | 2 | Near-sequential baseline |
+| B | 4 | 4 | Test initial gains from overlapping I/O |
+| C | 8 | 4 | Test whether more partitions than workers reduces skew |
+| D | 12 | 6 | Test moderate concurrency increase |
+| E | 24 | 12 | Test threshold where database/API begins overloading |
 
-Ghi lại item/s **thành công**, HTTP 429/timeouts, thời gian chờ connection, P95 latency, số lần retry, `StepExecution` chậm nhất và số bản ghi đích đúng. Nếu throughput không tăng khi chuyển từ D sang E nhưng timeout/lock wait tăng, **giảm concurrency** hoặc tối ưu dịch vụ đích thay vì nâng `gridSize` tiếp.
+Record **successful** items/s, HTTP 429s/timeouts, connection wait times, P95 latency, retry counts, the slowest `StepExecution`, and valid target records. If throughput stops rising from D to E while timeouts/lock waits spike, **lower concurrency** or optimize the target service instead of raising `gridSize` further.
 
-### 11.4. Straggler và thời gian hoàn tất manager
+### 11.4. Stragglers and Manager Completion Time
 
-Kể cả 11 trên 12 partition hoàn thành nhanh, manager thường phải chờ kết quả partition cuối. Trong các partition chạy song song đủ tài nguyên, thời gian hoàn tất có thể bị chi phối bởi:
+Even if 11 of 12 partitions finish quickly, the manager must usually wait for the final partition's result. When parallel partitions have sufficient resources, completion time can be dominated by:
 
 \[
 T_{\text{job}} \gtrsim \max(T_1,T_2,\ldots,T_P) + T_{\text{overhead}}.
 \]
 
-Nếu số worker ít hơn số partition, chúng phải chạy thành nhiều đợt nên thời gian còn có thể lớn hơn. Để giảm straggler:
+If workers are fewer than partitions, they run in waves so total time can be even larger. To reduce stragglers:
 
-- Phân vùng theo **số item/cost thực tế** thay vì chỉ độ rộng ID.
-- Cân nhắc nhiều partition hơn số worker một mức vừa phải.
-- Tách shard/tenant “rất nặng” thành các vùng nhỏ nếu nghiệp vụ cho phép.
-- Đảm bảo không làm mất tính ổn định của partition mapping khi restart.
+- Partition by **actual item count/cost** instead of ID-range width alone.
+- Consider moderately more partitions than workers.
+- Split "very heavy" shards/tenants into smaller slices if business logic permits.
+- Ensure partition-mapping stability is preserved on restart.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Nhận định/cách làm | Vấn đề | Cách xử lý |
+| Claim / Practice | Problem | Remedy |
 | --- | --- | --- |
-| “CPU thấp thì cứ tăng thật nhiều partition.” | Có thể đang chờ pool/lock/quota | Đo nguồn chờ cụ thể trước |
-| “`gridSize(16)` nghĩa là có 16 worker chạy.” | `gridSize` là gợi ý cho partitioner | Theo dõi pool/consumer thực |
-| “`@StepScope` làm mọi bean thread-safe.” | Chỉ tách target theo `StepExecution` | Kiểm tra state/resource chia sẻ |
-| “Có 20 thread thì cần đúng 20 connection.” | Reader, writer, metadata dùng tài nguyên khác nhau | Đo connection active/pending, dự phòng |
-| “HTTP retry vô hạn giúp job chắc chắn thành công.” | Có thể gây retry storm và kéo dài transaction | Giới hạn retry + backoff + rate limit |
-| “Bọc API call trong chunk transaction sẽ rollback cả HTTP.” | Transaction JDBC không rollback side effect bên ngoài | Idempotency/outbox/bù |
-| “Tăng partition làm một API có quota cố định xử lý nhanh hơn mãi.” | Đích vẫn có throughput cap | Thực thi trong ngân sách QPS |
-| “Reader đã có saveState nên nguồn thay đổi vẫn restart đúng.” | Vị trí đọc có thể không còn khớp | Snapshot/watermark/ID ổn định |
-| “Từng partition thành công thì không cần đối soát.” | Count không chứng minh dữ liệu nghiệp vụ đầy đủ | Kiểm tra business keys/checksum |
-| “Thêm remote worker là giải quyết hết I/O-bound.” | Có thể chỉ chuyển bottleneck sang broker hoặc DB | So sánh end-to-end latency và chi phí |
+| "CPU is low, so crank up tons of partitions." | May be waiting on pools/locks/quotas | Measure specific wait sources first |
+| "`gridSize(16)` means 16 workers are running." | `gridSize` is a hint to the partitioner | Inspect actual pools/consumers |
+| "`@StepScope` makes every bean thread-safe." | Only isolates targets per `StepExecution` | Check shared state/resources |
+| "With 20 threads we need exactly 20 connections." | Readers, writers, and metadata use resources differently | Measure active/pending connections, add headroom |
+| "Infinite HTTP retries guarantee the job succeeds." | Triggers retry storms and prolongs transactions | Bounded retries + backoff + rate limiting |
+| "Wrapping API calls in a chunk transaction rolls back HTTP too." | JDBC transactions do not roll back external side effects | Idempotency/outbox/compensation |
+| "Adding partitions makes a fixed-quota API faster forever." | Target still has a throughput cap | Operate within QPS budget |
+| "Reader has saveState so changing source data still restarts fine." | Read positions may no longer align | Snapshots/watermarks/stable IDs |
+| "Each partition succeeded so reconciliation isn't needed." | Counts do not prove complete business data | Check business keys/checksums |
+| "Adding remote workers solves all I/O-bound limits." | May merely shift bottlenecks to broker or DB | Compare end-to-end latency and cost |
 
-## 13. Bài thực hành: xử lý giao dịch cần tra cứu API
+## 13. Hands-On Exercise: Processing Transactions Requiring API Lookups
 
-**Tình huống:** Job phải xử lý 2 triệu giao dịch, đọc từ PostgreSQL, gọi API phân loại rủi ro, ghi điểm vào bảng đích. Dịch vụ API giới hạn **60 request/giây** trên **toàn bộ hệ thống**; latency thông thường 200–500 ms, thỉnh thoảng xuất hiện `429`. Job phải restart được và không được ghi kết quả trùng business key.
+**Scenario:** A job must process 2 million transactions, reading from PostgreSQL, calling a risk-classification API, and writing scores to a target table. The API service enforces a **system-wide limit of 60 requests/sec**; typical latency is 200–500 ms, with occasional `429`s. The job must be restartable and must never write duplicate results for the same business key.
 
-Thực hiện:
+Tasks:
 
-1. Tạo `Partitioner` chia giao dịch theo dải ID hoặc khoảng ngày đã chốt, gắn tên partition ổn định và context `fromId`/`toId`.
-2. Dùng `@StepScope` cho reader. Ghi `order_id` hoặc `transaction_id` làm khóa duy nhất ở bảng đích; định nghĩa chính sách ghi idempotent.
-3. Bắt đầu với `gridSize=8`, executor bốn worker, chunk size 100. Đo item/s, P95 HTTP latency và thời gian chờ DB.
-4. Tăng executor lên 6 rồi 10 worker nhưng giữ rate limit chung 60 QPS. Theo dõi xem latency/429 có tăng không và throughput có vượt ngưỡng không.
-5. Giả lập HTTP timeout ở partition thứ ba giữa một chunk, cho phép retry có giới hạn; xác nhận `StepExecution` và dữ liệu đích không bị ghi trùng sau restart.
-6. Thử tăng `gridSize` thành 16 khi giữ sáu worker, xem liệu việc chia nhỏ giúp giảm straggler hay chỉ tăng overhead.
-7. Tạo một partition có nhiều record nặng hơn; đề xuất thay đổi thuật toán chia dữ liệu mà **không phá khả năng restart của các JobInstance đang chạy dở**.
-8. So sánh local partitioning với remote partitioning nếu cần chạy thêm máy. Đánh giá xem API quota và database đích có cho phép tăng công suất thực hay không.
+1. Create a `Partitioner` splitting transactions by locked ID range or date range, assigning stable partition names and `fromId`/`toId` contexts.
+2. Use `@StepScope` for the reader. Enforce `order_id` or `transaction_id` as a unique key in the target table; define an idempotent write policy.
+3. Start with `gridSize=8`, a 4-worker executor, and chunk size 100. Measure items/s, P95 HTTP latency, and DB wait times.
+4. Scale the executor to 6 and then 10 workers while keeping a shared 60 QPS rate limit. Observe whether latency/`429`s climb and whether throughput plateaus.
+5. Simulate an HTTP timeout on the third partition mid-chunk, allowing bounded retries; verify `StepExecution` and target data have zero duplicate writes after restart.
+6. Try raising `gridSize` to 16 while keeping six workers, checking whether finer splitting reduces stragglers or merely adds overhead.
+7. Skew one partition with heavier records; propose a change to the data-splitting algorithm that **does not break restartability of in-flight JobInstances**.
+8. Compare local partitioning with remote partitioning if adding more hosts becomes necessary. Assess whether the API quota and target database actually allow higher throughput.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Partitioning cải thiện workload I/O-bound theo cơ chế nào, và tại sao nó không làm một HTTP call nhanh hơn?
-2. `gridSize`, số partition và pool size có phải luôn bằng nhau không?
-3. Vì sao `@StepScope` phù hợp với `JdbcCursorItemReader` trong local partitioning?
-4. Nếu API có giới hạn 60 QPS toàn hệ thống, tăng từ 6 lên 24 worker có thể tạo ra rủi ro gì?
-5. Vì sao một lần HTTP `POST` thành công vẫn có thể bị gọi lại sau chunk rollback?
-6. Tại sao checkpoint của reader không đủ nếu dữ liệu nguồn thay đổi giữa hai lần chạy?
-7. Khi nào nên chuyển từ local sang remote partitioning, và remote chunking khác ở nơi đặt reader ra sao?
-8. Những metric nào giúp phân biệt bottleneck tại reader, HTTP, connection pool và database writer?
+1. Through what mechanism does partitioning improve I/O-bound workloads, and why does it not make a single HTTP call faster?
+2. Must `gridSize`, partition count, and pool size always be equal?
+3. Why is `@StepScope` appropriate for `JdbcCursorItemReader` in local partitioning?
+4. If the API has a 60 QPS global limit, what risks arise when scaling from 6 to 24 workers?
+5. Why can a successful HTTP `POST` still be called again after a chunk rollback?
+6. Why is a reader checkpoint insufficient if source data mutates between two runs?
+7. When should you move from local to remote partitioning, and how does remote chunking differ in where the reader lives?
+8. Which metrics distinguish bottlenecks at the reader, HTTP layer, connection pool, and database writer?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Spring Batch Reference — Scaling and Parallel Processing / Partitioning](https://docs.spring.io/spring-batch/reference/scalability.html).
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
@@ -659,4 +659,4 @@ Thực hiện:
 - [Spring Batch Reference — Configuring Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html).
 - [Spring Batch Reference — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html).
 
-**Ghi nhớ:** Với workload IO-intensive, partitioning tăng khả năng **chồng lấn thời gian chờ I/O** nhờ các worker có `StepExecution` và context độc lập. Thành công phụ thuộc chia dữ liệu ổn định, reader/writer an toàn, connection pool, API quota, timeout và giới hạn concurrency đúng thực tế. Hãy đo throughput cùng retry, latency và dữ liệu đích; thiết kế checkpoint/idempotency từ đầu để mở rộng vẫn có thể restart và vận hành tin cậy.
+**Takeaway:** For I/O-intensive workloads, partitioning increases the ability to **overlap I/O wait times** via workers with independent `StepExecution`s and contexts. Success depends on stable data splitting, thread-safe readers/writers, and realistic connection pool, API quota, timeout, and concurrency limits. Measure throughput alongside retries, latency, and target data; design checkpoints and idempotency upfront so scaling remains restartable and operationally reliable.

@@ -1,46 +1,46 @@
-# Chọn tên, thứ tự và khóa ngữ cảnh tránh xung đột
+# Choosing Names, Ordering, and Context Keys to Avoid Collisions
 
-> **Chương:** Tùy biến Advisor  
+> **Chapter:** Advisor Customization  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Bối cảnh học tập:** Quản lý ngữ cảnh hội thoại trong Spring AI bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor của `ChatClient`; lưu/truy xuất message, giới hạn cửa sổ, truy hồi ngữ nghĩa với `VectorStore`, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán.  
-> **Nhánh API thực hành:** Spring AI **2.0.x**, Java **17+**. Phần cuối phân biệt với Session Memory trên nhánh 2.1.x. Các khóa bắt đầu bằng `com.example.learning` trong bài là **quy ước của ứng dụng**, không phải hằng số do Spring AI cấp.
+> **Learning context:** Managing conversation context in Spring AI using `ChatMemory`, `ChatMemoryRepository`, and `ChatClient` Advisors; storing/retrieving messages, limiting windows, semantic retrieval with `VectorStore`, while controlling privacy, cost, and consistency.  
+> **Practical API branch:** Spring AI **2.0.x**, Java **17+**. The end distinguishes Session Memory on the 2.1.x branch. Keys starting with `com.example.learning` in this lesson are **application conventions**, not constants provided by Spring AI.
 
-## 1. Vì sao ba chi tiết nhỏ có thể làm sai cả hội thoại?
+## 1. Why Can Three Small Details Break an Entire Conversation?
 
-Giả sử một trợ giảng có chuỗi Advisor:
+Suppose a tutor assistant has an Advisor chain:
 
-- Một Advisor kiểm tra quyền truy cập hội thoại.
-- `MessageChatMemoryAdvisor` nạp những message gần đây.
-- Một Advisor tự viết ghi nhận thời gian xử lý.
-- `QuestionAnswerAdvisor` truy hồi tri thức từ `VectorStore`.
-- `ToolCallingAdvisor` xử lý những lần gọi tool khi cần.
+- An Advisor checking conversation access rights.
+- `MessageChatMemoryAdvisor` loading recent messages.
+- A custom Advisor recording processing duration.
+- `QuestionAnswerAdvisor` retrieving knowledge from `VectorStore`.
+- `ToolCallingAdvisor` handling tool calls when needed.
 
-Ba nhóm phát triển tạo Advisor theo cách độc lập. Một nhóm gọi tên cả hai Advisor là `"AuditAdvisor"`, một nhóm đặt cùng `getOrder() = 0`, còn nhóm thứ ba dùng chung khóa context `"conversationId"` để lưu thông tin chưa được xác thực.
+Three development teams build Advisors independently. One team names both Advisors `"AuditAdvisor"`, another sets the same `getOrder() = 0`, and a third reuses the context key `"conversationId"` to hold unverified information.
 
-Khi chạy, bạn có thể gặp những biểu hiện khó tái hiện:
+At runtime, you may encounter hard-to-reproduce symptoms:
 
-1. Trace có hai bước cùng tên nên không phân biệt được Advisor nào gây chậm.
-2. Thứ tự kiểm tra và đọc memory thay đổi, dẫn đến dữ liệu được truy xuất **trước khi** ứng dụng xác minh quyền.
-3. Một Advisor ghi đè khóa context của Advisor khác; bộ nhớ truy xuất sai conversation.
-4. Một request bổ sung tham số `TOP_K` cho vector retrieval nhưng Advisor tùy biến lại dùng tên khóa đó cho một loại dữ liệu khác.
-5. Hai lời gọi đồng thời dùng chung một field mutable của Advisor; request A mang thông tin của request B.
+1. Traces show two steps with identical names, making it impossible to tell which Advisor caused latency.
+2. Check and memory-read ordering shifts, causing data to be retrieved **before** the application verifies permissions.
+3. One Advisor overwrites another's context key; memory retrieves the wrong conversation.
+4. A request passes `TOP_K` for vector retrieval, yet a custom Advisor uses that same key name for another data type.
+5. Two concurrent calls share a mutable field on the Advisor; request A carries request B's data.
 
-Vì vậy khi tùy biến Advisor, phải kiểm soát **ba hợp đồng độc lập**:
+Therefore, when customizing Advisors, you must govern **three independent contracts**:
 
-| Hợp đồng | API chính | Câu hỏi phải trả lời |
+| Contract | Key API | Questions to answer |
 | --- | --- | --- |
-| **Danh tính** | `Advisor.getName()` | Advisor nào chịu trách nhiệm cho bước này? Tên có ổn định và phân biệt không? |
-| **Vị trí** | `Advisor.getOrder()` | Ai chạy trước khi gửi request; ai xử lý trước ở chiều response? |
-| **Dữ liệu trao đổi** | `ChatClientRequest.context()` / `ChatClientResponse.context()` | Mỗi khóa có namespace, chủ sở hữu, kiểu dữ liệu, phạm vi sống và quyền ghi rõ ràng chưa? |
+| **Identity** | `Advisor.getName()` | Which Advisor owns this step? Is the name stable and distinct? |
+| **Position** | `Advisor.getOrder()` | Who runs first inbound on the request; who handles first outbound on the response? |
+| **Exchanged data** | `ChatClientRequest.context()` / `ChatClientResponse.context()` | Does each key have a clear namespace, owner, data type, lifetime, and write permission? |
 
-**Mục tiêu:** đặt tên không xung đột, chọn thứ tự dựa trên phụ thuộc thực sự, thiết kế các khóa context không lẫn với hằng số của framework, viết Advisor đồng bộ/streaming, tích hợp memory và kiểm thử những ca lỗi khó thấy.
+**Goal:** choose collision-free names, pick orders based on real dependencies, design context keys that never clash with framework constants, write sync/streaming Advisors, integrate memory, and test subtle failure cases.
 
-## 2. Cấu trúc của Advisor Chain trên Spring AI 2.0.x
+## 2. Structure of the Advisor Chain in Spring AI 2.0.x
 
-Spring AI đặt các interface chính trong package `org.springframework.ai.chat.client.advisor.api`:
+Spring AI places the main interfaces in `org.springframework.ai.chat.client.advisor.api`:
 
 ```java
-// Trích hợp đồng API, không phải một file Java độc lập.
+// API contract excerpt, not a standalone Java file.
 public interface Advisor extends org.springframework.core.Ordered {
     String getName();
 }
@@ -56,18 +56,18 @@ public interface StreamAdvisor extends Advisor {
 }
 ```
 
-`ChatClientRequest` và `ChatClientResponse` thuộc package `org.springframework.ai.chat.client`, không nằm cùng package với `Advisor`.
+`ChatClientRequest` and `ChatClientResponse` belong to `org.springframework.ai.chat.client`, not the same package as `Advisor`.
 
-| Thành phần | Công việc |
+| Component | Job |
 | --- | --- |
-| `getName()` | Trả tên của Advisor; hữu ích cho observability, log và phân tích cấu hình |
-| `getOrder()` | Trả số nguyên ưu tiên; giá trị **nhỏ hơn** chạy trước trên chiều request |
-| `adviseCall(request, chain)` | Thực hiện logic cho `chatClient.prompt().call()` |
-| `adviseStream(request, chain)` | Trả `Flux<ChatClientResponse>` cho `chatClient.prompt().stream()` |
-| `chain.nextCall(updatedRequest)` | Chuyển request đến Advisor kế tiếp hoặc model |
-| `chain.nextStream(updatedRequest)` | Chuyển lời gọi streaming đến phần chuỗi còn lại |
-| `request.context()` | `Map<String, Object>` giữ metadata trong quá trình xử lý request |
-| `response.context()` | Context đi kèm kết quả sau khi đi qua Advisor chain |
+| `getName()` | Returns the Advisor's name; useful for observability, logging, and config analysis |
+| `getOrder()` | Returns priority integer; **smaller** values run earlier on the request path |
+| `adviseCall(request, chain)` | Executes logic for `chatClient.prompt().call()` |
+| `adviseStream(request, chain)` | Returns `Flux<ChatClientResponse>` for `chatClient.prompt().stream()` |
+| `chain.nextCall(updatedRequest)` | Forwards the request to the next Advisor or model |
+| `chain.nextStream(updatedRequest)` | Forwards the streaming call to the rest of the chain |
+| `request.context()` | `Map<String, Object>` holding metadata during request processing |
+| `response.context()` | Context accompanying the result after traversing the Advisor chain |
 
 ```mermaid
 sequenceDiagram
@@ -77,23 +77,23 @@ sequenceDiagram
     participant Trace as TraceAdvisor
     participant Model as ChatModel
     User->>Auth: ChatClientRequest
-    Note over Auth: Trước: kiểm tra request
+    Note over Auth: Before: validate request
     Auth->>Memory: nextCall(request)
     Memory->>Trace: nextCall(prompt + history)
     Trace->>Model: nextCall(request)
     Model-->>Trace: ChatClientResponse
-    Trace-->>Memory: response đã xử lý
+    Trace-->>Memory: processed response
     Memory-->>Auth: response + memory state
-    Auth-->>User: Kết quả cuối
+    Auth-->>User: Final result
 ```
 
-Sơ đồ chỉ minh họa **quan hệ bao quanh**; các giá trị order thật của memory/tool Advisor có thể nằm gần `Integer.MIN_VALUE`, không phải `0`. Không suy thứ tự từ cách liệt kê class hoặc tên hiển thị trong sơ đồ.
+The diagram only illustrates **nesting relationships**; actual order values of memory/tool Advisors may sit near `Integer.MIN_VALUE`, not `0`. Never infer order from class listing order or labels shown in diagrams.
 
-**Hai chiều đảo thứ tự như stack:** nếu `A` chạy trước `B` ở chiều request, sau khi model trả kết quả thì `B` có cơ hội xử lý response **trước** `A`. Muốn một bước chạy đầu tiên ở cả hai chiều, thường cần tách thành hai Advisor khác order hoặc thiết kế phụ thuộc bằng context.
+**Both directions reverse like a stack:** if `A` runs before `B` on the request path, after the model responds `B` gets to handle the response **before** `A`. To have a step run first in both directions, you typically split into two Advisors with different orders or coordinate dependencies via context.
 
-## 3. getName(): một tên có ý nghĩa, ổn định và phân biệt
+## 3. getName(): A Meaningful, Stable, and Distinct Name
 
-`getName()` trả về tên của Advisor, không phải tên conversation, tên request hay tên người dùng.
+`getName()` returns the Advisor's name, not the conversation name, request name, or username.
 
 ```java
 @Override
@@ -102,46 +102,46 @@ public String getName() {
 }
 ```
 
-### 3.1. Quy tắc đặt tên
+### 3.1. Naming Rules
 
-Nên chọn dạng ổn định, diễn đạt **mục đích nghiệp vụ**:
+Choose a stable form expressing **business purpose**:
 
-| Tên | Đánh giá | Lý do |
+| Name | Assessment | Reason |
 | --- | --- | --- |
-| `learning-scope-trace` | Tốt | Rõ nhiệm vụ và tương đối khác biệt |
-| `com.example.learning.advisor.scope-trace` | Tốt | Có namespace khi hệ thống có nhiều nhóm |
-| `Advisor` | Kém | Quá chung, không truy ngược được bước thực thi |
-| `MyAdvisor` | Kém | Không nói về trách nhiệm |
-| `MemoryAdvisor` cho hai instance khác nhau | Kém | Dễ nhầm các instance trong trace |
-| `trace-user-482919` | Không phù hợp | Tên thay đổi theo user, có thể làm lộ dữ liệu |
+| `learning-scope-trace` | Good | Clear role and reasonably distinct |
+| `com.example.learning.advisor.scope-trace` | Good | Namespaced when multiple teams share the system |
+| `Advisor` | Poor | Too generic; cannot trace back to execution step |
+| `MyAdvisor` | Poor | Says nothing about responsibility |
+| `MemoryAdvisor` for two distinct instances | Poor | Easy to confuse instances in traces |
+| `trace-user-482919` | Unsuitable | Varies per user; can leak data |
 
-- Dùng một tên **duy nhất trong chuỗi đang cấu hình**. Spring AI mô tả `getName()` như một tên định danh; không nên giả định phiên bản nào cũng tự phát hiện hoặc từ chối mọi tên trùng.
-- Nếu cùng class được tạo hai instance với **hai mục tiêu khác nhau**, truyền tên riêng qua constructor.
-- Giữ tên **cố định qua các request** để metric/trace có cardinality thấp; không gắn `requestId`, `userId`, `conversationId`, timestamp hay exception text vào tên.
-- Đổi tên có thể ảnh hưởng dashboard và truy vết; coi việc đổi tên như thay đổi observability contract.
-- Không dùng `getName()` làm khóa xóa memory hoặc cơ sở phân quyền. Đổi tên không làm thay đổi repository hay thứ tự thực thi.
+- Use a name **unique within the configured chain**. Spring AI describes `getName()` as an identifier; do not assume every version detects or rejects duplicate names automatically.
+- If the same class is instantiated twice for **two different purposes**, pass distinct names via constructor.
+- Keep names **constant across requests** so metrics/traces have low cardinality; never embed `requestId`, `userId`, `conversationId`, timestamps, or exception text into the name.
+- Renaming can break dashboards and trace queries; treat renames as observability contract changes.
+- Never use `getName()` as a memory deletion key or authorization basis. Renaming does not change the repository or execution order.
 
-### 3.2. Phân biệt tên Advisor và tên class
+### 3.2. Distinguishing Advisor Name from Class Name
 
-`this.getClass().getSimpleName()` là một default tiện lợi; tuy nhiên **hai instance của cùng class** sẽ có tên giống nhau. Nếu tạo nhiều cấu hình:
+`this.getClass().getSimpleName()` is a convenient default; however, **two instances of the same class** will share the same name. When creating multiple configurations:
 
 ```java
 var first = new NamedTraceAdvisor("learning-trace-before-retrieval", -10);
 var second = new NamedTraceAdvisor("learning-trace-after-retrieval", 10);
 ```
 
-Đó là **mã minh họa cách truyền tên** (giả sử `NamedTraceAdvisor` có constructor tương ứng), chưa phải một class đã có trong Spring AI. Tên là nhãn định danh để quan sát; **order mới quyết định vị trí** của từng instance.
+This is **code illustrating how to pass names** (assuming `NamedTraceAdvisor` has that constructor), not an existing class in Spring AI. The name is an observation label; **order determines each instance's position**.
 
-## 4. getOrder(): số nhỏ chạy trước, response quay ngược
+## 4. getOrder(): Smaller Runs First, Response Reverses
 
-`Advisor` kế thừa `org.springframework.core.Ordered`. Hai hằng số của Spring:
+`Advisor` extends `org.springframework.core.Ordered`. Two Spring constants:
 
 ```java
 Ordered.HIGHEST_PRECEDENCE == Integer.MIN_VALUE; // -2147483648
 Ordered.LOWEST_PRECEDENCE  == Integer.MAX_VALUE; //  2147483647
 ```
 
-Giả sử chỉ xét ba custom Advisor:
+Suppose we look only at three custom Advisors:
 
 | Advisor | `getOrder()` | Request | Response |
 | --- | ---: | ---: | ---: |
@@ -154,122 +154,122 @@ Request:  scope-check.before -> trace.before -> retrieval-observer.before -> mod
 Response: model -> retrieval-observer.after -> trace.after -> scope-check.after
 ```
 
-**Không có quy tắc “đăng ký trước thì chạy trước”.** `defaultAdvisors(A, B, C)` và `.advisors(A, B, C)` là nơi lắp cấu hình; framework vẫn sắp xếp theo `getOrder()`. Nếu **hai Advisor cùng order**, Spring AI nói rõ thứ tự tương đối **không được bảo đảm**. Đừng dựa vào việc một lần chạy trùng thứ tự khai báo.
+**There is no “registered first runs first” rule.** `defaultAdvisors(A, B, C)` and `.advisors(A, B, C)` assemble configuration; the framework still sorts by `getOrder()`. If **two Advisors share the same order**, Spring AI explicitly states relative order **is not guaranteed**. Never rely on one run happening to match declaration order.
 
-### 4.1. Thứ tự thật khi có memory và tool calling
+### 4.1. Actual Order with Memory and Tool Calling
 
-Trên Spring AI **2.0.x**, thứ tự mặc định liên quan memory/tool thường là:
+In Spring AI **2.0.x**, default orders related to memory/tools are typically:
 
-| Thành phần | Order mặc định | Ý nghĩa |
+| Component | Default order | Meaning |
 | --- | --- | --- |
-| `MessageChatMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | Bao ngoài vòng tool theo mặc định |
-| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | Nằm trong memory Advisor |
-| Custom Advisor order `-100` | `-100` | **Sau cả hai Advisor trên** ở chiều request nếu cùng đăng ký |
+| `MessageChatMemoryAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 200` | Wraps outside the tool loop by default |
+| `ToolCallingAdvisor` | `Ordered.HIGHEST_PRECEDENCE + 300` | Sits inside the memory Advisor |
+| Custom Advisor order `-100` | `-100` | **After both Advisors above** on the request path when registered together |
 
-Đây là cái bẫy quan trọng: `-100` nhỏ hơn `0`, nhưng **lớn hơn rất nhiều** so với `Integer.MIN_VALUE + 200`. Một Advisor chỉ định `-100` **không** tự chạy trước khi memory được đọc.
+Here is the major trap: `-100` is smaller than `0`, yet **far larger** than `Integer.MIN_VALUE + 200`. An Advisor assigned `-100` does **not** automatically run before memory is read.
 
-Nếu bạn thật sự cần Advisor kiểm tra scope **trước memory**, có thể chọn vùng sớm hơn, ví dụ `Ordered.HIGHEST_PRECEDENCE + 100`, **sau khi** kiểm tra các Advisor framework và ràng buộc của ứng dụng. Tuy vậy, cơ chế **xác thực và phân quyền chính** vẫn phải chạy ở controller/service *trước khi gọi ChatClient*, vì các Advisor không thay thế toàn bộ ranh giới bảo mật.
+If you truly need an Advisor checking scope **before memory**, pick an earlier range, such as `Ordered.HIGHEST_PRECEDENCE + 100`, **after** verifying framework Advisors and application constraints. Even then, **primary authentication and authorization** must still run in controllers/services *before calling `ChatClient`*, because Advisors do not replace the full security boundary.
 
-### 4.2. Chọn các khoảng order theo phụ thuộc
+### 4.2. Choosing Order Ranges by Dependency
 
-Ví dụ một quy ước nội bộ:
+Example internal convention:
 
 ```text
-Ordered.HIGHEST_PRECEDENCE + 100 : Quan sát/kiểm tra scope trước memory
-Ordered.HIGHEST_PRECEDENCE + 200 : MessageChatMemoryAdvisor (mặc định)
-Ordered.HIGHEST_PRECEDENCE + 300 : ToolCallingAdvisor (mặc định)
-0                                : Advisor nghiệp vụ không yêu cầu chạy sớm
-100                              : Logger/metric sau các bước augment
+Ordered.HIGHEST_PRECEDENCE + 100 : Scope observation/checks before memory
+Ordered.HIGHEST_PRECEDENCE + 200 : MessageChatMemoryAdvisor (default)
+Ordered.HIGHEST_PRECEDENCE + 300 : ToolCallingAdvisor (default)
+0                                : Business Advisor without early-run requirement
+100                              : Logger/metrics after augmentation steps
 ```
 
-Đây là **quy ước minh họa**, không phải bảng order chuẩn cho mọi component Spring AI. Hãy in `getName()` và `getOrder()` của các instance thực tế sau khi cấu hình; có thể phiên bản khác hoặc ứng dụng tự chỉnh order.
+This is an **illustrative convention**, not a universal order table for all Spring AI components. Print `getName()` and `getOrder()` of actual configured instances; different versions or custom app config may alter orders.
 
-Không dùng cùng order cho hai bước có phụ thuộc bắt buộc. Không tự cộng/trừ vượt phạm vi `int` khi tính order gần `Integer.MIN_VALUE`. Khi thay order của memory Advisor, kiểm thử đầy đủ tool-call history và repository: việc chuyển memory vào trong vòng tool có thể đòi hỏi lưu các message TOOL mà backend truyền thống không hỗ trợ.
+Never assign the same order to two steps with a strict dependency. Never add/subtract past `int` bounds when computing orders near `Integer.MIN_VALUE`. When changing a memory Advisor's order, thoroughly test tool-call history and the repository: moving memory inside the tool loop may require persisting `TOOL` messages that legacy backends do not support.
 
-## 5. Khóa context: namespace, chủ sở hữu và kiểu dữ liệu
+## 5. Context Keys: Namespace, Ownership, and Data Type
 
-`ChatClientRequest` là một Java record chứa `Prompt` và `Map<String, Object> context`. `ChatClientResponse` chứa `ChatResponse` và `context` được truyền trong chuỗi. Map này là kênh chia sẻ **trong một lần xử lý**, không phải persistence của `ChatMemoryRepository` và cũng **không phải** Reactor `Context`.
+`ChatClientRequest` is a Java record containing `Prompt` and `Map<String, Object> context`. `ChatClientResponse` contains `ChatResponse` and `context` passed through the chain. This map is a sharing channel **within a single invocation**, not `ChatMemoryRepository` persistence and **not** Reactor `Context`.
 
-Các loại dữ liệu cần phân biệt:
+Data categories to distinguish:
 
-| Dữ liệu | Đặt ở đâu? | Vòng đời |
+| Data | Where does it go? | Lifecycle |
 | --- | --- | --- |
-| Conversation ID để memory Advisor đọc/ghi | `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))` | Tham số mỗi lần gọi |
-| Thông điệp hội thoại lâu dài | `ChatMemory` → `ChatMemoryRepository` | Nhiều lượt, theo retention |
-| Ký ức ngữ nghĩa dài hạn | `VectorStore` | Theo index, policy và thời gian lưu |
-| Correlation ID/trace flag nghiệp vụ | `ChatClientRequest.context()`, khóa namespaced | Một lần gọi Advisor chain |
-| Template variable `{language}` | `.system(s -> s.param("language", value))` hoặc `.user(...)` | Render prompt |
-| Temperature/model options | `.options(...)` hoặc `defaultOptions(...)` | Cấu hình model request |
-| Reactor subscriber state | Reactor `Context` / stream operators | Theo subscription reactive |
+| Conversation ID for memory Advisor read/write | `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))` | Per-call parameter |
+| Persistent conversation messages | `ChatMemory` → `ChatMemoryRepository` | Multi-turn, per retention |
+| Long-term semantic memory | `VectorStore` | Per index, policy, and retention |
+| Business correlation ID/trace flag | `ChatClientRequest.context()`, namespaced key | Single Advisor chain call |
+| Template variable `{language}` | `.system(s -> s.param("language", value))` or `.user(...)` | Prompt rendering |
+| Temperature/model options | `.options(...)` or `defaultOptions(...)` | Model request config |
+| Reactor subscriber state | Reactor `Context` / stream operators | Per reactive subscription |
 
-### 5.1. Bảng registry khóa context
+### 5.1. Context Key Registry Table
 
-Một nhóm phát triển nên công bố **key registry** đơn giản:
+A development team should publish a simple **key registry**:
 
-| Khóa | Owner | Kiểu | Ai được ghi? | Mục đích |
+| Key | Owner | Type | Who may write? | Purpose |
 | --- | --- | --- | --- | --- |
-| `ChatMemory.CONVERSATION_ID` | Spring AI Memory | `String` | Service sau khi xác minh thread | Chọn hội thoại để đọc/ghi memory |
-| `VectorStoreChatMemoryAdvisor.TOP_K` | Spring AI vector memory | `Integer` | Service/retrieval policy | Giới hạn số kết quả semantic retrieval |
-| `com.example.learning.trace.request_id` | Ứng dụng | `String` | Service | Correlation ID của request |
-| `com.example.learning.trace.seen` | Custom Trace Advisor | `Boolean` | Chỉ Advisor này | Marker nội bộ của một chain |
-| `com.example.learning.retrieval.scope_id` | Custom Retrieval Advisor | `String` | Service/policy được phép | Scope truy hồi đã được cấp quyền |
-| `com.example.learning.audit.result` | Custom Audit Advisor | Giá trị có schema/enum | Audit Advisor | Kết quả kiểm tra nhỏ gọn |
+| `ChatMemory.CONVERSATION_ID` | Spring AI Memory | `String` | Service after verifying thread | Select conversation for memory read/write |
+| `VectorStoreChatMemoryAdvisor.TOP_K` | Spring AI vector memory | `Integer` | Service/retrieval policy | Limit semantic retrieval result count |
+| `com.example.learning.trace.request_id` | Application | `String` | Service | Request correlation ID |
+| `com.example.learning.trace.seen` | Custom Trace Advisor | `Boolean` | This Advisor only | Internal marker for one chain |
+| `com.example.learning.retrieval.scope_id` | Custom Retrieval Advisor | `String` | Authorized service/policy | Authorized retrieval scope |
+| `com.example.learning.audit.result` | Custom Audit Advisor | Schema/enum value | Audit Advisor | Compact check outcome |
 
-Hai khóa chứa `com.example.learning.*` và những khóa khác cùng prefix trong bảng là **tự định nghĩa**. Chúng chỉ có tác dụng khi code nghiệp vụ hoặc một Advisor thực sự đọc chúng. Không nên xem những giá trị này là tính năng mặc định của Spring AI.
+The keys containing `com.example.learning.*` and others with the same prefix in the table are **self-defined**. They only take effect when business code or an Advisor actually reads them. Do not treat them as default Spring AI features.
 
-### 5.2. Quy tắc tránh xung đột
+### 5.2. Rules to Prevent Collisions
 
-1. **Dùng namespace sở hữu rõ ràng:** ví dụ `com.example.learning.trace.request_id` thay vì `"id"` hay `"context"`.
-2. **Không chiếm khóa của framework:** đặc biệt không đặt một giá trị khác vào `ChatMemory.CONVERSATION_ID` hoặc `VectorStoreChatMemoryAdvisor.TOP_K`.
-3. **Không dùng một key cho nhiều kiểu:** `String` và `Integer` cùng được lưu trong `Map<String,Object>` nên Java không bảo vệ bạn khỏi sai kiểu lúc runtime.
-4. **Một người ghi chính (single writer):** phân định Advisor/service nào được tạo/sửa key; các thành phần khác chỉ đọc.
-5. **Nếu key đã tồn tại, xử lý có chủ đích:** không âm thầm `put` và ghi đè; với key bất biến từ service, tốt hơn nên từ chối.
-6. **Đặt hạn sử dụng:** request context không phải biến global hay kho lưu thông tin cá nhân lâu dài.
-7. **Giữ schema/version ổn định:** nếu đổi kiểu hoặc tên key, cập nhật đồng bộ tất cả các Advisor cùng đọc/ghi.
+1. **Use explicit ownership namespaces:** e.g., `com.example.learning.trace.request_id` instead of `"id"` or `"context"`.
+2. **Never hijack framework keys:** especially never put another value into `ChatMemory.CONVERSATION_ID` or `VectorStoreChatMemoryAdvisor.TOP_K`.
+3. **Never overload a single key with multiple types:** `String` and `Integer` both sit in `Map<String, Object>`, so Java does not protect you from runtime type mismatches.
+4. **Single writer:** designate which Advisor/service may create/modify a key; other components only read.
+5. **Handle pre-existing keys deliberately:** never silently `put` and overwrite; for immutable keys set by the service, failing closed is better.
+6. **Define lifetimes:** request context is neither a global variable nor long-term storage for personal data.
+7. **Keep schema/versions stable:** if changing a key's type or name, update all reading/writing Advisors together.
 
-Đặt tên dài không tự ngăn lỗi: hai thư viện vẫn có thể chọn cùng key. Registry, kiểm tra ở lúc khởi tạo và test hợp đồng mới là cách duy trì tính phân biệt.
+Long names alone do not prevent bugs: two libraries can still pick the same key. A registry, startup checks, and contract tests are what preserve isolation.
 
-## 6. Ví dụ xung đột: chiếm nhầm khóa conversation của memory
+## 6. Collision Example: Accidentally Overwriting Memory's Conversation Key
 
-Giả sử service đã đưa ID chính xác:
+Suppose the service already supplied the exact ID:
 
 ```java
 chatClient.prompt()
-    .user("Tôi đang học gì?")
+    .user("What am I studying?")
     .advisors(a -> a.param(
             ChatMemory.CONVERSATION_ID, canonicalConversationId))
     .call().content();
 ```
 
-Một custom Advisor lỗi viết:
+A buggy custom Advisor writes:
 
 ```java
-// SAI: tự ghi đè khóa của Memory Advisor bằng ID không được xác minh.
+// WRONG: overwrites the Memory Advisor's key with an unverified ID.
 ChatClientRequest unsafe = request.mutate()
         .context(ChatMemory.CONVERSATION_ID, incomingUserText)
         .build();
 return chain.nextCall(unsafe);
 ```
 
-Từ đó `MessageChatMemoryAdvisor` có thể đọc/ghi nhầm hội thoại hoặc ném lỗi, tùy order và nội dung. Một lỗi “dùng sai namespace” trở thành lỗi **phân tách dữ liệu**.
+From there `MessageChatMemoryAdvisor` may read/write the wrong conversation or throw an error, depending on order and content. A “wrong namespace” bug becomes a **data isolation failure**.
 
-Nguyên tắc sửa:
+Fix principles:
 
-- Không cho Advisor tracing/retrieval tùy ý sửa `ChatMemory.CONVERSATION_ID`.
-- Service xác thực user và tra ownership của thread, rồi **cấp canonical ID** cho đúng request.
-- Custom Advisor cần ID riêng hãy dùng một key riêng, chẳng hạn `com.example.learning.trace.request_id`; đừng tái sử dụng ID memory để ghi metadata khác.
-- Nếu có xung đột `ChatMemory.CONVERSATION_ID`, fail closed và ghi metric **không chứa ID thô**; không tự sửa thành một ID default dùng chung.
+- Never allow tracing/retrieval Advisors to arbitrarily modify `ChatMemory.CONVERSATION_ID`.
+- The service authenticates the user and checks thread ownership, then **supplies the canonical ID** for that request.
+- If a custom Advisor needs its own ID, use a separate key such as `com.example.learning.trace.request_id`; never repurpose the memory ID for other metadata.
+- On a `ChatMemory.CONVERSATION_ID` collision, fail closed and emit metrics **containing no raw ID**; never fall back to a shared default ID.
 
-Spring AI 2.0.x bắt buộc `ChatMemory.CONVERSATION_ID` khi dùng memory Advisor, và đã bỏ `ChatMemory.DEFAULT_CONVERSATION_ID`. Không tự quay lại mẫu `"default"` cho nhiều tenant để né exception.
+Spring AI 2.0.x requires `ChatMemory.CONVERSATION_ID` when using memory Advisors and removed `ChatMemory.DEFAULT_CONVERSATION_ID`. Never revert to a shared `"default"` ID across tenants to dodge exceptions.
 
-## 7. Custom Advisor mẫu: tên cố định, order rõ ràng và key riêng
+## 7. Sample Custom Advisor: Fixed Name, Clear Order, and Dedicated Keys
 
-Ví dụ sau thực hiện **trace metadata**, không log prompt/response và không quyết định phân quyền. Nó minh họa bốn nguyên tắc:
+The following example handles **trace metadata**, does not log prompts/responses, and does not make authorization decisions. It demonstrates four principles:
 
-1. `getName()` là một hằng số ổn định.
-2. `getOrder()` đặt ở vùng sớm để nằm ngoài memory Advisor mặc định của Spring AI 2.0.x.
-3. Request ID được service truyền qua **key do ứng dụng sở hữu**, không chiếm `ChatMemory.CONVERSATION_ID`.
-4. Advisor đánh dấu đã xử lý qua một key khác và **từ chối xung đột** thay vì âm thầm ghi đè.
+1. `getName()` is a stable constant.
+2. `getOrder()` sits in an early range outside Spring AI 2.0.x's default memory Advisor.
+3. The request ID is passed by the service through an **application-owned key**, without occupying `ChatMemory.CONVERSATION_ID`.
+4. The Advisor marks processing using a distinct key and **rejects collisions** instead of silently overwriting.
 
 ```java
 package com.example.learning.advisor;
@@ -297,8 +297,8 @@ public final class LearningTraceAdvisor
     public static final String MARKER_KEY =
             "com.example.learning.trace.seen";
 
-    // Nhỏ hơn order mặc định của MessageChatMemoryAdvisor (+200).
-    // Không thay thế kiểm tra quyền của service.
+    // Smaller than MessageChatMemoryAdvisor's default order (+200).
+    // Does not replace service-layer authorization checks.
     public static final int ORDER =
             Ordered.HIGHEST_PRECEDENCE + 100;
 
@@ -341,7 +341,7 @@ public final class LearningTraceAdvisor
     public Flux<ChatClientResponse> adviseStream(
             ChatClientRequest request, StreamAdvisorChain chain) {
 
-        // Thời điểm subscribe khác thời điểm khai báo Flux.
+        // Subscription time differs from Flux declaration time.
         return Flux.defer(() -> {
             requireRequestId(request);
             ChatClientRequest enriched = markRequest(request);
@@ -376,21 +376,21 @@ public final class LearningTraceAdvisor
 }
 ```
 
-**Các chi tiết cần hiểu:**
+**Details to understand:**
 
-- `ChatClientRequest.mutate()` trả builder; `Builder.context(String, Object)` và `build()` là API có trên Spring AI 2.0.1.
-- `request.context()` chứa những giá trị do framework và các Advisor khác truyền. Ví dụ dùng `mutate().context(KEY, value).build()` thay vì trực tiếp `request.context().put(...)`, để biểu diễn rõ request mới được chuyển xuống chain.
-- `requireRequestId` chỉ **kiểm tra có ID và đúng kiểu**. Nó **không** xác minh request có quyền đọc thread; bước đó thuộc service.
-- `MARKER_KEY` do **duy nhất instance Advisor này** sở hữu. Nếu cố đăng ký hai instance cùng loại trong một chain, instance sau sẽ thấy marker đã có và báo xung đột; hãy dùng một instance hoặc thiết kế key riêng cho hai nhiệm vụ thật sự khác nhau.
-- `recorder` chỉ nhận tên giai đoạn và signal, không nhận câu hỏi, conversation ID hay dữ liệu trả lời. Nếu sử dụng logging/metric thật, cần giới hạn cardinality.
-- `Flux.defer` khiến logic validation/mark chạy ở **lúc subscribe**. Đăng ký lại một cold stream có thể thực thi model lần nữa; không subscribe hai lần chỉ để thu log.
-- Nếu `chain.nextCall` ném lỗi, ví dụ ghi sự kiện `error` rồi truyền tiếp, không nuốt exception. Với stream, `doFinally` phân biệt `ON_COMPLETE`, `ON_ERROR` và `CANCEL`.
+- `ChatClientRequest.mutate()` returns a builder; `Builder.context(String, Object)` and `build()` exist in Spring AI 2.0.1.
+- `request.context()` contains values passed by the framework and other Advisors. The example uses `mutate().context(KEY, value).build()` rather than directly calling `request.context().put(...)`, making the new request forwarded down the chain explicit.
+- `requireRequestId` only **checks presence and type of the ID**. It does **not** verify whether the request may read the thread; that belongs to the service.
+- `MARKER_KEY` is owned **exclusively by this Advisor instance**. Attempting to register two instances of the same class in one chain causes the second to see the marker already present and flag a collision; use one instance or design separate keys for genuinely distinct tasks.
+- `recorder` receives only phase names and signals, never questions, conversation IDs, or reply data. With real logging/metrics, enforce bounded cardinality.
+- `Flux.defer` runs validation/marking at **subscription time**. Re-subscribing to a cold stream can invoke the model again; never subscribe twice just to collect logs.
+- If `chain.nextCall` throws, the example records an `error` event and rethrows without swallowing the exception. For streaming, `doFinally` distinguishes `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`.
 
-Code này chỉ minh họa cơ chế context và tracing; production cần chú ý lỗi khi callback `recorder` ném exception, metric blocking và bảo vệ dữ liệu nhạy cảm. Không nên cho việc ghi metric phụ phá hỏng câu trả lời nếu nghiệp vụ không yêu cầu.
+This code only illustrates context and tracing mechanics; production must guard against `recorder` throwing exceptions, blocking metrics, and sensitive data leaks. Secondary metric recording should not break the answer unless business rules demand it.
 
-## 8. Lắp vào ChatClient cùng MessageChatMemoryAdvisor
+## 8. Wiring into ChatClient Alongside MessageChatMemoryAdvisor
 
-Spring AI cho phép gắn Advisor mặc định ở `ChatClient.Builder` rồi truyền tham số thay đổi theo **mỗi request**.
+Spring AI allows registering default Advisors on `ChatClient.Builder` and passing varying parameters **per request**.
 
 ```java
 import java.util.UUID;
@@ -400,7 +400,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.model.ChatModel;
 
-// chatModel đã cấu hình từ model starter.
+// chatModel is already configured from the model starter.
 ChatMemory memory = MessageWindowChatMemory.builder()
         .maxMessages(12)
         .build();
@@ -410,19 +410,19 @@ LearningTraceAdvisor trace = new LearningTraceAdvisor(
 
 ChatClient client = ChatClient.builder(chatModel)
         .defaultSystem("""
-                Bạn là trợ giảng Java và Spring AI.
-                Trả lời tiếng Việt, chỉ dùng dữ liệu đúng quyền truy cập.
+                You are a Java and Spring AI tutor.
+                Answer clearly in English, using only authorized data.
                 """)
         .defaultAdvisors(
                 trace,
                 MessageChatMemoryAdvisor.builder(memory).build())
         .build();
 
-// canonicalConversationId đã được service kiểm tra ownership.
+// canonicalConversationId has already passed ownership verification in the service.
 String requestId = UUID.randomUUID().toString();
 
 String answer = client.prompt()
-        .user("ChatMemoryRepository khác ChatMemory ở đâu?")
+        .user("How does ChatMemoryRepository differ from ChatMemory?")
         .advisors(a -> a
                 .param(ChatMemory.CONVERSATION_ID, canonicalConversationId)
                 .param(LearningTraceAdvisor.REQUEST_ID_KEY, requestId))
@@ -430,23 +430,23 @@ String answer = client.prompt()
         .content();
 ```
 
-`metrics` là thành phần ứng dụng tự triển khai, **không phải một Spring AI API**; `canonicalConversationId` là ID lấy từ service sau xác thực/ủy quyền. Khi không cần ví dụ logger, có thể truyền `event -> {}` để không ghi gì.
+`metrics` is an application-implemented component, **not a Spring AI API**; `canonicalConversationId` is an ID obtained from the service after authentication/authorization. When no logger example is needed, pass `event -> {}` to do nothing.
 
-Hai giá trị **khác nhau**:
+The two values are **distinct**:
 
-- `ChatMemory.CONVERSATION_ID`: khóa framework dùng để tải/ghi memory theo hội thoại.
-- `LearningTraceAdvisor.REQUEST_ID_KEY`: khóa nghiệp vụ để liên kết những sự kiện của *một lần gọi*, không phải memory key.
+- `ChatMemory.CONVERSATION_ID`: framework key used to load/write conversation memory.
+- `LearningTraceAdvisor.REQUEST_ID_KEY`: business key correlating events for *a single call*, not a memory key.
 
-**`ChatClient` có thể dùng lại**, nhưng `requestId` và `conversationId` phải được xác định **cho mỗi request**. Không đặt `currentRequestId` hoặc `currentConversationId` làm field mutable của Advisor singleton.
+**`ChatClient` is reusable**, yet `requestId` and `conversationId` must be supplied **per request**. Never store `currentRequestId` or `currentConversationId` in mutable fields of a singleton Advisor.
 
-### 8.1. Đặt Validator ở đâu để thật sự chạy trước memory?
+### 8.1. Where to Place a Validator So It Truly Runs Before Memory?
 
-Giả sử ứng dụng có một custom Advisor kiểm tra thêm metadata hợp lệ. Nếu muốn nó chạy trước `MessageChatMemoryAdvisor` của nhánh 2.0, giá trị order như `Ordered.HIGHEST_PRECEDENCE + 100` đáp ứng quan hệ với memory mặc định `+200`. Tuy nhiên, cách **an toàn hơn** là service kiểm tra ownership **trước khi gọi `client.prompt()`**:
+Suppose an application has a custom Advisor validating extra metadata. To make it run before `MessageChatMemoryAdvisor` on 2.0, an order like `Ordered.HIGHEST_PRECEDENCE + 100` precedes default memory `+200`. However, a **safer** pattern is having the service verify ownership **before calling `client.prompt()`**:
 
 ```java
 public String ask(
         VerifiedIdentity identity, UUID threadId, String question) {
-    // accessPolicy là service nghiệp vụ đã kết nối ownership database.
+    // accessPolicy is a business service connected to the ownership database.
     String canonicalId = accessPolicy
             .requireConversationOwner(identity, threadId);
 
@@ -461,14 +461,14 @@ public String ask(
 }
 ```
 
-`VerifiedIdentity` và `accessPolicy` là **kiểu/thành phần giả định của ứng dụng**. Không tạo identity từ `userId` người dùng tự gửi rồi tin rằng nó đã được xác thực.
+`VerifiedIdentity` and `accessPolicy` are **assumed application types/components**. Never construct an identity from a user-submitted `userId` and treat it as authenticated.
 
-## 9. Context data đi từ request sang response thế nào?
+## 9. How Does Context Data Flow from Request to Response?
 
-Trên nhánh 2.0.1, `ChatClientRequest` và `ChatClientResponse` là record có component `context`:
+On the 2.0.1 branch, `ChatClientRequest` and `ChatClientResponse` are records with a `context` component:
 
 ```java
-// Chữ ký rút gọn từ Javadoc Spring AI 2.0.1.
+// Abbreviated signatures from Spring AI 2.0.1 Javadoc.
 public record ChatClientRequest(
         Prompt prompt, Map<String, Object> context) {
     public Builder mutate() { /* ... */ }
@@ -480,12 +480,12 @@ public record ChatClientResponse(
 }
 ```
 
-Trong thực tế, context được chuyển qua Advisor chain. `request.mutate().context(key, value).build()` có thể tạo một request cập nhật trước khi gọi `nextCall`; với response, API builder tương ứng là `response.mutate().context(key, value).build()` khi muốn thêm metadata kết quả.
+In practice, context travels through the Advisor chain. `request.mutate().context(key, value).build()` creates an updated request before calling `nextCall`; for responses, the matching builder API is `response.mutate().context(key, value).build()` when attaching outcome metadata.
 
-Ví dụ xử lý response có kiểm tra xung đột:
+Example response handling with collision checking:
 
 ```java
-// Chỉ là đoạn trong một custom CallAdvisor, không phải file Java độc lập.
+// Snippet inside a custom CallAdvisor only, not a standalone Java file.
 ChatClientResponse response = chain.nextCall(enrichedRequest);
 
 String resultKey = "com.example.learning.audit.result";
@@ -499,46 +499,46 @@ return response.mutate()
         .build();
 ```
 
-**Phạm vi:** key ở response cho phép Advisor bên ngoài nhận kết quả và phân loại/ghi metric; nó **không tự lưu** `COMPLETED` sang `ChatMemoryRepository`. Nếu cần trạng thái lâu dài hoặc audit qua nhiều request, hãy ghi vào kho nghiệp vụ có idempotency và retention riêng.
+**Scope:** keys on the response let outer Advisors observe outcomes and classify/record metrics; they **do not automatically persist** `COMPLETED` into `ChatMemoryRepository`. For durable state or cross-request auditing, write to a business store with dedicated idempotency and retention.
 
-### 9.1. Tránh các giả định không có trong hợp đồng
+### 9.1. Avoid Assumptions Outside the Contract
 
-- `Map<String,Object>` **không kiểm tra kiểu** khi compile. Consumer phải kiểm tra `instanceof` và giá trị null/rỗng.
-- Không suy rằng context là một global map được chia sẻ giữa **mọi** request. Không đưa nó vào field static để làm cache.
-- Không tự cho phép user nhập một key/value tùy ý nhằm điều khiển Advisor. Service nên ánh xạ input đã xác thực sang các key **allowlisted**.
-- Không giả định mọi Advisor tự ghi đè key theo một cách “thông minh”. Nếu hai component ghi cùng key, cần chính sách ownership và kiểm thử rõ ràng.
-- Không suy mọi field của response wrapper đều có nội dung: `response.chatResponse()` có thể là `null` ở một số đường xử lý; guard trước khi truy cập.
+- `Map<String, Object>` is **not type-checked** at compile time. Consumers must check `instanceof` and null/empty values.
+- Do not assume context is a global map shared across **all** requests. Never put it into a static field as a cache.
+- Do not let users input arbitrary keys/values to steer Advisors. The service should map verified inputs to **allowlisted** keys.
+- Do not assume every Advisor overwrites keys “smartly”. If two components write the same key, establish explicit ownership and tests.
+- Do not assume every field on the response wrapper is populated: `response.chatResponse()` can be `null` on some paths; guard before accessing.
 
-## 10. Tên khóa không trùng nhưng ngữ nghĩa vẫn có thể xung đột
+## 10. Non-Colliding Key Names Can Still Clash Semantically
 
-Hai key khác tên chưa chắc đã an toàn:
+Two differently named keys are not automatically safe:
 
 ```text
 com.example.learning.auth.tenant_id        = "tenant-A"
 com.example.learning.retrieval.scope_id    = "tenant-B"
 ```
 
-Một Advisor dùng tenant A để cấp quyền memory, Advisor khác dùng tenant B để lọc vector retrieval: tên không trùng, nhưng **sai invariant bảo mật**. Vì thế cần thêm các quy tắc logic:
+One Advisor uses tenant A to authorize memory, while another uses tenant B to filter vector retrieval: names do not collide, yet the **security invariant is broken**. Additional logic rules are needed:
 
-1. Tạo **canonical scope** tại service, lấy từ nguồn nhận dạng đã xác thực.
-2. Nếu có nhiều representation của scope, xác định conversion rõ ràng; không coi hai chuỗi tùy ý là tương đương.
-3. Các Advisor nhận scope dạng **read-only semantic**; không tự thay đổi tenant/conversation trong quá trình chạy.
-4. Đặt invariant “memory scope, vector scope và tool scope đều thuộc người dùng hiện tại” trong test integration.
-5. Với long-term memory/RAG, áp dụng metadata filter **tại vector store**, không chỉ lọc kết quả sau khi đã đưa dữ liệu sai quyền về ứng dụng.
+1. Produce a **canonical scope** in the service from the authenticated identity source.
+2. If multiple representations of scope exist, define explicit conversions; never treat two arbitrary strings as equivalent.
+3. Advisors consume scope as **read-only semantics**; never mutate tenant/conversation mid-flight.
+4. Assert the invariant “memory scope, vector scope, and tool scope all belong to the current user” in integration tests.
+5. For long-term memory/RAG, enforce metadata filters **at the vector store**, not merely by filtering results after unauthorized data entered the app.
 
-Một cuộc hội thoại có thể dùng song song `MessageChatMemoryAdvisor` và `VectorStoreChatMemoryAdvisor`, nhưng chúng không tự bảo đảm quyền hạn đồng bộ. Tách biệt **phân quyền**, **khóa định danh** và **context metadata** là trách nhiệm của kiến trúc ứng dụng.
+A conversation may use `MessageChatMemoryAdvisor` and `VectorStoreChatMemoryAdvisor` together, yet they do not automatically keep permissions aligned. Separating **authorization**, **identity keys**, and **context metadata** is an architectural responsibility.
 
-## 11. Thứ tự và context trong streaming
+## 11. Ordering and Context in Streaming
 
-Với `.stream()`, sử dụng `StreamAdvisor` và `StreamAdvisorChain.nextStream`. Một custom Advisor chỉ triển khai `CallAdvisor` sẽ không cung cấp logic tương đương cho lời gọi streaming; nếu policy bắt buộc cho cả hai chế độ, triển khai cả hai hoặc cung cấp service check độc lập.
+With `.stream()`, use `StreamAdvisor` and `StreamAdvisorChain.nextStream`. A custom Advisor implementing only `CallAdvisor` does not provide equivalent logic for streaming calls; if a policy is mandatory in both modes, implement both or provide an independent service check.
 
-Ví dụ sử dụng cùng client như mục 8:
+Example using the same client as section 8:
 
 ```java
 import reactor.core.publisher.Flux;
 
 Flux<String> chunks = client.prompt()
-        .user("Giải thích getOrder và request context.")
+        .user("Explain getOrder and request context.")
         .advisors(a -> a
                 .param(ChatMemory.CONVERSATION_ID, canonicalConversationId)
                 .param(LearningTraceAdvisor.REQUEST_ID_KEY, requestId))
@@ -546,38 +546,38 @@ Flux<String> chunks = client.prompt()
         .content();
 ```
 
-Hãy nhớ:
+Keep in mind:
 
-- Reactive `Flux` có thể được subscribe sau khi tạo. Không phụ thuộc `ThreadLocal` hoặc mutable field toàn cục để tìm conversation ID tại thời điểm đó.
-- `ON_COMPLETE`, `ON_ERROR` và `CANCEL` là trạng thái khác nhau. Không ghi “response thành công” khi bị hủy.
-- Không subscribe nguồn nhiều lần chỉ để log; một cold publisher có thể chạy model nhiều lần và tăng chi phí.
-- Không lưu từng chunk thành một `AssistantMessage` riêng; memory Advisor có cơ chế tổng hợp response trên đường stream khi có thể hoàn tất.
-- Context dùng để truyền metadata của từng request, **không đồng nghĩa** Reactor `Context`. Nếu cần Reactor context, thiết kế riêng và kiểm thử việc truyền giữa scheduler/subscriber.
-- Không giữ toàn bộ `Flux<ChatClientResponse>` hoặc các chunks vô hạn vào context map; tránh tăng bộ nhớ và vô tình lưu dữ liệu riêng tư.
+- A reactive `Flux` may be subscribed to after creation. Never rely on `ThreadLocal` or global mutable fields to look up the conversation ID at that time.
+- `ON_COMPLETE`, `ON_ERROR`, and `CANCEL` are distinct states. Never record “response succeeded” when cancelled.
+- Never subscribe to the source multiple times just to log; a cold publisher can invoke the model repeatedly and inflate costs.
+- Never save each chunk as a separate `AssistantMessage`; the memory Advisor aggregates streaming responses when completion is reached.
+- Context passes per-request metadata and **is not the same as** Reactor `Context`. If Reactor context is needed, design it separately and test propagation across schedulers/subscribers.
+- Never stuff an entire `Flux<ChatClientResponse>` or unbounded chunks into the context map; avoid memory growth and unintended retention of private data.
 
-## 12. Phân biệt context key với prompt variable và model options
+## 12. Distinguishing Context Keys from Prompt Variables and Model Options
 
-Spring AI có nhiều phương thức `param` nhưng không cùng mục đích:
+Spring AI has several `param` methods serving different purposes:
 
-| Ví dụ | Đến đâu? | Tác dụng |
+| Example | Where does it go? | Effect |
 | --- | --- | --- |
-| `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))` | Advisor context | Chọn chat memory |
-| `.advisors(a -> a.param(LearningTraceAdvisor.REQUEST_ID_KEY, rid))` | Advisor context | Cấp correlation ID cho custom Advisor |
-| `.system(s -> s.param("language", "vi"))` | System prompt template | Render biến `{language}` |
-| `.user(u -> u.param("topic", "Java"))` | User prompt template | Render biến `{topic}` |
-| `.options(...)` | Model request options | Temperature, model, output budget theo provider |
+| `.advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))` | Advisor context | Selects chat memory |
+| `.advisors(a -> a.param(LearningTraceAdvisor.REQUEST_ID_KEY, rid))` | Advisor context | Supplies correlation ID for custom Advisor |
+| `.system(s -> s.param("language", "en"))` | System prompt template | Renders `{language}` variable |
+| `.user(u -> u.param("topic", "Java"))` | User prompt template | Renders `{topic}` variable |
+| `.options(...)` | Model request options | Temperature, model, provider output budget |
 
-**Không thay thế lẫn nhau.** Viết `"conversationId=xyz"` vào system/user text chỉ thêm một chuỗi vào prompt; nó không cấp `ChatMemory.CONVERSATION_ID` cho memory Advisor. Ngược lại, đặt `"language"` vào Advisor context không tự render `{language}` trong prompt template.
+**They are not interchangeable.** Writing `"conversationId=xyz"` inside system/user text only appends string content to the prompt; it does not supply `ChatMemory.CONVERSATION_ID` to the memory Advisor. Conversely, placing `"language"` in Advisor context does not render `{language}` in a prompt template.
 
-Ngoài ra, một custom Advisor không nên tự ghi `ChatMemory.CONVERSATION_ID` khi ý định chỉ là trace hoặc đưa tham số prompt; hành động đó có thể làm lộ dữ liệu conversation sai scope.
+Moreover, a custom Advisor must never write `ChatMemory.CONVERSATION_ID` when its intent is merely tracing or passing a prompt parameter; doing so can expose the wrong conversation scope.
 
-## 13. Kiểm thử hợp đồng tên, order và context
+## 13. Testing Name, Order, and Context Contracts
 
-Không nên lấy một câu trả lời của LLM làm bằng chứng rằng các Advisor đã chạy đúng. Response của model có thể khác nhau giữa các lần thử và bị ảnh hưởng bởi prompt. Với bài này, phần lớn điều kiện có thể test **không cần API key, không cần gọi model**.
+Never treat an LLM answer as proof that Advisors executed properly. Model responses vary across runs and are influenced by prompts. For this lesson, most conditions can be tested **without an API key or calling a real model**.
 
-### 13.1. Kiểm tra tên và thứ tự cấu hình
+### 13.1. Checking Configured Names and Orders
 
-Đối với tập Advisor mà ứng dụng chủ động lắp, có thể kiểm tra metadata:
+For the set of Advisors assembled by the application, you can inspect metadata:
 
 ```java
 import java.util.Comparator;
@@ -602,11 +602,11 @@ System.out.println(trace.getOrder());
 System.out.println(memoryAdvisor.getOrder());
 ```
 
-`chatMemory` là một bean/đối tượng đã khởi tạo. Code chỉ kiểm tra **metadata của hai instance**, chưa mô phỏng tất cả Advisor mà `ChatClient` có thể tự thêm (ví dụ `ToolCallingAdvisor`). Khi kiểm tra thứ tự thật, bổ sung test integration cho chuỗi đã xây hoặc dùng công cụ quan sát Advisor của phiên bản đang chạy.
+`chatMemory` is an initialized bean/object. This code checks **metadata of two instances** only; it does not simulate every Advisor `ChatClient` may auto-add (such as `ToolCallingAdvisor`). To verify true runtime order, add integration tests on the built chain or use your version's Advisor inspection tooling.
 
-### 13.2. Fail fast khi hai Advisor trùng tên
+### 13.2. Fail Fast When Two Advisors Share a Name
 
-Đây là **helper do ứng dụng tự viết**, không phải API kiểm tra sẵn có của Spring AI:
+This is an **application-written helper**, not a built-in Spring AI validation API:
 
 ```java
 import java.util.HashSet;
@@ -636,11 +636,11 @@ public final class AdvisorConfigurationChecks {
 }
 ```
 
-Chạy helper khi xây tập Advisor của ứng dụng. Nếu framework tự đăng ký thêm Advisor, danh sách bạn đưa vào helper **chưa chắc là toàn bộ chuỗi cuối cùng**. Ngoài tên, nên kiểm tra những cặp Advisor **có phụ thuộc thứ tự** không cùng order. Không phải mọi giá trị order trùng đều là lỗi chức năng: chỉ yêu cầu duy nhất khi chuỗi thật sự phụ thuộc vào thứ tự tương đối.
+Run the helper when assembling your application's Advisor list. If the framework auto-registers extra Advisors, the list passed to the helper **may not represent the entire final chain**. Beyond names, verify that Advisor pairs **with ordering dependencies** do not share the same order. Not every duplicate order value is a functional bug: require uniqueness only when the chain truly depends on relative ordering.
 
-### 13.3. JUnit 5 và Mockito: không làm hỏng key framework
+### 13.3. JUnit 5 and Mockito: Do Not Corrupt Framework Keys
 
-Test sau gọi custom `CallAdvisor` với fake chain. Nó xác minh hai điều: marker nội bộ được thêm, còn `ChatMemory.CONVERSATION_ID` đã được service cấp **không bị đổi**.
+The test below invokes the custom `CallAdvisor` with a fake chain. It verifies two things: the internal marker is added, while `ChatMemory.CONVERSATION_ID` supplied by the service **is left intact**.
 
 ```java
 package com.example.learning.advisor;
@@ -674,7 +674,7 @@ class LearningTraceAdvisorTest {
         context.put(LearningTraceAdvisor.REQUEST_ID_KEY, "request-001");
 
         ChatClientRequest request = new ChatClientRequest(
-                new Prompt(new UserMessage("Xin chào")), context);
+                new Prompt(new UserMessage("Hello")), context);
 
         CallAdvisorChain chain = mock(CallAdvisorChain.class);
         when(chain.nextCall(any(ChatClientRequest.class)))
@@ -714,7 +714,7 @@ class LearningTraceAdvisorTest {
         context.put(LearningTraceAdvisor.MARKER_KEY, "overwritten-by-other");
 
         ChatClientRequest request = new ChatClientRequest(
-                new Prompt(new UserMessage("Kiểm tra")), context);
+                new Prompt(new UserMessage("Check")), context);
         CallAdvisorChain chain = mock(CallAdvisorChain.class);
 
         assertThrows(IllegalStateException.class,
@@ -728,7 +728,7 @@ class LearningTraceAdvisorTest {
         Map<String, Object> context = Map.of(
                 LearningTraceAdvisor.REQUEST_ID_KEY, 12345);
         ChatClientRequest request = new ChatClientRequest(
-                new Prompt(new UserMessage("Kiểm tra")), context);
+                new Prompt(new UserMessage("Check")), context);
         CallAdvisorChain chain = mock(CallAdvisorChain.class);
 
         assertThrows(IllegalArgumentException.class,
@@ -738,95 +738,95 @@ class LearningTraceAdvisorTest {
 }
 ```
 
-**Giới hạn của test:** fake `CallAdvisorChain` chứng minh hợp đồng của **custom Advisor**, nhưng chưa xác nhận cách framework lắp chain với memory, tool, RAG hoặc streaming. Cần thêm integration test có fake `ChatModel` / repository in-memory và các test thật cho database/Vector Store khi kiểm tra những ranh giới đó.
+**Test limitation:** a fake `CallAdvisorChain` proves the **custom Advisor's** contract, but does not verify how the framework wires the chain with memory, tools, RAG, or streaming. Add integration tests with a fake `ChatModel` / in-memory repository plus real database/Vector Store tests when validating those boundaries.
 
-### 13.4. Ma trận test tổng quát
+### 13.4. Comprehensive Test Matrix
 
-| Ca | Thiết lập | Kỳ vọng |
+| Case | Setup | Expectation |
 | --- | --- | --- |
-| Trùng `getName` | Hai instance trả cùng tên | Helper kiểm tra cấu hình phát hiện |
-| Trùng `getOrder` có phụ thuộc | A và B cùng order 0 | Không dựa vào thứ tự ngẫu nhiên; đổi order hoặc thiết kế lại |
-| Thứ tự request/response | A(-10), B(10) | `A.before → B.before → B.after → A.after` |
-| `getOrder` với memory | Custom -100 và memory +200 gần MIN_VALUE | Memory chạy trước custom -100 |
-| Thiếu request ID | Không truyền `REQUEST_ID_KEY` | Custom Advisor fail có chủ đích |
-| Sai kiểu request ID | Giá trị `Integer` thay vì `String` | Không cast tùy tiện; ném lỗi rõ ràng |
-| Marker đã có | Context chứa `MARKER_KEY` | Từ chối ghi đè |
-| Bảo toàn conversation ID | Custom Advisor chạy trước memory | Không thay key của framework |
-| Hai conversation cùng ChatClient | A và B thay phiên gọi | Memory không trộn; context mỗi request độc lập |
-| RAG sai tenant | Metadata filter dùng scope khác người dùng | Access policy chặn; không đưa dữ liệu sai quyền vào model |
-| Stream hoàn tất | `Flux` complete | Ghi lifecycle event thành công |
-| Stream bị hủy/lỗi | `CANCEL` hoặc `ON_ERROR` | Không báo success, không lưu chunks như câu trả lời hoàn chỉnh |
-| Retry cùng requestId | Client gửi lại khi timeout | Idempotency nghiệp vụ, tránh ghi memory trùng |
-| Đổi version Spring AI | Nâng từ 2.0 lên 2.1 | Cập nhật reserved keys, order và Advisor API đúng bản |
+| Duplicate `getName` | Two instances return the same name | Config check helper detects it |
+| Duplicate `getOrder` with dependency | A and B both use order 0 | Do not rely on random order; change order or redesign |
+| Request/response order | A(-10), B(10) | `A.before → B.before → B.after → A.after` |
+| `getOrder` with memory | Custom -100 and memory +200 near MIN_VALUE | Memory runs before custom -100 |
+| Missing request ID | Omit `REQUEST_ID_KEY` | Custom Advisor fails deliberately |
+| Wrong request ID type | `Integer` value instead of `String` | No blind cast; clear exception thrown |
+| Marker already present | Context already has `MARKER_KEY` | Rejects overwrite |
+| Preserving conversation ID | Custom Advisor runs before memory | Never modifies framework key |
+| Two conversations on same ChatClient | A and B alternate calls | Memory never mixes; per-request context stays isolated |
+| RAG wrong tenant | Metadata filter uses another user's scope | Access policy blocks; unauthorized data never reaches model |
+| Stream completes | `Flux` completes | Records success lifecycle event |
+| Stream cancelled/errors | `CANCEL` or `ON_ERROR` | Never reports success or saves chunks as a complete answer |
+| Retry same requestId | Client resends on timeout | Business idempotency prevents duplicate memory writes |
+| Spring AI version upgrade | Upgrade from 2.0 to 2.1 | Update reserved keys, orders, and Advisor APIs per version |
 
-**Khi viết assert:** so sánh **tên, order, danh sách event, context key/type và memory theo conversation ID**; không chỉ assert câu trả lời LLM có vài từ mong đợi.
+**When writing assertions:** compare **names, orders, event lists, context keys/types, and memory by conversation ID**; never assert merely that the LLM answer contains a few expected words.
 
-## 14. Bảo mật, tính nhất quán và chi phí trong chuỗi tùy biến
+## 14. Security, Consistency, and Cost in a Custom Chain
 
-### 14.1. Tên và khóa không phải cơ chế bảo mật
+### 14.1. Names and Keys Are Not Security Mechanisms
 
-Một key được đặt `"verified.tenantId"` không có nghĩa nó thực sự đã được xác minh. Một Advisor chỉ nhìn thấy chuỗi `tenant-A` cũng không tự biết người dùng có quyền đọc tài liệu của tenant A.
+A key named `"verified.tenantId"` does not mean it has actually been verified. Nor does an Advisor seeing `"tenant-A"` know on its own whether the user may read tenant A's documents.
 
-Ranh giới đúng:
+Proper boundary:
 
 ```mermaid
 flowchart LR
-    API["HTTP/API"] --> AUTH["Xác thực principal"]
-    AUTH --> ACCESS["Kiểm tra quyền thread/tenant"]
-    ACCESS --> SCOPE["Tạo canonical conversation ID<br/>và authorized retrieval scope"]
+    API["HTTP/API"] --> AUTH["Authenticate principal"]
+    AUTH --> ACCESS["Check thread/tenant permissions"]
+    ACCESS --> SCOPE["Produce canonical conversation ID<br/>and authorized retrieval scope"]
     SCOPE --> CTX["ChatClient prompt<br/>advisors params"]
     CTX --> MEM["Memory / Vector / Tools"]
     MEM --> MODEL["ChatModel"]
 ```
 
-Luồng bảo mật nên **fail closed**: nếu không biết owner, không tiếp tục đọc memory hoặc gọi tool. Áp dụng ACL riêng cho repository và Vector Store; không chỉ thêm role text vào prompt và hy vọng model giữ bí mật.
+Security flows should **fail closed**: if ownership is unknown, do not proceed to read memory or invoke tools. Apply separate ACLs at the repository and Vector Store; never merely put role instructions in the prompt and hope the model keeps secrets.
 
-### 14.2. Thứ tự Advisor không giải quyết lost update
+### 14.2. Advisor Order Does Not Solve Lost Updates
 
-Hai request cùng conversation ID có thể cùng nạp snapshot cũ, gọi model rồi ghi message mới. Ngay cả nếu Advisor được sắp đúng và repository `saveAll` thay snapshot atomically, toàn bộ quy trình read–modify–write vẫn có thể **lost update**. Cần tuần tự hóa theo conversation, optimistic locking/versioning hoặc một event/session architecture phù hợp.
+Two requests with the same conversation ID can both load the old snapshot, call the model, and write new messages. Even when Advisors are ordered properly and `saveAll` replaces snapshots atomically, the whole read–modify–write cycle can suffer **lost updates**. You need per-conversation serialization, optimistic locking/versioning, or an appropriate event/session architecture.
 
-Với retry, một `requestId` có thể giúp nhận diện một lượt logic, **không dùng `conversationId` làm idempotency key** vì một hội thoại chứa nhiều lượt. Context key chỉ truyền ID; hệ thống nghiệp vụ mới quyết định retry nào được ghi hoặc phát lại.
+For retries, a `requestId` helps identify a logical turn; **never use `conversationId` as an idempotency key** since a conversation contains many turns. Context keys only carry IDs; business systems decide which retry gets recorded or replayed.
 
-### 14.3. Chi phí và token
+### 14.3. Cost and Tokens
 
-Đổi order có thể khiến một Advisor đọc prompt **trước hoặc sau khi** memory/RAG thêm dữ liệu. Một logger đặt ngoài memory có thể không đo đúng số token được thêm; một logger đặt trong có thể quan sát nội dung nhạy cảm. Do đó cần:
+Changing order can make an Advisor inspect the prompt **before or after** memory/RAG adds data. A logger outside memory may undercount added tokens; a logger inside may observe sensitive content. Therefore:
 
-- Đo token input/output bằng metadata provider hoặc observability phù hợp, không suy từ `getText().length()`.
-- Giám sát `maxMessages`, `TOP_K`, số đoạn retrieval và tool calls để tránh prompt phình to.
-- Không log toàn bộ `request.context()`, `ChatClientResponse.toString()` hoặc prompt sau khi ghép memory/RAG.
-- Không dùng user ID/conversation ID làm metric label có cardinality cao; dùng key đã ẩn danh hoặc tổng hợp theo tenant được phép.
-- Không gọi `nextCall` hai lần trong một Advisor bình thường: có thể tạo hai model calls, ghi memory trùng và phát sinh chi phí.
+- Measure input/output tokens via provider metadata or proper observability rather than `getText().length()`.
+- Monitor `maxMessages`, `TOP_K`, retrieved snippet counts, and tool calls to avoid prompt bloat.
+- Never log full `request.context()`, `ChatClientResponse.toString()`, or prompts after memory/RAG injection.
+- Never use user IDs/conversation IDs as high-cardinality metric labels; use anonymized keys or aggregate by authorized tenant.
+- Never call `nextCall` twice in a normal Advisor: it can trigger two model calls, duplicate memory writes, and extra costs.
 
-### 14.4. Những gì có thể lưu và nên xóa
+### 14.4. What May Be Persisted and What Should Be Deleted
 
-Context của một request không tự trở thành một bản ghi trong `ChatMemoryRepository`. Ngược lại, một custom Advisor có thể chủ động ghi log/audit lâu dài; khi đó phải có chính sách lưu trữ, thời hạn xóa và quyền truy cập riêng.
+A request's context does not automatically become a record in `ChatMemoryRepository`. Conversely, a custom Advisor might actively write long-term logs/audits; when it does, enforce separate retention policies, deletion deadlines, and access controls.
 
-Nếu ứng dụng đồng thời dùng `MessageChatMemoryAdvisor` và `VectorStoreChatMemoryAdvisor`, thao tác `chatMemory.clear(id)` chỉ xóa repository tương ứng; dữ liệu vector cần quy trình xóa riêng. Các key context tự đặt cũng không tạo ra cơ chế “xóa ở mọi backend”.
+If the application uses both `MessageChatMemoryAdvisor` and `VectorStoreChatMemoryAdvisor`, `chatMemory.clear(id)` only clears the corresponding repository; vector data needs a separate deletion workflow. Custom context keys likewise provide no automatic “delete across all backends” mechanism.
 
-## 15. Những sai lầm và cách chẩn đoán
+## 15. Common Mistakes and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân cần xem | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| Trace có hai bước giống tên | Hai Advisor trùng `getName()` | Đặt tên phân biệt, kiểm tra cấu hình lúc khởi động |
-| Đổi tên nhưng thứ tự không đổi | `getName()` không sắp xếp chain | Kiểm tra `getOrder()` |
-| Logger chạy trước nhưng thấy lịch sử đã thêm | Memory có order gần `Integer.MIN_VALUE` | In order thật; xác định “trước” tương đối với memory |
-| Hai Advisor cùng order, hành vi không ổn định | Thứ tự bằng nhau không được bảo đảm | Dùng order khác nhau khi có phụ thuộc |
-| Không có memory mặc dù đã thêm Advisor | Thiếu `ChatMemory.CONVERSATION_ID` | Truyền ID ở mỗi request bằng `AdvisorSpec.param` |
-| Memory của hai user bị trộn | ID chung, bị sửa hoặc thiếu kiểm tra quyền | Tạo canonical ID từ backend, cấm ghi đè key framework |
-| `ClassCastException` ở context | Cùng key có nhiều kiểu dữ liệu | Registry/namespace, `instanceof` và fail fast |
-| Một flag của Advisor bị đổi ngẫu nhiên | Hai component dùng cùng key hoặc field singleton | Single-writer key, local state theo request |
-| RAG lấy dữ liệu sai tenant | Scope vector không đồng nhất scope memory | Kiểm tra quyền và metadata filter tại nguồn |
-| Custom Advisor không chạy trong stream | Chỉ triển khai `CallAdvisor` | Thêm `StreamAdvisor` và test `.stream()` |
-| Mất event cuối khi stream cancel | Publisher chưa hoàn tất | Phân biệt COMPLETE/ERROR/CANCEL |
-| Context “biến mất” ở lượt tiếp theo | Hiểu sai phạm vi context | Sử dụng repository/event log nếu cần lưu lâu |
-| Lỗi tăng token/chi phí | Advisor gọi next nhiều lần hoặc retrieval lặp | Theo dõi model calls, budget và idempotency |
-| API không compile sau nâng cấp | Copy `AdvisedRequest` hoặc API memory cũ | Đối chiếu Spring AI 2.0+ Javadoc và migration |
+| Traces show two steps with the same name | Two Advisors share `getName()` | Use distinct names; validate config at startup |
+| Renaming did not change order | `getName()` does not sort the chain | Check `getOrder()` |
+| Logger runs “first” yet sees history already added | Memory has order near `Integer.MIN_VALUE` | Print actual orders; define “before” relative to memory |
+| Two Advisors share order, unstable behavior | Equal orders have no guarantee | Use distinct orders whenever there is a dependency |
+| No memory despite Advisor attached | Missing `ChatMemory.CONVERSATION_ID` | Pass ID per request via `AdvisorSpec.param` |
+| Two users' memories mixed | Shared ID, overwritten key, or missing auth check | Generate canonical ID from backend; forbid overwriting framework keys |
+| `ClassCastException` in context | Same key holds multiple types | Registry/namespace, `instanceof`, and fail fast |
+| An Advisor flag flips unexpectedly | Two components use the same key or singleton field | Single-writer keys, per-request local state |
+| RAG retrieves wrong tenant's docs | Vector scope inconsistent with memory scope | Enforce permissions and metadata filters at the source |
+| Custom Advisor doesn't run in stream | Implemented only `CallAdvisor` | Add `StreamAdvisor` and test `.stream()` |
+| Final event missing when stream cancelled | Publisher did not complete | Distinguish COMPLETE/ERROR/CANCEL |
+| Context “disappears” on the next turn | Misunderstood context lifetime | Use repository/event log for durable persistence |
+| Unexpected token/cost spike | Advisor calls next repeatedly or retrieval repeats | Track model calls, budgets, and idempotency |
+| Code fails to compile after upgrade | Copied `AdvisedRequest` or old memory APIs | Check Spring AI 2.0+ Javadoc and migration notes |
 
-## 16. Bài tập tình huống
+## 16. Case Study Exercise
 
-**Tình huống:** Ứng dụng đào tạo Java sử dụng một `ChatClient` chung. Team A viết `TenantScopeAdvisor`, team B viết `LearningTraceAdvisor`, team C bật `MessageChatMemoryAdvisor` và `VectorStoreChatMemoryAdvisor`. Có hai học viên cùng tên thread “lesson-1”, thuộc hai tenant khác nhau.
+**Scenario:** A Java training app shares a single `ChatClient`. Team A writes `TenantScopeAdvisor`, Team B writes `LearningTraceAdvisor`, and Team C enables `MessageChatMemoryAdvisor` and `VectorStoreChatMemoryAdvisor`. Two learners both have a thread named `"lesson-1"`, belonging to two different tenants.
 
-Các Advisor tùy biến ban đầu có:
+The initial custom Advisors have:
 
 ```text
 TenantScopeAdvisor:
@@ -843,57 +843,57 @@ MessageChatMemoryAdvisor:
   getOrder() = Ordered.HIGHEST_PRECEDENCE + 200
 ```
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Chỉ ra ít nhất **ba xung đột** từ tên, thứ tự và context trong cấu hình trên.
-2. Đặt lại `getName()` cho hai custom Advisor theo quy ước có namespace, không lộ ID người dùng.
-3. Chọn một giá trị order để validation chạy **trước** memory (và giải thích tại sao `-100` không đáp ứng khi memory ở `HIGHEST_PRECEDENCE + 200`).
-4. Tạo ba key riêng: canonical conversation ID của Spring AI, trace request ID và một cờ validation nhỏ gọn; xác định owner/type/lifetime của từng key.
-5. Giả sử tenant A và B cùng có thread “lesson-1”. Backend cần sinh/tra cứu conversation ID thế nào để không đọc nhầm lịch sử?
-6. Viết một `CallAdvisor` giữ nguyên `ChatMemory.CONVERSATION_ID`, thêm marker bằng `request.mutate().context(...)` rồi gọi `nextCall` đúng một lần.
-7. Viết test chứng minh hai Advisor cùng `getOrder()=0` không được xem là có thứ tự bảo đảm.
-8. Viết test custom Advisor từ chối một giá trị request ID kiểu `Integer` và một marker đã tồn tại.
-9. Mở rộng sang `.stream()`: state nào thuộc mỗi subscription, cách đo `ON_COMPLETE/CANCEL` và lý do không dùng `ThreadLocal` chung?
-10. Khi người dùng xóa hội thoại, hãy phân biệt xóa `ChatMemoryRepository`, Vector Store, audit log và các key chỉ tồn tại trong request context.
-11. Nếu token tăng mạnh sau khi thêm RAG, bạn sẽ đo số lượng retrieval, vị trí Advisor và model calls như thế nào?
+1. Identify at least **three collisions** across names, orders, and context in the setup above.
+2. Rename `getName()` for both custom Advisors using a namespaced convention without exposing user IDs.
+3. Choose an order value so validation runs **before** memory (and explain why `-100` fails to do so when memory is at `HIGHEST_PRECEDENCE + 200`).
+4. Define three separate keys: Spring AI's canonical conversation ID, a trace request ID, and a compact validation flag; specify owner/type/lifetime for each.
+5. Suppose tenants A and B both have thread `"lesson-1"`. How must the backend generate/resolve the conversation ID so history is never cross-read?
+6. Write a `CallAdvisor` that preserves `ChatMemory.CONVERSATION_ID`, adds a marker via `request.mutate().context(...)`, and calls `nextCall` exactly once.
+7. Write a test demonstrating that two Advisors with `getOrder()=0` do not have a guaranteed order.
+8. Write tests showing the custom Advisor rejects an `Integer` request ID and a pre-existing marker.
+9. Extend to `.stream()`: which state belongs to each subscription, how to record `ON_COMPLETE/CANCEL`, and why not use a shared `ThreadLocal`?
+10. When a user deletes a conversation, distinguish deleting `ChatMemoryRepository`, Vector Store, audit logs, and keys that exist only in request context.
+11. If tokens jump sharply after adding RAG, how will you measure retrieval counts, Advisor placement, and model calls?
 
-**Đối chiếu trọng tâm:** `getName()` phải phân biệt; `getOrder()` nhỏ hơn chạy trước ở chiều request, response đi ngược; một key context chỉ có một owner và kiểu rõ ràng. `ChatMemory.CONVERSATION_ID` là khóa framework bắt buộc theo request, **không dùng làm chỗ ghi trace ID** và cũng không thay thế xác thực/phân quyền.
+**Core check:** `getName()` must be distinct; smaller `getOrder()` runs earlier on the request path and reverses on response; each context key has one owner and an explicit type. `ChatMemory.CONVERSATION_ID` is a mandatory per-request framework key, **never to be used for trace IDs** and never replacing authentication/authorization.
 
-## 17. Checklist triển khai và nguồn tham khảo
+## 17. Deployment Checklist and References
 
-### Checklist trước khi phát hành
+### Pre-Release Checklist
 
-- [ ] Mỗi Advisor trong chain có `getName()` ổn định, phân biệt và không chứa PII.
-- [ ] Các Advisor có phụ thuộc logic không dùng chung `getOrder()`.
-- [ ] Đã kiểm tra thứ tự thật của memory, tool calling và các Advisor nghiệp vụ.
-- [ ] Biết request chạy theo order tăng dần còn response quay ngược.
-- [ ] Có registry khóa context với owner/type/schema/lifetime cho các key tùy biến.
-- [ ] Không chiếm `ChatMemory.CONVERSATION_ID`, `VectorStoreChatMemoryAdvisor.TOP_K` hoặc các key framework khác.
-- [ ] Không chuyển raw user input vào key dành cho scope/authorization.
-- [ ] Dữ liệu quan trọng được cấp/kiểm tra quyền ở service trước khi gọi ChatClient.
-- [ ] Custom Advisor dùng `request.mutate().context(key,value).build()` khi cần request mới.
-- [ ] Có kiểm tra xung đột, null, sai kiểu và không âm thầm ghi đè key.
-- [ ] Có test cho `CallAdvisor` và `StreamAdvisor` nếu logic áp dụng cả hai.
-- [ ] Không dùng field mutable singleton/ThreadLocal làm conversation ID dùng chung.
-- [ ] Có test hai user/tenant với ID khác nhau và RAG metadata filter.
-- [ ] Có idempotency, giới hạn token, retention và test request đồng thời.
-- [ ] Log/metric không chứa prompt nguyên văn, context nhạy cảm hoặc tool arguments.
-- [ ] Khi nâng Spring AI, xác minh lại reserved keys và order mặc định của phiên bản thực tế.
+- [ ] Every Advisor in the chain has a stable, distinct `getName()` containing no PII.
+- [ ] Logically dependent Advisors do not share the same `getOrder()`.
+- [ ] Verified actual orders of memory, tool calling, and business Advisors.
+- [ ] Accounted for requests running in ascending order and responses in reverse.
+- [ ] Maintained a context key registry with owner/type/schema/lifetime for custom keys.
+- [ ] Never hijacked `ChatMemory.CONVERSATION_ID`, `VectorStoreChatMemoryAdvisor.TOP_K`, or other framework keys.
+- [ ] Never placed raw user input into keys used for scope/authorization.
+- [ ] Important data has permissions issued/verified in the service before calling `ChatClient`.
+- [ ] Custom Advisors use `request.mutate().context(key,value).build()` when producing modified requests.
+- [ ] Checked for collisions, nulls, wrong types, and never silently overwritten keys.
+- [ ] Tested both `CallAdvisor` and `StreamAdvisor` if logic applies to both.
+- [ ] Never used singleton mutable fields or `ThreadLocal` as a shared conversation ID.
+- [ ] Tested two users/tenants with distinct IDs and RAG metadata filters.
+- [ ] Verified idempotency, token limits, retention, and concurrent requests.
+- [ ] Logs/metrics exclude verbatim prompts, sensitive context, and tool arguments.
+- [ ] When upgrading Spring AI, re-verified reserved keys and default orders of the target release.
 
-### Tài liệu Spring AI chính thức
+### Official Spring AI Documentation
 
-- [Spring AI 2.0 — Advisors API: getName, getOrder, CallAdvisor và StreamAdvisor](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html)
-- [Spring AI 2.0.1 — Javadoc Advisor và các hằng số order](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/api/Advisor.html)
+- [Spring AI 2.0 — Advisors API: getName, getOrder, CallAdvisor, and StreamAdvisor](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html)
+- [Spring AI 2.0.1 — Javadoc Advisor and order constants](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/advisor/api/Advisor.html)
 - [Spring AI 2.0.1 — Javadoc ChatClientRequest: prompt/context/mutate](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/ChatClientRequest.html)
 - [Spring AI 2.0.1 — Javadoc ChatClientRequest.Builder.context](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/ChatClientRequest.Builder.html)
-- [Spring AI 2.0.1 — Javadoc ChatClientResponse và Builder](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/ChatClientResponse.html)
-- [Spring AI 2.0 — ChatClient API và tham số Advisor theo request](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
-- [Spring AI 2.0 — Chat Memory và conversation ID bắt buộc](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
-- [Spring AI — Tool Calling và vị trí memory ngoài vòng tool](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.0 — Upgrade Notes, thay đổi khóa conversation](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html)
-- [Spring AI — API Session Memory và context keys của nhánh mới](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
-- [Spring AI — Chat Memory deprecation và hướng dẫn chuyển Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI 2.0.1 — Javadoc ChatClientResponse and Builder](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/client/ChatClientResponse.html)
+- [Spring AI 2.0 — ChatClient API and per-request Advisor parameters](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
+- [Spring AI 2.0 — Chat Memory and mandatory conversation ID](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
+- [Spring AI — Tool Calling and memory placement outside the tool loop](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.0 — Upgrade Notes, conversation key changes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html)
+- [Spring AI — Session Memory API and context keys on the new branch](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
+- [Spring AI — Chat Memory deprecation and Session Memory migration guide](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 
-**Lưu ý nâng cấp:** từ Spring AI **2.1.0**, các API `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` truyền thống bị đánh dấu deprecated để chuyển sang **Session Memory**; riêng `VectorStoreChatMemoryAdvisor` không bị deprecated theo tài liệu hiện hành. Session Memory có những **context keys và Advisor khác** (ví dụ `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY`). Không tự dùng các hằng số hoặc giả định về order của Spring AI 2.0 cho Session Memory mà chưa đối chiếu API phiên bản đích.
+**Upgrade note:** starting in Spring AI **2.1.0**, traditional `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` APIs are marked deprecated in favor of **Session Memory**; `VectorStoreChatMemoryAdvisor` itself is not deprecated per current docs. Session Memory introduces **different context keys and Advisors** (such as `SessionMemoryAdvisor.SESSION_ID_CONTEXT_KEY`). Do not apply Spring AI 2.0 order assumptions or constants to Session Memory without checking the target release API.
 
-**Kết luận:** Tùy biến Advisor đáng tin cậy bắt đầu từ ba quyết định nhỏ nhưng có sức ảnh hưởng lớn: **tên Advisor phân biệt và ổn định**, **thứ tự phản ánh đúng phụ thuộc request/response**, **khóa context có namespace và quyền sở hữu rõ ràng**. Kết hợp chúng với quyền truy cập conversation tại service, kiểm thử chuỗi thực tế, giới hạn ghi nhớ và kiểm soát dữ liệu nhạy cảm để tránh một thay đổi logging hay retrieval làm sai toàn bộ hội thoại.
+**Conclusion:** Reliable Advisor customization begins with three small yet high-impact decisions: **distinct and stable Advisor names**, **orders reflecting true request/response dependencies**, and **namespaced context keys with clear ownership**. Combine them with service-layer conversation authorization, real-chain testing, bounded memory, and sensitive-data controls so a logging or retrieval tweak never corrupts an entire conversation.

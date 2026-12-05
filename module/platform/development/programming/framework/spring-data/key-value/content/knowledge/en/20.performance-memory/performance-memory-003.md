@@ -1,12 +1,12 @@
-# Ảnh hưởng số lượng entity, keyspace và kích thước đối tượng
+# Impact of Entity Count, Keyspaces, and Object Size
 
-Với Spring Data KeyValue dùng Map adapter, dữ liệu được giữ trong heap của JVM. Mức tiêu thụ bộ nhớ không chỉ phụ thuộc số entity mà còn phụ thuộc số keyspace, kiểu ID, cấu trúc Map, kích thước object graph mà mỗi entity tham chiếu tới và các cấu trúc tạm thời phát sinh khi truy vấn. Một keyspace có nhiều entity nhỏ có đặc tính bộ nhớ khác với nhiều keyspace chỉ chứa vài entity, và cả hai khác với một số ít entity nhưng mỗi entity giữ một collection hoặc mảng dữ liệu rất lớn.
+With Spring Data KeyValue using the Map adapter, data is kept in the JVM heap. Memory consumption depends not only on the number of entities, but also on the number of keyspaces, ID types, Map structure, the size of the object graph referenced by each entity, and temporary structures allocated during queries. One keyspace with many small entities has different memory characteristics from many keyspaces with only a few entities each, and both differ from a small number of entities where each holds a very large collection or byte array.
 
-Để dự đoán và kiểm soát bộ nhớ, cần nhìn vào toàn bộ dữ liệu được giữ lại từ store, thay vì chỉ đếm số bản ghi. Bài học này tập trung vào Map-backed storage của Spring Data KeyValue, đồng thời chỉ ra những điểm cần đo lại khi đổi sang adapter khác.
+To predict and control memory, you need to look at all data retained from the store rather than just counting records. This lesson focuses on Spring Data KeyValue's Map-backed storage while also highlighting what needs to be re-measured when switching to another adapter.
 
-## 1. Mô hình bộ nhớ của Map adapter
+## 1. Memory Model of the Map Adapter
 
-MapKeyValueAdapter tổ chức dữ liệu theo keyspace. Có thể hình dung store ở dạng:
+`MapKeyValueAdapter` organizes data by keyspace. You can visualize the store as:
 
 ~~~text
 Map<String, Map<Object, Object>>
@@ -20,39 +20,39 @@ Map<String, Map<Object, Object>>
                          +-- "C-200" -> Customer object
 ~~~
 
-Map ngoài ánh xạ tên keyspace tới Map bên trong. Map bên trong ánh xạ ID tới object. Vì vậy, mỗi bản ghi được định vị bằng cặp (keyspace, id).
+The outer Map maps keyspace names to inner Maps. Each inner Map maps IDs to objects. Thus, every record is located by a `(keyspace, id)` pair.
 
-Với Map adapter, giá trị thường được giữ dưới dạng object reference trong bộ nhớ của tiến trình. Adapter không mặc định tuần tự hóa entity thành bytes rồi ghi ra đĩa. Khi Map giữ tham chiếu tới Product, JVM cũng phải giữ các object mà Product còn tham chiếu và vẫn có thể truy cập được từ root đó.
+With the Map adapter, values are typically kept as object references in process memory. The adapter does not by default serialize entities into bytes and write them to disk. When the Map holds a reference to `Product`, the JVM must also keep any objects that `Product` references and that remain reachable from that root.
 
-Có thể mô hình hóa tổng bộ nhớ được giữ lại như sau:
+The total retained memory can be modeled as:
 
 ~~~text
-Heap được giữ bởi Map store
-  = cấu trúc adapter và store
-  + cấu trúc Map cho từng keyspace
-  + chi phí entry và khóa ID
-  + object gốc của mỗi entity
-  + object graph mà entity tham chiếu
-  + các cấu trúc phụ trợ còn được giữ tham chiếu
+Heap retained by Map store
+  = adapter and store structures
+  + Map structure for each keyspace
+  + entry and ID key overhead
+  + root object of each entity
+  + object graph referenced by entities
+  + auxiliary structures still referenced
 ~~~
 
-Đây là mô hình tư duy, không phải công thức byte chính xác. Kích thước thật phụ thuộc JVM, phiên bản, cấu hình object layout, loại Map, kiểu ID và cấu trúc object graph.
+This is a mental model, not an exact byte formula. Actual size depends on the JVM, version, object layout settings, Map type, ID type, and object graph structure.
 
-## 2. Số lượng entity ảnh hưởng đến bộ nhớ như thế nào?
+## 2. How Does Entity Count Affect Memory?
 
-Mỗi entity được lưu tạo thêm ít nhất một entry trong Map của keyspace. Entry cần giữ khóa ID, tham chiếu tới giá trị và thông tin quản lý nội bộ của Map. Bản thân entity cùng object graph của nó cũng chiếm heap.
+Each stored entity adds at least one entry to the keyspace's Map. That entry must hold the ID key, a reference to the value, and internal Map management metadata. The entity itself and its object graph also occupy heap space.
 
-Khi số entity tăng:
+As entity count increases:
 
-- Số entry trong Map tăng.
-- Số khóa ID và object entity được giữ lại tăng.
-- Các Map có thể phải tăng dung lượng bảng nội bộ khi vượt ngưỡng tải.
-- Garbage Collector phải theo dõi và quét một tập object lớn hơn.
-- Các thao tác duyệt, lọc và sắp xếp thường phải xử lý nhiều phần tử hơn.
+- The number of entries in the Map increases.
+- The number of retained ID keys and entity objects increases.
+- Maps may have to resize their internal tables when load thresholds are exceeded.
+- The Garbage Collector must track and scan a larger set of objects.
+- Iteration, filtering, and sorting operations typically have to process more elements.
 
-Ví dụ, 10.000 sản phẩm có cấu trúc đơn giản có thể dùng ít bộ nhớ hơn 1.000 sản phẩm nếu mỗi sản phẩm chứa hàng nghìn ảnh dưới dạng byte[]. Số entity chỉ là một phần của bài toán.
+For example, 10,000 products with a simple structure can use less memory than 1,000 products if each product embeds thousands of images as `byte[]`. Entity count is only part of the equation.
 
-### Ví dụ entity gọn
+### Lean Entity Example
 
 ~~~java
 package com.example.keyvalue.product;
@@ -104,61 +104,61 @@ public class Product {
 }
 ~~~
 
-Entity trên giữ thông tin mô tả và một URL ảnh. Nếu ứng dụng lưu dữ liệu ảnh nhị phân lớn trực tiếp vào từng Product, bộ nhớ tăng theo kích thước của các mảng byte được giữ lại, không chỉ theo số lượng sản phẩm.
+The entity above holds descriptive attributes and an image URL. If the application stores large binary image data directly inside each `Product`, memory grows with the size of the retained byte arrays, not just the product count.
 
-### Cùng số entity nhưng dung lượng khác nhau
+### Same Entity Count, Different Memory Footprint
 
-| Tập dữ liệu | Số entity | Nội dung mỗi entity | Hệ quả |
+| Dataset | Entity Count | Content per Entity | Consequence |
 |---|---:|---|---|
-| A | 10.000 | ID, tên, giá, URL | Object graph tương đối nhỏ |
-| B | 10.000 | Thêm mô tả dài và nhiều tag | Mỗi entity giữ thêm String và collection |
-| C | 10.000 | Mỗi entity giữ ảnh nhị phân 500 KB | Mảng byte làm dung lượng tăng rất mạnh |
-| D | 1.000 | Mỗi entity giữ lịch sử gồm hàng nghìn object | Ít root entity nhưng object graph lớn |
+| A | 10,000 | ID, name, price, URL | Relatively small object graph |
+| B | 10,000 | Added long description and many tags | Each entity holds more Strings and collections |
+| C | 10,000 | Each entity holds a 500 KB binary image | Byte arrays cause footprint to grow sharply |
+| D | 1,000 | Each entity holds a history of thousands of objects | Few root entities but large object graphs |
 
-Không thể kết luận tập nào dùng bao nhiêu MB chỉ từ bảng này. Cần đo trên đúng JDK, cấu hình JVM và dữ liệu đại diện.
+You cannot conclude how many MB each dataset uses from this table alone. Measure on the exact JDK, JVM configuration, and representative data.
 
-## 3. Chi phí của keyspace
+## 3. Keyspace Overhead
 
-Keyspace là một nhóm dữ liệu logic. Trong Map adapter, mỗi keyspace có Map riêng để chứa các entry của nhóm đó. Vì vậy, ngoài chi phí entity, mỗi keyspace còn có chi phí cho:
+A keyspace is a logical group of data. In the Map adapter, each keyspace has its own Map to hold the entries of that group. Therefore, beyond entity costs, each keyspace carries overhead for:
 
-- Tên keyspace và object String đại diện tên đó.
-- Entry của Map ngoài.
-- Map bên trong và cấu trúc bảng của nó.
-- Metadata hoặc wrapper do implementation store sử dụng.
+- The keyspace name and the `String` object representing it.
+- The outer Map entry.
+- The inner Map and its internal table structure.
+- Metadata or wrappers used by the store implementation.
 
-Một keyspace có rất ít entity vẫn có chi phí cố định cho Map và entry tương ứng. Khi tạo ra rất nhiều keyspace nhỏ, phần overhead cấu trúc có thể trở nên đáng kể so với dữ liệu thực tế.
+A keyspace with very few entities still carries fixed overhead for its Map and corresponding entry. When creating very many small keyspaces, structural overhead can become significant compared to the actual data.
 
-Ví dụ:
+Example:
 
 ~~~text
-Thiết kế A: một keyspace cho một tập dữ liệu
-products -> Map có 100.000 entity
+Design A: one keyspace for a dataset
+products -> Map with 100,000 entities
 
-Thiết kế B: một keyspace cho từng nhóm nhỏ
-products-0001 -> Map có 10 entity
-products-0002 -> Map có 10 entity
+Design B: one keyspace per small group
+products-0001 -> Map with 10 entities
+products-0002 -> Map with 10 entities
 ...
-products-10000 -> Map có 10 entity
+products-10000 -> Map with 10 entities
 ~~~
 
-Hai thiết kế có cùng tổng số entity, nhưng thiết kế B tạo thêm nhiều Map và entry ở cấp keyspace. Không nên tạo keyspace theo từng entity hoặc từng request nếu không có lý do phân vùng rõ ràng.
+Both designs hold the same total number of entities, but Design B creates many additional Maps and keyspace-level entries. Do not create a keyspace per entity or per request without a clear partitioning reason.
 
-Keyspace cũng không tự tạo ra một vùng heap độc lập. Tất cả Map và object vẫn thuộc heap của JVM. Chia dữ liệu thành nhiều keyspace giúp phân nhóm và định vị logic; nó không thay thế giới hạn bộ nhớ, cô lập tiến trình hay cơ chế quota.
+Keyspaces also do not create independent heap regions. All Maps and objects still reside in the JVM heap. Splitting data into keyspaces provides logical grouping and addressing; it does not replace memory limits, process isolation, or quota enforcement.
 
-### Số lượng keyspace và số lượng entity là hai biến khác nhau
+### Keyspace Count and Entity Count Are Two Separate Variables
 
-| Mô hình | Số keyspace | Tổng entity | Đặc điểm |
+| Pattern | Keyspace Count | Total Entities | Characteristics |
 |---|---:|---:|---|
-| Một vùng lớn | 1 | 50.000 | Ít Map bên trong, nhiều entry trong một Map |
-| Một vài nhóm | 10 | 50.000 | Có thêm overhead Map nhưng dễ chia nhóm logic |
-| Rất nhiều nhóm nhỏ | 5.000 | 50.000 | Nhiều Map nhỏ và nhiều entry ở Map ngoài |
-| Nhiều vùng rỗng | 5.000 | 0 | Có thể vẫn giữ overhead nếu các keyspace đã được tạo và lưu lại |
+| One large space | 1 | 50,000 | Few inner Maps, many entries in one Map |
+| A few groups | 10 | 50,000 | Additional Map overhead, easy logical grouping |
+| Many small groups | 5,000 | 50,000 | Many small Maps and many outer Map entries |
+| Many empty spaces | 5,000 | 0 | May still retain overhead if keyspaces were created and stored |
 
-Map adapter hoặc KeySpaceStore cụ thể có thể tạo Map theo cách lazy, tức chỉ tạo khi keyspace được truy cập lần đầu. Vì vậy, số keyspace đã khai báo trong code không nhất thiết bằng số Map đang tồn tại. Hãy phân biệt keyspace được định nghĩa, keyspace đã được truy cập và keyspace đang có dữ liệu.
+A specific Map adapter or `KeySpaceStore` may create Maps lazily—only when a keyspace is first accessed. Therefore, the number of keyspaces declared in code does not necessarily equal the number of Maps currently allocated. Distinguish between defined keyspaces, accessed keyspaces, and keyspaces containing data.
 
-## 4. Kích thước entity và object graph
+## 4. Entity Size and Object Graphs
 
-Khi đánh giá kích thước entity, không chỉ nhìn vào các field khai báo trực tiếp. Một entity có thể tham chiếu tới object khác, collection, array hoặc một đồ thị object nhiều cấp.
+When assessing entity size, do not look only at directly declared fields. An entity can reference other objects, collections, arrays, or a multi-level object graph.
 
 ~~~text
 Product
@@ -178,20 +178,20 @@ Product
         └── ...
 ~~~
 
-Khi Map giữ Product, object graph có thể bao gồm:
+When the Map holds `Product`, the object graph may include:
 
-- Object Product.
-- Các object String được tham chiếu.
-- Object BigDecimal và các thành phần số của nó.
-- Object collection cùng backing array hoặc node nội bộ.
-- Từng phần tử trong collection.
-- Các object lồng nhau và các object mà chúng tiếp tục tham chiếu.
+- The `Product` object.
+- Referenced `String` objects.
+- `BigDecimal` objects and their numeric components.
+- Collection objects along with their backing arrays or internal nodes.
+- Each element inside the collections.
+- Nested objects and the objects they further reference.
 
-Vì vậy, field kiểu List<PriceChange> có thể chiếm nhiều bộ nhớ hơn nhiều field scalar cộng lại. Một collection lớn cũng làm tăng chi phí duyệt và xử lý, ngoài dung lượng lưu giữ.
+Consequently, a `List<PriceChange>` field can consume far more memory than many scalar fields combined. A large collection also increases traversal and processing costs in addition to storage size.
 
-### Mảng và payload lớn
+### Large Arrays and Payloads
 
-Không nên giữ payload lớn như ảnh, video, file PDF hoặc nội dung nhị phân trong mỗi entity Map nếu ứng dụng chỉ cần tra cứu metadata. Có thể lưu payload ở object storage hoặc một hệ thống lưu trữ phù hợp, rồi giữ định danh hoặc URI trong entity:
+Do not keep large payloads such as images, videos, PDF files, or binary content inside every Map entity if the application only needs to look up metadata. Store payloads in object storage or a suitable storage system, and keep only an identifier or URI in the entity:
 
 ~~~java
 public class Product {
@@ -204,13 +204,13 @@ public class Product {
 }
 ~~~
 
-Entity chỉ giữ imageObjectKey; service dùng một thành phần lưu trữ riêng để tải nội dung khi thật sự cần. Cách này giúp Map store giữ dữ liệu mô tả nhỏ hơn và tránh giữ các mảng byte lớn trong heap.
+The entity only holds `imageObjectKey`; the service uses a separate storage component to load content when actually needed. This keeps descriptive data in the Map store smaller and avoids retaining large byte arrays in the heap.
 
-## 5. Object reference và dữ liệu dùng chung
+## 5. Object References and Shared Data
 
-Map adapter giữ object reference, nên không thể cộng kích thước object graph của từng entity một cách máy móc nếu nhiều entity cùng tham chiếu một object.
+Because the Map adapter holds object references, you cannot mechanically sum the object graph size of each entity if multiple entities reference the same object.
 
-Ví dụ hai sản phẩm có thể cùng tham chiếu một object Category:
+For example, two products may reference the same `Category` object:
 
 ~~~text
 Map products
@@ -221,13 +221,13 @@ Map products
                   "Accessories"
 ~~~
 
-Trong heap, Category chỉ là một object nếu cả hai field cùng trỏ tới đúng instance đó. Nếu mỗi sản phẩm tạo một bản sao Category riêng, bộ nhớ tăng theo số bản sao.
+On the heap, `Category` is only one object if both fields point to that exact instance. If each product constructs its own `Category` copy, memory grows with the number of copies.
 
-Ngược lại, một object dùng chung có thể giữ lại nhiều dữ liệu ngoài dự kiến. Nếu Product tham chiếu tới một ApplicationContext, cache lớn hoặc một service object, cả đồ thị mà object đó giữ có thể tiếp tục sống. Tránh đưa các thành phần hạ tầng hoặc object graph lớn không cần thiết vào entity.
+Conversely, a shared object can retain far more data than expected. If `Product` references an `ApplicationContext`, a large cache, or a service object, the entire graph held by that object can remain alive. Avoid placing infrastructure components or unnecessarily large object graphs inside entities.
 
-### Thay đổi object sau khi lưu
+### Mutating Objects After Saving
 
-Với Map adapter, nếu Map giữ cùng tham chiếu tới entity, thay đổi field trên instance đó có thể được nhìn thấy khi đọc lại mà không có lời gọi save mới:
+With the Map adapter, if the Map holds the same reference to the entity, modifying fields on that instance may be visible on subsequent reads without another save call:
 
 ~~~java
 Product product = new Product(
@@ -239,121 +239,121 @@ Product product = new Product(
 
 operations.insert(product);
 
-// Nếu adapter giữ cùng object reference, giá trị mới có thể
-// được quan sát qua lần đọc tiếp theo.
+// If the adapter retains the same object reference, the new value
+// may be observed on the next read.
 product.setName("Mechanical Keyboard");
 ~~~
 
-Đây là hành vi gắn với Map-backed object reference, không phải cam kết chung của mọi adapter KeyValue. Adapter có serialization hoặc copy object có thể có semantics khác.
+This behavior is tied to Map-backed object references, not a universal guarantee across all KeyValue adapters. Adapters that serialize or copy objects may have different semantics.
 
-## 6. Chi phí của khóa ID và cấu trúc Map
+## 6. Cost of ID Keys and Map Structures
 
-ID cũng chiếm bộ nhớ. Một ID kiểu String cần object String và phần dữ liệu ký tự/byte tương ứng; một ID kiểu UUID hoặc số có object layout khác. Ngoài ID, Map cần giữ entry và tham chiếu tới giá trị.
+IDs also consume memory. A `String` ID requires a `String` object and its character/byte backing array; a `UUID` or numeric ID has a different object layout. Besides the ID, the Map must hold an entry and a value reference.
 
-Với Map dựa trên hash, dung lượng bảng nội bộ thường tăng theo số entry và ngưỡng tải. Khi Map mở rộng, nó có thể cấp phát bảng mới và phân bố lại entry. Trong quá trình resize, có thể tồn tại các cấp phát tạm thời làm heap sử dụng tăng trước khi GC thu hồi cấu trúc cũ.
+For hash-based Maps, internal table capacity generally grows with entry count and load factor. When a Map resizes, it may allocate a new table and redistribute entries. During resizing, temporary allocations can cause used heap to spike before GC reclaims the old structure.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- ID ngắn không loại bỏ chi phí object và entry.
-- Nhiều ID dài tạo thêm bộ nhớ cho các object khóa.
-- Object ID tùy chỉnh cần equals và hashCode ổn định.
-- Hash collision có thể ảnh hưởng hiệu năng truy cập.
-- Xóa entry không nhất thiết làm bảng Map co lại ngay.
-- Chi tiết dung lượng bảng phụ thuộc implementation Map và JDK.
+- Short IDs do not eliminate object and entry overhead.
+- Many long IDs add memory for key objects.
+- Custom ID objects require stable `equals` and `hashCode`.
+- Hash collisions can impact access performance.
+- Deleting entries does not necessarily shrink the Map table immediately.
+- Exact table capacity details depend on the Map implementation and JDK.
 
-Không nên giả định mọi adapter đều dùng cùng một kiểu Map. MapKeyValueAdapter có thể nhận Map hoặc KeySpaceStore tùy chỉnh; do đó, số byte overhead và đặc tính resize cần được đo trên cấu hình thực tế.
+Do not assume every adapter uses the same Map implementation. `MapKeyValueAdapter` can accept a custom `Map` or `KeySpaceStore`; therefore, byte overhead and resize behavior should be measured on the actual configuration.
 
-## 7. Cách xóa dữ liệu ảnh hưởng tới heap
+## 7. How Deleting Data Affects the Heap
 
-Khi xóa một entry khỏi Map, adapter bỏ tham chiếu từ store tới object đó. Object và object graph của nó chỉ đủ điều kiện để Garbage Collector thu hồi nếu không còn tham chiếu nào khác từ root đang sống.
+When an entry is deleted from the Map, the adapter drops the store's reference to that object. The object and its object graph only become eligible for Garbage Collector reclamation if no other references from live roots remain.
 
-Ví dụ, xóa khỏi repository nhưng vẫn giữ object trong một cache hoặc collection static thì dữ liệu vẫn còn trong heap:
+For example, deleting from a repository while still holding the object in a cache or static collection keeps the data on the heap:
 
 ~~~java
 Product product = products.findById("P-100").orElseThrow();
 
 products.deleteById("P-100");
 
-// Biến product vẫn tham chiếu tới object.
-// Object chưa thể được thu hồi cho tới khi tham chiếu này không còn sống.
+// The product variable still references the object.
+// The object cannot be reclaimed until this reference is no longer live.
 ~~~
 
-Ngoài ra, một Map có thể giữ lại bảng nội bộ đã mở rộng ngay cả khi nhiều entry bị xóa. Vì thế, số entity hiện tại giảm không có nghĩa heap đã lập tức giảm tương ứng. JVM cũng có thể giữ heap đã cấp phát để tái sử dụng thay vì trả ngay bộ nhớ cho hệ điều hành.
+Additionally, a Map may retain its expanded internal table even after many entries are deleted. Thus, a drop in current entity count does not mean heap usage immediately drops proportionally. The JVM may also keep allocated heap for reuse rather than immediately returning memory to the OS.
 
-Khi dọn dữ liệu:
+When cleaning up data:
 
-1. Xác định đúng keyspace và phạm vi cần xóa.
-2. Xóa entry qua repository/template hoặc API quản trị đã thiết kế.
-3. Giải phóng các collection, cache hoặc tham chiếu ứng dụng không còn cần thiết.
-4. Theo dõi heap sau khi GC có cơ hội chạy.
-5. Kiểm tra Map/store có giữ cấu trúc lớn hoặc keyspace rỗng lâu dài hay không.
+1. Identify the exact keyspace and scope to delete.
+2. Delete entries via the repository/template or designed administrative API.
+3. Release collections, caches, or application references that are no longer needed.
+4. Observe heap usage after GC has had a chance to run.
+5. Check whether the Map/store retains oversized structures or long-lived empty keyspaces.
 
-Không dùng System.gc() như một cách bảo đảm giải phóng bộ nhớ. Đây chỉ là gợi ý cho JVM và không chứng minh object đã được thu hồi.
+Do not use `System.gc()` as a guaranteed way to free memory. It is merely a hint to the JVM and does not prove objects have been reclaimed.
 
-## 8. Số lượng keyspace ảnh hưởng tới vận hành ra sao?
+## 8. How Keyspace Count Affects Operations
 
-Keyspace không chỉ tạo overhead bộ nhớ. Nó còn ảnh hưởng tới cách ứng dụng quản lý dữ liệu:
+Keyspaces do not only introduce memory overhead. They also affect how the application manages data:
 
-- Nhiều keyspace cần nhiều Map và metadata hơn.
-- Một thao tác findAll hoặc count thường làm việc trong keyspace của entity tương ứng.
-- Một keyspace quá lớn làm tăng lượng dữ liệu cần duyệt khi query theo thuộc tính.
-- Việc xóa toàn bộ một keyspace có thể giải phóng nhiều object graph nếu không còn tham chiếu khác.
-- Tạo keyspace động liên tục có thể làm store giữ lại nhiều Map nhỏ nếu không có chính sách dọn.
+- More keyspaces require more Maps and metadata.
+- A `findAll` or `count` operation typically operates within the corresponding entity's keyspace.
+- An overly large keyspace increases the amount of data scanned during property queries.
+- Deleting an entire keyspace can free a large object graph if no other references exist.
+- Continuously creating dynamic keyspaces can cause the store to accumulate many small Maps if there is no cleanup policy.
 
-Không nên tạo keyspace cho từng user, session hoặc request một cách tùy tiện. Nếu cần phân vùng dữ liệu, hãy so sánh chi phí Map bổ sung với lợi ích quản lý và phạm vi truy cập. Với dữ liệu có vòng đời ngắn, cần có chính sách hết hạn và xóa keyspace rõ ràng; Map adapter cơ bản không nên được mặc định là tự có TTL.
+Do not create keyspaces arbitrarily per user, session, or request. If data partitioning is needed, weigh the extra Map overhead against management and access-scoping benefits. For short-lived data, establish an explicit expiration and keyspace deletion policy; the basic Map adapter should not be assumed to have built-in TTL.
 
-## 9. Tác động tới truy vấn, sorting và phân trang
+## 9. Impact on Querying, Sorting, and Pagination
 
-Tra cứu trực tiếp bằng ID thường có thể dùng khóa Map và có thời gian truy cập trung bình gần hằng số với hash map phù hợp. Truy vấn theo thuộc tính như name, status hoặc nested property thường phải đánh giá nhiều entity trong keyspace nếu không có index riêng.
+Direct lookup by ID can usually use the Map key and achieve near-constant average access time with an appropriate hash map. Querying by properties such as `name`, `status`, or nested properties typically requires evaluating many entities in the keyspace if no separate index exists.
 
-Khi số entity trong keyspace tăng:
+As the number of entities in a keyspace grows:
 
-- find(query, keyspace) có thể phải duyệt nhiều object hơn.
-- count(query, keyspace) có thể phải đánh giá điều kiện trên nhiều object.
-- exists(query, keyspace) có thể dừng khi tìm được kết quả đầu tiên, nhưng trường hợp không có kết quả có thể phải xét toàn bộ tập.
-- Sorting có thể cần xử lý toàn bộ tập kết quả và thường có chi phí cỡ O(n log n) phép so sánh.
-- Paging không đảm bảo chỉ đọc hoặc sắp xếp đúng số phần tử của một trang; adapter có thể phải xử lý tập lớn trước khi cắt trang.
+- `find(query, keyspace)` may have to iterate over more objects.
+- `count(query, keyspace)` may have to evaluate conditions across more objects.
+- `exists(query, keyspace)` may stop upon finding the first match, but the no-match case may still examine the entire set.
+- Sorting may need to process the entire result set and typically requires roughly O(n log n) comparisons.
+- Paging does not guarantee reading or sorting only one page's worth of elements; the adapter may have to process a large set before slicing the page.
 
-Một entity lớn làm tăng chi phí giữ dữ liệu và có thể làm property access, so sánh hoặc copy kết quả đắt hơn. Một keyspace có nhiều entity nhỏ có thể nhẹ hơn về object graph nhưng vẫn tốn CPU khi query quét toàn bộ.
+Large entities increase data retention costs and can make property access, comparison, or result copying more expensive. A keyspace with many small entities may have lighter object graphs yet still consume significant CPU when queries scan the full set.
 
-Nếu ứng dụng cần truy vấn thường xuyên trên hàng trăm nghìn hoặc hàng triệu bản ghi, cần đánh giá adapter có index hoặc khả năng lọc/sort ở backend thay vì giả định Map adapter sẽ đáp ứng tốt.
+If your application needs frequent queries across hundreds of thousands or millions of records, evaluate an adapter with indexes or backend-side filtering/sorting rather than assuming the Map adapter will perform well.
 
-## 10. Ước lượng bộ nhớ trước khi triển khai
+## 10. Estimating Memory Before Deployment
 
-Không có một con số byte cố định cho một entity Java. Kích thước phụ thuộc vào:
+There is no single fixed byte count for a Java entity. Size depends on:
 
-- JDK và object layout (compressed oops, alignment, header).
-- Kiểu field: primitive, wrapper, String, array hay collection.
-- Kích thước và số lượng phần tử trong collection.
-- Độ sâu object graph và object được chia sẻ.
-- Kiểu Map, số entry và dung lượng bảng.
-- Số lượng keyspace và tên keyspace.
-- Các tham chiếu phụ do ứng dụng giữ ngoài Map adapter.
+- JDK and object layout (compressed oops, alignment, headers).
+- Field types: primitives, wrappers, `String`, arrays, or collections.
+- Sizes and element counts of collections.
+- Object graph depth and shared objects.
+- Map implementation, entry count, and table capacity.
+- Number of keyspaces and keyspace names.
+- Auxiliary references held by the application outside the Map adapter.
 
-Có thể dùng mô hình gần đúng để lập kế hoạch:
+You can use an approximate model for planning:
 
 ~~~text
-Tổng heap tăng thêm
-  ≈ số keyspace × overhead mỗi keyspace
-  + số entity × overhead entry/ID/entity
-  + tổng kích thước object graph còn được giữ
-  + bộ nhớ tạm cho query, sort và resize
+Total additional heap
+  ≈ keyspace count × per-keyspace overhead
+  + entity count × entry/ID/entity overhead
+  + total retained object graph size
+  + temporary memory for queries, sorting, and resizing
 ~~~
 
-Mô hình này hữu ích để xác định biến nào cần đo, nhưng không dùng để tính capacity cuối cùng bằng cách lấy một kích thước object nhân với số lượng entity. Cần đo trên dữ liệu có phân bố kích thước tương tự môi trường thực.
+This model helps identify which variables to measure, but do not calculate final capacity by multiplying one object size by the entity count. Measure on data with a size distribution representative of production.
 
-### So sánh hai chiến lược mô hình
+### Comparing Two Modeling Strategies
 
-| Chiến lược | Nội dung trong Map entity | Ưu điểm | Chi phí cần theo dõi |
+| Strategy | Contents in Map Entity | Pros | Costs to Monitor |
 |---|---|---|---|
-| Entity đầy đủ | Metadata, mô tả dài, tags, lịch sử, payload | Đọc một lần có nhiều dữ liệu | Object graph lớn, GC và query nặng |
-| Entity gọn | ID, trạng thái, metadata chính, reference tới payload | Heap nhỏ hơn, query nhẹ hơn | Có thể cần đọc thêm từ store khác |
+| Full entity | Metadata, long description, tags, history, payload | Single read gets rich data | Large object graph, heavy GC and queries |
+| Lean entity | ID, status, core metadata, reference to payload | Smaller heap, lighter queries | May require additional reads from another store |
 
-Không phải lúc nào cũng nên tách mọi field thành một kho riêng. Hãy cân bằng giữa bộ nhớ, số lần truy cập, tính nhất quán và độ phức tạp vận hành.
+Splitting every field into a separate store is not always desirable. Balance memory, access count, consistency, and operational complexity.
 
-## 11. Đo heap trong ứng dụng
+## 11. Measuring Heap in the Application
 
-Một phép đo đơn giản có thể đọc heap đã dùng trước và sau khi nạp dữ liệu:
+A simple measurement can read used heap before and after loading data:
 
 ~~~java
 public final class HeapUsage {
@@ -368,7 +368,7 @@ public final class HeapUsage {
 }
 ~~~
 
-Ví dụ đo trong một bài thử:
+Measurement example in a test run:
 
 ~~~java
 long before = HeapUsage.usedHeapBytes();
@@ -389,47 +389,47 @@ long delta = after - before;
 System.out.printf("Heap delta: %,d bytes%n", delta);
 ~~~
 
-Đây chỉ là phép đo thô. Heap có thể thay đổi vì JIT, class loading, log buffer, cache, GC và những object khác trong ứng dụng. Để phép đo có ý nghĩa hơn:
+This is only a rough measurement. Heap can fluctuate due to JIT compilation, class loading, log buffers, caches, GC, and other objects in the application. To make measurements more meaningful:
 
-1. Chạy cùng một phiên bản JDK và cùng cấu hình JVM.
-2. Khởi động ứng dụng và làm nóng code trước khi đo.
-3. Dùng dữ liệu có phân bố kích thước đại diện.
-4. Đo nhiều lần và so sánh xu hướng thay vì dựa vào một lần chạy.
-5. Chạy thử riêng cho các kích thước dataset khác nhau.
-6. Ghi lại số entity, số keyspace, tổng kích thước payload và heap delta.
+1. Run the same JDK version and JVM configuration.
+2. Start the application and warm up the code before measuring.
+3. Use data with a representative size distribution.
+4. Measure multiple times and compare trends rather than relying on a single run.
+5. Run separate tests for different dataset sizes.
+6. Record entity count, keyspace count, total payload size, and heap delta.
 
-Không lấy heap delta của một lần chạy chia cho số entity rồi coi đó là kích thước chính xác của một entity. Đây chỉ là trung bình gần đúng trong đúng điều kiện đo.
+Do not divide a single run's heap delta by the entity count and treat it as the exact size of one entity. That is only a rough average under those exact measurement conditions.
 
-## 12. Dùng JFR, heap dump và JOL để điều tra
+## 12. Using JFR, Heap Dumps, and JOL to Investigate
 
-Khi cần tìm nguyên nhân heap tăng, các công cụ của JVM cung cấp góc nhìn sâu hơn.
+When you need to find why heap usage is growing, JVM tools provide deeper visibility.
 
 ### Java Flight Recorder (JFR)
 
-JFR ghi nhận sự kiện cấp phát object, hoạt động GC, thread và nhiều thông tin runtime. Dùng JFR trong một lượt tải đại diện để xác định loại object nào được cấp phát nhiều và thời điểm heap tăng.
+JFR records object allocation events, GC activity, threads, and other runtime metrics. Run JFR during a representative load test to identify which object types are allocated heavily and when heap grows.
 
-JFR hữu ích khi cần trả lời:
+JFR helps answer:
 
-- Object nào được tạo nhiều nhất?
-- Phần nào tạo allocation rate cao?
-- GC chạy thường xuyên ở thời điểm nào?
-- Tải truy vấn hoặc ghi dữ liệu có làm heap dao động mạnh không?
+- Which objects are allocated most frequently?
+- Which code paths generate high allocation rates?
+- When does GC run most frequently?
+- Does query or write load cause sharp heap fluctuations?
 
-### Heap dump
+### Heap Dump
 
-Heap dump cho phép xem object nào đang được giữ lại, đường tham chiếu nào dẫn tới chúng và đâu là dominator giữ phần lớn heap. Có thể dùng công cụ như Eclipse MAT hoặc VisualVM để phân tích.
+A heap dump lets you inspect which objects are retained, what reference paths reach them, and which dominators hold most of the heap. Tools such as Eclipse MAT or VisualVM can analyze heap dumps.
 
-Ví dụ, nếu xóa entity nhưng heap vẫn cao, kiểm tra:
+For example, if entities were deleted yet heap stays high, check for:
 
-- Collection static hoặc cache còn giữ entity.
-- Listener, callback hoặc thread local giữ object.
-- Iterator hoặc kết quả query còn được giữ.
-- Một object gốc tham chiếu tới cả graph lớn.
-- Store còn giữ keyspace hoặc entry chưa được xóa.
+- Static collections or caches still holding entities.
+- Listeners, callbacks, or thread-locals holding objects.
+- Iterators or query results still referenced.
+- A root object referencing an entire large graph.
+- The store still retaining uncleaned keyspaces or entries.
 
 ### Java Object Layout (JOL)
 
-JOL có thể giúp quan sát layout và kích thước object graph trong một JVM cụ thể:
+JOL helps inspect object layout and object graph size in a specific JVM:
 
 ~~~java
 import org.openjdk.jol.info.GraphLayout;
@@ -440,133 +440,133 @@ System.out.println(GraphLayout.parseInstance(product).toFootprint());
 System.out.println(GraphLayout.parseInstance(product).totalSize());
 ~~~
 
-Kết quả của JOL phụ thuộc JVM đang chạy và graph được truyền vào. Nó giúp hiểu kích thước object graph của một entity, nhưng không tự tính chính xác phần overhead Map entry, toàn bộ store, các object dùng chung hoặc phần heap khác của ứng dụng. Muốn đo tổng retained heap, hãy dùng heap dump và công cụ phân tích dominator/retained size.
+JOL output depends on the running JVM and the passed object graph. It helps understand a single entity's object graph size, but does not automatically account for Map entry overhead, the entire store, shared objects, or other application heap usage. To measure total retained heap, use a heap dump and dominator/retained-size analysis.
 
-## 13. Thiết kế entity để kiểm soát bộ nhớ
+## 13. Designing Entities to Control Memory
 
-Một số lựa chọn thiết kế giúp tránh giữ dữ liệu lớn không cần thiết:
+Several design choices help avoid retaining unnecessarily large data:
 
-### Chỉ giữ dữ liệu cần cho use case
+### Keep Only Data Needed for the Use Case
 
-Không nạp toàn bộ lịch sử hoặc nội dung file vào entity nếu màn hình danh sách chỉ cần ID, tên và trạng thái. Có thể đọc chi tiết khi người dùng mở trang chi tiết.
+Do not load full history or file contents into an entity if a list view only needs ID, name, and status. Load details when the user opens the detail page.
 
-### Tách payload lớn khỏi entity
+### Separate Large Payloads from Entities
 
-Giữ object key, URI hoặc ID của payload trong entity. Lưu binary ở object storage hoặc hệ thống phù hợp với dữ liệu lớn.
+Store a payload's object key, URI, or ID in the entity. Keep binaries in object storage or a system built for large data.
 
-### Giới hạn collection không tăng vô hạn
+### Cap Unbounded Collections
 
-Các danh sách audit, event hoặc price history có thể tăng liên tục. Xác định retention, giới hạn số phần tử hoặc chuyển lịch sử sang kho riêng.
+Audit, event, or price-history lists can grow indefinitely. Define retention policies, cap element counts, or move history to a separate store.
 
-### Tránh nhân bản object dùng chung
+### Avoid Duplicating Shared Objects
 
-Nếu nhiều entity dùng cùng metadata bất biến, cân nhắc một object dùng chung hoặc mã tham chiếu. Tuy nhiên, không dùng chia sẻ object để che giấu vòng đời hoặc tạo mutation khó kiểm soát.
+If many entities share identical immutable metadata, consider a shared object or reference code. However, do not use object sharing to obscure lifecycles or introduce hard-to-control mutations.
 
-### Tránh giữ reference tới tầng hạ tầng
+### Avoid Holding References to Infrastructure Layers
 
-Entity không nên chứa service, repository, application context, client kết nối hoặc cache toàn cục. Những reference này có thể giữ cả một đồ thị object lớn và làm sai ranh giới miền.
+Entities should not hold services, repositories, application contexts, connection clients, or global caches. Such references can keep massive object graphs alive and blur domain boundaries.
 
-### Dùng kiểu dữ liệu phù hợp
+### Use Appropriate Data Types
 
-Primitive có thể tránh wrapper object trong một số field số/boolean. Nhưng không thay kiểu dữ liệu chỉ để tiết kiệm vài byte nếu điều đó làm sai semantics hoặc giảm an toàn kiểu. Hãy tối ưu sau khi đo.
+Primitives can avoid wrapper object overhead for some numeric/boolean fields. However, do not change types just to save a few bytes if doing so breaks semantics or weakens type safety. Optimize after measuring.
 
-## 14. Thiết kế keyspace để cân bằng bộ nhớ và quản lý
+## 14. Designing Keyspaces to Balance Memory and Management
 
-Keyspace nên đại diện cho một nhóm dữ liệu có vòng đời hoặc semantics truy cập rõ ràng:
+A keyspace should represent a data group with clear lifecycle or access semantics:
 
-| Cách phân chia | Khi phù hợp | Điều cần cân nhắc |
+| Partitioning Approach | When Appropriate | Considerations |
 |---|---|---|
-| Theo loại entity | Product, Customer, Session | Đơn giản, dễ hiểu |
-| Theo nhóm dữ liệu có vòng đời khác nhau | Active records và temporary records | Cần quy tắc chuyển hoặc dọn rõ ràng |
-| Theo tenant | Khi cần phạm vi logic riêng cho tenant | Nhiều tenant có thể tạo nhiều Map; keyspace không phải cơ chế bảo mật |
-| Theo từng entity | Hiếm khi phù hợp | Overhead Map lớn và khó quản lý |
-| Theo request | Không nên dùng làm mặc định | Keyspace tăng không giới hạn và khó dọn |
+| By entity type | Product, Customer, Session | Simple, easy to understand |
+| By data lifecycle group | Active records and temporary records | Requires clear transition or cleanup rules |
+| By tenant | When separate logical scope per tenant is needed | Many tenants create many Maps; keyspaces are not a security boundary |
+| Per entity | Rarely appropriate | High Map overhead and hard to manage |
+| Per request | Should not be used by default | Keyspaces grow unbounded and are hard to clean up |
 
-Nếu cần cô lập tenant, phải xác thực tenant ở tầng ứng dụng và bảo đảm caller chỉ truy cập keyspace được phép. Việc tạo Map riêng không tự cung cấp authorization.
+If tenant isolation is required, enforce tenant validation at the application layer and ensure callers only access authorized keyspaces. Creating separate Maps does not automatically provide authorization.
 
-Khi keyspace có vòng đời ngắn, thiết kế thao tác xóa rõ ràng. Đừng để keyspace động tồn tại mãi chỉ vì không có nơi nào gọi dọn dữ liệu.
+When keyspaces are short-lived, design explicit cleanup operations. Do not leave dynamic keyspaces around forever simply because nothing invokes cleanup.
 
-## 15. Kịch bản thực hành: so sánh số entity và kích thước entity
+## 15. Practice Scenario: Comparing Entity Count and Entity Size
 
-Có thể tạo ba tập dữ liệu để quan sát xu hướng:
+You can construct three datasets to observe trends:
 
-1. **Small:** 10.000 entity chỉ có ID, tên và trạng thái.
-2. **Medium:** 10.000 entity có thêm 20 tag và mô tả dài.
-3. **Large:** 10.000 entity có thêm lịch sử thay đổi với hàng trăm phần tử mỗi entity.
+1. **Small:** 10,000 entities with only ID, name, and status.
+2. **Medium:** 10,000 entities adding 20 tags and a long description.
+3. **Large:** 10,000 entities adding change history with hundreds of items per entity.
 
-Giữ cùng số keyspace và cùng số entity giữa các lần chạy. Sau đó tạo một lượt thử khác với số keyspace tăng nhưng tổng entity giữ nguyên. Như vậy có thể quan sát riêng ảnh hưởng của object graph và overhead keyspace.
+Keep the same keyspace count and entity count across runs. Then run another trial increasing the keyspace count while keeping total entities constant. This lets you observe the impact of object graphs and keyspace overhead independently.
 
-Ghi lại kết quả:
+Record the results:
 
-| Lần thử | Keyspace | Entity | Kích thước dữ liệu | Heap sau warm-up | GC / nhận xét |
+| Trial | Keyspaces | Entities | Data Size | Post-Warmup Heap | GC / Notes |
 |---|---:|---:|---|---:|---|
-| Small | 1 | 10.000 | Nhỏ | Đo thực tế | Ghi nhận |
-| Medium | 1 | 10.000 | Vừa | Đo thực tế | Ghi nhận |
-| Large | 1 | 10.000 | Lớn | Đo thực tế | Ghi nhận |
-| Many keyspaces | 1.000 | 10.000 | Nhỏ | Đo thực tế | Ghi nhận |
+| Small | 1 | 10,000 | Small | Measure actual | Record |
+| Medium | 1 | 10,000 | Medium | Measure actual | Record |
+| Large | 1 | 10,000 | Large | Measure actual | Record |
+| Many keyspaces | 1,000 | 10,000 | Small | Measure actual | Record |
 
-Không so sánh các lần chạy nếu JDK, heap size, dữ liệu hoặc trạng thái warm-up khác nhau. Có thể chạy mỗi kịch bản trong một tiến trình riêng để giảm ảnh hưởng từ dữ liệu của lần thử trước.
+Do not compare runs if the JDK, heap size, data, or warm-up state differ. You can run each scenario in a separate process to reduce interference from previous runs' data.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-### Chỉ theo dõi số lượng entity
+### Monitoring Only Entity Count
 
-Hai tập có cùng số entity có thể có retained heap rất khác nhau. Đo object graph và payload, không chỉ đếm bản ghi.
+Two datasets with the same entity count can have vastly different retained heaps. Measure object graphs and payloads, not just record counts.
 
-### Tạo quá nhiều keyspace nhỏ
+### Creating Too Many Small Keyspaces
 
-Mỗi keyspace có overhead cấu trúc. Chọn keyspace theo nhóm dữ liệu và vòng đời thực tế, không tạo một Map cho mỗi request hoặc mỗi entity.
+Every keyspace has structural overhead. Choose keyspaces based on actual data groups and lifecycles rather than creating a Map per request or per entity.
 
-### Lưu payload nhị phân trực tiếp trong entity
+### Storing Binary Payloads Directly in Entities
 
-Các mảng byte lớn được giữ trong heap cùng object graph. Lưu payload ở hệ thống phù hợp và chỉ giữ reference trong entity nếu use case cho phép.
+Large byte arrays remain on the heap along with the object graph. Store payloads in an appropriate system and keep only references in entities when the use case allows.
 
-### Nghĩ xóa entry sẽ làm heap giảm ngay
+### Assuming Deleting Entries Immediately Reduces Heap
 
-Object chỉ được thu hồi khi không còn reference và GC đã xử lý. Map cũng có thể giữ lại capacity đã cấp phát.
+Objects are only reclaimed when no references remain and GC processes them. Maps may also retain their allocated capacity.
 
-### Giữ entity trong cache hoặc collection phụ
+### Holding Entities in Caches or Secondary Collections
 
-Xóa khỏi repository không giải phóng object nếu cache, static field, listener hoặc thread local vẫn tham chiếu tới nó.
+Deleting from a repository does not free an object if a cache, static field, listener, or thread-local still references it.
 
-### Dùng heap delta đơn lẻ làm capacity chính xác
+### Using a Single Heap Delta as Exact Capacity
 
-Runtime heap measurement bị ảnh hưởng bởi GC, JIT và cấp phát khác. Dùng nhiều lần đo, JFR và heap dump để xác nhận.
+Runtime heap measurements are influenced by GC, JIT, and other allocations. Use multiple runs, JFR, and heap dumps to confirm.
 
-### Giả định mọi adapter có cùng chi phí bộ nhớ
+### Assuming All Adapters Have the Same Memory Cost
 
-Map adapter giữ object graph trong heap; adapter serialize hoặc lưu từ xa có mô hình bộ nhớ khác. Đo lại khi thay adapter.
+The Map adapter holds object graphs in heap; adapters that serialize or store remotely have different memory models. Re-measure when switching adapters.
 
-## 17. Checklist kiểm soát bộ nhớ
+## 17. Memory Control Checklist
 
-- [ ] Đã biết số entity tối đa dự kiến trong mỗi keyspace.
-- [ ] Đã biết số keyspace thực tế được tạo trong vòng đời ứng dụng.
-- [ ] Đã ước lượng kích thước object graph, không chỉ field trực tiếp.
-- [ ] Đã kiểm tra collection và mảng có thể tăng không giới hạn.
-- [ ] Payload lớn được lưu ở nơi phù hợp thay vì giữ trực tiếp trong entity.
-- [ ] Entity không giữ reference không cần thiết tới service, cache hoặc application context.
-- [ ] Đã xác định chính sách xóa entity và dọn keyspace.
-- [ ] Đã kiểm tra reference còn giữ object sau khi xóa khỏi Map.
-- [ ] Đã đo heap với dữ liệu và số lượng gần môi trường thật.
-- [ ] Đã dùng JFR hoặc heap dump khi cần tìm retained object.
-- [ ] Đã đánh giá chi phí query, sort và paging trên keyspace lớn.
-- [ ] Đã kiểm tra lại bộ nhớ sau khi đổi Map implementation hoặc adapter.
+- [ ] Maximum expected entity count per keyspace is known.
+- [ ] Actual number of keyspaces created during the application lifecycle is known.
+- [ ] Object graph size has been estimated, not just direct fields.
+- [ ] Collections and arrays have been checked for unbounded growth.
+- [ ] Large payloads are stored externally rather than directly inside entities.
+- [ ] Entities hold no unnecessary references to services, caches, or application contexts.
+- [ ] Entity deletion and keyspace cleanup policies are defined.
+- [ ] References keeping objects alive after Map deletion have been checked.
+- [ ] Heap has been measured with production-like data and scale.
+- [ ] JFR or heap dumps have been used when locating retained objects.
+- [ ] Query, sorting, and paging costs on large keyspaces have been evaluated.
+- [ ] Memory has been re-checked after changing the Map implementation or adapter.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-1. Vì sao số lượng entity không đủ để dự đoán heap của Map adapter?
-2. Vì sao hàng nghìn keyspace nhỏ có thể tốn thêm bộ nhớ so với một số ít keyspace lớn?
-3. Khi Map giữ một entity, object graph nào có thể tiếp tục được giữ trong heap?
-4. Nếu hai entity tham chiếu cùng một object bất biến, có nên cộng kích thước object đó hai lần khi ước lượng không?
-5. Vì sao xóa entry khỏi Map không bảo đảm heap giảm ngay?
-6. findById và query theo thuộc tính có đặc tính chi phí khác nhau như thế nào khi số entity tăng?
-7. Vì sao phân trang không đồng nghĩa adapter chỉ cần xử lý số phần tử của một trang?
-8. JOL giúp quan sát điều gì và vì sao nó không thay thế heap dump để tính retained heap của toàn store?
-9. Khi nào nên tách payload lớn khỏi entity và chỉ giữ URI hoặc object key?
+1. Why is entity count alone insufficient to predict Map adapter heap usage?
+2. Why can thousands of small keyspaces consume more memory than a few large keyspaces?
+3. When a Map holds an entity, what object graph can remain retained on the heap?
+4. If two entities reference the same immutable object, should you count that object's size twice when estimating?
+5. Why does deleting an entry from a Map not guarantee immediate heap reduction?
+6. How do the cost characteristics of `findById` and property queries differ as entity count grows?
+7. Why does pagination not mean the adapter only processes one page's worth of elements?
+8. What does JOL help inspect, and why does it not replace heap dumps for calculating retained heap of the entire store?
+9. When should large payloads be separated from entities, keeping only a URI or object key?
 
-**Gợi ý:** Hãy so sánh hai dataset có cùng số entity nhưng object graph khác nhau, sau đó giữ nguyên object graph và tăng số keyspace. Ghi lại heap, số lần GC và thời gian truy vấn để xác định yếu tố nào tạo khác biệt lớn nhất.
+**Hint:** Compare two datasets with the same entity count but different object graphs, then keep the object graph fixed and increase the number of keyspaces. Record heap usage, GC counts, and query latency to see which factor makes the biggest difference.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue – Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/4.1/keyvalue/repository/map-repositories.html)
 - [Spring Data KeyValue – MapKeyValueAdapter API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/map/MapKeyValueAdapter.html)

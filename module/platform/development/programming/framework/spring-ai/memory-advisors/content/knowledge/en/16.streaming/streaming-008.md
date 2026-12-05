@@ -1,132 +1,132 @@
-# Lựa chọn scheduler và kiểm soát tải khi nhiều hội thoại streaming
+# Choosing Schedulers and Load Control Under Many Concurrent Streaming Conversations
 
-> **Chương:** Streaming  
-> **Phạm vi:** Spring AI Memory Advisors — phối hợp luồng phản hồi của `ChatClient.stream()`, Reactive Streams/Reactor, `ChatMemory`, `ChatMemoryRepository` và Advisor trong môi trường có nhiều hội thoại hoạt động đồng thời. Trọng tâm là **đặt công việc đúng scheduler**, **giới hạn tài nguyên trước khi chấp nhận stream**, **xử lý backpressure và hủy kết nối** cùng các yêu cầu về quyền riêng tư, chi phí và tính nhất quán.
+> **Chapter:** Streaming  
+> **Scope:** Spring AI Memory Advisors — coordinating `ChatClient.stream()` response flows, Reactive Streams/Reactor, `ChatMemory`, `ChatMemoryRepository`, and Advisors in environments with many active conversations. Focuses on **placing work on the right scheduler**, **limiting resources before accepting streams**, **handling backpressure and disconnects**, plus privacy, cost, and consistency requirements.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Streaming cho phép người dùng thấy nội dung phản hồi khi mô hình đang sinh token thay vì đợi toàn bộ câu trả lời. Nhưng nếu hàng trăm hội thoại cùng mở stream, hệ thống phải phục vụ nhiều kết nối lâu dài, truy cập memory, nhận dữ liệu từ nhà cung cấp mô hình, ghi history và xử lý người dùng có tốc độ đọc khác nhau.
+Streaming lets users see response content as the model generates tokens instead of waiting for the entire answer. Yet when hundreds of conversations stream at once, the system must serve many long-lived connections, access memory, receive payloads from the model provider, save history, and handle clients reading at varying speeds.
 
-Kết thúc bài, bạn sẽ:
+By the end of this lesson, you will:
 
-1. Phân biệt **scheduler**, **concurrency limit**, **rate limit**, **queue** và **backpressure**; biết cơ chế nào giải quyết loại tải nào.
-2. Chọn `Schedulers.boundedElastic()` cho tác vụ đồng bộ có thể chặn, giữ I/O reactive trên cơ chế non-blocking và dùng `Schedulers.parallel()` đúng mục đích.
-3. Giải thích khác biệt `subscribeOn(...)` và `publishOn(...)` khi xử lý `Flux` từ `ChatClient.stream().content()`.
-4. Xây giới hạn số stream đồng thời trên toàn hệ thống, theo tenant và theo conversation; từ chối sớm khi quá tải.
-5. Thiết kế vòng đời subscription, cancellation, timeout và phát hành SSE mà không tự làm mất dữ liệu hoặc chiếm tài nguyên vô hạn.
-6. Hiểu điểm cần kiểm chứng khi Memory Advisor lưu user/assistant trong luồng hoàn thành, lỗi hoặc bị hủy.
-7. Đánh giá bằng phép thử tải, chỉ số p95/p99, time-to-first-token, chi phí model và ranh giới bảo mật.
+1. Distinguish **scheduler**, **concurrency limit**, **rate limit**, **queue**, and **backpressure**, knowing which mechanism addresses which kind of load.
+2. Select `Schedulers.boundedElastic()` for potentially blocking synchronous tasks, keep reactive I/O non-blocking, and use `Schedulers.parallel()` appropriately.
+3. Explain the difference between `subscribeOn(...)` and `publishOn(...)` when handling a `Flux` from `ChatClient.stream().content()`.
+4. Build global, per-tenant, and per-conversation concurrent stream limits; reject early under overload.
+5. Design subscription, cancellation, timeout, and SSE delivery lifecycles without losing data or leaking unbounded resources.
+6. Understand what must be verified when a Memory Advisor saves user/assistant turns on completion, error, or cancellation.
+7. Evaluate via load tests, p95/p99 metrics, time-to-first-token, model cost, and security boundaries.
 
-**Tình huống xuyên suốt:** ứng dụng trợ lý học lập trình dùng Spring AI. Mỗi lời gọi gửi một câu hỏi theo `conversationId`, truy xuất history qua Advisor và trả câu trả lời từng phần. Khi 300 người dùng cùng hỏi, dịch vụ không được để truy vấn JDBC chặn event-loop, không được giữ hàng nghìn stream trong queue không giới hạn và không được trộn lịch sử giữa các hội thoại.
+**Running scenario:** a programming-tutor assistant built with Spring AI. Each call submits a question by `conversationId`, loads history via an Advisor, and streams partial answers. When 300 users ask simultaneously, the service must not let JDBC queries block the event loop, must not buffer thousands of streams in unbounded queues, and must never mix histories across conversations.
 
-## 1. Streaming là một vòng đời dài, không chỉ một API trả về Flux
+## 1. Streaming Is a Long-Lived Lifecycle, Not Just an API Returning Flux
 
-Một lời gọi thường gặp:
+A common call:
 
 ```java
 Flux<String> content = chatClient.prompt()
-    .user("Giải thích cách dùng ChatMemory trong Spring AI.")
+    .user("Explain how to use ChatMemory in Spring AI.")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .stream()
     .content();
 ```
 
-`content` là một publisher kiểu Reactor `Flux<String>`. Nó biểu diễn các phần nội dung khi mô hình phát sinh kết quả; không phải một `String` đã hoàn tất. Trong WebFlux, framework thường **subscribe và chuyển dữ liệu tới HTTP response**. Service không nên tự gọi `subscribe()` rồi đồng thời trả Flux ra controller, vì điều đó có thể khởi động **hai subscription** hoặc khiến vòng đời lỗi/hủy khó quản lý.
+`content` is a Reactor `Flux<String>` publisher. It represents content pieces as the model emits them, not a finished `String`. In WebFlux, the framework **subscribes and forwards data to the HTTP response**. A service should never call `subscribe()` itself while also returning the `Flux` to the controller, as that can start **two subscriptions** or complicate error/cancel lifecycles.
 
-Vòng đời logic:
+Logical lifecycle:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Client SSE
+    participant Browser as SSE Client
     participant Web as WebFlux/HTTP
     participant Advisor as Memory Advisor
     participant Repo as ChatMemoryRepository
     participant LLM as ChatModel/Provider
 
-    Browser->>Web: Mở request streaming
-    Web->>Web: Kiểm tra quyền + admission control
+    Browser->>Web: Open streaming request
+    Web->>Web: Authorize + admission control
     Web->>Advisor: Subscribe Flux
-    Advisor->>Repo: Đọc history nếu cần
-    Advisor->>LLM: Yêu cầu chat có context
-    loop Khi có chunk
-        LLM-->>Advisor: Chunk nội dung
+    Advisor->>Repo: Read history if needed
+    Advisor->>LLM: Chat request with context
+    loop Per chunk
+        LLM-->>Advisor: Content chunk
         Advisor-->>Web: Chunk
         Web-->>Browser: SSE data
     end
-    LLM-->>Advisor: Hoàn thành hoặc lỗi/hủy
-    Advisor->>Repo: Cập nhật memory theo hành vi Advisor
-    Web->>Web: Giải phóng permit và resource
+    LLM-->>Advisor: Complete or error/cancel
+    Advisor->>Repo: Update memory per Advisor behavior
+    Web->>Web: Release permit and resources
 ```
 
-Sơ đồ là khái niệm. Một Advisor có thể ghi message ở thời điểm khác, ghi sau khi gom hết stream hoặc xử lý hủy theo cách riêng. **Không kết luận memory chắc chắn đã commit chỉ vì trình duyệt nhận được chunk cuối.** Phải kiểm tra trên phiên bản Spring AI, Advisor và repository thực tế.
+This diagram is conceptual. An Advisor may persist messages at different points, save after aggregating the stream, or handle cancellation differently. **Never conclude memory definitely committed just because the browser received the last chunk.** Verify against your actual Spring AI version, Advisor, and repository.
 
-### 1.1. Ba mức “đã hoàn tất”
+### 1.1. Three Levels of "Completed"
 
-| Mức | Dấu hiệu | Chưa bảo đảm |
+| Level | Indicator | Not Yet Guaranteed |
 | --- | --- | --- |
-| Model đã sinh một số chunk | Người dùng nhìn thấy văn bản đang chạy | Response hoàn chỉnh, memory đã lưu |
-| Publisher `Flux` hoàn thành | Luồng báo tín hiệu complete | Transaction lưu history, log nghiệp vụ hoặc bước downstream đều thành công |
-| Lượt nghiệp vụ đã commit | Có trạng thái hoàn tất và dữ liệu đọc lại đúng | Các hệ thống ngoài khác (tool, vector, media) cũng nhất quán nếu không kiểm tra |
+| Model generated some chunks | User sees streaming text | Complete response, saved memory |
+| `Flux` publisher finished | Stream signaled complete | History persistence transaction, business logs, or downstream steps all succeeded |
+| Business turn committed | Completed status and verified readback | External systems (tools, vectors, media) are consistent without explicit checks |
 
-Ứng dụng cần định nghĩa rõ trạng thái **đã gửi cho client**, **đã có assistant response hoàn chỉnh**, **đã ghi bộ nhớ** và **đã commit nghiệp vụ**. Chúng có thể xảy ra tại những thời điểm khác nhau.
+The application should clearly define states for **sent to client**, **complete assistant response obtained**, **written to memory**, and **business turn committed**. These can occur at different times.
 
-## 2. Scheduler không phải giới hạn tải
+## 2. A Scheduler Is Not a Load Limit
 
-Trong Reactor, scheduler quyết định **nơi** các đoạn xử lý được thực thi. Nó không tự trả lời câu hỏi **có bao nhiêu request được phép chạy cùng lúc**.
+In Reactor, a scheduler determines **where** processing steps run. It does not answer **how many requests are allowed to run concurrently**.
 
-| Khái niệm | Giải quyết câu hỏi | Ví dụ |
+| Concept | Question It Answers | Example |
 | --- | --- | --- |
-| **Scheduler** | Tác vụ này chạy trên thread/pool nào? | `boundedElastic()` cho lời gọi JDBC đồng bộ |
-| **Concurrency limit / bulkhead** | Có bao nhiêu stream cùng sử dụng tài nguyên? | Tối đa 150 stream đang hoạt động trên instance |
-| **Rate limit** | Có bao nhiêu yêu cầu mới được chấp nhận theo thời gian? | 10 lượt/phút/người dùng |
-| **Queue** | Khi hết chỗ, request được chờ ở đâu và tối đa bao lâu? | Hàng đợi tối đa 30 request, hết hạn sau 5 giây |
-| **Backpressure** | Bên tiêu thụ yêu cầu/bộ đệm nhận dữ liệu ở tốc độ nào? | Subscriber yêu cầu thêm phần tử qua Reactive Streams |
-| **Timeout/deadline** | Một tác vụ có thể giữ resource bao lâu? | Deadline cho toàn bộ lượt, idle timeout giữa các chunk |
-| **Idempotency** | Retry có tạo thêm cùng lượt hoặc gọi tool hai lần không? | `turnId` và trạng thái đã xử lý |
+| **Scheduler** | Which thread/pool runs this task? | `boundedElastic()` for synchronous JDBC calls |
+| **Concurrency limit / bulkhead** | How many streams share resources simultaneously? | Max 150 active streams per instance |
+| **Rate limit** | How many new requests are admitted over time? | 10 turns/minute/user |
+| **Queue** | When capacity is full, where and how long do requests wait? | Queue max 30 requests, expire after 5 seconds |
+| **Backpressure** | At what rate does the consumer request/buffer items? | Subscriber requests more items via Reactive Streams |
+| **Timeout/deadline** | How long can one task hold resources? | End-to-end turn deadline, idle timeout between chunks |
+| **Idempotency** | Do retries create duplicate turns or invoke tools twice? | `turnId` and processed state |
 
-Một hệ thống có thể dùng `Schedulers.boundedElastic()` đúng cách mà vẫn sập vì mở quá nhiều kết nối, gọi model vượt quota, hoặc để queue request phình ra. Ngược lại, giới hạn 100 stream không sửa được việc một đoạn code gọi JDBC blocking trên event-loop.
+A system can use `Schedulers.boundedElastic()` properly and still crash from opening too many connections, exceeding model quotas, or letting request queues bloat. Conversely, a 100-stream limit cannot fix code calling blocking JDBC on the event loop.
 
-**Nguyên tắc:** scheduler là **cơ chế thực thi**; admission control và quota là **chính sách sức chứa**; backpressure là **cơ chế điều tiết luồng dữ liệu**. Cần phối hợp, không thay thế lẫn nhau.
+**Principle:** a scheduler is an **execution mechanism**; admission control and quotas are **capacity policies**; backpressure is a **stream flow-control mechanism**. They work together and do not replace one another.
 
-## 3. Chọn Reactor Scheduler theo tính chất công việc
+## 3. Choosing a Reactor Scheduler by Workload Type
 
-| Nơi thực thi | Phù hợp | Tránh sử dụng để |
+| Execution Context | Suitable For | Avoid Using For |
 | --- | --- | --- |
-| Event-loop do WebFlux/Reactor Netty quản lý | I/O reactive không chặn, điều phối callback nhanh | Chạy JDBC/JPA đồng bộ, `Thread.sleep`, đọc file chặn lâu, tính toán CPU nặng |
-| `Schedulers.boundedElastic()` | Bao các tác vụ blocking không có API reactive: JDBC, JPA, file I/O đồng bộ, SDK blocking | Coi như hàng đợi vô hạn hoặc nâng không giới hạn số stream được chấp nhận |
-| `Schedulers.parallel()` | Xử lý CPU-bound ngắn có thể chạy song song; biến đổi dữ liệu không blocking | Đưa truy vấn database đồng bộ, network blocking hoặc công việc chờ dài |
-| `Schedulers.single()` | Công việc rất nhỏ cần một luồng tuần tự trong phạm vi xác định | Tuần tự hóa mọi hội thoại toàn hệ thống hoặc làm nơi chạy I/O blocking |
-| Scheduler chuyên biệt từ executor | Phân lập một nhóm tác vụ blocking có quota/metric riêng | Tạo thread pool mới cho từng request rồi bỏ quên shutdown |
+| Event loop managed by WebFlux/Reactor Netty | Non-blocking reactive I/O, fast callback coordination | Synchronous JDBC/JPA, `Thread.sleep`, slow blocking file reads, heavy CPU math |
+| `Schedulers.boundedElastic()` | Wrapping blocking tasks lacking reactive APIs: JDBC, JPA, sync file I/O, blocking SDKs | Treating as an infinite queue or raising admitted stream counts without bounds |
+| `Schedulers.parallel()` | Short parallelizable CPU-bound tasks; non-blocking data transforms | Running synchronous DB queries, blocking network calls, or long waits |
+| `Schedulers.single()` | Very small tasks needing a single sequential thread in a bounded scope | Serializing all conversations globally or running blocking I/O |
+| Dedicated scheduler from executor | Isolating a group of blocking tasks with dedicated quotas/metrics | Spawning a new thread pool per request and forgetting shutdown |
 
-`boundedElastic()` có giới hạn tài nguyên và hàng đợi theo cấu hình Reactor, **không phải vô hạn**. Khi tốc độ tác vụ blocking vào cao hơn tốc độ hoàn thành, vẫn có thể tích tụ hàng đợi và tăng độ trễ. Một số phiên bản Reactor/JDK hỗ trợ thực thi bounded-elastic trên virtual threads khi cấu hình phù hợp, nhưng virtual thread không loại bỏ giới hạn connection pool, quota model hay tải database.
+`boundedElastic()` has bounded threads and queues per Reactor configuration—**it is not infinite**. When incoming blocking work outpaces completion, queues still build up and latency spikes. Certain Reactor/JDK combinations support running bounded-elastic work on virtual threads when configured, yet virtual threads do not eliminate DB connection pool limits, model quotas, or database load.
 
-### 3.1. Đọc/ghi ChatMemoryRepository có thể là blocking
+### 3.1. ChatMemoryRepository Reads/Writes Can Block
 
-Một `ChatMemoryRepository` dùng JDBC/JPA thường làm I/O đồng bộ. Nếu một Advisor gọi repository trong quá trình dựng streaming request, đoạn code ấy **có thể chặn thread đang subscribe**.
+A `ChatMemoryRepository` backed by JDBC/JPA typically performs synchronous I/O. If an Advisor calls the repository while building a streaming request, that code **may block the subscribing thread**.
 
-Với backend khác, thao tác cũng có thể đồng bộ hoặc reactive tùy adapter. Không suy từ tên “NoSQL” hay “VectorStore” rằng tất cả lời gọi là non-blocking.
+With other backends, operations may be synchronous or reactive depending on the adapter. Never assume from labels like "NoSQL" or "VectorStore" that every call is non-blocking.
 
-Cần xác định **điểm blocking thực sự** bằng tracing/test và đặt scheduler đúng ranh giới. Chỉ offload một bước xác thực ở controller không tự bảo đảm logic đọc/ghi repository nằm bên trong Advisor cũng đã được offload.
+Identify the **actual blocking sites** via tracing/testing and place schedulers at the right boundaries. Offloading a single auth check in a controller does not guarantee repository reads/writes inside an Advisor are offloaded too.
 
-### 3.2. Không đưa mọi thứ vào parallel()
+### 3.2. Do Not Put Everything on parallel()
 
-Một bước tạo embedding, mã hóa hoặc tính toán nặng có thể tiêu thụ CPU. Tuy nhiên, `Schedulers.parallel()` không phù hợp khi công việc chủ yếu **chờ** JDBC hoặc một SDK HTTP blocking. Chặn các thread parallel có thể khiến các pipeline reactive khác đói tài nguyên.
+Embedding generation, encryption, or heavy computation can consume CPU. However, `Schedulers.parallel()` is wrong when tasks primarily **wait** on JDBC or a blocking HTTP SDK. Blocking `parallel` workers can starve other reactive pipelines.
 
-Đồng thời, phản hồi streaming của model provider thường là I/O bất đồng bộ. Nếu không có tác vụ blocking/CPU-bound bổ sung, đừng thay scheduler theo thói quen: thêm chuyển thread có thể chỉ tăng overhead mà không cải thiện throughput.
+Meanwhile, streaming responses from model providers are typically asynchronous I/O. Without extra blocking or CPU-bound work, do not switch schedulers out of habit: extra thread hops only add overhead without boosting throughput.
 
-## 4. subscribeOn và publishOn: vị trí tác động khác nhau
+## 4. subscribeOn and publishOn: Different Points of Effect
 
-Hai operator thường gặp:
+Two commonly used operators:
 
 ```java
 Mono.fromCallable(() -> legacyRepository.load(conversationId))
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`subscribeOn(...)` tác động đến **subscription và phần nguồn phía upstream** của chuỗi phản ứng; mẫu trên hữu ích để chạy một lời gọi blocking trong pool phù hợp thay vì trên event-loop.
+`subscribeOn(...)` affects **subscription and upstream source execution** of the reactive chain; the pattern above runs a blocking call on an appropriate pool instead of the event loop.
 
-Ngược lại:
+By contrast:
 
 ```java
 chatClient.prompt()
@@ -137,25 +137,25 @@ chatClient.prompt()
     .map(this::cheapCpuTransform);
 ```
 
-`publishOn(...)` chuyển **các tín hiệu xử lý phía downstream** sau vị trí operator sang scheduler được chọn. Nó không mặc nhiên chuyển lời gọi chặn mà Advisor/repository đã thực hiện **upstream** sang pool đó.
+`publishOn(...)` switches **downstream signal processing** after the operator onto the chosen scheduler. It does not retroactively move blocking work that an Advisor or repository already performed **upstream** onto that pool.
 
-### 4.1. Sơ đồ dòng thực thi
+### 4.1. Execution Flow Diagram
 
 ```mermaid
 flowchart LR
-    A["Publisher nguồn / subscribe"] --> B["Memory / model upstream"]
+    A["Source publisher / subscribe"] --> B["Memory / model upstream"]
     B --> P["publishOn(parallel)"]
     P --> C["map: CPU transform"]
-    C --> D["Subscriber SSE"]
-    E["subscribeOn(boundedElastic)"] -. "Đổi ngữ cảnh subscribe nguồn" .-> A
+    C --> D["SSE Subscriber"]
+    E["subscribeOn(boundedElastic)"] -. "Changes source subscribe context" .-> A
 ```
 
-**Đừng dùng `publishOn(boundedElastic())` ở cuối stream để “chữa” một truy vấn JDBC đã xảy ra trước đó.** Cần xác định nơi thư viện thực sự gọi repository, có thể là khi subscribe hoặc trong callback xử lý ở các bước khác.
+**Do not put `publishOn(boundedElastic())` at the end of a stream to "fix" a JDBC query that already executed earlier.** Pinpoint where the library actually calls the repository—whether at subscribe time or in callbacks at other stages.
 
-### 4.2. Thói quen nguy hiểm: block() trong xử lý reactive
+### 4.2. Dangerous Habit: block() Inside Reactive Handlers
 
 ```java
-// SAI: có thể chặn event-loop và gây lỗi/giảm throughput.
+// WRONG: blocks event-loop and causes errors/throughput collapse.
 String answer = chatClient.prompt()
     .user(question)
     .stream()
@@ -165,13 +165,13 @@ String answer = chatClient.prompt()
     .toString();
 ```
 
-Đoạn này không còn streaming về phía client và có thể chiếm thread lâu. Trong WebFlux, để framework subscribe vào `Flux`; nếu phải tích hợp SDK blocking, đóng gói phần đó thành một tác vụ trên scheduler chuyên dụng và có quota thay vì gọi `block()` trong reactive chain.
+This eliminates client streaming and can hold threads for a long time. In WebFlux, let the framework subscribe to `Flux`; if you must integrate a blocking SDK, wrap that part on a dedicated, quota-bounded scheduler rather than calling `block()` inside a reactive chain.
 
-**Lưu ý:** thay `block()` bằng `subscribe()` thủ công trong controller cũng không phải cách sửa. Nó làm vòng đời HTTP bị tách khỏi công việc thực và có thể tạo subscription không được hủy khi client ngắt kết nối.
+**Note:** replacing `block()` with a manual `subscribe()` inside a controller is not a fix either. It detaches the HTTP lifecycle from the work and can leave subscriptions uncancelled when clients disconnect.
 
-## 5. Ví dụ Spring AI + WebFlux với bộ nhớ hội thoại
+## 5. Spring AI + WebFlux Example with Conversation Memory
 
-Một cấu hình đơn giản về mặt ý tưởng:
+A conceptually simple configuration:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -203,11 +203,11 @@ class StreamingMemoryConfig {
 }
 ```
 
-Đoạn mã trên giả định dự án đã cấu hình `ChatModel` và một bean `ChatMemoryRepository` đúng phiên bản. Một số phiên bản Spring AI có cách tổ chức API Advisor khác; không giả định một ví dụ từ bản này tương thích mọi bản. Cũng cần kiểm tra Advisor đã chọn **có hỗ trợ streaming** và cơ chế lưu history khi stream hoàn tất hoặc bị hủy.
+This snippet assumes the project configured a `ChatModel` and a matching `ChatMemoryRepository` bean. Different Spring AI versions organize Advisor APIs differently; never assume an example from one version works verbatim across all releases. Also check whether the chosen Advisor **supports streaming** and how it persists history on completion or cancellation.
 
-### 5.1. Service: offload riêng bước xác thực đồng bộ
+### 5.1. Service: Offload Synchronous Authorization Separately
 
-Ví dụ ứng dụng sử dụng một registry dựa trên JDBC/JPA đồng bộ để xác minh quyền hội thoại:
+Suppose the app uses a synchronous JDBC/JPA registry to verify conversation permissions:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -231,7 +231,7 @@ class StreamingChatService {
                         String conversationId,
                         String question) {
         return Mono.fromCallable(() -> {
-                // Giả định implementation này gọi JDBC/JPA blocking.
+                // Assumes this implementation uses blocking JDBC/JPA.
                 access.requireWritableByOwner(
                     authenticatedUserId, conversationId);
                 return conversationId;
@@ -248,19 +248,19 @@ class StreamingChatService {
     }
 }
 
-// Contract nghiệp vụ do ứng dụng định nghĩa, không thuộc Spring AI.
+// Business contract defined by application, not part of Spring AI.
 interface ConversationAccess {
     void requireWritableByOwner(String userId, String conversationId);
 }
 ```
 
-Ở đây, `Mono.fromCallable(...)` là nơi chứa thao tác kiểm tra quyền đồng bộ. `subscribeOn(boundedElastic)` offload phần đó. Phần `flatMapMany(...)` tiếp tục với Flux streaming.
+Here, `Mono.fromCallable(...)` wraps the synchronous permission check. `subscribeOn(boundedElastic)` offloads that check. `flatMapMany(...)` continues with the streaming Flux.
 
-**Giới hạn của ví dụ:** nó **không tự offload mọi I/O blocking nằm trong Advisor hoặc ChatMemoryRepository**. Phải kiểm tra đoạn memory read/write thực tế theo version. Nếu repository dùng JDBC đồng bộ ở một điểm bên trong pipeline streaming, thiết kế adapter/Advisor hoặc ranh giới scheduling phù hợp để thao tác đó không chặn event-loop.
+**Example limitation:** this **does not automatically offload blocking I/O inside the Advisor or `ChatMemoryRepository`**. Inspect the actual memory read/write path for your version. If the repository hits synchronous JDBC inside the streaming pipeline, ensure an Advisor/adapter scheduler boundary prevents blocking the event loop.
 
-`authenticatedUserId` phải đến từ danh tính đã xác thực tại backend, không phải user ID tùy chọn do client gửi. `conversationId` cần thuộc một hội thoại đang hoạt động và được quyền truy cập.
+`authenticatedUserId` must come from backend-authenticated identity, never an arbitrary user ID sent by the client. `conversationId` must belong to an active, authorized conversation.
 
-### 5.2. Controller phát Server-Sent Events
+### 5.2. Controller Emitting Server-Sent Events
 
 ```java
 import java.security.Principal;
@@ -298,65 +298,65 @@ class StreamingChatController {
 }
 ```
 
-Đây là ví dụ WebFlux/POST streaming. `EventSource` thuần của trình duyệt thường dùng GET; để gửi POST có body và đọc stream, frontend có thể dùng `fetch` với reader phù hợp. Không cần tự gọi `subscribe()` trong controller: WebFlux chịu trách nhiệm.
+This demonstrates WebFlux/POST streaming. Native browser `EventSource` typically uses GET; to send a POST body and read the stream, frontends can use `fetch` with a stream reader. Do not call `subscribe()` in the controller: WebFlux handles it.
 
-Trong dự án thực tế phải bổ sung xác thực/authorization, validate request, chính sách CSRF/CORS phù hợp, giới hạn kích thước đầu vào và xử lý lỗi. Khi HTTP response đã bắt đầu stream, có thể **không đổi được status code** nữa; lỗi sau khi phát chunk cần được xử lý bằng kết thúc stream hoặc event lỗi phù hợp với giao thức client.
+In real applications, add authentication/authorization, request validation, CSRF/CORS policies, input size limits, and error handling. Once the HTTP response starts streaming, you **cannot change the status code**; errors after sending chunks must terminate the stream or emit a protocol error event understood by the client.
 
-## 6. Tính sức chứa: stream kéo dài khiến số request đang chạy tăng
+## 6. Capacity Math: Long-Lived Streams Multiply In-Flight Requests
 
-Giả sử trung bình mỗi giây đến 12 yêu cầu và một stream tồn tại 25 giây. Theo trực giác của định luật Little trong điều kiện tương đối ổn định:
+Suppose an average of 12 requests arrive per second and each stream lasts 25 seconds. By Little's Law intuition under steady conditions:
 
 ```text
 concurrentStreams ≈ arrivalRate × averageStreamDuration
                   ≈ 12 × 25
-                  ≈ 300 stream đang hoạt động
+                  ≈ 300 active streams
 ```
 
-Đây là **ước lượng**, không phải số đo năng lực của máy chủ. Nếu thời gian tạo phản hồi tăng gấp đôi trong lúc quá tải, lượng stream đồng thời có thể tăng theo, gây vòng phản hồi xấu.
+This is an **estimate**, not a measure of server capacity. If generation time doubles during overload, concurrent stream counts climb too, creating a negative feedback loop.
 
-Mỗi stream có thể giữ:
+Each active stream can hold:
 
-- Một kết nối HTTP hoặc tài nguyên giao thức streaming tương đương.
-- Trạng thái request, context, buffer và metadata quan sát.
-- Lượt gọi đến model/provider đang tính phí hoặc chiếm quota.
-- Các tác vụ truy xuất memory, Vector Store hoặc tool ở nhiều bước.
-- Permit/quota nội bộ cho tới khi hoàn thành, hủy hoặc lỗi.
+- An HTTP connection or equivalent streaming transport resource.
+- Request state, context, buffers, and observability metadata.
+- An active call to a billed/quota-limited model provider.
+- Multi-step memory, Vector Store, or tool tasks.
+- Internal permits/quotas until completion, cancellation, or error.
 
-### 6.1. Đặt SLO có thể đo
+### 6.1. Define Measurable SLOs
 
-Ví dụ chính sách ở mức ứng dụng:
+Example application-level policies:
 
-| Chỉ số | Ví dụ mục tiêu để thử tải | Ý nghĩa |
+| Metric | Illustrative Load-Test Target | Meaning |
 | --- | --- | --- |
-| Stream đang hoạt động trên instance | Tối đa 150 | Bulkhead tại ứng dụng |
-| Stream hoạt động trên tenant | Tối đa 30 | Ngăn một tenant chiếm hết năng lực |
-| Stream đồng thời cùng conversation | Tối đa 1 | Tránh hai lượt cùng đọc một history cũ |
-| Yêu cầu mới/người dùng | 10 yêu cầu/phút | Rate limit khác concurrency |
-| Thời gian tối đa chờ admission | 0–3 giây | Trả lỗi nhanh hoặc hàng đợi nhỏ |
-| Thời gian từ request tới token đầu | Theo p95 được định nghĩa | Đo tốc độ cảm nhận của người dùng |
-| Stream idle timeout | Theo timeout/heartbeat provider | Phát hiện upstream đứng |
+| Active streams per instance | Max 150 | Application-level bulkhead |
+| Active streams per tenant | Max 30 | Prevents one tenant from starving others |
+| Concurrent streams per conversation | Max 1 | Avoids two turns reading the same stale history |
+| New requests/user | 10 requests/minute | Rate limit distinct from concurrency |
+| Max admission wait time | 0–3 seconds | Fail fast or bound queuing |
+| Time from request to first token | Defined p95 target | Measures perceived user responsiveness |
+| Stream idle timeout | Aligned with provider timeout/heartbeat | Detects hung upstreams |
 
-Các giá trị **chỉ minh họa**, cần benchmark thực tế. Một instance có thể phục vụ số kết nối lớn nhưng quota provider hoặc database pool mới là nút thắt.
+These numbers are **purely illustrative** and require real benchmarking. An instance might handle many open sockets while the provider quota or database connection pool bottlenecks first.
 
-### 6.2. Không coi số thread là số stream
+### 6.2. Do Not Equate Thread Count with Stream Count
 
-Một event-loop có thể phục vụ nhiều I/O request non-blocking trong khi stream còn sống. Vì vậy, **150 stream không nhất thiết cần 150 thread**. Ngược lại, nếu mỗi stream gọi một SDK blocking lâu dài, một thread có thể bị chiếm trong nhiều giây; đó là lý do phải xem code có thật sự non-blocking hay không.
+A single event loop can serve many non-blocking I/O requests while streams stay open. Therefore, **150 streams do not require 150 threads**. Conversely, if every stream invokes a slow blocking SDK, a single thread can stay occupied for seconds; hence checking whether code is truly non-blocking is vital.
 
-Quy tắc đáng tin hơn là đo **stream in-flight**, **độ trễ các bước**, **connection pool**, **CPU/memory**, **provider quota** và **chi phí**, thay vì lấy số thread làm chỉ số duy nhất.
+A more reliable approach tracks **in-flight streams**, **per-stage latencies**, **connection pools**, **CPU/memory**, **provider quotas**, and **costs** instead of using thread count as the sole gauge.
 
-## 7. Admission control: từ chối sớm thay vì xếp hàng vô hạn
+## 7. Admission Control: Reject Early Rather Than Queuing Unboundedly
 
-Khi hết chỗ, thường có ba lựa chọn:
+When capacity is exhausted, there are usually three choices:
 
-1. **Từ chối nhanh:** trả 429 Too Many Requests hoặc 503 Service Unavailable theo nguyên nhân/quy ước API, có thể kèm Retry-After khi phù hợp.
-2. **Xếp hàng có giới hạn:** chỉ nhận một số yêu cầu chờ và deadline cụ thể.
-3. **Giảm chất lượng có kiểm soát:** rút số nguồn RAG, chuyển model phù hợp hoặc giảm token output **nếu sản phẩm cho phép**, nhưng không bỏ kiểm tra quyền/bảo mật.
+1. **Reject fast:** return 429 Too Many Requests or 503 Service Unavailable per cause/API convention, with `Retry-After` when appropriate.
+2. **Bounded queue:** accept only a small waiting queue with an explicit deadline.
+3. **Controlled degradation:** reduce RAG sources, switch to a lighter model, or lower output tokens **if product rules allow**, without ever skipping authorization/security checks.
 
-Không chọn phương án “đưa mọi yêu cầu vào `boundedElastic()` nên chắc chắn an toàn”: pool cũng có hàng đợi/giới hạn, còn tải model/provider vẫn tăng.
+Never choose "shove everything onto `boundedElastic()` so it's safe": that pool has its own queue/thread limits, and provider load still climbs.
 
-### 7.1. Ví dụ Java: giới hạn số stream đồng thời
+### 7.1. Java Example: Limiting Concurrent Streams
 
-Ví dụ dưới đây sử dụng một `Semaphore` cho **một instance**. Điểm quan trọng là permit tồn tại **trong toàn bộ vòng đời subscription**, được trả khi stream complete, error hoặc cancel. `Flux.usingWhen(...)` giúp quản lý cả ba đường cleanup.
+The example below uses a `Semaphore` for **a single instance**. Crucially, the permit is held **across the entire subscription lifecycle** and released on complete, error, or cancel. `Flux.usingWhen(...)` manages all three cleanup paths.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -408,7 +408,7 @@ final class StreamCapacityExceededException
         extends RuntimeException {}
 ```
 
-Sử dụng ở tầng service đã xác minh quyền:
+Using it in an authorized service layer:
 
 ```java
 Flux<String> limited = capacity.guard(() ->
@@ -421,116 +421,116 @@ Flux<String> limited = capacity.guard(() ->
 );
 ```
 
-Đây là **mẫu minh họa admission control**, chưa phải hệ thống quota đa tenant hoàn chỉnh. Đặc tính:
+This is an **admission-control pattern**, not a full multi-tenant quota system. Key properties:
 
-- Không khởi tạo model stream trước khi nhận permit nhờ `Flux.defer(...)`.
-- Nếu không còn permit, kết thúc bằng lỗi riêng để tầng HTTP ánh xạ theo chính sách quá tải.
-- Nếu đã nhận permit, quyền sử dụng được giải phóng khi publisher hoàn thành, báo lỗi hoặc bị hủy.
-- `AtomicBoolean` giúp không nhả một permit hai lần nếu code cleanup bị gọi lặp trong những tình huống mở rộng.
+- Avoids starting the model stream before acquiring a permit via `Flux.defer(...)`.
+- If no permit is available, fails with a dedicated exception so the HTTP layer maps it per overload policy.
+- Once acquired, the permit is released on completion, error, or cancellation.
+- `AtomicBoolean` ensures a permit is never double-released if cleanup runs more than once in extended paths.
 
-Nếu yêu cầu bị từ chối **trước khi response SSE bắt đầu**, API có thể trả HTTP 429/503 phù hợp. Nếu response đã bắt đầu, không thể hứa đổi mã HTTP được; cần giao thức event lỗi và kết thúc stream rõ ràng.
+If rejected **before the SSE response starts**, the API can return HTTP 429/503 cleanly. Once the response has started, HTTP status cannot change; use an explicit error event and close the stream.
 
-### 7.2. Không thể chỉ giới hạn toàn cục
+### 7.2. Global Limits Alone Are Not Enough
 
-Một tenant có thể mở 149/150 stream, khiến tenant khác không còn chỗ. Sản phẩm nhiều tenant cần phối hợp:
+One tenant could open 149 out of 150 streams, starving all other tenants. Multi-tenant products must combine:
 
-- **Global limit:** bảo vệ tài nguyên chung.
-- **Tenant/user limit:** công bằng và chống lạm dụng.
-- **Per-conversation limit:** bảo vệ thứ tự logic của các lượt.
-- **Provider quota:** số request/token theo model và key dịch vụ.
-- **Database/Vector Store pool:** tránh dồn quá nhiều yêu cầu chờ ở mỗi dependency.
+- **Global limit:** protects shared instance resources.
+- **Tenant/user limit:** ensures fairness and prevents abuse.
+- **Per-conversation limit:** preserves logical turn ordering.
+- **Provider quota:** requests/tokens per model and API key.
+- **Database/Vector Store pool:** prevents queuing too many waits on each dependency.
 
-Khi lấy nhiều permit, thiết kế một thứ tự lấy/nhả nhất quán, cleanup mọi phần khi một bước acquire thất bại. Với nhiều instance, `Semaphore` trong JVM chỉ giới hạn **mỗi instance**, không phải toàn bộ cụm.
+When acquiring multiple permits, enforce a consistent acquire/release order and clean up acquired permits if any later acquisition fails. Across multiple instances, an in-JVM `Semaphore` only limits **per instance**, not cluster-wide.
 
-### 7.3. Queue: nhỏ, có deadline, quan sát được
+### 7.3. Queues: Small, Deadlined, and Observable
 
-Hàng đợi vô hạn khiến request vẫn có vẻ được chấp nhận nhưng phải đợi đến mức người dùng tưởng hệ thống treo. Nếu cần queue, quy định:
+Unbounded queues make requests look accepted while users wait so long they think the system hung. If queuing is required, enforce:
 
-| Thuộc tính | Vì sao quan trọng |
+| Property | Why It Matters |
 | --- | --- |
-| Giới hạn độ dài | Không để memory tăng không kiểm soát |
-| Thời gian chờ tối đa | Người dùng không chờ vô hạn |
-| Thứ tự công bằng | Tránh một tenant/user chiếm hàng đợi |
-| Hủy yêu cầu chờ | Client đóng trang phải giải phóng slot/queue entry |
-| Quota theo chi phí | Request tạo video hoặc tool đắt có thể không tương đương request text |
-| Trạng thái có thể quan sát | Biết request đã chờ hay model đã thực sự bắt đầu |
+| Bounded length | Prevents unbounded memory growth |
+| Max wait time | Users do not wait indefinitely |
+| Fair ordering | Prevents one tenant/user from monopolizing the queue |
+| Cancel queued work | Closing the client page must free the queue slot |
+| Cost-weighted quota | Expensive video or tool requests may not equal simple text requests |
+| Observable state | Distinguish queued requests from active model calls |
 
-Một queue dài trước model có thể làm **conversation state trở nên lỗi thời**: request đứng chờ đã được tạo từ history cũ. Trước khi bắt đầu xử lý, cần xác minh lại quyền, trạng thái và thứ tự hội thoại nếu sản phẩm yêu cầu.
+A long queue before the model can make **conversation state go stale**: a queued request was prepared against old history. Before starting execution, re-verify permissions, state, and turn order if required by product rules.
 
-## 8. Nhiều request vào cùng conversation: chọn tuần tự hóa hay từ chối
+## 8. Multiple Requests on One Conversation: Serialize or Reject
 
-Giả sử hai lượt của cùng một hội thoại đến gần như đồng thời:
+Suppose two turns in the same conversation arrive nearly simultaneously:
 
 ```text
-T1: đọc memory = [U1, A1], gửi U2 đến model
-T2: đọc memory = [U1, A1], gửi U3 đến model
-T2: hoàn thành trước, ghi U3/A3
-T1: hoàn thành sau, ghi U2/A2
+T1: reads memory = [U1, A1], sends U2 to model
+T2: reads memory = [U1, A1], sends U3 to model
+T2: completes first, writes U3/A3
+T1: completes later, writes U2/A2
 ```
 
-Khi đó A3 được sinh mà không biết U2/A2. Tùy implementation repository, các thao tác ghi còn có nguy cơ ghi đè hoặc làm sai thứ tự. Streaming khiến thời gian in-flight dài nên khả năng chồng lấn càng rõ.
+Here A3 was generated unaware of U2/A2. Depending on the repository implementation, writes can also overwrite each other or scramble ordering. Streaming lengthens in-flight durations, making overlaps far more likely.
 
-### 8.1. Ba chiến lược
+### 8.1. Three Strategies
 
-| Chiến lược | Cách làm | Đánh đổi |
+| Strategy | Mechanism | Trade-off |
 | --- | --- | --- |
-| **Một stream/conversation** | Từ chối lượt mới khi cùng ID đang chạy | Đơn giản, rõ thứ tự; UX cần hiển thị “đang trả lời” |
-| **Hàng đợi theo conversation** | Lượt mới chờ lượt trước hoàn thành/commit | Duy trì thứ tự, nhưng phải quản lý queue, timeout và hủy |
-| **Nhiều nhánh độc lập** | Mỗi request có branch/version riêng, sau đó hợp nhất theo quy tắc nghiệp vụ | Phức tạp; không phải history tuyến tính thông thường |
+| **One stream per conversation** | Reject new turn while same ID is active | Simple, clear ordering; UI shows "responding..." |
+| **Per-conversation queue** | New turn waits for prior turn to finish/commit | Preserves order, but must manage queue, timeout, and cancel |
+| **Independent branches** | Each request gets a branch/version, merged by business rules | Complex; diverges from linear history |
 
-Một global `Schedulers.single()` không phải giải pháp phù hợp để tuần tự hóa các conversation: nó khiến **mọi hội thoại** tranh nhau một thread, không xử lý rõ ranh giới business và không có tác dụng xuyên nhiều instance.
+A global `Schedulers.single()` is not the right way to serialize conversations: it forces **every conversation** onto a single thread, ignores business boundaries, and has no effect across multiple instances.
 
-Nếu dùng `groupBy(conversationId)` trong Reactor để tuần tự hóa, hãy cảnh giác với số nhóm rất lớn, vòng đời group và queue không giới hạn. Các hệ thống có nhiều ID thường cần một cơ chế keyed gate/queue có cleanup, sharding hoặc coordinator thích hợp.
+If using Reactor's `groupBy(conversationId)` to serialize, beware of huge numbers of distinct keys, group lifecycles, and unbounded inner queues. Systems with many IDs usually need a keyed gate/queue with cleanup, sharding, or an external coordinator.
 
-### 8.2. Chặn lượt mới ở cả đầu và điểm commit
+### 8.2. Enforce Guards at Both Entry and Commit
 
-Backend cần:
+The backend should:
 
-1. Xác minh người gọi sở hữu ID và conversation còn `ACTIVE`.
-2. Bảo đảm không có lượt in-flight xung đột theo chính sách.
-3. Cấp `turnId`/version để theo dõi retry và thứ tự.
-4. Trước khi commit history, xác minh conversation chưa bị xóa/đóng và version có hiệu lực.
-5. Giải phóng trạng thái in-flight khi complete, error hoặc cancel.
+1. Verify caller ownership of the ID and that the conversation is `ACTIVE`.
+2. Ensure no conflicting in-flight turn exists per policy.
+3. Assign a `turnId`/version to track retries and ordering.
+4. Before committing history, verify the conversation wasn't deleted/closed and the version matches.
+5. Release in-flight state on complete, error, or cancel.
 
-Đặc biệt, khi hội thoại chuyển sang `DELETING`, một stream đã bắt đầu không được ghi lại history sau khi `ChatMemory.clear(id)` hoàn tất. Đó là vấn đề phối hợp **vòng đời dữ liệu**, không thể sửa chỉ bằng cách đổi scheduler.
+Specifically, when a conversation transitions to `DELETING`, an already-started stream must never write history back after `ChatMemory.clear(id)` finishes. That is a **data lifecycle coordination** issue—not solvable merely by changing schedulers.
 
-## 9. Backpressure: hữu ích nhưng không phải bảo đảm model chậm lại
+## 9. Backpressure: Helpful, Not a Guarantee That the Model Slows Down
 
-Reactive Streams cho subscriber cơ chế yêu cầu số lượng phần tử, giúp các operator phối hợp tốc độ tiêu thụ. Nhưng trong một pipeline AI:
+Reactive Streams lets subscribers signal demand so operators align consumption rates. Yet in an AI pipeline:
 
-- Nhà cung cấp model có thể đang sinh token ở hạ tầng ngoài; tín hiệu request của Reactor **không bảo đảm** model dừng sinh token khi browser đọc chậm.
-- SDK/provider có thể có buffering hoặc cơ chế stream framing riêng.
-- WebFlux/Netty có cơ chế quản lý ghi network, nhưng bộ nhớ ở các operator hoặc thư viện ngoài vẫn cần giám sát.
-- Dùng `onBackpressureBuffer()` không giới hạn có thể khiến RAM tăng mạnh khi client chậm.
+- The model provider generates tokens on external infrastructure; Reactor `request(n)` signals **do not guarantee** the model pauses token generation when a browser reads slowly.
+- SDKs/providers may do internal buffering or stream framing.
+- WebFlux/Netty manages network writes, while memory inside operators or external libraries still needs monitoring.
+- Using an unbounded `onBackpressureBuffer()` can spike RAM rapidly when clients read slowly.
 
-### 9.1. Tránh bộ đệm không giới hạn
+### 9.1. Avoid Unbounded Buffers
 
 ```java
-// RỦI RO nếu dùng buffer không giới hạn:
+// RISKY if using an unbounded buffer:
 Flux<String> risky = upstream.onBackpressureBuffer();
 ```
 
-Nếu buộc phải buffer, hãy chọn giới hạn và chính sách khi vượt ngưỡng, đồng thời bảo đảm không im lặng làm mất dữ liệu quan trọng.
+If buffering is unavoidable, bound capacity and define an overflow policy, ensuring critical data is not silently dropped.
 
 ```java
-// Minh họa: phát lỗi khi buffer vượt giới hạn.
+// Illustrative: signal error when buffer overflows limit.
 Flux<String> bounded = upstream
     .onBackpressureBuffer(128);
 ```
 
-Semantics overflow và toán tử cụ thể cần được đối chiếu phiên bản Reactor. Khi không còn đủ buffer để giữ tính toàn vẹn của câu trả lời, **kết thúc stream có thông báo lỗi rõ ràng** thường tốt hơn việc âm thầm bỏ token khiến người dùng hiểu sai câu trả lời.
+Verify exact overflow semantics and operator overloads for your Reactor version. When buffer space runs out to maintain answer integrity, **failing the stream with a clear error** is usually better than silently dropping tokens and misleading the user.
 
-### 9.2. limitRate và delayElements không phải rate limit request
+### 9.2. limitRate and delayElements Are Not Request Rate Limits
 
-`limitRate(...)` điều chỉnh cách downstream yêu cầu phần tử từ upstream; nó không hạn chế số conversation được mở. `delayElements(...)` cố tình làm chậm từng chunk nhưng có thể khiến nội dung tích tụ phía nguồn. Cả hai không thay thế bộ giới hạn số stream đang hoạt động.
+`limitRate(...)` tunes how downstream requests elements from upstream; it does not limit how many conversations open. `delayElements(...)` artificially slows chunks yet can back up payloads at the source. Neither replaces concurrency limits on active streams.
 
-Nếu một client quá chậm, ứng dụng có thể đặt giới hạn thời gian/độ trễ, kết thúc stream và hướng dẫn tạo lượt mới theo chính sách. Cần quan sát CPU, heap, queue size và số connection, không chỉ số token/giây từ model.
+If a client is too slow, set duration/lag limits, close the stream, and prompt for a fresh turn per policy. Monitor CPU, heap, queue depths, and active connections—not just model tokens/sec.
 
-## 10. Cancellation và timeout: phải giải phóng tài nguyên
+## 10. Cancellation and Timeouts: Must Release Resources
 
-Người dùng đóng tab, nhấn “Dừng tạo”, mất mạng hoặc hủy request. Trong Reactor, một stream có thể nhận tín hiệu `CANCEL` thay vì `COMPLETE`.
+Users close tabs, click "Stop generating," lose network, or cancel requests. In Reactor, a stream can receive `CANCEL` instead of `COMPLETE`.
 
-Một chuỗi quan sát đơn giản:
+A simple observation chain:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -549,59 +549,59 @@ Flux<String> observed = upstream
     });
 ```
 
-Đây là mã minh họa với `metrics` do ứng dụng cung cấp. Không log nguyên văn prompt/chunk của người dùng khi ghi chỉ số.
+This is illustrative code using an application-supplied `metrics` object. Never log raw user prompts or chunks when recording metrics.
 
-### 10.1. Phân biệt các timeout
+### 10.1. Distinguish Timeout Types
 
-| Loại timeout | Mục đích | Điều cần chú ý |
+| Timeout Type | Purpose | What to Watch |
 | --- | --- | --- |
-| Chờ admission | Không đợi permit quá lâu | Hết thời gian thì không gọi model |
-| Kết nối provider | Không treo khi chưa mở được kết nối | Tùy cấu hình HTTP client/SDK |
-| Chờ token đầu tiên | Bảo vệ trải nghiệm time-to-first-token | Có thể khác timeout toàn lượt |
-| Idle giữa các chunk | Phát hiện stream không phát tín hiệu quá lâu | `Flux.timeout(Duration)` thường là timeout theo khoảng không có tín hiệu, **không phải** deadline tổng |
-| Deadline toàn lượt | Giới hạn thời gian/chi phí resource | Cần cơ chế deadline riêng nếu stream liên tục vẫn phát token |
-| Heartbeat SSE/proxy | Giữ kết nối qua proxy/load balancer | Heartbeat không nên bị xem là nội dung assistant để lưu memory |
+| Admission wait | Avoid waiting too long for a permit | On expiry, never call the model |
+| Provider connect | Avoid hanging before connection opens | Depends on HTTP client/SDK config |
+| Time to first token | Protect TTFT user experience | May differ from full-turn timeout |
+| Inter-chunk idle | Detect streams silent too long | `Flux.timeout(Duration)` usually tracks idle gaps, **not** total deadline |
+| Total turn deadline | Cap total duration/resource cost | Needs explicit deadline check if stream keeps trickling tokens |
+| SSE/proxy heartbeat | Keep connection open through proxies/LBs | Heartbeats must never be stored as assistant content in memory |
 
-`timeout(Duration.ofSeconds(30))` trên Flux sẽ phát lỗi khi không có tín hiệu trong khoảng quy định; một stream phát chunk đều có thể tiếp tục lâu hơn 30 giây. Muốn giới hạn tổng thời gian, cần chính sách deadline tường minh và đảm bảo cleanup phù hợp. Không chỉ tăng mọi timeout lên vô hạn khi proxy đóng kết nối.
+`timeout(Duration.ofSeconds(30))` on a `Flux` triggers an error when no signal arrives within 30 seconds; a stream emitting steady chunks can run far longer than 30 seconds. To cap total wall-clock time, enforce an explicit deadline policy and ensure proper cleanup. Never blindly raise all timeouts to infinity when proxies drop connections.
 
-### 10.2. Hủy downstream không bảo đảm upstream ngừng tính phí tức thì
+### 10.2. Downstream Cancel Does Not Guarantee Provider Billing Stops Instantly
 
-Cancellation trong Reactor có thể truyền lên publisher và giải phóng resource cục bộ, nhưng nhà cung cấp model có thể đã tính chi phí cho những token xử lý, hoặc một tool bên ngoài đã bắt đầu hành động. Không tự nhận định client hủy là toàn bộ chi phí và tác dụng phụ đã được hoàn tác.
+Reactor cancellation can propagate upstream and free local resources, yet the model provider may have already billed tokens in flight, or an external tool may have already acted. Never assume client cancellation rolls back all costs and side effects.
 
-Đối với tool có tác dụng phụ, cần idempotency key và trạng thái nghiệp vụ. Đối với memory, phải có chính sách rõ có lưu hay không lưu phản hồi chưa hoàn chỉnh.
+For side-effecting tools, enforce idempotency keys and business states. For memory, define explicit policies on whether partial responses are saved or discarded.
 
-## 11. Memory Advisor và trạng thái trả lời chưa hoàn tất
+## 11. Memory Advisors and Incomplete Response States
 
-Streaming làm nổi bật câu hỏi: **một câu trả lời mới sinh được một nửa có nên trở thành history cho lượt sau không?**
+Streaming sharpens the question: **should a half-generated answer enter history for the next turn?**
 
-Ví dụ:
+Example:
 
 ```text
-USER: Hãy giải thích cách cấu hình JDBC memory bằng 5 bước.
-ASSISTANT đã stream: "Bước 1. Thêm dependency; Bước 2. Cấu hình..."
-Client CANCEL.
+USER: Explain how to configure JDBC memory in 5 steps.
+Streamed ASSISTANT: "Step 1. Add the dependency; Step 2. Configure..."
+Client CANCELS.
 ```
 
-Nếu memory lưu đoạn này như assistant response hoàn chỉnh, lượt sau có thể tưởng 5 bước đã được trình bày xong. Nếu bỏ cả lượt, người dùng có thể hỏi “tiếp tục bước 3” nhưng model không có thông tin đoạn đã hiển thị.
+If memory saves that fragment as a finished assistant response, the next turn may assume all 5 steps were already explained. If the entire turn is discarded, the user might ask "continue from step 3" and the model won't know what was shown.
 
-### 11.1. Chính sách đề xuất ở tầng nghiệp vụ
+### 11.1. Recommended Business-Layer Policies
 
-| Kết quả stream | Cách lưu có thể lựa chọn | Hệ quả |
+| Stream Outcome | Storage Choice | Consequence |
 | --- | --- | --- |
-| `COMPLETED` và ghi thành công | Lưu user + assistant hoàn chỉnh | Lượt sau có lịch sử rõ ràng |
-| `CANCELLED` sau khi phát một phần | Không lưu assistant như hoàn chỉnh; hoặc lưu bản partial có trạng thái riêng | Cần quy tắc resume/hiển thị phần đã phát |
-| `FAILED` giữa chừng | Ghi trạng thái thất bại; quyết định giữ hay bỏ phần sinh dở | Tránh nhận nhầm là câu trả lời đầy đủ |
-| Provider hoàn tất nhưng repository ghi lỗi | Lưu dấu vết chưa đồng bộ và retry có kiểm soát | Không tuyên bố “memory đã lưu” khi thực tế chưa |
-| HTTP client timeout sau khi model đã xong | Tránh tự động chạy lại toàn bộ lượt khi chưa kiểm tra `turnId` | Ngăn duplicate memory và tool call |
+| `COMPLETED` and save succeeded | Save user + complete assistant | Next turn has clean history |
+| `CANCELLED` after partial emission | Do not save assistant as complete; or save separate tagged partial | Requires resume/display rules for partial text |
+| `FAILED` mid-stream | Record failed status; decide whether to keep or drop partial | Prevents mistaking fragments for full answers |
+| Provider completed but repository failed | Mark unsynced and retry under control | Never claim "memory saved" when it wasn't |
+| HTTP client timed out after model finished | Avoid re-running full turn without checking `turnId` | Prevents duplicate memory and tool calls |
 
-Đây là **chính sách ứng dụng**, không phải cam kết mặc định của mọi `MessageChatMemoryAdvisor`. Phải xem cách Advisor ở phiên bản thực tế tích lũy chunks và cập nhật `ChatMemory` khi complete, error hoặc cancel.
+These are **application policies**, not guaranteed defaults of every `MessageChatMemoryAdvisor`. Verify how your actual Advisor version aggregates chunks and updates `ChatMemory` on complete, error, and cancel.
 
-### 11.2. Không tự ghi trùng nếu Advisor đã quản lý memory
+### 11.2. Do Not Double-Write If an Advisor Already Manages Memory
 
-Một lỗi phổ biến:
+A common bug:
 
 ```java
-// MẪU CẦN TRÁNH nếu advisedClient đã tự ghi lượt.
+// ANTI-PATTERN if advisedClient already persists the turn.
 chatMemory.add(id, List.of(new UserMessage(question)));
 
 Flux<String> tokens = advisedClient.prompt()
@@ -610,228 +610,228 @@ Flux<String> tokens = advisedClient.prompt()
     .stream()
     .content();
 
-// Tự collect và add thêm assistant ở nơi khác có thể gây duplicate.
+// Collecting and calling add again elsewhere causes duplicates.
 ```
 
-Nếu muốn kiểm soát trạng thái PARTIAL/COMPLETED, cần thiết kế nơi chịu trách nhiệm ghi history — hoặc dùng Advisor theo contract của version và kho trạng thái lượt riêng, hoặc tự điều phối với client không có memory Advisor. Không trộn hai cơ chế ghi cùng lượt.
+If you need `PARTIAL`/`COMPLETED` state control, pick one history write owner—either rely on the Advisor per its version contract alongside a separate turn-state store, or orchestrate manually with a client lacking a memory Advisor. Never mix both mechanisms on the same turn.
 
-### 11.3. Retry/resume stream
+### 11.3. Stream Retry and Resume
 
-Kết nối SSE bị ngắt không có nghĩa provider hỗ trợ tiếp tục sinh đúng từ token bị mất. Muốn resume một stream đúng nghĩa, ứng dụng cần lưu chunks có thứ tự, offset/sequence và trạng thái đang chạy, đồng thời có cơ chế phát lại các phần còn thiếu cho người dùng có quyền.
+An SSE disconnect does not mean the provider supports resuming generation from the exact dropped token. True stream resume requires persisting ordered chunks with offsets/sequences and running status, plus authorized replay of missed chunks.
 
-Nếu không hỗ trợ resume, client cần hiểu đây là **lượt đã bị ngắt**, và việc “thử lại” có thể là một lượt xử lý mới. Dùng `turnId` để phát hiện request trùng, tránh phát sinh hai câu trả lời hoặc hai lần tool có tác dụng phụ cho cùng một hành động.
+Without resume support, treat it as an **interrupted turn** where "retry" initiates a new processing attempt. Use `turnId` to detect duplicate requests and prevent generating two replies or running side-effecting tools twice.
 
-## 12. Mở rộng nhiều instance: quota cục bộ không đủ
+## 12. Scaling Across Multiple Instances: Local Quotas Are Not Enough
 
-Với 5 instance, nếu mỗi instance cho tối đa 100 stream thì tổng cụm **có thể** có khoảng 500 stream, nhưng phân phối request, failover và quota provider có thể khiến một số instance quá tải sớm hơn.
+With 5 instances each capping at 100 streams, the cluster **might** hold ~500 streams, though uneven routing, failovers, and shared provider quotas can overload individual instances sooner.
 
-Các vấn đề cần thiết kế:
+Design considerations:
 
-- **Global concurrency:** quota trên toàn cụm hoặc theo key model/provider.
-- **Per-tenant fairness:** tránh một tenant mở hàng trăm stream qua nhiều instance.
-- **Per-conversation serialization:** cùng ID không chạy song song trên hai instance.
-- **State ownership:** `conversationId` có thể được xử lý ở instance khác, nên in-memory lock không đủ.
-- **Resilience:** coordinator/Redis/DB dùng cho quota phải có timeout, fencing/lease và cleanup khi worker chết.
-- **Idempotency:** retry qua load balancer không được tạo lượt logic mới ngoài chủ đích.
+- **Global concurrency:** cluster-wide or per-model/key quotas.
+- **Per-tenant fairness:** stop one tenant from opening hundreds of streams across instances.
+- **Per-conversation serialization:** prevent the same ID from running concurrently on two instances.
+- **State ownership:** `conversationId` may hit another instance, so local in-memory locks fail.
+- **Resilience:** quota coordinators (Redis/DB) need timeouts, fencing/leases, and cleanup after worker crashes.
+- **Idempotency:** load-balancer retries must not spawn unintended new logical turns.
 
-Một semaphore JVM là công cụ tốt để bảo vệ một instance, nhưng không tự giải quyết distributed locking. Có thể dùng hàng đợi phân vùng theo conversation ID, khóa có hạn thuê hoặc một bảng trạng thái/version với thao tác cập nhật có điều kiện. Mỗi lựa chọn có failure mode riêng, nên cần thử process crash, mạng chập chờn và lease hết hạn.
+A JVM semaphore protects one instance well, yet does not solve distributed locking. Options include conversation-sharded queues, leased locks, or versioned state tables with conditional updates. Each has distinct failure modes—test process crashes, flaky networks, and lease expirations.
 
-### 12.1. Virtual threads và scale
+### 12.1. Virtual Threads and Scale
 
-Virtual threads có thể giúp xử lý nhiều tác vụ blocking ở một số stack Java phù hợp, nhưng chúng **không** làm API model/provider hoặc JDBC connection pool trở nên vô hạn. Đổi scheduler hoặc bật virtual threads chỉ giải quyết một phần chi phí quản lý thread; admission control, quota, deadline và memory lifecycle vẫn bắt buộc.
+Virtual threads help scale blocking tasks on compatible Java stacks, yet they **do not** make model APIs or JDBC connection pools infinite. Switching schedulers or enabling virtual threads only lowers thread-management overhead; admission control, quotas, deadlines, and memory lifecycles remain mandatory.
 
-## 13. Bảo vệ quyền riêng tư trong streaming
+## 13. Protecting Privacy During Streaming
 
-Luồng trả lời có thể làm lộ thông tin trước khi toàn bộ kết quả được kiểm tra. Khi có `ChatMemory` hoặc `VectorStore`, cần ưu tiên:
+A response stream can leak information before the complete output is inspected. When using `ChatMemory` or `VectorStore`, prioritize:
 
-1. Xác thực danh tính và kiểm tra owner/tenant của `conversationId` **trước khi đọc history**.
-2. Chỉ dùng dữ liệu từ memory/RAG đã lọc quyền; không đưa tài liệu người khác vào prompt rồi mong model tự giữ bí mật.
-3. Quyết định có cần output moderation trước khi phát token hay không. Bộ lọc chỉ chạy sau khi stream xong **không thể thu hồi chunk đã gửi**.
-4. Tránh log raw token, history, tool response hoặc media trong telemetry; ưu tiên thời gian và số lượng.
-5. Khi người dùng xóa conversation, chặn request mới và xử lý in-flight để không ghi lại history sau khi xóa.
-6. Nếu frontend giữ lại các chunk đã hiển thị, làm rõ vòng đời lưu cache/chunk phía client theo sản phẩm.
-7. Truyền dữ liệu bằng kết nối bảo mật và áp dụng chính sách timeout, CORS/CSRF cùng kiểm soát truy cập theo API.
+1. Authenticate identity and verify owner/tenant of `conversationId` **before reading history**.
+2. Inject only permission-filtered memory/RAG data; never pass someone else's documents into the prompt hoping the model keeps secrets.
+3. Decide whether output moderation is needed before emitting tokens. Post-stream checks **cannot recall already-sent chunks**.
+4. Avoid logging raw tokens, history, tool responses, or media in telemetry; prefer durations and counts.
+5. When a user deletes a conversation, block new turns and fence in-flight streams so deleted history isn't written back.
+6. If the frontend caches displayed chunks, define client-side chunk/cache lifecycles per product rules.
+7. Transport over encrypted connections and enforce timeouts, CORS/CSRF, and API access controls.
 
-### 13.1. Streaming và guardrail
+### 13.1. Streaming and Guardrails
 
-Nếu một chính sách bắt buộc kiểm duyệt **toàn bộ** câu trả lời trước khi người dùng thấy nội dung, phát token ngay lập tức có thể không đáp ứng yêu cầu đó. Hãy cân nhắc:
+If policy mandates moderating **the entire** answer before the user sees anything, immediate token streaming cannot satisfy that requirement. Consider:
 
-- Dùng `call()` không streaming cho loại yêu cầu rủi ro cao.
-- Kiểm duyệt theo chunk/cửa sổ với vùng đệm có giới hạn; chấp nhận độ trễ và giới hạn của việc chỉ thấy một phần câu.
-- Kiểm duyệt đầu vào/truy xuất/tool permissions trước khi gọi model.
-- Chọn mức kiểm soát theo dữ liệu và nghiệp vụ, không quảng bá “đã kiểm duyệt” nếu chỉ kiểm tra sau khi phát.
+- Using non-streaming `call()` for high-risk request classes.
+- Moderating per chunk/sliding window with a bounded buffer, accepting added latency and partial-context limits.
+- Enforcing input, retrieval, and tool permissions before calling the model.
+- Aligning controls with data sensitivity; never claim "pre-moderated" if checks only run post-emission.
 
-Lựa chọn đúng cần dựa trên mức độ rủi ro và khả năng giải thích hành vi cho người dùng.
+The right trade-off depends on risk level and how clearly behavior is communicated to users.
 
-## 14. Chỉ số quan sát khi có nhiều hội thoại streaming
+## 14. Observability Metrics for Concurrent Streaming
 
-| Nhóm metric | Ví dụ | Điều cần phát hiện |
+| Metric Group | Examples | What to Detect |
 | --- | --- | --- |
-| Admission | `activeStreams`, rejected, queue depth, wait time | Đang từ chối đúng lúc hay xếp hàng quá dài? |
-| Trải nghiệm | Time-to-first-token (TTFT), p95/p99 total duration | Model chậm hay service kẹt trước khi stream? |
-| Tốc độ dòng | Chunk/giây, byte/giây, idle gap | Client/network chậm hoặc provider đứng? |
-| Scheduler | Active tasks, queued tasks, saturation, thời gian blocking | Có chặn event-loop hoặc bão hòa boundedElastic không? |
-| Memory | `get/add` latency, lỗi repository, số message, kích thước | Truy xuất history gây chậm hoặc lỗi ghi? |
-| Model/provider | Request/token quota, 429, latency, số lượt gọi | Có phải nút thắt nằm ở provider? |
-| Độ tin cậy | Cancel, timeout, error, completed, partial | Memory có commit đúng trạng thái không? |
-| Phân tách | In-flight theo tenant/conversation, ACL denial | Tenant nào đang chiếm tài nguyên hoặc truy xuất sai? |
-| Chi phí | Input/output tokens, model calls, tool calls, vector queries | Một request retry/loop có làm tăng chi phí không? |
+| Admission | `activeStreams`, rejected, queue depth, wait time | Rejecting promptly or queuing excessively? |
+| User Experience | Time-to-first-token (TTFT), p95/p99 total duration | Slow model or service bottleneck before streaming? |
+| Flow Rate | Chunks/sec, bytes/sec, idle gaps | Slow client/network or stalled provider? |
+| Scheduler | Active tasks, queued tasks, saturation, blocking duration | Blocking event loop or saturating `boundedElastic`? |
+| Memory | `get/add` latency, repository errors, message counts, payload sizes | History retrieval slowing turns or writes failing? |
+| Model/Provider | Request/token quotas, 429s, latency, call counts | Is the bottleneck at the provider? |
+| Reliability | Cancel, timeout, error, completed, partial counts | Is memory committing the right states? |
+| Isolation | In-flight by tenant/conversation, ACL denials | Which tenant is hogging capacity or probing unauthorized IDs? |
+| Cost | Input/output tokens, model calls, tool calls, vector queries | Are retries or loops inflating spend? |
 
-Không dùng dữ liệu production nhạy cảm để log nguyên văn câu hỏi, kết quả RAG và chunk chỉ vì muốn debug. Có thể dùng `turnId`, số message, loại message, hash/ID có kiểm soát, độ dài và mã lỗi.
+Never log sensitive production prompts, RAG results, or chunks verbatim just for debugging. Log `turnId`, message counts, message types, controlled hashes/IDs, lengths, and error codes.
 
-### 14.1. Phân rã thời gian
+### 14.1. Breaking Down Latency
 
-Một lượt có thể chậm ở nhiều nơi:
+A turn can stall in multiple places:
 
 ```text
-Tổng thời gian tới token đầu tiên:
-  chờ quota
-  + kiểm tra owner
-  + đọc memory / vector search
-  + dựng prompt
-  + thiết lập kết nối provider
-  + model sinh token đầu
+Time to first token:
+  quota wait
+  + owner check
+  + memory read / vector search
+  + prompt assembly
+  + provider connection setup
+  + model generates first token
 
-Tổng thời gian cả stream:
-  thời gian tới token đầu
-  + thời gian sinh và phát các chunk còn lại
-  + cleanup/commit cần thiết
+Total stream duration:
+  time to first token
+  + generating and streaming remaining chunks
+  + cleanup/commit work
 ```
 
-Nếu tất cả thời gian được gộp vào một `duration` duy nhất, bạn khó biết nên đổi scheduler, tăng pool DB, giảm số đoạn RAG hay xử lý quota provider.
+Lumping everything into one `duration` metric hides whether to adjust schedulers, enlarge DB pools, trim RAG chunks, or address provider quotas.
 
-## 15. Kiểm thử streaming theo tín hiệu, không chỉ nhìn giao diện
+## 15. Testing Streaming by Signals, Not Just UI Appearance
 
-### 15.1. Test lifecycle Flux
+### 15.1. Testing Flux Lifecycle
 
-Trong kiểm thử Reactor, `StepVerifier` có thể giúp xác minh các tín hiệu:
+In Reactor tests, `StepVerifier` verifies signal sequences deterministically:
 
 ```java
 import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
-Flux<String> chunks = Flux.just("Xin ", "chào", "!");
+Flux<String> chunks = Flux.just("Hel", "lo", "!");
 
 StepVerifier.create(chunks)
-    .expectNext("Xin ", "chào", "!")
+    .expectNext("Hel", "lo", "!")
     .verifyComplete();
 ```
 
-Đoạn code là bài kiểm thử sơ cấp, chưa gọi LLM. Với code thật, dùng mock/fake model hoặc test double để tạo complete, error, cancel và đo permit/history sau mỗi trạng thái. Tránh phụ thuộc vào văn bản do model thật sinh ra khi assert vòng đời.
+This is a basic test that does not call an LLM. For real code, use mock/fake models or test doubles to simulate complete, error, and cancel while asserting permits and history after each outcome. Avoid asserting lifecycle correctness against nondeterministic live LLM text.
 
-### 15.2. Những kịch bản bắt buộc
+### 15.2. Mandatory Test Scenarios
 
-| Kịch bản | Quan sát | Kỳ vọng |
+| Scenario | What to Observe | Expectation |
 | --- | --- | --- |
-| Stream hoàn thành bình thường | Permit, memory readback, status lượt | Nhả tài nguyên, history đúng theo chính sách |
-| Client hủy sau chunk đầu | Tín hiệu cancel, provider/callback cleanup | Nhả permit, không cam kết đã lưu response hoàn chỉnh |
-| Provider báo lỗi giữa chừng | Error, trạng thái lượt, logs đã che dữ liệu | Không rò tài nguyên; lỗi được xử lý |
-| Repository chậm | Event-loop responsiveness, scheduler metrics | Không chặn event-loop; có giới hạn blocking work |
-| 200 stream nhưng quota 50 | Accepted/rejected/queued | Không gọi provider cho request bị từ chối |
-| Hai stream cùng conversation | Thứ tự, duplicate/missing messages | Tuân thủ chính sách 1 stream hoặc queue theo ID |
-| Hai tenant với quota riêng | Tỷ lệ từ chối, phân bố active streams | Tenant A không chiếm hết năng lực B |
-| Client đọc rất chậm | Heap/queue, timeout và cancellation | Bộ nhớ có giới hạn, không âm thầm mất dữ liệu |
-| Retry cùng `turnId` | Số lần gọi model/tool, history | Idempotency theo chính sách |
-| Xóa conversation giữa stream | In-flight, state `DELETING`, readback | Không tái tạo dữ liệu sau khi đã xóa |
-| Nhiều instance, một ID | Lock/queue xuyên instance | Không chạy song song trái chính sách |
-| Stream có RAG/tool | Quota provider và repository, thứ tự Advisor | Không ghi trùng history; quyền truy xuất đúng |
+| Stream completes normally | Permits, memory readback, turn status | Resources released; history matches policy |
+| Client cancels after first chunk | Cancel signal, provider/callback cleanup | Permit released; no claim of complete saved response |
+| Provider errors mid-stream | Error, turn status, scrubbed logs | No resource leaks; error handled cleanly |
+| Slow repository | Event-loop responsiveness, scheduler metrics | Event loop unblocked; blocking work bounded |
+| 200 streams vs. quota 50 | Accepted/rejected/queued counts | Rejected requests never call the provider |
+| Two streams same conversation | Ordering, duplicate/missing messages | Enforces 1-stream or per-ID queuing policy |
+| Two tenants with distinct quotas | Rejection rates, active stream distribution | Tenant A cannot starve Tenant B |
+| Very slow client reader | Heap/queue, timeouts, cancellation | Bounded memory; no silent data loss |
+| Retry with same `turnId` | Model/tool call counts, history | Idempotent per policy |
+| Delete conversation mid-stream | In-flight state, `DELETING`, readback | No resurrection of data after delete |
+| Multi-instance, single ID | Cross-instance lock/queue | No policy-violating parallel execution |
+| Stream with RAG/tools | Provider and repository quotas, Advisor order | No duplicate history; retrieval permissions enforced |
 
-### 15.3. Đừng benchmark bằng chỉ tổng request/giây
+### 15.3. Do Not Benchmark Only by Requests/Second
 
-Với streaming, throughput cần đo cùng **thời gian giữ stream**. Hai hệ thống đều xử lý 10 request/giây nhưng một hệ thống trả trong 5 giây và hệ kia trả trong 45 giây sẽ có số stream đang chạy và mức giữ kết nối khác biệt rất lớn.
+For streaming, throughput must be evaluated alongside **stream hold time**. Two systems both serving 10 requests/sec—one finishing in 5 seconds and the other in 45 seconds—have vastly different concurrent stream counts and connection footprints.
 
-Đánh giá p95/p99 TTFT, độ dài stream, concurrency tại thời điểm cao điểm, tốc độ cancel, bộ nhớ đệm, error rate, chi phí/token và tính đúng đắn của history. Thử cả hành vi mạng chậm, ngắt kết nối, proxy timeout và provider 429.
+Measure p95/p99 TTFT, stream durations, peak concurrency, cancel rates, buffer memory, error rates, cost/token, and history correctness. Also test slow networks, disconnects, proxy timeouts, and provider HTTP 429s.
 
-## 16. Năm bài thực hành
+## 16. Five Practice Exercises
 
-### Bài A — Phân biệt subscribeOn và publishOn
+### Exercise A — Distinguishing subscribeOn and publishOn
 
-1. Tạo một `Mono.fromCallable(...)` mô phỏng truy vấn blocking bằng test double; đặt `subscribeOn(Schedulers.boundedElastic())` và ghi tên thread (không chứa dữ liệu người dùng).
-2. Thêm một `map(...)` nhẹ phía sau `publishOn(Schedulers.parallel())`; quan sát nơi map chạy.
-3. Đặt `publishOn` **sau** một nguồn blocking và giải thích vì sao điều đó không tự sửa nguồn đã bị chặn.
-4. So thời gian chờ và thread usage khi có nhiều subscription.
-5. Nêu lúc nào không nên đổi scheduler cho I/O model đã non-blocking.
+1. Wrap a simulated blocking query in `Mono.fromCallable(...)` using a test double; attach `subscribeOn(Schedulers.boundedElastic())` and record thread names (without user data).
+2. Add a lightweight `map(...)` after `publishOn(Schedulers.parallel())`; observe where the mapper runs.
+3. Place `publishOn` **after** an already-blocking source and explain why it fails to fix the upstream block.
+4. Compare wait times and thread usage across multiple concurrent subscriptions.
+5. Explain when you should avoid switching schedulers for non-blocking model I/O.
 
-**Tiêu chí đạt:** chỉ ra được ranh giới scheduler tác động và không nhầm đổi thread với giới hạn số request.
+**Pass criteria:** identify exact scheduler boundaries and never confuse thread switching with request concurrency limits.
 
-### Bài B — Bảo vệ service bằng bulkhead
+### Exercise B — Protecting the Service with a Bulkhead
 
-1. Dùng `StreamCapacity(3)` từ ví dụ và một fake streaming source giữ mỗi subscription trong vài giây.
-2. Mở bốn subscription cùng lúc; xác minh chỉ tối đa ba nguồn đang hoạt động.
-3. Cho một stream hoàn thành rồi gửi request mới, kiểm tra permit được trả.
-4. Hủy một stream và cho một stream báo lỗi; bảo đảm mỗi lần đều nhả permit đúng một lần.
-5. Thử lại với nhiều request và theo dõi số active/denied.
+1. Use `StreamCapacity(3)` from the example and a fake streaming source holding each subscription for a few seconds.
+2. Open four subscriptions simultaneously; verify at most three sources are active.
+3. Let one stream complete and submit a new request; confirm the permit was returned.
+4. Cancel one stream and fail another; ensure each releases its permit exactly once.
+5. Repeat under burst load and track active/denied counts.
 
-**Tiêu chí đạt:** không có permit leak qua ba đường complete/error/cancel; request bị từ chối không gọi model.
+**Pass criteria:** zero permit leaks across complete/error/cancel; rejected requests never invoke the model.
 
-### Bài C — Hai request cùng conversation
+### Exercise C — Two Requests on the Same Conversation
 
-1. Tạo conversation A với history ban đầu.
-2. Gửi hai lượt cùng A gần như đồng thời qua fake model có thể điều khiển thứ tự hoàn thành.
-3. Quan sát history và chỉ ra nguy cơ A2/A3 được sinh từ một history cũ.
-4. Thêm per-conversation gate để từ chối hoặc xếp hàng lượt sau.
-5. Lặp lại với hai ID khác nhau để bảo đảm chúng có thể chạy song song.
+1. Create conversation A with initial history.
+2. Send two turns on A nearly simultaneously through a fake model whose completion order you control.
+3. Inspect history and demonstrate the risk of A2/A3 both generating against stale history.
+4. Add a per-conversation gate to reject or queue the second turn.
+5. Repeat with two distinct IDs to ensure they still run concurrently.
 
-**Tiêu chí đạt:** giữ được thứ tự theo chính sách mà không tuần tự hóa toàn bộ hệ thống.
+**Pass criteria:** enforce turn order per policy without serializing the entire system.
 
-### Bài D — Hủy streaming và bảo toàn trạng thái memory
+### Exercise D — Stream Cancellation and Memory State Integrity
 
-1. Bật một Memory Advisor phù hợp version, dùng `ChatMemoryRepository` thử nghiệm.
-2. Tạo stream trả nhiều chunks, hủy sau chunk đầu.
-3. Đọc `ChatMemory.get(id)` để biết implementation có ghi user/assistant/partial không.
-4. Thử tình huống complete và error, so kết quả.
-5. Định nghĩa chính sách lưu `COMPLETED/CANCELLED/FAILED` ở tầng nghiệp vụ và test lại.
+1. Enable a version-appropriate Memory Advisor with a test `ChatMemoryRepository`.
+2. Start a multi-chunk stream and cancel after the first chunk.
+3. Read `ChatMemory.get(id)` to observe whether your implementation wrote user/assistant/partial data.
+4. Test complete and error outcomes and compare results.
+5. Define `COMPLETED/CANCELLED/FAILED` persistence rules at the business layer and re-test.
 
-**Tiêu chí đạt:** không tuyên bố response hoàn chỉnh nếu stream đã hủy; không ghi message hai lần khi kết hợp service và Advisor.
+**Pass criteria:** never mark a cancelled stream as a complete response; never double-write messages between service and Advisor.
 
-### Bài E — Tải nhiều tenant và khách đọc chậm
+### Exercise E — Multi-Tenant Load and Slow Readers
 
-1. Tạo nhiều cuộc hội thoại và hai tenant có quota khác nhau.
-2. Giả lập 50–100 stream bằng dữ liệu kiểm thử, có một nhóm client tiêu thụ chậm.
-3. Đo activeStreams, TTFT, thời gian giữ permit, queue, heap và tỷ lệ hủy.
-4. Bổ sung bounded buffer/timeout, quan sát điều gì xảy ra khi vượt giới hạn.
-5. Giả lập một tenant mở nhiều stream hơn quota và kiểm tra tenant còn lại vẫn phục vụ được; lặp lại trên hai instance nếu có môi trường.
+1. Create multiple conversations and two tenants with distinct quotas.
+2. Simulate 50–100 streams using test payloads, with a subset of slow-reading clients.
+3. Measure `activeStreams`, TTFT, permit hold duration, queue depths, heap, and cancel rates.
+4. Add bounded buffers/timeouts and observe behavior when limits trip.
+5. Have one tenant exceed its quota and verify the other tenant continues receiving service; repeat across two instances if available.
 
-**Tiêu chí đạt:** có bằng chứng giới hạn theo global/tenant, xử lý overload rõ ràng và không bị trộn message/tenant.
+**Pass criteria:** verifiable global/tenant limits, clean overload handling, and zero cross-tenant/message mixing.
 
-## 17. Các ngộ nhận thường gặp
+## 17. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Có Flux thì mọi bước đều non-blocking.” | Advisor, repository, SDK hoặc code tự viết vẫn có thể gọi blocking |
-| “boundedElastic bảo đảm chịu tải vô hạn.” | Nó có giới hạn thread/queue; vẫn cần admission control |
-| “parallel phù hợp cho JDBC vì có nhiều thread.” | Nó phục vụ CPU-bound; không nên chặn bằng I/O |
-| “publishOn ở cuối sẽ chuyển truy vấn DB upstream.” | Nó tác động downstream, không sửa chỗ blocking đã chạy trước |
-| “Một stream cần một thread riêng.” | I/O non-blocking có thể phục vụ nhiều stream trên ít event-loop thread |
-| “onBackpressureBuffer không giới hạn sẽ an toàn hơn.” | Buffer có thể tăng RAM không kiểm soát |
-| “limitRate giới hạn số người dùng stream.” | Nó điều chỉnh nhu cầu phần tử, không phải request admission |
-| “timeout(30s) luôn giới hạn cả stream ở 30s.” | Timeout theo khoảng không có tín hiệu, không nhất thiết là tổng thời gian |
-| “Client cancel thì LLM chưa tốn phí.” | Provider có thể đã sinh token hoặc chạy tool |
-| “Đã hiển thị câu trả lời nghĩa là history đã commit.” | Phải kiểm tra thời điểm ghi memory và readback |
-| “Semaphore trong một JVM giới hạn cả cluster.” | Chỉ giới hạn instance trừ khi có coordination xuyên node |
-| “Hai stream cùng conversation không sao vì dùng database.” | Hai lượt có thể cùng đọc history cũ hoặc ghi đè |
-| “Chỉ kiểm duyệt sau stream vẫn ngăn người dùng thấy nội dung xấu.” | Chunk đã phát không thu hồi được |
-| “Đổi scheduler sẽ sửa mọi lỗi memory.” | Còn idempotency, thứ tự, TTL, quyền truy cập và trạng thái lượt |
+| "Returning `Flux` means everything is non-blocking." | Advisors, repositories, SDKs, or custom code may still block |
+| "`boundedElastic` guarantees infinite load capacity." | It has thread/queue bounds; admission control is still required |
+| "`parallel` fits JDBC because it has multiple threads." | It targets CPU-bound work; never block it with I/O |
+| "`publishOn` at the end moves upstream DB queries." | It affects downstream only, not blocking calls already executed earlier |
+| "One stream needs one dedicated thread." | Non-blocking I/O serves many streams across a few event-loop threads |
+| "Unbounded `onBackpressureBuffer` is safer." | Buffers can grow RAM without bound |
+| "`limitRate` limits concurrent streaming users." | It regulates element demand, not request admission |
+| "`timeout(30s)` always caps the entire stream at 30s." | It bounds inter-signal gaps, not total duration |
+| "Client cancel means the LLM incurred zero cost." | Provider may have already generated tokens or invoked tools |
+| "Displayed answer means history committed." | Must check memory write timing and verify via readback |
+| "An in-JVM Semaphore limits the whole cluster." | Limits only one instance unless coordinated across nodes |
+| "Two concurrent streams on one conversation are safe because of the DB." | Both can read stale history or overwrite each other |
+| "Moderating after streaming stops users from seeing bad output." | Already-emitted chunks cannot be recalled |
+| "Changing schedulers fixes every memory bug." | Still need idempotency, ordering, TTLs, authorization, and turn state |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Scheduler khác bulkhead và rate limit về trách nhiệm gì?
-2. Vì sao dùng Reactor Netty event-loop cho JDBC/JPA blocking gây rủi ro?
-3. Khi nào chọn `Schedulers.boundedElastic()`, khi nào chọn `Schedulers.parallel()`?
-4. `subscribeOn(...)` và `publishOn(...)` khác nhau thế nào đối với upstream/downstream?
-5. Tại sao đặt `publishOn(boundedElastic())` ở cuối stream chưa chắc giải quyết được Memory Advisor blocking?
-6. Với 12 request/giây và thời gian stream trung bình 25 giây, có thể ước lượng số stream in-flight như thế nào?
-7. Vì sao `onBackpressureBuffer()` không giới hạn có thể gây tràn RAM?
-8. Vì sao tín hiệu backpressure của Reactor không nhất thiết điều khiển tốc độ sinh token của nhà cung cấp model?
-9. Một permit nên được giữ trong khoảng thời gian nào và trả ở những tín hiệu nào?
-10. Tại sao semaphore cục bộ không đủ để giới hạn stream trên nhiều instance?
-11. Hai lượt streaming cùng `conversationId` có thể làm memory sai theo những cách nào?
-12. Tại sao cần kiểm tra trạng thái conversation một lần nữa trước khi commit, nhất là lúc xóa?
-13. Khác biệt giữa stream hoàn thành, model đã phát token và history được commit là gì?
-14. Tại sao `Flux.timeout(Duration)` có thể không giới hạn tổng thời gian một stream phát đều?
-15. Có nên lưu assistant response bị hủy ở giữa chừng như câu trả lời hoàn chỉnh không? Ai quyết định?
-16. Vì sao frontend không nên tự retry một lượt có tool gây tác dụng phụ khi chưa có `turnId`/idempotency?
-17. Khi dùng `VectorStore` cùng memory, cần giới hạn tải và bảo vệ dữ liệu ở những đường nào?
-18. Bạn sẽ dùng những chỉ số nào để phân biệt scheduler nghẽn, database chậm và provider trả token đầu muộn?
+1. How do a scheduler, a bulkhead, and a rate limit differ in responsibility?
+2. Why is running blocking JDBC/JPA on Reactor Netty's event loop risky?
+3. When should you pick `Schedulers.boundedElastic()` vs. `Schedulers.parallel()`?
+4. How do `subscribeOn(...)` and `publishOn(...)` differ for upstream vs. downstream?
+5. Why doesn't placing `publishOn(boundedElastic())` at the end of a stream fix a blocking Memory Advisor?
+6. At 12 requests/second and 25 seconds average stream duration, how do you estimate in-flight streams?
+7. Why can an unbounded `onBackpressureBuffer()` exhaust RAM?
+8. Why doesn't Reactor backpressure necessarily throttle a model provider's token generation rate?
+9. Across what span should a capacity permit be held, and on which signals must it be released?
+10. Why is a local semaphore insufficient to cap streams across multiple instances?
+11. In what ways can two concurrent streaming turns with the same `conversationId` corrupt memory?
+12. Why must conversation status be re-checked before commit, especially during deletion?
+13. What distinguishes a completed stream, emitted model tokens, and committed history?
+14. Why may `Flux.timeout(Duration)` fail to cap the total runtime of a steadily emitting stream?
+15. Should a mid-stream cancelled assistant reply be saved as a complete answer? Who decides?
+16. Why shouldn't a frontend auto-retry a turn with side-effecting tools without a `turnId`/idempotency?
+17. When pairing `VectorStore` with memory, along which paths must you bound load and protect data?
+18. Which metrics would you inspect to distinguish scheduler saturation, slow databases, and slow provider time-to-first-token?
 
-**Ghi nhớ:** để vận hành nhiều hội thoại streaming trong Spring AI, trước tiên xác định **đoạn nào thực sự blocking** rồi chọn scheduler phù hợp; sau đó giới hạn **số stream đang hoạt động**, quota theo tenant và lượt đồng thời trong từng `conversationId`. Reactor giúp tổ chức publisher và cancellation nhưng không tự thay thế bulkhead, idempotency hay transaction của memory. Chỉ coi một lượt hoàn tất khi trạng thái nghiệp vụ và `ChatMemoryRepository` được xác minh theo chính sách; bảo vệ quyền truy xuất, kiểm soát chi phí model và xử lý đúng complete/error/cancel trong mọi thử nghiệm tải.
+**Key takeaway:** to operate many concurrent streaming conversations in Spring AI, first identify **which segments truly block** and choose the right scheduler; next enforce limits on **active stream count**, per-tenant quotas, and concurrent turns per `conversationId`. Reactor helps orchestrate publishers and cancellation, yet does not replace bulkheads, idempotency, or memory transactions. Consider a turn finished only when business state and `ChatMemoryRepository` match your policy; enforce retrieval permissions, control model costs, and verify complete/error/cancel handling across all load tests.

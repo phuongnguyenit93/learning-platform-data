@@ -1,31 +1,31 @@
-# Đóng gói và chạy trên terminal thật cùng môi trường CI
+# Packaging and Running in a Real Terminal and CI Environment
 
-Một ứng dụng Spring Shell chỉ thực sự sẵn sàng phân phối khi người dùng có thể build artifact, chạy nó bằng terminal của hệ điều hành, gọi command từ script và đưa cùng artifact vào pipeline CI. Chạy được trong IDE chưa chứng minh các tình huống này hoạt động: IDE có thể cung cấp working directory, environment, classpath và console khác với máy của người dùng.
+A Spring Shell application is only truly ready for distribution when users can build the artifact, run it in their operating system's terminal, invoke commands from scripts, and drop the exact same artifact into a CI pipeline. Running inside an IDE does not prove these scenarios work: IDEs can provide a different working directory, environment, classpath, and console from an end user's machine.
 
-Bài thực hành này đóng gói một ứng dụng Spring Shell thành executable JAR, tổ chức thư mục phân phối có launcher cho Windows và Linux/macOS, kiểm tra tương tác trên terminal thật và chạy command theo chế độ non-interactive trong CI. Phần cuối mở rộng sang OCI image bằng Spring Boot Buildpacks.
+This practice exercise packages a Spring Shell application as an executable JAR, organizes a distribution directory with launchers for Windows and Linux/macOS, verifies interactive behavior in a real terminal with TTY, and runs commands non-interactively in CI. The final part extends to OCI images built with Spring Boot Buildpacks.
 
-Một điểm cần nhớ với Spring Shell 4.x: interactive mode được bật mặc định, kể cả khi process nhận command arguments. Khi chạy command từ script hoặc CI, phải chọn non-interactive mode một cách rõ ràng bằng thuộc tính spring.shell.interactive.enabled=false. Nếu bỏ qua bước này, process có thể mở prompt và chờ vô thời hạn trong pipeline.
+One key point to remember for Spring Shell 4.x: interactive mode is enabled by default, even when the process receives command arguments. When running commands from scripts or CI, explicitly select non-interactive mode via `spring.shell.interactive.enabled=false`. Skipping this step can cause the process to open a prompt and wait indefinitely in a pipeline.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Cấu hình Spring Boot Maven Plugin hoặc Gradle Plugin để tạo executable JAR.
-- Phân biệt executable JAR với JAR Java thông thường.
-- Chạy cùng một artifact bằng java -jar trên máy phát triển và máy triển khai.
-- Tổ chức thư mục phân phối gồm launcher, JAR, cấu hình và tài liệu.
-- Viết launcher Bash, CMD và PowerShell có chuyển tiếp arguments và exit code.
-- Kiểm tra command trong terminal thật có TTY và JLine.
-- Phân biệt interactive mode với non-interactive mode trong Spring Shell 4.x.
-- Chạy một command hoặc script nhiều command trong CI.
-- Kiểm tra encoding, Unicode, đường dẫn, output, exit code và working directory.
-- Tạo OCI image bằng Spring Boot Buildpacks khi cần phân phối bằng container.
-- Xây dựng smoke test sau khi đóng gói để phát hiện lỗi thiếu dependency hoặc sai launcher.
-- Lập checklist phát hành cho nhiều hệ điều hành.
+- Configure the Spring Boot Maven Plugin or Gradle Plugin to build an executable JAR.
+- Distinguish an executable JAR from a plain Java JAR.
+- Run the exact same artifact with java -jar on development and deployment machines.
+- Organize a distribution directory containing launchers, JAR, configuration, and documentation.
+- Write Bash, CMD, and PowerShell launchers that forward arguments and exit codes.
+- Test commands in a real terminal with TTY and JLine.
+- Distinguish interactive mode from non-interactive mode in Spring Shell 4.x.
+- Run a single command or a multi-command script in CI.
+- Verify encoding, Unicode, paths, output, exit codes, and working directory behavior.
+- Build an OCI image with Spring Boot Buildpacks when container distribution is needed.
+- Build a post-packaging smoke test to catch missing dependencies or broken launchers.
+- Create a release checklist across multiple operating systems.
 
-## 1. Kết quả cuối cùng
+## 1. Final Outcome
 
-Giả sử ứng dụng có các command:
+Suppose the application provides these commands:
 
 ~~~text
 help
@@ -34,34 +34,34 @@ report export --format csv --output <file>
 customer show --id <id>
 ~~~
 
-Sau bài thực hành, người dùng có thể:
+After completing the exercise, users can:
 
-**Chạy shell tương tác:**
+**Run the interactive shell:**
 
 ~~~bash
 ./bin/support
 ~~~
 
-**Chạy một command trong CI:**
+**Run a single command in CI:**
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false ./bin/support backend status
 ~~~
 
-**Chạy một file script gồm nhiều command:**
+**Run a script file containing multiple commands:**
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 java -jar lib/support-cli.jar @scripts/smoke.shell
 ~~~
 
-**Chạy trong container:**
+**Run inside a container:**
 
 ~~~bash
 docker run --rm -it example/support-cli:1.0
 ~~~
 
-Thư mục phân phối mẫu:
+Sample distribution layout:
 
 ~~~text
 support-cli/
@@ -78,53 +78,53 @@ support-cli/
   README.txt
 ~~~
 
-JAR là artifact chính. Launcher chỉ chuẩn hóa cách tìm JAR, thiết lập một số biến môi trường và chuyển tiếp arguments. Cấu hình theo môi trường được đặt bên ngoài JAR để có thể triển khai cùng artifact tới nhiều môi trường.
+The JAR is the primary artifact. Launchers simply standardize how the JAR is located, set environment variables, and forward arguments. Environment-specific configuration stays outside the JAR so the same artifact can be deployed across multiple environments.
 
-## 2. Chuẩn bị phiên bản và môi trường build
+## 2. Preparing Versions and the Build Environment
 
-Trước khi đóng gói, xác định:
+Before packaging, identify:
 
-- Phiên bản Java dùng để compile và chạy.
-- Phiên bản Spring Boot.
-- Phiên bản Spring Shell.
-- Build tool và phiên bản wrapper.
-- Hệ điều hành, kiến trúc CPU và runtime được hỗ trợ.
+- Java version used to compile and run.
+- Spring Boot version.
+- Spring Shell version.
+- Build tool and wrapper version.
+- Supported operating systems, CPU architectures, and runtimes.
 
-Các module Spring Shell phải dùng cùng một dòng phiên bản. Không trộn spring-shell-core, spring-shell-jline và spring-shell-test từ những phiên bản khác nhau.
+All Spring Shell modules must come from the same version line. Do not mix spring-shell-core, spring-shell-jline, and spring-shell-test from different versions.
 
-Kiểm tra Java:
+Check Java:
 
 ~~~bash
 java -version
 ~~~
 
-Kiểm tra Maven Wrapper:
+Check the Maven Wrapper:
 
 ~~~bash
 ./mvnw -version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\mvnw.cmd -version
 ~~~
 
-Nếu dùng Gradle Wrapper:
+If using the Gradle Wrapper:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Wrapper giúp máy phát triển và CI sử dụng cùng phiên bản build tool. Java runtime của máy triển khai vẫn phải tương thích với bytecode và các dependency đã đóng gói.
+Wrappers ensure developer machines and CI use the exact same build tool version. The target machine's Java runtime must still be compatible with the compiled bytecode and packaged dependencies.
 
-Không giả định JDK trên máy build cũng chính là JRE/JDK trên máy chạy. Ghi rõ phiên bản Java tối thiểu trong tài liệu phân phối và kiểm tra phiên bản đó trong pipeline.
+Do not assume the JDK on the build machine matches the JRE/JDK on runtime machines. Document the minimum Java version in distribution notes and verify that version in the pipeline.
 
-## 3. Tạo executable JAR bằng Maven
+## 3. Creating an Executable JAR with Maven
 
-Spring Boot Maven Plugin tạo executable archive chứa application classes, resources và dependencies cần thiết để chạy bằng java -jar.
+The Spring Boot Maven Plugin builds an executable archive containing application classes, resources, and dependencies needed to run with java -jar.
 
-Nếu dự án sử dụng spring-boot-starter-parent, thêm plugin vào pom.xml:
+If the project uses spring-boot-starter-parent, add the plugin to pom.xml:
 
 ~~~xml
 <build>
@@ -137,9 +137,9 @@ Nếu dự án sử dụng spring-boot-starter-parent, thêm plugin vào pom.xml
 </build>
 ~~~
 
-Parent POM của Spring Boot đã cấu hình execution repackage trong lifecycle. Khi chạy package, plugin đóng gói lại JAR thông thường thành executable JAR.
+Spring Boot's parent POM already configures the repackage execution in the package lifecycle. Running package repackages the plain JAR into an executable JAR.
 
-Nếu dự án không sử dụng spring-boot-starter-parent, cần khai báo execution repackage:
+If the project does not use spring-boot-starter-parent, explicitly declare the repackage execution:
 
 ~~~xml
 <build>
@@ -159,7 +159,7 @@ Nếu dự án không sử dụng spring-boot-starter-parent, cần khai báo ex
 </build>
 ~~~
 
-Giữ version plugin đồng bộ với phiên bản Spring Boot được quản lý trong dự án. Nếu dùng Spring Boot dependency management, tránh khai báo một version plugin độc lập khác dòng.
+Keep the plugin version aligned with the Spring Boot version managed by the project. If using Spring Boot dependency management, avoid declaring a standalone plugin version from a different line.
 
 Build:
 
@@ -167,33 +167,33 @@ Build:
 ./mvnw clean package
 ~~~
 
-Artifact thường nằm trong:
+The artifact typically lands in:
 
 ~~~text
 target/support-cli-1.0.0.jar
 ~~~
 
-Tên thật phụ thuộc artifactId và version trong pom.xml.
+The exact filename depends on artifactId and version in pom.xml.
 
-Chạy artifact:
-
-~~~bash
-java -jar target/support-cli-1.0.0.jar
-~~~
-
-Spring Boot Plugin quản lý các entry Main-Class và Start-Class trong manifest. Không cần tự ghép tất cả dependency vào classpath khi chạy JAR đã được repackaged.
-
-### 3.1. Vì sao JAR thông thường có thể không chạy được?
-
-JAR được tạo bởi Maven Jar Plugin có thể chỉ chứa class và resource của dự án. Nếu dependency không được đóng gói cùng, lệnh:
+Run the artifact:
 
 ~~~bash
 java -jar target/support-cli-1.0.0.jar
 ~~~
 
-có thể thất bại với lỗi thiếu class hoặc không tìm thấy main class phù hợp.
+The Spring Boot plugin manages the Main-Class and Start-Class entries in the manifest. You do not need to manually assemble all dependencies onto the classpath when running a repackaged JAR.
 
-Executable JAR của Spring Boot có cấu trúc riêng, thường chứa:
+### 3.1. Why Might a Plain JAR Fail to Run?
+
+A JAR produced by the Maven Jar Plugin may contain only the project's own classes and resources. If dependencies are not packaged alongside it, the command:
+
+~~~bash
+java -jar target/support-cli-1.0.0.jar
+~~~
+
+can fail with missing-class errors or an inability to locate a suitable main class.
+
+A Spring Boot executable JAR has a specific structure, typically containing:
 
 ~~~text
 BOOT-INF/
@@ -204,19 +204,19 @@ META-INF/
 org/springframework/boot/loader/
 ~~~
 
-BOOT-INF/classes chứa class và resource của ứng dụng; BOOT-INF/lib chứa dependency. Spring Boot Loader đọc cấu trúc này khi khởi chạy.
+BOOT-INF/classes holds application classes and resources; BOOT-INF/lib holds dependencies. The Spring Boot Loader reads this structure at startup.
 
-Có thể kiểm tra nội dung:
+You can inspect its contents:
 
 ~~~bash
 jar tf target/support-cli-1.0.0.jar
 ~~~
 
-Không dùng JAR executable của ứng dụng như một dependency thông thường trong dự án khác. Nếu cần thư viện dùng chung, tạo module library riêng hoặc giữ plain JAR làm artifact thư viện.
+Do not use an application's executable JAR as a regular dependency in another project. If you need shared code, create a dedicated library module or keep the plain JAR as the library artifact.
 
-## 4. Tạo executable JAR bằng Gradle
+## 4. Creating an Executable JAR with Gradle
 
-Với Gradle, Spring Boot Plugin cung cấp task bootJar:
+With Gradle, the Spring Boot plugin provides the bootJar task:
 
 ~~~groovy
 plugins {
@@ -225,7 +225,7 @@ plugins {
 }
 ~~~
 
-Version trong ví dụ phải được thay bằng phiên bản Spring Boot do dự án quản lý. Nếu dùng plugin dependency management hoặc version catalog, giữ quy tắc quản lý phiên bản hiện tại của dự án.
+Replace the version in the example with the Spring Boot version managed by your project. If using dependency management plugins or a version catalog, follow your project's existing version-management conventions.
 
 Build:
 
@@ -233,38 +233,38 @@ Build:
 ./gradlew clean bootJar
 ~~~
 
-Hoặc chạy build nếu task assemble/build đã phụ thuộc bootJar:
+Or run build if assemble/build already depends on bootJar:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Artifact nằm trong:
+Artifacts are placed in:
 
 ~~~text
 build/libs/
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java -jar build/libs/support-cli-1.0.0.jar
 ~~~
 
-Gradle có thể tạo cả plain JAR và executable JAR. Kiểm tra classifier và tên file trước khi copy artifact vào thư mục phân phối; đừng vô tình phát hành plain JAR thay cho bootJar.
+Gradle can produce both a plain JAR and an executable JAR. Check classifiers and filenames before copying the artifact into the distribution folder; never accidentally ship the plain JAR instead of bootJar.
 
-## 5. Smoke test artifact ngay sau khi build
+## 5. Smoke Testing the Artifact Right After Building
 
-Không dừng ở việc build thành công. Hãy chạy artifact đã đóng gói để kiểm tra manifest, dependency runtime và Spring context.
+Do not stop at a successful build. Execute the packaged artifact to verify its manifest, runtime dependencies, and Spring context.
 
-Ví dụ dùng biến môi trường để chọn non-interactive mode:
+Example using an environment variable to select non-interactive mode:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 java -jar target/support-cli-1.0.0.jar help
 ~~~
 
-Với PowerShell:
+With PowerShell:
 
 ~~~powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = 'false'
@@ -274,42 +274,42 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Smoke test tối thiểu nên xác nhận:
+A minimal smoke test should confirm:
 
-- Process kết thúc trong thời gian hữu hạn.
-- Command help chạy được.
-- Exit code thành công là 0.
-- Không có lỗi thiếu class hoặc dependency.
-- Output có command dự kiến.
-- Không yêu cầu nhập dữ liệu từ terminal.
+- The process finishes within a bounded time.
+- The help command runs cleanly.
+- The success exit code is 0.
+- No missing class or dependency errors occur.
+- Output lists expected commands.
+- No terminal input is awaited.
 
-Không dùng lệnh chỉ khởi tạo Spring context làm bằng chứng cho toàn bộ command hoạt động. Một smoke test nên gọi ít nhất một command thực tế hoặc command help.
+Do not treat a command that merely boots the Spring context as proof that all commands work. A smoke test should invoke at least one real command or the help command.
 
-## 6. Interactive mode và non-interactive mode trong Spring Shell 4.x
+## 6. Interactive Mode and Non-Interactive Mode in Spring Shell 4.x
 
-Spring Shell 4.x yêu cầu ứng dụng chọn chế độ chạy ngay từ lúc khởi động.
+Spring Shell 4.x requires the application to select an execution mode at startup.
 
-| Chế độ | Runner | Cách sử dụng |
+| Mode | Runner | Usage |
 |---|---|---|
-| Interactive | JLineShellRunner hoặc SystemShellRunner | Người dùng mở shell và nhập nhiều command |
-| Non-interactive | NonInteractiveShellRunner | Process nhận command hoặc script rồi kết thúc |
+| Interactive | JLineShellRunner or SystemShellRunner | User opens a shell and enters multiple commands |
+| Non-interactive | NonInteractiveShellRunner | Process receives a command or script and exits |
 
-Interactive mode được bật mặc định. Việc truyền command arguments không tự động chuyển ứng dụng sang non-interactive mode.
+Interactive mode is enabled by default. Passing command arguments does not automatically switch the application to non-interactive mode.
 
-Để chạy command từ arguments:
+To run a command from arguments:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 java -jar support-cli.jar backend status
 ~~~
 
-Tên biến môi trường được ánh xạ từ property spring.shell.interactive.enabled theo relaxed binding:
+The environment variable name maps from the property spring.shell.interactive.enabled via relaxed binding:
 
 ~~~text
 SPRING_SHELL_INTERACTIVE_ENABLED=false
 ~~~
 
-Có thể đặt trong application.yml:
+It can also be placed in application.yml:
 
 ~~~yaml
 spring:
@@ -318,42 +318,42 @@ spring:
       enabled: false
 ~~~
 
-Tuy nhiên, không nên mặc định tắt interactive mode trong một artifact dành cho người dùng mở terminal. Hãy chọn cấu hình theo mục đích triển khai hoặc cung cấp launcher riêng cho batch.
+However, do not disable interactive mode by default inside an artifact meant for users opening a terminal. Choose configuration based on deployment purpose or provide a separate launcher for batch runs.
 
-### 6.1. JLineShellRunner và SystemShellRunner
+### 6.1. JLineShellRunner and SystemShellRunner
 
-Khi sử dụng Spring Shell starter, interactive mode dùng JLineShellRunner. Nếu JLine không có trên classpath, Spring Shell dùng SystemShellRunner dựa trên Java Console.
+When using the Spring Shell starter, interactive mode uses JLineShellRunner. If JLine is absent from the classpath, Spring Shell falls back to SystemShellRunner built on Java Console.
 
-JLine cung cấp trải nghiệm terminal phong phú hơn, ví dụ:
+JLine provides a richer terminal experience, such as:
 
-- Lịch sử command.
-- Điều hướng dòng bằng phím mũi tên.
+- Command history.
+- Line navigation via arrow keys.
 - Tab completion.
-- Xử lý terminal và prompt.
-- Hỗ trợ tương tác mật khẩu qua input reader tương ứng.
+- Terminal and prompt handling.
+- Password interaction via the corresponding input reader.
 
-SystemShellRunner dùng java.io.Console của JDK và phù hợp với shell tương tác cơ bản.
+SystemShellRunner uses the JDK's java.io.Console and fits basic interactive shells.
 
-Không tự tạo reader mới từ System.in trong command nếu shell đã quản lý input. Hai thành phần cùng đọc một stream có thể làm mất dòng hoặc khiến prompt hoạt động sai.
+Do not create a new reader directly from System.in inside a command while the shell manages input. Having two components read the same stream can drop lines or break prompts.
 
-### 6.2. Chọn chế độ cho từng cách triển khai
+### 6.2. Choosing Modes by Deployment Scenario
 
-| Tình huống | Cách chạy |
+| Scenario | Execution Mode |
 |---|---|
-| Người dùng mở shell trên máy cá nhân | Interactive mặc định |
-| Người dùng chạy một command từ script | Non-interactive |
-| CI build và smoke test | Non-interactive |
-| Scheduler chạy báo cáo | Non-interactive |
-| Container mở terminal cho người vận hành | Interactive và cấp TTY |
-| Container chạy một command rồi thoát | Non-interactive |
+| User opens shell on a local workstation | Default interactive |
+| User invokes one command from a script | Non-interactive |
+| CI builds and smoke tests | Non-interactive |
+| Scheduler generating reports | Non-interactive |
+| Container opening a terminal for operators | Interactive with TTY attached |
+| Container running one command and exiting | Non-interactive |
 
-Nếu một command gọi readInput() hoặc readPassword(), command đó cần phiên tương tác có input phù hợp. Không thiết kế batch job để chờ prompt trên runner CI.
+If a command calls readInput() or readPassword(), it requires an interactive session with suitable input. Never design a batch job to wait on a prompt inside a CI runner.
 
-## 7. Chạy nhiều command từ script file
+## 7. Running Multiple Commands from a Script File
 
-NonInteractiveShellRunner hỗ trợ một command hoặc một script file. Đường dẫn script được truyền với tiền tố @.
+NonInteractiveShellRunner supports either a single command or a script file. Pass the script path prefixed with @.
 
-Ví dụ file scripts/smoke.shell:
+Example scripts/smoke.shell file:
 
 ~~~text
 help
@@ -361,37 +361,37 @@ backend status
 customer show --id 1001
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 java -jar support-cli.jar @/absolute/path/scripts/smoke.shell
 ~~~
 
-Dùng đường dẫn tuyệt đối trong CI để tránh phụ thuộc working directory. Script nên chứa command có thể chạy mà không cần prompt.
+Use absolute paths in CI to avoid depending on the working directory. Scripts should contain commands that run without prompts.
 
-Spring Shell cũng có built-in command script để đọc file trong interactive shell:
+Spring Shell also provides the built-in script command to read files inside an interactive shell:
 
 ~~~text
 script --file /absolute/path/scripts/setup.shell
 ~~~
 
-File script dùng một command trên mỗi dòng; có thể thêm comment bắt đầu bằng //.
+Script files contain one command per line; comments starting with // can be included.
 
-Phân biệt hai cách:
+Distinguish the two approaches:
 
-| Cách | Mục đích |
+| Approach | Purpose |
 |---|---|
-| @file khi chạy NonInteractiveShellRunner | Chạy file command rồi kết thúc process |
-| script --file trong interactive shell | Yêu cầu shell hiện tại thực thi một file command |
+| @file with NonInteractiveShellRunner | Executes a command file and exits the process |
+| script --file in interactive shell | Instructs the active shell session to execute a command file |
 
-Không nhầm script file của Spring Shell với script Bash, PowerShell hoặc CMD. Một file .shell chứa command Spring Shell, còn file .sh/.ps1/.cmd là script của hệ điều hành dùng để khởi chạy ứng dụng.
+Do not confuse Spring Shell script files with Bash, PowerShell, or CMD scripts. A .shell file holds Spring Shell commands, whereas .sh/.ps1/.cmd files are OS scripts used to launch the application.
 
-## 8. Tổ chức thư mục phân phối
+## 8. Organizing the Distribution Directory
 
-Không phát hành riêng JAR nếu người dùng cần launcher, file cấu hình mẫu hoặc script vận hành. Một gói ZIP có cấu trúc rõ ràng giúp người dùng cài đặt và cập nhật dễ hơn.
+Do not distribute a bare JAR if users need launchers, sample configuration files, or operational scripts. A cleanly structured ZIP archive makes installation and upgrades much easier.
 
-Ví dụ:
+Example:
 
 ~~~text
 support-cli-1.0.0/
@@ -409,22 +409,22 @@ support-cli-1.0.0/
   LICENSE.txt
 ~~~
 
-Vai trò:
+Roles:
 
-- bin: launcher theo hệ điều hành.
+- bin: OS-specific launchers.
 - lib: executable JAR.
-- conf: cấu hình ngoài có thể thay đổi theo môi trường.
-- scripts: các script Spring Shell mẫu hoặc tác vụ vận hành.
-- README: yêu cầu Java, cách chạy, cấu hình và ví dụ.
-- LICENSE: giấy phép phân phối nếu dự án cần.
+- conf: external configuration adjustable per environment.
+- scripts: sample Spring Shell scripts or operational tasks.
+- README: Java requirements, launch commands, configuration, and examples.
+- LICENSE: distribution license if required by the project.
 
-Launcher nên xác định vị trí JAR dựa trên thư mục của chính launcher. Không giả định người dùng luôn chạy lệnh từ thư mục cài đặt.
+Launchers should locate the JAR relative to the launcher's own directory. Never assume users always run commands from the installation root.
 
-Không đặt password, token hoặc private key trong file cấu hình được đóng gói. Cung cấp secret qua secret manager hoặc cơ chế bảo vệ của môi trường triển khai.
+Never place passwords, tokens, or private keys into packaged config files. Supply secrets through a secret manager or deployment-environment protection mechanisms.
 
-## 9. Viết launcher Bash cho Linux và macOS
+## 9. Writing the Bash Launcher for Linux and macOS
 
-Tạo bin/support:
+Create bin/support:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -436,53 +436,53 @@ APP_HOME=$(CDPATH= cd "$SCRIPT_DIR/.." && pwd)
 exec java -jar "$APP_HOME/lib/support-cli.jar" "$@"
 ~~~
 
-Ý nghĩa:
+Purpose:
 
-- Xác định thư mục chứa script.
-- Tìm thư mục gốc của gói phân phối.
-- Xây dựng đường dẫn tuyệt đối đến JAR.
-- Truyền toàn bộ arguments bằng "$@" để giữ nguyên ranh giới từng argument.
-- Dùng exec để process Java thay thế process shell, nhờ đó exit code và signal được chuyển tiếp tự nhiên hơn.
+- Resolve the directory containing the script.
+- Resolve the root directory of the distribution package.
+- Build an absolute path to the JAR.
+- Forward all arguments with "$@" to preserve argument boundaries.
+- Use exec so the Java process replaces the shell process, forwarding exit codes and signals naturally.
 
-Cấp quyền thực thi:
+Grant execute permission:
 
 ~~~bash
 chmod +x bin/support
 ~~~
 
-Nếu launcher được lưu trong Git, kiểm tra executable bit:
+If the launcher is tracked in Git, verify its executable bit:
 
 ~~~bash
 git ls-files --stage bin/support
 ~~~
 
-Mode mong đợi là 100755. Nếu file được checkout thành 100644, người dùng có thể không chạy trực tiếp được dù nội dung shebang đúng.
+Expected mode is 100755. If checked out as 100644, users may not be able to execute it directly even with a valid shebang.
 
-Chạy tương tác:
+Run interactively:
 
 ~~~bash
 ./bin/support
 ~~~
 
-Chạy command trong CI:
+Run a command in CI:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 ./bin/support backend status
 ~~~
 
-Xuất báo cáo:
+Export a report:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 ./bin/support report export --format csv --output "$PWD/out/report.csv"
 ~~~
 
-Launcher không đổi working directory. Vì vậy, đường dẫn tương đối mà command nhận được vẫn được phân giải theo thư mục mà người dùng gọi script. Đây thường là hành vi mong đợi cho CLI. Nếu sản phẩm muốn đường dẫn tương đối luôn tính từ APP_HOME, hãy quy định rõ và kiểm thử hành vi đó trước khi thay đổi working directory.
+The launcher does not change the working directory. Therefore, relative paths passed to commands still resolve relative to the directory where the user invoked the script. This is normally the expected CLI behavior. If a product requires relative paths to always resolve from APP_HOME, document that clearly and test it before changing the working directory.
 
-## 10. Viết launcher CMD cho Windows
+## 10. Writing the CMD Launcher for Windows
 
-Tạo bin/support.cmd:
+Create bin/support.cmd:
 
 ~~~bat
 @echo off
@@ -495,30 +495,30 @@ java -jar "%APP_HOME%\lib\support-cli.jar" %*
 exit /b %ERRORLEVEL%
 ~~~
 
-%~dp0 là thư mục chứa file batch. Dấu nháy quanh đường dẫn JAR bảo vệ đường dẫn có khoảng trắng.
+%~dp0 is the directory containing the batch file. Quoting the JAR path protects paths containing spaces.
 
-%* chuyển tiếp các đối số mà người dùng đã truyền vào launcher. Exit /b trả lại exit code của Java process cho caller.
+%* forwards all arguments passed to the launcher by the user. exit /b returns the Java process exit code to the caller.
 
-Ví dụ:
+Example:
 
 ~~~bat
 bin\support.cmd backend status
 ~~~
 
-Vì launcher này đặt SPRING_SHELL_INTERACTIVE_ENABLED=false, nó dành cho command và script batch. Nếu cần mở shell tương tác, dùng một launcher interactive riêng không đặt biến này hoặc chạy JAR trực tiếp.
+Because this launcher sets SPRING_SHELL_INTERACTIVE_ENABLED=false, it is meant for batch commands and scripts. If an interactive shell is needed, provide a separate interactive launcher without that variable or invoke the JAR directly.
 
-Trong script CMD gọi launcher, kiểm tra ERRORLEVEL ngay sau khi process kết thúc:
+In CMD scripts calling the launcher, check ERRORLEVEL immediately after the process finishes:
 
 ~~~bat
 call bin\support.cmd backend status
 if errorlevel 1 exit /b %ERRORLEVEL%
 ~~~
 
-Không chạy thêm lệnh có thể ghi đè ERRORLEVEL trước khi kiểm tra.
+Do not run any command that could overwrite ERRORLEVEL before checking it.
 
-## 11. Viết launcher PowerShell
+## 11. Writing the PowerShell Launcher
 
-Tạo bin/support.ps1:
+Create bin/support.ps1:
 
 ~~~powershell
 $appHome = Split-Path -Parent $PSScriptRoot
@@ -531,9 +531,9 @@ $exitCode = $LASTEXITCODE
 exit $exitCode
 ~~~
 
-PowerShell splatting với @args chuyển từng argument vào Java process. Không ghép arguments thành một chuỗi command line vì việc quoting có thể sai khi giá trị chứa dấu cách hoặc Unicode.
+PowerShell splatting with @args passes each argument individually to the Java process. Never concatenate arguments into one command-line string because quoting can break when values contain spaces or Unicode.
 
-Chạy:
+Run:
 
 ~~~powershell
 .\bin\support.ps1 backend status
@@ -542,92 +542,92 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Nếu tổ chức yêu cầu ký script hoặc áp dụng Execution Policy cụ thể, tuân thủ chính sách đó. Không yêu cầu người dùng tắt bảo vệ script chỉ để launcher hoạt động.
+If your organization requires script signing or enforces a specific Execution Policy, follow that policy. Never ask users to disable script protections just so the launcher works.
 
-## 12. Kiểm tra trên terminal thật có TTY
+## 12. Testing in a Real Terminal with TTY
 
-Một terminal thật có thể cung cấp TTY, console hoặc pseudo-terminal. Khi chạy trong IDE, CI hoặc qua pipe, ứng dụng có thể nhận input/output theo cách khác.
+A real terminal provides a TTY, console, or pseudo-terminal. When running in an IDE, CI, or through a pipe, the application can receive input/output differently.
 
-Mở terminal của hệ điều hành và chạy:
+Open the OS terminal and run:
 
 ~~~bash
 java -jar support-cli.jar
 ~~~
 
-Hoặc chạy launcher:
+Or run the launcher:
 
 ~~~bash
 ./bin/support
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. Shell hiển thị prompt đúng.
-2. Có thể nhập command và nhận kết quả.
-3. Phím mũi tên hoạt động nếu dùng JLine.
-4. History hoạt động theo cấu hình.
-5. Tab completion gợi ý command hoặc giá trị.
-6. Dấu tiếng Việt và Unicode hiển thị đúng.
-7. Dòng dài và terminal hẹp không làm output khó đọc.
-8. Ctrl+C dừng thao tác theo hành vi đã định.
-9. EOF hoặc Ctrl+D thoát theo hành vi phù hợp.
-10. Terminal trở lại trạng thái bình thường sau khi shell kết thúc.
+1. The shell displays the prompt correctly.
+2. Commands can be typed and return results.
+3. Arrow keys work when JLine is active.
+4. History behaves as configured.
+5. Tab completion suggests commands or values.
+6. Vietnamese diacritics and Unicode display properly.
+7. Long lines and narrow terminals do not render unreadable output.
+8. Ctrl+C stops operations according to defined behavior.
+9. EOF or Ctrl+D exits cleanly as expected.
+10. The terminal returns to a normal state after the shell exits.
 
-Nếu dùng password prompt, xác nhận password không bị echo ra màn hình trong terminal hỗ trợ cơ chế này. Không kết luận hành vi password từ test chạy bằng pipe trong CI.
+If using password prompts, verify passwords are not echoed on screen in terminals supporting masking. Never draw conclusions about password behavior from piped CI tests.
 
-### 12.1. JLine và System Console
+### 12.1. JLine and System Console
 
-Với Spring Shell starter, JLine runner được sử dụng khi JLine có trên classpath. Nếu không có JLine, SystemShellRunner sử dụng Java Console.
+With the Spring Shell starter, the JLine runner is used when JLine is on the classpath. Without JLine, SystemShellRunner uses Java Console.
 
-Khi chạy trong terminal:
+When running in a terminal:
 
-- JLine cung cấp line editing, history và completion.
-- Java Console cung cấp khả năng đọc dòng và password theo API của JDK.
-- Tính năng cụ thể còn phụ thuộc terminal emulator và hệ điều hành.
+- JLine provides line editing, history, and completion.
+- Java Console provides line reading and password reading via the JDK API.
+- Specific capabilities also depend on the terminal emulator and operating system.
 
-Nếu command hoạt động trong JLine nhưng thất bại khi chạy qua IDE hoặc service, kiểm tra ứng dụng có nhận được TTY/Console hay không. Không tự động coi stdin pipe là terminal.
+If a command works under JLine but fails in an IDE or background service, check whether the application received a TTY/Console. Never treat a stdin pipe as an interactive terminal.
 
-### 12.2. Kiểm tra Unicode và terminal width
+### 12.2. Testing Unicode and Terminal Width
 
-Thử tên và dữ liệu có dấu:
+Try accented names and data:
 
 ~~~text
 customer show --name "Nguyễn Thị Ánh"
 ~~~
 
-Kiểm tra:
+Check:
 
-- UTF-8 được dùng cho file cấu hình và file output.
-- Dấu tiếng Việt không bị thay bằng ký tự lỗi.
-- Bảng không vỡ cột khi terminal hẹp.
-- Ký tự CJK hoặc emoji không làm lệch bố cục ngoài dự kiến.
-- Màu ANSI không gây nhiễu khi output được redirect vào file.
+- UTF-8 is used for configuration files and output files.
+- Vietnamese diacritics are not replaced by garbled characters.
+- Tables do not break columns on narrow terminals.
+- CJK characters or emojis do not cause unexpected layout shifts.
+- ANSI colors do not pollute redirected output files.
 
-Đối với file output, quy định encoding độc lập với encoding của terminal. Không giả định console encoding và file encoding luôn giống nhau.
+For output files, specify encoding independently of terminal encoding. Do not assume console encoding and file encoding are always identical.
 
-## 13. Chạy non-interactive trong CI
+## 13. Running Non-Interactively in CI
 
-CI thường không có terminal tương tác. Spring Shell 4.x vẫn bật interactive mode mặc định, kể cả khi command được truyền qua process arguments. Vì vậy, pipeline phải thiết lập:
+CI normally lacks an interactive terminal. Spring Shell 4.x still enables interactive mode by default even when commands are passed via process arguments. Therefore, pipelines must set:
 
 ~~~text
 SPRING_SHELL_INTERACTIVE_ENABLED=false
 ~~~
 
-Ví dụ trên Linux:
+Linux example:
 
 ~~~bash
 export SPRING_SHELL_INTERACTIVE_ENABLED=false
 java -jar target/support-cli.jar help
 ~~~
 
-Hoặc đặt biến ngay trên một lệnh:
+Or set the variable inline for a single command:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 java -jar target/support-cli.jar backend status
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:SPRING_SHELL_INTERACTIVE_ENABLED = 'false'
@@ -637,11 +637,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 ~~~
 
-Không dùng lệnh cần readInput() hoặc readPassword() trong CI nếu không có cơ chế cấp input được thiết kế cho automation. Tác vụ CI nên nhận đủ option/argument và secret từ nguồn được bảo vệ.
+Do not invoke commands requiring readInput() or readPassword() in CI unless an automation-safe input mechanism is designed. CI tasks should receive all options/arguments and secrets from protected sources.
 
-### 13.1. Pipeline build và smoke test
+### 13.1. Build and Smoke Test Pipeline
 
-Một pipeline cơ bản:
+A basic pipeline:
 
 ~~~yaml
 steps:
@@ -661,11 +661,11 @@ steps:
     run: publish target/support-cli-1.0.0.zip
 ~~~
 
-Đây là cấu trúc minh họa, không phải cú pháp của một CI vendor cụ thể. Thay các bước checkout, setup Java và upload bằng action/task tương ứng của hệ thống CI đang dùng.
+This is an illustrative structure, not syntax for any specific CI vendor. Replace checkout, Java setup, and upload steps with your CI system's native actions or tasks.
 
-Build và smoke test cần chạy trên artifact đã đóng gói. Test chỉ chạy từ classpath của Maven hoặc Gradle có thể bỏ sót lỗi xảy ra khi JAR được tạo và chạy độc lập.
+Builds and smoke tests must run on the packaged artifact. Tests run solely from Maven or Gradle's classpath can miss issues that arise when the JAR is built and executed standalone.
 
-### 13.2. Kiểm tra script nhiều command
+### 13.2. Testing a Multi-Command Script
 
 File scripts/ci-smoke.shell:
 
@@ -674,61 +674,61 @@ help
 backend status
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 java -jar target/support-cli.jar @scripts/ci-smoke.shell
 ~~~
 
-Dùng file script để kiểm tra trình tự nhiều command. Nếu một command thất bại, hãy xác minh cách phiên bản Spring Shell đang dùng truyền kết quả lỗi và kết thúc script; không suy đoán chỉ từ việc process cuối cùng có exit code 0.
+Use a script file to test a sequence of multiple commands. If one command fails, verify how your Spring Shell version propagates the error result and terminates the script; never infer success solely from the final process exiting with 0.
 
-Với các bước CI quan trọng, có thể gọi từng command thành process riêng để pipeline kiểm soát rõ bước nào thất bại và lưu diagnostic tương ứng.
+For critical CI steps, invoke each command as a separate process so the pipeline clearly knows which step failed and captures its diagnostics.
 
-## 14. Kiểm thử launcher như người dùng cuối
+## 14. Testing Launchers Like an End User
 
-Không chỉ gọi JAR trực tiếp. Hãy gọi đúng launcher được đưa vào ZIP:
+Do not only invoke the JAR directly. Invoke the exact launchers shipped in the ZIP:
 
 ~~~bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false \
 ./dist/support-cli/bin/support backend status
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\dist\support-cli\bin\support.cmd backend status
 ~~~
 
-Kiểm tra các hợp đồng:
+Verify these contracts:
 
-| Hạng mục | Cách xác minh |
+| Item | How to Verify |
 |---|---|
-| Tìm JAR | Chạy launcher từ thư mục khác |
-| Arguments | Truyền option và giá trị có dấu cách |
-| Working directory | Dùng đường dẫn output tương đối |
-| Environment | Đặt profile và biến cấu hình |
-| Exit code | Gọi command thành công và command thất bại |
-| Encoding | Truyền đường dẫn Unicode và đọc file output |
-| Permission | Chạy launcher POSIX sau khi giải nén |
-| Cấu hình ngoài | Đặt file cấu hình ở vị trí đã công bố |
+| Locate JAR | Run launcher from a different working directory |
+| Arguments | Pass options and values containing spaces |
+| Working directory | Use relative output file paths |
+| Environment | Set profiles and config variables |
+| Exit code | Run both succeeding and failing commands |
+| Encoding | Pass Unicode paths and inspect output files |
+| Permissions | Execute POSIX launcher after extracting archive |
+| External config | Place config file in its documented location |
 
-Một test quan trọng là giải nén ZIP vào đường dẫn có dấu cách, sau đó chạy launcher từ một thư mục làm việc khác. Test này phát hiện lỗi đường dẫn tương đối và quoting mà test trong source tree có thể bỏ qua.
+A key test is extracting the ZIP into a directory path containing spaces and running the launcher from a different working directory. This catches relative-path and quoting bugs that in-tree source tests often miss.
 
-## 15. Tạo OCI image bằng Spring Boot Buildpacks
+## 15. Building an OCI Image with Spring Boot Buildpacks
 
-Nếu hệ thống triển khai dùng container, có thể tạo OCI image từ ứng dụng bằng Spring Boot Buildpacks. Cách này không yêu cầu tự viết Dockerfile cho trường hợp đóng gói Java thông thường.
+If your deployment platform uses containers, you can build an OCI image from the application using Spring Boot Buildpacks. This avoids writing a custom Dockerfile for standard Java packaging.
 
-Với Maven:
+With Maven:
 
 ~~~bash
 ./mvnw spring-boot:build-image \
   -Dspring-boot.build-image.imageName=example/support-cli:1.0.0
 ~~~
 
-Build image cần Docker daemon hoặc môi trường container tương thích để buildpack thực hiện công việc.
+Building the image requires a Docker daemon or compatible container runtime for the buildpack to run.
 
-Chạy command non-interactive:
+Run a command non-interactively:
 
 ~~~bash
 docker run --rm \
@@ -737,26 +737,26 @@ docker run --rm \
   help
 ~~~
 
-Mở shell tương tác:
+Open an interactive shell:
 
 ~~~bash
 docker run --rm -it example/support-cli:1.0.0
 ~~~
 
-Hai cờ container có ý nghĩa khác nhau:
+The two container flags have distinct meanings:
 
-- -i giữ stdin mở.
-- -t cấp pseudo-terminal.
+- -i keeps stdin open.
+- -t allocates a pseudo-terminal.
 
-Khi người dùng cần nhập lệnh, cấp cả hai bằng -it. Trong CI, thường không cấp TTY và đặt non-interactive mode.
+When a user needs to enter commands interactively, pass both via -it. In CI, typically omit TTY allocation and set non-interactive mode.
 
-Buildpacks tạo image theo cấu hình builder và run image. Spring Boot Buildpacks mặc định cấu hình process chạy dưới user không phải root vì lý do bảo mật. Nếu CLI ghi file, bảo đảm volume mount và thư mục đích có quyền ghi cho user của container.
+Buildpacks construct the image according to the builder and run image configuration. By default, Spring Boot Buildpacks configure the process to run as a non-root user for security. If the CLI writes files, ensure volume mounts and target directories are writable by the container user.
 
-### 15.1. Đưa cấu hình vào container
+### 15.1. Passing Configuration into the Container
 
-Không bake secret vào image. Truyền cấu hình bằng environment variable hoặc mount file cấu hình/secret khi chạy container.
+Never bake secrets into the image. Pass configuration via environment variables or mount config/secret files at runtime.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -767,26 +767,26 @@ docker run --rm \
   backend status
 ~~~
 
-Nếu ứng dụng cần xuất file, mount một thư mục writable và dùng đường dẫn bên trong container. Kiểm tra quyền sở hữu thư mục trước khi chạy.
+If the application exports files, mount a writable directory and pass a path inside the container. Check directory ownership before running.
 
-### 15.2. Khi nào nên dùng executable JAR hoặc OCI image?
+### 15.2. When to Use an Executable JAR vs. an OCI Image?
 
-| Tiêu chí | Executable JAR | OCI image |
+| Criterion | Executable JAR | OCI Image |
 |---|---|---|
-| Yêu cầu | Java runtime | Container runtime |
-| Phân phối | ZIP hoặc package manager | Registry |
-| Cấu hình | Environment/file ngoài | Environment/volume/secret mount |
-| Cập nhật | Thay JAR hoặc ZIP | Build và push image mới |
-| Cô lập runtime | Phụ thuộc máy chạy | Runtime được đóng gói trong image |
-| Tương tác terminal | Chạy trực tiếp trong terminal | Cần cấp TTY cho container |
+| Requirement | Java runtime | Container runtime |
+| Distribution | ZIP or package manager | Registry |
+| Configuration | Environment/external files | Environment/volume/secret mounts |
+| Updates | Replace JAR or ZIP | Build and push a new image |
+| Runtime isolation | Depends on host machine | Runtime bundled inside image |
+| Terminal interaction | Runs directly in host terminal | Requires allocating TTY to container |
 
-Với công cụ CLI nội bộ nhỏ, executable JAR cùng launcher có thể đơn giản hơn. Với nền tảng đã chuẩn hóa container, OCI image giúp thống nhất runtime và cách triển khai.
+For small internal CLI tools, an executable JAR with launchers may be simpler. For container-standardized platforms, an OCI image unifies the runtime and deployment model.
 
-## 16. Quản lý cấu hình và secret khi phân phối
+## 16. Managing Configuration and Secrets on Distribution
 
-File application.yml trong JAR nên chứa cấu hình mặc định không nhạy cảm. Cấu hình triển khai được cung cấp từ bên ngoài.
+The application.yml inside the JAR should hold only non-sensitive default settings. Deployment configuration is supplied externally.
 
-Đặt file application-prod.yml trong thư mục cấu hình bên ngoài, ví dụ /etc/support-cli/. Thuộc tính spring.config.additional-location được xử lý trước khi Spring Boot nạp Config Data, vì vậy hãy truyền nó qua environment variable hoặc JVM system property, không đặt nó trong application.yml:
+Place application-prod.yml in an external config directory, such as /etc/support-cli/. The spring.config.additional-location property is processed before Spring Boot loads Config Data, so pass it via an environment variable or JVM system property rather than inside application.yml:
 
 ~~~bash
 SPRING_CONFIG_ADDITIONALLOCATION=optional:file:/etc/support-cli/ \
@@ -795,29 +795,29 @@ SPRING_SHELL_INTERACTIVE_ENABLED=false \
 ./bin/support backend status
 ~~~
 
-Nếu file đó là bắt buộc trong production, bỏ tiền tố optional: để ứng dụng thất bại sớm khi file không tồn tại. Có thể cấu hình đường dẫn tuyệt đối tương ứng trong launcher hoặc deployment manifest; đừng giả định đường dẫn tương đối luôn tính từ thư mục chứa JAR.
+If that file is mandatory in production, drop the optional: prefix so the application fails fast when the file is missing. You can configure the corresponding absolute path in launchers or deployment manifests; never assume relative paths always resolve from the directory containing the JAR.
 
-Với secret:
+For secrets:
 
-- Dùng secret manager hoặc secret store của nền tảng.
-- Nếu dùng environment variable, bảo đảm CI không in giá trị ra log.
-- Nếu dùng file secret, giới hạn quyền đọc và không đưa file vào ZIP công khai.
-- Không đưa token vào command line vì process list hoặc log có thể lưu lại.
-- Không ghi secret vào output diagnostics.
+- Use a secret manager or the platform's secret store.
+- When using environment variables, ensure CI does not print their values to logs.
+- When using secret files, restrict read permissions and never bundle them into public ZIPs.
+- Never pass tokens on the command line because process lists or logs may record them.
+- Never write secrets into diagnostic output.
 
-Không nên dùng optional cho file cấu hình bắt buộc trong production. Nếu file chứa endpoint hoặc thông tin cần thiết để command hoạt động đúng, hãy để ứng dụng thất bại sớm khi thiếu cấu hình thay vì chạy với giá trị mặc định không phù hợp.
+Do not mark mandatory production config files as optional. If a file supplies endpoints or settings required for commands to work properly, let the application fail fast on missing configuration rather than running with inappropriate defaults.
 
-## 17. Kiểm tra artifact và tính toàn vẹn
+## 17. Verifying Artifacts and Integrity
 
-Sau khi build ZIP hoặc image:
+After building the ZIP or image:
 
-- Kiểm tra đúng JAR đã được copy.
-- Kiểm tra file launcher có mặt.
-- Kiểm tra permission của launcher POSIX.
-- Kiểm tra cấu hình mẫu không chứa secret.
-- Kiểm tra README ghi đúng lệnh chạy.
-- Kiểm tra artifact có thể chạy sau khi giải nén sang thư mục mới.
-- Tạo checksum để người nhận xác minh file tải xuống.
+- Verify the right JAR was copied.
+- Verify launcher files are present.
+- Verify POSIX launcher permissions.
+- Verify sample configuration contains no secrets.
+- Verify README lists accurate run commands.
+- Verify the artifact runs after extracting to a brand-new directory.
+- Generate checksums so recipients can verify downloads.
 
 Linux/macOS:
 
@@ -831,170 +831,170 @@ Windows PowerShell:
 Get-FileHash .\support-cli-1.0.0.zip -Algorithm SHA256
 ~~~
 
-Ghi checksum vào release notes hoặc metadata phát hành. Người nhận có thể tính lại hash sau khi tải xuống để xác nhận file không bị thay đổi trong quá trình truyền.
+Publish the checksum in release notes or release metadata. Recipients can recompute the hash after downloading to confirm the file was not altered in transit.
 
-## 18. Ma trận xác minh terminal và CI
+## 18. Terminal and CI Verification Matrix
 
-Một sản phẩm hỗ trợ nhiều hệ điều hành cần test launcher và runtime trên từng nền tảng đã công bố:
+A multi-OS product needs launcher and runtime verification on every supported platform:
 
-| Hạng mục | Windows | Linux | macOS |
+| Item | Windows | Linux | macOS |
 |---|---|---|---|
 | Launcher | CMD/PowerShell | Bash/POSIX shell | Bash/zsh |
 | Executable JAR | java -jar | java -jar | java -jar |
 | Interactive terminal | Windows Terminal/PowerShell | Terminal emulator | Terminal/iTerm |
 | Batch mode | Non-interactive | Non-interactive | Non-interactive |
 | Exit code | ERRORLEVEL/LASTEXITCODE | $? | $? |
-| Unicode path | Có dấu và khoảng trắng | Có dấu và khoảng trắng | Có dấu và khoảng trắng |
-| Line ending | CRLF cho batch | LF | LF |
-| Permission | Execution policy/file association | Git mode/chmod | Git mode/chmod |
+| Unicode paths | Accented characters and spaces | Accented characters and spaces | Accented characters and spaces |
+| Line endings | CRLF for batch | LF | LF |
+| Permissions | Execution policy/file associations | Git mode/chmod | Git mode/chmod |
 | CI | Windows runner | Linux runner | macOS runner |
 
-Nên có hai nhóm kiểm tra:
+Maintain two test groups:
 
-1. **Terminal smoke test:** chạy thủ công hoặc trong môi trường có TTY để kiểm tra prompt, history, completion, Unicode, Ctrl+C và password input.
-2. **CI contract test:** chạy non-interactive để kiểm tra command, exit code, stdout/stderr, file output và cấu hình.
+1. **Terminal smoke tests:** run manually or in a TTY-enabled environment to check prompts, history, completion, Unicode, Ctrl+C, and password input.
+2. **CI contract tests:** run non-interactively to verify commands, exit codes, stdout/stderr, file output, and configuration.
 
-Không giả lập terminal bằng pipe rồi kết luận JLine hoạt động giống terminal thật. Không dùng một runner Linux để thay thế kiểm thử launcher Windows hoặc macOS.
+Never simulate a terminal with a pipe and conclude JLine behaves identically to a real terminal. Never rely solely on a Linux runner to verify Windows or macOS launchers.
 
-## 19. Lỗi thường gặp khi đóng gói và chạy
+## 19. Common Errors When Packaging and Running
 
-### JAR chạy trong IDE nhưng java -jar báo thiếu class
+### JAR runs in IDE, yet java -jar reports missing classes
 
-Kiểm tra artifact có được Spring Boot repackage hoặc Gradle bootJar tạo ra hay không. Có thể bạn đang chạy plain JAR thay vì executable JAR.
+Check whether the artifact was produced by Spring Boot repackage or Gradle bootJar. You may be running the plain JAR instead of the executable JAR.
 
-### CI bị treo ở prompt
+### CI hangs at a prompt
 
-Spring Shell 4.x mặc định interactive, kể cả khi truyền command arguments. Đặt SPRING_SHELL_INTERACTIVE_ENABLED=false trong environment của process CI.
+Spring Shell 4.x defaults to interactive mode even when command arguments are passed. Set SPRING_SHELL_INTERACTIVE_ENABLED=false in the CI process environment.
 
-### Command arguments không được thực thi
+### Command arguments are not executed
 
-Kiểm tra runner đang dùng và property interactive. Với NonInteractiveShellRunner, command arguments được thực thi rồi process kết thúc.
+Check which runner is active and the interactive property. With NonInteractiveShellRunner, command arguments execute and the process exits.
 
-### File script không được chạy
+### Script file does not run
 
-Kiểm tra đường dẫn file, quyền đọc và cú pháp gọi. NonInteractiveShellRunner nhận file script qua tiền tố @; built-in command script dùng option --file trong shell tương tác.
+Check file path, read permissions, and invocation syntax. NonInteractiveShellRunner takes script files via the @ prefix; the built-in script command uses --file inside an interactive shell.
 
-### Launcher không tìm thấy JAR
+### Launcher cannot find the JAR
 
-Không ghép đường dẫn từ working directory hiện tại. Tính đường dẫn từ thư mục của launcher và quote toàn bộ đường dẫn.
+Do not construct paths from the current working directory. Compute the path from the launcher's own directory and quote the entire path.
 
-### Launcher POSIX báo permission denied
+### POSIX launcher reports permission denied
 
-Kiểm tra executable bit trong Git và sau khi giải nén. File cần được lưu với mode 100755 nếu được gọi trực tiếp.
+Check the executable bit in Git and after extraction. Files must be stored with mode 100755 when invoked directly.
 
-### Windows không chuyển đúng arguments
+### Windows does not forward arguments properly
 
-Kiểm tra cách launcher dùng %* hoặc PowerShell @args. Không ghép toàn bộ arguments thành một chuỗi và tự thêm dấu nháy tùy tiện.
+Check how the launcher uses %* or PowerShell @args. Never concatenate all arguments into a single string with ad-hoc quotes.
 
-### Exit code luôn là 0
+### Exit code is always 0
 
-Kiểm tra launcher có trả lại exit code của Java hay không. Bash nên dùng exec; CMD dùng exit /b với ERRORLEVEL; PowerShell cần lưu LASTEXITCODE trước khi chạy lệnh khác.
+Check whether the launcher returns Java's exit code. Bash should use exec; CMD uses exit /b with ERRORLEVEL; PowerShell must capture LASTEXITCODE before running any other command.
 
-### Unicode bị lỗi khi hiển thị
+### Unicode renders corrupted
 
-Kiểm tra terminal encoding, encoding của file output và locale. File UTF-8 không tự bảo đảm console đang dùng UTF-8.
+Check terminal encoding, output file encoding, and locale. Writing UTF-8 files does not guarantee the console itself uses UTF-8.
 
-### JLine không hoạt động trong CI
+### JLine does not work in CI
 
-CI thường không có TTY. Dùng non-interactive mode cho CI; kiểm tra tính năng JLine trong terminal thật.
+CI normally has no TTY. Use non-interactive mode for CI; test JLine features in a real terminal.
 
-### Container không ghi được file
+### Container cannot write files
 
-Buildpack image thường chạy dưới user không phải root. Kiểm tra quyền ghi của volume mount và thư mục đích.
+Buildpack images run as a non-root user by default. Check write permissions on mounted volumes and target directories.
 
-### File cấu hình ngoài không được nạp
+### External configuration file is not loaded
 
-Kiểm tra working directory, additional-location, profile và đường dẫn file. Không giả định working directory là thư mục chứa JAR.
+Check working directory, additional-location, active profiles, and file paths. Do not assume the working directory is the JAR directory.
 
-## 20. Quy trình phát hành mẫu
+## 20. Sample Release Workflow
 
-Một quy trình phát hành có thể thực hiện theo thứ tự:
+A release workflow can follow this sequence:
 
 ~~~mermaid
 flowchart TD
-    A[Checkout source] --> B[Build bằng wrapper]
-    B --> C[Unit và Spring Shell tests]
-    C --> D[Đóng gói executable JAR]
-    D --> E[Smoke test bằng java -jar]
-    E --> F[Tạo ZIP có launcher và config mẫu]
-    F --> G[Test launcher sau khi giải nén]
-    G --> H[Kiểm tra terminal thật]
-    H --> I[Chạy CI non-interactive trên OS hỗ trợ]
-    I --> J[Tạo checksum và release notes]
-    J --> K[Phát hành artifact]
+    A["Checkout source"] --> B["Build with wrapper"]
+    B --> C["Unit and Spring Shell tests"]
+    C --> D["Package executable JAR"]
+    D --> E["Smoke test with java -jar"]
+    E --> F["Build ZIP with launchers and sample config"]
+    F --> G["Test launchers after extraction"]
+    G --> H["Verify in a real terminal"]
+    H --> I["Run non-interactive CI on supported OSes"]
+    I --> J["Generate checksums and release notes"]
+    J --> K["Publish artifact"]
 ~~~
 
-Nếu có OCI image, thêm bước build image, chạy smoke test container và publish image vào registry. Không bỏ qua bước test artifact sau khi đóng gói chỉ vì unit test đã thành công.
+If distributing an OCI image, add steps to build the image, run a container smoke test, and push the image to a registry. Never skip post-packaging artifact tests just because unit tests passed.
 
-## 21. Checklist hoàn thành
+## 21. Completion Checklist
 
-- [ ] Java runtime tối thiểu được ghi rõ.
-- [ ] Spring Boot và Spring Shell dùng phiên bản tương thích.
-- [ ] Maven repackage hoặc Gradle bootJar tạo executable JAR.
-- [ ] Artifact chạy được bằng java -jar.
-- [ ] Smoke test command help thành công.
-- [ ] Interactive mode chạy trên terminal thật.
-- [ ] JLine hoạt động nếu ứng dụng sử dụng JLine runner.
-- [ ] Non-interactive mode được bật rõ trong CI.
-- [ ] Command batch không phụ thuộc prompt.
-- [ ] Script nhiều command chạy được bằng cơ chế đã chọn.
-- [ ] Launcher POSIX chuyển tiếp arguments và exit code.
-- [ ] Launcher CMD/PowerShell chuyển tiếp arguments và exit code.
-- [ ] Launcher tìm JAR theo vị trí của chính nó.
-- [ ] Đường dẫn có dấu cách và Unicode được kiểm tra.
-- [ ] Working directory và file output có hành vi được định nghĩa.
-- [ ] Cấu hình theo môi trường nằm ngoài JAR.
-- [ ] Secret không nằm trong artifact hoặc log.
-- [ ] ZIP chạy được sau khi giải nén sang thư mục mới.
-- [ ] Permission executable được giữ sau khi đóng gói.
-- [ ] CI chạy trên các OS được công bố hỗ trợ.
-- [ ] Có checksum và hướng dẫn cài đặt/phát hành.
+- [ ] Minimum Java runtime version is clearly documented.
+- [ ] Spring Boot and Spring Shell use compatible versions.
+- [ ] Maven repackage or Gradle bootJar produces the executable JAR.
+- [ ] Artifact runs via java -jar.
+- [ ] Help command smoke test succeeds.
+- [ ] Interactive mode runs in a real terminal.
+- [ ] JLine works when the application uses the JLine runner.
+- [ ] Non-interactive mode is explicitly enabled in CI.
+- [ ] Batch commands do not depend on interactive prompts.
+- [ ] Multi-command scripts execute via the chosen mechanism.
+- [ ] POSIX launcher forwards arguments and exit codes.
+- [ ] CMD/PowerShell launchers forward arguments and exit codes.
+- [ ] Launchers locate the JAR relative to their own location.
+- [ ] Paths with spaces and Unicode are tested.
+- [ ] Working directory and output file behavior are well-defined.
+- [ ] Environment-specific configuration stays outside the JAR.
+- [ ] Secrets are absent from artifacts and logs.
+- [ ] ZIP runs cleanly after extracting into a new directory.
+- [ ] Executable permissions are preserved after packaging.
+- [ ] CI runs on all officially supported operating systems.
+- [ ] Checksums and installation/release instructions are provided.
 
-## 22. Tự kiểm tra
+## 22. Self-Check
 
-**Câu 1.** Maven dùng plugin nào để tạo executable JAR cho ứng dụng Spring Boot?
+**Question 1.** Which Maven plugin builds an executable JAR for a Spring Boot application?
 
-**Gợi ý trả lời:** spring-boot-maven-plugin với goal repackage. Khi dùng Spring Boot Starter Parent, execution này được cấu hình sẵn trong lifecycle package.
+**Suggested answer:** spring-boot-maven-plugin with the repackage goal. When using Spring Boot Starter Parent, this execution is preconfigured in the package lifecycle.
 
-**Câu 2.** Gradle dùng task nào để tạo executable JAR?
+**Question 2.** Which Gradle task creates the executable JAR?
 
-**Gợi ý trả lời:** bootJar.
+**Suggested answer:** bootJar.
 
-**Câu 3.** Vì sao java -jar cần executable JAR?
+**Question 3.** Why does java -jar require an executable JAR?
 
-**Gợi ý trả lời:** Executable JAR chứa cấu trúc loader, main class và dependency runtime cần thiết để tự khởi chạy.
+**Suggested answer:** An executable JAR includes the loader structure, main class metadata, and runtime dependencies needed to bootstrap itself.
 
-**Câu 4.** Spring Shell 4.x có tự chuyển sang non-interactive khi nhận command arguments không?
+**Question 4.** Does Spring Shell 4.x automatically switch to non-interactive mode when given command arguments?
 
-**Gợi ý trả lời:** Không. Interactive mode bật mặc định. Đặt spring.shell.interactive.enabled=false để dùng NonInteractiveShellRunner.
+**Suggested answer:** No. Interactive mode is enabled by default. Set spring.shell.interactive.enabled=false to use NonInteractiveShellRunner.
 
-**Câu 5.** Biến môi trường nào tắt interactive mode?
+**Question 5.** Which environment variable disables interactive mode?
 
-**Gợi ý trả lời:** SPRING_SHELL_INTERACTIVE_ENABLED=false.
+**Suggested answer:** SPRING_SHELL_INTERACTIVE_ENABLED=false.
 
-**Câu 6.** NonInteractiveShellRunner nhận script file bằng cách nào?
+**Question 6.** How does NonInteractiveShellRunner accept a script file?
 
-**Gợi ý trả lời:** Truyền đường dẫn file với tiền tố @, ví dụ @/absolute/path/commands.shell.
+**Suggested answer:** Pass the file path prefixed with @, for example @/absolute/path/commands.shell.
 
-**Câu 7.** Vì sao cần test trên terminal thật?
+**Question 7.** Why is testing in a real terminal necessary?
 
-**Gợi ý trả lời:** TTY, JLine, history, completion, password prompt, Unicode và terminal width có thể khác khi chạy trong IDE hoặc pipe.
+**Suggested answer:** TTY, JLine, history, completion, password prompts, Unicode, and terminal width behave differently from IDEs or pipes.
 
-**Câu 8.** Vì sao launcher cần trả lại exit code của Java?
+**Question 8.** Why must launchers return Java's exit code?
 
-**Gợi ý trả lời:** Scheduler và CI dựa vào exit code để xác định command thành công hay thất bại. Wrapper che exit code sẽ làm pipeline đánh giá sai.
+**Suggested answer:** Schedulers and CI rely on exit codes to tell whether a command succeeded or failed. A wrapper that masks exit codes causes pipelines to misjudge outcomes.
 
-**Câu 9.** Khi nào nên dùng OCI image thay cho ZIP chứa executable JAR?
+**Question 9.** When should you use an OCI image instead of a ZIP containing an executable JAR?
 
-**Gợi ý trả lời:** Khi nền tảng triển khai đã chuẩn hóa container và cần runtime nhất quán, quản lý image qua registry, cấu hình qua environment/volume.
+**Suggested answer:** When the deployment platform standardizes on containers and needs a consistent bundled runtime, image management via a registry, and configuration via environment variables or volumes.
 
-## Kết luận
+## Conclusion
 
-Đóng gói CLI không chỉ là tạo một file JAR. Một bản phân phối hoàn chỉnh cần executable archive, launcher phù hợp với hệ điều hành, cấu hình bên ngoài, hướng dẫn chạy và kiểm tra sau khi giải nén. Spring Boot Maven Plugin hoặc Gradle bootJar tạo executable JAR; launcher giúp người dùng chạy cùng artifact từ nhiều working directory và chuyển tiếp arguments cùng exit code.
+Packaging a CLI goes beyond creating a single JAR file. A complete distribution needs an executable archive, OS-appropriate launchers, external configuration, usage instructions, and verification after extraction. Spring Boot Maven Plugin or Gradle bootJar builds the executable JAR; launchers let users invoke the same artifact from any working directory while forwarding arguments and exit codes.
 
-Với Spring Shell 4.x, hãy phân biệt rõ interactive và non-interactive mode. Terminal thật cần TTY để kiểm tra prompt, JLine, history, completion và Unicode. CI cần đặt spring.shell.interactive.enabled=false để chạy command hoặc script rồi kết thúc process. Cuối cùng, kiểm thử artifact và launcher trên các hệ điều hành được hỗ trợ, xác minh file output, quyền thực thi, cấu hình và checksum trước khi phát hành.
+With Spring Shell 4.x, keep interactive and non-interactive modes clearly separated. Real terminals need a TTY to test prompts, JLine, history, completion, and Unicode. CI needs spring.shell.interactive.enabled=false to run commands or scripts and exit cleanly. Finally, test the artifact and launchers across supported operating systems and verify output files, executable permissions, configuration, and checksums before releasing.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Execution and Interaction Modes](https://docs.spring.io/spring-shell/reference/execution.html)
 - [Spring Shell 4.0.3 — NonInteractiveShellRunner API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/NonInteractiveShellRunner.html)

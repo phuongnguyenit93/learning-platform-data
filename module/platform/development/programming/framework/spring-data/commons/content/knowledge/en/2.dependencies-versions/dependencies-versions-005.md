@@ -1,61 +1,61 @@
-# Phạm vi sử dụng Commons trực tiếp trong thư viện hoặc ứng dụng
+# Scope of Using Commons Directly in a Library or Application
 
-Spring Data Commons là nền tảng dùng chung cho nhiều mô-đun Spring Data. Bạn có thể sử dụng trực tiếp một số kiểu như `Pageable`, `Sort`, `Page`, `Slice` hoặc các contract repository mà không cần ứng dụng đó sử dụng JPA hay MongoDB.
+Spring Data Commons is the shared foundation for many Spring Data modules. You can directly use certain types such as `Pageable`, `Sort`, `Page`, `Slice`, or repository contracts without requiring the application to use JPA or MongoDB.
 
-Tuy nhiên, có dependency `spring-data-commons` không có nghĩa ứng dụng đã có một cơ chế lưu trữ hoàn chỉnh. Việc chọn Commons trực tiếp còn ảnh hưởng đến API công khai của thư viện, dependency mà bên sử dụng phải nhận và cách quản lý phiên bản.
+However, having the `spring-data-commons` dependency does not mean the application already has a complete persistence mechanism. Using Commons directly also affects a library's public API, the dependencies consumers must receive, and how versions are managed.
 
-Bài học thuộc chương **Phụ thuộc và phiên bản** của mô-đun **SPRING_DATA_COMMONS**. Mục tiêu là xác định đúng phạm vi sử dụng Commons trong thư viện hoặc ứng dụng, phân biệt dependency trực tiếp với dependency bắc cầu và chọn phạm vi khai báo phù hợp.
+This lesson belongs to the **Dependencies and Versions** chapter of the **SPRING_DATA_COMMONS** module. The goal is to properly determine the scope of using Commons in a library or application, distinguish direct dependencies from transitive dependencies, and choose the right declaration scope.
 
-## 1. “Sử dụng trực tiếp” có hai khía cạnh
+## 1. "Direct Use" Has Two Aspects
 
-Cần tách hai câu hỏi thường bị gộp làm một:
+Two questions that are often conflated must be separated:
 
-1. **Mã nguồn có gọi hoặc công bố API của Commons không?**
-2. **Build của mô-đun có khai báo dependency Commons trực tiếp không?**
+1. **Does the source code invoke or expose Commons APIs?**
+2. **Does the module's build declare a direct Commons dependency?**
 
-Ví dụ, một ứng dụng dùng starter JPA có thể biên dịch đoạn mã tham chiếu `Pageable` vì Commons đã có trên classpath thông qua dependency bắc cầu. Mã nguồn dùng API Commons trực tiếp, dù build chưa khai báo cạnh dependency trực tiếp tới Commons.
+For example, an application using a JPA starter can compile code referencing `Pageable` because Commons is already on the classpath via a transitive dependency. The source code uses the Commons API directly, even though the build has not declared a direct dependency edge to Commons.
 
-Ngược lại, thêm Commons vào build nhưng không dùng API nào của nó không tạo ra giá trị tự động cho ứng dụng.
+Conversely, adding Commons to the build without using any of its APIs provides no automatic value to the application.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Dependency trực tiếp | Mô-đun khai báo artifact đó trong cấu hình dependency của chính mình |
-| Dependency bắc cầu | Artifact được đưa vào thông qua dependency của một dependency khác |
-| Dependency dùng trong implementation | Mã bên trong cần dependency, nhưng contract công khai có thể không nhắc đến nó |
-| Dependency xuất hiện trong API công khai | Kiểu của dependency xuất hiện ở tham số, kiểu trả về, kiểu cha hoặc contract công khai khác |
-| Phạm vi dependency | Quy tắc quyết định dependency có mặt ở bước biên dịch, kiểm thử, chạy và được công bố cho bên sử dụng như thế nào |
+| Direct dependency | The module declares that artifact in its own dependency configuration |
+| Transitive dependency | The artifact is pulled in through another dependency's dependencies |
+| Implementation-used dependency | Internal code needs the dependency, yet the public contract may not mention it |
+| Dependency exposed in public API | Types from the dependency appear in parameters, return types, supertypes, or other public contracts |
+| Dependency scope | Rules governing how a dependency is present at compile, test, runtime, and how it is exposed to consumers |
 
-Artifact của Commons là:
+The Commons artifact is:
 
 ```text
 org.springframework.data:spring-data-commons
 ```
 
-Không nên suy ra phạm vi sử dụng chỉ từ việc thấy artifact này trong danh sách thư viện. Cần xem cả mã nguồn, API công khai và dependency được công bố.
+You should not infer usage scope merely from seeing this artifact in a library list. You must inspect the source code, public APIs, and published dependencies.
 
-## 2. Những gì có thể dùng khi chỉ phụ thuộc Commons
+## 2. What Can Be Used When Depending Only on Commons
 
-Commons chứa các abstraction và hạ tầng dùng chung. Một số nhóm có thể được tham chiếu độc lập với một mô-đun lưu trữ:
+Commons contains shared abstractions and infrastructure. Several groups can be referenced independently of a store module:
 
-| Nhóm API | Ví dụ sử dụng trực tiếp | Điều chưa tự xuất hiện |
+| API group | Examples of direct usage | What does not appear automatically |
 | --- | --- | --- |
-| Phân trang và sắp xếp | Tạo `PageRequest`, truyền `Pageable`, mô tả `Sort` | Truy vấn cơ sở dữ liệu hoặc sắp xếp danh sách tự động |
-| Kết quả phân trang | Dùng `Page`, `Slice` làm contract hoặc tạo kết quả phù hợp | Tổng số phần tử chính xác nếu implementation không tính |
-| Repository | Khai báo `Repository`, `CrudRepository` hoặc interface trung gian | Bean repository có thể thực thi CRUD |
-| Query by Example | Tạo `Example`, cấu hình `ExampleMatcher` | Một engine tự tìm kiếm trên mọi nguồn dữ liệu |
-| Auditing | Tham chiếu annotation và contract như `AuditorAware` | Điền người tạo/sửa nếu chưa tích hợp cơ chế auditing |
-| Mapping và metadata | Xây công cụ hoặc tích hợp dựa trên abstraction metadata | Mapping đầy đủ cho một kho dữ liệu bất kỳ |
-| Projection | Dùng các cơ chế hỗ trợ phù hợp để xây tầng đọc | Tự sinh truy vấn tối ưu cho mọi loại nguồn dữ liệu |
+| Pagination and sorting | Creating `PageRequest`, passing `Pageable`, describing `Sort` | Database querying or automatic list sorting |
+| Paginated results | Using `Page`, `Slice` as contracts or constructing matching results | Accurate total element count if the implementation does not compute it |
+| Repository | Declaring `Repository`, `CrudRepository`, or intermediate interfaces | A repository bean capable of executing CRUD |
+| Query by Example | Creating `Example`, configuring `ExampleMatcher` | An automatic search engine across arbitrary data sources |
+| Auditing | Referencing annotations and contracts such as `AuditorAware` | Populating created-by/modified-by without an integrated auditing mechanism |
+| Mapping and metadata | Building tools or integrations on metadata abstractions | Complete mapping for an arbitrary datastore |
+| Projection | Using supporting mechanisms to build a read layer | Automatically generating optimal queries for all data sources |
 
-Điểm chung là **mô tả yêu cầu hoặc cung cấp hạ tầng không đồng nghĩa với thực thi yêu cầu trên một kho dữ liệu**.
+The common thread is that **describing a request or providing infrastructure is not equivalent to executing the request against a datastore**.
 
-Một thư viện có thể dùng `Pageable` làm contract cho việc đọc từ dịch vụ từ xa hoặc dữ liệu tự quản lý. Implementation của thư viện phải tự chuyển yêu cầu đó thành thao tác mà nguồn dữ liệu hiểu.
+A library can use `Pageable` as a contract for reading from a remote service or self-managed data. The library's implementation must itself translate that request into operations understood by the data source.
 
-## 3. Trường hợp ứng dụng chỉ cần API tiện ích của Commons
+## 3. When an Application Only Needs Commons Utility APIs
 
-Giả sử ứng dụng gọi một dịch vụ danh mục bên ngoài. Dịch vụ đó nhận số trang, kích thước trang và tiêu chí sắp xếp. Nhóm phát triển muốn dùng các kiểu phân trang của Spring Data trong lớp tích hợp.
+Suppose an application calls an external catalog service. That service accepts a page number, page size, and sort criteria. The development team wants to use Spring Data's pagination types in the integration layer.
 
-Ứng dụng có thể tạo yêu cầu:
+The application can construct the request:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -69,47 +69,47 @@ Pageable request = PageRequest.of(
 );
 ```
 
-Đoạn mã nằm trong một phương thức của ứng dụng. Nó tạo một đối tượng mô tả yêu cầu:
+This code sits inside an application method. It builds an object describing the request:
 
-- Trang đầu có chỉ số `0` theo quy ước của `PageRequest`.
-- Kích thước trang là 20.
-- Thứ tự mong muốn là tăng dần theo thuộc tính `name`.
+- The first page has index `0` following `PageRequest`'s convention.
+- The page size is 20.
+- The desired ordering is ascending by the `name` property.
 
-Không có repository hay cơ sở dữ liệu nào được gọi ở đoạn này. Adapter phải ánh xạ `name` sang tiêu chí mà dịch vụ bên ngoài chấp nhận, chuyển quy ước số trang nếu khác và gửi yêu cầu thực tế.
+No repository or database is called in this snippet. An adapter must map `name` to criteria accepted by the external service, convert page numbering if conventions differ, and send the actual request.
 
-Nếu nguồn dữ liệu chỉ hỗ trợ cursor, không nên hứa hẹn khả năng nhảy đến trang bất kỳ chỉ vì contract có một số trang. Contract cần phản ánh đúng khả năng thực tế của nguồn.
+If the data source only supports cursors, do not promise jumping to an arbitrary page number just because the contract carries a page number. The contract should accurately reflect the source's real capabilities.
 
-Trong trường hợp này, phụ thuộc trực tiếp Commons có thể phù hợp nếu ứng dụng đã chấp nhận các kiểu đó. Thêm cả starter JPA chỉ để dùng `PageRequest` sẽ kéo vào một nhóm khả năng không phục vụ nhu cầu đã nêu.
+In this scenario, depending directly on Commons can be appropriate if the application already accepts those types. Adding the entire JPA starter just to use `PageRequest` pulls in a suite of capabilities that do not serve the stated need.
 
-## 4. Trường hợp ứng dụng dùng mô-đun lưu trữ cụ thể
+## 4. When an Application Uses a Specific Store Module
 
-Một ứng dụng JPA thường có quan hệ dependency khái niệm như sau:
+A JPA application typically has the following conceptual dependency relationship:
 
 ```mermaid
 flowchart LR
-    A["Ứng dụng"] --> B["Starter hoặc mô-đun Spring Data JPA"]
+    A["Application"] --> B["Spring Data JPA starter or module"]
     B --> C["Spring Data Commons"]
-    B --> D["Hạ tầng truy cập dữ liệu JPA"]
+    B --> D["JPA data-access infrastructure"]
 ```
 
-Với MongoDB, nhánh tích hợp được thay bằng mô-đun và client tương ứng. Commons thường đến thông qua dependency bắc cầu.
+For MongoDB, the integration branch is replaced with the corresponding module and client. Commons usually arrives via transitive dependencies.
 
-Cần phân biệt hai quyết định:
+Two decisions must be distinguished:
 
-- **Chọn bộ khả năng lưu trữ:** dùng mô-đun hoặc starter dành cho công nghệ thực tế.
-- **Khai báo dependency mã nguồn sử dụng:** cân nhắc một dependency trực tiếp nếu mô-đun chủ động dùng các API Commons.
+- **Choosing the storage capability set:** use the module or starter matching the actual technology.
+- **Declaring dependencies used by source code:** consider a direct dependency if the module actively uses Commons APIs.
 
-Một dependency trực tiếp có thể làm rõ trách nhiệm của mô-đun và giảm việc dựa ngầm vào cấu trúc bắc cầu. Đây là lựa chọn tổ chức build, không phải điều kiện bắt buộc để đoạn mã dùng Commons biên dịch khi classpath bắc cầu đã cung cấp đầy đủ.
+A direct dependency can clarify the module's responsibilities and reduce implicit reliance on transitive structure. This is a build-organization choice, not a requirement for Commons-using code to compile when the transitive classpath already supplies it cleanly.
 
-Khai báo Commons trực tiếp không nên đi kèm một phiên bản tự chọn làm lệch bộ Spring Data đã được quản lý. Nếu dự án đã dùng dependency management phù hợp, hãy để phiên bản đi theo bộ đó.
+Declaring Commons directly should not include an arbitrary custom version that skews the managed Spring Data set. If the project already uses proper dependency management, let the version follow that set.
 
-Trong cơ chế giải quyết dependency thông thường, có hai đường dẫn đến cùng một artifact không có nghĩa phải tải hai bản JAR chỉ vì có hai cạnh trong đồ thị. Điều cần xem là phiên bản cuối cùng được chọn và classpath thực tế.
+Under standard dependency resolution, having two paths to the same artifact does not mean downloading two JAR copies just because two edges exist in the graph. What matters is the final selected version and the actual classpath.
 
-**Không thay mô-đun JPA hoặc MongoDB bằng Commons chỉ vì cả hai đều cung cấp tên interface quen thuộc.** Commons không thay thế factory repository, implementation truy vấn, mapping và tích hợp lưu trữ của mô-đun cụ thể.
+**Do not replace the JPA or MongoDB module with Commons just because both provide familiar interface names.** Commons does not replace repository factories, query implementations, mappings, and store integration from a specific module.
 
-## 5. Trường hợp thư viện công bố kiểu Commons trong API
+## 5. When a Library Exposes Commons Types in Its API
 
-Giả sử một thư viện dùng chung công bố contract đọc danh mục:
+Suppose a shared library exposes a catalog-reading contract:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -124,28 +124,28 @@ public interface CatalogReader {
 }
 ```
 
-`CatalogItem` và `CatalogFilter` là các kiểu do thư viện định nghĩa. Hai kiểu còn lại thuộc Commons.
+`CatalogItem` and `CatalogFilter` are types defined by the library. The other two types belong to Commons.
 
-Thiết kế này có thể hợp lý khi thư viện chủ đích tích hợp vào hệ sinh thái Spring Data. Nhưng nó tạo ra những hệ quả cụ thể:
+This design can make sense when the library intentionally integrates into the Spring Data ecosystem. However, it creates concrete consequences:
 
-1. Bên sử dụng cần các kiểu Commons trên compile classpath để làm việc đầy đủ với contract.
-2. Phiên bản Commons trở thành một phần của yêu cầu tương thích của thư viện.
-3. Một ứng dụng không dùng Spring Data vẫn phải chấp nhận dependency nếu muốn dùng API này.
-4. Việc đổi kiểu trả về từ `Page` sang kiểu khác có thể là thay đổi API công khai.
-5. Contract `Page` yêu cầu implementation cung cấp thông tin tổng phù hợp, không chỉ một danh sách kết quả.
+1. Consumers need Commons types on their compile classpath to work fully with the contract.
+2. The Commons version becomes part of the library's compatibility requirements.
+3. Even an application not using Spring Data must accept this dependency if it wants to use the API.
+4. Changing the return type from `Page` to another type can be a breaking public API change.
+5. The `Page` contract requires implementations to supply appropriate total-count information, not merely a list of results.
 
-Phụ thuộc không chỉ xuất hiện khi dùng `import` trong thân phương thức. Nó còn có thể lộ ra qua:
+A dependency does not appear only via an `import` inside a method body. It can also be exposed through:
 
-- Interface cha mà một interface công khai kế thừa.
-- Generic bound hoặc kiểu phần tử trong kiểu trả về.
-- Annotation trên API công khai mà bên tích hợp cần đọc.
-- Constructor và exception type được công bố.
+- A parent interface extended by a public interface.
+- Generic bounds or element types inside return types.
+- Annotations on the public API that integrators need to read.
+- Published constructors and exception types.
 
-Chẳng hạn, một interface công khai kế thừa `CrudRepository` cũng công bố sự phụ thuộc vào Commons, dù không viết lại các chữ ký CRUD.
+For example, a public interface extending `CrudRepository` also exposes a dependency on Commons, even without redeclaring CRUD signatures.
 
-## 6. Trường hợp thư viện muốn giữ API độc lập với Commons
+## 6. When a Library Wants to Keep Its API Independent of Commons
 
-Nếu thư viện cần phục vụ nhiều kiểu ứng dụng, có thể định nghĩa contract của riêng nó:
+If a library needs to serve diverse types of applications, it can define its own contract:
 
 ```java
 public record CatalogPageRequest(
@@ -154,12 +154,12 @@ public record CatalogPageRequest(
 ) {
     public CatalogPageRequest {
         if (page < 0) {
-            throw new IllegalArgumentException("Trang phải không âm");
+            throw new IllegalArgumentException("Page must be non-negative");
         }
 
         if (size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                "Kích thước trang phải từ 1 đến 100"
+                "Page size must be between 1 and 100"
             );
         }
     }
@@ -189,34 +189,34 @@ public interface CatalogReader {
 }
 ```
 
-Các đoạn mã minh họa contract Java dùng record. Giới hạn 100 là lựa chọn của thư viện trong ví dụ, không phải giới hạn của Commons. Contract kết quả chỉ cam kết danh sách và khả năng có phần tiếp theo, nên không cần giả định nguồn dữ liệu biết tổng số kết quả.
+These snippets illustrate a Java contract using records. The limit of 100 is a library choice in this example, not a Commons limitation. The result contract commits only to a list and whether a next slice exists, avoiding the assumption that the data source knows total counts.
 
-Một adapter Spring Data có thể chuyển `CatalogPageRequest` sang `Pageable` và chuyển kết quả `Slice` về `CatalogSlice`.
+A Spring Data adapter can convert `CatalogPageRequest` to `Pageable` and convert a `Slice` result back into `CatalogSlice`.
 
-Có thể tách cấu trúc thư viện theo trách nhiệm:
+The library structure can be split by responsibility:
 
 ```text
 catalog-core
-  API và kiểu dữ liệu do thư viện sở hữu
+  APIs and data types owned by the library
 
 catalog-spring-data
-  Adapter, ánh xạ và dependency Spring Data Commons
+  Adapters, mappings, and Spring Data Commons dependency
 
 application
-  Chọn adapter và mô-đun lưu trữ phù hợp
+  Chooses the appropriate adapter and store module
 ```
 
-Đây là cấu trúc minh họa, không phải những thư mục cần tạo để học bài này.
+This is an illustrative layout, not directories you need to create to study this lesson.
 
-Lợi ích của việc tách là phần core không buộc mọi người dùng nhận Commons. Đổi lại, nhóm phát triển phải duy trì kiểu dữ liệu, ánh xạ và các kiểm tra nhất quán của chính mình.
+The benefit of splitting is that the core part does not force every user to pull in Commons. In return, the development team must maintain its own data types, mappings, and consistency validations.
 
-Không cần tạo một bản sao của toàn bộ `Pageable`, `Sort` và `Page` nếu thư viện vốn chỉ phục vụ các ứng dụng Spring Data. Mức độc lập nên có giá trị rõ ràng cho người sử dụng.
+There is no need to clone all of `Pageable`, `Sort`, and `Page` if the library is strictly meant to serve Spring Data applications. The level of independence should deliver clear value to consumers.
 
-## 7. Khai báo Maven: dependency thường và dependency management
+## 7. Maven Declarations: Regular Dependencies and Dependency Management
 
-### 7.1. Dependency trực tiếp trong dự án đã quản lý phiên bản
+### 7.1. Direct Dependency in a Project with Managed Versions
 
-Nếu phiên bản Commons đã được dependency management cung cấp, phần dependency có thể là:
+If the Commons version is already provided by dependency management, the dependency entry can be:
 
 ```xml
 <dependency>
@@ -225,13 +225,13 @@ Nếu phiên bản Commons đã được dependency management cung cấp, phầ
 </dependency>
 ```
 
-Không ghi `scope` nghĩa là dùng scope `compile` mặc định của Maven. Dependency có mặt khi biên dịch và chạy, đồng thời thường được truyền tới bên sử dụng theo các quy tắc dependency bắc cầu của Maven.
+Omitting `scope` means using Maven's default `compile` scope. The dependency is present at compile time and runtime, and is typically propagated to consumers according to Maven's transitive dependency rules.
 
-Đoạn trên không phải một POM độc lập: nếu không có dependency management cung cấp phiên bản, cần bổ sung một phiên bản hợp lệ theo cách quản lý của dự án.
+The snippet above is not a standalone POM: if no dependency management provides the version, a valid version must be supplied according to the project's management approach.
 
-### 7.2. Import BOM khi dự án chủ động quản lý bộ Spring Data
+### 7.2. Importing the BOM When a Project Actively Manages the Spring Data Set
 
-Một dự án không dùng bộ quản lý phiên bản khác có thể import Spring Data BOM:
+A project not using another version-management mechanism can import the Spring Data BOM:
 
 ```xml
 <dependencyManagement>
@@ -247,34 +247,34 @@ Một dự án không dùng bộ quản lý phiên bản khác có thể import 
 </dependencyManagement>
 ```
 
-`spring-data-bom.version` là property mà dự án phải định nghĩa bằng phiên bản BOM đã lựa chọn và kiểm tra tương thích. Đây không phải tên một phiên bản được bài học mặc định chọn giúp.
+`spring-data-bom.version` is a property the project must define with a chosen and compatibility-verified BOM version. This is not a version name pre-selected for you by the lesson.
 
-Cần nhớ:
+Keep in mind:
 
-- Import BOM quản lý các phiên bản; nó không tự thêm Commons vào classpath.
-- Vẫn cần khai báo dependency thực sự nếu mô-đun dùng Commons.
-- Phiên bản BOM và phiên bản artifact Commons không nhất thiết có cùng chuỗi giá trị.
-- Các mô-đun trong cùng bộ Spring Data không nhất thiết có số phiên bản artifact giống hệt nhau.
+- Importing the BOM manages versions; it does not automatically add Commons to the classpath.
+- An actual dependency declaration is still required if the module uses Commons.
+- The BOM version and the Commons artifact version do not necessarily share the same value string.
+- Modules within the same Spring Data release set do not necessarily share identical artifact version numbers.
 
-Nếu ứng dụng đã để Spring Boot quản lý bộ phiên bản, việc import thêm một BOM khác có thể tạo ra chồng lấn hoặc override. Hãy có một cơ chế quyết định phiên bản rõ ràng thay vì ghép các đoạn cấu hình từ nhiều ví dụ.
+If the application already lets Spring Boot manage the version set, importing an additional BOM can introduce overlaps or overrides. Maintain one clear version-deciding mechanism instead of stitching snippets from multiple examples.
 
-### 7.3. Không nhầm `optional` hoặc `provided` với “API chỉ có interface”
+### 7.3. Do Not Confuse `optional` or `provided` with "Interface-Only API"
 
-| Khai báo Maven | Ý nghĩa liên quan | Khi cần thận trọng |
+| Maven declaration | Relevant meaning | When to be cautious |
 | --- | --- | --- |
-| `compile` | Có khi biên dịch và chạy; được công bố theo quy tắc bắc cầu | Lựa chọn thông thường khi thư viện thực sự cần Commons |
-| `runtime` | Không cung cấp dependency cho biên dịch mã chính của chính mô-đun | Không phù hợp nếu mã chính import kiểu Commons mà không có nguồn khác cung cấp |
-| `provided` | Biên dịch với dependency nhưng kỳ vọng môi trường cung cấp khi chạy | Một ứng dụng Java hoặc container bất kỳ không tự bảo đảm có Commons |
-| `optional=true` | Mô-đun hiện tại vẫn dùng được dependency, nhưng bên sử dụng không tự nhận nó qua đường bắc cầu đó | Consumer cần chủ động thêm dependency nếu dùng phần tích hợp yêu cầu Commons |
-| `test` | Phục vụ mã kiểm thử | Không đáp ứng nhu cầu dùng Commons trong mã chính |
+| `compile` | Present at compile and runtime; propagated per transitive rules | Normal choice when a library truly requires Commons |
+| `runtime` | Does not supply the dependency for compiling the module's own main code | Unsuitable if main code imports Commons types with no other provider |
+| `provided` | Compiles against the dependency but expects the runtime environment to supply it | An arbitrary Java application or container does not automatically guarantee Commons |
+| `optional=true` | Current module can still use the dependency, yet consumers do not receive it along that transitive path | Consumers must explicitly add the dependency if using integrations requiring Commons |
+| `test` | Serves test code | Does not fulfill Commons usage in main code |
 
-Một thư viện trả về `Page<T>` không tự phù hợp với `optional=true` chỉ vì `Page` là interface. Bên dùng vẫn phải có lớp/interface đó để biên dịch, liên kết hoặc chạy các đường mã liên quan.
+A library returning `Page<T>` is not automatically suited for `optional=true` just because `Page` is an interface. Consumers still need that class/interface to compile, link, or run related code paths.
 
-## 8. Khai báo Gradle: phân biệt `api` và `implementation`
+## 8. Gradle Declarations: Distinguishing `api` and `implementation`
 
-Với Gradle `java-library`, lựa chọn giữa `api` và `implementation` cần dựa trên contract công khai.
+With Gradle `java-library`, choosing between `api` and `implementation` should be based on the public contract.
 
-Ví dụ minh họa sau giả định phiên bản Commons đã được quản lý bằng platform hoặc cơ chế tương đương:
+The following illustrative example assumes the Commons version is already managed via a platform or equivalent mechanism:
 
 ```kotlin
 plugins {
@@ -286,9 +286,9 @@ dependencies {
 }
 ```
 
-Dùng `api` phù hợp khi kiểu của Commons xuất hiện trong API công khai, chẳng hạn `CatalogReader` nhận `Pageable` và trả `Page`. Consumer cần nhìn thấy dependency để biên dịch với contract đó.
+Using `api` is appropriate when Commons types appear in the public API—for instance, `CatalogReader` taking `Pageable` and returning `Page`. Consumers need visibility into the dependency to compile against that contract.
 
-Nếu Commons chỉ được dùng bên trong adapter và API công khai dùng các kiểu của thư viện:
+If Commons is used only inside an adapter while the public API uses the library's own types:
 
 ```kotlin
 dependencies {
@@ -296,9 +296,9 @@ dependencies {
 }
 ```
 
-`implementation` giúp tránh công bố dependency như một phần compile API của consumer trong mô hình `java-library`. Nó không có nghĩa dependency biến mất ở runtime. Implementation của thư viện vẫn có thể cần Commons khi chạy.
+`implementation` avoids exposing the dependency as part of the consumer's compile API under the `java-library` model. It does not mean the dependency vanishes at runtime. The library's implementation can still need Commons when running.
 
-Nếu dự án dùng Spring Data BOM bằng platform, ý tưởng cấu hình là:
+If the project uses the Spring Data BOM via a platform, the configuration approach is:
 
 ```kotlin
 val springDataBomVersion: String by project
@@ -314,19 +314,19 @@ dependencies {
 }
 ```
 
-Property `springDataBomVersion` phải được dự án cung cấp. Ví dụ này dành cho trường hợp Commons là dependency nội bộ; nếu Commons xuất hiện trong API thì cần điều chỉnh khai báo API và cách công bố quản lý phiên bản phù hợp với thư viện.
+The `springDataBomVersion` property must be supplied by the project. This example covers the case where Commons is an internal dependency; if Commons appears in the public API, adjust the API declaration and how version management is published for the library.
 
-Bài học không chọn một số phiên bản cụ thể. Các đoạn Maven và Gradle là những hướng minh họa theo công cụ build tương ứng, không phải yêu cầu dùng đồng thời.
+This lesson does not pick a specific version number. The Maven and Gradle snippets illustrate respective build tools, not a requirement to use both simultaneously.
 
-### Vì sao `compileOnly` thường không đủ?
+### Why Is `compileOnly` Usually Insufficient?
 
-`PageRequest` là một lớp phải được nạp khi lời gọi tạo đối tượng thực thi. Ngay cả khi chỉ công bố interface như `Pageable`, các consumer và đường mã liên quan vẫn có thể cần lớp đó.
+`PageRequest` is a class that must be loaded when calls construct objects at execution time. Even when exposing only interfaces such as `Pageable`, consumers and related code paths may still require those classes.
 
-Vì vậy, `compileOnly` chỉ hợp lý khi có một contract môi trường rõ ràng bảo đảm dependency được cung cấp ở nơi cần thiết. Không chọn nó chỉ để làm nhẹ danh sách dependency được phát hành.
+Therefore, `compileOnly` makes sense only when an explicit environment contract guarantees the dependency is supplied where needed. Do not choose it merely to slim down the published dependency list.
 
-## 9. Chỉ thêm Commons chưa đủ để có repository hoạt động
+## 9. Adding Commons Alone Is Not Enough for a Working Repository
 
-Xét thư viện công bố:
+Consider a library exposing:
 
 ```java
 import java.util.UUID;
@@ -338,119 +338,119 @@ public interface CustomerRepository
 }
 ```
 
-Việc interface biên dịch thành công chỉ chứng minh các kiểu cần thiết có trên compile classpath. Nó chưa chứng minh ứng dụng có thể inject và gọi repository.
+The interface compiling cleanly proves only that the needed types exist on the compile classpath. It does not prove the application can inject and invoke the repository.
 
-Để có repository thực thi được, ứng dụng cần những phần thích hợp, thường gồm:
+To have an executable repository, the application needs the appropriate pieces, typically including:
 
-1. Mô-đun dành cho kho dữ liệu, như JPA hoặc MongoDB.
-2. Công nghệ truy cập dữ liệu bên dưới và cấu hình kết nối.
-3. Mapping hợp lệ cho `Customer` và định danh.
-4. Hạ tầng đăng ký repository đúng mô-đun và đúng phạm vi.
-5. Cấu hình bổ sung cho các khả năng được sử dụng.
+1. A datastore module, such as JPA or MongoDB.
+2. Underlying data-access technology and connection configuration.
+3. Valid mapping for `Customer` and its identifier.
+4. Repository registration infrastructure for the right module and scan scope.
+5. Additional configuration for enabled capabilities.
 
-Một thư viện chứa interface repository cũng cần quy định ứng dụng tích hợp phải làm gì. Package trong một JAR dependency không tự được quét theo đúng mong muốn trong mọi cách cấu hình ứng dụng.
+A library containing a repository interface must also specify what integrating applications need to do. Packages inside a dependency JAR are not automatically scanned as desired under every application setup.
 
-Nếu nhiều mô-đun repository cùng có mặt, một interface generic và mapping không rõ ràng có thể gây khó khăn khi xác định mô-đun quản lý. Đây là vấn đề tích hợp, không giải quyết bằng việc thêm Commons thêm một lần nữa.
+If multiple repository modules are present, a generic interface with ambiguous mapping can cause difficulty determining the owning module. This is an integration concern, not solved by adding Commons a second time.
 
-### Các annotation cũng có giới hạn tương tự
+### Annotations Have Similar Limits
 
-- `@CreatedDate` và `@LastModifiedDate` không tự kích hoạt auditing.
-- `AuditorAware` không tự biết danh tính người dùng của ứng dụng.
-- Metadata của Commons không tự ánh xạ mọi kiểu Java vào mọi kho.
-- Annotation ID dùng trong Spring Data không mặc nhiên thay thế annotation định danh mà JPA yêu cầu.
+- `@CreatedDate` and `@LastModifiedDate` do not enable auditing automatically.
+- `AuditorAware` does not automatically know the application's user identity.
+- Commons metadata does not automatically map every Java type into every store.
+- ID annotations used in Spring Data do not implicitly replace identifier annotations required by JPA.
 
-Khi dùng một annotation hoặc contract, cần biết thành phần nào đọc nó và thành phần nào thực hiện hành vi mong muốn.
+When using an annotation or contract, know which component reads it and which component executes the intended behavior.
 
-## 10. Quản lý phiên bản khi phát hành thư viện dùng Commons
+## 10. Managing Versions When Publishing a Library That Uses Commons
 
-### 10.1. Xác định tập hợp cần tương thích
+### 10.1. Identify the Compatibility Set
 
-Không nên kiểm tra phiên bản Commons một cách tách rời. Tập hợp cần xem xét có thể bao gồm:
+Do not evaluate the Commons version in isolation. The set to inspect may include:
 
-- Phiên bản Java tối thiểu.
-- Dòng Spring Framework liên quan.
+- Minimum Java version.
+- Relevant Spring Framework release line.
 - Spring Data Commons.
-- Mô-đun Spring Data cụ thể nếu thư viện có tích hợp với mô-đun đó.
-- Bộ phiên bản do Spring Boot quản lý, nếu consumer dùng Spring Boot.
+- Specific Spring Data module if the library integrates with that module.
+- Version set managed by Spring Boot, if consumers use Spring Boot.
 
-Không phải thư viện nào cũng cần phụ thuộc tất cả các thành phần trên. Danh sách giúp xác định những gì phải kiểm tra trong phạm vi tích hợp thực tế.
+Not every library depends on all components above. This checklist helps define what must be tested within the actual integration scope.
 
-Một thư viện chỉ dùng `Pageable` có phạm vi phụ thuộc khác với thư viện xây repository factory hoặc can thiệp mapping metadata. Mức tích hợp càng sâu, cần càng thận trọng với thay đổi của hạ tầng.
+A library using only `Pageable` has a different dependency footprint than a library building repository factories or touching mapping metadata. The deeper the integration, the more cautious you must be regarding infrastructure changes.
 
-### 10.2. Phiên bản biên dịch không phải bảo đảm cho mọi runtime
+### 10.2. Compile Version Is Not a Guarantee for Every Runtime
 
-Thư viện có thể biên dịch với một phiên bản, nhưng ứng dụng tiêu thụ chọn phiên bản khác thông qua dependency management hoặc giải quyết xung đột.
+A library may compile against one version, while a consuming application selects another version through dependency management or conflict resolution.
 
-Những lỗi như `NoClassDefFoundError`, `NoSuchMethodError` hoặc lỗi liên kết khác có thể xuất hiện khi runtime thiếu lớp hoặc không có API mà bytecode đã tham chiếu. Không nên kết luận nguyên nhân chỉ từ tên lỗi; cần kiểm tra đường nạp lớp và phiên bản thực tế.
+Errors such as `NoClassDefFoundError`, `NoSuchMethodError`, or other linkage errors can appear when runtime lacks a class or lacks an API referenced by compiled bytecode. Do not conclude the root cause solely from the error name; inspect class loading paths and actual versions.
 
-Thư viện nên công bố mức Java và phạm vi tích hợp mà nó đã kiểm tra. Không hứa tương thích với mọi phiên bản Commons chỉ vì chỉ dùng một số interface có tên ổn định.
+A library should document the Java baseline and integration range it has been tested against. Do not promise compatibility with every Commons version merely because you use a few stably named interfaces.
 
-### 10.3. Không áp đặt phiên bản tùy tiện lên ứng dụng
+### 10.3. Do Not Arbitrarily Force Versions onto Applications
 
-Ứng dụng tiêu thụ thường là nơi quyết định đồ thị dependency cuối cùng. BOM mà thư viện dùng để tự build không bảo đảm mọi ứng dụng sẽ có một đồ thị runtime giống hệt.
+The consuming application is usually where the final dependency graph is decided. The BOM a library uses to build itself does not guarantee every application will share an identical runtime graph.
 
-Khi phát hành, cần bảo đảm metadata dependency phản ánh đúng nhu cầu của thư viện. Nếu Commons thuộc API, consumer cần nhận được thông tin dependency phù hợp. Nếu nó chỉ là một tích hợp tùy chọn, cần có cách đóng gói và hướng dẫn rõ ràng để phần còn lại vẫn dùng được theo contract đã hứa.
+When publishing, ensure dependency metadata accurately reflects the library's needs. If Commons belongs to the API, consumers must receive proper dependency metadata. If it is only an optional integration, provide clean packaging and clear guidance so the rest remains usable under the promised contract.
 
-Không nâng riêng Commons để có một API mới rồi mặc định mô-đun JPA hoặc MongoDB hiện tại sẽ tương thích. Cần xét bộ phiên bản được quản lý và các yêu cầu của từng thành phần.
+Do not upgrade Commons individually to obtain a new API and assume the existing JPA or MongoDB module will remain compatible. Evaluate the managed version set and each component's requirements.
 
-## 11. Những lựa chọn dễ sai và cách nhận diện
+## 11. Pitfalls and How to Spot Them
 
-| Lựa chọn | Vì sao dễ sai | Hướng xem lại |
+| Choice | Why it goes wrong | How to reconsider |
 | --- | --- | --- |
-| Thêm starter lưu trữ chỉ để dùng `Sort` | Đưa vào nhiều thành phần không phục vụ nhu cầu | Xem liệu dependency Commons trực tiếp có đủ |
-| Thay starter lưu trữ bằng Commons để giảm dependency | Mất phần tích hợp thực thi repository | Giữ mô-đun phù hợp với kho dữ liệu |
-| Dùng `implementation` nhưng trả `Page` trong public API của thư viện Gradle | Kiểu Commons vẫn lộ qua contract, consumer cần nhìn thấy khi biên dịch | Dùng `api` hoặc đổi contract để không lộ kiểu |
-| Đánh dấu Commons `optional` vì chỉ dùng interface | Consumer có thể thiếu những kiểu cần thiết | Công bố dependency theo nhu cầu sử dụng thực tế |
-| Dùng `provided` vì ứng dụng “chạy trong Spring” | Spring không phải bảo đảm môi trường có mọi mô-đun | Xác định cụ thể ai cung cấp JAR và ở giai đoạn nào |
-| Tự đặt phiên bản Commons khác với BOM | Có thể phá vỡ tập hợp tương thích | Xem lại cơ chế quản lý phiên bản và đồ thị đã resolve |
-| Công bố `Page` khi nguồn chỉ cho biết còn dữ liệu hay không | Contract hứa nhiều thông tin hơn implementation có thể cung cấp | Dùng `Slice` hoặc kết quả riêng phù hợp |
-| Dùng QBE rồi kỳ vọng tự tìm được dữ liệu | Có mô tả điều kiện nhưng chưa có execution engine | Bổ sung mô-đun hoặc implementation truy vấn phù hợp |
-| Gắn annotation auditing trong thư viện rồi coi như hoàn tất | Chưa có kích hoạt và tích hợp vòng đời | Quy định trách nhiệm cấu hình của ứng dụng tiêu thụ |
+| Adding a store starter just to use `Sort` | Pulls in many components that do not serve the need | Check whether a direct Commons dependency suffices |
+| Replacing a store starter with Commons to reduce dependencies | Loses repository execution integration | Keep the module matching the datastore |
+| Using `implementation` while returning `Page` in a Gradle library's public API | Commons types still leak through the contract; consumers need compile visibility | Use `api` or change the contract to avoid exposing those types |
+| Marking Commons `optional` just because only interfaces are used | Consumers may lack needed types | Publish the dependency according to actual usage requirements |
+| Using `provided` because the app "runs in Spring" | Spring does not guarantee the environment supplies every module | Identify explicitly who provides the JAR and at which stage |
+| Pinning a custom Commons version different from the BOM | Can break the compatible set | Review the version-management mechanism and resolved graph |
+| Exposing `Page` when the source only knows whether more data exists | The contract promises more data than the implementation can provide | Use `Slice` or a suitable custom result type |
+| Using QBE and expecting automatic data search | Criteria are described, yet no execution engine exists | Add the appropriate query module or implementation |
+| Placing auditing annotations in a library and treating it as complete | Activation and lifecycle integration are missing | Specify the consuming application's configuration responsibilities |
 
-## 12. Quy trình quyết định cho một dependency Commons trực tiếp
+## 12. Decision Workflow for a Direct Commons Dependency
 
-Trước khi thêm dependency, hãy trả lời theo thứ tự:
+Before adding the dependency, answer in order:
 
-1. **Mình cần API nào?** Ghi rõ cần `Pageable`, repository contract, auditing hay hạ tầng metadata.
-2. **Ai thực thi hành vi?** Nếu chỉ tạo đối tượng mô tả thì Commons có thể đủ; nếu cần CRUD trên kho dữ liệu thì phải có tích hợp tương ứng.
-3. **API có xuất hiện trong contract công khai không?** Câu trả lời ảnh hưởng đến dependency mà consumer cần khi biên dịch.
-4. **Thư viện có chủ đích phục vụ người dùng ngoài Spring Data không?** Nếu có, cân nhắc contract riêng hoặc mô-đun adapter.
-5. **Ai cung cấp dependency ở runtime?** Không dựa vào giả định “có Spring là có Commons”.
-6. **Ai quản lý phiên bản?** Xác định BOM, dependency management hoặc platform đang có hiệu lực.
-7. **Metadata phát hành có phản ánh đúng contract không?** Phân biệt API dependency, implementation dependency và tích hợp tùy chọn.
+1. **Which APIs do I need?** Specify whether you need `Pageable`, repository contracts, auditing, or metadata infrastructure.
+2. **Who executes the behavior?** If only creating descriptor objects, Commons may suffice; if CRUD on a datastore is needed, corresponding integration is required.
+3. **Does the API appear in the public contract?** The answer determines what dependencies consumers need at compile time.
+4. **Is the library intentionally targeting users outside Spring Data?** If yes, consider a custom contract or an adapter module.
+5. **Who provides the dependency at runtime?** Do not rely on the assumption "having Spring means having Commons."
+6. **Who manages the version?** Identify the active BOM, dependency management, or platform.
+7. **Does published metadata accurately reflect the contract?** Distinguish API dependencies, implementation dependencies, and optional integrations.
 
-Khi kiểm tra một dự án thật, nên xem dependency đã được giải quyết cuối cùng và metadata mà consumer nhận được. File khai báo ban đầu chỉ thể hiện ý định; nó không luôn phản ánh đầy đủ classpath thực tế.
+When auditing a real project, inspect the final resolved dependencies and the metadata consumers receive. Initial declaration files express intent; they do not always reflect the full actual classpath.
 
-## 13. Tình huống tự kiểm tra
+## 13. Self-Check Scenarios
 
-### Tình huống A: thư viện chỉ chuyển yêu cầu phân trang
+### Scenario A: Library Only Forwards Pagination Requests
 
-Một thư viện gọi HTTP tới dịch vụ bên ngoài, dùng `PageRequest` bên trong nhưng public API chỉ nhận `CatalogPageRequest` của chính thư viện.
+A library makes HTTP calls to an external service, uses `PageRequest` internally, yet its public API accepts only the library's own `CatalogPageRequest`.
 
-**Lựa chọn có cơ sở:** Commons có thể là dependency implementation. Không cần thêm mô-đun JPA nếu không có nhu cầu JPA. Thư viện vẫn phải ánh xạ quy ước phân trang của dịch vụ ngoài và cần Commons ở runtime cho đường mã tạo `PageRequest`.
+**Reasoned choice:** Commons can be an `implementation` dependency. There is no need to add the JPA module if there is no JPA requirement. The library must still map the external service's pagination conventions and requires Commons at runtime for the code path instantiating `PageRequest`.
 
-### Tình huống B: thư viện công bố `Pageable` và `Page`
+### Scenario B: Library Exposes `Pageable` and `Page`
 
-Consumer phải implement một interface có tham số `Pageable` và kết quả `Page<CatalogItem>`.
+Consumers must implement an interface accepting `Pageable` and returning `Page<CatalogItem>`.
 
-**Lựa chọn có cơ sở:** Commons là một phần của API dependency. Với Gradle `java-library`, dùng `api` phù hợp hơn `implementation` cho dependency này. Với Maven, dependency `compile` thông thường có thể công bố nhu cầu đó theo quy tắc bắc cầu.
+**Reasoned choice:** Commons is part of the API dependencies. With Gradle `java-library`, `api` is more appropriate than `implementation` for this dependency. With Maven, a regular `compile` dependency conveys that requirement transitively.
 
-Thư viện phải xác định phiên bản tương thích và ý nghĩa thông tin tổng của kết quả `Page`.
+The library must define compatible versions and the semantics of total counts in `Page` results.
 
-### Tình huống C: ứng dụng cần lưu entity JPA
+### Scenario C: Application Needs to Persist JPA Entities
 
-Nhóm chỉ thêm `spring-data-commons`, khai báo `CrudRepository` và chờ có bean để inject.
+The team adds only `spring-data-commons`, declares `CrudRepository`, and expects a bean ready for injection.
 
-**Điều còn thiếu:** mô-đun tích hợp JPA, công nghệ truy cập JPA, mapping, cấu hình kết nối và đăng ký repository phù hợp. Dependency Commons không tự cung cấp các phần này.
+**What is missing:** the JPA integration module, JPA access technology, entity mapping, connection configuration, and proper repository registration. The Commons dependency does not supply these pieces itself.
 
-### Tình huống D: ứng dụng đã được Spring Boot quản lý phiên bản
+### Scenario D: Application Already Has Versions Managed by Spring Boot
 
-Nhóm muốn khai báo Commons trực tiếp vì mã nguồn dùng `Slice`, nhưng định gắn thêm một phiên bản lấy từ ví dụ khác.
+The team wants to declare Commons directly because source code uses `Slice`, yet plans to attach a version copied from another example.
 
-**Lựa chọn có cơ sở:** khai báo trực tiếp có thể giúp làm rõ dependency, nhưng nên dùng phiên bản do bộ quản lý hiện tại cung cấp, trừ khi có một quyết định override đã được kiểm tra. Không cần tự chọn lại phiên bản chỉ vì dependency trở thành trực tiếp.
+**Reasoned choice:** declaring it directly can clarify the dependency, yet you should use the version provided by the active management set unless a tested override decision exists. There is no need to pick a new version independently just because the dependency becomes direct.
 
-## 14. Điểm cần ghi nhớ
+## 14. Key Takeaways
 
-Có thể dùng Spring Data Commons trực tiếp trong thư viện hoặc ứng dụng khi cần các abstraction của nó. Phạm vi đó bao gồm việc tạo và truyền các contract dùng chung; các khả năng lưu trữ vẫn cần mô-đun hoặc implementation thực thi tương ứng.
+Spring Data Commons can be used directly in a library or application when its abstractions are needed. That scope covers constructing and passing shared contracts; persistence capabilities still require the corresponding store module or executing implementation.
 
-Quyết định dependency cần xét đồng thời ba mặt: **mã nguồn dùng gì, API công khai hứa gì và runtime được cung cấp những gì**. Sau đó chọn scope hoặc configuration phù hợp, quản lý phiên bản theo một bộ tương thích và công bố đúng yêu cầu cho bên sử dụng.
+Dependency decisions must weigh three facets simultaneously: **what the source code uses, what the public API promises, and what runtime supplies**. From there, choose the appropriate scope or configuration, manage versions within a compatible set, and publish accurate requirements to consumers.

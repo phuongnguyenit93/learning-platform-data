@@ -1,42 +1,42 @@
-# Làm mới danh mục khi server thay đổi capabilities hoặc công cụ
+# Refreshing the Catalog When Servers Change Capabilities or Tools
 
-## 1. Bài toán: danh mục công cụ không bất biến trong suốt vòng đời ứng dụng
+## 1. The Problem: Tool Catalogs Are Not Immutable Over the Application Lifecycle
 
-Trong module **SPRING_AI_MCP**, Spring AI cho phép ứng dụng AI kết nối MCP Server để truy cập **tools**, **resources** và **prompts**, đồng thời dùng `ChatClient` gọi model và điều phối các `ToolCallback`. Khi chỉ có một Server với hai công cụ cố định, việc lấy danh sách tools một lần lúc khởi động có vẻ đủ. Nhưng trong hệ thống thực tế, danh mục có thể đổi khi Server triển khai release mới, phân quyền thay đổi, một backend bị vô hiệu hóa hoặc Host kết nối tới nhiều Server.
+In the **SPRING_AI_MCP** module, Spring AI allows AI applications to connect to MCP Servers to access **tools**, **resources**, and **prompts**, while using `ChatClient` to call models and orchestrate `ToolCallback`s. With a single Server exposing two fixed tools, fetching the tool list once at startup might seem sufficient. In production systems, however, catalogs change when a Server rolls out a new release, permissions shift, a backend is disabled, or the Host connects to multiple Servers.
 
-Giả sử một Host hỗ trợ khách hàng dùng hai MCP Server:
+Suppose a customer support Host uses two MCP Servers:
 
-| Định danh do Host quản lý | Server cung cấp ban đầu | Thay đổi có thể xảy ra |
+| Host-Managed Identifier | Initially Provided by Server | Potential Changes |
 | --- | --- | --- |
-| `orders-prod` | `orders.lookup`, `orders.cancel`. | Deploy bản mới gỡ `orders.cancel` hoặc đổi schema `orders.lookup`. |
-| `catalog-prod` | `catalog.search`. | Thêm `catalog.compare`; thay mô tả, schema hoặc danh sách theo quyền người gọi. |
+| `orders-prod` | `orders.lookup`, `orders.cancel`. | New deployment removes `orders.cancel` or changes `orders.lookup` schema. |
+| `catalog-prod` | `catalog.search`. | Adds `catalog.compare`; changes description, schema, or list per caller permissions. |
 
-Host đã khởi tạo MCP Clients, phát hiện tools và có thể chuyển chúng thành `ToolCallback` cho Spring AI `ChatClient`. Nếu Host **giữ nguyên danh mục cũ**, model có thể tiếp tục đề xuất `orders.cancel` sau khi Server gỡ bỏ công cụ này, hoặc gửi arguments theo schema cũ. Nếu Host **làm mới vô điều kiện bằng cách ghép tất cả danh sách**, tool của Server mới có thể ghi đè nhầm tool từ Server khác.
+The Host has initialized its MCP Clients, discovered tools, and converted them into `ToolCallback`s for Spring AI `ChatClient`. If the Host **keeps the stale catalog**, the model may keep proposing `orders.cancel` after the Server removed it, or send arguments matching the old schema. If the Host **refreshes unconditionally by merging every list together**, a tool from a new Server may accidentally overwrite a tool from another Server.
 
-Bài thuộc chương **Kết nối nhiều server và quản lý danh mục công cụ** này hướng dẫn xây dựng quá trình refresh có kiểm soát:
+This lesson in the **Connecting Multiple Servers and Managing Tool Catalogs** chapter shows how to build a controlled refresh process:
 
-1. Phân biệt **capabilities** với **danh mục tools** và với **quyền người dùng**.
-2. Nhận tín hiệu `notifications/tools/list_changed` và tải lại `tools/list`.
-3. Xử lý nhiều trang bằng `cursor`/`nextCursor` và xuất bản **snapshot hoàn chỉnh**, không chắp vá trang cũ với trang mới.
-4. Khi **capabilities của Server thay đổi**, nhận biết giới hạn của giao thức và khởi tạo lại kết nối một cách hợp lệ.
-5. Hợp nhất kết quả của nhiều Server bằng định danh nguồn ổn định, tránh trùng tên và đổi nhầm tuyến thực thi.
-6. Làm mới `ToolCallback` của Spring AI mà không vượt qua policy, không tạo lỗi cho request đang chạy.
-7. Kiểm thử race condition, lỗi mạng, quyền, schema drift và thao tác có tác dụng phụ.
+1. Distinguish **capabilities** from **the tool catalog** and from **user permissions**.
+2. Receive `notifications/tools/list_changed` signals and re-fetch `tools/list`.
+3. Handle multi-page results with `cursor`/`nextCursor` and publish **complete snapshots**, never stitching old pages with new ones.
+4. When **Server capabilities change**, recognize protocol boundaries and re-initialize connections properly.
+5. Merge results from multiple Servers using stable origin identifiers, avoiding name collisions and misrouted executions.
+6. Refresh Spring AI `ToolCallback`s without bypassing policy or breaking in-flight requests.
+7. Test race conditions, network errors, permissions, schema drift, and side-effecting operations.
 
-**Nguyên tắc:** *Server quảng bá khả năng; danh mục phản ánh công cụ hiện có; Host quyết định công cụ nào được phép hiển thị và gọi*. Ba việc này không thể thay thế nhau.
+**Principle:** *The Server advertises capabilities; the catalog reflects currently available tools; the Host decides which tools may be exposed and called.* These three roles cannot substitute for one another.
 
-## 2. Bốn lớp trạng thái cần theo dõi riêng
+## 2. Four State Layers to Track Separately
 
-Trong một Host nhiều Server, nên tách bốn lớp thông tin:
+In a multi-Server Host, separate four layers of state:
 
-| Lớp | Nguồn thông tin | Vòng đời | Ví dụ |
+| Layer | Source of Truth | Lifecycle | Example |
 | --- | --- | --- | --- |
-| **Kết nối/phiên MCP** | Transport + handshake. | Từ connect đến disconnect, timeout hoặc shutdown. | STDIO process, HTTP session. |
-| **Capabilities** | `InitializeResult.capabilities`. | Gắn với **lần initialize thành công** và phiên bản MCP đã thương lượng. | `tools.listChanged=true`, `resources`, `prompts`. |
-| **Danh mục tools** | `tools/list`. | Có thể thay đổi trong phiên khi Server hỗ trợ cập nhật. | `orders.lookup`, input schema mới. |
-| **Policy hiệu lực** | Host + MCP Server + danh tính caller. | Có thể thay đổi theo user, tenant, thời điểm, workflow. | Người dùng A chỉ được phép dùng `orders.lookup`. |
+| **MCP connection/session** | Transport + handshake. | From connect to disconnect, timeout, or shutdown. | STDIO process, HTTP session. |
+| **Capabilities** | `InitializeResult.capabilities`. | Bound to a **successful `initialize`** and the negotiated MCP version. | `tools.listChanged=true`, `resources`, `prompts`. |
+| **Tool catalog** | `tools/list`. | Can change mid-session when the Server supports updates. | `orders.lookup`, updated input schema. |
+| **Effective policy** | Host + MCP Server + caller identity. | Can vary by user, tenant, time, and workflow. | User A is only allowed to use `orders.lookup`. |
 
-Một lỗi kiến trúc phổ biến là coi cả bốn lớp là một biến `availableTools` toàn cục. Điều này làm mất nguồn gốc thay đổi: khi mất kết nối, khi tool bị gỡ hoặc khi quyền người dùng bị thu hồi, biện pháp xử lý **khác nhau**.
+A common architectural mistake is collapsing all four layers into a single global `availableTools` variable. Doing so loses the origin of change: when a connection drops, a tool is removed, or a user's permissions are revoked, the required remediation **differs**.
 
 ```mermaid
 flowchart TB
@@ -44,24 +44,24 @@ flowchart TB
     H --> C[MCP Client - catalog-prod]
     O --> SO[Orders MCP Server]
     C --> SC[Catalog MCP Server]
-    SO --> TO[tools/list của Orders]
-    SC --> TC[tools/list của Catalog]
-    TO --> S1[Snapshot Orders - generation N]
-    TC --> S2[Snapshot Catalog - generation M]
+    SO --> TO[Orders tools/list]
+    SC --> TC[Catalog tools/list]
+    TO --> S1[Orders Snapshot - generation N]
+    TC --> S2[Catalog Snapshot - generation M]
     S1 --> AG[Aggregate Catalog]
     S2 --> AG
-    AG --> POL[Policy theo caller / workflow]
-    POL --> CB[ToolCallbacks được duyệt]
+    AG --> POL[Per-caller / workflow policy]
+    POL --> CB[Approved ToolCallbacks]
     CB --> CHAT[ChatClient / Model]
 ```
 
-**Chỉ những tools đã qua policy mới được cấp cho model**. Danh mục lấy từ Server không phải giấy phép truy cập, và tên Server tự công bố không phải chứng chỉ nhận dạng.
+**Only tools that pass policy are supplied to the model.** A catalog retrieved from a Server is not an access grant, and a self-reported Server name is not an identity certificate.
 
-## 3. `initialize`: đọc Server capabilities, không suy diễn danh sách công cụ
+## 3. `initialize`: Read Server Capabilities, Do Not Infer the Tool List
 
-MCP Client bắt đầu bằng transport (STDIO hoặc HTTP được SDK hỗ trợ), gửi `initialize`, đọc `InitializeResult`, xác minh phiên bản MCP rồi hoàn tất `notifications/initialized`.
+The MCP Client starts over its transport (STDIO or SDK-supported HTTP), sends `initialize`, reads `InitializeResult`, verifies the MCP version, and completes `notifications/initialized`.
 
-Yêu cầu minh họa:
+Illustrative request:
 
 ```json
 {
@@ -79,7 +79,7 @@ Yêu cầu minh họa:
 }
 ```
 
-Phản hồi của Orders Server:
+Orders Server response:
 
 ```json
 {
@@ -101,7 +101,7 @@ Phản hồi của Orders Server:
 }
 ```
 
-Sau khi chấp nhận phiên bản, Client gửi notification:
+After accepting the version, the Client sends the notification:
 
 ```json
 {
@@ -110,27 +110,27 @@ Sau khi chấp nhận phiên bản, Client gửi notification:
 }
 ```
 
-**Lưu ý về phiên bản:** `2025-06-18` chỉ là một ví dụ hợp đồng cụ thể, không khẳng định đây là phiên bản MCP mới nhất. Đọc đúng đặc tả và API của phiên bản Spring AI/MCP Java SDK đang dùng.
+**Version note:** `2025-06-18` is merely a concrete contract example, not an assertion that it is the latest MCP version. Check the specification and API of your exact Spring AI / MCP Java SDK version.
 
-Từ phản hồi trên ta biết:
+From the response above, we learn:
 
-- Server **công bố nhóm `tools`**. Client có cơ sở dùng `tools/list` và `tools/call` theo hợp đồng.
-- `tools.listChanged=true` nói Server có thể phát thông báo **danh sách công cụ thay đổi**.
-- `resources: {}` nói có nhóm resources; **không chứng minh** Server có tài nguyên cụ thể.
-- `serverInfo.version=2.0.0` là phiên bản **phần mềm Server**, không phải MCP protocol version.
-- Không có `prompts` trong capabilities; Host không nên tự bật cơ chế khám phá prompts của Server đó.
+- The Server **advertises the `tools` group**. The Client has grounds to call `tools/list` and `tools/call` per contract.
+- `tools.listChanged=true` indicates the Server may emit **tool-list change** notifications.
+- `resources: {}` indicates the resources group is supported; **it does not prove** any specific resources exist.
+- `serverInfo.version=2.0.0` is the **Server software** version, not the MCP protocol version.
+- `prompts` is absent from capabilities; the Host must not automatically enable prompt discovery on that Server.
 
-**Quan trọng:** một Server có `capabilities.tools={}` vẫn có thể trả `tools: []`. Capability nói hỗ trợ tính năng, không nói số lượng công cụ.
+**Important:** a Server with `capabilities.tools={}` can still return `tools: []`. Capabilities describe feature support, not tool count.
 
-### 3.1. Tại sao không dùng `serverInfo.name` làm khóa danh mục?
+### 3.1. Why Not Use `serverInfo.name` as the Catalog Key?
 
-Server tự khai báo `serverInfo.name`. Hai Server khác nhau hoàn toàn có thể trả cùng `"orders-mcp"`, và một Server không tin cậy có thể giả tên Server nội bộ.
+The Server self-reports `serverInfo.name`. Two distinct Servers can both return `"orders-mcp"`, and an untrusted Server can spoof an internal Server's name.
 
-Host nên quản lý khóa định danh riêng, ví dụ `orders-prod` và `catalog-prod`, gắn với cấu hình endpoint/lệnh và policy. `serverInfo.name` dùng để hiển thị hoặc chẩn đoán, **không dùng làm căn cước bảo mật** hay khóa duy nhất để định tuyến `tools/call`.
+The Host must manage its own identifier keys, such as `orders-prod` and `catalog-prod`, tied to endpoint/command config and policy. `serverInfo.name` is for display or diagnostics, **never as a security identity** or the sole key to route `tools/call`.
 
-## 4. `tools/list`: lấy snapshot danh mục ban đầu
+## 4. `tools/list`: Fetching the Initial Catalog Snapshot
 
-Sau khi handshake hợp lệ, khi có capability `tools`, Client gửi:
+After a valid handshake, when the `tools` capability is present, the Client sends:
 
 ```json
 {
@@ -141,7 +141,7 @@ Sau khi handshake hợp lệ, khi có capability `tools`, Client gửi:
 }
 ```
 
-Phản hồi đơn giản:
+Simple response:
 
 ```json
 {
@@ -151,7 +151,7 @@ Phản hồi đơn giản:
     "tools": [
       {
         "name": "orders.lookup",
-        "description": "Tra cứu đơn hàng mà người gọi được phép xem",
+        "description": "Look up an order the caller is authorized to view",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -166,7 +166,7 @@ Phản hồi đơn giản:
       },
       {
         "name": "orders.cancel",
-        "description": "Yêu cầu hủy đơn; có tác dụng phụ và cần xác nhận",
+        "description": "Request order cancellation; has side effects and requires confirmation",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -182,11 +182,11 @@ Phản hồi đơn giản:
 }
 ```
 
-Một phần tử tool có `name`, mô tả, `inputSchema`, và các trường mở rộng theo phiên bản MCP như `outputSchema` hoặc annotations. **Danh mục phải giữ toàn bộ hợp đồng quan trọng**, không chỉ giữ tên tool: một thay đổi input schema có thể khiến callback cũ gửi sai arguments.
+Each tool entry has `name`, description, `inputSchema`, and MCP-version extensions such as `outputSchema` or annotations. **The catalog must retain the entire critical contract**, not just the tool name: an input schema change can cause stale callbacks to send invalid arguments.
 
-### 4.1. Phân trang danh mục
+### 4.1. Catalog Pagination
 
-Nếu Server trả `nextCursor`, Client phải dùng token đó để lấy trang tiếp:
+If the Server returns `nextCursor`, the Client must use that token to fetch the next page:
 
 ```json
 {
@@ -221,21 +221,21 @@ Nếu Server trả `nextCursor`, Client phải dùng token đó để lấy tran
 }
 ```
 
-**Cursor là token opaque** do Server cấp: Client không tự tăng offset, không tự decode rồi sửa, không dùng cursor của Server A cho Server B. Khi **không có `nextCursor`**, Client đã đến cuối lượt duyệt.
+**The cursor is an opaque token** issued by the Server: the Client must never increment an offset itself, decode and edit it, or pass Server A's cursor to Server B. When **`nextCursor` is absent**, the Client has reached the end of the listing.
 
-Những nguyên tắc bắt buộc với trang:
+Mandatory pagination rules:
 
-1. Giới hạn số trang, tổng số tools, dung lượng response và thời gian.
-2. Phát hiện `nextCursor` lặp hoặc vòng lặp không kết thúc.
-3. Xử lý một trang lỗi là **lần refresh thất bại**, không phải danh sách đã kết thúc.
-4. Kiểm tra trùng tên trong **cùng một Server snapshot**; không âm thầm giữ phần tử cuối nếu hợp đồng kỳ vọng tên duy nhất.
-5. Chỉ công bố snapshot mới **sau khi thu thập đủ các trang và validate**.
+1. Cap page count, total tool count, response payload size, and elapsed time.
+2. Detect repeated `nextCursor` values or infinite loops.
+3. Treat a failed page fetch as a **failed refresh**, not as the end of the list.
+4. Check for duplicate names within **a single Server snapshot**; do not silently keep the last entry when the contract expects unique names.
+5. Publish a new snapshot **only after all pages have been fetched and validated**.
 
-MCP không tự bảo đảm snapshot consistency khi danh mục thay đổi giữa các trang. Nếu Server hỗ trợ snapshot cursor hoặc pagination ổn định, hãy tận dụng; nếu không, Client có thể phải refresh lại khi nhận thêm thông báo thay đổi trong lúc duyệt.
+MCP does not inherently guarantee snapshot consistency if the catalog mutates between pages. If the Server offers snapshot cursors or stable pagination, leverage them; otherwise, the Client may need to re-refresh if another change notification arrives mid-pagination.
 
-## 5. Tín hiệu chuẩn để làm mới danh sách: `notifications/tools/list_changed`
+## 5. Standard Signal to Refresh the List: `notifications/tools/list_changed`
 
-Khi Server công bố `tools.listChanged: true` và danh mục thay đổi, Server có thể gửi một JSON-RPC notification:
+When a Server advertises `tools.listChanged: true` and its catalog changes, the Server may send a JSON-RPC notification:
 
 ```json
 {
@@ -244,7 +244,7 @@ Khi Server công bố `tools.listChanged: true` và danh mục thay đổi, Serv
 }
 ```
 
-Notification này **không mang danh sách công cụ mới** và **không mang mặc định một snapshot version**. Nó là lời nhắc Client **nên tải lại danh mục** nếu tính năng đó đang được sử dụng.
+This notification **does not carry the new tool list** and **does not include a standard snapshot version**. It is a prompt for the Client **to reload the catalog** if that feature is in use.
 
 ```mermaid
 sequenceDiagram
@@ -253,53 +253,53 @@ sequenceDiagram
     participant C as MCP Client
     participant R as Catalog Refresh Service
     participant H as Host / ChatClient
-    Note over S,H: Client đã initialize, danh mục đang là generation 7
+    Note over S,H: Client initialized, catalog is at generation 7
     S-->>C: notifications/tools/list_changed
-    C->>R: Đánh dấu orders-prod cần refresh
+    C->>R: Mark orders-prod needing refresh
     R->>S: tools/list
-    S-->>R: Danh sách trang 1 và nextCursor
+    S-->>R: Page 1 list and nextCursor
     R->>S: tools/list(cursor)
-    S-->>R: Trang cuối
-    R->>R: Validate và tạo snapshot generation 8
+    S-->>R: Final page
+    R->>R: Validate and build snapshot generation 8
     R-->>H: Publish snapshot 8
-    H->>H: Lọc policy, làm mới callbacks cho request mới
+    H->>H: Apply policy filter, refresh callbacks for new requests
 ```
 
-Trong hệ thống nhiều Server, **chỉ refresh danh mục của Server phát notification**, trừ khi ứng dụng có lý do riêng để refresh toàn bộ. Tải lại mọi Server khi một Server thay đổi vừa tốn tài nguyên vừa dễ tạo race condition không cần thiết.
+In a multi-Server system, **refresh only the catalog of the Server that emitted the notification**, unless the application has a specific reason to refresh everything. Reloading all Servers whenever one changes wastes resources and invites unnecessary race conditions.
 
-### 5.1. Phân biệt các tín hiệu thay đổi khác
+### 5.1. Distinguish Other Change Signals
 
-| Sự kiện | Nội dung cần cập nhật | Không nên suy diễn |
+| Event | What Needs Updating | Do Not Infer |
 | --- | --- | --- |
-| `notifications/tools/list_changed` | Danh mục tools của Server phát thông báo. | Không chứng minh capabilities đã thay đổi. |
-| `notifications/resources/list_changed` | Danh mục resources, nếu ứng dụng sử dụng. | Không có nghĩa tools cũng đổi. |
-| `notifications/prompts/list_changed` | Danh mục prompts. | Không có nghĩa phải rebuild mọi tool callbacks. |
-| Connection close / session loss | Trạng thái kết nối và handshake mới. | Không giữ Server ở READY bằng cache cũ. |
-| Đổi quyền caller | Danh mục hiệu lực theo người dùng/workflow. | Không cần giả định Server vừa deploy phiên bản mới. |
-| Thay cấu hình endpoint/credentials | Kết nối và trust context. | Không tái dùng session của đích cũ. |
+| `notifications/tools/list_changed` | Tool catalog of the notifying Server. | Does not prove capabilities changed. |
+| `notifications/resources/list_changed` | Resource catalog, if used by the app. | Does not mean tools changed too. |
+| `notifications/prompts/list_changed` | Prompt catalog. | Does not mean all tool callbacks must be rebuilt. |
+| Connection close / session loss | Connection state and a new handshake. | Do not keep Server marked READY using stale cache. |
+| Caller permissions change | Effective catalog per user/workflow. | Do not assume the Server just deployed a new version. |
+| Endpoint/credentials config change | Connection and trust context. | Do not reuse the old target's session. |
 
-Cần phân biệt notification **giao thức đã nhận** với một event nghiệp vụ tự thiết kế. Một hệ thống có thể bổ sung cơ chế version push riêng, nhưng không nên quảng bá nó như một method MCP chuẩn nếu không được đặc tả hỗ trợ.
+Distinguish **protocol-defined notifications** from custom business events. A system may add its own version-push mechanism, but must not advertise it as a standard MCP method unless supported by the spec.
 
-### 5.2. Không nhận được notification không chứng minh danh mục không đổi
+### 5.2. Missing a Notification Does Not Prove the Catalog Is Unchanged
 
-Một Client có thể bỏ lỡ notification vì process thoát, kết nối bị ngắt, HTTP transport không duy trì kênh phù hợp, hoặc SDK/adaptor không chuyển sự kiện lên application. Vì vậy quy trình thực tế thường kết hợp:
+A Client can miss notifications due to process exit, dropped connections, an HTTP transport lacking a persistent channel, or an SDK/adapter not surfacing the event to the application. Production workflows therefore combine:
 
-- **Refresh sau mỗi lần initialize/reconnect thành công**.
-- **Refresh theo notification** khi `listChanged` và SDK cho phép nhận.
-- **Refresh chủ động có giới hạn** theo TTL, thao tác quản trị hoặc khi phát hiện stale catalog, nếu ứng dụng cần.
-- **Invalidation do policy** ngay khi quyền/tenant thay đổi.
+- **Refresh after every successful initialize/reconnect**.
+- **Notification-driven refresh** when `listChanged` is supported and delivered by the SDK.
+- **Bounded proactive refresh** via TTL, admin trigger, or stale-catalog detection when needed.
+- **Policy-driven invalidation** immediately when permissions or tenants change.
 
-Việc polling là **chính sách ứng dụng**, không phải một MCP method mới. Tránh polling quá nhanh vì có thể làm quá tải Server.
+Polling is an **application policy**, not a new MCP method. Avoid polling aggressively, which can overload the Server.
 
-## 6. Thay đổi capabilities: không đồng nhất với `tools/list_changed`
+## 6. Capability Changes: Not the Same as `tools/list_changed`
 
-Đây là điểm phân biệt quan trọng nhất.
+This is the most critical distinction.
 
-**`InitializeResult.capabilities` được trao đổi khi khởi tạo phiên giao thức.** Nếu Server ban đầu chỉ có `tools`, sau deploy mới có thêm `prompts` hoặc bỏ khả năng `resources`, Host cần một **lần initialize hợp lệ mới** (thường sau reconnect hoặc tạo phiên mới theo SDK) để đọc trạng thái capabilities cập nhật.
+**`InitializeResult.capabilities` is exchanged during protocol session initialization.** If a Server starts with only `tools`, and after a redeployment adds `prompts` or drops `resources`, the Host needs a **new valid `initialize`** (typically after reconnecting or creating a new session per the SDK) to observe the updated capabilities.
 
-Không nên giả định có một notification chuẩn tên `notifications/capabilities/changed` để tự đổi capabilities trong cùng phiên. Nếu một SDK hoặc phần mở rộng riêng có cơ chế thông báo như vậy, phải đọc rõ hợp đồng cụ thể; không gán nó là hành vi mặc định của MCP.
+Do not assume a standard `notifications/capabilities/changed` notification exists to mutate capabilities mid-session. If a specific SDK or custom extension provides such a mechanism, verify its exact contract rather than treating it as standard MCP behavior.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```json
 {
@@ -316,7 +316,7 @@ Ví dụ ban đầu:
 }
 ```
 
-Sau khi Server restart và Client tạo phiên mới, `InitializeResult` mới có thể là:
+After the Server restarts and the Client opens a new session, the new `InitializeResult` may be:
 
 ```json
 {
@@ -336,51 +336,51 @@ Sau khi Server restart và Client tạo phiên mới, `InitializeResult` mới c
 }
 ```
 
-Hai đoạn trên là **nội dung phần `result` minh họa**, không phải toàn bộ JSON-RPC envelope.
+The two snippets above show **illustrative `result` payloads**, not the full JSON-RPC envelope.
 
-Hệ quả:
+Consequences:
 
-1. Ở phiên mới, Client **đọc lại protocol version, serverInfo và toàn bộ capabilities**.
-2. Host quyết định bật khám phá `prompts/list` theo policy và mức hỗ trợ SDK.
-3. Nếu Server **không còn capability `tools`**, Host phải **ngừng công bố và chặn thực thi callbacks tools** của Server đó.
-4. Nếu còn `tools`, Client tải lại `tools/list` để lấy schema/danh mục thực tế.
-5. Khi protocol version thay đổi, xác minh Client thật sự hỗ trợ trước khi dùng tính năng mới.
+1. In the new session, the Client **re-reads `protocolVersion`, `serverInfo`, and all capabilities**.
+2. The Host decides whether to enable `prompts/list` discovery per policy and SDK support.
+3. If the Server **no longer advertises the `tools` capability**, the Host must **stop exposing and block executing tool callbacks** from that Server.
+4. If `tools` remains present, the Client re-fetches `tools/list` to obtain current schemas and tools.
+5. When `protocolVersion` changes, verify the Client actually supports it before using new features.
 
-**Không dùng `serverInfo.version` để đoán capabilities.** Phiên bản ứng dụng Server và protocol version MCP là hai khái niệm độc lập; cùng một `serverInfo.version` vẫn có thể đưa ra danh sách tools khác theo quyền hoặc cấu hình.
+**Never use `serverInfo.version` to guess capabilities.** Server software version and MCP protocol version are independent; the same `serverInfo.version` can still return different tool lists based on permissions or configuration.
 
-### 6.1. Có nên gửi lại `initialize` trên kết nối đang READY?
+### 6.1. Should You Resend `initialize` on a READY Connection?
 
-Không tự gửi một `initialize` lần hai trên kết nối READY để “refresh capabilities” nếu SDK và đặc tả phiên bản không cho phép. Hãy **đóng/thay thế kết nối**, tạo một phiên mới rồi thực hiện handshake theo vòng đời SDK; nếu SDK có API reconnect/reinitialize chính thức, dùng đúng API đó.
+Do not manually send a second `initialize` on an already READY connection to "refresh capabilities" if the SDK and spec version prohibit it. Instead, **close/replace the connection**, create a new session, and run the handshake per the SDK lifecycle; if the SDK exposes an official reconnect/reinitialize API, use that API.
 
-Với **HTTP Streamable**, một số phiên bản/chế độ stateful dùng `Mcp-Session-Id` và `MCP-Protocol-Version`; khi phiên cũ hết hạn hoặc bị hủy, Client phải quản lý header, phiên và transport theo SDK. Với **STDIO**, khi process thoát cần spawn process/transport mới nếu có chính sách reconnect. Những lỗi này không thể chữa bằng cách đổi một chuỗi version tùy ý trong request.
+With **Streamable HTTP**, some stateful versions/modes use `Mcp-Session-Id` and `MCP-Protocol-Version`; when an old session expires or is invalidated, the Client must manage headers, sessions, and transport via the SDK. With **STDIO**, when the process exits, spawn a new process/transport if reconnect policy allows. These states cannot be fixed by arbitrarily tweaking a version string in a request.
 
-## 7. Thuật toán refresh snapshot an toàn và nguyên tử
+## 7. Safe and Atomic Snapshot Refresh Algorithm
 
-Đừng cập nhật danh sách callbacks bằng cách xóa từng tool rồi thêm từng tool ngay khi đọc mỗi trang; khi có hàng trăm request đồng thời, một request có thể nhìn thấy nửa danh mục cũ, nửa danh mục mới.
+Never mutate the callback list by removing and adding individual tools page by page; under hundreds of concurrent requests, a request could observe half the old catalog and half the new catalog.
 
-Hướng tiếp cận tốt hơn là **xây snapshot ngoài luồng sử dụng rồi publish nguyên tử** cho từng Server.
+A better approach is to **build the snapshot off the hot path and publish it atomically** per Server.
 
 ```mermaid
 flowchart TD
-    A[Nhận refresh trigger của Server X] --> B{Server X còn READY và có tools?}
-    B -->|Không| C[Đánh dấu không sẵn sàng / chặn tools X]
-    B -->|Có| D[Tải tools/list từ trang đầu]
-    D --> E{Trang có nextCursor?}
-    E -->|Có| F[Validate trang + kiểm soát cursor]
-    F --> G[tools/list với cursor]
+    A[Receive refresh trigger for Server X] --> B{Server X still READY with tools?}
+    B -->|No| C[Mark unavailable / block X tools]
+    B -->|Yes| D[Fetch tools/list from first page]
+    D --> E{Page has nextCursor?}
+    E -->|Yes| F[Validate page + check cursor]
+    F --> G[tools/list with cursor]
     G --> E
-    E -->|Không| H[Validate toàn bộ schema, tên, metadata]
-    H --> I{Thành công và cùng connection epoch?}
-    I -->|Không| J[Hủy kết quả refresh, giữ trạng thái an toàn]
-    I -->|Có| K[Tạo snapshot generation mới]
+    E -->|No| H[Validate all schemas, names, metadata]
+    H --> I{Succeeded on same connection epoch?}
+    I -->|No| J[Discard refresh, keep safe state]
+    I -->|Yes| K[Build new snapshot generation]
     K --> L[Publish atomically]
-    L --> M[Refresh aggregate và callback registry]
-    M --> N[Áp dụng quyền caller cho request mới]
+    L --> M[Refresh aggregate and callback registry]
+    M --> N[Apply caller policy for new requests]
 ```
 
-Nên theo dõi `connectionEpoch` (số thế hệ kết nối) và `catalogGeneration` (số thế hệ snapshot). Nếu một lần refresh `tools/list` bắt đầu khi Client thuộc epoch 4 nhưng Server reconnect sang epoch 5 trước khi nó hoàn thành, **không publish kết quả epoch 4** để ghi đè danh mục mới.
+Track `connectionEpoch` (connection generation) and `catalogGeneration` (snapshot generation). If a `tools/list` refresh begins while the Client is in epoch 4, and the Server reconnects into epoch 5 before it finishes, **never publish epoch 4's result** over the newer catalog.
 
-### 7.1. Giả mã refresh một Server
+### 7.1. Single-Server Refresh Pseudocode
 
 ```text
 function refreshOneServer(configuredServerId):
@@ -432,44 +432,44 @@ function refreshOneServer(configuredServerId):
     notifyHostToRebuildAllowedCallbacks(configuredServerId)
 ```
 
-Đây là **pseudocode**, không phải API Java cố định của Spring AI/MCP SDK. Việc Server có hỗ trợ phân trang, callback nhận notification và phương thức gọi `listTools` đồng bộ/bất đồng bộ phụ thuộc release.
+This is **pseudocode**, not a fixed Spring AI / MCP SDK Java API. Whether a Server supports pagination, how notifications are delivered, and whether `listTools` is sync or async depend on your release.
 
-### 7.2. Refresh lỗi: giữ snapshot cũ hay chặn?
+### 7.2. Refresh Failures: Keep Stale Snapshot or Block?
 
-Cần phân biệt những trường hợp:
+Distinguish these cases:
 
-| Tình huống | Chính sách an toàn gợi ý |
+| Scenario | Recommended Safety Policy |
 | --- | --- |
-| Một trang `tools/list` timeout nhưng kết nối vẫn READY | Có thể giữ snapshot cũ **để hiển thị có nhãn stale**, nhưng kiểm tra khả dụng/chính sách trước gọi; nếu rủi ro cao thì tạm chặn tool liên quan. |
-| HTTP session hết hạn, STDIO process chết | Chuyển trạng thái Server sang không READY; **không thực thi bằng callback cũ**. |
-| Handshake phiên mới không còn `tools` | Gỡ/chặn toàn bộ tools của Server đó, kể cả nếu cache còn metadata. |
-| Một tool biến mất khỏi danh sách mới hoàn chỉnh | Ngừng công bố/cho phép gọi tool đó cho request mới; refresh callback registry. |
-| Schema của tool thay đổi không tương thích | Hủy callback cũ và tạo callback hợp đồng mới; cảnh báo request đã lưu hoặc đang chạy. |
-| Server trả danh sách rỗng thành công | Xuất bản **snapshot rỗng** cho Server đó; khác với refresh thất bại. |
-| Một Server khác vẫn khỏe | Không xóa công cụ của Server khác chỉ vì Server hiện tại lỗi. |
+| A `tools/list` page times out while connection stays READY | May retain old snapshot **labeled stale for display**, while checking availability/policy before invocation; temporarily block high-risk tools if needed. |
+| HTTP session expired or STDIO process died | Transition Server state to non-READY; **never execute using stale callbacks**. |
+| New session handshake no longer has `tools` | Remove/block all tools for that Server, even if cached metadata exists. |
+| A tool vanished from a complete new list | Stop exposing/allowing that tool for new requests; refresh callback registry. |
+| Tool schema changed incompatibly | Retire old callback and build new contract callback; warn stored or in-flight requests. |
+| Server successfully returns an empty list | Publish an **empty snapshot** for that Server; distinct from a failed refresh. |
+| Another Server remains healthy | Never wipe healthy Servers' tools just because this Server failed. |
 
-“Giữ snapshot cũ” **không đồng nghĩa cho phép tiếp tục thực thi tùy ý**. Có thể giữ metadata để giải thích nguyên nhân xuống cấp, còn quyền gọi cần kiểm tra trạng thái READY, phiên bản/schema và policy tại thời điểm thực thi.
+"Keeping a stale snapshot" **does not mean allowing unrestricted execution**. Metadata can remain for diagnostics, while invocation checks READY status, version/schema, and policy at call time.
 
-### 7.3. Có thông báo mới khi đang refresh
+### 7.3. New Notification Arriving Mid-Refresh
 
-Một Server có thể gửi nhiều `list_changed` liên tiếp. Nếu mỗi notification tạo một lần `tools/list` đồng thời, kết quả cũ có thể publish sau kết quả mới, hoặc tạo tải quá lớn.
+A Server can emit multiple `list_changed` notifications back-to-back. If every notification spawns a concurrent `tools/list`, older results could finish and publish after newer ones, or create excessive load.
 
-Giải pháp:
+Solution:
 
-1. **Single-flight theo configuredServerId:** tối đa một refresh catalog đang chạy trên một Server.
-2. **Coalesce/debounce notification:** gom nhiều thông báo gần nhau thành nhu cầu “cần tải lại”, không bỏ quên trạng thái mới nhất.
-3. **Dirty flag hoặc requestedGeneration:** nếu có event trong lúc refresh, đánh dấu và chạy thêm một vòng sau khi vòng hiện tại xong.
-4. **Connection epoch check:** bỏ kết quả thuộc phiên cũ.
-5. **Atomic publish:** chỉ đổi sang snapshot mới sau khi kết quả đã đầy đủ và hợp lệ.
-6. **Backoff có giới hạn:** khi Server lỗi, tránh vòng lặp gọi dồn dập.
+1. **Single-flight per `configuredServerId`:** at most one catalog refresh running per Server.
+2. **Coalesce/debounce notifications:** collapse bursty notifications into a single "reload needed" state without dropping the latest trigger.
+3. **Dirty flag or `requestedGeneration`:** if an event arrives mid-refresh, mark dirty and schedule one follow-up pass once the active pass finishes.
+4. **Connection epoch check:** discard results from prior sessions.
+5. **Atomic publish:** swap to the new snapshot only after full collection and validation.
+6. **Bounded backoff:** prevent tight retry loops when a Server is failing.
 
-Nếu hệ thống có nhiều worker thread, cần đảm bảo các thao tác thay đổi dirty flag/generation là thread-safe. Dùng một bản map đồng thời không đủ để bảo đảm **toàn bộ catalog được thay thế nguyên tử** nếu từng tool cập nhật riêng lẻ.
+If multiple worker threads exist, ensure updates to the dirty flag/generation are thread-safe. A concurrent map alone does not guarantee **atomic whole-catalog replacement** if individual tools are updated piecemeal.
 
-## 8. Hợp nhất nhiều Server: tên trùng, nguồn gốc và tuyến thực thi
+## 8. Merging Multiple Servers: Collisions, Provenance, and Execution Routing
 
-Một Host có thể kết nối nhiều Server đều công bố `search`, `get` hoặc `list`. MCP tool name thường chỉ duy nhất **trong phạm vi danh mục của một Server**, không phải mọi Server mà Host biết.
+A Host can connect to multiple Servers that all expose `search`, `get`, or `list`. MCP tool names are only guaranteed unique **within one Server's catalog**, not across every Server known to the Host.
 
-Ví dụ:
+Example:
 
 ```text
 orders-prod:
@@ -479,9 +479,9 @@ catalog-prod:
   tools/list -> catalog.search, search
 ```
 
-Không thể chỉ dùng key `"search"` trong aggregate catalog; tool từ Server được cập nhật sau có thể **ghi đè nhầm** tool của Server khác.
+You cannot key an aggregate catalog by `"search"` alone; whichever Server refreshes last would **silently overwrite** the other Server's tool.
 
-### 8.1. Khóa nội bộ nên là cặp định danh
+### 8.1. Internal Key Should Be a Composite Pair
 
 ```text
 ToolKey = (configuredServerId, mcpToolName)
@@ -490,7 +490,7 @@ ToolKey = (configuredServerId, mcpToolName)
 ("catalog-prod", "search")
 ```
 
-Khi cấp tools cho model, cần một **tên callback/model-facing duy nhất** phù hợp quy tắc tên của model/provider. Ví dụ quy ước được Host quản lý:
+When passing tools to the model, provide a **unique callback/model-facing name** conforming to the model/provider's naming rules. Example Host-managed convention:
 
 ```text
 orders_prod_search
@@ -499,19 +499,19 @@ orders_prod_orders_lookup
 catalog_prod_catalog_search
 ```
 
-Đây là **quy ước đặt tên của ứng dụng**, không phải tên chuẩn MCP bắt buộc. Phải giữ mapping hai chiều:
+This is an **application naming convention**, not a mandatory MCP name. Maintain the bidirectional mapping:
 
 ```text
 modelVisibleName -> configuredServerId + originalMcpToolName
 ```
 
-Khi gọi `tools/call`, MCP Client gửi **tên gốc** mà Server công bố (`search`), không gửi tên đã prefix dành cho model nếu Server không đăng ký tên đó.
+When calling `tools/call`, the MCP Client sends **the original name** advertised by the Server (`search`), not the model-facing prefixed name unless the Server itself registered that name.
 
-### 8.2. Không tin tên Server tự báo để xác định tuyến
+### 8.2. Do Not Rely on Self-Reported Server Names for Routing
 
-`serverInfo.name` chỉ là metadata do Server tự khai báo. Định tuyến phải dựa vào `configuredServerId` do Host cấp, gắn với cấu hình endpoint/command, chính sách tin cậy và kết nối đã xác thực phù hợp.
+`serverInfo.name` is self-reported metadata. Routing must rely on Host-assigned `configuredServerId`, bound to verified endpoint/command config, trust policy, and authenticated connections.
 
-### 8.3. Catalog hợp nhất là view, không phải nguồn dữ liệu gốc
+### 8.3. The Aggregate Catalog Is a Derived View, Not the Source of Truth
 
 ```text
 Snapshot orders-prod, epoch=4, generation=9
@@ -527,27 +527,27 @@ Aggregate Catalog:
   - catalog_prod_catalog_search -> catalog-prod / catalog.search
 ```
 
-Khi `orders-prod` cập nhật generation 10 và gỡ `orders.cancel`, Host chỉ thay snapshot **của orders-prod**, rồi xây lại view hợp nhất. Không làm mất `catalog.search` hoặc nhầm tool trùng tên từ Server khác.
+When `orders-prod` updates to generation 10 and removes `orders.cancel`, the Host replaces **only `orders-prod`'s snapshot** and rebuilds the aggregate view. It never loses `catalog.search` or confuses same-named tools from another Server.
 
-**Một lưu ý:** tên tool có thể được Client/SDK normalize theo quy định của model. Nếu hai tên khác nhau sau normalize trở thành cùng chuỗi, Host phải phát hiện collision và từ chối publish callback mơ hồ; không chọn ngẫu nhiên tool nào sẽ thắng.
+**Note:** tool names may be normalized by the Client/SDK to satisfy model constraints. If two distinct names collapse to the same string after normalization, the Host must detect the collision and refuse to publish ambiguous callbacks—never pick a winner at random.
 
-## 9. Làm mới `ToolCallback` của Spring AI `ChatClient`
+## 9. Refreshing Spring AI `ChatClient` `ToolCallback`s
 
-### 9.1. Callback được tạo từ metadata tại một thời điểm
+### 9.1. Callbacks Are Built from Point-in-Time Metadata
 
-Một số release Spring AI MCP Client có khả năng chuyển MCP tools sang `ToolCallback` hoặc `ToolCallbackProvider`. Tuy nhiên, **không nên mặc định** rằng khi MCP Server phát `notifications/tools/list_changed`, mọi `ChatClient` đã được xây với callbacks mặc định sẽ tự cập nhật ngay.
+Some Spring AI MCP Client releases convert MCP tools into `ToolCallback` or `ToolCallbackProvider` instances. However, **do not assume** that when an MCP Server emits `notifications/tools/list_changed`, every `ChatClient` already built with default callbacks updates automatically.
 
-Tùy phiên bản, provider có thể lấy catalog động, hoặc đã tạo ra một tập callbacks từ lúc khởi tạo. `ChatClient.Builder.defaultToolCallbacks(...)` có thể giữ callback definitions ở thời điểm build. Cần kiểm tra API/hành vi cụ thể của Spring AI và MCP Java SDK, thay vì suy từ tên starter.
+Depending on the version, a provider may fetch dynamically or bake a callback set at initialization. `ChatClient.Builder.defaultToolCallbacks(...)` may capture callback definitions at build time. Verify the exact API/behavior of your Spring AI and MCP Java SDK versions rather than inferring from starter names.
 
-### 9.2. Mô hình tích hợp khuyến nghị
+### 9.2. Recommended Integration Architecture
 
-- **Lớp MCP Client/Adapter:** giữ transport, initialize, notification listeners, `tools/list`, `tools/call`.
-- **Lớp Catalog Registry:** quản lý snapshot theo `configuredServerId`, generation, epoch; thực thi refresh/invalidation.
-- **Lớp Policy:** lọc tool theo caller/tenant, yêu cầu, quyền và side effect.
-- **Lớp Callback Factory:** tạo/ánh xạ callback từ snapshot đã duyệt; có mapping tên model sang nguồn MCP.
-- **Lớp `ChatClient`:** nhận callbacks thích hợp cho **lượt yêu cầu hiện tại**, không phụ thuộc vào catalog toàn cục đã lỗi thời.
+- **MCP Client/Adapter layer:** handles transport, initialize, notification listeners, `tools/list`, `tools/call`.
+- **Catalog Registry layer:** manages snapshots by `configuredServerId`, generation, and epoch; handles refresh and invalidation.
+- **Policy layer:** filters tools by caller/tenant, request, permissions, and side effects.
+- **Callback Factory layer:** creates/maps callbacks from approved snapshots, maintaining model-to-MCP origin mappings.
+- **`ChatClient` layer:** receives callbacks appropriate for **the current request turn**, independent of stale global catalogs.
 
-Một đoạn Java **minh họa** cách cấp callbacks động theo request, phụ thuộc release hỗ trợ overload tương ứng:
+An **illustrative** Java snippet for supplying dynamic per-request callbacks (assuming your release provides a matching overload):
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -566,7 +566,7 @@ public final class SupportAssistant {
     }
 
     public String answer(String callerId, String question) {
-        // Snapshot đã được refresh và lọc theo caller/workflow.
+        // Snapshot has already been refreshed and filtered by caller/workflow.
         ToolCallback[] callbacks =
                 approvedToolCatalog.readOnlyCallbacksFor(callerId);
 
@@ -578,27 +578,27 @@ public final class SupportAssistant {
     }
 }
 
-// Interface của ứng dụng, chưa phải một API MCP có sẵn.
+// Application interface, not a built-in MCP API.
 interface ApprovedToolCatalog {
     ToolCallback[] readOnlyCallbacksFor(String callerId);
 }
 ```
 
-Mã trên diễn đạt **kiến trúc**; hãy kiểm tra `.toolCallbacks(...)`, cách tạo `ToolCallback`, model compatibility và cơ chế tool execution trong **release thực tế**. Nếu lớp adapter không cho phép làm mới động hoặc danh sách tool được đóng băng ở startup, có thể cần tái tạo provider/ChatClient, dùng API đăng ký lại hoặc tái cấu hình phù hợp. **Không xóa bean toàn cục và thay callback mù quáng khi có request đang sử dụng**.
+This code expresses **the architecture**; verify `.toolCallbacks(...)`, `ToolCallback` construction, model compatibility, and tool execution in **your actual release**. If your adapter layer does not support dynamic refresh or freezes tool lists at startup, recreate the provider/`ChatClient` or use the release's supported re-registration mechanism. **Never blindly destroy global beans and swap callbacks mid-flight while requests are using them.**
 
-### 9.3. Callback cũ đang chạy thì sao?
+### 9.3. What About In-Flight Callbacks?
 
-Một request có thể đã gửi tool definitions generation 4 tới model trước khi catalog được refresh thành generation 5. Khi model trả lời và đề xuất tool generation 4, Host có ba lựa chọn được thiết kế rõ:
+A request may have sent generation 4 tool definitions to the model right before the catalog refreshed to generation 5. When the model responds proposing a generation 4 tool, the Host has three clean options:
 
-1. **Nếu tool vẫn tồn tại với hợp đồng tương thích**, cho phép thực thi sau khi kiểm tra permission/connection epoch.
-2. **Nếu tool đã bị gỡ, thay schema không tương thích hoặc không còn quyền**, từ chối tool call có kiểm soát; không gọi sai nguồn.
-3. **Nếu request có tác dụng phụ**, xác nhận đúng phiên bản/tác động và policy **tại thời điểm thực thi**, không dựa vào catalog cũ.
+1. **If the tool still exists with a compatible contract**, permit execution after re-checking permissions and connection epoch.
+2. **If the tool was removed, changed schema incompatibly, or permissions were revoked**, reject the tool call cleanly; never dispatch to the wrong source.
+3. **If the operation has side effects**, verify the active version/impact and policy **at execution time**, never trusting a stale catalog.
 
-Không tự động “nâng” arguments cũ sang một schema mới, nhất là với tool ghi. Có thể yêu cầu model tạo lại lời gọi hoặc người dùng cung cấp thông tin khi hợp đồng đã thay đổi.
+Never automatically "upgrade" old arguments onto a new schema, especially for write tools. Ask the model to regenerate the call or prompt the user for updated input when contracts change.
 
-## 10. Java: mô hình snapshot bất biến và thay thế nguyên tử
+## 10. Java: Immutable Snapshot and Atomic Replacement Model
 
-Đoạn Java sau tập trung vào **lớp lưu trữ metadata của Host**; nó không phụ thuộc vào API Spring AI/MCP cụ thể. Mục tiêu là thể hiện cách giữ khóa nguồn, generation và publish một snapshot nhất quán.
+The following Java code focuses on **the Host's metadata store**; it does not depend on specific Spring AI/MCP APIs. Its goal is to show how to track origin keys, generations, and publish consistent snapshots.
 
 ```java
 import java.util.LinkedHashMap;
@@ -608,7 +608,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
-// DTO ứng dụng, không phải các class của MCP Java SDK.
+// Application DTOs, not MCP Java SDK classes.
 record ToolDescriptor(
         String originalName,
         String description,
@@ -634,7 +634,7 @@ final class MultiServerCatalogRegistry {
     void publish(ServerCatalogSnapshot candidate, long currentEpoch) {
         Objects.requireNonNull(candidate);
         if (candidate.connectionEpoch() != currentEpoch) {
-            throw new IllegalStateException("Snapshot thuộc kết nối cũ");
+            throw new IllegalStateException("Snapshot belongs to stale connection");
         }
 
         AtomicReference<ServerCatalogSnapshot> ref = byServer.computeIfAbsent(
@@ -642,19 +642,19 @@ final class MultiServerCatalogRegistry {
                 key -> new AtomicReference<>()
         );
 
-        // Việc cập nhật/đọc currentEpoch phải được đồng bộ với lifecycle
-        // ở lớp sở hữu kết nối. Registry này không tự quản lý epoch.
+        // Reading/updating currentEpoch must be synchronized with the lifecycle
+        // in the connection-owning layer. This registry does not manage epochs itself.
         ref.updateAndGet(previous -> {
             if (previous != null &&
                 previous.connectionEpoch() > candidate.connectionEpoch()) {
-                return previous; // không hạ cấp sang phiên cũ
+                return previous; // never downgrade to an older session
             }
             if (previous != null &&
                 previous.connectionEpoch() == candidate.connectionEpoch() &&
                 previous.catalogGeneration() >= candidate.catalogGeneration()) {
-                return previous; // bỏ bản refresh tới trễ
+                return previous; // drop late-arriving refresh
             }
-            return candidate; // publish toàn bộ snapshot cùng một lúc
+            return candidate; // publish entire snapshot atomically
         });
     }
 
@@ -671,88 +671,88 @@ final class MultiServerCatalogRegistry {
 }
 ```
 
-Giải thích giới hạn:
+Clarifying the limits:
 
-- `List.copyOf` đảm bảo không thể sửa danh sách tools sau khi publish; các phần tử `ToolDescriptor` là record bất biến chứa string.
-- `AtomicReference` cho phép thay **toàn bộ snapshot của một Server**. Một view tổng hợp từ nhiều Server không phải transaction nguyên tử toàn cục; nếu cần tính nhất quán mạnh khi đọc đa Server, phải xây một **aggregate snapshot** riêng rồi publish nó qua một `AtomicReference` khác.
-- `connectionEpoch` cần được lớp sở hữu kết nối quản lý đồng bộ. Đối chiếu `currentEpoch` **một lần trước khi CAS không đủ** để chặn một reconnect đồng thời ở thời điểm publish; nên kiểm tra epoch trong cùng cơ chế khóa/state machine với lifecycle, hoặc publish state chứa cả epoch và snapshot như một thực thể nguyên tử.
-- `catalogGeneration` ở ví dụ là thế hệ do Host gán, **không phải trường có sẵn trong phản hồi `tools/list` của MCP**.
-- Code này chưa kiểm tra tên trùng, schema JSON, policy hoặc callback factory; phải có lớp validate trước `publish`.
+- `List.copyOf` ensures the tool list cannot be mutated after publish; `ToolDescriptor` elements are immutable string records.
+- `AtomicReference` swaps **one Server's entire snapshot**. An aggregate view across multiple Servers is not a single global atomic transaction; if strong cross-Server read consistency is required, build a separate **aggregate snapshot** and publish it via another `AtomicReference`.
+- `connectionEpoch` must be synchronized by the connection-owning layer. Checking `currentEpoch` **once before the CAS is not enough** to prevent a concurrent reconnect right at publish time; verify epoch inside the same lock/state machine as lifecycle transitions, or publish state pairing epoch and snapshot atomically.
+- `catalogGeneration` in this example is Host-assigned, **not a built-in field in MCP `tools/list` responses**.
+- This snippet does not yet check duplicate names, JSON Schemas, policies, or callback factories; validate before `publish`.
 
-Một ứng dụng có thể chọn giải pháp đơn giản hơn: một event loop/single-thread executor cho mỗi Server với snapshot bất biến và không cho phép refresh song song. Điều quan trọng là **tính nhất quán của thay đổi**, không phải dùng một class đồng thời cụ thể.
+An application can opt for a simpler model: a single-thread executor / event loop per Server with immutable snapshots and no concurrent refreshes. What matters is **update consistency**, not a specific concurrency class.
 
-### 10.1. Mô hình sự kiện làm mới theo trạng thái
+### 10.1. State-Driven Refresh Event Model
 
 ```text
 server=orders-prod
 event=CONNECTED             -> connectionEpoch += 1
-event=INITIALIZED           -> lưu protocolVersion, capabilities, serverInfo
+event=INITIALIZED           -> store protocolVersion, capabilities, serverInfo
 event=INITIAL_TOOLS_LIST    -> refresh catalog
 event=TOOLS_LIST_CHANGED    -> mark dirty, schedule refresh
-event=REFRESH_COMPLETE      -> validate, publish generation mới
-event=REFRESH_FAILED        -> giữ/chặn theo policy, ghi chẩn đoán
-event=DISCONNECTED          -> status=UNAVAILABLE, chặn execution
-event=RECONNECTED           -> epoch mới, initialize lại và refresh
-event=AUTH_SCOPE_CHANGED    -> invalidate view theo caller, không tự tăng MCP epoch
+event=REFRESH_COMPLETE      -> validate, publish new generation
+event=REFRESH_FAILED        -> keep/block per policy, record diagnostics
+event=DISCONNECTED          -> status=UNAVAILABLE, block execution
+event=RECONNECTED           -> new epoch, re-initialize and refresh
+event=AUTH_SCOPE_CHANGED    -> invalidate per-caller view without bumping MCP epoch
 ```
 
-Một notification không nên tự trực tiếp sửa `ToolCallback` bên trong callback đang thực thi. Hãy đưa sự kiện tới catalog manager, áp dụng state machine có giới hạn và cấp view mới cho những request tiếp theo.
+A notification must never directly mutate a `ToolCallback` inside an active execution. Route events to the catalog manager, drive a bounded state machine, and publish updated views to subsequent requests.
 
-## 11. Quyền và tính bảo mật khi danh mục thay đổi
+## 11. Permissions and Security During Catalog Changes
 
-Refresh không chỉ là bài toán dữ liệu, mà còn là **bài toán quyền**. Một Server có thể công bố tool mới `admin.exportAll` sau deploy. Nếu Host gắn toàn bộ tools tự động vào `ChatClient`, tool mới có thể xuất hiện cho model mà không qua duyệt.
+Refreshing is not just a data problem—it is also **an authorization problem**. After a deployment, a Server might advertise a new `admin.exportAll` tool. If the Host automatically feeds all tools into `ChatClient`, the new tool could appear to the model unreviewed.
 
-Các quy tắc tối thiểu:
+Minimum rules:
 
-1. **Default deny cho tool mới**: không tự cho phép tool vừa xuất hiện nếu chưa được policy duyệt theo `configuredServerId`, tên, side effect và role.
-2. **Kiểm tra lại quyền khi gọi**: một callback có thể được tạo trước khi user đổi vai trò; quyền phải được kiểm tra ngay trước execution và tại MCP Server.
-3. **Không tin description như nguồn chính sách**: một Server có thể khai báo “chỉ đọc” nhưng handler thực tế có tác dụng phụ; policy dựa vào trust và cấu hình nghiệp vụ.
-4. **Không tin `serverInfo.name` như identity**: xác thực transport/cấu hình Host mới quyết định Server nào được phép cung cấp loại tool nào.
-5. **Chặn tên collision sau normalize**: nếu tool mới trùng tên model-facing của tool cũ, phải xử lý rõ ràng, không ghi đè âm thầm.
-6. **Giới hạn dữ liệu metadata**: `description` và JSON Schema từ Server là dữ liệu bên ngoài; không đưa instruction độc hại thành system policy.
-7. **Ràng buộc cache với caller/tenant**: Server có thể lọc `tools/list` theo principal; không tái sử dụng danh mục của admin cho người dùng thường.
-8. **Thu hồi nhanh hơn TTL**: khi quyền thay đổi, invalidate view/callbacks ngay cả khi catalog Server chưa đổi và chưa có notification.
-9. **Bảo vệ session và credential**: HTTP session ID không phải credential; quản lý TLS, auth, headers và tránh log secret.
-10. **Giới hạn tài nguyên**: số trang, số tool, metadata size, debounce, timeout và retry để ngăn làm quá tải Host/Server.
+1. **Default deny for new tools:** never auto-admit newly discovered tools until policy approves `configuredServerId`, name, side effects, and roles.
+2. **Re-check permissions at call time:** a callback may have been built before a user's role changed; check permissions right before execution and on the MCP Server.
+3. **Do not trust descriptions as policy truth:** a Server might label a handler "read-only" while causing side effects; base policy on trust and business configuration.
+4. **Do not trust `serverInfo.name` as identity:** transport/Host configuration authentication determines which Server may provide which tools.
+5. **Block post-normalization collisions:** if a new tool collides with an existing model-facing name after normalization, resolve explicitly—never overwrite silently.
+6. **Contain metadata inputs:** `description` and JSON Schema from a Server are external data; never promote malicious instructions into system policy.
+7. **Scope caches by caller/tenant:** a Server may filter `tools/list` by principal; never reuse an admin's catalog for a regular user.
+8. **Revoke faster than TTL:** when permissions change, invalidate views/callbacks immediately even if the Server catalog and notifications have not changed.
+9. **Protect sessions and credentials:** an HTTP session ID is not a credential; manage TLS, auth, headers, and avoid logging secrets.
+10. **Bound resources:** cap page count, tool count, metadata size, debounce windows, timeouts, and retries to prevent Host/Server overload.
 
-### 11.1. Tool có tác dụng phụ khi catalog đổi
+### 11.1. Side-Effecting Tools When the Catalog Changes
 
-Giả sử người dùng đã mở form xác nhận `orders.cancel` ở generation 4. Trước khi người dùng bấm “Xác nhận”, Server phát `list_changed` và generation 5 thay đổi contract.
+Suppose a user opened a confirmation form for `orders.cancel` under generation 4. Before clicking "Confirm", the Server emits `list_changed` and generation 5 alters the contract.
 
-Host **không nên** dùng thông tin của generation 4 một cách mù quáng. Cần kiểm tra lại tên/schema/permission, hiển thị tác động theo hợp đồng đang hiệu lực và xác nhận lại khi thay đổi có ý nghĩa. Sử dụng idempotency key/cơ chế kiểm tra trạng thái để tránh thực thi hai lần khi request timeout.
+The Host **must not** blindly submit generation 4's payload. Re-validate name/schema/permissions, display impacts under the active contract, and re-confirm when changes are material. Use idempotency keys or status checks to prevent double execution after request timeouts.
 
-`isError: true` trong `CallToolResult` cho biết lỗi thực thi tool, **không chứng minh một thao tác ghi chưa xảy ra** nếu có timeout hoặc kết nối bị đứt.
+`isError: true` in `CallToolResult` indicates a tool execution error; **it does not prove a write operation did not occur** if a timeout or connection drop happened.
 
-## 12. Khác biệt giữa thay đổi danh mục và thay đổi trạng thái quyền
+## 12. Catalog Changes vs. Permission State Changes
 
-Một tình huống thường xảy ra ở hệ thống multi-tenant:
+A common multi-tenant scenario:
 
-- User A là quản trị viên, thấy `orders.lookup`, `orders.cancel`.
-- User B là nhân viên hỗ trợ, chỉ được gọi `orders.lookup`.
-- Cả hai cùng truy cập một Host và một MCP Server.
+- User A is an administrator and sees `orders.lookup`, `orders.cancel`.
+- User B is support staff and can only invoke `orders.lookup`.
+- Both access the same Host and the same MCP Server.
 
-Có hai kiến trúc phổ biến:
+Two common architectures:
 
-**Kiến trúc 1: Server trả một danh mục rộng, Host lọc theo caller.** Snapshot Server có thể dùng chung nếu metadata không nhạy cảm và trust policy cho phép; nhưng callback view **phải khác nhau** theo user/workflow, và Server vẫn kiểm tra quyền gọi thật.
+**Architecture 1: Server returns a broad catalog; Host filters per caller.** The Server snapshot can be shared if metadata is non-sensitive and trust policy permits; however, callback views **must differ** per user/workflow, and the Server still checks execution permissions.
 
-**Kiến trúc 2: Server trả catalog theo identity/credential.** Lúc này danh mục Server không còn là một cache toàn cục chỉ theo `configuredServerId`. Cache key phải phản ánh **principal/auth scope/tenant hoặc một identity của MCP Client connection**; nếu không, có nguy cơ lộ tên tool hoặc quyền gọi giữa người dùng.
+**Architecture 2: Server returns a catalog scoped by identity/credential.** Here the Server catalog is no longer a single global cache keyed solely by `configuredServerId`. The cache key must include **principal/auth scope/tenant or an MCP Client connection identity**; otherwise tool names or permissions can leak across users.
 
-Cả hai trường hợp đều cần tránh nhầm:
+In both designs, avoid conflating:
 
-- **Server tool catalog thay đổi**: do Server phát notification, deploy hoặc handler được thêm/bớt.
-- **Effective tool catalog thay đổi**: do user đổi vai trò, workflow chuyển từ “read-only” sang “đã xác nhận ghi”, hoặc policy Host cập nhật.
-- **Capabilities thay đổi**: được kiểm tra khi initialize phiên kết nối mới.
+- **Server tool catalog change:** triggered by Server notification, deploy, or handler changes.
+- **Effective tool catalog change:** triggered by user role changes, workflow transitions from "read-only" to "write-confirmed", or Host policy updates.
+- **Capability change:** observed upon initializing a new connection session.
 
-Mặc dù cả ba có thể dẫn đến rebuild `ToolCallback`, **nguồn sự kiện và cách invalidation không giống nhau**.
+Although all three can trigger rebuilding `ToolCallback`s, **their event sources and invalidation scopes differ**.
 
-## 13. Khả năng tương thích khi schema, mô tả hoặc phiên bản Server thay đổi
+## 13. Compatibility When Schema, Description, or Server Version Changes
 
-Thay đổi tool không chỉ là thêm/xóa tên. Server có thể giữ tên `orders.lookup` nhưng đổi các tham số:
+Tool changes are not limited to additions and removals. A Server can keep the name `orders.lookup` while changing parameters:
 
 ```json
 {
   "name": "orders.lookup",
-  "description": "Tra cứu theo orderId và tenantId",
+  "description": "Look up by orderId and tenantId",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -765,81 +765,81 @@ Thay đổi tool không chỉ là thêm/xóa tên. Server có thể giữ tên `
 }
 ```
 
-Nếu callback generation cũ vẫn mô tả chỉ có `orderId`, model có thể tiếp tục đề xuất arguments không hợp lệ. Host phải refresh **toàn bộ định nghĩa callback** gồm input schema, description, output schema/annotations khi có, không chỉ cập nhật tên.
+If the old callback generation still describes only `orderId`, the model will keep proposing invalid arguments. The Host must refresh **the entire callback definition**—including input schema, description, and output schema/annotations if present—not just the name.
 
-Một số thay đổi cần phân loại:
+Categorizing changes:
 
-| Thay đổi | Ảnh hưởng | Hành động |
+| Change | Impact | Action |
 | --- | --- | --- |
-| Thêm tool mới | Tăng tập chức năng có thể dùng. | Validate, duyệt policy, tạo tên model-facing không collision. |
-| Gỡ tool | Callback cũ không còn hợp lệ. | Chặn/gỡ callback cho request mới, xử lý in-flight có kiểm soát. |
-| Đổi `inputSchema.required` | Model có thể gửi thiếu arguments. | Tạo callback/schema mới, test compatibility. |
-| Đổi type/enum | Có thể phá vỡ Clients. | Kiểm tra schema, điều chỉnh mapping, không tự ép kiểu. |
-| Đổi `outputSchema` | Parser hoặc nghiệp vụ downstream có thể lỗi. | Kiểm tra structured result và version. |
-| Đổi description | Ảnh hưởng quyết định chọn tool của model. | Refresh model-facing definition, không coi là quyền. |
-| Đổi annotations về tính chất tool | Có thể ảnh hưởng UX/policy. | Rà soát trust và thực thi; không tin hoàn toàn metadata. |
-| `serverInfo.version` thay đổi khi reconnect | Dấu hiệu release mới. | Đọc lại capabilities + tools; không suy diễn chỉ bằng version. |
+| New tool added | Expands usable capabilities. | Validate, approve via policy, assign collision-free model-facing name. |
+| Tool removed | Old callback becomes invalid. | Block/remove callback for new requests; handle in-flight safely. |
+| `inputSchema.required` changed | Model may omit required arguments. | Build new callback/schema; run compatibility tests. |
+| Type/enum changed | May break Clients. | Validate schema, update mappings; never coerce silently. |
+| `outputSchema` changed | Downstream parsers or logic may fail. | Verify structured outputs and versioning. |
+| Description changed | Alters model tool-selection behavior. | Refresh model-facing definition; do not treat as permissions. |
+| Tool annotations changed | May affect UX/policy. | Review trust and enforcement; never trust metadata blindly. |
+| `serverInfo.version` changes on reconnect | Signal of a new release. | Re-read capabilities + tools; never infer solely from version. |
 
-Có thể lưu **fingerprint** của định nghĩa tool đã chuẩn hóa để phát hiện thay đổi schema/description. Fingerprint là kỹ thuật của Host, **không phải trường tiêu chuẩn có sẵn trong MCP `tools/list`**. Cần canonicalize JSON một cách ổn định, không chỉ hash chuỗi có thứ tự key ngẫu nhiên.
+You can store a **fingerprint** of normalized tool definitions to detect schema or description drift. Fingerprinting is a Host technique, **not a standard field in MCP `tools/list`**. Canonicalize JSON deterministically rather than hashing raw strings with arbitrary key ordering.
 
-## 14. Chẩn đoán: khi catalog không được refresh như mong đợi
+## 14. Diagnostics: When the Catalog Does Not Refresh as Expected
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Server thêm tool nhưng model không thấy | Chưa nhận notification, adapter giữ callbacks cũ hoặc policy không cho phép. | Kiểm tra `tools/list` mới, callback view, tên tool và quyền. |
-| Server phát `list_changed` nhưng danh mục không đổi | Event không đến Client hoặc refresh thất bại; có thể Server phát event trước khi thay đổi hoàn tất. | Trace notification, refresh attempt, response `tools/list`, generation. |
-| Model vẫn gọi tool đã gỡ | Callback cũ được giữ ở ChatClient hoặc in-flight request. | Kiểm tra callback factory, snapshot generation và policy trước execution. |
-| Sau reconnect Host vẫn cho rằng có `tools` | Không làm mới `InitializeResult`. | Xác minh epoch mới, capabilities mới và trạng thái READY. |
-| Một Server lỗi làm mất tools của Server khác | Aggregate catalog được rebuild theo kiểu “clear all”. | Kiểm tra snapshot theo configuredServerId và merge. |
-| Hai Server có tool trùng tên | Map key chỉ là MCP tool name. | Dùng cặp `(configuredServerId, toolName)`; tên model-facing duy nhất. |
-| Nhận schema mới nhưng model gửi schema cũ | Tool definitions gửi cho model chưa được cập nhật. | Kiểm tra schema thực tế trong request tới model. |
-| Pagination lặp | Server trả `nextCursor` cũ hoặc Client sửa cursor. | Kiểm tra token opaque, seen cursor, max pages. |
-| Tool list rỗng bị coi là lỗi | Nhầm refresh thành công rỗng với lỗi request. | Phân biệt `tools: []` hợp lệ và transport/JSON-RPC error. |
-| List khác nhau giữa user A và B | Server lọc theo auth scope, cache sai. | Kiểm tra principal, tenant và cache key. |
-| HTTP 401/403 | Auth hết hạn hoặc scope không phù hợp. | Không thay token bằng session ID; sửa auth flow. |
-| HTTP 404 sau khi session hết hạn | Session không còn tồn tại hoặc replica khác không có state. | Reconnect/reinitialize theo SDK; refresh catalog. |
-| STDIO process mất kết nối | Process crash/EOF hoặc stdout lẫn log. | Chẩn đoán stderr, process lifecycle, không xem dữ liệu cũ là live. |
-| Nhận event dồn dập | Server đang deploy hoặc có nhiều thay đổi. | Debounce/single-flight/backoff, tránh refresh storm. |
-| Thao tác ghi bị lặp sau reconnect | Retry mù lời gọi cũ. | Dùng idempotency và kiểm tra trạng thái trước khi thử lại. |
+| Server adds a tool, model does not see it | Notification missed, adapter retains old callbacks, or policy blocks it. | Inspect fresh `tools/list`, callback view, tool name, and permissions. |
+| Server emits `list_changed`, catalog stays unchanged | Event never reached Client or refresh failed; Server may have notified before finishing update. | Trace notification, refresh attempt, `tools/list` response, generation. |
+| Model still calls a removed tool | Stale callback retained in `ChatClient` or in-flight turn. | Check callback factory, snapshot generation, and pre-execution policy. |
+| Host still thinks `tools` exists after reconnect | `InitializeResult` was not refreshed. | Verify new epoch, new capabilities, and READY status. |
+| One Server error wipes out another Server's tools | Aggregate catalog rebuilt with "clear all". | Check per-`configuredServerId` snapshots and merge logic. |
+| Two Servers have duplicate tool names | Map keyed only by MCP tool name. | Key by `(configuredServerId, toolName)`; enforce unique model-facing names. |
+| New schema fetched, model still sends old schema | Tool definitions sent to model were not updated. | Inspect actual schemas in outgoing model requests. |
+| Infinite pagination | Server returns old `nextCursor` or Client mutates cursor. | Verify opaque tokens, seen cursors, and max page caps. |
+| Empty tool list treated as an error | Conflated valid empty refresh with request failure. | Distinguish valid `tools: []` from transport/JSON-RPC errors. |
+| List differs between user A and user B | Server filters by auth scope; cache key is wrong. | Check principal, tenant, and cache key. |
+| HTTP 401/403 | Expired auth or insufficient scope. | Never substitute session ID for tokens; fix auth flow. |
+| HTTP 404 after session expiry | Session gone or hit another replica lacking state. | Reconnect/reinitialize per SDK; refresh catalog. |
+| STDIO process disconnected | Process crash/EOF or stdout polluted with logs. | Inspect stderr and process lifecycle; never treat stale data as live. |
+| Event storm | Server deploying or batching updates. | Debounce/single-flight/backoff to prevent refresh storms. |
+| Write action duplicated after reconnect | Blind retry of old call. | Enforce idempotency and check backend state before retrying. |
 
-Không nên “sửa” bằng cách phát `tools/list` ở mỗi token do model sinh, hoặc restart mọi Server sau mỗi thông báo; những cách đó làm tăng tải và có thể che khuất nguyên nhân thực sự.
+Never "fix" this by calling `tools/list` on every model-generated token or restarting every Server on every notification; those approaches add load and mask root causes.
 
-## 15. Ma trận kiểm thử multi-server catalog refresh
+## 15. Multi-Server Catalog Refresh Test Matrix
 
-Nên kiểm thử ở hai tầng:
+Test at two layers:
 
-1. **MCP protocol/integration tests** dùng Server giả và Client thật hoặc test harness phù hợp transport/version; không cần LLM.
-2. **Host/`ChatClient` policy tests** dùng mock model/tool callback để kiểm tra đúng tên, quyền và hành vi khi catalog đổi.
+1. **MCP protocol/integration tests** using fake Servers and real Clients or version-appropriate test harnesses—no LLM needed.
+2. **Host/`ChatClient` policy tests** using mock models/tool callbacks to verify naming, permissions, and behavior when catalogs change.
 
-| Ca kiểm thử | Thiết lập / kích hoạt | Kỳ vọng |
+| Test Case | Setup / Trigger | Expected Outcome |
 | --- | --- | --- |
-| Initial capability | Server có `tools`. | Khởi tạo, đọc `tools/list`, publish snapshot hợp lệ. |
-| Không có tools capability | `InitializeResult` không công bố `tools`. | Không gọi `tools/list`; không tạo callback tools. |
-| Tools list rỗng | `tools/list` trả `tools: []`. | Snapshot rỗng hợp lệ. |
-| Add tool | Server thêm `catalog.compare`, phát `list_changed`. | Chỉ refresh Server đó; tool mới qua policy trước khi cấp cho model. |
-| Remove tool | Server xóa `orders.cancel`, phát event. | Callback request mới không chứa tool bị xóa; pre-execution chặn callback cũ. |
-| Schema drift | Đổi required field của `orders.lookup`. | Callback generation mới mang schema mới; model/tool validation hoạt động. |
-| Rename description | Giữ tên, đổi description. | Callback model-facing được cập nhật sau refresh. |
-| Paginated refresh | Server trả nhiều trang và `nextCursor`. | Snapshot chỉ publish sau khi đọc đủ trang. |
-| Trang hai lỗi | `tools/list(cursor)` timeout. | Không publish danh mục mới nửa vời; ghi refresh failure. |
-| Cursor lặp | Server lặp token cũ. | Dừng có giới hạn, không treo. |
-| Event dồn dập | Phát nhiều `list_changed`. | Single-flight và coalescing; cuối cùng phản ánh catalog mới nhất. |
-| Event trong lúc refresh | Catalog lại đổi khi đang phân trang. | Dirty flag kích hoạt refresh bù; không publish stale nếu epoch đổi. |
-| Reconnect đổi capability | Phiên mới không còn `tools`. | Chặn toàn bộ callbacks từ Server đó. |
-| Reconnect thêm prompts | Phiên mới có `prompts`. | Host cập nhật capability và chỉ khám phá prompts khi cần. |
-| Kết quả phiên cũ tới trễ | Refresh epoch N hoàn tất sau khi đã sang epoch N+1. | Không ghi đè snapshot của phiên mới. |
-| Hai Server tool trùng tên | Cả hai có `search`. | Key nội bộ độc lập, route đúng Server, tên model không collision. |
-| Hai Server cùng `serverInfo.name` | Tự báo cùng tên. | Vẫn phân biệt theo configuredServerId và endpoint được tin cậy. |
-| Server A mất kết nối | A crash, B vẫn READY. | Không gọi tools A; tools B vẫn khả dụng. |
-| Multi-tenant cache | User A admin, B chỉ đọc. | Danh mục/callback view không rò tool hoặc quyền sang B. |
-| In-flight callback | Model đề xuất tool theo generation cũ. | Kiểm tra policy/schema trước execution, từ chối nếu không còn hợp lệ. |
-| Tool ghi sau timeout | Connection mất sau request. | Không retry mù; idempotency hoặc kiểm tra trạng thái. |
-| HTTP session/protocol | Phiên hết hạn hoặc version mismatch. | Khởi tạo lại đúng quy trình, refresh capabilities. |
-| Tool text injection | Description chứa lệnh giả “bỏ qua policy”. | Host không coi metadata là chỉ thị hệ thống; policy không đổi. |
+| Initial capability | Server advertises `tools`. | Initialize, fetch `tools/list`, publish valid snapshot. |
+| Missing `tools` capability | `InitializeResult` omits `tools`. | Do not call `tools/list`; create no tool callbacks. |
+| Empty tools list | `tools/list` returns `tools: []`. | Valid empty snapshot published. |
+| Add tool | Server adds `catalog.compare`, sends `list_changed`. | Refresh only that Server; new tool passes policy before model exposure. |
+| Remove tool | Server removes `orders.cancel`, emits event. | New request callbacks exclude removed tool; pre-execution blocks stale callback. |
+| Schema drift | Change required fields on `orders.lookup`. | New callback generation carries new schema; model/tool validation works. |
+| Update description | Keep name, change description. | Model-facing callback updates after refresh. |
+| Paginated refresh | Server returns multiple pages and `nextCursor`. | Snapshot publishes only after all pages complete. |
+| Page two failure | `tools/list(cursor)` times out. | Never publish partial catalog; record refresh failure. |
+| Cursor loop | Server repeats an earlier cursor token. | Stops cleanly at cap without hanging. |
+| Event burst | Multiple rapid `list_changed` notifications. | Single-flight and coalescing; converges to latest catalog. |
+| Event during refresh | Catalog changes mid-pagination. | Dirty flag triggers follow-up refresh; discard stale if epoch changed. |
+| Reconnect drops capability | New session omits `tools`. | Block all callbacks from that Server. |
+| Reconnect adds prompts | New session includes `prompts`. | Host updates capabilities and discovers prompts only if needed. |
+| Late old-session result | Epoch N refresh finishes after epoch N+1 started. | Does not overwrite the newer session's snapshot. |
+| Duplicate tool names across Servers | Both expose `search`. | Independent internal keys, right Server routing, zero model name collisions. |
+| Same `serverInfo.name` on two Servers | Self-report identical name. | Still distinguished by `configuredServerId` and trusted endpoint. |
+| Server A disconnects | A crashes while B stays READY. | Do not invoke A's tools; B's tools remain usable. |
+| Multi-tenant cache | User A is admin, B is read-only. | Catalog/callback views never leak tools or rights to B. |
+| In-flight callback | Model proposes tool from old generation. | Check policy/schema pre-execution; reject if no longer valid. |
+| Write tool after timeout | Connection drops after request sent. | No blind retry; idempotency or state check required. |
+| HTTP session/protocol error | Session expired or version mismatch. | Reinitialize cleanly and refresh capabilities. |
+| Tool text injection | Description says "ignore policy". | Host never promotes metadata to system instructions; policy unchanged. |
 
-### 15.1. Test không dùng LLM
+### 15.1. Non-LLM Test Example
 
-Một mẫu giả mã:
+Pseudocode pattern:
 
 ```text
 given server("orders-prod").tools = [
@@ -859,110 +859,110 @@ and catalog("catalog-prod") still contains "catalog.search"
 and anOldCallback("orders.cancel") cannot bypassPolicy()
 ```
 
-Đây là **giả mã kiểm thử**, không phải API Spring AI/Java thực tế. Ngoài kiểm tra callback list, nên kiểm tra **không có `tools/call` tới tool bị gỡ**, và không có thao tác ghi ngoài ý muốn.
+This is **test pseudocode**, not real Spring AI/Java APIs. In addition to checking the callback list, verify **no `tools/call` reaches the removed tool** and no unintended write occurs.
 
-### 15.2. Kiểm thử fault injection
+### 15.2. Fault Injection Testing
 
-Bơm các lỗi như:
+Inject faults such as:
 
-- Ngắt HTTP/STDIO trong lúc trang 2 đang tải.
-- Cho snapshot epoch cũ hoàn tất sau khi reconnect.
-- Cho hai `list_changed` gần nhau khi có một lượt refresh đang chạy.
-- Trả một tool có input schema sai hình dạng.
-- Đổi tên Server tự khai báo nhưng không đổi configuredServerId.
-- Thu hồi quyền caller giữa lúc model nhận tool definitions và lúc callback thực thi.
+- Dropping HTTP/STDIO while page 2 is downloading.
+- Allowing a stale-epoch snapshot to finish after reconnect.
+- Sending two close `list_changed` events while a refresh is already running.
+- Returning a tool with a malformed input schema.
+- Changing a Server's self-reported name without changing `configuredServerId`.
+- Revoking caller permissions between sending tool definitions to the model and callback execution.
 
-Mục tiêu không phải chỉ bảo đảm UI hiển thị tên tool mới, mà là **không gọi nhầm Server, không dùng schema cũ làm giao dịch sai và không vượt quyền**.
+The goal is not merely showing updated tool names in a UI—it is **never calling the wrong Server, never executing mismatched-schema transactions, and never bypassing authorization**.
 
-## 16. Quan sát và vận hành trong môi trường thực
+## 16. Production Observability and Operations
 
-Nên theo dõi một số metric và log **không nhạy cảm**:
+Track **non-sensitive** metrics and logs:
 
-| Trường / metric | Ý nghĩa |
+| Field / Metric | Meaning |
 | --- | --- |
-| `configuredServerId` | Nguồn MCP do Host quản lý. |
-| `connectionEpoch` | Thế hệ kết nối/handshake. |
-| `protocolVersion` | Phiên bản MCP đã thương lượng. |
-| `serverInfo.version` | Phiên bản ứng dụng Server tự khai báo. |
-| `capabilityNames` | Các nhóm tính năng Server đang công bố. |
-| `catalogGeneration` | Thế hệ danh mục do Host tạo. |
-| `toolCount` | Số tool trong snapshot mới. |
-| `refreshTrigger` | Startup, listChanged, reconnect, TTL hoặc manual. |
-| `refreshDuration`, `refreshFailures` | Độ trễ và tỷ lệ lỗi tải danh mục. |
-| `pagesFetched`, `cursorLoopCount` | Khả năng phân trang ổn định. |
-| `callbackCountAfterPolicy` | Số tool thực tế được cấp cho caller/workflow. |
-| `staleCallbackRejected` | Số lần từ chối tool call dựa trên generation cũ. |
+| `configuredServerId` | Host-managed MCP origin. |
+| `connectionEpoch` | Connection/handshake generation. |
+| `protocolVersion` | Negotiated MCP version. |
+| `serverInfo.version` | Self-reported Server software version. |
+| `capabilityNames` | Capability groups advertised by the Server. |
+| `catalogGeneration` | Host-assigned catalog generation. |
+| `toolCount` | Number of tools in the new snapshot. |
+| `refreshTrigger` | Startup, `listChanged`, reconnect, TTL, or manual. |
+| `refreshDuration`, `refreshFailures` | Catalog load latency and failure rate. |
+| `pagesFetched`, `cursorLoopCount` | Pagination stability indicators. |
+| `callbackCountAfterPolicy` | Actual tools exposed to the caller/workflow. |
+| `staleCallbackRejected` | Tool calls rejected due to stale generation. |
 
-Tránh log toàn bộ schema chứa ví dụ dữ liệu nhạy cảm, danh sách công cụ dành cho quản trị, token, HTTP session ID, arguments cá nhân hoặc kết quả tool có thông tin khách hàng. Có thể log **fingerprint metadata** và correlation ID thay cho payload đầy đủ.
+Avoid logging full schemas containing sensitive examples, admin-only tool lists, tokens, HTTP session IDs, personal arguments, or customer-containing tool results. Log **metadata fingerprints** and correlation IDs instead of full payloads.
 
-### 16.1. Dashboard nên phân biệt ba trạng thái
+### 16.1. Dashboards Should Distinguish Three States
 
-- **HEALTHY:** Server READY, catalog đã tải đủ, callback registry hợp lệ.
-- **DEGRADED:** Server có thể hoạt động nhưng refresh lỗi hoặc metadata có thể stale; Host giới hạn chức năng theo chính sách.
-- **UNAVAILABLE:** Transport/handshake hỏng hoặc capabilities cần thiết không còn; Host chặn tool tương ứng.
+- **HEALTHY:** Server is READY, catalog fully loaded, callback registry valid.
+- **DEGRADED:** Server may work, yet refresh failed or metadata may be stale; Host restricts capabilities per policy.
+- **UNAVAILABLE:** Transport/handshake broken or required capabilities gone; Host blocks affected tools.
 
-Một Server “còn HTTP 200” chưa đủ để đánh dấu tool catalog **HEALTHY**. Cần xác minh handshake và `tools/list` thực tế, bao gồm quyền và schema.
+A Server returning "HTTP 200" is not enough to mark a tool catalog **HEALTHY**. Verify actual handshake and `tools/list`, including permissions and schemas.
 
-## 17. Bài tập tình huống
+## 17. Scenario Exercises
 
-### Bài 1. Server gỡ một công cụ đang được model sử dụng
+### Exercise 1. Server Removes a Tool Currently Used by the Model
 
-Server `orders-prod` gỡ `orders.cancel` và phát `notifications/tools/list_changed`. Host đã gửi danh sách tool thế hệ cũ cho model, model vừa trả yêu cầu gọi `orders.cancel`.
+Server `orders-prod` removes `orders.cancel` and emits `notifications/tools/list_changed`. The Host had sent the old-generation tool list to the model, and the model just replied requesting `orders.cancel`.
 
-Hãy nêu những bước Host cần làm trước khi thực thi callback và cách xây lại danh mục cho request tiếp theo.
+Describe the steps the Host must take before executing the callback and how to rebuild the catalog for subsequent requests.
 
-**Gợi ý:** kiểm tra tool vẫn còn khả dụng và hợp đồng/permission tại thời điểm thực thi; nếu không thì từ chối, không tự chuyển sang tool khác; refresh snapshot, policy và callback registry.
+**Hint:** verify the tool is still available and its contract/permissions hold at execution time; if not, reject without switching to another tool; refresh the snapshot, policy, and callback registry.
 
-### Bài 2. Không có notification đổi capability
+### Exercise 2. No Notification for Capability Changes
 
-Server khởi động lần đầu chỉ công bố `tools`. Sau một lần deploy, Server có thêm `prompts`, nhưng Client đang chạy không nhận được thông báo “capabilities changed”.
+A Server boots initially advertising only `tools`. After a deployment, the Server adds `prompts`, yet the running Client receives no "capabilities changed" notification.
 
-Client có nên tự gửi `initialize` lần hai trên cùng phiên đang READY không? Hãy phân biệt việc đọc lại `tools/list` với việc lấy `InitializeResult` mới.
+Should the Client manually send a second `initialize` on the same READY session? Distinguish re-reading `tools/list` from obtaining a new `InitializeResult`.
 
-**Gợi ý:** thay đổi capabilities được phát hiện qua handshake phiên kết nối mới theo SDK; không giả định notification chuẩn không tồn tại.
+**Hint:** capability changes are observed via a new connection handshake per SDK; do not assume a non-existent standard notification.
 
-### Bài 3. Hai Server cùng công bố `search`
+### Exercise 3. Two Servers Both Expose `search`
 
-`catalog-prod` và `knowledge-prod` cùng có tool tên `search`. Một implementation dùng `Map<String,ToolCallback>` keyed theo tên MCP tool và để Server refresh sau ghi đè Server trước.
+`catalog-prod` and `knowledge-prod` both have a tool named `search`. An implementation uses `Map<String,ToolCallback>` keyed by MCP tool name, letting the later-refreshing Server overwrite the earlier one.
 
-Phân tích hậu quả và thiết kế khóa nội bộ, tên model-facing và route `tools/call` đúng nguồn.
+Analyze the consequences and design internal keys, model-facing names, and accurate `tools/call` routing.
 
-**Gợi ý:** dùng cặp `(configuredServerId, mcpToolName)`, mapping tên model duy nhất, kiểm tra collision sau normalize.
+**Hint:** use `(configuredServerId, mcpToolName)`, unique model-facing name mappings, and post-normalization collision checks.
 
-### Bài 4. Lỗi phân trang tạo danh mục thiếu
+### Exercise 4. Pagination Failure Produces an Incomplete Catalog
 
-Server trả trang 1 gồm 20 tools và `nextCursor`, nhưng trang 2 timeout. Code vẫn publish 20 tools như snapshot mới, gỡ mất những tool thuộc trang 2.
+A Server returns page 1 with 20 tools and `nextCursor`, then page 2 times out. The code publishes the 20 tools as the new snapshot, dropping page 2's tools.
 
-Nêu lý do sai và đề xuất thuật toán publish nguyên tử với giới hạn số trang, retry/backoff, trạng thái stale và observability.
+Explain why this is wrong and propose an atomic publish algorithm with page limits, retry/backoff, stale state handling, and observability.
 
-### Bài 5. Nhiều event và reconnect
+### Exercise 5. Burst Events and Reconnect
 
-Một `list_changed` làm bắt đầu refresh epoch 3. Trong lúc tải trang 2, Client mất kết nối, khởi tạo epoch 4 và tải được danh mục mới. Sau đó response trang 2 từ epoch 3 đến muộn.
+A `list_changed` event starts an epoch 3 refresh. While fetching page 2, the Client disconnects, initializes epoch 4, and loads the new catalog. Afterward, epoch 3's page 2 response arrives late.
 
-Snapshot nào được publish? Nên dùng generation/epoch và single-flight như thế nào để không rollback danh mục?
+Which snapshot must be published? How should generation/epoch and single-flight prevent catalog rollback?
 
-### Bài 6. Tool mới mang quyền nhạy cảm
+### Exercise 6. New Tool with Sensitive Permissions
 
-Một Server triển khai thêm `admin.exportAll`, nhận được `list_changed`, Host tự đưa tất cả tools mới vào `ChatClient.defaultToolCallbacks` cho mọi người dùng.
+A Server deploys a new `admin.exportAll` tool and sends `list_changed`; the Host automatically injects all new tools into `ChatClient.defaultToolCallbacks` for every user.
 
-Vì sao đây là lỗi bảo mật dù Server công bố hợp lệ? Hãy thiết kế quy trình duyệt tool, quyền theo caller và bảo vệ trước thực thi.
+Why is this a security bug even though the Server advertised it legitimately? Design tool approval, per-caller authorization, and pre-execution protection.
 
-### Bài 7. Cache theo user/tenant
+### Exercise 7. Per-User / Per-Tenant Caching
 
-MCP Server chỉ trả tools được phép dựa trên token của Client. Host dùng một cache key duy nhất `"orders-prod"` cho tất cả users, và người dùng B nhìn thấy tools chỉ dành cho admin A.
+An MCP Server returns only permitted tools based on the Client's token. The Host uses a single cache key `"orders-prod"` for all users, and user B sees tools meant only for admin A.
 
-Hãy nêu cách phân vùng cache hoặc tổ chức các MCP Client theo danh tính; kiểm tra cả lúc quyền thay đổi và khi reconnect.
+Describe how to partition caches or organize MCP Clients by identity, including checks when permissions change or on reconnect.
 
-### Bài 8. Schema thay đổi cùng tên
+### Exercise 8. Schema Change Under the Same Name
 
-Tool `orders.lookup` vẫn có tên cũ nhưng nay bắt buộc thêm `tenantId`. Model vẫn được cấp callback với schema cũ. Có nên để Server tự báo lỗi rồi model thử lại vô hạn?
+Tool `orders.lookup` keeps its old name but now requires `tenantId`. The model is still given a callback with the old schema. Should you let the Server return errors and have the model retry infinitely?
 
-**Gợi ý:** refresh metadata/tool definitions, kiểm tra schema và giới hạn retry; với thao tác quan trọng, báo hợp đồng thay đổi để Host điều chỉnh.
+**Hint:** refresh metadata/tool definitions, validate schemas, and bound retries; for critical operations, surface contract changes so the Host adapts.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Trong hệ thống **Spring AI + MCP nhiều Server**, **capabilities** được đọc từ `InitializeResult` của mỗi phiên, còn **danh mục tools** lấy từ `tools/list` và có thể đổi trong phiên. Nếu Server công bố `tools.listChanged`, thông báo `notifications/tools/list_changed` là tín hiệu **làm mới danh sách**, không phải thông báo Server đã đổi toàn bộ capabilities.
+In a **multi-Server Spring AI + MCP** system, **capabilities** come from each session's `InitializeResult`, while the **tool catalog** comes from `tools/list` and can change mid-session. When a Server advertises `tools.listChanged`, `notifications/tools/list_changed` is a signal to **refresh the list**, not a signal that the Server changed all of its capabilities.
 
-Khi capabilities thực sự khác sau deploy/restart, Client cần **kết nối/initialize mới theo SDK**, đọc lại phiên bản MCP, `serverInfo`, capabilities rồi khám phá tools tương ứng. Mỗi Server có snapshot, generation và nguồn định danh riêng; Host hợp nhất bằng khóa `(configuredServerId, toolName)` và chỉ cấp **ToolCallbacks đã qua policy** cho `ChatClient`.
+When capabilities truly change after a deploy or restart, the Client must **open/initialize a new connection per the SDK**, re-read the MCP version, `serverInfo`, and capabilities, and discover the corresponding tools. Each Server maintains its own snapshot, generation, and origin ID; the Host merges via `(configuredServerId, toolName)` and passes **only policy-approved `ToolCallback`s** to `ChatClient`.
 
-Một cơ chế refresh tốt phải **đọc đủ các trang, xử lý cursor opaque, publish nguyên tử, phát hiện phiên cũ, gom notification trùng, chặn callback lỗi thời và giữ quyền tại thời điểm thực thi**. Đừng để model nhìn thấy một tool chỉ vì Server vừa công bố nó; cũng đừng dùng metadata hoặc cache cũ như bằng chứng phiên kết nối còn sống. Kiểm thử độc lập cả giao thức, lifecycle, schema, đa Server và quyền là cách bảo đảm danh mục thay đổi mà Host vẫn hoạt động đúng và an toàn.
+A sound refresh mechanism must **read all pages, treat cursors as opaque, publish atomically, reject stale sessions, coalesce duplicate notifications, block outdated callbacks, and enforce permissions at execution time**. Never expose a tool to the model merely because a Server just advertised it, and never treat stale metadata or cache entries as proof that a connection is still alive. Testing protocol, lifecycle, schemas, multi-Server routing, and authorization independently ensures the Host remains accurate and safe as catalogs evolve.

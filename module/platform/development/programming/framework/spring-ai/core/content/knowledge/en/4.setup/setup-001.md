@@ -1,79 +1,79 @@
-# Thiết lập
+# Setup
 
-## Chọn tổ hợp Java, Spring Boot và Spring AI tương thích
+## Choosing Compatible Java, Spring Boot, and Spring AI Versions
 
-Một dự án Spring AI chỉ có thể build và chạy ổn định khi phiên bản Java, Spring Boot, Spring AI và starter của provider nằm trong các dải tương thích với nhau. Chọn phiên bản mới nhất của từng thành phần một cách độc lập có thể tạo ra dependency graph không hợp lệ, lỗi biên dịch hoặc lỗi khởi động ứng dụng.
+A Spring AI project can only build and run reliably when the versions of Java, Spring Boot, Spring AI, and the provider starter fall within mutually compatible ranges. Independently picking the latest version of each component can produce an invalid dependency graph, compilation errors, or application startup failures.
 
-Nguyên tắc an toàn là chọn một release train Spring AI trước, tra tài liệu tương thích của đúng release đó, sau đó chọn phiên bản Spring Boot và Java được hỗ trợ. Tiếp theo, dùng BOM để quản lý phiên bản các artifact Spring AI thống nhất và xác minh dependency graph bằng chính build của dự án.
+The safe rule is to choose a Spring AI release train first, check the compatibility documentation for that exact release, and then choose a supported Spring Boot and Java version. Next, use a BOM to manage Spring AI artifact versions uniformly and verify the dependency graph through the project's own build.
 
 ```mermaid
 flowchart TD
-    A[Xác định JDK trên máy phát triển và môi trường chạy] --> B[Chọn release train Spring AI]
-    B --> C[Tra yêu cầu Spring Boot và Java của release đó]
-    C --> D{Các phiên bản có giao nhau?}
-    D -->|Không| B
-    D -->|Có| E[Chọn starter và provider được hỗ trợ]
-    E --> F[Quản lý phiên bản bằng BOM]
-    F --> G[Build và kiểm tra dependency graph]
-    G --> H{Biên dịch và khởi động thành công?}
-    H -->|Không| I[Đọc lỗi và đối chiếu lại phiên bản]
+    A[Identify JDK on development machine and runtime environment] --> B[Choose Spring AI release train]
+    B --> C[Check Spring Boot and Java requirements for that release]
+    C --> D{Do the versions intersect?}
+    D -->|No| B
+    D -->|Yes| E[Select supported starter and provider]
+    E --> F[Manage versions with BOM]
+    F --> G[Build and inspect dependency graph]
+    G --> H{Compile and start successfully?}
+    H -->|No| I[Read errors and cross-check versions]
     I --> C
-    H -->|Có| J[Ghi nhận bộ phiên bản đã xác minh]
+    H -->|Yes| J[Record verified version set]
 ```
 
-### 1. Hiểu vai trò của từng phiên bản
+### 1. Understand the Role of Each Version
 
-| Thành phần | Quyết định điều gì? | Cần kiểm tra |
+| Component | What does it determine? | What to check |
 | --- | --- | --- |
-| Java JDK | Ngôn ngữ, bytecode, API JDK và JVM dùng để biên dịch/chạy | Phiên bản tối thiểu của Spring Boot, Spring AI và thư viện provider; JDK thật trên môi trường triển khai |
-| Spring Boot | Nền tảng quản lý cấu hình, auto-configuration, dependency và vòng đời ứng dụng | Phiên bản Spring Framework, Spring Security, Spring Web và các thư viện được quản lý cùng release |
-| Spring AI | Các abstraction như `ChatModel`, `ChatClient`, `Prompt`, `ChatResponse`, embedding và tích hợp provider | Ma trận tương thích với Spring Boot, Java và tên starter trong đúng release train |
-| Provider starter | Kết nối với nhà cung cấp mô hình cụ thể | Artifact có trong release đã chọn, Java SDK, khả năng của model và cấu hình cần thiết |
-| Build tool | Cách resolve dependency và thực thi build | Phiên bản Maven/Gradle wrapper tương thích với JDK và plugin đang dùng |
+| Java JDK | Language features, bytecode, JDK APIs, and JVM used to compile/run | Minimum version required by Spring Boot, Spring AI, and provider libraries; actual JDK in the deployment environment |
+| Spring Boot | Foundation for configuration management, auto-configuration, dependencies, and application lifecycle | Versions of Spring Framework, Spring Security, Spring Web, and libraries managed with that release |
+| Spring AI | Abstractions such as `ChatModel`, `ChatClient`, `Prompt`, `ChatResponse`, embeddings, and provider integrations | Compatibility matrix with Spring Boot, Java, and starter names in that exact release train |
+| Provider starter | Connection to a specific model provider | Artifact availability in the selected release, Java SDK, model capabilities, and required configuration |
+| Build tool | How dependencies are resolved and builds are executed | Maven/Gradle wrapper version compatible with the JDK and plugins in use |
 
-JDK cài trên máy không nhất thiết là JDK mà build thực sự sử dụng. Maven có thể chạy bằng `JAVA_HOME`, còn Gradle có thể dùng JVM của Gradle daemon hoặc toolchain được cấu hình riêng. Môi trường CI, container và máy chủ triển khai cũng cần được kiểm tra độc lập.
+The JDK installed on your machine is not necessarily the JDK the build actually uses. Maven can run using `JAVA_HOME`, while Gradle may use the Gradle daemon's JVM or a separately configured toolchain. CI environments, containers, and deployment servers must also be checked independently.
 
-### 2. Chọn release train Spring AI làm điểm bắt đầu
+### 2. Start by Choosing a Spring AI Release Train
 
-Spring AI phát hành các artifact theo một dòng phiên bản (release train). Các module cùng release train được thiết kế để phối hợp với nhau. Vì vậy, khi chọn `spring-ai-core`, starter cho provider, module vector store hoặc module khác, nên giữ chúng trong cùng một release train và để BOM quản lý phiên bản.
+Spring AI publishes artifacts under a release train. Modules within the same release train are designed to work together. Therefore, when choosing `spring-ai-core`, a provider starter, a vector store module, or other modules, keep them in the same release train and let the BOM manage versions.
 
-Thứ tự chọn phiên bản nên là:
+The version selection order should be:
 
-1. Xác định yêu cầu chức năng và provider cần dùng, ví dụ chat, embedding, image input hoặc tool calling.
-2. Chọn release Spring AI có các tích hợp cần thiết.
-3. Mở tài liệu chính thức của đúng release để kiểm tra phiên bản Spring Boot và Java được hỗ trợ.
-4. Chọn một phiên bản Spring Boot nằm trong dải được release đó hỗ trợ.
-5. Chọn JDK đáp ứng yêu cầu của cả Spring Boot, Spring AI, provider starter và môi trường triển khai.
-6. Xác nhận phiên bản Maven hoặc Gradle wrapper có thể chạy với JDK đã chọn.
+1. Identify the functional requirements and providers needed, such as chat, embedding, image input, or tool calling.
+2. Choose a Spring AI release that includes the required integrations.
+3. Open the official documentation for that exact release to verify supported Spring Boot and Java versions.
+4. Select a Spring Boot version within the range supported by that release.
+5. Select a JDK that satisfies the requirements of Spring Boot, Spring AI, the provider starter, and the deployment environment.
+6. Confirm that the Maven or Gradle wrapper version can run with the chosen JDK.
 
-Không suy ra tương thích chỉ từ việc hai artifact có thể được tải xuống từ Maven Central. Việc resolve thành công không chứng minh chúng được kiểm thử cùng nhau hoặc có thể khởi động ổn định.
+Do not infer compatibility just because two artifacts can be downloaded from Maven Central. Resolving successfully does not prove they were tested together or can start up reliably.
 
-**Nguồn để xác minh phiên bản:** tài liệu yêu cầu hệ thống và hướng dẫn cài đặt của đúng release Spring AI; ghi chú phát hành Spring AI và Spring Boot; tài liệu của provider starter; metadata artifact và dependency management chính thức. Nếu tài liệu không công bố một tổ hợp cụ thể, hãy ghi nhận là chưa xác minh thay vì tự suy đoán.
+**Sources to verify versions:** the system requirements and installation guide for the exact Spring AI release; Spring AI and Spring Boot release notes; provider starter documentation; official artifact metadata and dependency management. If the documentation does not state a specific combination, record it as unverified rather than guessing.
 
-### 3. Đọc ma trận tương thích đúng cách
+### 3. Read the Compatibility Matrix Properly
 
-Khi tra tài liệu, cần xác định chính xác trang đó áp dụng cho nhánh phiên bản nào. Hướng dẫn của nhánh snapshot, milestone hoặc release mới có thể khác với bản ổn định mà dự án đang dùng.
+When consulting documentation, verify exactly which version branch the page applies to. Guides for a snapshot, milestone, or newer release may differ from the stable release your project uses.
 
-| Thông tin cần tìm | Câu hỏi cần trả lời |
+| Information to look up | Questions to answer |
 | --- | --- |
-| Phiên bản Spring AI | Tài liệu đang nói về release ổn định, milestone hay snapshot? |
-| Spring Boot | Release train hỗ trợ những nhánh Boot nào? Có yêu cầu phiên bản tối thiểu hoặc tối đa không? |
-| Java | JDK tối thiểu là bao nhiêu? Phiên bản JDK dự định triển khai có nằm trong phạm vi hỗ trợ không? |
-| Provider | Starter cần dùng có tồn tại trong release đó không? Có yêu cầu SDK hoặc cấu hình riêng không? |
-| Module bổ sung | Vector store, observability, MCP hoặc module khác có cùng release train và yêu cầu tương thích riêng không? |
-| Build tool | Maven/Gradle và plugin có hỗ trợ JDK đã chọn không? |
+| Spring AI version | Does the documentation describe a stable release, milestone, or snapshot? |
+| Spring Boot | Which Boot branches does the release train support? Is there a minimum or maximum version requirement? |
+| Java | What is the minimum JDK? Is the intended deployment JDK within the supported range? |
+| Provider | Does the required starter exist in that release? Does it have separate SDK or configuration requirements? |
+| Additional modules | Do vector store, observability, MCP, or other modules belong to the same release train and have their own compatibility requirements? |
+| Build tool | Do Maven/Gradle and plugins support the chosen JDK? |
 
-Một bộ phiên bản phù hợp phải thỏa mãn đồng thời tất cả các điều kiện. Nếu ứng dụng đang bị ràng buộc bởi một phiên bản Spring Boot cũ, hãy tìm release Spring AI hỗ trợ phiên bản đó. Nếu không có release phù hợp với yêu cầu chức năng, cần cân nhắc nâng Spring Boot hoặc điều chỉnh phạm vi tích hợp.
+A valid version set must satisfy all conditions simultaneously. If the application is constrained to an older Spring Boot version, look for a Spring AI release that supports that version. If no release meets the functional requirements, consider upgrading Spring Boot or adjusting the integration scope.
 
-### 4. Quản lý dependency Spring AI bằng BOM
+### 4. Manage Spring AI Dependencies with a BOM
 
-BOM (Bill of Materials) khai báo tập phiên bản dependency đã được căn chỉnh. Spring AI cung cấp BOM để các artifact thuộc cùng release train sử dụng phiên bản nhất quán. Khi đã import BOM, thường không cần khai báo version riêng cho từng starter Spring AI.
+A BOM (Bill of Materials) declares an aligned set of dependency versions. Spring AI provides a BOM so artifacts belonging to the same release train use consistent versions. Once the BOM is imported, you usually do not need to declare individual versions for each Spring AI starter.
 
-Ví dụ phần dependency management của Maven:
+Example Maven dependency management section:
 
 ```xml
 <properties>
-    <!-- Chọn giá trị từ release train đã xác minh. -->
+    <!-- Choose a value from a verified release train. -->
     <spring-ai.version>SPRING_AI_RELEASE_VERSION</spring-ai.version>
 </properties>
 
@@ -90,7 +90,7 @@ Ví dụ phần dependency management của Maven:
 </dependencyManagement>
 
 <dependencies>
-    <!-- Ví dụ starter; xác nhận tên artifact trong tài liệu release đã chọn. -->
+    <!-- Example starter; confirm the artifact name in the selected release documentation. -->
     <dependency>
         <groupId>org.springframework.ai</groupId>
         <artifactId>spring-ai-starter-model-openai</artifactId>
@@ -98,9 +98,9 @@ Ví dụ phần dependency management của Maven:
 </dependencies>
 ```
 
-`SPRING_AI_RELEASE_VERSION` là chỗ giữ chỗ trong ví dụ; thay bằng số phiên bản ổn định đã chọn trước khi build. Phiên bản Spring Boot được khai báo riêng trong `spring-boot-starter-parent` hoặc qua Spring Boot BOM theo cách quản lý dependency của dự án. Chọn phiên bản Boot theo ma trận tương thích của release Spring AI đang dùng.
+`SPRING_AI_RELEASE_VERSION` is a placeholder in the example; replace it with the chosen stable version number before building. The Spring Boot version is declared separately in `spring-boot-starter-parent` or via the Spring Boot BOM depending on your project's dependency management setup. Choose the Boot version according to the compatibility matrix of the Spring AI release you use.
 
-Với Gradle Kotlin DSL, có thể import BOM bằng platform:
+With Gradle Kotlin DSL, you can import the BOM using `platform`:
 
 ```kotlin
 val springAiVersion = "SPRING_AI_RELEASE_VERSION"
@@ -111,56 +111,56 @@ dependencies {
 }
 ```
 
-Thay `SPRING_AI_RELEASE_VERSION` bằng phiên bản thực tế. Tên starter trong ví dụ chỉ minh họa cho một provider; hãy dùng đúng artifact được tài liệu của release đó công bố. Nếu dự án dùng provider khác, chỉ thêm starter tương ứng và tránh đưa nhiều provider không cần thiết vào classpath.
+Replace `SPRING_AI_RELEASE_VERSION` with the actual version. The starter name in the example illustrates just one provider; use the exact artifact published in that release's documentation. If the project uses a different provider, add only the corresponding starter and avoid putting unnecessary providers on the classpath.
 
-Không nên trộn các module Spring AI có version rời rạc, ví dụ `spring-ai-core` ở một release nhưng provider starter ở release khác. Cũng không nên ghi đè thủ công phiên bản Spring Framework hoặc thư viện nền do Spring Boot quản lý nếu chưa có lý do và kiểm tra tương thích cụ thể.
+Do not mix Spring AI modules from disparate versions, such as `spring-ai-core` from one release and a provider starter from another. Nor should you manually override versions of Spring Framework or foundational libraries managed by Spring Boot without a specific reason and compatibility verification.
 
-### 5. Chọn JDK cho phát triển, build và triển khai
+### 5. Choose the JDK for Development, Build, and Deployment
 
-Phân biệt ba môi trường:
+Distinguish three environments:
 
-- **Máy phát triển:** JDK mà IDE, terminal và build tool sử dụng.
-- **CI/build:** JDK dùng để biên dịch, chạy test và đóng gói ứng dụng.
-- **Runtime:** JRE/JDK trong container hoặc máy chủ chạy ứng dụng.
+- **Development machine:** The JDK used by the IDE, terminal, and build tool.
+- **CI/build:** The JDK used to compile, run tests, and package the application.
+- **Runtime:** The JRE/JDK inside the container or server running the application.
 
-Các môi trường này cần nhất quán về mức Java mà ứng dụng nhắm tới. Nếu compile bằng JDK mới nhưng triển khai trên runtime cũ hơn, ứng dụng có thể lỗi do bytecode hoặc API không được hỗ trợ.
+These environments must be consistent regarding the Java level the application targets. If you compile with a newer JDK but deploy on an older runtime, the application may fail due to unsupported bytecode or APIs.
 
-Với Maven, cấu hình `maven.compiler.release` hoặc thuộc tính `java.version` theo phiên bản Java mà bộ Spring Boot/Spring AI đã chọn hỗ trợ. Với Gradle, dùng Java toolchain để chỉ định compiler và kiểm tra JVM chạy Gradle daemon. Không chỉ dựa vào cấu hình IDE vì CI và runtime có thể dùng JDK khác.
+With Maven, configure `maven.compiler.release` or the `java.version` property to match the Java version supported by the chosen Spring Boot/Spring AI combination. With Gradle, use a Java toolchain to specify the compiler and verify the JVM running the Gradle daemon. Do not rely solely on IDE settings because CI and runtime may use different JDKs.
 
-Ví dụ Gradle Kotlin DSL:
+Example Gradle Kotlin DSL:
 
 ```kotlin
 java {
     toolchain {
-        // Thay bằng mức Java được bộ phiên bản đã chọn hỗ trợ.
+        // Replace with the Java level supported by the chosen version set.
         languageVersion = JavaLanguageVersion.of(JAVA_VERSION)
     }
 }
 ```
 
-`JAVA_VERSION` trong ví dụ là chỗ giữ chỗ, cần thay bằng số nguyên phiên bản Java thực tế. Sau đó xác nhận `java -version`, `./mvnw -version` hoặc `./gradlew -version` và cấu hình image runtime cho cùng mức tương thích.
+`JAVA_VERSION` in the example is a placeholder and must be replaced with the actual Java version integer. Afterward, confirm `java -version`, `./mvnw -version` or `./gradlew -version`, and configure the runtime image for the same compatibility level.
 
-### 6. Chọn đúng starter và tránh phụ thuộc thừa
+### 6. Select the Right Starter and Avoid Unnecessary Dependencies
 
-Spring AI có nhiều nhóm tích hợp. Tùy release, tên artifact và cách tổ chức starter có thể thay đổi; vì vậy hãy tra danh mục dependency của chính phiên bản đã chọn.
+Spring AI includes multiple integration groups. Depending on the release, artifact names and starter organization may change; therefore, look up the dependency catalog for the exact version chosen.
 
-| Nhu cầu | Nhóm dependency cần tìm |
+| Need | Dependency group to look for |
 | --- | --- |
-| Gọi mô hình chat | Chat model starter của provider |
-| Tạo embedding | Embedding model starter phù hợp |
-| Lưu và truy vấn vector | Vector store integration tương ứng hệ quản trị dữ liệu |
-| Truy xuất dữ liệu | Các abstraction hoặc module hỗ trợ retrieval cần thiết cho kiến trúc ứng dụng |
-| Quan sát lời gọi AI | Tích hợp metrics, tracing và observability được release hỗ trợ |
+| Call chat models | Provider's chat model starter |
+| Generate embeddings | Suitable embedding model starter |
+| Store and query vectors | Vector store integration matching the data store |
+| Retrieve data | Retrieval abstractions or support modules required by the application architecture |
+| Observe AI calls | Metrics, tracing, and observability integrations supported by the release |
 
-Không phải provider nào cũng hỗ trợ mọi tính năng giống nhau. Trước khi chọn starter, kiểm tra model dự kiến có hỗ trợ modality, streaming, structured output, tool calling và giới hạn context cần dùng hay không. Tính năng có thể phụ thuộc đồng thời vào phiên bản Spring AI, provider API và model cụ thể.
+Not every provider supports the exact same features. Before picking a starter, verify whether the target model supports the modalities, streaming, structured output, tool calling, and context limits you need. Features may depend simultaneously on the Spring AI version, the provider API, and the specific model.
 
-Chỉ thêm dependency cho khả năng ứng dụng thực sự sử dụng. Classpath nhỏ hơn giúp giảm xung đột dependency, thời gian build và bề mặt cấu hình. Nếu cần nhiều provider để fallback hoặc so sánh, hãy thiết kế rõ bean, qualifier và cấu hình riêng thay vì để auto-configuration tạo ra các bean không xác định.
+Only add dependencies for capabilities the application actually uses. A smaller classpath reduces dependency conflicts, build time, and configuration surface area. If you need multiple providers for fallback or comparison, design explicit beans, qualifiers, and separate configurations instead of letting auto-configuration create ambiguous beans.
 
-### 7. Kiểm tra dependency graph sau khi cấu hình
+### 7. Inspect the Dependency Graph After Configuration
 
-Sau khi cập nhật BOM và starter, chạy build từ wrapper của dự án để kiểm tra đúng phiên bản build tool mà nhóm đã khóa.
+After updating the BOM and starters, run the build via the project's wrapper to verify with the exact build tool version locked by the team.
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw -version
@@ -169,9 +169,9 @@ Với Maven:
 ./mvnw clean verify
 ```
 
-Trên Windows có thể dùng `mvnw.cmd` thay cho `./mvnw`.
+On Windows, you can use `mvnw.cmd` instead of `./mvnw`.
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew -version
@@ -180,62 +180,62 @@ Với Gradle:
 ./gradlew clean test
 ```
 
-Trên Windows có thể dùng `gradlew.bat` thay cho `./gradlew`.
+On Windows, you can use `gradlew.bat` instead of `./gradlew`.
 
-Khi đọc kết quả, kiểm tra:
+When reviewing the output, check that:
 
-- Tất cả artifact Spring AI được resolve về release train dự định.
-- Chỉ có starter/provider cần thiết xuất hiện trong runtime classpath.
-- Không có phiên bản Spring Framework, Reactor, Jackson hoặc thư viện nền bị kéo lệch khỏi bộ dependency management ngoài dự kiến.
-- Không có dependency bị ép phiên bản bởi constraint, exclusion hoặc khai báo version trực tiếp mà nhóm không chủ ý.
-- Build và test chạy bằng đúng JDK mục tiêu.
+- All Spring AI artifacts resolve to the intended release train.
+- Only the necessary starters/providers appear on the runtime classpath.
+- No versions of Spring Framework, Reactor, Jackson, or foundational libraries are unexpectedly pulled away from the managed dependency set.
+- No dependencies have their versions forced via constraints, exclusions, or direct version declarations unintended by the team.
+- The build and tests run with the exact target JDK.
 
-Nếu build thành công nhưng ứng dụng lỗi khi khởi động, kiểm tra log auto-configuration, bean bị thiếu hoặc trùng, cấu hình provider và biến môi trường. Nếu build thất bại khi resolve dependency, xem lại tọa độ artifact, repository, BOM và phiên bản release; không sửa bằng cách thêm version ngẫu nhiên vào từng dependency.
+If the build succeeds but the application fails at startup, check the auto-configuration logs, missing or duplicate beans, provider configuration, and environment variables. If the build fails while resolving dependencies, review artifact coordinates, repositories, the BOM, and the release version; do not fix it by adding arbitrary versions to individual dependencies.
 
-### 8. Khóa phiên bản để tái lập build
+### 8. Lock Versions for Reproducible Builds
 
-Khi đã chọn được tổ hợp tương thích, ghi lại ít nhất:
+Once a compatible combination has been chosen, record at least:
 
-| Thành phần | Giá trị cần lưu |
+| Component | Value to record |
 | --- | --- |
-| JDK | Nhà phân phối và phiên bản JDK dùng trong CI/runtime |
-| Spring Boot | Phiên bản parent hoặc BOM |
+| JDK | JDK vendor and version used in CI/runtime |
+| Spring Boot | Parent or BOM version |
 | Spring AI | Release train/BOM version |
-| Provider | Starter, model và phiên bản API nếu có cấu hình |
-| Build tool | Maven/Gradle wrapper và phiên bản plugin liên quan |
-| Runtime image | Image nền và tag đã khóa |
+| Provider | Starter, model, and API version if configured |
+| Build tool | Maven/Gradle wrapper and related plugin versions |
+| Runtime image | Base image and pinned tag |
 
-Commit Maven Wrapper hoặc Gradle Wrapper cùng cấu hình build để các máy dùng cùng phiên bản build tool. Trong CI, khai báo JDK cụ thể và dùng wrapper. Với container, tránh tag image quá chung chung nếu cần build có thể tái lập; cập nhật image cần đi cùng kiểm thử.
+Commit the Maven Wrapper or Gradle Wrapper along with the build configuration so all machines use the same build tool version. In CI, explicitly declare the JDK and use the wrapper. For containers, avoid overly generic image tags when reproducible builds are needed; image updates should be accompanied by testing.
 
-Không dùng `SNAPSHOT`, milestone hoặc phiên bản thử nghiệm trong môi trường phát hành nếu chưa có chủ đích rõ ràng. Nếu cần thử bản preview để đánh giá tính năng, hãy tách khỏi cấu hình ổn định và ghi lại chính xác repository cùng version được sử dụng.
+Do not use `SNAPSHOT`, milestone, or preview versions in production environments without clear intent. If you need to evaluate a preview build for a feature, separate it from the stable configuration and record the exact repository and version used.
 
-### 9. Quy trình nâng cấp khi cần đổi phiên bản
+### 9. Upgrade Workflow When Changing Versions
 
-Khi nâng Spring Boot hoặc Spring AI, không thay hàng loạt version mà không kiểm soát. Thực hiện theo trình tự:
+When upgrading Spring Boot or Spring AI, do not change versions en masse without control. Follow this sequence:
 
-1. Đọc release notes và hướng dẫn nâng cấp của phiên bản đích.
-2. Kiểm tra lại ma trận Java, Boot, Spring AI và provider starter.
-3. Nâng BOM hoặc parent theo cặp phiên bản đã xác minh.
-4. Kiểm tra thay đổi tên artifact, package, cấu hình và API đã deprecated hoặc bị loại bỏ.
-5. Xem dependency tree để tìm phiên bản xung đột hoặc thư viện bị kéo vào ngoài dự kiến.
-6. Chạy compile, test, kiểm thử khởi động context và một lần gọi provider ở môi trường kiểm thử.
-7. Ghi lại bộ phiên bản mới cùng kết quả xác minh để nhóm có thể tái lập.
+1. Read the release notes and upgrade guide for the target version.
+2. Re-check the Java, Boot, Spring AI, and provider starter compatibility matrix.
+3. Upgrade the BOM or parent as a verified version pair.
+4. Check for changes in artifact names, packages, configuration properties, and deprecated or removed APIs.
+5. Inspect the dependency tree for conflicting versions or unexpectedly pulled libraries.
+6. Run compilation, tests, a context startup test, and a single provider call in a test environment.
+7. Record the new version set along with verification results so the team can reproduce it.
 
-Khi có lỗi, xác định lớp gây lỗi trước: Java compiler/runtime, Spring Boot auto-configuration, Spring AI API, provider SDK hay cấu hình kết nối. Điều này giúp khoanh vùng thay đổi cần thiết và tránh xử lý triệu chứng bằng cách ép phiên bản tùy tiện.
+When errors occur, identify the failing layer first: Java compiler/runtime, Spring Boot auto-configuration, Spring AI API, provider SDK, or connection configuration. This isolates the necessary change and avoids treating symptoms by arbitrarily forcing dependency versions.
 
-### 10. Checklist trước khi bắt đầu phát triển
+### 10. Pre-Development Checklist
 
-- [ ] Đã chọn release train Spring AI có các tính năng cần dùng.
-- [ ] Đã đối chiếu tài liệu đúng release để xác nhận phiên bản Spring Boot hỗ trợ.
-- [ ] JDK trên máy phát triển, CI và runtime đáp ứng yêu cầu.
-- [ ] Maven/Gradle wrapper tương thích với JDK.
-- [ ] Spring AI BOM quản lý các artifact Spring AI cùng release train.
-- [ ] Tên provider starter được xác nhận trong tài liệu phiên bản đã chọn.
-- [ ] Không khai báo version riêng gây lệch BOM ngoài chủ ý.
-- [ ] Dependency tree không có xung đột ngoài dự kiến.
-- [ ] Build, test và khởi động ứng dụng thành công trong môi trường kiểm thử.
-- [ ] Bộ phiên bản đã xác minh được ghi nhận trong repository hoặc tài liệu dự án.
+- [ ] Selected a Spring AI release train that includes the required features.
+- [ ] Cross-checked the exact release's documentation to confirm supported Spring Boot versions.
+- [ ] JDKs on development machine, CI, and runtime meet the requirements.
+- [ ] Maven/Gradle wrapper is compatible with the JDK.
+- [ ] Spring AI BOM manages Spring AI artifacts from the same release train.
+- [ ] Provider starter name is confirmed in the chosen version's documentation.
+- [ ] No individual versions are declared that unintentionally diverge from the BOM.
+- [ ] Dependency tree has no unexpected conflicts.
+- [ ] Build, tests, and application startup succeed in a test environment.
+- [ ] Verified version set is recorded in the repository or project documentation.
 
-### Tóm tắt
+### Summary
 
-Chọn tổ hợp Java, Spring Boot và Spring AI bằng cách bắt đầu từ release train Spring AI, tra ma trận tương thích chính thức rồi chọn Boot và JDK trong phạm vi hỗ trợ. Dùng BOM để căn chỉnh các artifact Spring AI, chọn đúng provider starter và xác minh dependency graph bằng Maven hoặc Gradle wrapper. Khi đã build và khởi động thành công, khóa lại phiên bản JDK, Boot, Spring AI, provider và build tool để mọi môi trường có thể tái lập cùng một cấu hình.
+Choose a compatible Java, Spring Boot, and Spring AI combination by starting with the Spring AI release train, consulting the official compatibility matrix, and selecting a Boot and JDK version within the supported range. Use a BOM to align Spring AI artifacts, pick the right provider starter, and verify the dependency graph using the Maven or Gradle wrapper. Once the build and startup succeed, lock the JDK, Boot, Spring AI, provider, and build tool versions so every environment can reproduce the exact same configuration.

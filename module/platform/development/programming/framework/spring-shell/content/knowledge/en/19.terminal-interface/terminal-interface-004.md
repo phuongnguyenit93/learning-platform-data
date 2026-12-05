@@ -1,131 +1,131 @@
-# Theme, style và tài nguyên hiển thị theo từng nhánh
+# Themes, Styles, and Display Resources by Category
 
-Terminal có thể hiển thị nhiều hơn văn bản thuần: tiêu đề in đậm, màu cho trạng thái, ký hiệu thành công hoặc lỗi, checkbox và hoạt ảnh tiến trình. Nếu mỗi command tự chọn màu và tự viết ký hiệu, giao diện nhanh chóng thiếu nhất quán; khi đổi terminal hoặc cần chế độ không màu, việc sửa từng nơi cũng khó khăn.
+A terminal can display more than plain text: bold headings, colors for status, success or error symbols, checkboxes, and progress animations. If every command picks its own colors and writes its own symbols, the interface quickly becomes inconsistent; when switching terminals or needing a colorless mode, updating every single place is also difficult.
 
-Spring Shell 3.3 cung cấp hệ thống theming dựa trên JLine. Một theme gom ba nhánh tài nguyên hiển thị:
+Spring Shell 3.3 provides a JLine-based theming system. A theme groups three categories of display resources:
 
-- **Style:** cách trình bày văn bản như màu chữ, màu nền, in đậm, làm nổi bật, trạng thái được chọn hoặc bị vô hiệu hóa.
-- **Figure:** ký hiệu dùng trong giao diện như dấu tick, dấu lỗi, cảnh báo, mũi tên và checkbox.
-- **Spinner:** các khung ký tự luân phiên để biểu diễn một công việc đang diễn ra.
+- **Style:** text presentation such as foreground color, background color, bold, highlight, selected, or disabled states.
+- **Figure:** symbols used in the interface such as tick marks, error marks, warnings, arrows, and checkboxes.
+- **Spinner:** alternating character frames to represent an ongoing task.
 
-Ba nhánh này được tổ chức trong `ThemeSettings`, gắn với một tên qua `Theme` và được tra cứu bằng `ThemeResolver`. Nhờ vậy, command hoặc thành phần giao diện có thể dùng tên tag mang ý nghĩa như tiêu đề, lỗi hay cảnh báo; theme quyết định cách hiển thị cụ thể.
+These three categories are organized in `ThemeSettings`, bound to a name via `Theme`, and looked up using `ThemeResolver`. As a result, commands or UI components can use meaningful tag names such as title, error, or warning; the theme decides the concrete presentation.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt style, figure và spinner trong Spring Shell.
-- Sử dụng theme mặc định và theme `dump`.
-- Tạo `StyleSettings`, `FigureSettings`, `SpinnerSettings` tùy chỉnh.
-- Đóng gói các nhánh tài nguyên trong `ThemeSettings` và đăng ký `Theme` thành Spring bean.
-- Chọn theme bằng `spring.shell.theme.name`.
-- Dùng `ThemeResolver` để tra cứu style, figure và spinner.
-- Áp dụng theme riêng cho một màn hình `TerminalUI`.
-- Viết output có khả năng hoạt động trên terminal không hỗ trợ màu hoặc Unicode.
+- Distinguish styles, figures, and spinners in Spring Shell.
+- Use the default theme and the `dump` theme.
+- Create custom `StyleSettings`, `FigureSettings`, and `SpinnerSettings`.
+- Bundle the resource categories in `ThemeSettings` and register a `Theme` as a Spring bean.
+- Select a theme using `spring.shell.theme.name`.
+- Use `ThemeResolver` to look up styles, figures, and spinners.
+- Apply a dedicated theme to a `TerminalUI` screen.
+- Write output capable of working on terminals that do not support colors or Unicode.
 
-> Ví dụ sử dụng API Spring Shell 3.3.x và JLine 3. Các lớp và package trong bài thuộc mô hình Spring Shell 3.x; hãy đối chiếu API đúng phiên bản khi nâng cấp framework.
+> Examples use Spring Shell 3.3.x and JLine 3 APIs. Classes and packages in this lesson belong to the Spring Shell 3.x model; verify against the exact version's API when upgrading the framework.
 
-## 1. Cấu trúc của một theme
+## 1. Structure of a Theme
 
-Một theme gồm một tên và một tập hợp cài đặt hiển thị. `ThemeSettings` gom các nhánh tài nguyên:
+A theme consists of a name and a set of display settings. `ThemeSettings` groups the resource categories:
 
 ~~~mermaid
 flowchart TD
-    A[Theme: tên và settings] --> B[ThemeSettings]
+    A[Theme: name and settings] --> B[ThemeSettings]
     B --> C[StyleSettings]
     B --> D[FigureSettings]
     B --> E[SpinnerSettings]
     C --> F[Style tag: title, value, error, highlight]
     D --> G[Figure tag: tick, warning, error, arrow, checkbox]
     E --> H[Spinner tag: dot, line]
-    I[ThemeResolver] -->|Tra cứu theo tag| C
-    I -->|Tra cứu theo tag| D
-    I -->|Tra cứu theo tag| E
+    I[ThemeResolver] -->|Lookup by tag| C
+    I -->|Lookup by tag| D
+    I -->|Lookup by tag| E
 ~~~
 
-| Nhánh | Đối tượng | Ví dụ tài nguyên |
+| Category | Type | Resource Examples |
 |---|---|---|
-| Kiểu chữ và màu | `StyleSettings` | `title`, `value`, `highlight`, `listLevelError` |
-| Ký hiệu | `FigureSettings` | `tick`, `error`, `warning`, `checkboxOn`, `rightwardsArrow` |
-| Hoạt ảnh | `SpinnerSettings` | `dot`, `line` |
+| Text styling and colors | `StyleSettings` | `title`, `value`, `highlight`, `listLevelError` |
+| Symbols | `FigureSettings` | `tick`, `error`, `warning`, `checkboxOn`, `rightwardsArrow` |
+| Animation | `SpinnerSettings` | `dot`, `line` |
 
-`Theme` là hợp đồng cung cấp tên và `ThemeSettings`. `ThemeRegistry` lưu các theme đã đăng ký. `ThemeResolver` tra cứu các tag theo theme đang hoạt động hoặc theo tên theme được chỉ định.
+`Theme` is the contract providing a name and `ThemeSettings`. `ThemeRegistry` stores registered themes. `ThemeResolver` looks up tags under the active theme or by a specified theme name.
 
-Spring Shell có theme mặc định tên `default`. Theme tích hợp `dump` bỏ màu và hạn chế ký hiệu đặc biệt, phù hợp với terminal đơn giản, log, CI hoặc môi trường cần output dễ đọc dưới dạng văn bản thuần.
+Spring Shell includes a default theme named `default`. The built-in `dump` theme removes colors and avoids special figures, making it suitable for simple terminals, logs, CI, or environments needing readable plain-text output.
 
-## 2. Style: màu sắc và cách nhấn mạnh văn bản
+## 2. Style: Colors and Text Emphasis
 
-`StyleSettings` định nghĩa các style có ý nghĩa trong giao diện. Thay vì gắn trực tiếp một màu vào từng dòng output, ứng dụng dùng các tag ngữ nghĩa:
+`StyleSettings` defines meaningful styles in the UI. Instead of attaching a color directly to each line of output, the application uses semantic tags:
 
-| Tag/thuộc tính | Mục đích |
+| Tag/Property | Purpose |
 |---|---|
-| `title()` | Tiêu đề |
-| `value()` | Giá trị hiển thị |
-| `listKey()` và `listValue()` | Tên và giá trị trong danh sách |
-| `listLevelInfo()` | Nội dung mức thông tin |
-| `listLevelWarn()` | Nội dung cảnh báo |
-| `listLevelError()` | Nội dung lỗi |
-| `highlight()` | Nội dung được làm nổi bật |
-| `itemEnabled()` / `itemDisabled()` | Trạng thái có thể hoặc không thể chọn |
-| `itemSelected()` / `itemUnselected()` | Trạng thái được chọn hoặc chưa chọn |
-| `itemSelector()` | Dấu chỉ mục đang chọn |
-| `background()`, `dialogBackground()` | Nền nội dung hoặc hộp thoại |
-| `buttonBackground()`, `menubarBackground()`, `statusbarBackground()` | Nền các vùng giao diện tương ứng |
+| `title()` | Title |
+| `value()` | Displayed value |
+| `listKey()` and `listValue()` | Key and value in a list |
+| `listLevelInfo()` | Info-level content |
+| `listLevelWarn()` | Warning content |
+| `listLevelError()` | Error content |
+| `highlight()` | Highlighted content |
+| `itemEnabled()` / `itemDisabled()` | Selectable or disabled item state |
+| `itemSelected()` / `itemUnselected()` | Selected or unselected item state |
+| `itemSelector()` | Currently selected index indicator |
+| `background()`, `dialogBackground()` | Content or dialog background |
+| `buttonBackground()`, `menubarBackground()`, `statusbarBackground()` | Background of the corresponding UI regions |
 
-Các hằng số như `StyleSettings.TAG_TITLE`, `StyleSettings.TAG_LEVEL_ERROR` và `StyleSettings.TAG_HIGHLIGHT` đại diện cho những tag này. Dùng hằng số giúp tránh gõ sai tên tag.
+Constants such as `StyleSettings.TAG_TITLE`, `StyleSettings.TAG_LEVEL_ERROR`, and `StyleSettings.TAG_HIGHLIGHT` represent these tags. Using constants helps avoid typos in tag names.
 
-### Cú pháp style của JLine
+### JLine Style Syntax
 
-Spring Shell dùng `AttributedString` và `AttributedStyle` của JLine. Style expression có thể kết hợp nhiều thuộc tính bằng dấu phẩy:
+Spring Shell uses JLine's `AttributedString` and `AttributedStyle`. A style expression can combine multiple attributes separated by commas:
 
-| Expression | Ý nghĩa |
+| Expression | Meaning |
 |---|---|
-| `bold` | In đậm |
-| `fg:cyan` | Màu chữ cyan |
-| `fg:red` | Màu chữ đỏ |
-| `bold,fg:bright-white` | Chữ trắng sáng và in đậm |
-| `bg:blue` | Nền xanh dương |
-| `fg-rgb:#ff3333` | Màu chữ RGB |
-| `italic,underline` | In nghiêng và gạch chân |
+| `bold` | Bold text |
+| `fg:cyan` | Cyan foreground text |
+| `fg:red` | Red foreground text |
+| `bold,fg:bright-white` | Bright white bold text |
+| `bg:blue` | Blue background |
+| `fg-rgb:#ff3333` | RGB foreground text |
+| `italic,underline` | Italic and underlined |
 
-JLine hỗ trợ các màu cơ bản `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white` và các dạng rút gọn tương ứng. Tiền tố `bright-` hoặc `!` yêu cầu màu sáng. Với màu RGB, dùng dạng `fg-rgb:#RRGGBB` hoặc `bg-rgb:#RRGGBB`.
+JLine supports the basic colors `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white` and their corresponding short forms. The prefix `bright-` or `!` requests a bright color. For RGB colors, use `fg-rgb:#RRGGBB` or `bg-rgb:#RRGGBB`.
 
-Có thể chỉ định biểu thức dự phòng bằng cú pháp `spec:=fallback`. Ví dụ:
+You can specify a fallback expression using the `spec:=fallback` syntax. For example:
 
 ~~~text
 fg-rgb:#ff3333:=fg:red
 ~~~
 
-Nếu terminal hoặc parser không xử lý được màu RGB, biểu thức dự phòng dùng màu đỏ cơ bản. Những thuộc tính như `bold`, `faint`, `italic`, `underline`, `inverse` và `crossed-out` có thể kết hợp với màu.
+If the terminal or parser cannot process RGB colors, the fallback expression uses basic red. Attributes such as `bold`, `faint`, `italic`, `underline`, `inverse`, and `crossed-out` can be combined with colors.
 
-## 3. Figure: ký hiệu cho trạng thái và điều hướng
+## 3. Figure: Symbols for Status and Navigation
 
-`FigureSettings` quản lý ký tự hoặc biểu tượng xuất hiện trong giao diện. Các tag thường dùng:
+`FigureSettings` manages characters or symbols that appear in the UI. Commonly used tags:
 
-| Tag/thuộc tính | Mục đích |
+| Tag/Property | Purpose |
 |---|---|
-| `tick()` | Dấu xác nhận thành công |
-| `info()` | Ký hiệu thông tin |
-| `warning()` | Ký hiệu cảnh báo |
-| `error()` | Ký hiệu lỗi |
-| `checkboxOn()` / `checkboxOff()` | Checkbox bật/tắt |
-| `leftwardsArrow()` / `righwardsArror()` | Mũi tên trái/phải |
-| `upwardsArrow()` / `downwardsArror()` | Mũi tên lên/xuống |
-| `questionMark()` | Ký hiệu câu hỏi |
-| `leftPointingQuotation()` / `rightPointingQuotation()` | Dấu chỉ hướng hoặc trích dẫn |
+| `tick()` | Success confirmation mark |
+| `info()` | Info symbol |
+| `warning()` | Warning symbol |
+| `error()` | Error symbol |
+| `checkboxOn()` / `checkboxOff()` | Checked/unchecked checkbox |
+| `leftwardsArrow()` / `righwardsArror()` | Left/right arrow |
+| `upwardsArrow()` / `downwardsArror()` | Up/down arrow |
+| `questionMark()` | Question mark symbol |
+| `leftPointingQuotation()` / `rightPointingQuotation()` | Directional indicator or quotation mark |
 
-Tên một số phương thức trong API có cách viết đặc biệt, chẳng hạn `downwardsArror()` và `righwardsArror()`. Khi dùng trực tiếp, hãy tham chiếu đúng tên trong API 3.3.
+Some method names in the API have specific spellings, such as `downwardsArror()` and `righwardsArror()`. When calling them directly, refer to the exact names in the 3.3 API.
 
-Figure giúp người dùng nhận biết trạng thái nhanh hơn, nhưng không nên chỉ dựa vào biểu tượng. Ví dụ, hãy hiển thị cả `✔ Đã lưu` hoặc `✖ Không thể kết nối` để thông tin vẫn rõ khi terminal không hỗ trợ ký tự hoặc người dùng không phân biệt được hình dạng.
+Figures help users recognize status faster, but you should not rely solely on icons. For example, display `✔ Saved` or `✖ Cannot connect` so the information remains clear when the terminal does not support the character or a user cannot distinguish the shape.
 
-## 4. Spinner: tài nguyên cho trạng thái đang xử lý
+## 4. Spinner: Resources for In-Progress States
 
-`SpinnerSettings` cung cấp các spinner theo tag. Spring Shell 3.3 có hai lựa chọn tích hợp:
+`SpinnerSettings` provides spinners by tag. Spring Shell 3.3 has two built-in options:
 
-- `SpinnerSettings.TAG_DOT`: spinner dạng dấu chấm.
-- `SpinnerSettings.TAG_LINE`: spinner dạng đường/quay.
+- `SpinnerSettings.TAG_DOT`: dot-style spinner.
+- `SpinnerSettings.TAG_LINE`: line/rotating spinner.
 
-Mỗi `Spinner` gồm một mảng các frame và khoảng thời gian ước tính giữa các lần đổi frame. Kiểu `Spinner` nằm trong package `org.springframework.shell.component.view.control` và có factory `Spinner.of(String[] frames, int interval)`.
+Each `Spinner` consists of an array of frames and an estimated interval between frame transitions. The `Spinner` type resides in the `org.springframework.shell.component.view.control` package and has the factory method `Spinner.of(String[] frames, int interval)`.
 
-Ví dụ tạo spinner riêng:
+Example of creating a custom spinner:
 
 ~~~java
 import org.springframework.shell.component.view.control.Spinner;
@@ -135,13 +135,13 @@ Spinner spinner = Spinner.of(
         100);
 ~~~
 
-Trong ví dụ, các frame luân phiên theo khoảng 100 mili giây. Khoảng thời gian thực tế phụ thuộc tần suất terminal được vẽ lại; đây là nhịp ước tính, không phải bộ định thời chính xác.
+In this example, the frames cycle roughly every 100 milliseconds. The actual timing depends on how frequently the terminal is redrawn; this is an estimated cadence, not a precision timer.
 
-Spinner phù hợp với thao tác kéo dài trong terminal tương tác. Với chế độ non-interactive hoặc output được chuyển hướng vào file, nên ưu tiên thông báo theo dòng hoặc phần trăm tiến độ để tránh tạo ký tự điều khiển không cần thiết.
+Spinners suit long-running operations in an interactive terminal. For non-interactive mode or output redirected to a file, prefer line-by-line messages or percentage progress to avoid generating unnecessary control characters.
 
-## 5. Tạo theme tùy chỉnh
+## 5. Creating a Custom Theme
 
-Để tạo theme riêng, triển khai các nhánh tài nguyên và ghép chúng trong một lớp kế thừa `ThemeSettings`. Ví dụ dưới đây tạo theme `ocean` với màu xanh cyan, ký hiệu trạng thái và spinner dạng dấu chấm.
+To create a custom theme, implement the resource categories and assemble them in a class extending `ThemeSettings`. The example below creates an `ocean` theme with cyan colors, status figures, and a dot spinner.
 
 ~~~java
 import org.springframework.shell.component.view.control.Spinner;
@@ -222,11 +222,11 @@ class OceanThemeSettings extends ThemeSettings {
 }
 ~~~
 
-Các lớp trên chỉ ghi đè những tài nguyên muốn thay đổi. Những style, figure hoặc spinner khác tiếp tục dùng giá trị mặc định mà lớp cơ sở cung cấp.
+The classes above only override the resources they want to change. Other styles, figures, or spinners continue using the default values provided by the base classes.
 
-### Đăng ký Theme thành Spring bean
+### Registering a Theme as a Spring Bean
 
-Spring Shell tìm theme tùy chỉnh thông qua bean `Theme`. Có thể đăng ký bằng `Theme.of(name, settings)`:
+Spring Shell discovers custom themes through `Theme` beans. You can register one using `Theme.of(name, settings)`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -243,11 +243,11 @@ public class TerminalThemeConfiguration {
 }
 ~~~
 
-`Theme` có hai thông tin: tên theme và `ThemeSettings`. `ThemeRegistry` lưu các theme theo tên để `ThemeResolver` có thể tìm đúng cấu hình.
+`Theme` holds two pieces of information: the theme name and `ThemeSettings`. `ThemeRegistry` stores themes by name so `ThemeResolver` can find the matching configuration.
 
-### Chọn theme trong application.yml
+### Selecting a Theme in application.yml
 
-Sau khi đăng ký bean, chọn theme bằng thuộc tính `spring.shell.theme.name`:
+After registering the bean, select the theme with the `spring.shell.theme.name` property:
 
 ~~~yaml
 spring:
@@ -256,7 +256,7 @@ spring:
       name: ocean
 ~~~
 
-Nếu cần output thuần văn bản, đặt:
+If plain-text output is needed, set:
 
 ~~~yaml
 spring:
@@ -265,11 +265,11 @@ spring:
       name: dump
 ~~~
 
-Theme được chọn khi ứng dụng khởi tạo. Chỉ đổi giá trị trong file cấu hình khi ứng dụng đang chạy không tự động làm các view hiện tại thay đổi theme; nếu muốn chọn theme ở runtime, dùng `ThemeResolver` hoặc cấu hình theme cho `TerminalUI` tương ứng.
+The theme is selected when the application starts. Simply changing the value in the configuration file while the application is running does not automatically update existing views; if you want to select a theme at runtime, use `ThemeResolver` or configure the theme on the corresponding `TerminalUI`.
 
-## 6. Dùng ThemeResolver để tra cứu tài nguyên
+## 6. Using ThemeResolver to Look Up Resources
 
-`ThemeResolver` là dịch vụ tra cứu style, figure và spinner theo tag. Trong ứng dụng Spring, có thể inject bean này:
+`ThemeResolver` is the service for looking up styles, figures, and spinners by tag. In a Spring application, you can inject this bean:
 
 ~~~java
 import org.jline.utils.AttributedStyle;
@@ -303,9 +303,9 @@ public class TerminalThemeSupport {
 }
 ~~~
 
-`resolveStyleTag()` trả về style expression theo theme đang hoạt động. `resolveStyle()` chuyển expression đó thành `AttributedStyle` của JLine. `resolveFigureTag()` trả về ký tự tương ứng, còn `resolveSpinnerTag()` trả về một `Spinner`.
+`resolveStyleTag()` returns the style expression under the active theme. `resolveStyle()` converts that expression into JLine's `AttributedStyle`. `resolveFigureTag()` returns the corresponding symbol string, and `resolveSpinnerTag()` returns a `Spinner`.
 
-Nếu cần tra cứu style của một theme cụ thể, dùng overload nhận tên theme:
+If you need to look up a style for a specific theme, use the overload accepting a theme name:
 
 ~~~java
 String oceanTitle = themeResolver.resolveStyleTag(
@@ -313,11 +313,11 @@ String oceanTitle = themeResolver.resolveStyleTag(
         "ocean");
 ~~~
 
-Có thể dùng `themeResolver.themeNames()` để lấy danh sách tên theme đã đăng ký. Nếu tag không có trong theme, hãy kiểm tra tag và việc đăng ký theme thay vì tự ghép ANSI sequence trong code nghiệp vụ.
+You can use `themeResolver.themeNames()` to get the list of registered theme names. If a tag is missing from a theme, check the tag and theme registration instead of manually concatenating ANSI sequences in business code.
 
-## 7. Chọn theme cho một TerminalUI riêng
+## 7. Selecting a Theme for an Individual TerminalUI
 
-Theme toàn ứng dụng được chọn bằng `spring.shell.theme.name`. Với ứng dụng có nhiều màn hình terminal UI, một view có thể cần giao diện riêng. `TerminalUIBuilder` cho phép truyền `ThemeResolver` và tên theme khi tạo UI:
+The application-wide theme is selected using `spring.shell.theme.name`. For applications with multiple terminal UI screens, a single view might need its own look. `TerminalUIBuilder` allows passing a `ThemeResolver` and a theme name when creating the UI:
 
 ~~~java
 import org.jline.terminal.Terminal;
@@ -336,100 +336,100 @@ public TerminalUI createAdminUi(
 }
 ~~~
 
-`TerminalUI` cũng có `setThemeName(...)` và `setThemeResolver(...)`. Các control/view có hỗ trợ theme có thể nhận cùng resolver và tên theme. Điều này cho phép một màn hình chọn theme khác với theme đang hoạt động của shell, miễn là theme đó đã được đăng ký.
+`TerminalUI` also has `setThemeName(...)` and `setThemeResolver(...)`. Controls/views that support theming can receive the same resolver and theme name. This allows one screen to choose a different theme from the shell's active theme, provided that theme is registered.
 
-Không phải mọi command text thông thường đều tự có theme riêng. Cơ chế theme theo view chủ yếu áp dụng cho các thành phần terminal UI dùng `ThemeResolver`. Với output command thông thường, hãy dùng kết quả rendering và style tag được Spring Shell hỗ trợ.
+Not every regular text command automatically has its own theme. Per-view theming mainly applies to terminal UI components that use `ThemeResolver`. For regular command output, use the rendering results and style tags supported by Spring Shell.
 
-## 8. Dùng style tag thay vì gắn màu trực tiếp vào nghiệp vụ
+## 8. Using Style Tags Instead of Hardcoding Colors in Business Logic
 
-Giả sử command hiển thị kết quả kiểm tra:
+Suppose a command displays check results:
 
 ~~~text
-Kiểm tra kết nối
+Connection check
 Database: OK
 Storage: WARNING
 Queue: ERROR
 ~~~
 
-Phần nghiệp vụ nên xác định trạng thái `OK`, `WARNING`, `ERROR`; tầng hiển thị chọn style và figure tương ứng. Khi đổi theme, cùng trạng thái có thể được thể hiện bằng màu và ký hiệu khác mà không sửa logic kiểm tra.
+The business layer should determine the status `OK`, `WARNING`, `ERROR`; the presentation layer selects the corresponding style and figure. When switching themes, the same status can be represented with different colors and symbols without modifying the check logic.
 
-Một số nguyên tắc:
+Some principles:
 
-- Dùng tag ngữ nghĩa như `TAG_TITLE`, `TAG_LEVEL_INFO`, `TAG_LEVEL_WARN`, `TAG_LEVEL_ERROR`.
-- Dùng figure riêng cho thành công, cảnh báo và lỗi.
-- Giữ nguyên nội dung thông tin khi tắt màu.
-- Không nhúng ANSI escape code trực tiếp vào service/domain.
-- Không dùng màu làm dấu hiệu duy nhất; thêm nhãn hoặc ký hiệu.
-- Dùng theme `dump` để kiểm tra output khi không có màu và Unicode.
+- Use semantic tags such as `TAG_TITLE`, `TAG_LEVEL_INFO`, `TAG_LEVEL_WARN`, `TAG_LEVEL_ERROR`.
+- Use distinct figures for success, warning, and error.
+- Keep informational content intact when color is turned off.
+- Do not embed ANSI escape codes directly into service/domain code.
+- Do not use color as the sole indicator; add labels or symbols.
+- Use the `dump` theme to verify output without color and Unicode.
 
-Nếu dùng template StringTemplate (ST), Spring Shell có `StringToStyleExpressionRenderer` để chuyển chuỗi style expression thành định dạng JLine dựa trên `ThemeResolver`. Điều này giúp template dùng tag/style theo theme thay vì chứa mã màu cố định.
+If using StringTemplate (ST) templates, Spring Shell has `StringToStyleExpressionRenderer` to convert style expression strings into JLine formatting based on `ThemeResolver`. This allows templates to use theme-based tags/styles instead of fixed color codes.
 
-## 9. Tương thích terminal và fallback
+## 9. Terminal Compatibility and Fallbacks
 
-Không phải terminal nào cũng hỗ trợ cùng một tập tính năng. Môi trường có thể giới hạn màu, không hỗ trợ true color, hiển thị ký tự Unicode không đúng hoặc xử lý ký tự có độ rộng khác nhau.
+Not all terminals support the same feature set. Environments may limit colors, lack true color support, render Unicode characters incorrectly, or handle character widths differently.
 
-| Khả năng | Rủi ro | Cách xử lý |
+| Capability | Risk | How to Handle |
 |---|---|---|
-| ANSI color | Output có mã escape khi bị redirect hoặc terminal không hỗ trợ | Chọn theme `dump` cho môi trường không màu |
-| RGB/true color | Terminal chỉ hỗ trợ 8 hoặc 16 màu | Dùng biểu thức fallback về màu cơ bản |
-| Unicode figure | Font hoặc encoding không hiển thị đúng ký tự | Dùng ký hiệu ASCII đơn giản hoặc theme `dump` |
-| Spinner animation | CI/log collector không xử lý cập nhật cùng dòng | Dùng thông báo tiến độ theo dòng |
-| Độ rộng ký tự | Emoji hoặc ký tự full-width làm lệch bố cục | Dùng figure có độ rộng ổn định trong bảng/menu |
+| ANSI color | Output has escape codes when redirected or on unsupported terminals | Select the `dump` theme for colorless environments |
+| RGB/true color | Terminal only supports 8 or 16 colors | Use fallback expressions to basic colors |
+| Unicode figure | Font or encoding does not render the character properly | Use simple ASCII symbols or the `dump` theme |
+| Spinner animation | CI/log collectors do not handle in-place line updates | Use line-by-line progress messages |
+| Character width | Emoji or full-width characters misalign layout | Use fixed-width figures in tables/menus |
 
-Một theme tốt vẫn truyền tải đủ ý nghĩa khi màu bị loại bỏ. Ví dụ, `ERROR` nên có nhãn hoặc dấu `!`, không chỉ dùng màu đỏ. Khi cần output có thể lưu vào log, hãy kiểm tra kết quả với `dump`.
+A good theme still conveys full meaning when colors are stripped. For example, `ERROR` should have a label or `!` mark, not rely only on red color. When output needs to be saved in logs, verify the result with `dump`.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Fix |
 |---|---|---|
-| Theme tùy chỉnh không được chọn | Bean `Theme` chưa được đăng ký hoặc tên cấu hình không khớp | Kiểm tra component/configuration scan và `spring.shell.theme.name` |
-| Theme không đổi sau khi sửa YAML | Ứng dụng chưa khởi động lại | Khởi động lại ứng dụng với cấu hình mới |
-| Style tag trả về giá trị không mong đợi | Tag không tồn tại hoặc theme khác đang hoạt động | Kiểm tra hằng số tag và tên theme |
-| Màu không xuất hiện | Terminal không hỗ trợ ANSI hoặc đang dùng theme `dump` | Kiểm tra terminal và theme đang chọn |
-| Ký hiệu bị lỗi font | Terminal không hỗ trợ glyph hoặc encoding | Dùng ASCII figure hoặc theme `dump` |
-| Spinner không chạy | UI không được redraw hoặc đang ở non-interactive mode | Kiểm tra vòng đời view và dùng thông báo theo dòng khi chạy script |
-| Theme của một view không đổi | View chưa nhận `ThemeResolver` hoặc `themeName` | Cấu hình bằng `TerminalUIBuilder` hoặc setter tương ứng |
-| Template không áp dụng style | Renderer chưa được đăng ký với template executor | Kiểm tra cấu hình `StringToStyleExpressionRenderer` |
-| Nội dung chỉ phân biệt bằng màu | Người dùng/terminal không thể nhận ra màu | Bổ sung nhãn và figure cho từng trạng thái |
+| Custom theme is not selected | `Theme` bean is not registered or configured name does not match | Check component/configuration scanning and `spring.shell.theme.name` |
+| Theme does not change after editing YAML | Application has not been restarted | Restart the application with the new configuration |
+| Style tag returns unexpected value | Tag does not exist or another theme is active | Verify tag constants and theme name |
+| Colors do not appear | Terminal does not support ANSI or `dump` theme is active | Check the terminal and selected theme |
+| Broken font symbols | Terminal does not support glyph or encoding | Use ASCII figures or the `dump` theme |
+| Spinner does not animate | UI is not redrawn or is running in non-interactive mode | Check view lifecycle and use line-based messages in scripts |
+| Single view's theme does not change | View has not received `ThemeResolver` or `themeName` | Configure via `TerminalUIBuilder` or corresponding setters |
+| Template does not apply styles | Renderer is not registered with template executor | Check `StringToStyleExpressionRenderer` configuration |
+| Content distinguished only by color | User/terminal cannot perceive color | Add text labels and figures for each status |
 
-## 11. Checklist thiết kế theme
+## 11. Theme Design Checklist
 
-- Tách style, figure và spinner thành ba nhóm tài nguyên rõ ràng.
-- Dùng tag ngữ nghĩa thay vì màu hoặc ký hiệu hard-code.
-- Đăng ký theme tùy chỉnh bằng bean `Theme`.
-- Chọn theme toàn ứng dụng bằng `spring.shell.theme.name`.
-- Dùng `dump` để kiểm tra output không màu và không phụ thuộc ký hiệu đặc biệt.
-- Dùng `ThemeResolver` để tra cứu tag và style expression.
-- Chỉ đặt theme riêng cho view khi UI thực sự cần giao diện khác.
-- Kiểm tra độ rộng ký tự và font của terminal.
-- Không dựa hoàn toàn vào màu để truyền đạt trạng thái.
-- Kiểm tra output ở terminal tương tác và khi chuyển hướng sang file/log.
+- Separate styles, figures, and spinners into three clear resource groups.
+- Use semantic tags instead of hardcoded colors or symbols.
+- Register custom themes using `Theme` beans.
+- Select the application-wide theme via `spring.shell.theme.name`.
+- Use `dump` to test output without color or reliance on special symbols.
+- Use `ThemeResolver` to look up tags and style expressions.
+- Only assign a per-view theme when a UI truly needs a different appearance.
+- Check character widths and terminal fonts.
+- Do not rely solely on color to communicate status.
+- Test output in interactive terminals and when redirected to files/logs.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-Tạo một ứng dụng Spring Shell có command `system status`:
+Create a Spring Shell application with a `system status` command:
 
-1. Hiển thị ba trạng thái `Database`, `Storage` và `Queue`.
-2. Tạo `OceanStyles` để định nghĩa style cho tiêu đề, thông tin, cảnh báo và lỗi.
-3. Tạo `OceanFigures` để định nghĩa ký hiệu thành công, thông tin, cảnh báo và lỗi.
-4. Tạo `OceanSpinners` với spinner riêng bằng `Spinner.of(...)`.
-5. Ghép ba nhóm trong `OceanThemeSettings` và đăng ký bean `Theme` tên `ocean`.
-6. Chọn theme `ocean` bằng `spring.shell.theme.name`.
-7. Chạy command và quan sát style/figure trong terminal hỗ trợ ANSI và Unicode.
-8. Đổi theme sang `dump`, xác nhận thông tin vẫn hiểu được khi không có màu và ký hiệu đặc biệt.
-9. Tạo một `TerminalUI` riêng dùng theme `ocean` qua `TerminalUIBuilder`.
-10. Giải thích sự khác nhau giữa style tag, figure tag và spinner tag; chỉ ra nơi nào cần `ThemeResolver`.
+1. Display three statuses: `Database`, `Storage`, and `Queue`.
+2. Create `OceanStyles` to define styles for title, info, warning, and error.
+3. Create `OceanFigures` to define symbols for success, info, warning, and error.
+4. Create `OceanSpinners` with a custom spinner using `Spinner.of(...)`.
+5. Combine the three groups in `OceanThemeSettings` and register a `Theme` bean named `ocean`.
+6. Select the `ocean` theme with `spring.shell.theme.name`.
+7. Run the command and observe styles/figures in a terminal supporting ANSI and Unicode.
+8. Switch the theme to `dump` and confirm the information remains understandable without colors and special symbols.
+9. Create a separate `TerminalUI` using the `ocean` theme via `TerminalUIBuilder`.
+10. Explain the difference between style tags, figure tags, and spinner tags; indicate where `ThemeResolver` is needed.
 
-Khi hoàn thành, hãy mô tả cách thay đổi theme mà không sửa logic nghiệp vụ của command.
+When finished, describe how to change the theme without modifying the command's business logic.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Theming](https://spring-doc.cn/spring-shell/3.3.3/customization_styling.en.html): hệ thống theme, style, figure và đăng ký theme tùy chỉnh.
-- [Spring Shell 3.3 – Theming Internals](https://spring-doc.cn/spring-shell/3.3.3/appendices_techintro_theming.en.html): cú pháp style expression của JLine và cách phân tích màu.
-- [Spring Shell 3.3 – StyleSettings API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/StyleSettings.html): tag và cài đặt style.
-- [Spring Shell 3.3 – FigureSettings API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/FigureSettings.html): ký hiệu và figure tag.
-- [Spring Shell 3.3 – SpinnerSettings API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/SpinnerSettings.html): spinner tag và tài nguyên spinner.
-- [Spring Shell 3.3 – ThemeSettings API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/ThemeSettings.html): kết hợp style, figure và spinner settings.
-- [Spring Shell 3.3 – ThemeResolver API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/ThemeResolver.html): tra cứu style, figure, spinner theo tag và tên theme.
-- [Spring Shell 3.3 – TerminalUIBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html): cấu hình theme cho terminal UI.
-- [JLine 3 – Terminal](https://jline.org/versions/3.x/docs/terminal/): nền tảng terminal mà Spring Shell sử dụng để hiển thị output.
+- [Spring Shell 3.3 – Theming](https://spring-doc.cn/spring-shell/3.3.3/customization_styling.en.html): theme system, styles, figures, and registering custom themes.
+- [Spring Shell 3.3 – Theming Internals](https://spring-doc.cn/spring-shell/3.3.3/appendices_techintro_theming.en.html): JLine style expression syntax and color parsing.
+- [Spring Shell 3.3 – StyleSettings API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/StyleSettings.html): style tags and settings.
+- [Spring Shell 3.3 – FigureSettings API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/FigureSettings.html): symbols and figure tags.
+- [Spring Shell 3.3 – SpinnerSettings API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/SpinnerSettings.html): spinner tags and spinner resources.
+- [Spring Shell 3.3 – ThemeSettings API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/ThemeSettings.html): combining style, figure, and spinner settings.
+- [Spring Shell 3.3 – ThemeResolver API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/style/ThemeResolver.html): looking up styles, figures, and spinners by tag and theme name.
+- [Spring Shell 3.3 – TerminalUIBuilder API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/component/view/TerminalUIBuilder.html): configuring themes for terminal UI.
+- [JLine 3 – Terminal](https://jline.org/versions/3.x/docs/terminal/): the terminal foundation Spring Shell uses to render output.

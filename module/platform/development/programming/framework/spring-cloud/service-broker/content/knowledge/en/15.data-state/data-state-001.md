@@ -1,31 +1,31 @@
-# Mô hình lưu trữ cho instance, binding, operation và tài nguyên bên ngoài
+# Storage Model for Instance, Binding, Operation, and External Resource
 
-Một service broker cần lưu được mối quan hệ giữa service instance mà platform quản lý, các binding cấp cho consumer, những operation đang hoặc đã chạy và tài nguyên thực tế do provider tạo ra. Nếu chỉ lưu một trạng thái trên service instance hoặc chỉ giữ provider resource ID trong bộ nhớ, broker sẽ khó phục hồi sau restart, xử lý request lặp, theo dõi nhiều binding và đối chiếu trạng thái khi provider trả kết quả không đồng bộ.
+A service broker needs to store the relationships between the service instances managed by the platform, the bindings issued to consumers, the operations currently running or already completed, and the actual resources created by the provider. If you only store a single status on the service instance or keep the provider resource ID only in memory, the broker will struggle to recover after a restart, handle duplicate requests, track multiple bindings, and reconcile state when the provider returns results asynchronously.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, mô hình dữ liệu là nền tảng cho các thao tác Open Service Broker API (OSB API): catalog, provision, update, bind, unbind, deprovision và polling last_operation. Spring Cloud Open Service Broker (SCOSB) cung cấp request/response model và service abstraction; ứng dụng broker vẫn cần thiết kế kho lưu trữ để duy trì trạng thái vòng đời và ánh xạ ID của platform sang tài nguyên provider.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the data model forms the foundation for Open Service Broker API (OSB API) operations: catalog, provision, update, bind, unbind, deprovision, and polling `last_operation`. Spring Cloud Open Service Broker (SCOSB) provides the request/response model and service abstraction; the broker application still needs to design a persistence store to maintain lifecycle state and map platform IDs to provider resources.
 
-Bài học này xây dựng mô hình lưu trữ gồm bốn nhóm dữ liệu chính: **service instance**, **service binding**, **operation** và **external resource**. Ngoài ra, bài học trình bày outbox cho xử lý bất đồng bộ, quan hệ khóa, transaction, idempotency, bảo vệ secret, tenant isolation, index và chiến lược phục hồi.
+This lesson builds a storage model consisting of four main data groups: **service instance**, **service binding**, **operation**, and **external resource**. In addition, the lesson covers the outbox for asynchronous processing, key relationships, transactions, idempotency, secret protection, tenant isolation, indexes, and recovery strategies.
 
-## 1. Vì sao cần tách các nhóm dữ liệu?
+## 1. Why separate the data groups?
 
-Bốn khái niệm có vòng đời và phạm vi khác nhau:
+The four concepts have different lifecycles and scopes:
 
-| Đối tượng | Đại diện cho | Ví dụ |
+| Object | Represents | Example |
 |---|---|---|
-| Service instance | Dịch vụ mà platform yêu cầu broker cấp phát | Một database PostgreSQL có ID instance-100 |
-| Service binding | Quyền truy cập của một consumer vào instance | Credential riêng cho ứng dụng orders-api |
-| Operation | Một lần thực hiện nghiệp vụ vòng đời | Provision, update hoặc deprovision đang chạy |
-| External resource | Tài nguyên thật ở hệ thống provider | Database ID, cluster, queue, user hoặc volume |
+| Service instance | The service the platform asks the broker to provision | A PostgreSQL database with ID instance-100 |
+| Service binding | Access permission of a consumer to an instance | Dedicated credentials for the orders-api application |
+| Operation | A single execution of a lifecycle business action | A running provision, update, or deprovision |
+| External resource | The actual resource in the provider system | Database ID, cluster, queue, user, or volume |
 
-Một service instance có thể có nhiều binding. Ví dụ, database orders được bind cho ứng dụng API, worker và một công cụ báo cáo. Mỗi binding có thể có user, credential và quyền khác nhau.
+A service instance can have multiple bindings. For example, an orders database is bound to an API application, a worker, and a reporting tool. Each binding can have a different user, credentials, and permissions.
 
-Một service instance cũng có thể trải qua nhiều operation theo thời gian: provision, một vài lần update và cuối cùng là deprovision. Vì vậy, operation không nên chỉ là một cột trạng thái duy nhất trên instance. Broker cần lưu lịch sử hoặc ít nhất lưu từng operation với ID riêng để platform polling đúng thao tác.
+A service instance can also go through multiple operations over time: provision, several updates, and finally deprovision. Therefore, an operation should not simply be a single status column on the instance. The broker needs to store history or at least store each operation with its own ID so the platform can poll the right action.
 
-Một instance còn có thể được ánh xạ tới nhiều tài nguyên provider. Ví dụ, một offering database có thể tạo database, network policy, backup schedule và một secret. Do đó, không phải lúc nào một instance cũng có đúng một provider resource ID.
+An instance can also map to multiple provider resources. For example, a database offering may create a database, a network policy, a backup schedule, and a secret. Therefore, an instance does not always correspond to a single provider resource ID.
 
-## 2. Bức tranh quan hệ giữa các bảng
+## 2. Overview of table relationships
 
-Mô hình quan hệ tổng quát:
+General relational model:
 
 ~~~mermaid
 erDiagram
@@ -71,38 +71,38 @@ erDiagram
     }
 ~~~
 
-Các cardinality quan trọng:
+Key cardinalities:
 
-- Một service instance có thể có zero hoặc nhiều service binding.
-- Một service instance có thể có nhiều operation trong suốt vòng đời.
-- Một service instance có thể liên kết với một hoặc nhiều external resource.
-- Một operation có thể phát sinh một hoặc nhiều outbox event.
-- Một binding thường tham chiếu đến một secret hoặc một phiên bản secret chứa credentials của binding đó.
+- A service instance can have zero or many service bindings.
+- A service instance can have many operations throughout its lifecycle.
+- A service instance can be associated with one or many external resources.
+- An operation can emit one or many outbox events.
+- A binding typically references a secret or a secret version containing that binding's credentials.
 
-Sơ đồ chỉ thể hiện các quan hệ logic. Trong triển khai thật, secret manager thường là hệ thống bên ngoài database; bảng binding chỉ lưu đường dẫn và phiên bản secret, không lưu nội dung bí mật.
+The diagram only shows logical relationships. In real deployments, the secret manager is usually a system external to the database; the binding table only stores the secret path and version, not the secret content.
 
-## 3. Bảng service_instance
+## 3. The service_instance table
 
-Bảng **service_instance** lưu trạng thái authoritative của một service instance trong broker. Đây là nơi broker tra cứu khi nhận request update, bind, unbind hoặc deprovision.
+The **service_instance** table stores the authoritative state of a service instance in the broker. This is where the broker looks up data when receiving an update, bind, unbind, or deprovision request.
 
-Các trường gợi ý:
+Suggested fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| instance_id | ID do platform cấp, khóa chính trong phạm vi broker |
-| tenant_id | Organization, project hoặc tenant sở hữu instance |
-| service_id | ID service offering trong catalog |
-| plan_id | Plan hiện tại của instance |
-| plan_version | Phiên bản định nghĩa plan đã được dùng khi provision hoặc update |
-| state | Trạng thái vòng đời nội bộ của instance |
-| parameters | Cấu hình đã được xác thực, không chứa secret plaintext |
-| context | Ngữ cảnh platform đã được lọc và chuẩn hóa |
-| provider_id | Nhà cung cấp hoặc adapter được sử dụng |
-| version | Version để optimistic locking |
-| created_at, updated_at | Thời điểm tạo và cập nhật |
-| deleted_at | Thời điểm kết thúc nếu cần lưu tombstone |
+| instance_id | ID assigned by the platform, primary key within the broker scope |
+| tenant_id | Organization, project, or tenant owning the instance |
+| service_id | Service offering ID in the catalog |
+| plan_id | Current plan of the instance |
+| plan_version | Version of the plan definition used during provision or update |
+| state | Internal lifecycle state of the instance |
+| parameters | Validated configuration, containing no plaintext secrets |
+| context | Filtered and normalized platform context |
+| provider_id | Provider or adapter used |
+| version | Version for optimistic locking |
+| created_at, updated_at | Creation and update timestamps |
+| deleted_at | Termination timestamp if tombstones need to be kept |
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -138,40 +138,40 @@ CREATE INDEX idx_instance_service_plan
     ON service_instance(service_id, plan_id);
 ~~~
 
-JSONB là kiểu dữ liệu riêng của PostgreSQL. Với database khác, có thể dùng JSON, CLOB hoặc các bảng con tùy khả năng truy vấn và yêu cầu migration.
+JSONB is a PostgreSQL-specific data type. For other databases, you can use JSON, CLOB, or child tables depending on query capabilities and migration requirements.
 
-### Vì sao cần lưu plan_version?
+### Why store plan_version?
 
-Catalog có thể thay đổi theo thời gian. Plan small hôm nay có thể có quota 100 GB, nhưng sau một lần phát hành catalog, cấu hình plan có thể thay đổi. Nếu instance cũ chỉ lưu plan_id, broker có thể không biết chính xác chính sách hoặc cấu hình đã được áp dụng khi tạo instance.
+The catalog can change over time. The small plan today might have a 100 GB quota, but after a catalog release, the plan configuration may change. If an older instance only stores `plan_id`, the broker may not know the exact policy or configuration that was applied when the instance was created.
 
-Có thể lưu snapshot tối thiểu của plan hoặc một plan_version bất biến. Khi update, broker ghi lại plan version mới sau khi provider xác nhận thay đổi. Snapshot giúp giải thích lịch sử, xử lý fetch và deprovision đúng theo tài nguyên đã cấp.
+You can store a minimal snapshot of the plan or an immutable `plan_version`. On update, the broker records the new plan version after the provider confirms the change. The snapshot helps explain history, handle fetch, and deprovision accurately according to the allocated resources.
 
-### Lưu parameters như thế nào?
+### How to store parameters?
 
-Chỉ lưu các tham số đã được xác thực và chuẩn hóa. Tránh lưu nguyên request HTTP vì request có thể chứa field không được phép, dữ liệu thừa hoặc secret. Nếu một tham số nhạy cảm bắt buộc phải dùng lại khi worker xử lý, hãy lưu nó trong secret manager và chỉ lưu reference trong JSON.
+Store only validated and normalized parameters. Avoid storing the raw HTTP request because the request may contain disallowed fields, extraneous data, or secrets. If a sensitive parameter must be reused during worker processing, store it in a secret manager and only store a reference in JSON.
 
-Không dùng JSON làm nơi chứa mọi dữ liệu một cách tùy tiện. Những field thường xuyên cần lọc, join hoặc áp dụng unique constraint như tenant, service ID, plan ID và state nên có cột riêng.
+Do not arbitrarily use JSON as a catch-all container for all data. Fields that frequently need filtering, joining, or unique constraints—such as tenant, service ID, plan ID, and state—should have dedicated columns.
 
-## 4. Bảng service_binding
+## 4. The service_binding table
 
-Bảng **service_binding** biểu diễn một consumer được cấp quyền sử dụng service instance. Binding có ID riêng do platform gửi và phải gắn với đúng instance.
+The **service_binding** table represents a consumer granted permission to use a service instance. A binding has its own ID sent by the platform and must be tied to the right instance.
 
-Các trường gợi ý:
+Suggested fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| binding_id | ID binding do platform cấp |
-| instance_id | Service instance sở hữu binding |
-| tenant_id | Tenant sở hữu consumer và binding |
-| consumer_id | Ứng dụng hoặc consumer được cấp quyền |
-| state | Trạng thái binding |
-| credentials_secret_ref | Tham chiếu secret chứa credentials |
-| credential_version | Phiên bản credentials hiện tại |
-| provider_principal_id | User/role được tạo ở provider nếu có |
-| metadata | Metadata binding không nhạy cảm |
-| created_at, updated_at, revoked_at | Mốc thời gian vòng đời |
+| binding_id | Binding ID assigned by the platform |
+| instance_id | Service instance that owns the binding |
+| tenant_id | Tenant owning the consumer and binding |
+| consumer_id | Application or consumer granted access |
+| state | Binding state |
+| credentials_secret_ref | Secret reference containing credentials |
+| credential_version | Current credentials version |
+| provider_principal_id | User/role created on the provider if any |
+| metadata | Non-sensitive binding metadata |
+| created_at, updated_at, revoked_at | Lifecycle timestamps |
 
-Ví dụ schema:
+Schema example:
 
 ~~~sql
 CREATE TABLE service_binding (
@@ -200,40 +200,40 @@ CREATE INDEX idx_binding_tenant_consumer
     ON service_binding(tenant_id, consumer_id);
 ~~~
 
-Trong hệ thống có nhiều tenant, mọi truy vấn binding cần ràng buộc tenant theo caller đã xác thực. Không chỉ tìm theo binding ID rồi trả kết quả. Truy vấn an toàn thường kết hợp **instance_id**, **binding_id** và tenant scope.
+In a multi-tenant system, every binding query must constrain the tenant based on the authenticated caller. Do not simply look up by binding ID and return the result. Safe queries typically combine **instance_id**, **binding_id**, and tenant scope.
 
-Nếu database sử dụng composite key, có thể chọn khóa chính (instance_id, binding_id) thay cho binding ID toàn cục. Dù chọn cách nào, broker phải bảo đảm binding không thể bị gắn nhầm sang instance khác.
+If the database uses a composite key, you can choose primary key `(instance_id, binding_id)` instead of a global binding ID. Either way, the broker must ensure a binding cannot be mistakenly attached to another instance.
 
-### Vì sao mỗi binding cần credential riêng?
+### Why does each binding need separate credentials?
 
-Nếu nhiều ứng dụng dùng chung credential quản trị của provider, broker không thể thu hồi quyền của một ứng dụng độc lập. Khi một consumer ngừng sử dụng service, broker cần unbind đúng user hoặc role của binding đó mà không ảnh hưởng đến consumer còn lại.
+If multiple applications share the provider's administrative credentials, the broker cannot revoke a single application's access independently. When a consumer stops using the service, the broker needs to unbind only that binding's user or role without affecting the remaining consumers.
 
-Vì vậy, một binding thường có credential hoặc principal riêng, với quyền tối thiểu. Bản ghi binding lưu quan hệ đến credential, còn nội dung credential nằm trong secret manager.
+Therefore, a binding usually has its own credentials or principal, with least privilege. The binding record stores the reference to the credentials, while the credential content resides in the secret manager.
 
-## 5. Bảng operation
+## 5. The operation table
 
-Bảng **operation** ghi nhận từng yêu cầu vòng đời mà broker cần theo dõi. Đây là nguồn dữ liệu để triển khai endpoint **last_operation** cho provision, update và deprovision.
+The **operation** table records each lifecycle request that the broker needs to track. This is the data source for implementing the **last_operation** endpoint for provision, update, and deprovision.
 
-Các trường gợi ý:
+Suggested fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| operation_id | ID riêng của operation |
-| instance_id | Instance liên quan |
-| operation_type | PROVISION, UPDATE hoặc DEPROVISION |
-| state | Trạng thái nội bộ của operation |
-| source_plan_id | Plan trước update nếu có |
-| target_plan_id | Plan đích nếu có |
-| request_fingerprint | Fingerprint request đã chuẩn hóa để nhận diện retry |
-| idempotency_key | Khóa idempotency nếu broker sử dụng |
-| provider_operation_id | Mã operation do provider trả về |
-| attempt_count | Số lần worker thực hiện |
-| last_error_code | Mã lỗi đã chuẩn hóa |
-| description | Mô tả không chứa secret |
-| started_at, completed_at | Thời điểm bắt đầu và kết thúc |
-| version | Version để kiểm soát cập nhật đồng thời |
+| operation_id | Unique ID of the operation |
+| instance_id | Related instance |
+| operation_type | PROVISION, UPDATE, or DEPROVISION |
+| state | Internal state of the operation |
+| source_plan_id | Plan before update if any |
+| target_plan_id | Target plan if any |
+| request_fingerprint | Normalized request fingerprint to detect retries |
+| idempotency_key | Idempotency key if used by the broker |
+| provider_operation_id | Operation code returned by the provider |
+| attempt_count | Number of worker execution attempts |
+| last_error_code | Normalized error code |
+| description | Description containing no secrets |
+| started_at, completed_at | Start and completion timestamps |
+| version | Version to control concurrent updates |
 
-Ví dụ schema:
+Schema example:
 
 ~~~sql
 CREATE TABLE service_instance_operation (
@@ -276,49 +276,49 @@ CREATE INDEX idx_operation_state_updated
     ON service_instance_operation(state, updated_at);
 ~~~
 
-### Vì sao operation không nên chỉ là cột trên instance?
+### Why shouldn't operation just be a column on the instance?
 
-Một instance có thể đã provision thành công, update thành công nhiều lần rồi deprovision. Nếu chỉ lưu last_operation_state trên service_instance, thông tin của thao tác trước sẽ bị ghi đè. Khi platform gửi query parameter operation để hỏi kết quả của một request cũ, broker không thể trả lời chính xác.
+An instance may have provisioned successfully, updated successfully multiple times, and then deprovisioned. If you only store `last_operation_state` on `service_instance`, the information of the previous action gets overwritten. When the platform sends the `operation` query parameter to ask for the result of an older request, the broker cannot answer accurately.
 
-Bảng operation riêng cho phép:
+A separate operation table allows:
 
-- Tra cứu đúng operation theo instance_id và operation_id.
-- Trả lại kết quả khi platform retry request hoặc polling muộn.
-- Phục hồi công việc sau khi broker restart.
-- Đối chiếu với provider operation ID.
-- Lưu lịch sử và phục vụ điều tra sự cố.
-- Phân biệt lỗi của một operation với trạng thái tổng thể của instance.
+- Looking up the exact operation by `instance_id` and `operation_id`.
+- Returning the result when the platform retries a request or polls late.
+- Recovering work after a broker restart.
+- Reconciling with the provider operation ID.
+- Storing history and supporting incident investigation.
+- Distinguishing the failure of a single operation from the overall state of the instance.
 
-Có thể lưu thêm current_operation_id trên service_instance để xác định thao tác đang chiếm quyền cập nhật instance. Khi operation kết thúc, cập nhật con trỏ và version trong cùng transaction.
+You can also store `current_operation_id` on `service_instance` to identify the action that currently holds the lock to update the instance. When the operation finishes, update the pointer and version in the same transaction.
 
-## 6. Bảng external_resource
+## 6. The external_resource table
 
-Service instance trong broker là định danh logic mà platform biết. Provider có thể tạo một hoặc nhiều tài nguyên với ID hoàn toàn khác. Broker cần lưu ánh xạ giữa hai thế giới.
+A service instance in the broker is the logical identifier known to the platform. The provider may create one or more resources with completely different IDs. The broker needs to store the mapping between the two worlds.
 
-Ví dụ:
+Example:
 
-- Platform gửi instance_id=instance-100.
-- Broker gọi API của cloud database provider.
-- Provider trả database_id=db-9a8f.
-- Broker lưu ánh xạ instance-100 sang db-9a8f.
+- The platform sends `instance_id=instance-100`.
+- The broker calls the cloud database provider's API.
+- The provider returns `database_id=db-9a8f`.
+- The broker stores the mapping from `instance-100` to `db-9a8f`.
 
-Không dùng provider resource ID thay cho instance ID. Platform chỉ biết ID do nó cấp; broker phải duy trì mapping để xử lý request sau này.
+Do not use the provider resource ID instead of the instance ID. The platform only knows the ID it issued; the broker must maintain the mapping to handle subsequent requests.
 
-Một bảng external_resource có thể gồm:
+An `external_resource` table may include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| resource_id | ID nội bộ của mapping |
-| instance_id | Service instance sở hữu tài nguyên |
-| provider_id | Provider adapter hoặc nhà cung cấp |
-| provider_account_id | Account/project ở provider |
-| external_resource_id | ID thật do provider trả về |
+| resource_id | Internal ID of the mapping |
+| instance_id | Service instance owning the resource |
+| provider_id | Provider adapter or vendor |
+| provider_account_id | Account/project on the provider |
+| external_resource_id | Actual ID returned by the provider |
 | resource_type | DATABASE, USER, QUEUE, BUCKET, VOLUME... |
-| state | Trạng thái quan sát được của tài nguyên |
-| attributes | Metadata không nhạy cảm |
-| last_observed_at | Thời điểm gần nhất đối chiếu provider |
+| state | Observed state of the resource |
+| attributes | Non-sensitive metadata |
+| last_observed_at | Most recent timestamp reconciled with the provider |
 
-Schema ví dụ:
+Example schema:
 
 ~~~sql
 CREATE TABLE external_resource (
@@ -345,15 +345,15 @@ CREATE INDEX idx_external_resource_instance
     ON external_resource(instance_id, resource_type);
 ~~~
 
-Unique constraint ngăn cùng một tài nguyên provider bị ánh xạ nhầm cho hai instance trong cùng provider account. Nếu provider cho phép cùng external ID ở các account khác nhau, provider_account_id là một phần quan trọng của khóa duy nhất.
+The unique constraint prevents the same provider resource from being mistakenly mapped to two instances within the same provider account. If the provider allows the same external ID across different accounts, `provider_account_id` is an essential part of the unique key.
 
-Không lưu access token hay secret quản trị provider trong bảng này. Nếu provider client cần credential, hãy tham chiếu secret riêng được quản lý bởi secret store.
+Do not store access tokens or provider administrative secrets in this table. If the provider client needs credentials, reference a separate secret managed by the secret store.
 
-## 7. Outbox để đồng bộ transaction và background worker
+## 7. Outbox for synchronizing transactions and background workers
 
-Khi một request cần xử lý bất đồng bộ, broker thường phải vừa ghi operation vào database vừa gửi công việc đến queue. Nếu ghi database thành công nhưng publish message thất bại, operation có thể bị treo. Nếu message được gửi trước nhưng transaction database rollback, worker có thể chạy một công việc không có operation record hợp lệ.
+When a request requires asynchronous processing, the broker often must both write the operation to the database and send a job to a queue. If the database write succeeds but publishing the message fails, the operation can get stuck. If the message is sent first but the database transaction rolls back, the worker might execute a job without a valid operation record.
 
-Mẫu **transactional outbox** giải quyết khoảng trống này bằng cách ghi operation và event vào cùng transaction:
+The **transactional outbox** pattern closes this gap by writing both the operation and the event in the same transaction:
 
 ~~~sql
 CREATE TABLE broker_outbox (
@@ -373,74 +373,74 @@ CREATE INDEX idx_outbox_pending
     ON broker_outbox(publish_state, next_attempt_at);
 ~~~
 
-Luồng xử lý:
+Processing flow:
 
-1. Mở transaction database.
-2. Tạo hoặc cập nhật operation.
-3. Cập nhật instance sang trạng thái tương ứng, ví dụ PROVISIONING.
-4. Ghi outbox event chứa operation ID và loại công việc.
-5. Commit transaction.
-6. Publisher đọc event PENDING và gửi message tới queue.
-7. Sau khi broker message xác nhận, publisher đánh dấu event đã publish.
-8. Worker nhận message, claim operation và thực hiện provider call.
+1. Open a database transaction.
+2. Create or update the operation.
+3. Update the instance to the corresponding state, e.g., PROVISIONING.
+4. Write an outbox event containing the operation ID and job type.
+5. Commit the transaction.
+6. The publisher reads PENDING events and sends messages to the queue.
+7. After the message broker acknowledges, the publisher marks the event as published.
+8. The worker receives the message, claims the operation, and executes the provider call.
 
-Outbox publisher có thể gửi lại event nếu không nhận được xác nhận. Vì vậy, worker vẫn phải idempotent; outbox giúp tránh mất event nhưng không bảo đảm message chỉ xuất hiện đúng một lần.
+The outbox publisher may resend an event if it does not receive an acknowledgment. Therefore, the worker must still be idempotent; the outbox prevents losing events, though it does not guarantee that a message appears only once.
 
-Không đưa credentials hoặc raw parameters chứa secret vào payload outbox. Message nên mang ID và thông tin tham chiếu đủ để worker tải dữ liệu cần thiết từ kho lưu trữ an toàn.
+Do not put credentials or raw parameters containing secrets into the outbox payload. The message should carry IDs and sufficient reference information for the worker to load the required data from a secure store.
 
-## 8. Mô hình trạng thái phải tách theo từng đối tượng
+## 8. State models must be separated per object
 
-Không nên dùng một field status chung cho instance, binding, operation và provider resource. Mỗi đối tượng có vòng đời riêng.
+You should not use a single shared status field for instance, binding, operation, and provider resource. Each object has its own lifecycle.
 
-### Trạng thái service instance
+### Service instance states
 
-| Trạng thái nội bộ | Ý nghĩa |
+| Internal state | Meaning |
 |---|---|
-| PROVISIONING | Đang tạo tài nguyên |
-| READY | Instance sẵn sàng phục vụ |
-| UPDATING | Đang thay đổi cấu hình hoặc plan |
-| DEPROVISIONING | Đang giải phóng tài nguyên |
-| DEPROVISIONED | Đã hoàn tất giải phóng |
-| FAILED | Thao tác vòng đời kết thúc với lỗi cần xử lý |
+| PROVISIONING | Creating resources |
+| READY | Instance is ready to serve |
+| UPDATING | Changing configuration or plan |
+| DEPROVISIONING | Releasing resources |
+| DEPROVISIONED | Release completed |
+| FAILED | Lifecycle action ended with an error requiring handling |
 
-### Trạng thái binding
+### Binding states
 
-| Trạng thái nội bộ | Ý nghĩa |
+| Internal state | Meaning |
 |---|---|
-| CREATING | Đang tạo quyền truy cập |
-| ACTIVE | Binding hoạt động |
-| REVOKING | Đang thu hồi quyền |
-| REVOKED | Đã thu hồi |
-| FAILED | Tạo hoặc thu hồi binding gặp lỗi |
+| CREATING | Creating access permissions |
+| ACTIVE | Binding is active |
+| REVOKING | Revoking access permissions |
+| REVOKED | Revoked |
+| FAILED | Creating or revoking binding encountered an error |
 
-### Trạng thái operation
+### Operation states
 
-| Trạng thái nội bộ | Ý nghĩa |
+| Internal state | Meaning |
 |---|---|
-| QUEUED | Đã ghi nhận, chờ worker |
-| IN_PROGRESS | Worker hoặc provider đang xử lý |
-| SUCCEEDED | Operation hoàn tất |
-| FAILED | Operation thất bại |
-| RECONCILIATION_REQUIRED | Kết quả chưa chắc chắn, cần đối chiếu |
+| QUEUED | Recorded, waiting for worker |
+| IN_PROGRESS | Worker or provider is processing |
+| SUCCEEDED | Operation completed |
+| FAILED | Operation failed |
+| RECONCILIATION_REQUIRED | Outcome is uncertain, reconciliation required |
 
-### Trạng thái external resource
+### External resource states
 
-| Trạng thái nội bộ | Ý nghĩa |
+| Internal state | Meaning |
 |---|---|
-| PENDING | Đã yêu cầu tạo nhưng provider chưa xác nhận |
-| ACTIVE | Provider xác nhận tài nguyên hoạt động |
-| UPDATING | Đang thay đổi tài nguyên |
-| DELETING | Đang xóa |
-| DELETED | Đã xóa |
-| UNKNOWN | Broker chưa xác định được trạng thái thật |
+| PENDING | Creation requested but provider has not confirmed |
+| ACTIVE | Provider confirmed the resource is active |
+| UPDATING | Modifying the resource |
+| DELETING | Deleting |
+| DELETED | Deleted |
+| UNKNOWN | Broker has not determined the actual state |
 
-Khi trả last_operation cho platform, broker ánh xạ các trạng thái operation nội bộ sang các giá trị OSB API được phép như **in progress**, **succeeded** và **failed**. Không trả nguyên các trạng thái nội bộ như QUEUED hoặc RECONCILIATION_REQUIRED vào field state của response.
+When returning `last_operation` to the platform, the broker maps internal operation states to the allowed OSB API values such as **in progress**, **succeeded**, and **failed**. Do not return raw internal states like `QUEUED` or `RECONCILIATION_REQUIRED` in the response's `state` field.
 
-## 9. Quan hệ giữa trạng thái instance và operation
+## 9. Relationship between instance state and operation state
 
-Operation phản ánh tiến độ của một yêu cầu; instance phản ánh trạng thái vòng đời tổng thể. Hai trạng thái liên quan nhưng không đồng nhất.
+An operation reflects the progress of a single request; the instance reflects the overall lifecycle state. The two states are related but not identical.
 
-Ví dụ khi provision:
+Example during provisioning:
 
 ~~~mermaid
 stateDiagram-v2
@@ -455,46 +455,46 @@ stateDiagram-v2
     DEPROVISIONING --> FAILED: Deprovision failed
 ~~~
 
-Khi một operation chuyển sang SUCCEEDED, worker thường cập nhật trạng thái instance và operation trong cùng transaction sau khi provider đã xác nhận kết quả. Ví dụ:
+When an operation transitions to SUCCEEDED, the worker typically updates the instance and operation states in the same transaction after the provider has confirmed the outcome. For example:
 
-- Provision thành công: operation = SUCCEEDED, instance = READY, external resource = ACTIVE.
-- Update thành công: operation = SUCCEEDED, instance = READY, plan/configuration = giá trị mới.
-- Deprovision thành công: operation = SUCCEEDED, instance = DEPROVISIONED, external resource = DELETED.
+- Provision succeeded: operation = SUCCEEDED, instance = READY, external resource = ACTIVE.
+- Update succeeded: operation = SUCCEEDED, instance = READY, plan/configuration = new values.
+- Deprovision succeeded: operation = SUCCEEDED, instance = DEPROVISIONED, external resource = DELETED.
 
-Nếu provider đã hoàn thành nhưng transaction lưu trạng thái broker thất bại, không được trả kết quả thành công giả. Operation cần được phục hồi hoặc đưa sang RECONCILIATION_REQUIRED để đối chiếu provider.
+If the provider succeeded but the transaction saving broker state failed, you must not return a false success. The operation needs to be recovered or moved to RECONCILIATION_REQUIRED to reconcile with the provider.
 
-## 10. Khóa, quan hệ và quy tắc toàn vẹn dữ liệu
+## 10. Keys, relationships, and data integrity rules
 
-Các constraint trong database giúp broker ngăn trạng thái sai ngay cả khi có nhiều replica xử lý đồng thời.
+Database constraints help the broker prevent invalid states even when multiple replicas process concurrently.
 
-Một số quy tắc quan trọng:
+Some key rules:
 
-- service_binding.instance_id phải tham chiếu tới một service instance hợp lệ.
-- operation.instance_id phải tham chiếu tới instance sở hữu operation.
-- external_resource.instance_id phải tham chiếu tới instance logic đã lưu.
-- binding_id không được tái sử dụng cho một binding khác trong phạm vi khóa đã chọn.
-- External resource phải duy nhất theo provider, provider account và external resource ID.
-- Operation ID phải duy nhất và không thay đổi trong suốt vòng đời operation.
-- Các trường state phải nằm trong tập giá trị được định nghĩa.
-- Không xóa instance khi vẫn còn binding hoặc operation chưa kết thúc nếu chính sách vòng đời không cho phép.
+- `service_binding.instance_id` must reference a valid service instance.
+- `operation.instance_id` must reference the instance that owns the operation.
+- `external_resource.instance_id` must reference the stored logical instance.
+- `binding_id` must not be reused for another binding within the chosen key scope.
+- External resources must be unique per provider, provider account, and external resource ID.
+- Operation ID must be unique and immutable throughout the operation lifecycle.
+- State fields must belong to the defined set of values.
+- Do not delete an instance while unfinished bindings or operations remain if lifecycle policy forbids it.
 
-### Xóa logic và tombstone
+### Soft deletion and tombstones
 
-Khi deprovision thành công, có thể giữ bản ghi instance ở trạng thái DEPROVISIONED thay vì xóa vật lý ngay. Bản ghi tombstone giúp:
+When deprovision succeeds, you can keep the instance record in the DEPROVISIONED state instead of physically deleting it immediately. A tombstone record helps:
 
-- Nhận diện request retry đến muộn.
-- Trả lỗi phù hợp khi platform gọi lại instance đã xóa.
-- Ngăn vô tình tái sử dụng instance ID.
-- Giữ quan hệ với operation và audit history.
-- Phục vụ đối chiếu khi provider còn tài nguyên chưa được giải phóng.
+- Detect late-arriving retry requests.
+- Return appropriate errors when the platform calls an already-deleted instance again.
+- Prevent accidental reuse of an instance ID.
+- Preserve relationships with operations and audit history.
+- Support reconciliation when the provider still has unreleased resources.
 
-Thời hạn lưu tombstone và lịch sử operation cần theo chính sách retention. Không nên xóa binding đang ACTIVE hoặc operation đang chạy chỉ để dọn dữ liệu.
+Retention periods for tombstones and operation history should follow a retention policy. Never delete an ACTIVE binding or a running operation just to clean up data.
 
-## 11. Kiểm soát cập nhật đồng thời bằng version
+## 11. Controlling concurrent updates with version
 
-Hai request có thể cùng đọc một instance ở version 5 rồi cùng cập nhật. Nếu không có concurrency control, request thứ hai có thể ghi đè kết quả của request thứ nhất.
+Two requests may read an instance at version 5 at the same time and both attempt to update it. Without concurrency control, the second request can overwrite the first request's result.
 
-Có thể dùng optimistic locking:
+You can use optimistic locking:
 
 ~~~sql
 UPDATE service_instance
@@ -506,9 +506,9 @@ WHERE instance_id = :instance_id
   AND state = 'READY';
 ~~~
 
-Nếu số dòng được cập nhật bằng 0, có thể instance đã thay đổi hoặc không còn ở trạng thái READY. Broker cần đọc lại trạng thái và trả lỗi xung đột phù hợp thay vì tiếp tục provider call.
+If the number of updated rows is 0, the instance may have already changed or is no longer in the READY state. The broker needs to re-read the state and return an appropriate conflict error instead of proceeding with the provider call.
 
-Trong JPA có thể dùng @Version:
+In JPA, you can use `@Version`:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -531,23 +531,23 @@ public class ServiceInstanceEntity {
 }
 ~~~
 
-Đây là ví dụ entity tối giản. Nếu dùng Spring Data R2DBC, cơ chế versioning và câu lệnh update cần được triển khai theo repository tương ứng; không giả định annotation JPA tự hoạt động với R2DBC.
+This is a minimal entity example. If using Spring Data R2DBC, the versioning mechanism and update statements must be implemented according to the corresponding repository; do not assume JPA annotations automatically work with R2DBC.
 
-Đối với operation, worker cần cơ chế claim hoặc lease để hai worker không cùng thực hiện một side effect. Có thể dùng conditional update từ QUEUED sang IN_PROGRESS, lease owner, lease expiry và fencing token. Khi lease hết hạn, worker mới phải xác minh provider state trước khi tiếp tục.
+For operations, workers need a claim or lease mechanism so two workers do not execute the same side effect simultaneously. You can use a conditional update from QUEUED to IN_PROGRESS, lease owner, lease expiry, and fencing token. When a lease expires, a new worker must verify the provider state before continuing.
 
-## 12. Idempotency và fingerprint request
+## 12. Idempotency and request fingerprinting
 
-Platform có thể gửi lại provision hoặc update sau timeout. Broker cần xác định request đó là retry của operation cũ hay một yêu cầu mới.
+The platform may resend provision or update after a timeout. The broker needs to determine whether that request is a retry of an existing operation or a new request.
 
-Có thể lưu:
+You can store:
 
-- Idempotency key nếu client/platform cung cấp hoặc broker tạo theo hợp đồng.
-- Request fingerprint từ service ID, plan ID, operation type và parameters đã chuẩn hóa.
-- Instance ID và operation ID.
+- Idempotency key if provided by the client/platform or generated by the broker per contract.
+- Request fingerprint computed from service ID, plan ID, operation type, and normalized parameters.
+- Instance ID and operation ID.
 - Provider operation ID.
-- Trạng thái operation và kết quả đã ghi nhận.
+- Operation state and recorded outcome.
 
-Một constraint gợi ý:
+A suggested constraint:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_operation_instance_idempotency
@@ -555,49 +555,49 @@ CREATE UNIQUE INDEX uq_operation_instance_idempotency
     WHERE idempotency_key IS NOT NULL;
 ~~~
 
-Đây là partial index theo cú pháp PostgreSQL. Database khác có thể cần cách biểu diễn tương đương.
+This is a partial index using PostgreSQL syntax. Other databases may require an equivalent representation.
 
-Khi nhận request trùng:
+When receiving a duplicate request:
 
-1. Tra cứu operation theo instance và idempotency key.
-2. So sánh fingerprint với request đã lưu.
-3. Nếu fingerprint giống nhau và operation đang chạy, trả lại operation hiện có.
-4. Nếu fingerprint giống nhau và operation đã kết thúc, trả kết quả phù hợp theo OSB API.
-5. Nếu key giống nhưng fingerprint khác, từ chối xung đột thay vì âm thầm dùng lại operation.
+1. Look up the operation by instance and idempotency key.
+2. Compare the fingerprint with the stored request.
+3. If the fingerprint matches and the operation is still running, return the existing operation.
+4. If the fingerprint matches and the operation has finished, return the appropriate result per the OSB API.
+5. If the key matches but the fingerprint differs, reject with a conflict instead of silently reusing the operation.
 
-Không lưu fingerprint của raw JSON theo thứ tự byte nếu cùng một object có thể được serialize với thứ tự key khác nhau. Nên chuẩn hóa dữ liệu trước khi tính fingerprint. Không đưa secret plaintext vào fingerprint dễ quan sát hoặc log; nếu cần xác định request có cùng secret, sử dụng cách so sánh an toàn phù hợp với threat model.
+Do not store a fingerprint of raw JSON byte-for-byte if the same object can be serialized with different key orders. Normalize the data before computing the fingerprint. Do not include plaintext secrets in an observable or loggable fingerprint; if you need to check whether requests have the same secret, use a secure comparison appropriate for your threat model.
 
-## 13. Bảo vệ secret và dữ liệu nhạy cảm
+## 13. Protecting secrets and sensitive data
 
-Broker xử lý nhiều loại dữ liệu khác nhau. Không nên áp dụng cùng một chính sách lưu trữ cho metadata công khai, cấu hình và secret.
+The broker processes many different types of data. You should not apply the same storage policy to public metadata, configuration, and secrets.
 
-| Loại dữ liệu | Ví dụ | Cách lưu |
+| Data type | Example | Storage approach |
 |---|---|---|
-| Metadata | service ID, plan ID, mô tả, state | Database thông thường |
-| Cấu hình không nhạy cảm | storage size, region, backup flag | Cột hoặc JSON đã xác thực |
-| Thông tin định danh provider | provider resource ID, account ID | Database với quyền truy cập giới hạn |
-| Credentials binding | username, password, token | Secret manager/KMS hoặc kho mã hóa chuyên biệt |
-| Provider credential | API key, client secret, private key | Secret manager, không lưu trong entity/log |
-| Audit | actor, operation ID, kết quả, timestamp | Audit store với retention và access control |
+| Metadata | service ID, plan ID, description, state | Standard database |
+| Non-sensitive configuration | storage size, region, backup flag | Columns or validated JSON |
+| Provider identifier info | provider resource ID, account ID | Database with restricted access |
+| Binding credentials | username, password, token | Secret manager/KMS or dedicated encrypted store |
+| Provider credentials | API key, client secret, private key | Secret manager, never stored in entities/logs |
+| Audit | actor, operation ID, result, timestamp | Audit store with retention and access control |
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Không lưu password hoặc access token plaintext trong JSON parameters, metadata hay outbox payload.
-- Chỉ lưu secret reference và version trong binding record.
-- Mã hóa dữ liệu nhạy cảm khi truyền và khi lưu.
-- Giới hạn service identity nào được đọc từng secret.
-- Audit việc đọc và rotate secret nhưng không ghi nội dung secret vào audit log.
-- Mask các field nhạy cảm trong exception và tracing.
-- Xóa hoặc revoke secret khi binding bị unbind theo chính sách.
-- Không trả provider credential trong GET binding hoặc response khác của OSB API.
+- Never store plaintext passwords or access tokens in JSON parameters, metadata, or outbox payloads.
+- Store only the secret reference and version in the binding record.
+- Encrypt sensitive data in transit and at rest.
+- Restrict which service identities can read each secret.
+- Audit secret reads and rotations without writing the secret content into audit logs.
+- Mask sensitive fields in exceptions and tracing.
+- Delete or revoke secrets when a binding is unbound according to policy.
+- Never return provider credentials in GET binding or other OSB API responses.
 
-Nếu broker cần hỗ trợ bindings_retrievable, phải thiết kế cách đọc lại credential hiện hành một cách an toàn. Chỉ lưu hash một chiều không thể khôi phục password để trả lại platform.
+If the broker needs to support `bindings_retrievable`, you must design a way to securely retrieve the current credentials. Storing only a one-way hash cannot recover the password to return to the platform.
 
-## 14. Tenant isolation và quyền truy cập dữ liệu
+## 14. Tenant isolation and data access control
 
-Một broker có thể phục vụ nhiều organization hoặc tenant. Do đó, việc tra cứu bằng ID đơn lẻ không đủ bảo đảm quyền truy cập.
+A broker may serve multiple organizations or tenants. Therefore, looking up by a single ID alone is not sufficient to guarantee access control.
 
-Ví dụ, request tìm binding cần ràng buộc:
+For example, a request to find a binding must enforce:
 
 ~~~sql
 SELECT b.*
@@ -610,13 +610,13 @@ WHERE b.instance_id = :instance_id
   AND i.tenant_id = :authenticated_tenant_id;
 ~~~
 
-authenticated_tenant_id phải đến từ danh tính đã xác thực hoặc ngữ cảnh tin cậy do platform/gateway cung cấp và broker đã xác minh. Không dùng một tenant ID tùy ý trong request body làm căn cứ phân quyền.
+`authenticated_tenant_id` must come from the authenticated identity or trusted context provided by the platform/gateway and verified by the broker. Do not use an arbitrary tenant ID from the request body as the basis for authorization.
 
-Với truy vấn operation và external resource cũng áp dụng nguyên tắc tương tự. Mọi API quản trị cần xác minh caller có quyền trên instance, binding và tenant tương ứng. UUID khó đoán không thay thế authorization.
+Apply the same principle to operation and external resource queries. Every administrative API must verify that the caller has permissions on the corresponding instance, binding, and tenant. Hard-to-guess UUIDs do not replace authorization.
 
-## 15. Mapping dữ liệu trong Java/Spring
+## 15. Data mapping in Java/Spring
 
-Có thể biểu diễn các bản ghi domain bằng Java record hoặc entity tùy công nghệ persistence. Ví dụ mô hình domain rút gọn:
+You can represent domain records using Java records or entities depending on the persistence technology. Example abbreviated domain model:
 
 ~~~java
 import java.time.Instant;
@@ -663,7 +663,7 @@ public record ExternalResourceRecord(
 }
 ~~~
 
-Các enum nội bộ:
+Internal enums:
 
 ~~~java
 public enum InstanceState {
@@ -699,173 +699,172 @@ public enum ResourceState {
 }
 ~~~
 
-Các record là mô hình minh họa, không phải model OSB API. Tách domain model khỏi request/response model của SCOSB giúp broker không phụ thuộc trực tiếp vào cấu trúc HTTP khi lưu dữ liệu. Mapper sẽ chuyển request đã xác thực thành command/domain object và chuyển kết quả nghiệp vụ thành response framework.
+These records are illustrative models, not OSB API models. Separating the domain model from SCOSB's request/response models keeps the broker independent of HTTP structure when persisting data. A mapper converts validated requests into commands/domain objects and translates business results into framework responses.
 
-Với dữ liệu binding, nên dùng một record riêng chứa credentialsSecretRef thay vì đưa map credentials vào object được serialize hoặc ghi log.
+For binding data, use a dedicated record containing `credentialsSecretRef` instead of putting a credentials map into an object that gets serialized or logged.
 
-## 16. Giao dịch khi provision một instance
+## 16. Transactions when provisioning an instance
 
-Provision là ví dụ rõ nhất cho việc nhiều bảng phải được cập nhật phối hợp.
+Provisioning is the clearest example where multiple tables must be updated in coordination.
 
-Một luồng xử lý gợi ý:
+Suggested processing flow:
 
-1. Xác thực caller và validate service ID, plan ID, parameters.
-2. Tạo service_instance ở trạng thái PROVISIONING.
-3. Tạo operation PROVISION ở trạng thái QUEUED hoặc IN_PROGRESS.
-4. Ghi outbox event trong cùng transaction.
-5. Commit transaction và trả 202 nếu xử lý bất đồng bộ.
-6. Worker gọi provider để tạo tài nguyên.
-7. Lưu external_resource mapping khi provider trả resource ID.
-8. Khi provider và broker state đã được commit, cập nhật operation thành SUCCEEDED và instance thành READY.
-9. Nếu lỗi cuối cùng, lưu operation FAILED và instance FAILED hoặc trạng thái phục hồi phù hợp.
+1. Authenticate the caller and validate service ID, plan ID, and parameters.
+2. Create `service_instance` in the PROVISIONING state.
+3. Create a PROVISION operation in the QUEUED or IN_PROGRESS state.
+4. Write an outbox event in the same transaction.
+5. Commit the transaction and return 202 if processing asynchronously.
+6. The worker calls the provider to create resources.
+7. Save the `external_resource` mapping when the provider returns the resource ID.
+8. Once both provider and broker states are committed, update the operation to SUCCEEDED and the instance to READY.
+9. On terminal failure, save the operation as FAILED and the instance as FAILED or an appropriate recovery state.
 
-Không nên giữ một transaction database mở trong suốt thời gian gọi provider qua mạng. Provider call có thể mất nhiều giây hoặc phút và không thể tham gia transaction ACID của database broker. Dùng transaction ngắn để ghi ý định, sau đó xử lý bên ngoài transaction và cập nhật kết quả bằng transaction mới.
+Do not hold a database transaction open across the network call to the provider. Provider calls can take many seconds or minutes and cannot participate in the broker database's ACID transaction. Use a short transaction to record intent, process outside the transaction, and update the result in a new transaction.
 
-Nếu provider tạo tài nguyên thành công nhưng bước lưu external_resource thất bại, operation chưa thể báo thành công. Broker cần retry bước lưu hoặc reconciliation bằng provider operation ID/resource ID đã biết.
+If the provider creates the resource successfully but saving `external_resource` fails, the operation cannot yet report success. The broker needs to retry the save step or reconcile using the known provider operation ID/resource ID.
 
-## 17. Giao dịch khi bind và unbind
+## 17. Transactions when binding and unbinding
 
-Bind thường tạo principal hoặc credential ở provider, sau đó lưu binding và secret reference. Một thứ tự an toàn có thể là:
+Binding typically creates a principal or credential on the provider, then saves the binding and secret reference. A safe sequence can be:
 
-1. Validate consumer và quyền bind.
-2. Tạo binding record ở CREATING.
-3. Gọi provider để tạo user/role riêng cho binding.
-4. Lưu credential vào secret manager.
-5. Ghi secret reference, provider principal ID và metadata vào binding record.
-6. Chuyển binding sang ACTIVE.
-7. Trả binding response cho platform.
+1. Validate the consumer and bind permissions.
+2. Create the binding record in CREATING.
+3. Call the provider to create a dedicated user/role for the binding.
+4. Store the credentials in the secret manager.
+5. Write the secret reference, provider principal ID, and metadata to the binding record.
+6. Transition the binding to ACTIVE.
+7. Return the binding response to the platform.
 
-Nếu bước lưu secret thành công nhưng database commit thất bại, secret có thể bị mồ côi. Cần có cleanup hoặc reconciliation dựa trên binding ID. Nếu provider tạo principal thành công nhưng broker không lưu mapping, cũng cần khả năng tìm và thu hồi tài nguyên đó.
+If saving the secret succeeds but the database commit fails, the secret can become orphaned. Cleanup or reconciliation based on the binding ID is needed. If the provider creates the principal successfully but the broker fails to save the mapping, there must also be a way to find and revoke that resource.
 
-Unbind thực hiện theo hướng ngược lại:
+Unbinding runs in reverse:
 
-1. Đánh dấu binding REVOKING và ghi operation nếu bất đồng bộ.
-2. Thu hồi principal/credential ở provider.
-3. Xác nhận quyền truy cập đã bị thu hồi.
-4. Xóa hoặc đánh dấu secret hết hiệu lực.
-5. Đánh dấu binding REVOKED và operation SUCCEEDED.
+1. Mark the binding REVOKING and record an operation if asynchronous.
+2. Revoke the principal/credential on the provider.
+3. Verify that access has been revoked.
+4. Delete or mark the secret expired.
+5. Mark the binding REVOKED and the operation SUCCEEDED.
 
-Không xóa binding record trước khi biết quá trình revoke đã hoàn tất, nếu không broker có thể mất thông tin cần thiết để retry hoặc đối chiếu.
+Do not delete the binding record before knowing that revocation has completed; otherwise, the broker may lose the information needed to retry or reconcile.
 
-## 18. Reconciliation giữa broker và provider
+## 18. Reconciliation between broker and provider
 
-Database broker và provider không chia sẻ transaction. Vì vậy, có thể xảy ra trạng thái không nhất quán:
+The broker database and the provider do not share a transaction. Therefore, inconsistent states can occur:
 
-- Broker ghi PROVISIONING nhưng provider đã tạo resource.
-- Provider đã xóa resource nhưng broker vẫn ghi ACTIVE.
-- Binding record tồn tại nhưng principal đã bị xóa thủ công ở provider.
-- Broker có external resource mapping nhưng resource không còn tồn tại.
+- The broker records PROVISIONING, but the provider has already created the resource.
+- The provider has deleted the resource, but the broker still records ACTIVE.
+- The binding record exists, but the principal was manually deleted on the provider.
+- The broker has an external resource mapping, but the resource no longer exists.
 
-Một tiến trình reconciliation định kỳ có thể:
+A periodic reconciliation process can:
 
-1. Tìm các operation quá hạn hoặc ở trạng thái cần đối chiếu.
-2. Dùng provider operation ID hoặc external resource ID truy vấn trạng thái provider.
-3. So sánh với instance, binding và external_resource trong broker.
-4. Cập nhật trạng thái khi có bằng chứng rõ ràng.
-5. Retry thao tác có thể retry an toàn.
-6. Đưa trường hợp không thể tự khôi phục vào hàng chờ vận hành thủ công.
+1. Find overdue operations or operations in a state requiring reconciliation.
+2. Use the provider operation ID or external resource ID to query the provider state.
+3. Compare with the instance, binding, and `external_resource` in the broker.
+4. Update states when clear evidence exists.
+5. Retry operations that can be safely retried.
+6. Route cases that cannot self-recover into a manual operations queue.
 
-Reconciliation không được tự ý tạo lại hoặc xóa tài nguyên chỉ vì hai hệ thống khác trạng thái. Trước side effect cần xác định nguồn dữ liệu có thẩm quyền và quy tắc sửa sai. Mọi thay đổi nên có audit record và correlation ID.
+Reconciliation must not arbitrarily recreate or delete resources just because the two systems have differing states. Before taking side effects, determine the authoritative data source and remediation rules. Every change should have an audit record and correlation ID.
 
-## 19. Index và tối ưu truy vấn
+## 19. Indexes and query optimization
 
-Các endpoint OSB thường tra cứu theo ID:
+OSB endpoints typically look up by ID:
 
 - GET instance, update, deprovision: instance ID.
-- Bind/unbind/get binding: instance ID và binding ID.
-- Last operation: instance ID và operation ID.
-- Worker: operation state, next attempt và updated timestamp.
-- Reconciliation: trạng thái tài nguyên và thời điểm quan sát gần nhất.
+- Bind/unbind/get binding: instance ID and binding ID.
+- Last operation: instance ID and operation ID.
+- Worker: operation state, next attempt, and updated timestamp.
+- Reconciliation: resource state and most recent observed timestamp.
 
-Do đó, cần index theo các đường truy vấn thực tế:
+Therefore, index according to actual query paths:
 
-| Bảng | Index gợi ý | Truy vấn phục vụ |
+| Table | Suggested index | Query served |
 |---|---|---|
-| service_instance | PRIMARY KEY(instance_id) | Tìm instance |
-| service_instance | (tenant_id, state) | Liệt kê instance theo tenant/trạng thái |
-| service_binding | (instance_id, binding_id) hoặc binding ID PK | Tìm binding thuộc instance |
-| service_binding | (tenant_id, consumer_id) | Tra cứu binding theo consumer |
-| service_instance_operation | (instance_id, created_at DESC) | Lấy operation gần nhất |
-| service_instance_operation | (state, updated_at) | Worker/reconciliation tìm operation cần xử lý |
-| external_resource | UNIQUE(provider_id, provider_account_id, external_resource_id) | Bảo đảm mapping provider không trùng |
-| broker_outbox | (publish_state, next_attempt_at) | Publisher lấy event cần gửi |
+| service_instance | PRIMARY KEY(instance_id) | Find instance |
+| service_instance | (tenant_id, state) | List instances by tenant/state |
+| service_binding | (instance_id, binding_id) or binding ID PK | Find binding belonging to instance |
+| service_binding | (tenant_id, consumer_id) | Look up binding by consumer |
+| service_instance_operation | (instance_id, created_at DESC) | Get most recent operation |
+| service_instance_operation | (state, updated_at) | Worker/reconciliation finding operations to process |
+| external_resource | UNIQUE(provider_id, provider_account_id, external_resource_id) | Ensure provider mapping does not duplicate |
+| broker_outbox | (publish_state, next_attempt_at) | Publisher fetching events to send |
 
-Không tạo index cho mọi cột. Index làm tăng chi phí ghi và dung lượng lưu trữ. Dùng query plan và metric thực tế để xác định index cần thiết.
+Do not create indexes on every column. Indexes increase write cost and storage usage. Use query plans and actual metrics to determine necessary indexes.
 
-## 20. Retention, audit và migration schema
+## 20. Retention, audit, and schema migration
 
-Dữ liệu vòng đời cần chính sách retention rõ ràng:
+Lifecycle data needs a clear retention policy:
 
-- Instance đã deprovision có thể giữ tombstone để nhận diện retry và ngăn tái sử dụng ID.
-- Operation terminal có thể được lưu theo thời hạn phục vụ polling và điều tra.
-- Outbox event đã publish có thể được dọn sau khi hết thời gian đối soát.
-- Binding đã revoke cần giữ metadata tối thiểu nhưng secret phải được xóa hoặc vô hiệu hóa theo chính sách.
-- External resource mapping đã deleted có thể được giữ như audit history.
+- Deprovisioned instances can retain tombstones to detect retries and prevent ID reuse.
+- Terminal operations can be retained for a defined period to support polling and investigation.
+- Published outbox events can be cleaned up after the reconciliation window expires.
+- Revoked bindings should keep minimal metadata, while secrets must be deleted or disabled per policy.
+- Deleted external resource mappings can be kept as audit history.
 
-Không xóa operation đang chạy hoặc binding đang REVOKING chỉ để dọn dữ liệu. Cần có job cleanup riêng, có batch size, audit và khả năng resume.
+Do not delete running operations or bindings in REVOKING just to purge data. Have a dedicated cleanup job with batch size, auditing, and resumability.
 
-Khi thay đổi schema database, sử dụng migration có phiên bản như Flyway hoặc Liquibase. Với hệ thống đang chạy nhiều replica, ưu tiên chiến lược expand-and-contract:
+When changing the database schema, use versioned migrations such as Flyway or Liquibase. For systems running multiple replicas, prefer the expand-and-contract strategy:
 
-1. Thêm cột/bảng mới tương thích với code cũ.
-2. Deploy code có thể đọc cả schema cũ và mới.
-3. Backfill dữ liệu theo batch.
-4. Chuyển luồng đọc/ghi sang schema mới.
-5. Kiểm tra dữ liệu và metric.
-6. Chỉ sau đó mới xóa cột cũ nếu không còn consumer.
+1. Add new columns/tables compatible with the old code.
+2. Deploy code capable of reading both old and new schemas.
+3. Backfill data in batches.
+4. Switch read/write flows to the new schema.
+5. Verify data and metrics.
+6. Only then drop old columns if no consumers remain.
 
-Không sửa trực tiếp cấu trúc database production mà không có migration được kiểm soát.
+Never directly alter the production database structure without controlled migrations.
 
-## 21. Kiểm thử mô hình dữ liệu
+## 21. Testing the data model
 
-Nên kiểm thử constraint, repository query và các luồng transaction, không chỉ kiểm tra mapper.
+You should test constraints, repository queries, and transaction flows, not just mappers.
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test group | Scenario | Expected outcome |
 |---|---|---|
-| Instance | Tạo hai instance cùng ID | Bản ghi thứ hai bị từ chối |
-| Binding | Binding tham chiếu instance không tồn tại | Foreign key từ chối |
-| Binding | Cùng binding ID nhưng khác instance theo khóa đã chọn | Không gây ánh xạ nhầm |
-| Operation | Tra cứu operation với instance sai | Không trả operation của instance khác |
-| Operation | Request retry cùng idempotency key | Không tạo operation trùng |
-| External resource | Hai instance cùng map một provider resource | Unique constraint từ chối |
-| State | Ghi state ngoài tập cho phép | Check constraint từ chối |
-| Concurrency | Hai request cập nhật cùng version | Chỉ một cập nhật thành công |
-| Outbox | DB transaction rollback | Không có operation/event nửa vời |
-| Worker | Message được gửi lặp | Provider side effect được bảo vệ bằng idempotency |
-| Secret | Serialize binding record | Không xuất hiện secret plaintext |
-| Tenant | Caller tenant A truy vấn instance tenant B | Bị từ chối |
-| Reconciliation | Provider đã tạo resource nhưng broker chưa lưu | Có thể phục hồi mapping mà không tạo trùng |
+| Instance | Create two instances with the same ID | Second record is rejected |
+| Binding | Binding references a non-existent instance | Foreign key rejects it |
+| Binding | Same binding ID but different instance per chosen key | Does not cause mis-mapping |
+| Operation | Look up operation with wrong instance | Does not return another instance's operation |
+| Operation | Retry request with same idempotency key | Does not create a duplicate operation |
+| External resource | Two instances map to the same provider resource | Unique constraint rejects it |
+| State | Write a state outside the allowed set | Check constraint rejects it |
+| Concurrency | Two requests update the same version | Only one update succeeds |
+| Outbox | DB transaction rolls back | No half-written operation/event remains |
+| Worker | Message delivered twice | Provider side effect is protected by idempotency |
+| Secret | Serialize binding record | No plaintext secret appears |
+| Tenant | Tenant A caller queries tenant B instance | Rejected |
+| Reconciliation | Provider created resource but broker hasn't saved it | Mapping can be recovered without creating duplicates |
 
-Integration test nên chạy với database cùng loại với production hoặc Testcontainers để xác minh JSON type, partial index, foreign key, transaction và locking. Mock repository không thể chứng minh các constraint database thực sự hoạt động.
+Integration tests should run against the same database type as production or Testcontainers to verify JSON types, partial indexes, foreign keys, transactions, and locking. Mock repositories cannot prove that database constraints actually work.
 
-## 22. Quy trình thiết kế mô hình dữ liệu cho một offering mới
+## 22. Data model design workflow for a new offering
 
-Khi bổ sung offering mới vào broker, hãy xác định trước các tài nguyên mà provider sẽ tạo và cách chúng liên kết với vòng đời OSB:
+When adding a new offering to the broker, identify upfront the resources the provider will create and how they link to the OSB lifecycle:
 
-1. Xác định service instance đại diện cho tài nguyên logic nào.
-2. Liệt kê consumer có thể bind và loại principal/credential cần tạo.
-3. Xác định các operation có thể chạy bất đồng bộ.
-4. Liệt kê provider resource được tạo, cập nhật và xóa.
-5. Chọn ID ổn định cho instance, binding, operation và resource mapping.
-6. Định nghĩa trạng thái và chuyển trạng thái hợp lệ cho từng đối tượng.
-7. Xác định dữ liệu nào lưu trong database, JSON, secret manager hoặc provider.
-8. Thiết kế khóa ngoại, unique constraint, index và tenant scope.
-9. Xác định transaction boundary, outbox, idempotency và reconciliation.
-10. Đặt retention, audit và migration policy.
-11. Viết repository test, integration test và kiểm thử khôi phục sau lỗi.
+1. Identify what logical resource the service instance represents.
+2. List the consumers that can bind and the type of principal/credentials to create.
+3. Identify operations that may run asynchronously.
+4. List provider resources to be created, updated, and deleted.
+5. Choose stable IDs for instance, binding, operation, and resource mapping.
+6. Define valid states and state transitions for each object.
+7. Determine what data is stored in the database, JSON, secret manager, or provider.
+8. Design foreign keys, unique constraints, indexes, and tenant scope.
+9. Define transaction boundaries, outbox, idempotency, and reconciliation.
+10. Set retention, audit, and migration policies.
+11. Write repository tests, integration tests, and failure recovery tests.
 
-Bắt đầu từ vòng đời và truy vấn thực tế giúp mô hình tránh hai cực đoan: một bảng khổng lồ chứa mọi loại dữ liệu, hoặc quá nhiều bảng nhỏ khiến mỗi thao tác phải join phức tạp.
+Starting from the actual lifecycle and queries helps the model avoid two extremes: one giant table holding every kind of data, or too many tiny tables forcing every operation into complex joins.
 
-## Kết luận
+## Conclusion
 
-Mô hình lưu trữ của service broker cần phản ánh đúng ranh giới giữa **instance logic**, **binding của consumer**, **operation vòng đời** và **tài nguyên thực tế ở provider**. Service instance giữ trạng thái và cấu hình đã xác thực; binding giữ quan hệ consumer cùng secret reference; operation lưu tiến độ và kết quả từng yêu cầu; external resource duy trì ánh xạ tới ID do provider cấp. Transaction ngắn, khóa ngoại, unique constraint, optimistic locking, outbox, idempotency và reconciliation giúp các nhóm dữ liệu này nhất quán dù broker chạy nhiều replica hoặc provider xử lý bất đồng bộ. Trong Spring Cloud Service Broker, việc tách domain model khỏi request/response của SCOSB và bảo vệ secret ngay từ thiết kế giúp các thao tác provision, update, bind, unbind và deprovision có thể phục hồi, kiểm thử và vận hành đáng tin cậy.
+A service broker's storage model must accurately reflect the boundaries between **logical instance**, **consumer binding**, **lifecycle operation**, and **actual provider resource**. The service instance holds state and validated configuration; the binding holds the consumer relationship along with the secret reference; the operation tracks progress and results of each request; the external resource maintains the mapping to provider-issued IDs. Short transactions, foreign keys, unique constraints, optimistic locking, outbox, idempotency, and reconciliation keep these data groups consistent even when the broker runs multiple replicas or the provider processes asynchronously. In Spring Cloud Service Broker, decoupling the domain model from SCOSB request/response models and protecting secrets by design make provision, update, bind, unbind, and deprovision operations recoverable, testable, and reliably operable.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — service instance, service binding, operation và vòng đời broker.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — service abstraction, request/response và tích hợp Spring.
-- [Spring Data Relational Documentation](https://docs.spring.io/spring-data/relational/reference/) — repository và persistence cho mô hình quan hệ.
-- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html) — primary key, foreign key, unique và check constraint.
-- [PostgreSQL Documentation — Indexes](https://www.postgresql.org/docs/current/indexes.html) — thiết kế index theo truy vấn.
-- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html) — đồng bộ transaction dữ liệu và phát event.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — lưu trữ, truy cập và rotation secret.
-
+- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — service instance, service binding, operation, and broker lifecycle.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — service abstraction, request/response, and Spring integration.
+- [Spring Data Relational Documentation](https://docs.spring.io/spring-data/relational/reference/) — repositories and persistence for relational models.
+- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html) — primary key, foreign key, unique, and check constraints.
+- [PostgreSQL Documentation — Indexes](https://www.postgresql.org/docs/current/indexes.html) — query-driven index design.
+- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html) — synchronizing data transactions and event publishing.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — secret storage, access, and rotation.

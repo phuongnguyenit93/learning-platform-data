@@ -1,166 +1,166 @@
-# Đặt mức log và thời hạn lưu phù hợp mục đích sử dụng
+# Setting Log Levels and Retention Periods Appropriate for Purpose
 
-Một ứng dụng Spring AI có thể tạo ra nhiều loại dữ liệu quan sát: log về request và lỗi, trace của từng lần gọi model hoặc tool, metric về latency và token, kết quả đánh giá, cùng payload như prompt, câu hỏi, câu trả lời và các đoạn tài liệu RAG. Nếu ghi mọi thứ ở mức `DEBUG` rồi giữ vô thời hạn, chi phí lưu trữ sẽ tăng nhanh và dữ liệu nhạy cảm sẽ tồn tại lâu hơn nhu cầu. Nếu chỉ giữ `ERROR` trong vài giờ, nhóm vận hành có thể mất bằng chứng để tìm nguyên nhân một đợt suy giảm chất lượng.
+A Spring AI application can emit several kinds of observability data: request and error logs, traces for each model or tool call, latency and token metrics, evaluation results, and payloads such as prompts, questions, answers, and RAG document snippets. If everything is logged at `DEBUG` and retained indefinitely, storage costs escalate rapidly and sensitive data persists longer than needed. If only `ERROR` is kept for a few hours, operations teams lose the evidence required to diagnose a quality degradation.
 
-Chọn mức log và retention cần bắt đầu từ câu hỏi: **ai sẽ dùng dữ liệu này, để đưa ra quyết định nào và cần dữ liệu trong bao lâu?** Log phục vụ xử lý sự cố, audit bảo mật, metric phục vụ theo dõi xu hướng và payload phục vụ tái hiện có mục đích khác nhau. Vì vậy, chúng cần chính sách mức độ chi tiết, quyền truy cập và thời hạn lưu riêng.
+Choosing log levels and retention must begin with the question: **who will use this data, to make what decisions, and for how long is it needed?** Incident troubleshooting logs, security audits, trend-monitoring metrics, and reproduction payloads serve different purposes. Therefore, they need separate verbosity, access control, and retention policies.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn `ERROR`, `WARN`, `INFO`, `DEBUG` hoặc `TRACE` theo mức độ cần thiết của sự kiện.
-- Phân biệt log vận hành, audit log, trace, metric và payload AI để đặt retention riêng.
-- Xây dựng vòng đời dữ liệu từ lúc tạo, lưu nóng, lưu lạnh đến xóa.
-- Ước tính dung lượng log và điều chỉnh sampling, mức chi tiết hoặc thời hạn lưu.
-- Cấu hình mức log và rolling policy cho ứng dụng Spring Boot.
-- Thiết kế quy trình bật debug có thời hạn khi điều tra mà vẫn bảo vệ dữ liệu.
+- Choose `ERROR`, `WARN`, `INFO`, `DEBUG`, or `TRACE` based on event necessity.
+- Distinguish operational logs, audit logs, traces, metrics, and AI payloads to set separate retention policies.
+- Design a data lifecycle from creation, hot storage, and cold storage through deletion.
+- Estimate log storage volume and tune sampling, detail level, or retention periods.
+- Configure log levels and rolling policies for Spring Boot applications.
+- Design a time-bounded debug-enablement workflow for investigations while protecting data.
 
-## 1. Chọn mức log theo hành động cần thực hiện
+## 1. Choosing Log Levels by Action Required
 
-Mức log thể hiện độ nghiêm trọng hoặc mức độ chi tiết của một sự kiện. Nó giúp người vận hành lọc thông tin theo tình huống. Mức log không thay thế phân loại dữ liệu: một event `INFO` vẫn có thể chứa dữ liệu nhạy cảm và phải được lọc trước khi ghi.
+Log levels indicate the severity or verbosity of an event. They help operators filter information by situation. Log levels do not replace data classification: an `INFO` event can still contain sensitive data and must be filtered before logging.
 
-| Mức | Khi nào dùng | Ví dụ trong ứng dụng Spring AI |
+| Level | When to Use | Example in a Spring AI Application |
 |---|---|---|
-| `ERROR` | Một thao tác không hoàn tất và cần xử lý hoặc điều tra | Request thất bại sau khi hết retry; không thể kết nối vector store; tool bắt buộc không thực thi được |
-| `WARN` | Có bất thường hoặc suy giảm nhưng luồng vẫn tiếp tục | Provider timeout một lần rồi retry thành công; retrieval không có kết quả; fallback sang model khác |
-| `INFO` | Mốc vận hành quan trọng, thường cần theo dõi thường xuyên | Request hoàn tất, model call hoàn tất, số token, trạng thái evaluation tổng hợp |
-| `DEBUG` | Chi tiết chẩn đoán dành cho một thành phần hoặc khoảng thời gian cụ thể | Số lượng chunk sau từng bộ lọc, quyết định routing, thông tin cấu hình đã được phép ghi |
-| `TRACE` | Dòng sự kiện rất chi tiết, thường chỉ cần trong điều tra hẹp | Các bước nội bộ hoặc sự kiện nhỏ của một thuật toán; chỉ bật ngắn hạn khi có lý do rõ ràng |
+| `ERROR` | An operation did not complete and requires action or investigation | Request failed after exhausting retries; unable to reach vector store; required tool failed to execute |
+| `WARN` | An anomaly or degradation occurred, yet the flow continued | Provider timed out once then succeeded on retry; retrieval returned no results; fell back to another model |
+| `INFO` | Important operational milestones, usually monitored routinely | Request completed, model call completed, token counts, aggregate evaluation status |
+| `DEBUG` | Diagnostic details scoped to a specific component or time window | Chunk counts after each filter, routing decisions, permitted configuration details |
+| `TRACE` | Very granular event stream, typically needed only for narrow investigations | Internal steps or fine-grained algorithm events; enabled short-term only with clear justification |
 
-Hãy chọn mức dựa trên tác động và khả năng xử lý:
+Choose levels based on impact and actionability:
 
-- Nếu request đã thất bại và cần người vận hành can thiệp, ghi `ERROR` cùng mã lỗi, component và correlation ID.
-- Nếu hệ thống tự phục hồi bằng retry hoặc fallback, ghi `WARN` để theo dõi độ tin cậy mà không biến mọi lần retry thành lỗi cuối cùng.
-- Nếu một request hoàn tất bình thường, ghi `INFO` với trạng thái và số liệu tổng hợp cần cho dashboard.
-- Nếu cần tìm hiểu tại sao một retriever chọn kết quả cụ thể, bật `DEBUG` có mục tiêu cho retriever và khoảng thời gian giới hạn.
-- Chỉ dùng `TRACE` khi các mức khác không đủ chi tiết và đã xác định cách thu thập, bảo vệ và tắt nó.
+- If a request failed and requires operator intervention, log `ERROR` with error code, component, and correlation ID.
+- If the system self-recovered via retry or fallback, log `WARN` to track reliability without turning every retry into a final failure.
+- If a request completed normally, log `INFO` with the status and summary numbers needed for dashboards.
+- If you need to understand why a retriever picked particular results, enable targeted `DEBUG` on the retriever for a bounded timeframe.
+- Use `TRACE` only when other levels lack sufficient detail and collection, protection, and shutoff procedures are already defined.
 
-Không ghi cùng một exception ở mọi tầng với cùng một stack trace. Tầng có đủ ngữ cảnh để quyết định request đã thất bại nên ghi lỗi cuối cùng; tầng thấp hơn có thể ghi mã kết quả hoặc để exception truyền lên. Với lỗi được xử lý thành công sau retry, event retry thường phù hợp với `WARN`, còn request cuối cùng vẫn có thể hoàn tất ở `INFO`.
+Do not log the same exception with the same stack trace at every layer. The layer with enough context to decide the request failed should log the final error; lower layers can log result codes or let exceptions propagate. For errors recovered after retry, retry events typically fit `WARN`, while the final request can still complete at `INFO`.
 
-## 2. Gắn mức log với loại sự kiện AI
+## 2. Mapping Log Levels to AI Event Types
 
-Một chính sách nhất quán giúp các service không tự diễn giải mức log theo cách khác nhau. Bảng dưới đây là gợi ý để bắt đầu; nhóm phát triển cần điều chỉnh theo hợp đồng vận hành của hệ thống.
+A consistent policy prevents services from interpreting log levels differently. The table below is a starting suggestion; development teams should adapt it to the system's operational contract.
 
-| Sự kiện | Mức thường dùng | Nội dung nên ghi |
+| Event | Common Level | What to Record |
 |---|---|---|
-| Request bắt đầu/kết thúc | `INFO` | request ID, operation, status, duration |
-| Model call thành công | `INFO` hoặc event span | model/deployment, token usage, finish reason, duration |
-| Model call retry | `WARN` | provider, mã lỗi, retry count, thời gian chờ |
-| Model call thất bại cuối cùng | `ERROR` | provider, error code, duration, trace ID |
-| Retrieval không có kết quả | `WARN` nếu bất thường theo nghiệp vụ | retriever, index version, result count |
-| Retrieval hoàn tất bình thường | `INFO` hoặc span | index version, top-k, result count, duration |
-| Tool không bắt buộc thất bại và có fallback | `WARN` | tool, status, error code, fallback đã dùng |
-| Tool bắt buộc thất bại làm hỏng request | `ERROR` ở ranh giới request | tool, call ID, error code, trace ID |
-| Evaluation dưới ngưỡng | `WARN` hoặc event metric | evaluator version, score, threshold, dataset/version |
-| Thay đổi cấu hình logging | Audit event | actor, logger name, mức cũ/mới, thời điểm, thời hạn |
+| Request started/ended | `INFO` | request ID, operation, status, duration |
+| Model call succeeded | `INFO` or span event | model/deployment, token usage, finish reason, duration |
+| Model call retry | `WARN` | provider, error code, retry count, wait duration |
+| Model call final failure | `ERROR` | provider, error code, duration, trace ID |
+| Retrieval returned no results | `WARN` if anomalous per business logic | retriever, index version, result count |
+| Retrieval completed normally | `INFO` or span | index version, top-k, result count, duration |
+| Optional tool failed with fallback | `WARN` | tool, status, error code, fallback used |
+| Required tool failed breaking request | `ERROR` at request boundary | tool, call ID, error code, trace ID |
+| Evaluation below threshold | `WARN` or metric event | evaluator version, score, threshold, dataset/version |
+| Logging configuration change | Audit event | actor, logger name, old/new level, timestamp, expiry |
 
-Một evaluator trả score thấp không nhất thiết là lỗi kỹ thuật. Nếu đó là kết quả kiểm thử offline, có thể lưu như một kết quả evaluation và phát cảnh báo theo ngưỡng của pipeline. Nếu score thấp xuất hiện trên traffic production và cần đội vận hành xử lý, có thể phát `WARN` hoặc tạo alert theo chính sách. Tránh dùng `ERROR` cho mọi kết quả chất lượng thấp vì sẽ làm lẫn lỗi vận hành với tín hiệu chất lượng.
+An evaluator returning a low score is not necessarily a technical error. If it is an offline test result, store it as an evaluation result and alert against pipeline thresholds. If low scores occur on production traffic requiring operational action, emit `WARN` or trigger alerts per policy. Avoid using `ERROR` for every low-quality result, as that conflates operational errors with quality signals.
 
-Các quyết định bảo mật như từ chối truy cập, thay đổi quyền hoặc truy cập payload cần audit riêng. Không dựa vào việc một dòng `INFO` hay `WARN` tình cờ tồn tại để đáp ứng yêu cầu audit. Audit event cần có schema, quyền ghi/xóa, đồng bộ thời gian và retention được quản lý riêng.
+Security decisions such as access denials, permission changes, or payload access require dedicated auditing. Never rely on the incidental presence of an `INFO` or `WARN` line to satisfy audit requirements. Audit events need dedicated schemas, write/delete permissions, time synchronization, and managed retention.
 
-## 3. Tách dữ liệu quan sát theo mục đích
+## 3. Separating Observability Data by Purpose
 
-Không phải mọi dữ liệu được gọi chung là “log” đều cần lưu cùng thời hạn. Với hệ thống AI, nên nhận diện ít nhất năm nhóm:
+Not everything colloquially called a “log” should share the same retention period. In AI systems, recognize at least five categories:
 
-| Nhóm | Dùng để làm gì? | Đặc điểm retention |
+| Category | What Is It For? | Retention Characteristics |
 |---|---|---|
-| Log vận hành | Tìm lỗi, xác định trạng thái và theo dõi request | Cần truy vấn nhanh trong cửa sổ điều tra thông thường |
-| Audit/security log | Xác minh ai đã truy cập hoặc thay đổi điều gì | Theo chính sách bảo mật, hợp đồng và yêu cầu pháp lý; cần chống sửa/xóa trái phép |
-| Trace/span | Phân tích đường đi và latency giữa các thành phần | Có thể sampling; giữ trace chi tiết đủ lâu cho điều tra sự cố |
-| Metric | Theo dõi xu hướng, SLO, chi phí và chất lượng theo thời gian | Dữ liệu tổng hợp thường hữu ích trong thời gian dài hơn log chi tiết |
-| Payload/evidence | Tái hiện prompt, context RAG, tool input/output hoặc model response | Nhạy cảm nhất; chỉ lưu khi có mục đích được duyệt và thời hạn cụ thể |
+| Operational logs | Find errors, check status, and track requests | Needs fast queries during typical investigation windows |
+| Audit/security logs | Verify who accessed or changed what | Follows security policy, contracts, and legal obligations; must resist tampering/unauthorized deletion |
+| Traces/spans | Analyze call paths and latency across components | Can be sampled; retain detailed traces long enough for incident investigation |
+| Metrics | Track trends, SLOs, cost, and quality over time | Aggregated data usually stays useful longer than detailed logs |
+| Payloads/evidence | Reproduce prompts, RAG context, tool inputs/outputs, or model responses | Most sensitive; store only for approved purposes and specific windows |
 
-Ví dụ, để biết p95 latency có tăng trong ba tháng qua hay không, metric tổng hợp là phù hợp. Không cần giữ từng request và toàn bộ prompt trong ba tháng chỉ để vẽ biểu đồ. Để điều tra một request lỗi hôm qua, log và trace chi tiết có thể cần thiết. Để xác minh một payload cụ thể, người điều tra có thể cần `evidence_ref` và quyền truy cập riêng.
+For example, to know whether p95 latency increased over the past three months, aggregated metrics are appropriate. You do not need to keep individual requests and full prompts for three months just to draw a chart. To investigate a failed request from yesterday, detailed logs and traces may be necessary. To verify a specific payload, investigators may need an `evidence_ref` and dedicated access rights.
 
-## 4. Xác định retention từ mục đích và rủi ro
+## 4. Determining Retention from Purpose and Risk
 
-Retention là thời gian dữ liệu được giữ lại trước khi xóa hoặc chuyển sang trạng thái lưu trữ khác. Không có một con số đúng cho mọi ứng dụng. Hãy xác định retention theo từng loại dữ liệu và ghi rõ lý do.
+Retention is how long data is kept before deletion or transition to another storage tier. There is no single number right for every application. Define retention per data type and document the rationale.
 
-Với mỗi nhóm dữ liệu, trả lời các câu hỏi:
+For each data category, answer these questions:
 
-1. **Mục đích:** dữ liệu hỗ trợ xử lý sự cố, audit, báo cáo, đánh giá chất lượng hay tái hiện?
-2. **Cửa sổ điều tra:** đội phụ trách thường phát hiện và xử lý vấn đề sau bao lâu?
-3. **Nghĩa vụ:** hợp đồng, chính sách nội bộ, yêu cầu pháp lý hoặc yêu cầu của khách hàng quy định điều gì?
-4. **Độ nhạy:** dữ liệu có thể chứa thông tin cá nhân, bí mật kinh doanh, prompt nội bộ, thông tin xác thực hay dữ liệu tenant không?
-5. **Chi phí:** dung lượng, truy vấn, bản sao dự phòng và chi phí lưu trữ lạnh là bao nhiêu?
-6. **Xóa:** dữ liệu được xóa ở log chính, bản sao, export, cache và backup theo cách nào?
+1. **Purpose:** does the data support incident handling, auditing, reporting, quality evaluation, or reproduction?
+2. **Investigation window:** how long after occurrence do responsible teams typically detect and resolve issues?
+3. **Obligations:** what do contracts, internal policies, legal regulations, or customer requirements mandate?
+4. **Sensitivity:** can the data contain personal information, trade secrets, internal prompts, credentials, or tenant data?
+5. **Cost:** what are the storage, query, replica, and cold storage costs?
+6. **Deletion:** how is data deleted across primary logs, replicas, exports, caches, and backups?
 
-Retention nên đủ dài để đáp ứng mục đích đã xác định, nhưng không kéo dài chỉ vì “có thể sẽ cần”. Khi dữ liệu đã hết mục đích, hệ thống cần xóa hoặc ẩn danh hóa theo quy trình. Nếu có legal hold hoặc điều tra bảo mật đang diễn ra, việc tạm dừng xóa phải được ghi nhận, giới hạn phạm vi và có người chịu trách nhiệm.
+Retention should be long enough to fulfill the stated purpose, yet never extended “just in case it might be needed.” Once data outlives its purpose, the system must delete or anonymize it per procedure. If a legal hold or active security investigation exists, suspending deletion must be recorded, narrowly scoped, and assigned an accountable owner.
 
-### 4.1. Ma trận retention mẫu
+### 4.1. Sample Retention Matrix
 
-Bảng sau chỉ là **ví dụ khởi điểm để thiết kế policy**, không phải tiêu chuẩn bắt buộc hay tư vấn pháp lý. Hãy thay thời hạn bằng kết quả đánh giá rủi ro, yêu cầu của tổ chức và khu vực triển khai.
+The table below is only a **starting example for policy design**, not a mandatory standard or legal advice. Replace durations with the results of your risk assessment, organizational requirements, and deployment region rules.
 
-| Nhóm dữ liệu | Ví dụ thời hạn khởi điểm | Điều kiện và lưu ý |
-|---|---:|---|
-| Log vận hành đã lọc | 14–30 ngày | Đủ cho phần lớn điều tra sự cố gần đây; điều chỉnh theo chu kỳ phát hiện lỗi |
-| Trace chi tiết | 7–14 ngày | Sampling có kiểm soát; giữ trace lỗi quan trọng theo quy trình incident |
-| Metric tổng hợp | 13 tháng | Hữu ích cho so sánh theo mùa hoặc theo năm; không chứa ID request |
-| Audit/security log | Theo policy bảo mật riêng, ví dụ 90–365 ngày | Phải đối chiếu yêu cầu pháp lý, hợp đồng và khả năng chống sửa đổi |
-| Payload hội thoại/evidence | Mặc định không lưu; nếu được duyệt có thể 1–7 ngày | Chỉ lưu phần cần thiết, mã hóa, giới hạn quyền và audit truy cập |
-| Debug/trace capture tạm thời | Vài giờ đến tối đa vài ngày | Gắn thời điểm hết hạn và tự động tắt capture |
+| Data Category | Sample Starting Duration | Conditions and Notes |
+|---|---|---|
+| Filtered operational logs | 14–30 days | Sufficient for most recent incident investigations; adjust to defect-detection cycles |
+| Detailed traces | 7–14 days | Controlled sampling; retain key error traces per incident process |
+| Aggregated metrics | 13 months | Useful for seasonal or year-over-year comparisons; contains no request IDs |
+| Audit/security logs | Per dedicated security policy, e.g., 90–365 days | Must align with legal, contractual, and immutability requirements |
+| Conversation payloads/evidence | Not stored by default; 1–7 days if approved | Store only necessary parts, encrypted, access-restricted, and access-audited |
+| Temporary debug/trace capture | A few hours up to a few days max | Attach expiry timestamp and automatically turn off capture |
 
-Thời hạn mẫu không nên được sao chép thẳng vào production. Ví dụ, một hệ thống xử lý dữ liệu sức khỏe hoặc tài chính có thể chịu yêu cầu khác với một công cụ nội bộ ít nhạy cảm. Ngược lại, một nhóm có thể cần giữ metric tổng hợp lâu hơn log chi tiết để phân tích xu hướng mà không giữ dữ liệu nhận diện từng người dùng.
+Sample durations should not be copied verbatim into production. For instance, a system processing health or financial data may face stricter obligations than a low-sensitivity internal tool. Conversely, a team may need to retain aggregated metrics longer than detailed logs for trend analysis without keeping user-identifying data.
 
-### 4.2. Dữ liệu trong backup và bản sao
+### 4.2. Data in Backups and Replicas
 
-Xóa dữ liệu khỏi index log chính chưa chắc đã xóa khỏi hệ thống. Hãy đưa vào policy cả:
+Deleting data from the primary log index does not necessarily remove it from the system. Include in your policy:
 
-- Bản sao replica hoặc vùng lưu trữ dự phòng.
-- Snapshot, backup định kỳ và bản export phục vụ phân tích.
-- Cache, queue hoặc dead-letter queue có thể chứa payload.
-- Bản sao do người dùng tải xuống hoặc đính kèm vào ticket.
+- Replicas or redundant storage zones.
+- Snapshots, periodic backups, and analytical exports.
+- Caches, queues, or dead-letter queues that may hold payloads.
+- Copies downloaded by users or attached to tickets.
 
-Nếu backup không hỗ trợ xóa từng bản ghi, cần ghi rõ thời hạn tồn tại tối đa của backup và cách ngăn dữ liệu hết hạn được phục hồi trở lại hệ thống đang hoạt động. Khi restore, chính sách retention và yêu cầu xóa đã phát sinh vẫn phải được áp dụng.
+If backups do not support per-record deletion, specify the maximum lifetime of backups and how expired data is prevented from re-entering active systems during restores. Upon restore, retention policies and deletion requests that accrued since backup creation must still be enforced.
 
-## 5. Thiết kế vòng đời lưu trữ
+## 5. Designing the Storage Lifecycle
 
-Một pipeline lưu trữ thường có các giai đoạn:
+A storage pipeline typically includes these stages:
 
 ```mermaid
 flowchart LR
-    A[Phát sinh event] --> B[Lọc và phân loại]
+    A[Event emitted] --> B[Filter and classify]
     B --> C[Hot storage]
-    C -->|Hết cửa sổ truy vấn nhanh| D[Archive nếu còn mục đích]
-    C -->|Hết retention| E[Xóa]
-    D -->|Hết retention cuối| E
-    F[Legal hold / incident] -.->|Ngoại lệ có kiểm soát| D
+    C -->|Fast-query window expires| D[Archive if purpose remains]
+    C -->|Retention expires| E[Delete]
+    D -->|Final retention expires| E
+    F[Legal hold / incident] -.->|Controlled exception| D
 ```
 
-**Hot storage** là nơi dữ liệu được truy vấn nhanh, thường dùng cho dashboard và điều tra hằng ngày. **Archive** có chi phí thấp hơn nhưng truy vấn chậm hơn; chỉ chuyển dữ liệu còn mục đích lưu giữ sang archive. Khi hết retention cuối cùng, dữ liệu phải được xóa theo quy trình và có thể cần lưu bằng chứng rằng tác vụ xóa đã chạy thành công.
+**Hot storage** is where data is queried rapidly, typically for dashboards and daily investigations. **Archive** costs less yet queries slower; move only data with an active retention purpose to archive. When final retention expires, data must be deleted per procedure, and proof that deletion jobs ran successfully may be required.
 
-Không nên archive payload nhạy cảm chỉ vì archive rẻ. Nếu không còn mục đích lưu, xóa an toàn thường phù hợp hơn. Nếu cần giữ một bản evidence cho incident, hãy tách nó khỏi log chung, gắn case ID, người phê duyệt, thời điểm hết hạn và audit trail.
+Do not archive sensitive payloads merely because archive storage is cheap. If no retention purpose remains, secure deletion is usually more appropriate. If an evidence record must be preserved for an incident, separate it from general logs and attach case ID, approver, expiry, and an audit trail.
 
-## 6. Ước tính chi phí và điều chỉnh mức chi tiết
+## 6. Estimating Cost and Tuning Detail Levels
 
-Dung lượng log phụ thuộc số event, kích thước trung bình, tốc độ request, thời hạn lưu và số bản sao. Có thể ước tính sơ bộ:
-
-\[
-\text{Dung lượng/ngày} = \text{bytes/event} \times \text{events/giây} \times 86\,400
-\]
-
-Sau đó nhân với số ngày retention và hệ số replica/overhead; nếu có nén, áp dụng tỷ lệ nén đo được từ dữ liệu thực tế.
-
-Ví dụ, hệ thống phát trung bình 15 event/giây, mỗi event có kích thước 1,5 KB:
+Log volume depends on event count, average size, request rate, retention duration, and replica factor. A rough estimate:
 
 \[
-1.5\text{ KB} \times 15 \times 86\,400 \approx 1.94\text{ GB/ngày}
+\text{Volume/day} = \text{bytes/event} \times \text{events/second} \times 86\,400
 \]
 
-Giữ 30 ngày tương đương khoảng 58 GB dữ liệu thô trước khi tính replica, index, metadata, nén và chi phí truy vấn. Nếu một thay đổi làm tăng số event từ 15 lên 60 event/giây, dung lượng tăng gần bốn lần dù traffic nghiệp vụ không đổi. Vì vậy, cần đo event rate và kích thước thực tế sau khi triển khai.
+Then multiply by retention days and replica/overhead factors; if compression applies, use a compression ratio measured on real data.
 
-Các biện pháp giảm chi phí nên giữ được khả năng điều tra:
+For example, a system emitting an average of 15 events/second at 1.5 KB each:
 
-- Ghi một event tổng hợp cho mỗi chặng thay vì log từng token hoặc từng chunk streaming.
-- Dùng `INFO` cho các mốc cần theo dõi; giới hạn `DEBUG` và `TRACE` theo package, tenant hoặc khoảng thời gian.
-- Sampling trace thành công theo tỷ lệ ổn định; giữ trace lỗi và trace có độ trễ bất thường theo policy.
-- Giữ metric tổng hợp thay vì tạo metric label từ `request_id`, `conversation_ref` hoặc `document_id`.
-- Không đưa prompt, câu trả lời và tài liệu RAG vào log thường trực; dùng evidence store riêng khi có mục đích.
-- Đặt giới hạn kích thước event và loại bỏ field không cần thiết trước khi gửi đến collector.
+\[
+1.5\text{ KB} \times 15 \times 86\,400 \approx 1.94\text{ GB/day}
+\]
 
-Sampling cần được thiết kế cẩn thận. Nếu chỉ lấy mẫu ngẫu nhiên request thành công, các lỗi hiếm có thể biến mất khỏi trace. Có thể giữ toàn bộ event lỗi đã lọc ở mức metadata, đồng thời sampling trace thành công. Với tail-based sampling, collector có thể quyết định giữ trace sau khi biết trạng thái và latency; cần tính dung lượng buffer và độ tin cậy của collector.
+Keeping 30 days equals roughly 58 GB of raw data before replicas, indexes, metadata, compression, and query costs. If a change raises event emission from 15 to 60 events/second, volume quadruples even with unchanged business traffic. Therefore, measure actual event rates and sizes after deployment.
 
-## 7. Cấu hình mức log trong Spring Boot
+Cost-reduction measures should preserve investigative utility:
 
-Có thể đặt mức log theo package trong `application.yml`. Ví dụ:
+- Emit one summary event per stage instead of logging every streaming token or chunk.
+- Use `INFO` for tracked milestones; scope `DEBUG` and `TRACE` to specific packages, tenants, or time windows.
+- Sample successful traces at a steady rate; keep error traces and high-latency traces per policy.
+- Keep aggregated metrics instead of creating metric labels from `request_id`, `conversation_ref`, or `document_id`.
+- Keep prompts, answers, and RAG documents out of standing logs; use a separate evidence store when justified.
+- Enforce event size limits and strip unneeded fields before sending to collectors.
+
+Sampling must be designed carefully. Randomly sampling only successful requests works well, yet rare errors can vanish from traces if sampled blindly. You can retain all metadata-filtered error events while sampling successful traces. With tail-based sampling, collectors can decide to keep traces after observing status and latency; account for buffer capacity and collector reliability.
+
+## 7. Configuring Log Levels in Spring Boot
+
+You can set log levels per package in `application.yml`. Example:
 
 ```yaml
 logging:
@@ -172,13 +172,13 @@ logging:
     org.springframework.web: WARN
 ```
 
-Trong ví dụ, ứng dụng giữ thông tin tổng hợp ở `INFO`, còn package retrieval chỉ ghi cảnh báo trở lên trong hoạt động bình thường. Khi cần điều tra retrieval, nhóm vận hành có thể nâng riêng package đó lên `DEBUG` thông qua cơ chế quản trị đã bảo vệ, rồi khôi phục mức cũ khi hết thời hạn.
+In this example, the application keeps summary info at `INFO`, while the retrieval package logs warnings and above during normal operation. When retrieval investigation is needed, operations can elevate just that package to `DEBUG` through a secured administrative mechanism, then restore the prior level when the window expires.
 
-Không nên đặt toàn bộ `org.springframework` hoặc toàn bộ ứng dụng ở `DEBUG` chỉ để tìm một lỗi trong retriever. Một package rộng có thể bao gồm HTTP client, framework, SDK và các thành phần ghi chi tiết request/response. Hãy kiểm tra log thực tế ở môi trường staging trước khi bật trên production.
+Do not set all of `org.springframework` or the entire application to `DEBUG` just to find one bug in the retriever. A broad package can include HTTP clients, frameworks, SDKs, and components logging detailed requests/responses. Inspect actual log output in staging before enabling in production.
 
-### 7.1. Xoay vòng file log với Logback
+### 7.1. Rotating Log Files with Logback
 
-Nếu ứng dụng ghi log ra file bằng Logback, có thể dùng rolling policy theo thời gian và kích thước. Ví dụ `logback-spring.xml`:
+If the application writes logs to files with Logback, use time- and size-based rolling policies. Example `logback-spring.xml`:
 
 ```xml
 <configuration>
@@ -209,67 +209,67 @@ Nếu ứng dụng ghi log ra file bằng Logback, có thể dùng rolling polic
 </configuration>
 ```
 
-`maxFileSize` giới hạn kích thước mỗi file trước khi tạo file index tiếp theo trong cùng chu kỳ; `maxHistory` giới hạn số chu kỳ thời gian được giữ; `totalSizeCap` giới hạn tổng dung lượng archive theo rolling policy. Các giá trị trong ví dụ chỉ là cấu hình minh họa. `maxHistory` không thay thế policy retention ở object storage, log collector hoặc backup. Nếu triển khai trên container hoặc nền tảng cloud, thường nên gửi log ra stdout/stderr và để agent hoặc nền tảng quản lý lưu trữ, xoay vòng và retention.
+`maxFileSize` caps each file's size before creating the next index file in the same period; `maxHistory` caps the number of time periods kept; `totalSizeCap` caps total archive size under the rolling policy. Values in this example are illustrative only. `maxHistory` does not replace retention policies in object storage, log collectors, or backups. When deploying to containers or cloud platforms, sending logs to stdout/stderr and letting agents or the platform manage storage, rotation, and retention is typically preferred.
 
-Pattern ở trên chỉ minh họa format văn bản. Với production, nên ưu tiên log có cấu trúc và bảo đảm field được lọc trước khi phát ra. Không đưa nội dung prompt hoặc payload vào `%msg`.
+The pattern above only illustrates plain-text formatting. For production, prefer structured logging and ensure fields are filtered before emission. Never place prompt content or payloads inside `%msg`.
 
-## 8. Bật debug có thời hạn và có kiểm soát
+## 8. Time-Bounded, Controlled Debug Enablement
 
-Debug có thể giúp giải thích một hành vi khó tái hiện, nhưng cần quy trình bật và tắt rõ ràng. Một quy trình vận hành an toàn có thể gồm:
+Debugging can help explain hard-to-reproduce behavior, yet requires clear turn-on and turn-off procedures. A safe operational workflow includes:
 
-1. Tạo incident hoặc ticket với lý do cần tăng mức log, component và phạm vi request.
-2. Chọn logger hẹp nhất có thể, ví dụ package retriever thay vì root logger.
-3. Kiểm tra allowlist và redaction vẫn hoạt động; không cho phép debug vô tình ghi prompt hoặc secret.
-4. Đặt thời điểm hết hạn ngay khi bật. Nếu nền tảng không hỗ trợ TTL, tạo nhắc việc và người chịu trách nhiệm khôi phục mức cũ.
-5. Theo dõi event rate, dung lượng và dữ liệu phát sinh trong thời gian debug.
-6. Khôi phục mức log ban đầu, xác nhận cấu hình đã trở lại và đóng ticket.
-7. Xóa debug capture khi hết retention; nếu cần giữ evidence cho incident, chuyển theo quy trình có phê duyệt.
+1. Create an incident or ticket stating the reason for raising log levels, target component, and request scope.
+2. Select the narrowest possible logger, such as the retriever package rather than the root logger.
+3. Verify allowlists and redaction remain active; never allow debug to accidentally write prompts or secrets.
+4. Set an expiry timestamp immediately upon enabling. If the platform lacks TTL support, schedule a reminder and assign an owner to restore the prior level.
+5. Monitor event rate, volume, and emitted data during debug mode.
+6. Restore the original log level, verify the configuration reverted, and close the ticket.
+7. Delete debug captures when retention expires; if evidence must be kept for an incident, transfer it via an approved workflow.
 
-Spring Boot Actuator có endpoint `loggers` để xem và thay đổi mức log khi endpoint này được bật và bảo vệ phù hợp. Chỉ expose endpoint trên management interface cần thiết, yêu cầu xác thực/phân quyền, giới hạn mạng truy cập và audit thay đổi. Không mở endpoint quản lý logger công khai cho Internet. Tên logger, mức cũ, mức mới, người thay đổi và thời điểm hết hạn nên được ghi vào audit event.
+Spring Boot Actuator provides a `loggers` endpoint to view and adjust log levels when enabled and properly secured. Expose the endpoint only on required management interfaces, require authentication/authorization, restrict network access, and audit changes. Never expose logger management endpoints publicly to the Internet. Logger name, previous level, new level, actor, and expiry timestamp should be recorded in an audit event.
 
-Nếu bật debug bằng cấu hình runtime, hãy nhớ rằng việc thay đổi mức log có thể ảnh hưởng đến toàn bộ instance hoặc một nhóm instance. Trong môi trường nhiều replica, cần xác định phạm vi áp dụng và bảo đảm mọi instance được khôi phục. Nếu cấu hình không đồng nhất, một số request có thể tạo log rất chi tiết trong khi số khác thì không, làm cho điều tra thiếu nhất quán.
+When enabling debug via runtime configuration, remember that changing a log level may affect an entire instance or a group of instances. In multi-replica environments, identify the target scope and ensure all instances revert. If configurations diverge, some requests may produce verbose logs while others do not, making investigations inconsistent.
 
-## 9. Những lỗi thường gặp khi đặt mức log và retention
+## 9. Common Mistakes When Setting Log Levels and Retention
 
-| Lỗi | Tác động | Cách khắc phục |
+| Mistake | Impact | Fix |
 |---|---|---|
-| Đặt root logger ở `DEBUG` lâu dài | Tăng dung lượng và có thể lộ payload từ thư viện | Giữ root ở mức phù hợp; bật logger cụ thể theo incident |
-| Dùng `ERROR` cho mọi kết quả evaluation thấp | Trộn lỗi kỹ thuật với chất lượng model | Lưu score/verdict riêng và cảnh báo theo ngưỡng |
-| Mọi loại dữ liệu dùng cùng retention | Payload bị giữ quá lâu hoặc log hết trước cửa sổ điều tra | Đặt policy riêng cho log, trace, metric, audit và payload |
-| Chỉ xoay vòng file mà không đặt retention cuối | Archive hoặc backup tiếp tục tích lũy vô hạn | Xác định retention ở collector và storage cuối |
-| Sampling tất cả event như nhau | Có thể bỏ sót lỗi hiếm và trace bất thường | Thiết kế sampling theo trạng thái, latency và mục đích |
-| Bật debug nhưng quên tắt | Chi phí tăng và phạm vi dữ liệu mở rộng | TTL, owner, audit và xác nhận khôi phục |
-| Xóa log chính nhưng quên export/backup | Dữ liệu hết hạn vẫn tồn tại ở bản sao | Bao phủ toàn bộ vòng đời và kiểm tra quy trình xóa |
-| Dùng log làm nơi lưu audit duy nhất | Có thể thiếu tính toàn vẹn và kiểm soát truy cập | Dùng audit pipeline riêng với quyền ghi/xóa chặt chẽ |
+| Leaving root logger at `DEBUG` long-term | Bloats volume and risks leaking library payloads | Keep root at appropriate level; enable specific loggers per incident |
+| Using `ERROR` for all low evaluation scores | Mixes technical errors with model quality | Store scores/verdicts separately and alert on thresholds |
+| Using the same retention for every data type | Payloads kept too long or logs expire before investigation window | Set separate policies for logs, traces, metrics, audits, and payloads |
+| Rotating files without setting final retention | Archives or backups accumulate indefinitely | Define retention in collectors and final storage |
+| Sampling all events identically | Can miss rare errors and anomalous traces | Design sampling by status, latency, and purpose |
+| Enabling debug and forgetting to turn it off | Drives up cost and expands data exposure | Enforce TTL, owner, auditing, and restoration checks |
+| Deleting primary logs while forgetting exports/backups | Expired data survives in copies | Cover the entire lifecycle and test deletion workflows |
+| Using operational logs as the sole audit store | May lack integrity and access controls | Use a separate audit pipeline with strict write/delete controls |
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercise
 
-Một dịch vụ Spring AI xử lý 40 request/giây. Mỗi request tạo trung bình 5 event, kích thước trung bình mỗi event là 1,2 KB. Dịch vụ dùng RAG, gọi model và có evaluator chạy trên một tỷ lệ traffic. Nhóm đang giữ tất cả log ở `DEBUG` trong 90 ngày và ghi prompt cùng câu trả lời vào log.
+A Spring AI service handles 40 requests/second. Each request emits an average of 5 events, averaging 1.2 KB per event. The service uses RAG, calls a model, and runs an evaluator on a fraction of traffic. Currently the team keeps all logs at `DEBUG` for 90 days and logs prompts alongside answers.
 
-Hãy thiết kế lại policy:
+Redesign the policy:
 
-1. Phân loại dữ liệu thành log vận hành, audit/security, trace, metric và payload.
-2. Chọn mức log cho request thành công, retry, retrieval rỗng, model thất bại và evaluator dưới ngưỡng.
-3. Đề xuất retention cho từng loại và giải thích mục đích của mỗi thời hạn.
-4. Tính dung lượng log thô mỗi ngày theo số liệu đã cho, sau đó ước tính tổng dung lượng cho cửa sổ retention 30 ngày.
-5. Xác định event nào cần sampling và cách bảo đảm trace lỗi vẫn có thể được điều tra.
-6. Thiết kế quy trình bật `DEBUG` cho retriever trong một incident và tự khôi phục sau khi điều tra.
-7. Xác định cách xóa payload và bản sao sau khi hết retention.
+1. Classify data into operational logs, audit/security, traces, metrics, and payloads.
+2. Choose log levels for successful requests, retries, empty retrievals, model failures, and below-threshold evaluations.
+3. Propose retention per category and explain the purpose of each duration.
+4. Calculate daily raw log volume from the given figures, then estimate total volume for a 30-day retention window.
+5. Determine which events need sampling and how to ensure error traces remain investigable.
+6. Design a workflow to enable `DEBUG` on the retriever during an incident and auto-revert afterward.
+7. Define how payloads and copies are deleted once retention expires.
 
-**Tiêu chí tự kiểm tra:** policy mới giải thích được vì sao mỗi event dùng mức log đó, ai cần truy cập, dữ liệu tồn tại bao lâu, cách xóa ở các bản sao và cách bật debug tạm thời. Người vận hành vẫn có thể theo dõi latency, token, lỗi và chất lượng mà không phải lưu toàn bộ nội dung hội thoại trong log chung.
+**Self-check criteria:** the new policy explains why each event uses its log level, who needs access, how long data persists, how copies are deleted, and how temporary debug is enabled. Operators can still monitor latency, tokens, errors, and quality without storing full conversation content in general logs.
 
-## 11. Checklist trước khi phát hành
+## 11. Pre-Release Checklist
 
-- [ ] Mỗi loại sự kiện có quy tắc chọn `ERROR`, `WARN`, `INFO`, `DEBUG` hoặc `TRACE`.
-- [ ] Kết quả evaluation thấp được phân biệt với lỗi kỹ thuật.
-- [ ] Log vận hành, audit, trace, metric và payload có retention riêng.
-- [ ] Thời hạn retention có mục đích, owner và căn cứ chính sách.
-- [ ] Payload nhạy cảm được lọc, mã hóa, phân quyền và giới hạn thời gian lưu.
-- [ ] Backup, export, cache và archive nằm trong kế hoạch xóa dữ liệu.
-- [ ] Rolling policy và retention ở storage cuối được cấu hình riêng, có kiểm tra.
-- [ ] Sampling vẫn giữ được metadata lỗi và các trace cần điều tra.
-- [ ] Debug/trace capture có phạm vi hẹp, TTL và người chịu trách nhiệm tắt.
-- [ ] Thay đổi mức log và truy cập evidence được audit.
-- [ ] Dung lượng và event rate được theo dõi để phát hiện log tăng bất thường.
+- [ ] Every event category has rules for selecting `ERROR`, `WARN`, `INFO`, `DEBUG`, or `TRACE`.
+- [ ] Low evaluation scores are distinguished from technical errors.
+- [ ] Operational logs, audits, traces, metrics, and payloads have separate retention policies.
+- [ ] Retention durations have documented purpose, owner, and policy basis.
+- [ ] Sensitive payloads are filtered, encrypted, access-controlled, and time-bounded.
+- [ ] Backups, exports, caches, and archives are included in data deletion plans.
+- [ ] Rolling policies and final storage retention are configured independently and tested.
+- [ ] Sampling preserves error metadata and traces needed for investigation.
+- [ ] Debug/trace captures have narrow scope, TTL, and an accountable owner for shutoff.
+- [ ] Log level changes and evidence access are audited.
+- [ ] Log volume and event rates are monitored to detect abnormal log spikes.
 
-Chính sách log tốt giúp đội vận hành có đúng mức chi tiết cho từng quyết định và chỉ giữ dữ liệu trong thời gian cần thiết. Khi log level, retention, quyền truy cập và quy trình xóa được thiết kế cùng nhau, hệ thống Spring AI vẫn có thể điều tra sự cố, theo dõi chất lượng và kiểm soát chi phí mà không tích lũy dữ liệu nhạy cảm không cần thiết.
+A sound logging policy equips operations teams with the right level of detail for each decision and retains data only as long as needed. When log levels, retention, access controls, and deletion workflows are designed together, a Spring AI system can investigate incidents, track quality, and control costs without accumulating unnecessary sensitive data.

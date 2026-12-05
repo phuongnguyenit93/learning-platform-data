@@ -1,98 +1,98 @@
-# Thiết kế giá trị mặc định và thuộc tính bắt buộc
+# Designing Default Values and Required Properties
 
-## 1. Giá trị mặc định là một quyết định về hành vi
+## 1. Default Values Are Behavioral Decisions
 
-Một ứng dụng thiếu timeout có thể dùng một giới hạn đã được thiết kế trước. Nhưng thiếu endpoint thanh toán hoặc token mà vẫn âm thầm dùng dữ liệu mẫu có thể khiến ứng dụng chạy sai đích hoặc chỉ thất bại khi có yêu cầu thật. Câu hỏi cần trả lời không chỉ là “điền gì khi thiếu”, mà còn là “ứng dụng được phép làm gì trong tình huống đó”.
+An application missing a timeout can fall back to a pre-designed limit. However, missing a payment endpoint or token while silently using dummy data can make the application target the wrong endpoint or fail only when a real request arrives. The question to answer is not merely "what to fill in when missing," but also "what is the application permitted to do in that situation?"
 
-Trong module `SPRING_CLOUD_KUBERNETES`, bài thuộc chương **Thiết kế cấu hình**, tập trung vào hợp đồng giữa mã ứng dụng, ConfigMap, Secret và người triển khai. Các quy tắc này giúp chọn thuộc tính bắt buộc, đặt mặc định có giới hạn và phát hiện lỗi trước khi consumer nghiệp vụ dùng dữ liệu.
+In the `SPRING_CLOUD_KUBERNETES` module, this lesson belongs to the **Configuration Design** chapter and focuses on the contract between application code, ConfigMaps, Secrets, and deployers. These rules help choose required properties, place bounded defaults, and detect errors before business consumers use the data.
 
-DiscoveryClient, Spring Cloud LoadBalancer, Configuration Watcher và sức khỏe Pod có thể tham gia một hệ thống Spring chạy trên Kubernetes, nhưng không thay thế hợp đồng cấu hình. Thêm một starter hoặc nhận được thông báo refresh không tự làm một giá trị mặc định trở nên phù hợp.
+DiscoveryClient, Spring Cloud LoadBalancer, Configuration Watcher, and Pod health can all participate in a Spring system running on Kubernetes, yet they do not replace a configuration contract. Adding a starter or receiving a refresh notification does not automatically make a default value appropriate.
 
-Ví dụ dùng Java 17, Spring Boot 3.2 và Spring Cloud Kubernetes 3.1. Các dependency cần được quản lý bằng BOM tương thích. Các giá trị thời gian và giới hạn trong bài là chính sách minh họa, cần đánh giá theo tải và yêu cầu của hệ thống thực tế. Kết quả thực hành bên dưới là kỳ vọng, không phải báo cáo đã chạy trên cluster.
+The examples use Java 17, Spring Boot 3.2, and Spring Cloud Kubernetes 3.1. Dependencies must be managed with a compatible BOM. The durations and limits in this lesson are illustrative policies that must be evaluated against the load and requirements of a real system. The practice results below are expected outcomes, not a report of a cluster run.
 
-## 2. Phân loại thuộc tính trước khi viết YAML
+## 2. Classifying Properties Before Writing YAML
 
-Với mỗi thuộc tính, hãy xác định người sở hữu, phạm vi ảnh hưởng, trường hợp được bỏ qua và phản ứng khi dữ liệu không hợp lệ.
+For each property, identify the owner, impact scope, when omission is allowed, and response when data is invalid.
 
-| Loại thuộc tính | Cách thiết kế thường phù hợp | Ví dụ |
+| Property Type | Usually Appropriate Design | Example |
 | --- | --- | --- |
-| Xác định đích hoặc danh tính môi trường | Bắt buộc cung cấp, không đoán mặc định dùng chung | Endpoint, tenant, định danh tài khoản tích hợp |
-| Bí mật truy cập | Bắt buộc khi tính năng cần dùng; không có token mẫu trong production | Token, mật khẩu |
-| Giới hạn hành vi có chính sách chung | Có thể có mặc định hữu hạn và được kiểm tra | Timeout, kích thước batch |
-| Cờ tính năng tùy chọn | Mặc định theo trạng thái được thiết kế rõ | Tắt retry của adapter minh họa |
-| Thuộc tính bắt buộc có điều kiện | Kiểm tra quan hệ với trạng thái tính năng | Bật tính năng thì phải có endpoint tương ứng |
+| Target or environment identity | Must be supplied; do not guess a shared default | Endpoint, tenant, integration account ID |
+| Access secrets | Required when the feature needs them; no sample tokens in production | Token, password |
+| Behavioral limits with shared policy | May have finite, validated defaults | Timeout, batch size |
+| Optional feature flags | Default to an explicitly designed state | Disabling retry on the illustrative adapter |
+| Conditionally required properties | Validate relationship with feature state | Enabling the feature requires its corresponding endpoint |
 
-Một mặc định phù hợp cần có hành vi dự đoán được, phạm vi tác động đã biết và người chịu trách nhiệm thay đổi nó. Không chọn endpoint localhost, token `demo` hoặc thời gian chờ vô hạn chỉ để quá trình khởi động luôn thành công.
+An appropriate default needs predictable behavior, a known blast radius, and an owner accountable for changing it. Never pick localhost endpoints, a `demo` token, or infinite wait times just so startup always succeeds.
 
-Khi tích hợp là bắt buộc để phục vụ nghiệp vụ, thiếu endpoint hoặc token nên được phát hiện lúc khởi động. Nếu tính năng thực sự tùy chọn, có thể thiết kế trạng thái tắt rõ ràng; không dùng một credential giả để biểu diễn trạng thái tắt.
+When an integration is mandatory to serve business logic, missing endpoints or tokens should be caught at startup. If a feature is genuinely optional, design an explicit disabled state; do not use a fake credential to represent a disabled state.
 
-### 2.1. Hợp đồng cấu hình của ví dụ
+### 2.1. Example Configuration Contract
 
-Ứng dụng minh họa có một adapter checkout bắt buộc được cấu hình:
+The illustrative application has a required checkout adapter configured as follows:
 
-| Khóa | Bắt buộc từ bên ngoài? | Mặc định khi không tìm thấy | Điều kiện |
+| Key | Externally Required? | Default When Missing | Constraints |
 | --- | --- | --- | --- |
-| `checkout.endpoint` | Có | Không có | URI HTTPS tuyệt đối, có host, không chứa user info |
-| `checkout.token` | Có | Không có | Không null, không blank |
-| `checkout.connect-timeout` | Không | `1s` | Lớn hơn 0, tối đa 10 giây |
-| `checkout.request-timeout` | Không | `3s` | Lớn hơn 0, tối đa 30 giây, không nhỏ hơn connect timeout |
-| `checkout.retry.enabled` | Không | `false` | Cho phép cả true và false theo chính sách retry |
-| `checkout.retry.max-attempts` | Không | `1` | Từ 1 đến 3, tính cả lần gọi đầu tiên |
+| `checkout.endpoint` | Yes | None | Absolute HTTPS URI, with host, no user info |
+| `checkout.token` | Yes | None | Non-null, non-blank |
+| `checkout.connect-timeout` | No | `1s` | Greater than 0, at most 10 seconds |
+| `checkout.request-timeout` | No | `3s` | Greater than 0, at most 30 seconds, not less than connect timeout |
+| `checkout.retry.enabled` | No | `false` | Both true and false allowed per retry policy |
+| `checkout.retry.max-attempts` | No | `1` | From 1 to 3, including the initial attempt |
 
-Trong hợp đồng này, request timeout được hiểu là giới hạn cho một lần thử, bao gồm giai đoạn kết nối. Khi retry tắt, số lần thử phải bằng 1; khi bật thì phải từ 2 đến 3. Đây là ý nghĩa do adapter quy định, chưa phải cấu hình đã tự áp dụng lên một thư viện HTTP cụ thể.
+In this contract, request timeout means the limit for a single attempt, including the connection phase. When retry is disabled, max attempts must equal 1; when enabled, it must be 2 or 3. These semantics are defined by the adapter, not yet configuration automatically applied to a specific HTTP library.
 
-## 3. Phân biệt thiếu, rỗng, sai kiểu và sai điều kiện
+## 3. Distinguishing Missing, Blank, Type Mismatch, and Constraint Violations
 
 ```mermaid
 flowchart TD
-    INPUT[Thuộc tính từ các nguồn cấu hình] --> FOUND{Có tìm thấy khóa?}
-    FOUND -->|Không| DEFAULT{Có mặc định được khai báo?}
-    DEFAULT -->|Có| CONVERT[Chuyển sang kiểu Java]
-    DEFAULT -->|Không| MISSING[Giá trị thiếu hoặc null]
-    FOUND -->|Có| CONVERT
-    CONVERT -->|Thành công| VALIDATE[Kiểm tra trường và quan hệ]
-    CONVERT -->|Thất bại| FAIL[Không chấp nhận cấu hình]
+    INPUT[Properties from configuration sources] --> FOUND{Key found?}
+    FOUND -->|No| DEFAULT{Default declared?}
+    DEFAULT -->|Yes| CONVERT[Convert to Java type]
+    DEFAULT -->|No| MISSING[Missing or null value]
+    FOUND -->|Yes| CONVERT
+    CONVERT -->|Success| VALIDATE[Validate fields and relationships]
+    CONVERT -->|Failure| FAIL[Reject configuration]
     MISSING --> VALIDATE
-    VALIDATE -->|Đạt| CONSUMER[Bean đủ điều kiện cung cấp cho consumer]
-    VALIDATE -->|Không đạt| FAIL
+    VALIDATE -->|Pass| CONSUMER[Eligible bean provided to consumer]
+    VALIDATE -->|Fail| FAIL
 ```
 
-| Đầu vào | Ý nghĩa thiết kế | Phản ứng cần có |
+| Input | Design Meaning | Expected Reaction |
 | --- | --- | --- |
-| Không nguồn nào cung cấp timeout | Thuộc tính bị thiếu | Dùng mặc định đã khai báo nếu hợp đồng cho phép |
-| Nguồn cung cấp chuỗi rỗng | Có khóa nhưng không có nội dung hữu ích | Kiểm tra kết quả chuyển kiểu/validation; không coi là tự động thiếu |
-| Nguồn cung cấp `very-fast` cho Duration | Sai biểu diễn kiểu | Báo lỗi binding, không lùi về mặc định |
-| Timeout bằng 0 hoặc âm | Có thể chuyển kiểu nhưng sai chính sách | Validation từ chối |
-| Token là khoảng trắng | Có chuỗi nhưng không đáp ứng yêu cầu | Constraint không blank từ chối |
-| Token là `changeme` | Không blank nhưng chưa chắc dùng được | Presence validation chưa xác thực credential |
+| No source provides timeout | Property is missing | Use the declared default if the contract permits |
+| Source provides empty string | Key exists without useful content | Check conversion/validation outcome; do not treat automatically as missing |
+| Source provides `very-fast` for Duration | Invalid type representation | Fail binding; do not fall back to default |
+| Timeout is 0 or negative | May convert to type, violates policy | Validation rejects |
+| Token is whitespace | String exists but fails requirement | Non-blank constraint rejects |
+| Token is `changeme` | Non-blank, not necessarily usable | Presence validation does not authenticate the credential |
 
-`@NotNull` chỉ yêu cầu giá trị khác null; `@NotBlank` còn yêu cầu chuỗi chứa ký tự không phải khoảng trắng. Xem [NotNull](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/NotNull.html) và [NotBlank](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/NotBlank.html).
+`@NotNull` only requires the value to be non-null; `@NotBlank` also requires at least one non-whitespace character. See [NotNull](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/NotNull.html) and [NotBlank](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/NotBlank.html).
 
-Tương tự, `@Min` không thay thế yêu cầu có mặt vì null được xem là hợp lệ đối với constraint đó. Xem [Min](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Min.html). Với số bắt buộc, kết hợp điều kiện có mặt với điều kiện khoảng giá trị.
+Similarly, `@Min` does not replace presence requirements because null is considered valid by that constraint. See [Min](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Min.html). For required numbers, combine presence constraints with range constraints.
 
-## 4. Chọn một nơi định nghĩa mặc định
+## 4. Choosing One Place to Define Defaults
 
-Spring có nhiều cơ chế cung cấp giá trị dự phòng, nhưng chúng không có cùng ý nghĩa:
+Spring offers several fallback mechanisms, but they do not carry the same meaning:
 
-| Cơ chế | Phạm vi | Lưu ý |
+| Mechanism | Scope | Notes |
 | --- | --- | --- |
-| Giá trị trong `application.yml` | Một nguồn cấu hình của ứng dụng | Có thể bị nguồn ưu tiên cao hơn ghi đè |
-| `@DefaultValue` trên tham số/record component | Mặc định của constructor binding | Dùng khi Binder không tìm thấy thuộc tính |
-| Giá trị khởi tạo trong JavaBean mutable | Trạng thái ban đầu của đối tượng | Có thể che trường chưa được bind nếu không thiết kế kiểm chứng |
-| Placeholder có fallback | Giá trị dự phòng cho một tham chiếu | Phải phân biệt với chính sách mặc định của toàn bộ schema |
-| Giá trị mặc định của Java | `0`, `false`, `null` theo kiểu | Không phải bằng chứng người triển khai đã khai báo giá trị |
+| Value in `application.yml` | One application configuration source | Can be overridden by higher-precedence sources |
+| `@DefaultValue` on parameter/record component | Constructor binding default | Used when the Binder cannot find the property |
+| Initializer in a mutable JavaBean | Initial object state | Can mask unbound fields unless verification is designed |
+| Placeholder with fallback | Fallback value for a single reference | Must be distinguished from the schema-wide default policy |
+| Java language default | `0`, `false`, `null` by type | Not evidence that the deployer declared a value |
 
-Ví dụ chọn `@DefaultValue` làm nơi định nghĩa mặc định nghiệp vụ của bean. Không lặp lại cùng timeout ở cả annotation, YAML dùng chung, ConfigMap và constructor riêng nếu không có nhu cầu override có chủ đích. Khi các bản sao lệch nhau, việc tìm nguồn của hành vi trở nên khó hơn.
+The example chooses `@DefaultValue` as the single place to define business defaults on the bean. Do not repeat the same timeout in annotations, shared YAML, ConfigMaps, and custom constructors unless intentional overriding is required. When duplicate copies drift, tracing where behavior comes from becomes harder.
 
-Theo [DefaultValue API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/bind/DefaultValue.html), mặc định chỉ được dùng khi không tìm thấy thuộc tính trong các PropertySource mà Binder sử dụng. Nếu thuộc tính đã có, kể cả giá trị rỗng, annotation không tự thay nó bằng default. Giá trị annotation phải là hằng số và không hỗ trợ phân giải placeholder.
+Per the [DefaultValue API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/bind/DefaultValue.html), the default is used only when the property is not found in the PropertySources consulted by the Binder. If the property is present, even as an empty value, the annotation does not replace it with the default. Annotation values must be constants and do not support placeholder resolution.
 
-Vì đây là mặc định cho quá trình binding, không xem annotation như một lệnh ghi thêm thuộc tính vào Environment. Khi chỉ có mặc định annotation, bean có thể nhận 1 giây trong khi phép tra cứu khóa qua Environment vẫn không có giá trị. Các consumer nên dùng cùng bean hợp đồng thay vì tự dựng một bộ fallback riêng bằng `@Value`.
+Because this is a binding-time default, do not treat the annotation as writing a property into the `Environment`. When only the annotation default exists, the bean can receive 1 second while an `Environment` lookup for that key still returns nothing. Consumers should inject the same contract bean instead of building separate `@Value` fallbacks.
 
-## 5. Cài đặt hợp đồng bằng @ConfigurationProperties
+## 5. Implementing the Contract with @ConfigurationProperties
 
-### 5.1. Dependency cần thiết
+### 5.1. Required Dependencies
 
-Giả định ứng dụng đã có `spring-boot-starter-web`. Bổ sung dependency tương ứng với ví dụ:
+Assume the application already includes `spring-boot-starter-web`. Add the dependencies matching the example:
 
 ```xml
 <dependency>
@@ -110,11 +110,11 @@ Giả định ứng dụng đã có `spring-boot-starter-web`. Bổ sung depende
 </dependency>
 ```
 
-Các phiên bản do dependency management của dự án quyết định. Ví dụ chỉ chọn họ Fabric8 cho tích hợp cấu hình; không cần thêm DiscoveryClient hoặc LoadBalancer để thực hiện binding và validation.
+Versions are determined by the project's dependency management. The example chooses the Fabric8 family solely for configuration integration; there is no need to add DiscoveryClient or LoadBalancer to perform binding and validation.
 
-### 5.2. Kiểu cấu hình bất biến có default và constraint
+### 5.2. Immutable Configuration Type with Defaults and Constraints
 
-Tạo `CheckoutProperties.java`:
+Create `CheckoutProperties.java`:
 
 ```java
 package example.checkout;
@@ -186,17 +186,17 @@ public record CheckoutProperties(
 }
 ```
 
-Các phương thức `is...` có `@AssertTrue` là các điều kiện validation theo dạng getter; chúng không phải các khóa bổ sung mà người triển khai cần điền trong YAML. `@AssertTrue` kiểm tra biểu thức boolean, xem [AssertTrue](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/AssertTrue.html).
+The `is...` methods annotated with `@AssertTrue` are getter-style validation constraints; they are not extra keys that deployers need to fill into YAML. `@AssertTrue` checks a boolean expression; see [AssertTrue](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/AssertTrue.html).
 
-Nếu một trường đang null, các kiểm tra quan hệ trả true để điều kiện `@NotNull` báo lỗi trường thiếu. Chúng không hợp thức hóa null cho toàn bộ bean. Cách này cũng tránh gọi phương thức trên đối tượng null trong lúc tạo thông báo validation.
+When a field is null, cross-field relationship checks return true so `@NotNull` reports the missing field error. They do not legitimize null for the whole bean. This also avoids calling methods on null objects while building validation messages.
 
-`@DefaultValue` không có đối số trên `retry` yêu cầu bind đối tượng lồng ngay cả khi không có khóa retry; các thành phần bên trong nhận default của chúng. `@Valid` yêu cầu kiểm tra tiếp các constraint của đối tượng lồng. Khái niệm cascading được mô tả tại [Valid](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/Valid.html).
+`@DefaultValue` with no argument on `retry` tells binding to instantiate the nested object even when no retry keys exist; its inner components receive their defaults. `@Valid` triggers validation of the nested object's constraints. Cascading validation is described at [Valid](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/Valid.html).
 
-`Boolean` và `Integer` giúp diễn đạt trạng thái null khi cần. Trong một thiết kế yêu cầu người triển khai phải chọn cờ tường minh, có thể dùng `@NotNull Boolean` và bỏ default; giá trị false vẫn hợp lệ. Không dùng `@AssertTrue` chỉ để yêu cầu một cờ đã được khai báo, vì nó sẽ từ chối cả false hợp lệ.
+`Boolean` and `Integer` let us represent null when needed. In a design requiring deployers to explicitly pick a flag, you can use `@NotNull Boolean` and omit the default; `false` remains valid. Never use `@AssertTrue` solely to require that a boolean flag was declared, as that would also reject a valid `false`.
 
-`ignoreUnknownFields = false` giúp phát hiện khóa lạ trong prefix do bean này sở hữu, chẳng hạn `checkout.conect-timeout`. Nó không thay thế constraint bắt buộc và cần được cân nhắc nếu nhiều bean cùng chia sẻ prefix. Ý nghĩa tùy chọn nằm trong [ConfigurationProperties API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/ConfigurationProperties.html).
+`ignoreUnknownFields = false` catches misspelled or stray keys inside the prefix owned by this bean, such as `checkout.conect-timeout`. It does not replace required-field constraints and needs careful consideration if multiple beans share a prefix. Option semantics are in the [ConfigurationProperties API](https://docs.spring.io/spring-boot/docs/3.2.12/api/org/springframework/boot/context/properties/ConfigurationProperties.html).
 
-### 5.3. Đăng ký bean và dùng cùng một hợp đồng
+### 5.3. Registering the Bean and Using the Same Contract
 
 ```java
 package example.checkout;
@@ -214,15 +214,15 @@ public class CheckoutApplication {
 }
 ```
 
-Consumer inject bean này rồi truyền giá trị cho adapter/client theo API tương ứng. Việc có trường `requestTimeout` trong record chưa tự cấu hình timeout của mọi HTTP client hoặc Spring Cloud LoadBalancer.
+Consumers inject this bean and pass values to the adapter/client through its API. Having a `requestTimeout` field on the record does not automatically configure timeouts on every HTTP client or Spring Cloud LoadBalancer.
 
-Không tự gọi constructor với dữ liệu khác rồi coi đối tượng đó đã trải qua binding và validation của Spring. Default annotation cũng không tự điền tham số cho lời gọi `new CheckoutProperties(...)` thông thường.
+Do not call the constructor manually with separate data and assume that object has gone through Spring binding and validation. Annotation defaults also do not populate parameters for an ordinary `new CheckoutProperties(...)` call.
 
-## 6. Kết nối với ConfigMap và Secret
+## 6. Connecting to ConfigMap and Secret
 
-### 6.1. Cấu hình đọc nguồn ngoài
+### 6.1. External Source-Loading Configuration
 
-Đặt trong `application.yml` của ứng dụng thực hành chạy trong cluster:
+Place in `application.yml` of the practice application running in the cluster:
 
 ```yaml
 spring:
@@ -243,15 +243,15 @@ spring:
         enabled: false
 ```
 
-Không khai báo lại timeout hoặc retry ở file này: bài cần chứng minh default của schema hoạt động khi các khóa đó không có trong nguồn cấu hình. Endpoint lấy từ ConfigMap, còn token được Kubernetes inject từ Secret qua biến môi trường container.
+Do not redeclare timeout or retry in this file: the lesson needs to demonstrate that schema defaults operate when those keys are absent from configuration sources. The endpoint comes from the ConfigMap, while the token is injected by Kubernetes from a Secret via a container environment variable.
 
-`"kubernetes:"` sử dụng Config Data. Không đồng thời bật bootstrap legacy; xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
+`"kubernetes:"` uses Config Data. Do not enable legacy bootstrap at the same time; see [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config.html).
 
-`config.fail-fast` và validation bảo vệ hai lớp khác nhau. Cờ này xử lý lỗi khi đọc nguồn API; constraint xử lý dữ liệu hiệu lực sau binding. Không giả định mọi ConfigMap không tồn tại đều tạo cùng một lỗi với lỗi API, hoặc đọc thành công tài nguyên đồng nghĩa có đủ thuộc tính. Tham khảo [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
+`config.fail-fast` and validation guard two different layers. This flag handles errors when reading the API source; constraints validate effective data after binding. Do not assume every missing ConfigMap raises the same error as an API failure, or that successfully reading a resource means all required properties are present. See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.1/property-source-config/configmap-propertysource.html).
 
-### 6.2. Manifest tối thiểu cho lượt thực hành
+### 6.2. Minimal Manifest for a Practice Run
 
-Thay image minh họa bằng image thực tế chứa ứng dụng. Toàn bộ token trong manifest này là dữ liệu giả dùng cho lab.
+Replace the illustrative image with an actual image containing the application. All tokens in this manifest are fake data for lab use.
 
 ```yaml
 apiVersion: v1
@@ -335,13 +335,13 @@ spec:
                   key: token
 ```
 
-Ứng dụng không đọc Secrets API trong ví dụ, nên Role chỉ cấp quyền ConfigMap. `secretKeyRef` là đường Kubernetes đưa dữ liệu vào container; nếu Secret hoặc khóa bắt buộc không có, container có thể chưa được khởi động, trước khi validation của Spring chạy. Xem [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
+The application does not read the Secrets API in this example, so the Role grants only ConfigMap permissions. `secretKeyRef` is Kubernetes's path for injecting data into the container; if the Secret or required key is missing, the container may fail to start before Spring validation even runs. See [Distribute Credentials Securely Using Secrets](https://kubernetes.io/docs/tasks/inject-data-application/distribute-credentials-secure/).
 
-Giá trị token không blank chỉ chứng minh nó đáp ứng constraint có mặt. Endpoint HTTPS không chứng minh DNS, mạng hoặc dịch vụ đích hoạt động. Bài không gọi endpoint minh họa để xác thực thông tin truy cập.
+A non-blank token only proves it satisfies the presence constraint. An HTTPS endpoint does not prove DNS, networking, or the target service works. This lesson does not call the illustrative endpoint to verify credentials.
 
-### 6.3. Quan sát bộ mặc định sau binding
+### 6.3. Observing Bound Defaults
 
-Thêm cấu hình quan sát trong package được ứng dụng quét:
+Add observation configuration inside a package scanned by the application:
 
 ```java
 package example.checkout;
@@ -372,19 +372,19 @@ public class DefaultsLabEvidence {
 }
 ```
 
-Kết quả kỳ vọng khi các khóa tùy chọn đều vắng mặt:
+Expected output when optional keys are all absent:
 
 ```text
 DEFAULT_CONTRACT_READY connect=PT1S request=PT3S retryEnabled=false maxAttempts=1 tokenConfigured=true
 ```
 
-Log chỉ nêu các giá trị không nhạy cảm của hợp đồng. Không in cả bean hoặc token để xác nhận credential đã được cung cấp. Dòng READY này chưa thay thế readiness probe hay kiểm tra kết nối thực tế của deployment.
+The log states only non-sensitive contract values. Do not print the whole bean or the token to confirm credentials were supplied. This READY line does not replace readiness probes or real connectivity checks for the deployment.
 
-## 7. Kiểm thử hợp đồng mà không cần cluster
+## 7. Testing the Contract Without a Cluster
 
-Kiểm thử binding nên chứng minh ít nhất ba điều: thiếu thuộc tính tùy chọn nhận đúng default, thiếu thuộc tính bắt buộc bị từ chối, và dữ liệu được cung cấp nhưng sai không được “cứu” bởi default.
+Binding tests should prove at least three things: missing optional properties receive the right defaults, missing required properties are rejected, and provided but invalid data is not "rescued" by defaults.
 
-Ví dụ dùng một context nhỏ chỉ đăng ký kiểu cấu hình, không chạy lớp ứng dụng chứa import Kubernetes. Hai PropertySource của tiến trình được bỏ khỏi context test để kiểm tra trường thiếu không bị biến môi trường của máy hoặc CI vô tình bù vào; việc này không thay đổi biến môi trường của hệ điều hành.
+The example uses a small context that registers only the configuration class, without running the application class containing the Kubernetes import. The two process PropertySources are removed from the test context so missing-field tests are not accidentally satisfied by machine or CI environment variables; this does not alter OS environment variables.
 
 ```java
 package example.checkout;
@@ -479,85 +479,85 @@ class CheckoutPropertiesContractTest {
 }
 ```
 
-Các test âm cần được xem cùng nguyên nhân startup failure: khóa, tầng binding/validation và thông báo constraint. Chỉ thấy context thất bại mà không đọc nguyên nhân sẽ chưa phân biệt được lỗi hợp đồng với một lỗi cấu hình test ngoài ý muốn. Khi mở rộng bộ kiểm thử, có thể bổ sung assertion về nguyên nhân phù hợp với phiên bản đang dùng.
+Negative tests should be inspected together with the startup failure cause: key, binding/validation layer, and constraint message. Seeing only that the context failed without reading the cause does not distinguish a contract violation from an unintended test setup error. As you expand the test suite, add cause assertions matching the version in use.
 
-Các test này không chứng minh RBAC, việc đọc ConfigMap hoặc cách Kubernetes inject Secret. Những đường cung cấp dữ liệu đó cần lượt kiểm chứng tích hợp riêng. Token trong code test chỉ là fixture giả.
+These tests do not prove RBAC, ConfigMap loading, or Kubernetes Secret injection. Those delivery paths require separate integration verification runs. The token in test code is merely a fake fixture.
 
-## 8. Các lượt thử khi triển khai trên Kubernetes
+## 8. Test Cases When Deploying on Kubernetes
 
-Sau khi chuẩn bị image và manifest, có thể lưu manifest thực hành thành `defaults-lab.yaml` rồi chạy:
+After preparing the image and manifests, save the practice manifest as `defaults-lab.yaml` and run:
 
 ```powershell
 kubectl apply -f .\defaults-lab.yaml
 kubectl -n defaults-lab get pods -l app=checkout-service -o wide
 
-$podName = 'THAY-BANG-TEN-POD-THUC'
+$podName = 'REPLACE-WITH-ACTUAL-POD-NAME'
 kubectl -n defaults-lab get pod $podName -o 'custom-columns=NAME:.metadata.name,UID:.metadata.uid,SA:.spec.serviceAccountName,IMAGE:.spec.containers[*].image'
 kubectl -n defaults-lab logs $podName -c app --tail=150
 ```
 
-Thực hiện từng thay đổi riêng và ghi nhận đúng Pod mới. Khi chỉ thay dữ liệu ConfigMap trong bài không triển khai refresh, tạo một lần khởi động mới để kiểm tra:
+Make one change at a time and record the exact new Pod. When changing only ConfigMap data in this lesson without refresh configured, trigger a fresh startup to verify:
 
 ```powershell
 kubectl -n defaults-lab rollout restart deployment/checkout-service
 ```
 
-| Thay đổi có chủ đích | Kỳ vọng |
+| Intentional Change | Expected Outcome |
 | --- | --- |
-| Chỉ có endpoint và token như baseline | Dùng default 1 giây, 3 giây, retry false, một lần thử |
-| Xóa endpoint khỏi ConfigMap, không có nguồn khác cung cấp | Validation trường bắt buộc thất bại |
-| Secret/key bắt buộc cho env không tồn tại | Kubernetes có thể chưa tạo được container; kiểm tra Pod events |
-| Token được cung cấp nhưng blank | Validation `@NotBlank` thất bại |
-| Thêm connect timeout bằng `very-fast` | Chuyển kiểu thất bại, không dùng default 1 giây |
-| Thêm connect timeout bằng `0ms` | Chuyển kiểu được nhưng sai điều kiện dương |
-| Thêm connect timeout bằng 2 giây, request timeout bằng 1 giây | Sai quan hệ giữa hai timeout |
-| Bật retry nhưng không khai báo max attempts | Default một lần thử không đáp ứng trạng thái bật; validation từ chối |
-| Bật retry và max attempts bằng 2 | Đạt chính sách của ví dụ nếu các trường còn lại hợp lệ |
-| Gõ nhầm `checkout.conect-timeout` | Chính sách không bỏ qua khóa lạ phát hiện cấu hình thừa |
+| Baseline with only endpoint and token | Uses defaults 1s, 3s, retry false, one attempt |
+| Remove endpoint from ConfigMap with no other source providing it | Required-field validation fails |
+| Secret/key required for env does not exist | Kubernetes may fail to create the container; check Pod events |
+| Token provided but blank | `@NotBlank` validation fails |
+| Set connect timeout to `very-fast` | Type conversion fails; does not fall back to 1s default |
+| Set connect timeout to `0ms` | Converts to type, fails positivity constraint |
+| Set connect timeout to 2s and request timeout to 1s | Violates relationship between the two timeouts |
+| Enable retry without declaring max attempts | Default of one attempt disagrees with enabled state; validation rejects |
+| Enable retry and set max attempts to 2 | Passes example policy if remaining fields are valid |
+| Typo `checkout.conect-timeout` | Strict unknown-fields policy catches stray configuration |
 
-Nếu xóa một khóa mà ứng dụng vẫn chạy, kiểm tra các nguồn khác trước khi kết luận validation hỏng. Thuộc tính có thể còn trong biến môi trường, application args, profile khác hoặc file ngoài JAR.
+If you delete a key and the application still starts, check other sources before concluding validation is broken. The property may still come from environment variables, application args, another profile, or a file outside the JAR.
 
-## 9. Những quyết định thiết kế cần ghi rõ
+## 9. Design Decisions to Document Explicitly
 
-### 9.1. Bắt buộc có giá trị khác với bắt buộc đúng nguồn
+### 9.1. Requiring a Value Differs from Requiring the Right Source
 
-`@NotBlank` trên token chỉ kiểm tra giá trị hiệu lực. Nếu một nguồn khác cung cấp token không blank, bean vẫn có thể đạt validation dù Secret mong muốn chưa được dùng. Tương tự, một endpoint mẫu còn trong JAR có thể che việc ConfigMap không có khóa endpoint.
+`@NotBlank` on the token only checks the effective value. If another source provides a non-blank token, the bean still passes validation even though the intended Secret was not used. Likewise, a sample endpoint left in the JAR can hide the fact that the ConfigMap lacked an endpoint key.
 
-Để yêu cầu dữ liệu từ đúng nơi, kết hợp schema với chính sách nguồn: không đặt fallback cho thuộc tính bắt buộc trong JAR, kiểm soát manifest và override, đối chiếu source/origin khi cần, và kiểm tra đường đọc nguồn riêng. Không đổi credential thành tùy chọn chỉ để bỏ qua lỗi RBAC hoặc lỗi nạp ConfigMap.
+To enforce data from the right place, combine the schema with a source policy: do not place fallbacks for required properties inside the JAR, control manifests and overrides, verify source/origin when needed, and test source-loading paths separately. Never downgrade a credential to optional just to bypass RBAC errors or ConfigMap loading failures.
 
-### 9.2. Thuộc tính bắt buộc có điều kiện
+### 9.2. Conditionally Required Properties
 
-Ví dụ coi adapter checkout là bắt buộc. Với một tính năng tùy chọn, hợp đồng có thể khác:
+The example treats the checkout adapter as mandatory. For an optional feature, the contract may look different:
 
-| Trạng thái | Điều kiện |
+| State | Condition |
 | --- | --- |
-| Tính năng tắt | Không tạo consumer hoạt động; có thể không yêu cầu endpoint/token của tính năng đó |
-| Tính năng bật | Endpoint/token và các giới hạn liên quan phải hợp lệ |
+| Feature disabled | Do not instantiate active consumer; feature endpoint/token may not be required |
+| Feature enabled | Endpoint/token and related bounds must be valid |
 
-Khi ấy, cần validator quan hệ hoặc cách đăng ký cấu hình phù hợp, thay vì đặt `@NotBlank` vô điều kiện rồi chèn token giả để vượt qua validation. Mặc định tắt chỉ có ý nghĩa khi consumer thực sự tuân theo trạng thái tắt.
+In that case, use a relational validator or appropriate conditional configuration registration instead of placing unconditional `@NotBlank` and inserting a dummy token to satisfy validation. A disabled-by-default setting is meaningful only when the consumer genuinely honors the disabled state.
 
-### 9.3. Mặc định tốt vẫn cần được giới hạn
+### 9.3. Even Good Defaults Must Be Bounded
 
-Timeout phải có đơn vị rõ, giới hạn dương và ý nghĩa theo client cụ thể. Đối với retry, quy định `max-attempts` có tính lần đầu hay chỉ tính số lần thử lại, và xem tổng ngân sách thời gian cũng như tính idempotent của thao tác.
+Timeouts must have clear units, positive bounds, and client-specific semantics. For retries, specify whether `max-attempts` includes the initial call or counts retries only, and examine the total time budget as well as operation idempotency.
 
-Mặc định retry false của bean chỉ điều khiển adapter sử dụng bean đó. Một client hoặc tầng load balancing khác có thể có chính sách retry riêng; cần kiểm tra đường gọi thực tế trước khi kết luận toàn hệ thống không retry.
+The bean's `retry=false` default controls only the adapter using that bean. Another client or load-balancing layer may have its own retry policy; check the actual call path before concluding the entire system performs no retries.
 
-### 9.4. Thay đổi default là thay đổi hành vi phát hành
+### 9.4. Changing a Default Is a Behavioral Release Change
 
-Nếu đổi default request timeout từ 3 giây sang 5 giây, những deployment không khai báo khóa sẽ thay đổi hành vi khi dùng phiên bản mới; các deployment có override có thể giữ nguyên. Vì vậy, ghi nhận thay đổi default cùng phiên bản ứng dụng, tài liệu hợp đồng và kế hoạch kiểm chứng.
+If you change the default request timeout from 3 seconds to 5 seconds, deployments that omit the key will change behavior when running the new version; deployments with overrides may remain unchanged. Therefore, record default changes alongside application version, contract documentation, and verification plans.
 
-Đừng chỉ kiểm tra một môi trường đã luôn có override rồi kết luận default mới không ảnh hưởng. Cần biết môi trường nào thực sự đang dùng default và vì sao nó được phép dùng default đó.
+Do not test only in an environment that always sets an override and conclude the new default has no impact. Know which environments actually rely on defaults and why they are allowed to do so.
 
-### 9.5. Startup validation không thiết lập chính sách cập nhật tự động
+### 9.5. Startup Validation Does Not Define an Automatic Update Policy
 
-Record cấu hình trong bài phục vụ một snapshot lúc khởi động. Spring Cloud Commons 4.1 nêu record `@ConfigurationProperties` không được refresh; xem [Environment Changes và Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.1/spring-cloud-commons/application-context-services.html).
+The configuration record in this lesson serves a startup snapshot. Spring Cloud Commons 4.1 notes that `@ConfigurationProperties` records are not refreshed; see [Environment Changes and Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/4.1/spring-cloud-commons/application-context-services.html).
 
-Nếu hệ thống cần cập nhật tại chỗ bằng Configuration Watcher hoặc cơ chế khác, phải thiết kế riêng thời điểm validate, cách consumer nhận bộ dữ liệu mới và hành vi khi bộ dữ liệu mới sai. Không mặc định rằng thiếu một thuộc tính sau cập nhật sẽ khôi phục “giá trị tốt gần nhất” hoặc default theo một giao dịch chung.
+If the system needs in-place updates via Configuration Watcher or another mechanism, separately design validation timing, how consumers receive the new dataset, and behavior when the new dataset is invalid. Never assume that removing a property after an update restores the "last known good value" or defaults in an atomic transaction.
 
-## 10. Bằng chứng hoàn thành thiết kế
+## 10. Evidence of a Complete Design
 
-Một hợp đồng cấu hình đủ rõ cần chỉ ra từng khóa được phép bỏ qua hay bắt buộc, nơi định nghĩa default, đơn vị, giới hạn, quan hệ giữa các trường và phản ứng khi dữ liệu sai. Cùng một hợp đồng phải được dùng trong binding, consumer và kiểm thử.
+A sufficiently clear configuration contract specifies whether each key is optional or required, where defaults are defined, units, bounds, cross-field relationships, and behavior on invalid data. The exact same contract must be used across binding, consumers, and tests.
 
-Khi triển khai, ghi nhận namespace, UID Pod, image, giá trị không nhạy cảm sau binding và nguồn của thuộc tính quan trọng. Không coi Pod Running hoặc một dòng log khởi động là bằng chứng credential đã được xác thực hay mọi phụ thuộc đều khỏe.
+When deploying, record namespace, Pod UID, image, non-sensitive bound values, and origins of critical properties. Do not treat a Running Pod or a single startup log line as proof that credentials are authenticated or all dependencies are healthy.
 
-Thiết kế đạt mục tiêu khi trường tùy chọn thiếu vẫn cho hành vi đã dự kiến, trường bắt buộc thiếu bị phát hiện đúng tầng, và dữ liệu được cung cấp nhưng không hợp lệ không bị default che mất. Chính sách đó phải còn dễ kiểm tra khi thay phiên bản ứng dụng hoặc thay nguồn cấu hình.
+The design meets its goal when missing optional fields yield expected behavior, missing required fields are caught at the right layer, and invalid provided data is never masked by defaults. That policy must remain straightforward to verify across application versions and configuration source changes.

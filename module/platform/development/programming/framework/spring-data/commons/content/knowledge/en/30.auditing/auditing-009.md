@@ -1,10 +1,10 @@
-# Đối tượng nhúng, entity bất biến và giới hạn ánh xạ metadata
+# Embedded Objects, Immutable Entities, and Metadata Mapping Limits
 
-## 1. Bài toán: gom audit fields mà vẫn lưu đúng dữ liệu
+## 1. The problem: grouping audit fields while persisting data accurately
 
-Một ứng dụng ghi chú cần lưu người tạo, thời điểm tạo, người sửa và thời điểm sửa. Thay vì đặt bốn thuộc tính trực tiếp trên mọi entity, nhóm phát triển muốn gom chúng vào `AuditMetadata`. Đồng thời, entity được viết bằng Java record để các thay đổi nghiệp vụ tạo ra giá trị mới.
+A note-taking application needs to store creator, creation time, modifier, and modification time. Instead of placing four properties directly on every entity, the development team wants to group them into `AuditMetadata`. At the same time, entities are written as Java records so business changes produce new values.
 
-Thiết kế mong muốn có dạng:
+The desired design looks like this:
 
 ```text
 Note
@@ -18,34 +18,34 @@ Note
 └── version
 ```
 
-Ba câu hỏi cần giải quyết trước khi triển khai:
+Three questions must be resolved before implementation:
 
-1. Hạ tầng có nhận ra annotation bên trong `audit` hay không?
-2. Khi `audit` hoặc `Note` bất biến, instance nào nhận giá trị mới?
-3. Cấu trúc Java này được module lưu trữ ánh xạ thành document, cột hay quan hệ nào?
+1. Does the infrastructure recognize annotations inside `audit`?
+2. When `audit` or `Note` is immutable, which instance receives the new values?
+3. What document, columns, or relationships does the storage module map this Java structure to?
 
-Bài thuộc chương **Auditing** của module **SPRING_DATA_COMMONS**. Sau bài học, bạn cần giải thích được đường đi của metadata từ annotation đến dữ liệu được lưu, thiết kế được một đối tượng audit nhúng và nhận diện các giới hạn khi chuyển thiết kế giữa những store khác nhau.
+This lesson belongs to the **Auditing** chapter of the **SPRING_DATA_COMMONS** module. After this lesson, you should be able to trace the path of metadata from annotations to persisted data, design an embedded audit object, and recognize the limits when porting the design across different stores.
 
-## 2. Phân biệt auditing metadata và persistence mapping
+## 2. Distinguishing auditing metadata from persistence mapping
 
-Spring Data Commons cung cấp `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate` và `@LastModifiedDate`. Metadata có thể nằm trong một đối tượng nhúng, nhưng khả năng này phụ thuộc store. Việc kích hoạt auditing cũng theo từng module. [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+Spring Data Commons provides `@CreatedBy`, `@LastModifiedBy`, `@CreatedDate`, and `@LastModifiedDate`. Metadata can reside inside an embedded object, though support depends on the store. Enabling auditing is also per module. [Spring Data Commons: Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
-Trong thiết kế của bài, hai nhóm metadata trả lời những câu hỏi khác nhau:
+In this lesson's design, different metadata concerns answer different questions:
 
-| Nhóm | Ví dụ | Câu hỏi được trả lời |
+| Group | Example | Question answered |
 | --- | --- | --- |
-| Vai trò auditing | `@CreatedDate` trên `createdAt` | Thuộc tính nào cần nhận thời điểm tạo? |
-| Ánh xạ lưu trữ | Document nhúng, embedded columns | Thuộc tính được biểu diễn ở đâu trong store? |
-| Nhận biết entity mới | ID, version, chính sách của module | Lần lưu này được xử lý như tạo hay cập nhật? |
-| Nguồn giá trị | Auditor provider, nguồn thời gian | Người thao tác và thời điểm đến từ đâu? |
+| Auditing role | `@CreatedDate` on `createdAt` | Which property should receive the creation timestamp? |
+| Storage mapping | Embedded document, embedded columns | Where is the property represented in the store? |
+| New-entity detection | ID, version, module policy | Should this save be handled as create or update? |
+| Value sources | Auditor provider, time source | Where do actor and timestamp come from? |
 
-Ví dụ, `@CreatedDate` không tự khai báo một cột SQL. Đặt một object vào property Java cũng chưa thể hiện rằng nó phải được lưu cùng hàng với entity cha. Cần chọn mapping phù hợp trước, rồi kiểm tra auditing trên mapping đó.
+For example, `@CreatedDate` does not declare a SQL column on its own. Placing an object on a Java property likewise does not specify that it must be stored in the same row as the parent entity. Choose the right mapping first, then verify auditing on top of that mapping.
 
-Hãy dùng hai khái niệm tách bạch khi chẩn đoán: **audit metadata của entity** là các giá trị như người tạo và thời điểm tạo; **mapping metadata của framework** là mô hình mô tả các persistent properties và cách truy cập chúng.
+Keep two concepts distinct when diagnosing issues: **entity audit metadata** refers to values such as creator and creation timestamp; **framework mapping metadata** is the model describing persistent properties and how they are accessed.
 
-## 3. Đường dẫn thuộc tính quan trọng hơn tên trường trong database
+## 3. Property paths matter more than database field names
 
-Với mô hình trên, các đường dẫn Java cần quan tâm là:
+With the model above, the Java property paths of interest are:
 
 ```text
 audit.createdBy
@@ -54,25 +54,25 @@ audit.lastModifiedBy
 audit.lastModifiedAt
 ```
 
-Trong implementation tham chiếu, `MappingAuditableBeanWrapperFactory` dùng mapping context để tìm persistent property paths có annotation auditing. Các đường dẫn đi qua collection hoặc map được loại; việc gán sử dụng tùy chọn bỏ qua đoạn trung gian null. Đây là chi tiết implementation cần đối chiếu với phiên bản dự án, không phải lời hứa cho mọi module. [Mã nguồn MappingAuditableBeanWrapperFactory](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/auditing/MappingAuditableBeanWrapperFactory.java).
+In the reference implementation, `MappingAuditableBeanWrapperFactory` uses the mapping context to discover persistent property paths bearing auditing annotations. Paths traversing collections or maps are excluded; assignment uses an option that skips null intermediate segments. That is an implementation detail to check against your project version, not a promise across every module. [MappingAuditableBeanWrapperFactory source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/auditing/MappingAuditableBeanWrapperFactory.java).
 
-Với ứng dụng ghi chú, có thể kiểm tra mô hình bằng ba bước:
+For the note application, you can inspect the model in three steps:
 
-1. Tìm annotation trên thuộc tính lá, chẳng hạn `createdAt`.
-2. Kiểm tra đường dẫn từ `Note` đến thuộc tính đó có thuộc mô hình persistent của module hay không.
-3. Kiểm tra các object nằm trên đường dẫn có tồn tại và có thể được thay đổi hoặc thay thế không.
+1. Locate annotations on the leaf properties, such as `createdAt`.
+2. Verify whether the path from `Note` to that property belongs to the module's persistent model.
+3. Verify that objects along the path exist and can be mutated or replaced.
 
-Không nên gắn `@CreatedDate` lên property `AuditMetadata audit`. Kiểu của property ấy là cả một đối tượng chứa nhiều giá trị, trong khi dữ liệu cần nhận thời điểm nằm ở `audit.createdAt`.
+Do not put `@CreatedDate` on the `AuditMetadata audit` property. That property's type is an entire object holding multiple values, whereas the target needing the timestamp sits at `audit.createdAt`.
 
-Tên BSON field hoặc tên cột có thể được tùy biến riêng. Khi điều tra lỗi, hãy ghi rõ cả đường dẫn Java và vị trí lưu trữ dự kiến để tránh nhầm tên field trong document với tên property mà accessor sử dụng.
+BSON field names or SQL column names can be customized separately. When investigating bugs, write down both the Java path and the expected storage location to avoid confusing a document field name with the property name used by accessors.
 
-## 4. Ví dụ: metadata nhúng bất biến trong MongoDB
+## 4. Example: immutable embedded metadata in MongoDB
 
-Các ví dụ dùng Java 17 và một ứng dụng Spring Data MongoDB đồng bộ có phiên bản tương thích. Mỗi public type nằm trong tệp Java riêng, cùng package `example.audit`; các đoạn mã lược dòng khai báo package. Ứng dụng cần có cấu hình kết nối MongoDB và quét repository phù hợp.
+The examples use Java 17 and a synchronous Spring Data MongoDB application of compatible versions. Each public type lives in its own Java file under package `example.audit`; snippets omit package declarations. The application must have MongoDB connection settings and repository scanning configured appropriately.
 
-MongoDB được chọn để minh họa một trường hợp cụ thể. Không áp dụng nguyên cấu hình này cho JPA hoặc JDBC.
+MongoDB is chosen to illustrate one concrete case. Do not apply this exact configuration as-is to JPA or JDBC.
 
-### 4.1. Record chứa audit fields
+### 4.1. Record holding audit fields
 
 ```java
 import java.time.Instant;
@@ -93,13 +93,13 @@ public record AuditMetadata(
 }
 ```
 
-`empty()` tạo một object tồn tại nhưng chưa có giá trị audit. Điều này khác với việc property `audit` bằng null.
+`empty()` creates a non-null object that does not yet carry audit values. This differs from having the `audit` property itself be `null`.
 
-Trong thiết kế này, constructor của `AuditMetadata` chấp nhận các thành phần null. Factory tạo entity chạy trước auditing, nên chưa thể đòi hỏi mọi audit field đều có giá trị. Nếu muốn kiểm tra metadata đầy đủ, hãy xác định điểm kiểm tra sau khi hạ tầng đã điền dữ liệu và phân biệt luồng tạo với cập nhật.
+In this design, `AuditMetadata`'s constructor accepts `null` components. Entity creation factories run before auditing, so they cannot yet require all audit fields to be populated. If you want to assert complete metadata, place that check after infrastructure has populated the data and distinguish creation from update flows.
 
-Không dùng một instance mutable của audit metadata làm giá trị mặc định dùng chung cho nhiều entity. Với record trong ví dụ, các thành phần là `String` và `Instant`; phương thức `empty()` vẫn tạo một giá trị rõ ràng cho lần khởi tạo đó.
+Do not share a mutable audit metadata instance as a default across multiple entities. With the record in the example, the components are `String` and `Instant`; `empty()` creates an explicit value for that initialization.
 
-### 4.2. Entity gốc cũng bất biến
+### 4.2. Root entity is also immutable
 
 ```java
 import java.util.Objects;
@@ -115,8 +115,8 @@ public record Note(
         @Version Long version) {
 
     public Note {
-        Objects.requireNonNull(content, "content bắt buộc");
-        Objects.requireNonNull(audit, "audit container bắt buộc");
+        Objects.requireNonNull(content, "content is required");
+        Objects.requireNonNull(audit, "audit container is required");
     }
 
     public static Note draft(String content) {
@@ -129,13 +129,13 @@ public record Note(
 }
 ```
 
-Factory `draft` tạo đủ cấu trúc object để đi đến các thuộc tính audit. Phương thức `withContent` giữ lại ID, version và metadata hiện có khi thay nội dung.
+The `draft` factory builds enough object structure to traverse to the audit properties. The `withContent` method preserves the existing ID, version, and metadata when replacing content.
 
-Hai giá trị `id` và `version` được để null cho bản nháp này. Không tự sao chép giá trị version của một entity khác vào bản nháp, cũng không xóa version khi tạo bản sao dùng để cập nhật.
+Both `id` and `version` are left `null` for this draft. Never copy another entity's version into a draft, and never clear `version` when producing a copy for an update.
 
-Quy tắc `audit` khác null là chủ ý của ví dụ. Nó cũng có nghĩa dữ liệu cũ không có audit container có thể không đọc được thành `Note` này. Trước khi áp dụng cho collection đang có dữ liệu, cần chọn cách chuyển đổi dữ liệu hoặc thiết kế constructor đọc dữ liệu cũ phù hợp.
+The non-null `audit` rule is intentional in this example. It also means legacy records lacking an audit container may fail to deserialize into this `Note`. Before applying it to an existing collection, choose a data migration strategy or design a constructor that handles legacy records appropriately.
 
-### 4.3. Repository và cấu hình dành cho một job
+### 4.3. Repository and configuration for a job
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -144,7 +144,7 @@ public interface NoteRepository extends CrudRepository<Note, String> {
 }
 ```
 
-Ứng dụng minh họa là một tiến trình import đã được định danh, nên dùng actor cố định của job:
+The illustrative application is an identified import process, so it uses a fixed job actor:
 
 ```java
 import java.util.Optional;
@@ -166,63 +166,63 @@ public class NoteAuditConfiguration {
 }
 ```
 
-MongoDB có cấu hình auditing đồng bộ và reactive riêng; khi có nhiều auditor provider, có thể chọn bean qua `auditorAwareRef`. [Spring Data MongoDB: Auditing](https://docs.spring.io/spring-data/mongodb/reference/mongodb/auditing.html).
+MongoDB has separate synchronous and reactive auditing configurations; when multiple auditor providers exist, select the bean via `auditorAwareRef`. [Spring Data MongoDB: Auditing](https://docs.spring.io/spring-data/mongodb/reference/mongodb/auditing.html).
 
-Provider của ví dụ phù hợp với tiến trình import này. Với ứng dụng phục vụ nhiều người dùng, cần thay bằng nguồn actor của lần thực thi hiện hành; không dùng tên job cố định để đại diện mọi request.
+The example provider suits this import job. For an application serving multiple users, replace it with an actor source reflecting the current execution; do not use a fixed job name to represent all user requests.
 
-### 4.4. Lưu và đọc lại instance được trả về
+### 4.4. Saving and reloading the returned instance
 
 ```java
-Note draft = Note.draft("Ghi chú ban đầu");
+Note draft = Note.draft("Initial note");
 Note saved = repository.save(draft);
 
-Note changed = saved.withContent("Ghi chú đã cập nhật");
+Note changed = saved.withContent("Updated note");
 Note updated = repository.save(changed);
 
 Note reloaded = repository.findById(updated.id()).orElseThrow();
 ```
 
-Đoạn sử dụng này giả định `repository` là bean `NoteRepository` đã được ứng dụng cung cấp.
+This usage snippet assumes `repository` is a `NoteRepository` bean provided by the application.
 
-Hợp đồng `CrudRepository.save` yêu cầu dùng instance trả về cho xử lý tiếp theo, vì thao tác lưu có thể thay đổi hoàn toàn instance entity. [API CrudRepository.save](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html#save(S)).
+The `CrudRepository.save` contract requires using the returned instance for further operations, because saving may completely replace the entity instance. [CrudRepository.save API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html#save(S)).
 
-Với ví dụ đang xét, hãy kiểm tra `saved.audit()` sau lần tạo và `reloaded.audit()` sau lần cập nhật. Không dùng việc `draft.audit()` vẫn rỗng làm bằng chứng rằng auditing thất bại: đó là giá trị đầu vào của một thiết kế bất biến.
+In this example, inspect `saved.audit()` after creation and `reloaded.audit()` after updating. Do not point to `draft.audit()` still being empty as proof that auditing failed: `draft` is the input value in an immutable design.
 
-Các điều kiện mong muốn của bài thực hành:
+Desired verification checks for the exercise:
 
-| Sau thao tác | Điều cần kiểm tra |
+| After operation | What to verify |
 | --- | --- |
-| Tạo | Có ID, có audit container, actor tạo đúng job |
-| Tạo với `modifyOnCreate=true` | Có metadata sửa ngay trong lần tạo |
-| Cập nhật nội dung | Người tạo và thời điểm tạo được giữ lại |
-| Đọc lại từ store | Metadata vẫn tồn tại sau khi mapping ngược về Java |
-| Thay đổi tiếp | Dùng ID và version từ kết quả lưu gần nhất |
+| Create | Has ID, has audit container, creation actor matches the job |
+| Create with `modifyOnCreate=true` | Modification metadata populated right on creation |
+| Update content | Creator and creation timestamp are preserved |
+| Reload from store | Metadata persists after mapping back to Java |
+| Subsequent edit | Uses ID and version from the latest save result |
 
-## 5. Bất biến không loại bỏ nhu cầu điền metadata
+## 5. Immutability does not remove the need to populate metadata
 
-Trong các module sử dụng object mapping của Spring Data, property bất biến có thể được cập nhật thông qua wither hoặc việc dựng lại object bằng persistence constructor. Record được dựng qua canonical constructor. Cơ chế object mapping này không áp dụng nguyên dạng cho JPA, vốn giao mapping cho JPA provider. [Spring Data Commons: Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
+In modules using Spring Data object mapping, immutable properties can be updated via withers or by reconstructing the object with a persistence constructor. Records are constructed via their canonical constructor. This object-mapping mechanism does not apply unchanged to JPA, which delegates mapping to the JPA provider. [Spring Data Commons: Object Mapping Fundamentals](https://docs.spring.io/spring-data/commons/reference/object-mapping.html).
 
-Với mô hình `Note`, có thể hình dung quá trình điền một trường theo dạng:
+For the `Note` model, populating a field can be pictured like this:
 
 ```text
-Note đầu vào
-  -> AuditMetadata mang thêm giá trị mới
-  -> Note giữ AuditMetadata mới
-  -> instance cuối được chuyển sang bước ghi
+Input Note
+  -> AuditMetadata receives new values
+  -> Note holds new AuditMetadata
+  -> final instance passes to the write step
 ```
 
-Đây là cách hình dung về giá trị, không phải cam kết số lần cấp phát hay thứ tự gán từng field.
+This is a conceptual view of values, not a guarantee about allocation counts or individual field assignment order.
 
-Accessor đường dẫn tham chiếu có xử lý việc gán ngược một object con mới lên property của object cha. Vì vậy, cần xem cả chuỗi cha-con khi thiết kế object bất biến. [Mã nguồn SimplePersistentPropertyPathAccessor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/mapping/model/SimplePersistentPropertyPathAccessor.java).
+The reference path accessor handles assigning a newly built child object back onto the parent object's property. Therefore, examine the entire parent-child chain when designing immutable objects. [SimplePersistentPropertyPathAccessor source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/mapping/model/SimplePersistentPropertyPathAccessor.java).
 
-Nếu chuyển từ record sang class có trường final, hãy kiểm tra riêng:
+If switching from a record to a class with `final` fields, check specifically:
 
-- Constructor mà persistence dùng có nhận đủ các giá trị cần bảo toàn không?
-- Một wither có giữ lại các property khác khi trả instance mới không?
-- Object cha có thể nhận object con mới không?
-- Quy tắc kiểm tra trong constructor có cho phép trạng thái trước khi auditing hoàn tất không?
+- Does the persistence constructor accept every value that must be preserved?
+- Does a wither retain all other properties when returning a new instance?
+- Can the parent object receive a new child object?
+- Do constructor validation rules allow the pre-auditing state?
 
-Ví dụ một phương thức sao chép sai về nghiệp vụ:
+Example of a copy method that is wrong for business state:
 
 ```java
 public Note withContent(String nextContent) {
@@ -230,74 +230,74 @@ public Note withContent(String nextContent) {
 }
 ```
 
-Đoạn này tự xóa metadata cũ trước khi lưu. Đó là hành vi do ứng dụng viết ra, nên cần sửa ngay tại phương thức tạo bản sao thay vì kỳ vọng auditing khôi phục mọi giá trị đã mất.
+This wipes out old metadata before saving. That is behavior written by the application, so fix it directly in the copy method instead of expecting auditing to restore lost values.
 
-Một thiết kế chỉ giữ object gốc sau khi gọi `save`, hoặc callback tự tạo instance mới rồi trả lại instance cũ, cũng làm luồng dữ liệu khó kiểm soát. Hãy theo dõi giá trị trả về ở từng bước có quyền thay entity.
+A design that retains only the original object after calling `save`, or a callback that constructs a new instance and returns the old one, also makes data flow hard to control. Track the return value at every step authorized to replace the entity.
 
-## 6. Container null, giá trị lá null và dữ liệu cũ
+## 6. Null containers, null leaf values, and legacy data
 
-Hai trạng thái dưới đây có ý nghĩa khác nhau:
+These two states have different meanings:
 
 ```java
-// Có container, chưa có giá trị lá.
+// Container present, leaf values not yet set.
 AuditMetadata metadata = AuditMetadata.empty();
 
-// Chưa có container để đi tiếp đến thuộc tính lá.
+// No container to traverse down to leaf properties.
 AuditMetadata missing = null;
 ```
 
-Với accessor tham chiếu, khi gặp object trung gian null và tùy chọn bỏ qua null, đường dẫn dừng mà không tạo object trung gian. Từ đó, không thể suy rằng thêm annotation vào lớp con sẽ tự khởi tạo lớp con ấy. [Mã nguồn SimplePersistentPropertyPathAccessor](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/mapping/model/SimplePersistentPropertyPathAccessor.java).
+With the reference accessor, when encountering a null intermediate object with null-skipping enabled, path traversal stops without instantiating the intermediate object. Consequently, you cannot assume that placing annotations on a nested class will automatically instantiate that nested class. [SimplePersistentPropertyPathAccessor source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/mapping/model/SimplePersistentPropertyPathAccessor.java).
 
-Trong record `Note`, factory và constructor đã ngăn trạng thái thiếu container. Với một mô hình cũ cho phép null, có thể cần quyết định rõ tại ranh giới đọc hoặc cập nhật:
+In the `Note` record, the factory and constructor prevent a missing container. For a legacy model that allows `null`, make explicit decisions at read or update boundaries:
 
-| Tình huống | Lựa chọn thiết kế |
+| Situation | Design choice |
 | --- | --- |
-| Entity mới | Factory tạo audit container rỗng |
-| Bản ghi cũ chưa có audit | Backfill hoặc chuẩn hóa khi đọc theo chính sách đã chọn |
-| Container bắt buộc trong domain | Kiểm tra invariant và xử lý dữ liệu cũ trước khi bật quy tắc |
-| Container chỉ tùy chọn | Chấp nhận thiếu metadata và mô tả rõ ý nghĩa |
+| New entity | Factory creates an empty audit container |
+| Legacy record lacking audit | Backfill or normalize on read according to chosen policy |
+| Container required in domain | Enforce invariant and migrate legacy data before enabling the rule |
+| Container optional | Accept missing metadata and document its meaning clearly |
 
-Không điền thời điểm hiện tại vào `createdAt` chỉ để dữ liệu cũ trông đầy đủ. Nếu không biết thời điểm tạo thật, cần thể hiện sự thiếu thông tin hoặc lưu nguồn gốc giá trị backfill. Một thời điểm được suy đoán khác với thời điểm được ghi nhận khi tạo.
+Do not fill `createdAt` with the current timestamp just to make legacy data look complete. When the true creation time is unknown, express that absence or record the origin of backfilled values. A guessed timestamp differs from a timestamp recorded at creation.
 
-Việc dựng một `AuditMetadata.empty()` trong lúc cập nhật bản ghi cũ cũng chưa khôi phục được lịch sử. Trong handler tham chiếu, các trường tạo được điền khi entity được xử lý như mới; nhánh sửa không mặc nhiên sửa lại chúng. [Mã nguồn AuditingHandlerSupport](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/auditing/AuditingHandlerSupport.java).
+Constructing an `AuditMetadata.empty()` while updating a legacy record also does not recover lost history. In the reference handler, creation fields are populated when an entity is handled as new; the modification branch does not backfill them by default. [AuditingHandlerSupport source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/auditing/AuditingHandlerSupport.java).
 
-## 7. Collection, map và tham chiếu là những ranh giới riêng
+## 7. Collections, maps, and references are separate boundaries
 
-Một audit container đơn không tương đương với danh sách các phần tử đều có annotation audit:
+A single audit container is not equivalent to a collection whose elements all carry audit annotations:
 
 ```text
-Note.audit.createdAt          # Một container đơn
-Notebook.items[*].createdAt   # Metadata của từng phần tử
-Workspace.byKey[*].createdAt  # Đường đi qua map
+Note.audit.createdAt          # A single container
+Notebook.items[*].createdAt   # Per-element metadata
+Workspace.byKey[*].createdAt  # Path traversing a map
 ```
 
-Như giới hạn implementation đã nêu ở phần 3, không thiết kế việc audit từng phần tử dựa vào giả định save object gốc sẽ tự điền toàn bộ collection hoặc map. [Mã nguồn MappingAuditableBeanWrapperFactory](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/auditing/MappingAuditableBeanWrapperFactory.java).
+As noted in section 3 regarding implementation limits, do not design per-element auditing assuming saving the root object will automatically populate every collection or map element. [MappingAuditableBeanWrapperFactory source](https://github.com/spring-projects/spring-data-commons/blob/main/src/main/java/org/springframework/data/auditing/MappingAuditableBeanWrapperFactory.java).
 
-Trước hết cần định nghĩa ý nghĩa nghiệp vụ:
+First define the business meaning:
 
-- Nếu thêm một item, metadata nào mô tả việc sửa notebook và metadata nào mô tả việc tạo item?
-- Nếu xóa item, dữ liệu nào còn giữ được bằng chứng về thao tác đó?
-- Nếu item có vòng đời độc lập, nó có nên là aggregate hoặc bản ghi được lưu riêng không?
+- When adding an item, which metadata describes editing the notebook and which describes creating the item?
+- When removing an item, what data preserves evidence of that action?
+- If an item has an independent lifecycle, should it be a separate aggregate or separately persisted record?
 
-Một property chứa tham chiếu tới entity khác cũng cần được đánh giá riêng. Việc gán một ID tham chiếu không chứng minh entity đích đã được cập nhật, nên không thể dùng nó làm bằng chứng metadata bên entity đích đã thay đổi.
+A property holding a reference to another entity must also be evaluated separately. Assigning a reference ID does not prove the target entity was updated, so it cannot be treated as evidence that the target entity's audit metadata changed.
 
-Nếu cần lịch sử từng thay đổi trong danh sách, hãy thiết kế bản ghi sự kiện hoặc lịch sử phù hợp. Bốn trường tạo/sửa ở aggregate root chỉ mô tả metadata đầu và gần nhất của root theo luồng được audit.
+If you need a history of individual list changes, design an event log or history record accordingly. The four creation/modification fields on an aggregate root describe only the initial and latest metadata of the root along audited flows.
 
-## 8. Cùng cấu trúc Java, mapping của mỗi store có thể khác
+## 8. Same Java structure, different mappings per store
 
-### 8.1. MongoDB: theo dõi callback của entity gốc
+### 8.1. MongoDB: tracing the root entity callback
 
-Spring Data MongoDB sử dụng EntityCallback cho auditing; `AuditingEntityCallback` chạy trước bước chuyển entity sang `Document`, với order 100. Tài liệu cũng phân biệt lifecycle events của root với các object phức hợp nằm bên trong document. [Spring Data MongoDB: Lifecycle Events](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html).
+Spring Data MongoDB uses `EntityCallback` for auditing; `AuditingEntityCallback` runs before converting the entity to a `Document`, with order `100`. Documentation also distinguishes root lifecycle events from nested complex objects inside a document. [Spring Data MongoDB: Lifecycle Events](https://docs.spring.io/spring-data/mongodb/reference/mongodb/lifecycle-events.html).
 
-Với ví dụ `Note`, hãy điều tra từ root được truyền vào thao tác lưu. Không cần giả định `AuditMetadata` nhận một vòng đời lưu độc lập chỉ vì nó chứa annotation.
+For the `Note` example, trace starting from the root passed into the save operation. Do not assume `AuditMetadata` receives an independent save lifecycle simply because it contains annotations.
 
-Nếu bổ sung callback để chuẩn hóa dữ liệu, cần xét thứ tự so với auditing và trả đúng instance mới. Callback tạo container sau khi auditing đã chạy không giúp lần chạy trước đó nhìn thấy container ấy.
+If you add custom callbacks to normalize data, check ordering relative to auditing and return the new instance properly. A callback that initializes the container after auditing already ran will not let that earlier pass see the container.
 
-### 8.2. JDBC: embedded columns và chính sách khi dữ liệu rỗng
+### 8.2. JDBC: embedded columns and policy for empty data
 
-Trong Spring Data JDBC, `@Embedded` ánh xạ các thuộc tính con vào các cột của cùng hàng. Thuộc tính `prefix` giúp phân biệt tên cột; `onEmpty` quyết định cách dựng embedded object khi các giá trị con đều null. `USE_EMPTY` yêu cầu một constructor có thể tạo object từ các giá trị tương ứng. [Spring Data JDBC: Embedded entities](https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html#jdbc.entity-persistence.embedded-entities).
+In Spring Data JDBC, `@Embedded` maps child properties onto columns of the same row. The `prefix` attribute distinguishes column names; `onEmpty` decides how the embedded object is constructed when all child values are `null`. `USE_EMPTY` requires a constructor capable of building the object from the corresponding values. [Spring Data JDBC: Embedded entities](https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html#jdbc.entity-persistence.embedded-entities).
 
-Ví dụ mapping dành riêng cho JDBC:
+Illustrative mapping specifically for JDBC:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -313,85 +313,85 @@ public record JdbcNote(
 }
 ```
 
-Ví dụ này chỉ minh họa mapping. Muốn thực hành cần schema, kiểu cột, cấu hình JDBC auditing và nguồn actor phù hợp. `onEmpty` ở đây nói về cách đọc dữ liệu; factory tạo entity mới vẫn nên truyền `AuditMetadata.empty()` nếu ứng dụng cần container tồn tại ngay trước khi ghi.
+This example illustrates mapping only. Putting it into practice requires matching schema, column types, JDBC auditing configuration, and an actor source. `onEmpty` here governs reading data; a factory creating new entities should still pass `AuditMetadata.empty()` if the application requires the container to exist prior to saving.
 
-Đừng thêm `jakarta.persistence.Embedded` vào ví dụ JDBC này: hai annotation có cùng ý tưởng tên gọi nhưng thuộc hai hệ mapping khác nhau.
+Do not add `jakarta.persistence.Embedded` to this JDBC example: the two annotations share a naming concept but belong to two different mapping systems.
 
-### 8.3. JPA: xét quy tắc của JPA provider
+### 8.3. JPA: check the JPA provider's rules
 
-Spring Data JPA có `AuditingEntityListener` và cấu hình kích hoạt auditing riêng. Metadata nhúng phải đi cùng mapping JPA tương ứng; không dùng `@EnableMongoAuditing` để bật nó. [Spring Data JPA: Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html).
+Spring Data JPA has `AuditingEntityListener` and its own auditing enablement configuration. Embedded metadata must use matching JPA mappings; do not use `@EnableMongoAuditing` to enable it. [Spring Data JPA: Auditing](https://docs.spring.io/spring-data/jpa/reference/auditing.html).
 
-Khi chuyển thiết kế sang JPA, cần kiểm tra entity, embeddable, constructor, access strategy và khả năng của provider đang dùng. Khả năng dùng Java record cho một value object hoặc projection không tự chứng minh record ấy hợp lệ làm entity JPA.
+When adapting this design to JPA, inspect entities, embeddables, constructors, access strategies, and capabilities of the JPA provider in use. Being able to use a Java record for a value object or projection does not automatically make that record valid as a JPA entity.
 
-Một mẫu dùng chung chỉ nên khẳng định những phần đã kiểm tra được trên các module mục tiêu. Việc các class cùng import annotation auditing từ Commons chưa đủ chứng minh mọi mapping đều tương thích.
+A shared pattern should claim only what has been verified on the target modules. Importing the same auditing annotations from Commons across classes is not enough to prove every mapping is compatible.
 
-## 9. Những giới hạn annotation không tự giải quyết
+## 9. Limitations annotations do not solve on their own
 
-### 9.1. Thuộc tính phải tham gia đúng mô hình lưu trữ
+### 9.1. Properties must participate in the persistence model
 
-Nếu audit property bị loại khỏi persistence mapping, hoặc cả container được converter biểu diễn thành một giá trị đơn, hãy kiểm tra lại các đường dẫn persistent mà module thực sự nhận biết. Không suy rằng mọi lớp Java bên trong một object đã có metadata riêng trong mapping context.
+If an audit property is excluded from persistence mapping, or an entire container is collapsed by a converter into a single scalar value, verify which persistent paths the module actually recognizes. Do not assume every Java class inside an object automatically has separate metadata in the mapping context.
 
-Tương tự, một getter tính toán dữ liệu để hiển thị không tự tạo nơi lưu dữ liệu đó. Cần xác định audit value thuộc property persistent nào và được ghi thành gì.
+Similarly, a computed getter for presentation does not create storage for that data. Clarify which persistent property holds the audit value and how it is serialized.
 
-### 9.2. Kiểu auditor và kiểu thời gian cần khớp hợp đồng
+### 9.2. Auditor and temporal types must match the contract
 
-Trong ví dụ, actor được lưu bằng `String`, thời gian bằng `Instant`. Nếu đổi actor sang domain `User`, cần thiết kế biểu diễn lưu trữ và khả năng mapping của store. Nếu đổi kiểu thời gian, cần kiểm tra cả bước cung cấp giá trị audit lẫn bước chuyển đổi sang kiểu của database.
+In the example, the actor is stored as `String` and timestamps as `Instant`. If you switch the actor to a domain `User`, design the storage representation and check the store's mapping capabilities. If you change the temporal type, check both auditing value provisioning and conversion to the database type.
 
-Không lưu security token hoặc toàn bộ principal chỉ để tránh bước chọn ID actor. Chọn một định danh phục vụ nhu cầu tra cứu lâu dài và mô tả rõ giá trị đó đại diện cho người dùng, job hay service nào.
+Do not store a security token or entire principal just to avoid picking an actor ID. Pick an identifier built for long-term lookup and clearly document whether it represents a user, job, or service.
 
-### 9.3. Bản sao cập nhật phải giữ dữ liệu không được thay đổi
+### 9.3. Update copies must preserve immutable fields
 
-Giả sử DTO chỉ có `content`. Hãy nạp entity hiện có rồi tạo bản sao thay phần nội dung được phép sửa. Dựng một entity khác từ ID và DTO, bỏ toàn bộ metadata và version, có thể thay đổi cả ngữ nghĩa lưu lẫn dữ liệu được ghi.
+Suppose a DTO carries only `content`. Load the existing entity and create a copy replacing only the editable content. Building a brand-new entity from ID and DTO while dropping metadata and version can alter both save semantics and persisted data.
 
-Trong thiết kế của bài, không đưa `createdBy` hoặc `createdAt` vào dữ liệu cập nhật tùy ý từ client. Đây là các giá trị do ứng dụng quản lý, nên cần có quy tắc bảo toàn riêng.
+In this lesson's design, never accept arbitrary `createdBy` or `createdAt` overrides from client update payloads. These are application-managed values and require dedicated preservation rules.
 
-### 9.4. Audit fields không thay thế kiểm soát ghi dữ liệu
+### 9.4. Audit fields do not replace write-path controls
 
-Audit chỉ có ý nghĩa khi đường ghi thực sự gọi hạ tầng liên quan. Với raw driver, update trực tiếp hoặc thao tác bulk, cần kiểm tra API và tài liệu module trước khi kỳ vọng có cùng hành vi với save entity.
+Auditing is meaningful only when the write path invokes the relevant infrastructure. For raw drivers, direct updates, or bulk operations, consult module APIs and documentation before expecting entity-save behavior.
 
-Các field tạo/sửa cũng không tự cung cấp phân quyền, transaction hoặc lịch sử đầy đủ. Nếu cần chứng minh ai đổi từng giá trị, phải có thiết kế ghi nhận thay đổi phù hợp với yêu cầu đó.
+Creation/modification fields also do not provide authorization, transactions, or full history on their own. If you must prove who changed each individual value, build a change-recording design suited to that requirement.
 
-## 10. Cách kiểm tra thiết kế bằng dữ liệu được đọc lại
+## 10. Verifying the design against read-back data
 
-Các ví dụ trong bài là hướng dẫn thực hành, không phải báo cáo đã chạy kiểm thử trên dự án. Khi triển khai, dùng đúng module và phiên bản mà ứng dụng đang dùng.
+The examples in this lesson are practice guides, not executed project test reports. When implementing, use the exact module and version your application targets.
 
-Một bộ tình huống có giá trị hơn việc chỉ kiểm tra annotation bằng reflection:
+A scenario suite is worth more than checking annotations via reflection alone:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Tạo `Note.draft(...)` | Container có sẵn trước khi save |
-| Lưu entity mới | Instance trả về có ID và metadata theo cấu hình |
-| Đọc lại sau tạo | Metadata đã được lưu, không chỉ tồn tại trong bộ nhớ |
-| Đổi nội dung từ instance đã lưu | `createdBy`, `createdAt` được bảo toàn |
-| Đổi actor khi cập nhật | `lastModifiedBy` theo actor của lần cập nhật |
-| Dùng record cho cả cha và con | Kết quả cuối chứa giá trị được điền vào các object mới |
-| Đọc bản ghi cũ thiếu audit | Có hành vi rõ: chuyển đổi, chấp nhận hoặc từ chối theo thiết kế |
-| Model khác cho phép container null | Xác định trường nào được bỏ qua trong phiên bản đang dùng |
-| Đặt audit trong collection/map | Kiểm tra giới hạn, tránh kỳ vọng lan truyền tự động |
-| Đường update trực tiếp | Xác định callback có chạy và metadata được cập nhật bằng cách nào |
+| Create `Note.draft(...)` | Container exists prior to save |
+| Save new entity | Returned instance has ID and configured metadata |
+| Read back after creation | Metadata was actually persisted, not only in memory |
+| Change content from saved instance | `createdBy` and `createdAt` are preserved |
+| Change actor on update | `lastModifiedBy` matches the update's actor |
+| Use records for both parent and child | Final result holds values populated on the newly built objects |
+| Read legacy record lacking audit | Explicit behavior: migrated, accepted, or rejected per design |
+| Another model allowing null container | Identify which fields are skipped in the active version |
+| Place audit inside collection/map | Verify boundaries and avoid expecting automatic propagation |
+| Direct update path | Determine whether callbacks run and how metadata is updated |
 
-Với kiểm thử thời gian, có thể thay nguồn thời gian bằng giá trị kiểm soát được rồi đổi giá trị giữa hai thao tác. Cách đó giúp kiểm tra chính xác rằng thời điểm tạo được giữ lại và thời điểm sửa phản ánh lần ghi tiếp theo, thay vì dựa vào việc hai thao tác có chạy đủ cách xa nhau hay không.
+For time testing, replace the time source with controllable values and advance it between operations. This verifies precisely that creation time is preserved and modification time reflects the subsequent write, instead of relying on two calls running far enough apart in wall-clock time.
 
-Nếu dữ liệu sai, hãy điều tra theo thứ tự:
+If data is wrong, investigate in order:
 
-1. Xác định entity gốc và API ghi cụ thể.
-2. Kiểm tra auditing đã được bật cho đúng module.
-3. Xác định đường dẫn Java đến thuộc tính lá.
-4. Kiểm tra container có tồn tại ở thời điểm auditing chạy.
-5. Kiểm tra khả năng thay property con và trả instance cha mới.
-6. Xem kết quả `save`, rồi đọc lại từ store.
-7. Đối chiếu mapping, converter và dữ liệu cũ nếu kết quả khác kỳ vọng.
+1. Identify the root entity and exact write API.
+2. Verify auditing is enabled for the right module.
+3. Trace the Java property path to the leaf property.
+4. Check whether the container exists when auditing runs.
+5. Verify replacing child properties and returning a new parent instance works.
+6. Inspect the `save` result, then read back from the store.
+7. Cross-check mappings, converters, and legacy data if results still diverge.
 
-## 11. Bài tập áp dụng
+## 11. Practice exercise
 
-Triển khai mô hình `Note` và `AuditMetadata` trong một ứng dụng MongoDB thử nghiệm. Tạo một ghi chú, lưu lại, sửa nội dung từ kết quả lưu và đọc lại lần cuối.
+Implement the `Note` and `AuditMetadata` model in a sandbox MongoDB application. Create a note, save it, modify its content from the saved result, and read it back at the end.
 
-Ghi lại các giá trị `id`, `version`, `createdBy`, `createdAt`, `lastModifiedBy`, `lastModifiedAt` sau mỗi thao tác. Sau đó trả lời:
+Record the values of `id`, `version`, `createdBy`, `createdAt`, `lastModifiedBy`, and `lastModifiedAt` after each step. Then answer:
 
-1. Vì sao factory tạo `AuditMetadata.empty()` thay vì để `audit` null?
-2. Vì sao cần lấy `saved` và `updated` từ kết quả `save`?
-3. Nếu `withContent` tạo audit container rỗng, dữ liệu nào bị mất trước khi auditing chạy?
-4. Nếu dữ liệu cũ không có audit container, constructor hiện tại sẽ xử lý thế nào?
-5. Phần nào phải thiết kế lại khi chuyển sang JDBC hoặc JPA?
+1. Why does the factory create `AuditMetadata.empty()` instead of leaving `audit` null?
+2. Why must `saved` and `updated` be captured from the `save` return values?
+3. If `withContent` created an empty audit container, which data would be lost before auditing runs?
+4. If legacy records lack an audit container, how will the current constructor behave?
+5. What parts must be redesigned when moving to JDBC or JPA?
 
-Một lời giải tốt chỉ ra được object tồn tại trước khi ghi, instance được dùng sau khi ghi, đường dẫn persistent đến audit fields và bằng chứng từ dữ liệu được đọc lại. Đó là cơ sở để dùng metadata nhúng và entity bất biến mà vẫn hiểu rõ giới hạn của từng module Spring Data.
+A strong answer identifies the pre-write object state, the post-write instance retained by the caller, the persistent path to audit fields, and evidence read back from the store. That is the foundation for using embedded metadata and immutable entities while clearly respecting each Spring Data module's boundaries.

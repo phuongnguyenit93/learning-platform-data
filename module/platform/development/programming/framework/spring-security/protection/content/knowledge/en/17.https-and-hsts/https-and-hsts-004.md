@@ -1,213 +1,213 @@
-# Chọn yêu cầu cần chuyển hướng và tránh vòng lặp
+# Selecting Requests to Redirect and Avoiding Redirect Loops
 
-> **Chương:** HTTPS và HSTS  
-> **Học phần:** `SPRING_SECURITY_HTTP_PROTECTION` — cấu hình các lớp phòng vệ HTTP và trình duyệt trong Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Bài này tập trung vào **chọn đúng tập request phải đi qua HTTPS**, **tránh redirect loop** trên Servlet và Reactive WebFlux, và chứng minh hành vi sau reverse proxy bằng kiểm thử.
+> **Chapter:** HTTPS and HSTS  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — configuring HTTP and browser defense layers in Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. This lesson focuses on **selecting the right set of requests that must traverse HTTPS**, **avoiding redirect loops** on Servlet and Reactive WebFlux, and proving behavior behind reverse proxies with tests.
 
-## 1. Vấn đề: chuyển hướng quá ít là lỗ hổng, chuyển hướng sai là vòng lặp
+## 1. Problem: Redirecting Too Little Is a Vulnerability; Redirecting Wrongly Is a Loop
 
-Hãy hình dung một hệ thống quản trị có hai địa chỉ:
+Imagine an administration system with two addresses:
 
-- `https://admin.example.com`: browser truy cập HTML, đăng nhập bằng session cookie, sửa dữ liệu.
-- `https://api.example.com`: API được gọi bởi browser và các service khác.
+- `https://admin.example.com`: browsers load HTML, log in with session cookies, and modify data.
+- `https://api.example.com`: API called by browsers and other services.
 
-Kỹ sư thêm một rule “mọi HTTP request phải chuyển đến HTTPS”. Trong thử nghiệm localhost, rule hoạt động. Khi triển khai sau load balancer, browser liên tục nhận:
+An engineer adds a rule: "every HTTP request must redirect to HTTPS." In localhost testing, the rule works. Once deployed behind a load balancer, browsers keep receiving:
 
 ```http
 HTTP/1.1 302 Found
 Location: https://admin.example.com/dashboard
 ```
 
-Mặc dù browser **đã đứng ở** `https://admin.example.com/dashboard`. Đây là vòng lặp: load balancer kết thúc TLS, gửi HTTP tới backend, còn backend tưởng người dùng đang dùng HTTP.
+Even though the browser **is already at** `https://admin.example.com/dashboard`. That is a loop: the load balancer terminates TLS and sends HTTP to the backend, while the backend thinks the user is on HTTP.
 
-Nhóm khác gặp vấn đề ngược lại. Họ chỉ chuyển hướng `/login` sang HTTPS, còn `/api/accounts/**` vẫn có thể được gọi bằng HTTP. Dữ liệu tài khoản hoặc session có nguy cơ rò rỉ qua một đường không được yêu cầu bảo vệ.
+Another team hits the opposite failure. They only redirect `/login` to HTTPS, while `/api/accounts/**` remains callable over HTTP. Account data or sessions risk leaking through an unprotected path.
 
-**Có hai bất biến phải chứng minh đồng thời:**
+**Two invariants must be proven simultaneously:**
 
-1. **Không có đường đi ngoài ý muốn cho dữ liệu/credential nhạy cảm qua HTTP plaintext.**
-2. **Một request đã đến đúng HTTPS origin không bị redirect lặp, đổi host hoặc đổi port sai.**
+1. **No unintended path carries sensitive data or credentials over plaintext HTTP.**
+2. **A request already arriving at the right HTTPS origin is never re-redirected in a loop, moved to a wrong host, or sent to a wrong port.**
 
-Cả hai liên quan đến `SPRING_SECURITY_HTTP_PROTECTION` nhưng không thể giải quyết chỉ bằng một câu gọi `redirectToHttps(...)`.
+Both belong to `SPRING_SECURITY_HTTP_PROTECTION`, yet neither can be solved by merely calling `redirectToHttps(...)`.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân loại URL, HTTP method và loại client để quyết định **redirect, reject, hoặc xử lý trực tiếp qua HTTPS**.
-- Phân biệt chọn **security chain**, chọn **HTTPS redirect matcher** và chọn **authorization rule**.
-- Dùng đúng API **Servlet** và **WebFlux** theo version: `requiresChannel` ở các Servlet version cũ; `redirectToHttps` ở Servlet 6.5+ và WebFlux.
-- Giải thích vì sao redirect loop xuất hiện qua TLS termination, forwarded headers, host canonicalization, port mapping, path rewrites, login/OIDC hoặc browser HSTS.
-- Viết cấu hình chọn request có chủ đích mà không mở lỗ hổng do bỏ sót một security chain.
-- Xây dựng phép thử cho HTTP/HTTPS, GET/POST/OPTIONS, host/port/path, Cookie/CSRF và response cuối cùng.
-- Đọc một chuỗi `3xx` và xác định **hop nào sinh ra redirect**, không vội tắt HTTPS hay CSRF.
+- Classify URLs, HTTP methods, and client types to decide between **redirecting, rejecting, or handling directly over HTTPS**.
+- Distinguish selecting the **security chain**, selecting the **HTTPS redirect matcher**, and selecting **authorization rules**.
+- Use the right **Servlet** and **WebFlux** APIs by version: `requiresChannel` in older Servlet versions; `redirectToHttps` in Servlet 6.5+ and WebFlux.
+- Explain why redirect loops arise from TLS termination, forwarded headers, host canonicalization, port mapping, path rewrites, login/OIDC, or browser HSTS.
+- Write purposeful request-selection configs without leaving gaps by omitting a security chain.
+- Build tests covering HTTP/HTTPS, GET/POST/OPTIONS, host/port/path, cookies/CSRF, and final responses.
+- Read a `3xx` chain and pinpoint **which hop emitted each redirect**, without rushing to turn off HTTPS or CSRF.
 
-## 2. Redirect là HTTP response, không phải TLS handshake
+## 2. A Redirect Is an HTTP Response, Not a TLS Handshake
 
-Giả sử client thử GET qua HTTP:
+Suppose a client tries a GET over HTTP:
 
 ```http
 GET /dashboard HTTP/1.1
 Host: admin.example.com
 ```
 
-Server/edge có thể trả:
+The server/edge can return:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
 Location: https://admin.example.com/dashboard
 ```
 
-Client quyết định theo redirect, tạo **một request mới** sau khi kết nối TLS tới hostname đích. Phần HTTP response không tự tạo HTTPS listener hoặc chứng chỉ.
+The client decides whether to follow the redirect, initiating **a new request** after establishing TLS to the target hostname. The HTTP response does not itself create an HTTPS listener or certificate.
 
 ```mermaid
 sequenceDiagram
     participant B as Browser/HTTP client
-    participant E as Edge hoặc HTTP server
+    participant E as Edge or HTTP server
     participant T as HTTPS endpoint
     participant S as Spring Security
     B->>E: GET http://admin.example.com/dashboard
     E-->>B: 3xx Location: https://admin.example.com/dashboard
-    B->>T: TLS handshake và xác minh certificate
-    B->>T: GET /dashboard qua HTTPS
-    T->>S: HTTP request tới security chain
-    S-->>B: 200, 401, 403 hoặc redirect login (HTTPS)
+    B->>T: TLS handshake and certificate verification
+    B->>T: GET /dashboard over HTTPS
+    T->>S: HTTP request enters security chain
+    S-->>B: 200, 401, 403, or login redirect (HTTPS)
 ```
 
-**Giới hạn an ninh quan trọng:** một POST chứa mật khẩu, cookie hoặc token đã gửi qua HTTP **không thể được mã hóa hồi tố** bằng response 3xx. Với request nhạy cảm, **client phải dùng HTTPS từ đầu**, hoặc browser phải nâng cấp URL trước request nhờ HSTS đã biết hay cơ chế HTTPS-first phù hợp.
+**Critical security limit:** a POST carrying passwords, cookies, or tokens already sent over HTTP **cannot be retroactively encrypted** by a 3xx response. For sensitive requests, **clients must use HTTPS from the start**, or browsers must upgrade the URL before sending via cached HSTS or an appropriate HTTPS-first mechanism.
 
-### 2.1. Redirect và reject là hai quyết định khác nhau
+### 2.1. Redirecting and Rejecting Are Two Different Decisions
 
-- **Redirect:** trả 3xx với `Location` để client có thể gửi lại request.
-- **Reject:** từ chối HTTP request, thường bằng status 4xx hoặc đóng/khoá đường HTTP theo policy, không khuyến khích gửi lại dữ liệu.
-- **Chỉ HTTPS listener:** client kết nối HTTP vào cổng không mở có thể không nhận response; không có nơi nào tạo redirect.
+- **Redirect:** returns 3xx with `Location` so the client can resend the request.
+- **Reject:** refuses the HTTP request, typically with a 4xx status or closing/blocking HTTP per policy, discouraging retransmission.
+- **HTTPS listener only:** a client connecting to a closed HTTP port receives no HTTP response; nothing exists to issue a redirect.
 
-Với một website nhiều người dùng, redirect GET/HEAD có thể hữu ích cho liên kết cũ. Với một API thanh toán chỉ phục vụ service-to-service, **reject HTTP** và yêu cầu SDK cấu hình HTTPS trực tiếp có thể phù hợp hơn. Cần quyết định theo threat model và hợp đồng client.
+For a multi-user website, redirecting GET/HEAD helps legacy links. For a service-to-service payment API, **rejecting HTTP** and requiring SDKs to configure HTTPS directly may be cleaner. Decide per threat model and client contract.
 
-## 3. Ai thực sự nhận request đầu tiên?
+## 3. Who Actually Receives the First Request?
 
-Trước khi chọn matcher ở Spring Security, phải biết request HTTP ở public hostname **đến đâu**:
+Before writing a matcher in Spring Security, you must know where public-hostname HTTP requests **arrive**:
 
-| Topology | HTTP public đi tới | HTTPS public đi tới | Nơi nên cân nhắc redirect |
+| Topology | Public HTTP Goes To | Public HTTPS Goes To | Where to Consider Redirects |
 | --- | --- | --- | --- |
-| Spring Boot trực tiếp có hai listeners | HTTP connector của app | HTTPS connector của app | Edge/server hoặc Spring Security của app |
-| Spring Boot chỉ có HTTPS connector | Không listener tại app | HTTPS của app | Phải có HTTP listener khác nếu cần 3xx |
-| Ingress TLS termination | HTTP listener của ingress | HTTPS listener của ingress | **Thường ingress** |
-| CDN → LB → backend HTTP | CDN/LB tùy DNS | CDN/LB, sau đó HTTP upstream | Edge public có thông tin host/scheme thật |
-| Gateway mTLS tới backend | Gateway public | Gateway HTTPS, backend mTLS | Gateway public; backend kiểm tra các policy còn lại |
-| Private health endpoint trên HTTP nội bộ | Chỉ network nội bộ đã giới hạn | Có thể không dùng | Policy nội bộ riêng, không nhầm thành ngoại lệ public |
+| Spring Boot directly opens two listeners | App's HTTP connector | App's HTTPS connector | Edge/server or app's Spring Security |
+| Spring Boot opens only HTTPS connector | No listener on app | App's HTTPS | Another HTTP listener is needed if 3xx is desired |
+| Ingress TLS termination | Ingress HTTP listener | Ingress HTTPS listener | **Usually ingress** |
+| CDN → LB → HTTP backend | CDN/LB per DNS | CDN/LB, then upstream HTTP | Public edge knowing real host/scheme |
+| Gateway mTLS to backend | Public gateway | Gateway HTTPS, backend mTLS | Public gateway; backend enforces remaining policies |
+| Private health endpoint on internal HTTP | Restricted internal network only | Possibly unused | Separate internal policy, never an unintended public exception |
 
-**Điều nên ưu tiên:** nơi sở hữu redirect cần biết **scheme/host/port public** và có khả năng ngăn request HTTP chứa dữ liệu nhạy cảm được xử lý nghiệp vụ. Sau TLS termination, backend có thể không biết các giá trị đó nếu thiếu trusted forwarded metadata.
+**Preference:** whoever owns redirects must know the **public scheme/host/port** and be able to prevent HTTP requests carrying sensitive data from reaching business processing. Behind TLS termination, a backend may not know those values without trusted forwarded metadata.
 
-## 4. Phân loại request trước khi viết redirect matcher
+## 4. Classify Requests Before Writing a Redirect Matcher
 
-Không phải mọi request mang method khác nhau đều nên xử lý một cách máy móc. Hãy chia thành các nhóm theo chủ thể, tài sản và tác dụng phụ:
+Not every request method should be treated identically. Group them by actor, asset, and side effects:
 
-| Nhóm request | Ví dụ | Quyết định nên cân nhắc tại public HTTP | Điều vẫn phải kiểm tra ở HTTPS |
+| Request Group | Examples | Decision to Consider on Public HTTP | Still Must Verify on HTTPS |
 | --- | --- | --- | --- |
-| Browser navigation GET/HEAD | `GET /dashboard`, `HEAD /docs` | Redirect sang canonical HTTPS | Authn/authz, CSP, cache, HSTS |
-| HTML public/static asset | `GET /`, `/assets/app.js` | Redirect sang HTTPS; tốt nhất liên kết HTTPS ngay | MIME, CSP, cache integrity |
-| Login POST | `POST /login` | **Không dựa vào redirect**; client submit trực tiếp HTTPS, HTTP bị reject theo policy | Authentication, CSRF, session rotation |
-| Business write | `POST /orders/42/approve`, PUT/PATCH/DELETE | Ưu tiên client dùng HTTPS; có thể reject HTTP unsafe methods | CSRF (nếu cookie), quyền đối tượng, transaction |
-| CORS preflight | `OPTIONS /api/orders/42` | Browser SPA phải gọi HTTPS API trực tiếp | Preflight CORS trước auth chặn thiếu cookie |
-| Machine-to-machine JWT API | `GET /v1/reports`, `POST /v1/jobs` | SDK phải dùng HTTPS; HTTP reject/redirect có chủ đích | JWT validation, scopes, object authorization |
-| Webhook/callback | `POST /webhooks/provider` | Public callback URL phải HTTPS trực tiếp; không kỳ vọng sender follow 3xx | Chữ ký webhook, chống replay, idempotency |
-| Public health probe | `GET /health` | Có thể redirect public; health nội bộ là policy riêng | Không làm lộ secret/config |
-| ACME challenge/điểm xác minh | `/.well-known/acme-challenge/...` | Theo yêu cầu phương thức cấp chứng chỉ cụ thể | Chỉ mở phạm vi thật sự cần |
-| gRPC/WebSocket handshake | HTTP/2/gRPC hoặc WebSocket Upgrade | Không giả định mọi client/protocol follow 3xx | TLS/h2 hoặc WSS, message auth riêng |
+| Browser navigation GET/HEAD | `GET /dashboard`, `HEAD /docs` | Redirect to canonical HTTPS | Authn/authz, CSP, cache, HSTS |
+| Public HTML / static assets | `GET /`, `/assets/app.js` | Redirect to HTTPS; ideally link HTTPS directly | MIME, CSP, cache integrity |
+| Login POST | `POST /login` | **Never rely on redirects**; client submits HTTPS directly, reject HTTP per policy | Authentication, CSRF, session rotation |
+| Business write | `POST /orders/42/approve`, PUT/PATCH/DELETE | Prefer direct HTTPS clients; consider rejecting HTTP unsafe methods | CSRF (if cookies), object permissions, transactions |
+| CORS preflight | `OPTIONS /api/orders/42` | Browser SPA must call HTTPS API directly | CORS preflight before auth blocks missing cookies |
+| Machine-to-machine JWT API | `GET /v1/reports`, `POST /v1/jobs` | SDK must use HTTPS; intentionally reject/redirect HTTP | JWT validation, scopes, object authorization |
+| Webhook/callback | `POST /webhooks/provider` | Public callback URL must be HTTPS directly; do not expect senders to follow 3xx | Webhook signatures, anti-replay, idempotency |
+| Public health probe | `GET /health` | Can redirect publicly; internal health is a separate policy | Do not leak secrets/config |
+| ACME challenge / verification endpoint | `/.well-known/acme-challenge/...` | Follow specific certificate-issuance requirements | Open only the minimal required scope |
+| gRPC/WebSocket handshake | HTTP/2/gRPC or WebSocket Upgrade | Do not assume all clients/protocols follow 3xx | TLS/h2 or WSS, separate message auth |
 
-**Lưu ý:** “phương thức safe” theo HTTP gồm GET, HEAD, OPTIONS, TRACE, nhưng không có nghĩa phải bật TRACE hoặc mọi safe method đều cần redirect. GET không được thay đổi trạng thái nghiệp vụ; OPTIONS preflight cần xem bối cảnh browser riêng.
+**Note:** HTTP "safe methods" include GET, HEAD, OPTIONS, and TRACE, which does not mean enabling TRACE or redirecting every safe method identically. GET must never mutate business state; OPTIONS preflight requires browser-context handling.
 
-### 4.1. Chọn theo chính sách, không chỉ theo URL
+### 4.1. Select by Policy, Not Only by URL
 
-Quyết định tốt thường là **ma trận request + môi trường + chủ sở hữu**, không phải `if path.startsWith("/secure")` ở một controller.
+Good decisions rely on a **request + environment + owner matrix**, not `if path.startsWith("/secure")` inside a controller.
 
-Ví dụ bất biến cho hệ thống:
+Example system invariants:
 
-- **P-01:** public `http://admin.example.com/**` không phục vụ dữ liệu riêng tư.
-- **P-02:** GET/HEAD public chuyển tới `https://admin.example.com`, giữ path/query hợp lệ và canonical hostname.
-- **P-03:** HTTP POST nhạy cảm không gọi business service, không chuyển credential sang hostname khác.
-- **P-04:** HTTPS GET trên host/cổng chuẩn không có vòng lặp.
-- **P-05:** Browser SPA luôn gọi `https://api.example.com`, preflight và POST có authn/CSRF/CORS phù hợp.
-- **P-06:** Bất kỳ URL nào không khớp security chain cần được bảo vệ hoặc bị từ chối theo thiết kế.
-- **P-07:** HSTS, cookies, CSP và cache đúng trên **response cuối** sau proxy.
+- **P-01:** public `http://admin.example.com/**` never serves private data.
+- **P-02:** public GET/HEAD upgrades to `https://admin.example.com`, preserving valid path/query and canonical hostname.
+- **P-03:** sensitive HTTP POSTs never invoke business services and never forward credentials to another hostname.
+- **P-04:** HTTPS GET on canonical host/port never loops.
+- **P-05:** browser SPA always calls `https://api.example.com`; preflight and POST have proper authn/CSRF/CORS.
+- **P-06:** any URL matching no security chain is still protected or denied by design.
+- **P-07:** HSTS, cookies, CSP, and caching are right on the **final response** behind proxies.
 
-## 5. HTTP method và status code ảnh hưởng cách follow redirect
+## 5. How HTTP Methods and Status Codes Affect Redirect Following
 
-Các mã 3xx thông dụng không hoàn toàn giống nhau:
+Common 3xx codes are not interchangeable:
 
-| Status | Độ bền | Ý nghĩa khi client tự follow |
+| Status | Permanence | Behavior When Client Auto-Follows |
 | --- | --- | --- |
-| `301 Moved Permanently` | Permanent | Client có thể chuyển POST thành GET theo tương thích lịch sử |
-| `302 Found` | Temporary | Client có thể chuyển POST thành GET |
-| `303 See Other` | Thường dùng Post/Redirect/Get | Đích được truy cập bằng GET/HEAD theo semantics 303 |
-| `307 Temporary Redirect` | Temporary | Không đổi method khi follow tự động |
-| `308 Permanent Redirect` | Permanent | Không đổi method khi follow tự động |
+| `301 Moved Permanently` | Permanent | Client may change POST to GET for historical compatibility |
+| `302 Found` | Temporary | Client may change POST to GET |
+| `303 See Other` | Typically Post/Redirect/Get | Target accessed via GET/HEAD per 303 semantics |
+| `307 Temporary Redirect` | Temporary | Must not change method during automatic follow |
+| `308 Permanent Redirect` | Permanent | Must not change method during automatic follow |
 
-Không được giả định mọi Spring Security version/config đều tạo **cùng một mã cụ thể**. Edge (Nginx/Ingress/CDN) cũng có thể tự sinh status khác.
+Never assume every Spring Security version/config produces the **exact same status code**. Edges (Nginx/Ingress/CDN) may also return different codes.
 
-**Với HTTP POST:** `307`/`308` giữ method nếu client follow, nhưng **body HTTP đầu tiên đã đi qua đường không mã hóa**. Nó không trở nên an toàn hơn chỉ vì POST thứ hai dùng HTTPS.
+**For HTTP POST:** `307`/`308` preserve the method if followed, yet **the first HTTP body already crossed an unencrypted wire**. It does not become safer simply because the second POST uses HTTPS.
 
-### 5.1. Cách chọn theo nhu cầu khách hàng
+### 5.1. Choosing Based on Client Needs
 
-- Website có liên kết GET/HEAD cũ: redirect sang HTTPS là trải nghiệm hợp lý.
-- API yêu cầu tính nguyên vẹn và không cho client replay POST: chính sách reject HTTP unsafe methods rõ ràng có thể đơn giản hơn.
-- Khi thay canonical host lâu dài, chọn permanent redirect sau khi đã kiểm thử cache behavior và rollback.
-- Khi test quy tắc mới, temporary redirect có thể tránh cache redirect sai quá lâu.
-- Không dùng `303` chỉ để “ép HTTPS”; nó phù hợp hơn cho Post/Redirect/Get sau xử lý nghiệp vụ.
+- Websites with legacy GET/HEAD links: redirecting to HTTPS gives sensible UX.
+- APIs requiring integrity without unexpected POST replays: explicitly rejecting HTTP unsafe methods can be cleaner.
+- When changing canonical hosts long-term: choose permanent redirects only after testing cache behavior and rollback.
+- When testing new rules: temporary redirects avoid long-lived stale redirect caches.
+- Never use `303` merely to "enforce HTTPS"; it fits Post/Redirect/Get after business processing.
 
-## 6. Phân biệt ba lớp matcher trong Spring Security
+## 6. Distinguish Three Matcher Layers in Spring Security
 
-Một lỗi phổ biến: nhìn thấy nhiều `requestMatchers` nhưng không phân biệt **phạm vi của chúng**.
+A common mistake: seeing multiple `requestMatchers` calls and failing to distinguish **their scopes**.
 
-| Lớp | Servlet minh họa | Tác dụng |
+| Layer | Servlet Example | Effect |
 | --- | --- | --- |
-| **Security chain selection** | `http.securityMatcher("/api/**")` | Chain này xử lý request nào |
-| **Redirect selection** | `http.redirectToHttps(r -> r.requestMatchers(myMatcher))` | Trong chain, những request nào thuộc điều kiện HTTPS redirect |
-| **Authorization selection** | `http.authorizeHttpRequests(a -> a.requestMatchers("/api/admin/**").hasRole("ADMIN"))` | Khi đã vào chain, principal cần quyền gì |
+| **Security chain selection** | `http.securityMatcher("/api/**")` | Which requests this chain processes |
+| **Redirect selection** | `http.redirectToHttps(r -> r.requestMatchers(myMatcher))` | Within this chain, which requests qualify for HTTPS redirect |
+| **Authorization selection** | `http.authorizeHttpRequests(a -> a.requestMatchers("/api/admin/**").hasRole("ADMIN"))` | Once inside the chain, which authority the principal needs |
 
-`permitAll()` ở authorization **không đồng nghĩa** bypass CSRF, redirect, headers hoặc HTTP firewall. Ngược lại, redirect ở chain A **không bảo vệ** request chỉ khớp chain B.
+`permitAll()` in authorization **does not** bypass CSRF, redirects, headers, or HTTP firewall. Conversely, redirects in chain A **do not protect** requests that only match chain B.
 
 ```mermaid
 flowchart TD
-    R["HTTP request vào ứng dụng"] --> C{"Khớp chain ưu tiên đầu tiên?"}
-    C -- Chain browser --> B["Browser chain\nHTTPS selection + session + CSRF"]
-    C -- Chain API --> A["API chain\nHTTPS selection + bearer auth"]
-    C -- Không chain nào --> GAP["Khoảng trống nếu không có fallback"]
+    R["HTTP request enters app"] --> C{"Matches highest-priority chain?"}
+    C -- Browser chain --> B["Browser chain\nHTTPS selection + session + CSRF"]
+    C -- API chain --> A["API chain\nHTTPS selection + bearer auth"]
+    C -- No chain --> GAP["Gap if no fallback exists"]
     B --> F["Authorization + object policy"]
     A --> F
-    GAP --> RISK["Cần fallback/edge protection"]
+    GAP --> RISK["Needs fallback/edge protection"]
 ```
 
-Thứ tự trên minh họa quyết định chain; filter order thực do Spring Security định nghĩa theo cấu hình/phiên bản.
+This ordering illustrates chain routing; actual filter ordering is defined by Spring Security per configuration and version.
 
-### 6.1. Phạm vi của redirect matcher chỉ có nghĩa trong chain hiện tại
+### 6.1. A Redirect Matcher Applies Only Within Its Current Chain
 
-Giả sử chain `@Order(1)` chỉ khớp `/api/**`. Nếu `redirectToHttps(...requestMatchers("/dashboard/**"))` được cấu hình **bên trong chain API**, matcher dashboard không bao giờ có tác dụng vì dashboard đã không đi vào chain đó.
+Suppose `@Order(1)` chain matches only `/api/**`. If `redirectToHttps(...requestMatchers("/dashboard/**"))` is placed **inside the API chain**, the dashboard matcher never triggers because dashboard requests never enter that chain.
 
-Kiểm tra hai điều kiện riêng:
+Verify two separate conditions:
 
-1. Request có đến chain mang filter HTTPS redirect hay không?
-2. Trong chain đó, request có thỏa redirect matcher hay không?
+1. Does the request enter the chain carrying the HTTPS redirect filter?
+2. Within that chain, does the request match the redirect matcher?
 
-Một test chỉ chứng minh `/api/a` có redirect chưa đủ cho `/dashboard`, `/download` hoặc route lỗi.
+A test proving `/api/a` redirects says nothing about `/dashboard`, `/download`, or error routes.
 
-### 6.2. Fallback chain và edge policy
+### 6.2. Fallback Chains and Edge Policies
 
-Nếu một ứng dụng có nhiều security chains, hãy có **fallback rõ ràng** hoặc một lớp edge chặn HTTP toàn hostname trước khi request tới backend. Tuy nhiên edge redirect toàn host **không thay** authentication/authorization của các routes: HTTPS bảo vệ kênh, không quyết định ai được đọc dữ liệu.
+If an app defines multiple security chains, include an **explicit fallback** or an edge rule blocking HTTP across the entire hostname before traffic reaches the backend. Still, a host-wide edge redirect **never replaces** route authentication/authorization: HTTPS protects transport, not who may read data.
 
-## 7. Servlet Spring Security: API thay đổi theo phiên bản
+## 7. Servlet Spring Security: API Evolution Across Versions
 
-Với Servlet:
+For Servlet:
 
-- Các dòng trước **6.5** thường dùng `HttpSecurity.requiresChannel(...)` để yêu cầu secure channel.
-- Từ **6.5**, Spring Security thêm `HttpSecurity.redirectToHttps(Customizer)` cùng `HttpsRedirectConfigurer`/`HttpsRedirectFilter`.
-- Trong các phiên bản mới, `requiresChannel` được định hướng thay thế; không suy rằng mọi phiên bản đều xóa overload cũ ngay.
-- `PathPatternRequestMatcher` và các thay đổi matching theo Spring Security 7 cần đối chiếu với version cụ thể.
+- Releases prior to **6.5** commonly use `HttpSecurity.requiresChannel(...)` to require a secure channel.
+- Starting in **6.5**, Spring Security adds `HttpSecurity.redirectToHttps(Customizer)` backed by `HttpsRedirectConfigurer`/`HttpsRedirectFilter`.
+- In newer versions, `requiresChannel` is marked for replacement; do not assume every version deleted the old overload immediately.
+- `PathPatternRequestMatcher` and matching updates in Spring Security 7 must be checked against your exact version.
 
-**Dù dùng API nào, Spring Security không tạo HTTPS listener hoặc chứng chỉ TLS.** Một HTTP request phải có đường đến filter nếu ứng dụng là nơi phát redirect.
+**Regardless of API, Spring Security never creates HTTPS listeners or TLS certificates.** An HTTP request must actually reach the filter if the app issues redirects.
 
-## 8. Servlet 6.5+: redirect toàn bộ request trong một chain
+## 8. Servlet 6.5+: Redirect All Requests in a Chain
 
-Mẫu cơ sở nếu application được giao quyền redirect mọi HTTP requests mà security chain nhận:
+Baseline pattern when the application owns redirecting every HTTP request entering the security chain:
 
 ```java
 import static org.springframework.security.config.Customizer.withDefaults;
@@ -232,19 +232,19 @@ class AllHttpsServletSecurity {
 }
 ```
 
-**Điều kiện sử dụng:**
+**Preconditions:**
 
-1. Đúng stack Servlet và Spring Security version hỗ trợ `redirectToHttps` mới.
-2. App có HTTP listener nhận request cần chuyển hướng, hoặc được proxy chuyển tiếp request với metadata external scheme/host đáng tin.
-3. HTTPS listener/cert thật đã hoạt động tại địa chỉ client được chuyển đến.
-4. Không có edge rule mâu thuẫn hoặc backend hiểu HTTPS public thành HTTP nội bộ.
-5. Phạm vi chain đủ rộng hoặc có cấu hình cho các chain còn lại.
+1. Servlet stack and a Spring Security version supporting the new `redirectToHttps`.
+2. App has an HTTP listener receiving requests to redirect, or receives proxied requests with trusted external scheme/host metadata.
+3. A real HTTPS listener/certificate works at the target address.
+4. No conflicting edge rule or backend misreading public HTTPS as internal HTTP.
+5. Chain coverage is broad enough or paired with configurations on all remaining chains.
 
-`permitAll()` cho GET health **không tự miễn HTTPS redirect**, vì đó là điều kiện **quyền truy cập**, không phải quyết định kênh.
+`permitAll()` on GET `/health` **does not exempt it from HTTPS redirects**, because `permitAll()` governs **access control**, not channel enforcement.
 
-## 9. Servlet 6.5+: chọn một tập path với requestMatchers
+## 9. Servlet 6.5+: Selecting a Subset of Paths with requestMatchers
 
-Một số môi trường yêu cầu biểu diễn rõ matcher redirect. Ví dụ **để học API**: chỉ áp redirect cho path `/browser/**`; đoạn này **không có nghĩa các path khác được khuyến nghị cho HTTP ở production**.
+Some environments require explicit redirect matchers. Example **for learning the API**: scoping redirects to `/browser/**`; this **does not recommend leaving other production paths on HTTP**.
 
 ```java
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
@@ -268,17 +268,17 @@ SecurityFilterChain scopedRedirect(HttpSecurity http) throws Exception {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `browserPaths` quyết định redirect filter áp cho request nào **trong chain này**.
-- `.requestMatchers("/browser/**").authenticated()` trong authorization là **quy tắc khác**.
-- `anyRequest().denyAll()` làm các route ngoài chính sách không được xử lý nghiệp vụ, nhưng **denyAll không tự bật TLS** cho route ngoài redirect matcher.
-- Nếu muốn **toàn ứng dụng public luôn HTTPS**, cách rõ nhất thường là redirect ở edge cho toàn hostname hoặc `redirectToHttps(withDefaults())` trên mọi chain cần thiết.
-- Nếu service cần ngoại lệ health nội bộ, hãy giới hạn ngoại lệ bằng network policy/hostname riêng, không mặc nhiên mở public `/health` qua HTTP.
+- `browserPaths` determines which requests the redirect filter handles **inside this chain**.
+- `.requestMatchers("/browser/**").authenticated()` in authorization is a **separate rule**.
+- `anyRequest().denyAll()` prevents business execution on out-of-policy routes, yet **denyAll does not enable TLS** for routes outside the redirect matcher.
+- If **the entire public app should always be HTTPS**, the clearest approach is usually redirecting the whole hostname at the edge or using `redirectToHttps(withDefaults())` on every required chain.
+- If a service needs an internal health exception, lock that exception down via internal network policy/hostname, never by leaving public `/health` open over HTTP.
 
-### 9.1. Khi nào chọn nhiều matcher?
+### 9.1. When Selecting Multiple Matchers
 
-Có thể gộp các paths thực sự cần redirect:
+You can combine paths that genuinely need redirects:
 
 ```java
 RequestMatcher html =
@@ -294,27 +294,27 @@ return http
     .build();
 ```
 
-Điều kiện: version Servlet hỗ trợ API và matcher kiểu đó. Các đoạn này **là mảnh ghép cấu hình**, cần imports, enclosing method và security chain độc lập nếu dùng thực tế.
+Precondition: Servlet version supports this API and matcher style. These snippets are **configuration fragments** needing imports, enclosing methods, and complete security chains in real code.
 
-**Cẩn trọng:** không dùng một tập matcher quá hẹp chỉ vì thấy chức năng login hoạt động. Cookie session/CSRF token, files, error pages và API riêng tư vẫn cần được bảo vệ qua HTTPS.
+**Caution:** never pick an overly narrow matcher set just because login appears to work. Session cookies, CSRF tokens, files, error pages, and private APIs still need HTTPS protection.
 
-### 9.2. PathPattern, context path và proxy rewrite
+### 9.2. PathPattern, Context Path, and Proxy Rewrites
 
-Giả sử browser gọi `https://app.example.com/store/ui/dashboard` nhưng proxy bỏ prefix `/store` trước khi gửi `/ui/dashboard` tới backend. Nếu bạn khai matcher `/store/ui/**` trong backend, request có thể không khớp.
+Suppose the browser calls `https://app.example.com/store/ui/dashboard` while the proxy strips `/store` before forwarding `/ui/dashboard` to the backend. If your backend matcher says `/store/ui/**`, requests will miss it.
 
-Cần xác minh:
+Verify:
 
-- Servlet context path và servlet path thực tế.
-- Proxy rewrite, decode và normalize URL thế nào.
-- Matcher hoạt động trên path backend nhìn thấy, không chỉ URL trình duyệt.
-- Các request path lạ có bị HTTP firewall chặn trước khi matcher được dùng không.
-- Sau upgrade Spring Security, cách match `PathPatternRequestMatcher` có thay đổi logic cũ hay không.
+- Actual servlet context path and servlet path.
+- How the proxy rewrites, decodes, and normalizes URLs.
+- That matchers evaluate the path the backend actually sees, not only the browser URL.
+- Whether unusual paths get blocked by HTTP firewall before matchers run.
+- After upgrading Spring Security, whether `PathPatternRequestMatcher` alters prior matching behavior.
 
-Test qua public ingress cần kết hợp với test request trực tiếp vào backend **trong môi trường được phép**, tránh điều chỉnh matcher chỉ theo một trong hai góc nhìn.
+Combine public ingress testing with direct backend testing **in an authorized environment**, rather than tuning matchers from only one vantage point.
 
-## 10. Servlet ≤6.4: requiresChannel với lựa chọn request
+## 10. Servlet ≤6.4: Selecting Requests with requiresChannel
 
-Trong Servlet Spring Security 6.4 trở xuống, API `redirectToHttps(Customizer)` mới chưa có. Có thể dùng:
+In Spring Security Servlet 6.4 and earlier, the new `redirectToHttps(Customizer)` API does not exist. You can use:
 
 ```java
 @Configuration
@@ -336,7 +336,7 @@ class LegacyChannelSecurity {
 }
 ```
 
-Nếu project dùng cấu hình chọn route, có thể dùng các request matcher của `ChannelSecurityConfigurer` đúng version, ví dụ:
+If the project scopes by route, use the version-appropriate `ChannelSecurityConfigurer` request matchers, for example:
 
 ```java
 .requiresChannel(channel -> channel
@@ -344,21 +344,21 @@ Nếu project dùng cấu hình chọn route, có thể dùng các request match
 )
 ```
 
-Cú pháp và loại `RequestMatcher` cần đối chiếu với dependency thực; không suy mọi version 5.x/6.x có cùng DSL/path-matching behavior.
+Verify syntax and `RequestMatcher` types against your pinned dependency; do not assume all 5.x/6.x releases share identical DSL or path-matching behavior.
 
-### 10.1. Không chuyển “requiresInsecure” sang cấu hình mới một cách máy móc
+### 10.1. Do Not Mechanically Port "requiresInsecure" to New Configs
 
-Một số cấu hình cũ từng yêu cầu một phần website dùng HTTP. Với trình duyệt hiện đại, session cookie, HSTS và các API nhạy cảm, cố ý chuyển **HTTPS trở lại HTTP** thường là yêu cầu cần được đánh giá lại — không phải một phần không đổi của migration.
+Some legacy configs forced parts of a site onto HTTP. Given modern browsers, session cookies, HSTS, and sensitive APIs, deliberately downgrading **HTTPS back to HTTP** should be re-evaluated—not blindly preserved during migration.
 
-### 10.2. Chọn API đúng nhưng không quên test
+### 10.2. Pick the Right API Without Skipping Tests
 
-Sau di trú `requiresChannel` sang `redirectToHttps`, một implementation khác có thể thay đổi status code, cách dựng `Location`, port mapping hoặc matcher. Điều cần giữ là **security invariant**, không phải giả định mọi byte response giống hệt bản cũ.
+After migrating `requiresChannel` to `redirectToHttps`, a different implementation may alter status codes, `Location` formatting, port mapping, or matchers. What must hold is the **security invariant**, not assuming every response byte matches the old release.
 
-## 11. WebFlux: chọn HTTPS redirect bằng httpsRedirectWhen
+## 11. WebFlux: Selecting HTTPS Redirects with httpsRedirectWhen
 
-Reactive WebFlux dùng `ServerHttpSecurity` và `SecurityWebFilterChain`; API `redirectToHttps(...)` có từ trước khi bản Servlet mới xuất hiện.
+Reactive WebFlux uses `ServerHttpSecurity` and `SecurityWebFilterChain`; its `redirectToHttps(...)` API predates the new Servlet API.
 
-Mẫu redirect mặc định ở Reactive:
+Default Reactive redirect pattern:
 
 ```java
 import static org.springframework.security.config.Customizer.withDefaults;
@@ -382,11 +382,11 @@ class ReactiveHttpsSecurity {
 }
 ```
 
-`ServerHttpSecurity.HttpsRedirectSpec` có hook `httpsRedirectWhen(...)` nhận **Reactive exchange matcher** để tùy biến điều kiện. Đừng nhầm với Servlet `HttpsRedirectConfigurer.requestMatchers(...)`.
+`ServerHttpSecurity.HttpsRedirectSpec` exposes `httpsRedirectWhen(...)` taking a **Reactive exchange matcher** to customize conditions. Never confuse it with Servlet's `HttpsRedirectConfigurer.requestMatchers(...)`.
 
-### 11.1. Tránh matcher chỉ kiểm tra path mà quên scheme
+### 11.1. Avoid Matchers That Check Path While Forgetting Scheme
 
-Một matcher custom quá rộng có thể trả “match” trên cả request HTTPS. Nếu redirect filter tin matcher đó và tiếp tục tạo HTTPS redirect, có thể tạo vòng lặp. Trong ví dụ dưới đây, ta **chỉ match request thực sự có scheme HTTP và path được chọn**:
+An overly broad custom matcher can return "match" even on HTTPS requests. If the redirect filter trusts it and keeps issuing HTTPS redirects, a loop occurs. In the example below, we **match only requests that actually use the HTTP scheme and fall inside the selected path**:
 
 ```java
 @Bean
@@ -417,20 +417,20 @@ SecurityWebFilterChain scopedHttps(ServerHttpSecurity http) {
 }
 ```
 
-**Các điều kiện của ví dụ:**
+**Conditions of this example:**
 
-- Đây là **minh họa matcher**. Ứng dụng thật nên chọn matcher route chính thức của WebFlux phù hợp version, thay kiểm tra prefix thô nếu path semantics phức tạp.
-- `scheme` phải phản ánh **external scheme đáng tin** khi sau proxy, không phải giá trị `X-Forwarded-Proto` tự do do client gắn.
-- Rule không tự bảo vệ các routes ngoài `/browser/**` bằng HTTPS; `denyAll` cũng không thay cơ chế mã hóa. Tốt hơn nên bảo vệ toàn public hostname tại edge.
-- Các class `ServerWebExchangeMatcher` và `MatchResult` là Reactive abstractions; không dùng Servlet `RequestMatcher`.
-- Dù matcher không match HTTPS, cần test trên exchange URI/scheme thật và cả deployment topology.
+- This is a **matcher illustration**. Real apps should use official WebFlux route matchers for their version instead of raw prefix checks when path semantics are complex.
+- `scheme` must reflect the **trusted external scheme** behind proxies, never raw client-supplied `X-Forwarded-Proto`.
+- The rule does not secure routes outside `/browser/**` with HTTPS; `denyAll` is not encryption. Better yet, protect the entire public hostname at the edge.
+- `ServerWebExchangeMatcher` and `MatchResult` are Reactive abstractions; never use Servlet `RequestMatcher`.
+- Even when the matcher rejects HTTPS, test against real exchange URIs/schemes and the actual deployment topology.
 
-### 11.2. Không dùng containsKey(X-Forwarded-Proto) làm “trust check”
+### 11.2. Never Use containsKey(X-Forwarded-Proto) as a "Trust Check"
 
-Sai lầm dễ thấy:
+An easy mistake:
 
 ```java
-// Chỉ kiểm tra header tồn tại; KHÔNG chứng minh proxy đáng tin.
+// Only checks header presence; DOES NOT prove a trusted proxy.
 .httpsRedirectWhen(exchange ->
     exchange.getRequest().getHeaders()
         .containsKey("X-Forwarded-Proto")
@@ -438,40 +438,40 @@ Sai lầm dễ thấy:
         : ServerWebExchangeMatcher.MatchResult.notMatch())
 ```
 
-Client có thể gửi header đó nếu edge không xóa/ghi đè. Một custom condition như vậy có thể định tuyến sai, tạo loop hoặc phản ánh thông tin hostname không đáng tin.
+Clients can send that header whenever the edge fails to strip/overwrite it. Such a custom condition can misroute requests, trigger loops, or trust spoofed hostname info.
 
-Hãy xử lý forwarding metadata **tại trust boundary** trước khi Spring Security quyết định, hoặc chuyển redirect sang edge.
+Process forwarding metadata **at the trust boundary** before Spring Security evaluates rules, or move redirects to the edge.
 
-## 12. Không chọn HTTP redirect theo quyền đăng nhập một cách vô tình
+## 12. Do Not Inadvertently Scope HTTP Redirects by Login State
 
-Một số developers viết:
+Some developers write:
 
-- Anonymous → redirect HTTP sang HTTPS.
-- Authenticated → không redirect vì “đã có session”.
-- Chỉ `/login` → HTTPS.
-- Sau login → nội dung có thể HTTP để giảm chi phí TLS.
+- Anonymous → redirect HTTP to HTTPS.
+- Authenticated → skip redirect because "they already have a session."
+- Only `/login` → HTTPS.
+- Post-login → HTTP content to save TLS overhead.
 
-Đây là tư duy không phù hợp với hệ thống chứa dữ liệu nhạy cảm. TLS cần bảo vệ **request và response ở mọi giai đoạn**, bao gồm session cookie, CSRF token, HTML, JS, API payload và file download.
+This mindset is unsuitable for any system holding sensitive data. TLS must protect **requests and responses at every stage**, including session cookies, CSRF tokens, HTML, JS, API payloads, and file downloads.
 
-**Câu hỏi chính không phải “user đã login chưa?” mà là “request public nào được phép đi HTTP plaintext?”** Trong đa số ứng dụng browser hiện đại, câu trả lời là **không request chứa dữ liệu nhạy cảm nào**.
+**The key question is not "has the user logged in?" but "which public requests are allowed over plaintext HTTP?"** In most modern browser apps, the answer is **no request carrying sensitive data**.
 
-### 12.1. Tài nguyên public cũng có thể cần HTTPS
+### 12.1. Public Assets Can Also Need HTTPS
 
-Một file JavaScript public có thể không bí mật, nhưng nếu được tải qua HTTP, attacker trên đường truyền có thể sửa nội dung script. Script đó chạy trong origin ứng dụng và có thể tác động dữ liệu phiên. Vì vậy không nên chỉ bắt HTTPS cho endpoints có `authenticated()`.
+A public JavaScript file may not be secret, yet if loaded over HTTP, an on-path attacker can alter its contents. That script executes inside the app's origin and can compromise session data. Never enforce HTTPS only on `authenticated()` endpoints.
 
-### 12.2. Redirect theo path không thay CSP/SRI
+### 12.2. Path-Based Redirects Do Not Replace CSP/SRI
 
-HTTP→HTTPS giúp bảo vệ kết nối, nhưng vẫn cần xem:
+HTTP→HTTPS protects transport, yet you still need:
 
-- CSP trên HTML đúng host.
-- Subresource Integrity nếu dùng asset third-party phù hợp.
-- Output encoding/sanitization chống XSS.
-- Content-type/nosniff cho file tải.
-- Cache-Control không phát data riêng cho người khác.
+- CSP on HTML from the right host.
+- Subresource Integrity when appropriate for third-party assets.
+- Output encoding/sanitization against XSS.
+- Content-type/`nosniff` on downloads.
+- `Cache-Control` preventing private data from leaking to other users.
 
-## 13. HTTP firewall và URL normalization khi chọn path
+## 13. HTTP Firewall and URL Normalization When Selecting Paths
 
-Request có những path không chuẩn có thể bị giải mã hoặc chuẩn hóa khác nhau giữa edge, container và Spring Security:
+Requests with non-standard paths may be decoded or normalized differently across the edge, container, and Spring Security:
 
 ```text
 /browser/%2e%2e/api/private
@@ -480,29 +480,29 @@ Request có những path không chuẩn có thể bị giải mã hoặc chuẩn
 /browser%2Fdashboard
 ```
 
-Vấn đề không phải liệu redirect có trả 3xx cho một chuỗi cụ thể, mà là:
+The issue is not whether a redirect emits 3xx for a given string, but:
 
-1. Edge có thể đã normalize URL trước khi matcher hoạt động.
-2. Servlet `StrictHttpFirewall` hoặc Reactive `StrictServerWebExchangeFirewall` có thể từ chối request.
-3. Authorization matcher có thể thấy path khác handler.
-4. Một redirect path được encode lại có thể dẫn tới route khác trên request HTTPS thứ hai.
+1. The edge might normalize URLs before matchers run.
+2. Servlet `StrictHttpFirewall` or Reactive `StrictServerWebExchangeFirewall` may reject the request.
+3. Authorization matchers might see a different path than the handler.
+4. A re-encoded redirect path might resolve to a different route on the second HTTPS request.
 
-**Không nới firewall** chỉ vì một URL “cần redirect” trả 400. Cần xác định request có hợp lệ hay không và chứng minh bất biến authorization.
+**Never relax the firewall** merely because a URL "needing redirect" returns 400. Verify whether the request is legitimate and prove authorization invariants hold.
 
-### 13.1. Một phép thử cần có
+### 13.1. A Test You Must Include
 
-Với user Bob không có quyền đọc dữ liệu Alice:
+With user Bob lacking permission to read Alice's data:
 
-- Gửi URL chuẩn qua HTTPS → bị object authorization từ chối.
-- Gửi các biểu diễn URL bất thường qua HTTP/HTTPS → không được trả dữ liệu Alice.
-- Nếu edge redirect path, xem URL sau redirect có được xử lý nhất quán không.
-- Không chấp nhận kết quả “redirect thành công” làm bằng chứng quyền đối tượng đã đúng.
+- Send canonical URL over HTTPS → rejected by object authorization.
+- Send unusual URL representations over HTTP/HTTPS → never returns Alice's data.
+- If the edge redirects paths, check that the post-redirect URL is handled consistently.
+- Never accept "redirect succeeded" as proof that object permissions work.
 
-## 14. PortMapper: redirect URL có thể sai dù matcher chính xác
+## 14. PortMapper: Redirect URLs Can Be Wrong Even When Matchers Are Right
 
-Trong Servlet, `PortMapper` giúp đối chiếu HTTP port với HTTPS port khi tạo `Location`. Một số cấu hình mặc định dùng ánh xạ 80→443 và 8080→8443.
+In Servlet, `PortMapper` maps HTTP ports to HTTPS ports when generating `Location`. Default configurations map 80→443 and 8080→8443.
 
-Ví dụ môi trường thử nghiệm dùng HTTP 9090 và HTTPS 9443:
+Example test environment using HTTP 9090 and HTTPS 9443:
 
 ```java
 @Bean
@@ -518,15 +518,15 @@ SecurityFilterChain testPorts(HttpSecurity http) throws Exception {
 }
 ```
 
-**Lưu ý:**
+**Note:**
 
-- `PortMapper` không mở cổng 9443; TLS listener cần được cấu hình riêng ở server/edge.
-- Nếu public HTTPS là 443 nhưng backend HTTP là 8080, `Location` phải dùng **public origin**, không phải suy cổng 8443 từ backend.
-- Với multiple proxies, cần biết external host/port từ metadata tin cậy hoặc giao redirect hoàn toàn cho edge.
+- `PortMapper` does not open port 9443; the TLS listener must be configured separately on the server or edge.
+- If public HTTPS is 443 while backend HTTP is 8080, `Location` must use the **public origin**, not infer port 8443 from the backend port.
+- With multiple proxies, obtain external host/port from trusted metadata or delegate redirects entirely to the edge.
 
-### 14.1. Khi test redirect cổng không chuẩn
+### 14.1. Testing Non-Standard Port Redirects
 
-Test phải đặt request server port đúng nguồn mà redirect handler nhìn thấy. Ví dụ:
+Tests must set the request server port seen by the redirect handler. Example:
 
 ```java
 mvc.perform(get("/health")
@@ -540,11 +540,11 @@ mvc.perform(get("/health")
    .andExpect(status().is3xxRedirection());
 ```
 
-Để hoàn chỉnh, assert `Location` là `https://localhost:9443/health` **nếu đó là hợp đồng config thực tế**, đồng thời dùng một TLS client kiểm chứng cổng 9443 thực sự tiếp nhận HTTPS.
+To be thorough, assert `Location` is `https://localhost:9443/health` **if that matches your actual config contract**, and verify with a TLS client that port 9443 actually accepts HTTPS.
 
-## 15. Vòng lặp loại A: TLS kết thúc ở proxy, backend thấy HTTP
+## 15. Loop Type A: TLS Terminates at Proxy, Backend Sees HTTP
 
-Đây là nguyên nhân phổ biến nhất của “too many redirects” khi đưa ứng dụng Spring Boot lên production:
+This is the most frequent cause of "too many redirects" when deploying Spring Boot to production:
 
 ```mermaid
 sequenceDiagram
@@ -553,43 +553,43 @@ sequenceDiagram
     participant S as Spring Security backend (:8080 HTTP)
     B->>E: GET https://admin.example.com/dashboard
     E->>S: GET http://backend:8080/dashboard
-    Note over S: Chỉ thấy HTTP nếu không khôi phục external scheme
+    Note over S: Sees only HTTP unless external scheme is restored
     S-->>E: 3xx Location: https://admin.example.com/dashboard
     E-->>B: 3xx Location: https://admin.example.com/dashboard
     B->>E: GET https://admin.example.com/dashboard
     E->>S: GET http://backend:8080/dashboard
-    Note over B,S: Lặp lại vô hạn
+    Note over B,S: Loops endlessly
 ```
 
-Backend tin rằng nó đang redirect một HTTP client. Thực tế browser **đã dùng HTTPS** với edge và sẽ quay lại cùng URL.
+The backend believes it is redirecting an HTTP client. In reality, the browser **is already speaking HTTPS** with the edge and keeps coming back to the same URL.
 
-### 15.1. Hai cách sửa kiến trúc, không phải hai hack
+### 15.1. Two Architectural Fixes, Not Two Hacks
 
-**Phương án A — Edge sở hữu redirect.**
+**Option A — Edge owns redirects.**
 
-- Edge nhận public HTTP:80 và redirect/reject theo chính sách.
-- Edge terminate public TLS:443.
-- Backend chỉ nhận requests từ edge; không tự quyết public HTTP→HTTPS.
-- HSTS có thể do edge phát cho HTTPS responses.
-- Spring Security vẫn giữ authn/authz/CSRF/headers phù hợp.
+- Edge accepts public HTTP:80 and redirects/rejects per policy.
+- Edge terminates public TLS:443.
+- Backend accepts requests only from the edge and makes no public HTTP→HTTPS redirect decisions.
+- Edge can emit HSTS on HTTPS responses.
+- Spring Security retains authn/authz/CSRF/headers as designed.
 
-**Phương án B — App sở hữu redirect dựa vào external scheme đáng tin.**
+**Option B — App owns redirects using trusted external scheme.**
 
-- Edge loại bỏ/ghi đè các forwarded headers do client cung cấp.
-- Backend chỉ được gọi từ proxy tin cậy.
-- Container/framework xử lý forwarded scheme/host/port trước Spring Security.
-- HTTPS public đến app được nhận diện là secure → **không redirect nữa**.
-- HTTP public đến app (nếu được chuyển tiếp theo thiết kế) có thể được redirect đúng URL public.
+- Edge strips/overwrites client-supplied forwarded headers.
+- Backend is callable only by trusted proxies.
+- Container/framework resolves forwarded scheme/host/port before Spring Security.
+- Public HTTPS reaching the app is recognized as secure → **no further redirect**.
+- Public HTTP reaching the app (if forwarded by design) redirects to the right public URL.
 
-Phương án nào cũng cần test trước và sau proxy; không chỉ kiểm tra localhost.
+Either option must be tested before and behind the proxy, not just on localhost.
 
-### 15.2. Vì sao tắt CSRF không sửa vòng lặp HTTPS?
+### 15.2. Why Disabling CSRF Never Fixes an HTTPS Loop
 
-CSRF được kiểm tra trên unsafe request, không phải nguyên nhân cốt lõi khi HTTPS GET liên tục nhận `Location` cùng URL. Tắt CSRF làm tăng rủi ro nhưng không cung cấp scheme tin cậy. Tương tự, nới HTTP firewall hay mở CORS “allow all” không giải quyết TLS termination loop.
+CSRF runs on unsafe requests, not when an HTTPS GET repeatedly gets `Location` to the same URL. Disabling CSRF increases risk without supplying a trusted scheme. Similarly, relaxing HTTP firewall or opening CORS "allow all" never fixes a TLS termination loop.
 
-## 16. Forwarded headers: sửa scheme nhưng không mở cửa giả mạo
+## 16. Forwarded Headers: Fixing Scheme Without Opening Spoofing
 
-Proxy có thể gửi:
+A proxy can send:
 
 ```http
 Forwarded: for=198.51.100.10;proto=https;host=admin.example.com
@@ -598,42 +598,42 @@ X-Forwarded-Host: admin.example.com
 X-Forwarded-Port: 443
 ```
 
-`198.51.100.10` là địa chỉ minh họa. Những header này **không tự có độ tin cậy**. Nếu một attacker gửi được `X-Forwarded-Proto: https` từ Internet và backend tin nó, request HTTP thật có thể bị hiểu là HTTPS; nếu attacker đặt `X-Forwarded-Host` tùy ý, `Location` có thể dẫn sang hostname độc hại.
+`198.51.100.10` is an example address. These headers **are not inherently trustworthy**. If an attacker can send `X-Forwarded-Proto: https` from the Internet and the backend trusts it, a real HTTP request can be treated as HTTPS; if an attacker supplies an arbitrary `X-Forwarded-Host`, `Location` can point to a malicious hostname.
 
-### 16.1. Ranh giới cần có
+### 16.1. Required Boundaries
 
-1. Edge tiếp xúc Internet phải **xóa/ghi đè** `Forwarded` và `X-Forwarded-*` từ nguồn chưa tin.
-2. Backend chỉ chấp nhận kết nối từ proxy tin cậy; mạng nội bộ không đồng nghĩa tự động tin mọi caller.
-3. Mỗi hop trong CDN → LB → ingress → backend cần quy tắc rõ về giữ hay thay metadata.
-4. Public hostname/port được canonicalize từ allowlist, không dùng trực tiếp raw `Host`/`X-Forwarded-Host` do client tạo.
-5. Nếu dùng mTLS giữa proxy/backend, điều đó xác thực workload/hop nhưng **không thay user authorization**.
+1. The Internet-facing edge must **strip/overwrite** `Forwarded` and `X-Forwarded-*` from untrusted sources.
+2. The backend must accept connections only from trusted proxies; an internal network does not imply blindly trusting every caller.
+3. Every hop in CDN → LB → ingress → backend needs clear rules on preserving vs. replacing metadata.
+4. Public hostnames/ports are canonicalized against an allowlist rather than echoing raw client `Host`/`X-Forwarded-Host`.
+5. If using mTLS between proxy and backend, it authenticates the workload/hop but **does not replace user authorization**.
 
-### 16.2. Spring Boot forwarded strategy
+### 16.2. Spring Boot Forwarded Strategy
 
-Trong topology có trusted proxy, Spring Boot có thể cấu hình:
+In a trusted-proxy topology, Spring Boot can be configured with:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Tùy runtime, `native` có thể thích hợp. Servlet có `ForwardedHeaderFilter` hoặc tích hợp container; WebFlux có `ForwardedHeaderTransformer` và cơ chế runtime tương ứng.
+Depending on runtime, `native` may fit better. Servlet uses `ForwardedHeaderFilter` or container integration; WebFlux uses `ForwardedHeaderTransformer` or runtime equivalents.
 
-**Không coi một thuộc tính Boot là biện pháp trust.** Nó chỉ giúp giải thích URL/scheme theo forwarded metadata. Bản thân proxy mới phải đảm bảo metadata đáng tin.
+**Do not treat a Boot property as a trust control.** It only interprets URLs/schemes from forwarded metadata. The proxy itself must guarantee the metadata is trustworthy.
 
-### 16.3. Test spoofing quan trọng hơn một cấu hình “đẹp”
+### 16.3. Spoofing Tests Matter More Than "Clean" Configs
 
-Thử trong môi trường được phép:
+Test in an authorized environment:
 
-- Request HTTPS bình thường qua edge → không loop.
-- HTTP public GET qua edge → redirect đúng public host.
-- Client giả `X-Forwarded-Proto: https` trên một HTTP request public → không được làm edge/backend bỏ qua yêu cầu HTTPS.
-- Client giả `X-Forwarded-Host: attacker.example.net` → không được tạo `Location` tới host attacker.
-- Backend port nội bộ không truy cập trực tiếp từ mạng không tin cậy.
+- Normal HTTPS request through the edge → no loop.
+- Public HTTP GET through the edge → redirects to the right public host.
+- Client spoofs `X-Forwarded-Proto: https` on a public HTTP request → does not make the edge/backend skip HTTPS enforcement.
+- Client spoofs `X-Forwarded-Host: attacker.example.net` → never produces a `Location` pointing to the attacker's host.
+- Internal backend port is unreachable from untrusted networks.
 
-## 17. Vòng lặp loại B: canonical host và trailing slash
+## 17. Loop Type B: Canonical Host and Trailing Slash
 
-Một redirect không nhất thiết liên quan TLS. Hãy xét:
+A redirect loop does not always involve TLS. Consider:
 
 ```text
 http://example.com/start
@@ -643,13 +643,13 @@ http://example.com/start
   -> ...
 ```
 
-Có ít nhất ba rule tranh nhau:
+At least three rules are fighting:
 
 1. HTTP→HTTPS.
 2. Apex→www.
-3. www→apex hoặc logic canonical host cũ.
+3. www→apex or legacy canonical host logic.
 
-Một dạng khác:
+Another pattern:
 
 ```text
 https://app.example.com/dashboard
@@ -658,101 +658,101 @@ https://app.example.com/dashboard
   -> ...
 ```
 
-Lỗi đến từ proxy/router/controller không đồng ý về trailing slash.
+This stems from proxies, routers, or controllers disagreeing on trailing slashes.
 
-### 17.1. Thiết kế một canonicalization policy
+### 17.1. Design One Canonicalization Policy
 
-Quyết định rõ:
+Decide clearly:
 
-- Scheme public là `https`.
-- Host canonical là `app.example.com` **hoặc** `www.app.example.com`, không đồng thời cả hai.
-- Port public là 443 (hoặc cổng test được công bố).
-- Path và query được giữ/normalize theo hợp đồng; không làm thay đổi tài nguyên hoặc có open redirect.
-- Trailing slash policy thuộc router nào, không để proxy và app tạo rule đảo ngược.
-- Redirect tối đa một hoặc một số bước hợp lý, không theo nhiều vòng vì từng lớp rewrite.
+- Public scheme is `https`.
+- Canonical host is `app.example.com` **or** `www.app.example.com`, never both simultaneously.
+- Public port is 443 (or a documented test port).
+- Paths and queries are preserved/normalized per contract without altering resources or introducing open redirects.
+- Trailing-slash policy belongs to one router so proxies and apps do not emit conflicting rules.
+- Redirects complete in one or a bounded few steps rather than bouncing across rewrite layers.
 
-**Không** tạo `Location` từ một `Host` do attacker tự gắn nếu chưa validate. Nếu response redirect đến attacker-controlled domain, vòng lặp không chỉ là vấn đề availability mà còn có nguy cơ phishing và open redirect.
+**Never** construct `Location` from an unvalidated `Host` supplied by an attacker. Redirecting to an attacker-controlled domain is not only an availability bug—it creates phishing and open-redirect risk.
 
-## 18. Vòng lặp loại C: login, logout hoặc OAuth/OIDC redirect
+## 18. Loop Type C: Login, Logout, or OAuth/OIDC Redirects
 
-Một `302` không phải lúc nào cũng là HTTPS upgrade.
+A `302` is not always an HTTPS upgrade.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 302 Found
 Location: /login
 ```
 
-Đây có thể là **authentication entry point**. Nếu URL bên ngoài là HTTPS, client theo `/login` vẫn dùng HTTPS.
+This can be an **authentication entry point**. When the external URL is HTTPS, a client following `/login` stays on HTTPS.
 
-Các luồng khác:
+Other flows:
 
-- Sau login, ứng dụng redirect tới `/dashboard`.
-- Khi chưa có session, `/dashboard` redirect trở lại `/login`.
-- OAuth2/OIDC đưa browser sang authorization endpoint của IdP.
-- Sau callback, ứng dụng redirect về URL trước đó.
+- After login, the app redirects to `/dashboard`.
+- Without a session, `/dashboard` redirects back to `/login`.
+- OAuth2/OIDC sends the browser to the IdP's authorization endpoint.
+- After callback, the app redirects back to the saved URL.
 
-### 18.1. Một loop login không nhất thiết do redirectToHttps
+### 18.1. A Login Loop Is Not Necessarily Caused by redirectToHttps
 
-Giả sử browser đã login nhưng session cookie không được gửi ở request tiếp theo vì `SameSite`/`Secure`/`Domain`/`Path` sai. App sẽ coi user là anonymous và redirect về login liên tục, dù HTTPS redirect có thể đã đúng.
+Suppose the browser logs in, yet the session cookie is omitted on the next request due to wrong `SameSite`/`Secure`/`Domain`/`Path`. The app sees an anonymous user and keeps redirecting to `/login`, even though HTTPS redirects worked fine.
 
-Kiểm tra:
+Check:
 
-1. Sau login, response có `Set-Cookie` không?
-2. Cookie có `Secure` khi host dùng HTTPS và attributes phù hợp không?
-3. Browser có gửi cookie ở request tiếp theo không?
-4. Session đã được lưu/khôi phục ở node khác chưa?
-5. CSRF token có đổi sau login/session rotation không?
-6. Redirect back to saved request có scheme/host đúng sau proxy không?
+1. Does the post-login response include `Set-Cookie`?
+2. Does the cookie carry `Secure` over HTTPS and appropriate attributes?
+3. Does the browser send the cookie on the next request?
+4. Is the session stored/restored across backend nodes?
+5. Does the CSRF token rotate after login/session rotation?
+6. Does redirecting back to the saved request preserve the right scheme/host behind the proxy?
 
-### 18.2. Loop OAuth2/OIDC cần kiểm tra callback URI
+### 18.2. OAuth2/OIDC Loops Require Checking Callback URIs
 
-Nếu backend thấy HTTP nội bộ và tạo `redirect_uri=http://...` trong luồng OAuth, IdP có thể từ chối callback hoặc dẫn về URL khác khiến flow lặp.
+If the backend sees internal HTTP and generates `redirect_uri=http://...` in OAuth flows, the IdP may reject the callback or bounce to another URL, looping the flow.
 
-Cần xác minh **public HTTPS redirect URI** trong IdP allowlist, trusted forwarding và browser cookie context. Không sửa bằng cách cho phép mọi `redirect_uri` từ client hoặc nới callback domain không kiểm soát.
+Verify the **public HTTPS redirect URI** in the IdP allowlist, trusted forwarding, and browser cookie context. Never "fix" it by accepting arbitrary client-supplied `redirect_uri` values or loosening callback domain checks.
 
-### 18.3. Đọc Location trước khi kết luận
+### 18.3. Read Location Before Concluding
 
-| `Location` | Có thể là loại redirect |
+| `Location` | Likely Redirect Type |
 | --- | --- |
-| `https://app.example.com/same-path` sau request HTTP | HTTPS upgrade |
-| `https://app.example.com/same-path` sau request HTTPS | Có thể là redirect loop do scheme backend |
+| `https://app.example.com/same-path` after HTTP request | HTTPS upgrade |
+| `https://app.example.com/same-path` after HTTPS request | Possible redirect loop due to backend scheme |
 | `/login` | Authentication entry point |
 | `https://idp.example.net/authorize?...` | OAuth/OIDC login |
-| `/dashboard` sau POST login | Login success handler |
-| `/receipt/42` sau POST | Post/Redirect/Get |
+| `/dashboard` after login POST | Login success handler |
+| `/receipt/42` after POST | Post/Redirect/Get |
 | `https://www.example.com/same-path` | Canonical host redirect |
-| `/path/` từ `/path` | Trailing slash/path normalization |
+| `/path/` from `/path` | Trailing slash/path normalization |
 
-Status 301/302/307/308 cũng giúp hiểu sematics, nhưng **URL đích và actor sinh redirect** mới là bằng chứng quan trọng.
+Statuses 301/302/307/308 clarify semantics, yet **target URL and issuing actor** remain the decisive evidence.
 
-## 19. Vòng lặp loại D: HSTS và browser state gây nhầm chẩn đoán
+## 19. Loop Type D: HSTS and Browser State Causing Misdiagnosis
 
-HSTS không phải server redirect. Khi browser đã ghi nhớ:
+HSTS is not a server redirect. Once a browser caches:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-nó có thể tự nâng `http://app.example.com` thành `https://app.example.com` **trước khi phát request HTTP**. Lúc đó DevTools có thể ghi nhận một internal redirect/upgrade do browser, không phải status `3xx` từ server.
+it can upgrade `http://app.example.com` to `https://app.example.com` **before issuing an HTTP request**. DevTools may show a browser-internal redirect/upgrade rather than a server `3xx`.
 
-### 19.1. Phân biệt HSTS upgrade và server loop
+### 19.1. Distinguish HSTS Upgrades from Server Loops
 
-- HSTS upgrade thường không lặp thành vòng truy cập mạng; nó là chính sách nâng scheme.
-- Một loop server thường có nhiều HTTP 3xx responses đi qua network với `Location` tương ứng.
-- Nếu browser đã biết HSTS, kiểm tra edge HTTP redirect bằng một HTTP client có hành vi HSTS riêng/chưa lưu state.
-- Một client `curl` thông thường không áp CORS/CSP như browser; khả năng HSTS của curl tùy bật tính năng nên không mặc định suy từ curl ra browser.
+- An HSTS upgrade does not loop over the network; it is a local scheme-upgrade policy.
+- A server loop produces repeated HTTP 3xx network responses with `Location` headers.
+- When a browser already knows HSTS, test the edge's HTTP redirect with an HTTP client that has no cached HSTS state.
+- Standard `curl` does not enforce CORS/CSP like a browser; `curl` HSTS support depends on explicit flags, so never infer browser behavior straight from `curl`.
 
-### 19.2. HSTS includeSubDomains có thể làm test staging khác
+### 19.2. HSTS includeSubDomains Can Change Staging Tests
 
-Nếu miền cha áp `includeSubDomains`, browser có thể bắt buộc HTTPS trên `staging.example.com` dù staging không tự phát HSTS. Điều này làm test HTTP redirect bằng browser cũ và profile sạch có kết quả khác nhau.
+If a parent domain emits `includeSubDomains`, browsers can enforce HTTPS on `staging.example.com` even if staging does not emit HSTS itself. As a result, a clean browser profile and an existing profile may behave differently on HTTP redirect tests.
 
-Cần ghi browser state, hostname chính xác và policy miền cha trong test report; tránh bật HSTS dài hạn/preload ở miền tổ chức khi chưa kiểm kê subdomains và kế hoạch rollback.
+Record browser state, exact hostname, and parent-domain policies in test reports; avoid long-lived HSTS/preload on organizational domains without subdomain inventories and rollback plans.
 
-## 20. Vòng lặp loại E: cổng sai và scheme bên ngoài không thống nhất
+## 20. Loop Type E: Wrong Port and Unaligned External Scheme
 
-Ví dụ:
+Example:
 
 ```text
 Browser HTTPS https://app.example.com:443
@@ -760,50 +760,50 @@ Proxy HTTP http://backend:8080
 Backend Location: https://app.example.com:8443/profile
 ```
 
-Client có thể không tới được cổng 8443, hoặc edge lại tạo redirect khác. Nếu backend dùng PortMapper 8080→8443 theo mặc định nhưng public HTTPS thật là 443, nguồn gốc lỗi là **nhầm internal port với public port**.
+Clients may not reach port 8443, or the edge may issue another redirect. When a backend applies default PortMapper 8080→8443 while public HTTPS is 443, the root bug is **confusing the internal port with the public port**.
 
-### 20.1. Điều cần làm
+### 20.1. What to Do
 
-- Chọn canonical URL public theo DNS/scheme/cổng browser có thể kết nối.
-- Nếu edge sở hữu redirect, không đưa cổng container vào `Location`.
-- Nếu backend sở hữu redirect, dùng trusted external scheme/host/port.
-- Test mapping local khác public; không dùng MockMvc port 8080 như bằng chứng production.
-- Chứng chỉ TLS phải khớp hostname public và listener phải tồn tại trên cổng đích.
+- Choose the public canonical URL based on DNS/scheme/port reachable by browsers.
+- If the edge owns redirects, never let container ports leak into `Location`.
+- If the backend owns redirects, rely on trusted external scheme/host/port.
+- Test non-standard local mappings separately from public endpoints; never treat MockMvc on port 8080 as proof of production.
+- TLS certificates must match the public hostname, and listeners must exist on the target port.
 
-## 21. Quy trình tìm vòng lặp bằng một trace có giới hạn
+## 21. Finding Loops with a Bounded Trace Workflow
 
-Không bắt đầu bằng việc thêm/tắt ngẫu nhiên filter. Quy trình thực dụng:
+Do not start by randomly adding or removing filters. Follow a structured workflow:
 
-1. **Ghi URL khởi đầu**: scheme, host, port, path, query (che secret).
-2. **Tắt auto-follow** ở HTTP client cho lần đo đầu; ghi status và `Location`.
-3. **Theo tối đa một số hop cố định**, ghi từng cặp nguồn→đích.
-4. **Đánh dấu người tạo redirect**: browser HSTS, CDN, load balancer, Spring Security HTTPS, auth entry point, controller hay IdP.
-5. **Xác minh external scheme** mà backend thực sự nhận sau trusted forwarding.
-6. **Đối chiếu chain + matcher** nhận request, nhất là khi có nhiều chains.
-7. **Kiểm tra cookie/session** nếu loop chuyển qua login.
-8. **Kiểm tra canonical host/port/path** nếu loop đổi scheme hoặc URL.
-9. **Sửa nguyên nhân ở lớp sở hữu**, không tắt CSRF/authorization để che symptom.
-10. **Thêm regression tests** cho cả HTTP ban đầu và HTTPS đã đúng, kèm một request nghiệp vụ hợp lệ.
+1. **Record the starting URL**: scheme, host, port, path, query (redact secrets).
+2. **Disable auto-follow** on the HTTP client for the first probe; record status and `Location`.
+3. **Follow up to a fixed hop limit**, logging each source→target pair.
+4. **Tag the redirect issuer**: browser HSTS, CDN, load balancer, Spring Security HTTPS, auth entry point, controller, or IdP.
+5. **Verify the external scheme** the backend actually sees after trusted forwarding.
+6. **Check the chain + matcher** handling the request, especially with multiple chains.
+7. **Inspect cookies/sessions** if the loop passes through `/login`.
+8. **Inspect canonical host/port/path** if the loop flips schemes or URLs.
+9. **Fix the root cause at the owning layer**, never by disabling CSRF or authorization to hide symptoms.
+10. **Add regression tests** for initial HTTP, valid HTTPS, and a valid business request.
 
 ```mermaid
 flowchart TD
-    S["Một request bị redirect nhiều lần"] --> A{"Có Location lặp chính HTTPS URL?"}
-    A -- Có --> P["TLS termination + trusted forwarding + redirect owner"]
-    A -- Không --> B{"Host/port/path thay đổi qua lại?"}
-    B -- Có --> C["Canonical host, port mapper, slash/path rewrites"]
-    B -- Không --> D{"Location trở về /login hoặc IdP?"}
-    D -- Có --> L["Session cookie, auth entry point, callback URI"]
-    D -- Không --> H{"Browser nâng http trước request?"}
-    H -- Có --> T["HSTS/HTTPS-first: phân biệt browser với server 3xx"]
-    H -- Không --> E["Xem từng hop edge/app, status và chain matcher"]
-    P --> V["Sửa có chủ đích + test HTTP/HTTPS"]
+    S["Request redirected multiple times"] --> A{"Does Location repeat the same HTTPS URL?"}
+    A -- Yes --> P["TLS termination + trusted forwarding + redirect owner"]
+    A -- No --> B{"Do host/port/path bounce back and forth?"}
+    B -- Yes --> C["Canonical host, port mapper, slash/path rewrites"]
+    B -- No --> D{"Does Location return to /login or IdP?"}
+    D -- Yes --> L["Session cookie, auth entry point, callback URI"]
+    D -- No --> H{"Did browser upgrade http before request?"}
+    H -- Yes --> T["HSTS/HTTPS-first: separate browser from server 3xx"]
+    H -- No --> E["Inspect every edge/app hop, status, and chain matcher"]
+    P --> V["Targeted fix + HTTP/HTTPS tests"]
     C --> V
     L --> V
     T --> V
     E --> V
 ```
 
-### 21.1. Mẫu log trace đã khử dữ liệu nhạy cảm
+### 21.1. Sample Sanitized Trace Log
 
 ```text
 Request #1
@@ -827,21 +827,21 @@ Conclusion to verify:
   Backend receives HTTP from ingress and lacks trusted external scheme.
 ```
 
-Đây là **trace minh họa**, không phải kết quả của một hệ thống đã chạy. Không đưa cookie values, Authorization headers, session IDs, CSRF tokens hoặc OAuth codes vào log chia sẻ.
+This is an **illustrative trace**, not output from a live run. Never include cookie values, `Authorization` headers, session IDs, CSRF tokens, or OAuth codes in shared logs.
 
-## 22. Curl: nhìn từng bước thay vì chỉ xem 200 cuối
+## 22. Curl: Inspect Step by Step Instead of Only the Final 200
 
-Chỉ chạy với hostname/hệ thống được phép và endpoint không nhạy cảm.
+Run only against authorized hostnames/systems and non-sensitive endpoints.
 
-### 22.1. Request đầu không tự follow
+### 22.1. First Request Without Auto-Follow
 
 ```bash
 curl -sS -D - -o /dev/null http://admin.example.com/health
 ```
 
-Kiểm tra status/`Location`. Không gửi cookie hoặc password qua HTTP để thử redirect.
+Check status/`Location`. Never send cookies or passwords over HTTP to probe redirects.
 
-### 22.2. Trace với giới hạn hop
+### 22.2. Trace with a Hop Cap
 
 ```bash
 curl -sS -L --max-redirs 8 \
@@ -849,20 +849,20 @@ curl -sS -L --max-redirs 8 \
   http://admin.example.com/health
 ```
 
-Lệnh dùng cho **GET không có secret**, có thể đưa ra nhiều headers. Nếu có loop, số redirect vượt giới hạn; đọc chuỗi `Location` để phân loại.
+Use for **secret-free GETs**; it prints headers for each hop. If a loop exists, redirects hit the cap; inspect the `Location` sequence to classify it.
 
-### 22.3. Kiểm tra HTTPS thật
+### 22.3. Check Real HTTPS
 
 ```bash
 curl -v -D - -o /dev/null \
   https://admin.example.com/health
 ```
 
-Không dùng `-k`/`--insecure` trong phép thử cần xác nhận certificate/hostname. Nếu backend test client được cấu hình trust riêng, phải ghi rõ trust root được phép và vì sao.
+Never pass `-k`/`--insecure` in checks intended to confirm certificates/hostnames. If an internal test client uses a custom trust store, document the permitted trust root and rationale.
 
-### 22.4. Kiểm tra unsafe method an toàn
+### 22.4. Test Unsafe Methods Safely
 
-Chỉ dùng endpoint test không có tác dụng nghiệp vụ và payload vô hại:
+Use only a side-effect-free test endpoint and harmless payload:
 
 ```bash
 curl -i -X POST \
@@ -871,13 +871,13 @@ curl -i -X POST \
   --data 'no-secret-test-only'
 ```
 
-Không tự theo redirect của POST nếu chưa có test endpoint idempotent và hiểu client có thể đổi/giữ method theo 301/302/307/308.
+Never auto-follow POST redirects without an idempotent test endpoint and full understanding of how clients switch/preserve methods under 301/302/307/308.
 
-## 23. MockMvc: test Servlet matcher và loop trong ứng dụng
+## 23. MockMvc: Testing Servlet Matchers and In-App Loops
 
-Với `spring-security-test` và `MockMvc` đã gắn Servlet security filter chain, cần cả HTTP và HTTPS cases.
+With `spring-security-test` and `MockMvc` wired to the Servlet security filter chain, include both HTTP and HTTPS cases.
 
-### 23.1. HTTP GET thuộc redirect matcher
+### 23.1. HTTP GET Matching Redirect Matcher
 
 ```java
 @Test
@@ -896,9 +896,9 @@ void insecureBrowserGetRedirectsToHttps() throws Exception {
 }
 ```
 
-Test này cần import Hamcrest `startsWith`, route/chain có `redirectToHttps` thực và matcher phù hợp.
+This test requires importing Hamcrest's `startsWith`, a route/chain with `redirectToHttps` enabled, and the matching matcher.
 
-### 23.2. HTTPS GET không redirect lại về chính URL
+### 23.2. HTTPS GET Must Not Redirect to the Same URL
 
 ```java
 @Test
@@ -917,9 +917,9 @@ void secureBrowserGetDoesNotRedirectToSameUrl()
 }
 ```
 
-Giả định `/browser/dashboard` tồn tại, principal Alice đủ quyền và handler trả 200. Nếu ứng dụng trả status khác, assertion phải theo hợp đồng. **Điểm cần chứng minh** là không xuất hiện HTTPS upgrade vô hạn.
+Assumes `/browser/dashboard` exists, principal Alice has access, and the handler returns 200. Adjust status assertions to match your contract. **What must be proven** is the absence of an endless HTTPS upgrade loop.
 
-### 23.3. Test route không nằm trong matcher
+### 23.3. Testing Routes Outside the Matcher
 
 ```java
 @Test
@@ -927,15 +927,15 @@ void unrelatedRouteDoesNotAccidentallyBypassPolicy()
         throws Exception {
     mvc.perform(get("/internal/health")
             .secure(false))
-        // Assertion phải được quyết định theo security design:
-        // reject, redirect ở edge, hoặc chỉ cho mạng nội bộ.
+        // Assertion must match your security design:
+        // reject, redirect at edge, or restrict to internal network.
         .andExpect(status().is4xxClientError());
 }
 ```
 
-**Chú ý:** đây là mẫu assertion cho một policy cố ý reject; không thể coi nó đúng khi public redirect do edge thực hiện hoặc endpoint nội bộ được permit. Test phải gắn với môi trường và chain thật. Điều bắt buộc là mọi route được phân loại và không mở HTTP ngoài dự kiến.
+**Note:** this sample assertion fits a deliberate reject policy; it does not apply if the edge redirects publicly or an internal endpoint is intentionally permitted. Align tests with the real environment and chains. Every route must be classified so HTTP is never left open unintentionally.
 
-### 23.4. HTTP POST không được gây tác dụng phụ
+### 23.4. HTTP POST Must Cause No Side Effects
 
 ```java
 @Test
@@ -955,17 +955,17 @@ void insecureApprovalPostMustNotUpdateOrder() throws Exception {
 }
 ```
 
-Đây là **khung test**, cần bổ sung status/`Location` assertion theo policy và test fixture đủ quyền/CSRF khi muốn chứng minh **chính HTTP gate** đã chặn hành động. Nếu request đồng thời thiếu token và quyền, việc state không đổi có thể đến từ CSRF/authorization mà không phải redirect.
+This is a **test skeleton**; add status/`Location` assertions matching your policy and provide a fixture with valid permissions/CSRF if you want to prove **the HTTP gate specifically** blocked execution. If tokens and permissions are missing simultaneously, unchanged state might be due to CSRF/authorization rather than redirects.
 
-### 23.5. Giới hạn MockMvc
+### 23.5. Limits of MockMvc
 
-`secure(true)` chỉ mô phỏng secure request; MockMvc **không kiểm tra TLS handshake, certificate, public ingress, forwarding trust hay browser HSTS state**. Nếu edge sở hữu redirect, không ép backend MockMvc tạo một 3xx mà thiết kế không yêu cầu.
+`secure(true)` only simulates a secure request; `MockMvc` **does not verify TLS handshakes, certificates, public ingress, forwarding trust, or browser HSTS state**. If the edge owns redirects, do not force `MockMvc` to expect a backend 3xx that the design never emits.
 
-## 24. WebTestClient: test Reactive redirect predicate
+## 24. WebTestClient: Testing Reactive Redirect Predicates
 
-Với `WebTestClient` đã tích hợp Spring Security WebFlux, có thể kiểm tra metadata URI/scheme.
+With `WebTestClient` integrated with Spring Security WebFlux, you can test URI/scheme metadata.
 
-### 24.1. HTTP thuộc phạm vi cần redirect
+### 24.1. HTTP Within Redirect Scope
 
 ```java
 @Test
@@ -979,7 +979,7 @@ void reactiveInsecureBrowserRequestRedirects() {
 }
 ```
 
-Để kiểm tra URL đích:
+To verify the target URL:
 
 ```java
 webTestClient.get()
@@ -992,7 +992,7 @@ webTestClient.get()
     );
 ```
 
-### 24.2. HTTPS không loop
+### 24.2. HTTPS Does Not Loop
 
 ```java
 @Test
@@ -1005,54 +1005,54 @@ void reactiveHttpsBrowserRequestProceeds() {
 }
 ```
 
-Giả định handler và fake principal phù hợp. Nếu custom `httpsRedirectWhen` không xem xét scheme, test này có thể bắt được tình huống HTTPS vẫn bị redirect.
+Assumes appropriate handlers and mock principal. If a custom `httpsRedirectWhen` forgets to inspect the scheme, this test catches HTTPS requests still being redirected.
 
-### 24.3. Lưu ý quan trọng về WebTestClient
+### 24.3. Important Notes on WebTestClient
 
-- `bindToApplicationContext` hoặc bind-to-router có thể chỉ mô phỏng URI/scheme.
-- `bindToServer` có thể thực sự kết nối network và cần HTTPS listener/certificate.
-- Test phải biết request đi qua `SecurityWebFilterChain` nào và `ServerWebExchange` có nhận đúng scheme không.
-- Nếu proxy thuộc kiến trúc thực, bổ sung E2E ngoài WebTestClient.
-- `mockUser` và `csrf` là helpers test, không chứng minh login/password/session lifecycle thật.
+- `bindToApplicationContext` or router-bound clients may only simulate URI/scheme.
+- `bindToServer` may make real network calls requiring an HTTPS listener/certificate.
+- Tests must verify which `SecurityWebFilterChain` handles the request and that `ServerWebExchange` receives the expected scheme.
+- When proxies exist in production, add E2E tests outside `WebTestClient`.
+- `mockUser` and `csrf` are test helpers; they do not prove real login/password/session lifecycles.
 
-## 25. Chọn request trong topology nhiều hostname và nhiều chain
+## 25. Request Selection in Multi-Hostname, Multi-Chain Topologies
 
-Giả sử tổ chức có:
+Suppose an organization runs:
 
 - `https://app.example.com`: browser/session.
-- `https://api.example.com`: API bearer.
-- `https://ops.example.com`: observability, chỉ truy cập qua VPN.
-- `https://legacy.example.com`: dịch vụ cũ.
+- `https://api.example.com`: bearer API.
+- `https://ops.example.com`: observability, VPN-only.
+- `https://legacy.example.com`: legacy service.
 
-### 25.1. Một policy cho tất cả có phù hợp?
+### 25.1. Does One Policy Fit All?
 
-**HTTPS toàn bộ là định hướng đúng cho bề mặt Internet**, nhưng **cách redirect** có thể khác từng host:
+**HTTPS everywhere is the right goal for Internet-facing surfaces**, yet **redirect behavior** can differ by host:
 
-| Host | Public HTTP GET | Public HTTP POST | Kênh/owner |
+| Host | Public HTTP GET | Public HTTP POST | Channel / Owner |
 | --- | --- | --- | --- |
-| app.example.com | Redirect tới HTTPS canonical | Reject/no sensitive payload | Edge; backend session/CSRF |
-| api.example.com | Redirect hoặc reject theo API contract | Reject HTTP; client HTTPS direct | Gateway/API owner |
-| ops.example.com | Public HTTP không nên truy cập | Không hỗ trợ | VPN/ingress access policy |
-| legacy.example.com | Có kế hoạch chuyển HTTPS | Chặn giao dịch nhạy cảm HTTP | Kế hoạch migration, không nới HSTS bừa |
+| app.example.com | Redirect to canonical HTTPS | Reject / no sensitive payload | Edge; backend session/CSRF |
+| api.example.com | Redirect or reject per API contract | Reject HTTP; direct HTTPS clients | Gateway/API owner |
+| ops.example.com | Public HTTP unreachable | Unsupported | VPN/ingress access policy |
+| legacy.example.com | Migration plan to HTTPS | Block sensitive HTTP transactions | Migration plan, avoid reckless HSTS |
 
-Điểm cần nhớ: **“không redirect” không đồng nghĩa “cho phép HTTP.”** Một host có thể không có HTTP listener; đó là một chính sách khác với app trả 3xx.
+Remember: **"do not redirect" does not mean "allow HTTP."** A host can expose no HTTP listener at all—a different policy from returning 3xx.
 
-### 25.2. Đừng để path matchers thay chính sách mạng
+### 25.2. Never Let Path Matchers Replace Network Policies
 
-Nếu `/internal/health` có ngoại lệ HTTP trên backend, bắt buộc giới hạn đường vào theo mạng/hostname nội bộ. Không để kẻ tấn công public gọi trực tiếp backend:8080 rồi vượt qua HTTPS policy.
+If `/internal/health` has an HTTP exception on the backend, enforce entry restrictions via internal network/hostname controls. Never let public attackers reach `backend:8080` directly to bypass HTTPS policy.
 
-### 25.3. Khi API dùng bearer-only
+### 25.3. When APIs Are Bearer-Only
 
-Không tự tắt toàn bộ CSRF hoặc redirect chỉ vì có JWT. Cần xác minh:
+Never turn off all CSRF or redirects just because JWTs are used. Verify:
 
-- API thật sự không chấp nhận cookie/ambient browser credential trong chain bearer-only.
-- Authentication kiểm tra signature, issuer, audience và expiry.
-- Authorization theo scopes và owner/tenant vẫn chạy.
-- HTTP transport vẫn phải HTTPS cho token và dữ liệu, dù CSRF threat model có thể khác browser-session.
+- The API truly rejects cookies/ambient browser credentials in the bearer-only chain.
+- Authentication validates signatures, issuers, audiences, and expirations.
+- Authorization by scopes and owner/tenant still runs.
+- Transport still requires HTTPS for tokens and payloads, even if CSRF threat models differ from browser sessions.
 
-## 26. CORS preflight: một request đặc biệt trong quyết định redirect
+## 26. CORS Preflight: A Special Request in Redirect Decisions
 
-Một SPA từ `https://portal.example.com` gọi API `https://api.example.com` với custom header thường tạo preflight:
+A SPA from `https://portal.example.com` calling `https://api.example.com` with custom headers typically sends a preflight:
 
 ```http
 OPTIONS /api/orders/42/approve HTTP/1.1
@@ -1062,255 +1062,255 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Preflight thường **không có cookie/session**. Nếu một request tới sai `http://api.example.com` rồi bị redirect, browser có thể chặn mixed content từ trang HTTPS hoặc gặp giới hạn khi follow preflight redirect.
+Preflights normally **carry no cookie/session**. If a request mistakenly targets `http://api.example.com` and gets redirected, the browser may block mixed content from the HTTPS page or reject following preflight redirects.
 
-**Thiết kế khuyến nghị:**
+**Recommended design:**
 
-1. Frontend cấu hình HTTPS API base URL ngay từ đầu.
-2. CORS allowlist được xử lý trên **HTTPS origin đích**.
-3. Preflight được xử lý trước authentication có thể từ chối vì không có cookie.
-4. Credentialed CORS response không dùng `Access-Control-Allow-Origin: *`.
-5. POST thật vẫn được kiểm tra CSRF nếu dùng session cookie, và kiểm tra quyền đối tượng.
+1. Configure the frontend with the HTTPS API base URL from the start.
+2. Process the CORS allowlist on the **target HTTPS origin**.
+3. Handle preflights before authentication can reject cookie-less requests.
+4. Never use `Access-Control-Allow-Origin: *` on credentialed CORS responses.
+5. Keep CSRF checks on real POSTs using session cookies, plus object-level permissions.
 
-Không thêm ngoại lệ “OPTIONS được phép HTTP toàn Internet” chỉ để lỗi CORS biến mất. Nếu có HTTP OPTIONS, nó cần policy transport và CORS riêng rõ ràng.
+Never add an exception allowing "Internet-wide HTTP OPTIONS" just to silence a CORS error. Any HTTP OPTIONS traffic needs explicit transport and CORS policy.
 
-## 27. Cookie, CSRF token và hành trình người dùng sau redirect
+## 27. Cookies, CSRF Tokens, and User Journeys After Redirection
 
-Một request HTTPS thành công chưa chứng minh luồng login/session hoạt động. Với browser cookie session:
+One successful HTTPS request does not prove the login/session flow works. With browser cookie sessions:
 
 ```http
 Set-Cookie: SESSION=<opaque-session-id>; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Ví dụ trên minh họa những attributes thường cần xem xét, **không phải cam kết framework tự đặt ở mọi runtime**.
+This illustrates attributes to verify, **not a guarantee that the framework adds them automatically on every runtime**.
 
-### 27.1. Cookie Secure và SameSite
+### 27.1. Secure and SameSite Cookies
 
-- `Secure` làm browser chỉ gửi cookie qua kết nối HTTPS phù hợp, có ngoại lệ browser với localhost; không dựa vào ngoại lệ cho production.
-- `HttpOnly` giảm JS đọc cookie trực tiếp nhưng không ngăn XSS gửi request dưới origin hợp lệ.
-- `SameSite` kiểm soát cookie trong ngữ cảnh site; không đồng nghĩa CORS/same-origin.
-- `Domain/Path` phải tương ứng hostname và route cần dùng; nếu sai, login redirect có thể lặp do cookie không được gửi.
-- Với cross-site cookies, `SameSite=None` thường yêu cầu `Secure` và browser có thêm giới hạn third-party cookies.
+- `Secure` instructs browsers to send cookies only over qualifying HTTPS connections (with browser localhost exceptions; never rely on those for production).
+- `HttpOnly` restricts direct JS reads of cookies, yet does not stop XSS from issuing same-origin requests.
+- `SameSite` governs cookie transmission in site contexts; it is not the same as CORS/same-origin.
+- `Domain/Path` must match the target hostname and routes; otherwise login redirects can loop because the cookie is never sent back.
+- For cross-site cookies, `SameSite=None` typically requires `Secure`, and browsers enforce additional third-party cookie restrictions.
 
-### 27.2. CSRF token sau login/logout
+### 27.2. CSRF Tokens After Login/Logout
 
-- CSRF vẫn cần cho unsafe requests dùng browser ambient credential.
-- Token/repository có thể thay đổi sau authentication/session rotation hoặc logout.
-- SPA phải có cơ chế lấy và cập nhật token, không cố giữ mã cũ vô thời hạn.
-- Nếu token thiếu, backend trả 403 đúng; không tắt CSRF để “sửa” loop.
-- Cần phân biệt `403` CSRF với `302` login redirect và `3xx` HTTPS upgrade.
+- CSRF remains necessary for unsafe requests relying on browser ambient credentials.
+- Tokens/repositories can rotate after authentication/session rotation or logout.
+- The SPA must fetch and refresh tokens rather than holding stale ones indefinitely.
+- When tokens are missing, the backend rightly returns 403; never disable CSRF to "fix" a loop.
+- Distinguish `403` CSRF failures from `302` login redirects and `3xx` HTTPS upgrades.
 
-### 27.3. Test session replay
+### 27.3. Session Replay Tests
 
-Sau logout, thử dùng lại cookie phiên cũ trong môi trường test. Nếu client vẫn đọc được tài nguyên riêng tư, đó là lỗi session invalidation/persistence/cache, không phải một lỗi HTTP→HTTPS redirect.
+After logout, try replaying the old session cookie in a test environment. If the client can still read private resources, that is a session invalidation, persistence, or cache bug—not an HTTP→HTTPS redirect bug.
 
-## 28. HSTS và vòng lặp: chọn chủ sở hữu chính sách nhất quán
+## 28. HSTS and Loops: Choosing a Consistent Policy Owner
 
-HSTS là `Strict-Transport-Security` trên **HTTPS response hợp lệ**:
+HSTS is `Strict-Transport-Security` on **valid HTTPS responses**:
 
 ```http
 Strict-Transport-Security: max-age=31536000
 ```
 
-Dù Spring Security có khả năng ghi HSTS khi request được xem là secure, nếu backend chỉ thấy HTTP sau TLS termination thì **edge có thể phù hợp hơn** để sở hữu HSTS, nhất là cho cả response lỗi từ proxy.
+Although Spring Security can write HSTS when requests are recognized as secure, if a backend only sees HTTP behind TLS termination, **the edge may be a better owner** for HSTS, especially for proxy-generated error pages.
 
-Không thay HSTS bằng redirect hoặc ngược lại:
+Do not swap HSTS for redirects or vice versa:
 
-- Redirect phục vụ client chưa có policy HSTS (và client cho phép follow).
-- HSTS giúp browser đã ghi nhớ/preload tránh gửi HTTP request trong tương lai.
-- `includeSubDomains` có thể ảnh hưởng những host không liên quan tới ứng dụng.
-- `preload` cần đăng ký/đáp ứng điều kiện riêng; thêm directive không tự đưa domain vào list.
-- `max-age=0` không nhất thiết xóa policy từ miền cha hoặc preload đã phát hành.
+- Redirects serve clients without cached HSTS policies (when clients follow redirects).
+- HSTS prevents browsers with cached/preloaded policies from sending HTTP requests in the future.
+- `includeSubDomains` can affect hosts unrelated to your app.
+- `preload` requires explicit submission/eligibility; adding the directive does not add the domain to browser lists automatically.
+- `max-age=0` does not clear parent-domain policies or published preloads.
 
-**Test:** kiểm tra HTTPS response cuối có HSTS đúng. Browser đã biết HSTS có thể không gửi HTTP lên mạng, nên test redirect HTTP server bằng một client chưa có HSTS state.
+**Testing:** check final HTTPS responses for right HSTS. Because HSTS-aware browsers may not send HTTP onto the wire, test HTTP server redirects with a client lacking HSTS state.
 
-## 29. Quan sát và logging không làm lộ credentials
+## 29. Observability and Logging Without Leaking Credentials
 
-Một redirect loop có thể tạo hàng nghìn requests. Logging từng request đầy đủ trong production gây chi phí và nguy cơ lưu secrets.
+A redirect loop can generate thousands of requests. Full payload logging in production wastes resources and risks storing secrets.
 
-Các trường nên ghi có kiểm soát:
+Fields to log carefully:
 
-- Trace/request ID không dùng làm credential.
-- Timestamp, method, scheme nhận diện ở tầng **đã tin cậy**, hostname đã normalize.
-- Route group/security chain identifier nếu ứng dụng có cơ chế quan sát phù hợp.
-- Status và **loại redirect**, không cần log full query nhạy cảm.
-- Tên hop sinh response: CDN/ingress/app/auth entry point.
-- Số hops đã theo trong phép thử, dạng vòng lặp được nhận diện.
+- Trace/request ID (non-credential).
+- Timestamp, method, scheme recognized at a **trusted** layer, normalized hostname.
+- Route group/security chain identifier if appropriate observability hooks exist.
+- Status and **redirect type**, without logging sensitive query strings.
+- Hop that produced the response: CDN, ingress, app, or auth entry point.
+- Hop count followed in probes and loop shape detected.
 
-Không ghi:
+Never log:
 
-- `Cookie`/`Set-Cookie` values, `Authorization` header, access/refresh tokens.
-- CSRF token hoặc password.
-- Full OAuth callback URL chứa `code`/`state` thật.
-- PII trong query/path nếu không được phép.
+- `Cookie`/`Set-Cookie` values, `Authorization` headers, access/refresh tokens.
+- CSRF tokens or passwords.
+- Full OAuth callback URLs carrying real `code`/`state`.
+- PII in queries/paths unless permitted.
 
-**Quan sát nên hỗ trợ điều tra**, không được biến request log thành một nguồn credential leakage mới.
+**Observability should aid debugging**, never turn request logs into a new credential-leakage vector.
 
-## 30. Ma trận kiểm thử tối thiểu cho chọn request và chống loop
+## 30. Minimum Test Matrix for Request Selection and Loop Prevention
 
-| Test ID | Tình huống | Bằng chứng cần có | Cấp kiểm thử |
+| Test ID | Scenario | Required Evidence | Test Level |
 | --- | --- | --- | --- |
-| R-01 | Public HTTP GET hợp lệ | 3xx/reject theo policy; không trả dữ liệu riêng tư | Edge hoặc app |
-| R-02 | Public HTTP HEAD | Status/Location phù hợp | Edge/app |
-| R-03 | Public HTTP POST nhạy cảm | Không xử lý body nghiệp vụ; không làm đổi dữ liệu | Edge + DB |
-| R-04 | HTTPS GET đúng hostname | Không redirect HTTPS về chính URL | App + edge |
-| R-05 | HTTPS POST thiếu CSRF | Bị chặn; state không đổi | MockMvc/WebTestClient |
-| R-06 | HTTPS POST có CSRF và quyền | Chức năng hợp lệ hoạt động | Integration |
-| R-07 | Chain API vs browser | Mỗi request khớp chain và policy HTTPS dự kiến | Security integration |
-| R-08 | Route ngoài redirect matcher | Không được mở HTTP ngoài chủ đích | Security + edge |
-| R-09 | Cổng 9090→9443 trong test | `Location` đúng cổng đã cấu hình | Servlet MockMvc + TLS |
-| R-10 | Public 443, backend 8080 | `Location` không lộ cổng nội bộ | Edge E2E |
-| R-11 | HTTPS sau TLS termination | Không vòng lặp do backend thấy HTTP | Edge E2E |
-| R-12 | Client giả `X-Forwarded-Proto` | Không bypass yêu cầu HTTPS | Edge security |
-| R-13 | Client giả `X-Forwarded-Host` | Không tạo open redirect | Edge security |
-| R-14 | Canonical apex/www | Không chuyển host qua lại | HTTP trace |
-| R-15 | Slash/path normalize | Không chuyển path qua lại | Router/edge |
-| R-16 | Anonymous vào route riêng | Phân biệt HTTPS redirect và login redirect | Security integration |
-| R-17 | OAuth2 callback | Đúng public scheme/host/allowlist, không loop | Browser/IdP integration |
-| R-18 | Browser HSTS đã lưu | Có thể upgrade trước network, không suy sai về edge | Browser |
-| R-19 | SPA OPTIONS preflight | HTTPS CORS hợp lệ, không bị redirect/auth sai | Browser |
-| R-20 | Cookie login/logout | Cookie attributes và session invalidation đúng | Browser/integration |
-| R-21 | CSP trên HTML document | Chính sách đúng host, asset HTTPS hoạt động | Browser |
-| R-22 | HTTP firewall encoded path | Không bypass matcher/authorization | Edge + stack |
-| R-23 | CDN-generated 4xx/5xx | HSTS/headers theo trách nhiệm edge | Edge E2E |
-| R-24 | Permanent redirect cache | Client cũ không bị kẹt host/port ngoài kế hoạch | Browser/E2E |
+| R-01 | Valid public HTTP GET | 3xx/reject per policy; returns no private data | Edge or app |
+| R-02 | Public HTTP HEAD | Appropriate status/Location | Edge/app |
+| R-03 | Sensitive public HTTP POST | Executes no business body; leaves data unchanged | Edge + DB |
+| R-04 | HTTPS GET right hostname | Does not redirect HTTPS back to itself | App + edge |
+| R-05 | HTTPS POST missing CSRF | Blocked; state unchanged | MockMvc/WebTestClient |
+| R-06 | Valid authorized HTTPS POST | Legitimate feature succeeds | Integration |
+| R-07 | API vs. browser chains | Each request hits expected chain and HTTPS policy | Security integration |
+| R-08 | Route outside redirect matcher | Not unintentionally left open on HTTP | Security + edge |
+| R-09 | Port 9090→9443 in test | `Location` carries configured port | Servlet MockMvc + TLS |
+| R-10 | Public 443, backend 8080 | `Location` never leaks internal port | Edge E2E |
+| R-11 | HTTPS behind TLS termination | No loop from backend seeing HTTP | Edge E2E |
+| R-12 | Client spoofs `X-Forwarded-Proto` | Cannot bypass HTTPS requirement | Edge security |
+| R-13 | Client spoofs `X-Forwarded-Host` | Causes no open redirect | Edge security |
+| R-14 | Canonical apex/www | Hosts do not ping-pong | HTTP trace |
+| R-15 | Slash/path normalization | Paths do not ping-pong | Router/edge |
+| R-16 | Anonymous hits private route | Distinguishes HTTPS redirect from login redirect | Security integration |
+| R-17 | OAuth2 callback | Matches public scheme/host/allowlist, no loop | Browser/IdP integration |
+| R-18 | Browser with cached HSTS | May upgrade pre-network without misdiagnosing edge | Browser |
+| R-19 | SPA OPTIONS preflight | Valid HTTPS CORS, not wrongly blocked by redirect/auth | Browser |
+| R-20 | Login/logout cookies | Valid attributes and session invalidation | Browser/integration |
+| R-21 | CSP on HTML document | Right policy on serving host, HTTPS assets load | Browser |
+| R-22 | HTTP firewall encoded paths | Cannot bypass matcher/authorization | Edge + stack |
+| R-23 | CDN-generated 4xx/5xx | HSTS/headers per edge ownership | Edge E2E |
+| R-24 | Permanent redirect caching | Legacy clients not unexpectedly stuck on wrong host/port | Browser/E2E |
 
-**Không cần tất cả test chạy cùng một công cụ.** Chứng chỉ/TLS và HSTS browser state phải được kiểm tra ngoài MockMvc/WebTestClient; dữ liệu nghiệp vụ phải được kiểm tra bằng integration test/DB assertions.
+**Not all tests need the same tool.** Certificates/TLS and browser HSTS state must be tested outside `MockMvc`/`WebTestClient`; business state must be verified via integration tests and DB assertions.
 
-## 31. Bài tập tổng hợp: chuyển redirect từ ứng dụng ra edge
+## 31. Comprehensive Exercise: Moving Redirects from Application to Edge
 
-### 31.1. Bối cảnh
+### 31.1. Context
 
-Một ứng dụng nhân sự:
+An HR application:
 
-- Trang `https://hr.example.com` chạy Servlet Spring Security 6.5.
-- API `https://api.hr.example.com` chạy WebFlux.
-- Browser đăng nhập bằng cookie, gửi CSRF trên POST.
-- Ingress kết thúc TLS public 443 và gọi cả hai backend bằng HTTP nội bộ.
-- Servlet có `HttpSecurity.redirectToHttps(withDefaults())`.
-- Reactive có `ServerHttpSecurity.redirectToHttps(withDefaults())`.
-- Ingress vừa được cấu hình HTTP:80 → HTTPS:443.
+- `https://hr.example.com` runs Servlet Spring Security 6.5.
+- `https://api.hr.example.com` runs WebFlux.
+- Browsers authenticate with cookies and send CSRF on POSTs.
+- Ingress terminates public TLS 443 and forwards internal HTTP to both backends.
+- Servlet has `HttpSecurity.redirectToHttps(withDefaults())`.
+- Reactive has `ServerHttpSecurity.redirectToHttps(withDefaults())`.
+- Ingress was just configured for HTTP:80 → HTTPS:443.
 
-Sau deploy:
+After deployment:
 
-1. Browser vào `https://hr.example.com/login` nhận redirect về chính nó nhiều lần.
-2. `https://api.hr.example.com/api/me` có lúc tạo `Location` chứa `:8443`.
-3. SPA gọi `http://api.hr.example.com` thì báo CORS/mixed-content.
-4. Khi sửa redirect, POST form lại báo 403.
-5. User khác tenant đoán URL download và đọc được file.
-6. Client gửi `X-Forwarded-Host` tự tạo có thể làm `Location` đổi host.
-7. CDN trả response 502 thiếu HSTS.
-8. Một browser profile cũ không hiển thị HTTP→HTTPS 3xx dù `curl` thấy 3xx.
+1. Browsers hitting `https://hr.example.com/login` redirect repeatedly to the same URL.
+2. `https://api.hr.example.com/api/me` occasionally emits `Location` containing `:8443`.
+3. SPA calls `http://api.hr.example.com`, triggering CORS/mixed-content errors.
+4. Once redirects are fixed, form POSTs return 403.
+5. A user from another tenant guesses a download URL and reads a file.
+6. A client sending a forged `X-Forwarded-Host` can alter the `Location` host.
+7. CDN 502 responses lack HSTS.
+8. An older browser profile shows no HTTP→HTTPS 3xx even though `curl` sees 3xx.
 
-### 31.2. Yêu cầu thực hành
+### 31.2. Practice Tasks
 
-1. Vẽ data flow đánh dấu **TLS public** và **HTTP backend**.
-2. Xác định policy cho GET/HEAD/POST/OPTIONS theo từng hostname.
-3. Chọn edge hay app làm redirect owner, nêu lý do và cách tránh loop.
-4. Chứng minh cách xử lý trusted forwarded metadata; không cho client spoof.
-5. Viết một test Servlet HTTP GET redirect và HTTPS GET không loop.
-6. Viết một test Reactive custom matcher hoặc default redirect và HTTPS không loop.
-7. Kiểm tra cổng public và port mapping không lộ `8080/8443` sai.
-8. Khắc phục SPA bằng HTTPS API base URL; không nới CORS vô tội vạ.
-9. Phân biệt 403 CSRF với redirect loop; giữ test CSRF và quyền tenant.
-10. Chứng minh response cuối có HSTS/cookie/CSP phù hợp; kiểm tra error pages.
-11. Viết một trace tối đa 8 hops, ẩn token/cookie/PII.
-12. Lập regression suite gồm request hợp lệ và request trái quyền.
+1. Draw the data flow marking **public TLS** and **backend HTTP**.
+2. Define policies for GET/HEAD/POST/OPTIONS per hostname.
+3. Choose edge or app as redirect owner, justifying the choice and explaining how loops are prevented.
+4. Show how trusted forwarded metadata is handled so clients cannot spoof it.
+5. Write one Servlet test for HTTP GET redirect and HTTPS GET non-loop.
+6. Write one Reactive test for custom matcher or default redirect and HTTPS non-loop.
+7. Verify public ports and port mappings never leak `8080/8443` wrongly.
+8. Fix the SPA using an HTTPS API base URL without overly permissive CORS.
+9. Distinguish 403 CSRF from redirect loops; keep CSRF and tenant-permission tests.
+10. Verify final responses carry HSTS/cookies/CSP properly, including error pages.
+11. Write a trace capped at 8 hops with tokens/cookies/PII redacted.
+12. Build a regression suite with both legitimate and unauthorized requests.
 
-### 31.3. Hướng giải mẫu theo trách nhiệm
+### 31.3. Sample Responsibility-Based Resolution
 
-| Triệu chứng | Lớp cần xem | Hướng điều chỉnh |
+| Symptom | Layer to Inspect | Adjustment Direction |
 | --- | --- | --- |
-| HTTPS login loop | Backend hiểu external scheme sai | Edge sở hữu redirect hoặc trusted forwarding chuẩn |
-| Location có :8443 | PortMapper/internal port | Sử dụng canonical public 443 |
-| SPA gọi HTTP API | Frontend base URL/CORS/mixed content | HTTPS origin trực tiếp, CORS allowlist |
-| POST 403 | CSRF/session/authorization | Cấp token hợp lệ, không tắt CSRF |
-| Download cross-tenant | Service object authorization | Chặn theo tenant/ACL trên mọi route file |
-| X-Forwarded-Host spoof | Edge trust boundary | Xóa/ghi đè headers và host allowlist |
-| Edge 502 thiếu HSTS | Edge-generated responses | Header policy ở owner edge |
-| Browser không thấy 3xx | HSTS cached/HTTPS-first | Dùng HTTP client riêng để test server redirect |
+| HTTPS login loop | Backend misreads external scheme | Edge owns redirects or proper trusted forwarding |
+| `:8443` in Location | PortMapper/internal port | Use canonical public 443 |
+| SPA calls HTTP API | Frontend base URL/CORS/mixed content | Direct HTTPS origin, CORS allowlist |
+| POST 403 | CSRF/session/authorization | Supply valid token, never disable CSRF |
+| Cross-tenant download | Service object authorization | Enforce tenant/ACL across all file routes |
+| `X-Forwarded-Host` spoof | Edge trust boundary | Strip/overwrite headers and enforce host allowlist |
+| Edge 502 missing HSTS | Edge-generated responses | Header policy on edge owner |
+| Browser shows no 3xx | Cached HSTS / HTTPS-first | Use separate HTTP client to test server redirects |
 
-**Điều kiện nghiệm thu:** vòng lặp được loại bỏ nhưng không làm giảm HTTPS coverage, không mở API/route trái quyền, các nhánh POST/CSRF/session còn hoạt động và mọi kết luận đều có test evidence theo lớp phù hợp.
+**Acceptance criteria:** loops are eliminated without shrinking HTTPS coverage or opening unauthorized routes/APIs, POST/CSRF/session flows still operate, and every conclusion has test evidence from the appropriate layer.
 
-## 32. Checklist trước khi đưa rule chuyển hướng vào production
+## 32. Pre-Production Checklist for Redirect Rules
 
-- [ ] Có chính sách rõ cho từng public hostname, method và loại client.
-- [ ] Client và form hợp lệ dùng HTTPS trực tiếp cho request có secret/side effect.
-- [ ] HTTP listener chỉ redirect/reject theo policy; không trả dữ liệu riêng tư.
-- [ ] Chỉ một redirect owner rõ ràng hoặc các owner có ranh giới không trùng nhau.
-- [ ] Đã phân biệt chain matcher, redirect matcher và authorization matcher.
-- [ ] Servlet ≤6.4 dùng `requiresChannel` phù hợp; 6.5+ có `redirectToHttps`.
-- [ ] WebFlux dùng `ServerHttpSecurity.redirectToHttps` và Reactive exchange matcher.
-- [ ] Custom matcher không tiếp tục redirect HTTPS request đã secure.
-- [ ] Không để route ngoài chain hoặc ngoài matcher nhận HTTP ngoài chủ đích.
-- [ ] Đã kiểm tra path rewrite/context path/encoded URL và HTTP firewall.
-- [ ] Cổng trong `Location` là cổng public đúng, không lộ internal port.
-- [ ] TLS listener/certificate hợp lệ được test riêng.
-- [ ] Proxy xóa/ghi đè forwarded headers từ client không tin cậy.
-- [ ] Backend chỉ nhận trusted proxy connections, không mở cổng nội bộ trực tiếp.
-- [ ] Không có open redirect từ Host/X-Forwarded-Host do attacker chọn.
-- [ ] HTTPS public request không sinh Location lặp chính nó.
-- [ ] Canonical host/trailing slash/login/OIDC redirects không tạo chu trình.
-- [ ] Browser HSTS upgrade được phân biệt với server-generated 3xx.
-- [ ] HSTS có trên HTTPS response cuối, không chỉ app mock response.
-- [ ] Cookie `Secure`/`HttpOnly`/`SameSite` và session lifecycle đúng.
-- [ ] CORS preflight chạy trên HTTPS API; frontend không gọi URL HTTP từ HTML HTTPS.
-- [ ] CSRF giữ cho unsafe cookie-session requests; test 403 không có side effect.
-- [ ] CSP được kiểm tra trên HTML đúng host; không có mixed active content HTTP.
-- [ ] OAuth2 callback/redirect URI đúng HTTPS public allowlist.
-- [ ] Có positive/negative tests ở MockMvc/WebTestClient và E2E sau edge.
-- [ ] Logging redirect đã loại bỏ cookie/token/password/PII.
-- [ ] Đã đánh giá cache permanent redirects và HSTS rollback trước rollout.
+- [ ] Clear policy per public hostname, method, and client type.
+- [ ] Legitimate clients and forms use HTTPS directly for requests with secrets or side effects.
+- [ ] HTTP listeners only redirect or reject per policy; no private data returned.
+- [ ] Only one clear redirect owner exists, or owners have non-overlapping boundaries.
+- [ ] Chain matchers, redirect matchers, and authorization matchers are clearly distinguished.
+- [ ] Servlet ≤6.4 uses appropriate `requiresChannel`; 6.5+ uses `redirectToHttps`.
+- [ ] WebFlux uses `ServerHttpSecurity.redirectToHttps` and Reactive exchange matchers.
+- [ ] Custom matchers never continue redirecting already-secure HTTPS requests.
+- [ ] No route outside a chain or matcher is unintentionally left open on HTTP.
+- [ ] Path rewrites, context paths, encoded URLs, and HTTP firewall are tested.
+- [ ] Port in `Location` is the right public port, never exposing internal ports.
+- [ ] TLS listeners and valid certificates are tested separately.
+- [ ] Proxies strip/overwrite forwarded headers from untrusted clients.
+- [ ] Backend accepts only trusted proxy connections; internal ports are not directly exposed.
+- [ ] No open redirect via attacker-controlled `Host`/`X-Forwarded-Host`.
+- [ ] Public HTTPS requests never emit `Location` looping back to themselves.
+- [ ] Canonical host, trailing slash, login, and OIDC redirects form no cycles.
+- [ ] Browser HSTS upgrades are distinguished from server-generated 3xx responses.
+- [ ] HSTS appears on final HTTPS responses, not only mocked app responses.
+- [ ] `Secure`/`HttpOnly`/`SameSite` cookies and session lifecycles are verified.
+- [ ] CORS preflights run on the HTTPS API; frontend never calls HTTP URLs from HTTPS HTML.
+- [ ] CSRF remains enabled for unsafe cookie-session requests; 403 tests confirm no side effects.
+- [ ] CSP is verified on HTML from the right host; no HTTP mixed active content.
+- [ ] OAuth2 callbacks/redirect URIs match the public HTTPS allowlist.
+- [ ] Positive/negative tests exist in `MockMvc`/`WebTestClient` and E2E behind the edge.
+- [ ] Redirect logs redact cookies, tokens, passwords, and PII.
+- [ ] Permanent redirect caching and HSTS rollback were assessed before rollout.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-**1. Vì sao chỉ redirect `/login` là chưa đủ?**  
-Vì session cookie, HTML/JS, API, file download và dữ liệu riêng tư có thể đi qua HTTP ở các route còn lại. HTTPS cần được áp dụng phù hợp trên toàn bề mặt public, không chỉ trang đăng nhập.
+**1. Why is redirecting only `/login` insufficient?**  
+Because session cookies, HTML/JS, APIs, file downloads, and private data traverse other routes over HTTP. HTTPS must apply appropriately across the entire public surface, not just the login page.
 
-**2. `permitAll()` có tắt HTTPS redirect của một chain không?**  
-Không. `permitAll` là quyết định quyền truy cập; redirect là một lớp filter/điều kiện khác.
+**2. Does `permitAll()` disable a chain's HTTPS redirect?**  
+No. `permitAll` is an access-control decision; redirects operate at a separate filter/condition layer.
 
-**3. `securityMatcher("/api/**")` và `redirectToHttps.requestMatchers(...)` khác nhau thế nào?**  
-`securityMatcher` chọn request vào chain; `redirectToHttps.requestMatchers` chọn request trong chain cần redirect.
+**3. How do `securityMatcher("/api/**")` and `redirectToHttps.requestMatchers(...)` differ?**  
+`securityMatcher` picks requests entering the chain; `redirectToHttps.requestMatchers` picks requests inside that chain to redirect.
 
-**4. Trong Servlet 6.4 có thể dùng `HttpSecurity.redirectToHttps` mới không?**  
-Không; API Servlet mới có từ 6.5. Với 6.4 dùng `requiresChannel` theo DSL version.
+**4. Can Servlet 6.4 use the new `HttpSecurity.redirectToHttps`?**  
+No; the new Servlet API arrived in 6.5. On 6.4, use `requiresChannel` per that version's DSL.
 
-**5. Tại sao matcher WebFlux chỉ nhìn path có thể gây loop?**  
-Vì nó có thể match cả request HTTPS. Custom redirect condition cần dựa vào scheme đã được diễn giải đáng tin, hoặc dùng default behavior được framework hỗ trợ.
+**5. Why can a WebFlux matcher that checks only path cause a loop?**  
+Because it can match HTTPS requests too. Custom redirect conditions must inspect the reliably resolved scheme or rely on framework defaults.
 
-**6. Vì sao TLS termination gây loop?**  
-Browser đã dùng HTTPS nhưng backend nhận HTTP nội bộ; backend liên tục trả redirect về cùng HTTPS URL.
+**6. Why does TLS termination cause loops?**  
+The browser already uses HTTPS while the backend sees internal HTTP, causing the backend to repeatedly emit redirects back to the same HTTPS URL.
 
-**7. Có thể tin `X-Forwarded-Proto` từ client để quyết định không redirect không?**  
-Không. Proxy phải làm sạch và tạo metadata, backend chỉ tin nguồn đã được xác thực.
+**7. Can `X-Forwarded-Proto` from a client be trusted to skip redirects?**  
+No. Proxies must sanitize and generate metadata, and the backend must trust only verified proxies.
 
-**8. Tại sao `Location: /login` không phải HTTPS redirect?**  
-Đó có thể là authentication redirect hợp lệ trên kết nối HTTPS. Cần xác định actor và URL, không chỉ status 302.
+**8. Why is `Location: /login` not an HTTPS redirect?**  
+It can be a valid authentication redirect on an HTTPS connection. Identify both the actor and URL rather than looking solely at status 302.
 
-**9. Vì sao browser không thấy HTTP 3xx trong khi curl thấy?**  
-Browser đã biết HSTS/HTTPS-first có thể nâng URL trước khi gửi request HTTP.
+**9. Why does a browser show no HTTP 3xx while curl does?**  
+A browser with cached HSTS or HTTPS-first behavior can upgrade the URL before sending an HTTP request.
 
-**10. `307/308` có bảo vệ POST password gửi HTTP ban đầu không?**  
-Không. Status chỉ tác động request tiếp theo; POST ban đầu đã gửi qua HTTP.
+**10. Do `307/308` protect passwords sent in an initial HTTP POST?**  
+No. The status code only governs the subsequent request; the initial POST already traveled over HTTP.
 
-**11. Vì sao `PortMapper` có thể làm sai Location sau ingress?**  
-Vì nó có thể dùng cổng backend/inferred mapping thay vì canonical public HTTPS port nếu app thiếu trusted metadata.
+**11. Why can `PortMapper` produce the wrong `Location` behind an ingress?**  
+Because it may use the backend port or inferred mapping instead of the canonical public HTTPS port if the app lacks trusted metadata.
 
-**12. Test tốt nhất để xác nhận hết loop là gì?**  
-Một test HTTPS **qua public ingress** xác nhận không có 3xx về cùng URL, kết hợp HTTP redirect test và các negative/positive tests của login, CSRF và business endpoints.
+**12. What is the best test to confirm a loop is gone?**  
+An HTTPS test **through the public ingress** confirming no 3xx repeats the same URL, combined with HTTP redirect tests and negative/positive tests for login, CSRF, and business endpoints.
 
-## 34. Tài liệu tham khảo
+## 34. References
 
-Tra tài liệu **đúng phiên bản Spring Security** đang sử dụng; tên/overload/configurer, cách match path và behavior mặc định có thể khác giữa các dòng.
+Consult documentation for **your exact Spring Security version**; method names, overloads, configurers, path matching, and defaults can vary across releases.
 
 - [Spring Security 6.5 — Servlet Redirect to HTTPS](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/http.html).
 - [Spring Security 6.5 — HttpsRedirectConfigurer Javadoc](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/config/annotation/web/configurers/HttpsRedirectConfigurer.html).
 - [Spring Security 6.5 — HttpSecurity Javadoc](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/config/annotation/web/builders/HttpSecurity.html).
 - [Spring Security 6.5 — Reactive Redirect to HTTPS](https://docs.spring.io/spring-security/reference/6.5/reactive/exploits/http.html).
 - [Spring Security — ServerHttpSecurity Javadoc](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/web/server/ServerHttpSecurity.html).
-- [Spring Security — Servlet HTTPS redirect hiện hành](https://docs.spring.io/spring-security/reference/servlet/exploits/http.html).
-- [Spring Security — Reactive HTTPS redirect hiện hành](https://docs.spring.io/spring-security/reference/reactive/exploits/http.html).
+- [Spring Security — Current Servlet HTTPS redirect](https://docs.spring.io/spring-security/reference/servlet/exploits/http.html).
+- [Spring Security — Current Reactive HTTPS redirect](https://docs.spring.io/spring-security/reference/reactive/exploits/http.html).
 - [Spring Security — Security Filter Chain Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html).
 - [Spring Security — Reactive Architecture](https://docs.spring.io/spring-security/reference/reactive/architecture.html).
 - [Spring Security — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html).
@@ -1328,5 +1328,4 @@ Tra tài liệu **đúng phiên bản Spring Security** đang sử dụng; tên/
 - [MDN — Strict-Transport-Security](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Strict-Transport-Security).
 - [MDN — Mixed Content](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content).
 
-**Kết luận:** Chọn yêu cầu cần chuyển hướng là bài toán **policy theo hostname, path, method, client, chain và topology**, không phải chỉ thêm một dòng `redirectToHttps`. Cần ép client có secret dùng HTTPS **trước khi gửi**, bảo vệ cả các route phụ, xác minh đúng matcher và chủ sở hữu redirect, đồng thời tránh vòng lặp do **TLS termination, forwarded headers, canonical host, port mapping, login/OIDC hay browser HSTS**. Một cấu hình được coi là đúng khi **HTTP không xử lý dữ liệu/side effect ngoài ý muốn, HTTPS không tự redirect vô hạn và các kiểm thử CSRF/CORS/CSP/session/authorization vẫn đạt trên cả Servlet, WebFlux và tuyến browser–proxy–backend**.
-
+**Conclusion:** Selecting requests to redirect is a **policy problem across hostnames, paths, methods, clients, chains, and topology**, not just adding a single `redirectToHttps` call. Clients carrying secrets must use HTTPS **before sending**, secondary routes must stay protected, matchers and redirect owners must be verified accurately, and loops from **TLS termination, forwarded headers, canonical hosts, port mappings, login/OIDC, or browser HSTS** must be prevented. A configuration is sound only when **HTTP executes no unintended data exposure or side effects, HTTPS never redirects in a loop, and CSRF/CORS/CSP/session/authorization tests pass across Servlet, WebFlux, and the browser–proxy–backend path**.

@@ -1,121 +1,121 @@
-# Observation context và metadata module
+# Observation Context and Module Metadata
 
-Trong ứng dụng **Spring Boot** được tổ chức bằng **Spring Modulith**, một request đặt hàng có thể đi vào module `orders`, gọi module `payments` và kích hoạt listener của `inventory`. Khi xem trace, ta muốn biết **span thuộc module nào, vào qua phương thức nào, bằng lời gọi bean hay event listener**. Khi tổng hợp metrics, ta muốn gom dữ liệu theo module và loại event mà không tạo hàng triệu chuỗi dữ liệu mới. Những thông tin mô tả đó được gọi là **metadata quan sát**.
+In a **Spring Boot** application organized with **Spring Modulith**, an order placement request may enter the `orders` module, call the `payments` module, and trigger a listener in `inventory`. When inspecting a trace, we want to know **which module a span belongs to, which method it entered through, and whether it was a bean call or an event listener**. When aggregating metrics, we want to group data by module and event type without creating millions of new metric series. Those descriptive pieces of information are called **observation metadata**.
 
-**Micrometer Observation API** dùng `Observation.Context` để giữ dữ liệu của một operation trong suốt vòng đời quan sát. Spring Modulith xây dựng trên cơ chế này với **`ModulithContext`** và **`ModulithObservationConvention`** nhằm bổ sung metadata về application module vào các lần tương tác được instrument.
+The **Micrometer Observation API** uses `Observation.Context` to hold an operation's data throughout the observation lifecycle. Spring Modulith builds on this mechanism with **`ModulithContext`** and **`ModulithObservationConvention`** to attach application module metadata to instrumented interactions.
 
-Bài học thuộc chương **Observation API** của mô-đun **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, gắn với mục tiêu sinh tài liệu ranh giới module, dùng module graph/Actuator, event metrics, tracing và context propagation để kiểm chứng kiến trúc mô-đun khi hệ thống vận hành.
+This lesson belongs to the **Observation API** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, aligned with documenting module boundaries and using the module graph/Actuator, event metrics, tracing, and context propagation to verify modular architecture in production.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `Observation`, `ObservationRegistry`, `Observation.Context`, `ObservationHandler` và `ObservationConvention` làm việc với nhau như thế nào.
-2. Phân biệt **dữ liệu ngữ cảnh nội bộ**, **low-cardinality key-values**, **high-cardinality key-values** và **trace context**.
-3. Xác định metadata module qua `ModulithContext`, các thuộc tính `module.identifier`, `module.name`, `module.invocation-type` và `module.method`.
-4. Đọc JavaDoc của `ModulithContext` và giải thích vai trò của `ModulithObservationConvention`.
-5. Tạo một observation nghiệp vụ có metadata bằng Java, thu thập lỗi và sự kiện đúng vòng đời.
-6. Bổ sung metadata ổn định cho observation của Spring Modulith mà vẫn giữ các thuộc tính mặc định.
-7. Kiểm tra metadata trên trace/metric và nhận ra các giới hạn do sampling, context propagation, instrumentation và backend.
+1. Explain how `Observation`, `ObservationRegistry`, `Observation.Context`, `ObservationHandler`, and `ObservationConvention` work together.
+2. Distinguish between **internal context data**, **low-cardinality key-values**, **high-cardinality key-values**, and **trace context**.
+3. Identify module metadata via `ModulithContext` and the attributes `module.identifier`, `module.name`, `module.invocation-type`, and `module.method`.
+4. Read the `ModulithContext` JavaDoc and explain the role of `ModulithObservationConvention`.
+5. Create a business observation with metadata in Java, recording errors and events following the proper lifecycle.
+6. Add stable metadata to Spring Modulith observations while preserving default attributes.
+7. Inspect metadata in traces/metrics and recognize limitations caused by sampling, context propagation, instrumentation, and backends.
 
-## 2. Observation context là gì?
+## 2. What Is Observation Context?
 
-**`Observation`** là một đơn vị công việc được instrument, có các thao tác vòng đời như **create**, **start**, **openScope**, **event**, **error**, **stop**. Khi tạo một observation, Micrometer gắn với nó một **`Observation.Context` có thể thay đổi**.
+An **`Observation`** is an instrumented unit of work with lifecycle operations such as **create**, **start**, **openScope**, **event**, **error**, and **stop**. When creating an observation, Micrometer pairs it with a **mutable `Observation.Context`**.
 
-Một `Observation.Context` là vùng chứa dữ liệu giống map, dùng để trao đổi trạng thái giữa code instrumentation và các `ObservationHandler`. Handler nhận cùng context trong các callback như `onStart(...)`, `onError(...)`, `onEvent(...)` và `onStop(...)`.
+An `Observation.Context` is a map-like data container used to exchange state between instrumentation code and `ObservationHandler` instances. Handlers receive the same context across callbacks such as `onStart(...)`, `onError(...)`, `onEvent(...)`, and `onStop(...)`.
 
 ~~~mermaid
 flowchart TB
-    A["Code nghiệp vụ / Spring Modulith<br/>tạo Observation"] --> B["Observation + mutable Context"]
-    R["ObservationRegistry<br/>cấu hình handler/filter/convention"] --> B
+    A["Business code / Spring Modulith<br/>creates Observation"] --> B["Observation + mutable Context"]
+    R["ObservationRegistry<br/>configures handlers/filters/conventions"] --> B
     B -->|"start / event / error / stop"| H["ObservationHandler"]
     H --> M["Micrometer Metrics<br/>MeterRegistry"]
     H --> T["Micrometer Tracing<br/>tracer / spans"]
-    C["ObservationConvention<br/>tên và key-values"] --> B
-    F["ObservationFilter<br/>điều chỉnh Context khi stop"] --> B
+    C["ObservationConvention<br/>name and key-values"] --> B
+    F["ObservationFilter<br/>adjusts Context on stop"] --> B
 ~~~
 
-Sơ đồ mô tả cách các thành phần phối hợp; không có nghĩa mỗi observation mặc định đều tạo cả metric lẫn span. Điều đó còn phụ thuộc **handler đã đăng ký**, tracer, meter registry, exporter và cấu hình ứng dụng.
+The diagram shows how the components collaborate; it does not mean every observation automatically produces both metrics and spans by default. That also depends on **registered handlers**, the tracer, meter registry, exporter, and application configuration.
 
-### 2.1. Vai trò của từng thành phần
+### 2.1. Role of Each Component
 
-| Thành phần | Chức năng chính | Có phải dữ liệu của một request cụ thể? |
+| Component | Primary Function | Is It Specific to a Single Request? |
 | --- | --- | --- |
-| `Observation` | Đại diện một operation được instrument; điều phối start/scope/event/error/stop | Có |
-| `Observation.Context` | Chứa key-values, tên, lỗi và thông tin phục vụ handlers | Có |
-| `ObservationRegistry` | Đăng ký cấu hình, predicates, filters, conventions, handlers | Không, là hạ tầng dùng chung |
-| `ObservationHandler` | Phản ứng trước lifecycle để ghi metric, span hoặc xử lý khác | Handler thường dùng chung, nhận context của từng observation |
-| `ObservationConvention` | Quy định tên và key-values của một loại observation | Quy tắc chung, tính giá trị theo từng context |
-| `ObservationFilter` | Cho phép điều chỉnh context trước khi các handler `onStop` được gọi | Quy tắc dùng chung, áp dụng vào context cụ thể |
+| `Observation` | Represents an instrumented operation; coordinates start/scope/event/error/stop | Yes |
+| `Observation.Context` | Holds key-values, names, errors, and information for handlers | Yes |
+| `ObservationRegistry` | Registers configuration, predicates, filters, conventions, and handlers | No, shared infrastructure |
+| `ObservationHandler` | Reacts to lifecycle callbacks to record metrics, spans, or other actions | Handlers are usually shared, receiving each observation's context |
+| `ObservationConvention` | Defines the name and key-values for an observation type | Shared rule, evaluated per context |
+| `ObservationFilter` | Allows modifying the context before `onStop` handlers are invoked | Shared rule, applied to a specific context |
 
-**Điểm quan trọng:** `Observation.Context` **không phải** `org.springframework.context.ApplicationContext`. ApplicationContext quản lý Spring beans; Observation.Context là dữ liệu riêng của hoạt động được quan sát.
+**Important point:** `Observation.Context` is **not** `org.springframework.context.ApplicationContext`. `ApplicationContext` manages Spring beans; `Observation.Context` holds data specific to the observed operation.
 
-### 2.2. Context có thể chứa những gì?
+### 2.2. What Can a Context Contain?
 
-Theo API Micrometer, context hỗ trợ:
+According to the Micrometer API, a context supports:
 
-- `put(Object key, T value)` và `get(Object key)`: lưu/đọc trạng thái nội bộ; không phải mọi mục được lưu đều tự biến thành metric tag hay span attribute.
-- `addLowCardinalityKeyValue(KeyValue)`: thêm key-value có tập giá trị hữu hạn để handler metrics có thể dùng làm nhãn.
-- `addHighCardinalityKeyValue(KeyValue)`: thêm key-value có tập giá trị rất lớn, thường phù hợp hơn với dữ liệu span khi tracing cho phép.
-- `getError()`: lỗi đã được ghi nhận trong observation, nếu có.
-- `getName()` và `getContextualName()`: tên kỹ thuật và tên có ngữ cảnh phục vụ cách hiển thị.
-- `getParentObservation()`: quan hệ observation cha nếu có.
+- `put(Object key, T value)` and `get(Object key)`: store/read internal state; not everything stored automatically becomes a metric tag or span attribute.
+- `addLowCardinalityKeyValue(KeyValue)`: add a key-value with a finite value set so metrics handlers can use it as a label.
+- `addHighCardinalityKeyValue(KeyValue)`: add a key-value with a very large value set, generally better suited for span data when tracing permits.
+- `getError()`: the error recorded during the observation, if any.
+- `getName()` and `getContextualName()`: the technical name and contextual name used for display.
+- `getParentObservation()`: parent observation relationship, if present.
 
-Ví dụ minh họa về **ba tầng thông tin khác nhau**:
+Illustrative example of **three distinct layers of information**:
 
 ~~~text
 Observation.Context
-├── Dữ liệu nội bộ: stockReservationStartedAt = <timestamp>
+├── Internal data: stockReservationStartedAt = <timestamp>
 ├── Low-cardinality key-values: app.module = "inventory"
-│                              operation = "reserve-stock"
-└── High-cardinality key-values: operation.run.id = "<ID giả lập>"
+│                               operation = "reserve-stock"
+└── High-cardinality key-values: operation.run.id = "<simulated ID>"
 ~~~
 
-Một giá trị được lưu bằng `context.put("operation.run.id", value)` không tự trở thành span tag. Muốn được handler xuất thành tag, phải sử dụng API key-value thích hợp hoặc convention/filter cung cấp các key-values đó.
+A value stored via `context.put("operation.run.id", value)` does not automatically become a span tag. For a handler to emit it as a tag, you must use the appropriate key-value API or provide it via a convention/filter.
 
-## 3. Metadata: low cardinality và high cardinality
+## 3. Metadata: Low Cardinality and High Cardinality
 
-**Cardinality** là số lượng giá trị khác nhau có thể xuất hiện cho một khóa. Đây là điểm quyết định chi phí và khả năng truy vấn.
+**Cardinality** is the number of distinct values that can appear for a key. This is the deciding factor for cost and queryability.
 
-| Ví dụ | Phân loại đề xuất | Lý do |
+| Example | Recommended Classification | Reason |
 | --- | --- | --- |
-| `module.identifier = orders` hoặc `payments` | Low cardinality | Danh sách module thường hữu hạn |
-| `module.invocation-type = bean` hoặc `event listener` | Low cardinality | Số giá trị có giới hạn |
-| `operation = reserve-stock` | Low cardinality | Danh mục operation được định nghĩa trước |
-| `outcome = success` / `error` | Low cardinality | Số trạng thái nhỏ |
-| `order.id = 9e...` | High cardinality | Có thể có một giá trị mới cho mỗi đơn |
-| `user.email` | High cardinality và nhạy cảm | Không thích hợp làm metric tag; không nên thu thập nếu không cần |
-| `http.route = /orders/{id}` | Low cardinality nếu route template ổn định | Tránh URL thực tế chứa ID |
-| `http.url = /orders/123456` | Có thể high cardinality | Mỗi request có thể mang giá trị khác nhau |
+| `module.identifier = orders` or `payments` | Low cardinality | Module list is typically finite |
+| `module.invocation-type = bean` or `event listener` | Low cardinality | Bounded number of values |
+| `operation = reserve-stock` | Low cardinality | Predefined catalog of operations |
+| `outcome = success` / `error` | Low cardinality | Small set of states |
+| `order.id = 9e...` | High cardinality | Can have a new value for every order |
+| `user.email` | High cardinality and sensitive | Unsuitable as a metric tag; avoid collecting unless necessary |
+| `http.route = /orders/{id}` | Low cardinality if route template is stable | Avoids raw URLs containing IDs |
+| `http.url = /orders/123456` | Potentially high cardinality | Each request may carry a different value |
 
-Trong Micrometer, **metrics handlers dùng low-cardinality key-values làm tags**. High-cardinality key-values **không được đưa vào metric tags** bởi metrics handler mặc định để tránh bùng nổ số lượng time series. Tracing handler có thể sử dụng cả hai nhóm làm span attributes tùy bridge và convention.
+In Micrometer, **metrics handlers use low-cardinality key-values as tags**. High-cardinality key-values are **excluded from metric tags** by the default metrics handler to prevent time-series explosion. Tracing handlers may use both groups as span attributes depending on the bridge and conventions.
 
-**Không có nghĩa high cardinality là vùng an toàn để ghi dữ liệu nhạy cảm.** Trace cũng có chi phí lưu trữ, quyền truy cập và chính sách bảo mật. Tránh ghi mật khẩu, token, email, số thẻ, mã khách hàng hoặc payload riêng tư vào observation context chỉ để phục vụ dashboard.
+**High cardinality does not mean a safe zone for sensitive data.** Traces also carry storage costs, access control concerns, and security policies. Avoid putting passwords, tokens, emails, card numbers, customer IDs, or private payloads into the observation context merely for dashboards.
 
-### 3.1. Một sai lầm gây chi phí lớn
+### 3.1. A Costly Mistake
 
-Nếu gắn `orderId` làm **low-cardinality key-value**, ứng dụng có 100.000 đơn có thể tạo ra hàng trăm nghìn bộ metric tags khác nhau chỉ cho một operation. Mỗi tổ hợp nhãn có thể thành một time series trong Prometheus.
+If you attach `orderId` as a **low-cardinality key-value**, an application with 100,000 orders can generate hundreds of thousands of distinct metric tag sets for a single operation. Each label combination can become a separate time series in Prometheus.
 
-Cách sửa là **đo tổng hợp** bằng các nhãn cố định:
+The fix is to **measure aggregates** using fixed labels:
 
 ~~~text
-Tốt cho metrics:
+Good for metrics:
   module=orders
   operation=create-order
   outcome=success|failure
 
-Không phù hợp cho metrics:
+Unsuitable for metrics:
   module=orders
-  orderId=<mỗi đơn một UUID>
+  orderId=<one UUID per order>
 ~~~
 
-Nếu cần truy vấn một đơn cụ thể, hãy dùng **trace ID kết hợp log correlation**, hoặc cơ chế tra cứu nghiệp vụ có phân quyền. Không biến mã định danh giao dịch thành metric tag.
+If you need to look up a specific order, use **trace ID combined with log correlation**, or an access-controlled business lookup mechanism. Do not turn transaction identifiers into metric tags.
 
-## 4. Spring Modulith đưa thông tin module vào Observation như thế nào?
+## 4. How Does Spring Modulith Bring Module Info into Observations?
 
-Spring Modulith nhận diện **application modules** từ mã ứng dụng. Khi bật observability, nó instrument những Spring component thuộc API/entry point của module được hỗ trợ. Lần đi vào một entry point có thể sinh một **module entry observation**, sau đó tracing handler có thể biểu diễn thành **module entry span**.
+Spring Modulith identifies **application modules** from the application code. When observability is enabled, it instruments Spring components belonging to supported module APIs/entry points. Entering an entry point can generate a **module entry observation**, which a tracing handler can represent as a **module entry span**.
 
-Cốt lõi của metadata này là **`org.springframework.modulith.observability.ModulithContext`**, một lớp **kế thừa `io.micrometer.observation.Observation.Context`**. JavaDoc chính thức của Spring Modulith 2.2 mô tả constructor:
+At the core of this metadata is **`org.springframework.modulith.observability.ModulithContext`**, a class **extending `io.micrometer.observation.Observation.Context`**. The official Spring Modulith 2.2 JavaDoc describes the constructor:
 
 ~~~java
 ModulithContext(
@@ -125,41 +125,41 @@ ModulithContext(
 )
 ~~~
 
-Đây là **API mô tả cách framework tạo context cho observation module**. Trong ứng dụng thông thường, Spring Modulith tạo context khi chặn lời gọi qua ranh giới; bạn **không cần tự gọi constructor** này để bật module instrumentation.
+This API **describes how the framework constructs the context for a module observation**. In normal applications, Spring Modulith creates the context when intercepting calls across boundaries; you **do not need to call this constructor yourself** to enable module instrumentation.
 
-### 4.1. Những metadata mà `ModulithContext` cung cấp
+### 4.1. Metadata Provided by `ModulithContext`
 
-| Method / dữ liệu | Ý nghĩa | Ứng dụng |
+| Method / Data | Meaning | Usage |
 | --- | --- | --- |
-| `getModule()` | `ObservedModule` đang được quan sát | Lấy technical ID và tên hiển thị |
-| `getInvocation()` | `MethodInvocation` được chặn ở entry point | Phân tích phương thức gọi |
-| `getApplicationName()` | Tên application nếu được cấu hình | Bổ sung ngữ cảnh vận hành |
-| `getContextualName()` | Tên có ngữ cảnh của operation | Giúp đọc trace có ý nghĩa |
-| `getLowCardinalityValues()` | Các key-values ít biến thể mà Modulith tính ra | Quy ước tags phù hợp cho metrics |
-| `getHighCardinalityValues()` | Các key-values nhiều biến thể mà Modulith tính ra | Metadata chi tiết cho tracing tùy handler |
+| `getModule()` | The `ObservedModule` being observed | Retrieve technical ID and display name |
+| `getInvocation()` | The `MethodInvocation` intercepted at the entry point | Inspect the invoked method |
+| `getApplicationName()` | Application name if configured | Add operational context |
+| `getContextualName()` | Contextual name of the operation | Make traces meaningful to read |
+| `getLowCardinalityValues()` | Low-variance key-values computed by Modulith | Appropriate tag conventions for metrics |
+| `getHighCardinalityValues()` | High-variance key-values computed by Modulith | Detailed metadata for tracing depending on handler |
 
-`ObservedModule` cung cấp các thao tác như `getIdentifier()`, `getDisplayName()`, `getInvokedMethod(invocation)` và `isEventListenerInvocation(invocation)`. Điều này giải thích **framework lấy dữ liệu module/method và phân biệt bean call với event listener bằng cách nào**.
+`ObservedModule` provides operations such as `getIdentifier()`, `getDisplayName()`, `getInvokedMethod(invocation)`, and `isEventListenerInvocation(invocation)`. This explains **how the framework extracts module/method data and distinguishes bean calls from event listeners**.
 
-Cần phân biệt tên method trong API Modulith:
+Note the distinction between method names in the Modulith API:
 
-- `ModulithContext.getLowCardinalityValues()` là dữ liệu do lớp Modulith tạo ra.
-- `Observation.Context.getLowCardinalityKeyValues()` là API Micrometer đọc các key-values đang gắn trực tiếp trên observation context.
-- `ModulithObservationConvention.getLowCardinalityKeyValues(context)` quyết định nhóm key-values theo **quy ước** cho observation đó.
+- `ModulithContext.getLowCardinalityValues()` is data produced by the Modulith class.
+- `Observation.Context.getLowCardinalityKeyValues()` is the Micrometer API reading key-values attached directly to the observation context.
+- `ModulithObservationConvention.getLowCardinalityKeyValues(context)` determines the **convention-based** key-value set for that observation.
 
-Ba nguồn này có thể liên quan nhưng **không phải ba tên gọi đồng nghĩa**. Đừng mặc định `context.put(...)` hoặc một key-value trên context sẽ tự xuất hiện ở mọi backend.
+These three sources can relate, but they are **not three synonyms**. Never assume `context.put(...)` or a key-value on the context will automatically appear in every backend.
 
-### 4.2. Bốn thuộc tính quan trọng của module entry span
+### 4.2. Four Key Attributes of a Module Entry Span
 
-Tài liệu **Spring Modulith Production-ready Features** công bố các thuộc tính sau cho **Module Entry Span**:
+The **Spring Modulith Production-ready Features** documentation lists the following attributes for a **Module Entry Span**:
 
-| Attribute | Ý nghĩa | Ví dụ minh họa |
+| Attribute | Meaning | Illustrative Example |
 | --- | --- | --- |
-| `module.identifier` | Technical ID của module | `orders` |
-| `module.name` | Tên module | `Orders` |
-| `module.invocation-type` | Hình thức truy cập module | `bean` hoặc `event listener` |
-| `module.method` | Phương thức thực thi tại entry point | `placeOrder` hoặc `on` |
+| `module.identifier` | Technical ID of the module | `orders` |
+| `module.name` | Module name | `Orders` |
+| `module.invocation-type` | Way the module was accessed | `bean` or `event listener` |
+| `module.method` | Method executed at the entry point | `placeOrder` or `on` |
 
-Khi thấy một span có:
+When you see a span with:
 
 ~~~text
 module.identifier = "inventory"
@@ -168,22 +168,22 @@ module.invocation-type = "event listener"
 module.method = "on"
 ~~~
 
-ta có thể suy ra span mô tả một **entry point của module inventory được gọi như event listener**, chứ chưa thể kết luận publication đã được xử lý thành công, transaction đã commit hay caller đã nhận kết quả.
+you can infer that the span describes an **entry point of the inventory module invoked as an event listener**, though you cannot yet conclude that the publication was processed successfully, that the transaction committed, or that the caller received the result.
 
-**Lưu ý về cardinality:** Tài liệu liệt kê bốn **span tags**, nhưng không nên suy ngược rằng tất cả bốn thuộc tính luôn nằm trong **low-cardinality metric tags**. Hãy kiểm tra `ModulithObservationConvention` và dữ liệu thực tế được xuất của phiên bản đang dùng.
+**Cardinality note:** The documentation lists four **span tags**, but you should not infer in reverse that all four attributes are always included in **low-cardinality metric tags**. Check `ModulithObservationConvention` and actual exported data for your version.
 
-## 5. Phân biệt metadata module trên ba kênh
+## 5. Distinguishing Module Metadata Across Three Channels
 
-Cùng một từ “module” có thể xuất hiện trong nhiều đầu ra nhưng ý nghĩa đo đạc khác nhau.
+The same word "module" can appear across multiple outputs with different measurement meanings.
 
-| Kênh | Dữ liệu module nhận được | Câu hỏi trả lời |
+| Channel | Module Data Received | Question Answered |
 | --- | --- | --- |
-| `GET /actuator/modulith` | Technical name, display name, base package, dependencies | “Ứng dụng có những module nào và phụ thuộc thế nào?” |
-| **Module entry span** | `module.identifier`, `module.name`, `module.invocation-type`, `module.method` | “Một lần chạy đi vào module nào, theo cách nào, khi nào?” |
-| **Event publication metric** | `module.events.published` với các tags như `module.event.type` và `module.identifier` | “Ứng dụng công bố event nào, bao nhiêu lần?” |
-| **Observation.Context** | Metadata trung gian và thông tin nội bộ của operation | “Handler/convention cần dữ liệu gì để tạo các tín hiệu?” |
+| `GET /actuator/modulith` | Technical name, display name, base package, dependencies | "Which modules does the application have and how do they depend on each other?" |
+| **Module entry span** | `module.identifier`, `module.name`, `module.invocation-type`, `module.method` | "Which module did an execution enter, how, and when?" |
+| **Event publication metric** | `module.events.published` with tags such as `module.event.type` and `module.identifier` | "Which events did the application publish, and how many times?" |
+| **Observation.Context** | Intermediate metadata and internal operation state | "What data do handlers/conventions need to produce signals?" |
 
-Ví dụ sự kiện `OrderPlaced` được module `orders` công bố, rồi `inventory` nhận:
+Example where `OrderPlaced` is published by `orders` and received by `inventory`:
 
 ~~~mermaid
 sequenceDiagram
@@ -194,55 +194,55 @@ sequenceDiagram
     W->>O: placeOrder()
     Note over O: module.identifier=orders<br/>invocation-type=bean
     O->>E: publish OrderPlaced
-    Note over E: module.events.published<br/>counter publication
-    E-->>I: on(OrderPlaced) (có thể async)
+    Note over E: module.events.published<br/>publication counter
+    E-->>I: on(OrderPlaced) (may be async)
     Note over I: module.identifier=inventory<br/>invocation-type=event listener
 ~~~
 
-`/actuator/modulith` có thể cho thấy quan hệ module từ code, nhưng **không trả về history của spans hay event counter**. Module entry span cho thấy lần thực thi được instrument, còn metric công bố không chứng minh listener đã xử lý thành công.
+`/actuator/modulith` shows module relationships from code, but **does not return span histories or event counters**. Module entry spans show instrumented executions, whereas publication metrics do not prove a listener processed successfully.
 
-### 5.1. Metadata không tự động đồng nghĩa context propagation
+### 5.1. Metadata Does Not Automatically Mean Context Propagation
 
-Đây là ba khái niệm riêng:
+These are three separate concepts:
 
-1. **`Observation.Context`**: vùng chứa metadata và trạng thái của **một observation**.
-2. **`Observation.Scope`**: cơ chế đánh dấu observation nào **đang active** trong đoạn code hiện tại để có quan hệ context và handler thích hợp.
-3. **Distributed trace context**: trace ID/span ID và thông tin liên kết parent/sampling được truyền qua threads, HTTP hoặc messaging nếu có instrumentation.
+1. **`Observation.Context`**: container for metadata and state of **a single observation**.
+2. **`Observation.Scope`**: mechanism marking which observation is **currently active** in the running code block for context relationships and handlers.
+3. **Distributed trace context**: trace ID/span ID and parent/sampling linkage propagated across threads, HTTP, or messaging when instrumented.
 
-Một `ModulithContext` chứa `module.identifier=inventory` không tự chứng minh listener đã nhận được **trace context của publisher**. Khi listener chạy bất đồng bộ, cần cơ chế truyền hoặc khôi phục context phù hợp, và phải kiểm tra parent/span ID trên backend.
+A `ModulithContext` containing `module.identifier=inventory` does not by itself prove the listener received the **publisher's trace context**. When a listener runs asynchronously, an appropriate context propagation or restoration mechanism is required, and parent/span IDs must be verified in the backend.
 
-## 6. Vòng đời observation và thời điểm metadata được sử dụng
+## 6. Observation Lifecycle and When Metadata Is Used
 
-Một operation thường đi qua chuỗi:
+An operation typically flows through this sequence:
 
 ~~~mermaid
 flowchart LR
     C["createNotStarted()"] --> S["start()"]
     S --> O["openScope()"]
-    O --> X["chạy công việc"]
-    X --> V["event() / error()<br/>khi phát sinh"]
+    O --> X["execute work"]
+    X --> V["event() / error()<br/>when occurring"]
     V --> Q["Scope.close()"]
     Q --> E["stop()"]
     E --> F["ObservationFilter"]
     F --> H["Handler.onStop()"]
 ~~~
 
-Lưu ý: `event()` và `error()` chỉ được gọi khi có sự kiện/lỗi; chúng không bắt buộc với mọi observation. `Observation#observe(...)` có thể gói các thao tác start, scope, bắt lỗi và stop cho bạn.
+Note: `event()` and `error()` are called only when events or errors occur; they are not mandatory for every observation. `Observation#observe(...)` can wrap start, scope, error capture, and stop for you.
 
-- **`onStart`**: handler nhận context ở thời điểm start; thuộc tính được thêm muộn chưa chắc có ở giai đoạn này.
-- **`onEvent`**: handler nhận event và context tại thời điểm event.
-- **`onError`**: handler nhận lỗi đã ghi bằng `observation.error(...)`.
-- **`onStop`**: handler đọc context sau khi các `ObservationFilter` được áp dụng.
+- **`onStart`**: handlers receive the context at start time; attributes added later may not be present at this stage.
+- **`onEvent`**: handlers receive the event and context when the event occurs.
+- **`onError`**: handlers receive the error recorded via `observation.error(...)`.
+- **`onStop`**: handlers read the context after `ObservationFilter` instances are applied.
 
-Theo tài liệu Micrometer, một `DefaultMeterObservationHandler` có thể tạo **timer** khi observation stop; các low-cardinality key-values và error status ảnh hưởng metric đó. Nếu bật **long-task timer**, nó có thể được khởi tạo từ `onStart`, nên **nhãn thêm bằng filter ở onStop không nhất thiết có trên long-task timer**.
+According to Micrometer documentation, `DefaultMeterObservationHandler` can create a **timer** when the observation stops; low-cardinality key-values and error status affect that metric. If a **long-task timer** is enabled, it may be initialized at `onStart`, so **labels added by a filter at `onStop` are not necessarily present on the long-task timer**.
 
-**Không dùng `ObservationFilter` như lời bảo đảm rằng mọi handler sẽ thấy key-value mới ngay từ đầu.** Vị trí thêm metadata trong lifecycle có thể ảnh hưởng tín hiệu được tạo.
+**Do not treat `ObservationFilter` as a guarantee that every handler will see new key-values from the very start.** Where in the lifecycle metadata is added can affect the emitted signals.
 
-## 7. Ví dụ Java: tạo observation nghiệp vụ có context
+## 7. Java Example: Creating a Business Observation with Context
 
-Mục tiêu: đo một operation **`inventory.reserve-stock`** trong module `inventory`, thêm nhãn module/operation ổn định, một khóa nội bộ phục vụ handler và ghi lỗi đúng cách.
+Goal: measure an **`inventory.reserve-stock`** operation in the `inventory` module, add stable module/operation labels, an internal key for a handler, and record errors properly.
 
-Ví dụ này **tự tạo một business observation**. Nó không thay thế module entry observation do Spring Modulith tự instrument; nếu chạy trong scope của module entry span và có tracing, observation có thể xuất hiện như một span chi tiết bên trong.
+This example **creates a business observation manually**. It does not replace the module entry observation automatically instrumented by Spring Modulith; if executed within the scope of a module entry span with tracing enabled, the observation may appear as a detailed child span inside it.
 
 ~~~java
 // com/example/shop/inventory/StockReservationService.java
@@ -264,7 +264,7 @@ public class StockReservationService {
     }
 
     public void reserve(UUID orderId) {
-        // Context là vùng chứa dữ liệu riêng của một observation.
+        // Context is the dedicated data container for a single observation.
         Observation.Context context = new Observation.Context()
                 .put("stock.operation.stage", "reservation");
 
@@ -276,7 +276,7 @@ public class StockReservationService {
         Observation observation = Observation.createNotStarted(
                 "shop.inventory.reserve-stock", () -> context, registry);
 
-        // observe(...) quản lý start/scope/stop và ghi lỗi khi lambda ném exception.
+        // observe(...) manages start/scope/stop and records errors if the lambda throws.
         observation.observe(() -> {
             reserveInDatabase(orderId);
             observation.event(Observation.Event.of("stock.reserved"));
@@ -284,34 +284,34 @@ public class StockReservationService {
     }
 
     private void reserveInDatabase(UUID orderId) {
-        // Giả lập logic dự trữ tồn kho.
-        // Một ứng dụng thật sẽ dùng repository và quy tắc idempotency.
+        // Simulated inventory reservation logic.
+        // A real application would use a repository and idempotency rules.
     }
 }
 ~~~
 
-**Phân tích ví dụ:**
+**Example breakdown:**
 
-- `shop.inventory.reserve-stock` là **tên observation có tính ổn định**.
-- `app.module=inventory` và `business.operation=reserve-stock` có tập giá trị nhỏ, phù hợp làm metric labels nếu handler metrics được bật.
-- `stock.operation.stage` được lưu bằng `Context.put` để custom handler đọc; không tự trở thành metric label.
-- `observation.event(...)` phát một sự kiện trong vòng đời observation. Nó **khác** `ApplicationEventPublisher.publishEvent(...)` của Spring và **không phải domain event của Spring Modulith**.
-- `observe(...)` giúp tránh quên stop/scope khi code ném exception.
+- `shop.inventory.reserve-stock` is a **stable observation name**.
+- `app.module=inventory` and `business.operation=reserve-stock` have small value sets, suitable as metric labels when a metrics handler is active.
+- `stock.operation.stage` is stored via `Context.put` for a custom handler to read; it does not automatically become a metric label.
+- `observation.event(...)` emits an event in the observation lifecycle. It is **different** from Spring's `ApplicationEventPublisher.publishEvent(...)` and **not a Spring Modulith domain event**.
+- `observe(...)` avoids forgetting to stop or close scope when code throws an exception.
 
-### 7.1. Tạo high-cardinality key-value trong lab
+### 7.1. Creating a High-Cardinality Key-Value in a Lab
 
-Nếu cần minh họa một giá trị riêng từng lượt chạy, có thể thêm:
+If you need to illustrate a value unique to each run, you can add:
 
 ~~~java
 observation.highCardinalityKeyValue(
         "operation.run.id", UUID.randomUUID().toString());
 ~~~
 
-Đây là một ID **giả lập cho mục đích học tập**. Nó không trở thành metric tag theo cách xử lý mặc định của Micrometer, nhưng có thể được ghi trên trace nếu tracer handler và exporter chấp nhận. Trong production, ưu tiên **trace ID** cho correlation thay vì tự tạo thêm ID trùng mục đích; tránh dùng định danh người dùng hay mã khách hàng.
+This is a **simulated ID for learning purposes**. It does not become a metric tag under Micrometer's default handling, though it may be recorded on traces if the tracing handler and exporter accept it. In production, prefer **trace ID** for correlation rather than inventing redundant IDs; avoid user identifiers or customer IDs.
 
-### 7.2. Viết handler đọc context nội bộ
+### 7.2. Writing a Handler That Reads Internal Context
 
-Nếu thực sự cần một hành động kỹ thuật khi observation kết thúc, có thể viết handler:
+If you genuinely need a technical action when an observation finishes, you can write a handler:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -328,13 +328,13 @@ final class ReservationObservationHandler
     @Override
     public void onStop(Observation.Context context) {
         String stage = context.get("stock.operation.stage");
-        // Có thể dùng stage cho logic ghi nhận kỹ thuật có kiểm soát.
-        // Tránh xuất dữ liệu bí mật hoặc tạo I/O nặng ở callback này.
+        // You can use stage for controlled technical recording logic.
+        // Avoid outputting secrets or doing heavy I/O in this callback.
     }
 }
 ~~~
 
-Handler cần được **đăng ký với `ObservationRegistry`** để nhận callback; chỉ khai báo class chưa khiến nó chạy. Trong một Spring Boot application, bạn có thể tích hợp handler qua cấu hình observation của ứng dụng; nếu tạo registry thủ công, dùng:
+A handler must be **registered with `ObservationRegistry`** to receive callbacks; merely declaring the class will not run it. In a Spring Boot application, you can integrate the handler through the application's observation configuration; if building a manual registry, use:
 
 ~~~java
 ObservationRegistry registry = ObservationRegistry.create();
@@ -342,25 +342,25 @@ registry.observationConfig()
         .observationHandler(new ReservationObservationHandler());
 ~~~
 
-Đây là ví dụ registry độc lập. Trong ứng dụng Spring Boot thực tế, nên dùng **registry đã được auto-configure** để các handlers/tracer/metrics của Boot vẫn hoạt động, thay vì tự tạo một registry thứ hai không có cấu hình hiện hành.
+This is a standalone registry example. In a real Spring Boot application, use the **auto-configured registry** so Boot's handlers/tracer/metrics continue to work, rather than creating a second unconfigured registry.
 
-## 8. Tùy biến metadata của Spring Modulith bằng convention
+## 8. Customizing Spring Modulith Metadata with a Convention
 
-Đây là điểm kết nối trực tiếp giữa **Observation API** và **Spring Modulith**.
+This is the direct bridge between the **Observation API** and **Spring Modulith**.
 
-Spring Modulith cho phép ứng dụng đăng ký một bean **`ModulithObservationConvention`** để tùy biến convention của các observation thuộc module. Interface này kế thừa `ObservationConvention<ModulithContext>` và cung cấp default methods:
+Spring Modulith allows an application to register a **`ModulithObservationConvention`** bean to customize conventions for module observations. This interface extends `ObservationConvention<ModulithContext>` and provides default methods:
 
-- `supportsContext(Observation.Context)`: nhận diện observation có `ModulithContext`.
-- `getName()`: tên observation dùng bởi instrumentation.
-- `getContextualName(ModulithContext)`: tên có ngữ cảnh để hiển thị.
-- `getLowCardinalityKeyValues(ModulithContext)`: tập key-values ít biến thể.
-- `getHighCardinalityKeyValues(ModulithContext)`: tập key-values nhiều biến thể.
+- `supportsContext(Observation.Context)`: recognizes observations carrying a `ModulithContext`.
+- `getName()`: observation name used by instrumentation.
+- `getContextualName(ModulithContext)`: contextual name for display.
+- `getLowCardinalityKeyValues(ModulithContext)`: low-variance key-values.
+- `getHighCardinalityKeyValues(ModulithContext)`: high-variance key-values.
 
-**Quy ước mặc định** ủy quyền đọc tên và các nhóm giá trị từ `ModulithContext`. Khi tùy biến, mục tiêu thường là **bổ sung** metadata mà không làm mất `module.identifier` hoặc những thuộc tính mặc định hữu ích cho truy vấn.
+The **default convention** delegates reading the name and value sets from `ModulithContext`. When customizing, the goal is usually to **add** metadata without losing `module.identifier` or default attributes useful for querying.
 
-### 8.1. Ví dụ bổ sung nhãn ổn định
+### 8.1. Example of Adding a Stable Label
 
-Giả sử mọi module của hệ thống đều thuộc miền sản phẩm `commerce` và bạn muốn thêm nhãn `app.domain=commerce` cho những **module observations**.
+Suppose every module in the system belongs to the `commerce` product domain and you want to add `app.domain=commerce` to **module observations**.
 
 ~~~java
 // com/example/shop/config/ModulithObservationConfiguration.java
@@ -386,7 +386,7 @@ class ModulithObservationConfiguration {
 
         @Override
         public KeyValues getLowCardinalityKeyValues(ModulithContext context) {
-            // Giữ key-values mặc định của Spring Modulith.
+            // Preserve Spring Modulith's default key-values.
             return ModulithObservationConvention.super
                     .getLowCardinalityKeyValues(context)
                     .and(KeyValue.of("app.domain", "commerce"));
@@ -395,22 +395,22 @@ class ModulithObservationConfiguration {
 }
 ~~~
 
-Nếu version Java/IDE của bạn không hỗ trợ lời gọi default interface ở định dạng xuống dòng như ví dụ, có thể viết liền `ModulithObservationConvention.super.getLowCardinalityKeyValues(context)`. Đây là phương thức Java hợp lệ, không phải phương thức static trên interface.
+If your Java version or IDE does not format a multi-line default interface super call like the example, write `ModulithObservationConvention.super.getLowCardinalityKeyValues(context)` on one line. That is valid Java syntax, not a static method on the interface.
 
-Điểm cần kiểm tra sau khi cấu hình:
+Things to check after configuring:
 
-1. Ứng dụng có đúng **một bean convention Modulith** được instrumentation lựa chọn.
-2. Metadata `module.identifier`/`module.name` vẫn hiện diện như kỳ vọng trên các spans.
-3. `app.domain` chỉ có tập giá trị hữu hạn (ở đây là một giá trị).
-4. Không vô tình thay đổi tên observation mặc định, làm mất dashboard hoặc truy vấn đang dùng.
+1. The application has **one Modulith convention bean** picked up by instrumentation.
+2. `module.identifier`/`module.name` metadata still appears as expected on spans.
+3. `app.domain` has only a finite set of values (here, a single value).
+4. You did not accidentally change the default observation name, breaking existing dashboards or queries.
 
-Đừng tùy tiện đổi `getName()` khi không có yêu cầu thiết kế. Tên observation ảnh hưởng tên metric/timer hoặc cách backend nhóm dữ liệu; thay đổi nó có thể làm đứt dashboard và cảnh báo hiện hành.
+Do not arbitrarily override `getName()` without a design requirement. The observation name affects metric/timer names or how the backend groups data; changing it can break active dashboards and alerts.
 
-### 8.2. Dependency để compile custom convention
+### 8.2. Dependency to Compile a Custom Convention
 
-Tài liệu **Spring Modulith 2.2** chỉ rõ: nếu viết customizers/conventions sử dụng API observability của Modulith trong **source code**, cần khai báo **`spring-modulith-observability-api` ở compile scope**.
+The **Spring Modulith 2.2** documentation explicitly states: if you write customizers/conventions using Modulith's observability API in **source code**, declare **`spring-modulith-observability-api` at compile scope**.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~gradle
 dependencies {
@@ -419,18 +419,18 @@ dependencies {
     // Runtime module actuator + observability instrumentation.
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Có mã Java import ModulithContext/ModulithObservationConvention.
+    // Java code imports ModulithContext/ModulithObservationConvention.
     implementation 'org.springframework.modulith:spring-modulith-observability-api'
 }
 ~~~
 
-Giả định dependency versions được quản lý bằng Spring Boot + Spring Modulith BOM tương thích. Nếu chưa có quản lý phiên bản, cần khai báo version phù hợp. Chỉ thêm `runtimeOnly starter-insight` mà không đưa API vào **compile classpath** có thể khiến source import `ModulithContext` không biên dịch được.
+This assumes dependency versions are managed by compatible Spring Boot + Spring Modulith BOMs. Without version management, specify an explicit version. Adding only `runtimeOnly starter-insight` without placing the API on the **compile classpath** will prevent source files importing `ModulithContext` from compiling.
 
-**Cẩn thận với phiên bản:** package/API nêu ở đây được xác minh ở Spring Modulith **2.2.0**. Tránh sao chép nguyên ví dụ từ nhánh khác mà không đối chiếu JavaDoc của phiên bản dự án.
+**Watch out for versions:** the packages/APIs shown here are verified for Spring Modulith **2.2.0**. Avoid copying examples verbatim from other branches without checking the JavaDoc for your project's version.
 
-## 9. Khi nào nên dùng `ObservationFilter`?
+## 9. When Should You Use `ObservationFilter`?
 
-Nếu muốn bổ sung một nhãn **ngang qua nhiều loại observation**, `ObservationFilter` có thể được dùng. Ví dụ chỉ thêm nhãn cho những context thuộc Spring Modulith:
+If you want to attach a label **across multiple observation types**, `ObservationFilter` can be used. Example adding a label only to Spring Modulith contexts:
 
 ~~~java
 package com.example.shop.config;
@@ -458,29 +458,29 @@ class ModuleObservationFilters {
 }
 ~~~
 
-Ví dụ được giới hạn cho lab và dùng nhãn có tập giá trị nhỏ. Không nên hard-code giá trị `training` trong production nếu deployment không phải môi trường đào tạo.
+This example is scoped to a lab and uses a label with a small value set. Do not hard-code `training` in production if the deployment is not a training environment.
 
-**Chọn đúng công cụ:**
+**Choosing the right tool:**
 
-| Mục đích | API phù hợp |
+| Purpose | Suitable API |
 | --- | --- |
-| Đổi tên và key-values theo convention của riêng module observation | `ModulithObservationConvention` |
-| Gắn nhãn với scope rộng hoặc điều kiện khác nhau trên toàn registry | `ObservationFilter` |
-| Quyết định tạo observation thật hay no-op | `ObservationPredicate` |
-| Thực hiện công việc khi start/stop/error/event | `ObservationHandler` |
-| Giữ dữ liệu riêng của operation để handler dùng | `Observation.Context.put/get` |
-| Thêm một operation nghiệp vụ con có duration riêng | `Observation.createNotStarted(...).observe(...)` |
+| Customize naming and key-values by convention specifically for module observations | `ModulithObservationConvention` |
+| Attach labels broadly or with varied conditions across the entire registry | `ObservationFilter` |
+| Decide whether to create a real observation or a no-op | `ObservationPredicate` |
+| Perform work on start/stop/error/event | `ObservationHandler` |
+| Hold operation-specific data for handlers to consume | `Observation.Context.put/get` |
+| Add a nested business operation with its own duration | `Observation.createNotStarted(...).observe(...)` |
 
-**Giới hạn của filter:** Tài liệu Micrometer mô tả `ObservationFilter` chạy trước handler `onStop`. Nó không phải cách chắc chắn để gắn nhãn cho các thao tác xử lý ngay ở `onStart`. Nếu mục tiêu cần metadata có mặt từ lúc observation bắt đầu, hãy đưa thông tin vào context/convention ngay lúc tạo observation hoặc theo con đường được instrumentation hỗ trợ.
+**Filter limitation:** Micrometer documentation states that `ObservationFilter` runs before `onStop` handlers. It is not a reliable way to attach labels for operations processed right at `onStart`. If metadata must be present when the observation starts, supply it in the context/convention at observation creation time or through an instrumentation-supported path.
 
-## 10. Bật observability và kiểm chứng metadata
+## 10. Enabling Observability and Verifying Metadata
 
-Có hai phần tương đối độc lập:
+There are two relatively independent parts:
 
-- **Instrumentation Spring Modulith** để tạo observations ở module entry points và event publication metrics.
-- **Micrometer Tracing / MeterRegistry / exporter** để chuyển metadata thành traces hoặc metrics có thể quan sát.
+- **Spring Modulith instrumentation** to create observations at module entry points and event publication metrics.
+- **Micrometer Tracing / MeterRegistry / exporter** to turn metadata into observable traces or metrics.
 
-Ví dụ lab Spring Boot **4.x** và Spring Modulith **2.2** tương thích, có BOM:
+Lab example for compatible Spring Boot **4.x** and Spring Modulith **2.2**, with BOM:
 
 ~~~gradle
 dependencies {
@@ -493,7 +493,7 @@ dependencies {
 }
 ~~~
 
-`application.yml` minh họa:
+Illustrative `application.yml`:
 
 ~~~yaml
 spring:
@@ -515,19 +515,19 @@ management:
           endpoint: http://localhost:4318/v1/traces
 ~~~
 
-Giả định **OTLP/HTTP Collector** đang lắng nghe ở `localhost:4318` và forward traces tới backend. `sampling.probability: 1.0` chỉ nên dùng khi thực hành, để giảm khả năng request bị bỏ do sampling; production cần cấu hình theo lưu lượng và chi phí.
+This assumes an **OTLP/HTTP Collector** is listening on `localhost:4318` and forwarding traces to a backend. `sampling.probability: 1.0` should only be used during practice to reduce the chance of requests being dropped by sampling; production must be tuned for traffic and cost.
 
-### 10.1. Quy trình đọc metadata đúng
+### 10.1. Proper Metadata Inspection Workflow
 
-1. Gọi một endpoint đi qua module `orders` và `payments`.
-2. Trong trace backend, tìm module entry spans bằng `module.identifier` hoặc tên service.
-3. Kiểm tra `module.name`, `module.method`, `module.invocation-type` và key-value mới `app.domain` nếu đã thêm convention.
-4. Dùng `GET /actuator/modulith` để đối chiếu module names và dependencies ở **mức cấu trúc**.
-5. Kích hoạt domain event và xem `GET /actuator/metrics/module.events.published` nếu muốn kiểm tra **publication counter**.
-6. Đọc output `/actuator/prometheus` để xem tên metric và tags được export thực tế; đừng kỳ vọng mọi span attribute tự trở thành metric tag.
-7. Với async listener, kiểm tra trace context và parent span trước khi kết luận event branch thuộc trace nào.
+1. Call an endpoint that passes through the `orders` and `payments` modules.
+2. In the trace backend, search for module entry spans using `module.identifier` or service name.
+3. Verify `module.name`, `module.method`, `module.invocation-type`, and the new `app.domain` key-value if a convention was added.
+4. Use `GET /actuator/modulith` to reconcile module names and dependencies at the **structural level**.
+5. Trigger a domain event and check `GET /actuator/metrics/module.events.published` if you want to inspect the **publication counter**.
+6. Read `/actuator/prometheus` output to check the actual exported metric names and tags; do not expect every span attribute to automatically become a metric tag.
+7. For async listeners, check trace context and parent span before concluding which trace the event branch belongs to.
 
-Ví dụ gọi Actuator:
+Example Actuator calls:
 
 ~~~bash
 curl -fsS http://localhost:8080/actuator/modulith
@@ -536,12 +536,12 @@ curl -fsS http://localhost:8080/actuator/metrics/module.events.published
 curl -fsS http://localhost:8080/actuator/prometheus
 ~~~
 
-**Điểm kiểm chứng:** `/actuator/modulith` trả **module graph JSON**, không phải danh sách spans; `/actuator/metrics` trả **metrics**, không phải toàn bộ trace; muốn tìm module entry span và metadata của nó, cần **tracing backend**.
+**Verification checkpoint:** `/actuator/modulith` returns **module graph JSON**, not a list of spans; `/actuator/metrics` returns **metrics**, not full traces; finding module entry spans and their metadata requires a **tracing backend**.
 
-### 10.2. Ví dụ cách đọc một trace minh họa
+### 10.2. Example of Reading an Illustrative Trace
 
 ~~~text
-Trace abc... (minh họa)
+Trace abc... (illustrative)
 └── HTTP POST /orders
     └── module entry span:
         module.identifier = orders
@@ -555,23 +555,23 @@ Trace abc... (minh họa)
             app.domain = commerce              (custom)
 ~~~
 
-Nếu `app.domain` không có, hãy kiểm tra convention bean đã thực sự được Spring Modulith lựa chọn chưa, bridge có xuất key-value này không, trace đã được sampling chưa và backend có hiển thị tất cả attributes không.
+If `app.domain` is missing, verify whether the convention bean was actually picked up by Spring Modulith, whether the bridge exports that key-value, whether the trace was sampled, and whether the backend displays all attributes.
 
-Không nên suy rằng module metadata vắng mặt trong một trace thì module chắc chắn chưa được gọi: còn phụ thuộc cách gọi Spring bean, instrumentation, sampling, exporter và đường thực thi.
+Do not conclude that because module metadata is absent from a trace, the module was definitely never called: it also depends on how Spring beans are invoked, instrumentation, sampling, the exporter, and the execution path.
 
-## 11. Context propagation trong các tương tác bất đồng bộ
+## 11. Context Propagation in Asynchronous Interactions
 
-Giả sử `orders` phát `OrderPlaced` để `inventory` xử lý bằng `@ApplicationModuleListener` chạy trên executor khác. `orders` và `inventory` vẫn là hai module, mỗi entry span có **module metadata riêng**. Nhưng việc hai span có **cùng trace ID và quan hệ parent** hay không lại là vấn đề **context propagation**.
+Suppose `orders` publishes `OrderPlaced` for `inventory` to handle with an `@ApplicationModuleListener` running on a different executor. `orders` and `inventory` remain two separate modules, each entry span carrying its **own module metadata**. However, whether the two spans share the **same trace ID and parent relationship** is a matter of **context propagation**.
 
-### 11.1. Không nhầm hai đối tượng mang tên context
+### 11.1. Do Not Confuse Contexts That Share the Word "Context"
 
-| Ngữ cảnh | Mục đích | Hệ quả khi không truyền đúng |
+| Context | Purpose | Consequence When Not Propagated Properly |
 | --- | --- | --- |
-| `Observation.Context` của một operation | Giữ metadata/trạng thái cho observation đó | Handler có thể không thấy dữ liệu của operation nếu sử dụng sai context |
-| Active `Observation.Scope` / tracing context | Xác định operation đang hoạt động và quan hệ trace/span | Span phía async có thể bị tách sang trace khác hoặc mất parent |
-| `SecurityContext`, transaction context, MDC | Thông tin bảo mật, giao dịch và logging ở runtime | Có thể mất principal/log correlation hoặc thay đổi semantics; không được tự động giả định sẽ truyền cùng tracing |
+| `Observation.Context` of an operation | Holds metadata/state for that observation | Handlers may miss operation data if the wrong context is used |
+| Active `Observation.Scope` / tracing context | Identifies the active operation and trace/span relationship | Async spans may split into a different trace or lose their parent |
+| `SecurityContext`, transaction context, MDC | Runtime security, transaction, and logging information | May lose principal/log correlation or alter semantics; never assume automatic propagation alongside tracing |
 
-Với Spring Boot hỗ trợ Micrometer Context Propagation, các executor và client có thể cần cấu hình để capture/restore context. Ví dụ với Boot 4.x khi ứng dụng dùng `AsyncTaskExecutor` được tự cấu hình:
+With Spring Boot supporting Micrometer Context Propagation, executors and clients may require configuration to capture/restore context. Example for Boot 4.x when using the auto-configured `AsyncTaskExecutor`:
 
 ~~~yaml
 spring:
@@ -580,119 +580,119 @@ spring:
       propagate-context: true
 ~~~
 
-Với **executor tự tạo**, cần áp dụng `ContextPropagatingTaskDecorator` hoặc cơ chế tương đương theo tài liệu Spring Boot. Ngoài ra, sự kiện được xử lý sau transaction commit có thể được gắn lại ngữ cảnh theo cơ chế riêng. **Đừng coi một property là bảo đảm mọi listener và mọi transport giữ nguyên quan hệ trace**: hãy kiểm chứng trên trace thật.
+For **custom executors**, apply `ContextPropagatingTaskDecorator` or an equivalent mechanism according to Spring Boot documentation. Additionally, events handled after transaction commit may reattach context via their own mechanism. **Do not treat a single property as a guarantee that every listener and transport preserves trace relationships**: verify on real traces.
 
-Một listener ở trace khác có thể vẫn báo `module.identifier=inventory` vì **metadata module được nhận diện tại entry point của listener**, ngay cả khi trace context từ publisher không được nối tiếp.
+A listener in a different trace can still report `module.identifier=inventory` because **module metadata is identified at the listener's entry point**, even when the publisher's trace context was not propagated.
 
-## 12. Những lỗi thường gặp và cách giải thích
+## 12. Common Mistakes and Explanations
 
-| Triệu chứng hoặc cách hiểu sai | Cách kiểm tra đúng |
+| Symptom or Misconception | Correct Explanation / Check |
 | --- | --- |
-| “`Observation.Context` giống `ApplicationContext`.” | Một cái giữ dữ liệu operation; cái kia quản lý Spring beans. |
-| “`context.put(...)` sẽ tự tạo tag Prometheus.” | Cần low-cardinality key-values/convention và metrics handler; `put` là dữ liệu nội bộ. |
-| “High-cardinality key-values cũng phải nằm trên mọi metric.” | Micrometer metrics handler mặc định dùng low-cardinality key-values; high-cardinality dành cho tracing tùy cấu hình. |
-| “Có `module.identifier` là listener thành công.” | Metadata chỉ mô tả module; xem registry/logs/outcome để kết luận completion. |
-| “Có `ModulithContext` thì chắc chắn có distributed trace.” | Cần tracer, exporter, sampling và operation thực tế được instrument. |
-| “Một module có một span duy nhất.” | Một module có thể có nhiều entry invocations và nhiều spans trong một trace. |
-| “`ObservationFilter` thêm tag ở onStop thì onStart cũng thấy.” | Metadata thêm muộn không bảo đảm có ở handler xử lý start/long-task timer. |
-| “Đổi tên observation không ảnh hưởng dashboard.” | Tên và key-values có thể ảnh hưởng metric series và các truy vấn/alerts. |
-| “Bật Actuator là bật trace exporter.” | Actuator chỉ expose endpoint được cấu hình; tracing cần riêng tracer/exporter/backend. |
-| “Hai span có cùng module ID thì cùng một trace.” | Phải kiểm tra trace ID/span ID và quan hệ parent. |
-| “Module graph mô tả số lần gọi qua module.” | Graph phản ánh dependency code; spans phản ánh những lần chạy được instrument. |
-| “Mọi lỗi đều làm span `ERROR`.” | Còn tùy instrumentation, exception có thoát khỏi operation và được ghi bằng `error(...)` hay không. |
+| "`Observation.Context` is like `ApplicationContext`." | One holds operation data; the other manages Spring beans. |
+| "`context.put(...)` automatically creates a Prometheus tag." | Requires low-cardinality key-values/conventions and a metrics handler; `put` is internal data. |
+| "High-cardinality key-values must also appear on every metric." | Micrometer's default metrics handler uses low-cardinality key-values; high-cardinality is for tracing depending on config. |
+| "Having `module.identifier` means the listener succeeded." | Metadata only describes the module; check the registry/logs/outcome to conclude completion. |
+| "Having `ModulithContext` guarantees a distributed trace." | Requires tracer, exporter, sampling, and an actually instrumented operation. |
+| "One module has a single span." | A module can have multiple entry invocations and multiple spans in a single trace. |
+| "`ObservationFilter` adds a tag at onStop, so onStart sees it too." | Late-added metadata is not guaranteed to be available to start/long-task timer handlers. |
+| "Renaming an observation does not affect dashboards." | Names and key-values can affect metric series, queries, and alerts. |
+| "Enabling Actuator enables the trace exporter." | Actuator only exposes configured endpoints; tracing separately needs a tracer/exporter/backend. |
+| "Two spans with the same module ID are in the same trace." | You must inspect trace ID/span ID and parent relationships. |
+| "The module graph shows how many times a module was called." | The graph reflects code dependencies; spans reflect instrumented executions. |
+| "Every error sets the span to `ERROR`." | Depends on instrumentation, whether the exception escapes the operation, and whether `error(...)` was recorded. |
 
-### 12.1. Chọn metadata theo mục đích
+### 12.1. Choosing Metadata by Purpose
 
-Một quy tắc thực tế:
+A practical rule of thumb:
 
-- Để **lọc metric theo nhóm module**: dùng `module.identifier` hoặc một key-value ổn định có tập giá trị nhỏ.
-- Để **phân tích một request**: dùng tracing với `module.method`, `module.invocation-type`, duration/status/exception và trace ID.
-- Để **đối chiếu ranh giới kiến trúc**: dùng `ApplicationModules`, Documenter và `/actuator/modulith`.
-- Để **đếm công bố domain events**: dùng `module.events.published` và các counters theo event type.
-- Để **đo listener completion**: tham khảo Event Publication Registry và instrumentation theo outcome thực tế.
-- Để **truyền trace qua async**: dùng context propagation phù hợp, không thêm một chuỗi tag mang trace ID vào low-cardinality metrics.
+- To **filter metrics by module group**: use `module.identifier` or a stable key-value with a small value set.
+- To **analyze a single request**: use tracing with `module.method`, `module.invocation-type`, duration/status/exception, and trace ID.
+- To **reconcile architectural boundaries**: use `ApplicationModules`, `Documenter`, and `/actuator/modulith`.
+- To **count domain event publications**: use `module.events.published` and per-event-type counters.
+- To **measure listener completion**: consult the Event Publication Registry and outcome-based instrumentation.
+- To **propagate traces across async**: use proper context propagation; do not add a trace ID string tag to low-cardinality metrics.
 
-### 12.2. An toàn khi bổ sung metadata
+### 12.2. Safety When Adding Metadata
 
-Không ghi secret vào `ModulithContext`, exception message hoặc observation context chỉ vì “đây là dữ liệu nội bộ”. Dữ liệu có thể được chuyển sang tracing/logging exporters và đi tới hệ thống bên ngoài.
+Never put secrets into `ModulithContext`, exception messages, or observation contexts just because "this is internal data." Data can flow to tracing/logging exporters and external systems.
 
-Hạn chế thay đổi đồng loạt các conventions ở production mà chưa kiểm tra tên metric, span attributes và dashboard hiện tại. Khi chuyển đổi cần đánh giá **backward compatibility** của tags và truy vấn cảnh báo.
+Avoid sweeping changes to conventions in production without checking existing metric names, span attributes, and dashboards. When migrating, evaluate **backward compatibility** of tags and alert queries.
 
-## 13. Bài thực hành
+## 13. Hands-On Exercises
 
-### Bài 1 — Phân loại ba loại context
+### Exercise 1 — Classifying Three Types of Context
 
-Cho các giá trị:
+Given the values:
 
 ~~~text
 A. Context.put("reservation.started", timestamp)
 B. Observation.lowCardinalityKeyValue("app.module", "inventory")
-C. Trace ID đang active trong async listener
+C. Active Trace ID inside an async listener
 D. ApplicationContext.getBean(OrderService.class)
 ~~~
 
-Hãy xác định giá trị nào là dữ liệu nội bộ của observation, metric tag có thể sử dụng, tracing context và Spring container API. Giải thích vì sao chúng không thể thay thế cho nhau.
+Identify which value is internal observation data, a usable metric tag, tracing context, and a Spring container API. Explain why they cannot substitute for one another.
 
-**Đáp án định hướng:** A là dữ liệu `Observation.Context`; B là low-cardinality key-value; C là trace context; D thuộc Spring ApplicationContext.
+**Guided answer:** A is `Observation.Context` data; B is a low-cardinality key-value; C is trace context; D belongs to the Spring `ApplicationContext`.
 
-### Bài 2 — Xây observation nghiệp vụ
+### Exercise 2 — Building a Business Observation
 
-Viết một service `StockReservationService` inject `ObservationRegistry`; tạo observation `shop.inventory.reserve-stock`, thêm `app.module=inventory` và `outcome` với tập giá trị nhỏ. Gọi bằng `observe(...)`, phát một `Observation.Event` khi hoàn tất và thử ném exception.
+Write a `StockReservationService` injecting `ObservationRegistry`; create the observation `shop.inventory.reserve-stock`, add `app.module=inventory` and `outcome` with a small value set. Invoke via `observe(...)`, emit an `Observation.Event` upon completion, and test throwing an exception.
 
-**Gợi ý:** Dùng `Observation.createNotStarted(...).observe(...)`; quan sát cách handler nhận context và ghi lỗi. Tránh dùng `ApplicationEventPublisher.publishEvent(...)` khi chỉ muốn tạo **Observation Event**.
+**Hint:** Use `Observation.createNotStarted(...).observe(...)`; observe how handlers receive context and record errors. Avoid using `ApplicationEventPublisher.publishEvent(...)` when you only intend to create an **Observation Event**.
 
-### Bài 3 — Chỉ ra key-values nào làm tăng cardinality
+### Exercise 3 — Identifying Key-Values That Increase Cardinality
 
-Danh sách: `module.identifier`, `module.invocation-type`, `operation`, `orderId`, `email`, `http.route`, `http.url`. Phân loại các nhãn nên là low, high, hoặc không nên ghi vì nhạy cảm. Đề xuất cách thay `orderId` bằng cơ chế correlation.
+List: `module.identifier`, `module.invocation-type`, `operation`, `orderId`, `email`, `http.route`, `http.url`. Classify which labels should be low, high, or omitted due to sensitivity. Propose how to replace `orderId` with a correlation mechanism.
 
-### Bài 4 — Tùy biến metadata Modulith
+### Exercise 4 — Customizing Modulith Metadata
 
-Tạo bean `ModulithObservationConvention` có `getLowCardinalityKeyValues(...)` bổ sung `app.domain=commerce` bằng `.and(KeyValue.of(...))`, giữ nguyên giá trị của default convention.
+Create a `ModulithObservationConvention` bean whose `getLowCardinalityKeyValues(...)` appends `app.domain=commerce` using `.and(KeyValue.of(...))` while keeping the default convention's values.
 
-Sau đó gọi luồng `orders → payments`, xem module entry spans và xác nhận nhãn `app.domain` có mặt. Nếu nhãn thiếu, hãy tìm nguyên nhân từ: compile dependency API, bean registration, instrumentation, sampler, exporter hoặc backend.
+Then invoke the `orders → payments` flow, inspect module entry spans, and confirm the `app.domain` label is present. If the label is missing, troubleshoot across: compile API dependency, bean registration, instrumentation, sampler, exporter, or backend.
 
-### Bài 5 — Phân biệt tên và tính chất observation
+### Exercise 5 — Distinguishing Observation Name and Characteristics
 
-Một nhóm đề xuất đổi `getName()` từ tên ổn định `modulith.module.entry` (minh họa) thành `orders.placeOrder.1234` cho mỗi request. Hãy giải thích tác hại của biến thể tên lớn đến metrics/dashboard và đề xuất thiết kế tốt hơn bằng tên ổn định + metadata riêng.
+A team proposes changing `getName()` from a stable name `modulith.module.entry` (illustrative) to `orders.placeOrder.1234` per request. Explain the harm of high-cardinality names on metrics/dashboards and propose a better design using a stable name + separate metadata.
 
-**Gợi ý:** Không lấy tên minh họa ở đây làm tên thực tế được Spring Modulith cam kết. Đọc tên observation từ instrumentation/backend của phiên bản đang dùng.
+**Hint:** Do not treat the illustrative name here as the actual name guaranteed by Spring Modulith. Read the actual observation name from your version's instrumentation/backend.
 
-### Bài 6 — Context propagation
+### Exercise 6 — Context Propagation
 
-Gọi một `@ApplicationModuleListener` bất đồng bộ, ghi lại `traceId`/`parentSpanId` của span bên publisher và listener, cùng `module.identifier` ở từng bên. So sánh khi dùng executor có/không có cơ chế truyền context. Kết luận dựa trên dữ liệu thực tế, không mặc định metadata module tự lan truyền qua thread.
+Invoke an asynchronous `@ApplicationModuleListener`, and record the `traceId`/`parentSpanId` of spans on both the publisher and listener sides, along with `module.identifier` on each side. Compare runs with an executor having/lacking context propagation. Base conclusions on actual telemetry rather than assuming module metadata propagates automatically across threads.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. `Observation.Context` là đối tượng có vòng đời theo operation hay Spring container?
-2. `ObservationHandler` đọc context ở những callback nào?
-3. `ObservationRegistry` có phải trace backend hay không?
-4. `context.put(...)` và `addLowCardinalityKeyValue(...)` khác nhau thế nào?
-5. Vì sao `orderId` không nên là low-cardinality metric tag?
-6. `ModulithContext` kế thừa lớp nào?
-7. `getModule()` và `getInvocation()` cung cấp loại thông tin gì?
-8. Bốn thuộc tính được tài liệu Spring Modulith liệt kê cho module entry span là gì?
-9. `ModulithObservationConvention` có thể tùy chỉnh tên và loại key-values nào?
-10. Vì sao `ObservationFilter` không bảo đảm thay đổi có mặt ở `onStart`?
-11. Trường hợp nào cần thêm `spring-modulith-observability-api` ở compile scope?
-12. Vì sao một module entry span có metadata chính xác nhưng vẫn có thể nằm trong trace khác với publisher?
-13. Metrics `module.events.published` đo publication hay listener completion?
-14. Vì sao nên kiểm tra cả module graph, event metrics và tracing khi kiểm chứng vận hành?
+1. Is `Observation.Context` scoped to an operation's lifecycle or the Spring container?
+2. Which callbacks does an `ObservationHandler` read context in?
+3. Is `ObservationRegistry` a trace backend?
+4. How do `context.put(...)` and `addLowCardinalityKeyValue(...)` differ?
+5. Why shouldn't `orderId` be a low-cardinality metric tag?
+6. Which class does `ModulithContext` extend?
+7. What kinds of information do `getModule()` and `getInvocation()` provide?
+8. What are the four attributes listed by Spring Modulith documentation for a module entry span?
+9. Which name and key-value types can `ModulithObservationConvention` customize?
+10. Why doesn't `ObservationFilter` guarantee changes are visible at `onStart`?
+11. When do you need to add `spring-modulith-observability-api` at compile scope?
+12. Why can a module entry span have accurate module metadata yet appear in a different trace from the publisher?
+13. Does the `module.events.published` metric measure publication or listener completion?
+14. Why should you inspect all three—the module graph, event metrics, and tracing—when verifying runtime behavior?
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-**Observation.Context là nơi giữ metadata và trạng thái của một hoạt động được quan sát.** Spring Modulith dùng `ModulithContext` để gắn ngữ cảnh module/invocation, còn `ModulithObservationConvention` để chọn tên và key-values. Những thuộc tính như `module.identifier`, `module.invocation-type` và `module.method` giúp phân tích các **lần đi vào ranh giới module** trên trace.
+**`Observation.Context` holds the metadata and state of an observed operation.** Spring Modulith uses `ModulithContext` to attach module/invocation context, and `ModulithObservationConvention` to select names and key-values. Attributes such as `module.identifier`, `module.invocation-type`, and `module.method` help analyze **module boundary entries** in traces.
 
-**Low-cardinality metadata** phù hợp cho metrics; **high-cardinality metadata** có thể hữu ích trong tracing nhưng cần kiểm soát độ nhạy cảm/chi phí. **Context của observation** không thay thế **trace context propagation** khi xử lý bất đồng bộ.
+**Low-cardinality metadata** fits metrics; **high-cardinality metadata** can be useful in tracing but requires sensitivity and cost controls. **Observation context** does not replace **trace context propagation** during asynchronous processing.
 
-Để kiểm chứng kiến trúc và vận hành, hãy kết hợp đúng nguồn: **module graph/Actuator** cho ranh giới cấu trúc, **event metrics** cho số lần publish, **module entry spans** cho đường chạy cụ thể, và **Event Publication Registry/logs** cho trạng thái xử lý listener khi cần.
+To verify architecture and operations, combine the right sources: **module graph/Actuator** for structural boundaries, **event metrics** for publication counts, **module entry spans** for specific execution paths, and **Event Publication Registry/logs** for listener processing status when needed.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith 2.2 — Production-ready Features: observability, module entry span và conventions](https://docs.spring.io/spring-modulith/reference/production-ready.html).
+- [Spring Modulith 2.2 — Production-ready Features: observability, module entry spans, and conventions](https://docs.spring.io/spring-modulith/reference/production-ready.html).
 - [Spring Modulith JavaDoc — `ModulithContext`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithContext.html).
 - [Spring Modulith JavaDoc — `ModulithObservationConvention`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservationConvention.html).
 - [Spring Modulith JavaDoc — `ObservedModule`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ObservedModule.html).
 - [Micrometer — Observation Components: Context, handlers, conventions, filters](https://docs.micrometer.io/micrometer/reference/observation/components.html).
-- [Micrometer — Observation Introduction: lifecycle và cardinality](https://docs.micrometer.io/micrometer/reference/observation/introduction.html).
-- [Spring Boot — Observability và context propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
-- [Spring Boot — Tracing và exporters](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).
+- [Micrometer — Observation Introduction: lifecycle and cardinality](https://docs.micrometer.io/micrometer/reference/observation/introduction.html).
+- [Spring Boot — Observability and context propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html).
+- [Spring Boot — Tracing and exporters](https://docs.spring.io/spring-boot/reference/actuator/tracing.html).

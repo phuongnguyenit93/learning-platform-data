@@ -1,46 +1,46 @@
-# Xác minh controller chỉ gọi public application API
+# Verifying Controllers Call Only Public Application APIs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **public theo Java**, **API công bố của application module** và **application API phục vụ use case**.
-2. Tổ chức web adapter để controller gọi một hợp đồng `OrderApplication` công khai, thay vì phụ thuộc trực tiếp vào repository, service triển khai hoặc lớp nội bộ.
-3. Giải thích tại sao `ApplicationModules.verify()` không tự động áp đặt quy tắc **web → public application API** cho những lớp thuộc **cùng một module**.
-4. Dùng **ArchUnit** kiểm tra package `orders.web` không tham chiếu `orders.internal` hoặc mã triển khai nội bộ của module khác.
-5. Dùng **JUnit reflection** để khóa kiểu dependency được inject vào controller và **`@WebMvcTest` + `@MockitoBean`** để xác minh controller thực sự ủy quyền qua application API.
-6. Dùng **`@ApplicationModuleTest` + `MockMvc`** kiểm thử controller cùng implementation thật của module, trong khi mock API của module khác.
-7. Thiết lập quality gate CI kết hợp kiểm chứng cấu trúc, hợp đồng HTTP, sự kiện, database và tích hợp.
+1. Distinguish **Java `public` visibility**, **published application module APIs**, and **use-case application APIs**.
+2. Structure a web adapter so that controllers call a published `OrderApplication` contract instead of directly depending on repositories, service implementations, or internal classes.
+3. Explain why `ApplicationModules.verify()` does not automatically enforce the **web → public application API** rule for classes inside **the same module**.
+4. Use **ArchUnit** to verify that `orders.web` does not reference `orders.internal` or internal implementation code of other modules.
+5. Use **JUnit reflection** to lock down the dependency types injected into a controller and **`@WebMvcTest` + `@MockitoBean`** to verify the controller actually delegates through the application API.
+6. Use **`@ApplicationModuleTest` + `MockMvc`** to test the controller with the module's real implementation while mocking external module APIs.
+7. Set up CI quality gates combining structural verification, HTTP contracts, events, database, and integration tests.
 
-Bài thuộc chương **Web module testing** trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng kiểm chứng ranh giới kiến trúc của Spring Modulith bằng `ApplicationModules`, các quy tắc phụ thuộc, `@ApplicationModuleTest` và các lớp kiểm thử runtime. Trọng tâm bài này không phải viết thêm một bài test HTTP tổng quát, mà là **chứng minh web adapter giao tiếp với application layer qua đúng cổng công khai**.
+This lesson belongs to the **Web module testing** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** track: building skills to verify Spring Modulith architectural boundaries using `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, and runtime test layers. The focus of this lesson is not writing another generic HTTP test, but **proving that the web adapter communicates with the application layer strictly through the published public port**.
 
-> **Phiên bản mã mẫu:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, JUnit 5, Spring MVC và ArchUnit. Các package annotation test MVC có thể thay đổi ở Spring Boot 4; `@MockitoBean` trong ví dụ thuộc `org.springframework.test.context.bean.override.mockito` từ Spring Framework 6.2.
+> **Sample code versions:** Java 17+, Spring Boot 3.4–3.5, Spring Framework 6.2, Spring Modulith 1.3–1.4, JUnit 5, Spring MVC, and ArchUnit. MVC test annotation packages may change in Spring Boot 4; `@MockitoBean` in the examples lives in `org.springframework.test.context.bean.override.mockito` as of Spring Framework 6.2.
 
-## 1. “Chỉ gọi public application API” nghĩa là gì?
+## 1. What Does "Call Only Public Application APIs" Mean?
 
-Trong ứng dụng phân module, controller làm nhiệm vụ **web adapter**: nhận HTTP request, bind/validate dữ liệu, gọi use case và chuyển kết quả thành HTTP response.
+In a modularized application, a controller acts as a **web adapter**: receiving HTTP requests, binding/validating data, invoking a use case, and converting the result into an HTTP response.
 
-Một quy tắc thiết kế hữu ích là:
+A useful design rule is:
 
-> Khi cần thực hiện nghiệp vụ, controller chỉ phụ thuộc vào **hợp đồng application API có chủ đích được module công bố**, không gọi trực tiếp repository, entity manager, lớp triển khai use case hoặc implementation của module khác.
+> When executing business logic, a controller should depend only on **an intentional application API contract published by the module**, rather than directly calling repositories, entity managers, use-case implementation classes, or implementations of other modules.
 
-Quy tắc này **không cấm** controller sử dụng `ResponseEntity`, DTO, mapper hoặc thành phần validation trong web adapter. Từ “chỉ” giới hạn **đường đi từ web layer sang logic ứng dụng và hệ thống bên ngoài**, chứ không có nghĩa controller chỉ được gọi đúng một phương thức Java.
+This rule **does not forbid** a controller from using `ResponseEntity`, DTOs, mappers, or validation components within the web adapter. The word "only" constrains **the path from the web layer to application logic and external systems**, rather than meaning the controller can invoke only one Java method.
 
-Ba khái niệm cần tách biệt:
+Three concepts to keep separate:
 
-| Khái niệm | Ví dụ | Điều nó bảo đảm |
+| Concept | Example | What It Guarantees |
 | --- | --- | --- |
-| **`public` theo Java** | `public class DefaultOrderService` | Package khác có thể tham chiếu nếu module Java/build cho phép |
-| **API được Spring Modulith công bố** | Kiểu `public` trong base package `orders`; hoặc named interface | Module khác được phép tham chiếu theo ranh giới Modulith |
-| **Application API được nhóm thiết kế** | `orders.OrderApplication` với `place(...)` | Web adapter gọi use case thông qua hợp đồng có chủ đích |
+| **Java `public`** | `public class DefaultOrderService` | Other packages can reference it if the Java module/build permits |
+| **API published by Spring Modulith** | `public` types in base package `orders`; or named interfaces | Other modules may reference it under Modulith boundaries |
+| **Team-designed Application API** | `orders.OrderApplication` with `place(...)` | The web adapter invokes use cases through an intentional contract |
 
-Một lớp `public` trong `orders.internal` **không tự thành API của application module**. Ngược lại, một `public OrderRepository` đặt ngay tại base package `orders` có thể vô tình nằm trong API mặc định của module, dù nhóm không muốn công bố repository.
+A `public` class in `orders.internal` **does not automatically become an application module API**. Conversely, a `public OrderRepository` placed directly in the `orders` base package may accidentally land in the module's default API even though the team did not intend to expose the repository.
 
-**Kết luận:** Không thể chỉ dùng modifier `public` để suy rằng một lớp là application API nên được controller gọi.
+**Conclusion:** You cannot rely solely on the `public` modifier to infer that a class is an application API intended for controllers to call.
 
-## 2. Sơ đồ phụ thuộc mong muốn
+## 2. Target Dependency Diagram
 
-Một cách tổ chức phù hợp:
+A clean way to organize it:
 
 ```mermaid
 flowchart LR
@@ -49,34 +49,34 @@ flowchart LR
         W --> A["orders.OrderApplication<br/>public application API"]
         A -.-> S["orders.internal<br/>DefaultOrderApplication"]
     end
-    S --> C["catalog.CatalogStock<br/>API module catalog"]
+    S --> C["catalog.CatalogStock<br/>catalog module API"]
     C -.-> CI["catalog.internal<br/>Stock implementation"]
 ```
 
-Ký hiệu đường liền thể hiện dependency/call của tầng sử dụng; đường nét đứt thể hiện implementation đứng sau một interface. Về hướng phụ thuộc kiểu Java, **implementation phụ thuộc vào interface mà nó implements**, không phải interface `OrderApplication` tham chiếu ngược đến `DefaultOrderApplication`.
+Solid lines represent dependencies/calls from the consuming layer; dashed lines represent implementations backing an interface. In terms of Java type dependencies, **the implementation depends on the interface it implements**, not `OrderApplication` referencing back to `DefaultOrderApplication`.
 
-Theo quy tắc thiết kế của bài:
+Under this lesson's design rule:
 
-- `orders.web.OrderController` được phụ thuộc vào `orders.OrderApplication`, `orders.PlaceOrder`, `orders.OrderReceipt` và các kiểu hỗ trợ web.
-- `orders.web` **không** trực tiếp phụ thuộc vào `orders.internal`.
-- `orders.web` **không** trực tiếp phụ thuộc vào `catalog`; nếu use case cần danh mục, `orders.internal.DefaultOrderApplication` làm việc đó thông qua `catalog.CatalogStock`.
-- `orders.internal` có thể gọi API `catalog` theo các quy tắc liên module, nhưng không được truy cập `catalog.internal`.
+- `orders.web.OrderController` is allowed to depend on `orders.OrderApplication`, `orders.PlaceOrder`, `orders.OrderReceipt`, and web support types.
+- `orders.web` does **not** directly depend on `orders.internal`.
+- `orders.web` does **not** directly depend on `catalog`; if a use case needs catalog data, `orders.internal.DefaultOrderApplication` performs that through `catalog.CatalogStock`.
+- `orders.internal` may call `catalog` APIs according to cross-module rules, but must not access `catalog.internal`.
 
-Một lời gọi trực tiếp từ controller sang `orders.internal.OrderRepository` có thể hợp lệ ở **cấp module** vì cả hai class vẫn thuộc `orders`. Tuy vậy, nó vi phạm **quy tắc phân tầng web → application API** mà chúng ta đang muốn thêm vào.
+A direct call from a controller to `orders.internal.OrderRepository` may be valid at the **module level** because both classes still belong to `orders`. Nevertheless, it violates **the web → application API layering rule** we want to enforce.
 
-## 3. Cấu trúc ví dụ xuyên suốt
+## 3. End-to-End Example Structure
 
 ```text
 src/main/java/com/acme/shop/
 ├── ShopApplication.java
 ├── catalog/
-│   ├── CatalogStock.java                <- API công khai
+│   ├── CatalogStock.java                <- published API
 │   └── internal/
 │       └── DemoCatalogStock.java       <- implementation
 └── orders/
     ├── OrderApplication.java           <- application API
-    ├── PlaceOrder.java                  <- command công khai
-    ├── OrderReceipt.java               <- kết quả công khai
+    ├── PlaceOrder.java                  <- public command
+    ├── OrderReceipt.java               <- public result
     ├── internal/
     │   └── DefaultOrderApplication.java
     └── web/
@@ -91,7 +91,7 @@ src/test/java/com/acme/shop/
     └── OrdersWebModuleTests.java
 ```
 
-Đặt lớp ứng dụng ở package gốc:
+Place the application class in the root package:
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -109,9 +109,9 @@ public class ShopApplication {
 }
 ```
 
-Với cách phát hiện mặc định, `ApplicationModules.of(ShopApplication.class)` có các module `catalog` và `orders`; `orders.web` và `orders.internal` là **package con thuộc cùng module `orders`**.
+With default detection, `ApplicationModules.of(ShopApplication.class)` discovers the `catalog` and `orders` modules; `orders.web` and `orders.internal` are **subpackages belonging to the same `orders` module**.
 
-### API của module catalog
+### `catalog` Module API
 
 ```java
 // src/main/java/com/acme/shop/catalog/CatalogStock.java
@@ -122,7 +122,7 @@ public interface CatalogStock {
 }
 ```
 
-Một implementation đơn giản để ví dụ có thể chạy trong ứng dụng hoàn chỉnh:
+A simple implementation so the example can run in a complete application:
 
 ```java
 // src/main/java/com/acme/shop/catalog/internal/DemoCatalogStock.java
@@ -141,11 +141,11 @@ class DemoCatalogStock implements CatalogStock {
 }
 ```
 
-Đây là implementation demo, **không phải persistence thực**. Trong module test `orders` với `STANDALONE`, bean này không được bootstrap; ta sẽ mock **chính interface công khai** `CatalogStock`.
+This is a demo implementation, **not real persistence**. In `orders` module tests with `STANDALONE`, this bean is not bootstrapped; we will mock **the public interface itself**, `CatalogStock`.
 
-## 4. Khai báo application API của orders
+## 4. Declaring the `orders` Application API
 
-Hợp đồng nghiệp vụ được đặt trực tiếp ở **base package** `com.acme.shop.orders`:
+Business contracts are placed directly in the **base package** `com.acme.shop.orders`:
 
 ```java
 // src/main/java/com/acme/shop/orders/PlaceOrder.java
@@ -172,18 +172,18 @@ public interface OrderApplication {
 }
 ```
 
-Đây là **public application API** của bài:
+This is the lesson's **public application API**:
 
-- `OrderApplication` mô tả **use case**, không lộ cách lưu dữ liệu hoặc gọi catalog.
-- `PlaceOrder` là command rõ dữ liệu cần thiết để đặt hàng.
-- `OrderReceipt` mô tả kết quả tối thiểu để web adapter tạo response.
-- Không có tên implementation, repository hay Spring MVC type trong chữ ký hợp đồng.
+- `OrderApplication` describes the **use case**, without exposing persistence or catalog calls.
+- `PlaceOrder` is a command clearly specifying the data needed to place an order.
+- `OrderReceipt` describes the minimal result for the web adapter to build a response.
+- No implementation names, repositories, or Spring MVC types appear in the contract signature.
 
-Các kiểu trên được công bố ở cấp module Spring Modulith vì nằm trong base package `orders` và là `public`.
+These types are published at the Spring Modulith module level because they reside in the `orders` base package and are `public`.
 
-**Lưu ý:** Một kiểu nằm trong base package là API được framework nhận diện, nhưng vẫn cần nhóm thiết kế quyết định nó có thực sự là **application-facing API** hay không. Kiểm thử bên dưới sẽ khóa một số hợp đồng cụ thể thay vì dựa vào mọi kiểu `public` như nhau.
+**Note:** A type residing in the base package is recognized by the framework as API, yet the design team still decides whether it is genuinely an **application-facing API**. The tests below lock down specific contracts rather than treating every `public` type identically.
 
-## 5. Implementation nghiệp vụ ở internal
+## 5. Business Implementation in `internal`
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/DefaultOrderApplication.java
@@ -221,13 +221,13 @@ class DefaultOrderApplication implements OrderApplication {
 }
 ```
 
-`DefaultOrderApplication` để **package-private** để class ở `orders.web` không thể import trực tiếp theo quy tắc Java. Điều này giảm nguy cơ bypass interface từ bên ngoài package `internal`.
+`DefaultOrderApplication` is kept **package-private** so classes in `orders.web` cannot import it directly under Java visibility rules. This reduces the risk of bypassing the interface from outside `internal`.
 
-Nó vẫn là một Spring `@Service` có thể được tìm thấy qua component scanning. Spring có thể inject bean triển khai interface `OrderApplication` mà controller **không cần biết tên implementation**.
+It remains a Spring `@Service` discoverable via component scanning. Spring can inject the bean implementing `OrderApplication` without the controller **knowing the implementation name**.
 
-Để ví dụ tập trung vào ranh giới dependency, service dùng ID xác định trước và không có database. Trong production, cần sinh ID đúng cách, quản lý transaction, persistence và lỗi nghiệp vụ. `IllegalStateException` ở đây **chưa được ánh xạ thành HTTP error contract**; điều đó thuộc bài kiểm thử response/validation hoặc error advice riêng.
+To keep the example focused on dependency boundaries, the service uses a deterministic ID and no database. In production, generate IDs properly and handle transactions, persistence, and business errors. `IllegalStateException` here is **not yet mapped to an HTTP error contract**; that belongs to dedicated response/validation or error advice tests.
 
-## 6. Controller chỉ gọi application API
+## 6. Controller Calling Only the Application API
 
 ```java
 // src/main/java/com/acme/shop/orders/web/OrderController.java
@@ -288,16 +288,16 @@ public class OrderController {
 }
 ```
 
-Quan sát **phần import và constructor**:
+Inspect **the imports and constructor**:
 
-- Controller dùng `orders.OrderApplication`, `orders.PlaceOrder`, `orders.OrderReceipt`.
-- Controller **không** import `orders.internal.DefaultOrderApplication`.
-- Controller **không** gọi `catalog.CatalogStock` hoặc `catalog.internal.DemoCatalogStock`.
-- Spring MVC DTO `CreateOrderRequest` và `CreatedOrderResponse` là chi tiết **web layer**; controller chuyển chúng qua command/result ở application boundary.
+- The controller uses `orders.OrderApplication`, `orders.PlaceOrder`, `orders.OrderReceipt`.
+- The controller does **not** import `orders.internal.DefaultOrderApplication`.
+- The controller does **not** call `catalog.CatalogStock` or `catalog.internal.DemoCatalogStock`.
+- Spring MVC DTOs `CreateOrderRequest` and `CreatedOrderResponse` are **web layer** details; the controller converts them to/from commands/results at the application boundary.
 
-Trong Spring Modulith, `OrderController` nằm ở `orders.web` nên là **kiểu nội bộ ở cấp Java API của module** theo mặc định. Tuy vậy, nó vẫn công bố một **HTTP endpoint** cho client. API HTTP và API Java liên module là **hai bề mặt khác nhau**.
+In Spring Modulith, `OrderController` resides in `orders.web`, so it is an **internal type at the module's Java API level** by default. Still, it exposes an **HTTP endpoint** to clients. The HTTP API and cross-module Java API are **two distinct surfaces**.
 
-### Hai luồng phụ thuộc cần phân biệt
+### Two Dependency Flows to Distinguish
 
 ```text
 HTTP client
@@ -305,7 +305,7 @@ HTTP client
    v
 OrderController [web adapter]
    |
-   |  chỉ gọi OrderApplication.place(PlaceOrder)
+   |  only calls OrderApplication.place(PlaceOrder)
    v
 OrderApplication [public application API]
    ^
@@ -313,19 +313,19 @@ OrderApplication [public application API]
    |
 DefaultOrderApplication [internal implementation]
    |
-   |  dùng CatalogStock.hasEnough(...)
+   |  uses CatalogStock.hasEnough(...)
    v
-CatalogStock [API của module catalog]
+CatalogStock [catalog module API]
 ```
 
-Tại runtime, controller nhận một instance triển khai `OrderApplication`. Ở cấp dependency Java, **controller trỏ về interface**, còn implementation **implements interface**. Đây là điểm quan trọng để thay đổi implementation mà không kéo repository hay chi tiết persistence vào web adapter.
+At runtime, the controller receives an instance implementing `OrderApplication`. At the Java dependency level, **the controller points to the interface**, while the implementation **implements the interface**. This is crucial for swapping implementations without dragging repositories or persistence details into the web adapter.
 
-## 7. Ví dụ thiết kế sai: web adapter gọi internal
+## 7. Bad Design Example: Web Adapter Calling `internal`
 
-Một anti-pattern hay gặp:
+A common anti-pattern:
 
 ```java
-// MINH HỌA SAI — không đưa vào ứng dụng mẫu
+// BAD EXAMPLE — do not add to the sample app
 package com.acme.shop.orders.web;
 
 import com.acme.shop.orders.internal.PublicOrderRepository;
@@ -348,15 +348,15 @@ class BadOrderController {
 }
 ```
 
-Đoạn code này giả định có `public PublicOrderRepository` trong `orders.internal`. Tên `Public...` và modifier `public` **không khiến repository trở thành application API**. Controller đang bỏ qua `OrderApplication`, phụ thuộc vào chi tiết lưu trữ và có nguy cơ mang quy tắc persistence lên HTTP layer.
+This snippet assumes a `public PublicOrderRepository` in `orders.internal`. The `Public...` name and `public` modifier **do not make the repository an application API**. The controller bypasses `OrderApplication`, depends on storage details, and risks leaking persistence rules up to the HTTP layer.
 
-Điểm tinh vi: vì `orders.web` và `orders.internal` thuộc **cùng module `orders`**, một kiểm tra `ApplicationModules.verify()` có thể vẫn **xanh**. Spring Modulith chủ yếu áp quy tắc giữa **các module được nhận diện**, không mặc định ép mọi class cùng module phải giao tiếp qua interface ở base package.
+Subtlety: because `orders.web` and `orders.internal` belong to **the same `orders` module**, an `ApplicationModules.verify()` check may still **pass**. Spring Modulith primarily enforces rules between **detected modules**, and does not by default force every class within the same module to communicate through base-package interfaces.
 
-Đây là lý do phải bổ sung **quy tắc ArchUnit cấp package/layer** nếu đội muốn bảo vệ thiết kế này tự động.
+This is why you must add **package/layer-level ArchUnit rules** if the team wants to protect this design automatically.
 
-## 8. Kiểm tra vị trí controller và API bằng ApplicationModules
+## 8. Checking Controller and API Placement with ApplicationModules
 
-Bài test thuần kiến trúc:
+A pure architecture test:
 
 ```java
 // src/test/java/com/acme/shop/ModuleArchitectureTests.java
@@ -399,21 +399,21 @@ class ModuleArchitectureTests {
 }
 ```
 
-Hai phương thức test có **giá trị khác nhau**:
+The two test methods provide **different assurances**:
 
-| Kiểm tra | Khẳng định được | Không khẳng định được |
+| Check | What It Asserts | What It Does Not Assert |
 | --- | --- | --- |
-| `getModuleByType(...)` | Controller và interface được gán đúng module `orders` | Controller có đang gọi `orders.internal` không |
-| `getModuleForPackage(...)` | Package web thuộc đúng module | Có đúng một application API được inject không |
-| `verify()` | Các module không vi phạm các ranh giới được Spring Modulith kiểm tra | Adapter trong **cùng module** chỉ đi qua application interface |
+| `getModuleByType(...)` | Controller and interface are assigned to `orders` | Whether the controller calls `orders.internal` |
+| `getModuleForPackage(...)` | Web package belongs to the right module | Whether only an application API is injected |
+| `verify()` | Modules do not violate Spring Modulith-checked boundaries | Whether adapters in **the same module** only go through application interfaces |
 
-**Phân biệt quy tắc framework và quy tắc của nhóm:** Spring Modulith cho phép các class trong cùng module tương tác nội bộ; chính sách “controller chỉ gọi public application API” là **ràng buộc bổ sung**, không phải mặc định `verify()` đã bao phủ.
+**Distinguish framework rules from team rules:** Spring Modulith allows classes inside the same module to interact internally; the policy "controllers call only public application APIs" is an **additional constraint**, not something `verify()` covers by default.
 
-## 9. ArchUnit: cấm web adapter tham chiếu implementation nội bộ
+## 9. ArchUnit: Forbidding Web Adapters from Referencing Internal Implementations
 
-ArchUnit kiểm tra **phụ thuộc giữa các kiểu Java**: field, constructor, method call, chữ ký phương thức, annotation và nhiều loại tham chiếu được phân tích từ bytecode.
+ArchUnit inspects **dependencies between Java types**: fields, constructors, method calls, method signatures, annotations, and various bytecode-level references.
 
-Thêm ArchUnit vào test classpath. Nếu dự án dùng BOM quản lý phiên bản tương thích:
+Add ArchUnit to the test classpath. If the project uses a BOM managing compatible versions:
 
 ```groovy
 dependencies {
@@ -427,9 +427,9 @@ dependencies {
 }
 ```
 
-Nếu dependency management của dự án không quản lý version ArchUnit, khai báo phiên bản tương thích một cách tường minh; không giả định mọi BOM đều quản lý mọi artifact.
+If the project's dependency management does not manage the ArchUnit version, declare a compatible version explicitly; do not assume every BOM manages every artifact.
 
-### Quy tắc 1 — `orders.web` không được phụ thuộc `orders.internal`
+### Rule 1 — `orders.web` Must Not Depend on `orders.internal`
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersWebDependencyRulesTests.java
@@ -461,13 +461,13 @@ class OrdersWebDependencyRulesTests {
 }
 ```
 
-Nếu ai đó sửa `OrderController` để inject `PublicOrderRepository` nằm trong `orders.internal.persistence`, ArchUnit sẽ phát hiện **dependency từ web package vào internal package**, ngay cả khi repository được khai báo `public`.
+If someone modifies `OrderController` to inject `PublicOrderRepository` in `orders.internal.persistence`, ArchUnit catches the **dependency from the web package into the internal package**, even when the repository is `public`.
 
-Quy tắc `dependOnClassesThat()` rộng hơn việc chỉ dò câu lệnh `import` trong source code: nó làm việc trên **quan hệ class được tìm thấy khi import bytecode**. Một dòng import không sử dụng thường không đủ để tạo dependency thực tế; ngược lại, tham chiếu thể hiện trong constructor hoặc lời gọi method sẽ được phân tích.
+`dependOnClassesThat()` goes beyond scanning `import` statements in source text: it operates on **class relationships discovered when importing bytecode**. An unused import line generally is not enough to form an actual dependency; conversely, references appearing in constructors or method calls are analyzed.
 
-### Quy tắc 2 — Controller không gọi trực tiếp module catalog
+### Rule 2 — Controller Does Not Directly Call the `catalog` Module
 
-Giả sử đội quy định mọi nghiệp vụ của endpoint đặt hàng phải đi qua `OrderApplication`. Khi đó web adapter không được bypass application layer để gọi `CatalogStock`:
+Suppose the team mandates that all order-endpoint business logic must flow through `OrderApplication`. Then the web adapter must not bypass the application layer to call `CatalogStock`:
 
 ```java
 @Test
@@ -487,13 +487,13 @@ void webAdapterMustNotCallCatalogDirectly() {
 }
 ```
 
-Đây là **phương thức test bổ sung** trong lớp `OrdersWebDependencyRulesTests`. Quy tắc này mạnh hơn `verify()`: một controller dùng `catalog.CatalogStock` trực tiếp có thể **được Spring Modulith cho phép** vì `CatalogStock` nằm trong API module `catalog`; tuy nhiên nó vi phạm **chính sách controller chỉ điều phối qua OrderApplication** của đội.
+This is an **additional test method** inside `OrdersWebDependencyRulesTests`. This rule is stricter than `verify()`: a controller using `catalog.CatalogStock` directly could be **permitted by Spring Modulith** because `CatalogStock` is part of `catalog`'s module API; however, it violates the team's policy that **controllers coordinate solely through `OrderApplication`**.
 
-Không có một quy tắc mặc định áp dụng tốt cho mọi hệ thống. Một số web adapter chủ đích tổng hợp dữ liệu từ nhiều application API; khi đó đội phải chọn hợp đồng khác hoặc đặt orchestration vào một application service rõ trách nhiệm.
+No single default rule fits every system. Some web adapters intentionally aggregate data from multiple application APIs; in such cases, the team must choose a different contract or place orchestration into a clearly scoped application service.
 
-### Có thể gom hai quy tắc không?
+### Can the Two Rules Be Combined?
 
-Có. Ví dụ cấm web package phụ thuộc vào cả internal module mình và internal module khác:
+Yes. For example, forbidding the web package from depending on either its own module's internals or another module's internals:
 
 ```java
 noClasses()
@@ -505,17 +505,17 @@ noClasses()
         .check(imported);
 ```
 
-Đoạn code này tập trung vào **implementation internals**. Nó chưa cấm `orders.web → catalog.CatalogStock` vì đó là public API module catalog; muốn khóa chính sách **controller chỉ đi qua OrderApplication**, giữ thêm quy tắc 2.
+This snippet focuses on **implementation internals**. It does not forbid `orders.web → catalog.CatalogStock` since that is `catalog`'s public API; to lock down **controllers go only through `OrderApplication`**, keep Rule 2 as well.
 
-### Giới hạn của luật package
+### Limitations of Package Rules
 
-Các luật trên không tự đánh giá **ý nghĩa nghiệp vụ** của một interface. Nếu ai đó tạo `public OrderRepository` trong base package `orders` rồi cho controller inject interface này, luật “không vào `internal`” sẽ vẫn xanh. Đây là lý do cần **hợp đồng constructor và API inventory** ở phần tiếp theo.
+The rules above do not automatically judge the **business semantics** of an interface. If someone puts a `public OrderRepository` in the `orders` base package and injects it into the controller, the "no access to `internal`" rule still passes. That is why **constructor contracts and API inventories** are needed in the next sections.
 
-ArchUnit cũng không chứng minh một dependency được gọi bao nhiêu lần ở runtime hoặc có dùng reflection/dynamic lookup để lấy bean hay không. Với những cơ chế động, cần kiểm thử bổ sung và code review.
+ArchUnit also does not prove how many times a dependency is called at runtime or whether reflection/dynamic lookup is used to obtain beans. For dynamic mechanisms, additional testing and code review are needed.
 
-## 10. Khóa constructor: controller chỉ inject `OrderApplication`
+## 10. Locking Constructors: Controller Injects Only `OrderApplication`
 
-Một assertion JUnit nhỏ có thể cố định **điểm mà controller đi vào application layer**:
+A small JUnit assertion can pin down **the entry point from the controller into the application layer**:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrderControllerSignatureTests.java
@@ -542,10 +542,10 @@ class OrderControllerSignatureTests {
 }
 ```
 
-Nếu developer đổi constructor thành:
+If a developer changes the constructor to:
 
 ```java
-// Minh họa một thay đổi cần bị từ chối:
+// Illustrates a change that should be rejected:
 public OrderController(
         OrderApplication application,
         CatalogStock stock) {
@@ -553,15 +553,15 @@ public OrderController(
 }
 ```
 
-test chữ ký sẽ thất bại vì controller không còn chỉ inject `OrderApplication`. Luật ArchUnit ở phần trước cũng phát hiện dependency `orders.web → catalog`.
+the signature test fails because the controller no longer injects only `OrderApplication`. The ArchUnit rule from the previous section also detects the `orders.web → catalog` dependency.
 
-**Giới hạn:** Test constructor chỉ bảo vệ chữ ký dependency injection. Nó không phát hiện mọi cách gọi static method, factory hoặc `ApplicationContext.getBean(...)`. Vì vậy, đây là **một lớp hợp đồng bổ sung**, không thể thay thế quy tắc ArchUnit hoặc review.
+**Limitation:** Constructor tests only protect dependency-injection signatures. They do not detect static method calls, factories, or `ApplicationContext.getBean(...)`. Hence, this is **a supplementary contract layer**, not a replacement for ArchUnit rules or code review.
 
-Trong dự án lớn, có thể xây một rule kiểm tra mọi `@RestController` trong một namespace được định nghĩa và cho phép một **tập application interfaces** thay vì khóa từng lớp; ví dụ tập `OrderApplication`, `OrderQuery` nếu module thiết kế hai cổng. Nhưng nên xác định tập đó từ **thiết kế use case**, không tự cho phép mọi interface vì tên package khớp.
+In larger projects, you can write a rule checking all `@RestController`s in a defined namespace and allowing a **set of application interfaces** instead of locking one class at a time; e.g., the set `OrderApplication`, `OrderQuery` if a module designs two ports. Still, define that set from **use-case design**, rather than automatically permitting every interface whose package name matches.
 
-## 11. Khóa bề mặt API mặc định
+## 11. Locking Down the Default API Surface
 
-Spring Modulith xem các kiểu `public` trong base package là API mặc định của module. Nếu đội dự kiến base package `orders` chỉ chứa `OrderApplication`, `PlaceOrder` và `OrderReceipt`, hãy bổ sung test inventory cho những kiểu public này.
+Spring Modulith treats `public` types in the base package as the module's default API. If the team expects the `orders` base package to contain only `OrderApplication`, `PlaceOrder`, and `OrderReceipt`, add an inventory test for those public types.
 
 ```java
 package com.acme.shop.orders;
@@ -601,29 +601,29 @@ class OrdersPublishedApiInventoryTests {
 }
 ```
 
-Nếu developer đưa `public OrderRepository` hoặc một public implementation khác ra base package, test này yêu cầu nhóm **xem xét và cập nhật hợp đồng có chủ đích**, thay vì vô tình mở thêm API module.
+If a developer moves `public OrderRepository` or another public implementation into the base package, this test requires the team to **review and intentionally update the contract**, instead of accidentally widening the module API.
 
-Chú ý:
+Notes:
 
-- Luật là ví dụ cho package mẫu **chỉ có ba kiểu public**. Khi có `package-info`, shared API, nested classes hoặc các kiểu mới hợp lệ, hãy điều chỉnh chính sách.
-- So sánh toàn bộ tập `Set` phù hợp với module có hợp đồng đóng, ít thay đổi. Với module cần mở rộng thường xuyên, có thể kiểm tra những kiểu **bắt buộc** và dùng review cho kiểu mới.
-- Đây không phải một lệnh gọi API chính thức “liệt kê public application APIs của Spring Modulith”. Ta dùng ArchUnit đọc classpath để xây **quy tắc đội tự chọn**.
+- This rule is an example for a sample package with **only three public types**. When `package-info`, shared APIs, nested classes, or legitimate new types exist, adjust the policy.
+- Comparing the exact `Set` fits modules with closed, rarely changing contracts. For modules extended frequently, you can verify **mandatory** types and rely on review for new ones.
+- This is not an official "list Spring Modulith public application APIs" API call. We use ArchUnit to read the classpath and build **a team-chosen rule**.
 
-### Named interface thì sao?
+### What About Named Interfaces?
 
-Không phải application API nào cũng phải nằm trực tiếp ở base package. Spring Modulith cho phép công bố package con có `@NamedInterface`:
+Not every application API has to sit directly in the base package. Spring Modulith allows publishing a subpackage with `@NamedInterface`:
 
 ```java
-// Ví dụ thay thế nếu muốn đặt API trong orders.application
+// Alternative example if placing the API in orders.application
 @org.springframework.modulith.NamedInterface("application")
 package com.acme.shop.orders.application;
 ```
 
-Khi đó `OrderApplication` có thể nằm trong `orders.application` và được công bố qua named interface cho **module khác**. Tuy nhiên, controller **trong chính `orders`** vẫn có quyền truy cập nội bộ theo Java nếu visibility cho phép. Named interface **không tự ép** controller chỉ gọi giao diện application; nếu đặt API ở package khác, phải sửa lại **quy tắc ArchUnit và inventory** cho đúng thiết kế.
+Then `OrderApplication` can reside in `orders.application` and be exposed as a named interface to **other modules**. However, controllers **inside `orders` itself** still have Java access to internals if visibility allows. A named interface **does not automatically restrict** controllers to calling only application interfaces; if you place the API in a different package, update **your ArchUnit rules and inventory tests** to match the design.
 
-## 12. `@WebMvcTest`: chứng minh controller gọi đúng application port
+## 12. `@WebMvcTest`: Proving the Controller Calls the Right Application Port
 
-Kiểm tra kiến trúc cho biết controller **được phép phụ thuộc vào những lớp nào**. Để kiểm tra khi một HTTP request tới, controller **có thực sự gọi `OrderApplication.place(...)` với command đúng không**, ta dùng Spring MVC slice test:
+Architecture checks tell us **which classes a controller is allowed to depend on**. To verify that when an HTTP request arrives, the controller **actually calls `OrderApplication.place(...)` with the right command**, use a Spring MVC slice test:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrderControllerSliceTests.java
@@ -679,17 +679,17 @@ class OrderControllerSliceTests {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `@WebMvcTest` khởi tạo **MVC slice** của controller, không chạy `DefaultOrderApplication` thật.
-2. `@MockitoBean OrderApplication` thay thế cổng application để test chỉ tập trung vào **web adapter**.
-3. JUnit gửi JSON, Spring MVC bind vào `CreateOrderRequest`, controller tạo `PlaceOrder`.
-4. `then(application).should().place(command)` xác minh command thực sự được gửi tới đúng interface.
-5. Spring MVC serialize kết quả để trả HTTP 201 và JSON.
+1. `@WebMvcTest` initializes the controller's **MVC slice**, without running the real `DefaultOrderApplication`.
+2. `@MockitoBean OrderApplication` replaces the application port so the test focuses strictly on the **web adapter**.
+3. JUnit sends JSON, Spring MVC binds it to `CreateOrderRequest`, and the controller builds `PlaceOrder`.
+4. `then(application).should().place(command)` verifies the command was actually dispatched to the intended interface.
+5. Spring MVC serializes the result to return HTTP 201 and JSON.
 
-Đây là cách kiểm chứng **hành vi ủy quyền qua interface**. Nó không chứng minh service thật hoạt động, không chứng minh database đã lưu và cũng không đủ ngăn một controller đồng thời gọi implementation khác ở đường code chưa được test. Vì vậy vẫn cần ArchUnit.
+This verifies **delegation behavior through the interface**. It does not prove the real service works, does not prove the database persisted anything, and cannot prevent a controller from also calling another implementation on an untested code path. That is why ArchUnit is still needed.
 
-### Bảo vệ validation ở web boundary
+### Protecting Validation at the Web Boundary
 
 ```java
 @Test
@@ -705,13 +705,13 @@ void invalidRequestNeverCallsApplicationApi() throws Exception {
 }
 ```
 
-Đoạn trên là phương thức bổ sung **trong `OrderControllerSliceTests`**. Nó cần Bean Validation starter/provider trên classpath. Mục tiêu là xác nhận dữ liệu không hợp lệ không được chuyển qua application boundary.
+The snippet above is an additional method **inside `OrderControllerSliceTests`**. It requires a Bean Validation starter/provider on the classpath. The goal is to confirm invalid data is never forwarded across the application boundary.
 
-Nếu có Spring Security, test POST có thể nhận HTTP 401/403 vì chưa xác thực hoặc thiếu CSRF; khi đó hãy cấu hình test principal/CSRF theo chính sách thật thay vì tắt mọi filter để được 201.
+If Spring Security is present, the POST test may receive HTTP 401/403 due to missing authentication or CSRF; in that case, configure a test principal/CSRF per real policy rather than disabling all filters to get 201.
 
-## 13. `@ApplicationModuleTest`: chạy service thật nhưng giữ ranh giới module
+## 13. `@ApplicationModuleTest`: Running Real Services While Preserving Module Boundaries
 
-Sau khi kiểm tra controller riêng, tiếp tục kiểm tra **toàn bộ module `orders`** với implementation thật của application API:
+After testing the controller in isolation, test the **entire `orders` module** with the real implementation of the application API:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersWebModuleTests.java
@@ -767,63 +767,63 @@ class OrdersWebModuleTests {
 }
 ```
 
-Lúc này:
+Here:
 
-- `@ApplicationModuleTest` mặc định `STANDALONE` và `webEnvironment = MOCK`, nên bootstraps các bean của **module `orders`**.
-- `@AutoConfigureMockMvc` cung cấp `MockMvc`.
-- `OrderController` nhận **bean `OrderApplication` thật** được cung cấp bởi `DefaultOrderApplication` trong `orders.internal`.
-- `@MockitoBean CatalogStock` thay thế cổng API của module `catalog` khi module này không được bootstrap.
-- Assertion `stock.hasEnough(...)` chứng minh luồng HTTP đi qua implementation module thật đến **public API của module ngoài**, nhưng vẫn không khởi tạo implementation `catalog.internal`.
+- `@ApplicationModuleTest` defaults to `STANDALONE` and `webEnvironment = MOCK`, bootstrapping beans of **the `orders` module**.
+- `@AutoConfigureMockMvc` provides `MockMvc`.
+- `OrderController` receives the **real `OrderApplication` bean** provided by `DefaultOrderApplication` in `orders.internal`.
+- `@MockitoBean CatalogStock` substitutes the `catalog` module's API port while `catalog` is not bootstrapped.
+- The `stock.hasEnough(...)` assertion proves the HTTP flow runs through the real module implementation up to **the external module's public API**, without instantiating `catalog.internal`'s implementation.
 
 ```mermaid
 flowchart LR
-    M["MockMvc"] --> C["OrderController<br/>thật"]
+    M["MockMvc"] --> C["OrderController<br/>real"]
     C --> A["OrderApplication<br/>interface"]
-    A -.-> S["DefaultOrderApplication<br/>bean thật orders"]
+    A -.-> S["DefaultOrderApplication<br/>real orders bean"]
     S --> K["CatalogStock<br/>MockitoBean"]
 ```
 
-**Không nhầm hai mục tiêu test:**
+**Do not confuse the two test goals:**
 
 | `@WebMvcTest` | `@ApplicationModuleTest` |
 | --- | --- |
-| Controller thật + **mock OrderApplication** | Controller thật + **service OrderApplication thật** |
-| Xác minh mapping, DTO và lời gọi vào application port | Xác minh wiring/call flow bên trong module |
-| Không cần `CatalogStock` vì service thật không chạy | Cần mock `CatalogStock` hoặc bootstrap module `catalog` |
-| Nhanh và hẹp theo MVC slice | Rộng hơn, theo ranh giới module |
+| Real controller + **mock `OrderApplication`** | Real controller + **real `OrderApplication` service** |
+| Verifies mappings, DTOs, and calls to the application port | Verifies wiring/call flow inside the module |
+| Does not need `CatalogStock` because real service does not run | Needs mocked `CatalogStock` or bootstrapped `catalog` module |
+| Fast and narrow MVC slice | Broader, aligned with module boundaries |
 
-Hai kiểu test bổ sung cho nhau. **Đừng đặt `@WebMvcTest` và `@ApplicationModuleTest` trên cùng một lớp**, vì đó là hai cơ chế bootstrap khác nhau. Mỗi test nên có một mục tiêu rõ ràng.
+These two test types complement each other. **Do not place `@WebMvcTest` and `@ApplicationModuleTest` on the same class**, as they are two different bootstrap mechanisms. Each test should have one clear goal.
 
-## 14. Vì sao `verify()` vẫn cần, nhưng chưa đủ?
+## 14. Why `verify()` Is Still Necessary, Yet Insufficient
 
-`ApplicationModules.verify()` kiểm tra những ràng buộc Spring Modulith nhận diện, điển hình như:
+`ApplicationModules.verify()` checks constraints recognized by Spring Modulith, typically:
 
-1. Không có **phụ thuộc vòng** giữa các module.
-2. Không truy cập trái phép vào **kiểu nội bộ của module khác** khi module được cấu hình đóng.
-3. Tuân thủ giới hạn `allowedDependencies` nếu đã khai báo.
+1. No **cyclic dependencies** between modules.
+2. No unauthorized access to **internal types of other modules** when modules are closed.
+3. Compliance with declared `allowedDependencies` limits.
 
-Ví dụ:
+Example:
 
 ```java
 ApplicationModules.of(ShopApplication.class).verify();
 ```
 
-Kết quả:
+Outcomes:
 
-| Phụ thuộc | `verify()` có thể phát hiện sai phạm? | Luật bổ sung nào cần thiết? |
+| Dependency | Can `verify()` Catch Violations? | What Extra Rule Is Needed? |
 | --- | --- | --- |
-| `orders.internal → catalog.CatalogStock` | Hợp lệ nếu API catalog được công bố và không vi phạm hạn chế khác | Không cần cấm nếu là hợp đồng thiết kế |
-| `orders.internal → catalog.internal.DemoCatalogStock` | Có, vì đi vào phần nội bộ module khác | `verify()` bảo vệ ranh giới liên module |
-| `orders.web → orders.internal.PublicOrderRepository` | **Không tự động**, vì cùng module `orders` | ArchUnit cấm web → internal |
-| `orders.web → catalog.CatalogStock` | **Có thể hợp lệ**, vì public API module khác | ArchUnit cấm web gọi module ngoài, buộc đi qua `OrderApplication` |
-| Controller inject `OrderApplication` **và** một interface thứ hai trong base package orders | Vẫn có thể hợp lệ ở cấp module | JUnit constructor signature và review các application port được phép |
-| Controller dùng `ApplicationContext.getBean(...)` bằng reflection/dynamic lookup | Không có bảo đảm phát hiện mọi mục tiêu runtime | Test runtime, giới hạn service locator và code review |
+| `orders.internal → catalog.CatalogStock` | Valid if `catalog` API is published and obeys other constraints | No ban needed if part of intended design |
+| `orders.internal → catalog.internal.DemoCatalogStock` | Yes, because it enters another module's internals | `verify()` guards cross-module boundaries |
+| `orders.web → orders.internal.PublicOrderRepository` | **Not automatically**, because both are in `orders` | ArchUnit forbidding web → internal |
+| `orders.web → catalog.CatalogStock` | **May be valid**, since it is another module's public API | ArchUnit forbidding web from calling external modules directly, forcing `OrderApplication` |
+| Controller injects `OrderApplication` **and** a second interface in `orders` base package | Still valid at module level | JUnit constructor signature and review of allowed application ports |
+| Controller uses `ApplicationContext.getBean(...)` via reflection/dynamic lookup | No guarantee all runtime targets are detected | Runtime tests, restricting service locators, and code review |
 
-Đặc biệt, **API của module** và **hợp đồng application API dành cho controller** không luôn trùng nhau. Module `orders` có thể công bố một `OrderQuery` cho các module khác, nhưng controller tạo đơn chỉ nên được inject `OrderApplication`. Thiết kế này là **quy ước của nhóm** và cần test phù hợp.
+In particular, **a module's API** and **the application API contract meant for controllers** do not always coincide. The `orders` module might expose an `OrderQuery` for other modules, while the order-creation controller should only inject `OrderApplication`. That design is a **team convention** and needs corresponding tests.
 
-## 15. Kiểm tra khi API đặt ở named interface
+## 15. Testing When the API Lives in a Named Interface
 
-Một ứng dụng lớn có thể đặt application-facing API vào package con thay vì base package:
+A large application may place application-facing APIs into a subpackage instead of the base package:
 
 ```text
 orders/
@@ -841,66 +841,66 @@ orders/
 package com.acme.shop.orders.application;
 ```
 
-Annotation này công bố một **named interface của module orders**, không biến `orders.application` thành application module độc lập.
+This annotation publishes a **named interface of the `orders` module**; it does not turn `orders.application` into an independent application module.
 
-Các module khác có thể được cấp quyền sử dụng named interface theo cấu hình:
+Other modules can be granted access to the named interface via configuration:
 
 ```java
-// Ví dụ trong package-info.java của module sử dụng API đó
+// Example in package-info.java of a consuming module
 @org.springframework.modulith.ApplicationModule(
         allowedDependencies = "orders :: application")
 package com.acme.shop.billing;
 ```
 
-**Nhưng đối với controller trong chính module `orders`**, annotation named interface không tự giới hạn loại lớp mà controller gọi. ArchUnit và test hợp đồng constructor vẫn cần chỉnh theo ranh giới mong muốn, ví dụ cho phép `orders.application.OrderApplication` nhưng không cho phép `orders.internal.*`.
+**However, for controllers inside `orders` itself**, a named interface annotation does not automatically restrict which classes a controller calls. ArchUnit and constructor contract tests must still be adjusted to match the desired boundary—for instance, allowing `orders.application.OrderApplication` while forbidding `orders.internal.*`.
 
-Nếu đang dùng cấu trúc ví dụ ở mục 3–13, **không áp đồng thời** quy tắc package mới này mà không di chuyển `OrderApplication` và cập nhật imports, test. Đây là một **phương án tổ chức thay thế**, không phải yêu cầu thêm annotation vào cùng bản mẫu.
+If you are following the example structure in sections 3–13, **do not apply this new package rule simultaneously** without moving `OrderApplication` and updating imports and tests. This is an **alternative structural option**, not an instruction to add the annotation to the same sample.
 
-## 16. Cách thiết kế quality gate trong CI
+## 16. Designing Quality Gates in CI
 
-Một quality gate phù hợp nên có bốn lớp:
+A solid quality gate should have four layers:
 
-| Lớp kiểm tra | Công cụ | Mục tiêu |
+| Verification Layer | Tool | Goal |
 | --- | --- | --- |
-| **Cấu trúc module** | `ApplicationModules.of(...).verify()` | Ranh giới giữa `orders` và `catalog` hợp lệ |
-| **Quy tắc web → application** | ArchUnit | `orders.web` không gọi `orders.internal`, không bypass `orders` để gọi catalog |
-| **Hợp đồng controller** | Reflection JUnit + `@WebMvcTest` | Chỉ inject application port được phê duyệt; HTTP request gọi đúng API |
-| **Tích hợp trong module** | `@ApplicationModuleTest` + MockMvc | Controller + application service thật phối hợp, API ngoài module được mock có chủ đích |
+| **Module structure** | `ApplicationModules.of(...).verify()` | Boundaries between `orders` and `catalog` are valid |
+| **Web → application rules** | ArchUnit | `orders.web` does not call `orders.internal`, nor bypass `orders` to call `catalog` |
+| **Controller contract** | JUnit reflection + `@WebMvcTest` | Only approved application ports are injected; HTTP requests invoke the right API |
+| **In-module integration** | `@ApplicationModuleTest` + MockMvc | Controller + real application service collaborate; external module APIs intentionally mocked |
 
-Với Gradle đã cấu hình JUnit 5 và dependencies:
+With Gradle configured for JUnit 5 and dependencies:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc Maven:
+Or Maven:
 
 ```bash
 ./mvnw test
 ```
 
-Trên CI, cần bảo đảm các lớp test kiến trúc, slice test và module test đều nằm trong **task/profile thực sự được chạy**. Nếu integration tests sử dụng Testcontainers, database hoặc broker ở một task riêng, hãy cấu hình quality gate chạy thêm task đó khi có thay đổi liên quan.
+In CI, ensure architecture tests, slice tests, and module tests are all included in **tasks/profiles that actually execute**. If integration tests use Testcontainers, databases, or brokers in a separate task, configure the quality gate to run that task as well on relevant changes.
 
-### Ví dụ một pull request cố tình vi phạm
+### Example of an Intentionally Violating Pull Request
 
-Giả sử developer sửa `OrderController` để gọi thẳng một public repository tại `orders.internal.persistence`:
+Suppose a developer edits `OrderController` to directly call a public repository in `orders.internal.persistence`:
 
-| Test | Kết quả có thể thấy | Ý nghĩa |
+| Test | Possible Observed Outcome | Meaning |
 | --- | --- | --- |
-| `ApplicationModules.verify()` | Vẫn xanh | Đây là phụ thuộc **bên trong orders** |
-| ArchUnit `webAdapterMustNotDependOnOrdersImplementation` | **Đỏ** | Web adapter đang truy cập implementation nội bộ |
-| `controllerInjectsOnlyPublishedApplicationPort` | **Đỏ** nếu constructor bị đổi | Controller đã thêm dependency ngoài hợp đồng |
-| `@WebMvcTest` | Có thể đỏ vì thiếu mock hoặc lời gọi khác | Hợp đồng tương tác với application port thay đổi |
-| `@ApplicationModuleTest` | Có thể vẫn xanh nếu flow trả response đúng | Kiểm thử chức năng không thay thế ranh giới kiến trúc |
+| `ApplicationModules.verify()` | Still green | The dependency is **inside `orders`** |
+| ArchUnit `webAdapterMustNotDependOnOrdersImplementation` | **Red** | Web adapter is accessing internal implementation |
+| `controllerInjectsOnlyPublishedApplicationPort` | **Red** if constructor changed | Controller added an out-of-contract dependency |
+| `@WebMvcTest` | Likely red from missing mock or changed calls | Interaction contract with application port changed |
+| `@ApplicationModuleTest` | Might stay green if flow still returns right response | Functional testing does not replace architectural boundaries |
 
-Không sửa test chỉ để “xanh trở lại” bằng cách cho phép mọi package `internal`. Hãy quyết định: phụ thuộc mới có đúng thiết kế không? Nếu cần thêm application use case, mở rộng **public application API** và cập nhật các kiểm tra theo quyết định kiến trúc.
+Do not change tests just to "turn green again" by allowing all `internal` packages. Decide: is the new dependency architecturally sound? If a new application use case is needed, extend the **public application API** and update checks per the architectural decision.
 
-### Khi thêm endpoint mới
+### When Adding a New Endpoint
 
-Khi nhóm bổ sung `GET /orders/{id}`, có thể thiết kế thêm `OrderQuery` làm API truy vấn, thay vì cho controller inject repository:
+When the team adds `GET /orders/{id}`, design an `OrderQuery` as a query API instead of letting the controller inject a repository:
 
 ```java
-// Ví dụ public application API mới tại com.acme.shop.orders
+// Example new public application API in com.acme.shop.orders
 package com.acme.shop.orders;
 
 import java.util.Optional;
@@ -910,81 +910,81 @@ public interface OrderQuery {
 }
 ```
 
-Sau khi phê duyệt use case mới:
+After approving the new use case:
 
-1. Cập nhật API inventory nếu đang khóa danh sách kiểu public.
-2. Cập nhật constructor rule để cho phép `OrderApplication` và `OrderQuery`, thay vì cấm mọi phụ thuộc mới.
-3. Giữ nguyên luật ArchUnit cấm controller tham chiếu `orders.internal`.
-4. Thêm `@WebMvcTest` và `@ApplicationModuleTest` cho endpoint mới.
+1. Update the API inventory if locking down the list of public types.
+2. Update the constructor rule to permit `OrderApplication` and `OrderQuery`, rather than banning all new dependencies.
+3. Keep the ArchUnit rule forbidding controllers from referencing `orders.internal`.
+4. Add `@WebMvcTest` and `@ApplicationModuleTest` for the new endpoint.
 
-Quality gate nên **bảo vệ kiến trúc có chủ đích**, không biến mọi thay đổi API hợp lệ thành lỗi không thể xử lý.
+Quality gates should **protect intentional architecture**, not turn every legitimate API evolution into an unresolvable failure.
 
-## 17. Chẩn đoán những nhầm lẫn thường gặp
+## 17. Diagnosing Common Confusions
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `verify()` xanh nhưng controller inject repository | Repository và controller ở cùng `orders` | Bổ sung ArchUnit rule web → internal và constructor contract |
-| Lớp `public` trong `orders.internal` bị tưởng là API | Nhầm Java visibility với Spring Modulith API | Đọc base package/named interfaces; không dùng `public` đơn độc |
-| Đặt interface ở `orders.application` nhưng module khác không dùng được | Package con mặc định là nội bộ | Công bố named interface hoặc chuyển API về base package |
-| Controller nằm ở `orders.web` nhưng API vẫn gọi được từ HTTP | API Java module và API HTTP khác nhau | Hiểu rằng kiểu controller nội bộ vẫn có thể phục vụ route |
-| `@WebMvcTest` không tìm thấy `OrderApplication` | MVC slice không bootstrap service nghiệp vụ | Dùng `@MockitoBean OrderApplication` |
-| `@ApplicationModuleTest` thiếu bean `CatalogStock` | `STANDALONE` không bootstrap `catalog` | Dùng `@MockitoBean CatalogStock` hoặc mở rộng bootstrap có mục tiêu |
-| HTTP test xanh nhưng ArchUnit đỏ | Endpoint chạy đúng nhưng bypass ranh giới tầng | Sửa dependency để controller gọi application port |
-| ArchUnit đỏ sau refactor hợp lệ | Package/API hoặc quy tắc đã đổi theo quyết định mới | Xem lại hợp đồng và cập nhật test có giải thích |
-| Test validation trả 403 thay vì 400 | Spring Security/CSRF chạy trước validation | Cung cấp principal/CSRF phù hợp thay vì tắt security tùy tiện |
-| Module test chạy nhưng database/sự kiện lỗi ở production | Bản mẫu dùng mock hoặc không có persistence | Thêm test transaction, event, database, integration |
-| Controller dùng reflection/service locator mà ArchUnit không bắt hết | Phân tích tĩnh có giới hạn với dependency động | Tránh service locator khi không cần; thêm review và kiểm thử runtime |
+| `verify()` passes yet controller injects repository | Repository and controller are both in `orders` | Add web → internal ArchUnit rule and constructor contract |
+| `public` class in `orders.internal` mistaken for API | Confusing Java visibility with Spring Modulith API | Inspect base package/named interfaces; don't rely on `public` alone |
+| Interface placed in `orders.application` unusable by other modules | Subpackages are internal by default | Publish named interface or move API to base package |
+| Controller in `orders.web` still serves HTTP requests | Java module API and HTTP API are separate surfaces | Understand that internal controller types can still serve routes |
+| `@WebMvcTest` cannot find `OrderApplication` | MVC slice does not bootstrap business services | Use `@MockitoBean OrderApplication` |
+| `@ApplicationModuleTest` missing `CatalogStock` bean | `STANDALONE` does not bootstrap `catalog` | Use `@MockitoBean CatalogStock` or expand bootstrap purposefully |
+| HTTP tests pass while ArchUnit fails | Endpoint works functionally yet bypasses layer boundaries | Fix dependency so controller calls application port |
+| ArchUnit fails after valid refactoring | Packages/APIs or rules changed per new decision | Review contract and update tests with rationale |
+| Validation test returns 403 instead of 400 | Spring Security/CSRF runs before validation | Supply appropriate principal/CSRF instead of disabling security arbitrarily |
+| Module tests pass yet database/events fail in production | Sample uses mocks or no persistence | Add transaction, event, database, and integration tests |
+| Controller uses reflection/service locator missed by ArchUnit | Static analysis has limits for dynamic dependencies | Avoid unnecessary service locators; add code review and runtime tests |
 
-### Quy trình điều tra
+### Investigation Workflow
 
-1. **Nhìn dependency constructor và import** của controller. Có `OrderApplication` hay có implementation/repository?
-2. **Xác nhận module owner** bằng `ApplicationModules.getModuleByType(...)` và kiểm tra `verify()`.
-3. **Chạy ArchUnit** với rule web → internal và web → module ngoài theo hợp đồng.
-4. **Chạy MVC slice test** để xác nhận request gọi đúng application port.
-5. **Chạy module integration test** để xác nhận controller và service thật trong module phối hợp.
-6. **Nếu có side effect**, chạy thêm test database, sự kiện và tích hợp phù hợp.
+1. **Inspect constructor dependencies and imports** of the controller. Is there `OrderApplication`, or are there implementations/repositories?
+2. **Confirm module ownership** with `ApplicationModules.getModuleByType(...)` and check `verify()`.
+3. **Run ArchUnit** for web → internal and web → external module rules per contract.
+4. **Run MVC slice tests** to confirm requests invoke the right application port.
+5. **Run module integration tests** to confirm the controller collaborates with real module services.
+6. **If side effects exist**, run corresponding database, event, and integration tests.
 
-## 18. Bài thực hành
+## 18. Hands-On Exercise
 
-**Bối cảnh:** Đội đang review module `orders`. Một developer muốn rút ngắn code bằng cách inject repository hoặc `CatalogStock` trực tiếp vào `OrderController`. Bạn cần thiết kế kiểm thử để chỉ cho phép controller gọi **application API đã được công bố và phê duyệt**.
+**Scenario:** The team is reviewing the `orders` module. A developer wants to shorten the code by injecting a repository or `CatalogStock` directly into `OrderController`. You need to design tests allowing the controller to call **only published and approved application APIs**.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo `ShopApplication`, hai module `orders`, `catalog` và cây package ở mục 3.
-2. Tạo `OrderApplication`, `PlaceOrder`, `OrderReceipt` tại base package `orders`; đặt implementation ở `orders.internal`.
-3. Tạo `OrderController` tại `orders.web`, chỉ inject `OrderApplication`.
-4. Viết `ModuleArchitectureTests` để xác nhận owner của controller/interface và chạy `verify()`.
-5. Viết ArchUnit rule cấm `orders.web → orders.internal`; thêm rule cấm `orders.web → catalog` nếu đó là chính sách team.
-6. Viết `OrderControllerSignatureTests` xác nhận chỉ có constructor với tham số `OrderApplication`.
-7. Dùng `@WebMvcTest(OrderController.class)` và `@MockitoBean OrderApplication`; gửi POST JSON, kiểm tra 201 và xác minh `place(PlaceOrder)` được gọi.
-8. Dùng `@ApplicationModuleTest` + `MockMvc`, mock `CatalogStock` để test controller và implementation thật của `orders`.
-9. Trên nhánh thực hành, tạo `public PublicOrderRepository` ở `orders.internal`, rồi cho controller phụ thuộc trực tiếp vào class này. Quan sát **`verify()` có thể vẫn xanh**, trong khi ArchUnit và constructor rule thất bại. Khôi phục đúng ranh giới.
-10. Thử cho controller inject `CatalogStock` trực tiếp; so sánh kết quả `verify()` và luật web → catalog.
-11. Thêm một API truy vấn mới `OrderQuery` theo use case thật; cập nhật inventory/constructor assertion **có chủ đích** và chạy lại CI.
-12. Nếu module lưu đơn vào database hay phát `OrderPlaced`, tạo thêm test persistence/transaction và event; không xem kết quả HTTP 201 là bằng chứng các tác vụ đó đã hoàn tất.
+1. Create `ShopApplication`, the `orders` and `catalog` modules, and the package tree from section 3.
+2. Create `OrderApplication`, `PlaceOrder`, and `OrderReceipt` in the `orders` base package; put the implementation in `orders.internal`.
+3. Create `OrderController` in `orders.web`, injecting only `OrderApplication`.
+4. Write `ModuleArchitectureTests` to verify controller/interface ownership and run `verify()`.
+5. Write an ArchUnit rule forbidding `orders.web → orders.internal`; add a rule forbidding `orders.web → catalog` if that matches team policy.
+6. Write `OrderControllerSignatureTests` asserting only a constructor with parameter `OrderApplication` exists.
+7. Use `@WebMvcTest(OrderController.class)` and `@MockitoBean OrderApplication`; send a JSON POST, assert 201, and verify `place(PlaceOrder)` was invoked.
+8. Use `@ApplicationModuleTest` + `MockMvc`, mocking `CatalogStock` to test the controller with `orders`'s real implementation.
+9. On a practice branch, create `public PublicOrderRepository` in `orders.internal`, and make the controller depend on it directly. Observe that **`verify()` may still pass**, while ArchUnit and constructor rules fail. Restore the proper boundary.
+10. Try injecting `CatalogStock` directly into the controller; compare `verify()` and the web → catalog rule results.
+11. Add a new query API `OrderQuery` for a real use case; update the inventory/constructor assertions **intentionally** and rerun CI.
+12. If the module persists orders to a database or publishes `OrderPlaced`, create additional persistence/transaction and event tests; do not treat HTTP 201 as proof those tasks completed.
 
-**Tiêu chí hoàn thành:** Bạn giải thích được vì sao `public` không đủ để định nghĩa application API; viết được rule cấm controller tham chiếu implementation; kiểm tra cả chữ ký và hành vi controller; chứng minh cùng module vẫn cần policy phân tầng bổ sung ngoài `verify()`; đồng thời tích hợp các kiểm thử vào quality gate.
+**Completion criteria:** You can explain why `public` alone is insufficient to define an application API; write rules forbidding controllers from referencing implementations; test both controller signatures and behavior; show why same-module code still needs layering policies beyond `verify()`; and integrate these checks into quality gates.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Lớp `public OrderRepository` nằm trong `orders.internal` có tự trở thành API được Spring Modulith công bố không?
-2. Vì sao controller và repository cùng thuộc `orders` có thể không bị `verify()` từ chối dù controller gọi repository trực tiếp?
-3. Sự khác nhau giữa **Java public**, **application module API** và **application use-case API** là gì?
-4. ArchUnit rule `noClasses().that().resideInAPackage("..orders.web..").should().dependOnClassesThat().resideInAPackage("..orders.internal..")` bảo vệ điều gì?
-5. Vì sao cần kiểm tra constructor của `OrderController` nếu đã có ArchUnit cấm import `internal`?
-6. `@WebMvcTest` với `@MockitoBean OrderApplication` chứng minh điều gì mà test `ApplicationModules.getModuleByType(...)` không thể chứng minh?
-7. `@ApplicationModuleTest` với `@MockitoBean CatalogStock` khác gì với `@WebMvcTest` mock `OrderApplication`?
-8. Named interface giúp module **khác** truy cập API ở package con ra sao? Nó có tự cấm controller cùng module truy cập internal không?
-9. Tại sao một test HTTP 201 không thể thay thế test kiến trúc, sự kiện hoặc transaction?
-10. Khi thêm `OrderQuery` theo use case mới, cần cập nhật và giữ nguyên những quy tắc quality gate nào?
+1. Does a `public OrderRepository` class in `orders.internal` automatically become a Spring Modulith published API?
+2. Why might `verify()` not reject a controller directly calling a repository when both reside in `orders`?
+3. What is the difference between **Java public**, **application module API**, and **application use-case API**?
+4. What does the ArchUnit rule `noClasses().that().resideInAPackage("..orders.web..").should().dependOnClassesThat().resideInAPackage("..orders.internal..")` protect?
+5. Why is it useful to check `OrderController`'s constructor even when ArchUnit already forbids importing `internal`?
+6. What does `@WebMvcTest` with `@MockitoBean OrderApplication` prove that `ApplicationModules.getModuleByType(...)` cannot prove?
+7. How does `@ApplicationModuleTest` with `@MockitoBean CatalogStock` differ from `@WebMvcTest` mocking `OrderApplication`?
+8. How do named interfaces let **other** modules access an API in a subpackage? Do they automatically prevent same-module controllers from accessing internals?
+9. Why can't an HTTP 201 test replace architecture, event, or transaction tests?
+10. When adding `OrderQuery` for a new use case, which quality gate rules should be updated and which should remain unchanged?
 
-## Tổng kết
+## Summary
 
-Để **xác minh controller chỉ gọi public application API**, cần nhiều hơn một HTTP test hoặc `ApplicationModules.verify()`. Spring Modulith xác định API module theo **base package/named interface** và kiểm chứng ranh giới **giữa các module**, nhưng không tự áp chính sách phân tầng **controller → application interface → internal implementation** bên trong cùng module. Hãy đặt hợp đồng use case như `OrderApplication` ở API được công bố, để controller inject interface thay vì repository hoặc implementation. Dùng **ArchUnit** chặn web adapter tham chiếu `internal`/module ngoài, **JUnit** khóa chữ ký dependency, **`@WebMvcTest`** xác nhận lời gọi qua cổng application và **`@ApplicationModuleTest`** kiểm tra wiring thật trong module. Chạy tất cả trong CI cùng `verify()`, và bổ sung kiểm thử sự kiện, database, tích hợp khi module có hành vi runtime tương ứng.
+To **verify controllers call only public application APIs**, you need more than a single HTTP test or `ApplicationModules.verify()`. Spring Modulith defines module APIs via **base packages/named interfaces** and verifies boundaries **between modules**, without automatically enforcing **controller → application interface → internal implementation** layering inside the same module. Place use-case contracts like `OrderApplication` in the published API, and have controllers inject interfaces rather than repositories or implementations. Use **ArchUnit** to block web adapters from referencing `internal`/external modules, **JUnit** to lock dependency signatures, **`@WebMvcTest`** to confirm calls through the application port, and **`@ApplicationModuleTest`** to test real wiring inside the module. Run everything in CI alongside `verify()`, and add event, database, and integration tests when modules have corresponding runtime behavior.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Fundamentals: Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals: Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

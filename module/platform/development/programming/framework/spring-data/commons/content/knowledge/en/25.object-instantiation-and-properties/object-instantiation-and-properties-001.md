@@ -1,126 +1,126 @@
-# Hai giai đoạn dựng đối tượng và gán giá trị từ dữ liệu
+# Two Phases: Object Instantiation and Property Population from Data
 
-## 1. Bài toán: từ dữ liệu lưu trữ đến một đối tượng Java
+## 1. The Problem: From Stored Data to a Java Object
 
-Khi gọi một repository để đọc dữ liệu, ứng dụng thường nhận ngay một đối tượng domain:
+When calling a repository to read data, the application typically receives a domain object directly:
 
 ```java
 Optional<Product> result = productRepository.findById(101L);
 ```
 
-Ở những module sử dụng hạ tầng object mapping của Spring Data, phía sau kết quả đó là một quá trình chuyển dữ liệu thành object. Hạ tầng phải trả lời hai câu hỏi khác nhau:
+In modules that use Spring Data's object mapping infrastructure, behind that result is a process that converts data into an object. The infrastructure must answer two distinct questions:
 
-1. **Làm cách nào tạo ra instance ban đầu?**
-2. **Sau khi có instance, còn thuộc tính persistent nào cần nhận giá trị?**
+1. **How is the initial instance created?**
+2. **After the instance exists, which persistent properties still need to receive values?**
 
-Đó là hai giai đoạn **khởi tạo đối tượng** (*object instantiation*) và **gán thuộc tính** (*property population*). Giai đoạn đầu dùng constructor hoặc factory method phù hợp. Giai đoạn sau đưa các giá trị còn lại vào đối tượng bằng cơ chế cập nhật mà mapping hỗ trợ.
+These are the two phases of **object instantiation** and **property population**. The first phase uses an appropriate constructor or factory method. The second phase supplies the remaining values to the object through an update mechanism supported by the mapping.
 
-Trong **SPRING_DATA_COMMONS**, đây là nền tảng để hiểu metadata của domain, mô hình mutable/immutable và cách các module lưu trữ tái tạo dữ liệu. Nó cũng giúp phân biệt phần chung của Spring Data với hành vi riêng của một datastore.
+In **SPRING_DATA_COMMONS**, this is the foundation for understanding domain metadata, mutable/immutable models, and how store modules reconstruct data. It also helps distinguish what is common across Spring Data from behavior specific to a datastore.
 
-Phạm vi cần lưu ý: không phải mọi repository Spring Data đều tự trực tiếp dùng cùng một bộ chuyển đổi đối tượng. Chẳng hạn, với Spring Data JPA, persistence provider chịu trách nhiệm chính về materialization của entity theo quy tắc JPA. Không dùng các ví dụ constructor của bộ mapping Commons dưới đây để kết luận rằng một JPA entity có thể bỏ mọi yêu cầu của JPA.
+Important scope note: not every Spring Data repository directly uses the same object converter. For example, with Spring Data JPA, the persistence provider is primarily responsible for entity materialization according to JPA rules. Do not use the Commons mapping constructor examples below to conclude that a JPA entity can omit all JPA requirements.
 
-## 2. Mô hình hai giai đoạn
+## 2. The Two-Phase Model
 
-### 2.1. Giai đoạn một: tạo instance ban đầu
+### 2.1. Phase One: Creating the Initial Instance
 
-Hạ tầng mapping sử dụng metadata của kiểu domain để xác định một creator thích hợp. Creator có thể là constructor hoặc factory method mà cơ chế mapping nhận diện.
+The mapping infrastructure uses the domain type's metadata to determine an appropriate creator. A creator can be a constructor or a factory method recognized by the mapping mechanism.
 
-Các tham số creator được lấy từ dữ liệu nguồn theo metadata, rồi chuyển đổi sang kiểu đích khi cần. Creator nhận những giá trị đó và tạo instance ban đầu.
+Creator arguments are retrieved from the source data according to metadata and converted to the target type when needed. The creator receives those values and creates the initial instance.
 
-Ví dụ, với constructor:
+For example, with the constructor:
 
 ```java
 Product(String name)
 ```
 
-hạ tầng cần resolve giá trị của thuộc tính `name` và gọi constructor tương ứng. Sau thời điểm này đã tồn tại một `Product`, nhưng chưa thể kết luận mọi thuộc tính persistent của nó đã có giá trị từ nguồn dữ liệu.
+the infrastructure needs to resolve the value of the `name` property and invoke the corresponding constructor. At this point a `Product` exists, yet you cannot conclude that all of its persistent properties already hold values from the data source.
 
-### 2.2. Giai đoạn hai: hoàn thiện thuộc tính còn lại
+### 2.2. Phase Two: Populating the Remaining Properties
 
-Sau khi tạo instance, hạ tầng xem xét các thuộc tính persistent chưa được cung cấp qua creator. Tùy metadata và khả năng cập nhật, nó có thể:
+After creating the instance, the infrastructure examines the persistent properties not supplied through the creator. Depending on metadata and mutability capabilities, it may:
 
-- Gán trực tiếp vào field.
-- Gọi setter khi cấu hình property access yêu cầu.
-- Gọi phương thức `with...` để nhận một bản sao mới của object immutable.
-- Dùng cơ chế tạo bản sao qua persistence constructor nếu cấu trúc model và mapping hỗ trợ.
+- Assign directly to the field.
+- Invoke a setter when property access configuration requires it.
+- Invoke a `with...` method to obtain a new copy of an immutable object.
+- Use a copy creation mechanism via the persistence constructor if the model structure and mapping support it.
 
-Thuộc tính đã được truyền vào creator không cần được gán lại trong lượt population thông thường. Nếu creator đã nhận đủ mọi thuộc tính cần materialize, giai đoạn population có thể không còn việc phải làm.
+Properties already passed into the creator do not need to be reassigned during normal population. If the creator already received all properties that need to be materialized, the population phase may have no work left to do.
 
 ```mermaid
 flowchart TD
-    A[Dữ liệu từ datastore] --> B[Đọc metadata của kiểu domain]
-    B --> C[Resolve tham số cho creator]
-    C --> D[Gọi constructor hoặc factory]
-    D --> E[Instance ban đầu]
-    E --> F{Còn thuộc tính cần population?}
-    F -->|Không| I[Trả đối tượng kết quả]
-    F -->|Có| G[Xử lý identifier nếu chưa qua creator]
-    G --> H[Gán các thuộc tính còn lại]
+    A[Data from datastore] --> B[Read domain type metadata]
+    B --> C[Resolve arguments for creator]
+    C --> D[Invoke constructor or factory]
+    D --> E[Initial instance]
+    E --> F{Any properties remaining for population?}
+    F -->|No| I[Return resulting object]
+    F -->|Yes| G[Handle identifier if not via creator]
+    G --> H[Populate remaining properties]
     H --> I
 ```
 
-Sơ đồ diễn tả trách nhiệm logic. Một converter có thể đọc và chuyển đổi từng giá trị đúng lúc cần; không bắt buộc toàn bộ dữ liệu phải được chuyển thành một map trung gian trước khi gọi constructor.
+The diagram illustrates logical responsibilities. A converter can read and convert each value right when needed; it is not required to transform all data into an intermediate map before invoking the constructor.
 
-### 2.3. Hai giai đoạn không đồng nghĩa với hai instance
+### 2.3. Two Phases Do Not Mean Two Instances
 
-Với object mutable, hai giai đoạn thường cập nhật cùng một instance. Với object immutable, population có thể tạo bản sao, khiến instance cuối khác instance ban đầu.
+With a mutable object, the two phases typically update the same instance. With an immutable object, population may create copies, making the final instance different from the initial instance.
 
-Vì vậy, cần phân biệt:
+Therefore, it is important to distinguish:
 
-- **Instance ban đầu:** kết quả trực tiếp của creator.
-- **Instance hiện tại:** object mới nhất sau từng bước cập nhật.
-- **Instance kết quả:** object cuối cùng được converter trả cho phía gọi.
+- **Initial instance:** the direct result of the creator.
+- **Current instance:** the latest object after each update step.
+- **Resulting instance:** the final object returned by the converter to the caller.
 
-Phân biệt này đặc biệt quan trọng khi đọc code mapping hoặc tự viết converter.
+This distinction is especially important when reading mapping code or writing a custom converter.
 
-## 3. Metadata nối dữ liệu nguồn với thuộc tính domain
+## 3. Metadata Connects Source Data to Domain Properties
 
-### 3.1. Không chỉ nhìn tên field trong dữ liệu
+### 3.1. More Than Just Looking at Field Names in Data
 
-Hạ tầng cần biết nhiều hơn danh sách field của một lớp Java:
+The infrastructure needs to know more than the list of fields in a Java class:
 
-| Thông tin metadata | Vai trò khi dựng đối tượng |
+| Metadata information | Role during object construction |
 |---|---|
-| Kiểu domain | Xác định loại object cần tạo |
-| Creator được chọn | Xác định constructor/factory và danh sách tham số |
-| Thuộc tính persistent | Xác định phần trạng thái thuộc mô hình lưu trữ |
-| Identifier | Nhận diện đối tượng, có thể cần population sớm |
-| Kiểu thuộc tính | Hỗ trợ chuyển đổi dữ liệu sang kiểu Java |
-| Tên lưu trữ và tên thuộc tính | Kết nối schema nguồn với domain |
-| Chiến lược access | Xác định dùng field, setter hoặc đường cập nhật khác |
-| Thuộc tính transient | Loại khỏi population persistent thông thường |
+| Domain type | Determines the kind of object to create |
+| Selected creator | Determines the constructor/factory and parameter list |
+| Persistent properties | Determines the state belonging to the storage model |
+| Identifier | Identifies the object; may need early population |
+| Property type | Supports converting data to Java types |
+| Storage name and property name | Connects the source schema to the domain |
+| Access strategy | Determines whether to use field, setter, or another update path |
+| Transient properties | Excluded from normal persistent population |
 
-Trong hạ tầng Commons, các abstraction như `PersistentEntity` và `PersistentProperty` biểu diễn metadata tương ứng ở cấp kiểu và cấp thuộc tính. Module lưu trữ bổ sung cách diễn giải cụ thể cho nguồn dữ liệu của nó.
+In the Commons infrastructure, abstractions such as `PersistentEntity` and `PersistentProperty` represent metadata at the type and property levels respectively. Store modules add specific interpretations for their own data sources.
 
-Nếu datastore dùng tên `product_name` còn domain dùng `name`, quy tắc mapping tên của module phải nối hai tên này. Không có quy tắc chung rằng tham số constructor luôn phải mang nguyên tên cột hoặc tên field trong datastore.
+If the datastore uses the name `product_name` while the domain uses `name`, the module's naming rules must connect the two names. There is no universal rule that constructor parameters must always carry the exact column or field name from the datastore.
 
-### 3.2. Constructor nhận giá trị dữ liệu, không tự nhận Spring bean
+### 3.2. Constructors Receive Data Values, Not Automatically Spring Beans
 
-Constructor domain không phải constructor của một service được autowire theo cách thông thường.
+A domain constructor is not the constructor of a service autowired in the usual way.
 
 ```java
 Product(String name)
 ```
 
-Ở ngữ cảnh materialization, `name` là giá trị cần resolve từ dữ liệu và metadata. Hạ tầng không tìm một Spring bean kiểu `String` để inject vào tham số đó.
+In a materialization context, `name` is a value to be resolved from data and metadata. The infrastructure does not look for a Spring bean of type `String` to inject into that parameter.
 
-Tương tự, thêm một tham số `PricingService` vào persistence constructor không tự làm service ấy được inject. Nếu tham số không có cách resolve phù hợp với mapping đang dùng, quá trình đọc có thể thất bại.
+Similarly, adding a `PricingService` parameter to a persistence constructor does not automatically inject that service. If the parameter has no resolution path compatible with the active mapping, reading may fail.
 
-Domain object được mapper tạo ra cũng không tự trở thành một Spring bean. Điều này khác với một entity đang được quản lý trong persistence context của JPA; hai khái niệm quản lý có mục đích và vòng đời khác nhau.
+Domain objects created by a mapper also do not automatically become Spring beans. This differs from an entity managed inside a JPA persistence context; the two management concepts have different purposes and lifecycles.
 
-### 3.3. Cần có thông tin tên tham số
+### 3.3. Parameter Name Information Is Required
 
-Để nối tham số constructor với thuộc tính, mapping cần thông tin tên phù hợp. Với lớp Java thông thường, một cách phổ biến là biên dịch có metadata tên tham số bằng tùy chọn `-parameters`. Record cung cấp thông tin qua các record component và canonical constructor.
+To match constructor parameters to properties, mapping needs appropriate name information. For regular Java classes, a common approach is compiling with parameter name metadata using the `-parameters` option. Records provide this information through record components and the canonical constructor.
 
-Nếu thiếu metadata cần thiết, framework có thể không resolve được tham số dù constructor có kiểu dữ liệu trông đúng. Không nên dựa vào giả định rằng mapping sẽ nối tham số theo thứ tự field khai báo trong source.
+If required metadata is missing, the framework may fail to resolve parameters even if the constructor appears to have the right data types. You should not rely on the assumption that mapping matches parameters by the declaration order of fields in source code.
 
-Annotation chọn creator và metadata tên tham số giải quyết hai việc khác nhau: chọn đúng constructor chưa bảo đảm mọi tham số của constructor đó đã resolve được.
+The creator-selection annotation and parameter name metadata solve two different problems: selecting the right constructor does not guarantee that every parameter of that constructor can be resolved.
 
-## 4. Ví dụ đầy đủ với object mutable một phần
+## 4. Complete Example with a Partially Mutable Object
 
-### 4.1. Mô hình `Product`
+### 4.1. The `Product` Model
 
-Ví dụ dưới đây dành cho một module có hỗ trợ các annotation và object mapping của Spring Data tương ứng. Nó minh họa cách dựng object; phần cấu hình repository, converter và kết nối datastore được module cụ thể cung cấp.
+The example below is for a module that supports the corresponding Spring Data annotations and object mapping. It illustrates how an object is constructed; repository, converter, and datastore connection configuration are provided by the specific module.
 
 ```java
 package com.example.catalog;
@@ -168,97 +168,97 @@ public class Product {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@PersistenceCreator` nêu rõ constructor được dùng cho việc dựng object từ dữ liệu.
-- `name` là trạng thái immutable được cung cấp ngay qua constructor.
-- `id` là thuộc tính mutable, không nằm trong danh sách tham số creator.
-- `quantity` cũng không nằm trong creator, nhưng được cấu hình property access để dùng getter/setter.
+- `@PersistenceCreator` explicitly specifies the constructor used to construct the object from data.
+- `name` is immutable state supplied directly via the constructor.
+- `id` is a mutable property, not in the creator parameter list.
+- `quantity` is also not in the creator, but is configured with property access to use the getter/setter.
 
-Các annotation được import từ Spring Data. Không thay chúng bằng annotation cùng tên thuộc một framework khác rồi kỳ vọng mọi module sẽ xử lý giống nhau.
+The annotations are imported from Spring Data. Do not replace them with identically named annotations from another framework and expect every module to handle them the same way.
 
-### 4.2. Dữ liệu nguồn của một lần đọc
+### 4.2. Source Data for a Single Read
 
-Giả sử sau khi áp dụng quy tắc tên và chuyển đổi cần thiết, nguồn dữ liệu cung cấp các giá trị tương ứng:
+Suppose after applying naming rules and necessary conversions, the data source provides the corresponding values:
 
 ```text
 id       = 101L
-name     = "Bút bi"
+name     = "Ballpoint pen"
 quantity = 12
 ```
 
-Đây là cách biểu diễn giá trị để phân tích, không phải cú pháp query hoặc schema bắt buộc của một datastore.
+This is a representation of values for analysis, not a required query syntax or schema of a particular datastore.
 
-### 4.3. Theo dõi trạng thái qua từng bước
+### 4.3. Tracing State Step by Step
 
-| Thời điểm | Thao tác | `id` | `name` | `quantity` |
+| Stage | Action | `id` | `name` | `quantity` |
 |---|---|---:|---|---:|
-| Trước khởi tạo | Resolve tham số `name` | Chưa có object | Chưa có object | Chưa có object |
-| Sau creator | Gọi `new Product("Bút bi")` | `null` | `Bút bi` | `0` |
-| Population identifier | Gán `id` từ dữ liệu | `101L` | `Bút bi` | `0` |
-| Population còn lại | Gọi `setQuantity(12)` | `101L` | `Bút bi` | `12` |
-| Hoàn tất | Trả instance kết quả | `101L` | `Bút bi` | `12` |
+| Before instantiation | Resolve `name` argument | No object yet | No object yet | No object yet |
+| After creator | Invoke `new Product("Ballpoint pen")` | `null` | `Ballpoint pen` | `0` |
+| Identifier population | Assign `id` from data | `101L` | `Ballpoint pen` | `0` |
+| Remaining population | Invoke `setQuantity(12)` | `101L` | `Ballpoint pen` | `12` |
+| Complete | Return resulting instance | `101L` | `Ballpoint pen` | `12` |
 
-Giá trị `null` và `0` ngay sau constructor trong ví dụ đến từ quy tắc khởi tạo field của Java và constructor đang viết. Chúng không phải bằng chứng rằng datastore thiếu dữ liệu luôn được mapping thành các giá trị đó.
+The `null` and `0` values immediately after the constructor in the example come from Java field initialization rules and the constructor as written. They are not proof that missing datastore values are always mapped to those values.
 
-`name` không bị gán lần thứ hai trong population thông thường vì nó đã là tham số creator. `id` được xử lý ở giai đoạn population vì constructor chưa nhận identifier. `quantity` đi qua setter vì ví dụ đã chỉ định property access.
+`name` is not assigned a second time during normal population because it is already a creator parameter. `id` is handled in the population phase because the constructor did not receive the identifier. `quantity` goes through the setter because the example specified property access.
 
-### 4.4. Vì sao chỉ có setter chưa chắc setter sẽ chạy?
+### 4.4. Why Having a Setter Does Not Guarantee It Will Run
 
-Nếu bỏ cấu hình property access, một mapper đang dùng field access có thể gán trực tiếp vào field `quantity`. Khi đó logic kiểm tra trong setter không mặc nhiên được thực thi.
+If property access configuration is removed, a mapper using field access may assign directly to the `quantity` field. In that case, validation logic inside the setter does not run by default.
 
-Vì vậy, câu khẳng định “mọi dữ liệu đọc từ repository đều qua setter” là không đúng. Muốn dựa vào setter để duy trì ràng buộc, phải bảo đảm metadata access của module thực sự chọn đường đó.
+Therefore, the statement "all data read from a repository goes through setters" is false. To rely on a setter to enforce constraints, you must ensure the module's access metadata actually selects that path.
 
-Cũng không nên suy rộng rằng mọi mapper hoặc JPA provider đều đọc annotation access của Commons theo cùng cách. Hãy xác định hạ tầng nào đang chịu trách nhiệm dựng kiểu domain cụ thể.
+Nor should you generalize that every mapper or JPA provider interprets Commons access annotations the same way. Identify which infrastructure is responsible for constructing the specific domain type.
 
-## 5. Vì sao identifier được quan tâm sớm?
+## 5. Why Does the Identifier Receive Early Attention?
 
-Trong quy trình population của hạ tầng mapping chung, identifier được xử lý trước các thuộc tính còn lại khi nó chưa được cung cấp qua creator và cần được gán từ dữ liệu.
+In the population process of the shared mapping infrastructure, the identifier is processed before the remaining properties when it was not supplied through the creator and needs to be assigned from data.
 
-Một lý do là hỗ trợ nhận diện object khi dựng đồ thị có tham chiếu vòng. Khi đã có một object cùng identifier, converter có cơ sở để liên hệ các tham chiếu đang được materialize với object đang tồn tại trong ngữ cảnh đọc của nó.
+One reason is to support object identification when building graphs with cyclic references. Once an object with an identifier exists, the converter has a basis to associate references being materialized with an object already present in its reading context.
 
-Ví dụ về mặt mô hình:
+Conceptual example:
 
 ```text
 Department(id = D1) -> manager -> Employee(id = E1)
 Employee(id = E1)   -> department -> Department(id = D1)
 ```
 
-Việc biết identity của department sớm có ích khi xử lý tham chiếu quay lại department. Tuy nhiên, cần giữ ba giới hạn:
+Knowing the department's identity early is useful when resolving the back-reference to the department. However, keep three limitations in mind:
 
-1. Nếu identifier đã đi qua creator, không có yêu cầu gán lại identifier chỉ để lặp lại thứ tự này.
-2. Không có cam kết mọi thuộc tính còn lại được gán theo thứ tự field trong file Java.
-3. Identifier-first không tự giải được mọi chu trình constructor hoặc mọi loại reference của mọi datastore.
+1. If the identifier already passed through the creator, there is no requirement to reassign it just to repeat this order.
+2. There is no guarantee that all remaining properties are assigned in the order fields appear in the Java file.
+3. Identifier-first does not automatically solve every constructor cycle or every kind of reference across all datastores.
 
-Chẳng hạn, nếu constructor của `Department` bắt buộc nhận một `Employee` đã hoàn chỉnh, còn constructor của `Employee` lại bắt buộc nhận một `Department` đã hoàn chỉnh, chưa chắc có thể tạo ra instance đầu tiên. Cần thiết kế reference hoặc cách materialize phù hợp với module, thay vì chỉ trông chờ thứ tự gán identifier.
+For instance, if `Department`'s constructor requires a complete `Employee`, and `Employee`'s constructor requires a complete `Department`, it may not be possible to create the first instance. You must design references or materialization in a way suited to the module rather than relying solely on identifier assignment order.
 
-Cách lưu reference, tải lazy/eager, nhận diện object đã đọc và số lượng truy vấn liên quan đều phụ thuộc module lưu trữ. Đây không phải một bảo đảm chung của `Repository` hay `CrudRepository`.
+How references are stored, lazy/eager loading, tracking already-read objects, and the number of queries involved all depend on the store module. These are not universal guarantees of `Repository` or `CrudRepository`.
 
-## 6. Các đường population và hệ quả
+## 6. Population Paths and Consequences
 
-### 6.1. Gán field trực tiếp
+### 6.1. Direct Field Assignment
 
-Với thuộc tính mutable và field access, mapper có thể gán trực tiếp vào field, kể cả khi API domain không cung cấp public setter, miễn là cơ chế access của runtime và mapping cho phép.
+For mutable properties with field access, the mapper can assign directly to the field, even when the domain API provides no public setter, provided the runtime and mapping access mechanisms allow it.
 
 ```java
 private Long id;
 ```
 
-Không có `setId` trong ví dụ `Product`, nhưng điều đó không đồng nghĩa field `id` không thể được mapping. Ngược lại, việc field có setter cũng không tự buộc mapper phải dùng setter.
+There is no `setId` in the `Product` example, but that does not mean the `id` field cannot be mapped. Conversely, having a setter on a field does not automatically force the mapper to use the setter.
 
-Nếu domain cần kiểm tra dữ liệu trước khi mọi instance có thể được sử dụng, cần thiết kế vị trí kiểm tra phù hợp với đường materialization thật sự.
+If the domain needs to validate data before any instance can be used, design validation placement to match the actual materialization path.
 
-### 6.2. Gọi setter qua property access
+### 6.2. Invoking Setters via Property Access
 
-Khi metadata yêu cầu property access, việc gán có thể gọi setter. Đường này hữu ích khi setter biểu diễn đúng một phép cập nhật riêng lẻ.
+When metadata requires property access, assignment may invoke a setter. This path is useful when the setter accurately represents an isolated update.
 
-Tuy vậy, setter không nên tự giả định rằng mọi thuộc tính khác đã được population. Ngoại trừ quy tắc identifier phù hợp, không nên dựa vào một thứ tự gán cố định giữa các field còn lại.
+However, a setter should not assume that all other properties have already been populated. Except for the applicable identifier rule, you should not depend on a fixed assignment order among the remaining fields.
 
-Ví dụ một setter kiểm tra `startDate <= endDate` có thể gặp trạng thái trung gian khi ngày còn lại chưa được gán. Với invariant liên quan nhiều giá trị, constructor nhận đủ dữ liệu thường giúp diễn đạt rõ hơn.
+For example, a setter checking `startDate <= endDate` may encounter an intermediate state when the other date has not yet been assigned. For multi-property invariants, a constructor receiving all relevant data usually expresses the constraint more clearly.
 
-### 6.3. Dùng wither cho thuộc tính immutable
+### 6.3. Using Withers for Immutable Properties
 
-Một wither nhận giá trị mới và trả object mới, thay vì sửa object hiện tại:
+A wither accepts a new value and returns a new object instead of mutating the current object:
 
 ```java
 public ImmutableProduct withId(Long id) {
@@ -266,21 +266,21 @@ public ImmutableProduct withId(Long id) {
 }
 ```
 
-Nếu mapper nhận diện và sử dụng wither, nó phải tiếp tục thao tác trên object được trả về. Bỏ qua object mới sẽ làm mất cập nhật.
+If the mapper recognizes and uses a wither, it must continue operating on the returned object. Ignoring the new object loses the update.
 
-Tên và chữ ký phương thức cần đúng cách nhận diện của mapping. Một phương thức bất kỳ tên `changeIdentifier` không tự được xem là wither chỉ vì bên trong cũng tạo bản sao.
+The method name and signature must match how the mapping recognizes withers. An arbitrary method named `changeIdentifier` is not automatically treated as a wither just because it also creates a copy internally.
 
-### 6.4. Tạo bản sao qua persistence constructor
+### 6.4. Creating Copies via the Persistence Constructor
 
-Một số trường hợp thuộc tính immutable được cập nhật bằng việc tạo bản sao qua persistence constructor. Đường này đòi hỏi creator và metadata có thể cung cấp trạng thái cần thiết cho object mới.
+In some cases, an immutable property is updated by creating a copy through the persistence constructor. This path requires that the creator and metadata can supply the required state for the new object.
 
-Không thể kết luận mọi `final` field đều được ghi bằng reflection hoặc mọi object immutable đều tự động population thành công. Nếu thuộc tính cần nhận giá trị sau creator nhưng không có đường cập nhật hợp lệ, cấu hình model có thể không materialize được.
+You cannot conclude that every `final` field is written via reflection or that every immutable object populates automatically without issue. If a property must receive a value after the creator but has no valid update path, the model configuration may fail to materialize.
 
-Một thiết kế dễ lý giải là cung cấp đủ trạng thái persistent ngay trong creator, hoặc cung cấp wither đúng hợp đồng cho phần trạng thái cần bổ sung.
+An easy-to-reason-about design is to supply all persistent state directly in the creator, or provide a wither conforming to the contract for any state that must be added afterward.
 
-## 7. Ví dụ immutable: instance cuối có thể là bản sao
+## 7. Immutable Example: The Final Instance May Be a Copy
 
-### 7.1. Identifier chưa có trong persistence constructor
+### 7.1. Identifier Not Yet in the Persistence Constructor
 
 ```java
 package com.example.catalog;
@@ -322,60 +322,60 @@ public final class ImmutableProduct {
 }
 ```
 
-Ví dụ chọn constructor nhận `name` để làm rõ hai giai đoạn. Constructor private nhận đủ trạng thái được wither sử dụng để tạo bản sao; nó không phải creator được annotation chọn cho lượt đọc này.
+The example chooses the constructor taking `name` to make the two phases clear. The private constructor receiving full state is used by the wither to create copies; it is not the creator selected by annotation for this read.
 
-### 7.2. Dòng chuyển đổi object
+### 7.2. Object Transformation Flow
 
-Với dữ liệu `id = 101L`, `name = "Bút bi"`, có thể hình dung:
+With data `id = 101L`, `name = "Ballpoint pen"`, you can picture:
 
 ```text
-Giai đoạn khởi tạo:
-  P1 = new ImmutableProduct("Bút bi")
-  P1: id = null, name = "Bút bi"
+Instantiation phase:
+  P1 = new ImmutableProduct("Ballpoint pen")
+  P1: id = null, name = "Ballpoint pen"
 
-Giai đoạn population identifier:
+Identifier population phase:
   P2 = P1.withId(101L)
-  P2: id = 101L, name = "Bút bi"
+  P2: id = 101L, name = "Ballpoint pen"
 
-Kết quả:
-  trả P2
+Result:
+  return P2
 ```
 
-`P1` và `P2` là hai object khác nhau. `P1` không bị sửa. Mapper phải giữ tham chiếu `P2` làm instance hiện tại và trả `P2` sau khi hoàn tất.
+`P1` and `P2` are two different objects. `P1` is not mutated. The mapper must keep the reference `P2` as the current instance and return `P2` upon completion.
 
-Nếu minh họa thủ công bằng Java:
+Illustrated manually in Java:
 
 ```java
-ImmutableProduct first = new ImmutableProduct("Bút bi");
+ImmutableProduct first = new ImmutableProduct("Ballpoint pen");
 ImmutableProduct ready = first.withId(101L);
 
-// first.getId() vẫn là null.
-// ready.getId() là 101L.
+// first.getId() is still null.
+// ready.getId() is 101L.
 // first != ready.
 ```
 
-Đoạn code chỉ giải thích tính chất của wither. Trong lượt đọc thật, converter và property accessor của module thực hiện việc gọi và giữ object mới.
+This code snippet only explains the behavior of a wither. In an actual read, the module's converter and property accessor perform the invocation and retain the new object.
 
-### 7.3. Wither phải bảo toàn phần trạng thái không đổi
+### 7.3. Withers Must Preserve Unchanged State
 
-Một wither sai có thể vô tình làm mất các giá trị đã có:
+A buggy wither can accidentally lose existing values:
 
 ```java
-// Sai về mặt thiết kế: làm mất tên đang có của sản phẩm.
+// Design flaw: loses the product's existing name.
 public ImmutableProduct withId(Long id) {
-    return new ImmutableProduct(id, "Không rõ tên");
+    return new ImmutableProduct(id, "Unknown name");
 }
 ```
 
-Object mới có identifier nhưng không còn phản ánh đúng dữ liệu nguồn. Với lớp có nhiều field, mỗi phép tạo bản sao phải giữ nguyên các giá trị không được thay đổi.
+The new object has the identifier but no longer reflects the source data accurately. For classes with multiple fields, each copy operation must preserve the values that are not being changed.
 
-Population đúng không chỉ là “ghi được một field”; nó còn phải duy trì trạng thái đã được creator hoặc các bước trước thiết lập.
+Correct population is not merely "managing to write a field"; it must also preserve state established by the creator or earlier steps.
 
-## 8. Khi constructor nhận đủ dữ liệu
+## 8. When the Constructor Receives Complete Data
 
-### 8.1. Không phải lúc nào cũng cần cập nhật sau constructor
+### 8.1. Updates After the Constructor Are Not Always Needed
 
-Một model có thể nhận đủ trạng thái persistent ngay khi tạo:
+A model can receive all persistent state upon creation:
 
 ```java
 package com.example.catalog;
@@ -393,15 +393,15 @@ public record ProductSnapshot(Long id, String name, int quantity) {
 }
 ```
 
-Trong một module và kiểu kết quả có hỗ trợ record mapping, canonical constructor là điểm nhận các component. Nếu `id`, `name`, `quantity` là toàn bộ trạng thái cần materialize và đều được resolve qua creator, không còn thuộc tính đó để population riêng.
+In a module and result type that support record mapping, the canonical constructor is the entry point receiving the components. If `id`, `name`, and `quantity` are all the state to be materialized and all are resolved through the creator, those properties do not remain for separate population.
 
-Điều này không làm mô hình hai giai đoạn mất ý nghĩa. Giai đoạn hai đơn giản là không có công việc cho trường hợp này.
+This does not invalidate the two-phase model. Phase two simply has no work to do in this case.
 
-Record trên minh họa cấu trúc object. Việc dùng nó làm domain lưu trữ hay DTO kết quả, cách nhận diện identifier và cách ánh xạ query vẫn cần metadata/cấu hình phù hợp của module. Khai báo record không tự biến nó thành một entity hợp lệ cho mọi datastore hoặc thành một projection được mọi query hỗ trợ.
+The record above illustrates object structure. Using it as a stored domain type or result DTO, how the identifier is recognized, and how queries map to it still require appropriate module metadata/configuration. Declaring a record does not automatically turn it into a valid entity for every datastore or a projection supported by every query.
 
-### 8.2. Invariant nhiều thuộc tính nên được kiểm tra cùng lúc
+### 8.2. Multi-Property Invariants Should Be Checked Together
 
-Giả sử domain có `minPrice` và `maxPrice`, với điều kiện `minPrice <= maxPrice`. Khi cả hai đi qua constructor, validation có thể đánh giá trạng thái hoàn chỉnh:
+Suppose a domain has `minPrice` and `maxPrice`, with the constraint `minPrice <= maxPrice`. When both pass through the constructor, validation can evaluate the complete state:
 
 ```java
 public record PriceRange(int minPrice, int maxPrice) {
@@ -414,57 +414,57 @@ public record PriceRange(int minPrice, int maxPrice) {
 }
 ```
 
-Nếu kiểm tra cùng điều kiện trong từng setter, setter được gọi trước có thể nhìn thấy giá trị mặc định của thuộc tính còn lại và từ chối một bản ghi vốn hợp lệ.
+If the same check were placed in each setter, the setter invoked first could see the default value of the other property and reject an otherwise valid record.
 
-Constructor nhận đủ dữ liệu giúp loại bỏ phụ thuộc vào thứ tự population. Đổi lại, creator cần resolve được đủ tham số; dữ liệu thiếu hoặc dữ liệu lịch sử không hợp lệ phải có cách xử lý rõ ràng.
+A constructor receiving full data eliminates dependency on population order. In return, the creator must be able to resolve all parameters; missing data or invalid historical data must have a clear handling strategy.
 
-### 8.3. Constructor đầy đủ không phải yêu cầu chung cho mọi domain
+### 8.3. A Full Constructor Is Not a Universal Requirement for Every Domain
 
-Không cần biến mọi class thành record hoặc immutable chỉ để tránh population. Mô hình mutable vẫn phù hợp khi access strategy và vòng đời object được thiết kế rõ.
+There is no need to turn every class into a record or immutable type just to avoid population. A mutable model remains appropriate when the access strategy and object lifecycle are clearly designed.
 
-Câu hỏi cần trả lời là: sau creator, trạng thái nào đã có, trạng thái nào còn thiếu và đường cập nhật phần còn thiếu có hợp lệ không? Trả lời được ba điểm này giúp đánh giá model cụ thể hơn việc chọn một phong cách theo thói quen.
+The questions to answer are: after the creator runs, what state is already present, what state is still missing, and is the update path for the missing parts valid? Answering these three points evaluates a concrete model better than choosing a style out of habit.
 
-## 9. Giá trị thiếu, `null` và trạng thái trung gian
+## 9. Missing Values, `null`, and Intermediate States
 
-### 9.1. Java default khác với quy tắc mapping
+### 9.1. Java Defaults Differ from Mapping Rules
 
-Sau `new Product("Bút bi")`, `quantity` đang là `0` vì field kiểu `int` chưa được constructor gán. Nhưng nếu dữ liệu nguồn không có `quantity`, kết quả cuối không thể được suy ra chỉ từ quy tắc đó.
+After `new Product("Ballpoint pen")`, `quantity` is `0` because the `int` field was not assigned by the constructor. However, if the source data lacks `quantity`, the final result cannot be inferred from that Java rule alone.
 
-Tùy module, converter và kiểu đích, giá trị thiếu có thể được xử lý bằng cách bỏ qua gán, resolve thành `null`, chuyển đổi sang giá trị nào đó hoặc gây lỗi. Cần phân biệt rõ dữ liệu vắng mặt với dữ liệu có giá trị `null` nếu datastore hỗ trợ sự khác biệt ấy.
+Depending on the module, converter, and target type, a missing value may be handled by skipping assignment, resolving to `null`, converting to some value, or raising an error. You should clearly distinguish absent data from data with a `null` value if the datastore supports that distinction.
 
-Đặc biệt, một tham số creator kiểu primitive không thể nhận `null` như một reference. Một tham số reference có thể nhận `null` về mặt ngôn ngữ Java, nhưng constructor có thể từ chối nó vì ràng buộc domain.
+In particular, a primitive creator parameter cannot accept `null` the way a reference type can. A reference parameter can accept `null` at the Java language level, though the constructor may reject it due to domain constraints.
 
-Không dựa vào phát biểu “framework luôn tự điền mặc định” khi thiết kế schema hoặc chuyển đổi dữ liệu cũ.
+Do not rely on the claim that "the framework always fills in defaults automatically" when designing schemas or migrating legacy data.
 
-### 9.2. Constructor có thể từ chối dữ liệu ngay từ giai đoạn đầu
+### 9.2. A Constructor Can Reject Data Right in the First Phase
 
-Với `Product(String name)`, dữ liệu có `name` rỗng bị từ chối trong constructor. Khi đó không có instance kết quả để tiếp tục population thành công.
+With `Product(String name)`, data with an empty `name` is rejected inside the constructor. In that case, there is no resulting instance to continue population successfully.
 
-Nếu lỗi nằm ở `setQuantity(-1)`, instance ban đầu có thể đã tồn tại và identifier đã được gán, nhưng quá trình chuyển đổi vẫn thất bại. Không được trả instance chưa hoàn thiện như thể lần đọc đã thành công.
+If the error occurs in `setQuantity(-1)`, the initial instance may already exist and the identifier may have been assigned, yet conversion still fails. An incomplete instance must not be returned as if the read succeeded.
 
-Hai lỗi có thể cùng biểu hiện ở lời gọi repository, nhưng vị trí phát sinh khác nhau:
+Both errors may surface at the repository call site, but they originate at different points:
 
-| Vị trí | Ví dụ nguyên nhân | Trạng thái quá trình |
+| Stage | Example cause | Process state |
 |---|---|---|
-| Resolve tham số | Thiếu metadata tên tham số | Chưa gọi được creator |
-| Chuyển đổi giá trị creator | Chuỗi không đổi được sang kiểu số cần thiết | Chưa tạo được instance hợp lệ |
-| Trong constructor/factory | Vi phạm invariant ban đầu | Creator thất bại |
-| Gán thuộc tính | Setter từ chối dữ liệu | Đã có instance trung gian |
-| Tạo bản sao | Wither/creator sao chép không hợp lệ | Chưa có kết quả hoàn chỉnh |
+| Argument resolution | Missing parameter name metadata | Creator could not be invoked |
+| Creator value conversion | String cannot be parsed to required numeric type | Valid instance not yet created |
+| Inside constructor/factory | Initial invariant violated | Creator failed |
+| Property population | Setter rejected data | Intermediate instance existed |
+| Copy creation | Invalid copy wither/creator | No complete result yet |
 
-Tên exception và các lớp bọc lỗi phụ thuộc module. Khi chẩn đoán, tìm nguyên nhân sâu nhất và property hoặc creator liên quan, thay vì chỉ đọc lỗi repository ở ngoài cùng.
+Exception names and wrapper classes depend on the module. When diagnosing, look for the deepest root cause and the relevant property or creator rather than reading only the outermost repository exception.
 
-### 9.3. Không để instance chưa hoàn thiện thoát ra ngoài
+### 9.3. Do Not Let an Incomplete Instance Escape
 
-Constructor hoặc setter không nên tự đăng ký `this` vào một bộ nhớ dùng chung, phát sự kiện nghiệp vụ dựa trên toàn bộ trạng thái chưa có hoặc gọi logic giả định object đã materialize xong.
+A constructor or setter should not register `this` into a shared cache, publish business events based on full state that does not yet exist, or invoke logic assuming the object is already fully materialized.
 
-Nếu cần xử lý sau khi đọc/chuyển đổi, sử dụng điểm mở rộng phù hợp mà module cung cấp, hoặc thực hiện tại tầng ứng dụng sau khi đã nhận kết quả hoàn chỉnh. Cần xem callback cụ thể được gọi ở thời điểm nào và có cho phép thay instance hay không.
+If post-read/post-conversion processing is needed, use an appropriate extension point provided by the module, or execute it at the application layer after receiving the complete result. Check when a specific callback is invoked and whether it is allowed to replace the instance.
 
-Hai giai đoạn ở đây là cách dựng một object; chúng không tự thiết lập transaction, không tự làm dữ liệu cũ hợp lệ và không thay thế kiểm tra nghiệp vụ.
+These two phases describe how an object is constructed; they do not establish transactions, make legacy data valid automatically, or replace business validation.
 
-## 10. Mã giả để đọc hiểu cơ chế
+## 10. Pseudocode for Understanding the Mechanism
 
-Đoạn dưới là **mã giả**, không phải API Java có thể sao chép để chạy:
+The snippet below is **pseudocode**, not runnable Java API code:
 
 ```text
 metadata = metadataOf(targetType)
@@ -487,114 +487,114 @@ for each property in remaining:
 return current
 ```
 
-Có bốn điểm đáng chú ý:
+Four points are worth noting:
 
-1. `remaining` xuất phát từ metadata, không phải mọi field xuất hiện trong source Java.
-2. Những thuộc tính creator đã nhận không bị đưa vào vòng gán lại thông thường.
-3. `assignOrCopy` có thể giữ nguyên hoặc thay instance, nên luôn giữ lại kết quả mới nhất.
-4. Mã giả không quy định thứ tự giữa các property còn lại và không mô tả đầy đủ reference, conversion hoặc callback của mọi module.
+1. `remaining` comes from metadata, not every field appearing in the Java source file.
+2. Properties already received by the creator are not included in the normal reassignment loop.
+3. `assignOrCopy` may keep the same instance or replace it, so always retain the latest result.
+4. The pseudocode does not specify ordering among remaining properties and does not fully describe references, conversions, or module-specific callbacks.
 
-Trong hạ tầng thực tế, property accessor có thể giữ instance hiện tại bên trong. Khi access tạo bản sao, phía gọi cần lấy lại object từ accessor thay vì tiếp tục dùng tham chiếu cũ. Chi tiết API khác mã giả nhưng yêu cầu giữ đúng instance kết quả vẫn giữ nguyên.
+In the actual infrastructure, a property accessor may hold the current instance internally. When access produces a copy, the caller needs to retrieve the object back from the accessor rather than continuing to use the old reference. API details differ from the pseudocode, but the requirement to keep the right resulting instance remains the same.
 
-## 11. Liên hệ với các abstraction khác của Spring Data
+## 11. Relation to Other Spring Data Abstractions
 
-### 11.1. Repository và query không quyết định toàn bộ cách dựng object
+### 11.1. Repositories and Queries Do Not Determine All Aspects of Object Construction
 
-Repository xác định hợp đồng truy cập dữ liệu. Derived query, query khai báo hoặc một truy vấn do fragment tự viết có thể đưa kết quả vào các đường chuyển đổi khác nhau tùy module và kiểu trả về.
+A repository defines the data access contract. Derived queries, declared queries, or custom fragment queries may route results through different conversion paths depending on the module and return type.
 
-Vì vậy, khi một phương thức trả `Product`, cần biết converter hoặc provider nào materialize `Product`. Nếu phương thức trả DTO/projection, cần kiểm tra đường tạo kiểu kết quả đó, không mặc nhiên dùng nguyên quy tắc của entity.
+Therefore, when a method returns `Product`, you need to know which converter or provider materializes `Product`. If a method returns a DTO/projection, inspect the creation path for that result type rather than assuming entity rules apply unchanged.
 
-Truy vấn được tạo đúng và dữ liệu đã được datastore trả về vẫn chưa đủ để bảo đảm constructor hoặc property population sẽ thành công.
+A correctly generated query that returns data from the datastore is still not enough to guarantee that constructor execution or property population will succeed.
 
-### 11.2. Phân trang và sắp xếp là trách nhiệm khác
+### 11.2. Pagination and Sorting Are Separate Responsibilities
 
-`Pageable` và `Sort` mô tả cách lấy, giới hạn hoặc sắp xếp kết quả. Chúng không cung cấp tên tham số constructor và không quyết định field nào được gán qua setter.
+`Pageable` and `Sort` describe how to fetch, limit, or order results. They do not provide constructor parameter names and do not decide which fields are populated via setters.
 
-Một trang dữ liệu có thể thất bại ở bước chuyển đổi chỉ vì một bản ghi có giá trị không hợp lệ với persistence constructor. Cần phân biệt lỗi truy vấn/phân trang với lỗi materialization của phần tử trong trang.
+A page of data can fail during conversion simply because one record contains a value invalid for the persistence constructor. Distinguish query/pagination failures from materialization failures of an element in the page.
 
-### 11.3. Auditing không phải cơ chế tự bù mọi dữ liệu thiếu lúc đọc
+### 11.3. Auditing Is Not a Mechanism to Automatically Fill All Missing Data on Read
 
-Không giả định một property như `createdAt` đang thiếu trong dữ liệu sẽ được auditing tự điền khi materialize. Auditing gắn với vòng đời và các callback do module hỗ trợ; nó không thay cho quy tắc đọc dữ liệu hay migration schema.
+Do not assume a property such as `createdAt` that is missing in stored data will be filled automatically by auditing during materialization. Auditing is tied to lifecycle callbacks supported by the module; it does not replace data reading rules or schema migration.
 
-Khi auditing hoặc quá trình lưu bổ sung giá trị cho object immutable, việc tạo bản sao và giữ lại object kết quả vẫn là vấn đề cần quan tâm. Tuy nhiên, đó là một ngữ cảnh cập nhật trạng thái khác với ví dụ đọc từ datastore trong bài này.
+When auditing or saving adds values to an immutable object, creating copies and retaining the resulting object remain important concerns. However, that is a different state-update context from the datastore read example in this article.
 
-### 11.4. Thuộc tính transient không nằm trong population persistent thông thường
+### 11.4. Transient Properties Are Excluded from Normal Persistent Population
 
-Một thuộc tính được metadata xác định là transient không được xử lý như một property persistent cần lấy từ nguồn lưu trữ. Giá trị của nó có thể đến từ constructor, khởi tạo field, phép tính hoặc logic riêng của ứng dụng.
+A property identified by metadata as transient is not treated as a persistent property to be fetched from storage. Its value may come from a constructor, field initializer, computation, or custom application logic.
 
-Không đưa một thuộc tính transient bắt buộc vào persistence constructor rồi mặc nhiên cho rằng nó sẽ có giá trị từ datastore. Creator vẫn cần cách resolve hợp lệ cho từng tham số.
+Do not place a required transient property into a persistence constructor and assume it will receive a value from the datastore. The creator still needs a valid resolution strategy for every parameter.
 
-## 12. Hiệu năng và giới hạn của tối ưu hóa
+## 12. Performance and Optimization Limits
 
-Hạ tầng Spring Data có thể sử dụng cơ chế tạo instance/property accessor được tối ưu hoặc dùng reflection, tùy model, quyền access và môi trường runtime.
+Spring Data infrastructure may use optimized instance-creation/property-accessor mechanisms or fall back to reflection, depending on the model, access permissions, and runtime environment.
 
-Không nên suy luận rằng framework luôn dùng reflection hoặc luôn sinh được accessor cho mọi lớp. Các giới hạn về cấu trúc class, khả năng truy cập và runtime có thể làm cơ chế cụ thể thay đổi.
+Do not infer that the framework always uses reflection or can always generate accessors for every class. Class structure constraints, visibility/accessibility, and runtime conditions can alter the concrete mechanism used.
 
-Constructor nhận đủ trạng thái có thể giảm số thao tác population. Object immutable với nhiều bước tạo bản sao có thể làm phát sinh thêm allocation. Tuy nhiên, không có một tỷ lệ hiệu năng cố định áp dụng cho mọi datastore, graph object và workload.
+A constructor receiving complete state can reduce population operations. Immutable objects with multiple copy steps can introduce extra allocations. However, there is no fixed performance ratio applicable across all datastores, object graphs, and workloads.
 
-Trước hết cần bảo đảm model được dựng đúng. Chỉ tối ưu sau khi đo được chi phí thực tế, đồng thời giữ các invariant và semantics của mapping.
+First ensure the model is constructed correctly. Optimize only after measuring real cost, while preserving invariants and mapping semantics.
 
-## 13. Cách tự phân tích một domain class
+## 13. How to Analyze a Domain Class Yourself
 
-Khi gặp một class mới, có thể lập một bảng ngắn trước khi đọc sâu converter:
+When encountering a new class, you can sketch a short table before diving deep into converters:
 
-| Thuộc tính | Persistent? | Có trong creator? | Nếu chưa có, cập nhật bằng gì? |
+| Property | Persistent? | In creator? | If not yet present, updated via what? |
 |---|---|---|---|
-| `id` | Có | Không | Field access trong ví dụ mutable; wither trong ví dụ immutable |
-| `name` | Có | Có | Không gán lại trong population thông thường |
-| `quantity` | Có trong `Product` | Không | Setter vì đã cấu hình property access |
-| Trạng thái tính toán tạm | Tùy metadata | Tùy thiết kế | Không mặc nhiên lấy từ datastore |
+| `id` | Yes | No | Field access in mutable example; wither in immutable example |
+| `name` | Yes | Yes | Not reassigned during normal population |
+| `quantity` | Yes in `Product` | No | Setter because property access is configured |
+| Derived/transient state | Depends on metadata | Depends on design | Not fetched from datastore by default |
 
-Sau đó lần lượt kiểm tra:
+Then check in order:
 
-1. Creator nào thực sự được chọn, và vì sao?
-2. Tên/kiểu tham số có resolve được từ metadata và dữ liệu không?
-3. Creator thiết lập những invariant nào?
-4. Những property nào còn lại sau creator?
-5. Identifier có cần population riêng không?
-6. Đường cập nhật mỗi property có thật sự được mapping hỗ trợ không?
-7. Có bước nào tạo object mới và cần giữ lại tham chiếu mới không?
-8. Dữ liệu thiếu, `null` hoặc dữ liệu lịch sử không hợp lệ sẽ gây ra điều gì?
+1. Which creator is actually selected, and why?
+2. Can parameter names/types be resolved from metadata and data?
+3. Which invariants does the creator establish?
+4. Which properties remain after the creator?
+5. Does the identifier need separate population?
+6. Is the update path for each property genuinely supported by the mapping?
+7. Does any step create a new object requiring the new reference to be retained?
+8. What happens with missing data, `null`, or invalid historical data?
 
-Đây là cách đọc mô hình, không phải yêu cầu thêm setter cho mọi field hoặc thêm no-arg constructor vào mọi class.
+This is a way to read a model, not a requirement to add setters for every field or a no-arg constructor to every class.
 
-## 14. Bài thực hành
+## 14. Hands-On Exercises
 
-### Bài 1: theo dõi object mutable một phần
+### Exercise 1: Trace a Partially Mutable Object
 
-Trong một module có object mapping phù hợp, dùng lớp `Product` ở phần 4 với dữ liệu `id = 101L`, `name = "Bút bi"`, `quantity = 12`.
+In a module with appropriate object mapping, use the `Product` class from section 4 with data `id = 101L`, `name = "Ballpoint pen"`, `quantity = 12`.
 
-Đặt breakpoint ở constructor và `setQuantity`, rồi đọc qua repository. Ghi lại giá trị các field ngay sau constructor và khi setter chạy. Xác nhận `name` đã có từ creator và `quantity` được gán ở giai đoạn sau.
+Set breakpoints in the constructor and `setQuantity`, then read through the repository. Record the field values immediately after the constructor and when the setter runs. Confirm that `name` is already present from the creator and `quantity` is assigned in the later phase.
 
-Tiếp theo, thay dữ liệu `quantity` thành `-1`. Xác định lỗi nằm ở population qua setter và quan sát nguyên nhân gốc được module bọc như thế nào.
+Next, change the `quantity` data to `-1`. Confirm that the error occurs during population via the setter and observe how the root cause is wrapped by the module.
 
-### Bài 2: chứng minh setter không mặc nhiên được gọi
+### Exercise 2: Prove Setters Are Not Called by Default
 
-Giữ setter có validation, nhưng thay cấu hình sang field access theo khả năng module. Đọc lại dữ liệu và quan sát setter còn được gọi không.
+Keep the setter with validation, but change the configuration to field access as supported by the module. Read the data again and observe whether the setter is still called.
 
-Mục tiêu là chỉ ra rằng sự hiện diện của setter không quyết định đường mapping. Sau bài thử, chọn lại thiết kế bảo vệ invariant phù hợp; không giữ dữ liệu không hợp lệ chỉ để tránh lỗi đọc.
+The goal is to show that the mere presence of a setter does not determine the mapping path. After the experiment, restore an appropriate design that protects invariants; do not keep invalid data just to avoid read errors.
 
-### Bài 3: theo dõi instance immutable
+### Exercise 3: Trace an Immutable Instance
 
-Dùng `ImmutableProduct` ở phần 7. Đặt breakpoint trong persistence constructor và `withId`.
+Use `ImmutableProduct` from section 7. Set breakpoints in the persistence constructor and `withId`.
 
-Quan sát instance được constructor đầu tiên tạo ra, instance mà wither trả về và instance cuối mà lời gọi đọc nhận được. Kiểm tra identifier đã có ở kết quả và `name` được bảo toàn qua bản sao.
+Observe the instance created by the first constructor, the instance returned by the wither, and the final instance received by the read caller. Verify that the identifier is present in the result and `name` is preserved across the copy.
 
-Nếu module hoặc cấu hình thử nghiệm không dùng đường wither dự kiến, kiểm tra metadata và converter thực tế trước khi suy ra cơ chế chung không hoạt động.
+If the test module or configuration does not use the expected wither path, inspect the actual metadata and converter before concluding that the general mechanism does not work.
 
-### Bài 4: chuyển trạng thái vào creator
+### Exercise 4: Move State into the Creator
 
-Thử một kiểu kết quả hỗ trợ constructor nhận đủ `id`, `name`, `quantity`, chẳng hạn record trong module có hỗ trợ.
+Try a result type that supports a constructor taking all of `id`, `name`, and `quantity`, such as a record in a supporting module.
 
-So sánh với `Product`: thuộc tính nào còn cần population riêng, và validation dữ liệu không hợp lệ chuyển sang vị trí nào? Kết quả cần cho thấy giai đoạn population có thể không còn thao tác khi creator đã nhận đủ trạng thái.
+Compare with `Product`: which properties still require separate population, and where does invalid-data validation move? The results should show that the population phase can have no remaining operations when the creator already receives complete state.
 
-## 15. Các điểm cần nhớ
+## 15. Key Takeaways
 
-- Khởi tạo chọn và gọi creator để có instance ban đầu; population hoàn thiện các property persistent còn lại.
-- Metadata quyết định cách nối dữ liệu, tham số creator, identifier và đường access thuộc tính.
-- Property đã được cung cấp qua creator không cần gán lại trong population thông thường.
-- Identifier được ưu tiên khi cần population, nhưng không tạo một thứ tự tổng quát cho mọi property và không tự giải mọi chu trình object.
-- Setter không mặc nhiên được gọi; field access, property access và immutable update có semantics khác nhau.
-- Wither hoặc cơ chế sao chép có thể tạo instance mới, nên phải giữ object kết quả mới nhất.
-- Creator nhận đủ trạng thái có thể làm bước population không còn việc, đồng thời giúp kiểm tra invariant nhiều thuộc tính.
-- Khả năng materialization cụ thể phụ thuộc module/converter/provider; abstraction repository chung không xóa các khác biệt đó.
+- Instantiation selects and invokes a creator to obtain the initial instance; population completes the remaining persistent properties.
+- Metadata governs how data, creator arguments, identifiers, and property access paths are connected.
+- Properties already supplied through the creator do not need reassignment during normal population.
+- Identifiers are prioritized when population is needed, but this does not create a general order for all properties and does not automatically resolve every object cycle.
+- Setters are not called by default; field access, property access, and immutable updates have different semantics.
+- Withers or copying mechanisms can produce new instances, so the latest resulting object must be retained.
+- A creator receiving complete state can leave the population step with no work while enabling multi-property invariant checks.
+- Concrete materialization capabilities depend on the module/converter/provider; the common repository abstraction does not erase those differences.

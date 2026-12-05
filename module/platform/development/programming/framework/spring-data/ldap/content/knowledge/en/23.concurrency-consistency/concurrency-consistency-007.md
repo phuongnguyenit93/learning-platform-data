@@ -1,41 +1,41 @@
-# Độ trễ replication và đọc lại sau khi ghi
+# Replication Lag and Reading Back After Writes
 
-> **Chương:** Đồng thời và nhất quán  
-> **Module:** SPRING_DATA_LDAP — truy cập LDAP bằng Spring Data LDAP, ánh xạ entry phân cấp thành đối tượng Java, truy vấn qua `LdapRepository` và thao tác với `LdapTemplate`.
+> **Chapter:** Concurrency and Consistency  
+> **Module:** SPRING_DATA_LDAP — accessing LDAP with Spring Data LDAP, mapping hierarchical entries to Java objects, querying via `LdapRepository`, and operating with `LdapTemplate`.
 
-Một ứng dụng có thể gọi `LdapTemplate.modifyAttributes(...)` thành công nhưng ngay sau đó đọc thấy **giá trị cũ**. Một nguyên nhân quan trọng là hệ thống LDAP có nhiều server: thao tác ghi được chấp nhận tại node A, trong khi một request đọc khác được chuyển tới node B chưa nhận hoặc chưa áp dụng bản cập nhật qua **replication**.
+An application can call `LdapTemplate.modifyAttributes(...)` successfully and yet immediately afterward read **the old value**. One key cause is a multi-server LDAP deployment: the write operation was accepted at node A, while a subsequent read request was routed to node B, which has not yet received or applied the update via **replication**.
 
-Ví dụ:
+Example:
 
 ~~~text
-12:00:00.000  LDAP A nhận Modify mail=lan.new@example.org → success
-12:00:00.020  API đọc từ LDAP B → mail=lan.old@example.org
-12:00:00.180  LDAP B áp dụng thay đổi từ A
-12:00:00.220  API đọc từ LDAP B → mail=lan.new@example.org
+12:00:00.000  LDAP A receives Modify mail=lan.new@example.org → success
+12:00:00.020  API reads from LDAP B → mail=lan.old@example.org
+12:00:00.180  LDAP B applies the change from A
+12:00:00.220  API reads from LDAP B → mail=lan.new@example.org
 ~~~
 
-Mốc thời gian là **giả định để minh họa**, không phải bảo đảm LDAP replication hoàn thành trong 220 ms. Thời gian thực tế phụ thuộc topology, công nghệ directory, mạng, tải, trạng thái replication, failover và xung đột ghi. Bài học này tập trung vào cách thiết kế **read-after-write** cho ứng dụng Spring Data LDAP, cách phân biệt **replica chậm** với lỗi DN/schema/ACL/cache, cách kiểm thử và vận hành.
+These timestamps are **purely illustrative**, not a guarantee that LDAP replication completes within 220 ms. Actual propagation time depends on topology, directory product, network, load, replication state, failover, and write conflicts. This lesson focuses on designing **read-after-write** behavior in Spring Data LDAP applications, distinguishing **replica lag** from DN/schema/ACL/cache bugs, testing, and operations.
 
-## 1. Các khái niệm nền tảng
+## 1. Foundational Concepts
 
-| Khái niệm | Ý nghĩa | Không được suy ra |
+| Concept | Meaning | What Must Not Be Inferred |
 |---|---|---|
-| **Write acknowledgement** | LDAP server nhận thao tác đã trả kết quả thành công | Mọi replica đều có dữ liệu mới |
-| **Replication** | Cơ chế chuyển/đồng bộ dữ liệu giữa các directory server | Mọi server đều cập nhật tức thời |
-| **Replication lag** | Khoảng trễ giữa một thay đổi và việc replica quan sát/áp dụng thay đổi | Có một thời gian chờ cố định cho mọi hệ thống |
-| **Stale read** | Phép đọc trả trạng thái cũ hơn thay đổi đã biết | Chắc chắn do replication; có thể do cache hoặc truy vấn sai |
-| **Read-after-write** | Đọc được thực hiện sau một lần ghi | Tự nhiên nhận giá trị mới trên bất kỳ node nào |
-| **Read-your-writes** | Một phiên làm việc nhìn thấy các thay đổi do chính nó thực hiện | `LdapTemplate` tự bảo đảm xuyên mọi replica |
-| **Monotonic reads** | Sau khi đã thấy trạng thái mới, phiên đọc không quay lại trạng thái cũ hơn | Load balancing ngẫu nhiên tự đáp ứng |
-| **Eventual consistency** | Các bản sao có thể hội tụ khi hệ thống ổn định và quá trình đồng bộ thành công | Hội tụ trong một SLA cụ thể ngay cả khi replication bị lỗi |
+| **Write acknowledgement** | The LDAP server handling the operation returned success | All replicas hold the new data |
+| **Replication** | Mechanism transferring/synchronizing data across directory servers | Every server updates instantaneously |
+| **Replication lag** | Delay between a change and a replica observing/applying that change | A fixed upper wait bound across all systems |
+| **Stale read** | A read returning an older state than a known committed change | Definitely caused by replication; may stem from cache or wrong query |
+| **Read-after-write** | A read performed after a write | Naturally observes the new value on any node |
+| **Read-your-writes** | A session sees changes it made itself | `LdapTemplate` guarantees this across all replicas |
+| **Monotonic reads** | Once a newer state is observed, subsequent reads do not revert to an older state | Random load balancing satisfies this automatically |
+| **Eventual consistency** | Replicas converge when the system is stable and replication succeeds | Convergence within a fixed SLA even when replication fails |
 
-LDAP định nghĩa giao thức Search, Add, Modify, Delete và ModifyDN. **Mô hình replication giữa nhiều server là phần phụ thuộc sản phẩm và cấu hình triển khai**. OpenLDAP, Active Directory và các directory khác không nhất thiết có cùng topology, metadata, conflict resolution hoặc bảo đảm về thứ tự thay đổi.
+LDAP defines the Search, Add, Modify, Delete, and ModifyDN protocol operations. **Multi-server replication models depend on the directory product and deployment configuration**. OpenLDAP, Active Directory, and other directories do not necessarily share the same topology, metadata, conflict resolution, or ordering guarantees.
 
-Trong bài, **writer** nghĩa là endpoint chấp nhận thao tác ghi đang xét; **replica/reader** nghĩa là endpoint có thể chưa quan sát thay đổi đó. Không mặc định mọi directory có mô hình một writer duy nhất: một số hệ thống cho phép nhiều server cùng ghi.
+In this lesson, **writer** refers to the endpoint accepting the write under consideration; **replica/reader** refers to an endpoint that may not yet have observed that change. Do not assume every directory follows a single-writer model: some systems allow multiple servers to accept writes.
 
-## 2. Một tình huống điển hình với Spring Data LDAP
+## 2. A Typical Scenario with Spring Data LDAP
 
-Entry ban đầu:
+Initial entry:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -49,7 +49,7 @@ sn: Tran
 mail: lan.old@example.org
 ~~~
 
-API cập nhật email và trả HTTP `204 No Content` sau khi LDAP A trả success. Browser gửi GET ngay sau PUT; backend chọn LDAP B để đọc, và B còn dữ liệu cũ:
+The API updates the email and returns HTTP `204 No Content` once LDAP A returns success. The browser sends a GET right after the PUT; the backend routes the read to LDAP B, which still holds stale data:
 
 ~~~mermaid
 sequenceDiagram
@@ -59,36 +59,36 @@ sequenceDiagram
     participant A as LDAP A / writer
     participant B as LDAP B / replica
 
-    C->>API: PUT /people/lan, email mới
+    C->>API: PUT /people/lan, new email
     API->>A: LDAP Modify mail=lan.new@example.org
     A-->>API: success
     API-->>C: 204 No Content
     C->>API: GET /people/lan
     API->>B: LDAP Search / Lookup
     B-->>API: mail=lan.old@example.org
-    API-->>C: 200, email cũ
-    A-->>B: Replication diễn ra
-    C->>API: GET /people/lan sau đó
+    API-->>C: 200, old email
+    A-->>B: Replication occurs
+    C->>API: GET /people/lan later
     API->>B: LDAP Search / Lookup
     B-->>API: mail=lan.new@example.org
-    API-->>C: 200, email mới
+    API-->>C: 200, new email
 ~~~
 
-**Không có mâu thuẫn bắt buộc giữa hai response:** thao tác Modify đã thành công ở node nhận ghi, còn một node khác chưa có trạng thái mới.
+**There is no contradiction between the two responses:** the Modify succeeded on the write-handling node, while another node did not yet have the new state.
 
-Tuy nhiên, nếu dữ liệu cũ xuất hiện, chưa nên kết luận ngay rằng replication chậm. Có thể request ghi/đọc khác DN, dùng filter sai, projection bỏ trường `mail`, service account không có quyền đọc, hoặc màn hình đang lấy dữ liệu từ application cache.
+However, when stale data appears, do not immediately jump to concluding replication is slow. The write and read might target different DNs, use wrong filters, omit `mail` in projections, hit service-account ACL restrictions, or read from an application cache.
 
-## 3. Topology quyết định nhiều về độ trễ
+## 3. Topology Strongly Determines Lag
 
-Một số mô hình directory phổ biến:
+Common directory topologies:
 
-| Topology | Ghi vào đâu? | Đọc từ đâu? | Vấn đề cần chú ý |
+| Topology | Where Writes Go | Where Reads Go | Key Concerns |
 |---|---|---|---|
-| **Một node** | Một backend | Cùng backend | Không có lag giữa các replica, nhưng vẫn có cache và ghi đồng thời |
-| **Một writer, nhiều readers** | A | B/C hoặc A | Stale read trên B/C |
-| **Multi-writer** | A hoặc B | A/B/C | Có thể vừa lag vừa có ghi xung đột |
-| **LDAP proxy/load balancer** | Qua router | Qua router | Cùng hostname không chứng minh cùng backend |
-| **Nhiều site / WAN** | Node theo site | Local node mỗi site | Replication lag, partition, referral và failover phức tạp |
+| **Single node** | One backend | Same backend | No inter-replica lag, but still has caching and concurrent writes |
+| **Single writer, multiple readers** | A | B/C or A | Stale reads on B/C |
+| **Multi-writer** | A or B | A/B/C | Both lag and conflicting writes can occur |
+| **LDAP proxy/load balancer** | Through router | Through router | Same hostname does not prove same backend |
+| **Multi-site / WAN** | Regional node | Local node per site | Replication lag, partitions, referrals, and complex failover |
 
 ~~~mermaid
 flowchart TD
@@ -106,38 +106,38 @@ flowchart TD
     LB --> C
 ~~~
 
-Trong topology này, ngay cả khi Spring Boot có **một** bean `LdapTemplate`, các phép đọc khác nhau cũng có thể tới node khác nhau nếu `ContextSource` dùng nhiều URL hoặc kết nối tới proxy. Pool có thể giữ kết nối với một backend nhưng không tự biến mọi request sau đó thành một session có read-your-writes.
+In this topology, even when Spring Boot has **a single** `LdapTemplate` bean, different reads can hit different nodes if `ContextSource` lists multiple URLs or connects to a proxy. A connection pool may hold a connection to one backend, yet does not automatically turn subsequent requests into a read-your-writes session.
 
-**Những điều phải xác minh trên môi trường triển khai:** server nào cho phép ghi, URL nào đi tới backend nào, có proxy/DNS load balancing hay không, failover hoạt động ra sao và replication path thực sự đi qua những node nào.
+**Things to verify in your deployment environment:** which servers allow writes, which URLs reach which backends, whether proxy/DNS load balancing is present, how failover behaves, and which nodes actually lie on the replication path.
 
-## 4. Phân biệt độ trễ replication với các lớp cache
+## 4. Distinguishing Replication Lag from Caching Layers
 
-Một request GET có thể đi qua nhiều nơi:
+A GET request passes through many layers:
 
 ~~~text
 HTTP client
   -> Application service / cache
-  -> Repository hoặc LdapTemplate
+  -> Repository or LdapTemplate
   -> ContextSource / connection pool
   -> DNS / proxy / LDAP endpoint
   -> Directory backend / replication state / ACL
 ~~~
 
-Các hiện tượng tương tự nhau ở bề mặt API nhưng nguyên nhân khác nhau:
+Symptoms that look identical at the API surface can have very different root causes:
 
-- **Replica lag:** writer đã có dữ liệu mới, reader trực tiếp tại B chưa có.
-- **Cache ở ứng dụng:** cả A và B đã mới nhưng API vẫn trả bản cache cũ.
-- **Pool hoặc routing:** instance 1 kết nối A, instance 2 kết nối B; một số request vẫn đọc cũ.
-- **Search base hoặc scope sai:** entry đã chuyển xuống OU con, còn truy vấn `ONELEVEL` chỉ tìm dưới OU cha.
-- **Projection/ACL:** LDAP kết quả không có `mail` dù entry lưu giá trị đó.
-- **Concurrent write:** tác nhân khác đã sửa lại `mail` sau thao tác của bạn.
-- **Referral và naming context:** request thực tế được thực hiện bởi backend ngoài dự tính.
+- **Replica lag:** the writer already has the new data, while a direct read on B does not.
+- **Application cache:** both A and B are updated, yet the API returns an old cached entry.
+- **Pooling or routing:** instance 1 connects to A while instance 2 connects to B; some requests still read stale data.
+- **Wrong search base or scope:** an entry moved into a child OU, while a `ONELEVEL` query only searches directly under the parent OU.
+- **Projection/ACL:** LDAP results omit `mail` even though the entry stores it.
+- **Concurrent write:** another actor updated `mail` again after your operation.
+- **Referrals and naming contexts:** the request was actually executed by an unexpected backend.
 
-Để chẩn đoán, cần ghi nhận **DN, thuộc tính, endpoint thật, bind identity, search base, scope, thời điểm và correlation ID** một cách có kiểm soát, tránh log credential hoặc thông tin nhạy cảm.
+To diagnose accurately, record **DN, attribute, actual endpoint, bind identity, search base, scope, timestamp, and correlation ID** carefully while avoiding logging credentials or sensitive user information.
 
-## 5. LDAP Modify thành công bảo đảm điều gì?
+## 5. What Does a Successful LDAP Modify Guarantee?
 
-Ví dụ ghi một thuộc tính trên entry:
+Example writing one attribute on an entry:
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -154,58 +154,58 @@ ldapTemplate.modifyAttributes(
         });
 ~~~
 
-`personDn` là `Name` tương đối với base của `ContextSource` trong ví dụ này.
+`personDn` is a `Name` relative to the `ContextSource` base in this example.
 
-Nếu LDAP server trả success và Spring LDAP không ném exception, ta có thể kết luận **node nhận thao tác đã xử lý yêu cầu theo hợp đồng LDAP của nó**. Không nên mặc định kết luận:
+If the LDAP server returns success and Spring LDAP throws no exception, you can conclude **the node handling the operation processed the request per its LDAP contract**. Do not automatically assume:
 
-1. Mọi replica đã apply Modify.
-2. Mọi search qua load balancer có thể thấy giá trị mới.
-3. Các cache ứng dụng/Spring Security đã được vô hiệu.
-4. Các service account đều có quyền đọc giá trị mới.
-5. Không có thao tác ghi khác xảy ra sau đó.
-6. Các hệ thống downstream hay group membership đã hội tụ.
-7. Kết quả đọc sau này không bao giờ quay lại dữ liệu cũ.
+1. All replicas have applied the Modify.
+2. All searches through a load balancer can see the new value.
+3. Application/Spring Security caches have been invalidated.
+4. All service accounts have permission to read the new value.
+5. No subsequent write occurred afterward.
+6. Downstream systems or group memberships have converged.
+7. Subsequent reads will never revert to older data.
 
-Một LDAP Modify trên **một entry** có tính nguyên tử đối với tập thay đổi trong thao tác theo giao thức, nhưng điều này khác với **replication đồng bộ trên nhiều node**. LDAP không tự cung cấp một transaction chuẩn bao trùm mọi entry, mọi replica và các ứng dụng khác chỉ vì thao tác Modify thành công.
+A single-entry LDAP Modify is atomic across its list of modifications by protocol, yet that is distinct from **synchronous replication across multiple nodes**. LDAP does not automatically provide a transaction spanning all entries, all replicas, and external applications merely because Modify returned success.
 
-## 6. Chọn consistency contract trước khi viết API
+## 6. Choosing a Consistency Contract Before Designing the API
 
-Không phải chức năng nào cũng cần cùng mức nhất quán:
+Not every feature needs the same consistency guarantee:
 
-| Nghiệp vụ | Yêu cầu hợp lý | Hướng thiết kế |
+| Business Flow | Reasonable Requirement | Design Direction |
 |---|---|---|
-| Màn hình sửa hồ sơ cá nhân | Sau khi lưu, hiển thị dữ liệu vừa lưu | Read-back tại nguồn ghi hoặc cơ chế read-your-writes được kiểm chứng |
-| Báo cáo danh sách nhân viên | Có thể chấp nhận trễ đã thỏa thuận | Đọc replica và quan sát lag |
-| Tạo tài khoản rồi cấp quyền | Thường yêu cầu xác minh dữ liệu mới trước bước tiếp | Chọn writer/luồng điều phối và xác nhận rõ |
-| Thu hồi quyền khỏi nhóm | Trễ quyền có thể gây rủi ro bảo mật | Chính sách nhất quán và invalidation phù hợp |
-| Di chuyển DN/RDN | Các consumer cần thấy vị trí mới đúng lúc | Migration nhiều bước, xử lý tham chiếu, monitoring |
-| Đồng bộ dữ liệu nền | Chấp nhận eventual với deadline và reconciliation | Queue/job, bounded polling, retry có chính sách |
+| Profile edit screen | After saving, display the saved data | Read-back from the write source or verified read-your-writes mechanism |
+| Employee directory report | Tolerates agreed staleness | Read from replicas and monitor lag |
+| Create account then assign permissions | Usually requires verifying new data before next step | Route through writer/coordinator flow with explicit verification |
+| Revoke permissions from a group | Propagation lag creates a security risk | Appropriate consistency and cache invalidation policy |
+| Move DN/RDN | Consumers must observe new location in time | Multi-step migration, reference updates, monitoring |
+| Background data sync | Tolerates eventual consistency with deadline and reconciliation | Queue/job, bounded polling, policy-driven retries |
 
-Ba khái niệm cần tách biệt:
+Three concepts to keep distinct:
 
-**Read-your-writes:** sau khi client A sửa dữ liệu, các GET trong cùng flow nhìn thấy thay đổi của A. Có thể đạt được khi đọc từ **writer endpoint đã được kiểm chứng**, nhưng không tự bảo đảm trong multi-writer hay khi có proxy.
+**Read-your-writes:** after client A modifies data, GETs within the same flow see A's change. Achievable when reading from a **verified writer endpoint**, though not guaranteed automatically in multi-writer setups or behind proxies.
 
-**Monotonic reads:** nếu client đã thấy một phiên bản mới, GET tiếp theo không được quay về phiên bản cũ. Truy cập luân phiên qua B và C đang lag khác nhau có thể vi phạm điều này. Muốn bảo đảm cần pin endpoint/source đủ mới hoặc dùng metadata/phiên đọc được thiết kế đúng.
+**Monotonic reads:** once a client observes a newer version, subsequent GETs must not return an older version. Alternating across replicas B and C with differing lag can violate this. Enforcing it requires pinning a sufficiently fresh endpoint/source or using properly designed read-session metadata.
 
-**Eventual reads:** client có thể thấy dữ liệu cũ một thời gian, và ứng dụng công bố rõ hành vi đó. Không hứa thời gian tối đa khi chưa có SLA server và số đo thực tế.
+**Eventual reads:** clients may see stale data temporarily, and the application documents that behavior clearly. Never promise a maximum propagation time without server SLAs and real measurements.
 
-## 7. Ba kiểu đọc lại sau khi ghi
+## 7. Three Ways to Read Back After Writing
 
-| Cách đọc | Có thể kết luận | Không thể kết luận |
+| Read Approach | What Can Be Concluded | What Cannot Be Concluded |
 |---|---|---|
-| **Đọc từ chính writer A** | A hiện trả giá trị mong đợi | B/C đã hội tụ |
-| **Đọc qua URL load-balanced** | Backend được chọn lần đó trả giá trị mong đợi | Toàn bộ readers đồng nhất |
-| **Đọc trực tiếp B, C lần lượt** | Các node đã kiểm tra nhìn thấy giá trị tại thời điểm probe | Các node khác hoặc những lần sau luôn giống vậy |
+| **Read from writer A itself** | A currently returns the expected value | B/C have converged |
+| **Read via load-balanced URL** | The backend chosen for that request returned the expected value | All readers are consistent |
+| **Read directly from B, C sequentially** | Those probed nodes saw the value at probe time | Other nodes or subsequent reads will always match |
 
-Có một chi tiết quan trọng: **cùng `LdapTemplate` không đồng nghĩa cùng backend**. Nếu URL chỉ tới proxy, `LdapContextSource` có nhiều URL hoặc cơ chế pool/failover thay connection, phép ghi và đọc có thể đi những đường khác nhau.
+One critical detail: **using the same `LdapTemplate` does not guarantee hitting the same backend**. If the URL points to a proxy, `LdapContextSource` configures multiple URLs, or pooling/failover switches connections, writes and reads can take different paths.
 
-Khi hệ thống cần read-your-writes, phải dùng **đường đọc được route có chủ đích** tới nguồn đáp ứng yêu cầu. Một hostname tên `ldap-primary.example.org` cũng không đủ bằng chứng nếu thực tế nó là proxy chuyển traffic.
+When a system needs read-your-writes, use a **deliberately routed read path** to a source satisfying the requirement. Even a hostname like `ldap-primary.example.org` is insufficient proof if it actually fronts a traffic-splitting proxy.
 
-## 8. Cấu hình hai LdapTemplate cho hai vai trò đọc và ghi
+## 8. Configuring Two LdapTemplates for Separate Read and Write Roles
 
-Một thiết kế dễ hiểu là cấu hình **hai `ContextSource` tường minh**: writer và replica. Đây không phải cấu hình bắt buộc cho mọi ứng dụng Spring Data LDAP, nhưng làm rõ vai trò của endpoint.
+A clean design configures **two explicit `ContextSource` beans**: writer and replica. This is not mandatory for every Spring Data LDAP application, but clarifies endpoint roles.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 app:
@@ -217,7 +217,7 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-`app.ldap.*` là **khóa riêng do ứng dụng định nghĩa**, không phải thuộc tính Spring Boot tự động tạo hai LDAP template.
+`app.ldap.*` are **custom application-defined keys**, not Spring Boot properties that automatically instantiate two LDAP templates.
 
 ~~~java
 package org.example.directory;
@@ -272,27 +272,27 @@ public class DirectoryTopologyConfig {
         source.setUserDn(dn);
         source.setPassword(password);
         source.setPooled(false);
-        // @Bean lifecycle gọi afterPropertiesSet() cho bean trả về.
+        // @Bean lifecycle calls afterPropertiesSet() on the returned bean.
         return source;
     }
 }
 ~~~
 
-Điều kiện áp dụng:
+Prerequisites for applying this:
 
-- Mỗi URL phải thực sự định vị **node có vai trò phù hợp**; tên thuộc tính không ép LDAP server chấp nhận read/write như mong muốn.
-- `source.setPooled(false)` trong ví dụ tắt native JNDI pooling, không phải mọi loại Spring LDAP pooling. Pooling có thể cấu hình riêng; **pool không đảm bảo consistency**.
-- Khi có nhiều `ContextSource`, Spring Boot/repository autoconfiguration có thể cần cấu hình bean/repository tường minh, vì chọn bean mặc định có thể trở nên mơ hồ.
-- Nếu có nhiều replica cần kiểm tra, phải định nghĩa nhiều endpoint hoặc cơ chế khám phá node chứ không chỉ dùng một `replicaLdapTemplate`.
-- LDAP URL production phải dùng LDAPS/StartTLS với kiểm tra chứng chỉ; secret được inject an toàn.
-- Nếu reader chỉ cần Search/Read, nên đánh giá **tài khoản dịch vụ ít quyền hơn** thay vì tái sử dụng account writer có quyền sửa dữ liệu.
-- Phải kiểm tra rằng proxy, referral hoặc failover không khiến hai source thực tế đi tới cùng hoặc sai backend.
+- Each URL must actually point to a **node with the matching role**; property names do not force an LDAP server to accept reads/writes as desired.
+- `source.setPooled(false)` in the example disables native JNDI pooling, not every type of Spring LDAP pooling. Pooling can be configured separately; **pooling does not guarantee consistency**.
+- With multiple `ContextSource` beans, Spring Boot / repository autoconfiguration may require explicit bean/repository wiring because default bean resolution becomes ambiguous.
+- If multiple replicas must be checked, define multiple endpoints or node-discovery logic rather than a single `replicaLdapTemplate`.
+- Production LDAP URLs must use LDAPS/StartTLS with certificate verification, and secrets must be injected securely.
+- If readers only perform Search/Read, evaluate a **lower-privilege service account** instead of reusing the writer account with modification rights.
+- Verify that proxies, referrals, or failover do not route both sources to the same or wrong backend.
 
-Ví dụ dùng Java 17 và API Spring LDAP tương ứng; việc lựa chọn phiên bản dependencies phải khớp Spring Boot BOM của dự án.
+The example uses Java 17 and matching Spring LDAP APIs; dependency versions must align with your project's Spring Boot BOM.
 
-## 9. Service ghi và đọc lại có chủ đích
+## 9. Service for Intentional Writes and Read-Backs
 
-Ví dụ service thay email nhân viên ở nhánh `ou=people` và cung cấp **hai phép đọc riêng**:
+Example service changing an employee's email under `ou=people` and providing **two separate read methods**:
 
 ~~~java
 package org.example.directory;
@@ -377,11 +377,11 @@ public class PersonMailDirectoryService {
 }
 ~~~
 
-Với `spring.ldap.base` hoặc `app.ldap.base=dc=example,dc=org`, `personDn("lan")` là DN **tương đối** `uid=lan,ou=people`. Đừng gửi full DN có cả hậu tố base vào một `LdapTemplate` đang yêu cầu tên tương đối với base.
+With `spring.ldap.base` or `app.ldap.base=dc=example,dc=org`, `personDn("lan")` is the **relative** DN `uid=lan,ou=people`. Never pass a full DN including the base suffix into an `LdapTemplate` expecting base-relative names.
 
-`mail` là thuộc tính tùy chọn theo schema `inetOrgPerson`. Mapper trả `null` nếu thuộc tính vắng mặt trong kết quả, nhưng **null không chứng minh replication chậm**: còn có ACL/projection hoặc entry chưa từng có email. Code ví dụ giới hạn một giá trị `mail` theo hợp đồng API; với thuộc tính đa trị cần dùng `getAll()`.
+`mail` is an optional attribute under the `inetOrgPerson` schema. The mapper returns `null` if the attribute is absent, yet **null does not prove replication lag**: ACLs/projections or an entry that never had an email can also cause it. The example enforces a single `mail` value per API contract; for multi-valued attributes, use `getAll()`.
 
-Thử luồng:
+Exercise the flow:
 
 ~~~java
 service.changeMail("lan", "lan.new@example.org");
@@ -389,15 +389,15 @@ service.changeMail("lan", "lan.new@example.org");
 String writerValue = service.mailFromWriter("lan");
 String replicaValue = service.mailFromReplica("lan");
 
-// Writer có thể đã mới; replica có thể vẫn cũ.
-// Nếu replication rất nhanh, cả hai có thể cùng là giá trị mới.
+// Writer may already be updated; replica may still be stale.
+// If replication is very fast, both may return the new value.
 ~~~
 
-Không nên tạo một bài test **bắt buộc** quan sát được stale read trong lần thử đầu tiên. Nếu muốn mô phỏng nhánh stale để kiểm thử thuật toán retry, dùng fake service hoặc môi trường có thể điều khiển replication lag.
+Do not write a test that **mandates** observing a stale read on the first check. To exercise stale-read retry branches deterministically, use a fake service or an environment with controllable replication lag.
 
-## 10. Đọc lại từ writer: khi nào đủ, khi nào chưa?
+## 10. Reading Back from the Writer: When Is It Enough, and When Is It Not?
 
-Đọc lại từ **endpoint thực sự đã nhận ghi** có thể hỗ trợ UX “lưu xong hiển thị thông tin mới”:
+Reading back from **the endpoint that received the write** can support UX like "save and immediately display updated info":
 
 ~~~mermaid
 sequenceDiagram
@@ -406,22 +406,22 @@ sequenceDiagram
     participant W as LDAP Writer
     participant R as LDAP Reader
 
-    UI->>API: PUT email mới
+    UI->>API: PUT new email
     API->>W: Modify
     W-->>API: success
-    API->>W: Lookup cùng DN
-    W-->>API: email mới
-    API-->>UI: Trả dữ liệu đã kiểm chứng trên writer
-    Note over R: Replica có thể chưa đồng bộ
+    API->>W: Lookup same DN
+    W-->>API: new email
+    API-->>UI: Return writer-verified data
+    Note over R: Replica may still be out of sync
 ~~~
 
-Nó **không** chứng minh reader B đã thấy dữ liệu mới. Cũng không ngăn client khác thay đổi entry ngay sau khi writer trả success. Nếu API đọc lại thấy giá trị khác, có thể đã có concurrent write, không thể tự kết luận thao tác Modify trước đó bị rollback.
+It **does not** prove reader B has seen the new data. Nor does it stop another client from modifying the entry right after the writer returned success. If the API reads back a different value, a concurrent write may have occurred; you cannot conclude the previous Modify rolled back.
 
-Nếu writer không thể được truy cập sau khi Modify thành công, hệ thống có thể rơi vào **unknown outcome cho bước readback**. Cần tách lỗi xác minh khỏi lỗi thực hiện ghi; không báo sai “ghi thất bại” rồi để client tự động thực hiện lại thao tác có side effect.
+If the writer becomes unreachable after Modify succeeds, the system enters an **unknown outcome for the readback step**. Separate verification errors from write errors; never falsely report "write failed" and cause the client to blindly replay a side-effecting write.
 
-## 11. Chờ replica hội tụ bằng bounded polling
+## 11. Waiting for Replica Convergence with Bounded Polling
 
-Nếu một workflow cần xác nhận một replica cụ thể đã nhìn thấy giá trị mới, có thể dùng **đọc lặp với thời gian chờ hữu hạn**. Đoạn sau minh họa cho integration test hoặc job điều phối, không phù hợp để chặn request HTTP dài trên tải lớn:
+When a workflow must confirm that a specific replica sees a new value, you can use **repeated reads with a finite timeout**. The snippet below is suited for integration tests or orchestration jobs, not for blocking high-traffic HTTP requests:
 
 ~~~java
 import java.time.Duration;
@@ -457,7 +457,7 @@ public final class ReplicaConvergenceProbe {
 }
 ~~~
 
-Sử dụng trong một test đã chuẩn bị sẵn entry:
+Usage in a test with a pre-prepared entry:
 
 ~~~java
 service.changeMail("lan-test", "lan.test2@example.org");
@@ -466,84 +466,84 @@ ReplicaConvergenceProbe.awaitMail(
         Duration.ofSeconds(10));
 ~~~
 
-**`10 giây` chỉ là tham số minh họa, không phải một SLA của LDAP.** Cần đo thực tế theo directory server và môi trường triển khai để chọn deadline, đồng thời thiết lập connection/read timeout riêng.
+**`10 seconds` is merely an illustrative parameter, not an LDAP SLA.** Measure your actual directory server and environment to choose deadlines, and configure separate connection/read timeouts.
 
-Giới hạn của code:
+Limitations of this code:
 
-1. Đợi tới khi **quan sát** đúng giá trị. Nếu request khác đã thay email lần nữa, probe có thể không nhìn thấy giá trị trung gian; cần chiến lược version hoặc coordination riêng.
-2. Lỗi network, ACL, TLS hoặc sai base DN vẫn ném exception, **không bị coi là replication lag**.
-3. Trong ví dụ Modify của một entry vốn đã có, kết quả không tìm thấy DN có thể do lỗi truy vấn/di chuyển entry hoặc replication rất bất thường; cần phân loại, không tự bỏ qua.
-4. `Thread.sleep` chiếm thread. Trong production có nhiều client, nên dùng background job, scheduler hoặc cơ chế async có deadline.
-5. Poll quá dày gây tải LDAP; dùng **backoff và jitter** nếu hoạt động trên quy mô lớn.
+1. It waits until it **observes** the expected value. If another request updates the email again, the probe may miss the intermediate value; a separate versioning or coordination strategy is needed.
+2. Network, ACL, TLS, or wrong base-DN errors still throw exceptions and **are not treated as replication lag**.
+3. In a Modify of an existing entry, failing to find the DN may indicate query error, entry move, or severe replication anomaly; classify it rather than silently ignoring it.
+4. `Thread.sleep` ties up a thread. In high-concurrency production systems, use a background job, scheduler, or async mechanism with a deadline.
+5. Polling too aggressively loads LDAP; add **backoff and jitter** at scale.
 
-Timeout chỉ nghĩa là **chưa quan sát dữ liệu mong muốn trước deadline**, không đủ để kết luận write thất bại hoặc replication sẽ không bao giờ hoàn thành.
+A timeout only means **the expected data was not observed before the deadline**, not that the write failed or replication will never complete.
 
-## 12. Backoff, timeout và retry có kỷ luật
+## 12. Disciplined Backoff, Timeouts, and Retries
 
-Khi có hàng nghìn request vừa ghi, việc cùng poll mỗi 100 ms có thể tăng tải reader và làm hệ thống tệ hơn. Một lịch kiểm tra tham khảo:
+When thousands of requests write concurrently, polling every 100 ms floods readers and degrades the system further. A sample polling schedule:
 
 ~~~text
-Lần 1: sau khoảng 100 ms
-Lần 2: sau khoảng 200 ms
-Lần 3: sau khoảng 400 ms
-Lần 4: sau khoảng 800 ms
-... trần và tổng deadline do ứng dụng quyết định
+Attempt 1: after ~100 ms
+Attempt 2: after ~200 ms
+Attempt 3: after ~400 ms
+Attempt 4: after ~800 ms
+... cap and total deadline decided by the application
 ~~~
 
-Thêm jitter để nhiều client không cùng thực hiện request một thời điểm. Đừng dùng các con số đó làm quy tắc áp dụng cứng; tính năng delay thực tế cần đo lag, tải và yêu cầu người dùng.
+Add jitter so multiple clients do not send requests in lockstep. Do not treat those numbers as rigid constants; tune delays based on measured lag, load, and user requirements.
 
-**Retry đọc** nhằm quan sát convergence khác với **retry ghi**. Khi Modify mất kết nối sau khi gửi, ta có thể không biết server đã thực hiện hay chưa. Nếu tự động retry thao tác ghi:
+**Read retries** to observe convergence differ from **write retries**. When a Modify loses its connection after sending, we may not know whether the server executed it. If blindly retrying write operations:
 
-- Với `REPLACE_ATTRIBUTE` cùng giá trị và không có tác nhân khác, hiệu quả có thể gần idempotent.
-- Với `ADD_ATTRIBUTE` một giá trị đã tồn tại, server có thể trả `attributeOrValueExists (20)`.
-- Với `REMOVE_ATTRIBUTE` một giá trị đã bị xóa, server có thể trả `noSuchAttribute (16)`.
-- Với `Add` entry mới, retry có thể gặp `entryAlreadyExists (68)`.
-- Với `ModifyDN`, nguồn/đích có thể thay đổi giữa hai lần thử.
+- For `REPLACE_ATTRIBUTE` with the same value and no other writers, the effect can be nearly idempotent.
+- For `ADD_ATTRIBUTE` of a value already added, the server may return `attributeOrValueExists (20)`.
+- For `REMOVE_ATTRIBUTE` of a value already deleted, the server may return `noSuchAttribute (16)`.
+- For `Add` of a new entry, a retry may hit `entryAlreadyExists (68)`.
+- For `ModifyDN`, source or destination may have changed between attempts.
 
-Do đó, phải đối soát trạng thái hiện tại và xác định semantics nghiệp vụ trước khi retry ghi. **Đọc từ replica còn lag không phải nơi đáng tin cậy để quyết định một thao tác ghi trước đó đã thành công hay chưa**.
+Therefore, verify the current state and business semantics before retrying writes. **Reading from a lagging replica is not a reliable way to determine whether a previous write succeeded.**
 
-## 13. Add, Modify, Delete, Rename: mỗi thao tác có kiểu stale khác nhau
+## 13. Add, Modify, Delete, Rename: Each Operation Exhibits Different Stale Effects
 
-| Thao tác | Replica chậm có thể trả | Hậu quả |
+| Operation | What a Lagging Replica May Return | Consequence |
 |---|---|---|
-| **Add entry** | DN mới chưa tồn tại | Client tưởng chưa tạo, thử Add lần nữa |
-| **Modify attribute** | Giá trị cũ | UI hoặc workflow dùng dữ liệu cũ |
-| **Delete entry** | Entry vừa xóa vẫn xuất hiện | UI tưởng xóa thất bại; quyền cũ có thể bị quan sát |
-| **ModifyDN/rename** | DN cũ còn, DN mới chưa có | Lookup sai và tham chiếu DN chưa cập nhật |
-| **Thêm `member` vào group** | Nhóm chưa có member mới | Quyền chưa được thấy trong group search |
-| **Xóa `member` khỏi group** | Member cũ còn tồn tại trong kết quả | Có thể ảnh hưởng thu hồi quyền |
-| **Đổi password** | Xác thực qua node khác có thể khác trạng thái | Rủi ro đăng nhập trong lúc replication |
+| **Add entry** | New DN does not exist yet | Client thinks creation failed and retries Add |
+| **Modify attribute** | Old value | UI or workflow acts on stale data |
+| **Delete entry** | Deleted entry still appears | UI thinks delete failed; old permissions may remain visible |
+| **ModifyDN/rename** | Old DN still present, new DN absent | Broken lookups and stale DN references |
+| **Add `member` to group** | Group lacks new member | Permissions not yet visible in group searches |
+| **Remove `member` from group** | Old member still present in results | Can delay permission revocation |
+| **Change password** | Authentication against another node sees old state | Login anomalies during replication |
 
-Với việc thay đổi mật khẩu hoặc thuộc tính bảo mật, **không kiểm tra bằng cách đọc `userPassword`**, vì có thể bị ẩn/mã hóa và gây rò rỉ credential. Kiểm thử xác thực phải dùng tài khoản test, cơ chế TLS và giới hạn số lần thử để tránh khóa tài khoản.
+For password or security-attribute changes, **never verify by reading `userPassword`**, as it may be hidden/hashed and risks credential leakage. Test authentication using dedicated test accounts, TLS, and attempt limits to avoid account lockouts.
 
-Đối với `groupOfNames.member`, LDAP có thể dùng DN của user làm giá trị; nếu user đồng thời được rename sang OU mới, replication lag và tham chiếu DN còn cũ là **hai vấn đề riêng**. Không giả định directory tự cập nhật mọi DN tham chiếu sau ModifyDN.
+For `groupOfNames.member`, LDAP often stores user DNs as values; if a user is simultaneously renamed to a new OU, replication lag and stale DN references are **two distinct issues**. Never assume the directory automatically updates all referencing DNs after ModifyDN.
 
-## 14. Ghi đồng thời khác với replication lag
+## 14. Concurrent Writes Are Distinct from Replication Lag
 
-Hai client cùng cập nhật một thuộc tính:
+Two clients updating the same attribute concurrently:
 
 ~~~text
-T0: Client A đọc mail=old@example.org
-T1: Client B đọc mail=old@example.org
+T0: Client A reads mail=old@example.org
+T1: Client B reads mail=old@example.org
 T2: Client A Modify mail=a@example.org -> success
 T3: Client B Modify mail=b@example.org -> success
-T4: Client A đọc lại writer -> mail=b@example.org
+T4: Client A reads back from writer -> mail=b@example.org
 ~~~
 
-Ở T4, kết quả khác mong đợi có thể do **một lần ghi mới hơn**, không phải do A bị từ chối hay replica chậm. Readback giúp **phát hiện khác biệt**, không **ngăn** mất cập nhật (*lost update*).
+At T4, the unexpected value came from **a newer write**, not from A being rejected or a lagging replica. Readback helps **detect discrepancies**, not **prevent** lost updates.
 
-Các giải pháp tùy yêu cầu:
+Solutions depending on requirements:
 
-- Dùng `ModificationItem` sửa đúng thuộc tính, tránh `repository.save(...)` trên entity chỉ tải một phần làm mất thuộc tính khác.
-- Nếu cần optimistic concurrency thật, xem xét LDAP **Assertion Control** (RFC 4528) hoặc cơ chế compare-and-swap do server hỗ trợ. Phải áp điều kiện **trong cùng thao tác ghi**.
-- Nếu nhiều writer cùng sửa một entry, có thể cần điều phối theo identity hoặc conflict resolution phù hợp.
-- Một chuỗi “đọc version → so trong Java → Modify” không nguyên tử vì có khoảng trống giữa phép đọc và phép ghi.
+- Use `ModificationItem`s targeting exact attributes instead of `repository.save(...)` on partially loaded entities that might drop other attributes.
+- When true optimistic concurrency is needed, consider LDAP **Assertion Control** (RFC 4528) or a server-supported compare-and-swap mechanism. Conditions must be applied **inside the write operation itself**.
+- If multiple writers edit the same entry, coordinate per identity or implement proper conflict resolution.
+- A "read version → compare in Java → Modify" sequence is not atomic because of the gap between read and write.
 
-Operational attributes như `modifyTimestamp`, `entryCSN` hoặc metadata USN có thể hữu ích, nhưng không mặc nhiên là **version token toàn cục** dùng được cho mọi server/replica. Cần xác minh ngữ nghĩa, phạm vi, độ phân giải và khả năng dùng cho điều kiện ghi tại server.
+Operational attributes such as `modifyTimestamp`, `entryCSN`, or USN metadata can be informative, yet are not automatically a **global version token** usable across every server/replica. Verify server semantics, scope, resolution, and suitability for server-side write conditions.
 
-## 15. Spring Data LDAP Repository có tự bảo đảm read-your-writes không?
+## 15. Does a Spring Data LDAP Repository Guarantee Read-Your-Writes?
 
-Một repository:
+A repository:
 
 ~~~java
 import java.util.List;
@@ -556,121 +556,121 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-có thể tạo/đọc entity theo mapping ODM `@Entry`. Nhưng sau:
+can create/read entities via `@Entry` ODM mapping. Yet after:
 
 ~~~java
 repository.save(person);
 List<DirectoryPerson> found = repository.findByUid(uid);
 ~~~
 
-không thể kết luận result chắc chắn mới nhất trên mọi replica. Repository vẫn dùng **`ContextSource` và LDAP endpoint được cấu hình**. Nếu traffic được chuyển qua proxy/replicas, nguyên tắc read-after-write không tự thay đổi.
+you cannot conclude the result is guaranteed fresh across all replicas. The repository still uses the configured **`ContextSource` and LDAP endpoint**. If traffic routes through proxies/replicas, read-after-write semantics do not change automatically.
 
-Cũng cần lưu ý `save(...)` là thao tác theo semantics ODM cụ thể; việc field Java `null` hoặc collection chưa tải có làm thay đổi dữ liệu server hay không phải được kiểm thử riêng. Một kết quả cũ có thể do replication, nhưng cũng có thể do entity mapping, projection, schema hoặc cache.
+Also remember `save(...)` follows specific ODM semantics; whether `null` Java fields or unloaded collections alter server attributes must be tested explicitly. A stale result may stem from replication, or equally from entity mapping, projections, schema, or caching.
 
-Trong dự án nhiều `ContextSource`, không để repository chọn mặc định một source không như dự kiến; cần cấu hình rõ bean/template theo khả năng của phiên bản Spring Data LDAP.
+In projects with multiple `ContextSource` beans, never let repositories pick an unintended default source; configure beans/templates explicitly according to your Spring Data LDAP version's capabilities.
 
-## 16. Cache quyền và Spring Security LDAP
+## 16. Permission Caching and Spring Security LDAP
 
-Cập nhật group trên LDAP writer có thể **chưa xuất hiện ngay** trong tìm kiếm nhóm qua reader:
+Group updates on an LDAP writer may **not appear immediately** in group searches against a reader:
 
 ~~~text
-Admin xóa member=uid=lan,... khỏi cn=developers ở writer
+Admin removes member=uid=lan,... from cn=developers on writer
         ↓
-Replica B vẫn có member cũ
+Replica B still has old member
         ↓
-Spring Security LDAP đọc nhóm từ B
+Spring Security LDAP reads groups from B
         ↓
-Người dùng có thể còn được gán quyền theo group cũ
+User may still receive authorities from the old group
 ~~~
 
-Còn một lớp khác: session/JWT/authorization cache của ứng dụng có thể giữ authorities trước khi group được cập nhật, dù LDAP replicas đã hội tụ.
+There is also another layer: application sessions/JWTs/authorization caches may retain authorities from before the group update even after LDAP replicas converge.
 
-Đối với **cấp quyền**, lag tạo cảm giác quyền chưa có hiệu lực. Đối với **thu hồi quyền**, nó có thể là vấn đề bảo mật nghiêm trọng, vì quyền cũ còn được sử dụng một thời gian.
+For **granting access**, lag makes permissions appear delayed. For **revoking access**, lag can become a serious security exposure because old privileges remain usable temporarily.
 
-Cần định nghĩa:
+Define clearly:
 
-1. Nguồn sự thật về quyền và cách tính authorities.
-2. Chính sách xác minh cập nhật nhóm, có thể đọc writer khi cần.
-3. Cơ chế refresh/invalidation cho session, token hoặc authorization cache.
-4. Giới hạn thời gian thu hồi quyền mà nghiệp vụ cho phép.
-5. Cách kiểm thử với cả LDAP group state và HTTP access control.
+1. Source of truth for permissions and how authorities are computed.
+2. Policy for verifying group updates, reading from the writer when necessary.
+3. Refresh/invalidation mechanisms for sessions, tokens, or authorization caches.
+4. Maximum revocation propagation window acceptable to the business.
+5. Testing covering both LDAP group state and HTTP access control.
 
-Không coi “replication đã xong” đồng nghĩa “mọi phiên đăng nhập đã được cập nhật quyền”.
+Never equate "replication finished" with "every active login session has updated permissions".
 
-## 17. Chẩn đoán: lag, ACL, base DN hay cache?
+## 17. Diagnosis: Lag, ACL, Base DN, or Cache?
 
-| Triệu chứng | Giả thuyết | Phép kiểm tra phù hợp |
+| Symptom | Hypothesis | Diagnostic Check |
 |---|---|---|
-| Writer mới, replica B cũ | Replication lag | Đọc trực tiếp từng endpoint; xem replication status |
-| Writer và B đều cũ sau success | Sai entry/attribute hoặc có write khác | Đối chiếu DN, log thao tác, concurrency |
-| `mail` không được trả | ACL hoặc projection | Yêu cầu rõ attribute; kiểm tra bind identity |
-| GET từ một pod cũ, pod khác mới | Cache/pool/config URL khác | Kiểm tra từng instance, revision, connection routing |
-| B đã mới nhưng browser vẫn cũ | Application/UI cache | Kiểm tra TTL, cache invalidation, client cache |
-| DN cũ vẫn có trên B sau rename | Replication chưa áp dụng ModifyDN | Đọc writer và B; kiểm tra DN mới/cũ |
-| Query `ONELEVEL` không thấy OU con | Scope sai | Xác minh `ONELEVEL`/`SUBTREE`, base |
-| Một replica không nhận update lâu | Replication backlog/partition | Kiểm tra monitor server/network |
-| `insufficientAccessRights (50)` | ACL thiếu | Điều tra quyền, không retry như lag |
-| `invalidCredentials (49)` | Secret hoặc bind sai | Kiểm tra rotation/credential, không thử ồ ạt |
-| `unavailable (52)` / timeout | Server/network không khả dụng | Timeout/failover/recovery riêng |
-| Đọc mới rồi lại đọc cũ | Routing giữa replicas khác lag | Pin nguồn đọc/định nghĩa monotonic read policy |
+| Writer updated, replica B stale | Replication lag | Query each endpoint directly; inspect replication status |
+| Both writer and B stale after success | Wrong entry/attribute or another write | Cross-check DN, operation logs, concurrency |
+| `mail` not returned | ACL or projection | Request attribute explicitly; inspect bind identity |
+| One pod returns stale GET, another fresh | Different cache/pool/URL config | Inspect per-instance routing, revisions, connections |
+| B updated, yet browser sees old data | Application/UI cache | Check TTLs, cache invalidation, client caching |
+| Old DN still appears on B after rename | Replication has not applied ModifyDN | Read writer and B; check old and new DNs |
+| `ONELEVEL` query misses child OU | Wrong scope | Verify `ONELEVEL`/`SUBTREE` and search base |
+| One replica lags indefinitely | Replication backlog/partition | Inspect server/network monitoring |
+| `insufficientAccessRights (50)` | Missing ACL | Investigate permissions; do not retry like lag |
+| `invalidCredentials (49)` | Wrong secret or bind DN | Check credential rotation; avoid rapid retries |
+| `unavailable (52)` / timeout | Server/network unreachable | Dedicated timeout/failover/recovery handling |
+| Reads fresh then reverts to stale | Routing across unevenly lagged replicas | Pin read source / define monotonic read policy |
 
-Một phép so sánh đáng tin cậy phải dùng **cùng bind identity, base, scope, filter và projection**, chỉ thay endpoint cần khảo sát. Nếu thay đổi tài khoản hoặc quyền đọc, kết quả không còn so sánh trực tiếp được.
+A reliable comparison must use **the exact same bind identity, base, scope, filter, and projection**, varying only the target endpoint. Changing accounts or read permissions invalidates direct comparisons.
 
-## 18. Giám sát replication lag bằng chỉ số quan sát
+## 18. Monitoring Replication Lag via Observable Metrics
 
-Ứng dụng có thể định nghĩa:
+An application can define:
 
 ~~~text
-t_write_ack    = thời điểm LDAP writer trả success
-t_replica_seen = lần đầu probe B thấy giá trị/version kỳ vọng
+t_write_ack    = timestamp when LDAP writer returns success
+t_replica_seen = first time probe on B observes expected value/version
 
 observed_visibility_delay = t_replica_seen - t_write_ack
 ~~~
 
-Chỉ số này là **độ trễ hiển thị quan sát được**, không nhất thiết là thời điểm server đã apply replication: nếu poll mỗi 500 ms, dữ liệu có thể đã được cập nhật trước khi probe thấy. Kết quả còn chịu ảnh hưởng network, scheduling, cache và định tuyến.
+This measures **observed visibility delay**, not necessarily the exact instant the server applied replication: if polling every 500 ms, data may have updated well before the probe saw it. Results are also affected by network, scheduling, caching, and routing.
 
-Các chỉ số nên theo dõi:
+Metrics worth tracking:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Write success/error của từng node | Xác nhận nguồn ghi và trạng thái thao tác |
-| Visibility delay theo replica | Thời gian thấy kết quả mới tại endpoint cụ thể |
-| Số probe vượt deadline | Phát hiện lag kéo dài |
-| Search/Modify latency, timeout | Phân biệt query chậm với replication |
-| Connection pool active/idle/wait | Phát hiện nghẽn tài nguyên |
-| Replication backlog/queue/errors | Kiểm tra ở phía directory server |
-| Số lần trả stale result | Tần suất chưa hội tụ theo phép đo |
-| Số conflict trong multi-writer | Bất đồng do các ghi cạnh tranh |
-| Lỗi ACL, bind, schema và cache | Phân biệt nguyên nhân với replication lag |
+| Write success/error per node | Confirms write target and operation status |
+| Visibility delay per replica | Time until updates become visible at a specific endpoint |
+| Probes exceeding deadline | Detects prolonged lag |
+| Search/Modify latency, timeouts | Separates slow queries from replication lag |
+| Connection pool active/idle/wait | Detects resource exhaustion |
+| Replication backlog/queue/errors | Server-side directory health |
+| Stale result rate | Frequency of pre-convergence reads |
+| Multi-writer conflict count | Contention from concurrent writes |
+| ACL, bind, schema, and cache errors | Distinguishes other failures from replication lag |
 
-Tên metric do ứng dụng tự đặt; **đừng giả định Spring LDAP tự cung cấp tất cả metrics này**.
+Metric names are application-defined; **do not assume Spring LDAP emits all of these metrics out of the box**.
 
-Một số directory có operational metadata như `entryCSN`/`contextCSN` của OpenLDAP hoặc USN theo domain controller trong Active Directory. **Không so sánh mù các giá trị metadata khác hệ thống hoặc coi `modifyTimestamp` là global version.** Cần tra tài liệu của server, cách nó ghi nhận replication và ACL cho operational attributes.
+Some directories expose operational metadata like OpenLDAP's `entryCSN`/`contextCSN` or Active Directory's per-DC USN. **Never blindly compare metadata values across different products or treat `modifyTimestamp` as a global version.** Consult server documentation for how replication metadata and ACLs work.
 
-## 19. Kiểm thử có ý nghĩa cho replication
+## 19. Meaningful Testing for Replication
 
-Unit test Java không chứng minh được thời gian replication thật. Nên có ba lớp:
+Java unit tests cannot prove real replication timing. Use three test tiers:
 
-| Nhóm test | Mục tiêu | Hạ tầng |
+| Test Tier | Goal | Infrastructure |
 |---|---|---|
-| **Unit test** | Retry/backoff/deadline, phân loại lỗi, chọn endpoint | Fake service/mock writer/reader |
-| **Single-directory integration test** | Modify đúng DN, schema, ACL và mapper | Một LDAP server test |
-| **Replication integration test** | Read-after-write khác node, hội tụ và timeout | **Ít nhất hai LDAP endpoints có replication thực** |
+| **Unit tests** | Retry/backoff/deadline, error classification, endpoint selection | Fake service / mock writer & reader |
+| **Single-directory integration tests** | Modify exact DN, schema, ACLs, and mapper | One test LDAP server |
+| **Replication integration tests** | Cross-node read-after-write, convergence, and timeouts | **At least two LDAP endpoints with real replication** |
 
-Một quy trình test:
+Suggested test procedure:
 
-1. Dựng LDAP test có writer A và replica B, kiểm tra chúng thật sự là hai backend.
-2. Nạp một entry `inetOrgPerson` đủ `cn`, `sn` dưới `ou=people`.
-3. Chờ fixture ban đầu đã nhìn thấy ở B trước khi test sửa thuộc tính.
-4. Gọi Modify ở A với `mail` mới **độc nhất cho test run**.
-5. Đọc từ A, kiểm tra đã thấy dữ liệu kỳ vọng.
-6. Đọc ngay từ B, ghi nhận giá trị cũ **hoặc** mới đều có thể xảy ra.
-7. Dùng bounded polling để xác minh B hội tụ trong deadline của test.
-8. Đánh giá trường hợp B bị partition hoặc replication bị dừng có kiểm soát; probe phải timeout có chủ đích.
-9. Kiểm tra Create/Delete/ModifyDN và group membership nếu nghiệp vụ sử dụng.
-10. Dọn fixture và kiểm tra test lặp lại độc lập.
+1. Stand up a test LDAP setup with writer A and replica B, verifying they are truly two separate backends.
+2. Load a valid `inetOrgPerson` entry with `cn` and `sn` under `ou=people`.
+3. Wait until the initial fixture is visible on B before modifying the attribute.
+4. Call Modify on A with a new `mail` **unique to the test run**.
+5. Read from A and verify the expected data appears.
+6. Immediately read from B, noting either the old **or** new value may appear.
+7. Use bounded polling to verify B converges within the test deadline.
+8. Test controlled partitioning or paused replication on B; the probe must time out cleanly.
+9. Test Create/Delete/ModifyDN and group membership if used by your domain.
+10. Clean up fixtures and ensure tests are repeatable independently.
 
-Ví dụ integration test dựa trên service mục 9:
+Example integration test building on the service from section 9:
 
 ~~~java
 import java.time.Duration;
@@ -696,8 +696,8 @@ class ReplicaVisibilityIntegrationTest {
         String uid = "replica-fixture";
         String email = "replica-v2@example.org";
 
-        // Tiền điều kiện: fixture tồn tại ở A và B,
-        // replication đã cấu hình và ổn định.
+        // Precondition: fixture exists on A and B,
+        // replication is configured and healthy.
         service.changeMail(uid, email);
 
         assertEquals(email, service.mailFromWriter(uid));
@@ -710,13 +710,13 @@ class ReplicaVisibilityIntegrationTest {
 }
 ~~~
 
-Đây là test minh họa: phải có environment/credential test, fixture và hai endpoint thực tế. `Duration.ofSeconds(10)` không phải SLA. Nếu LDAP server đồng bộ tức thì trong tình huống thử, test vẫn hợp lệ: nó kiểm tra **eventual visibility**, không bắt buộc phải quan sát một stale read.
+This is an illustrative test: it requires a test environment/credentials, fixture, and two real endpoints. `Duration.ofSeconds(10)` is not an SLA. If the LDAP server syncs instantaneously during a run, the test still passes validly: it tests **eventual visibility**, without requiring a stale read to be observed.
 
-Muốn kiểm tra nhánh “hai lần cũ rồi một lần mới” một cách xác định, tạo fake reader có kết quả lập trình sẵn ở unit test. Muốn đo replication lag thật, dùng multi-node test environment.
+To test a "two stale reads followed by a fresh read" sequence deterministically, use a scripted fake reader in unit tests. To measure real replication lag, use a multi-node test environment.
 
-## 20. Kiểm tra thủ công từng endpoint bằng ldapsearch
+## 20. Manually Inspecting Individual Endpoints with ldapsearch
 
-Dùng cùng bind DN và DN entry để đối chiếu:
+Use the same bind DN and entry DN to compare:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -727,7 +727,7 @@ ldapsearch -LLL -x \
   -s base "(objectClass=*)" dn mail modifyTimestamp
 ~~~
 
-Tại replica B:
+On replica B:
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -738,102 +738,102 @@ ldapsearch -LLL -x \
   -s base "(objectClass=*)" dn mail modifyTimestamp
 ~~~
 
-`-W` yêu cầu nhập password, tránh để mật khẩu xuất hiện trong command line hoặc lịch sử shell. `modifyTimestamp` có thể là operational attribute không được trả mặc định hoặc bị ACL che. Hai lệnh phải kết nối **đúng hai backend**; nếu cùng qua một load balancer, kết quả so sánh có thể không có ý nghĩa.
+`-W` prompts for the password, avoiding exposing passwords on the command line or shell history. `modifyTimestamp` is an operational attribute that may not be returned by default or may be hidden by ACLs. Both commands must connect **directly to the two separate backends**; going through a shared load balancer invalidates the comparison.
 
-Nếu cả A và B đều trả khác dữ liệu trong ứng dụng, kiểm tra application cache, credential, base DN và projection trước khi kết luận có vấn đề với replica. Nếu kết quả giữa A/B khác nhau, tiếp tục xem trạng thái replication trên server.
+If both A and B differ from what the application returns, inspect application caches, credentials, base DNs, and projections before blaming replicas. If A and B themselves disagree, investigate server-side replication status.
 
-## 21. Runbook khi hệ thống trả dữ liệu cũ
+## 21. Runbook When the System Returns Stale Data
 
-**Trước rollout đọc qua replica:**
+**Before rolling out replica reads:**
 
-- Kiểm kê writer, reader, proxy, connection pool, schema và replication path.
-- Xác định nghiệp vụ nào cần read-your-writes, nghiệp vụ nào chấp nhận eventual.
-- Kiểm tra reader ACL, search base, scope và tính nhất quán schema.
-- Đo baseline visibility delay bằng entry test, không dùng dữ liệu nhạy cảm production.
-- Định nghĩa timeout, backoff, chính sách failover và ngưỡng dừng traffic reader.
-- Kiểm tra ảnh hưởng tới Spring Security LDAP và authorization/session cache.
+- Inventory writers, readers, proxies, connection pools, schemas, and replication paths.
+- Classify which business flows need read-your-writes and which tolerate eventual consistency.
+- Verify reader ACLs, search bases, scopes, and schema consistency.
+- Measure baseline visibility delay with test entries, never sensitive production records.
+- Define timeouts, backoff, failover policy, and circuit-breaker thresholds for reader traffic.
+- Assess impacts on Spring Security LDAP and authorization/session caches.
 
-**Khi nhận báo cáo GET trả cũ sau PUT:**
+**When receiving a report of stale GET after PUT:**
 
-1. Xác nhận thao tác ghi thực sự trả success hay kết quả chưa biết do timeout.
-2. Đọc từ writer endpoint và ghi nhận trạng thái hiện tại.
-3. Đọc trực tiếp reader nghi vấn bằng cùng bind identity và filter.
-4. Kiểm tra cache, pool, cấu hình từng instance và load balancer.
-5. Kiểm tra DN, base, scope, schema, ACL và các ghi cạnh tranh.
-6. Kiểm tra replication queue, network và lỗi server.
-7. Nếu chưa hội tụ và đang trong deadline đã thỏa thuận, thử đọc có giới hạn.
-8. Nếu lag vượt ngưỡng, tạm ngừng đường đọc bị ảnh hưởng hoặc chuyển read cần nhất quán về writer nếu được phép.
-9. Không tự retry thao tác ghi có side effect khi chưa xác định kết quả.
-10. Nếu ảnh hưởng tới thu hồi quyền, kích hoạt quy trình bảo mật và refresh quyền ngoài replication.
+1. Confirm whether the write actually returned success or had an ambiguous timeout outcome.
+2. Read from the writer endpoint and record the current state.
+3. Read directly from the suspected reader using the same bind identity and filter.
+4. Inspect caches, pools, per-instance configuration, and load balancers.
+5. Check DN, base, scope, schema, ACLs, and concurrent writes.
+6. Inspect replication queues, network health, and server errors.
+7. If unconverged and within the agreed deadline, perform bounded read retries.
+8. If lag exceeds thresholds, pause traffic to the affected read path or route consistency-sensitive reads to the writer if permitted.
+9. Never auto-retry side-effecting writes without first determining the outcome.
+10. If permission revocation is affected, trigger security procedures and out-of-band privilege refreshes.
 
-**Khi replica bị partition kéo dài:** không chờ vô hạn hoặc tăng polling vô tội vạ. Ưu tiên bảo vệ directory writer khỏi bị quá tải, hạn chế reader không khỏe và thông báo đúng mức độ nhất quán của dữ liệu trả về.
+**During prolonged replica partitions:** do not wait indefinitely or crank up aggressive polling. Prioritize protecting the directory writer from overload, shed unhealthy readers, and communicate data freshness accurately.
 
-## 22. Những lỗi tư duy phổ biến
+## 22. Common Misconceptions
 
-- **“Modify thành công nghĩa là tất cả replicas đã cập nhật.”** Không; chỉ có kết quả của node nhận thao tác được xác minh.
-- **“Cùng `LdapTemplate` là cùng backend.”** Không nếu `ContextSource`/proxy có nhiều đường đi.
-- **“Cùng một URL sẽ luôn vào cùng LDAP server.”** Không nếu URL đứng trước load balancer.
-- **“Không tìm thấy attribute nghĩa là replica lag.”** Có thể do projection, ACL hoặc schema.
-- **“Đợi một giây là đủ cho mọi replication.”** Không có SLA chung; phải đo và theo dõi.
-- **“Đọc writer sau ghi chứng minh replicas đã hội tụ.”** Không.
-- **“Đọc lại giải quyết lost update.”** Không; cần conditional write/coordinator riêng.
-- **“`modifyTimestamp` là số version dùng ở tất cả directory.”** Không; metadata có giới hạn riêng.
-- **“Replica đã cập nhật group thì mọi token đã có quyền mới.”** Không; authorization có thể cache riêng.
-- **“Retry ghi sau timeout luôn an toàn.”** Không; kết quả thao tác có thể chưa biết.
-- **“Một server LDAP test đủ kiểm thử replication.”** Không; cần nhiều endpoint hoặc mô phỏng lag cho logic retry.
-- **“Lag và timeout LDAP là một lỗi.”** Không; timeout network và trạng thái replica chưa hội tụ cần chẩn đoán khác nhau.
+- **"Modify succeeded means all replicas are updated."** False; only the node handling the request is confirmed.
+- **"Same `LdapTemplate` means same backend."** False if `ContextSource` or a proxy fans out traffic.
+- **"Same URL always hits the same LDAP server."** False if the URL fronts a load balancer.
+- **"Missing attribute means replica lag."** Could be projection, ACLs, or schema.
+- **"Waiting one second is enough for all replication."** There is no universal SLA; measure and monitor.
+- **"Reading the writer after writing proves replicas converged."** False.
+- **"Re-reading solves lost updates."** False; conditional writes or dedicated coordination are required.
+- **"`modifyTimestamp` is a cross-directory version number."** False; operational metadata has strict limits.
+- **"Once the replica updates the group, all tokens have new permissions."** False; authorization layers may cache separately.
+- **"Retrying a write after timeout is always safe."** False; the prior operation's outcome may be unknown.
+- **"One test LDAP server is enough to test replication."** False; multiple endpoints or lag simulation for retry logic are required.
+- **"Lag and LDAP timeouts are the same bug."** False; network timeouts and unconverged replica state require different diagnostics.
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-**Bối cảnh:** ứng dụng Spring Boot dùng SPRING_DATA_LDAP cập nhật `mail` của người dùng dưới `ou=people`. Hệ thống có writer A và replica B. Người dùng đôi khi thấy email cũ sau khi lưu.
+**Scenario:** a Spring Boot application using SPRING_DATA_LDAP updates user `mail` under `ou=people`. The setup has writer A and replica B. Users occasionally see their old email right after saving.
 
-Thực hiện trên **directory test độc lập**:
+Carry out against an **isolated test directory**:
 
-1. Vẽ topology từ API tới writer, reader, proxy, `ContextSource` và pool.
-2. Chuẩn bị hai LDAP endpoints có replication, xác minh URL thực sự đi tới các node khác nhau.
-3. Tạo entry `inetOrgPerson` hợp lệ, đợi entry ban đầu xuất hiện trên cả A và B.
-4. Cấu hình hai `LdapTemplate` tách biệt; sử dụng `@Qualifier` để chọn đúng template.
-5. Dùng `modifyAttributes(...)` thay `mail` tại A.
-6. Đọc lại từ A và B, ghi nhận giá trị và thời điểm mà không giả định B luôn chậm.
-7. Triển khai bounded retry cho B, có deadline và phân biệt lỗi kết nối/ACL với stale value.
-8. Thử mô phỏng B chậm hoặc partition; xác nhận thuật toán dừng sau deadline.
-9. Dùng fake reader ở unit test trả giá trị cũ rồi mới; kiểm tra backoff không làm lặp vô hạn.
-10. Giải thích vì sao có thể xảy ra read-your-writes từ A nhưng không có monotonic reads qua B/C.
-11. Mô phỏng hai client thay email cạnh tranh và đề xuất phương án tránh lost update.
-12. Thêm/xóa một giá trị `member` của group trong test, theo dõi hiện tượng role chưa đổi do replica hoặc cache.
-13. Đề xuất HTTP contract cho màn hình sửa hồ sơ và cho API báo cáo eventual.
-14. Định nghĩa metric quan sát lag, tần suất lỗi, timeout và ngưỡng chuyển đọc về writer.
-15. Viết runbook cho sự cố “PUT thành công, GET trả dữ liệu cũ” mà không log credential hoặc thông tin cá nhân.
+1. Diagram the topology from API to writer, reader, proxy, `ContextSource`, and pools.
+2. Provision two replicating LDAP endpoints and verify the URLs actually reach distinct nodes.
+3. Create a valid `inetOrgPerson` entry and wait for it to appear on both A and B.
+4. Configure two separate `LdapTemplate` beans; use `@Qualifier` to inject the right one.
+5. Use `modifyAttributes(...)` to update `mail` on A.
+6. Read back from A and B, recording values and timestamps without assuming B is always slow.
+7. Implement bounded retries against B with a deadline, separating connection/ACL errors from stale values.
+8. Simulate a slow or partitioned B; verify the loop terminates cleanly after the deadline.
+9. Write a unit test with a fake reader returning stale twice then fresh; confirm backoff does not loop infinitely.
+10. Explain why read-your-writes from A can coexist with non-monotonic reads across B and C.
+11. Simulate two clients changing email concurrently and propose a lost-update prevention strategy.
+12. Add/remove a group `member` value in a test and observe delayed role updates caused by replicas or caches.
+13. Propose HTTP contracts for a profile edit screen versus an eventual-consistency reporting API.
+14. Define metrics for observed lag, error rates, timeouts, and writer-fallback thresholds.
+15. Write a runbook for "PUT succeeded, GET returned stale data" without logging credentials or personal info.
 
-**Tiêu chí hoàn thành:** người học xác định được nơi ghi/nơi đọc, hiểu success không đồng nghĩa replication tức thời, biết cách read-back đúng nguồn và timeout có giới hạn, phân biệt lag với lỗi mapping/ACL/cache và có test đa node.
+**Completion criteria:** the learner identifies write vs. read paths, understands success does not imply instant replication, implements targeted readbacks and bounded timeouts, distinguishes lag from mapping/ACL/cache bugs, and writes multi-node tests.
 
-## 24. Tổng kết và tài liệu tham khảo
+## 24. Summary and References
 
-**Trong Spring Data LDAP, kết quả ghi thành công trên node A và khả năng đọc được dữ liệu mới từ replica B là hai sự kiện khác nhau.** `LdapRepository` và `LdapTemplate` dùng `ContextSource` do ứng dụng cấu hình; chúng không tự tạo bảo đảm replication đồng bộ.
+**In Spring Data LDAP, a successful write on node A and visibility of the new data on replica B are two separate events.** `LdapRepository` and `LdapTemplate` use the configured `ContextSource`; they do not provide synchronous replication guarantees on their own.
 
-Một mô hình tư duy đơn giản:
+A simple mental model:
 
 ~~~text
-WRITE thành công tại LDAP A
+WRITE succeeds at LDAP A
         |
-        +--> READ A: xác minh giá trị tại nguồn ghi
+        +--> READ A: verifies value at the write source
         |
-        +--> READ B: có thể còn dữ liệu cũ
+        +--> READ B: may still return stale data
                     |
-                    +--> Replication hoàn tất theo topology thực tế
+                    +--> Replication completes per actual topology
                     |
-                    +--> READ B: quan sát dữ liệu mới
+                    +--> READ B: observes new data
 ~~~
 
-Nếu nghiệp vụ yêu cầu **read-your-writes**, cần đọc từ nguồn đủ mới hoặc sử dụng cơ chế consistency đã được chứng minh. Nếu chấp nhận **eventual consistency**, hãy thiết kế API contract rõ, đo visibility delay, dùng bounded retry có deadline và phân biệt replication lag với ACL/cache/network/concurrent write. Với nhóm và quyền truy cập, phải xét cả replication **và** cache bảo mật.
+If the business flow requires **read-your-writes**, read from a sufficiently fresh source or use a verified consistency mechanism. When **eventual consistency** is acceptable, define clear API contracts, measure visibility delay, use bounded retries with deadlines, and distinguish replication lag from ACL/cache/network/concurrent-write issues. For groups and access control, account for both replication **and** security caches.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, repository, LDAP operations.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `ContextSource`, lookup/search/modify, pooling và cấu hình.
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): LDAP bind, group search và authority mapping.
-- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify, Add, Delete, ModifyDN và LDAP result codes.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): ODM, repositories, LDAP operations.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `ContextSource`, lookup/search/modify, pooling, and configuration.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): LDAP bind, group search, and authority mapping.
+- [RFC 4511 — Lightweight Directory Access Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search, Modify, Add, Delete, ModifyDN, and LDAP result codes.
 - [RFC 4512 — Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DN, DIT, schema, operational attributes.
-- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): điều kiện server-side nếu server/client hỗ trợ.
-- [OpenLDAP Administrator's Guide — Replication](https://openldap.org/doc/admin26/replication.html): mô hình syncrepl và các metadata replication của OpenLDAP.
-- [Microsoft Learn — Active Directory Replication Concepts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/get-started/replication/active-directory-replication-concepts): replication trong Active Directory.
+- [RFC 4528 — LDAP Assertion Control](https://www.rfc-editor.org/rfc/rfc4528): server-side conditions when supported by server/client.
+- [OpenLDAP Administrator's Guide — Replication](https://openldap.org/doc/admin26/replication.html): syncrepl model and OpenLDAP replication metadata.
+- [Microsoft Learn — Active Directory Replication Concepts](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/get-started/replication/active-directory-replication-concepts): replication in Active Directory.

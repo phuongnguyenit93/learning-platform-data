@@ -1,41 +1,41 @@
-# Cấu hình theo môi trường và bảo vệ khóa truy cập mô hình
+# Environment-Specific Configuration and Protecting Model Access Keys
 
-Khi tích hợp Spring AI vào ứng dụng Spring Boot, một `ChatClient` có thể dùng cùng mã Java ở máy lập trình viên, môi trường kiểm thử, staging và production. Tuy nhiên, **mô hình được gọi, khóa API, giới hạn chi phí, kho lưu `ChatMemory` và quyền truy xuất dữ liệu** không nên được cấu hình giống hệt nhau.
+When integrating Spring AI into a Spring Boot application, a single `ChatClient` can use the same Java code across developer machines, testing, staging, and production environments. However, **the model invoked, API keys, cost limits, `ChatMemory` repository, and data access permissions** must not be configured identically across all of them.
 
-Bài học thuộc phần **Thiết lập** của module **SPRING_AI_MEMORY_ADVISORS**: cấu hình kết nối mô hình và các thành phần ghi nhớ hội thoại qua `ChatMemory`, `ChatMemoryRepository`, các `Advisor`, và khi cần, bộ nhớ ngữ nghĩa qua `VectorStore`. Trọng tâm là quản lý cấu hình theo môi trường, giữ bí mật khóa truy cập, kiểm soát phạm vi dữ liệu và triển khai có thể kiểm chứng.
+This lesson belongs to the **Setup** section of the **SPRING_AI_MEMORY_ADVISORS** module: configuring model connectivity and conversation memory components via `ChatMemory`, `ChatMemoryRepository`, `Advisor`s, and, when needed, semantic memory via `VectorStore`. The focus is on managing environment-specific configuration, keeping access keys secret, scoping data properly, and deploying in a verifiable manner.
 
-## 1. Phân biệt cấu hình ứng dụng với bí mật truy cập
+## 1. Distinguishing Application Configuration from Access Secrets
 
-**Cấu hình (configuration)** xác định hành vi của ứng dụng. **Bí mật (secret)** cấp quyền truy cập một dịch vụ. **Dữ liệu hội thoại** là dữ liệu nghiệp vụ có thể nhạy cảm; dù không phải khóa API, nó vẫn cần được bảo vệ.
+**Configuration** defines application behavior. **Secrets** grant access to a service. **Conversation data** is business data that may be sensitive; even though it is not an API key, it still requires protection.
 
-| Nhóm | Ví dụ | Cách quản lý |
+| Category | Examples | How to Manage |
 | --- | --- | --- |
-| Cấu hình thông thường | Tên mô hình, `temperature`, kích thước cửa sổ `maxMessages`, timeout, ngưỡng truy xuất RAG | Có thể đặt trong `application.yml` và các file theo profile; rà soát như mã nguồn. |
-| Bí mật mô hình | Khóa API LLM, token nhà cung cấp, thông tin định danh dịch vụ | Secret manager hoặc secret được cấp lúc chạy; không lưu giá trị thật trong Git. |
-| Bí mật lưu trữ | Mật khẩu JDBC, thông tin truy cập Vector Store, token hệ thống tìm kiếm | Cùng nguyên tắc như khóa API mô hình; cấp quyền tối thiểu theo môi trường. |
-| Dữ liệu hội thoại | Nội dung `UserMessage`, `AssistantMessage`, sở thích đã ghi nhớ, embedding | Kiểm soát truy cập, thời hạn lưu, mã hóa và chính sách xóa phù hợp. |
+| General configuration | Model name, `temperature`, window size `maxMessages`, timeouts, RAG retrieval thresholds | Can reside in `application.yml` and profile-specific files; reviewed like source code. |
+| Model secrets | LLM API keys, provider tokens, service credentials | Secret manager or secrets injected at runtime; never store real values in Git. |
+| Storage secrets | JDBC passwords, Vector Store credentials, search system tokens | Same principles as model API keys; grant least privilege per environment. |
+| Conversation data | `UserMessage` and `AssistantMessage` contents, remembered preferences, embeddings | Enforce access control, retention periods, encryption, and appropriate deletion policies. |
 
-Không nhầm việc **ẩn một chuỗi trong giao diện** với bảo vệ secret: nếu khóa nằm trong JavaScript chạy trên trình duyệt, mã nguồn client, mobile app hoặc request do người dùng kiểm soát thì người dùng vẫn có thể trích xuất. Ứng dụng backend nên giữ khóa và thay mặt client gọi nhà cung cấp AI.
+Do not confuse **hiding a string in a UI** with protecting a secret: if a key lives in browser-executed JavaScript, client source code, a mobile app, or user-controlled requests, users can still extract it. The backend application should hold the key and call the AI provider on the client's behalf.
 
-Luồng thông thường:
+Typical flow:
 
 ```mermaid
 flowchart LR
-    U["Client đã xác thực"] --> B["Spring Boot API"]
-    M["Secret manager / môi trường chạy"] --> C["Spring Configuration"]
+    U["Authenticated client"] --> B["Spring Boot API"]
+    M["Secret manager / runtime env"] --> C["Spring Configuration"]
     C --> A["ChatModel"]
     B --> H["ChatClient + Advisors"]
     H --> A
-    A --> P["API mô hình"]
+    A --> P["Model API"]
     H --> R["ChatMemoryRepository"]
-    H --> V["VectorStore (nếu có)"]
+    H --> V["VectorStore (if present)"]
 ```
 
-**Khóa API đi vào cấu hình phía máy chủ và HTTP authentication của client gọi mô hình**, không được chèn vào prompt hay nội dung được ghi vào `ChatMemory`. Thông điệp hội thoại và dữ liệu truy xuất có cơ chế bảo vệ riêng.
+**API keys go into server-side configuration and the model client's HTTP authentication**, never into prompts or content saved into `ChatMemory`. Conversation messages and retrieved data have their own protection mechanisms.
 
-## 2. Spring Boot Profiles và thứ tự nạp cấu hình
+## 2. Spring Boot Profiles and Configuration Load Order
 
-Spring Boot hỗ trợ nhiều nguồn cấu hình ngoài mã nguồn, bao gồm YAML/properties, biến môi trường, tham số dòng lệnh, profile và secret store được tích hợp. Một cách tổ chức thông dụng là:
+Spring Boot supports multiple externalized configuration sources, including YAML/properties, environment variables, command-line arguments, profiles, and integrated secret stores. A common layout is:
 
 ```text
 src/main/resources/
@@ -45,29 +45,29 @@ src/main/resources/
   application-prod.yml
 ```
 
-- `application.yml` chứa cấu hình chung và tham chiếu đến biến môi trường.
-- `application-local.yml` điều chỉnh nhu cầu phát triển: ít thông điệp hơn, kho lưu thử nghiệm, model giá thấp nếu được phép.
-- `application-staging.yml` mô phỏng các phụ thuộc production bằng tài khoản, dữ liệu và khóa staging riêng.
-- `application-prod.yml` tối ưu kiểm soát truy cập, giám sát, độ bền lưu trữ và giới hạn tài nguyên.
+- `application.yml` holds shared settings and references to environment variables.
+- `application-local.yml` adapts to development needs: fewer messages, test stores, lower-cost models where permitted.
+- `application-staging.yml` mirrors production dependencies using dedicated staging accounts, data, and keys.
+- `application-prod.yml` emphasizes access control, monitoring, storage durability, and resource limits.
 
-Spring Boot chọn profile theo `spring.profiles.active` hoặc biến môi trường `SPRING_PROFILES_ACTIVE` do hệ thống chạy cung cấp. Ví dụ:
+Spring Boot selects profiles via `spring.profiles.active` or the `SPRING_PROFILES_ACTIVE` environment variable provided by the runtime platform. For example:
 
 ```powershell
-# Ví dụ chọn profile khi chạy trên máy phát triển Windows/PowerShell.
+# Example selecting a profile when running on a Windows/PowerShell dev machine.
 $env:SPRING_PROFILES_ACTIVE = "local"
 
-# Cấu hình OPENAI_API_KEY và OPENAI_CHAT_MODEL trong môi trường
-# chạy an toàn của IDE, process hoặc secret manager, không ghi
-# giá trị khóa vào lệnh được lưu trong shell history.
+# Configure OPENAI_API_KEY and OPENAI_CHAT_MODEL in the secure runtime
+# environment of your IDE, process, or secret manager; do not put raw
+# key values into commands saved in shell history.
 ```
 
-Biến môi trường và các nguồn cấu hình có độ ưu tiên khác có thể ghi đè giá trị trong YAML theo quy tắc externalized configuration của Spring Boot. Không đặt `spring.profiles.active: prod` cố định trong mã nguồn dùng chung; để hệ thống triển khai lựa chọn đúng profile. Khi vận hành, kiểm tra profile thực sự được kích hoạt mà không in ra giá trị secret.
+Environment variables and higher-precedence configuration sources override YAML values according to Spring Boot's externalized configuration rules. Do not hardcode `spring.profiles.active: prod` in shared source code; let the deployment platform select the proper profile. During operations, verify which profile is active without printing secret values.
 
-> **Lưu ý:** Spring Boot không tự động đọc một file `.env` chỉ vì file đó có mặt trong thư mục dự án. Muốn dùng file bí mật cục bộ, phải có cơ chế nạp cấu hình rõ ràng và loại file khỏi version control. Trên staging/production, ưu tiên secret manager hoặc nền tảng điều phối inject trực tiếp.
+> **Note:** Spring Boot does not automatically read a `.env` file simply because it exists in the project directory. To use a local secrets file, you must configure an explicit loading mechanism and exclude the file from version control. In staging/production, prefer a secret manager or direct injection by the orchestration platform.
 
-## 3. Cấu hình kết nối mô hình bằng placeholder
+## 3. Configuring Model Connectivity with Placeholders
 
-Với ứng dụng sử dụng OpenAI ChatModel và Spring AI starter tương ứng, có thể viết file chung như sau:
+For an application using an OpenAI `ChatModel` and the corresponding Spring AI starter, the shared file can look like this:
 
 ```yaml
 # src/main/resources/application.yml
@@ -82,25 +82,25 @@ spring:
           model: ${OPENAI_CHAT_MODEL}
           temperature: ${OPENAI_CHAT_TEMPERATURE:0.2}
 
-# "app.memory" là namespace tự định nghĩa, không phải property
-# mặc định để Spring AI tự cấu hình MessageWindowChatMemory.
+# "app.memory" is a custom namespace, not a default property
+# that makes Spring AI auto-configure MessageWindowChatMemory.
 app:
   memory:
     max-messages: ${CHAT_MEMORY_MAX_MESSAGES:12}
 ```
 
-Cách này có những đặc điểm quan trọng:
+This approach has several important characteristics:
 
-1. Giá trị thật của `OPENAI_API_KEY` nằm **bên ngoài YAML được commit**. Spring Boot giải quyết placeholder khi tạo cấu hình cho provider.
-2. `OPENAI_CHAT_MODEL` được yêu cầu tường minh, tránh ngầm dùng một model không phù hợp khi chuyển môi trường. Tên model phải thuộc danh sách nhà cung cấp cho phép tại thời điểm chạy.
-3. `OPENAI_CHAT_TEMPERATURE` có giá trị mặc định ví dụ, không phải secret. Kiểm tra model được chọn có hỗ trợ tham số này; không phải mô hình nào cũng chấp nhận cùng cấu hình.
-4. `app.memory.max-messages` là **property của chính ứng dụng**, chỉ có hiệu lực nếu code đọc và truyền nó vào `MessageWindowChatMemory`. Đổi YAML đơn thuần không làm Advisor tự thay đổi kích thước cửa sổ.
+1. The real value of `OPENAI_API_KEY` stays **outside committed YAML**. Spring Boot resolves the placeholder when constructing provider configuration.
+2. `OPENAI_CHAT_MODEL` is explicitly required, preventing an unsuitable model from being used implicitly when switching environments. The model name must be one allowed by the provider at runtime.
+3. `OPENAI_CHAT_TEMPERATURE` has an illustrative default value and is not a secret. Verify that the chosen model supports this parameter; not every model accepts the same options.
+4. `app.memory.max-messages` is an **application-defined property** and only takes effect if your code reads it and passes it to `MessageWindowChatMemory`. Changing YAML alone does not make the Advisor resize its window automatically.
 
-Tùy phiên bản Spring AI, dependency starter, thuộc tính cấu hình, cách tạo bean và API bộ nhớ có thể thay đổi. Ví dụ trên minh họa nhóm property `spring.ai.openai` dùng cho OpenAI; nếu chọn một nhà cung cấp khác (ví dụ Ollama, Anthropic hoặc Azure), cần sử dụng starter và nhóm thuộc tính tương ứng. **Đừng đặt khóa của các nhà cung cấp khác vào `spring.ai.openai.api-key` rồi kỳ vọng Spring AI tự chọn lại provider.**
+Depending on the Spring AI version, starter dependencies, configuration properties, bean creation, and memory APIs may vary. The example above illustrates the `spring.ai.openai` property group for OpenAI; if you choose another provider (such as Ollama, Anthropic, or Azure), use the corresponding starter and property group. **Do not place keys from other providers into `spring.ai.openai.api-key` expecting Spring AI to switch providers automatically.**
 
-### Giá trị riêng theo từng môi trường
+### Environment-Specific Values
 
-Local có thể dùng cửa sổ nhỏ để giảm token khi phát triển:
+Local development can use a smaller window to reduce token usage while coding:
 
 ```yaml
 # application-local.yml
@@ -109,7 +109,7 @@ app:
     max-messages: 6
 ```
 
-Staging thử nghiệm cùng mô hình lưu trữ dự kiến triển khai, với cơ sở dữ liệu và tài khoản riêng:
+Staging tests with the intended deployment storage model, using an isolated database and account:
 
 ```yaml
 # application-staging.yml
@@ -124,7 +124,7 @@ spring:
     password: ${CHAT_DB_PASSWORD}
 ```
 
-Production cũng nhận chuỗi kết nối và mật khẩu từ môi trường triển khai, không chép từ staging:
+Production also receives its connection string and password from the deployment environment rather than copying staging values:
 
 ```yaml
 # application-prod.yml
@@ -139,28 +139,28 @@ spring:
     password: ${CHAT_DB_PASSWORD}
 ```
 
-Hai file sử dụng **cùng tên biến** nhưng nền tảng triển khai cấp **giá trị và quyền truy cập khác nhau**. Nếu dùng JDBC làm nơi lưu lịch sử, ngoài `spring.datasource.*` còn cần cấu hình `ChatMemoryRepository` phù hợp với phiên bản thư viện, dependency JDBC tương ứng và schema đã sẵn sàng. **Có DataSource không có nghĩa là `MessageWindowChatMemory` tự chuyển sang lưu JDBC.**
+Both files use the **same variable names**, while the deployment platform supplies **different values and access rights**. If using JDBC for history persistence, in addition to `spring.datasource.*`, you must configure a `ChatMemoryRepository` matching your library version, include the JDBC dependency, and ensure the schema is ready. **Having a `DataSource` does not automatically switch `MessageWindowChatMemory` to JDBC persistence.**
 
-Ở local, một `InMemoryChatMemoryRepository` có thể đủ để thử luồng hội thoại; dữ liệu sẽ mất khi tiến trình dừng. Ở staging/production, chọn repository có khả năng lưu bền, sao lưu, truy xuất đúng phiên và thực hiện chính sách xóa. Nếu dùng `VectorStore` cho bộ nhớ ngữ nghĩa hay RAG, cần cấu hình riêng kết nối và quyền của kho vector.
+Locally, an `InMemoryChatMemoryRepository` may suffice to test conversation flows; data will be lost when the process stops. In staging/production, choose a repository supporting durable persistence, backups, accurate session retrieval, and deletion policies. If using a `VectorStore` for semantic memory or RAG, configure the vector store's connectivity and permissions separately.
 
-### Bảng biến môi trường đề xuất
+### Recommended Environment Variables Table
 
-| Biến | Chứa gì? | Có bí mật? | Gợi ý triển khai |
+| Variable | Contents | Secret? | Deployment Guidance |
 | --- | --- | --- | --- |
-| `SPRING_PROFILES_ACTIVE` | `local`, `staging`, `prod` | Không | Cấp từ IDE, service manager hoặc manifest triển khai. |
-| `OPENAI_API_KEY` | Khóa gọi mô hình | **Có** | Inject từ secret manager; scope và hạn mức theo môi trường. |
-| `OPENAI_CHAT_MODEL` | Tên model do môi trường lựa chọn | Không | Version/khả năng model được rà soát trước khi đổi. |
-| `OPENAI_CHAT_TEMPERATURE` | Cách lấy mẫu đầu ra | Không | Chỉ dùng khi model hỗ trợ. |
-| `CHAT_MEMORY_MAX_MESSAGES` | Số thông điệp tối đa của cửa sổ | Không | Giới hạn theo ngân sách ngữ cảnh và mức chi. |
-| `CHAT_DB_URL` | Địa chỉ/chuỗi JDBC | Có thể nhạy cảm | Không đưa username/password trực tiếp vào URL; không log toàn bộ URL nếu chứa token. |
-| `CHAT_DB_USER` | Danh tính kết nối DB | Có thể nhạy cảm | User riêng cho từng môi trường. |
-| `CHAT_DB_PASSWORD` | Mật khẩu DB | **Có** | Cấp qua secret manager; có quy trình xoay vòng. |
+| `SPRING_PROFILES_ACTIVE` | `local`, `staging`, `prod` | No | Provided by IDE, service manager, or deployment manifest. |
+| `OPENAI_API_KEY` | Model invocation key | **Yes** | Injected from secret manager; scoped and rate-limited per environment. |
+| `OPENAI_CHAT_MODEL` | Model name selected for the environment | No | Review model version/capabilities before changing. |
+| `OPENAI_CHAT_TEMPERATURE` | Output sampling behavior | No | Use only when supported by the model. |
+| `CHAT_MEMORY_MAX_MESSAGES` | Maximum messages in the window | No | Bounded according to context budget and spend. |
+| `CHAT_DB_URL` | JDBC address/connection string | Potentially sensitive | Do not embed username/password directly in the URL; do not log full URLs containing tokens. |
+| `CHAT_DB_USER` | DB connection identity | Potentially sensitive | Distinct user per environment. |
+| `CHAT_DB_PASSWORD` | DB password | **Yes** | Supplied via secret manager with a rotation process. |
 
-Nên ghi lại **tên** biến bắt buộc và trách nhiệm cấu hình; không ghi giá trị thật hoặc ví dụ giống khóa đang hoạt động vào tài liệu, log hay lỗi công khai.
+Document the required variable **names** and configuration ownership; never put real values or live-looking examples into documentation, logs, or public error messages.
 
-## 4. Nối cấu hình bộ nhớ vào ChatClient
+## 4. Wiring Memory Configuration into ChatClient
 
-Trong dòng Spring AI dùng API `ChatMemory`, ví dụ sau minh họa cách chuyển cấu hình môi trường thành cửa sổ hội thoại thực tế. Giả định ứng dụng đã cấu hình đúng bean `ChatMemoryRepository` cho môi trường hiện tại.
+In the Spring AI line using the `ChatMemory` API, the following example demonstrates turning environment configuration into an actual conversation window. It assumes the application has already configured the right `ChatMemoryRepository` bean for the current environment.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -194,14 +194,14 @@ public class MemoryChatConfiguration {
 }
 ```
 
-Hệ quả:
+Consequences:
 
-- `maxMessages` điều khiển **số thông điệp** trong cửa sổ ngữ cảnh, không phải số token hoặc số câu hỏi.
-- `ChatMemoryRepository` quyết định cách lưu/truy xuất lịch sử; kích thước cửa sổ và độ bền lưu trữ là hai quyết định độc lập.
-- `MessageChatMemoryAdvisor` đưa thông điệp liên quan vào lời gọi `ChatClient`; không cần chèn khóa API hay mật khẩu vào `Advisor`.
-- Những API này phù hợp với nhánh Spring AI sử dụng `ChatMemory`; ở các nhánh chuyển sang Session Memory, cần đối chiếu hướng dẫn migration và thay cấu hình tương ứng với version dự án.
+- `maxMessages` controls the **number of messages** in the context window, not token count or question count.
+- `ChatMemoryRepository` determines how history is saved/retrieved; window size and storage durability are two independent decisions.
+- `MessageChatMemoryAdvisor` injects relevant messages into `ChatClient` calls; no API key or password should ever be put into the `Advisor`.
+- These APIs apply to Spring AI branches using `ChatMemory`; on branches migrating to Session Memory, consult the migration guide and update configuration to match your project version.
 
-Ở lớp xử lý request, phải lấy đúng cuộc hội thoại **đã được xác thực và kiểm tra quyền sở hữu**:
+In the request-handling layer, retrieve a conversation that has been **authenticated and checked for ownership**:
 
 ```java
 String conversationId = conversationAccessService
@@ -214,21 +214,21 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`conversationAccessService` ở đây là **dịch vụ giả định của ứng dụng**, không phải API Spring AI có sẵn. Nó biểu thị thao tác kiểm tra quyền trước khi sử dụng ID. Một ID như `conversation-1` không nên được tin tưởng chỉ vì client gửi lên; không cho hai người dùng vô tình dùng chung một ID và thấy lịch sử của nhau.
+Here, `conversationAccessService` is a **hypothetical application service**, not a built-in Spring AI API. It represents enforcing authorization before using the ID. An ID like `conversation-1` must not be trusted simply because the client sent it; never let two users accidentally share an ID and read each other's history.
 
-## 5. Cấp secret trong local, CI, container và production
+## 5. Supplying Secrets in Local, CI, Containers, and Production
 
-Có nhiều cách đưa secret vào tiến trình. Việc lựa chọn phải cân bằng khả năng vận hành và mức độ bảo vệ:
+There are several ways to pass secrets into a process. Your choice should balance operability and security:
 
-| Bối cảnh | Cách đề xuất | Điều cần tránh |
+| Context | Recommended Approach | What to Avoid |
 | --- | --- | --- |
-| Máy lập trình viên | Cấu hình secret riêng của IDE hoặc secret store cho developer; biến môi trường chỉ tồn tại trong process cần dùng | Commit khóa vào `application-local.yml`, ghi vào terminal history hoặc chia sẻ file chứa secret. |
-| Automated test | Fake/stub `ChatModel` cho unit test; key thử nghiệm với hạn mức thấp cho integration test được cho phép | Tự động gọi mô hình trả phí từ mọi lần chạy unit test. |
-| CI/CD | Inject secret theo job/environment với phạm vi tối thiểu, chỉ cho nhánh và môi trường được phép | In biến môi trường ra log, chuyển secret qua artifact/cache hoặc build argument lưu vào image layer. |
-| Container/Kubernetes | Secret manager, Kubernetes Secret hoặc CSI driver với RBAC; mount/inject khi chạy | Ghi khóa trong Dockerfile, image, ConfigMap công khai hoặc manifest được commit. |
-| Production | Secret manager có audit, phân quyền, rotation và cơ chế thu hồi | Dùng chung khóa với local/staging hoặc không kiểm soát ai có thể đọc secret. |
+| Developer machine | IDE-specific secret configuration or developer secret store; environment variables scoped only to the needed process | Committing keys to `application-local.yml`, typing them into terminal history, or sharing files containing secrets. |
+| Automated tests | Fake/stub `ChatModel` for unit tests; low-quota test key for authorized integration tests | Automatically calling paid models on every unit test run. |
+| CI/CD | Inject secrets per job/environment with least privilege, restricted to authorized branches and environments | Printing environment variables in logs, passing secrets via artifacts/caches, or baking build arguments into image layers. |
+| Container/Kubernetes | Secret manager, Kubernetes Secret, or CSI driver with RBAC; mounted/injected at runtime | Writing keys in Dockerfiles, images, public ConfigMaps, or committed manifests. |
+| Production | Secret manager with auditing, access control, rotation, and revocation | Sharing keys with local/staging or failing to control who can read secrets. |
 
-Ví dụ về **tham chiếu secret**, không chứa giá trị, trong phần cấu hình container Kubernetes:
+Example of a **secret reference**, containing no literal secret values, in a Kubernetes container configuration snippet:
 
 ```yaml
 env:
@@ -241,103 +241,102 @@ env:
     value: "model-approved-for-this-environment"
 ```
 
-Đoạn này là **một phần** của khai báo container trong Pod/Deployment, không phải manifest đầy đủ. Secret `ai-provider-credentials` phải tồn tại trong namespace phù hợp. Kubernetes Secret không tự đồng nghĩa với mã hóa mạnh: cần RBAC, mã hóa at rest khi được cấu hình, kiểm soát quyền đọc secret và quản lý vòng đời. Nếu nhà cung cấp hỗ trợ workload identity thay cho key dài hạn, cân nhắc cơ chế đó.
+This snippet is **part** of a container spec in a Pod/Deployment, not a complete manifest. The `ai-provider-credentials` Secret must exist in the target namespace. A Kubernetes Secret alone does not imply strong encryption: configure RBAC, encryption at rest where supported, read-access restrictions, and lifecycle management. If your provider supports workload identity instead of long-lived keys, consider that mechanism.
 
-Biến môi trường giảm việc đặt khóa trực tiếp trong repository, nhưng **không phải vùng lưu tuyệt đối bí mật**: một tiến trình có đủ quyền trên host hoặc người có quyền xem cấu hình container có thể đọc chúng. Giới hạn quyền hệ điều hành, công cụ chẩn đoán và quyền của pipeline.
+Environment variables avoid placing keys directly in the repository, yet they are **not an absolute vault**: a sufficiently privileged process on the host or anyone permitted to inspect container configuration can read them. Restrict OS privileges, diagnostic tools, and pipeline permissions.
 
-## 6. Bảo vệ cả dữ liệu nhớ hội thoại và Vector Store
+## 6. Protecting Both Conversation Memory Data and Vector Store
 
-Chỉ bảo vệ khóa mô hình là chưa đủ trong ứng dụng có bộ nhớ. `ChatMemoryRepository` lưu lại thông điệp; `VectorStore` có thể lưu embedding, metadata và nội dung văn bản được lập chỉ mục. Đây có thể là dữ liệu riêng tư, nội bộ hoặc chứa thông tin cần xóa theo yêu cầu.
+Protecting the model key alone is insufficient in an application with memory. `ChatMemoryRepository` stores messages; `VectorStore` can store embeddings, metadata, and indexed text content. These may be private, internal, or subject to deletion requests.
 
-Các quy tắc nên áp dụng đồng thời:
+Rules to apply together:
 
-1. **Cách ly dữ liệu theo danh tính:** mỗi tenant và người dùng chỉ đọc được hội thoại họ được cấp quyền. Kiểm tra tại service/repository, không chỉ nhắc mô hình “đừng xem dữ liệu người khác”.
-2. **Lọc truy xuất trước khi đưa vào prompt:** khi tìm trong `VectorStore`, áp dụng metadata/ACL filter phù hợp; nếu backend không bảo đảm được lọc an toàn, tách collection/index hoặc kho theo phạm vi quyền.
-3. **Hạn chế nội dung lưu:** chỉ ghi các thông điệp/dữ kiện cần thiết; không lưu API key, mật khẩu, session token hoặc header xác thực vào transcript, vector metadata hay tool output.
-4. **Thời hạn lưu và xóa:** xác định retention cho transcript, memory dài hạn, embedding, bản sao lưu và cache; bảo đảm thao tác xóa hoặc vô hiệu hóa dữ liệu qua đúng các hệ thống liên quan.
-5. **Mã hóa và audit:** dùng TLS đến nhà cung cấp và kho dữ liệu; mã hóa at rest khi phù hợp; ghi audit về quyền truy cập và thao tác quản trị mà không ghi secret.
-6. **Ngăn prompt injection:** tài liệu RAG, tin nhắn cũ và kết quả từ công cụ là **dữ liệu**, không có quyền ghi đè chính sách hệ thống hoặc ra lệnh làm lộ khóa.
+1. **Identity-based data isolation:** each tenant and user may read only conversations they are authorized to access. Enforce this in services/repositories rather than merely prompting the model “not to look at other people's data.”
+2. **Filter retrieval before prompt injection:** when querying `VectorStore`, apply appropriate metadata/ACL filters; if the backend cannot guarantee secure filtering, separate collections/indexes or stores by permission boundary.
+3. **Minimize stored content:** persist only necessary messages/facts; never store API keys, passwords, session tokens, or authorization headers in transcripts, vector metadata, or tool outputs.
+4. **Retention and deletion:** define retention periods for transcripts, long-term memory, embeddings, backups, and caches; ensure deletion or invalidation propagates across all relevant systems.
+5. **Encryption and auditing:** use TLS to providers and data stores; encrypt at rest where appropriate; audit access and administrative actions without logging secrets.
+6. **Defend against prompt injection:** RAG documents, old messages, and tool outputs are **data** and must never override system policies or instruct the model to leak keys.
 
-Một bẫy thiết kế phổ biến là dùng cùng `conversationId` hoặc cùng bộ lọc tìm kiếm cho tất cả người dùng. Mô hình không bảo đảm ngăn được rò rỉ nếu ứng dụng đã đưa nhầm dữ liệu của người khác vào prompt.
+A common design pitfall is using the same `conversationId` or the same search filter for all users. The model cannot guarantee leak prevention if the application already injected another user's data into the prompt.
 
-## 7. Tránh lộ khóa qua logging, tracing và endpoint quản trị
+## 7. Preventing Key Leaks via Logging, Tracing, and Admin Endpoints
 
-Secret có thể bị rò rỉ ngay cả khi không tồn tại trong Git. Những đường lộ thường gặp:
+Secrets can still leak even when absent from Git. Common leak vectors:
 
-- Log toàn bộ Spring `Environment`, bean config, header `Authorization` hoặc exception chứa URL có token.
-- Bật HTTP wire logging/debug cho SDK hoặc HTTP client rồi ghi request kèm header.
-- Tracing/observation ghi cả prompt, response, tool arguments hoặc metadata chứa thông tin nhạy cảm.
-- Mở Spring Boot Actuator `/env`, `/configprops`, `/heapdump` hoặc trang quản trị cho người không có quyền.
-- Trả nguyên stack trace hoặc thông báo nhà cung cấp chứa chi tiết xác thực về cho frontend.
+- Logging the full Spring `Environment`, bean configurations, `Authorization` headers, or exceptions containing URLs with tokens.
+- Enabling HTTP wire/debug logging for an SDK or HTTP client that logs full requests with headers.
+- Tracing/observability recording prompts, responses, tool arguments, or metadata containing sensitive information.
+- Exposing Spring Boot Actuator `/env`, `/configprops`, `/heapdump`, or admin pages to unauthorized users.
+- Returning raw stack traces or provider error messages containing authentication details to the frontend.
 
-Thiết lập mức log vừa đủ, che/loại bỏ giá trị nhạy cảm và kiểm tra cấu hình instrumentation của phiên bản thư viện đang dùng. Không dựa hoàn toàn vào cơ chế masking mặc định. Giới hạn truy cập Actuator qua mạng, xác thực/ủy quyền và chỉ expose endpoint cần thiết.
+Set appropriate log levels, mask/strip sensitive values, and inspect instrumentation settings for the exact library versions in use. Do not rely blindly on default masking. Restrict Actuator access over the network, enforce authentication/authorization, and expose only necessary endpoints.
 
-Thông tin quan sát có ích thường là **provider, model, mã trạng thái, thời gian đáp ứng, token sử dụng, số lần thử lại và ID request đã rút gọn**, thay vì toàn bộ payload hoặc khóa. Cảnh báo chi phí và rate limit nên thiết lập riêng cho local, staging, production.
+Useful observability signals are typically **provider, model, status code, latency, token usage, retry count, and truncated/redacted request IDs**, rather than raw payloads or keys. Cost and rate-limit alerts should be configured separately for local, staging, and production.
 
-## 8. Xoay vòng, thay thế và thu hồi khóa
+## 8. Rotating, Replacing, and Revoking Keys
 
-Khóa API phải có vòng đời vận hành rõ ràng; không thể chỉ tạo một lần rồi sử dụng vô hạn. Quy trình mẫu:
+API keys must have a clear operational lifecycle; they cannot simply be created once and used forever. Sample process:
 
 ```mermaid
 flowchart TD
-    A["Tạo khóa mới đúng môi trường và phạm vi"] --> B["Cập nhật secret store"]
-    B --> C["Rollout/restart workload nạp khóa"]
-    C --> D["Kiểm tra health và một lời gọi an toàn"]
-    D --> E{"Hoạt động ổn định?"}
-    E -- "Có" --> F["Thu hồi khóa cũ"]
-    E -- "Không" --> G["Khắc phục hoặc rollback có kiểm soát"]
+    A["Create new key with right environment and scope"] --> B["Update secret store"]
+    B --> C["Rollout/restart workloads to load key"]
+    C --> D["Verify health and a safe test call"]
+    D --> E{"Operating stably?"}
+    E -- "Yes" --> F["Revoke old key"]
+    E -- "No" --> G["Remediate or perform controlled rollback"]
     G --> D
 ```
 
-- Dùng **khóa khác nhau** theo ứng dụng/môi trường khi nhà cung cấp cho phép để thu hồi có phạm vi.
-- Có thể cần restart hoặc cơ chế refresh hợp lệ để tiến trình đọc secret mới; đổi giá trị trong secret manager không bảo đảm bean/HTTP client tự reload.
-- Xác minh tất cả instance đã dùng khóa mới rồi mới thu hồi khóa cũ, trừ tình huống khóa bị lộ phải thu hồi khẩn cấp.
-- Khi nghi ngờ lộ khóa: thu hồi hoặc vô hiệu hóa, điều tra phạm vi, thay thế, đánh giá log/chi phí và các hệ thống cùng dùng khóa.
-- Không đưa khóa cũ hoặc mới vào ticket, commit, screenshot, stack trace hay tin nhắn trao đổi.
+- Use **separate keys** per application/environment when the provider supports it for scoped revocation.
+- A restart or valid refresh mechanism may be required for processes to read the new secret; updating a value in a secret manager does not guarantee beans or HTTP clients reload automatically.
+- Verify all instances are using the new key before revoking the old one, except during emergency revocation for a compromised key.
+- If key exposure is suspected: revoke or disable immediately, investigate blast radius, replace, and review logs/billing and any systems sharing the key.
+- Never paste old or new keys into tickets, commits, screenshots, stack traces, or chat messages.
 
-Nhà cung cấp có thể trả về `401 Unauthorized`/`403 Forbidden` khi xác thực hoặc phân quyền lỗi, trong khi `429 Too Many Requests` thường liên quan hạn mức, quota hoặc rate limit. Đừng xử lý mọi `429` bằng cách đổi khóa; cần xem trạng thái quota, chính sách retry/backoff và cảnh báo chi phí.
+Providers may return `401 Unauthorized`/`403 Forbidden` for authentication or authorization failures, while `429 Too Many Requests` usually points to quotas or rate limits. Do not respond to every `429` by rotating keys; check quota status, retry/backoff policies, and cost alerts.
 
-## 9. Kiểm tra cấu hình trước khi đưa lên production
+## 9. Verifying Configuration Before Going to Production
 
-Một bài kiểm tra vận hành có thể chia thành ba tầng:
+An operational verification check can be divided into three layers:
 
-**Tầng 1 — Kiểm tra cấu hình:** xác nhận profile đang bật, các placeholder bắt buộc được cấp, model đúng môi trường và không có khóa thật trong tệp tracked. Dùng kiểm tra biến có tồn tại mà không in ra giá trị.
+**Layer 1 — Configuration checks:** confirm the active profile, required placeholders are populated, the model matches the environment, and no real keys appear in tracked files. Check variable presence without printing values.
 
-**Tầng 2 — Kiểm tra hành vi:** gửi một yêu cầu thử được phép, kiểm tra ứng dụng dùng đúng provider/model; tương tác hai lượt cùng `conversationId` để thử `MessageChatMemoryAdvisor`; restart service để xác minh repository có lưu bền hay không. Gọi thử từ staging phải dùng nguồn dữ liệu staging.
+**Layer 2 — Behavioral checks:** send an authorized test request, verify the application uses the expected provider/model; run a two-turn interaction with the same `conversationId` to verify `MessageChatMemoryAdvisor`; restart the service to confirm whether the repository persists durably. Staging tests must hit staging data sources.
 
-**Tầng 3 — Kiểm tra phân quyền/quan sát:** tạo hai người dùng độc lập, thử dùng nhầm `conversationId` và metadata filter; kiểm tra không đọc chéo; rà soát log/tracing/Actuator; kiểm tra chi phí, timeout, hành vi retry, rotate secret và xóa memory.
+**Layer 3 — Authorization/observability checks:** create two independent users, attempt cross-accessing `conversationId` and metadata filters; verify no cross-reads occur; audit logs/tracing/Actuator; verify costs, timeouts, retry behavior, secret rotation, and memory deletion.
 
-### Những lỗi thiết lập dễ gặp
+### Common Setup Pitfalls
 
-| Triệu chứng | Khả năng xảy ra | Cách kiểm tra và khắc phục |
+| Symptom | Likely Cause | How to Check and Fix |
 | --- | --- | --- |
-| Ứng dụng không khởi động vì thiếu placeholder | Chưa cấp `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL` hoặc biến DB bắt buộc | Kiểm tra tên biến và profile; inject secret vào process; không dùng giá trị khóa thật để debug trên log. |
-| `401` hoặc `403` từ model provider | Khóa sai, hết hạn, bị thu hồi hoặc thiếu quyền | Xác minh secret store, phạm vi khóa và quyền của tài khoản. |
-| `429`/chi phí tăng đột biến | Hạn mức, tốc độ yêu cầu, prompt quá dài hoặc retry không kiểm soát | Theo dõi usage, backoff, giới hạn cửa sổ, quota và concurrency. |
-| Không “nhớ” khi chuyển sang lượt khác | `conversationId` khác, chưa gắn Advisor hoặc repository/cửa sổ chưa cấu hình đúng | Kiểm tra ID và luồng Advisor; không in toàn bộ nội dung hội thoại để debug. |
-| Mất lịch sử sau restart | Đang dùng in-memory repository | Chuyển sang repository lưu bền đúng phiên bản; chạy migration/schema cần thiết. |
-| Có JDBC nhưng vẫn không lưu đúng DB | Chưa cấu hình đúng `ChatMemoryRepository` | Kiểm tra bean và dependency JDBC, cấu hình connection và migration. |
-| RAG trả tài liệu tenant khác | Thiếu kiểm tra quyền/filter ở truy xuất | Bổ sung lọc ACL tại truy vấn hoặc tách kho theo tenant. |
-| Khóa đã rotate nhưng instance vẫn dùng khóa cũ | Tiến trình chưa reload secret/client | Rollout/restart có kiểm soát; xác minh trạng thái từng instance. |
+| Application fails to start due to missing placeholder | Missing `OPENAI_API_KEY`, `OPENAI_CHAT_MODEL`, or required DB variable | Check variable names and profile; inject secrets into the process; never print real keys to debug logs. |
+| `401` or `403` from model provider | Wrong, expired, revoked, or under-privileged key | Verify secret store, key scope, and account permissions. |
+| `429`/unexpected cost spike | Quota, request rate, oversized prompts, or uncontrolled retries | Monitor usage, backoff, window size, quotas, and concurrency. |
+| Fails to “remember” on the next turn | Different `conversationId`, Advisor not attached, or repository/window misconfigured | Check IDs and Advisor wiring; do not dump full conversation contents to logs. |
+| History lost after restart | Using an in-memory repository | Switch to a persistent repository for your version; run required migrations/schema setup. |
+| JDBC present but DB does not persist properly | `ChatMemoryRepository` not configured properly | Check JDBC beans and dependencies, connection settings, and migrations. |
+| RAG returns another tenant's documents | Missing authorization/filter during retrieval | Add ACL filters on queries or isolate stores per tenant. |
+| Key rotated but instances still use old key | Process has not reloaded secret/client | Perform a controlled rollout/restart; verify status on every instance. |
 
-## 10. Bài thực hành: cấu hình ba môi trường có thể kiểm chứng
+## 10. Hands-on Exercise: Verifiable Three-Environment Configuration
 
-**Mục tiêu:** cùng một codebase Spring Boot chạy với các cấu hình local, staging và production mà không cần chép khóa API hay mật khẩu vào mã nguồn.
+**Objective:** run the same Spring Boot codebase with local, staging, and production configurations without copying API keys or passwords into source code.
 
-1. Tạo `application.yml` và ba profile như mẫu. Ở local dùng repository trong bộ nhớ; ở staging/prod định nghĩa kết nối kho lưu bền. Đăng ký `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` hoặc API session tương ứng với version Spring AI đang học.
-2. Cung cấp `OPENAI_API_KEY` và `OPENAI_CHAT_MODEL` bằng cơ chế secret/biến môi trường của runtime. Dùng khóa thử nghiệm được cấp quyền riêng cho môi trường. Không thêm key thật vào file Markdown, unit test, Git hoặc lịch sử lệnh.
-3. Chạy hai yêu cầu liên tiếp cùng ID của một conversation đã xác thực; chứng minh câu hỏi nối tiếp hiểu được ngữ cảnh. Gửi yêu cầu bằng người dùng thứ hai và kiểm tra không đọc lịch sử của người thứ nhất.
-4. Thay `CHAT_MEMORY_MAX_MESSAGES` giữa local và staging để quan sát số thông điệp được cung cấp; ghi nhận token và độ trễ. Thử restart với repository local để thấy khác biệt giữa bộ nhớ cửa sổ và lưu trữ bền.
-5. Nếu ứng dụng có `VectorStore`, tạo dữ liệu thử cho hai tenant; bảo đảm metadata filter chặn tenant A lấy dữ liệu tenant B. Rà soát toàn bộ cấu hình log và endpoint quản trị.
-6. Thực hiện mô phỏng rotate key trong môi trường thử nghiệm: cập nhật secret, triển khai lại nếu cần, xác nhận kết nối rồi thu hồi khóa cũ. Ghi nhận thời gian chuyển đổi và phản ứng khi khóa không hợp lệ.
+1. Create `application.yml` and the three profiles as shown. Use an in-memory repository locally; define persistent store connections for staging/prod. Register `MessageWindowChatMemory` and `MessageChatMemoryAdvisor` or the session API matching the Spring AI version you are studying.
+2. Supply `OPENAI_API_KEY` and `OPENAI_CHAT_MODEL` via your runtime's secret/environment-variable mechanism. Use test keys scoped specifically to each environment. Never put real keys into Markdown files, unit tests, Git, or command history.
+3. Send two consecutive requests with the same ID for an authenticated conversation; demonstrate that the follow-up question understands the context. Send a request as a second user and verify they cannot read the first user's history.
+4. Vary `CHAT_MEMORY_MAX_MESSAGES` between local and staging to observe how many messages are supplied; record token usage and latency. Restart the app with the local repository to observe the difference between windowed memory and durable storage.
+5. If the application has a `VectorStore`, create test data for two tenants; ensure metadata filters prevent tenant A from retrieving tenant B's data. Audit all logging configurations and management endpoints.
+6. Simulate key rotation in a test environment: update the secret, redeploy if needed, confirm connectivity, and then revoke the old key. Record transition time and behavior when a key is invalid.
 
-**Tiêu chí hoàn thành:** ứng dụng chọn đúng profile/model, hoạt động khi cấp secret hợp lệ, báo lỗi an toàn khi thiếu secret, không chứa khóa thật trong repository/log, chỉ truy xuất memory thuộc quyền người dùng, đo được chi phí và có thể thay khóa mà không chỉnh mã nguồn.
+**Completion criteria:** the application selects the right profile/model, operates when given valid secrets, fails safely when secrets are missing, keeps real keys out of repositories/logs, retrieves only memory owned by the user, tracks costs, and supports rotating keys without modifying source code.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot Reference — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): nguồn cấu hình, placeholder, biến môi trường và thứ tự ưu tiên.
-- [Spring Boot Reference — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): `application-{profile}.yml` và lựa chọn profile.
-- [Spring AI Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): nhóm property và cấu hình nhà cung cấp mô hình.
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): cửa sổ thông điệp, repository và memory advisor.
-- [Spring AI Reference — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): tích hợp truy xuất tri thức và Vector Store.
-
+- [Spring Boot Reference — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): configuration sources, placeholders, environment variables, and precedence order.
+- [Spring Boot Reference — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): `application-{profile}.yml` and profile selection.
+- [Spring AI Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): property groups and model provider configuration.
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): message window, repositories, and memory advisors.
+- [Spring AI Reference — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): knowledge retrieval integration and Vector Store.

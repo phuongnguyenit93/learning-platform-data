@@ -1,45 +1,45 @@
-# Ước lượng chi phí từ usage với bảng giá có phiên bản
+# Estimating Costs from Usage with Versioned Price Tables
 
-## 1. Vì sao phải quản lý bảng giá theo phiên bản?
+## 1. Why Must Price Tables Be Versioned?
 
-Usage cho biết ứng dụng đã tiêu thụ bao nhiêu tài nguyên: input tokens, output tokens, cached tokens, số embedding items, số tool calls, read units hoặc GB lưu trữ. Usage tự nó chưa cho biết số tiền. Muốn ước lượng cost, cần ghép usage với đơn giá đúng nhà cung cấp, model, khu vực, loại dịch vụ, đơn vị billing và thời điểm phát sinh.
+Usage tells you how many resources the application consumed: input tokens, output tokens, cached tokens, number of embedding items, number of tool calls, read units, or GB of storage. Usage by itself does not tell you the monetary amount. To estimate cost, you must match usage against unit prices for the exact provider, model, region, service type, billing unit, and timestamp of occurrence.
 
-Một model có thể thay giá theo thời gian. Cùng một tên model có thể có giá khác theo region, deployment, batch mode, priority tier hoặc loại token. Provider cũng có thể thay cách tính cached input, reasoning tokens, image/audio units hoặc mức giá theo bậc. Nếu dùng một con số hiện tại để tính lại mọi request lịch sử, báo cáo sẽ sai lệch.
+A model's price can change over time. The same model name can have different prices by region, deployment, batch mode, priority tier, or token type. Providers can also change how cached input, reasoning tokens, image/audio units, or tiered pricing work. If you apply a single current number to recalculate all historical requests, reports will be distorted.
 
-Trong module SPRING_AI_EVALUATION_OBSERVABILITY, bảng giá có phiên bản là nền tảng để so sánh prompt/model/pipeline qua nhiều lần evaluation. Nhóm cần trả lời được:
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, a versioned price table is the foundation for comparing prompts, models, and pipelines across multiple evaluation runs. The team needs to answer:
 
-- Request đã tiêu thụ usage gì?
-- Giá nào có hiệu lực tại thời điểm usage phát sinh?
-- Phiên bản bảng giá nào đã được dùng để tính?
-- Kết quả là actual, estimated, partial hay unknown?
-- Khi invoice về, chênh lệch đến từ usage, giá, rounding, FX hay phí ngoài ứng dụng?
+- What usage did the request consume?
+- Which price was in effect at the time the usage occurred?
+- Which price table version was used for the calculation?
+- Is the result `actual`, `estimated`, `partial`, or `unknown`?
+- When the invoice arrives, did the variance come from usage, price, rounding, FX, or out-of-application charges?
 
-**Usage là dữ liệu đo; price catalog là dữ liệu định giá; cost event là kết quả tính có thể tái lập.** Ba loại dữ liệu cần lưu riêng và liên kết bằng ID/version.
+**Usage is measurement data; the price catalog is pricing data; a cost event is a reproducible calculation result.** The three data types must be stored separately and linked by ID/version.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Thiết kế price catalog có effective date, currency, unit và version bất biến.
-2. Chuẩn hóa usage từ nhiều model/provider về một schema thống nhất.
-3. Chọn đúng rate cho từng usage event tại thời điểm phát sinh.
-4. Tính token cost, cached-token cost, embedding cost và non-token cost.
-5. Xử lý batch pricing, tiered pricing, minimum charge, FX và rounding.
-6. Lưu snapshot của price/rate được áp dụng để tái lập kết quả lịch sử.
-7. Phân biệt estimated cost với actual invoice và thực hiện reconciliation.
-8. Kiểm thử các trường hợp thiếu giá, trùng hiệu lực, đổi giá và usage bất thường.
+1. Design a price catalog with effective dates, currency, units, and immutable versions.
+2. Normalize usage from multiple models/providers into a unified schema.
+3. Resolve the right rate for each usage event at its time of occurrence.
+4. Calculate token costs, cached-token costs, embedding costs, and non-token costs.
+5. Handle batch pricing, tiered pricing, minimum charges, FX, and rounding.
+6. Store a snapshot of the applied price/rate to reproduce historical results.
+7. Distinguish estimated costs from actual invoices and perform reconciliation.
+8. Test missing prices, overlapping effective periods, price changes, and anomalous usage.
 
-## 2. Mô hình dữ liệu: usage, price và cost event
+## 2. Data Model: Usage, Price, and Cost Events
 
-Không nên lưu duy nhất một trường totalCost trên request. Hãy phân biệt ba lớp:
+You should not store only a single `totalCost` field on the request. Separate three layers:
 
-| Lớp | Trả lời câu hỏi | Ví dụ |
+| Layer | Answers the question | Example |
 |---|---|---|
-| Usage event | Đã tiêu thụ bao nhiêu? | 2.500 input tokens, 400 output tokens |
-| Price record | Một đơn vị được tính bao nhiêu trong khoảng thời gian nào? | 2 USD / 1 triệu input tokens, hiệu lực từ ngày X |
-| Cost event | Usage này áp dụng rate nào và ra số tiền bao nhiêu? | 0,0082 USD, priceVersion 2026-11-v2 |
+| Usage event | How much was consumed? | 2,500 input tokens, 400 output tokens |
+| Price record | How much is one unit charged during which period? | 2 USD / 1 million input tokens, effective from date X |
+| Cost event | Which rate did this usage apply and what is the amount? | 0.0082 USD, `priceVersion` 2026-11-v2 |
 
-Quan hệ:
+Relationship:
 
 ~~~mermaid
 flowchart LR
@@ -53,63 +53,63 @@ flowchart LR
     REC --> REP["Variance report"]
 ~~~
 
-Usage event nên bất biến sau khi đã chốt. Nếu provider gửi usage correction, ghi event điều chỉnh hoặc revision mới có quan hệ tới event gốc; không âm thầm ghi đè số đo đã dùng trong báo cáo.
+Usage events should be immutable once finalized. If a provider sends a usage correction, record an adjustment event or a new revision linked to the original event; do not silently overwrite measurements already used in reports.
 
-Price record cũng cần bất biến theo version. Khi provider đổi giá, tạo record/version mới với ngày hiệu lực mới. Cost event lưu bản sao rate đã áp dụng để có thể tính lại hoặc audit ngay cả khi catalog được cập nhật sau này.
+Price records also need to be immutable per version. When a provider changes prices, create a new record/version with a new effective date. Cost events store a copy of the applied rate so calculations can be reproduced or audited even after the catalog is updated later.
 
-## 3. Định nghĩa đơn vị billing trước khi nhập giá
+## 3. Define Billing Units Before Entering Prices
 
-Đơn vị giá phải khớp chính xác với đơn vị usage. Không thể nhân token count với giá theo request, hoặc nhân GB-month với GB hiện tại mà bỏ qua thời gian lưu trữ.
+The price unit must match the usage unit exactly. You cannot multiply a token count by a per-request price, or multiply GB-month by current GB without accounting for storage duration.
 
-| Nhóm | Đơn vị usage thường gặp | Ví dụ đơn giá |
+| Group | Common usage unit | Example unit price |
 |---|---|---|
-| Chat input/output | token | USD / 1 triệu tokens |
-| Cached input | cached token | USD / 1 triệu cached tokens |
-| Embedding | token, item, request | USD / 1 triệu tokens hoặc USD / 1.000 items |
-| Image | image, pixel bucket, resolution | USD / image hoặc tier |
-| Audio | second, minute, audio token | USD / minute hoặc 1 triệu tokens |
-| Reranking | query-document pair, request | USD / 1.000 pairs |
-| Tool/API | request, transaction, record | USD / 1.000 calls |
-| Vector database | read/write unit, operation | USD / 1 triệu units |
+| Chat input/output | token | USD / 1 million tokens |
+| Cached input | cached token | USD / 1 million cached tokens |
+| Embedding | token, item, request | USD / 1 million tokens or USD / 1,000 items |
+| Image | image, pixel bucket, resolution | USD / image or tier |
+| Audio | second, minute, audio token | USD / minute or 1 million tokens |
+| Reranking | query-document pair, request | USD / 1,000 pairs |
+| Tool/API | request, transaction, record | USD / 1,000 calls |
+| Vector database | read/write unit, operation | USD / 1 million units |
 | Storage | GB-month, GiB-hour | USD / GB-month |
 | Compute | vCPU-hour, GPU-hour, node-hour | USD / hour |
 | Data transfer | GB transferred | USD / GB |
 
-Catalog cần lưu đơn vị chuẩn hóa và hệ số quy đổi nếu provider dùng đơn vị khác. Ví dụ provider báo usage theo byte nhưng giá theo GB thập phân hoặc GiB nhị phân; phải ghi rõ cách quy đổi.
+The catalog must store normalized units and conversion factors if a provider uses a different unit. For example, if a provider reports usage in bytes while pricing is in decimal GB or binary GiB, explicitly record the conversion rule.
 
-### Phân biệt token với request
+### Distinguish Tokens from Requests
 
-Một request ChatModel có thể chứa nhiều tokens. Một request embedding có thể chứa nhiều inputs. Một batch API request có thể chứa hàng trăm items. Nếu nhà cung cấp tính theo token/item, không dùng số HTTP requests làm billable quantity.
+A `ChatModel` request can contain many tokens. An embedding request can contain many inputs. A batch API request can contain hundreds of items. If the provider bills by token/item, do not use the HTTP request count as the billable quantity.
 
-Ngược lại, nếu API có phí cố định theo request cộng phí token, phải tạo hai charge components riêng để không bỏ sót phí request.
+Conversely, if an API charges a fixed fee per request plus a token fee, create two separate charge components so the request fee is not missed.
 
-## 4. Price catalog cần có những trường nào?
+## 4. What Fields Should a Price Catalog Have?
 
-Một rate record đủ dùng nên có:
+A well-formed rate record should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| priceVersion | Phiên bản catalog hoặc đợt cập nhật |
-| provider | Nhà cung cấp/đối tác |
-| product | Dịch vụ, ví dụ chat, embedding, rerank, vector DB |
-| sku | Mã dịch vụ hoặc deployment SKU |
-| model | Model/deployment alias nếu rate phụ thuộc model |
-| region | Khu vực áp dụng |
-| serviceTier | Standard, batch, priority hoặc tier hợp đồng |
-| usageType | input, output, cached input, image, audio, request... |
-| unit | Đơn vị billing |
-| unitSize | Mẫu số của rate, ví dụ 1.000.000 tokens |
-| unitPrice | Giá cho unitSize |
-| currency | ISO 4217, ví dụ USD |
-| effectiveFrom | Thời điểm bắt đầu hiệu lực |
-| effectiveTo | Thời điểm hết hiệu lực, exclusive |
-| source | URL/hợp đồng/billing document làm căn cứ |
-| recordedAt | Thời điểm catalog ghi nhận rate |
-| status | draft, approved, active, retired |
+| `priceVersion` | Catalog version or release batch |
+| `provider` | Provider/partner |
+| `product` | Service, e.g., `chat`, `embedding`, `rerank`, `vector DB` |
+| `sku` | Service code or deployment SKU |
+| `model` | Model/deployment alias if the rate depends on the model |
+| `region` | Applicable region |
+| `serviceTier` | `standard`, `batch`, `priority`, or contract tier |
+| `usageType` | `input`, `output`, `cached input`, `image`, `audio`, `request`, etc. |
+| `unit` | Billing unit |
+| `unitSize` | Denominator of the rate, e.g., 1,000,000 tokens |
+| `unitPrice` | Price for `unitSize` |
+| `currency` | ISO 4217 code, e.g., `USD` |
+| `effectiveFrom` | Start timestamp of validity |
+| `effectiveTo` | End timestamp of validity, exclusive |
+| `source` | Supporting URL/contract/billing document |
+| `recordedAt` | Timestamp when the catalog recorded the rate |
+| `status` | `draft`, `approved`, `active`, `retired` |
 
-Các trường provider, product, sku, model, region, serviceTier, usageType, unit và thời điểm hiệu lực tạo nên phạm vi áp dụng của rate. Không chỉ lookup theo tên model.
+The fields `provider`, `product`, `sku`, `model`, `region`, `serviceTier`, `usageType`, `unit`, and the effective period define the scope of a rate. Do not look up rates by model name alone.
 
-### Ví dụ price record
+### Example Price Record
 
 ~~~yaml
 priceVersion: provider-a-2026-11-v2
@@ -132,90 +132,90 @@ source: https://provider.example/pricing
 status: approved
 ~~~
 
-URL ở ví dụ chỉ là placeholder minh họa schema. Catalog production phải trỏ đến pricing page, hợp đồng hoặc tài liệu billing thật đã được người có thẩm quyền xác nhận.
+The URL in the example is just a placeholder illustrating the schema. A production catalog must point to the actual pricing page, contract, or billing documentation verified by an authorized owner.
 
-## 5. Version và thời gian hiệu lực là hai khái niệm khác nhau
+## 5. Version and Effective Time Are Two Different Concepts
 
-priceVersion cho biết catalog snapshot nào đã được publish. effectiveFrom/effectiveTo cho biết rate áp dụng cho usage ở khoảng thời gian nào. recordedAt cho biết hệ thống biết rate đó từ khi nào.
+`priceVersion` identifies which catalog snapshot was published. `effectiveFrom`/`effectiveTo` specifies the time range of usage to which a rate applies. `recordedAt` records when the system learned about that rate.
 
-Ví dụ:
+For example:
 
 | Price version | Effective period | Recorded at |
 |---|---|---|
-| catalog-2026-10 | 01/10 đến trước 15/11 | 01/10 |
-| catalog-2026-11-a | 15/11 đến trước 01/12 | 17/11 |
-| catalog-2026-11-b | 01/12 trở đi | 28/11 |
+| `catalog-2026-10` | Oct 1 until before Nov 15 | Oct 1 |
+| `catalog-2026-11-a` | Nov 15 until before Dec 1 | Nov 17 |
+| `catalog-2026-11-b` | Dec 1 onward | Nov 28 |
 
-Nếu rate có hiệu lực từ ngày 15/11 nhưng nhóm chỉ ghi nhận thông báo ngày 17/11, usage ngày 16/11 vẫn cần áp dụng effective date 15/11 sau khi catalog được cập nhật. recordedAt hỗ trợ audit “lúc đó hệ thống đã biết gì”; effectiveFrom dùng để chọn giá cho usage.
+If a rate takes effect on Nov 15 but the team only logs the announcement on Nov 17, usage from Nov 16 still needs the Nov 15 effective rate once the catalog is updated. `recordedAt` supports auditing "what the system knew at the time"; `effectiveFrom` selects the price for usage.
 
-### Hai cách báo cáo lịch sử
+### Two Approaches to Historical Reporting
 
-- **As-billed/as-known:** giữ cost event đã tính theo catalog được áp dụng lúc xử lý; không tự thay đổi kết quả cũ.
-- **Restated:** tính lại lịch sử theo rate correction hoặc pricing policy được phê duyệt; tạo report/revision mới và ghi rõ lý do.
+- **As-billed/as-known:** retain cost events as calculated under the catalog applied at processing time; do not automatically alter past results.
+- **Restated:** recalculate history based on a rate correction or approved pricing policy; create a new report/revision and state the reason explicitly.
 
-Không âm thầm sửa cost lịch sử khi provider cập nhật giá hoặc catalog được bổ sung. Báo cáo cũ phải có thể tái lập.
+Do not silently modify historical costs when a provider updates prices or the catalog is amended. Past reports must remain reproducible.
 
-## 6. Quy tắc chọn rate có tính xác định
+## 6. Deterministic Rate Resolution Rules
 
-Khi một usage event đến, resolver cần tìm đúng rate:
+When a usage event arrives, the resolver must find the exact rate:
 
-1. Chuẩn hóa provider và SKU/model alias.
-2. Xác định operation/product và usage type.
-3. Xác định region, service tier, currency và billing unit.
-4. Dùng occurredAt của usage để lọc effective period.
-5. Chọn rate có scope cụ thể nhất trong các rate hợp lệ.
-6. Nếu có nhiều rate ngang mức ưu tiên, báo ambiguity; không chọn ngẫu nhiên.
-7. Lưu rateId, priceVersion, unit price và currency snapshot vào cost event.
+1. Normalize `provider` and SKU/`model` aliases.
+2. Identify the operation/product and usage type.
+3. Identify `region`, `serviceTier`, `currency`, and billing unit.
+4. Use the usage event's `occurredAt` to filter the effective period.
+5. Select the rate with the most specific scope among valid candidates.
+6. If multiple rates tie in specificity, report ambiguity; do not pick randomly.
+7. Save `rateId`, `priceVersion`, unit price, and currency snapshot on the cost event.
 
-### Ví dụ độ ưu tiên
+### Specificity Example
 
-Giả sử catalog có:
+Suppose the catalog contains:
 
-- Rate chung cho model X ở mọi region.
-- Rate riêng cho model X ở region eu.
-- Rate riêng cho model X, region eu, service tier batch.
+- A general rate for model X across all regions.
+- A specific rate for model X in region `eu`.
+- A specific rate for model X, region `eu`, service tier `batch`.
 
-Một usage event model X + eu + batch phải chọn rate có scope đầy đủ nhất nếu policy catalog quy định specificity như vậy. Không dựa vào thứ tự record trong file hoặc database query.
+A usage event for model X + `eu` + `batch` must select the rate with the fullest scope if the catalog policy defines specificity that way. Never rely on record ordering in a file or database query.
 
-### Không tìm thấy rate
+### When No Rate Is Found
 
-Nếu không có rate hợp lệ:
+If no valid rate exists:
 
-- Ghi usage event đầy đủ.
-- Đặt cost status là unpriced hoặc unknown.
-- Ghi rõ dimension nào thiếu hoặc không khớp.
-- Phát cảnh báo để bổ sung catalog.
-- Không dùng giá 0 vì điều đó biến “chưa biết giá” thành “miễn phí”.
+- Record the complete usage event.
+- Set the cost status to `unpriced` or `unknown`.
+- Log exactly which dimension is missing or mismatched.
+- Raise an alert to update the catalog.
+- Never substitute a price of 0, because that turns "price unknown" into "free."
 
-## 7. Xử lý effective period và rate bị chồng lấn
+## 7. Handling Effective Periods and Overlapping Rates
 
-Nên dùng khoảng thời gian nửa mở: effectiveFrom <= occurredAt < effectiveTo. effectiveTo = null nghĩa là chưa có ngày kết thúc.
+Use half-open intervals: `effectiveFrom <= occurredAt < effectiveTo`. `effectiveTo = null` means no end date yet.
 
-Với cùng một scope (provider, sku, region, tier, usageType, unit), hai record active không được có effective period chồng lấn, trừ khi có một quy tắc tier/contract rõ ràng.
+For the same scope (`provider`, `sku`, `region`, `tier`, `usageType`, `unit`), two active records must not have overlapping effective periods unless an explicit tier/contract rule defines it.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 | Rate | From | To |
 |---|---|---|
-| R1 | 01/11 00:00Z | 20/11 00:00Z |
-| R2 | 15/11 00:00Z | 01/12 00:00Z |
+| R1 | Nov 1 00:00Z | Nov 20 00:00Z |
+| R2 | Nov 15 00:00Z | Dec 1 00:00Z |
 
-Usage ngày 17/11 có thể khớp cả hai rate. Resolver không được chọn theo updatedAt hoặc record mới nhất. Catalog validation phải chặn overlap trước khi publish.
+Usage on Nov 17 could match both rates. The resolver must not pick by `updatedAt` or the newest record. Catalog validation must block overlaps before publishing.
 
-### Giá thay đổi giữa tháng
+### Mid-Month Price Changes
 
-Nếu provider đổi rate ngày 15/11:
+If a provider changes a rate on Nov 15:
 
-- Usage có occurredAt trước mốc hiệu lực dùng rate cũ.
-- Usage từ mốc hiệu lực trở đi dùng rate mới.
-- Usage event đến muộn vẫn dùng timestamp phát sinh thực tế nếu timestamp đáng tin cậy.
-- Nếu invoice áp dụng mốc khác, reconciliation ghi variance và nguồn xác nhận.
+- Usage with `occurredAt` before the effective timestamp uses the old rate.
+- Usage from the effective timestamp onward uses the new rate.
+- Late-arriving usage events still use their actual occurrence timestamp if that timestamp is trustworthy.
+- If the invoice uses a different cutoff, reconciliation records the variance and its verification source.
 
-## 8. Chuẩn hóa usage event từ nhiều provider
+## 8. Normalizing Usage Events Across Providers
 
-Provider có thể dùng tên trường khác nhau. Chuẩn hóa về một schema nội bộ, nhưng giữ raw provider response reference để audit khi được phép.
+Providers may use different field names. Normalize to an internal schema, while retaining the raw provider response reference for auditing when permitted.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 usageEvent:
@@ -246,55 +246,55 @@ usageEvent:
     providerRequestId: vendor-req-abc
 ~~~
 
-Schema này minh họa. Nếu provider báo cached tokens là phần nằm trong tổng input tokens, chuẩn hóa inputTokens thành uncached input hoặc giữ cả inputTokensTotal và cachedInputTokens với semantics rõ ràng. Không đoán semantics từ tên trường.
+This schema is illustrative. If a provider reports cached tokens as included within total input tokens, normalize `inputTokens` to uncached input or retain both `inputTokensTotal` and `cachedInputTokens` with explicit semantics. Do not guess semantics from field names.
 
-### Những thuộc tính không được bỏ
+### Attributes You Must Not Drop
 
-- occurredAt: thời điểm usage thực sự phát sinh.
-- receivedAt: thời điểm ứng dụng nhận usage.
-- providerRequestId: để đối soát provider nếu có.
-- operationType và callId: tách các lần gọi trong một request.
-- usageUnit: tránh cộng nhầm token với item hoặc request.
-- usageSource: response metadata, provider usage API, invoice hoặc estimate.
-- completeness: complete, partial, missing hoặc corrected.
+- `occurredAt`: when the usage actually occurred.
+- `receivedAt`: when the application received the usage.
+- `providerRequestId`: for provider reconciliation if available.
+- `operationType` and `callId`: to separate individual calls within a request.
+- `usageUnit`: to avoid mixing tokens with items or requests.
+- `usageSource`: response metadata, provider usage API, invoice, or estimate.
+- `completeness`: `complete`, `partial`, `missing`, or `corrected`.
 
-Không ghi API key, authorization header, raw prompt hoặc tool payload vào usage event.
+Do not record API keys, authorization headers, raw prompts, or tool payloads in usage events.
 
-## 9. Chuẩn hóa token usage đúng semantics
+## 9. Normalizing Token Usage with Correct Semantics
 
-Token fields cần định nghĩa rõ:
+Token fields should be clearly defined:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| inputTokensTotal | Tổng input tokens theo định nghĩa provider |
-| cachedInputTokens | Phần input được billing theo cached rate |
-| uncachedInputTokens | Input tokens tính theo standard input rate |
-| outputTokens | Output tokens theo định nghĩa provider |
-| reasoningTokens | Token reasoning nếu provider báo riêng và billing tách riêng |
-| totalTokens | Tổng theo semantics provider; không nhất thiết là tổng các billable buckets |
+| `inputTokensTotal` | Total input tokens per provider definition |
+| `cachedInputTokens` | Input portion billed at the cached rate |
+| `uncachedInputTokens` | Input tokens billed at the standard input rate |
+| `outputTokens` | Output tokens per provider definition |
+| `reasoningTokens` | Reasoning tokens if reported and billed separately by the provider |
+| `totalTokens` | Total per provider semantics; not necessarily the sum of billable buckets |
 
-Nếu inputTokensTotal bao gồm cached input:
+If `inputTokensTotal` includes cached input:
 
 \[
 T_{\mathrm{uncached}} =
 \max(0, T_{\mathrm{input,total}} - T_{\mathrm{cached}})
 \]
 
-Nếu provider đã báo uncachedInputTokens riêng, dùng trực tiếp giá trị đó và kiểm tra tổng nhất quán. Không trừ cached hai lần.
+If the provider already reports `uncachedInputTokens` separately, use that value directly and verify total consistency. Do not subtract cached tokens twice.
 
-Một số provider gộp reasoning tokens trong output tokens, một số khác báo riêng. Chỉ thêm một charge component riêng khi bảng giá của provider thực sự tính riêng; nếu reasoning đã nằm trong output rate, cộng thêm sẽ double-count.
+Some providers include reasoning tokens inside output tokens, while others report them separately. Add a separate charge component only when the provider's price table actually bills it separately; if reasoning is already covered by the output rate, adding it separately will double-count.
 
-### Kiểm tra tính hợp lệ
+### Validity Checks
 
-- Usage không được âm.
-- Cached tokens không vượt input total nếu semantics nói cached là subset.
-- Total tokens phải khớp quy tắc provider, không ép mọi provider dùng cùng công thức.
-- Token usage thiếu phải là null/partial, không tự gán 0.
-- Một response retry có provider request ID riêng cần một usage event riêng.
+- Usage must never be negative.
+- Cached tokens must not exceed input total if semantics specify cached is a subset.
+- Total tokens must match the provider's rule; do not force every provider into the same formula.
+- Missing token usage must be `null`/`partial`, never defaulted to 0.
+- A retry response with its own provider request ID requires its own usage event.
 
-## 10. Tính giá cho input, output và cached tokens
+## 10. Pricing Input, Output, and Cached Tokens
 
-Giả sử price catalog dùng USD cho mỗi một triệu tokens:
+Assume the price catalog quotes USD per one million tokens:
 
 \[
 C_{\mathrm{chat}} =
@@ -305,38 +305,38 @@ T_{\mathrm{output}}P_{\mathrm{output}}
 }{1{,}000{,}000}
 \]
 
-Nếu provider không có cached rate riêng, dùng policy được công bố trong catalog (thường cached được tính như input hoặc không áp dụng); không tự suy ra.
+If a provider has no separate cached rate, follow the policy documented in the catalog (typically cached is billed as regular input or does not apply); do not guess.
 
-Ví dụ giả định:
+Hypothetical example:
 
 | Bucket | Usage | Rate / 1M tokens | Cost |
 |---|---:|---:|---:|
-| Uncached input | 2.200 | 2,00 USD | 0,004400 USD |
-| Cached input | 300 | 0,50 USD | 0,000150 USD |
-| Output | 500 | 8,00 USD | 0,004000 USD |
-| **Total** | | | **0,008550 USD** |
+| Uncached input | 2,200 | 2.00 USD | 0.004400 USD |
+| Cached input | 300 | 0.50 USD | 0.000150 USD |
+| Output | 500 | 8.00 USD | 0.004000 USD |
+| **Total** | | | **0.008550 USD** |
 
-Các đơn giá trên chỉ là số giả định để minh họa. Khi áp dụng thực tế, phải lấy rate từ catalog đã phê duyệt và có nguồn.
+The unit prices above are purely hypothetical for illustration. In practice, rates must come from an approved, sourced catalog.
 
-## 11. Model calls, retries và streaming
+## 11. Model Calls, Retries, and Streaming
 
-Mỗi lần gọi model cần một usage event riêng. Một request có thể:
+Every model call requires a separate usage event. A single request may:
 
-- Gọi model để phân loại/routing.
-- Gọi model tạo tool call.
-- Gọi model tiếp sau tool result.
-- Retry do timeout/rate limit.
-- Gọi fallback model sau lỗi.
+- Call a model for classification/routing.
+- Call a model to generate a tool call.
+- Call a model again after a tool result.
+- Retry due to a timeout/rate limit.
+- Call a fallback model after an error.
 
-Tổng cost của request là tổng charge components của mọi provider call đã phát sinh, kể cả call lỗi nếu provider tính phí. Nếu provider không tính phí cho request bị từ chối trước khi inference, usage/invoice reconciliation sẽ xác nhận.
+Total request cost is the sum of charge components across every provider call made, including failed calls if the provider charges for them. If the provider does not bill for requests rejected before inference, usage/invoice reconciliation will confirm it.
 
-Với streaming, usage có thể chỉ xuất hiện ở terminal chunk hoặc response metadata cuối. Nếu client disconnect trước khi nhận usage, event có thể ở trạng thái `partial` dù provider đã xử lý một phần hoặc toàn bộ request. Khi có provider usage endpoint/billing export, reconciliation có thể bổ sung số liệu.
+With streaming, usage may appear only in the terminal chunk or final response metadata. If the client disconnects before receiving usage, the event may stay in `partial` status even though the provider processed part or all of the request. When a provider usage endpoint or billing export is available, reconciliation can fill in the figures.
 
-Không tạo usage event cuối cùng từ một token counter phía client nếu provider đã cung cấp usage chính thức. Client-side estimation chỉ nên ghi riêng là estimate và không ghi đè provider usage.
+Do not generate the final usage event from a client-side token counter if the provider supplies official usage. Client-side estimation should only be recorded separately as an estimate and never overwrite provider usage.
 
-## 12. Ví dụ catalog có nhiều loại giá
+## 12. Example Catalog with Multiple Price Types
 
-Một model có thể có nhiều rate records cùng price version:
+A model can have multiple rate records under the same price version:
 
 ~~~yaml
 priceVersion: provider-a-2026-11-v2
@@ -371,26 +371,26 @@ rates:
     effectiveTo: null
 ~~~
 
-Catalog này chỉ minh họa cấu trúc. Production catalog cần các field scope còn lại, nguồn giá, phê duyệt, region và kiểm tra overlap.
+This catalog only illustrates the structure. A production catalog needs the remaining scope fields, price source, approvals, region, and overlap validation.
 
-## 13. Pricing theo bậc (tiered pricing)
+## 13. Tiered Pricing
 
-Một số dịch vụ áp dụng rate khác nhau theo tổng usage trong một kỳ billing:
+Some services apply different rates based on total usage within a billing period:
 
-| Monthly usage range | Rate giả định |
+| Monthly usage range | Hypothetical rate |
 |---|---:|
-| 0–1 triệu units | 1,00 USD / 1.000 units |
-| Trên 1–10 triệu units | 0,80 USD / 1.000 units |
-| Trên 10 triệu units | 0,60 USD / 1.000 units |
+| 0–1 million units | 1.00 USD / 1,000 units |
+| Over 1–10 million units | 0.80 USD / 1,000 units |
+| Over 10 million units | 0.60 USD / 1,000 units |
 
-Có hai kiểu tier thường gặp:
+There are two common tier types:
 
-- **Graduated/marginal:** mỗi phần usage nằm trong một bậc chịu rate của bậc đó.
-- **Volume:** toàn bộ usage trong kỳ được áp rate của bậc đạt được.
+- **Graduated/marginal:** each slice of usage falling inside a tier pays that tier's rate.
+- **Volume:** all usage in the period pays the rate of the highest tier reached.
 
-Không thể chọn công thức nếu chưa đọc pricing terms. Catalog cần lưu `tierMode`, ngưỡng, kỳ reset, scope (account/project/tenant) và timezone/cutoff.
+You cannot pick a formula without reading the pricing terms. The catalog must store `tierMode`, thresholds, reset period, scope (account/project/tenant), and timezone/cutoff.
 
-Ví dụ graduated với 1,5 triệu units:
+Graduated example with 1.5 million units:
 
 \[
 C = 1{,}000{,}000 \times \frac{1.00}{1000}
@@ -398,66 +398,66 @@ C = 1{,}000{,}000 \times \frac{1.00}{1000}
 = 1{,}400\ \mathrm{USD}
 \]
 
-Nếu là volume pricing, phép tính có thể khác hoàn toàn. Không suy diễn từ bảng giá có nhiều dòng; xác nhận điều khoản billing.
+With volume pricing, the calculation can differ completely. Do not guess from a multi-row price table; confirm the billing terms.
 
-## 14. Batch pricing, commitment và discount
+## 14. Batch Pricing, Commitments, and Discounts
 
-Giá batch có thể thấp hơn standard nhưng thường đi kèm SLA/processing time khác. Catalog cần phân biệt service tier và điều kiện đủ chuẩn.
+Batch pricing can be lower than standard pricing, but it typically carries different SLA/processing-time guarantees. The catalog must distinguish service tiers and eligibility criteria.
 
-Discount/commitment có thể được áp dụng ở:
+Discounts/commitments can be applied at:
 
-- Unit price trước khi tính.
-- Tổng invoice sau usage.
-- Credit balance hoặc committed spend.
-- Volume tier theo kỳ.
-- Contract-specific discount theo project.
+- Unit price before calculation.
+- Invoice total after usage.
+- Credit balances or committed spend.
+- Periodic volume tiers.
+- Contract-specific project discounts.
 
-Không trừ discount chung vào từng request nếu provider chỉ áp dụng ở cấp invoice. Hãy lưu:
+Do not subtract an overall discount from each individual request if the provider only applies it at the invoice level. Store:
 
 - Gross usage cost.
 - Discount/credit/commitment adjustment.
 - Net billed cost.
 
-Điều này cho phép phân tích cost kỹ thuật theo rate list và cost tài chính theo số tiền thực trả.
+This allows analyzing technical cost using the list rates and financial cost using actual amounts paid.
 
-## 15. Embedding, image và audio pricing
+## 15. Embedding, Image, and Audio Pricing
 
-Không mặc định mọi model API đều tính theo text token.
+Do not assume every model API bills by text token.
 
 ### Embedding
 
-Embedding provider có thể tính theo input tokens, số items hoặc batch. Rate phải ghi rõ model embedding, dimensions nếu ảnh hưởng billing, region và service tier.
+Embedding providers may bill by input tokens, number of items, or batch. Rates must specify the embedding model, dimensions if they affect billing, region, and service tier.
 
 ### Image
 
-Image usage có thể phụ thuộc số ảnh, resolution, patch/tile hoặc image tokens do provider định nghĩa. Không đổi pixel sang text tokens bằng một hệ số tự đặt.
+Image usage can depend on image count, resolution, patches/tiles, or provider-defined image tokens. Do not convert pixels to text tokens using an arbitrary factor.
 
 ### Audio
 
-Audio có thể tính theo giây/phút, audio tokens, input/output modality hoặc transcription characters. Tách speech-to-text, audio understanding và text-to-speech nếu có rate khác nhau.
+Audio can be billed by seconds/minutes, audio tokens, input/output modality, or transcription characters. Separate speech-to-text, audio understanding, and text-to-speech when rates differ.
 
-### Video/realtime
+### Video/Realtime
 
-Realtime/video có thể có nhiều stream units và modality buckets. Dùng usage report của provider và tạo rate type riêng. Nếu chưa có usage mapping, đánh dấu unpriced/partial thay vì giả định tất cả nằm trong chat tokens.
+Realtime/video may involve multiple stream units and modality buckets. Use the provider's usage report and define dedicated rate types. If usage mapping is not ready yet, mark as `unpriced`/`partial` instead of assuming everything fits in chat tokens.
 
-## 16. Định giá tool, vector database và compute
+## 16. Pricing Tools, Vector Databases, and Compute
 
-Không phải usage nào cũng là token. Các dịch vụ hạ tầng thường tính theo đơn vị riêng và có thể có minimum, tier hoặc capacity reservation.
+Not all usage is token-based. Infrastructure services typically bill by their own units and may have minimums, tiers, or capacity reservations.
 
-| Dịch vụ | Usage cần thu | Cách tính thường gặp |
+| Service | Usage to collect | Common calculation |
 |---|---|---|
-| Tool/API | số request, records, transactions, billable operation | quantity × unit price |
-| Vector DB query | read units, query units, compute time | units × rate hoặc capacity-hour |
+| Tool/API | request count, records, transactions, billable operations | quantity × unit price |
+| Vector DB query | read units, query units, compute time | units × rate or capacity-hour |
 | Vector DB write | write units, vectors inserted/updated | units × rate |
-| Vector storage | GB/GiB trung bình theo thời gian | GB-month × rate |
-| App compute | vCPU-hour, memory GB-hour | resource-hours × rate |
+| Vector storage | average GB/GiB over time | GB-month × rate |
+| App compute | vCPU-hours, memory GB-hours | resource-hours × rate |
 | GPU inference | GPU seconds/hours, accelerator type | GPU-hours × rate |
-| Network | GB egress, inter-zone transfer | GB × rate theo route |
-| Telemetry | spans/log GB ingested, retention GB-day | ingest/storage units × rate |
+| Network | GB egress, inter-zone transfer | GB × route rate |
+| Telemetry | spans/log GB ingested, retention GB-days | ingest/storage units × rate |
 
-### Storage phải tính theo thời gian
+### Storage Must Account for Duration
 
-Nếu giá là USD/GB-month và usage là GB-hours, có thể quy đổi theo quy tắc của provider:
+If pricing is USD/GB-month and usage is measured in GB-hours, convert according to the provider's rule:
 
 \[
 C_{\mathrm{storage}} =
@@ -465,109 +465,109 @@ C_{\mathrm{storage}} =
 \times P_{\mathrm{GB-month}}
 \]
 
-Không luôn dùng 720 giờ nếu provider tính theo số ngày thực của tháng hoặc average daily storage. Catalog phải mô tả cách tính chính thức.
+Do not always assume 720 hours if the provider uses the actual days in the month or average daily storage. The catalog must document the official calculation method.
 
-### Tool subscription và minimum charges
+### Tool Subscriptions and Minimum Charges
 
-Nếu tool/API có monthly subscription hoặc minimum spend, phần đó là fixed/shared cost. Không phân bổ tất cả vào từng request như thể provider tính per-call. Báo riêng:
+If a tool/API has a monthly subscription or minimum spend, that portion is a fixed/shared cost. Do not allocate all of it onto individual requests as if the provider billed per call. Report separately:
 
 - Fixed subscription/committed capacity.
 - Variable usage cost.
 - Overage cost.
 - Credit/discount adjustment.
 
-## 17. Currency, FX và thời điểm quy đổi
+## 17. Currency, FX, and Conversion Timing
 
-Một hệ thống có thể nhận invoice bằng USD, EUR hoặc VND, trong khi dashboard quản trị muốn hiển thị một reporting currency. Không nên đổi currency ngay khi ingest usage và vứt bỏ giá trị gốc.
+A system may receive invoices in USD, EUR, or VND, while management dashboards show a single reporting currency. Do not convert currencies at usage ingestion time and discard the original amount.
 
-Lưu:
+Store:
 
 - Original amount.
 - Original currency.
 - FX rate.
 - FX source/provider.
-- FX effective timestamp hoặc fixing date.
+- FX effective timestamp or fixing date.
 - Reporting currency.
 - Converted amount.
 
-Ví dụ:
+Example:
 
-| Trường | Giá trị minh họa |
+| Field | Illustrative value |
 |---|---|
-| Original amount | 12,50 |
+| Original amount | 12.50 |
 | Original currency | USD |
-| FX rate | 25.000 VND / USD |
+| FX rate | 25,000 VND / USD |
 | FX date | 2026-11-27 |
 | Reporting currency | VND |
-| Converted amount | 312.500 VND |
+| Converted amount | 312,500 VND |
 
-FX rate trên chỉ là ví dụ giả định. Trong báo cáo tài chính, dùng nguồn FX và chính sách ngày quy đổi được tổ chức phê duyệt. Có thể dùng transaction date, invoice date hoặc month-end rate; lựa chọn này phải nhất quán và được ghi lại.
+The FX rate above is purely hypothetical. In financial reporting, use an FX source and conversion-date policy approved by the organization. You might use transaction date, invoice date, or month-end rate; the choice must be consistent and documented.
 
-Không dùng tỷ giá hiện tại để tính lại mọi giao dịch lịch sử nếu mục tiêu là actual historical spend. Nếu cần normalized comparison theo FX hiện tại, tạo một view riêng và giữ original amount.
+Do not use today's exchange rate to recalculate all historical transactions if the goal is actual historical spend. If you need a normalized comparison at current FX, create a separate view and preserve the original amount.
 
-## 18. Rounding, precision và minimum charge
+## 18. Rounding, Precision, and Minimum Charges
 
-Chi phí token có thể rất nhỏ. Nếu làm tròn từng call xuống hai chữ số thập phân, hàng nghìn call giá nhỏ có thể bị ghi thành 0.
+Token costs can be tiny. If you round every call to two decimal places, thousands of small calls can all round down to 0.
 
-Khuyến nghị:
+Recommendations:
 
-- Lưu usage bằng số nguyên hoặc decimal chính xác theo provider.
-- Lưu unit price bằng decimal, không dùng binary floating point để tính tiền.
-- Tính cost với precision đủ cao (ví dụ 8–12 chữ số thập phân tùy currency/scale).
-- Chỉ làm tròn ở ranh giới báo cáo/invoice theo chính sách.
-- Giữ unrounded amount và rounded amount riêng khi cần đối soát.
-- Ghi rounding mode và currency scale.
+- Store usage as exact integers or decimals matching the provider.
+- Store unit prices as decimals; never use binary floating point for money calculations.
+- Compute costs at sufficiently high precision (e.g., 8–12 decimal places depending on currency/scale).
+- Round only at reporting/invoice boundaries according to policy.
+- Keep unrounded and rounded amounts separately when needed for reconciliation.
+- Record the rounding mode and currency scale.
 
-### Ví dụ
+### Example
 
-Một call có cost 0,000004 USD. Nếu làm tròn từng call đến cent, kết quả là 0,00 USD. Một nghìn call sẽ thành 0,00 USD nếu cộng các giá trị đã làm tròn, trong khi tổng chính xác là 0,004 USD.
+A single call costs 0.000004 USD. If each call is rounded to cents, the result is 0.00 USD. A thousand calls would sum to 0.00 USD if adding rounded values, whereas the exact sum is 0.004 USD.
 
-Vì vậy:
+Therefore:
 
-1. Tính từng cost event ở precision cao.
-2. Cộng các event theo kỳ/cost owner.
-3. Làm tròn tổng theo chính sách reporting.
-4. Đối chiếu với invoice, nơi provider có thể áp dụng rounding hoặc minimum khác.
+1. Compute each cost event at high precision.
+2. Sum events by period/cost owner.
+3. Round the aggregate according to reporting policy.
+4. Reconcile against the invoice, where the provider may apply different rounding or minimums.
 
-Nếu provider có minimum charge, fixed request fee hoặc minimum billable unit, encode thành charge component riêng. Không tự ép usage thấp nhất thành một token nếu hợp đồng tính theo request.
+If a provider imposes a minimum charge, fixed request fee, or minimum billable unit, encode it as a separate charge component. Do not artificially clamp minimum usage to one token if the contract bills per request.
 
-## 19. Thuế, credits và điều chỉnh invoice
+## 19. Taxes, Credits, and Invoice Adjustments
 
-Giá list chưa chắc bằng số tiền phải trả. Invoice có thể có:
+List prices do not always equal the amount payable. An invoice can include:
 
 - Tax/VAT/GST.
-- Credits hoặc promotional balance.
-- Contractual discount.
-- Commitment/annual reservation.
-- Overage.
-- Currency conversion fee.
-- Minimum spend hoặc support plan.
-- Điều chỉnh usage sau kỳ.
+- Credits or promotional balances.
+- Contractual discounts.
+- Commitments/annual reservations.
+- Overages.
+- Currency conversion fees.
+- Minimum spend or support plans.
+- Post-period usage adjustments.
 
-Giữ riêng ba lớp:
+Keep three layers separate:
 
-| Lớp | Ý nghĩa |
+| Layer | Meaning |
 |---|---|
 | Gross usage cost | Usage × list/contract rate |
-| Commercial adjustments | Discount, credit, commitment, minimum, surcharge |
-| Invoice total | Net amount + tax/fees theo invoice |
+| Commercial adjustments | Discounts, credits, commitments, minimums, surcharges |
+| Invoice total | Net amount + taxes/fees per invoice |
 
-Không phân bổ tax hoặc discount theo request nếu chưa có policy kế toán. Có thể phân bổ theo gross usage share để showback, nhưng phải ghi rõ đây là allocated financial cost.
+Do not allocate taxes or discounts per request without an accounting policy. You can allocate them proportionally by gross usage share for showback, provided it is clearly labeled as allocated financial cost.
 
-## 20. Thiết kế price catalog bất biến và có quy trình phê duyệt
+## 20. Designing an Immutable Price Catalog with an Approval Workflow
 
-Price catalog là dữ liệu vận hành có ảnh hưởng trực tiếp đến báo cáo tài chính. Nên quản lý như một artifact có version:
+The price catalog is operational data that directly impacts financial reporting. Manage it as a versioned artifact:
 
-1. Thu thập pricing source chính thức hoặc hợp đồng.
-2. Chuẩn hóa provider, SKU, unit, currency và scope.
-3. Ghi effective period và recorded time.
-4. Validate schema, overlap, missing dimensions và tier rules.
-5. Review bởi owner kỹ thuật/tài chính.
-6. Publish version bất biến.
-7. Resolver chỉ đọc catalog ở trạng thái approved/active.
-8. Ghi priceVersion/rateId vào từng cost event.
+1. Collect the official pricing source or contract.
+2. Normalize `provider`, `SKU`, `unit`, `currency`, and scope.
+3. Record the effective period and recorded timestamp.
+4. Validate schema, overlaps, missing dimensions, and tier rules.
+5. Have technical/finance owners review.
+6. Publish an immutable version.
+7. Ensure the resolver reads only catalog versions in `approved`/`active` status.
+8. Record `priceVersion`/`rateId` on every cost event.
 
-### Lifecycle gợi ý
+### Recommended Lifecycle
 
 ~~~mermaid
 stateDiagram-v2
@@ -580,19 +580,19 @@ stateDiagram-v2
     Retired --> [*]
 ~~~
 
-Không sửa trực tiếp một version đã publish. Nếu phát hiện lỗi, tạo correction version hoặc adjustment event có liên kết version gốc.
+Never edit an already published version directly. If an error is discovered, create a correction version or an adjustment event linked to the original version.
 
-### Phân quyền
+### Permissions
 
-- Người nhập giá không nhất thiết có quyền publish.
-- Người duyệt xác nhận nguồn, đơn vị, currency và ngày hiệu lực.
-- Resolver chỉ đọc version approved.
-- Mọi thay đổi phải có audit actor, timestamp, reason và source.
-- Export báo cáo phải lưu catalog version được dùng.
+- The person entering prices should not necessarily have permission to publish.
+- Approvers verify the source, unit, currency, and effective dates.
+- The resolver reads only approved versions.
+- Every change must record the audit actor, timestamp, reason, and source.
+- Exported reports must record the catalog version used.
 
-## 21. Bảo đảm resolver chọn rate đúng
+## 21. Ensuring the Resolver Selects the Right Rate
 
-Resolver không nên là một câu SQL chọn dòng đầu tiên. Nó cần xác minh scope, effective time, unit và status.
+The resolver must not be a SQL query picking the first row. It needs to verify scope, effective time, unit, and status.
 
 Pseudocode:
 
@@ -618,17 +618,17 @@ resolve(usageEvent):
   return selected rate with catalog version snapshot
 ~~~
 
-### Wildcard phải được định nghĩa rõ
+### Wildcards Must Be Explicitly Defined
 
-Catalog có thể cho phép region = global hoặc tier = any. Nhưng wildcard không tự động luôn có ưu tiên thấp nhất nếu hợp đồng có override. Xác định precedence trong policy, ví dụ exact region trước global; exact tier trước standard fallback; contract SKU trước public SKU.
+The catalog may allow `region = global` or `tier = any`. However, a wildcard does not automatically always carry the lowest priority if a contract specifies an override. Define precedence in policy—for example, exact region before `global`; exact tier before `standard` fallback; contract SKU before public SKU.
 
-Nếu hai records có cùng specificity, resolver phải dừng với lỗi ambiguity. Không lấy record có ID lớn hơn hoặc createdAt mới hơn để “chọn cho chạy”.
+If two records share equal specificity, the resolver must fail with an ambiguity error. Do not pick the record with a larger ID or newer `createdAt` just to "keep it running."
 
-## 22. Tính cost bằng decimal và lưu snapshot rate
+## 22. Computing Costs with Decimal Arithmetic and Storing Rate Snapshots
 
-Trong Java, dùng BigDecimal cho phép tính tiền. Tránh double/float vì số thập phân như 0.1 không luôn biểu diễn chính xác ở binary floating point.
+In Java, use `BigDecimal` for monetary calculations. Avoid `double`/`float` because decimal fractions like `0.1` cannot always be represented accurately in binary floating point.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -658,9 +658,9 @@ BigDecimal tokenCost(TokenUsage usage, TokenRates rates) {
 }
 ~~~
 
-Đoạn code là ví dụ rút gọn. Production code còn cần validate usage, null rates, currency consistency, effective period, provider semantics, pricing tier và minimum charge. Không thay rate bị thiếu bằng BigDecimal.ZERO.
+This snippet is a simplified example. Production code also needs to validate usage, null rates, currency consistency, effective periods, provider semantics, pricing tiers, and minimum charges. Never replace a missing rate with `BigDecimal.ZERO`.
 
-### Cost event nên snapshot những gì?
+### What Should a Cost Event Snapshot Contain?
 
 ~~~yaml
 costEvent:
@@ -684,164 +684,164 @@ costEvent:
   status: estimated
 ~~~
 
-Snapshot giúp tái lập cost mà không cần đoán catalog version từ thời gian hiện tại. Có thể lưu rateId cùng các field đã áp dụng để audit độc lập.
+Snapshots make costs reproducible without guessing the catalog version from the current time. You can store `rateId` alongside the applied fields for independent auditing.
 
-## 23. Lưu trữ price catalog và ràng buộc dữ liệu
+## 23. Storing the Price Catalog and Data Constraints
 
-Trong relational database, một mô hình đơn giản có thể gồm:
+In a relational database, a simple model might include:
 
-| Bảng | Nội dung |
+| Table | Contents |
 |---|---|
-| price_catalog_version | version, status, createdAt, approvedAt, source batch |
-| price_rate | scope, unit, rate, currency, effectiveFrom/to |
-| usage_event | owner, operation, provider resource, usage dimensions |
-| cost_event | calculation status, total, currency, engine version |
-| cost_component | rate snapshot, quantity, unit price, amount |
-| fx_rate | base/quote currency, rate, source, effective date |
-| invoice_line | provider invoice reference, SKU, quantity, amount |
-| reconciliation_item | linked usage/cost/invoice, variance, reason |
+| `price_catalog_version` | version, status, `createdAt`, `approvedAt`, source batch |
+| `price_rate` | scope, unit, rate, currency, `effectiveFrom`/`to` |
+| `usage_event` | owner, operation, provider resource, usage dimensions |
+| `cost_event` | calculation status, total, currency, engine version |
+| `cost_component` | rate snapshot, quantity, unit price, amount |
+| `fx_rate` | base/quote currency, rate, source, effective date |
+| `invoice_line` | provider invoice reference, SKU, quantity, amount |
+| `reconciliation_item` | linked usage/cost/invoice, variance, reason |
 
-Ràng buộc nên có:
+Recommended constraints:
 
-- Unique key cho rate ID trong catalog version.
-- Foreign key từ cost component đến usage event và rate/catalog snapshot.
-- Check constraint cho usage >= 0 và unitSize > 0.
-- Currency theo mã ISO 4217.
-- Effective interval hợp lệ: from < to nếu to có giá trị.
-- Không overlap các rate cùng scope theo policy.
-- Không publish version chưa validated/approved.
+- Unique key for `rateId` within a catalog version.
+- Foreign keys from `cost_component` to `usage_event` and the rate/catalog snapshot.
+- Check constraints for `usage >= 0` and `unitSize > 0`.
+- Currency conforming to ISO 4217 codes.
+- Valid effective interval: `from < to` when `to` is non-null.
+- No overlapping rates for the same scope per policy.
+- No publishing versions that are not validated/approved.
 
-Một unique index đơn giản không luôn đủ để cấm temporal overlap. Có thể cần exclusion constraint nếu database hỗ trợ range types, hoặc validation transaction trước publish để bảo đảm không có hai writer tạo overlap đồng thời.
+A simple unique index is not always sufficient to prevent temporal overlaps. You may need an exclusion constraint if the database supports range types, or a validation transaction before publishing to ensure two concurrent writers cannot introduce an overlap.
 
-## 24. Estimate status và độ tin cậy của cost
+## 24. Estimate Status and Cost Confidence
 
-Không phải cost event nào cũng có đủ usage và price. Hãy biểu diễn mức độ hoàn chỉnh:
+Not every cost event has complete usage and pricing. Express completeness explicitly:
 
-| Status | Ý nghĩa | Có cộng vào total chính thức? |
+| Status | Meaning | Included in official total? |
 |---|---|---|
-| actual | Đối soát được với invoice/provider billing | Có, theo reporting policy |
-| estimated | Usage đủ, rate có nguồn nhưng chưa invoice | Có thể, nhưng phải gắn nhãn estimate |
-| partial | Chỉ tính được một số components | Không được trình bày như total đầy đủ |
-| unpriced | Có usage nhưng không tìm được rate | Không; hiển thị missing amount |
-| unknown | Thiếu usage hoặc không xác định được semantics | Không |
-| corrected | Có adjustment/revision thay event cũ | Tùy revision được chọn |
+| `actual` | Reconciled against invoice/provider billing | Yes, per reporting policy |
+| `estimated` | Complete usage and sourced rate, not yet invoiced | Optional, must be labeled estimate |
+| `partial` | Only some components could be calculated | Must not be presented as a complete total |
+| `unpriced` | Usage exists, no matching rate found | No; display missing amount |
+| `unknown` | Missing usage or undetermined semantics | No |
+| `corrected` | Adjustment/revision supersedes prior event | Depends on selected revision |
 
-### Coverage quan trọng hơn một total đẹp
+### Coverage Matters More Than a Pretty Total
 
-Ví dụ cost estimate 0,10 USD nhưng chỉ có 70% components được định giá. Báo cáo phải hiển thị:
+For example, an estimated cost is 0.10 USD, but only 70% of components are priced. The report must show:
 
-- Priced coverage: 70% theo số event, usage hoặc spend basis đã định nghĩa.
+- Priced coverage: 70% by event count, usage, or defined spend basis.
 - Unpriced components: vector DB, tool API.
 - Estimated components: chat usage.
-- Actual components: invoice usage đã đối soát.
+- Actual components: reconciled invoice usage.
 
-Không dùng coverage percentage nếu chưa định nghĩa mẫu số. Coverage theo số event khác coverage theo usage hoặc coverage theo expected spend.
+Do not cite a coverage percentage without defining the denominator. Coverage by event count differs from coverage by usage or expected spend.
 
-## 25. Reconciliation với provider billing
+## 25. Reconciliation with Provider Billing
 
-Cost engine tạo estimate theo request; provider invoice thường là nguồn xác nhận số tiền tính phí. Reconciliation giúp tìm sai lệch.
+The cost engine produces per-request estimates; the provider invoice is usually the authoritative source for billed amounts. Reconciliation surfaces discrepancies.
 
-Quy trình:
+Process:
 
-1. Import billing export/invoice line vào staging.
-2. Chuẩn hóa provider SKU, project, region, service tier, unit, period và currency.
-3. Ghép usage ledger theo provider request ID nếu provider cung cấp.
-4. Nếu không có request ID, ghép theo SKU/region/time bucket/project.
-5. So sánh usage quantity và gross amount.
-6. Phân loại variance.
-7. Ghi adjustment event; không sửa usage event gốc.
-8. Publish reconciliation report theo invoice period.
+1. Import billing export/invoice lines into staging.
+2. Normalize provider SKU, project, region, service tier, unit, period, and currency.
+3. Match the usage ledger by provider request ID if supplied by the provider.
+4. Without a request ID, match by SKU/region/time bucket/project.
+5. Compare usage quantities and gross amounts.
+6. Classify variances.
+7. Record adjustment events; do not alter original usage events.
+8. Publish a reconciliation report per invoice period.
 
-### Các nhóm variance
+### Variance Categories
 
-| Variance | Nguyên nhân có thể |
+| Variance | Possible causes |
 |---|---|
-| Usage variance | Thiếu streaming usage, retry, async call, provider-side processing |
-| Rate variance | Giá hiệu lực khác, contract discount, tier |
+| Usage variance | Missing streaming usage, retries, async calls, provider-side processing |
+| Rate variance | Different effective rate, contract discount, tier |
 | Unit variance | Token vs item, GB vs GiB, request fee |
-| FX variance | Ngày/tỷ giá khác |
-| Rounding variance | Precision/rounding theo từng line hoặc invoice |
-| Tax/fee variance | VAT, surcharge, support plan |
-| Timing variance | Usage phát sinh cuối kỳ nhưng invoice ghi kỳ khác |
-| Unattributed variance | Usage không có request mapping hoặc SKU chưa nhận diện |
+| FX variance | Different date/exchange rate |
+| Rounding variance | Per-line or per-invoice precision/rounding |
+| Tax/fee variance | VAT, surcharges, support plans |
+| Timing variance | End-of-period usage billed in a different invoice period |
+| Unattributed variance | Usage without request mapping or unrecognized SKU |
 
-### Ví dụ đối soát
+### Reconciliation Example
 
-| Khoản | Cost engine | Invoice | Variance |
+| Item | Cost engine | Invoice | Variance |
 |---|---:|---:|---:|
-| Model usage | 120,00 USD | 121,20 USD | +1,20 USD |
-| Embedding | 10,00 USD | 10,00 USD | 0 |
-| Tool API | 5,00 USD | 5,50 USD | +0,50 USD |
-| **Tổng** | **135,00 USD** | **136,70 USD** | **+1,70 USD** |
+| Model usage | 120.00 USD | 121.20 USD | +1.20 USD |
+| Embedding | 10.00 USD | 10.00 USD | 0 |
+| Tool API | 5.00 USD | 5.50 USD | +0.50 USD |
+| **Total** | **135.00 USD** | **136.70 USD** | **+1.70 USD** |
 
-Số liệu giả định. Điều tra model variance theo cached tokens, retry, tier/region, price effective date và rounding. Tool variance có thể đến từ request bị timeout nhưng provider vẫn tính phí hoặc minimum billing.
+Hypothetical figures. Investigate model variance for cached tokens, retries, tier/region, price effective dates, and rounding. Tool variance may stem from timed-out requests that the provider still billed or from minimum billing charges.
 
-## 26. Thay đổi giá mà không phá lịch sử
+## 26. Updating Prices Without Breaking History
 
-Khi provider thông báo giá mới:
+When a provider announces new prices:
 
-1. Tạo price catalog version mới.
-2. Giữ nguyên version cũ và effective period cũ.
-3. Nhập rate mới cùng source và ngày hiệu lực.
-4. Kiểm tra overlap và gap.
-5. Review khác biệt trước/sau.
-6. Phê duyệt rồi publish.
-7. Chọn version mới cho usage có occurredAt trong effective period.
-8. Không sửa cost events đã chốt; nếu cần restatement, tạo revision mới.
+1. Create a new price catalog version.
+2. Leave the old version and its effective period untouched.
+3. Enter the new rates with their source and effective date.
+4. Check for overlaps and gaps.
+5. Review before/after differences.
+6. Approve and then publish.
+7. Route usage with `occurredAt` inside the new effective period to the new version.
+8. Do not modify finalized cost events; if restatement is required, create a new revision.
 
-### Báo cáo trước và sau ngày đổi giá
+### Reporting Before and After a Price Change
 
-Một dashboard có thể hiển thị:
+A dashboard can display:
 
-- Actual/estimated cost theo rate đã áp dụng lúc phát sinh.
-- Normalized cost nếu toàn bộ usage được tính theo catalog mới nhất.
-- Delta do thay đổi usage.
-- Delta do thay đổi price.
+- Actual/estimated cost at the rate active when usage occurred.
+- Normalized cost if all usage were priced using the latest catalog.
+- Delta caused by usage changes.
+- Delta caused by price changes.
 
-Hai cách nhìn trả lời câu hỏi khác nhau. Actual historical cost phục vụ tài chính; normalized cost giúp so sánh hiệu quả kỹ thuật khi rate thay đổi.
+These two views answer different questions. Actual historical cost serves finance; normalized cost helps compare technical efficiency across rate changes.
 
-## 27. Ngăn lỗi định giá phổ biến
+## 27. Preventing Common Pricing Mistakes
 
-| Lỗi | Hậu quả | Kiểm soát |
+| Mistake | Consequence | Control |
 |---|---|---|
-| Chọn rate hiện tại cho usage lịch sử | Sai cost theo kỳ | Effective period và price snapshot |
-| Lookup chỉ theo model name | Nhầm region/tier/deployment | Match đầy đủ scope |
-| Cached tokens bị tính hai lần | Overestimate | Chuẩn hóa subset semantics |
-| Reasoning tokens cộng vào output dù đã bao gồm | Double-count | Theo billing semantics |
-| Missing rate đổi thành 0 | Underestimate | Unpriced status và alert |
-| Làm tròn từng call quá sớm | Tổng cost bị thấp | Precision cao, round ở reporting boundary |
-| Dùng float/double | Sai số thập phân | BigDecimal/decimal |
-| Tiered pricing tính sai mode | Sai hóa đơn | Lưu graduated/volume terms |
-| Invoice discount phân bổ tùy tiện | Sai chargeback | Tách gross, adjustment và net |
-| FX dùng tỷ giá hiện tại cho lịch sử | Sai reporting | Lưu FX source/date/rate |
-| Reprice lịch sử âm thầm | Không audit được | Immutable version và restatement |
-| Usage thiếu nhưng mặc định 0 | Che khuất dữ liệu thiếu | completeness/status rõ ràng |
+| Applying current rate to historical usage | Wrong periodic costs | Effective periods and price snapshots |
+| Looking up by model name only | Wrong region/tier/deployment | Full scope matching |
+| Double-counting cached tokens | Overestimation | Normalize subset semantics |
+| Adding reasoning tokens to output when already included | Double-counting | Follow billing semantics |
+| Turning missing rates into 0 | Underestimation | `unpriced` status and alerts |
+| Rounding each call too early | Understated total cost | High precision, round at reporting boundary |
+| Using `float`/`double` | Decimal precision errors | `BigDecimal`/decimal arithmetic |
+| Wrong tiered pricing mode | Wrong invoice total | Store `graduated`/`volume` terms |
+| Arbitrarily allocating invoice discounts | Inaccurate chargeback | Separate gross, adjustment, and net |
+| Using current FX for historical transactions | Wrong reporting | Store FX source/date/rate |
+| Silently repricing history | Unauditable reports | Immutable versions and restatements |
+| Defaulting missing usage to 0 | Masks missing data | Explicit completeness/status |
 
-## 28. Kiểm thử price catalog và cost resolver
+## 28. Testing the Price Catalog and Cost Resolver
 
-Không chỉ test công thức happy path. Phần dễ gây sai tiền thường là chọn rate, hiệu lực thời gian, unit, tier và rounding.
+Do not test only the happy-path formula. Monetary errors most commonly arise in rate selection, effective time bounds, units, tiers, and rounding.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Case | Input | Kết quả mong đợi |
+| Case | Input | Expected result |
 |---|---|---|
-| Exact scope | Model/region/tier khớp | Chọn đúng rate cụ thể |
-| Global fallback | Không có region-specific rate | Chọn global nếu policy cho phép |
-| Effective boundary | occurredAt đúng effectiveFrom | Rate mới có hiệu lực |
-| Exclusive end | occurredAt đúng effectiveTo | Không dùng rate cũ |
-| Overlap | Hai rate cùng scope cùng hiệu lực | Publish fail hoặc resolver ambiguity |
-| Gap | Không có rate tại thời điểm usage | Unpriced |
-| Unknown model | SKU chưa catalog | Unpriced, không cost 0 |
-| Cached subset | Cached là phần của input total | Trừ đúng một lần |
-| Negative usage | Token count âm | Validation fail |
-| Tiered graduated | Usage đi qua nhiều bậc | Tính từng phần theo rate |
-| Tiered volume | Đạt một bậc | Áp đúng volume policy |
-| Currency | USD usage, reporting VND | FX source/date được lưu |
-| Rounding | Nhiều event nhỏ | Cộng precision cao trước khi round |
-| Retry | Nhiều provider request IDs | Mỗi attempt là usage event riêng |
-| Correction | Provider gửi usage revised | Tạo adjustment/revision liên kết event gốc |
+| Exact scope | Matching model/region/tier | Selects exact specific rate |
+| Global fallback | No region-specific rate | Selects `global` if policy permits |
+| Effective boundary | `occurredAt` equals `effectiveFrom` | New rate takes effect |
+| Exclusive end | `occurredAt` equals `effectiveTo` | Old rate is no longer used |
+| Overlap | Two active rates for same scope | Publish fails or resolver flags ambiguity |
+| Gap | No rate at usage timestamp | `unpriced` |
+| Unknown model | Uncataloged SKU | `unpriced`, never cost 0 |
+| Cached subset | Cached is part of input total | Subtracted exactly once |
+| Negative usage | Negative token count | Validation fails |
+| Tiered graduated | Usage crosses multiple tiers | Each slice priced at its tier rate |
+| Tiered volume | Reaches a tier threshold | Applies exact volume policy |
+| Currency | USD usage, VND reporting | FX source/date persisted |
+| Rounding | Many tiny events | Summed at high precision before rounding |
+| Retry | Multiple provider request IDs | Each attempt is a separate usage event |
+| Correction | Provider sends revised usage | Adjustment/revision linked to original event |
 
-### Unit test công thức BigDecimal
+### Unit Test for BigDecimal Formula
 
 ~~~java
 @Test
@@ -858,33 +858,33 @@ void calculatesTokenBucketsWithoutRoundingEachCall() {
 }
 ~~~
 
-Test này minh họa công thức cho ba buckets. Production tests cần thêm provider usage adapter, price resolver, tier calculation, FX và invoice reconciliation.
+This test illustrates the formula for three buckets. Production tests must also cover provider usage adapters, price resolvers, tier calculations, FX, and invoice reconciliation.
 
-## 29. Ví dụ đầy đủ: định giá một request có nhiều hoạt động
+## 29. Complete Example: Pricing a Multi-Operation Request
 
-Giả sử một request trong evaluation run thực hiện:
+Suppose a request in an evaluation run executes:
 
 1. Query embedding: 40 tokens.
 2. Vector query: 1 operation.
-3. ChatModel call đầu: 1.800 uncached input, 200 cached input, 120 output tokens.
-4. Tool read-only: 1 billable API call.
-5. ChatModel follow-up: 2.200 uncached input, 300 output tokens.
-6. Judge call: 1.500 input, 200 output tokens.
+3. Initial `ChatModel` call: 1,800 uncached input, 200 cached input, 120 output tokens.
+4. Read-only tool: 1 billable API call.
+5. Follow-up `ChatModel` call: 2,200 uncached input, 300 output tokens.
+6. Judge call: 1,500 input, 200 output tokens.
 
-Giả sử price catalog minh họa:
+Assume an illustrative price catalog:
 
-| Rate | Đơn giá giả định |
+| Rate | Hypothetical unit price |
 |---|---:|
-| Chat uncached input | 2,00 USD / 1M tokens |
-| Chat cached input | 0,50 USD / 1M tokens |
-| Chat output | 8,00 USD / 1M tokens |
-| Query embedding | 0,10 USD / 1M tokens |
-| Judge input | 1,00 USD / 1M tokens |
-| Judge output | 4,00 USD / 1M tokens |
-| Vector query | 0,0002 USD / operation |
-| Tool API | 0,001 USD / call |
+| Chat uncached input | 2.00 USD / 1M tokens |
+| Chat cached input | 0.50 USD / 1M tokens |
+| Chat output | 8.00 USD / 1M tokens |
+| Query embedding | 0.10 USD / 1M tokens |
+| Judge input | 1.00 USD / 1M tokens |
+| Judge output | 4.00 USD / 1M tokens |
+| Vector query | 0.0002 USD / operation |
+| Tool API | 0.001 USD / call |
 
-Generation chat:
+Chat generation:
 
 \[
 C_{\mathrm{chat}} =
@@ -914,83 +914,83 @@ Vector query + tool:
 C_{\mathrm{non-token}} = 0.0002 + 0.001 = 0.0012\ \mathrm{USD}
 \]
 
-Tổng phần đã có rate:
+Total priced portion:
 
 \[
 C_{\mathrm{priced}} = 0.01146 + 0.000004 + 0.0023 + 0.0012
 = 0.014964\ \mathrm{USD}
 \]
 
-Tổng trên vẫn có thể là estimated nếu chưa đối soát invoice. Document-ingest allocation, infrastructure, observability và tax chưa được đưa vào ví dụ; phải hiển thị rõ phần chưa tính.
+The total above may still be `estimated` until reconciled with an invoice. Document-ingest allocation, infrastructure, observability, and taxes are excluded from this example; clearly indicate what is uncalculated.
 
-## 30. Bài thực hành: xây price catalog có version
+## 30. Practice Exercise: Building a Versioned Price Catalog
 
-Hãy xây một catalog nhỏ cho một pipeline Spring AI gồm chat model, embedding model, vector store và một tool API.
+Build a small catalog for a Spring AI pipeline consisting of a chat model, an embedding model, a vector store, and a tool API.
 
-1. Tạo version đầu tiên với nguồn giá chính thức/hợp đồng và ngày hiệu lực.
-2. Tạo rate records riêng cho input, output, cached input và embedding.
-3. Tạo rate theo request/unit cho vector query và tool API.
-4. Chuẩn hóa usage events từ response metadata/provider.
-5. Implement resolver có exact scope, global fallback và effective period.
-6. Tạo cost events có rate snapshot và calculation version.
-7. Tính tổng cost theo request, case và evaluation run.
-8. Tạo catalog version mới với rate thay đổi giữa kỳ.
-9. Replay usage events trước/sau mốc đổi giá và xác nhận rate được chọn đúng.
-10. Tạo một rate overlap và xác nhận catalog validation từ chối.
-11. Tạo một SKU không có giá và xác nhận status unpriced, không phải zero.
-12. Import invoice giả lập và ghi reconciliation variance.
-13. Xuất báo cáo actual/estimated/partial cùng coverage.
+1. Create an initial version with official pricing/contract sources and effective dates.
+2. Create separate rate records for input, output, cached input, and embedding.
+3. Create request/unit rates for vector queries and the tool API.
+4. Normalize usage events from response metadata/providers.
+5. Implement a resolver supporting exact scope, global fallback, and effective periods.
+6. Generate cost events containing rate snapshots and calculation versions.
+7. Aggregate costs by request, case, and evaluation run.
+8. Create a new catalog version with a mid-period rate change.
+9. Replay usage events before and after the price change timestamp and verify the right rates are chosen.
+10. Introduce an overlapping rate and verify catalog validation rejects it.
+11. Introduce an unpriced SKU and verify status is `unpriced`, not zero.
+12. Import a simulated invoice and record reconciliation variances.
+13. Export an actual/estimated/partial report with coverage.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Usage event phát sinh ngày 14/11, nhưng giá mới được ghi vào catalog ngày 17/11 và có hiệu lực từ 15/11. Nên chọn rate nào?
+**Question 1:** A usage event occurred on Nov 14, while the new price was entered into the catalog on Nov 17 with an effective date of Nov 15. Which rate should be chosen?
 
-Nếu thông báo và effective date được xác minh hợp lệ, usage ngày 14/11 vẫn dùng rate cũ. Usage từ 15/11 dùng rate mới, dù catalog chỉ được ghi nhận ngày 17/11.
+If the notice and effective date are verified as valid, usage on Nov 14 still uses the old rate. Usage from Nov 15 onward uses the new rate, even though the catalog entry was only recorded on Nov 17.
 
-**Câu 2:** Không tìm thấy rate cho một SKU. Có nên ghi cost bằng 0 để dashboard không trống?
+**Question 2:** No rate is found for an SKU. Should we record a cost of 0 so dashboards are not blank?
 
-Không. Ghi unpriced/unknown và báo coverage; zero có nghĩa là đã xác nhận miễn phí.
+No. Record `unpriced`/`unknown` and report coverage; zero means confirmed free.
 
-**Câu 3:** Cached input tokens đã nằm trong input total. Cần làm gì trước khi tính?
+**Question 3:** Cached input tokens are already included in total input. What must be done before calculating?
 
-Tách uncached input bằng cách trừ cached đúng một lần hoặc dùng bucket semantics provider đã báo riêng.
+Isolate uncached input by subtracting cached exactly once, or use the separately reported bucket semantics from the provider.
 
-**Câu 4:** Provider áp dụng volume tier cho toàn bộ usage của tháng. Có thể tính từng request bằng graduated marginal rates không?
+**Question 4:** A provider applies a volume tier across the entire month's usage. Can each request be priced using graduated marginal rates?
 
-Không. Cần tính theo volume pricing terms và có thể phân bổ adjustment sau khi chốt kỳ.
+No. Calculate according to volume pricing terms, and allocate adjustments after the billing period closes if needed.
 
-**Câu 5:** Vì sao cost event cần lưu priceVersion và rate snapshot?
+**Question 5:** Why must a cost event store `priceVersion` and a rate snapshot?
 
-Để tái lập số tiền, audit rate đã dùng và bảo vệ báo cáo lịch sử khi catalog thay đổi.
+To reproduce monetary amounts, audit the applied rate, and protect historical reports when the catalog changes.
 
-## 31. Checklist trước khi publish một bảng giá
+## 31. Pre-Publish Checklist for a Price Table
 
-- [ ] Có source chính thức/hợp đồng và người xác nhận.
-- [ ] Provider, product, SKU/model, region và service tier được chuẩn hóa.
-- [ ] Usage type, unit và unit size khớp dữ liệu usage.
-- [ ] Currency được lưu theo ISO 4217.
-- [ ] Effective period dùng timezone rõ ràng và khoảng thời gian không mơ hồ.
-- [ ] Không có rate overlap trong cùng scope trừ khi tier/contract policy định nghĩa.
-- [ ] Graduated/volume pricing được phân biệt.
-- [ ] Cached/reasoning/image/audio token semantics được xác nhận.
-- [ ] Minimum charge, request fee, discount, commitment và tax được tách đúng lớp.
-- [ ] Resolver có quy tắc specificity/wildcard xác định.
-- [ ] Missing rate thành unpriced, không thành zero.
-- [ ] Cost engine dùng decimal và rounding policy được công bố.
-- [ ] FX có source, effective date và original amount.
-- [ ] Cost event snapshot priceVersion, rateId và calculationVersion.
-- [ ] Catalog version đã validate, review và approve trước khi active.
-- [ ] Lịch sử không bị ghi đè khi provider đổi giá.
-- [ ] Có unit tests cho boundary, overlap, gap, tier, cached usage và retry.
-- [ ] Có reconciliation với provider billing/invoice.
-- [ ] Report phân biệt actual, estimated, partial, unpriced và unknown.
+- [ ] Has an official pricing source/contract and a verifier.
+- [ ] Provider, product, SKU/model, region, and service tier are normalized.
+- [ ] Usage type, unit, and unit size match usage data.
+- [ ] Currency is stored in ISO 4217 format.
+- [ ] Effective periods use explicit timezones and unambiguous intervals.
+- [ ] No overlapping rates exist within the same scope unless defined by tier/contract policy.
+- [ ] Graduated and volume pricing are distinguished.
+- [ ] Cached/reasoning/image/audio token semantics are confirmed.
+- [ ] Minimum charges, request fees, discounts, commitments, and taxes are separated into the proper layers.
+- [ ] Resolver implements deterministic specificity/wildcard precedence rules.
+- [ ] Missing rates resolve to `unpriced`, never zero.
+- [ ] Cost engine uses decimal arithmetic and a documented rounding policy.
+- [ ] FX includes source, effective date, and original amount.
+- [ ] Cost events snapshot `priceVersion`, `rateId`, and `calculationVersion`.
+- [ ] Catalog versions are validated, reviewed, and approved before becoming active.
+- [ ] History is never overwritten when a provider changes prices.
+- [ ] Unit tests cover boundaries, overlaps, gaps, tiers, cached usage, and retries.
+- [ ] Reconciliation exists against provider billing/invoices.
+- [ ] Reports distinguish `actual`, `estimated`, `partial`, `unpriced`, and `unknown`.
 
-### Tài liệu chính thức để đối chiếu
+### Official Documentation for Reference
 
 - Spring AI Chat Models: https://docs.spring.io/spring-ai/reference/api/chatmodel.html
 - Spring AI Embeddings: https://docs.spring.io/spring-ai/reference/api/embeddings.html
 - Spring AI Observability: https://docs.spring.io/spring-ai/reference/observability/
-- OpenTelemetry GenAI semantic conventions: https://opentelemetry.io/docs/specs/semconv/gen-ai/
+- OpenTelemetry GenAI semantic conventions: https://opentelemetry.io/docs/specs/gen-ai/
 - Java BigDecimal API: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html
 
-**Kết luận:** một cost estimate chỉ đáng tin khi usage semantics, rate scope, effective time, currency và cách làm tròn đều rõ ràng. Giữ catalog bất biến theo version, lưu snapshot rate trên từng cost event và đối soát với invoice. Nhờ vậy, nhóm có thể giải thích vì sao một request hoặc evaluation run tốn tiền, so sánh lịch sử công bằng và cập nhật giá mà không làm mất khả năng audit.
+**Conclusion:** a cost estimate is only trustworthy when usage semantics, rate scope, effective time, currency, and rounding rules are all explicit. Keep the catalog immutable per version, snapshot rates on every cost event, and reconcile against invoices. That way, the team can explain why a request or evaluation run incurred a given cost, compare history fairly, and update prices without losing auditability.

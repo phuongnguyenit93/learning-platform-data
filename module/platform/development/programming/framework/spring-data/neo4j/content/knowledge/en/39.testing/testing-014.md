@@ -1,27 +1,27 @@
-# Phân biệt hành vi rollback của test với kết quả sau commit thực tế
+# Distinguishing Test Rollback Behavior from Actual Post-Commit Results
 
-Khi kiểm thử Spring Data Neo4j, một test có thể đọc được dữ liệu vừa ghi rồi vẫn kết thúc với database không có dữ liệu đó. Nguyên nhân thường là test đang chạy bên trong **test-managed transaction** của Spring TestContext và transaction này được rollback mặc định sau khi test hoàn tất.
+When testing Spring Data Neo4j, a test may read data it just wrote and still finish with that data absent from the database. The typical reason is that the test is running inside a Spring TestContext **test-managed transaction**, which rolls back by default after the test completes.
 
-Hành vi đó khác với transaction do service mở trong ứng dụng. Một service có `@Transactional` có thể commit thành công khi phương thức trả về, hoặc rollback khi runtime exception thoát khỏi transaction boundary. Muốn xác nhận kết quả thực tế sau commit, test phải quan sát database từ một transaction mới sau khi transaction ghi đã kết thúc.
+This behavior differs from a transaction opened by an application service. A service annotated with `@Transactional` can commit successfully when the method returns, or roll back when a runtime exception escapes the transaction boundary. To verify actual post-commit results, a test must observe the database from a new transaction after the write transaction has completed.
 
-## 1. Có hai loại transaction cần phân biệt
+## 1. Two Types of Transactions to Distinguish
 
-Trong integration test đồng bộ với Spring Data Neo4j, thường gặp hai loại transaction:
+In synchronous Spring Data Neo4j integration tests, two types of transactions commonly appear:
 
-| Loại transaction | Ai bắt đầu? | Thời điểm kết thúc | Mặc định |
+| Transaction Type | Who Starts It? | When Does It End? | Default |
 |---|---|---|---|
-| Test-managed transaction | Spring TestContext khi test method/class được cấu hình `@Transactional` | Sau test method | Rollback |
-| Application transaction | Spring transaction proxy khi service/repository có `@Transactional` | Khi phương thức transactional kết thúc | Commit nếu thành công; rollback theo rollback rules nếu thất bại |
+| Test-managed transaction | Spring TestContext when a test method/class is configured with `@Transactional` | After the test method | Rollback |
+| Application transaction | Spring transaction proxy when a service/repository has `@Transactional` | When the transactional method finishes | Commit on success; roll back per rollback rules on failure |
 
-Test-managed transaction thuộc cơ chế kiểm thử của Spring Framework. Nó giúp cô lập dữ liệu giữa các test bằng cách rollback thay đổi sau mỗi method. Transaction do service mở là hành vi của ứng dụng và phải được kiểm tra theo đúng ranh giới commit/rollback của service.
+The test-managed transaction belongs to Spring Framework's testing support. It helps isolate data between tests by rolling back changes after each method. Transactions opened by services represent application behavior and must be tested at the service's real commit/rollback boundary.
 
-Với propagation mặc định `REQUIRED`, một service method được gọi trong khi test-managed transaction đang hoạt động sẽ tham gia transaction hiện có. Khi đó, service method trả về không có nghĩa dữ liệu đã commit; transaction bên ngoài của test vẫn còn mở.
+With default `REQUIRED` propagation, a service method invoked while a test-managed transaction is active joins the existing transaction. In that case, the service method returning does not mean data has committed; the outer test transaction is still open.
 
-Spring TestContext phải chọn đúng `PlatformTransactionManager` để mở test-managed transaction. Nếu ứng dụng có nhiều transaction manager, hãy chỉ định manager Neo4j phù hợp trong cấu hình `@Transactional` của test và service, dùng đúng bean name đã khai báo trong ứng dụng. Nếu test slice hoặc annotation tùy chỉnh có meta-annotation `@Transactional`, nó cũng có thể mở transaction dù test method không ghi annotation trực tiếp.
+Spring TestContext must select the right `PlatformTransactionManager` to open the test-managed transaction. If the application has multiple transaction managers, specify the appropriate Neo4j manager in `@Transactional` on the test and service using the exact bean name declared in the application. If a test slice or custom annotation carries `@Transactional` as a meta-annotation, it can also open a transaction even if the test method does not declare the annotation directly.
 
-## 2. Vì sao test có thể đọc được dữ liệu nhưng database không giữ dữ liệu?
+## 2. Why Can a Test Read Data Yet the Database Does Not Keep It?
 
-Giả sử test được đánh dấu `@Transactional`:
+Suppose the test is annotated with `@Transactional`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -47,15 +47,15 @@ class PersonRepositoryTest {
 }
 ```
 
-Trong lúc method chạy, lệnh `save` và `findById` cùng tham gia test-managed transaction. Test nhìn thấy dữ liệu vừa ghi vì nó đang đọc trong cùng transaction. Sau khi method kết thúc, Spring TestContext rollback transaction, nên node `Person` không được giữ lại trong database.
+While the method runs, `save` and `findById` both participate in the test-managed transaction. The test sees the newly written data because it reads within the same transaction. After the method finishes, Spring TestContext rolls back the transaction, so the `Person` node is not retained in the database.
 
-Assertion ở trên chỉ chứng minh thao tác đọc thấy thay đổi trong transaction hiện tại. Nó chưa chứng minh transaction đã commit hoặc một session khác có thể đọc dữ liệu.
+The assertion above only proves that a read sees changes made inside the current transaction. It does not prove that the transaction committed or that another session can read the data.
 
-## 3. Spring TestContext rollback mặc định
+## 3. Spring TestContext Default Rollback
 
-Khi test method hoặc test class được đánh dấu `@Transactional`, Spring TestContext mở test-managed transaction trước khi chạy method. Sau method, transaction được rollback mặc định.
+When a test method or test class is annotated with `@Transactional`, Spring TestContext opens a test-managed transaction before running the method. After the method finishes, the transaction rolls back by default.
 
-Có thể diễn đạt rõ hành vi này bằng `@Rollback`:
+This behavior can be stated explicitly with `@Rollback`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -70,15 +70,15 @@ void changesAreRolledBackAfterTest() {
 }
 ```
 
-`@Rollback(true)` là mặc định của test-managed transaction, nên không bắt buộc phải ghi annotation này. Viết tường minh có thể hữu ích khi tài liệu hóa ý định của test.
+`@Rollback(true)` is the default for test-managed transactions, so writing this annotation is optional. Writing it explicitly can be useful for documenting the test's intent.
 
-`@Commit` hoặc `@Rollback(false)` yêu cầu Spring commit test-managed transaction sau khi method kết thúc. Tuy nhiên, commit đó diễn ra trong quá trình kết thúc test, sau khi phần thân method đã chạy xong. Nếu cần đọc dữ liệu từ transaction mới ngay trong cùng test method sau commit, hãy dùng `TestTransaction` như phần sau.
+`@Commit` or `@Rollback(false)` instructs Spring to commit the test-managed transaction after the method finishes. However, that commit occurs during test teardown, after the method body has already finished running. If you need to read from a new transaction inside the same test method after committing, use `TestTransaction` as shown later.
 
-## 4. Application transaction của service được commit khi nào?
+## 4. When Does a Service's Application Transaction Commit?
 
-Một service method có `@Transactional` thường bắt đầu transaction khi được gọi qua Spring proxy. Nếu không có transaction bên ngoài, proxy mở transaction mới và commit trước khi trả kết quả cho caller khi phương thức kết thúc bình thường. Nếu method tham gia transaction `REQUIRED` đã tồn tại, method chỉ kết thúc phần việc của nó; transaction bên ngoài vẫn quyết định thời điểm commit. Nếu runtime exception hoặc `Error` thoát khỏi transaction boundary, transaction được rollback theo mặc định.
+A service method annotated with `@Transactional` typically starts a transaction when invoked through a Spring proxy. If there is no outer transaction, the proxy opens a new transaction and commits before returning the result to the caller when the method completes normally. If the method joins an existing `REQUIRED` transaction, the method only finishes its own work; the outer transaction still controls when commit happens. If a runtime exception or `Error` escapes the transaction boundary, the transaction rolls back by default.
 
-Ví dụ entity và repository:
+Entity and repository example:
 
 ```java
 import org.springframework.data.annotation.Version;
@@ -121,9 +121,9 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-`personId` là ID do ứng dụng cấp. `@Version Long` để `null` trên entity mới và được SDN quản lý khi lưu; nó hỗ trợ nhận diện entity mới cùng optimistic locking. Không tự gán version trong service.
+`personId` is an application-assigned ID. `@Version Long` stays `null` on a new entity and is managed by SDN on save; it supports new-entity detection along with optimistic locking. Never assign the version manually in a service.
 
-Service tạo dữ liệu và một luồng cố ý phát sinh lỗi sau khi lưu:
+Service creating data and a flow that intentionally throws an error after saving:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -151,11 +151,11 @@ public class PersonService {
 }
 ```
 
-Khi `create` được gọi qua Spring proxy và không có transaction bên ngoài, transaction của service commit trước khi caller nhận `Person`. Khi `createThenFail` ném `IllegalStateException`, exception thoát khỏi proxy nên transaction rollback, bao gồm thao tác `repository.save` đã tham gia transaction đó.
+When `create` is called via the Spring proxy with no outer transaction, the service transaction commits before the caller receives `Person`. When `createThenFail` throws `IllegalStateException`, the exception escapes the proxy so the transaction rolls back, including the `repository.save` operation that participated in that transaction.
 
-## 5. Kiểm tra commit thực tế bằng test không có @Transactional
+## 5. Verifying Actual Commit Using a Test Without @Transactional
 
-Để xác nhận service transaction thực sự commit, không mở test-managed transaction bao quanh test method. Gọi service bean được Spring inject, chờ phương thức trả về rồi đọc lại bằng một repository call mới:
+To confirm that a service transaction genuinely commits, do not open a test-managed transaction around the test method. Call the Spring-injected service bean, wait for the method to return, and then read back with a fresh repository call:
 
 ```java
 import java.util.UUID;
@@ -194,15 +194,15 @@ class PersonCommitIntegrationTest {
 }
 ```
 
-Test không có `@Transactional`, vì vậy lời gọi `personService.create` chạy transaction của ứng dụng và commit khi method kết thúc. Lệnh `findById` sau đó chạy ngoài transaction ghi, nên assertion kiểm tra dữ liệu đã commit.
+The test has no `@Transactional`, so `personService.create` runs the application transaction and commits when the method ends. The subsequent `findById` runs outside the write transaction, so the assertion verifies committed data.
 
-ID ngẫu nhiên giúp các lần chạy không va chạm dữ liệu. `finally` xóa node để test không để lại dữ liệu; thao tác xóa cũng được repository quản lý transaction riêng.
+Random IDs keep runs from colliding on data. The `finally` block deletes the node so the test leaves no leftover data; deletion also runs in the repository's own transaction.
 
-Đảm bảo `personService` là bean Spring được inject. Nếu tự khởi tạo service bằng `new PersonService(...)`, lời gọi sẽ bỏ qua transaction proxy và test không còn kiểm tra đúng hành vi `@Transactional`.
+Ensure `personService` is a Spring-injected bean. If you instantiate the service directly via `new PersonService(...)`, the call bypasses the transaction proxy and the test no longer verifies `@Transactional` behavior.
 
-## 6. Kiểm tra rollback thực tế của service
+## 6. Verifying Actual Service Rollback
 
-Rollback của service nên được kiểm tra theo cùng nguyên tắc: test không mở transaction bên ngoài, gọi service method, bắt exception ở phía caller, rồi đọc lại bằng một transaction mới.
+Service rollback should be tested under the same principle: the test opens no outer transaction, calls the service method, catches the exception on the caller side, and then reads back in a new transaction.
 
 ```java
 import java.util.UUID;
@@ -235,13 +235,13 @@ class PersonRollbackIntegrationTest {
 }
 ```
 
-Sau khi `createThenFail` ném exception, Spring transaction interceptor rollback transaction trước khi exception tới test. `findById` được gọi sau đó trong transaction đọc mới và xác nhận node không tồn tại.
+After `createThenFail` throws the exception, the Spring transaction interceptor rolls back the transaction before the exception reaches the test. `findById` is then called in a fresh read transaction and confirms the node does not exist.
 
-Nếu test method cũng được đánh dấu `@Transactional`, service với propagation `REQUIRED` sẽ tham gia transaction của test. Khi đó, việc bắt exception rồi đọc ngay trong cùng transaction có thể vẫn thấy dữ liệu chưa commit; assertion đó không chứng minh trạng thái sau rollback. Hãy bỏ `@Transactional` khỏi test khi muốn kiểm tra ranh giới transaction thực tế của service.
+If the test method itself is annotated with `@Transactional`, a service with `REQUIRED` propagation joins the test's transaction. In that case, catching the exception and reading immediately inside the same transaction can still see uncommitted data; that assertion does not prove post-rollback state. Remove `@Transactional` from the test when verifying a service's real transaction boundary.
 
-## 7. Dùng TestTransaction để chủ động commit test-managed transaction
+## 7. Using TestTransaction to Explicitly Commit a Test-Managed Transaction
 
-Đôi khi test cần transaction để chuẩn bị dữ liệu, nhưng vẫn muốn xác nhận trạng thái sau commit trong cùng method. Spring TestContext cung cấp `TestTransaction` cho việc kết thúc test-managed transaction một cách tường minh:
+Sometimes a test needs a transaction to prepare data yet still wants to verify post-commit state within the same method. Spring TestContext provides `TestTransaction` for explicitly ending the test-managed transaction:
 
 ```java
 import java.util.UUID;
@@ -282,15 +282,15 @@ class ExplicitCommitIntegrationTest {
 }
 ```
 
-`TestTransaction.flagForCommit()` đổi kết quả kết thúc của test-managed transaction hiện tại. `TestTransaction.end()` kết thúc transaction ngay tại vị trí gọi và commit thay đổi. Sau đó, `findById` chạy trong transaction repository mới, không còn đọc dữ liệu từ transaction test vừa kết thúc.
+`TestTransaction.flagForCommit()` changes the outcome of the current test-managed transaction. `TestTransaction.end()` ends the transaction right at the call site and commits the changes. Afterward, `findById` runs in a new repository transaction rather than reading from the just-ended test transaction.
 
-Chỉ gọi `TestTransaction` khi Spring TestContext đã mở test-managed transaction. Nếu test không có transaction đang hoạt động, `TestTransaction.end()` không phải cách để commit application transaction và sẽ báo không có transaction phù hợp.
+Only call `TestTransaction` when Spring TestContext has opened a test-managed transaction. If the test has no active transaction, `TestTransaction.end()` is not a way to commit an application transaction and will fail reporting no active transaction.
 
-Vì test đã chủ động commit, rollback mặc định cuối test không thể hoàn tác dữ liệu đó. Hãy dùng ID riêng và dọn dữ liệu bằng `finally` hoặc cơ chế cleanup đáng tin cậy.
+Because the test committed explicitly, the default end-of-test rollback cannot undo that data. Use a dedicated ID and clean up via `finally` or a reliable cleanup mechanism.
 
-## 8. @Commit và @Rollback(false) không giống TestTransaction.end()
+## 8. @Commit and @Rollback(false) Are Not the Same as TestTransaction.end()
 
-`@Commit` và `@Rollback(false)` cấu hình cách Spring TestContext kết thúc test-managed transaction sau khi test method hoàn tất:
+`@Commit` and `@Rollback(false)` configure how Spring TestContext ends the test-managed transaction after the test method finishes:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -305,15 +305,15 @@ void commitsChangesAfterTheTestMethod() {
 }
 ```
 
-Trong ví dụ này, commit diễn ra sau khi thân method kết thúc. Không thể gọi `findById` ngay sau `save` rồi kết luận dữ liệu đã commit, vì lệnh đọc vẫn chạy trong test-managed transaction hiện tại.
+In this example, commit happens after the method body completes. You cannot call `findById` right after `save` and conclude the data has committed, because the read still executes inside the active test-managed transaction.
 
-Nếu cần đọc sau commit trong cùng test method, dùng `TestTransaction.flagForCommit()` rồi `TestTransaction.end()`. Nếu chỉ cần để dữ liệu được giữ lại sau khi test chạy, `@Commit` hoặc `@Rollback(false)` có thể phù hợp, nhưng phải tự quản lý dữ liệu còn lại giữa các lần chạy.
+If you need to read after commit within the same test method, use `TestTransaction.flagForCommit()` followed by `TestTransaction.end()`. If you only want data retained after the test runs, `@Commit` or `@Rollback(false)` may be appropriate, provided you manage leftover data between runs yourself.
 
-## 9. Rollback rules của @Transactional
+## 9. Rollback Rules of @Transactional
 
-Mặc định, Spring rollback transaction khi `RuntimeException` hoặc `Error` thoát khỏi phương thức transactional. Checked exception không kích hoạt rollback theo mặc định.
+By default, Spring rolls back a transaction when a `RuntimeException` or `Error` escapes the transactional method. Checked exceptions do not trigger rollback by default.
 
-Ví dụ muốn rollback khi một checked exception được ném:
+Example requiring rollback when a checked exception is thrown:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -325,42 +325,42 @@ public void createThenReject(String personId) throws BusinessRuleException {
 }
 ```
 
-`BusinessRuleException` trong ví dụ là checked exception do ứng dụng định nghĩa, kế thừa `Exception`.
+`BusinessRuleException` in this example is an application-defined checked exception extending `Exception`.
 
-Nếu muốn chỉ định không rollback với một loại exception, Spring hỗ trợ `noRollbackFor`. Hãy tránh cấu hình này nếu thao tác ghi trước exception không thể được chấp nhận độc lập.
+If you want to specify no rollback for a certain exception type, Spring supports `noRollbackFor`. Avoid this setting if write operations preceding the exception cannot safely stand on their own.
 
-Exception phải thoát khỏi transaction interceptor để rollback rules được áp dụng. Nếu service bắt exception rồi trả về bình thường, transaction có thể commit. Nếu nghiệp vụ buộc phải bắt exception bên trong, có thể đánh dấu transaction rollback-only bằng API transaction phù hợp, nhưng nên cân nhắc thiết kế để lỗi được truyền ra ngoài ranh giới transaction.
+The exception must escape the transaction interceptor for rollback rules to take effect. If the service catches the exception and returns normally, the transaction may commit. If business requirements force catching the exception internally, you can mark the transaction rollback-only using the appropriate transaction API, though it is better to design errors to propagate past the transaction boundary.
 
-## 10. Ảnh hưởng của propagation tới kết quả test
+## 10. Impact of Propagation on Test Outcomes
 
-Propagation quyết định transaction method tham gia hoặc tạo mới như thế nào:
+Propagation determines how a transactional method joins or starts a transaction:
 
-| Propagation | Hành vi trong test có test-managed transaction |
+| Propagation | Behavior in a Test with a Test-Managed Transaction |
 |---|---|
-| `REQUIRED` | Tham gia transaction của test nếu đang tồn tại; thay đổi thường bị rollback cùng test |
-| `REQUIRES_NEW` | Tạm treo transaction test và mở transaction độc lập; transaction mới có thể commit dù transaction test bên ngoài rollback |
-| `MANDATORY` | Yêu cầu transaction hiện tại; lỗi nếu không có transaction |
-| `SUPPORTS` | Tham gia transaction nếu có; nếu không thì chạy không transaction |
-| `NOT_SUPPORTED` | Tạm treo transaction hiện tại và chạy ngoài transaction |
+| `REQUIRED` | Joins the test's transaction if one exists; changes usually roll back with the test |
+| `REQUIRES_NEW` | Suspends the test transaction and opens an independent transaction; the new transaction can commit even if the outer test transaction rolls back |
+| `MANDATORY` | Requires an existing transaction; fails if none exists |
+| `SUPPORTS` | Joins a transaction if present; otherwise runs non-transactionally |
+| `NOT_SUPPORTED` | Suspends the current transaction and runs outside any transaction |
 
-Một test dùng `@Transactional` không đảm bảo mọi ghi trong call graph đều được rollback. Nếu service method dùng `REQUIRES_NEW`, transaction độc lập của nó có thể commit và dữ liệu vẫn tồn tại sau khi test transaction bên ngoài rollback.
+A test annotated with `@Transactional` does not guarantee that every write in the call graph will roll back. If a service method uses `REQUIRES_NEW`, its independent transaction can commit and data will persist even after the outer test transaction rolls back.
 
-Khi kiểm thử `REQUIRES_NEW`, hãy đọc lại dữ liệu sau khi cả service transaction và test-managed transaction đã kết thúc. Cũng cần cleanup rõ ràng vì rollback của transaction ngoài không xóa thay đổi đã commit trong transaction mới.
+When testing `REQUIRES_NEW`, re-read the data after both the service transaction and the test-managed transaction have ended. Explicit cleanup is also required because rolling back the outer transaction does not erase changes committed in the new transaction.
 
-## 11. Kiểm tra transaction có thực sự được mở qua Spring proxy
+## 11. Verifying That Transactions Actually Open Through the Spring Proxy
 
-`@Transactional` hoạt động thông qua Spring AOP proxy trong cấu hình thông thường. Một số cách gọi có thể bỏ qua proxy:
+`@Transactional` operates via Spring AOP proxies under standard configurations. Several call patterns can bypass the proxy:
 
-- Tự tạo service bằng `new` thay vì lấy bean từ Spring context.
-- Gọi một method transactional khác trên cùng instance bằng `this.otherMethod()` (self-invocation).
-- Đặt annotation lên method không được proxy intercept theo loại proxy và visibility/configuration đang dùng.
-- Gọi logic trước khi Spring khởi tạo bean hoặc sau khi bean đã bị đóng.
+- Instantiating the service directly with `new` instead of retrieving the bean from the Spring context.
+- Calling another transactional method on the same instance via `this.otherMethod()` (self-invocation).
+- Placing the annotation on a method not intercepted by the active proxy type and visibility/configuration rules.
+- Invoking logic before Spring initializes the bean or after the bean has been destroyed.
 
-Trong integration test, inject service bean qua `@Autowired` hoặc constructor injection. Nếu một method cần transaction boundary riêng, đặt nó trên bean được gọi qua proxy hoặc tái cấu trúc thành một collaborator riêng; đừng dựa vào self-invocation.
+In integration tests, inject the service bean via `@Autowired` or constructor injection. If a method needs its own transaction boundary, place it on a bean invoked through its proxy or extract it into a separate collaborator; never rely on self-invocation.
 
-## 12. Kiểm tra dữ liệu sau commit bằng session khác
+## 12. Inspecting Post-Commit Data Using Another Session
 
-Một lần đọc qua repository sau khi service method trả về thường tạo transaction mới. Nếu muốn kiểm tra ở mức driver, có thể mở session mới sau khi commit:
+Reading via a repository after a service method returns normally opens a new transaction. If you want to inspect at the driver level, you can open a new session after commit:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -384,59 +384,59 @@ public boolean existsInNewDriverSession(Driver driver, String personId) {
 }
 ```
 
-Đây là session độc lập, không đọc trạng thái chưa commit của transaction ghi. Trong cụm Neo4j, session này chỉ duy trì causal consistency nếu được khởi tạo với bookmark tương ứng, chẳng hạn bookmark mà ứng dụng thu thập từ cơ chế bookmark management của SDN. Dùng chung `Driver` không tự động chuyển bookmark của SDN sang session tạo trực tiếp bằng Driver API. Nếu mở driver/session độc lập không mang bookmark, một reader có thể chưa theo kịp replication; để test read-after-write trên cluster, hãy truyền bookmark phù hợp hoặc định tuyến kiểm tra tới writer.
+This is an independent session that does not see uncommitted state from the write transaction. In a Neo4j cluster, this session maintains causal consistency only if initialized with the corresponding bookmark, such as bookmarks collected by the application via SDN's bookmark management mechanism. Sharing the `Driver` does not automatically transfer SDN bookmarks to sessions created directly via the Driver API. If an independent driver/session lacks bookmarks, a reader may lag behind replication; to test read-after-write on a cluster, pass the appropriate bookmark or route verification to the writer.
 
-Thông thường, repository read sau khi service transaction commit là đủ để kiểm tra hành vi ứng dụng. Chỉ dùng driver session riêng khi muốn xác minh rõ ranh giới kết nối hoặc tích hợp với thành phần ngoài SDN.
+Usually, a repository read after the service transaction commits is enough to verify application behavior. Open a separate driver session only when explicitly verifying connection boundaries or integration with non-SDN components.
 
-## 13. Test rollback không thay thế cleanup dữ liệu ngoài transaction
+## 13. Test Rollback Does Not Replace Cleanup for Data Outside the Transaction
 
-Rollback chỉ hoàn tác thay đổi thuộc transaction Neo4j đó. Các hành động ngoài transaction như gửi email, gọi HTTP service, ghi file hoặc publish message tới hệ thống không tham gia cùng transaction có thể vẫn xảy ra dù Neo4j rollback.
+Rollback only undoes changes belonging to that Neo4j transaction. Actions outside the transaction such as sending emails, calling HTTP services, writing files, or publishing messages to systems not participating in the same transaction can still occur even if Neo4j rolls back.
 
-Trong test nghiệp vụ nhiều thành phần, hãy kiểm tra riêng các side effect ngoài database. Nếu cần tính nguyên tử giữa Neo4j và message broker, một transaction Neo4j đơn lẻ không tạo ra distributed transaction tự động; cần thiết kế outbox hoặc cơ chế phối hợp phù hợp.
+In multi-component business tests, verify non-database side effects separately. If atomicity is needed between Neo4j and a message broker, a single Neo4j transaction does not automatically create a distributed transaction; design an outbox or suitable coordination mechanism instead.
 
-Đối với dữ liệu test đã commit, dùng một trong các cách cleanup:
+For committed test data, use one of these cleanup strategies:
 
-- Xóa theo ID duy nhất sau khi assertion hoàn tất.
-- Dùng database/schema cô lập cho mỗi test suite hoặc mỗi test run.
-- Tạo fixture có namespace riêng và xóa toàn bộ fixture theo namespace sau test.
+- Delete by unique ID after assertions finish.
+- Use an isolated database/schema per test suite or test run.
+- Create namespaced fixtures and delete the entire fixture by namespace after the test.
 
-Không dựa vào rollback test-managed transaction để dọn dữ liệu đã được ghi bởi `REQUIRES_NEW`, session độc lập hoặc thao tác Cypher chạy ngoài transaction đó.
+Do not rely on test-managed transaction rollback to clean up data written by `REQUIRES_NEW`, independent sessions, or Cypher operations executed outside that transaction.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Test thấy node sau `save`, nhưng node biến mất sau test | Test-managed transaction rollback mặc định | Phân biệt assertion trong transaction với kiểm tra sau commit. |
-| Test bắt exception nhưng vẫn đọc thấy node | Exception được bắt trong test-managed transaction; dữ liệu chưa rollback cho tới khi transaction kết thúc | Kiểm tra từ test không có `@Transactional` sau khi service proxy rollback. |
-| Test tưởng service đã commit khi method trả về | Service tham gia transaction ngoài của test theo `REQUIRED` | Chạy test không có test-managed transaction hoặc kết thúc transaction bằng `TestTransaction`. |
-| Test rollback nhưng dữ liệu vẫn tồn tại | Service dùng `REQUIRES_NEW` hoặc ghi qua session riêng đã commit | Kiểm tra propagation và cleanup transaction độc lập. |
-| Checked exception không rollback | Spring mặc định rollback với unchecked exception và `Error` | Dùng `rollbackFor` cho checked exception cần rollback. |
-| Runtime exception bị bắt trong service nhưng dữ liệu vẫn commit | Exception không thoát khỏi transaction interceptor | Ném lại exception hoặc đánh dấu transaction rollback-only. |
-| `@Transactional` không có tác dụng trong test | Service được tạo bằng `new` hoặc self-invocation bỏ qua proxy | Dùng Spring-managed bean và gọi qua proxy. |
-| Dữ liệu test đã commit làm test sau thất bại | Dùng `@Commit`, `@Rollback(false)` hoặc `TestTransaction.end()` mà không cleanup | Dùng ID riêng và cleanup trong `finally`. |
-| Session mới trên cluster đọc dữ liệu cũ | Session không có causal bookmark và reader chưa theo kịp | Truyền bookmark hoặc đọc từ writer trong kiểm tra read-after-write. |
+| Test sees node after `save`, yet node disappears after test | Default test-managed transaction rollback | Distinguish in-transaction assertions from post-commit checks |
+| Test catches exception yet still reads the node | Exception was caught inside test-managed transaction; data is not rolled back until the transaction ends | Verify from a test without `@Transactional` after the service proxy rolls back |
+| Test assumes service committed when method returned | Service joined the outer test transaction via `REQUIRED` | Run test without test-managed transaction or end transaction via `TestTransaction` |
+| Test rolls back yet data still exists | Service uses `REQUIRES_NEW` or wrote via a separate committed session | Check propagation and clean up independent transactions |
+| Checked exception does not roll back | Spring rolls back by default only for unchecked exceptions and `Error` | Use `rollbackFor` for checked exceptions requiring rollback |
+| Runtime exception caught inside service yet data still commits | Exception never escaped the transaction interceptor | Rethrow the exception or mark the transaction rollback-only |
+| `@Transactional` has no effect in test | Service instantiated via `new` or self-invocation bypassed the proxy | Use Spring-managed beans and call via proxy |
+| Committed test data causes next test to fail | Used `@Commit`, `@Rollback(false)`, or `TestTransaction.end()` without cleanup | Use unique IDs and clean up inside `finally` |
+| New session on cluster reads stale data | Session lacks causal bookmark and reader lags | Pass bookmark or read from writer in read-after-write tests |
 
-## 15. Quy trình kiểm thử rollback và commit
+## 15. Workflow for Testing Rollback and Commit
 
-1. Xác nhận test đang dùng Neo4j thật hoặc môi trường integration có transaction semantics tương đương; mock repository không chứng minh được rollback của database.
-2. Xác định test method có `@Transactional` hay meta-annotation mở test-managed transaction hay không.
-3. Kiểm tra propagation của service method, đặc biệt `REQUIRED` và `REQUIRES_NEW`.
-4. Để kiểm tra service commit/rollback, ưu tiên test method không có test-managed transaction.
-5. Gọi service bean được Spring inject để transaction proxy thực sự chạy.
-6. Với rollback, để runtime exception thoát khỏi service proxy rồi đọc lại bằng repository call mới.
-7. Với commit, gọi service method thành công rồi đọc lại bằng repository call mới sau khi method trả về.
-8. Nếu cần test-managed transaction, dùng `TestTransaction.flagForCommit()` và `TestTransaction.end()` trước khi kiểm tra từ transaction mới.
-9. Kiểm tra rollback rules cho checked exception và exception bị bắt bên trong service.
-10. Dùng ID duy nhất, cleanup mọi dữ liệu đã commit và xác nhận side effect ngoài database riêng biệt.
-11. Nếu kiểm tra qua session độc lập trong cluster, bảo đảm causal bookmark hoặc đọc từ writer.
+1. Confirm the test uses real Neo4j or an integration environment with equivalent transaction semantics; mocked repositories cannot prove database rollback.
+2. Check whether the test method has `@Transactional` or a meta-annotation opening a test-managed transaction.
+3. Inspect the service method's propagation, especially `REQUIRED` and `REQUIRES_NEW`.
+4. To test service commit/rollback, prefer test methods without a test-managed transaction.
+5. Call the Spring-injected service bean so the transaction proxy actually executes.
+6. For rollback, let a runtime exception escape the service proxy and then read back via a new repository call.
+7. For commit, invoke the service method successfully and then read back via a new repository call after the method returns.
+8. If a test-managed transaction is needed, call `TestTransaction.flagForCommit()` and `TestTransaction.end()` before checking from a new transaction.
+9. Test rollback rules for checked exceptions and exceptions caught inside the service.
+10. Use unique IDs, clean up all committed data, and verify external side effects separately.
+11. If checking via an independent session on a cluster, ensure causal bookmarks or read from the writer.
 
-## 16. Ghi nhớ
+## 16. Takeaways
 
-Test-managed transaction của Spring TestContext thường rollback sau mỗi test method; nó có thể làm test đọc được dữ liệu vừa ghi nhưng không để dữ liệu tồn tại sau test. Application transaction của service có `@Transactional` commit khi phương thức trả về bình thường và rollback theo rollback rules khi exception phù hợp thoát khỏi transaction boundary.
+Spring TestContext's test-managed transaction typically rolls back after each test method; it allows a test to read freshly written data while leaving no data behind after the test. A `@Transactional` service's application transaction commits when the method returns normally and rolls back per rollback rules when a matching exception escapes the transaction boundary.
 
-Muốn xác nhận kết quả sau commit thực tế, hãy chạy test không có `@Transactional` ở cấp test, gọi service bean qua Spring proxy rồi đọc lại bằng repository trong transaction mới. Muốn chủ động kết thúc test-managed transaction ngay trong test, dùng `TestTransaction.flagForCommit()` và `TestTransaction.end()` rồi mới đọc lại. Chú ý `REQUIRES_NEW`, checked exception, self-invocation và dữ liệu đã commit cần cleanup; rollback của test không thể hoàn tác transaction độc lập hoặc side effect bên ngoài Neo4j.
+To verify actual post-commit results, run tests without test-level `@Transactional`, invoke the service bean via its Spring proxy, and read back through a repository in a new transaction. To explicitly finish a test-managed transaction mid-test, use `TestTransaction.flagForCommit()` and `TestTransaction.end()` before re-reading. Watch out for `REQUIRES_NEW`, checked exceptions, self-invocation, and committed data requiring cleanup; test rollback cannot undo independent transactions or side effects outside Neo4j.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework – TestContext Transaction Management](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/tx.html)
 - [Spring Framework – Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)

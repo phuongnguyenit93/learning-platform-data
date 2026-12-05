@@ -1,43 +1,43 @@
-# Không đồng nhất classic durable queue với queue được sao chép
+# Do not equate a classic durable queue with a replicated queue
 
-## 1. Vì sao một queue durable vẫn có thể mất tính sẵn sàng?
+## 1. Why can a durable queue still lose availability?
 
-Giả sử ứng dụng Spring Boot dùng **Spring AMQP** để nhận đơn hàng:
+Suppose a Spring Boot application uses **Spring AMQP** to process orders:
 
-1. `RabbitTemplate` publish sự kiện `OrderCreated` tới RabbitMQ.
-2. Exchange dùng routing key và binding đưa sự kiện vào queue `orders.created.q`.
-3. `@RabbitListener` nhận sự kiện, ghi dữ liệu và xác nhận đã xử lý.
+1. `RabbitTemplate` publishes an `OrderCreated` event to RabbitMQ.
+2. An exchange routes the event via routing key and binding into queue `orders.created.q`.
+3. `@RabbitListener` receives the event, persists data, and acknowledges processing.
 
-Nhóm phát triển khai báo `orders.created.q` với `durable=true`. Khi khởi động lại RabbitMQ trên **cùng một node và dữ liệu trên đĩa còn nguyên**, queue được khôi phục. Từ kết quả đó, họ kết luận: “Queue đã durable, cluster có ba node, vậy mất một node cũng không ảnh hưởng”.
+The development team declares `orders.created.q` with `durable=true`. When RabbitMQ restarts on **the same node with disk data intact**, the queue recovers. From that result, they conclude: "The queue is durable and the cluster has three nodes, so losing one node won't affect us."
 
-**Kết luận này sai.** `durable` trả lời câu hỏi *“queue có được khôi phục sau khi node khởi động lại không?”*. **Replication (sao chép)** trả lời câu hỏi *“khi node giữ dữ liệu queue không còn hoạt động, các node khác có bản sao đủ điều kiện để tiếp tục phục vụ không?”*.
+**That conclusion is wrong.** `durable` answers *"will the queue survive a node restart?"* **Replication** answers *"when the node holding the queue's data stops working, do other nodes have eligible copies to keep serving it?"*
 
-Trong **RabbitMQ 4.x**, **classic queue không sao chép nội dung giữa các node**. Muốn dùng queue có khả năng sao chép và tiếp tục hoạt động khi mất một node, hãy đánh giá **quorum queue** với nhiều replica trên một cluster thích hợp. Việc chọn queue type là một quyết định kiến trúc, độc lập với việc producer dùng `RabbitTemplate` hay consumer dùng `@RabbitListener`.
+In **RabbitMQ 4.x**, **classic queues do not replicate their contents across nodes**. If you want a replicated queue that continues operating when a node goes down, evaluate a **quorum queue** with multiple replicas on an appropriate cluster. Choosing a queue type is an architectural decision, independent of whether the producer uses `RabbitTemplate` or the consumer uses `@RabbitListener`.
 
-Bài thuộc chương **Các loại hàng đợi** tập trung phân biệt **classic durable queue** và **replicated queue** để không đánh đồng lưu trữ bền vững với tính sẵn sàng cao. Cuối bài có ví dụ Spring AMQP, bảng phân tích sự cố, cách quan sát và bài thực hành.
+This lesson belongs to the **Queue Types** chapter and focuses on distinguishing **classic durable queues** from **replicated queues** so durable persistence is never conflated with high availability. At the end are Spring AMQP examples, a failure analysis table, observability tips, and a hands-on lab.
 
-## 2. Bốn khái niệm cần tách biệt
+## 2. Four concepts to keep separate
 
-| Khái niệm | Bảo đảm/ý nghĩa | Không có nghĩa là |
+| Concept | Guarantee / meaning | Does NOT mean |
 | --- | --- | --- |
-| **Durable queue** | Định nghĩa queue được lưu bền vững, có thể khôi phục sau broker/node restart khi dữ liệu cần thiết còn nguyên. | Dữ liệu queue đã được nhân bản sang node khác. |
-| **Persistent message** | Producer đánh dấu message ở chế độ lưu bền vững, phù hợp với classic durable queue. | Message đã được broker ghi an toàn nếu chưa nhận publisher confirm. |
-| **Replicated queue** | Nhiều thành viên trên các node khác nhau cùng duy trì trạng thái của queue theo cơ chế của queue type. | Mọi tình huống lỗi đều không gián đoạn hoặc mọi bản ghi đều có thể khôi phục khi mất đa số replica. |
-| **Publisher confirm** | Broker xác nhận kết quả xử lý publish theo mức bảo đảm của queue đích. | Consumer đã xử lý nghiệp vụ hoặc đã gửi consumer acknowledgment. |
+| **Durable queue** | Queue definition is persisted and can recover after a broker/node restart when underlying data remains intact. | Queue data has been replicated to another node. |
+| **Persistent message** | Producer marks a message for persistent storage, suited for classic durable queues. | Message is safely persisted by the broker before a publisher confirm arrives. |
+| **Replicated queue** | Multiple members across different nodes jointly maintain queue state per the queue type's protocol. | Every failure is zero-disruption, or records can recover after losing a majority of replicas. |
+| **Publisher confirm** | Broker confirms the outcome of a publish per the target queue's guarantees. | Consumer has executed business logic or sent a consumer acknowledgement. |
 
-Ba câu hỏi kiểm tra khi đọc cấu hình:
+Three diagnostic questions when reading a configuration:
 
-- **Queue thuộc loại nào?** Classic, quorum hay một mô hình khác như stream?
-- **Queue có những thành viên ở node nào?** Có đúng nhiều replica thực sự không?
-- **Ứng dụng kiểm tra kết quả publish và xử lý delivery như thế nào?** Có publisher confirm, consumer ack và idempotency không?
+- **What type is the queue?** Classic, quorum, or another model like stream?
+- **Which nodes host the queue's members?** Are there genuinely multiple replicas?
+- **How does the app verify publish outcomes and delivery handling?** Are publisher confirms, consumer acks, and idempotency implemented?
 
-Một hệ thống có thể đặt cả ba node RabbitMQ trong cùng cluster nhưng vẫn sử dụng **classic queue lưu trên một node**. Số lượng node trong cluster **không tự biến classic queue thành queue được sao chép**.
+A system can run three RabbitMQ nodes in one cluster while still using a **classic queue hosted on a single node**. Cluster node count **does not automatically turn a classic queue into a replicated queue**.
 
-## 3. Classic durable queue: có lưu bền vững, không có bản sao message
+## 3. Classic durable queue: persistent local storage, no message replicas
 
-### 3.1. Khi `durable=true` có tác dụng
+### 3.1. What `durable=true` actually does
 
-Với AMQP 0-9-1, Spring AMQP thường khai báo một classic queue như sau:
+With AMQP 0-9-1, Spring AMQP typically declares a classic queue as follows:
 
 ~~~java
 import org.springframework.amqp.core.Queue;
@@ -52,12 +52,12 @@ Queue classicOrdersQueue() {
 }
 ~~~
 
-Hai thành phần khác nhau ở đây:
+Two separate elements are here:
 
-- `durable("orders.classic.q")` yêu cầu **định nghĩa queue bền vững**; queue không tự mất sau một lần restart bình thường.
-- `x-queue-type=classic` chọn **classic queue**, loại queue **không nhân bản dữ liệu** trong RabbitMQ 4.x.
+- `durable("orders.classic.q")` requests a **durable queue definition**; the queue does not vanish on a normal restart.
+- `x-queue-type=classic` chooses a **classic queue**, which **does not replicate data** in RabbitMQ 4.x.
 
-Để những message đang chờ trong classic queue có cơ sở tồn tại sau restart, producer cần đặt **delivery mode = persistent** và theo dõi **publisher confirms**. Ví dụ, ở mức message properties:
+For queued messages in a classic queue to survive a restart, the producer must also set **delivery mode = persistent** and track **publisher confirms**. For example, on message properties:
 
 ~~~java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -74,11 +74,11 @@ rabbitTemplate.convertAndSend(
 );
 ~~~
 
-Đoạn này là phần thân method minh họa có sẵn biến `rabbitTemplate` và `orderEvent`. Delivery mode và publisher confirm là **hai việc khác nhau**: `PERSISTENT` thể hiện yêu cầu lưu; **confirm** là tín hiệu broker đã xử lý publish theo ngữ nghĩa queue đích. Nếu kết nối đứt trước confirm, trạng thái gửi có thể **chưa xác định**, chứ không mặc nhiên thất bại.
+This snippet is an illustrative method body assuming `rabbitTemplate` and `orderEvent` exist. Delivery mode and publisher confirm are **two different things**: `PERSISTENT` requests persistence; a **confirm** is the broker's signal that the publish was handled under the target queue's semantics. If the connection drops before the confirm arrives, the publish outcome is **indeterminate**, not automatically failed.
 
-### 3.2. Một classic queue trong cluster
+### 3.2. A classic queue inside a cluster
 
-Giả sử cluster có ba node:
+Suppose the cluster has three nodes:
 
 ~~~text
 RabbitMQ cluster
@@ -90,32 +90,32 @@ Node A                         Node B              Node C
 | Persistent messages|         |             |      |             |
 +--------------------+         +-------------+      +-------------+
 
-                          Khong co ban sao du lieu
-                          classic queue tren B, C
+                          No replica of classic queue
+                          data on B, C
 ~~~
 
-Metadata của cluster (chẳng hạn định nghĩa queue, exchange, binding) được phân phối trong cluster theo mô hình metadata của RabbitMQ. Nhưng **metadata có queue** không đồng nghĩa **message trong classic queue đã được sao chép**.
+Cluster metadata (such as queue, exchange, and binding definitions) is distributed across the cluster under RabbitMQ's metadata model. Yet **having queue metadata** does not mean **messages inside the classic queue are replicated**.
 
-Khi **Node A** là node giữ nội dung của classic queue và bị dừng:
+When **Node A** hosts the classic queue's contents and goes down:
 
-- Node B và C có thể vẫn nhận kết nối, phục vụ các queue khác.
-- `orders.classic.q` **không tiếp tục phục vụ bình thường chỉ nhờ B và C còn sống**.
-- Nếu A khởi động lại với dữ liệu ổ đĩa còn nguyên, classic durable queue và những persistent message đã được lưu/confirm phù hợp có thể khôi phục.
-- Nếu A hỏng ổ đĩa vĩnh viễn và không có bản sao/backup phù hợp, B và C không thể tự “đẻ ra” những message đã mất từ metadata.
+- Nodes B and C can keep accepting connections and serving other queues.
+- `orders.classic.q` **does not keep serving normally merely because B and C are alive**.
+- If A restarts with disk data intact, the classic durable queue and properly persisted/confirmed messages can recover.
+- If A suffers permanent disk loss without an external backup/recovery mechanism, B and C cannot conjure lost messages out of metadata.
 
-Một cách diễn đạt chính xác: **classic durable queue giúp chịu được restart có khôi phục dữ liệu trên node sở hữu; nó không cung cấp queue-level high availability khi node đó biến mất**.
+An accurate statement: **a classic durable queue helps survive a restart that preserves data on its owning node; it does not provide queue-level high availability when that node disappears**.
 
-### 3.3. Classic mirrored queue là câu chuyện lịch sử
+### 3.3. Classic mirrored queues are history
 
-RabbitMQ từng có **classic mirrored queues** trên các phiên bản cũ, cho phép sao chép classic queue bằng chính sách mirroring. Tính năng này đã bị deprecated và **loại bỏ hoàn toàn từ RabbitMQ 4.0**.
+RabbitMQ once offered **classic mirrored queues** in older releases, replicating classic queues via mirroring policies. That feature was deprecated and **completely removed in RabbitMQ 4.0**.
 
-Vì vậy, với RabbitMQ **4.x**, không dùng các bài hướng dẫn cũ về policy `ha-mode` / `ha-params` để kết luận classic queue được replicated. Nếu cần queue được sao chép, tài liệu RabbitMQ hiện đại hướng đến **quorum queues**; với nhu cầu dạng log có replay và nhiều subscriber, có thể cân nhắc **streams**.
+Therefore, on RabbitMQ **4.x**, do not follow old guides mentioning `ha-mode` / `ha-params` policies to assume classic queues are replicated. When replicated queues are needed, modern RabbitMQ documentation directs you to **quorum queues**; for log-style replay and multiple subscribers, consider **streams**.
 
-## 4. Quorum queue: queue bền vững được sao chép qua Raft
+## 4. Quorum queue: durable queue replicated via Raft
 
-### 4.1. Leader, follower và đa số thành viên
+### 4.1. Leader, followers, and majority membership
 
-**Quorum queue** là một queue durable và replicated. Nó sử dụng **Raft consensus** để thống nhất trạng thái giữa những **member** của cùng một queue:
+A **quorum queue** is both durable and replicated. It uses **Raft consensus** to agree on state across **members** of the same queue:
 
 ~~~mermaid
 flowchart LR
@@ -130,84 +130,84 @@ flowchart LR
     A -->|"delivery"| L
 ~~~
 
-Sơ đồ thể hiện cách suy nghĩ về replication, không buộc producer/consumer phải kết nối trực tiếp vào leader. Trong cluster RabbitMQ, client thường có thể kết nối tới node bất kỳ; broker chuyển các thao tác tới nơi quản lý queue phù hợp.
+This diagram shows the replication concept; it does not force producers or consumers to connect directly to the leader. In a RabbitMQ cluster, clients can typically connect to any node, and the broker routes operations to the node hosting the leader.
 
-Với ba replica **A, B, C**, cần tối thiểu **hai replica** cùng tham gia để tạo đa số:
+With three replicas **A, B, C**, at least **two replicas** must participate to form a majority:
 
 \[
-\text{Số thành viên tối thiểu để có đa số}
+\text{Minimum members for majority}
 =\left\lfloor\frac{N}{2}\right\rfloor+1
 \]
 
-| Số member của quorum queue | Đa số cần có | Số member có thể mất mà vẫn còn đa số |
+| Quorum queue member count | Required majority | Members that can be lost while keeping majority |
 | ---: | ---: | ---: |
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Một **quorum queue trên RabbitMQ một node** vẫn có thể tạo được trong môi trường thử nghiệm, nhưng nó chỉ có **một member** và **không có khả năng chịu lỗi node**. Muốn kiểm chứng failover khi mất một node, cần tối thiểu **ba member trên ba node khác nhau**. Số member lẻ như **3 hoặc 5** thường hợp lý vì phù hợp nguyên tắc đa số và hạn chế chi phí replication không cần thiết.
+A **quorum queue on a single-node RabbitMQ** can still be created in a test environment, yet it has only **one member** and **no node fault tolerance**. Verifying single-node failover requires at least **three members on three distinct nodes**. Odd member counts like **3 or 5** are usually sensible because they align with majority rules while avoiding unnecessary replication cost.
 
-### 4.2. Publish được confirm khi nào?
+### 4.2. When is a publish confirmed?
 
-Khi producer bật **publisher confirms**, đối với **quorum queue**, broker gửi confirm sau khi message được replica quorum chấp nhận và được xem là an toàn theo cơ chế consensus của queue. Với queue ba member, đây là ngữ nghĩa của **đa số**, không đòi hỏi mọi replica đều đã trực tiếp trả lời.
+When the producer enables **publisher confirms** against a **quorum queue**, the broker sends the confirm once the message is accepted by a quorum of replicas and deemed safe under the queue's consensus rules. For a three-member queue, that reflects **majority** semantics rather than requiring every single replica to respond first.
 
-Quorum queue lưu message bền vững theo thiết kế của nó, không dựa vào việc producer chọn delivery mode transient hay persistent giống classic queue. Dù vậy, trong một ứng dụng có thể đưa message tới nhiều loại queue, dùng delivery mode phù hợp và publisher confirms vẫn là thói quen rõ ràng, dễ đối soát.
+Quorum queues persist messages durably by design rather than relying on whether a producer sets transient or persistent delivery mode like classic queues. Even so, in an app routing across multiple queue types, setting an appropriate delivery mode alongside publisher confirms remains a clear, consistent habit.
 
-**Giới hạn quan trọng:** RabbitMQ không cam kết an toàn cho message **chưa được confirm**. Một publisher mất kết nối trước khi nhận confirm phải coi kết quả là **chưa xác định**: message có thể đã vào queue, hoặc chưa được nhận. Retry cần giữ **event ID ổn định** và consumer phải xử lý trùng.
+**Critical boundary:** RabbitMQ offers no safety guarantee for **unconfirmed** messages. A producer losing connection before receiving a confirm must treat the result as **indeterminate**: the message might already be in the queue, or it might not have arrived. Retries must keep a **stable event ID**, and consumers must handle duplicates.
 
-### 4.3. Không đủ đa số thì điều gì xảy ra?
+### 4.3. What happens without a majority?
 
-Quorum queue ưu tiên nhất quán dữ liệu. Nếu chỉ còn **một trong ba** member có thể liên lạc, không có đa số để bầu leader và commit những thay đổi mới; queue **không thể tiếp tục tiến hành các thao tác như khi còn quorum**.
+Quorum queues prioritize data consistency. If only **one of three** members remains reachable, there is no majority to elect a leader and commit new entries; the queue **cannot proceed with normal consensus operations**.
 
-Do vậy, “replicated” **không có nghĩa** “mọi node đều có thể hoạt động độc lập và tiếp tục nhận message”. Phần minority không được tự nhận mình là leader, tránh hai bên cùng ghi các phiên bản trạng thái không tương thích.
+Hence, "replicated" **does not mean** "every node can operate independently and keep accepting messages." The minority side must not elect itself leader, preventing two sides from committing incompatible state histories.
 
-## 5. Cùng một sự cố, hai queue type cho kết quả khác nhau
+## 5. Same failure, different outcomes across the two queue types
 
-Giả sử hệ thống có cluster A–B–C, classic queue lưu trên A; quorum queue có leader ở A và follower ở B, C.
+Suppose a system runs cluster A–B–C, with a classic queue stored on A and a quorum queue with leader on A and followers on B and C.
 
-| Tình huống | Classic durable queue trên A | Quorum queue có member A, B, C |
+| Scenario | Classic durable queue on A | Quorum queue with members A, B, C |
 | --- | --- | --- |
-| A restart bình thường, giữ nguyên đĩa | Tạm dừng khi A chưa sẵn sàng; có thể khôi phục queue và persistent message phù hợp khi A lên. | Trong khi A mất, B/C vẫn có đa số và có thể bầu leader mới; khi A trở lại sẽ đồng bộ theo cơ chế Raft. |
-| A mất điện, B/C vẫn chạy | Queue classic trên A không khả dụng đến khi A phục hồi. | B/C có thể tiếp tục phục vụ sau quá trình bầu leader, nếu các điều kiện kết nối và quorum đáp ứng. |
-| A hỏng ổ đĩa vĩnh viễn | Message chỉ có trên A có nguy cơ mất vĩnh viễn nếu không có backup/khôi phục khác. | Hai replica còn lại có thể tiếp tục phục vụ những message đã được quorum confirm. |
-| B dừng, A vẫn chạy | Classic trên A vẫn có thể hoạt động. | A/C còn đa số: có thể tiếp tục hoạt động. |
-| A và B cùng mất, chỉ C còn | Classic trên A không khả dụng. | C là minority: không thể tự bảo đảm tiến độ theo quorum. |
-| Producer chỉ cấu hình kết nối tới A rồi A tắt | Producer bị mất kết nối dù queue classic/quorum là loại nào. | Queue quorum vẫn có thể sống trên B/C, nhưng producer cần cơ chế kết nối lại tới node còn hoạt động. |
+| A restarts cleanly, disk intact | Unavailable while A is down; queue and properly persisted messages can recover when A returns. | While A is down, B/C keep majority and can elect a new leader; when A returns, it catches up via Raft. |
+| A loses power, B/C remain up | Classic queue on A is unavailable until A recovers. | B/C can keep serving after leader election, provided connection and quorum conditions hold. |
+| A suffers permanent disk loss | Messages stored only on A risk permanent loss unless backed up elsewhere. | The remaining two replicas keep serving messages confirmed by quorum. |
+| B stops, A stays up | Classic queue on A continues operating. | A/C keep majority and can continue operating. |
+| Both A and B fail, only C remains | Classic queue on A is unavailable. | C is a minority: cannot make quorum progress on its own. |
+| Producer configured to connect only to A, and A stops | Producer loses connection regardless of classic/quorum. | Quorum queue stays alive on B/C, yet producer needs failover/reconnect to surviving nodes. |
 
-**Lưu ý về điều kiện:** Những tình huống trên giả sử replica được phân bố đúng qua các node, cluster được cấu hình lành mạnh và dữ liệu đã được broker confirm theo chính sách thích hợp. Không nên mô tả failover là “không có độ trễ”: leader election, client reconnect và retry thường gây gián đoạn ngắn.
+**Condition note:** The scenarios above assume replicas are spread across distinct nodes, the cluster is healthy, and data was broker-confirmed per appropriate policies. Never describe failover as "zero-latency": leader election, client reconnect, and retries normally introduce a short pause.
 
-### Phân biệt ba kiểu chịu lỗi
+### Distinguishing three levels of fault tolerance
 
-| Cơ chế | Giải quyết tốt nhất vấn đề gì? |
+| Mechanism | What problem does it solve best? |
 | --- | --- |
-| **Durability** | Node khởi động lại và khôi phục được dữ liệu bền vững cục bộ. |
-| **Replication + quorum** | Một số node bị mất nhưng còn đa số replica có thể tiếp tục quản lý queue, tránh phụ thuộc một bản lưu đơn lẻ. |
-| **Backup/DR đa vùng** | Khôi phục sau sự cố ảnh hưởng toàn cluster, thao tác xóa nhầm hoặc thảm họa lớn; replication trong cluster không thay thế backup và kế hoạch DR. |
+| **Durability** | A node restarts and recovers locally persisted data. |
+| **Replication + quorum** | Some nodes fail while a surviving majority of replicas keeps managing the queue, avoiding single-copy dependence. |
+| **Multi-region Backup/DR** | Recovering from cluster-wide outages, accidental deletion, or major disasters; in-cluster replication does not replace backups and DR plans. |
 
-## 6. So sánh classic durable và quorum queue để chọn thiết kế
+## 6. Comparing classic durable and quorum queues for design choices
 
-| Tiêu chí | Classic durable queue (RabbitMQ 4.x) | Quorum queue |
+| Criterion | Classic durable queue (RabbitMQ 4.x) | Quorum queue |
 | --- | --- | --- |
-| Định nghĩa và dữ liệu | Durable khi khai báo đúng; persistent message được lưu tại node quản lý queue. | Bắt buộc durable; message được lưu và sao chép qua các member. |
-| Replication dữ liệu queue | **Không**. | **Có**, dựa trên Raft. |
-| Hoạt động khi mất node chứa dữ liệu | Queue không khả dụng trong lúc node đó mất. | Có thể tiếp tục nếu còn **đa số** member và leader được bầu lại. |
-| Số node cần để có chịu lỗi node | Không có HA ở cấp queue dù cluster nhiều node. | Thường chọn **3 hoặc 5 member trên các node khác nhau**. |
-| Queue tạm/exclusive | Có hỗ trợ theo feature và cấu hình broker. | Không phù hợp; quorum queue không hỗ trợ non-durable/exclusive/auto-delete. |
-| Kết quả publisher confirm | Với message persistent trên queue durable, confirm gắn với lưu bền vững trên node đích. | Confirm gắn với message đã được quorum replicas chấp nhận. |
-| Tính năng riêng | Phù hợp nhiều nhu cầu queue thông dụng, kể cả queue tạm, priority và chính sách quen thuộc. | Có cơ chế handling message được giao lỗi nhiều lần, tùy phiên bản; có lựa chọn dead-letter tin cậy hơn khi cấu hình. |
-| Chi phí | Một bản queue data; thường ít chi phí tài nguyên cho replication. | Cần thêm CPU, đĩa, mạng, vận hành replica và leader election. |
-| Phù hợp | Queue có thể tái tạo, message ít quan trọng hoặc ưu tiên chi phí/đơn giản. | Queue công việc nghiệp vụ quan trọng cần bảo vệ dữ liệu trước lỗi node. |
+| Definition & data | Durable when properly declared; persistent messages stored on the queue's hosting node. | Always durable; messages stored and replicated across members. |
+| Queue data replication | **No**. | **Yes**, Raft-based. |
+| Behavior when hosting node is lost | Queue is unavailable while that node is down. | Can continue while a **majority** of members remains and a leader is elected. |
+| Nodes needed for node-failure tolerance | No queue-level HA even on multi-node clusters. | Typically **3 or 5 members across distinct nodes**. |
+| Temporary/exclusive queues | Supported per broker features and settings. | Not suitable; quorum queues do not support non-durable/exclusive/auto-delete. |
+| Publisher confirm semantics | For persistent messages on durable queues, confirm ties to durable write on target node. | Confirm ties to acceptance by quorum replicas. |
+| Specialized features | Suits many common needs, including temporary queues, classic priorities, and familiar policies. | Built-in handling for repeated redeliveries depending on version; supports safer dead-letter options when configured. |
+| Cost | Single queue data copy; generally lower replication overhead. | Extra CPU, disk, network, replica management, and leader elections. |
+| Best fit | Regenerable queues, lower-criticality messages, or cost/simplicity priority. | Critical business work queues needing data protection across node failures. |
 
-Đừng dựa vào tên queue như `orders.durable.q` hoặc chỉ nhìn cờ `durable=true` để suy luận đã có replication. Cần xem **`type`**, số **member**, node leader/follower và trạng thái của chúng.
+Never infer replication from a queue name like `orders.durable.q` or from `durable=true`. Inspect **`type`**, **member** count, leader/follower nodes, and their health.
 
-## 7. Khai báo classic và quorum queue bằng Spring AMQP
+## 7. Declaring classic and quorum queues with Spring AMQP
 
-Queue type là lựa chọn **của RabbitMQ broker**, không yêu cầu thay `RabbitTemplate` bằng client AMQP 1.0. Ví dụ dưới đây vẫn sử dụng **Spring AMQP + RabbitMQ AMQP 0-9-1**.
+Queue type is a **RabbitMQ broker** choice and does not require replacing `RabbitTemplate` with an AMQP 1.0 client. The examples below continue using **Spring AMQP + RabbitMQ AMQP 0-9-1**.
 
-### 7.1. Dependency và kết nối
+### 7.1. Dependency and connection
 
-Với **Spring Boot 3.x**, dependency phổ biến:
+With **Spring Boot 3.x**, standard dependency:
 
 ~~~groovy
 dependencies {
@@ -215,7 +215,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ `application.yml` cho môi trường thử nghiệm:
+Example `application.yml` for a test environment:
 
 ~~~yaml
 spring:
@@ -233,9 +233,9 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-`guest/guest` chỉ phù hợp với RabbitMQ cục bộ và thường bị giới hạn kết nối loopback. Trong cluster thật, hãy dùng user/vhost/secret riêng, kết nối an toàn và cấu hình danh sách node hoặc endpoint có thể chuyển hướng sang node còn hoạt động. **Bài này không cấu hình cluster ba node bằng YAML trên**: cần tự triển khai RabbitMQ cluster để thực sự kiểm nghiệm failover.
+`guest/guest` works only for local RabbitMQ and is typically restricted to loopback connections. In real clusters, use dedicated users/vhosts/secrets, TLS connections, and configure a node list or load-balanced endpoint capable of routing to surviving nodes. **The YAML above does not create a three-node cluster**: deploy a real RabbitMQ cluster to test failover properly.
 
-### 7.2. Khai báo hai queue với kiểu rõ ràng
+### 7.2. Explicitly declaring both queue types
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -293,13 +293,13 @@ public class QueueTypeTopology {
 }
 ~~~
 
-Khi `RabbitAdmin` tự khai báo Spring bean topology, hai queue có **tên khác nhau** nhưng chung exchange. Producer chọn `CLASSIC_KEY` hoặc `QUORUM_KEY` để gửi vào queue tương ứng.
+When `RabbitAdmin` declares the Spring topology beans, the two queues have **different names** while sharing an exchange. Producers pass `CLASSIC_KEY` or `QUORUM_KEY` to target each queue.
 
-**Vì sao đặt `x-queue-type` tường minh?** RabbitMQ có thể cấu hình **default queue type** ở cấp virtual host; nếu thiếu `x-queue-type`, không nên mặc nhiên suy ra mọi môi trường tạo classic queue. Cấu hình rõ loại queue cũng giúp đọc mã và đối soát khi migrate.
+**Why set `x-queue-type` explicitly?** RabbitMQ allows configuring a **default queue type** per virtual host; omitting `x-queue-type` means you should not assume every environment defaults to classic. Explicit queue types also improve code readability and migration audits.
 
-Quorum queue cần replica trên nhiều node để chịu lỗi. Chỉ tạo `quorumQueue()` trên RabbitMQ một node **không biến broker đó thành cluster HA**. Khi khai báo quorum queue trên cluster ba node lành mạnh, broker thường tạo tối đa ba member ban đầu theo cấu hình mặc định; cần kiểm tra trạng thái thật trong Management UI/CLI.
+Quorum queues need replicas across multiple nodes for fault tolerance. Simply creating `quorumQueue()` against a single-node RabbitMQ **does not turn it into an HA cluster**. When declaring a quorum queue on a healthy three-node cluster, the broker typically initializes up to three members by default; inspect the actual status in the Management UI/CLI.
 
-Nếu hệ thống yêu cầu chọn group size:
+If your system specifies an explicit group size:
 
 ~~~java
 @Bean
@@ -311,9 +311,9 @@ Queue quorumOrdersThreeMembers() {
 }
 ~~~
 
-Ví dụ này phù hợp khi đã có **ít nhất ba node** sẵn sàng để phân bố member. `x-quorum-initial-group-size=3` chỉ nêu **số lượng mong muốn lúc khởi tạo**; phải kiểm tra số replica hoạt động thực tế. Thay đổi group size hoặc membership của một queue đang tồn tại cần thao tác vận hành phù hợp, không chỉ sửa argument trong code.
+This example works when **at least three nodes** are available to host members. `x-quorum-initial-group-size=3` only sets the **desired initial size**; verify the actual running replica count. Altering group size or membership on an existing queue requires operational commands rather than merely editing an argument in code.
 
-### 7.3. Publish và theo dõi publisher confirm
+### 7.3. Publishing and tracking publisher confirms
 
 ~~~java
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -347,24 +347,24 @@ public class OrdersPublisher {
 
         correlation.getFuture().whenComplete((confirm, error) -> {
             if (error != null) {
-                // Chưa xác định được kết quả: cần log và đối soát.
+                // Indeterminate outcome: log and reconcile.
                 return;
             }
             if (confirm.isAck()) {
-                // Broker đã xác nhận publish, không phải consumer đã xử lý.
+                // Broker confirmed publish; does not mean consumer processed it.
             } else {
-                // Broker NACK; ghi nhận nguyên nhân và xử lý theo chính sách.
+                // Broker NACK; record reason and handle per policy.
             }
         });
     }
 }
 ~~~
 
-Với cấu hình `mandatory=true`, khi message không có queue đích, RabbitMQ có thể **return message** dù publisher confirm là ACK. Do đó phải kết hợp `RabbitTemplate.ReturnsCallback` hoặc thông tin returned message từ `CorrelationData` (tùy phiên bản) nếu ứng dụng cần xác nhận **message đã định tuyến đúng**.
+With `mandatory=true`, if a message has no matching target queue, RabbitMQ can **return the message** even though the publisher confirm is an ACK. Combine `RabbitTemplate.ReturnsCallback` or returned-message info on `CorrelationData` (depending on version) when your application must confirm **routing succeeded**.
 
-Đối với classic durable queue, mẫu publish có thể dùng `QueueTypeTopology.CLASSIC_KEY`. Sự khác biệt đáng chú ý nằm ở **broker sẽ confirm theo ngữ nghĩa nào của queue đích**; không thể tạo replication bằng cách đổi tên routing key.
+For the classic durable queue, the publish sample can use `QueueTypeTopology.CLASSIC_KEY`. The key distinction lies in **which target queue guarantees the broker's confirm represents**; you cannot create replication by changing a routing key name.
 
-### 7.4. Consumer vẫn đọc theo tên queue
+### 7.4. Consumers still subscribe by queue name
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -375,20 +375,20 @@ public class QuorumOrdersListener {
 
     @RabbitListener(queues = QueueTypeTopology.QUORUM_QUEUE)
     public void consume(String eventId) {
-        // Trong ứng dụng thật:
-        // 1. Kiểm tra eventId bằng ràng buộc unique.
-        // 2. Ghi thay đổi nghiệp vụ và dấu đã xử lý trong cùng transaction DB.
-        // 3. Chỉ hoàn tất method khi xử lý thành công.
-        System.out.println("Xu ly order event: " + eventId);
+        // In a real application:
+        // 1. Check eventId via unique constraint.
+        // 2. Write business changes and processed marker in the same DB transaction.
+        // 3. Return from the method only after processing succeeds.
+        System.out.println("Processing order event: " + eventId);
     }
 }
 ~~~
 
-Trong chế độ `acknowledge-mode: auto` của **Spring listener container**, container gửi consumer ACK sau khi method chạy thành công. Đây **không phải** chế độ AMQP broker auto-ack trước xử lý. Nếu method ném exception, cơ chế reject/requeue còn phụ thuộc container, loại lỗi, retry và cấu hình.
+In **Spring listener container** `acknowledge-mode: auto`, the container sends a consumer ACK after the method returns normally. This is **not** broker auto-ack before processing. If the method throws an exception, reject/requeue handling depends on the container, exception type, retry setup, and configuration.
 
-Quorum queue giúp bảo vệ dữ liệu message trước lỗi node, nhưng **không bảo đảm side effect nghiệp vụ chỉ chạy một lần**. Nếu listener ghi database xong rồi mất connection trước khi ACK đến broker, message có thể được **giao lại**. Vì thế cần **idempotent consumer** dựa trên `eventId`.
+Quorum queues protect message data against node failures, yet **they do not guarantee business side effects execute only once**. If a listener commits to the database and then loses connection before the ACK reaches the broker, the message can be **redelivered**. Thus you still need an **idempotent consumer** keyed by `eventId`.
 
-## 8. Publisher confirm, consumer ACK và replication là ba lớp độc lập
+## 8. Publisher confirm, consumer ACK, and replication are three independent layers
 
 ~~~mermaid
 sequenceDiagram
@@ -399,44 +399,44 @@ sequenceDiagram
     participant C as @RabbitListener
     P->>L: Publish eventId=evt-1001
     L->>F: Raft replication
-    F-->>L: Replica tham gia xác nhận
-    L-->>P: Publisher confirm ACK khi đạt quorum
+    F-->>L: Replica acknowledges
+    L-->>P: Publisher confirm ACK once quorum reached
     L->>C: Delivery
-    C->>C: Ghi nghiệp vụ, chống trùng
+    C->>C: Write business state, deduplicate
     C-->>L: Consumer ACK
 ~~~
 
-| Lớp | Ai xác nhận? | Tín hiệu nói điều gì? |
+| Layer | Who confirms? | What does the signal mean? |
 | --- | --- | --- |
-| **Publisher confirm** | Broker → producer | Publish đã được broker xử lý theo mức bảo đảm của queue: với quorum queue, bao gồm điều kiện đa số replica. |
-| **Consumer acknowledgment** | Consumer/container → broker | Delivery đã được consumer chấp nhận sau khi xử lý theo chính sách. |
-| **DB transaction/idempotency** | Ứng dụng nghiệp vụ | Thay đổi dữ liệu cuối cùng nhất quán, xử lý an toàn khi message được giao lại. |
+| **Publisher confirm** | Broker → producer | Publish was processed by the broker under the queue's guarantees; for quorum queues, that includes majority replica agreement. |
+| **Consumer acknowledgement** | Consumer/container → broker | Delivery was acknowledged by the consumer after processing per policy. |
+| **DB transaction/idempotency** | Business application | Final data mutations are consistent and safe under message redelivery. |
 
-Một số tình huống thường gặp:
+Common scenarios:
 
-- **Producer chưa nhận confirm**: không rõ publish đã thành công hay chưa; ghi trạng thái chưa chắc chắn, đối soát và retry có kiểm soát.
-- **Publisher confirm ACK nhưng consumer không chạy**: kiểm tra routing/binding, returned message, queue ready/unacknowledged, consumer count và log listener.
-- **Consumer đã commit DB nhưng mất ACK**: message có thể được giao lại; cần xử lý trùng.
-- **Queue đã được sao chép nhưng hai trong ba member cùng mất**: không có quorum để tiếp tục xử lý, dù producer và consumer code đều còn hoạt động.
+- **Producer has not received confirm**: unclear whether publish succeeded; record uncertain state, reconcile, and retry safely.
+- **Publisher confirm ACK received but consumer does not run**: inspect routing/bindings, returned messages, ready/unacknowledged counts, consumer count, and listener logs.
+- **Consumer committed DB but lost ACK**: message may be redelivered; deduplication is required.
+- **Replicated queue loses two of three members**: no quorum remains to continue processing, even though producer and consumer code are still healthy.
 
-Những lớp này phối hợp để tạo **xử lý bất đồng bộ đáng tin cậy**; không lớp nào có thể thay thế hoàn toàn các lớp còn lại.
+These layers work together to deliver **reliable asynchronous processing**; no single layer can substitute for the others.
 
-## 9. Retry, dead-letter và giao dịch khi dùng quorum queue
+## 9. Retry, dead-letter, and transactions with quorum queues
 
-Quorum queue có các cơ chế hữu ích để xử lý message bị giao lại nhiều lần, nhưng cần xem chính sách của **phiên bản RabbitMQ đang chạy**:
+Quorum queues include helpful features for messages redelivered repeatedly, though you must check policies for your **running RabbitMQ version**:
 
-- **Delivery limit / poison message handling**: giới hạn các lần redelivery không thành công, giảm nguy cơ một message lỗi bị requeue vô hạn. RabbitMQ 4.x có các mặc định và chi tiết kiểm đếm phụ thuộc phiên bản; phải đo trên hệ thống thực.
-- **Dead-letter exchange (DLX)**: định tuyến message bị reject hoặc vượt giới hạn sang nơi điều tra nếu cấu hình phù hợp. Quorum queue hỗ trợ các chiến lược dead-letter khác nhau, trong đó có chế độ **at-least-once** khi thỏa điều kiện cấu hình của broker.
-- **Retry với backoff**: không nên dùng `basicNack(requeue=true)` lặp mãi trong listener, vì tạo vòng nóng, tiêu hao tài nguyên. Có thể phối hợp retry hữu hạn trong Spring, DLX, TTL/delay hoặc cơ chế retry của broker theo phiên bản.
-- **DB và broker không chung một transaction**: commit DB không tự đồng thời commit publish RabbitMQ. Với yêu cầu không bỏ sót event sau khi ghi DB, cân nhắc **transactional outbox**.
+- **Delivery limit / poison message handling**: caps failed redeliveries, reducing the risk of an endlessly requeued bad message. RabbitMQ 4.x defaults and counting details depend on version; verify on your target system.
+- **Dead-letter exchange (DLX)**: routes rejected or limit-exceeded messages for investigation when properly configured. Quorum queues support different dead-letter strategies, including **at-least-once** mode when broker configuration requirements are met.
+- **Retry with backoff**: avoid endless `basicNack(requeue=true)` in listeners, which creates tight CPU-burning loops. Combine bounded Spring retries, DLX, TTL/delays, or version-supported broker mechanisms.
+- **DB and broker do not share one transaction**: a DB commit does not automatically commit a RabbitMQ publish. When events must never be dropped after a DB write, consider a **transactional outbox**.
 
-**Không nên tự suy ra** rằng quorum queue làm message “exactly once”. Sau failover, message chưa được ACK có thể được giao lại; ứng dụng phải có business key/event ID và ràng buộc chống xử lý trùng.
+**Never assume** quorum queues make messages "exactly once." After failover, unacked messages can be redelivered; the application must track business keys/event IDs and enforce duplicate protection.
 
-Ví dụ với event `evt-1001`: consumer đã tạo lệnh thanh toán rồi mất kết nối. Khi message được giao lại, listener phải nhận ra event đã hoàn tất. Một bảng ghi dấu event với unique constraint, được cập nhật trong cùng transaction với thay đổi nghiệp vụ, có thể giúp duy trì tính đúng đắn.
+For example, with event `evt-1001`: a consumer creates a payment record and drops its connection. Upon redelivery, the listener must detect that the event already finished. A processed-events table with a unique constraint, updated in the same transaction as the business mutation, helps preserve correctness.
 
-## 10. Không thể chuyển classic thành quorum bằng cách đổi mỗi flag
+## 10. You cannot convert classic to quorum just by changing a flag
 
-Queue type là một thuộc tính được quyết định **lúc khai báo queue**. Nếu `orders.classic.q` đã tồn tại với `x-queue-type=classic`, đổi mã Spring sang:
+Queue type is set **when the queue is declared**. If `orders.classic.q` already exists with `x-queue-type=classic`, changing Spring code to:
 
 ~~~java
 QueueBuilder.durable("orders.classic.q")
@@ -444,75 +444,75 @@ QueueBuilder.durable("orders.classic.q")
         .build();
 ~~~
 
-**Không biến queue đã tồn tại thành quorum queue.** Broker có thể báo các tham số khai báo không tương đương, thường là `PRECONDITION_FAILED`. Một số phiên bản có cấu hình nới lỏng kiểm tra queue type khi redeclare, nhưng điều đó **không chuyển đổi nội dung và cơ chế lưu trữ** của queue đang tồn tại.
+**Does not turn the existing queue into a quorum queue.** The broker will report inequivalent declaration parameters, typically `PRECONDITION_FAILED`. Some versions offer settings relaxing queue-type checks during redeclaration, yet even then that **does not convert the contents and storage engine** of an existing queue.
 
-### Cách chuyển đổi có kiểm soát
+### Controlled migration steps
 
-1. **Kiểm kê** tên queue, vhost, type, số message ready/unacknowledged, producer/consumer, binding và chính sách retry/DLX.
-2. **Tạo queue quorum mới** với tên mới (ví dụ `orders.quorum.q`) và topology riêng; xác minh số member, leader và follower.
-3. **Chuẩn bị producer/consumer** cho đường mới, kiểm tra tương thích tính năng, publisher confirms, consumer ack và idempotency.
-4. **Chuyển lưu lượng có kiểm soát**, xác định thời điểm producer ngừng phát sang queue cũ; cân nhắc việc dual-publish có thể tạo bản sao nghiệp vụ.
-5. **Xử lý hết hoặc di chuyển an toàn backlog** của queue cũ; đối soát lượng message/ID và trạng thái nghiệp vụ.
-6. **Thử failover** khi còn nhiều member và bảo đảm client có thể kết nối vào node còn hoạt động; sau đó mới gỡ queue cũ.
+1. **Inventory** queue name, vhost, type, ready/unacknowledged counts, producers/consumers, bindings, and retry/DLX policies.
+2. **Create a new quorum queue** with a new name (e.g., `orders.quorum.q`) and dedicated topology; verify member count, leader, and followers.
+3. **Prepare producers/consumers** for the new path, verifying feature compatibility, publisher confirms, consumer acks, and idempotency.
+4. **Shift traffic in a controlled way**, deciding when producers stop sending to the old queue; account for potential business duplicates if dual-publishing.
+5. **Drain or safely migrate the backlog** from the old queue; reconcile message counts/IDs and business state.
+6. **Test failover** with multiple healthy members and verify clients reconnect to surviving nodes; only then decommission the old queue.
 
-Không xóa queue production khi chưa đối soát dữ liệu chỉ để làm mất lỗi `PRECONDITION_FAILED`. Và đừng coi việc queue mới có cùng tên routing key là đủ: phải kiểm tra **đích định tuyến**, **vhost**, **binding** và **trạng thái dữ liệu cũ**.
+Never delete a production queue without reconciling data merely to silence `PRECONDITION_FAILED`. And do not assume giving the new queue the same routing key is enough: check **target queues**, **vhosts**, **bindings**, and **old in-flight data**.
 
-## 11. Quan sát queue type và replica đang chạy
+## 11. Observing queue types and running replicas
 
 ### 11.1. RabbitMQ Management UI
 
-Khi xem queue, cần phân biệt:
+When inspecting a queue, distinguish:
 
-| Trường/chỉ số | Ý nghĩa cần kiểm tra |
+| Field / metric | What to verify |
 | --- | --- |
-| **Type** | `classic` hay `quorum`? Không kết luận từ tên hoặc `durable`. |
-| **Durable** | Có khôi phục queue sau restart không? Đây không phải replication factor. |
-| **Leader / members** | Với quorum queue, leader ở node nào? Có đủ follower trên node khác nhau không? |
-| **Members online** | Đa số member có đang hoạt động để bảo đảm tiến độ không? |
-| **Messages ready** | Có bao nhiêu message đang chờ consumer? |
-| **Messages unacknowledged** | Bao nhiêu delivery chưa được consumer ACK? |
-| **Publish confirm latency / errors** | Producer có nhận confirm đều đặn, timeout hoặc NACK không? |
-| **DLQ / redelivery** | Có message lỗi bị đưa vào DLQ hoặc giao lại quá nhiều lần không? |
+| **Type** | `classic` or `quorum`? Never infer from name or `durable`. |
+| **Durable** | Does the queue survive restarts? This is not a replication factor. |
+| **Leader / members** | For quorum queues, which node is leader? Are followers spread across distinct nodes? |
+| **Members online** | Is a majority of members healthy so progress can continue? |
+| **Messages ready** | How many messages are waiting for consumers? |
+| **Messages unacknowledged** | How many deliveries have not yet been ACKed by consumers? |
+| **Publish confirm latency / errors** | Are producers receiving steady confirms, or experiencing timeouts/NACKs? |
+| **DLQ / redelivery** | Are failing messages landing in a DLQ or redelivering excessively? |
 
-### 11.2. Ví dụ lệnh CLI trên máy RabbitMQ
+### 11.2. Example CLI commands on a RabbitMQ host
 
 ~~~bash
-# Liệt kê các queue, loại queue, cờ durable và arguments trong vhost "/".
+# List queues, queue types, durable flags, and arguments in vhost "/".
 rabbitmqctl list_queues -p / name type durable arguments
 
-# Kiểm tra leader/member của một quorum queue.
+# Inspect leader/members of a quorum queue.
 rabbitmq-queues quorum_status -p / orders.quorum.q
 
-# Xem các node RabbitMQ trong cluster.
+# View RabbitMQ nodes in the cluster.
 rabbitmq-diagnostics cluster_status
 
-# Kiểm tra liệu việc dừng node hiện tại có thể khiến mất quorum.
+# Check whether stopping the current node would break quorum.
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ~~~
 
-Lệnh trên cần chạy trong môi trường có quyền quản trị RabbitMQ. Một số tùy chọn CLI có thể khác nhau giữa bản RabbitMQ; hãy tra `--help` trên đúng máy đang chạy. Dù CLI hiển thị `durable=true`, chỉ khi thấy **type=quorum** cùng số member thực tế mới có cơ sở kết luận queue đang được sao chép.
+Run these commands in an environment with RabbitMQ admin privileges. CLI options can vary across RabbitMQ releases; check `--help` on your target host. Even if the CLI shows `durable=true`, only seeing **type=quorum** alongside actual healthy members proves the queue is replicated.
 
-Một chỉ số đáng chú ý nữa là **disk free, memory alarm, network partition và tốc độ đồng bộ member**. Khi broker hoặc mạng đang chịu áp lực, failover có thể cần nhiều thời gian hơn và publisher confirm có thể bị chậm.
+Also watch **disk free space, memory alarms, network partitions, and member sync speed**. When the broker or network is under pressure, failover can take longer and publisher confirms may slow down.
 
-## 12. Bài thực hành: ba node và hai queue
+## 12. Hands-on lab: three nodes and two queues
 
-Thực hành này yêu cầu **cluster RabbitMQ ba node A, B, C trong môi trường phát triển**, cùng một vhost và quyền kết nối phù hợp. Không thực hiện thao tác dừng node trên production.
+This lab requires a **three-node RabbitMQ cluster A, B, C in a development environment**, sharing one vhost and appropriate credentials. Never perform node-stop drills in production.
 
-| Bước | Thao tác | Điều cần xác minh |
+| Step | Action | What to verify |
 | --- | --- | --- |
-| 1 | Khai báo `orders.classic.q` và `orders.quorum.q` bằng cấu hình Spring ở mục 7. | Management UI hiển thị hai **type khác nhau**; cả hai có `durable=true`. |
-| 2 | Kiểm tra membership của `orders.quorum.q`. | Có **3 member trên 3 node khác nhau**; biết leader hiện tại ở đâu. |
-| 3 | Publish message có `eventId` tới từng queue, bật publisher confirms. | Nhận confirm, consumer có thể nhận/ACK; lưu log correlation ID. |
-| 4 | Dừng consumer và publish thêm message đến từng queue. | Messages ready tăng; consumer tạm dừng không làm durable queue biến mất. |
-| 5 | Xác định node chứa classic queue và node leader quorum; dừng node đó trong môi trường test. | Classic queue trên node ấy không khả dụng. Quorum queue còn B/C đủ đa số và có thể bầu leader mới. |
-| 6 | Chuyển producer/consumer sang node còn sống nếu kết nối cũ bị mất. | Có thể tiếp tục publish/consume quorum queue sau recovery; lưu ý độ trễ bầu leader. |
-| 7 | Khởi động lại node bị dừng với dữ liệu đĩa còn nguyên. | Classic queue có thể khôi phục; member quorum quay lại và đồng bộ. |
-| 8 | Tại môi trường cô lập, thử tình huống quorum mất hai member. | Chỉ còn 1/3 thì không đủ đa số; queue quorum không thể tiếp tục nhận/commit như bình thường. |
-| 9 | Kiểm tra duplicate event sau reconnect và lặp lại delivery. | Listener sử dụng event ID để tránh áp dụng side effect hai lần. |
+| 1 | Declare `orders.classic.q` and `orders.quorum.q` using the Spring config in section 7. | Management UI displays two **distinct types**; both show `durable=true`. |
+| 2 | Check membership of `orders.quorum.q`. | **3 members across 3 distinct nodes**; note which node is currently leader. |
+| 3 | Publish messages with `eventId` to each queue with publisher confirms enabled. | Confirms arrive and consumers receive/ACK; log correlation IDs. |
+| 4 | Stop consumers and publish more messages to each queue. | Ready counts rise; pausing consumers does not make durable queues disappear. |
+| 5 | Identify the node hosting the classic queue and the quorum leader node; stop that node in test. | The classic queue on that node becomes unavailable. The quorum queue keeps B/C majority and can elect a new leader. |
+| 6 | Fail over producers/consumers to surviving nodes if the old connection dropped. | Quorum queue publish/consume resumes after recovery; note leader election delay. |
+| 7 | Restart the stopped node with disk data intact. | Classic queue can recover; quorum member rejoins and syncs. |
+| 8 | In an isolated lab, test losing two quorum members. | With 1/3 left, quorum is lost; the quorum queue cannot accept/commit normally. |
+| 9 | Verify duplicate-event handling after reconnects and redeliveries. | Listeners use event IDs to avoid applying side effects twice. |
 
-**Câu hỏi bắt buộc trước khi kết luận thí nghiệm thành công:** Producer có thực sự cấu hình kết nối tới **hơn một node hoặc endpoint có failover** chưa? Queue quorum còn khả dụng trên broker không đủ nếu ứng dụng chỉ biết một địa chỉ node đã chết.
+**Mandatory check before declaring the experiment a success:** Are producers actually configured with **more than one node or a failover endpoint**? A quorum queue surviving on the broker does no good if the application only knows the address of the dead node.
 
-### Mẫu ghi chép kết quả
+### Result log template
 
 ~~~text
 RabbitMQ version:
@@ -529,42 +529,42 @@ Consumer ack / redelivery after failover:
 Outstanding messages and final business state:
 ~~~
 
-Nên ghi cả mốc thời gian và số message trước/sau sự cố. Nếu muốn đánh giá độ an toàn dữ liệu, cần kiểm tra **những message đã được confirm**, thay vì chỉ nhìn message count tại một thời điểm.
+Record timestamps and message counts before and after each fault. To assess data safety accurately, check **confirmed messages**, rather than glancing at a single snapshot queue count.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**Câu 1.** Queue `orders.q` có `durable=true` và `x-queue-type=classic` trên cluster ba node. Khi node giữ nội dung queue bị dừng, hai node còn lại có tự phục vụ message trong queue không?
+**Question 1.** Queue `orders.q` has `durable=true` and `x-queue-type=classic` on a three-node cluster. When the node hosting its data stops, will the two remaining nodes automatically serve messages in that queue?
 
-**Trả lời:** Không. Classic queue trong RabbitMQ 4.x không có message replication; số node trong cluster không đủ để biến nó thành queue replicated.
+**Answer:** No. Classic queues in RabbitMQ 4.x do not replicate messages; having multiple nodes in a cluster does not make a classic queue replicated.
 
-**Câu 2.** Classic durable queue có thể khôi phục sau khi node restart không?
+**Question 2.** Can a classic durable queue recover after its node restarts?
 
-**Trả lời:** Có, nếu dữ liệu lưu bền vững trên node vẫn còn; khả năng khôi phục message còn phụ thuộc delivery mode, publisher confirms và tình trạng dữ liệu tại thời điểm lỗi.
+**Answer:** Yes, if persisted data on that node remains intact; actual message recovery also depends on delivery mode, publisher confirms, and disk state at failure time.
 
-**Câu 3.** Quorum queue có ba replica A/B/C. A mất, B/C còn liên lạc. Queue có thể hoạt động tiếp không?
+**Question 3.** A quorum queue has three replicas A/B/C. A is lost while B/C can communicate. Can the queue keep operating?
 
-**Trả lời:** Có thể, vì B/C còn **đa số 2/3**, có thể bầu leader mới; client vẫn cần kết nối tới node khả dụng.
+**Answer:** Yes, because B/C hold a **2/3 majority** and can elect a new leader; clients still need connectivity to available nodes.
 
-**Câu 4.** Quorum queue ba replica chỉ còn C. Có nên tiếp tục nhận ghi mới vào C để tăng availability không?
+**Question 4.** A three-replica quorum queue has only C remaining. Should it keep accepting new writes on C to maximize availability?
 
-**Trả lời:** Không. C chỉ là **1/3**, không có đa số; cơ chế Raft không cho phép một minority tự quyết định commit một cách an toàn.
+**Answer:** No. C alone is **1/3**, lacking a majority; Raft consensus does not allow a minority to commit safely.
 
-**Câu 5.** Publisher nhận confirm ACK cho một message đến quorum queue. Điều đó có nghĩa listener đã cập nhật database?
+**Question 5.** A producer receives a confirm ACK for a message sent to a quorum queue. Does that mean the listener already updated the database?
 
-**Trả lời:** Không. Publisher confirm phản ánh broker đã xử lý publish theo ngữ nghĩa quorum; consumer acknowledgment và transaction nghiệp vụ là bước riêng.
+**Answer:** No. Publisher confirm reflects broker-side publish handling under quorum semantics; consumer acknowledgement and business transactions are separate stages.
 
-**Câu 6.** Nếu muốn chuyển classic queue sang quorum queue, có thể chỉ thêm `x-queue-type=quorum` vào khai báo cùng tên không?
+**Question 6.** To turn a classic queue into a quorum queue, can you simply add `x-queue-type=quorum` to the declaration with the same name?
 
-**Trả lời:** Không. Queue type không được chuyển đổi tại chỗ bằng cách redeclare; cần migration topology và backlog có kiểm soát.
+**Answer:** No. Queue types cannot be converted in place by redeclaring; execute a controlled topology and backlog migration.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): classic queue, đặc điểm lưu trữ và việc classic queue không replicated từ RabbitMQ 4.0.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft, replication, quorum majority, tính năng và giới hạn.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue durability, queue type, cluster và vòng đời.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): sự khác biệt giữa clustering, queue replication, khôi phục và sự cố node.
-- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): ngữ nghĩa xác nhận khi publish/consume.
-- [RabbitMQ — Classic Queue Mirroring (legacy)](https://www.rabbitmq.com/docs/3.13/ha): tài liệu lịch sử cho tính năng đã bị gỡ ở RabbitMQ 4.0.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): khai báo `QueueBuilder`, `RabbitTemplate`, `@RabbitListener` và xử lý xác nhận/lỗi.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): classic queues, storage traits, and lack of classic queue replication since RabbitMQ 4.0.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): Raft, replication, quorum majority, features, and limits.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue durability, queue types, clusters, and lifecycle.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): differences between clustering, queue replication, recovery, and node failures.
+- [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): confirmation semantics across publishing and consuming.
+- [RabbitMQ — Classic Queue Mirroring (legacy)](https://www.rabbitmq.com/docs/3.13/ha): historical docs for the feature removed in RabbitMQ 4.0.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): `QueueBuilder`, `RabbitTemplate`, `@RabbitListener`, and confirm/error handling.
 
-Trong kiến trúc **Spring AMQP** với RabbitMQ, một **classic queue có `durable=true`** có thể khôi phục trên node còn dữ liệu nhưng **không đồng nghĩa queue được sao chép giữa các node**. **Quorum queue** bổ sung replication và khả năng chịu mất node khi vẫn còn đa số member. Để hệ thống xử lý bất đồng bộ đáng tin cậy, cần kết hợp lựa chọn queue type với publisher confirms, consumer acknowledgments, định tuyến đúng, retry/dead-letter, idempotency, giao dịch ứng dụng và giám sát trạng thái replica.
+In a **Spring AMQP** architecture with RabbitMQ, a **classic queue with `durable=true`** can recover on a node whose data remains intact, yet **that does not mean the queue is replicated across nodes**. **Quorum queues** add replication and resilience to node failures while a majority of members survives. Reliable asynchronous systems combine queue-type selection with publisher confirms, consumer acknowledgements, proper routing, retries/dead-lettering, idempotency, application transactions, and replica health monitoring.

@@ -1,25 +1,25 @@
-# Danh mục producer
+# Producer Catalog
 
-## Mục tiêu
+## Objectives
 
-Trong một ứng dụng Spring Modulith, nhiều module có thể phát application event để thông báo rằng một thay đổi nghiệp vụ đã xảy ra. Khi số lượng event và listener tăng lên, việc tìm câu trả lời cho những câu hỏi như “module nào phát event này?”, “event được phát khi nào?”, “dữ liệu nào được gửi ra broker?” hoặc “ai chịu trách nhiệm khi contract thay đổi?” trở nên khó khăn nếu thông tin chỉ nằm rải rác trong source code.
+In a Spring Modulith application, multiple modules may emit application events to announce that a business change has occurred. As the number of events and listeners grows, finding answers to questions like "which module emits this event?", "when is the event emitted?", "what data is sent to the broker?", or "who is responsible when the contract changes?" becomes difficult if the information is scattered across source code.
 
-**Danh mục producer (producer catalog)** là tài liệu tập trung mô tả các module và thành phần phát event, event contract mà chúng phát ra, điều kiện phát, phạm vi tiêu thụ và trách nhiệm vận hành. Danh mục giúp developer, reviewer và operator khám phá luồng event, đánh giá ảnh hưởng khi thay đổi contract và tìm đúng owner khi có sự cố.
+A **producer catalog** is a centralized document describing the modules and components that emit events, the event contracts they produce, emission conditions, consumption scope, and operational responsibilities. The catalog helps developers, reviewers, and operators discover event flows, assess the impact of contract changes, and find the right owner during an incident.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt producer, event type, listener và broker destination.
-- Thiết kế các trường thông tin cần có trong producer catalog.
-- Ghi nhận producer nội bộ và producer externalize event qua broker.
-- Mô tả trigger, transaction boundary, payload, version và ownership.
-- Tổ chức catalog để dễ tìm kiếm, review và cập nhật theo source code.
-- Dùng catalog trong thay đổi contract, kiểm thử và vận hành event.
+- Distinguish between producer, event type, listener, and broker destination.
+- Design the information fields required in a producer catalog.
+- Document internal producers and producers that externalize events via a broker.
+- Describe triggers, transaction boundaries, payloads, versions, and ownership.
+- Organize the catalog for easy search, review, and synchronization with source code.
+- Use the catalog in contract changes, testing, and event operations.
 
-## 1. Producer là gì?
+## 1. What is a producer?
 
-Producer là thành phần tạo và phát một event. Trong Spring Modulith, producer thường là application service, domain service hoặc component trong module gọi `ApplicationEventPublisher` sau khi một thay đổi nghiệp vụ được chấp nhận.
+A producer is the component that creates and emits an event. In Spring Modulith, a producer is typically an application service, domain service, or component inside a module that calls `ApplicationEventPublisher` after a business change is accepted.
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -45,107 +45,107 @@ class OrderApplicationService {
 }
 ```
 
-Trong ví dụ, module Đơn hàng là producer của `OrderPlaced`. `ApplicationEventPublisher` là cơ chế phát event; nó không phải producer nghiệp vụ. Producer cần được ghi nhận theo module và use case đã quyết định phát event.
+In this example, the Orders module is the producer of `OrderPlaced`. `ApplicationEventPublisher` is the publishing mechanism; it is not the business producer. Producers should be documented by the module and use case that decided to emit the event.
 
-### Producer không đồng nghĩa với event type
+### Producer is not synonymous with event type
 
-Một producer có thể phát nhiều event type. Ngược lại, cùng một event type có thể được phát từ nhiều use case hoặc nhiều thành phần nếu contract cho phép. Catalog nên ghi rõ quan hệ producer-event thay vì chỉ liệt kê tên class.
+A single producer can emit multiple event types. Conversely, the same event type can be emitted from multiple use cases or components if the contract allows it. The catalog should explicitly record the producer-event relationship rather than merely listing class names.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Producer | Module/thành phần tạo và phát event. |
-| Event type | Tên và contract mô tả điều đã xảy ra. |
-| Listener/consumer | Thành phần nhận và xử lý event. |
-| Destination | Topic, queue, exchange hoặc endpoint nhận event externalized. |
-| Event Publication Registry | Cơ chế theo dõi publication tới listener được Spring Modulith quản lý. |
+| Producer | The module/component that creates and emits the event. |
+| Event type | The name and contract describing what happened. |
+| Listener/consumer | The component that receives and handles the event. |
+| Destination | The topic, queue, exchange, or endpoint receiving an externalized event. |
+| Event Publication Registry | The mechanism tracking publications to listeners managed by Spring Modulith. |
 
-Producer catalog tập trung vào nguồn phát. Listener catalog hoặc event flow map có thể liên kết tới cùng event để mô tả đầu nhận và luồng xử lý hoàn chỉnh.
+The producer catalog focuses on the emission source. A listener catalog or event flow map can link to the same event to describe the receiving side and the complete processing flow.
 
-## 2. Vì sao cần producer catalog?
+## 2. Why a producer catalog is needed
 
-Khi một event được nhiều module sử dụng, thay đổi ở producer có thể ảnh hưởng tới nhiều consumer. Nếu không biết danh sách producer và contract, đội phát triển khó xác định phạm vi ảnh hưởng và dễ bỏ sót consumer.
+When an event is used by multiple modules, changes at the producer can affect many consumers. Without knowing the list of producers and contracts, development teams struggle to determine the blast radius and can easily miss consumers.
 
-Catalog giúp:
+The catalog helps with:
 
-- **Khám phá:** tìm module phát event, use case và event type liên quan.
-- **Quản lý contract:** xác định schema/version, field, semantics và chính sách tương thích.
-- **Phân tích ảnh hưởng:** biết module hoặc hệ thống nào có thể bị tác động khi producer thay đổi.
-- **Review:** kiểm tra event có đúng thời điểm nghiệp vụ, có dữ liệu cần thiết và không lộ thông tin không cần thiết.
-- **Vận hành:** tìm owner, correlation metadata, destination và dashboard khi event bị trễ hoặc lỗi.
-- **Onboarding:** giúp developer mới hiểu cách module công bố thay đổi nghiệp vụ.
-- **Governance:** hỗ trợ deprecation, versioning, bảo mật và quy trình công bố event mới.
+- **Discovery:** finding the module emitting an event, the use case, and related event types.
+- **Contract management:** identifying schemas/versions, fields, semantics, and compatibility policies.
+- **Impact analysis:** knowing which modules or systems may be affected when the producer changes.
+- **Reviews:** checking whether an event fires at the right business moment, carries the necessary data, and avoids exposing unnecessary information.
+- **Operations:** finding the owner, correlation metadata, destination, and dashboard when an event is delayed or fails.
+- **Onboarding:** helping new developers understand how modules publish business changes.
+- **Governance:** supporting deprecation, versioning, security, and the process for publishing new events.
 
-Catalog không thay thế source code, schema registry, API documentation hoặc telemetry. Nó là chỉ mục có cấu trúc, liên kết những thông tin đó thành một góc nhìn có thể tra cứu.
+The catalog does not replace source code, schema registries, API documentation, or telemetry. It is a structured index that links those artifacts into a searchable view.
 
-## 3. Những thông tin cần có trong một mục producer
+## 3. Information needed in a producer entry
 
-Một mục catalog nên có đủ thông tin để người đọc xác định nguồn phát, thời điểm phát và cách consumer sử dụng event.
+A catalog entry should contain enough information for readers to identify the emission source, emission timing, and how consumers should use the event.
 
-| Nhóm thông tin | Trường gợi ý | Mục đích |
+| Information group | Suggested fields | Purpose |
 | --- | --- | --- |
-| Định danh | `producerId`, `module`, `component`, `useCase` | Xác định producer duy nhất và vị trí sở hữu. |
-| Event | `eventType`, `eventVersion`, `description` | Xác định event và ý nghĩa nghiệp vụ. |
-| Trigger | `trigger`, `preconditions`, `businessOutcome` | Giải thích điều gì khiến event được phát. |
-| Transaction | `transactionBoundary`, `publishPhase` | Làm rõ event được phát trong transaction nào và listener xử lý ở phase nào. |
-| Payload | `schema`, `fields`, `sensitivity` | Mô tả cấu trúc, ý nghĩa và phân loại dữ liệu. |
-| Delivery | `deliveryMode`, `publicationMechanism`, `idempotencyKey` | Mô tả cách event được chuyển và chống xử lý trùng. |
-| Routing | `destination`, `key`, `headers` | Mô tả topic/queue và metadata khi externalize. |
-| Ownership | `ownerTeam`, `contact`, `sourceLocation` | Xác định người chịu trách nhiệm và nơi tìm implementation. |
-| Consumer | `knownConsumers`, `compatibilityPolicy` | Liên kết producer với các bên nhận đã biết. |
-| Operations | `observability`, `retryPolicy`, `retention` | Hỗ trợ theo dõi và điều tra sự cố. |
-| Lifecycle | `status`, `introducedIn`, `deprecatedSince` | Theo dõi trạng thái phát hành và vòng đời contract. |
+| Identity | `producerId`, `module`, `component`, `useCase` | Uniquely identify the producer and ownership location. |
+| Event | `eventType`, `eventVersion`, `description` | Identify the event and its business meaning. |
+| Trigger | `trigger`, `preconditions`, `businessOutcome` | Explain what causes the event to be emitted. |
+| Transaction | `transactionBoundary`, `publishPhase` | Clarify which transaction emits the event and in which phase listeners handle it. |
+| Payload | `schema`, `fields`, `sensitivity` | Describe structure, meaning, and data classification. |
+| Delivery | `deliveryMode`, `publicationMechanism`, `idempotencyKey` | Describe how the event is delivered and deduplicated. |
+| Routing | `destination`, `key`, `headers` | Describe the topic/queue and metadata when externalized. |
+| Ownership | `ownerTeam`, `contact`, `sourceLocation` | Identify who is responsible and where to find the implementation. |
+| Consumer | `knownConsumers`, `compatibilityPolicy` | Link the producer with known receiving parties. |
+| Operations | `observability`, `retryPolicy`, `retention` | Support monitoring and incident investigation. |
+| Lifecycle | `status`, `introducedIn`, `deprecatedSince` | Track release status and contract lifecycle. |
 
-Không phải event nào cũng cần mọi trường. Với event nội bộ đơn giản, có thể lược bỏ destination hoặc retention. Với integration event đi qua broker và được nhiều hệ thống tiêu thụ, cần mô tả chi tiết hơn về schema, version, routing, security và lifecycle.
+Not every event requires every field. For simple internal events, destination or retention can be omitted. For integration events going through a broker and consumed by multiple systems, more detail is needed on schema, version, routing, security, and lifecycle.
 
-## 4. Mô tả trigger và ý nghĩa nghiệp vụ
+## 4. Describing triggers and business meaning
 
-Tên event nên mô tả điều đã xảy ra, thường dùng dạng quá khứ như `OrderPlaced`, `PaymentCaptured` hoặc `InventoryReserved`. Trigger trong catalog giải thích chính xác điều kiện nghiệp vụ khiến producer phát event.
+An event name should describe something that has happened, typically in the past tense such as `OrderPlaced`, `PaymentCaptured`, or `InventoryReserved`. The trigger in the catalog explains the exact business condition that causes the producer to emit the event.
 
-Ví dụ mô tả tốt:
+Good description example:
 
-> Module Đơn hàng phát `OrderPlaced` sau khi đơn hàng được tạo và transaction ghi đơn commit thành công. Event chỉ được phát khi các dòng hàng và thông tin khách hàng đã vượt qua validation nghiệp vụ.
+> The Orders module emits `OrderPlaced` after an order is created and the order-persistence transaction commits successfully. The event is emitted only when order line items and customer details have passed business validation.
 
-Mô tả chưa đủ rõ:
+Unclear description:
 
-> Phát khi có đơn hàng.
+> Emitted when there is an order.
 
-Trigger nên trả lời:
+The trigger should answer:
 
-- Use case hoặc hành động nào tạo event?
-- Điều kiện nghiệp vụ nào phải đúng?
-- Event biểu diễn yêu cầu, quyết định hay kết quả đã hoàn tất?
-- Event có được phát một lần cho mỗi aggregate transition không?
-- Có trường hợp event bị phát lại hoặc phát từ tác vụ backfill không?
+- Which use case or action creates the event?
+- Which business conditions must hold true?
+- Does the event represent a request, a decision, or a completed outcome?
+- Is the event emitted once per aggregate transition?
+- Are there cases where the event is re-emitted or emitted from a backfill job?
 
-Phân biệt `PaymentRequested` với `PaymentCaptured`: event đầu mô tả yêu cầu được gửi, event sau mô tả khoản thanh toán đã được xác nhận. Nếu catalog không làm rõ semantics, consumer có thể hiểu nhầm một yêu cầu đang chờ thành kết quả thành công.
+Distinguish `PaymentRequested` from `PaymentCaptured`: the former describes a request being sent, whereas the latter describes a payment that has been confirmed. If the catalog does not clarify semantics, consumers may mistake a pending request for a successful outcome.
 
-## 5. Mô tả transaction boundary và thời điểm phát
+## 5. Describing transaction boundaries and emission timing
 
-Thời điểm publish ảnh hưởng tới ý nghĩa và độ tin cậy của event. Catalog nên nêu rõ:
+Publish timing affects both the meaning and reliability of an event. The catalog should specify:
 
-- Producer có chạy trong transaction không?
-- Event được publish trước hay sau khi thay đổi dữ liệu commit?
-- Listener xử lý đồng bộ hay bất đồng bộ?
-- Listener có dùng `@ApplicationModuleListener` hoặc `@TransactionalEventListener` không?
-- Publication được theo dõi bởi Event Publication Registry không?
-- Có externalization qua broker hoặc outbox không?
+- Does the producer run inside a transaction?
+- Is the event published before or after data changes commit?
+- Do listeners process synchronously or asynchronously?
+- Do listeners use `@ApplicationModuleListener` or `@TransactionalEventListener`?
+- Are publications tracked by the Event Publication Registry?
+- Is there externalization via a broker or outbox?
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 | --- | --- |
-| `transactionBoundary` | Transaction tạo đơn hàng của module Orders. |
-| `publishPhase` | Publish application event trong transaction; listener module xử lý sau commit. |
-| `listenerMode` | `@ApplicationModuleListener`, bất đồng bộ. |
-| `publicationTracking` | Event Publication Registry theo dõi publication tới listener được quản lý. |
+| `transactionBoundary` | Order creation transaction of the Orders module. |
+| `publishPhase` | Application event published inside the transaction; module listeners process after commit. |
+| `listenerMode` | `@ApplicationModuleListener`, asynchronous. |
+| `publicationTracking` | Event Publication Registry tracks publications to managed listeners. |
 
-Không ghi “event chắc chắn được giao đúng một lần” chỉ vì producer dùng transaction. Event có thể được xử lý lại sau crash window hoặc resubmission. Hãy mô tả semantics thực tế và yêu cầu idempotency ở consumer.
+Do not write "the event is guaranteed to be delivered exactly once" simply because the producer uses a transaction. Events can be reprocessed after a crash window or resubmission. Describe actual semantics and consumer idempotency requirements instead.
 
-### Phân biệt nội bộ và externalized event
+### Distinguishing internal and externalized events
 
-Application event nội bộ được publish trong Spring application context. Nếu event được externalize, adapter sẽ chuyển event sang transport như Kafka hoặc RabbitMQ. Catalog cần thể hiện cả event type nội bộ và integration contract/destination tương ứng.
+Internal application events are published within the Spring application context. If an event is externalized, an adapter forwards it to a transport such as Kafka or RabbitMQ. The catalog needs to show both the internal event type and the corresponding integration contract/destination.
 
-Ví dụ:
+Example:
 
 ```java
 @Externalized("orders")
@@ -155,13 +155,13 @@ public record OrderPlacedIntegrationEvent(
         Instant occurredAt) {}
 ```
 
-`@Externalized` đánh dấu event cần externalize theo cấu hình Spring Modulith/integration đang dùng. Nó không tự mô tả toàn bộ cấu hình broker, serializer hoặc security; những thông tin đó cần được ghi ở phần routing/transport.
+`@Externalized` marks an event for externalization according to the active Spring Modulith/integration configuration. It does not by itself describe the full broker, serializer, or security configuration; those details belong in the routing/transport section.
 
-## 6. Mô tả event contract và payload
+## 6. Describing event contracts and payloads
 
-Catalog nên liên kết tới schema hoặc tài liệu contract chuẩn. Nếu schema nằm trong source control hoặc Schema Registry, ghi reference/version thay vì sao chép nhiều bản có thể lệch nhau.
+The catalog should link to the canonical schema or contract documentation. If the schema lives in source control or a Schema Registry, record the reference/version instead of duplicating copies that can drift out of sync.
 
-Ví dụ event contract:
+Example event contract:
 
 ```java
 public record OrderPlacedV1(
@@ -174,96 +174,96 @@ public record OrderPlacedV1(
         long aggregateVersion) {}
 ```
 
-Các field quan trọng cần giải thích semantics:
+Key fields should have their semantics explained:
 
-| Field | Ý nghĩa | Quy tắc |
+| Field | Meaning | Rule |
 | --- | --- | --- |
-| `eventId` | Định danh một lần phát event nghiệp vụ. | Ổn định khi retry cùng event; dùng để deduplicate. |
-| `orderId` | Aggregate ID của đơn hàng. | Không được tái sử dụng cho đơn khác. |
-| `customerId` | Tham chiếu khách hàng. | Consumer không nên suy ra dữ liệu khách hàng ngoài contract. |
-| `totalAmountMinor` | Tổng tiền theo đơn vị nhỏ nhất của currency. | Không dùng floating point; diễn giải cùng `currency`. |
-| `currency` | Mã tiền tệ. | Theo quy tắc mã được contract công bố. |
-| `occurredAt` | Thời điểm nghiệp vụ xảy ra. | UTC/Instant; phân biệt với thời điểm publish. |
-| `aggregateVersion` | Version trạng thái aggregate tại thời điểm phát. | Dùng phát hiện event cũ hoặc gap nếu semantics yêu cầu. |
+| `eventId` | Identifier for a single business event emission. | Stable across retries of the same event; used for deduplication. |
+| `orderId` | Aggregate ID of the order. | Never reused for another order. |
+| `customerId` | Customer reference. | Consumers should not infer customer data outside the contract. |
+| `totalAmountMinor` | Total amount in the minor unit of the currency. | Do not use floating point; interpret alongside `currency`. |
+| `currency` | Currency code. | Follows the code rules published in the contract. |
+| `occurredAt` | Timestamp when the business event occurred. | UTC/Instant; distinct from publish time. |
+| `aggregateVersion` | Aggregate state version at emission time. | Used to detect stale events or gaps if semantics require it. |
 
-Ngoài tên và kiểu, catalog cần mô tả field bắt buộc/tùy chọn, default, đơn vị đo, timezone, enum và quy tắc null. Đặc biệt, không để tên `amount` mà không nói rõ đơn vị tiền hoặc tên `timestamp` mà không nói rõ thời điểm được đo.
+Beyond names and types, the catalog should describe required/optional fields, defaults, units of measurement, timezones, enums, and nullability rules. In particular, do not leave a field named `amount` without specifying the currency unit, or a field named `timestamp` without specifying what point in time is being measured.
 
-### Phân loại dữ liệu
+### Data classification
 
-Ghi rõ payload có chứa dữ liệu cá nhân, dữ liệu tài chính, bí mật hoặc thông tin nội bộ nhạy cảm không. Với mỗi nhóm, nêu mục đích sử dụng, yêu cầu tối thiểu hóa, quyền truy cập, mã hóa và retention phù hợp.
+Explicitly state whether the payload contains personal data, financial data, secrets, or sensitive internal information. For each category, document permitted usage, minimization requirements, access permissions, encryption, and appropriate retention.
 
-Không đưa payload thật hoặc dữ liệu cá nhân vào catalog. Dùng ví dụ giả lập và liên kết tới schema đã được kiểm soát quyền truy cập.
+Do not put real payloads or personal data into the catalog. Use synthetic examples and link to access-controlled schemas.
 
-## 7. Mô tả routing và transport
+## 7. Describing routing and transport
 
-Với event externalized, catalog nên ghi:
+For externalized events, the catalog should document:
 
-- Broker/transport: Kafka, RabbitMQ, HTTP hoặc cơ chế khác.
-- Topic, exchange, queue hoặc destination logic.
-- Key/partition strategy hoặc routing key.
-- Serializer và schema format.
-- Header như event type, schema version, correlation ID nếu được sử dụng.
-- Authentication/authorization và TLS policy ở mức tham chiếu tới tài liệu nền tảng.
-- Retry, dead-letter và retention policy có liên quan.
+- Broker/transport: Kafka, RabbitMQ, HTTP, or another mechanism.
+- Topic, exchange, queue, or logical destination.
+- Key/partition strategy or routing key.
+- Serializer and schema format.
+- Headers such as event type, schema version, and correlation ID, if used.
+- Authentication/authorization and TLS policies by referencing platform documentation.
+- Relevant retry, dead-letter, and retention policies.
 
-Ví dụ:
+Example:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 | --- | --- |
 | `transport` | Kafka. |
 | `destination` | `orders.events`. |
-| `key` | `orderId` để các event của cùng aggregate đi theo partition strategy đã chọn. |
-| `serialization` | Avro với schema được quản lý trong Schema Registry. |
+| `key` | `orderId` so events for the same aggregate follow the chosen partition strategy. |
+| `serialization` | Avro with schemas managed in the Schema Registry. |
 | `headers` | `eventId`, `eventType`, `correlationId`. |
-| `deliverySemantics` | At-least-once; consumer cần idempotency. |
+| `deliverySemantics` | At-least-once; consumers require idempotency. |
 
-Không ghi destination chỉ dựa trên tên suy đoán từ annotation. Hãy lấy giá trị từ cấu hình integration thực tế và phân biệt logical destination với topic/queue cuối cùng sau khi áp dụng naming strategy.
+Do not record destinations solely by guessing from annotation names. Take values from actual integration configuration and distinguish logical destinations from the final topic/queue names produced after applying a naming strategy.
 
-## 8. Ownership và vị trí source code
+## 8. Ownership and source code location
 
-Mỗi producer cần một owner chịu trách nhiệm về ý nghĩa nghiệp vụ và thay đổi contract. Owner thường là team/module sở hữu dữ liệu hoặc use case tạo event.
+Every producer needs an owner responsible for business meaning and contract changes. The owner is typically the team/module that owns the data or use case creating the event.
 
-Catalog nên có:
+The catalog should include:
 
-- Module owner và team chịu trách nhiệm.
-- Contact channel hoặc đường dẫn tài liệu nội bộ đã được xác nhận.
-- Package/class phát event.
-- Use case/application service kích hoạt event.
-- File/schema contract hoặc vị trí định nghĩa event.
-- Người/nhóm phê duyệt breaking change nếu có chính sách governance.
+- Owning module and responsible team.
+- Verified contact channel or internal documentation link.
+- Package/class emitting the event.
+- Use case/application service triggering the event.
+- Contract file/schema or location where the event is defined.
+- Person/group approving breaking changes if a governance policy exists.
 
-Source location giúp developer tìm implementation, nhưng catalog không nên phụ thuộc vào line number vì line thay đổi thường xuyên. Dùng package, class, method hoặc link source control có revision khi cần.
+Source locations help developers find the implementation, but the catalog should not depend on line numbers because lines change frequently. Use package, class, method, or source-control links pinned to a revision when needed.
 
-Không gán owner theo tên người suy đoán. Nếu chưa xác định team, ghi `owner: TBD` và đưa vào quy trình hoàn thiện catalog.
+Do not assign owners by guessing individual names. If no team has been identified yet, record `owner: TBD` and include completing it in the catalog workflow.
 
-## 9. Liên kết producer với consumer
+## 9. Linking producers to consumers
 
-Producer catalog có giá trị hơn khi liên kết tới danh sách consumer. Với mỗi event, ghi nhận:
+A producer catalog is much more valuable when linked to a list of consumers. For each event, record:
 
-- Listener nội bộ theo module và component.
-- Consumer group hoặc service bên ngoài đã biết.
-- Mục đích consumer sử dụng event.
-- Phiên bản contract consumer hỗ trợ.
-- Chính sách xử lý duplicate, out-of-order và retry.
-- Mức độ quan trọng/SLO nếu event bị trễ.
+- Internal listeners by module and component.
+- Known consumer groups or external services.
+- Purpose for which the consumer uses the event.
+- Contract versions supported by the consumer.
+- Policies for handling duplicates, out-of-order delivery, and retries.
+- Criticality/SLO if the event is delayed.
 
-Không nên coi danh sách consumer là đầy đủ nếu chưa kiểm tra broker ACL, subscription, deployment inventory và consumer ngoài tổ chức. Có thể đánh dấu mức độ xác minh như `verified`, `declared` hoặc `unknown` để người đọc biết giới hạn.
+Do not treat a consumer list as exhaustive without checking broker ACLs, subscriptions, deployment inventories, and external consumers. Verification levels such as `verified`, `declared`, or `unknown` can be marked so readers understand the limits of the data.
 
-Ví dụ:
+Example:
 
-| Consumer | Phạm vi | Mục đích | Trạng thái xác minh |
+| Consumer | Scope | Purpose | Verification status |
 | --- | --- | --- | --- |
-| `inventory` module | Nội bộ | Giữ hàng sau khi đơn được tạo. | Verified trong module test. |
-| `order-analytics` service | Kafka | Cập nhật báo cáo đơn hàng. | Declared bởi owner. |
-| Data warehouse | Batch/stream | Tổng hợp dữ liệu lịch sử. | Cần xác minh retention và replay. |
+| `inventory` module | Internal | Reserve stock after order creation. | Verified in module tests. |
+| `order-analytics` service | Kafka | Update order reports. | Declared by owner. |
+| Data warehouse | Batch/stream | Aggregate historical data. | Retention and replay need verification. |
 
-Danh sách consumer nên liên kết tới consumer catalog hoặc event flow map nếu hệ thống có các tài liệu đó, tránh sao chép chi tiết ở nhiều nơi.
+The consumer list should link to a consumer catalog or event flow map if the system maintains those artifacts, avoiding duplicate details in multiple places.
 
-## 10. Cấu trúc producer catalog
+## 10. Producer catalog structure
 
-Catalog có thể được lưu dưới dạng Markdown, YAML/JSON có schema hoặc tài liệu sinh từ source metadata. Với dự án nhỏ, Markdown table đủ dễ đọc. Với số lượng lớn và cần tự động hóa, cấu trúc có schema giúp kiểm tra tính đầy đủ và tạo dashboard.
+The catalog can be stored as Markdown, schema-validated YAML/JSON, or documentation generated from source metadata. For small projects, Markdown tables are readable enough. For large volumes requiring automation, a schema-backed structure helps validate completeness and generate dashboards.
 
-### Ví dụ mục catalog dạng YAML
+### Example YAML catalog entry
 
 ```yaml
 producerId: orders.place-order
@@ -274,11 +274,11 @@ ownerTeam: commerce-orders
 event:
   type: com.example.orders.order-placed
   version: 1
-  description: Đơn hàng đã được tạo và commit.
+  description: The order has been created and committed.
   schemaRef: contracts/order-placed-v1.avsc
 trigger:
-  condition: Command PlaceOrder hợp lệ và aggregate được lưu thành công.
-  businessOutcome: Order chuyển sang trạng thái PLACED.
+  condition: The PlaceOrder command is valid and the aggregate is saved successfully.
+  businessOutcome: Order transitions to the PLACED state.
 publication:
   mechanism: ApplicationEventPublisher
   transactionBoundary: OrderApplicationService.place
@@ -302,119 +302,119 @@ lifecycle:
   introducedIn: 1.0
 ```
 
-Đây là ví dụ minh họa. Các trường như `phase`, `deliverySemantics` hoặc `containsPersonalData` cần được định nghĩa trong schema catalog của tổ chức; không nên tự tạo nhiều cách viết cho cùng một khái niệm.
+This is an illustrative example. Fields like `phase`, `deliverySemantics`, or `containsPersonalData` should be defined in the organization's catalog schema; avoid inventing multiple spellings for the same concept.
 
-### Ví dụ bảng Markdown
+### Example Markdown table
 
 | Producer | Event | Trigger | Transaction | Destination | Owner |
 | --- | --- | --- | --- | --- | --- |
-| `orders.OrderApplicationService.place` | `OrderPlaced.v1` | Đơn hàng được tạo thành công. | Trong transaction tạo đơn; listener nội bộ xử lý sau commit. | `orders.events` | `commerce-orders` |
-| `payments.PaymentApplicationService.capture` | `PaymentCaptured.v1` | Cổng thanh toán xác nhận capture. | Sau khi kết quả capture được ghi nhận. | `payments.events` | `commerce-payments` |
+| `orders.OrderApplicationService.place` | `OrderPlaced.v1` | Order created successfully. | Inside order creation transaction; internal listeners handle after commit. | `orders.events` | `commerce-orders` |
+| `payments.PaymentApplicationService.capture` | `PaymentCaptured.v1` | Payment gateway confirms capture. | After capture result is recorded. | `payments.events` | `commerce-payments` |
 
-## 11. Quy trình tạo và cập nhật catalog
+## 11. Process for creating and updating the catalog
 
-Catalog phải theo kịp source code. Một quy trình hữu ích:
+The catalog must stay in sync with source code. A practical workflow:
 
-1. Khi thêm event mới, producer owner tạo hoặc cập nhật catalog cùng pull request.
-2. Reviewer kiểm tra trigger, semantics, transaction, payload và consumer impact.
-3. Nếu externalize, bổ sung destination, schema reference, security và delivery semantics.
-4. Liên kết test chứng minh producer phát event đúng trong điều kiện commit/rollback.
-5. Khi đổi contract, cập nhật version, compatibility, deprecation và migration plan.
-6. Khi xóa producer/event, ghi trạng thái retired và điều kiện dọn dữ liệu lịch sử.
-7. Định kỳ đối chiếu catalog với source code và consumer inventory.
+1. When adding a new event, the producer owner creates or updates the catalog entry in the same pull request.
+2. Reviewers check the trigger, semantics, transaction, payload, and consumer impact.
+3. If externalized, add destination, schema reference, security, and delivery semantics.
+4. Link tests proving the producer emits the event properly under commit/rollback conditions.
+5. When changing a contract, update version, compatibility, deprecation, and migration plan.
+6. When removing a producer/event, record the retired status and historical data cleanup conditions.
+7. Periodically reconcile the catalog against source code and consumer inventories.
 
-### Tự động hóa kiểm tra tính đầy đủ
+### Automating completeness checks
 
-Có thể dùng static analysis, annotation metadata hoặc convention để phát hiện class có `ApplicationEventPublisher`, event được đánh dấu `@Externalized` và listener tương ứng. Tuy nhiên, scan source code không thể tự hiểu đầy đủ trigger nghiệp vụ, owner, sensitivity hoặc semantics. Những trường này vẫn cần owner xác nhận.
+Static analysis, annotation metadata, or conventions can be used to detect classes using `ApplicationEventPublisher`, events annotated with `@Externalized`, and corresponding listeners. However, scanning source code cannot fully infer business triggers, owners, sensitivity, or semantics. Those fields still require owner confirmation.
 
-CI có thể kiểm tra:
+CI can check that:
 
-- Mỗi integration event public có catalog entry.
-- Event type/version trong catalog khớp schema reference.
-- Producer có owner và source location.
-- Externalized event có destination/transport được khai báo.
-- Thay đổi schema có compatibility check hoặc migration note.
-- Event retired không còn consumer hoạt động theo inventory đã xác minh.
+- Every public integration event has a catalog entry.
+- The event type/version in the catalog matches the schema reference.
+- Each producer has an owner and source location.
+- Externalized events declare a destination/transport.
+- Schema changes include compatibility checks or migration notes.
+- Retired events have no active consumers according to verified inventories.
 
-Không nên tự động đánh dấu catalog là đầy đủ chỉ vì scanner tìm thấy mọi lệnh `publishEvent`. Event có thể được phát qua wrapper, helper hoặc domain service; scanner cũng có thể nhầm event nội bộ với event tích hợp.
+Do not automatically mark a catalog as complete just because a scanner found every `publishEvent` call. Events may be emitted through wrappers, helpers, or domain services; scanners can also confuse internal events with integration events.
 
-## 12. Dùng catalog khi thay đổi event contract
+## 12. Using the catalog when changing an event contract
 
-Trước khi thay đổi event, tra catalog để xác định:
+Before changing an event, consult the catalog to identify:
 
-1. Producer owner và use case phát event.
-2. Các consumer nội bộ/ngoài đã biết.
-3. Schema version và compatibility policy.
-4. Event còn nằm trong broker retention hoặc archive bao lâu.
-5. Consumer có replay/backfill hay không.
-6. Event chứa dữ liệu nhạy cảm nào.
-7. Ai cần tham gia review và thời điểm deprecation.
+1. The producer owner and emitting use case.
+2. Known internal and external consumers.
+3. Schema version and compatibility policy.
+4. How long events remain in broker retention or archives.
+5. Whether consumers perform replays or backfills.
+6. What sensitive data the event contains.
+7. Who must review the change and the deprecation timeline.
 
-Nếu thay đổi là breaking, cập nhật catalog theo expand-migrate-contract: công bố version mới, consumer hỗ trợ song song, chuyển publisher, theo dõi traffic version cũ rồi mới retire. Catalog phải phản ánh trạng thái thực tế của quá trình, không chỉ mục tiêu cuối cùng.
+If a change is breaking, update the catalog following expand-migrate-contract: publish the new version, support both versions in consumers in parallel, switch the publisher, monitor traffic on the old version, and then retire it. The catalog should reflect the actual state of the rollout, not just the final target state.
 
-## 13. Dùng catalog trong vận hành và điều tra sự cố
+## 13. Using the catalog in operations and incident investigation
 
-Khi event không tới consumer, catalog giúp lần theo đường đi:
+When an event fails to reach a consumer, the catalog helps trace the path:
 
-- Xác định producer và use case tạo event.
-- Kiểm tra điều kiện trigger và transaction commit.
-- Xem event type, version, schema và destination.
-- Xác định externalization adapter và broker owner.
-- Tìm consumer owner, retry/DLQ policy và dashboard.
-- Dùng `eventId`, `correlationId` và aggregate ID trong log/trace để truy vết một lần phát cụ thể.
+- Identify the producer and use case that generated the event.
+- Verify trigger conditions and transaction commit.
+- Check the event type, version, schema, and destination.
+- Identify the externalization adapter and broker owner.
+- Find the consumer owner, retry/DLQ policy, and dashboard.
+- Use `eventId`, `correlationId`, and aggregate IDs in logs/traces to trace a specific emission.
 
-Catalog không chứa trạng thái runtime theo thời gian thực. Nó cần liên kết tới dashboard, log query hoặc runbook thay vì sao chép metric có thể lỗi thời.
+The catalog does not hold real-time runtime state. It should link to dashboards, log queries, or runbooks rather than duplicating metrics that can go stale.
 
-Các chỉ số thường liên quan:
+Commonly relevant metrics include:
 
-- Số event được publish theo event type/producer.
-- Số publication chưa hoàn tất và tuổi publication lâu nhất.
-- Số message được broker xác nhận, consumer lag và DLQ count.
-- Tỷ lệ listener lỗi, retry và duplicate.
-- Độ trễ từ business event tới consumer completion.
+- Number of events published by event type/producer.
+- Incomplete publication count and oldest incomplete publication age.
+- Messages acknowledged by the broker, consumer lag, and DLQ counts.
+- Listener failure, retry, and duplicate rates.
+- End-to-end latency from business event to consumer completion.
 
-Không dùng event ID hoặc aggregate ID làm label metric có cardinality cao. Catalog nên hướng dẫn cách tìm định danh trong log/trace có kiểm soát.
+Do not use event IDs or aggregate IDs as high-cardinality metric labels. The catalog should guide operators on how to locate those identifiers in access-controlled logs and traces.
 
-## 14. Bảo mật và quản trị catalog
+## 14. Catalog security and governance
 
-Catalog có thể tiết lộ cấu trúc hệ thống, tên topic, quan hệ giữa module và loại dữ liệu được trao đổi. Vì vậy, phân loại tài liệu và quyền truy cập cần phù hợp với mức nhạy cảm.
+A catalog can reveal system architecture, topic names, module relationships, and the types of data exchanged. Therefore, document classification and access control should match its sensitivity level.
 
-- Không lưu payload production, credential, token hoặc private key.
-- Không công bố thông tin cá nhân trong ví dụ.
-- Ghi phân loại dữ liệu và tham chiếu tới policy mã hóa/retention.
-- Chỉ chia sẻ destination nội bộ cho nhóm có nhu cầu.
-- Audit thay đổi owner, schema reference, consumer và lifecycle.
-- Giữ lịch sử thay đổi để biết contract nào có hiệu lực tại thời điểm phát message.
+- Never store production payloads, credentials, tokens, or private keys.
+- Never publish personal data in examples.
+- Record data classifications and reference encryption/retention policies.
+- Share internal destinations only with teams that need them.
+- Audit changes to owners, schema references, consumers, and lifecycles.
+- Keep change history so you can determine which contract was active when a message was emitted.
 
-Catalog cũng cần một owner quản trị cấu trúc chung: tên field, enum trạng thái, format version và quy tắc deprecation. Mỗi producer owner chịu trách nhiệm nội dung event của mình; nhóm platform/architecture có thể duy trì schema và quy trình review chung.
+The catalog also needs an owner governing its overall structure: field names, status enums, version formats, and deprecation rules. Each producer owner is responsible for the content of their own events; a platform/architecture team can maintain the shared schema and review process.
 
-## 15. Những lỗi tài liệu hóa thường gặp
+## 15. Common documentation mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 | --- | --- | --- |
-| Chỉ liệt kê tên event | Không biết ai phát, khi nào và vì sao. | Ghi module, component, use case và trigger. |
-| Gọi `ApplicationEventPublisher` là producer | Nhầm cơ chế kỹ thuật với owner nghiệp vụ. | Ghi module/thành phần quyết định phát event. |
-| Không mô tả transaction boundary | Consumer hiểu nhầm event đã commit hay mới là yêu cầu. | Ghi phase và transaction semantics. |
-| Chỉ ghi topic, không ghi schema/version | Consumer không biết payload contract nào được phát. | Liên kết schema và event version. |
-| Ghi consumer chưa xác minh như sự thật | Phân tích ảnh hưởng bị thiếu hoặc sai. | Đánh dấu mức độ xác minh và owner xác nhận. |
-| Catalog sao chép payload thật | Có nguy cơ lộ dữ liệu nhạy cảm. | Dùng schema và ví dụ giả lập. |
-| Catalog không được cập nhật cùng code | Tài liệu nhanh chóng lỗi thời. | Đưa catalog vào review/CI. |
-| Scanner tự suy ra semantics | Trigger/owner bị ghi sai. | Yêu cầu producer owner xác nhận thông tin nghiệp vụ. |
-| Dùng catalog như dashboard runtime | Thông tin trạng thái bị cũ. | Liên kết tới telemetry/runbook hiện hành. |
+| Listing only event names | Unknown who emits, when, and why. | Document module, component, use case, and trigger. |
+| Calling `ApplicationEventPublisher` the producer | Confuses the technical mechanism with the business owner. | Record the module/component that decides to emit the event. |
+| Omitting transaction boundaries | Consumers misunderstand whether the event is committed or just a request. | Document phase and transaction semantics. |
+| Recording only the topic without schema/version | Consumers do not know which payload contract is emitted. | Link the schema and event version. |
+| Recording unverified consumers as fact | Impact analysis is incomplete or wrong. | Mark verification level and require owner confirmation. |
+| Copying real payloads into the catalog | Risk of exposing sensitive data. | Use schemas and synthetic examples. |
+| Not updating the catalog with code | Documentation quickly becomes stale. | Include the catalog in code reviews and CI. |
+| Letting a scanner infer semantics automatically | Triggers/owners are recorded inaccurately. | Require producer owners to confirm business metadata. |
+| Using the catalog as a runtime dashboard | Status information becomes outdated. | Link to active telemetry and runbooks. |
 
-## 16. Quy trình áp dụng
+## 16. Adoption workflow
 
-Khi xây dựng danh mục producer cho Spring Modulith:
+When building a producer catalog for Spring Modulith:
 
-1. Liệt kê module và use case có phát application event.
-2. Gắn mỗi event với producer owner, event type và mô tả nghiệp vụ.
-3. Ghi trigger, precondition, transaction boundary và publish phase.
-4. Liên kết schema/version và mô tả field, đơn vị, timezone, sensitivity.
-5. Phân biệt event nội bộ với event externalized; ghi transport, destination, key và headers nếu có.
-6. Liệt kê consumer đã biết và đánh dấu mức độ xác minh.
-7. Ghi delivery semantics, idempotency, retry, retention và observability theo phạm vi áp dụng.
-8. Cập nhật catalog cùng pull request khi thêm, đổi hoặc retire event.
-9. Kiểm tra catalog với source code/schema trong CI nhưng để owner xác nhận semantics.
-10. Dùng catalog trong contract review, migration, onboarding và incident response.
+1. List modules and use cases that publish application events.
+2. Associate each event with a producer owner, event type, and business description.
+3. Document triggers, preconditions, transaction boundaries, and publish phases.
+4. Link schemas/versions and document fields, units, timezones, and sensitivity.
+5. Distinguish internal events from externalized events; record transport, destination, key, and headers where applicable.
+6. List known consumers and mark their verification status.
+7. Document delivery semantics, idempotency, retries, retention, and observability within applicable scope.
+8. Update the catalog in the same pull request when adding, modifying, or retiring an event.
+9. Validate the catalog against source code/schemas in CI while having owners confirm semantics.
+10. Use the catalog in contract reviews, migrations, onboarding, and incident response.
 
-Danh mục producer biến những event rải rác trong source code thành các hợp đồng có owner và ngữ cảnh rõ ràng. Khi catalog ghi đúng nguồn phát, trigger, transaction, payload, destination và consumer, các module Spring Modulith có thể tiến hóa độc lập hơn mà vẫn giữ được khả năng khám phá, đánh giá ảnh hưởng và vận hành giao tiếp bằng application events.
+A producer catalog turns events scattered across source code into contracts with clear owners and context. When the catalog accurately records emission sources, triggers, transactions, payloads, destinations, and consumers, Spring Modulith modules can evolve more independently while preserving discoverability, impact analysis, and operational visibility for application-event communication.

@@ -1,62 +1,62 @@
-# Kiểm tra kết quả lưu thực tế trước khi một yêu cầu khác đọc phiên
+# Verifying Actual Persistence Before Another Request Reads the Session
 
-Trong ứng dụng Spring WebFlux dùng Spring Session Redis, thao tác lưu session là bất đồng bộ. Việc gọi một phương thức trả về Reactor Publisher chưa có nghĩa dữ liệu đã được ghi xuống Redis. Ứng dụng cần bảo đảm publisher lưu được đưa vào reactive chain và chain chỉ chuyển sang bước đọc tiếp theo sau khi thao tác ghi hoàn tất.
+In a Spring WebFlux application using Spring Session Redis, session saving is asynchronous. Calling a method that returns a Reactor Publisher does not mean data has already been written to Redis. The application must ensure the save publisher is included in the reactive chain and that the chain advances to the subsequent read step only after the write completes.
 
-Điều này đặc biệt quan trọng khi một luồng nghiệp vụ vừa cập nhật WebSession rồi cần đọc lại session, khi hai request liên tiếp dùng chung cookie, hoặc khi nhiều instance Spring cùng truy cập một Redis. Nếu code bỏ qua publisher, tự gọi subscribe rồi trả response, hoặc đọc session trên replica chưa nhận kịp dữ liệu, request tiếp theo có thể nhìn thấy trạng thái cũ.
+This matters especially when a business flow updates a `WebSession` and then needs to read it back, when two sequential requests share a cookie, or when multiple Spring instances access the same Redis deployment. If code discards the publisher, calls `subscribe` standalone and returns a response, or reads the session from a replica that has not caught up yet, the next request can observe stale state.
 
-Bài học này giải thích read-after-write trong reactive Redis, cách phối hợp Mono/Flux để chờ save hoàn tất, vai trò của response lifecycle trong WebFlux, sự khác biệt giữa xác nhận ghi trên primary và replication sang replica, cùng cách kiểm thử kết quả thực tế mà không chặn event loop.
+This lesson explains read-after-write in reactive Redis, how to coordinate `Mono`/`Flux` to await save completion, the role of the WebFlux response lifecycle, the difference between write confirmation on a primary and replication to replicas, and how to test actual persistence without blocking the event loop.
 
-## 1. Vì sao cần xác nhận thao tác save đã hoàn tất?
+## 1. Why Confirm That the Save Operation Has Completed?
 
-Reactive API thường trả về Publisher như Mono hoặc Flux. Publisher mô tả một công việc sẽ được thực thi khi có subscription. Nó không nhất thiết chạy ngay tại thời điểm phương thức được gọi.
+Reactive APIs typically return a Publisher such as `Mono` or `Flux`. A Publisher describes work that will execute when subscribed to. It does not necessarily run at the exact moment the method is invoked.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<Void> saveResult = session.save();
 ```
 
-Dòng code này chỉ lấy Publisher đại diện cho thao tác lưu. Nếu không có thành phần nào subscribe hoặc ghép Publisher vào một chain được subscribe, thao tác có thể không chạy.
+This line only obtains a Publisher representing the save operation. If nothing subscribes to it or composes it into a subscribed chain, the operation may never run.
 
-Trong ứng dụng WebFlux, framework subscribe vào Publisher được trả về từ controller hoặc handler. Vì vậy, hãy trả về chain đại diện cho toàn bộ công việc cần hoàn thành. Đừng tạo một subscription rời rạc rồi trả response trước khi biết thao tác ghi thành công.
+In a WebFlux application, the framework subscribes to the Publisher returned from a controller or handler. Therefore, return the chain representing all work that must finish. Do not create a detached subscription and return a response before knowing whether the write succeeded.
 
-Một yêu cầu đọc sau ghi thường có thứ tự:
+A read-after-write flow typically follows this order:
 
-1. Tải session.
-2. Cập nhật một hoặc nhiều thuộc tính.
-3. Lưu session.
-4. Chờ Publisher save hoàn tất.
-5. Đọc lại session từ repository hoặc thực hiện bước tiếp theo cần dữ liệu mới.
+1. Load the session.
+2. Update one or more attributes.
+3. Save the session.
+4. Wait for the save Publisher to complete.
+5. Re-read the session from the repository or run the next step requiring the new data.
 
 ```mermaid
 flowchart TD
-    A[Đọc session] --> B[Cập nhật thuộc tính]
-    B --> C[Thực hiện save]
-    C --> D{Save Publisher hoàn tất?}
-    D -->|Chưa| E[Chờ tín hiệu hoàn thành]
+    A[Read session] --> B[Update attributes]
+    B --> C[Perform save]
+    C --> D{Save Publisher complete?}
+    D -->|No| E[Wait for completion signal]
     E --> D
-    D -->|Có| F[Đọc lại hoặc xử lý bước tiếp theo]
-    F --> G[Trả kết quả]
+    D -->|Yes| F[Read back or process next step]
+    F --> G[Return result]
 ```
 
-Nếu bước đọc được chạy trước khi bước ghi hoàn tất, ứng dụng có thể đọc phiên bản cũ. Trong reactive flow, thứ tự này cần được thể hiện bằng operator như `flatMap`, `then` hoặc `concatMap`, tùy dữ liệu đầu vào và quan hệ phụ thuộc.
+If the read step executes before the write completes, the application may read a stale version. In reactive flows, express this ordering using operators such as `flatMap`, `then`, or `concatMap`, depending on inputs and dependencies.
 
-## 2. Reactive Redis session và repository
+## 2. Reactive Redis Sessions and Repository
 
-Trong WebFlux, Spring Session cung cấp abstraction reactive để ứng dụng thao tác với WebSession. Integration Redis lưu session trong Redis và trả về các Publisher cho thao tác đọc, lưu và xóa.
+In WebFlux, Spring Session provides reactive abstractions so applications work with `WebSession`. The Redis integration stores sessions in Redis and returns Publishers for read, save, and delete operations.
 
-Ở mức repository, contract reactive thường có các thao tác tương tự:
+At the repository level, the reactive contract typically provides operations like these:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 | --- | --- |
-| `createSession()` | Tạo một session mới, trả về Publisher chứa session |
-| `findById(id)` | Tải session theo session ID, trả về Mono có thể rỗng nếu không tìm thấy hoặc đã hết hạn |
-| `save(session)` | Lưu trạng thái session và hoàn tất bằng Mono<Void> |
-| `deleteById(id)` | Xóa session và hoàn tất bằng Mono<Void> |
+| `createSession()` | Creates a new session, returning a Publisher containing the session |
+| `findById(id)` | Loads a session by session ID, returning a `Mono` that completes empty if not found or expired |
+| `save(session)` | Saves session state and completes with `Mono<Void>` |
+| `deleteById(id)` | Deletes a session and completes with `Mono<Void>` |
 
-Với API WebFlux, controller thường làm việc với `WebSession` thay vì gọi repository trực tiếp. WebSession là abstraction của Spring WebFlux; Spring Session tích hợp repository để lưu trạng thái phía server.
+With the WebFlux API, controllers normally work with `WebSession` instead of calling the repository directly. `WebSession` is Spring WebFlux's abstraction; Spring Session integrates the repository to store state on the server side.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -78,41 +78,41 @@ public class PreferenceController {
 }
 ```
 
-Publisher từ `session.save()` được nối với `thenReturn`. Response chỉ được phát ra sau khi thao tác save hoàn tất thành công. Nếu save phát lỗi, lỗi tiếp tục đi trong reactive chain và framework có thể xử lý theo error handling của ứng dụng.
+The Publisher from `session.save()` is chained with `thenReturn`. The response is emitted only after the save operation completes successfully. If save emits an error, the error continues along the reactive chain and the framework handles it via the application's error handling.
 
-Trong ứng dụng thông thường, WebFlux/Spring Session đã phối hợp việc lưu WebSession trong response lifecycle. Gọi save tường minh chỉ cần thiết khi luồng code muốn chờ lưu ở một điểm cụ thể trước khi thực hiện bước kế tiếp. Tránh lưu nhiều lần không cần thiết.
+In standard applications, WebFlux/Spring Session already coordinates saving `WebSession` within the response lifecycle. Calling `save` explicitly is only necessary when code must wait for persistence at a specific point before moving to the next step. Avoid redundant saves.
 
-## 3. Reactor Publisher là mô tả công việc, không phải kết quả tức thời
+## 3. A Reactor Publisher Is a Description of Work, Not an Immediate Result
 
-Các Publisher của Reactor thường lazy: công việc bắt đầu khi có subscription. Cần phân biệt ba tình huống:
+Reactor Publishers are typically lazy: work starts upon subscription. Distinguish three situations:
 
 ```java
-// 1. Tạo Publisher nhưng bỏ đi: không bảo đảm lệnh Redis được thực thi.
+// 1. Creating a Publisher and discarding it: no guarantee the Redis command executes.
 session.save();
 
-// 2. Subscribe độc lập: công việc có thể chạy, nhưng không được phối hợp
-// với thời điểm trả response hoặc các bước tiếp theo của request.
+// 2. Subscribing independently: work may run, but it is not coordinated
+// with response emission or subsequent request steps.
 session.save().subscribe();
 
-// 3. Ghép vào chain: framework quản lý subscription và thứ tự hoàn tất.
+// 3. Chaining into the pipeline: the framework manages subscription and completion order.
 return session.save().thenReturn("saved");
 ```
 
-Tình huống thứ ba là cách phù hợp trong controller hoặc handler reactive. Tránh tự gọi `subscribe()` trong code xử lý request vì:
+The third approach is appropriate in reactive controllers or handlers. Avoid calling `subscribe()` manually in request-handling code because:
 
-- Request có thể hoàn tất trước khi thao tác lưu kết thúc.
-- Lỗi của thao tác lưu không còn đi theo Publisher mà controller trả về.
-- Cancellation và timeout của request không được phối hợp với subscription rời.
-- Khó kiểm soát thứ tự khi request tiếp theo cần đọc trạng thái mới.
-- Có thể tạo nhiều subscription ngoài ý muốn nếu method được gọi nhiều lần.
+- The request may finish before saving completes.
+- Errors from the save operation no longer flow through the Publisher returned by the controller.
+- Request cancellation and timeouts are not coordinated with the detached subscription.
+- Ordering becomes hard to guarantee when the next request needs to read the new state.
+- Unintended duplicate subscriptions may occur if the method is invoked multiple times.
 
-Không dùng `block()` để chờ save trong WebFlux. Block có thể chiếm event-loop thread, làm giảm khả năng xử lý request và gây nghẽn khi tải tăng. Hãy biểu diễn quan hệ phụ thuộc bằng reactive operators.
+Never use `block()` to wait for a save in WebFlux. Blocking can occupy an event-loop thread, reducing request throughput and causing stalls under higher load. Express dependencies with reactive operators instead.
 
-## 4. Dùng then để chờ ghi rồi mới đọc
+## 4. Use `then` to Wait for a Write Before Reading
 
-Khi Publisher save chỉ báo hoàn tất mà không phát giá trị, `then` là operator phù hợp để bắt đầu một thao tác sau khi save complete.
+When a save Publisher only signals completion without emitting a value, `then` is the right operator to start another operation after the save completes.
 
-Ví dụ dùng repository reactive:
+Example using the reactive repository:
 
 ```java
 public Mono<Session> updateAndReload(String sessionId) {
@@ -128,9 +128,9 @@ public Mono<Session> updateAndReload(String sessionId) {
 }
 ```
 
-Luồng trên chỉ gọi `findById` lần thứ hai sau khi `save` hoàn tất. Nếu save lỗi, bước đọc lại không chạy và lỗi được truyền xuống subscriber.
+This flow calls `findById` the second time only after `save` finishes. If save fails, the re-read step does not run and the error propagates downstream to the subscriber.
 
-Với WebSession:
+With `WebSession`:
 
 ```java
 public Mono<String> updateThenRead(WebSession session) {
@@ -142,13 +142,13 @@ public Mono<String> updateThenRead(WebSession session) {
 }
 ```
 
-Trong ví dụ này, bước đọc thuộc tính trong cùng object WebSession không phải là kiểm tra dữ liệu đã được Redis ghi. Nó chỉ đọc object đang có trong bộ nhớ request. Muốn xác minh trạng thái lưu thực tế, phải tải lại qua repository hoặc thực hiện request mới qua session store sau khi save hoàn tất.
+In this example, reading the attribute from the same `WebSession` object does not verify that Redis persisted the data. It only reads the object already in request memory. To verify actual persisted state, reload through the repository or issue a new request via the session store after save completes.
 
-Điểm phân biệt này rất quan trọng: đọc lại object đang giữ trong heap chỉ chứng minh code đã thay đổi object; nó không chứng minh Redis đã nhận dữ liệu.
+This distinction is critical: reading back from an object held in the heap proves only that code mutated the object; it does not prove Redis received the data.
 
-## 5. Dùng flatMap khi bước sau cần giá trị từ bước trước
+## 5. Use `flatMap` When the Next Step Needs a Value from the Previous Step
 
-`flatMap` phù hợp khi bước tiếp theo cần giá trị được phát ra bởi Publisher trước. Ví dụ sau khi tạo session mới, đặt thuộc tính, save rồi phát session ID:
+`flatMap` fits when the next step depends on a value emitted by the preceding Publisher. For instance, creating a new session, setting an attribute, saving, and then emitting the session ID:
 
 ```java
 public Mono<String> createWorkflowSession() {
@@ -163,7 +163,7 @@ public Mono<String> createWorkflowSession() {
 }
 ```
 
-Kết quả ID chỉ được phát ra sau khi save hoàn tất. Nếu cần đọc lại dữ liệu, có thể nối thêm một bước:
+The ID is emitted only after `save` completes. If you need to read the data back, chain another step:
 
 ```java
 public Mono<Session> createAndVerify() {
@@ -178,11 +178,11 @@ public Mono<Session> createAndVerify() {
 }
 ```
 
-Không thay bằng `map` nếu lambda bên trong trả về Publisher. `map` sẽ tạo Publisher lồng nhau, ví dụ `Mono<Mono<Session>>`, chứ không tự flatten và tuần tự hóa thao tác. Dùng `flatMap` để nối một thao tác bất đồng bộ phụ thuộc vào giá trị trước đó.
+Do not replace this with `map` if the inner lambda returns a Publisher. `map` produces a nested Publisher such as `Mono<Mono<Session>>` instead of flattening and sequencing the operations. Use `flatMap` to chain an asynchronous operation that depends on a prior value.
 
-## 6. Nối nhiều thao tác có thứ tự bằng concatMap
+## 6. Sequence Multiple Ordered Operations with `concatMap`
 
-Khi cần lưu lần lượt nhiều session hoặc nhiều bước ghi phụ thuộc nhau, `concatMap` giữ thứ tự xử lý tuần tự. Ví dụ một tác vụ quản trị cần cập nhật một tập session theo danh sách ID:
+When saving multiple sessions sequentially or executing dependent write steps in order, `concatMap` preserves sequential ordering. For example, an admin task updating a list of sessions by ID:
 
 ```java
 public Mono<Void> updateSessions(Flux<String> sessionIds) {
@@ -196,15 +196,15 @@ public Mono<Void> updateSessions(Flux<String> sessionIds) {
 }
 ```
 
-`concatMap` chờ Publisher của phần tử hiện tại hoàn tất trước khi xử lý phần tử kế tiếp. Điều này hữu ích khi cần giới hạn concurrency hoặc giữ thứ tự.
+`concatMap` waits for the current element's Publisher to finish before processing the next element. This helps when bounding concurrency or preserving order.
 
-Ngược lại, `flatMap` trên Flux có thể chạy nhiều Publisher đồng thời. Nếu các thao tác độc lập, đó có thể là cách tăng throughput; nếu chúng cùng sửa một session hoặc phụ thuộc thứ tự, concurrency có thể tạo race condition. Không dùng `Mono.when` hoặc `flatMap` đồng thời cho một chuỗi read-save-read mà bước sau phải thấy kết quả của bước trước.
+By contrast, `flatMap` on a `Flux` can run multiple Publishers concurrently. When operations are independent, that can boost throughput; when they touch the same session or depend on order, concurrency can introduce race conditions. Never use `Mono.when` or concurrent `flatMap` for a read-save-read sequence where a later step must observe an earlier step's result.
 
-## 7. Response lifecycle trong WebFlux
+## 7. Response Lifecycle in WebFlux
 
-Với Spring Session WebFlux, session được lưu trong reactive response lifecycle. Khi request kết thúc, WebFlux phối hợp việc lưu session và cập nhật cookie session trước khi response được commit theo cơ chế integration.
+With Spring Session WebFlux, sessions are saved during the reactive response lifecycle. When a request finishes, WebFlux coordinates saving the session and updating the session cookie before committing the response per the integration mechanism.
 
-Điều này có nghĩa controller thông thường chỉ cần thay đổi WebSession rồi trả Publisher response:
+This means a typical controller just mutates `WebSession` and returns the response Publisher:
 
 ```java
 @PostMapping("/cart/select")
@@ -214,9 +214,9 @@ public Mono<ResponseEntity<Void>> selectCart(WebSession session) {
 }
 ```
 
-Framework chịu trách nhiệm lưu session theo lifecycle của request. Tuy nhiên, nếu code tự khởi chạy tác vụ nền hoặc trả response từ một chain tách rời, không thể giả định session đã lưu. Hãy đưa thao tác save vào chain mà response phụ thuộc vào.
+The framework takes care of saving the session during the request lifecycle. However, if code launches background tasks or emits responses from a detached chain, you cannot assume the session is already saved. Include the save operation in the chain that the response depends on.
 
-Ví dụ handler cần xác nhận save trước khi trả response:
+Example handler needing confirmation of save before returning a response:
 
 ```java
 public Mono<ServerResponse> confirm(ServerRequest request) {
@@ -229,74 +229,74 @@ public Mono<ServerResponse> confirm(ServerRequest request) {
 }
 ```
 
-Không tự gọi save nếu framework đã thực hiện cùng thao tác trong lifecycle và không có nhu cầu kiểm soát điểm hoàn tất riêng. Việc save lặp có thể tạo thêm Redis commands và làm tăng latency.
+Do not call `save` manually if the framework already performs the same save in its lifecycle and there is no specific need to control an earlier completion boundary. Duplicate saves add extra Redis commands and increase latency.
 
-## 8. Read-after-write khi nhiều request dùng cùng session
+## 8. Read-After-Write When Multiple Requests Share a Session
 
-Sau khi Publisher save hoàn tất, một lần đọc mới từ cùng Redis primary thường có thể quan sát thay đổi đã được primary xác nhận. Nhưng có một số tình huống cần phân biệt:
+Once the save Publisher completes, a subsequent read from the same Redis primary can normally observe changes acknowledged by the primary. However, several scenarios must be distinguished:
 
-### 8.1. Request tiếp theo bắt đầu sau khi response hoàn tất
+### 8.1. The Next Request Starts After the Response Completes
 
-Nếu request đầu chỉ gửi response sau khi session save hoàn tất, request tiếp theo gửi cookie mới sẽ bắt đầu sau thao tác ghi. Khi đọc từ cùng primary, repository có thể đọc trạng thái vừa lưu.
+If the first request sends its response only after session saving finishes, the next request carrying the new cookie starts after the write. When reading from the same primary, the repository can read the newly saved state.
 
-### 8.2. Hai request chạy đồng thời
+### 8.2. Two Requests Run Concurrently
 
-Trình duyệt có thể gửi nhiều request song song, chẳng hạn hai tab cùng cập nhật session. Request B có thể tải session trước khi request A save xong. Việc A save complete sau đó không làm thay đổi object B đã tải trước đó.
+A browser can send multiple requests in parallel, such as two tabs updating the session at the same time. Request B may load the session before request A finishes saving. Request A's subsequent save completion does not alter the object B already loaded earlier.
 
-Ví dụ:
+Example:
 
-1. A và B cùng đọc session version cũ.
-2. A thay đổi thuộc tính `step` thành `paid`.
-3. B thay đổi cùng thuộc tính thành `cancelled`.
-4. A save hoàn tất.
-5. B save sau đó bằng snapshot cũ.
+1. A and B both read the older version of the session.
+2. A sets the `step` attribute to `paid`.
+3. B sets the same attribute to `cancelled`.
+4. A finishes saving.
+5. B saves afterward from its stale snapshot.
 
-Kết quả cuối có thể là `cancelled`. Việc A chờ save complete không ngăn B ghi một phiên bản cũ sau đó. Read-after-write không đồng nghĩa với serialize mọi request hoặc giải quyết lost update.
+The final value may become `cancelled`. Waiting for A's save completion does not stop B from writing an older snapshot afterward. Read-after-write does not serialize all requests or solve lost updates.
 
-Nếu nghiệp vụ yêu cầu cập nhật tuần tự, hãy dùng cơ chế điều phối theo người dùng/session, version check, atomic operation hoặc kho dữ liệu có transaction phù hợp. Không dựa vào việc mọi request mang cùng session ID sẽ tự động được xử lý lần lượt.
+If business logic requires serialized updates, use per-user/per-session coordination, version checks, atomic operations, or an appropriate transactional data store. Do not assume requests sharing a session ID are automatically processed one at a time.
 
-### 8.3. Request đọc qua instance khác
+### 8.3. Reads Routed Through Another Instance
 
-Nhiều instance Spring có thể dùng cùng Redis. Khi request B đến instance khác, điều quan trọng là hai instance cùng dùng một Redis deployment, cùng namespace, serializer và session configuration. Nếu instance B đọc từ replica, cần xét replication lag.
+Multiple Spring instances can share the same Redis deployment. When request B hits another instance, both instances must share the same Redis deployment, namespace, serializer, and session configuration. If instance B reads from a replica, replication lag must be considered.
 
-## 9. Primary, replica và giới hạn của read-after-write
+## 9. Primary, Replicas, and Limits of Read-After-Write
 
-Redis replication thường bất đồng bộ. Một write được primary xác nhận chưa có nghĩa mọi replica đã nhận dữ liệu đó. Nếu ứng dụng cấu hình đọc từ replica, một request đọc ngay sau save có thể nhìn thấy trạng thái cũ trong một khoảng thời gian.
+Redis replication is typically asynchronous. A write acknowledged by the primary does not mean every replica has received that data yet. If an application is configured to read from replicas, a read immediately following a save can observe stale state for a period of time.
 
-Phân biệt ba mốc:
+Distinguish three checkpoints:
 
-| Mốc | Điều đã được xác nhận | Điều chưa được bảo đảm |
+| Checkpoint | What Is Confirmed | What Is Not Guaranteed |
 | --- | --- | --- |
-| Publisher save hoàn tất | Các thao tác mà repository chờ đã hoàn tất theo contract của repository/connection | Replica đã nhận đủ dữ liệu; dữ liệu đã được ghi bền vững xuống đĩa |
-| Primary đọc lại sau save | Primary trả trạng thái theo thứ tự lệnh đã xử lý | Replica khác có cùng trạng thái ngay lập tức |
-| Replica đọc lại | Replica trả trạng thái hiện có tại thời điểm đọc | Replica đã theo kịp write mới nhất nếu replication đang trễ |
+| Save Publisher completes | Operations awaited by the repository finished per the repository/connection contract | Replicas received the data; data is durably flushed to disk |
+| Primary re-reads after save | Primary returns state reflecting command execution order | Other replicas hold the exact same state immediately |
+| Replica re-reads | Replica returns its state as of read time | Replica has caught up to the latest write if replication lags |
 
-Nếu cần read-your-writes cho session, bảo đảm các lần đọc sau save được định tuyến đến primary hoặc dùng chính sách consistency phù hợp với Redis client/topology. Đừng bật replica reads cho session mà không đánh giá khả năng đọc stale data.
+If read-your-writes is required for sessions, ensure reads after saves route to the primary or use a consistency policy compatible with your Redis client/topology. Do not enable replica reads for sessions without evaluating stale-read risks.
 
-Ngay cả khi đọc primary, xác nhận save complete không phải là cam kết durability tuyệt đối. Persistence RDB/AOF, replication acknowledgement, failover policy và cấu hình Redis quyết định khả năng phục hồi sau sự cố. Nếu primary fail ngay sau khi xác nhận write nhưng trước khi replica nhận dữ liệu, một số cấu hình có thể mất write gần nhất khi failover.
+Even when reading from the primary, save completion confirmation is not an absolute durability guarantee. RDB/AOF persistence, replication acknowledgments, failover policies, and Redis configuration determine crash recovery. If the primary fails right after acknowledging a write but before a replica receives it, some configurations can lose the most recent write on failover.
 
-Với session, mức rủi ro này thường được chấp nhận theo chính sách đăng nhập lại. Nếu dữ liệu có giá trị nghiệp vụ không được phép mất, không dùng session làm nguồn lưu duy nhất.
+For sessions, that risk level is usually acceptable under a re-login policy. If business data must never be lost, do not use sessions as the sole storage source.
 
-## 10. Không đọc lại từ object trong bộ nhớ để kết luận Redis đã lưu
+## 10. Do Not Read Back from an In-Memory Object to Conclude Redis Saved It
 
-Ví dụ sau không xác minh persistence:
+The following example does not verify persistence:
 
 ```java
 session.getAttributes().put("status", "ready");
 String status = (String) session.getAttribute("status");
 ```
 
-Giá trị trả về chỉ phản ánh object WebSession hiện tại. Nó chưa chứng minh:
+The returned value reflects only the current `WebSession` object. It does not prove:
 
-- Redis đã nhận write.
-- Write đã được server xác nhận.
-- Một application instance khác đọc được giá trị.
-- Replica đã nhận thay đổi.
-- Session vẫn còn hiệu lực theo TTL.
+- Redis received the write.
+- The server acknowledged the write.
+- Another application instance can read the value.
+- Replicas received the change.
+- The session is still valid under its TTL.
 
-Để xác minh dữ liệu đã lưu, dùng repository hoặc một request độc lập tải session từ store sau khi save complete. Trong integration test, nên đọc bằng cùng session ID qua một client/repository khác hoặc gọi endpoint GET trên một application instance khác.
+To verify persisted data, use the repository or an independent request loading the session from the store after save completes. In integration tests, read using the same session ID via another client/repository or call a GET endpoint on a different application instance.
 
-Ví dụ kiểm tra bằng repository:
+Example verifying via the repository:
 
 ```java
 public Mono<String> saveAndReadStatus(String id) {
@@ -313,13 +313,13 @@ public Mono<String> saveAndReadStatus(String id) {
 }
 ```
 
-Ví dụ này xác nhận repository trả lại giá trị mới sau save trong cùng read path. Để xác minh read-after-write giữa hai instance hoặc primary/replica, cần cấu hình test topology tương ứng thay vì chỉ dùng một repository mock.
+This example verifies the repository returns the new value after save along the same read path. To verify read-after-write across two instances or primary/replica, configure the corresponding test topology rather than relying on a single mocked repository.
 
-## 11. Xử lý lỗi save và retry
+## 11. Handling Save Errors and Retries
 
-Khi Redis không khả dụng, Publisher save có thể kết thúc bằng lỗi connection, timeout hoặc lỗi serialization. Nếu response phụ thuộc vào trạng thái session vừa cập nhật, không nên bỏ qua lỗi rồi trả về thành công.
+When Redis is unavailable, the save Publisher can terminate with a connection, timeout, or serialization error. If the response depends on the updated session state, do not ignore the error and return success.
 
-Ví dụ:
+Example:
 
 ```java
 return session.save()
@@ -330,9 +330,9 @@ return session.save()
         });
 ```
 
-Trong ví dụ, response lỗi được phát ra nếu thao tác lưu thất bại. Log chỉ ghi request ID độc lập; không ghi session ID, cookie hoặc session attributes.
+In this example, an error response is emitted if saving fails. The log records only an independent request ID; never log session IDs, cookies, or session attributes.
 
-Retry chỉ nên áp dụng với lỗi tạm thời có thể phục hồi, có số lần giới hạn và backoff. Ví dụ:
+Retries should apply only to recoverable transient errors, with bounded attempts and backoff. Example:
 
 ```java
 return session.save()
@@ -340,28 +340,28 @@ return session.save()
                 .filter(this::isTransientRedisFailure));
 ```
 
-Tên helper và cách phân loại exception cần được triển khai theo client/driver thực tế. Không retry mọi exception; lỗi serialization, dữ liệu sai hoặc cấu hình không hợp lệ thường không thể giải quyết bằng retry.
+Implement helper names and exception classification according to your actual client/driver. Do not retry every exception; serialization errors, malformed data, or invalid configurations are rarely solved by retrying.
 
-Nếu write đã được Redis thực hiện nhưng client mất kết nối trước khi nhận acknowledgement, ứng dụng có thể không biết chắc thao tác đã thành công hay chưa. Khi retry, cần cân nhắc tính idempotent. Ghi lại cùng giá trị thuộc tính thường dễ retry hơn một thao tác cộng dồn hoặc phát sinh side effect. Không dùng retry như một bảo đảm exactly-once.
+If Redis executed a write but the client lost the connection before receiving the acknowledgment, the application may not know whether the operation succeeded. When retrying, consider idempotency. Overwriting the same attribute value is generally safer to retry than an increment or side-effect-producing action. Never rely on retries as an exactly-once guarantee.
 
-## 12. TTL và việc đọc lại session
+## 12. TTL and Re-Reading Sessions
 
-Session có thể được lưu thành công nhưng hết hạn trước khi request đọc lại nếu idle timeout quá ngắn hoặc test chờ quá lâu. Khi kiểm tra read-after-write, cần tách biệt:
+A session can be saved successfully yet expire before the next request reads it if the idle timeout is too short or a test waits too long. When debugging read-after-write failures, isolate the cause:
 
-- Write không hoàn tất hoặc lỗi.
-- Write hoàn tất nhưng session đã hết hạn.
-- Session ID sai hoặc cookie không được gửi.
-- Request đọc nhầm namespace/Redis deployment.
-- Read được route tới replica chưa theo kịp.
-- Serialization không tương thích khiến repository không khôi phục được thuộc tính.
+- The write did not complete or errored.
+- The write completed, but the session already expired.
+- Wrong session ID or cookie was not sent.
+- Request read from the wrong namespace or Redis deployment.
+- Read routed to a lagging replica.
+- Incompatible serialization prevented the repository from restoring attributes.
 
-Không dùng TTL của key nội bộ làm phép kiểm tra duy nhất. Spring Session có thể quản lý nhiều key và expiration metadata tùy repository/version. Dùng API repository để xác minh session còn tồn tại và có thuộc tính mong đợi.
+Do not use an internal key's TTL as your sole check. Spring Session may manage multiple keys and expiration metadata depending on repository/version. Use repository APIs to verify the session exists and holds expected attributes.
 
-Trong test, đặt timeout đủ dài để hoàn tất chuỗi ghi/đọc; dùng timeout ngắn chỉ khi mục tiêu test là expiration. Không dùng Redis command quét toàn bộ keyspace trên production để tìm session.
+In tests, set timeouts long enough to complete write/read chains; use short timeouts only when testing expiration itself. Never run Redis commands scanning the entire keyspace in production to locate a session.
 
-## 13. Kiểm thử bằng StepVerifier
+## 13. Testing with `StepVerifier`
 
-Với reactive repository, StepVerifier giúp xác nhận Publisher phát giá trị hoặc hoàn tất đúng thứ tự.
+With reactive repositories, `StepVerifier` lets you assert that Publishers emit values or complete in the expected order.
 
 ```java
 StepVerifier.create(saveAndReadStatus(sessionId))
@@ -369,102 +369,102 @@ StepVerifier.create(saveAndReadStatus(sessionId))
         .verifyComplete();
 ```
 
-Test này cần dùng repository được cấu hình với Redis test thực tế nếu mục tiêu là kiểm tra Redis persistence. Nếu dùng mock repository, test chỉ xác nhận cách code compose Publisher chứ không chứng minh lệnh Redis đã chạy.
+This test must use a repository configured against real test Redis if the goal is to verify Redis persistence. With a mocked repository, the test verifies only how code composes Publishers, not that Redis commands actually ran.
 
-Một integration test nên:
+An integration test should:
 
-1. Khởi động Redis riêng cho test, ví dụ bằng Testcontainers.
-2. Khởi tạo ứng dụng/repository reactive với đúng Redis connection factory.
-3. Tạo session và lưu một marker.
-4. Chờ Publisher save complete bằng StepVerifier.
-5. Dùng một lần find độc lập để đọc lại session.
-6. Xác nhận marker đúng và TTL còn dương theo API/diagnostic phù hợp.
-7. Lặp lại qua một instance ứng dụng khác nếu cần xác minh chia sẻ session.
-8. Nếu production dùng replica reads, kiểm thử với topology primary/replica và xác định mức trễ có thể chấp nhận.
+1. Start an isolated Redis instance for testing, e.g., using Testcontainers.
+2. Initialize the reactive application/repository with the proper Redis connection factory.
+3. Create a session and save a marker.
+4. Await save Publisher completion via `StepVerifier`.
+5. Perform an independent `find` to re-read the session.
+6. Confirm the marker matches and TTL is positive via appropriate APIs/diagnostics.
+7. Repeat through another application instance if verifying session sharing.
+8. If production uses replica reads, test with a primary/replica topology and determine acceptable lag.
 
-Tránh dùng Thread.sleep dài trong unit test. Với eventual consistency của replica, dùng polling có giới hạn và timeout tổng thể rõ ràng. Không biến test thành vòng lặp vô hạn chờ replica đồng bộ.
+Avoid long `Thread.sleep` calls in unit tests. For eventual consistency on replicas, use bounded polling with an explicit overall timeout. Never turn a test into an unbounded loop waiting for replica synchronization.
 
-## 14. Kiểm thử hai request liên tiếp và request đồng thời
+## 14. Testing Sequential and Concurrent Requests
 
-Một bài test HTTP thực tế có thể có hai endpoint:
+A realistic HTTP test can expose two endpoints:
 
-- POST cập nhật một thuộc tính session và chỉ trả response sau khi lifecycle save hoàn tất.
-- GET đọc thuộc tính đó bằng cùng cookie session.
+- `POST` updates a session attribute and returns a response only after lifecycle saving finishes.
+- `GET` reads that attribute using the same session cookie.
 
-Quy trình:
+Workflow:
 
-1. Gửi POST đến instance A.
-2. Chờ response hoàn tất và nhận cookie session nếu đó là session mới.
-3. Gửi GET đến instance B với cookie đó.
-4. Xác nhận B đọc được giá trị mới từ Redis.
-5. Lặp lại khi tắt sticky session để bảo đảm request thực sự đi đến instance khác.
+1. Send `POST` to instance A.
+2. Wait for the response to complete and capture the session cookie if it is a new session.
+3. Send `GET` to instance B with that cookie.
+4. Confirm B reads the new value from Redis.
+5. Repeat with sticky sessions disabled to verify requests actually reach different instances.
 
-Sau đó tạo test riêng cho hai request đồng thời:
+Then write a separate test for two concurrent requests:
 
-1. A và B cùng tải session trước khi một trong hai save.
-2. Mỗi request cập nhật cùng một thuộc tính hoặc hai thuộc tính khác nhau.
-3. Điều khiển thứ tự save bằng latch/test hook.
-4. Xác nhận chính sách ứng dụng xử lý lost update theo thiết kế.
+1. A and B both load the session before either saves.
+2. Each request updates the same attribute or two different attributes.
+3. Coordinate save order using a latch/test hook.
+4. Confirm the application handles lost updates according to design.
 
-Không kết luận rằng read-after-write được bảo đảm cho mọi request chỉ vì test tuần tự thành công. Test tuần tự và test concurrent kiểm tra hai đặc tính khác nhau.
+Do not conclude read-after-write holds for all concurrent flows just because sequential tests pass. Sequential tests and concurrent tests validate two different properties.
 
-## 15. Quan sát hiệu năng và trạng thái ghi
+## 15. Observing Performance and Write State
 
-Để chẩn đoán session read-after-write, theo dõi:
+To diagnose session read-after-write behavior, monitor:
 
-- Thời gian hoàn tất Publisher save.
-- Thời gian đọc session và tỷ lệ session miss.
-- Redis command latency, timeout và connection error.
-- Số lần retry và tỷ lệ retry thành công.
-- Tỷ lệ request đọc stale value nếu ứng dụng có metric nghiệp vụ xác định được.
-- Độ trễ replication nếu đọc từ replica.
-- Kích thước session và số thuộc tính được serialize.
+- Save Publisher completion time.
+- Session read latency and session miss rate.
+- Redis command latency, timeouts, and connection errors.
+- Retry counts and retry success rates.
+- Stale-read rates if the application has business metrics capable of detecting them.
+- Replication lag when reading from replicas.
+- Session size and serialized attribute counts.
 
-Đặt correlation ID cho request và span để ghép sự kiện giữa instance A, instance B và Redis. Không đưa session ID, cookie hoặc session attributes vào log, trace baggage hay metric label.
+Attach correlation IDs to requests and spans to link events across instance A, instance B, and Redis. Never place session IDs, cookies, or session attributes in logs, trace baggage, or metric labels.
 
-Nếu save latency tăng, kiểm tra Redis network, connection pool, command queue, serialization và tải server. Đừng thêm subscribe rời hoặc block để “chắc chắn” write hoàn tất; điều đó thường che vấn đề và làm nghẽn reactive runtime.
+If save latency climbs, inspect the Redis network, connection pool, command queue, serialization, and server load. Do not add detached `subscribe` or `block` calls to “make sure” writes finish; that usually masks root causes and stalls the reactive runtime.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-- **Tạo Publisher rồi bỏ đi:** thao tác save có thể không được subscribe nên không chạy.
-- **Gọi subscribe riêng rồi trả response:** response không chờ save và lỗi không đi theo request chain.
-- **Dùng block trong WebFlux:** có thể chặn event loop và làm giảm throughput.
-- **Dùng map thay flatMap cho Publisher lồng:** thao tác đọc/ghi không được flatten theo thứ tự mong muốn.
-- **Đọc lại cùng object WebSession:** chỉ kiểm tra heap hiện tại, không kiểm tra dữ liệu đã lưu trong Redis.
-- **Dùng Mono.when cho read-after-write phụ thuộc:** hai thao tác có thể chạy đồng thời thay vì ghi xong mới đọc.
-- **Cho rằng save complete đồng nghĩa replica đã cập nhật:** replication Redis thường bất đồng bộ.
-- **Cho rằng save complete ngăn request cũ ghi đè:** concurrent requests vẫn có thể ghi snapshot cũ sau đó.
-- **Nuốt lỗi save rồi trả thành công:** client nghĩ thay đổi đã lưu dù repository báo lỗi.
-- **Retry vô hạn hoặc retry lỗi không tạm thời:** làm tăng tải và có thể lặp side effect.
-- **Chỉ test bằng mock:** không xác minh serialization, Redis commands, TTL hoặc read path thực tế.
+- **Creating a Publisher and discarding it:** the save operation may never be subscribed to and thus never run.
+- **Calling `subscribe` separately and returning a response:** the response does not wait for save and errors escape the request chain.
+- **Calling `block` in WebFlux:** can block the event loop and degrade throughput.
+- **Using `map` instead of `flatMap` for nested Publishers:** read/write steps fail to flatten in the intended order.
+- **Re-reading the same `WebSession` object:** checks only current heap memory, not data saved in Redis.
+- **Using `Mono.when` for dependent read-after-write:** both operations may run concurrently rather than read-after-write.
+- **Assuming save completion means replicas are updated:** Redis replication is usually asynchronous.
+- **Assuming save completion prevents stale overwrites:** concurrent requests can still overwrite with older snapshots afterward.
+- **Swallowing save errors and returning success:** clients believe updates were saved even though the repository failed.
+- **Infinite retries or retrying non-transient errors:** increases load and can repeat side effects.
+- **Testing only with mocks:** fails to verify serialization, Redis commands, TTLs, or real read paths.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-Trước khi phát hành, xác nhận:
+Before releasing, verify:
 
-- [ ] Các Publisher lưu session được compose vào reactive chain được framework subscribe.
-- [ ] Không gọi subscribe rời hoặc block trong controller/service WebFlux.
-- [ ] Bước đọc phụ thuộc được nối sau save bằng then/flatMap/concatMap phù hợp.
-- [ ] Phân biệt đọc object trong bộ nhớ với đọc lại từ repository.
-- [ ] Response lifecycle chỉ hoàn tất sau khi session cần thiết được lưu theo integration.
-- [ ] Các instance dùng cùng Redis deployment, namespace và serialization config.
-- [ ] Read-after-write được định tuyến đến primary nếu cần quan sát write ngay.
-- [ ] Đã hiểu replication lag và giới hạn durability của Redis.
-- [ ] Đã kiểm thử request tuần tự và request đồng thời.
-- [ ] Retry có giới hạn, chỉ áp dụng lỗi tạm thời và không che lỗi save.
-- [ ] Log/trace không chứa session ID, cookie hoặc session attributes.
+- [ ] Session save Publishers are composed into reactive chains subscribed to by the framework.
+- [ ] No detached `subscribe` or `block` calls exist in WebFlux controllers/services.
+- [ ] Dependent read steps are chained after saves with `then`/`flatMap`/`concatMap` as appropriate.
+- [ ] In-memory object reads are clearly distinguished from repository re-reads.
+- [ ] The response lifecycle completes only after required session persistence finishes per integration.
+- [ ] Instances share the same Redis deployment, namespace, and serialization config.
+- [ ] Read-after-write queries route to the primary when immediate write visibility is required.
+- [ ] Replication lag and Redis durability limits are understood.
+- [ ] Both sequential requests and concurrent requests are tested.
+- [ ] Retries are bounded, limited to transient errors, and never mask save failures.
+- [ ] Logs/traces contain no session IDs, cookies, or session attributes.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Knowledge Self-Check
 
-Bạn đã nắm được nội dung nếu có thể giải thích:
+You have mastered this material if you can explain:
 
-- Vì sao gọi session.save() chưa chắc thao tác đã chạy?
-- Vì sao subscribe rời và block không phù hợp trong WebFlux request flow?
-- Khi nào dùng then, flatMap và concatMap để bảo đảm thứ tự?
-- Vì sao đọc lại cùng WebSession object không chứng minh Redis đã lưu?
-- Response lifecycle của WebFlux phối hợp lưu WebSession như thế nào?
-- Vì sao một request đọc từ Redis replica có thể thấy dữ liệu cũ dù save Publisher đã hoàn tất?
-- Vì sao save complete không ngăn request đồng thời ghi đè trạng thái mới?
-- Cần dùng những test nào để xác minh read-after-write qua nhiều instance?
+- Why calling `session.save()` does not guarantee the operation has already executed?
+- Why detached `subscribe` and `block` do not fit WebFlux request flows?
+- When to use `then`, `flatMap`, and `concatMap` to guarantee ordering?
+- Why reading back from the same `WebSession` object does not prove Redis persisted the data?
+- How WebFlux's response lifecycle coordinates saving `WebSession`?
+- Why a request reading from a Redis replica can see stale data even after the save Publisher completed?
+- Why save completion does not prevent concurrent requests from overwriting newer state?
+- Which tests are needed to verify read-after-write across multiple instances?
 
-Read-after-write trong ứng dụng reactive bắt đầu bằng việc biểu diễn đúng quan hệ phụ thuộc trong Publisher chain. Hãy chờ thao tác save hoàn tất trước khi đọc lại, dùng repository hoặc request độc lập để kiểm tra dữ liệu thực tế, và xác định rõ đường đọc primary/replica. Việc đó bảo đảm thứ tự của một luồng reactive; nó không tự tạo transaction, khóa phiên hay giải quyết xung đột giữa nhiều request cùng cập nhật session.
+Read-after-write in reactive applications starts with accurately expressing dependencies in Publisher chains. Wait for save operations to complete before reading again, use the repository or independent requests to verify real persistence, and define primary/replica read routing clearly. That guarantees ordering within a single reactive flow; it does not automatically create transactions, lock sessions, or resolve conflicts when multiple concurrent requests update the same session.

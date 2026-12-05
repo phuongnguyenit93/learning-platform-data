@@ -1,6 +1,6 @@
-# Tạo annotation kết hợp với @KeySpace, @Persistent và @AliasFor
+# Creating Composed Annotations with `@KeySpace`, `@Persistent`, and `@AliasFor`
 
-Trong Spring Data KeyValue, keyspace xác định nhóm logic chứa các entity cùng loại hoặc cùng mục đích. Thông thường, một lớp entity khai báo keyspace bằng annotation `@KeySpace`:
+In Spring Data KeyValue, a keyspace defines a logical group containing entities of the same type or purpose. Normally, an entity class declares its keyspace using the `@KeySpace` annotation:
 
 ```java
 @KeySpace("customers")
@@ -9,27 +9,27 @@ public class Customer {
 }
 ```
 
-Khi nhiều entity cần tuân theo cùng một quy ước, việc lặp lại tên keyspace trên từng lớp có thể gây sai khác và khó bảo trì. Spring hỗ trợ tạo **composed annotation** (annotation tổng hợp) để đóng gói metadata dùng chung. Ta có thể tạo annotation miền nghiệp vụ như `@CustomerKeyspace` hoặc `@DomainKeyspace` bằng cách kết hợp `@KeySpace`, `@Persistent` và `@AliasFor`.
+When multiple entities must follow the same convention, repeating the keyspace name on every class can introduce inconsistencies and make maintenance harder. Spring supports creating **composed annotations** to encapsulate shared metadata. You can create business-domain annotations such as `@CustomerKeyspace` or `@DomainKeyspace` by combining `@KeySpace`, `@Persistent`, and `@AliasFor`.
 
-Cần hiểu vai trò của từng annotation:
+It is important to understand each annotation's role:
 
-- `@Persistent` là metadata của Spring Data Commons cho biết một kiểu được xem là persistent entity.
-- `@KeySpace` là annotation của Spring Data KeyValue để khai báo tên keyspace cho entity. Annotation này được xây dựng trên metadata persistent của Spring Data.
-- `@AliasFor` của Spring Framework liên kết một thuộc tính trong annotation tùy chỉnh với thuộc tính của annotation meta (annotation được đặt trên annotation tùy chỉnh), giúp người dùng đặt giá trị từ annotation ngoài.
+- `@Persistent` is Spring Data Commons metadata indicating that a type is treated as a persistent entity.
+- `@KeySpace` is a Spring Data KeyValue annotation to declare the keyspace name for an entity. This annotation is built on Spring Data's persistent metadata.
+- `@AliasFor` from Spring Framework links an attribute in a custom annotation to an attribute of a meta-annotation (an annotation placed on the custom annotation), allowing users to supply the value from the outer annotation.
 
-Một composed annotation đúng cách giúp mã entity ngắn gọn, thống nhất và vẫn để Spring Data đọc được metadata keyspace.
+A properly designed composed annotation keeps entity code concise and consistent while still letting Spring Data read keyspace metadata.
 
-## 1. Phân biệt @Persistent, @KeySpace và @AliasFor
+## 1. Distinguishing `@Persistent`, `@KeySpace`, and `@AliasFor`
 
-### 1.1. @Persistent: metadata nhận diện entity
+### 1.1. `@Persistent`: Entity Identification Metadata
 
-`@Persistent` thuộc package `org.springframework.data.annotation`. Đây là metadata chung trong Spring Data, dùng để đánh dấu kiểu dữ liệu được xem là persistent entity và tham gia vào hệ thống mapping.
+`@Persistent` belongs to the `org.springframework.data.annotation` package. It is general-purpose metadata in Spring Data used to mark a data type as a persistent entity participating in the mapping system.
 
-`@Persistent` không tự chọn database, không tạo bảng và cũng không lưu dữ liệu. Nó cung cấp metadata cho mapping infrastructure. Cách metadata đó được diễn giải tiếp phụ thuộc module Spring Data và store đang sử dụng.
+`@Persistent` does not select a database, create tables, or store data by itself. It provides metadata to the mapping infrastructure. How that metadata is subsequently interpreted depends on the Spring Data module and the store in use.
 
-### 1.2. @KeySpace: metadata nhóm dữ liệu của KeyValue
+### 1.2. `@KeySpace`: KeyValue Data Grouping Metadata
 
-`@KeySpace` thuộc package `org.springframework.data.keyvalue.annotation`. Annotation này gắn một tên keyspace với entity. Ví dụ:
+`@KeySpace` belongs to the `org.springframework.data.keyvalue.annotation` package. This annotation associates a keyspace name with an entity. For example:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -45,7 +45,7 @@ public class Customer {
 }
 ```
 
-Ở ví dụ trên, `customers` là keyspace và `id` là định danh của từng entity. Có thể xem cặp keyspace và ID là định danh logic của bản ghi:
+In the example above, `customers` is the keyspace and `id` is the identifier of each entity. You can view the keyspace and ID pair as the record's logical identifier:
 
 ```text
 ("customers", "cus-001")
@@ -53,26 +53,26 @@ public class Customer {
 ("orders",    "cus-001")
 ```
 
-Hai entity ở hai keyspace khác nhau có thể dùng cùng giá trị ID mà vẫn thuộc hai nhóm logic khác nhau. Keyspace không phải ID và không phải cơ chế sinh ID.
+Two entities in two different keyspaces can share the same ID value while remaining in two distinct logical groups. A keyspace is neither an ID nor an ID generation mechanism.
 
-`@KeySpace` được meta-annotate bằng `@Persistent`. Do đó, khi Spring Data đọc metadata của entity có `@KeySpace`, nó cũng nhận được thông tin persistent tương ứng. Giá trị keyspace được nối với metadata persistent thông qua cơ chế alias của annotation.
+`@KeySpace` is meta-annotated with `@Persistent`. Consequently, when Spring Data reads metadata of an entity carrying `@KeySpace`, it also receives the corresponding persistent information. The keyspace value is linked to persistent metadata via annotation aliasing.
 
-### 1.3. @AliasFor: nối thuộc tính của annotation tổng hợp
+### 1.3. `@AliasFor`: Bridging Composed Annotation Attributes
 
-`@AliasFor` thuộc package `org.springframework.core.annotation`. Nó khai báo rằng một thuộc tính của annotation có quan hệ alias với thuộc tính khác.
+`@AliasFor` belongs to the `org.springframework.core.annotation` package. It declares that an attribute of an annotation has an alias relationship with another attribute.
 
-Khi tạo composed annotation, ta thường cần một thuộc tính công khai để người dùng chỉ định tên keyspace. Thuộc tính đó phải được ánh xạ tới `KeySpace.value`:
+When creating a composed annotation, you typically need a public attribute for users to specify the keyspace name. That attribute must be mapped to `KeySpace.value`:
 
 ```java
 @AliasFor(annotation = KeySpace.class, attribute = "value")
 String value() default "";
 ```
 
-Khi người dùng viết `@DomainKeyspace("customers")`, Spring có thể hợp nhất metadata và diễn giải giá trị `customers` như giá trị của thuộc tính `value` trên `@KeySpace`. Từ đó metadata persistent/keyspace được đọc nhất quán.
+When a user writes `@DomainKeyspace("customers")`, Spring can merge the metadata and interpret the value `customers` as the `value` attribute on `@KeySpace`. As a result, persistent/keyspace metadata is read consistently.
 
-## 2. Tạo composed annotation có thể cấu hình keyspace
+## 2. Creating a Composed Annotation That Configures Keyspace
 
-Ví dụ dưới đây tạo annotation `@DomainKeyspace` để các entity khai báo keyspace bằng tên thuộc tính miền nghiệp vụ:
+The example below creates a `@DomainKeyspace` annotation so entities declare their keyspace using a business-domain attribute name:
 
 ```java
 package com.example.keyvalue.annotation;
@@ -97,17 +97,17 @@ public @interface DomainKeyspace {
 }
 ```
 
-Các thành phần quan trọng:
+Key components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `@Target(ElementType.TYPE)` | Chỉ cho phép đặt annotation trên kiểu entity (class, interface hoặc kiểu phù hợp với target của Java) |
-| `@Retention(RetentionPolicy.RUNTIME)` | Giữ annotation khi chạy để Spring có thể đọc metadata bằng reflection |
-| `@Documented` | Đưa annotation vào tài liệu Javadoc của kiểu được đánh dấu |
-| `@KeySpace` | Kế thừa metadata keyspace và persistent của Spring Data |
-| `@AliasFor(...)` | Nối thuộc tính `DomainKeyspace.value` với `KeySpace.value` |
+| `@Target(ElementType.TYPE)` | Allows placing the annotation only on entity types (classes, interfaces, or valid Java type targets) |
+| `@Retention(RetentionPolicy.RUNTIME)` | Retains the annotation at runtime so Spring can read metadata via reflection |
+| `@Documented` | Includes the annotation in the Javadoc of annotated types |
+| `@KeySpace` | Inherits Spring Data's keyspace and persistent metadata |
+| `@AliasFor(...)` | Links `DomainKeyspace.value` to `KeySpace.value` |
 
-Có thể dùng annotation mới trên entity:
+You can apply the new annotation on an entity:
 
 ```java
 package com.example.keyvalue.customer;
@@ -147,22 +147,22 @@ public class Customer {
 }
 ```
 
-Lớp `Customer` không cần lặp lại `@KeySpace("customers")`. `@DomainKeyspace` cung cấp metadata đó thông qua `@KeySpace` và alias đã khai báo.
+The `Customer` class does not need to repeat `@KeySpace("customers")`. `@DomainKeyspace` supplies that metadata through `@KeySpace` and the declared alias.
 
-Nếu một entity khác dùng keyspace `orders`, cùng annotation vẫn có thể tái sử dụng:
+If another entity uses the `orders` keyspace, the same annotation can be reused:
 
 ```java
 @DomainKeyspace("orders")
 public class Order {
-    // ID và các thuộc tính của đơn hàng
+    // ID and order properties
 }
 ```
 
-Cách này phù hợp khi các entity thuộc cùng một quy ước annotation nhưng mỗi loại vẫn cần một keyspace riêng.
+This approach fits well when entities share a common annotation convention yet each type still needs its own keyspace.
 
-## 3. Đặt tên thuộc tính rõ nghĩa thay vì dùng value()
+## 3. Naming the Attribute Expressively Instead of Using `value()`
 
-Annotation tùy chỉnh không bắt buộc phải dùng thuộc tính `value`. Ta có thể đặt tên `keyspace` để mã nguồn dễ đọc hơn:
+A custom annotation does not have to use a `value` attribute. You can name it `keyspace` to make the source code easier to read:
 
 ```java
 package com.example.keyvalue.annotation;
@@ -187,7 +187,7 @@ public @interface StoreInKeyspace {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 @StoreInKeyspace(keyspace = "customers")
@@ -196,13 +196,13 @@ public class Customer {
 }
 ```
 
-Lúc này người đọc thấy rõ giá trị đang cấu hình là tên keyspace. Thuộc tính `keyspace` vẫn phải có kiểu và giá trị mặc định tương thích với thuộc tính meta mà nó alias.
+Now readers immediately see that the configured value is the keyspace name. The `keyspace` attribute must still have a type and default value compatible with the meta-attribute it aliases.
 
-Chỉ nên chọn một cách đặt tên nhất quán trong dự án. Nếu annotation chủ yếu dùng cho entity, `@DomainKeyspace("customers")` ngắn gọn; nếu có nhiều thuộc tính cấu hình, `keyspace = "customers"` thường dễ đọc hơn.
+Choose a single consistent naming style within a project. If the annotation is primarily used on entities, `@DomainKeyspace("customers")` is concise; if there are multiple configuration attributes, `keyspace = "customers"` is usually easier to read.
 
-## 4. Mối quan hệ alias giữa ba annotation
+## 4. Alias Relationships Among the Three Annotations
 
-Có thể mô tả chuỗi metadata như sau:
+The metadata chain can be illustrated as follows:
 
 ```mermaid
 flowchart TD
@@ -210,7 +210,7 @@ flowchart TD
     B["@KeySpace(value = 'customers')"]
     C["@Persistent(value = 'customers')"]
     D["Spring Data mapping metadata"]
-    E["Entity thuộc keyspace customers"]
+    E["Entity belongs to keyspace customers"]
 
     A -->|"@AliasFor"| B
     B -->|"alias metadata"| C
@@ -218,15 +218,15 @@ flowchart TD
     D --> E
 ```
 
-Đây là cách nhìn ở mức metadata đã hợp nhất. Annotation tùy chỉnh alias tới `KeySpace.value`; `@KeySpace` tiếp tục cung cấp quan hệ metadata persistent. Ứng dụng không cần tự đọc annotation bằng reflection để gán tên keyspace nếu đang dùng mapping infrastructure tương ứng của Spring Data.
+This is the view at the merged metadata level. The custom annotation aliases to `KeySpace.value`; `@KeySpace` in turn provides the persistent metadata relationship. The application does not need to manually read the annotation via reflection to assign the keyspace name when using Spring Data's corresponding mapping infrastructure.
 
-Điểm cần nhớ là `@AliasFor` không tự tạo quan hệ giữa mọi annotation có tên thuộc tính giống nhau. Phải khai báo rõ annotation meta đích và thuộc tính đích. Nếu chỉ viết `String value()` trong annotation tùy chỉnh mà không có alias, giá trị đó chỉ thuộc annotation tùy chỉnh; Spring không tự suy ra nó là `KeySpace.value`.
+Keep in mind that `@AliasFor` does not automatically create relationships between any two annotations that happen to share an attribute name. You must explicitly declare the target meta-annotation and target attribute. If you only write `String value()` in a custom annotation without an alias, that value belongs solely to the custom annotation; Spring will not infer it as `KeySpace.value`.
 
-## 5. Có cần đặt @Persistent trực tiếp trên annotation tùy chỉnh không?
+## 5. Do You Need to Place `@Persistent` Directly on the Custom Annotation?
 
-Trong trường hợp annotation tùy chỉnh được meta-annotate bằng `@KeySpace`, thông thường không cần đặt thêm `@Persistent` trực tiếp. `@KeySpace` đã mang metadata persistent của Spring Data.
+When a custom annotation is meta-annotated with `@KeySpace`, you normally do not need to also place `@Persistent` directly on it. `@KeySpace` already carries Spring Data's persistent metadata.
 
-Ví dụ nên dùng:
+Recommended example:
 
 ```java
 @Target(ElementType.TYPE)
@@ -238,13 +238,13 @@ public @interface DomainKeyspace {
 }
 ```
 
-Việc thêm đồng thời cả `@Persistent` và `@KeySpace` vào cùng annotation có thể tạo nhiều đường metadata tới cùng một loại annotation. Nó không cần thiết cho mục tiêu khai báo keyspace và có thể làm người đọc khó xác định nguồn giá trị được sử dụng.
+Adding both `@Persistent` and `@KeySpace` to the same annotation can create multiple metadata paths to the same annotation type. It is unnecessary for declaring a keyspace and can make it harder for readers to tell where the value comes from.
 
-Nếu mục tiêu chỉ là đánh dấu một kiểu persistent theo metadata chung mà không khai báo keyspace, có thể tạo annotation tổng hợp trên `@Persistent` riêng. Tuy nhiên, annotation đó không thay thế `@KeySpace` khi ứng dụng cần tên keyspace của Spring Data KeyValue.
+If the goal is solely to mark a persistent type with general metadata without declaring a keyspace, you can create a separate composed annotation on `@Persistent`. However, that annotation does not replace `@KeySpace` when the application needs a Spring Data KeyValue keyspace name.
 
-## 6. Dùng composed annotation cố định một keyspace
+## 6. Using a Composed Annotation That Fixes a Single Keyspace
 
-Một số miền nghiệp vụ có keyspace cố định. Khi đó, không cần công khai thuộc tính alias. Có thể tạo annotation chuyên biệt:
+Some business domains have a fixed keyspace. In that case, there is no need to expose an alias attribute. You can create a specialized annotation:
 
 ```java
 package com.example.keyvalue.annotation;
@@ -265,7 +265,7 @@ public @interface CustomerEntity {
 }
 ```
 
-Entity sử dụng annotation:
+Entity using the annotation:
 
 ```java
 @CustomerEntity
@@ -274,20 +274,20 @@ public class Customer {
 }
 ```
 
-Với cách này, keyspace luôn là `customers`. Không cần `@AliasFor` vì người dùng không được thay đổi giá trị đó. Đây là lựa chọn tốt khi muốn tạo stereotype annotation cố định cho một loại entity.
+With this approach, the keyspace is always `customers`. `@AliasFor` is unnecessary because callers are not meant to override that value. This is a good option when creating a fixed stereotype annotation for a specific entity type.
 
-So sánh hai cách:
+Comparing the two approaches:
 
-| Cách tạo | Có thuộc tính alias? | Khi nào phù hợp? |
+| Approach | Has Alias Attribute? | When Suitable? |
 |---|---:|---|
-| `@DomainKeyspace("customers")` | Có | Nhiều entity dùng cùng một annotation nhưng có keyspace khác nhau |
-| `@CustomerEntity` | Không | Keyspace được cố định theo loại entity |
+| `@DomainKeyspace("customers")` | Yes | Multiple entities share one annotation but have different keyspaces |
+| `@CustomerEntity` | No | The keyspace is fixed for a specific entity type |
 
-Không nên tạo một annotation cố định cho từng entity nếu tên keyspace có thể thay đổi thường xuyên hoặc có nhiều kiểu entity. Khi đó một annotation tổng quát có alias sẽ dễ mở rộng hơn.
+Do not create a dedicated fixed annotation for every entity if keyspace names change frequently or there are many entity types. In such cases, a general annotation with an alias is easier to scale.
 
-## 7. Sử dụng entity với KeyValueRepository
+## 7. Using the Entity with `KeyValueRepository`
 
-Composed annotation chỉ khai báo metadata cho entity. Để thao tác dữ liệu bằng repository, vẫn cần bật hạ tầng repository phù hợp. Với Map repositories, cấu hình có thể như sau:
+A composed annotation only declares metadata for the entity. To operate on data via a repository, you still need to enable the appropriate repository infrastructure. For Map repositories, the configuration can look like this:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -309,7 +309,7 @@ public interface CustomerRepository
 }
 ```
 
-Service sử dụng repository:
+Service using the repository:
 
 ```java
 import java.util.UUID;
@@ -336,19 +336,19 @@ public class CustomerService {
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Spring quét repository trong package được cấu hình.
-2. Mapping infrastructure đọc metadata của `Customer`.
-3. `@DomainKeyspace` được hợp nhất với `@KeySpace` và `@Persistent`.
-4. Tên keyspace `customers` được dùng khi adapter tổ chức entity.
-5. ID của entity xác định bản ghi bên trong keyspace đó.
+1. Spring scans repositories in the configured package.
+2. The mapping infrastructure reads `Customer` metadata.
+3. `@DomainKeyspace` is merged with `@KeySpace` and `@Persistent`.
+4. The keyspace name `customers` is used when the adapter organizes the entity.
+5. The entity's ID identifies the record inside that keyspace.
 
-Tên keyspace là metadata logic. Với Map adapter, dữ liệu được giữ trong cấu trúc Map trong bộ nhớ của JVM. Composed annotation không tạo database, không tạo bảng vật lý, không tự sinh ID và không làm dữ liệu bền vững sau khi tiến trình dừng.
+The keyspace name is logical metadata. With the Map adapter, data is kept in an in-memory Map structure inside the JVM. A composed annotation does not create a database, does not create physical tables, does not auto-generate IDs, and does not make data durable after the process stops.
 
-## 8. Đọc metadata đã hợp nhất trong kiểm thử
+## 8. Reading Merged Metadata in Tests
 
-Khi phát triển annotation tổng hợp, nên kiểm tra Spring có nhìn thấy giá trị keyspace mong muốn hay không. Có thể dùng API merged annotation của Spring Framework để kiểm tra metadata:
+When developing a composed annotation, verify that Spring sees the expected keyspace value. You can use Spring Framework's merged annotation API to check metadata:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -371,75 +371,75 @@ class DomainKeyspaceAnnotationTest {
 }
 ```
 
-Kiểm thử này xác nhận `Customer` có metadata `KeySpace` với giá trị `customers` thông qua composed annotation. Nó kiểm tra đúng điều cần thiết ở tầng annotation, độc lập với việc lưu dữ liệu.
+This test confirms that `Customer` exposes `KeySpace` metadata with the value `customers` through the composed annotation. It verifies exactly what is needed at the annotation level, independent of data persistence.
 
-Nếu dùng một phiên bản Spring Framework cũ hơn hoặc API merged annotation có khác biệt, hãy dùng API kiểm tra metadata được hỗ trợ ở phiên bản đó. Dự án nên quản lý phiên bản Spring Framework và Spring Data theo cùng ma trận tương thích.
+If using an older Spring Framework version or if the merged annotation API differs, use the metadata inspection API supported in that version. The project should manage Spring Framework and Spring Data versions according to the same compatibility matrix.
 
-Ngoài kiểm tra metadata, nên có kiểm thử repository lưu rồi đọc lại entity để xác nhận toàn bộ mapping và adapter hoạt động cùng nhau. Kiểm thử annotation không thay thế kiểm thử lưu trữ.
+In addition to metadata checks, include repository tests that save and read back the entity to confirm the full mapping and adapter work together. Annotation tests do not replace storage tests.
 
-## 9. Quy tắc và giới hạn của @AliasFor
+## 9. Rules and Limitations of `@AliasFor`
 
-Khi khai báo alias giữa annotation tùy chỉnh và meta-annotation, cần tuân thủ các điều kiện sau:
+When declaring aliases between a custom annotation and a meta-annotation, follow these conditions:
 
-- Thuộc tính alias phải có kiểu trả về tương thích với thuộc tính đích. Ví dụ `String` alias với `String`.
-- Giá trị mặc định của hai thuộc tính cần tương thích theo quy tắc của Spring `@AliasFor`.
-- Tên annotation đích phải đúng với annotation meta mà composed annotation đang sử dụng.
-- Tên thuộc tính đích phải tồn tại trên annotation meta.
-- Annotation tùy chỉnh cần được giữ ở runtime để Spring đọc metadata.
-- Nên giữ cấu trúc meta-annotation đơn giản, tránh nhiều lớp alias không cần thiết.
+- The alias attribute must have a return type compatible with the target attribute. For example, `String` aliases with `String`.
+- The default values of both attributes must be compatible according to Spring `@AliasFor` rules.
+- The target annotation name must match the meta-annotation placed on the composed annotation.
+- The target attribute name must exist on the meta-annotation.
+- The custom annotation must be retained at runtime so Spring can read metadata.
+- Keep the meta-annotation structure simple, avoiding unnecessary layers of aliases.
 
-Ví dụ lỗi: alias nhầm annotation đích:
+Error example: aliasing the wrong target annotation:
 
 ```java
 @AliasFor(annotation = Persistent.class, attribute = "keyspace")
 String value() default "";
 ```
 
-Nếu `Persistent` không có thuộc tính `keyspace`, cấu hình alias sẽ không hợp lệ. Trong ví dụ `@DomainKeyspace`, thuộc tính đích đúng là `KeySpace.value`.
+If `Persistent` does not have a `keyspace` attribute, the alias configuration is invalid. In the `@DomainKeyspace` example, the correct target attribute is `KeySpace.value`.
 
-Một lỗi khác là dùng thuộc tính `String keyspace()` nhưng lại ghi `@AliasFor(annotation = KeySpace.class, attribute = "name")` trong khi `KeySpace` không khai báo `name`. Spring có thể phát hiện lỗi khi phân tích annotation metadata; cần đọc đầy đủ nguyên nhân gốc thay vì chỉ đổi tên thuộc tính tùy ý.
+Another error is declaring `String keyspace()` while writing `@AliasFor(annotation = KeySpace.class, attribute = "name")` when `KeySpace` does not declare `name`. Spring can detect such errors when parsing annotation metadata; always read the full root cause rather than randomly renaming attributes.
 
-Nếu một composed annotation có nhiều thuộc tính alias tới cùng một meta-annotation, hãy thiết kế quan hệ alias theo quy tắc Spring và tránh để nhiều thuộc tính cùng điều khiển một giá trị nếu không có lý do rõ ràng.
+If a composed annotation has multiple attributes aliasing to the same meta-annotation, design the alias relationships according to Spring's rules and avoid letting multiple attributes control the same value without a clear reason.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| `@Persistent` tự tạo keyspace | `@Persistent` đánh dấu metadata persistent; `@KeySpace` cung cấp metadata keyspace |
-| Chỉ đặt thuộc tính `value` là Spring tự hiểu keyspace | Phải dùng `@AliasFor` để nối thuộc tính của composed annotation với meta-annotation |
-| `@AliasFor` tạo ra database hoặc bảng | Nó chỉ mô tả quan hệ alias giữa các thuộc tính annotation |
-| Composed annotation tự bật repository | Vẫn cần cấu hình repository hoặc template tương ứng |
-| `@KeySpace` sinh ID | ID cần được cấp theo cơ chế phù hợp; `@Id` chỉ đánh dấu trường định danh |
-| Keyspace là tên bảng vật lý | Keyspace là nhóm logic; adapter/backend quyết định cách biểu diễn |
-| Dùng Map adapter thì dữ liệu tự bền vững | Map adapter lưu trong bộ nhớ JVM và dữ liệu mất khi tiến trình kết thúc |
+| `@Persistent` creates a keyspace by itself | `@Persistent` marks persistent metadata; `@KeySpace` provides keyspace metadata |
+| Simply declaring a `value` attribute makes Spring infer the keyspace | You must use `@AliasFor` to link the composed annotation attribute to the meta-annotation |
+| `@AliasFor` creates a database or table | It only describes alias relationships between annotation attributes |
+| A composed annotation automatically enables repositories | You still need to configure the corresponding repositories or templates |
+| `@KeySpace` generates IDs | IDs must be supplied by an appropriate mechanism; `@Id` only marks the identifier field |
+| A keyspace is a physical table name | A keyspace is a logical group; the adapter/backend determines the representation |
+| Using the Map adapter makes data durable automatically | The Map adapter stores in JVM memory and data is lost when the process stops |
 
-## 11. Khi nào nên tạo composed annotation?
+## 11. When Should You Create a Composed Annotation?
 
-Nên tạo composed annotation khi:
+Create a composed annotation when:
 
-- Nhiều entity cần tuân theo cùng quy ước metadata.
-- Tên keyspace cần được cấu hình ở một vị trí rõ ràng.
-- Dự án muốn dùng thuật ngữ miền nghiệp vụ thay cho annotation hạ tầng ở mọi entity.
-- Cần chuẩn hóa cách đánh dấu entity trong nhiều package hoặc module.
-- Muốn thay đổi cách biểu diễn metadata ở một nơi mà không sửa từng entity.
+- Multiple entities must follow the same metadata convention.
+- Keyspace names need to be configured in a clear, centralized style.
+- The project wants to use domain terminology instead of infrastructure annotations on every entity.
+- Entity marking needs to be standardized across multiple packages or modules.
+- You want to adjust metadata representation in one place without editing every entity.
 
-Không cần tạo composed annotation nếu dự án chỉ có một hoặc hai entity và `@KeySpace` trực tiếp đã đủ rõ. Annotation tổng hợp cũng không nên che giấu các quy tắc quan trọng khiến người đọc khó hiểu entity được lưu ở đâu.
+There is no need to create a composed annotation if the project only has one or two entities and `@KeySpace` directly is already clear enough. A composed annotation should also not obscure important rules that make it hard for readers to tell where an entity is stored.
 
-Một quy ước dễ duy trì là dùng `@DomainKeyspace` cho keyspace có thể cấu hình, dùng annotation chuyên biệt như `@CustomerEntity` khi keyspace cố định, và chỉ dùng `@AliasFor` ở những thuộc tính thật sự cần ánh xạ tới metadata meta.
+A maintainable convention is to use `@DomainKeyspace` for configurable keyspaces, use a specialized annotation such as `@CustomerEntity` when the keyspace is fixed, and use `@AliasFor` only on attributes that genuinely need to map to meta-annotation metadata.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-Trước khi đưa annotation tùy chỉnh vào dự án, hãy xác nhận:
+Before introducing a custom annotation into a project, confirm:
 
-1. Annotation được đặt trong package dùng chung và có tên phản ánh đúng ý nghĩa.
-2. `@Retention(RetentionPolicy.RUNTIME)` được khai báo.
-3. `@Target(ElementType.TYPE)` phù hợp với nơi entity sẽ sử dụng.
-4. Annotation tùy chỉnh được meta-annotate bằng `@KeySpace`.
-5. Thuộc tính cấu hình được alias chính xác tới `KeySpace.value`.
-6. Không thêm `@Persistent` lặp lại nếu `@KeySpace` đã cung cấp metadata persistent.
-7. Kiểm thử merged annotation xác nhận đúng giá trị keyspace.
-8. Kiểm thử repository xác nhận mapping và adapter lưu/đọc entity đúng.
-9. Đã xác định adapter thực tế và hiểu nơi dữ liệu được lưu.
-10. Đã kiểm tra tương thích phiên bản Spring Framework và Spring Data.
+1. The annotation is placed in a shared package and has a name reflecting its exact meaning.
+2. `@Retention(RetentionPolicy.RUNTIME)` is declared.
+3. `@Target(ElementType.TYPE)` matches where entities will apply it.
+4. The custom annotation is meta-annotated with `@KeySpace`.
+5. The configuration attribute is accurately aliased to `KeySpace.value`.
+6. `@Persistent` is not redundantly added if `@KeySpace` already provides persistent metadata.
+7. Merged annotation tests confirm the expected keyspace value.
+8. Repository tests confirm the mapping and adapter save/read entities properly.
+9. The actual adapter is identified and where data is stored is understood.
+10. Spring Framework and Spring Data version compatibility has been verified.
 
-Composed annotation giúp chuẩn hóa metadata của entity và giảm lặp lại trong mã nguồn. Khi kết hợp `@KeySpace`, `@Persistent` và `@AliasFor` đúng cách, ứng dụng có thể đặt tên keyspace theo ngôn ngữ miền nghiệp vụ mà vẫn giữ được khả năng nhận diện entity của Spring Data. Hãy kiểm tra metadata đã hợp nhất và hành vi repository để bảo đảm annotation mới thực sự được mapping infrastructure sử dụng.
+Composed annotations help standardize entity metadata and reduce repetition in source code. When combining `@KeySpace`, `@Persistent`, and `@AliasFor` properly, an application can name keyspaces in business-domain language while retaining Spring Data's entity discovery capabilities. Always verify merged metadata and repository behavior to ensure the new annotation is actually picked up by the mapping infrastructure.

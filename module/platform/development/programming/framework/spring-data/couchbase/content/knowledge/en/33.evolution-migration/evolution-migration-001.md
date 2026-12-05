@@ -1,12 +1,12 @@
-# Quản lý phiên bản tài liệu trong cơ sở dữ liệu không có lược đồ cứng
+# Document Versioning in a Database Without a Rigid Schema
 
-## 1. Vì sao Couchbase linh hoạt về lược đồ nhưng ứng dụng vẫn cần quản lý phiên bản?
+## 1. Why Does Couchbase Have a Flexible Schema While Applications Still Need Versioning?
 
-Couchbase lưu document JSON mà không yêu cầu mọi document trong cùng collection có cấu trúc field giống hệt nhau. Trong một hệ thống dùng Spring Data Couchbase, điều này giúp thêm thuộc tính mới mà không cần thực hiện một câu lệnh `ALTER TABLE` kiểu cơ sở dữ liệu quan hệ. Tuy nhiên, **không có lược đồ cứng ở tầng lưu trữ không có nghĩa là không có hợp đồng dữ liệu**.
+Couchbase stores JSON documents without requiring every document in the same collection to share the exact same field structure. In a system using Spring Data Couchbase, this makes it possible to add new attributes without running a relational-style `ALTER TABLE` statement. However, **having no rigid schema at the storage layer does not mean having no data contract**.
 
-Một hệ thống đào tạo có thể lưu learner theo hai dạng:
+A training platform might store a learner in two forms:
 
-**Document cũ — phiên bản lược đồ 1 (v1):**
+**Old document — schema version 1 (v1):**
 
 ```json
 {
@@ -19,7 +19,7 @@ Một hệ thống đào tạo có thể lưu learner theo hai dạng:
 }
 ```
 
-**Document mới — phiên bản lược đồ 2 (v2):**
+**New document — schema version 2 (v2):**
 
 ```json
 {
@@ -38,102 +38,102 @@ Một hệ thống đào tạo có thể lưu learner theo hai dạng:
 }
 ```
 
-Nếu code mới chỉ đọc `profile.displayName`, learner v1 có thể hiện tên rỗng. Nếu code cũ chỉ sửa `name`, document v2 không còn field `name` có thể khiến service cũ ghi dữ liệu sai. Nếu một job migration thay body bằng JSON chỉ có các field nó nhận biết, nó có thể xóa các field do service mới thêm. Đây là các lỗi **tương thích lược đồ (schema compatibility)**, không chỉ là lỗi parse JSON.
+If new code only reads `profile.displayName`, a v1 learner may show an empty name. If old code only updates `name`, a v2 document that no longer has the `name` field may cause the old service to write incorrect data. If a migration job replaces the body with JSON containing only the fields it recognizes, it can wipe out fields added by a newer service. These are **schema compatibility** bugs, not merely JSON parsing bugs.
 
-Trong module **SPRING_DATA_COUCHBASE**, quản lý tiến hóa dữ liệu phải đặt trong toàn bộ tầng truy cập: document mapping, Repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, index, CAS, TTL, transaction, API reactive và vận hành.
+In the **SPRING_DATA_COUCHBASE** module, managing data evolution must span the entire data access stack: document mapping, Repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, indexes, CAS, TTL, transactions, reactive APIs, and operations.
 
-> **Nguyên tắc:** lược đồ có thể linh hoạt trong database, nhưng contract giữa document, ứng dụng, API và các tác vụ di trú phải được quản lý có chủ đích.
+> **Principle:** the schema may be flexible in the database, but the contract between documents, applications, APIs, and migration tasks must be intentionally managed.
 
-### 1.1. Mục tiêu bài học
+### 1.1. Lesson Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **schema version** với CAS/`@Version`, version ứng dụng và thời điểm cập nhật.
-- Thiết kế trường `schemaVersion` và quy tắc cho document chưa có trường đó.
-- Đọc nhiều dạng document trong giai đoạn chuyển tiếp mà không phá vỡ dữ liệu.
-- Chọn **expand–migrate–contract**, lazy migration, backfill hay copy/dual-read phù hợp.
-- Viết chuyển đổi v1 → v2 bảo toàn field, có khả năng kiểm thử và xử lý trường hợp không chuyển đổi được.
-- Áp dụng CAS cho việc cập nhật lược đồ khi vẫn có writer khác hoạt động.
-- Lập kế hoạch index/SQL++, rollback, quan sát, TTL, transaction và tính tương thích giữa các phiên bản ứng dụng.
+- Distinguish **schema version** from CAS/`@Version`, application release version, and update timestamps.
+- Design the `schemaVersion` field and rules for documents that do not yet have that field.
+- Read multiple document shapes during transition periods without corrupting data.
+- Choose appropriately among **expand–migrate–contract**, lazy migration, backfill, or copy/dual-read.
+- Write v1 → v2 transformations that preserve fields, are testable, and handle unconvertible cases.
+- Apply CAS to schema updates while other writers remain active.
+- Plan for indexes/SQL++, rollbacks, observability, TTL, transactions, and compatibility across application versions.
 
-## 2. Bốn loại “version” rất dễ nhầm
+## 2. Four Easily Confused Types of “Version”
 
-Một document có thể đồng thời mang bốn loại thông tin phiên bản:
+A document can simultaneously carry four types of version information:
 
-| Khái niệm | Ví dụ | Câu hỏi nó trả lời | Ai quản lý? |
+| Concept | Example | Question it answers | Who manages it? |
 | --- | --- | --- | --- |
-| **Schema version** | `schemaVersion: 2` trong JSON | Body này theo hợp đồng cấu trúc nào? | Ứng dụng/quy trình migration |
-| **CAS / `@Version`** | Token 64 bit metadata | Body đã thay đổi từ lần đọc hay chưa? | Couchbase, Spring Data ánh xạ |
-| **Application release** | `learning-api 3.4.0` | Mã đang chạy có khả năng đọc/ghi format nào? | Quy trình phát hành |
-| **Business revision** | `policyRevision: 12` | Quy tắc nghiệp vụ đã được phê duyệt ở lần nào? | Domain/application |
+| **Schema version** | `schemaVersion: 2` in JSON | Which structural contract does this body follow? | Application/migration process |
+| **CAS / `@Version`** | 64-bit metadata token | Has the body changed since it was read? | Couchbase, mapped by Spring Data |
+| **Application release** | `learning-api 3.4.0` | Which formats can the running code read/write? | Release process |
+| **Business revision** | `policyRevision: 12` | Which approved iteration of business rules applies? | Domain/application |
 
-**CAS không phải schema version.** Một document v1 có thể được cập nhật hàng nghìn lần; CAS đổi nhưng `schemaVersion` vẫn là 1. Một bước di trú v1 → v2 làm CAS đổi, nhưng không thể suy phiên bản lược đồ từ giá trị CAS.
+**CAS is not a schema version.** A v1 document may be updated thousands of times; its CAS changes while `schemaVersion` remains 1. A v1 → v2 migration step changes CAS, but you cannot infer the schema version from a CAS value.
 
-Trong Spring Data Couchbase:
+In Spring Data Couchbase:
 
 ```java
 import org.springframework.data.annotation.Version;
 
 @Version
-private Long casVersion; // Metadata CAS, không phải schemaVersion.
+private Long casVersion; // CAS metadata, not schemaVersion.
 ```
 
-Trường quản lý format nên là field domain thông thường:
+The format-management field should be a regular domain field:
 
 ```java
-private Integer schemaVersion; // Có thể được lưu trong JSON body.
+private Integer schemaVersion; // Can be stored in the JSON body.
 ```
 
-Nếu chọn tên `version` cho schema version, rất dễ va chạm về ý nghĩa với `@Version` và nhầm lẫn trong API, mapper hoặc tài liệu kỹ thuật. Đặt tên rõ **`schemaVersion`** và **`casVersion`** sẽ giảm rủi ro.
+If you name the schema version `version`, it easily collides semantically with `@Version` and causes confusion in APIs, mappers, or technical documentation. Clear naming such as **`schemaVersion`** and **`casVersion`** reduces that risk.
 
-### 2.1. Vì sao `updatedAt` không thay thế schemaVersion?
+### 2.1. Why Does `updatedAt` Not Replace schemaVersion?
 
-Timestamp có thể bị sai giờ hệ thống, bị import lại hoặc không đổi khi sửa lược đồ. Một document được tạo năm trước có thể đã được migrate sang format mới; một document mới có thể được tạo bởi ứng dụng cũ trong quá trình rolling deployment. Do đó **thời gian tạo/cập nhật không xác định format**.
+Timestamps can be affected by system clock skew, re-imports, or remain unchanged during schema edits. A document created a year ago might already be migrated to the new format; a new document might be created by an older application instance during a rolling deployment. Therefore, **creation/update timestamps do not determine the format**.
 
-### 2.2. Có phải mọi document đều cần schemaVersion?
+### 2.2. Does Every Document Need schemaVersion?
 
-Không nhất thiết. Nếu mọi reader/writer đều hiểu một format duy nhất và dữ liệu tồn tại ngắn, việc lưu version riêng có thể không đáng chi phí. Nhưng khi document có tuổi thọ dài, nhiều service/phát hành cùng truy cập, có thay đổi không tương thích hoặc backfill kéo dài, **version tường minh là một công cụ đơn giản và có thể kiểm chứng**.
+Not necessarily. If all readers and writers understand a single format and the data is short-lived, storing a separate version may not be worth the overhead. However, when documents are long-lived, accessed concurrently by multiple services/releases, undergo incompatible changes, or require long-running backfills, **an explicit version is a simple and verifiable tool**.
 
-## 3. Phân loại thay đổi lược đồ theo mức tương thích
+## 3. Classifying Schema Changes by Compatibility Level
 
-Không phải mọi thay đổi đều cần một cuộc di trú lớn:
+Not every change requires a major migration:
 
-| Thay đổi | Rủi ro | Cách tiếp cận ban đầu |
+| Change | Risk | Initial approach |
 | --- | --- | --- |
-| Thêm field **optional** | Reader cũ thường bỏ qua được; reader mới phải chịu được MISSING | Expand và mặc định hợp lệ |
-| Thêm field bắt buộc | Document cũ thiếu giá trị | Tạm optional, backfill rồi mới enforce |
-| Đổi tên `name` thành `profile.displayName` | Reader cũ và query cũ có thể không đọc được | Dual-read/compatibility, migration |
-| Đổi kiểu `"120"` → `120` | Converter/query/index có thể sai | Chuyển đổi có validation và kiểm soát lỗi |
-| Chuyển field phẳng thành nested | DTO/query/index thay đổi | Expand, dual-read, backfill, contract |
-| Tách một document thành nhiều document | Thay đổi atomicity, key, query | Workflow/transaction và cutover |
-| Đổi document ID/key format | Ảnh hưởng reference, lookup, idempotency | Alias/redirect/dual-read, không “rename” mù |
-| Đổi scope/collection | Có thể cần copy và chuyển writer | Chuyển tuyến truy cập/di trú dữ liệu |
-| Xóa field | Reader/job cũ có thể còn phụ thuộc | Chỉ contract sau khi xác minh usage |
-| Thêm hoặc thay discriminator | Mapping polymorphic có thể sai | Compatibility giữa converter và dữ liệu |
+| Add an **optional** field | Old readers usually ignore it; new readers must tolerate MISSING | Expand with valid defaults |
+| Add a required field | Old documents lack a value | Keep temporarily optional, backfill, then enforce |
+| Rename `name` to `profile.displayName` | Old readers and old queries may fail to read it | Dual-read/compatibility, migration |
+| Change type `"120"` → `120` | Converters/queries/indexes may break | Convert with validation and error handling |
+| Move flat fields into nested objects | DTOs/queries/indexes change | Expand, dual-read, backfill, contract |
+| Split one document into multiple documents | Changes atomicity, keys, queries | Workflow/transactions and cutover |
+| Change document ID/key format | Affects references, lookups, idempotency | Alias/redirect/dual-read; do not blindly “rename” |
+| Change scope/collection | May require copying and switching writers | Route access / migrate data |
+| Remove a field | Old readers/jobs may still depend on it | Contract only after verifying usage |
+| Add or change a discriminator | Polymorphic mapping may break | Compatibility between converter and data |
 
-Khi thay đổi chỉ là **một field tùy chọn mới**, có thể không cần cập nhật ngay tất cả document. Khi thay đổi làm code cũ không đọc/ghi được, phải xây dựng **giai đoạn tương thích**.
+When a change is only **a new optional field**, you may not need to update all documents immediately. When a change prevents old code from reading or writing, you must establish a **compatibility phase**.
 
-### 3.1. MISSING khác NULL và giá trị mặc định
+### 3.1. MISSING Differs from NULL and Default Values
 
-Trong JSON/Couchbase SQL++, field có thể:
+In JSON/Couchbase SQL++, a field can be:
 
-- **MISSING**: chưa tồn tại trong document.
-- **NULL**: tồn tại nhưng giá trị là `null`.
-- **Giá trị rõ ràng**: ví dụ `false`, `0`, `""` hoặc object rỗng.
+- **MISSING**: does not exist in the document.
+- **NULL**: exists, with value `null`.
+- **An explicit value**: e.g., `false`, `0`, `""`, or an empty object.
 
-Không coi ba trạng thái này tương đương trong mọi nghiệp vụ.
+Do not treat these three states as equivalent across all business logic.
 
-Ví dụ:
+For example:
 
 ```json
 {"preferences": {"emailUpdates": false}}
 ```
 
-`false` có thể là lựa chọn hoặc mặc định an toàn được xác định khi migration; trong khi `preferences` MISSING biểu thị chưa có dữ liệu. **Không tự biến field thiếu thành opt-in = true**, nhất là với lựa chọn quyền riêng tư/tiếp thị.
+`false` may represent an explicit user choice or an approved safe default assigned during migration; whereas a MISSING `preferences` field indicates no data exists yet. **Do not automatically turn a missing field into opt-in = true**, especially for privacy or marketing preferences.
 
-Trong Java, kiểu primitive `boolean` có default `false`, nhưng `false` không cho biết field thật sự có mặt trong JSON hay chỉ do mapper tạo ra. Khi cần phân biệt, dùng kiểu nullable hoặc converter/validation có chủ đích.
+In Java, a primitive `boolean` defaults to `false`, but `false` does not tell you whether the field was actually present in JSON or synthesized by the mapper. When you need to distinguish them, use a nullable type or deliberate converter/validation logic.
 
-Khi cần **thống kê** theo version trên dữ liệu legacy, SQL++ có thể biểu diễn một giá trị đọc thay thế, ví dụ:
+When you need **statistics** by version on legacy data, SQL++ can compute a fallback display value, for example:
 
 ```sql
 SELECT META(d).id AS documentId,
@@ -142,11 +142,11 @@ FROM `learning`.`training`.`learners` AS d
 WHERE d.documentType = "learner";
 ```
 
-`IFMISSINGORNULL` trong truy vấn chỉ tạo **giá trị biểu diễn khi đọc**; nó không ghi `schemaVersion=1` vào document và không xác minh rằng mọi document thiếu version thật sự thuộc v1. Quy tắc mặc định phải được chấp nhận dựa trên dữ liệu và loại document trước khi dùng cho migration.
+`IFMISSINGORNULL` in a query only produces a **computed read-time representation**; it does not write `schemaVersion=1` into the document and does not verify that every versionless document is truly v1. Default rules must be validated against the actual data and document type before being used for migration.
 
-## 4. Quy ước trường phiên bản và version mặc định cho dữ liệu legacy
+## 4. Version Field Conventions and Default Versions for Legacy Data
 
-Một quy ước đơn giản:
+A simple convention:
 
 ```json
 {
@@ -157,22 +157,22 @@ Một quy ước đơn giản:
 }
 ```
 
-Quy tắc:
+Rules:
 
-1. `schemaVersion` là **số nguyên dương** mô tả contract của **loại document**.
-2. Mỗi bước chuyển đổi nêu rõ nguồn/đích, ví dụ `Learner v1 → Learner v2`.
-3. Writer mới ghi **phiên bản cụ thể mà nó hỗ trợ**, không ghi “latest” mơ hồ.
-4. Reader phải quyết định có chấp nhận `v1`, `v2`, unknown future version hay không.
-5. Document legacy không có trường version chỉ được coi là `v1` khi quy ước đó đã được chứng minh đúng cho **toàn bộ tập dữ liệu liên quan**.
-6. Không tự hạ cấp document future version rồi ghi lại vì có thể xóa field mới.
+1. `schemaVersion` is a **positive integer** describing the contract of the **document type**.
+2. Each conversion step specifies its source and target, e.g., `Learner v1 → Learner v2`.
+3. New writers write the **specific version they support**, not an ambiguous “latest”.
+4. Readers must decide whether to accept `v1`, `v2`, or an unknown future version.
+5. Legacy documents lacking the version field should only be treated as `v1` when that convention has been proven true for the **entire relevant dataset**.
+6. Never downgrade a future-version document and write it back, as that can drop new fields.
 
-**Không có một bảng schemaVersion toàn cluster bắt buộc**. Một collection có thể chứa nhiều document type; mỗi type có thể có tiến hóa riêng. Chẳng hạn Learner v2 không liên quan Order v2.
+**There is no mandatory cluster-wide schemaVersion table.** A single collection may hold multiple document types, and each type can evolve independently. For instance, Learner v2 has nothing to do with Order v2.
 
-### 4.1. Quy tắc cho document chưa có version
+### 4.1. Rules for Documents Without a Version
 
-Giả sử một collection cũ có hai dạng JSON. Không được mặc định tất cả document thiếu `schemaVersion` là Learner v1 nếu có cả audit event hoặc enrollment.
+Suppose a legacy collection contains two JSON shapes. You must not assume every document missing `schemaVersion` is Learner v1 if the collection also contains audit events or enrollments.
 
-Dùng bộ lọc định danh đáng tin cậy:
+Use a reliable identifying filter:
 
 ```sql
 SELECT META(d).id AS documentId,
@@ -183,19 +183,19 @@ WHERE d.documentType = "learner"
   AND d.tenantId = $tenantId;
 ```
 
-Nếu dữ liệu legacy cũng thiếu `documentType`, cần xác định dạng document qua namespace key, collection, field đặc trưng hoặc manifest đã được kiểm chứng. **Không bịa một quy tắc suy đoán rồi ghi đè document không khớp.**
+If legacy data also lacks `documentType`, identify the document shape via key namespace, collection, distinguishing fields, or a verified manifest. **Do not invent a heuristic rule and overwrite non-matching documents.**
 
-## 5. Mô hình tiến hóa v1 → v2 có thể hiểu và kiểm thử
+## 5. An Understandable and Testable v1 → v2 Evolution Model
 
-Giả sử hệ thống quyết định:
+Suppose the system decides:
 
-- `name` chuyển thành `profile.displayName`.
-- `phone` chuyển thành `profile.phoneNumber`.
-- Thêm `preferences.emailUpdates` với mặc định `false` đã được nghiệp vụ phê duyệt.
-- Giữ nguyên `documentType`, `tenantId`, `learnerId`, `active` và các field chưa biết.
-- Gán `schemaVersion = 2` **sau khi** xây dựng body v2 hợp lệ.
+- `name` moves to `profile.displayName`.
+- `phone` moves to `profile.phoneNumber`.
+- Add `preferences.emailUpdates` with a business-approved default of `false`.
+- Preserve `documentType`, `tenantId`, `learnerId`, `active`, and unknown fields.
+- Set `schemaVersion = 2` **after** constructing a valid v2 body.
 
-### 5.1. Quy tắc chuyển đổi
+### 5.1. Conversion Rules
 
 ```text
 Input v1:
@@ -211,11 +211,11 @@ Output v2:
   schemaVersion=2
 ```
 
-Không có ý nghĩa nghiệp vụ nào cho việc biến một `name` trống thành `"Unknown"` mà không được quy định; nếu thiếu dữ liệu bắt buộc, hãy **cách ly document để xử lý** hoặc thực hiện policy làm sạch dữ liệu được phê duyệt.
+There is no business sense in turning an empty `name` into `"Unknown"` without an explicit rule; if required data is missing, **quarantine the document for handling** or apply an approved data-cleansing policy.
 
-### 5.2. Hàm upcast pure ở ranh giới JSON
+### 5.2. Pure Upcast Function at the JSON Boundary
 
-Một hướng dễ kiểm soát là chuyển đổi JSON ở adapter, giữ riêng logic chuyển schema với logic ghi database:
+A controllable approach is to transform JSON at the adapter layer, separating schema-conversion logic from database write logic:
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -228,22 +228,22 @@ public final class LearnerV1ToV2 {
         int version = declared == null ? 1 : declared;
 
         if (version == 2) {
-            // Bản v2 giữ nguyên; không tự hạ cấp.
+            // Keep v2 as is; do not downgrade.
             return JsonObject.fromJson(source.toString());
         }
         if (version != 1) {
             throw new UnsupportedSchemaVersionException(version);
         }
         if (!"learner".equals(source.getString("documentType"))) {
-            throw new IllegalArgumentException("Không phải learner");
+            throw new IllegalArgumentException("Not a learner");
         }
 
         String name = source.getString("name");
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Learner v1 thiếu name");
+            throw new IllegalArgumentException("Learner v1 is missing name");
         }
 
-        // Sao chép toàn bộ JSON trước, không mutate source.
+        // Copy the entire JSON first; do not mutate source.
         JsonObject target = JsonObject.fromJson(source.toString());
 
         JsonObject profile = JsonObject.create()
@@ -264,134 +264,134 @@ public final class LearnerV1ToV2 {
 final class UnsupportedSchemaVersionException
         extends RuntimeException {
     UnsupportedSchemaVersionException(int version) {
-        super("Không hỗ trợ learner schemaVersion=" + version);
+        super("Unsupported learner schemaVersion=" + version);
     }
 }
 ```
 
-Hàm chuyển đổi:
+This conversion function:
 
-- Không đọc/ghi Couchbase: dễ unit test.
-- Copy JSON thay vì dựng object chỉ gồm một vài field, giảm nguy cơ mất dữ liệu không biết trước.
-- Không tự gán CAS.
-- Chỉ chấp nhận version xác định và loại document xác định.
-- Có thể gọi nhiều lần trên v2 mà không làm phát sinh thay đổi nội dung theo quy ước.
-- Cố tình không đưa dữ liệu thiếu `name` thành bản v2 có vẻ hợp lệ.
+- Does not read/write Couchbase: easy to unit test.
+- Copies the JSON instead of building an object from just a few fields, reducing the risk of losing unexpected data.
+- Does not synthesize or alter CAS.
+- Accepts only known versions and document types.
+- Can be called repeatedly on v2 without causing unintended content changes by convention.
+- Intentionally avoids turning data missing `name` into a seemingly valid v2 document.
 
-**Giới hạn cần thiết kế thêm:** nếu v1 đã có field `profile` hoặc `preferences` vì các writer cũ ghi không đồng nhất, hàm này có thể ghi đè field đó. Production cần quy tắc giải quyết xung đột giữa field cũ/mới, phát hiện dữ liệu bất thường, và test với đầy đủ các biến thể thực tế.
+**Limitation requiring further design:** if a v1 document already contains `profile` or `preferences` due to inconsistent legacy writers, this function could overwrite those fields. Production code needs conflict-resolution rules between old and new fields, anomaly detection, and tests covering all real-world variants.
 
-### 5.3. Không xóa field legacy quá sớm
+### 5.3. Do Not Remove Legacy Fields Too Early
 
-Hàm ở trên minh họa phép **upcast đầy đủ** sang v2 sau khi đã quyết định ngừng phụ thuộc field cũ. Khi chạy rolling deployment có writer v1, có thể cần giai đoạn **chưa xóa `name` và `phone`**, hoặc dùng một contract dual-read/dual-write được kiểm soát. Không áp dụng trực tiếp một hàm “v2 only” vào toàn bộ dữ liệu khi còn service chỉ hiểu v1.
+The function above demonstrates a **full upcast** to v2 after deciding to stop relying on old fields. During a rolling deployment where v1 writers are still active, you may need a phase that **retains `name` and `phone`**, or uses a controlled dual-read/dual-write contract. Do not apply a “v2 only” function directly across all data while services that only understand v1 are still running.
 
-## 6. Phân biệt chuyển đổi khi đọc và di trú bền vững
+## 6. Distinguishing Read-Time Conversion from Persistent Migration
 
-**Read upcasting**: lúc đọc body v1, tạo view/domain object theo cấu trúc v2 **trong bộ nhớ**, nhưng không nhất thiết ghi document trở lại Couchbase.
+**Read upcasting**: when reading a v1 body, build a v2-structured view/domain object **in memory**, without necessarily writing the document back to Couchbase.
 
-**Persistent migration**: thực sự ghi document v2 vào database, làm thay đổi body và CAS, có thể ảnh hưởng TTL, index, audit và các writer khác.
+**Persistent migration**: actually writing the v2 document to the database, changing the body and CAS, and potentially affecting TTL, indexes, audit logs, and other writers.
 
 ```mermaid
 flowchart LR
-    A["Document v1 trong Couchbase"] --> B["Reader tương thích v1/v2"]
-    B --> C["Upcast trong bộ nhớ"]
-    C --> D["Domain model hiện tại"]
-    A -. "Backfill/migration riêng" .-> E["Document v2 được ghi bền vững"]
+    A["Document v1 in Couchbase"] --> B["v1/v2-compatible reader"]
+    B --> C["In-memory upcast"]
+    C --> D["Current domain model"]
+    A -. "Separate backfill/migration" .-> E["Persisted v2 document"]
     E --> B
 ```
 
-Ưu điểm của **read upcast**:
+Advantages of **read upcast**:
 
-- Triển khai code đọc format mới trước, giảm phụ thuộc vào tốc độ backfill.
-- Cho phép rolling deployment và rollback một số thay đổi.
-- Không phát sinh mutation/TTL thay đổi chỉ vì ai đó GET document.
-- Có thể phát hiện invalid version và báo lỗi có cấu trúc.
+- Deploy code that reads the new format first, reducing dependency on backfill speed.
+- Enables rolling deployments and rollback for certain changes.
+- Avoids generating mutations or altering TTL just because someone called GET on a document.
+- Can detect invalid versions and report structured errors.
 
-Hạn chế:
+Limitations:
 
-- Mỗi lần đọc legacy tốn conversion.
-- Nếu còn rất nhiều v1, complex query/index phải hỗ trợ cả hai dạng.
-- Ghi trở lại document phải có chiến lược rõ, tránh hạ cấp hoặc mất field.
-- Không đủ để loại bỏ code cũ khi chưa migrate hoặc chưa ngừng legacy writers.
+- Every legacy read incurs conversion overhead.
+- If many v1 documents remain, complex queries/indexes must support both shapes.
+- Writing the document back requires a clear strategy to avoid downgrades or field loss.
+- Not sufficient on its own to delete old code until migration completes or legacy writers are retired.
 
-### 6.1. Không tự động “migrate on every read” thiếu kiểm soát
+### 6.1. Do Not Automatically “Migrate on Every Read” Without Safeguards
 
-Viết lại document ngay trong một GET có thể:
+Rewriting a document inside a GET can:
 
-- Tăng tải mutation bất ngờ khi traffic đọc lớn.
-- Thay CAS khiến một writer khác đang update bị conflict.
-- Động tới expiry/TTL và metadata.
-- Gây timeout/latency cho endpoint chỉ cần đọc.
-- Tạo retry storm nếu nhiều reader cùng nâng một document.
+- Cause an unexpected mutation spike under heavy read traffic.
+- Change CAS and cause another active writer's update to conflict.
+- Affect expiry/TTL and metadata.
+- Cause timeouts/latency spikes on read-only endpoints.
+- Trigger a retry storm if multiple readers upgrade the same document simultaneously.
 
-Nếu muốn lazy migration, phải đặt **ngân sách, CAS condition, observability và recovery**; không chỉ đặt một lệnh `save` bên trong getter.
+If you want lazy migration, you must establish **a budget, CAS condition, observability, and recovery**; never just drop a `save` call inside a getter.
 
-## 7. Các chiến lược tiến hóa lược đồ phổ biến
+## 7. Common Schema Evolution Strategies
 
-| Chiến lược | Cách làm | Ưu điểm | Rủi ro/điều kiện |
+| Strategy | How it works | Pros | Risks/Conditions |
 | --- | --- | --- | --- |
-| **Read-old/write-new** | Reader hiểu v1/v2, mọi write mới theo v2 | Tích lũy chuyển đổi theo hoạt động | Document ít dùng vẫn v1 |
-| **Lazy migration** | Chuyển v1 khi được truy cập theo policy | Không quét toàn bộ ngay | Contention với traffic, latency/TTL |
-| **Eager backfill** | Job quét document legacy và ghi v2 | Có thể đo tiến độ, chủ động hoàn thành | Tải cluster/index, conflict, restart |
-| **Expand–migrate–contract** | Cho phép hai dạng, chuyển dần, bỏ dạng cũ sau | Hợp rolling deployment/rollback | Tốn thời gian duy trì compatibility |
-| **Copy to new collection** | Ghi document v2 vào keyspace mới rồi cutover | Tách rủi ro/kiểm thử song song | Dual-write/CDC/cutover phức tạp |
-| **Dual-read** | Thử đọc format/key mới rồi fallback cũ | Hỗ trợ di trú keys/collection | Chính sách ưu tiên và tính nhất quán |
-| **Dual-write** | Một logical mutation ghi cả cũ và mới | Giúp giai đoạn chuyển đổi | Khó atomic, drift, lỗi partial commit |
-| **On-demand projection** | Dùng converter/query để hiển thị thống nhất | Không cần rewrite ngay | Legacy tồn tại lâu, chi phí query |
+| **Read-old/write-new** | Readers understand v1/v2; all new writes use v2 | Gradually converts active data | Rarely accessed documents stay v1 |
+| **Lazy migration** | Upgrades v1 on access according to policy | Avoids an immediate full scan | Contention with traffic, latency/TTL impact |
+| **Eager backfill** | Job scans legacy documents and writes v2 | Measurable progress, proactive completion | Cluster/index load, conflicts, restarts |
+| **Expand–migrate–contract** | Allow both formats, migrate gradually, drop old later | Fits rolling deployments/rollbacks | Cost of maintaining compatibility |
+| **Copy to new collection** | Write v2 documents to a new keyspace then cut over | Isolates risk, allows parallel testing | Complex dual-write/CDC/cutover |
+| **Dual-read** | Try reading new format/key first, fall back to old | Supports key/collection migration | Precedence rules and consistency |
+| **Dual-write** | One logical mutation writes both old and new | Bridges transition period | Hard to keep atomic, drift, partial commit errors |
+| **On-demand projection** | Use converters/queries for a unified view | No immediate rewrite needed | Long-lived legacy data, query cost |
 
-**Lựa chọn phải dựa trên điều kiện thật:** kích thước dữ liệu, thời gian sống, khả năng đọc/ghi của từng service, giới hạn TTL, yêu cầu rollback, và bất biến liên document.
+**The choice must be based on real conditions:** data volume, document lifetime, read/write capabilities of each service, TTL constraints, rollback requirements, and cross-document invariants.
 
-### 7.1. Thông thường nên ưu tiên expand–migrate–contract
+### 7.1. Generally Prefer Expand–Migrate–Contract
 
 ```mermaid
 flowchart TD
-    A["Expand: triển khai reader hiểu v1 và v2"] --> B["Chuyển writer mới sang v2 theo feature flag"]
-    B --> C["Migrate: backfill/lazy chuyển dữ liệu cũ"]
-    C --> D{"Còn v1 hoặc writer v1?"}
-    D -->|Có| E["Quan sát, sửa dữ liệu, tiếp tục backfill"]
+    A["Expand: deploy reader supporting v1 and v2"] --> B["Switch new writers to v2 behind feature flag"]
+    B --> C["Migrate: backfill/lazy-upgrade old data"]
+    C --> D{"Remaining v1 or v1 writers?"}
+    D -->|Yes| E["Monitor, fix data, continue backfill"]
     E --> C
-    D -->|Không| F["Contract: bỏ đường đọc/ghi v1 và field legacy"]
-    F --> G["Dọn index, alert và mã compatibility cũ"]
+    D -->|No| F["Contract: remove v1 read/write paths and legacy fields"]
+    F --> G["Clean up old indexes, alerts, and compatibility code"]
 ```
 
-Thứ tự quan trọng: **reader tương thích đi trước writer tạo format mới**; sau đó mới loại bỏ field/cách đọc cũ. Đảo thứ tự có thể khiến code cũ không đọc được dữ liệu mới hoặc làm mất field v2.
+Order matters: **compatible readers go out before writers producing the new format**; only afterward do you remove old fields and read paths. Reversing this order can prevent old code from reading new data or cause it to strip v2 fields.
 
-## 8. Ma trận tương thích giữa các phiên bản ứng dụng và document
+## 8. Compatibility Matrix Between Application and Document Versions
 
-Giả sử A1 chỉ biết `name` v1, A2 hiểu cả v1/v2, A3 chỉ hiểu v2:
+Suppose A1 only knows v1 `name`, A2 understands both v1/v2, and A3 only understands v2:
 
-| Application | Đọc v1 | Đọc v2 | Ghi v1 | Ghi v2 |
+| Application | Read v1 | Read v2 | Write v1 | Write v2 |
 | --- | --- | --- | --- | --- |
-| **A1 — legacy** | Có | Không chắc, có nguy cơ sai | Có | Không |
-| **A2 — bridge** | Có, upcast | Có | Có thể nếu policy chuyển tiếp | Có |
-| **A3 — v2 only** | Không | Có | Không | Có |
+| **A1 — legacy** | Yes | Uncertain, risk of errors | Yes | No |
+| **A2 — bridge** | Yes, upcast | Yes | Possible under transition policy | Yes |
+| **A3 — v2 only** | No | Yes | No | Yes |
 
-Một phương án rolling deployment an toàn thường là:
+A safe rolling deployment sequence is typically:
 
-1. Đưa A2 lên **toàn bộ reader path**.
-2. Xác minh A1 writer đã dừng, hoặc có quy ước tương thích đủ mạnh trước khi ghi v2.
-3. Bật writer v2.
-4. Backfill v1.
-5. Đo tồn dư v1 và lỗi converter.
-6. Chỉ khi không còn v1/legacy writer, triển khai A3 và loại bỏ nhánh cũ.
+1. Roll out A2 across **all reader paths**.
+2. Verify A1 writers have stopped, or enforce a sufficiently strong compatibility convention before writing v2.
+3. Enable the v2 writer.
+4. Backfill v1 documents.
+5. Measure remaining v1 documents and converter errors.
+6. Only once no v1 documents or legacy writers remain, deploy A3 and remove old branches.
 
-Nếu A1 còn chạy mà A2 đã xóa `name` khi ghi v2, A1 có thể tiếp tục ghi sai hoặc mất thông tin. Feature flag “write v2” phải có điều kiện bật rõ; không xem mọi rolling deployment đều tương thích mặc định.
+If A1 is still running while A2 already removes `name` when writing v2, A1 may continue writing stale data or losing information. A “write v2” feature flag must have explicit enabling prerequisites; never assume every rolling deployment is compatible by default.
 
-### 8.1. Forward compatibility có giới hạn
+### 8.1. Bounded Forward Compatibility
 
-Một A2 chỉ hỗ trợ đến v2 không nên tự coi document `schemaVersion=3` là v2 rồi ghi đè. Nó có thể vô tình xóa field mà A3 mới bổ sung.
+An A2 release that only supports up to v2 should not treat a `schemaVersion=3` document as v2 and overwrite it. It could accidentally wipe out fields added by A3.
 
-Một policy an toàn cho unknown future version là:
+A safe policy for unknown future versions is:
 
-- Đọc và báo `UnsupportedSchemaVersionException` hoặc chuyển sang luồng chỉ đọc theo contract được phê duyệt.
-- Không ghi whole document khi không hiểu format.
-- Theo dõi số document future-version xuất hiện trong service cũ.
-- Đưa compatibility rule vào kiểm thử deploy/rollback.
+- Read and throw `UnsupportedSchemaVersionException` or route to an approved read-only path.
+- Never write the whole document when the format is not understood.
+- Monitor the count of future-version documents encountered by older services.
+- Include compatibility rules in deployment and rollback tests.
 
-Nếu tổ chức cần hỗ trợ forward-compatible readers, phải định nghĩa rõ field nào được bỏ qua và đường ghi nào **không được phá dữ liệu chưa biết**.
+If the organization requires forward-compatible readers, it must explicitly define which fields can be ignored and which write paths **must not corrupt unknown data**.
 
-## 9. Spring Data Couchbase mapping khi dữ liệu tồn tại nhiều format
+## 9. Spring Data Couchbase Mapping When Multiple Formats Coexist
 
-Spring Data Couchbase cung cấp document mapping giữa JSON và Java entity. Ví dụ một entity v2:
+Spring Data Couchbase provides document mapping between JSON and Java entities. Example of a v2 entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -427,80 +427,80 @@ public class LearnerDocument {
 }
 ```
 
-Những điều cần chú ý:
+Key points to note:
 
-- `schemaVersion` là **field JSON nghiệp vụ**.
-- `casVersion` do `@Version` quản lý, không cần và không nên được tự nhúng như field JSON schema thông thường.
-- Entity v2 có `profile`, nhưng document v1 chỉ có `name`; converter mặc định không thể tự biết “name phải thành profile.displayName” nếu chưa cấu hình tương thích.
-- Một `@Version` hợp lệ **không bảo đảm mapping schema đã đúng**.
-- `@Id` xác định document key; nó cũng không thể tự nhận ra một key format legacy khi document đã chuyển collection/key.
+- `schemaVersion` is a **business JSON field**.
+- `casVersion` is managed by `@Version`; it does not need to—and should not—be treated as a regular schema JSON field.
+- The v2 entity has `profile`, whereas v1 documents only have `name`; the default converter cannot automatically know that “name must map to profile.displayName” without compatibility logic.
+- A valid `@Version` **does not guarantee the schema mapping is correct**.
+- `@Id` identifies the document key; it also cannot automatically recognize a legacy key format after documents move collections or keys.
 
-### 9.1. Các cách đọc legacy bằng Spring Data
+### 9.1. Ways to Read Legacy Data with Spring Data
 
-Có thể thiết kế adapter với một trong các lựa chọn:
+You can design an adapter using one of these options:
 
-1. **DTO v1 và v2 riêng** ở biên lưu trữ, sau đó map sang một domain model hiện tại.
-2. **Custom reading converter** chỉ được dùng khi đã kiểm soát input/output và metadata CAS/ID theo contract Spring Data Couchbase thực tế.
-3. **KV SDK đọc JSON thô**, upcast thành format chuẩn trong một adapter, rồi map sang domain.
-4. **Query projection cho read-only views**, không dùng projection partial như persistence entity để `save`.
+1. **Separate v1 and v2 DTOs** at the storage boundary, then map to a single current domain model.
+2. **Custom reading converter**, used only when inputs, outputs, and CAS/ID metadata are strictly verified against the actual Spring Data Couchbase contract.
+3. **KV SDK reading raw JSON**, upcasting to the canonical format in an adapter, then mapping to the domain.
+4. **Query projections for read-only views**—do not pass partial projections as persistence entities to `save`.
 
-Mỗi cách có trade-off. Custom converter có thể tạo ra entity đúng field nhưng nếu làm mất ID/CAS thì stale update protection biến mất. Vì vậy phải test **cả dữ liệu lẫn metadata** khi chuyển từ raw document sang entity.
+Each approach has trade-offs. A custom converter might populate entity fields properly, yet if it drops ID/CAS, stale-update protection disappears. Therefore, test **both data and metadata** when converting from raw documents to entities.
 
-### 9.2. Không dùng `@Version` để chứa schemaVersion
+### 9.2. Do Not Use `@Version` to Hold schemaVersion
 
 Anti-pattern:
 
 ```java
 @Version
-private Long schemaVersion; // SAI về ý nghĩa trong Spring Data Couchbase.
+private Long schemaVersion; // SEMANTICALLY WRONG in Spring Data Couchbase.
 ```
 
-Field annotated sẽ được hiểu theo cơ chế version/CAS của Spring Data, không phải số phiên bản cấu trúc JSON của ứng dụng. Cần hai field riêng nếu cần cả hai khái niệm.
+The annotated field is interpreted under Spring Data's version/CAS mechanism, not as the application's JSON structural version number. Use two separate fields when you need both concepts.
 
-## 10. Repository, Template và SDK là các đường ghi khác nhau
+## 10. Repository, Template, and SDK Are Different Write Paths
 
-Một hệ thống migration có thể trộn:
+A migration system may combine:
 
 - `CouchbaseRepository<LearnerDocument, String>`.
 - `CouchbaseTemplate` entity operations.
 - SDK `Collection.get/replace/mutateIn`.
-- SQL++ `UPDATE` hoặc một job backfill.
-- Reactive repository và reactive SDK.
+- SQL++ `UPDATE` or a backfill job.
+- Reactive repositories and reactive SDK.
 
-Mỗi đường ghi cần kiểm tra:
+Every write path needs to be checked:
 
-| Câu hỏi | Ý nghĩa |
+| Question | Significance |
 | --- | --- |
-| Có đọc được v1 **và** v2 chưa? | Tránh mất dữ liệu legacy |
-| Có giữ ID/CAS của snapshot đã đọc? | Tránh lost update |
-| Có giữ field không biết không? | Tránh body partial replace làm mất dữ liệu |
-| Có đúng bucket/scope/collection? | Tránh migrate nhầm keyspace |
-| Có bảo toàn TTL/expiry không? | Tránh hồi sinh hoặc làm hết hạn sai |
-| Có preserve type discriminator/mapping metadata? | Tránh Spring Data không nhận entity |
-| Có retry đúng loại lỗi không? | CAS mismatch khác timeout không rõ commit |
-| Có chặn schemaVersion tương lai không? | Tránh writer cũ hạ cấp dữ liệu |
+| Can it read both v1 **and** v2? | Prevents losing legacy data |
+| Does it preserve the ID/CAS of the read snapshot? | Prevents lost updates |
+| Does it preserve unknown fields? | Prevents partial-body replace from dropping data |
+| Does it target the right bucket/scope/collection? | Prevents migrating the wrong keyspace |
+| Does it preserve TTL/expiry? | Prevents resurrecting or prematurely expiring docs |
+| Does it preserve type discriminator/mapping metadata? | Prevents Spring Data from failing to resolve entities |
+| Does it retry the right error types? | CAS mismatch differs from commit-ambiguous timeouts |
+| Does it block future schemaVersions? | Prevents older writers from downgrading data |
 
-Không chỉ cần “converter chạy qua được” mà phải chứng minh **bản ghi sau update vẫn giữ invariant, metadata và dữ liệu của writer khác**.
+It is not enough for “the converter to run without throwing”—you must prove **the post-update record preserves invariants, metadata, and concurrent writers' data**.
 
-### 10.1. `CouchbaseTemplate.save` và repository versioned save
+### 10.1. `CouchbaseTemplate.save` and Repository Versioned Save
 
-Các đường entity save hỗ trợ `@Version` có thể dùng CAS để tránh stale update. Tuy nhiên, không suy rằng **mọi** overload Template, mọi SDK upsert hay SQL++ UPDATE tự đọc annotation `@Version`. Hãy xác minh API đang sử dụng với dependency cụ thể.
+Entity save paths that support `@Version` can use CAS to prevent stale updates. However, do not assume **every** Template overload, every SDK upsert, or SQL++ UPDATE automatically honors `@Version`. Verify the exact API behavior against your deployed dependency version.
 
-Một migration trực tiếp qua SDK `replace` có thể an toàn khi truyền CAS; một câu SQL++ UPDATE do application tự viết cần concurrency predicate riêng, không tự kế thừa `@Version` từ class Java.
+A direct migration via SDK `replace` can be safe when passing CAS; an application-written SQL++ UPDATE needs its own concurrency predicate and does not automatically inherit `@Version` from a Java entity class.
 
-## 11. Di trú in-place an toàn bằng CAS
+## 11. Safe In-Place Migration Using CAS
 
-Khi các writer vẫn hoạt động, một job migration không nên thực hiện:
+While other writers remain active, a migration job must never do:
 
 ```text
-GET document v1
-convert sang v2
-UPSERT document v2 không có điều kiện
+GET v1 document
+convert to v2
+unconditionally UPSERT v2 document
 ```
 
-Giữa GET và UPSERT, learner có thể đã được người dùng cập nhật. UPSERT body từ bản cũ sẽ xóa mất thay đổi vừa ghi. Đây chính là lỗi **lost update** trong quá trình migration.
+Between GET and UPSERT, the learner might have been updated by a user. Unconditionally upserting the body derived from the old snapshot erases the concurrent update. This is the classic **lost update** bug during migration.
 
-Cách tiếp cận có điều kiện:
+Conditional approach:
 
 ```mermaid
 sequenceDiagram
@@ -509,19 +509,19 @@ sequenceDiagram
     participant C as Couchbase
     M->>C: get(K)
     C-->>M: learner v1, CAS c0
-    M->>M: upcast v1 -> v2 trong bộ nhớ
-    W->>C: replace(K, body mới, CAS c0)
+    M->>M: upcast v1 -> v2 in memory
+    W->>C: replace(K, new body, CAS c0)
     C-->>W: OK, CAS c1
     M->>C: replace(K, v2, CAS c0)
     C-->>M: CasMismatchException
-    M->>C: get(K) ở lượt retry
-    C-->>M: body mới, CAS c1
-    M->>M: kiểm tra lại schema + nội dung rồi upcast
+    M->>C: get(K) on retry
+    C-->>M: new body, CAS c1
+    M->>M: re-validate schema + content then upcast
 ```
 
-**CAS chỉ bảo vệ job migration nếu các writer khác không cố tình ghi đè vô điều kiện.** Nếu vẫn còn SDK `upsert` body cũ không CAS, writer đó có thể hạ cấp document sau khi migration thành công. Phải cập nhật concurrency policy và giai đoạn chuyển writer trước hoặc đồng thời với migration.
+**CAS only protects the migration job if other writers do not perform unconditional overwrites.** If an SDK `upsert` without CAS is still writing old-format bodies, that writer can downgrade the document after migration succeeds. Concurrency policies and writer transitions must be updated before or alongside migration.
 
-### 11.1. Mã Java SDK cho một lần nâng version
+### 11.1. Java SDK Code for a Version Upgrade Attempt
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -546,7 +546,7 @@ public final class LearnerMigrationWorker {
         int schemaVersion = rawVersion == null ? 1 : rawVersion;
 
         if (schemaVersion == 2) {
-            return false; // Already migrated; không cần mutation.
+            return false; // Already migrated; no mutation needed.
         }
         if (schemaVersion != 1) {
             throw new UnsupportedSchemaVersionException(schemaVersion);
@@ -554,8 +554,8 @@ public final class LearnerMigrationWorker {
 
         JsonObject upgraded = LearnerV1ToV2.convert(source);
 
-        // Phải dùng CAS của chính body vừa upcast.
-        // preserveExpiry(true) cần được kiểm chứng trên SDK/version triển khai.
+        // Must use the CAS of the exact body that was upcast.
+        // preserveExpiry(true) must be verified on the deployed SDK/version.
         learners.replace(
             documentId,
             upgraded,
@@ -568,20 +568,20 @@ public final class LearnerMigrationWorker {
 }
 ```
 
-Đoạn code:
+This snippet:
 
-- Không tự tăng CAS; CAS từ `GetResult.cas()`.
-- Chuyển đổi JSON **trong bộ nhớ** trước khi mutation.
-- Chỉ thay document nếu phiên bản chưa đổi.
-- Không ghi lại document đã v2, giảm mutation vô ích.
-- Giữ expiry theo tùy chọn SDK được chọn; phải test với TTL thực.
-- Một lượt thử có thể gặp `CasMismatchException`, `DocumentNotFoundException` hoặc timeout.
+- Does not increment CAS manually; CAS comes from `GetResult.cas()`.
+- Transforms JSON **in memory** before mutating.
+- Replaces the document only if the version has not changed.
+- Skips rewriting documents that are already v2, avoiding wasted mutations.
+- Preserves expiry according to the chosen SDK option; must be tested with real TTLs.
+- An attempt may encounter `CasMismatchException`, `DocumentNotFoundException`, or a timeout.
 
-**Lưu ý tính đúng:** cú pháp và hành vi option `preserveExpiry(true)` cần đối chiếu đúng Java SDK đang triển khai. Nếu dữ liệu legacy vốn có TTL, cần tránh thay đổi ngày hết hạn dù CAS write thành công. Nếu áp dụng chính sách expiry mới khi nâng schema, phải mô tả rõ business decision đó.
+**Accuracy note:** verify the exact syntax and behavior of `preserveExpiry(true)` on your deployed Java SDK version. If legacy data carries a TTL, avoid resetting its expiration timestamp even on successful CAS writes. If a new expiry policy is applied upon schema upgrade, document that business decision explicitly.
 
-### 11.2. Retry sau CAS mismatch: đọc lại từ đầu
+### 11.2. Retrying After CAS Mismatch: Re-read From Scratch
 
-Một vòng xử lý đúng:
+A proper retry loop:
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -596,54 +596,54 @@ public boolean migrateWithBoundedRetry(String documentId) {
             if (attempt == maxAttempts) {
                 throw conflict;
             }
-            // Production: backoff ngắn, jitter, tổng deadline.
+            // Production: short backoff, jitter, overall deadline.
         }
     }
 
-    throw new IllegalStateException("Nhánh không thể tới");
+    throw new IllegalStateException("Unreachable branch");
 }
 ```
 
-Method giả định cùng lớp với `migrateOneAttempt`. Sau mỗi conflict, hàm **đọc lại body/CAS** rồi quyết định có còn cần migration không. Không gọi lại `replace` với bản đã upcast từ snapshot cũ, không lấy CAS mới rồi áp vào body cũ.
+This method assumes it is in the same class as `migrateOneAttempt`. After each conflict, the function **re-reads the body and CAS** before deciding whether migration is still needed. Never re-issue `replace` with an upcast body from an older snapshot, and never fetch a new CAS and apply it to an old body.
 
-Để giảm contention khi backfill trên cluster bận, cần giới hạn concurrency, số lần thử và tốc độ mutation. Đừng retry vô hạn một hot key.
+To reduce contention when backfilling on a busy cluster, bound concurrency, retry count, and mutation rate. Do not retry a hot key indefinitely.
 
-### 11.3. Idempotency của phép upcast khác idempotency của request
+### 11.3. Upcast Idempotency vs. Request Idempotency
 
-Một converter đúng nên tạo ra cùng định dạng v2 khi được gọi lặp trên document đã là v2. Nhưng một request migration bị timeout **không chắc chắn đã commit hay chưa**.
+A proper converter should produce the same v2 format when invoked repeatedly on an already-v2 document. However, a migration request that times out is **not guaranteed to have committed or failed**.
 
-Sau timeout:
+After a timeout:
 
-1. Đọc lại document bằng ID.
-2. Xác định phiên bản hiện hành và các invariant.
-3. Nếu đã v2 hợp lệ, có thể coi mục tiêu migration đã đạt.
-4. Nếu còn v1, đánh giá lại và quyết định thử lại.
-5. Nếu document biến mất/hết TTL, xử lý theo policy lifecycle.
-6. Không phát lại các side effect ngoài Couchbase nếu chưa đối soát.
+1. Re-read the document by ID.
+2. Inspect the current version and invariants.
+3. If it is already valid v2, the migration goal can be considered achieved.
+4. If it is still v1, re-evaluate and decide whether to retry.
+5. If the document disappeared/expired via TTL, handle according to lifecycle policy.
+6. Do not re-emit side effects outside Couchbase without reconciliation.
 
-Không suy luận “CAS mismatch nghĩa là lần ghi trước của migration đã thành công”; writer khác cũng có thể làm CAS đổi.
+Never assume “CAS mismatch means the previous migration write succeeded”; another writer could have changed CAS.
 
-## 12. Tính chất của một converter/migration có thể tin cậy
+## 12. Properties of a Reliable Converter/Migration
 
-Một converter tốt cần những điều sau:
+A good converter needs the following properties:
 
-**Deterministic** — cùng input tạo cùng output, trừ khi business quy định dữ liệu phụ trợ có version và nguồn rõ.
+**Deterministic** — the same input produces the same output, unless business rules specify auxiliary data with a clear version and source.
 
-**Re-runnable** — sau khi chạy một phần, job có thể tiếp tục mà không làm hỏng document đã nâng cấp.
+**Re-runnable** — after a partial run, the job can resume without corrupting already-upgraded documents.
 
-**Validated** — document thiếu `name`, `profile` sai kiểu, tenant không hợp lệ hoặc schema version lạ không bị biến thành “v2 thành công” giả.
+**Validated** — documents missing `name`, with malformed `profile` types, invalid tenants, or unfamiliar schema versions are not turned into bogus “successful v2” documents.
 
-**Loss-aware** — nêu rõ field nào bị xóa, đổi tên, chuyển kiểu hoặc bỏ đi.
+**Loss-aware** — explicitly documents which fields are removed, renamed, type-converted, or dropped.
 
-**CAS-safe** — không mất thay đổi của writer cạnh tranh khi ghi.
+**CAS-safe** — never drops concurrent writers' changes on write.
 
-**Observable** — có thể đếm migrated/skipped/conflicted/rejected/failed và truy nguyên ID lỗi.
+**Observable** — tracks counts of migrated/skipped/conflicted/rejected/failed documents and traces failed IDs.
 
-**Backwards-compatible trong rollout** — không loại bỏ field cũ trước khi mọi reader cần thiết đã chuyển.
+**Backwards-compatible during rollout** — does not remove old fields before all required readers have switched over.
 
-### 12.1. Xử lý unknown fields
+### 12.1. Handling Unknown Fields
 
-Giả sử writer A đã thêm:
+Suppose writer A added:
 
 ```json
 {
@@ -651,13 +651,13 @@ Giả sử writer A đã thêm:
 }
 ```
 
-vào learner v1 trước khi migration chạy. Một converter chỉ dựng body v2 từ sáu field cố định có thể làm mất `preferredLanguage`. Sao chép JSON gốc rồi thay các field đích giúp giữ field không biết trước.
+to a v1 learner before migration ran. A converter that constructs the v2 body from only six fixed fields would lose `preferredLanguage`. Copying the original JSON and updating the target fields preserves unknown fields.
 
-Tuy nhiên, **giữ unknown fields không đồng nghĩa tất cả field đều hợp lệ mãi mãi**. Một số field là bí mật, dữ liệu không nên sao chép, hoặc đã bị deprecated vì lý do pháp lý. Policy migration phải chỉ ra field nào được giữ, loại bỏ, mã hóa/chuyển nơi lưu và lý do.
+However, **preserving unknown fields does not mean every field should remain forever**. Some fields may be secrets, data that must not be copied, or deprecated for compliance/legal reasons. The migration policy must specify which fields are retained, removed, encrypted/relocated, and why.
 
-### 12.2. Xử lý thông tin v1 đã mâu thuẫn với v2
+### 12.2. Handling v1 Information That Conflicts With v2
 
-Ví dụ một document trong giai đoạn dual-write đã có cả:
+For example, a document during dual-write has both:
 
 ```json
 {
@@ -668,63 +668,63 @@ Ví dụ một document trong giai đoạn dual-write đã có cả:
 }
 ```
 
-Không được mặc định overwrite `profile.displayName` bằng `name` hoặc ngược lại. Cần quy tắc nguồn sự thật (*source of truth*) và thứ tự ưu tiên theo giai đoạn rollout.
+Do not blindly overwrite `profile.displayName` with `name` or vice versa. Define a *source of truth* rule and precedence order per rollout stage.
 
-Có thể chọn:
+Options include:
 
-- Nếu version=1, `name` là authoritative; `profile` phải được đối soát.
-- Nếu version=2, `profile.displayName` là authoritative; `name` chỉ là compatibility copy.
-- Nếu hai nguồn khác nhau ngoài rule đã biết, đưa vào quarantine cho vận hành xem xét.
+- If version=1, `name` is authoritative; `profile` must be reconciled.
+- If version=2, `profile.displayName` is authoritative; `name` is only a compatibility copy.
+- If the two sources differ outside known rules, quarantine the document for operator review.
 
-Quy tắc này phải được test, không chỉ mô tả bằng lời.
+These rules must be tested, not merely described in prose.
 
-## 13. Expand: thêm schema mới mà không làm gãy reader cũ
+## 13. Expand: Adding the New Schema Without Breaking Old Readers
 
-Giai đoạn **expand** tạo không gian tương thích để chuyển dữ liệu từ từ.
+The **expand** phase creates compatibility headroom to transition data gradually.
 
-Ví dụ muốn đổi `name` thành `profile.displayName`:
+For example, to migrate `name` to `profile.displayName`:
 
-1. Reader mới vẫn đọc được `name` v1.
-2. Reader mới ưu tiên `profile.displayName` trên v2.
-3. Writer mới tạm thời có thể ghi thêm legacy field theo policy nếu còn reader v1.
-4. Query/DTO mới không giả định mọi document có `profile`.
-5. Metrics ghi nhận tỷ lệ v1/v2 và lỗi fallback.
-6. Feature flag cho phép tắt writer v2 nếu phát hiện bất thường.
+1. New readers still read v1 `name`.
+2. New readers prefer `profile.displayName` on v2.
+3. New writers may temporarily also write the legacy field per policy if v1 readers still exist.
+4. New queries/DTOs do not assume every document has `profile`.
+5. Metrics track the v1/v2 ratio and fallback errors.
+6. A feature flag lets you disable the v2 writer if anomalies are detected.
 
-Ở bước này **không nên xóa toàn bộ `name`** chỉ vì build mới đã lên một server: còn worker cũ, thiết bị offline, scheduled job, message consumer hoặc một cluster khác có thể vẫn cần field đó.
+At this stage, **do not delete `name` everywhere** just because a new build landed on one server: older workers, offline devices, scheduled jobs, message consumers, or another cluster may still rely on it.
 
-### 13.1. Dual-write có chi phí nhất quán
+### 13.1. Dual-Write Has Consistency Costs
 
-Khi writer lưu cả `name` và `profile.displayName` trong **cùng document**, hai field có thể được cập nhật bằng **một mutation nguyên tử trên document** (whole-document replace có CAS hoặc multi-spec sub-document phù hợp).
+When a writer stores both `name` and `profile.displayName` in the **same document**, both fields can be updated in **a single atomic document mutation** (whole-document replace with CAS or an appropriate multi-spec sub-document operation).
 
-Nếu ghi hai field trong **hai document/collection khác nhau**, các mutation độc lập không tự atomic. Cần transaction hoặc cơ chế reconcile/cutover, tùy kiến trúc.
+If writing two fields across **two different documents/collections**, independent mutations are not automatically atomic. You will need transactions or a reconciliation/cutover mechanism depending on the architecture.
 
-Trong mọi trường hợp, phải có nguồn authoritative và rule xử lý drift. “Ghi cả hai cho chắc” không đủ nếu một writer khác chỉ ghi một bên.
+In all cases, define an authoritative source and drift-handling rules. “Write both just to be safe” is insufficient if another writer only updates one side.
 
-## 14. Migrate: backfill dữ liệu lớn theo lô
+## 14. Migrate: Large-Scale Batched Backfill
 
-Backfill cần được thiết kế như một **job có thể dừng và tiếp tục**. Không nên tải toàn collection vào bộ nhớ rồi thay tất cả body trong một lần.
+Backfills must be designed as **pausable and resumable jobs**. Never load an entire collection into memory and replace every body at once.
 
-Một pipeline thực tế:
+A practical pipeline:
 
 ```mermaid
 flowchart LR
-    A["Query lấy ID ứng viên v1"] --> B["Batch nhỏ có checkpoint"]
+    A["Query candidate v1 IDs"] --> B["Small batches with checkpoint"]
     B --> C["KV GET body + CAS"]
-    C --> D{"Phiên bản và dữ liệu hợp lệ?"}
-    D -->|Không| E["Quarantine + metric"]
-    D -->|Có| F["Pure upcast v1→v2"]
-    F --> G["KV replace với CAS + TTL policy"]
-    G -->|Success| H["Checkpoint/kết quả"]
-    G -->|CAS conflict| I["Retry bounded + fresh GET"]
+    C --> D{"Valid version and data?"}
+    D -->|No| E["Quarantine + metric"]
+    D -->|Yes| F["Pure upcast v1→v2"]
+    F --> G["KV replace with CAS + TTL policy"]
+    G -->|Success| H["Checkpoint/result"]
+    G -->|CAS conflict| I["Bounded retry + fresh GET"]
     I --> C
-    G -->|Timeout| J["Reconcile trạng thái hiện tại"]
+    G -->|Timeout| J["Reconcile current state"]
     J --> C
 ```
 
-### 14.1. SQL++ tìm ứng viên legacy
+### 14.1. SQL++ to Find Legacy Candidates
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT META(l).id AS documentId,
@@ -738,19 +738,19 @@ WHERE l.documentType = "learner"
   );
 ```
 
-Khi tên collection hoặc type discriminator khác, phải dùng contract thực tế. Không nối input tenant hay keyspace vào SQL string tùy ý. Query parameter dành cho giá trị, còn keyspace nên cố định theo cấu hình cho phép.
+When collection names or type discriminators differ, use the actual contract. Never concatenate arbitrary tenant inputs or keyspaces into SQL strings. Use query parameters for values, and restrict keyspaces to allowed configuration values.
 
-Cần đặc biệt chú ý:
+Pay close attention to:
 
-- **MISSING** không giống NULL. Nếu policy xem cả NULL là v1, phải xét thêm `IS NULL` và test dữ liệu.
-- Query trên index có thể không tự bao phủ document thiếu field trong index key. Phải kiểm tra **index definition, EXPLAIN và dữ liệu thực tế**.
-- Kết quả query là **danh sách ứng viên**, không phải lock. Trước khi ghi phải KV GET lại.
-- Nếu query dùng `REQUEST_PLUS`, chỉ giải quyết visibility theo scan consistency; không tránh writer chen vào sau query.
-- Không coi `SELECT COUNT(*)` chạy một lần là bằng chứng tuyệt đối mọi document đã chuyển xong trong khi writer v1 còn hoạt động.
+- **MISSING** is not the same as NULL. If policy also treats NULL as v1, include `IS NULL` and test against real data.
+- Index-backed queries may not automatically cover documents missing the indexed key field. Check the **index definition, EXPLAIN output, and actual data**.
+- Query results are a **candidate list**, not a lock. Always perform a KV GET before writing.
+- Using `REQUEST_PLUS` only addresses scan-consistency visibility; it does not prevent another writer from intervening after the query.
+- Never treat a single `SELECT COUNT(*)` run as absolute proof that all documents are migrated while v1 writers are still active.
 
-### 14.2. Tránh phân trang OFFSET khi tập dữ liệu đang thay đổi
+### 14.2. Avoid OFFSET Pagination on a Mutating Dataset
 
-Nếu backfill chọn page bằng:
+If a backfill pages using:
 
 ```sql
 SELECT META(l).id
@@ -759,16 +759,16 @@ WHERE l.schemaVersion = 1
 LIMIT 100 OFFSET 100;
 ```
 
-thì sau khi page đầu được nâng lên v2, tập `WHERE schemaVersion = 1` đã thu hẹp. `OFFSET 100` của page sau có thể **bỏ qua** một phần document chưa xử lý.
+then once the first page is upgraded to v2, the `WHERE schemaVersion = 1` result set shrinks. `OFFSET 100` on the next page may **skip** unprocessed documents.
 
-Các phương án an toàn hơn:
+Safer alternatives:
 
-- Keyset pagination với **cursor ổn định theo ID**, và query/index được kiểm chứng.
-- Dùng batch scan/chunk theo phân vùng key định trước.
-- Dùng queue chứa danh sách ID cần nâng, có dedupe/checkpoint.
-- Quét lặp tới khi đủ điều kiện hoàn thành và writer cũ đã dừng.
+- Keyset pagination with a **stable cursor by ID**, backed by a verified query/index.
+- Batch scans/chunks across predefined key partitions.
+- A queue holding candidate IDs to upgrade, with deduplication/checkpointing.
+- Repeated sweeps until completion criteria are met and legacy writers are stopped.
 
-Ví dụ keyset mang ý tưởng, cần đối chiếu index và query plan:
+Illustrative keyset example (verify against your index and query plan):
 
 ```sql
 SELECT RAW META(l).id
@@ -780,11 +780,11 @@ ORDER BY META(l).id
 LIMIT $batchSize;
 ```
 
-Nếu trong quá trình scan một document được tạo/cập nhật thành legacy ở ID **nhỏ hơn cursor**, nó có thể bị bỏ qua trong pass đó. Vì vậy cần **ngăn writer v1 tạo dữ liệu mới trước khi chốt**, hoặc thực hiện các pass đối soát sau.
+If during the scan a legacy document is created or updated at an ID **less than the cursor**, it may be missed in that pass. Therefore, **stop v1 writers from producing new legacy data before finalizing**, or run subsequent reconciliation passes.
 
-### 14.3. Checkpoint và khả năng restart
+### 14.3. Checkpointing and Restartability
 
-Một job nên lưu ngoài hoặc trong một kho trạng thái được quy định:
+A job should persist progress externally or in a designated state store:
 
 ```json
 {
@@ -799,51 +799,51 @@ Một job nên lưu ngoài hoặc trong một kho trạng thái được quy đ�
 }
 ```
 
-Đây là ví dụ **trạng thái job nghiệp vụ**, không phải metadata Couchbase tự tạo. Nếu dùng nhiều worker, cần partition/cursor theo worker, tránh một checkpoint bị ghi đè.
+This is an example of **business job state**, not Couchbase-managed metadata. When running multiple workers, partition/cursor per worker to avoid overwriting a shared checkpoint.
 
-Checkpoint nên được cập nhật **sau khi** xử lý/kết quả của batch được ghi nhận phù hợp. Nếu job crash giữa mutation và checkpoint, lần chạy sau có thể xử lý lại một document; phép upcast và điều kiện version phải hỗ trợ điều này.
+Checkpoints should be updated **after** batch outcomes are properly recorded. If the job crashes between a mutation and checkpointing, the next run may reprocess a document; the upcast function and version check must handle that safely.
 
-### 14.4. Giới hạn tải và backpressure
+### 14.4. Rate Limiting and Backpressure
 
-Không chạy một triệu `replace` đồng thời rồi hy vọng cluster tự cân bằng. Nên đặt:
+Do not fire a million concurrent `replace` calls and hope the cluster balances itself. Configure:
 
-- Số worker/concurrency.
-- Batch size và tốc độ mutation.
-- Giới hạn bộ nhớ; không giữ full body của cả collection.
-- Timeout/deadline và retry budget.
-- Backoff/jitter khi CAS conflict hoặc throttling.
-- Cảnh báo CPU, disk, network, index lag, KV latency.
-- Thời gian chạy thấp điểm và khả năng pause/stop bằng feature flag.
+- Worker count / concurrency limit.
+- Batch size and mutation rate.
+- Memory bounds; never hold full bodies for the entire collection.
+- Timeouts/deadlines and retry budgets.
+- Backoff/jitter on CAS conflicts or throttling.
+- Alerts on CPU, disk, network, index lag, and KV latency.
+- Off-peak execution windows and a feature flag to pause/stop.
 
-Không đánh đổi correctness để đổi lấy tốc độ. Nếu tăng contention gây thất bại cho request người dùng, job cần có khả năng giảm tốc hoặc dừng.
+Never trade correctness for speed. If increased contention degrades user requests, the job must be able to throttle down or pause.
 
-## 15. Contract: chỉ loại bỏ legacy format sau khi có bằng chứng
+## 15. Contract: Remove Legacy Formats Only With Evidence
 
-Giai đoạn **contract** là bước rủi ro cao nhất vì loại bỏ đường đọc/ghi cũ.
+The **contract** phase carries the highest risk because it removes old read/write paths.
 
-Các điều kiện nên có:
+Recommended prerequisites:
 
-1. Không còn phiên bản service nào **chỉ hiểu v1**.
-2. Không còn worker/job/event consumer nào có thể tạo lại v1.
-3. Dashboard cho thấy số v1 và invalid document đã về ngưỡng chấp nhận/zero theo policy.
-4. Các bản v1 còn lại đã được xử lý hoặc có exception list được phê duyệt.
-5. Query, index, DTO, API, cache và hệ thống phân tích không còn phụ thuộc field legacy.
-6. Có kế hoạch rollback code mà **không yêu cầu dữ liệu phải rollback mất thông tin**.
-7. Các test production-like đã chạy cả mixed-schema và v2-only.
-8. Có snapshot/backup và khôi phục theo yêu cầu của hệ thống.
+1. No service version remains that **understands only v1**.
+2. No worker, job, or event consumer can recreate v1 documents.
+3. Dashboards show v1 and invalid document counts at zero or within policy-approved thresholds.
+4. Remaining v1 documents have been resolved or covered by an approved exception list.
+5. Queries, indexes, DTOs, APIs, caches, and analytics pipelines no longer depend on legacy fields.
+6. A code rollback plan exists that **does not require a lossy data rollback**.
+7. Production-like tests have verified both mixed-schema and v2-only execution.
+8. Snapshots/backups and recovery procedures meet system requirements.
 
-Sau đó mới:
+Only then:
 
-- Ngừng viết `name`/`phone` cũ.
-- Di trú phần còn lại.
-- Xóa compatibility branch và index legacy không cần thiết.
-- Cập nhật data contract và tài liệu vận hành.
+- Stop writing legacy `name`/`phone`.
+- Migrate any stragglers.
+- Remove compatibility branches and unnecessary legacy indexes.
+- Update data contracts and operational documentation.
 
-Nếu một client offline lâu ngày vẫn gửi payload v1, server cần biết xử lý qua upcast/validation hoặc từ chối với lỗi rõ ràng. Không cho old payload làm hạ cấp document v2.
+If a long-offline client still sends a v1 payload, the server must handle it via upcasting/validation or reject it with a clear error. Never allow an old payload to downgrade a v2 document.
 
-## 16. Index và SQL++ trong giai đoạn tồn tại v1/v2
+## 16. Indexes and SQL++ While v1 and v2 Coexist
 
-Một query cũ:
+An old query:
 
 ```sql
 SELECT l.learnerId, l.name
@@ -851,9 +851,9 @@ FROM `learning`.`training`.`learners` AS l
 WHERE l.tenantId = $tenantId;
 ```
 
-có thể trả `MISSING` cho `name` của v2.
+will return `MISSING` for `name` on v2 documents.
 
-Một read-only view chuyển tiếp có thể dùng:
+A transitional read-only view can use:
 
 ```sql
 SELECT l.learnerId,
@@ -867,37 +867,37 @@ WHERE l.tenantId = $tenantId
   AND l.documentType = "learner";
 ```
 
-**Đây là compatibility query**; nó không thay migration logic, không tự bảo toàn dữ liệu khi lưu và cần test với document có field thiếu, NULL, sai kiểu và future schemaVersion.
+**This is a compatibility query**; it does not replace migration logic, does not preserve data on save, and must be tested with missing fields, NULLs, wrong types, and future schemaVersions.
 
-### 16.1. Field chuyển từ phẳng sang nested ảnh hưởng index
+### 16.1. Moving Flat Fields to Nested Objects Affects Indexes
 
-Trước migration, index có thể phục vụ tìm theo `name`; sau migration, query dùng `profile.displayName` có thể cần index mới. Một kế hoạch an toàn:
+Before migration, an index may serve lookups by `name`; after migration, queries on `profile.displayName` may require a new index. A safe plan:
 
-1. Tạo index mới phù hợp query v2 và kiểm tra build/ready.
-2. Dùng `EXPLAIN` và đo latency.
-3. Triển khai query tương thích v1/v2 hoặc chuyển tuyến có kiểm soát.
+1. Create the new index suited for v2 queries and verify it is built and ready.
+2. Check `EXPLAIN` and measure latency.
+3. Deploy v1/v2-compatible queries or route traffic in a controlled manner.
 4. Backfill data.
-5. Sau khi không còn dependency v1, bỏ index legacy nếu thích hợp.
+5. Once no v1 dependencies remain, drop legacy indexes as appropriate.
 
-Không xóa index cũ ngay khi vừa deploy query mới. Một vài job/reporting có thể vẫn tham chiếu field cũ.
+Do not drop old indexes immediately upon deploying the new query. Background jobs or reporting tools may still reference the legacy fields.
 
-### 16.2. MISSING có thể làm sai số đếm hoặc filter
+### 16.2. MISSING Can Skew Counts or Filters
 
-Tùy định nghĩa index, document không có field trong index key có thể không được index như các document có giá trị. Với query kiểm kê v1 thiếu `schemaVersion`, cần **xác minh index thực sự bao phủ tập MISSING**, không chỉ chạy query trên dữ liệu v2 rồi thấy kết quả đẹp.
+Depending on the index definition, documents lacking the indexed key field may not be indexed like documents that have a value. For queries inventorying v1 documents missing `schemaVersion`, **verify the index actually covers MISSING values**, rather than just testing against v2 data and assuming it looks good.
 
-Sử dụng test dataset gồm:
+Use a test dataset containing:
 
 - `schemaVersion` MISSING.
 - `schemaVersion` NULL.
 - `schemaVersion` = 1.
 - `schemaVersion` = 2.
 - Unknown version.
-- Document type khác trong cùng collection.
-- Document expired và wrong-tenant (để xác nhận policy truy vấn).
+- Other document types in the same collection.
+- Expired and wrong-tenant documents (to verify query policy).
 
-### 16.3. SQL++ UPDATE không tự dùng Spring Data `@Version`
+### 16.3. SQL++ UPDATE Does Not Automatically Use Spring Data `@Version`
 
-Một câu lệnh:
+A statement like:
 
 ```sql
 UPDATE `learning`.`training`.`learners` AS l
@@ -905,42 +905,42 @@ SET l.schemaVersion = 2
 WHERE l.schemaVersion = 1;
 ```
 
-**không phải một migration hợp lệ** cho ví dụ này. Nó chỉ đổi nhãn version mà chưa đổi `name/phone` sang `profile`, khiến reader v2 tin nhầm body đã được nâng.
+**is not a valid migration** for this example. It merely flips the version label without transforming `name/phone` into `profile`, misleading v2 readers into thinking the body was upgraded.
 
-Ngoài ra, SQL++ mutation do application tự viết không tự kế thừa CAS condition từ annotation `@Version` trên Java entity. Khi mutation concurrent, phải có policy riêng; với phép chuyển đổi phức tạp trên một document, SDK KV GET + CAS replace thường dễ kiểm chứng hơn.
+Furthermore, application-written SQL++ mutations do not automatically inherit CAS conditions from `@Version` annotations on Java entities. For concurrent mutations, define an explicit concurrency policy; for complex per-document transformations, SDK KV GET + CAS replace is generally easier to verify.
 
-## 17. TTL, expiration và tài liệu đã bị xóa trong lúc migration
+## 17. TTL, Expiration, and Deleted Documents During Migration
 
-Một learner document có thể hết hạn vì chính sách lưu trữ (ví dụ session, temporary profile) hoặc bị xóa theo yêu cầu nghiệp vụ.
+A learner document may expire under a retention policy (e.g., sessions, temporary profiles) or be deleted per business request.
 
 ```text
 T0 migration GET K -> body v1, CAS c0
-T1 K hết TTL hoặc bị xóa bởi worker khác
+T1 K expires via TTL or is deleted by another worker
 T2 migration REPLACE K, CAS c0
 ```
 
-Lệnh replace có thể nhận not-found. Không đặt version null rồi `insert` để “hồi sinh” document đã hết hạn/xóa, trừ khi nghiệp vụ có workflow tái tạo rõ ràng.
+The replace command may return not-found. Do not null out the version and call `insert` to “resurrect” an expired or deleted document unless business rules define an explicit recreation workflow.
 
-### 17.1. Giữ expiry không đồng nghĩa giữ quyền truy cập
+### 17.1. Preserving Expiry Does Not Mean Preserving Access Rights
 
-Một job migration phải kiểm tra:
+A migration job must check:
 
-- Document có TTL hay được giữ lâu dài?
-- Mutation `replace` có đang bảo toàn expiry hay làm đặt lại?
-- Có bucket max TTL hoặc policy cấp collection?
-- Document có được phép truy cập/migrate sau khi người dùng yêu cầu xóa?
-- Có tombstone hoặc retention policy riêng?
-- Nếu document tạo lại cùng key, nó có còn cùng business identity không?
+- Does the document have a TTL or is it persistent?
+- Does the `replace` mutation preserve expiry or reset it?
+- Is there a bucket max TTL or collection-level TTL policy?
+- Is the document still permitted to be accessed/migrated after a user deletion request?
+- Are there tombstones or separate retention policies?
+- If a document is recreated under the same key, does it still represent the same business identity?
 
-CAS là cơ chế phiên bản, không tự quản lý data retention, privacy hoặc expiry.
+CAS is a concurrency/versioning mechanism; it does not manage data retention, privacy, or expiry by itself.
 
-### 17.2. Di trú có thể làm thay đổi thời điểm hết hạn nếu thiếu kiểm soát
+### 17.2. Migration Can Alter Expiration Time If Unchecked
 
-Một thay đổi metadata nhỏ như `schemaVersion` cũng là mutation. Nếu phương thức ghi đặt lại TTL, job có thể vô tình kéo dài hoặc rút ngắn vòng đời dữ liệu. Phải test với document có expiry ngắn và dài, kiểm chứng cách dùng preserve expiry trên phiên bản SDK và cấu hình bucket/collection.
+Even a small metadata change like setting `schemaVersion` is a mutation. If the write method resets TTL, the job can inadvertently extend or shorten data lifetimes. Test with short- and long-TTL documents, and verify how preserve-expiry works with your SDK version and bucket/collection configuration.
 
-## 18. Reactive migration: không dùng resubscription như “exactly once”
+## 18. Reactive Migration: Do Not Treat Resubscription as “Exactly Once”
 
-Một hệ thống reactive có thể cần nâng version khi gặp document legacy. Với SDK reactive, pipeline đọc body/CAS, upcast rồi ghi có điều kiện:
+A reactive system may need to upgrade versions when encountering legacy documents. With the reactive SDK, the pipeline reads body/CAS, upcasts, and performs a conditional write:
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -988,83 +988,83 @@ public final class ReactiveLearnerMigration {
 }
 ```
 
-Điểm quan trọng:
+Important points:
 
-- `Mono.defer` và `retryWhen` bao quanh **cả GET → upcast → CAS replace**; mỗi retry đọc lại body/CAS.
-- Lỗi converter, unsupported version, permission, not-found không được mặc định retry như CAS.
-- Timeout không rõ commit cần đối soát bằng một GET mới và policy riêng, không gộp vào `CasMismatchException`.
-- Không phát email hoặc tạo side effect bên ngoài trong pipeline có thể resubscribe.
-- Giới hạn concurrency ở tầng `Flux` khi chạy batch; không `flatMap` vô hạn.
+- `Mono.defer` and `retryWhen` wrap **the entire GET → upcast → CAS replace** sequence; each retry re-reads body/CAS.
+- Converter errors, unsupported versions, permission errors, and not-found errors must not be retried by default like CAS mismatches.
+- Commit-ambiguous timeouts require reconciliation with a fresh GET and a dedicated policy, rather than being lumped with `CasMismatchException`.
+- Do not send emails or trigger external side effects inside a pipeline that may resubscribe.
+- Bound concurrency at the `Flux` level during batch runs; never use unbounded `flatMap`.
 
-Nếu Reader cần trả dữ liệu ngay nhưng migration write lỗi, có thể có policy **đọc được bằng upcast nhưng ghi nâng cấp thất bại**. Đây là hai outcome riêng; không coi một GET thất bại chỉ vì background migration bị conflict, trừ khi contract bắt buộc phải persist v2 trước khi trả dữ liệu.
+If a Reader needs to return data immediately while the migration write fails, policy may allow **succeeding the read via upcast even when the upgrade write fails**. Those are two distinct outcomes; do not fail a GET solely because a background migration hit a conflict, unless the contract strictly requires persisting v2 before returning data.
 
-## 19. Tách, ghép document và transaction nhiều document
+## 19. Document Splitting, Merging, and Multi-Document Transactions
 
-Nâng `name` thành `profile.displayName` trong **cùng document** có thể dùng một mutation CAS. Nhưng các thay đổi cấu trúc lớn hơn có thể cần tạo document mới:
+Upgrading `name` to `profile.displayName` within the **same document** can use a single CAS mutation. Larger structural changes may require creating new documents:
 
 ```text
 learner::acme::learner-17
-    ↓ tách
+    ↓ split
 learner-profile::acme::learner-17
 learner-preferences::acme::learner-17
 ```
 
-Nếu phải bảo đảm hai document mới được tạo và document cũ được cập nhật trạng thái **cùng một commit**, CAS trên document cũ không đủ.
+If creating the two new documents and updating the old document's state must happen in **a single atomic commit**, CAS on the old document is not enough.
 
-Các lựa chọn:
+Options:
 
-- **Couchbase distributed ACID transactions** nếu các thao tác/môi trường được hỗ trợ và invariant cần atomic.
-- **State machine + dual-read/cutover** khi cần migration dài, có khả năng phục hồi và những hệ thống ngoài Couchbase.
-- **Saga/compensation** khi bước di trú qua nhiều dịch vụ.
-- **Outbox** cho event sau commit; downstream dedupe.
+- **Couchbase distributed ACID transactions** when the operations/environment support them and atomicity is required.
+- **State machine + dual-read/cutover** for long-running, recoverable migrations and systems outside Couchbase.
+- **Saga/compensation** when migration spans multiple services.
+- **Outbox** for post-commit events with downstream deduplication.
 
-### 19.1. Transaction callback có thể được gọi lại
+### 19.1. Transaction Callbacks Can Be Retried
 
-Một transaction callback có thể bị chạy lại khi SDK xử lý conflict/transient failure theo contract. Vì vậy:
+A transaction callback may be re-invoked when the SDK handles conflicts or transient failures per contract. Therefore:
 
-- Không sinh ID mới mỗi attempt cho cùng learner.
-- Không gửi email/webhook trong callback.
-- Không publish event ngoài database mà không có outbox/idempotency.
-- Không truy cập trực tiếp SDK ngoài transaction rồi giả định nó được rollback theo.
-- Xác minh các operation cần atomic đều tham gia đúng transaction-aware API.
+- Do not generate a new ID on every attempt for the same learner.
+- Do not send emails/webhooks inside the callback.
+- Do not publish external events without an outbox/idempotency mechanism.
+- Do not call non-transactional SDK operations directly inside the block and assume they will roll back.
+- Verify that all operations requiring atomicity use the transaction-aware API properly.
 
-SchemaVersion không tự biến một batch migration thành transaction. Với hàng triệu document, một transaction khổng lồ thường không thực tế; ưu tiên **migrate theo từng document/batch nhỏ và checkpoint**, trừ trường hợp có bất biến atomic liên document cụ thể.
+SchemaVersion does not turn a batch migration into a single transaction. For millions of documents, one giant transaction is impractical; prefer **per-document or small-batch migrations with checkpoints**, unless specific cross-document atomic invariants require otherwise.
 
-## 20. Chuyển collection/key format có rủi ro cao hơn đổi field
+## 20. Changing Collection or Key Formats Carries Higher Risk Than Changing Fields
 
-Ví dụ chuyển document learner từ:
+For example, moving learner documents from:
 
 ```text
 learning._default._default / learner-17
 ```
 
-sang:
+to:
 
 ```text
 learning.training.learners / learner::acme::learner-17
 ```
 
-Không có một phép “rename key” logic chung mà tự cập nhật tất cả references, cache, query, event và idempotency key trong hệ thống. Cần lập kế hoạch:
+There is no universal logical “rename key” operation that automatically updates all references, caches, queries, events, and idempotency keys across the system. You must plan:
 
-1. Xác định nguồn authoritative và ID mapping.
-2. Bổ sung reader tìm key mới trước, fallback key cũ khi policy cho phép.
-3. Copy/migrate document, giữ relation/tenant metadata.
-4. Đồng bộ các thay đổi mới phát sinh trong giai đoạn chuyển tiếp.
-5. Xác minh số lượng, hash/field equality hoặc domain invariants.
-6. Cutover writer sang collection/key mới.
-7. Ngừng đường fallback cũ rồi xóa legacy theo retention policy.
+1. Identify the authoritative source and ID mapping.
+2. Update readers to check the new key first, falling back to the old key when policy permits.
+3. Copy/migrate documents while preserving relation and tenant metadata.
+4. Synchronize new changes occurring during the transition window.
+5. Verify counts, hash/field equality, or domain invariants.
+6. Cut over writers to the new collection/key format.
+7. Retire the old fallback path and delete legacy data according to retention policy.
 
-**Dual-write không tự atomic.** Nếu một writer ghi old và new collection bằng hai mutation độc lập, có thể một bước thành công và bước kia thất bại. Khi cần tính nguyên tử, cân nhắc transaction được hỗ trợ; nếu migration dài, có thể cần event log/CDC, reconciliation và cutover window.
+**Dual-write is not automatically atomic.** If a writer updates old and new collections via two independent mutations, one may succeed while the other fails. When atomicity is needed, evaluate supported transactions; for prolonged migrations, you may need an event log/CDC, reconciliation, and a cutover window.
 
-### 20.1. TTL và cùng ID không chứng minh cùng thực thể
+### 20.1. TTL and the Same ID Do Not Prove the Same Entity
 
-Document mới tạo lại ở key cũ sau khi document trước bị xóa có thể đại diện vòng đời khác. Một event migration đến muộn không được phép “đồng bộ” lại dữ liệu từ vòng đời cũ và ghi đè mới.
+A new document created under an old key after the previous document was deleted can represent a different lifecycle. A delayed migration event must never “sync” stale data from the previous lifecycle and overwrite the new entity.
 
-Cần stable business identity, operation ID hoặc tombstone phù hợp.
+Use stable business identities, operation IDs, or appropriate tombstones.
 
-## 21. Kiểm thử converter ở mức unit
+## 21. Unit Testing Converters
 
-Một converter là nơi tốt nhất để test nhanh và đầy đủ các biến thể dữ liệu. Ví dụ JUnit 5:
+A converter is the best place to test data variants quickly and thoroughly. JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1095,7 +1095,7 @@ class LearnerSchemaConverterTest {
         assertEquals("vi", now.getString("preferredLanguage"));
         assertNull(now.getString("name"));
 
-        // Chuyển đổi không được mutate object nguồn.
+        // Conversion must not mutate the source object.
         assertEquals("Minh Anh", old.getString("name"));
     }
 
@@ -1113,98 +1113,98 @@ class LearnerSchemaConverterTest {
 }
 ```
 
-Đây là khung unit test; cần project có Couchbase SDK/JUnit và chính xác class converter. Thêm các case:
+This is a unit test skeleton; it requires a project with the Couchbase SDK/JUnit and the exact converter class. Add test cases for:
 
-- `schemaVersion` MISSING và NULL theo policy.
+- `schemaVersion` MISSING and NULL per policy.
 - v1/v2 idempotency.
-- `name` rỗng/không đúng kiểu.
-- `profile` đã tồn tại và khác với `name`.
-- Unknown fields phải được giữ hoặc loại bỏ theo danh sách quy định.
-- Nested `preferences` có giá trị chưa biết.
-- Unicode và dữ liệu đa ngôn ngữ.
-- Không tự suy consent hoặc privilege từ giá trị thiếu.
+- Empty/wrong-type `name`.
+- Pre-existing `profile` differing from `name`.
+- Unknown fields retained or stripped per the defined allowlist/blocklist.
+- Nested `preferences` containing unknown values.
+- Unicode and multilingual data.
+- Never inferring consent or privileges from missing values.
 
-## 22. Integration test CAS và rolling migration
+## 22. Integration Testing CAS and Rolling Migrations
 
-Unit test converter **không chứng minh** Job dùng CAS đúng. Phải có integration test với Couchbase thật và dependency đang triển khai.
+Converter unit tests **do not prove** the job uses CAS properly. You need integration tests against a real Couchbase instance and the exact dependencies being deployed.
 
-### 22.1. Migrate một document khi không có writer cạnh tranh
+### 22.1. Migrating a Document Without Concurrent Writers
 
-1. Insert document v1 thiếu `schemaVersion`.
-2. Dùng job GET + convert + CAS replace.
-3. GET lại, kiểm tra v2, ID không đổi, các field đã chuyển đúng và unknown field theo policy.
-4. Nếu document có TTL, assert expiry vẫn đúng trong biên độ kiểm thử phù hợp.
-5. Gọi job lần nữa, kết quả `alreadyCurrent`, không rewrite dữ liệu v2.
-6. Kiểm tra Spring Data v2 reader materialize đúng và có `@Id`/`@Version` khi dùng mapping.
+1. Insert a v1 document missing `schemaVersion`.
+2. Run the job's GET + convert + CAS replace.
+3. GET again; verify v2, unchanged ID, properly transformed fields, and unknown fields handled per policy.
+4. If the document has a TTL, assert expiry remains within the expected test tolerance.
+5. Invoke the job again; verify `alreadyCurrent` result and no rewrite of v2 data.
+6. Verify the Spring Data v2 reader materializes the entity properly with `@Id`/`@Version` populated when using mapping.
 
-### 22.2. Writer cạnh tranh: migration không được ghi đè bản mới
+### 22.2. Concurrent Writer: Migration Must Not Overwrite Newer Data
 
-Các bước quan trọng:
+Key steps:
 
 ```text
 T0 Migration GET K v1, CAS c0
 T1 App writer GET K c0
-T2 App writer đổi phone và REPLACE CAS c0 -> c1
-T3 Migration REPLACE body upcast từ c0, CAS c0 -> mismatch
-T4 Migration đọc lại K c1 và upcast phone mới
+T2 App writer updates phone and REPLACE CAS c0 -> c1
+T3 Migration REPLACE body upcast from c0, CAS c0 -> mismatch
+T4 Migration re-reads K c1 and upcasts the new phone
 T5 Migration REPLACE CAS c1 -> success, schemaVersion=2
 ```
 
-Assertion:
+Assertions:
 
-- Phone mới của app writer vẫn tồn tại trong `profile.phoneNumber`.
-- Không có field nào bị kéo về giá trị snapshot c0.
-- Version cuối là 2.
-- Job ghi nhận conflict/retry hợp lệ.
+- The app writer's new phone remains in `profile.phoneNumber`.
+- No field reverts to snapshot c0 values.
+- Final version is 2.
+- The job records a valid conflict/retry.
 
-Nếu app writer dùng `upsert` không CAS ở T2 hoặc T5, job có thể không tự bảo vệ được. Đây là lý do phải triển khai concurrency policy thống nhất trước khi backfill.
+If the app writer uses an unguarded `upsert` without CAS at T2 or T5, the job cannot protect itself alone. This is why a unified concurrency policy must be deployed before backfilling.
 
-### 22.3. Test “document biến mất” và “future version”
+### 22.3. Testing “Vanished Document” and “Future Version”
 
-- Xóa hoặc cho document hết TTL sau GET, trước replace.
-- Kiểm tra migration không tự insert lại document bị xóa.
-- Tạo document v3 và xác nhận worker v1→v2 **không rewrite/hạ cấp**.
-- Cho sai tenant/type, xác nhận không migrate nhầm.
-- Inject timeout sau mutation và kiểm tra reconciliation thay vì double write/side effect.
-- Tạo v1 và v2 xen kẽ, đo query/backfill không bỏ sót vì scan index MISSING.
+- Delete or expire a document via TTL after GET and before replace.
+- Verify migration does not re-insert the deleted document.
+- Create a v3 document and confirm the v1→v2 worker **does not rewrite or downgrade it**.
+- Test wrong tenant/type and verify no unintended migration occurs.
+- Inject a timeout after mutation and verify reconciliation instead of double writes or duplicate side effects.
+- Mix v1 and v2 documents and confirm query/backfill does not skip items due to MISSING index scan behavior.
 
-### 22.4. Ma trận kiểm thử rollout
+### 22.4. Rollout Test Matrix
 
-| Trường hợp | Kết quả kỳ vọng |
+| Case | Expected outcome |
 | --- | --- |
-| A2 đọc v1 | Domain/view hợp lệ thông qua upcast |
-| A2 đọc v2 | Không cần upcast phá body |
-| A1 đọc v2 trước cutover | Phải được chặn bởi rollout policy hoặc backward-compatible contract |
-| Writer A2 sửa v1 | Ghi v2 an toàn theo policy, giữ CAS |
-| Worker v1→v2 chạy lại | Không tạo mutation dư thừa khi đã v2 |
-| Reader gặp `schemaVersion=99` | Không hạ cấp; báo lỗi rõ |
-| Index thiếu schemaVersion | Query backfill vẫn tìm đủ nhờ plan/index được xác minh |
-| Writer thay document sau GET | CAS chặn overwrite |
-| TTL hết hạn giữa GET/replace | Không hồi sinh tài liệu |
-| Document sai type/tenant | Không bị migrate |
-| Đổi collection/key | Không mất reference hoặc tạo trùng |
-| Multi-document migration một bước fail | Transaction/compensation bảo toàn invariant |
-| Rollback app sau ghi v2 | Reader vẫn hiểu v2 hoặc rollback bị chặn an toàn |
-| Reactive retry | Mỗi attempt GET mới, không lặp side effect |
+| A2 reads v1 | Valid domain/view via upcast |
+| A2 reads v2 | No destructive upcast applied |
+| A1 reads v2 before cutover | Blocked by rollout policy or satisfied via backwards-compatible contract |
+| Writer A2 updates v1 | Safely writes v2 per policy, preserving CAS |
+| Worker v1→v2 runs again | No redundant mutation when already v2 |
+| Reader encounters `schemaVersion=99` | Does not downgrade; reports clear error |
+| Index lacks schemaVersion | Backfill query still finds all via verified plan/index |
+| Writer modifies doc after GET | CAS prevents overwrite |
+| TTL expires between GET/replace | Document is not resurrected |
+| Wrong type/tenant document | Not migrated |
+| Collection/key change | No lost references or duplicates |
+| Multi-document migration step fails | Transaction/compensation preserves invariants |
+| App rollback after writing v2 | Readers still understand v2 or unsafe rollback is blocked |
+| Reactive retry | Fresh GET per attempt, no repeated side effects |
 
-## 23. Quan sát vận hành một cuộc di trú
+## 23. Operational Observability for a Migration
 
-Một dashboard migration nên có:
+A migration dashboard should include:
 
-- `documents_by_schema_version` theo document type/tenant/collection.
-- Số document `MISSING`/`NULL` schemaVersion theo policy legacy.
-- Tổng số attempted/migrated/already-current/rejected/unknown-version.
-- Số CAS conflicts và số lần retry.
-- Số timeout/ambiguous outcomes cần reconcile.
-- Latency P50/P95/P99 của GET/convert/replace.
-- Tốc độ migration, tiến độ cursor/checkpoint và dự báo còn lại theo quan sát.
-- Số field validation failures, type mismatches, drift giữa legacy/new field.
-- Tác động lên request người dùng: KV latency, error rate, index lag.
-- Số writer v1 còn hoạt động sau cutover.
-- Tỷ lệ fallback của reader v1/v2.
-- Bất biến domain: không mất learner, enrollment, preference, quyền tenant.
+- `documents_by_schema_version` broken down by document type/tenant/collection.
+- Count of documents with `MISSING`/`NULL` schemaVersion per legacy policy.
+- Totals for attempted/migrated/already-current/rejected/unknown-version.
+- CAS conflict and retry counts.
+- Timeouts/ambiguous outcomes requiring reconciliation.
+- P50/P95/P99 latency of GET/convert/replace.
+- Migration throughput, cursor/checkpoint progress, and observed ETA.
+- Field validation failures, type mismatches, and drift between legacy/new fields.
+- Impact on user traffic: KV latency, error rate, index lag.
+- Count of v1 writers still active after cutover.
+- Fallback rate of v1/v2 readers.
+- Domain invariants: no lost learners, enrollments, preferences, or tenant permissions.
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ```text
 event=schema_migration_attempt
@@ -1217,107 +1217,107 @@ attempt=2
 requestId=<correlation-id>
 ```
 
-Không ghi JSON chứa số điện thoại, dữ liệu cá nhân hoặc credential vào log. Document ID có thể chứa định danh nhạy cảm; khi cần, dùng ID đã được rút gọn hoặc hash theo policy.
+Do not log JSON containing phone numbers, personal data, or credentials. Document IDs may contain sensitive identifiers; when needed, log truncated or hashed IDs per policy.
 
-### 23.1. Khi nào phải tạm dừng migration?
+### 23.1. When Must Migration Be Paused?
 
-- Tỷ lệ CAS conflict làm tăng độ trễ request quan trọng.
-- Có dấu hiệu mất field/drift giữa v1 và v2.
-- Reader mới báo nhiều unsupported/invalid documents.
-- Một writer legacy còn sinh v1 sau khi đã chuyển write-v2.
-- Query/index backfill không bao phủ document MISSING.
-- Retry/timeout vượt ngưỡng, xuất hiện ambiguous commit chưa giải quyết.
-- TTL bị đặt lại ngoài policy.
-- Cluster đang thiếu capacity hoặc có dấu hiệu không ổn định.
+- CAS conflict rates elevate latency on critical user requests.
+- Signs of field loss or drift between v1 and v2 appear.
+- New readers report spikes in unsupported/invalid documents.
+- A legacy writer continues creating v1 after write-v2 cutover.
+- Backfill queries/indexes fail to cover MISSING documents.
+- Retries/timeouts cross thresholds with unresolved ambiguous commits.
+- TTLs are being reset outside policy.
+- The cluster lacks capacity or shows signs of instability.
 
-Migration an toàn phải có **pause/resume**, không phải một lệnh khởi chạy không thể dừng.
+A safe migration must support **pause/resume**, not an unstoppable fire-and-forget command.
 
-## 24. Rollback không đồng nghĩa hạ cấp dữ liệu
+## 24. Rollback Does Not Mean Downgrading Data
 
-Sau khi đã ghi document v2, rollback ứng dụng A2 về A1 có thể khiến A1 không đọc được v2. Vì vậy, một chiến lược rollback tốt cần:
+Once v2 documents have been written, rolling back application A2 to A1 may leave A1 unable to read v2. Therefore, a solid rollback strategy requires:
 
-1. **Giữ reader tương thích** với dữ liệu đã viết, kể cả khi tắt writer v2.
-2. Bật/tắt writer v2 bằng feature flag được kiểm soát.
-3. Không tự “downcast” v2 → v1 nếu đã mất thông tin hoặc có trường mới không thể biểu diễn.
-4. Dùng backup/snapshot/đối soát khi cần khôi phục dữ liệu thật.
-5. Chỉ contract legacy field sau khi thời gian rollback an toàn đã qua.
+1. **Keeping readers compatible** with already-written data, even when disabling the v2 writer.
+2. Controlling the v2 writer via a feature flag.
+3. Avoiding automatic v2 → v1 “downcasts” when information would be lost or new fields cannot be represented.
+4. Using backups/snapshots/reconciliation when true data recovery is required.
+5. Contracting legacy fields only after the safe rollback window has passed.
 
-Có hai thao tác rollback khác nhau:
+There are two distinct rollback operations:
 
-- **Code rollback:** trở về binary cũ nhưng vẫn phải đọc được dữ liệu hiện hữu.
-- **Data rollback:** ghi lại body format cũ; có thể làm mất field mới và không phải lúc nào cũng hợp lệ.
+- **Code rollback:** reverting to the previous binary while still reading existing data.
+- **Data rollback:** rewriting the old format body; this can drop new fields and is not always valid.
 
-Nếu thay đổi là lossy, dữ liệu v2 **không có inverse conversion hoàn hảo**. Đừng tuyên bố “chỉ cần chạy script ngược lại” nếu chưa có quy tắc khôi phục đầy đủ.
+If the schema change is lossy, v2 data **has no lossless inverse conversion**. Never claim “we can just run the reverse script” without a complete recovery plan.
 
-## 25. Bài tập tình huống: chuyển `name` thành `profile.displayName`
+## 25. Case Study: Migrating `name` to `profile.displayName`
 
-Hệ thống có một triệu learner document. Dữ liệu v1 thiếu `schemaVersion`, code v1 dùng `name`, code v2 dùng `profile.displayName`. Một phần learner có TTL, một số worker viết bằng SDK `upsert`, hệ thống triển khai rolling update nhiều giờ.
+A system has one million learner documents. v1 data lacks `schemaVersion`, v1 code uses `name`, and v2 code uses `profile.displayName`. Some learners have TTLs, several workers write using SDK `upsert`, and the system uses a multi-hour rolling update.
 
-**Yêu cầu:**
+**Questions:**
 
-1. Vì sao không thể chỉ đổi Java field `name` thành `profile.displayName` rồi deploy?
-2. Hãy phân biệt `schemaVersion` và `@Version`/CAS trong ví dụ này.
-3. Thiết kế một quy ước cho document thiếu `schemaVersion`; khi nào quy ước MISSING=1 không an toàn?
-4. Sắp thứ tự expand–migrate–contract cho các service đang chạy song song.
-5. Viết các trường cần có trong v2 và quy tắc nếu v1 thiếu `name`.
-6. Vì sao chạy `UPDATE SET schemaVersion=2` trước khi đổi body là sai?
-7. Vì sao SDK `upsert` không CAS có thể làm mất dữ liệu khi backfill?
-8. Backfill nên dùng OFFSET hay checkpoint/keyset? Lý do?
-9. Làm thế nào để bảo toàn TTL khi dùng replace?
-10. Sau timeout migration, cần quyết định retry bằng cách nào?
-11. Nếu đổi từ một document sang hai document, phải dùng CAS hay transaction?
-12. Nếu rollback code cũ không đọc được v2, phương án an toàn là gì?
-13. Những metric/test nào chứng minh đã hết document v1?
-14. Một document xuất hiện schemaVersion=3 phải được xử lý ra sao?
+1. Why can't you just rename the Java field `name` to `profile.displayName` and deploy?
+2. Distinguish `schemaVersion` from `@Version`/CAS in this scenario.
+3. Design a convention for documents missing `schemaVersion`; when is assuming MISSING=1 unsafe?
+4. Order the expand–migrate–contract steps for services running concurrently.
+5. Specify the fields required in v2 and the rule if a v1 document lacks `name`.
+6. Why is running `UPDATE SET schemaVersion=2` before transforming the body wrong?
+7. Why can an unguarded SDK `upsert` without CAS lose data during backfill?
+8. Should the backfill use OFFSET or checkpoint/keyset pagination? Why?
+9. How do you preserve TTL when calling replace?
+10. After a migration timeout, how should you decide whether to retry?
+11. If splitting one document into two documents, should you use CAS or a transaction?
+12. If rolling back to old code that cannot read v2, what is the safe approach?
+13. Which metrics/tests prove no v1 documents remain?
+14. How must a document arriving with schemaVersion=3 be handled?
 
-**Gợi ý:** deploy compatibility reader trước writer v2, chuẩn hóa `schemaVersion` theo type, backfill theo batch và CAS. Không thay version mà không đổi cấu trúc. Bảo vệ expiry, chặn SDK upsert mù, kiểm tra `MISSING`/index, dùng operation ID và reconciliation với ambiguous outcome, giữ code reader tương thích khi rollback.
+**Hints:** deploy compatible readers before v2 writers, standardize `schemaVersion` per type, backfill in batches with CAS. Never bump the version without transforming the structure. Protect expiry, eliminate blind SDK upserts, verify `MISSING`/index behavior, use operation IDs and reconciliation for ambiguous outcomes, and keep code readers compatible during rollback.
 
-## 26. Checklist trước khi phát hành migration schema
+## 26. Pre-Release Checklist for Schema Migration
 
-1. Đã viết rõ document type và schemaVersion của từng format?
-2. Có phân biệt schemaVersion với CAS/`@Version` và application release?
-3. Có policy cho MISSING, NULL, unknown và future version?
-4. Reader có đọc cả old/new format trong cửa sổ rollout?
-5. Writer v2 chỉ được bật sau khi tất cả consumer cần thiết đã tương thích?
-6. Có xác định source of truth khi dual-write hai field?
-7. Converter có deterministic, idempotent, validated và test loss?
-8. Có giữ unknown fields theo policy được phê duyệt?
-9. Có tránh mặc định dữ liệu nhạy cảm/consent không được chứng minh?
-10. Có chặn document sai type/tenant/collection?
-11. Có giữ ID/CAS của cùng snapshot tại mutation cuối?
-12. Có dùng CAS replace khi migration in-place trong lúc writer đang hoạt động?
-13. Có ngừng hoặc sửa mọi SDK upsert không điều kiện gây hạ cấp?
-14. Retry CAS có GET mới, revalidate và budget?
-15. Timeout commit không rõ có reconciliation, không retry mù?
-16. Có kiểm soát TTL/preserve expiry và không hồi sinh document đã hết hạn?
-17. SQL++ query backfill tìm đủ document schemaVersion MISSING/NULL?
-18. Có kiểm tra EXPLAIN/index và query visibility?
-19. Có tránh OFFSET trên tập ứng viên đang thu hẹp?
-20. Có checkpoint/partition và khả năng pause/resume an toàn?
-21. Có giới hạn throughput/concurrency, đo tác động lên request production?
-22. Có test type changes, nested fields và dữ liệu malformed?
-23. Có test Repository/Template/SDK mapping và version metadata?
-24. Khi tách/ghép document, có transaction hoặc workflow nhất quán?
-25. Có strategy cho copy/dual-read/dual-write và cutover keyspace?
-26. Có test legacy event/client không hạ cấp dữ liệu mới?
-27. Có feature flag và kế hoạch rollback code sau khi đã ghi v2?
-28. Có xác định khi nào mới được xóa legacy fields/indexes?
-29. Có dashboard version distribution, drift, conflicts, invalid docs?
-30. Có checklist backup, audit, phân quyền và bảo vệ PII?
-31. Có runbook xử lý document bị cách ly và repair?
-32. Có integration test xác minh invariant sau migration cạnh tranh?
+1. Are the document type and schemaVersion clearly documented for each format?
+2. Is schemaVersion kept distinct from CAS/`@Version` and application releases?
+3. Are policies defined for MISSING, NULL, unknown, and future versions?
+4. Do readers handle both old and new formats during the rollout window?
+5. Is the v2 writer enabled only after all required consumers are compatible?
+6. Is a source of truth defined when dual-writing two fields?
+7. Is the converter deterministic, idempotent, validated, and tested for data loss?
+8. Are unknown fields preserved or stripped according to an approved policy?
+9. Do you avoid defaulting sensitive data or unverified user consent?
+10. Are documents of the wrong type, tenant, or collection excluded?
+11. Are the ID and CAS from the same snapshot preserved at the final mutation?
+12. Is CAS replace used for in-place migration while writers are active?
+13. Have all unconditional SDK upserts capable of downgrading data been stopped or fixed?
+14. Do CAS retries perform a fresh GET, revalidate, and enforce a retry budget?
+15. Do commit-ambiguous timeouts use reconciliation rather than blind retries?
+16. Is TTL/preserve-expiry controlled so expired documents are never resurrected?
+17. Does the backfill SQL++ query capture documents with MISSING/NULL schemaVersion?
+18. Have EXPLAIN plans, indexes, and query visibility been verified?
+19. Is OFFSET pagination avoided on shrinking candidate sets?
+20. Are checkpointing, partitioning, and safe pause/resume implemented?
+21. Are throughput/concurrency bounded and production impact monitored?
+22. Are type changes, nested fields, and malformed data tested?
+23. Are Repository/Template/SDK mappings and version metadata tested?
+24. When splitting/merging documents, is a transaction or consistent workflow used?
+25. Is there a strategy for copy/dual-read/dual-write and keyspace cutover?
+26. Have legacy events/clients been tested so they do not downgrade new data?
+27. Are feature flags and a code rollback plan ready after v2 writes begin?
+28. Is the criterion for removing legacy fields/indexes clearly defined?
+29. Are dashboards tracking version distribution, drift, conflicts, and invalid docs?
+30. Are backup, audit, authorization, and PII protection checklists in place?
+31. Is there a runbook for handling and repairing quarantined documents?
+32. Do integration tests verify invariants under concurrent migration?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, repositories, template, optimistic locking và reactive.
-- [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity-mapping.html): ánh xạ field, metadata, type và entity conversion.
-- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): đường đọc/ghi entity và mapping.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `replace`, CAS, expiry options và lỗi KV.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): thao tác path khi chuyển đổi một phần document.
-- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `SELECT`, `UPDATE`, `MISSING` và metadata.
-- [Couchbase Indexing](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): index và lựa chọn query plan.
-- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction đa document cho di trú cấu trúc.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, repositories, template, optimistic locking, and reactive support.
+- [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity-mapping.html): field mapping, metadata, types, and entity conversion.
+- [Spring Data Couchbase — Template Operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): entity read/write paths and mapping.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `replace`, CAS, expiry options, and KV errors.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): path-level operations for partial document transformations.
+- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): `SELECT`, `UPDATE`, `MISSING`, and metadata.
+- [Couchbase Indexing](https://docs.couchbase.com/server/current/learn/services-and-indexes/indexes/indexes.html): indexes and query plan selection.
+- [Couchbase Java SDK — Distributed ACID Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): multi-document transactions for structural migrations.
 
-## Kết luận
+## Conclusion
 
-**Cơ sở dữ liệu JSON không có lược đồ cứng vẫn cần hợp đồng phiên bản tài liệu rõ ràng.** Trường `schemaVersion` mô tả cấu trúc dữ liệu, còn CAS/`@Version` bảo vệ một mutation trước writer cạnh tranh; hai cơ chế không thay thế nhau. Trong Spring Data Couchbase, hãy triển khai reader tương thích trước writer format mới, chuyển đổi dữ liệu bằng converter có kiểm thử, migrate theo lô với CAS/checkpoint, kiểm soát TTL/index và giữ cách xử lý unknown fields. Chỉ loại bỏ code/field legacy sau khi không còn writer cũ và đã xác minh dữ liệu thực tế. Khi nhiều document hoặc collection cùng tham gia một business invariant, dùng transaction/workflow phù hợp; khi request timeout, dùng idempotency và reconciliation. **Một migration thành công không chỉ làm tăng schemaVersion, mà còn bảo toàn dữ liệu, quyền truy cập, vòng đời tài liệu và khả năng tiếp tục vận hành trong suốt quá trình chuyển đổi.**
+**A JSON database without a rigid schema still requires explicit document version contracts.** The `schemaVersion` field describes the data structure, whereas CAS/`@Version` protects a single mutation against concurrent writers; neither replaces the other. In Spring Data Couchbase, deploy compatible readers before new-format writers, transform data with tested converters, migrate in batches with CAS and checkpoints, control TTLs and indexes, and preserve unknown fields safely. Only remove legacy code and fields after old writers are retired and live data is verified. When multiple documents or collections share a business invariant, use appropriate transactions or workflows; when requests time out, rely on idempotency and reconciliation. **A successful migration does not merely increment schemaVersion—it preserves data, access rights, document lifecycles, and operational continuity throughout the transition.**

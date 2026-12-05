@@ -1,60 +1,60 @@
-# Kiểm thử splitter bảo toàn nội dung, metadata và liên kết nguồn
+# Testing Splitters for Content, Metadata, and Source Link Preservation
 
-Trong pipeline Spring AI RAG, splitter biến một `Document` lớn thành nhiều đoạn nhỏ để embedding và truy xuất. Một splitter có thể tạo ra các chunk đúng giới hạn token nhưng vẫn làm hỏng dữ liệu nếu bỏ mất câu ở ranh giới, cắt rời một hàng bảng, làm biến dạng code block hoặc không giữ metadata nguồn. Khi đó, vector store vẫn nhận dữ liệu và truy vấn vẫn có thể trả kết quả, nhưng câu trả lời có nguy cơ thiếu bằng chứng hoặc dẫn đến sai tài liệu.
+In a Spring AI RAG pipeline, a splitter breaks a large `Document` into smaller segments for embedding and retrieval. A splitter can produce chunks within token limits yet still corrupt data if it drops boundary sentences, splits a table row, breaks a code block, or fails to preserve source metadata. When that happens, the vector store still ingests the data and queries may still return results, but answers risk missing evidence or pointing to the wrong document.
 
-Kiểm thử splitter cần xác minh ba nhóm bất biến: nội dung cần thiết vẫn được bao phủ; metadata của tài liệu gốc được giữ đúng trên các chunk; và mỗi chunk có thể truy ngược về đúng nguồn cùng vị trí bằng chứng. Với `TokenTextSplitter`, Spring AI sao chép metadata của tài liệu gốc sang các chunk, nhưng splitter không tự tạo mọi loại source offset hoặc deep link mà ứng dụng cần. Các liên kết đến section, trang hay dòng cụ thể cần được giữ từ reader hoặc bổ sung bằng một chiến lược offset-aware của ứng dụng.
+Splitter testing must verify three groups of invariants: required content remains covered; source document metadata is accurately preserved on chunks; and each chunk can be traced back to the exact source and evidence location. With `TokenTextSplitter`, Spring AI copies the original document's metadata to its chunks, but the splitter does not automatically generate every type of source offset or deep link an application may need. Links to specific sections, pages, or lines must be preserved from the reader or added via an application-level offset-aware strategy.
 
-## 1. Vị trí của splitter trong ETL của Spring AI
+## 1. The Splitter's Place in Spring AI ETL
 
-Spring AI tổ chức ETL tài liệu qua ba vai trò: `DocumentReader` đọc nguồn, `DocumentTransformer` biến đổi danh sách tài liệu và `DocumentWriter` ghi kết quả. `TokenTextSplitter` là một `DocumentTransformer`, nên có thể gọi qua `apply(...)` hoặc phương thức miền nghiệp vụ `transform(...)`.
+Spring AI structures document ETL around three roles: `DocumentReader` reads the source, `DocumentTransformer` transforms a list of documents, and `DocumentWriter` writes the results. `TokenTextSplitter` is a `DocumentTransformer`, so it can be invoked via `apply(...)` or a domain-specific `transform(...)` method.
 
 ```mermaid
 flowchart LR
-    A[DocumentReader] --> B[Document gốc]
+    A[DocumentReader] --> B[Original Document]
     B --> C[TokenTextSplitter]
     C --> D[Chunk Documents]
     D --> E[Embedding]
     E --> F[VectorStore]
-    D --> G[Kiểm tra nội dung, metadata, source link]
+    D --> G[Verify content, metadata, source link]
 ```
 
-Kiểm thử splitter nên chạy độc lập trước khi gọi embedding hoặc vector store. Nếu test khởi động cả pipeline, lỗi có thể đến từ parser, tokenizer, embedding provider hoặc database, khiến việc xác định splitter có làm mất dữ liệu hay không trở nên khó khăn.
+Splitter tests should run independently before calling embeddings or the vector store. If a test boots the entire pipeline, failures can originate from the parser, tokenizer, embedding provider, or database, making it difficult to isolate whether the splitter dropped data.
 
-Hợp đồng của `DocumentTransformer` là nhận `List<Document>` và trả về `List<Document>`. Một input có thể tạo ra nhiều output; một batch có thể chứa nhiều tài liệu nguồn. Vì vậy, test phải kiểm tra cả quan hệ một-nhiều và việc không trộn metadata giữa các tài liệu.
+The `DocumentTransformer` contract accepts `List<Document>` and returns `List<Document>`. One input can produce multiple outputs; a batch can contain multiple source documents. Therefore, tests must verify both the one-to-many relationship and that metadata is never mixed across documents.
 
-## 2. Xác định các bất biến cần bảo toàn
+## 2. Define the Invariants to Preserve
 
-Trước khi viết test, hãy xác định rõ điều gì phải còn đúng sau khi chia chunk. Không nên chỉ assert số lượng chunk hoặc kiểm tra một chuỗi xuất hiện trong chunk đầu tiên.
+Before writing tests, clearly define what must remain true after chunking. Do not merely assert the chunk count or check that a string appears in the first chunk.
 
-| Nhóm | Bất biến | Ví dụ kiểm tra |
+| Category | Invariant | Verification example |
 |---|---|---|
-| Nội dung | Mọi bằng chứng bắt buộc vẫn xuất hiện trong ít nhất một chunk | Mã lỗi, điều kiện, câu kết luận và định danh API không bị mất |
-| Ranh giới | Chunk không làm hỏng cấu trúc cần thiết | Heading đi cùng đoạn, hàng bảng có đủ cột, code fence không bị cắt sai |
-| Overlap | Vùng giao nhau đúng cấu hình và không tạo khoảng trống | Các token gần ranh giới được lặp theo số overlap đã đặt |
-| Kích thước | Chunk tuân thủ giới hạn token và giới hạn số chunk | Dùng đúng encoding và kiểm tra chunk cuối |
-| Metadata | Metadata nguồn được giữ trên mọi chunk liên quan | `source_id`, version, tenant, URI và quyền |
-| Vị trí | Chunk truy ngược được về section/page/line/span | `page_number`, `section_id`, `start_offset`, `end_offset` |
-| Định danh | Chunk ID không bị trùng và có thể tái tạo theo policy | Cùng source/version/config/span tạo cùng ID |
-| Cách ly | Chunk của nguồn A không nhận metadata của nguồn B | Chia batch nhiều tài liệu và kiểm tra theo source ID |
+| Content | Every required piece of evidence still appears in at least one chunk | Error codes, conditions, conclusions, and API identifiers are not lost |
+| Boundaries | Chunks do not break essential structures | Headings stay with paragraphs, table rows retain all columns, code fences are not cut improperly |
+| Overlap | Overlap regions match configuration and leave no gaps | Boundary tokens repeat according to the configured overlap count |
+| Size | Chunks respect token limits and max chunk count | Use the matching encoding and verify the final chunk |
+| Metadata | Source metadata is preserved on all related chunks | `source_id`, version, tenant, URI, and permissions |
+| Location | Chunks trace back to section/page/line/span | `page_number`, `section_id`, `start_offset`, `end_offset` |
+| Identity | Chunk IDs do not collide and are reproducible per policy | Same source/version/config/span produces the same ID |
+| Isolation | Chunks from source A never receive metadata from source B | Split a multi-document batch and assert per source ID |
 
-Các bất biến nên được phân thành hai loại: bất biến của splitter tổng quát và bất biến do ứng dụng bổ sung. Ví dụ, `TokenTextSplitter` có thể giữ metadata hiện có, nhưng quy tắc tạo `source_uri#page=...` hoặc `start_offset` là trách nhiệm của reader hoặc custom transformer.
+Invariants should be divided into two types: general splitter invariants and application-added invariants. For example, `TokenTextSplitter` can retain existing metadata, while rules for generating `source_uri#page=...` or `start_offset` are the responsibility of the reader or a custom transformer.
 
-## 3. Hiểu đúng hành vi của TokenTextSplitter
+## 3. Understand TokenTextSplitter Behavior Accurately
 
-Trong Spring AI 2.1.x, nên tạo splitter bằng builder. Các constructor cũ đã được deprecated. Các tham số quan trọng gồm:
+In Spring AI 2.1.x, create the splitter using its builder. Legacy constructors have been deprecated. Key parameters include:
 
-| Tham số builder | Ý nghĩa | Giá trị mặc định được tài liệu mô tả |
+| Builder parameter | Meaning | Documented default |
 |---|---|---:|
-| `withEncodingType(...)` | Encoding dùng để đếm token | `CL100K_BASE` |
-| `withChunkSize(...)` | Kích thước chunk mục tiêu tính bằng token | 800 |
-| `withChunkOverlap(...)` | Số token lặp lại giữa các chunk liền kề | 0 |
-| `withMinChunkSizeChars(...)` | Ngưỡng ký tự để tìm điểm ngắt phù hợp | 350 |
-| `withMinChunkLengthToEmbed(...)` | Ngưỡng độ dài tối thiểu để đưa chunk vào kết quả | 5 |
-| `withMaxNumChunks(...)` | Số chunk tối đa tạo từ một văn bản | 10.000 |
-| `withKeepSeparator(...)` | Giữ dấu phân cách như newline trong chunk | `true` |
-| `withPunctuationMarks(...)` | Các ký tự dùng làm điểm ngắt | `.`, `?`, `!`, newline |
+| `withEncodingType(...)` | Encoding used for token counting | `CL100K_BASE` |
+| `withChunkSize(...)` | Target chunk size in tokens | 800 |
+| `withChunkOverlap(...)` | Number of overlapping tokens between adjacent chunks | 0 |
+| `withMinChunkSizeChars(...)` | Character threshold for finding a suitable break point | 350 |
+| `withMinChunkLengthToEmbed(...)` | Minimum length threshold to include a chunk in results | 5 |
+| `withMaxNumChunks(...)` | Maximum number of chunks generated from one text | 10,000 |
+| `withKeepSeparator(...)` | Retain separators such as newlines in chunks | `true` |
+| `withPunctuationMarks(...)` | Characters used as split break points | `.`, `?`, `!`, newline |
 
-Ví dụ cấu hình tường minh:
+Example explicit configuration:
 
 ```java
 TokenTextSplitter splitter = TokenTextSplitter.builder()
@@ -71,30 +71,30 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunks = splitter.apply(List.of(sourceDocument));
 ```
 
-Các con số trong ví dụ là cấu hình minh họa, không phải giá trị tối ưu cho mọi corpus. Khi test, hãy đặt chúng rõ ràng để kết quả không phụ thuộc thay đổi default giữa các phiên bản.
+The numbers in this example are illustrative configuration values, not optimal settings for every corpus. In tests, specify them explicitly so results do not depend on default changes across versions.
 
-`TokenTextSplitter` đếm token theo encoding đã chọn, sau đó giải mã từng đoạn và có thể tìm điểm ngắt theo dấu câu. Overlap được tính bằng token và nằm trong kích thước chunk; nó làm tăng số token được lưu/embedding lặp lại. Với phiên bản 2.1.x, `withChunkOverlap(...)` đã được hỗ trợ; ở các phiên bản cũ hơn cần kiểm tra API tương ứng.
+`TokenTextSplitter` counts tokens using the selected encoding, then decodes segments and may look for break points at punctuation marks. Overlap is measured in tokens and falls within the chunk size; it increases the number of tokens stored and embedded redundantly. In 2.1.x, `withChunkOverlap(...)` is supported; in older versions, check the corresponding API.
 
-Một điểm quan trọng khi viết test: splitter có thể trim khoảng trắng ở ranh giới. Với văn bản nhỏ có token count không vượt `chunkSize`, hành vi từ Spring AI 2.0 là giữ nguyên thành một chunk thay vì chia tại dấu câu. Vì thế, không nên viết test giả định mọi dấu chấm đều tạo ra một chunk mới.
+An important detail when writing tests: the splitter may trim whitespace at boundaries. For short texts whose token count does not exceed `chunkSize`, the behavior since Spring AI 2.0 is to keep them intact as a single chunk rather than splitting on punctuation. Thus, do not write tests assuming every period produces a new chunk.
 
-## 4. Tạo fixture có thể phát hiện mất nội dung
+## 4. Create Fixtures Capable of Detecting Content Loss
 
-Fixture tốt phải chứa các điểm kiểm tra phân bố từ đầu đến cuối văn bản. Một fixture chỉ có một câu ngắn sẽ không kiểm tra được ranh giới chunk, overlap hoặc việc dừng ở `maxNumChunks`.
+A good fixture must contain checkpoints distributed from the beginning to the end of the text. A fixture with only a single short sentence cannot test chunk boundaries, overlap, or stopping at `maxNumChunks`.
 
-Ví dụ nội dung kiểm thử:
+Example test content:
 
 ```java
 String sourceText = """
     DOC-BEGIN-7F31
-    # Quy trình triển khai
+    # Deployment Procedure
 
-    Điều kiện trước khi nhận traffic: readiness probe phải thành công.
-    Mã lỗi cần giữ nguyên là HTTP-429 và API /v1/embeddings.
+    Precondition before receiving traffic: readiness probe must succeed.
+    Error code HTTP-429 and API /v1/embeddings must remain intact.
 
-    | Thành phần | Điều kiện | Thời hạn |
+    | Component | Condition | Timeout |
     |---|---|---:|
-    | Readiness | Thành công liên tục | 30 giây |
-    | Rollback | Health check thất bại | 5 phút |
+    | Readiness | Continuous success | 30 seconds |
+    | Rollback | Health check failure | 5 minutes |
 
     ```yaml
     readinessProbe:
@@ -106,19 +106,19 @@ String sourceText = """
     """.repeat(35);
 ```
 
-Fixture này có marker đầu/cuối, tiếng Việt có dấu, identifier chính xác, bảng và YAML. Khi chia chunk, test có thể phát hiện:
+This fixture contains begin/end markers, text, exact identifiers, a table, and YAML. After chunking, tests can detect if:
 
-- Marker cuối bị mất do `maxNumChunks` quá thấp.
-- `HTTP-429` hoặc `/v1/embeddings` bị cắt hoặc biến dạng.
-- Hàng bảng mất một cột hoặc dòng separator.
-- Code fence hoặc tên field YAML không còn nguyên vẹn.
-- Ký tự tiếng Việt bị lỗi encoding.
+- The ending marker was dropped because `maxNumChunks` was too low.
+- `HTTP-429` or `/v1/embeddings` was split or corrupted.
+- A table row lost a column or separator line.
+- Code fences or YAML field names are no longer intact.
+- Vietnamese characters suffered encoding corruption.
 
-Ngoài fixture dài, nên có các fixture ngắn hơn: một câu ngắn dưới `chunkSize`, một văn bản không có dấu câu, một văn bản chỉ có newline, một đoạn Unicode, một bảng dài và một code block dài. Mỗi fixture kiểm tra một hành vi cụ thể để khi test fail có thể tìm nguyên nhân nhanh.
+In addition to long fixtures, include shorter ones: a short sentence below `chunkSize`, text without punctuation, text with only newlines, a Unicode passage, a long table, and a long code block. Each fixture tests a specific behavior so failures point quickly to the root cause.
 
-## 5. Kiểm tra splitter tạo chunk và giữ metadata
+## 5. Verify the Splitter Creates Chunks and Preserves Metadata
 
-Tạo `Document` với metadata nguồn rõ ràng trước khi chia. Dùng các giá trị scalar/immutable trong fixture để phép so sánh metadata không bị ảnh hưởng bởi object mutable dùng chung.
+Create a `Document` with explicit source metadata before splitting. Use scalar/immutable values in fixtures so metadata comparisons are not affected by shared mutable objects.
 
 ```java
 @Test
@@ -143,17 +143,17 @@ void everyChunkKeepsOriginalSourceMetadata() {
 }
 ```
 
-`TokenTextSplitter` sao chép metadata của tài liệu gốc sang các chunk. Test trên xác minh các trường provenance quan trọng không bị mất. Nếu ứng dụng bổ sung metadata theo chunk như `chunk_index`, `start_offset` hoặc `end_offset`, hãy kiểm tra các trường đó riêng; chúng không phải metadata mà splitter mặc định tự suy ra.
+`TokenTextSplitter` copies the source document's metadata to its chunks. The test above verifies that critical provenance fields are not lost. If the application adds per-chunk metadata such as `chunk_index`, `start_offset`, or `end_offset`, test those fields separately; they are not metadata that the default splitter infers automatically.
 
-Nên kiểm tra cả trường bắt buộc và giá trị cụ thể. Chỉ assert `containsKey("source_uri")` chưa đủ vì giá trị có thể bị thay bằng URI của tài liệu khác. Với một batch gồm nhiều nguồn, mỗi chunk phải mang đúng `source_id`, `source_version` và `tenant_id` của nguồn sinh ra nó.
+Verify both required keys and exact values. Asserting only `containsKey("source_uri")` is insufficient because the value could be overwritten with another document's URI. In a batch with multiple sources, every chunk must carry the exact `source_id`, `source_version`, and `tenant_id` of its originating source.
 
-## 6. Kiểm tra nội dung không bị mất
+## 6. Verify No Content Is Lost
 
-Với splitter tổng quát, việc nối các chunk lại không phải lúc nào cũng tái tạo byte-for-byte văn bản gốc. Splitter có thể trim khoảng trắng, giữ hoặc bỏ separator theo cấu hình, và overlap làm nội dung xuất hiện lặp lại. Do đó, cần chọn phép kiểm tra phù hợp với mục tiêu.
+With a general-purpose splitter, joining chunks back together does not always reproduce the original text byte-for-byte. The splitter may trim whitespace, keep or drop separators per configuration, and overlap introduces repeated content. Therefore, choose a verification approach suited to the goal.
 
-### Kiểm tra các bằng chứng bắt buộc
+### Verify Required Evidence
 
-Đây là phép kiểm tra thực dụng cho `TokenTextSplitter`: mỗi cụm bằng chứng quan trọng phải còn nguyên trong ít nhất một chunk.
+This is a practical check for `TokenTextSplitter`: every critical evidence phrase must remain intact in at least one chunk.
 
 ```java
 @Test
@@ -177,11 +177,11 @@ void keepsRequiredEvidenceAcrossChunks() {
 }
 ```
 
-Các marker cần được đặt sao cho phù hợp với cấu hình chunk và overlap. Nếu một câu quan trọng có thể dài hơn chunk size, hãy kiểm tra bằng các span nhỏ hơn hoặc dùng splitter có cấu trúc để không cắt câu ở vị trí không thể phục hồi.
+Markers must be placed appropriately for the configured chunk size and overlap. If an important sentence can exceed the chunk size, verify smaller spans or use a structure-aware splitter so sentences are not split irrecoverably.
 
-### Kiểm tra round-trip khi không overlap
+### Verify Round-Trip Without Overlap
 
-Với fixture được thiết kế phù hợp, `keepSeparator=true`, `chunkOverlap=0` và không loại chunk ngắn, có thể kiểm tra nội dung sau khi nối chunk có cùng nội dung chuẩn hóa với nguồn:
+With an appropriately designed fixture, `keepSeparator=true`, `chunkOverlap=0`, and without dropping short chunks, you can check that joining the chunks matches the normalized source text:
 
 ```java
 private static String normalized(String text) {
@@ -211,19 +211,19 @@ void zeroOverlapPreservesNormalizedText() {
 }
 ```
 
-Phép so sánh này bỏ qua khác biệt về whitespace nhưng vẫn phát hiện phần nội dung bị mất hoặc lặp. Nó chỉ phù hợp với fixture và cấu hình đã xác nhận không loại các mảnh ngắn. Nếu tài liệu có cấu trúc phức tạp hoặc splitter có thể loại đoạn theo `minChunkLengthToEmbed`, hãy kiểm tra các span bắt buộc và ghi nhận chính sách loại bỏ riêng.
+This comparison ignores whitespace differences while still catching dropped or duplicated content. It only suits fixtures and configurations confirmed not to drop short fragments. If documents have complex structure or the splitter drops segments via `minChunkLengthToEmbed`, verify required spans and document the drop policy separately.
 
-### Kiểm tra overlap
+### Verify Overlap
 
-Khi `chunkOverlap > 0`, không nối tất cả chunk rồi so sánh trực tiếp với nguồn vì vùng overlap sẽ xuất hiện lặp. Hãy kiểm tra ba thuộc tính: nội dung quan trọng ở ranh giới xuất hiện ít nhất một lần; các chunk liền kề có vùng token chung theo cấu hình; và chunk cuối vẫn bao phủ phần kết thúc của nguồn.
+When `chunkOverlap > 0`, do not join all chunks and compare directly to the source because overlap regions will repeat. Verify three properties: important boundary content appears at least once; adjacent chunks share a token region per configuration; and the final chunk still covers the end of the source.
 
-Để kiểm tra chính xác số token overlap, dùng đúng encoding mà splitter được cấu hình và cùng phiên bản tokenizer. Không đo overlap bằng số ký tự hoặc số từ vì một token có thể là một phần của từ, dấu câu hoặc chuỗi kỹ thuật. Nếu test không dùng cùng tokenizer, chỉ nên kiểm tra các anchor phrase ở vùng ranh giới thay vì khẳng định số token chính xác.
+To verify the exact overlap token count, use the same encoding configured on the splitter and the same tokenizer version. Do not measure overlap by character count or word count, since a single token can be part of a word, punctuation, or a technical string. If tests do not use the exact same tokenizer, verify anchor phrases in boundary regions rather than asserting an exact token count.
 
-## 7. Kiểm tra giới hạn token và maxNumChunks
+## 7. Verify Token Limits and maxNumChunks
 
-`chunkSize` là giới hạn theo token, không phải ký tự. Không dùng `String.length()` làm bằng chứng chunk tuân thủ giới hạn. Nếu cần assertion token chính xác, test phải dùng cùng encoding type và thư viện tokenizer với splitter.
+`chunkSize` is a limit in tokens, not characters. Do not use `String.length()` as proof that a chunk obeys the limit. If exact token assertions are needed, the test must use the same encoding type and tokenizer library as the splitter.
 
-Ngoài kích thước, cần kiểm tra `maxNumChunks`. Khi giới hạn này quá thấp, splitter có thể dừng trước khi xử lý hết nội dung. Một test chỉ kiểm tra `chunks.size() <= maxNumChunks` sẽ bỏ sót lỗi mất phần cuối.
+Beyond size, verify `maxNumChunks`. When this limit is too low, the splitter can stop before processing the entire content. A test that only checks `chunks.size() <= maxNumChunks` will miss tail truncation bugs.
 
 ```java
 @Test
@@ -246,23 +246,23 @@ void sufficientChunkLimitDoesNotDropTheTail() {
 }
 ```
 
-Test này dùng một giới hạn đủ rộng cho fixture. Trong test cấu hình giới hạn thấp, hãy xác nhận hành vi dừng được nhận diện và pipeline phát cảnh báo hoặc từ chối tài liệu chưa xử lý hết. Không chấp nhận trạng thái ingestion thành công nếu chỉ một phần tài liệu đã được chia mà phần còn lại bị bỏ âm thầm.
+This test uses a limit wide enough for the fixture. In tests configuring a tight limit, verify that truncation is detected and the pipeline raises a warning or rejects partially processed documents. Never mark ingestion as successful if only part of a document was split while the remainder was silently dropped.
 
-`minChunkLengthToEmbed` cũng ảnh hưởng đến coverage: các đoạn ngắn hơn ngưỡng có thể không được đưa vào kết quả. Với tài liệu có tiêu đề, mã lỗi hoặc một điều kiện quan trọng nằm trong đoạn ngắn, cần test riêng để quyết định giữ, ghép với đoạn lân cận hay loại bỏ có chủ đích.
+`minChunkLengthToEmbed` also affects coverage: segments shorter than the threshold may be omitted from results. For documents containing headings, error codes, or critical conditions in short segments, write dedicated tests to decide whether to retain, merge with adjacent segments, or intentionally drop them.
 
-## 8. Kiểm tra tiếng Việt, Unicode và dấu phân cách
+## 8. Testing Vietnamese, Unicode, and Punctuation
 
-Tài liệu tiếng Việt có dấu, ký hiệu kỹ thuật, URL và nội dung trộn ngôn ngữ. Test phải xác minh splitter không làm hỏng Unicode hoặc tách identifier ở vị trí khiến nó mất ý nghĩa.
+Vietnamese documents contain diacritics, technical symbols, URLs, and mixed-language content. Tests must confirm the splitter does not corrupt Unicode or split identifiers in ways that destroy meaning.
 
-Các trường hợp nên có:
+Cases to include:
 
-- Tiếng Việt có dấu: `Điều kiện triển khai phải được phê duyệt`.
-- Chữ hoa/thường và mã lỗi: `HTTP-429`, `OAuth2`, `JWT`.
-- Tên API và đường dẫn: `/v1/embeddings`, `EmbeddingModel`.
-- Unicode ngoài ASCII: `đ`, `ă`, `ơ`, `ế`, ký tự Nhật/Trung nếu corpus hỗ trợ.
-- Dấu câu và newline: dấu chấm, hỏi, chấm than, dấu chấm phẩy và tiêu đề nhiều dòng.
+- Accented Vietnamese: `Điều kiện triển khai phải được phê duyệt`.
+- Mixed case and error codes: `HTTP-429`, `OAuth2`, `JWT`.
+- API names and paths: `/v1/embeddings`, `EmbeddingModel`.
+- Non-ASCII Unicode: `đ`, `ă`, `ơ`, `ế`, or Japanese/Chinese characters if the corpus supports them.
+- Punctuation and newlines: periods, question marks, exclamation marks, semicolons, and multi-line headings.
 
-`TokenTextSplitter` cho phép cấu hình `withPunctuationMarks(...)`. Với corpus tiếng Việt, các dấu chấm, hỏi, chấm than và newline mặc định thường hữu ích; có thể thêm dấu chấm phẩy hoặc dấu câu của ngôn ngữ khác nếu corpus cần. Không thêm dấu `:` hoặc `-` một cách máy móc vì chúng có thể xuất hiện trong YAML, URL, mã lỗi hoặc tên tham số.
+`TokenTextSplitter` allows configuring `withPunctuationMarks(...)`. For Vietnamese corpora, the default periods, question marks, exclamation marks, and newlines are usually helpful; you can add semicolons or punctuation from other languages if the corpus requires them. Do not mechanically add `:` or `-`, as they appear inside YAML, URLs, error codes, and parameter names.
 
 ```java
 @Test
@@ -286,49 +286,49 @@ void preservesVietnameseAndTechnicalIdentifiers() {
 }
 ```
 
-## 9. Kiểm tra bảng và code block
+## 9. Testing Tables and Code Blocks
 
-`TokenTextSplitter` chia theo token và điểm dấu câu; nó không phải Markdown parser hiểu ngữ nghĩa của bảng hay code fence. Vì vậy, một bảng dài hoặc code block lớn có thể bị cắt giữa cấu trúc.
+`TokenTextSplitter` splits by tokens and punctuation marks; it is not a Markdown parser that understands table semantics or code fences. Therefore, a long table or large code block can be split mid-structure.
 
-Với bảng, hãy kiểm tra:
+For tables, verify:
 
-- Header cột vẫn đi cùng các hàng cần diễn giải.
-- Tên cột, đơn vị và giá trị không bị tách khiến dữ liệu mất nghĩa.
-- Một hàng không bị chia thành hai chunk mà không có ngữ cảnh header.
-- Chú thích của bảng được giữ cùng phần dữ liệu mà nó giải thích.
+- Column headers stay attached to the rows that require interpretation.
+- Column names, units, and values are not separated in ways that lose meaning.
+- A row is not split across two chunks without header context.
+- Table footnotes stay with the data they explain.
 
-Với code:
+For code:
 
-- Tên ngôn ngữ trong code fence được giữ.
-- Các dòng cấu hình liên quan được giữ nguyên indentation.
-- Tên biến, key YAML, API path và mã lỗi không bị sửa.
-- Phần mở/đóng fence không tạo ra đoạn code khó hiểu nếu chunk bị cắt.
+- The language identifier in code fences is preserved.
+- Related configuration lines preserve their indentation.
+- Variable names, YAML keys, API paths, and error codes are not altered.
+- Opening/closing fences do not leave confusing fragments if a chunk is split.
 
-Nếu các cấu trúc này là quan trọng, nên dùng Markdown-aware hoặc structure-aware splitter để chia theo heading, table row hoặc code block trước; sau đó mới dùng token splitter để xử lý các section quá dài. Test cần kiểm tra chính cấu trúc sau mỗi bước, không chỉ nội dung văn bản đã flatten.
+If these structures are critical, use a Markdown-aware or structure-aware splitter to split by heading, table row, or code block first; then apply a token splitter only to overly long sections. Tests must verify the structure itself after each step, not just flattened text content.
 
-## 10. Metadata kế thừa và metadata riêng của chunk
+## 10. Inherited Metadata vs. Chunk-Specific Metadata
 
-Metadata nguồn và metadata chunk có vòng đời khác nhau.
+Source metadata and chunk metadata have different lifecycles.
 
-| Metadata nguồn (kế thừa) | Metadata chunk (được bổ sung) |
+| Source metadata (inherited) | Chunk metadata (added) |
 |---|---|
 | `tenant_id` | `chunk_id` |
 | `source_id` | `chunk_index` |
 | `source_version` | `start_offset`, `end_offset` |
 | `source_uri` | `token_count` |
 | `source_title` | `chunking_strategy_version` |
-| `page_number` hoặc `section_id` | `overlap_group` hoặc `previous_chunk_id` |
-| `access_groups` | `embedding_model_version` nếu cần truy nguyên index |
+| `page_number` or `section_id` | `overlap_group` or `previous_chunk_id` |
+| `access_groups` | `embedding_model_version` if index traceability is needed |
 
-Metadata nguồn phải được sao chép nguyên vẹn sang chunk. Metadata chunk phải phản ánh đúng vị trí và cấu hình thực tế. Không ghi đè `source_id` bằng `chunk_id`, không dùng `source_version` để lưu version của chunker và không đặt một `source_uri` chung cho các tài liệu trong cùng batch.
+Source metadata must be copied intact to chunks. Chunk metadata must accurately reflect actual position and configuration. Never overwrite `source_id` with `chunk_id`, never store the chunker version in `source_version`, and never assign a shared `source_uri` to multiple documents in the same batch.
 
-Nếu metadata chứa collection hoặc map mutable, không nên giả định việc copy metadata là deep copy. Dùng kiểu immutable hoặc tạo bản sao có kiểm soát trước khi chia. Bổ sung test nếu ứng dụng phụ thuộc vào việc thay đổi metadata của một chunk mà không ảnh hưởng các chunk khác.
+If metadata contains mutable collections or maps, do not assume metadata copying is a deep copy. Use immutable types or create controlled copies before splitting. Add tests if the application relies on mutating one chunk's metadata without affecting other chunks.
 
-## 11. TokenTextSplitter không tự tạo source offsets
+## 11. TokenTextSplitter Does Not Automatically Generate Source Offsets
 
-`TokenTextSplitter` giữ metadata của tài liệu gốc nhưng không cam kết tạo `start_offset` và `end_offset` cho từng chunk. Nếu ứng dụng cần liên kết chính xác đến một đoạn trong HTML, PDF hoặc mã nguồn, phải lấy vị trí từ reader/parser hoặc dùng custom splitter có khả năng giữ span.
+`TokenTextSplitter` preserves source document metadata, but it does not guarantee generating `start_offset` and `end_offset` for each chunk. If an application needs exact links to a passage in HTML, PDF, or source code, locations must come from the reader/parser or a custom span-preserving splitter.
 
-Một mô hình dữ liệu ứng dụng có thể dùng:
+An application data model may use:
 
 ```java
 record SourceSpan(
@@ -342,15 +342,15 @@ record SourceSpan(
 ) {}
 ```
 
-Với custom offset-aware splitter, mỗi chunk cần thỏa:
+With a custom offset-aware splitter, each chunk should satisfy:
 
 - `startChar >= 0`.
-- `endChar > startChar` và `endChar <= sourceText.length()`.
-- `chunk.getText()` khớp với span nguồn hoặc một quy tắc normalization đã được ghi rõ.
-- Các span liên tiếp không có khoảng trống ngoài chính sách; overlap có thể làm `next.startChar < previous.endChar`.
-- Chunk đầu bắt đầu ở vị trí đầu nguồn và chunk cuối kết thúc ở vị trí cuối nguồn nếu yêu cầu là bảo toàn toàn bộ văn bản.
+- `endChar > startChar` and `endChar <= sourceText.length()`.
+- `chunk.getText()` matches the source span or a documented normalization rule.
+- Consecutive spans have no unexpected gaps; overlap may make `next.startChar < previous.endChar`.
+- The first chunk starts at the beginning of the source and the last chunk ends at the end of the source if full text preservation is required.
 
-Ví dụ kiểm tra span:
+Example span verification:
 
 ```java
 @Test
@@ -377,27 +377,27 @@ void everyChunkMapsBackToItsExactSourceSpan() {
 }
 ```
 
-`OffsetSplitResult`, `OffsetChunk` và `offsetAwareSplitter` là kiểu dữ liệu/implementation do ứng dụng định nghĩa, không phải API có sẵn của Spring AI. Với splitter trim hoặc normalize nội dung, thay phép so sánh substring bằng một mapping tường minh từ normalized span về source span; không tự giả định hai chuỗi có cùng offset.
+`OffsetSplitResult`, `OffsetChunk`, and `offsetAwareSplitter` are application-defined types/implementations, not built-in Spring AI APIs. For splitters that trim or normalize content, replace substring equality with an explicit mapping from normalized spans back to source spans; never assume two strings share identical offsets.
 
-## 12. Kiểm tra liên kết nguồn và vị trí mở tài liệu
+## 12. Testing Source Links and Document Navigation Targets
 
-Một source link đáng tin cậy phải trỏ về đúng tài liệu, phiên bản và vị trí mà chunk lấy nội dung. Có thể kiểm tra theo các cấp:
+A reliable source link must point to the exact document, version, and location from which the chunk was extracted. This can be tested at multiple levels:
 
-| Cấp liên kết | Metadata cần có | Assertion |
+| Link level | Required metadata | Assertion |
 |---|---|---|
-| Tài liệu | `source_id`, `source_version`, `source_uri` | Chunk giữ đúng source identity và URI |
-| Trang PDF | Thêm `page_number` | Link mở đúng trang đã trích xuất |
-| Section Markdown/HTML | `section_id` hoặc anchor | Anchor tồn tại trong đúng version |
-| Dòng code/text | `start_line`, `end_line` hoặc source span | Mở đúng khoảng dòng chứa bằng chứng |
-| Span chính xác | `start_offset`, `end_offset` | Đoạn hiển thị khớp với source substring |
+| Document | `source_id`, `source_version`, `source_uri` | Chunk retains accurate source identity and URI |
+| PDF page | Plus `page_number` | Link opens the exact extracted page |
+| Markdown/HTML section | `section_id` or anchor | Anchor exists in that exact version |
+| Code/text lines | `start_line`, `end_line` or source span | Opens the exact line range containing evidence |
+| Exact span | `start_offset`, `end_offset` | Displayed snippet matches source substring |
 
-Với tài liệu PDF được đọc theo trang, mỗi `Document` đầu vào có thể đại diện cho một trang. Khi splitter tạo nhiều chunk từ trang đó, metadata `page_number` cần được giữ trên tất cả chunk. Nếu một chunk gộp nội dung từ nhiều trang, một trường `page_number` đơn lẻ không đủ; cần danh sách source spans hoặc tách chunk theo ranh giới trang.
+For PDFs read page-by-page, each input `Document` can represent a single page. When the splitter produces multiple chunks from that page, `page_number` metadata must be retained across all chunks. If a chunk merges content from multiple pages, a single `page_number` field is insufficient; use a list of source spans or split chunks at page boundaries.
 
-Không ghép URL trực tiếp từ text do mô hình sinh. Ứng dụng nên dùng `source_id + source_version + location` để gọi một source resolver, kiểm tra quyền người dùng và tạo liên kết. Test cần xác minh resolver từ chối version không tồn tại, location sai và tài liệu ngoài tenant.
+Never construct URLs directly from model-generated text. Applications should pass `source_id + source_version + location` to a source resolver, verify user permissions, and generate the link. Tests must verify that the resolver rejects non-existent versions, invalid locations, and cross-tenant documents.
 
-## 13. Kiểm tra nhiều Document trong cùng batch
+## 13. Testing Multiple Documents in the Same Batch
 
-Một lỗi thường gặp là metadata của tài liệu đầu tiên bị gắn nhầm cho chunk của tài liệu tiếp theo khi custom transformer tái sử dụng builder hoặc map.
+A common bug occurs when the first document's metadata is accidentally attached to chunks of subsequent documents because a custom transformer reuses a builder or map.
 
 ```java
 @Test
@@ -428,86 +428,86 @@ void chunksNeverMixMetadataBetweenSourceDocuments() {
 }
 ```
 
-Test này kiểm tra quan hệ giữa `source_id` và version. Có thể mở rộng với `tenant_id`, `source_uri`, page và ACL. Không chỉ kiểm tra hai tập ID có xuất hiện; cần xác minh mọi chunk thuộc đúng tổ hợp metadata của nguồn gốc.
+This test verifies the relationship between `source_id` and version. It can be extended to `tenant_id`, `source_uri`, page, and ACLs. Do not merely check that both sets of IDs appear; verify that every chunk carries the exact metadata combination of its originating source.
 
-## 14. Kiểm tra ID chunk, tính lặp an toàn và thay đổi cấu hình
+## 14. Testing Chunk IDs, Idempotency, and Configuration Changes
 
-ID của tài liệu nguồn và ID của chunk có mục đích khác nhau. Một source ID nhận diện tài liệu logic; chunk ID nhận diện một đoạn cụ thể trong một phiên bản và một chiến lược chia.
+Source document IDs and chunk IDs serve different purposes. A source ID identifies the logical document; a chunk ID identifies a specific segment within a specific version and splitting strategy.
 
-Nếu ứng dụng cần upsert hoặc xóa chunk cũ khi chạy ingestion lại, nên có chiến lược chunk ID ổn định. Một khóa có thể dựa trên:
+If the application needs to upsert or delete stale chunks during re-ingestion, establish a deterministic chunk ID strategy. A key can be derived from:
 
 `tenant_id + source_id + source_version + chunking_config_version + source_span`
 
-Với `TokenTextSplitter` không có source offset, có thể dùng `chunk_index` cùng cấu hình và version nguồn, nhưng cách này nhạy với thay đổi thứ tự hoặc ranh giới chunk. Khi đổi chunk size hoặc overlap, cần tăng `chunking_config_version` hoặc tạo namespace index mới để không ghi đè nhầm chunk của cấu hình cũ.
+For `TokenTextSplitter` without source offsets, you can combine `chunk_index` with configuration and source version, though this is sensitive to ordering or boundary shifts. When changing chunk size or overlap, increment `chunking_config_version` or create a new index namespace so chunks from the old configuration are not accidentally overwritten.
 
-Các test nên kiểm tra:
+Tests should verify:
 
-- Chạy lại cùng nguồn, cùng version và cùng cấu hình tạo cùng tập chunk ID nếu ứng dụng cam kết idempotency.
-- Hai source khác nhau không tạo ID trùng.
-- Hai version khác nhau có ID khác nhau.
-- Đổi chunking config tạo ID khác hoặc namespace khác theo policy.
-- Khi nguồn thay đổi, manifest xác định chunk nào cần upsert và chunk cũ nào cần xóa.
-- Khi ingestion thất bại giữa chừng, lần chạy tiếp theo có thể đối soát và hoàn tất mà không để lại tập chunk pha trộn version.
+- Re-running the same source, version, and configuration produces the same set of chunk IDs if the application guarantees idempotency.
+- Two different sources do not produce colliding IDs.
+- Two different versions produce different IDs.
+- Changing chunking config generates different IDs or a different namespace per policy.
+- When a source changes, a manifest identifies which chunks to upsert and which stale chunks to delete.
+- When ingestion fails partway through, the next run can reconcile and complete without leaving a mixed-version chunk set.
 
-Không khẳng định `TokenTextSplitter` tự tạo deterministic ID theo công thức trên. Đây là trách nhiệm của lớp ứng dụng nếu cần tính ổn định cho indexing.
+Do not assume `TokenTextSplitter` generates deterministic IDs using that formula automatically. That is the application layer's responsibility when indexing stability is required.
 
-## 15. Kiểm tra các trường hợp biên
+## 15. Testing Edge Cases
 
-Một bộ test splitter nên bao gồm cả input bình thường và input có nguy cơ làm mất nội dung.
+A splitter test suite should cover both normal inputs and inputs prone to content loss.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 |---|---|
-| Văn bản rỗng hoặc chỉ whitespace | Hành vi output rỗng được xác định và không tạo chunk giả |
-| Văn bản ngắn hơn `chunkSize` | Không bị chia vụn ngoài ý muốn |
-| Văn bản đúng ranh giới token | Không mất token cuối hoặc lặp bất thường |
-| Không có dấu câu | Splitter vẫn tiến triển và xử lý hết nguồn |
-| Một token/identifier dài | Không làm hỏng mã hoặc URI quan trọng |
-| Ký tự Unicode và emoji | Không có ký tự thay thế hoặc lỗi encoding |
-| Chunk cuối rất ngắn | Chính sách `minChunkLengthToEmbed` được kiểm tra |
-| `maxNumChunks` chạm giới hạn | Phát hiện nội dung còn lại chưa được xử lý |
-| Overlap bằng 0 | Không có vùng lặp ngoài whitespace theo policy |
-| Overlap lớn nhưng hợp lệ | Không vượt `chunkSize`, không tạo vòng lặp hoặc chunk trùng hoàn toàn |
-| Batch nhiều nguồn | Không trộn metadata, URI hoặc tenant |
-| Metadata thiếu trường bắt buộc | Pipeline báo lỗi hoặc đánh dấu không đủ provenance |
-| Bảng/code block dài | Cấu trúc được giữ hoặc custom splitter xử lý theo cấu trúc |
+| Empty or whitespace-only text | Empty output behavior is defined and creates no phantom chunks |
+| Text shorter than `chunkSize` | Not split unnecessarily |
+| Text at exact token boundary | Final token is not lost or abnormally duplicated |
+| No punctuation | Splitter still makes forward progress and processes the entire source |
+| Long single token/identifier | Critical codes or URIs are not corrupted |
+| Unicode characters and emoji | No replacement characters or encoding errors |
+| Very short final chunk | `minChunkLengthToEmbed` policy is verified |
+| `maxNumChunks` limit reached | Unprocessed remaining content is detected |
+| Zero overlap | No duplicated region beyond whitespace per policy |
+| Large but valid overlap | Does not exceed `chunkSize`, causes no infinite loops or fully duplicate chunks |
+| Multi-source batch | No mixing of metadata, URI, or tenant |
+| Missing required metadata | Pipeline raises an error or flags insufficient provenance |
+| Long tables/code blocks | Structure is preserved or handled by a structure-aware custom splitter |
 
-Với các giá trị không hợp lệ như chunk size bằng 0, builder của phiên bản hiện hành có validation; vẫn nên có test cấu hình để xác nhận ứng dụng fail-fast thay vì chạy ingestion với cấu hình không hợp lệ.
+For invalid values such as a chunk size of 0, the current version's builder provides validation; still write configuration tests to confirm the application fails fast rather than running ingestion with an invalid configuration.
 
-## 16. Phân biệt test cho TokenTextSplitter và custom splitter
+## 16. Distinguishing Tests for TokenTextSplitter vs. Custom Splitters
 
-Không nên áp cùng một kỳ vọng cho mọi splitter.
+Do not apply the exact same expectations to every splitter.
 
-| Tiêu chí | `TokenTextSplitter` | Custom structure/offset-aware splitter |
+| Criterion | `TokenTextSplitter` | Custom structure/offset-aware splitter |
 |---|---|---|
-| Giới hạn token | Có theo encoding cấu hình | Cần tự triển khai hoặc kết hợp tokenizer |
-| Metadata nguồn | Sao chép sang chunk | Phải bảo toàn theo implementation |
-| Overlap token | Có trong Spring AI 2.1.x | Theo chính sách tự định nghĩa |
-| Source char offsets | Không tự cung cấp hợp đồng offset | Có thể cung cấp span chính xác |
-| Markdown table/code awareness | Không bảo đảm hiểu cấu trúc | Có thể chia theo AST/section/block |
-| Exact reconstruction | Có thể bị ảnh hưởng bởi trim, separator và overlap | Có thể bảo đảm bằng span và mapping |
-| Chunk ID ổn định | Không nên giả định | Có thể thiết kế từ source span và config version |
+| Token limits | Supported per configured encoding | Must be implemented or paired with a tokenizer |
+| Source metadata | Copied to chunks | Must be preserved per implementation |
+| Token overlap | Supported in Spring AI 2.1.x | Per custom-defined policy |
+| Source char offsets | Does not provide an offset contract | Can provide exact spans |
+| Markdown table/code awareness | Does not guarantee structural understanding | Can split by AST/section/block |
+| Exact reconstruction | May be affected by trim, separators, and overlap | Can be guaranteed via spans and mapping |
+| Deterministic chunk IDs | Should not be assumed | Can be designed from source span and config version |
 
-Nếu yêu cầu sản phẩm chỉ là chia văn bản theo token, test `TokenTextSplitter` với coverage, metadata và chunk limit. Nếu yêu cầu có deep link đến từng đoạn, bảng không được tách hàng hoặc code block phải nguyên vẹn, hãy kiểm thử custom splitter theo hợp đồng cấu trúc và source span.
+If product requirements only call for token-based text splitting, test `TokenTextSplitter` for coverage, metadata, and chunk limits. If requirements demand deep links to passages, unsplit table rows, or intact code blocks, test a custom splitter against structural and source span contracts.
 
-## 17. Kiểm thử pipeline ingestion trước khi ghi vector store
+## 17. Testing the Ingestion Pipeline Before Writing to the Vector Store
 
-Sau khi splitter đạt test riêng, cần một component test cho reader → splitter → writer adapter. Có thể thay embedding/vector store bằng fake để xác minh đúng chunk và metadata được gửi sang bước tiếp theo.
+After the splitter passes its unit tests, add a component test for reader → splitter → writer adapter. You can replace the embedding/vector store with fakes to verify that the exact expected chunks and metadata reach the next stage.
 
-Một test ingestion nên kiểm tra:
+An ingestion test should verify:
 
-1. Reader tạo `Document` có source ID, version, URI và vị trí.
-2. Splitter tạo đủ chunk và giữ metadata nguồn.
-3. Bộ kiểm tra provenance từ chối chunk thiếu source identity hoặc version.
-4. ID generator tạo ID duy nhất và ổn định theo policy.
-5. Writer nhận đúng danh sách chunk sau khi validation hoàn tất.
-6. Nếu coverage hoặc source mapping thất bại, batch không được đánh dấu ingestion thành công.
-7. Manifest ghi source version, splitter config, số chunk và trạng thái xử lý.
+1. The reader produces a `Document` with source ID, version, URI, and location.
+2. The splitter creates the expected chunks and preserves source metadata.
+3. The provenance validator rejects chunks missing source identity or version.
+4. The ID generator produces unique, deterministic IDs per policy.
+5. The writer receives the exact list of chunks after validation completes.
+6. If coverage or source mapping fails, the batch is never marked as successfully ingested.
+7. The manifest records source version, splitter config, chunk count, and processing status.
 
-Không để writer ghi vector trước khi các kiểm tra bắt buộc hoàn tất nếu ứng dụng cần ingestion atomic theo tài liệu. Nếu phải ghi theo batch, cần có manifest/trạng thái để phát hiện batch dở dang và tiếp tục hoặc rollback có kiểm soát.
+Do not let the writer persist vectors before required checks pass if the application requires document-level atomic ingestion. If batched writes are necessary, maintain a manifest/state store to detect incomplete batches and resume or roll back cleanly.
 
-## 18. Ví dụ tổ chức test JUnit
+## 18. Example JUnit Test Organization
 
-Có thể tách test theo các hợp đồng sau:
+Tests can be organized by the following contracts:
 
 ```text
 src/test/java/.../ingestion/
@@ -522,7 +522,7 @@ src/test/java/.../ingestion/
   IngestionPipelineContractTest.java
 ```
 
-Một fixture factory dùng chung có thể tạo các `Document` tổng hợp:
+A shared fixture factory can build synthetic `Document` instances:
 
 ```java
 final class SplitterFixtures {
@@ -543,60 +543,60 @@ final class SplitterFixtures {
     static String longFixture() {
         return ("""
             DOC-BEGIN-7F31
-            Điều kiện triển khai: readiness probe phải thành công.
-            Mã lỗi HTTP-429 và endpoint /v1/embeddings phải giữ nguyên.
+            Deployment requirement: readiness probe must succeed.
+            Error code HTTP-429 and endpoint /v1/embeddings must remain intact.
             DOC-END-9A42
             """).repeat(40);
     }
 }
 ```
 
-Fixture không chứa dữ liệu production, credential hoặc URI thật. Mỗi test chỉ nên kiểm tra một nhóm bất biến chính để lỗi có thông điệp rõ ràng.
+Fixtures must not contain production data, credentials, or real URIs. Each test should verify a single primary group of invariants so failure messages remain clear.
 
-## 19. Quan sát và xử lý lỗi splitter
+## 19. Observing and Troubleshooting Splitter Errors
 
-Trong ingestion thực tế, nên ghi metric và log có cấu trúc để phát hiện splitter làm mất dữ liệu hoặc tạo quá nhiều chunk.
+In real ingestion workloads, record metrics and structured logs to detect when a splitter drops data or produces excessive chunks.
 
-Các số liệu hữu ích:
+Useful metrics:
 
-- Số `Document` đầu vào và số chunk đầu ra.
-- Số token/độ dài ký tự theo chunk và phân bố kích thước.
-- Số tài liệu chạm `maxNumChunks`.
-- Số chunk bị loại do `minChunkLengthToEmbed`.
-- Tỷ lệ chunk thiếu source metadata hoặc source location.
-- Tỷ lệ lỗi coverage, source span và chunk ID collision.
-- Số token overlap lặp lại và chi phí embedding phát sinh.
-- Thời gian xử lý theo reader, splitter và từng loại tài liệu.
+- Input `Document` count and output chunk count.
+- Token count / character length per chunk and size distribution.
+- Number of documents hitting `maxNumChunks`.
+- Number of chunks dropped due to `minChunkLengthToEmbed`.
+- Rate of chunks missing source metadata or source location.
+- Coverage error rate, source span error rate, and chunk ID collisions.
+- Redundant overlap token count and resulting embedding cost.
+- Processing latency broken down by reader, splitter, and document type.
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Mất phần cuối tài liệu | `maxNumChunks` quá thấp | Tăng giới hạn, phát hiện truncation và không đánh dấu batch hoàn tất |
-| Mất tiêu đề hoặc đoạn rất ngắn | `minChunkLengthToEmbed` loại chunk | Ghép với đoạn lân cận hoặc thay policy theo loại nội dung |
-| Citation chỉ mở đúng tài liệu nhưng sai đoạn | Không có source offsets hoặc page metadata | Bổ sung span từ parser/custom splitter |
-| Metadata tenant/version bị thiếu | Reader không gắn đủ provenance hoặc transformer làm mất metadata | Kiểm tra hợp đồng metadata trước writer |
-| Bảng bị tách giữa hàng | Token splitter không hiểu cấu trúc bảng | Dùng Markdown-aware splitter hoặc chia theo hàng trước |
-| Code block mất fence | Chunk boundary cắt cấu trúc Markdown | Chia theo block hoặc giữ marker cấu trúc |
-| Chi phí embedding tăng | Overlap quá lớn hoặc chunk trùng | Đánh giá overlap theo chất lượng retrieval và token duplication |
-| Kết quả thay đổi sau nâng phiên bản | Default, tokenizer hoặc thuật toán split thay đổi | Ghim cấu hình, version splitter và chạy regression fixture |
+| End of document lost | `maxNumChunks` too low | Increase limit, detect truncation, and do not mark batch complete |
+| Headings or very short passages lost | `minChunkLengthToEmbed` drops the chunk | Merge with adjacent passage or adjust policy by content type |
+| Citation opens right document but wrong passage | Missing source offsets or page metadata | Add spans from parser/custom splitter |
+| Tenant/version metadata missing | Reader fails to attach provenance or transformer drops metadata | Enforce metadata contract before writer |
+| Table split mid-row | Token splitter ignores table structure | Use a Markdown-aware splitter or split by rows first |
+| Code block loses its fence | Chunk boundary cuts Markdown structure | Split by block or preserve structural markers |
+| Embedding cost spikes | Overlap too large or duplicate chunks | Tune overlap against retrieval quality and token duplication |
+| Output changes after upgrade | Defaults, tokenizer, or split algorithm changed | Pin configuration, version the splitter, and run regression fixtures |
 
-Không ghi toàn bộ tài liệu nhạy cảm vào log để điều tra. Dùng source ID đã kiểm soát, version, chunk index, độ dài, trạng thái và các marker giả trong test.
+Do not log full sensitive document contents for debugging. Use controlled source IDs, versions, chunk indices, lengths, statuses, and synthetic markers in tests.
 
-## 20. Quy trình kiểm thử trước khi phát hành
+## 20. Pre-Release Testing Workflow
 
-1. Chốt splitter implementation, encoding, chunk size, overlap, punctuation và giới hạn số chunk.
-2. Tạo fixture tổng hợp cho văn bản dài/ngắn, tiếng Việt, Unicode, bảng, code và identifier kỹ thuật.
-3. Kiểm tra coverage nội dung bằng anchor/evidence span; kiểm tra round-trip khi cấu hình cho phép.
-4. Kiểm tra overlap bằng đúng tokenizer, không dùng số ký tự thay thế.
-5. Xác minh metadata nguồn được giữ nguyên trên tất cả chunk.
-6. Xác minh source link, page/section/line và source version; dùng custom offset-aware splitter nếu cần span chính xác.
-7. Kiểm tra batch nhiều tài liệu để phát hiện trộn tenant, source ID hoặc version.
-8. Kiểm tra chunk ID, idempotency và hành vi khi thay đổi splitter config.
-9. Chạy component test reader → splitter → writer adapter và xác minh không ghi batch chưa đạt provenance.
-10. Lưu manifest cấu hình và kết quả regression để so sánh khi nâng Spring AI hoặc tokenizer.
+1. Lock down the splitter implementation, encoding, chunk size, overlap, punctuation marks, and chunk count limit.
+2. Create synthetic fixtures for long/short text, Vietnamese, Unicode, tables, code, and technical identifiers.
+3. Verify content coverage via anchor/evidence spans; verify round-trip where configuration permits.
+4. Verify overlap with the exact tokenizer rather than character counts.
+5. Verify source metadata is preserved across all chunks.
+6. Verify source links, page/section/line, and source version; use a custom offset-aware splitter if exact spans are required.
+7. Test multi-document batches to catch tenant, source ID, or version mixing.
+8. Verify chunk IDs, idempotency, and behavior when splitter configuration changes.
+9. Run component tests for reader → splitter → writer adapter and confirm batches failing provenance checks are not written.
+10. Save a configuration manifest and regression baseline to compare when upgrading Spring AI or the tokenizer.
 
-Một splitter chỉ đạt yêu cầu khi chunk vừa phù hợp giới hạn xử lý vừa giữ được bằng chứng và khả năng truy nguyên nguồn. `TokenTextSplitter` cung cấp nền tảng chia theo token và sao chép metadata nguồn; các yêu cầu sâu hơn như offset chính xác, liên kết đến dòng, cấu trúc bảng hoặc code block cần được thể hiện thành hợp đồng riêng và kiểm thử bằng fixture phù hợp.
+A splitter meets requirements only when chunks fit processing limits while preserving evidence and source traceability. `TokenTextSplitter` provides token-based splitting and copies source metadata; stricter requirements such as exact offsets, line links, table structure, or code blocks must be formalized as separate contracts and tested with appropriate fixtures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)
 - [Spring AI 2.1 — Document Transformers](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/rag/etl/transformers.html)

@@ -1,62 +1,62 @@
-# Điều chỉnh độ trễ để chờ dữ liệu volume được đồng bộ
+# Tuning Delay to Wait for Volume Data Synchronization
 
-Trong module **SPRING_CLOUD_KUBERNETES**, Configuration Watcher giúp ứng dụng Spring nhận thông báo khi ConfigMap hoặc Secret thay đổi. Nếu ứng dụng đọc cấu hình qua volume, có một khoảng thời gian cần tính đến: Kubernetes API đã nhận dữ liệu mới, nhưng tệp bên trong từng Pod có thể vẫn chứa dữ liệu cũ. Refresh trong khoảng này có thể thành công về HTTP mà chưa áp dụng được cấu hình mới.
+In the **SPRING_CLOUD_KUBERNETES** module, Configuration Watcher helps Spring applications receive notifications when a ConfigMap or Secret changes. If an application reads configuration through a volume, there is a timing gap to account for: the Kubernetes API has already accepted the new data, yet the file inside each Pod may still contain old data. A refresh during this window can succeed at the HTTP layer without applying the new configuration.
 
-Bài học tập trung vào cách đặt độ trễ của Watcher, đo thời gian đồng bộ volume và kiểm tra cấu hình mà ứng dụng thực sự đang sử dụng. Ví dụ dùng Spring Cloud Kubernetes **3.3.x**, đối chiếu mã nguồn **3.3.3**, với ứng dụng Spring Boot 3.5.x chạy trên JVM và Spring Cloud BOM tương thích. Khi dùng nhánh khác, cần đối chiếu thuộc tính với phiên bản đã triển khai.
+This lesson focuses on configuring the Watcher's delay, measuring volume synchronization time, and checking the configuration the application is actually using. Examples use Spring Cloud Kubernetes **3.3.x**, verified against source tag **3.3.3**, with a Spring Boot 3.5.x application running on the JVM and a compatible Spring Cloud BOM. When using another branch, verify properties against the deployed version.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao sự kiện thay đổi ConfigMap không chứng minh tệp trong mọi Pod đã đổi.
-- Cấu hình `refreshDelay` đúng nơi, đúng đơn vị và phân biệt giá trị ví dụ với mặc định của một phiên bản.
-- Đo riêng thời điểm volume đổi và thời điểm ứng dụng sử dụng cấu hình mới trên từng replica.
-- Phân biệt lỗi do độ trễ với lỗi mount, nguồn cấu hình, RBAC, discovery và endpoint refresh.
-- Chọn refresh động hoặc triển khai lại Pod dựa trên nhu cầu cập nhật cấu hình.
+- Explain why a ConfigMap change event does not prove the file inside every Pod has changed.
+- Configure `refreshDelay` in the right place and unit, and distinguish example values from a release's default.
+- Separately measure when the volume changes and when the application uses the new configuration on each replica.
+- Distinguish latency issues from mount, config source, RBAC, discovery, and refresh endpoint issues.
+- Choose between dynamic refresh and Pod redeployment based on configuration update requirements.
 
-## 2. Hai đường xử lý chạy độc lập
+## 2. Two Independent Processing Paths
 
-Xét `catalog-api` đọc `demo.revision` từ tệp `/etc/runtime/application.properties` được mount bằng ConfigMap. Khi cập nhật ConfigMap, có hai đường xử lý:
+Consider `catalog-api` reading `demo.revision` from `/etc/runtime/application.properties` mounted via a ConfigMap. When the ConfigMap updates, two paths run:
 
 ~~~mermaid
 flowchart TD
-    A["Cập nhật ConfigMap trên Kubernetes API"] --> B["Watcher quan sát sự kiện"]
-    A --> C["Kubelet đồng bộ volume của từng Pod"]
-    B --> D["Chờ refreshDelay"]
-    D --> E["Gửi thông báo refresh"]
-    C --> F["Tệp trong Pod chứa revision mới"]
-    E --> G["Spring đọc lại nguồn cấu hình"]
+    A["Update ConfigMap on Kubernetes API"] --> B["Watcher observes event"]
+    A --> C["Kubelet syncs each Pod's volume"]
+    B --> D["Wait refreshDelay"]
+    D --> E["Send refresh notification"]
+    C --> F["File in Pod contains new revision"]
+    E --> G["Spring reloads configuration sources"]
     F --> G
-    G --> H["Bean và hành vi sử dụng revision mới"]
+    G --> H["Beans and behavior use new revision"]
 ~~~
 
-Hai mũi tên đi vào bước đọc cấu hình thể hiện hai điều kiện cần phối hợp. Sơ đồ không có nghĩa Watcher tự kiểm tra volume đã sẵn sàng. Nếu thông báo đến trước khi tệp đổi, Spring vẫn có thể đọc phiên bản cũ.
+The two arrows entering the configuration-reloading step represent two conditions that must align. The diagram does not mean the Watcher checks whether volumes are ready. If the notification arrives before the file changes, Spring can still read the old version.
 
-Theo tài liệu [ConfigMaps của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically), cập nhật volume diễn ra theo cơ chế nhất quán cuối cùng. Độ trễ phụ thuộc chu kỳ đồng bộ kubelet và cách lan truyền dữ liệu từ cache; cơ chế phát hiện thay đổi mặc định là Watch. Không nên coi một con số cố định là thời hạn bảo đảm cho mọi cụm.
+According to [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically), volume updates are eventually consistent. Latency depends on the kubelet sync period and cache propagation; the default change-detection mechanism is Watch. Do not treat a fixed number as a guaranteed deadline across every cluster.
 
-### Ví dụ refresh quá sớm
+### Example of Refreshing Too Early
 
-Bảng sau là tình huống giả định, tính từ lúc cập nhật API:
+The table below is a hypothetical scenario measured from API update time:
 
-| Thời điểm | Sự kiện | Kết quả |
+| Time | Event | Outcome |
 | --- | --- | --- |
-| 0 giây | API lưu revision `r2` | ConfigMap trên API đã mới |
-| 0,3 giây | Watcher nhận thay đổi | Volume chưa chắc đã đổi |
-| 10,3 giây | Watcher gửi refresh với độ trễ 10 giây | Hai Pod có thể vẫn đọc `r1` |
-| 16 giây | Volume của Pod A chuyển sang `r2` | Tệp đã mới nhưng trạng thái Spring có thể còn cũ |
-| 32 giây | Volume của Pod B chuyển sang `r2` | Cả hai Pod đã có tệp mới |
+| 0 s | API stores revision `r2` | ConfigMap on API is fresh |
+| 0.3 s | Watcher receives change | Volume is not necessarily updated yet |
+| 10.3 s | Watcher sends refresh with 10s delay | Both Pods may still read `r1` |
+| 16 s | Pod A's volume switches to `r2` | File is fresh, yet Spring state may still be stale |
+| 32 s | Pod B's volume switches to `r2` | Both Pods now have the fresh file |
 
-Không được dựa vào giả định Watcher sẽ gửi thêm một refresh chỉ vì volume vừa cập nhật. Sự kiện tài nguyên trên API và thao tác cập nhật volume là hai mốc khác nhau. HTTP `200` từ endpoint refresh không thay thế việc kiểm tra revision đang được ứng dụng sử dụng.
+Never assume the Watcher will emit an extra refresh simply because a volume just finished updating. Resource events on the API and volume sync operations are two separate milestones. An HTTP `200` from the refresh endpoint does not replace checking the revision actively used by the application.
 
-## 3. Cấu hình đúng thuộc tính của Watcher
+## 3. Configuring the Right Watcher Property
 
-Thuộc tính dùng trong bài:
+Property used in this lesson:
 
 ~~~properties
 spring.cloud.kubernetes.configuration.watcher.refresh-delay=45000
 ~~~
 
-Dạng biến môi trường được tài liệu Watcher sử dụng:
+Environment variable form used by Watcher docs:
 
 ~~~yaml
 env:
@@ -64,95 +64,95 @@ env:
     value: "45000"
 ~~~
 
-Đặt cấu hình trong container chạy **Configuration Watcher**. Nếu chỉ đặt vào Deployment ứng dụng `catalog-api`, Watcher chạy riêng sẽ không nhận được thay đổi.
+Place this setting inside the container running **Configuration Watcher**. Putting it solely in the `catalog-api` application Deployment has no effect on the separately running Watcher.
 
-Trong mã nguồn [ConfigurationWatcherConfigurationProperties của phiên bản 3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/ConfigurationWatcherConfigurationProperties.java), `refreshDelay` có kiểu `Duration`; giá trị số không có hậu tố dùng đơn vị mili giây; mặc định là **120000 ms**, tức **120 giây**. Giá trị `10000` trong tài liệu hướng dẫn chỉ là ví dụ đặt **10 giây**, không phải mặc định của phiên bản này.
+In [ConfigurationWatcherConfigurationProperties for version 3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-configuration-watcher/src/main/java/org/springframework/cloud/kubernetes/configuration/watcher/ConfigurationWatcherConfigurationProperties.java), `refreshDelay` has type `Duration`; a numeric value without a suffix uses milliseconds; the default is **120000 ms**, i.e., **120 seconds**. The `10000` value shown in reference guides is merely an example setting **10 seconds**, not this version's default.
 
-| Giá trị số | Thời gian chờ |
+| Numeric Value | Wait Duration |
 | --- | --- |
-| `10000` | 10 giây |
-| `45000` | 45 giây |
-| `120000` | 120 giây |
+| `10000` | 10 seconds |
+| `45000` | 45 seconds |
+| `120000` | 120 seconds |
 
-Nên ghi tường minh giá trị đã chọn vào manifest hoặc cấu hình triển khai để dễ so sánh môi trường và kiểm soát khi nâng phiên bản.
+Declare the chosen value explicitly in manifests or deployment config for easy comparison across environments and control during version upgrades.
 
-`refreshDelay` tạo khoảng chờ trước thông báo. Nó không làm kubelet cập nhật nhanh hơn, không phải timeout HTTP và không xác nhận mọi volume đã đồng bộ. Đây cũng không phải chu kỳ polling `spring.cloud.kubernetes.reload.period` của cơ chế reload trong ứng dụng.
+`refreshDelay` creates a wait before emitting notifications. It does not make kubelet sync faster, is not an HTTP timeout, and does not verify all volumes are synchronized. Nor is it the `spring.cloud.kubernetes.reload.period` polling interval of the in-app reload mechanism.
 
-## 4. Chọn độ trễ từ số đo
+## 4. Choosing the Delay From Measurements
 
-Gọi:
+Let:
 
-- `E`: thời điểm Watcher quan sát thay đổi.
-- `Vᵢ`: thời điểm tệp trong Pod thứ `i` chứa revision cần áp dụng.
-- `D`: độ trễ của Watcher.
-- `M`: khoảng dự phòng cho dao động và sai số đo.
+- `E`: time the Watcher observes the change.
+- `Vᵢ`: time the file inside the `i`-th Pod contains the target revision.
+- `D`: Watcher delay.
+- `M`: buffer margin for jitter and measurement error.
 
-Một nguyên tắc thiết kế thận trọng là:
+A conservative design guideline is:
 
 ~~~text
-D >= thời gian chờ Pod chậm nhất có tệp mới, tính từ E + M
+D >= time waiting for the slowest Pod to receive the new file, measured from E + M
 
-Với một lần cập nhật:
+For a single update:
 D >= max(0, max_i(V_i - E)) + M
 ~~~
 
-Đây là cách suy luận để chọn cấu hình, không phải thuật toán xác nhận đồng bộ của Watcher. Thời gian gửi thông báo và thực thi refresh còn cộng thêm vào thời gian chờ cấu hình có hiệu lực.
+This is reasoning for choosing configuration, not a synchronization verification algorithm inside the Watcher. Notification dispatch and refresh execution time add further delay before configuration takes effect.
 
-Hãy đo qua nhiều lần cập nhật, nhiều node và các mức tải khác nhau. Khi có đủ mẫu, có thể chọn phân vị cao của thời gian Pod chậm nhất trong mỗi lần cập nhật, rồi cộng dự phòng. Với vài mẫu trong lab, chỉ nên dùng giá trị lớn nhất quan sát được để thử nghiệm; không gọi đó là p99 có ý nghĩa thống kê.
+Measure across multiple updates, multiple nodes, and varied load levels. With sufficient samples, pick a high percentile of the slowest Pod time per update, then add a safety margin. With just a few lab samples, use the observed maximum for experimentation only; do not call it a statistically significant p99.
 
-Ví dụ số liệu **minh họa**, không phải kết quả benchmark:
+Illustrative data **example**, not benchmark results:
 
-| Lần cập nhật | Pod A có tệp mới | Pod B có tệp mới | Pod chậm nhất |
+| Update Run | Pod A Has New File | Pod B Has New File | Slowest Pod |
 | --- | --- | --- | --- |
-| 1 | 12 giây | 19 giây | 19 giây |
-| 2 | 18 giây | 32 giây | 32 giây |
-| 3 | 29 giây | 38 giây | 38 giây |
-| 4 | 24 giây | 31 giây | 31 giây |
+| 1 | 12 seconds | 19 seconds | 19 seconds |
+| 2 | 18 seconds | 32 seconds | 32 seconds |
+| 3 | 29 seconds | 38 seconds | 38 seconds |
+| 4 | 24 seconds | 31 seconds | 31 seconds |
 
-Nếu đo từ trước lúc gửi cập nhật API, các số trên còn bao gồm thời gian ghi API, nên thường là ước lượng thận trọng cho khoảng chờ kể từ `E`. Với tập mẫu này, `45000 ms` là ứng viên thử nghiệm, dự phòng khoảng 7 giây so với mẫu lớn nhất. Nó chưa chứng minh an toàn cho môi trường thật.
+If measured starting just before sending the API update, those figures also include API write time and thus serve as a conservative estimate for elapsed time since `E`. With this sample set, `45000 ms` is a candidate for testing, providing roughly 7 seconds of margin over the slowest observed sample. It does not yet prove safety for production.
 
-Đánh giá đồng thời hai yêu cầu:
+Evaluate two competing requirements together:
 
-1. Đủ lâu để tránh đọc tệp cũ.
-2. Đủ nhanh để đáp ứng thời gian cập nhật cấu hình mà nghiệp vụ chấp nhận.
+1. Long enough to avoid reading stale files.
+2. Fast enough to meet the configuration update turnaround acceptable to the business.
 
-Nếu yêu cầu áp dụng trong 5 giây nhưng volume thường cần hàng chục giây, giảm delay xuống 5 giây không giải quyết được mâu thuẫn. Cần xem lại đường phân phối cấu hình hoặc dùng quy trình triển khai có xác nhận revision.
+If a 5-second rollout is required while volumes regularly take tens of seconds, lowering the delay to 5 seconds does not solve the conflict. Revisit the configuration delivery mechanism or use a deployment workflow with revision verification.
 
-Đo lại sau khi đổi node pool, cấu hình kubelet, số replica hoặc cách đọc cấu hình. Không lấy thời gian của một Pod làm đại diện cho cả Deployment.
+Re-measure after changing node pools, kubelet configuration, replica counts, or config reading mode. Never treat one Pod's timing as representative of the entire Deployment.
 
-## 5. Chuẩn bị thực hành
+## 5. Preparing the Lab
 
-Bài thực hành dùng các tên sau:
+The lab uses the following names:
 
-| Thành phần | Tên hoặc giá trị |
+| Component | Name or Value |
 | --- | --- |
 | Namespace | `sck-lab` |
-| Deployment Watcher đã triển khai | `configuration-watcher` |
-| Ứng dụng, Service, ConfigMap | `catalog-api` |
-| Số replica ứng dụng | 2 |
-| Container ứng dụng | `app` |
-| Tệp cấu hình trong container | `/etc/runtime/application.properties` |
-| Endpoint quan sát | `GET /demo/config` |
-| Endpoint refresh nội bộ | `POST /actuator/refresh` |
+| Deployed Watcher Deployment | `configuration-watcher` |
+| Application, Service, ConfigMap | `catalog-api` |
+| Application replicas | 2 |
+| Application container | `app` |
+| Config file inside container | `/etc/runtime/application.properties` |
+| Observation endpoint | `GET /demo/config` |
+| Internal refresh endpoint | `POST /actuator/refresh` |
 
-Điều kiện trước khi bắt đầu:
+Prerequisites before starting:
 
-- Có Watcher 3.3.x hoạt động và theo dõi namespace `sck-lab`.
-- ServiceAccount của Watcher có quyền đọc, liệt kê, theo dõi ConfigMap và quyền discovery cần thiết để tìm instance. Nếu bật theo dõi Secret, cấp quyền Secret theo phạm vi cần dùng.
-- Watcher gọi được endpoint refresh của từng instance qua mạng nội bộ.
-- Ứng dụng JVM có Spring Web, Actuator và Spring Cloud Context; có thể lấy Context qua `spring-cloud-starter`. Quản lý phiên bản bằng Spring Boot và Spring Cloud BOM tương thích.
-- Ảnh ứng dụng lab có `cat` để đọc tệp bằng `kubectl exec`. Với ảnh distroless, chuẩn bị cách quan sát tương đương qua container công cụ mount cùng volume.
-- Hai replica đã sẵn sàng. Muốn so sánh giữa các node, xác nhận vị trí bằng `kubectl get pods -o wide`.
+- A running Watcher 3.3.x watching namespace `sck-lab`.
+- Watcher's ServiceAccount has `get`, `list`, `watch` permissions on ConfigMaps and required discovery permissions to find instances. If Secret watching is enabled, grant Secret permissions within the required scope.
+- Watcher can call each instance's refresh endpoint over the internal network.
+- The JVM application includes Spring Web, Actuator, and Spring Cloud Context; Context can be pulled in via `spring-cloud-starter`. Manage versions with compatible Spring Boot and Spring Cloud BOMs.
+- The lab application image includes `cat` to read files via `kubectl exec`. For distroless images, prepare an equivalent inspection method via a utility container mounting the same volume.
+- Two replicas are Ready. To compare across nodes, check placement with `kubectl get pods -o wide`.
 
-Các giả định này giới hạn thí nghiệm vào độ trễ volume; không cần cài broker. Bài dùng phương thức HTTP, không triển khai Spring Cloud Bus.
+These assumptions isolate the experiment to volume latency; no broker is needed. The lesson uses HTTP rather than deploying Spring Cloud Bus.
 
-Theo [tài liệu Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html#_http_implementation), HTTP là phương thức mặc định: Watcher dùng DiscoveryClient tìm các instance rồi POST đến endpoint refresh. Ví dụ dùng cùng tên `catalog-api` cho ConfigMap và Service để ánh xạ đích đơn giản.
+Per [Configuration Watcher 3.3 docs](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html#_http_implementation), HTTP is the default method: the Watcher uses DiscoveryClient to find instances and POSTs to the refresh endpoint. The example reuses `catalog-api` for both ConfigMap and Service to keep target mapping simple.
 
-## 6. Ứng dụng đọc tệp và công bố revision
+## 6. Application Reading the File and Exposing the Revision
 
-### Cấu hình cố định của ứng dụng
+### Static Application Configuration
 
-Đặt trong `application.yml` đóng gói cùng ứng dụng:
+Place in `application.yml` packaged inside the application:
 
 ~~~yaml
 spring:
@@ -172,13 +172,13 @@ management:
         enabled: true
 ~~~
 
-Theo [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#importing-additional-data), `spring.config.import` cho phép nạp tệp ngoài ứng dụng. Ví dụ dùng đường dẫn bắt buộc để phát hiện sớm khi thiếu tệp mount.
+Per [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html#importing-additional-data), `spring.config.import` loads external files. The example uses a mandatory path to detect missing volume mounts early.
 
-Không đặt thêm `DEMO_REVISION` hoặc tham số dòng lệnh ghi đè `demo.revision` trong thí nghiệm. Một nguồn có độ ưu tiên cao hơn có thể che giá trị từ tệp.
+Do not set `DEMO_REVISION` or command-line arguments overriding `demo.revision` during the experiment. A higher-precedence source can mask the value coming from the file.
 
-### Endpoint quan sát
+### Observation Endpoint
 
-Đặt lớp sau trong package được ứng dụng Spring Boot quét:
+Place the following class in a package scanned by the Spring Boot application:
 
 ~~~java
 package example.catalog;
@@ -207,13 +207,13 @@ public class ConfigProbeController {
 }
 ~~~
 
-Endpoint trả về giá trị đã inject vào bean, giúp kiểm tra phần Spring đang sử dụng. Đọc tệp bằng `cat` kiểm tra một lớp khác.
+The endpoint returns values injected into the bean, checking what Spring actively uses. Reading the file with `cat` checks a different layer.
 
-[Spring Cloud Context 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope) mô tả bean trong `@RefreshScope` được tạo lại khi được sử dụng sau khi cache của scope bị xóa bởi refresh. Sau thông báo refresh, cần gọi endpoint quan sát để thấy giá trị của bean được khởi tạo lại.
+[Spring Cloud Context 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html#refresh-scope) describes how `@RefreshScope` beans are recreated upon next use after refresh clears the scope cache. After a refresh notification, call the observation endpoint to see the re-initialized bean's values.
 
-Giữ endpoint quản trị trong phạm vi nội bộ và áp dụng cơ chế truy cập phù hợp. Nếu cụm đã có xác thực, Watcher phải gọi hợp lệ; tăng delay không sửa được lỗi xác thực.
+Keep the management endpoint internal and apply appropriate access controls. If the cluster enforces authentication, the Watcher must make valid authenticated calls; increasing delay cannot fix authentication failures.
 
-### ConfigMap ban đầu
+### Initial ConfigMap
 
 ~~~yaml
 apiVersion: v1
@@ -228,11 +228,11 @@ data:
     demo.revision=r1
 ~~~
 
-Label cho phép nguồn tham gia luồng thông báo của Watcher trong ví dụ 3.3.x. Nếu đã bật bộ lọc informer riêng, cần đáp ứng thêm label selector mà Watcher sử dụng.
+The label opts the source into the Watcher's notification flow in the 3.3.x example. If a separate informer filter is enabled, also satisfy the label selector the Watcher uses.
 
-### Deployment và Service ứng dụng
+### Application Deployment and Service
 
-Thay `YOUR_REGISTRY/catalog-api:lab` bằng ảnh đã xây dựng với cấu hình và controller ở trên:
+Replace `YOUR_REGISTRY/catalog-api:lab` with the image built with the configuration and controller above:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -283,11 +283,11 @@ spec:
       targetPort: http
 ~~~
 
-Mount cả thư mục `/etc/runtime`, không dùng `subPath`. Không thêm nguồn API khác cho cùng `demo.revision`: bài cần quan sát đúng việc Spring đọc dữ liệu qua volume.
+Mount the entire `/etc/runtime` directory; do not use `subPath`. Do not add another API source for the same `demo.revision`: this lesson specifically observes Spring reading data from the volume.
 
-## 7. Đặt delay và xác nhận baseline
+## 7. Setting Delay and Confirming Baseline
 
-Các lệnh sau dùng PowerShell và môi trường lab đã chuẩn bị. Đặt ứng viên 45 giây:
+The following commands use PowerShell and the prepared lab environment. Set the 45-second candidate:
 
 ~~~powershell
 kubectl -n sck-lab set env deployment/configuration-watcher SPRING_CLOUD_KUBERNETES_CONFIGURATION_WATCHER_REFRESHDELAY=45000
@@ -297,11 +297,11 @@ kubectl -n sck-lab rollout status deployment/catalog-api
 kubectl -n sck-lab get pods -l app=catalog-api -o wide
 ~~~
 
-Với GitOps, thay đổi manifest nguồn rồi đồng bộ. `set env` phù hợp cho thí nghiệm; tránh để bộ điều khiển hoàn nguyên giá trị trong lúc đo.
+With GitOps, edit the source manifest and sync. `set env` fits quick experiments; prevent a controller from reverting the value mid-measurement.
 
-Đổi biến môi trường làm Watcher được triển khai lại. Chờ Watcher sẵn sàng trước khi cập nhật ConfigMap. Không dùng giai đoạn khởi động Watcher làm mẫu đo.
+Changing the environment variable triggers a Watcher rollout. Wait for the Watcher to become Ready before updating the ConfigMap. Do not include the Watcher's startup phase in measurement samples.
 
-Nếu cần log để xác định mốc nhận thay đổi, có thể bật tạm:
+If logs are needed to pinpoint when changes are observed, you can temporarily enable:
 
 ~~~powershell
 kubectl -n sck-lab set env deployment/configuration-watcher LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_CLOUD_KUBERNETES_CONFIGURATION_WATCHER=DEBUG
@@ -310,38 +310,38 @@ kubectl -n sck-lab rollout status deployment/configuration-watcher
 kubectl -n sck-lab logs deployment/configuration-watcher --timestamps --since=5m
 ~~~
 
-Thông điệp cụ thể có thể khác giữa phiên bản. Tìm bản ghi nhận thay đổi nguồn, tìm instance và gửi refresh.
+Exact log messages vary across versions. Look for records of source change detection, instance discovery, and refresh dispatch.
 
-### Truy cập từng Pod
+### Accessing Each Pod
 
-Trong terminal PowerShell thứ nhất:
+In the first PowerShell terminal:
 
 ~~~powershell
 $podA = kubectl -n sck-lab get pods -l app=catalog-api -o jsonpath='{.items[0].metadata.name}'
 kubectl -n sck-lab port-forward ("pod/" + $podA) 18081:8080
 ~~~
 
-Trong terminal thứ hai:
+In the second terminal:
 
 ~~~powershell
 $podB = kubectl -n sck-lab get pods -l app=catalog-api -o jsonpath='{.items[1].metadata.name}'
 kubectl -n sck-lab port-forward ("pod/" + $podB) 18082:8080
 ~~~
 
-Trong terminal thứ ba:
+In the third terminal:
 
 ~~~powershell
 Invoke-RestMethod http://localhost:18081/demo/config
 Invoke-RestMethod http://localhost:18082/demo/config
 ~~~
 
-Cả hai phản hồi phải là `r1` và có tên Pod khác nhau. Giữ port-forward hoạt động trong suốt lần đo. Nếu Pod bị thay thế, thiết lập lại và bắt đầu lần đo mới.
+Both responses must report `r1` with distinct Pod names. Keep port-forwards active throughout the measurement run. If a Pod is replaced, re-establish forwarding and start a fresh run.
 
-Gọi qua Service hoặc Spring Cloud LoadBalancer có thể đưa nhiều yêu cầu đến cùng một instance. Vì vậy, cần kiểm tra từng Pod. Health `UP` hoặc Pod `Ready` chưa chứng minh revision đã đồng nhất.
+Calling through a Service or Spring Cloud LoadBalancer can send multiple requests to the same instance. Hence each Pod must be checked individually. Health `UP` or Pod `Ready` does not prove revisions are uniform.
 
-## 8. Cập nhật và đo hai lớp trạng thái
+## 8. Updating and Measuring Both State Layers
 
-Trong terminal thứ ba, ghi mốc bắt đầu và cập nhật `r2`. Here-string được truyền trực tiếp cho `kubectl`, không cần tạo tệp trung gian:
+In the third terminal, capture the start timestamp and apply `r2`. The here-string is piped directly to `kubectl`, avoiding intermediate files:
 
 ~~~powershell
 $updateStarted = [DateTimeOffset]::UtcNow
@@ -364,9 +364,9 @@ $updateStarted.ToString("o")
 $apiCommandFinished.ToString("o")
 ~~~
 
-Mốc ghi API thực tế nằm trong khoảng thực thi lệnh. `updateStarted` giúp đo thận trọng từ trước cập nhật; nó không phải timestamp chính xác của sự kiện Watcher.
+The actual API write occurred between those timestamps. `updateStarted` gives a conservative baseline before the update; it is not the exact Watcher event timestamp.
 
-Ngay sau đó chạy vòng quan sát trong cùng terminal:
+Immediately afterward, run the observation loop in the same terminal:
 
 ~~~powershell
 $pods = (kubectl -n sck-lab get pods -l app=catalog-api -o json | ConvertFrom-Json).items.metadata.name
@@ -433,102 +433,102 @@ foreach ($podName in $pods) {
 }
 ~~~
 
-Khoảng lấy mẫu là 2 giây cộng thời gian thực thi lệnh. Đây là thời điểm **quan sát lần đầu**, không phải số đo chính xác đến mili giây. Ô trống trong bảng kết quả nghĩa là chưa xác nhận được trạng thái tương ứng trong thời gian chờ.
+The sampling interval is 2 seconds plus command execution time. This captures **first-observed** times, not millisecond-accurate measurements. Blank cells in the output table mean the corresponding state was not confirmed before the timeout.
 
-Lập bảng từ kết quả thật:
+Fill a table from real measurements:
 
-| Pod | Tệp có `r2` sau bao lâu? | Ứng dụng trả `r2` sau bao lâu? | UID/restart có đổi? |
+| Pod | Time Until File Shows `r2` | Time Until App Returns `r2` | Did UID/Restarts Change? |
 | --- | --- | --- | --- |
-| Pod A | Điền số đo | Điền số đo | Điền quan sát |
-| Pod B | Điền số đo | Điền số đo | Điền quan sát |
+| Pod A | Fill measurement | Fill measurement | Fill observation |
+| Pod B | Fill measurement | Fill measurement | Fill observation |
 
-Kiểm tra thêm bằng `kubectl -n sck-lab get pods -l app=catalog-api`. Nếu ứng dụng khởi động lại hoặc Pod được thay thế, revision mới có thể đến từ đọc cấu hình lúc startup; không dùng mẫu đó để chứng minh refresh động thành công.
+Verify further with `kubectl -n sck-lab get pods -l app=catalog-api`. If the application restarted or a Pod was replaced, the new revision may have come from startup loading; do not use such a run as proof of dynamic refresh.
 
-Với delay 45 giây, kỳ vọng thực nghiệm là tệp đổi trước khi ứng dụng nhận refresh. Thời điểm ứng dụng trả `r2` còn gồm discovery, gửi HTTP, xử lý refresh và lần gọi quan sát tiếp theo.
+With a 45-second delay, the experimental expectation is that the file updates before the application receives the refresh. The time until the app returns `r2` also includes discovery, HTTP dispatch, refresh processing, and the next polling probe.
 
-## 9. Diễn giải và thử delay khác
+## 9. Interpreting Results and Testing Another Delay
 
-| Tệp trong Pod | Endpoint ứng dụng | Diễn giải ban đầu |
+| File Inside Pod | App Endpoint | Initial Interpretation |
 | --- | --- | --- |
-| `r1` | `r1` | Chưa có dữ liệu mới trên volume hoặc mount sai |
-| `r2` | `r1` | Có thể refresh quá sớm, chưa nhận refresh hoặc bean/nguồn cấu hình chưa đúng |
-| `r2` | `r2` | Pod này đã áp dụng; cần kiểm tra các Pod còn lại |
+| `r1` | `r1` | New data has not reached the volume yet or mount is wrong |
+| `r2` | `r1` | Possible premature refresh, missed refresh, or misconfigured bean/source |
+| `r2` | `r2` | This Pod has converged; check remaining Pods |
 
-Có thể thử lần tiếp theo với `1000 ms` để tăng khả năng tái hiện refresh sớm. Chỉ thay một yếu tố mỗi lần, chờ Watcher sẵn sàng rồi dùng revision mới như `r3`. Sửa cả revision mong đợi trong vòng quan sát.
+You can try a follow-up run with `1000 ms` to increase the chance of reproducing an early refresh. Change only one variable at a time, wait for the Watcher to become Ready, and use a fresh revision such as `r3`. Update the expected revision in the observation loop as well.
 
-Delay ngắn không bảo đảm luôn thất bại: volume có thể cập nhật nhanh trong lần đó. Cần dựa vào thứ tự các mốc thực tế. Tránh cập nhật dồn dập khi đang đo, vì khó xác định revision nào được đọc bởi mỗi thông báo.
+A short delay does not guarantee failure on every run: the volume may happen to sync quickly that time. Rely on the actual ordering of observed milestones. Avoid firing rapid consecutive updates while measuring, as it becomes hard to tell which revision each notification read.
 
-Nếu tệp đã mới nhưng endpoint vẫn cũ, có thể chẩn đoán bằng refresh thủ công sau khi xác nhận volume:
+If the file is already updated while the endpoint stays stale, you can diagnose with a manual refresh after confirming the volume:
 
 ~~~powershell
 Invoke-RestMethod -Method Post -Uri http://localhost:18081/actuator/refresh
 Invoke-RestMethod http://localhost:18081/demo/config
 ~~~
 
-Nếu Pod A sau đó trả revision mới, kết quả gợi ý vấn đề nằm ở thời điểm hoặc đường truyền thông báo tự động. Đối chiếu log để phân biệt. Lần đo có refresh thủ công không còn chứng minh luồng Watcher tự động.
+If Pod A subsequently returns the new revision, the result points to timing or the automated notification path. Check logs to distinguish them. A run involving a manual refresh no longer proves the automated Watcher flow.
 
-Sau khi tìm được ứng viên, lặp lại với revision mới, tải đại diện và đủ mẫu. Ghi số Pod áp dụng thành công, thời gian lớn nhất và các lần vượt ngân sách, thay vì chỉ ghi trung bình.
+Once a candidate value is found, repeat with fresh revisions, representative load, and sufficient samples. Report how many Pods converged, the maximum observed time, and any budget overruns—rather than reporting averages alone.
 
-## 10. Những lỗi không thể sửa bằng cách tăng delay
+## 10. Failures That Cannot Be Fixed by Increasing Delay
 
-### Mount bằng subPath hoặc biến môi trường
+### subPath Mounts or Environment Variables
 
-Kubernetes nêu rõ ConfigMap mount bằng `subPath` không nhận cập nhật tự động; giá trị lấy qua biến môi trường cũng cần khởi động lại Pod để cập nhật. Chờ lâu hơn không thay đổi đường phân phối này. Xem [giới hạn cập nhật ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+Kubernetes explicitly states that ConfigMaps mounted via `subPath` do not receive automatic updates; values injected as environment variables also require a Pod restart to update. Waiting longer does not change these delivery mechanics. See [ConfigMap update limits](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Với Secret, giới hạn `subPath` tương tự được mô tả trong [tài liệu Secrets](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod). Khi quan sát Secret, dùng mã phiên bản không nhạy cảm hoặc phép kiểm tra phù hợp; không in giá trị bí mật để đo độ trễ.
+For Secrets, similar `subPath` limits are described in [Secrets documentation](https://kubernetes.io/docs/concepts/configuration/secret/#using-secrets-as-files-from-a-pod). When observing Secrets, use non-sensitive version markers or appropriate checks; never print secret values to measure latency.
 
-### Watcher không nhận sự kiện hoặc không tìm được instance
+### Watcher Misses Events or Finds No Instances
 
-Kiểm tra label, namespace, quyền RBAC, ánh xạ tên Service và endpoint sẵn sàng. Không có thông báo hợp lệ thì khoảng chờ không thể tạo ra refresh.
+Check labels, namespaces, RBAC permissions, Service name mapping, and Ready endpoints. Without valid notifications, waiting longer cannot produce a refresh.
 
-Cấp quyền theo tài nguyên và namespace thực sự cần. Ứng dụng đọc volume không đồng nghĩa phải tự gọi Kubernetes API; quyền API của Watcher và cách ứng dụng tiêu thụ tệp là hai vấn đề riêng.
+Grant permissions strictly for the resources and namespaces truly required. An application reading a volume does not mean it should call the Kubernetes API itself; Watcher API permissions and application file consumption are two separate concerns.
 
-### Endpoint refresh không gọi được
+### Refresh Endpoint Cannot Be Called
 
-HTTP `401/403` cần kiểm tra quyền truy cập; `404` cần kiểm tra classpath, exposure, đường dẫn và cổng quản trị; timeout cần kiểm tra kết nối và NetworkPolicy. Không diễn giải các lỗi này như bằng chứng volume cần thêm thời gian.
+HTTP `401/403` requires checking access permissions; `404` requires checking classpath, exposure, path, and management port; timeouts require checking connectivity and NetworkPolicies. Do not misread these errors as proof the volume needs more time.
 
-### Nguồn cấu hình hoặc vòng đời bean không đúng
+### Misconfigured Source or Bean Lifecycle
 
-Tệp đổi nhưng thuộc tính vẫn cũ có thể do biến môi trường, profile hoặc một nguồn khác ghi đè. Một trường `@Value` trong singleton thông thường không tự được inject lại chỉ vì tệp đổi.
+A file that updates while properties remain stale may be overridden by environment variables, profiles, or another source. A plain singleton `@Value` field is not re-injected simply because a file changed.
 
-Nếu cấu hình đi qua cache hoặc client tạo lúc startup, endpoint quan sát đơn giản chưa đủ chứng minh toàn bộ nghiệp vụ đã chuyển. Cần kiểm tra nơi giá trị thực sự được sử dụng.
+If configuration feeds into a cache or startup-created client, a simple observation endpoint is not enough to prove business logic switched. Inspect where values are actually consumed.
 
-### Nhiều tài nguyên cập nhật gần nhau
+### Multiple Resources Updated Close Together
 
-ConfigMap A và Secret B thay đổi riêng không tạo thành giao dịch nguyên tử trên cả hai tài nguyên và mọi Pod chỉ nhờ delay. Thuộc tính này cũng không cam kết gộp sự kiện hoặc bảo đảm mỗi revision đều được ứng dụng sử dụng.
+Separate updates to ConfigMap A and Secret B do not form an atomic transaction across both resources and all Pods merely because of a delay. Nor does this property promise event coalescing or guarantee every intermediate revision is observed by the app.
 
-Nếu các giá trị bắt buộc chuyển cùng nhau, thiết kế revision chung và cơ chế xác nhận tương thích, hoặc dùng bộ tài nguyên có tên theo phiên bản kết hợp rollout. Với immutable ConfigMap, cập nhật tại chỗ không phải đường triển khai phù hợp.
+If values must transition together, design a shared revision with compatibility checks, or use version-named resources combined with rollouts. For immutable ConfigMaps, in-place updates are not an applicable deployment path.
 
-## 11. Vận hành và lựa chọn tính năng
+## 11. Operations and Feature Selection
 
-Theo dõi revision không nhạy cảm trên từng instance: revision mong đợi, số Pod đã áp dụng và độ trễ hội tụ. Không dùng một phản hồi qua bộ cân bằng tải để kết luận cả Deployment đã cập nhật.
+Track non-sensitive revisions per instance: expected revision, number of converged Pods, and convergence latency. Never use a single load-balanced response to conclude an entire Deployment updated.
 
-Delay lớn làm tăng thời gian chờ sau thay đổi. Với nhiều cập nhật, cần quan sát tải và hàng đợi xử lý Watcher; không suy ra khả năng gộp hoặc hủy sự kiện từ riêng thuộc tính delay.
+Large delays increase wait time after edits. Under frequent updates, monitor load and Watcher processing queues; do not infer event deduplication or cancellation from the delay property alone.
 
-Nếu thay đổi cấu hình có thể phá vỡ hợp đồng giữa các replica, cần thiết kế tương thích trong khoảng chuyển tiếp. Readiness có thể được mở rộng theo điều kiện nghiệp vụ khi cần, nhưng probe mặc định không kiểm tra revision.
+If a configuration change can break contracts between replicas, design backward compatibility during the transition window. Readiness probes can be extended with business criteria when needed, though default probes do not inspect configuration revisions.
 
-Dùng Watcher khi ứng dụng cần đổi cấu hình lúc chạy, bean liên quan hỗ trợ refresh và nhóm vận hành chấp nhận khoảng hội tụ đã đo. Nếu cấu hình chỉ cần áp dụng khi phát hành, rollout với cấu hình có phiên bản có thể đơn giản hơn. Với client không hỗ trợ refresh an toàn, khởi động lại có kiểm soát thường dễ xác nhận hơn việc tiếp tục tăng delay.
+Use the Watcher when applications must change configuration at runtime, relevant beans support refresh, and operations accepts the measured convergence window. If configuration only changes at release time, rollouts with versioned config are often simpler. For clients that do not refresh safely, a controlled restart is usually easier to verify than continually raising the delay.
 
-Không cần thêm Spring Cloud LoadBalancer hay DiscoveryClient vào ứng dụng chỉ để chờ volume. Trong luồng HTTP này, Watcher dùng discovery tìm đích; lựa chọn thư viện phía ứng dụng vẫn dựa trên nhu cầu thực tế.
+Do not add Spring Cloud LoadBalancer or DiscoveryClient into the application simply to wait on volumes. In this HTTP flow, the Watcher uses discovery to find targets; application library choices should still follow actual needs.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. **API đã có `r2` nhưng tệp trong Pod vẫn là `r1`. Refresh ngay có chắc áp dụng `r2` không?**  
-   Không. Nếu đọc từ volume, Spring vẫn có thể gặp tệp cũ.
+1. **The API already has `r2`, yet the file inside the Pod is still `r1`. Will an immediate refresh definitely apply `r2`?**  
+   No. When reading from a volume, Spring can still read the stale file.
 
-2. **Đặt `SPRING_CLOUD_KUBERNETES_CONFIGURATION_WATCHER_REFRESHDELAY=45` có nghĩa là 45 giây không?**  
-   Trong ví dụ 3.3.3, số không có đơn vị được hiểu là mili giây. Dùng `45000` cho 45 giây.
+2. **Does setting `SPRING_CLOUD_KUBERNETES_CONFIGURATION_WATCHER_REFRESHDELAY=45` mean 45 seconds?**  
+   In the 3.3.3 example, unitless numbers are interpreted as milliseconds. Use `45000` for 45 seconds.
 
-3. **Một Pod trả revision mới có chứng minh cả Service đã đồng bộ không?**  
-   Chưa. Phải kiểm tra từng replica và nhận diện Pod nhận yêu cầu.
+3. **Does one Pod returning the new revision prove the whole Service is synchronized?**  
+   No. You must inspect every replica and identify which Pod served each request.
 
-4. **Tệp đã đổi, refresh thủ công làm ứng dụng đổi nhưng luồng tự động không thành công. Cần xem gì?**  
-   So sánh thời điểm refresh với thời điểm tệp đổi, đồng thời kiểm tra discovery, mạng, endpoint và log Watcher.
+4. **The file updated, manual refresh updates the app, yet the automated flow fails. What should you inspect?**  
+   Compare the refresh timestamp against the file update timestamp, and check discovery, networking, endpoint, and Watcher logs.
 
-5. **Mount bằng `subPath` mà đợi 5 phút vẫn không đổi, có nên tăng delay tiếp không?**  
-   Cần đổi cách mount hoặc triển khai lại Pod theo cơ chế phù hợp; delay không sửa giới hạn của `subPath`.
+5. **With a `subPath` mount, waiting 5 minutes still shows no change—should you increase the delay further?**  
+   Switch mount type or redeploy Pods using a proper mechanism; delay cannot overcome `subPath` limits.
 
-6. **Chọn 45 giây sau vài lần đo có tạo ra bảo đảm tuyệt đối không?**  
-   Không. Đó là ứng viên vận hành cần kiểm chứng bằng dữ liệu đại diện và theo dõi khi môi trường thay đổi.
+6. **Does picking 45 seconds after a few measurements give an absolute guarantee?**  
+   No. It is an operational candidate that must be validated with representative data and monitored whenever the environment changes.
 
-Tiêu chí hoàn thành thực hành là xác nhận revision mới ở cả tệp và hành vi của từng Pod, giải thích được các mốc thời gian và lý do chọn độ trễ. Chỉ nhận HTTP thành công hoặc nhìn thấy ConfigMap đổi trên API chưa đáp ứng tiêu chí này.
+Completion criteria for the exercise are confirming the new revision in both the file and the behavior of every Pod, and explaining the timestamps and rationale behind the chosen delay. Receiving HTTP success or seeing the ConfigMap change on the API alone does not meet those criteria.

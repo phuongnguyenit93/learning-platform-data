@@ -1,22 +1,22 @@
-# Phân biệt lỗi driver, lỗi Cypher, lỗi mapping và lỗi Spring Data
+# Distinguishing Driver Errors, Cypher Errors, Mapping Errors, and Spring Data Errors
 
-Khi một thao tác Spring Data Neo4j (SDN) thất bại, exception xuất hiện ở nơi ứng dụng gọi repository chưa chắc là nơi phát sinh lỗi. Một lỗi mạng có thể được bọc trong exception của Spring; một câu Cypher hợp lệ có thể trả dữ liệu không đúng hình dạng mà entity converter cần; một derived query sai tên property có thể thất bại ngay lúc khởi tạo repository, trước khi có kết nối tới Neo4j. Chẩn đoán đúng bắt đầu bằng việc xác định lớp phát sinh và lần theo chuỗi `cause`, thay vì chỉ đọc dòng message ngoài cùng.
+When a Spring Data Neo4j (SDN) operation fails, the exception appearing at the application's repository call site is not necessarily where the error originated. A network error may be wrapped in a Spring exception; a valid Cypher query may return data in the wrong shape required by the entity converter; a derived query with an invalid property name may fail during repository initialization, before any connection to Neo4j is made. Accurate diagnosis begins by identifying the originating layer and tracing the `cause` chain, rather than only reading the outermost message line.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, nơi xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và truy vấn Cypher. Ta dùng `Person`, `Movie` và `ACTED_IN` để phân biệt lỗi kết nối của Driver, lỗi thực thi Cypher phía server, lỗi ánh xạ node/relationship và lỗi từ Spring Data repository, sau đó xây dựng quy trình thu thập diagnostics an toàn.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, where the graph data layer is built via node entities, relationships, repositories, and Cypher queries. We use `Person`, `Movie`, and `ACTED_IN` to distinguish Driver connection errors, server-side Cypher execution errors, node/relationship mapping errors, and Spring Data repository errors, and then establish a workflow for collecting diagnostics safely.
 
-## 1. Nhìn exception theo từng lớp
+## 1. Viewing Exceptions by Layer
 
-Một lần gọi repository đi qua nhiều lớp. Mỗi lớp có thể phát hiện một loại lỗi riêng:
+A repository call traverses multiple layers. Each layer can detect a distinct category of errors:
 
 ```mermaid
 flowchart TD
     A[Service / Controller] --> B[Spring Data Repository]
-    B --> C[SDN Mapping và Query Execution]
+    B --> C[SDN Mapping and Query Execution]
     C --> D[Neo4j Java Driver]
     D --> E[Bolt / Network]
     E --> F[Neo4j Server]
     F --> G[Cypher Parser / Planner / Runtime]
-    G --> H[Graph data và schema]
+    G --> H[Graph data and schema]
     H --> G
     G --> D
     D --> C
@@ -24,49 +24,49 @@ flowchart TD
     B --> A
 ```
 
-| Lớp | Nhóm lỗi thường gặp | Ví dụ |
+| Layer | Common error groups | Examples |
 |---|---|---|
-| Driver / kết nối | Network, routing, authentication, session | `ServiceUnavailableException`, `SessionExpiredException`, `AuthenticationException` |
-| Neo4j server / Cypher | Syntax, tham số, quyền, constraint, lỗi database | `ClientException`, `DatabaseException`, `TransientException` |
-| SDN mapping | Không tìm được root node, entity metadata hoặc không chuyển đổi được giá trị | `MappingException`, `NoRootNodeMappingException`, `UnknownEntityException` |
-| Spring Data repository | Derived query sai property, sai cardinality hoặc API được dùng không hợp lệ | `PropertyReferenceException`, `IncorrectResultSizeDataAccessException` |
-| Ứng dụng | Validation, business rule, null hoặc lỗi trong callback | `IllegalArgumentException`, custom domain exception |
+| Driver / connection | Network, routing, authentication, session | `ServiceUnavailableException`, `SessionExpiredException`, `AuthenticationException` |
+| Neo4j server / Cypher | Syntax, parameters, privileges, constraints, database errors | `ClientException`, `DatabaseException`, `TransientException` |
+| SDN mapping | Cannot find root node, entity metadata, or cannot convert value | `MappingException`, `NoRootNodeMappingException`, `UnknownEntityException` |
+| Spring Data repository | Invalid property in derived query, wrong cardinality, or invalid API usage | `PropertyReferenceException`, `IncorrectResultSizeDataAccessException` |
+| Application | Validation, business rule, null, or error inside callback | `IllegalArgumentException`, custom domain exception |
 
-Các nhóm này không hoàn toàn loại trừ nhau. Ví dụ, lỗi Driver có thể được chuyển thành `DataAccessException` khi đi qua repository proxy; lỗi mapping có thể xuất hiện sau khi Cypher đã chạy thành công. Vì vậy, hãy xem cả exception ngoài cùng lẫn `getCause()`.
+These groups are not strictly mutually exclusive. For example, a Driver error may be translated into a `DataAccessException` as it passes through the repository proxy; a mapping error may appear after Cypher has executed successfully. Therefore, inspect both the outermost exception and `getCause()`.
 
-## 2. Quy trình chẩn đoán nhanh
+## 2. Quick Diagnostic Workflow
 
-Khi nhận được lỗi, đi theo thứ tự sau:
+When receiving an error, follow this order:
 
-1. **Xác định thời điểm:** lỗi xảy ra lúc Spring khởi động, lúc tạo repository, khi gọi query, khi mapping record hay khi commit transaction?
-2. **Đọc toàn bộ cause chain:** ghi nhận class của exception ngoài cùng và nguyên nhân sâu nhất. Không chỉ dựa vào message.
-3. **Xác định lớp:** Driver/kết nối, Cypher/server, SDN mapping, Spring Data hay code nghiệp vụ.
-4. **Nếu là Driver:** kiểm tra URI, DNS, port, TLS, credentials, database name, routing và trạng thái session.
-5. **Nếu là Cypher:** chạy lại query với cùng database và tham số đã được làm sạch; kiểm tra status code, vị trí lỗi và schema.
-6. **Nếu là mapping:** kiểm tra kiểu dữ liệu trả về, root node, label, alias, relationship shape, constructor và custom converter.
-7. **Nếu là Spring Data:** kiểm tra tên property trong derived query, kiểu trả về, cardinality, repository scan và transaction configuration.
-8. **Tạo test tái hiện nhỏ:** dùng Neo4j Test Harness cho mapping/Cypher hoặc Testcontainers khi cần cấu hình server gần production.
+1. **Determine the timing:** Did the error occur during Spring startup, repository creation, query invocation, record mapping, or transaction commit?
+2. **Read the entire cause chain:** Record the outermost exception class and the deepest root cause. Do not rely solely on the message.
+3. **Identify the layer:** Driver/connection, Cypher/server, SDN mapping, Spring Data, or business code.
+4. **If Driver:** Check URI, DNS, port, TLS, credentials, database name, routing, and session state.
+5. **If Cypher:** Re-run the query against the same database with sanitized parameters; inspect the status code, error position, and schema.
+6. **If mapping:** Check the returned data types, root node, labels, aliases, relationship shape, constructor, and custom converters.
+7. **If Spring Data:** Check property names in derived queries, return types, cardinality, repository scanning, and transaction configuration.
+8. **Create a minimal reproduction test:** Use Neo4j Test Harness for mapping/Cypher or Testcontainers when a server configuration closer to production is needed.
 
-Một câu hỏi hữu ích là: *lỗi xuất hiện trước khi có request Bolt, trong lúc server chạy Cypher, hay sau khi record đã về tới ứng dụng?* Câu trả lời giúp thu hẹp phạm vi nhanh hơn việc thay đổi nhiều cấu hình cùng lúc.
+A helpful question is: *did the error appear before any Bolt request was sent, while the server was running Cypher, or after records returned to the application?* The answer narrows down the scope faster than changing multiple configurations at once.
 
-## 3. Lỗi Driver và kết nối
+## 3. Driver and Connection Errors
 
-Neo4j Java Driver có lớp cơ sở `Neo4jException` và nhiều lớp con để phân biệt lỗi giao tiếp, xác thực, discovery, thao tác client và lỗi server. Các lớp thường gặp:
+The Neo4j Java Driver has the base class `Neo4jException` and multiple subclasses to distinguish communication, authentication, discovery, client-side, and server-side errors. Common classes:
 
-| Exception | Ý nghĩa | Hướng kiểm tra |
+| Exception | Meaning | What to check |
 |---|---|---|
-| `ServiceUnavailableException` | Driver không thể giao tiếp với cluster | Server có chạy không, network/firewall, DNS, URI, advertised address, connection timeout |
-| `SessionExpiredException` | Session không còn đáp ứng điều kiện khi được cấp, ví dụ server không còn nhận write trên route cũ | Bỏ session hết hạn; tạo session mới và chạy lại toàn bộ đơn vị công việc nếu thao tác an toàn |
-| `DiscoveryException` | Lỗi khi lấy routing table từ server | Database có sẵn sàng không, router có truy cập được không, routing URI và topology |
-| `FatalDiscoveryException` | Không thể lấy routing table vì vấn đề không thể giải quyết bằng thử lại đơn thuần, ví dụ database không tồn tại | Kiểm tra database name, quyền và cấu hình cluster |
-| `ConnectionReadTimeoutException` | Đọc phản hồi vượt thời gian timeout do server cung cấp | Query có chạy lâu, client có đọc result đủ nhanh, network có ổn định không |
-| `AuthenticationException` | Driver không xác thực được với server | Username/password, auth provider, secret rotation |
-| `AuthorizationExpiredException` / `TokenExpiredException` | Thông tin xác thực hoặc token hết hạn | Làm mới token qua auth provider và kiểm tra vòng đời token |
-| `ProtocolException` / `UntrustedServerException` | Lỗi hợp đồng giao thức hoặc server không được xác minh là Neo4j | Kiểm tra endpoint, TLS, proxy và phiên bản tương thích |
+| `ServiceUnavailableException` | Driver cannot communicate with the cluster | Whether server is running, network/firewall, DNS, URI, advertised address, connection timeout |
+| `SessionExpiredException` | Session can no longer satisfy its conditions when acquired, e.g., server no longer accepts writes on the old route | Discard the expired session; create a new session and re-run the entire unit of work if the operation is safe |
+| `DiscoveryException` | Error while fetching routing table from the server | Whether database is available, router is reachable, routing URI, and topology |
+| `FatalDiscoveryException` | Cannot fetch routing table due to an issue that cannot be resolved by simple retries, e.g., database does not exist | Check database name, permissions, and cluster configuration |
+| `ConnectionReadTimeoutException` | Reading response exceeded the timeout provided by the server | Whether the query runs too long, client reads results fast enough, network stability |
+| `AuthenticationException` | Driver failed to authenticate with the server | Username/password, auth provider, secret rotation |
+| `AuthorizationExpiredException` / `TokenExpiredException` | Credentials or token expired | Refresh token via auth provider and inspect token lifecycle |
+| `ProtocolException` / `UntrustedServerException` | Protocol contract error or server is not verified as Neo4j | Check endpoint, TLS, proxy, and compatible versions |
 
-### 3.1. Kiểm tra URI và database
+### 3.1. Checking URI and Database
 
-Với cluster, URI routing thường có dạng `neo4j://` hoặc URI TLS như `neo4j+s://`. `bolt://` kết nối trực tiếp tới một host; nó không thay thế routing URI khi ứng dụng cần driver chọn thành viên theo vai trò.
+For a cluster, a routing URI typically uses `neo4j://` or a TLS URI such as `neo4j+s://`. `bolt://` connects directly to a single host; it does not replace a routing URI when the application needs the driver to select cluster members by role.
 
 ```properties
 spring.neo4j.uri=neo4j://neo4j-router.example.com:7687
@@ -75,46 +75,46 @@ spring.neo4j.authentication.password=${NEO4J_PASSWORD}
 spring.neo4j.database=neo4j
 ```
 
-Hãy kiểm tra các điểm sau:
+Check the following points:
 
-- Host và port có thể truy cập từ đúng môi trường chạy ứng dụng.
-- URI dùng đúng scheme cho yêu cầu TLS.
-- DNS phân giải được cả seed/router lẫn địa chỉ thành viên mà cluster quảng bá.
-- Database name tồn tại và tài khoản có quyền truy cập.
-- Credentials được lấy từ secret manager/environment, không bị sai do khoảng trắng hoặc rotation.
-- Pool và timeout phù hợp với workload; không tăng timeout để che giấu query chậm hoặc pool cạn.
+- Host and port are reachable from the exact environment where the application runs.
+- The URI uses the right scheme for TLS requirements.
+- DNS resolves both the seed/router and the member addresses advertised by the cluster.
+- The database name exists and the account has access privileges.
+- Credentials come from a secret manager/environment and are not malformed due to whitespace or rotation.
+- Pool and timeouts fit the workload; do not increase timeouts to mask slow queries or an exhausted pool.
 
-Có thể kiểm tra kết nối khi khởi động bằng `Driver.verifyConnectivity()` nếu ứng dụng quản lý Driver trực tiếp hoặc có quyền truy cập bean Driver. Kiểm tra thành công chỉ chứng minh kết nối được tại thời điểm đó; nó không bảo đảm database sẽ luôn sẵn sàng.
+You can check connectivity at startup using `Driver.verifyConnectivity()` if the application manages the Driver directly or has access to the Driver bean. A successful check only proves connectivity at that point in time; it does not guarantee the database will always remain available.
 
-### 3.2. Session hết hạn không có nghĩa chỉ cần chạy lại một câu lệnh
+### 3.2. An Expired Session Does Not Mean Simply Re-running One Statement
 
-Khi session hết hạn, không tiếp tục dùng session cũ. Cần tạo session mới và quyết định có thể replay toàn bộ công việc hay không. Nếu transaction trước có thể đã commit nhưng client mất phản hồi, kết quả commit có thể chưa xác định. Dùng business key hoặc idempotency key để tránh ghi trùng khi chạy lại.
+When a session expires, do not continue using the old session. Create a new session and decide whether the entire unit of work can be replayed. If the previous transaction might have committed while the client lost the response, the commit outcome may be undetermined. Use a business key or idempotency key to avoid duplicate writes upon retry.
 
-Không retry mù quáng các lỗi authentication, lỗi quyền, database name sai hoặc lỗi cấu hình TLS. Những lỗi này cần sửa nguyên nhân trước.
+Do not blindly retry authentication errors, privilege errors, wrong database name, or TLS configuration errors. These require fixing the root cause first.
 
-## 4. Lỗi Cypher và lỗi từ Neo4j server
+## 4. Cypher Errors and Neo4j Server Errors
 
-Cypher lỗi có thể phát sinh khi parser không hiểu cú pháp, tham số sai kiểu, truy vấn vi phạm constraint, tài khoản không đủ quyền hoặc server gặp lỗi thực thi. Driver nhận lỗi server và thường biểu diễn chúng qua các lớp con của `Neo4jException`.
+Cypher errors can occur when the parser does not understand the syntax, parameters have the wrong type, a query violates a constraint, the account lacks sufficient privileges, or the server encounters an execution error. The Driver receives server errors and typically represents them via subclasses of `Neo4jException`.
 
-| Dấu hiệu | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to handle |
 |---|---|---|
-| `ClientException` | Query hoặc thao tác phía client không hợp lệ | Sửa cú pháp, tên label/property, tham số hoặc câu lệnh |
-| `DatabaseException` | Database không thể phục vụ request do trạng thái/lỗi phía server | Kiểm tra database logs, health, storage và trạng thái cluster |
-| `TransientException` | Lỗi tạm thời có thể hồi phục, ví dụ một số deadlock hoặc tình trạng tài nguyên | Chỉ retry có giới hạn nếu thao tác idempotent; kiểm tra nguyên nhân gốc |
-| Constraint violation | Dữ liệu vi phạm uniqueness, existence hoặc schema constraint | Kiểm tra business key, dữ liệu trùng và quy tắc ghi |
-| Authorization error | Query yêu cầu privilege mà user không có | Kiểm tra role/privilege và database được chọn |
-| Procedure/function error | Procedure không tồn tại, lỗi tham số hoặc code extension | Kiểm tra tên, signature, plugin và server log |
+| `ClientException` | Invalid query or client-side operation | Fix syntax, label/property name, parameters, or statement |
+| `DatabaseException` | Database cannot serve the request due to server-side state/error | Check database logs, health, storage, and cluster state |
+| `TransientException` | Temporary recoverable error, e.g., certain deadlocks or resource conditions | Retry only with limits if the operation is idempotent; check root cause |
+| Constraint violation | Data violates uniqueness, existence, or schema constraint | Check business key, duplicate data, and write rules |
+| Authorization error | Query requires a privilege the user lacks | Check roles/privileges and the selected database |
+| Procedure/function error | Procedure does not exist, parameter error, or extension code error | Check name, signature, plugin, and server logs |
 
-Ví dụ lỗi cú pháp:
+Syntax error example:
 
 ```cypher
 MATCH (p:Person
 RETURN p;
 ```
 
-Query thiếu dấu đóng `)` sau pattern. Neo4j trả lỗi statement syntax; hãy kiểm tra vị trí line/column được cung cấp thay vì đoán từ toàn bộ query.
+The query is missing the closing `)` after the pattern. Neo4j returns a statement syntax error; inspect the provided line/column position instead of guessing from the whole query.
 
-Ví dụ lỗi tham số:
+Parameter error example:
 
 ```cypher
 MATCH (p:Person)
@@ -122,45 +122,45 @@ WHERE p.born >= $fromYear
 RETURN p;
 ```
 
-Nếu `fromYear` bị bind thành chuỗi không thể so sánh với kiểu property thực tế, lỗi có thể xuất hiện khi thực thi. Bind giá trị theo kiểu phù hợp và xác nhận dữ liệu nguồn nhất quán.
+If `fromYear` is bound as a string that cannot be compared with the actual property type, an error may occur during execution. Bind the value with the appropriate type and verify that source data is consistent.
 
-### 4.1. Đừng nhầm kết quả rỗng với lỗi Cypher
+### 4.1. Do Not Confuse Empty Results with Cypher Errors
 
-Một query hợp lệ nhưng không tìm thấy node thường trả về zero records, không ném exception:
+A valid query that finds no nodes normally returns zero records rather than throwing an exception:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
 RETURN p;
 ```
 
-Nếu `personId` không tồn tại, repository có thể trả `Optional.empty()`, `null` hoặc `Mono.empty()` tùy return type. Đây là kết quả nghiệp vụ hợp lệ, không phải lỗi Driver.
+If `personId` does not exist, the repository may return `Optional.empty()`, `null`, or `Mono.empty()` depending on the return type. This is a valid business result, not a Driver error.
 
-Ngược lại, nếu phương thức yêu cầu đúng một kết quả nhưng query trả nhiều hơn một record, Spring Data có thể ném `IncorrectResultSizeDataAccessException`. Hãy kiểm tra uniqueness constraint hoặc sửa query để bảo đảm cardinality đúng.
+Conversely, if a method requires exactly one result but the query returns more than one record, Spring Data may throw `IncorrectResultSizeDataAccessException`. Check uniqueness constraints or fix the query to guarantee the proper cardinality.
 
-## 5. Đọc Neo4j error code và GQLSTATUS
+## 5. Reading Neo4j Error Codes and GQLSTATUS
 
-Khi Driver nhận lỗi server, `Neo4jException` cung cấp các thông tin có cấu trúc:
+When the Driver receives a server error, `Neo4jException` provides structured information:
 
-- `code()`: Neo4j status code, thường có dạng `Neo.ClientError...`, `Neo.TransientError...` hoặc `Neo.DatabaseError...`.
-- `gqlStatus()`: mã GQLSTATUS 5 ký tự theo chuẩn GQL, nếu server/driver hỗ trợ.
-- `statusDescription()`: mô tả dễ đọc của GQLSTATUS.
-- `classification()`: phân loại như `CLIENT_ERROR`, `TRANSIENT_ERROR` hoặc `DATABASE_ERROR`.
-- `diagnosticRecord()`: các trường bổ sung, có thể gồm vị trí liên quan trong query.
-- `gqlCause()`: thông tin nguyên nhân theo chuỗi GQL error nếu có.
+- `code()`: Neo4j status code, typically in the form `Neo.ClientError...`, `Neo.TransientError...`, or `Neo.DatabaseError...`.
+- `gqlStatus()`: 5-character GQLSTATUS code per the GQL standard, if supported by the server/driver.
+- `statusDescription()`: human-readable description of the GQLSTATUS.
+- `classification()`: classification such as `CLIENT_ERROR`, `TRANSIENT_ERROR`, or `DATABASE_ERROR`.
+- `diagnosticRecord()`: additional fields, which may include the relevant position in the query.
+- `gqlCause()`: cause information following the GQL error chain if present.
 
-Ba nhóm phân loại server quan trọng:
+Three important server classification groups:
 
-| Classification | Ý nghĩa | Hành động thường gặp |
+| Classification | Meaning | Typical action |
 |---|---|---|
-| `CLIENT_ERROR` | Request từ client không hợp lệ hoặc không được phép | Sửa query, tham số hoặc privilege |
-| `TRANSIENT_ERROR` | Sự cố tạm thời | Kiểm tra trạng thái hệ thống và cân nhắc retry có giới hạn |
-| `DATABASE_ERROR` | Database không thể phục vụ request | Kiểm tra trạng thái database, logs và vận hành |
+| `CLIENT_ERROR` | Request from client is invalid or not permitted | Fix query, parameters, or privileges |
+| `TRANSIENT_ERROR` | Temporary failure | Check system state and consider bounded retries |
+| `DATABASE_ERROR` | Database cannot serve the request | Check database state, logs, and operations |
 
-GQLSTATUS có thể dùng để phân loại sâu hơn: nhóm `08` là connection exception, `22` là data exception, `25` là invalid transaction state, `40` là transaction rollback, `42` là syntax/access rule violation, `50` là general processing exception, `51` là configuration/operation exception, `52`/`53` liên quan procedure/function.
+GQLSTATUS can be used for deeper classification: class `08` is connection exception, `22` is data exception, `25` is invalid transaction state, `40` is transaction rollback, `42` is syntax/access rule violation, `50` is general processing exception, `51` is configuration/operation exception, `52`/`53` relate to procedures/functions.
 
-Không parse `statusDescription()` để viết logic vì phần mô tả có thể thay đổi. Dùng code/classification để điều khiển xử lý. GQLSTATUS được truyền đầy đủ qua Bolt khi cả Neo4j server và Driver hỗ trợ giao thức tương ứng (Neo4j 5.26+/Driver 5.26+). Với tổ hợp phiên bản cũ/mới, Driver có thể không nhận được GQL object hoặc tạo mã mặc định như `50N42`; vì vậy hãy luôn giữ `code()` và exception type làm nguồn chẩn đoán bổ sung.
+Do not parse `statusDescription()` to drive logic because the description text may change. Use code/classification to control handling. GQLSTATUS is fully transmitted over Bolt when both the Neo4j server and Driver support the corresponding protocol (Neo4j 5.26+/Driver 5.26+). With mixed old/new version combinations, the Driver may not receive a GQL object or may generate a default code like `50N42`; therefore, always keep `code()` and the exception type as complementary diagnostic sources.
 
-Ví dụ ghi diagnostics từ Driver:
+Example logging diagnostics from the Driver:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -182,15 +182,15 @@ try {
 }
 ```
 
-Đây là ví dụ khi caller nhận trực tiếp exception của Driver. Khi đi qua Spring Data repository, exception có thể đã được chuyển thành một kiểu Spring khác; khi đó hãy tìm `Neo4jException` trong cause chain thay vì chỉ catch một lớp cụ thể ở ngoài cùng.
+This is an example when the caller receives the Driver exception directly. When going through a Spring Data repository, the exception may have been translated into another Spring type; in that case, search for `Neo4jException` in the cause chain rather than catching only a specific outer class.
 
-## 6. Lỗi mapping của Spring Data Neo4j
+## 6. Spring Data Neo4j Mapping Errors
 
-Mapping diễn ra sau khi query có thể đã thực thi thành công. Vì thế, nếu server không báo lỗi nhưng SDN không thể tạo entity từ record, cần kiểm tra hình dạng kết quả Cypher và metadata của entity.
+Mapping takes place after the query may have already executed successfully. Thus, if the server reports no error but SDN cannot construct an entity from the record, inspect the Cypher result shape and entity metadata.
 
-### 6.1. Query trả về scalar/map thay vì root node
+### 6.1. Query Returns a Scalar/Map Instead of a Root Node
 
-Giả sử repository yêu cầu trả về `Person`:
+Suppose a repository declares returning `Person`:
 
 ```java
 @Query("""
@@ -200,38 +200,38 @@ Giả sử repository yêu cầu trả về `Person`:
 Optional<Person> findPerson(String personId);
 ```
 
-Query trả về node `p`, SDN có thể ánh xạ node thành entity. Nếu đổi query thành:
+The query returns node `p`, which SDN can map into the entity. If the query is changed to:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
 RETURN p.name AS name;
 ```
 
-kết quả chỉ còn một scalar column `name`, không còn root node để ánh xạ thành `Person`. Hãy chọn return type tương ứng:
+the result is now only a scalar column `name`, with no root node left to map into `Person`. Choose the corresponding return type:
 
-- Trả node `p` nếu muốn mapping thành entity.
-- Trả các property nếu muốn projection/DTO và viết mapping tương ứng.
-- Dùng `Neo4jClient.fetchAs(...).mappedBy(...)` khi cần kiểm soát mapping DTO.
+- Return node `p` if you want entity mapping.
+- Return properties if you want a projection/DTO and write the corresponding mapping.
+- Use `Neo4jClient.fetchAs(...).mappedBy(...)` when you need full control over DTO mapping.
 
-`NoRootNodeMappingException` được SDN ném khi entity converter không tìm thấy node hoặc map structure phù hợp để mapping. Node được xem là đủ điều kiện cần có primary label của entity; map trả về cũng cần có cấu trúc phù hợp. Đây là một `MappingException`, không phải lỗi cú pháp Cypher.
+`NoRootNodeMappingException` is thrown by SDN when the entity converter cannot find a suitable node or map structure for mapping. A node is considered eligible if it has the entity's primary label; a returned map also needs an appropriate structure. This is a `MappingException`, not a Cypher syntax error.
 
-Trong API hiện hành, `NoRootNodeMappingException` được đánh dấu là API nội bộ của SDN. Có thể nhận diện nó khi đọc stack trace, nhưng không nên xây contract nghiệp vụ hoặc logic ứng dụng phụ thuộc trực tiếp vào class nội bộ này; nếu cần bắt nhóm lỗi mapping, ưu tiên kiểu cha `MappingException`.
+In the current API, `NoRootNodeMappingException` is marked as an internal SDN API. You can recognize it when reading stack traces, but you should not build business contracts or application logic directly depending on this internal class; if you need to catch the mapping error category, prefer the parent type `MappingException`.
 
-### 6.2. Entity metadata không được đăng ký
+### 6.2. Entity Metadata Is Not Registered
 
-Nếu class không được SDN nhận diện như persistent entity, có thể gặp lỗi dạng `UnknownEntityException` hoặc lỗi metadata tương ứng. Kiểm tra:
+If a class is not recognized by SDN as a persistent entity, you may encounter `UnknownEntityException` or a corresponding metadata error. Check:
 
-- Class có annotation `@Node` khi cần khai báo rõ label.
-- Package chứa entity được scan bởi cấu hình SDN.
-- Repository generic type trỏ tới đúng entity.
-- Không dùng một DTO projection như thể nó là entity `@Node`.
-- Kiểu ID và property phù hợp với mapping đã khai báo.
+- The class has `@Node` when an explicit label needs to be declared.
+- The package containing the entity is scanned by the SDN configuration.
+- The repository generic type points to the right entity.
+- A DTO projection is not being used as if it were a `@Node` entity.
+- The ID and property types match the declared mapping.
 
-### 6.3. Kiểu property hoặc constructor không khớp
+### 6.3. Property Type or Constructor Mismatch
 
-Spring Data phải tạo instance rồi gán các property từ giá trị Neo4j. Nếu constructor yêu cầu tham số không tương thích, tên property không khớp hoặc converter không thể chuyển đổi kiểu, mapping có thể thất bại.
+Spring Data must instantiate the object and then assign properties from Neo4j values. If the constructor requires incompatible parameters, property names do not match, or a converter cannot convert the type, mapping may fail.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 @Node("Person")
@@ -249,13 +249,13 @@ public class Person {
 }
 ```
 
-Nếu dữ liệu graph có `born: "1975"` dưới dạng chuỗi, trong khi entity yêu cầu `Integer`, cần chuẩn hóa dữ liệu hoặc cấu hình converter phù hợp. Không nên âm thầm ép kiểu ở nhiều nơi; hãy thống nhất schema property và kiểu Java.
+If graph data has `born: "1975"` as a string while the entity expects `Integer`, normalize the data or configure an appropriate converter. Avoid silently coercing types in many places; keep property schemas and Java types consistent.
 
-### 6.4. Relationship mapping không đúng
+### 6.4. Incorrect Relationship Mapping
 
-Khi entity chứa `@Relationship`, kiểm tra relationship type, direction, target entity và dữ liệu node ở đầu kia. Một query custom trả về relationship không theo cấu trúc SDN mong đợi có thể làm mapping thiếu node liên quan hoặc tạo kết quả không đầy đủ.
+When an entity contains `@Relationship`, check the relationship type, direction, target entity, and node data at the other end. A custom query returning relationships not in the structure SDN expects can cause missing related nodes or incomplete results during mapping.
 
-Ví dụ mapping:
+Mapping example:
 
 ```java
 @Node("Person")
@@ -269,7 +269,7 @@ public class Person {
 }
 ```
 
-Query trả về root `Person` và graph path/relationship cần thiết cho mapping:
+Query returning the root `Person` and the graph path/relationships needed for mapping:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -277,21 +277,21 @@ OPTIONAL MATCH (p)-[r:ACTED_IN]->(m:Movie)
 RETURN p, collect(r), collect(m);
 ```
 
-Với query custom có relationship, SDN xử lý theo record. Nếu một root node có nhiều relationship, hãy thu thập relationship và node liên quan để giữ một record cho root node; nếu trả nhiều record trùng root, mapping có thể tạo danh sách entity lặp hoặc graph không đầy đủ. Với graph sâu hơn, xem hướng dẫn custom query của SDN về database-side/client-side reduction và path mapping.
+For custom queries with relationships, SDN processes record by record. If one root node has multiple relationships, collect the relationships and related nodes to keep one record per root node; returning multiple records with duplicate roots may cause mapping to produce duplicate entity lists or an incomplete graph. For deeper graphs, consult SDN's custom query guide on database-side/client-side reduction and path mapping.
 
-## 7. Lỗi ở Spring Data repository
+## 7. Errors in Spring Data Repositories
 
-Một số lỗi xảy ra trước khi query được gửi tới Neo4j:
+Some errors occur before any query is sent to Neo4j:
 
-| Exception | Thời điểm | Nguyên nhân |
+| Exception | Timing | Cause |
 |---|---|---|
-| `PropertyReferenceException` | Khi Spring tạo repository/query method | Derived query tham chiếu property không tồn tại hoặc sai đường dẫn |
-| `QueryCreationException` | Khi khởi tạo repository | Spring không thể tạo query từ method signature hoặc cấu hình |
-| `IncorrectResultSizeDataAccessException` | Khi query trả kết quả | Return type chỉ cho phép 0/1 kết quả nhưng query trả nhiều hơn một |
-| `NoResultException` / `EmptyResultDataAccessException` | Khi method yêu cầu bắt buộc có kết quả | Query không trả record dù contract yêu cầu một kết quả |
-| `InvalidDataAccessApiUsageException` | Khi dùng API hoặc metadata không hợp lệ | Entity/repository/configuration không phù hợp |
+| `PropertyReferenceException` | When Spring creates the repository/query method | Derived query references a non-existent property or wrong path |
+| `QueryCreationException` | During repository initialization | Spring cannot create a query from the method signature or configuration |
+| `IncorrectResultSizeDataAccessException` | When the query returns results | Return type allows only 0/1 result, but the query returns more than one |
+| `NoResultException` / `EmptyResultDataAccessException` | When a method strictly requires a result | Query returns no records even though the contract requires one |
+| `InvalidDataAccessApiUsageException` | When API or metadata is used invalidly | Entity/repository/configuration mismatch |
 
-Ví dụ derived query sai:
+Invalid derived query example:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
@@ -300,27 +300,27 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Nếu entity có property `firstName` nhưng method dùng `FirstNmae`, Spring Data không phân giải được property path. Lỗi có thể xuất hiện lúc ApplicationContext khởi động, trước khi Neo4j nhận bất kỳ Cypher nào. Sửa tên method hoặc khai báo `@Query` với property thực tế.
+If the entity has property `firstName` but the method uses `FirstNmae`, Spring Data cannot resolve the property path. The error may appear when the ApplicationContext starts up, before Neo4j receives any Cypher. Fix the method name or declare `@Query` with the actual property.
 
-Ví dụ sai cardinality:
+Wrong cardinality example:
 
 ```java
 Optional<Person> findByName(String name);
 ```
 
-Nếu nhiều `Person` có cùng `name`, query có thể trả nhiều kết quả và Spring Data báo sai kích thước kết quả. Nếu tên không duy nhất, dùng `List<Person>` hoặc query theo business key có uniqueness constraint.
+If multiple `Person` nodes share the same `name`, the query may return multiple results and Spring Data reports an incorrect result size. If names are not unique, use `List<Person>` or query by a business key with a uniqueness constraint.
 
-`Optional.empty()` khi không tìm thấy là kết quả bình thường với method có `Optional` return type. `NoResultException` thuộc trường hợp method/query yêu cầu phải có kết quả; hãy đọc contract cụ thể trước khi xem đây là lỗi database.
+`Optional.empty()` when nothing is found is normal for methods with an `Optional` return type. `NoResultException` applies to cases where a method/query requires a result; read the specific contract before treating it as a database error.
 
-## 8. Spring exception translation và cause chain
+## 8. Spring Exception Translation and Cause Chains
 
-Spring có cơ chế chuyển exception của persistence technology sang hệ thống `DataAccessException` chung. Mục tiêu là giúp tầng service xử lý lỗi dữ liệu mà không phải phụ thuộc hoàn toàn vào exception native của từng driver.
+Spring has a mechanism to translate persistence-technology exceptions into a common `DataAccessException` hierarchy. The goal is to let the service layer handle data errors without depending entirely on each driver's native exceptions.
 
-Khi thao tác qua repository proxy, caller có thể nhận một exception thuộc `org.springframework.dao`, chẳng hạn `DataIntegrityViolationException`, `IncorrectResultSizeDataAccessException` hoặc `InvalidDataAccessApiUsageException`. Tùy đường gọi và loại lỗi, cause chain có thể giữ exception từ SDN hoặc Neo4j Driver ở bên trong.
+When operating through a repository proxy, the caller may receive an exception from `org.springframework.dao`, such as `DataIntegrityViolationException`, `IncorrectResultSizeDataAccessException`, or `InvalidDataAccessApiUsageException`. Depending on the call path and error type, the cause chain may hold the underlying SDN or Neo4j Driver exception inside.
 
-Không giả định mọi exception đều được chuyển đổi thành một lớp `DataAccessException` duy nhất. Exception translation chỉ chuyển những lỗi persistence mà translator nhận diện được; lỗi từ code nghiệp vụ hoặc lỗi không được hỗ trợ có thể đi qua dưới dạng runtime exception ban đầu.
+Do not assume every exception is converted into a single `DataAccessException` class. Exception translation only converts persistence errors that the translator recognizes; errors from business code or unsupported errors may pass through as the original runtime exception.
 
-Hàm nhỏ sau giúp tìm Neo4j exception trong cause chain khi cần log diagnostics:
+The following small helper finds the Neo4j exception in the cause chain when logging diagnostics:
 
 ```java
 import org.neo4j.driver.exceptions.Neo4jException;
@@ -337,7 +337,7 @@ static Neo4jException findNeo4jCause(Throwable failure) {
 }
 ```
 
-Sử dụng ở tầng service:
+Usage in the service layer:
 
 ```java
 try {
@@ -356,11 +356,11 @@ try {
 }
 ```
 
-Không dùng helper này để quyết định mọi logic nghiệp vụ. Nó phục vụ diagnostics; xử lý nghiệp vụ nên dựa vào loại lỗi ổn định ở tầng mà ứng dụng kiểm soát.
+Do not use this helper to decide all business logic. It serves diagnostics; business error handling should rely on stable error types at a layer the application controls.
 
-## 9. Xử lý lỗi trong reactive repository
+## 9. Error Handling in Reactive Repositories
 
-Với reactive SDN, exception thường được phát thành `onError` signal khi publisher được subscribe. Vì publisher lazy, lỗi có thể xuất hiện sau khi method service đã trả về `Mono` hoặc `Flux`.
+With reactive SDN, exceptions are typically emitted as an `onError` signal when the publisher is subscribed to. Because publishers are lazy, errors may surface after the service method has already returned a `Mono` or `Flux`.
 
 ```java
 public Mono<Person> findPerson(String personId) {
@@ -374,43 +374,43 @@ public Mono<Person> findPerson(String personId) {
 }
 ```
 
-`onErrorMap` chỉ đổi loại lỗi cho caller; nó không khôi phục database hay sửa query. Giữ exception gốc làm cause để diagnostics không mất thông tin. Nếu muốn fallback cho một lỗi cụ thể, dùng `onErrorResume` có điều kiện; tránh biến mọi lỗi database thành `Mono.empty()` vì điều đó làm lỗi kết nối trông giống như không tìm thấy dữ liệu.
+`onErrorMap` only changes the error type for the caller; it does not recover the database or fix the query. Preserve the original exception as the cause so diagnostics do not lose information. If you want a fallback for a specific error, use conditional `onErrorResume`; avoid turning every database error into `Mono.empty()`, as that makes connection failures look like missing data.
 
-Không đặt `try/catch` quanh thao tác tạo publisher rồi kỳ vọng bắt được lỗi xảy ra khi subscribe:
+Do not wrap publisher creation in `try/catch` expecting to catch errors that occur upon subscription:
 
 ```java
-// Không bắt được lỗi bất đồng bộ phát ra sau này.
+// Does not catch asynchronous errors emitted later.
 try {
     return reactivePersonRepository.findById(personId);
 } catch (RuntimeException ex) {
-    // Chỉ bắt lỗi phát sinh đồng bộ khi tạo publisher.
+    // Only catches errors thrown synchronously when creating the publisher.
     throw ex;
 }
 ```
 
-Hãy dùng `onErrorMap`, `onErrorResume`, `doOnError` hoặc error handling ở WebFlux boundary. Không gọi `.block()` để bắt lỗi reactive trong service.
+Use `onErrorMap`, `onErrorResume`, `doOnError`, or error handling at the WebFlux boundary. Do not call `.block()` to catch reactive errors inside a service.
 
-## 10. Phân biệt lỗi có thể retry và lỗi cần sửa
+## 10. Distinguishing Retryable Errors from Errors That Need Fixing
 
-Không retry mọi lỗi. Quyết định cần dựa trên loại exception, status code, transaction state và tính idempotent của thao tác:
+Do not retry every error. The decision must be based on the exception type, status code, transaction state, and idempotency of the operation:
 
-| Nhóm | Ví dụ | Có nên retry? |
+| Group | Examples | Should retry? |
 |---|---|---|
-| Kết nối tạm thời | `ServiceUnavailableException`, `SessionExpiredException` | Có thể, với session/transaction mới và retry budget giới hạn |
-| Server transient | `TransientException`, classification `TRANSIENT_ERROR` | Có thể nếu toàn bộ thao tác có thể chạy lại an toàn |
-| Cú pháp/query sai | `ClientException`, status syntax error | Không; sửa Cypher hoặc parameter |
-| Authentication/authorization | `AuthenticationException`, lỗi privilege | Không retry mù; sửa credentials/privilege hoặc refresh token theo cơ chế auth |
-| Mapping | `MappingException`, `NoRootNodeMappingException` | Không; sửa result shape/entity mapping |
-| Spring repository | `PropertyReferenceException`, sai cardinality | Không; sửa method signature hoặc return type |
-| Constraint/data conflict | Unique constraint violation, invalid property value | Không retry cùng input; xử lý xung đột hoặc dữ liệu |
+| Transient connection | `ServiceUnavailableException`, `SessionExpiredException` | Possibly, with a new session/transaction and bounded retry budget |
+| Server transient | `TransientException`, classification `TRANSIENT_ERROR` | Possibly, if the entire operation can be re-run safely |
+| Invalid syntax/query | `ClientException`, syntax error status | No; fix Cypher or parameters |
+| Authentication/authorization | `AuthenticationException`, privilege error | Do not retry blindly; fix credentials/privileges or refresh token per auth mechanism |
+| Mapping | `MappingException`, `NoRootNodeMappingException` | No; fix result shape/entity mapping |
+| Spring repository | `PropertyReferenceException`, wrong cardinality | No; fix method signature or return type |
+| Constraint/data conflict | Unique constraint violation, invalid property value | Do not retry with the same input; handle conflict or data |
 
-Driver có marker `RetryableException` cho một số lỗi có thể thử lại. Tuy nhiên, việc một exception có thể retry ở mức transport không có nghĩa toàn bộ use case tự động an toàn. Với thao tác ghi, hãy dùng business key, uniqueness constraint hoặc idempotency key; không gửi email/thanh toán hoặc side effect bên ngoài database bên trong transaction callback có thể chạy lại.
+The Driver provides the `RetryableException` marker for certain retryable errors. However, an exception being retryable at the transport level does not mean the entire use case is automatically safe. For write operations, use a business key, uniqueness constraint, or idempotency key; do not send emails/payments or trigger external side effects outside the database inside a transaction callback that may be retried.
 
-Đặc biệt, khi mất kết nối quanh thời điểm commit, client có thể không biết transaction đã commit hay chưa. Không suy luận timeout đồng nghĩa rollback. Hãy truy vấn lại theo idempotency key hoặc business key trước khi quyết định gửi lại lệnh ghi.
+In particular, when connection is lost around commit time, the client may not know whether the transaction committed or not. Do not assume a timeout implies a rollback. Query again by idempotency key or business key before deciding to re-send the write command.
 
-## 11. Ví dụ quy trình chẩn đoán một repository method
+## 11. Example Diagnostic Workflow for a Repository Method
 
-Giả sử repository có query:
+Suppose a repository has the query:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, String> {
@@ -424,104 +424,104 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Nếu method thất bại, kiểm tra lần lượt:
+If the method fails, check in order:
 
-1. **Repository startup:** method có được parse không? Nếu lỗi `PropertyReferenceException` hoặc `QueryCreationException`, kiểm tra signature và cấu hình repository.
-2. **Driver:** URI, credentials và database có kết nối được không? Nếu `ServiceUnavailableException`, kiểm tra network/topology trước khi sửa Cypher.
-3. **Cypher:** chạy query trong Neo4j Browser/Cypher Shell với cùng database và tham số; xem `Neo4jException.code()` hoặc GQLSTATUS nếu server/driver hỗ trợ.
-4. **Mapping:** `RETURN p` trả node có label `Person`; nếu đổi thành `RETURN p.name`, không thể tiếp tục ánh xạ thành `Person` như cũ.
-5. **Cardinality:** method trả `List<Person>` nên chấp nhận nhiều người; nếu đổi sang `Optional<Person>`, query phải đảm bảo tối đa một record.
-6. **Transaction:** nếu lỗi chỉ xuất hiện khi ghi hoặc khi commit, kiểm tra constraint, transaction boundary và lỗi transient/deadlock.
+1. **Repository startup:** Was the method parsed? If `PropertyReferenceException` or `QueryCreationException` occurs, check the signature and repository configuration.
+2. **Driver:** Are the URI, credentials, and database reachable? If `ServiceUnavailableException` occurs, check network/topology before modifying Cypher.
+3. **Cypher:** Run the query in Neo4j Browser/Cypher Shell with the same database and parameters; inspect `Neo4jException.code()` or GQLSTATUS if supported by the server/driver.
+4. **Mapping:** `RETURN p` returns a node labeled `Person`; if changed to `RETURN p.name`, it can no longer be mapped to `Person` as before.
+5. **Cardinality:** The method returns `List<Person>`, so it accepts multiple people; if changed to `Optional<Person>`, the query must ensure at most one record.
+6. **Transaction:** If the error only appears on writes or commit, check constraints, transaction boundaries, and transient/deadlock errors.
 
-Thay đổi một yếu tố mỗi lần để giữ được quan hệ giữa triệu chứng và nguyên nhân.
+Change one factor at a time to preserve the link between symptom and cause.
 
-## 12. Thu thập diagnostics mà không làm lộ dữ liệu
+## 12. Collecting Diagnostics Without Exposing Sensitive Data
 
-Log hữu ích nên giúp nối request ở ứng dụng với transaction/query phía Neo4j. Các trường thường nên ghi:
+Useful logs should correlate the application request with the transaction/query on the Neo4j side. Fields typically worth logging:
 
-- Correlation ID hoặc trace ID.
-- Tên use case/repository method, không nhất thiết là toàn bộ query.
-- Database và application instance.
-- Exception class, Neo4j `code()`, GQLSTATUS/classification nếu có.
-- Root cause class và stack trace ở log nội bộ.
-- Thời gian thực thi, attempt count và trạng thái retry.
-- Query ID/transaction ID nếu môi trường có cung cấp.
+- Correlation ID or trace ID.
+- Use case/repository method name, not necessarily the full query.
+- Database and application instance.
+- Exception class, Neo4j `code()`, GQLSTATUS/classification if available.
+- Root cause class and stack trace in internal logs.
+- Execution duration, attempt count, and retry status.
+- Query ID/transaction ID if provided by the environment.
 
-Tránh ghi:
+Avoid logging:
 
-- Password, bearer token, auth token hoặc secret.
-- Toàn bộ parameter có chứa email, số điện thoại, dữ liệu cá nhân hoặc dữ liệu nghiệp vụ nhạy cảm.
-- Cypher chứa literal được nối trực tiếp từ input người dùng.
-- Diagnostic record chưa được xem xét nếu có khả năng chứa dữ liệu nhạy cảm.
+- Passwords, bearer tokens, auth tokens, or secrets.
+- Full parameters containing emails, phone numbers, personal data, or sensitive business data.
+- Cypher containing literals concatenated directly from user input.
+- Unreviewed diagnostic records if they might contain sensitive data.
 
-Ưu tiên bind Cypher parameter thay vì nối giá trị vào query string. Nếu cần ghi query để debug, dùng query template hoặc tên query cố định, và che/redact giá trị nhạy cảm. Query log phía Neo4j có thể cung cấp thông tin bổ sung; bật mức log chi tiết trong môi trường phù hợp và theo chính sách bảo mật.
+Prefer binding Cypher parameters instead of concatenating values into query strings. If logging queries is needed for debugging, use query templates or fixed query names, and mask/redact sensitive values. Neo4j-side query logs can provide additional context; enable detailed log levels in appropriate environments and in accordance with security policies.
 
-## 13. Công cụ theo từng loại lỗi
+## 13. Tools by Error Category
 
-| Công cụ | Khi dùng | Điều cần tìm |
+| Tool | When to use | What to look for |
 |---|---|---|
-| Application log / stack trace | Mọi lỗi | Exception chain, request ID, method và thời điểm |
-| Neo4j Java Driver exception API | Lỗi Driver hoặc server trả qua Bolt | Exception class, `code()`, `gqlStatus()`, classification |
-| Neo4j query log | Query chậm hoặc lỗi server | Query text/template, duration, errorInfo, database và transaction |
-| Neo4j debug/security log | Lỗi server, authentication, authorization hoặc cluster | Chi tiết vận hành phía server |
-| Neo4j Browser / Cypher Shell | Nghi ngờ Cypher hoặc dữ liệu | Chạy query độc lập với cùng database và tham số đã làm sạch |
-| `EXPLAIN` / `PROFILE` | Query hợp lệ nhưng chậm | Plan, operator, Rows, DB Hits, memory |
-| Test Harness | Mapping/repository/Cypher integration test | Reproduce nhanh với Neo4j instance cô lập |
-| Testcontainers / staging | TLS, plugin, server config, network, cluster | Hành vi gần deployment thực tế |
+| Application log / stack trace | All errors | Exception chain, request ID, method, and timestamp |
+| Neo4j Java Driver exception API | Driver or server errors returned over Bolt | Exception class, `code()`, `gqlStatus()`, classification |
+| Neo4j query log | Slow queries or server errors | Query text/template, duration, errorInfo, database, and transaction |
+| Neo4j debug/security log | Server, authentication, authorization, or cluster errors | Server-side operational details |
+| Neo4j Browser / Cypher Shell | Suspected Cypher or data issues | Run query standalone against the same database with sanitized parameters |
+| `EXPLAIN` / `PROFILE` | Valid but slow queries | Plan, operators, Rows, DB Hits, memory |
+| Test Harness | Mapping/repository/Cypher integration tests | Fast reproduction with an isolated Neo4j instance |
+| Testcontainers / staging | TLS, plugins, server config, network, cluster | Behavior close to real deployment |
 
-`EXPLAIN` lập kế hoạch mà không thực thi query; `PROFILE` thực sự chạy query. Tránh chạy `PROFILE` cho lệnh ghi/xóa nguy hiểm trên production chỉ để quan sát.
+`EXPLAIN` builds the execution plan without running the query; `PROFILE` actually runs the query. Avoid running `PROFILE` on dangerous write/delete commands in production solely for observation.
 
-## 14. Lỗi thường gặp
+## 14. Common Pitfalls
 
-| Triệu chứng | Nhầm lẫn phổ biến | Hướng chẩn đoán đúng |
+| Symptom | Common misconception | Correct diagnosis direction |
 |---|---|---|
-| `ServiceUnavailableException` | Nghĩ Cypher sai | Kiểm tra server, network, URI, DNS, routing và TLS |
-| `SessionExpiredException` | Tiếp tục dùng session cũ | Tạo session/transaction mới và replay toàn bộ thao tác an toàn |
-| `AuthenticationException` | Retry liên tục | Kiểm tra credentials và auth provider |
-| `ClientException` | Đổ lỗi cho SDN mapping | Xem Cypher status code, query position và parameter |
-| Query trả rỗng | Nghĩ server lỗi | Kiểm tra điều kiện `MATCH` và return type; zero records có thể hợp lệ |
-| `NoRootNodeMappingException` | Nghĩ node không tồn tại | Kiểm tra query có trả root node/map đúng cấu trúc và label không |
-| `PropertyReferenceException` | Nghĩ database thiếu property | Kiểm tra tên property trong derived repository method và entity Java |
-| `IncorrectResultSizeDataAccessException` | Retry query | Kiểm tra dữ liệu trùng và return type có cho phép nhiều kết quả không |
-| `MappingException` | Sửa Cypher tùy tiện | Kiểm tra kiểu property, constructor, converter, label và relationship mapping |
-| `DataAccessException` ngoài cùng | Chỉ log message | Lần theo cause chain để tìm SDN/Driver exception gốc |
-| Reactive publisher báo lỗi muộn | Dùng try/catch quanh lúc tạo publisher | Xử lý `onError` bằng Reactor operator hoặc WebFlux boundary |
-| Log chứa parameter nhạy cảm | Bật verbose logging vô điều kiện | Redact hoặc tắt parameter logging |
+| `ServiceUnavailableException` | Thinking Cypher is wrong | Check server, network, URI, DNS, routing, and TLS |
+| `SessionExpiredException` | Continuing to use the old session | Create a new session/transaction and safely replay the full operation |
+| `AuthenticationException` | Retrying repeatedly | Check credentials and auth provider |
+| `ClientException` | Blaming SDN mapping | Check Cypher status code, query position, and parameters |
+| Query returns empty | Thinking the server errored | Check `MATCH` conditions and return type; zero records can be valid |
+| `NoRootNodeMappingException` | Thinking the node does not exist | Check whether the query returns a root node/map with the right structure and label |
+| `PropertyReferenceException` | Thinking the database is missing a property | Check property names in derived repository method and Java entity |
+| `IncorrectResultSizeDataAccessException` | Retrying the query | Check duplicate data and whether the return type allows multiple results |
+| `MappingException` | Modifying Cypher arbitrarily | Check property types, constructor, converters, labels, and relationship mapping |
+| Outermost `DataAccessException` | Logging only the message | Trace the cause chain to find the underlying SDN/Driver exception |
+| Reactive publisher errors late | Wrapping publisher creation in try/catch | Handle `onError` with Reactor operators or at the WebFlux boundary |
+| Logs contain sensitive parameters | Enabling verbose logging unconditionally | Redact or disable parameter logging |
 
-## 15. Checklist chẩn đoán
+## 15. Diagnostic Checklist
 
-- Ghi nhận thời điểm lỗi: startup, query execution, mapping hay commit.
-- Đọc exception ngoài cùng và toàn bộ cause chain.
-- Phân loại lỗi Driver, Cypher/server, SDN mapping, Spring Data hay business logic.
-- Với Driver, kiểm tra URI, network, TLS, authentication, database và routing.
-- Với Cypher, kiểm tra `code()`, GQLSTATUS, classification và query position.
-- Với mapping, kiểm tra root node, label, alias, relationship shape và property type.
-- Với repository, kiểm tra derived property path, return type và cardinality.
-- Không nhầm zero records với exception.
-- Không retry lỗi cú pháp, quyền, mapping hoặc validation.
-- Retry lỗi tạm thời có giới hạn, session/transaction mới và thao tác idempotent.
-- Bảo toàn cause khi chuyển exception sang domain exception.
-- Không log credentials, token hoặc parameter nhạy cảm.
-- Dùng Test Harness/Testcontainers để tạo test tái hiện phù hợp với loại lỗi.
+- Record the timing of the error: startup, query execution, mapping, or commit.
+- Read the outermost exception and the entire cause chain.
+- Classify as Driver, Cypher/server, SDN mapping, Spring Data, or business logic.
+- For Driver, check URI, network, TLS, authentication, database, and routing.
+- For Cypher, check `code()`, GQLSTATUS, classification, and query position.
+- For mapping, check root node, label, alias, relationship shape, and property types.
+- For repository, check derived property path, return type, and cardinality.
+- Do not confuse zero records with an exception.
+- Do not retry syntax, privilege, mapping, or validation errors.
+- Retry transient errors with bounded retries, a new session/transaction, and idempotent operations.
+- Preserve the cause when translating exceptions to domain exceptions.
+- Do not log credentials, tokens, or sensitive parameters.
+- Use Test Harness/Testcontainers to build reproduction tests suited to the error type.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. Cố ý tắt Neo4j hoặc cấu hình sai URI; nhận diện `ServiceUnavailableException` và phân biệt với lỗi Cypher.
-2. Cấu hình sai username/password; xác định `AuthenticationException` và cách xử lý credentials.
-3. Viết Cypher sai cú pháp; đọc Neo4j status code và vị trí lỗi trong query.
-4. Tạo uniqueness constraint rồi ghi một business key trùng; phân biệt lỗi constraint với lỗi mapping.
-5. Viết custom query trả `p.name` nhưng khai báo return type `Person`; quan sát lỗi mapping và sửa query/DTO.
-6. Bỏ label chính của node hoặc trả map không phù hợp; tìm hiểu `NoRootNodeMappingException`.
-7. Đổi `findByFirstName` thành `findByFirstNmae`; quan sát `PropertyReferenceException` lúc khởi động.
-8. Dùng `Optional<Person>` cho query có thể trả nhiều người; kiểm tra `IncorrectResultSizeDataAccessException`.
-9. Tạo một lỗi trong reactive repository và xử lý bằng `onErrorMap`/`onErrorResume` cùng `StepVerifier`.
-10. Viết helper tìm `Neo4jException` trong cause chain của một `DataAccessException`.
-11. Bật query log trong môi trường test và đối chiếu lỗi ứng dụng với `errorInfo` phía server.
-12. Viết retry có giới hạn cho một thao tác ghi idempotent; chứng minh không retry lỗi syntax/authentication và không tạo node trùng.
+1. Intentionally shut down Neo4j or misconfigure the URI; identify `ServiceUnavailableException` and distinguish it from Cypher errors.
+2. Misconfigure username/password; identify `AuthenticationException` and how to handle credentials.
+3. Write Cypher with invalid syntax; read the Neo4j status code and the error position in the query.
+4. Create a uniqueness constraint and write a duplicate business key; distinguish constraint errors from mapping errors.
+5. Write a custom query returning `p.name` while declaring return type `Person`; observe the mapping error and fix the query/DTO.
+6. Omit the node's primary label or return an incompatible map; explore `NoRootNodeMappingException`.
+7. Change `findByFirstName` to `findByFirstNmae`; observe `PropertyReferenceException` at startup.
+8. Use `Optional<Person>` for a query that can return multiple people; inspect `IncorrectResultSizeDataAccessException`.
+9. Trigger an error in a reactive repository and handle it with `onErrorMap`/`onErrorResume` alongside `StepVerifier`.
+10. Write a helper to find `Neo4jException` in the cause chain of a `DataAccessException`.
+11. Enable query logging in a test environment and correlate application errors with server-side `errorInfo`.
+12. Write bounded retries for an idempotent write operation; verify that syntax/authentication errors are not retried and no duplicate nodes are created.
 
-Khi hoàn thành, bạn cần phân biệt lỗi kết nối của Driver, lỗi thực thi Cypher, lỗi mapping graph thành entity và lỗi do Spring Data repository. Hãy đọc exception chain, status code và cấu trúc record để xác định đúng lớp; sau đó chọn cách sửa phù hợp thay vì retry hoặc thay đổi cấu hình một cách ngẫu nhiên.
+Upon completion, you should be able to distinguish Driver connection errors, Cypher execution errors, graph-to-entity mapping errors, and Spring Data repository errors. Read the exception chain, status codes, and record structure to pinpoint the exact layer, then choose the proper fix instead of retrying or tweaking configurations randomly.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Java Driver 6.3 API — Exception package](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/exceptions/package-summary.html)
 - [Neo4j Java Driver API — Neo4jException](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/exceptions/Neo4jException.html)

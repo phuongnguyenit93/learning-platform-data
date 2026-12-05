@@ -1,87 +1,87 @@
-# Phân biệt ID số nội bộ, elementId và ID lưu trong property
+# Distinguishing Numeric Internal IDs, `elementId`, and Property-Stored IDs
 
-Trong Neo4j, một node hoặc relationship có thể được nhận diện bằng ID nội bộ do database cấp, bằng chuỗi `elementId()` hoặc bằng một property do ứng dụng quản lý. Ba giá trị này đều có thể giúp tìm một phần tử đồ thị trong một ngữ cảnh nhất định, nhưng chúng có phạm vi ổn định và mục đích sử dụng khác nhau.
+In Neo4j, a node or relationship can be identified by a database-assigned internal ID, by the `elementId()` string, or by an application-managed property. All three values can help locate a graph element in a given context, yet they differ in stability guarantees and intended use.
 
-Với `SPRING_DATA_NEO4J`, việc chọn đúng loại định danh ảnh hưởng trực tiếp đến cách khai báo `@Id`, cách framework ánh xạ entity, cách viết `MATCH`/`MERGE` và khả năng giữ tham chiếu khi dữ liệu được cập nhật hoặc di chuyển. Quy tắc quan trọng là: ID nội bộ phục vụ database quản lý phần tử; định danh lưu trong property phục vụ mô hình và nghiệp vụ của ứng dụng.
+With `SPRING_DATA_NEO4J`, choosing the right identifier type directly affects how `@Id` is declared, how the framework maps entities, how `MATCH`/`MERGE` queries are written, and whether references survive data updates or migrations. The key rule is: internal IDs serve the database's management of elements; property-stored identifiers serve the application's model and business domain.
 
-## 1. Ba loại định danh ở ba lớp khác nhau
+## 1. Three Types of Identifiers at Three Different Layers
 
-Giả sử đồ thị có một node `Person`:
+Suppose the graph contains a `Person` node:
 
 ```cypher
 CREATE (p:Person {id: 'person-7f2a', name: 'An'})
 RETURN p, id(p) AS internalId, elementId(p) AS elementId;
 ```
 
-Kết quả minh họa có thể gồm ba giá trị:
+An illustrative result might contain three values:
 
-| Giá trị | Ví dụ minh họa | Nơi quản lý | Ý nghĩa |
+| Value | Illustrative Example | Managed By | Meaning |
 |---|---|---|---|
-| ID số nội bộ | `42` | Neo4j | Định danh kỹ thuật dạng số cho node hoặc relationship |
-| `elementId` | `"4:...:42"` | Neo4j | Định danh kỹ thuật dạng chuỗi, dùng thay cho cách biểu diễn cũ trong các truy vấn hiện đại |
-| Property ID | `"person-7f2a"` | Ứng dụng lưu trên node | Khóa ổn định để nhận diện `Person` theo quy tắc của ứng dụng |
+| Numeric internal ID | `42` | Neo4j | Numeric technical identifier for a node or relationship |
+| `elementId` | `"4:...:42"` | Neo4j | String technical identifier, replacing the legacy representation in modern queries |
+| Property ID | `"person-7f2a"` | Application stored on the node | Stable key to identify `Person` according to application rules |
 
-Các giá trị trên chỉ là ví dụ để phân biệt khái niệm. Không suy luận cấu trúc, thứ tự, độ dài hay quy tắc sinh ID từ chuỗi `elementId` mà Neo4j trả về.
+The values above are only examples to distinguish the concepts. Do not infer structure, ordering, length, or ID generation rules from the `elementId` string returned by Neo4j.
 
-### ID số nội bộ: `id(n)`
+### Numeric Internal ID: `id(n)`
 
-Neo4j cấp một ID số nội bộ khi tạo node hoặc relationship. Trong Cypher cũ, có thể đọc nó bằng `id()`:
+Neo4j assigns a numeric internal ID when creating a node or relationship. In older Cypher, it could be read with `id()`:
 
 ```cypher
 MATCH (p:Person)
 RETURN id(p) AS internalId, p.name AS name;
 ```
 
-ID này thuộc quyền quản lý của Neo4j. Nó không phải mã nghiệp vụ và không được lưu như một property thông thường của node. Neo4j có thể tái sử dụng ID nội bộ sau khi phần tử cũ bị xóa; vì vậy, một số từng đại diện cho người này có thể đại diện cho phần tử khác ở thời điểm sau.
+This ID is under Neo4j's management. It is not a business code and is not stored as a regular node property. Neo4j can reuse internal IDs after old elements are deleted; therefore, a number that once represented one person may represent a different element later.
 
-Trong các phiên bản Neo4j hiện đại, `id()` đã bị đánh dấu deprecated và được thay thế bằng `elementId()`. Nếu đang bảo trì truy vấn cũ, hãy xem `id()` là dấu hiệu cần rà soát, đặc biệt khi giá trị đó đã được lưu vào hệ thống bên ngoài hoặc dùng trong URL lâu dài.
+In modern Neo4j versions, `id()` is marked deprecated and replaced by `elementId()`. If you are maintaining legacy queries, treat `id()` as a signal to review, especially if that value was stored in an external system or used in long-lived URLs.
 
-### `elementId(n)`: ID nội bộ dạng chuỗi
+### `elementId(n)`: String Internal ID
 
-Neo4j cung cấp `elementId()` để trả về định danh phần tử dưới dạng chuỗi:
+Neo4j provides `elementId()` to return an element identifier as a string:
 
 ```cypher
 MATCH (p:Person)
 RETURN elementId(p) AS elementId, p.name AS name;
 ```
 
-`elementId()` áp dụng cho cả node và relationship. Giá trị này được bảo đảm duy nhất giữa các node và relationship trong cùng DBMS trong phạm vi một transaction. Ngoài transaction đó, Neo4j không bảo đảm cùng một chuỗi sẽ tiếp tục ánh xạ đến cùng một phần tử. Do đó, không nên lưu `elementId` vào hệ thống khác để dùng như khóa bền vững hoặc coi nó là mã định danh nghiệp vụ.
+`elementId()` applies to both nodes and relationships. This value is guaranteed to be unique across nodes and relationships within the same DBMS for the scope of a single transaction. Outside that transaction, Neo4j does not guarantee that the same string will continue mapping to the same element. Consequently, do not store `elementId` in another system as a durable key or treat it as a business identifier.
 
-Có thể dùng `elementId()` trong một thao tác ngắn hạn khi cần truyền tham chiếu phần tử giữa các bước của cùng transaction. Nhưng nếu cần tham chiếu một người qua nhiều request, nhiều phiên chạy hoặc qua thời gian dài, hãy dùng property ID do ứng dụng quản lý.
+You may use `elementId()` in a short-lived operation when passing an element reference between steps of the same transaction. However, if you need to reference a person across multiple requests, sessions, or over a long period of time, use an application-managed property ID.
 
-### ID lưu trong property
+### Property-Stored ID
 
-Ứng dụng có thể lưu một ID trên node như `id`, `personId`, `externalId` hoặc `uuid`:
+The application can store an ID on the node such as `id`, `personId`, `externalId`, or `uuid`:
 
 ```cypher
 MATCH (p:Person {id: $personId})
 RETURN p;
 ```
 
-Property này là dữ liệu thực của node. Neo4j không tự bảo đảm nó duy nhất chỉ vì tên property là `id`; ứng dụng cần tạo constraint phù hợp. Khi có unique constraint, property ID có thể được dùng ổn định trong API, sự kiện, log, liên kết giữa dịch vụ và các câu truy vấn.
+This property is actual data on the node. Neo4j does not automatically guarantee its uniqueness just because the property is named `id`; the application needs to create an appropriate constraint. Once backed by a unique constraint, a property ID can be used stably in APIs, events, logs, cross-service links, and queries.
 
-ID property có thể do ứng dụng tự cấp, lấy từ hệ thống nguồn hoặc được sinh bằng UUID. Chọn một giá trị không đổi trong vòng đời thực thể. Không nên dùng tên hiển thị, vị trí trong danh sách hay email có thể thay đổi làm khóa chính nếu nghiệp vụ không bảo đảm chúng bất biến và duy nhất.
+An ID property can be self-assigned by the application, sourced from an upstream system, or generated as a UUID. Choose a value that does not change over the entity's lifecycle. Do not use a display name, list position, or mutable email as a primary key unless the business guarantees they are immutable and unique.
 
-## 2. So sánh phạm vi và cách sử dụng
+## 2. Comparing Scope and Usage
 
-| Tiêu chí | ID số nội bộ (`id()`) | `elementId()` | Property ID của ứng dụng |
+| Criterion | Numeric Internal ID (`id()`) | `elementId()` | Application Property ID |
 |---|---|---|---|
-| Kiểu dữ liệu | Số nguyên | Chuỗi | Kiểu property được Neo4j hỗ trợ, thường là chuỗi |
-| Ai cấp | Neo4j | Neo4j | Ứng dụng hoặc hệ thống nguồn |
-| Được lưu thành property trên node | Không | Không | Có |
-| Phạm vi bảo đảm duy nhất | Trong database và transaction theo loại phần tử; số có thể trùng giữa node và relationship | Giữa node và relationship trong DBMS, trong phạm vi transaction | Theo constraint và quy tắc nghiệp vụ do ứng dụng thiết lập |
-| Ổn định để tham chiếu lâu dài | Không | Không | Có, nếu ứng dụng giữ nguyên và bảo đảm duy nhất |
-| Cách dùng phù hợp | Tương thích mã cũ, chẩn đoán kỹ thuật | Tham chiếu tạm thời trong transaction | API, tích hợp, định danh entity và truy vấn nghiệp vụ |
+| Data type | Integer | String | Neo4j-supported property type, usually string |
+| Issued by | Neo4j | Neo4j | Application or source system |
+| Stored as a node property | No | No | Yes |
+| Uniqueness guarantee scope | Within the database and transaction per element type; numbers can overlap between nodes and relationships | Across nodes and relationships within the DBMS, within transaction scope | According to constraints and business rules set by the application |
+| Stable for long-term reference | No | No | Yes, if the application preserves it and enforces uniqueness |
+| Suitable usage | Legacy code compatibility, technical diagnostics | Temporary references within a transaction | APIs, integrations, entity identity, and business queries |
 
-Hai ID do Neo4j cấp là chi tiết triển khai của database. Dù `elementId()` là dạng chuỗi hiện đại hơn và thay thế `id()` trong Cypher, nó vẫn không trở thành khóa nghiệp vụ. Chuyển một giá trị từ số sang chuỗi không làm thay đổi phạm vi bảo đảm ổn định của định danh đó.
+Both Neo4j-issued IDs are database implementation details. Even though `elementId()` is a more modern string form that replaces `id()` in Cypher, it still does not become a business key. Changing a value from a number to a string does not change the stability guarantees of that identifier.
 
-## 3. Spring Data Neo4j ánh xạ `@Id` như thế nào?
+## 3. How Does Spring Data Neo4j Map `@Id`?
 
-Trong Spring Data Neo4j, `@Id` đánh dấu thuộc tính mà framework dùng để nhận diện entity. Kết hợp với `@GeneratedValue`, kiểu thuộc tính và generator xác định ID được lấy từ đâu.
+In Spring Data Neo4j, `@Id` marks the property that the framework uses to identify an entity. Combined with `@GeneratedValue`, the property type and generator determine where the ID comes from.
 
-### Dùng ID nội bộ do Neo4j cấp
+### Using a Neo4j-Assigned Internal ID
 
-Với ID số nội bộ, có thể khai báo `Long` cùng `@Id` và `@GeneratedValue`:
+For a numeric internal ID, you can declare `Long` with `@Id` and `@GeneratedValue`:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -99,20 +99,20 @@ public class Person {
 }
 ```
 
-Trong cấu hình mặc định, Spring Data Neo4j dùng ID nội bộ do database cấp. Thuộc tính `id` trong Java không tương ứng với property `id` trên node. Vì ID chưa có trước khi lưu, kiểu wrapper `Long` hữu ích hơn kiểu primitive `long`: giá trị `null` biểu thị entity chưa được cấp ID.
+In the default configuration, Spring Data Neo4j uses the database-assigned internal ID. The Java `id` property does not correspond to an `id` property on the node. Because the ID does not exist prior to saving, the wrapper type `Long` is more useful than primitive `long`: a `null` value indicates that the entity has not been assigned an ID yet.
 
-Sau khi lưu, dùng entity mà repository trả về để lấy ID đã được gán:
+After saving, use the entity returned by the repository to obtain the assigned ID:
 
 ```java
 Person saved = personRepository.save(new Person("An"));
 Long internalId = saved.getId();
 ```
 
-Đoạn gọi giả định lớp có constructor nhận `name` và getter `getId()`; phần cài đặt được lược bỏ để tập trung vào ý nghĩa ID. Không đưa `internalId` này vào hợp đồng API hoặc bảng tham chiếu lâu dài nếu hệ thống cần định danh ổn định qua việc xóa, tạo lại hay di chuyển dữ liệu.
+This snippet assumes the class has a constructor accepting `name` and a `getId()` getter; the boilerplate is omitted to focus on the ID semantics. Do not put this `internalId` into API contracts or long-lived reference tables if the system requires stable identity across deletions, recreations, or data migrations.
 
-### Dùng `elementId` qua thuộc tính String được sinh
+### Using `elementId` via a Generated `String` Property
 
-Trong Spring Data Neo4j trên Neo4j 5 trở lên, thuộc tính `String` kết hợp `@Id` và `@GeneratedValue` ánh xạ đến `elementId`:
+In Spring Data Neo4j on Neo4j 5 and later, a `String` property combined with `@Id` and `@GeneratedValue` maps to `elementId`:
 
 ```java
 @Node("Person")
@@ -126,13 +126,13 @@ public class Person {
 }
 ```
 
-Thuộc tính này cũng không được lưu thành property `id` trên node. Spring Data Neo4j sử dụng nó làm định danh kỹ thuật để theo dõi entity. Dù kiểu Java là `String`, giá trị này vẫn mang giới hạn vòng đời của `elementId()`; nó không phải UUID do ứng dụng tạo và không nên dùng làm mã định danh lâu dài.
+This property is likewise not stored as an `id` property on the node. Spring Data Neo4j uses it as a technical identifier to track the entity. Even though the Java type is `String`, this value still carries the lifecycle limitations of `elementId()`; it is not an application-generated UUID and should not be used as a long-lived identifier.
 
-Vì vậy, khi đọc một lớp entity có `String id`, hãy kiểm tra annotation đi kèm. `@Id` đơn lẻ và `@Id @GeneratedValue` có ý nghĩa lưu trữ khác nhau.
+Therefore, when reading an entity class with `String id`, inspect the accompanying annotations. A standalone `@Id` and `@Id @GeneratedValue` have different storage meanings.
 
-### Dùng ID property do ứng dụng cấp
+### Using an Application-Assigned Property ID
 
-Nếu muốn ID được lưu thành property trên node, khai báo `@Id` mà không dùng `@GeneratedValue`, rồi cấp giá trị trước khi lưu:
+If you want the ID stored as a property on the node, declare `@Id` without `@GeneratedValue`, and supply the value before saving:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -153,7 +153,7 @@ public class Person {
 }
 ```
 
-Tạo ID ở tầng ứng dụng, ví dụ:
+Generate the ID at the application layer, for example:
 
 ```java
 String personId = java.util.UUID.randomUUID().toString();
@@ -161,9 +161,9 @@ Person person = new Person(personId, "An");
 Person saved = personRepository.save(person);
 ```
 
-Trong trường hợp này, property `id` được ghi lên node và có thể được truy vấn bằng Cypher. Giá trị ID do ứng dụng quyết định nên có thể được giữ ổn định khi dữ liệu được xuất, nhập hoặc chuyển sang database khác, miễn là quy trình di chuyển bảo toàn property đó.
+In this case, the `id` property is written to the node and can be queried with Cypher. Because the ID value is determined by the application, it can stay stable when data is exported, imported, or moved to another database, provided the migration process preserves that property.
 
-Nếu muốn dùng một tên property khác trong Neo4j, có thể kết hợp `@Id` với `@Property`:
+If you want to use a different property name in Neo4j, you can combine `@Id` with `@Property`:
 
 ```java
 @Id
@@ -171,11 +171,11 @@ Nếu muốn dùng một tên property khác trong Neo4j, có thể kết hợp 
 private String id;
 ```
 
-Lúc này Java vẫn truy cập trường `id`, còn node lưu khóa dưới tên `personKey`.
+Here Java still accesses the `id` field, while the node stores the key under the name `personKey`.
 
-### Dùng generator bên ngoài nhưng vẫn lưu property
+### Using an External Generator While Still Storing a Property
 
-Spring Data Neo4j có thể dùng `UUIDStringGenerator` để sinh UUID ở phía ứng dụng/framework. Đây là ID bên ngoài database và được lưu thành property trên node:
+Spring Data Neo4j can use `UUIDStringGenerator` to generate UUIDs on the application/framework side. This is an external ID outside the database and is stored as a property on the node:
 
 ```java
 import org.springframework.data.neo4j.core.schema.GeneratedValue;
@@ -194,11 +194,11 @@ public class Person {
 }
 ```
 
-Khác biệt quan trọng nằm ở generator: `@GeneratedValue` mặc định dùng ID nội bộ; chỉ định `UUIDStringGenerator` sẽ sinh ID ngoài và lưu nó như property. Nếu dùng UUID, hãy xác định rõ generator đang được dùng để tránh nhầm chuỗi UUID với `elementId`.
+The key difference lies in the generator: default `@GeneratedValue` uses an internal ID; specifying `UUIDStringGenerator` generates an external ID and stores it as a property. If using UUIDs, verify which generator is configured so you do not mistake an `elementId` string for a UUID.
 
-## 4. Tạo constraint cho ID property
+## 4. Creating Constraints for ID Properties
 
-`@Id` giúp Spring Data Neo4j nhận diện entity trong quá trình ánh xạ. Để database bảo vệ tính duy nhất của property khi nhiều request hoặc instance ứng dụng cùng ghi, cần tạo unique constraint trong Neo4j.
+`@Id` helps Spring Data Neo4j identify entities during mapping. For the database to enforce property uniqueness when multiple requests or application instances write concurrently, create a unique constraint in Neo4j.
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
@@ -206,7 +206,7 @@ FOR (p:Person)
 REQUIRE p.id IS UNIQUE;
 ```
 
-Nếu khóa được đặt tên `personKey`, constraint phải tham chiếu đúng property:
+If the key is named `personKey`, the constraint must reference that exact property:
 
 ```cypher
 CREATE CONSTRAINT person_key_unique IF NOT EXISTS
@@ -214,7 +214,7 @@ FOR (p:Person)
 REQUIRE p.personKey IS UNIQUE;
 ```
 
-Khi một ID chỉ duy nhất trong phạm vi tenant, có thể dùng composite unique constraint:
+When an ID is only unique within a tenant scope, you can use a composite unique constraint:
 
 ```cypher
 CREATE CONSTRAINT person_tenant_key_unique IF NOT EXISTS
@@ -222,20 +222,20 @@ FOR (p:Person)
 REQUIRE (p.tenantId, p.externalId) IS UNIQUE;
 ```
 
-Khi dùng composite key, mọi truy vấn `MATCH` hoặc `MERGE` cần truyền đủ các thành phần để nhận diện đúng thực thể. Constraint chỉ có thể được tạo khi dữ liệu hiện tại đáp ứng điều kiện duy nhất; cần xử lý các bản ghi trùng trước khi áp dụng.
+When using a composite key, every `MATCH` or `MERGE` query must pass all components to identify the right entity. A constraint can only be created when existing data satisfies the uniqueness condition; resolve duplicate records before applying it.
 
-## 5. Viết truy vấn theo loại ID
+## 5. Writing Queries by ID Type
 
-### Truy vấn bằng property ID
+### Querying by Property ID
 
-Đây là cách phù hợp cho use case nghiệp vụ:
+This is the appropriate approach for business use cases:
 
 ```cypher
 MATCH (p:Person {id: $personId})
 RETURN p;
 ```
 
-Tạo hoặc cập nhật theo cùng khóa:
+Create or update by the same key:
 
 ```cypher
 MERGE (p:Person {id: $personId})
@@ -244,11 +244,11 @@ ON MATCH SET p.name = $name
 RETURN p;
 ```
 
-Unique constraint trên `Person.id` giúp Neo4j bảo vệ quy tắc một ID tương ứng với tối đa một node `Person`.
+A unique constraint on `Person.id` lets Neo4j enforce the rule that one ID corresponds to at most one `Person` node.
 
-### Truy vấn bằng `elementId`
+### Querying by `elementId`
 
-Để minh họa cách truy vấn theo `elementId`, có thể viết:
+To illustrate querying by `elementId`, you can write:
 
 ```cypher
 MATCH (p)
@@ -256,11 +256,11 @@ WHERE elementId(p) = $elementId
 RETURN p;
 ```
 
-Chỉ dùng cách này khi tham chiếu được tạo và sử dụng trong cùng transaction hoặc cho mục đích chẩn đoán tạm thời. Không dùng `elementId` làm khóa trong URL, thông điệp hàng đợi, bảng quan hệ ở dịch vụ khác hoặc dữ liệu cần tồn tại qua nhiều transaction.
+Use this only when the reference is created and consumed within the same transaction or for temporary diagnostic purposes. Do not use `elementId` as a key in URLs, queue messages, relational tables in other services, or data that must persist across multiple transactions.
 
-### Rà soát truy vấn cũ dùng `id()`
+### Reviewing Legacy Queries Using `id()`
 
-Truy vấn cũ có thể dùng:
+Legacy queries might use:
 
 ```cypher
 MATCH (p:Person)
@@ -268,46 +268,46 @@ WHERE id(p) = $internalId
 RETURN p;
 ```
 
-`id()` đã deprecated trong Cypher hiện đại. Nếu chỉ cần định danh tạm thời trong transaction, xem xét `elementId()`. Nếu truy vấn phục vụ nghiệp vụ hoặc tham chiếu lâu dài, chuyển sang property ID và tạo unique constraint. Không thay máy móc `id(p)` bằng `elementId(p)` mà không đổi kiểu tham số và xem xét phạm vi vòng đời của giá trị.
+`id()` is deprecated in modern Cypher. If only a temporary in-transaction identifier is needed, consider `elementId()`. If the query serves business logic or long-term references, switch to a property ID and create a unique constraint. Do not mechanically replace `id(p)` with `elementId(p)` without updating parameter types and evaluating the value's lifecycle scope.
 
-## 6. Chọn ID nào cho từng tình huống?
+## 6. Which ID Should You Choose for Each Scenario?
 
-| Tình huống | Lựa chọn nên cân nhắc | Lý do |
+| Scenario | Option to Consider | Reason |
 |---|---|---|
-| Entity nội bộ đơn giản, không cần công khai định danh | ID nội bộ qua `@Id @GeneratedValue` | Cấu hình đơn giản, database quản lý |
-| Cần giá trị định danh Neo4j dạng chuỗi trong cùng transaction | `elementId()` | Dễ truyền trong các bước xử lý ngắn hạn |
-| API cần ID ổn định qua nhiều request | Property ID do ứng dụng cấp | Không phụ thuộc ID vật lý của database |
-| Nhiều dịch vụ cùng tham chiếu một thực thể | UUID hoặc khóa ngoài được lưu thành property | Có thể chia sẻ qua message, API và database khác |
-| Dữ liệu đồng bộ từ hệ thống nguồn | External ID cùng unique constraint | Giữ được liên kết với bản ghi nguồn |
-| Khóa chỉ duy nhất trong tenant | Composite property key và composite unique constraint | Phản ánh đúng phạm vi duy nhất của nghiệp vụ |
+| Simple internal entity with no need to expose an identifier | Internal ID via `@Id @GeneratedValue` | Simple configuration, managed by database |
+| Need a Neo4j string identifier within the same transaction | `elementId()` | Easy to pass across short-lived processing steps |
+| API requiring a stable ID across multiple requests | Application-assigned property ID | Independent of the database's physical ID |
+| Multiple services referencing the same entity | UUID or external key stored as a property | Shareable across messages, APIs, and other databases |
+| Data synchronized from a source system | External ID with a unique constraint | Preserves the link to the source record |
+| Key unique only within a tenant | Composite property key and composite unique constraint | Accurately reflects the business uniqueness scope |
 
-Không phải mọi entity đều bắt buộc phải có UUID. Hãy chọn theo vòng đời và ranh giới tích hợp của dữ liệu. Nếu entity chỉ tồn tại trong phạm vi xử lý nội bộ và không cần tham chiếu lâu dài, ID nội bộ có thể đủ. Nếu ID đi ra ngoài database hoặc được lưu ở nơi khác, property ID do ứng dụng quản lý là lựa chọn phù hợp hơn.
+Not every entity must have a UUID. Choose based on the data's lifecycle and integration boundaries. If an entity exists solely for internal processing and needs no long-term external reference, an internal ID may suffice. If the ID leaves the database or is stored elsewhere, an application-managed property ID is the better choice.
 
-## 7. Những lỗi thường gặp
+## 7. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| API trả ID rồi request sau không tìm được node | API dùng ID nội bộ hoặc `elementId` như khóa lâu dài | Dùng property ID ổn định và truy vấn bằng property |
-| `@Id` có giá trị nhưng node không có property `id` | Trường được khai báo cùng `@GeneratedValue` nên là ID kỹ thuật nội bộ | Kiểm tra generator; bỏ `@GeneratedValue` nếu muốn lưu ID đã cấp thành property |
-| Chuỗi `String id` bị hiểu nhầm là UUID | `@Id @GeneratedValue` dùng `elementId` trên Neo4j 5+ | Kiểm tra generator; dùng `UUIDStringGenerator` hoặc ID gán thủ công nếu cần UUID property |
-| `MERGE` tạo thêm node cùng một người | Pattern dùng sai khóa hoặc property ID chưa có unique constraint | Chọn khóa ổn định, xử lý dữ liệu trùng và tạo unique constraint |
-| Truy vấn cũ báo deprecated | Dùng hàm Cypher `id()` | Thay bằng `elementId()` cho tham chiếu tạm thời hoặc property ID cho nghiệp vụ |
-| Tham chiếu sai sau khi xóa và tạo lại node | ID nội bộ có thể được tái sử dụng; `elementId` không có bảo đảm ánh xạ qua transaction | Dùng ID property được ứng dụng quản lý |
+| API returns an ID, and a subsequent request cannot find the node | API uses an internal ID or `elementId` as a long-lived key | Use a stable property ID and query by property |
+| `@Id` has a value, but the node has no `id` property | Field is declared with `@GeneratedValue`, so it is an internal technical ID | Check the generator; remove `@GeneratedValue` if you want the assigned ID stored as a property |
+| A `String id` is mistaken for a UUID | `@Id @GeneratedValue` uses `elementId` on Neo4j 5+ | Check the generator; use `UUIDStringGenerator` or manually assigned IDs if a UUID property is required |
+| `MERGE` creates extra nodes for the same person | Pattern uses the wrong key or the property ID lacks a unique constraint | Choose a stable key, clean duplicate data, and create a unique constraint |
+| Legacy queries report deprecation warnings | Uses the Cypher `id()` function | Replace with `elementId()` for temporary references or a property ID for business logic |
+| Wrong reference after deleting and recreating a node | Internal IDs can be reused; `elementId` has no cross-transaction mapping guarantee | Use an application-managed property ID |
 
-Khi chuyển từ ID nội bộ sang property ID, cần lập kế hoạch dữ liệu: bổ sung property cho các node hiện có, bảo đảm giá trị duy nhất, tạo constraint, cập nhật repository và các câu Cypher, rồi chuyển API hoặc message sang ID mới. Không thể chỉ đổi kiểu trường Java mà tự động biến ID nội bộ cũ thành property ID bền vững.
+When migrating from internal IDs to property IDs, plan the data migration: add the property to existing nodes, ensure unique values, create the constraint, update repositories and Cypher queries, and then switch APIs or messages to the new ID. You cannot simply change a Java field type and expect old internal IDs to automatically become durable property IDs.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-1. Vì sao một ID số do Neo4j cấp có thể được tái sử dụng sau khi node bị xóa?
-2. `elementId()` trả về kiểu gì và phạm vi bảo đảm duy nhất của nó là gì?
-3. Trong Spring Data Neo4j, khác biệt giữa `@Id` và `@Id @GeneratedValue` là gì?
-4. Vì sao `String id` với `@Id @GeneratedValue` không đồng nghĩa với UUID lưu trong property?
-5. Cần tạo constraint nào để bảo đảm property `Person.id` duy nhất?
-6. Nếu một dịch vụ khác cần lưu ID của `Person` trong message để truy vấn lại vào ngày hôm sau, nên chọn loại định danh nào?
+1. Why can a numeric ID assigned by Neo4j be reused after a node is deleted?
+2. What type does `elementId()` return, and what is the scope of its uniqueness guarantee?
+3. In Spring Data Neo4j, what is the difference between `@Id` and `@Id @GeneratedValue`?
+4. Why is `String id` with `@Id @GeneratedValue` not synonymous with a UUID stored in a property?
+5. Which constraint must be created to ensure `Person.id` is unique?
+6. If another service needs to store a `Person`'s ID in a message to query again the next day, which identifier type should be chosen?
 
-Hiểu đúng ba loại ID giúp tránh phụ thuộc vào chi tiết lưu trữ của Neo4j. Trong Spring Data Neo4j, hãy đọc cả kiểu dữ liệu lẫn annotation để biết `@Id` đang ánh xạ ID nội bộ, `elementId` hay property ID. Khi định danh cần tồn tại qua nhiều transaction và ranh giới hệ thống, hãy để ứng dụng quản lý một property ID ổn định và để unique constraint bảo vệ tính duy nhất ở database.
+Understanding the three ID types helps avoid coupling to Neo4j storage internals. In Spring Data Neo4j, inspect both the data type and the annotations to tell whether `@Id` maps an internal ID, `elementId`, or a property ID. When an identifier must survive across transactions and system boundaries, let the application manage a stable property ID and let a unique constraint enforce uniqueness in the database.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Handling and provisioning of unique IDs](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/mapping-ids.html)
 - [Neo4j Cypher Manual — Scalar functions: `elementId()` and `id()`](https://neo4j.com/docs/cypher-manual/current/functions/scalar/)

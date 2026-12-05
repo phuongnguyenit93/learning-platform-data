@@ -1,69 +1,69 @@
-# Tránh nhiều Pod cùng nạp lại cấu hình hoặc gửi lại yêu cầu
+# Preventing Many Pods from Reloading Configuration or Retrying Requests Together
 
-Trong chương **Hiệu năng và độ bền** của module **SPRING_CLOUD_KUBERNETES**, bài học này giải quyết hiện tượng nhiều bản sao ứng dụng cùng phản ứng với một tín hiệu: cùng nạp cấu hình mới, dựng lại tài nguyên hoặc gửi lại một yêu cầu thất bại. Hiện tượng đó thường được gọi là *thundering herd*: mỗi hành động riêng lẻ có vẻ hợp lý, nhưng tổng tải tại một thời điểm có thể làm hệ thống mất ổn định.
+In the **Performance and Resilience** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson addresses the phenomenon where many application replicas react simultaneously to a single signal: reloading new configuration, rebuilding resources, or retrying a failed request together. That behavior is often called a *thundering herd*: each individual action looks reasonable, yet aggregate load at a single moment can destabilize the system.
 
-Mục tiêu là phối hợp ConfigMap, Secret, Configuration Watcher, DiscoveryClient và Spring Cloud LoadBalancer để thay đổi cấu hình và phục hồi lỗi trong khả năng chịu tải của cụm. Sau bài học, bạn có thể:
+The goal is coordinating ConfigMap, Secret, Configuration Watcher, DiscoveryClient, and Spring Cloud LoadBalancer so configuration changes and failure recovery stay within cluster capacity. After this lesson, you can:
 
-- Phân biệt trì hoãn chung, debounce, jitter và giới hạn đồng thời.
-- Chọn refresh tại chỗ hoặc rolling update theo loại cấu hình.
-- Thiết kế xử lý sự kiện cấu hình trùng, dồn nhiều thay đổi và giữ cấu hình tốt gần nhất.
-- Đặt giới hạn retry, thời gian chờ và điều kiện an toàn cho từng thao tác.
-- Quan sát việc áp dụng cấu hình, sức khỏe Pod và tải khuếch đại xuống dịch vụ phụ thuộc.
+- Distinguish flat delays, debouncing, jitter, and concurrency limits.
+- Choose in-place refresh or rolling updates by configuration type.
+- Design handling for duplicate configuration events, coalescing rapid changes, and retaining the last known good configuration.
+- Set retry limits, timeouts, and safety conditions per operation.
+- Observe configuration application, Pod health, and amplified load sent to downstream services.
 
-Các giá trị thời gian và số lượng trong bài là số liệu minh họa cho một bài thực hành, cần được hiệu chỉnh bằng đo đạc. Những đoạn ghi rõ **mã giả** hoặc **thiết kế tùy biến** không phải tính năng tự động của Spring Cloud Kubernetes.
+Timing values and counts in this lesson are illustrative figures for a lab exercise and must be calibrated by measurement. Sections explicitly marked **pseudocode** or **custom design** are not automatic features of Spring Cloud Kubernetes.
 
-## 1. Từ một thay đổi nhỏ đến một đợt quá tải
+## 1. From a Small Change to an Overload Spike
 
-Giả sử `order-service` có 30 Pod. Một lần refresh khiến mỗi Pod phải khởi tạo lại một client, làm ấm 200 mục cache và mở 8 kết nối mới.
+Suppose `order-service` runs 30 Pods. A single refresh causes each Pod to reinitialize a client, warm 200 cache entries, and open 8 new connections.
 
-Nếu mọi Pod bắt đầu cùng lúc, khối lượng phát sinh có thể là:
+If every Pod starts at once, the generated volume can be:
 
 ```text
-Lượt đọc để làm ấm cache: 30 × 200 = 6.000
-Lượt mở kết nối:         30 ×   8 =   240
+Reads to warm cache: 30 × 200 = 6,000
+Connection openings: 30 ×   8 =   240
 ```
 
-Ngay cả khi ConfigMap chỉ thay đổi một giá trị, tác dụng phụ của mã khởi tạo có thể chạm tới cơ sở dữ liệu, dịch vụ khác và hệ thống xác thực. Nếu dịch vụ phụ thuộc bắt đầu timeout và tất cả Pod cùng retry sau đúng một giây, đợt tải thứ hai xuất hiện ngay khi nó đang cố phục hồi.
+Even if a ConfigMap changes only one value, initialization side effects can hit databases, other services, and authentication systems. If a dependent service begins timing out and every Pod retries after exactly one second, a second wave of load hits just as it tries to recover.
 
 ```mermaid
 sequenceDiagram
     participant C as ConfigMap
     participant W as Watcher
-    participant P as Nhiều Pod ứng dụng
-    participant D as Dịch vụ phụ thuộc
-    C->>W: Có thay đổi
-    W->>P: Thông báo refresh
-    P->>D: Đồng loạt tạo kết nối và làm ấm cache
-    D-->>P: Chậm hoặc timeout
-    P->>D: Đồng loạt retry
-    Note over P,D: Tải tiếp tục khuếch đại
+    participant P as Multiple application Pods
+    participant D as Dependent service
+    C->>W: Change occurs
+    W->>P: Refresh notification
+    P->>D: Simultaneously open connections and warm caches
+    D-->>P: Slow or timeout
+    P->>D: Simultaneously retry
+    Note over P,D: Load continues amplifying
 ```
 
-Cần tách hai đường tải để xử lý đúng:
+Two load paths must be separated to handle properly:
 
-| Đường tải | Sự kiện khởi đầu | Tài nguyên dễ bị quá tải | Biện pháp chính |
+| Load path | Triggering event | Resources prone to overload | Primary measures |
 |---|---|---|---|
-| Nạp lại cấu hình | ConfigMap/Secret thay đổi, thông báo refresh | CPU, pool kết nối, API Kubernetes, cache, dịch vụ phụ thuộc | Lọc phạm vi, gộp sự kiện, giãn lịch, giới hạn tác vụ nặng |
-| Gửi lại yêu cầu | Timeout, mất kết nối, lỗi tạm thời | Luồng xử lý, hàng đợi, kết nối, dịch vụ đích | Deadline, backoff có jitter, retry budget, kiểm soát đồng thời |
+| Configuration reload | ConfigMap/Secret change, refresh notification | CPU, connection pools, Kubernetes API, caches, dependent services | Scope filtering, event coalescing, staggered scheduling, bounding heavy work |
+| Request retries | Timeout, disconnect, transient error | Threads, queues, connections, target services | Deadlines, backoff with jitter, retry budgets, concurrency control |
 
-Giãn lịch giải quyết sự trùng thời điểm. Hạn mức giải quyết tổng khối lượng. Một hệ thống lớn thường cần cả hai.
+Staggering resolves time alignment. Quotas resolve total volume. Large systems usually need both.
 
-## 2. Hiểu cấu hình đi từ nguồn đến ứng dụng như thế nào
+## 2. Understand How Configuration Travels from Source to Application
 
-Trước khi thêm độ trễ, xác định đường đọc cấu hình thực tế:
+Before adding delays, trace the actual configuration read path:
 
-| Cách sử dụng | Khi nguồn thay đổi | Việc ứng dụng phải làm |
+| Usage mode | When source changes | What the application must do |
 |---|---|---|
-| ConfigMap đưa vào biến môi trường | Biến của tiến trình đang chạy giữ nguyên | Tạo Pod mới để nhận giá trị mới |
-| ConfigMap mount thành volume thông thường | Tệp được cập nhật theo cơ chế đồng bộ của Kubernetes | Đọc lại và áp dụng giá trị theo cơ chế của ứng dụng |
-| ConfigMap mount bằng `subPath` | Mount đó không nhận cập nhật ConfigMap tự động | Thay đổi cách mount hoặc thay Pod |
-| Ứng dụng đọc qua Kubernetes API | Có thể lấy trạng thái nguồn bằng client | Xác định khi nào đọc và khi nào thay cấu hình đang dùng |
+| ConfigMap injected into env vars | Running process env vars stay unchanged | Create new Pods to pick up new values |
+| ConfigMap mounted as normal volume | Files update via Kubernetes sync mechanism | Re-read and apply values per application mechanism |
+| ConfigMap mounted via `subPath` | That mount does not receive automatic ConfigMap updates | Change mount setup or replace Pods |
+| Application reads via Kubernetes API | Can fetch source state via client | Decide when to read and when to swap active config |
 
-Các đặc điểm về biến môi trường, volume và `subPath` được mô tả trong [tài liệu ConfigMap của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/). Với Secret cũng phải xác định chính xác cách tiêu thụ và kiểm tra tài liệu tương ứng; không suy rằng mọi đường nạp đều có cùng thời điểm cập nhật.
+Properties of environment variables, volumes, and `subPath` are described in the [Kubernetes ConfigMap documentation](https://kubernetes.io/docs/concepts/configuration/configmap/). For Secrets as well, verify exact consumption paths and check the corresponding documentation; do not assume all loading paths update at the same time.
 
-Configuration Watcher hỗ trợ thông báo qua HTTP đến endpoint refresh hoặc qua Spring Cloud Bus. Với cấu hình đọc từ volume, `SPRING_CLOUD_KUBERNETES_CONFIGURATION_WATCHER_REFRESHDELAY` cho phép chờ trước khi gửi sự kiện. Xem [tài liệu Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher supports notifications via HTTP to the refresh endpoint or via Spring Cloud Bus. For volume-read config, `SPRING_CLOUD_KUBERNETES_CONFIGURATION_WATCHER_REFRESHDELAY` lets you wait before emitting events. See [Configuration Watcher documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Ví dụ sau là **đoạn ghép vào container của Watcher**, không phải container ứng dụng:
+The example below is a **snippet added to the Watcher container**, not the application container:
 
 ```yaml
 env:
@@ -71,29 +71,29 @@ env:
     value: "10000"
 ```
 
-Mười giây ở đây là khoảng chờ chung được chọn cho ví dụ. Nó không tạo ra một lịch lệch riêng cho từng Pod, không bảo đảm volume đã đồng bộ ở mọi nơi và không đặt trần số lần refresh đồng thời. Đó là hệ quả cần tính đến khi thiết kế cơ chế giãn tải quanh đường phát thông báo.
+Ten seconds here is a shared wait chosen for the example. It does not generate a separate staggered schedule per Pod, does not guarantee volumes have synced everywhere, and sets no cap on concurrent refreshes. Those are consequences to account for when designing load-spreading around notifications.
 
-Tương tự, `@RefreshScope` không phải cơ chế điều phối các Pod. Cũng không nên giả định mọi bean, connection pool và client đều được tái cấu hình an toàn chỉ vì endpoint refresh đã được gọi. Hãy xác định cụ thể thành phần nào đọc giá trị lúc khởi tạo, thành phần nào có thể thay tại chỗ và tác dụng phụ nào xảy ra khi dựng lại.
+Similarly, `@RefreshScope` is not a cross-Pod coordination mechanism. Nor should you assume every bean, connection pool, and client reconfigures safely just because the refresh endpoint was called. Identify specifically which components read values at startup, which can swap in place, and what side effects occur during reconstruction.
 
-## 3. Chọn refresh hay rolling update
+## 3. Choose In-Place Refresh or Rolling Update
 
-### 3.1. Refresh tại chỗ cho thay đổi nhỏ, có thể chuyển đổi an toàn
+### 3.1. In-Place Refresh for Small, Safely Swappable Changes
 
-Có thể cân nhắc refresh tại chỗ cho một ngưỡng nghiệp vụ, một tỷ lệ lấy mẫu hoặc một bộ quy tắc nhỏ, nếu ứng dụng hỗ trợ áp dụng an toàn. Quy trình mong muốn là:
+Consider in-place refresh for a business threshold, a sampling rate, or a small rule set if the application supports safe application. The desired workflow is:
 
-1. Đọc một snapshot cấu hình nhất quán.
-2. Kiểm tra cú pháp, kiểu dữ liệu và ràng buộc nghiệp vụ.
-3. Chuẩn bị tài nguyên mới với thời gian và mức đồng thời có giới hạn.
-4. Công bố snapshot mới bằng thao tác thay tham chiếu nguyên tử hoặc cơ chế tương đương.
-5. Thu hồi tài nguyên cũ sau khi các yêu cầu đang dùng nó đã kết thúc theo chính sách drain.
+1. Read a consistent configuration snapshot.
+2. Validate syntax, data types, and business constraints.
+3. Prepare new resources within bounded time and concurrency.
+4. Publish the new snapshot via an atomic reference swap or equivalent mechanism.
+5. Reclaim old resources once in-flight requests using them finish per drain policy.
 
-Nếu bước chuẩn bị thất bại, giữ snapshot tốt gần nhất và ghi nhận lỗi. Với cấu hình bảo mật bắt buộc thu hồi ngay, như thông tin xác thực bị lộ, cần chính sách riêng: không kéo dài vô hạn thời gian dùng bí mật cũ chỉ để giữ lưu lượng.
+If preparation fails, retain the last known good snapshot and record an error. For security config requiring immediate revocation, such as leaked credentials, define a separate policy: do not extend old secret usage indefinitely just to preserve traffic.
 
-### 3.2. Rolling update cho thay đổi ảnh hưởng vòng đời tài nguyên
+### 3.2. Rolling Update for Changes Affecting Resource Lifecycles
 
-Thay đổi cấu trúc connection pool, tham số khởi động hoặc thư viện không hỗ trợ tái cấu hình thường dễ kiểm soát hơn bằng Pod mới. Một phương án là tạo ConfigMap mang tên phiên bản, rồi đổi tham chiếu trong Pod template.
+Changes to connection pool structure, startup flags, or libraries that do not support live reconfiguration are usually safer to control via new Pods. One approach is creating versioned ConfigMaps and updating the reference in the Pod template.
 
-Ví dụ dưới đây là **đoạn trích của Deployment đã có selector, image, resources và probes**:
+The example below is an **excerpt of a Deployment that already has selector, image, resources, and probes**:
 
 ```yaml
 spec:
@@ -114,130 +114,130 @@ spec:
                 name: order-config-r42
 ```
 
-Đổi `order-config-r41` thành `order-config-r42` làm thay đổi Pod template và kích hoạt rollout. Chỉ sửa nội dung một ConfigMap mà giữ nguyên Pod template không tự kích hoạt Deployment rollout.
+Changing `order-config-r41` to `order-config-r42` mutates the Pod template and triggers a rollout. Editing only the contents of a ConfigMap while leaving the Pod template unchanged does not trigger a Deployment rollout on its own.
 
-`maxSurge: 1` và `maxUnavailable: 0` giới hạn nhịp thay Pod theo điều kiện rollout, với giả định cụm đủ tài nguyên. `minReadySeconds` yêu cầu Pod duy trì trạng thái sẵn sàng trong một khoảng trước khi được tính là available. Những giới hạn này không phải semaphore toàn cụm cho mọi tác vụ làm ấm, và Pod đang terminating có thể còn giữ tài nguyên trong thời gian drain. Xem [tài liệu Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+`maxSurge: 1` and `maxUnavailable: 0` pace Pod replacement under rollout rules, assuming the cluster has sufficient capacity. `minReadySeconds` requires a Pod to remain ready for an interval before counting as available. These limits are not a cluster-wide semaphore for all warm-up work, and terminating Pods may still hold resources while draining. See [Deployment documentation](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Nếu cần giữ nguyên cấu hình cũ để rollback có thể tái hiện, quản lý các ConfigMap theo phiên bản và cân nhắc tính bất biến. Không xóa phiên bản cũ khi vẫn còn workload sử dụng nó.
+If old configuration must stay intact for reproducible rollbacks, version ConfigMaps and consider immutability. Do not delete an older version while workloads still reference it.
 
-PodDisruptionBudget điều tiết các eviction tự nguyện thuộc phạm vi của nó; không dùng nó để thay `maxUnavailable`/`maxSurge` của Deployment hoặc để xếp hàng refresh tại chỗ. Xem [hướng dẫn PodDisruptionBudget](https://kubernetes.io/docs/tasks/run-application/configure-pdb/).
+PodDisruptionBudget governs voluntary evictions within its scope; do not use it to replace Deployment's `maxUnavailable`/`maxSurge` or to queue in-place refreshes. See [PodDisruptionBudget guide](https://kubernetes.io/docs/tasks/run-application/configure-pdb/).
 
-### 3.3. Chấp nhận khoảng giao nhau giữa hai phiên bản
+### 3.3. Accept Overlap Between Two Versions
 
-Cả refresh giãn thời gian và rolling update đều tạo một giai đoạn Pod cũ, Pod mới cùng phục vụ. Cấu hình cần tương thích trong giai đoạn đó.
+Both staggered refreshes and rolling updates create a period where old and new Pods serve concurrently. Configuration must be compatible during that window.
 
-Ví dụ, khi đổi khóa ký token, có thể cần phân phối khóa xác minh mới trước, chuyển khóa dùng để ký sau và chỉ thu hồi khóa cũ khi hết thời gian chuyển tiếp. Nếu nghiệp vụ yêu cầu mọi yêu cầu chuyển sang cùng một luật tại cùng một ranh giới, cần thiết kế phiên bản giao thức hoặc cơ chế chuyển lưu lượng phù hợp; một khoảng jitter đơn thuần không tạo được sự chuyển đổi nguyên tử toàn cụm.
+For instance, when rotating token signing keys, you may need to distribute the new verification key first, switch the active signing key later, and revoke the old key only after the transition window. If business rules require every request to switch to the same rule at a single boundary, design protocol versioning or appropriate traffic shifting; jitter alone does not produce a cluster-wide atomic cutover.
 
-## 4. Điều phối nạp lại cấu hình mà không tạo bão sự kiện
+## 4. Coordinating Configuration Reloads Without Causing Event Storms
 
-### 4.1. Bốn cơ chế có nhiệm vụ khác nhau
+### 4.1. Four Mechanisms with Distinct Roles
 
-| Cơ chế | Ví dụ | Tác dụng | Giới hạn |
+| Mechanism | Example | Effect | Limitation |
 |---|---|---|---|
-| Trì hoãn chung | Chờ 10 giây sau khi thấy thay đổi | Cho đường truyền cấu hình thêm thời gian hội tụ | Các Pod vẫn có thể bắt đầu cùng lúc |
-| Debounce | Gộp nhiều thay đổi gần nhau trong cửa sổ 2 giây | Giảm số lần xử lý một chuỗi chỉnh sửa | Sự kiện liên tục có thể làm công việc bị trì hoãn mãi |
-| Jitter | Mỗi Pod chờ một khoảng khác nhau trong cửa sổ 20 giây | Phân tán thời điểm bắt đầu | Không bảo đảm giới hạn cứng số tác vụ đồng thời |
-| Giới hạn đồng thời | Chỉ 2 Pod được làm ấm cùng lúc | Bảo vệ một tài nguyên có năng lực hữu hạn | Cần điều phối giữa Pod nếu hạn mức là toàn cụm |
+| Shared delay | Wait 10 seconds after detecting change | Gives config propagation paths time to converge | Pods may still start simultaneously |
+| Debounce | Coalesce nearby changes within a 2-second window | Reduces repeated work during a burst of edits | Continuous events can delay work indefinitely |
+| Jitter | Each Pod waits a different interval within a 20-second window | Spreads start times | Does not enforce a hard cap on concurrent tasks |
+| Concurrency limit | Only 2 Pods warm caches at once | Protects a finite-capacity resource | Requires cross-Pod coordination if the limit is cluster-wide |
 
-Với debounce, đặt thêm thời gian chờ tối đa. Ví dụ, gộp thay đổi trong 2 giây nhưng xử lý ít nhất một lần sau tối đa 10 giây kể từ sự kiện đầu tiên đang chờ. Đây là quy tắc thiết kế tùy biến, không phải một bộ property mặc định của Watcher.
+With debouncing, add a maximum wait cap. For example, coalesce changes for 2 seconds but process at least once after at most 10 seconds from the first pending event. This is a custom design rule, not a built-in Watcher property set.
 
-### 4.2. Lọc sự kiện trước khi xếp lịch
+### 4.2. Filter Events Before Scheduling
 
-Một sự kiện watch không đồng nghĩa ứng dụng cần dựng lại toàn bộ tài nguyên. Hệ thống tùy biến nên:
+A watch event does not mean the application needs to rebuild all resources. A custom system should:
 
-- Giới hạn namespace và tập nguồn cấu hình mà từng ứng dụng thực sự sử dụng.
-- Chỉ xét các khóa liên quan đến thành phần cần thay đổi.
-- Bỏ qua cập nhật metadata nếu payload hiệu dụng không đổi.
-- Gộp nhiều thông báo cho cùng một trạng thái đích.
-- Tránh kích hoạt đồng thời nhiều đường refresh cho cùng một nguồn.
+- Restrict namespaces and config sources each application actually consumes.
+- Inspect only keys relevant to components that need live updates.
+- Ignore metadata updates when effective payload has not changed.
+- Coalesce multiple notifications targeting the same state.
+- Avoid simultaneously triggering multiple refresh paths for the same source.
 
-Chẳng hạn, nếu đã chọn một đường thông báo từ Watcher, cần kiểm tra xem polling tự viết, bộ theo dõi tệp và sự kiện Bus có đang cùng gây refresh hay không. Đưa tất cả tín hiệu vào cùng một điểm điều phối nếu phải duy trì nhiều đường nhận.
+For example, if you chose a notification path from Watcher, verify whether custom polling, file watchers, and Bus events are also triggering refreshes. Route all signals into a single coordination point if multiple delivery paths must coexist.
 
-Dùng `resourceVersion` như token theo dõi thay đổi theo quy ước của Kubernetes API; không chuyển sang số rồi so sánh lớn nhỏ để xác định phiên bản nghiệp vụ mới hơn. Một lựa chọn độc lập là thêm revision nghiệp vụ vào payload, hoặc tính fingerprint từ snapshot đã chuẩn hóa thứ tự khóa và kiểu giá trị. Bản thân fingerprint cho biết nội dung khác nhau, không cho biết thứ tự mới cũ.
+Use `resourceVersion` as a change-tracking token per Kubernetes API conventions; do not convert it to a number and compare magnitudes to determine a newer business version. An independent option is adding a business revision inside the payload, or computing a fingerprint from a snapshot with canonical key ordering and value types. A fingerprint alone tells whether content differs, not ordering of newer vs. older.
 
-Với Secret, chỉ công bố một mã revision an toàn cho việc quan sát. Không ghi payload hoặc hash trực tiếp của bí mật có miền giá trị nhỏ vào log; hash đó vẫn có thể hỗ trợ dò giá trị. Giữ dấu vết dùng để so sánh trong phạm vi được bảo vệ và có chính sách phù hợp.
+For Secrets, expose only an observability-safe revision identifier. Never log payloads or direct hashes of low-entropy secrets; such hashes can still aid brute-force guessing. Keep comparison markers inside protected scopes with appropriate policies.
 
-### 4.3. Giãn lịch khác nhau cho từng Pod
+### 4.3. Stagger Schedules Differently Per Pod
 
-Với một coordinator tùy biến, có thể tính độ trễ ổn định:
+With a custom coordinator, you can compute a deterministic delay:
 
 ```text
 spreadDelay = stableHash(podUid, configRevision) modulo spreadWindow
 startAfter  = sourceWait + spreadDelay
 ```
 
-`podUid` lấy qua Downward API; `configRevision` đại diện snapshot cần áp dụng. Hàm băm phải dùng biểu diễn ổn định và kết quả không âm. Cùng Pod, cùng revision cho cùng độ trễ; nhiều Pod thường có độ trễ khác nhau. Nếu chỉ băm revision mà bỏ định danh Pod, mọi Pod lại nhận cùng một lịch.
+`podUid` comes from the Downward API; `configRevision` represents the target snapshot. The hash function must use a stable representation and non-negative output. The same Pod and revision yield the same delay; different Pods usually get different delays. Hashing only the revision without Pod identity gives every Pod the same schedule again.
 
-Đây là cách phân tán theo xác suất. Nếu 30 Pod trải trong cửa sổ 20 giây thì trung bình có khoảng 1,5 lượt bắt đầu mỗi giây; một giây cụ thể vẫn có thể nhiều hơn. Nếu một lần làm ấm kéo dài trung bình 4 giây thì mức đồng thời kỳ vọng xấp xỉ:
+This is probabilistic spreading. If 30 Pods spread over a 20-second window, the average is roughly 1.5 starts per second; any particular second can still see more. If one warm-up takes 4 seconds on average, expected concurrency is approximately:
 
 ```text
-Lượt đang làm ấm ≈ (30 / 20) × 4 = 6
+Concurrent warm-ups ≈ (30 / 20) × 4 = 6
 ```
 
-Nếu dịch vụ đích chỉ chịu được hai lượt làm ấm, cửa sổ 20 giây chưa đáp ứng yêu cầu. Có thể tăng cửa sổ, giảm lượng làm ấm, chuyển sang nạp lười có kiểm soát hoặc thêm điều phối hạn mức toàn cụm. Jitter không thay thế phép tính năng lực.
+If the target service only tolerates two warm-ups at once, a 20-second window does not meet the constraint. You can widen the window, reduce warm-up volume, switch to controlled lazy loading, or add cluster-wide quota coordination. Jitter does not replace capacity math.
 
-### 4.4. Single-flight và hàng chờ hữu hạn trong một Pod
+### 4.4. Single-Flight and Bounded Queue Inside One Pod
 
-*Single-flight* ở đây có nghĩa là trong một Pod chỉ có một tác vụ áp dụng cấu hình đang chạy. Nhiều thông báo tới trong lúc tác vụ đó chạy được gộp, thay vì sinh thêm nhiều tác vụ song song.
+*Single-flight* here means only one config-apply task executes at a time inside a Pod. Additional notifications arriving while that task runs are coalesced instead of spawning parallel tasks.
 
-**Mã giả cho một coordinator tùy biến:**
+**Pseudocode for a custom coordinator:**
 
 ```text
-khi nhận thông báo nguồn thay đổi:
-    đánh dấu cần đọc lại nguồn
-    nếu đang có tác vụ chạy hoặc đã có lịch chờ:
-        chỉ cập nhật trạng thái đang chờ
-    ngược lại:
-        đặt lịch có debounce và jitter
+on source change notification:
+    mark source re-read needed
+    if a task is running or already scheduled:
+        just update pending state
+    else:
+        schedule with debounce and jitter
 
-khi lịch đến hạn:
-    chiếm quyền xử lý của Pod
-    đọc snapshot nhất quán mới nhất từ nguồn đã chọn
-    nếu đường volume chưa có revision mong muốn:
-        đặt lần kiểm tra lại hữu hạn có jitter
-        không công bố rằng revision đã áp dụng
-    nếu payload giống snapshot đang dùng:
-        ghi nhận bỏ qua
-    ngược lại:
+when schedule fires:
+    acquire Pod processing lock
+    read latest consistent snapshot from selected source
+    if volume path does not yet have desired revision:
+        schedule bounded recheck with jitter
+        do not mark revision as applied
+    if payload matches active snapshot:
+        record skipped
+    else:
         validate snapshot
-        chuẩn bị tài nguyên với timeout và hạn mức
-        nếu thành công:
-            thay snapshot đang dùng
-            ghi nhận revision đã áp dụng
-            drain tài nguyên cũ
-        nếu thất bại:
-            giữ trạng thái tốt gần nhất theo chính sách
-            ghi nhận lỗi, tránh thử lại vô hạn
-    giải phóng quyền xử lý trong finally
-    nếu có thay đổi mới trong lúc chạy:
-        đặt một lịch xử lý tiếp
+        prepare resources with timeout and limits
+        if succeeded:
+            swap active snapshot
+            record applied revision
+            drain old resources
+        if failed:
+            retain last known good state per policy
+            record error, avoid infinite retries
+    release processing lock in finally
+    if newer changes arrived during execution:
+        schedule one follow-up run
 ```
 
-Các thao tác kiểm tra, đánh dấu và đặt lịch cần được đồng bộ để không mất sự kiện. Tránh giữ khóa trong lúc gọi mạng. Lịch đã đặt cũng cần kiểm tra trạng thái đích hiện tại khi thực thi, vì một revision mới có thể đã xuất hiện trong lúc chờ.
+Checks, marking, and scheduling must be synchronized so events are not lost. Avoid holding locks during network calls. A scheduled run must also re-check the current target state at execution time, since a newer revision may have appeared while waiting.
 
-Không nên tạo một phần tử hàng đợi cho mọi sự kiện watch. Với cấu hình khai báo trạng thái, một ô “cần đọc trạng thái mới nhất” thường đủ; thêm lịch kiểm tra hội tụ có chu kỳ lệch nhau nếu cần phục hồi khi bỏ lỡ thông báo. Nếu từng revision đại diện một lệnh bắt buộc phải xử lý, đó là luồng sự kiện nghiệp vụ và cần cơ chế lưu trữ, thứ tự và xác nhận riêng.
+Do not enqueue a separate queue item for every watch event. For declarative state configuration, a single "need to read latest state" flag is usually sufficient; add staggered periodic convergence checks if recovery from missed notifications is needed. If every revision represents an imperative command that must execute, that is a business event stream requiring its own storage, ordering, and acknowledgment mechanisms.
 
-### 4.5. Gắn thiết kế vào Spring ở đúng vị trí
+### 4.5. Integrating the Design into Spring at the Right Layer
 
-Nếu đường HTTP vẫn gọi trực tiếp `/actuator/refresh`, một listener chạy sau khi refresh hoàn thành không thể trì hoãn chính lần refresh đó. Tương tự, nhận `EnvironmentChangeEvent` rồi mới ngủ không biến đường refresh mặc định thành hàng đợi có jitter.
+If HTTP traffic still calls `/actuator/refresh` directly, a listener running after refresh completes cannot delay that refresh itself. Likewise, receiving `EnvironmentChangeEvent` and then sleeping does not turn the default refresh path into a jittered queue.
 
-Muốn áp dụng coordinator trên, cần tích hợp rõ ràng trước hành động thay đổi cấu hình: tùy biến bộ phát thông báo, dùng một endpoint nội bộ có xác thực nhận yêu cầu điều phối, hoặc kiểm soát phần tái tạo tài nguyên nặng trong mã ứng dụng. Cần tránh đường gọi trực tiếp khác đi vòng qua coordinator. Đây là công việc phát triển bổ sung; chỉ sao chép đoạn `refreshDelay` ở trên không tạo ra pipeline này.
+To apply the coordinator above, integrate explicitly ahead of the config mutation action: customize the notifier, use an authenticated internal endpoint receiving coordination requests, or guard heavy resource reconstruction in application code. Avoid alternate direct paths bypassing the coordinator. This is additional development work; simply copying the `refreshDelay` snippet above does not create this pipeline.
 
-Nếu cần giới hạn cứng số Pod refresh, có thể dùng bộ điều phối chia lô hoặc cơ chế cấp permit phân tán có timeout, hết hạn và thu hồi khi Pod chết. Một `Semaphore` trong JVM chỉ giới hạn một Pod. Leader election có thể giảm số bộ phát thông báo chủ động, nhưng việc chỉ chọn một leader không làm cấu hình tự cập nhật trong mọi Pod ứng dụng. Từng Pod có trạng thái cục bộ vẫn phải hội tụ.
+If you need a hard cap on refreshing Pods, use a batched orchestrator or distributed permits with timeouts, expiration, and reclamation when a Pod dies. An in-JVM `Semaphore` limits only one Pod. Leader election can reduce active notification emitters, yet picking a single leader does not update configuration inside all application Pods automatically. Each Pod with local state must still converge.
 
-## 5. Ngăn retry đồng loạt làm dịch vụ đích quá tải
+## 5. Preventing Simultaneous Retries from Overloading Target Services
 
-### 5.1. Chọn đúng một nơi sở hữu retry cho một chặng gọi
+### 5.1. Pick Exactly One Retry Owner per Hop
 
-Một yêu cầu có thể đi qua gateway, ứng dụng, HTTP client, Spring Cloud LoadBalancer và proxy. Nếu ba lớp đều cho phép tối đa ba lần thử, số lần gọi tới dịch vụ cuối trong trường hợp xấu có thể thành:
+A request may traverse a gateway, application, HTTP client, Spring Cloud LoadBalancer, and proxy. If three layers each allow up to three attempts, worst-case calls reaching the final service become:
 
 ```text
-3 × 3 × 3 = 27 lần thử cho một yêu cầu gốc
+3 × 3 × 3 = 27 attempts for one original request
 ```
 
-Kiểm tra cả mặc định của dependency và hạ tầng. Quy định một lớp sở hữu retry cho mỗi chặng; các lớp còn lại chuyển tiếp kết quả hoặc tuân theo ngân sách đã thống nhất.
+Check both dependency defaults and infrastructure defaults. Assign one layer to own retries for each hop; remaining layers propagate results or adhere to an agreed budget.
 
-Để lớp Reactor trong ví dụ kế tiếp sở hữu retry, có thể tắt retry của Spring Cloud LoadBalancer:
+To let the Reactor layer in the next example own retries, you can disable Spring Cloud LoadBalancer retries:
 
 ```yaml
 spring:
@@ -247,61 +247,61 @@ spring:
         enabled: false
 ```
 
-Property này kiểm soát retry của LoadBalancer; nó không tắt retry trong gateway, SDK, proxy hay mã nghiệp vụ. Xem [tài liệu Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+This property controls LoadBalancer retries; it does not disable retries in gateways, SDKs, proxies, or business code. See [Spring Cloud LoadBalancer documentation](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Load balancing phân phối đích nhận. Jitter phân phối thời điểm gửi. Chuyển retry sang Pod khác có thể hữu ích khi một instance hỏng, nhưng không tạo thêm năng lực khi mọi instance cùng phụ thuộc vào một cơ sở dữ liệu đang quá tải. Cần bảo đảm mỗi lần thử được chọn đích từ đường discovery/load balancing phù hợp, thay vì giữ mãi một địa chỉ Pod đã lỗi.
+Load balancing distributes target destinations. Jitter distributes send times. Retrying onto a different Pod helps when one instance is unhealthy, yet creates no extra capacity when all instances share an overloaded database. Ensure each attempt selects a target via the proper discovery/load-balancing path instead of pinning a failed Pod address.
 
-### 5.2. Chỉ retry khi lỗi và thao tác đều phù hợp
+### 5.2. Retry Only When Both Error and Operation Are Appropriate
 
-| Tình huống | Hướng xử lý |
+| Situation | Handling |
 |---|---|
-| GET thực sự chỉ đọc, lỗi tạm thời | Có thể retry hữu hạn nếu còn deadline và ngân sách |
-| HTTP 400, 401, 403 hoặc lỗi validate | Sửa dữ liệu, quyền hoặc cấu hình; retry ngay thường không giúp |
-| HTTP 429 hoặc 503 có `Retry-After` | Tôn trọng thời gian máy chủ yêu cầu; nếu vượt deadline thì dừng |
-| Timeout khi tạo đơn hoặc thanh toán | Kết quả có thể chưa biết; cần cơ chế idempotency hoặc truy vấn trạng thái |
-| Hết deadline, bị hủy hoặc hết retry budget | Dừng, trả lỗi hoặc dùng fallback hợp lệ theo nghiệp vụ |
+| Truly read-only GET, transient failure | May retry boundedly if deadline and budget remain |
+| HTTP 400, 401, 403, or validation error | Fix payload, permissions, or config; immediate retries rarely help |
+| HTTP 429 or 503 with `Retry-After` | Respect server wait guidance; abort if exceeding deadline |
+| Timeout during order creation or payment | Outcome may be unknown; require idempotency or state query |
+| Deadline expired, canceled, or retry budget exhausted | Stop, return error, or apply business-valid fallback |
 
-`Retry-After` có thể là số giây hoặc một thời điểm HTTP-date. Khi thêm jitter, không gửi sớm hơn thời điểm máy chủ yêu cầu. Không kéo thời gian chờ xuống bằng deadline rồi vẫn gửi một lần nữa; nếu không đủ thời gian, bỏ lần thử đó.
+`Retry-After` can be seconds or an HTTP-date timestamp. When adding jitter, never send earlier than the time requested by the server. Never clamp wait down to the deadline and still send one more attempt; if time is insufficient, skip that attempt.
 
-Idempotency key phải giữ nguyên qua mọi lần thử của cùng thao tác và qua việc đổi Pod đích. Máy chủ cần lưu trạng thái khử trùng lặp bền vững, ràng buộc key với chủ thể và nội dung yêu cầu, cùng cơ chế xử lý đồng thời đủ chặt để tác dụng phụ không bị thực hiện hai lần. Chỉ thêm một HTTP header hoặc lưu key trong bộ nhớ một Pod chưa tạo được bảo đảm đó.
+An idempotency key must stay unchanged across all retries of the same operation and across target Pod changes. The server needs durable deduplication storage, binding the key to caller identity and request payload, with tight concurrency control so side effects never run twice. Merely adding an HTTP header or storing keys in a single Pod's memory does not provide that guarantee.
 
-### 5.3. Exponential backoff có jitter
+### 5.3. Exponential Backoff with Jitter
 
-Một chính sách *full jitter* minh họa cho lần retry thứ `k`, bắt đầu từ `k = 1`:
+An illustrative *full jitter* policy for retry attempt `k`, starting at `k = 1`:
 
 ```text
 cap(k)   = min(maxBackoff, baseBackoff × 2^(k - 1))
 delay(k) = randomUniform(0, cap(k))
 ```
 
-Giả sử `baseBackoff = 100 ms`, `maxBackoff = 1.000 ms`: cửa sổ cho ba lần retry đầu lần lượt là 0–100 ms, 0–200 ms và 0–400 ms. Hai Pod thất bại cùng lúc thường chọn thời điểm thử lại khác nhau.
+Suppose `baseBackoff = 100 ms`, `maxBackoff = 1,000 ms`: windows for the first three retries are 0–100 ms, 0–200 ms, and 0–400 ms, respectively. Two Pods failing together usually pick different retry times.
 
-Không dùng cùng seed cố định cho mọi Pod. Với retry theo yêu cầu, chọn mẫu ngẫu nhiên theo từng lần thử; với tác vụ định kỳ hoặc refresh có revision, độ lệch ổn định theo Pod lại hữu ích cho việc tái hiện lịch vận hành.
+Do not share the same fixed seed across all Pods. For per-request retries, sample randomly per attempt; for periodic tasks or revision-based refreshes, Pod-stable offsets are helpful for reproducible operational schedules.
 
-Backoff giảm nhịp thử lại, jitter giảm sự trùng thời điểm. Vẫn cần giới hạn số lần thử và tải bổ sung, vì một nghìn Pod cùng retry hữu hạn vẫn có thể vượt năng lực của dịch vụ đích. Các nguyên tắc về timeout, retry và jitter được trình bày trong [Amazon Builders’ Library](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
+Backoff reduces retry rate; jitter reduces time alignment. You still must bound attempt counts and extra load, because a thousand Pods each doing bounded retries can still exceed target service capacity. Principles of timeouts, retries, and jitter are covered in [Amazon Builders’ Library](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/).
 
-### 5.4. Deadline tổng quan trọng ngang timeout từng lần
+### 5.4. Overall Deadline Matters as Much as Per-Attempt Timeout
 
-Một yêu cầu có ngân sách thời gian tổng `D` phải tính cả:
+A request with total time budget `D` must account for:
 
 ```text
-D ≥ thời gian chọn đích và chờ tài nguyên
-    + tổng thời gian các lần gọi
-    + tổng thời gian backoff
-    + thời gian xử lý và trả kết quả
+D ≥ target selection and resource wait time
+    + sum of attempt durations
+    + sum of backoff waits
+    + processing and response time
 ```
 
-Ví dụ: tối đa ba lần thử, mỗi lần 450 ms, hai khoảng chờ danh định 100 ms và 200 ms đã chiếm 1.650 ms. Với deadline 1.800 ms, phần dư rất ít, đặc biệt khi jitter làm tăng một khoảng chờ hoặc phải dựng kết nối TLS mới. Deadline tổng phải có quyền kết thúc chuỗi trước khi dùng hết số lần thử.
+For example: up to three attempts at 450 ms each plus two nominal waits of 100 ms and 200 ms already consume 1,650 ms. With an 1,800 ms deadline, very little margin remains, especially when jitter lengthens a wait or a fresh TLS handshake is needed. The overall deadline must be able to terminate the chain before all attempts are spent.
 
-Phân biệt rõ `maxAttempts = 3` với `maxRetries = 3`: tên thứ hai thường có nghĩa ba lần thử bổ sung sau lần đầu. Đọc đúng quy ước thư viện đang dùng.
+Clearly distinguish `maxAttempts = 3` from `maxRetries = 3`: the latter typically means three additional attempts after the initial call. Read the exact convention of the library in use.
 
-Đặt thêm giới hạn số yêu cầu đang chờ hoặc đang gọi, pool kết nối và hàng đợi. Không giữ luồng xử lý bằng `Thread.sleep` trong event loop reactive để thực hiện backoff. Với circuit breaker, giới hạn cả số probe khi half-open để tránh tất cả Pod cùng thăm dò phục hồi.
+Also cap queued or in-flight requests, connection pools, and queues. Never block processing threads with `Thread.sleep` inside reactive event loops to implement backoff. With circuit breakers, also limit probe counts in half-open state so all Pods do not probe recovery together.
 
-## 6. Ví dụ retry hữu hạn với WebClient và Reactor
+## 6. Bounded Retry Example with WebClient and Reactor
 
-Ví dụ dưới đây gọi một API GET chỉ đọc. `WebClient` được truyền vào đã có base URL và cơ chế chọn đích phù hợp. Nếu dùng Spring Cloud LoadBalancer, tạo nó từ `WebClient.Builder` có `@LoadBalanced` và service ID; nếu dùng DNS của Kubernetes Service, chọn client thông thường theo kiến trúc đã định. Không giả định một URL service ID tự có discovery khi client chưa được cấu hình.
+The example below calls a read-only GET API. The passed-in `WebClient` already has its base URL and target selection mechanism configured. If using Spring Cloud LoadBalancer, build it from a `@LoadBalanced` `WebClient.Builder` and service ID; if using Kubernetes Service DNS, use a plain client per the chosen architecture. Do not assume a service ID URL gets discovery automatically when the client is not configured for it.
 
-Đoạn mã tập trung vào retry, yêu cầu WebFlux/Reactor và Java hỗ trợ pattern matching cho `instanceof`:
+The snippet focuses on retries, requiring WebFlux/Reactor and Java supporting pattern matching for `instanceof`:
 
 ```java
 import java.time.Duration;
@@ -338,7 +338,7 @@ public final class InventoryClient {
             return true;
         }
         if (failure instanceof WebClientResponseException response) {
-            // Chính sách mẫu không tự retry khi máy chủ yêu cầu chờ.
+            // Sample policy does not auto-retry when the server asks to wait.
             if (response.getHeaders().containsKey("Retry-After")) {
                 return false;
             }
@@ -350,124 +350,124 @@ public final class InventoryClient {
 }
 ```
 
-Cách đọc chính sách này:
+How to read this policy:
 
-- `Retry.backoff(2, ...)` cho phép tối đa hai lần retry, tổng cộng ba lần thử.
-- Timeout 450 ms nằm trước `retryWhen`, nên áp dụng lại cho mỗi lần subscription thử gọi.
-- Timeout 1.800 ms nằm ngoài chuỗi retry, nên bao phủ cả các khoảng backoff và các lần thử.
-- `.jitter(0.5)` là cách tính jitter của Reactor, không đồng nhất với công thức full jitter ở mục trước.
-- Bộ lọc cố ý hẹp: không tự retry 429, lỗi quyền, lỗi giải mã dữ liệu hoặc toàn bộ lỗi kết nối. Các phản hồi có `Retry-After` được chuyển lỗi để tầng sở hữu chính sách xử lý theo hợp đồng.
+- `Retry.backoff(2, ...)` allows at most two retries, three total attempts.
+- The 450 ms timeout sits before `retryWhen`, so it applies fresh to each subscription attempt.
+- The 1,800 ms timeout wraps the retry operator, so it covers both backoff waits and attempts.
+- `.jitter(0.5)` uses Reactor's jitter calculation, which is not identical to the full jitter formula in the earlier section.
+- The filter is intentionally narrow: it does not auto-retry 429, auth errors, decode errors, or all connection errors. Responses carrying `Retry-After` surface the error for the policy-owning layer to handle per contract.
 
-Các semantics của backoff, số retry và jitter được mô tả trong [API `RetryBackoffSpec` của Reactor](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html). Thông số timeout kết nối, pool và giới hạn concurrency phải cấu hình thêm ở HTTP connector hoặc tầng bảo vệ liên quan; đoạn mã trên chưa phải một client production đầy đủ.
+Semantics of backoff, retry counts, and jitter are documented in [Reactor's `RetryBackoffSpec` API](https://projectreactor.io/docs/core/release/api/reactor/util/retry/RetryBackoffSpec.html). Connection timeouts, pools, and concurrency limits must be configured separately on the HTTP connector or surrounding resilience layer; the snippet above is not a complete production client.
 
-Timeout phía client và việc hủy subscription không chứng minh máy chủ chưa thực hiện thao tác. Không áp nguyên ví dụ này cho POST thanh toán. Cũng cần kiểm tra trace để chắc rằng mỗi lần retry thực sự đi qua đường chọn instance mong muốn và không có lớp khác retry ngầm.
+Client timeouts and subscription cancellation do not prove the server never executed the operation. Do not apply this example directly to payment POSTs. Also inspect traces to confirm every retry actually passes through the intended instance selection path without another layer retrying silently.
 
-## 7. Đặt ngân sách tải cho toàn bộ bản sao
+## 7. Setting a Load Budget Across All Replicas
 
-Giới hạn hai retry cho mỗi yêu cầu chỉ đặt trần trên từng yêu cầu. Có thể đặt thêm retry budget, ví dụ: trong cửa sổ 10 giây, tổng lần thử bổ sung không vượt quá 10% số lần gọi ban đầu hợp lệ, với dung lượng burst nhỏ đã xác định.
+Capping at two retries per request only caps individual requests. You can also add a retry budget, for example: over a 10-second window, total extra attempts must not exceed 10% of valid initial calls, with a defined small burst allowance.
 
 ```text
-A = tổng lần thử gửi xuống dịch vụ đích
-O = số lần gọi ban đầu
-R = số lần retry bổ sung = A - O
+A = total attempts sent to target service
+O = initial call count
+R = extra retry attempts = A - O
 
-Tỷ lệ retry        = R / O
-Hệ số khuếch đại   = A / O
+Retry ratio          = R / O
+Amplification factor = A / O
 ```
 
-Khi `O = 0`, không chia mà báo trạng thái không có mẫu. Khi cửa sổ mới bắt đầu, cần định nghĩa cách cấp token ban đầu và xử lý lưu lượng thấp. Nếu hết token thì kết thúc sớm theo chính sách, dù yêu cầu chưa dùng hết số retry tối đa.
+When `O = 0`, do not divide; report a no-sample state instead. When a new window starts, define initial token grants and low-traffic handling. If tokens run out, stop early per policy even if the request has not exhausted its max retries.
 
-Ví dụ có 1.000 lần gọi ban đầu trong cửa sổ, ngân sách cho phép tối đa khoảng 100 lần thử bổ sung. Trong một đợt lỗi diện rộng, không phải mọi yêu cầu đều được cấp hai retry.
+For example, with 1,000 initial calls in the window, the budget permits at most about 100 extra attempts. During a widespread outage, not every request receives two retries.
 
-Một token bucket trong mỗi Pod chỉ tạo hạn mức cục bộ. Nếu mỗi Pod cho 20 retry/giây và có 30 Pod, tổng mức có thể là 600 retry/giây; khi HPA tăng lên 60 Pod, mức đó có thể tăng thành 1.200. Muốn một hạn mức toàn dịch vụ cần chia ngân sách theo số bản sao với quy tắc cập nhật phù hợp, cấp token tập trung hoặc giới hạn ở phía dịch vụ đích/gateway.
+A token bucket inside each Pod creates only a local limit. If each Pod allows 20 retries/second and there are 30 Pods, total rate can reach 600 retries/second; when HPA scales to 60 Pods, that limit can climb to 1,200. A service-wide cap requires splitting budgets by replica count with proper update rules, central token issuance, or enforcement at the target service/gateway.
 
-Tương tự, giới hạn 10 lời gọi đồng thời mỗi Pod không có nghĩa toàn cụm chỉ có 10. Tính ngân sách theo năng lực thật của tài nguyên cuối cùng, kể cả tác vụ làm ấm sau refresh, tác vụ định kỳ và lưu lượng người dùng.
+Similarly, capping at 10 concurrent calls per Pod does not mean only 10 across the cluster. Budget based on actual downstream resource capacity, including post-refresh warm-ups, periodic jobs, and user traffic.
 
-## 8. Readiness, liveness và RBAC trong thiết kế này
+## 8. Readiness, Liveness, and RBAC in This Design
 
-### 8.1. Dùng tín hiệu sức khỏe đúng mục đích
+### 8.1. Use Health Signals for Their Intended Purpose
 
-Nếu snapshot cũ vẫn hợp lệ và phục vụ an toàn trong lúc chuẩn bị snapshot mới, có thể giữ Pod Ready để giảm biến động lưu lượng. Nếu cấu hình hiện tại không còn cho phép phục vụ an toàn, phải phản ánh trạng thái đó và có lộ trình rollout phù hợp.
+If the old snapshot remains valid and serves safely while preparing a new snapshot, you can keep the Pod Ready to minimize traffic churn. If current configuration no longer allows safe serving, reflect that state and provide an appropriate rollout path.
 
-Tránh thiết kế mọi Pod đồng thời chuyển NotReady chỉ vì nhận được thông báo refresh. Khi toàn bộ endpoint cùng rời khỏi tập phục vụ, retry từ tầng trên có thể làm sự cố nặng hơn. Với đường gọi Pod trực tiếp qua DiscoveryClient/LoadBalancer, cũng cần xác nhận bộ cung cấp instance và cache thực sự phản ánh readiness như mong muốn.
+Avoid designs where every Pod turns NotReady simultaneously just upon receiving a refresh notification. When all endpoints drop out of service together, upstream retries can worsen the outage. For direct Pod calls via DiscoveryClient/LoadBalancer, also confirm that instance providers and caches reflect readiness as intended.
 
-Không gắn liveness với một dịch vụ phụ thuộc chỉ vì nó đang chậm. Restart đồng loạt có thể xóa cache, dựng lại pool và tạo thêm đợt tải. Startup probe và readiness nên phản ánh quá trình khởi động/làm ấm đã thiết kế, với timeout và ngưỡng dựa trên số đo.
+Never tie liveness to a dependent service just because it is slow. Mass restarts wipe caches, rebuild pools, and generate another load wave. Startup and readiness probes should reflect the designed initialization/warm-up process, with timeouts and thresholds grounded in measurements.
 
-### 8.2. Giới hạn quyền và đường điều khiển refresh
+### 8.2. Restrict Permissions and Refresh Control Paths
 
-ServiceAccount của thành phần theo dõi chỉ nên có quyền đọc/watch các loại tài nguyên cần dùng trong phạm vi được chọn; xác định quyền discovery theo client và tính năng thực tế. Quyền đọc Secret cần được cấp riêng khi có nhu cầu, không thêm vào mọi Pod theo thói quen.
+The watching component's ServiceAccount should only have read/watch permissions for required resource types in the chosen scope; determine discovery permissions by actual client and enabled features. Secret read permissions must be granted separately only when needed, not added to every Pod out of habit.
 
-Label giúp chọn nguồn xử lý, nhưng không tự tạo hàng rào RBAC. Quyền `list`/`watch` Secret ở namespace có thể cho phép nhìn thấy dữ liệu ngoài các đối tượng có label mà ứng dụng quan tâm. Thiết kế namespace và quyền truy cập phải đáp ứng mức cô lập mong muốn.
+Labels select processing sources, but do not create RBAC boundaries. Namespace `list`/`watch` permission on Secrets can expose objects beyond the labels an application cares about. Design namespaces and access permissions to satisfy the required isolation level.
 
-Endpoint refresh và endpoint coordinator tùy biến là đường điều khiển nội bộ có thể gây tải lớn. Bảo vệ bằng xác thực, phân quyền, giới hạn mạng và hạn mức gọi phù hợp. Không đưa dữ liệu Secret vào log debug, sự kiện hay endpoint chẩn đoán.
+Refresh endpoints and custom coordinator endpoints are internal control planes capable of triggering heavy load. Protect them with authentication, authorization, network controls, and appropriate rate limits. Never put Secret data into debug logs, events, or diagnostic endpoints.
 
-## 9. Thực hành có kiểm soát
+## 9. Controlled Practice
 
-Thực hiện trong namespace thử nghiệm. Chuẩn bị một dịch vụ ứng dụng có nhiều bản sao, một dịch vụ phụ thuộc có khả năng mô phỏng độ trễ/lỗi và một nguồn cấu hình chỉ chứa dữ liệu không nhạy cảm. Giữ nguyên lưu lượng nền giữa các lượt đo.
+Practice in a test namespace. Prepare an application service with multiple replicas, a dependent service capable of simulating latency/errors, and a configuration source containing only non-sensitive data. Keep baseline traffic constant across measurement runs.
 
-### 9.1. Đo đường cơ sở
+### 9.1. Measure the Baseline
 
-Dùng 6 Pod ứng dụng và cho mỗi Pod ghi một sự kiện khi bắt đầu/kết thúc áp dụng cấu hình. Ghi revision nghiệp vụ, định danh Pod và kết quả; tránh ghi giá trị cấu hình nhạy cảm.
+Run 6 application Pods and have each Pod emit an event when starting/finishing configuration application. Record business revision, Pod identifier, and outcome; avoid logging sensitive configuration values.
 
-Đo số tác vụ làm ấm đồng thời, số kết nối mới mỗi giây, độ trễ p95/p99 của dịch vụ phụ thuộc và số lần gọi ban đầu/retry. Đồng bộ thời gian quan sát hoặc dùng hệ thống trace phù hợp để so sánh các Pod.
+Measure concurrent warm-up tasks, new connections per second, dependent service p95/p99 latency, and initial vs. retry call counts. Synchronize clocks or use a tracing system to compare across Pods.
 
-### 9.2. Thay đổi cấu hình theo một chuỗi ngắn
+### 9.2. Change Configuration in a Short Sequence
 
-Sửa ba lần liên tiếp một giá trị không nhạy cảm trong nguồn được theo dõi. So sánh hai thiết kế:
+Modify a non-sensitive value three times consecutively in the watched source. Compare two designs:
 
-| Lượt thử | Cách xử lý | Điều cần kiểm tra |
+| Run | Handling | What to verify |
 |---|---|---|
-| A | Refresh trực tiếp theo đường thông báo hiện có | Có bao nhiêu lần tái tạo tài nguyên; mức trùng thời điểm |
-| B | Coordinator tùy biến có debounce, jitter và single-flight | Số sự kiện được gộp; khoảng trải thời gian; revision cuối đã hội tụ |
+| A | Direct refresh via existing notification path | How many resource rebuilds occur; degree of time alignment |
+| B | Custom coordinator with debounce, jitter, and single-flight | How many events coalesce; time spread; final revision converged |
 
-Đừng đặt tiêu chí “mỗi Pod chỉ có đúng một sự kiện”. Hệ thống phân tán có thể nhận thông báo trùng. Tiêu chí nên là không áp dụng lặp tác vụ nặng khi snapshot không đổi, không chạy chồng tác vụ trong cùng Pod và cuối cùng mọi Pod phục vụ bằng trạng thái đích hợp lệ.
+Do not set a criterion like "each Pod sees exactly one event." Distributed systems can deliver duplicate notifications. Criteria should be: no redundant heavy rebuilds when snapshot is unchanged, no overlapping tasks inside the same Pod, and all Pods eventually serve with the valid target state.
 
-Sau đó thử một snapshot không hợp lệ. Quan sát rằng Pod báo lỗi rõ ràng, không công bố revision đó là đã áp dụng và tuân theo chính sách giữ cấu hình cũ. Thử khôi phục cấu hình hợp lệ để kiểm tra đường phục hồi.
+Next, test an invalid snapshot. Observe that Pods report errors clearly, do not mark that revision as applied, and follow the policy of retaining the previous good config. Restore valid config to verify the recovery path.
 
-### 9.3. Mô phỏng lỗi dịch vụ phụ thuộc
+### 9.3. Simulate Dependent Service Failures
 
-Cho dịch vụ đích trả 503 không có `Retry-After` hoặc tăng độ trễ vượt 450 ms trong một khoảng ngắn. So sánh retry có khoảng chờ cố định với backoff có jitter, cùng số lần thử tối đa và cùng deadline.
+Have the target service return 503 without `Retry-After` or raise latency above 450 ms briefly. Compare fixed-delay retries against jittered backoff with the same max attempts and overall deadline.
 
-Thu thập biểu đồ thời điểm thử lại với độ phân giải đủ nhỏ, như 100 ms nếu hệ thống đo cho phép. Biểu đồ trung bình một phút có thể che hoàn toàn những đỉnh tải ngắn. Xác nhận chuỗi thử dừng trước hoặc tại deadline tổng, và số retry thực tế tuân theo chính sách đã đặt.
+Collect retry timing histograms at fine enough resolution, such as 100 ms if telemetry allows. One-minute averages can completely hide brief load spikes. Confirm retry chains stop at or before the overall deadline and actual retry counts obey the configured policy.
 
-Thử riêng phản hồi có `Retry-After`; chính sách mẫu ở mục 6 phải dừng retry tự động cho phản hồi đó. Nếu triển khai chính sách chờ theo header, kiểm tra cả trường hợp thời điểm chờ vượt deadline.
+Separately test a response carrying `Retry-After`; the sample policy in Section 6 must stop automatic retries for that response. If implementing header-based waiting, also test the case where wait time exceeds the deadline.
 
-### 9.4. Kiểm tra phạm vi hạn mức và sự kiện trùng
+### 9.4. Verify Quota Scope and Duplicate Events
 
-- Tăng số bản sao từ 6 lên 12 để xem hạn mức cục bộ có làm tải toàn cụm tăng theo không.
-- Gửi lặp thông báo về cùng trạng thái và xác nhận tác vụ nặng được bỏ qua nếu không có thay đổi hiệu dụng.
-- Thay cấu hình trong lúc tác vụ đang chạy, kiểm tra trạng thái mới nhất không bị mất.
-- Dừng một Pod đang xử lý; các Pod còn lại vẫn phục vụ và permit phân tán, nếu có, phải được thu hồi theo thiết kế.
+- Scale replicas from 6 to 12 to see if local limits cause cluster-wide load to scale up proportionally.
+- Send duplicate notifications for the same state and confirm heavy tasks are skipped when there is no effective change.
+- Change configuration while a task is running and verify the latest state is not lost.
+- Terminate a Pod mid-processing; remaining Pods keep serving and any distributed permits, if used, must be reclaimed as designed.
 
-Đây là các bước thực hành cho người học; chúng không hàm ý hệ thống đã có sẵn bộ điều phối, retry budget hoặc bộ tạo tải.
+These are practice steps for the learner; they do not imply the system already includes a built-in coordinator, retry budget, or load generator.
 
-## 10. Quan sát để phát hiện sự cố sớm
+## 10. Observing to Detect Incidents Early
 
-Các metric dưới đây là **tên đề xuất cho instrumentation tùy biến**, không phải metric mặc định mà Spring Cloud Kubernetes luôn cung cấp:
+The metrics below are **suggested names for custom instrumentation**, not default metrics always provided by Spring Cloud Kubernetes:
 
-| Metric đề xuất | Câu hỏi cần trả lời |
+| Suggested metric | Question to answer |
 |---|---|
-| `app_config_events_total` | Có bao nhiêu thông báo nguồn thay đổi? |
-| `app_config_apply_total{result}` | Bao nhiêu lần áp dụng thành công, thất bại hoặc bị bỏ qua? |
-| `app_config_apply_duration_seconds` | Nạp/chuẩn bị cấu hình mất bao lâu? |
-| `app_config_apply_inflight` | Có bao nhiêu tác vụ đang chạy tại từng Pod và toàn dịch vụ? |
-| `app_outbound_attempts_total{kind,outcome}` | Bao nhiêu lần gọi ban đầu, retry và lỗi? |
-| `app_retry_budget_rejected_total` | Bao nhiêu retry bị từ chối vì hết ngân sách? |
+| `app_config_events_total` | How many source change notifications arrived? |
+| `app_config_apply_total{result}` | How many applies succeeded, failed, or were skipped? |
+| `app_config_apply_duration_seconds` | How long did loading/preparing config take? |
+| `app_config_apply_inflight` | How many tasks are running per Pod and service-wide? |
+| `app_outbound_attempts_total{kind,outcome}` | How many initial calls, retries, and errors occurred? |
+| `app_retry_budget_rejected_total` | How many retries were rejected due to budget exhaustion? |
 
-Dùng label có tập giá trị hữu hạn như tên dependency, loại attempt và kết quả. Đặt revision chi tiết trong log/traces có kiểm soát hoặc endpoint trạng thái nội bộ; tránh đưa từng revision, idempotency key hay request ID vào label metric vì số chuỗi thời gian có thể tăng không giới hạn.
+Use labels with bounded value sets such as dependency name, attempt kind, and outcome. Put detailed revisions in controlled logs/traces or internal status endpoints; avoid putting individual revisions, idempotency keys, or request IDs into metric labels because time-series cardinality can grow unbounded.
 
-Cảnh báo hữu ích là sự kết hợp: tốc độ apply tăng bất thường, pool chạm trần, tỷ lệ retry tăng, p99 xấu đi và số Pod Ready giảm. Một thay đổi cấu hình cần có mã tương quan để đối chiếu với những tín hiệu đó.
+Useful alerts combine signals: unusual rise in apply rate, pool saturation, rising retry ratio, degrading p99, and dropping Ready Pod count. Configuration changes should carry correlation IDs to align with those signals.
 
-Khi sự cố đang diễn ra, ưu tiên giảm nguồn tạo tải: dừng chuỗi thay đổi cấu hình, giảm retry, thu hẹp lượng làm ấm hoặc rollback phiên bản cấu hình theo quy trình. Chỉ tăng thời gian chờ hoặc số lần retry có thể làm lượng việc tồn đọng tăng thêm.
+During an active incident, prioritize reducing load sources: pause the config change stream, cut retries, shrink warm-up volume, or roll back config versions per procedure. Simply raising timeouts or retry counts can grow backlog further.
 
-## 11. Chọn lượng tính năng Spring Cloud Kubernetes thực sự cần
+## 11. Choose the Amount of Spring Cloud Kubernetes Features Actually Needed
 
-| Nhu cầu triển khai | Lựa chọn để đánh giá |
+| Deployment need | Option to evaluate |
 |---|---|
-| Cấu hình chỉ cần thay khi phát hành | ConfigMap/Secret theo phiên bản và rolling update; có thể không cần Watcher |
-| Một số giá trị cần đổi tại chỗ | Refresh có phạm vi nhỏ, validate và cơ chế hội tụ có quan sát |
-| Cần discovery theo metadata và chọn instance phía client | DiscoveryClient kết hợp Spring Cloud LoadBalancer, cùng chính sách cache/readiness rõ ràng |
-| Kubernetes Service và DNS đã đáp ứng định tuyến | Cân nhắc dùng đường gọi đó để giảm thành phần và quyền API cần quản lý |
-| Nhiều Pod làm ấm gây vượt năng lực dịch vụ đích | Thêm giới hạn tải và điều phối phù hợp; chỉ bật thêm watcher không giải quyết được |
+| Config only needs to change on releases | Versioned ConfigMaps/Secrets and rolling updates; Watcher may be unnecessary |
+| Some values need in-place updates | Narrowly scoped refresh, validation, and observable convergence |
+| Client-side metadata discovery and instance selection | DiscoveryClient with Spring Cloud LoadBalancer, plus explicit cache/readiness policies |
+| Kubernetes Services and DNS already cover routing | Consider using that path to reduce components and API permissions to manage |
+| Many Pod warm-ups exceed target service capacity | Add load limits and appropriate coordination; enabling another watcher alone will not solve it |
 
-Một thiết kế phù hợp phải trả lời được: mỗi lần thay đổi tạo bao nhiêu việc, ai có quyền kích hoạt, việc đó diễn ra trong bao lâu, có bao nhiêu Pod được làm cùng lúc và ứng dụng phục vụ thế nào nếu việc áp dụng thất bại. Khi những giới hạn này rõ ràng, nhiều Pod có thể hội tụ về cấu hình mới và phục hồi lỗi mà vẫn giữ tải trong năng lực đã đo của hệ thống.
+A sound design must answer: how much work each change triggers, who can trigger it, how long it runs, how many Pods run concurrently, and how the application serves if application fails. When these bounds are explicit, many Pods can converge on new configuration and recover from failures while keeping load within measured system capacity.

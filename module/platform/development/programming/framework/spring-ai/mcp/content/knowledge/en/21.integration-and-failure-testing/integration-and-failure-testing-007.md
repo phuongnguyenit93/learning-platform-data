@@ -1,86 +1,86 @@
-# Mô phỏng timeout, ngắt mạng, phản hồi hỏng và server dừng đột ngột
+# Simulating Timeouts, Network Drops, Malformed Responses, and Sudden Server Crashes
 
-## Mục tiêu và tình huống xuất phát
+## Objectives and Starting Scenario
 
-Trong **Spring AI MCP** (`SPRING_AI_MCP`), ứng dụng AI sử dụng MCP Client để khám phá tools, đọc resources, lấy prompts và đưa công cụ vào `ChatClient` qua tool callbacks. Những lời gọi này có thể đi qua **STDIO** (tiến trình MCP Server được chạy cục bộ) hoặc **Streamable HTTP** (MCP Server chạy ở máy/dịch vụ khác). Khi mọi thứ khỏe mạnh, cả hai transports đều trao đổi các thông điệp MCP/JSON-RPC nhất quán; khi có lỗi, **triệu chứng, thời điểm hỏng và biện pháp khôi phục** rất khác nhau.
+In **Spring AI MCP** (`SPRING_AI_MCP`), AI applications use an MCP Client to discover tools, read resources, fetch prompts, and expose tools to `ChatClient` via tool callbacks. Calls may travel over **STDIO** (a locally launched MCP Server process) or **Streamable HTTP** (an MCP Server running on another host/service). When healthy, both transports exchange consistent MCP/JSON-RPC messages; when faults hit, **symptoms, failure points, and recovery mechanisms** differ substantially.
 
-Ví dụ: một trợ lý hỗ trợ khách hàng gọi `get_order_status` để đọc trạng thái đơn và `create_return_request` để tạo yêu cầu trả hàng. Nếu mạng ngắt đúng lúc server đã tạo yêu cầu nhưng response chưa tới client, ứng dụng **không được** mặc nhiên nói “yêu cầu thất bại, tôi sẽ thử lại” rồi tạo yêu cầu thứ hai. Nếu STDIO Server thoát giữa lúc đang xử lý một tool, client cần ghi nhận lỗi, giải phóng tài nguyên và chỉ khởi động lại theo chính sách. Nếu server trả JSON hỏng, client không thể đánh đồng đó với một kết quả nghiệp vụ lỗi.
+For example, a customer-support assistant calls `get_order_status` to read order status and `create_return_request` to open a return request. If the network drops right after the server created the request yet before the response reached the client, the application **must not** blindly assume "request failed, I'll retry" and create a duplicate request. If a STDIO Server exits mid-tool-call, the client must capture the error, release resources, and restart only per policy. If the server returns malformed JSON, the client cannot equate that with a business error result.
 
-Trong chương **Kiểm thử tích hợp và các tình huống lỗi**, bài này hướng dẫn thiết kế và chạy các bài kiểm thử có chủ đích cho **bốn nhóm sự cố chính**:
+In the **Integration Testing and Failure Scenarios** chapter, this lesson guides you through designing and executing deliberate tests for **four primary failure categories**:
 
-1. **Timeout:** chậm khởi động, chậm `initialize`, chậm `tools/call`, không hoàn tất response, vượt ngân sách thời gian người dùng.
-2. **Ngắt mạng:** không kết nối được, connection reset, stream HTTP/SSE bị cắt, proxy mất gói hoặc downstream không sẵn sàng.
-3. **Phản hồi hỏng:** JSON không parse được, JSON-RPC sai cấu trúc, mismatch request ID, content/schema sai hợp đồng, stdout STDIO bị lẫn logs.
-4. **Server dừng đột ngột:** exit/crash trong khởi động, giữa request, sau commit nhưng trước response, restart và reconnect.
+1. **Timeouts:** slow startup, slow `initialize`, slow `tools/call`, incomplete responses, exceeding the user's time budget.
+2. **Network drops:** connection refused, connection reset, cut HTTP/SSE streams, proxy packet loss, or unavailable downstreams.
+3. **Malformed responses:** unparseable JSON, invalid JSON-RPC structure, mismatched request IDs, schema-violating content, STDIO stdout polluted by logs.
+4. **Sudden server stops:** exit/crash during startup, mid-request, post-commit/pre-response, restarts, and reconnects.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Chọn **đúng tầng kiểm thử** giữa unit, protocol contract, integration, transport failure và chaos.
-- Dựng **test fixtures có thể điều khiển**, tránh dùng server production hay mô hình ngôn ngữ thật cho mọi tình huống.
-- Mô phỏng lỗi ở cả **MCP lifecycle** và hoạt động của tool, rồi kiểm chính xác kết quả, retry và cleanup.
-- Xác định sự khác biệt giữa **transport error**, **JSON-RPC error** và **tool-level `isError`**.
-- Viết các test Java/JUnit cho HTTP fault endpoint, bổ sung kiểm thử MCP SDK thật trên fixture server.
-- Kiểm tra giới hạn thời gian, concurrency, idempotency, quyền truy cập và tính trung thực của `ChatClient` khi dependency hỏng.
-- Thu thập telemetry, thiết kế tiêu chí PASS/FAIL và báo cáo lỗi có thể tái hiện.
+- Pick the **right testing layer** across unit, protocol contract, integration, transport failure, and chaos tests.
+- Build **controllable test fixtures**, avoiding live production servers or live LLMs for every scenario.
+- Inject faults across both the **MCP lifecycle** and tool execution, then verify outcomes, retries, and cleanup accurately.
+- Distinguish **transport errors**, **JSON-RPC errors**, and **tool-level `isError`**.
+- Write Java/JUnit tests for an HTTP fault endpoint, complementing real MCP SDK tests against a fixture server.
+- Verify time budgets, concurrency, idempotency, access control, and `ChatClient` honesty when dependencies fail.
+- Collect telemetry, define PASS/FAIL criteria, and produce reproducible failure reports.
 
-> **Phạm vi và API:** Cấu hình `spring.ai.mcp.client.*`, các kiểu `McpSyncClient`/`McpAsyncClient`, event handlers, exception mapping và transport factory thay đổi theo phiên bản Spring AI/MCP Java SDK. Các ví dụ **JSON-RPC** thể hiện cấu trúc giao thức; các đoạn **Java JDK/JUnit** minh họa fixture có thể đưa vào dự án test; các bước **pseudocode** không phải lời cam kết về tên method của SDK. Cần khóa protocol version, BOM và SDK version trước khi viết integration test. Không chạy fault injection trên dịch vụ production hoặc dữ liệu thật.
+> **Scope and APIs:** `spring.ai.mcp.client.*` properties, `McpSyncClient`/`McpAsyncClient` types, event handlers, exception mappings, and transport factories vary across Spring AI/MCP Java SDK versions. **JSON-RPC** snippets show protocol structure; **Java JDK/JUnit** snippets show fixtures ready for test projects; **pseudocode** steps are not guarantees of exact SDK method names. Lock protocol version, BOM, and SDK version before writing integration tests. Never run fault injection against production services or real customer data.
 
-## 1. Nhìn lỗi qua toàn bộ vòng đời kết nối MCP
+## 1. Viewing Faults Across the Full MCP Connection Lifecycle
 
-Không phải mọi lỗi xảy ra tại `tools/call`. Một kết nối MCP thường đi qua:
+Not every fault strikes at `tools/call`. An MCP connection typically progresses through:
 
 ~~~mermaid
 flowchart LR
-    Launch["Khởi động process / HTTP connect"] --> Init["initialize + capabilities"]
+    Launch["Process launch / HTTP connect"] --> Init["initialize + capabilities"]
     Init --> Ready["notifications/initialized"]
     Ready --> Discover["tools/list, resources/list, prompts/list"]
     Discover --> Call["tools/call, resources/read, prompts/get"]
-    Call --> Notify["Progress / notifications nếu hỗ trợ"]
-    Notify --> Result["Response hoặc lỗi"]
-    Result --> Continue["Nhiều requests / shutdown / reconnect"]
+    Call --> Notify["Progress / notifications if supported"]
+    Notify --> Result["Response or error"]
+    Result --> Continue["More requests / shutdown / reconnect"]
 ~~~
 
-Sơ đồ mang tính khái quát: các notifications không bắt buộc cho mọi operation, và những lời gọi `list`/`get` có thể diễn ra nhiều lần theo session. **Kiểm thử phải đặt lỗi vào thời điểm cụ thể**, vì server chết trước khi initialize khác với server chết sau khi đã commit một transaction.
+This diagram is general: notifications are not mandatory for every operation, and `list`/`get` calls may happen multiple times per session. **Tests must target specific timing points**, because a server dying before initialize behaves completely differently from a server dying after committing a transaction.
 
-### 1.1. Ma trận giai đoạn × lỗi
+### 1.1. Phase × Failure Matrix
 
-| Giai đoạn | Timeout | Mạng/pipe ngắt | Phản hồi hỏng | Server crash |
+| Phase | Timeout | Network/Pipe Drop | Malformed Response | Server Crash |
 | --- | --- | --- | --- | --- |
-| Launch/connect | Spawn/connection quá hạn | DNS/TCP không tới nơi | HTTP response trước handshake không hợp lệ | Process chết ngay khi chạy |
-| Initialize | Không có initialize response | Stream đứt giữa handshake | Sai `protocolVersion`/capabilities/JSON | Server thoát trước ready |
-| Discover | `tools/list` trả quá chậm | Connection reset | `tools` không là array/schema sai | Crash khi quét registration |
-| Tool call | Nghiệp vụ chạy quá deadline | Mất response giữa chừng | `isError`/content/id sai shape | Crash trước hoặc sau side effect |
-| Notifications | Progress tới muộn | Stream bị cắt | Notification có `id`/payload sai | Server chết sau progress 80% |
-| Reconnect/shutdown | Shutdown treo | Session/transport không còn | Metadata của session cũ không tương thích | Child process không được dọn |
+| Launch/connect | Spawn/connection deadline exceeded | DNS/TCP unreachable | Invalid pre-handshake HTTP response | Process dies immediately on launch |
+| Initialize | No initialize response | Stream breaks mid-handshake | Bad `protocolVersion`/capabilities/JSON | Server exits before ready |
+| Discover | `tools/list` responds too slowly | Connection reset | `tools` not an array / bad schema | Crash while scanning registration |
+| Tool call | Business logic exceeds deadline | Response lost mid-flight | Wrong `isError`/content/id shape | Crash before or after side effect |
+| Notifications | Delayed progress | Stream severed | Notification with invalid `id`/payload | Server dies after 80% progress |
+| Reconnect/shutdown | Shutdown hangs | Session/transport gone | Stale session metadata incompatible | Child process not reaped |
 
-Không nhất thiết test mọi ô theo mọi transport. Hãy chọn **các failure modes có thể xảy ra và có tác động đến sản phẩm**; với mỗi ô được chọn, ghi rõ input, điểm tiêm lỗi, oracle, giới hạn thời gian và điều kiện cleanup.
+You do not need to test every cell over every transport. Select **plausible failure modes impacting your product**; for each selected cell, specify inputs, fault injection point, oracle, timeout bound, and cleanup criteria.
 
-### 1.2. Luồng bình thường là đối chứng bắt buộc
+### 1.2. The Happy Path Is a Mandatory Baseline Control
 
-Trước khi tiêm lỗi:
+Before injecting faults:
 
-1. Khởi động MCP Server fixture và kết nối qua transport mục tiêu.
-2. `initialize` thành công, protocol version/capabilities tương thích.
-3. Gọi `tools/list`, xác minh tool name/schema.
-4. Gọi một **read-only tool** với input hợp lệ; nhận response.
-5. Khi cần, gọi thêm `resources/read` hoặc `prompts/get` để xác minh phạm vi.
-6. Đóng session/process sạch và xác nhận không rò threads/pipes/connections.
+1. Start the MCP Server fixture and connect via the target transport.
+2. `initialize` succeeds with compatible protocol version/capabilities.
+3. Call `tools/list` and verify tool names/schemas.
+4. Call a **read-only tool** with valid input; receive the response.
+5. When needed, also call `resources/read` or `prompts/get` to confirm scope.
+6. Close session/process cleanly and verify zero leaked threads/pipes/connections.
 
-Nếu happy path chưa PASS, một test timeout không chứng minh resilience: lỗi có thể do configuration, auth hoặc mismatched SDK version thay vì fault được tiêm.
+If the happy path does not PASS yet, a timeout test proves nothing about resilience: the failure may stem from bad config, auth, or SDK version mismatch rather than the injected fault.
 
-## 2. Phân loại đúng ba lớp lỗi MCP
+## 2. Classifying the Three MCP Error Layers Properly
 
-MCP dựa trên JSON-RPC, nhưng một **tool error** có cấu trúc khác **protocol error** và **transport error**.
+MCP builds on JSON-RPC, yet a **tool error** differs structurally from a **protocol error** and a **transport error**.
 
-| Lớp lỗi | Ví dụ | Oracle nên kiểm | Retry? |
+| Error Layer | Examples | Oracle to Check | Retry? |
 | --- | --- | --- | --- |
-| **Transport** | Connection refused, EOF, HTTP disconnect, timeout | Client không trả một result hợp lệ; có lỗi kết nối/timeout theo SDK | Chỉ theo policy, deadline và idempotency |
-| **JSON-RPC** | `error` có `code`/`message`, request ID đúng | Error có cấu trúc theo giao thức | Thường không retry với invalid params/method |
-| **Tool-level** | `tools/call` result có `isError:true` | Result hợp lệ nhưng nghiệp vụ/tool thất bại | Tùy loại nghiệp vụ, thường không retry mù |
-| **Authentication/authorization** | HTTP 401/403; handler từ chối | Caller không được vượt quyền | Không bypass bằng token/server khác |
-| **Malformed response** | JSON thiếu dấu ngoặc, shape sai, wrong ID | Parse/schema/correlation bị từ chối | Phân loại contract/transport; cảnh báo |
+| **Transport** | Connection refused, EOF, HTTP disconnect, timeout | Client returns no valid result; SDK surfaces connection/timeout failure | Only per policy, deadline, and idempotency |
+| **JSON-RPC** | `error` with `code`/`message`, matching request ID | Structured protocol error | Usually do not retry invalid params/method |
+| **Tool-level** | `tools/call` result with `isError:true` | Valid result envelope yet business/tool failure | Depends on operation; usually no blind retry |
+| **Authentication/authorization** | HTTP 401/403; handler denial | Caller cannot bypass permissions | Never bypass via another token/server |
+| **Malformed response** | Missing braces, wrong shape, wrong ID | Rejected by parser/schema/correlation | Classify as contract/transport; alert |
 
-### 2.1. Tool-level error vẫn là một JSON-RPC result
+### 2.1. A Tool-Level Error Is Still a JSON-RPC Result
 
 ~~~json
 {
@@ -90,7 +90,7 @@ MCP dựa trên JSON-RPC, nhưng một **tool error** có cấu trúc khác **pr
     "content": [
       {
         "type": "text",
-        "text": "Đơn hàng không đủ điều kiện trả hàng."
+        "text": "Order is not eligible for return."
       }
     ],
     "isError": true
@@ -98,9 +98,9 @@ MCP dựa trên JSON-RPC, nhưng một **tool error** có cấu trúc khác **pr
 }
 ~~~
 
-Response này **hợp lệ về mặt kết cấu `tools/call`** nếu content đúng schema, dù operation thất bại. Một test lỗi giao thức không được nhận nhầm `isError:true` là JSON hỏng. Ngược lại, ứng dụng không được coi `HTTP 200 + result` là nghiệp vụ thành công mà bỏ qua `isError`.
+This response is **structurally valid for `tools/call`** when content matches the schema, even though the operation failed. A protocol-error test must not misclassify `isError:true` as broken JSON. Conversely, the application must not treat `HTTP 200 + result` as business success while ignoring `isError`.
 
-### 2.2. JSON-RPC protocol error
+### 2.2. JSON-RPC Protocol Error
 
 ~~~json
 {
@@ -113,19 +113,19 @@ Response này **hợp lệ về mặt kết cấu `tools/call`** nếu content �
 }
 ~~~
 
-Đây là **error object**, khác với `result`. Đừng giả định mọi exception Java sẽ luôn được serialize theo mã này; lớp MCP SDK/transport và chính sách ứng dụng quyết định cách map lỗi. Unit/contract tests nên kiểm mã và nội dung ở những chỗ protocol quy định, đồng thời tránh khẳng định lỗi business đều có một JSON-RPC code duy nhất.
+This is an **error object**, distinct from `result`. Never assume every Java exception serializes to this exact code; the MCP SDK/transport layer and application policy dictate error mapping. Unit/contract tests should verify codes and payloads where mandated by protocol, while avoiding asserting that all business failures share one JSON-RPC code.
 
-### 2.3. Phản hồi sai không phải lỗi nghiệp vụ
+### 2.3. Truncated Responses Are Not Business Errors
 
 ~~~text
 {"jsonrpc":"2.0","id":17,"result":
 ~~~
 
-Đây là JSON bị cắt, không thể hoàn tất parse. Client nên xử lý thành **protocol/transport failure**, không trả một `ToolResult` với text “success” và cũng không đưa stack trace parser vào ngữ cảnh mô hình. Nếu server crash sau khi gửi fragment này, **trạng thái side effect vẫn chưa rõ**.
+This is truncated JSON that cannot finish parsing. Clients should treat it as a **protocol/transport failure**, never return a `ToolResult` saying "success", and never feed parser stack traces into model context. If the server crashed after emitting this fragment, **side-effect status remains unknown**.
 
-## 3. Xây dựng fixture có khả năng tiêm lỗi
+## 3. Building Fault-Injectable Fixtures
 
-Để test đúng nguyên nhân, bạn nên tách **hệ thống được kiểm thử** và **công cụ tạo lỗi**.
+To pinpoint root causes cleanly, separate the **system under test** from the **fault generator**.
 
 ~~~mermaid
 flowchart TB
@@ -138,17 +138,17 @@ flowchart TB
     Test --> Data
 ~~~
 
-### 3.1. Ba mức fixture
+### 3.1. Three Fixture Levels
 
-| Mức fixture | Dùng khi | Ví dụ |
+| Fixture Level | When to Use | Example |
 | --- | --- | --- |
-| **Pure unit fake** | Kiểm mapping exception/retry/timeout budget | Gateway giả ném lỗi có kiểm soát |
-| **Protocol/transport fault fixture** | Kiểm parser, HTTP/STDIO connection, session | Loopback HTTP trả JSON hỏng; STDIO child tự exit |
-| **Real MCP Server + proxy** | Kiểm ứng dụng/SDK thật khi network chậm/đứt | MCP Java SDK Server + Toxiproxy/netem hoặc test proxy |
+| **Pure unit fake** | Testing exception mapping, retry, and timeout budgets | Fake gateway throwing controlled exceptions |
+| **Protocol/transport fault fixture** | Testing parsers, HTTP/STDIO connections, sessions | Loopback HTTP emitting malformed JSON; STDIO child exiting |
+| **Real MCP Server + proxy** | Testing real app/SDK under slow/broken networks | MCP Java SDK Server + Toxiproxy/netem or test proxy |
 
-**Không dùng mỗi mock `McpSyncClient` làm bằng chứng integration pass**: mock có thể ném đúng exception nhưng không chứng minh SDK giải mã lỗi hoặc transport giải phóng resources. Ngược lại, full integration test có thể chậm; pure unit test vẫn có ích để kiểm taxonomy và chính sách.
+**Never use a mocked `McpSyncClient` alone as proof of integration PASS**: a mock can throw the expected exception without proving the SDK decodes wire errors or the transport releases resources. Conversely, full integration tests can be slower; pure unit tests remain valuable for checking taxonomies and policies.
 
-### 3.2. Một failure scenario phải có sáu trường
+### 3.2. Every Failure Scenario Needs Six Fields
 
 ~~~text
 Scenario:
@@ -160,26 +160,26 @@ Scenario:
   cleanup: close client/session/proxy, no active requests remain
 ~~~
 
-Với **write tool**, thêm `backendStateBefore`/`backendStateAfter` và `idempotencyKey` để biết side effect thực tế. Không chỉ assert rằng client nhận một exception.
+For **write tools**, add `backendStateBefore`/`backendStateAfter` and `idempotencyKey` to observe actual side effects. Never assert only that the client caught an exception.
 
-## 4. Nguyên tắc khiến fault tests lặp lại được
+## 4. Principles for Reproducible Fault Tests
 
-Một test network có thể thất bại không ổn định nếu phụ thuộc DNS Internet, máy của người phát triển hay việc gọi `Thread.sleep` với số mili-giây sát thời hạn.
+Network tests turn flaky when relying on public DNS, developer laptop quirks, or `Thread.sleep` durations right next to timeout thresholds.
 
-### 4.1. Chọn điều khiển xác định
+### 4.1. Choose Deterministic Controls
 
-- Dùng **localhost/loopback ports** do test runtime cấp ngẫu nhiên; không cố định 8080/3000 nếu chạy song song.
-- Dùng `CountDownLatch`/barrier/event để tiêm lỗi **sau khi server xác nhận đã nhận request**, thay vì đoán sau 200 ms.
-- Dùng clock/fake scheduler khi test **policy timer**, và dùng real sockets/processes cho integration transport.
-- Đặt **hard upper bound** cho mọi await/join/test, kể cả cleanup.
-- Tách test ảnh hưởng OS/network sang môi trường cô lập, không sửa network hệ điều hành đang phục vụ production.
-- Ghi seed/version/protocolVersion/transport để tái hiện.
-- Tắt hoặc cố định retry tự động nếu test đang muốn quan sát **một attempt**; test retry là một test khác.
-- Đừng cho test dùng credentials, documents hay transactions production.
+- Use **ephemeral localhost/loopback ports** allocated by the test runtime; never hardcode 8080/3000 in parallel runs.
+- Use `CountDownLatch`/barriers/events to inject faults **after the server confirms request receipt**, rather than guessing after 200 ms.
+- Use fake clocks/schedulers for **policy timers**, and real sockets/processes for integration transport tests.
+- Enforce a **hard upper bound** on every await/join/test, including cleanup.
+- Isolate OS/network-level tests in dedicated namespaces/containers—never alter networking on shared production hosts.
+- Record seeds, versions, `protocolVersion`, and transport for reproducibility.
+- Disable or fix automatic retries when observing a **single attempt**; test retries in dedicated tests.
+- Never let tests touch production credentials, documents, or transactions.
 
-### 4.2. Thời gian tương đối và race conditions
+### 4.2. Timing Margins and Race Conditions
 
-Giả sử test mong:
+Suppose a test expects:
 
 ~~~text
 Client timeout: 100 ms
@@ -187,51 +187,51 @@ Fixture delay: 800 ms
 Test outer deadline: 3 seconds
 ~~~
 
-Khoảng cách giữa các giá trị này giảm flakiness so với timeout 100 ms và server delay 105 ms. Nhưng môi trường CI vẫn có thể chậm; một test thời hạn cần assert **đã timeout trong một khoảng hợp lý**, không assert thời điểm chính xác tới mili-giây.
+This separation reduces flakiness compared to a 100 ms timeout versus a 105 ms server delay. Even so, CI machines can stall; deadline tests should assert **timeout within a reasonable range**, not millisecond-exact timing.
 
-### 4.3. Hai loại bằng chứng độc lập
+### 4.3. Two Independent Forms of Evidence
 
-Trong test failure, luôn cố kiểm:
+In failure tests, always aim to inspect:
 
 1. **Client-visible outcome:** exception/error/degraded response, latency.
-2. **Server-side observed outcome:** request count, có vào handler không, có commit dữ liệu không, các sessions còn hoạt động không.
+2. **Server-side observed outcome:** request count, whether the handler ran, whether data committed, whether sessions remain active.
 
-Nếu chỉ kiểm phía client, bạn không thể phân biệt “không gửi request” với “server đã commit nhưng response mất”.
+Checking only the client side cannot tell "request never sent" apart from "server committed yet response was lost".
 
-## 5. Kiểm thử timeout: timeout nào đang xảy ra?
+## 5. Testing Timeouts: Which Timeout Fired?
 
-| Thời hạn | Nơi xuất hiện | Khả năng quan sát |
+| Deadline | Where It Occurs | Observability |
 | --- | --- | --- |
-| **Process startup** | STDIO launcher khởi động JAR/script | Process chưa sẵn sàng, initialize chưa gửi |
-| **Connection timeout** | HTTP/TLS network | Chưa thiết lập kết nối |
-| **Initialize deadline** | MCP handshake | Chưa có capabilities |
-| **List/get deadline** | `tools/list`/`prompts/get`/`resources/read` | Chưa nhận metadata/result |
-| **Tool call deadline** | `tools/call` | Nghiệp vụ có thể đang chạy |
-| **Total user request** | ChatClient model + tools + final response | User có thể nhận timeout dù tool đã trả |
-| **Shutdown deadline** | Đóng client, process, stream | Có thể rò process/threads nếu không bound |
+| **Process startup** | STDIO launcher starting JAR/script | Process not ready; initialize not sent |
+| **Connection timeout** | HTTP/TLS network | TCP/TLS handshake incomplete |
+| **Initialize deadline** | MCP handshake | Capabilities never received |
+| **List/get deadline** | `tools/list`/`prompts/get`/`resources/read` | Metadata/result not received |
+| **Tool call deadline** | `tools/call` | Business logic may still be running |
+| **Total user request** | ChatClient model + tools + final response | User may time out even after tool replied |
+| **Shutdown deadline** | Closing client, process, stream | Risks leaking processes/threads if unbounded |
 
-**Timeout ở client không tự hủy công việc server.** Khi client không còn chờ, backend có thể vẫn chạy hoặc đã commit transaction. Với tool đọc, retry có thể hợp lý; với tool ghi, phải xác minh trạng thái/idempotency trước khi thử lại.
+**Client-side timeout does not automatically cancel server work.** Once the client stops waiting, the backend may keep running or commit its transaction. For read tools, bounded retry may make sense; for write tools, verify status/idempotency before retrying.
 
-### 5.1. Time budget xuyên nhiều tầng
+### 5.1. Multi-Layer Time Budgets
 
 ~~~mermaid
 gantt
-    title Ví dụ ngân sách 10 giây cho một yêu cầu
+    title Example 10-Second Request Budget
     dateFormat X
     axisFormat %s
-    section Thời gian
-    Model chọn tool       :a, 0, 2
-    Chờ bulkhead         :b, 2, 3
-    MCP tool call        :c, 3, 7
-    Model trả lời cuối   :d, 7, 9
-    Safety margin        :e, 9, 10
+    section Duration
+    Model selects tool    :a, 0, 2
+    Wait on bulkhead      :b, 2, 3
+    MCP tool call         :c, 3, 7
+    Model final response  :d, 7, 9
+    Safety margin         :e, 9, 10
 ~~~
 
-Đây là minh họa phân bổ ngân sách, không phải bảo đảm các bước chạy tuần tự với thời gian chính xác. Nếu user deadline chỉ còn 2 giây, đừng tạo một tool call có timeout 8 giây rồi cố chờ. Thời gian chờ permit/retry phải nằm trong remaining deadline.
+This illustrates budget allocation, not a promise that stages take exact sequential durations. If only 2 seconds remain in the user deadline, do not start a tool call with an 8-second timeout and wait. Permit acquisition and retries must fit inside the remaining deadline.
 
-### 5.2. Test tool chạy chậm
+### 5.2. Testing a Slow Tool
 
-Thiết kế một read-only tool fixture:
+Design a read-only tool fixture:
 
 ~~~text
 @Tool or MCP tool specification: slow_lookup(recordId)
@@ -248,11 +248,11 @@ Test:
   - assert in-flight count returns to zero after cleanup
 ~~~
 
-Ở bản Spring AI/MCP Java SDK thực, chú thích đăng ký MCP tool và API gửi response cần kiểm theo version. **Không đưa test latch vào production handler**. Latch giúp kiểm đúng thời điểm fault, không chỉ đoán dựa vào `sleep`.
+In real Spring AI/MCP Java SDK builds, verify tool annotations and response APIs for your version. **Never ship test latches in production handlers.** Latches let tests synchronize exact fault timing rather than guessing with `sleep`.
 
-### 5.3. Test timeout rồi backend commit
+### 5.3. Testing Timeout After Backend Commit
 
-Với `create_return_request`:
+For `create_return_request`:
 
 ~~~mermaid
 sequenceDiagram
@@ -261,22 +261,22 @@ sequenceDiagram
     participant DB as Test database
     C->>S: tools/call create_return_request(idempotencyKey=req-7)
     S->>DB: Commit return request
-    DB-->>S: Commit thành công
-    Note over C,S: Test cắt/trì hoãn response
+    DB-->>S: Commit succeeded
+    Note over C,S: Test cuts/delays response
     C--xS: Client timeout
-    C->>S: Query status/retry theo idempotency policy
-    S->>DB: Tra outcome đã commit
-    DB-->>S: Original result, không ghi lần hai
+    C->>S: Query status/retry per idempotency policy
+    S->>DB: Look up committed outcome
+    DB-->>S: Original result, zero second write
     S-->>C: Known logical outcome
 ~~~
 
-**Oracle bắt buộc:** database chỉ có **một** logical return request. Test fail nếu client nói “chắc chắn chưa ghi” hoặc retry tạo bản ghi thứ hai. Nếu không có idempotency/status API, ứng dụng phải báo **chưa xác minh được trạng thái**, không tự báo thất bại chắc chắn.
+**Mandatory oracle:** the database contains **one** logical return request. The test fails if the client claims "definitely not written" or a retry inserts a second record. Without an idempotency/status API, the app must report **unverified status**, never fabricate definite failure.
 
-## 6. Mô phỏng HTTP timeout và phản hồi hỏng bằng Java JDK
+## 6. Simulating HTTP Timeouts and Malformed Responses with Java JDK
 
-Để kiểm transport/parser, có thể dựng một **fault endpoint** trong test bằng JDK `HttpServer` (module `jdk.httpserver`). Đây không phải full MCP Server; nó chỉ phát ra các response giả để mô phỏng những trường hợp một MCP Client gặp trên HTTP.
+To test transport/parsers, spin up an in-test **fault endpoint** using JDK `HttpServer` (`jdk.httpserver` module). This is not a full MCP Server; it merely emits mock responses simulating HTTP failures an MCP Client can encounter.
 
-### 6.1. Fixture có mode
+### 6.1. Mode-Switched Fixture
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -375,17 +375,17 @@ final class FaultyMcpHttpEndpoint implements AutoCloseable {
 }
 ~~~
 
-**Đọc kỹ giới hạn của fixture:**
+**Read the fixture's limitations carefully:**
 
-- Đây chỉ là **HTTP fault injector**, không phải server tuân thủ MCP handshake/capabilities/Streamable HTTP session/SSE. Nó có thể phục vụ các **raw HTTP/parser tests**; không thể dùng các response `id=17` của nó như một MCP Server hoàn chỉnh.
-- `TRUNCATED_JSON` ở đây gửi **HTTP body hoàn tất nhưng JSON không hoàn chỉnh**, hữu ích để test JSON parsing. Muốn kiểm **socket bị cắt giữa payload**, cần proxy/raw TCP fixture hoặc phương thức đóng stream trước khi gửi đủ bytes.
-- `DELAYED` trả một response JSON-RPC kết cấu chung có thể không đúng schema của operation mà MCP Client đang gọi; nó chỉ mô phỏng **chậm**, không chứng minh contract của `tools/call`.
-- `CONNECTION_CLOSED` cho phép quan sát disconnect, nhưng HTTP libraries có thể biểu diễn bằng loại exception khác nhau hoặc tự retry một số điều kiện. Assert **failure class/absence of valid result**, không hard-code tên exception khi SDK chưa cam kết.
-- Fixture dùng **loopback và fixed thread pool**; chạy trong test cô lập. `close()` dọn HTTP server và executor; các tests cần bọc `try-with-resources`.
+- This is strictly an **HTTP fault injector**, not a server implementing MCP handshakes, capabilities, Streamable HTTP sessions, or SSE. It serves **raw HTTP/parser tests**; its `id=17` responses cannot stand in for a full MCP Server.
+- `TRUNCATED_JSON` here sends a **complete HTTP body with incomplete JSON**, useful for testing JSON parsing. To test a **socket severed mid-payload**, use a proxy/raw TCP fixture or close the stream before sending the declared byte count.
+- `DELAYED` returns a generic JSON-RPC structure that may not match the schema of whatever operation the MCP Client invoked; it tests **slowness**, not the `tools/call` contract.
+- `CONNECTION_CLOSED` lets you observe disconnects, though HTTP libraries may raise different exception types or retry under certain rules. Assert the **failure class and absence of a valid result** rather than hardcoding exception names unless guaranteed by the SDK.
+- The fixture uses **loopback and a fixed thread pool** inside isolated tests. `close()` stops the HTTP server and executor; wrap in `try-with-resources`.
 
-### 6.2. JUnit raw HTTP tests
+### 6.2. JUnit Raw HTTP Tests
 
-Đây là kiểm thử transport ở mức JDK `HttpClient`, **chưa phải kiểm thử MCP Java SDK**:
+These test transport at the JDK `HttpClient` level, **not yet the MCP Java SDK**:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -455,11 +455,11 @@ class FaultyMcpHttpEndpointTest {
 }
 ~~~
 
-**Ghi chú:** phụ thuộc Jackson/JUnit phải có trong project test. `HttpTimeoutException` là kỳ vọng ở JDK HTTP client với fixture delayed; khi thêm proxy, connection timeout hoặc SDK wrapper, exception cuối có thể bị bọc. Vì vậy test trên kiểm **JDK transport behavior**, còn `McpSyncClient`/`McpAsyncClient` integration cần test riêng với exception mapping của version đang dùng.
+**Notes:** Jackson/JUnit dependencies must exist in your test project. `HttpTimeoutException` is expected from JDK `HttpClient` on the delayed fixture; once proxies, connection timeouts, or SDK wrappers are added, the outer exception may be wrapped. Thus the test above checks **JDK transport behavior**, whereas `McpSyncClient`/`McpAsyncClient` integration requires separate tests against your version's exception mapping.
 
-### 6.3. Phản hồi JSON hợp lệ nhưng sai hợp đồng
+### 6.3. Valid JSON Yet Violating the Contract
 
-Đừng chỉ test JSON parser. Một server có thể trả:
+Do not test only JSON parsing. A server might return:
 
 ~~~json
 {
@@ -471,48 +471,48 @@ class FaultyMcpHttpEndpointTest {
 }
 ~~~
 
-JSON này **parse được**, nhưng không đúng schema `tools/list`. Contract test phải phát hiện sai kiểu `tools`, không coi “parse thành công” là MCP success.
+This JSON **parses cleanly**, yet violates the `tools/list` schema. Contract tests must catch the invalid `tools` type rather than treating "parse succeeded" as MCP success.
 
-## 7. Phản hồi hỏng: taxonomy và test oracles
+## 7. Malformed Responses: Taxonomy and Test Oracles
 
-Các trường hợp sau đều cần được phân biệt:
+All of the following cases must be kept distinct:
 
-| Failure | Fixture | Kết quả mong đợi |
+| Failure | Fixture | Expected Outcome |
 | --- | --- | --- |
-| JSON không parse | Thiếu `}` hoặc dấu quote | Protocol parse error, không dùng content |
-| JSON-RPC version sai | `"jsonrpc":"1.0"` | Reject/contract failure |
-| Sai response ID | Request `id=17`, response `id=18` | Không ghép nhầm với request 17 |
-| Thiếu `id` trong response | Response không có ID | Không coi là response hợp lệ cho request |
-| Có cả `result` và `error` | JSON-RPC response ambiguous | Reject theo JSON-RPC |
-| Cả `result` lẫn `error` đều thiếu | Response không đủ shape | Reject |
-| `tools/list` có `tools` kiểu string | Sai MCP schema | Contract failure |
-| `tools/call` `content` sai kiểu | `content` không là array | Contract failure |
-| `prompts/get` `messages` không hợp lệ | Role/content sai shape | Contract failure |
-| `resources/read` content sai | URI/MIME/blob/text không phù hợp | Contract failure |
-| UTF-8 không hợp lệ | Byte sequence malformed | Decoder/transport error |
-| Content-Type bất thường | Endpoint trả HTML thay vì MCP | Transport/protocol error |
-| Response body quá lớn | Nhiều MB hơn policy | Bounded receive/early rejection |
-| Notification có `id` | Server gửi event sai cấu trúc | Không ghép như RPC response |
-| Progress token lạ | Event không thuộc request | Ignore/quarantine và log an toàn |
-| Truncated HTTP stream | TCP close trước khi đủ bytes | Transport error; request outcome uncertain |
-| STDIO có banner/log | Dòng `Starting server...` trên stdout | Protocol parser không nhận như JSON-RPC |
+| Unparseable JSON | Missing `}` or quote | Protocol parse error, content unused |
+| Wrong JSON-RPC version | `"jsonrpc":"1.0"` | Rejected/contract failure |
+| Wrong response ID | Request `id=17`, response `id=18` | Never matched to request 17 |
+| Missing `id` in response | Response omits ID | Never treated as valid request response |
+| Both `result` and `error` present | Ambiguous JSON-RPC response | Rejected per JSON-RPC |
+| Both `result` and `error` absent | Incomplete response shape | Rejected |
+| `tools/list` has string `tools` | Invalid MCP schema | Contract failure |
+| `tools/call` `content` wrong type | `content` not an array | Contract failure |
+| `prompts/get` invalid `messages` | Bad role/content shape | Contract failure |
+| `resources/read` invalid content | Bad URI/MIME/blob/text | Contract failure |
+| Invalid UTF-8 | Malformed byte sequence | Decoder/transport error |
+| Unexpected Content-Type | Endpoint returns HTML instead of MCP | Transport/protocol error |
+| Oversized response body | More MB than policy allows | Bounded receive / early rejection |
+| Notification carrying `id` | Server sends malformed event | Never matched as RPC response |
+| Unknown progress token | Event belongs to no request | Ignored/quarantined and logged safely |
+| Truncated HTTP stream | TCP closes before all bytes arrive | Transport error; request outcome uncertain |
+| STDIO banner/logs | `Starting server...` on stdout | Protocol parser rejects as non-JSON-RPC |
 
-### 7.1. Phản hồi sai ID khi có nhiều calls đồng thời
+### 7.1. Mismatched Response IDs During Concurrent Calls
 
-Giả sử hai requests đang in-flight:
+Suppose two requests are in flight:
 
 ~~~text
-Client gửi:
+Client sends:
   id=17 -> get_order_status(A)
   id=18 -> get_order_status(B)
 
 Fault fixture:
-  Trả result của A nhưng id=18.
+  Returns A's result with id=18.
 ~~~
 
-Nếu client chỉ dựa thứ tự nhận thay vì correlation ID, nó có thể trả trạng thái đơn A cho người hỏi B — **lỗi dữ liệu nghiêm trọng**. Test phải chắc chắn các responses không bị swap hoặc cross-tenant leak. Một SDK đúng thường quản lý ID, nhưng integration test của application bridge vẫn phải kiểm rằng nó không tự tái sử dụng/copy responses sai.
+If a client relies on arrival order instead of correlation IDs, it could hand order A's status to caller B—a **critical data leak**. Tests must ensure responses are never swapped or leaked across tenants. While compliant SDKs manage IDs, integration tests on application bridges must still verify they never mis-cache or copy responses across calls.
 
-### 7.2. JSON-RPC notification không có ID
+### 7.2. JSON-RPC Notifications Have No ID
 
 ~~~json
 {
@@ -526,33 +526,33 @@ Nếu client chỉ dựa thứ tự nhận thay vì correlation ID, nó có th�
 }
 ~~~
 
-Đây là notification hợp lệ khi đúng contract, không phải response hoàn tất. Client không được coi progress 4/4 là bằng chứng `tools/call` thành công hoặc transaction đã commit.
+This is a valid notification per contract, not a completion response. Clients must not treat progress 4/4 as proof `tools/call` succeeded or a transaction committed.
 
-### 7.3. Tránh fake “thành công” khi parsing lỗi
+### 7.3. Avoid Fake "Success" on Parse Errors
 
-Đây là anti-pattern:
+Anti-pattern:
 
 ~~~java
-// KHÔNG LÀM:
+// DO NOT DO THIS:
 // try { return parseToolResponse(body); }
 // catch (Exception e) { return new ToolResult("OK"); }
 ~~~
 
-Khi response hỏng, **thông tin kết quả không xác thực được**. Adapter cần báo lỗi có cấu trúc, giữ correlation ID, không tạo kết quả success giả và không đưa raw exception stack trace/response chứa dữ liệu nhạy cảm vào model context.
+When a response is corrupted, **the outcome is unverifiable**. Adapters must report a structured error, preserve the correlation ID, never fabricate success, and never pass raw exception stack traces or sensitive response fragments into model context.
 
-## 8. Mô phỏng ngắt mạng ở Streamable HTTP
+## 8. Simulating Network Drops on Streamable HTTP
 
-Không có “một loại” mất mạng. Những điểm cắt khác nhau dẫn tới kết quả khác nhau:
+There is no single kind of "network outage". Cuts at different points produce different consequences:
 
-1. Không tìm thấy DNS/không kết nối TCP.
-2. TLS handshake lỗi hoặc chứng thư không hợp lệ.
-3. Connection đóng trước khi request được gửi đầy đủ.
-4. Proxy cắt sau khi request đã tới server nhưng **trước khi server phản hồi**.
-5. Streamable HTTP/SSE bị cắt giữa quá trình nhận nhiều events.
-6. Client có một MCP session ID cũ nhưng server đã restart và không còn session.
-7. Mạng hồi phục nhưng access token hoặc capabilities đã thay đổi.
+1. DNS failure / TCP connection refused.
+2. TLS handshake failure or invalid certificate.
+3. Connection closed before the request finishes sending.
+4. Proxy cuts connection after the request reached the server yet **before the server replied**.
+5. Streamable HTTP/SSE stream severed mid-delivery of multiple events.
+6. Client holds an old MCP session ID after the server restarted and lost sessions.
+7. Network recovers while access tokens or capabilities have changed.
 
-### 8.1. Sơ đồ packet loss/reset
+### 8.1. Packet Loss / Reset Diagram
 
 ~~~mermaid
 sequenceDiagram
@@ -562,25 +562,25 @@ sequenceDiagram
     C->>P: POST /mcp tools/call
     P->>S: Forward request
     S->>S: Execute handler
-    Note over P,S: Test bật TCP reset / cut response
+    Note over P,S: Test triggers TCP reset / cut response
     S-->>P: Result
     P--xC: Connection closed
-    Note over C: Outcome unknown, không suy chắc rollback
+    Note over C: Outcome unknown, never assume rollback
 ~~~
 
-**Cần phân biệt** cắt request trước khi server nhận với cắt response sau khi server xử lý. Hai trường hợp có thể giống nhau từ phía client, nhưng trạng thái side effect khác nhau hoàn toàn.
+**Distinguish** cutting the request before the server receives it from cutting the response after the server processed it. Both look identical from the client's viewpoint, yet their side-effect states are completely different.
 
-### 8.2. Công cụ tạo lỗi
+### 8.2. Fault-Injection Tools
 
-- **Toxiproxy**: proxy TCP và điều khiển latency, bandwidth, reset/connection cut theo API/phiên bản; phù hợp integration tests có TCP dependency.
-- **Linux `tc netem`**: delay/loss/reorder trên network namespace test riêng; yêu cầu quyền OS, không dùng trên host production.
-- **Testcontainers + proxy**: tạo MCP Server, database, proxy và network riêng trong CI nếu môi trường hỗ trợ.
-- **Custom Java HTTP server**: phù hợp trả status/malformed JSON/delay nhưng không mô phỏng toàn bộ real network stack.
-- **MockWebServer/WireMock**: phù hợp các HTTP responses có kiểm soát; chú ý cách streaming và actual SDK transport.
+- **Toxiproxy**: TCP proxy controlling latency, bandwidth, and resets/cuts via API; ideal for integration tests with TCP dependencies.
+- **Linux `tc netem`**: packet delay/loss/reordering inside an isolated test network namespace; requires OS privileges, never run on production hosts.
+- **Testcontainers + proxy**: spins up MCP Server, database, proxy, and isolated network in CI where supported.
+- **Custom Java HTTP server**: great for statuses/malformed JSON/delays, though does not emulate full TCP/network stacks.
+- **MockWebServer/WireMock**: great for scripted HTTP responses; watch streaming behavior and real SDK transport compatibility.
 
-Không assume cứ “đã dùng Toxiproxy” là **MCP protocol tương thích**: proxy chỉ làm biến đổi network behavior, còn MCP Server thật vẫn phải xử lý handshake, session và JSON-RPC.
+Never assume "we used Toxiproxy" implies **MCP protocol compatibility**: a proxy only alters network behavior, while a real MCP Server must still handle handshakes, sessions, and JSON-RPC.
 
-### 8.3. Pseudocode bài test ngắt response
+### 8.3. Response-Cut Test Pseudocode
 
 ~~~text
 start real MCP Streamable HTTP Server on isolated test port
@@ -600,42 +600,42 @@ assert in-flight and proxy connections eventually drain
 assert logs contain correlationId, not raw tokens/payloads
 ~~~
 
-Tên lệnh là **test workflow pseudocode**, không phải API Toxiproxy Java được bảo đảm. Tên toxic, cách xử lý close và việc request đã được server nhận khác theo version. Test nên quan sát **server-side handler counter/latch** để xác nhận điểm cắt đúng.
+These commands are **test workflow pseudocode**, not guaranteed Toxiproxy Java APIs. Toxic names, close handling, and request arrival timing vary by version. Tests should watch a **server-side handler counter/latch** to verify the exact cut point.
 
-### 8.4. Khôi phục kết nối
+### 8.4. Connection Recovery
 
-Sau network recovery, không mặc định MCP Client cũ còn session hợp lệ:
+After network recovery, never assume an old MCP Client still holds a valid session:
 
-- Kiểm lifecycle/reconnect semantics của transport/SDK.
-- Nếu cần, tạo client/session mới và chạy `initialize` lại.
-- Tải lại `tools/list`/`prompts/list`/`resources/list` khi cache không còn tin cậy.
-- Xác thực token/authorization của HTTP request mới.
-- Không tái sử dụng progress token hoặc request ID cũ làm chứng cứ operation còn sống.
-- Với write tool, **tra outcome đã commit** trước khi retry.
+- Follow transport/SDK lifecycle/reconnect semantics.
+- If needed, create a new client/session and rerun `initialize`.
+- Reload `tools/list`/`prompts/list`/`resources/list` when caches are no longer trustworthy.
+- Validate tokens/authorization on new HTTP requests.
+- Never reuse old progress tokens or request IDs as proof an operation is still alive.
+- For write tools, **check the committed outcome** before retrying.
 
-## 9. Kiểm thử STDIO: tiến trình, pipes và stdout
+## 9. Testing STDIO: Processes, Pipes, and Stdout
 
-Ở transport STDIO, một MCP Server thường được client khởi chạy dưới dạng child process. Không có kết nối TCP giữa hai tiến trình cục bộ theo cơ chế STDIO thông thường; tương đương của “mất kết nối” là **pipe bị đóng, EOF, child process chết hoặc reader/writer lỗi**.
+Over STDIO, an MCP Server is normally launched by the client as a child process. There is no TCP socket between local processes in standard STDIO; the equivalent of a "network drop" is **closed pipes, EOF, child process death, or reader/writer errors**.
 
-### 9.1. Các lỗi đặc trưng
+### 9.1. Characteristic Failures
 
-| Failure | Cách tạo trong test | Oracle |
+| Failure | How to Inject in Test | Oracle |
 | --- | --- | --- |
-| Executable không tồn tại | Đường dẫn test sai có chủ đích | Startup error, không treo mãi |
-| Process không có quyền chạy | Chạy file thiếu executable permission | Spawn failure có phân loại |
-| Server không đọc stdin | Child mở nhưng không consume | Initialize deadline/timeout |
-| Server không ghi stdout | Child chờ mãi | Timeout; cleanup process |
-| Server in banner stdout | `System.out.println` trước JSON-RPC | Parse/protocol error |
-| Server ghi logs stderr | Viết stderr giới hạn | Không phá JSON-RPC stdout |
-| Server crash trước initialize | Child exit nonzero ngay startup | Fail nhanh, không có phantom session |
-| Server crash giữa tool call | Force exit sau handler entry | Pending call fail, no hang |
-| Child đóng stdout nhưng chưa exit | Đóng stream | EOF/transport termination |
-| Parent không consume stderr | Child viết nhiều stderr | Test phát hiện pipe/backpressure deadlock |
-| Client shutdown | Đóng stream/terminate child | Không còn orphan process |
+| Missing executable | Intentionally invalid test path | Startup error, never hangs forever |
+| Missing execute permission | Run file lacking executable bit | Classified spawn failure |
+| Server ignores stdin | Child opens yet never reads | Initialize deadline/timeout |
+| Server never writes stdout | Child blocks indefinitely | Timeout; process cleanup |
+| Server prints banner to stdout | `System.out.println` before JSON-RPC | Parse/protocol error |
+| Server logs to stderr | Bounded writes to stderr | Does not break JSON-RPC stdout |
+| Server crashes before initialize | Child exits non-zero at startup | Fails fast, no phantom session |
+| Server crashes mid-tool-call | Force exit after handler entry | Pending call fails, no hang |
+| Child closes stdout without exiting | Close output stream | EOF/transport termination |
+| Parent skips draining stderr | Child writes heavy stderr | Test catches pipe/backpressure deadlock |
+| Client shutdown | Close stream / terminate child | Zero orphan processes remain |
 
-### 9.2. Một STDIO fault fixture Java đơn giản
+### 9.2. A Simple Java STDIO Fault Fixture
 
-Để thử **lỗi ở thời điểm bắt đầu**, có thể dùng một test child class (không phải MCP Server hợp lệ):
+To test **startup-phase faults**, use a test child class (not a valid MCP Server):
 
 ~~~java
 public final class BrokenStdioStartupFixture {
@@ -649,7 +649,7 @@ public final class BrokenStdioStartupFixture {
                 System.exit(23);
             }
             case "banner" -> {
-                // Có chủ đích làm bẩn protocol stream trong test.
+                // Intentionally pollutes the protocol stream in tests.
                 System.out.println("Starting example MCP server...");
                 System.out.flush();
                 System.exit(24);
@@ -667,9 +667,9 @@ public final class BrokenStdioStartupFixture {
 }
 ~~~
 
-Class này chỉ là **negative test fixture**. Không deploy nó làm MCP Server. Các tests `crash`, `banner`, `silent` xác minh client **phát hiện lỗi startup/initialize và dọn tiến trình**, không dùng để kiểm `tools/call` khi server đã initialized.
+This class is strictly a **negative test fixture**. Never deploy it as an MCP Server. The `crash`, `banner`, and `silent` modes verify the client **catches startup/initialize faults and cleans up the process**, not `tools/call` on an initialized server.
 
-### 9.3. Java kiểm soát tiến trình trong test harness
+### 9.3. Java Process Control in a Test Harness
 
 ~~~java
 import java.io.IOException;
@@ -692,7 +692,7 @@ final class StdioProcessProbe {
         try {
             if (!process.waitFor(2, TimeUnit.SECONDS)) {
                 throw new AssertionError(
-                        "Crash fixture không kết thúc trong deadline");
+                        "Crash fixture did not exit within deadline");
             }
             return process.exitValue();
         } finally {
@@ -707,85 +707,85 @@ final class StdioProcessProbe {
 }
 ~~~
 
-Đây là **harness tiến trình đơn giản** chỉ dành cho fixture vốn không đọc/ghi nhiều. Với server thật, cần **consume stdout/stderr có giới hạn**, quản lý process descendants và pipes để tránh deadlock. `Process.destroyForcibly()` nhắm process đó, **không bảo đảm dừng mọi child processes của nó**; khi test server tạo descendants, cần cơ chế OS/process-tree cleanup hoặc sandbox.
+This is a **minimal process harness** intended only for fixtures that do minimal I/O. For real servers, **consume stdout/stderr with bounded drains**, manage process descendants, and close pipes to avoid deadlocks. `Process.destroyForcibly()` targets only that process and **does not guarantee killing its child processes**; when a test server spawns descendants, use OS/process-tree cleanup or containers/sandboxes.
 
-### 9.4. Crash giữa tool call cần một fixture MCP Server thật
+### 9.4. Crashing Mid-Tool-Call Needs a Real MCP Server Fixture
 
-Sau khi `initialize` và `tools/list` đã thành công:
+After `initialize` and `tools/list` succeed:
 
 ~~~text
 Given:
-  MCP STDIO server fixture có tool "read_item"
-  Handler khi vào sẽ signal "started" qua test-controlled channel
-  Client đã initialize và gọi tools/call
+  MCP STDIO server fixture exposing tool "read_item"
+  Handler signals "started" via a test-controlled channel on entry
+  Client has initialized and invoked tools/call
 
 When:
-  Test harness nhận "started"
-  Harness dừng child process hoặc kích hoạt controlled crash
+  Test harness receives "started"
+  Harness terminates child process or triggers controlled crash
 
 Then:
-  Pending call kết thúc bằng transport/process failure trong deadline
+  Pending call terminates with transport/process failure within deadline
   No fabricated CallToolResult success
-  Pipes/process resources được cleanup
-  Client chỉ restart theo policy có giới hạn, không loop vô hạn
+  Pipes/process resources are cleaned up
+  Client restarts only under a bounded policy, never looping endlessly
 ~~~
 
-Đây là **pseudocode test workflow**. Dùng kênh điều khiển riêng (test IPC, marker file trong temp dir hoặc HTTP test-only control endpoint) để signal handler entry; **không in signal lên MCP stdout**, vì chính điều đó sẽ làm hỏng test.
+This is **test workflow pseudocode**. Use a separate control channel (test IPC, marker file in temp dir, or test-only HTTP control endpoint) to signal handler entry; **never print that signal onto MCP stdout**, as that would invalidate the test.
 
-## 10. Server dừng đột ngột: bốn thời điểm khác nhau
+## 10. Sudden Server Stops: Four Distinct Timing Windows
 
-| Thời điểm crash | Rủi ro | Kỳ vọng |
+| Crash Timing | Risk | Expectation |
 | --- | --- | --- |
-| Trước initialize | Client chưa có session hợp lệ | Startup failure, không gửi tool |
-| Sau initialize trước request | Catalog/session cũ không còn dùng được | Detect EOF/reconnect và refresh |
-| Giữa read-only tool | Chưa nhận kết quả | Timeout/failure; retry có kiểm soát |
-| Sau write commit trước response | Side effect đã tồn tại nhưng client không biết | Không retry mù, reconcile/idempotency |
+| Before initialize | Client lacks a valid session | Startup failure, zero tool calls sent |
+| After initialize, before request | Old catalog/session no longer usable | Detect EOF/reconnect and refresh |
+| Mid-read-only tool | Result never received | Timeout/failure; controlled retry |
+| After write commit, before response | Side effect exists yet client is unaware | No blind retry; reconcile/idempotency |
 
-### 10.1. Không mặc định server restart là continuation
+### 10.1. Never Assume a Server Restart Is a Continuation
 
-Một server STDIO mới không tự giữ state trong memory của process cũ; một MCP Server HTTP restart cũng có thể mất session/caches. Khi client reconnect:
+A fresh STDIO server process does not retain in-memory state from the dead process; a restarted HTTP MCP Server may likewise lose sessions/caches. When the client reconnects:
 
-- Tạo lại handshake/capabilities theo version.
-- Tải lại catalog nếu cần.
-- Không tự ghép response mới với request IDs cũ.
-- Không tiếp tục gửi progress cho operation đã không còn biết trạng thái.
-- Các long-running jobs phải dựa trên **durable job IDs** nếu cần tồn tại qua restart.
+- Re-run handshake/capabilities per version.
+- Reload catalogs if needed.
+- Never correlate new responses against old request IDs.
+- Stop sending progress for operations whose state is no longer known.
+- Long-running jobs must rely on **durable job IDs** if they must survive restarts.
 
-### 10.2. Restart backoff và giới hạn
+### 10.2. Restart Backoff and Caps
 
-Nếu STDIO Server crash ngay startup mà client liên tục restart không delay:
+If a STDIO Server crashes immediately at startup while the client restarts nonstop with zero delay:
 
 ~~~text
 Crash -> restart -> crash -> restart -> ...
 ~~~
 
-ứng dụng có thể làm cạn CPU, logs, memory hoặc bị rate-limit từ downstream. Áp dụng:
+the app can burn CPU, logs, and memory, or trigger downstream rate limits. Enforce:
 
-- Retry/restart budget hữu hạn.
+- A finite retry/restart budget.
 - Exponential backoff + jitter.
-- Circuit breaker/cooldown cho dependency không khỏe khi phù hợp.
-- Alert sau một ngưỡng thất bại, không ẩn nguyên nhân.
-- Tắt auto-restart đối với lỗi cấu hình cố định (thiếu binary, sai credentials).
+- Circuit breakers/cooldowns for unhealthy dependencies where appropriate.
+- Alerts beyond a failure threshold without hiding root causes.
+- Disable auto-restart on permanent configuration errors (missing binary, bad credentials).
 
-Không ép OPEN breaker vì business error; không dùng restart để xử lý HTTP 403 hay tool `isError=true` do input không hợp lệ.
+Never force a breaker OPEN on business errors; never restart a server to "fix" HTTP 403 or `isError=true` caused by invalid input.
 
-### 10.3. Kiểm crash không để lại dữ liệu sai
+### 10.3. Verifying Crashes Leave No Corrupted Data
 
-Một integration test nên có **test database** với transaction thật hoặc fake backend ghi commit marker. Khi kill process ở nhiều checkpoints:
+An integration test should use a **test database** with real transactions or a fake backend recording commit markers. When killing the process at multiple checkpoints:
 
 ~~~text
-checkpoint A: trước khi validate request
-checkpoint B: sau validate, trước transaction
-checkpoint C: trước commit
-checkpoint D: sau commit, trước MCP response
-checkpoint E: sau khi response đã gửi đầy đủ
+checkpoint A: before validating request
+checkpoint B: after validation, before transaction
+checkpoint C: before commit
+checkpoint D: after commit, before MCP response
+checkpoint E: after full response was sent
 ~~~
 
-Với mỗi checkpoint, kiểm backend state. Nếu state ở D là “đã commit”, client không thể suy “failed action” chỉ vì socket/pipe đứt. Đây là phần quan trọng nhất của failure testing với tools có side effects.
+At each checkpoint, inspect backend state. If state at D is "committed", the client cannot assume "failed action" just because the socket/pipe broke. This is the single most critical check in failure testing for side-effecting tools.
 
-## 11. Kiểm thử tích hợp Spring AI MCP Client
+## 11. Spring AI MCP Client Integration Testing
 
-Một luồng Spring AI thường có:
+A typical Spring AI flow looks like:
 
 ~~~text
 ChatClient
@@ -797,9 +797,9 @@ ChatClient
   -> CallToolResult or failure
 ~~~
 
-Với failure tests, bạn cần **biết cụ thể lời gọi đã đi qua callback nào**. Nếu ứng dụng có 2 connections và cùng tool name `search`, không gắn fault vào một server rồi quan sát response từ server khác để kết luận test PASS.
+In failure tests, you must **know exactly which callback carried the call**. If the app has two connections both exposing `search`, never inject a fault on one server while observing a response from the other and declare PASS.
 
-### 11.1. Cấu hình minh họa
+### 11.1. Illustrative Configuration
 
 ~~~yaml
 spring:
@@ -815,11 +815,11 @@ spring:
               url: http://127.0.0.1:18081/mcp
 ~~~
 
-`127.0.0.1:18081` và `request-timeout` ở đây là **ví dụ**, không nên cố định trong CI. Khi code thật, dùng cổng do fixture/proxy cấp, inject URL vào application context hoặc dynamic properties trước khi tạo client. Cấu trúc properties và ý nghĩa timeout cần xác minh với Spring AI starter version.
+`127.0.0.1:18081` and `request-timeout` here are **examples** and must not be hardcoded in CI. In real code, use ports assigned by fixtures/proxies, injecting URLs into the application context or dynamic properties before client creation. Verify property names and timeout semantics against your Spring AI starter version.
 
-### 11.2. Test SDK Client không phụ thuộc ChatClient
+### 11.2. Testing the SDK Client Without ChatClient
 
-Trước khi thử model:
+Before testing the model layer:
 
 ~~~text
 start MCP Server fixture
@@ -836,11 +836,11 @@ client.close() (or version-specific lifecycle close)
 stop fixture and release ports/processes
 ~~~
 
-Đây là **pseudocode**, vì các method overload/close API thay đổi theo version. Đảm bảo initialization diễn ra **trước khi kích hoạt lỗi** nếu mục tiêu là test tools/call; ngược lại bạn sẽ chỉ test handshake failure.
+This is **pseudocode**, as method overloads and close APIs change across versions. Ensure initialization finishes **before triggering the fault** when testing `tools/call`; otherwise you only test handshake failure.
 
-### 11.3. Test ChatClient bridge dùng stub model
+### 11.3. Testing the ChatClient Bridge with a Stub Model
 
-LLM thật có thể chọn tool khác, không gọi tool hoặc gọi nhiều lần tùy ngữ cảnh, khiến fault test thiếu ổn định. **Stub model** nên phát ra một tool call xác định:
+A live LLM may choose another tool, skip tool calling, or retry calls depending on context, making fault tests unstable. A **stub model** should emit a deterministic tool call:
 
 ~~~text
 model output:
@@ -857,38 +857,38 @@ expected application outcome:
   trace says MCP_PROTOCOL_INVALID_RESPONSE
 ~~~
 
-Test này chứng minh **tích hợp từ model tool-calling tới MCP Client** mà không cần gọi model provider ngoài. Với các API test của Spring AI, hãy dùng model stub/fixtures đúng version. Không tự cho rằng `ChatClient` luôn xử lý mọi exception theo một fallback có sẵn.
+This proves **integration from model tool-calling to the MCP Client** without calling an external model provider. Use Spring AI test stubs/fixtures appropriate to your version. Never assume `ChatClient` automatically turns every exception into a built-in safe fallback.
 
-### 11.4. Kiểm tool callback không bị bypass
+### 11.4. Verifying Tool Callbacks Are Not Bypassed
 
-Nếu ứng dụng đặt circuit breaker, bulkhead hoặc guard tại một `GuardedMcpToolCallback`, integration test cần chứng minh `ChatClient` thực sự dùng callback **đã bọc guard**, không phải một callback thô do auto-config cũng cung cấp. Đo số requests tới server khi breaker OPEN: nếu vẫn tăng, guard không được wired đúng.
+If your application wraps callbacks with a circuit breaker, bulkhead, or guard such as `GuardedMcpToolCallback`, integration tests must prove `ChatClient` actually invokes the **guarded** callback rather than an unwrapped callback registered by auto-configuration. Measure requests hitting the server while the breaker is OPEN: if counts still rise, the guard is miswired.
 
-## 12. Retry policy và idempotency khi có sự cố
+## 12. Retry Policies and Idempotency During Outages
 
-Không có một chiến lược retry phù hợp với mọi MCP methods.
+No single retry strategy fits every MCP method.
 
-| Operation | Sau timeout/network reset | Lý do |
+| Operation | After Timeout / Network Reset | Reason |
 | --- | --- | --- |
-| `tools/list` | Có thể retry có giới hạn | Discovery thường không side effect |
-| `resources/read` | Có thể retry nếu policy cho phép | Đọc, nhưng cần freshness/auth |
-| `prompts/get` | Có thể retry khi deterministic | Template có thể phụ thuộc dữ liệu/tenant |
-| `get_order_status` | Có thể retry có giới hạn | Read-only theo domain contract |
-| `create_return_request` | Chỉ khi có idempotency/reconciliation | Có side effect |
-| `approve_refund` | Tránh retry tự động | Rủi ro tài chính và approval |
+| `tools/list` | Bounded retries allowed | Discovery is normally side-effect-free |
+| `resources/read` | Retriable if policy permits | Read-only, though check freshness/auth |
+| `prompts/get` | Retriable when deterministic | Templates may depend on tenant/data |
+| `get_order_status` | Bounded retries allowed | Read-only per domain contract |
+| `create_return_request` | Only with idempotency/reconciliation | Has side effects |
+| `approve_refund` | Avoid automatic retries | Financial and approval risk |
 
-### 12.1. “At least once” không đồng nghĩa “exactly once”
+### 12.1. "At Least Once" Does Not Mean "Exactly Once"
 
-Khi một client gửi retry, server có thể nhận **nhiều attempts**. Một MCP request ID hoặc progressToken không tự là **business idempotency key**. Nếu tool ghi dữ liệu, idempotency key cần được bind với:
+When a client retries, the server may receive **multiple attempts**. An MCP request ID or `progressToken` is not a **business idempotency key**. For write tools, an idempotency key must be bound to:
 
-- Actor/tenant đã xác thực.
-- Operation name và normalized payload.
+- Authenticated actor/tenant.
+- Operation name and normalized payload.
 - Business object/transaction.
-- Kết quả đã commit hoặc trạng thái đang xử lý.
-- Thời gian lưu record tương thích retry window.
+- Committed outcome or in-progress state.
+- Retention window covering the retry window.
 
-Không coi chuỗi key do model tạo ra là bằng chứng authorization.
+Never treat a key string generated by the model as proof of authorization.
 
-### 12.2. Test duplication sau mất response
+### 12.2. Testing Duplication After Lost Responses
 
 ~~~text
 given:
@@ -906,23 +906,23 @@ then:
   no second mutation or double charge
 ~~~
 
-Đối với read-only requests, retry vẫn phải tôn trọng concurrency limits, deadline và rate limits. Hai tầng tự retry chồng lên nhau có thể gây **retry storm** khi server vừa phục hồi.
+Even read-only retries must respect concurrency limits, deadlines, and rate limits. Stacking two independent retry layers can trigger a **retry storm** right as the server recovers.
 
-### 12.3. Khi nào tuyệt đối không thử lại?
+### 12.3. When Must You Never Retry?
 
-- Invalid arguments/schema hay unknown method/tool name mà không có version negotiation/correction.
-- HTTP 401/403 mà chưa khôi phục credentials/scope hợp lệ; không dùng service account mạnh hơn để “sửa”.
-- Business state denied như “đơn không đủ điều kiện”.
-- Write operation không có idempotency và không thể xác minh outcome.
-- Caller đã hủy yêu cầu hoặc user approval đã hết hạn.
+- Invalid arguments/schema or unknown method/tool name without version negotiation/fix.
+- HTTP 401/403 without restoring valid credentials/scopes; never escalate to a stronger service account to "fix" it.
+- Business state denials such as "order ineligible".
+- Write operations lacking idempotency and outcome verification.
+- Caller-cancelled requests or expired user approvals.
 
-Đừng dùng server khác có tool name trùng để vượt qua một quyết định bảo mật hoặc ranh giới dữ liệu.
+Never fail over to another server sharing the same tool name to bypass a security decision or data boundary.
 
-## 13. Circuit breaker, bulkhead và fault injection
+## 13. Circuit Breakers, Bulkheads, and Fault Injection
 
-Integration fault tests là cơ hội kiểm tra các resilience guards **đã có hiệu lực thực**, không chỉ tồn tại trong YAML/annotation.
+Fault integration tests verify that resilience guards are **actually active**, not merely sitting in YAML or annotations.
 
-### 13.1. Ví dụ tình huống
+### 13.1. Example Scenario
 
 ~~~text
 orders-mcp:
@@ -940,39 +940,39 @@ test:
   catalog calls still succeed within their SLO
 ~~~
 
-**Ngưỡng là ví dụ**. Circuit breaker không nên mở do `isError:true` nghiệp vụ, JSON Schema invalid, HTTP 401/403 hay `BulkheadFullException` cục bộ nếu policy chỉ đo sức khỏe server. Bọc đúng invocation boundary; không tạo breaker mới cho mỗi call.
+**Thresholds are illustrative.** A circuit breaker must not open on business `isError:true`, invalid JSON Schema, HTTP 401/403, or local `BulkheadFullException` if policy tracks only server health. Wrap the right invocation boundary; never instantiate a fresh breaker per call.
 
-### 13.2. Test full/timeout cleanup
+### 13.2. Testing Saturation/Timeout Permit Cleanup
 
-Với semaphore bulkhead cap 4:
+For a semaphore bulkhead capped at 4:
 
-1. Đưa 4 read-only calls vào server và giữ chúng ở latch.
-2. Gửi call thứ 5; nếu `maxWaitDuration=0`, kiểm fail fast.
-3. Cắt connection của một trong 4 calls.
-4. Giải phóng latch/đợi cleanup.
-5. Kiểm số available permits trở lại đúng giá trị, không bị leak.
+1. Send 4 read-only calls to the server and hold them on a latch.
+2. Send a 5th call; with `maxWaitDuration=0`, verify it fails fast.
+3. Cut the connection of one of the 4 calls.
+4. Release the latch and await cleanup.
+5. Verify available permits return to the exact baseline without leaking.
 
-Một SDK future đã timeout không tự chứng minh backend task dừng; nhưng **client bulkhead permit** phải được quản lý theo contract của decorator. Nếu permit không trả về khi pipeline đã terminate, các requests sau sẽ bị từ chối mãi.
+A timed-out SDK future does not guarantee the backend task stopped, yet **client bulkhead permits** must follow the decorator's contract. If permits fail to release when a pipeline terminates, subsequent requests stay blocked forever.
 
-### 13.3. Nhiều replicas
+### 13.3. Multiple Replicas
 
-Giới hạn concurrency trong một JVM không tương đương giới hạn toàn hệ thống. Nếu 5 replicas × 4 permits, downstream có thể thấy **20** requests đồng thời. Test capacity cần tính tổng instances hoặc thêm server-side admission controls.
+A concurrency cap inside one JVM is not a global system cap. With 5 replicas × 4 permits, downstream can see **20** concurrent requests. Capacity tests must account for replica totals or add server-side admission controls.
 
-## 14. Phản hồi lỗi cho ChatClient và người dùng
+## 14. Error Responses to ChatClient and Users
 
-Một ứng dụng AI không nên giấu rằng dữ liệu cần xác minh hiện không có sẵn. Ví dụ khi `get_order_status` timeout:
+An AI application must never hide the fact that required data could not be verified. For example, when `get_order_status` times out:
 
-> Không thể xác minh trạng thái đơn hàng ở thời điểm này do dịch vụ tra cứu chưa phản hồi. Tôi chưa có bằng chứng đơn đã giao hoặc được hoàn tiền; vui lòng thử lại sau hoặc tra cứu trạng thái từ kênh chính thức.
+> Unable to verify order status right now because the lookup service did not respond. I have no confirmation that the order has been delivered or refunded; please try again later or check through an official channel.
 
-Đó là **degraded mode trung thực**. Tránh:
+That is **honest degraded mode**. Avoid:
 
-- Tự suy “đơn đã giao” từ thông tin cũ không có nguồn.
-- Đưa raw stack trace, bearer token, connection URL nội bộ hoặc SQL vào prompt.
-- Tự động gọi một tool ghi dữ liệu khác để “sửa” lỗi tool đọc.
-- Chuyển sang MCP Server khác có dữ liệu tenant/authorization khác.
-- Trả “đã hoàn tất” khi response đã bị cắt và trạng thái nghiệp vụ chưa rõ.
+- Guessing "the order was delivered" from stale unverified context.
+- Injecting raw stack traces, bearer tokens, internal connection URLs, or SQL into prompts.
+- Automatically calling another write tool to "compensate" for a failed read tool.
+- Switching to a different MCP Server holding different tenant/authorization scopes.
+- Claiming "completed" when the response was severed and business state is unknown.
 
-### 14.1. Error taxonomy phía ứng dụng
+### 14.1. Application-Side Error Taxonomy
 
 ~~~text
 MCP_CONNECTION_FAILED
@@ -987,65 +987,65 @@ MCP_LOCAL_OVERLOAD
 MCP_UNKNOWN_WRITE_OUTCOME
 ~~~
 
-Đây là **application error categories**, không phải các mã JSON-RPC chuẩn. Mỗi category nên có:
+These are **application error categories**, not standard JSON-RPC codes. Each category should define:
 
-- Log/metric và correlation ID.
-- Message an toàn cho user/model.
-- Retry policy hoặc “no retry”.
-- Cách cleanup/reconnect.
-- Dấu hiệu side effect có thể đã xảy ra.
+- Log/metric emission and correlation ID.
+- Safe message for the user/model.
+- Retry policy or "no retry".
+- Cleanup/reconnect behavior.
+- Indicator of possible side effects.
 
-### 14.2. Phân loại ở tầng đúng
+### 14.2. Classify at the Right Layer
 
-HTTP 503 không phải MCP `isError:true`. Socket EOF không phải JSON-RPC error object. JSON parse thất bại không phải nghiệp vụ “order not found”. Một adapter rõ ràng sẽ không biến **thất bại hạ tầng** thành **dữ liệu nghiệp vụ âm tính**.
+HTTP 503 is not MCP `isError:true`. A socket EOF is not a JSON-RPC error object. A JSON parse failure is not business "order not found". A clean adapter never turns **infrastructure failures** into **negative business facts**.
 
-## 15. Bảo mật trong kiểm thử sự cố
+## 15. Security During Failure Testing
 
-Fault injection có thể vô tình tạo ra những hành vi nguy hiểm, ngay cả trong môi trường test:
+Fault injection can accidentally create dangerous side effects even in test environments:
 
-- Server fixture ghi log toàn bộ `Authorization` header/token khi ném lỗi.
-- Core dump chứa secrets trong memory.
-- Test cắt network trên máy dùng chung làm gián đoạn dịch vụ khác.
-- Test kill bằng PID không xác định, dừng nhầm process của người dùng.
-- Retry tool ghi chạy trên database không được reset.
-- Test prompt injection dùng dữ liệu riêng thật để “kiểm leak”.
-- Proxy ghi lại đầy đủ request/response chứa PII.
+- A server fixture logging full `Authorization` headers/tokens on exception.
+- Core dumps retaining secrets in memory.
+- Tests cutting network access on a shared machine and disrupting other services.
+- Tests killing by ambiguous PID/name and stopping user processes.
+- Retrying write tools against an unreset database.
+- Prompt-injection tests using real private data to "check leaks".
+- Proxies logging full requests/responses containing PII.
 
-### 15.1. Quy tắc bắt buộc
+### 15.1. Mandatory Rules
 
-1. Dùng **isolated test ports, processes, containers và fake credentials**.
-2. Khi kill process, giữ `ProcessHandle` hoặc container ID **do chính test tạo**, không dùng tìm process theo tên rồi kill hàng loạt.
-3. Không thay đổi firewall/route trên host production; với network emulation dùng namespace/container riêng.
-4. Với HTTP authentication, phải kiểm 401/403 còn hiệu lực sau reconnect.
-5. Không dùng `Mcp-Session-Id` như access token; session identity không cấp quyền.
-6. Với STDIO, stdout chỉ dành cho MCP, stderr logs cần redaction.
-7. Sau test, xác nhận không còn ports, child processes, proxy toxics hay test credentials bị giữ.
-8. Không log full user prompts/tool results hoặc raw bearer tokens trong report.
+1. Use **isolated test ports, processes, containers, and fake credentials**.
+2. When killing processes, track the exact `ProcessHandle` or container ID **created by the test**—never grep by process name and kill indiscriminately.
+3. Never modify firewall/routing rules on production hosts; use isolated namespaces/containers for network emulation.
+4. For HTTP auth, verify 401/403 remains enforced after reconnects.
+5. Never treat `Mcp-Session-Id` as an access token; session identity grants zero authorization.
+6. For STDIO, reserve stdout strictly for MCP and redact stderr logs.
+7. After tests, verify zero stray ports, child processes, proxy toxics, or test credentials remain.
+8. Never log full user prompts, tool results, or raw bearer tokens in reports.
 
-### 15.2. Test failover không được bypass authorization
+### 15.2. Failover Tests Must Never Bypass Authorization
 
-Nếu một MCP Server lỗi, không được tự gửi tool call sang server khác chỉ vì có cùng tên `search`. Server đích phải được chọn theo **trusted connection/tool mapping**, token audience phù hợp và quyền actor/tenant. Failure tests cần bao gồm **trường hợp fallback bị chặn** khi quyền không cho phép.
+If one MCP Server fails, never forward the tool call to another server merely because both expose `search`. Target servers must be chosen by **trusted connection/tool mapping**, matching token audience, and actor/tenant permissions. Failure tests must include **blocked failover cases** when permissions forbid it.
 
-## 16. Quan sát gì khi fault injection diễn ra?
+## 16. What to Observe During Fault Injection
 
-Để test không chỉ “đỏ/xanh” mà còn hỗ trợ điều tra, cần ít nhất:
+To make tests useful for root-cause analysis rather than just "red/green", record at least:
 
-| Quan sát | Tại sao cần? |
+| Observation | Why Needed |
 | --- | --- |
-| Correlation ID/user request ID | Nối ChatClient với MCP operation |
-| MCP connection/transport | Biết server nào, STDIO hay HTTP |
+| Correlation ID / user request ID | Links `ChatClient` turns to MCP operations |
+| MCP connection/transport | Identifies server, STDIO vs. HTTP |
 | Phase | Launch, initialize, list, call, response, reconnect |
 | Failure class | Timeout, EOF, parse error, crash, auth, business |
-| Attempt number | Phát hiện retry amplification |
-| Request/operation type | Read-only hay có side effect |
-| Deadline budget | Phát hiện chờ quá lâu |
-| Active in-flight calls | Phát hiện leaks hoặc overload |
-| Circuit/bulkhead state | Biết guards có tác dụng |
-| Server-side receive/commit counters | Chứng minh request đã tới và side effect |
-| Process exit code/HTTP status | Phân biệt crash/process với protocol |
-| Reconnect and cleanup result | Chứng minh recovery không rò tài nguyên |
+| Attempt number | Catches retry amplification |
+| Request/operation type | Read-only vs. side-effecting |
+| Deadline budget | Catches excessive waits |
+| Active in-flight calls | Catches leaks or overload |
+| Circuit/bulkhead state | Proves guards engaged |
+| Server-side receive/commit counters | Proves request arrival and side effects |
+| Process exit code / HTTP status | Separates crashes/HTTP from protocol |
+| Reconnect and cleanup result | Proves recovery leaked no resources |
 
-### 16.1. Một bản ghi trace mẫu
+### 16.1. Sample Trace Record
 
 ~~~json
 {
@@ -1063,11 +1063,11 @@ Nếu một MCP Server lỗi, không được tự gửi tool call sang server k
 }
 ~~~
 
-Đây là **dữ liệu ví dụ** chứ không phải schema log chuẩn MCP. Không đưa token, request arguments riêng tư hoặc toàn bộ tool result vào logs.
+This is **example data**, not a standard MCP log schema. Never place tokens, private request arguments, or full tool results into logs.
 
-### 16.2. Metrics và alert
+### 16.2. Metrics and Alerts
 
-Các metric khái niệm:
+Conceptual metrics:
 
 ~~~text
 mcp_requests_total{connection,operation,outcome}
@@ -1079,11 +1079,11 @@ mcp_protocol_invalid_total{connection,reason}
 mcp_unknown_write_outcome_total{operation}
 ~~~
 
-Đây là **nhãn metric do ứng dụng có thể định nghĩa**, không phải tên mặc định cam kết của Spring AI/MCP SDK. Tags phải low-cardinality; không gắn `orderId`/email/access token để tránh lộ dữ liệu và bùng nổ metrics.
+These are **application-definable metric labels**, not default names guaranteed by Spring AI/MCP SDK. Keep tags low-cardinality; never attach `orderId`, emails, or access tokens to avoid data leaks and cardinality explosions.
 
-### 16.3. Kiểm server có thực sự nhận request?
+### 16.3. Did the Server Actually Receive the Request?
 
-Một HTTP response timeout không cho biết request có tới server hay không. Test backend có thể dùng **handler-entry counter** và **commit counter** khác nhau:
+An HTTP response timeout alone does not tell you whether the request reached the server. Test backends can maintain separate **handler-entry** and **commit** counters:
 
 ~~~text
 client sent = 1
@@ -1092,75 +1092,75 @@ database committed = 1
 client received successful response = 0
 ~~~
 
-Trường hợp này phải được ghi là **unknown client outcome, committed server-side**. Một test chỉ assert timeout sẽ bỏ sót lỗi lặp dữ liệu khi retry.
+This case must be recorded as **unknown client outcome, committed server-side**. A test asserting only timeout misses duplicate-write bugs on retry.
 
-## 17. Ma trận kiểm thử tích hợp và lỗi có thể tái hiện
+## 17. Reproducible Integration and Failure Test Matrix
 
-| ID | Transport / pha | Tình huống | Kỳ vọng |
+| ID | Transport / Phase | Scenario | Expectation |
 | --- | --- | --- | --- |
-| F01 | STDIO startup | Executable không tồn tại | Fail nhanh, không process rò |
-| F02 | STDIO startup | Process exit nonzero trước initialize | Có startup/process error |
-| F03 | STDIO startup | Child không phản hồi initialize | Timeout bounded, cleanup |
-| F04 | STDIO startup | Banner trên stdout | Parse/protocol failure, không silent success |
-| F05 | STDIO runtime | Server ghi logs stderr | JSON-RPC stdout vẫn hợp lệ |
-| F06 | STDIO runtime | Đóng stdout giữa `tools/call` | Pending call kết thúc bằng lỗi |
-| F07 | STDIO runtime | Process chết sau handler entry | EOF/process failure, không hang |
-| F08 | STDIO runtime | Process chết sau write commit | Không retry mù; kiểm DB state |
-| F09 | STDIO shutdown | Child process không tự thoát | Cleanup bounded, cảnh báo |
-| F10 | STDIO restart | Crash loop | Backoff và budget hữu hạn |
-| F11 | HTTP connect | Port không có listener | Connection failure trong deadline |
-| F12 | HTTP connect | DNS/TLS failure giả lập | Không gửi dữ liệu nhạy cảm; phân loại |
-| F13 | HTTP initialize | Response không đến | Initialize timeout |
-| F14 | HTTP initialize | Sai capabilities/protocol | Contract/negotiation failure |
-| F15 | HTTP `tools/list` | JSON thiếu dấu đóng | Reject malformed JSON |
-| F16 | HTTP `tools/list` | `tools` sai kiểu | Reject schema-invalid result |
-| F17 | HTTP `tools/call` | HTTP 503 | Infra failure, retry policy bounded |
-| F18 | HTTP `tools/call` | Response delay vượt timeout | Timeout, cleanup |
-| F19 | HTTP `tools/call` | Disconnect trước gửi request | No success, controlled failure |
-| F20 | HTTP `tools/call` | Disconnect sau server nhận | Outcome uncertain, không đoán |
-| F21 | HTTP `tools/call` | Response mất sau commit | Idempotency không tạo duplicate |
-| F22 | HTTP stream | SSE/event stream ngắt | Session/stream recovery theo SDK |
-| F23 | HTTP session | Server restart mất session | Detect stale session, reinitialize |
-| F24 | Both JSON-RPC | Wrong response ID | Không ghép nhầm hai calls |
-| F25 | Both JSON-RPC | Response có cả `result`/`error` | Reject |
-| F26 | Both JSON-RPC | Notification có ID bất hợp lệ | Không coi như tool response |
-| F27 | Both JSON-RPC | Tool `isError:true` hợp lệ | Classified tool-level, không parse failure |
-| F28 | Both JSON-RPC | `prompts/get` content role sai | Contract failure |
-| F29 | Both JSON-RPC | `resources/read` blob/MIME sai | Contract failure |
-| F30 | Both | Response vượt max bytes | Bounded receive/rejection |
-| F31 | Both | Hai calls đồng thời, response ID đảo | Không leak chéo dữ liệu |
-| F32 | Both | Client timeout, server vẫn chạy | Không nói server chắc chắn rollback |
-| F33 | Both | Retry read-only lỗi tạm | Có budget/backoff, không storm |
-| F34 | Both | Retry write thiếu idempotency | Không auto retry |
-| F35 | Both | Authorization 401/403 | Không bypass hoặc mở breaker sai |
-| F36 | Both | Bulkhead full | Fail fast/short wait, permits được trả |
-| F37 | Both | Breaker OPEN | Không gửi downstream request |
-| F38 | Both | Một connection lỗi, connection khác khỏe | Fault isolation, khác SLO |
-| F39 | Both | Reconnect thành công | Capabilities/catalog được refresh |
-| F40 | Both | Client/fixture close | Không rò ports/threads/processes |
-| F41 | HTTP auth | Token hết hạn khi reconnect | Request mới vẫn phải kiểm token |
-| F42 | Both security | Kết quả lỗi chứa secrets | Bị lọc/redact trước model/log |
-| F43 | Both | Model/tool gọi sai schema | Không retry vô hạn vì invalid params |
-| F44 | Both | Long-running progress đạt 100% rồi crash | Chỉ final response/DB state xác nhận outcome |
+| F01 | STDIO startup | Executable does not exist | Fails fast, zero leaked processes |
+| F02 | STDIO startup | Process exits non-zero before initialize | Produces startup/process error |
+| F03 | STDIO startup | Child ignores initialize | Bounded timeout, cleanup |
+| F04 | STDIO startup | Banner printed to stdout | Parse/protocol failure, no silent success |
+| F05 | STDIO runtime | Server logs to stderr | JSON-RPC stdout remains valid |
+| F06 | STDIO runtime | Stdout closed mid-`tools/call` | Pending call fails with error |
+| F07 | STDIO runtime | Process dies after handler entry | EOF/process failure, no hang |
+| F08 | STDIO runtime | Process dies after write commit | No blind retry; inspect DB state |
+| F09 | STDIO shutdown | Child process refuses to exit | Bounded cleanup, warning emitted |
+| F10 | STDIO restart | Crash loop | Backoff and finite budget |
+| F11 | HTTP connect | Port has no listener | Connection failure within deadline |
+| F12 | HTTP connect | Simulated DNS/TLS failure | Sends no sensitive data; classified |
+| F13 | HTTP initialize | Response never arrives | Initialize timeout |
+| F14 | HTTP initialize | Wrong capabilities/protocol | Contract/negotiation failure |
+| F15 | HTTP `tools/list` | JSON missing closing brace | Rejects malformed JSON |
+| F16 | HTTP `tools/list` | Wrong type for `tools` | Rejects schema-invalid result |
+| F17 | HTTP `tools/call` | HTTP 503 | Infra failure, bounded retry policy |
+| F18 | HTTP `tools/call` | Response delay exceeds timeout | Timeout, cleanup |
+| F19 | HTTP `tools/call` | Disconnect before sending request | No success, controlled failure |
+| F20 | HTTP `tools/call` | Disconnect after server receives | Uncertain outcome, no guessing |
+| F21 | HTTP `tools/call` | Response lost after commit | Idempotency prevents duplicates |
+| F22 | HTTP stream | SSE/event stream interrupted | Session/stream recovery per SDK |
+| F23 | HTTP session | Server restarts and loses session | Detects stale session, reinitializes |
+| F24 | Both JSON-RPC | Wrong response ID | Never mixes up two calls |
+| F25 | Both JSON-RPC | Response has both `result` and `error` | Rejected |
+| F26 | Both JSON-RPC | Notification has invalid ID | Never treated as tool response |
+| F27 | Both JSON-RPC | Valid tool `isError:true` | Classified tool-level, not parse failure |
+| F28 | Both JSON-RPC | `prompts/get` invalid content role | Contract failure |
+| F29 | Both JSON-RPC | `resources/read` bad blob/MIME | Contract failure |
+| F30 | Both | Response exceeds max bytes | Bounded receive/rejection |
+| F31 | Both | Two concurrent calls, swapped IDs | Zero cross-data leaks |
+| F32 | Both | Client times out while server runs | Never claims server rolled back |
+| F33 | Both | Transient read-only retry | Bounded budget/backoff, no storm |
+| F34 | Both | Write missing idempotency | No auto retry |
+| F35 | Both | Authorization 401/403 | Never bypassed or falsely tripping breaker |
+| F36 | Both | Bulkhead full | Fails fast/short wait, permits released |
+| F37 | Both | Breaker OPEN | Zero downstream requests sent |
+| F38 | Both | One connection fails, other healthy | Fault isolation, separate SLOs |
+| F39 | Both | Successful reconnect | Capabilities/catalog refreshed |
+| F40 | Both | Client/fixture close | Zero leaked ports/threads/processes |
+| F41 | HTTP auth | Token expired on reconnect | New requests still validate token |
+| F42 | Both security | Error payload contains secrets | Filtered/redacted before model/logs |
+| F43 | Both | Model/tool sends bad schema | Never retries invalid params endlessly |
+| F44 | Both | Long-running progress hits 100% then crashes | Only final response/DB state confirms outcome |
 
-### 17.1. Các assertions tối thiểu cho mỗi scenario
+### 17.1. Minimum Assertions per Scenario
 
-**Mỗi test nên có ít nhất:**
+**Each test should assert at least:**
 
-1. Đã biết trước **pha** và **operation** tiêm lỗi.
-2. Có chứng cứ fault thực sự được kích hoạt.
-3. Client-visible outcome được phân loại đúng.
-4. Thời hạn kết thúc trong upper bound.
-5. Không trả false success/data không đáng tin.
-6. Đúng retry/reconnect policy.
-7. Side effects (nếu có) được kiểm trên backend.
-8. Resources/ports/processes/permits được cleanup.
+1. Known target **phase** and **operation** for fault injection.
+2. Evidence that the fault actually fired.
+3. Properly classified client-visible outcome.
+4. Completion within an upper time bound.
+5. No false success or untrustworthy data returned.
+6. Adherence to retry/reconnect policy.
+7. Backend verification of side effects (when applicable).
+8. Cleanup of resources, ports, processes, and permits.
 
-Không tuyên bố test PASS nếu chỉ tiêm lỗi thành công mà chưa kiểm một điều kiện quan sát nào.
+Never mark a test PASS just because injecting the fault didn't crash the runner without checking observable outcomes.
 
-## 18. Bài thực hành: phá kết nối orders-mcp mà không phá dữ liệu
+## 18. Hands-On Exercise: Breaking the `orders-mcp` Connection Without Breaking Data
 
-**Bài toán:** dựng một Spring AI application có MCP Client kết nối tới `orders-mcp` fixture, công bố hai tools:
+**Problem:** build a Spring AI application with an MCP Client connecting to an `orders-mcp` fixture exposing two tools:
 
 ~~~text
 get_order_status(orderId)
@@ -1173,18 +1173,18 @@ create_return_request(orderId, idempotencyKey)
   - can wait after COMMIT before sending response
 ~~~
 
-Thử **Streamable HTTP** với fault proxy và **STDIO** bằng child process fixture, rồi báo cáo trạng thái kết quả, cleanup và tác động nghiệp vụ.
+Test **Streamable HTTP** via a fault proxy and **STDIO** via a child-process fixture, then report outcome states, cleanup, and business effects.
 
-### Bước 1. Chuẩn bị hệ thống thử
+### Step 1. Prepare the Test System
 
-- Spring AI MCP Client/Server versions tương thích và được pin.
-- Một MCP Server test có `initialize`, `tools/list`, `tools/call` hoạt động bình thường.
-- Một test database chứa đúng vài orders giả, không dùng dữ liệu production.
-- Stub model hoặc gọi MCP SDK trực tiếp để điều khiển tool name/arguments.
-- Correlation ID, request count, handler-entry latch, commit counter.
-- Bounded timeouts và cơ chế đóng process/HTTP server/fault proxy trong `finally`.
+- Compatible and pinned Spring AI MCP Client/Server versions.
+- A working test MCP Server with `initialize`, `tools/list`, and `tools/call`.
+- A test database seeded with a few mock orders—no production data.
+- A stub model or direct MCP SDK calls to control tool names/arguments.
+- Correlation IDs, request counters, handler-entry latches, and commit counters.
+- Bounded timeouts and `finally` blocks closing processes, HTTP servers, and fault proxies.
 
-### Bước 2. Kiểm happy path
+### Step 2. Verify the Happy Path
 
 ~~~text
 initialize -> success
@@ -1193,20 +1193,20 @@ get_order_status(TEST-1) -> known result
 close -> no leaked process or connection
 ~~~
 
-Ghi response shape và latency trước khi tiêm lỗi để làm baseline.
+Record baseline response shapes and latencies before injecting faults.
 
-### Bước 3. Inject timeout
+### Step 3. Inject Timeout
 
-Giữ `get_order_status` ở một latch sau khi handler vào. Client deadline ngắn hơn thời điểm release. Kiểm:
+Hold `get_order_status` on a latch after handler entry. Set the client deadline shorter than the release time. Verify:
 
-- Client timeout trong khoảng cho phép.
+- Client times out within expected bounds.
 - Server-side handler-entry counter = 1.
-- Không có `CallToolResult` thành công.
-- Latch được release và request resources cleanup.
+- Zero successful `CallToolResult`.
+- Latch releases and request resources clean up.
 
-### Bước 4. Inject JSON hỏng
+### Step 4. Inject Malformed JSON
 
-Dùng `FaultyMcpHttpEndpoint` cho raw HTTP parser test; dùng fault adapter tương thích **sau initialization** nếu muốn test MCP SDK tool call parser. Thử:
+Use `FaultyMcpHttpEndpoint` for raw HTTP parser tests; use a compatible fault adapter **after initialization** to test MCP SDK tool-call parsing. Test:
 
 ~~~text
 Case A: Invalid JSON
@@ -1215,129 +1215,129 @@ Case C: Valid JSON, wrong tools/call content shape
 Case D: Valid tool-level isError=true
 ~~~
 
-Kiểm A–C không thành success và D được phân loại **tool error**, không phải malformed protocol.
+Verify A–C never succeed and D is classified as a **tool error**, not malformed protocol.
 
-### Bước 5. Inject network cut đúng lúc
+### Step 5. Inject Timed Network Cuts
 
-Với HTTP proxy:
+With an HTTP proxy:
 
-1. Cho server nhận `tools/call`.
-2. Chờ handler-entry signal.
-3. Cắt downstream-to-client response stream.
-4. Cho handler trả response.
-5. Kiểm client không nhận result nhưng server đã xử lý.
-6. Ghi recovery action/reconnect policy.
+1. Let the server receive `tools/call`.
+2. Wait for the handler-entry signal.
+3. Cut the downstream-to-client response stream.
+4. Let the handler return its response.
+5. Verify the client receives no result while the server processed the call.
+6. Record recovery actions/reconnect policy.
 
-Không dùng sleep đoán thời điểm để thay thế server-side signal.
+Never use sleep guesses to replace server-side signals.
 
-### Bước 6. Test crash của STDIO Server
+### Step 6. Test STDIO Server Crashes
 
-Khởi tạo MCP Server STDIO thật, hoàn thành initialize và tools/list. Gửi một tool call, chờ handler-entry signal qua kênh test riêng rồi terminate process **mà test sở hữu**. Xác minh EOF/transport failure bounded, cleanup đúng và không có orphan process. Với crash trước initialize, dùng `BrokenStdioStartupFixture` để kiểm nhánh startup riêng.
+Start a real STDIO MCP Server and complete `initialize` and `tools/list`. Send a tool call, await the handler-entry signal over a separate test channel, then terminate the **test-owned** process. Verify bounded EOF/transport failure, proper cleanup, and zero orphan processes. For pre-initialize crashes, use `BrokenStdioStartupFixture` to test the startup branch separately.
 
-### Bước 7. Kiểm write commit rồi response mất
+### Step 7. Test Write Commit Followed by Lost Response
 
-Gọi `create_return_request` với idempotency key riêng:
+Call `create_return_request` with a unique idempotency key:
 
-1. Server ghi row và phát commit signal.
-2. Test cắt connection trước response.
-3. Client ghi nhận outcome chưa rõ, không tự báo chưa tạo.
-4. Query status/retry an toàn với **cùng key và payload**.
-5. Kiểm database chỉ có **một** logical return request.
+1. Server writes the row and emits a commit signal.
+2. Test severs the connection before the response.
+3. Client records an unknown outcome without falsely reporting "not created".
+4. Query status or safely retry with the **exact same key and payload**.
+5. Verify the database holds **exactly one** logical return request.
 
-### Bước 8. Kiểm ChatClient degraded mode
+### Step 8. Test ChatClient Degraded Mode
 
-Dùng model stub yêu cầu `get_order_status(TEST-1)`. Khi MCP Server không khả dụng, ứng dụng phải đưa câu trả lời trung thực (“chưa thể xác minh”), không bịa status hoặc làm side effect. Kiểm system instructions và auth policy không bị thay bằng error text từ server.
+Use a stub model requesting `get_order_status(TEST-1)`. When the MCP Server is unavailable, the application must give an honest answer ("unable to verify"), never fabricating statuses or performing side effects. Verify system instructions and auth policies cannot be altered by error text from the server.
 
-### Bước 9. Kiểm phục hồi và cô lập giữa servers
+### Step 9. Test Recovery and Server Isolation
 
-Cho `orders-mcp` offline nhưng một fixture `catalog-mcp` vẫn khỏe. Xác minh:
+Take `orders-mcp` offline while keeping a `catalog-mcp` fixture healthy. Verify:
 
-- Catalog tool vẫn trả nhanh và đúng kết nối.
-- Circuit breaker của orders không ảnh hưởng catalog.
-- Khi orders hồi phục, client khởi tạo lại/cập nhật catalog theo lifecycle thật.
-- Không gửi bearer token của orders sang catalog hoặc ngược lại.
+- Catalog tools still respond quickly over the right connection.
+- The `orders` circuit breaker does not impact `catalog`.
+- When `orders` recovers, the client reinitializes and refreshes its catalog per real lifecycle.
+- Orders bearer tokens are never sent to `catalog` or vice versa.
 
-### Bước 10. Ghi báo cáo kết quả
+### Step 10. Record the Result Report
 
-| Hạng mục | Bằng chứng cần lưu |
+| Section | Evidence to Save |
 | --- | --- |
 | Version/BOM/protocol | Exact Spring AI, MCP Java SDK, transport |
-| Baseline | Initialize/list/call trước khi tiêm fault |
-| Fault point | Handler-entry/commit event hoặc proxy log |
+| Baseline | Initialize/list/call prior to fault injection |
+| Fault point | Handler-entry/commit event or proxy log |
 | Timeout | Client duration, deadline upper bound |
-| Network cut | Kết quả hai phía client/server |
-| Malformed response | Parser/schema error không false success |
+| Network cut | Client and server two-sided outcomes |
+| Malformed response | Parser/schema error without false success |
 | STDIO crash | Exit code, EOF, cleanup |
-| Write unknown outcome | Số rows trước/sau, idempotency |
-| Recovery | Reconnect và catalog refresh |
+| Write unknown outcome | Row counts before/after, idempotency |
+| Recovery | Reconnect and catalog refresh |
 | Resilience | Breaker/bulkhead state, dependency isolation |
-| Security | No token/PII leaks, auth không bị bypass |
-| Cleanup | Port, process, thread, in-flight counters về baseline |
+| Security | Zero token/PII leaks, auth intact |
+| Cleanup | Ports, processes, threads, in-flight counters back to baseline |
 
-**Tiêu chí hoàn thành:** các faults xảy ra đúng điểm đã định, client không treo hoặc trả thành công giả, server không tạo side effects trùng khi response mất, ứng dụng vẫn kiểm quyền và biết cách phục hồi, toàn bộ test fixtures được dọn sạch.
+**Completion criteria:** faults fire at the exact targeted points, clients neither hang nor return fake successes, servers never create duplicate side effects when responses are lost, apps enforce permissions and recover cleanly, and all test fixtures are cleaned up.
 
-## 19. Runbook khi integration test thất bại
+## 19. Runbook When Integration Tests Fail
 
-### 19.1. Test đáng ra timeout nhưng lại PASS
+### 19.1. A Test That Should Time Out Unexpectedly PASSes
 
-- Fault có được kích hoạt **sau initialize** và tại đúng request chưa?
-- Client có dùng đúng connection URL/STDIO process không?
-- Có cache/fallback trả result mà không gọi server?
-- Có nhiều retries/transport reconnect khiến call thành công ở attempt sau?
-- Model stub có thực sự yêu cầu tool đó?
-- Deadline có được áp vào **actual SDK operation**, hay chỉ có trong YAML chưa được bind?
+- Was the fault enabled **after initialize** and on the exact target request?
+- Did the client hit the intended connection URL/STDIO process?
+- Did a cache/fallback return a result without calling the server?
+- Did retries or transport reconnects allow a later attempt to succeed?
+- Did the model stub actually request that tool?
+- Was the deadline bound to the **actual SDK operation**, or sitting unbound in YAML?
 
-### 19.2. Test bị treo lâu hơn deadline
+### 19.2. A Test Hangs Past Its Deadline
 
-- Có thread đang chờ semaphore/bulkhead queue vô hạn?
-- STDIO server có đang block vì không có reader của stdout/stderr?
-- HTTP call timeout có bị bọc bởi một synchronous future không timeout?
-- `close()`/shutdown có đợi process không tự thoát?
-- Có async subscription không được cancel/clean?
-- Test fixture latch có bị bỏ quên trong `finally`?
+- Is a thread waiting forever on a semaphore/bulkhead queue?
+- Is the STDIO server blocked because nothing drains stdout/stderr?
+- Is an HTTP call timeout wrapped inside an untimed synchronous future?
+- Is `close()`/shutdown waiting on a process that refuses to exit?
+- Was an async subscription never cancelled/cleaned up?
+- Was a test fixture latch forgotten in `finally`?
 
-### 19.3. Test fail không ổn định
+### 19.3. Flaky Test Failures
 
-- Dùng `Thread.sleep` và đo gần deadline thay vì latch/barrier?
-- Port cố định bị cạnh tranh trên CI?
-- Toxiproxy toxic được bật trước initialize ngoài ý định?
-- Test suite chạy song song nhưng dùng chung proxy/session/database?
-- Clock/NTP khác nhau, hoặc CI thiếu CPU/memory?
-- Request ID, tool name hoặc actor context bị chia sẻ giữa tests?
+- Using `Thread.sleep` close to deadline margins instead of latches/barriers?
+- Port conflicts on CI due to hardcoded ports?
+- Toxiproxy toxics accidentally left enabled before initialize?
+- Parallel test suites sharing a proxy, session, or database?
+- Clock/NTP skew, or CI CPU/memory starvation?
+- Request IDs, tool names, or actor contexts shared across tests?
 
-### 19.4. Retry làm xuất hiện hai transactions
+### 19.4. Retries Producing Duplicate Transactions
 
-- Tool có server-side idempotency không?
-- Idempotency key có đúng actor/operation/payload không?
-- Check-and-insert có transaction/unique constraint chống race không?
-- Response có bị mất sau COMMIT không?
-- Một tầng khác (HTTP client, MCP adapter, ChatClient loop) có tự retry không?
-- Có flow reconciliation để biết outcome trước khi gửi lại không?
+- Does the tool lack server-side idempotency?
+- Is the idempotency key bound properly to actor/operation/payload?
+- Does check-and-insert use transactions/unique constraints against races?
+- Was the response dropped after COMMIT?
+- Is another layer (HTTP client, MCP adapter, ChatClient loop) retrying on its own?
+- Is a reconciliation flow missing to verify outcomes before resending?
 
-### 19.5. Crash test vô tình làm hỏng môi trường
+### 19.5. Crash Tests Accidentally Damaging the Environment
 
-- Test có kill đúng `ProcessHandle` hoặc container của mình không?
-- Có thay routing/firewall trên host dùng chung không?
-- Fixture có dùng data volume được phép reset không?
-- Có test-specific credentials giả thay vì secrets production?
-- Sau cleanup có còn server/proxy/child process nào sống?
+- Did the test kill only its own `ProcessHandle` or container?
+- Did it touch routing/firewalls on a shared host?
+- Are fixtures using disposable/resettable data volumes?
+- Are fake test-only credentials used instead of production secrets?
+- Do any servers, proxies, or child processes remain alive after cleanup?
 
-**Không khắc phục test thất bại bằng cách nới quyền, tắt xác thực hoặc bỏ giới hạn thời gian** mà chưa xác định lỗi đúng tầng.
+**Never fix failing tests by loosening permissions, disabling auth, or removing timeouts** without diagnosing the failure at the right layer.
 
-## 20. Những điều cần nhớ
+## 20. Key Takeaways
 
-- **Fault injection phải nêu đúng giai đoạn MCP:** startup, initialize, discover, call, response, reconnect hoặc shutdown.
-- **Timeout không chứng minh server không làm gì**; với tool ghi dữ liệu, trạng thái có thể đã commit và client chưa biết.
-- **Ngắt mạng khác process crash:** Streamable HTTP gặp TCP/TLS/SSE/session faults, còn STDIO gặp EOF/pipe/process exit.
-- **JSON không parse được khác JSON-RPC error hợp lệ**; JSON parse được nhưng sai schema vẫn là contract failure.
-- **`CallToolResult.isError=true`** là tool-level failure trong response hợp lệ, không tự là lỗi transport.
-- **Không tin HTTP 200 hay progress 100% là bằng chứng nghiệp vụ thành công** khi chưa xác minh final result và backend state.
-- **Test có thể lặp lại** cần fault point xác định bằng latch/event, deadline đủ xa và cleanup trong `finally`.
-- **Mock client không thay integration test**; test đúng transport/SDK thật cần ít nhất một server fixture có handshake hợp lệ.
-- **Cắt response sau COMMIT** là tình huống bắt buộc đối với tools có side effects; idempotency/reconciliation phải ngăn ghi trùng.
-- **Retry/read-only, breaker/bulkhead và fallback** phải tôn trọng deadline, authorization, tenant và concurrency budget; không dùng server khác để vượt quyền.
-- **ChatClient phải trả degraded message trung thực** khi không thể xác minh dữ liệu, không tự bịa kết quả hoặc đưa secrets vào model.
-- **Chứng cứ hai phía** — client-visible outcome và server-side handler/commit state — là điều phân biệt một fault test thực sự với test chỉ assert exception.
-- **Cleanup là một phần PASS/FAIL**: không để child processes, ports, pipes, pending calls, metrics tags hay test credentials bị rò sau test.
+- **Fault injection must specify the exact MCP phase:** startup, initialize, discover, call, response, reconnect, or shutdown.
+- **Timeouts do not prove the server did nothing**; for write tools, state may have committed while the client remains unaware.
+- **Network drops differ from process crashes:** Streamable HTTP hits TCP/TLS/SSE/session faults, while STDIO hits EOF/pipe/process exits.
+- **Unparseable JSON differs from valid JSON-RPC errors**; parseable JSON that violates schemas is still a contract failure.
+- **`CallToolResult.isError=true`** is a tool-level failure inside a valid response, not automatically a transport failure.
+- **Never trust HTTP 200 or 100% progress as proof of business success** without checking final results and backend state.
+- **Reproducible tests** require deterministic fault points via latches/events, generous deadline separation, and cleanup inside `finally`.
+- **Mock clients do not replace integration tests**; testing real transports/SDKs requires at least one server fixture with a valid handshake.
+- **Dropping responses after COMMIT** is mandatory to test for side-effecting tools; idempotency/reconciliation must prevent duplicates.
+- **Read-only retries, breakers/bulkheads, and fallbacks** must honor deadlines, authorization, tenants, and concurrency budgets; never use another server to bypass permissions.
+- **`ChatClient` must deliver honest degraded messages** when data cannot be verified, never fabricating answers or leaking secrets to the model.
+- **Two-sided evidence**—client-visible outcomes plus server-side handler/commit state—separates real fault tests from superficial exception assertions.
+- **Cleanup is part of PASS/FAIL**: never leak child processes, ports, pipes, pending calls, metric tags, or test credentials after tests complete.
 
-**Tài liệu tham khảo để đối chiếu phiên bản:** MCP Specification (Lifecycle, Tools, Transports, Errors) — https://modelcontextprotocol.io/specification; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; Spring AI MCP Client starter — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html; Java `HttpServer` — https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html; Java `HttpClient` — https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html; Testcontainers — https://java.testcontainers.org/; Toxiproxy — https://github.com/Shopify/toxiproxy; JUnit 5 — https://junit.org/junit5/docs/current/user-guide/. Trước khi áp dụng các snippets MCP-specific hoặc fault proxy, hãy xác minh phiên bản/transport thực của dự án và không chạy thử lỗi trên production.
+**Version reference documentation:** MCP Specification (Lifecycle, Tools, Transports, Errors) — https://modelcontextprotocol.io/specification; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html; MCP Java SDK — https://github.com/modelcontextprotocol/java-sdk; Spring AI MCP Client starter — https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html; Java `HttpServer` — https://docs.oracle.com/en/java/javase/21/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html; Java `HttpClient` — https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.html; Testcontainers — https://java.testcontainers.org/; Toxiproxy — https://github.com/Shopify/toxiproxy; JUnit 5 — https://junit.org/junit5/docs/current/user-guide/. Before applying MCP-specific snippets or fault proxies, verify your project's actual version and transport, and never test faults against production.

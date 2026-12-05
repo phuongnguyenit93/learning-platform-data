@@ -1,35 +1,35 @@
-# Phụ thuộc ẩn qua reflection và cấu hình
+# Hidden Dependencies via Reflection and Configuration
 
-Trong một ứng dụng **Spring Modulith**, hai application module có thể bị ghép nối với nhau ngay cả khi mã Java của module thứ nhất **không import, không khai báo tham số và không gọi trực tiếp kiểu** của module thứ hai. Ví dụ, module `orders` đọc một tên class từ `application.yml` rồi dùng `Class.forName(...)` để tải class trong `inventory.internal`. Việc phụ thuộc vào class nội bộ đó chỉ hiện rõ khi chạy. Kết quả kiểm chứng kiến trúc tĩnh có thể vẫn thành công nếu không có tham chiếu kiểu Java nào khác để phát hiện.
+In a **Spring Modulith** application, two application modules can become coupled even when the Java code of the first module **never imports, declares a parameter for, or directly calls a type** from the second module. For example, the `orders` module reads a class name from `application.yml` and uses `Class.forName(...)` to load a class in `inventory.internal`. That dependency on an internal class only becomes apparent at runtime. Static architecture verification may still pass if there is no other Java type reference to detect.
 
-Bài học **“Phụ thuộc ẩn qua reflection và cấu hình”** thuộc chương **Dependency rules**, học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Mục tiêu của học phần là kiểm chứng ranh giới kiến trúc qua `ApplicationModules` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp, đồng thời đặt quality gate trong CI để ngăn phụ thuộc sai và hồi quy. Ở đây, ta làm rõ **phần nào công cụ kiểm chứng cấu trúc nhìn thấy, phần nào phải kiểm tra bằng những biện pháp bổ sung**.
+The lesson **"Hidden Dependencies via Reflection and Configuration"** belongs to the **Dependency rules** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module's goal is verifying architectural boundaries via `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event testing, database testing, and integration testing, and setting up CI quality gates to prevent invalid dependencies and regressions. Here we clarify **what the structural verification tool can see and what must be checked through complementary measures**.
 
-## 1. Phân biệt phụ thuộc tĩnh và phụ thuộc ẩn
+## 1. Distinguishing Static Dependencies from Hidden Dependencies
 
-Giả sử `orders` cần tra cứu tồn kho từ `inventory`:
+Suppose `orders` needs to check stock from `inventory`:
 
-| Cách sử dụng trong `orders` | Tín hiệu về phụ thuộc | Khả năng kiểm chứng |
+| Usage in `orders` | Dependency signal | Verifiability |
 | --- | --- | --- |
-| `private final StockLookup lookup;` với `StockLookup` thuộc `inventory` | Tham chiếu kiểu Java trực tiếp | `ApplicationModules`/ArchUnit có thông tin kiểu để phân tích |
-| `InventoryStockService.check(sku)` với class thuộc `inventory` | Lời gọi Java trực tiếp | Có quan hệ kiểu/lệnh gọi trong bytecode |
-| `Class.forName("com.example.shop.inventory.internal.LegacyStockProbe")` | Tên kiểu nằm trong **chuỗi** | Không thể mặc định suy ra cạnh kiểu Java đến `LegacyStockProbe` chỉ từ chuỗi |
-| `application.yml` chỉ định tên class của `inventory.internal` | Metadata bên ngoài mã nguồn Java | Cần kiểm tra cấu hình và hành vi runtime |
-| `applicationContext.getBean("inventoryStockLookup")` | Tên bean dạng chuỗi | Có thể ghép nối với bean của module khác, không đủ thông tin kiểu đích |
-| `@Query("select ... from inventory_stock")` | Tham chiếu bảng qua chuỗi truy vấn | Có thể phụ thuộc dữ liệu, không tự tạo cạnh kiểu Java đến module `inventory` |
+| `private final StockLookup lookup;` with `StockLookup` in `inventory` | Direct Java type reference | `ApplicationModules`/ArchUnit has type information to analyze |
+| `InventoryStockService.check(sku)` with class in `inventory` | Direct Java call | Type/invocation relationship exists in bytecode |
+| `Class.forName("com.example.shop.inventory.internal.LegacyStockProbe")` | Type name inside a **string** | Cannot infer a Java type edge to `LegacyStockProbe` by default from the string alone |
+| `application.yml` specifying a class name in `inventory.internal` | Metadata outside Java source code | Requires configuration and runtime behavior checks |
+| `applicationContext.getBean("inventoryStockLookup")` | Bean name as a string | May couple to another module's bean; insufficient target type information |
+| `@Query("select ... from inventory_stock")` | Table reference via query string | May create data dependency; does not itself create a Java type edge to `inventory` |
 
-**Cạnh phụ thuộc thực tế về kiến trúc nghiệp vụ** và **cạnh mà bộ phân tích cấu trúc Java nhận diện** không luôn trùng nhau. Một module có thể sử dụng chức năng của module khác qua lookup động, tên bean hoặc cấu hình mà không có tham chiếu kiểu tĩnh rõ ràng.
+**Actual business-architecture dependency edges** and **edges recognized by the Java structural analyzer** do not always coincide. A module can use another module's functionality through dynamic lookup, bean names, or configuration without an explicit static type reference.
 
 ```mermaid
 flowchart LR
     A[orders] -->|"import StockLookup"| B[inventory]
-    C[orders - reflection] -.->|"tên class / cấu hình lúc chạy"| D[inventory.internal]
+    C[orders - reflection] -.->|"class name / runtime configuration"| D[inventory.internal]
 ```
 
-Mũi tên liền biểu diễn phụ thuộc kiểu có thể quan sát bằng phân tích cấu trúc. Mũi tên đứt biểu diễn một quan hệ runtime được giải quyết bằng tên hoặc metadata. Sơ đồ **không khẳng định Spring Modulith sẽ tự động tìm và cấm mọi mũi tên đứt**.
+The solid arrow represents a type dependency observable via structural analysis. The dashed arrow represents a runtime relationship resolved by name or metadata. The diagram **does not assert that Spring Modulith will automatically find and forbid every dashed arrow**.
 
-## 2. Reflection che khuất kiểu đích như thế nào?
+## 2. How Reflection Obscures the Target Type
 
-Với cách phát hiện module mặc định, các package con trực tiếp dưới package gốc ứng dụng Spring Boot được xem là application module:
+With default module detection, direct sub-packages beneath the Spring Boot application's root package are treated as application modules:
 
 ```text
 com.example.shop
@@ -44,11 +44,11 @@ com.example.shop
         └── LegacyStockProbe.java
 ```
 
-`orders` và `inventory` là hai application module ngang hàng. `inventory.internal` là phần nội bộ của `inventory` trong mô hình module đóng thông thường; `public` trong Java không tự công bố class ở đó thành API của Spring Modulith.
+`orders` and `inventory` are two sibling application modules. `inventory.internal` is internal to `inventory` under the standard closed-module model; `public` in Java does not automatically expose classes there as a Spring Modulith API.
 
-### 2.1. Class nằm trong nội bộ module B
+### 2.1. A Class Inside Module B's Internals
 
-Giả sử `inventory` có một class cũ để tra cứu tồn kho:
+Suppose `inventory` has a legacy class for stock lookup:
 
 ```java
 // com/example/shop/inventory/internal/LegacyStockProbe.java
@@ -59,17 +59,17 @@ public final class LegacyStockProbe {
     private LegacyStockProbe() {}
 
     public static boolean available(String sku) {
-        // Ví dụ dữ liệu cố định để minh họa, không phải logic tồn kho thực.
+        // Fixed sample data for illustration, not real inventory logic.
         return "SKU-001".equals(sku);
     }
 }
 ```
 
-Đây là một kiểu `public` thuộc **package nội bộ**. Module `orders` không nên biết hoặc gọi trực tiếp nó nếu `inventory.internal` chưa được công bố.
+This is a `public` type inside an **internal package**. The `orders` module should not know about or directly call it if `inventory.internal` has not been exposed.
 
-### 2.2. Module A tải class theo tên
+### 2.2. Module A Loads the Class by Name
 
-Thay vì import class, `orders` dùng reflection:
+Instead of importing the class, `orders` uses reflection:
 
 ```java
 // com/example/shop/orders/internal/ReflectiveStockGateway.java
@@ -98,64 +98,64 @@ public class ReflectiveStockGateway {
 }
 ```
 
-Trong `application.yml`:
+In `application.yml`:
 
 ```yaml
 orders:
   stock-probe-class: com.example.shop.inventory.internal.LegacyStockProbe
 ```
 
-Diễn biến khi chạy:
+What happens at runtime:
 
-1. Spring truyền giá trị `orders.stock-probe-class` vào `ReflectiveStockGateway`.
-2. `Class.forName(...)` tìm kiểu có tên tương ứng trên classpath.
-3. `getMethod(...)` tìm phương thức `public static boolean available(String)`.
-4. `invoke(null, sku)` gọi phương thức tĩnh; kết quả được ép về `Boolean`.
+1. Spring injects the `orders.stock-probe-class` value into `ReflectiveStockGateway`.
+2. `Class.forName(...)` looks up the class with that name on the classpath.
+3. `getMethod(...)` finds the `public static boolean available(String)` method.
+4. `invoke(null, sku)` invokes the static method; the result is cast to `Boolean`.
 
-Trong đoạn mã Java thuộc `orders`, **không hề có tham chiếu trực tiếp đến kiểu `LegacyStockProbe`**. Chuỗi đầy đủ tên class nằm ở `application.yml`. Vì vậy, chỉ từ việc kiểm chứng phụ thuộc kiểu tĩnh, không thể đảm bảo phát hiện được quan hệ runtime này.
+In the Java code belonging to `orders`, **there is no direct reference to the `LegacyStockProbe` type**. The full class name string lives in `application.yml`. Consequently, static type dependency verification alone cannot guarantee detection of this runtime relationship.
 
-Mã trên chỉ là **minh họa về rủi ro kiến trúc**, không phải lựa chọn thiết kế được khuyến nghị. Nó thiếu kiểm tra kiểu của kết quả, buộc chặt vào tên phương thức, và lỗi tên class có thể chỉ xuất hiện lúc chạy. Trong ứng dụng thật, lỗi runtime còn có thể đến từ `ClassNotFoundException`, `NoSuchMethodException`, `IllegalAccessException`, `InvocationTargetException` hoặc vấn đề cấu hình classloader/module path.
+The code above is only an **illustration of architectural risk**, not a recommended design choice. It lacks type checks on the result, tightly couples to the method name, and class-name errors may only surface at runtime. In real applications, runtime failures can also come from `ClassNotFoundException`, `NoSuchMethodException`, `IllegalAccessException`, `InvocationTargetException`, or classloader/module-path configuration issues.
 
-> **Quan trọng:** `Class.forName(...)` **không tự động vượt mọi giới hạn truy cập của JVM**. Ví dụ trên dùng class và method `public` trên classpath thông thường; Java module system, quyền truy cập reflection hoặc native image có thể đặt thêm điều kiện. Vấn đề kiến trúc cần thấy là **cơ chế lookup động che giấu tên kiểu đích khỏi các khai báo tham chiếu Java tĩnh**.
+> **Important:** `Class.forName(...)` **does not automatically bypass all JVM access controls**. The example above uses a `public` class and method on a standard classpath; the Java module system, reflection permissions, or native images may impose additional constraints. The architectural issue to recognize is that **dynamic lookup hides the target type name from static Java reference declarations**.
 
-## 3. `SomeType.class` khác gì với `Class.forName("...")`?
+## 3. How Does `SomeType.class` Differ from `Class.forName("...")`?
 
-Hai câu lệnh có thể trả về một đối tượng `Class<?>`:
+Two statements can both return a `Class<?>` object:
 
 ```java
-// Tham chiếu kiểu trực tiếp:
+// Direct type reference:
 Class<?> direct = com.example.shop.inventory.internal.LegacyStockProbe.class;
 
-// Lookup động theo tên:
+// Dynamic lookup by name:
 Class<?> dynamic = Class.forName(
         "com.example.shop.inventory.internal.LegacyStockProbe"
 );
 ```
 
-**Dòng thứ nhất** nhắc đến `LegacyStockProbe` như một **kiểu Java** trong source/bytecode. Nó là ứng viên để bộ phân tích cấu trúc xác định cạnh `orders → inventory`, và có thể vi phạm ranh giới nếu class nằm trong `inventory.internal`.
+**The first line** mentions `LegacyStockProbe` as a **Java type** in source/bytecode. It is a candidate for the structural analyzer to identify an `orders → inventory` edge, and can violate boundaries if the class resides in `inventory.internal`.
 
-**Dòng thứ hai** chỉ cung cấp **chuỗi ký tự** cho hàm lookup. Dù người đọc nhận ra tên package, bộ phân tích phụ thuộc dựa trên kiểu không thể mặc định khẳng định chuỗi đó là tên một class thực sự sẽ được nạp. Giá trị có thể được ghép động, thay đổi theo môi trường hoặc không bao giờ được dùng khi chạy.
+**The second line** merely supplies a **character string** to a lookup function. Even if a human reader recognizes the package name, a type-based dependency analyzer cannot by default assert that the string is the name of a class that will actually be loaded. The value could be constructed dynamically, vary by environment, or never be used at runtime.
 
-Tương tự:
+Similarly:
 
-| Khai báo | Đánh giá |
+| Declaration | Assessment |
 | --- | --- |
-| `@Import(InventoryConfiguration.class)` | Chứa class literal có tham chiếu kiểu đến class đích |
-| `@ConditionalOnClass(value = LegacyStockProbe.class)` | Chứa class literal có tham chiếu kiểu |
-| `@ConditionalOnClass(name = "com.example.shop.inventory.internal.LegacyStockProbe")` | Chứa tên class dạng chuỗi; không thể suy ra cạnh kiểu trực tiếp chỉ từ chuỗi |
-| `Class.forName(configuredTypeName)` | Tên kiểu chỉ biết lúc chạy |
-| `MethodHandles.lookup().findStatic(target, method, methodType)` | Có thể thực hiện lookup động; mức độ hiển thị phụ thuộc những kiểu/giá trị được khai báo |
+| `@Import(InventoryConfiguration.class)` | Contains a class literal with a type reference to the target class |
+| `@ConditionalOnClass(value = LegacyStockProbe.class)` | Contains a class literal with a type reference |
+| `@ConditionalOnClass(name = "com.example.shop.inventory.internal.LegacyStockProbe")` | Contains a class name as a string; cannot infer a direct type edge from the string alone |
+| `Class.forName(configuredTypeName)` | Type name only known at runtime |
+| `MethodHandles.lookup().findStatic(target, method, methodType)` | Can perform dynamic lookup; visibility depends on the declared types/values |
 
-Annotation, class literal và metadata chuỗi có các quy tắc xử lý khác nhau. Không nên coi **mọi annotation đều vô hình** hoặc coi **mọi chuỗi class đều được `verify()` phát hiện**.
+Annotations, class literals, and string metadata follow different processing rules. Neither assume **all annotations are invisible** nor assume **every class-name string is caught by `verify()`**.
 
-## 4. Phụ thuộc ẩn qua Spring bean name và cấu hình
+## 4. Hidden Dependencies via Spring Bean Names and Configuration
 
-Reflection không phải con đường duy nhất khiến A biết B theo cách động. Spring còn hỗ trợ tra cứu bean bằng tên và cấu hình từ môi trường.
+Reflection is not the only path by which A comes to know B dynamically. Spring also supports bean lookup by name and environment-driven configuration.
 
-### 4.1. Lấy bean bằng tên
+### 4.1. Looking Up a Bean by Name
 
 ```java
-// Minh họa trong module orders
+// Illustration in the orders module
 package com.example.shop.orders;
 
 import org.springframework.context.ApplicationContext;
@@ -176,13 +176,13 @@ public class OrderBeanBridge {
 }
 ```
 
-`ApplicationContext` là kiểu của Spring Framework; `"inventoryStockLookup"` là **tên bean**, chưa xác định kiểu thuộc application module nào ở thời điểm phân tích tĩnh. Nhưng khi chạy, bean có tên đó có thể được đăng ký bởi `inventory`. Đổi tên bean, phạm vi scan hoặc profile có thể làm code của `orders` thất bại, dù không có import đến một class cụ thể của `inventory`.
+`ApplicationContext` is a Spring Framework type; `"inventoryStockLookup"` is a **bean name**, whose owning application module is undetermined at static analysis time. At runtime, however, a bean with that name may be registered by `inventory`. Changing the bean name, component-scan scope, or active profile can break `orders`'s code even with zero imports of any concrete `inventory` class.
 
-Cũng cần chú ý `@Qualifier("inventoryStockLookup")`: metadata chuỗi có thể ràng buộc việc inject ở runtime. Nếu constructor đồng thời khai báo tham số kiểu `inventory.StockLookup`, thì **chính kiểu tham số** vẫn tạo cạnh phụ thuộc tĩnh; không được suy rằng dùng `@Qualifier` luôn che được toàn bộ cạnh.
+Also pay attention to `@Qualifier("inventoryStockLookup")`: string metadata can constrain runtime injection. If the constructor simultaneously declares a parameter of type `inventory.StockLookup`, then **the parameter type itself** still creates a static dependency edge; do not assume `@Qualifier` ever hides the entire edge.
 
-### 4.2. Bean được khai báo qua cấu hình
+### 4.2. Beans Declared via Configuration
 
-Các cơ chế như `application.yml`, XML cấu hình, profile, SpEL hoặc tên implementation trong `@ConfigurationProperties` có thể quyết định class/bean nào được dùng tại runtime. Ví dụ:
+Mechanisms like `application.yml`, XML configuration, profiles, SpEL, or implementation names in `@ConfigurationProperties` can determine which class/bean is used at runtime. For example:
 
 ```yaml
 orders:
@@ -190,49 +190,49 @@ orders:
     implementation: com.example.shop.inventory.internal.LegacyStockProbe
 ```
 
-Đây là **một chuỗi cấu hình**, chưa phải lời gọi Java đến `LegacyStockProbe`. Nếu một factory đọc nó và dùng reflection, lúc đó phụ thuộc runtime vào class nội bộ xuất hiện. Nếu ứng dụng không sử dụng giá trị này, chuỗi có thể hoàn toàn vô tác dụng. Muốn biết kết quả, phải xét cả **cách cấu hình được tiêu thụ**.
+This is **a configuration string**, not yet a Java call to `LegacyStockProbe`. If a factory reads it and uses reflection, then a runtime dependency on the internal class emerges. If the application never uses this value, the string may have no effect at all. To know the outcome, you must inspect **how the configuration is consumed**.
 
-SpEL cũng có thể tham chiếu tên kiểu:
+SpEL can also reference type names:
 
 ```java
-// Ví dụ ý niệm về biểu thức runtime, không nên dùng để vượt module boundary:
+// Conceptual example of a runtime expression, should not be used to bypass module boundary:
 @org.springframework.beans.factory.annotation.Value(
     "#{T(com.example.shop.inventory.internal.LegacyStockProbe).available('SKU-001')}"
 )
 private boolean stockAvailable;
 ```
 
-Biểu thức `T(...)` được Spring xử lý lúc chạy. Nó có thể tạo phụ thuộc vào kiểu thuộc module khác mà mã Java bên ngoài annotation chỉ lưu **một chuỗi biểu thức**. Khi review, phải kiểm tra nội dung biểu thức và lúc nào nó được đánh giá.
+The `T(...)` expression is evaluated by Spring at runtime. It can create a dependency on a type in another module while the Java code outside the annotation stores only **an expression string**. During code review, inspect the expression contents and when it is evaluated.
 
-### 4.3. Phụ thuộc qua tên resource, event và dữ liệu
+### 4.3. Dependencies via Resource Names, Events, and Data
 
-Các chuỗi sau có thể tạo ghép nối hệ thống:
+The following strings can create system coupling:
 
 ```java
-// Mã minh họa ở orders; không phải lời gọi kiểu Java đến inventory.
+// Illustrative code in orders; not a Java type call to inventory.
 String sql = "select quantity from inventory_stock where sku = ?";
 String eventTopic = "inventory.stock-adjusted";
 String resourceName = "classpath:inventory/default-stock.json";
 ```
 
-| Loại tên | Phụ thuộc tiềm ẩn | Kiểm thử bổ sung |
+| Name kind | Potential dependency | Complementary testing |
 | --- | --- | --- |
-| Bảng `inventory_stock` | A truy cập dữ liệu do B sở hữu | Integration test với schema/database và review quyền sở hữu dữ liệu |
-| Topic `inventory.stock-adjusted` | A trông đợi sự kiện/hợp đồng message do B phát | Test gửi/nhận sự kiện, payload và cách xử lý lỗi |
-| Resource `inventory/default-stock.json` | A đọc dữ liệu đóng gói cùng B | Test cấu hình/classpath và quy tắc sở hữu resource |
-| Tên bean `inventoryStockLookup` | A phụ thuộc cấu hình DI của B | Spring context test và kiểm tra wiring bean |
+| Table `inventory_stock` | A accesses data owned by B | Integration tests with schema/database and data-ownership review |
+| Topic `inventory.stock-adjusted` | A expects an event/message contract published by B | Tests for publishing/consuming events, payload, and error handling |
+| Resource `inventory/default-stock.json` | A reads data packaged with B | Configuration/classpath tests and resource ownership rules |
+| Bean name `inventoryStockLookup` | A depends on B's DI configuration | Spring context tests and bean wiring checks |
 
-Những quan hệ này **có thể hợp lệ nếu được thiết kế thành hợp đồng tích hợp chính thức**. Điều sai là để A truy cập chi tiết nội bộ của B một cách ngầm định mà không có hợp đồng, kiểm thử và quy tắc bảo vệ tương ứng.
+These relationships **can be valid when designed as formal integration contracts**. What is wrong is letting A implicitly access B's internal details without a contract, tests, and corresponding guardrails.
 
-## 5. `ApplicationModules.verify()` kiểm chứng được gì, bỏ sót gì?
+## 5. What Does `ApplicationModules.verify()` Verify, and What Does It Miss?
 
-Spring Modulith mô hình hóa các application module từ cấu trúc ứng dụng. `ApplicationModules.verify()` sử dụng thông tin kiến trúc để kiểm tra các quy tắc được áp dụng như:
+Spring Modulith models application modules from the application's structure. `ApplicationModules.verify()` uses that architectural information to check applicable rules such as:
 
-1. **Không có chu trình phụ thuộc** giữa các application module.
-2. **Không truy cập kiểu nội bộ** của module khác ngoài những API/named interface đã công bố.
-3. **Tôn trọng `allowedDependencies`** nếu module khai báo giới hạn phụ thuộc.
+1. **No dependency cycles** between application modules.
+2. **No accessing internal types** of other modules outside published APIs/named interfaces.
+3. **Respecting `allowedDependencies`** if a module declares dependency restrictions.
 
-Ví dụ test JUnit:
+Example JUnit test:
 
 ```java
 // src/test/java/com/example/shop/ModularityTests.java
@@ -250,7 +250,7 @@ class ModularityTests {
 }
 ```
 
-Các kiểm tra trên dựa nhiều vào quan hệ **kiểu/bytecode Java** được Spring Modulith và ArchUnit nhận diện. Vì vậy, nếu `orders` viết:
+These checks rely heavily on **Java type/bytecode** relationships recognized by Spring Modulith and ArchUnit. Thus, if `orders` writes:
 
 ```java
 import com.example.shop.inventory.internal.LegacyStockProbe;
@@ -258,23 +258,23 @@ import com.example.shop.inventory.internal.LegacyStockProbe;
 boolean hasStock = LegacyStockProbe.available("SKU-001");
 ```
 
-thì có tham chiếu trực tiếp rõ ràng `orders → inventory` đến **package nội bộ**. Nhưng khi đổi thành `Class.forName(nameFromConfig)`, việc phát hiện được **lời gọi vào API reflection** không đồng nghĩa công cụ đã biết **class đích** thực sự thuộc `inventory`.
+there is a clear direct reference `orders → inventory` to an **internal package**. Yet when rewritten as `Class.forName(nameFromConfig)`, detecting **a call to the reflection API** does not mean the tool knows which **target class** actually belongs to `inventory`.
 
-**Không được suy ra:** “`verify()` PASS nên chắc chắn mọi reflection, bean lookup, database query và cấu hình đều tuân thủ ranh giới.” Kết luận được hỗ trợ chỉ là **những quy tắc kiến trúc đã chạy không phát hiện vi phạm trong phạm vi thông tin và quy tắc chúng phân tích**.
+**Do not conclude:** "`verify()` passed, so all reflection, bean lookups, database queries, and configuration definitely obey boundaries." The only supported conclusion is that **the architectural rules that ran found no violations within the scope of information and rules they analyze**.
 
-Ngược lại, việc dùng reflection cũng không bảo đảm qua được kiểm chứng. Nếu A vẫn có một field, annotation, class literal, generic hoặc method call tham chiếu trực tiếp kiểu B, công cụ có thể phát hiện cạnh đó. **Nhiều nguồn phụ thuộc có thể cùng tồn tại trong một class.**
+Conversely, using reflection does not guarantee passing verification either. If A still has a field, annotation, class literal, generic, or method call directly referencing type B, the tool can detect that edge. **Multiple sources of dependency can coexist in the same class.**
 
-## 6. Vì sao `@ApplicationModuleTest` là lớp kiểm thử bổ sung?
+## 6. Why Is `@ApplicationModuleTest` a Complementary Test Layer?
 
-`@ApplicationModuleTest` giúp khởi chạy **Spring application context giới hạn theo module** để xác nhận hành vi và tích hợp. Các chế độ bootstrap thường gặp:
+`@ApplicationModuleTest` lets you bootstrap a **module-scoped Spring application context** to confirm behavior and integration. Common bootstrap modes:
 
-| Chế độ | Phạm vi dự kiến | Tác dụng khi điều tra phụ thuộc ẩn |
+| Mode | Intended scope | Value when investigating hidden dependencies |
 | --- | --- | --- |
-| `STANDALONE` | Module được kiểm thử | Có thể bộc lộ nhu cầu bean của module khác chưa được khai báo theo mô hình |
-| `DIRECT_DEPENDENCIES` | Module hiện tại và các module mà nó phụ thuộc trực tiếp | Dùng để thử khả năng tích hợp với các phụ thuộc đã được mô hình nhận diện |
-| `ALL_DEPENDENCIES` | Module hiện tại và cây phụ thuộc theo mô hình | Hữu ích cho kiểm thử tích hợp rộng hơn theo dependency graph |
+| `STANDALONE` | The tested module | Can surface undeclared needs for beans from other modules not modeled |
+| `DIRECT_DEPENDENCIES` | Current module and its direct dependencies | Used to test integration with dependencies already recognized by the model |
+| `ALL_DEPENDENCIES` | Current module and its dependency tree according to the model | Useful for broader integration testing along the dependency graph |
 
-Một bài test trong module `orders`:
+A test inside the `orders` module:
 
 ```java
 // src/test/java/com/example/shop/orders/OrdersModuleTests.java
@@ -290,23 +290,23 @@ class OrdersModuleTests {
 
     @Test
     void startsWithModeledDirectDependencies() {
-        // Thêm assertion bean wiring, cấu hình hoặc nghiệp vụ liên quan.
+        // Add assertions for bean wiring, configuration, or relevant business logic.
     }
 }
 ```
 
-**Hai giới hạn cần hiểu đúng:**
+**Two limitations to understand accurately:**
 
-- Spring context bị giới hạn theo module **không đồng nghĩa class ở module khác đã biến mất khỏi JVM classpath**. Một lời gọi `Class.forName(...)` có thể vẫn tải được class thuộc module “không bootstrap”. Do đó, context khởi động thành công chưa đủ phát hiện mọi coupling ẩn.
-- Nếu cấu hình ẩn đòi một bean của B nhưng test chỉ bootstrap A, test **có thể** thất bại vì thiếu bean. Khi đó, điều tra nguyên nhân thay vì ngay lập tức mở rộng test bằng `ALL_DEPENDENCIES`; việc mở rộng có thể che vấn đề thiết kế.
+- Scoping a Spring context to a module **does not remove other modules' classes from the JVM classpath**. A `Class.forName(...)` call can still load classes from a "non-bootstrapped" module. Hence, context startup alone is not enough to catch every hidden coupling.
+- If a hidden configuration requires a bean from B while the test only bootstraps A, the test **may** fail due to a missing bean. In that case, investigate the root cause instead of immediately widening the test with `ALL_DEPENDENCIES`; widening may mask a design problem.
 
-Để kiểm chứng một chức năng thực, hãy thêm assertion có thể quan sát: bean nào được đăng ký, giao dịch có thành công, sự kiện có được nhận, dữ liệu có thay đổi đúng, cấu hình profile nào được dùng. Một test `contextLoads` chỉ kiểm tra Spring khởi tạo được trong điều kiện test; nó không xác nhận mọi đường đi động.
+To verify real functionality, add observable assertions: which beans are registered, whether transactions commit, whether events are received, whether data changes properly, and which configuration profile is active. A `contextLoads` test only checks that Spring starts under test conditions; it does not verify every dynamic path.
 
-## 7. Chuyển phụ thuộc ẩn thành hợp đồng được công bố
+## 7. Turning Hidden Dependencies into Published Contracts
 
-Nếu nghiệp vụ của `orders` thực sự cần kiểm tra tồn kho, một cách thiết kế rõ ràng là để `inventory` sở hữu **interface công khai**, còn implementation vẫn nằm ở nội bộ.
+If `orders`'s business logic genuinely needs to check stock, a clean design is for `inventory` to own a **public interface**, while the implementation stays internal.
 
-### 7.1. Module B công bố API
+### 7.1. Module B Exposes the API
 
 ```java
 // com/example/shop/inventory/StockLookup.java
@@ -317,7 +317,7 @@ public interface StockLookup {
 }
 ```
 
-Một bean trong nội bộ `inventory` cung cấp implementation:
+A bean inside `inventory` provides the implementation:
 
 ```java
 // com/example/shop/inventory/internal/DefaultStockLookup.java
@@ -331,13 +331,13 @@ class DefaultStockLookup implements StockLookup {
 
     @Override
     public boolean inStock(String sku) {
-        // Ví dụ đơn giản; nghiệp vụ thật có thể gọi repository.
+        // Simple example; real business logic can call a repository.
         return "SKU-001".equals(sku);
     }
 }
 ```
 
-### 7.2. Module A phụ thuộc vào hợp đồng
+### 7.2. Module A Depends on the Contract
 
 ```java
 // com/example/shop/orders/OrderStockService.java
@@ -361,7 +361,7 @@ public class OrderStockService {
 }
 ```
 
-Giờ đây `orders` có phụ thuộc kiểu Java **rõ ràng** `orders → inventory` qua `StockLookup`. Không cần biết `DefaultStockLookup` hoặc tên bean và không cần reflection. `inventory.internal` vẫn được bảo vệ. Nếu muốn quy định minh bạch tập phụ thuộc:
+Now `orders` has an **explicit** Java type dependency `orders → inventory` via `StockLookup`. There is no need to know `DefaultStockLookup` or bean names, and no need for reflection. `inventory.internal` stays protected. If you want to explicitly state the allowed dependency set:
 
 ```java
 // com/example/shop/orders/package-info.java
@@ -371,28 +371,28 @@ Giờ đây `orders` có phụ thuộc kiểu Java **rõ ràng** `orders → inv
 package com.example.shop.orders;
 ```
 
-Chuỗi `"inventory"` ở đây là **chính sách cho phép**, còn trường/constructor kiểu `StockLookup` mới tạo phụ thuộc thực tế. Nếu `orders` sau đó bắt đầu dùng kiểu thuộc module `payments` hoặc truy cập `inventory.internal`, `verify()` có cơ sở phát hiện vi phạm trong các quan hệ Java mà nó phân tích.
+The string `"inventory"` here is the **allow policy**, while the `StockLookup` field/constructor creates the actual dependency. If `orders` later begins using a type from the `payments` module or accesses `inventory.internal`, `verify()` has a basis to detect the violation among the Java relationships it analyzes.
 
-Đôi khi B muốn chỉ công bố một package đặc biệt, có thể dùng `@NamedInterface` và `allowedDependencies = "inventory::api"`. Cần đặt kiểu trong package đã được công bố và khai báo tên interface nhất quán, thay vì lạm dụng tính năng này để đưa cả implementation nội bộ ra ngoài.
+Sometimes B wants to expose only a specific package; it can use `@NamedInterface` and `allowedDependencies = "inventory::api"`. Place types in the exposed package and declare interface names consistently, rather than abusing this feature to expose internal implementations.
 
-## 8. Kiểm thử phản ánh đúng rủi ro reflection, sự kiện và dữ liệu
+## 8. Testing Aligned with Reflection, Event, and Data Risks
 
-Không phải mọi phụ thuộc ẩn đều sửa được chỉ bằng DI. Một dự án có thể cần cơ chế plugin động, service discovery, kết nối hệ thống cũ hoặc cấu hình có thể thay lúc deploy. Khi đó cần **kiểm thử và quản trị hợp đồng cụ thể**.
+Not every hidden dependency can be solved solely with DI. A project may require dynamic plugins, service discovery, legacy system integration, or deployment-time configurable wiring. In such cases, **specific contract testing and governance** are needed.
 
-### 8.1. Kiểm thử cấu hình reflection
+### 8.1. Testing Reflection Configuration
 
-Với cơ chế `orders.stock-probe-class` ở đầu bài, nên có test trên **profile cấu hình thực tế** để xác nhận:
+For the `orders.stock-probe-class` mechanism at the start of the lesson, write tests under **realistic configuration profiles** to verify:
 
-- Thuộc tính bắt buộc có giá trị và kiểu đích nạp được.
-- Kiểu đích có phương thức đúng tên, đúng tham số và kiểu trả về.
-- Giá trị trả về có thể chuyển đổi an toàn.
-- Cấu hình chỉ cho phép những implementation đã được phê duyệt hoặc đăng ký qua extension point công khai.
-- Lỗi class không tồn tại, sai chữ ký hoặc không có quyền truy cập được thông báo sớm, có khả năng chẩn đoán.
+- Required properties have values and the target type can be loaded.
+- The target type has a method with the exact expected name, parameters, and return type.
+- Return values can be safely converted.
+- Configuration only allows implementations that are approved or registered via a public extension point.
+- Missing class, signature mismatch, or access errors are reported early with diagnosable messages.
 
-Có thể xác nhận hợp đồng reflection bằng một unit test trực tiếp:
+The reflection contract can be verified directly with a unit test:
 
 ```java
-// Ví dụ kiểm thử đúng đường reflection, không kiểm thử quy tắc module.
+// Example testing the reflection path directly, not testing module rules.
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.lang.reflect.Method;
 import org.junit.jupiter.api.Test;
@@ -412,21 +412,21 @@ class ConfiguredStockProbeTests {
 }
 ```
 
-Test này chứng minh một tên class/cách gọi cụ thể **hoạt động trên classpath của test**. Nó không khiến việc `orders` truy cập `inventory.internal` trở thành thiết kế hợp lệ. Trong thực tế, nên ưu tiên dùng API/plugin interface công khai, rồi kiểm tra các implementation động tuân thủ hợp đồng đó.
+This test proves that a specific class name/invocation **works on the test classpath**. It does not make `orders` accessing `inventory.internal` a valid design. In practice, prefer a public API/plugin interface, and verify that dynamic implementations conform to that contract.
 
-### 8.2. Kiểm thử event và dữ liệu có hợp đồng rõ
+### 8.2. Testing Events and Data with Clear Contracts
 
-Nếu `orders` đăng ký một topic bằng chuỗi hoặc trực tiếp truy vấn bảng của `inventory`, quality gate về kiểu Java không đủ:
+If `orders` subscribes to a topic by string or directly queries `inventory`'s table, Java type quality gates are insufficient:
 
-- Với **sự kiện**: kiểm tra producer phát đúng sự kiện, consumer nhận đúng payload, idempotency/retry và hậu quả khi listener lỗi. Nếu dùng Spring application event, `@ApplicationModuleTest` kết hợp các tiện ích kiểm thử sự kiện của Spring Modulith có thể hỗ trợ xác nhận sự kiện trong ngữ cảnh module.
-- Với **database**: kiểm thử repository, migration/schema và giao dịch; đánh giá việc truy vấn bảng của module khác có vi phạm quyền sở hữu dữ liệu hay không. Một truy vấn SQL dạng chuỗi có thể vượt ranh giới dù không tham chiếu kiểu Java của B.
-- Với **cấu hình môi trường**: chạy kiểm thử profile phù hợp với deployment. Giá trị `application-test.yml` đúng không chứng minh `application-prod.yml` cũng đúng.
+- For **events**: test that the producer publishes the right event, the consumer receives the right payload, idempotency/retry behavior, and what happens when a listener fails. When using Spring application events, `@ApplicationModuleTest` combined with Spring Modulith's event-testing utilities can help verify events within module scope.
+- For **databases**: test repositories, migrations/schemas, and transactions; evaluate whether querying another module's table violates data ownership. A SQL string query can cross boundaries without referencing any Java type in B.
+- For **environment configuration**: run tests with deployment-relevant profiles. Valid values in `application-test.yml` do not prove `application-prod.yml` is also valid.
 
-Những bài test này **bổ sung** cho `ApplicationModules.verify()`. Không một test đơn lẻ nào bao phủ toàn bộ phụ thuộc kiểu, hành vi runtime, cấu hình, schema và hệ thống bên ngoài.
+These tests **complement** `ApplicationModules.verify()`. No single test covers all type dependencies, runtime behavior, configuration, schemas, and external systems.
 
-## 9. Thêm quy tắc cho việc sử dụng reflection trong CI
+## 9. Adding Rules for Reflection Usage in CI
 
-Ngoài `ApplicationModules.verify()`, nếu dự án muốn hạn chế một số API reflection nguy hiểm cho ranh giới, có thể viết **quy tắc ArchUnit bổ sung**. Ví dụ, chính sách nội bộ không cho phép `orders` gọi trực tiếp overload `Class.forName(String)`:
+Beyond `ApplicationModules.verify()`, if a project wants to restrict reflection APIs that endanger boundaries, you can write **additional ArchUnit rules**. For example, an internal policy forbids `orders` from directly calling the `Class.forName(String)` overload:
 
 ```java
 package com.example.shop;
@@ -452,101 +452,101 @@ class ReflectionPolicyTests {
 }
 ```
 
-Đây là **quy tắc minh họa chính sách**, không phải quy tắc mặc định của Spring Modulith. Nó chỉ nhằm phát hiện một mẫu lời gọi `Class.forName(String)` tại những class trong package `orders` được import. Nó không tự cấm `ClassLoader.loadClass(...)`, `MethodHandles`, bean lookup theo tên, SpEL hoặc chuỗi trong YAML. Cũng có trường hợp reflection hợp lệ (serialization, framework, plugin), vì vậy chính sách cần phù hợp với kiến trúc dự án.
+This is an **illustrative policy rule**, not a default Spring Modulith rule. It only targets one invocation pattern `Class.forName(String)` in imported classes under the `orders` package. It does not automatically forbid `ClassLoader.loadClass(...)`, `MethodHandles`, bean lookup by name, SpEL, or strings in YAML. There are also legitimate uses of reflection (serialization, frameworks, plugins), so the policy must fit the project's architecture.
 
-Nếu phụ thuộc ẩn đến từ **cấu hình**, nên có thêm bước kiểm tra cấu hình bằng whitelist/registry, test bootstrap từng profile hoặc kiểm tra tài nguyên config theo chính sách. Chỉ regex tìm chữ `inventory` trong file không đủ: một tên nằm trong mô tả log hoặc comment chưa chắc là phụ thuộc, còn tên lớp được xây dựng từ nhiều chuỗi thì regex đơn giản có thể bỏ sót.
+If hidden dependencies stem from **configuration**, add configuration validation via allowlists/registries, per-profile bootstrap tests, or policy checks on config resources. Simply running a regex for the word `inventory` across files is insufficient: a name inside a log message or comment is not necessarily a dependency, whereas a class name assembled from multiple strings will be missed by a naive regex.
 
-Một quality gate CI có thể tổ chức:
+A CI quality gate can be organized as:
 
 ```text
 Commit / Pull request
     |
     v
-Build và compile classes
+Build and compile classes
     |
     v
 JUnit ModularityTests              -> ApplicationModules.verify()
     |
     v
-ArchUnit rule cho reflection       -> Các API lookup động bị giới hạn
+ArchUnit rule for reflection       -> Dynamic lookup APIs restricted
     |
     v
-Kiểm tra cấu hình/profile          -> Tên class, bean, topic, schema hợp lệ
+Configuration/profile check        -> Valid class, bean, topic, schema names
     |
     v
-@ApplicationModuleTest             -> Bean wiring và hành vi từng module
+@ApplicationModuleTest             -> Bean wiring and per-module behavior
     |
     v
-Integration test                   -> Sự kiện, database, hệ thống ngoài
+Integration tests                  -> Events, database, external systems
     |
     v
-Merge khi mọi quality gate bắt buộc PASS
+Merge when all required quality gates PASS
 ```
 
-Các bước cần được cấu hình chạy thật trong CI, không bị `skipTests` hoặc filter test bỏ qua. Các test tích hợp phụ thuộc database/broker nên dùng môi trường kiểm thử có thể tái tạo để tránh kết quả chỉ đúng trên máy cá nhân.
+These steps must be configured to actually run in CI, not bypassed by `skipTests` or test filters. Integration tests depending on databases/brokers should use reproducible test environments so results are not tied to an individual machine.
 
-## 10. Thiết kế plugin động nhưng vẫn giữ ranh giới
+## 10. Designing Dynamic Plugins While Preserving Boundaries
 
-Reflection có tình huống sử dụng hợp lý, chẳng hạn tải plugin theo cấu hình. Để tránh phụ thuộc vào class nội bộ của B, nên thiết kế **hợp đồng rõ**, rồi đăng ký implementation theo hợp đồng:
+Reflection has legitimate use cases, such as loading plugins from configuration. To avoid depending on B's internal classes, design a **clear contract**, then register implementations against that contract:
 
-| Lựa chọn | Hướng phụ thuộc / đặc điểm | Khi nào phù hợp |
+| Option | Dependency direction / characteristics | When appropriate |
 | --- | --- | --- |
-| A gọi `B.internal.LegacyStockProbe` bằng reflection | Có ghép nối runtime tới implementation nội bộ B nhưng khó phát hiện bằng phụ thuộc kiểu | Nên loại bỏ khi đó chỉ là cách né API |
-| A inject `B.StockLookup` công khai | Có cạnh tĩnh `A → B`, dễ kiểm chứng | Hợp đồng nghiệp vụ ổn định, dùng Spring DI |
-| A dùng registry `Map<String, StockLookup>` được B công bố | A phụ thuộc interface công khai; tên chỉ chọn implementation phù hợp | Cần chọn chiến lược lúc chạy |
-| A dùng `ServiceLoader` qua interface chung | Quan hệ kiểu tới interface được công bố, implementation được phát hiện động | Plugin mở rộng ngoài quá trình khởi tạo bean của Spring |
-| A nhận raw `Object` hoặc FQN class từ YAML và gọi reflection | Ít đảm bảo an toàn kiểu, lỗi muộn | Chỉ khi có yêu cầu tương thích đặc biệt và test/giới hạn chặt |
+| A calls `B.internal.LegacyStockProbe` via reflection | Has runtime coupling to B's internal implementation but hard to detect via type dependencies | Should be removed when used merely to dodge the API |
+| A injects public `B.StockLookup` | Has static edge `A → B`, easy to verify | Stable business contract, using Spring DI |
+| A uses a `Map<String, StockLookup>` registry exposed by B | A depends on the public interface; name only selects the matching implementation | Need runtime strategy selection |
+| A uses `ServiceLoader` via a shared interface | Type relationship to published interface; implementations discovered dynamically | Extension plugins outside Spring bean initialization |
+| A receives raw `Object` or class FQN from YAML and uses reflection | Weak type safety, late errors | Only when special compatibility demands it and tests/constraints are tight |
 
-Nếu chọn registry, hãy kiểm tra rằng mỗi tên ánh xạ đến implementation của interface công khai, không truyền tên class nội bộ ra biên giới module. Nếu dùng `ServiceLoader`, cần quản lý classpath/module path, provider registration và test các plugin được triển khai; bản thân cơ chế loader không thay thế quy tắc sở hữu hợp đồng.
+If choosing a registry, verify that each name maps to an implementation of the public interface without leaking internal class names across module boundaries. If using `ServiceLoader`, manage classpath/module path, provider registration, and test deployed plugins; the loader mechanism itself does not replace contract ownership rules.
 
-**Lưu ý về native image:** Trong môi trường biên dịch AOT/GraalVM, reflection có thể cần đăng ký reflection hints hoặc metadata phù hợp. Một class lookup chạy trên JVM tiêu chuẩn không đảm bảo có thể hoạt động trong native image. Đây là thêm một lý do để hạn chế đường reflection không cần thiết và kiểm thử đúng kiểu triển khai mục tiêu.
+**Note on native images:** In AOT/GraalVM compilation environments, reflection may require registering appropriate reflection hints or metadata. A class lookup that runs on a standard JVM is not guaranteed to work in a native image. This is one more reason to avoid unnecessary reflection paths and test against the actual target deployment style.
 
-## 11. Quy trình điều tra khi `verify()` PASS mà hệ thống vẫn ghép nối sai
+## 11. Investigation Workflow When `verify()` Passes Yet Systems Are Still Coupled Improperly
 
-Giả sử `orders` gặp lỗi khi thay đổi nội bộ `inventory`, dù test `ApplicationModules.verify()` thành công:
+Suppose `orders` breaks when `inventory`'s internals change, even though `ApplicationModules.verify()` passes:
 
-1. **Xác định điểm lỗi runtime**: stack trace báo `ClassNotFoundException`, thiếu bean, thiếu bảng hay lỗi listener? Ghi nhận profile và cấu hình lúc chạy.
-2. **Tìm nơi giải quyết tên động**: `Class.forName`, `ClassLoader.loadClass`, `getBean(String)`, `@Qualifier`, `@Value`, SpEL, câu SQL, topic hoặc endpoint cấu hình.
-3. **Xác định chủ sở hữu**: class/bean/bảng/topic thuộc module nào? Đó có phải API/hợp đồng công khai không?
-4. **Vẽ lại cạnh thực tế**: module nào tiêu thụ tài nguyên của module nào, theo kiểu Java hay theo tên runtime?
-5. **Đánh giá cách sửa**: chuyển sang interface/named interface hợp lệ, định nghĩa message/data contract, hoặc giữ cơ chế động nhưng áp whitelist, registry và kiểm thử cấu hình.
-6. **Bổ sung kiểm thử hồi quy**: giữ `verify()` để kiểm soát cạnh tĩnh và thêm test nhắm đúng cơ chế động đã gây lỗi.
+1. **Identify the runtime failure point**: does the stack trace report `ClassNotFoundException`, missing bean, missing table, or listener error? Record the active profile and runtime configuration.
+2. **Locate where the dynamic name is resolved**: `Class.forName`, `ClassLoader.loadClass`, `getBean(String)`, `@Qualifier`, `@Value`, SpEL, SQL queries, topics, or configured endpoints.
+3. **Identify the owner**: which module owns the class/bean/table/topic? Is it a public API/contract?
+4. **Redraw the actual edge**: which module consumes whose resource, whether by Java type or by runtime name?
+5. **Evaluate the fix**: move to a valid interface/named interface, define a message/data contract, or retain the dynamic mechanism while applying an allowlist, registry, and configuration tests.
+6. **Add regression tests**: keep `verify()` to guard static edges and add tests targeting the exact dynamic mechanism that caused the failure.
 
-Không dùng cách đổi `import B.internal.SomeType` thành `Class.forName("B.internal.SomeType")` như một bản sửa kiến trúc. Điều đó có thể chỉ khiến phụ thuộc **khó phát hiện hơn**, trong khi lớp A vẫn cần biết đến implementation nội bộ của B để hoạt động.
+Never treat replacing `import B.internal.SomeType` with `Class.forName("B.internal.SomeType")` as an architectural fix. That may only make the dependency **harder to detect**, while class A still needs to know B's internal implementation to function.
 
-## 12. Bài tập và đáp án
+## 12. Exercises and Answers
 
-Giả sử `orders` chỉ được phép dùng API công khai của `inventory`; `inventory.internal.LegacyStockProbe` chưa được công bố:
+Suppose `orders` is only permitted to use `inventory`'s public API; `inventory.internal.LegacyStockProbe` is not exposed:
 
-| Tình huống trong `orders` | Kết luận cần nêu |
+| Scenario in `orders` | Conclusion to state |
 | --- | --- |
-| `LegacyStockProbe.available("SKU-001")` với import kiểu nội bộ | Có tham chiếu Java trực tiếp `orders → inventory`, vi phạm ranh giới |
-| `Class.forName("com.example.shop.inventory.internal.LegacyStockProbe")` | Có ý định phụ thuộc runtime vào class nội bộ; `verify()` không được mặc định kỳ vọng phát hiện đích chỉ từ chuỗi |
-| `Class.forName(targetFromApplicationYml)` | Đích chỉ biết từ cấu hình/runtime; cần test theo profile và kiểm soát giá trị |
-| `@Import(LegacyStockProbe.class)` | Có class literal tham chiếu kiểu nội bộ |
-| `context.getBean("inventoryStockLookup")` | Có ghép nối theo tên bean; chưa thể suy ra kiểu đích từ chuỗi |
-| `InventoryStockLookup lookup` với interface ở API của `inventory` | Có cạnh kiểu `orders → inventory`, có thể hợp lệ |
-| `@Query("select * from inventory_stock")` | Rủi ro phụ thuộc dữ liệu; kiểm tra quyền sở hữu schema và test tích hợp |
+| `LegacyStockProbe.available("SKU-001")` with internal type import | Direct Java reference `orders → inventory`, boundary violation |
+| `Class.forName("com.example.shop.inventory.internal.LegacyStockProbe")` | Intended runtime dependency on an internal class; `verify()` must not be assumed to detect the target from the string alone |
+| `Class.forName(targetFromApplicationYml)` | Target only known from configuration/runtime; requires profile tests and value control |
+| `@Import(LegacyStockProbe.class)` | Contains a class literal referencing an internal type |
+| `context.getBean("inventoryStockLookup")` | Coupling by bean name; target type cannot be deduced from the string alone |
+| `InventoryStockLookup lookup` with interface in `inventory`'s API | Type edge `orders → inventory`, potentially valid |
+| `@Query("select * from inventory_stock")` | Data dependency risk; verify schema ownership and integration tests |
 
-**Câu hỏi 1:** Tại sao `ApplicationModules.of(ShopApplication.class).verify()` có thể PASS khi `orders` vẫn gọi class nội bộ của `inventory` qua tên cấu hình?
+**Question 1:** Why can `ApplicationModules.of(ShopApplication.class).verify()` pass when `orders` still calls an internal class of `inventory` via a configured name?
 
-**Đáp án:** Vì lookup động dùng chuỗi. Bộ kiểm chứng cấu trúc có thể thấy lời gọi đến API reflection nhưng không nhất thiết biết class đích nào được nạp ở runtime. Test PASS không khẳng định mọi quan hệ cấu hình đã được kiểm soát.
+**Answer:** Because dynamic lookup uses strings. The structural verifier may see a call to the reflection API without necessarily knowing which target class is loaded at runtime. A passing test does not assert that all configuration relationships are controlled.
 
-**Câu hỏi 2:** Chạy `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` có luôn bắt được `Class.forName(...)` đến module chưa khai báo không?
+**Question 2:** Does running `@ApplicationModuleTest(mode = DIRECT_DEPENDENCIES)` always catch `Class.forName(...)` targeting an undeclared module?
 
-**Đáp án:** Không. Giới hạn bootstrap chủ yếu điều khiển Spring context; các class khác có thể vẫn tồn tại trên JVM classpath. Nếu chức năng động được thực thi và sai cấu hình, test có thể phát hiện; nếu không, nó có thể PASS dù có ghép nối ẩn.
+**Answer:** No. Bootstrap scoping primarily governs the Spring context; other classes may still reside on the JVM classpath. If the dynamic path executes and configuration is wrong, the test may fail; otherwise, it may pass despite the hidden coupling.
 
-**Câu hỏi 3:** Có thể giữ plugin động mà vẫn kiểm soát kiến trúc không?
+**Question 3:** Can you keep dynamic plugins while still maintaining architectural control?
 
-**Đáp án:** Có. Định nghĩa interface/hợp đồng công khai, registry hoặc `ServiceLoader` theo hợp đồng, giới hạn danh sách implementation được phép, kiểm thử lookup/configuration và giữ quality gate `verify()` cho các phụ thuộc Java tĩnh.
+**Answer:** Yes. Define a public interface/contract, registry, or `ServiceLoader` against the contract, restrict permitted implementations, test lookup/configuration, and keep the `verify()` quality gate for static Java dependencies.
 
-**Câu hỏi 4:** Nếu thay reflection bằng constructor injection của `inventory.StockLookup`, cạnh `orders → inventory` có biến mất không?
+**Question 4:** If reflection is replaced by constructor injection of `inventory.StockLookup`, does the `orders → inventory` edge disappear?
 
-**Đáp án:** Không. Cạnh trở thành **rõ ràng và có thể kiểm chứng** thông qua kiểu `StockLookup` do B sở hữu. Giá trị của thay đổi là không còn phụ thuộc tên class nội bộ và lỗi có thể được phát hiện sớm hơn.
+**Answer:** No. The edge becomes **explicit and verifiable** through the `StockLookup` type owned by B. The value of the change is eliminating reliance on internal class names and catching errors earlier.
 
-Điểm cốt lõi: **phụ thuộc ẩn không đồng nghĩa không có phụ thuộc**. `ApplicationModules.verify()` bảo vệ ranh giới bằng những quan hệ kiến trúc mà nó nhận diện; reflection, chuỗi cấu hình, lookup bean, truy vấn dữ liệu và tích hợp sự kiện đòi hỏi thêm hợp đồng và kiểm thử runtime. Kết hợp phân tích cấu trúc, kiểm thử module, kiểm thử tích hợp và quality gate trong CI là cách giảm hồi quy khi hệ thống Spring Modulith thay đổi.
+Core takeaway: **a hidden dependency does not mean no dependency**. `ApplicationModules.verify()` protects boundaries through the architectural relationships it recognizes; reflection, configuration strings, bean lookups, data queries, and event integration require additional contracts and runtime tests. Combining structural analysis, module tests, integration tests, and CI quality gates reduces regressions as a Spring Modulith system evolves.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules, APIs, Named Interfaces and Allowed Dependencies](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

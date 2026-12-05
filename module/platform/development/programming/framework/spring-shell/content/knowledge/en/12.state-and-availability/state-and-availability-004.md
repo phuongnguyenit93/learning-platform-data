@@ -1,19 +1,19 @@
-# @ShellMethodAvailability trong mô hình legacy 3.x
+# @ShellMethodAvailability in the Legacy 3.x Model
 
-Trong một ứng dụng Spring Shell, có những command chỉ hợp lệ khi ứng dụng đang ở một trạng thái nhất định. Ví dụ, người dùng chỉ có thể tải dữ liệu sau khi kết nối tới máy chủ, chỉ có thể triển khai khi đã chọn môi trường hoặc chỉ có thể đóng phiên làm việc khi phiên đó đang mở.
+In a Spring Shell application, some commands are only valid when the application is in a specific state. For example, a user can only download data after connecting to a server, only deploy once an environment has been selected, or only close a session while that session is open.
 
-Với mô hình annotation legacy của Spring Shell 3.x, `@ShellMethodAvailability` liên kết một command được khai báo bằng `@ShellMethod` với một method trả về `Availability`. Method này cho Spring Shell biết command hiện có thể được gọi hay không và cung cấp lý do khi command chưa khả dụng.
+In Spring Shell 3.x's legacy annotation model, `@ShellMethodAvailability` links a command declared with `@ShellMethod` to a method returning `Availability`. This method tells Spring Shell whether the command can currently be invoked and provides a reason when the command is unavailable.
 
-Bài học tập trung vào ba cách khai báo được hỗ trợ: dùng quy ước tên `commandNameAvailability`, chỉ định tên method kiểm tra trên command bằng `@ShellMethodAvailability`, và dùng một method chung để điều khiển nhiều command. Nội dung cũng giải thích cách tổ chức trạng thái, viết lý do unavailable, kiểm thử và phân biệt API legacy với mô hình annotation mới.
+This lesson focuses on the three supported declaration styles: using the `commandNameAvailability` naming convention, specifying the check method name on the command via `@ShellMethodAvailability`, and using a shared method to control multiple commands. It also explains how to organize state, write unavailability reasons, write tests, and distinguish the legacy API from the new annotation model.
 
-## 1. Command tồn tại nhưng chưa chắc khả dụng
+## 1. A command exists, yet may not be available
 
-Cần phân biệt hai trạng thái:
+Two states must be distinguished:
 
-- **Command chưa được đăng ký:** Spring Shell không biết tên command đó, vì vậy không thể phân giải lời gọi.
-- **Command đã đăng ký nhưng unavailable:** Spring Shell nhận diện command, nhưng điều kiện thực thi hiện tại chưa được đáp ứng.
+- **Unregistered command:** Spring Shell does not know that command name, so it cannot resolve the invocation.
+- **Registered but unavailable command:** Spring Shell recognizes the command, but current execution preconditions are not met.
 
-Ví dụ, ứng dụng có command `download`. Command này luôn tồn tại trong shell, nhưng chỉ được gọi sau khi người dùng kết nối:
+For example, an application has a `download` command. This command always exists in the shell, but can only be invoked after the user connects:
 
 ~~~text
 shell:> download
@@ -26,57 +26,57 @@ shell:> download
 Download completed
 ~~~
 
-Availability giúp người dùng hiểu bước nào cần hoàn thành trước khi thực hiện hành động. Command unavailable vẫn là một phần của giao diện shell và trạng thái này cũng được dùng trong phần trợ giúp tích hợp.
+Availability helps users understand which step must be completed before performing an action. Unavailable commands remain part of the shell interface, and this status is also used in built-in help.
 
-Một số điều kiện thường được biểu diễn bằng availability:
+Some conditions commonly represented with availability:
 
-| Command | Điều kiện để khả dụng |
+| Command | Precondition for availability |
 |---|---|
-| `download` | Đã kết nối tới máy chủ |
-| `disconnect` | Phiên kết nối đang hoạt động |
-| `deploy` | Đã chọn môi trường triển khai |
-| `commit` | Có transaction đang mở |
-| `report export` | Đã chọn báo cáo cần xuất |
-| `project delete` | Đã chọn dự án và phiên làm việc đáp ứng điều kiện cần thiết |
+| `download` | Connected to the server |
+| `disconnect` | An active connection session exists |
+| `deploy` | Deployment environment has been selected |
+| `commit` | An open transaction exists |
+| `report export` | A report to export has been selected |
+| `project delete` | A project is selected and the session meets required conditions |
 
-Availability phù hợp với điều kiện trạng thái có thể kiểm tra trước khi command bắt đầu. Nó không thay thế validation cho dữ liệu đầu vào hoặc kiểm tra quyền trong nghiệp vụ.
+Availability is suited for state preconditions that can be checked before a command starts. It does not replace input validation or permission checks in business logic.
 
-## 2. Availability và lớp API trong Spring Shell 3.x
+## 2. Availability and API classes in Spring Shell 3.x
 
-Trong mô hình legacy, Spring Shell sử dụng hai thành phần chính:
+In the legacy model, Spring Shell uses two primary components:
 
-- `@ShellMethod` đánh dấu method có thể được gọi như command.
-- `Availability` biểu diễn trạng thái hiện tại của command.
+- `@ShellMethod` marks a method that can be invoked as a command.
+- `Availability` represents the current status of a command.
 
-`Availability` thuộc package `org.springframework.shell`:
+`Availability` belongs to the `org.springframework.shell` package:
 
 ~~~java
 import org.springframework.shell.Availability;
 ~~~
 
-Lớp này cung cấp hai factory method:
+This class provides two factory methods:
 
 ~~~java
 Availability.available()
 Availability.unavailable("you are not connected")
 ~~~
 
-`Availability.available()` biểu thị command có thể thực thi. `Availability.unavailable(reason)` biểu thị command chưa thể thực thi và mang theo lý do giải thích.
+`Availability.available()` indicates that the command can execute. `Availability.unavailable(reason)` indicates that the command cannot execute yet and carries an explanatory reason.
 
-Có thể kiểm tra kết quả qua:
+The result can be inspected via:
 
 ~~~java
 availability.isAvailable();
 availability.getReason();
 ~~~
 
-Method cung cấp availability phải không nhận tham số và trả về `Availability`. Nó thường đọc trạng thái do ứng dụng quản lý, chẳng hạn trạng thái kết nối, trạng thái dự án hoặc trạng thái transaction.
+The method providing availability must take no parameters and return `Availability`. It usually reads application-managed state, such as connection state, project state, or transaction state.
 
-## 3. Điều kiện để Spring Shell nhận diện method availability
+## 3. Requirements for Spring Shell to recognize an availability method
 
-Mô hình legacy yêu cầu lớp command được đánh dấu bằng `@ShellComponent`, còn method command được đánh dấu bằng `@ShellMethod`.
+The legacy model requires the command class to be annotated with `@ShellComponent`, and command methods to be annotated with `@ShellMethod`.
 
-Ví dụ cấu trúc cơ bản:
+Basic structure example:
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -87,31 +87,31 @@ public class RemoteCommands {
 
     @ShellMethod("Connect to the remote server.")
     public void connect() {
-        // Thiết lập kết nối.
+        // Establish connection.
     }
 
     @ShellMethod("Download data from the remote server.")
     public void download() {
-        // Tải dữ liệu.
+        // Download data.
     }
 }
 ~~~
 
-Spring Shell đăng ký hai method thành command. Để điều khiển khả dụng cho `download`, ta bổ sung một method trả về `Availability`.
+Spring Shell registers both methods as commands. To control availability for `download`, we add a method returning `Availability`.
 
-Method availability không phải command. Không đánh dấu nó bằng `@ShellMethod`; Spring Shell dùng nó như một bộ kiểm tra trạng thái cho command đã đăng ký.
+An availability method is not a command. Do not annotate it with `@ShellMethod`; Spring Shell uses it as a state checker for registered commands.
 
-Annotation `@ShellMethodAvailability` thuộc package:
+The `@ShellMethodAvailability` annotation belongs to package:
 
 ~~~java
 import org.springframework.shell.standard.ShellMethodAvailability;
 ~~~
 
-Annotation này có thể được đặt trên method command hoặc trên method availability, tùy cách liên kết được chọn.
+This annotation can be placed on a command method or on an availability method, depending on the chosen linking approach.
 
-## 4. Cách 1: dùng quy ước tên `commandNameAvailability`
+## 4. Approach 1: using the `commandNameAvailability` naming convention
 
-Đây là cách đơn giản nhất. Nếu command method có tên `download`, Spring Shell tự tìm method có tên `downloadAvailability` trong cùng lớp.
+This is the simplest approach. If the command method is named `download`, Spring Shell automatically looks for a method named `downloadAvailability` in the same class.
 
 ~~~java
 @ShellComponent
@@ -121,7 +121,7 @@ public class RemoteCommands {
 
     @ShellMethod("Connect to the remote server.")
     public String connect() {
-        // Trong ứng dụng thật, chỉ đặt connected sau khi kết nối thành công.
+        // In a real application, only set connected after the connection succeeds.
         connected = true;
         return "Connected";
     }
@@ -139,20 +139,20 @@ public class RemoteCommands {
 }
 ~~~
 
-Khi ứng dụng khởi động, Spring Shell nhận diện `download` là command và phát hiện method `downloadAvailability()` theo quy ước tên.
+When the application starts, Spring Shell recognizes `download` as a command and detects `downloadAvailability()` via the naming convention.
 
-Trước khi kết nối:
+Before connecting:
 
 ~~~text
 shell:> download
 Command 'download' exists but is not currently available because you are not connected.
 ~~~
 
-Sau khi `connect()` cập nhật trạng thái thành công, method `downloadAvailability()` trả về `Availability.available()` và command có thể được gọi.
+After `connect()` updates the state successfully, `downloadAvailability()` returns `Availability.available()` and the command can be invoked.
 
-### 4.1. Quy tắc đặt tên
+### 4.1. Naming rules
 
-Nếu command method là:
+If the command method is:
 
 ~~~java
 @ShellMethod
@@ -160,7 +160,7 @@ public void download() {
 }
 ~~~
 
-thì method kiểm tra theo quy ước là:
+then the convention-based check method is:
 
 ~~~java
 public Availability downloadAvailability() {
@@ -168,22 +168,22 @@ public Availability downloadAvailability() {
 }
 ~~~
 
-Tên được ghép từ **tên method Java của command** và hậu tố `Availability`. Nếu command có `key` tùy chỉnh hoặc nhiều alias, quy ước vẫn dựa trên tên method Java. Vì vậy, khi tên command bên ngoài khác xa tên method, hãy cân nhắc dùng cách liên kết tường minh ở phần tiếp theo.
+The name is formed from the **Java method name of the command** plus the `Availability` suffix. Even if the command has a custom `key` or multiple aliases, the convention still relies on the Java method name. Therefore, when the external command name differs significantly from the method name, consider using the explicit linking approach in the next section.
 
-### 4.2. Khi nào nên dùng quy ước tên?
+### 4.2. When to use the naming convention?
 
-Cách này phù hợp khi:
+This approach fits well when:
 
-- Mỗi command có một điều kiện khả dụng riêng.
-- Tên method command và method availability dễ liên hệ.
-- Lớp command không có nhiều quy tắc trạng thái phức tạp.
-- Muốn giữ mã ngắn và dễ đọc.
+- Each command has its own availability condition.
+- The command method name and availability method name are easy to associate.
+- The command class does not have many complex state rules.
+- You want to keep the code short and easy to read.
 
-Nếu nhiều command cùng phụ thuộc một trạng thái, có thể dùng một method chung để tránh lặp điều kiện.
+If multiple commands depend on the same state, you can use a shared method to avoid duplicating the condition.
 
-## 5. Cách 2: chỉ định method availability bằng `@ShellMethodAvailability`
+## 5. Approach 2: specifying the availability method with `@ShellMethodAvailability`
 
-Nếu không muốn dùng quy ước tên mặc định, có thể đặt `@ShellMethodAvailability` ngay trên method command. Giá trị của annotation là tên method availability cần gọi.
+If you do not want to use the default naming convention, you can place `@ShellMethodAvailability` directly on the command method. The annotation's value is the name of the availability method to call.
 
 ~~~java
 @ShellComponent
@@ -205,19 +205,19 @@ public class RemoteCommands {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `download()` là method thực thi command.
-- `remoteSessionAvailability()` là method kiểm tra.
-- Chuỗi `"remoteSessionAvailability"` trong annotation phải khớp tên method kiểm tra.
+- `download()` is the command execution method.
+- `remoteSessionAvailability()` is the check method.
+- The string `"remoteSessionAvailability"` in the annotation must match the check method name.
 
-`value` ở vị trí này là tên method availability, không phải tên command hoặc alias.
+`value` in this position is the availability method name, not the command name or alias.
 
-Cách khai báo tường minh giúp người đọc nhận ra ngay command đang phụ thuộc vào điều kiện nào. Nó cũng hữu ích khi một method kiểm tra có tên theo nghiệp vụ, ví dụ `isRemoteSessionReady()` hoặc `canExportCurrentReport()`.
+This explicit declaration helps readers immediately recognize which condition a command depends on. It is also useful when a check method has a domain-oriented name, such as `isRemoteSessionReady()` or `canExportCurrentReport()`.
 
-### 5.1. Không nhầm tên method với command key
+### 5.1. Do not confuse method name with command key
 
-Giả sử command có key là `remote download`, nhưng method Java tên `download`:
+Suppose a command has the key `remote download`, while the Java method is named `download`:
 
 ~~~java
 @ShellMethod(
@@ -229,21 +229,21 @@ public String download() {
 }
 ~~~
 
-Theo quy ước tự động, method availability vẫn được đặt là `downloadAvailability()`, vì quy ước dựa vào tên method Java.
+Under the automatic convention, the availability method is still named `downloadAvailability()`, because the convention is based on the Java method name.
 
-Nếu dùng liên kết tường minh, annotation chỉ định tên method kiểm tra:
+If using explicit linking, the annotation specifies the check method name:
 
 ~~~java
 @ShellMethodAvailability("canDownload")
 ~~~
 
-Không ghi `remote download` vào `@ShellMethodAvailability` trên command method. Chuỗi đó là tên command được người dùng gọi, còn `value` ở vị trí này yêu cầu tên method trả về `Availability`.
+Do not put `remote download` into `@ShellMethodAvailability` on a command method. That string is the command name invoked by the user, whereas `value` in this position requires the name of the method returning `Availability`.
 
-## 6. Cách 3: dùng một method availability cho nhiều command
+## 6. Approach 3: using one availability method for multiple commands
 
-Nhiều command có thể cùng phụ thuộc một trạng thái. Ví dụ, cả `download` và `disconnect` chỉ có ý nghĩa khi phiên kết nối đang hoạt động.
+Multiple commands can depend on the same state. For example, both `download` and `disconnect` only make sense when a connection session is active.
 
-Thay vì đặt annotation trên từng command method, có thể đặt `@ShellMethodAvailability` trực tiếp trên method trả về `Availability` và liệt kê các command mà method đó điều khiển.
+Instead of placing the annotation on each command method, you can place `@ShellMethodAvailability` directly on the method returning `Availability` and list the commands that method controls.
 
 ~~~java
 @ShellComponent
@@ -282,18 +282,18 @@ public class RemoteCommands {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- `download` và `disconnect` dùng chung `connectedSessionAvailability()`.
-- `status` không nằm trong danh sách nên vẫn có thể gọi để xem trạng thái.
-- Khi `connected` là `false`, hai command trong danh sách unavailable.
-- Khi `connected` là `true`, cả hai command trở nên available.
+- `download` and `disconnect` share `connectedSessionAvailability()`.
+- `status` is not in the list, so it can still be invoked to inspect the state.
+- When `connected` is `false`, both commands in the list are unavailable.
+- When `connected` is `true`, both commands become available.
 
-Giá trị của `@ShellMethodAvailability` trên method availability là tên command hoặc alias mà method đó điều khiển. Đây là cách khai báo khác với trường hợp annotation đặt trên method command.
+The value of `@ShellMethodAvailability` on an availability method is the command names or aliases that the method controls. This differs from when the annotation is placed on a command method.
 
-### 6.1. Một method điều khiển tất cả command trong lớp
+### 6.1. One method controlling all commands in a class
 
-Nếu đặt annotation trên method availability mà không truyền giá trị:
+If you place the annotation on an availability method without passing any value:
 
 ~~~java
 @ShellMethodAvailability
@@ -304,15 +304,15 @@ public Availability availabilityOnWeekdays() {
 }
 ~~~
 
-Giá trị mặc định của `@ShellMethodAvailability.value()` là `{"*"}`. Dấu `*` có nghĩa là method đó áp dụng cho tất cả command được triển khai trong cùng lớp.
+The default value of `@ShellMethodAvailability.value()` is `{"*"}`. The `*` wildcard means the method applies to all commands implemented in the same class.
 
-Cách này hữu ích khi cả lớp command chỉ hoạt động trong một điều kiện chung. Tuy nhiên, hãy thận trọng nếu lớp còn chứa các command luôn cần dùng, chẳng hạn `status`, `help` nghiệp vụ hoặc `connect`. Một method wildcard có thể làm các command đó unavailable ngoài ý muốn.
+This is convenient when an entire command class operates only under one shared condition. However, be cautious if the class also contains commands that always need to work, such as `status`, business `help`, or `connect`. A wildcard method can unintentionally make those commands unavailable.
 
-Nếu chỉ một số command cần bị ảnh hưởng, hãy liệt kê rõ tên command hoặc tách chúng vào các lớp `@ShellComponent` khác nhau.
+If only certain commands should be affected, explicitly list the command names or separate them into different `@ShellComponent` classes.
 
-### 6.2. Tên command và alias trong danh sách
+### 6.2. Command names and aliases in the list
 
-Nếu command được khai báo nhiều key, danh sách điều khiển có thể tham chiếu command name hoặc alias tương ứng.
+If a command declares multiple keys, the control list can reference the corresponding command name or alias.
 
 ~~~java
 @ShellMethod(
@@ -331,76 +331,76 @@ public Availability remoteSessionAvailability() {
 }
 ~~~
 
-Hãy dùng đúng key đã khai báo. Nếu command có nhiều alias và muốn tất cả tên gọi phản ánh cùng một trạng thái, hãy kiểm tra danh sách alias để không bỏ sót một đường dẫn.
+Use the exact declared keys. If a command has multiple aliases and you want every invocation name to reflect the same state, inspect the alias list so none are missed.
 
-## 7. So sánh ba cách liên kết
+## 7. Comparing the three linking approaches
 
-| Cách khai báo | Đặt ở đâu? | Giá trị liên kết | Phù hợp khi |
+| Declaration style | Placed where? | Linking value | Best suited when |
 |---|---|---|---|
-| Quy ước tên | Không cần annotation | `download` → `downloadAvailability()` | Một command có method kiểm tra riêng |
-| Liên kết tường minh | Trên method `@ShellMethod` | Tên method availability | Muốn chọn tên method kiểm tra rõ ràng |
-| Dùng chung cho nhiều command | Trên method trả về `Availability` | Tên command hoặc alias | Nhiều command dùng chung trạng thái |
+| Naming convention | No annotation needed | `download` → `downloadAvailability()` | A single command has its own check method |
+| Explicit link | On the `@ShellMethod` method | Availability method name | You want to choose an explicit check method name |
+| Shared across commands | On the method returning `Availability` | Command names or aliases | Multiple commands share the same state |
 
-Có thể chọn cách phù hợp với cấu trúc lớp. Tránh khai báo nhiều cơ chế cho cùng một command nếu không có lý do rõ ràng, vì khi đó người bảo trì khó biết method nào đang điều khiển availability.
+Choose the approach that fits the class structure. Avoid declaring multiple mechanisms for the same command without a clear reason, as it makes it harder for maintainers to see which method controls availability.
 
-## 8. Cách viết lý do unavailable
+## 8. How to write unavailability reasons
 
-Khi command chưa khả dụng, Spring Shell cần một lý do để giải thích cho người dùng:
+When a command is not yet available, Spring Shell needs a reason to explain why to the user:
 
 ~~~java
 return Availability.unavailable("you are not connected");
 ~~~
 
-Thông báo được ghép theo cách đọc tự nhiên, ví dụ:
+The message is assembled so that it reads naturally, for example:
 
 ~~~text
 Command 'download' exists but is not currently available because you are not connected.
 ~~~
 
-Vì shell thêm cụm giải thích phía trước, lý do nên tuân theo các quy tắc:
+Because the shell prepends the explanatory clause, the reason should follow these rules:
 
-- Bắt đầu bằng chữ thường.
-- Không thêm dấu chấm ở cuối.
-- Nêu điều kiện còn thiếu bằng ngôn ngữ người dùng hiểu.
-- Tránh thông báo kỹ thuật như tên biến, exception hoặc mã nội bộ.
+- Start with a lowercase letter.
+- Do not add a trailing period.
+- State the missing condition in language the user understands.
+- Avoid technical details such as variable names, exceptions, or internal codes.
 
-Ví dụ:
+Examples:
 
-| Lý do nội bộ | Reason nên hiển thị |
+| Internal reason | Reason to display |
 |---|---|
-| Chưa kết nối máy chủ | `you are not connected` |
-| Chưa chọn dự án | `no project is selected` |
-| Chưa có báo cáo | `no report is available for export` |
-| Transaction đã đóng | `the transaction is already closed` |
-| Chưa đăng nhập | `you are not signed in` |
+| Not connected to server | `you are not connected` |
+| No project selected | `no project is selected` |
+| No report available | `no report is available for export` |
+| Transaction already closed | `the transaction is already closed` |
+| Not signed in | `you are not signed in` |
 
-Không cần đưa cả câu hoàn chỉnh vào `unavailable(reason)`, vì Spring Shell sẽ ghép reason vào thông báo của nó.
+There is no need to pass a complete sentence to `unavailable(reason)`, as Spring Shell merges the reason into its message.
 
-## 9. Availability được dùng trong trợ giúp và khi gọi command
+## 9. Availability is used in help and at command invocation
 
-Availability không chỉ được kiểm tra khi người dùng nhập lệnh. Thông tin command unavailable còn được dùng trong trợ giúp tích hợp.
+Availability is not checked only when the user enters a command. Unavailable command status is also used in built-in help.
 
-Người dùng có thể xem danh sách command bằng:
+Users can view the command list using:
 
 ~~~text
 shell:> help
 ~~~
 
-Nếu một command unavailable, trạng thái này được phản ánh trong phần trợ giúp theo hành vi của phiên bản Spring Shell đang dùng. Khi người dùng gọi command unavailable, shell thông báo command tồn tại nhưng hiện không thể thực thi và đưa ra reason.
+If a command is unavailable, this status is reflected in help according to the behavior of the Spring Shell version in use. When a user invokes an unavailable command, the shell reports that the command exists but cannot currently execute and prints the reason.
 
-Điều này giúp người dùng phân biệt:
+This helps users distinguish between:
 
-- Gõ sai tên command hoặc command chưa đăng ký.
-- Command có tồn tại nhưng điều kiện hiện tại chưa đáp ứng.
-- Command đã chạy và gặp lỗi trong quá trình thực thi.
+- Mistyping a command name or invoking an unregistered command.
+- A command that exists but whose current preconditions are not met.
+- A command that ran and encountered an error during execution.
 
-Không nên dùng availability để ẩn một command khỏi trợ giúp nếu mục tiêu thực sự là loại command khỏi giao diện. Availability biểu diễn trạng thái thực thi; việc ẩn hoặc đăng ký/gỡ command là cơ chế khác.
+Do not use availability to hide a command from help if the real goal is to remove the command from the interface. Availability represents execution state; hiding or registering/unregistering commands is a separate mechanism.
 
-## 10. Quản lý trạng thái mà availability đọc
+## 10. Managing the state that availability reads
 
-Method availability cần đọc một nguồn trạng thái đáng tin cậy. Trong ví dụ nhỏ, trạng thái có thể là một boolean. Ứng dụng thực tế thường nên tách trạng thái phiên khỏi command class để các thành phần dùng chung một quy tắc.
+An availability method needs to read a reliable source of state. In a small example, state might be a boolean. Real applications should usually separate session state from the command class so components share a single rule.
 
-Ví dụ một bean quản lý phiên kết nối:
+Example of a bean managing a connection session:
 
 ~~~java
 @Component
@@ -422,7 +422,7 @@ public class RemoteSession {
 }
 ~~~
 
-Command và method availability cùng sử dụng bean này:
+Both the command and the availability method use this bean:
 
 ~~~java
 @ShellComponent
@@ -436,7 +436,7 @@ public class RemoteCommands {
 
     @ShellMethod("Connect to the remote server.")
     public String connect() {
-        // Thực hiện kết nối thật trước; chỉ cập nhật state khi thành công.
+        // Perform the real connection first; only update state on success.
         session.markConnected();
         return "Connected";
     }
@@ -454,52 +454,52 @@ public class RemoteCommands {
 }
 ~~~
 
-Trong ứng dụng thật, phần `connect()` cần gọi remote client trước rồi mới đánh dấu connected. Nếu thao tác kết nối thất bại, trạng thái phải tiếp tục là disconnected.
+In a real application, `connect()` must call the remote client first before marking connected. If the connection operation fails, the state must remain disconnected.
 
-Tương tự, chỉ đánh dấu disconnected sau khi quy trình ngắt kết nối đã hoàn tất theo quy tắc ứng dụng. Nếu kết nối bị mất ngoài dự kiến, thành phần quản lý phiên cần cập nhật trạng thái để availability phản ánh tình trạng mới.
+Similarly, only mark disconnected after the disconnect procedure completes according to application rules. If the connection drops unexpectedly, the session management component must update the state so availability reflects the new condition.
 
-### 10.1. Tránh thực hiện I/O nặng trong method availability
+### 10.1. Avoid heavy I/O inside availability methods
 
-Method availability có thể được Spring Shell gọi khi cần xác định trạng thái command, kể cả trong ngữ cảnh trợ giúp. Vì vậy, method nên nhanh và không tạo tác dụng phụ.
+An availability method can be called by Spring Shell whenever it needs to determine command status, including in help contexts. Therefore, the method should be fast and produce no side effects.
 
-Không nên:
+Avoid:
 
-- Mở kết nối mạng mới mỗi lần kiểm tra availability.
-- Truy vấn database nặng chỉ để xác định command có thể gọi không.
-- Thay đổi trạng thái ứng dụng trong method availability.
-- Ghi dữ liệu hoặc thực hiện thao tác nghiệp vụ.
-- Giữ lock lâu hoặc chờ tác vụ không có timeout.
+- Opening a new network connection on every availability check.
+- Running heavy database queries just to determine whether a command can be invoked.
+- Mutating application state inside an availability method.
+- Writing data or executing business operations.
+- Holding long locks or waiting on tasks without timeouts.
 
-Nên đọc trạng thái đã được quản lý trong bộ nhớ hoặc một health state được cập nhật có kiểm soát. Việc kết nối, xác thực hoặc khôi phục dịch vụ nên nằm trong command hoặc service chuyên trách.
+Read state already managed in memory or a health state updated in a controlled manner. Connecting, authenticating, or recovering services belongs in commands or dedicated services.
 
-### 10.2. Phạm vi của trạng thái
+### 10.2. Scope of state
 
-Một bean singleton chứa `connected` phù hợp với ứng dụng CLI cục bộ chỉ có một phiên làm việc. Nếu ứng dụng phục vụ nhiều người dùng hoặc nhiều phiên đồng thời, trạng thái kết nối phải được gắn với đúng session hoặc user context.
+A singleton bean holding `connected` fits a local CLI application with a single session. If the application serves multiple users or multiple concurrent sessions, connection state must be tied to the proper session or user context.
 
-Không dùng một biến singleton chung để biểu diễn trạng thái của nhiều người dùng độc lập, vì command của người này có thể làm thay đổi availability của người khác.
+Do not use one shared singleton variable to represent independent state for multiple users, as one user's command would alter availability for everyone else.
 
-## 11. Availability không thay thế validation, authorization hoặc xử lý lỗi
+## 11. Availability does not replace validation, authorization, or error handling
 
-Availability chỉ giúp shell xác định điều kiện hiện tại trước khi gọi command. Nó không đảm bảo nghiệp vụ sẽ thành công.
+Availability only helps the shell determine current preconditions before calling a command. It does not guarantee the business operation will succeed.
 
-Ví dụ, `download` có thể available khi kết nối đang hoạt động. Nhưng ngay sau khi shell kiểm tra availability, kết nối có thể bị ngắt. Command vẫn cần xử lý lỗi từ remote client.
+For example, `download` may be available while the connection is active. Yet immediately after the shell checks availability, the connection might drop. The command still needs to handle errors from the remote client.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question answered | Example |
 |---|---|---|
-| Availability | Command có thể bắt đầu ngay lúc này không? | Đã kết nối chưa? |
-| Validation | Giá trị đầu vào có hợp lệ không? | Tên file có đúng định dạng không? |
-| Authorization | Người dùng có quyền thực hiện không? | Có quyền tải báo cáo này không? |
-| Exception handling | Điều gì xảy ra khi thực thi gặp lỗi? | Máy chủ ngắt kết nối giữa lúc tải |
+| Availability | Can the command start right now? | Are we connected yet? |
+| Validation | Are the input values valid? | Is the filename format valid? |
+| Authorization | Does the user have permission to execute? | Allowed to download this report? |
+| Exception handling | What happens when execution encounters an error? | Server disconnects mid-download |
 
-Không nên xem command unavailable là một lớp bảo mật. Service vẫn phải kiểm tra quyền ở nơi thực hiện hành động. Nếu một quy tắc quan trọng có thể thay đổi giữa lúc availability được đánh giá và lúc command chạy, service cần kiểm tra lại điều kiện đó.
+Do not treat an unavailable command as a security layer. The service must still check permissions where the action is performed. If a critical rule can change between the moment availability is evaluated and the moment the command runs, the service must re-check that condition.
 
-## 12. Kiểm thử method availability
+## 12. Testing availability methods
 
-Có thể kiểm thử method availability trực tiếp bằng JUnit để xác minh hai nhánh available và unavailable.
+You can test availability methods directly with JUnit to verify both the available and unavailable branches.
 
-Ví dụ với lớp command có method `downloadAvailability()`:
+Example for a command class with `downloadAvailability()`:
 
 ~~~java
 class RemoteCommandsTests {
@@ -537,25 +537,25 @@ class RemoteCommandsTests {
 }
 ~~~
 
-Các test này xác minh logic trạng thái và nội dung reason. Chúng chưa chứng minh Spring Shell đã liên kết đúng method availability với command.
+These tests verify state logic and reason text. They do not yet prove that Spring Shell wired the availability method to the command.
 
-### 12.1. Kiểm thử liên kết trong Spring Shell
+### 12.1. Testing the wiring in Spring Shell
 
-Nên bổ sung kiểm thử tích hợp bằng test support của Spring Shell 3.x, chẳng hạn `@ShellTest` và `ShellTestClient`, để xác nhận:
+Supplement unit tests with integration tests using Spring Shell 3.x test support, such as `@ShellTest` and `ShellTestClient`, to verify:
 
-1. Bean `@ShellComponent` được phát hiện.
-2. Method `@ShellMethod` được đăng ký thành command.
-3. Quy ước `downloadAvailability()` được nhận diện, hoặc tên được khai báo trong `@ShellMethodAvailability` được liên kết đúng.
-4. Command bị từ chối khi availability trả unavailable.
-5. Reason được hiển thị cho người dùng.
-6. Command chạy sau khi trạng thái chuyển thành available.
-7. Help phản ánh trạng thái command theo cấu hình.
+1. The `@ShellComponent` bean is discovered.
+2. `@ShellMethod` methods are registered as commands.
+3. The `downloadAvailability()` convention is recognized, or the name declared in `@ShellMethodAvailability` is properly linked.
+4. The command is rejected when availability returns unavailable.
+5. The reason is displayed to the user.
+6. The command executes once the state transitions to available.
+7. Help reflects the command status as configured.
 
-Nếu dùng annotation trên method availability để điều khiển nhiều command, hãy kiểm thử cả command có trong danh sách và command không có trong danh sách. Nếu dùng wildcard `*`, hãy kiểm tra các command khác trong cùng lớp để tránh khóa nhầm.
+When placing the annotation on an availability method to control multiple commands, test both commands in the list and commands not in the list. When using the `*` wildcard, check other commands in the same class to avoid accidentally locking them.
 
-### 12.2. Kiểm thử thủ công trong shell
+### 12.2. Manual testing in the shell
 
-Có thể chạy một kịch bản đơn giản:
+You can run a simple scenario:
 
 ~~~text
 shell:> status
@@ -571,63 +571,63 @@ shell:> download
 Download completed
 ~~~
 
-Sau đó kiểm tra `help` trước và sau khi kết nối để quan sát thông tin khả dụng trong trợ giúp.
+Then inspect `help` before and after connecting to observe availability info in help output.
 
-## 13. Các lỗi thường gặp
+## 13. Common pitfalls
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Command luôn available | Method trả `Availability.available()` trong mọi trường hợp | Đọc trạng thái thực tế |
-| Command luôn unavailable | State không được cập nhật sau thao tác thành công | Cập nhật state sau khi kết nối hoặc chuẩn bị hoàn tất |
-| Không tìm thấy method availability | Tên không theo quy ước hoặc tên trong annotation sai | Kiểm tra tên Java method và `value` |
-| Method availability có tham số | Không đáp ứng hợp đồng method kiểm tra không tham số | Dùng method không tham số trả `Availability` |
-| Reason hiển thị câu khó đọc | Reason viết hoa đầu câu hoặc có dấu chấm cuối | Viết reason chữ thường, không có dấu chấm |
-| Command dùng alias nhưng kiểm tra nhóm bỏ sót | Danh sách annotation chưa bao gồm alias cần điều khiển | Liệt kê đúng command key và alias |
-| Command không liên quan cũng unavailable | Dùng wildcard `*` trên method chung | Chỉ định command cụ thể hoặc tách lớp |
-| Help không phản ánh đúng trạng thái | Liên kết availability chưa được nhận diện hoặc state không cập nhật | Kiểm tra mapping và nguồn state |
-| Kết nối mất sau khi availability trả available | Trạng thái thay đổi giữa kiểm tra và thực thi | Service/client vẫn phải xử lý lỗi |
-| Dùng availability như phân quyền | Tin rằng command bị khóa là đủ bảo vệ nghiệp vụ | Kiểm tra authorization trong service |
+| Command always available | Method returns `Availability.available()` unconditionally | Read actual state |
+| Command always unavailable | State is not updated after operation succeeds | Update state after connection or preparation completes |
+| Availability method not found | Name does not follow convention or annotation name is wrong | Check Java method name and `value` |
+| Availability method has parameters | Violates the zero-argument check method contract | Use a no-arg method returning `Availability` |
+| Awkwardly phrased reason message | Reason starts with uppercase or ends with a period | Write reason in lowercase without a trailing period |
+| Command uses aliases but group check misses one | Annotation list omits the alias to control | List exact command keys and aliases |
+| Unrelated command also becomes unavailable | Using `*` wildcard on a shared method | Specify explicit commands or split classes |
+| Help does not reflect true status | Availability link not recognized or state not updated | Check mapping and state source |
+| Connection drops after availability returns available | State changed between check and execution | Service/client must still handle errors |
+| Using availability as authorization | Assuming a locked command suffices to protect business logic | Enforce authorization in the service |
 
-## 14. Phân biệt legacy `@ShellMethodAvailability` với mô hình annotation mới
+## 14. Distinguishing legacy `@ShellMethodAvailability` from the new annotation model
 
-Spring Shell 3.1.x hỗ trợ cả mô hình annotation legacy và mô hình annotation mới. Legacy model dùng `@ShellComponent`, `@ShellMethod`, `@ShellOption`; mô hình mới dùng `@Command`, `@Option` và `@Argument`.
+Spring Shell 3.1.x supports both the legacy annotation model and the new annotation model. The legacy model uses `@ShellComponent`, `@ShellMethod`, and `@ShellOption`; the new model uses `@Command`, `@Option`, and `@Argument`.
 
-`@ShellMethodAvailability` thuộc mô hình legacy. Trong mô hình annotation mới, availability được cấu hình qua `AvailabilityProvider` bean và thuộc tính `availabilityProvider` của `@Command`.
+`@ShellMethodAvailability` belongs to the legacy model. In the new annotation model, availability is configured via an `AvailabilityProvider` bean and the `availabilityProvider` attribute of `@Command`.
 
-Ví dụ minh họa khác biệt:
+Comparison illustrating the differences:
 
-| Mô hình | Khai báo command | Cách gắn availability |
+| Model | Command declaration | How availability is attached |
 |---|---|---|
-| Legacy annotation 3.x | `@ShellComponent` + `@ShellMethod` | `@ShellMethodAvailability` hoặc quy ước `methodNameAvailability()` |
-| Annotation mới | `@Command` | Thuộc tính `availabilityProvider` trỏ tới bean `AvailabilityProvider` |
-| Programmatic | `CommandRegistration` | Cấu hình availability provider trên registration |
+| Legacy annotation 3.x | `@ShellComponent` + `@ShellMethod` | `@ShellMethodAvailability` or `methodNameAvailability()` convention |
+| New annotation | `@Command` | `availabilityProvider` attribute pointing to an `AvailabilityProvider` bean |
+| Programmatic | `CommandRegistration` | Configure availability provider on registration |
 
-Không trộn `@ShellMethodAvailability` vào ví dụ `@Command`. Khi dự án chuyển từ legacy sang mô hình mới, hãy chuyển logic kiểm tra trạng thái sang `AvailabilityProvider` và kiểm tra lại việc đăng ký command.
+Do not mix `@ShellMethodAvailability` into `@Command` examples. When migrating a project from legacy to the new model, move state check logic into an `AvailabilityProvider` and verify command registration again.
 
-## 15. Checklist triển khai
+## 15. Implementation checklist
 
-- [ ] Lớp command được đánh dấu `@ShellComponent`.
-- [ ] Method cần kiểm soát được đánh dấu `@ShellMethod`.
-- [ ] Method availability không nhận tham số và trả về `Availability`.
-- [ ] Nếu dùng quy ước tên, tên method là `<tênMethodCommand>Availability`.
-- [ ] Nếu dùng annotation trên command, `value` khớp tên method availability.
-- [ ] Nếu dùng annotation trên availability method, `value` liệt kê đúng command name hoặc alias.
-- [ ] Đã hiểu wildcard mặc định `*` áp dụng cho tất cả command trong cùng lớp.
-- [ ] Reason ngắn gọn, chữ thường và không có dấu chấm cuối.
-- [ ] State được cập nhật sau khi thao tác thực tế thành công.
-- [ ] Method availability nhanh, không có tác dụng phụ và không thực hiện I/O nặng.
-- [ ] Service vẫn kiểm tra quyền và xử lý trạng thái thay đổi trong lúc thực thi.
-- [ ] Đã kiểm thử cả available và unavailable.
-- [ ] Đã kiểm thử liên kết annotation và hành vi trong help.
-- [ ] Không dùng `@ShellMethodAvailability` thay cho API `AvailabilityProvider` của mô hình annotation mới.
+- [ ] Command class is annotated with `@ShellComponent`.
+- [ ] Controlled methods are annotated with `@ShellMethod`.
+- [ ] Availability method takes no parameters and returns `Availability`.
+- [ ] If using the naming convention, method name is `<commandMethodName>Availability`.
+- [ ] If using the annotation on a command, `value` matches the availability method name.
+- [ ] If using the annotation on an availability method, `value` lists exact command names or aliases.
+- [ ] Understood that the default `*` wildcard applies to all commands in the same class.
+- [ ] Reason is concise, lowercase, and has no trailing period.
+- [ ] State is updated after the actual operation succeeds.
+- [ ] Availability method is fast, side-effect-free, and performs no heavy I/O.
+- [ ] Service still checks permissions and handles state changes during execution.
+- [ ] Tested both available and unavailable states.
+- [ ] Tested annotation wiring and behavior in help.
+- [ ] Do not use `@ShellMethodAvailability` in place of the `AvailabilityProvider` API from the new annotation model.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Trong mô hình annotation legacy của Spring Shell 3.x, `@ShellMethodAvailability` liên kết command với một method không tham số trả về `Availability`. Có thể dùng quy ước tên `<commandMethod>Availability()`, chỉ định tên method kiểm tra ngay trên command, hoặc gắn một method chung với danh sách command cần điều khiển.
+In the legacy annotation model of Spring Shell 3.x, `@ShellMethodAvailability` connects a command to a zero-argument method returning `Availability`. You can use the `<commandMethod>Availability()` naming convention, specify the check method name right on the command, or bind a shared method to a list of controlled commands.
 
-Hãy chọn cách liên kết phù hợp với số lượng command và trạng thái dùng chung. Quản lý state ở một nguồn rõ ràng, chỉ cập nhật sau khi thao tác thành công, viết reason dễ hiểu và giữ method availability nhẹ. Availability giúp shell hướng dẫn người dùng trước khi gọi lệnh; validation, authorization và xử lý lỗi vẫn phải được bảo đảm trong các lớp tương ứng.
+Choose the linking approach that matches the number of commands and shared state. Manage state from a clear source, update it only after operations succeed, write understandable reasons, and keep availability methods lightweight. Availability helps the shell guide users before invoking a command; validation, authorization, and error handling must still be guaranteed in their respective layers.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.1.1 Reference: Dynamic Command Availability](https://docs.spring.io/spring-shell/docs/3.1.1/docs/#dynamic-command-availability)
 - [Spring Shell 3.1.6 Reference: Dynamic Command Availability](https://docs.spring.io/spring-shell/docs/3.1.6/docs/index.html)
@@ -636,4 +636,3 @@ Hãy chọn cách liên kết phù hợp với số lượng command và trạng
 - [Spring Shell 3.1 API: `@ShellMethod`](https://docs.spring.io/spring-shell/docs/3.1.x/api/org/springframework/shell/standard/ShellMethod.html)
 - [Spring Shell 3.1.1 Reference: Testing](https://docs.spring.io/spring-shell/docs/3.1.1/docs/#testing)
 - [Spring Shell Reference: Command Availability in the new annotation model](https://docs.spring.io/spring-shell/reference/commands/availability.html)
-

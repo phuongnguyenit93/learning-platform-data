@@ -1,41 +1,41 @@
-# Nạp nội dung application.yaml hoặc application.properties
+# Loading application.yaml or application.properties Content
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **ConfigMap** của module **SPRING_CLOUD_KUBERNETES**, bài này hướng dẫn đặt toàn bộ nội dung cấu hình Spring vào một giá trị của ConfigMap rồi nạp thành các thuộc tính ứng dụng. Hai cách biểu diễn được thực hành là `application.yaml` và `application.properties`.
+In the **ConfigMap** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson guides you through placing complete Spring configuration content into a ConfigMap value and loading it as application properties. The two representations practiced are `application.yaml` and `application.properties`.
 
-Tình huống là dịch vụ `catalog-service`, đọc ConfigMap `catalog-settings` trong namespace `learning`. Cấu hình gồm tiêu đề danh mục, kích thước trang, thời gian chờ và danh sách vùng phục vụ. Ta sẽ dùng hai định dạng thay thế cho cùng một nội dung, rồi quan sát giá trị được bind vào Java.
+The scenario is a `catalog-service` reading the `catalog-settings` ConfigMap in the `learning` namespace. The configuration consists of a catalog title, page size, timeout, and list of enabled regions. We will use two alternative formats for the same content and then observe the values bound into Java.
 
-Ví dụ chính dùng Spring Cloud Kubernetes Config Data qua API, theo cơ chế được tài liệu nhánh 3.3 mô tả. Chọn bộ Spring Boot và Spring Cloud release train tương thích cho dự án. Chỉ cần tính năng ConfigMap; chưa cần đọc Secret, DiscoveryClient, Spring Cloud LoadBalancer hoặc Configuration Watcher để hoàn thành bài này.
+The primary example uses Spring Cloud Kubernetes Config Data via the API, following the mechanism described in the 3.3 branch documentation. Choose a compatible Spring Boot and Spring Cloud release train for your project. Only the ConfigMap feature is needed; reading Secrets, DiscoveryClient, Spring Cloud LoadBalancer, or Configuration Watcher is not required to complete this lesson.
 
-## 1. Một ConfigMap có thể chứa nội dung của cả file
+## 1. A ConfigMap can hold the contents of an entire file
 
-ConfigMap lưu dữ liệu cấu hình không nhạy cảm. Trong trường `data`, giá trị là chuỗi; chuỗi đó có thể có nhiều dòng và mang nội dung của một file cấu hình. Kubernetes không tự diễn giải các dòng bên trong thành thuộc tính Spring. [Cấu trúc và mục đích của ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+A ConfigMap stores non-sensitive configuration data. In the `data` field, values are strings; a string can span multiple lines and carry the contents of a configuration file. Kubernetes does not automatically interpret the lines inside into Spring properties. [Structure and purpose of ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Cần phân biệt ba tên:
+Three names must be distinguished:
 
-| Tên trong ví dụ | Vai trò |
+| Name in example | Role |
 | --- | --- |
-| `metadata.name: catalog-settings` | Tên Kubernetes object mà client tìm trong namespace đích |
-| Khóa `data.application.yaml` | Tên một mục dữ liệu chứa chuỗi nhiều dòng |
-| `spring.application.name: catalog-service` | Tên ứng dụng Spring, có thể tham gia quy tắc chọn nguồn và tên nội dung cấu hình |
+| `metadata.name: catalog-settings` | Name of the Kubernetes object the client looks up in the target namespace |
+| Key `data.application.yaml` | Name of a data entry holding a multiline string |
+| `spring.application.name: catalog-service` | Spring application name, which can participate in source and config content naming rules |
 
-Một khóa tên `application.yaml` trong `data` chưa phải file thật trong filesystem của container. Với đường API, client lấy chuỗi từ ConfigMap để phân tích. File chỉ xuất hiện trong container nếu có khai báo volume phù hợp.
+A key named `application.yaml` in `data` is not yet an actual file in the container's filesystem. With the API approach, the client retrieves the string from the ConfigMap to parse it. A file only appears inside the container if a corresponding volume is declared.
 
-Luồng nạp của bài:
+Loading flow in this lesson:
 
 ```mermaid
 flowchart LR
-    A[ConfigMap catalog-settings] --> B[Chuỗi data.application.yaml hoặc data.application.properties]
-    B --> C[Spring Cloud Kubernetes phân tích nội dung]
-    C --> D[Các thuộc tính trong Environment]
+    A[ConfigMap catalog-settings] --> B[String data.application.yaml or data.application.properties]
+    B --> C[Spring Cloud Kubernetes parses content]
+    C --> D[Properties in Environment]
     D --> E[Bind CatalogSettings]
-    E --> F[Ứng dụng sử dụng cấu hình]
+    E --> F[Application uses configuration]
 ```
 
-## 2. Cách thứ nhất: nhúng application.yaml
+## 2. First approach: embedding application.yaml
 
-Giả sử namespace `learning` đã tồn tại. Manifest ConfigMap:
+Assume the `learning` namespace already exists. ConfigMap manifest:
 
 ```yaml
 apiVersion: v1
@@ -46,7 +46,7 @@ metadata:
 data:
   application.yaml: |-
     catalog:
-      title: "Danh mục sản phẩm"
+      title: "Product catalog"
       page-size: 20
       timeout: 2s
       enabled-regions:
@@ -54,30 +54,30 @@ data:
         - south
 ```
 
-Đây là YAML có hai lớp:
+This is YAML with two layers:
 
-- Lớp ngoài mô tả tài nguyên Kubernetes: `apiVersion`, `kind`, `metadata`, `data`.
-- Lớp trong là chuỗi bắt đầu dưới `application.yaml: |-`, được bộ đọc cấu hình ứng dụng phân tích sau khi nhận ConfigMap.
+- The outer layer describes the Kubernetes resource: `apiVersion`, `kind`, `metadata`, `data`.
+- The inner layer is the string starting under `application.yaml: |-`, which is parsed by the application's configuration loader after fetching the ConfigMap.
 
-Ký hiệu `|` giữ cấu trúc nhiều dòng. Dấu `-` trong `|-` loại bỏ newline ở cuối chuỗi; nó không loại bỏ các newline phân tách thuộc tính. Không thay bằng kiểu gấp dòng `>` khi cần giữ cấu trúc YAML hoặc từng dòng properties.
+The `|` indicator preserves the multiline structure. The `-` in `|-` strips the trailing newline at the end of the string; it does not remove the newlines separating properties. Do not replace it with the folded style `>` when you need to preserve YAML structure or individual properties lines.
 
-Tất cả các dòng của nội dung nhúng phải thụt vào sâu hơn khóa `application.yaml`. Khi đưa giá trị vào ứng dụng, phần thụt lề chung của block scalar được bỏ, còn cấu trúc tương đối như `catalog` và các trường con được giữ.
+All lines of the embedded content must be indented deeper than the `application.yaml` key. When passed to the application, the common indentation of the block scalar is stripped, while relative structure such as `catalog` and its child fields is preserved.
 
-Sau khi phân tích, những khóa quan trọng tương ứng là:
+After parsing, the resulting key-value pairs correspond to:
 
 ```properties
-catalog.title=Danh mục sản phẩm
+catalog.title=Product catalog
 catalog.page-size=20
 catalog.timeout=2s
 catalog.enabled-regions[0]=north
 catalog.enabled-regions[1]=south
 ```
 
-Đây là cách hình dung kết quả làm phẳng, không phải một ConfigMap bổ sung cần tạo. Con số `20` bên trong YAML nhúng không vi phạm yêu cầu giá trị `data` là chuỗi: toàn bộ nội dung dưới `|-` đã là một giá trị chuỗi ở lớp ngoài.
+This is a way to visualize the flattened result, not an additional ConfigMap to create. The number `20` inside the embedded YAML does not violate the requirement that `data` values be strings: everything under `|-` is already a single string value at the outer layer.
 
-### Phân biệt lỗi của hai lớp YAML
+### Distinguishing errors across the two YAML layers
 
-Ví dụ dưới đây sai ở lớp Kubernetes, vì giá trị `data.application.yaml` trở thành một object thay vì chuỗi:
+The example below fails at the Kubernetes layer because `data.application.yaml` becomes an object instead of a string:
 
 ```yaml
 data:
@@ -86,7 +86,7 @@ data:
       page-size: 20
 ```
 
-Trong khi đó, ví dụ này có thể hợp lệ ở lớp ngoài nhưng nội dung ứng dụng lại sai cú pháp:
+Meanwhile, this example may be valid at the outer layer, yet the application content has a syntax error:
 
 ```yaml
 data:
@@ -95,11 +95,11 @@ data:
       enabled-regions: [north, south
 ```
 
-Kubernetes có thể lưu chuỗi không có dấu đóng `]`; lỗi chỉ lộ ra khi bộ đọc YAML của ứng dụng phân tích nội dung. Vì vậy, việc `kubectl apply` thành công không chứng minh cấu hình Spring bên trong đã hợp lệ.
+Kubernetes can store a string missing the closing `]`; the error only surfaces when the application's YAML parser processes the content. Therefore, a successful `kubectl apply` does not prove that the inner Spring configuration is valid.
 
-## 3. Cách thứ hai: nhúng application.properties
+## 3. Second approach: embedding application.properties
 
-Nếu nhóm phát triển dùng properties, thay manifest ở mục 2 bằng manifest sau. Hai ví dụ là hai lựa chọn cho cùng ConfigMap, không phải yêu cầu giữ đồng thời hai khóa.
+If the development team uses properties, replace the manifest in section 2 with the following manifest. The two examples are alternatives for the same ConfigMap, not a requirement to keep both keys simultaneously.
 
 ```yaml
 apiVersion: v1
@@ -109,33 +109,33 @@ metadata:
   namespace: learning
 data:
   application.properties: |-
-    catalog.title=Danh mục sản phẩm
+    catalog.title=Product catalog
     catalog.page-size=20
     catalog.timeout=2s
     catalog.enabled-regions[0]=north
     catalog.enabled-regions[1]=south
 ```
 
-Lớp ngoài vẫn là YAML của Kubernetes. Phần trong giờ tuân theo cú pháp properties, mỗi dòng mô tả một thuộc tính. Không viết cấu trúc YAML `catalog:` vào block này rồi mong bộ đọc properties tự chuyển thành cây cấu hình.
+The outer layer is still Kubernetes YAML. The inner part now follows properties syntax, with each line describing one property. Do not write YAML `catalog:` structure inside this block and expect the properties reader to turn it into a configuration tree.
 
-Hai định dạng biểu diễn cùng ý định:
+Both formats express the same intent:
 
-| Yêu cầu | YAML nhúng | Properties nhúng |
+| Requirement | Embedded YAML | Embedded Properties |
 | --- | --- | --- |
-| Nhóm thuộc tính | Thụt lề dưới `catalog` | Tiền tố `catalog.` |
-| Số nguyên | `page-size: 20` | `catalog.page-size=20` |
-| Thời gian chờ | `timeout: 2s` | `catalog.timeout=2s` |
-| Danh sách | Các phần tử bắt đầu bằng `-` | Các khóa có chỉ số `[0]`, `[1]` |
+| Property grouping | Indentation under `catalog` | `catalog.` prefix |
+| Integer | `page-size: 20` | `catalog.page-size=20` |
+| Timeout | `timeout: 2s` | `catalog.timeout=2s` |
+| List | Items starting with `-` | Indexed keys `[0]`, `[1]` |
 
-Bộ bind của Spring chuyển giá trị phù hợp sang kiểu Java. Không tự tách danh sách bằng xử lý chuỗi trong code khi đã biểu diễn nó thành một cấu trúc cấu hình được hỗ trợ.
+Spring's binder converts suitable values to Java types. Do not manually split lists using string manipulation in code when you have already represented them as a supported configuration structure.
 
-Khi đổi từ YAML sang properties, kiểm tra `data` sau cập nhật để bảo đảm khóa cũ không vô tình còn lại. Thay đổi từ một khóa thành nhiều khóa có thể làm thay đổi nhánh xử lý của Spring Cloud Kubernetes, như mục 6 giải thích.
+When switching from YAML to properties, inspect `data` after updating to ensure the old key is not accidentally left behind. Changing from one key to multiple keys can alter Spring Cloud Kubernetes's processing branch, as explained in section 6.
 
-## 4. Khai báo để ứng dụng nạp ConfigMap
+## 4. Configuring the application to load the ConfigMap
 
-### Dependency
+### Dependencies
 
-Ví dụ chọn họ Fabric8. Thêm starter sau vào POM đã có dependency management phù hợp:
+This example selects the Fabric8 family. Add the following starter to a POM that already has appropriate dependency management:
 
 ```xml
 <dependency>
@@ -144,11 +144,11 @@ Ví dụ chọn họ Fabric8. Thêm starter sau vào POM đã có dependency man
 </dependency>
 ```
 
-Ứng dụng minh họa ở mục 5 còn dùng `spring-boot-starter-web`, `spring-boot-starter-validation` và `spring-boot-starter-actuator`. Nếu chọn Kubernetes Java Client chính thức thì thay starter config bằng `spring-cloud-starter-kubernetes-client-config`; không trộn hai họ client. [Các starter và phạm vi tính năng](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
+The sample application in section 5 also uses `spring-boot-starter-web`, `spring-boot-starter-validation`, and `spring-boot-starter-actuator`. If you choose the official Kubernetes Java Client, replace the config starter with `spring-cloud-starter-kubernetes-client-config`; do not mix the two client families. [Starters and feature scope](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
 
-### Cấu hình khởi đầu đóng gói cùng ứng dụng
+### Startup configuration packaged with the application
 
-Nội dung `application.yaml` local của ứng dụng:
+Contents of the application's local `application.yaml`:
 
 ```yaml
 spring:
@@ -180,15 +180,15 @@ management:
         enabled: true
 ```
 
-`spring.config.import` kích hoạt bộ đọc Kubernetes. Tên ConfigMap và namespace được khai báo riêng. Các thông tin này cần có trước lần tìm ConfigMap; không chỉ đặt chúng trong nội dung nguồn mà ứng dụng còn chưa biết cách đọc.
+`spring.config.import` activates the Kubernetes loader. The ConfigMap name and namespace are declared separately. This information must be available before looking up the ConfigMap; do not place them solely inside the source content that the application does not yet know how to read.
 
-Tài liệu Spring Cloud Kubernetes hướng dẫn dùng `"kubernetes:"` trong YAML và không hỗ trợ đồng thời nạp Kubernetes PropertySource qua legacy bootstrap với cách import này. [Cơ chế Config Data của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+The Spring Cloud Kubernetes documentation instructs using `"kubernetes:"` in YAML and does not support simultaneously loading Kubernetes PropertySources via legacy bootstrap alongside this import style. [Spring Cloud Kubernetes Config Data mechanism](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Ví dụ này dành cho Pod có `POD_NAMESPACE`; khi chạy ngoài cluster, phải chủ động chuẩn bị cấu hình client và namespace phù hợp hoặc dùng một profile local riêng. Không coi việc đổi chuỗi import sang optional là cách tự động giải quyết thiếu thông tin kết nối.
+This example is intended for a Pod with `POD_NAMESPACE`; when running outside a cluster, you must proactively prepare client configuration and the appropriate namespace or use a dedicated local profile. Do not treat changing the import string to optional as a way to automatically resolve missing connection details.
 
-### Quyền đọc và thông tin Pod
+### Read permissions and Pod details
 
-Ứng dụng cần ServiceAccount có quyền đọc ConfigMap trong namespace `learning`. Bộ manifest minh họa:
+The application needs a ServiceAccount with permission to read ConfigMaps in the `learning` namespace. Illustrative manifest set:
 
 ```yaml
 apiVersion: v1
@@ -254,11 +254,11 @@ spec:
               port: http
 ```
 
-Thay image mẫu bằng image thực tế. Quyền `list` trong ví dụ có phạm vi ConfigMap của namespace, không giới hạn chỉ một tên. Ví dụ chưa quan sát thay đổi nên không cấp `watch`, cũng không cấp đọc Secret. Quyền cần điều chỉnh theo đường gọi API thực tế của tính năng được dùng. [ServiceAccount và quyền cho Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
+Replace the placeholder image with an actual image. The `list` permission in the example is scoped to ConfigMaps in the namespace, not restricted to a single name. The example does not watch for changes yet, so neither `watch` nor Secret read permission is granted. Permissions must be adjusted according to the actual API call paths of the features used. [ServiceAccounts and permissions for Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/security-service-accounts.html).
 
-## 5. Bind nội dung đã nạp vào kiểu Java
+## 5. Binding loaded content to Java types
 
-Ví dụ ứng dụng trên Java 17 trở lên:
+Application example on Java 17 or higher:
 
 ```java
 package com.example.catalog;
@@ -316,30 +316,30 @@ public class CatalogApplication {
 }
 ```
 
-`page-size` được bind vào `pageSize`; danh sách được bind vào `List<String>`. Giá trị `2s` được chuyển thành `Duration`. Endpoint chủ động chuyển duration sang chuỗi để phản hồi nhất quán, không phụ thuộc lựa chọn hiển thị duration của JSON serializer. [Binding cấu hình có kiểu và chuyển đổi duration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+`page-size` is bound to `pageSize`; the list is bound to `List<String>`. The value `2s` is converted to `Duration`. The endpoint explicitly converts the duration to a string for a consistent response, independent of the JSON serializer's duration formatting choice. [Typed configuration binding and duration conversion](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Cả hai lựa chọn ConfigMap cần tạo phản hồi tương ứng:
+Both ConfigMap options should produce the corresponding response:
 
 ```json
 {
-  "title": "Danh mục sản phẩm",
+  "title": "Product catalog",
   "pageSize": 20,
   "timeout": "PT2S",
   "enabledRegions": ["north", "south"]
 }
 ```
 
-Validation kiểm tra dữ liệu cuối cùng ứng dụng nhận được. Nó không xác thực nguồn gốc; nếu biến môi trường hoặc tham số dòng lệnh cũng cung cấp thuộc tính, dữ liệu có thể đến từ nguồn khác. Khi kiểm tra bài tập, tránh đặt các giá trị ghi đè ngoài chủ đích.
+Validation checks the final data received by the application. It does not verify the origin; if environment variables or command-line arguments also provide properties, the data may come from another source. When testing the exercise, avoid setting unintended overriding values.
 
-`@NotNull` trên duration chỉ kiểm tra sự hiện diện. Nếu nghiệp vụ đòi thời gian chờ dương hoặc có giới hạn cụ thể, cần thêm kiểm tra miền giá trị phù hợp thay vì cho rằng chuyển đổi kiểu đã bao gồm quy tắc nghiệp vụ.
+`@NotNull` on duration only checks presence. If business rules require a positive timeout or specific bounds, add appropriate range validation rather than assuming type conversion includes business rules.
 
-## 6. Quy tắc nhận diện tên nội dung: chú ý trường hợp một khóa
+## 6. Content name recognition rules: watch out for the single-key case
 
-Hai ConfigMap ở mục 2 và 3 đều cố ý chỉ có **một khóa**. Tài liệu Spring Cloud Kubernetes mô tả trường hợp đặc biệt: nếu ConfigMap có một khóa duy nhất biểu thị nội dung YAML hoặc properties, tên khóa không bắt buộc là `application.yaml` hay `application.properties`. [Quy tắc xử lý nội dung ConfigMap](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
+Both ConfigMaps in sections 2 and 3 intentionally have only **one key**. The Spring Cloud Kubernetes documentation describes a special case: if a ConfigMap has a single key representing YAML or properties content, the key name does not have to be `application.yaml` or `application.properties`. [ConfigMap content processing rules](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html).
 
-Vì vậy, không được suy ra từ ví dụ một khóa rằng mọi khóa kết thúc bằng `.yaml` trong ConfigMap nhiều khóa đều sẽ được phân tích như file cấu hình của ứng dụng. Trong trường hợp nhiều khóa, phải xét quy tắc tên theo `spring.application.name`, các profile đang hoạt động và phiên bản sử dụng.
+Therefore, do not infer from the single-key example that every key ending in `.yaml` in a multi-key ConfigMap will be parsed as an application configuration file. In the multi-key case, you must consider naming rules based on `spring.application.name`, active profiles, and the version in use.
 
-Ví dụ có chủ đích với `spring.application.name=catalog-service` và profile `prod`:
+Intentional example with `spring.application.name=catalog-service` and the `prod` profile:
 
 ```yaml
 apiVersion: v1
@@ -357,52 +357,52 @@ data:
   catalog.page-size: "60"
 ```
 
-Theo thứ tự nội dung ConfigMap được tài liệu nhánh 3.3 mô tả, thuộc tính đơn lẻ có thể ghi đè cả nội dung cơ sở và nội dung theo profile. Trong ví dụ này, giá trị cuối cho `catalog.page-size` là `60`. Đây chỉ là ví dụ về xung đột một thuộc tính; nó không đủ các trường bắt buộc để thay trực tiếp ConfigMap của ứng dụng hoàn chỉnh.
+According to the ConfigMap content ordering documented in the 3.3 branch, individual properties can override both base content and profile-specific content. In this example, the final value for `catalog.page-size` is `60`. This is only an example of a single-property conflict; it lacks required fields to directly replace the full application's ConfigMap.
 
-Để giữ cấu hình dễ kiểm soát:
+To keep configuration easy to control:
 
-- Với nhu cầu hiện tại, chọn một khóa chứa một định dạng và đặt toàn bộ nhóm `catalog` vào đó.
-- Khi cần nhiều khóa hoặc nhiều nội dung theo profile, thiết kế tên rõ ràng và kiểm tra giá trị cuối cùng.
-- Tránh vừa đặt cùng thuộc tính trong nội dung file nhúng, vừa đặt nó thành khóa đơn lẻ ngoài file.
+- For current needs, pick one key holding one format and place the entire `catalog` group inside it.
+- When multiple keys or profile-specific contents are needed, design names clearly and inspect the final value.
+- Avoid placing the same property both inside an embedded file's content and as a standalone key outside the file.
 
-Không lấy quy tắc ưu tiên của hai file local cùng vị trí trong Spring Boot rồi áp dụng máy móc cho mọi nội dung nhúng trong ConfigMap. Ở đây còn có bước chọn và xử lý dữ liệu của Spring Cloud Kubernetes trước khi đưa vào Environment.
+Do not take Spring Boot's precedence rules for two local files in the same directory and apply them mechanically to every embedded content in a ConfigMap. Here, there is an additional selection and processing step by Spring Cloud Kubernetes before feeding properties into Environment.
 
-## 7. Kiểm tra từ dữ liệu được lưu đến giá trị sử dụng
+## 7. Verifying from stored data to consumed values
 
-Các lệnh dưới đây dành cho người học sau khi chuẩn bị cluster, image và manifest tương ứng.
+The commands below are for learners after preparing the corresponding cluster, image, and manifest.
 
-### Xem đúng phần nội dung đang được lưu
+### Inspecting the exact stored content
 
-Với lựa chọn YAML:
+For the YAML option:
 
 ```powershell
 kubectl get configmap catalog-settings -n learning -o yaml
 kubectl get configmap catalog-settings -n learning -o jsonpath='{.data.application\.yaml}'
 ```
 
-Với lựa chọn properties, dùng đường dẫn khóa tương ứng:
+For the properties option, use the corresponding key path:
 
 ```powershell
 kubectl get configmap catalog-settings -n learning -o jsonpath='{.data.application\.properties}'
 ```
 
-Dấu chấm trong tên khóa được escape trong biểu thức JSONPath. Xem toàn bộ `data` để xác định có còn khóa của định dạng cũ, khóa đơn lẻ trùng nội dung hoặc một tên không mong đợi hay không.
+Dots in the key name are escaped in the JSONPath expression. Inspect the entire `data` section to check whether an old format key, duplicate standalone key, or unexpected key name remains.
 
-Nếu đang có file cấu hình local cho bài tập, có thể xem trước manifest được tạo từ file:
+If you have a local configuration file for the exercise, you can preview the manifest generated from the file:
 
 ```powershell
 kubectl create configmap catalog-settings -n learning --from-file=application.yaml=.\application.yaml --dry-run=client -o yaml
 ```
 
-Lệnh này chỉ in manifest xem trước. Nó không kiểm tra rằng nội dung YAML bên trong phù hợp với `CatalogSettings`. Nếu đã lưu manifest dưới tên `catalog-configmap.yaml`, kiểm tra tài nguyên ở phía Kubernetes bằng:
+This command only prints a preview manifest. It does not check whether the inner YAML content matches `CatalogSettings`. If you have saved the manifest as `catalog-configmap.yaml`, validate the resource on the Kubernetes side with:
 
 ```powershell
 kubectl apply --dry-run=server -f .\catalog-configmap.yaml
 ```
 
-Server dry-run cũng không chạy bộ bind và validation của ứng dụng Java. Hai bước kiểm tra có mục đích khác nhau.
+Server dry-run also does not run the Java application's binder and validation. The two verification steps serve different purposes.
 
-### Quan sát ứng dụng và Pod
+### Observing the application and Pod
 
 ```powershell
 kubectl rollout status deployment/catalog-service -n learning
@@ -410,51 +410,51 @@ kubectl get pods -n learning -l app=catalog-service
 kubectl logs deployment/catalog-service -n learning
 ```
 
-Nếu Pod lỗi trước khi ứng dụng sẵn sàng, đọc log từ phần nạp cấu hình và bind thuộc tính. Pod Ready chỉ là một quan sát về health/readiness đã cấu hình, chưa thay thế việc đối chiếu bốn trường dữ liệu nghiệp vụ.
+If the Pod fails before the application becomes ready, read the logs from the configuration loading and property binding phase. A Ready Pod is only an observation of configured health/readiness probes and does not replace verifying the four business data fields.
 
-Mở port-forward và giữ terminal đó chạy:
+Open port-forward and keep that terminal running:
 
 ```powershell
 kubectl port-forward deployment/catalog-service -n learning 8080:8080
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```powershell
 Invoke-RestMethod -Uri 'http://localhost:8080/catalog-settings'
 Invoke-RestMethod -Uri 'http://localhost:8080/actuator/health/readiness'
 ```
 
-Đối chiếu kết quả với JSON ở mục 5. Nếu số, danh sách hoặc duration không đúng, kiểm tra lần lượt nội dung được lưu, tên nguồn, việc nhận diện nội dung nhúng và các PropertySource có thể ghi đè.
+Compare the output with the JSON in section 5. If numbers, lists, or duration are incorrect, check in order: the stored content, source name, embedded content recognition, and overriding PropertySources.
 
-## 8. Những lỗi thường gặp khi nhúng nội dung file
+## 8. Common errors when embedding file content
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Kubernetes từ chối ConfigMap vì kiểu dữ liệu | Có thiếu `|`/`|-` khiến giá trị `data` trở thành object hay số không? |
-| ConfigMap được tạo nhưng ứng dụng báo lỗi parse YAML | Nội dung bên trong block scalar có sai thụt lề, dấu ngoặc hoặc cấu trúc không? |
-| Properties không tạo ra các khóa `catalog.*` | Có đang viết YAML trong `application.properties` hay dùng nhầm bộ đọc không? |
-| Thêm khóa mới rồi các giá trị cũ không còn được bind | Có chuyển từ trường hợp một khóa sang nhiều khóa và thay đổi quy tắc nhận diện không? |
-| Một giá trị luôn khác nội dung file nhúng | Có khóa đơn lẻ, nội dung theo profile, biến môi trường hoặc dòng lệnh ghi đè không? |
-| Lỗi `403 Forbidden` | ServiceAccount, RoleBinding và namespace có phù hợp với request của client không? |
-| `catalog-settings` tồn tại nhưng ứng dụng không đọc | Kiểm tra namespace, `config.name`, import và dependency runtime. |
-| Cập nhật ConfigMap nhưng endpoint vẫn trả giá trị cũ | Có mới nạp lúc khởi động mà chưa thực hiện restart hoặc refresh phù hợp không? |
+| Kubernetes rejects ConfigMap for data type error | Is `|`/`|-` missing, causing the `data` value to become an object or number? |
+| ConfigMap created, but app reports YAML parse error | Does the content inside the block scalar have wrong indentation, brackets, or structure? |
+| Properties do not produce `catalog.*` keys | Is YAML written inside `application.properties`, or is the wrong reader used? |
+| Old values stop binding after adding a new key | Did it shift from the single-key case to multi-key and change recognition rules? |
+| A value always differs from embedded file content | Is a standalone key, profile-specific content, environment variable, or command-line arg overriding it? |
+| `403 Forbidden` error | Do the ServiceAccount, RoleBinding, and namespace match the client's request? |
+| `catalog-settings` exists, but app does not read it | Check namespace, `config.name`, import, and runtime dependencies. |
+| Updated ConfigMap, yet endpoint still returns old values | Was it only loaded at startup without performing an appropriate restart or refresh? |
 
-`config.fail-fast` giúp quyết định xử lý lỗi nạp nguồn; validation giúp kiểm tra cấu hình nghiệp vụ sau khi bind. Không coi chúng là một cơ chế duy nhất hoặc giả định rằng mọi ConfigMap vắng mặt đều được báo lỗi giống nhau ở mọi phiên bản.
+`config.fail-fast` helps decide how source loading errors are handled; validation checks business configuration after binding. Do not treat them as a single mechanism or assume every missing ConfigMap is reported identically across all versions.
 
-## 9. Cập nhật cấu hình và ranh giới của ví dụ
+## 9. Updating configuration and boundaries of the example
 
-Java trong bài giữ một record cấu hình được tạo khi ứng dụng khởi động. Sau khi đổi nội dung ConfigMap trong môi trường học tập, cách nạp lại được dùng ở đây là:
+The Java code in this lesson holds a configuration record created at application startup. After changing the ConfigMap content in the learning environment, the reload approach used here is:
 
 ```powershell
 kubectl rollout restart deployment/catalog-service -n learning
 kubectl rollout status deployment/catalog-service -n learning
 ```
 
-Nếu port-forward kết thúc khi Pod cũ bị thay, mở lại rồi kiểm tra endpoint. Việc áp dụng ConfigMap không tự chứng minh bean đã dùng dữ liệu mới.
+If port-forward terminates when the old Pod is replaced, reopen it and check the endpoint. Applying a ConfigMap does not prove the bean is already using the new data.
 
-Khi cần cập nhật không restart, đánh giá Configuration Watcher và cách refresh bean riêng. Cơ chế đó có yêu cầu về quyền, nguồn được theo dõi, đường gửi thông báo và vòng đời bean; đổi từ YAML sang properties không tự giải quyết các yêu cầu này. [Configuration Watcher và thông báo refresh](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+When updates without restarting are needed, evaluate Configuration Watcher and bean refresh separately. That mechanism has requirements for permissions, watched sources, notification delivery paths, and bean lifecycles; switching from YAML to properties does not automatically satisfy these requirements. [Configuration Watcher and refresh notifications](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu triển khai chọn mount thay vì API, vẫn có thể dùng cùng nội dung nhúng nhưng phải khai báo volume tạo file và import qua `file:` tương ứng. `configtree:` dành cho trường hợp tên file là tên thuộc tính và nội dung file là giá trị; nó không tự phân tích `application.yaml` thành các trường bên trong. [Cấu hình từ file và configuration trees](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html#features.external-config.files.configtrees).
+If a deployment chooses volume mounting instead of the API, you can still use the same embedded content, but you must declare a volume that creates the file and import it via `file:` accordingly. `configtree:` is for cases where the filename is the property name and the file content is the value; it does not automatically parse `application.yaml` into inner fields. [Configuration from files and configuration trees](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html#features.external-config.files.configtrees).
 
-Kết quả cần đạt là một chuỗi rõ ràng: ConfigMap lưu đúng chuỗi, bộ đọc nhận diện đúng định dạng, Environment có đúng thuộc tính và bean nhận đúng kiểu cùng miền giá trị cần thiết. Chọn YAML hay properties dựa trên cách nhóm phát triển quản lý cấu hình, rồi duy trì một cách biểu diễn nhất quán cho cùng nguồn.
+The target outcome is a clear chain: the ConfigMap stores the right string, the reader recognizes the right format, Environment holds the right properties, and the bean receives the right types and required value ranges. Choose YAML or properties based on how your development team manages configuration, then maintain one consistent representation for the same source.

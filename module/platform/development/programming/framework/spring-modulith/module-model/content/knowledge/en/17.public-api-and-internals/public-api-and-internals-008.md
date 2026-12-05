@@ -1,17 +1,17 @@
-# Đọc vị trí nguyên nhân của access violation
+# Pinpointing the Root Cause of an Access Violation
 
-Khi chạy **ApplicationModules.verify()**, Spring Modulith có thể báo một module đang truy cập type không được module khác công bố. Đây là access violation ở ranh giới Application Module. Để sửa đúng, cần lần theo **type đang bị tham chiếu**, xác định **module sở hữu type**, kiểm tra **package chứa type** có thuộc API package hoặc Named Interface hay không, rồi mới quyết định thay đổi import hoặc expose hợp đồng.
+When running **ApplicationModules.verify()**, Spring Modulith may report that a module is accessing a type not exposed by another module. This is an access violation at the Application Module boundary. To fix it properly, trace the **referenced type**, identify the **module owning the type**, check whether the **package containing the type** belongs to the API package or a Named Interface, and only then decide whether to change the import or expose a contract.
 
-Không phải mọi lỗi verification đều là access violation. Một dependency có thể bị từ chối vì không nằm trong **allowedDependencies**, hoặc dependency graph có thể chứa chu trình. Bài học này hướng dẫn cách đọc thông báo, tìm vị trí gây ra vi phạm và phân biệt các nguyên nhân để chọn cách xử lý phù hợp.
+Not every verification error is an access violation. A dependency can be rejected because it is not listed in **allowedDependencies**, or the dependency graph may contain a cycle. This lesson explains how to read diagnostics, locate the source of a violation, and distinguish among causes to choose the right fix.
 
-## 1. Access violation trong Spring Modulith có nghĩa gì?
+## 1. What Does an Access Violation Mean in Spring Modulith?
 
-Một Application Module đóng chỉ cho module khác tham chiếu các type nằm trong những giao diện được công bố:
+A closed Application Module only allows other modules to reference types located in its exposed interfaces:
 
-- **API package mặc định**: package gốc (base package) của module.
-- **Named Interface**: subpackage được công bố tường minh bằng **@NamedInterface**.
+- **Default API package**: the root package (base package) of the module.
+- **Named Interface**: a subpackage explicitly exposed with **@NamedInterface**.
 
-Các subpackage còn lại là phần triển khai nội bộ. Ví dụ:
+All remaining subpackages belong to the internal implementation. For example:
 
 ~~~text
 com.acme.shop
@@ -29,25 +29,25 @@ com.acme.shop
         └── InventoryService.java
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- **orders** là module sở hữu các type trong package gốc.
-- **orders.spi** là API bổ sung nếu package được khai báo Named Interface.
-- **orders.internal** là chi tiết triển khai của module orders.
-- **inventory** không được tham chiếu **JpaOrderRepository** hoặc **OrderEntity** chỉ vì các class đó có modifier public.
+- **orders** is the module owning the types in the root package.
+- **orders.spi** is an additional API if the package is declared as a Named Interface.
+- **orders.internal** contains implementation details of the orders module.
+- **inventory** is not allowed to reference **JpaOrderRepository** or **OrderEntity** merely because those classes have the public modifier.
 
-Access violation xảy ra khi mã nguồn của một module tham chiếu type thuộc package nội bộ của module khác. Spring Modulith phát hiện điều đó khi phân tích quan hệ type và kiểm chứng ranh giới module.
+An access violation occurs when source code in one module references a type belonging to an internal package of another module. Spring Modulith detects this when analyzing type relationships and verifying module boundaries.
 
-## 2. Đọc thông báo để tìm module và type liên quan
+## 2. Reading the Message to Find the Modules and Type Involved
 
-Khi verification thất bại, bắt đầu từ thông báo vi phạm đầy đủ. Một thông báo access violation thường cho biết:
+When verification fails, start from the full violation message. An access violation message typically indicates:
 
-1. Module đang tạo tham chiếu (consumer).
-2. Type mà consumer đang tham chiếu.
-3. Module sở hữu type đó (provider).
-4. Lý do type không được expose theo mô hình hiện tại.
+1. The module creating the reference (consumer).
+2. The type the consumer is referencing.
+3. The module owning that type (provider).
+4. Why the type is not exposed under the current model.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 Module 'inventory' depends on non-exposed type
@@ -55,20 +55,20 @@ Module 'inventory' depends on non-exposed type
 within module 'orders'!
 ~~~
 
-Đọc thông báo theo từng phần:
+Read the message piece by piece:
 
-| Thành phần | Giá trị trong ví dụ | Cần làm rõ |
+| Component | Value in example | What to clarify |
 |---|---|---|
-| Consumer | inventory | Package nào trong inventory tạo tham chiếu? |
-| Type được tham chiếu | JpaOrderRepository | Type nào đang bị dùng? |
-| Package của type | orders.internal | Package này có được công bố không? |
-| Provider | orders | Module nào sở hữu type? |
+| Consumer | inventory | Which package inside inventory creates the reference? |
+| Referenced type | JpaOrderRepository | Which type is being used? |
+| Type's package | orders.internal | Is this package exposed? |
+| Provider | orders | Which module owns the type? |
 
-Thông báo thực tế có thể khác theo phiên bản hoặc loại verification. Hãy dùng tên module, tên type và nội dung vi phạm mà kết quả cung cấp để lần theo mã nguồn; không phụ thuộc vào một chuỗi thông báo cố định.
+Actual messages may vary depending on the version or verification rule. Use the module names, type name, and violation description provided by the output to trace the source code; do not rely on a single fixed message string.
 
-## 3. Lần từ type về package và module sở hữu
+## 3. Tracing from the Type Back to Its Owning Package and Module
 
-Giả sử consumer có import:
+Suppose the consumer has this import:
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -81,21 +81,21 @@ class InventoryService {
 }
 ~~~
 
-Hãy phân tích import theo thứ tự:
+Analyze the import in order:
 
-1. Lấy tên đầy đủ của type: **com.acme.shop.orders.internal.JpaOrderRepository**.
-2. Bỏ tên class để xác định package: **com.acme.shop.orders.internal**.
-3. Xác định package gốc của module: **com.acme.shop.orders**.
-4. So sánh package chứa type với API package mặc định và các Named Interface của module.
-5. Nếu package là **internal** và không được công bố, đây là access violation.
+1. Take the fully qualified name of the type: **com.acme.shop.orders.internal.JpaOrderRepository**.
+2. Strip the class name to determine the package: **com.acme.shop.orders.internal**.
+3. Identify the root package of the module: **com.acme.shop.orders**.
+4. Compare the package containing the type with the module's default API package and Named Interfaces.
+5. If the package is **internal** and not exposed, this is an access violation.
 
-Một type có thể được tham chiếu qua import tường minh, kiểu field, tham số constructor, kiểu trả về, generic type, kiểu cha hoặc interface triển khai. Nếu thông báo không trỏ trực tiếp tới dòng import, hãy tìm tất cả nơi consumer sử dụng type đó.
+A type can be referenced via an explicit import, field type, constructor parameter, return type, generic type, superclass, or implemented interface. If the message does not point directly to an import line, search for every place where the consumer uses that type.
 
-Không nên chỉ tìm tên class trong file đang báo lỗi. Một type nội bộ có thể được tham chiếu gián tiếp qua chữ ký public của một type khác; hãy kiểm tra cả chữ ký API mà consumer đang gọi.
+Do not search only for the class name in the reported file. An internal type can be referenced indirectly through the public signature of another type; check the API signatures that the consumer is calling as well.
 
-## 4. Dùng detectViolations() để xem toàn bộ lỗi
+## 4. Using detectViolations() to Inspect All Errors
 
-Thay vì chỉ dừng ở exception đầu tiên, có thể lấy danh sách vi phạm:
+Instead of stopping at the first exception, you can retrieve the list of violations:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -115,9 +115,9 @@ class ModularityDiagnostics {
 }
 ~~~
 
-**detectViolations()** thực thi các kiểm tra và trả về đối tượng **Violations** nếu phát hiện vấn đề. **getMessages()** cho phép in từng thông báo để nhóm các lỗi theo module hoặc type. **hasViolations()** cho biết tập kết quả có lỗi hay không.
+**detectViolations()** executes the checks and returns a **Violations** object if issues are found. **getMessages()** lets you print each message to group errors by module or type. **hasViolations()** indicates whether the result set contains any errors.
 
-Nếu cần lọc một nhóm thông báo để phân tích:
+If you need to filter a group of messages for analysis:
 
 ~~~java
 var internalAccessViolations = violations
@@ -128,11 +128,11 @@ internalAccessViolations.getMessages()
     .forEach(System.out::println);
 ~~~
 
-Đây là bước hỗ trợ điều tra. Sau khi xác định nguyên nhân, bài test bảo vệ kiến trúc vẫn nên gọi **ApplicationModules.of(ShopApplication.class).verify()** để build thất bại khi có vi phạm mới.
+This is an investigative aid. Once the cause is identified, the test protecting the architecture should still call **ApplicationModules.of(ShopApplication.class).verify()** so the build fails whenever a new violation is introduced.
 
-## 5. Xác định module sở hữu type bằng ApplicationModule
+## 5. Identifying the Owning Module with ApplicationModule
 
-Có thể kiểm tra module nào chứa một class và class đó có được expose hay không bằng API mô hình:
+You can check which module contains a class and whether that class is exposed using the model API:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModule;
@@ -144,29 +144,29 @@ ApplicationModule owner = modules.stream()
     .filter(module -> module.contains(JpaOrderRepository.class))
     .findFirst()
     .orElseThrow(() ->
-        new IllegalStateException("Không tìm thấy module sở hữu type"));
+        new IllegalStateException("Could not find the module owning the type"));
 
 System.out.println("Module: " + owner.getBasePackage().getName());
 System.out.println("Exposed: " + owner.isExposed(JpaOrderRepository.class));
 ~~~
 
-Đoạn mã thực hiện ba việc:
+This snippet performs three tasks:
 
-- **modules.stream()** duyệt các Application Module được phát hiện.
-- **module.contains(Class)** tìm module chứa type đang điều tra.
-- **module.isExposed(Class)** kiểm tra type có thuộc một trong các giao diện được công bố của module hay không.
+- **modules.stream()** iterates over the detected Application Modules.
+- **module.contains(Class)** finds the module containing the type under investigation.
+- **module.isExposed(Class)** checks whether the type belongs to one of the module's exposed interfaces.
 
-Nếu **isExposed(…)** trả về false, hãy kiểm tra package và metadata expose của module sở hữu. Nếu không tìm thấy module chứa type, kiểm tra lại module detection, package gốc ứng dụng và việc type có thực sự thuộc mô hình inspection hay không.
+If **isExposed(…)** returns false, inspect the package and exposure metadata of the owning module. If no module containing the type is found, check module detection, the application root package, and whether the type actually falls within the inspection scope.
 
-## 6. Phân biệt access violation với dependency không được phép
+## 6. Distinguishing Access Violations from Disallowed Dependencies
 
-Hai lỗi này có thể xuất hiện gần nhau nhưng nguyên nhân khác nhau.
+These two errors can appear close together, yet their causes differ.
 
-**Access violation**: consumer tham chiếu một type thuộc package nội bộ của provider. Cách xử lý là chuyển consumer sang API được công bố hoặc công bố một Named Interface nếu type thực sự là hợp đồng liên module.
+**Access violation**: the consumer references a type belonging to an internal package of the provider. The fix is to move the consumer to an exposed API or expose a Named Interface if the type is genuinely a cross-module contract.
 
-**Disallowed dependency**: type có thể thuộc API package hoặc Named Interface hợp lệ, nhưng consumer chưa được phép phụ thuộc vào module/interface đó theo allowlist.
+**Disallowed dependency**: the type may belong to a valid API package or Named Interface, but the consumer is not yet permitted to depend on that module/interface according to its allowlist.
 
-Ví dụ:
+Example:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -175,7 +175,7 @@ Ví dụ:
 package com.acme.shop.inventory;
 ~~~
 
-Khai báo trên cho phép **inventory** phụ thuộc API package mặc định của **orders**. Nếu inventory import type trong **orders.spi**, allowlist cần cấp quyền cho Named Interface tương ứng:
+The declaration above allows **inventory** to depend on the default API package of **orders**. If inventory imports a type in **orders.spi**, the allowlist must grant access to the corresponding Named Interface:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -184,7 +184,7 @@ Khai báo trên cho phép **inventory** phụ thuộc API package mặc định 
 package com.acme.shop.inventory;
 ~~~
 
-Nếu consumer cần cả API gốc và SPI, khai báo cả hai:
+If the consumer needs both the root API and the SPI, declare both:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -193,79 +193,79 @@ Nếu consumer cần cả API gốc và SPI, khai báo cả hai:
 package com.acme.shop.inventory;
 ~~~
 
-Không nên thêm allowlist để chữa access violation vào package nội bộ. Allowlist giới hạn module và giao diện được phép dùng; nó không tự công bố **orders.internal** thành API.
+Do not add to the allowlist to fix an access violation into an internal package. The allowlist restricts which modules and interfaces may be used; it does not automatically expose **orders.internal** as an API.
 
-## 7. Kiểm tra Named Interface có được khai báo đúng không
+## 7. Checking Whether the Named Interface Is Declared Correctly
 
-Nếu type nằm trong subpackage cần được dùng liên module, kiểm tra metadata của chính package đó.
+If the type resides in a subpackage meant for cross-module use, check the metadata of that specific package.
 
-Ví dụ, file **com.acme.shop.orders.spi/package-info.java**:
+For example, the file **com.acme.shop.orders.spi/package-info.java**:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.orders.spi;
 ~~~
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Annotation nằm ở package khác với package chứa type.
-- Tên Named Interface khai báo khác với tên được dùng trong **allowedDependencies**.
-- Chỉ đổi tên package thành **api** hoặc **spi** nhưng quên khai báo **@NamedInterface**.
-- Consumer dùng một type ở subpackage chưa được expose.
-- Consumer khai báo allowlist cho API gốc nhưng lại import type trong Named Interface, hoặc ngược lại.
+- The annotation is placed in a different package from the one containing the type.
+- The declared Named Interface name differs from the name used in **allowedDependencies**.
+- The package was simply renamed to **api** or **spi**, forgetting to declare **@NamedInterface**.
+- The consumer uses a type in an unexposed subpackage.
+- The consumer declares an allowlist entry for the root API yet imports a type in a Named Interface, or vice versa.
 
-Tên package không tự tạo ra Named Interface. Hãy kiểm tra annotation hoặc metadata package thực tế trước khi thay đổi allowlist.
+A package name does not automatically create a Named Interface. Inspect the actual package annotations or metadata before modifying the allowlist.
 
-## 8. Kiểm tra Java visibility riêng với module exposure
+## 8. Checking Java Visibility Separately from Module Exposure
 
-Java visibility và Spring Modulith exposure là hai lớp quy tắc khác nhau.
+Java visibility and Spring Modulith exposure are two separate layers of rules.
 
-| Trường hợp | Java compiler | Spring Modulith |
+| Case | Java compiler | Spring Modulith |
 |---|---|---|
-| Public type trong API package | Có thể truy cập nếu module trên classpath | Được expose theo API package mặc định |
-| Public type trong subpackage nội bộ | Có thể import và biên dịch | Bị từ chối nếu module đóng và package chưa được công bố |
-| Package-private type ở package khác | Không thể truy cập trực tiếp | Không thể trở thành API liên module chỉ bằng Named Interface |
-| Public type trong Named Interface | Có thể truy cập | Được expose qua Named Interface |
+| Public type in API package | Accessible if the module is on the classpath | Exposed as part of the default API package |
+| Public type in internal subpackage | Can be imported and compiled | Rejected if the module is closed and the package is not exposed |
+| Package-private type in another package | Cannot be accessed directly | Cannot become a cross-module API merely through a Named Interface |
+| Public type in Named Interface | Accessible | Exposed via the Named Interface |
 
-Vì vậy, sửa modifier từ package-private thành public chỉ có thể giải quyết lỗi biên dịch Java. Nó không tự giải quyết access violation của Spring Modulith.
+Therefore, changing a modifier from package-private to public only resolves Java compilation errors. It does not by itself resolve a Spring Modulith access violation.
 
-Ngược lại, thêm **@NamedInterface** cũng không thể làm một class package-private trở thành public đối với package khác. Hợp đồng liên module thường cần type public và package được công bố đúng.
+Conversely, adding **@NamedInterface** cannot make a package-private class public to other packages. Cross-module contracts usually require both a public type and an appropriately exposed package.
 
-## 9. Kiểm tra ngoại lệ do Open Module
+## 9. Checking for Open Module Exceptions
 
-Một module được đánh dấu **Type.OPEN** cho phép module khác truy cập các type nội bộ theo quy tắc verification của Spring Modulith. Các type trong subpackage thường được đưa vào unnamed interface, trừ type đã được gán Named Interface riêng.
+A module marked **Type.OPEN** allows other modules to access internal types under Spring Modulith's verification rules. Types in subpackages are typically included in the unnamed interface, except for types already assigned to a dedicated Named Interface.
 
-Vì vậy, khi một import nội bộ không còn bị báo lỗi, hãy kiểm tra provider có đang là Open Module hay không. Kết quả không báo access violation trong trường hợp này không chứng minh rằng package nội bộ đã được thiết kế thành API ổn định.
+Therefore, when an internal import stops reporting an error, check whether the provider is an Open Module. Absence of an access violation in that case does not prove that the internal package has been designed as a stable API.
 
-**Type.OPEN** chủ yếu hữu ích khi chuyển đổi codebase legacy. Với module đã được modularize rõ ràng, nên ưu tiên API package và Named Interface có chủ đích để giữ ranh giới dễ hiểu.
+**Type.OPEN** is primarily useful when migrating a legacy codebase. For clearly modularized modules, prefer deliberate API packages and Named Interfaces to keep boundaries easy to understand.
 
-## 10. Kiểm tra module detection và inspection scope
+## 10. Checking Module Detection and Inspection Scope
 
-Đôi khi type bị báo lỗi thuộc một module khác với điều bạn dự đoán. Khi đó, hãy kiểm tra:
+Sometimes the reported type belongs to a different module than you expect. In that case, check:
 
-- Package của class **@SpringBootApplication** và application root.
-- Package nào đang được phát hiện làm base package của module.
-- Custom **ApplicationModuleDetectionStrategy** có chọn nhầm package hoặc bỏ sót module không.
-- Có predicate exclusion nào loại class khỏi mô hình inspection không.
+- The package of the **@SpringBootApplication** class and the application root.
+- Which packages are being detected as module base packages.
+- Whether a custom **ApplicationModuleDetectionStrategy** picked the wrong package or missed a module.
+- Whether an exclusion predicate omits the class from the inspection model.
 
-Nếu một package được nhận diện thành module riêng, type có thể thuộc provider khác với dự kiến. Nếu class bị exclusion, một số dependency hoặc access violation có thể không còn xuất hiện trong kết quả kiểm tra.
+If a package is recognized as a separate module, the type may belong to an unexpected provider. If a class is excluded, certain dependencies or access violations may disappear from verification output.
 
-Hãy xác minh module sở hữu type trước khi sửa **@NamedInterface** hoặc **allowedDependencies**. Nếu xác định sai module, thay đổi metadata ở module không sở hữu type sẽ không giải quyết được nguyên nhân.
+Verify which module owns the type before editing **@NamedInterface** or **allowedDependencies**. If you misidentify the module, changing metadata on a module that does not own the type will not fix the root cause.
 
-## 11. Chọn cách sửa theo nguyên nhân
+## 11. Choosing a Fix Based on the Root Cause
 
-Sau khi lần ra provider và package, chọn cách sửa phù hợp:
+Once you trace the provider and package, choose the appropriate fix:
 
-| Nguyên nhân | Hướng xử lý |
+| Cause | Resolution |
 |---|---|
-| Consumer dùng repository, entity hoặc service nội bộ | Chuyển consumer sang API nghiệp vụ công khai |
-| Type cần được nhiều module sử dụng nhưng nằm trong subpackage | Công bố subpackage bằng **@NamedInterface** |
-| Named Interface đã đúng nhưng consumer chưa được cấp quyền | Bổ sung đúng entry **module :: interface** vào allowlist của consumer |
-| Hai module cùng gọi trực tiếp nhau | Xem lại quyền sở hữu use case; cân nhắc event, SPI hoặc module điều phối |
-| Package bị phát hiện thành module ngoài ý muốn | Sửa package layout hoặc detection strategy |
-| Module legacy đang mở quá rộng | Chuyển dần consumer sang API/Named Interface rồi đóng module |
+| Consumer uses an internal repository, entity, or service | Switch the consumer to a public business API |
+| Type needs to be shared across modules but resides in a subpackage | Expose the subpackage with **@NamedInterface** |
+| Named Interface is correct, but consumer lacks permission | Add the exact **module :: interface** entry to the consumer's allowlist |
+| Two modules call each other directly | Revisit use case ownership; consider events, SPIs, or an orchestrating module |
+| Package is unintentionally detected as a module | Fix the package layout or detection strategy |
+| Legacy module is opened too broadly | Gradually migrate consumers to APIs/Named Interfaces, then close the module |
 
-Ví dụ, nếu **inventory** chỉ cần tra cứu đơn hàng, hãy công bố một hợp đồng nghiệp vụ:
+For example, if **inventory** only needs to look up orders, expose a business contract:
 
 ~~~java
 package com.acme.shop.orders;
@@ -276,17 +276,17 @@ public interface OrderLookup {
 }
 ~~~
 
-Implementation và repository vẫn nằm trong **orders.internal**:
+The implementation and repository remain in **orders.internal**:
 
 ~~~java
 package com.acme.shop.orders.internal;
 
 public class JpaOrderRepository {
-    // Chi tiết truy cập dữ liệu chỉ thuộc module orders.
+    // Data access details belonging only to the orders module.
 }
 ~~~
 
-Consumer dùng hợp đồng:
+The consumer uses the contract:
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -303,29 +303,29 @@ class InventoryService {
 }
 ~~~
 
-Sau thay đổi, consumer không còn biết repository hoặc cấu trúc lưu trữ của provider. Module **orders** có thể thay đổi persistence implementation mà không làm inventory phụ thuộc vào chi tiết đó.
+After the change, the consumer no longer knows about the provider's repository or storage layout. The **orders** module can change its persistence implementation without coupling inventory to those details.
 
-## 12. Quy trình điều tra một access violation
+## 12. Process for Investigating an Access Violation
 
-Khi test kiến trúc báo access violation, hãy làm lần lượt:
+When architecture tests report an access violation, proceed step by step:
 
-1. Chạy **detectViolations()** và đọc toàn bộ thông báo.
-2. Ghi lại consumer, provider và fully qualified name của type bị tham chiếu.
-3. Tìm nơi consumer sử dụng type đó trong import, field, constructor, method signature hoặc generic type.
-4. Dùng mô hình **ApplicationModules** để xác định module sở hữu type và kiểm tra **isExposed(…)**.
-5. Kiểm tra type nằm trong root package, Named Interface hay package nội bộ.
-6. Phân biệt access violation với disallowed dependency và cycle.
-7. Kiểm tra **allowedDependencies**, **@NamedInterface**, **Type.OPEN**, module detection và exclusion nếu kết quả chưa khớp với mã nguồn.
-8. Chọn sửa API, Named Interface, consumer dependency hoặc package ownership theo nguyên nhân.
-9. Chạy lại **ApplicationModules.verify()** và kiểm thử hành vi của consumer bị ảnh hưởng.
+1. Run **detectViolations()** and read all messages.
+2. Record the consumer, provider, and fully qualified name of the referenced type.
+3. Locate where the consumer uses that type in imports, fields, constructors, method signatures, or generic types.
+4. Use the **ApplicationModules** model to identify the module owning the type and check **isExposed(…)**.
+5. Check whether the type resides in the root package, a Named Interface, or an internal package.
+6. Distinguish access violations from disallowed dependencies and cycles.
+7. Check **allowedDependencies**, **@NamedInterface**, **Type.OPEN**, module detection, and exclusions if the result does not match the source code.
+8. Choose whether to update the API, Named Interface, consumer dependency, or package ownership based on the root cause.
+9. Re-run **ApplicationModules.verify()** and test the behavior of the affected consumer.
 
-Đọc vị trí nguyên nhân giúp tránh sửa nhầm lớp metadata. Một access violation thường là tín hiệu rằng consumer đang biết quá nhiều về cách provider triển khai. Khi consumer chuyển sang hợp đồng được công bố đúng, module provider có thể giữ quyền kiểm soát implementation và ranh giới kiến trúc trở nên rõ ràng hơn.
+Pinpointing the root cause helps avoid editing the wrong metadata layer. An access violation is usually a signal that the consumer knows too much about how the provider is implemented. When the consumer moves to a properly exposed contract, the providing module retains control over its implementation and architectural boundaries become clearer.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): các quy tắc verification và cách lấy danh sách vi phạm bằng **detectViolations()**.
-- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): API package mặc định, Named Interface, Open Module và **allowedDependencies**.
-- [Javadoc — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): **detectViolations()**, **stream()** và các API mô hình.
-- [Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): **contains()**, **isExposed()**, base package và allowed dependencies.
-- [Javadoc — Violations](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/Violations.html): **getMessages()**, **hasViolations()**, **filter()** và **throwIfPresent()**.
-- [Javadoc — Violation](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/Violation.html): **getMessage()** và **hasMessageContaining()**.
+- [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): verification rules and how to retrieve the violation list via **detectViolations()**.
+- [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): default API package, Named Interfaces, Open Modules, and **allowedDependencies**.
+- [Javadoc — ApplicationModules](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html): **detectViolations()**, **stream()**, and model APIs.
+- [Javadoc — ApplicationModule](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html): **contains()**, **isExposed()**, base package, and allowed dependencies.
+- [Javadoc — Violations](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/Violations.html): **getMessages()**, **hasViolations()**, **filter()**, and **throwIfPresent()**.
+- [Javadoc — Violation](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/Violation.html): **getMessage()** and **hasMessageContaining()**.

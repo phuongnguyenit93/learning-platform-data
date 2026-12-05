@@ -1,97 +1,97 @@
-# Phân tích phụ thuộc để tìm xung đột phiên bản Spring Data
+# Dependency Analysis to Find Spring Data Version Conflicts
 
-Khi một ứng dụng Spring Data KeyValue gặp lỗi khởi tạo repository hoặc lỗi liên kết class ở runtime, nguyên nhân có thể nằm ở **dependency graph**: nhiều module Spring Data được kéo vào với các phiên bản không tương thích. Các module như Spring Data Commons và Spring Data KeyValue được phát hành theo release train; việc trộn các phiên bản từ những release train khác nhau có thể làm một module gọi API mà module còn lại không cung cấp.
+When a Spring Data KeyValue application runs into repository initialization errors or runtime class linkage errors, the cause may lie in the **dependency graph**: multiple Spring Data modules are pulled in with incompatible versions. Modules such as Spring Data Commons and Spring Data KeyValue are released together in a release train; mixing versions from different release trains can cause one module to call an API that the other module does not provide.
 
-Cách xử lý đáng tin cậy là kiểm tra dependency graph và runtime classpath trước, xác định dependency nào đưa phiên bản xung đột vào, rồi căn chỉnh toàn bộ nhóm Spring Data bằng Spring Boot dependency management hoặc Spring Data BOM phù hợp. Chỉ thêm exclusion hoặc ép một phiên bản riêng lẻ sau khi đã hiểu đường phụ thuộc và kiểm tra tính tương thích.
+The reliable way to resolve this is to inspect the dependency graph and runtime classpath first, identify which dependency introduces the conflicting version, and then align the entire Spring Data group using Spring Boot dependency management or the appropriate Spring Data BOM. Only add an exclusion or force an individual version after understanding the dependency path and verifying compatibility.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc dependency tree để tìm các phiên bản Spring Data được resolve.
-- Phân biệt dependency khai báo trực tiếp và dependency bắc cầu.
-- Dùng Maven effective POM, dependency tree và Gradle dependencyInsight.
-- Hiểu vai trò của Spring Boot BOM và Spring Data BOM.
-- Nhận diện các lỗi thường liên quan đến xung đột binary như NoSuchMethodError, NoClassDefFoundError và AbstractMethodError.
-- Phân biệt lỗi dependency với lỗi cấu hình repository hoặc component scanning.
-- Sửa xung đột theo nguyên nhân và xác minh lại compile classpath lẫn runtime classpath.
-- Nâng cấp Spring Data KeyValue theo nhóm phiên bản tương thích.
+- Read a dependency tree to find the resolved Spring Data versions.
+- Distinguish directly declared dependencies from transitive dependencies.
+- Use Maven effective POM, dependency tree, and Gradle `dependencyInsight`.
+- Understand the role of the Spring Boot BOM and Spring Data BOM.
+- Recognize errors commonly tied to binary conflicts such as `NoSuchMethodError`, `NoClassDefFoundError`, and `AbstractMethodError`.
+- Distinguish dependency errors from repository configuration or component scanning errors.
+- Fix conflicts at the root cause and re-verify both compile and runtime classpaths.
+- Upgrade Spring Data KeyValue together as a compatible version group.
 
-## 1. Vì sao các module Spring Data có thể xung đột?
+## 1. Why Can Spring Data Modules Conflict?
 
-Một ứng dụng Spring Data KeyValue có thể phụ thuộc vào nhiều module:
+A Spring Data KeyValue application may depend on several modules:
 
-- Spring Data KeyValue cung cấp KeyValueTemplate, KeyValueOperations và abstraction cho adapter.
-- Spring Data Commons cung cấp Repository, CrudRepository, Pageable, mapping infrastructure và query derivation.
-- Các module Spring Data khác có thể được kéo vào bởi starter hoặc thư viện tích hợp.
-- Spring Framework cung cấp container, bean lifecycle, conversion và các API nền tảng.
-- Spring Boot dependency management có thể quản lý phiên bản Spring Framework và Spring Data tương ứng.
+- Spring Data KeyValue provides `KeyValueTemplate`, `KeyValueOperations`, and adapter abstractions.
+- Spring Data Commons provides `Repository`, `CrudRepository`, `Pageable`, mapping infrastructure, and query derivation.
+- Other Spring Data modules may be pulled in by starters or integration libraries.
+- Spring Framework provides the container, bean lifecycle, conversion, and foundational APIs.
+- Spring Boot dependency management may manage the corresponding Spring Framework and Spring Data versions.
 
-Các module trong cùng hệ sinh thái gọi API của nhau. Nếu compile với một phiên bản nhưng runtime lại nạp phiên bản khác, method hoặc class mà bytecode cần có thể không còn tồn tại.
+Modules within the same ecosystem call each other's APIs. If compiled against one version while loading a different version at runtime, a method or class required by bytecode may no longer exist.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng"] --> B["spring-data-keyvalue"]
-    A --> C["Một starter / module khác"]
-    B --> D["spring-data-commons phiên bản A"]
-    C --> E["spring-data-commons phiên bản B"]
-    D --> F["API Repository / Mapping"]
+    A["Application"] --> B["spring-data-keyvalue"]
+    A --> C["Another starter / module"]
+    B --> D["spring-data-commons version A"]
+    C --> E["spring-data-commons version B"]
+    D --> F["Repository / Mapping API"]
     E --> F
-    F --> G["Runtime classpath được resolve"]
+    F --> G["Resolved runtime classpath"]
 ~~~
 
-Maven và Gradle có quy tắc resolution khác nhau. Maven thường chọn dependency gần project nhất; nếu độ sâu bằng nhau, thứ tự khai báo có thể quyết định. Gradle thường chọn version cao hơn trong các version cạnh tranh, trừ khi platform, constraint, strict version hoặc resolution rule quy định khác. Vì vậy, cần đọc lý do build tool chọn version thay vì chỉ nhìn version được ghi trong một dependency declaration.
+Maven and Gradle have different resolution rules. Maven typically picks the dependency closest to the project; at equal depth, declaration order can decide. Gradle typically picks the higher version among competing versions, unless a platform, constraint, strict version, or resolution rule specifies otherwise. Therefore, read why the build tool selected a version rather than looking only at the version written in one dependency declaration.
 
-### Dependency trực tiếp và bắc cầu
+### Direct and Transitive Dependencies
 
-| Loại | Ý nghĩa | Ví dụ |
+| Type | Meaning | Example |
 |---|---|---|
-| Direct dependency | Được khai báo trực tiếp trong build file của ứng dụng | Ứng dụng khai báo spring-data-keyvalue |
-| Transitive dependency | Được dependency khác kéo vào | Một module kéo spring-data-commons |
-| Dependency management | Quy định phiên bản được dùng khi dependency không khai báo version hoặc khi version được quản lý | Spring Boot BOM |
-| Constraint / resolution rule | Quy tắc ảnh hưởng lựa chọn phiên bản | Gradle constraint hoặc Maven dependencyManagement |
+| Direct dependency | Declared directly in the application's build file | Application declares `spring-data-keyvalue` |
+| Transitive dependency | Pulled in by another dependency | Another module pulls in `spring-data-commons` |
+| Dependency management | Governs the version used when a dependency omits a version or when versions are managed | Spring Boot BOM |
+| Constraint / resolution rule | Rules influencing version selection | Gradle constraint or Maven `dependencyManagement` |
 
-Đừng chỉ nhìn các dòng trong block dependencies. Một module không xuất hiện trực tiếp vẫn có thể nằm trong runtime classpath do dependency bắc cầu.
+Do not look solely at the lines inside the `dependencies` block. A module that does not appear directly can still end up on the runtime classpath via transitive dependencies.
 
-## 2. Xác định phiên bản nền tảng trước khi sửa
+## 2. Identify Baseline Versions Before Fixing
 
-Bắt đầu bằng việc xác định:
+Start by identifying:
 
-1. Phiên bản Spring Boot (nếu ứng dụng dùng Boot).
-2. Phiên bản Spring Framework đang được quản lý.
-3. Phiên bản Spring Data release train mà dependency management chọn.
-4. Phiên bản thực tế của spring-data-commons và spring-data-keyvalue.
-5. Có module Spring Data nào khác đang kéo một phiên bản khác vào hay không.
+1. Spring Boot version (if the application uses Boot).
+2. Managed Spring Framework version.
+3. Spring Data release train version selected by dependency management.
+4. Actual resolved versions of `spring-data-commons` and `spring-data-keyvalue`.
+5. Whether any other Spring Data module is pulling in a different version.
 
-Spring Data phát hành nhiều module theo release train. Các module cùng release train được kiểm thử và quản lý như một nhóm tương thích. Hãy ưu tiên để dependency management chọn các module Spring Data đồng bộ thay vì tự đặt version cho từng artifact.
+Spring Data releases multiple modules together in a release train. Modules from the same release train are tested and managed as a compatible group. Prefer letting dependency management select Spring Data modules in lockstep instead of pinning versions per artifact manually.
 
-### Spring Boot application
+### Spring Boot Application
 
-Khi dùng Spring Boot, Boot BOM thường là điểm quản lý phiên bản chính. Nó chọn một tập Spring Framework và Spring Data tương thích với phiên bản Boot đó.
+When using Spring Boot, the Boot BOM is normally the primary version management source. It selects a set of Spring Framework and Spring Data versions compatible with that Boot version.
 
-Nếu dự án dùng Spring Boot parent hoặc plugin/dependency management của Boot, tránh thêm version riêng cho từng module Spring Data trừ khi có lý do tương thích đã được kiểm chứng.
+If the project uses the Spring Boot parent or Boot's dependency management plugin, avoid adding individual versions to specific Spring Data modules unless there is a verified compatibility reason.
 
-### Ứng dụng không dùng Spring Boot
+### Non-Spring Boot Application
 
-Nếu ứng dụng quản lý Spring Data trực tiếp, có thể import Spring Data BOM để căn chỉnh các module Spring Data theo cùng release train. Đồng thời cần quản lý Spring Framework và các thư viện nền tảng theo ma trận tương thích phù hợp.
+If the application manages Spring Data directly, you can import the Spring Data BOM to align Spring Data modules to the same release train. At the same time, manage Spring Framework and foundational libraries according to the corresponding compatibility matrix.
 
-Không lấy một version ngẫu nhiên từ trang artifact rồi gắn riêng cho spring-data-keyvalue trong khi giữ spring-data-commons ở release train khác.
+Do not grab a random version from an artifact page and pin it individually on `spring-data-keyvalue` while leaving `spring-data-commons` on a different release train.
 
-## 3. Đọc dependency tree bằng Maven
+## 3. Reading the Dependency Tree with Maven
 
-Maven Dependency Plugin có thể hiển thị dependency graph mà Maven resolve cho project.
+The Maven Dependency Plugin can display the dependency graph Maven resolves for the project.
 
-### Hiển thị các dependency Spring Data
+### Showing Spring Data Dependencies
 
 ~~~bash
 mvn dependency:tree -Dverbose -Dincludes=org.springframework.data:*
 ~~~
 
-Kết quả cho biết module nào kéo từng artifact vào và version nào được chọn. Tùy phiên bản plugin, output có thể có dòng omitted for conflict để chỉ dependency bị loại trong quá trình mediation.
+The output shows which module pulls each artifact in and which version was selected. Depending on the plugin version, the output may contain `omitted for conflict` lines indicating dependencies dropped during mediation.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 com.example:catalog:jar
@@ -102,151 +102,151 @@ com.example:catalog:jar
       (omitted for conflict with 4.x)
 ~~~
 
-Các số version trong ví dụ chỉ minh họa hai nhánh khác nhau. Không dùng chúng làm khuyến nghị nâng cấp.
+The version numbers in the example only illustrate two diverging branches. Do not use them as upgrade recommendations.
 
-### Xem dependency tree chi tiết
+### Viewing the Full Dependency Tree
 
 ~~~bash
 mvn dependency:tree -Dverbose
 ~~~
 
-Nếu output quá dài, lọc theo groupId hoặc artifactId cần kiểm tra:
+If the output is too long, filter by the `groupId` or `artifactId` under investigation:
 
 ~~~bash
 mvn dependency:tree -Dverbose -Dincludes=org.springframework.data:spring-data-commons
 mvn dependency:tree -Dverbose -Dincludes=org.springframework.data:spring-data-keyvalue
 ~~~
 
-### Xem effective POM
+### Viewing the Effective POM
 
-Dependency tree cho biết graph đã resolve. Effective POM giúp xem các cấu hình được kế thừa và hợp nhất, bao gồm parent POM, dependencyManagement và profile đang hoạt động:
+The dependency tree shows the resolved graph. The effective POM lets you inspect inherited and merged configurations, including the parent POM, `dependencyManagement`, and active profiles:
 
 ~~~bash
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 ~~~
 
-Tìm các mục:
+Look for:
 
-- dependencyManagement cho org.springframework.data.
-- Version của spring-data-commons.
-- Version của spring-data-keyvalue.
-- Parent hoặc imported BOM đang quản lý các phiên bản.
-- Profile có ghi đè dependency management hay không.
+- `dependencyManagement` entries for `org.springframework.data`.
+- Version of `spring-data-commons`.
+- Version of `spring-data-keyvalue`.
+- Parent or imported BOMs managing the versions.
+- Whether any profile overrides dependency management.
 
-### Xem runtime classpath
+### Viewing the Runtime Classpath
 
-Có thể xuất classpath runtime để kiểm tra các artifact mà ứng dụng sẽ dùng khi chạy:
+You can export the runtime classpath to inspect the exact artifacts the application uses when running:
 
 ~~~bash
 mvn dependency:build-classpath -DincludeScope=runtime -Dmdep.outputFile=target/runtime-classpath.txt
 ~~~
 
-So sánh compile và runtime khi lỗi chỉ xuất hiện lúc chạy hoặc khi đóng gói. Build tool có thể có dependency khác nhau giữa các scope.
+Compare compile and runtime when errors only occur at runtime or during packaging. Build tools can resolve different dependencies across scopes.
 
-## 4. Đọc dependency graph bằng Gradle
+## 4. Reading the Dependency Graph with Gradle
 
-Gradle có hai lệnh đặc biệt hữu ích:
+Gradle has two particularly useful commands:
 
-### Xem toàn bộ runtimeClasspath
+### Viewing the Entire runtimeClasspath
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Với Windows PowerShell, có thể gọi:
+On Windows PowerShell, you can run:
 
 ~~~powershell
 .\gradlew.bat dependencies --configuration runtimeClasspath
 ~~~
 
-Tìm các dòng spring-data-commons, spring-data-keyvalue và các module Spring Data liên quan. Gradle hiển thị version được chọn và có thể ghi chú version được nâng cấp bởi conflict resolution hoặc constraint.
+Look for lines containing `spring-data-commons`, `spring-data-keyvalue`, and related Spring Data modules. Gradle displays the selected version and may annotate versions upgraded by conflict resolution or constraints.
 
-### Dùng dependencyInsight để tìm nguồn kéo dependency
+### Using dependencyInsight to Trace Where a Dependency Is Pulled From
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-data-commons --configuration runtimeClasspath
 ~~~
 
-Kiểm tra riêng KeyValue:
+Inspect KeyValue specifically:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-data-keyvalue --configuration runtimeClasspath
 ~~~
 
-DependencyInsight cho biết:
+`dependencyInsight` shows:
 
-- Dependency nào yêu cầu artifact.
-- Đường dẫn bắc cầu dẫn tới artifact.
-- Các version được yêu cầu.
-- Version cuối cùng được chọn.
-- Constraint, platform hoặc rule nào ảnh hưởng resolution.
+- Which dependencies request the artifact.
+- The transitive path leading to the artifact.
+- Requested versions.
+- Final selected version.
+- Constraints, platforms, or rules influencing resolution.
 
-### Kiểm tra compileClasspath
+### Checking compileClasspath
 
-Nếu compile thành công nhưng runtime thất bại, so sánh hai configuration:
+If compilation succeeds while runtime fails, compare the two configurations:
 
 ~~~bash
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Có thể có dependency được khai báo với scope hoặc configuration khác nhau. Đừng kết luận rằng compile thành công chứng minh runtime classpath tương thích.
+Dependencies may be declared with different scopes or configurations. Do not assume successful compilation proves the runtime classpath is compatible.
 
-## 5. Nhận diện lỗi do lệch phiên bản
+## 5. Recognizing Errors Caused by Version Mismatches
 
-Một số lỗi thường xuất hiện khi bytecode được biên dịch với API khác API runtime.
+Several errors commonly occur when bytecode was compiled against a different API than the one present at runtime.
 
-| Lỗi | Ý nghĩa thường gặp | Hướng điều tra |
+| Error | Common Meaning | Investigation Direction |
 |---|---|---|
-| NoSuchMethodError | Class đã được nạp nhưng method mà caller cần không có trong class runtime | So sánh version của class khai báo method và module gọi nó |
-| NoClassDefFoundError | JVM không thể nạp class cần thiết tại runtime; có thể do thiếu dependency hoặc lỗi khởi tạo trước đó | Kiểm tra runtimeClasspath và nguyên nhân gốc |
-| ClassNotFoundException | Code dùng cơ chế nạp class theo tên nhưng không tìm thấy class | Kiểm tra classpath, optional dependency và classloader |
-| AbstractMethodError | Runtime implementation không cung cấp method abstract mà caller yêu cầu | Kiểm tra interface và implementation có lệch binary version |
-| IncompatibleClassChangeError | Cấu trúc class/interface thay đổi không tương thích với bytecode đã biên dịch | Kiểm tra module API và module implementation |
-| BeanCreationException | Spring không tạo được bean; đây là wrapper, nguyên nhân có thể nằm sâu trong cause chain | Đọc toàn bộ nested cause trước khi kết luận |
+| `NoSuchMethodError` | Class was loaded, but the method required by the caller does not exist on the runtime class | Compare versions of the class declaring the method and the module calling it |
+| `NoClassDefFoundError` | JVM could not load a needed class at runtime; may be due to missing dependency or earlier initialization failure | Check `runtimeClasspath` and the root cause |
+| `ClassNotFoundException` | Code uses dynamic class loading by name and cannot find the class | Check classpath, optional dependencies, and classloader |
+| `AbstractMethodError` | Runtime implementation does not provide an abstract method required by the caller | Check whether interface and implementation differ in binary version |
+| `IncompatibleClassChangeError` | Class/interface structure changed incompatibly with compiled bytecode | Check the API module and implementation module |
+| `BeanCreationException` | Spring could not create a bean; this is a wrapper whose cause may lie deep in the cause chain | Read the entire nested cause chain before concluding |
 
 ### NoSuchMethodError
 
-Ví dụ log:
+Log example:
 
 ~~~text
 java.lang.NoSuchMethodError:
   'some.Type some.Library.someMethod(...)'
 ~~~
 
-Điều này thường có nghĩa code gọi method được biên dịch với một API mà class runtime hiện tại không có. Cần xác định:
+This usually means the code calling the method was compiled against an API that the current runtime class lacks. Determine:
 
-1. Class chứa method thuộc artifact nào?
-2. Artifact nào được nạp tại runtime?
-3. Artifact đó có đúng version mà caller được biên dịch cùng không?
-4. Dependency nào kéo version runtime vào?
+1. Which artifact owns the class containing the method?
+2. Which artifact is loaded at runtime?
+3. Is that artifact the exact version the caller was compiled against?
+4. Which dependency pulled in the runtime version?
 
-Sửa đúng dependency graph rồi clean/rebuild. Chỉ xóa cache IDE không sửa được version được build tool resolve.
+Fix the dependency graph properly and then clean/rebuild. Clearing IDE caches alone does not fix versions resolved by the build tool.
 
 ### NoClassDefFoundError
 
-Có thể do dependency thiếu trong runtime scope, dependency bị exclude nhầm, hoặc class không khởi tạo được ở lần đầu và JVM báo lỗi ở lần sau. Xem dòng `Caused by` đầu tiên và class name chính xác.
+This can happen when a dependency is missing in runtime scope, was accidentally excluded, or a class failed to initialize on first access and the JVM reports an error on subsequent access. Check the first `Caused by` line and the exact class name.
 
-Nếu lỗi là `Could not initialize class`, cần tìm exception khởi tạo ban đầu. Thêm lại artifact một cách mù quáng có thể không giải quyết được nguyên nhân.
+If the error is `Could not initialize class`, find the initial initialization exception. Blindly adding an artifact back may not resolve the underlying cause.
 
-### BeanCreationException không phải lúc nào cũng là dependency conflict
+### BeanCreationException Is Not Always a Dependency Conflict
 
-Ví dụ:
+Examples:
 
-- Không scan được repository package.
-- Không có KeyValueTemplate bean.
-- Có nhiều bean cùng type nhưng thiếu qualifier.
-- Query method dùng property không tồn tại.
-- Adapter không tương thích với QueryEngine.
-- Dependency binary không tương thích.
+- Repository package was not scanned.
+- Missing `KeyValueTemplate` bean.
+- Multiple beans of the same type without a qualifier.
+- Query method references a nonexistent property.
+- Adapter is incompatible with `QueryEngine`.
+- Binary dependency incompatibility.
 
-Hãy đọc nested cause. Nếu nguyên nhân là `NoSuchMethodError`, điều tra classpath. Nếu là `NoSuchBeanDefinitionException`, kiểm tra bean configuration và component/repository scanning trước.
+Read the nested cause. If the root cause is `NoSuchMethodError`, investigate the classpath. If it is `NoSuchBeanDefinitionException`, check bean configuration and component/repository scanning first.
 
-## 6. Căn chỉnh phiên bản bằng Spring Boot BOM
+## 6. Aligning Versions with the Spring Boot BOM
 
-Trong ứng dụng Spring Boot, dùng dependency management do Boot cung cấp để quản lý phiên bản đồng bộ.
+In a Spring Boot application, use the dependency management provided by Boot to keep versions aligned.
 
-Ví dụ Maven import Boot BOM:
+Maven example importing the Boot BOM:
 
 ~~~xml
 <dependencyManagement>
@@ -269,9 +269,9 @@ Ví dụ Maven import Boot BOM:
 </dependencies>
 ~~~
 
-Nếu dự án đã dùng Spring Boot parent, thường không cần import lại cùng BOM. Hãy giữ một nguồn quản lý phiên bản nhất quán.
+If the project already uses `spring-boot-starter-parent`, re-importing the same BOM is usually unnecessary. Keep a single consistent source of version management.
 
-Trong Gradle:
+In Gradle:
 
 ~~~groovy
 dependencies {
@@ -283,11 +283,11 @@ dependencies {
 }
 ~~~
 
-Nếu dùng Spring Boot Gradle plugin và dependency management plugin, cấu hình có thể được đơn giản hóa theo cách dự án hiện tại đang quản lý BOM. Không cần khai báo thêm một platform trùng lặp nếu plugin đã cung cấp dependency management tương ứng.
+If using the Spring Boot Gradle plugin and dependency management plugin, the configuration can follow how your project already manages the BOM. There is no need to declare a duplicate `platform` if the plugin already supplies the corresponding dependency management.
 
-## 7. Căn chỉnh phiên bản bằng Spring Data BOM
+## 7. Aligning Versions with the Spring Data BOM
 
-Ứng dụng không dùng Spring Boot có thể dùng Spring Data BOM để quản lý các module Spring Data cùng release train.
+Non-Spring Boot applications can use the Spring Data BOM to manage Spring Data modules from the same release train.
 
 Maven:
 
@@ -324,13 +324,13 @@ dependencies {
 }
 ~~~
 
-Spring Data BOM căn chỉnh các module Spring Data mà BOM quản lý. Nó không thay thế việc quản lý Spring Framework, logging, JSON hoặc các dependency nền tảng khác nếu những thành phần đó nằm ngoài BOM.
+The Spring Data BOM aligns the Spring Data modules managed by that BOM. It does not replace managing Spring Framework, logging, JSON, or other foundational dependencies that live outside the BOM.
 
-Không import đồng thời nhiều BOM với version mâu thuẫn rồi trông chờ thứ tự khai báo giải quyết mọi vấn đề. Xác định BOM nào là nguồn quản lý chính và kiểm tra effective POM hoặc dependencyInsight sau khi thay đổi.
+Do not import multiple BOMs with conflicting versions simultaneously and expect declaration order to solve everything. Decide which BOM is the primary management source and inspect the effective POM or `dependencyInsight` after making changes.
 
-## 8. Vì sao không nên đặt version riêng cho từng module?
+## 8. Why You Should Not Pin Individual Versions per Module
 
-Một cấu hình như sau có thể tạo ra tổ hợp không tương thích:
+A configuration like the following can produce incompatible combinations:
 
 ~~~xml
 <dependencies>
@@ -348,21 +348,21 @@ Một cấu hình như sau có thể tạo ra tổ hợp không tương thích:
 </dependencies>
 ~~~
 
-Nếu hai property trỏ tới các release train khác nhau, build có thể vẫn compile nhưng lỗi xuất hiện ở runtime hoặc khi khởi tạo repository.
+If the two properties point to different release trains, the build may still compile while failing at runtime or during repository startup.
 
-Thực hành tốt:
+Best practices:
 
-- Ưu tiên BOM quản lý version.
-- Tránh version riêng cho spring-data-commons và spring-data-keyvalue nếu không có lý do rõ ràng.
-- Nếu buộc phải override, kiểm tra ma trận tương thích và release notes.
-- Resolve dependency graph sau mỗi thay đổi.
-- Xác minh runtime classpath, không chỉ compile.
+- Prefer BOM-managed versions.
+- Avoid separate versions for `spring-data-commons` and `spring-data-keyvalue` without a clear reason.
+- If an override is unavoidable, check the compatibility matrix and release notes.
+- Re-resolve the dependency graph after every change.
+- Verify the runtime classpath, not just compilation.
 
-## 9. Exclusion và force version: dùng khi có căn cứ
+## 9. Exclusions and Forced Versions: Use Only with Justification
 
-### Maven exclusion
+### Maven Exclusion
 
-Exclusion loại bỏ một dependency bắc cầu từ một nhánh cụ thể:
+An exclusion removes a transitive dependency from a specific branch:
 
 ~~~xml
 <dependency>
@@ -378,11 +378,11 @@ Exclusion loại bỏ một dependency bắc cầu từ một nhánh cụ thể:
 </dependency>
 ~~~
 
-Chỉ loại dependency nếu đã bảo đảm ứng dụng hoặc BOM khác cung cấp version thay thế tương thích. Exclusion không làm cho thư viện cũ tương thích với API mới; nó chỉ thay đổi graph.
+Exclude a dependency only after ensuring the application or another BOM provides a compatible replacement version. An exclusion does not make an old library compatible with a newer API; it only alters the graph.
 
-### Gradle constraint
+### Gradle Constraint
 
-Có thể dùng constraint để diễn đạt version mà ứng dụng yêu cầu:
+Constraints can express a version required by the application:
 
 ~~~groovy
 dependencies {
@@ -397,129 +397,128 @@ dependencies {
 }
 ~~~
 
-`springDataCommonsVersion` phải thuộc release train tương thích với các module Spring Data còn lại. Constraint này chỉ nên dùng khi ứng dụng có lý do cụ thể để yêu cầu version; trong đa số trường hợp, dùng platform/BOM phù hợp dễ kiểm soát hơn ép version từng artifact.
+`springDataCommonsVersion` must belong to a release train compatible with the remaining Spring Data modules. Constraints should be used only when the application has a specific reason to require a version; in most cases, using the right platform/BOM is easier to control than pinning individual artifacts.
 
-### Khi nào dùng force?
+### When to Use Force
 
-Gradle có thể ép version bằng resolution strategy, nhưng force có thể che giấu xung đột và tạo runtime mismatch. Chỉ dùng khi đã xác định thư viện nào cần version cụ thể và đã kiểm thử tương thích. Sau đó cần ghi lại lý do và có kế hoạch bỏ rule khi dependency gốc được nâng cấp.
+Gradle can force versions via resolution strategies, but forcing can mask conflicts and introduce runtime mismatches. Use it only once you know which library needs a specific version and have tested compatibility. Document the reason and plan to remove the rule once the originating dependency is upgraded.
 
-## 10. Quy trình điều tra và sửa xung đột
+## 10. Investigation and Conflict Resolution Workflow
 
-Có thể áp dụng quy trình tuần tự sau:
+You can apply the following sequential workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Ghi lại lỗi và class/method"] --> B["Xác định artifact sở hữu class"]
-    B --> C["Xem dependency tree / dependencyInsight"]
-    C --> D["Tìm nhánh kéo version khác"]
-    D --> E["Kiểm tra BOM và dependency management"]
-    E --> F["Căn chỉnh release train"]
-    F --> G["Resolve lại compile + runtime"]
-    G --> H{"Còn lỗi?"}
-    H -->|"Có"| I["Kiểm tra nested cause và classloader"]
+    A["Record error and class/method"] --> B["Identify artifact owning the class"]
+    B --> C["Inspect dependency tree / dependencyInsight"]
+    C --> D["Find branch pulling another version"]
+    D --> E["Check BOM and dependency management"]
+    E --> F["Align release train"]
+    F --> G["Re-resolve compile + runtime"]
+    G --> H{"Still failing?"}
+    H -->|"Yes"| I["Check nested cause and classloader"]
     I --> C
-    H -->|"Không"| J["Chạy test và đóng gói ứng dụng"]
+    H -->|"No"| J["Run tests and package application"]
 ~~~
 
-Chi tiết từng bước:
+Step-by-step details:
 
-1. **Lưu nguyên stack trace.** Ghi class, method, module và nested cause đầu tiên.
-2. **Xác định artifact.** Tìm class thuộc spring-data-commons, spring-data-keyvalue hay Spring Framework.
-3. **In dependency graph.** Dùng Maven dependency:tree hoặc Gradle dependencyInsight.
-4. **Tìm dependency đưa version vào.** Phân biệt direct dependency và transitive path.
-5. **Kiểm tra BOM.** Xem parent, imported BOM, platform, constraint và profile.
-6. **Chọn một nguồn version management.** Căn chỉnh nhóm Spring Data theo release train tương thích.
-7. **Sửa nguồn gốc.** Nâng cấp dependency cũ, loại dependency không cần thiết hoặc điều chỉnh BOM; chỉ dùng exclusion khi hiểu tác động.
-8. **Resolve lại.** Kiểm tra compileClasspath và runtimeClasspath.
-9. **Chạy kiểm thử.** Chạy unit test, integration test repository và đóng gói ứng dụng.
-10. **Kiểm tra artifact chạy thực tế.** Nếu lỗi chỉ xuất hiện khi deploy, xác minh classpath trong executable JAR/container hoặc môi trường chạy.
+1. **Preserve the full stack trace.** Record the class, method, module, and first nested cause.
+2. **Identify the artifact.** Determine whether the class belongs to `spring-data-commons`, `spring-data-keyvalue`, or Spring Framework.
+3. **Print the dependency graph.** Use Maven `dependency:tree` or Gradle `dependencyInsight`.
+4. **Locate the dependency introducing the version.** Distinguish direct dependencies from transitive paths.
+5. **Inspect the BOM.** Check parent POM, imported BOMs, platforms, constraints, and profiles.
+6. **Choose one source of version management.** Align the Spring Data group to a compatible release train.
+7. **Fix the root cause.** Upgrade the outdated dependency, remove unnecessary dependencies, or adjust the BOM; use exclusions only when you understand the impact.
+8. **Re-resolve.** Inspect `compileClasspath` and `runtimeClasspath`.
+9. **Run tests.** Execute unit tests, repository integration tests, and package the application.
+10. **Verify the runnable artifact.** If the error only appears on deployment, verify the classpath inside the executable JAR/container or target runtime environment.
 
-## 11. Xác minh sau khi nâng cấp Spring Data KeyValue
+## 11. Verification After Upgrading Spring Data KeyValue
 
-Sau khi căn chỉnh version, kiểm tra cả build và hành vi:
+After aligning versions, verify both the build and runtime behavior:
 
-| Kiểm tra | Điều cần xác minh |
+| Check | What to Verify |
 |---|---|
-| Compile | Source tương thích API mới |
-| Dependency graph | Không còn module Spring Data lệch release train ngoài chủ ý |
-| Runtime classpath | Artifact được nạp đúng phiên bản |
-| Application context | Repository proxy và KeyValueTemplate khởi tạo thành công |
-| Entity mapping | @Id và @KeySpace được nhận diện |
-| CRUD | insert, find, update, delete hoạt động đúng |
-| Derived queries | QueryCreator và QueryEngine tương thích |
-| Adapter | Map hoặc custom adapter đáp ứng contract |
-| Tests | Unit và integration tests chạy qua |
-| Packaging | Executable JAR/container dùng đúng dependency đã resolve |
+| Compile | Source is compatible with the new API |
+| Dependency graph | No Spring Data module unintentionally outside the release train |
+| Runtime classpath | Artifacts are loaded at the right versions |
+| Application context | Repository proxies and `KeyValueTemplate` initialize successfully |
+| Entity mapping | `@Id` and `@KeySpace` are recognized |
+| CRUD | `insert`, `find`, `update`, `delete` work properly |
+| Derived queries | `QueryCreator` and `QueryEngine` are compatible |
+| Adapter | Map or custom adapter satisfies the contract |
+| Tests | Unit and integration tests pass |
+| Packaging | Executable JAR/container contains the resolved dependencies |
 
-### Kiểm tra dependency convergence
+### Checking Dependency Convergence
 
-Có thể dùng Maven Enforcer dependency convergence rule để phát hiện nhiều version của cùng một dependency trong graph. Tuy nhiên, convergence chỉ là một tín hiệu; có những dependency graph hợp lệ sử dụng version mediation có chủ ý. Đọc report và xác định module nào thực sự cần được căn chỉnh.
+You can use the Maven Enforcer `dependencyConvergence` rule to detect multiple versions of the same dependency in the graph. However, convergence is only a signal; valid dependency graphs can intentionally rely on version mediation. Read the report and identify which modules actually need alignment.
 
-Với Gradle, dependencyInsight cho từng artifact và dependency locking giúp quan sát, tái lập kết quả resolution. Locking cố định kết quả đã chọn, nhưng không tự chứng minh các version đó tương thích về mặt API.
+In Gradle, `dependencyInsight` per artifact and dependency locking help observe and reproduce resolution results. Locking pins the chosen outcome, but does not by itself prove those versions are API-compatible.
 
-## 12. Phân biệt lỗi dependency với lỗi cấu hình ứng dụng
+## 12. Distinguishing Dependency Errors from Application Configuration Errors
 
-Không phải mọi lỗi Spring Data đều do version conflict.
+Not every Spring Data error is caused by a version conflict.
 
-| Triệu chứng | Khả năng cần kiểm tra đầu tiên |
+| Symptom | First Possibility to Check |
 |---|---|
-| NoSuchMethodError trong package Spring Data | Version binary không tương thích |
-| NoClassDefFoundError cho class Spring Data | Dependency thiếu, bị exclude hoặc runtime classpath sai |
-| NoSuchBeanDefinitionException cho repository | Repository scan hoặc repository infrastructure |
-| Không tìm thấy KeyValueTemplate | Bean configuration hoặc template reference |
-| Repository query creation failed do property | Tên property, domain metadata hoặc query derivation |
-| UnsupportedOperationException khi query | Khả năng của QueryCreator/QueryEngine/adapter |
-| ClassCastException khi đọc entity | Mapping, serialization hoặc kiểu dữ liệu |
-| BeanCreationException với nested LinkageError | Dependency mismatch có thể là nguyên nhân gốc |
-| BeanCreationException với nested configuration error | Kiểm tra cấu hình bean và thứ tự khởi tạo |
+| `NoSuchMethodError` in a Spring Data package | Binary version incompatibility |
+| `NoClassDefFoundError` for a Spring Data class | Missing dependency, accidental exclusion, or wrong runtime classpath |
+| `NoSuchBeanDefinitionException` for a repository | Repository scan or repository infrastructure |
+| `KeyValueTemplate` not found | Bean configuration or template reference |
+| Repository query creation failed due to property | Property name, domain metadata, or query derivation |
+| `UnsupportedOperationException` when querying | Capabilities of `QueryCreator`/`QueryEngine`/adapter |
+| `ClassCastException` when reading entity | Mapping, serialization, or data types |
+| `BeanCreationException` with nested `LinkageError` | Dependency mismatch may be the root cause |
+| `BeanCreationException` with nested configuration error | Check bean configuration and initialization order |
 
-Đọc nguyên nhân sâu nhất có ý nghĩa, nhưng cũng cần xem toàn bộ chuỗi cause để không bỏ qua exception ban đầu bị che bởi một lỗi khởi tạo khác.
+Reading the deepest cause is valuable, yet also inspect the entire cause chain so you do not miss an initial exception masked by a subsequent initialization failure.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-**Chỉ kiểm tra dependency khai báo trực tiếp.** Dependency bắc cầu có thể kéo version xung đột. Hãy xem toàn bộ tree.
+**Checking only directly declared dependencies.** Transitive dependencies can pull in conflicting versions. Inspect the full tree.
 
-**Chỉ chạy compile.** CompileClasspath có thể khác runtimeClasspath. Kiểm tra cả hai khi lỗi xảy ra lúc chạy.
+**Running only compile.** `compileClasspath` can differ from `runtimeClasspath`. Check both when errors happen at runtime.
 
-**Nâng riêng spring-data-keyvalue.** Module này có thể cần API từ Spring Data Commons cùng release train. Ưu tiên BOM.
+**Upgrading `spring-data-keyvalue` alone.** This module may require APIs from `spring-data-commons` of the same release train. Prefer the BOM.
 
-**Import Boot BOM và Spring Data BOM với version tùy ý.** Hai nguồn quản lý có thể đưa các module vào tổ hợp không tương thích. Chọn một nguồn chính phù hợp với nền tảng.
+**Importing both Boot BOM and Spring Data BOM with arbitrary versions.** Two management sources can push modules into incompatible combinations. Choose one primary source suited to your platform.
 
-**Thêm exclusion mà không kiểm tra nhánh khác.** Exclusion có thể làm mất class mà module khác cần. Xem lại graph sau thay đổi.
+**Adding exclusions without checking other branches.** An exclusion can drop classes needed by another module. Re-inspect the graph after changes.
 
-**Dùng force để che xung đột.** Force version có thể làm build qua nhưng runtime lỗi. Tìm dependency gốc và căn chỉnh đúng nhóm.
+**Using force to mask conflicts.** Forcing a version can let the build pass while breaking at runtime. Find the originating dependency and align the group properly.
 
-**Xóa cache trước khi kiểm tra graph.** Cache không phải nguyên nhân thường gặp khi build tool đang resolve đúng một version không tương thích. In dependency graph trước.
+**Clearing caches before checking the graph.** Caches are rarely the cause when the build tool is consistently resolving an incompatible version. Print the dependency graph first.
 
-**Nhầm BeanCreationException với nguyên nhân gốc.** Đọc nested cause để phân biệt linkage error và cấu hình Spring.
+**Confusing `BeanCreationException` with the root cause.** Read nested causes to separate linkage errors from Spring configuration issues.
 
-**Cập nhật version nhưng không chạy integration test.** Compile không xác minh repository proxy, mapping, KeyValueTemplate hoặc adapter hoạt động đúng.
+**Updating versions without running integration tests.** Compilation does not prove repository proxies, mapping, `KeyValueTemplate`, or adapters work properly.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao Spring Data Commons và Spring Data KeyValue nên được căn chỉnh theo cùng release train?
-2. Dependency bắc cầu khác dependency trực tiếp như thế nào?
-3. Maven dependency:tree giúp tìm điều gì?
-4. Gradle dependencyInsight cung cấp thông tin gì thêm?
-5. Spring Boot BOM có vai trò gì trong quản lý version?
-6. Khi nào ứng dụng không dùng Boot nên cân nhắc Spring Data BOM?
-7. NoSuchMethodError thường chỉ ra vấn đề gì?
-8. Vì sao compile thành công không bảo đảm runtime classpath tương thích?
-9. Exclusion khác force version ở mục đích nào?
-10. Sau khi sửa dependency graph, cần kiểm tra những gì ngoài compile?
+1. Why should Spring Data Commons and Spring Data KeyValue be aligned to the same release train?
+2. How does a transitive dependency differ from a direct dependency?
+3. What does Maven `dependency:tree` help find?
+4. What additional information does Gradle `dependencyInsight` provide?
+5. What role does the Spring Boot BOM play in version management?
+6. When should a non-Boot application consider the Spring Data BOM?
+7. What issue does `NoSuchMethodError` usually indicate?
+8. Why does successful compilation not guarantee a compatible runtime classpath?
+9. How does an exclusion differ in purpose from forcing a version?
+10. After fixing the dependency graph, what should be checked besides compilation?
 
-**Gợi ý trả lời:** các module cùng release train được quản lý tương thích; transitive dependency được kéo bởi module khác; dependency:tree hiển thị graph và version mediation; dependencyInsight chỉ ra đường dẫn cùng lý do chọn version; Boot BOM căn chỉnh Spring Framework và Spring Data; Spring Data BOM căn chỉnh các module Spring Data khi tự quản lý; NoSuchMethodError là binary linkage mismatch; runtime classpath có thể khác compile; exclusion bỏ một nhánh còn force ép version được chọn; cần kiểm tra runtime, context, repository, mapping, query và adapter.
+**Answer hints:** modules in the same release train are managed compatibly; transitive dependencies are pulled in by other modules; `dependency:tree` shows the graph and version mediation; `dependencyInsight` shows paths and reasons for version selection; the Boot BOM aligns Spring Framework and Spring Data; the Spring Data BOM aligns Spring Data modules when self-managed; `NoSuchMethodError` is a binary linkage mismatch; runtime classpath can differ from compile; exclusions prune a branch while force overrides the selected version; verify runtime, context, repositories, mapping, queries, and adapters.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data documentation](https://docs.spring.io/spring-data/): tài liệu các module và release train.
-- [Spring Boot dependency management](https://docs.spring.io/spring-boot/reference/using/build-systems.html): quản lý dependency bằng Maven và Gradle.
-- [Maven dependency mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): mediation, dependencyManagement và transitive dependencies.
-- [Maven Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/): dependency:tree và build-classpath.
-- [Gradle dependency management](https://docs.gradle.org/current/userguide/dependency_management.html): resolution, constraints và platforms.
-- [Gradle viewing dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): dependencies và dependencyInsight.
+- [Spring Data documentation](https://docs.spring.io/spring-data/): documentation on modules and release trains.
+- [Spring Boot dependency management](https://docs.spring.io/spring-boot/reference/using/build-systems.html): managing dependencies with Maven and Gradle.
+- [Maven dependency mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): mediation, `dependencyManagement`, and transitive dependencies.
+- [Maven Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/): `dependency:tree` and `build-classpath`.
+- [Gradle dependency management](https://docs.gradle.org/current/userguide/dependency_management.html): resolution, constraints, and platforms.
+- [Gradle viewing dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies` and `dependencyInsight`.
 
-## Kết luận
+## Conclusion
 
-Phân tích dependency graph là bước đầu tiên khi Spring Data KeyValue gặp lỗi liên kết class hoặc khởi tạo do version mismatch. Hãy xác định version thực tế của spring-data-commons và spring-data-keyvalue, tìm dependency bắc cầu kéo version khác vào, rồi căn chỉnh các module bằng Spring Boot BOM hoặc Spring Data BOM phù hợp. Sau khi sửa, kiểm tra cả compile và runtime classpath, đọc nested cause và chạy integration test để xác nhận repository proxy, KeyValueTemplate, mapping và adapter vẫn hoạt động đúng.
-
+Analyzing the dependency graph is the first step when Spring Data KeyValue encounters class linkage or initialization errors due to version mismatches. Identify the actual versions of `spring-data-commons` and `spring-data-keyvalue`, locate the transitive dependency pulling in a conflicting version, and align the modules via the Spring Boot BOM or the appropriate Spring Data BOM. After fixing, verify both compile and runtime classpaths, inspect nested causes, and run integration tests to confirm repository proxies, `KeyValueTemplate`, mapping, and adapters still work properly.

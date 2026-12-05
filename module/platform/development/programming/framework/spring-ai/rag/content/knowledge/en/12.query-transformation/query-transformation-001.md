@@ -1,181 +1,181 @@
-# Giữ nguyên mục đích câu hỏi khi chuẩn hóa đầu vào
+# Preserving Question Intent During Input Normalization
 
-Trong ứng dụng **SPRING_AI_RAG**, câu hỏi của người dùng thường được chuẩn hóa hoặc viết lại trước khi tạo embedding và tìm tài liệu. Bước này giúp xử lý lỗi chính tả, cách viết tắt, câu hỏi phụ thuộc hội thoại và thuật ngữ không đồng nhất. Tuy nhiên, một truy vấn dễ đọc hơn chưa chắc là truy vấn đúng hơn. Nếu quá trình biến đổi làm mất phủ định, thay đổi con số, bỏ điều kiện hoặc tự suy đoán đối tượng, hệ thống có thể tìm đúng tài liệu cho một câu hỏi khác với điều người dùng thực sự muốn hỏi.
+In a **SPRING_AI_RAG** application, a user's question is often normalized or rewritten before generating embeddings and retrieving documents. This step helps handle typos, abbreviations, conversation-dependent questions, and inconsistent terminology. However, a more readable query is not necessarily a more accurate query. If the transformation process drops negations, alters numbers, removes conditions, or guesses targets on its own, the system may retrieve the right documents for a different question than what the user actually wanted to ask.
 
-Nguyên tắc cốt lõi là **cải thiện cách diễn đạt nhưng giữ nguyên mục đích, phạm vi và các ràng buộc có ý nghĩa của câu hỏi**. Khi thông tin còn mơ hồ, phải giữ lại sự mơ hồ hoặc yêu cầu người dùng làm rõ. Không tự bổ sung dữ kiện chỉ để tạo ra một truy vấn có vẻ hoàn chỉnh.
+The core principle is to **improve phrasing while preserving the question's intent, scope, and meaningful constraints**. When information is ambiguous, preserve the ambiguity or ask the user for clarification. Do not add facts on your own just to produce a query that looks complete.
 
-Bài học này trình bày cách nhận diện ý định, chuẩn hóa an toàn, viết lại truy vấn có kiểm soát và đánh giá xem câu hỏi sau biến đổi có còn tương đương với câu hỏi ban đầu hay không.
+This lesson explains how to identify intent, normalize safely, rewrite queries in a controlled manner, and evaluate whether the transformed question remains equivalent to the original question.
 
-## 1. Vì sao phải bảo toàn mục đích câu hỏi?
+## 1. Why Must Question Intent Be Preserved?
 
-RAG dùng truy vấn để tìm các đoạn tài liệu làm bằng chứng cho câu trả lời. Chỉ một thay đổi nhỏ trong câu hỏi cũng có thể thay đổi tập tài liệu cần truy xuất.
+RAG uses the query to find document passages as evidence for the answer. Even a small change in the question can change the set of documents that needs to be retrieved.
 
-Ví dụ:
+For example:
 
-| Câu hỏi gốc | Biến đổi sai | Thay đổi ý nghĩa |
+| Original Question | Incorrect Transformation | Meaning Change |
 |---|---|---|
-| “Không áp dụng cho khách hàng cá nhân?” | “Áp dụng cho khách hàng cá nhân?” | Mất phủ định |
-| “Thời hạn tối đa là 30 ngày?” | “Thời hạn là 30 ngày?” | Mất ý nghĩa giới hạn tối đa |
-| “Có bắt buộc mã hóa dữ liệu sao lưu không?” | “Nên mã hóa dữ liệu sao lưu như thế nào?” | Đổi câu hỏi về nghĩa vụ thành câu hỏi hướng dẫn |
-| “Chính sách có hiệu lực trước ngày 1/7 không?” | “Chính sách có hiệu lực từ ngày 1/7 không?” | Đổi quan hệ thời gian |
-| “So sánh bản v3 với v4” | “Tóm tắt bản v4” | Mất yêu cầu so sánh |
-| “Chỉ lấy tài liệu production” | “Lấy tài liệu production” | Có thể làm mất ý nghĩa loại trừ các môi trường khác |
+| “Does this not apply to individual customers?” | “Does this apply to individual customers?” | Lost negation |
+| “Is the maximum duration 30 days?” | “Is the duration 30 days?” | Lost upper-limit meaning |
+| “Is backup data encryption mandatory?” | “How should backup data be encrypted?” | Changed an obligation question into a how-to question |
+| “Does the policy take effect before July 1?” | “Does the policy take effect starting July 1?” | Changed temporal relation |
+| “Compare v3 and v4” | “Summarize v4” | Lost comparison requirement |
+| “Only retrieve production documents” | “Retrieve production documents” | May lose the exclusion of other environments |
 
-Nếu truy vấn sau biến đổi khác ý định, retrieval có thể trả về những tài liệu liên quan đến câu mới nhưng không trả lời câu hỏi thực tế. Chat model sau đó có thể tạo câu trả lời mạch lạc, có trích dẫn hợp lệ về mặt định dạng nhưng sai với yêu cầu ban đầu.
+If the transformed query differs in intent, retrieval may return documents relevant to the new wording that do not answer the actual question. The chat model may then generate a fluent answer with format-valid citations that is wrong relative to the original request.
 
-Bảo toàn ý định cần được xem là một điều kiện chất lượng của pre-retrieval. Không nên đánh giá bước chuẩn hóa chỉ bằng độ trôi chảy hoặc độ giống ngữ nghĩa tổng quát giữa hai câu.
+Intent preservation should be treated as a pre-retrieval quality requirement. The normalization step should not be evaluated solely by fluency or general semantic similarity between two sentences.
 
-## 2. Nhận diện các thành phần ý nghĩa cần giữ
+## 2. Identifying Meaning Components That Must Be Preserved
 
-Trước khi chuẩn hóa, cần nhận biết những yếu tố làm thay đổi câu trả lời. Không phải câu hỏi nào cũng chứa tất cả yếu tố dưới đây, nhưng các yếu tố xuất hiện phải được giữ nguyên.
+Before normalizing, you need to recognize the elements that change the answer. Not every question contains all of the elements below, but any elements that appear must be preserved.
 
-| Thành phần | Nội dung cần giữ | Ví dụ |
+| Component | Content to Preserve | Example |
 |---|---|---|
-| Ý định (intent) | Người dùng muốn tìm, giải thích, liệt kê, so sánh hay xác minh điều gì | “So sánh hai phương án” không phải “mô tả phương án A” |
-| Đối tượng (entity) | Sản phẩm, hệ thống, người dùng, loại dữ liệu hoặc thành phần được hỏi | “Hồ sơ khách hàng” khác “nhật ký ứng dụng” |
-| Phủ định và lượng từ | Không, chưa, chỉ, tất cả, bất kỳ, ít nhất, tối đa | “Không được chia sẻ” khác “được chia sẻ” |
-| Điều kiện (condition) | Điều kiện áp dụng, ngoại lệ và mệnh đề phụ | “Nếu người dùng là quản trị viên” |
-| Phạm vi (scope) | Tenant, môi trường, nhóm người dùng, sản phẩm hoặc loại tài liệu | Production khác staging |
-| Thời gian | Ngày, khoảng thời gian, thời điểm hiệu lực và thứ tự trước/sau | “Trước ngày 1/7” khác “từ ngày 1/7” |
-| Số liệu và đơn vị | Con số, tỷ lệ, giới hạn, đơn vị đo | 30 ngày khác 30 giờ |
-| Phiên bản | Phiên bản phần mềm, tài liệu hoặc chính sách | v3 khác v4 |
-| Quan hệ so sánh | Lớn hơn, nhỏ hơn, bằng, trước, sau, nhanh hơn | “Tối đa 5” khác “ít nhất 5” |
-| Định dạng mong muốn | Bảng, danh sách, ví dụ, giải thích ngắn hoặc so sánh | “Liệt kê tất cả” không phải “nêu ví dụ” |
-| Mức độ chắc chắn | Câu hỏi giả định, yêu cầu xác nhận hay khẳng định một tiền đề | “Có phải X không?” không khẳng định X là đúng |
+| Intent | What the user wants to find, explain, list, compare, or verify | “Compare two options” is not “describe option A” |
+| Entity | Product, system, user, data type, or component being asked about | “Customer records” differs from “application logs” |
+| Negation and quantifiers | Not, not yet, only, all, any, at least, at most | “Must not be shared” differs from “may be shared” |
+| Condition | Applicability conditions, exceptions, and subordinate clauses | “If the user is an administrator” |
+| Scope | Tenant, environment, user group, product, or document type | Production differs from staging |
+| Time | Dates, time ranges, effective times, and before/after order | “Before July 1” differs from “starting July 1” |
+| Numbers and units | Numbers, percentages, limits, units of measurement | 30 days differs from 30 hours |
+| Version | Software, document, or policy version | v3 differs from v4 |
+| Comparison relation | Greater than, less than, equal to, before, after, faster than | “At most 5” differs from “at least 5” |
+| Desired format | Table, list, examples, brief explanation, or comparison | “List all” is not “give an example” |
+| Certainty level | Hypothetical question, confirmation request, or asserting a premise | “Is X true?” does not assert that X is true |
 
-### 2.1. Giữ nguyên phủ định và lượng từ
+### 2.1. Preserving Negation and Quantifiers
 
-Các từ ngắn có thể quyết định toàn bộ ý nghĩa. Đặc biệt chú ý:
+Short words can determine the entire meaning. Pay special attention to:
 
-- “không”, “chưa”, “không còn”, “không được”.
-- “chỉ”, “duy nhất”, “ngoại trừ”.
-- “tất cả”, “mỗi”, “bất kỳ”.
-- “ít nhất”, “nhiều nhất”, “tối đa”, “tối thiểu”.
+- “not”, “not yet”, “no longer”, “must not”.
+- “only”, “exclusively”, “except”.
+- “all”, “each”, “any”.
+- “at least”, “at most”, “maximum”, “minimum”.
 
-Ví dụ, “Tài khoản chưa xác minh có được truy cập API không?” không thể rút gọn thành “Tài khoản xác minh có truy cập API không?”. Tương tự, “Chỉ quản trị viên được xóa tài liệu” cần giữ từ “chỉ”, vì nó xác định giới hạn quyền.
+For example, “Can unverified accounts access the API?” cannot be shortened to “Do verified accounts access the API?”. Similarly, “Only administrators may delete documents” must keep the word “only”, because it defines the permission boundary.
 
-Nếu mô hình viết lại câu hỏi, nên yêu cầu nó giữ nguyên các từ mang ý nghĩa phủ định, giới hạn và điều kiện. Sau khi nhận kết quả, ứng dụng vẫn cần kiểm tra những yếu tố này thay vì tin rằng prompt luôn được tuân thủ.
+If a model rewrites the question, it should be instructed to preserve words expressing negation, limits, and conditions. After receiving the result, the application still needs to verify these elements rather than trusting that the prompt is always followed.
 
-### 2.2. Giữ nguyên con số, đơn vị và mốc thời gian
+### 2.2. Preserving Numbers, Units, and Timestamps
 
-Không chuyển đổi số liệu nếu không có quy tắc rõ ràng và không được người dùng yêu cầu. Cần giữ cả quan hệ so sánh:
+Do not convert numerical values unless there is an explicit rule and the user requested it. Comparison relations must also be preserved:
 
-- “Không quá 30 ngày” là giới hạn trên.
-- “Ít nhất 30 ngày” là giới hạn dưới.
-- “Trong vòng 30 ngày kể từ khi nhận” có mốc bắt đầu.
-- “Trước ngày 30/6” không tương đương “đến hết ngày 30/6”.
-- “Phiên bản 2.1” không phải “phiên bản 2”.
+- “No more than 30 days” is an upper bound.
+- “At least 30 days” is a lower bound.
+- “Within 30 days of receipt” has a starting point.
+- “Before June 30” is not equivalent to “through the end of June 30”.
+- “Version 2.1” is not “version 2”.
 
-Nếu chuẩn hóa định dạng ngày hoặc số, phải giữ nguyên múi giờ, lịch, đơn vị và cách diễn giải. Khi “03/04/2026” có thể là ngày 3 tháng 4 hoặc ngày 4 tháng 3, không tự chọn một cách hiểu nếu ngữ cảnh không xác nhận.
+If date or number formats are normalized, the time zone, calendar, units, and interpretation must be preserved. When “03/04/2026” could mean April 3 or March 4, do not pick one interpretation automatically if the context does not confirm it.
 
-### 2.3. Giữ đúng loại yêu cầu
+### 2.3. Preserving the Request Type
 
-Một số câu hỏi cùng nhắc đến một chủ đề nhưng yêu cầu khác nhau:
+Several questions may mention the same topic while making different requests:
 
-- “Chính sách quy định gì?” yêu cầu tìm nội dung quy định.
-- “Vì sao chính sách quy định như vậy?” yêu cầu giải thích lý do.
-- “Chính sách có được tuân thủ không?” yêu cầu đánh giá bằng chứng tuân thủ.
-- “Làm thế nào để tuân thủ?” yêu cầu hướng dẫn hành động.
-- “Có ngoại lệ nào không?” tập trung vào trường hợp loại trừ.
+- “What does the policy state?” asks to find the rule's content.
+- “Why does the policy state that?” asks for an explanation of the rationale.
+- “Is the policy being followed?” asks to evaluate compliance evidence.
+- “How do we comply?” asks for actionable instructions.
+- “Are there any exceptions?” focuses on exclusion cases.
 
-Query rewriting không được tự chuyển một loại yêu cầu sang loại khác. Đặc biệt, câu hỏi xác minh không nên được viết lại thành một tiền đề khẳng định.
+Query rewriting must not silently convert one request type into another. In particular, a verification question should not be rewritten into an affirmative premise.
 
-## 3. Phân biệt chuẩn hóa, viết lại, mở rộng và nén truy vấn
+## 3. Distinguishing Normalization, Rewriting, Expansion, and Query Compression
 
-Các kỹ thuật biến đổi truy vấn có mục tiêu khác nhau. Cần chọn đúng kỹ thuật và đánh giá theo mục tiêu tương ứng.
+Query transformation techniques have different goals. You must choose the right technique and evaluate it against its corresponding goal.
 
-| Kỹ thuật | Mục tiêu | Mức thay đổi được phép |
+| Technique | Goal | Allowed Level of Change |
 |---|---|---|
-| Chuẩn hóa (normalization) | Sửa khác biệt về trình bày, mã hóa hoặc cách viết | Thấp; giữ nguyên từ và cấu trúc ý nghĩa |
-| Viết lại (rewriting) | Diễn đạt rõ hơn hoặc làm rõ tham chiếu từ hội thoại | Có thay đổi câu chữ; phải giữ nguyên ý định và ràng buộc |
-| Mở rộng (expansion) | Tạo thêm biến thể hoặc truy vấn con để tăng khả năng tìm kiếm | Có thể thêm truy vấn, không được thêm tiền đề chưa được xác nhận |
-| Nén (compression) | Rút gọn câu hỏi dài hoặc lịch sử hội thoại | Chỉ bỏ phần không cần thiết cho ý định truy xuất |
-| Dịch (translation) | Chuyển truy vấn sang ngôn ngữ phù hợp với kho tài liệu | Phải giữ thuật ngữ, tên riêng, phủ định, số liệu và sắc thái |
+| Normalization | Fix differences in formatting, encoding, or spelling | Low; preserve words and semantic structure |
+| Rewriting | Phrase more clearly or resolve references from conversation | Wording may change; must preserve intent and constraints |
+| Expansion | Generate additional variants or sub-queries to improve searchability | May add queries, must not add unconfirmed premises |
+| Compression | Shorten long questions or conversation history | Only remove parts unnecessary for retrieval intent |
+| Translation | Convert the query into a language matching the document store | Must preserve terminology, proper nouns, negation, numbers, and nuance |
 
-### 3.1. Chuẩn hóa không làm thay đổi ý nghĩa
+### 3.1. Normalization Does Not Change Meaning
 
-Chuẩn hóa thường xử lý:
+Normalization typically handles:
 
-- Khoảng trắng thừa, xuống dòng và Unicode tương đương.
-- Lỗi gõ phổ biến khi có thể xác định chắc chắn.
-- Cách viết hoa/thường không mang ý nghĩa phân biệt.
-- Từ viết tắt đã có ánh xạ rõ ràng trong từ điển nghiệp vụ.
-- Cách viết tên gọi đồng nhất đã được xác nhận.
+- Extra whitespace, line breaks, and Unicode equivalence.
+- Common typos when they can be determined with certainty.
+- Non-distinctive letter casing differences.
+- Abbreviations that have an explicit mapping in the domain glossary.
+- Confirmed standardized naming conventions.
 
-Ví dụ:
+For example:
 
 - “cau hinh vector  store” → “cấu hình vector store”.
-- “SpringAI” → “Spring AI” nếu đây là quy tắc chuẩn của ứng dụng.
-- Dạng Unicode kết hợp dấu → dạng Unicode NFC tương đương.
+- “SpringAI” → “Spring AI” if this is the application's standard rule.
+- Decomposed Unicode combining marks → equivalent NFC Unicode form.
 
-Không tự đổi thuật ngữ chuyên ngành, tên lớp, mã lỗi, chuỗi cấu hình hoặc tên sản phẩm chỉ vì chúng trông giống lỗi chính tả. Nếu không chắc chắn, giữ nguyên từ gốc và có thể thêm một biến thể tìm kiếm riêng.
+Do not automatically alter domain terms, class names, error codes, configuration strings, or product names just because they look like spelling mistakes. If uncertain, keep the original term and optionally add a separate search variant.
 
-### 3.2. Viết lại truy vấn để giải quyết tham chiếu
+### 3.2. Rewriting Queries to Resolve References
 
-Câu hỏi phụ thuộc hội thoại có thể cần viết lại để retrieval hiểu đầy đủ.
+Conversation-dependent questions may need rewriting so retrieval understands them fully.
 
-Ví dụ:
+For example:
 
-- Ngữ cảnh: “Tôi đang triển khai RAG cho kho tài liệu của hệ thống thanh toán.”
-- Câu hỏi tiếp theo: “Còn khi chạy production thì sao?”
-- Truy vấn viết lại: “Khi triển khai ứng dụng RAG cho kho tài liệu của hệ thống thanh toán trong môi trường production, cần lưu ý điều gì?”
+- Context: “I am implementing RAG for the payment system's document store.”
+- Follow-up question: “What about when running in production?”
+- Rewritten query: “When deploying a RAG application for the payment system's document store in a production environment, what should be noted?”
 
-Truy vấn viết lại chỉ hợp lệ nếu “production” được hiểu là môi trường triển khai của hệ thống thanh toán trong ngữ cảnh hiện tại. Nếu hội thoại trước có nhiều hệ thống hoặc nhiều chủ đề có thể được nhắc đến, cần hỏi rõ thay vì tự chọn một đối tượng.
+The rewritten query is only valid if “production” is understood to be the deployment environment of the payment system in the current context. If the earlier conversation could refer to multiple systems or topics, ask for clarification rather than picking one entity on your own.
 
-### 3.3. Mở rộng không được biến giả thuyết thành sự thật
+### 3.3. Expansion Must Not Turn Hypotheses Into Facts
 
-Giả sử người dùng hỏi “Làm sao cấu hình embedding cho tiếng Việt?”. Có thể mở rộng thành các truy vấn:
+Suppose the user asks “How do I configure embeddings for Vietnamese?”. It can be expanded into queries such as:
 
-- “Embedding model hỗ trợ tiếng Việt.”
-- “Đánh giá chất lượng vector retrieval với tài liệu tiếng Việt.”
-- “Xử lý tiếng Việt trước khi tạo embedding.”
+- “Embedding models supporting Vietnamese.”
+- “Evaluating vector retrieval quality with Vietnamese documents.”
+- “Preprocessing Vietnamese text before generating embeddings.”
 
-Đây là các hướng tìm kiếm bổ sung cùng phục vụ mục tiêu ban đầu. Không nên tự mở rộng thành “Dùng mô hình X với 1024 chiều” nếu người dùng chưa chọn mô hình đó.
+These are supplementary search directions serving the same original goal. You should not automatically expand this into “Using model X with 1024 dimensions” if the user has not chosen that model.
 
-Khi tạo nhiều truy vấn con, lưu quan hệ giữa chúng và câu hỏi gốc. Generation phải tổng hợp các kết quả để trả lời yêu cầu ban đầu, không coi mỗi truy vấn con là một câu hỏi độc lập không liên quan.
+When generating multiple sub-queries, store the relationship between them and the original question. Generation must synthesize the results to answer the original request, rather than treating each sub-query as an unrelated standalone question.
 
-### 3.4. Nén truy vấn phải giữ điều kiện quan trọng
+### 3.4. Query Compression Must Preserve Important Conditions
 
-Một câu hỏi dài có thể chứa nhiều thông tin không cần thiết cho retrieval, nhưng không được loại bỏ điều kiện ảnh hưởng đến kết quả.
+A long question may contain a lot of information unnecessary for retrieval, but conditions that affect the result must not be removed.
 
-Ví dụ:
+For example:
 
-- Câu hỏi: “Trong hệ thống thanh toán đang chạy production, đối với nhật ký chứa mã giao dịch nhưng không chứa thông tin thẻ, chính sách lưu giữ hiện hành quy định thời hạn tối đa bao lâu?”
-- Truy vấn nén hợp lệ: “Thời hạn lưu giữ tối đa theo chính sách hiện hành cho nhật ký production chứa mã giao dịch nhưng không chứa thông tin thẻ là bao lâu?”
+- Question: “In the payment system running in production, for logs that contain transaction IDs but do not contain card information, what is the maximum retention period specified by the current retention policy?”
+- Valid compressed query: “What is the maximum retention period under the current policy for production logs containing transaction IDs but not containing card information?”
 
-Bản nén vẫn giữ môi trường, loại dữ liệu, điều kiện loại trừ và yêu cầu về giới hạn tối đa. Nếu bỏ “không chứa thông tin thẻ”, hệ thống có thể truy xuất chính sách dành cho dữ liệu nhạy cảm khác.
+The compressed version still preserves the environment, data type, exclusion condition, and upper-limit requirement. Removing “not containing card information” could cause the system to retrieve a policy meant for different sensitive data.
 
-## 4. Dùng ngữ cảnh hội thoại mà không tự suy đoán
+## 4. Using Conversation Context Without Guessing
 
-Lịch sử hội thoại có thể giúp giải quyết các tham chiếu như “nó”, “phiên bản đó”, “còn trường hợp kia”. Tuy nhiên, không phải mọi chi tiết cũ đều còn liên quan đến câu hỏi hiện tại.
+Conversation history can help resolve references such as “it”, “that version”, or “what about the other case”. However, not every past detail remains relevant to the current question.
 
-Trước khi dùng lịch sử để viết lại, cần kiểm tra:
+Before using history to rewrite, verify:
 
-1. Tham chiếu có một đối tượng duy nhất và rõ ràng không?
-2. Đối tượng có còn thuộc chủ đề hiện tại không?
-3. Điều kiện ở lượt trước có còn được áp dụng hay người dùng đã thay đổi phạm vi?
-4. Có mâu thuẫn giữa câu hỏi mới và thông tin cũ không?
-5. Việc thêm ngữ cảnh có làm thay đổi ý định hoặc mở rộng phạm vi không?
+1. Does the reference have a single, unambiguous target?
+2. Does the target still belong to the current topic?
+3. Do conditions from the previous turn still apply, or has the user changed the scope?
+4. Is there any contradiction between the new question and old information?
+5. Does adding context change the intent or broaden the scope?
 
-Ví dụ:
+For example:
 
-- Người dùng: “Tôi đang so sánh PostgreSQL và Redis cho vector store.”
-- Người dùng: “Cái nào dễ backup hơn?”
-- Có thể viết lại: “So sánh khả năng backup của PostgreSQL và Redis khi dùng làm vector store.”
+- User: “I am comparing PostgreSQL and Redis for the vector store.”
+- User: “Which one is easier to back up?”
+- Can be rewritten as: “Compare the backup capabilities of PostgreSQL and Redis when used as a vector store.”
 
-Nhưng nếu giữa hai câu hỏi có thêm một chủ đề khác về chat model, “cái nào” có thể không còn rõ. Khi đó, yêu cầu làm rõ là lựa chọn đúng.
+However, if another topic about chat models appeared between the two questions, “which one” might no longer be clear. In that case, asking for clarification is the right choice.
 
-Không đưa toàn bộ lịch sử hội thoại vào truy vấn. Chỉ lấy phần ngữ cảnh cần thiết để xác định tham chiếu và điều kiện còn hiệu lực. Việc nén lịch sử cũng cần giữ các quyết định và ràng buộc đã được người dùng xác nhận.
+Do not dump the entire conversation history into the query. Take only the context needed to resolve references and active conditions. History compression must also preserve decisions and constraints already confirmed by the user.
 
-## 5. Biểu diễn ý định trước khi tạo truy vấn mới
+## 5. Representing Intent Before Generating a New Query
 
-Một cách giúp giảm biến đổi sai là tách việc nhận diện ý định khỏi việc tạo câu truy vấn. Ứng dụng có thể biểu diễn câu hỏi thành một cấu trúc trung gian để kiểm tra các trường quan trọng trước và sau biến đổi.
+One way to reduce incorrect transformations is to separate intent identification from query generation. The application can represent the question in an intermediate structure to check critical fields before and after transformation.
 
-Ví dụ, câu hỏi:
+For example, the question:
 
-“Chính sách hiện hành có bắt buộc mã hóa bản sao lưu production trước ngày 1/7/2026 không?”
+“Does the current policy mandate encryption for production backups before July 1, 2026?”
 
-Có thể được biểu diễn như sau:
+Can be represented as follows:
 
 ```json
 {
@@ -193,59 +193,59 @@ Có thể được biểu diễn như sau:
 }
 ```
 
-Đây là cấu trúc minh họa do ứng dụng định nghĩa, không phải schema bắt buộc của Spring AI. Các trường cần thiết tùy miền nghiệp vụ. Sau khi viết lại, ứng dụng có thể so sánh cấu trúc ý định trước và sau:
+This is an illustrative structure defined by the application, not a mandatory Spring AI schema. Required fields depend on the business domain. After rewriting, the application can compare the intent structure before and after:
 
-- Intent vẫn là xác minh nghĩa vụ.
-- Đối tượng vẫn là dữ liệu sao lưu.
-- Hành động vẫn là mã hóa.
-- Môi trường vẫn là production.
-- Trạng thái tài liệu vẫn là hiện hành.
-- Mốc thời gian vẫn là trước ngày 1/7/2026.
-- Câu hỏi vẫn yêu cầu câu trả lời có/không kèm bằng chứng.
+- Intent is still verifying an obligation.
+- Subject is still backup data.
+- Action is still encryption.
+- Environment is still production.
+- Document status is still current.
+- Time constraint is still before July 1, 2026.
+- Question still requires a yes/no answer with supporting evidence.
 
-Nếu một trường bị mất hoặc thay đổi mà không có lý do hợp lệ, truy vấn cần được giữ nguyên hoặc yêu cầu làm rõ.
+If a field is lost or changed without a valid reason, the query should be kept as-is or clarification should be requested.
 
-## 6. Thiết kế quy trình biến đổi truy vấn có kiểm soát
+## 6. Designing a Controlled Query Transformation Workflow
 
-Một quy trình có thể gồm các bước:
+A workflow can consist of the following steps:
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi gốc"] --> B["Phân tích intent và ràng buộc"]
-    B --> C["Chuẩn hóa hình thức"]
-    C --> D{"Có tham chiếu hoặc mơ hồ?"}
-    D -- "Không" --> G["Tạo truy vấn tìm kiếm"]
-    D -- "Có, xác định rõ" --> E["Viết lại từ ngữ cảnh đã xác nhận"]
-    D -- "Có, chưa rõ" --> F["Yêu cầu làm rõ"]
-    E --> H["Kiểm tra intent và các trường quan trọng"]
-    H --> I{"Bảo toàn ý nghĩa?"}
-    I -- "Có" --> G
-    I -- "Không" --> F
+    A["Original question"] --> B["Analyze intent and constraints"]
+    B --> C["Normalize surface form"]
+    C --> D{"References or ambiguity?"}
+    D -- "No" --> G["Generate search query"]
+    D -- "Yes, clearly resolved" --> E["Rewrite from confirmed context"]
+    D -- "Yes, unclear" --> F["Request clarification"]
+    E --> H["Check intent and critical fields"]
+    H --> I{"Meaning preserved?"}
+    I -- "Yes" --> G
+    I -- "No" --> F
     G --> J["Retrieval"]
 ```
 
-Chi tiết từng bước:
+Details of each step:
 
-1. **Giữ câu hỏi gốc:** lưu nguyên văn câu hỏi để so sánh, audit và hiển thị khi cần.
-2. **Phân tích ý định:** nhận diện loại yêu cầu, đối tượng, điều kiện, phủ định, thời gian và định dạng.
-3. **Chuẩn hóa hình thức:** sửa lỗi chắc chắn và thống nhất cách viết mà không thay đổi ý nghĩa.
-4. **Giải quyết tham chiếu:** dùng ngữ cảnh hội thoại khi có căn cứ rõ ràng.
-5. **Tạo truy vấn:** viết lại hoặc tạo các truy vấn con nếu có lợi cho retrieval.
-6. **Kiểm tra tương đương:** so sánh các trường ý nghĩa quan trọng giữa câu gốc và câu đã biến đổi.
-7. **Quyết định:** chấp nhận truy vấn, giữ nguyên câu gốc hoặc yêu cầu người dùng làm rõ.
-8. **Ghi nhận:** lưu phiên bản transformer và lý do biến đổi để có thể tái lập.
+1. **Keep the original question:** store the verbatim question for comparison, auditing, and display when needed.
+2. **Analyze intent:** identify the request type, entity, conditions, negation, time, and format.
+3. **Normalize surface form:** fix certain errors and standardize spelling without changing meaning.
+4. **Resolve references:** use conversation context when there is clear grounding.
+5. **Generate query:** rewrite or create sub-queries if beneficial for retrieval.
+6. **Verify equivalence:** compare critical semantic fields between the original and transformed questions.
+7. **Decide:** accept the query, keep the original question, or ask the user for clarification.
+8. **Record:** store the transformer version and transformation reason for reproducibility.
 
-Không cần gọi chat model cho mọi bước. Các phép chuẩn hóa hình thức có quy tắc xác định nên dùng code để giảm độ trễ và tránh biến đổi ngoài dự kiến. Chỉ dùng mô hình cho những tác vụ cần hiểu ngữ cảnh hoặc diễn đạt lại, sau đó kiểm tra kết quả.
+You do not need to call a chat model for every step. Deterministic surface-form normalization rules should be implemented in code to reduce latency and avoid unexpected transformations. Only use a model for tasks that require understanding context or rephrasing, and verify the output afterward.
 
-## 7. Áp dụng trong ứng dụng Spring AI
+## 7. Applying This in a Spring AI Application
 
-Spring AI có abstraction cho các bước biến đổi truy vấn trong luồng RAG, chẳng hạn `QueryTransformer` trong module retrieval augmentation ở những phiên bản hỗ trợ. Các transformer có thể nhận một truy vấn và tạo truy vấn mới cho bước retrieval. Tên lớp, builder, cách cấu hình lịch sử hội thoại và package phụ thuộc phiên bản Spring AI đang dùng.
+Spring AI provides abstractions for query transformation steps in the RAG flow, such as `QueryTransformer` in the retrieval augmentation module in supported versions. Transformers can take a query and produce a new query for the retrieval step. Exact class names, builders, conversation history configuration, and packages depend on the Spring AI version in use.
 
-Với ứng dụng cần bảo đảm ý định nghiêm ngặt, có thể tạo lớp nghiệp vụ bao quanh transformer để lưu câu hỏi gốc, kiểm tra cấu trúc ý định và quyết định có chấp nhận kết quả hay không.
+For applications requiring strict intent guarantees, you can build a business-layer wrapper around the transformer to retain the original question, inspect the intent structure, and decide whether to accept the result.
 
-### 7.1. Mô hình dữ liệu cho truy vấn
+### 7.1. Data Model for Queries
 
-Ví dụ dưới đây là kiểu dữ liệu do ứng dụng định nghĩa:
+The example below uses application-defined data types:
 
 ```java
 public record QueryIntent(
@@ -268,9 +268,9 @@ public record PreparedQuery(
 }
 ```
 
-Không phải mọi trường đều có giá trị trong mọi câu hỏi. Có thể dùng kiểu dữ liệu chuyên biệt hoặc collection để biểu diễn nhiều đối tượng, điều kiện và truy vấn con. Quan trọng là giữ được các trường quyết định phạm vi câu trả lời.
+Not every field will have a value in every question. Specialized types or collections can be used to represent multiple entities, conditions, and sub-queries. What matters is preserving the fields that determine the answer's scope.
 
-### 7.2. Chuẩn hóa và kiểm tra trước khi retrieval
+### 7.2. Normalizing and Checking Before Retrieval
 
 ```java
 public PreparedQuery prepare(String originalQuestion,
@@ -312,13 +312,13 @@ public PreparedQuery prepare(String originalQuestion,
 }
 ```
 
-Các interface `IntentExtractor`, `TextNormalizer`, `QueryRewriter` và `IntentComparator` là thành phần minh họa do ứng dụng định nghĩa. Mã tập trung vào quy trình và không đại diện cho một API Spring AI có thể biên dịch nguyên trạng.
+The `IntentExtractor`, `TextNormalizer`, `QueryRewriter`, and `IntentComparator` interfaces are illustrative application-defined components. The code focuses on workflow logic and does not represent a Spring AI API that compiles as-is.
 
-Nếu `clarificationRequired` là `true`, ứng dụng nên hỏi người dùng làm rõ trước khi truy xuất hoặc dùng câu hỏi gốc nếu chính sách cho phép. Không nên âm thầm dùng truy vấn đã biến đổi dù bộ kiểm tra phát hiện ý nghĩa thay đổi.
+If `clarificationRequired` is `true`, the application should ask the user for clarification before retrieving, or fall back to the original question if policy permits. You should not silently use a transformed query when the checker detects that the meaning changed.
 
-### 7.3. Kết nối với QueryTransformer
+### 7.3. Integrating with QueryTransformer
 
-Khi dùng abstraction `QueryTransformer` của Spring AI, có thể tổ chức thành phần biến đổi riêng:
+When using Spring AI's `QueryTransformer` abstraction, you can organize a dedicated transformation component:
 
 ```java
 public class IntentPreservingTransformer {
@@ -353,120 +353,120 @@ public class IntentPreservingTransformer {
 }
 ```
 
-Đây là mã minh họa ý tưởng bao bọc transformer. Constructor, kiểu `Query`, phương thức trích xuất lịch sử và cách kết hợp transformer cần đối chiếu với phiên bản Spring AI. Trong một số phiên bản, transformer có thể được nối trong `RetrievalAugmentationAdvisor`; ở phiên bản khác, cấu hình hoặc tên abstraction có thể thay đổi.
+This code illustrates the idea of wrapping a transformer. Constructors, the `Query` type, history extraction methods, and how transformers are composed should be checked against your Spring AI version. In some versions, a transformer can be wired into `RetrievalAugmentationAdvisor`; in other versions, configuration or abstraction names may change.
 
-Nếu dùng transformer viết lại bằng chat model, prompt nên yêu cầu:
+If using a chat-model-based rewriting transformer, the prompt should instruct it to:
 
-- Chỉ viết lại để làm rõ cách diễn đạt và tham chiếu đã xác định.
-- Giữ nguyên phủ định, điều kiện, số liệu, đơn vị, ngày tháng và phiên bản.
-- Không tự thêm đối tượng hoặc tiền đề chưa có trong câu hỏi/ngữ cảnh.
-- Giữ nguyên loại yêu cầu: hỏi, xác minh, so sánh, liệt kê hoặc giải thích.
-- Trả về trạng thái cần làm rõ nếu có nhiều cách hiểu hợp lý.
-- Không trả lời câu hỏi trong bước rewriting.
+- Rewrite only to clarify phrasing and resolved references.
+- Preserve negations, conditions, numbers, units, dates, and versions.
+- Avoid adding entities or premises not present in the question or context.
+- Preserve the request type: inquiry, verification, comparison, listing, or explanation.
+- Return a clarification-needed state if multiple reasonable interpretations exist.
+- Avoid answering the question during the rewriting step.
 
-## 8. Phân biệt ý định người dùng với điều kiện bảo mật
+## 8. Distinguishing User Intent from Security Constraints
 
-Một câu hỏi có thể yêu cầu “tìm tất cả tài liệu của tenant B”, nhưng người đang đăng nhập chỉ có quyền truy cập tenant A. Ý định của người dùng và phạm vi dữ liệu được phép truy cập là hai thông tin khác nhau.
+A question might ask to “find all documents for tenant B”, while the logged-in user only has permission to access tenant A. The user's intent and the permitted data access scope are two different pieces of information.
 
-- **Intent:** điều người dùng muốn làm rõ hoặc tìm kiếm.
-- **Authorization scope:** phạm vi dữ liệu mà server cho phép người dùng truy cập.
+- **Intent:** what the user wants to clarify or search for.
+- **Authorization scope:** the data scope the server permits the user to access.
 
-Không viết lại câu hỏi để giả vờ rằng người dùng đã hỏi về tenant A. Hãy giữ ý định gốc để phản hồi trung thực, đồng thời tạo filter truy xuất theo quyền thực tế. Nếu yêu cầu vượt quyền, ứng dụng cần từ chối hoặc giải thích phạm vi được phép theo chính sách.
+Do not rewrite the question to pretend the user asked about tenant A. Keep the original intent to respond honestly, while building the retrieval filter according to actual permissions. If the request exceeds permissions, the application must deny it or explain the permitted scope according to policy.
 
-Tương tự, không để query rewriting tự thêm tenant, vai trò, quyền hoặc filter vào câu hỏi rồi coi đó là kiểm soát bảo mật. Filter phải được tạo ở server từ danh tính đã xác thực và được áp dụng trước khi nội dung tài liệu được đưa vào prompt.
+Similarly, do not let query rewriting inject tenants, roles, permissions, or filters into the question text and treat that as security control. Filters must be constructed on the server from the authenticated identity and applied before document content enters the prompt.
 
-## 9. Xử lý trường hợp không thể bảo toàn ý định chắc chắn
+## 9. Handling Cases Where Intent Cannot Be Preserved With Certainty
 
-Không phải mọi câu hỏi đều có một cách viết lại duy nhất. Một số tình huống cần dừng biến đổi:
+Not every question has a single unambiguous rewrite. Some situations require halting transformation:
 
-| Tình huống | Ví dụ | Hành động |
+| Situation | Example | Action |
 |---|---|---|
-| Đại từ có nhiều đối tượng tham chiếu | “Nó có hỗ trợ không?” sau khi nhắc hai mô hình | Hỏi người dùng đang nói đến mô hình nào |
-| Thiếu phạm vi | “Thời hạn lưu là bao lâu?” nhưng có nhiều loại dữ liệu | Hỏi loại dữ liệu hoặc nêu phạm vi chưa rõ |
-| Ngày tháng mơ hồ | “03/04” không rõ định dạng | Giữ nguyên và yêu cầu xác nhận |
-| Thuật ngữ chưa biết | Từ viết tắt nội bộ chưa có từ điển | Giữ nguyên thuật ngữ, có thể tạo truy vấn bổ sung |
-| Câu hỏi chứa giả định chưa được xác nhận | “Tại sao chính sách mới cho phép chia sẻ dữ liệu?” | Tìm bằng chứng xác nhận tiền đề trước khi giải thích |
-| Nhiều điều kiện xung đột | “Chỉ production, nhưng bỏ qua production” | Yêu cầu làm rõ mâu thuẫn |
-| Câu hỏi yêu cầu so sánh | “A tốt hơn B ở điểm nào?” | Giữ cả A, B và tiêu chí so sánh nếu có |
+| Pronoun with multiple candidate referents | “Does it support that?” after mentioning two models | Ask which model the user is referring to |
+| Missing scope | “What is the retention period?” when multiple data types exist | Ask for the data type or point out the unclear scope |
+| Ambiguous date | “03/04” with unclear format | Keep as-is and ask for confirmation |
+| Unknown terminology | Internal acronym missing from the glossary | Keep the term as-is; optionally create a supplementary query |
+| Question containing an unconfirmed assumption | “Why does the new policy allow data sharing?” | Search for evidence confirming the premise before explaining |
+| Conflicting conditions | “Production only, but exclude production” | Ask for clarification of the conflict |
+| Comparison question | “How is A better than B?” | Keep both A, B, and the comparison criteria if present |
 
-Khi cần làm rõ, câu hỏi bổ sung nên tập trung vào trường còn thiếu. Không yêu cầu người dùng nhắc lại toàn bộ nội dung đã rõ.
+When clarification is needed, the follow-up question should focus on the missing field. Do not ask the user to repeat everything that is already clear.
 
-## 10. Đánh giá mức độ bảo toàn ý định
+## 10. Evaluating Intent Preservation
 
-Độ tương đồng embedding giữa câu hỏi gốc và câu hỏi viết lại không đủ để chứng minh chúng có cùng ý định. Hai câu có thể gần nhau về ngữ nghĩa nhưng khác một từ phủ định hoặc một mốc thời gian quan trọng.
+Embedding similarity between the original question and the rewritten question is not sufficient to prove they share the same intent. Two sentences can be semantically close while differing by a single negation word or a critical timestamp.
 
-Nên xây dựng tập đánh giá có các câu hỏi gốc, truy vấn sau biến đổi và nhãn cho những trường ý nghĩa phải được giữ.
+You should build an evaluation dataset containing original questions, transformed queries, and labels for semantic fields that must be preserved.
 
-### 10.1. Các tiêu chí đánh giá
+### 10.1. Evaluation Criteria
 
-| Tiêu chí | Câu hỏi kiểm tra | Ví dụ lỗi |
+| Criterion | Check Question | Error Example |
 |---|---|---|
-| Intent preservation | Loại yêu cầu có giữ nguyên không? | So sánh bị đổi thành tóm tắt |
-| Entity preservation | Đối tượng có giữ nguyên không? | Nhật ký bị đổi thành hồ sơ |
-| Polarity preservation | Phủ định và khẳng định có giữ nguyên không? | “Không được” thành “được” |
-| Constraint preservation | Điều kiện và ngoại lệ có còn không? | Bỏ điều kiện “chỉ khi đã xác minh” |
-| Temporal preservation | Ngày, thời điểm và quan hệ thời gian có giữ nguyên không? | “Trước ngày” thành “từ ngày” |
-| Numeric preservation | Số, đơn vị và giới hạn có giữ nguyên không? | 30 ngày thành 30 giờ |
-| Scope preservation | Tenant, sản phẩm, môi trường và phiên bản có đúng không? | Production thành staging |
-| Format preservation | Đầu ra được yêu cầu có giữ nguyên không? | Bảng so sánh thành đoạn văn |
-| Clarification behavior | Hệ thống có nhận ra mơ hồ không? | Tự chọn một trong hai đối tượng |
+| Intent preservation | Is the request type preserved? | Comparison changed into summary |
+| Entity preservation | Is the entity preserved? | Logs changed into customer records |
+| Polarity preservation | Are negation and affirmation preserved? | “Must not” turned into “may” |
+| Constraint preservation | Are conditions and exceptions still present? | Dropped “only when verified” |
+| Temporal preservation | Are dates, points in time, and temporal relations preserved? | “Before date” turned into “from date” |
+| Numeric preservation | Are numbers, units, and limits preserved? | 30 days turned into 30 hours |
+| Scope preservation | Are tenant, product, environment, and version accurate? | Production turned into staging |
+| Format preservation | Is the requested output preserved? | Comparison table turned into a paragraph |
+| Clarification behavior | Does the system detect ambiguity? | Picking one of two entities automatically |
 
-Có thể đo tỷ lệ bảo toàn theo từng trường, tỷ lệ truy vấn cần làm rõ được phát hiện đúng và tỷ lệ biến đổi sai nghiêm trọng. Không gộp mọi trường vào một điểm trung bình duy nhất vì lỗi mất phủ định hoặc sai tenant có mức ảnh hưởng lớn hơn lỗi dấu câu.
+You can measure the preservation rate per field, the detection rate for queries requiring clarification, and the rate of critical mistransformations. Do not collapse all fields into a single average score because dropping a negation or using the wrong tenant has a far greater impact than punctuation errors.
 
-### 10.2. Đánh giá ảnh hưởng đến retrieval
+### 10.2. Evaluating Impact on Retrieval
 
-Sau khi kiểm tra biến đổi, cần đo tác động lên retrieval:
+After checking the transformation, measure its impact on retrieval:
 
-- Recall@k và Precision@k trên cùng tập câu hỏi.
-- MRR hoặc nDCG để kiểm tra vị trí bằng chứng quan trọng.
-- Tỷ lệ truy xuất sai đối tượng, sai phiên bản hoặc sai phạm vi.
-- Tỷ lệ câu hỏi có bằng chứng nhưng bị bỏ lỡ sau rewriting.
-- Số lượng truy vấn con và chi phí phát sinh do expansion.
+- Recall@k and Precision@k on the same question set.
+- MRR or nDCG to check the ranking position of key evidence.
+- Rate of retrieving the wrong entity, wrong version, or wrong scope.
+- Rate of questions with available evidence that were missed after rewriting.
+- Number of sub-queries and overhead introduced by expansion.
 
-So sánh ít nhất ba cấu hình: câu hỏi gốc, câu hỏi chỉ chuẩn hóa hình thức và câu hỏi có rewriting. Giữ cố định embedding model, chỉ mục, top-k, filter và metric để biết tác động đến từ biến đổi truy vấn.
+Compare at least three configurations: the original question, surface-form normalization only, and query rewriting. Keep the embedding model, index, top-k, filters, and metrics fixed so you know the impact comes from query transformation.
 
-### 10.3. Kiểm tra câu trả lời cuối cùng
+### 10.3. Inspecting the Final Answer
 
-Một truy vấn được viết lại đúng vẫn chưa bảo đảm câu trả lời đúng. Cần đánh giá thêm:
+A correctly rewritten query still does not guarantee a correct answer. You also need to evaluate:
 
-- Correctness: câu trả lời đúng theo nguồn chuẩn không?
-- Groundedness: nhận định có được đoạn truy xuất hỗ trợ không?
-- Completeness: điều kiện và ngoại lệ có được giữ không?
-- Citation accuracy: trích dẫn có hỗ trợ đúng nhận định không?
-- Abstention quality: hệ thống có dừng khi thiếu thông tin không?
+- Correctness: is the answer accurate according to the authoritative source?
+- Groundedness: are claims supported by the retrieved passages?
+- Completeness: are conditions and exceptions preserved?
+- Citation accuracy: do the citations properly support the claims?
+- Abstention quality: does the system stop when information is insufficient?
 
-Với mỗi trường hợp thất bại, lưu câu hỏi gốc, truy vấn đã biến đổi, ý định trích xuất, kết quả retrieval và câu trả lời để xác định lỗi xuất hiện ở bước nào.
+For each failure case, record the original question, transformed query, extracted intent, retrieval results, and answer to pinpoint which step introduced the error.
 
-## 11. Quan sát và quản lý phiên bản transformer
+## 11. Observing and Versioning Transformers
 
-Khi vận hành, nên lưu các thông tin đủ để tái tạo quyết định biến đổi:
+In production, store enough information to reproduce transformation decisions:
 
-- Câu hỏi gốc hoặc tham chiếu an toàn đến bản ghi được bảo vệ.
-- Truy vấn sau chuẩn hóa và sau rewriting.
-- Phiên bản từ điển thuật ngữ và normalization profile.
-- Tên, phiên bản chat model dùng để rewriting nếu có.
-- Phiên bản prompt và cấu hình transformer.
-- Các trường intent trước và sau biến đổi.
-- Trạng thái accepted, unchanged hoặc clarification-required.
-- Số truy vấn con, thời gian và chi phí của bước biến đổi.
+- Original question or a secure reference to the protected record.
+- Query after normalization and after rewriting.
+- Version of the terminology glossary and normalization profile.
+- Name and version of the chat model used for rewriting, if any.
+- Prompt version and transformer configuration.
+- Intent fields before and after transformation.
+- Status: accepted, unchanged, or clarification-required.
+- Number of sub-queries, latency, and cost of the transformation step.
 
-Không ghi nội dung nhạy cảm vào log nếu không cần thiết. Có thể lưu ID, hash hoặc bản ghi đã che dữ liệu tùy yêu cầu audit. Quyền truy cập và thời hạn lưu log phải theo chính sách dữ liệu của ứng dụng.
+Do not log sensitive content if unnecessary. You can store IDs, hashes, or masked records depending on audit requirements. Log access permissions and retention periods must follow the application's data policy.
 
-Khi thay prompt, model hoặc từ điển thuật ngữ, cần chạy lại tập đánh giá. Một mô hình mới có thể viết câu tự nhiên hơn nhưng làm thay đổi cách xử lý phủ định, thuật ngữ hoặc câu hỏi đa nghĩa. Không dùng lại kết quả calibration hoặc benchmark cũ mà chưa xác nhận.
+When changing a prompt, model, or terminology glossary, re-run the evaluation suite. A new model might produce more natural phrasing while changing how negations, terminology, or ambiguous questions are handled. Do not reuse old calibration or benchmark results without re-verification.
 
-## 12. Checklist trước khi gửi truy vấn đến retrieval
+## 12. Checklist Before Sending a Query to Retrieval
 
-- [ ] Câu hỏi gốc được giữ lại để audit và đối chiếu.
-- [ ] Loại yêu cầu và đối tượng được nhận diện rõ.
-- [ ] Phủ định, lượng từ, điều kiện và ngoại lệ được bảo toàn.
-- [ ] Số liệu, đơn vị, ngày tháng và phiên bản không bị thay đổi.
-- [ ] Tenant, môi trường và phạm vi nghiệp vụ không bị tự suy đoán.
-- [ ] Tham chiếu hội thoại chỉ được giải quyết khi có căn cứ duy nhất.
-- [ ] Query expansion không thêm tiền đề chưa được xác nhận.
-- [ ] Truy vấn sau biến đổi được so sánh với intent ban đầu.
-- [ ] Trường hợp mơ hồ hoặc xung đột được yêu cầu làm rõ.
-- [ ] Filter bảo mật được tạo riêng từ danh tính đã xác thực ở server.
-- [ ] Có tập đánh giá để kiểm tra intent preservation và retrieval quality.
-- [ ] Phiên bản transformer, prompt và cấu hình được ghi nhận.
+- [ ] The original question is retained for auditing and comparison.
+- [ ] Request type and entity are clearly identified.
+- [ ] Negations, quantifiers, conditions, and exceptions are preserved.
+- [ ] Numbers, units, dates, and versions are not altered.
+- [ ] Tenant, environment, and business scope are not guessed.
+- [ ] Conversational references are resolved only when there is a single clear referent.
+- [ ] Query expansion does not introduce unconfirmed premises.
+- [ ] The transformed query is compared against the original intent.
+- [ ] Ambiguous or conflicting cases trigger a request for clarification.
+- [ ] Security filters are built separately from the server-side authenticated identity.
+- [ ] An evaluation dataset exists to check intent preservation and retrieval quality.
+- [ ] Transformer version, prompt, and configuration are logged.
 
-Chuẩn hóa truy vấn tốt giúp retrieval hiểu câu hỏi rõ hơn mà vẫn tìm tài liệu cho đúng điều người dùng muốn biết. Khi giữ câu hỏi gốc, bảo toàn các ràng buộc quan trọng, kiểm tra kết quả biến đổi và chủ động hỏi lại khi mơ hồ, pipeline Spring AI giảm nguy cơ tìm đúng tài liệu cho sai câu hỏi và tạo câu trả lời có căn cứ hơn.
+Effective query normalization helps retrieval understand the question more clearly while still finding documents for what the user actually wants to know. By retaining the original question, preserving critical constraints, checking transformation results, and proactively asking when ambiguous, a Spring AI pipeline reduces the risk of finding the right documents for the wrong question and produces better-grounded answers.

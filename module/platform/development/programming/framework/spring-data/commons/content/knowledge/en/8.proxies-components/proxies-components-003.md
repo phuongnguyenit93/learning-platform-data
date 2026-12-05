@@ -1,43 +1,43 @@
-# Phân biệt phương thức cơ sở, query method, default method và fragment
+# Distinguishing Base Methods, Query Methods, Default Methods, and Fragments
 
-Một interface repository có thể chứa nhiều phương thức nhìn khá giống nhau nhưng được thực thi bằng những cơ chế khác nhau. `findById` thường dùng phần triển khai CRUD cơ sở; `findByStatus` có thể được dựng thành truy vấn; một phương thức `default` có thân Java ngay trong interface; còn một phương thức tùy biến có thể được chuyển tới repository fragment.
+A repository interface can contain several methods that look fairly similar yet execute through different mechanisms. `findById` typically uses the base CRUD implementation; `findByStatus` can be turned into a query; a `default` method has a Java body right inside the interface; and a custom method can be routed to a repository fragment.
 
-Trong chương **Proxy và thành phần** của Spring Data Commons (`SPRING_DATA_COMMONS`), bài này xây dựng bản đồ cho bốn nhóm đó. Phân biệt đúng giúp chọn nơi đặt hành vi, hiểu lỗi khởi tạo repository và biết phần nào thực sự phụ thuộc store khi dùng CRUD, derived query, phân trang, projection hoặc auditing.
+In the **Proxies and Components** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), this lesson maps out those four groups. Distinguishing them properly helps you choose where to place behavior, understand repository initialization errors, and know which parts truly depend on the store when using CRUD, derived queries, pagination, projections, or auditing.
 
-Ví dụ xuyên suốt dùng một thư viện sách với Spring Data JPA. Những kiểu thuộc Commons diễn đạt hợp đồng dùng chung; JPA cung cấp phần persistence cụ thể. Mã dùng Jakarta Persistence và giả định dự án đã có dependency, cấu hình repository cùng database phù hợp. Các đoạn mã không tự tạo thành một project chạy độc lập.
+The running example uses a book library with Spring Data JPA. Types from Commons express the shared contract; JPA provides the concrete persistence layer. The code uses Jakarta Persistence and assumes the project already has compatible dependencies, repository configuration, and a database. The snippets do not form a standalone runnable project on their own.
 
-## 1. Một proxy có thể phục vụ nhiều nguồn triển khai
+## 1. One Proxy Can Serve Multiple Implementation Sources
 
-Khi inject `BookRepository`, ứng dụng thường nhận một repository proxy do hạ tầng Spring Data tạo ra. Proxy không nhất thiết chuyển mọi lời gọi tới một lớp duy nhất có toàn bộ phần thân phương thức.
+When injecting `BookRepository`, the application typically receives a repository proxy created by the Spring Data infrastructure. The proxy does not necessarily forward every call to a single class containing all method bodies.
 
 ```mermaid
 flowchart TD
-    CLIENT[Service hoặc thành phần gọi] --> PROXY[BookRepository proxy]
-    PROXY --> BASE[Triển khai cơ sở của module]
-    PROXY --> QUERY[Hạ tầng query method]
-    PROXY --> DEFAULT[Thân default method trong interface]
-    PROXY --> FRAGMENT[Triển khai repository fragment]
+    CLIENT[Service or calling component] --> PROXY[BookRepository proxy]
+    PROXY --> BASE[Module base implementation]
+    PROXY --> QUERY[Query method infrastructure]
+    PROXY --> DEFAULT[Default method body in interface]
+    PROXY --> FRAGMENT[Repository fragment implementation]
     BASE --> STORE[(Store)]
     QUERY --> STORE
     FRAGMENT --> STORE
-    DEFAULT --> AGAIN[Có thể gọi tiếp các phương thức repository]
+    DEFAULT --> AGAIN[May invoke further repository methods]
     AGAIN --> PROXY
 ```
 
-Sơ đồ mô tả các đường trách nhiệm, không phải một thứ tự interceptor cố định cho mọi module và phiên bản. Các cơ chế khác như giao dịch hoặc xử lý ngoại lệ có thể tham gia quanh đường thực thi tương ứng.
+The diagram illustrates responsibility paths, not a fixed interceptor order across all modules and versions. Other mechanisms such as transactions or exception handling can participate around the corresponding execution path.
 
-| Nhóm | Ai cung cấp hành vi chính? | Ví dụ |
+| Group | Who provides the primary behavior? | Examples |
 | --- | --- | --- |
-| Phương thức cơ sở | Phần triển khai chuẩn do module repository cung cấp. | `save`, `findById`, `count`, `deleteById`. |
-| Query method | Hạ tầng truy vấn của module từ khai báo repository. | `findByPublishedTrueOrderByTitleAsc`, phương thức có truy vấn khai báo. |
-| Default method | Thân Java của phương thức trong interface. | `requireById` bọc `findById` và quy định cách báo thiếu dữ liệu. |
-| Fragment method | Một phần hợp đồng tùy biến được ghép với lớp triển khai tương ứng. | `searchTitle` có thuật toán truy vấn do lập trình viên viết. |
+| Base method | Standard implementation supplied by the repository module. | `save`, `findById`, `count`, `deleteById`. |
+| Query method | Module query infrastructure built from the repository declaration. | `findByPublishedTrueOrderByTitleAsc`, methods with declared queries. |
+| Default method | Java method body inside the interface. | `requireById` wrapping `findById` and defining how missing data is reported. |
+| Fragment method | A custom contract slice composed with a corresponding implementation class. | `searchTitle` with a query algorithm written by the developer. |
 
-Câu hỏi hữu ích nhất là **phần thân hoặc cách thực thi đến từ đâu**, không chỉ “phương thức được khai báo ở file nào”.
+The most useful question is **where the body or execution mechanism comes from**, not merely "which file declares the method".
 
-## 2. Nhìn cả bốn nhóm trong một repository
+## 2. Seeing All Four Groups in One Repository
 
-Giả sử có hợp đồng fragment:
+Suppose there is a fragment contract:
 
 ```java
 package com.example.library.book;
@@ -49,7 +49,7 @@ public interface BookTitleSearch {
 }
 ```
 
-Repository chính:
+Primary repository:
 
 ```java
 package com.example.library.book;
@@ -65,30 +65,30 @@ public interface BookRepository
 
     default Book requireById(Long id) {
         return findById(id).orElseThrow(() ->
-            new NoSuchElementException("Không tìm thấy sách: " + id)
+            new NoSuchElementException("Book not found: " + id)
         );
     }
 }
 ```
 
-Bốn lời gọi có thể được đọc như sau:
+The four calls can be read as follows:
 
 ```java
-Book saved = books.save(input);                         // Cơ sở
+Book saved = books.save(input);                         // Base
 List<Book> published = books.findByPublishedTrueOrderByTitleAsc(); // Query
 Book required = books.requireById(saved.getId());       // Default
 List<Book> matches = books.searchTitle("commons", 10); // Fragment
 ```
 
-Phương thức `save` được thừa kế từ hợp đồng CRUD. `searchTitle` cũng được thừa kế, nhưng từ interface fragment. Vì vậy, “phương thức thừa kế” không đồng nghĩa “phương thức cơ sở”.
+The `save` method is inherited from the CRUD contract. `searchTitle` is also inherited, but from the fragment interface. Therefore, "inherited method" is not synonymous with "base method".
 
-Tương tự, `requireById` gọi một thao tác đọc dữ liệu nhưng không vì thế mà trở thành derived query. Nó có một thân Java tường minh.
+Similarly, `requireById` invokes a data read operation, yet that does not make it a derived query. It has an explicit Java body.
 
-## 3. Phương thức cơ sở: hợp đồng có phần triển khai chuẩn
+## 3. Base Methods: Contracts with a Standard Implementation
 
-### 3.1. Không cần viết phần thân CRUD cho từng repository
+### 3.1. No Need to Write CRUD Bodies per Repository
 
-Với `CrudRepository<Book, Long>`, các thao tác như sau đã có hợp đồng và phần triển khai tương ứng từ module:
+With `CrudRepository<Book, Long>`, operations such as the following already have contracts and corresponding module implementations:
 
 ```java
 <S extends Book> S save(S entity);
@@ -98,51 +98,51 @@ long count();
 void deleteById(Long id);
 ```
 
-Đây là hình dạng chữ ký sau khi thay kiểu miền và ID, không phải toàn bộ định nghĩa interface.
+These are the signature shapes after substituting the domain and ID types, not the entire interface definition.
 
-Trong một ứng dụng JPA thông dụng, có thể gặp phần triển khai cơ sở như `SimpleJpaRepository`. Với MongoDB, phần triển khai chuẩn và cách tương tác persistence khác. Ứng dụng nên làm việc qua hợp đồng phù hợp thay vì phụ thuộc trực tiếp vào tên lớp triển khai nội bộ.
+In a typical JPA application, you may encounter a base implementation such as `SimpleJpaRepository`. In MongoDB, the standard implementation and persistence interaction differ. Applications should work through the appropriate contract rather than depending directly on internal implementation class names.
 
-“Cơ sở” không có nghĩa mọi store chạy cùng một câu lệnh hoặc cùng thời điểm ghi. Nhận diện đối tượng mới, cấp ID, mapping, version và giao dịch vẫn phụ thuộc module cùng cấu hình.
+"Base" does not mean every store runs the same statement or writes at the same moment. New-entity detection, ID assignment, mapping, versioning, and transactions still depend on the module and configuration.
 
-### 3.2. Không phân loại bằng tiền tố tên
+### 3.2. Do Not Classify by Name Prefix
 
-`findById` trông giống một tên truy vấn được suy ra từ thuộc tính, nhưng chữ ký CRUD chuẩn này là phương thức cơ sở. Trong hợp đồng đó, ID là định danh của kiểu miền; không nên chỉ nhìn tên rồi suy ra nó đang lọc một thuộc tính nghiệp vụ bất kỳ tên `id`.
+`findById` looks like a query name derived from a property, yet this standard CRUD signature is a base method. In that contract, ID is the domain type's identifier; do not look at the name alone and assume it filters an arbitrary business property named `id`.
 
-Một query method riêng như `findByExternalCode` có thể truy vấn thuộc tính nghiệp vụ tương ứng nếu module hỗ trợ và mô hình có thuộc tính đó.
+A separate query method like `findByExternalCode` can query the corresponding business property if the module supports it and the model has that property.
 
-Có thể khai báo lại hoặc chọn lọc một số chữ ký tương thích từ hợp đồng cơ sở trong một interface repository tùy thiết kế. Vị trí khai báo lại không tự biến thao tác thành truy vấn tùy ý. Cần xem chữ ký và cách module nhận diện phương thức cơ sở.
+Depending on design, you can redeclare or selectively pick compatible signatures from a base contract inside a repository interface. Redeclaring its location does not automatically turn the operation into an arbitrary query. Inspect the signature and how the module recognizes base methods.
 
-### 3.3. API mở rộng của module cũng có phương thức cơ sở
+### 3.3. Module Extension APIs Also Have Base Methods
 
-Ví dụ `JpaRepository` bổ sung những khả năng dành cho JPA. Các phương thức được module cung cấp phần triển khai chuẩn không trở thành query method được suy ra từ tên chỉ vì chúng xuất hiện trên một interface mở rộng.
+For example, `JpaRepository` adds capabilities tailored to JPA. Methods for which the module supplies a standard implementation do not become name-derived query methods just because they appear on an extended interface.
 
-Tương tự, một executor như `QueryByExampleExecutor` có những hợp đồng truy vấn dùng chung được module hỗ trợ. Đừng gọi mọi thao tác nhận `Example` là một derived query theo tên; cách diễn đạt điều kiện ở đây khác với phân tích tên phương thức.
+Likewise, an executor such as `QueryByExampleExecutor` provides shared query contracts supported by the module. Do not call every operation taking an `Example` a name-derived query; the way criteria are expressed here differs from method-name parsing.
 
-## 4. Query method: khai báo nhu cầu, module chuẩn bị truy vấn
+## 4. Query Methods: Declare the Need, the Module Prepares the Query
 
-### 4.1. Derived query là một dạng query method
+### 4.1. Derived Queries Are One Form of Query Method
 
-Trong ví dụ:
+In the example:
 
 ```java
 List<Book> findByPublishedTrueOrderByTitleAsc();
 ```
 
-Có thể đọc:
+It can be read as:
 
 ```text
-findBy       -> bắt đầu phần điều kiện
-PublishedTrue -> thuộc tính published phải là true
-OrderByTitleAsc -> sắp xếp theo title tăng dần
+findBy          -> start of criteria section
+PublishedTrue   -> published property must be true
+OrderByTitleAsc -> sort by title ascending
 ```
 
-Spring Data phân tích khai báo; module cụ thể xây dựng cách truy vấn phù hợp. Kiểu `Book` phải có thuộc tính tương ứng, và store phải hỗ trợ những khả năng đang dùng.
+Spring Data parses the declaration; the specific module builds the appropriate query. `Book` must have the corresponding property, and the store must support the capabilities being used.
 
-Không có một câu SQL dùng chung được Commons tạo ra để chạy giống nhau trên mọi database và document store.
+There is no single universal SQL statement generated by Commons that runs identically across every database and document store.
 
-### 4.2. Query method không bắt buộc phải có tên dài
+### 4.2. Query Methods Do Not Have to Have Long Names
 
-Một phương thức có thể sử dụng truy vấn khai báo theo module. Ví dụ riêng cho JPA:
+A method can use a module-specific declared query. A JPA-specific example:
 
 ```java
 import org.springframework.data.jpa.repository.Query;
@@ -151,78 +151,78 @@ import org.springframework.data.jpa.repository.Query;
 List<Book> loadPublished();
 ```
 
-Ở đây, tên `loadPublished` không tự mô tả điều kiện bằng derived query. Annotation cung cấp truy vấn theo ngôn ngữ mà module JPA hỗ trợ trong trường hợp này.
+Here, the name `loadPublished` does not describe the criteria via derived query naming. The annotation supplies the query in the language supported by the JPA module in this case.
 
-Annotation `@Query` của module khác có package và ngôn ngữ truy vấn riêng. Không chuyển nguyên một chuỗi JPQL sang MongoDB rồi kỳ vọng proxy tự dịch được.
+Another module's `@Query` annotation has its own package and query language. Do not move a JPQL string verbatim to MongoDB expecting the proxy to translate it automatically.
 
-Tùy cấu hình, module còn có thể sử dụng những cơ chế truy vấn khai báo khác như named query hoặc chiến lược tìm truy vấn đã được cấu hình. Vì vậy, không khẳng định mọi abstract method chưa có thân đều luôn được giải quyết bằng cách phân tích tên.
+Depending on configuration, a module can also use other declared query mechanisms such as named queries or configured query lookup strategies. Therefore, do not claim that every abstract method without a body is always resolved by parsing its name.
 
-### 4.3. Kiểu trả về là một phần của hợp đồng truy vấn
+### 4.3. Return Type Is Part of the Query Contract
 
-Một query method có thể trả entity, collection, `Page`, `Slice`, projection hoặc kiểu khác được module hỗ trợ. Kiểu trả về ảnh hưởng cách kết quả được tạo và metadata đi kèm; nó không phải cách tự chọn một lớp triển khai fragment.
+A query method can return an entity, collection, `Page`, `Slice`, projection, or other module-supported type. The return type affects how results are constructed and what metadata accompanies them; it is not a mechanism that selects a fragment implementation class on its own.
 
-Ví dụ, một phương thức trả projection vẫn có thể là query method. Ngược lại, fragment cũng có thể chủ động trả một DTO. Hình dạng dữ liệu chưa đủ để phân loại đường thực thi.
+For instance, a method returning a projection can still be a query method. Conversely, a fragment can explicitly return a DTO. The data shape alone is not enough to classify the execution path.
 
-### 4.4. Một tên truy vấn nhìn hợp lý vẫn có thể không chạy
+### 4.4. A Plausible-Looking Query Name Can Still Fail to Run
 
-Các nguyên nhân gồm:
+Reasons include:
 
-- Thuộc tính không tồn tại hoặc đường dẫn thuộc tính không đúng.
-- Keyword, tham số đặc biệt hoặc kiểu kết quả không được module hỗ trợ.
-- Truy vấn khai báo dùng sai ngôn ngữ hoặc bind tham số không phù hợp.
-- Module không tìm được truy vấn theo chiến lược đang áp dụng.
+- The property does not exist or the property path is invalid.
+- A keyword, special parameter, or result type is not supported by the module.
+- A declared query uses the wrong language or binds parameters improperly.
+- The module cannot locate a query under the active lookup strategy.
 
-Lỗi có thể xuất hiện khi repository được khởi tạo hoặc muộn hơn tùy chế độ bootstrap và đường sử dụng. Query method không phải lời hứa rằng mọi khai báo Java hợp lệ đều thành một truy vấn hợp lệ.
+Errors may appear when the repository is initialized or later depending on bootstrap mode and invocation path. A query method is not a promise that every valid Java declaration turns into a valid query.
 
-## 5. Default method: hành vi Java ngay trong hợp đồng
+## 5. Default Methods: Java Behavior Directly in the Contract
 
-### 5.1. Phần thân không cần được sinh ra từ tên
+### 5.1. The Body Does Not Need to Be Derived from the Name
 
 ```java
 default Book requireById(Long id) {
     return findById(id).orElseThrow(() ->
-        new NoSuchElementException("Không tìm thấy sách: " + id)
+        new NoSuchElementException("Book not found: " + id)
     );
 }
 ```
 
-Đây là mã Java do người viết interface cung cấp. Hành vi ở đây gồm:
+This is Java code supplied by the interface author. The behavior here consists of:
 
-1. Gọi phương thức repository `findById`.
-2. Trả entity nếu tồn tại.
-3. Chuyển trường hợp không tồn tại thành một ngoại lệ do hợp đồng đã chọn.
+1. Calling the repository method `findById`.
+2. Returning the entity if present.
+3. Converting the missing case into an exception chosen by the contract.
 
-Không cần một thuộc tính `require` hoặc một query parser hiểu tên `requireById`. Phần thân đã xác định hành vi.
+There is no need for a `require` property or a query parser that understands the name `requireById`. The body already defines the behavior.
 
-Khi default method được gọi trên repository proxy, những lời gọi tới các phương thức repository trong thân có thể tiếp tục đi qua cơ chế định tuyến tương ứng của proxy. Vì vậy, default method có thể bọc một thao tác cơ sở hoặc kết hợp với query method.
+When a default method is called on a repository proxy, calls to repository methods inside its body can continue passing through the proxy's corresponding routing mechanism. Thus, a default method can wrap a base operation or combine with a query method.
 
-### 5.2. Khi nào phù hợp?
+### 5.2. When Is It Appropriate?
 
-Default method phù hợp với hành vi gọn, gần với hợp đồng interface và diễn đạt được từ các phương thức sẵn có, chẳng hạn một cách chuyển kết quả thiếu hoặc một phép biến đổi đơn giản.
+Default methods fit concise behavior close to the interface contract that can be expressed in terms of existing methods, such as handling a missing result or performing a simple transformation.
 
-Không nên biến default method thành nơi chứa một luồng nghiệp vụ dài, nhiều dependency ngoài repository hoặc mã persistence đặc thù cần inject `EntityManager`/template. Interface không cung cấp một constructor để quản lý các dependency đó như một component thông thường.
+Do not turn a default method into a home for a long business workflow, multiple dependencies external to the repository, or store-specific persistence code needing an injected `EntityManager`/template. An interface does not provide a constructor to manage such dependencies like a regular component.
 
-Nếu nhiều bước tạo thành một ca sử dụng, service có thể là nơi rõ ràng hơn để điều phối và đặt ranh giới giao dịch. Nếu cần hiện thực một khả năng truy cập dữ liệu tùy biến, fragment thường phù hợp hơn.
+If multiple steps form a use case, a service can be a clearer place to orchestrate them and set transaction boundaries. If you need to implement a custom data-access capability, a fragment is usually more appropriate.
 
-### 5.3. Default method không tự tạo giao dịch bao ngoài
+### 5.3. Default Methods Do Not Automatically Create an Enclosing Transaction
 
-Một default method gọi hai phương thức lưu không tự có nghĩa cả hai thao tác nằm trong một giao dịch nghiệp vụ duy nhất. Chính sách giao dịch có thể đến từ service, annotation được hạ tầng hỗ trợ hoặc mặc định cụ thể của module.
+A default method calling two save methods does not automatically mean both operations sit inside a single business transaction. Transaction policy may come from a service, infrastructure-supported annotations, or module-specific defaults.
 
-Trong JPA, việc một số phương thức CRUD có cấu hình giao dịch mặc định không phải bằng chứng mọi declared query hoặc default method đều có cùng cấu hình. Khi cần tính nguyên tử cho nhiều thao tác, xác định ranh giới giao dịch có chủ đích và kiểm tra nó.
+In JPA, the fact that certain CRUD methods have default transaction configuration is not proof that every declared query or default method shares that configuration. When atomicity across multiple operations is needed, define the transaction boundary intentionally and verify it.
 
-## 6. Fragment: hợp đồng tùy biến cùng một phần triển khai được ghép vào
+## 6. Fragments: A Custom Contract Paired with a Composed Implementation
 
-Một repository fragment thường gồm:
+A repository fragment typically consists of:
 
 ```text
-Interface khả năng tùy biến
+Custom capability interface
           +
-Lớp triển khai khả năng đó
+Class implementing that capability
           +
-Repository chính kế thừa interface khả năng
+Primary repository extending the capability interface
 ```
 
-Trong ví dụ:
+In the example:
 
 ```text
 BookTitleSearch
@@ -231,9 +231,9 @@ BookTitleSearch
 BookRepository extends CrudRepository<Book, Long>, BookTitleSearch
 ```
 
-Fragment không phải một query method chỉ vì nó trả dữ liệu từ database. Nó có phần triển khai do lập trình viên cung cấp và được ghép vào repository composition.
+A fragment is not a query method simply because it returns data from the database. It has a developer-provided implementation and is composed into the repository composition.
 
-### 6.1. Mô hình tối thiểu cho ví dụ JPA
+### 6.1. Minimal Model for the JPA Example
 
 ```java
 package com.example.library.book;
@@ -259,7 +259,7 @@ public class Book {
 
     public Book(String title, boolean published) {
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không được rỗng");
+            throw new IllegalArgumentException("Title must not be blank");
         }
         this.title = title;
         this.published = published;
@@ -279,7 +279,7 @@ public class Book {
 }
 ```
 
-### 6.2. Phần triển khai fragment
+### 6.2. Fragment Implementation
 
 ```java
 package com.example.library.book;
@@ -297,10 +297,10 @@ public class BookTitleSearchImpl implements BookTitleSearch {
     @Override
     public List<Book> searchTitle(String text, int limit) {
         if (text == null || text.isBlank()) {
-            throw new IllegalArgumentException("Nội dung tìm không được rỗng");
+            throw new IllegalArgumentException("Search text must not be blank");
         }
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("Giới hạn phải từ 1 đến 100");
+            throw new IllegalArgumentException("Limit must be between 1 and 100");
         }
 
         String needle = text.strip().toLowerCase(Locale.ROOT);
@@ -318,154 +318,154 @@ public class BookTitleSearchImpl implements BookTitleSearch {
 }
 ```
 
-Mã kiểm tra đầu vào, bind tham số và giới hạn kết quả ở lớp triển khai. JPQL dùng tên entity `Book` và thuộc tính Java, không phải tên bảng tùy ý.
+The code validates inputs, binds parameters, and limits results in the implementation class. The JPQL uses the entity name `Book` and Java property names, not arbitrary table names.
 
-`locate` trong ví dụ diễn đạt việc tìm chuỗi con theo khả năng JPQL. Quy tắc so sánh chữ, Unicode và collation vẫn cần được đánh giá khi ứng dụng có yêu cầu ngôn ngữ cụ thể; đoạn minh họa không định nghĩa một cơ chế tìm kiếm văn bản đầy đủ.
+`locate` in the example expresses substring matching within JPQL capabilities. Case folding, Unicode, and collation rules still need evaluation when an application has specific language requirements; the illustration does not define a full-featured text search engine.
 
-Interface fragment có thể được dùng lại ở nơi phù hợp, nhưng implementation dùng `EntityManager` không tự trở thành mã thực thi được trên MongoDB. Tính dùng chung của hợp đồng và tính dùng chung của hiện thực là hai việc khác nhau.
+The fragment interface may be reused where appropriate, but an implementation using `EntityManager` does not automatically become executable on MongoDB. Contract reusability and implementation reusability are two different things.
 
-## 7. Fragment phải được nhận diện và ghép đúng
+## 7. Fragments Must Be Discovered and Composed Properly
 
-### 7.1. Có lớp triển khai chưa đủ
+### 7.1. Having an Implementation Class Is Not Enough
 
-Để `searchTitle` đi tới phần triển khai dự định, cần đối chiếu đủ các mối nối:
+For `searchTitle` to reach the intended implementation, all links must align:
 
-| Thành phần | Trong ví dụ |
+| Component | In the example |
 | --- | --- |
-| Hợp đồng fragment | `BookTitleSearch` khai báo `searchTitle`. |
-| Repository chính | `BookRepository` kế thừa `BookTitleSearch`. |
-| Implementation | `BookTitleSearchImpl` hiện thực đúng interface và chữ ký. |
-| Quy ước phát hiện | Tên, postfix và vị trí nằm trong phạm vi mà module tìm implementation. |
-| Dependency của implementation | `EntityManager` phù hợp với đường JPA được cung cấp. |
+| Fragment contract | `BookTitleSearch` declares `searchTitle`. |
+| Primary repository | `BookRepository` extends `BookTitleSearch`. |
+| Implementation | `BookTitleSearchImpl` implements the exact interface and signature. |
+| Discovery convention | Name, postfix, and location fall within the scope the module scans for implementations. |
+| Implementation dependency | An `EntityManager` compatible with the provided JPA path. |
 
-Quy ước fragment thông dụng là tên interface fragment cộng hậu tố `Impl`. Nếu cấu hình đã đổi implementation postfix, tên cần phù hợp với cấu hình đó. Đặt implementation cùng vùng package của repository như ví dụ giúp đường phát hiện rõ ràng hơn.
+The standard fragment convention is the fragment interface name plus the `Impl` suffix. If the configuration changed the implementation postfix, the class name must match that configuration. Placing the implementation in the same package area as the repository, as in the example, makes the discovery path clearer.
 
-Một lớp helper tên `BookSearchService` tồn tại trong context không tự trở thành fragment của mọi repository có phương thức tìm sách. Ngược lại, chỉ thêm `@Repository` vào một class cũng không thay thế việc repository chính cần được ghép đúng hợp đồng.
+A helper class named `BookSearchService` existing in the context does not automatically become a fragment of every repository with a book-search method. Conversely, merely adding `@Repository` to a class does not replace the need for the primary repository to compose the proper contract.
 
-Có những cách đăng ký hoặc cung cấp implementation tường minh theo module, nhưng phải cấu hình đúng cơ chế đó. Đừng suy ra “có bean” đồng nghĩa “bean đã là một phần của repository composition”.
+There are module-specific ways to register or supply implementations explicitly, but that mechanism must be configured properly. Do not infer "a bean exists" means "the bean is already part of the repository composition".
 
-### 7.2. Tránh trộn lẫn với quy ước tùy biến cũ
+### 7.2. Avoid Mixing with Legacy Customization Conventions
 
-Có thể gặp project dùng một lớp như `BookRepositoryImpl` để bổ sung hành vi theo mô hình tùy biến lịch sử của repository. Mô hình fragment trong bài chủ đích đặt tên theo **interface khả năng**: `BookTitleSearch` và `BookTitleSearchImpl`.
+You may encounter projects using a class like `BookRepositoryImpl` to add behavior under the historical repository customization model. The fragment model in this lesson intentionally names classes after the **capability interface**: `BookTitleSearch` and `BookTitleSearchImpl`.
 
-Khi đọc dự án cũ, xác định cơ chế và postfix thực sự đang áp dụng. Không tạo đồng thời nhiều lớp có tên gần giống rồi chờ framework tự chọn đúng ý định.
+When reading an older project, determine which mechanism and postfix are actually in effect. Do not create multiple similarly named classes at the same time and hope the framework picks the intended one.
 
-### 7.3. Nếu implementation không được tìm thấy
+### 7.3. If the Implementation Is Not Found
 
-Khi `searchTitle` còn lại như một khai báo chưa có đường thực thi đúng, hạ tầng có thể cố xử lý nó như một query method theo cơ chế đang dùng và báo lỗi thuộc tính hoặc không tạo được truy vấn. Một số lỗi chỉ lộ ra khi phương thức được khởi tạo hoặc gọi.
+When `searchTitle` remains a declaration without a valid execution path, the infrastructure may try to process it as a query method under the active strategy and report a property error or failure to create a query. Some errors only surface when the method is initialized or invoked.
 
-Điều cần kiểm tra là interface fragment, tên lớp, chữ ký, package và cấu hình phát hiện. Không thêm một thuộc tính `searchTitle` vào entity chỉ để làm biến mất thông báo parser khi ý định thật là dùng fragment.
+Check the fragment interface, class name, signature, package, and discovery configuration. Do not add a `searchTitle` property to the entity just to silence the parser error when the true intent is to use a fragment.
 
-## 8. Chữ ký phương thức và thứ tự ghép có ý nghĩa
+## 8. Method Signatures and Composition Order Matter
 
-### 8.1. Cùng tên chưa chắc cùng phương thức
+### 8.1. Same Name Does Not Mean Same Method
 
-Các overload có thể có đường xử lý khác nhau:
+Overloads can have different execution paths:
 
 ```java
 List<Book> searchTitle(String text, int limit);
 List<Book> searchTitle(String text);
 ```
 
-Nếu fragment chỉ hiện thực overload hai tham số, không mặc định overload một tham số đã có cùng phần triển khai. Nó cần một thân default, một implementation tương ứng hoặc một cơ chế khai báo hợp lệ khác.
+If the fragment only implements the two-argument overload, do not assume the one-argument overload has the same implementation. It needs a default body, a matching implementation, or another valid declaration mechanism.
 
-Khi chẩn đoán, đối chiếu tên, danh sách tham số, kiểu generic và hợp đồng trả về tương thích, không chỉ tìm một method cùng tên trong project.
+When diagnosing, match the name, parameter list, generic types, and compatible return contract—do not just look for a method with the same name in the project.
 
-### 8.2. Fragment có thể thay hành vi cơ sở
+### 8.2. Fragments Can Override Base Behavior
 
-Trong cơ chế composition của Spring Data, implementation tùy biến có ưu tiên so với implementation cơ sở trong những trường hợp ghi đè được hỗ trợ. Ví dụ một fragment có thể chủ đích cung cấp chữ ký `save` để thay đường lưu chuẩn.
+In Spring Data's composition mechanism, custom implementations take precedence over the base implementation in supported override scenarios. For example, a fragment can intentionally provide a `save` signature to replace the standard save path.
 
-Đó là một thay đổi lớn hơn việc thêm `searchTitle`. Khi thay hành vi `save`, người triển khai phải giữ những phần hợp đồng cần thiết, chẳng hạn:
+That is a much larger change than adding `searchTitle`. When replacing `save` behavior, the implementer must preserve necessary parts of the contract, such as:
 
-- Liên kết kiểu `<S extends T>` ở đầu vào và kết quả.
-- Cách xử lý entity mới hoặc đã có trạng thái persistence.
-- Trạng thái sau lưu và việc sử dụng instance trả về.
-- Giao dịch, version, callback hoặc auditing có liên quan trong module.
+- Type binding `<S extends T>` on input and output.
+- Handling of new versus already-persisted entities.
+- Post-save state and use of the returned instance.
+- Related transactions, versioning, callbacks, or auditing in the module.
 
-Không inject chính repository proxy vào implementation ghi đè rồi gọi lại cùng phương thức một cách không kiểm soát; lời gọi có thể quay lại chính đường tùy biến và tạo vòng lặp. Cần chọn cơ chế mở rộng hoặc ủy quyền phù hợp với module và thiết kế cụ thể.
+Do not inject the repository proxy itself into the overriding implementation and call the same method back without control; the call can re-enter the custom path and cause a loop. Choose an extension or delegation mechanism suited to the specific module and design.
 
-### 8.3. Nhiều fragment có cùng chữ ký
+### 8.3. Multiple Fragments with the Same Signature
 
-Nếu repository ghép nhiều fragment, thứ tự khai báo và quy tắc composition có thể quyết định implementation được chọn khi chữ ký chồng nhau. Framework không đoán theo tên lớp nào có vẻ “chuyên biệt hơn”.
+If a repository composes multiple fragments, declaration order and composition rules can determine which implementation is chosen when signatures overlap. The framework does not guess based on which class name looks "more specialized".
 
-Nên thiết kế các khả năng có trách nhiệm rõ ràng. Nếu cố ý thay thế hành vi, ghi rõ quyền sở hữu chữ ký và kiểm tra đường thực thi. Không để một lần thêm interface cha vô tình đổi phương thức đang được gọi.
+Design capabilities with clear responsibilities. If you intentionally override behavior, document signature ownership and verify the execution path. Do not let adding a parent interface accidentally change which method gets called.
 
-Không gom mọi trường hợp thành một quy tắc đơn giản như “cứ có tên bắt đầu bằng `find` thì đi query” hoặc “class tùy biến luôn thắng mọi annotation”. Default method, khai báo truy vấn tường minh, implementation cơ sở và fragment được xử lý theo những cơ chế cần được đọc đầy đủ khi cố ý tạo chữ ký trùng nhau.
+Do not collapse every case into a simplistic rule like "any name starting with `find` runs a query" or "a custom class always beats every annotation". Default methods, explicit query declarations, base implementations, and fragments follow mechanisms that must be inspected thoroughly when intentionally overlapping signatures.
 
-### 8.4. Một cách phân loại thực dụng
+### 8.4. A Practical Classification Guide
 
-| Quan sát | Kết luận cần xem xét |
+| Observation | Conclusion to consider |
 | --- | --- |
-| Phương thức có thân `default` trong interface | Có hành vi Java tường minh; không chỉ phân tích tên như một abstract query. |
-| Chữ ký khớp thao tác cơ sở và không có thay thế tùy biến | Dùng đường implementation cơ sở của module. |
-| Chữ ký thuộc fragment đã được ghép đúng | Có implementation tùy biến cần kiểm tra. |
-| Khai báo truy vấn bằng cơ chế module hỗ trợ | Có thông tin truy vấn cần được module xử lý. |
-| Abstract method còn lại chưa có phần triển khai rõ | Cần xác định nó có là query method hợp lệ theo cấu hình hay không. |
+| Method has a `default` body in the interface | Has explicit Java behavior; do not treat purely as an abstract query by name. |
+| Signature matches a base operation with no custom override | Uses the module's base implementation path. |
+| Signature belongs to a properly composed fragment | Has a custom implementation to inspect. |
+| Query declared via a module-supported mechanism | Has query metadata to be processed by the module. |
+| Remaining abstract method without a clear implementation | Must check whether it is a valid query method under the configuration. |
 
-Bảng là hướng đọc mã, không thay thế toàn bộ thuật toán định tuyến nội bộ. Khi một method đồng thời có nhiều dấu hiệu, tránh suy luận chỉ từ một annotation hoặc một tiền tố.
+This table is a code-reading guide, not a replacement for the entire internal routing algorithm. When a method carries multiple signals simultaneously, avoid inferring solely from one annotation or prefix.
 
-## 9. Chọn vị trí đặt hành vi theo nhu cầu
+## 9. Choosing Where to Put Behavior Based on Need
 
-| Nhu cầu | Điểm bắt đầu phù hợp | Lý do |
+| Need | Suitable starting point | Reason |
 | --- | --- | --- |
-| CRUD thông thường | Phương thức cơ sở. | Đã có hợp đồng và implementation chuẩn của module. |
-| Lọc theo vài thuộc tính có cú pháp hỗ trợ | Derived query. | Điều kiện gọn, dễ đọc trực tiếp từ khai báo. |
-| Cần diễn đạt truy vấn cụ thể của store | Query method khai báo truy vấn. | Kiểm soát truy vấn mà chưa cần một lớp thuật toán riêng. |
-| Bọc kết quả hoặc kết hợp ngắn từ phương thức sẵn có | Default method. | Có thể giữ hành vi nhỏ ngay trong interface. |
-| Truy vấn động, thuật toán truy cập hoặc cần inject persistence API | Fragment. | Có lớp triển khai và dependency rõ ràng. |
-| Điều phối nhiều repository, nhiều bước nghiệp vụ | Service của ca sử dụng. | Dễ xác định ranh giới nghiệp vụ và giao dịch. |
+| Standard CRUD | Base method. | Contract and standard implementation already provided by the module. |
+| Filtering by a few properties with supported syntax | Derived query. | Concise criteria, easy to read directly from the declaration. |
+| Expressing a store-specific query | Query method with declared query. | Control over the query without needing a separate algorithm class. |
+| Wrapping results or brief composition of existing methods | Default method. | Small behavior can stay directly in the interface. |
+| Dynamic queries, access algorithms, or injecting persistence APIs | Fragment. | Dedicated implementation class and explicit dependencies. |
+| Coordinating multiple repositories and multi-step business logic | Use-case service. | Easy to define business and transaction boundaries. |
 
-Không chọn fragment chỉ vì có nhiều hơn một điều kiện; derived query hoặc một truy vấn khai báo có thể đã đủ rõ. Ngược lại, không buộc một thuật toán dài thành một tên query method khó hiểu chỉ để tránh tạo lớp triển khai.
+Do not choose a fragment merely because there is more than one condition; a derived query or declared query may already be clear enough. Conversely, do not force a long algorithm into an unreadable query method name just to avoid creating an implementation class.
 
-### 9.1. Projection không quyết định nơi đặt thuật toán
+### 9.1. Projections Do Not Dictate Where Algorithms Live
 
-Một query method có thể trả một projection interface do module dựng. Fragment cũng có thể trả một DTO được xây dựng bằng truy vấn tùy biến. Cần chọn theo khả năng truy vấn và cách thực thi, không chỉ theo việc “không trả entity”.
+A query method can return a projection interface built by the module. A fragment can also return a DTO built by a custom query. Choose based on query capabilities and execution needs, not merely on "not returning an entity".
 
-Tương tự, `Page` hoặc `Slice` là hợp đồng hình dạng kết quả. Nếu fragment tự trả `Page`, implementation phải cung cấp nội dung và metadata đúng với ý nghĩa đã khai báo; kiểu trả về không tự làm phần đếm hoặc phân trang xuất hiện.
+Similarly, `Page` or `Slice` are result-shape contracts. If a fragment returns `Page`, its implementation must supply content and metadata matching the declared semantics; the return type does not make counting or pagination appear automatically.
 
-### 9.2. Auditing và callback theo đường persistence thực tế
+### 9.2. Auditing and Callbacks Follow the Actual Persistence Path
 
-Một lời gọi CRUD chuẩn có thể tham gia vòng đời mà module dùng cho auditing khi đã cấu hình đúng. Nếu fragment chủ động dùng một phép cập nhật trực tiếp hoặc bulk API, không mặc định mọi callback, version và auditing vẫn giống đường lưu entity chuẩn.
+A standard CRUD call can participate in the lifecycle the module uses for auditing when properly configured. If a fragment explicitly uses a direct update or bulk API, do not assume every callback, version, and auditing behavior still matches the standard entity save path.
 
-Tên repository proxy không tạo một lời hứa rằng mọi đoạn mã bên dưới đều đi qua cùng vòng đời. Cần kiểm tra thao tác persistence thực sự được gọi.
+The repository proxy name does not promise that all underlying code traverses the same lifecycle. Inspect the actual persistence operation being invoked.
 
-### 9.3. Giao dịch cần được thiết kế riêng
+### 9.3. Transactions Must Be Designed Intentionally
 
-Một fragment có lớp triển khai không tự chứng minh các phương thức của nó luôn có cùng transaction metadata với CRUD cơ sở. Một default method cũng không tự tạo ranh giới bao phủ mọi lời gọi bên trong.
+A fragment having an implementation class does not prove its methods always share the same transaction metadata as base CRUD. Nor does a default method automatically create an enclosing boundary covering all inner calls.
 
-Với nhiều bước ghi, đặt giao dịch ở nơi diễn đạt được toàn bộ ca sử dụng. Khi chọn annotation ở repository hoặc implementation, kiểm tra cách module và proxy thực sự áp dụng nó. Tránh suy ra giao dịch từ việc method nằm trong cùng một interface.
+For multi-step writes, place the transaction where the entire use case is expressed. When placing annotations on a repository or implementation, verify how the module and proxy actually apply them. Avoid inferring transaction behavior from methods residing in the same interface.
 
-## 10. Theo dõi bốn lời gọi trong ví dụ
+## 10. Tracing the Four Calls in the Example
 
 ### 10.1. `save(input)`
 
-Nếu không có tùy biến thay thế, proxy đi tới implementation cơ sở mà module cung cấp. Trong JPA, cơ chế persist/merge, mapping và đồng bộ theo giao dịch quyết định việc lưu thực tế.
+Without a custom override, the proxy routes to the base implementation supplied by the module. In JPA, persist/merge mechanics, mapping, and transaction synchronization govern the actual save.
 
-Người gọi nên dùng đối tượng trả về khi cần trạng thái sau lưu. Hợp đồng generic không buộc kết quả luôn là cùng một instance Java với đầu vào.
+Callers should use the returned object when post-save state is needed. The generic contract does not require the result to always be the exact same Java instance as the input.
 
 ### 10.2. `findByPublishedTrueOrderByTitleAsc()`
 
-Hạ tầng query method xử lý điều kiện trên `published`, sắp xếp theo `title` và dựng kết quả `List<Book>` theo khả năng JPA.
+The query method infrastructure handles the condition on `published`, sorts by `title`, and builds a `List<Book>` result using JPA capabilities.
 
-Nếu thêm một thuộc tính, đổi tên field hoặc sửa chữ ký, cần kiểm tra khai báo truy vấn vẫn phù hợp mô hình. Không có lớp `BookRepositoryImpl` được viết tay cho derived query này.
+If a property is added, a field is renamed, or the signature changes, verify the query declaration still matches the model. There is no hand-written `BookRepositoryImpl` class for this derived query.
 
 ### 10.3. `requireById(id)`
 
-Proxy thực thi thân default method. Thân đó gọi `findById`, nhận `Optional<Book>` từ thao tác cơ sở và áp dụng quy tắc báo thiếu đã viết.
+The proxy executes the default method body. That body calls `findById`, receives `Optional<Book>` from the base operation, and applies the missing-item rule written there.
 
-Ngoại lệ `NoSuchElementException` trong ví dụ là lựa chọn của default method. Nó không phải bằng chứng rằng mọi `findById` chuẩn đều ném ngoại lệ khi không có dữ liệu; `findById` trả `Optional` rỗng cho tình huống đó.
+The `NoSuchElementException` in the example is the default method's choice. It is not evidence that every standard `findById` throws an exception when data is missing; `findById` returns an empty `Optional` for that case.
 
 ### 10.4. `searchTitle(text, limit)`
 
-Lời gọi được phục vụ bởi fragment đã ghép với `BookTitleSearchImpl`. Trong lớp đó, mã kiểm tra tham số rồi chạy JPQL bằng `EntityManager`.
+The call is served by the fragment composed with `BookTitleSearchImpl`. Inside that class, the code validates parameters and runs JPQL using `EntityManager`.
 
-Tên method không cần diễn đạt đầy đủ điều kiện bằng derived query vì đã có implementation. Nếu implementation biến mất khỏi quá trình ghép, tên ấy không đương nhiên còn là một truy vấn hợp lệ.
+The method name does not need to express full criteria as a derived query because it already has an implementation. If the implementation disappears from composition, that name does not automatically remain a valid query.
 
-## 11. Kiểm tra bốn đường thực thi bằng một kịch bản tích hợp
+## 11. Verifying the Four Execution Paths with an Integration Scenario
 
-Ví dụ test dưới đây giả định application context JPA đã quét đúng repository, entity và fragment; profile test dùng database có thể tạo lại, không có seed ngoài fixture. Có JUnit Jupiter, AssertJ và dependency test phù hợp.
+The test example below assumes a JPA application context has scanned the repositories, entities, and fragments properly; the test profile uses a recreatable database with no external seed beyond fixtures. JUnit Jupiter, AssertJ, and compatible test dependencies are present.
 
-Test dùng giao dịch test để cô lập dữ liệu. Mục tiêu là kiểm tra hành vi repository và fragment, không kiểm chứng ranh giới giao dịch của một service nghiệp vụ.
+The test uses a test transaction to isolate data. The goal is to verify repository and fragment behavior, not to verify transaction boundaries of a business service.
 
 ```java
 package com.example.library.book;
@@ -497,7 +497,7 @@ class BookRepositoryMethodsTest {
     void executesBaseQueryDefaultAndFragmentMethods() {
         Book first = books.save(new Book("01 - Commons", true));
         books.save(new Book("02 - Java", true));
-        books.save(new Book("03 - Commons nâng cao", false));
+        books.save(new Book("03 - Advanced Commons", false));
         entityManager.flush();
         entityManager.clear();
 
@@ -512,12 +512,12 @@ class BookRepositoryMethodsTest {
 
         assertThat(books.searchTitle("commons", 10))
             .extracting(Book::getTitle)
-            .containsExactly("01 - Commons", "03 - Commons nâng cao");
+            .containsExactly("01 - Commons", "03 - Advanced Commons");
     }
 
     @Test
     void defaultMethodDefinesTheMissingResultPolicy() {
-        Book removed = books.save(new Book("Sách sẽ xóa", false));
+        Book removed = books.save(new Book("Book to delete", false));
         Long id = removed.getId();
         books.deleteById(id);
         entityManager.flush();
@@ -530,73 +530,73 @@ class BookRepositoryMethodsTest {
 }
 ```
 
-Test đầu quan sát đủ bốn hành vi với dữ liệu khớp và không khớp. Test sau phân biệt hợp đồng `Optional` của phương thức cơ sở với chính sách ngoại lệ mà default method bổ sung.
+The first test observes all four behaviors with matching and non-matching data. The second test distinguishes the base method's `Optional` contract from the exception policy added by the default method.
 
-`flush` và `clear` trong đoạn JPA giúp giảm việc chỉ quan sát chính instance đã được lưu trong persistence context. Chúng không phải commit và không làm kỹ thuật này trở thành bắt buộc hoặc khả dụng ở mọi store.
+`flush` and `clear` in the JPA snippet help avoid merely observing the exact saved instance already sitting in the persistence context. They are not a commit and do not make this technique required or available on every store.
 
-Một mock trả dữ liệu đã cài sẵn có thể dùng để kiểm tra một phần logic độc lập, nhưng không chứng minh framework đã ghép `BookTitleSearchImpl`, parse derived query hoặc mapping thành công.
+A mock returning canned data can verify a slice of isolated logic, yet it does not prove the framework composed `BookTitleSearchImpl`, parsed derived queries, or succeeded in mapping.
 
-Nếu đổi sang MongoDB hoặc JDBC, cần giữ kỳ vọng nghiệp vụ phù hợp nhưng thay hạ tầng, mapping và implementation fragment. Không mang nguyên test với `EntityManager` sang store khác.
+If switching to MongoDB or JDBC, keep the appropriate business expectations while replacing the infrastructure, mapping, and fragment implementation. Do not carry an `EntityManager` test verbatim to another store.
 
-## 12. Chẩn đoán những lỗi dễ phân loại nhầm
+## 12. Diagnosing Easily Misclassified Errors
 
-| Dấu hiệu | Điều cần kiểm tra |
+| Symptom | What to inspect |
 | --- | --- |
-| Lỗi thuộc tính khi gọi một method vốn định dùng fragment | Implementation có được phát hiện, chữ ký có khớp và repository có kế thừa interface fragment không? |
-| Có class tùy biến nhưng lời gọi vẫn không đi tới nó | Class đã được ghép vào repository composition chưa, hay chỉ là một bean độc lập? |
-| `findById` không được thực thi như mong đợi | Có chữ ký thay thế hoặc fragment ghi đè hành vi cơ sở không? |
-| Default method không thay đổi theo một truy vấn khai báo mới | Có đang bỏ qua việc phương thức đã có thân Java không? Tránh gán nhiều nguồn thực thi mâu thuẫn. |
-| Một overload chạy, overload khác lỗi parser | Hai chữ ký có thật sự cùng được implementation cung cấp không? |
-| Thêm fragment làm thay đổi phương thức cũ | Có chữ ký trùng và quy tắc ưu tiên/thứ tự composition liên quan không? |
-| Fragment ghi dữ liệu nhưng auditing không như CRUD | Có đang dùng đường cập nhật trực tiếp bỏ qua vòng đời entity không? |
-| Hai lần ghi trong default method không rollback cùng nhau | Có giao dịch bao ngoài phù hợp hay đang là các ranh giới riêng? |
-| Query method chạy ở JPA nhưng không chạy ở store khác | Annotation truy vấn, keyword, kiểu kết quả và khả năng module có tương ứng không? |
+| Property error when calling a method intended to use a fragment | Was the implementation discovered, does the signature match, and does the repository extend the fragment interface? |
+| Custom class exists, yet calls never reach it | Was the class composed into the repository composition, or is it just a standalone bean? |
+| `findById` does not execute as expected | Is there a replacement signature or fragment overriding base behavior? |
+| Default method does not change for a new declared query | Are you overlooking that the method already has a Java body? Avoid assigning conflicting execution sources. |
+| One overload runs, another overload fails the parser | Are both signatures actually provided by the implementation? |
+| Adding a fragment changed an old method | Are there overlapping signatures and relevant composition precedence/order rules? |
+| Fragment writes data, yet auditing differs from CRUD | Is it using a direct update path that bypasses the entity lifecycle? |
+| Two writes in a default method do not roll back together | Is there an enclosing transaction or are they separate boundaries? |
+| Query method runs on JPA but fails on another store | Do query annotations, keywords, result types, and module capabilities align? |
 
-Một trình tự đọc lỗi có ích:
+A useful error-reading sequence:
 
-1. Xác định đúng chữ ký được gọi.
-2. Tìm nguồn hành vi dự định: cơ sở, query, default hay fragment.
-3. Kiểm tra nguồn đó đã được hạ tầng nhận diện và ghép đúng chưa.
-4. Sau đó mới xem truy vấn, mapping, transaction và lỗi store của đường thực thi ấy.
+1. Identify the exact signature being invoked.
+2. Locate the intended behavior source: base, query, default, or fragment.
+3. Verify that source was properly discovered and composed by the infrastructure.
+4. Only then inspect queries, mappings, transactions, and store errors on that execution path.
 
-Không sửa một lỗi ghép fragment bằng cách đổi tên tùy tiện tới khi parser chấp nhận. Khi tên method vô tình thành một derived query khác, ứng dụng có thể khởi động nhưng không còn chạy thuật toán dự định.
+Do not fix a fragment composition error by arbitrarily renaming the method until the parser accepts it. When a method name accidentally becomes a different derived query, the application may start up yet no longer run the intended algorithm.
 
-## 13. Bài tập phân loại
+## 13. Classification Exercises
 
-### Bài 1: phương thức thừa kế
+### Exercise 1: Inherited Methods
 
-`BookRepository` thừa kế `save` từ `CrudRepository` và `searchTitle` từ `BookTitleSearch`. Có thể gọi cả hai là phương thức cơ sở chỉ vì đều được thừa kế không?
+`BookRepository` inherits `save` from `CrudRepository` and `searchTitle` from `BookTitleSearch`. Can both be called base methods merely because both are inherited?
 
-**Gợi ý:** Không. Hãy tìm nguồn implementation. Một bên dùng cơ sở của module, bên kia cần phần triển khai fragment tùy biến.
+**Hint:** No. Look for the implementation source. One uses the module's base implementation, while the other needs a custom fragment implementation.
 
-### Bài 2: tên bắt đầu bằng `find`
+### Exercise 2: Names Starting with `find`
 
-Một interface có default method `findFeaturedBooks()` với thân gọi hai phương thức khác. Nó có bắt buộc được phân tích như derived query không?
+An interface has a default method `findFeaturedBooks()` whose body calls two other methods. Must it be parsed as a derived query?
 
-**Gợi ý:** Không. Nó có thân Java. Tên bắt đầu bằng `find` không quyết định riêng đường thực thi.
+**Hint:** No. It has a Java body. A name starting with `find` does not determine the execution path on its own.
 
-### Bài 3: query method có tên ngắn
+### Exercise 3: Query Method with a Short Name
 
-Một method `loadPublished()` không có thân nhưng có annotation truy vấn JPA hợp lệ. Vì sao không cần tên `findByPublishedTrue`?
+A method `loadPublished()` has no body but carries a valid JPA query annotation. Why is the name `findByPublishedTrue` unnecessary?
 
-**Gợi ý:** Query method có thể dùng truy vấn khai báo. Derived query chỉ là một cách xây dựng truy vấn.
+**Hint:** A query method can use a declared query. Derived queries are only one way to build a query.
 
-### Bài 4: thiếu một mối nối của fragment
+### Exercise 4: Missing One Fragment Link
 
-Có `BookTitleSearchImpl` implement đúng interface nhưng repository chính không kế thừa `BookTitleSearch`. Có nên mặc định method của fragment tự xuất hiện trên repository không?
+`BookTitleSearchImpl` implements the right interface, yet the primary repository does not extend `BookTitleSearch`. Should you assume the fragment method automatically appears on the repository?
 
-**Gợi ý:** Không. Cần hợp đồng được ghép và cấu hình nhận diện đúng; một class hiện diện trong project không tự mở rộng mọi repository.
+**Hint:** No. The contract must be composed and discovery properly configured; a class existing in the project does not automatically extend every repository.
 
-### Bài 5: thuật toán tìm kiếm động
+### Exercise 5: Dynamic Search Algorithm
 
-Yêu cầu cần nhiều điều kiện thay đổi, xử lý tham số và gọi persistence API đặc thù. Nên ưu tiên một default method rất dài hay một fragment?
+Requirements call for variable criteria, parameter processing, and store-specific persistence APIs. Should you prefer a very long default method or a fragment?
 
-**Gợi ý:** Fragment cho phép một lớp implementation và dependency rõ ràng. Vẫn xem truy vấn khai báo có đủ diễn đạt nhu cầu trước khi thêm thuật toán tùy biến.
+**Hint:** A fragment allows a dedicated implementation class and clear dependencies. Still check whether a declared query already expresses the need before adding custom algorithm code.
 
-### Bài 6: ca sử dụng ghi qua hai repository
+### Exercise 6: Write Use Case Across Two Repositories
 
-Một nghiệp vụ cập nhật sách và một đối tượng khác trong cùng ranh giới nhất quán. Chỉ đặt hai lời gọi trong default method có đủ chứng minh giao dịch đúng không?
+A business operation updates a book and another object within the same consistency boundary. Is placing the two calls in a default method enough to prove the transaction is right?
 
-**Gợi ý:** Chưa. Xác định service hoặc ranh giới giao dịch phù hợp, module hỗ trợ và kiểm tra rollback theo đúng phạm vi nghiệp vụ.
+**Hint:** Not yet. Identify an appropriate service or transaction boundary, module support, and verify rollback across the full business scope.
 
-Khi đọc một phương thức repository, hãy nối ba điều: **hợp đồng được khai báo ở đâu, ai cung cấp phần thực thi và lời gọi đi qua hạ tầng persistence nào**. Phương thức cơ sở, query method, default method và fragment có thể cùng xuất hiện trên một proxy, nhưng mỗi nhóm mang một nguồn hành vi và trách nhiệm khác nhau.
+When reading a repository method, connect three things: **where the contract is declared, who supplies the execution, and which persistence infrastructure the call passes through**. Base methods, query methods, default methods, and fragments can coexist on one proxy, yet each group carries a distinct source of behavior and responsibility.

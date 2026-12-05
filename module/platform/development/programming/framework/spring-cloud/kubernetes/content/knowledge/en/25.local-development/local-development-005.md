@@ -1,71 +1,71 @@
-# Port-forward và truy cập endpoint phục vụ kiểm chứng
+# Port-Forwarding and Accessing Endpoints for Verification
 
-Một Pod đã ở trạng thái `Running`, nhưng bạn vẫn cần biết ứng dụng Spring có trả lời HTTP không, đã nạp đúng cấu hình chưa và instance nào đang phục vụ yêu cầu. Trong phát triển cục bộ, `kubectl port-forward` tạo một đường truy cập tạm thời từ máy làm việc đến cổng TCP của Pod để trả lời những câu hỏi cụ thể đó.
+A Pod is already in the `Running` state, yet you still need to know whether the Spring application responds to HTTP, whether it loaded the right configuration, and which instance is serving the request. In local development, `kubectl port-forward` creates a temporary access path from your workstation to a Pod's TCP port to answer those specific questions.
 
-Bài học thuộc chương **Phát triển cục bộ** của module **SPRING_CLOUD_KUBERNETES**. Các ví dụ gắn việc truy cập endpoint với kiểm chứng ConfigMap, Secret, DiscoveryClient, Spring Cloud LoadBalancer và Configuration Watcher. Mục tiêu là chọn phép kiểm tra phù hợp, hiểu bằng chứng thu được và biết khi nào phải kiểm tra thêm từ bên trong cluster.
+This lesson belongs to the **Local Development** chapter of the **SPRING_CLOUD_KUBERNETES** module. The examples tie endpoint access to verifying ConfigMaps, Secrets, `DiscoveryClient`, Spring Cloud LoadBalancer, and Configuration Watcher. The goal is to pick the right check, understand the evidence gathered, and know when you must verify further from inside the cluster.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cổng cục bộ, cổng Service, `targetPort` và cổng ứng dụng.
-- Chọn đúng Pod, Deployment hoặc Service khi mở phiên chuyển tiếp.
-- Gọi endpoint nghiệp vụ và endpoint sức khỏe trên cổng tương ứng.
-- Kiểm tra quyền của người chạy lệnh, tách biệt với quyền của ServiceAccount ứng dụng.
-- Ghi nhận kết quả theo Pod và tránh kết luận quá phạm vi phép thử.
+- Distinguish the local port, Service port, `targetPort`, and application port.
+- Pick the right Pod, Deployment, or Service when opening a forwarding session.
+- Call business endpoints and health endpoints on their respective ports.
+- Check the permissions of the user running the command separately from the application ServiceAccount's permissions.
+- Record results per Pod and avoid drawing conclusions beyond the scope of the test.
 
-## 1. Đường đi của một yêu cầu qua port-forward
+## 1. Request Path Through port-forward
 
-Mô hình quan sát đơn giản:
+A simple observation model:
 
 ~~~mermaid
 flowchart LR
-    C["curl hoặc trình duyệt trên máy làm việc"] --> L["127.0.0.1:18080"]
-    L --> K["Tiến trình kubectl port-forward"]
+    C["curl or browser on workstation"] --> L["127.0.0.1:18080"]
+    L --> K["kubectl port-forward process"]
     K --> A["Kubernetes API server"]
-    A --> P["Đường chuyển tiếp đến Pod đã chọn"]
-    P --> S["Ứng dụng Spring trên cổng 8080"]
+    A --> P["Forward tunnel to selected Pod"]
+    P --> S["Spring app on port 8080"]
 ~~~
 
-Máy làm việc cần truy cập được API server bằng kubeconfig hợp lệ. Máy đó không nhất thiết phải có route trực tiếp đến Pod IP hoặc ClusterIP. Phiên chuyển tiếp phụ thuộc vào tiến trình `kubectl` và kết nối với cluster; đóng terminal hoặc mất kết nối có thể làm phiên kết thúc.
+Your workstation needs access to the API server with a valid `kubeconfig`. It does not necessarily need a direct route to Pod IPs or ClusterIPs. The forwarding session depends on the `kubectl` process and cluster connectivity; closing the terminal or losing connectivity can terminate the session.
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
 kubectl port-forward TYPE/NAME LOCAL_PORT:REMOTE_PORT
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~powershell
 kubectl -n spring-cloud-lab port-forward pod/catalog-example 18080:8080 --address 127.0.0.1
 ~~~
 
-Ở ví dụ này, `catalog-example` chỉ là tên minh họa, phải thay bằng tên Pod thực. Trình duyệt truy cập `http://127.0.0.1:18080`; tiến trình Spring bên Pod vẫn nghe cổng `8080`.
+In this example, `catalog-example` is only an illustrative name and must be replaced with an actual Pod name. The browser visits `http://127.0.0.1:18080`; the Spring process inside the Pod still listens on port `8080`.
 
-Port-forward hỗ trợ TCP. Nó không tự chuyển HTTP thành HTTPS, không đổi URL path và không bổ sung thông tin xác thực của ứng dụng. Các giới hạn giao thức và quyền truy cập được mô tả trong [hướng dẫn port-forward của Kubernetes](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/).
+Port-forward operates at the TCP level. It does not automatically convert HTTP to HTTPS, rewrite URL paths, or inject application credentials. Protocol limits and access permissions are described in the [Kubernetes port-forward guide](https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/).
 
-## 2. Chuẩn bị một tình huống kiểm chứng rõ ràng
+## 2. Setting Up a Clear Verification Scenario
 
-Các lệnh trong bài dùng PowerShell và giả định bạn đã có một ứng dụng Spring triển khai trong cluster phát triển:
+The commands in this lesson use PowerShell and assume you already have a Spring application deployed in a development cluster:
 
-| Thành phần | Giá trị dùng trong ví dụ |
+| Component | Value used in examples |
 | --- | --- |
-| Context | `docker-desktop`, thay theo cluster thực của bạn |
+| Context | `docker-desktop`, replace with your actual cluster |
 | Namespace | `spring-cloud-lab` |
 | Deployment | `catalog` |
-| Nhãn chọn Pod | `app.kubernetes.io/name=catalog` |
-| Service | `catalog`, có selector trỏ tới các Pod của ứng dụng |
-| Cổng HTTP của ứng dụng | `8080` |
-| Cổng management riêng | `8081` |
-| Cổng Service | `80`, có tên `http` |
-| Cổng trên máy làm việc | `18080` cho ứng dụng, `18081` cho management |
+| Pod selector label | `app.kubernetes.io/name=catalog` |
+| Service | `catalog`, with selector pointing to the app's Pods |
+| Application HTTP port | `8080` |
+| Dedicated management port | `8081` |
+| Service port | `80`, named `http` |
+| Ports on workstation | `18080` for application, `18081` for management |
 
-Ứng dụng cần có Web starter và Actuator để chạy các ví dụ HTTP và health. Spring Cloud Kubernetes chỉ cần cho những tính năng ứng dụng thực sự sử dụng, chẳng hạn đọc ConfigMap qua API hoặc DiscoveryClient. Riêng thao tác port-forward không yêu cầu thêm starter Spring Cloud Kubernetes vào ứng dụng.
+The application needs the Web starter and Actuator to run the HTTP and health examples. Spring Cloud Kubernetes is only required for features the application actually uses, such as reading ConfigMaps via the API or `DiscoveryClient`. Port-forwarding itself does not require adding a Spring Cloud Kubernetes starter to the application.
 
-Bài học không giả định mọi dự án đều có sẵn endpoint chẩn đoán. Mục 6 cung cấp một endpoint nhỏ để bạn bổ sung trong profile phòng thực hành nếu cần. Không gọi một đường dẫn chưa được triển khai rồi coi HTTP 404 là lỗi port-forward.
+This lesson does not assume every project already has diagnostic endpoints. Section 6 provides a small endpoint you can add in a lab profile if needed. Do not call an unimplemented path and treat HTTP 404 as a `port-forward` failure.
 
-### 2.1. Cấu hình cổng và health của ứng dụng
+### 2.1. Application Port and Health Configuration
 
-Cấu hình minh họa cho ứng dụng Spring Boot có Actuator:
+Illustrative configuration for a Spring Boot application with Actuator:
 
 ~~~yaml
 spring:
@@ -90,23 +90,23 @@ management:
         add-additional-paths: true
 ~~~
 
-Với cấu hình này, các đường dẫn dự kiến là:
+With this configuration, the expected paths are:
 
-| Đường dẫn | Cổng trong Pod | Mục đích |
+| Path | Port in Pod | Purpose |
 | --- | --- | --- |
-| `/actuator/health` | `8081` | Trạng thái health tổng hợp |
-| `/actuator/health/liveness` | `8081` | Nhóm liveness |
-| `/actuator/health/readiness` | `8081` | Nhóm readiness |
-| `/livez` | `8080` | Đường dẫn liveness bổ sung trên cổng chính |
-| `/readyz` | `8080` | Đường dẫn readiness bổ sung trên cổng chính |
+| `/actuator/health` | `8081` | Aggregated health status |
+| `/actuator/health/liveness` | `8081` | Liveness group |
+| `/actuator/health/readiness` | `8081` | Readiness group |
+| `/livez` | `8080` | Additional liveness path on main port |
+| `/readyz` | `8080` | Additional readiness path on main port |
 
-Ví dụ này dùng các thuộc tính được mô tả trong [Spring Boot Actuator — Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes). Khi áp dụng, đối chiếu với phiên bản Spring Boot của dự án. Nếu dự án đổi base path, context path, cổng hoặc quy tắc Spring Security, URL và quyền truy cập phải theo cấu hình thực.
+This example uses the properties described in [Spring Boot Actuator — Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes). When applying them, verify against your project's Spring Boot version. If your project changes the base path, context path, port, or Spring Security rules, URLs and access must match the actual configuration.
 
-Nếu ứng dụng không tách management port, bỏ `management.server.port` và truy cập các endpoint Actuator trên cổng chính. Không mở một cổng `8081` mà ứng dụng không thực sự lắng nghe.
+If the application does not separate the management port, omit `management.server.port` and access Actuator endpoints on the main port. Do not forward a port `8081` that the application is not actually listening on.
 
-### 2.2. Cổng trong Pod template và Service
+### 2.2. Ports in the Pod Template and Service
 
-Phần liên quan trong container spec của ứng dụng:
+Relevant snippet in the application's container spec:
 
 ~~~yaml
 ports:
@@ -121,9 +121,9 @@ env:
         fieldPath: metadata.name
 ~~~
 
-Khai báo `containerPort` mô tả cổng; nó không khởi động HTTP server. Ứng dụng vẫn phải bind đúng cổng theo cấu hình Spring.
+Declaring `containerPort` documents the port; it does not start an HTTP server. The application must still bind to the right port per Spring configuration.
 
-Service minh họa:
+Illustrative Service:
 
 ~~~yaml
 apiVersion: v1
@@ -141,18 +141,18 @@ spec:
       protocol: TCP
 ~~~
 
-Ở đây, `targetPort: http` tham chiếu đến cổng tên `http` trong Pod, tức `8080`. Service chỉ khai báo cổng ứng dụng; chưa khai báo cổng management.
+Here, `targetPort: http` references the port named `http` in the Pod, which is `8080`. The Service declares only the application port; it does not declare the management port.
 
-## 3. Chốt context, namespace và quyền truy cập
+## 3. Locking Context, Namespace, and Permissions
 
-### 3.1. Kiểm tra đúng cluster trước khi mở phiên
+### 3.1. Verify the Right Cluster Before Opening a Session
 
 ~~~powershell
 kubectl config current-context
 kubectl config get-contexts
 ~~~
 
-Sau khi xác định context phát triển, khai báo rõ:
+Once you identify your development context, declare it explicitly:
 
 ~~~powershell
 $kubeContext = "docker-desktop"
@@ -163,22 +163,22 @@ kubectl --context $kubeContext -n $namespace get service/catalog -o yaml
 kubectl --context $kubeContext -n $namespace get pods -l app.kubernetes.io/name=catalog -o wide
 ~~~
 
-Thay `docker-desktop` nếu cluster của bạn có tên khác. Trong các terminal chạy lệnh Kubernetes tiếp theo, khai báo lại hai biến này. Biến PowerShell không tự được chia sẻ giữa các cửa sổ terminal.
+Replace `docker-desktop` if your cluster has a different name. In any subsequent terminals running Kubernetes commands, declare these two variables again. PowerShell variables are not shared automatically across terminal windows.
 
-Việc gắn `--context` và `-n` vào lệnh giúp phiên kiểm chứng không phụ thuộc vào một lần đổi context mặc định ở cửa sổ khác.
+Passing `--context` and `-n` to commands keeps your verification session independent of switching the default context in another window.
 
-### 3.2. Phân biệt hai danh tính Kubernetes
+### 3.2. Distinguishing Two Kubernetes Identities
 
-Có hai luồng quyền độc lập:
+There are two independent permission flows:
 
-| Luồng | Danh tính | Quyền liên quan |
+| Flow | Identity | Related permissions |
 | --- | --- | --- |
-| Máy làm việc mở port-forward | Người dùng hoặc danh tính trong kubeconfig | Đọc tài nguyên đích và truy cập `pods/portforward` |
-| Ứng dụng gọi Kubernetes API | ServiceAccount của Pod, khi ứng dụng dùng danh tính đó | Đọc/theo dõi đúng ConfigMap, Secret, Service hoặc EndpointSlice cần thiết |
+| Workstation opening `port-forward` | User or identity in `kubeconfig` | Read the target resource and access `pods/portforward` |
+| Application calling Kubernetes API | Pod's ServiceAccount, when the app uses that identity | Read/watch the exact ConfigMaps, Secrets, Services, or EndpointSlices needed |
 
-Bạn mở được tunnel không có nghĩa ServiceAccount ứng dụng được phép đọc ConfigMap. Ngược lại, ứng dụng đọc được Secret không chứng minh tài khoản của bạn có quyền port-forward.
+Being able to open a tunnel does not mean the application's ServiceAccount is allowed to read ConfigMaps. Conversely, the application being able to read a Secret does not prove your user account has `port-forward` permissions.
 
-Kiểm tra quyền của danh tính đang dùng:
+Check permissions for the active identity:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace auth can-i get pods
@@ -189,98 +189,98 @@ kubectl --context $kubeContext -n $namespace auth can-i create pods --subresourc
 kubectl --context $kubeContext -n $namespace auth can-i get pods --subresource=portforward
 ~~~
 
-Các kiểm tra đọc Service hoặc Deployment tương ứng với cách chọn tài nguyên ở mục 4. Tùy giao thức và phiên bản client/server, cần chú ý cả quyền `get` và `create` trên subresource. Kubernetes đã bổ sung kiểm tra quyền `create` cho yêu cầu WebSocket của các subresource tương tác; không suy rằng quyền `get` luôn đủ. Xem [thay đổi kiểm tra quyền port-forward của Kubernetes](https://github.com/kubernetes/kubernetes/pull/134577) và [cú pháp kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+Checking read access on Services or Deployments corresponds to how you select the target resource in Section 4. Depending on protocol and client/server versions, check both `get` and `create` permissions on the subresource. Kubernetes added `create` permission checks for WebSocket requests on interactive subresources; do not assume `get` alone is always enough. See [Kubernetes port-forward permission check change](https://github.com/kubernetes/kubernetes/pull/134577) and [kubectl auth can-i syntax](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Nếu nhận `Forbidden`, xem chính xác tài nguyên, namespace và verb trong thông báo rồi sửa Role/RoleBinding theo phạm vi được cấp. Không thêm quyền đọc Secret chỉ để giải quyết lỗi mở tunnel. Quyền xem log hoặc EndpointSlice, nếu dùng ở các bước sau, cũng là quyền đọc riêng.
+If you receive `Forbidden`, inspect the exact resource, namespace, and verb in the message and update the Role/RoleBinding within your allowed scope. Do not add Secret read permissions just to resolve a tunnel-opening failure. Viewing logs or EndpointSlices, if used in later steps, also requires separate read permissions.
 
-## 4. Chọn tài nguyên đích và hiểu ánh xạ cổng
+## 4. Choosing the Target Resource and Understanding Port Mapping
 
-### 4.1. Chọn một Pod cụ thể để kết quả có danh tính rõ ràng
+### 4.1. Target a Specific Pod for Unambiguous Identity
 
-Liệt kê Pod rồi nhập tên chính xác:
+List Pods and enter the exact name:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace get pods -l app.kubernetes.io/name=catalog -o wide
 
-$podName = Read-Host "Nhap chinh xac ten Pod catalog can kiem chung"
+$podName = Read-Host "Enter exact catalog Pod name to verify"
 kubectl --context $kubeContext -n $namespace get pod $podName -o wide
 kubectl --context $kubeContext -n $namespace wait --for=condition=Ready "pod/$podName" --timeout=120s
 ~~~
 
-Lệnh `wait` hữu ích khi mục tiêu là kiểm tra một instance sẵn sàng. Nếu bạn đang điều tra Pod chưa Ready, vẫn có thể thử port-forward khi Pod và tiến trình cho phép, nhưng phải ghi rõ tình trạng đó.
+`wait` is useful when your goal is testing a ready instance. If you are investigating a Pod that is not Ready yet, you can still attempt `port-forward` if the Pod and process allow it, as long as you explicitly note that condition.
 
-Trong terminal A:
+In terminal A:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace port-forward "pod/$podName" 18080:8080 18081:8081 --address 127.0.0.1
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 Forwarding from 127.0.0.1:18080 -> 8080
 Forwarding from 127.0.0.1:18081 -> 8081
 ~~~
 
-Giữ terminal A đang chạy. Dùng terminal B để gửi HTTP request. Dòng `Forwarding from` cho biết listener đã được tạo; bạn vẫn cần gửi yêu cầu để kiểm tra ứng dụng ở phía sau.
+Keep terminal A running. Use terminal B to send HTTP requests. The `Forwarding from` line indicates the listener was created; you still need to send requests to test the application behind it.
 
-### 4.2. Chọn Deployment khi chỉ cần một instance để thử nhanh
+### 4.2. Target a Deployment When You Only Need One Instance for a Quick Test
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace port-forward deployment/catalog 18080:8080 18081:8081 --address 127.0.0.1
 ~~~
 
-Kubectl chọn một Pod phù hợp. Phiên không luân phiên qua mọi replica. Khi Pod đã chọn kết thúc, bạn cần chạy lại lệnh; không coi đây là cơ chế tự chuyển sang replica khác. Hành vi chọn Pod và kết thúc phiên được nêu trong [tham chiếu kubectl port-forward](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
+`kubectl` picks one matching Pod. The session does not round-robin across replicas. When the chosen Pod terminates, you must rerun the command; do not treat this as automatic failover to another replica. Pod selection and session termination behavior are documented in the [kubectl port-forward reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_port-forward/).
 
-Khi cần điều tra một replica lệch cấu hình, hãy dùng tên Pod cụ thể và kiểm tra trường `pod` trong phản hồi chẩn đoán.
+When investigating a replica with drifted configuration, target a specific Pod name and check the `pod` field in the diagnostic response.
 
-### 4.3. Chọn Service và dùng cổng của Service
+### 4.3. Target a Service and Use the Service Port
 
-Với Service ở mục 2:
+With the Service in Section 2:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace port-forward service/catalog 18080:http --address 127.0.0.1
 ~~~
 
-Hoặc:
+Or:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace port-forward service/catalog 18080:80 --address 127.0.0.1
 ~~~
 
-Hai lệnh là phương án thay thế, không chạy đồng thời trên cùng cổng local.
+These two commands are alternatives; do not run both simultaneously on the same local port.
 
-| Thành phần ánh xạ | Giá trị |
+| Mapping component | Value |
 | --- | --- |
-| Cổng trên máy làm việc | `18080` |
-| Cổng được chọn trên Service | `http`, có `port: 80` |
-| Cổng đích trong Pod đã chọn | `targetPort: http`, tương ứng `8080` |
+| Port on workstation | `18080` |
+| Selected port on Service | `http`, with `port: 80` |
+| Target port in selected Pod | `targetPort: http`, corresponding to `8080` |
 
-Với `service/catalog`, không thay cổng phía phải bằng `8080` chỉ vì Spring nghe `8080`: Service trong ví dụ không có `port: 8080`. Tương tự, `18081:8081` qua Service này không hợp lệ vì Service chưa khai báo cổng management. Muốn kiểm tra management, dùng Pod hoặc Deployment như trên.
+With `service/catalog`, do not replace the right-hand port with `8080` just because Spring listens on `8080`: the Service in this example has no `port: 8080`. Likewise, `18081:8081` through this Service is invalid because the Service does not declare the management port. To test management, target a Pod or Deployment as shown above.
 
-Port-forward đến Service dùng thông tin Service để chọn Pod và ánh xạ cổng; nó không gửi yêu cầu qua ClusterIP như một client trong cluster. Do đó, phép thử này chưa kiểm chứng đường đi qua Service, DNS hoặc sự phân phối tải giữa các backend.
+Port-forwarding to a Service uses Service metadata to pick a Pod and map the port; it does not route requests through `ClusterIP` like an in-cluster client does. Therefore, this test does not verify Service routing, DNS, or load distribution across backends.
 
-Service không có selector và `ExternalName` không phù hợp với cách chọn Pod này. Giới hạn đó được giải thích trong [Kubernetes — Service không có selector](https://kubernetes.io/docs/concepts/services-networking/service/#services-without-selectors).
+Services without selectors and `ExternalName` Services do not work with this Pod selection approach. That limitation is explained in [Kubernetes — Services without selectors](https://kubernetes.io/docs/concepts/services-networking/service/#services-without-selectors).
 
-### 4.4. Dùng một cổng local khác hoặc để kubectl chọn
+### 4.4. Using Another Local Port or Letting kubectl Pick One
 
-Nếu `18080` đã bị dùng, có thể đổi:
+If `18080` is already in use, you can change it:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace port-forward "pod/$podName" 28080:8080 --address 127.0.0.1
 ~~~
 
-Hoặc để kubectl chọn một cổng local còn trống:
+Or let `kubectl` pick a free local port:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace port-forward "pod/$podName" :8080 --address 127.0.0.1
 ~~~
 
-Đọc cổng thực trong đầu ra rồi dùng đúng URL tương ứng. Không giữ nguyên `18080` trong lệnh HTTP sau khi đã đổi ánh xạ.
+Read the actual port from the output and use the matching URL. Do not leave `18080` unchanged in HTTP commands after switching the mapping.
 
-## 5. Gửi HTTP request và đọc đúng tín hiệu
+## 5. Sending HTTP Requests and Reading the Right Signals
 
-Với phiên Pod ở mục 4.1 đang chạy, mở terminal B:
+With the Pod session from Section 4.1 running, open terminal B:
 
 ~~~powershell
 curl.exe --noproxy "*" --connect-timeout 3 --max-time 10 -i http://127.0.0.1:18081/actuator/health
@@ -288,9 +288,9 @@ curl.exe --noproxy "*" --connect-timeout 3 --max-time 10 -i http://127.0.0.1:180
 curl.exe --noproxy "*" --connect-timeout 3 --max-time 10 -i http://127.0.0.1:18080/readyz
 ~~~
 
-Trên Windows, dùng `curl.exe` để gọi chương trình curl, tránh nhầm với alias `curl` của một số phiên PowerShell. `--noproxy "*"` giúp các request này không đi qua HTTP proxy trên máy làm việc. Hai tùy chọn timeout giữ phép thử có thời gian chờ hữu hạn.
+On Windows, invoke `curl.exe` explicitly to avoid colliding with the PowerShell `curl` alias in some sessions. `--noproxy "*"` keeps these requests from going through a workstation HTTP proxy. Both timeout flags keep the test bounded.
 
-Một phản hồi minh họa:
+An illustrative response:
 
 ~~~http
 HTTP/1.1 200
@@ -299,34 +299,34 @@ Content-Type: application/vnd.spring-boot.actuator.v3+json
 {"status":"UP"}
 ~~~
 
-HTTP header và body thực tế có thể khác theo phiên bản và cấu hình. Điều cần kiểm tra là mã HTTP, nội dung health và endpoint thực sự được gọi.
+Actual HTTP headers and body may differ depending on version and configuration. What you need to verify is the HTTP status code, health payload, and the exact endpoint called.
 
-| Kết quả | Ý nghĩa ban đầu |
+| Result | Initial meaning |
 | --- | --- |
-| Có HTTP response | Đã có thành phần HTTP trả lời qua đường vừa mở |
-| `200` với JSON health phù hợp | Endpoint health tương ứng trả trạng thái thành công |
-| `401` hoặc `403` | Yêu cầu gặp chính sách xác thực/phân quyền HTTP |
-| `404` | Có HTTP server trả lời nhưng không tìm thấy tài nguyên theo URL đó |
-| `503` từ health endpoint | Xem trạng thái health và log; không mặc định tunnel bị hỏng |
-| Lỗi kết nối, không có HTTP status | Kiểm tra listener local, tiến trình chuyển tiếp và cổng đích |
+| An HTTP response is received | An HTTP component answered through the opened tunnel |
+| `200` with expected health JSON | The corresponding health endpoint reported success |
+| `401` or `403` | The request hit an HTTP authentication/authorization policy |
+| `404` | An HTTP server answered, but no resource matched that URL |
+| `503` from a health endpoint | Inspect health details and logs; do not assume the tunnel is broken |
+| Connection error, no HTTP status | Check local listener, forwarding process, and target port |
 
-Nếu có sidecar hoặc proxy trong Pod, một HTTP response có thể đến từ thành phần đó. Xác nhận nội dung nghiệp vụ và danh tính instance để biết yêu cầu đã đến đúng ứng dụng.
+If a Pod contains a sidecar or proxy, an HTTP response might originate from that component. Verify the business payload and instance identity to be sure the request reached the intended application.
 
-Với curl, lệnh chỉ dùng `-i` không tự coi HTTP 4xx/5xx là lỗi tiến trình. Khi cần điều kiện thất bại cho một bước kiểm tra tự động, có thể dùng:
+With `curl`, `-i` alone does not treat HTTP 4xx/5xx as a non-zero process exit. When you need a failure condition in an automated step, you can use:
 
 ~~~powershell
 curl.exe --noproxy "*" --connect-timeout 3 --max-time 10 --silent --show-error --fail http://127.0.0.1:18081/actuator/health/readiness
 
 if ($LASTEXITCODE -ne 0) {
-    throw "Khong dat phep kiem tra HTTP readiness"
+    throw "HTTP readiness check failed"
 }
 ~~~
 
-Mã thoát thành công của lệnh HTTP vẫn chưa thay thế việc kiểm tra body hoặc kết quả nghiệp vụ. Chẳng hạn một trang đăng nhập trả HTTP 200 không phải bằng chứng endpoint nghiệp vụ đã thành công.
+A zero exit code from the HTTP command still does not replace inspecting the response body or business outcome. For instance, a login page returning HTTP 200 is not proof that a business endpoint succeeded.
 
-## 6. Endpoint nhỏ để nhận diện Pod và cấu hình đã đọc
+## 6. A Small Endpoint to Identify the Pod and Loaded Configuration
 
-Một marker không nhạy cảm giúp kiểm tra “request này đến instance nào?” và “instance đó đang đọc giá trị cấu hình nào?”. Ví dụ dưới đây dùng Spring MVC và chỉ đăng ký trong profile `lab`:
+A non-sensitive marker helps answer "which instance handled this request?" and "which configuration value is that instance reading?" The example below uses Spring MVC and registers only under the `lab` profile:
 
 ~~~java
 package com.example.catalog;
@@ -363,50 +363,50 @@ public class RuntimeCheckController {
 }
 ~~~
 
-Đặt class trong package được ứng dụng component-scan, kích hoạt profile `lab` trong Pod thử nghiệm và bảo đảm Spring Security cho phép người kiểm chứng truy cập theo chính sách của ứng dụng. Khi dùng `SPRING_PROFILES_ACTIVE`, giữ cả những profile khác mà môi trường đang cần.
+Place the class in a component-scanned package, activate the `lab` profile in the test Pod, and ensure Spring Security permits the verifier to access it per your application's policy. When setting `SPRING_PROFILES_ACTIVE`, retain any other profiles required by the environment.
 
-`POD_NAME` lấy từ Downward API ở mục 2.2. Hai thuộc tính `demo.config-revision` và `demo.message` do bạn định nghĩa trong nguồn cấu hình đang thử. Ví dụ dữ liệu không nhạy cảm:
+`POD_NAME` comes from the Downward API in Section 2.2. The two properties `demo.config-revision` and `demo.message` are defined by you in the configuration source being tested. Example non-sensitive data:
 
 ~~~yaml
 demo:
   config-revision: cfg-001
-  message: Xin chao tu ConfigMap
+  message: Hello from ConfigMap
 ~~~
 
-Các giá trị này cần được ứng dụng nạp bằng cơ chế đã chọn. Có dữ liệu trong ConfigMap chưa có nghĩa Spring đã đưa dữ liệu vào `Environment`.
+These values must be loaded by the application through your chosen mechanism. Data existing inside a ConfigMap does not automatically mean Spring has loaded it into `Environment`.
 
-Nếu dự án đã cấu hình Spring Cloud Kubernetes Config để đọc qua API, kiểm tra đúng starter, namespace, tên nguồn, quyền ServiceAccount và cách import cấu hình của phiên bản đang dùng. Cơ chế Config Data sử dụng `spring.config.import: "kubernetes:"`; không chỉ thêm import mà bỏ qua các điều kiện còn lại. Xem [Spring Cloud Kubernetes — PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+If your project configures Spring Cloud Kubernetes Config to read via the API, verify the exact starter, namespace, source name, ServiceAccount permissions, and configuration import syntax for your version. The Config Data mechanism uses `spring.config.import: "kubernetes:"`; do not simply add the import while overlooking the other prerequisites. See [Spring Cloud Kubernetes — PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Gọi endpoint qua cổng ứng dụng:
+Call the endpoint on the application port:
 
 ~~~powershell
 curl.exe --noproxy "*" --connect-timeout 3 --max-time 10 -i http://127.0.0.1:18080/api/debug/runtime
 ~~~
 
-Phản hồi minh họa, trong đó tên Pod thực sẽ khác:
+Illustrative response, where the actual Pod name will differ:
 
 ~~~json
 {
   "service": "catalog",
   "pod": "catalog-7b68f9894c-2whtp",
   "configRevision": "cfg-001",
-  "message": "Xin chao tu ConfigMap"
+  "message": "Hello from ConfigMap"
 }
 ~~~
 
-Đây là mã endpoint do bài học đề xuất, không phải endpoint có sẵn của Actuator hoặc Spring Cloud Kubernetes. Nó đọc `Environment` khi nhận request. Kết quả không tự chứng minh một bean đã bind cấu hình từ trước hoặc một tài nguyên như connection pool đã được cập nhật tương ứng.
+This endpoint code is proposed by the lesson, not a built-in Actuator or Spring Cloud Kubernetes endpoint. It reads `Environment` when handling the request. The result does not by itself prove that a previously bound bean or a resource like a connection pool has been updated accordingly.
 
-Không trả về toàn bộ `Environment`, token, mật khẩu hoặc nội dung Secret. Với Secret, ưu tiên kiểm chứng hành vi cần bí mật đó, chẳng hạn một thao tác kết nối được thiết kế cho lab, rồi chỉ trả kết quả phù hợp. Một endpoint kiểm chứng không cần trở thành nơi hiển thị thông tin xác thực.
+Do not return the entire `Environment`, tokens, passwords, or Secret contents. For Secrets, prefer verifying behavior that depends on that secret, such as a lab-scoped connectivity check, and return only an appropriate status result. A verification endpoint does not need to display credentials.
 
-## 7. Kiểm chứng sức khỏe Pod theo từng lớp
+## 7. Verifying Pod Health Layer by Layer
 
-Ba câu hỏi cần tách biệt:
+Separate three questions:
 
-1. Tiến trình có đang chạy và nhận kết nối không?
-2. Ứng dụng tự đánh giá liveness/readiness ra sao?
-3. Kubernetes đang ghi nhận Pod và đưa Pod vào tập backend như thế nào?
+1. Is the process running and accepting connections?
+2. How does the application itself report liveness/readiness?
+3. How does Kubernetes record the Pod and include it in the backend set?
 
-Quan sát từ Kubernetes, trong terminal có khai báo `$kubeContext`, `$namespace` và `$podName`:
+Observe from Kubernetes in a terminal where `$kubeContext`, `$namespace`, and `$podName` are set:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace get pod $podName -o wide
@@ -415,183 +415,183 @@ kubectl --context $kubeContext -n $namespace get endpointslices -l kubernetes.io
 kubectl --context $kubeContext -n $namespace logs "pod/$podName" --all-containers=true --tail=100
 ~~~
 
-Nếu Pod có nhiều container, khi điều tra cụ thể nên chọn `-c` với đúng tên container để dễ theo dõi log. Việc đọc các tài nguyên trên cần quyền tương ứng.
+If the Pod has multiple containers, pass `-c` with the exact container name during targeted debugging so logs are easier to follow. Reading these resources requires corresponding permissions.
 
-Đối chiếu các bằng chứng:
+Cross-check the evidence:
 
-| Bằng chứng | Câu hỏi được hỗ trợ trả lời |
+| Evidence | Question it helps answer |
 | --- | --- |
-| Pod `Running` | Pod đã vào pha chạy; chưa đủ kết luận endpoint sẵn sàng |
-| Condition `Ready` và event probe | Kubernetes đang quan sát readiness của Pod ra sao |
-| `/actuator/health/readiness` | Nhóm readiness của ứng dụng đang trả gì |
-| `/readyz` trên cổng chính | Đường health bổ sung trên web server chính có trả lời không |
-| Runtime marker | Đúng Pod và giá trị mẫu đang được đọc hay chưa |
-| EndpointSlice và điều kiện của endpoint | Service đang có những backend nào, với trạng thái gì |
+| Pod `Running` | The Pod has entered the running phase; insufficient to conclude endpoints are ready |
+| `Ready` condition and probe events | How Kubernetes observes Pod readiness |
+| `/actuator/health/readiness` | What the application's readiness group returns |
+| `/readyz` on main port | Whether the additional health path on the main web server responds |
+| Runtime marker | Whether the right Pod and sample config values are being read |
+| EndpointSlice and endpoint conditions | Which backends the Service has and in what state |
 
-Nếu management chạy trên web server riêng, health ở cổng management có thể thành công dù web server chính gặp vấn đề. Đó là lý do bài học kiểm tra cả cổng chính.
+If management runs on a separate web server, health on the management port can succeed even while the main web server is malfunctioning. That is why this lesson checks the main port as well.
 
-Nội dung nhóm readiness do ứng dụng cấu hình quyết định; không mặc định nó đã kiểm tra mọi dịch vụ phụ thuộc. Phần phân nhóm và ý nghĩa health cần theo [tài liệu health của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health).
+The contents of the readiness group are determined by application configuration; do not assume it checks every downstream dependency automatically. Health grouping and semantics should follow the [Spring Boot health documentation](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health).
 
-Port-forward trực tiếp có thể truy cập một Pod chưa Ready nếu Pod và tiến trình vẫn cho phép. Vì vậy, “gọi qua localhost được” và “Pod đang đủ điều kiện nhận lưu lượng Service” là hai quan sát phải đối chiếu riêng.
+Direct `port-forward` can reach a Pod that is not Ready as long as the Pod and process allow connections. Therefore, "reachable over localhost" and "Pod is eligible to receive Service traffic" are two observations that must be checked separately.
 
-## 8. Dùng endpoint để kiểm chứng tính năng Spring Cloud Kubernetes
+## 8. Using Endpoints to Verify Spring Cloud Kubernetes Features
 
-### 8.1. ConfigMap: kiểm tra giá trị có hiệu lực
+### 8.1. ConfigMap: Verifying Effective Values
 
-Một quy trình phòng thực hành:
+A lab workflow:
 
-1. Xác định nguồn cấu hình mà ứng dụng đang đọc: API, file mount hoặc biến môi trường.
-2. Đặt marker ban đầu, chẳng hạn `cfg-001`, và ghi lại Pod đích.
-3. Gọi `/api/debug/runtime`, so sánh giá trị với mong đợi.
-4. Thay đổi cấu hình bằng quy trình của môi trường lab.
-5. Chờ hoặc tạo lại Pod theo cơ chế cập nhật đã chọn.
-6. Gọi lại, kiểm tra cả marker và tên Pod.
+1. Identify the configuration source the application reads: API, mounted file, or environment variable.
+2. Set an initial marker such as `cfg-001` and record the target Pod.
+3. Call `/api/debug/runtime` and compare values against expectations.
+4. Update the configuration using the lab environment's workflow.
+5. Wait for or recreate Pods according to the chosen update mechanism.
+6. Call again, checking both the marker and Pod name.
 
-Nếu cấu hình được cấp bằng biến môi trường lúc tạo container, đừng mong một lần sửa ConfigMap sẽ tự thay biến môi trường của container đang chạy. Nếu dùng file mount, cần phân biệt file đã thay đổi với việc Spring đã nạp lại và đối tượng nghiệp vụ đã sử dụng giá trị mới.
+If configuration is provided via environment variables at container creation, do not expect a ConfigMap edit to automatically update the environment of running containers. If using mounted files, distinguish between the file changing on disk versus Spring reloading it and business objects adopting the new value.
 
-Giả sử health là `UP` nhưng `configRevision` vẫn `unset`: trước hết kiểm tra tên thuộc tính, nguồn đã nạp, profile, namespace, cấu hình import và log. Thử một cổng local khác không giải quyết việc thiếu property source.
+Suppose health is `UP` while `configRevision` stays `unset`: first check property names, loaded sources, active profiles, namespace, import configuration, and logs. Trying a different local port will not fix a missing property source.
 
-### 8.2. Secret: kiểm tra hành vi, không in nội dung
+### 8.2. Secret: Verify Behavior, Do Not Print Contents
 
-Ví dụ ứng dụng cần một Secret để kết nối tới dịch vụ phụ thuộc. Kết quả mong đợi có thể là thao tác nghiệp vụ đọc một bản ghi thử nghiệm thành công hoặc health indicator phù hợp báo kết nối hoạt động.
+Suppose an application needs a Secret to connect to a downstream service. The expected outcome could be a business operation successfully reading a test record or a dedicated health indicator reporting the connection is up.
 
-Không dùng response chứa mật khẩu làm bằng chứng. Cũng cần phân biệt:
+Do not use responses containing passwords as proof. Also distinguish:
 
-- Người dùng máy làm việc có mở được port-forward hay không.
-- Ứng dụng có nhận được Secret qua cơ chế đã thiết kế hay không.
-- Thông tin xác thực đó có còn được hệ thống đích chấp nhận hay không.
+- Whether the workstation user can open `port-forward`.
+- Whether the application received the Secret via the designed mechanism.
+- Whether those credentials are still accepted by the target system.
 
-Một lỗi `Forbidden` trong log Kubernetes client của ứng dụng thuộc luồng API và ServiceAccount. HTTP 403 mà bạn nhận từ endpoint ứng dụng cần được điều tra trong luồng HTTP tương ứng; hai lỗi có thể có nguyên nhân hoàn toàn khác nhau.
+A `Forbidden` error in the application's Kubernetes client logs belongs to the API and ServiceAccount flow. An HTTP 403 you receive from an application endpoint must be investigated in the application's HTTP flow; the two errors can have completely unrelated causes.
 
-### 8.3. DiscoveryClient: tìm được địa chỉ chưa chắc gọi được
+### 8.3. DiscoveryClient: Finding an Address Does Not Mean You Can Call It
 
-Spring Cloud Kubernetes DiscoveryClient có thể trả về instance hoặc endpoint trong mạng cluster. Xem [Spring Cloud Kubernetes — DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes `DiscoveryClient` can return instances or endpoints on the cluster network. See [Spring Cloud Kubernetes — DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Một ứng dụng Spring chạy trực tiếp trên laptop có thể gọi Kubernetes API thành công nhưng không có route tới Pod IP mà DiscoveryClient trả về. Port-forward một Pod không viết lại danh sách instance và không tạo route cho mọi Pod IP.
+A Spring application running directly on a laptop might call the Kubernetes API successfully yet have no route to the Pod IPs returned by `DiscoveryClient`. Port-forwarding a single Pod does not rewrite the instance list or create routes to every Pod IP.
 
-Vì vậy, cần xác định ứng dụng gọi downstream đang chạy ở đâu:
+Therefore, clarify where the downstream-calling application runs:
 
-- Nếu caller chạy trong cluster, mở port-forward vào caller rồi gọi endpoint của caller có thực hiện lời gọi downstream. Request downstream vẫn xuất phát từ Pod caller.
-- Nếu caller chạy trên laptop, dùng base URL local được cấu hình rõ cho bài thử hoặc một môi trường phát triển có kết nối mạng phù hợp.
-- Khi thay downstream bằng URL local, ghi rõ phép thử đang kiểm tra đường gọi với URL đó; chưa đủ chứng minh cơ chế chọn instance từ DiscoveryClient.
+- If the caller runs in-cluster, `port-forward` to the caller and call the caller endpoint that triggers the downstream call. The downstream request still originates from the caller Pod.
+- If the caller runs on a laptop, use an explicitly configured local base URL for the test or a development environment with appropriate network connectivity.
+- When substituting downstream with a local URL, state clearly that the test checks the call path to that URL; it does not prove `DiscoveryClient` instance selection.
 
-### 8.4. Spring Cloud LoadBalancer: mở tunnel vào đúng phía cần kiểm tra
+### 8.4. Spring Cloud LoadBalancer: Tunnel to the Side You Want to Test
 
-Giả sử luồng nghiệp vụ là:
+Suppose the business flow is:
 
 ~~~text
-caller-service -> Spring Cloud LoadBalancer -> một instance catalog
+caller-service -> Spring Cloud LoadBalancer -> a catalog instance
 ~~~
 
-Nếu port-forward thẳng vào `catalog`, bạn đã đến backend và chưa thực hiện đoạn chọn instance của caller.
+If you `port-forward` straight to `catalog`, you land on the backend and bypass the caller's instance selection step.
 
-Để kiểm chứng hành vi của caller, mở phiên vào Pod caller, gọi endpoint nghiệp vụ của caller, rồi đối chiếu log hoặc marker backend được trả về. Chỉ thực hiện cách này khi endpoint đó thực sự dùng client đã cấu hình load balancing.
+To verify the caller's behavior, open a forwarding session to the caller Pod, call the caller's business endpoint, and cross-check logs or the backend marker returned. Only rely on this approach when that endpoint actually uses a load-balanced client.
 
-Ngay cả khi gửi nhiều request, không bắt buộc quan sát được sự xen kẽ hoàn hảo giữa mọi replica. Chiến lược cân bằng, cache danh sách instance, retry và số backend hợp lệ đều ảnh hưởng kết quả. Cần đọc cấu hình thực tế và dùng bằng chứng ở caller.
+Even across multiple requests, observing strict round-robin alternation across every replica is not guaranteed. Load-balancing strategy, instance list caching, retries, and healthy backend count all influence results. Inspect the actual configuration and collect evidence on the caller side.
 
-Spring Cloud Kubernetes hỗ trợ các chế độ load balancing `POD` và `SERVICE`; hai chế độ có đường gọi khác nhau. Đối chiếu [Spring Cloud Kubernetes — LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html) trước khi đặt kỳ vọng cho phép thử. Port-forward không chuyển đổi một chế độ thành chế độ còn lại.
+Spring Cloud Kubernetes supports `POD` and `SERVICE` load-balancing modes, which take different call paths. Check [Spring Cloud Kubernetes — LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html) before setting expectations for the test. `port-forward` does not convert one mode into the other.
 
-### 8.5. Configuration Watcher: quan sát việc cập nhật ở từng instance
+### 8.5. Configuration Watcher: Observing Updates on Each Instance
 
-Port-forward là kênh quan sát thuận tiện khi thử Configuration Watcher, nhưng không làm thay công việc của watcher.
+`port-forward` is a convenient observation channel when testing Configuration Watcher, but it does not perform the watcher's job.
 
-Một phép thử có ý nghĩa:
+A meaningful test:
 
-1. Ghi Pod UID và marker cấu hình hiện tại.
-2. Thay ConfigMap lab bằng marker mới qua quy trình được phép.
-3. Quan sát log watcher, thời điểm phát hiện thay đổi và kết quả thông báo.
-4. Gọi lại endpoint của từng Pod, xác nhận marker thay đổi theo cơ chế ứng dụng hỗ trợ.
-5. Kiểm tra chức năng sử dụng cấu hình, đồng thời xem Pod có bị thay thế hay không.
+1. Record the Pod UID and current configuration marker.
+2. Update the lab ConfigMap with a new marker via an authorized workflow.
+3. Observe watcher logs, change detection timing, and notification delivery results.
+4. Call the endpoint on each Pod again to confirm the marker changed according to the mechanism the app supports.
+5. Verify the feature using that configuration, while checking whether the Pod was replaced.
 
-Nếu chỉ dùng một phiên `port-forward deployment/catalog`, bạn đang quan sát một Pod. Kết quả đó không đủ kết luận mọi replica đã cập nhật.
+If you only use a single `port-forward deployment/catalog` session, you are observing one Pod. That result is insufficient to conclude all replicas updated.
 
-Không gọi thủ công endpoint refresh rồi dùng kết quả ấy làm bằng chứng watcher đã tự gửi thông báo. Nếu phép thử cần refresh thủ công, ghi rõ đó là một phép thử riêng.
+Do not call the refresh endpoint manually and use that result as evidence that the watcher delivered the notification automatically. If a test requires manual refresh, record it clearly as a separate test.
 
-Watcher cần cấu hình theo dõi, quyền truy cập và cơ chế thông báo phù hợp với phiên bản đang dùng. Nếu dùng refresh qua HTTP, endpoint đích phải được cho phép và truy cập được từ watcher. Chỉ mở `health` như ví dụ đầu bài chưa làm `refresh` xuất hiện. Xem [Spring Cloud Kubernetes — Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+The watcher requires watch configuration, access permissions, and a notification mechanism suited to the version in use. If using HTTP-based refresh, the target endpoint must be enabled and reachable by the watcher. Exposing only `health` as in the opening example does not expose `refresh`. See [Spring Cloud Kubernetes — Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Bạn không cần cài watcher chỉ để kiểm tra một ứng dụng nhận cấu hình lúc khởi động. Chọn tính năng dựa trên hành vi cần triển khai và kiểm chứng.
+You do not need to install the watcher just to verify an application loads configuration at startup. Choose features based on the behavior you actually need to deploy and verify.
 
-## 9. Chẩn đoán lỗi theo nơi phát sinh
+## 9. Troubleshooting by Origin
 
-Đi từ phía máy làm việc đến ứng dụng sẽ dễ khoanh vùng hơn việc thay nhiều cấu hình cùng lúc.
+Working outward from the workstation toward the application isolates issues faster than changing multiple settings at once.
 
-| Triệu chứng | Kiểm tra tiếp | Cách xử lý phù hợp |
+| Symptom | Check next | Appropriate remediation |
 | --- | --- | --- |
-| `address already in use` | Cổng local có tiến trình khác đang nghe | Dừng đúng phiên cũ hoặc chọn cổng local khác |
-| `Forbidden` khi mở tunnel | Danh tính kubeconfig, namespace, tài nguyên và verb bị từ chối | Sửa quyền port-forward đúng phạm vi |
-| Không tìm thấy Pod hoặc Service | Context, namespace và tên tài nguyên | Liệt kê lại trong đúng cluster |
-| Hết thời gian chờ Pod chạy | Trạng thái scheduling, image pull và startup | Xem Pod/event trước khi thử HTTP |
-| Service không có cổng được yêu cầu | `spec.ports`, tên cổng, `port`, `targetPort` | Dùng cổng Service đúng hoặc chuyển sang Pod |
-| `connection refused` trong terminal tunnel | Spring có nghe đúng cổng không | Kiểm tra startup log, `server.port`, `management.server.port` |
-| Tunnel đã dừng sau rollout | Pod được chọn còn tồn tại không | Chọn lại Pod, mở phiên mới và ghi danh tính mới |
-| HTTP 404 | Đúng cổng, path, profile và context path chưa | Dùng URL khớp cấu hình ứng dụng |
-| HTTP 401/403 | Spring Security hoặc proxy HTTP | Cung cấp thông tin xác thực theo cấu hình lab |
-| Health management thành công, API chính thất bại | Cổng chính, web server chính và handler nghiệp vụ | Kiểm tra trực tiếp endpoint trên cổng ứng dụng |
-| Runtime marker không đổi | Đúng Pod, nguồn cấu hình và cơ chế cập nhật chưa | Kiểm tra cấu hình có hiệu lực và refresh/rollout |
-| Pod truy cập được, client trong cluster thất bại | DNS, Service, readiness, policy và đường mạng thực | Kiểm tra từ caller trong cluster |
+| `address already in use` | Whether another process is listening on the local port | Stop the old session or pick a different local port |
+| `Forbidden` when opening tunnel | `kubeconfig` identity, namespace, resource, and denied verb | Fix `port-forward` permissions within scope |
+| Pod or Service not found | Context, namespace, and resource name | Re-list in the right cluster |
+| Timed out waiting for Pod to run | Scheduling status, image pull, and startup | Check Pod/events before trying HTTP |
+| Service lacks the requested port | `spec.ports`, port name, `port`, `targetPort` | Use the right Service port or switch to a Pod |
+| `connection refused` in tunnel terminal | Whether Spring is listening on the expected port | Check startup logs, `server.port`, `management.server.port` |
+| Tunnel exited after rollout | Whether the selected Pod still exists | Pick a new Pod, open a new session, and note the new identity |
+| HTTP 404 | Port, path, active profile, and context path | Use a URL matching application configuration |
+| HTTP 401/403 | Spring Security or HTTP proxy | Supply credentials per lab configuration |
+| Management health succeeds, main API fails | Main port, main web server, and business handlers | Inspect endpoints directly on the application port |
+| Runtime marker unchanged | Target Pod, configuration source, and update mechanism | Check effective configuration and refresh/rollout |
+| Pod reachable directly, in-cluster client fails | DNS, Service, readiness, policies, and real network path | Test from a caller inside the cluster |
 
-Nếu có quyền và cần tìm tiến trình đang dùng cổng local trên Windows:
+If you have permission and need to locate the process using a local port on Windows:
 
 ~~~powershell
 Get-NetTCPConnection -LocalPort 18080 -State Listen -ErrorAction SilentlyContinue
 ~~~
 
-Đọc `OwningProcess` và xác định đúng tiến trình trước khi dừng nó. Không cần dừng ngẫu nhiên các tiến trình Java để khắc phục một phiên port-forward trùng cổng.
+Read `OwningProcess` and identify the exact process before stopping it. Avoid randomly killing Java processes to fix a port-forward port conflict.
 
-Với lỗi kết nối API server, kiểm tra thêm VPN, proxy và kết nối kubeconfig trước khi sửa manifest ứng dụng. Với lỗi HTTP đã có status code, ưu tiên kiểm tra đường dẫn và lớp HTTP đã trả lời.
+For API server connection failures, also check VPN, proxy, and `kubeconfig` connectivity before editing application manifests. For HTTP errors that already return a status code, check the URL path and the HTTP layer that responded first.
 
-## 10. HTTP, HTTPS và phạm vi lắng nghe local
+## 10. HTTP, HTTPS, and Local Listening Scope
 
-Dùng `--address 127.0.0.1` khiến ví dụ chỉ nghe trên IPv4 loopback của máy chạy kubectl. Dùng `127.0.0.1` trong URL cũng tránh nhầm khi `localhost` được ưu tiên phân giải sang IPv6.
+Using `--address 127.0.0.1` binds the example strictly to the IPv4 loopback address of the machine running `kubectl`. Using `127.0.0.1` in URLs also avoids confusion when `localhost` resolves preferentially to IPv6.
 
-Port-forward giữ giao thức mà tiến trình đích đang dùng. Nếu ứng dụng được cấu hình TLS ở cổng `8443`, có thể mở `18443:8443`, nhưng client vẫn phải dùng HTTPS và kiểm tra chứng chỉ theo hostname phù hợp. Không đổi sang HTTP chỉ vì đích truy cập ở máy local.
+Port-forward preserves whatever protocol the target process speaks. If the application serves TLS on port `8443`, you can forward `18443:8443`, but the client must still speak HTTPS and verify the certificate against an appropriate hostname. Do not downgrade to HTTP just because access goes through localhost.
 
-Nếu cần hostname khớp chứng chỉ trong môi trường lab, curl có thể ánh xạ hostname đó về loopback bằng `--resolve`, với CA tin cậy hoặc `--cacert` tương ứng. Port-forward không tự tạo chứng chỉ cho `127.0.0.1` và không tự kết thúc TLS thay ứng dụng.
+If the certificate requires a matching hostname in a lab environment, `curl` can map that hostname to loopback with `--resolve` using a trusted CA or `--cacert`. `port-forward` does not generate certificates for `127.0.0.1` and does not terminate TLS on the application's behalf.
 
-Một listener local cũng không thay thế chính sách bảo vệ endpoint ứng dụng. Giữ endpoint chẩn đoán trong phạm vi lab, chỉ trả dữ liệu cần quan sát và đóng phiên khi kiểm chứng xong.
+A local listener also does not replace application endpoint security policies. Keep diagnostic endpoints scoped to the lab, return only needed observation data, and close the session once verification is complete.
 
-## 11. Ghi nhận bằng chứng và kết thúc phiên
+## 11. Recording Evidence and Ending the Session
 
-Một bản ghi kiểm chứng nên đủ để người khác hiểu đã thử cái gì:
+A verification record should contain enough detail for someone else to understand what was tested:
 
 ~~~text
 Context: docker-desktop
 Namespace: spring-cloud-lab
 Target: pod/catalog-7b68f9894c-2whtp
-Pod UID: gia-tri-thuc-da-doc-tu-cluster
+Pod UID: actual-value-read-from-cluster
 Forward: 127.0.0.1:18080 -> 8080; 127.0.0.1:18081 -> 8081
-Observed at: thoi-diem-thuc-hien
+Observed at: execution-timestamp
 Request: GET /api/debug/runtime
 Observed pod: catalog-7b68f9894c-2whtp
 Observed configRevision: cfg-001
 Readiness: HTTP 200, status UP
-Business check: ten-phep-thu-va-ket-qua-thuc
-Scope: instance da-chon, qua-port-forward
+Business check: test-name-and-actual-result
+Scope: selected-instance, via-port-forward
 ~~~
 
-Các giá trị trên minh họa cấu trúc ghi nhận, không phải kết quả đã chạy trên cluster của bạn.
+The values above illustrate the record structure, not results executed on your cluster.
 
-Có thể đọc UID và image đã khai báo của Pod:
+You can read the Pod's UID and declared images with:
 
 ~~~powershell
 kubectl --context $kubeContext -n $namespace get pod $podName -o 'jsonpath={.metadata.uid}'
 kubectl --context $kubeContext -n $namespace get pod $podName -o 'jsonpath={.spec.containers[*].image}'
 ~~~
 
-Khi kết thúc, nhấn **Ctrl+C** trong từng terminal đang chạy port-forward. Gửi lại request với timeout ngắn để xác nhận đường truy cập đó đã đóng. Nếu cổng vẫn trả lời, kiểm tra xem còn phiên chuyển tiếp hoặc tiến trình khác đang nghe hay không. Đóng tunnel không xóa Deployment, Service, Pod hay dữ liệu ứng dụng.
+When done, press **Ctrl+C** in each terminal running `port-forward`. Send a follow-up request with a short timeout to confirm that access path is closed. If the port still responds, check whether another forwarding session or process is still listening. Closing the tunnel does not delete Deployments, Services, Pods, or application data.
 
-## 12. Bài thực hành
+## 12. Hands-On Exercise
 
-Thực hiện trong cluster phát triển đã chuẩn bị:
+Run these steps in your prepared development cluster:
 
-1. Ghi context, namespace, tên Pod và UID.
-2. Mở một phiên chuyển tiếp hai cổng của Pod.
-3. Gọi health, readiness, `/readyz` và endpoint runtime nếu đã bổ sung.
-4. Đối chiếu Pod trong response với Pod đã chọn.
-5. Dừng phiên, mở lại qua Service bằng cổng tên `http`, rồi giải thích ánh xạ `18080 -> 80 -> 8080` về mặt lựa chọn cổng.
-6. Giải thích vì sao truy cập management qua Service hiện tại chưa thực hiện được, dù Pod có cổng `8081`.
-7. Nếu có hai replica, mở hai phiên vào hai Pod bằng các cổng local khác nhau và so sánh marker cấu hình.
-8. Nếu đang học watcher, thực hiện một thay đổi ConfigMap lab và ghi nhận kết quả của từng instance theo mục 8.5.
-9. Dừng mọi phiên port-forward đã mở.
+1. Record context, namespace, Pod name, and UID.
+2. Open a forwarding session covering both Pod ports.
+3. Call health, readiness, `/readyz`, and the runtime endpoint if added.
+4. Match the Pod in the response against the selected Pod.
+5. Stop the session, reopen via the Service using port name `http`, and explain the `18080 -> 80 -> 8080` mapping in terms of port selection.
+6. Explain why management cannot currently be accessed through the Service even though the Pod has port `8081`.
+7. If there are two replicas, open two sessions to the two Pods on different local ports and compare configuration markers.
+8. If studying the watcher, make a lab ConfigMap change and record results from each instance per Section 8.5.
+9. Stop all open `port-forward` sessions.
 
-Bài thực hành đạt mục tiêu khi bạn đưa ra được URL đúng, xác định được instance đã trả lời và giải thích được phạm vi bằng chứng. Với một tính năng cần lưu lượng giữa các dịch vụ, bổ sung phép thử từ caller trong cluster để xác nhận phần đường đi mà port-forward chưa quan sát.
+The exercise succeeds when you can provide the right URLs, identify which instance responded, and explain the scope of your evidence. For features requiring service-to-service traffic, add a test from an in-cluster caller to verify the network path that `port-forward` does not observe.

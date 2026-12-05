@@ -1,22 +1,22 @@
-# API package là cổng truy cập mặc định
+# The API Package Is the Default Entry Point
 
-Trong Spring Modulith, package gốc của một application module là nơi công bố API mặc định. Module khác có thể phụ thuộc vào các kiểu được công khai trong package này. Những package con như `internal`, `persistence` hoặc `web` được xem là phần triển khai nội bộ theo quy ước mặc định, dù các class trong đó có thể khai báo `public` theo quy tắc của Java.
+In Spring Modulith, the root package of an application module is where its default API is exposed. Other modules can depend on the public types in this package. Subpackages such as `internal`, `persistence`, or `web` are treated as internal implementation by default convention, even if the classes inside them are declared `public` according to Java rules.
 
-Quy ước này tạo ra một cổng truy cập dễ nhận biết: muốn sử dụng năng lực của module, hãy tìm API ở package gốc trước. Nếu một package con cần được công bố riêng, hãy đánh dấu nó bằng named interface. Nhờ vậy, nhóm có thể phân biệt hợp đồng mà module cam kết cung cấp với những chi tiết có thể thay đổi bên trong.
+This convention establishes an easily recognizable entry point: to use a module's capabilities, look for the API in its root package first. If a subpackage needs to be exposed separately, mark it with a named interface. As a result, the team can distinguish the contract that the module commits to providing from internal details that may change.
 
-## 1. Package gốc là API mặc định của module
+## 1. The Root Package Is the Module's Default API
 
-Giả sử ứng dụng có package gốc `com.acme.shop`. Theo quy ước phát hiện module mặc định, mỗi package con trực tiếp như `inventory`, `order` hoặc `payment` là một application module.
+Suppose the application has the root package `com.acme.shop`. According to the default module detection convention, each direct subpackage such as `inventory`, `order`, or `payment` is an application module.
 
-Package gốc của module `inventory` là:
+The root package of the `inventory` module is:
 
 ~~~text
 com.acme.shop.inventory
 ~~~
 
-Đây là **base package** của module. Spring Modulith xem các kiểu nằm trực tiếp trong package này là phần API mặc định của module, miễn là chúng có khả năng truy cập phù hợp theo Java, thường là kiểu `public`.
+This is the module's **base package**. Spring Modulith considers types located directly in this package to be part of the module's default API, provided they have appropriate Java visibility, typically `public` types.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 com.acme.shop
@@ -37,42 +37,42 @@ com.acme.shop
         └── PlaceOrderService.java
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- `inventory` là module nghiệp vụ.
-- `InventoryManagement`, `ReserveStockCommand` và `ReservationResult` nằm trong base package, nên tạo nên API mặc định.
-- `inventory.internal`, `inventory.persistence` và `inventory.web` là các package con nội bộ theo mặc định.
-- `order` sử dụng API của `inventory` thông qua package gốc.
+- `inventory` is a business module.
+- `InventoryManagement`, `ReserveStockCommand`, and `ReservationResult` reside in the base package, forming the default API.
+- `inventory.internal`, `inventory.persistence`, and `inventory.web` are internal subpackages by default.
+- `order` uses the API of `inventory` through its root package.
 
-Không cần tạo thêm một thư mục `api` bên trong module chỉ để Spring Modulith nhận diện API mặc định. Chính base package đã đóng vai trò đó.
+There is no need to create an extra `api` folder inside the module just for Spring Modulith to recognize the default API. The base package itself already serves that role.
 
-## 2. API kiến trúc và khả năng truy cập của Java
+## 2. Architectural API and Java Accessibility
 
-Java và Spring Modulith giải quyết hai lớp quy tắc khác nhau.
+Java and Spring Modulith address two different layers of rules.
 
-**Java visibility** quyết định mã nguồn có thể tham chiếu một kiểu hoặc thành viên hay không. Một class `public` trong package con có thể được import từ package khác nếu class và các thành viên cần dùng có visibility phù hợp.
+**Java visibility** determines whether source code can reference a type or member. A `public` class in a subpackage can be imported from another package if the class and the required members have appropriate visibility.
 
-**Module API visibility** quyết định kiểu đó có được xem là hợp đồng công khai giữa các application module hay không. Theo quy ước đóng gói mặc định, package gốc là API; package con vẫn là nội bộ, kể cả khi class bên trong được khai báo `public`.
+**Module API visibility** determines whether that type is considered part of the public contract between application modules. Under the default encapsulation convention, the root package is the API; subpackages remain internal, even when classes inside are declared `public`.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.acme.shop.inventory.internal;
 
 public class StockRepository {
-    // Chi tiết truy cập dữ liệu của module inventory.
+    // Data access details of the inventory module.
 }
 ~~~
 
-Một class khác về mặt Java có thể import `StockRepository`. Tuy nhiên, nếu class đó thuộc module `order`, dependency này đi vào package nội bộ của `inventory` và vi phạm ranh giới kiến trúc mặc định.
+At the Java level, another class can import `StockRepository`. However, if that class belongs to the `order` module, this dependency reaches into an internal package of `inventory` and violates the default architectural boundary.
 
-Spring Modulith phát hiện loại dependency này khi kiểm tra cấu trúc module. Nó không thay đổi compiler của Java và không ngăn câu lệnh import được biên dịch ngay từ đầu. Vì vậy, cần chạy kiểm tra kiến trúc trong bộ kiểm thử để phát hiện những tham chiếu xuyên qua ranh giới.
+Spring Modulith detects this kind of dependency when verifying the module structure. It does not alter the Java compiler and does not prevent the import statement from compiling in the first place. Therefore, you need to run architecture verification in the test suite to detect references crossing the boundary.
 
-Một điểm dễ nhầm khác: package con không phải package con theo nghĩa visibility của Java. `com.acme.shop.inventory` và `com.acme.shop.inventory.internal` là hai Java package khác nhau. Thành viên package-private trong package gốc không tự động truy cập được từ package `internal`, và ngược lại.
+Another common point of confusion: a subpackage is not a "subpackage" in terms of Java visibility. `com.acme.shop.inventory` and `com.acme.shop.inventory.internal` are two distinct Java packages. Package-private members in the root package are not automatically accessible from the `internal` package, and vice versa.
 
-## 3. Thiết kế API nhỏ trong base package
+## 3. Designing a Minimal API in the Base Package
 
-Hãy đưa vào base package những kiểu mà module khác thực sự cần để yêu cầu một hành vi hoặc hiểu kết quả của hành vi đó. Ví dụ, module `inventory` công bố thao tác giữ hàng:
+Place in the base package only the types that other modules genuinely need in order to request a behavior or understand its outcome. For example, the `inventory` module exposes a stock reservation operation:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -83,7 +83,7 @@ public interface InventoryManagement {
 }
 ~~~
 
-Lệnh và kết quả cũng thuộc hợp đồng công khai:
+The command and result also belong to the public contract:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -99,9 +99,9 @@ public record ReservationResult(String reservationId, boolean accepted) {
 }
 ~~~
 
-API mô tả ý định nghiệp vụ: module khác yêu cầu giữ một số lượng sản phẩm và nhận kết quả. Nó không tiết lộ module dùng JPA, JDBC, cache hay một cơ chế lưu trữ cụ thể.
+The API expresses business intent: another module requests to reserve a quantity of a product and receives a result. It does not reveal whether the module uses JPA, JDBC, caching, or a specific storage mechanism.
 
-Phần triển khai có thể nằm trong package `internal`:
+The implementation can reside in the `internal` package:
 
 ~~~java
 package com.acme.shop.inventory.internal;
@@ -122,17 +122,17 @@ class InventoryManagementImpl implements InventoryManagement {
 
     @Override
     public ReservationResult reserve(ReserveStockCommand command) {
-        // Kiểm tra tồn kho và lưu thông tin giữ hàng.
+        // Check stock availability and persist reservation details.
         return new ReservationResult("reservation-123", true);
     }
 }
 ~~~
 
-`InventoryManagementImpl` và `StockRepository` có thể thay đổi bên trong module mà không buộc module sử dụng phải biết chi tiết đó. API chỉ cần giữ ổn định hành vi và kiểu dữ liệu mà bên gọi dựa vào.
+`InventoryManagementImpl` and `StockRepository` can change inside the module without forcing consuming modules to know those details. The API only needs to keep the behavior and data types that callers rely on stable.
 
-## 4. Module khác đi qua API package như thế nào?
+## 4. How Do Other Modules Go Through the API Package?
 
-Module `order` cần giữ hàng khi khách tạo đơn. Nó phụ thuộc vào `InventoryManagement` và các kiểu hợp đồng trong base package:
+The `order` module needs to reserve stock when a customer places an order. It depends on `InventoryManagement` and the contract types in the base package:
 
 ~~~java
 package com.acme.shop.order.internal;
@@ -157,22 +157,22 @@ class PlaceOrderService {
         );
 
         if (!result.accepted()) {
-            throw new IllegalStateException("Không đủ hàng để tạo đơn");
+            throw new IllegalStateException("Insufficient stock to place order");
         }
     }
 }
 ~~~
 
-Dependency có hướng rõ ràng:
+The dependency has a clear direction:
 
 ~~~text
 order.internal.PlaceOrderService
               |
-              | gọi API công khai
+              | calls public API
               v
 inventory.InventoryManagement
               |
-              | được triển khai bởi
+              | implemented by
               v
 inventory.internal.InventoryManagementImpl
               |
@@ -180,59 +180,59 @@ inventory.internal.InventoryManagementImpl
 inventory.internal.StockRepository
 ~~~
 
-Module `order` biết hợp đồng `InventoryManagement`. Spring container có thể inject implementation tương ứng khi khởi tạo ứng dụng, nhưng mã của `order` không cần import implementation hoặc repository nội bộ của `inventory`.
+The `order` module knows the `InventoryManagement` contract. The Spring container can inject the corresponding implementation when the application starts, while `order`'s code does not need to import the internal implementation or repository of `inventory`.
 
-Việc sử dụng interface là một lựa chọn thiết kế phù hợp khi muốn tách hợp đồng khỏi triển khai. API mặc định không bắt buộc mọi kiểu phải là Java interface; một class hoặc record `public` trong base package cũng có thể là một phần API. Điều cần quản lý là hợp đồng công khai và mức độ ổn định của nó.
+Using an interface is a sound design choice when you want to decouple the contract from the implementation. The default API does not require every type to be a Java interface; a `public` class or record in the base package can also be part of the API. What needs to be managed is the public contract and its level of stability.
 
-## 5. Điều gì nên và không nên đặt trong API package?
+## 5. What Should and Should Not Be Placed in the API Package?
 
-Base package là cổng mặc định, vì vậy mỗi kiểu được đặt ở đây cần có lý do để trở thành một phần hợp đồng liên module.
+The base package is the default entry point, so every type placed here needs a clear reason to become part of the cross-module contract.
 
-| Nên cân nhắc công bố | Nên giữ nội bộ |
+| Worth considering for exposure | Keep internal |
 | --- | --- |
-| Interface mô tả thao tác nghiệp vụ | Service triển khai use case |
-| Command và result dùng trong API | Repository và adapter persistence |
-| Kiểu sự kiện module công bố | Entity ORM và mapping nội bộ |
-| Value object cần trao đổi qua ranh giới | Helper, mapper hoặc validator chỉ phục vụ triển khai |
-| Kiểu truy vấn mà module cam kết hỗ trợ | Controller hoặc lớp điều phối HTTP nếu không phải API module |
+| Interfaces describing business operations | Services implementing use cases |
+| Commands and results used in the API | Repositories and persistence adapters |
+| Event types published by the module | ORM entities and internal mappings |
+| Value objects exchanged across boundaries | Helpers, mappers, or validators serving only the implementation |
+| Query types the module commits to supporting | Controllers or HTTP orchestration classes if not a module API |
 
-Không phải mọi DTO đều cần công khai. Nếu một kiểu chỉ được dùng trong một quy trình nội bộ, hãy đặt nó trong package con phù hợp. Nếu đưa kiểu vào API, cần xem xét khả năng tương thích khi thêm, bỏ hoặc đổi trường và khi thay đổi kiểu trả về.
+Not every DTO needs to be public. If a type is only used within an internal workflow, place it in an appropriate subpackage. Once a type is added to the API, you must consider compatibility when adding, removing, or renaming fields and when changing return types.
 
-Đặc biệt, tránh để chữ ký API tham chiếu trực tiếp các kiểu triển khai nội bộ. Ví dụ, `InventoryManagement` không nên trả về `JpaStockEntity` hoặc nhận `StockRepository`. Khi đó, hợp đồng công khai sẽ phụ thuộc vào chi tiết mà module cần quyền tự thay đổi.
+In particular, avoid letting API signatures directly reference internal implementation types. For example, `InventoryManagement` should not return `JpaStockEntity` or accept `StockRepository`. Doing so makes the public contract depend on details that the module needs the freedom to change independently.
 
-## 6. Package con là internal theo mặc định
+## 6. Subpackages Are Internal by Default
 
-Spring Modulith xem các package con của base package là nội bộ nếu chúng chưa được công bố tường minh hoặc chưa được mô hình hóa theo một cách khác.
+Spring Modulith treats subpackages of the base package as internal unless they are explicitly exposed or modeled in another way.
 
-Ví dụ:
+Example:
 
 ~~~text
 com.acme.shop.inventory
-├── InventoryManagement.java       // API mặc định
-├── ReservationResult.java         // API mặc định
+├── InventoryManagement.java       // default API
+├── ReservationResult.java         // default API
 ├── internal
 │   ├── InventoryManagementImpl.java
 │   └── StockRepository.java        // internal
 ├── persistence
 │   └── JpaStockRepository.java     // internal
 └── web
-    └── InventoryController.java   // internal theo ranh giới module
+    └── InventoryController.java   // internal at module boundary
 ~~~
 
-Một controller nằm trong `inventory.web` có thể được Spring MVC đăng ký và phục vụ HTTP bình thường. Việc controller được framework sử dụng không tự biến package `web` thành API cho application module khác. API HTTP của ứng dụng và API package của module là hai hợp đồng khác nhau.
+A controller in `inventory.web` can still be registered by Spring MVC and serve HTTP requests normally. Being used by the framework does not automatically turn the `web` package into an API for other application modules. The application's HTTP API and the module's package API are two different contracts.
 
-Tương tự, class `public` trong `inventory.persistence` không tự trở thành API. Module khác vẫn nên đi qua base package hoặc giao diện được công bố rõ ràng.
+Similarly, a `public` class in `inventory.persistence` does not automatically become an API. Other modules should still go through the base package or an explicitly exposed interface.
 
-## 7. Khi nào cần công bố package con bằng Named Interface?
+## 7. When Should a Subpackage Be Exposed with a Named Interface?
 
-Có trường hợp một module cần công bố một nhóm kiểu nằm ngoài base package. Ví dụ, `inventory` có một SPI dành cho adapter hoặc module tích hợp. Khi đó, hãy dùng `@NamedInterface` trên `package-info.java` của package con:
+There are cases where a module needs to expose a group of types located outside the base package. For example, `inventory` provides an SPI for adapters or integration modules. In that case, use `@NamedInterface` on the subpackage's `package-info.java`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.inventory.spi;
 ~~~
 
-Cấu trúc lúc này:
+The structure now looks like this:
 
 ~~~text
 com.acme.shop.inventory
@@ -244,12 +244,12 @@ com.acme.shop.inventory
     └── StockReservationProvider.java
 ~~~
 
-Module `inventory` có hai vùng API được công bố:
+The `inventory` module now has two exposed API regions:
 
-- Base package `inventory`, là API mặc định không có tên riêng.
-- Named interface `inventory::spi`, là giao diện bổ sung có tên `spi`.
+- The base package `inventory`, which is the default unnamed API.
+- The named interface `inventory::spi`, which is an additional interface named `spi`.
 
-Module sử dụng có thể khai báo dependency đến named interface cụ thể. Ví dụ, tại package gốc của module `order`:
+A consuming module can declare a dependency on a specific named interface. For example, in the root package of the `order` module:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -258,7 +258,7 @@ Module sử dụng có thể khai báo dependency đến named interface cụ th
 package com.acme.shop.order;
 ~~~
 
-Khai báo này phù hợp nếu `order` chỉ cần named interface `spi`. Nếu `order` cần cả API mặc định ở base package và SPI, hãy cho phép cả hai:
+This declaration is appropriate if `order` only needs the `spi` named interface. If `order` needs both the default API in the base package and the SPI, allow both:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -267,29 +267,29 @@ Khai báo này phù hợp nếu `order` chỉ cần named interface `spi`. Nếu
 package com.acme.shop.order;
 ~~~
 
-Hãy chọn allowlist dựa trên các kiểu mà module thực sự sử dụng.
+Choose the allowlist based on the types the module actually uses.
 
-Named interface chỉ công bố package con được đánh dấu. Những package con khác như `internal` hoặc `persistence` vẫn nội bộ theo mặc định.
+A named interface exposes only the annotated subpackage. Other subpackages such as `internal` or `persistence` remain internal by default.
 
-## 8. Named Interface khác nested module
+## 8. Named Interface vs. Nested Module
 
-Một package con được đánh dấu `@NamedInterface` vẫn thuộc module cha. Nó mở rộng tập hợp API được công bố của module, nhưng không tạo ra một application module độc lập.
+A subpackage annotated with `@NamedInterface` still belongs to the parent module. It extends the set of exposed APIs of the module, without creating an independent application module.
 
-Nested module là một khái niệm khác: package con được khai báo như một module riêng và có thể có ranh giới, API cùng dependency riêng. Hãy chọn theo mục đích:
+A nested module is a different concept: the subpackage is declared as a separate module and can have its own boundaries, API, and dependencies. Choose based on intent:
 
-| Nhu cầu | Cách biểu diễn |
+| Need | How to represent |
 | --- | --- |
-| Công bố một nhóm kiểu ở package con | `@NamedInterface` |
-| Tách một phần nghiệp vụ thành module con có ranh giới riêng | Nested application module |
-| Giữ package con làm chi tiết triển khai | Không công bố; để internal theo mặc định |
+| Expose a group of types in a subpackage | `@NamedInterface` |
+| Split a business capability into a submodule with its own boundary | Nested application module |
+| Keep a subpackage as an implementation detail | Do not expose; leave internal by default |
 
-Không nên tạo nested module chỉ để cho phép module khác import một interface. Nếu chỉ cần công bố một hợp đồng bổ sung, named interface là cơ chế phù hợp hơn.
+Do not create a nested module just to let another module import an interface. When you only need to expose an additional contract, a named interface is the more appropriate mechanism.
 
-## 9. Open module là ngoại lệ đối với quy ước đóng gói mặc định
+## 9. Open Modules Are an Exception to the Default Encapsulation Convention
 
-Một module có thể được đánh dấu là open bằng `@ApplicationModule(type = ApplicationModule.Type.OPEN)`. Trong open module, các package con cũng được đưa vào unnamed interface và được mở cho module khác truy cập theo chính sách open module.
+A module can be marked open with `@ApplicationModule(type = ApplicationModule.Type.OPEN)`. In an open module, subpackages are also included in the unnamed interface and opened for access by other modules according to the open module policy.
 
-Ví dụ:
+Example:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -298,13 +298,13 @@ Ví dụ:
 package com.acme.shop.inventory;
 ~~~
 
-Đây là lựa chọn có thể hữu ích khi đưa codebase cũ vào kiểm soát kiến trúc mà chưa thể đóng gói toàn bộ package con ngay lập tức. Tuy nhiên, open module làm rộng bề mặt truy cập và giảm khả năng phát hiện một số vấn đề dependency, bao gồm việc open module không tham gia vào kiểm tra dependency cycle như module đóng.
+This option can be useful when bringing a legacy codebase under architectural control before all subpackages can be encapsulated right away. However, an open module widens the access surface and reduces the ability to detect certain dependency issues, including the fact that open modules do not participate in dependency cycle checks like closed modules do.
 
-Với module mới, hãy bắt đầu bằng quy ước đóng mặc định: base package là API, package con là internal. Chỉ mở module khi có lý do chuyển đổi rõ ràng và có kế hoạch thu hẹp phạm vi đó.
+For new modules, start with the default closed convention: the base package is the API, and subpackages are internal. Only open a module when there is a clear migration reason and a plan to narrow that scope later.
 
-## 10. Kiểm chứng package API bằng ApplicationModules
+## 10. Verifying the API Package with ApplicationModules
 
-Có thể dùng `ApplicationModules.verify()` để kiểm tra các dependency thực tế giữa module:
+You can use `ApplicationModules.verify()` to check the actual dependencies between modules:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -319,30 +319,30 @@ class ModularityTests {
 }
 ~~~
 
-Giả sử `order` gọi `inventory.InventoryManagement`, dependency đó đi qua API mặc định và được chấp nhận. Nếu `order` import `inventory.internal.StockRepository`, Spring Modulith sẽ phát hiện truy cập vào package nội bộ và báo lỗi kiểm chứng.
+Suppose `order` calls `inventory.InventoryManagement`; that dependency goes through the default API and is accepted. If `order` imports `inventory.internal.StockRepository`, Spring Modulith detects access to an internal package and reports a verification failure.
 
-| Dependency từ `order` | Kết quả theo cấu trúc mặc định |
+| Dependency from `order` | Result under default structure |
 | --- | --- |
-| `inventory.InventoryManagement` | Hợp lệ: kiểu nằm trong base package |
-| `inventory.ReserveStockCommand` | Hợp lệ: kiểu nằm trong base package |
-| `inventory.internal.StockRepository` | Vi phạm: package con nội bộ |
-| `inventory.persistence.JpaStockRepository` | Vi phạm: package con nội bộ |
-| `inventory.spi.StockReservationProvider` | Chỉ hợp lệ nếu package `spi` được công bố bằng named interface và dependency được cho phép |
+| `inventory.InventoryManagement` | Valid: type resides in the base package |
+| `inventory.ReserveStockCommand` | Valid: type resides in the base package |
+| `inventory.internal.StockRepository` | Violation: internal subpackage |
+| `inventory.persistence.JpaStockRepository` | Violation: internal subpackage |
+| `inventory.spi.StockReservationProvider` | Valid only if `spi` is exposed as a named interface and the dependency is allowed |
 
-Kiểm thử này giúp biến quy ước package thành một điều kiện có thể chạy tự động trong CI. Nó không thay thế review thiết kế API: một dependency có thể hợp lệ về mặt kỹ thuật nhưng vẫn tạo ra hợp đồng quá rộng hoặc không ổn định.
+This test turns package conventions into a condition that can run automatically in CI. It does not replace API design review: a dependency can be technically valid while still creating an overly broad or unstable contract.
 
-## 11. Cách tổ chức package để API dễ nhận biết
+## 11. How to Organize Packages So the API Is Easy to Recognize
 
-Khi tạo module mới, có thể làm theo trình tự:
+When creating a new module, you can follow this sequence:
 
-1. Chọn một package gốc theo năng lực nghiệp vụ, ví dụ `com.acme.shop.inventory`.
-2. Đưa các interface, command, result và kiểu sự kiện cần công bố trực tiếp vào base package.
-3. Đặt service triển khai, repository, adapter và helper vào các package con như `internal`, `persistence` hoặc `integration`.
-4. Kiểm tra chữ ký API để không làm lộ kiểu dữ liệu nội bộ.
-5. Chỉ đánh dấu named interface khi một package con thực sự cần trở thành hợp đồng cho module khác.
-6. Chạy `ApplicationModules.verify()` để phát hiện các dependency đi vào package nội bộ.
+1. Choose a root package named after the business capability, for example `com.acme.shop.inventory`.
+2. Place the interfaces, commands, results, and event types to be exposed directly in the base package.
+3. Put implementation services, repositories, adapters, and helpers into subpackages such as `internal`, `persistence`, or `integration`.
+4. Inspect API signatures so they do not leak internal data types.
+5. Only mark a named interface when a subpackage genuinely needs to become a contract for other modules.
+6. Run `ApplicationModules.verify()` to catch dependencies reaching into internal packages.
 
-Ví dụ một cấu trúc hoàn chỉnh:
+Example of a complete structure:
 
 ~~~text
 com.acme.shop
@@ -364,41 +364,41 @@ com.acme.shop
         └── PlaceOrderService.java
 ~~~
 
-Ở đây, API mặc định của `inventory` nằm tại base package. SPI được công bố riêng bằng named interface. Các package triển khai còn lại giữ nội bộ.
+Here, the default API of `inventory` resides in the base package. The SPI is exposed separately via a named interface. The remaining implementation packages stay internal.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Cho rằng mọi class `public` đều thuộc API module.** Java `public` chỉ nói rằng kiểu có thể được tham chiếu từ package khác. Spring Modulith vẫn xem package con là nội bộ theo quy ước mặc định.
+**Assuming every `public` class belongs to the module API.** Java `public` only means the type can be referenced from other packages. Spring Modulith still treats subpackages as internal under the default convention.
 
-**Cho rằng package `internal` là một từ khóa đặc biệt.** Tên `internal` chỉ là quy ước đặt tên dễ hiểu. Chính vị trí package con và mô hình module quyết định nó là nội bộ, không phải riêng tên folder.
+**Assuming the `internal` package is a special keyword.** The name `internal` is just a clear naming convention. It is the subpackage position and module model that make it internal, not the folder name alone.
 
-**Cho rằng package `api` là bắt buộc.** Base package đã là API mặc định. Có thể tạo package con `api` và đánh dấu named interface nếu có lý do cụ thể, nhưng không cần tạo nó chỉ để Spring Modulith nhận diện API.
+**Assuming an `api` package is required.** The base package is already the default API. You can create an `api` subpackage and mark it as a named interface if there is a specific reason, but you do not need to create it just for Spring Modulith to recognize the API.
 
-**Cho rằng package con có thể truy cập package-private của package cha.** Java coi package cha và package con là hai package riêng. Package-private không tự mở rộng theo cây thư mục.
+**Assuming a subpackage can access package-private members of the parent package.** Java treats the parent package and subpackage as two separate packages. Package-private visibility does not automatically extend down the directory tree.
 
-**Cho rằng controller public là API module.** Endpoint HTTP là giao diện cho client bên ngoài. Ranh giới API module là quy tắc tổ chức và phụ thuộc trong codebase.
+**Assuming a public controller is a module API.** HTTP endpoints are interfaces for external clients. Module API boundaries are organizational and dependency rules within the codebase.
 
-**Cho rằng `ApplicationModules.verify()` ngăn import lúc compile.** Công cụ này kiểm chứng kiến trúc khi test chạy. Java compiler vẫn có thể biên dịch tham chiếu đến class `public` trong package con.
+**Assuming `ApplicationModules.verify()` prevents imports at compile time.** This tool verifies architecture when tests run. The Java compiler can still compile references to `public` classes in subpackages.
 
-## 13. Checklist thiết kế API package
+## 13. API Package Design Checklist
 
-- [ ] Xác định base package của application module.
-- [ ] Đưa các kiểu công khai cần thiết vào base package.
-- [ ] Giữ implementation, persistence và helper trong package con.
-- [ ] Kiểm tra chữ ký API không tham chiếu kiểu nội bộ.
-- [ ] Phân biệt Java visibility với API visibility của Spring Modulith.
-- [ ] Dùng `@NamedInterface` khi cần công bố rõ một package con.
-- [ ] Dùng nested module khi cần một ranh giới module con độc lập.
-- [ ] Hạn chế open module và có kế hoạch thu hẹp khi dùng cho code legacy.
-- [ ] Chạy `ApplicationModules.verify()` trong bộ kiểm thử kiến trúc.
+- [ ] Identify the base package of the application module.
+- [ ] Place the necessary public types into the base package.
+- [ ] Keep implementations, persistence, and helpers in subpackages.
+- [ ] Check that API signatures do not reference internal types.
+- [ ] Distinguish Java visibility from Spring Modulith API visibility.
+- [ ] Use `@NamedInterface` when you need to explicitly expose a subpackage.
+- [ ] Use a nested module when you need an independent submodule boundary.
+- [ ] Restrict open modules and have a plan to narrow them when used for legacy code.
+- [ ] Run `ApplicationModules.verify()` in the architecture test suite.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Package gốc của application module là cổng truy cập mặc định trong Spring Modulith. Các kiểu công khai tại đó tạo nên API mà module khác có thể sử dụng. Package con được xem là nội bộ theo mặc định, kể cả khi các class bên trong khai báo `public` theo Java.
+The root package of an application module is the default entry point in Spring Modulith. Public types located there form the API that other modules can use. Subpackages are considered internal by default, even when classes inside them are declared `public` in Java.
 
-Hãy đặt hợp đồng nghiệp vụ nhỏ và ổn định trong base package, giữ implementation trong package con và dùng named interface khi thật sự cần công bố thêm một nhóm kiểu. Kết hợp cấu trúc đó với `ApplicationModules.verify()` để phát hiện dependency xuyên vào phần nội bộ ngay trong quá trình phát triển.
+Keep a small and stable business contract in the base package, place implementations in subpackages, and use named interfaces when an additional group of types truly needs to be exposed. Combine that structure with `ApplicationModules.verify()` to catch dependencies reaching into internals early during development.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

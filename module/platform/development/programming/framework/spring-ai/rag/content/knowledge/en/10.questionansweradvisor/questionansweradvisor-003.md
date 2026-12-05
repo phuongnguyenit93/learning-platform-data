@@ -1,91 +1,91 @@
-# Cấu hình SearchRequest cho topK, ngưỡng và bộ lọc
+# Configuring SearchRequest for topK, Threshold, and Filters
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG), `QuestionAnswerAdvisor` giúp kết nối một yêu cầu hỏi đáp với bước truy xuất tài liệu từ `VectorStore`. Advisor nhận câu hỏi, tìm các `Document` liên quan rồi bổ sung nội dung tìm được vào ngữ cảnh gửi tới mô hình chat. Chất lượng của phần ngữ cảnh phụ thuộc nhiều vào cách cấu hình `SearchRequest`: lấy tối đa bao nhiêu kết quả, chấp nhận mức liên quan thấp nhất nào và chỉ tìm trong phạm vi dữ liệu nào.
+In a Retrieval-Augmented Generation (RAG) application, `QuestionAnswerAdvisor` connects a Q&A request with the document retrieval step from `VectorStore`. The advisor receives the question, searches for relevant `Document` entries, and appends the found content to the context sent to the chat model. The quality of that context depends heavily on how `SearchRequest` is configured: how many results to retrieve at most, what minimum relevance level to accept, and which data scope to search within.
 
-Ba cấu hình thường được sử dụng là `topK`, `similarityThreshold` và `filterExpression`. `topK` giới hạn số chunk tối đa; `similarityThreshold` lọc kết quả theo score của backend; `filterExpression` giới hạn tập tài liệu theo metadata như tenant, loại tài liệu, phiên bản hoặc trạng thái phát hành. Các tham số này bổ sung cho nhau. Chọn `topK` lớn không bảo đảm kết quả liên quan, threshold cao có thể làm mất nguồn hữu ích, còn filter sai có thể khiến truy xuất thiếu dữ liệu hoặc vượt phạm vi được phép.
+Three commonly used settings are `topK`, `similarityThreshold`, and `filterExpression`. `topK` limits the maximum number of chunks; `similarityThreshold` filters results by the backend's score; `filterExpression` restricts the document set by metadata such as tenant, document type, version, or publication status. These parameters complement one another. Choosing a large `topK` does not guarantee relevant results, a high threshold can drop useful sources, and a wrong filter can cause retrieval to miss data or exceed permitted boundaries.
 
-Trong **SPRING_AI_RAG**, Spring AI cung cấp `SearchRequest` và `QuestionAnswerAdvisor` để cấu hình bước truy xuất trong luồng `ChatClient`. Bài này giải thích vai trò của từng tham số, cách dùng trực tiếp với `VectorStore`, cách gắn advisor vào chat client, cách tạo filter an toàn và cách hiệu chỉnh cấu hình bằng dữ liệu đánh giá thực tế.
+In **SPRING_AI_RAG**, Spring AI provides `SearchRequest` and `QuestionAnswerAdvisor` to configure the retrieval step within the `ChatClient` flow. This lesson explains the role of each parameter, how to use it directly with `VectorStore`, how to attach the advisor to a chat client, how to construct safe filters, and how to tune configuration using real evaluation data.
 
-## 1. Ba thành phần của SearchRequest
+## 1. The Three Components of SearchRequest
 
-Một `SearchRequest` mô tả yêu cầu tìm kiếm trong vector store. Khi truy xuất trực tiếp, request thường chứa câu hỏi, số kết quả tối đa, ngưỡng similarity và điều kiện metadata. Khi dùng `QuestionAnswerAdvisor`, advisor nhận nội dung câu hỏi từ lời gọi chat và sử dụng cấu hình tìm kiếm được cung cấp để truy xuất tài liệu.
+A `SearchRequest` describes a search request against a vector store. For direct retrieval, the request typically contains the query, maximum result count, similarity threshold, and metadata conditions. When using `QuestionAnswerAdvisor`, the advisor takes the question text from the chat call and uses the supplied search configuration to retrieve documents.
 
-| Thuộc tính | Vai trò | Câu hỏi cần trả lời khi cấu hình |
+| Property | Role | Question to Answer When Configuring |
 |---|---|---|
-| `topK` | Số kết quả tối đa muốn nhận | Cần bao nhiêu chunk để có đủ bằng chứng mà không làm prompt quá dài? |
-| `similarityThreshold` | Ngưỡng liên quan tối thiểu theo score mà adapter sử dụng | Kết quả yếu đến mức nào thì nên loại bỏ? |
-| `filterExpression` | Điều kiện lọc theo metadata | Tài liệu nào thuộc phạm vi truy xuất hợp lệ? |
+| `topK` | Maximum number of results to return | How many chunks are needed for sufficient evidence without bloating the prompt? |
+| `similarityThreshold` | Minimum relevance cutoff based on the score used by the adapter | How weak can a result be before it should be discarded? |
+| `filterExpression` | Metadata filtering condition | Which documents belong to the valid retrieval scope? |
 
-Có thể hình dung luồng như sau:
+The flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    Q[Câu hỏi người dùng] --> A[QuestionAnswerAdvisor]
-    A --> E[Embedding câu hỏi]
-    E --> V[VectorStore tìm ứng viên]
-    F[filterExpression theo metadata] --> V
-    V --> S[Lọc theo similarityThreshold]
-    S --> K[Giới hạn topK]
-    K --> C[Đưa Document vào ngữ cảnh]
-    C --> L[Chat Model tạo câu trả lời]
+    Q[User question] --> A[QuestionAnswerAdvisor]
+    A --> E[Embed question]
+    E --> V[VectorStore finds candidates]
+    F[Metadata filterExpression] --> V
+    V --> S[Filter by similarityThreshold]
+    S --> K[Limit to topK]
+    K --> C[Add Documents to context]
+    C --> L[Chat Model generates answer]
 ```
 
-Thứ tự thực thi chi tiết có thể khác giữa backend và adapter. Một số hệ thống đẩy metadata filter xuống truy vấn vector; threshold có thể được áp dụng ở backend hoặc trong adapter; `topK` có thể được dùng để lấy ứng viên trước khi lọc. Vì vậy, sơ đồ thể hiện vai trò logic, không khẳng định mọi vector store đều thực thi đúng thứ tự trên.
+Exact execution order may differ across backends and adapters. Some systems push metadata filters down into the vector query; thresholds may be applied in the backend or inside the adapter; `topK` may be used to fetch candidates prior to filtering. Thus, the diagram shows logical roles rather than guaranteeing that every vector store executes in that exact order.
 
-## 2. Cấu hình topK
+## 2. Configuring topK
 
-`topK` đặt giới hạn số `Document` tối đa được trả về từ bước tìm kiếm. Nếu `topK` là 5, ứng dụng yêu cầu tối đa năm kết quả. Số kết quả thực tế có thể ít hơn vì kho dữ liệu không đủ ứng viên, metadata filter loại bớt tài liệu hoặc similarity threshold không cho phép các kết quả yếu đi qua.
+`topK` sets the upper limit on the number of `Document` items returned by the search step. If `topK` is 5, the application requests at most five results. The actual count returned may be smaller if the store lacks enough candidates, metadata filters exclude documents, or the similarity threshold rejects weak results.
 
-### topK thấp
+### Low topK
 
-Ưu điểm:
+Pros:
 
-- Giảm lượng context được gửi tới chat model.
-- Hạn chế nội dung nhiễu và chunk trùng lặp.
-- Có thể giảm độ trễ và chi phí generation.
+- Reduces the amount of context sent to the chat model.
+- Limits noisy content and duplicate chunks.
+- Can reduce latency and generation cost.
 
-Rủi ro:
+Risks:
 
-- Bỏ sót đoạn giải thích, điều kiện hoặc ngoại lệ nằm ở thứ hạng thấp hơn.
-- Câu hỏi cần tổng hợp nhiều nguồn có thể chỉ nhận được một phần bằng chứng.
-- Một tài liệu có nhiều chunk gần giống nhau có thể chiếm các vị trí đầu và đẩy nguồn khác ra ngoài.
+- Misses explanations, conditions, or exceptions ranked lower.
+- Questions requiring synthesis across multiple sources may receive only partial evidence.
+- One document with many nearly identical chunks can occupy top slots and push other sources out.
 
-### topK cao
+### High topK
 
-Ưu điểm:
+Pros:
 
-- Tăng cơ hội đưa các nguồn liên quan vào tập ứng viên.
-- Có ích với câu hỏi cần đối chiếu nhiều tài liệu hoặc nhiều phần của cùng tài liệu.
+- Increases the chance of bringing relevant sources into the candidate set.
+- Helpful for questions comparing multiple documents or multiple sections of the same document.
 
-Rủi ro:
+Risks:
 
-- Tăng token context và chi phí gọi chat model.
-- Tăng khả năng chứa chunk yếu, trùng lặp hoặc mâu thuẫn.
-- Có thể vượt ngân sách context window sau khi cộng system prompt, lịch sử hội thoại, câu hỏi và phần trả lời dự kiến.
+- Increases context tokens and chat model invocation cost.
+- Increases the likelihood of including weak, duplicate, or conflicting chunks.
+- Can exceed the context window budget once system prompt, conversation history, question, and expected output are added.
 
-Không nên chọn `topK` chỉ dựa vào số lượng tài liệu trong vector store. Hãy bắt đầu với một giá trị nhỏ có thể kiểm soát, sau đó đánh giá recall của nguồn chuẩn, độ đầy đủ ngữ cảnh, số token và chất lượng câu trả lời. Với câu hỏi ngắn có đáp án trong một đoạn, topK thấp có thể đủ; với câu hỏi so sánh chính sách qua nhiều tài liệu, cần đánh giá giá trị lớn hơn hoặc dùng retrieval nhiều bước.
+Do not pick `topK` based solely on the total number of documents in the vector store. Start with a small, controllable value, then evaluate ground-truth source recall, context completeness, token counts, and answer quality. For short questions answered within a single passage, a low `topK` may suffice; for questions comparing policies across many documents, evaluate higher values or use multi-step retrieval.
 
-## 3. Cấu hình similarityThreshold
+## 3. Configuring similarityThreshold
 
-`similarityThreshold` đặt ngưỡng liên quan tối thiểu theo cách biểu diễn score của vector store adapter. Mục đích là loại các kết quả quá xa câu hỏi để tránh đưa nội dung ít hữu ích vào prompt.
+`similarityThreshold` sets the minimum relevance cutoff according to the vector store adapter's score representation. Its purpose is to filter out results too far from the question to avoid injecting unhelpful content into the prompt.
 
-Ví dụ, threshold cao hơn có thể khiến số kết quả giảm. Tuy nhiên, không có một giá trị chuẩn dùng chung cho mọi embedding model và backend. Cần biết adapter đang trả cosine similarity, cosine distance, dot product hay score đã chuyển đổi. Với similarity, score cao hơn thường có nghĩa là tương đồng hơn; với distance, giá trị thấp hơn thường biểu thị gần hơn. Một số adapter chuẩn hóa score trước khi áp dụng threshold.
+For example, a higher threshold may reduce result counts. However, there is no universal standard value across all embedding models and backends. You must know whether the adapter returns cosine similarity, cosine distance, dot product, or a transformed score. With similarity, higher scores typically mean greater similarity; with distance, lower values typically mean closer matches. Some adapters normalize scores before applying the threshold.
 
-Vì thế, trước khi đặt threshold:
+Therefore, before setting a threshold:
 
-1. Xác định metric và semantics score của backend đang dùng.
-2. Kiểm tra tài liệu của adapter Spring AI đúng phiên bản.
-3. Chạy một tập câu hỏi có nhãn và xem phân bố score của kết quả đúng/sai.
-4. Thử nhiều ngưỡng và đo precision, recall, tỷ lệ không có kết quả.
-5. Đánh giá câu trả lời cuối cùng và khả năng dẫn nguồn, không chỉ nhìn score.
+1. Identify the metric and score semantics of your backend.
+2. Check the documentation for the exact Spring AI adapter version.
+3. Run a labeled question set and inspect the score distribution of relevant vs. irrelevant results.
+4. Test multiple thresholds and measure precision, recall, and empty-result rate.
+5. Evaluate final answers and citation capability, not scores alone.
 
-Giá trị `0.72` trong ví dụ dưới đây chỉ minh họa cú pháp. Không sao chép giá trị này vào production nếu chưa hiệu chỉnh bằng dữ liệu của ứng dụng.
+The value `0.72` in the examples below only illustrates syntax. Do not copy this value to production without calibrating it on your application's data.
 
-## 4. Cấu hình filterExpression
+## 4. Configuring filterExpression
 
-`filterExpression` giới hạn tài liệu dựa trên metadata đã lưu cùng `Document`. Ví dụ, ứng dụng có thể chỉ tìm tài liệu thuộc tenant hiện tại, đã phát hành và có ngôn ngữ phù hợp. Điều này giúp thu hẹp tập ứng viên trước khi bổ sung nội dung vào ngữ cảnh.
+`filterExpression` restricts documents based on metadata stored alongside each `Document`. For instance, an application may search only documents belonging to the current tenant, already published, and in the appropriate language. This narrows the candidate set before adding content to the context.
 
-Giả sử mỗi chunk có metadata:
+Suppose each chunk has metadata:
 
 ```java
 Map<String, Object> metadata = Map.of(
@@ -97,26 +97,26 @@ Map<String, Object> metadata = Map.of(
 );
 ```
 
-Một biểu thức lọc minh họa:
+An illustrative filter expression:
 
 ```text
 tenant_id == 'tenant-42' && published == true && version >= 3 && language == 'vi'
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `tenant_id == 'tenant-42'`: giới hạn tài liệu thuộc tenant được chỉ định.
-- `published == true`: chỉ lấy tài liệu đã phát hành.
-- `version >= 3`: chỉ lấy phiên bản từ 3 trở lên, với điều kiện metadata được lưu dưới kiểu số và backend hỗ trợ so sánh số.
-- `language == 'vi'`: giới hạn ngôn ngữ tiếng Việt.
+- `tenant_id == 'tenant-42'`: restricts to documents belonging to the specified tenant.
+- `published == true`: retrieves only published documents.
+- `version >= 3`: retrieves only version 3 or higher, provided metadata is stored numerically and the backend supports numeric comparison.
+- `language == 'vi'`: restricts to the Vietnamese language.
 
-Tên metadata, kiểu dữ liệu và toán tử phải khớp với dữ liệu thực tế. Nếu `version` được lưu thành chuỗi, phép so sánh `>= 3` có thể không được hỗ trợ hoặc có ngữ nghĩa khác so với số nguyên. Nếu `published` được lưu thành chuỗi `"true"`, nó không nhất thiết tương đương boolean `true`.
+Metadata names, data types, and operators must match actual stored data. If `version` is stored as a string, `>= 3` may be unsupported or behave differently from integers. If `published` is stored as the string `"true"`, it is not necessarily equivalent to boolean `true`.
 
-Các toán tử như `==`, `!=`, `>`, `>=`, `<`, `<=`, `&&`, `||` và dấu ngoặc thường xuất hiện trong filter grammar, nhưng tập toán tử và cú pháp chính xác phụ thuộc backend/adapter. Không giả định mọi vector store hỗ trợ đầy đủ cùng một ngôn ngữ biểu thức.
+Operators such as `==`, `!=`, `>`, `>=`, `<`, `<=`, `&&`, `||`, and parentheses commonly appear in filter grammars, but the exact operator set and syntax depend on the backend/adapter. Do not assume every vector store supports the exact same expression language.
 
-## 5. Tạo SearchRequest và truy xuất trực tiếp
+## 5. Building SearchRequest and Retrieving Directly
 
-Khi cần kiểm soát retrieval độc lập với việc tạo câu trả lời, có thể gọi `VectorStore.similaritySearch(...)` bằng `SearchRequest`:
+When you need to control retrieval independently from answer generation, you can call `VectorStore.similaritySearch(...)` with a `SearchRequest`:
 
 ```java
 import java.util.List;
@@ -148,19 +148,19 @@ class PolicySearchService {
 }
 ```
 
-Ví dụ dùng tenant cố định để minh họa biểu thức. Trong ứng dụng thật, tenant phải lấy từ danh tính đã xác thực ở phía server. Phương thức `similaritySearch` trả về các `Document` đã truy xuất; service có thể kiểm tra số lượng, metadata nguồn và vị trí trước khi chuyển kết quả cho bước tạo câu trả lời.
+The example uses a fixed tenant to illustrate the expression. In a real application, the tenant must come from the server-side authenticated identity. The `similaritySearch` method returns the retrieved `Document` list; the service can inspect counts, source metadata, and positions before passing results to the answer generation step.
 
-Lợi ích của việc tách retrieval là có thể kiểm tra riêng:
+The benefit of separating retrieval is that it can be verified independently:
 
-- Có tìm được `source_id` hoặc `chunk_id` mong đợi không?
-- Filter có giới hạn đúng tenant, phiên bản và trạng thái không?
-- Score của kết quả có nằm trong phân bố dự kiến không?
-- Có nhiều chunk trùng lặp hoặc thiếu nguồn độc lập không?
-- Tổng token context có vừa ngân sách không?
+- Are the expected `source_id` or `chunk_id` values found?
+- Does the filter properly restrict tenant, version, and status?
+- Do result scores fall within the expected distribution?
+- Are there many duplicate chunks or missing independent sources?
+- Do total context tokens fit within budget?
 
-## 6. Gắn SearchRequest vào QuestionAnswerAdvisor
+## 6. Attaching SearchRequest to QuestionAnswerAdvisor
 
-`QuestionAnswerAdvisor` điều phối bước truy xuất và bổ sung nội dung của các `Document` tìm được vào ngữ cảnh của yêu cầu chat. Có thể cấu hình `SearchRequest` khi tạo advisor, sau đó đăng ký advisor với `ChatClient`.
+`QuestionAnswerAdvisor` orchestrates the retrieval step and appends the content of found `Document` items into the chat request context. You can configure `SearchRequest` when building the advisor, then register the advisor with `ChatClient`.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -199,143 +199,143 @@ class RagChatService {
 }
 ```
 
-Đây là mẫu cấu hình theo API Spring AI phổ biến. Package, builder method và overload filter có thể thay đổi theo phiên bản Spring AI đang sử dụng; cần kiểm tra dependency/Javadoc của dự án trước khi áp dụng nguyên văn. `SearchRequest` trong advisor đóng vai trò cấu hình tìm kiếm; nội dung câu hỏi thực tế được advisor lấy từ yêu cầu chat để thực hiện truy xuất.
+This is a configuration pattern following common Spring AI APIs. Packages, builder methods, and filter overloads may vary across Spring AI versions; check your project's dependencies/Javadoc before copying verbatim. `SearchRequest` inside the advisor acts as the search configuration; the actual question content is taken by the advisor from the chat request to perform retrieval.
 
-Không đưa `.query(...)` cố định vào cấu hình advisor dùng chung nếu mục đích là tìm theo câu hỏi hiện tại. Khi gọi trực tiếp `VectorStore`, query thường được đặt trong `SearchRequest`; khi dùng advisor, advisor nhận query từ prompt và dùng các tham số tìm kiếm đã cấu hình.
+Do not place a fixed `.query(...)` in a shared advisor configuration when the intent is to search by the current question. When calling `VectorStore` directly, the query is placed in `SearchRequest`; when using the advisor, the advisor takes the query from the prompt and uses the configured search parameters.
 
-## 7. Bộ lọc động và dữ liệu nhiều tenant
+## 7. Dynamic Filters and Multi-Tenant Data
 
-Trong ứng dụng nhiều tenant, `tenant_id` phải được suy ra từ principal, token hoặc session đã được xác thực. Không lấy tenant ID trực tiếp từ nội dung câu hỏi hoặc một tham số client có thể tự sửa.
+In multi-tenant applications, `tenant_id` must be derived from an authenticated principal, token, or session. Never take tenant ID directly from the question content or a client-modifiable parameter.
 
-Một luồng an toàn:
+A secure flow:
 
-1. Xác thực người dùng và xác định tenant cùng quyền truy cập.
-2. Kiểm tra quyền đọc tài liệu hoặc nhóm tài liệu cần truy vấn.
-3. Tạo filter từ ngữ cảnh tin cậy ở server, kết hợp với điều kiện nghiệp vụ như trạng thái phát hành.
-4. Thực hiện retrieval và chỉ đưa các `Document` hợp lệ vào context.
-5. Giữ metadata nguồn để kiểm tra và dẫn chứng trong câu trả lời.
+1. Authenticate the user and determine tenant and access permissions.
+2. Check read permissions for the document or document group being queried.
+3. Build the filter from trusted server-side context, combined with business conditions such as publication status.
+4. Execute retrieval and inject only valid `Document` items into the context.
+5. Retain source metadata for verification and citation in the answer.
 
-Ví dụ về nguyên tắc lấy tenant:
+Example illustrating the principle of obtaining the tenant:
 
 ```java
-String tenantId = currentUser.getTenantId(); // lấy từ principal đã xác thực
+String tenantId = currentUser.getTenantId(); // obtained from authenticated principal
 ```
 
-Nếu cần tạo biểu thức chuỗi động, phải kiểm tra key và toán tử theo allowlist, đồng thời escape giá trị chuỗi theo đúng grammar của backend. Không nối trực tiếp đầu vào người dùng vào filter expression. Nếu phiên bản Spring AI và adapter cung cấp API filter dạng biểu thức có kiểu, ưu tiên cách tạo biểu thức đó để giảm lỗi quoting và injection.
+If building dynamic filter strings is necessary, validate keys and operators against an allowlist and escape string values according to the backend's grammar. Never concatenate user input directly into a filter expression. If your Spring AI version and adapter provide a typed expression filter API, prefer that approach to reduce quoting bugs and injection risks.
 
-Một advisor singleton có filter cố định phù hợp với phạm vi dữ liệu chung như `published == true`, nhưng không thể tự đại diện cho tenant khác nhau theo từng request. Với filter tenant động, cần thiết kế advisor/retriever theo request hoặc thành phần retrieval tùy chỉnh nhận tenant từ security context. Không thay đổi trạng thái của một advisor dùng chung giữa các request đồng thời vì có thể gây rò rỉ filter giữa người dùng.
+A singleton advisor with a fixed filter fits global data scopes like `published == true`, but cannot represent different tenants per request on its own. For dynamic tenant filters, design a per-request advisor/retriever or a custom retrieval component that receives the tenant from the security context. Never mutate state on a shared advisor across concurrent requests, as that can leak filters between users.
 
-Filter không thay thế authorization. Nếu người dùng không có quyền đọc một tài liệu, backend hoặc service phải loại tài liệu đó ngay cả khi score rất cao. Cần kiểm tra các đường truy xuất phụ, fallback, hybrid search và reranker đều giữ nguyên điều kiện phạm vi.
+Filters do not replace authorization. If a user lacks permission to read a document, the backend or service must exclude it even if its similarity score is very high. Verify that secondary retrieval paths, fallbacks, hybrid search, and rerankers all preserve scope conditions.
 
-## 8. Kết hợp topK, threshold và filter
+## 8. Combining topK, Threshold, and Filters
 
-Ba tham số cần được hiệu chỉnh cùng nhau:
+The three parameters should be tuned together:
 
-| Tình huống | topK | Threshold | Filter |
+| Scenario | topK | Threshold | Filter |
 |---|---|---|---|
-| FAQ ngắn, câu hỏi cụ thể | Có thể thấp | Loại kết quả yếu | Loại tài liệu nháp và sai ngôn ngữ |
-| Câu hỏi cần tổng hợp nhiều nguồn | Có thể cao hơn | Tránh đặt quá cao làm mất nguồn bổ sung | Giới hạn tenant, loại tài liệu và phiên bản |
-| Kho tài liệu có nhiều phiên bản | Phụ thuộc số nguồn cần so sánh | Theo score đã hiệu chỉnh | Chọn phiên bản hiệu lực hoặc cho phép nhiều phiên bản theo mục đích |
-| Truy vấn ngoài phạm vi | Giới hạn ứng viên | Ngưỡng giúp giảm kết quả yếu | Áp dụng phạm vi quyền trước tiên; không mở rộng tenant để tìm kết quả |
-| Câu hỏi đa ngôn ngữ | Đo theo từng nhóm truy vấn | Có thể cần hiệu chỉnh theo phân bố score | Dùng metadata ngôn ngữ nếu chính sách yêu cầu |
+| Short FAQ, specific questions | Can be low | Exclude weak results | Exclude drafts and wrong languages |
+| Questions synthesizing multiple sources | Can be higher | Avoid setting too high and dropping supplemental sources | Restrict tenant, document type, and version |
+| Multi-version document store | Depends on number of sources to compare | Based on calibrated scores | Select active version or allow multiple versions per goal |
+| Out-of-scope queries | Limit candidates | Threshold helps reduce weak hits | Enforce permission scope first; never widen tenant to find matches |
+| Multilingual queries | Measure per query group | May need calibration per score distribution | Use language metadata if policy requires |
 
-Ví dụ, tăng topK trong khi giữ threshold quá thấp có thể đưa nhiều chunk nhiễu vào prompt. Tăng threshold mà không đo recall có thể làm câu hỏi nhiều phần chỉ còn một nguồn. Filter quá chặt có thể khiến kết quả rỗng dù tài liệu liên quan tồn tại nhưng metadata được gắn sai hoặc phiên bản hợp lệ chưa được lập chỉ mục.
+For instance, increasing `topK` while keeping the threshold too low can flood the prompt with noisy chunks. Raising the threshold without measuring recall can leave multi-part questions with only one source. Overly strict filters can yield empty results even when relevant documents exist if metadata was mislabeled or valid versions have not been indexed yet.
 
-Hãy ghi nhận số kết quả sau từng bước nếu backend/adapter cho phép. Điều này giúp phân biệt trường hợp không có ứng viên, bị filter loại, bị threshold loại hay bị giới hạn bởi topK.
+Log result counts after each step if the backend/adapter allows. This helps distinguish between having no candidates, being excluded by filters, being dropped by the threshold, or being capped by `topK`.
 
-## 9. Xử lý khi không có kết quả hoặc có quá ít kết quả
+## 9. Handling Empty or Sparse Results
 
-Nếu `similaritySearch` trả về danh sách rỗng, không nên để mô hình tự tạo câu trả lời từ kiến thức nền mà không nói rõ thiếu nguồn. Trước tiên, kiểm tra:
+If `similaritySearch` returns an empty list, do not let the model generate an answer from background knowledge without clearly stating the lack of sources. First, check:
 
-- Câu hỏi có quá mơ hồ hoặc thiếu tên thực thể không?
-- Metadata filter có đúng key, kiểu và giá trị không?
-- Tài liệu đã được ingest, embedding và lưu vào đúng collection chưa?
-- Threshold có quá cao so với phân bố score không?
-- Embedding model lúc query có khớp với model lúc ingest không?
-- Tài liệu có thuộc tenant, ngôn ngữ và phiên bản mà người dùng được phép truy cập không?
+- Is the question too vague or missing entity names?
+- Does the metadata filter have the right keys, types, and values?
+- Were the documents ingested, embedded, and stored into the right collection?
+- Is the threshold too high relative to the score distribution?
+- Does the query-time embedding model match the ingestion-time model?
+- Do the documents belong to the tenant, language, and version the user is allowed to access?
 
-Chính sách fallback có thể:
+A fallback policy may:
 
-1. Thông báo chưa tìm thấy tài liệu đủ liên quan và đề nghị người dùng làm rõ.
-2. Thử hybrid search hoặc tìm theo từ khóa trong cùng phạm vi quyền đã xác thực.
-3. Dùng threshold dự phòng thấp hơn nếu đã được đánh giá và giới hạn rõ ràng.
-4. Chuyển sang nguồn dữ liệu cấu trúc hoặc API nghiệp vụ nếu câu hỏi thuộc loại dữ liệu đó.
-5. Trả lời rằng chưa đủ bằng chứng thay vì khẳng định nội dung không có trong thực tế.
+1. Inform the user that sufficiently relevant documents were not found and ask for clarification.
+2. Try hybrid search or keyword search within the same authenticated permission scope.
+3. Use a lower fallback threshold if evaluated and strictly bounded.
+4. Route to structured data sources or business APIs if the question concerns that kind of data.
+5. State that there is insufficient evidence rather than claiming something does not exist in reality.
 
-Nếu fallback dùng ngưỡng khác, cần ghi lại nhánh đã chạy và đánh giá chất lượng riêng. Không tự động bỏ filter bảo mật để tăng số lượng kết quả.
+If fallback uses a different threshold, record which branch ran and evaluate its quality separately. Never automatically drop security filters to increase result counts.
 
-## 10. Đánh giá cấu hình bằng dữ liệu thực
+## 10. Evaluating Configuration with Real Data
 
-Tạo tập câu hỏi đại diện có nhãn nguồn liên quan. Mỗi câu hỏi nên có câu trả lời hoặc tài liệu chuẩn, ngôn ngữ, loại truy vấn và trạng thái có thể trả lời hay không. Bao gồm câu hỏi đơn giản, câu hỏi tổng hợp nhiều nguồn, câu hỏi không có đáp án, câu hỏi đa ngôn ngữ và câu hỏi có điều kiện metadata.
+Create a representative question set labeled with relevant sources. Each question should have a ground-truth answer or reference document, language, query type, and answerability status. Include simple questions, multi-source synthesis questions, unanswerable questions, multilingual questions, and metadata-conditioned questions.
 
-Thử nhiều cấu hình `topK` và threshold trong khi giữ nguyên model, chunking, filter và prompt. Với mỗi cấu hình, đo:
+Test multiple `topK` and threshold configurations while holding model, chunking, filters, and prompt constant. For each configuration, measure:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Precision@k | Tỷ lệ kết quả được truy xuất thực sự liên quan |
-| Recall@k | Tỷ lệ nguồn/chunk chuẩn xuất hiện trong tập kết quả |
-| MRR hoặc nDCG | Chất lượng thứ hạng của các kết quả liên quan |
-| Retrieval coverage | Tỷ lệ truy vấn có ít nhất một kết quả đủ liên quan |
-| Empty-result rate | Tỷ lệ truy vấn không có kết quả vượt điều kiện |
-| Context diversity | Số nguồn khác nhau và mức trùng lặp giữa các chunk |
-| Citation coverage | Tỷ lệ phát biểu quan trọng được hỗ trợ bởi nguồn dẫn |
-| Answer faithfulness | Mức độ câu trả lời bám sát các tài liệu đã truy xuất |
-| Token và latency | Chi phí context, thời gian retrieval và generation |
+| Precision@k | Proportion of retrieved results that are actually relevant |
+| Recall@k | Proportion of ground-truth sources/chunks appearing in the result set |
+| MRR or nDCG | Ranking quality of relevant results |
+| Retrieval coverage | Proportion of queries having at least one sufficiently relevant result |
+| Empty-result rate | Proportion of queries returning zero results meeting conditions |
+| Context diversity | Number of distinct sources and overlap level among chunks |
+| Citation coverage | Proportion of key claims supported by cited sources |
+| Answer faithfulness | Extent to which the answer adheres to retrieved documents |
+| Tokens and latency | Context cost, retrieval duration, and generation duration |
 
-Không chọn cấu hình chỉ dựa vào precision hoặc recall riêng lẻ. Ví dụ, một threshold cao có thể tạo precision tốt nhưng khiến tỷ lệ empty-result tăng; một topK lớn có thể tăng recall nhưng làm context chứa nhiều nội dung lặp. Hãy chọn theo chi phí của false positive và false negative trong nghiệp vụ.
+Do not choose a configuration based solely on precision or recall in isolation. For example, a high threshold can produce good precision while driving up the empty-result rate; a large `topK` can boost recall while filling context with repetitive text. Select based on the business cost of false positives vs. false negatives.
 
-Tập hiệu chỉnh và tập kiểm tra nên tách biệt. Nếu dùng cùng một tập câu hỏi để chọn và báo cáo kết quả, hiệu năng có thể bị đánh giá quá lạc quan. Khi thay embedding model, vector store, metric hoặc chunking, cần chạy lại đánh giá vì phân bố score có thể thay đổi.
+Validation and test sets should be kept separate. Using the same question set to select and report results leads to overly optimistic performance estimates. Whenever you change the embedding model, vector store, metric, or chunking, re-run evaluation because score distributions can shift.
 
-## 11. Giữ nguồn và dẫn chứng khi dùng QuestionAnswerAdvisor
+## 11. Preserving Sources and Citations with QuestionAnswerAdvisor
 
-`QuestionAnswerAdvisor` bổ sung nội dung truy xuất vào prompt, nhưng không nên mặc định rằng mọi câu trả lời do chat model tạo ra đều có dẫn nguồn chính xác. Ứng dụng cần giữ metadata như `source_id`, `document_title`, `version`, `page_number` hoặc `chunk_index` để có thể truy vết đoạn được sử dụng.
+`QuestionAnswerAdvisor` injects retrieved content into the prompt, but do not assume every answer generated by the chat model includes accurate citations. Applications must preserve metadata such as `source_id`, `document_title`, `version`, `page_number`, or `chunk_index` to trace which passages were used.
 
-Một thiết kế tốt cần:
+A solid design should:
 
-- Duy trì quan hệ giữa chunk và tài liệu nguồn.
-- Giữ metadata đủ để mở lại đúng phiên bản và vị trí nội dung.
-- Hướng dẫn model chỉ trả lời dựa trên context và nói rõ khi thiếu bằng chứng.
-- Kiểm tra câu trả lời có trích dẫn đúng tài liệu hỗ trợ từng nhận định quan trọng không.
-- Không hiển thị metadata nội bộ hoặc thông tin nhạy cảm cho người dùng cuối.
+- Maintain the relationship between chunks and source documents.
+- Retain enough metadata to reopen the exact version and content location.
+- Instruct the model to answer only from context and clearly state when evidence is lacking.
+- Verify that the answer cites the right documents supporting each key claim.
+- Avoid exposing internal metadata or sensitive details to end users.
 
-Nếu giao diện cần danh sách nguồn riêng, có thể xây dựng bước retrieval rõ ràng trong service để giữ `Document` và metadata, sau đó truyền context đã kiểm soát vào chat model. Cách này hữu ích khi cần trích dẫn có cấu trúc hoặc cần hiển thị đoạn trích. Khi dùng advisor tự động, hãy xác minh cơ chế lưu kết quả truy xuất và metadata theo phiên bản Spring AI; đừng phụ thuộc vào việc model tự nhớ ID nguồn.
+If the UI requires a separate source list, implement an explicit retrieval step in the service to retain `Document` items and metadata, then pass controlled context to the chat model. This is useful when structured citations or snippet previews are required. When using the automatic advisor, verify how retrieval results and metadata are stored in your Spring AI version; do not rely on the model memorizing source IDs.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-- **Chọn topK quá lớn:** prompt chứa nhiều chunk yếu hoặc trùng lặp, làm tăng token và giảm độ tập trung.
-- **Chọn topK quá nhỏ:** bỏ sót điều kiện hoặc nguồn cần thiết để tổng hợp.
-- **Dùng threshold theo ví dụ:** score semantics và phân bố thay đổi theo model/backend/dữ liệu.
-- **Hiểu nhầm similarity với distance:** chiều score bị đảo khiến filter loại nhầm kết quả tốt.
-- **Filter sai kiểu metadata:** số lưu thành chuỗi, boolean lưu thành text hoặc key không nhất quán.
-- **Filter cố định cho mọi tenant:** request của người dùng khác nhau có thể truy xuất sai phạm vi.
-- **Nối filter trực tiếp từ input:** tạo nguy cơ injection hoặc truy vấn vượt phạm vi.
-- **Cho rằng advisor tự dẫn nguồn:** câu trả lời có thể không có trích dẫn hoặc trích dẫn không được xác minh.
-- **Không có hành vi khi kết quả rỗng:** model có thể tự suy đoán khi không có bằng chứng.
-- **Không đánh giá lại sau khi thay model hoặc chunking:** threshold cũ có thể không còn phù hợp.
+- **Choosing `topK` too large:** prompts fill with weak or duplicate chunks, increasing tokens and diluting focus.
+- **Choosing `topK` too small:** misses conditions or sources required for synthesis.
+- **Copying example thresholds:** score semantics and distributions vary by model, backend, and data.
+- **Confusing similarity with distance:** inverted score direction causes filters to drop good results.
+- **Mismatched metadata types in filters:** numbers stored as strings, booleans stored as text, or inconsistent keys.
+- **Fixed filter across all tenants:** requests from different users may retrieve from the wrong scope.
+- **Concatenating filters directly from input:** introduces injection risks or out-of-scope queries.
+- **Assuming the advisor auto-cites sources:** answers may lack citations or contain unverified ones.
+- **No handling for empty results:** the model may speculate when no evidence is present.
+- **Not re-evaluating after changing models or chunking:** previous thresholds may no longer fit.
 
-## 13. Quy trình triển khai trong dự án
+## 13. Project Implementation Workflow
 
-Khi cấu hình `SearchRequest` cho `QuestionAnswerAdvisor`, hãy thực hiện theo trình tự:
+When configuring `SearchRequest` for `QuestionAnswerAdvisor`, follow this sequence:
 
-1. Xác định backend, metric và chiều score; xác nhận cách adapter áp dụng threshold.
-2. Xác định metadata schema và các điều kiện filter cần thiết.
-3. Đảm bảo tenant và quyền tài liệu được lấy từ security context đã xác thực.
-4. Chạy retrieval trực tiếp bằng `SearchRequest` để kiểm tra topK, threshold và filter trước khi gắn advisor.
-5. Đo precision, recall, coverage, empty-result rate và token context trên tập câu hỏi có nhãn.
-6. Chọn cấu hình `topK` và threshold theo mục tiêu nghiệp vụ, kiểm tra trên tập độc lập.
-7. Tích hợp `QuestionAnswerAdvisor` vào `ChatClient` và xác minh context thực tế được bổ sung.
-8. Giữ metadata nguồn để tạo dẫn chứng và kiểm tra độ trung thực câu trả lời.
-9. Xây dựng fallback an toàn khi không có kết quả; không bỏ filter bảo mật.
-10. Theo dõi score distribution, latency, token, empty-result rate và chất lượng theo ngôn ngữ/loại truy vấn.
+1. Identify backend, metric, and score direction; confirm how the adapter applies thresholds.
+2. Define the metadata schema and required filter conditions.
+3. Ensure tenant and document permissions come from the authenticated security context.
+4. Run retrieval directly using `SearchRequest` to verify `topK`, threshold, and filters before attaching the advisor.
+5. Measure precision, recall, coverage, empty-result rate, and context tokens on a labeled question set.
+6. Choose `topK` and threshold settings aligned with business goals, and validate on an independent test set.
+7. Integrate `QuestionAnswerAdvisor` into `ChatClient` and verify the actual context injected.
+8. Retain source metadata to generate citations and check answer faithfulness.
+9. Build safe fallbacks for empty results; never drop security filters.
+10. Monitor score distributions, latency, tokens, empty-result rate, and quality by language/query type.
 
-`SearchRequest` giúp biểu đạt chính sách truy xuất ở một nơi rõ ràng. `topK` kiểm soát số lượng, `similarityThreshold` kiểm soát mức liên quan theo semantics backend, còn `filterExpression` kiểm soát phạm vi dữ liệu. Khi ba yếu tố được hiệu chỉnh và kiểm thử cùng nhau, `QuestionAnswerAdvisor` có thể bổ sung ngữ cảnh phù hợp hơn cho mô hình và hỗ trợ câu trả lời có căn cứ.
+`SearchRequest` expresses retrieval policy in one clear place. `topK` controls quantity, `similarityThreshold` controls relevance according to backend semantics, and `filterExpression` controls data scope. When all three are tuned and tested together, `QuestionAnswerAdvisor` supplies better-targeted context to the model and supports grounded answers.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. `topK` khác `similarityThreshold` ở điểm nào?
-2. Vì sao cần xác định score là similarity hay distance trước khi chọn threshold?
-3. Những metadata nào thường được dùng trong `filterExpression` của một kho tri thức nhiều tenant?
-4. Vì sao không được lấy tenant ID từ câu hỏi hoặc tham số client chưa xác thực?
-5. Khi `QuestionAnswerAdvisor` không tìm được tài liệu vượt ngưỡng, ứng dụng nên xử lý thế nào?
-6. Những chỉ số nào cần đo khi hiệu chỉnh đồng thời topK và threshold?
-7. Vì sao ứng dụng vẫn cần quản lý metadata nguồn và kiểm chứng citation dù đã sử dụng QuestionAnswerAdvisor?
+1. How does `topK` differ from `similarityThreshold`?
+2. Why must you determine whether scores represent similarity or distance before choosing a threshold?
+3. Which metadata fields are commonly used in a `filterExpression` for a multi-tenant knowledge base?
+4. Why must tenant ID never be taken from the question or unauthenticated client parameters?
+5. When `QuestionAnswerAdvisor` finds no documents above the threshold, how should the application handle it?
+6. Which metrics should be measured when tuning `topK` and threshold simultaneously?
+7. Why must the application still manage source metadata and verify citations even when using QuestionAnswerAdvisor?

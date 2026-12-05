@@ -1,56 +1,56 @@
-# Retry deadlock database trong Spring Batch: rollback đúng, thử lại an toàn và kiểm soát tải
+# Retrying Database Deadlocks in Spring Batch: Proper Rollback, Safe Retries, and Load Control
 
-Khi mở rộng Spring Batch bằng **multi-threaded step**, **parallel steps**, **partitioning** hoặc nhiều worker từ xa, các transaction có thể cùng giành khóa trên những hàng và bảng giống nhau. Một lỗi thường gặp là **database deadlock**: transaction A chờ tài nguyên B đang giữ, trong khi B lại chờ tài nguyên A đang giữ. Database phải chọn một transaction làm *victim* để rollback; nếu ứng dụng không có chiến lược retry phù hợp, một sự cố thoáng qua có thể làm cả batch thất bại.
+When scaling Spring Batch using a **multi-threaded step**, **parallel steps**, **partitioning**, or multiple remote workers, transactions can contend for locks on the same rows and tables. A common failure is a **database deadlock**: transaction A waits for a resource held by B, while B waits for a resource held by A. The database must pick one transaction as the *victim* to roll back; if the application lacks a proper retry strategy, a fleeting contention incident can fail the entire batch.
 
-**Retry deadlock database** không chỉ là bắt exception rồi chạy lại câu SQL. Với chunk-oriented Spring Batch, phải hiểu **ranh giới transaction**, rollback toàn bộ công việc bị ảnh hưởng, checkpoint, writer idempotency, số lần thử, backoff và hành vi khi restart. Bài thuộc chương **Retry** của module **SPRING_BATCH_SCALING_OPERATIONS**, dành cho việc vận hành các job dữ liệu lớn an toàn khi tăng concurrency.
+**Retrying database deadlocks** is not merely catching an exception and re-running the SQL statement. In chunk-oriented Spring Batch, you must understand **transaction boundaries**, rolling back all affected work, checkpoints, writer idempotency, attempt limits, backoff, and restart behavior. This lesson belongs to the **Retry** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, focused on safely operating large-data jobs as concurrency increases.
 
-Mục tiêu sau bài học: nhận diện deadlock khác lock timeout/serialization failure; cấu hình retry bằng Spring Batch 5.x; xử lý đúng một chunk thất bại; giảm xác suất deadlock bằng thứ tự khóa và thiết kế SQL; đo tỷ lệ lỗi để quyết định nên tăng hay giảm song song.
+Learning goals: distinguish deadlocks from lock timeouts/serialization failures; configure retry in Spring Batch 5.x; properly handle a failed chunk; reduce deadlock probability via lock ordering and SQL design; and measure failure rates to decide whether to increase or decrease parallelism.
 
-## 1. Deadlock là gì và khác “truy vấn chạy chậm” ra sao?
+## 1. What Is a Deadlock and How Does It Differ from a "Slow Query"?
 
-Database transaction có thể giữ một hay nhiều khóa cho đến khi commit/rollback. Khi các transaction chờ nhau theo một **chu trình phụ thuộc**, không transaction nào tự tiến tiếp được nếu các khóa đang giữ không được giải phóng.
+A database transaction can hold one or more locks until commit or rollback. When transactions wait on one another in a **dependency cycle**, none can progress unless held locks are released.
 
-Ví dụ đơn giản với hai bản ghi tài khoản:
+A simple example with two account records:
 
-- Transaction **A** đã khóa account 101, rồi cố cập nhật account 202.
-- Transaction **B** đã khóa account 202, rồi cố cập nhật account 101.
-- A đang đợi B; B đang đợi A → chu trình deadlock.
+- Transaction **A** locks account 101, then attempts to update account 202.
+- Transaction **B** locks account 202, then attempts to update account 101.
+- A waits for B; B waits for A → deadlock cycle.
 
-Database thường phát hiện vòng chờ, chọn một transaction thất bại và rollback để transaction còn lại tiếp tục. **Lựa chọn victim không phải lời hứa cố định**; cùng code có thể có transaction thắng khác nhau giữa các lần chạy.
+The database typically detects the wait cycle, chooses one transaction to fail, and rolls it back so the other transaction can proceed. **Victim selection is not a fixed promise**; the same code may have a different winning transaction across runs.
 
 ```mermaid
 sequenceDiagram
     participant A as Transaction A
     participant DB as Database
     participant B as Transaction B
-    A->>DB: UPDATE account 101 (giữ lock 101)
-    B->>DB: UPDATE account 202 (giữ lock 202)
-    A->>DB: UPDATE account 202 (chờ lock 202)
-    B->>DB: UPDATE account 101 (chờ lock 101)
-    Note over A,B: Chu trình: A đợi B, B đợi A
-    DB-->>B: Deadlock error; rollback B (ví dụ)
-    DB-->>A: A tiếp tục khi lock được giải phóng
+    A->>DB: UPDATE account 101 (holds lock 101)
+    B->>DB: UPDATE account 202 (holds lock 202)
+    A->>DB: UPDATE account 202 (waits for lock 202)
+    B->>DB: UPDATE account 101 (waits for lock 101)
+    Note over A,B: Cycle: A waits for B, B waits for A
+    DB-->>B: Deadlock error; roll back B (example)
+    DB-->>A: A continues once lock is released
 ```
 
-Deadlock thường phát sinh khi xử lý **nhiều item/chunk hoặc partition đồng thời** và mỗi transaction chạm đến nhiều business key. Nó có thể xảy ra ngay cả khi mỗi step riêng lẻ chạy đúng trên một thread.
+Deadlocks often arise when processing **multiple items/chunks or partitions concurrently** and each transaction touches multiple business keys. They can occur even if each individual step runs cleanly on a single thread.
 
-### Deadlock khác gì các tình huống khác?
+### How Do Deadlocks Differ from Other Phenomena?
 
-| Hiện tượng | Bản chất | Có thể retry? |
+| Phenomenon | Nature | Retryable? |
 | --- | --- | --- |
-| **Deadlock** | Có vòng chờ khóa; database rollback một victim | Thường có, sau khi transaction bị rollback hoàn toàn |
-| **Lock wait** | Transaction đang chờ khóa nhưng chưa tạo vòng | Có thể chỉ cần chờ; phụ thuộc latency/SLA |
-| **Lock timeout** | Chờ khóa quá thời hạn cho phép | Có thể retry, nhưng cần phân loại và điều chỉnh contention |
-| **Serialization failure** | DB từ chối một transaction để bảo đảm isolation, thường gặp ở SERIALIZABLE | Thường retry **toàn transaction**, không mặc nhiên là deadlock |
-| **Statement/query timeout** | Query vượt deadline, có thể do nhiều nguyên nhân | Chỉ retry nếu hiểu được nguyên nhân và kết quả commit |
-| **Unique constraint violation** | Dữ liệu trùng khóa hoặc lỗi nghiệp vụ | Thường không giải quyết bằng retry mù quáng |
-| **Connection/network failure** | Mất kết nối; kết quả transaction có thể không rõ | Cần xác định trạng thái commit và idempotency trước replay |
+| **Deadlock** | Lock wait cycle exists; database rolls back a victim | Usually yes, after the transaction has rolled back completely |
+| **Lock wait** | Transaction is waiting for a lock without forming a cycle | May simply need to wait; depends on latency/SLA |
+| **Lock timeout** | Waiting for a lock exceeded the allowed deadline | May retry, but requires classification and contention tuning |
+| **Serialization failure** | DB rejects a transaction to preserve isolation, common in SERIALIZABLE | Usually retry the **entire transaction**, not assumed to be a deadlock |
+| **Statement/query timeout** | Query exceeded deadline, which can have many causes | Only retry if the root cause and commit outcome are understood |
+| **Unique constraint violation** | Duplicate key data or business error | Usually not solved by blind retries |
+| **Connection/network failure** | Connection dropped; transaction outcome may be unknown | Must determine commit status and idempotency before replaying |
 
-**Không dùng một nhãn “database transient error” cho tất cả các loại lỗi mà không phân biệt.** Deadlock victim đã rollback khác với lỗi mất kết nối **sau** lúc DB có thể đã commit.
+**Do not use a single "database transient error" label for all error types without distinction.** A rolled-back deadlock victim differs from a connection drop **after** the DB may have already committed.
 
-## 2. Ví dụ SQL: vòng chờ do thứ tự cập nhật đảo nhau
+## 2. SQL Example: Wait Cycle Caused by Inverted Update Order
 
-Sơ đồ minh họa bằng PostgreSQL, giả sử đã có hai bản ghi account 101 và 202.
+Illustrative PostgreSQL scenario assuming two records exist for accounts 101 and 202.
 
 **Session A:**
 
@@ -60,7 +60,7 @@ UPDATE account_balance
 SET balance = balance + 10
 WHERE account_id = 101;
 
--- Session B cập nhật account 202 trước.
+-- Session B updates account 202 first.
 UPDATE account_balance
 SET balance = balance - 10
 WHERE account_id = 202;
@@ -68,7 +68,7 @@ WHERE account_id = 202;
 COMMIT;
 ```
 
-**Session B, chạy đồng thời:**
+**Session B, running concurrently:**
 
 ```sql
 BEGIN;
@@ -76,7 +76,7 @@ UPDATE account_balance
 SET balance = balance + 20
 WHERE account_id = 202;
 
--- Session A đã khóa account 101.
+-- Session A has already locked account 101.
 UPDATE account_balance
 SET balance = balance - 20
 WHERE account_id = 101;
@@ -84,37 +84,37 @@ WHERE account_id = 101;
 COMMIT;
 ```
 
-Nếu hai session giữ khóa trước khi chạm khóa thứ hai, một session có thể gặp:
+If both sessions hold their first lock before touching the second lock, one session may hit:
 
 ```text
 ERROR: deadlock detected
 SQLSTATE: 40P01
 ```
 
-Ví dụ chỉ minh họa **thứ tự khóa**, không phải giao dịch chuyển tiền nghiệp vụ hoàn chỉnh. Thực tế còn phải bảo đảm số dư, unique operation ID, kiểm tra invariant và audit log.
+This example only illustrates **lock ordering**, not a complete business money-transfer transaction. In production you must also enforce balance invariants, unique operation IDs, invariant checks, and audit logs.
 
-**Cách phòng ngừa trực tiếp:** Cả hai transaction cố gắng lấy khóa theo **cùng một thứ tự ổn định** (ví dụ account ID tăng dần), thay vì dựa vào thứ tự item đến từ reader, thread scheduling hoặc message broker. Cách này giảm một nhóm deadlock do cập nhật đảo chiều, nhưng không bảo đảm loại bỏ mọi deadlock: khóa index, foreign key, trigger, range lock hoặc transaction khác vẫn có thể tạo vòng chờ.
+**Direct prevention:** Both transactions acquire locks in **the same deterministic order** (e.g., ascending account ID), rather than relying on the arrival order from a reader, thread scheduling, or a message broker. This reduces deadlocks caused by reversed updates, though it does not guarantee eliminating all deadlocks: index locks, foreign keys, triggers, range locks, or other transactions can still form wait cycles.
 
-## 3. Nhận diện deadlock theo database và exception Java
+## 3. Identifying Deadlocks by Database and Java Exception
 
-Ứng dụng Spring thường không làm việc trực tiếp với thông báo text của JDBC driver. Spring JDBC/ORM dùng exception translation để chuyển `SQLException` thành nhóm `DataAccessException`.
+Spring applications typically do not work directly with raw JDBC driver text messages. Spring JDBC/ORM uses exception translation to convert `SQLException` into the `DataAccessException` hierarchy.
 
-| Database | Tín hiệu thường gặp | Điều cần lưu ý |
+| Database | Common Signal | Notes |
 | --- | --- | --- |
-| PostgreSQL | SQLSTATE **40P01** (*deadlock_detected*) | Khác **40001** (*serialization_failure*) |
-| MySQL/InnoDB | Error code **1213**, thường SQLSTATE **40001** (*deadlock*) | Không đồng nhất với lỗi chờ khóa quá thời gian |
-| MySQL/InnoDB lock timeout | Error code **1205**, thường SQLSTATE **HY000** | Cần kiểm tra rollback behavior theo engine/cấu hình |
-| SQL Server | Error number **1205** (deadlock victim), thường báo SQLSTATE **40001** qua driver | Số 1205 ở SQL Server **không phải** cùng nghĩa với 1205 MySQL |
-| Oracle | **ORA-00060** (*deadlock detected*) | Hành vi rollback/statement phải đối chiếu transaction thực |
-| JDBC/Spring | Có thể gặp `CannotAcquireLockException` hoặc một subtype `PessimisticLockingFailureException` | Loại cụ thể phụ thuộc dialect, translator và phiên bản |
+| PostgreSQL | SQLSTATE **40P01** (*deadlock_detected*) | Distinct from **40001** (*serialization_failure*) |
+| MySQL/InnoDB | Error code **1213**, typically SQLSTATE **40001** (*deadlock*) | Not identical to lock wait timeout |
+| MySQL/InnoDB lock timeout | Error code **1205**, typically SQLSTATE **HY000** | Verify rollback behavior per engine/configuration |
+| SQL Server | Error number **1205** (deadlock victim), typically SQLSTATE **40001** via driver | SQL Server 1205 does **not** mean the same as MySQL 1205 |
+| Oracle | **ORA-00060** (*deadlock detected*) | Verify rollback/statement behavior against real transactions |
+| JDBC/Spring | May see `CannotAcquireLockException` or a subtype of `PessimisticLockingFailureException` | Exact type depends on dialect, translator, and version |
 
-**Quan trọng:** `40001` là mã lớp “serialization failure”, không phải chỉ có deadlock. Một số database dùng cùng SQLSTATE cho nhiều dạng concurrency failure. Nếu chính sách nghiệp vụ chỉ cho phép retry **deadlock**, hãy phân loại theo **SQLSTATE + vendor error code + dialect**, kiểm tra exception gốc từ integration test; đừng đọc mỗi thông báo tiếng Anh và so chuỗi `"deadlock"`.
+**Important:** `40001` is the "serialization failure" class code, not exclusively deadlocks. Some databases reuse the same SQLSTATE across several concurrency failures. If business policy only permits retrying **deadlocks**, classify by **SQLSTATE + vendor error code + dialect** and verify the underlying exception in integration tests; do not just parse English text and match the substring `"deadlock"`.
 
-Trong Spring Framework 6.x, các exception thuộc nhóm `PessimisticLockingFailureException` có thể bao gồm cả lỗi không lấy được khóa và những biến thể khác. Chọn quá rộng sẽ retry cả trường hợp muốn fail nhanh. Bài này dùng cấu hình retry theo **nhóm lỗi khóa** để minh họa, rồi chỉ ra cách siết lại khi áp dụng thực tế.
+In Spring Framework 6.x, exceptions under `PessimisticLockingFailureException` can include lock acquisition failures and other variants. Selecting too broadly will retry cases you want to fail fast. This article uses a **lock error family** retry configuration for illustration, then shows how to tighten it for production.
 
-## 4. Retry đúng nghĩa là chạy lại sau khi transaction cũ đã rollback
+## 4. Proper Retry Means Re-Running After the Old Transaction Has Rolled Back
 
-Khi PostgreSQL báo SQLSTATE 40P01, transaction bị chọn làm victim không còn hợp lệ để tiếp tục xử lý như thể không có gì xảy ra. Nếu ứng dụng bắt exception và **gọi lại cùng câu SQL trong transaction đã abort**, các câu tiếp theo có thể tiếp tục lỗi, chẳng hạn:
+When PostgreSQL reports SQLSTATE 40P01, the transaction chosen as victim is no longer valid to keep executing as if nothing happened. If the application catches the exception and **re-runs the same SQL inside the aborted transaction**, subsequent statements will continue failing, for example:
 
 ```text
 ERROR: current transaction is aborted,
@@ -122,57 +122,57 @@ commands ignored until end of transaction block
 SQLSTATE: 25P02
 ```
 
-Sai lầm phổ biến:
+Common mistake:
 
 ```java
-// PHẢN VÍ DỤ: không retry lại SQL ngay trong cùng
-// transaction đã bị abort sau khi database phát hiện deadlock.
+// ANTI-PATTERN: do not retry SQL inside the same
+// aborted transaction after the database detects a deadlock.
 try {
     jdbcTemplate.update(sql, args);
 } catch (DataAccessException ex) {
-    jdbcTemplate.update(sql, args); // Vẫn dùng transaction lỗi.
+    jdbcTemplate.update(sql, args); // Still using the broken transaction.
 }
 ```
 
-**Cách đúng:** Để transaction hiện tại rollback và cho Spring Batch/fault-tolerant step quyết định **thử lại công việc trong transaction hợp lệ** theo chính sách retry. Việc retry ở cấp step phải được kiểm thử về rollback/re-read/write vì reader và writer có thể có state.
+**Correct approach:** Let the current transaction roll back and allow Spring Batch/the fault-tolerant step to **re-attempt the work in a fresh valid transaction** according to the retry policy. Step-level retries must be tested for rollback/re-read/write behavior because readers and writers may hold state.
 
-Không được nuốt exception rồi trả thành công: nếu một phần chunk chưa được commit nhưng step đánh dấu `COMPLETED`, checkpoint có thể vượt qua những item bị bỏ sót.
+Never swallow the exception and return success: if part of a chunk did not commit yet the step marks `COMPLETED`, checkpoints can advance past skipped items.
 
-### Chu trình một chunk khi gặp deadlock
+### Lifecycle of a Chunk Encountering a Deadlock
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu chunk và transaction"] --> B["Reader / Processor"]
-    B --> C["ItemWriter chạy SQL"]
-    C --> D{"Deadlock xảy ra?"}
-    D -->|"Không"| E["Commit chunk và checkpoint"]
-    D -->|"Có"| F["DB chọn victim; transaction rollback"]
-    F --> G{"Được retry và còn attempts?"}
-    G -->|"Có"| H["Backoff có giới hạn"]
-    H --> I["Tái thực hiện theo retry semantics và transaction hợp lệ"]
+    A["Start chunk and transaction"] --> B["Reader / Processor"]
+    B --> C["ItemWriter runs SQL"]
+    C --> D{"Deadlock occurred?"}
+    D -->|"No"| E["Commit chunk and checkpoint"]
+    D -->|"Yes"| F["DB picks victim; transaction rolls back"]
+    F --> G{"Retryable and attempts remaining?"}
+    G -->|"Yes"| H["Bounded backoff"]
+    H --> I["Re-execute per retry semantics in valid transaction"]
     I --> C
-    G -->|"Không"| J["Step FAILED hoặc skip nếu nghiệp vụ cho phép"]
+    G -->|"No"| J["Step FAILED or skip if business permits"]
 ```
 
-Sơ đồ là **luồng khái niệm**, không mô tả chính xác mọi vòng gọi processor/reader nội bộ trong Spring Batch. Đặc biệt, sau rollback framework có thể phải tái tạo state/đọc lại item hoặc retry write theo cách phù hợp cấu hình. Không thiết kế business logic dựa vào giả định mỗi `ItemProcessor.process()` được gọi đúng một lần.
+This diagram is a **conceptual flow**, not an exact trace of every internal processor/reader call loop in Spring Batch. In particular, after a rollback, the framework may re-initialize state, re-read items, or retry writes according to configuration. Never design business logic assuming `ItemProcessor.process()` is called exactly once.
 
-## 5. Chọn đúng nơi retry: một transaction hay từng SQL statement?
+## 5. Choosing the Right Retry Scope: One Transaction or Individual SQL Statements?
 
-Với deadlock, **ranh giới retry thường phải trùng với đơn vị transaction bị rollback**. Nếu writer thực hiện 10 SQL update trong một transaction và câu thứ 9 deadlock, retry riêng câu thứ 9 không thể phục hồi tám update trước đã bị rollback.
+For deadlocks, **the retry boundary must generally match the rolled-back transaction unit**. If a writer executes 10 SQL updates in one transaction and the 9th deadlocks, retrying only the 9th statement cannot restore the eight earlier updates that were rolled back.
 
-| Phương án | Có nên dùng? | Lý do |
+| Approach | Recommended? | Reason |
 | --- | --- | --- |
-| Retry toàn đơn vị công việc transaction của chunk step | Thường phù hợp | Framework quản lý rollback, checkpoint và retry policy |
-| Retry một SQL statement ngay trong transaction bị abort | **Không** | Transaction cũ đã bị rollback/invalid |
-| Retry một transaction riêng ở service/repository layer | Có thể, nếu transaction mới bao trùm **toàn logic bị ảnh hưởng** | Phải tránh nested retries và mất checkpoint |
-| Retry ở driver/client mà ứng dụng không biết | Chỉ khi được kiểm soát chặt | Có nguy cơ nhiều tầng retry, tạo tải và side effect bất ngờ |
-| Restart cả JobInstance sau khi retry hết | Phương án recovery | Phải đối soát commit/checkpoint và bảo đảm idempotent |
+| Retry the chunk step's entire transaction unit of work | Usually appropriate | Framework manages rollback, checkpoints, and retry policy |
+| Retry a single SQL statement inside an aborted transaction | **No** | The old transaction is already rolled back/invalid |
+| Retry a separate transaction at service/repository layer | Possible, if the new transaction wraps **all affected logic** | Must avoid nested retries and lost checkpoints |
+| Silent retry in driver/client without app awareness | Only under tight control | Risks multi-layer retry amplification, load spikes, and unexpected side effects |
+| Restart the entire `JobInstance` after exhausting retries | Recovery option | Must reconcile commits/checkpoints and ensure idempotency |
 
-Lưu ý đối với Spring Batch: writer thường được gọi **bên trong transaction do chunk step quản lý**, nên không nên tự ý thêm một `TransactionTemplate` quanh *mỗi item* nếu điều đó làm chia cắt atomicity của chunk. Nếu một item trong chunk thất bại, transaction commit ở những item khác phải tuân thủ chính sách thống nhất.
+Note for Spring Batch: the writer is typically called **inside the transaction managed by the chunk step**, so do not arbitrarily wrap *each item* in a `TransactionTemplate` if doing so breaks chunk atomicity. If one item in a chunk fails, transaction commits on other items must follow a unified policy.
 
-## 6. Cấu hình retry deadlock trong Spring Batch 5.x
+## 6. Configuring Deadlock Retry in Spring Batch 5.x
 
-Spring Batch 5.x dùng `StepBuilder` và `.faultTolerant()` cho chunk step. Ví dụ dưới đây retry nhóm exception lỗi lấy khóa với tối đa **3 attempts, tính cả lần đầu**.
+Spring Batch 5.x uses `StepBuilder` and `.faultTolerant()` for chunk steps. The example below retries the lock-acquisition failure exception family up to **3 attempts, including the initial try**.
 
 ```java
 import org.springframework.batch.core.Step;
@@ -224,24 +224,24 @@ public class DeadlockRetryStepConfiguration {
 }
 ```
 
-**Cần hiểu chính xác:**
+**Understand accurately:**
 
-- `.chunk(50, transactionManager)`: commit interval 50 item; không phải 50 lần thử.
-- `.faultTolerant()`: bật các semantics fault-tolerant của step.
-- `.retry(PessimisticLockingFailureException.class)`: **ví dụ rộng** cho nhóm lỗi khóa. Nhóm này có thể bao gồm những lỗi không phải deadlock. Production nên kiểm tra exception do database/dialect tạo và **siết đúng danh sách retryable** (hoặc dịch ra một exception chuyên biệt) nếu chỉ muốn retry deadlock.
-- `.retryLimit(3)`: giới hạn **ba attempts gồm attempt đầu** theo retry semantics của framework, không phải ba lần retry cộng thêm.
-- `.backOffPolicy(...)`: nghỉ có giới hạn giữa các attempt; Spring Retry là dependency dùng cho backoff trong cấu hình này.
-- `ItemReader`, processor, writer, repository và transaction manager do ứng dụng cung cấp; đoạn code là **cấu hình minh họa**, chưa phải chương trình batch độc lập.
+- `.chunk(50, transactionManager)`: commit interval of 50 items; not 50 retry attempts.
+- `.faultTolerant()`: enables the step's fault-tolerant semantics.
+- `.retry(PessimisticLockingFailureException.class)`: **broad example** for the locking-error family. This hierarchy may include non-deadlock errors. In production, inspect exceptions generated by your database/dialect and **narrow the retryable list** (or translate to a dedicated exception) if you only want to retry deadlocks.
+- `.retryLimit(3)`: caps at **three attempts including the initial attempt** per the framework's retry semantics, not three extra retries.
+- `.backOffPolicy(...)`: bounded pause between attempts; Spring Retry is the dependency providing backoff in this configuration.
+- `ItemReader`, processor, writer, repository, and transaction manager are supplied by the application; the snippet is an **illustrative configuration**, not a standalone batch program.
 
-Nếu translator của dự án trả về `CannotAcquireLockException`, exception này thuộc nhóm `PessimisticLockingFailureException` nên có thể được policy trên nhận diện. Nhưng nếu driver/ORM ném exception khác, cần dịch/khai báo thích hợp: **không suy rằng mọi 40P01 luôn được wrap giống nhau ở mọi công nghệ JDBC/JPA**.
+If your project's translator returns `CannotAcquireLockException`, it is a subtype of `PessimisticLockingFailureException` and is matched by the policy above. However, if a driver/ORM throws a different exception, translate or declare it appropriately: **do not assume every 40P01 is wrapped identically across all JDBC/JPA stacks**.
 
-### Vì sao dùng retryLimit thấp?
+### Why Use a Low retryLimit?
 
-Deadlock thường là lỗi cạnh tranh thoáng qua; vài lần thử lại với backoff thường có ích. Nếu 50% chunk liên tục deadlock, tăng lên 50 attempts chỉ che giấu vấn đề lock ordering, transaction quá dài hoặc quá nhiều worker. Giới hạn retry nên được chọn theo SLA, contention, timeout và khả năng dữ liệu đích.
+Deadlocks are normally transient contention glitches; a couple of retries with backoff usually help. If 50% of chunks continuously deadlock, raising the limit to 50 attempts only masks lock ordering flaws, overly long transactions, or too many workers. Retry limits should be chosen based on SLA, contention, timeouts, and target data capacity.
 
-## 7. Writer minh họa: transaction của chunk và idempotency
+## 7. Illustrative Writer: Chunk Transactions and Idempotency
 
-Giả sử batch áp các điều chỉnh số dư, mỗi điều chỉnh có `operationId` riêng. Nếu một chunk phải chạy lại do deadlock, không được cộng tiền hai lần. Chúng ta dùng hai bảng ở cùng PostgreSQL:
+Suppose the batch applies balance adjustments, each with a unique `operationId`. If a chunk must re-run due to a deadlock, money must not be added twice. We use two tables in the same PostgreSQL database:
 
 ```sql
 CREATE TABLE account_balance (
@@ -256,11 +256,11 @@ CREATE TABLE applied_account_adjustment (
     applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Tùy nghiệp vụ, account_balance cần có những dòng account
--- tồn tại trước khi bắt đầu job và các ràng buộc số dư thích hợp.
+-- Depending on business rules, account_balance needs existing account rows
+-- before the job starts and appropriate balance constraints.
 ```
 
-Mẫu `ItemWriter` dùng `JdbcTemplate` trong **transaction do Spring Batch chunk step quản lý**. Writer không tự commit giữa các item. Cùng một `operation_id` đã commit thì không áp lại delta:
+Sample `ItemWriter` using `JdbcTemplate` inside the **transaction managed by the Spring Batch chunk step**. The writer does not commit between items. If the same `operation_id` has already committed, the delta is not re-applied:
 
 ```java
 import java.math.BigDecimal;
@@ -279,7 +279,7 @@ public ItemWriter<AccountAdjustment> adjustmentWriter(
         JdbcTemplate jdbc) {
 
     return chunk -> {
-        // Thứ tự khóa có chủ đích, giảm vòng chờ giữa worker.
+        // Intentional lock ordering to reduce wait cycles across workers.
         var adjustments = chunk.getItems().stream()
                 .sorted(Comparator
                         .comparingLong(AccountAdjustment::accountId)
@@ -297,9 +297,9 @@ public ItemWriter<AccountAdjustment> adjustmentWriter(
                 item.operationId(), item.accountId(), item.delta());
 
             if (inserted == 0) {
-                // Production cần kiểm tra cùng operationId có cùng
-                // accountId, amountDelta và business version;
-                // nếu khác phải fail, không im lặng bỏ qua.
+                // Production must verify the existing operationId has the same
+                // accountId, amountDelta, and business version;
+                // if they differ, fail rather than silently ignoring.
                 continue;
             }
 
@@ -320,32 +320,32 @@ public ItemWriter<AccountAdjustment> adjustmentWriter(
 }
 ```
 
-**Giả định quan trọng:**
+**Key assumptions:**
 
-1. `JdbcTemplate`, bảng ledger và bảng số dư **dùng cùng DataSource/transaction manager**, để mỗi chunk ghi ledger + cập nhật số dư trong cùng transaction DB.
-2. Account đã tồn tại, business rule cho phép cộng delta và điều chỉnh không yêu cầu cập nhật nhiều account theo một invariant khác.
-3. `operationId` là khóa bất biến của **thao tác nghiệp vụ**, không đổi giữa retry, restart hoặc phân phối lại.
-4. Producer **không gửi cùng operationId với payload khác**. Production phải kiểm tra bản ghi ledger đã tồn tại có account/delta/version khớp; ví dụ chỉ chú thích bước kiểm tra đó để giữ trọng tâm deadlock.
-5. Sorting theo `accountId` tạo thứ tự lấy **khóa hàng số dư** tương đối nhất quán. Các unique-index/foreign-key/trigger vẫn có thể gây những kiểu contention khác.
-6. Dùng `ON CONFLICT` là cú pháp PostgreSQL. Database khác cần cách upsert/dedup tương đương và test transaction riêng.
+1. `JdbcTemplate`, the ledger table, and the balance table **share the same `DataSource`/transaction manager**, so each chunk inserts into the ledger and updates balances in the same DB transaction.
+2. Accounts already exist, business rules allow adding the delta, and adjustments do not require updating multiple accounts under another invariant.
+3. `operationId` is an immutable key of the **business operation**, unchanged across retries, restarts, or redeliveries.
+4. Producers **do not reuse the same `operationId` with a different payload**. Production code must verify that an existing ledger row matches account/delta/version; the example merely comments that check to keep the focus on deadlocks.
+5. Sorting by `accountId` establishes a relatively consistent acquisition order for **balance row locks**. Unique indexes, foreign keys, and triggers can still cause other forms of contention.
+6. `ON CONFLICT` is PostgreSQL syntax. Other databases need an equivalent upsert/dedup construct and dedicated transaction tests.
 
-Với database deadlock, transaction chunk rollback **cả insert ledger và update số dư** của lần thử đó. Khi retry trên transaction mới, ledger của lần đã rollback không tồn tại. Nếu hệ thống đã commit dữ liệu thành công nhưng client/metadata bị mất phản hồi, ledger giúp tránh áp delta lần hai. Đây là hai loại lỗi khác nhau và đều cần được kiểm thử.
+On a database deadlock, the chunk transaction rolls back **both the ledger insert and the balance update** for that attempt. On retry in a fresh transaction, the rolled-back ledger row does not exist. If the system already committed data successfully but the client/metadata lost the acknowledgment, the ledger prevents applying the delta a second time. These are two distinct failure modes and both must be tested.
 
-### Vì sao không nuốt SQL exception trong writer?
+### Why Never Swallow SQL Exceptions in the Writer?
 
-Nếu writer bắt `DataAccessException` rồi chỉ ghi log, Spring Batch có thể nghĩ chunk thành công mặc dù database đã rollback. Hãy để exception lan ra đúng tầng retry hoặc dịch sang exception mà policy hiểu. Chỉ ghi nhận thành công sau khi transaction commit thực sự được framework xác nhận.
+If the writer catches `DataAccessException` and merely logs it, Spring Batch may believe the chunk succeeded even though the database rolled back. Let the exception propagate to the retry layer or translate it into an exception recognized by the policy. Only record success after the transaction commit is genuinely confirmed by the framework.
 
-## 8. Tạo processor và reader theo cách không phá retry
+## 8. Building Processors and Readers That Do Not Break Retries
 
-Writer được gọi lại có thể có nghĩa reader/processor cũng được gọi lại theo lifecycle của fault-tolerant step. Vì vậy:
+A re-invoked writer can mean the reader/processor is also re-invoked per the fault-tolerant step lifecycle. Therefore:
 
-- **Processor nên stateless/pure** nếu có thể; không phát email hoặc gọi API chuyển tiền rồi trông chờ DB rollback hoàn tác.
-- **Reader có state** cần lưu checkpoint đúng trong `ExecutionContext`; không tự tăng offset vĩnh viễn trước khi chunk commit.
-- Nếu dùng `@StepScope` với partitioning, tạo reader riêng cho mỗi `StepExecution`, nhận `minId`/`maxId` (hoặc key-range) từ context.
-- Không chia sẻ một cursor/iterator mutable giữa nhiều thread của multi-threaded step nếu reader không thread-safe.
-- Khi SQL writer phát deadlock, đừng “bỏ item lỗi” để đi tiếp nếu nghiệp vụ không cho phép mất item.
+- **Processors should be stateless/pure** whenever possible; do not send emails or call money-transfer APIs and expect a DB rollback to undo them.
+- **Stateful readers** must persist checkpoints properly in `ExecutionContext`; do not permanently advance offsets before the chunk commits.
+- When using `@StepScope` with partitioning, create a dedicated reader per `StepExecution`, receiving `minId`/`maxId` (or key range) from the context.
+- Never share a mutable cursor/iterator across multiple threads of a multi-threaded step if the reader is not thread-safe.
+- When an SQL writer hits a deadlock, do not "skip the offending item" to keep moving if business rules forbid dropping items.
 
-Một processor minh họa không có side effect:
+Illustrative side-effect-free processor:
 
 ```java
 @Bean
@@ -363,86 +363,86 @@ public ItemProcessor<AccountAdjustment, AccountAdjustment>
 }
 ```
 
-Nếu dữ liệu sai vĩnh viễn, cần policy lỗi dữ liệu riêng (fail/quarantine/skip theo nghiệp vụ), không phân loại thành deadlock để retry nhiều lần.
+For permanently invalid data, use a dedicated data-error policy (fail/quarantine/skip per business rules); do not classify it as a deadlock to retry repeatedly.
 
-## 9. Backoff, jitter và giới hạn retry storm
+## 9. Backoff, Jitter, and Containing Retry Storms
 
-Một deadlock đã được database giải quyết bằng rollback một victim. Retry ngay tức thì có thể khiến các worker **tái tạo cùng cạnh tranh** với thứ tự và thời điểm gần như y hệt.
+A deadlock has already been resolved by the database rolling back a victim. Retrying immediately can cause workers to **recreate the exact same contention** in nearly the exact same order and timing.
 
-Với exponential backoff:
+With exponential backoff:
 
 \[
 d_n=\min(d_{\max},d_0\times m^{n-1})
 \]
 
-Trong đó `d_0` là delay ban đầu, `m` là multiplier và `d_max` là delay tối đa.
+Where `d_0` is the initial delay, `m` is the multiplier, and `d_max` is the maximum delay.
 
-Với ví dụ cấu hình trước: 200 ms rồi 400 ms trước hai lần retry; tổng backoff khoảng 600 ms khi dùng ba attempts. Đây là ước lượng theo chính sách thông thường, chưa bao gồm thời gian truy vấn, rollback và overhead.
+With the prior configuration example: 200 ms then 400 ms before the two retries; total backoff is about 600 ms across three attempts. This is a policy-level estimate excluding query time, rollback, and overhead.
 
-**Jitter** thêm một thành phần ngẫu nhiên có giới hạn, giúp 20 worker không cùng retry đúng sau 200 ms. Có thể dùng một backoff policy ngẫu nhiên có sẵn phù hợp với phiên bản Spring Retry hoặc tự triển khai policy đã được kiểm thử.
+**Jitter** adds a bounded random component so 20 workers do not all retry at exactly 200 ms. You can use a built-in randomized backoff policy compatible with your Spring Retry version or implement a tested custom policy.
 
 ```text
-Không jitter: worker A --200ms-- retry
-             worker B --200ms-- retry
-             worker C --200ms-- retry
+Without jitter: worker A --200ms-- retry
+                worker B --200ms-- retry
+                worker C --200ms-- retry
 
-Có jitter:   worker A --180ms---- retry
-             worker B --310ms------- retry
-             worker C --245ms----- retry
+With jitter:    worker A --180ms---- retry
+                worker B --310ms------- retry
+                worker C --245ms----- retry
 ```
 
-Jitter giảm đồng bộ, nhưng không chữa được **thiết kế khóa đối nghịch** hay DB đích đã quá tải.
+Jitter reduces synchronization, but it cannot cure **conflicting lock designs** or an already overloaded target DB.
 
-### Tổng ngân sách retry
+### Total Retry Budget
 
-Nếu một chunk tốn trung bình 4 giây trong điều kiện bình thường, ba attempts với hai lần backoff có thể tốn gần:
+If a chunk takes 4 seconds on average under normal conditions, three attempts with two backoffs can take nearly:
 
 \[
 T_{\mathrm{chunk}}\approx
-3\times4\text{ s}+0,2\text{ s}+0,4\text{ s}
-=12,6\text{ s}
+3\times4\text{ s}+0.2\text{ s}+0.4\text{ s}
+=12.6\text{ s}
 \]
 
-Thời gian thực có thể dài hơn do lock wait, deadlock detection, transaction rollback, GC hoặc jitter. Một số chunk chậm cuối cùng có thể quyết định thời gian hoàn tất toàn job. Cần giới hạn **tổng thời gian retry theo SLA**, không chỉ đếm attempts.
+Actual time may be longer due to lock waits, deadlock detection, transaction rollbacks, GC, or jitter. A few slow straggler chunks can dictate the completion time of the entire job. Cap **total retry duration against the SLA**, not just attempt counts.
 
-## 10. Chọn retry ở cấp item, chunk, partition hay job?
+## 10. Choosing Retry at Item, Chunk, Partition, or Job Level?
 
-Spring Batch có nhiều cấp thực thi cần phân biệt:
+Spring Batch has several execution levels to distinguish:
 
-| Cấp | Ví dụ | Điều đang được làm lại |
+| Level | Example | What Is Being Re-Done |
 | --- | --- | --- |
-| Lời gọi SQL trong transaction | Repository tự retry | Nguy hiểm nếu transaction đã abort mà không được khởi tạo lại |
-| Chunk-oriented fault-tolerant step | Writer lỗi trong chunk | Xử lý lại theo semantics chunk/transaction với retry policy |
-| Partition worker step | Partition 3 xử lý các chunk của nó | Chunk retry trước; khi hết retry, partition có thể FAILED |
-| Job restart | Partition/job chưa hoàn thành từ lần trước | Chỉ phần cần restart theo trạng thái và cấu hình |
-| Remote chunking redelivery | Broker giao lại `ChunkRequest` | Có thể chạy lại cả chunk **ngoài** policy retry JDBC của worker |
+| SQL call inside transaction | Repository self-retries | Dangerous if the transaction is already aborted and not re-started |
+| Chunk-oriented fault-tolerant step | Writer fails inside chunk | Reprocessed per chunk/transaction semantics with retry policy |
+| Partition worker step | Partition 3 processes its chunks | Chunks retry first; once retries exhaust, partition can go `FAILED` |
+| Job restart | Unfinished partitions/job from prior run | Only parts needed per status and configuration |
+| Remote chunking redelivery | Broker redelivers `ChunkRequest` | Can re-run entire chunk **outside** worker's JDBC retry policy |
 
-**Không nên chồng retry vô thức:** repository tự retry 5 lần, chunk step retry 3 lần, broker redelivery thêm 4 lần có thể làm cùng thao tác được thực hiện rất nhiều lần trong một sự cố. Cần chỉ định tầng nào “sở hữu” retry transaction, tầng nào chỉ vận chuyển, và giới hạn tổng thể.
+**Do not blindly stack retries:** a repository retrying 5 times, a chunk step retrying 3 times, and broker redelivery adding 4 more attempts can execute the same operation far too many times during an incident. Designate which layer "owns" transaction retry, which layers merely transport, and bound the overall total.
 
-Trường hợp database deadlock **trong writer của chunk step**, để Spring Batch quản lý rollback/retry ở cấp step thường là điểm bắt đầu phù hợp. Nếu transaction do service riêng quản lý, phải kiểm tra xem retry có tạo transaction mới cho **toàn business operation** hay không; không chia nhỏ giao dịch một cách âm thầm.
+For a database deadlock **in a chunk step's writer**, letting Spring Batch manage rollback/retry at the step level is usually the right starting point. If transactions are managed by a separate service, verify that retries open a fresh transaction for the **entire business operation**; never silently split a transaction.
 
-## 11. Phòng ngừa tốt hơn retry: thứ tự lấy khóa nhất quán
+## 11. Prevention Beats Retry: Consistent Lock Acquisition Order
 
-Retry chỉ là lưới an toàn. Deadlock thường giảm đáng kể khi mọi code path cập nhật tài nguyên theo **cùng một thứ tự**.
+Retry is only a safety net. Deadlocks drop sharply when every code path updates resources in **the same order**.
 
-Ví dụ chuyển tiền giữa hai account, luôn lấy khóa theo account ID tăng dần bất kể chiều chuyển:
+For example, when transferring funds between two accounts, always acquire locks in ascending account ID order regardless of transfer direction:
 
 ```java
 long firstId = Math.min(fromAccountId, toAccountId);
 long secondId = Math.max(fromAccountId, toAccountId);
 
-// Trong transaction đã mở, khóa cùng thứ tự ở mọi code path.
+// Within an open transaction, lock in the same order across every code path.
 lockAccount(firstId);
 lockAccount(secondId);
 applyTransfer(fromAccountId, toAccountId, amount);
 ```
 
-`lockAccount(...)` và `applyTransfer(...)` là hàm nghiệp vụ do ứng dụng định nghĩa; ví dụ chỉ thể hiện **quy tắc thứ tự khóa**, không phải mã triển khai hoàn chỉnh.
+`lockAccount(...)` and `applyTransfer(...)` are application-defined business methods; the snippet only demonstrates the **lock-ordering rule**, not complete implementation code.
 
-Một phiên bản SQL minh họa với PostgreSQL:
+An illustrative PostgreSQL SQL version:
 
 ```sql
--- Gọi trong transaction nghiệp vụ, hai ID có thứ tự ổn định.
+-- Called inside a business transaction with two deterministically ordered IDs.
 SELECT account_id
 FROM account_balance
 WHERE account_id IN (:firstId, :secondId)
@@ -450,82 +450,82 @@ ORDER BY account_id
 FOR UPDATE;
 ```
 
-**Cảnh báo:** Planner, engine, isolation, join và index có thể ảnh hưởng thứ tự khóa thực tế. Không coi một câu `ORDER BY ... FOR UPDATE` là chứng minh tuyệt đối thứ tự lock trong mọi truy vấn/phương ngữ. Với invariant quan trọng, kiểm chứng bằng concurrency test trên DB thật và tránh các code path khác lấy khóa đảo chiều.
+**Warning:** The query planner, storage engine, isolation level, joins, and indexes can all affect actual lock order. Do not treat a single `ORDER BY ... FOR UPDATE` statement as an absolute guarantee of lock order across all queries/dialects. For critical invariants, verify with concurrency tests against a real DB and prevent other code paths from acquiring locks in reverse order.
 
-Ngoài ordering:
+Beyond ordering:
 
-- Giữ transaction ngắn, không gọi HTTP chậm trong khi đang giữ lock DB nếu tránh được.
-- Giảm số hàng bị cập nhật trong một transaction khi nghiệp vụ cho phép.
-- Dùng predicate/index tốt để tránh khóa quá nhiều row hoặc scan không cần thiết.
-- Phân chia theo business key tránh nhiều partition cùng cập nhật một hot account/aggregate.
-- Đánh giá foreign key, trigger, cascade, index maintenance và lock trên cùng row kết quả.
-- Thiết kế “một owner cho một key” ở tầng phân vùng nếu workload cho phép.
+- Keep transactions short; avoid slow HTTP calls while holding DB locks whenever possible.
+- Reduce the number of rows updated per transaction when business rules permit.
+- Use selective predicates/indexes to avoid locking excessive rows or performing unnecessary scans.
+- Partition by business key so multiple partitions do not update the same hot account/aggregate concurrently.
+- Evaluate foreign keys, triggers, cascades, index maintenance, and locks on shared target rows.
+- Design "single owner per key" at the partitioning layer if the workload permits.
 
-## 12. Chunk size và transaction duration ảnh hưởng contention thế nào?
+## 12. How Do Chunk Size and Transaction Duration Affect Contention?
 
-Khi chunk size là 1.000, writer có thể cập nhật hàng nghìn bản ghi trong một transaction. Khóa giữ lâu hơn, tập khóa nhiều hơn, cơ hội một transaction khác cần một trong các khóa ấy cũng tăng.
+When chunk size is 1,000, the writer can update thousands of records in one transaction. Locks are held longer, the lock footprint is larger, and the probability that another transaction needs one of those locks rises.
 
-| Chunk size | Điểm tốt | Rủi ro |
+| Chunk size | Upside | Risk |
 | ---: | --- | --- |
-| 10 | Transaction ngắn, ít khóa mỗi commit | Nhiều commits, metadata/log overhead |
-| 50 | Điểm bắt đầu benchmark vừa phải | Cần đo duration và số lock thật |
-| 500 | Ít commits hơn, có thể tăng throughput | Lock lifetime lớn, rollback đắt hơn |
-| 5.000 | Ít commit overhead | Tail latency, transaction/WAL lớn, deadlock/timeout và retry đắt |
+| 10 | Short transactions, few locks per commit | Many commits, metadata/log overhead |
+| 50 | Moderate benchmark starting point | Must measure actual duration and lock count |
+| 500 | Fewer commits, may boost throughput | Longer lock lifetimes, costlier rollbacks |
+| 5,000 | Minimal commit overhead | Tail latency, huge transactions/WAL, expensive deadlocks/timeouts and retries |
 
-Con số trên **không phải ngưỡng chính thức**. Nếu mỗi item rất nhỏ và key độc lập, chunk lớn có thể hiệu quả. Nếu chunk cập nhật nhiều hàng nóng, giảm chunk size có thể giúp.
+These numbers are **not official thresholds**. If each item is tiny and keys are disjoint, large chunks can be efficient. If chunks update many hot rows, shrinking chunk size can help.
 
-Giảm từ 500 xuống 50 không bảo đảm loại bỏ deadlock nếu hai transaction vẫn lấy khóa theo thứ tự đối nghịch. Tuning chunk size phải đi cùng lock ordering và phép đo throughput.
+Reducing from 500 to 50 does not guarantee eliminating deadlocks if two transactions still acquire locks in opposite orders. Tuning chunk size must go hand-in-hand with lock ordering and throughput measurements.
 
-### Lock order trong writer
+### Lock Ordering Inside the Writer
 
-Nếu reader trả item ngẫu nhiên, writer có thể sort item theo business key trước khi ghi; cách này làm thứ tự lấy lock dễ dự đoán hơn. Tuy nhiên, **không thay đổi semantics nghiệp vụ**: nếu xử lý item bắt buộc theo thứ tự thời gian/sequence, việc sort theo accountId có thể sai. Khi đó cần thiết kế partition theo account hoặc xử lý theo queue có ordering per key.
+If the reader returns items in random order, the writer can sort items by business key before writing; this makes lock acquisition order more predictable. However, **never alter business semantics**: if items must be processed in strict chronological/sequence order, sorting by `accountId` may be wrong. In that case, partition by account or process via queues with per-key ordering.
 
-## 13. Isolation level không phải “nút tắt deadlock”
+## 13. Isolation Level Is Not a "Deadlock Off-Switch"
 
-Các isolation level quyết định những hiện tượng đồng thời database cho phép, nhưng không đơn giản có nghĩa isolation càng cao thì càng ít lỗi.
+Isolation levels govern which concurrency anomalies the database permits, not simply "higher isolation means fewer errors."
 
-- `READ COMMITTED` có thể giảm một số loại contention so với isolation cao, nhưng deadlock vẫn xảy ra khi hai transaction lấy lock đảo chiều.
-- `REPEATABLE READ` có snapshot/locking semantics khác nhau theo database, có thể giữ lock lâu hơn trong một số tình huống.
-- `SERIALIZABLE` bảo đảm semantics chặt hơn nhưng có thể phát sinh **serialization failures** cần retry toàn transaction, chẳng hạn PostgreSQL SQLSTATE **40001**.
-- `SELECT ... FOR UPDATE` khóa trước có thể hữu ích để kiểm soát thứ tự, nhưng cũng làm tăng lock waiting nếu dùng rộng.
+- `READ COMMITTED` can reduce certain contention compared to higher isolation levels, yet deadlocks still occur when two transactions take locks in opposite orders.
+- `REPEATABLE READ` has different snapshot/locking semantics across databases and can hold locks longer in some scenarios.
+- `SERIALIZABLE` enforces stricter semantics but can produce **serialization failures** requiring full transaction retries, such as PostgreSQL SQLSTATE **40001**.
+- Pre-locking with `SELECT ... FOR UPDATE` can help enforce ordering, but also increases lock waiting if overused.
 
-**Không dùng việc hạ isolation để che giấu lỗi nghiệp vụ** nếu bước xử lý cần một invariant mạnh như không chi vượt số dư. Chọn isolation theo tính đúng, rồi tối ưu transaction/SQL và concurrency phù hợp.
+**Never lower isolation to mask business errors** when processing requires a strong invariant like preventing overdrafts. Choose isolation for correctness, then optimize transactions/SQL and concurrency accordingly.
 
-### Deadlock vs serialization failure
+### Deadlock vs. Serialization Failure
 
-Một transaction PostgreSQL nhận `40P01` do deadlock và một transaction nhận `40001` do serialization failure đều thường cần **thực thi lại toàn transaction**. Nhưng nguyên nhân, tần suất và cách cải thiện có thể khác; dashboard và retry classification nên giữ phân biệt.
+A PostgreSQL transaction receiving `40P01` (deadlock) and one receiving `40001` (serialization failure) both typically require **re-executing the entire transaction**. However, their root causes, frequency, and mitigations differ; dashboards and retry classification should keep them distinct.
 
-### Lock timeout là lỗi riêng
+### Lock Timeout Is a Distinct Failure
 
-Cấu hình lock timeout giúp tránh chờ quá lâu, nhưng nếu đặt rất ngắn, những hàng nóng bình thường cũng timeout và gây retry storm. Cần đo P95/P99 transaction/lock wait và chọn deadline tương thích SLA; không dùng timeout siêu ngắn làm cách thay cho tối ưu contention.
+Configuring a lock timeout prevents indefinite waiting, yet setting it too low causes normal hot rows to time out and triggers retry storms. Measure P95/P99 transaction/lock wait times and pick a deadline aligned with SLAs; do not use ultra-short timeouts as a substitute for reducing contention.
 
-## 14. Local partitioning, remote partitioning và multi-threaded step
+## 14. Local Partitioning, Remote Partitioning, and Multi-Threaded Steps
 
-Việc scale Spring Batch làm tăng xác suất nhiều transaction cùng chạm DB:
+Scaling Spring Batch raises the likelihood of multiple transactions hitting the DB together:
 
-| Kiến trúc | Nơi phát sinh concurrency | Rủi ro deadlock đặc trưng |
+| Architecture | Where Concurrency Originates | Typical Deadlock Risk |
 | --- | --- | --- |
-| Single-thread chunk step | Có thể cạnh tranh với transaction của hệ thống khác | Ít deadlock nội bộ job, nhưng vẫn có thể chạm hệ thống online |
-| Multi-threaded step | Nhiều thread cùng một step/JVM | Reader/writer thread safety, nhiều chunk viết cùng key |
-| Parallel steps | Nhiều flow độc lập chạy cùng lúc | Các flow tưởng độc lập nhưng cập nhật chung bảng/aggregate |
-| Local partitioning | Các partition StepExecution trong một JVM | Dải dữ liệu chồng nhau hoặc cùng ghi bảng tổng hợp |
-| Remote partitioning | Nhiều JVM worker tự đọc và ghi | Tổng concurrency cao, lock hot spots và pool bão hòa |
-| Remote chunking | Nhiều worker xử lý/ghi chunk request | Broker phân phối chunk không đồng nghĩa phân tách business key |
+| Single-thread chunk step | Can still contend with transactions from other systems | Low intra-job deadlock risk, but can still collide with online traffic |
+| Multi-threaded step | Multiple threads inside one step/JVM | Reader/writer thread safety, multiple chunks writing the same keys |
+| Parallel steps | Multiple independent flows running concurrently | Seemingly independent flows updating shared tables/aggregates |
+| Local partitioning | Partition `StepExecution` instances in one JVM | Overlapping data ranges or writing to shared summary tables |
+| Remote partitioning | Multiple worker JVMs reading and writing independently | High aggregate concurrency, lock hotspots, and pool saturation |
+| Remote chunking | Multiple workers processing/writing chunk requests | Broker chunk distribution does not imply disjoint business keys |
 
-**Partitioning không tự loại bỏ deadlock.** Chia khoảng ID nguồn không giao nhau nhưng cuối mỗi chunk lại cập nhật cùng một hàng `daily_summary` sẽ tạo hotspot ở đích. Tương tự, remote chunking không bảo đảm hai chunk có business key khác nhau.
+**Partitioning does not eliminate deadlocks by itself.** Splitting non-overlapping source ID ranges while updating the same `daily_summary` row at the end of every chunk still creates a destination hotspot. Likewise, remote chunking does not guarantee two chunks hold disjoint business keys.
 
-Một hướng hiệu quả là **partition theo khóa gây khóa tại đích** (account/tenant/shard), để một key chỉ có một owner tại một thời điểm; nhưng phải xét data skew và worker chậm. Khi không chia được theo key, có thể áp concurrency limit/DB lock strategy hoặc gom thay đổi rồi merge tuần tự ở cuối.
+An effective approach is **partitioning by the target locking key** (account/tenant/shard) so a key has only one owner at a time; however, watch out for data skew and slow straggler workers. When you cannot partition by key, enforce concurrency limits/DB locking strategies or stage deltas and merge sequentially at the end.
 
-## 15. Theo dõi deadlock và trạng thái khóa trong PostgreSQL
+## 15. Observing Deadlocks and Lock State in PostgreSQL
 
-PostgreSQL thường ghi deadlock error có SQLSTATE `40P01`. Một số kỹ thuật quan sát:
+PostgreSQL typically logs deadlock errors with SQLSTATE `40P01`. Observation techniques:
 
-- Bật cấu hình logging phù hợp như `log_lock_waits` và điều chỉnh `deadlock_timeout` theo chính sách DBA, tránh tăng noise trên production.
-- Phân tích database error logs khi transaction bị chọn làm deadlock victim; xem những statement, quan hệ và process ID liên quan.
-- Theo dõi `pg_stat_activity`, `pg_locks` và `pg_blocking_pids(...)` để nhìn lock wait **đang diễn ra**.
-- Kết hợp application traces theo JobExecution, StepExecution, partition, thread và statement ID.
+- Enable appropriate logging such as `log_lock_waits` and tune `deadlock_timeout` per DBA policy without flooding production logs.
+- Analyze database error logs when a transaction is chosen as a deadlock victim; examine the statements, relations, and process IDs involved.
+- Query `pg_stat_activity`, `pg_locks`, and `pg_blocking_pids(...)` to inspect **ongoing** lock waits.
+- Correlate application traces by `JobExecution`, `StepExecution`, partition, thread, and statement ID.
 
-Ví dụ câu truy vấn quan sát **phiên đang bị chặn**:
+Example query to inspect **currently blocked sessions**:
 
 ```sql
 SELECT
@@ -542,37 +542,37 @@ WHERE cardinality(pg_blocking_pids(a.pid)) > 0
 ORDER BY a.query_start;
 ```
 
-Câu query hiển thị hiện tượng lock wait tại thời điểm chạy, **không phải danh sách lịch sử deadlock đã được database giải quyết**. Khi deadlock victim bị rollback, vòng chờ có thể biến mất rất nhanh; cần server logs hoặc quan sát có hệ thống để xác định nguyên nhân.
+This query shows lock waits at the instant it runs, **not a historical list of deadlocks already resolved by the database**. Once a deadlock victim rolls back, the wait cycle vanishes rapidly; server logs or systematic telemetry are required to pinpoint the root cause.
 
-**Bảo mật:** Cột `query` có thể chứa literal/PII tùy cách ứng dụng gửi SQL và cấu hình logging. Giới hạn quyền truy cập, retention, masking trước khi đưa dữ liệu lên dashboard.
+**Security:** The `query` column may contain literals/PII depending on how the application submits SQL and logging settings. Restrict access, retention, and masking before surfacing data on dashboards.
 
-### Trên các database khác
+### On Other Databases
 
-- **MySQL/InnoDB:** xem deadlock gần nhất trong `SHOW ENGINE INNODB STATUS` và các công cụ monitoring liên quan; error 1213 thường là deadlock victim. Phân biệt với lock timeout error 1205.
-- **SQL Server:** dùng Extended Events/deadlock graph để tìm các transaction/statement, error number 1205 cho deadlock victim.
-- **Oracle:** xem ORA-00060, trace và lock/SQL diagnostics theo quyền DBA.
-- **Spring JDBC/JPA:** log loại exception đã dịch, SQLSTATE/error code gốc khi có thể và tên transaction/step liên quan.
+- **MySQL/InnoDB:** inspect the latest deadlock in `SHOW ENGINE INNODB STATUS` and related monitoring tools; error 1213 is usually the deadlock victim. Distinguish it from lock wait timeout error 1205.
+- **SQL Server:** use Extended Events/deadlock graphs to inspect transactions/statements; error number 1205 indicates a deadlock victim.
+- **Oracle:** inspect ORA-00060, traces, and lock/SQL diagnostics with DBA privileges.
+- **Spring JDBC/JPA:** log the translated exception type, original SQLSTATE/error code when available, and the associated transaction/step name.
 
-Không chỉ xử lý bằng cách tăng `retryLimit` trước khi thu thập deadlock graph: dữ liệu đó là bằng chứng trực tiếp giúp phát hiện code path lấy khóa đảo chiều.
+Do not simply bump `retryLimit` before capturing the deadlock graph: that graph is direct evidence for spotting code paths acquiring locks in opposite orders.
 
-## 16. Metrics Spring Batch và định nghĩa alert hữu ích
+## 16. Spring Batch Metrics and Useful Alert Definitions
 
-Ngoài database logs, cần theo dõi tình trạng job/step:
+Alongside database logs, monitor job/step health:
 
-| Metric | Ý nghĩa | Cách dùng |
+| Metric | Meaning | How to Use |
 | --- | --- | --- |
-| Deadlock errors / minute theo database, statement group | Tần suất vòng chờ | Tìm regression sau tăng worker |
-| Retry attempts / item hoặc chunk | Chi phí phục hồi | Xem retry có giải quyết hay chỉ lặp lỗi |
-| Retries exhausted / StepExecution | Retry thất bại cuối cùng | Alert để triage và recovery |
-| `rollbackCount` | Số rollback do step ghi nhận | Không phải bộ đếm riêng cho deadlock |
-| `commitCount` | Số commits của step | Đo tiến độ và transaction overhead |
-| Chunk duration P50/P95/P99 | Thời gian transaction/processing | Tail latency ảnh hưởng SLA |
-| DB lock wait P95/locks | Tình trạng tranh chấp khóa | Phát hiện khóa nóng trước deadlock |
-| Active worker threads/partitions | Concurrency thực | Đối chiếu tăng worker với tăng deadlock |
-| Connection pool pending | Thread chờ connection | Phân biệt deadlock với thiếu connection |
-| End-to-end JobExecution duration | Kết quả toàn job | Retry phải vẫn đáp ứng batch window |
+| Deadlock errors / minute by database, statement group | Wait-cycle frequency | Catch regressions after adding workers |
+| Retry attempts / item or chunk | Recovery cost | Verify whether retries resolve errors or just repeat failures |
+| Retries exhausted / `StepExecution` | Final retry exhaustion | Alert for triage and recovery |
+| `rollbackCount` | Rollbacks recorded by step | Not a dedicated deadlock-only counter |
+| `commitCount` | Step commits | Measure progress and transaction overhead |
+| Chunk duration P50/P95/P99 | Transaction/processing time | Tail latency impacts SLA |
+| DB lock wait P95/locks | Lock contention level | Detect hot locks before deadlocks occur |
+| Active worker threads/partitions | Effective concurrency | Correlate worker scale-up with deadlock spikes |
+| Connection pool pending | Threads waiting for connections | Distinguish deadlocks from connection exhaustion |
+| End-to-end `JobExecution` duration | Whole-job outcome | Retries must still fit the batch window |
 
-Ví dụ SQL đọc StepExecution metadata chuẩn (cần điều chỉnh prefix theo môi trường):
+Sample SQL to inspect standard `StepExecution` metadata (adjust table prefix for your environment):
 
 ```sql
 SELECT
@@ -591,15 +591,15 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Khi dùng partitioning, mỗi partition thường có StepExecution riêng. Có thể so sánh rollbackCount và duration theo partition để tìm vùng dữ liệu hot. **Một rollback không nhất thiết là deadlock**, và không phải mỗi retry đều được biểu diễn bằng một dòng trong `BATCH_STEP_EXECUTION`. Muốn đếm deadlock thật phải dùng metric exception/dialects ở tầng JDBC/ORM.
+With partitioning, each partition typically has its own `StepExecution`. You can compare `rollbackCount` and duration across partitions to find hot data ranges. **A rollback is not necessarily a deadlock**, and not every retry is represented as a separate row in `BATCH_STEP_EXECUTION`. Counting actual deadlocks requires exception/dialect metrics at the JDBC/ORM layer.
 
-Một alert vận hành hữu ích cần điều kiện kết hợp: deadlock rate tăng kéo dài + rollback/retry tăng + throughput giảm hoặc SLA bị đe dọa; không coi một deadlock đơn lẻ đã được retry thành công là sự cố nghiêm trọng.
+An actionable operational alert combines conditions: sustained deadlock rate rise + rising rollbacks/retries + dropping throughput or threatened SLA; do not page on a single deadlock that retried and succeeded cleanly.
 
-## 17. Công suất và xác suất retry khi số worker tăng
+## 17. Capacity and Retry Probability as Worker Count Scales
 
-Một phép tính có điều kiện giúp thấy chi phí retry.
+A conditional calculation helps reveal retry overhead.
 
-Giả sử mỗi attempt có xác suất thất bại deadlock **p**, độc lập giữa các lần thử, giới hạn `A` attempts:
+Assume each attempt has an independent deadlock failure probability **p**, capped at `A` attempts:
 
 \[
 E[\mathrm{attempts}]
@@ -607,170 +607,170 @@ E[\mathrm{attempts}]
 =\frac{1-p^A}{1-p}\quad(p\ne1)
 \]
 
-Ví dụ `p=0,05` và `A=3`:
+For example, `p=0.05` and `A=3`:
 
 \[
-E[\mathrm{attempts}]=1+0,05+0,0025=1,0525
+E[\mathrm{attempts}]=1+0.05+0.0025=1.0525
 \]
 
-Trong mô hình lý tưởng, mỗi chunk gây thêm khoảng **5,25%** số lần thử. Nhưng **deadlock attempts không độc lập**: chúng có thể bị tương quan bởi cùng lock hot spot, cùng thời điểm retry hoặc cùng batch window. Khi một database quá tải, `p` có thể tăng theo worker count.
+In an idealized model, each chunk incurs roughly **5.25%** extra attempts. However, **deadlock attempts are not independent**: they can be correlated by the same lock hotspot, synchronized retry timing, or batch window. When a database becomes overloaded, `p` can climb with worker count.
 
-Giả sử 2.000 chunk, mỗi chunk 50 item, thời gian xử lý trung bình 150 ms và tổng concurrency hữu hiệu là 8 thread:
+Suppose 2,000 chunks of 50 items each, average processing time 150 ms, and effective concurrency of 8 threads:
 
 \[
 T_{\mathrm{ideal}}\approx
-\left\lceil\frac{2.000}{8}\right\rceil\times0,15
-=37,5\text{ giây}
+\left\lceil\frac{2{,}000}{8}\right\rceil\times0.15
+=37.5\text{ seconds}
 \]
 
-Con số chỉ là thời gian xử lý chunk lý tưởng **nếu không có contention/overhead**. Nếu deadlock làm tăng attempts và backoff, thời gian thực tăng. Nếu đồng thời các transaction tranh chấp một bảng tổng hợp, tăng từ 8 lên 32 worker có thể làm throughput **giảm** vì lock wait/rollback.
+This figure is only the ideal chunk processing time **with zero contention or overhead**. When deadlocks increase attempts and backoff, wall-clock duration climbs. If transactions simultaneously contend on a shared summary table, scaling from 8 to 32 workers can **reduce** throughput due to lock waits and rollbacks.
 
-### Đo tốc độ thay vì đếm thread
+### Measure Speed Instead of Counting Threads
 
-Chạy thử ở 1, 2, 4, 8, 16 worker, giữ dataset và workload tương đương. Ghi:
+Benchmark with 1, 2, 4, 8, and 16 workers holding dataset and workload equivalent. Record:
 
-- Items/giây **được commit**, không phải chỉ item đã đọc.
-- Deadlock errors/1.000 transactions.
-- Retry attempts/chunk và retries exhausted.
+- **Committed** items/second, not merely items read.
+- Deadlock errors per 1,000 transactions.
+- Retry attempts/chunk and retries exhausted.
 - Lock wait P95/P99, chunk duration P95.
-- CPU, DB I/O, WAL/log, pool pending, GC.
-- Tổng job duration và business record count.
+- CPU, DB I/O, WAL/logs, pool pending waits, GC.
+- Total job duration and business record count.
 
-Nếu throughput tăng ít nhưng deadlock rate tăng rất mạnh, nên tối ưu lock ordering/partitioning hoặc giảm concurrency thay vì tăng attempts.
+If throughput barely rises while deadlock rate spikes sharply, optimize lock ordering/partitioning or reduce concurrency rather than increasing attempts.
 
-## 18. Kiểm thử deadlock phải bao gồm transaction thực
+## 18. Deadlock Testing Must Include Real Transactions
 
-Unit test một retry classifier là hữu ích nhưng **không chứng minh** transaction rollback và checkpoint đúng. Nên có ít nhất ba lớp test.
+Unit testing a retry classifier is helpful, yet **does not prove** transaction rollback and checkpoints work properly. Maintain at least three test layers.
 
-### 18.1. Test exception classification
+### 18.1. Exception Classification Tests
 
-Kiểm tra translator của đúng DB/driver/JDBC stack: với lỗi deadlock thực, exception Java là subtype nào? Với lock timeout/unique constraint, có bị policy retry nhầm không?
+Verify your exact DB/driver/JDBC stack translator: for a real deadlock error, which Java exception subtype is thrown? For lock timeouts or unique constraints, does the policy accidentally retry them?
 
-Có thể mô phỏng exception trong writer, nhưng khi dùng Spring Batch fault-tolerant step, phải kiểm tra **số attempts thực**. Ví dụ tạo writer giả ném `CannotAcquireLockException` hai lần rồi thành công trong lần thứ ba; assert job `COMPLETED` và dữ liệu đích chỉ một lần. Đây vẫn chỉ là test logic, chưa phải deadlock SQL thật.
+You can mock exceptions in a writer, but with a Spring Batch fault-tolerant step you must verify **actual attempts**. For instance, create a stub writer throwing `CannotAcquireLockException` twice and succeeding on the third attempt; assert the job finishes `COMPLETED` and target data is written once. That is still only a logic test, not a real SQL deadlock.
 
-### 18.2. Integration test với hai transaction trái thứ tự
+### 18.2. Integration Test with Two Out-of-Order Transactions
 
-Sử dụng PostgreSQL/MySQL/SQL Server phiên bản tương tự production trong môi trường test. Hai connection riêng cố ý giữ khóa chéo để tạo deadlock. Dùng synchronization primitive để điều khiển điểm giao nhau (không dựa vào `Thread.sleep` và may rủi).
+Use PostgreSQL/MySQL/SQL Server matching production versions in a test environment. Two separate connections intentionally take cross-locks to trigger a deadlock. Use synchronization primitives to coordinate the intersection point (do not rely on `Thread.sleep` and luck).
 
 ```text
 Connection A: BEGIN; lock(account 101); signal A_READY;
 Connection B: BEGIN; lock(account 202); signal B_READY;
-Barrier: cả A_READY và B_READY;
-Connection A: lock(account 202); -- chờ B
-Connection B: lock(account 101); -- tạo vòng chờ
-DB: chọn victim, abort transaction
-Ứng dụng: rollback và retry trong transaction mới
+Barrier: wait for both A_READY and B_READY;
+Connection A: lock(account 202); -- waits on B
+Connection B: lock(account 101); -- forms wait cycle
+DB: picks victim, aborts transaction
+Application: rolls back and retries in a fresh transaction
 ```
 
-Test cần xác nhận:
+The test must verify:
 
-1. Có đúng **deadlock** theo SQLSTATE/vendor error code, không phải chỉ timeout.
-2. Transaction victim rollback toàn bộ thay đổi chưa commit.
-3. Retry được kích hoạt qua exception translation và chính sách step.
-4. Writer không áp cùng operation ID hai lần.
-5. Metadata JobRepository phản ánh kết quả và checkpoint đúng.
-6. Khi retries exhausted, step/job thất bại theo hợp đồng nghiệp vụ.
+1. It is genuinely a **deadlock** by SQLSTATE/vendor error code, not merely a timeout.
+2. The victim transaction rolls back all uncommitted changes.
+3. Retry is triggered via exception translation and step policy.
+4. The writer does not apply the same operation ID twice.
+5. `JobRepository` metadata reflects accurate results and checkpoints.
+6. When retries are exhausted, the step/job fails according to the business contract.
 
-### 18.3. Test restart sau crash
+### 18.3. Restart Test After Crash
 
-Tạo tình huống đã commit một số chunk, chunk sau bị deadlock/lỗi và JVM/worker dừng. Restart cùng JobInstance (không tự đổi identifying parameters để tạo job mới). Đối soát:
+Set up a scenario where some chunks commit, a subsequent chunk deadlocks/fails, and the JVM/worker stops. Restart the same `JobInstance` (without altering identifying parameters to create a new job). Reconcile:
 
-- Những chunk đã commit không bị cộng lại dữ liệu.
-- Chunk chưa commit được xử lý lại đúng.
-- Operation ID trong ledger không bị nhân đôi.
-- Reader không bỏ sót bản ghi do checkpoint/snapshot.
-- Với partitioning, partition name/range không thay đổi tùy tiện giữa các lần restart.
+- Already-committed chunks are not double-applied.
+- Uncommitted chunks are re-processed accurately.
+- Ledger operation IDs are not duplicated.
+- The reader does not drop records due to checkpoints/snapshots.
+- With partitioning, partition names/ranges do not change arbitrarily across restarts.
 
-**Không chạy test cố tình deadlock trên production**. Test này phải cô lập dữ liệu và timeout để không gây tắc DB của hệ thống khác.
+**Never run intentional deadlock tests in production.** Isolate test data and timeouts so they never stall other systems' databases.
 
-## 19. Runbook khi deadlock tăng bất thường
+## 19. Runbook When Deadlocks Spike Abnormally
 
-Một runbook thực tế có thể đi theo thứ tự:
+A practical runbook can follow this sequence:
 
-1. **Xác nhận đó là deadlock thật:** lấy SQLSTATE/vendor code, error logs/deadlock graph; phân biệt 40P01, 40001, lock timeout, connection pool pending.
-2. **Đánh giá ảnh hưởng:** StepExecution nào thất bại, bao nhiêu worker/partition, write throughput, tỷ lệ rollback và SLA còn lại.
-3. **Ổn định tải:** giới hạn concurrency, tạm dừng một số job/partition gây tranh chấp nếu vận hành cho phép; không tăng retryLimit ngay.
-4. **Xác định cặp SQL và thứ tự khóa:** phân tích deadlock graph, trigger, foreign key, index, transaction boundaries.
-5. **Kiểm tra data correctness:** nếu chunk rollback, đối chiếu ledger và output; nếu timeout/connection lost sau commit, cần xử lý kết quả không chắc chắn.
-6. **Áp biện pháp:** thống nhất thứ tự khóa, tối ưu query/index, giảm transaction size hoặc phân vùng theo business key.
-7. **Kiểm chứng lại:** chạy integration test, load test với concurrency giống production, đo deadlock rate và job duration.
-8. **Khôi phục job:** dùng restart theo JobRepository và quy trình đối soát, không sửa metadata thủ công khi worker cũ có thể còn chạy.
-9. **Theo dõi sau thay đổi:** so sánh trước/sau về throughput, rollbackCount, lock waits và số operations trùng.
-10. **Ghi incident learnings:** loại statement/hot key, giới hạn concurrency an toàn, chính sách retry/backoff đã xác minh.
+1. **Confirm it is a real deadlock:** capture SQLSTATE/vendor code, error logs/deadlock graphs; distinguish 40P01, 40001, lock timeouts, and connection pool waits.
+2. **Assess impact:** which `StepExecution` failed, how many workers/partitions, write throughput, rollback rate, and remaining SLA.
+3. **Stabilize load:** cap concurrency, pause contending jobs/partitions if operations allow; do not immediately raise `retryLimit`.
+4. **Identify the SQL pair and lock order:** analyze deadlock graphs, triggers, foreign keys, indexes, and transaction boundaries.
+5. **Verify data correctness:** if chunks rolled back, reconcile ledger and output; if timeouts/connection drops happened after commit, handle indeterminate outcomes.
+6. **Apply fixes:** standardize lock ordering, optimize queries/indexes, shrink transaction size, or partition by business key.
+7. **Re-verify:** run integration tests and load tests at production-like concurrency; measure deadlock rate and job duration.
+8. **Recover the job:** restart via `JobRepository` and reconciliation procedures; never manually edit metadata while old workers might still be running.
+9. **Monitor post-change:** compare before/after throughput, `rollbackCount`, lock waits, and duplicate operations.
+10. **Document incident learnings:** offending statement types/hot keys, safe concurrency limits, and verified retry/backoff policies.
 
-Nếu database logging cho thấy lỗi chủ yếu là **serialization failure** chứ không phải deadlock, kế hoạch điều tra có thể khác. Đừng sửa một vấn đề chưa được xác minh chỉ vì exception text chứa chữ “transaction rollback”.
+If database logs show the errors are primarily **serialization failures** rather than deadlocks, the investigation plan may differ. Do not treat an unverified issue as a deadlock merely because the exception text contains "transaction rollback."
 
-## 20. Case study: tăng partition làm deadlock bùng phát
+## 20. Case Study: Increasing Partitions Causes Deadlocks to Explode
 
-Một job tính điều chỉnh số dư cho 1.200.000 bản ghi. Ban đầu job có 4 partition, 4 worker threads; sau đó tăng lên 16 partition và 16 threads để rút ngắn batch window.
+A job computes balance adjustments for 1,200,000 records. Initially it had 4 partitions and 4 worker threads; it was later scaled to 16 partitions and 16 threads to shorten the batch window.
 
-Số liệu minh họa sau đo:
+Illustrative post-measurement numbers:
 
-| Cấu hình | Throughput committed | Deadlock/1.000 chunk attempts | Chunk P95 | DB lock wait |
+| Configuration | Committed Throughput | Deadlocks / 1,000 chunk attempts | Chunk P95 | DB lock wait |
 | --- | ---: | ---: | ---: | --- |
-| 4 workers, chunk 100 | 1.500 item/s | 2 | 200 ms | Thấp |
-| 8 workers, chunk 100 | 2.200 item/s | 12 | 330 ms | Tăng |
-| 16 workers, chunk 100 | 1.900 item/s | 65 | 1.100 ms | Rất cao |
-| 8 workers, chunk 50, sort key | 2.500 item/s | 3 | 180 ms | Giảm |
+| 4 workers, chunk 100 | 1,500 items/s | 2 | 200 ms | Low |
+| 8 workers, chunk 100 | 2,200 items/s | 12 | 330 ms | Rising |
+| 16 workers, chunk 100 | 1,900 items/s | 65 | 1,100 ms | Very high |
+| 8 workers, chunk 50, key-sorted | 2,500 items/s | 3 | 180 ms | Reduced |
 
-Các con số là **dữ liệu giả định để phân tích**, không phải benchmark của Spring Batch.
+These numbers are **hypothetical data for analysis**, not an official Spring Batch benchmark.
 
-### Câu hỏi 1: Tại sao 16 workers chậm hơn 8?
+### Question 1: Why are 16 workers slower than 8?
 
-Nhiều chunk đồng thời cập nhật account của cùng một nhóm khách hàng. Số lock hot, transaction rollback và retry tăng, khiến throughput committed giảm dù worker count lớn hơn.
+More chunks simultaneously update accounts belonging to the same customer subset. Lock hotspots, transaction rollbacks, and retries increase, causing committed throughput to drop despite a higher worker count.
 
-### Câu hỏi 2: Tăng retryLimit từ 3 lên 10 có phải giải pháp tốt nhất?
+### Question 2: Is raising retryLimit from 3 to 10 the best solution?
 
-Không. Retry có thể giúp vượt vài deadlock thoáng qua, nhưng dữ liệu cho thấy contention cấu trúc. Cần giảm trùng phạm vi cập nhật, thống nhất lock ordering, tối ưu SQL và giới hạn concurrency. Tăng attempts có nguy cơ kéo dài latency và làm job trễ hơn.
+No. Retries can ride out occasional transient deadlocks, but the data shows structural contention. You need to reduce overlapping update ranges, standardize lock ordering, optimize SQL, and cap concurrency. Raising attempts risks stretching latency and delaying the job further.
 
-### Câu hỏi 3: Vì sao vừa giảm chunk size vừa sort theo account ID có ích?
+### Question 3: Why did both shrinking chunk size and sorting by account ID help?
 
-Giảm chunk size làm transaction ngắn hơn và giữ ít khóa hơn; sort theo key giúp các transaction lấy khóa theo thứ tự nhất quán hơn. Cả hai giảm xác suất vòng chờ, nhưng cần đánh giá tác động nghiệp vụ và đối soát input/output.
+Shrinking chunk size shortens transactions and holds fewer locks; sorting by key makes transactions acquire locks in a more consistent order. Together they lower wait-cycle probability, though you must evaluate business impact and reconcile inputs/outputs.
 
-### Câu hỏi 4: Nếu 10% chunk phải thử hai lần, tăng bao nhiêu work?
+### Question 4: If 10% of chunks must try twice, how much extra work is added?
 
-Trong mô hình đơn giản với 10% chunk phải thực hiện thêm **một attempt** và số khác thành công lần đầu, tổng chunk attempts tăng khoảng **10%**. Nhưng throughput có thể giảm nhiều hơn 10% vì lock wait, backoff, rollback và các transaction phải xử lý lại sau contention.
+In a simple model where 10% of chunks perform **one extra attempt** and the rest succeed on the first try, total chunk attempts rise by about **10%**. However, throughput can drop by much more than 10% due to lock waits, backoff, rollbacks, and transactions re-contending after retries.
 
-### Câu hỏi 5: Làm sao phân biệt job chỉ đang bị chậm với có deadlock?
+### Question 5: How do you distinguish a job that is merely slow from one hitting deadlocks?
 
-Đọc error code/log/deadlock graph tại DB, xem `rollbackCount` và counters exception, kết hợp lock waits, transaction duration và StepExecution. Worker chờ lock mà không có vòng chờ thì không nhất thiết là deadlock.
+Inspect DB error codes/logs/deadlock graphs, check `rollbackCount` and exception counters, and correlate lock waits, transaction duration, and `StepExecution`. Workers waiting on locks without a cycle are not necessarily deadlocked.
 
-### Câu hỏi 6: Khi deadlock làm một partition FAILED, restart cả job có ghi trùng không?
+### Question 6: When a deadlock marks one partition FAILED, will restarting the whole job duplicate writes?
 
-Có nguy cơ nếu writer không idempotent hoặc checkpoint không chính xác. Thiết kế ledger operation ID và cùng transaction với update như ví dụ, giữ phạm vi partition ổn định, đối soát dữ liệu sau restart; không mặc định Spring Batch biến side effect ngoài DB thành exactly-once.
+There is a risk if the writer is non-idempotent or checkpoints are inaccurate. Design an operation ID ledger in the same transaction as updates as shown, keep partition ranges stable, and reconcile data after restarts; never assume Spring Batch makes external non-DB side effects exactly-once.
 
-## 21. Checklist trước production
+## 21. Pre-Production Checklist
 
-- [ ] Đã phân loại deadlock theo SQLSTATE/vendor error code, không chỉ so chuỗi thông báo.
-- [ ] Đã xác minh exception translation của JDBC/JPA/driver/dialect được policy Spring Batch bắt đúng.
-- [ ] Retry diễn ra sau rollback với **transaction hợp lệ mới**, không thử lại SQL trong transaction đã abort.
-- [ ] Có `faultTolerant()`, `retry(...)` và `retryLimit(...)` phù hợp với phiên bản Spring Batch.
-- [ ] Có backoff có giới hạn, cân nhắc jitter và giới hạn tổng thời gian theo SLA.
-- [ ] Không có nhiều tầng retry vô tình nhân số attempts lên quá cao.
-- [ ] Writer không nuốt exception, checkpoint chỉ phản ánh transaction đã commit.
-- [ ] Operation ID và idempotency đủ bảo vệ retry/restart/redelivery, có kiểm tra payload trùng ID.
-- [ ] Reader/processor/writer có thread safety phù hợp multi-threaded/partitioned step.
-- [ ] Các code path cập nhật cùng tài nguyên theo thứ tự khóa nhất quán khi nghiệp vụ cho phép.
-- [ ] Đã đo transaction duration/chunk size, DB index/query plan, hot keys và lock waits.
-- [ ] Đã kiểm tra isolation level và phân biệt deadlock với serialization failure.
-- [ ] Có metric deadlock rate, retries exhausted, rollback, throughput committed và job SLA.
-- [ ] Có integration test tạo deadlock thật và test restart trong môi trường cô lập.
-- [ ] Đã kiểm thử khi tăng worker/partition và khi hệ thống online dùng chung DB.
-- [ ] Có runbook giảm tải, phân tích deadlock graph và restart đúng JobInstance.
-- [ ] Không chỉnh trực tiếp metadata JobRepository để “bỏ qua” sự cố khi chưa đối soát.
+- [ ] Classified deadlocks by SQLSTATE/vendor error code, not merely string-matching messages.
+- [ ] Verified exception translation of the JDBC/JPA/driver/dialect stack is caught accurately by Spring Batch policy.
+- [ ] Retries occur after rollback inside a **fresh valid transaction**, never retrying SQL inside an aborted transaction.
+- [ ] Configured `faultTolerant()`, `retry(...)`, and `retryLimit(...)` appropriate for the Spring Batch version.
+- [ ] Configured bounded backoff, considered jitter, and capped total duration against SLAs.
+- [ ] Verified no multiple stacked retry layers accidentally multiply attempt counts too high.
+- [ ] Writer never swallows exceptions; checkpoints only reflect committed transactions.
+- [ ] Operation IDs and idempotency protect against retries/restarts/redeliveries, including payload checks on duplicate IDs.
+- [ ] Reader/processor/writer thread safety fits multi-threaded/partitioned steps.
+- [ ] Code paths updating shared resources acquire locks in consistent order where business rules permit.
+- [ ] Measured transaction duration/chunk size, DB indexes/query plans, hot keys, and lock waits.
+- [ ] Verified isolation levels and separated deadlocks from serialization failures.
+- [ ] Instrumented metrics for deadlock rate, retries exhausted, rollbacks, committed throughput, and job SLA.
+- [ ] Integration tests trigger real deadlocks and test restarts in an isolated environment.
+- [ ] Tested scaling up workers/partitions and sharing the DB with online traffic.
+- [ ] Runbook covers throttling load, analyzing deadlock graphs, and restarting the right `JobInstance`.
+- [ ] No direct edits to `JobRepository` metadata to "skip" incidents without reconciliation.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
-- [Spring Batch Reference — Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): cơ chế retry trong chunk-oriented processing.
-- [Spring Batch Reference — Configuring Retry](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-retry.html): cấu hình retryable exceptions và retry limit.
-- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): các tương tác giữa transaction, retry và rollback.
-- [Spring Batch API — FaultTolerantStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/FaultTolerantStepBuilder.html): `retry`, `retryLimit`, `backOffPolicy` và policy liên quan.
-- [Spring Framework — Data Access Exception Hierarchy](https://docs.spring.io/spring-framework/reference/data-access/dao.html): exception translation và phân loại lỗi persistence.
+- [Spring Batch Reference — Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): retry mechanisms in chunk-oriented processing.
+- [Spring Batch Reference — Configuring Retry](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-retry.html): configuring retryable exceptions and retry limits.
+- [Spring Batch Reference — Transactions and Retry](https://docs.spring.io/spring-batch/reference/transaction-appendix.html): interactions among transactions, retries, and rollbacks.
+- [Spring Batch API — FaultTolerantStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/FaultTolerantStepBuilder.html): `retry`, `retryLimit`, `backOffPolicy`, and related policies.
+- [Spring Framework — Data Access Exception Hierarchy](https://docs.spring.io/spring-framework/reference/data-access/dao.html): exception translation and persistence error classification.
 - [Spring Retry — Backoff Policies](https://docs.spring.io/spring-retry/docs/current/apidocs/org/springframework/retry/backoff/ExponentialBackOffPolicy.html): exponential backoff.
-- [PostgreSQL — Deadlocks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS): cơ chế deadlock detection và hướng phòng tránh.
-- [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLSTATE 40P01 và 40001.
-- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity` và theo dõi locks.
-- [MySQL — InnoDB Deadlocks](https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks.html): deadlock, victim và cách giảm tranh chấp.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): concurrency và partitioning làm tăng transaction song song.
+- [PostgreSQL — Deadlocks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS): deadlock detection mechanism and prevention guidance.
+- [PostgreSQL — Error Codes](https://www.postgresql.org/docs/current/errcodes-appendix.html): SQLSTATE 40P01 and 40001.
+- [PostgreSQL — Monitoring Database Activity](https://www.postgresql.org/docs/current/monitoring-stats.html): `pg_stat_activity` and lock monitoring.
+- [MySQL — InnoDB Deadlocks](https://dev.mysql.com/doc/refman/8.4/en/innodb-deadlocks.html): deadlocks, victims, and reducing contention.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): concurrency and partitioning increasing parallel transactions.
 
-> **Ghi nhớ:** Retry deadlock database chỉ an toàn khi **transaction lỗi đã rollback**, phần việc được thực hiện lại trên transaction hợp lệ, và mọi side effect có cơ chế chống trùng khi retry/restart. Bật retry trong Spring Batch là cần thiết cho lỗi thoáng qua, nhưng **thứ tự lấy khóa, transaction ngắn, phân vùng theo business key, giới hạn concurrency và phép đo deadlock rate** mới quyết định tính ổn định khi workload lớn dần. Đừng tối ưu số worker mà bỏ qua throughput đã commit và tính đúng của dữ liệu.
+> **Remember:** Retrying database deadlocks is only safe when the **failing transaction has rolled back**, work is re-executed in a valid transaction, and every side effect has duplicate protection across retries and restarts. Enabling retry in Spring Batch is necessary for transient glitches, but **lock acquisition order, short transactions, partitioning by business key, concurrency limits, and deadlock-rate monitoring** are what determine stability as workload grows. Never optimize worker counts while ignoring committed throughput and data correctness.

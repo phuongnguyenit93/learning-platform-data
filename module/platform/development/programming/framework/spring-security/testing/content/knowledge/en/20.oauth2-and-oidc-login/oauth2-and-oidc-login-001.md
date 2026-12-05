@@ -1,29 +1,29 @@
-# `oauth2Login` trong MockMvc và principal `OAuth2User`
+# `oauth2Login` in MockMvc and the `OAuth2User` Principal
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Ứng dụng Spring Security có thể đăng nhập người dùng thông qua một nhà cung cấp OAuth2 bên ngoài. Sau khi đăng nhập thành công, Spring Security tạo một authentication đại diện cho người dùng OAuth2 và đặt principal để controller, service hoặc chính sách phân quyền sử dụng. Trong ứng dụng Servlet, principal phổ biến của luồng OAuth2 Login là **`OAuth2User`**.
+A Spring Security application can log users in through an external OAuth2 provider. After a successful login, Spring Security creates an authentication representing the OAuth2 user and sets a principal for controllers, services, or authorization policies to use. In Servlet applications, the common principal for the OAuth2 Login flow is **`OAuth2User`**.
 
-Khi kiểm thử controller cần principal này, `@WithMockUser` không phù hợp: annotation đó tạo principal kiểu `User` của Spring Security, không tạo `OAuth2User`. Spring Security Test cung cấp request post-processor **`oauth2Login()`** để dựng một OAuth2 login authentication giả lập cho từng request `MockMvc`.
+When testing a controller that expects this principal, `@WithMockUser` is not suitable: that annotation creates a Spring Security `User` principal, not an `OAuth2User`. Spring Security Test provides the **`oauth2Login()`** request post-processor to build a mock OAuth2 login authentication for each `MockMvc` request.
 
-Bài học thuộc chương **Đăng nhập OAuth2 và OIDC** của module **SPRING_SECURITY_TESTING**. Module tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive; người học sử dụng `MockMvc`, `WebTestClient`, `SecurityContext`, `@WithMockUser` và các công cụ giả lập JWT/OAuth2/OIDC để kiểm tra các ca được phép hoặc bị từ chối.
+This lesson belongs to the **OAuth2 and OIDC Login** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and real HTTP protection using `spring-security-test` in Servlet and Reactive applications; learners use `MockMvc`, `WebTestClient`, `SecurityContext`, `@WithMockUser`, and JWT/OAuth2/OIDC mocking tools to test allowed and denied cases.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `oauth2Login()` tạo `OAuth2AuthenticationToken` với principal `OAuth2User`.
-- Dùng `MockMvc` để gắn attributes và authorities vào danh tính OAuth2 giả lập.
-- Đọc principal bằng `@AuthenticationPrincipal OAuth2User`.
-- Hiểu vai trò của `nameAttributeKey` và `OAuth2User.getName()`.
-- Kiểm thử endpoint yêu cầu đăng nhập và endpoint yêu cầu authority cụ thể.
-- Phân biệt kiểm thử controller với OAuth2 principal với kiểm thử authorization code flow và giao tiếp Identity Provider thật.
-- Nhận biết sự khác nhau giữa OAuth2 Login và OIDC Login.
+- Explain how `oauth2Login()` creates an `OAuth2AuthenticationToken` with an `OAuth2User` principal.
+- Use `MockMvc` to attach attributes and authorities to a mock OAuth2 identity.
+- Read the principal using `@AuthenticationPrincipal OAuth2User`.
+- Understand the role of `nameAttributeKey` and `OAuth2User.getName()`.
+- Test endpoints that require authentication and endpoints that require specific authorities.
+- Distinguish testing controllers with an OAuth2 principal from testing the authorization code flow and communication with a real Identity Provider.
+- Recognize the differences between OAuth2 Login and OIDC Login.
 
-## 2. OAuth2 Login tạo ra những đối tượng nào?
+## 2. What Objects Does OAuth2 Login Create?
 
-Sau khi OAuth2 Login thành công, Spring Security biểu diễn danh tính người dùng bằng một `OAuth2AuthenticationToken`. Token này giữ principal triển khai `OAuth2User`, authorities và registration ID của client đã dùng.
+After a successful OAuth2 Login, Spring Security represents the user's identity with an `OAuth2AuthenticationToken`. This token holds a principal implementing `OAuth2User`, the authorities, and the registration ID of the client used.
 
 ```text
-OAuth2 Login thành công
+OAuth2 Login succeeds
         |
         v
 OAuth2AuthenticationToken
@@ -39,40 +39,40 @@ OAuth2AuthenticationToken
              +-- getAuthorities()
 ```
 
-Các thành phần chính:
+Key components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `OAuth2AuthenticationToken` | Authentication đại diện cho người dùng đã đăng nhập bằng OAuth2 Login |
-| `OAuth2User` | Principal chứa tên và attributes do OAuth2 User Service cung cấp |
-| `OAuth2User.getName()` | Trả về giá trị của thuộc tính được cấu hình làm tên người dùng |
-| `OAuth2User.getAttributes()` | Map các thuộc tính nhận được từ UserInfo endpoint hoặc nguồn principal tương ứng |
-| `OAuth2User.getAuthorities()` | Các quyền được gắn vào principal |
-| `getAuthorizedClientRegistrationId()` | ID của cấu hình OAuth2 client đã dùng cho đăng nhập |
+| `OAuth2AuthenticationToken` | Authentication representing a user logged in via OAuth2 Login |
+| `OAuth2User` | Principal containing the name and attributes provided by the OAuth2 User Service |
+| `OAuth2User.getName()` | Returns the value of the attribute configured as the username |
+| `OAuth2User.getAttributes()` | Map of attributes received from the UserInfo endpoint or corresponding principal source |
+| `OAuth2User.getAuthorities()` | Authorities granted to the principal |
+| `getAuthorizedClientRegistrationId()` | ID of the OAuth2 client configuration used for login |
 
-Với OAuth2 Login, các attributes phụ thuộc nhà cung cấp. Không nên mặc định mọi provider đều trả về `sub`, `email` hoặc `name`; ứng dụng phải biết thuộc tính nào có trong hợp đồng của provider.
+With OAuth2 Login, attributes depend on the provider. You should not assume every provider returns `sub`, `email`, or `name`; the application must know which attributes are in the provider's contract.
 
-### OAuth2User và OidcUser
+### OAuth2User and OidcUser
 
-`OidcUser` là một kiểu principal chuyên biệt cho OpenID Connect và cũng kế thừa `OAuth2User`. OAuth2 Login thuần túy thường cung cấp `OAuth2User`; khi đăng nhập OIDC, principal có thêm thông tin ID Token và các khái niệm OIDC như `OidcIdToken`.
+`OidcUser` is a specialized principal type for OpenID Connect that also extends `OAuth2User`. Pure OAuth2 Login typically provides `OAuth2User`; when logging in with OIDC, the principal also includes ID Token information and OIDC concepts such as `OidcIdToken`.
 
-| Luồng | Principal thường dùng | Công cụ test |
+| Flow | Common Principal | Test Tool |
 | --- | --- | --- |
 | OAuth2 Login | `OAuth2User` | `oauth2Login()` |
 | OpenID Connect Login | `OidcUser` | `oidcLogin()` |
 
-Nếu controller chỉ yêu cầu `OAuth2User`, một `OidcUser` cũng thỏa mãn kiểu này vì quan hệ kế thừa. Nhưng nếu controller cần đọc ID Token hoặc claim OIDC đặc thù, hãy test bằng `oidcLogin()` và principal `OidcUser`.
+If a controller only requires `OAuth2User`, an `OidcUser` also satisfies this type because of the inheritance relationship. However, if the controller needs to read the ID Token or OIDC-specific claims, test with `oidcLogin()` and an `OidcUser` principal.
 
-## 3. oauth2Login() trong Spring Security Test
+## 3. oauth2Login() in Spring Security Test
 
-Với MockMvc, request post-processor được cung cấp qua static import:
+With MockMvc, the request post-processor is provided via static import:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.oauth2Login;
 ```
 
-Dùng trực tiếp:
+Direct usage:
 
 ```java
 mockMvc.perform(get("/profile")
@@ -80,9 +80,9 @@ mockMvc.perform(get("/profile")
     .andExpect(status().isOk());
 ```
 
-`oauth2Login()` dựng một OAuth2 login authentication giả lập và gắn nó vào request test. Theo đó, request đi vào security filter chain với danh tính OAuth2 đã được thiết lập. Đây là cách kiểm thử controller và authorization sau khi người dùng đã đăng nhập.
+`oauth2Login()` builds a mock OAuth2 login authentication and attaches it to the test request. As a result, the request enters the security filter chain with the OAuth2 identity already established. This is how you test controllers and authorization after a user has logged in.
 
-Request post-processor cho phép tùy chỉnh những thành phần thường cần trong test:
+The request post-processor lets you customize the parts commonly needed in tests:
 
 ```java
 mockMvc.perform(get("/profile")
@@ -98,19 +98,19 @@ mockMvc.perform(get("/profile")
     .andExpect(status().isOk());
 ```
 
-Trong ví dụ:
+In this example:
 
-- `attributes(...)` cung cấp dữ liệu principal `OAuth2User`.
-- `authorities(...)` cung cấp các `GrantedAuthority` dùng trong chính sách phân quyền.
-- `oauth2Login()` tạo authentication OAuth2 giả lập cho request.
+- `attributes(...)` supplies the `OAuth2User` principal data.
+- `authorities(...)` supplies the `GrantedAuthority` instances used in authorization policies.
+- `oauth2Login()` creates a mock OAuth2 authentication for the request.
 
-Các thuộc tính và authorities này do test cung cấp. Chúng không được lấy từ một UserInfo endpoint thật trong lúc request chạy.
+These attributes and authorities are provided by the test. They are not fetched from a real UserInfo endpoint while the request runs.
 
-## 4. nameAttributeKey và OAuth2User.getName()
+## 4. nameAttributeKey and OAuth2User.getName()
 
-Một `OAuth2User` cần biết thuộc tính nào là tên định danh. Cấu hình OAuth2 client xác định khóa này bằng `userNameAttributeName` trong phần UserInfo endpoint của `ClientRegistration`.
+An `OAuth2User` needs to know which attribute serves as the identifying name. The OAuth2 client configuration specifies this key via `userNameAttributeName` in the UserInfo endpoint section of `ClientRegistration`.
 
-Ví dụ một provider trả về:
+For example, suppose a provider returns:
 
 ```json
 {
@@ -120,7 +120,7 @@ Ví dụ một provider trả về:
 }
 ```
 
-Nếu cấu hình `userNameAttributeName("sub")`, thì:
+If `userNameAttributeName("sub")` is configured, then:
 
 ```java
 oauth2User.getName();                 // "user-123"
@@ -128,21 +128,21 @@ oauth2User.getAttribute("name");      // "Mai Nguyen"
 oauth2User.getAttribute("email");     // "mai@example.test"
 ```
 
-`getName()` không nhất thiết trả về trường `name` hiển thị. Nó trả về giá trị của thuộc tính định danh đã cấu hình. Điều này quan trọng khi controller dùng `principal.getName()` làm khóa người dùng hoặc khi ứng dụng ánh xạ tài khoản nội bộ.
+`getName()` does not necessarily return the display `name` field. It returns the value of the configured identifying attribute. This matters when a controller uses `principal.getName()` as the user key or when the application maps to an internal account.
 
-Trong test, attributes phải có khóa định danh tương ứng. Nếu provider dùng `id` thay vì `sub`, cấu hình client và dữ liệu test cũng phải thống nhất:
+In tests, `attributes` must contain the corresponding identifying key. If a provider uses `id` instead of `sub`, the client configuration and test data must also match:
 
 ```java
-// ClientRegistration dùng userNameAttributeName("id")
+// ClientRegistration uses userNameAttributeName("id")
 attributes.put("id", "partner-456");
 attributes.put("display_name", "Partner Mai");
 ```
 
-Đừng viết test với `sub` rồi mong `getName()` tự suy ra từ `email` hoặc `name` nếu `ClientRegistration` đang cấu hình một khóa khác.
+Do not write a test with `sub` and expect `getName()` to automatically infer a value from `email` or `name` if `ClientRegistration` is configured with a different key.
 
-## 5. Cấu hình OAuth2 Client cho test context
+## 5. Configuring an OAuth2 Client for the Test Context
 
-Khi security chain bật `oauth2Login()`, ứng dụng cần một `ClientRegistrationRepository` để quản lý cấu hình OAuth2 client. Trong test, có thể đăng ký một client giả với endpoint dành riêng cho ví dụ. Các URL dưới đây chỉ là placeholder; request post-processor `oauth2Login()` không gọi chúng để thực hiện đăng nhập.
+When the security chain enables `oauth2Login()`, the application needs a `ClientRegistrationRepository` to manage OAuth2 client configurations. In tests, you can register a mock client with endpoints dedicated to the example. The URLs below are placeholders only; the `oauth2Login()` request post-processor does not call them to perform a login.
 
 ```java
 @TestConfiguration
@@ -182,7 +182,7 @@ class OAuth2ClientTestConfiguration {
 }
 ```
 
-Các import chính:
+Key imports:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -194,16 +194,16 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 ```
 
-Client registration giả cung cấp cấu hình mà `oauth2Login()` filter chain cần. Không cần client ID, secret hoặc endpoint thật của nhà cung cấp trong test authorization dùng request post-processor.
+The mock client registration supplies the configuration required by the `oauth2Login()` filter chain. Real provider client IDs, secrets, or endpoints are not needed in authorization tests using the request post-processor.
 
-## 6. SecurityFilterChain và controller mẫu
+## 6. Sample SecurityFilterChain and Controller
 
-Ta xây dựng hai endpoint:
+We will build two endpoints:
 
-- `GET /profile`: yêu cầu người dùng đã đăng nhập OAuth2.
-- `GET /reports`: yêu cầu authority `report:read`.
+- `GET /profile`: requires an authenticated OAuth2 user.
+- `GET /reports`: requires the `report:read` authority.
 
-### 6.1. Security configuration
+### 6.1. Security Configuration
 
 ```java
 @Configuration
@@ -225,7 +225,7 @@ class OAuth2LoginSecurityConfig {
 }
 ```
 
-Các import:
+Imports:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -235,9 +235,9 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 ```
 
-Ở đây `authenticated()` yêu cầu một danh tính đã xác thực; `hasAuthority("report:read")` kiểm tra chuỗi authority chính xác. OAuth2 Login được bật bằng `oauth2Login`.
+Here `authenticated()` requires an authenticated identity; `hasAuthority("report:read")` checks the exact authority string. OAuth2 Login is enabled with `oauth2Login`.
 
-### 6.2. Controller nhận OAuth2User
+### 6.2. Controller Accepting OAuth2User
 
 ```java
 record OAuth2ProfileResponse(
@@ -273,7 +273,7 @@ class OAuth2ProfileController {
 }
 ```
 
-Các import:
+Imports:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -284,11 +284,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Controller dùng `@AuthenticationPrincipal` để lấy principal `OAuth2User`. Tham số `Authentication` cho phép truy cập token hiện tại và registration ID. Trong ứng dụng thật, nên xử lý trường hợp provider không trả một attribute tùy chọn như `email`; ví dụ trên giả định test cung cấp đầy đủ các trường cần trả về.
+The controller uses `@AuthenticationPrincipal` to obtain the `OAuth2User` principal. The `Authentication` parameter gives access to the current token and registration ID. In a real application, you should handle cases where a provider does not return an optional attribute like `email`; the example above assumes the test supplies all fields to be returned.
 
-## 7. Kiểm thử principal OAuth2User bằng MockMvc
+## 7. Testing the OAuth2User Principal with MockMvc
 
-### 7.1. Cấu hình test slice
+### 7.1. Configuring the Test Slice
 
 ```java
 @WebMvcTest(OAuth2ProfileController.class)
@@ -303,7 +303,7 @@ class OAuth2LoginMockMvcTest {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -312,9 +312,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 ```
 
-`@WebMvcTest` tạo MVC slice; do đó cần nạp security configuration và client registration repository dùng cho OAuth2 Login. Nếu test context đã cung cấp các bean này từ một cấu hình khác, không cần khai báo trùng.
+`@WebMvcTest` creates an MVC slice; therefore you must load the security configuration and the client registration repository used for OAuth2 Login. If the test context already provides these beans from another configuration, do not declare duplicates.
 
-### 7.2. Cung cấp attributes và kiểm tra response
+### 7.2. Providing Attributes and Verifying the Response
 
 ```java
 @Test
@@ -334,11 +334,11 @@ void oauth2UserAttributesReachController() throws Exception {
 }
 ```
 
-Request post-processor tạo principal OAuth2 có attributes được cung cấp. Controller nhận principal qua `@AuthenticationPrincipal OAuth2User` và trả dữ liệu tương ứng. Đây là kiểm tra tích hợp giữa request, Spring Security filter chain, argument resolver và controller.
+The request post-processor creates an OAuth2 principal with the supplied attributes. The controller receives the principal via `@AuthenticationPrincipal OAuth2User` and returns the corresponding data. This is an integration check across the request, Spring Security filter chain, argument resolver, and controller.
 
-### 7.3. Kiểm tra authentication
+### 7.3. Verifying Authentication
 
-Có thể dùng result matcher để xác nhận request đã được xác thực:
+You can use a result matcher to verify that the request was authenticated:
 
 ```java
 mockMvc.perform(get("/profile")
@@ -356,11 +356,11 @@ import static org.springframework.security.test.web.servlet.result
         .SecurityMockMvcResultMatchers.authenticated;
 ```
 
-Matcher này xác nhận request được xử lý với authentication đã xác thực. Nếu cần kiểm tra chính xác principal và registration ID, hãy kiểm tra các giá trị mà controller sử dụng hoặc viết matcher phù hợp với `OAuth2AuthenticationToken`.
+This matcher verifies that the request was processed with an authenticated `Authentication`. If you need to verify the exact principal and registration ID, assert the values used by the controller or write a matcher tailored to `OAuth2AuthenticationToken`.
 
-## 8. Kiểm thử authorities của OAuth2 login
+## 8. Testing OAuth2 Login Authorities
 
-`OAuth2User` có danh sách `GrantedAuthority`. Với request post-processor, test có thể chỉ định authority để kiểm tra chính sách:
+`OAuth2User` holds a list of `GrantedAuthority`. With the request post-processor, a test can specify authorities to verify policies:
 
 ```java
 @Test
@@ -377,7 +377,7 @@ void oauth2UserWithReportReadCanAccessReports() throws Exception {
 }
 ```
 
-Và ca thiếu quyền:
+And the missing-authority case:
 
 ```java
 @Test
@@ -390,7 +390,7 @@ void oauth2UserWithoutReportReadIsForbidden() throws Exception {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -400,13 +400,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ```
 
-Trong ví dụ, test đầu cấp rõ `report:read`; test thứ hai dùng authorities mặc định của OAuth2 login test helper và không có authority nghiệp vụ đó. Vì chính sách yêu cầu chính xác `report:read`, request thứ hai bị từ chối.
+In the example, the first test explicitly grants `report:read`; the second test uses the default authorities of the OAuth2 login test helper and lacks that business authority. Because the policy requires the exact `report:read` authority, the second request is denied.
 
-**Không suy luận role hoặc scope từ tên claim một cách tự động.** Nếu ứng dụng muốn claim `roles: ["REPORT_READER"]` trở thành `ROLE_REPORT_READER`, hoặc scope `reports.read` trở thành authority riêng, ứng dụng cần cấu hình mapping phù hợp. `oauth2Login().authorities(...)` cung cấp authority trực tiếp cho test và có thể bỏ qua logic mapping production; do đó hãy test riêng mapper hoặc `OAuth2UserService` khi muốn xác minh việc chuyển claim thành quyền.
+**Do not assume roles or scopes are inferred automatically from claim names.** If the application wants a `roles: ["REPORT_READER"]` claim to become `ROLE_REPORT_READER`, or a `reports.read` scope to become a custom authority, the application must configure the appropriate mapping. `oauth2Login().authorities(...)` supplies authorities directly for the test and can bypass production mapping logic; therefore, test the mapper or `OAuth2UserService` separately when you want to verify claim-to-authority conversion.
 
-## 9. Phân biệt OAuth2User attributes với access token scopes
+## 9. Distinguishing OAuth2User Attributes from Access Token Scopes
 
-OAuth2 Login thường lấy thông tin người dùng từ UserInfo endpoint hoặc nguồn principal tương ứng. Attributes mô tả người dùng, ví dụ:
+OAuth2 Login typically retrieves user information from the UserInfo endpoint or a corresponding principal source. Attributes describe the user, for example:
 
 ```json
 {
@@ -416,20 +416,20 @@ OAuth2 Login thường lấy thông tin người dùng từ UserInfo endpoint ho
 }
 ```
 
-Scopes được cấp cho access token mô tả phạm vi client được phép truy cập. Chúng không tự động đồng nghĩa với role của người dùng. Việc chuyển scope hoặc claim thành `GrantedAuthority` phụ thuộc cấu hình và chính sách của ứng dụng.
+Scopes issued for an access token describe the scope the client is permitted to access. They do not automatically equate to user roles. Converting scopes or claims into `GrantedAuthority` depends on application configuration and policy.
 
-| Dữ liệu | Ví dụ | Vai trò |
+| Data | Example | Role |
 | --- | --- | --- |
-| OAuth2User attribute | `email = mai@example.test` | Thông tin profile |
-| OAuth2User name attribute | `sub = user-123` | Định danh principal theo cấu hình |
-| GrantedAuthority | `ROLE_REPORT_READER` | Quyền được dùng trong authorization |
-| OAuth2 access token scope | `reports.read` | Phạm vi được cấp cho access token |
+| OAuth2User attribute | `email = mai@example.test` | Profile information |
+| OAuth2User name attribute | `sub = user-123` | Principal identifier per configuration |
+| GrantedAuthority | `ROLE_REPORT_READER` | Authority used in authorization |
+| OAuth2 access token scope | `reports.read` | Scope granted to the access token |
 
-Đừng viết test chỉ đặt attribute `role = "ADMIN"` rồi kỳ vọng `hasRole("ADMIN")` tự động cho phép. Nếu ứng dụng có mapper, test mapper và test authorization riêng. Trong test authorization thuần túy, chỉ định authority chính xác bằng `.authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))`.
+Do not write a test that only sets `role = "ADMIN"` as an attribute and expects `hasRole("ADMIN")` to allow access automatically. If the application has a mapper, test the mapper and authorization separately. In pure authorization tests, specify the exact authority using `.authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))`.
 
-## 10. Tùy chỉnh name attribute theo ClientRegistration
+## 10. Customizing the Name Attribute per ClientRegistration
 
-Mỗi OAuth2 provider có thể dùng khóa định danh khác nhau. Ví dụ:
+Each OAuth2 provider may use a different identifying key. For example:
 
 ```java
 ClientRegistration partnerRegistration =
@@ -456,14 +456,14 @@ ClientRegistration partnerRegistration =
                 .build();
 ```
 
-Với registration này, principal lấy `id` làm tên:
+With this registration, the principal uses `id` as its name:
 
 ```java
 attributes.put("id", "partner-456");
 attributes.put("display_name", "Partner Mai");
 ```
 
-Khi kiểm thử nhiều provider, truyền registration tương ứng cho request post-processor:
+When testing multiple providers, pass the corresponding registration to the request post-processor:
 
 ```java
 mockMvc.perform(get("/profile")
@@ -476,18 +476,18 @@ mockMvc.perform(get("/profile")
     .andExpect(status().isOk());
 ```
 
-Khi đó principal được dựng theo `ClientRegistration` có `userNameAttributeName("id")). Hãy bảo đảm attributes có chứa name attribute đã cấu hình. Nếu không, việc tạo `DefaultOAuth2User` có thể thất bại hoặc `getName()` không phản ánh định danh mà ứng dụng mong đợi.
+Then the principal is built according to the `ClientRegistration` with `userNameAttributeName("id")`. Make sure `attributes` contains the configured name attribute. Otherwise, creating `DefaultOAuth2User` may fail or `getName()` will not reflect the identifier the application expects.
 
-## 11. @WithMockUser không thay thế oauth2Login()
+## 11. @WithMockUser Does Not Replace oauth2Login()
 
-Hai cách tạo authentication có mục tiêu khác nhau:
+These two ways of creating authentication have different purposes:
 
-| Cách | Principal | Authentication |
+| Approach | Principal | Authentication |
 | --- | --- | --- |
-| `@WithMockUser(username = "mai")` | `User` của Spring Security | `UsernamePasswordAuthenticationToken` |
+| `@WithMockUser(username = "mai")` | Spring Security `User` | `UsernamePasswordAuthenticationToken` |
 | `.with(oauth2Login())` | `OAuth2User` | `OAuth2AuthenticationToken` |
 
-Nếu controller có:
+If a controller has:
 
 ```java
 @GetMapping("/profile")
@@ -496,56 +496,56 @@ String profile(@AuthenticationPrincipal OAuth2User principal) {
 }
 ```
 
-thì test với `@WithMockUser` không tạo principal đúng kiểu. Tùy cấu hình resolver và tham số, controller có thể nhận `null` hoặc lỗi khi sử dụng principal. Hãy dùng `oauth2Login()` cho endpoint yêu cầu OAuth2 principal.
+then a test with `@WithMockUser` does not create a principal of the right type. Depending on the resolver configuration and parameter, the controller may receive `null` or fail when using the principal. Use `oauth2Login()` for endpoints that require an OAuth2 principal.
 
-Ngược lại, nếu endpoint chỉ kiểm tra `hasRole("ADMIN")` và không phụ thuộc loại principal, `@WithMockUser(roles = "ADMIN")` có thể đủ cho test authorization. Không cần dùng OAuth2 helper cho mọi endpoint chỉ vì ứng dụng có bật OAuth2 Login.
+Conversely, if an endpoint only checks `hasRole("ADMIN")` and does not depend on the principal type, `@WithMockUser(roles = "ADMIN")` may be sufficient for authorization tests. You do not need to use the OAuth2 helper for every endpoint just because the application enables OAuth2 Login.
 
-## 12. oauth2Login() kiểm tra được gì và không kiểm tra được gì?
+## 12. What Does oauth2Login() Test and What Does It Not Test?
 
-`oauth2Login()` thiết lập authentication giả lập. Nó giúp kiểm tra:
+`oauth2Login()` sets up a mock authentication. It helps verify:
 
-- Controller nhận đúng kiểu `OAuth2User`.
-- `getName()` và `getAttribute(...)` được sử dụng đúng.
-- Authorization theo authorities của OAuth2 authentication.
-- Ứng dụng xử lý registration ID và principal theo cấu hình test.
-- Các phản hồi HTTP khi người dùng OAuth2 có hoặc thiếu quyền.
+- The controller receives the right `OAuth2User` type.
+- `getName()` and `getAttribute(...)` are used properly.
+- Authorization based on OAuth2 authentication authorities.
+- How the application handles the registration ID and principal according to test configuration.
+- HTTP responses when an OAuth2 user has or lacks permissions.
 
-Nó không thực hiện authorization code flow với Identity Provider. Cụ thể, helper không chứng minh:
+It does not execute the authorization code flow with an Identity Provider. Specifically, the helper does not prove:
 
-- Trình duyệt được redirect đến authorization endpoint đúng.
-- `state` được tạo và xác minh chống CSRF trong callback.
-- Authorization code được trao đổi tại token endpoint.
-- Client authentication bằng client secret hoặc private key hoạt động.
-- Access token được lấy và lưu đúng.
-- UserInfo endpoint được gọi và dữ liệu được parse đúng.
-- `OAuth2UserService` production hoặc `GrantedAuthoritiesMapper` hoạt động đúng.
+- The browser is redirected to the right authorization endpoint.
+- `state` is generated and verified against CSRF in the callback.
+- The authorization code is exchanged at the token endpoint.
+- Client authentication using a client secret or private key works.
+- The access token is retrieved and stored properly.
+- The UserInfo endpoint is called and the response data is parsed properly.
+- The production `OAuth2UserService` or `GrantedAuthoritiesMapper` works correctly.
 
-| Mục tiêu | Cách test phù hợp |
+| Goal | Appropriate Test Approach |
 | --- | --- |
-| Controller dùng `OAuth2User` | `oauth2Login()` + MockMvc |
-| Authorization theo authority | `oauth2Login().authorities(...)` |
-| Ánh xạ UserInfo attributes thành principal | Test `OAuth2UserService` hoặc luồng OAuth2 Login với UserInfo endpoint giả lập |
-| Mapping role/claim thành authority | Test `GrantedAuthoritiesMapper` và cấu hình login |
-| Redirect, state và callback | Integration test với mock Identity Provider |
-| Code exchange và token response | Mock token endpoint hoặc test IdP |
-| Client secret, token và UserInfo thực | Test tích hợp với provider sandbox hoặc máy chủ giả lập |
+| Controller using `OAuth2User` | `oauth2Login()` + MockMvc |
+| Authority-based authorization | `oauth2Login().authorities(...)` |
+| Mapping UserInfo attributes to a principal | Test `OAuth2UserService` or the OAuth2 Login flow with a mock UserInfo endpoint |
+| Mapping roles/claims to authorities | Test `GrantedAuthoritiesMapper` and login configuration |
+| Redirect, state, and callback | Integration test with a mock Identity Provider |
+| Code exchange and token response | Mock token endpoint or test IdP |
+| Real client secret, token, and UserInfo | Integration test with a provider sandbox or mock server |
 
-Để kiểm tra flow đầy đủ, có thể dùng một Identity Provider giả lập hoặc sandbox trong môi trường test. Khi đó test gửi request khởi tạo login, theo redirect/callback, kiểm tra state và quan sát token exchange. Không sử dụng credential production hoặc gọi provider thật trong test đơn vị.
+To verify the full flow, you can use a mock Identity Provider or a sandbox in the test environment. In that setup, the test sends a request to initiate login, follows redirects/callbacks, verifies `state`, and observes token exchange. Do not use production credentials or call a real provider in unit tests.
 
-## 13. OAuth2 Login và OIDC Login không phải cùng một principal
+## 13. OAuth2 Login and OIDC Login Do Not Use the Same Principal
 
-OpenID Connect mở rộng OAuth2 bằng lớp nhận dạng người dùng và ID Token. Khi provider hỗ trợ OIDC và client yêu cầu scope `openid`, Spring Security dùng OIDC-specific authentication/principal.
+OpenID Connect extends OAuth2 with a user identity layer and an ID Token. When a provider supports OIDC and the client requests the `openid` scope, Spring Security uses an OIDC-specific authentication/principal.
 
-| Đặc điểm | OAuth2 Login | OIDC Login |
+| Characteristic | OAuth2 Login | OIDC Login |
 | --- | --- | --- |
-| Principal | `OAuth2User` | `OidcUser` (kế thừa `OAuth2User`) |
-| Thông tin profile | OAuth2 UserInfo attributes | OIDC claims từ ID Token/UserInfo |
-| ID Token | Không phải thành phần bắt buộc của OAuth2 Login thuần | Có |
+| Principal | `OAuth2User` | `OidcUser` (extends `OAuth2User`) |
+| Profile information | OAuth2 UserInfo attributes | OIDC claims from ID Token/UserInfo |
+| ID Token | Not a required part of pure OAuth2 Login | Present |
 | Test helper | `oauth2Login()` | `oidcLogin()` |
 
-Nếu controller nhận `OAuth2User`, cả hai loại principal có thể tương thích. Nếu controller nhận `OidcUser` hoặc truy cập `getIdToken()`, dùng `oidcLogin()` để test đúng hợp đồng.
+If a controller accepts `OAuth2User`, both principal types can be compatible. If a controller accepts `OidcUser` or accesses `getIdToken()`, use `oidcLogin()` to test the right contract.
 
-Ví dụ test OIDC riêng:
+Separate OIDC test example:
 
 ```java
 mockMvc.perform(get("/oidc-profile")
@@ -557,53 +557,53 @@ mockMvc.perform(get("/oidc-profile")
     .andExpect(status().isOk());
 ```
 
-Không dùng kết quả test `oauth2Login()` để kết luận ID Token hoặc nonce OIDC đã được xác minh.
+Do not use `oauth2Login()` test results to conclude that an ID Token or OIDC nonce has been verified.
 
-## 14. Kiểm thử anonymous và entry point OAuth2 Login
+## 14. Testing Anonymous Requests and the OAuth2 Login Entry Point
 
-Với endpoint yêu cầu authentication, request không có danh tính có thể được chuyển hướng tới trang đăng nhập OAuth2. Nếu chỉ có một client registration, trang đăng nhập mặc định có thể dẫn người dùng đến endpoint khởi tạo authorization request tương ứng.
+For endpoints requiring authentication, a request without an identity may be redirected to the OAuth2 login page. If there is only one client registration, the default login page may send the user to the corresponding authorization request initiation endpoint.
 
-Hành vi chính xác phụ thuộc cấu hình:
+The exact behavior depends on configuration:
 
-- OAuth2 Login có thể chuyển hướng khách tới `/oauth2/authorization/{registrationId}`.
-- Ứng dụng API có thể cấu hình entry point trả `401`.
-- Ứng dụng có thể dùng login page tùy chỉnh.
+- OAuth2 Login may redirect clients to `/oauth2/authorization/{registrationId}`.
+- An API application may configure an entry point that returns `401`.
+- An application may use a custom login page.
 
-Vì vậy, khi test request không có authentication, hãy xác định entry point đang được cấu hình và kiểm tra status/Location tương ứng. `@WithAnonymousUser` tạo anonymous token để kiểm tra context; request không gắn `oauth2Login()` mới giúp kiểm tra hành vi entry point khi thiếu authentication trong MockMvc.
+Therefore, when testing an unauthenticated request, check which entry point is configured and assert the corresponding status/Location. `@WithAnonymousUser` creates an anonymous token to test the context; sending a request without `oauth2Login()` is what checks entry point behavior when authentication is missing in MockMvc.
 
-## 15. WebFlux và WebTestClient
+## 15. WebFlux and WebTestClient
 
-`oauth2Login()` được trình bày trong bài này là request post-processor của **MockMvc**, dành cho Servlet. WebFlux dùng `WebTestClient` và các configurer của Spring Security Reactive Test; không truyền request post-processor MockMvc sang client Reactive.
+The `oauth2Login()` presented in this lesson is a **MockMvc** request post-processor, intended for Servlet applications. WebFlux uses `WebTestClient` and Spring Security Reactive Test configurers; do not pass a MockMvc request post-processor to a Reactive client.
 
-Nếu ứng dụng có cả Servlet và Reactive:
+If an application has both Servlet and Reactive components:
 
-- Dùng `oauth2Login()` trong test MockMvc để dựng OAuth2 principal cho MVC controller.
-- Dùng configurer OAuth2 login tương ứng của `SecurityMockServerConfigurers` trong `WebTestClient` khi phiên bản Spring Security hỗ trợ và mục tiêu là Reactive OAuth2 authorization.
-- Kiểm tra `OAuth2User` hoặc `OidcUser` qua endpoint Reactive trong Reactor Context.
-- Dùng integration test riêng nếu cần xác minh redirect, callback, token endpoint và UserInfo endpoint trong luồng thật.
+- Use `oauth2Login()` in MockMvc tests to construct an OAuth2 principal for MVC controllers.
+- Use the corresponding OAuth2 login configurer from `SecurityMockServerConfigurers` in `WebTestClient` when supported by your Spring Security version and when testing Reactive OAuth2 authorization.
+- Verify `OAuth2User` or `OidcUser` through Reactive endpoints within the Reactor Context.
+- Use separate integration tests when you need to verify redirects, callbacks, the token endpoint, and the UserInfo endpoint in a real flow.
 
-Không dùng `SecurityContextHolder` theo giả định context Reactive luôn nằm trên thread hiện tại. Kiểm tra kết quả qua `WebTestClient` và cấu hình security filter chain Reactive.
+Do not rely on `SecurityContextHolder` under the assumption that the Reactive context always lives on the current thread. Verify results via `WebTestClient` and the Reactive security filter chain configuration.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Controller nhận `OAuth2User` nhưng test dùng `@WithMockUser` | Principal thực tế là Spring `User`, không phải OAuth2User | Dùng `oauth2Login()` |
-| `OAuth2User.getName()` không đúng | Name attribute key không khớp cấu hình registration | Kiểm tra `userNameAttributeName` và attributes test |
-| Không tìm thấy `ClientRegistrationRepository` | Test context chưa nạp OAuth2 client config | Import hoặc cấu hình repository trong test |
-| Endpoint trả `403` dù principal OAuth2 đã có | Authentication tồn tại nhưng thiếu authority yêu cầu | Cấp authority đúng hoặc kiểm tra mapper |
-| Attribute `role = ADMIN` không qua `hasRole("ADMIN")` | Claim không tự trở thành `ROLE_ADMIN` | Cấu hình và test authority mapper |
-| Test helper thành công nhưng callback production lỗi | Helper bỏ qua authorization code flow | Viết integration test với mock/test IdP |
-| Không thấy access token trong principal | OAuth2User không phải nơi chứa access token | Dùng cơ chế authorized client phù hợp |
-| Dùng `oauth2Login()` cho controller cần `OidcUser` | Test tạo OAuth2User thay vì OIDC principal | Dùng `oidcLogin()` |
-| WebFlux test không nhận context | Dùng nhầm helper MockMvc hoặc thiếu Reactive integration | Dùng WebTestClient và Reactive security configurer |
-| Anonymous request nhận redirect thay vì 401 | Entry point OAuth2 Login chuyển hướng tới IdP | Kiểm tra status và Location theo cấu hình |
+| Controller expects `OAuth2User` but test uses `@WithMockUser` | Actual principal is Spring `User`, not `OAuth2User` | Use `oauth2Login()` |
+| `OAuth2User.getName()` is wrong | Name attribute key does not match registration configuration | Check `userNameAttributeName` and test attributes |
+| `ClientRegistrationRepository` not found | Test context has not loaded OAuth2 client config | Import or configure the repository in the test |
+| Endpoint returns `403` even though OAuth2 principal is present | Authentication exists but lacks the required authority | Grant the right authority or check the mapper |
+| Attribute `role = ADMIN` fails `hasRole("ADMIN")` | Claims do not automatically become `ROLE_ADMIN` | Configure and test an authority mapper |
+| Test helper succeeds but production callback fails | Helper bypasses the authorization code flow | Write an integration test with a mock/test IdP |
+| Access token not found on principal | `OAuth2User` is not where access tokens are stored | Use the appropriate authorized client mechanism |
+| `oauth2Login()` used for controller requiring `OidcUser` | Test creates `OAuth2User` instead of an OIDC principal | Use `oidcLogin()` |
+| WebFlux test does not receive context | Wrongly using MockMvc helper or missing Reactive integration | Use `WebTestClient` and Reactive security configurer |
+| Anonymous request gets a redirect instead of 401 | OAuth2 Login entry point redirects to the IdP | Assert status and Location according to configuration |
 
-Khi debug, kiểm tra lần lượt: **kiểu Authentication → kiểu principal → name attribute → authorities → security matcher → entry point**. Điều này giúp phân biệt lỗi principal, lỗi ánh xạ quyền và lỗi cấu hình OAuth2 Login.
+When debugging, check in order: **Authentication type → principal type → name attribute → authorities → security matcher → entry point**. This helps separate principal errors, authority mapping errors, and OAuth2 Login configuration errors.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-Một ứng dụng dùng OAuth2 Login với provider có UserInfo:
+An application uses OAuth2 Login with a provider whose UserInfo is:
 
 ```json
 {
@@ -613,29 +613,29 @@ Một ứng dụng dùng OAuth2 Login với provider có UserInfo:
 }
 ```
 
-Các endpoint:
+Endpoints:
 
-- `GET /profile`: yêu cầu authentication và trả subject, tên, email.
-- `GET /reports`: yêu cầu authority `report:read`.
-- `POST /reports/approve`: yêu cầu `report:approve` và CSRF hợp lệ.
+- `GET /profile`: requires authentication and returns subject, name, and email.
+- `GET /reports`: requires authority `report:read`.
+- `POST /reports/approve`: requires `report:approve` and a valid CSRF token.
 
-Hãy thực hiện:
+Complete the following tasks:
 
-1. Tạo `ClientRegistrationRepository` cho test với `userNameAttributeName("sub")).
-2. Cấu hình `SecurityFilterChain` bật `oauth2Login()`.
-3. Viết controller nhận `@AuthenticationPrincipal OAuth2User` và trả attributes.
-4. Dùng `oauth2Login().attributes(...)` để kiểm tra response profile.
-5. Dùng `oauth2Login().authorities(new SimpleGrantedAuthority("report:read"))` để kiểm tra GET báo cáo được phép.
-6. Bỏ authority `report:read` và xác nhận request bị từ chối.
-7. Cấp `report:approve` và CSRF hợp lệ để kiểm tra POST phê duyệt.
-8. Thay name attribute key thành `id`, cập nhật registration và dữ liệu test, rồi xác nhận `OAuth2User.getName()`.
-9. So sánh `oauth2Login()` với `oidcLogin()`; xác định khi nào controller cần `OidcUser`.
-10. Viết một integration test với mock Identity Provider để kiểm tra redirect, state, callback và token exchange; giải thích vì sao các bước này không được kiểm tra bởi request post-processor.
+1. Create a `ClientRegistrationRepository` for tests with `userNameAttributeName("sub")`.
+2. Configure a `SecurityFilterChain` with `oauth2Login()` enabled.
+3. Write a controller accepting `@AuthenticationPrincipal OAuth2User` and returning attributes.
+4. Use `oauth2Login().attributes(...)` to verify the profile response.
+5. Use `oauth2Login().authorities(new SimpleGrantedAuthority("report:read"))` to verify that GET reports is allowed.
+6. Remove the `report:read` authority and confirm the request is denied.
+7. Grant `report:approve` and a valid CSRF token to test POST approval.
+8. Change the name attribute key to `id`, update the registration and test data, and verify `OAuth2User.getName()`.
+9. Compare `oauth2Login()` with `oidcLogin()`; identify when a controller needs `OidcUser`.
+10. Write an integration test with a mock Identity Provider to verify redirect, `state`, callback, and token exchange; explain why these steps are not tested by the request post-processor.
 
-**Câu hỏi tự kiểm tra:** Nếu test `oauth2Login()` trả `200` cho `GET /profile`, có thể kết luận ứng dụng đã trao đổi authorization code và gọi UserInfo endpoint thành công không? **Không.** Test helper tạo authentication và principal giả lập trực tiếp. Muốn kiểm tra các bước giao tiếp với Identity Provider, cần integration test cho OAuth2 authorization code flow.
+**Self-check question:** If an `oauth2Login()` test returns `200` for `GET /profile`, can you conclude that the application has successfully exchanged the authorization code and called the UserInfo endpoint? **No.** The test helper creates a mock authentication and principal directly. To verify communication steps with the Identity Provider, you need an integration test for the OAuth2 authorization code flow.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-`oauth2Login()` của Spring Security Test tạo một `OAuth2AuthenticationToken` với principal `OAuth2User` cho request MockMvc. Dùng `attributes(...)` để cung cấp dữ liệu người dùng và `authorities(...)` để kiểm tra chính sách phân quyền; `OAuth2User.getName()` phụ thuộc name attribute key trong `ClientRegistration`. `@WithMockUser` tạo principal khác kiểu nên không thay thế được OAuth2 login helper khi controller yêu cầu `OAuth2User`.
+`oauth2Login()` in Spring Security Test creates an `OAuth2AuthenticationToken` with an `OAuth2User` principal for MockMvc requests. Use `attributes(...)` to supply user data and `authorities(...)` to test authorization policies; `OAuth2User.getName()` depends on the name attribute key in `ClientRegistration`. `@WithMockUser` creates a different principal type and therefore cannot replace the OAuth2 login helper when a controller requires `OAuth2User`.
 
-Request post-processor kiểm tra controller và authorization sau khi danh tính đã được thiết lập. Nó không thực hiện redirect, state validation, authorization code exchange, token validation hoặc gọi UserInfo endpoint thật. Khi cần kiểm tra các bước đó, hãy dùng integration test với Identity Provider giả lập hoặc sandbox; với OIDC principal và ID Token, dùng `oidcLogin()` cho test principal tương ứng.
+The request post-processor tests controllers and authorization after an identity has been established. It does not perform redirects, state validation, authorization code exchange, token validation, or real UserInfo endpoint calls. When you need to verify those steps, use an integration test with a mock Identity Provider or sandbox; for an OIDC principal and ID Token, use `oidcLogin()` to test the corresponding principal.

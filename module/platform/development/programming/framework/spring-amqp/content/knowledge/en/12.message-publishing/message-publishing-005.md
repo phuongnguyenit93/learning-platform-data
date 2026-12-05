@@ -1,57 +1,57 @@
-# GzipPostProcessor và giải nén theo content encoding khi phù hợp
+# GzipPostProcessor and Decompressing by Content Encoding When Appropriate
 
-Trong ứng dụng **Spring AMQP kết nối RabbitMQ**, `RabbitTemplate` có thể gửi sự kiện ở dạng JSON, văn bản hoặc byte. Nếu payload lớn, việc nén body trước khi publish có thể giảm số byte đi qua mạng và lượng dữ liệu cần lưu trong queue. Tuy nhiên, consumer phải biết **message nào được nén, thuật toán nén gì và khi nào cần giải nén**. Nếu đọc byte GZIP như UTF-8/JSON bình thường, việc chuyển đổi dữ liệu sẽ thất bại; ngược lại, nếu giải nén nhầm một message không nén, consumer cũng có thể gặp lỗi.
+In a **Spring AMQP application connected to RabbitMQ**, `RabbitTemplate` can send events as JSON, plain text, or raw bytes. For large payloads, compressing the body before publishing reduces bytes transferred over the network and data stored in the queue. However, the consumer must know **which messages are compressed, which compression algorithm was used, and when to decompress**. Reading GZIP bytes as ordinary UTF-8/JSON fails conversion; conversely, attempting to decompress an uncompressed message also causes consumer errors.
 
-Spring AMQP cung cấp `GZipPostProcessor` để nén trước khi gửi và `GUnzipPostProcessor` hoặc `DelegatingDecompressingPostProcessor` để giải nén ở phía nhận. Tên lớp Java chính xác là **`GZipPostProcessor`** (chữ `Z` viết hoa), dù tiêu đề chủ đề thường được gọi ngắn là *GzipPostProcessor*.
+Spring AMQP provides `GZipPostProcessor` for pre-send compression and `GUnzipPostProcessor` or `DelegatingDecompressingPostProcessor` for receive-side decompression. The exact Java class name is **`GZipPostProcessor`** (with an uppercase `Z`), even though the topic title is often shortened to *GzipPostProcessor*.
 
-Bài học thuộc chương **Gửi thông điệp**. Mục tiêu là thiết kế luồng publish → exchange/binding/queue → consume có metadata nhất quán, giải nén đúng chỗ, phù hợp với `@RabbitListener` và vẫn quan sát được các cơ chế publisher confirm, consumer ACK, retry, dead-letter và giao dịch nghiệp vụ.
+This lesson belongs to the **Message Publishing** chapter. The goal is to design a publish → exchange/binding/queue → consume flow with consistent metadata, decompression in the right place, compatibility with `@RabbitListener`, and visibility into publisher confirms, consumer ACKs, retries, dead-lettering, and business transactions.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `contentType` với `contentEncoding`, hiểu cách nén ảnh hưởng đến `byte[] body` và metadata.
-- Cấu hình `RabbitTemplate` dùng `GZipPostProcessor` cho một lần gửi hoặc toàn bộ template.
-- Cấu hình listener giải nén **trước bước chuyển đổi payload**, phân biệt nhận GZIP với nhận message không nén.
-- Hiểu vai trò của header `MessageProperties.SPRING_AUTO_DECOMPRESS` và sự khác biệt giữa `GUnzipPostProcessor` mặc định, chế độ `alwaysDecompress` và `DelegatingDecompressingPostProcessor`.
-- Đánh giá khả năng tương thích, hiệu năng, kích thước giải nén, lỗi dữ liệu và các ranh giới độ tin cậy.
+- Distinguish `contentType` from `contentEncoding`, and understand how compression affects `byte[] body` and metadata.
+- Configure `RabbitTemplate` to use `GZipPostProcessor` for a single send or for the entire template.
+- Configure listeners to decompress **before payload conversion**, distinguishing GZIP messages from uncompressed ones.
+- Understand the role of the `MessageProperties.SPRING_AUTO_DECOMPRESS` header and the differences between default `GUnzipPostProcessor`, `alwaysDecompress` mode, and `DelegatingDecompressingPostProcessor`.
+- Evaluate compatibility, performance, decompressed size limits, data errors, and reliability boundaries.
 
-## 1. Vị trí của nén trong luồng gửi message
+## 1. Where compression sits in the message publishing pipeline
 
-Message RabbitMQ AMQP 0-9-1 chứa **body byte** và các **properties/headers**. Spring xử lý chuyển đổi object sang byte ở ứng dụng publisher; broker định tuyến message qua exchange, binding đến queue mà không cần hiểu JSON hay giải nén nội dung.
+A RabbitMQ AMQP 0-9-1 message contains a **byte body** and **properties/headers**. Spring converts objects to bytes inside the publisher application; the broker routes the message via exchanges and bindings to queues without needing to parse JSON or decompress content.
 
 ```mermaid
 flowchart LR
     A["Java object / JSON"] --> CV["MessageConverter<br/>byte[] + properties"]
-    CV --> ZIP["GZipPostProcessor<br/>nén body"]
+    CV --> ZIP["GZipPostProcessor<br/>compress body"]
     ZIP --> E["RabbitMQ Exchange"]
     E -->|"binding + routing key"| Q["RabbitMQ Queue"]
-    Q --> UNZIP["PostProcessor nhận<br/>chọn thuật toán qua encoding"]
+    Q --> UNZIP["Receive PostProcessor<br/>select algorithm by encoding"]
     UNZIP --> CNV["Converter / listener<br/>@RabbitListener"]
 ```
 
-**Thứ tự đúng:**
+**Correct order:**
 
-1. Publisher chuyển object sang body byte bằng converter, ví dụ JSON UTF-8.
-2. Bộ nén sử dụng `GZIPOutputStream` để biến body thành byte GZIP, đồng thời cập nhật `contentEncoding`.
-3. `RabbitTemplate` publish body đã nén; RabbitMQ giữ và định tuyến byte đó như các message khác.
-4. Consumer nhận message; một post-processor thích hợp **kiểm tra encoding và giải nén**.
-5. Converter hoặc listener mới parse dữ liệu đã giải nén thành String, JSON hay DTO.
+1. The publisher converts the object to body bytes using a converter, e.g., UTF-8 JSON.
+2. The compressor uses `GZIPOutputStream` to turn the body into GZIP bytes and updates `contentEncoding`.
+3. `RabbitTemplate` publishes the compressed body; RabbitMQ stores and routes those bytes like any other message.
+4. The consumer receives the message; an appropriate post-processor **checks the encoding and decompresses**.
+5. Only then does the converter or listener parse the decompressed data into a String, JSON, or DTO.
 
-Nén/giải nén ở đây là **xử lý ứng dụng**, không phải đặc tính mặc định của exchange hoặc queue. Broker không tự giải nén chỉ vì message có header `contentEncoding=gzip`.
+Compression/decompression here is **application-level processing**, not a default feature of exchanges or queues. The broker does not automatically decompress a message merely because it carries `contentEncoding=gzip`.
 
-### 1.1. Content type và content encoding khác nhau
+### 1.1. Content type and content encoding are different
 
-| Trường | Ví dụ | Câu hỏi trả lời |
+| Field | Example | Question answered |
 | --- | --- | --- |
-| `contentType` | `application/json`, `text/plain` | Byte sau khi giải mã các bước encoding có **định dạng dữ liệu gì**? |
-| `contentEncoding` | `gzip`, hoặc chuỗi thể hiện `gzip` kết hợp `UTF-8` | Body đang dùng **cách biểu diễn/nén** gì để consumer khôi phục nội dung? |
-| `SPRING_AUTO_DECOMPRESS` | Header Spring do bộ nén có thể thêm | Có cho phép post-processor Spring mặc định tự giải nén theo cơ chế của nó không? |
-| `headers` ứng dụng | `schemaVersion`, `eventId` | Metadata nghiệp vụ, không thay thế khai báo encoding |
+| `contentType` | `application/json`, `text/plain` | After reversing encoding steps, **what data format** do the bytes represent? |
+| `contentEncoding` | `gzip`, or a string combining `gzip` with `UTF-8` | **What representation/compression** does the body currently use so the consumer can restore the content? |
+| `SPRING_AUTO_DECOMPRESS` | Spring header that the compressor can add | Should Spring's default post-processor auto-decompress according to its rules? |
+| Application `headers` | `schemaVersion`, `eventId` | Business metadata; does not replace encoding declarations |
 
-Một JSON sau nén **vẫn có content type là JSON**, nhưng body vật lý trên wire **không còn là chuỗi JSON có thể đọc trực tiếp**. Để parse JSON, consumer cần giải nén trước.
+Compressed JSON **still has `contentType` set to JSON**, yet the physical body on the wire **is no longer a directly readable JSON string**. To parse JSON, the consumer must decompress first.
 
-### 1.2. Ví dụ trước và sau nén
+### 1.2. Before and after compression example
 
-Giả sử publisher tạo message:
+Suppose the publisher creates a message:
 
 ```text
 body            = {"eventId":"evt-1001","orderId":"ORD-1001", ...}
@@ -59,53 +59,53 @@ contentType     = application/json
 contentEncoding = UTF-8
 ```
 
-Sau `GZipPostProcessor`, có thể quan sát:
+After `GZipPostProcessor`, you may observe:
 
 ```text
 body            = <binary GZIP>
 contentType     = application/json
-contentEncoding = gzip, UTF-8    # biểu diễn thường gặp ở bản Spring mới
-header          = springAutoDecompress: true  # tên/giá trị do Spring xử lý
+contentEncoding = gzip, UTF-8    # common representation in newer Spring versions
+header          = springAutoDecompress: true  # name/value handled by Spring
 ```
 
-Đây là **hình minh họa ngữ nghĩa**, không phải khẳng định mọi phiên bản đều ghi đúng cùng một chuỗi metadata. Spring AMQP thay đổi dấu phân cách chuỗi encoding giữa các phiên bản; nội dung thật phải được kiểm chứng bằng `MessageProperties.getContentEncoding()` ở phiên bản đang dùng. Không nên tự điền chuỗi `gzip, UTF-8` rồi gửi body chưa nén.
+This is a **semantic illustration**, not a claim that every version writes the exact same metadata string. Spring AMQP changed the encoding string delimiter across versions; verify the actual value via `MessageProperties.getContentEncoding()` in your running version. Do not manually set `gzip, UTF-8` and then send an uncompressed body.
 
-## 2. Khi nào nên nén, khi nào không?
+## 2. When should you compress, and when should you not?
 
-Nén GZIP thường có lợi với payload dạng văn bản lặp lại như JSON dài, dữ liệu xuất báo cáo hoặc nhiều bản ghi cùng schema. Tuy nhiên, nén sử dụng CPU, cấp phát bộ nhớ và có phần header riêng; với message nhỏ, có thể **tăng** kích thước và làm latency cao hơn.
+GZIP compression usually benefits repetitive text-like payloads such as large JSON documents, exported reports, or batches of records sharing a schema. However, compression consumes CPU, allocates memory, and adds framing headers; for small messages, it can **increase** size and raise latency.
 
-| Tình huống | Đánh giá |
+| Scenario | Assessment |
 | --- | --- |
-| JSON lớn, nhiều trường lặp, đi qua mạng chậm hoặc hàng đợi lưu lâu | Có thể giảm đáng kể số byte; nên benchmark |
-| Message rất nhỏ, vài chục hoặc vài trăm byte | Overhead GZIP và CPU có thể lớn hơn lợi ích |
-| Body đã là ZIP/GZIP, ảnh/video nén hoặc dữ liệu ngẫu nhiên | Nén thêm thường ít lợi ích, có khi làm payload lớn hơn |
-| Consumer nhiều ngôn ngữ, hệ thống bên thứ ba | Chỉ nén khi tất cả bên nhận hiểu encoding và hợp đồng message |
-| Xử lý cực nhạy latency | Đo CPU, thời gian nén/giải nén và tốc độ publish/consume trước khi áp dụng |
-| Payload do nguồn không tin cậy tạo | Cần giới hạn **kích thước sau giải nén** để tránh compression bomb |
+| Large JSON with repetitive fields over slow networks or long-lived queues | Can significantly reduce bytes; benchmark it |
+| Very small messages, tens or a few hundred bytes | GZIP overhead and CPU cost can outweigh benefits |
+| Body is already ZIP/GZIP, compressed media, or random bytes | Re-compressing yields little gain and can enlarge the payload |
+| Multi-language consumers or third-party systems | Compress only when all receivers understand the encoding and contract |
+| Ultra latency-sensitive processing | Measure CPU, compress/decompress time, and publish/consume throughput first |
+| Payloads generated by untrusted sources | Bound **decompressed size** to prevent compression bombs |
 
-Không có quy tắc “mọi message đều phải nén”. Một cách triển khai thực tế là **chọn nén theo kích thước, loại payload và năng lực consumer**, với contract/version rõ ràng.
+There is no rule that "every message must be compressed." A practical approach is **selective compression by payload size, payload type, and consumer capability**, backed by an explicit contract/version.
 
-## 3. GZipPostProcessor hoạt động như thế nào?
+## 3. How does GZipPostProcessor work?
 
-`GZipPostProcessor` thuộc package:
+`GZipPostProcessor` belongs to package:
 
 ```java
 import org.springframework.amqp.support.postprocessor.GZipPostProcessor;
 ```
 
-Nó là một `MessagePostProcessor`: nhận một `Message`, nén phần `body` với `GZIPOutputStream` và cập nhật metadata liên quan. API có các cách khởi tạo:
+It is a `MessagePostProcessor`: it takes a `Message`, compresses `body` with `GZIPOutputStream`, and updates related metadata. Its API provides these configuration options:
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `new GZipPostProcessor()` | Nén GZIP; theo mặc định đánh dấu header Spring để cho phép auto-decompress ở phía nhận |
-| `new GZipPostProcessor(false)` | Nén nhưng **không đặt cờ auto-decompress của Spring**; hữu ích khi hợp đồng giải nén do consumer tự quản |
-| `setCopyProperties(true)` | Sao chép `MessageProperties` trước khi thay đổi khi nén, tránh làm thay đổi properties được đối tượng message gốc giữ |
-| `setEncodingDelimiter(...)` | Điều chỉnh dấu phân cách các thành phần của content encoding khi cần tương thích với consumer Spring cũ |
-| `setOrder(...)` | Thứ tự áp dụng khi có nhiều post-processor; cần thiết nếu pipeline có nhiều phép biến đổi |
+| `new GZipPostProcessor()` | GZIP-compresses; by default sets Spring's header flag allowing receive-side auto-decompression |
+| `new GZipPostProcessor(false)` | Compresses **without setting Spring's auto-decompress flag**; useful when decompression is explicitly managed by consumer contract |
+| `setCopyProperties(true)` | Copies `MessageProperties` before mutating during compression, avoiding mutating the properties held by the original message object |
+| `setEncodingDelimiter(...)` | Adjusts the delimiter between content-encoding parts for compatibility with older Spring consumers |
+| `setOrder(...)` | Application order when multiple post-processors exist; needed when the pipeline has multiple transformations |
 
-Theo tài liệu Spring AMQP, mặc định `GZipPostProcessor` **tái sử dụng và sửa `MessageProperties` của message gốc** vì hiệu năng; muốn giữ tham chiếu message/properties trước nén để so sánh, retry hoặc log thì nên cân nhắc `setCopyProperties(true)`.
+Per Spring AMQP documentation, by default `GZipPostProcessor` **reuses and mutates the original message's `MessageProperties`** for performance; if you retain a reference to the pre-compression message/properties for comparison, retries, or logging, consider `setCopyProperties(true)`.
 
-### 3.1. Nén một message bằng tay
+### 3.1. Compressing a message manually
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -115,7 +115,7 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.support.postprocessor.GZipPostProcessor;
 
 Message source = MessageBuilder
-        .withBody("Báo cáo tổng hợp đơn hàng".getBytes(StandardCharsets.UTF_8))
+        .withBody("Order summary report".getBytes(StandardCharsets.UTF_8))
         .setContentType(MessageProperties.CONTENT_TYPE_TEXT_PLAIN)
         .setContentEncoding("UTF-8")
         .setMessageId("evt-1001")
@@ -126,18 +126,18 @@ gzip.setCopyProperties(true);
 
 Message compressed = gzip.postProcessMessage(source);
 
-// compressed.getBody() chứa GZIP bytes
+// compressed.getBody() contains GZIP bytes
 // compressed.getMessageProperties().getContentEncoding()
-// phản ánh lớp GZIP cùng encoding gốc (nếu có).
+// reflects the GZIP layer along with the original encoding (if present).
 ```
 
-Ví dụ trên **chỉ tạo `Message` đã nén trong Java**, chưa publish tới RabbitMQ. Việc đọc trực tiếp `compressed.getBody()` bằng `new String(..., UTF_8)` sẽ không thể khôi phục văn bản gốc vì đây là dãy byte nén.
+This example **only constructs a compressed `Message` in Java** and does not publish it to RabbitMQ. Reading `compressed.getBody()` directly via `new String(..., UTF_8)` will not recover the original text because those are compressed bytes.
 
-## 4. Tích hợp nén vào RabbitTemplate
+## 4. Integrating compression into RabbitTemplate
 
-Có hai điểm mở rộng khác nhau: **nén riêng một lần gửi** hoặc **nén mọi lần publish qua một template**.
+There are two distinct extension points: **compressing a single send** or **compressing every publish through a template**.
 
-### 4.1. Nén cho một lần convertAndSend
+### 4.1. Compressing a single convertAndSend call
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -160,13 +160,13 @@ public class ReportPublisher {
 }
 ```
 
-Trong `convertAndSend(..., MessagePostProcessor)`, Spring chuyển `reportJson` thành `Message` **trước**, rồi áp dụng post-processor để nén. Vì chỉ truyền post-processor ở lời gọi này, các lần `convertAndSend` khác không bị ảnh hưởng bởi ví dụ trên.
+In `convertAndSend(..., MessagePostProcessor)`, Spring converts `reportJson` into a `Message` **first**, then applies the post-processor to compress it. Because the post-processor is passed only on this call, other `convertAndSend` calls are unaffected by this example.
 
-Khi gửi JSON, `reportJson` đang là `String`; converter mặc định có thể đặt `contentType` tương ứng với text. Nếu muốn payload thực sự mang `contentType=application/json`, nên dùng JSON converter hoặc tự tạo `Message` với properties chính xác. **GZIP không tự đổi text thành JSON.**
+When sending JSON, `reportJson` here is a `String`; the default converter may set `contentType` corresponding to text. If you want the payload to actually carry `contentType=application/json`, use a JSON converter or build a `Message` with explicit properties. **GZIP does not convert text into JSON.**
 
-### 4.2. Nén tất cả message publish qua một template
+### 4.2. Compressing all messages published via a template
 
-`RabbitTemplate` có `setBeforePublishPostProcessors(...)`. Processor được áp dụng **sau khi message được chuẩn bị để publish và ngay trước khi gửi lên RabbitMQ**.
+`RabbitTemplate` provides `setBeforePublishPostProcessors(...)`. The processor runs **after the message is prepared for publishing and right before it is sent to RabbitMQ**.
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -193,7 +193,7 @@ public class GzipPublisherConfiguration {
 }
 ```
 
-Publisher sử dụng template này thông qua tên bean:
+A publisher uses this template via its bean name:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -219,55 +219,55 @@ public class OrderEventPublisher {
 }
 ```
 
-Ví dụ này cho phép dùng **template chuyên dụng** cho luồng đã thỏa thuận nén. Những publisher dùng một template khác sẽ không mặc nhiên phải nén.
+This example lets you use a **dedicated template** for flows that agreed on compression. Publishers using a different template will not automatically compress.
 
-**Cẩn thận nén hai lần:** nếu một template đã có `GZipPostProcessor` trong `beforePublishPostProcessors`, không đồng thời truyền một `GZipPostProcessor` nữa ở từng lời gọi `convertAndSend` trừ khi bạn chủ đích tạo hai lớp nén và phía nhận có cách tháo đúng hai lớp. Bản thân message bị nén hai lần có thể làm encoding chain khó quản lý và tốn CPU.
+**Watch out for double compression:** if a template already has `GZipPostProcessor` in `beforePublishPostProcessors`, do not also pass a `GZipPostProcessor` on individual `convertAndSend` calls unless you intentionally want two compression layers and the receiver strips both. Double-compressed messages complicate the encoding chain and waste CPU.
 
-### 4.3. Thứ tự với converter, batching và publisher confirm
+### 4.3. Ordering with converter, batching, and publisher confirms
 
 ```text
 Java object
     -> MessageConverter
-    -> MessagePostProcessor của convertAndSend (nếu truyền)
-    -> tập hợp batch (nếu có BatchingStrategy)
+    -> convertAndSend MessagePostProcessor (if passed)
+    -> batch assembly (if BatchingStrategy is used)
     -> beforePublishPostProcessors (GZip)
     -> AMQP publish
-    -> broker tiếp nhận / routing / queue
-    -> publisher confirm/return (nếu cấu hình và xử lý)
+    -> broker receipt / routing / queue
+    -> publisher confirm/return (if configured and handled)
 ```
 
-Ở cơ chế batching của `RabbitTemplate`, `beforePublishPostProcessors` được áp dụng **sau khi batch đã được lắp thành message và trước khi publish**, theo tài liệu Spring AMQP. Điều này khác với nén từng message trước khi batch được tạo. Không nên tự thay đổi thứ tự nếu đang dùng batching và content encoding đặc biệt mà chưa đo/kiểm chứng.
+In `RabbitTemplate`'s batching mechanism, `beforePublishPostProcessors` are applied **after the batch has been assembled into a message and before publishing**, according to Spring AMQP documentation. This differs from compressing each individual message before batching. Do not alter this order when combining batching with custom content encodings without benchmarking and verifying.
 
-Nén thành công **không phải publisher confirm**. `RabbitTemplate.convertAndSend(...)` trả về không chứng minh message đã được broker giữ bền vững hay consumer đã xử lý. Hệ thống cần publisher confirm/return khi yêu cầu bảo đảm đầu gửi.
+Successful compression **is not a publisher confirm**. `RabbitTemplate.convertAndSend(...)` returning does not prove the broker persisted the message or a consumer processed it. Systems need publisher confirms/returns when send-side guarantees are required.
 
-## 5. Giải nén theo content encoding ở phía nhận
+## 5. Decompressing by content encoding on the receiving side
 
-Phần dễ gây lỗi nhất là consumer có thể nhận **cả message nén lẫn không nén**. Chỉ giải nén theo **metadata phù hợp và cấu hình decoder**, không gọi `GZIPInputStream` trên mọi body.
+The most error-prone part is that a consumer may receive **both compressed and uncompressed messages**. Decompress only based on **matching metadata and configured decoders**—do not run `GZIPInputStream` on every body.
 
-Spring cung cấp ba lựa chọn liên quan:
+Spring provides these related options:
 
-| Component | Tác dụng | Khi nào chọn |
+| Component | Effect | When to choose |
 | --- | --- | --- |
-| `GUnzipPostProcessor` | Giải nén GZIP khi encoding khớp điều kiện và cờ auto-decompress/`alwaysDecompress` phù hợp | Hợp đồng chỉ chấp nhận GZIP hoặc plain |
-| `DelegatingDecompressingPostProcessor` | Chọn post-processor giải nén dựa trên `contentEncoding`; mặc định hỗ trợ `gzip`, `zip`, `deflate` | Có nhiều loại compression hoặc cần giải nén theo encoding |
-| `RabbitTemplate.setAfterReceivePostProcessors(...)` | Xử lý **message mà template tự nhận** qua `receive`/`receiveAndConvert`, v.v. | Consumer dùng API `RabbitTemplate.receive(...)` |
-| Listener container `setAfterReceivePostProcessors(...)` | Xử lý message **trước khi listener/converter nhận được** | Dùng `@RabbitListener` / asynchronous consumer |
+| `GUnzipPostProcessor` | Decompresses GZIP when encoding matches and the auto-decompress/`alwaysDecompress` flag permits | Contract accepts only GZIP or plain |
+| `DelegatingDecompressingPostProcessor` | Selects decompression post-processor based on `contentEncoding`; supports `gzip`, `zip`, `deflate` by default | Multiple compression types exist or encoding-driven decompression is needed |
+| `RabbitTemplate.setAfterReceivePostProcessors(...)` | Processes **messages received directly by the template** via `receive`/`receiveAndConvert`, etc. | Consumer uses `RabbitTemplate.receive(...)` APIs |
+| Listener container `setAfterReceivePostProcessors(...)` | Processes messages **before the listener/converter receives them** | Using `@RabbitListener` / asynchronous consumers |
 
-**Quan trọng:** cấu hình `RabbitTemplate.setAfterReceivePostProcessors(...)` **không phải** cấu hình tự động cho mọi `@RabbitListener`. Listener chạy qua container riêng và cần after-receive processor trên **container hoặc listener container factory**.
+**Important:** configuring `RabbitTemplate.setAfterReceivePostProcessors(...)` **does not** automatically configure every `@RabbitListener`. Listeners run inside their own containers and require after-receive processors on the **container or listener container factory**.
 
-### 5.1. Header SPRING_AUTO_DECOMPRESS có ý nghĩa gì?
+### 5.1. What does the SPRING_AUTO_DECOMPRESS header mean?
 
-`GZipPostProcessor` theo mặc định thêm dấu hiệu `MessageProperties.SPRING_AUTO_DECOMPRESS`. Theo ngữ nghĩa của Spring AMQP:
+`GZipPostProcessor` adds the `MessageProperties.SPRING_AUTO_DECOMPRESS` marker by default. Per Spring AMQP semantics:
 
-- `new GUnzipPostProcessor()`: chỉ giải nén kiểu được hỗ trợ khi metadata có `SPRING_AUTO_DECOMPRESS` được đặt là `true`.
-- `new GUnzipPostProcessor(true)`: có thể giải nén message với encoding GZIP phù hợp **kể cả khi thiếu cờ Spring**, thuận tiện khi nhận từ producer khác.
-- `new DelegatingDecompressingPostProcessor()`: mặc định có các decoder cho `gzip`, `zip`, `deflate` với khả năng giải nén theo encoding, kể cả trong cấu hình tương thích producer không dùng header tự động của Spring.
+- `new GUnzipPostProcessor()`: decompresses the supported type only when metadata has `SPRING_AUTO_DECOMPRESS` set to `true`.
+- `new GUnzipPostProcessor(true)`: can decompress messages with a matching GZIP encoding **even when Spring's flag is absent**, convenient when receiving from external producers.
+- `new DelegatingDecompressingPostProcessor()`: includes decoders for `gzip`, `zip`, and `deflate` by default to decompress by encoding, including compatibility with producers that do not set Spring's auto-decompress header.
 
-**`alwaysDecompress=true` không có nghĩa giải nén bất kỳ byte nào**: processor vẫn dựa vào content encoding thuộc loại mà nó hỗ trợ. Tuy nhiên, `contentEncoding` do sender cung cấp cũng cần được coi là dữ liệu đầu vào có thể sai hoặc bị giả mạo; quá trình giải nén có thể ném lỗi nếu body không đúng định dạng.
+**`alwaysDecompress=true` does not mean decompressing arbitrary bytes**: the processor still checks that `contentEncoding` belongs to a supported type. Nevertheless, `contentEncoding` supplied by a sender should be treated as untrusted input that may be wrong or spoofed; decompression can throw errors if the body format is invalid.
 
-### 5.2. Cấu hình @RabbitListener giải nén GZIP
+### 5.2. Configuring @RabbitListener to decompress GZIP
 
-Để listener nhận body đã giải nén, tạo `SimpleRabbitListenerContainerFactory` gắn `GUnzipPostProcessor(true)`. Chọn `true` khi hợp đồng cho phép nhận GZIP từ cả producer Spring và producer bên ngoài không gắn cờ auto-decompress.
+To have the listener receive a decompressed body, create a `SimpleRabbitListenerContainerFactory` configured with `GUnzipPostProcessor(true)`. Choose `true` when the contract allows receiving GZIP from both Spring producers and external producers that do not attach the auto-decompress flag.
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -288,7 +288,7 @@ public class GzipConsumerConfiguration {
         factory.setConnectionFactory(connectionFactory);
 
         GUnzipPostProcessor gunzip = new GUnzipPostProcessor(true);
-        gunzip.setMaxDecompressedSize(4L * 1024 * 1024); // Giới hạn 4 MiB
+        gunzip.setMaxDecompressedSize(4L * 1024 * 1024); // 4 MiB limit
         factory.setAfterReceivePostProcessors(gunzip);
 
         return factory;
@@ -296,9 +296,9 @@ public class GzipConsumerConfiguration {
 }
 ```
 
-`setMaxDecompressedSize(...)` có trong các phiên bản Spring AMQP hỗ trợ API này (từ các bản 2.4.x phù hợp; kiểm tra JavaDoc cho bản đang dùng). Hạn mức 4 MiB chỉ là **ví dụ**, cần thiết kế theo kích thước message lớn nhất cho phép và đặt kèm các kiểm soát khác để bảo vệ khỏi payload nén rất nhỏ nhưng bung ra quá lớn.
+`setMaxDecompressedSize(...)` is available in Spring AMQP versions supporting this API (from compatible 2.4.x releases; check the Javadoc for your exact version). The 4 MiB limit is only an **example**; size it for your maximum permitted message size and pair it with additional controls to protect against tiny compressed payloads expanding massively.
 
-Listener chỉ định container factory:
+The listener specifies the container factory:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -313,7 +313,7 @@ public class OrderCreatedListener {
             queues = "orders.created",
             containerFactory = "gzipListenerContainerFactory")
     public void onMessage(Message message) {
-        // Lúc này afterReceivePostProcessors đã có cơ hội giải nén.
+        // By now afterReceivePostProcessors have had a chance to decompress.
         String orderId = new String(
                 message.getBody(), StandardCharsets.UTF_8);
         System.out.println("Received order " + orderId);
@@ -321,11 +321,11 @@ public class OrderCreatedListener {
 }
 ```
 
-Đây là ví dụ một luồng gửi **text UTF-8**. Trong ứng dụng thật, phải validate `contentType` và schema trước khi parse, đồng thời kiểm tra tính idempotent của nghiệp vụ trước khi listener xử lý xong.
+This example shows a **UTF-8 text** flow. In a real application, validate `contentType` and schema before parsing, and ensure business idempotency before the listener completes processing.
 
-### 5.3. Nếu consumer nhận nhiều thuật toán nén
+### 5.3. When a consumer receives multiple compression algorithms
 
-Dùng `DelegatingDecompressingPostProcessor` để chọn decoder theo `contentEncoding`:
+Use `DelegatingDecompressingPostProcessor` to pick the decoder based on `contentEncoding`:
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -347,75 +347,75 @@ public SimpleRabbitListenerContainerFactory multiEncodingListenerFactory(
 }
 ```
 
-Đây là **phương án thay thế** cho factory chỉ hỗ trợ GZIP. Đừng đồng thời đăng ký cả hai decoder vào cùng một listener nếu không có chủ đích về thứ tự; **giải nén hai lần** trên message chỉ có một lớp GZIP sẽ làm lỗi.
+This is an **alternative** to the GZIP-only factory. Do not register both decoders on the same listener without intentional ordering; **decompressing twice** on a message with only one GZIP layer will fail.
 
-Với message có `contentEncoding` là `gzip`, delegate chọn giải nén GZIP; với `zip` hoặc `deflate`, dùng decoder tương ứng. Message không mang encoding nén trong danh sách **không nên bị ép giải nén GZIP**. Nếu hợp đồng ứng dụng **chỉ cho phép gzip hoặc plain**, có thể dùng factory ở phần 5.2 và từ chối rõ ràng encoding khác thay vì chấp nhận quá nhiều thuật toán.
+For messages with `contentEncoding` `gzip`, the delegate chooses GZIP decompression; for `zip` or `deflate`, it uses the corresponding decoder. Messages without a supported compression encoding **should not be forced through GZIP decompression**. If your application contract **only allows gzip or plain**, use the factory in Section 5.2 and explicitly reject unsupported encodings rather than accepting extra algorithms.
 
-### 5.4. Nếu nhận message bằng RabbitTemplate.receive()
+### 5.4. When receiving messages via RabbitTemplate.receive()
 
-Consumer đồng bộ dùng `RabbitTemplate` để nhận trực tiếp, **không thông qua `@RabbitListener`**, thì cấu hình trên chính template:
+If a synchronous consumer receives directly via `RabbitTemplate` **rather than through `@RabbitListener`**, configure the template itself:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.amqp.support.postprocessor.DelegatingDecompressingPostProcessor;
 
-// Giả sử template dùng để receive; cấu hình trước khi sử dụng.
+// Assume template is used for receiving; configure before use.
 template.setAfterReceivePostProcessors(
         new DelegatingDecompressingPostProcessor());
 
-// receiveAndConvert sau đó nhận message đã qua post-processor;
-// kiểu Java trả về còn tùy MessageConverter của template.
+// receiveAndConvert then receives the post-processed message;
+// the returned Java type depends on the template's MessageConverter.
 Object value = template.receiveAndConvert("orders.created");
 ```
 
-**Không nhầm hai đường nhận:** `RabbitTemplate.receive(...)` dùng `setAfterReceivePostProcessors` của template; `@RabbitListener` dùng after-receive processor của listener container factory.
+**Do not mix up the two receive paths:** `RabbitTemplate.receive(...)` uses the template's `setAfterReceivePostProcessors`; `@RabbitListener` uses the listener container factory's after-receive processors.
 
-## 6. Vấn đề tương thích content encoding
+## 6. Content encoding compatibility issues
 
-### 6.1. Dấu phân cách thay đổi theo phiên bản Spring AMQP
+### 6.1. Delimiter changes across Spring AMQP versions
 
-Khi payload đã có content encoding ban đầu (ví dụ `UTF-8`), compressor cần mô tả thêm một lớp nén. Theo tài liệu Spring AMQP:
+When a payload already has an initial content encoding (such as `UTF-8`), the compressor needs to represent an additional compression layer. According to Spring AMQP documentation:
 
-- Các bản đến **2.2.11** dùng dấu phân cách `:` giữa các thành phần.
-- Từ **2.2.12**, dấu phân cách được cấu hình được; mặc định chuyển sang `, `.
-- Decompressor ở các bản mới hiểu cả hai dạng. Nếu **producer ≥ 2.3** gửi cho **consumer ≤ 2.2.11**, có thể cần đặt `encodingDelimiter=":"` ở compressor cho tới khi consumer được nâng cấp.
+- Versions up to **2.2.11** used `:` as the delimiter between components.
+- Starting in **2.2.12**, the delimiter became configurable, with the default changing to `, `.
+- Decompressors in newer versions understand both forms. If a **producer ≥ 2.3** sends to a **consumer ≤ 2.2.11**, you may need to set `encodingDelimiter=":"` on the compressor until the consumer is upgraded.
 
-Ví dụ cấu hình tương thích:
+Compatibility configuration example:
 
 ```java
 import org.springframework.amqp.support.postprocessor.GZipPostProcessor;
 
 GZipPostProcessor gzip = new GZipPostProcessor();
-gzip.setEncodingDelimiter(":"); // Chỉ khi consumer cũ cần format này
+gzip.setEncodingDelimiter(":"); // Only when legacy consumers require this format
 ```
 
-Đây là vấn đề tương thích **chuỗi metadata**, không phải hai thuật toán GZIP khác nhau. Khi triển khai nhiều service lệch phiên bản, phải thử round-trip thực tế với đúng các phiên bản đang chạy.
+This is a **metadata string compatibility** issue, not two different GZIP algorithms. When deploying services across mismatched versions, test actual round-trips against the exact versions in use.
 
-### 6.2. Hệ thống khác ngôn ngữ và header riêng của Spring
+### 6.2. Cross-language systems and Spring-specific headers
 
-Producer Spring có thể đặt `SPRING_AUTO_DECOMPRESS`, nhưng consumer Python/Go/Node.js không có nghĩa vụ hiểu header nội bộ của Spring. Hợp đồng liên service cần mô tả rõ:
+A Spring producer may set `SPRING_AUTO_DECOMPRESS`, but Python/Go/Node.js consumers are under no obligation to understand Spring-internal headers. Cross-service contracts should clearly define:
 
-- `contentType` của nội dung sau giải nén;
-- `contentEncoding` hoặc quy ước thuật toán nén;
-- giới hạn kích thước và phiên bản schema;
-- khả năng chấp nhận message **không nén**;
-- chính sách xử lý nếu encoding không được hỗ trợ.
+- `contentType` of the content after decompression;
+- `contentEncoding` or compression algorithm convention;
+- size limits and schema versions;
+- whether **uncompressed** messages are accepted;
+- handling policy when an encoding is unsupported.
 
-Nếu consumer tự đọc byte và thấy encoding GZIP, nó phải **giải nén bằng thư viện GZIP của ngôn ngữ đó trước khi parse JSON/text**. Việc producer Spring đặt header auto-decompress không khiến một consumer bên ngoài tự động thay đổi hành vi.
+If a consumer reads raw bytes and sees GZIP encoding, it must **decompress with that language's GZIP library before parsing JSON/text**. Having a Spring producer set an auto-decompress header does not cause an external consumer to change behavior automatically.
 
-### 6.3. Không để nhiều nơi chỉnh sửa content encoding độc lập
+### 6.3. Avoid modifying content encoding independently in multiple places
 
-Bộ nén Spring quản lý `contentEncoding` giúp tháo lớp nén và khôi phục encoding trước đó. Không nên đồng thời:
+Spring's compressor manages `contentEncoding` so layers can be stripped and previous encodings restored. Do not simultaneously:
 
-1. Tự nén body bằng `GZIPOutputStream`.
-2. Tự đặt `contentEncoding=gzip`.
-3. Lại áp dụng `GZipPostProcessor` trong `RabbitTemplate`.
+1. Manually compress the body using `GZIPOutputStream`.
+2. Manually set `contentEncoding=gzip`.
+3. Also apply `GZipPostProcessor` in `RabbitTemplate`.
 
-Trừ khi cố ý nén hai lớp và kiểm chứng đầy đủ, cách trên tạo metadata khó hiểu và consumer có thể giải nén không đủ hoặc quá số lớp. **Chọn một lớp chịu trách nhiệm nén và khai báo encoding** cho mỗi tuyến publish.
+Unless you intentionally apply two compression layers and thoroughly verify them, doing so creates confusing metadata and can cause consumers to under- or over-decompress. **Choose one layer responsible for compression and encoding metadata** per publish path.
 
-## 7. Ví dụ hoàn chỉnh với exchange, queue và binding
+## 7. Complete example with exchange, queue, and binding
 
-Một ứng dụng học tập có thể sử dụng topology sau để kiểm tra pipeline:
+A learning application can use the following topology to verify the pipeline:
 
 ```mermaid
 flowchart LR
@@ -425,7 +425,7 @@ flowchart LR
     D --> L["@RabbitListener<br/>report consumer"]
 ```
 
-Khai báo topology bằng Spring AMQP:
+Declare the topology with Spring AMQP:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -464,9 +464,9 @@ public class ReportTopology {
 }
 ```
 
-Nếu muốn chạy theo topology `reports.*`, hãy đổi tên exchange/queue/routing key ở publisher và listener cho **nhất quán**. Không dùng publisher `reports.events` với listener ở `orders.created` mà mong message tự chuyển qua hai queue.
+If you want to run with the `reports.*` topology, update the exchange/queue/routing key names in the publisher and listener to stay **consistent**. Do not publish to `reports.events` while listening on `orders.created` expecting messages to jump between queues automatically.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -485,13 +485,13 @@ spring:
         acknowledge-mode: auto
 ```
 
-Vhost `/reports` phải được tạo và user phải được cấp quyền tương ứng. RabbitMQ sẽ lưu message trong queue đã bind bất kể body có nén hay không. Với `RabbitAdmin` được cấu hình phù hợp, Spring có thể khai báo exchange, queue và binding khi connection được thiết lập.
+The `/reports` vhost must exist and the user must have matching permissions. RabbitMQ stores messages in the bound queue whether the body is compressed or not. With a properly configured `RabbitAdmin`, Spring can declare the exchange, queue, and binding once the connection is established.
 
-**Bài thực hành:** dùng bean `gzipRabbitTemplate` của phần 4.2 để gửi tới `ReportTopology.EXCHANGE` / `ReportTopology.ROUTING_KEY` và listener factory ở phần 5.2 để nhận từ `ReportTopology.QUEUE`. Hãy kiểm tra dữ liệu bằng `Message` để thấy text sau giải nén, thay vì đổi sang String converter quá sớm.
+**Practice task:** use the `gzipRabbitTemplate` bean from Section 4.2 to send to `ReportTopology.EXCHANGE` / `ReportTopology.ROUTING_KEY` and the listener factory from Section 5.2 to receive from `ReportTopology.QUEUE`. Inspect the data via `Message` to verify the decompressed text before switching to a String converter too early.
 
-## 8. Kiểm chứng nén/giải nén không cần RabbitMQ
+## 8. Verifying compression/decompression without RabbitMQ
 
-Trước khi thử nghiệm end-to-end, có thể kiểm tra round-trip ngay trong một unit test bằng post-processors. Ví dụ JUnit 5:
+Before running an end-to-end test, you can test the round-trip directly in a unit test using the post-processors. JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -529,7 +529,7 @@ class GzipMessageTest {
         assertEquals("UTF-8",
                 source.getMessageProperties().getContentEncoding());
 
-        // true: đọc theo content encoding dù không phụ thuộc cờ Spring.
+        // true: reads by content encoding even without relying on the Spring flag.
         GUnzipPostProcessor unzip = new GUnzipPostProcessor(true);
         Message decompressed = unzip.postProcessMessage(compressed);
 
@@ -540,11 +540,11 @@ class GzipMessageTest {
 }
 ```
 
-Phép kiểm tra này cho thấy **body được khôi phục** và encoding gốc được giữ/khôi phục theo API. Nó **không** chứng minh queue sẽ nhận đúng routing key hoặc publisher confirm/consumer ACK thành công; những điều đó cần kiểm thử tích hợp riêng.
+This check shows that the **body is restored** and the original encoding is preserved/restored by the API. It does **not** prove the queue will receive the right routing key or that publisher confirms/consumer ACKs will succeed; those require separate integration tests.
 
-### 8.1. Thử message không nén
+### 8.1. Testing an uncompressed message
 
-Một consumer hỗ trợ cả message GZIP lẫn plain cần thử:
+A consumer supporting both GZIP and plain messages should test:
 
 ```java
 Message plain = MessageBuilder
@@ -554,25 +554,25 @@ Message plain = MessageBuilder
         .build();
 
 Message after = new GUnzipPostProcessor(true).postProcessMessage(plain);
-// Không cố giải nén nếu content encoding không phải gzip.
+// Does not attempt decompression if content encoding is not gzip.
 assertArrayEquals(plain.getBody(), after.getBody());
 ```
 
-Ví dụ là phần bổ sung cho test trước và giả định đã import `assertArrayEquals`, `Message`, `MessageBuilder`, `MessageProperties`, `StandardCharsets`. Nếu gặp message có metadata ghi là GZIP nhưng body sai, decoder **phải báo lỗi** thay vì coi như text hợp lệ.
+This snippet extends the previous test and assumes `assertArrayEquals`, `Message`, `MessageBuilder`, `MessageProperties`, and `StandardCharsets` are imported. If a message claims GZIP in metadata but has a corrupted body, the decoder **must fail** rather than treating it as valid text.
 
-### 8.2. Bài test thực tế trên RabbitMQ
+### 8.2. Live test against RabbitMQ
 
-Trong môi trường thử nghiệm:
+In a test environment:
 
-1. Khởi động RabbitMQ với vhost đã cấu hình, tạo topology exchange–binding–queue.
-2. Dùng publisher có `GZipPostProcessor` gửi một message text/JSON đủ lớn.
-3. Tạm dừng listener, xem `contentEncoding` và độ dài body qua công cụ kiểm tra message phù hợp. Dữ liệu GZIP không đọc trực tiếp như văn bản.
-4. Bật listener factory có `GUnzipPostProcessor`/delegate; xác nhận body khôi phục đúng, message được ACK và không còn trong queue.
-5. Gửi một message **không nén** có encoding `UTF-8` để xác nhận consumer hỗ trợ hỗn hợp.
-6. Gửi thử message ghi sai encoding hoặc GZIP hỏng, quan sát lỗi ở **after-receive processor trước method `@RabbitListener`**.
-7. Thử producer–consumer khác phiên bản Spring và kiểm tra dấu phân cách `contentEncoding` nếu cần.
+1. Start RabbitMQ with the configured vhost and create the exchange–binding–queue topology.
+2. Use a publisher with `GZipPostProcessor` to send a sufficiently large text/JSON message.
+3. Pause the listener and inspect `contentEncoding` and body length using an appropriate inspection tool. GZIP data cannot be read directly as plain text.
+4. Enable the listener factory with `GUnzipPostProcessor`/delegate; verify the body is restored accurately, the message is ACKed, and it is removed from the queue.
+5. Send an **uncompressed** message with `UTF-8` encoding to confirm mixed-mode support.
+6. Test sending a message with mismatched encoding or corrupted GZIP, and observe the error in the **after-receive processor before the `@RabbitListener` method**.
+7. Test producer–consumer across different Spring versions and verify the `contentEncoding` delimiter if needed.
 
-Để quan sát broker:
+To observe the broker:
 
 ```bash
 rabbitmqctl list_exchanges -p /reports name type
@@ -580,80 +580,80 @@ rabbitmqctl list_queues -p /reports name messages_ready messages_unacknowledged 
 rabbitmqctl list_bindings -p /reports source_name destination_name routing_key
 ```
 
-RabbitMQ Management UI cũng giúp quan sát số message, tốc độ publish/consume và ACK. Nếu listener đang tiêu thụ liên tục, `messages_ready=0` ngay sau khi gửi có thể đơn giản là message đã được xử lý.
+The RabbitMQ Management UI also helps monitor message counts, publish/consume rates, and ACKs. If a listener consumes continuously, `messages_ready=0` right after publishing may simply mean the message was already processed.
 
-## 9. Lỗi thường gặp
+## 9. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Consumer nhận byte “rác”, JSON parser lỗi | Body đã nén nhưng listener/converter đọc trực tiếp; thiếu after-receive processor | Giải nén đúng theo encoding **trước khi chuyển đổi** |
-| `GZIPInputStream` báo lỗi header hoặc EOF | Đánh dấu gzip cho body không nén, dữ liệu hỏng hoặc đã giải nén rồi | Kiểm tra contract, processor chạy đúng một lần, integrity của message |
-| Chỉ `RabbitTemplate.receive()` hoạt động, `@RabbitListener` lỗi | Chỉ cấu hình `RabbitTemplate.setAfterReceivePostProcessors` | Cấu hình trên listener container factory |
-| Message plain bị giải nén nhầm | Code tự gọi GZIP trên mọi byte, bỏ qua `contentEncoding` | Dùng `GUnzipPostProcessor`/delegate theo encoding và validate metadata |
-| Producer mới, consumer Spring cũ lỗi encoding | Khác dấu phân cách `, ` và `:` | Kiểm tra phiên bản, dùng `setEncodingDelimiter(":")` khi thực sự cần |
-| Message gốc đổi content encoding bất ngờ sau nén | Mặc định compressor có thể dùng lại mutable properties | Đặt `setCopyProperties(true)` nếu giữ reference gốc |
-| Message nén không giảm kích thước | Payload nhỏ, đã nén sẵn hoặc entropy cao | Chọn nén có điều kiện, đo tỷ lệ nén và CPU |
-| Listener lỗi giải nén liên tục/requeue mãi | Message sai định dạng được retry không giới hạn | Giới hạn retry, reject không requeue, DLX/quarantine theo hợp đồng |
-| Nguy cơ memory spike khi giải nén | Payload nén nhỏ nhưng bung ra rất lớn | Giới hạn kích thước decompressed và prefetch/concurrency |
-| Publish thành công nhưng consumer không thấy message | Sai exchange, binding, routing key, vhost hoặc queue | Phân biệt lỗi routing với lỗi nén |
-| Message tới queue nhưng quá hạn | TTL, policy hoặc consumer không bắt kịp | Theo dõi expiration/DLX; nén không loại bỏ quy tắc TTL |
+| Consumer sees "garbage" bytes, JSON parser fails | Body was compressed, yet listener/converter read it directly; missing after-receive processor | Decompress according to encoding **before conversion** |
+| `GZIPInputStream` throws header or EOF error | Uncompressed body marked as gzip, corrupted data, or already decompressed | Verify contract, ensure processor runs once, check message integrity |
+| Only `RabbitTemplate.receive()` works while `@RabbitListener` fails | Only configured `RabbitTemplate.setAfterReceivePostProcessors` | Configure on the listener container factory |
+| Plain messages mistakenly decompressed | Custom code runs GZIP on all bytes ignoring `contentEncoding` | Use `GUnzipPostProcessor`/delegate by encoding and validate metadata |
+| New producer, older Spring consumer fails on encoding | Delimiter mismatch between `, ` and `:` | Check versions; use `setEncodingDelimiter(":")` when genuinely required |
+| Original message's content encoding changes unexpectedly after compression | By default compressor may mutate shared mutable properties | Set `setCopyProperties(true)` if keeping the original reference |
+| Compressed message does not shrink | Small payload, already compressed, or high-entropy data | Compress selectively; measure compression ratio and CPU |
+| Listener repeatedly fails decompression / requeues forever | Malformed message retried without bound | Bound retries, reject without requeue, use DLX/quarantine per contract |
+| Memory spike risk during decompression | Small compressed payload expands into a huge one | Cap decompressed size and prefetch/concurrency |
+| Publish succeeds yet consumer sees no message | Wrong exchange, binding, routing key, vhost, or queue | Separate routing bugs from compression bugs |
+| Message arrives in queue then expires | TTL, policy, or consumer falling behind | Monitor expiration/DLX; compression does not disable TTL rules |
 
-## 10. An toàn, hiệu năng và độ tin cậy
+## 10. Security, performance, and reliability
 
-### 10.1. GZIP không phải mã hóa
+### 10.1. GZIP is not encryption
 
-Nén GZIP **không cung cấp bảo mật nội dung**. Nếu message chứa thông tin nhạy cảm, cần TLS, quyền RabbitMQ theo vhost/exchange, quản lý secret và chính sách log thích hợp. Không đưa toàn bộ body giải nén chứa dữ liệu cá nhân vào log để debug.
+GZIP compression **provides no content confidentiality**. If messages contain sensitive data, you need TLS, per-vhost/exchange RabbitMQ permissions, secret management, and proper logging policies. Do not dump full decompressed bodies containing personal data into debug logs.
 
-Metadata do sender cung cấp cũng không phải bằng chứng xác thực; consumer cần kiểm tra kiểu dữ liệu, schema và giới hạn đầu vào trước khi xử lý nghiệp vụ.
+Sender-supplied metadata is also not authentication proof; consumers must validate data types, schemas, and input bounds before executing business logic.
 
-### 10.2. Tránh decompression bomb
+### 10.2. Avoiding decompression bombs
 
-Một message nén nhỏ có thể bung thành lượng dữ liệu rất lớn. Vì vậy:
+A tiny compressed message can expand into a massive amount of data. Therefore:
 
-- Giới hạn kích thước **sau giải nén**, không chỉ giới hạn `body.length` đang nén.
-- Dùng `setMaxDecompressedSize(...)` ở `GUnzipPostProcessor` khi phiên bản Spring AMQP hỗ trợ và đặt hạn mức phù hợp.
-- Giới hạn prefetch/concurrency khi consumer xử lý message lớn; theo dõi CPU/RAM và thời gian parse.
-- Validate schema, kích thước collection và chuỗi sau giải nén; không tin vào `contentType` hoặc header bên ngoài một cách tuyệt đối.
-- Áp dụng chính sách reject/DLQ cho dữ liệu hỏng thay vì retry không giới hạn.
+- Bound **decompressed size**, not just compressed `body.length`.
+- Use `setMaxDecompressedSize(...)` on `GUnzipPostProcessor` when supported by your Spring AMQP version and set an appropriate cap.
+- Bound prefetch/concurrency when consumers process large messages; monitor CPU/RAM and parse durations.
+- Validate schemas, collection sizes, and string lengths after decompression; never blindly trust `contentType` or external headers.
+- Apply reject/DLQ policies for malformed data instead of retrying infinitely.
 
-### 10.3. Nén và xác nhận giao nhận là hai vấn đề riêng
+### 10.3. Compression and delivery confirmation are separate concerns
 
-| Cơ chế | Giải quyết điều gì? | Không bảo đảm điều gì? |
+| Mechanism | What does it solve? | What does it NOT guarantee? |
 | --- | --- | --- |
-| `GZipPostProcessor` | Giảm body bytes theo GZIP và ghi metadata | Message đã đến broker/được consumer ACK |
-| `GUnzipPostProcessor` | Khôi phục body trước consumer | Nghiệp vụ đã commit thành công |
-| Publisher confirm | Broker thông báo kết quả xử lý publish ở phía broker | Tất cả consumer đã xử lý |
-| Publisher return | Message mandatory không route được tới queue nào | Mọi queue mong đợi đều tồn tại |
-| Consumer ACK | Delivery đã được xác nhận theo logic consumer/container | Không còn rủi ro xử lý trùng do các lần publish khác |
-| Retry + DLX | Xử lý lỗi tạm thời hoặc đưa lỗi đến tuyến được quản lý | Exactly-once end-to-end |
-| Transaction AMQP | Ranh giới transaction của channel AMQP | Atomic commit với database ngoài RabbitMQ |
+| `GZipPostProcessor` | Shrinks body bytes with GZIP and records metadata | That the message reached the broker or was ACKed by a consumer |
+| `GUnzipPostProcessor` | Restores body before the consumer | That business logic committed successfully |
+| Publisher confirm | Broker reports publish handling status at the broker | That all consumers finished processing |
+| Publisher return | Mandatory message could not be routed to any queue | That every expected queue exists |
+| Consumer ACK | Delivery was confirmed per consumer/container logic | That no duplicate processing risk exists from other publish attempts |
+| Retry + DLX | Handles transient failures or routes errors to a managed path | End-to-end exactly-once |
+| AMQP transaction | Transaction boundary of an AMQP channel | Atomic commit with external databases outside RabbitMQ |
 
-Nếu publisher retry vì kết quả confirm không rõ ràng hoặc consumer mất kết nối trước ACK, cùng một sự kiện có thể xuất hiện lại. Vì vậy, **event ID ổn định và idempotency** vẫn cần thiết dù body đã được nén chính xác.
+If a publisher retries due to an ambiguous confirm result or a consumer disconnects before ACKing, the same event can appear again. Thus, a **stable event ID and idempotency** remain essential even when the body is compressed accurately.
 
-### 10.4. Quan sát những chỉ số nào?
+### 10.4. Which metrics should you monitor?
 
-Ở producer, theo dõi **kích thước trước/sau nén**, tỷ lệ nén, CPU, thời gian nén, số publish, confirm/return và lỗi. Ở consumer, theo dõi thời gian giải nén, kích thước sau giải nén, lỗi encoding, tỷ lệ parse lỗi, latency nghiệp vụ và DLQ. Ở RabbitMQ, theo dõi queue depth, ready/unacked, publish/ack rates và cảnh báo bộ nhớ/đĩa.
+On the producer, track **pre-/post-compression sizes**, compression ratio, CPU, compression duration, publish counts, confirms/returns, and errors. On the consumer, track decompression duration, decompressed sizes, encoding errors, parse failure rates, business latency, and DLQ counts. On RabbitMQ, track queue depth, ready/unacked counts, publish/ack rates, and memory/disk alarms.
 
-Đo chất lượng thực tế bằng **toàn bộ pipeline**, không chỉ đo kích thước một body mẫu. Nén mạnh hơn có thể giảm network/disk nhưng tăng CPU đến mức throughput tổng giảm.
+Measure real quality across the **entire pipeline**, not just the byte size of one sample body. Higher compression levels can shrink network/disk usage while spiking CPU enough to lower overall throughput.
 
-## 11. Checklist trước khi triển khai
+## 11. Pre-deployment checklist
 
-- [ ] Xác định service nào nén và service nào giải nén; không mặc định mọi consumer đều hỗ trợ GZIP.
-- [ ] Đặt `contentType` đúng với dữ liệu **sau giải nén**, `contentEncoding` đúng với các lớp encoding thực tế.
-- [ ] Chọn nén từng lần `convertAndSend(..., MessagePostProcessor)` hoặc theo template `setBeforePublishPostProcessors`, tránh nén hai lần.
-- [ ] Với `@RabbitListener`, cấu hình after-receive processor trên **container factory**, không chỉ trên `RabbitTemplate`.
-- [ ] Dùng `GUnzipPostProcessor` nếu chỉ hỗ trợ gzip, hoặc delegate có kiểm soát nếu cần nhiều thuật toán.
-- [ ] Quyết định có chấp nhận producer không gắn `SPRING_AUTO_DECOMPRESS` hay không; hiểu sự khác nhau của `alwaysDecompress`.
-- [ ] Kiểm chứng cả **message nén, không nén, sai encoding, body hỏng và payload giải nén quá lớn**.
-- [ ] Kiểm tra tương thích dấu phân cách content encoding khi các service chạy khác phiên bản Spring AMQP.
-- [ ] Giới hạn kích thước sau giải nén, prefetch/concurrency và tài nguyên CPU/RAM.
-- [ ] Khi giữ message gốc, cân nhắc `GZipPostProcessor.setCopyProperties(true)`.
-- [ ] Thiết kế publisher confirms/returns, consumer ACK, retry, DLX, event ID và idempotency độc lập với việc nén.
-- [ ] Đo tỉ lệ nén, thời gian xử lý và quan sát lỗi sau triển khai trước khi bật nén toàn bộ lưu lượng.
+- [ ] Identify which services compress and which decompress; do not assume every consumer supports GZIP.
+- [ ] Set `contentType` for the **post-decompression** data and `contentEncoding` for the actual encoding layers.
+- [ ] Choose either per-send `convertAndSend(..., MessagePostProcessor)` or template-wide `setBeforePublishPostProcessors`, avoiding double compression.
+- [ ] For `@RabbitListener`, configure after-receive processors on the **container factory**, not just `RabbitTemplate`.
+- [ ] Use `GUnzipPostProcessor` if only gzip is supported, or a controlled delegate if multiple algorithms are needed.
+- [ ] Decide whether to accept producers that omit `SPRING_AUTO_DECOMPRESS`; understand the difference of `alwaysDecompress`.
+- [ ] Test **compressed messages, uncompressed messages, wrong encodings, corrupted bodies, and oversized decompressed payloads**.
+- [ ] Verify content-encoding delimiter compatibility when services run different Spring AMQP versions.
+- [ ] Cap decompressed size, prefetch/concurrency, and CPU/RAM resources.
+- [ ] When retaining the original message, consider `GZipPostProcessor.setCopyProperties(true)`.
+- [ ] Design publisher confirms/returns, consumer ACKs, retries, DLX, event IDs, and idempotency independently of compression.
+- [ ] Measure compression ratios, processing time, and post-deploy error metrics before enabling compression across all traffic.
 
-**Ghi nhớ:** `GZipPostProcessor` nén **body** trước khi RabbitMQ nhận message; phần `contentEncoding` mô tả việc nén để consumer biết cách khôi phục dữ liệu. Phía nhận chỉ nên giải nén với thuật toán và metadata phù hợp, thực hiện **trước bước chuyển đổi String/JSON/DTO**. Kết hợp cấu hình nén đúng với publisher confirm, ACK, retry/dead-letter, idempotency và quan sát mới tạo thành một luồng Spring AMQP bất đồng bộ đáng tin cậy.
+**Key takeaway:** `GZipPostProcessor` compresses the **body** before RabbitMQ receives the message; `contentEncoding` describes the compression so the consumer knows how to restore the data. The receiving side should decompress only when algorithm and metadata match, doing so **before String/JSON/DTO conversion**. Combining proper compression configuration with publisher confirms, ACKs, retry/dead-lettering, idempotency, and observability builds a reliable asynchronous Spring AMQP pipeline.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Spring AMQP — Modifying Messages: Compression and More](https://docs.spring.io/spring-amqp/reference/amqp/post-processing.html)
 - [Spring AMQP API — GZipPostProcessor](https://docs.spring.io/spring-amqp/api/org/springframework/amqp/support/postprocessor/GZipPostProcessor.html)
@@ -664,4 +664,3 @@ Nếu publisher retry vì kết quả confirm không rõ ràng hoặc consumer m
 - [RabbitMQ — AMQP 0-9-1 Model Explained](https://www.rabbitmq.com/tutorials/amqp-concepts)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
-

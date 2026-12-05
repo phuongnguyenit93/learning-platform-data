@@ -1,17 +1,17 @@
-# Link đến tìm kiếm
+# Links to Search
 
-Một API thường cung cấp nhiều cách tìm một tập tài nguyên: lọc theo trạng thái, khách hàng, khoảng thời gian, từ khóa hoặc kết hợp nhiều điều kiện. Nếu client phải tự biết endpoint và tự ghép query string, nó bị phụ thuộc vào cấu trúc URL của server. **Search link** giải quyết vấn đề này bằng cách công bố một liên kết dẫn đến khả năng tìm kiếm, kèm thông tin về các tham số mà client có thể dùng.
+An API often provides multiple ways to find a set of resources: filtering by status, customer, date range, keyword, or combining multiple conditions. If a client must know the endpoint upfront and assemble the query string manually, it becomes coupled to the server's URL structure. A **search link** solves this problem by advertising a link pointing to the search capability, along with information about the parameters the client can use.
 
-Trong Spring HATEOAS, có thể dùng relation chuẩn `search` (`IanaLinkRelations.SEARCH`) để chỉ ra liên kết tìm kiếm. URI template mô tả các query parameter có thể thay đổi, còn `Affordances` và `QueryParameter` có thể mô tả thao tác GET cùng các tham số đầu vào. Client đọc link từ representation, mở rộng template bằng giá trị tìm kiếm và theo link đó để nhận kết quả.
+In Spring HATEOAS, you can use the standard `search` relation (`IanaLinkRelations.SEARCH`) to indicate a search link. A URI template describes variable query parameters, while `Affordances` and `QueryParameter` can describe the GET operation along with its input parameters. The client reads the link from the representation, expands the template with search values, and follows that link to retrieve results.
 
-## 1. Search link là gì?
+## 1. What is a search link?
 
-Search link là hypermedia link trỏ đến một endpoint có khả năng tìm kiếm resource hoặc collection liên quan. Link có hai thành phần quan trọng:
+A search link is a hypermedia link pointing to an endpoint capable of searching a resource or related collection. A link has two key components:
 
-- `href`: URI hoặc URI template của endpoint tìm kiếm.
-- `rel`: relation mô tả ý nghĩa của link. Với tìm kiếm, dùng relation chuẩn `search` khi ngữ nghĩa phù hợp.
+- `href`: the URI or URI template of the search endpoint.
+- `rel`: the relation describing the meaning of the link. For searching, use the standard `search` relation when the semantics match.
 
-Ví dụ, API gốc có thể công bố link tìm đơn hàng:
+For example, the API root can advertise a link to search orders:
 
 ```json
 {
@@ -24,34 +24,34 @@ Ví dụ, API gốc có thể công bố link tìm đơn hàng:
 }
 ```
 
-Client biết rằng có thể tìm kiếm qua link `search` và các biến template được liệt kê. Nó không cần tự đoán endpoint `/orders`, cũng không cần hard-code thứ tự query parameter.
+The client knows it can search via the `search` link and the listed template variables. It does not need to guess the `/orders` endpoint or hardcode the query parameter order.
 
-Relation `search` mô tả mối quan hệ giữa resource hiện tại với một resource có thể dùng để tìm kiếm trong ngữ cảnh đó. Nó không phải tên của một HTTP method và cũng không quy định cụ thể thuật toán tìm kiếm.
+The `search` relation describes the relationship between the current resource and a resource that can be used to search within that context. It is not the name of an HTTP method, nor does it dictate a specific search algorithm.
 
-## 2. Search endpoint và query parameter
+## 2. Search endpoints and query parameters
 
-Một search endpoint thường dùng HTTP `GET` khi thao tác chỉ đọc và các điều kiện tìm kiếm được biểu diễn bằng query parameter. Ví dụ:
+A search endpoint typically uses HTTP `GET` when the operation is read-only and search criteria are expressed as query parameters. For example:
 
 ```http
 GET /orders?status=PAID&customerId=7c180000-0000-0000-0000-000000000001&page=0&size=20&sort=createdAt,desc
 Accept: application/hal+json
 ```
 
-| Parameter | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `status` | Lọc theo trạng thái đơn hàng |
-| `customerId` | Lọc theo khách hàng |
-| `page` | Trang cần lấy |
-| `size` | Số phần tử tối đa trong một trang |
-| `sort` | Tiêu chí sắp xếp |
+| `status` | Filter by order status |
+| `customerId` | Filter by customer |
+| `page` | Page to retrieve |
+| `size` | Maximum number of items per page |
+| `sort` | Sorting criteria |
 
-Các query parameter là một phần của hợp đồng search endpoint. Server cần công bố tên, kiểu dữ liệu, giá trị được chấp nhận và cách xử lý khi tham số bị thiếu hoặc không hợp lệ.
+Query parameters are part of the search endpoint contract. The server must publish their names, data types, accepted values, and how missing or invalid parameters are handled.
 
-Với điều kiện tìm kiếm phức tạp hoặc payload lớn, API có thể dùng một thiết kế khác, chẳng hạn `POST` đến search resource với body chứa điều kiện. Khi đó, link vẫn mô tả khả năng tìm kiếm nhưng affordance phải phản ánh đúng HTTP method và kiểu payload. Không nên dùng GET với request body vì hành vi của client, proxy và cache đối với GET body không nhất quán.
+For complex search criteria or large payloads, the API can use a different design, such as `POST` to a search resource with a request body containing the criteria. In that case, the link still describes the search capability, but the affordance must reflect the proper HTTP method and payload type. Do not use `GET` with a request body because client, proxy, and cache behavior for `GET` bodies is inconsistent.
 
-## 3. Khai báo search handler trong Spring MVC
+## 3. Declaring a search handler in Spring MVC
 
-Ví dụ controller tìm kiếm đơn hàng theo trạng thái và khách hàng:
+Example controller for searching orders by status and customer:
 
 ```java
 import java.util.UUID;
@@ -96,7 +96,7 @@ class OrderController {
 }
 ```
 
-`OrderRepresentation` là DTO response, có thể khai báo gọn như sau:
+`OrderRepresentation` is the response DTO, which can be concisely declared as:
 
 ```java
 import java.util.UUID;
@@ -105,7 +105,7 @@ public record OrderRepresentation(UUID id, OrderStatus status) {
 }
 ```
 
-Ví dụ giả định `Order`, `OrderStatus`, `OrderSearchService` và `OrderModelAssembler` là các kiểu miền và thành phần ứng dụng đã được triển khai. Interface service có thể có chữ ký:
+The example assumes `Order`, `OrderStatus`, `OrderSearchService`, and `OrderModelAssembler` are domain types and application components already implemented. The service interface may have the following signature:
 
 ```java
 import java.util.UUID;
@@ -118,13 +118,13 @@ interface OrderSearchService {
 }
 ```
 
-`OrderSearchService` chịu trách nhiệm áp dụng điều kiện tìm kiếm; `OrderModelAssembler` chuyển từng đơn hàng thành representation có link. `Pageable` nhận `page`, `size` và `sort` từ Spring Data Web. `PagedResourcesAssembler` chuyển `Page<Order>` thành `PagedModel` với metadata và link điều hướng.
+`OrderSearchService` is responsible for applying search criteria; `OrderModelAssembler` converts each order into a representation with links. `Pageable` receives `page`, `size`, and `sort` from Spring Data Web. `PagedResourcesAssembler` converts `Page<Order>` into a `PagedModel` with metadata and navigation links.
 
-Ở đây `status` và `customerId` là tham số tùy chọn. Nếu client bỏ qua chúng, service trả về collection theo các điều kiện mặc định của API. Hãy xác định rõ ý nghĩa của việc không truyền filter: tìm trong toàn bộ collection, dùng một mặc định nghiệp vụ hay từ chối request. Đừng để hành vi này phụ thuộc vào một giả định không được công bố.
+Here, `status` and `customerId` are optional parameters. If the client omits them, the service returns the collection according to the API's default rules. Clearly define what omitting filters means: searching the entire collection, applying a business default, or rejecting the request. Do not let this behavior depend on an undocumented assumption.
 
-## 4. Dùng relation chuẩn search
+## 4. Using the standard search relation
 
-Spring HATEOAS cung cấp `IanaLinkRelations.SEARCH` cho relation chuẩn `search`. Có thể dùng nó khi tạo link đến endpoint tìm kiếm:
+Spring HATEOAS provides `IanaLinkRelations.SEARCH` for the standard `search` relation. You can use it when creating a link to the search endpoint:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -136,13 +136,13 @@ Link searchLink = linkTo(OrderController.class)
         .withRel(IanaLinkRelations.SEARCH);
 ```
 
-`linkTo(OrderController.class)` đọc mapping cấp lớp của controller để tạo URI collection, nên không cần lặp chuỗi `"/orders"` trong assembler. `withRel(IanaLinkRelations.SEARCH)` gắn ngữ nghĩa tìm kiếm vào link.
+`linkTo(OrderController.class)` reads the controller's class-level mapping to build the collection URI, eliminating the need to repeat `"/orders"` in the assembler. `withRel(IanaLinkRelations.SEARCH)` attaches search semantics to the link.
 
-Đoạn code này tạo link đến collection endpoint. Nó chưa mô tả những query parameter mà client có thể truyền. Để client khám phá các điều kiện tìm kiếm, hãy bổ sung URI template hoặc affordance như các phần tiếp theo.
+This snippet creates a link to the collection endpoint. It does not yet describe which query parameters the client can pass. To let clients discover the search criteria, add a URI template or an affordance as shown in the next sections.
 
-## 5. Thêm query parameter bằng URI template
+## 5. Adding query parameters with a URI template
 
-URI template theo RFC 6570 cho phép một link chứa các biến mà client có thể mở rộng. Spring HATEOAS cung cấp `UriTemplate`, `TemplateVariable` và `TemplateVariable.VariableType.REQUEST_PARAM` để khai báo query parameter.
+RFC 6570 URI templates allow a link to contain variables that the client can expand. Spring HATEOAS provides `UriTemplate`, `TemplateVariable`, and `TemplateVariable.VariableType.REQUEST_PARAM` to declare query parameters.
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -172,20 +172,20 @@ class OrderSearchLinkProvider {
 }
 ```
 
-Mỗi `TemplateVariable` khai báo một query parameter. Spring HATEOAS tạo base URI từ mapping controller; phần template bổ sung các biến có thể thay đổi. Kết quả là một link `search` có dạng:
+Each `TemplateVariable` declares a query parameter. Spring HATEOAS derives the base URI from the controller mapping; the template appends the variable parameters. The result is a `search` link of the form:
 
 ```text
 https://api.example.test/orders{?status,customerId,page,size,sort}
 ```
 
-Các biến trong template không bắt buộc phải có giá trị ngay khi server tạo link. Client có thể chỉ truyền những điều kiện cần thiết; các biến còn lại được bỏ qua khi mở rộng URI.
+Variables in the template do not need values when the server creates the link. The client can pass only the required criteria; remaining variables are omitted during URI expansion.
 
-## 6. Mở rộng URI template ở client
+## 6. Expanding the URI template on the client
 
-Một `Link` có thể kiểm tra xem URI có phải template không, lấy tên biến và mở rộng bằng map giá trị:
+A `Link` can check whether its URI is a template, retrieve variable names, and expand with a map of values:
 
 ```java
-// apiRoot là representation client đã đọc từ response HAL.
+// apiRoot is the representation the client read from the HAL response.
 import java.util.Map;
 
 import org.springframework.hateoas.EntityModel;
@@ -206,11 +206,11 @@ Link concreteLink = searchLink.expand(parameters);
 String requestUri = concreteLink.getHref();
 ```
 
-`expand(...)` thay các biến đã cung cấp bằng giá trị tương ứng và trả về link với URI cụ thể. Client không cần tự nối `?`, `&` hoặc tự mã hóa từng giá trị query.
+`expand(...)` replaces the supplied variables with their corresponding values and returns a link with a concrete URI. The client does not need to manually join `?`, `&`, or encode individual query values.
 
-`readApiRoot()` trong ví dụ là lời gọi HTTP của client và bước deserialize response thành `EntityModel<ApiRootRepresentation>`; cách thực hiện phụ thuộc client đang dùng `RestClient`, `WebClient` hay `Traverson`.
+`readApiRoot()` in the example represents the client's HTTP call and the step to deserialize the response into `EntityModel<ApiRootRepresentation>`; how it is implemented depends on whether the client uses `RestClient`, `WebClient`, or `Traverson`.
 
-Có thể xem tên biến mà server công bố:
+You can inspect the variable names advertised by the server:
 
 ```java
 if (searchLink.isTemplated()) {
@@ -218,11 +218,11 @@ if (searchLink.isTemplated()) {
 }
 ```
 
-Ứng dụng client có thể dùng danh sách biến để tạo form tìm kiếm hoặc kiểm tra xem điều kiện nào được hỗ trợ. Cách hiển thị label, kiểu input và ràng buộc dữ liệu cần metadata bổ sung nếu client không thể suy ra từ tên biến.
+The client application can use the variable list to build a search form or verify which criteria are supported. Displaying labels, input types, and data constraints requires additional metadata if the client cannot infer them from variable names.
 
-## 7. Mô tả tham số tìm kiếm bằng Affordances
+## 7. Describing search parameters with Affordances
 
-URI template cho biết tên biến có thể mở rộng. Nếu cần mô tả thêm HTTP method, output model và tính bắt buộc của từng tham số, Spring HATEOAS cung cấp `Affordances` và `QueryParameter`.
+A URI template indicates which variable names can be expanded. If you also need to describe the HTTP method, output model, and whether each parameter is required, Spring HATEOAS provides `Affordances` and `QueryParameter`.
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -251,25 +251,25 @@ Link searchWithAffordance() {
 }
 ```
 
-`Affordances.of(search)` bắt đầu mô tả thao tác trên link đã có. `afford(HttpMethod.GET)` khai báo phương thức HTTP; `withOutput(...)` mô tả kiểu dữ liệu đầu ra; `addParameters(...)` bổ sung các query parameter. `QueryParameter.optional(...)` biểu thị tham số không bắt buộc. Nếu có điều kiện phải cung cấp, dùng `QueryParameter.required(...)`.
+`Affordances.of(search)` starts describing an operation on an existing link. `afford(HttpMethod.GET)` declares the HTTP method; `withOutput(...)` describes the output data type; `addParameters(...)` adds query parameters. `QueryParameter.optional(...)` indicates an optional parameter. If a criterion must be provided, use `QueryParameter.required(...)`.
 
-Đoạn code là method fragment có thể đặt trong `OrderSearchLinkProvider`; nó dùng cùng base mapping `/orders` nhưng mô tả thêm tham số của thao tác GET.
+This snippet is a method fragment that can be placed inside `OrderSearchLinkProvider`; it uses the same `/orders` base mapping while adding parameter descriptions for the GET operation.
 
-Tên `searchOrders` định danh affordance. Media type cụ thể quyết định metadata affordance được serialize ra response như thế nào. HAL-FORMS hoặc một media type có hỗ trợ affordance có thể biểu diễn thêm template cho thao tác; HAL cơ bản vẫn chủ yếu biểu diễn link và URI template.
+The name `searchOrders` identifies the affordance. The specific media type determines how affordance metadata is serialized in the response. HAL-FORMS or another affordance-aware media type can render an operation template; plain HAL primarily renders links and URI templates.
 
-## 8. Kết hợp URI template và affordance
+## 8. Combining URI templates and affordances
 
-Hai cơ chế phục vụ hai nhu cầu khác nhau:
+The two mechanisms serve different needs:
 
-| Cơ chế | Thông tin client nhận được |
+| Mechanism | Information the client receives |
 | --- | --- |
-| URI template | Các biến URI có thể mở rộng, ví dụ `status`, `page`, `sort` |
-| Affordance | HTTP method, kiểu output và metadata query parameter |
-| Search relation | Ý nghĩa của link: đây là khả năng tìm kiếm |
+| URI template | Expandable URI variables, such as `status`, `page`, `sort` |
+| Affordance | HTTP method, output type, and query parameter metadata |
+| Search relation | Meaning of the link: this is a search capability |
 
-Trong ứng dụng thực tế, có thể tạo URI template từ controller mapping, sau đó gắn affordance vào cùng link:
+In a real application, you can build the URI template from the controller mapping and then attach an affordance to the same link:
 
-Đây là method fragment bên trong `OrderSearchLinkProvider`, sử dụng `searchLink()` đã khai báo ở phần trước.
+This is a method fragment inside `OrderSearchLinkProvider`, using `searchLink()` declared in the previous section.
 
 ```java
 import org.springframework.hateoas.Link;
@@ -294,13 +294,13 @@ Link searchLinkWithAffordance() {
 }
 ```
 
-Khi đó link giữ relation `search` và URI template, đồng thời mang affordance mô tả thao tác GET. Client có thể dùng URI template để mở rộng địa chỉ; client hiểu media type affordance có thể dùng thêm metadata để dựng giao diện tìm kiếm.
+Then the link retains both the `search` relation and the URI template, while carrying the affordance describing the GET operation. Clients can use the URI template to expand the address; clients that understand an affordance media type can also use the metadata to render a search UI.
 
-Không phải mọi media type đều serialize affordance. Nếu client chỉ nhận `application/hal+json`, hãy dựa vào link và URI template. Nếu cần form metadata, hãy thương lượng media type hỗ trợ affordance, chẳng hạn HAL-FORMS.
+Not all media types serialize affordances. If clients only accept `application/hal+json`, rely on links and URI templates. If form metadata is needed, negotiate a media type that supports affordances, such as HAL-FORMS.
 
-## 9. Gắn search link vào representation
+## 9. Attaching a search link to a representation
 
-Search link thường được công bố ở API root hoặc một resource collection có ngữ cảnh tìm kiếm. Ví dụ root representation:
+A search link is typically advertised on the API root or on a collection resource with a search context. Example root representation:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -325,14 +325,14 @@ class ApiRootController {
 }
 ```
 
-DTO root có thể là:
+The root DTO can be:
 
 ```java
 public record ApiRootRepresentation(String name) {
 }
 ```
 
-`ApiRootRepresentation` là DTO mô tả API root. `OrderSearchLinkProvider` là component đóng gói cách tạo search link bằng URI template hoặc affordance. Root response có thể được serialize thành:
+`ApiRootRepresentation` is a DTO describing the API root. `OrderSearchLinkProvider` is a component encapsulating how the search link is built with a URI template or affordance. The root response can be serialized as:
 
 ```json
 {
@@ -346,69 +346,69 @@ public record ApiRootRepresentation(String name) {
 }
 ```
 
-Client bắt đầu từ `/api`, đọc relation `search`, rồi mở rộng link để tìm đơn hàng. Nếu endpoint có nhiều loại tìm kiếm, API có thể công bố nhiều relation hoặc nhiều link cùng relation theo một quy ước rõ ràng.
+The client starts from `/api`, reads the `search` relation, and expands the link to search orders. If an endpoint supports multiple kinds of searches, the API can advertise multiple relations or multiple links under a relation following a clear convention.
 
-## 10. Tìm kiếm với nhiều điều kiện và sort
+## 10. Searching with multiple criteria and sorting
 
-Một search endpoint có thể kết hợp filter, pagination và sorting. Các điều kiện lọc xác định tập kết quả; `page` và `size` xác định phần dữ liệu cần lấy; `sort` xác định thứ tự.
+A search endpoint can combine filtering, pagination, and sorting. Filter criteria determine the result set; `page` and `size` determine the slice of data to fetch; `sort` determines the ordering.
 
-Ví dụ client tìm đơn hàng đã thanh toán của một khách hàng:
+For example, a client searching for paid orders belonging to a customer:
 
 ```text
 GET /orders?status=PAID&customerId=7c180000-0000-0000-0000-000000000001&page=0&size=20&sort=createdAt,desc
 ```
 
-Nếu `sort` hỗ trợ nhiều tiêu chí, API có thể nhận tham số lặp:
+If `sort` supports multiple criteria, the API can accept repeated parameters:
 
 ```text
 GET /orders?status=PAID&sort=createdAt,desc&sort=id,asc
 ```
 
-Khi công bố search link, cần liệt kê các biến mà endpoint thật sự hỗ trợ. Không thêm biến `sort`, `page` hoặc filter vào template nếu handler không nhận hoặc không xử lý chúng. Ngược lại, nếu handler có filter nhưng link không công bố, client sẽ không thể khám phá đầy đủ khả năng tìm kiếm.
+When advertising a search link, list only the variables that the endpoint actually supports. Do not add `sort`, `page`, or filter variables to the template if the handler does not accept or process them. Conversely, if the handler supports a filter that the link does not advertise, clients will not be able to discover the full search capability.
 
-Với filter dạng collection, cần thống nhất cách truyền nhiều giá trị. Spring MVC hỗ trợ cách lặp tên query parameter và cách phân tách bằng dấu phẩy; `@NonComposite` có thể điều khiển cách Spring HATEOAS render collection-valued request parameter khi tạo link từ method invocation.
+For collection-style filters, agree on how multiple values are passed. Spring MVC supports both repeated query parameter names and comma-separated values; `@NonComposite` can control how Spring HATEOAS renders collection-valued request parameters when creating links from method invocations.
 
-## 11. Phân trang kết quả tìm kiếm
+## 11. Paginating search results
 
-Khi search handler trả `Page<T>`, `PagedResourcesAssembler` chuyển kết quả thành `PagedModel`. Các link `self`, `first`, `prev`, `next` và `last` giúp client điều hướng trong tập kết quả.
+When the search handler returns `Page<T>`, `PagedResourcesAssembler` converts the results into a `PagedModel`. The `self`, `first`, `prev`, `next`, and `last` links help clients navigate across the result set.
 
-Các link phân trang cần giữ nguyên điều kiện tìm kiếm. Ví dụ, khi client đang lọc `status=PAID`, link `next` phải giữ filter này cùng sort hiện tại; nếu mất filter, client sẽ chuyển sang một tập dữ liệu khác.
+Pagination links must preserve the search criteria. For example, when the client is filtering by `status=PAID`, the `next` link must preserve this filter along with the current sort; if the filter is lost, the client switches to a different dataset.
 
-Client nên theo link `next` do server cung cấp thay vì tự tạo URL bằng cách tăng `page`. Điều này giữ client độc lập với tên query parameter, quy tắc pagination và cấu trúc route của server.
+Clients should follow the `next` link provided by the server rather than building URLs manually by incrementing `page`. This keeps clients decoupled from query parameter names, pagination rules, and server route structures.
 
-Với dữ liệu thay đổi thường xuyên, pagination theo offset có thể làm phần tử dịch chuyển giữa các trang. Hãy cân nhắc cursor/keyset pagination khi yêu cầu tìm kiếm cần điều hướng ổn định trên tập dữ liệu lớn hoặc biến động liên tục.
+For frequently changing data, offset-based pagination can cause items to shift between pages. Consider cursor/keyset pagination when search requires stable navigation over large or continuously changing datasets.
 
-## 12. Client sử dụng search link như thế nào?
+## 12. How clients use search links
 
-Một client hypermedia có thể thực hiện quy trình sau:
+A hypermedia client can follow this workflow:
 
-1. Gọi API root và đọc `_links.search`.
-2. Kiểm tra link có phải URI template không và lấy danh sách biến.
-3. Dựa vào affordance hoặc metadata của media type để dựng các trường tìm kiếm.
-4. Thu thập giá trị từ người dùng và mở rộng URI template.
-5. Gửi GET đến URI đã mở rộng với `Accept` phù hợp.
-6. Đọc response, hiển thị kết quả và theo các link phân trang nếu cần.
+1. Call the API root and read `_links.search`.
+2. Check whether the link is a URI template and retrieve the variable list.
+3. Use affordances or media-type metadata to build search fields.
+4. Collect values from the user and expand the URI template.
+5. Send a GET request to the expanded URI with an appropriate `Accept` header.
+6. Read the response, display results, and follow pagination links if needed.
 
-Client không nên tự ghép URL từ chuỗi `/orders` hoặc giả định query parameter luôn có tên như hiện tại. Khi server đổi route nhưng giữ relation và metadata hợp đồng, client vẫn có thể khám phá khả năng tìm kiếm.
+Clients should not assemble URLs manually from `"/orders"` or assume query parameters will always keep their current names. When the server changes routes while keeping the relation and contract metadata, clients can still discover the search capability.
 
-Nếu client không hiểu relation `search` hoặc media type của affordance, nó cần fallback theo khả năng hỗ trợ đã định nghĩa. Không nên gửi request đến link chỉ vì thấy một chuỗi `href`; client phải hiểu relation và định dạng representation mà server công bố.
+If a client does not understand the `search` relation or the affordance media type, it must fall back according to its defined capabilities. Do not send requests to a link merely because an `href` string is present; the client must understand the relation and representation format advertised by the server.
 
-## 13. Kiểm tra dữ liệu và bảo mật tìm kiếm
+## 13. Input validation and search security
 
-Search link công bố khả năng tìm kiếm, không cấp quyền truy cập dữ liệu. Server vẫn phải:
+A search link advertises search capability; it does not grant data access permission. The server must still:
 
-- Kiểm tra kiểu dữ liệu và định dạng query parameter.
-- Giới hạn page size và số lượng điều kiện lọc.
-- Chỉ cho phép các field sort/filter được công khai.
-- Áp dụng authorization để chỉ trả dữ liệu người dùng được phép xem.
-- Tránh xây dựng truy vấn động từ tên field hoặc biểu thức tùy ý do client gửi.
-- Kiểm soát chi phí truy vấn và thời gian xử lý.
+- Validate data types and formats of query parameters.
+- Limit page size and the number of filter criteria.
+- Allow only explicitly exposed sort/filter fields.
+- Enforce authorization to return only data the user is permitted to see.
+- Avoid constructing dynamic queries from arbitrary field names or expressions sent by the client.
+- Control query cost and execution time.
 
-Không nên đưa thông tin nhạy cảm vào URI template hoặc query parameter. URL thường xuất hiện trong log, lịch sử trình duyệt, cache và telemetry. Với dữ liệu tìm kiếm nhạy cảm hoặc payload lớn, cân nhắc một thao tác POST search có body và affordance tương ứng.
+Do not place sensitive information in URI templates or query parameters. URLs commonly appear in logs, browser history, caches, and telemetry. For sensitive search data or large payloads, consider a POST search operation with a request body and corresponding affordance.
 
-## 14. Kiểm thử search link
+## 14. Testing search links
 
-Kiểm thử nên xác nhận relation, URI template và các biến được công bố đúng. Với Spring MVC, `MockMvc` tạo request context thật cho `WebMvcLinkBuilder` và cho phép kiểm tra response sau serialize:
+Tests should verify that the relation, URI template, and variables are advertised correctly. With Spring MVC, `MockMvc` provides a real request context for `WebMvcLinkBuilder` and lets you inspect the serialized response:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -444,52 +444,52 @@ class ApiRootSearchLinkTest {
 }
 ```
 
-Ngoài ra, nên kiểm tra:
+Additionally, verify:
 
-- Từng biến template khớp với query parameter mà controller nhận.
-- URI mở rộng có mã hóa ký tự đặc biệt đúng cách.
-- Filter được giữ nguyên trong link phân trang.
-- Search trả kết quả đúng khi chỉ có một filter hoặc nhiều filter.
-- Tham số không hợp lệ trả status code và lỗi theo hợp đồng API.
-- Client không thể tìm thấy dữ liệu ngoài phạm vi authorization.
-- Media type HAL-FORMS hiển thị affordance khi endpoint cần mô tả form.
+- Every template variable matches the query parameter accepted by the controller.
+- Expanded URIs properly encode special characters.
+- Filters are preserved in pagination links.
+- Search returns accurate results with either a single filter or multiple filters.
+- Invalid parameters return status codes and errors matching the API contract.
+- Clients cannot search for data outside their authorization scope.
+- The HAL-FORMS media type renders affordances when the endpoint needs form metadata.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-**Chỉ công bố URL collection mà không có relation:** client không biết link đó có ý nghĩa tìm kiếm. Dùng relation `search` khi phù hợp.
+**Advertising only a collection URL without a relation:** clients do not know that the link represents a search capability. Use the `search` relation when appropriate.
 
-**Dùng link thường cho endpoint có nhiều query parameter:** client phải tự biết tên filter và tự ghép URL. Dùng URI template để công bố các biến.
+**Using a plain link for an endpoint with many query parameters:** clients must know filter names in advance and assemble URLs manually. Use a URI template to advertise variables.
 
-**Nhầm URI template với form metadata:** template cho biết biến URI; affordance có thể mô tả method, output và tham số. Dùng đúng mức metadata client cần.
+**Confusing URI templates with form metadata:** templates declare URI variables; affordances can describe the HTTP method, output, and parameters. Use the level of metadata clients need.
 
-**Giả định HAL cơ bản serialize mọi affordance:** affordance được chuyển thành representation theo media type. Chọn media type hỗ trợ nếu cần template thao tác.
+**Assuming plain HAL serializes all affordances:** affordances are rendered according to the media type. Choose a supporting media type if operation templates are needed.
 
-**Công bố biến không được endpoint hỗ trợ:** client tạo request không hợp lệ. Đồng bộ template với chữ ký handler và kiểm thử.
+**Advertising variables not supported by the endpoint:** clients construct invalid requests. Synchronize templates with handler signatures and test them.
 
-**Làm mất filter trong link phân trang:** client rời khỏi tập kết quả đang tìm. Giữ filter, sort và ngữ cảnh tìm kiếm trong các link tiếp theo.
+**Losing filters in pagination links:** clients drift out of the current search result set. Preserve filters, sort order, and search context in subsequent links.
 
-**Coi search link là quyền truy cập:** client vẫn có thể sửa URL hoặc gửi request trực tiếp. Server phải xác thực và phân quyền mỗi request.
+**Treating a search link as an access control check:** clients can still modify URLs or send direct requests. The server must authenticate and authorize every request.
 
-**Đưa dữ liệu nhạy cảm vào query string:** URL có thể bị ghi log hoặc lưu trong lịch sử. Dùng phương thức phù hợp hơn khi dữ liệu tìm kiếm cần bảo vệ.
+**Placing sensitive data in query strings:** URLs can be logged or stored in history. Use a more suitable method when search criteria require protection.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- Khai báo một search endpoint có ngữ nghĩa và HTTP method rõ ràng.
-- Dùng `IanaLinkRelations.SEARCH` để công bố quan hệ tìm kiếm.
-- Dùng `WebMvcLinkBuilder` để tạo base URI từ mapping controller.
-- Dùng `UriTemplate` và `TemplateVariable` cho query parameter có thể thay đổi.
-- Dùng `Affordances` và `QueryParameter` nếu cần mô tả thao tác và tham số chi tiết.
-- Chỉ công bố những filter, page, size và sort mà handler thực sự hỗ trợ.
-- Đồng bộ query parameter với `@RequestParam` và `Pageable`.
-- Giữ filter/sort trong link phân trang.
-- Chọn media type hỗ trợ affordance nếu client cần metadata form.
-- Xác thực dữ liệu, giới hạn truy vấn và phân quyền ở server.
-- Kiểm thử relation, URI template, biến và link điều hướng bằng `MockMvc`.
-- Hướng dẫn client khám phá link thay vì hard-code endpoint.
+- Declare a search endpoint with clear semantics and HTTP method.
+- Use `IanaLinkRelations.SEARCH` to advertise the search relation.
+- Use `WebMvcLinkBuilder` to build the base URI from controller mappings.
+- Use `UriTemplate` and `TemplateVariable` for variable query parameters.
+- Use `Affordances` and `QueryParameter` if detailed operation and parameter descriptions are needed.
+- Advertise only the filters, `page`, `size`, and `sort` that the handler actually supports.
+- Synchronize query parameters with `@RequestParam` and `Pageable`.
+- Preserve filters and sort order in pagination links.
+- Choose an affordance-supporting media type if clients need form metadata.
+- Validate inputs, constrain queries, and enforce authorization on the server.
+- Test relations, URI templates, variables, and navigation links with `MockMvc`.
+- Guide clients to discover links instead of hardcoding endpoints.
 
-Search link giúp REST API công bố khả năng tìm kiếm ngay trong hypermedia. Khi relation `search` mô tả đúng ý nghĩa, URI template liệt kê query parameter và affordance bổ sung metadata khi cần, client có thể khám phá, dựng giao diện và gửi request mà không phụ thuộc vào cấu trúc URL nội bộ của server.
+Search links allow REST APIs to advertise search capabilities directly in hypermedia. When the `search` relation conveys the right meaning, URI templates list query parameters, and affordances add metadata where needed, clients can discover, render UIs, and send requests without depending on the server's internal URL structure.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – URI templates](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#fundamentals.uri-templates)
 - [Spring HATEOAS Reference – Building links in Spring MVC](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.mvc)

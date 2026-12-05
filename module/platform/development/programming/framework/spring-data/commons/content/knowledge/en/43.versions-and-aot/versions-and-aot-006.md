@@ -1,101 +1,101 @@
-# Thay đổi Jackson, PagedModel và định dạng web
+# Jackson Changes, PagedModel, and Web Formats
 
-## 1. Vấn đề: nâng thư viện nhưng vô tình thay đổi API
+## 1. The Problem: Upgrading a Library Yet Accidentally Changing the API
 
-Trong Spring Data Commons, `Page`, `Pageable`, `Sort` và các abstraction repository giúp thống nhất cách truy vấn dữ liệu. Khi một controller trả kết quả qua HTTP, còn có một hợp đồng khác cần giữ ổn định: JSON mà client nhận được.
+In Spring Data Commons, `Page`, `Pageable`, `Sort`, and repository abstractions unify how data is queried. When a controller returns results over HTTP, there is another contract to keep stable: the JSON that clients receive.
 
-Hai hợp đồng này liên quan nhưng không đồng nhất. `Page<ProductView>` là kiểu Java mô tả một trang dữ liệu; cấu trúc JSON của response phụ thuộc vào mô hình trả về, cấu hình web và Jackson đang được sử dụng. Một ứng dụng vẫn biên dịch, truy vấn đúng và trả HTTP 200 sau khi nâng phiên bản, nhưng client có thể hỏng vì tên trường hoặc vị trí metadata phân trang thay đổi.
+These two contracts are related but not identical. `Page<ProductView>` is a Java type describing a page of data; the JSON structure of the response depends on the response model, web configuration, and Jackson version in use. An application may still compile, query correctly, and return HTTP 200 after an upgrade, yet break clients because field names or the location of pagination metadata changed.
 
-Bài này thuộc phần **Phiên bản và AOT** của **SPRING_DATA_COMMONS**. Trọng tâm là cách thay đổi Jackson ảnh hưởng đến lớp web, vai trò của `org.springframework.data.web.PagedModel`, và cách xây dựng response phân trang có thể kiểm soát khi nâng phiên bản hoặc chạy native image. Các ví dụ dùng abstraction chung của Spring Data; chúng không phụ thuộc vào một cơ chế lưu trữ cụ thể như JPA hay MongoDB.
+This lesson belongs to the **Versions and AOT** section of **SPRING_DATA_COMMONS**. Its focus is how Jackson changes affect the web layer, the role of `org.springframework.data.web.PagedModel`, and how to build controllable paginated responses when upgrading versions or running a native image. The examples use shared Spring Data abstractions; they do not depend on a specific storage mechanism such as JPA or MongoDB.
 
-Sau bài học, bạn cần phân biệt được:
+After this lesson, you should be able to distinguish:
 
-- Trang dữ liệu trong Java với định dạng JSON công khai.
-- Serialize trực tiếp `PageImpl` với chuyển trang sang DTO.
-- `PagedModel` của Spring Data với `PagedModel` của Spring HATEOAS.
-- Thay đổi thư viện Jackson với quyết định thay đổi hợp đồng API.
-- Kiểm thử JSON trên JVM với kiểm chứng đường chạy trong native image.
+- A data page in Java vs. the public JSON format.
+- Serializing `PageImpl` directly vs. converting the page to a DTO.
+- Spring Data's `PagedModel` vs. Spring HATEOAS's `PagedModel`.
+- A Jackson library change vs. a decision to change the API contract.
+- JSON testing on the JVM vs. verifying execution paths in a native image.
 
-## 2. Ba lớp quyết định response cuối cùng
+## 2. Three Layers That Determine the Final Response
 
-Giả sử repository trả về một trang sản phẩm. Đường đi của dữ liệu có thể mô tả như sau:
+Suppose a repository returns a page of products. The data flow can be described as follows:
 
 ```text
-Repository hoặc service
+Repository or service
     |
-    | Page<Product> hoặc Page<ProductView>
+    | Page<Product> or Page<ProductView>
     v
-Controller và mô hình response
+Controller and response model
     |
-    | Page, PagedModel hoặc DTO tự định nghĩa
+    | Page, PagedModel, or custom DTO
     v
-HTTP message converter cùng Jackson
+HTTP message converter with Jackson
     |
-    | JSON, tên trường, kiểu số, định dạng thời gian
+    | JSON, field names, number types, date-time formats
     v
-Client web, ứng dụng di động, API consumer
+Web client, mobile app, API consumer
 ```
 
-Spring Data Commons cung cấp các abstraction như `Page`, `PageImpl`, `PageRequest` và `Sort`. Jackson thực hiện ánh xạ đối tượng sang JSON thông qua cơ chế chuyển đổi thông điệp HTTP. Spring HATEOAS, nếu được dùng, bổ sung mô hình liên kết và biểu diễn tài nguyên.
+Spring Data Commons provides abstractions such as `Page`, `PageImpl`, `PageRequest`, and `Sort`. Jackson maps objects to JSON through the HTTP message conversion mechanism. Spring HATEOAS, if used, adds link and resource representation models.
 
-Vì vậy, không thể suy luận rằng “repository không đổi thì JSON không đổi”. Cần xem cả kiểu response, module Jackson được đăng ký, cấu hình mapper và media type.
+Therefore, you cannot infer that "if the repository does not change, the JSON does not change." You must examine the response type, registered Jackson modules, mapper configuration, and media type.
 
-| Lớp | Ví dụ | Điều cần giữ rõ ràng |
+| Layer | Examples | What Must Stay Explicit |
 | --- | --- | --- |
-| Truy vấn | `findAll(Pageable)` | Dữ liệu, thứ tự, điều kiện và tổng số phần tử |
-| Mô hình kết quả Java | `Page<ProductView>` | Nội dung và thông tin phân trang |
-| Mô hình response | `PagedModel<ProductView>` | Cấu trúc công khai mà client sẽ sử dụng |
-| Serialization | Jackson và HTTP converter | Cách biểu diễn trường, số, thời gian, `null` |
-| Giao thức | `application/json`, HAL nếu có | Biểu diễn thực tế và cơ chế thương lượng nội dung |
+| Query | `findAll(Pageable)` | Data, ordering, criteria, and total element count |
+| Java result model | `Page<ProductView>` | Content and pagination info |
+| Response model | `PagedModel<ProductView>` | Public structure that clients will consume |
+| Serialization | Jackson and HTTP converters | How fields, numbers, date-times, and `null` are represented |
+| Protocol | `application/json`, HAL if any | Actual representation and content negotiation mechanism |
 
-## 3. Jackson thay đổi theo phiên bản như thế nào?
+## 3. How Does Jackson Change Across Versions?
 
-### 3.1. Phân biệt Spring Data, Spring Boot và Jackson
+### 3.1. Distinguishing Spring Data, Spring Boot, and Jackson
 
-Spring Data Commons thuộc một hệ phiên bản của Spring Data. Spring Boot thường quản lý tổ hợp phiên bản tương thích của Spring Framework, Spring Data, Jackson và các thư viện liên quan qua dependency management.
+Spring Data Commons belongs to a Spring Data version line. Spring Boot usually manages compatible version combinations of Spring Framework, Spring Data, Jackson, and related libraries through dependency management.
 
-Không nên xử lý một bản nâng cấp lớn bằng cách chỉ thay riêng `jackson-databind` rồi cho rằng toàn bộ lớp web đã được nâng tương ứng. Mã biên dịch có thể dùng một hệ Jackson, trong khi HTTP converter hoặc module mở rộng vẫn thuộc hệ khác.
+Do not handle a major upgrade by replacing `jackson-databind` alone and assuming the entire web layer has been upgraded correspondingly. Compiled code might reference one Jackson line while HTTP converters or extension modules still belong to another.
 
-Một số mốc giúp định hướng việc đọc mã và tài liệu của dự án:
+Several milestones help guide reading your project's code and documentation:
 
-| Dòng phiên bản | Điểm cần chú ý |
+| Version Line | Points to Note |
 | --- | --- |
-| Spring Data Commons trước 3.3 | Chưa có cơ chế `PagedModel` và `VIA_DTO` được giới thiệu ở 3.3; có thể dùng DTO do ứng dụng định nghĩa hoặc Spring HATEOAS |
-| Spring Data Commons từ 3.3 | Có `org.springframework.data.web.PagedModel` và chế độ `PageSerializationMode.VIA_DTO` để biểu diễn trang qua DTO |
-| Hệ Spring Data 3.x với Jackson 2 | Cần dùng các API và module tương thích Jackson 2 |
-| Hệ Spring Data 4.x / Spring Framework 7 | Có bước chuyển sang hệ Jackson 3; cần kiểm tra converter, module và customization theo đúng phiên bản đang dùng |
+| Spring Data Commons before 3.3 | Lacks the `PagedModel` and `VIA_DTO` mechanism introduced in 3.3; application-defined DTOs or Spring HATEOAS can be used |
+| Spring Data Commons from 3.3 | Provides `org.springframework.data.web.PagedModel` and `PageSerializationMode.VIA_DTO` to represent pages via DTO |
+| Spring Data 3.x with Jackson 2 | Requires APIs and modules compatible with Jackson 2 |
+| Spring Data 4.x / Spring Framework 7 | Transitions toward the Jackson 3 line; check converters, modules, and customizations for the exact version in use |
 
-Bảng này nêu các mốc thiết kế, không phải danh sách dependency để sao chép. Phiên bản cụ thể của dự án phải theo BOM và dependency management đã chọn. Cấu hình hỗ trợ Jackson 2 trong một hệ mới cũng cần được xem như một lựa chọn có chủ đích, không được suy ra chỉ từ việc class còn tồn tại trên classpath.
+This table outlines design milestones, not a dependency list to copy. A project's specific versions must follow the chosen BOM and dependency management. Configuring Jackson 2 support in a newer stack must also be treated as an intentional choice, not inferred merely from classes still existing on the classpath.
 
-### 3.2. Đổi package không chỉ là đổi import
+### 3.2. Changing Packages Is Not Just Changing Imports
 
-Một thay đổi dễ thấy khi chuyển từ Jackson 2 sang Jackson 3 là nhiều API lõi và databind đổi namespace:
+An obvious change when moving from Jackson 2 to Jackson 3 is that many core and databind APIs change namespaces:
 
 ```java
-// Ví dụ kiểu mapper trong Jackson 2
+// Example mapper type in Jackson 2
 com.fasterxml.jackson.databind.ObjectMapper
 
-// Ví dụ kiểu mapper trong Jackson 3
+// Example mapper type in Jackson 3
 tools.jackson.databind.ObjectMapper
 ```
 
-Không áp dụng phép thay thế toàn cục `com.fasterxml.jackson` thành `tools.jackson`. Nhóm annotation là trường hợp quan trọng: Jackson 3 tiếp tục sử dụng các annotation thuộc namespace `com.fasterxml.jackson.annotation`. Cần xét từng dependency và API thực tế.
+Do not apply a global find-and-replace from `com.fasterxml.jackson` to `tools.jackson`. Annotations are a key exception: Jackson 3 continues using annotations in the `com.fasterxml.jackson.annotation` namespace. Evaluate each actual dependency and API.
 
-Hai class mapper có tên ngắn giống nhau nhưng thuộc hai kiểu Java khác nhau. Tương tự, module hoặc serializer viết cho Jackson 2 không trở thành module Jackson 3 chỉ vì đổi một vài import. Khi di chuyển, cần xem lại:
+Two mapper classes may share the same short name yet are two different Java types. Likewise, a module or serializer written for Jackson 2 does not become a Jackson 3 module merely by changing a few imports. During migration, review:
 
-- Mapper nào thực sự được HTTP converter sử dụng.
-- Module nào được đăng ký vào mapper đó.
-- Extension point, builder hoặc customizer có còn đúng với phiên bản mới.
-- Serializer/deserializer tùy chỉnh có được chuyển sang API tương thích.
-- Cấu hình thời gian, enum, naming strategy và xử lý giá trị `null` có giữ nguyên ý nghĩa.
+- Which mapper is actually used by the HTTP converter.
+- Which modules are registered on that mapper.
+- Whether extension points, builders, or customizers still match the new version.
+- Whether custom serializers/deserializers have been migrated to compatible APIs.
+- Whether date-time, enum, naming strategy, and `null` handling configurations retain their semantics.
 
-Một bean mapper tự tạo chưa chắc là mapper xử lý response của controller. Cần kiểm chứng đường HTTP thực tế thay vì chỉ gọi một mapper được dựng riêng trong unit test.
+A custom mapper bean you create is not necessarily the mapper handling controller responses. Verify the real HTTP path instead of calling only a standalone mapper built inside a unit test.
 
-### 3.3. Đổi Jackson không bắt buộc đổi JSON công khai
+### 3.3. Changing Jackson Does Not Require Changing Public JSON
 
-Việc nâng Jackson là thay đổi hạ tầng. Chọn một cấu trúc response mới là thay đổi hợp đồng API. Hai việc có thể diễn ra cùng đợt triển khai, nhưng phải được đánh giá riêng.
+Upgrading Jackson is an infrastructure change. Choosing a new response structure is an API contract change. Both can happen in the same rollout, yet they must be evaluated separately.
 
-Ví dụ, client có thể phụ thuộc vào:
+For example, clients may rely on:
 
 ```text
 content[*].id
@@ -106,13 +106,13 @@ page.totalElements
 page.totalPages
 ```
 
-Nếu các đường dẫn, kiểu dữ liệu và ý nghĩa này được giữ nguyên, việc thay mapper bên dưới không nhất thiết buộc client thay mã. Ngược lại, chỉ cần chuyển `totalElements` từ cấp gốc vào `page.totalElements` cũng đã là thay đổi mà client cần biết, dù dữ liệu truy vấn vẫn giống hệt.
+If these paths, data types, and meanings are preserved, swapping the underlying mapper does not necessarily force clients to change code. Conversely, even moving `totalElements` from top level into `page.totalElements` is a change clients must know about, even though the queried data is identical.
 
-## 4. Vì sao không nên lấy JSON của PageImpl làm hợp đồng lâu dài?
+## 4. Why Should PageImpl's JSON Not Be Treated as a Long-Term Contract?
 
-`Page` là interface mô tả một trang. `PageImpl` là một implementation thường được dùng để chứa nội dung và metadata của trang đó.
+`Page` is an interface describing a page. `PageImpl` is a commonly used implementation holding the content and metadata of that page.
 
-Một controller dễ viết như sau:
+An easy controller to write looks like:
 
 ```java
 @GetMapping("/products")
@@ -121,27 +121,27 @@ public Page<ProductView> products(Pageable pageable) {
 }
 ```
 
-Tùy cấu hình, Jackson có thể serialize trực tiếp đối tượng `PageImpl`. Khi đó JSON có thể phơi bày các thuộc tính Java như `pageable`, `sort`, `first`, `last`, `numberOfElements` và các thông tin khác.
+Depending on configuration, Jackson can serialize the `PageImpl` object directly. The resulting JSON may expose Java properties such as `pageable`, `sort`, `first`, `last`, `numberOfElements`, and other fields.
 
-Vấn đề không nằm ở việc JSON có đọc được hay không. Vấn đề là hình dạng của implementation không phải hợp đồng web ổn định được cam kết cho client. Thay đổi implementation, accessor hoặc hỗ trợ serialization giữa các phiên bản có thể ảnh hưởng đến biểu diễn này.
+The issue is not whether the JSON is readable. The issue is that the shape of an implementation class is not a stable web contract guaranteed to clients. Changes to implementations, accessors, or serialization support across versions can affect that representation.
 
-Ở các phiên bản có cảnh báo serialize `PageImpl` trực tiếp, cần hiểu cảnh báo là dấu hiệu để kiểm soát mô hình response. Tắt log chỉ làm mất tín hiệu; nó không tạo ra hợp đồng JSON ổn định.
+In versions that log a warning when serializing `PageImpl` directly, treat the warning as a signal to take control of the response model. Silencing the log only removes the signal; it does not produce a stable JSON contract.
 
-Một lỗi suy luận phổ biến là cho rằng khai báo kiểu trả về `Page<ProductView>` sẽ che implementation khỏi Jackson. Khai báo interface không tự biến đối tượng runtime thành một DTO công khai. Đường serialization vẫn cần được thiết kế rõ ràng.
+A common reasoning error is assuming that declaring the return type `Page<ProductView>` hides the implementation from Jackson. Declaring an interface does not turn the runtime object into a public DTO. The serialization path still needs explicit design.
 
-## 5. PagedModel của Spring Data: vỏ JSON dành cho Page
+## 5. Spring Data's PagedModel: A JSON Wrapper for Page
 
-### 5.1. Dùng đúng class
+### 5.1. Using the Right Class
 
-Class cần dùng trong phần này là:
+The class to use in this section is:
 
 ```java
 import org.springframework.data.web.PagedModel;
 ```
 
-Đây là DTO dành cho biểu diễn phân trang của Spring Data, được giới thiệu từ Spring Data Commons 3.3. Nó bọc một `Page` để xuất nội dung cùng metadata phân trang theo một cấu trúc đơn giản.
+This is Spring Data's DTO for paginated representation, introduced in Spring Data Commons 3.3. It wraps a `Page` to output content alongside pagination metadata in a simple structure.
 
-Ví dụ dưới đây giả định `ProductService.search(Pageable)` đã tồn tại và trả về `Page<ProductView>`. Service chịu trách nhiệm truy vấn và ánh xạ dữ liệu; Spring Data Commons không tự cung cấp implementation của service này.
+The example below assumes `ProductService.search(Pageable)` already exists and returns `Page<ProductView>`. The service is responsible for querying and mapping data; Spring Data Commons does not provide an implementation for this service itself.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -179,20 +179,20 @@ class ProductController {
 }
 ```
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /products?page=0&size=2&sort=name,asc
 Accept: application/json
 ```
 
-Nếu có tổng cộng 5 sản phẩm, trang đầu chứa 2 sản phẩm, response theo mô hình này có dạng:
+If there are 5 products in total and the first page contains 2 products, the response under this model looks like:
 
 ```json
 {
   "content": [
-    { "id": 101, "name": "Bàn phím" },
-    { "id": 102, "name": "Chuột" }
+    { "id": 101, "name": "Keyboard" },
+    { "id": 102, "name": "Mouse" }
   ],
   "page": {
     "size": 2,
@@ -203,41 +203,41 @@ Nếu có tổng cộng 5 sản phẩm, trang đầu chứa 2 sản phẩm, resp
 }
 ```
 
-Thứ tự các thuộc tính trong JSON không phải ý nghĩa của hợp đồng. Điều cần giữ là tên trường, kiểu giá trị, cấu trúc và ngữ nghĩa.
+The order of properties in JSON is not part of the contract's semantics. What must be preserved are field names, value types, structure, and meaning.
 
-### 5.2. Đọc đúng metadata
+### 5.2. Reading Metadata Accurately
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `content` | Danh sách phần tử trên trang hiện tại |
-| `page.size` | Kích thước trang được mô hình phân trang báo cáo; không phải lúc nào cũng bằng số phần tử trong `content` |
-| `page.number` | Chỉ số trang trong mô hình `Page`, thông thường bắt đầu từ 0 |
-| `page.totalElements` | Tổng số phần tử của tập kết quả theo `Page` |
-| `page.totalPages` | Tổng số trang theo metadata của `Page` |
+| `content` | List of elements on the current page |
+| `page.size` | Page size reported by the pagination model; not always equal to the number of elements in `content` |
+| `page.number` | Page index in the `Page` model, normally zero-based |
+| `page.totalElements` | Total number of elements in the result set according to `Page` |
+| `page.totalPages` | Total number of pages according to `Page` metadata |
 
-Trang cuối trong ví dụ có thể có `content` chỉ gồm 1 phần tử nhưng `page.size` vẫn là 2. Client không được coi `page.size` là số phần tử thực tế của trang đang hiển thị.
+The last page in the example may have `content` with only 1 element while `page.size` remains 2. Clients must not treat `page.size` as the actual count of elements displayed on the current page.
 
-Nếu ứng dụng bật cách nhận tham số trang bắt đầu từ 1 ở web resolver, điều đó không tự biến `Page.getNumber()` thành giá trị bắt đầu từ 1. Cần phân biệt quy ước đầu vào HTTP với quy ước của đối tượng `Page` và công bố rõ quy ước của response.
+If the application enables 1-based page parameter input in the web resolver, that does not automatically turn `Page.getNumber()` into a 1-based value. Distinguish the HTTP input convention from the `Page` object's convention and document the response convention explicitly.
 
-### 5.3. PagedModel không làm gì thay repository?
+### 5.3. What Does PagedModel Not Do on Behalf of the Repository?
 
-`new PagedModel<>(page)` chuyển mô hình biểu diễn; thao tác này không tự thực hiện truy vấn, không tự đếm dữ liệu và không tối ưu câu lệnh truy cập cơ sở dữ liệu.
+`new PagedModel<>(page)` switches the representation model; this operation does not execute queries, count records, or optimize database statements.
 
-Nếu truy vấn tạo `Page` cần thực hiện phép đếm để biết tổng số phần tử, chi phí đó thuộc lớp repository hoặc service. Đổi response từ `Page` sang `PagedModel` không xóa chi phí đếm.
+If the query producing `Page` must run a count query to determine the total element count, that cost belongs to the repository or service layer. Changing the response from `Page` to `PagedModel` does not eliminate count cost.
 
-Mô hình này cũng không tự:
+This model also does not automatically:
 
-- Thêm liên kết điều hướng HTTP.
-- Xuất toàn bộ cấu hình `Sort` trong response.
-- Xác thực thuộc tính được phép sắp xếp.
-- Chuyển entity thành DTO hoặc che các trường nhạy cảm.
-- Chuẩn hóa định dạng ngày giờ và số thập phân của từng phần tử.
+- Add HTTP navigation links.
+- Output the full `Sort` configuration in the response.
+- Validate which properties are allowed for sorting.
+- Convert entities into DTOs or hide sensitive fields.
+- Standardize date-time and decimal formatting for individual items.
 
-Envelope phân trang được kiểm soát tốt hơn, còn hợp đồng của từng item vẫn do ứng dụng thiết kế. Nếu API cần trả lại tiêu chí sort, liên kết điều hướng hoặc mã theo dõi request, cần chọn mô hình response có các trường đó.
+The pagination envelope is better controlled, while the contract of each item remains the application's design responsibility. If an API needs to echo sort criteria, navigation links, or a request trace ID, choose a response model that includes those fields.
 
-## 6. VIA_DTO: chuyển đổi tập trung tại lớp web
+## 6. VIA_DTO: Centralized Conversion at the Web Layer
 
-Từ Spring Data Commons 3.3, có thể bật chế độ chuyển đổi trang sang DTO qua cấu hình hỗ trợ web:
+Starting with Spring Data Commons 3.3, you can enable page-to-DTO conversion via web support configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -252,42 +252,42 @@ class SpringDataWebConfiguration {
 }
 ```
 
-Trong cấu hình hỗ trợ tương ứng, trang `PageImpl` được xử lý qua biểu diễn DTO thay vì phơi bày trực tiếp hình dạng implementation. Controller có thể tiếp tục khai báo trả `Page<ProductView>` trong khi response dùng cấu trúc `content` và `page`.
+With the appropriate support configuration, `PageImpl` instances are handled through the DTO representation instead of exposing the implementation shape directly. Controllers can continue declaring `Page<ProductView>` while responses use the `content` and `page` structure.
 
-Cần phân biệt hai lựa chọn:
+Distinguish the two options:
 
-| Lựa chọn | Phạm vi quyết định | Cách đọc mã |
+| Option | Decision Scope | Code Readability |
 | --- | --- | --- |
-| Trả `new PagedModel<>(page)` | Từng endpoint hoặc lớp ánh xạ response | Kiểu trả về thể hiện rõ mô hình công khai |
-| Bật `PageSerializationMode.VIA_DTO` | Tập trung trong cấu hình web | Endpoint trả `Page` có thể được đổi biểu diễn khi serialize |
+| Returning `new PagedModel<>(page)` | Per endpoint or response mapping layer | Return type clearly shows the public model |
+| Enabling `PageSerializationMode.VIA_DTO` | Centralized in web configuration | Endpoints returning `Page` can have their representation converted at serialization |
 
-Không cần bọc thủ công chỉ để lặp lại một cấu hình chuyển đổi đã được áp dụng đúng. Ngược lại, bọc trực tiếp là cách rõ ràng khi muốn áp dụng cho từng endpoint và giữ kiểu response có thể đọc được ngay trong controller.
+There is no need to wrap manually just to duplicate an already applied conversion setting. Conversely, wrapping directly is explicit when you want per-endpoint control and want the response type readable right in the controller.
 
-Trong ứng dụng Spring Boot, cần xem auto-configuration và cấu hình web hiện hữu trước khi thêm `@EnableSpringDataWebSupport`. Bật cấu hình thủ công có thể ảnh hưởng đến việc Boot áp dụng cấu hình resolver và các thuộc tính liên quan. Không nên thêm nhiều cấu hình chồng nhau rồi giả định tất cả thiết lập `Pageable` vẫn được kết hợp như cũ.
+In a Spring Boot application, inspect existing auto-configuration and web configuration before adding `@EnableSpringDataWebSupport`. Manually enabling it can affect how Boot applies resolver configuration and related properties. Do not stack overlapping configurations assuming all `Pageable` settings will still combine as before.
 
-Chế độ `DIRECT` gắn với việc serialize trực tiếp trang. Nó không phải giải pháp để bảo đảm hình dạng JSON của `PageImpl` ổn định qua các phiên bản.
+The `DIRECT` mode corresponds to direct page serialization. It is not a solution for keeping `PageImpl`'s JSON shape stable across versions.
 
-Một điểm cần đánh giá khi nâng cấp hệ thống cũ: bật `VIA_DTO` có thể chuyển metadata đang ở cấp gốc vào đối tượng `page`. Đây là thay đổi response cần được kiểm thử và phối hợp với client. “Cấu hình được khuyến nghị” không có nghĩa là mọi consumer đang chạy sẽ tự tương thích.
+One point to evaluate when upgrading legacy systems: enabling `VIA_DTO` can move metadata previously at the top level into the `page` object. This is a response change that must be tested and coordinated with clients. "Recommended configuration" does not mean every active consumer is automatically compatible.
 
-## 7. Phân biệt hai class cùng tên PagedModel
+## 7. Distinguishing the Two Classes Named PagedModel
 
-Spring Data và Spring HATEOAS có các class cùng tên ngắn. IDE tự thêm import sai là một nguồn lỗi thường gặp.
+Spring Data and Spring HATEOAS both have classes with the same short name. IDE auto-import picking the wrong one is a frequent source of errors.
 
-| Đặc điểm | Spring Data Commons | Spring HATEOAS |
+| Characteristic | Spring Data Commons | Spring HATEOAS |
 | --- | --- | --- |
-| Tên đầy đủ | `org.springframework.data.web.PagedModel` | `org.springframework.hateoas.PagedModel` |
-| Vai trò chính | DTO đơn giản bọc `Page` | Mô hình tài nguyên phân trang có khả năng chứa liên kết |
-| Nội dung điển hình | `content` và `page` | Nội dung tài nguyên, metadata, liên kết; biểu diễn tùy cấu hình media type |
-| Cách dùng thường gặp | `new PagedModel<>(page)` hoặc `VIA_DTO` | Dùng assembler như `PagedResourcesAssembler` để tạo mô hình |
-| Có tự trở thành HAL không? | Không | Cần tích hợp và cấu hình biểu diễn HATEOAS phù hợp |
+| Full name | `org.springframework.data.web.PagedModel` | `org.springframework.hateoas.PagedModel` |
+| Primary role | Simple DTO wrapping `Page` | Paginated resource model capable of holding links |
+| Typical contents | `content` and `page` | Resource content, metadata, links; representation depends on media type config |
+| Typical usage | `new PagedModel<>(page)` or `VIA_DTO` | Use an assembler such as `PagedResourcesAssembler` to build the model |
+| Automatically becomes HAL? | No | Requires HATEOAS integration and representation configuration |
 
-Nếu yêu cầu của API là client điều hướng theo liên kết `self`, `next`, `prev`, có thể dùng Spring HATEOAS và cơ chế assembler phù hợp. Với HAL, response thường có các cấu trúc như `_links` và `_embedded`; tên quan hệ tài nguyên và chi tiết biểu diễn phụ thuộc vào cấu hình.
+If the API requires clients to navigate via `self`, `next`, `prev` links, you can use Spring HATEOAS and the corresponding assembler mechanism. With HAL, responses typically include structures such as `_links` and `_embedded`; link relation names and representation details depend on configuration.
 
-Không được chuyển từ DTO Spring Data sang HAL mà coi đó là thay đổi nội bộ. Client đọc `content` không tự tìm được dữ liệu trong `_embedded`. Cần xem media type, mô hình response và tài liệu API như một bộ thống nhất.
+Do not switch from Spring Data's DTO to HAL and treat it as an internal change. A client reading `content` will not automatically find data inside `_embedded`. Treat media type, response model, and API documentation as a unified whole.
 
-## 8. Khi nào cần DTO phân trang do ứng dụng định nghĩa?
+## 8. When Is an Application-Defined Pagination DTO Needed?
 
-Nếu tổ chức đã có hợp đồng API riêng, chẳng hạn `items`, `meta` và thông tin version, có thể giữ hợp đồng bằng DTO thuộc ứng dụng.
+If your organization already has its own API contract—such as `items`, `meta`, and version info—you can preserve that contract with an application-owned DTO.
 
 ```java
 import java.util.List;
@@ -317,56 +317,56 @@ public record PageResponse<T>(
 }
 ```
 
-DTO này chủ động tạo một hợp đồng khác với `PagedModel` của Spring Data. Nếu đang có consumer sử dụng `items` và `meta`, chuyển sang `content` và `page` vẫn là thay đổi hợp đồng, dù mô hình mới cũng hợp lý.
+This DTO intentionally defines a different contract from Spring Data's `PagedModel`. If consumers currently rely on `items` and `meta`, switching to `content` and `page` is still a contract change, even though the new model is clean.
 
-Lựa chọn có thể dựa vào nhu cầu thực tế:
+You can choose based on practical needs:
 
-- Dùng DTO `PagedModel` của Spring Data khi cần biểu diễn trang đơn giản, thống nhất với cơ chế hỗ trợ sẵn của Spring Data.
-- Dùng Spring HATEOAS khi API cần mô hình tài nguyên và liên kết điều hướng.
-- Dùng DTO riêng khi hợp đồng API đã được chuẩn hóa độc lập hoặc cần thêm metadata đặc thù.
+- Use Spring Data's `PagedModel` DTO when you want a simple page representation aligned with Spring Data's built-in support.
+- Use Spring HATEOAS when the API needs a hypermedia resource model and navigation links.
+- Use a custom DTO when the API contract is independently standardized or requires domain-specific metadata.
 
-Dù chọn cách nào, nên đưa DTO item vào trang thay vì trả entity trực tiếp. Projection của Spring Data có thể giúp chọn dữ liệu cần lấy, nhưng projection không tự quyết định toàn bộ chính sách public API. Đặc biệt, interface projection có thể dùng proxy; cần xem kỹ các trường được xuất và khả năng hỗ trợ trong môi trường native.
+Whichever option you choose, put item DTOs inside the page instead of returning entities directly. Spring Data projections can help select which data to fetch, yet projections do not decide the entire public API policy. In particular, interface projections can use proxies; carefully review exposed fields and native support.
 
-## 9. Những thay đổi web cần quan sát ngoài envelope
+## 9. Web Changes to Watch Beyond the Envelope
 
-### 9.1. Thời gian, số, enum và null
+### 9.1. Date-Times, Numbers, Enums, and Nulls
 
-Ổn định `content` và `page` mới giải quyết một phần hợp đồng. Khi nâng Jackson hoặc cấu hình mapper, cần quan sát cả dữ liệu bên trong `content`.
+Stabilizing `content` and `page` solves only part of the contract. When upgrading Jackson or changing mapper configuration, inspect the data inside `content` as well.
 
-| Dữ liệu | Ví dụ thay đổi cần phát hiện |
+| Data | Example Changes to Detect |
 | --- | --- |
-| Ngày giờ | Chuỗi có offset trở thành chuỗi thiếu offset; timestamp thành chuỗi hoặc ngược lại |
-| Giá trị tiền | JSON number thành string; thay đổi quy ước làm tròn ở tầng ứng dụng |
-| Enum | Tên hằng Java khác với mã nghiệp vụ đã công bố |
-| Giá trị `null` | Trường xuất hiện với `null` trở thành trường bị loại bỏ |
-| Tên trường | `totalAmount` chuyển thành `total_amount` do naming strategy |
-| Định danh | Client xử lý sai các số nguyên lớn vì giới hạn kiểu số của môi trường JavaScript |
+| Date-times | Strings with offsets turning into offset-less strings; timestamps turning into strings or vice versa |
+| Monetary values | JSON numbers becoming strings; rounding convention changes at the application layer |
+| Enums | Java constant names differing from published business codes |
+| `null` values | Fields appearing with `null` becoming omitted fields |
+| Field names | `totalAmount` becoming `total_amount` due to a naming strategy |
+| Identifiers | Clients mishandling large integers due to JavaScript numeric limits |
 
-Bảng này là các tình huống cần kiểm chứng, không phải khẳng định rằng mọi bản nâng Jackson đều tự gây ra các thay đổi đó. Không dùng phép đếm ký tự của JSON để kết luận hai response có tương thích hay không.
+This table lists scenarios to verify, not claims that every Jackson upgrade automatically causes them. Do not use JSON character counts to conclude whether two responses are compatible.
 
-### 9.2. Tham số request vẫn là hợp đồng riêng
+### 9.2. Request Parameters Remain a Separate Contract
 
-`PagedModel` mô tả output. Nó không quyết định trực tiếp cách bind `page`, `size`, `sort` của request thành `Pageable`.
+`PagedModel` describes output. It does not directly determine how request `page`, `size`, and `sort` parameters bind into `Pageable`.
 
-Cần kiểm tra riêng:
+Verify separately:
 
-- Tên tham số và prefix/qualifier nếu endpoint có nhiều `Pageable`.
-- Chỉ số trang đầu vào bắt đầu từ 0 hay 1.
-- Kích thước mặc định và kích thước tối đa.
-- Cách xử lý request có kích thước hoặc số trang không hợp lệ.
-- Thuộc tính sort được chấp nhận và cách bảo đảm thứ tự ổn định.
+- Parameter names and prefixes/qualifiers if an endpoint has multiple `Pageable` parameters.
+- Whether input page index is 0-based or 1-based.
+- Default page size and maximum page size.
+- How requests with invalid size or page numbers are handled.
+- Permitted sort properties and how deterministic ordering is guaranteed.
 
-Ví dụ, sort chỉ theo `name` có thể chưa tạo thứ tự xác định khi nhiều sản phẩm trùng tên. Với dữ liệu thay đổi liên tục, cần thiết kế thứ tự phù hợp, thường có thêm khóa phân biệt như `id`. Đây là vấn đề truy vấn và phân trang, không được giải quyết chỉ bằng đổi serializer.
+For example, sorting solely by `name` may not produce deterministic ordering when multiple products share the same name. With continuously changing data, design appropriate ordering, usually appending a tiebreaker key such as `id`. That is a query and pagination concern, not solved merely by changing serializers.
 
-### 9.3. Không ép Slice hay cursor thành Page giả
+### 9.3. Do Not Force Slice or Cursor Into a Fake Page
 
-`Page` mang thông tin tổng số phần tử và tổng số trang. `Slice` thường được dùng khi chỉ cần biết có phần tiếp theo, còn `Window` và vị trí cuộn phục vụ các cách duyệt dữ liệu khác.
+`Page` carries total element count and total page count. `Slice` is typically used when you only need to know whether a next slice exists, while `Window` and scroll positions serve other traversal patterns.
 
-`PagedModel` của Spring Data được xây quanh `Page`. Không nên bịa `totalElements` hoặc `totalPages` chỉ để ép một kết quả `Slice` vào envelope đó. API dùng slice hoặc cursor nên có mô hình response thể hiện đúng thông tin thực có, chẳng hạn `hasNext` hoặc token tiếp theo.
+Spring Data's `PagedModel` is built around `Page`. Do not fabricate `totalElements` or `totalPages` just to squeeze a `Slice` result into that envelope. APIs using slices or cursors should have response models representing the information actually available, such as `hasNext` or a continuation token.
 
-## 10. Kiểm thử hợp đồng JSON qua đường HTTP
+## 10. Testing the JSON Contract Over HTTP
 
-Ví dụ sau minh họa kiểm thử response của controller ở mục 5. Giả định ứng dụng và test context đã có `ProductService`, Spring MVC, Jackson và thư viện kiểm thử phù hợp với dependency management của dự án.
+The following example illustrates testing the controller response from section 5. It assumes the application and test context already have `ProductService`, Spring MVC, Jackson, and test libraries matching the project's dependency management.
 
 ```java
 import java.util.List;
@@ -403,8 +403,8 @@ class ProductPageContractTest {
         var pageable = PageRequest.of(0, 2, Sort.by("name"));
         var page = new PageImpl<>(
                 List.of(
-                        new ProductView(101L, "Bàn phím"),
-                        new ProductView(102L, "Chuột")),
+                        new ProductView(101L, "Keyboard"),
+                        new ProductView(102L, "Mouse")),
                 pageable,
                 5);
 
@@ -418,7 +418,7 @@ class ProductPageContractTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content.length()").value(2))
                 .andExpect(jsonPath("$.content[0].id").value(101))
-                .andExpect(jsonPath("$.content[0].name").value("Bàn phím"))
+                .andExpect(jsonPath("$.content[0].name").value("Keyboard"))
                 .andExpect(jsonPath("$.page.number").value(0))
                 .andExpect(jsonPath("$.page.size").value(2))
                 .andExpect(jsonPath("$.page.totalElements").value(5))
@@ -428,37 +428,37 @@ class ProductPageContractTest {
 }
 ```
 
-Ví dụ test dùng cách tổ chức package test của Spring Boot 3 cùng `@MockitoBean` có trong Spring Framework 6.2 trở lên; không phải mã dùng nguyên trạng cho mọi dòng phiên bản. Khi chuyển sang Spring Boot 4, cần cập nhật dependency test và import theo cấu trúc module test của dòng đó. Điều cần giữ khi di chuyển là các assertion về hợp đồng JSON và việc test đi qua cấu hình web thực tế.
+This test example uses Spring Boot 3 test package layout along with `@MockitoBean` available in Spring Framework 6.2+; it is not verbatim code for every version line. When moving to Spring Boot 4, update test dependencies and imports according to that line's test module structure. What must be preserved during migration are the JSON contract assertions and testing through the actual web configuration.
 
-Test này xác nhận envelope và item trong một trường hợp có dữ liệu. Nó không kiểm chứng truy vấn cơ sở dữ liệu vì service đã được thay bằng mock. Để kiểm chứng toàn bộ đường truy vấn, cần một test tích hợp riêng với dữ liệu kiểm soát được.
+This test verifies the envelope and items for a non-empty case. It does not verify database queries because the service is mocked. To verify the full query path, write a separate integration test with controlled data.
 
-Các trường hợp bổ sung nên được chọn theo rủi ro của API:
+Additional cases should be chosen based on API risk:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Confirm |
 | --- | --- |
-| Không có kết quả | `content` là mảng rỗng, metadata đúng với `Page` do service trả về |
-| Trang cuối thiếu phần tử | `content.length` có thể nhỏ hơn `page.size` |
-| Trang nằm ngoài phạm vi dữ liệu | Response và metadata đúng chính sách của ứng dụng |
-| DTO có thời gian, enum, `null` | Biểu diễn giữ đúng hợp đồng đã công bố |
-| Bật `VIA_DTO` | Endpoint trả `Page` thực sự đi qua chuyển đổi mong muốn |
-| Client yêu cầu media type khác | Không vô tình chuyển sang một biểu diễn không được hỗ trợ |
-| Nâng Jackson hoặc Spring Data | Các đường dẫn JSON mà consumer sử dụng vẫn hợp lệ |
+| No results | `content` is an empty array; metadata matches the `Page` returned by the service |
+| Partial last page | `content.length` can be smaller than `page.size` |
+| Out-of-range page | Response and metadata follow application policy |
+| DTO with date-times, enums, `null` | Representation matches the published contract |
+| `VIA_DTO` enabled | Endpoints returning `Page` actually go through the expected conversion |
+| Client requests another media type | Does not accidentally switch to an unsupported representation |
+| Upgrading Jackson or Spring Data | JSON paths used by consumers remain valid |
 
-Không chỉ kiểm tra bằng một `ObjectMapper` dựng riêng: test đó có thể bỏ qua module Spring Data hoặc khác với mapper của HTTP converter. Cũng không chỉ kiểm tra HTTP 200: trạng thái thành công không chứng minh client đọc được payload.
+Do not test only with a standalone `ObjectMapper`: such a test may omit Spring Data modules or differ from the HTTP converter's mapper. Nor should you assert only HTTP 200: success status does not prove clients can parse the payload.
 
-## 11. Liên hệ với AOT và native image
+## 11. Relationship to AOT and Native Image
 
-AOT và native image làm cho những kiểu được phát hiện ở build time trở nên quan trọng hơn. Một serializer tự đăng ký lúc chạy, một DTO chỉ được tìm qua reflection hoặc một projection được tạo động có thể chạy trên JVM nhưng gặp lỗi khi đóng gói native nếu không có hỗ trợ tương ứng.
+AOT and native image make types discoverable at build time more important. A runtime-registered serializer, a DTO only discovered through reflection, or a dynamically generated projection can work on the JVM yet fail in a native binary without corresponding support.
 
-Đối với response phân trang, có ba nhóm kiểu cần quan sát:
+For paginated responses, watch three type groups:
 
-1. Envelope như `PagedModel` hoặc `PageResponse`.
-2. Item như `ProductView`, cùng các kiểu lồng bên trong.
-3. Extension Jackson như serializer, deserializer và module tùy chỉnh.
+1. Envelopes such as `PagedModel` or `PageResponse`.
+2. Items such as `ProductView`, along with nested types inside them.
+3. Jackson extensions such as custom serializers, deserializers, and modules.
 
-Khai báo response cụ thể như `PagedModel<ProductView>` hoặc `PageResponse<ProductView>` giúp thể hiện kiểu dữ liệu rõ hơn so với `Object` hay raw type. Tuy nhiên, khai báo generic rõ ràng không phải bảo đảm rằng mọi đường đi động và mọi module tùy chỉnh đều được AOT xử lý tự động.
+Declaring concrete response types like `PagedModel<ProductView>` or `PageResponse<ProductView>` expresses type information more clearly than `Object` or raw types. However, explicit generics do not guarantee every dynamic path and custom module is handled automatically by AOT.
 
-Khi một DTO ứng dụng không được cơ chế phân tích tự động phát hiện, Spring có annotation để đăng ký binding hint, ví dụ:
+When an application DTO is not discovered by automatic analysis, Spring provides annotations to register binding hints, for example:
 
 ```java
 import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
@@ -470,69 +470,69 @@ class ProductBindingHints {
 }
 ```
 
-Đây là ví dụ cho tình huống có nhu cầu hint cụ thể. Không cần thêm hint cho mọi DTO theo thói quen, và hint cho `ProductView` không thay thế việc đăng ký đúng module Jackson hoặc bảo đảm envelope được hỗ trợ. Với kiểu lồng nhau, proxy hoặc serializer tùy chỉnh, cần phân tích đường sử dụng thực tế và cơ chế hint của phiên bản tương ứng.
+This is an example for a case with a specific hint need. You do not need to add hints to every DTO out of habit, and a hint for `ProductView` does not replace registering the right Jackson module or ensuring the envelope is supported. For nested types, proxies, or custom serializers, analyze actual usage paths and the version's hint mechanism.
 
-Khi chuyển hệ Jackson, cần kiểm chứng native lại. Hint hoặc mã đăng ký dành cho một class Jackson 2 không tự chuyển sang class Jackson 3 có tên đầy đủ khác. Đồng thời, build native thành công chưa đủ chứng minh endpoint hoạt động: cần gọi endpoint và đọc payload JSON của binary native.
+When switching Jackson versions, re-verify native execution. Hints or registrations targeting a Jackson 2 class do not transfer automatically to a Jackson 3 class with a different fully qualified name. Likewise, a successful native build does not prove the endpoint works: invoke the endpoint and inspect the JSON payload returned by the native binary.
 
-Phân biệt hai kết luận:
+Distinguish two conclusions:
 
-- Test JVM đi qua xác nhận hành vi trong runtime JVM và cấu hình test đó.
-- Test trên native image xác nhận hành vi của binary đã biên dịch native trong các đường chạy được thực thi.
+- Passing JVM tests verifies behavior in that JVM runtime and test configuration.
+- Testing on the native image verifies behavior of the natively compiled binary along the exercised paths.
 
-Một kết luận không tự bao hàm kết luận còn lại.
+One conclusion does not imply the other.
 
-## 12. Quy trình nâng phiên bản có thể kiểm soát
+## 12. A Controllable Upgrade Process
 
-### Bước 1: Chốt hợp đồng hiện tại
+### Step 1: Lock Down the Current Contract
 
-Lấy các response đại diện và ghi rõ consumer đang sử dụng những trường nào. Bao gồm metadata trang, cấu trúc item và media type. Nếu có OpenAPI hoặc client được sinh mã, đối chiếu schema với payload thực tế.
+Capture representative responses and document which fields consumers read. Include page metadata, item structure, and media types. If OpenAPI specs or generated clients exist, compare schemas against real payloads.
 
-### Bước 2: Chọn mô hình response đích
+### Step 2: Choose the Target Response Model
 
-Quyết định dùng Spring Data `PagedModel`, HATEOAS hay DTO riêng. Xác định endpoint nào còn trả trực tiếp `Page` và liệu có cần áp dụng `VIA_DTO` tập trung.
+Decide between Spring Data's `PagedModel`, HATEOAS, or a custom DTO. Identify which endpoints still return `Page` directly and whether centralized `VIA_DTO` should be applied.
 
-Nếu mô hình đích thay đổi đường dẫn JSON, lập kế hoạch thay đổi consumer hoặc phiên bản API. Không bật đồng loạt chỉ vì bản nâng cấp bắt đầu xuất hiện cảnh báo.
+If the target model changes JSON paths, plan consumer updates or API versioning. Do not flip it globally just because an upgrade starts logging warnings.
 
-### Bước 3: Nâng một tổ hợp dependency tương thích
+### Step 3: Upgrade a Compatible Dependency Combination
 
-Dùng BOM hoặc dependency management của hệ đã chọn. Xem cả converter, mapper, module và extension tùy chỉnh. Nếu dự án có cả Jackson 2 và Jackson 3 vì nhu cầu tích hợp, phải xác định rõ từng hệ phục vụ đường nào.
+Use the BOM or dependency management of the chosen stack. Review converters, mappers, modules, and custom extensions as well. If a project includes both Jackson 2 and Jackson 3 for integration reasons, clearly define which stack serves each path.
 
-### Bước 4: Kiểm tra request và response
+### Step 4: Verify Requests and Responses
 
-Chạy test hợp đồng qua HTTP với trang đầu, trang cuối, dữ liệu rỗng và các kiểu item nhạy với serialization. Kiểm tra lại cấu hình `Pageable`, giới hạn kích thước trang và sort khi thay cấu hình web.
+Run HTTP contract tests with first page, last page, empty data, and serialization-sensitive item types. Re-check `Pageable` settings, page size limits, and sorting when web configuration changes.
 
-### Bước 5: Kiểm tra native nếu sản phẩm sử dụng
+### Step 5: Verify Native If the Product Uses It
 
-Build và gọi các endpoint đại diện trong môi trường native. Chỉ thêm hint khi đã xác định nhu cầu; đồng thời kiểm tra serializer tùy chỉnh và projection có được hỗ trợ đúng.
+Build and invoke representative endpoints in the native environment. Add hints only once a specific need is identified; also verify custom serializers and projections are properly supported.
 
-### Bước 6: Cập nhật mô tả API và consumer
+### Step 6: Update API Documentation and Consumers
 
-Nếu JSON giữ nguyên, tài liệu nên tiếp tục phản ánh đúng hợp đồng. Nếu JSON đổi, cần cập nhật schema, client và hướng dẫn chuyển đổi cùng thời điểm phù hợp. Thay mapper thành công không tự cập nhật mã frontend hoặc SDK đang đọc cấu trúc cũ.
+If the JSON stays unchanged, documentation should continue reflecting the exact contract. If the JSON changes, coordinate schema, client, and migration guide updates accordingly. Successfully replacing a mapper does not automatically update frontend code or SDKs reading the old structure.
 
-## 13. Chẩn đoán nhanh các lỗi thường gặp
+## 13. Quick Troubleshooting for Common Issues
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Possibilities to Check | Resolution |
 | --- | --- | --- |
-| Client không còn thấy `totalElements` ở cấp gốc | Đã đổi từ biểu diễn trực tiếp sang DTO | Đối chiếu đường dẫn mới `page.totalElements` và kế hoạch tương thích |
-| JSON vẫn có cấu trúc nội bộ của `PageImpl` | Chuyển đổi chưa được áp dụng trên đường HTTP thực tế | Kiểm tra kiểu response, hỗ trợ web, module và converter đang dùng |
-| Mapper tùy chỉnh không ảnh hưởng response | HTTP converter đang dùng mapper khác | Kiểm tra cấu hình converter và điểm customization của đúng phiên bản |
-| Module không biên dịch sau khi nâng cấp | API Jackson 2 và 3 bị trộn lẫn | Xác định hệ Jackson rồi chuyển extension theo API tương thích |
-| JSON xuất hiện `_embedded` thay cho `content` | Đã sử dụng biểu diễn HATEOAS/HAL | Kiểm tra import, assembler, media type và hợp đồng endpoint |
-| `page.size` lớn hơn số item | Đang ở trang cuối hoặc trang thiếu phần tử | Dùng độ dài `content` để biết số phần tử thực nhận |
-| UI lệch một trang | Quy ước đầu vào, `Page` và UI chưa thống nhất | Kiểm tra quy ước 0/1 ở từng ranh giới |
-| JVM chạy được nhưng native lỗi serialization | Thiếu hỗ trợ kiểu động, hint hoặc module | Kiểm tra loại DTO, extension và đường chạy trong binary native |
-| Tổng số trang sai dù JSON đúng cấu trúc | Metadata từ truy vấn hoặc cách dựng `Page` không đúng | Kiểm tra tổng số phần tử và logic repository/service |
+| Clients no longer find `totalElements` at root | Switched from direct representation to DTO | Check new path `page.totalElements` and compatibility plan |
+| JSON still has `PageImpl` internal structure | Conversion is not applied on the real HTTP path | Check response type, web support, modules, and converters in use |
+| Custom mapper has no effect on response | HTTP converter uses a different mapper | Check converter configuration and version-specific customization points |
+| Module fails to compile after upgrade | Jackson 2 and 3 APIs are mixed | Determine the Jackson line and migrate extensions to compatible APIs |
+| JSON shows `_embedded` instead of `content` | HATEOAS/HAL representation is being used | Check imports, assemblers, media types, and endpoint contract |
+| `page.size` is larger than item count | On the last or partially filled page | Use `content` length for the actual received item count |
+| UI is off by one page | Input convention, `Page`, and UI disagree | Check 0/1-based conventions at each boundary |
+| Works on JVM but native fails serialization | Missing dynamic type support, hints, or modules | Check DTO types, extensions, and execution path in the native binary |
+| Total pages is wrong despite valid JSON shape | Metadata from query or `Page` construction is wrong | Check total element count and repository/service logic |
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercise
 
-Một API hiện trả trực tiếp `Page<ProductView>`. Frontend đọc `response.content` và `response.totalElements`. Nhóm backend nâng Spring Data và bật `VIA_DTO`; JSON mới chứa `content` cùng `page.totalElements`.
+An API currently returns `Page<ProductView>` directly. The frontend reads `response.content` and `response.totalElements`. The backend team upgrades Spring Data and enables `VIA_DTO`; the new JSON contains `content` alongside `page.totalElements`.
 
-Hãy thực hiện các bước phân tích sau:
+Perform the following analysis steps:
 
-1. Chỉ ra thay đổi khiến frontend hỏng dù backend vẫn trả HTTP 200.
-2. Chọn giữa giữ hợp đồng cũ bằng DTO riêng hoặc chuyển consumer sang hợp đồng mới.
-3. Viết assertion cho đường dẫn tổng số phần tử và quy ước số trang.
-4. Thêm trường thời gian hoặc enum vào item rồi xác định điều cần kiểm chứng khi đổi hệ Jackson.
-5. Nếu API chạy native, xác định những đường serialization nào cần được gọi sau khi build.
+1. Point out the change that breaks the frontend even though the backend still returns HTTP 200.
+2. Choose between preserving the old contract with a custom DTO or migrating consumers to the new contract.
+3. Write assertions for the total elements path and page numbering convention.
+4. Add a date-time or enum field to the item and identify what must be verified when changing Jackson lines.
+5. If the API runs natively, identify which serialization paths must be invoked after building.
 
-Điểm cốt lõi của bài tập là tách ba quyết định: nâng dependency, chọn mô hình response và thay đổi consumer. `PagedModel` giúp kiểm soát biểu diễn phân trang, còn sự ổn định của API phụ thuộc vào toàn bộ hợp đồng JSON mà ứng dụng chủ động duy trì.
+The core takeaway of this exercise is separating three decisions: upgrading dependencies, choosing a response model, and changing consumers. `PagedModel` helps control paginated representation, while API stability depends on the full JSON contract your application actively maintains.

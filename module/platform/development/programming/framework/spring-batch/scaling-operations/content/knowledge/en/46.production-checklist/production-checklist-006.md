@@ -1,52 +1,52 @@
-# Checklist production: Đã kiểm tra retry và recovery trong Spring Batch
+# Production Checklist: Retry and Recovery Verified in Spring Batch
 
-Một Spring Batch job chạy nhanh trong môi trường kiểm thử chưa chắc vận hành an toàn khi production gặp timeout, deadlock, worker chết, broker phát lại message hoặc người vận hành restart job. Với workload dữ liệu lớn và nhiều luồng/partition, lỗi không chỉ làm job chuyển sang `FAILED`: hệ thống có thể **ghi trùng, bỏ sót, vượt giới hạn retry hoặc khôi phục từ checkpoint không phù hợp**. Vì thế, mục **“Đã kiểm tra retry và recovery”** chỉ được đánh dấu hoàn thành khi nhóm có **bằng chứng thử lỗi, tiêu chí đúng dữ liệu và thao tác khôi phục có thể lặp lại**.
+A Spring Batch job that runs fast in testing is not necessarily safe when production hits timeouts, deadlocks, worker crashes, broker redeliveries, or operator restarts. With large datasets and multiple threads or partitions, errors do not merely transition the job to `FAILED`: the system can **write duplicates, drop records, exceed retry limits, or recover from an invalid checkpoint**. Therefore, **"Retry and recovery verified"** can only be marked complete when the team holds **fault-test evidence, data-correctness criteria, and repeatable recovery procedures**.
 
-Đây là bài thuộc chương **Checklist production** của module **SPRING_BATCH_SCALING_OPERATIONS**. Phạm vi bao gồm multi-threaded step, parallel steps, local/remote partitioning và mô hình phân tán khi mở rộng Spring Batch cho dữ liệu lớn. Mục tiêu là kết hợp thread safety, retry/restart, quản lý tài nguyên, quan sát vận hành và xác minh đầu ra thành một điều kiện phát hành có thể nghiệm thu.
+This lesson belongs to the **Production Checklist** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. Its scope covers multi-threaded steps, parallel steps, local/remote partitioning, and distributed models when scaling Spring Batch for large datasets. The goal is combining thread safety, retry/restart, resource management, operational observability, and output verification into an acceptable release gate.
 
-## 1. “Đã kiểm tra” nghĩa là gì?
+## 1. What Does "Verified" Mean?
 
-Ba cơ chế thường bị gọi chung là “recovery” nhưng cần phân biệt:
+Three mechanisms are often lumped together as "recovery" yet must be distinguished:
 
-| Cơ chế | Khi nào diễn ra? | Tác động và điều kiện |
+| Mechanism | When Does It Happen? | Effects and Conditions |
 | --- | --- | --- |
-| **Retry** | Lỗi tạm thời xuất hiện trong quá trình xử lý; policy cho phép thử lại | Có giới hạn số lần, backoff và phân loại lỗi; thử lại có thể lặp lại thao tác nghiệp vụ |
-| **Skip** | Bản ghi/lỗi nằm trong danh sách được phép bỏ qua theo chính sách | Job có thể hoàn tất dù có item bị bỏ qua; phải audit, giới hạn tỷ lệ và đối soát |
-| **Recovery / restart** | Execution đã dừng hoặc thất bại; hệ thống khởi chạy lại theo cơ chế phù hợp | Dựa vào metadata, checkpoint, identifying `JobParameters`, khả năng replay và idempotency |
+| **Retry** | Transient error occurs during processing; policy permits re-attempting | Bounded attempt count, backoff, and error classification; retrying can repeat business operations |
+| **Skip** | Record/error matches an allowed skip list per policy | Job can finish despite skipped items; requires auditing, skip limits, and reconciliation |
+| **Recovery / restart** | Execution stopped or failed; system re-launches via the appropriate mechanism | Relies on metadata, checkpoints, identifying `JobParameters`, replay safety, and idempotency |
 
-**Rollback** là hành vi transaction, không đồng nghĩa với retry hoặc restart. Một chunk rollback có thể được thử lại, được skip theo cấu hình hoặc khiến step thất bại; còn việc một transaction database rollback **không đảm bảo** yêu cầu HTTP hoặc message gửi tới hệ thống ngoài cũng được đảo ngược.
+**Rollback** is a transaction behavior, not synonymous with retry or restart. A rolled-back chunk may be retried, skipped per configuration, or fail the step; moreover, a database transaction rollback **does not guarantee** that HTTP requests or messages already sent to external systems are reversed.
 
-Checklist phải kiểm chứng cả hai câu hỏi:
+The checklist must prove both questions:
 
-1. **Liveness:** Khi lỗi tạm thời hết, job có thể tiến triển trở lại trong thời gian và tài nguyên chấp nhận được không?
-2. **Correctness:** Sau lỗi, retry và restart, tập kết quả có đầy đủ, không trùng side effect và đúng quy tắc nghiệp vụ không?
+1. **Liveness:** once transient failures clear, can the job make forward progress again within acceptable time and resource budgets?
+2. **Correctness:** after failures, retries, and restarts, is the output set complete, free of duplicate side effects, and compliant with business rules?
 
-Một lần chạy `BatchStatus.COMPLETED` chỉ trả lời một phần về vòng đời job; chưa chứng minh correctness.
+A single `BatchStatus.COMPLETED` run answers only part of the job lifecycle; it does not prove correctness.
 
-### Tiêu chí đầu ra của checklist
+### Exit Criteria for This Checklist
 
-Để đánh dấu **PASS**, cần có đủ: ma trận lỗi và chính sách tương ứng; cấu hình/phiên bản đã kiểm thử; kết quả fault injection ở các điểm quan trọng; đối soát dữ liệu; bằng chứng quan sát retry, rollback, restart; và runbook được diễn tập. Nếu một phần chưa được kiểm thử hoặc không áp dụng, ghi lý do cụ thể cùng người chấp nhận rủi ro, thay vì tự đánh dấu đã kiểm tra.
+To mark **PASS**, you must have: an error classification matrix and matching policies; tested configurations and versions; fault-injection results at critical boundaries; data reconciliation; observability evidence for retries, rollbacks, and restarts; and a rehearsed runbook. If a portion was not tested or does not apply, record the concrete reason and risk owner rather than blindly marking it verified.
 
-## 2. Ma trận phân loại lỗi trước khi đặt retry policy
+## 2. Error Classification Matrix Before Setting Retry Policies
 
-Không nên cấu hình `retry(Exception.class)` hoặc `retryLimit` lớn cho mọi lỗi. Retry chỉ phù hợp khi lỗi **có khả năng tự hết** hoặc là lỗi có điều kiện có thể thử lại an toàn. Phân loại nên dựa trên exception thực tế, ngữ nghĩa nghiệp vụ và phản hồi từ hệ thống đích.
+Do not configure `retry(Exception.class)` or a huge `retryLimit` for every error. Retries fit only when an error **can self-resolve** or can be safely re-attempted under explicit conditions. Classification should reflect real exceptions, business semantics, and target system responses.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý ban đầu | Điều cần xác minh |
+| Error Category | Examples | Initial Handling | What Must Be Verified |
 | --- | --- | --- | --- |
-| **Tạm thời (transient)** | Mất kết nối ngắn, deadlock victim, HTTP 503 có khả năng phục hồi | Retry có giới hạn, backoff/jitter phù hợp | Có thể chạy lại thao tác an toàn; không làm tăng tranh chấp |
-| **Rate limit / quá tải** | HTTP 429, pool connection cạn | Backoff theo `Retry-After` nếu có, giới hạn concurrency | Retry không khuếch đại tải; tuân thủ quota |
-| **Sai dữ liệu xác định** | Thiếu trường bắt buộc, format sai, business rule không hợp lệ | Fail hoặc skip có kiểm soát, đẩy quarantine | Bản ghi bị skip được lưu dấu vết và được xử lý sau |
-| **Lỗi code/cấu hình** | `NullPointerException`, thiếu secret, schema không tương thích | Fail fast, sửa và triển khai lại | Không lặp vô ích; metadata báo lỗi chính xác |
-| **Không rõ kết quả phía ngoài** | Timeout sau khi gọi API ghi dữ liệu | Tra cứu trạng thái hoặc retry bằng idempotency key | Không phát sinh thanh toán, email hoặc event lặp |
-| **Lỗi hạ tầng kéo dài** | Broker mất kết nối dài, DB down | Circuit breaker/backpressure hoặc fail có kiểm soát | Job có thể stop/restart sau khi hạ tầng hồi phục |
+| **Transient** | Brief disconnect, deadlock victim, recoverable HTTP 503 | Bounded retry with appropriate backoff/jitter | Operation can re-run safely; retries do not worsen contention |
+| **Rate limit / overload** | HTTP 429, exhausted connection pool | Backoff honoring `Retry-After` if provided; cap concurrency | Retries do not amplify load; quotas are respected |
+| **Deterministic bad data** | Missing required field, malformed format, invalid business rule | Fail or controlled skip, route to quarantine | Skipped records leave an audit trail and downstream handling |
+| **Code/config bug** | `NullPointerException`, missing secret, incompatible schema | Fail fast, fix, and redeploy | No pointless retries; metadata reports accurate cause |
+| **Ambiguous external outcome** | Timeout after calling a mutating API | Query status or retry with idempotency key | No duplicate payments, emails, or events emitted |
+| **Prolonged infrastructure outage** | Long broker disconnect, DB down | Circuit breaker/backpressure or controlled failure | Job can stop/restart cleanly once infrastructure recovers |
 
-Tên exception như `TransientDataAccessException` chỉ là tín hiệu kỹ thuật. Một driver có thể bọc lỗi qua nhiều lớp; framework/retry classifier phải nhận diện đúng kiểu exception được ném thật. Với API HTTP, phân loại theo response, khả năng idempotent và SLA của dịch vụ, không chỉ theo mã trạng thái.
+An exception name like `TransientDataAccessException` is only a technical signal. Drivers may wrap errors across multiple layers; your framework/retry classifier must match the actual thrown exception types. For HTTP APIs, classify by response body, idempotency support, and service SLA—not status code alone.
 
-**Đầu ra yêu cầu:** một bảng riêng của ứng dụng, trong đó mỗi loại lỗi quan trọng được gán **retry / skip / fail**, số lần tối đa, khoảng backoff, tổng thời gian chờ, cách xử lý khi hết lượt và chủ sở hữu.
+**Required output:** an application-specific matrix assigning **retry / skip / fail**, max attempts, backoff interval, total wait budget, exhaustion behavior, and an owner for every major error class.
 
-## 3. Checklist cấu hình retry và skip trong chunk-oriented step
+## 3. Retry and Skip Configuration Checklist for Chunk-Oriented Steps
 
-Trong Spring Batch, fault tolerance thường được cấu hình trên chunk step qua `faultTolerant()`. Ví dụ sau minh họa API phong cách Spring Batch 5+; `OrderRecord`, `OrderResult` và `InvalidOrderRecordException` là kiểu ứng dụng cần tự định nghĩa, còn `ItemReader`, `ItemProcessor`, `ItemWriter` là các component được inject:
+In Spring Batch, fault tolerance is commonly configured on a chunk step via `faultTolerant()`. The example below shows Spring Batch 5+ style APIs; `OrderRecord`, `OrderResult`, and `InvalidOrderRecordException` are application-defined types, while `ItemReader`, `ItemProcessor`, and `ItemWriter` are injected components:
 
 ```java
 import org.springframework.batch.core.Step;
@@ -86,106 +86,106 @@ Step importOrdersStep(
 }
 ```
 
-Các giá trị 200, 3, 500 ms và 10 **chỉ là ví dụ**, phải được hiệu chỉnh bằng tải và chính sách nghiệp vụ. Có dependency tương ứng (ví dụ Spring Retry khi dùng backoff policy), và cần xác minh API/behavior theo phiên bản Spring Batch/Spring Retry đang triển khai. Không sao chép ví dụ này như cấu hình production mặc định.
+Values like `200`, `3`, `500 ms`, and `10` are **examples only** and must be tuned against load tests and business policy. Ensure required dependencies (such as Spring Retry when using backoff policies) are present, and verify exact API/behavior for your deployed Spring Batch and Spring Retry versions. Never copy this snippet as a default production configuration.
 
-Checklist bắt buộc:
+Mandatory checklist:
 
-- [ ] **Chỉ retry lỗi đã phân loại.** Xác minh exception được bắt đúng kể cả khi có wrapper; lỗi dữ liệu, code và quyền truy cập không bị retry vô hạn.
-- [ ] **Có số lần thử tối đa.** Thử trường hợp vượt ngưỡng và xác minh step chuyển trạng thái theo policy; hiểu đúng giới hạn attempt theo thư viện đang dùng.
-- [ ] **Có backoff phù hợp.** Kiểm tra khoảng chờ, tổng ngân sách thời gian và jitter khi nhiều worker có thể retry cùng lúc; không gây retry storm.
-- [ ] **Có giới hạn và ghi nhận skip.** Phân biệt `READ_SKIP_COUNT`, `PROCESS_SKIP_COUNT`, `WRITE_SKIP_COUNT`; không lặng lẽ bỏ qua dữ liệu quan trọng.
-- [ ] **Đã kiểm tra transaction boundary.** Lỗi ở processor và writer có hành vi rollback/replay khác nhau tùy cấu hình, loại reader và transaction manager.
-- [ ] **Không lạm dụng `noRollback`.** Chỉ cấu hình khi chứng minh trạng thái transaction và side effects vẫn nhất quán sau lỗi.
-- [ ] **Có đường thoát khi hết retry.** Job fail có lý do rõ, thông báo tới vận hành, giữ dữ liệu cần xử lý bù và runbook khôi phục.
+- [ ] **Retry only classified exceptions.** Verify exceptions match even when wrapped; data, code, and permission errors never retry indefinitely.
+- [ ] **Enforce maximum attempt limits.** Test exceeding the threshold and verify the step transitions per policy; understand exact attempt semantics of your library version.
+- [ ] **Use appropriate backoff.** Verify wait intervals, total time budget, and jitter when multiple workers retry concurrently; prevent retry storms.
+- [ ] **Bound and audit skips.** Distinguish `READ_SKIP_COUNT`, `PROCESS_SKIP_COUNT`, and `WRITE_SKIP_COUNT`; never silently discard critical records.
+- [ ] **Verify transaction boundaries.** Errors in processors vs. writers exhibit different rollback/replay behavior depending on config, reader type, and transaction manager.
+- [ ] **Avoid abusing `noRollback`.** Configure only after proving transaction state and side effects remain consistent after failure.
+- [ ] **Provide a clear exit path on retry exhaustion.** Job fails with a clear reason, alerts operations, preserves records needing compensation, and links to a recovery runbook.
 
-Trong fault-tolerant step, chi tiết số lần processor/writer được gọi lại, cơ chế retry stateful/stateless và chunk reprocessing có thể phụ thuộc transaction và implementation. **Không dựa vào giả định rằng một item chỉ được gọi `process()` hoặc `write()` đúng một lần**. Processor có side effect bên ngoài nên được xem xét lại; ưu tiên biến đổi thuần và đặt ghi có giao dịch/idempotent ở writer.
+In a fault-tolerant step, exact processor/writer re-invocation counts, stateful vs. stateless retry behavior, and chunk reprocessing depend on transaction settings and implementations. **Never assume an item has `process()` or `write()` called only once**. Processors triggering external side effects should be redesigned; prefer pure transformations and place transactional/idempotent writes in the writer.
 
-## 4. Xác minh rollback, checkpoint và ranh giới giao dịch
+## 4. Verify Rollbacks, Checkpoints, and Transaction Boundaries
 
-Chunk processing thường commit theo đơn vị chunk: đọc một nhóm item, xử lý, ghi kết quả, cập nhật metadata/checkpoint theo cơ chế framework và transaction manager. Khi lỗi xảy ra tại các thời điểm khác nhau, điều hệ thống phải làm để phục hồi **không giống nhau**.
+Chunk processing typically commits per chunk: read a batch of items, process, write outputs, and update metadata/checkpoints via the framework and transaction manager. When errors happen at different points, recovery actions **are not identical**.
 
-| Điểm tiêm lỗi | Cần quan sát | Tiêu chí đúng |
+| Fault Injection Point | What to Observe | Correctness Criterion |
 | --- | --- | --- |
-| Trước `read()` đầu tiên | Job/step lỗi và có thể restart | Không có item bị đánh dấu đã xử lý khi chưa đọc |
-| Giữa khi đọc một chunk | Vị trí reader, state lưu được, rollback | Restart không mất/nhân đôi item ngoài contract |
-| Sau `process()` trước `write()` | Số lần processor được gọi lại | Không có side effect ngoài transaction hoặc có idempotency |
-| Trong writer trước commit | DB rollback và bộ đếm rollback | Dữ liệu đã rollback không bị coi là hoàn tất |
-| **Sau DB commit, trước xác nhận ngoài hệ thống** | State và kết quả bên ngoài có thể khác nhau | Có khả năng phát lại an toàn và đối soát |
-| Sau `StepExecution` hoàn tất | Metadata, output, downstream | Không khởi chạy lại ngoài ý muốn |
+| Before first `read()` | Job/step fails and remains restartable | No unread item marked as processed |
+| Mid-read of a chunk | Reader position, saved state, rollback | Restart neither drops nor duplicates items outside contract |
+| After `process()`, before `write()` | Number of processor re-invocations | No out-of-transaction side effects, or idempotency holds |
+| Inside writer before commit | DB rollback and rollback counters | Rolled-back data is never treated as committed |
+| **After DB commit, before external ack** | Internal state and external results may diverge | Safe replay and reconciliation are possible |
+| After `StepExecution` completes | Metadata, output, downstream | No unintended re-execution |
 
-**Lưu ý quan trọng:** trạng thái một tài nguyên ngoài transaction của step — HTTP API, email, message đã publish — có thể đã thay đổi dù transaction DB bị rollback. Không nói “rollback bảo đảm không trùng” nếu chưa chứng minh tất cả side effects nằm cùng phạm vi transaction hoặc đã được thiết kế idempotent.
+**Critical warning:** state in a resource outside the step transaction—HTTP APIs, emails, published messages—may already be committed even when the DB transaction rolls back. Never claim "rollback guarantees no duplicates" unless you prove all side effects share the transaction boundary or are built idempotently.
 
-Với file reader, cursor reader, paging reader và reader tùy chỉnh, cần kiểm tra cách lưu `ExecutionContext`, tính ổn định của thứ tự dữ liệu, và việc restart có thể đọc lại những item đã phát hành trước đó hay không. `saveState(false)` ở các reader hỗ trợ tùy chọn này thường làm mất checkpoint phục hồi; không sử dụng như mẹo chữa race condition.
+For file readers, cursor readers, paging readers, and custom readers, inspect how `ExecutionContext` is persisted, whether ordering is deterministic, and whether a restart can re-read previously emitted items. Disabling checkpoints with `saveState(false)` on readers that support it discards restart progress; never use it as a workaround for race conditions.
 
-### Ví dụ nguyên tắc idempotency
+### Example Idempotency Principle
 
-Giả sử writer ghi kết quả giao dịch vào bảng có khóa nghiệp vụ ổn định. Một thiết kế có thể dùng unique constraint theo `(business_date, transaction_id, operation_type)` và thao tác insert/upsert được định nghĩa rõ. Nếu worker hoặc chunk chạy lại, thao tác phải dẫn về **cùng kết quả hợp lệ**. Khi payload khác nhưng business key giống, cần phát hiện xung đột, không âm thầm ghi đè.
+Suppose the writer persists transaction outcomes to a table with a stable business key. One design uses a unique constraint on `(business_date, transaction_id, operation_type)` with an explicit insert/upsert operation. If a worker or chunk replays, the operation converges to the **same valid result**. When the business key matches but the payload differs, detect the conflict rather than silently overwriting.
 
 ```text
-Khóa idempotency phù hợp (ví dụ):
+Suitable idempotency key (example):
 settlement:{businessDate}:{transactionId}:{operationType}
 
-Khóa không bền vững qua restart:
+Key unstable across restarts:
 settlement:{jobExecutionId}:{transactionId}
 ```
 
-`JobExecutionId` có thể thay đổi ở lần restart trong cùng `JobInstance`, trong khi thao tác nghiệp vụ vẫn là một. Với API ngoài, dùng idempotency key được API đích hỗ trợ hoặc quy trình tra cứu kết quả/compensation. Nếu hệ thống đích không cung cấp khả năng chống trùng, cần có thiết kế riêng **trước** khi cho phép phát lại tự động.
+`JobExecutionId` changes on restart within the same `JobInstance`, even though the logical business operation is unchanged. For external APIs, use target-supported idempotency keys or status-lookup/compensation protocols. If the target system provides no deduplication, build a dedicated safeguard **before** permitting automatic replays.
 
-## 5. Checklist restart theo JobInstance và JobExecution
+## 5. Restart Checklist by JobInstance and JobExecution
 
-**Restart** Spring Batch thường tạo một `JobExecution` mới cho **cùng `JobInstance`** nếu lần chạy cũ ở trạng thái và cấu hình cho phép. Các `JobParameters` mang tính identifying xác định `JobInstance`; thay đổi tùy tiện identifying parameters để né lỗi có thể tạo một job instance khác và phá vỡ kế hoạch phục hồi.
+A Spring Batch **restart** normally creates a new `JobExecution` for the **same `JobInstance`** when the prior run's status and config permit it. Identifying `JobParameters` define the `JobInstance`; arbitrarily changing identifying parameters to bypass an error creates a brand-new job instance and breaks the recovery plan.
 
-Điều kiện phải kiểm tra:
+Conditions to verify:
 
-- [ ] **Biết đúng job cần restart.** Ghi rõ `JOB_INSTANCE_ID`, danh sách `JOB_EXECUTION_ID` liên quan và identifying parameters.
-- [ ] **Đã xác nhận trạng thái hợp lệ.** Phân biệt `FAILED`, `STOPPED`, `ABANDONED`, `UNKNOWN`; không mặc định mọi execution đều restart được.
-- [ ] **Checkpoint thực sự được lưu và đọc lại.** `ExecutionContext` của reader/step có đủ thông tin và được ghi nhất quán theo điểm commit.
-- [ ] **Completed step không chạy lại ngoài ý muốn.** Kiểm tra logic step đã `COMPLETED`, cấu hình `allowStartIfComplete` và ý nghĩa nghiệp vụ khi chạy lại.
-- [ ] **Input ổn định qua restart.** File, version, query order, watermark và snapshot phù hợp; không dùng `OFFSET` trên tập dữ liệu biến động mà không có bảo đảm ổn định.
-- [ ] **Writer xử lý phát lại an toàn.** Kiểm tra cả mất/nhân đôi dữ liệu và side effects ngoài DB.
-- [ ] **Không sửa tay bảng metadata để ép trạng thái.** Chỉ can thiệp đặc biệt khi có quy trình khôi phục được đánh giá, sao lưu và đối soát.
+- [ ] **Identify the exact job to restart.** Record `JOB_INSTANCE_ID`, associated `JOB_EXECUTION_ID` values, and identifying parameters.
+- [ ] **Confirm valid status.** Distinguish `FAILED`, `STOPPED`, `ABANDONED`, and `UNKNOWN`; never assume every execution is restartable.
+- [ ] **Verify checkpoints are actually saved and read back.** Reader/step `ExecutionContext` contains complete state and persists consistently at commit points.
+- [ ] **Completed steps do not re-run unintentionally.** Inspect `COMPLETED` step logic, `allowStartIfComplete` settings, and business impact of re-execution.
+- [ ] **Inputs remain stable across restarts.** Files, versions, query ordering, watermarks, and snapshots hold steady; avoid `OFFSET` over mutating datasets without stability guarantees.
+- [ ] **Writers handle replays safely.** Check both missing/duplicate records and non-DB side effects.
+- [ ] **Do not hand-edit metadata tables to force state.** Intervene directly only under an evaluated, backed-up, audited recovery procedure.
 
-Trong production, stop là một yêu cầu để execution dừng có kiểm soát; thời điểm dừng thực tế còn phụ thuộc bước đang chạy và khả năng kiểm tra tín hiệu dừng. Khi mất điện/kill -9, metadata có thể không kịp ghi trạng thái mong muốn. Runbook phải có nhánh nhận diện execution bị kẹt và xử lý theo cơ chế chính thức của phiên bản ứng dụng, **không coi việc tự sửa `BATCH_JOB_EXECUTION` thành `FAILED` là bước mặc định**.
+In production, stop is a request for controlled shutdown; actual stopping time depends on the active step and stop-signal checks. On power loss or `kill -9`, metadata may not flush the desired status. Runbooks must include a branch to detect stuck executions and recover them using your application version's official mechanism—**never treat manually updating `BATCH_JOB_EXECUTION` to `FAILED` as a routine default**.
 
-## 6. Đặc thù multi-threaded step, parallel steps và partitioning
+## 6. Specifics of Multi-Threaded Steps, Parallel Steps, and Partitioning
 
-Scaling làm thay đổi số nơi lỗi có thể xảy ra và ai sở hữu trạng thái.
+Scaling multiplies where faults occur and who owns state.
 
-| Mô hình | Rủi ro retry/recovery cần thử | Điều kiện nghiệm thu |
+| Model | Retry/Recovery Risks to Test | Acceptance Criteria |
 | --- | --- | --- |
-| **Multi-threaded step** | Reader/cursor stateful dùng chung, chunk commit không cùng thứ tự, processor/writer không thread-safe | Không thiếu/trùng bản ghi khi nhiều chunk chạy và rollback; reader/processor/writer được chứng minh an toàn |
-| **Parallel steps** | Các step dùng chung bảng/connection/resource; step phụ thuộc lẫn nhau hoàn tất khác thứ tự | Mỗi flow phục hồi đúng, không ghi chồng và không gây side effect lặp |
-| **Local partitioning** | Partition boundary chồng lấn; một worker thất bại trong khi các worker khác hoàn tất | Partition keys ổn định, không giao nhau; restart đúng partition cần làm |
-| **Remote partitioning** | Worker mất kết nối, thông điệp dispatch/reply thất lạc, broker redelivery | Worker có checkpoint và idempotency riêng; không mất/ghi trùng khi điều phối lại |
-| **Remote chunking** | Manager đọc rồi gửi chunk; worker commit nhưng reply bị mất | Replay/redelivery được xử lý an toàn; chunk correlation và đối soát theo business key |
-| **Nhiều job cùng chạy** | Cạn connection pool, lock contention, retry storm liên job | Có giới hạn đồng thời, headroom tài nguyên và policy giảm tải |
+| **Multi-threaded step** | Shared stateful reader/cursor, out-of-order chunk commits, non-thread-safe processor/writer | Zero missing/duplicate records under concurrent runs and rollbacks; reader/processor/writer proven safe |
+| **Parallel steps** | Steps sharing tables/connections/resources; dependent steps finishing in different orders | Each flow recovers accurately without overlapping writes or duplicate side effects |
+| **Local partitioning** | Overlapping partition bounds; one worker fails while others succeed | Partition keys stable and disjoint; restart re-runs only failed partitions |
+| **Remote partitioning** | Worker disconnects, lost dispatch/reply messages, broker redelivery | Workers hold isolated checkpoints and idempotency; no loss/double-write on reassignment |
+| **Remote chunking** | Manager reads and dispatches chunks; worker commits but reply is lost | Replays/redeliveries handled safely; chunk correlation and reconciliation by business key |
+| **Multiple concurrent jobs** | Pool exhaustion, lock contention, cross-job retry storms | Concurrency caps, resource headroom, and load-shedding policies in place |
 
-**Partition** không đồng nghĩa với **thread**. Trong partitioning, mỗi partition thường gắn với `StepExecution` và `ExecutionContext` riêng. Khi restart cần giữ **ánh xạ giữa tên partition và phạm vi dữ liệu** ổn định. Trong multi-threaded step, `@StepScope` không tự tạo reader riêng cho từng thread dùng chung một `StepExecution`.
+**Partition** is not synonymous with **thread**. In partitioning, each partition typically owns its own `StepExecution` and `ExecutionContext`. On restart, keep the **mapping between partition name and data range** stable. In a multi-threaded step, `@StepScope` does not create separate reader instances per thread sharing one `StepExecution`.
 
-Đừng xem `STARTING` là `PENDING` chuẩn của Spring Batch: `BatchStatus` không định nghĩa trạng thái `PENDING`. Để biết partition chưa bắt đầu thực sự do thiếu worker hay do dispatch bị treo, cần đối chiếu `StepExecution`, queue/executor và heartbeat/progress của worker.
+Do not assume `STARTING` is a standard `PENDING` status in Spring Batch: `BatchStatus` defines no `PENDING` value. To tell whether a partition has not started due to worker shortage vs. a stuck dispatch, cross-check `StepExecution`, queue/executor state, and worker heartbeats/progress.
 
-## 7. Ma trận fault injection bắt buộc trước release
+## 7. Mandatory Pre-Release Fault Injection Matrix
 
-Để kiểm thử có ý nghĩa, tạo một bộ input bất biến, biết trước số bản ghi và tập business keys. Mỗi kịch bản lưu **mã build, cấu hình, `JobInstance`/execution, thời điểm tiêm lỗi, kết quả retry, kết quả restart và đối soát đầu ra**.
+For meaningful tests, build an immutable input dataset with known record counts and business keys. For each scenario, record **build ID, configuration, `JobInstance`/execution, injection timestamp, retry outcomes, restart outcomes, and output reconciliation**.
 
-| ID | Lỗi tiêm có kiểm soát | Điều kỳ vọng | Bằng chứng PASS |
+| ID | Controlled Fault Injected | Expected Behavior | PASS Evidence |
 | --- | --- | --- | --- |
-| F01 | DB deadlock/timeout tạm thời trong writer | Retry có backoff; khi hết lỗi thì hoàn tất | Retry hữu hạn, lỗi/rollback có log, dữ liệu khớp |
-| F02 | DB không sẵn sàng lâu hơn ngân sách retry | Step dừng/fail đúng policy; không lặp vô hạn | Trạng thái failure, cảnh báo, backoff/attempt count |
-| F03 | Item invalid/vi phạm rule nghiệp vụ | Fail hoặc skip theo policy có giới hạn | Tập item skip được audit; số lượng không vượt ngưỡng |
-| F04 | Exception trước commit chunk | Rollback và retry/restart phù hợp | Không thiếu/trùng khóa, không có commit dở |
-| F05 | Worker chết giữa chunk | Phân phối/khởi chạy lại an toàn | Worker khôi phục; từng business key có kết quả hợp lệ |
-| F06 | Worker commit rồi mất reply/ack | Chấp nhận khả năng redelivery, chống ghi trùng | Duplicate delivery được ghi nhận, không có duplicate effect |
-| F07 | Manager chết sau khi dispatch nhiều chunk | Restart tương quan được chunk còn dở | Không mất chunk; queue và repository nhất quán ở mức nghiệp vụ |
-| F08 | Cắt broker hoặc mạng tạm thời | Timeout/backpressure, có đường phục hồi | Queue không tăng vô hạn; không mất dữ liệu |
-| F09 | Restart khi vài partition đã `COMPLETED` và vài partition `FAILED` | Chạy lại phần cần thiết theo semantics cấu hình | Completed không bị làm lại ngoài ý muốn; output đúng |
-| F10 | Đầu vào bị thay đổi giữa lần chạy và restart | Hệ thống chặn hoặc xử lý theo snapshot/watermark | Không âm thầm bỏ sót/thêm item |
-| F11 | 2–4 lần lỗi liên tiếp tại cùng item/worker | Đúng retry limit và escalation | Không có retry storm hoặc vòng lặp `FAILED` |
-| F12 | Worker/DB bị giới hạn tài nguyên khi scaling | Có backoff hoặc giới hạn concurrency | Không sập hàng loạt; đạt ngưỡng tài nguyên an toàn |
+| F01 | Transient DB deadlock/timeout in writer | Retry with backoff; completes once fault clears | Bounded retries, logged errors/rollbacks, data matches |
+| F02 | DB unavailable longer than retry budget | Step stops/fails per policy; no infinite loop | Failure status, alerts, backoff/attempt counts |
+| F03 | Invalid item / business rule violation | Fails or skips within bounded skip policy | Skipped item IDs audited; count within threshold |
+| F04 | Exception before chunk commit | Clean rollback and retry/restart | Zero missing/duplicate keys, no partial commits |
+| F05 | Worker killed mid-chunk | Safe redistribution/relaunch | Worker recovers; every business key has valid outcome |
+| F06 | Worker commits then loses reply/ACK | Tolerates redelivery, blocks duplicates | Duplicate delivery logged, zero duplicate effects |
+| F07 | Manager killed after dispatching chunks | Restart correlates in-flight chunks | Zero lost chunks; queue and repository business-consistent |
+| F08 | Temporary broker or network outage | Timeout/backpressure with recovery path | Queue does not grow unbounded; zero data loss |
+| F09 | Restart when some partitions `COMPLETED` and some `FAILED` | Re-runs only needed work per config semantics | Completed partitions not unexpectedly re-run; outputs accurate |
+| F10 | Input mutates between initial run and restart | System blocks or honors snapshot/watermark | Items neither silently dropped nor added |
+| F11 | 2–4 consecutive failures on same item/worker | Honors retry limit and escalation | No retry storm or endless `FAILED` loop |
+| F12 | Worker/DB hits resource cap while scaling | Backoff or concurrency caps engage | No cascading crash; stays within safe resource thresholds |
 
-Một số kịch bản không áp dụng cho kiến trúc hiện tại, ví dụ không có broker thì bỏ qua F06–F08 phần broker, nhưng phải ghi **N/A + lý do**. Với DB/side effect quan trọng, F04 và F06 cần được mô phỏng sát ranh giới transaction/ack. Không chỉ bật một exception giả định trong processor rồi kết luận mọi cơ chế phục hồi đã an toàn.
+Some scenarios may not apply to your architecture—for instance, skip broker portions of F06–F08 if no broker is used—but record **N/A + justification**. For critical DB or external side effects, simulate F04 and F06 right around transaction/ACK boundaries. Never throw a single dummy exception inside a processor and declare all recovery mechanisms safe.
 
-### Mô hình lỗi “commit thành công nhưng reply thất lạc”
+### Failure Pattern: "Commit Succeeded But Reply Was Lost"
 
 ```mermaid
 sequenceDiagram
@@ -193,39 +193,39 @@ sequenceDiagram
     participant B as Broker
     participant W as Worker
     participant D as DB/API
-    M->>B: Gửi công việc/chunk
-    B->>W: Giao công việc
-    W->>D: Ghi theo business key
-    D-->>W: Commit thành công
-    Note over W,M: Mất kết nối trước khi kết quả được ghi nhận
-    B-->>W: Có thể giao lại theo policy
-    W->>D: Thử lại cùng business key
-    D-->>W: Kết quả idempotent / phát hiện trùng
-    W-->>M: Phản hồi hoặc recovery được ghi nhận
+    M->>B: Send work/chunk
+    B->>W: Deliver work
+    W->>D: Write by business key
+    D-->>W: Commit succeeded
+    Note over W,M: Connection drops before outcome is recorded
+    B-->>W: May redeliver per policy
+    W->>D: Retry same business key
+    D-->>W: Idempotent result / duplicate detected
+    W-->>M: Reply or recovery recorded
 ```
 
-Sơ đồ chỉ minh họa một khả năng khi broker/adapter cho phép redelivery. Chính xác cơ chế giao lại, ack và timeout phụ thuộc middleware và cấu hình. Bài kiểm thử phải mô phỏng **hành vi của môi trường thật**, kể cả tình huống manager tạo execution mới sau restart.
+This diagram illustrates just one possibility when the broker/adapter supports redelivery. Exact redelivery, ACK, and timeout semantics depend on your middleware and configuration. Tests must mirror **real production behavior**, including the manager creating a new execution on restart.
 
-## 8. Đối soát dữ liệu: yêu cầu độc lập với BatchStatus
+## 8. Data Reconciliation: Required Independently of BatchStatus
 
-**Đối soát (reconciliation)** nên dựa trên khóa nghiệp vụ, phiên bản/dấu thời gian và giá trị, không chỉ dựa trên tổng `READ_COUNT` hay `WRITE_COUNT`. Hai lần đọc trùng cùng item có thể tạo số lượng tương đương dù thiếu item khác. Unique constraint ở bảng đích cũng có thể che số lần gọi ngoài hệ thống hoặc bị upsert ghi đè.
+**Reconciliation** should compare business keys, versions/timestamps, and values—not just `READ_COUNT` or `WRITE_COUNT` totals. Reading the same item twice can inflate counts while masking another missing item. Unique constraints on a target table can also mask repeated external calls or silent overwrites by upserts.
 
-Bảng chứng cứ đề nghị:
+Recommended evidence matrix:
 
-| Kiểm tra | Ý nghĩa | Tiêu chí PASS |
+| Check | Purpose | PASS Criterion |
 | --- | --- | --- |
-| Tập khóa đầu vào hợp lệ so với đầu ra | Phát hiện missing/extra | Khớp hoàn toàn sau khi trừ filter/skip có lý do |
-| Khóa trùng và side effect | Phát hiện xử lý lặp | Không có duplicate nghiệp vụ ngoài quy tắc chấp nhận |
-| Giá trị/tổng nghiệp vụ/checksum | Phát hiện sai ngầm | Khớp baseline đã được xác nhận |
-| Watermark, thời điểm snapshot | Xác định phạm vi input | Phạm vi các lần restart nhất quán |
-| Item skip/quarantine | Kiểm soát dữ liệu không xử lý | Có ID, lý do, phương án xử lý hậu kiểm |
-| API/message ngoài DB | Bằng chứng độc lập của sink | Không có lệnh/notification/event trùng |
-| Kết quả sau worker kill và restart | Kiểm chứng recovery thật | Đúng với baseline sạch và không có tác động tồn đọng |
+| Valid input key set vs. output | Detect missing/extra records | Exact match after accounting for justified filters/skips |
+| Duplicate keys and side effects | Detect repeated application | Zero business duplicates outside accepted policy |
+| Values / business totals / checksums | Detect silent corruption | Matches verified baseline |
+| Watermarks, snapshot timestamps | Verify input boundaries | Scope stays consistent across restarts |
+| Skipped/quarantined items | Account for unhandled records | Has IDs, reasons, and post-check remediation plan |
+| Out-of-DB APIs/messages | Independent sink evidence | Zero duplicate commands, notifications, or events |
+| Post-worker-kill and restart output | Verify real recovery | Matches clean baseline with zero lingering side effects |
 
-Ví dụ SQL truy tìm khóa nghiệp vụ ghi lặp trong một bảng kết quả **ghi lịch sử raw events** (điều chỉnh cho schema ứng dụng):
+Example SQL searching for duplicate business-key writes in a result table **storing raw event history** (adapt to your schema):
 
 ```sql
--- :businessDate là tham số bind, không phải giá trị string nối trực tiếp.
+-- :businessDate is a bind parameter, not raw string concatenation.
 SELECT transaction_id, COUNT(*) AS occurrences
 FROM settlement_events
 WHERE business_date = :businessDate
@@ -234,11 +234,11 @@ GROUP BY transaction_id
 HAVING COUNT(*) > 1;
 ```
 
-Truy vấn này chỉ kiểm tra duplicate trong bảng đang hỏi. Nếu writer là `UPSERT` không lưu lịch sử, cần đối soát từ audit log, idempotency ledger hoặc hệ thống downstream để biết từng side effect có được gọi nhiều lần. Tính đúng đắn vẫn cần kiểm tra missing keys và giá trị sai.
+This query checks duplicates only inside the queried table. If the writer performs an `UPSERT` without history, reconcile via audit logs, idempotency ledgers, or downstream systems to detect repeated invocations. Correctness still requires checking for missing keys and corrupted values.
 
-## 9. Truy vấn metadata để kiểm chứng retry và recovery
+## 9. Metadata Queries to Verify Retries and Recovery
 
-Với schema Spring Batch mặc định, ghi nhận **tất cả lần chạy liên quan đến cùng `JobInstance`**:
+With the standard Spring Batch schema, retrieve **all runs belonging to the same `JobInstance`**:
 
 ```sql
 SELECT
@@ -254,7 +254,7 @@ WHERE je.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY je.JOB_EXECUTION_ID;
 ```
 
-Theo dõi các step/partition trong một `JobExecution`:
+Inspect steps/partitions inside a `JobExecution`:
 
 ```sql
 SELECT
@@ -278,61 +278,61 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_NAME, se.STEP_EXECUTION_ID;
 ```
 
-Đây là SQL minh họa, dùng named parameters và prefix `BATCH_`. Nếu hệ thống dùng prefix khác, tên schema khác hoặc client không hỗ trợ named parameters, điều chỉnh cho phù hợp.
+This is illustrative SQL using named parameters and the `BATCH_` prefix. Adjust syntax if your system uses another table prefix, schema name, or positional bind parameters.
 
-**Cách đọc thận trọng:**
+**Read cautiously:**
 
-- `ROLLBACK_COUNT` tăng giúp định vị step gặp rollback; **không tương đương** chính xác với tổng số retry của tất cả item.
-- `READ_SKIP_COUNT`, `PROCESS_SKIP_COUNT`, `WRITE_SKIP_COUNT` phản ánh item bị skip tại các pha tương ứng; kết quả nghiệp vụ còn phải kiểm tra ngoài DB.
-- `EXIT_CODE` và `EXIT_MESSAGE` cùng log cho biết nguyên nhân lỗi; đôi khi message bị cắt ngắn, nên giữ trace gốc và correlation ID.
-- Kết quả SQL là **snapshot**, có thể thay đổi khi worker cập nhật transaction; tránh suy luận từ một lần đọc metadata.
-- Với partition, lọc đúng prefix/tên step của ứng dụng và `JOB_EXECUTION_ID`, tránh cộng nhầm các bước manager, step thường hoặc các lần restart khác nhau.
+- Elevated `ROLLBACK_COUNT` locates steps experiencing rollbacks; it **does not equal** the exact sum of item-level retries.
+- `READ_SKIP_COUNT`, `PROCESS_SKIP_COUNT`, and `WRITE_SKIP_COUNT` track items skipped in each phase; business outcomes still need verification outside the DB.
+- `EXIT_CODE`, `EXIT_MESSAGE`, and logs indicate root cause; messages can be truncated, so retain original stack traces and correlation IDs.
+- SQL results are a **point-in-time snapshot** that changes as workers commit; never draw final conclusions from a single metadata read.
+- For partitions, filter strictly by your application's step name/prefix and `JOB_EXECUTION_ID` so manager steps, regular steps, or separate restarts are not summed together by mistake.
 
-Trong dashboard, đo thêm retry attempts theo loại lỗi, số worker active, queue ready/unacked, tuổi message, thời gian mỗi chunk, DB pool pending, API 429/5xx, tỉ lệ rollback, các partition không tiến triển và khoảng cách đến SLA.
+On dashboards, also track retry attempts by error type, active worker count, queue ready/unacked depth, message age, chunk latency, pending DB pool connections, API 429/5xx rates, rollback rates, stalled partitions, and SLA headroom.
 
-## 10. Runbook vận hành khi retry đã hết hoặc job cần recovery
+## 10. Operational Runbook When Retries Exhaust or Jobs Need Recovery
 
-Runbook cần ngắn và dùng được khi trực ca. Quy trình tham chiếu:
+Runbooks should be concise and actionable on call. Reference workflow:
 
-1. **Xác định phạm vi:** job name, `JOB_INSTANCE_ID`, các `JOB_EXECUTION_ID`, identifying parameters, phiên bản ứng dụng, các step/partition lỗi và dữ liệu liên quan.
-2. **Bảo vệ dữ liệu:** nếu tồn tại nguy cơ side effect không idempotent, dừng việc tự động chạy lại theo cơ chế được phê duyệt; lưu trạng thái và bằng chứng trước khi thay đổi.
-3. **Phân loại lỗi:** transient, data, code/config, resource exhaustion hay không rõ kết quả side effect; xác nhận hệ thống đích đã nhận xử lý hay chưa.
-4. **Kiểm tra tình trạng hiện tại:** `BatchStatus`/exit message, worker/broker health, DB/API availability, backlog, rollback/retry, throughput và input snapshot.
-5. **Chọn cơ chế phục hồi:** retry tại runtime nếu policy còn hiệu lực; sửa điều kiện hạ tầng rồi restart nếu execution đủ điều kiện; hoặc quy trình bù trừ khi có side effect/partial commit cần xử lý nghiệp vụ.
-6. **Thực hiện qua entrypoint chính thức:** JobOperator/JobLauncher hoặc orchestration do ứng dụng cung cấp, với tham số và quyền hạn đã kiểm chứng; tránh khởi chạy nhiều bản sao của cùng công việc.
-7. **Theo dõi tiến độ sau recovery:** so sánh `StepExecution` cũ và mới, xem partition đã hoàn tất, thời gian chờ, throughput và lỗi mới; xác định có stuck partition hoặc retry storm không.
-8. **Đối soát đầu ra:** tập business keys, checksum/tổng nghiệp vụ, side effects ngoài transaction, số item skip/quarantine. Chỉ đóng sự cố khi tiêu chí dữ liệu đạt.
-9. **Ghi chép và cập nhật runbook:** thời gian phát hiện, nguyên nhân, số lần restart, cách giảm tác động và hành động phòng ngừa.
+1. **Define scope:** job name, `JOB_INSTANCE_ID`, related `JOB_EXECUTION_ID`s, identifying parameters, app version, failed steps/partitions, and affected data.
+2. **Protect data:** if non-idempotent side effects are at risk, pause auto-retries via approved controls; preserve state and evidence before altering anything.
+3. **Classify failure:** transient, data, code/config, resource exhaustion, or ambiguous side effect; confirm whether the target system processed the request.
+4. **Assess current state:** `BatchStatus`/exit message, worker/broker health, DB/API availability, backlog, rollbacks/retries, throughput, and input snapshot.
+5. **Select recovery path:** runtime retry if policy remains valid; fix infrastructure then restart if the execution qualifies; or run compensation when partial commits or side effects need business remediation.
+6. **Execute through official entrypoints:** `JobOperator`/`JobLauncher` or the application's supported orchestrator, with verified parameters and permissions; avoid launching duplicate copies of the same work.
+7. **Monitor recovery progress:** compare old and new `StepExecution` records, completed partitions, wait times, throughput, and new errors; watch for stuck partitions or retry storms.
+8. **Reconcile output:** business key sets, checksums/totals, out-of-transaction side effects, and skipped/quarantined items. Close the incident only after data criteria pass.
+9. **Document and update runbook:** detection time, root cause, restart count, mitigation steps, and preventive actions.
 
-Các cảnh báo cần người trực ca chú ý: retry lặp dài mà throughput không tăng, rollback tăng cùng lúc DB pool pending cao, worker chết rồi message redelivery dồn dập, hoặc job `COMPLETED` nhưng đối soát dữ liệu sai.
+On-call alerts worth watching: sustained retries with flat throughput, rising rollbacks alongside high pending DB pool waits, worker crashes followed by surging message redeliveries, or `COMPLETED` jobs failing data reconciliation.
 
-## 11. Mẫu phiếu nghiệm thu production có thể dùng ngay
+## 11. Ready-to-Use Production Sign-Off Template
 
-Đối với mỗi dòng, ghi `PASS`, `FAIL`, `N/A` hoặc `PENDING`; `N/A` phải có lý do kỹ thuật và phạm vi áp dụng. **Không đánh dấu PASS nếu chưa có bằng chứng**.
+For each row, mark `PASS`, `FAIL`, `N/A`, or `PENDING`; `N/A` requires a technical justification and scope. **Never mark `PASS` without evidence**.
 
-| Mã | Kiểm tra bắt buộc | Bằng chứng cần lưu | Kết quả |
+| Code | Mandatory Check | Evidence to Retain | Result |
 | --- | --- | --- | --- |
-| R01 | Exception được phân loại retry/skip/fail | Danh mục exception + config version | `[ ]` |
-| R02 | Retry limit và backoff có giới hạn | Log/metrics tiêm lỗi vượt giới hạn | `[ ]` |
-| R03 | Không retry lỗi vĩnh viễn | Test invalid record, lỗi cấu hình | `[ ]` |
-| R04 | Skip policy đúng nghiệp vụ và có audit | Item IDs skip, giới hạn skip, reconciliation | `[ ]` |
-| R05 | Rollback đúng tại read/process/write boundary | Kết quả F03–F04, DB state | `[ ]` |
-| R06 | Reader checkpoint và restart đúng | `ExecutionContext` + test restart | `[ ]` |
-| R07 | Idempotency end-to-end | Duplicate delivery/commit-before-reply test | `[ ]` |
-| R08 | Worker kill / partition restart an toàn | F05/F09, kết quả theo partition | `[ ]` |
-| R09 | Broker outage/redelivery đã thử (nếu dùng) | F06–F08, queue/ack/DLQ metrics | `[ ]` |
-| R10 | Không gây cạn DB/API khi retry đồng thời | Load test, pool, 429/5xx, backpressure | `[ ]` |
-| R11 | Job restart đúng instance/parameter | `JOB_INSTANCE_ID` và các `JOB_EXECUTION_ID` | `[ ]` |
-| R12 | Kết quả sau restart được đối soát | Missing/duplicate/value checks | `[ ]` |
-| R13 | Cảnh báo, dashboard và người trực ca rõ | Link dashboard, routing alert, owner | `[ ]` |
-| R14 | Runbook stop/restart/compensation đã diễn tập | Biên bản diễn tập, mốc thời gian | `[ ]` |
-| R15 | Rollback deployment và tương thích worker | Artifact/version matrix + thử khôi phục | `[ ]` |
+| R01 | Exceptions classified into retry/skip/fail | Exception catalog + config version | `[ ]` |
+| R02 | Retry limits and backoff bounded | Fault-injection logs/metrics past limit | `[ ]` |
+| R03 | Permanent errors never retried | Invalid record and config error tests | `[ ]` |
+| R04 | Skip policy business-valid and audited | Skipped item IDs, skip caps, reconciliation | `[ ]` |
+| R05 | Rollbacks clean at read/process/write boundaries | F03–F04 results, DB state | `[ ]` |
+| R06 | Reader checkpoints and restarts accurate | `ExecutionContext` + restart test | `[ ]` |
+| R07 | End-to-end idempotency | Duplicate delivery / commit-before-reply test | `[ ]` |
+| R08 | Worker kill / partition restart safe | F05/F09, per-partition results | `[ ]` |
+| R09 | Broker outage/redelivery tested (if used) | F06–F08, queue/ACK/DLQ metrics | `[ ]` |
+| R10 | Concurrent retries do not exhaust DB/API | Load test, pool waits, 429/5xx, backpressure | `[ ]` |
+| R11 | Job restarts preserve instance/parameters | `JOB_INSTANCE_ID` and `JOB_EXECUTION_ID` history | `[ ]` |
+| R12 | Post-restart outputs reconciled | Missing/duplicate/value checks | `[ ]` |
+| R13 | Alerts, dashboards, and on-call owner defined | Dashboard links, alert routing, owner | `[ ]` |
+| R14 | Stop/restart/compensation runbook rehearsed | Drill log and timestamps | `[ ]` |
+| R15 | Deployment rollback and worker compatibility | Artifact/version matrix + recovery test | `[ ]` |
 
-Mẫu record chi tiết cho một case:
+Detailed evidence record example for one case:
 
 ```yaml
 caseId: F06
-scenario: "Worker commit thành công nhưng manager không nhận reply"
+scenario: "Worker commits successfully but manager misses the reply"
 build: "release-candidate-42"
 configuration:
   chunkSize: 200
@@ -351,55 +351,55 @@ result: PASS
 owner: "batch-platform"
 ```
 
-Các giá trị trên chỉ để minh họa cách lưu bằng chứng. `PASS` phải dựa trên kết quả kiểm thử thật, không được suy ra từ mẫu.
+These values only illustrate how to record evidence. `PASS` must come from real test results, never inferred from the template.
 
-### Gate để quyết định phát hành
+### Release Decision Gate
 
-| Kết quả | Quyết định | Ví dụ |
+| Outcome | Decision | Example |
 | --- | --- | --- |
-| **PASS** | Có thể tiếp tục quy trình release | Tất cả kiểm tra bắt buộc áp dụng được đã có bằng chứng đạt |
-| **FAIL / BLOCK RELEASE** | Cần sửa, kiểm thử lại trước release | Restart có thể tạo double charge; thất lạc dữ liệu khi worker kill; retry vô hạn |
-| **PENDING** | Chưa có đủ bằng chứng để phê duyệt theo checklist | Chưa tiêm lỗi sau commit, chưa đối soát tập khóa |
-| **N/A có lý do** | Không áp dụng cho kiến trúc cụ thể | Không có broker nên thử redelivery qua broker không áp dụng |
+| **PASS** | Cleared to proceed with release | All applicable mandatory checks have passing evidence |
+| **FAIL / BLOCK RELEASE** | Must fix and re-test before release | Restart can double-charge; data lost on worker kill; infinite retries |
+| **PENDING** | Insufficient evidence for checklist approval | Post-commit fault not injected yet; key set not reconciled |
+| **N/A with justification** | Does not apply to this architecture | No broker used, so broker redelivery test does not apply |
 
-Không sử dụng `N/A` để bỏ qua kiểm thử side effects chỉ vì “job hiện chưa từng lỗi”. Những failure mode có tác động dữ liệu lớn phải được chứng minh an toàn trước khi scale lên production.
+Never use `N/A` to skip testing side effects simply because "the job has never failed yet". High-impact data failure modes must be proven safe before scaling to production.
 
-## 12. Tình huống thực tế: retry storm sau khi tăng số partition
+## 12. Real-World Scenario: Retry Storm After Increasing Partitions
 
-**Bối cảnh giả định:** job tổng hợp 8 triệu giao dịch, chia 16 partition và dùng 8 worker. Sau khi tăng lên 16 worker, DB connection pool giữ nguyên và bắt đầu xảy ra timeout. Writer có retry limit nhưng không có backoff phù hợp. Mỗi worker liên tục thử lại trong lúc DB đã cạn connection, khiến throughput giảm và `ROLLBACK_COUNT` tăng.
+**Hypothetical context:** a job aggregating 8 million transactions uses 16 partitions and 8 workers. After scaling to 16 workers, the DB connection pool remains unchanged and timeouts begin. The writer has a retry limit without proper backoff. Every worker keeps retrying while the DB pool is exhausted, dropping throughput and spiking `ROLLBACK_COUNT`.
 
-Quan sát được (số liệu giả định):
+Observed metrics (illustrative numbers):
 
-| Chỉ số | Trước tăng concurrency | Sau tăng concurrency |
+| Metric | Before Scaling Concurrency | After Scaling Concurrency |
 | --- | ---: | ---: |
-| Worker active | 8 | 16 |
-| Throughput hoàn tất | 2.000 item/s | 1.100 item/s |
-| DB connection chờ | Thấp | Tăng liên tục |
-| Timeout trong writer | Hiếm | Tăng mạnh |
-| Rollback/5 phút | 6 | 270 |
-| Thời gian chờ queue | Ổn định | Tăng |
+| Active workers | 8 | 16 |
+| Completion throughput | 2,000 items/s | 1,100 items/s |
+| Pending DB connections | Low | Rising continuously |
+| Writer timeouts | Rare | Spiking sharply |
+| Rollbacks / 5 min | 6 | 270 |
+| Queue wait time | Stable | Rising |
 
-**Chẩn đoán sơ bộ:** concurrency cao hơn đã làm tranh chấp tài nguyên và retry đồng thời tạo thêm áp lực. Cần kiểm chứng bằng metrics DB pool, lock wait, thời điểm thay đổi cấu hình, exception và log retry; không kết luận chỉ từ việc `ROLLBACK_COUNT` tăng.
+**Preliminary diagnosis:** higher concurrency increased resource contention, and concurrent retries amplified pressure. Verify using DB pool metrics, lock waits, config change timestamps, exceptions, and retry logs; do not diagnose solely from rising `ROLLBACK_COUNT`.
 
-**Phục hồi:** giảm concurrency về ngưỡng đã đo an toàn, giới hạn retry và bổ sung backoff, theo dõi DB hồi phục rồi restart các execution có thể restart theo runbook. Sau đó so sánh output theo business key với snapshot nguồn, xác nhận các partition đã hoàn tất không bị xử lý trùng trong lần restart.
+**Recovery:** lower concurrency back to the measured safe threshold, bound retries and add backoff, wait for DB recovery, then restart eligible executions per runbook. Afterward, reconcile outputs by business key against the source snapshot to confirm completed partitions were not double-processed during restart.
 
-**Bài học:** retry là biện pháp chịu lỗi, nhưng nếu không tính vào ngân sách tài nguyên thì có thể **khuếch đại sự cố**. Checklist production phải chứng minh cả tính đúng đắn sau retry lẫn throughput và headroom khi lỗi xảy ra hàng loạt.
+**Lesson:** retry is a fault-tolerance mechanism, yet without accounting for resource budgets it can **amplify an outage**. Production checklists must prove both correctness after retries and throughput/headroom under widespread failures.
 
-## 13. Bài thực hành tự đánh giá
+## 13. Self-Assessment Exercise
 
-Giả sử job `dailySettlement` dùng remote partitioning và có 12 partition. Tại thời điểm lỗi, 7 partition `COMPLETED`, 3 partition `FAILED`, 2 partition đang `STARTED`. Broker ghi nhận một số message redelivery; writer đã gọi API thanh toán nhưng có lỗi timeout trước khi nhận phản hồi. Một người đề xuất chỉ cần tăng retry limit từ 3 lên 30 và restart bằng `run.id` mới.
+Suppose the `dailySettlement` job uses remote partitioning with 12 partitions. At failure time, 7 partitions are `COMPLETED`, 3 are `FAILED`, and 2 are still `STARTED`. The broker logs several message redeliveries; the writer called a payment API and hit timeouts before receiving responses. Someone proposes simply raising the retry limit from 3 to 30 and restarting with a new `run.id`.
 
-Hãy trả lời:
+Answer these questions:
 
-1. Vì sao việc tăng retry limit lên 30 có thể làm tình hình tệ hơn? Những metrics nào cần đối chiếu?
-2. Vì sao timeout API có thể là **kết quả không xác định** thay vì “API chưa thực hiện thanh toán”?
-3. Nếu thay identifying `run.id`, điều gì xảy ra với `JobInstance` và kế hoạch restart?
-4. Cần kiểm tra trạng thái, checkpoint và ownership của những partition nào trước khi restart?
-5. Bạn sẽ đối soát dữ liệu và side effects ra sao để chứng minh không có double charge?
-6. Những test F01–F12 nào phải được coi là chặn release cho mô hình này và vì sao?
+1. Why could raising the retry limit to 30 make things worse? Which metrics should you inspect?
+2. Why might an API timeout represent an **indeterminate outcome** rather than "the API did not process the payment"?
+3. If you change the identifying `run.id`, what happens to `JobInstance` and the restart plan?
+4. Which partitions' statuses, checkpoints, and ownership must be verified before restarting?
+5. How would you reconcile data and side effects to prove zero double charges occurred?
+6. Which tests from F01–F12 must be treated as release blockers for this model, and why?
 
-**Gợi ý đối chiếu:** kiểm tra retry storm, rate limit, pool pending và throughput trước khi thay policy; xác minh giao dịch bên API bằng business idempotency key hoặc endpoint tra cứu kết quả; restart dựa trên cùng identifying parameters và cơ chế chính thức thay vì tạo job instance mới; xem cả 12 partition cùng tình trạng dispatch/worker và trạng thái execution; đối soát nghiệp vụ độc lập với trạng thái `COMPLETED`; đặc biệt cần mô phỏng worker chết, message redelivery và commit-but-no-reply.
+**Comparison hints:** check for retry storms, rate limits, pending pool waits, and throughput before altering retry policies; verify API outcomes using business idempotency keys or status-lookup endpoints; restart using the exact identifying parameters and official entrypoints instead of spawning a new job instance; inspect all 12 partitions along with dispatch/worker status and execution state; reconcile business data independently of `COMPLETED`; and specifically simulate worker kills, message redeliveries, and commit-but-no-reply failures.
 
 ---
 
-**Điểm cốt lõi:** checklist **“Đã kiểm tra retry và recovery”** chỉ thực sự đạt khi **retry hữu hạn và đúng loại lỗi, rollback/checkpoint nhất quán, restart đúng job instance, redelivery không nhân đôi side effect, hệ thống có thể phục hồi trong ngân sách tài nguyên và kết quả đầu ra được đối soát**. Với Spring Batch mở rộng qua nhiều thread hoặc worker, bằng chứng từ failure test và kiểm tra dữ liệu quan trọng hơn một lần job chạy thành công.
+**Core takeaway:** the **"Retry and recovery verified"** checklist item is truly satisfied only when **retries are bounded and properly classified, rollbacks/checkpoints stay consistent, restarts target the right job instance, redeliveries never duplicate side effects, recovery fits within resource budgets, and outputs are reconciled**. In Spring Batch scaled across multiple threads or workers, evidence from failure testing and data verification matters far more than a single happy-path completion.

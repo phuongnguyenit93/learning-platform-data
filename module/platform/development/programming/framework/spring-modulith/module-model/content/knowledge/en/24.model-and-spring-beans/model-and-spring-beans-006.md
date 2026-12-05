@@ -1,39 +1,39 @@
-# Event listener tạo required interface
+# Event Listeners Create Required Interfaces
 
-## Required interface trong mô hình module
+## Required Interfaces in the Module Model
 
-Spring Modulith mô hình hóa mỗi application module qua ba phần: API mà module cung cấp, phần triển khai nội bộ và những hợp đồng mà module cần từ module khác. Phần thứ ba được gọi là *required interface*.
+Spring Modulith models each application module through three parts: the API the module provides, the internal implementation, and the contracts the module needs from other modules. The third part is called the *required interface*.
 
-Required interface là khái niệm trong mô hình kiến trúc. Nó không có nghĩa Spring Modulith tự sinh một Java interface mới. Nó mô tả các phụ thuộc mà một module cần để thực hiện công việc, chẳng hạn:
+A required interface is a concept in the architectural model. It does not mean Spring Modulith automatically generates a new Java interface. It describes the dependencies a module needs to perform its work, such as:
 
-- Spring bean mà module gọi thông qua constructor hoặc field injection.
-- Application event mà module đăng ký listener để nhận.
-- Configuration properties được module khác công bố.
+- Spring beans the module invokes via constructor or field injection.
+- Application events for which the module registers listeners.
+- Configuration properties published by other modules.
 
-Với giao tiếp qua event, module phát event cung cấp một hợp đồng; module có listener cho event đó cần hợp đồng ấy. Vì vậy, listener tạo ra một quan hệ phụ thuộc trong mô hình module, dù module phát event không gọi trực tiếp bean listener.
+With event-based communication, the module publishing an event provides a contract; the module with a listener for that event requires that contract. Therefore, a listener creates a dependency relationship in the module model, even though the publishing module does not directly call the listener bean.
 
-## Event listener tạo ra quan hệ phụ thuộc như thế nào?
+## How Does an Event Listener Create a Dependency Relationship?
 
-Giả sử ứng dụng có hai module:
+Suppose an application has two modules:
 
-- **orders** quản lý đơn hàng và phát **OrderCompleted** khi đơn hàng hoàn tất.
-- **inventory** lắng nghe **OrderCompleted** để cập nhật tồn kho.
+- **orders** manages orders and publishes **OrderCompleted** when an order is completed.
+- **inventory** listens to **OrderCompleted** to update inventory stock.
 
-Luồng tương tác diễn ra như sau:
+The interaction flow proceeds as follows:
 
 ~~~mermaid
 flowchart LR
-    O["orders<br/>phát OrderCompleted"] -->|"Application event"| L["inventory<br/>listener nhận event"]
-    L -. "required interface:<br/>inventory cần event của orders" .-> O
+    O["orders<br/>publishes OrderCompleted"] -->|"Application event"| L["inventory<br/>listener receives event"]
+    L -. "required interface:<br/>inventory needs orders event" .-> O
 ~~~
 
-Mũi tên liền biểu diễn luồng event lúc chạy. Mũi tên nét đứt biểu diễn hướng phụ thuộc trong mô hình kiến trúc: **inventory** phụ thuộc vào hợp đồng event do **orders** cung cấp.
+The solid arrow represents the runtime event flow. The dashed arrow represents the dependency direction in the architectural model: **inventory** depends on the event contract provided by **orders**.
 
-Hướng phụ thuộc này rất quan trọng. **orders** không cần biết module nào sẽ xử lý **OrderCompleted**. Khi một module mới đăng ký listener, module phát event không phải sửa mã nguồn để gọi module mới. Tuy vậy, mô hình kiến trúc vẫn ghi nhận rằng module nhận event cần biết kiểu event được công bố.
+This dependency direction is critical. **orders** does not need to know which module will handle **OrderCompleted**. When a new module registers a listener, the publishing module does not have to modify its source code to call the new module. Nevertheless, the architectural model still records that the receiving module must know the published event type.
 
-## Ví dụ với @ApplicationModuleListener
+## Example with @ApplicationModuleListener
 
-Giả sử package gốc của ứng dụng là **com.acme.shop**:
+Suppose the application's root package is **com.acme.shop**:
 
 ~~~text
 com.acme.shop
@@ -45,11 +45,11 @@ com.acme.shop
     └── InventoryOrderCompletedListener.java
 ~~~
 
-Trong ví dụ này, **OrderCompleted** nằm ngay trong package gốc của module **orders**. Package gốc là API mặc định của module, vì vậy module khác có thể tham chiếu kiểu event công khai này.
+In this example, **OrderCompleted** resides directly in the root package of the **orders** module. The root package is the module's default API, so other modules can reference this public event type.
 
-### Module phát event
+### Publishing Module
 
-Khai báo event như một kiểu dữ liệu công khai:
+Declare the event as a public data type:
 
 ~~~java
 package com.acme.shop.orders;
@@ -59,7 +59,7 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId) {}
 ~~~
 
-**OrderManagement** phát event sau khi hoàn tất thay đổi nghiệp vụ:
+**OrderManagement** publishes the event after completing the business state change:
 
 ~~~java
 package com.acme.shop.orders;
@@ -81,18 +81,18 @@ public class OrderManagement {
 
     @Transactional
     public void complete(UUID orderId) {
-        // Thực hiện chuyển trạng thái đơn hàng sang COMPLETED.
+        // Perform the order status transition to COMPLETED.
 
         events.publishEvent(new OrderCompleted(orderId));
     }
 }
 ~~~
 
-**ApplicationEventPublisher** là cơ chế phát event của Spring Framework. Module **orders** chỉ công bố sự kiện nghiệp vụ sau khi thực hiện thay đổi trạng thái cần thiết. Nó không cần tham chiếu đến **InventoryOrderCompletedListener**.
+**ApplicationEventPublisher** is Spring Framework's event publishing mechanism. The **orders** module simply publishes the business event after performing the required state change. It does not need to reference **InventoryOrderCompletedListener**.
 
-### Module nhận event
+### Receiving Module
 
-Module **inventory** đăng ký listener:
+The **inventory** module registers a listener:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -106,22 +106,22 @@ class InventoryOrderCompletedListener {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật tồn kho dựa trên đơn hàng đã hoàn tất.
+        // Update inventory stock based on the completed order.
     }
 }
 ~~~
 
-Kiểu tham số **OrderCompleted** cho biết listener nhận event do module **orders** công bố. Spring Modulith có thể dùng quan hệ này để xác định module **inventory** cần hợp đồng event của **orders**.
+The **OrderCompleted** parameter type indicates that the listener receives events published by the **orders** module. Spring Modulith can use this relationship to determine that the **inventory** module requires the event contract of **orders**.
 
-**@ApplicationModuleListener** là cách khai báo listener được Spring Modulith khuyến nghị cho tích hợp giữa các module. Annotation này kết hợp xử lý event sau khi transaction phát event commit, chạy bất đồng bộ và thực hiện listener trong transaction riêng (**REQUIRES_NEW**). Nhờ vậy, công việc của listener được tách khỏi transaction nghiệp vụ ban đầu.
+**@ApplicationModuleListener** is Spring Modulith's recommended way to declare listeners for cross-module integration. This annotation combines handling the event after the publishing transaction commits, executing asynchronously, and running the listener in a separate transaction (**REQUIRES_NEW**). As a result, the listener's work is decoupled from the initial business transaction.
 
-Nếu cần xử lý đồng bộ hoặc có semantics transaction khác, hãy chọn cơ chế listener của Spring phù hợp với yêu cầu. Dù chọn annotation nào, kiểu event vẫn là hợp đồng mà module nhận phải sử dụng.
+If synchronous processing or different transaction semantics are needed, choose the Spring listener mechanism suited to the requirements. Regardless of the annotation chosen, the event type remains the contract that the receiving module must use.
 
-## Required interface khác với lời gọi Spring bean
+## Required Interfaces Differ from Spring Bean Calls
 
-Có hai cách phổ biến để module **inventory** sử dụng chức năng của **orders**.
+There are two common ways for the **inventory** module to use functionality from **orders**.
 
-**Gọi trực tiếp Spring bean:** **inventory** inject một bean công khai của **orders**. Mô hình ghi nhận phụ thuộc qua kiểu bean mà module sử dụng.
+**Direct Spring bean call:** **inventory** injects a public bean from **orders**. The model records the dependency via the bean type the module uses.
 
 ~~~java
 @Component
@@ -135,7 +135,7 @@ class InventoryService {
 }
 ~~~
 
-**Nhận application event:** **inventory** khai báo listener nhận **OrderCompleted**. Mô hình ghi nhận phụ thuộc qua kiểu event mà listener xử lý.
+**Receiving application events:** **inventory** declares a listener receiving **OrderCompleted**. The model records the dependency via the event type the listener handles.
 
 ~~~java
 @Component
@@ -143,32 +143,32 @@ class InventoryOrderCompletedListener {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Xử lý event.
+        // Handle event.
     }
 }
 ~~~
 
-Cả hai đều tạo ra required interface của **inventory**, nhưng biểu đạt hai hình thức tương tác khác nhau:
+Both create a required interface for **inventory**, yet express two different forms of interaction:
 
-| Hình thức | Hợp đồng mà module cần | Quan hệ lúc chạy |
+| Form | Contract the module requires | Runtime relationship |
 |---|---|---|
-| Spring bean dependency | Kiểu bean/API của module cung cấp | Module tiêu thụ gọi bean |
-| Event listener | Kiểu application event được công bố | Module phát event, listener nhận event |
+| Spring bean dependency | Bean/API type of the providing module | Consuming module calls the bean |
+| Event listener | Published application event type | Publishing module emits event, listener receives event |
 
-Với lời gọi bean, module tiêu thụ thường biết trực tiếp thành phần cung cấp chức năng. Với event, module phát sự kiện không cần biết danh sách consumer. Điều này giúp giảm liên kết trực tiếp và hỗ trợ mở rộng thêm consumer.
+With a bean call, the consuming module usually knows the component providing the functionality directly. With events, the publishing module does not need to know the list of consumers. This reduces direct coupling and makes it easier to add more consumers.
 
-## Công bố event qua named interface
+## Publishing Events via Named Interfaces
 
-Khi số lượng kiểu trong module tăng lên, nhóm phát triển có thể đặt event vào package riêng để phân biệt hợp đồng tích hợp với phần triển khai. Package đó cần được công bố bằng named interface nếu module khác phải tham chiếu đến các kiểu bên trong.
+As the number of types in a module grows, the development team may place events in a separate package to distinguish integration contracts from implementation. That package must be published with a named interface if other modules need to reference the types inside it.
 
-Ví dụ, chuyển event sang **com.acme.shop.orders.events**:
+For example, move the event to **com.acme.shop.orders.events**:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ~~~
 
-Kiểu event nằm trong package này:
+The event type resides in this package:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -178,7 +178,7 @@ import java.util.UUID;
 public record OrderCompleted(UUID orderId) {}
 ~~~
 
-Listener của **inventory** import kiểu từ named interface:
+The **inventory** listener imports the type from the named interface:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -192,12 +192,12 @@ class InventoryOrderCompletedListener {
 
     @ApplicationModuleListener
     void on(OrderCompleted event) {
-        // Cập nhật tồn kho.
+        // Update inventory stock.
     }
 }
 ~~~
 
-Nếu module **inventory** khai báo rõ các phụ thuộc được phép, có thể giới hạn nó vào named interface **events** của **orders**:
+If the **inventory** module explicitly declares allowed dependencies, it can be restricted to the **events** named interface of **orders**:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -206,13 +206,13 @@ Nếu module **inventory** khai báo rõ các phụ thuộc được phép, có 
 package com.acme.shop.inventory;
 ~~~
 
-Cú pháp **orders::events** chỉ rõ module đích và named interface được phép sử dụng. Cách khai báo này giúp consumer truy cập hợp đồng event mà không cần mở toàn bộ package triển khai của **orders**.
+The **orders::events** syntax specifies the exact target module and named interface allowed for use. This declaration lets consumers access the event contract without opening all implementation packages of **orders**.
 
-Nếu không khai báo **allowedDependencies** tường minh, Spring Modulith vẫn áp dụng quy tắc hiển thị mặc định của module. Dù sử dụng cách nào, kiểu event được tham chiếu phải nằm trong phần API mà module nguồn công bố.
+If **allowedDependencies** is not explicitly declared, Spring Modulith still applies the module's default visibility rules. Either way, the referenced event type must reside within the API published by the source module.
 
-## Kiểm chứng required interface được tạo từ listener
+## Verifying Required Interfaces Created from Listeners
 
-Có thể kiểm tra cấu trúc module bằng **ApplicationModules.verify()**:
+Module structure can be checked using **ApplicationModules.verify()**:
 
 ~~~java
 package com.acme.shop;
@@ -229,48 +229,48 @@ class ModularityTests {
 }
 ~~~
 
-Khi kiểm chứng, Spring Modulith phân tích cấu trúc package và các quan hệ phụ thuộc thể hiện trong mã nguồn, bao gồm những event type mà module có listener xử lý. Một số vấn đề có thể được phát hiện:
+During verification, Spring Modulith analyzes the package structure and dependency relationships expressed in the source code, including the event types handled by module listeners. Several issues can be detected:
 
-- Listener tham chiếu event type thuộc package nội bộ của module khác.
-- Module tiêu thụ sử dụng event contract không được module nguồn công bố.
-- Phụ thuộc event không phù hợp với danh sách **allowedDependencies** đã khai báo.
-- Việc tổ chức package khiến kiểu event không thuộc module mà nhóm phát triển dự định.
+- A listener references an event type belonging to another module's internal package.
+- A consuming module uses an event contract not published by the source module.
+- An event dependency does not match the declared **allowedDependencies** list.
+- Package organization causes the event type to belong to a different module than the development team intended.
 
-Nếu listener không biên dịch được vì không truy cập được kiểu event, hãy kiểm tra package và quyền truy cập Java trước. Nếu mã nguồn biên dịch nhưng kiểm chứng kiến trúc thất bại, hãy đọc thông báo để xác định module nguồn, module tiêu thụ và named interface liên quan.
+If a listener fails to compile because the event type is inaccessible, check the package and Java visibility first. If the code compiles but architectural verification fails, read the message to identify the source module, consuming module, and involved named interface.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-**Cho rằng listener làm module phát event phụ thuộc vào consumer.** Quan hệ required interface đi từ module có listener đến module sở hữu event type. Module phát event không cần biết consumer.
+**Assuming listeners make the publishing module depend on consumers.** The required interface relationship goes from the module with the listener to the module owning the event type. The publishing module does not need to know consumers.
 
-**Cho rằng required interface là một Java interface được sinh tự động.** Đây là mô tả hợp đồng phụ thuộc trong mô hình module. Kiểu event vẫn là class hoặc record do ứng dụng định nghĩa.
+**Assuming a required interface is an auto-generated Java interface.** It is a description of dependency contracts in the module model. The event type remains a class or record defined by the application.
 
-**Đặt event trong package nội bộ rồi mong module khác sử dụng được.** Nếu event là hợp đồng tích hợp, hãy đặt nó ở package API mặc định hoặc công bố package riêng bằng **@NamedInterface**.
+**Placing an event in an internal package and expecting other modules to use it.** If an event is an integration contract, place it in the default API package or publish a separate package with **@NamedInterface**.
 
-**Cho rằng dùng event thì không còn phụ thuộc kiến trúc.** Event giảm liên kết trực tiếp lúc chạy, nhưng consumer vẫn phụ thuộc vào cấu trúc và ý nghĩa của event type. Thay đổi event contract vẫn có thể ảnh hưởng đến consumer.
+**Assuming using events eliminates architectural dependencies.** Events reduce direct runtime coupling, but consumers still depend on the structure and meaning of the event type. Changes to the event contract can still affect consumers.
 
-**Dùng event cho mọi lời gọi.** Nếu caller cần kết quả ngay để tiếp tục quyết định nghiệp vụ, một API truy vấn hoặc lời gọi service có thể phù hợp hơn. Event thích hợp khi module muốn công bố một sự kiện đã xảy ra để các module quan tâm tự xử lý.
+**Using events for every call.** If the caller needs an immediate result to proceed with a business decision, a query API or service call may be more appropriate. Events are suited when a module wants to announce something that has happened for interested modules to process independently.
 
-**Nhầm lẫn mô hình phụ thuộc với bảo đảm xử lý event thành công.** Việc Spring Modulith nhận diện required interface không tự bảo đảm listener hoàn tất thành công. Với yêu cầu độ tin cậy cao, cần xem xét Event Publication Registry để theo dõi publication và hỗ trợ xử lý lại khi listener thất bại.
+**Confusing the dependency model with a guarantee of successful event processing.** Spring Modulith recognizing a required interface does not by itself guarantee the listener completes successfully. For high reliability requirements, consider the Event Publication Registry to track publications and support retries when a listener fails.
 
-## Bài tập vận dụng
+## Practice Exercise
 
-Một hệ thống bán hàng có ba module: **orders**, **inventory** và **notifications**. Khi đơn hàng hoàn tất, **orders** phát **OrderCompleted**; **inventory** cập nhật tồn kho và **notifications** gửi email cho khách hàng.
+A shop system has three modules: **orders**, **inventory**, and **notifications**. When an order completes, **orders** publishes **OrderCompleted**; **inventory** updates stock and **notifications** sends an email to the customer.
 
-Hãy xác định:
+Identify:
 
-1. Module nào cung cấp event contract?
-2. Những module nào có required interface phụ thuộc vào event của **orders**?
-3. Hướng phụ thuộc trong mô hình đi từ module phát event đến listener hay từ listener đến module sở hữu event?
-4. Nếu **OrderCompleted** được chuyển vào package **orders.events**, cần khai báo gì để consumer được phép sử dụng kiểu event?
-5. Khi thêm module **notifications**, có cần sửa **OrderManagement** để gọi trực tiếp module mới không?
+1. Which module provides the event contract?
+2. Which modules have a required interface depending on the **orders** event?
+3. Does the dependency direction in the model go from the publishing module to the listener, or from the listener to the module owning the event?
+4. If **OrderCompleted** is moved to the **orders.events** package, what must be declared so consumers are allowed to use the event type?
+5. When adding the **notifications** module, do you need to modify **OrderManagement** to call the new module directly?
 
-Kết quả mong đợi: **orders** cung cấp event contract; **inventory** và **notifications** đều có required interface tham chiếu đến event đó. Hướng phụ thuộc kiến trúc đi từ mỗi consumer về **orders**. Nếu event nằm trong package riêng, công bố package bằng named interface và chỉ cấp quyền phụ thuộc cần thiết. **OrderManagement** tiếp tục phát event mà không cần biết các consumer.
+Expected outcome: **orders** provides the event contract; **inventory** and **notifications** both have required interfaces referencing that event. The architectural dependency direction runs from each consumer to **orders**. If the event sits in a dedicated package, publish the package with a named interface and grant only the needed dependency permission. **OrderManagement** continues publishing events without needing to know its consumers.
 
-## Tiêu chí hoàn tất
+## Completion Criteria
 
-Bạn đã nắm được chủ đề khi có thể giải thích vì sao một event listener tạo required interface, xác định đúng hướng phụ thuộc giữa module phát event và module nhận event, tổ chức event type trong API công khai hoặc named interface, và dùng **ApplicationModules.verify()** để kiểm tra hợp đồng đó.
+You have mastered this topic when you can explain why an event listener creates a required interface, accurately determine the dependency direction between the publishing module and receiving module, organize event types in a public API or named interface, and use **ApplicationModules.verify()** to check that contract.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

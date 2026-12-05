@@ -1,33 +1,33 @@
-# Thiết lập defaultSystem, defaultUser và defaultOptions
+# Configuring defaultSystem, defaultUser, and defaultOptions
 
-`ChatClient` cho phép cấu hình các giá trị mặc định ngay khi xây dựng client. Ba thiết lập `defaultSystem`, `defaultUser` và `defaultOptions` giúp ứng dụng dùng lại chỉ dẫn chung, tác vụ mặc định và tham số sinh cho nhiều lần gọi. Nhờ vậy, code nghiệp vụ không phải lặp lại cùng một system message hoặc cùng một cấu hình model ở mọi request.
+`ChatClient` lets you configure default values right when building the client. The three settings `defaultSystem`, `defaultUser`, and `defaultOptions` help applications reuse shared instructions, a default task, and generation parameters across multiple invocations. As a result, business code does not have to repeat the same system message or model configuration on every request.
 
-Trong Spring AI, các giá trị mặc định được thiết lập trên `ChatClient.Builder`, sau đó được đóng gói vào một `ChatClient`. Khi gọi client, ứng dụng có thể dùng các giá trị mặc định hoặc cung cấp nội dung và tùy chọn riêng cho request. Cần hiểu rõ ranh giới này để tránh đưa dữ liệu của request vào cấu hình dùng chung hoặc vô tình áp dụng sai model options.
+In Spring AI, defaults are configured on `ChatClient.Builder` and then packaged into a `ChatClient`. When calling the client, the application can rely on those defaults or supply request-specific content and options. Understanding this boundary prevents leaking request data into shared configuration or accidentally applying wrong model options.
 
-Các ví dụ dưới đây theo API phổ biến của Spring AI 1.x. Tên package, chữ ký builder và tùy chọn cụ thể có thể thay đổi theo phiên bản Spring AI và provider.
+The examples below follow common Spring AI 1.x APIs. Package names, builder signatures, and specific options may vary depending on the Spring AI version and provider.
 
-## 1. Vì sao cần cấu hình mặc định?
+## 1. Why Configure Defaults?
 
-Một ứng dụng thường có nhiều yêu cầu hội thoại nhưng vẫn dùng chung một số quy tắc:
+An application often handles many conversation requests that share a common set of rules:
 
-- Trợ lý luôn đóng vai trò hỗ trợ kỹ thuật hoặc hỗ trợ khách hàng.
-- Câu trả lời mặc định dùng tiếng Việt, giọng điệu rõ ràng và lịch sự.
-- Model có temperature thấp để giảm biến động trong tác vụ phân loại.
-- Model đầu ra có giới hạn token phù hợp với giao diện.
+- The assistant always plays a technical support or customer support role.
+- Answers default to English with a clear and polite tone.
+- The model uses a low temperature to reduce variance in classification tasks.
+- Output tokens are capped to fit the UI.
 
-Nếu lặp lại những giá trị này trong từng lời gọi, code dễ bị không nhất quán. `ChatClient.Builder` cho phép định nghĩa một bộ mặc định và tạo client dùng lại trong ứng dụng.
+Repeating these values in every call easily leads to inconsistent code. `ChatClient.Builder` lets you define one set of defaults and create a reusable client across the application.
 
-| Thiết lập | Dùng để | Ví dụ |
+| Setting | Purpose | Example |
 |---|---|---|
-| `defaultSystem(...)` | Chỉ dẫn hệ thống mặc định cho client | Vai trò, ngôn ngữ, quy tắc và giới hạn chung |
-| `defaultUser(...)` | Nội dung user mặc định khi request không cung cấp user message riêng | Một tác vụ cố định cho client chuyên biệt |
-| `defaultOptions(...)` | Tùy chọn model mặc định | Model ID, temperature, giới hạn token nếu provider hỗ trợ |
+| `defaultSystem(...)` | Default system instruction for the client | Role, language, rules, and general boundaries |
+| `defaultUser(...)` | Default user content when a request provides no user message | A fixed task for a specialized client |
+| `defaultOptions(...)` | Default model options | Model ID, temperature, token limit if supported by provider |
 
-Các giá trị mặc định phù hợp với hành vi ổn định của một use case. Dữ liệu thay đổi theo người dùng, đơn hàng hoặc request vẫn cần được truyền trong từng lời gọi.
+Defaults suit stable behavior for a use case. Data that varies by user, order, or request still needs to be passed on each call.
 
-## 2. Thiết lập defaultSystem
+## 2. Configuring defaultSystem
 
-System message mô tả vai trò, mục tiêu và các quy tắc chung mà mô hình cần tuân theo. Có thể thiết lập nó khi xây dựng `ChatClient`:
+A system message describes the role, goal, and general rules the model should follow. You can configure it when building `ChatClient`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -41,47 +41,47 @@ public class AiClientConfiguration {
     ChatClient supportChatClient(ChatClient.Builder builder) {
         return builder
             .defaultSystem("""
-                Bạn là trợ lý hỗ trợ khách hàng của cửa hàng.
-                Trả lời bằng tiếng Việt, rõ ràng và lịch sự.
-                Chỉ sử dụng dữ liệu được cung cấp hoặc kết quả công cụ.
-                Nếu thiếu căn cứ, hãy nêu rõ thông tin còn thiếu.
-                Không tự tạo chính sách, thời hạn hoặc cam kết.
+                You are a customer support assistant for the store.
+                Reply in English, clearly and politely.
+                Use only the provided data or tool results.
+                If evidence is missing, clearly state what information is missing.
+                Do not invent policies, deadlines, or commitments.
                 """)
             .build();
     }
 }
 ```
 
-Sau khi client được tạo, những request không khai báo system message riêng sẽ dùng chỉ dẫn mặc định:
+Once the client is built, requests that do not declare their own system message will use the default instruction:
 
 ```java
 String answer = supportChatClient.prompt()
-    .user("Tôi muốn biết điều kiện đổi trả sản phẩm.")
+    .user("I would like to know the product return and exchange conditions.")
     .call()
     .content();
 ```
 
-`defaultSystem` là nơi phù hợp để đặt quy tắc ổn định của client. Không nên đưa dữ liệu riêng của một khách hàng hoặc một request vào đây vì client thường được dùng chung giữa nhiều request đồng thời. Khi cần dữ liệu thay đổi, hãy truyền nó qua user message hoặc ngữ cảnh được chuẩn bị riêng cho lần gọi.
+`defaultSystem` is the right place for a client's stable rules. Do not put customer-specific or request-specific data here because the client is typically shared across concurrent requests. When dynamic data is needed, pass it through the user message or per-call prepared context.
 
-Nếu một request có system message riêng, nội dung được khai báo cho request sẽ được dùng theo cơ chế của API phiên bản đó thay cho giá trị mặc định tương ứng. Vì vậy, hãy tránh để code gọi tùy tiện ghi đè các quy tắc nền tảng về bảo mật hoặc quyền truy cập. Những quy tắc này vẫn phải được thực thi ở backend, không phụ thuộc riêng vào prompt.
+If a request specifies its own system message, the request-level content is used according to that API version's behavior instead of the corresponding default. Therefore, avoid letting calling code arbitrarily override foundational security or access-control rules. Those rules must still be enforced on the backend rather than relying solely on prompts.
 
-## 3. Thiết lập defaultUser
+## 3. Configuring defaultUser
 
-`defaultUser(...)` xác định nội dung user mặc định khi request không cung cấp user message riêng. Nó hữu ích cho một `ChatClient` chuyên thực hiện một tác vụ cố định, chẳng hạn một client chuyên giải thích khái niệm hoặc tạo bản tóm tắt theo một yêu cầu chuẩn.
+`defaultUser(...)` defines default user content when a request does not supply its own user message. It is useful for a `ChatClient` dedicated to a single fixed task, such as a client specialized in explaining concepts or generating a summary for a standard prompt.
 
-Ví dụ:
+Example:
 
 ```java
 @Bean
 ChatClient glossaryChatClient(ChatClient.Builder builder) {
     return builder
-        .defaultSystem("Bạn là trợ lý giải thích thuật ngữ công nghệ bằng tiếng Việt.")
-        .defaultUser("Hãy giải thích khái niệm dependency injection trong Spring bằng một ví dụ ngắn.")
+        .defaultSystem("You are an assistant that explains technical terms in English.")
+        .defaultUser("Explain the concept of dependency injection in Spring with a short example.")
         .build();
 }
 ```
 
-Có thể gọi client mà không cần cung cấp user message trong request:
+You can invoke the client without providing a user message in the request:
 
 ```java
 String explanation = glossaryChatClient.prompt()
@@ -89,22 +89,22 @@ String explanation = glossaryChatClient.prompt()
     .content();
 ```
 
-Nếu request truyền user message riêng, nội dung user mặc định không được dùng làm nội dung thay thế hoặc tự động nối vào message đó. Ví dụ:
+If the request provides its own user message, the default user content is not used as a replacement or automatically concatenated to that message. For example:
 
 ```java
 String explanation = glossaryChatClient.prompt()
-    .user("Giải thích inversion of control trong Spring.")
+    .user("Explain inversion of control in Spring.")
     .call()
     .content();
 ```
 
-Ở lời gọi thứ hai, user message của request là câu hỏi được gửi đi. `defaultUser` không phải system instruction; không dùng nó để lưu các quy tắc bảo mật hoặc chính sách bắt buộc của ứng dụng. Với client tương tác thông thường, request gần như luôn có câu hỏi riêng, do đó `defaultUser` thường không cần thiết. Nó phù hợp hơn với client chuyên biệt có một tác vụ mặc định rõ ràng.
+In the second call, the request's user message is the question sent. `defaultUser` is not a system instruction; do not use it to store security rules or mandatory application policies. For typical interactive clients, requests almost always have their own question, so `defaultUser` is usually unnecessary. It is better suited to specialized clients with a clear default task.
 
-## 4. Thiết lập defaultOptions
+## 4. Configuring defaultOptions
 
-`defaultOptions(...)` nhận một đối tượng `ChatOptions` để cấu hình tham số sinh mặc định. Các thuộc tính phổ biến có thể gồm model, temperature và giới hạn token đầu ra, tùy abstraction và provider hỗ trợ.
+`defaultOptions(...)` accepts a `ChatOptions` object to configure default generation parameters. Common properties include model, temperature, and output token limit, depending on the abstraction and provider support.
 
-Ví dụ dùng options chung:
+Example using generic options:
 
 ```java
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -117,19 +117,19 @@ ChatClient conciseChatClient(ChatClient.Builder builder) {
         .build();
 
     return builder
-        .defaultSystem("Trả lời ngắn gọn, chính xác bằng tiếng Việt.")
+        .defaultSystem("Reply concisely and accurately in English.")
         .defaultOptions(defaults)
         .build();
 }
 ```
 
-`temperature` điều chỉnh mức ngẫu nhiên trong cách lấy mẫu ở provider hỗ trợ. Giá trị thấp thường phù hợp với tác vụ cần câu trả lời ổn định hơn, nhưng không bảo đảm đầu ra giống hệt hoặc luôn đúng. `maxTokens` giới hạn lượng token đầu ra theo API/provider; giới hạn quá thấp có thể làm câu trả lời bị cắt.
+`temperature` adjusts randomness in sampling on providers that support it. Lower values generally fit tasks needing more consistent responses, though they do not guarantee identical or always-correct output. `maxTokens` caps output tokens per the API/provider; setting the limit too low can truncate responses.
 
-Nếu cần tùy chọn riêng của provider, có thể truyền implementation tương ứng của `ChatOptions`, ví dụ `OpenAiChatOptions` cho tích hợp OpenAI. Khi đó, client phụ thuộc vào loại options của provider đó và khó chuyển sang provider khác hơn. Chỉ dùng thuộc tính đặc thù khi use case thực sự cần.
+If provider-specific options are needed, you can pass the corresponding `ChatOptions` implementation, such as `OpenAiChatOptions` for OpenAI integration. Doing so couples the client to that provider's options type and makes switching providers harder. Only use provider-specific properties when the use case truly requires them.
 
-## 5. Kết hợp ba thiết lập trong một ChatClient
+## 5. Combining All Three Settings in One ChatClient
 
-Ví dụ dưới đây tạo một client chuyên dùng để hỗ trợ khách hàng, với system message ổn định, user message mặc định cho tác vụ tổng quát và options mặc định:
+The following example creates a dedicated customer support client with a stable system message, a default user message for a general task, and default options:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -149,25 +149,25 @@ public class SupportAiConfiguration {
 
         return builder
             .defaultSystem("""
-                Bạn là trợ lý hỗ trợ khách hàng.
-                Luôn trả lời bằng tiếng Việt và dùng giọng điệu lịch sự.
-                Không tự tạo dữ kiện, chính sách hoặc trạng thái đơn hàng.
-                Nếu thiếu dữ liệu, hãy nói rõ.
+                You are a customer support assistant.
+                Always reply in English using a polite tone.
+                Do not invent facts, policies, or order statuses.
+                If data is missing, state so clearly.
                 """)
-            .defaultUser("Hãy trả lời câu hỏi hỗ trợ khách hàng sau đây.")
+            .defaultUser("Please answer the following customer support question.")
             .defaultOptions(options)
             .build();
     }
 }
 ```
 
-Với một câu hỏi cụ thể, request có thể cung cấp user message riêng:
+For a specific question, the request can supply its own user message:
 
 ```java
 String answer = supportChatClient.prompt()
     .user(user -> user.text("""
-        Câu hỏi của khách hàng: {question}
-        Dữ liệu đơn hàng được phép sử dụng:
+        Customer question: {question}
+        Authorized order data:
         <order_context>{orderContext}</order_context>
         """)
         .param("question", question)
@@ -176,18 +176,18 @@ String answer = supportChatClient.prompt()
     .content();
 ```
 
-Ở đây, system message và options mặc định vẫn được áp dụng; user message riêng cung cấp nội dung động cho request. Dữ liệu `orderContext` phải được backend truy xuất sau khi kiểm tra quyền, không nhận trực tiếp từ một chỉ dẫn do model tự tạo.
+Here, the default system message and default options still apply; the request's user message supplies dynamic content for the request. `orderContext` must be retrieved by the backend after authorization checks, not taken from model-generated instructions.
 
-## 6. Ghi đè mặc định ở từng request
+## 6. Overriding Defaults Per Request
 
-Giá trị mặc định không ngăn request thay đổi nội dung hoặc options khi có lý do rõ ràng. Ví dụ, tác vụ phân loại cần temperature thấp, còn tác vụ viết nội dung sáng tạo có thể dùng mức cao hơn.
+Default values do not prevent a request from changing content or options when there is a clear reason. For instance, a classification task needs a low temperature, whereas creative writing can use a higher value.
 
 ```java
 import org.springframework.ai.chat.prompt.ChatOptions;
 
 String creativeAnswer = supportChatClient.prompt()
-    .system("Hãy đưa ra một số cách diễn đạt sáng tạo, nhưng không thêm dữ kiện.")
-    .user("Viết ba câu giới thiệu ngắn cho sản phẩm mới.")
+    .system("Provide several creative phrasings, without adding new facts.")
+    .user("Write three short introductory sentences for the new product.")
     .options(ChatOptions.builder()
         .temperature(0.7)
         .maxTokens(250)
@@ -196,15 +196,15 @@ String creativeAnswer = supportChatClient.prompt()
     .content();
 ```
 
-Trong ví dụ, system message và options được chỉ định cho request sẽ thay thế hoặc ghi đè các giá trị mặc định tương ứng theo cơ chế hợp nhất của `ChatClient` và provider. Các trường options không được request chỉ định có thể tiếp tục dùng giá trị mặc định. Chi tiết merge và mức độ hỗ trợ phụ thuộc phiên bản Spring AI/provider, nên cần kiểm tra API cụ thể và kiểm thử khi chuyển provider.
+In this example, the system message and options specified on the request replace or override the corresponding defaults according to `ChatClient` and provider merging behavior. Option fields not specified by the request may continue using default values. Merge details and support levels depend on the Spring AI/provider version, so check the specific API and test when switching providers.
 
-Chỉ ghi đè khi use case cần. Nếu mỗi request đều thay đổi toàn bộ system prompt hoặc options, có thể cấu hình mặc định đang đặt sai phạm vi hoặc client đang được dùng cho quá nhiều mục đích khác nhau.
+Override defaults only when the use case demands it. If every request replaces the entire system prompt or all options, the defaults may be scoped improperly or a single client is being stretched across too many disparate purposes.
 
-## 7. Tạo nhiều ChatClient với cấu hình mặc định riêng
+## 7. Creating Multiple ChatClient Beans with Distinct Defaults
 
-Một ứng dụng có thể có nhiều use case AI khác nhau. Ví dụ, trợ lý hỗ trợ khách hàng cần system instruction về chính sách; bộ phân loại yêu cầu cần đầu ra ổn định và giới hạn token nhỏ; bộ tạo nội dung cần phong cách linh hoạt hơn.
+An application may serve multiple distinct AI use cases. For example, a customer support assistant needs policy system instructions; a ticket classifier needs deterministic output and a small token limit; a content generator needs a more flexible style.
 
-Có thể tạo các bean riêng từ builder:
+You can declare separate beans from the builder:
 
 ```java
 @Configuration
@@ -213,7 +213,7 @@ public class AiUseCaseConfiguration {
     @Bean("supportClient")
     ChatClient supportClient(ChatClient.Builder builder) {
         return builder
-            .defaultSystem("Bạn là trợ lý hỗ trợ khách hàng. Trả lời bằng tiếng Việt.")
+            .defaultSystem("You are a customer support assistant. Reply in English.")
             .defaultOptions(ChatOptions.builder()
                 .temperature(0.2)
                 .maxTokens(500)
@@ -224,7 +224,7 @@ public class AiUseCaseConfiguration {
     @Bean("classificationClient")
     ChatClient classificationClient(ChatClient.Builder builder) {
         return builder
-            .defaultSystem("Phân loại yêu cầu theo schema được cung cấp. Không giải thích ngoài kết quả.")
+            .defaultSystem("Classify the request according to the provided schema. Do not explain beyond the result.")
             .defaultOptions(ChatOptions.builder()
                 .temperature(0.0)
                 .maxTokens(180)
@@ -234,7 +234,7 @@ public class AiUseCaseConfiguration {
 }
 ```
 
-Inject đúng client bằng qualifier:
+Inject the intended client with a qualifier:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -252,56 +252,56 @@ public class TicketClassifier {
 }
 ```
 
-Các bean ở ví dụ dùng cùng builder được Spring AI cung cấp. Nếu ứng dụng có nhiều provider hoặc nhiều `ChatModel`, hãy xác định rõ builder/model tương ứng bằng cấu hình có điều kiện, `@Qualifier` hoặc profile phù hợp. Đừng dựa vào thứ tự tạo bean để chọn provider ngầm định.
+The beans in this example share the builder provided by Spring AI. If the application has multiple providers or multiple `ChatModel` beans, explicitly wire the corresponding builder/model using conditional configuration, `@Qualifier`, or appropriate profiles. Do not rely on bean creation order to select a provider implicitly.
 
-Việc tách client theo use case giúp mỗi nhóm request có system prompt và options nhất quán. Nó cũng làm cho việc kiểm thử, quan sát model và thay đổi chính sách riêng dễ hơn.
+Splitting clients by use case gives each request group consistent system prompts and options. It also makes testing, model observability, and updating individual policies easier.
 
-## 8. Quản lý phạm vi và vòng đời cấu hình
+## 8. Managing Configuration Scope and Lifecycle
 
-`ChatClient` thường được tạo một lần khi Spring khởi động và được inject vào các service dùng chung. Vì thế:
+`ChatClient` is typically created once at Spring startup and injected into shared services. Therefore:
 
-- Chỉ đặt trong default những giá trị ổn định, không chứa thông tin riêng của request.
-- Không sửa một builder dùng chung trong lúc xử lý request.
-- Không lưu user message, dữ liệu đơn hàng hoặc thông tin phiên đăng nhập vào field của singleton client.
-- Tạo prompt và tham số mới cho từng request.
-- Nếu cần cấu hình khác biệt lớn, tạo client riêng thay vì thay đổi mặc định liên tục.
+- Only put stable values in defaults, never request-specific information.
+- Do not mutate a shared builder while handling requests.
+- Do not store user messages, order data, or session details in fields of a singleton client.
+- Create fresh prompts and parameters for each request.
+- If configurations differ significantly, create separate clients instead of constantly overriding defaults.
 
-Default system message không phải ranh giới phân quyền. Backend phải kiểm tra danh tính, quyền truy cập và dữ liệu trước khi tạo prompt. Nội dung người dùng hoặc tài liệu truy xuất có thể chứa prompt injection; đặt chúng trong vùng dữ liệu có nhãn chỉ giúp mô hình hiểu cấu trúc, không thay thế kiểm soát bảo mật ở code.
+A default system message is not an authorization boundary. The backend must verify identity, access rights, and data before building the prompt. User input or retrieved documents may contain prompt injection; wrapping them in labeled data sections only helps the model understand structure and does not replace security checks in code.
 
-## 9. Kiểm thử các giá trị mặc định
+## 9. Testing Default Values
 
-Có thể kiểm thử cấu hình client mà không gọi model thật bằng cách kiểm tra builder/configuration và mock model ở tầng tích hợp phù hợp. Các tình huống nên có:
+You can test client configuration without calling a real model by testing the builder/configuration and mocking the model at the right integration boundary. Scenarios to cover include:
 
-1. Request không truyền system message thì nhận chỉ dẫn mặc định đã cấu hình.
-2. Request truyền system message riêng thì áp dụng nội dung theo hợp đồng của request.
-3. Request không truyền user message thì dùng `defaultUser` nếu client có khai báo.
-4. Request truyền user message riêng thì nội dung request được sử dụng.
-5. Options mặc định được gửi đúng đến model; options theo request ghi đè các trường cần thiết.
-6. Hai client theo use case không dùng nhầm system prompt hoặc options của nhau.
-7. Không có dữ liệu request hoặc secret nào bị giữ lại trong client dùng chung.
+1. A request without a system message receives the configured default instruction.
+2. A request with its own system message applies content according to the request contract.
+3. A request without a user message uses `defaultUser` if the client declares one.
+4. A request with its own user message uses the request content.
+5. Default options are sent properly to the model; per-request options override the required fields.
+6. Two use-case-specific clients do not accidentally inherit each other's system prompt or options.
+7. No request data or secrets are retained on the shared client.
 
-Với unit test, có thể mock `ChatModel` để kiểm tra `Prompt` thực tế được chuyển xuống model và xác nhận các message/options. Với integration test, gọi provider thật trong môi trường riêng để xác minh model có hỗ trợ các options đã chọn. Không nên so sánh câu trả lời sinh tự do bằng một chuỗi tuyệt đối vì đầu ra có thể không tất định.
+In unit tests, mock `ChatModel` to inspect the actual `Prompt` passed down to the model and assert messages/options. In integration tests, invoke the real provider in a dedicated environment to verify the model supports the chosen options. Do not assert free-form generated answers against an exact constant string since outputs can be non-deterministic.
 
-## 10. Những lỗi thường gặp
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| System instruction lặp hai lần | Đặt default system rồi lại nối nội dung tương tự vào từng request | Xác định quy tắc nào là mặc định và quy tắc nào chỉ áp dụng riêng |
-| Request không dùng user message mong muốn | Client đang dùng `defaultUser` vì request không gọi `.user(...)` | Truyền user message rõ ràng cho mỗi request tương tác |
-| Options không có hiệu lực | Provider không hỗ trợ trường đó hoặc request ghi đè giá trị mặc định | Kiểm tra options gửi đi và tài liệu provider |
-| Client dùng nhầm model | Nhiều bean builder/model nhưng inject không rõ ràng | Dùng profile, qualifier hoặc cấu hình bean riêng |
-| Dữ liệu một người dùng xuất hiện trong request khác | Lưu context động trong cấu hình hoặc field dùng chung | Chỉ lưu giá trị ổn định trong default; tạo prompt mới cho từng request |
-| Đầu ra bị cắt | `maxTokens` mặc định quá thấp | Đo độ dài thực tế và tăng giới hạn phù hợp với model/provider |
+| System instruction is duplicated | Default system set and similar instructions appended again per request | Decide which rules belong in defaults and which apply per request |
+| Request does not use intended user message | Client falls back to `defaultUser` because request omitted `.user(...)` | Pass an explicit user message for every interactive request |
+| Options have no effect | Provider does not support that field or request overrides the default | Inspect outgoing options and provider documentation |
+| Client uses the wrong model | Multiple builder/model beans exist with ambiguous injection | Use profiles, qualifiers, or dedicated bean definitions |
+| One user's data appears in another request | Dynamic context stored in shared configuration or fields | Keep only stable values in defaults; build a new prompt per request |
+| Output is truncated | Default `maxTokens` is too low | Measure actual lengths and raise the limit to fit the model/provider |
 
-## 11. Quy trình thiết lập mặc định
+## 11. Workflow for Setting Up Defaults
 
-1. Nhóm các request theo use case và xác định quy tắc nào ổn định.
-2. Đặt vai trò, ngôn ngữ và giới hạn chung vào `defaultSystem`.
-3. Chỉ dùng `defaultUser` khi client có một tác vụ mặc định thật sự.
-4. Đặt model và tham số sinh chung vào `defaultOptions`.
-5. Tạo bean `ChatClient` riêng cho use case cần chính sách khác nhau.
-6. Truyền user message và dữ liệu động ở từng request.
-7. Ghi đè system/options ở request chỉ khi có lý do nghiệp vụ rõ ràng.
-8. Kiểm thử prompt/options cuối cùng và xác nhận provider hỗ trợ các tùy chọn đã cấu hình.
+1. Group requests by use case and identify which rules are stable.
+2. Put role, language, and general constraints into `defaultSystem`.
+3. Use `defaultUser` only when a client has a genuine default task.
+4. Put shared model and generation parameters into `defaultOptions`.
+5. Create separate `ChatClient` beans for use cases requiring different policies.
+6. Pass user messages and dynamic data on each request.
+7. Override system/options per request only for a clear business reason.
+8. Test the final prompt/options and verify the provider supports the configured options.
 
-`defaultSystem`, `defaultUser` và `defaultOptions` giúp chuẩn hóa cách một `ChatClient` hoạt động qua nhiều request. Dùng chúng cho những giá trị ổn định, tạo client riêng cho những use case khác nhau và giữ dữ liệu động ở phạm vi từng request. Khi đó, code ứng dụng dễ đọc hơn, hành vi nhất quán hơn và cấu hình model có thể được kiểm thử, quan sát một cách rõ ràng.
+`defaultSystem`, `defaultUser`, and `defaultOptions` standardize how a `ChatClient` behaves across requests. Use them for stable values, create distinct clients for different use cases, and keep dynamic data scoped to individual requests. That makes application code cleaner, behavior more consistent, and model configuration straightforward to test and observe.

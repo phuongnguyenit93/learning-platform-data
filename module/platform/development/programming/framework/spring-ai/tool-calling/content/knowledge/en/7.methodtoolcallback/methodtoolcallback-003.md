@@ -1,58 +1,58 @@
-# Xây dựng ToolDefinition và metadata cho phương thức
+# Building ToolDefinition and Metadata for a Method
 
-Spring AI có thể tạo công cụ từ phương thức được đánh dấu `@Tool`. Khi cần kiểm soát tường minh định nghĩa công cụ, ứng dụng có thể tự xây dựng `ToolDefinition`, gắn định nghĩa đó với một phương thức Java bằng `MethodToolCallback` và bổ sung hành vi thực thi qua `ToolMetadata`.
+Spring AI can generate tools from methods annotated with `@Tool`. When explicit control over the tool definition is needed, the application can construct a `ToolDefinition` itself, bind that definition to a Java method via `MethodToolCallback`, and add execution behavior through `ToolMetadata`.
 
-Ba thành phần này có trách nhiệm khác nhau. `ToolDefinition` mô tả điều mô hình nhìn thấy: tên, mô tả và JSON Schema đầu vào. `ToolMetadata` mang metadata điều khiển cách kết quả công cụ được xử lý, chẳng hạn `returnDirect`. `MethodToolCallback` nối định nghĩa với đối tượng Java và phương thức thực sự được gọi khi có tool call.
+These three components have distinct responsibilities. `ToolDefinition` describes what the model sees: name, description, and input JSON Schema. `ToolMetadata` carries metadata controlling how the tool result is handled, such as `returnDirect`. `MethodToolCallback` connects the definition to the Java object and method that are actually invoked on a tool call.
 
-Trong Spring AI, mô hình vẫn chỉ chọn công cụ và sinh đối số. Ứng dụng đăng ký callback, xác thực ngữ cảnh và để phương thức Java gọi service nghiệp vụ. Bài học này đi từ một phương thức đơn giản tới callback được dựng thủ công, sau đó giải thích cách đăng ký, kiểm thử và giữ ranh giới bảo mật.
+In Spring AI, the model still only selects tools and generates arguments. The application registers callbacks, validates context, and lets the Java method invoke the business service. This lesson progresses from a simple method to a manually constructed callback, then explains how to register, test, and maintain security boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `ToolDefinition`, `ToolMetadata` và `MethodToolCallback`.
-- Tạo JSON Schema đầu vào phù hợp với chữ ký của phương thức Java.
-- Dùng reflection để chọn đúng `Method` và gắn nó với đối tượng thực thi.
-- Đăng ký callback thủ công với `ChatClient`.
-- Chọn metadata `returnDirect` theo cách ứng dụng muốn xử lý kết quả.
-- Kiểm thử định nghĩa, chuyển đổi đối số và hành vi thực thi của callback.
+- Distinguish `ToolDefinition`, `ToolMetadata`, and `MethodToolCallback`.
+- Create an input JSON Schema matching a Java method's signature.
+- Use reflection to select the right `Method` and bind it to an execution target object.
+- Register callbacks manually with `ChatClient`.
+- Choose `returnDirect` metadata based on how the application wants results handled.
+- Test the callback's definition, argument conversion, and execution behavior.
 
-## 1. Ba thành phần trong một method tool callback
+## 1. Three Components in a Method Tool Callback
 
-Một callback dựa trên phương thức có thể hiểu qua ba lớp:
+A method-based callback can be understood across three layers:
 
-| Thành phần | Câu hỏi nó trả lời | Nội dung chính |
+| Component | Question It Answers | Main Content |
 |---|---|---|
-| `ToolDefinition` | Mô hình được phép yêu cầu công cụ nào và cần gửi dữ liệu gì? | Tên, mô tả, JSON Schema đầu vào |
-| `ToolMetadata` | Ứng dụng muốn framework xử lý kết quả công cụ theo metadata nào? | Ví dụ: có trả kết quả trực tiếp cho caller hay đưa lại mô hình |
-| `MethodToolCallback` | Khi có yêu cầu, Java sẽ gọi phương thức nào trên đối tượng nào? | Đối tượng đích, `Method`, definition và metadata |
+| `ToolDefinition` | Which tool is the model allowed to request and what data must it send? | Name, description, input JSON Schema |
+| `ToolMetadata` | What metadata does the application want the framework to follow when handling tool results? | E.g., whether to return the result directly to the caller or send it back to the model |
+| `MethodToolCallback` | When requested, which method on which object will Java invoke? | Target object, `Method`, definition, and metadata |
 
-Luồng tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart TD
     A[ToolDefinition: name, description, inputSchema] --> C[MethodToolCallback]
     B[ToolMetadata: returnDirect, ...] --> C
     D[Java object + Method] --> C
-    C --> E[ToolCallback đăng ký với ChatClient]
-    E --> F[Mô hình phát ToolCall]
-    F --> G[Callback chuyển arguments và gọi Method]
-    G --> H[Service nghiệp vụ]
+    C --> E[ToolCallback registered with ChatClient]
+    E --> F[Model emits ToolCall]
+    F --> G[Callback converts arguments and invokes Method]
+    G --> H[Business service]
     H --> I[Tool result]
     I --> J{ToolMetadata}
-    J -->|returnDirect false| K[Gửi kết quả lại mô hình]
-    J -->|returnDirect true| L[Trả kết quả theo luồng trực tiếp]
+    J -->|returnDirect false| K[Send result back to model]
+    J -->|returnDirect true| L[Return result via direct flow]
 ```
 
-Điểm cần nhớ là định nghĩa công cụ và mã thực thi được kết nối tại callback. Tên và schema không tự thực hiện thao tác; một phương thức Java không tự xuất hiện với mô hình nếu ứng dụng chưa đăng ký callback.
+The key point to remember is that the tool definition and execution code are connected at the callback. Names and schemas do not perform actions by themselves; a Java method does not appear to the model automatically unless the application registers the callback.
 
-## 2. `ToolDefinition` mô tả hợp đồng mà mô hình nhìn thấy
+## 2. `ToolDefinition` Describes the Contract the Model Sees
 
-`ToolDefinition` chứa ba phần quan trọng:
+`ToolDefinition` contains three essential parts:
 
-- `name`: tên công cụ duy nhất trong tập công cụ được cung cấp cho một lượt gọi.
-- `description`: mô tả mục đích, điều kiện sử dụng và giới hạn của công cụ.
-- `inputSchema`: JSON Schema mô tả cấu trúc đối số mà mô hình phải sinh.
+- `name`: a tool name unique within the set of tools provided for a turn.
+- `description`: describes the purpose, usage conditions, and limitations of the tool.
+- `inputSchema`: JSON Schema describing the argument structure the model must generate.
 
-Ví dụ, công cụ lấy thời tiết theo thành phố có thể công bố hợp đồng đầu vào như sau:
+For example, a tool that fetches weather by city might expose the following input contract:
 
 ```json
 {
@@ -60,7 +60,7 @@ Ví dụ, công cụ lấy thời tiết theo thành phố có thể công bố 
   "properties": {
     "city": {
       "type": "string",
-      "description": "Tên thành phố cần tra cứu thời tiết"
+      "description": "Name of the city to look up weather for"
     }
   },
   "required": ["city"],
@@ -68,24 +68,24 @@ Ví dụ, công cụ lấy thời tiết theo thành phố có thể công bố 
 }
 ```
 
-Schema trên mô tả một object có trường `city` kiểu chuỗi. Khi mô hình yêu cầu công cụ, arguments có thể tương tự:
+The schema above describes an object with a string field `city`. When the model requests the tool, the arguments might look like:
 
 ```json
 {
-  "city": "Hà Nội"
+  "city": "Hanoi"
 }
 ```
 
-Schema là hợp đồng dữ liệu. Nó giúp mô hình tạo đúng cấu trúc, nhưng không xác nhận thành phố có tồn tại, không đảm bảo service đang hoạt động và không cấp quyền truy cập.
+The schema is a data contract. It helps the model produce the right structure, but it does not verify that the city exists, guarantee the service is running, or grant access permissions.
 
-## 3. `ToolMetadata` điều khiển cách xử lý kết quả
+## 3. `ToolMetadata` Controls Result Handling
 
-`ToolMetadata` mang thông tin bổ sung về cách framework xử lý callback. Một thuộc tính thường gặp là `returnDirect`.
+`ToolMetadata` carries additional information about how the framework handles the callback. A common property is `returnDirect`.
 
-- `returnDirect(false)`: kết quả công cụ được đưa trở lại chu trình hội thoại để mô hình có thể diễn giải, tổng hợp hoặc tiếp tục gọi công cụ.
-- `returnDirect(true)`: kết quả công cụ được trả trực tiếp theo luồng thực thi hỗ trợ `returnDirect`, không yêu cầu mô hình tạo thêm một câu trả lời diễn giải sau công cụ đó.
+- `returnDirect(false)`: the tool result is fed back into the conversation cycle so the model can interpret, summarize, or continue calling tools.
+- `returnDirect(true)`: the tool result is returned directly through an execution flow supporting `returnDirect`, without asking the model to generate another explanatory response after that tool.
 
-Ví dụ tạo metadata:
+Example creating metadata:
 
 ```java
 ToolMetadata metadata = ToolMetadata.builder()
@@ -93,13 +93,13 @@ ToolMetadata metadata = ToolMetadata.builder()
     .build();
 ```
 
-Chọn `returnDirect(false)` khi công cụ trả dữ liệu thô mà mô hình cần giải thích bằng ngôn ngữ tự nhiên, ví dụ tóm tắt thời tiết hoặc so sánh sản phẩm. Chọn `true` khi kết quả công cụ đã là nội dung phù hợp để trả trực tiếp theo hợp đồng ứng dụng, ví dụ một chuỗi xác nhận hoặc một payload đã được định dạng.
+Choose `returnDirect(false)` when the tool returns raw data that the model needs to explain in natural language, such as a weather summary or product comparison. Choose `true` when the tool result is already suitable content to return directly per the application's contract, such as a confirmation string or a pre-formatted payload.
 
-Không bật `returnDirect` chỉ để giảm một lượt gọi mô hình nếu kết quả chưa phù hợp với giao diện người dùng. Kết quả trực tiếp cần có định dạng ổn định, không chứa thông tin nội bộ và được caller xử lý đúng. Với nhiều tool call trong cùng một phản hồi, hãy kiểm tra quy tắc phối hợp `returnDirect` của phiên bản Spring AI đang dùng; không giả định một callback trả trực tiếp sẽ làm mọi kết quả trong lượt được hợp nhất theo cách mong muốn.
+Do not enable `returnDirect` just to save one model round-trip if the result is not yet suitable for the user interface. Direct results must have a stable format, contain no internal details, and be handled properly by the caller. When multiple tool calls occur in a single response, check the `returnDirect` coordination rules of your Spring AI version; do not assume one direct-returning callback will cause all results in the turn to merge in a particular way.
 
-## 4. Chuẩn bị phương thức Java cần gọi
+## 4. Preparing the Java Method to Invoke
 
-Ta dùng một service thời tiết giả định và một lớp adapter có phương thức `getWeather`. Phương thức có tham số `city` và trả về một DTO nhỏ.
+We use a hypothetical weather service and an adapter class with a `getWeather` method. The method takes a `city` parameter and returns a small DTO.
 
 ```java
 public record WeatherReport(
@@ -120,7 +120,7 @@ public class WeatherTools {
 
     public WeatherReport getWeather(String city) {
         if (city == null || city.isBlank()) {
-            throw new IllegalArgumentException("city không được để trống");
+            throw new IllegalArgumentException("city must not be blank");
         }
 
         return weatherService.getCurrentWeather(city.strip());
@@ -128,28 +128,28 @@ public class WeatherTools {
 }
 ```
 
-Trong ví dụ này, phương thức không cần `@Tool` vì ta sẽ tạo `ToolDefinition` và `MethodToolCallback` một cách tường minh. Nếu muốn dùng annotation để framework tự suy ra định nghĩa, có thể đánh dấu phương thức bằng `@Tool` và dùng `ToolCallbacks.from(...)` như cách đã học ở bài khai báo phương thức.
+In this example, the method does not need `@Tool` because we will explicitly create `ToolDefinition` and `MethodToolCallback`. If you want annotations to let the framework infer definitions automatically, you can annotate the method with `@Tool` and use `ToolCallbacks.from(...)` as learned in the declarative method lesson.
 
-Giữ phương thức adapter nhỏ. Service chịu trách nhiệm gọi nguồn dữ liệu, áp dụng quy tắc nghiệp vụ và xử lý lỗi phụ trợ. Phương thức công cụ không nên chứa truy vấn SQL tùy ý hoặc nhận một lệnh tổng quát có thể thực thi mọi hành động.
+Keep the adapter method small. The service is responsible for calling data sources, applying business rules, and handling downstream errors. A tool method should never contain arbitrary SQL queries or accept a generic command capable of executing any action.
 
-## 5. Tạo `ToolDefinition` bằng builder
+## 5. Creating `ToolDefinition` with the Builder
 
-Spring AI cung cấp builder để tạo `ToolDefinition`. Ta khai báo tên, mô tả và schema đầu vào bằng mã Java:
+Spring AI provides a builder to create `ToolDefinition`. We declare the name, description, and input schema in Java code:
 
 ```java
 import org.springframework.ai.tool.definition.ToolDefinition;
 
 ToolDefinition definition = ToolDefinition.builder()
     .name("get_weather")
-    .description("Tra cứu thời tiết hiện tại theo tên thành phố. "
-        + "Chỉ đọc thông tin thời tiết, không thay đổi dữ liệu.")
+    .description("Look up current weather by city name. "
+        + "Only reads weather information, does not modify data.")
     .inputSchema("""
         {
           "type": "object",
           "properties": {
             "city": {
               "type": "string",
-              "description": "Tên thành phố cần tra cứu thời tiết"
+              "description": "Name of the city to look up weather for"
             }
           },
           "required": ["city"],
@@ -159,13 +159,13 @@ ToolDefinition definition = ToolDefinition.builder()
     .build();
 ```
 
-Schema được truyền dưới dạng chuỗi JSON. Text block của Java giúp viết JSON nhiều dòng dễ đọc. Khi tạo định nghĩa theo cách này, ứng dụng chịu trách nhiệm bảo đảm JSON hợp lệ và đúng với phương thức được gắn ở bước tiếp theo.
+The schema is passed as a JSON string. Java text blocks make multiline JSON easy to read. When creating a definition this way, the application is responsible for ensuring the JSON is valid and matches the method bound in the next step.
 
-Tên `get_weather` phải ổn định và không trùng với công cụ khác trong cùng tập công cụ. Mô tả cần đủ rõ để mô hình phân biệt với những công cụ khác, chẳng hạn `get_weather_forecast` hoặc `search_weather_alerts`.
+The name `get_weather` must be stable and not collide with other tools in the same tool set. The description should be clear enough for the model to distinguish it from other tools, such as `get_weather_forecast` or `search_weather_alerts`.
 
-## 6. Tìm `Method` bằng reflection
+## 6. Finding the `Method` via Reflection
 
-`MethodToolCallback` cần biết phương thức Java cụ thể sẽ được gọi. Có thể lấy `Method` từ lớp bằng reflection:
+`MethodToolCallback` needs to know the specific Java method to invoke. You can obtain the `Method` from the class using reflection:
 
 ```java
 import java.lang.reflect.Method;
@@ -173,15 +173,15 @@ import java.lang.reflect.Method;
 Method method = WeatherTools.class.getMethod("getWeather", String.class);
 ```
 
-`getMethod` tìm phương thức public theo tên và kiểu tham số. Nếu lớp có overload cùng tên, cần chỉ định chính xác kiểu tham số. Nếu không tìm thấy phương thức phù hợp, reflection ném `NoSuchMethodException`.
+`getMethod` searches for a public method by name and parameter types. If the class has overloads with the same name, you must specify the exact parameter types. If no matching method is found, reflection throws `NoSuchMethodException`.
 
-Không nên chọn phương thức theo tên đơn thuần khi có overload. Ví dụ `getWeather(String)` và `getWeather(String, Unit)` là hai chữ ký khác nhau; schema và callback phải gắn đúng chữ ký mà ứng dụng định thực thi.
+Do not select a method by name alone when overloads exist. For instance, `getWeather(String)` and `getWeather(String, Unit)` are two different signatures; the schema and callback must bind to the exact signature the application intends to execute.
 
-Đối tượng đích (`toolObject`) phải là instance phù hợp với lớp khai báo phương thức. Khi callback gọi phương thức instance, Spring AI sử dụng đối tượng này làm receiver. Đối tượng có thể được Spring quản lý và inject service qua constructor như ví dụ.
+The target object (`toolObject`) must be an instance compatible with the class declaring the method. When the callback invokes an instance method, Spring AI uses this object as the receiver. The object can be Spring-managed and have its service injected via constructor as shown in the example.
 
-## 7. Dựng `MethodToolCallback`
+## 7. Building `MethodToolCallback`
 
-Khi đã có `ToolDefinition`, `ToolMetadata`, `Method` và đối tượng đích, ta ghép chúng thành một callback:
+Once you have `ToolDefinition`, `ToolMetadata`, `Method`, and the target object, assemble them into a callback:
 
 ```java
 import java.lang.reflect.Method;
@@ -195,14 +195,14 @@ Method method = WeatherTools.class.getMethod("getWeather", String.class);
 
 ToolDefinition definition = ToolDefinition.builder()
     .name("get_weather")
-    .description("Tra cứu thời tiết hiện tại theo tên thành phố.")
+    .description("Look up current weather by city name.")
     .inputSchema("""
         {
           "type": "object",
           "properties": {
             "city": {
               "type": "string",
-              "description": "Tên thành phố cần tra cứu"
+              "description": "Name of the city to look up"
             }
           },
           "required": ["city"],
@@ -223,31 +223,31 @@ ToolCallback callback = MethodToolCallback.builder()
     .build();
 ```
 
-`MethodToolCallback` hiện thực abstraction `ToolCallback`. Nó giữ định nghĩa công cụ và thông tin về phương thức cần thực thi. Khi nhận tool input, callback chuyển đối số JSON sang tham số Java tương ứng rồi gọi phương thức trên `weatherTools`.
+`MethodToolCallback` implements the `ToolCallback` abstraction. It holds the tool definition and information about the method to execute. Upon receiving tool input, the callback converts JSON arguments into the corresponding Java parameters and invokes the method on `weatherTools`.
 
-Builder tách rõ phần mô tả cho mô hình khỏi phần thực thi. Cần bảo đảm:
+The builder cleanly separates what is described to the model from execution. Make sure:
 
-- `definition.name()` khớp với công cụ mà ứng dụng muốn công bố.
-- `inputSchema` mô tả đúng tên và kiểu của các tham số phương thức.
-- `toolMethod` là phương thức tồn tại và có chữ ký phù hợp.
-- `toolObject` là đối tượng đúng lớp, đã được khởi tạo đầy đủ dependency.
-- `toolMetadata` phản ánh cách ứng dụng muốn xử lý kết quả.
+- `definition.name()` matches the tool the application intends to expose.
+- `inputSchema` accurately describes the names and types of the method parameters.
+- `toolMethod` is an existing method with a compatible signature.
+- `toolObject` is an object of the right class with all dependencies initialized.
+- `toolMetadata` reflects how the application wants the result handled.
 
-Các ví dụ dùng API Spring AI 1.x có `MethodToolCallback.builder()` và các kiểu `ToolDefinition`/`ToolMetadata`. Khi dùng phiên bản khác, kiểm tra API builder của đúng dependency đang khai báo trong dự án; không trộn package hoặc chữ ký builder giữa các phiên bản.
+The examples use the Spring AI 1.x API which has `MethodToolCallback.builder()` and `ToolDefinition`/`ToolMetadata` types. When using another version, verify the builder API of the exact dependency declared in your project; do not mix packages or builder signatures across versions.
 
-## 8. Đăng ký callback với `ChatClient`
+## 8. Registering the Callback with `ChatClient`
 
-Sau khi dựng callback, ứng dụng truyền nó vào lượt gọi bằng `.toolCallbacks(...)`:
+After building the callback, the application passes it into the call via `.toolCallbacks(...)`:
 
 ```java
 String answer = chatClient.prompt()
-    .user("Thời tiết hiện tại ở Hà Nội thế nào?")
+    .user("What is the current weather in Hanoi?")
     .toolCallbacks(callback)
     .call()
     .content();
 ```
 
-Có thể tạo callback trong một bean cấu hình để tái sử dụng:
+You can create the callback in a configuration bean for reuse:
 
 ```java
 @Configuration
@@ -261,7 +261,7 @@ public class WeatherToolConfiguration {
 
         ToolDefinition definition = ToolDefinition.builder()
             .name("get_weather")
-            .description("Tra cứu thời tiết hiện tại theo tên thành phố.")
+            .description("Look up current weather by city name.")
             .inputSchema("""
                 {
                   "type": "object",
@@ -284,134 +284,134 @@ public class WeatherToolConfiguration {
 }
 ```
 
-Sau đó inject callback bean vào assistant hoặc service hội thoại. Nếu đăng ký callback cố định ở bean, hãy bảo đảm đối tượng đích an toàn khi được nhiều request dùng đồng thời. Tránh lưu dữ liệu của một người dùng vào field mutable trên `WeatherTools` hoặc callback singleton.
+Then inject the callback bean into your assistant or conversation service. If registering a callback as a fixed bean, ensure the target object is safe when used concurrently by multiple requests. Avoid storing per-user data in mutable fields on `WeatherTools` or a singleton callback.
 
-Đăng ký theo từng lượt gọi giúp giới hạn tập công cụ theo ngữ cảnh. Nếu ứng dụng có công cụ quản trị và công cụ người dùng thông thường, không cung cấp callback quản trị cho hội thoại không có quyền quản trị.
+Per-call registration helps scope the tool set by context. If the application has administrative tools and regular user tools, never provide administrative callbacks to a conversation lacking administrative privileges.
 
-## 9. Đảm bảo schema khớp chữ ký phương thức
+## 9. Ensuring the Schema Matches the Method Signature
 
-Một lỗi quan trọng khi tạo callback thủ công là schema và method không còn khớp nhau. Ví dụ schema khai báo `city` nhưng method nhận `location`, hoặc schema khai báo số nhưng method nhận enum. Khi đó mô hình có thể sinh đúng theo schema nhưng framework không chuyển được sang kiểu Java mong đợi.
+A common mistake when creating callbacks manually is letting the schema and method drift out of sync. For example, the schema declares `city` while the method expects `location`, or the schema declares a number while the method expects an enum. In that case, the model may generate valid output per the schema, but the framework fails to convert it into the expected Java type.
 
-Hãy kiểm tra theo bảng sau:
+Verify against the following table:
 
-| Schema | Chữ ký Java | Cần khớp |
+| Schema | Java Signature | Must Match |
 |---|---|---|
-| `city: string` | `String city` | Tên trường, kiểu và cách xử lý chuỗi |
-| `days: integer` | `int days` hoặc `Integer days` | Miền giá trị và xử lý null nếu dùng wrapper |
-| `category: string enum` | `ProductCategory category` | Tập giá trị enum được hỗ trợ |
-| `criteria: object` | `SearchCriteria criteria` | Property con và kiểu Java tương ứng |
+| `city: string` | `String city` | Field name, type, and string handling |
+| `days: integer` | `int days` or `Integer days` | Value range and null handling if using wrapper |
+| `category: string enum` | `ProductCategory category` | Supported set of enum values |
+| `criteria: object` | `SearchCriteria criteria` | Nested properties and corresponding Java types |
 
-Với một phương thức nhận nhiều tham số, schema object cần có một property cho mỗi tham số có thể được mô hình cung cấp. Các tham số đặc biệt như `ToolContext` được framework xử lý theo cơ chế context và không nên công bố như đối số nghiệp vụ mà mô hình tự điền.
+For a method taking multiple parameters, the schema object must have one property for each parameter the model can provide. Special parameters such as `ToolContext` are handled by the framework's context mechanism and must not be exposed as business arguments for the model to populate.
 
-Khi thay đổi chữ ký Java, hãy cập nhật schema cùng lúc. Khi thay đổi schema, hãy xác nhận phương thức và converter vẫn nhận được mọi giá trị hợp lệ mà mô hình có thể tạo.
+Whenever you change the Java signature, update the schema at the same time. Whenever you change the schema, confirm that the method and converter still handle every valid value the model might produce.
 
-## 10. Dùng `ToolContext` cho dữ liệu do ứng dụng kiểm soát
+## 10. Using `ToolContext` for Application-Controlled Data
 
-Đôi khi phương thức cần tenant hoặc người dùng đã xác thực. Không thêm các giá trị này vào JSON Schema để mô hình tự tạo. Hãy truyền chúng qua `ToolContext` của lượt gọi và đọc trong phương thức công cụ.
+Sometimes a method needs the authenticated tenant or user. Do not add these values to the JSON Schema for the model to generate. Pass them through the call's `ToolContext` and read them inside the tool method.
 
-Ví dụ phương thức cần mã thành phố do mô hình đề xuất và tenant do ứng dụng cung cấp:
+For example, a method needing a city name proposed by the model and a tenant supplied by the application:
 
 ```java
 public WeatherReport getWeather(String city, ToolContext toolContext) {
     String tenantId = (String) toolContext.getContext().get("tenantId");
     if (tenantId == null || tenantId.isBlank()) {
-        throw new IllegalStateException("Thiếu tenant context");
+        throw new IllegalStateException("Missing tenant context");
     }
 
     return weatherService.getWeatherForTenant(city, tenantId);
 }
 ```
 
-Schema của công cụ chỉ mô tả `city`. Ứng dụng truyền tenant từ principal đã xác thực khi gọi `ChatClient`:
+The tool schema only describes `city`. The application passes the tenant from the authenticated principal when calling `ChatClient`:
 
 ```java
 chatClient.prompt()
-    .user("Thời tiết tại Hà Nội thế nào?")
+    .user("What is the weather in Hanoi?")
     .toolContext(Map.of("tenantId", authenticatedTenantId))
     .toolCallbacks(weatherCallback)
     .call()
     .content();
 ```
 
-Service vẫn phải kiểm tra quyền ở cấp tài nguyên và tenant. `ToolContext` là kênh truyền dữ liệu tin cậy do ứng dụng tạo, không phải một cơ chế tự động phân quyền. Không đưa access token, mật khẩu hoặc secret vào context nếu phương thức không thực sự cần chúng.
+The service must still enforce authorization at the resource and tenant level. `ToolContext` is a channel for passing trusted application-created data, not an automatic authorization mechanism. Do not put access tokens, passwords, or secrets into context unless the method genuinely needs them.
 
-## 11. `returnDirect` và quyết định trả kết quả
+## 11. `returnDirect` and Result-Returning Decisions
 
-`returnDirect` thay đổi đường đi của kết quả callback. Hãy chọn dựa trên định dạng kết quả và trải nghiệm mà ứng dụng muốn cung cấp:
+`returnDirect` alters the path of the callback result. Choose based on the result format and the experience the application aims to deliver:
 
-| Tình huống | Metadata gợi ý | Lý do |
+| Scenario | Suggested Metadata | Reason |
 |---|---|---|
-| Trả dữ liệu thời tiết để mô hình tóm tắt | `returnDirect(false)` | Mô hình cần diễn giải kết quả cho người dùng |
-| Trả một mã xác nhận đã định dạng theo hợp đồng API | Có thể `returnDirect(true)` | Caller có thể dùng kết quả trực tiếp |
-| Trả DTO nội bộ chứa nhiều trường kỹ thuật | `returnDirect(false)` hoặc chuyển đổi kết quả trước | Không nên lộ nguyên DTO nội bộ |
-| Thao tác ghi cần giải thích trạng thái | Thường `returnDirect(false)` | Mô hình có thể diễn giải kết quả sau khi service xác nhận |
+| Returning weather data for the model to summarize | `returnDirect(false)` | The model needs to interpret the result for the user |
+| Returning a confirmation code formatted per API contract | `returnDirect(true)` may be used | The caller can use the result directly |
+| Returning an internal DTO with many technical fields | `returnDirect(false)` or convert the result first | Should not expose raw internal DTOs |
+| Write operation needing status explanation | Usually `returnDirect(false)` | The model can explain the outcome after the service confirms |
 
-`returnDirect(true)` không làm phương thức an toàn hơn, không thay thế xác thực và cũng không đồng nghĩa kết quả đã được kiểm tra để hiển thị. Ứng dụng vẫn cần xác định kiểu kết quả, lọc dữ liệu và định dạng phản hồi theo hợp đồng của API.
+`returnDirect(true)` does not make the method safer, does not replace authentication, and does not mean the result is already sanitized for display. The application still needs to determine the result type, filter data, and format the response per the API contract.
 
-Với một lượt có nhiều tool call, hãy kiểm tra cách `ToolCallingManager` xử lý metadata của từng callback trong phiên bản đang dùng. Nếu các công cụ có chính sách trả kết quả khác nhau, hãy thiết kế và kiểm thử rõ trường hợp kết hợp; đừng để thứ tự thực thi hoặc kết quả trực tiếp phụ thuộc vào giả định không được kiểm chứng.
+For a turn with multiple tool calls, check how `ToolCallingManager` handles each callback's metadata in your version. If tools have differing result-return policies, explicitly design and test the combined case; do not let execution order or direct output depend on unverified assumptions.
 
-## 12. Kiểm thử `MethodToolCallback`
+## 12. Testing `MethodToolCallback`
 
-Nên tách kiểm thử thành bốn phần.
+Testing should be divided into four parts.
 
-**Kiểm thử định nghĩa:** xác nhận tên, mô tả và schema có đúng mục đích, đúng kiểu dữ liệu và không chứa trường nội bộ. Kiểm tra JSON schema parse được trước khi gửi tới provider.
+**Definition testing:** confirm the name, description, and schema match the intent, have the right data types, and contain no internal fields. Verify the JSON schema parses cleanly before sending it to the provider.
 
-**Kiểm thử reflection và liên kết method:** xác nhận `Method` là phương thức dự kiến, `toolObject` đúng loại và builder tạo callback thành công. Với overload, kiểm tra đúng chữ ký được chọn.
+**Reflection and method binding testing:** confirm `Method` is the expected method, `toolObject` is the right type, and the builder creates the callback successfully. For overloads, check that the exact signature is selected.
 
-**Kiểm thử thực thi callback:** gọi callback bằng JSON hợp lệ, xác nhận phương thức Java được gọi và service nhận đúng đối số. Thử JSON sai, thiếu trường, sai kiểu và dữ liệu vượt giới hạn; service không được chạy khi dữ liệu chưa hợp lệ.
+**Callback execution testing:** invoke the callback with valid JSON, confirm the Java method is called and the service receives the expected arguments. Test malformed JSON, missing fields, wrong types, and out-of-range data; the service must not run when input is invalid.
 
-**Kiểm thử điều phối:** đăng ký callback với `ChatClient` dùng model giả hoặc phản hồi mẫu, xác nhận tool call được phân giải đúng, tool result được trả lại mô hình khi `returnDirect(false)` và luồng trực tiếp được xử lý theo mong đợi khi `returnDirect(true)`.
+**Orchestration testing:** register the callback with `ChatClient` using a mock model or stubbed responses, confirm the tool call is resolved properly, the tool result goes back to the model when `returnDirect(false)`, and the direct flow behaves as expected when `returnDirect(true)`.
 
-Ví dụ kiểm thử trực tiếp callback với JSON mẫu:
+Example testing the callback directly with sample JSON:
 
 ```java
 @Test
 void methodToolCallbackInvokesWeatherMethod() {
     String result = weatherCallback.call("""
-        { "city": "Hà Nội" }
+        { "city": "Hanoi" }
         """);
 
-    assertThat(result).contains("Hà Nội");
-    verify(weatherService).getCurrentWeather("Hà Nội");
+    assertThat(result).contains("Hanoi");
+    verify(weatherService).getCurrentWeather("Hanoi");
 }
 ```
 
-Đây là ví dụ minh họa; kiểu chuỗi kết quả phụ thuộc converter trả kết quả của phiên bản Spring AI đang dùng. Nếu kết quả được serialize thành JSON, nên parse JSON và kiểm tra các trường thay vì phụ thuộc vào khoảng trắng hoặc thứ tự property.
+This is an illustrative example; the exact string result format depends on the result converter of your Spring AI version. If the result is serialized to JSON, parse the JSON and assert on fields rather than relying on whitespace or property ordering.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không tìm thấy method | Tên hoặc kiểu tham số trong `getMethod` không khớp | Kiểm tra chữ ký public và kiểu tham số chính xác |
-| Callback gọi nhầm overload | Chỉ chọn theo tên hoặc chọn sai parameter types | Chọn `Method` bằng đầy đủ chữ ký |
-| JSON không chuyển được thành tham số | Schema không khớp chữ ký method hoặc kiểu không được converter hỗ trợ | Kiểm tra schema, kiểu Java và JSON converter |
-| Mô hình không chọn công cụ | Tên/mô tả mơ hồ hoặc callback chưa đăng ký trong lượt gọi | Viết mô tả rõ và truyền callback vào `.toolCallbacks(...)` |
-| Provider từ chối schema | Schema dùng cấu trúc/keyword không được provider hỗ trợ | Dùng schema tối thiểu tương thích và kiểm thử theo provider |
-| Dữ liệu nội bộ xuất hiện trong arguments | Đưa tenant hoặc principal vào schema | Chuyển dữ liệu tin cậy qua `ToolContext` |
-| Kết quả không được mô hình diễn giải | `returnDirect` được bật hoặc cấu hình luồng trả trực tiếp | Kiểm tra `ToolMetadata` và hợp đồng phản hồi |
-| Callback singleton lẫn dữ liệu request | Lưu state của request trong field mutable | Giữ callback stateless, truyền context theo từng lần gọi |
+| Method not found | Name or parameter types in `getMethod` do not match | Verify public signature and exact parameter types |
+| Callback calls wrong overload | Selected by name only or wrong parameter types | Select `Method` using the full signature |
+| JSON fails to map to parameters | Schema mismatches method signature or type unsupported by converter | Check schema, Java types, and JSON converter |
+| Model does not select tool | Ambiguous name/description or callback not registered in the turn | Write a clear description and pass callback into `.toolCallbacks(...)` |
+| Provider rejects schema | Schema uses structures/keywords unsupported by the provider | Use minimal compatible schema and test per provider |
+| Internal data appears in arguments | Tenant or principal placed in schema | Pass trusted data via `ToolContext` |
+| Result not interpreted by model | `returnDirect` is enabled or direct-return flow configured | Check `ToolMetadata` and response contract |
+| Singleton callback mixes request data | Request state stored in mutable fields | Keep callback stateless, pass context per invocation |
 
-## 14. Khi nào nên dùng `@Tool`, khi nào dựng callback thủ công?
+## 14. When to Use `@Tool` vs. Building Callbacks Manually
 
-Hai cách tạo callback có mục tiêu khác nhau:
+Both callback creation styles serve different goals:
 
-| Tiêu chí | `@Tool` và `ToolCallbacks.from(...)` | `MethodToolCallback.builder()` |
+| Criterion | `@Tool` and `ToolCallbacks.from(...)` | `MethodToolCallback.builder()` |
 |---|---|---|
-| Định nghĩa công cụ | Framework suy ra từ annotation và chữ ký phương thức | Ứng dụng cung cấp `ToolDefinition` tường minh |
-| Schema | Được tạo từ tham số và metadata hỗ trợ | Ứng dụng viết hoặc cung cấp schema |
-| Metadata | Có thể khai báo bằng annotation/metadata hỗ trợ | Có thể gắn `ToolMetadata` khi build |
-| Reflection | Framework tìm phương thức được đánh dấu | Ứng dụng chọn `Method` cụ thể |
-| Phù hợp | Công cụ thông thường, khai báo gọn | Cần kiểm soát định nghĩa, schema hoặc tạo callback động |
+| Tool definition | Framework infers from annotations and method signature | Application supplies explicit `ToolDefinition` |
+| Schema | Generated from parameters and supporting metadata | Application writes or provides schema |
+| Metadata | Can be declared via annotations/supporting metadata | Can attach `ToolMetadata` during build |
+| Reflection | Framework locates annotated methods | Application picks the specific `Method` |
+| Best suited for | Conventional tools, concise declaration | Needing explicit definition/schema control or dynamic callback creation |
 
-Ưu tiên annotation khi hợp đồng đơn giản và schema có thể suy ra chính xác. Dựng callback thủ công khi cần tạo định nghĩa theo cấu hình, đăng ký công cụ động hoặc kiểm soát schema tường minh. Dù chọn cách nào, ứng dụng vẫn phải kiểm tra đầu vào và bảo vệ phương thức thực thi.
+Prefer annotations when contracts are simple and schemas can be inferred accurately. Build callbacks manually when you need configuration-driven definitions, dynamic tool registration, or explicit schema control. Either way, the application must still validate inputs and protect the executing method.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- `ToolDefinition` mô tả tên, mục đích và JSON Schema đầu vào mà mô hình nhìn thấy.
-- `ToolMetadata` mang metadata điều khiển cách framework xử lý kết quả, chẳng hạn `returnDirect`.
-- `MethodToolCallback` liên kết `ToolDefinition` và `ToolMetadata` với một `Method` trên đối tượng Java.
-- Schema phải khớp tên, kiểu và cấu trúc tham số của phương thức; kiểm thử cả JSON hợp lệ và không hợp lệ.
-- `ToolContext` mang dữ liệu tin cậy do ứng dụng tạo, không phải đối số để mô hình tự sinh.
-- Callback chỉ được thực thi khi ứng dụng đăng ký nó cho lượt gọi; phương thức và service phải giữ trách nhiệm xác thực, phân quyền và quy tắc nghiệp vụ.
+- `ToolDefinition` describes the name, purpose, and input JSON Schema that the model sees.
+- `ToolMetadata` carries metadata controlling how the framework handles results, such as `returnDirect`.
+- `MethodToolCallback` binds `ToolDefinition` and `ToolMetadata` to a `Method` on a Java object.
+- The schema must match the names, types, and structure of the method parameters; test both valid and invalid JSON.
+- `ToolContext` carries trusted application-created data, not arguments for the model to generate.
+- A callback only executes when the application registers it for the turn; the method and service retain responsibility for validation, authorization, and business rules.
 
-Khi cần dựng `MethodToolCallback`, hãy xác định trước hợp đồng mà mô hình cần nhìn thấy, viết schema tương ứng với chữ ký Java, chọn đúng `Method` và đối tượng đích, rồi cấu hình metadata theo đường đi kết quả mà ứng dụng mong muốn. Cuối cùng, kiểm thử callback độc lập và kiểm thử cả lượt điều phối qua `ChatClient`.
+When building a `MethodToolCallback`, define the contract the model needs to see first, write a schema matching the Java signature, select the right `Method` and target object, and configure metadata according to how the application wants results routed. Finally, test the callback standalone and test the full orchestration through `ChatClient`.

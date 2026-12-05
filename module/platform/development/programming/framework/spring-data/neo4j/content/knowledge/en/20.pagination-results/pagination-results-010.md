@@ -1,48 +1,48 @@
-# Quản lý tài nguyên khi đọc kết quả lớn hoặc dạng luồng
+# Resource management when reading large or streaming results
 
-Một truy vấn Neo4j có thể trả về vài chục bản ghi hoặc hàng triệu bản ghi. Nếu ứng dụng luôn dùng `List<T>` rồi giữ toàn bộ kết quả trong bộ nhớ, lượng heap tiêu thụ tăng theo số lượng và kích thước object được ánh xạ. Khi nhiều request chạy đồng thời, việc tải quá nhiều dữ liệu còn làm tăng thời gian phản hồi, số kết nối bị chiếm dụng và nguy cơ hết bộ nhớ.
+A Neo4j query can return dozens of records or millions of records. If an application always uses `List<T>` and holds the entire result set in memory, heap usage grows with the number and size of mapped objects. When multiple requests run concurrently, loading too much data also increases response latency, occupied connections, and out-of-memory risk.
 
-Spring Data Neo4j (SDN) cung cấp nhiều cách đọc dữ liệu theo nhu cầu: `Page`, `Slice`, `List` kết hợp `Pageable`, `Stream`, `Flux` và `Window` để cuộn qua các nhóm kết quả. Mỗi cách có chi phí và vòng đời tài nguyên khác nhau. Chọn đúng kiểu kết quả giúp ứng dụng kiểm soát lượng dữ liệu được tải, thời gian giữ cursor/transaction và khả năng tiếp tục xử lý khi tập dữ liệu lớn.
+Spring Data Neo4j (SDN) provides multiple ways to read data according to your needs: `Page`, `Slice`, `List` with `Pageable`, `Stream`, `Flux`, and `Window` to scroll through chunks of results. Each option has a different cost and resource lifecycle. Choosing the right result type helps the application control how much data is loaded, how long cursors/transactions stay open, and how processing continues across large datasets.
 
-## 1. Vì sao đọc toàn bộ kết quả có thể tốn tài nguyên?
+## 1. Why can reading all results be resource-intensive?
 
-Giả sử ứng dụng cần xuất danh sách phim đã phát hành. Repository có phương thức:
+Suppose an application needs to export the list of published movies. The repository has a method:
 
 ```java
 List<Movie> findByStatus(String status);
 ```
 
-Khi gọi `findByStatus("PUBLISHED")`, SDN trả về toàn bộ kết quả trong một collection. Với tập dữ liệu nhỏ, cách này đơn giản và dễ dùng. Với hàng trăm nghìn phim, ứng dụng có thể phải giữ hàng trăm nghìn entity và các relationship đã ánh xạ cùng lúc.
+When calling `findByStatus("PUBLISHED")`, SDN returns all results in a single collection. For small datasets, this is simple and convenient. For hundreds of thousands of movies, the application may have to hold hundreds of thousands of entities and mapped relationships in memory simultaneously.
 
-Các chi phí chính gồm:
+Main costs include:
 
-- **Heap của JVM:** mỗi node, relationship, collection và object phụ trợ đều chiếm bộ nhớ.
-- **Mạng:** nhiều record và property phải truyền từ Neo4j tới ứng dụng.
-- **Ánh xạ object:** SDN phải chuyển record thành entity hoặc projection.
-- **Kết nối và transaction:** truy vấn dạng cursor có thể giữ tài nguyên cho tới khi được tiêu thụ hoặc đóng.
-- **Cạnh tranh tài nguyên:** nhiều truy vấn lớn đồng thời có thể gây áp lực lên connection pool, database và garbage collector.
+- **JVM heap:** every node, relationship, collection, and auxiliary object consumes memory.
+- **Network:** many records and properties must be transferred from Neo4j to the application.
+- **Object mapping:** SDN must convert records into entities or projections.
+- **Connections and transactions:** cursor-based queries can hold resources until consumed or closed.
+- **Resource contention:** many concurrent large queries can pressure the connection pool, database, and garbage collector.
 
-Quản lý kết quả lớn không chỉ là giảm số object được trả về. Cần quyết định cách chia kết quả, thời gian giữ tài nguyên và cách xử lý từng phần dữ liệu.
+Managing large results is not merely about reducing returned objects. You need to decide how to partition results, how long to hold resources, and how to process each chunk of data.
 
-## 2. Chọn kiểu kết quả phù hợp
+## 2. Choosing the right result type
 
-SDN hỗ trợ các kiểu kết quả chính sau cho việc đọc nhiều bản ghi:
+SDN supports the following primary result types for reading multiple records:
 
-| Kiểu trả về | Cách lấy dữ liệu | Metadata | Khi nên dùng |
+| Return type | Data retrieval | Metadata | When to use |
 |---|---|---|---|
-| `List<T>` | Tải toàn bộ kết quả | Không có thông tin phân trang | Tập kết quả nhỏ, có giới hạn rõ |
-| `Page<T>` | Tải một trang theo offset | Có tổng số phần tử và số trang; có thể cần count query | Giao diện cần hiển thị tổng số trang |
-| `Slice<T>` | Tải một lát kết quả, thường thêm một phần tử để kiểm tra còn trang tiếp theo | Biết có phần tiếp theo hay không | Giao diện chỉ cần nút Tiếp theo |
-| `List<T>` + `Pageable` | Chỉ tải phạm vi được yêu cầu | Không tạo metadata Page và không cần count query tương ứng | Cần một nhóm kết quả có giới hạn |
-| `Stream<T>` | Đọc tuần tự qua cursor hoặc theo lô tùy driver và cách tiêu thụ | Không có tổng số trang | Xử lý tuần tự một lượt và có thể đóng stream |
-| `Flux<T>` | Phát kết quả theo luồng reactive, theo nhu cầu downstream | Không có tổng số trang | Ứng dụng dùng reactive stack và cần backpressure |
-| `Window<T>` | Lấy từng nhóm và tiếp tục bằng `ScrollPosition` | Có vị trí để lấy nhóm kế tiếp | Batch job hoặc duyệt tập dữ liệu lớn theo từng cửa sổ |
+| `List<T>` | Loads all results | No pagination info | Small result set with a clear bound |
+| `Page<T>` | Loads one page by offset | Has total elements and page count; may require a count query | UI needs to display total page count |
+| `Slice<T>` | Loads one slice of results, usually fetching one extra element to check for next page | Knows whether more data follows | UI only needs a Next button |
+| `List<T>` + `Pageable` | Loads only the requested range | Does not build Page metadata and avoids the corresponding count query | Need a bounded chunk of results |
+| `Stream<T>` | Reads sequentially via cursor or in batches depending on driver and consumption | No total page count | Single-pass sequential processing where stream can be closed |
+| `Flux<T>` | Emits results as a reactive stream on downstream demand | No total page count | Application uses a reactive stack and needs backpressure |
+| `Window<T>` | Fetches chunk by chunk and resumes with `ScrollPosition` | Has position to fetch the next chunk | Batch jobs or traversing large datasets window by window |
 
-Không có kiểu kết quả nào phù hợp cho mọi trường hợp. Ví dụ, `Page` thuận tiện cho giao diện cần tổng số trang nhưng count query có thể tốn kém. `Stream` giúp xử lý tuần tự nhưng phải quản lý vòng đời tài nguyên. `Window` thích hợp khi cần chia công việc thành các batch có thể tiếp tục từ vị trí trước.
+No single result type fits every case. For example, `Page` is convenient for UIs needing total pages, though count queries can be expensive. `Stream` enables sequential processing, though resource lifecycles must be managed. `Window` fits batch jobs that need to resume from a previous position.
 
-## 3. Phân trang bằng Pageable
+## 3. Paginating with Pageable
 
-Giả sử entity `Movie` có `code`, `title`, `releaseYear` và `status`. Repository có thể khai báo truy vấn theo trạng thái:
+Suppose a `Movie` entity has `code`, `title`, `releaseYear`, and `status`. The repository can declare queries by status:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -62,7 +62,7 @@ public class Movie {
 }
 ```
 
-`code` là định danh ổn định, duy nhất và được ứng dụng cấp. Trong Neo4j, bảo vệ quy tắc này bằng unique constraint:
+`code` is a stable, unique identifier assigned by the application. In Neo4j, protect this rule with a unique constraint:
 
 ```cypher
 CREATE CONSTRAINT movie_code_unique IF NOT EXISTS
@@ -74,15 +74,15 @@ REQUIRE m.code IS UNIQUE;
 import org.springframework.data.neo4j.repository.Neo4jRepository;
 
 public interface MovieRepository extends Neo4jRepository<Movie, String> {
-    // Chọn một kiểu trả về phù hợp với use case.
+    // Choose a return type suited to the use case.
 }
 ```
 
-Các method `Page`, `Slice` và `List` bên dưới là những phương án thay thế cho cùng truy vấn; Java không cho phép khai báo nhiều method chỉ khác kiểu trả về. Trong repository thực tế, chọn một chữ ký phù hợp với use case.
+The `Page`, `Slice`, and `List` methods below are alternatives for the same query; Java does not allow declaring multiple methods differing only by return type. In an actual repository, choose one signature matching the use case.
 
-### Page: khi cần tổng số phần tử
+### Page: when total element count is needed
 
-Chọn `Page<Movie>` nếu giao diện cần hiển thị tổng số phần tử hoặc tổng số trang:
+Choose `Page<Movie>` if the UI needs to display total elements or total pages:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -91,7 +91,7 @@ import org.springframework.data.domain.Pageable;
 Page<Movie> findByStatus(String status, Pageable pageable);
 ```
 
-Gọi repository:
+Calling the repository:
 
 ```java
 import java.util.List;
@@ -118,11 +118,11 @@ int totalPages = page.getTotalPages();
 boolean hasNext = page.hasNext();
 ```
 
-Số trang bắt đầu từ `0`. `Page` cung cấp nội dung của trang hiện tại, tổng số phần tử và tổng số trang. Để tính tổng, hạ tầng có thể thực hiện thêm count query. Với truy vấn graph phức tạp hoặc tập dữ liệu lớn, count query có thể tốn đáng kể thời gian.
+Page numbers start at `0`. `Page` provides the current page's content, total elements, and total pages. To compute the total, the infrastructure may execute an extra count query. With complex graph queries or large datasets, the count query can take significant time.
 
-### Slice: khi chỉ cần biết còn dữ liệu hay không
+### Slice: when you only need to know if more data exists
 
-Nếu giao diện chỉ cần biết có trang tiếp theo, dùng `Slice<Movie>`:
+If the UI only needs to know whether a next page exists, use `Slice<Movie>`:
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -138,11 +138,11 @@ List<Movie> content = slice.getContent();
 boolean hasNext = slice.hasNext();
 ```
 
-`Slice` không cần biết tổng số phần tử. Hạ tầng thường đọc thêm một phần tử ngoài page size để xác định còn dữ liệu hay không. Điều này tránh count query chỉ để hiển thị nút Tiếp theo.
+`Slice` does not need to know total elements. The infrastructure typically reads one extra element beyond page size to detect whether more data exists. This avoids running a count query just to render a Next button.
 
-### List kết hợp Pageable: lấy một đoạn mà không cần metadata
+### List with Pageable: fetching a slice without metadata
 
-Nếu service chỉ cần một nhóm kết quả có giới hạn, có thể trả về `List<Movie>` cùng `Pageable`:
+If a service only needs a bounded batch of results, it can return `List<Movie>` with `Pageable`:
 
 ```java
 import java.util.List;
@@ -151,13 +151,13 @@ import org.springframework.data.domain.Pageable;
 List<Movie> findByStatus(String status, Pageable pageable);
 ```
 
-Hạ tầng chỉ lấy phạm vi mà `Pageable` yêu cầu, không tạo object `Page` và không cần count query tương ứng. Cách này phù hợp với một batch đơn giản, nhưng ứng dụng phải tự quản lý số trang hoặc offset nếu muốn lấy tiếp.
+The infrastructure fetches only the range requested by `Pageable`, without creating a `Page` object or running a corresponding count query. This fits a simple batch, though the application must track page numbers or offsets itself if it wants to continue fetching.
 
-### Luôn sắp xếp ổn định
+### Always sort deterministically
 
-Khi phân trang, hãy chỉ định thứ tự rõ ràng. Nếu chỉ sắp xếp theo `releaseYear`, nhiều phim có thể cùng năm phát hành và thứ tự giữa chúng không được xác định duy nhất. Khi chuyển từ trang này sang trang khác, dữ liệu có thể lặp hoặc bị bỏ qua nếu thứ tự thay đổi.
+When paginating, specify an explicit order. If sorting only by `releaseYear`, multiple movies can share the same release year and their relative order is not uniquely defined. Moving from one page to the next can duplicate or skip data if ordering shifts.
 
-Thêm một khóa duy nhất làm tiêu chí phụ, ví dụ `code`:
+Add a unique key as a secondary criterion, such as `code`:
 
 ```java
 Sort sort = Sort.by(
@@ -166,11 +166,11 @@ Sort sort = Sort.by(
 );
 ```
 
-Thứ tự ổn định giúp phân trang dễ dự đoán hơn. Tuy nhiên, nếu dữ liệu được thêm, xóa hoặc thay đổi trong lúc người dùng chuyển trang, kết quả giữa các lần gọi vẫn có thể thay đổi. Nếu cần duyệt dữ liệu lớn trong khi có ghi đồng thời, hãy cân nhắc keyset scrolling hoặc một quy tắc snapshot/checkpoint phù hợp.
+Deterministic ordering makes pagination more predictable. However, if data is added, deleted, or modified while users flip pages, results across calls can still shift. If you need to traverse large datasets under concurrent writes, consider keyset scrolling or an appropriate snapshot/checkpoint strategy.
 
-## 4. Giới hạn kết quả bằng Top, First và Limit
+## 4. Limiting results with Top, First, and Limit
 
-Nếu chỉ cần một số lượng tối đa cố định, có thể dùng `Top` hoặc `First` trong tên phương thức:
+If you only need a fixed maximum count, you can use `Top` or `First` in the method name:
 
 ```java
 import java.util.List;
@@ -181,7 +181,7 @@ List<Movie> findTop20ByStatusOrderByReleaseYearDescCodeAsc(String status);
 Optional<Movie> findFirstByStatusOrderByReleaseYearDescCodeAsc(String status);
 ```
 
-Trong các phiên bản Spring Data hỗ trợ `Limit`, có thể truyền giới hạn động:
+In Spring Data versions supporting `Limit`, you can pass a dynamic limit:
 
 ```java
 import org.springframework.data.domain.Limit;
@@ -189,7 +189,7 @@ import org.springframework.data.domain.Limit;
 List<Movie> findByStatus(String status, Limit limit);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<Movie> newest = movieRepository.findByStatus(
@@ -198,13 +198,13 @@ List<Movie> newest = movieRepository.findByStatus(
 );
 ```
 
-`Top`/`First` phù hợp khi giới hạn là một phần cố định của nghiệp vụ; `Limit` phù hợp khi số lượng cần lấy thay đổi theo lời gọi. Không kết hợp `Pageable` với `Sort` hoặc `Limit` trong cùng method vì `Pageable` đã chứa thông tin sắp xếp và giới hạn. Khả năng cụ thể phụ thuộc phiên bản Spring Data Neo4j/Spring Data Commons đang dùng.
+`Top`/`First` fits when the limit is a fixed part of business logic; `Limit` fits when the count varies per call. Do not combine `Pageable` with `Sort` or `Limit` on the same method because `Pageable` already carries sorting and limit info. Exact support depends on your Spring Data Neo4j/Spring Data Commons version.
 
-## 5. Scrolling bằng Window
+## 5. Scrolling with Window
 
-Phân trang offset rất dễ hiểu, nhưng càng đi tới trang sâu, database có thể phải bỏ qua nhiều kết quả trước khi trả về đoạn cần lấy. Spring Data hỗ trợ scrolling để duyệt từng `Window<T>` và dùng `ScrollPosition` lấy phần kế tiếp.
+Offset pagination is intuitive, but as pages go deeper, the database may have to skip many results before returning the requested chunk. Spring Data supports scrolling to iterate `Window<T>` chunks and use `ScrollPosition` to fetch the next chunk.
 
-Repository khai báo method trả về một cửa sổ có tối đa 100 phim:
+The repository declares a method returning a window of at most 100 movies:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -216,7 +216,7 @@ Window<Movie> findFirst100ByStatusAndReleaseYearIsNotNullOrderByReleaseYearAscCo
 );
 ```
 
-Dùng `WindowIterator` để duyệt lần lượt:
+Use `WindowIterator` to iterate sequentially:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -232,15 +232,15 @@ WindowIterator<Movie> movies = WindowIterator
 
 while (movies.hasNext()) {
     Movie movie = movies.next();
-    process(movie); // Xử lý một phim trong batch hiện tại.
+    process(movie); // Process one movie in the current batch.
 }
 ```
 
-`WindowIterator` tự gọi repository để lấy cửa sổ kế tiếp khi cần. Mỗi cửa sổ chỉ chứa một nhóm kết quả, nên ứng dụng không phải giữ toàn bộ tập phim trong bộ nhớ.
+`WindowIterator` calls the repository automatically to fetch the next window when needed. Each window holds only one batch of results, so the application does not need to keep the entire movie set in memory.
 
 ### Offset scrolling
 
-Offset scrolling dùng vị trí dạng số, gần với phân trang truyền thống. Ví dụ:
+Offset scrolling uses numeric positions, similar to traditional pagination. Example:
 
 ```java
 import org.springframework.data.domain.OffsetScrollPosition;
@@ -252,25 +252,25 @@ Window<Movie> findFirst100ByStatusOrderByCodeAsc(
 );
 ```
 
-Offset scrolling giảm lượng dữ liệu truyền về ứng dụng trong mỗi lần gọi, nhưng database vẫn có thể phải materialize nhiều kết quả rồi bỏ qua phần trước offset. Khi offset rất lớn, chi phí này tăng lên.
+Offset scrolling reduces the data transferred to the application per call, though the database may still have to materialize many results and skip those before the offset. When offsets grow very large, this cost increases.
 
 ### Keyset scrolling
 
-Keyset scrolling ghi nhớ giá trị của các trường sắp xếp ở phần tử cuối cùng của cửa sổ hiện tại. Khi lấy cửa sổ tiếp theo, điều kiện truy vấn được mở rộng để bắt đầu sau bộ khóa đó. Cách này tránh phải bỏ qua một offset rất lớn.
+Keyset scrolling records the sort field values of the last element in the current window. When fetching the next window, the query predicate extends to start after that key tuple. This avoids skipping a huge offset.
 
-Keyset scrolling cần chú ý:
+Key points for keyset scrolling:
 
-- Các property dùng để sắp xếp phải không null. Giá trị null có thể làm điều kiện so sánh không xác định và gây bỏ sót kết quả.
-- Nên có index phù hợp với điều kiện lọc và các trường sắp xếp.
-- Các trường sắp xếp phải được trả về và ánh xạ trong entity hoặc projection để Spring Data xác định vị trí tiếp tục.
-- Spring Data bổ sung khóa chính vào keyset để phân biệt các kết quả có cùng giá trị sắp xếp.
-- Dùng thứ tự ổn định và hạn chế thay đổi các trường sắp xếp trong lúc job đang chạy.
+- Properties used for sorting must be non-null. Null values can make comparison predicates indeterminate and cause skipped results.
+- Create appropriate indexes for filter conditions and sort fields.
+- Sort fields must be returned and mapped on the entity or projection so Spring Data can determine the resume position.
+- Spring Data appends the primary key to the keyset to distinguish results with equal sort values.
+- Use a deterministic order and avoid mutating sort fields while the job is running.
 
-Trong ví dụ trên, `releaseYear` và `code` cần có giá trị cho mọi phim thuộc tập kết quả. Nếu `releaseYear` có thể null, hãy chọn một trường khác không null hoặc chuẩn hóa dữ liệu trước khi dùng keyset.
+In the example above, `releaseYear` and `code` must be populated for every movie in the result set. If `releaseYear` can be null, choose a non-null field instead or normalize the data before using keyset scrolling.
 
-## 6. Đọc tuần tự bằng Stream
+## 6. Sequential reading with Stream
 
-`Stream<T>` phù hợp khi cần xử lý từng kết quả trong một lượt, chẳng hạn xuất dữ liệu, tính toán tổng hợp hoặc gửi bản ghi sang một hệ thống khác. SDN có thể sử dụng cursor/driver streaming thay vì tạo một `List` chứa toàn bộ kết quả.
+`Stream<T>` is suitable when results need to be processed one by one in a single pass, such as exporting data, computing aggregates, or forwarding records to another system. SDN can use cursor/driver streaming instead of building a `List` containing all results.
 
 Repository:
 
@@ -280,7 +280,7 @@ import java.util.stream.Stream;
 Stream<Movie> findByStatus(String status);
 ```
 
-Tiêu thụ stream trong service:
+Consuming the stream in a service:
 
 ```java
 import java.util.stream.Stream;
@@ -305,23 +305,23 @@ public class MovieExportService {
     }
 
     private void writeRecord(Movie movie) {
-        // Ghi từng bản ghi ra đích xuất dữ liệu.
+        // Write each record to the export destination.
     }
 }
 ```
 
-Hai quy tắc bắt buộc:
+Two mandatory rules:
 
-1. **Đóng stream:** stream có thể giữ cursor và tài nguyên của driver. Dùng `try-with-resources` để đóng ngay cả khi xử lý phát sinh exception.
-2. **Tiêu thụ trong transaction phù hợp:** giữ stream trong ranh giới service có `@Transactional(readOnly = true)` để quá trình đọc diễn ra trong cùng transaction. Không trả stream ra khỏi service rồi để controller hoặc tác vụ khác tiêu thụ sau khi transaction đã kết thúc.
+1. **Close the stream:** a stream can hold open driver cursors and resources. Use `try-with-resources` to close it even if processing throws an exception.
+2. **Consume inside an appropriate transaction:** keep the stream within a `@Transactional(readOnly = true)` service boundary so reading occurs within the same transaction. Never return a stream out of a service for a controller or another task to consume after the transaction has ended.
 
-Không nên giữ stream mở trong khi chờ người dùng, gọi dịch vụ ngoài lâu hoặc thực hiện công việc không liên quan. Một stream đang mở có thể giữ transaction và kết nối lâu hơn cần thiết. Với công việc có thời gian xử lý dài, chia thành `Window` hoặc batch có thể giúp giải phóng tài nguyên giữa các lượt.
+Do not hold a stream open while waiting on user input, making slow external service calls, or performing unrelated work. An open stream can hold transactions and connections longer than necessary. For long-running work, splitting into `Window`s or batches allows releasing resources between iterations.
 
-Không dùng `parallel()` trên stream được cấp bởi repository nếu chưa hiểu rõ giới hạn của cursor, transaction và thread-bound context. Hãy tiêu thụ tuần tự trong transaction; nếu cần xử lý song song, chuyển từng batch hữu hạn sang một cơ chế xử lý có giới hạn concurrency sau khi đã đóng/giải phóng phần đọc tương ứng.
+Do not call `parallel()` on a repository-backed stream without thoroughly understanding cursor, transaction, and thread-bound context constraints. Consume sequentially inside the transaction; if parallel processing is needed, hand bounded batches off to a concurrency-limited processor after closing/releasing the corresponding read phase.
 
-## 7. Reactive streaming bằng Flux
+## 7. Reactive streaming with Flux
 
-Nếu ứng dụng dùng reactive stack, repository có thể kế thừa `ReactiveNeo4jRepository` và trả về `Flux<T>`:
+If the application uses a reactive stack, the repository can extend `ReactiveNeo4jRepository` and return `Flux<T>`:
 
 ```java
 import org.springframework.data.neo4j.repository.ReactiveNeo4jRepository;
@@ -334,9 +334,9 @@ public interface ReactiveMovieRepository
 }
 ```
 
-`Flux` là publisher phát ra không, một hoặc nhiều kết quả. Việc truy vấn và tiêu thụ diễn ra khi publisher được subscribe. Reactive Streams hỗ trợ backpressure: downstream điều khiển lượng phần tử mà nó yêu cầu, giúp điều tiết tốc độ giữa nguồn dữ liệu và consumer.
+`Flux` is a publisher emitting zero, one, or many results. Query execution and consumption occur when the publisher is subscribed to. Reactive Streams supports backpressure: downstream controls how many elements it requests, regulating pace between the data source and consumer.
 
-Ví dụ xử lý từng batch 200 phim, tuần tự gọi một writer reactive:
+Example processing batches of 200 movies, sequentially calling a reactive writer:
 
 ```java
 import java.util.List;
@@ -365,7 +365,7 @@ public class ReactiveMovieExportService {
 }
 ```
 
-Trong ví dụ, `MovieBatchWriter.write(List<Movie>)` trả về `Mono<Void>`; interface có thể được khai báo như sau:
+In this example, `MovieBatchWriter.write(List<Movie>)` returns `Mono<Void>`; the interface can be declared as:
 
 ```java
 import java.util.List;
@@ -376,22 +376,22 @@ public interface MovieBatchWriter {
 }
 ```
 
-`buffer(200)` giữ tối đa một batch 200 phần tử trước khi chuyển tiếp; `concatMap` xử lý từng batch theo thứ tự và chỉ chuyển sang batch kế tiếp sau khi batch hiện tại hoàn tất. Cách này giới hạn số object được gom trong mỗi batch.
+`buffer(200)` holds at most a batch of 200 elements before forwarding; `concatMap` processes batches sequentially and moves to the next batch only after the current batch finishes. This bounds the number of objects buffered per batch.
 
-Không gọi `collectList()` trên một luồng có thể rất lớn nếu mục tiêu là tiết kiệm bộ nhớ, vì thao tác đó gom toàn bộ kết quả thành một `List`. Tránh gọi `subscribe()` tùy tiện bên trong service; hãy trả publisher cho WebFlux hoặc thành phần ở biên ứng dụng để nó quản lý subscription, lỗi và vòng đời xử lý.
+Do not call `collectList()` on a potentially huge stream if the goal is saving memory, since that gathers all results into a single `List`. Avoid calling `subscribe()` arbitrarily inside services; return the publisher to WebFlux or an application-boundary component so it manages subscription, errors, and lifecycle.
 
-Reactive repository và imperative repository sử dụng hạ tầng khác nhau. Dùng `ReactiveNeo4jRepository`, `ReactiveNeo4jClient` và reactive transaction manager trong luồng reactive; không chỉ đổi kiểu trả về của một repository imperative từ `List` sang `Flux`.
+Reactive repositories and imperative repositories use different infrastructure. Use `ReactiveNeo4jRepository`, `ReactiveNeo4jClient`, and the reactive transaction manager in reactive flows; do not simply change an imperative repository's return type from `List` to `Flux`.
 
-Nếu nhiều thao tác Neo4j trong cùng pipeline cần một transaction, dùng reactive transaction manager và giữ các thao tác trong cùng Reactor chain để transaction context được truyền tiếp. Tránh gọi `block()` hoặc tách publisher khỏi chain trong WebFlux. Với job lớn, cân nhắc transaction theo từng batch để không giữ một transaction và connection quá lâu cho toàn bộ quá trình.
+If multiple Neo4j operations in the same pipeline require one transaction, use the reactive transaction manager and keep operations within the same Reactor chain so the transaction context propagates. Avoid calling `block()` or detaching publishers from the chain in WebFlux. For large jobs, consider per-batch transactions to avoid holding a single transaction and connection open for the entire job.
 
-## 8. Neo4jClient: imperative và reactive
+## 8. Neo4jClient: imperative and reactive
 
-`Neo4jClient` là lớp truy cập query mức thấp hơn, phù hợp khi cần tự viết Cypher và ánh xạ record theo ý muốn. Hai biến thể có hành vi khác nhau:
+`Neo4jClient` is a lower-level query access layer suited when you need to write custom Cypher and map records manually. The two variants behave differently:
 
-- `Neo4jClient` imperative: `.fetch().all()` thực thi query và trả về một collection; do đó vẫn có thể tải toàn bộ kết quả vào bộ nhớ.
-- `ReactiveNeo4jClient`: `.fetch().all()` trả về `Flux`; query chỉ được thực thi khi publisher được subscribe và kết quả có thể được tiêu thụ theo nhu cầu.
+- Imperative `Neo4jClient`: `.fetch().all()` executes the query and returns a collection; thus it can still load all results into memory.
+- `ReactiveNeo4jClient`: `.fetch().all()` returns a `Flux`; the query executes only when subscribed and results can be consumed on demand.
 
-Ví dụ reactive client:
+Reactive client example:
 
 ```java
 import java.util.Map;
@@ -421,95 +421,95 @@ public class MovieQueryService {
 }
 ```
 
-Query chỉ trả về các trường cần dùng thay vì toàn bộ node và graph lân cận. Điều này giảm khối lượng dữ liệu truyền và công việc ánh xạ. Publisher của reactive client chỉ nên được subscribe một lần theo vòng đời truy vấn; nếu cần kết quả nhiều lần, hãy tạo query/publisher mới theo cách phù hợp.
+The query returns only the needed fields instead of full nodes and neighboring graphs. This reduces payload size and mapping overhead. A reactive client publisher should only be subscribed to once per query lifecycle; if results are needed multiple times, create a new query/publisher appropriately.
 
-## 9. Quản lý transaction, connection và batch
+## 9. Managing transactions, connections, and batches
 
-Các cách đọc theo luồng thường giữ tài nguyên lâu hơn một truy vấn trả về `List` đã hoàn tất. Khi thiết kế job đọc lớn, hãy cân nhắc:
+Streaming read approaches typically hold resources longer than a query returning a materialized `List`. When designing large read jobs, consider:
 
-1. **Giới hạn thời gian xử lý mỗi phần:** đọc một batch, xử lý, ghi checkpoint hoặc kết quả, rồi tiếp tục.
-2. **Không giữ connection trong lúc chờ:** tránh gọi dịch vụ mạng chậm hoặc đợi thao tác tương tác trong khi cursor đang mở.
-3. **Giới hạn concurrency:** nhiều stream hoặc Flux chạy đồng thời có thể chiếm connection pool và làm tăng tải Neo4j.
-4. **Chọn kích thước batch theo dữ liệu thực tế:** batch lớn giảm số lần gọi nhưng tăng heap; batch nhỏ giảm bộ nhớ nhưng tăng round trip.
-5. **Tách đọc và xử lý khi cần:** nếu xử lý từng record tốn nhiều thời gian, có thể đọc một window nhỏ, đóng lượt đọc rồi xử lý batch riêng.
-6. **Đặt transaction đúng phạm vi:** dùng read-only transaction cho luồng chỉ đọc; nếu mỗi batch có thao tác ghi, cân nhắc transaction theo batch thay vì giữ một transaction rất dài cho toàn bộ job.
+1. **Bound processing time per chunk:** read a batch, process it, write a checkpoint or output, then continue.
+2. **Do not hold connections while waiting:** avoid calling slow network services or waiting on interactive operations while a cursor is open.
+3. **Limit concurrency:** many concurrent streams or Flux pipelines can exhaust the connection pool and overload Neo4j.
+4. **Choose batch size from real measurements:** larger batches reduce round trips but increase heap; smaller batches lower memory but increase round trips.
+5. **Separate reading and processing when needed:** if per-record processing is slow, read a small window, close the read, and process the batch separately.
+6. **Scope transactions properly:** use read-only transactions for read-only flows; if each batch writes, consider per-batch transactions instead of one long-running transaction for the entire job.
 
-Không có kích thước batch tối ưu cho mọi ứng dụng. Hãy đo thời gian truy vấn, heap, số connection đang sử dụng và thời gian xử lý từng batch trong môi trường gần với production.
+No single batch size is optimal for every application. Measure query latency, heap usage, active connections, and per-batch processing time in a production-like environment.
 
-## 10. Tối ưu truy vấn trước khi tăng kích thước batch
+## 10. Optimizing queries before increasing batch size
 
-Phân trang không làm một truy vấn graph kém chọn lọc trở nên rẻ. Trước khi tăng page size hoặc batch size, hãy kiểm tra truy vấn:
+Pagination does not make an unselective graph query cheap. Before increasing page size or batch size, inspect the query:
 
-- Lọc theo thuộc tính có tính chọn lọc và có index phù hợp, chẳng hạn `status` hoặc `code`.
-- Chỉ trả về property cần thiết; dùng projection khi không cần toàn bộ entity.
-- Tránh tải relationship sâu hoặc nhiều nhánh không được sử dụng.
-- Sắp xếp theo tập trường ổn định và có thể tận dụng index.
-- Dùng `EXPLAIN` để xem kế hoạch và `PROFILE` để đo operator, số hàng trung gian và DB hits.
-- Với keyset scrolling, tạo index phù hợp với các trường lọc/sắp xếp và kiểm tra query plan.
+- Filter on selective properties with appropriate indexes, such as `status` or `code`.
+- Return only necessary properties; use projections when full entities are not required.
+- Avoid loading deep relationships or unused branches.
+- Sort by a deterministic set of fields that can leverage indexes.
+- Use `EXPLAIN` to inspect the plan and `PROFILE` to measure operators, intermediate rows, and DB hits.
+- For keyset scrolling, create indexes aligned with filter/sort fields and inspect the query plan.
 
-Ví dụ tạo index cho bộ lọc theo trạng thái và năm phát hành:
+Example creating an index for status and release year filters:
 
 ```cypher
 CREATE INDEX movie_status_release_year_code IF NOT EXISTS
 FOR (m:Movie) ON (m.status, m.releaseYear, m.code);
 ```
 
-Index trên chỉ là điểm bắt đầu. Hãy kiểm tra kế hoạch thực thi với dữ liệu thật; index không đảm bảo mọi truy vấn đều dùng nó hoặc mọi thứ tự sắp xếp đều được phục vụ tối ưu.
+This index is only a starting point. Inspect execution plans on real data; an index does not guarantee every query will use it or every sort order will be served optimally.
 
-## 11. Chọn chiến lược theo tình huống
+## 11. Choosing a strategy by scenario
 
-| Tình huống | Lựa chọn phù hợp | Lý do |
+| Scenario | Suitable choice | Reason |
 |---|---|---|
-| Trang danh sách cần tổng số trang | `Page<T>` | Có `totalElements` và `totalPages` |
-| Trang danh sách chỉ cần nút tiếp theo | `Slice<T>` | Tránh count query chỉ để biết còn dữ liệu |
-| Một batch hữu hạn, không cần metadata | `List<T>` + `Pageable` | Lấy đúng phạm vi cần xử lý |
-| Xuất tuần tự một tập kết quả, consumer xử lý nhanh | `Stream<T>` trong transaction và try-with-resources | Không cần gom toàn bộ kết quả vào List |
-| WebFlux hoặc pipeline reactive | `Flux<T>` với backpressure | Điều tiết nhu cầu giữa nguồn và consumer |
-| Job duyệt hàng triệu bản ghi, cần checkpoint | `Window<T>` với keyset scrolling | Chia thành nhóm và tiếp tục từ khóa cuối |
-| Truy vấn tùy chỉnh chỉ trả vài cột | Projection hoặc reactive `Neo4jClient` | Giảm payload và chi phí ánh xạ |
+| List page needing total page count | `Page<T>` | Provides `totalElements` and `totalPages` |
+| List page needing only a next button | `Slice<T>` | Avoids count query just to know if more data exists |
+| Bounded batch without metadata | `List<T>` + `Pageable` | Fetches only the range to process |
+| Sequential export with fast consumer | `Stream<T>` inside transaction and try-with-resources | Avoids collecting all results into a List |
+| WebFlux or reactive pipeline | `Flux<T>` with backpressure | Regulates demand between source and consumer |
+| Job scanning millions of records needing checkpoints | `Window<T>` with keyset scrolling | Splits into chunks and resumes from last keys |
+| Custom query returning only a few columns | Projection or reactive `Neo4jClient` | Reduces payload and mapping cost |
 
-Với tác vụ chạy lâu, keyset scrolling theo từng window thường dễ chia batch, ghi checkpoint và retry hơn một stream giữ cursor mở liên tục. Với giao diện người dùng, `Page` hoặc `Slice` thường dễ tích hợp hơn. Với pipeline reactive, dùng `Flux` xuyên suốt thay vì chuyển qua lại giữa reactive và imperative.
+For long-running tasks, keyset scrolling window by window is usually easier to batch, checkpoint, and retry than a stream holding a cursor open continuously. For UIs, `Page` or `Slice` is usually easier to integrate. For reactive pipelines, use `Flux` end-to-end rather than bridging back and forth between reactive and imperative code.
 
-## 12. Các lỗi thường gặp
+## 12. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| JVM tăng heap khi xuất dữ liệu | Dùng `List` hoặc `collectList()` cho toàn bộ kết quả | Dùng `Stream`, `Flux` hoặc `Window` theo từng phần |
-| Connection bị giữ lâu | Stream chưa được đóng hoặc consumer xử lý quá chậm | Dùng try-with-resources, rút ngắn thời gian xử lý trong lúc cursor mở |
-| Truy vấn trang sâu ngày càng chậm | Offset lớn phải bỏ qua nhiều kết quả | Cân nhắc keyset scrolling với thứ tự ổn định và index phù hợp |
-| Count query làm trang phản hồi chậm | `Page` cần tổng số phần tử | Dùng `Slice` nếu không cần tổng số trang |
-| Bản ghi lặp hoặc bị bỏ qua giữa các trang | Sắp xếp không ổn định hoặc dữ liệu thay đổi trong khi duyệt | Thêm khóa phụ duy nhất và chọn chiến lược snapshot/checkpoint phù hợp |
-| Keyset scrolling bỏ sót dữ liệu | Trường sắp xếp có giá trị null hoặc không được trả về | Dùng trường không null và bảo đảm sort fields được ánh xạ |
-| Reactive pipeline giữ quá nhiều object | Dùng `collectList`, `flatMap` concurrency quá lớn hoặc buffer quá rộng | Dùng backpressure, batch giới hạn và `concatMap` khi cần tuần tự |
-| Reactive query không chạy | Publisher chưa được subscribe | Trả publisher tới thành phần tiêu thụ hoặc subscribe ở biên ứng dụng |
-| Transaction đóng trước khi stream được đọc hết | Stream được trả khỏi service transaction | Tiêu thụ stream bên trong phương thức service có transaction |
+| JVM heap spikes during export | Using `List` or `collectList()` for all results | Use `Stream`, `Flux`, or `Window` incrementally |
+| Connections held open too long | Stream not closed or consumer too slow | Use try-with-resources; shorten work while cursor is open |
+| Deep page queries get slower | Large offsets must skip many results | Consider keyset scrolling with deterministic ordering and proper indexes |
+| Count query slows down page response | `Page` requires total element count | Use `Slice` if total page count is not needed |
+| Records duplicated or skipped across pages | Non-deterministic sorting or data changed during traversal | Add a unique secondary key and choose a snapshot/checkpoint strategy |
+| Keyset scrolling misses data | Sort fields contain nulls or are not returned | Use non-null fields and ensure sort fields are mapped |
+| Reactive pipeline retains too many objects | Using `collectList`, unbounded `flatMap` concurrency, or oversized buffers | Use backpressure, bounded batches, and `concatMap` for sequentiality |
+| Reactive query does not execute | Publisher never subscribed | Return publisher to consumer or subscribe at application boundary |
+| Transaction closes before stream finishes reading | Stream returned outside service transaction | Consume stream inside the transactional service method |
 
-## 13. Quy trình triển khai đọc dữ liệu lớn
+## 13. Process for implementing large data reads
 
-1. Ước lượng số lượng bản ghi, kích thước mỗi entity và số relationship cần ánh xạ.
-2. Xác định giao diện cần metadata tổng số hay chỉ cần biết còn kết quả.
-3. Chọn `Page`, `Slice`, `List + Pageable`, `Stream`, `Flux` hoặc `Window` theo cách tiêu thụ.
-4. Đặt thứ tự ổn định; với keyset, bảo đảm sort fields không null và có index phù hợp.
-5. Giới hạn property và relationship được tải bằng projection khi có thể.
-6. Đặt transaction, đóng stream và giới hạn concurrency đúng cách.
-7. Chọn kích thước page/window/batch dựa trên số liệu đo.
-8. Kiểm tra heap, connection pool, thời gian truy vấn và kế hoạch `PROFILE`.
-9. Thử trường hợp consumer lỗi giữa chừng, dữ liệu thay đổi và job phải chạy tiếp từ checkpoint.
+1. Estimate record count, entity size, and number of relationships to map.
+2. Determine whether the UI needs total count metadata or only whether more results follow.
+3. Choose `Page`, `Slice`, `List + Pageable`, `Stream`, `Flux`, or `Window` based on consumption pattern.
+4. Enforce deterministic ordering; for keyset, ensure sort fields are non-null and indexed.
+5. Limit loaded properties and relationships via projections whenever possible.
+6. Scope transactions, close streams, and bound concurrency properly.
+7. Choose page/window/batch sizes based on measured metrics.
+8. Monitor heap, connection pool, query latency, and `PROFILE` plans.
+9. Test mid-stream consumer failures, concurrent data changes, and job resumption from checkpoints.
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-1. Vì sao `List<Movie>` có thể gây áp lực heap khi truy vấn trả về hàng trăm nghìn node?
-2. Khác biệt giữa `Page` và `Slice` là gì? Khi nào count query được thực hiện?
-3. Vì sao `List<Movie>` kết hợp `Pageable` có thể phù hợp hơn `Page<Movie>` cho một batch nội bộ?
-4. Vì sao phải đóng `Stream<T>` bằng try-with-resources?
-5. Tại sao nên tiêu thụ stream bên trong transaction thay vì trả stream ra khỏi service?
-6. Reactive `Flux` giúp điều tiết dữ liệu bằng backpressure như thế nào?
-7. Vì sao `collectList()` có thể làm mất lợi ích quản lý bộ nhớ của reactive streaming?
-8. Khác biệt giữa offset scrolling và keyset scrolling là gì?
-9. Những điều kiện nào cần được bảo đảm cho keyset properties?
-10. Khi nào nên dùng `Window` theo batch thay vì giữ một stream mở trong suốt job?
+1. Why can `List<Movie>` pressure the heap when a query returns hundreds of thousands of nodes?
+2. What is the difference between `Page` and `Slice`? When does a count query run?
+3. Why might `List<Movie>` with `Pageable` fit an internal batch better than `Page<Movie>`?
+4. Why must `Stream<T>` be closed using try-with-resources?
+5. Why should a stream be consumed inside a transaction rather than returned out of a service?
+6. How does reactive `Flux` regulate data flow via backpressure?
+7. Why can `collectList()` negate the memory-management benefits of reactive streaming?
+8. What is the difference between offset scrolling and keyset scrolling?
+9. What conditions must be guaranteed for keyset properties?
+10. When should you use batched `Window`s instead of keeping a stream open for an entire job?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Paging, Iterating Large Results, Sorting & Limiting](https://docs.spring.io/spring-data/neo4j/reference/repositories/query-methods-details.html)
 - [Spring Data Neo4j — Scrolling](https://docs.spring.io/spring-data/neo4j/reference/repositories/scrolling.html)

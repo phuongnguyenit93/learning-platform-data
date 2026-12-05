@@ -1,30 +1,30 @@
-# Mã hóa dữ liệu lưu trữ và bảo vệ kết nối tới repository
+# Encrypting Stored Data and Securing Connections to the Repository
 
-> **Chương:** Bảo mật dữ liệu  
-> **Phạm vi:** Spring AI Memory Advisors — bảo vệ history của `ChatMemory`/`ChatMemoryRepository` khi lưu xuống database, khi đi qua kết nối mạng và khi được Memory Advisor nạp trở lại vào `ChatClient`. Bài học cũng xem xét `VectorStore`, media, key management, multi-tenant, retention, tính nhất quán và chi phí.  
-> **Đối tượng:** Lập trình viên Java/Spring Boot đã biết cấu hình `ChatClient` và muốn đưa bộ nhớ hội thoại vào môi trường có dữ liệu cần bảo mật.
+> **Chapter:** Data Security  
+> **Scope:** Spring AI Memory Advisors — protecting `ChatMemory`/`ChatMemoryRepository` history when persisted to a database, transmitted over the network, and reloaded into `ChatClient` by a Memory Advisor. This lesson also covers `VectorStore`, media, key management, multi-tenancy, retention, consistency, and cost.  
+> **Audience:** Java/Spring Boot developers who already know how to configure `ChatClient` and want to deploy conversation memory into environments with confidential data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một chatbot nội bộ có thể nhớ rằng “dịch vụ thanh toán của nhóm A dùng Redis” hoặc lưu cả câu hỏi có thông tin khách hàng. Nếu ứng dụng dùng `ChatMemoryRepository` bền vững, những message ấy có thể nằm trong JDBC/NoSQL store, backup, bản sao dự phòng và log vận hành. Nếu kết nối từ ứng dụng đến repository không xác minh chứng chỉ, kẻ tấn công trên đường truyền có thể tìm cách giả mạo máy chủ. Nếu ổ đĩa được mã hóa nhưng tài khoản database bị lộ, người có quyền truy vấn vẫn có thể đọc văn bản sau khi database giải mã.
+An internal chatbot might remember that "team A's payment service uses Redis" or store questions containing customer information. If the application uses a persistent `ChatMemoryRepository`, those messages can live inside a JDBC/NoSQL store, backups, replicas, and operational logs. If the connection from the application to the repository does not verify certificates, an attacker on the network can attempt to impersonate the server. If the disk is encrypted yet database credentials are leaked, anyone authorized to query can still read plaintext after the database decrypts it.
 
-Mục tiêu không phải chỉ bật một cờ `ssl=true`, mà là xác định **dữ liệu nào phải được bảo vệ, chống lại đối thủ nào, bằng lớp kiểm soát nào và kiểm chứng ra sao**.
+The goal is not merely flipping an `ssl=true` flag, but determining **which data must be protected, against which adversaries, with which control layers, and how to verify them**.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt mã hóa **in transit**, **at rest** và **cấp ứng dụng/trường dữ liệu**, biết giới hạn của từng lớp.
-2. Cấu hình và kiểm thử kết nối TLS xác minh **CA và hostname** cho repository, không chỉ “bật TLS”.
-3. Hiểu vai trò của khóa mã hóa, `keyId`, AES-GCM, nonce, AAD và KMS/secret manager.
-4. Phác thảo một repository adapter mã hóa payload trước khi lưu mà vẫn tôn trọng hợp đồng `ChatMemoryRepository`.
-5. Xử lý khóa luân phiên, restore backup, TTL/retention, xóa và dữ liệu ngoài repository như media, vector embedding.
-6. Thiết kế ACL và ranh giới tenant để mã hóa không trở thành lớp bảo vệ duy nhất.
-7. Viết kiểm thử phân biệt lỗi chứng chỉ, giả mạo ciphertext, nhầm conversation, mất key, retry, restart và yêu cầu xóa.
+1. Distinguish **in-transit**, **at-rest**, and **application/field-level** encryption, understanding the limits of each layer.
+2. Configure and test TLS connections that verify both **CA and hostname** for repositories, rather than merely "enabling TLS."
+3. Understand the roles of encryption keys, `keyId`, AES-GCM, nonces, AAD, and KMS/secret managers.
+4. Sketch a repository adapter that encrypts payloads prior to storage while honoring the `ChatMemoryRepository` contract.
+5. Handle key rotation, backup restores, TTL/retention, deletion, and data outside the repository such as media and vector embeddings.
+6. Design ACLs and tenant boundaries so encryption never becomes the sole line of defense.
+7. Write tests distinguishing certificate errors, ciphertext tampering, conversation mismatches, missing keys, retries, restarts, and deletion requests.
 
-**Nguyên tắc xuyên suốt:** mã hóa bảo vệ **tính bí mật** và, khi dùng mã hóa có xác thực phù hợp, **tính toàn vẹn** của dữ liệu được mã hóa. Nó không tự cấp quyền truy cập, không bảo đảm dữ liệu hợp lệ về nghiệp vụ, không loại bỏ prompt injection và không làm `ChatMemoryRepository` có transaction xuyên model/provider.
+**Core principle:** encryption protects **confidentiality** and, when using proper authenticated encryption, **integrity** of the encrypted data. It does not grant access rights on its own, ensure business validity of data, eliminate prompt injection, or give `ChatMemoryRepository` cross-model/provider transactions.
 
-## 1. Xác định dữ liệu và bề mặt tấn công trước khi chọn thuật toán
+## 1. Identify Data and Attack Surfaces Before Choosing Algorithms
 
-Một lời gọi có Memory Advisor có thể tạo hoặc đi qua nhiều loại dữ liệu:
+A call using a Memory Advisor can create or traverse multiple types of data:
 
 ```mermaid
 flowchart LR
@@ -41,109 +41,109 @@ flowchart LR
     O --> BO[("Object version / backup")]
 ```
 
-| Nguồn | Dữ liệu có thể chứa | Rủi ro điển hình |
+| Source | Data it may contain | Typical risk |
 | --- | --- | --- |
-| `ChatMemoryRepository` | User/assistant text, loại message, metadata và một số tham chiếu | Đọc trộm khi lộ DB, backup hoặc credential |
-| `ChatMemory` trong RAM | Những message đang phục vụ request | Heap dump, crash dump, diagnostic log |
-| `ChatClient` và Advisor context | Prompt, `conversationId`, history, dữ liệu tool | Log/tracing vô tình ghi bản rõ |
-| `VectorStore` | Embedding, văn bản nguồn, metadata và ID | Truy xuất chéo tenant, copy văn bản nhạy cảm |
-| Object storage | Ảnh, audio, tài liệu upload | Public URL, token truy cập quá rộng, backup |
-| Kho transcript/audit | History đầy đủ hoặc tool events | Retention không đồng bộ, quyền đọc rộng |
-| LLM/provider ngoài | Dữ liệu đã gửi để tạo phản hồi | Chính sách xử lý dữ liệu/địa điểm lưu khác database nội bộ |
+| `ChatMemoryRepository` | User/assistant text, message types, metadata, and certain references | Unauthorized reads if DB, backups, or credentials leak |
+| In-RAM `ChatMemory` | Messages currently serving requests | Heap dumps, crash dumps, diagnostic logs |
+| `ChatClient` and Advisor context | Prompt, `conversationId`, history, tool data | Logs/tracing accidentally recording plaintext |
+| `VectorStore` | Embeddings, source text, metadata, and IDs | Cross-tenant retrieval, copying sensitive text |
+| Object storage | Images, audio, uploaded documents | Public URLs, overly broad access tokens, backups |
+| Transcript/audit stores | Full history or tool events | Out-of-sync retention, overly broad read access |
+| External LLM/provider | Data sent to generate responses | Data-handling/storage location policies differing from internal DB |
 
-**Lưu ý:** không phải mọi triển khai `MessageChatMemoryAdvisor` đều lưu mọi loại message, tool result hoặc byte media vào repository. Bạn phải quan sát dữ liệu **thực tế** đi qua `ChatMemory`, serializer, vector store, media store và telemetry. Một chính sách “mã hóa memory” chưa thể bao phủ các kho ngoài phạm vi này.
+**Note:** not every `MessageChatMemoryAdvisor` deployment stores all message types, tool results, or media bytes in the repository. You must observe the **actual** data flowing through `ChatMemory`, serializers, vector stores, media stores, and telemetry. A "memory encryption" policy alone cannot cover stores outside its scope.
 
-### 1.1. Bảng threat model ngắn
+### 1.1. Brief Threat Model Table
 
-| Mối đe dọa | Lớp cần có | Mã hóa nào **không đủ**? |
+| Threat | Required layer | Which encryption is **insufficient**? |
 | --- | --- | --- |
-| Nghe lén mạng ứng dụng–DB | TLS và xác minh server identity | TDE chỉ bảo vệ đĩa, không bảo vệ mạng |
-| Giả mạo endpoint DB | TLS có kiểm tra CA + hostname; mTLS nếu cần | “TLS nhưng trust-all certificate” |
-| Mất snapshot/ổ đĩa/backup | At-rest encryption, quản lý khóa và quyền truy cập backup | Chỉ HTTPS ở tầng ứng dụng |
-| Tài khoản DB bị đọc trộm | Phân quyền DB + cân nhắc field-level/app encryption | TDE không ngăn DB trả plaintext cho user đủ quyền |
-| Đánh tráo dữ liệu ciphertext giữa hai conversation | AEAD + AAD ràng buộc tenant/conversation/schema | Chỉ mã hóa không xác thực hoặc dùng AAD không đầy đủ |
-| User B biết `conversationId` của A | ACL tại backend + scope dữ liệu | AES/TLS không tự quyết định owner |
-| App server bị chiếm quyền | Hardening, giảm đặc quyền, key access policy, phát hiện sự cố | App có thể có quyền giải mã hợp lệ |
-| Prompt injection từ memory/RAG | Phân biệt dữ liệu và chỉ dẫn, tool authorization | Mã hóa dữ liệu trước/sau lưu không làm text đáng tin |
+| Eavesdropping on app–DB network | TLS with server identity verification | TDE only protects disks, not the network |
+| Spoofing DB endpoint | TLS checking CA + hostname; mTLS if needed | "TLS with trust-all certificates" |
+| Lost snapshot/disk/backup | At-rest encryption, key management, and backup access control | HTTPS at the application layer alone |
+| DB account compromised for reads | DB least privilege + consider field-level/app encryption | TDE does not stop DB from returning plaintext to authorized SQL users |
+| Swapping ciphertext between two conversations | AEAD + AAD binding tenant/conversation/schema | Unauthenticated encryption or incomplete AAD |
+| User B knows A's `conversationId` | Backend ACL + data scoping | AES/TLS does not determine ownership |
+| App server compromised | Hardening, least privilege, key access policy, incident detection | App may hold valid decryption permissions |
+| Prompt injection from memory/RAG | Separating data from instructions, tool authorization | Encrypting data before/after storage does not make text trustworthy |
 
-Trước khi triển khai, hãy phân loại dữ liệu (công khai, nội bộ, bí mật, dữ liệu cá nhân), các yêu cầu tuân thủ và mức độ đối thủ có thể kiểm soát. Từ đó mới xác định **cần TDE, envelope encryption, mTLS, tách tenant hay kết hợp nhiều lớp**.
+Before implementing, classify data (public, internal, confidential, personal data), compliance requirements, and what adversaries can control. Only then decide **whether you need TDE, envelope encryption, mTLS, tenant isolation, or multiple layers combined**.
 
-## 2. Ba lớp mã hóa: in transit, at rest và cấp ứng dụng
+## 2. Three Encryption Layers: In Transit, At Rest, and Application Level
 
-| Lớp | Diễn ra ở đâu? | Bảo vệ khỏi | Không tự bảo vệ khỏi |
+| Layer | Where it happens | Protects against | Does not protect against on its own |
 | --- | --- | --- | --- |
-| **TLS in transit** | Kết nối app ↔ DB/repository, app ↔ vector, app ↔ provider | Nghe lén/sửa dữ liệu trên đường truyền, giả mạo server nếu xác minh đúng | DB admin hoặc app process hợp lệ đọc plaintext |
-| **Storage encryption / TDE** | Ổ đĩa, volume, database service, backup theo thiết kế | Mất ổ đĩa, snapshot thô, một số đường tiếp cận lưu trữ ngoài DB | SQL query hợp lệ trả plaintext, quyền ứng dụng bị lạm dụng |
-| **Application-level encryption / envelope** | Payload được mã hóa trước khi chuyển cho repository | Một số kịch bản DB/backup lộ nhưng app/key store chưa lộ | App đang có khóa, prompt đã giải mã, metadata không được mã hóa |
+| **TLS in transit** | Connections app ↔ DB/repository, app ↔ vector, app ↔ provider | Network eavesdropping/tampering; server spoofing if properly verified | DB admin or legitimate app process reading plaintext |
+| **Storage encryption / TDE** | Disks, volumes, database service, backups per design | Stolen disks, raw snapshots, certain out-of-DB storage access | Valid SQL queries returning plaintext, abused app permissions |
+| **Application-level encryption / envelope** | Payload encrypted before handing to repository | Certain DB/backup leaks while app/key store remain uncompromised | App holding the key, decrypted prompts, unencrypted metadata |
 
-Ba lớp không loại trừ nhau. Một hệ thống quan trọng có thể dùng **TLS bắt buộc + mã hóa đĩa/backup + mã hóa payload có xác thực + ACL**.
+These three layers are not mutually exclusive. A high-assurance system may combine **mandatory TLS + disk/backup encryption + authenticated payload encryption + ACLs**.
 
-### 2.1. Vì sao bật TDE rồi vẫn cần phân quyền?
+### 2.1. Why Are Permissions Still Needed Even with TDE Enabled?
 
-Khi một database thực hiện TDE, dữ liệu thường được giải mã bởi database engine trong đường truy vấn bình thường. Người dùng DB có quyền `SELECT` có thể đọc plaintext. Vì vậy:
+When a database performs TDE, data is typically decrypted by the database engine along the normal query path. Any DB user with `SELECT` privilege can read plaintext. Therefore:
 
-- Giảm quyền của tài khoản mà ứng dụng dùng.
-- Tách tài khoản đọc/ghi và tài khoản quản trị nếu phù hợp.
-- Hạn chế kết nối qua mạng riêng, firewall/network policy và TLS.
-- Kiểm tra ai có quyền đọc backup, log, snapshot.
-- Cân nhắc mã hóa cấp ứng dụng cho dữ liệu cần chống lại kịch bản lộ quyền đọc database.
+- Minimize privileges of the account used by the application.
+- Separate read/write accounts from administrative accounts where appropriate.
+- Restrict connections via private networks, firewall/network policies, and TLS.
+- Audit who can read backups, logs, and snapshots.
+- Consider application-level encryption for data that must resist compromised DB read privileges.
 
-### 2.2. TDE không có nghĩa mọi bản sao đều tự được mã hóa
+### 2.2. TDE Does Not Mean Every Copy Is Automatically Encrypted
 
-Một dịch vụ database quản lý có thể mã hóa volume và snapshot tích hợp, nhưng bản export CSV, dump SQL tạo thủ công, log debug, message trong queue hoặc file tạm vẫn có thể khác. Phải kiểm tra **đường lưu nào nằm trong phạm vi cam kết** của sản phẩm database và đường nào do ứng dụng tự quản.
+A managed database service may encrypt volumes and built-in snapshots, whereas CSV exports, manual SQL dumps, debug logs, queue messages, or temp files may behave differently. Verify **which storage paths fall under the database product's guarantees** and which paths the application manages itself.
 
-## 3. TLS tới repository: phải kiểm tra cả chứng chỉ và hostname
+## 3. TLS to the Repository: Must Verify Both Certificate and Hostname
 
-**Mục tiêu của TLS client:** xác minh rằng endpoint nhận kết nối đúng là máy chủ được tin cậy, thiết lập kênh có mã hóa và phát hiện sửa đổi trong quá trình truyền.
+**Goal of a TLS client:** verify that the receiving endpoint is truly the trusted server, establish an encrypted channel, and detect tampering in transit.
 
-Chỉ bật mã hóa mà **không xác minh peer** làm mất phần quan trọng của xác thực máy chủ. Không dùng các cấu hình như `trustAll=true`, `insecureSkipVerify`, `sslmode=disable` hoặc “hostname verifier luôn trả true” để chữa lỗi chứng chỉ trên production.
+Enabling encryption **without peer verification** forfeits the core of server authentication. Never use settings like `trustAll=true`, `insecureSkipVerify`, `sslmode=disable`, or a "hostname verifier always returning true" to work around certificate errors in production.
 
-### 3.1. Những thành phần bắt buộc hiểu
+### 3.1. Essential Components to Understand
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Server certificate** | Chứng nhận danh tính endpoint, chứa tên host phù hợp và khóa công khai |
-| **CA / trust store** | Danh sách CA mà ứng dụng chấp nhận cho repository |
-| **Hostname verification** | So tên host đang kết nối với SAN của chứng chỉ; ngăn dùng chứng chỉ đúng CA nhưng sai máy |
-| **Client certificate** (mTLS) | Repository còn yêu cầu xác thực danh tính ứng dụng bằng certificate |
-| **TLS protocol/cipher suite** | Tập phiên bản/bộ mã được phép theo khả năng runtime và chính sách |
-| **Pool/reconnect** | Kết nối dài hạn có thể cần tái tạo sau xoay cert/trust store |
+| **Server certificate** | Attests endpoint identity, carrying matching hostnames and public key |
+| **CA / trust store** | List of CAs the application accepts for the repository |
+| **Hostname verification** | Matches the connected hostname against certificate SANs; blocks valid-CA certs from wrong hosts |
+| **Client certificate** (mTLS) | Repository additionally requires authenticating the app's identity via certificate |
+| **TLS protocol/cipher suite** | Permitted protocol versions/ciphers per runtime capabilities and policy |
+| **Pool/reconnect** | Long-lived connections may need recreating after cert/trust-store rotation |
 
-Mô hình kết nối:
+Connection flow:
 
 ```mermaid
 sequenceDiagram
     participant App as Spring Boot
     participant DB as Repository Endpoint
-    participant CA as Trust material trong App
+    participant CA as Trust material in App
 
     App->>DB: TLS ClientHello, SNI host db.internal.example
     DB-->>App: Server certificate chain
-    App->>CA: Xác minh CA + thời hạn + hostname + chính sách
-    alt Chứng chỉ hợp lệ
-        App->>DB: Hoàn tất TLS handshake
-        App->>DB: Chứng thực DB user / mTLS nếu cấu hình
-        DB-->>App: Cho phép truy vấn theo quyền
-    else Lỗi xác thực
-        App--xDB: Từ chối kết nối, không fallback plaintext
+    App->>CA: Verify CA + expiration + hostname + policy
+    alt Certificate valid
+        App->>DB: Complete TLS handshake
+        App->>DB: Authenticate DB user / mTLS if configured
+        DB-->>App: Allow queries per permissions
+    else Verification failure
+        App--xDB: Reject connection, never fall back to plaintext
     end
 ```
 
-**Về hostname:** nếu ứng dụng kết nối qua một IP hoặc alias không nằm trong SAN của chứng chỉ, cách sửa phù hợp là cập nhật endpoint/DNS/certificate theo hệ thống tin cậy, không vô hiệu hostname verification.
+**Regarding hostnames:** if the application connects via an IP or alias missing from the certificate's SAN, the proper fix is updating the endpoint/DNS/certificate within your PKI, not disabling hostname verification.
 
-### 3.2. TLS termination ở proxy
+### 3.2. TLS Termination at a Proxy
 
-Kết nối `app → proxy` dùng TLS chưa chắc bảo đảm `proxy → database` cũng được mã hóa. Nếu có sidecar, connection proxy hoặc load balancer, vẽ ra **từng chặng**:
+Having `app → proxy` over TLS does not guarantee `proxy → database` is also encrypted. If a sidecar, connection proxy, or load balancer sits in between, trace **each hop**:
 
 ```text
-App --(TLS 1)--> Proxy --(TLS 2 hoặc kết nối bảo vệ tương đương)--> DB
+App --(TLS 1)--> Proxy --(TLS 2 or equivalent protected link)--> DB
 ```
 
-Ai giữ certificate/key của proxy? Ai giải mã dữ liệu trên proxy? Có yêu cầu end-to-end TLS không? Dữ liệu có đi qua subnet/host không tin cậy không? Không chỉ nhìn log “TLS enabled” của client rồi suy ra toàn tuyến đều được bảo vệ.
+Who holds the proxy's certificates/keys? Who decrypts data on the proxy? Is end-to-end TLS required? Does traffic cross untrusted subnets or hosts? Never read a client log saying "TLS enabled" and assume the entire path is protected.
 
-## 4. Ví dụ Spring Boot + PostgreSQL JDBC: verify-full
+## 4. Spring Boot + PostgreSQL JDBC Example: verify-full
 
-Một cấu hình JDBC PostgreSQL minh họa:
+Illustrative PostgreSQL JDBC configuration:
 
 ```yaml
 spring:
@@ -155,21 +155,21 @@ spring:
       maximum-pool-size: 10
 ```
 
-Đây là **ví dụ định hướng**, không phải URL và CA thật. Phương thức cung cấp root certificate và cách cấu hình trust store phụ thuộc phiên bản PostgreSQL JDBC driver, JDK và môi trường triển khai.
+This is a **directional example**, not a real URL or CA. How root certificates and trust stores are supplied depends on your PostgreSQL JDBC driver version, JDK, and deployment environment.
 
-Với PostgreSQL JDBC:
+With PostgreSQL JDBC:
 
-- `sslmode=verify-full` yêu cầu kết nối bảo mật và kiểm tra cả certificate chain lẫn tên máy chủ theo hành vi driver.
-- Tên `db.internal.example` phải khớp SAN chứng chỉ; CA phải được ứng dụng tin cậy.
-- `sslrootcert` trỏ tới CA trust material mà tiến trình có quyền đọc nhưng không sửa tùy tiện.
-- `DB_PASSWORD` phải được cung cấp từ secret injection/manager, không commit giá trị mật khẩu vào Git.
-- HikariCP quản lý pool nhưng **không thay** cấu hình xác thực certificate của driver.
+- `sslmode=verify-full` requires a secure connection and checks both the certificate chain and hostname per driver behavior.
+- `db.internal.example` must match a certificate SAN; the CA must be trusted by the application.
+- `sslrootcert` points to CA trust material that the process can read but not arbitrarily modify.
+- `DB_PASSWORD` must come from secret injection/a secret manager—never commit password values to Git.
+- HikariCP manages pooling, **not** the driver's certificate verification settings.
 
-**Không dùng** cấu hình tương tự `sslmode=require` rồi tự coi tương đương verify-full: yêu cầu mã hóa và yêu cầu **xác minh danh tính máy chủ** là hai điều riêng cần kiểm thử trên driver thực tế.
+**Do not** use a configuration like `sslmode=require` and assume it equals `verify-full`: requiring encryption and requiring **server identity verification** are two separate properties that must be tested on the actual driver.
 
-### 4.1. Kiểm tra đường kết nối đang dùng TLS
+### 4.1. Checking Active TLS on a Connection
 
-Với tài khoản được quyền chạy lệnh SQL phù hợp, có thể kiểm tra ở PostgreSQL:
+With a suitably privileged account, you can inspect PostgreSQL connections:
 
 ```sql
 SELECT ssl, version, cipher
@@ -177,117 +177,117 @@ FROM pg_stat_ssl
 WHERE pid = pg_backend_pid();
 ```
 
-Truy vấn này giúp quan sát TLS trên **phiên kết nối hiện tại** của PostgreSQL. Nó **không tự chứng minh** client đã kiểm tra hostname/CA. Cần có **kiểm thử âm tính**: endpoint có certificate sai tên/CA không tin cậy phải bị từ chối.
+This query inspects TLS on PostgreSQL's **current backend connection**. It **does not by itself prove** the client verified hostname/CA. Run **negative tests**: an endpoint presenting a mismatched hostname or untrusted CA certificate must be rejected.
 
-### 4.2. Những vấn đề về kết nối thường bị bỏ sót
+### 4.2. Commonly Overlooked Connection Issues
 
-| Vấn đề | Tác động | Cách xử lý |
+| Issue | Impact | Remediation |
 | --- | --- | --- |
-| Root CA thiếu | TLS handshake thất bại | Cấp đúng CA tin cậy; không trust-all |
-| Certificate quá hạn | App không kết nối được | Rotation và kiểm tra cảnh báo trước hạn |
-| SAN không khớp host | Hostname verification lỗi | Dùng đúng DNS/cert; không bỏ xác minh |
-| Pool giữ connection cũ | Cert/secret mới chưa được áp dụng | Kế hoạch drain/recreate pool khi rotation |
-| Log JDBC URL | Có thể lộ tham số nhạy cảm | Không đặt password/token trong URL; che config |
-| Driver cũ | TLS defaults, hostname handling có thể khác | Kiểm thử version thực và cập nhật có kế hoạch |
-| Retry handshake lỗi vô hạn | Tạo bão kết nối vào DB | Backoff có giới hạn, cảnh báo, fail closed |
+| Missing Root CA | TLS handshake fails | Provide proper trusted CA; never trust-all |
+| Expired certificate | App cannot connect | Rotation and pre-expiration alerting |
+| SAN hostname mismatch | Hostname verification fails | Use matching DNS/cert; never skip verification |
+| Pool retains old connections | New cert/secret not yet active | Plan pool drain/recreate during rotation |
+| Logging JDBC URLs | May leak sensitive parameters | Keep passwords/tokens out of URLs; redact config |
+| Outdated driver | TLS defaults, hostname handling may differ | Test exact version and schedule upgrades |
+| Infinite handshake retries | Causes connection storms against DB | Bounded backoff, alerting, fail closed |
 
-Nếu triển khai database-as-a-service, cần dùng trust chain và endpoint chính thức được nhà cung cấp công bố cho môi trường đang dùng. Không lấy “CA bất kỳ tải trên Internet” làm mặc định an toàn.
+In database-as-a-service deployments, use the official trust chain and endpoints published by the provider for your environment. Never treat "any CA downloaded from the Internet" as a safe default.
 
-## 5. MongoDB, Redis, Cassandra: TLS phụ thuộc adapter thực tế
+## 5. MongoDB, Redis, Cassandra: TLS Depends on the Actual Adapter
 
-Mỗi `ChatMemoryRepository` triển khai trên một backend có driver và cơ chế TLS khác nhau. Dưới đây là **nguyên tắc cấu hình**, không phải lời hứa cùng một property áp dụng cho mọi phiên bản Spring Boot/Spring AI.
+Each `ChatMemoryRepository` backend uses a different driver and TLS mechanism. Below are **configuration principles**, not a promise that identical properties apply across every Spring Boot/Spring AI version.
 
-| Backend | Đường kết nối TLS thường gặp | Việc phải xác minh |
+| Backend | Common TLS connection path | What must be verified |
 | --- | --- | --- |
-| **MongoDB** | URI có `tls=true` hoặc chế độ TLS ngầm định với `mongodb+srv` theo driver | CA, hostname, quyền DB, không bật `tlsAllowInvalidCertificates`/`tlsAllowInvalidHostnames` |
-| **Redis** | `rediss://` hoặc bật SSL/TLS trong client (Lettuce/Jedis) | Kiểm tra server certificate, hostname, ACL và credential, không tin proxy plaintext |
-| **Cassandra** | Cấu hình SSL engine/driver trust store và, nếu cần, client auth | TLS của từng node/endpoint, trust chain, chính sách xác thực |
-| **Neo4j** | Scheme driver bảo mật và trust strategy phù hợp | Encryption/verification, server identity, URI routing, không chọn scheme “không xác thực” |
-| **PostgreSQL/JDBC** | Driver TLS config theo connection string/properties | `verify-full` hoặc chế độ tương đương đã được test |
+| **MongoDB** | URI with `tls=true` or implicit TLS via `mongodb+srv` per driver | CA, hostname, DB permissions; never enable `tlsAllowInvalidCertificates`/`tlsAllowInvalidHostnames` |
+| **Redis** | `rediss://` or SSL/TLS enabled in client (Lettuce/Jedis) | Verify server cert, hostname, ACLs, and credentials; never trust plaintext proxies |
+| **Cassandra** | SSL engine/driver trust store and client auth if needed | Per-node/endpoint TLS, trust chain, authentication policy |
+| **Neo4j** | Secure driver URI scheme and appropriate trust strategy | Encryption/verification, server identity, routing URIs; never pick "unverified" schemes |
+| **PostgreSQL/JDBC** | Driver TLS config via connection string/properties | `verify-full` or equivalent tested mode |
 
-### 5.1. Redis minh họa bằng URI
+### 5.1. Redis Illustrated by URI
 
 ```text
 rediss://redis.internal.example:6380
 ```
 
-Đây là địa chỉ **ví dụ** cho kết nối TLS. URI tự nó không chứng minh peer verification: phải xác minh cấu hình Lettuce/Jedis, trust store và cách hostname được kiểm tra trong version đang dùng. Với Redis managed service, endpoint, cổng và yêu cầu auth có thể khác.
+This is an **example** TLS address. A URI alone does not prove peer verification: verify Lettuce/Jedis configuration, trust store, and hostname verification behavior in your running version. Managed Redis services may differ in endpoints, ports, and auth requirements.
 
-Nếu dùng Spring Boot auto-configuration, đọc cấu hình SSL/Redis phù hợp **phiên bản đã chọn** và xác nhận một lỗi certificate phải khiến kết nối thất bại. Không tắt `peer verification` để “chạy được trên máy test” rồi giữ cấu hình ấy trên production.
+When using Spring Boot auto-configuration, check the SSL/Redis properties for your **chosen version** and confirm that an invalid certificate causes connection failure. Never disable `peer verification` to "make it run on a test box" and ship that config to production.
 
-### 5.2. MongoDB và secrets trong connection string
+### 5.2. MongoDB and Secrets in Connection Strings
 
-Một URI minh họa:
+Illustrative URI:
 
 ```text
 mongodb://db.internal.example:27017/chat_memory?tls=true
 ```
 
-Người dùng/mật khẩu có thể được cấu hình riêng hoặc thông qua secret manager tùy cách khởi tạo client. Không ghi chuỗi URI có credential thật vào log, lỗi khởi động hoặc repository Git. Nếu dùng `mongodb+srv`, kiểm tra DNS/SRV, CA và trust settings trên driver thực, thay vì suy rằng thay đổi scheme đã đủ.
+Username/password can be configured separately or via a secret manager depending on client setup. Never log URIs containing real credentials in application logs, startup errors, or Git repositories. With `mongodb+srv`, verify DNS/SRV, CAs, and trust settings on the real driver instead of assuming changing the scheme suffices.
 
-### 5.3. “Private network” không thay TLS
+### 5.3. "Private Networks" Do Not Replace TLS
 
-Kubernetes namespace, VPC, nội bộ data center và service mesh giúp thu hẹp bề mặt tấn công, nhưng không phải bằng chứng rằng traffic không thể bị quan sát hoặc endpoint không bị giả mạo. Các lớp mạng riêng, network policy, TLS hoặc mTLS và xác thực DB nên bổ sung cho nhau.
+Kubernetes namespaces, VPCs, internal data centers, and service meshes shrink the attack surface, yet they do not prove traffic cannot be observed or endpoints cannot be spoofed. Private networks, network policies, TLS/mTLS, and DB authentication should complement one another.
 
-## 6. Quản lý secret và danh tính kết nối
+## 6. Managing Secrets and Connection Identities
 
-Một kết nối TLS an toàn vẫn có thể dùng credential bị lộ. Vì vậy, cần quản lý:
+A secure TLS connection can still use leaked credentials. Manage all of the following:
 
-- **DB password/token:** lưu trong secret manager, workload identity hoặc cơ chế inject do nền tảng bảo vệ; tránh hardcode và không commit vào Git.
-- **TLS private key mTLS:** chỉ ứng dụng/dịch vụ có quyền mới được truy cập; có kế hoạch xoay và thu hồi.
-- **Trust store/CA:** có cơ chế phát hành, cập nhật và kiểm chứng; không cho user không tin cậy sửa.
-- **Encryption keys:** được quản lý riêng với ciphertext, ưu tiên KMS/HSM hoặc dịch vụ quản lý khóa phù hợp.
-- **Service identity:** tách credential môi trường dev/test/prod, tách quyền tenant khi có yêu cầu.
+- **DB passwords/tokens:** store in a secret manager, workload identity, or platform-protected injection; avoid hardcoding and never commit to Git.
+- **mTLS private keys:** restrict access strictly to authorized apps/services; maintain rotation and revocation plans.
+- **Trust stores/CAs:** establish issuance, update, and verification mechanisms; prevent untrusted users from modifying them.
+- **Encryption keys:** manage separately from ciphertext, preferring KMS/HSM or a dedicated key management service.
+- **Service identities:** separate dev/test/prod credentials and isolate tenant privileges where required.
 
-### 6.1. Nguyên tắc đặc quyền tối thiểu
+### 6.1. Principle of Least Privilege
 
-Một tài khoản dùng bởi `ChatMemoryRepository` thường chỉ cần đọc/ghi/xóa dữ liệu memory trong phạm vi schema/collection. Nó không nhất thiết cần:
+An account used by `ChatMemoryRepository` usually needs only read/write/delete access on memory tables/collections within its schema. It does not normally need to:
 
-- Tạo/xóa database hoặc sửa role của người khác.
-- Đọc mọi schema/tài khoản khác.
-- Truy cập backup/snapshot trực tiếp.
-- Quyền quản trị hệ thống hoặc tạo extension không kiểm soát.
-- Đọc cả dữ liệu tài chính/nghiệp vụ không liên quan.
+- Create/drop databases or alter other users' roles.
+- Read arbitrary other schemas/accounts.
+- Access backups/snapshots directly.
+- Hold system admin rights or create unrestricted extensions.
+- Query unrelated financial or business tables.
 
-Nếu ứng dụng nhiều tenant dùng chung credential DB, ACL phía backend và row-level security/namespace phía database (nếu phù hợp) cần phối hợp. **Chỉ dựa vào việc `conversationId` khó đoán không phải phân quyền.**
+If a multi-tenant app shares DB credentials, backend ACLs and database row-level security/namespaces (where appropriate) must work together. **Relying solely on `conversationId` being hard to guess is not authorization.**
 
-### 6.2. Rotation không được làm mất khả năng khôi phục
+### 6.2. Rotation Must Never Break Recovery
 
-Khi xoay mật khẩu DB hoặc chứng chỉ:
+When rotating DB passwords or certificates:
 
-1. Phát hành secret/cert mới và cập nhật trust phù hợp.
-2. Bảo đảm khoảng chuyển tiếp hỗ trợ cả kết nối cũ hợp lệ và kết nối mới khi cần.
-3. Tạo lại pool/connection khi thông tin xác thực cần có hiệu lực.
-4. Quan sát handshake failure, auth failure và latency.
-5. Thu hồi secret/cert cũ sau khi xác nhận không còn phụ thuộc cần thiết.
+1. Issue new secrets/certs and update corresponding trust stores.
+2. Provide an overlap window supporting both valid old and new credentials where needed.
+3. Recycle pools/connections when updated credentials must take effect.
+4. Monitor handshake failures, auth failures, and latency.
+5. Revoke old secrets/certs only after confirming no required dependencies remain.
 
-Quy trình phải kiểm thử cả failover/restart và khôi phục sau sự cố. Một cấu hình an toàn không có kế hoạch rotation có thể dẫn tới outage khi certificate hết hạn.
+Test both failover/restarts and incident recovery. A secure setup without a rotation plan leads straight to outages when certificates expire.
 
-## 7. Khi nào cần mã hóa payload trước khi repository lưu?
+## 7. When Should Payloads Be Encrypted Before Repository Storage?
 
-Mã hóa đĩa/TDE bảo vệ ở tầng lưu trữ; nhưng ứng dụng có thể yêu cầu không cho một người có quyền `SELECT` database đọc trực tiếp nội dung chat. Khi đó có thể mã hóa payload **ngay trong adapter của `ChatMemoryRepository`**.
+Disk/TDE encryption protects the storage tier, yet an application may require preventing anyone with database `SELECT` privileges from reading chat text directly. In that case, encrypt payloads **inside the `ChatMemoryRepository` adapter**.
 
 ```mermaid
 flowchart TD
     C["ChatClient + Memory Advisor"] --> M["ChatMemory"]
     M --> R["Custom EncryptedChatMemoryRepository"]
-    R --> SERIAL["Serialize List<Message> theo schema version"]
-    SERIAL --> ENC["AES-GCM: nonce mới + AAD tenant/conversation"]
+    R --> SERIAL["Serialize List<Message> with schema version"]
+    SERIAL --> ENC["AES-GCM: fresh nonce + tenant/conversation AAD"]
     ENC --> STORE[("Storage: keyId + nonce + ciphertext")]
     KMS["KMS / Key Provider"] --> ENC
-    STORE --> DEC["Giải mã + xác minh tag/AAD"]
+    STORE --> DEC["Decrypt + verify tag/AAD"]
     KMS --> DEC
-    DEC --> PARSE["Deserialize message đúng type/order"]
+    DEC --> PARSE["Deserialize messages preserving type/order"]
     PARSE --> R
 ```
 
-**Ranh giới bảo vệ:** database nhìn thấy envelope đã mã hóa thay vì text. Nhưng Spring AI và `ChatMemory` vẫn cần plaintext trong process để tạo prompt; nếu app bị chiếm, lớp mã hóa ở repository không ngăn kẻ tấn công đọc nội dung mà app có quyền giải mã.
+**Protection boundary:** the database sees encrypted envelopes instead of plaintext. However, Spring AI and `ChatMemory` still need plaintext in-process to assemble prompts; if the app server itself is compromised, repository-layer encryption cannot stop an attacker from reading data the app is authorized to decrypt.
 
-### 7.1. Chọn AEAD thay vì chỉ mã hóa
+### 7.1. Choose AEAD Over Plain Encryption
 
-Thuật toán như **AES-GCM** là một dạng AEAD (Authenticated Encryption with Associated Data): nó vừa mã hóa plaintext vừa tạo authentication tag để phát hiện giả mạo. Tránh các thiết kế tự ghép mã hóa không xác thực, tự viết thuật toán crypto, dùng AES/ECB hoặc reuse nonce.
+Algorithms like **AES-GCM** provide AEAD (Authenticated Encryption with Associated Data): they encrypt plaintext and compute an authentication tag to detect tampering. Avoid unauthenticated encryption, custom-rolled crypto, AES/ECB, or nonce reuse.
 
-Một envelope minh họa:
+Illustrative envelope:
 
 ```json
 {
@@ -298,11 +298,11 @@ Một envelope minh họa:
 }
 ```
 
-JSON trên là **schema do ứng dụng tự đặt**, không phải format chính thức của Spring AI. `ciphertextBase64` bao gồm tag theo API mã hóa Java mẫu ở phần tiếp theo.
+The JSON above is an **application-defined schema**, not an official Spring AI format. `ciphertextBase64` includes the authentication tag per the sample Java encryption API below.
 
-### 7.2. Những dữ liệu không nên đưa vào AAD một cách bất ổn
+### 7.2. Data That Should Not Be Bound Unsafely into AAD
 
-AAD được xác thực nhưng **không mã hóa**. Một lựa chọn là ràng buộc:
+AAD is authenticated, **not encrypted**. One approach binds:
 
 ```text
 AAD = encode(
@@ -313,21 +313,21 @@ AAD = encode(
 )
 ```
 
-Điều này khiến việc chuyển ciphertext từ conversation A sang B hoặc tự sửa metadata envelope gây lỗi kiểm tra tag. Nhưng AAD phải khớp hoàn toàn khi giải mã. Không dùng tên hiển thị người dùng, email dễ đổi, timestamp không ổn định hoặc chuỗi ghép không phân định độ dài làm AAD.
+This makes moving ciphertext from conversation A to B or tampering with envelope metadata fail tag verification. However, AAD must match byte-for-byte on decryption. Never put user display names, mutable emails, unstable timestamps, or length-ambiguous concatenated strings into AAD.
 
-**Không lưu bí mật trong AAD với kỳ vọng nó được che giấu.** AAD về nguyên tắc có thể được nhìn thấy ở nơi dữ liệu quản lý envelope/khóa được lưu.
+**Never store secrets in AAD expecting them to be hidden.** AAD is in principle visible wherever envelope/key metadata is stored.
 
-## 8. Ví dụ Java: envelope AES-GCM cho payload của memory
+## 8. Java Example: AES-GCM Envelope for Memory Payloads
 
-Ví dụ dưới đây là một **thành phần codec mã hóa**; nó nhận `byte[]` từ serializer của ứng dụng, không tự động serialize mọi subclass của `Message`. Cần một serializer có schema version và test round-trip riêng trước khi đưa dữ liệu message vào.
+The sample below is an **encryption codec component**; it accepts `byte[]` from your application's serializer and does not automatically serialize all `Message` subclasses. You need a versioned serializer with dedicated round-trip tests before feeding message data into it.
 
-### 8.1. Hợp đồng khóa do ứng dụng cung cấp
+### 8.1. Application-Provided Key Contract
 
 ```java
 import javax.crypto.SecretKey;
 
-// Do ứng dụng định nghĩa. Implementation production dùng KMS/HSM
-// hoặc một key provider có kiểm soát quyền, caching và rotation.
+// Application-defined. Production implementations use KMS/HSM
+// or a key provider with access control, caching, and rotation.
 record KeyMaterial(String keyId, SecretKey key) {}
 
 interface MemoryKeyProvider {
@@ -343,9 +343,9 @@ record EncryptedEnvelope(
 ) {}
 ```
 
-`trustedTenantId` phải đến từ registry/authorization phía server, không phải từ text do client tự đưa lên. Provider khóa không được trả cùng key cho mọi tenant chỉ vì caller yêu cầu chuỗi tenant tùy ý.
+`trustedTenantId` must originate from server-side registry/authorization, never from client-supplied text. The key provider must never return keys across tenants merely because a caller passes an arbitrary tenant string.
 
-### 8.2. Mã hóa/giải mã bằng Java Cryptography Architecture
+### 8.2. Encryption/Decryption with Java Cryptography Architecture
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -377,7 +377,7 @@ final class AesGcmMemoryEnvelopeCodec {
 
         KeyMaterial active = keys.activeKeyForTenant(tenantId);
         byte[] nonce = new byte[NONCE_BYTES];
-        RNG.nextBytes(nonce); // Phải mới cho MỖI lần mã hóa với cùng key.
+        RNG.nextBytes(nonce); // Must be fresh for EVERY encryption with the same key.
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, active.key(),
@@ -399,13 +399,13 @@ final class AesGcmMemoryEnvelopeCodec {
 
         if (envelope.schemaVersion() != SCHEMA_VERSION) {
             throw new GeneralSecurityException(
-                "Envelope schema version không được hỗ trợ");
+                "Unsupported envelope schema version");
         }
 
         byte[] nonce = Base64.getDecoder().decode(
             envelope.nonceBase64());
         if (nonce.length != NONCE_BYTES) {
-            throw new GeneralSecurityException("Độ dài nonce không hợp lệ");
+            throw new GeneralSecurityException("Invalid nonce length");
         }
 
         SecretKey key = keys.resolveForDecryption(
@@ -417,7 +417,7 @@ final class AesGcmMemoryEnvelopeCodec {
             tenantId, conversationId,
             envelope.schemaVersion(), envelope.keyId()));
 
-        // Sai key, sai AAD, sai nonce/ciphertext/tag => thất bại.
+        // Wrong key, wrong AAD, wrong nonce/ciphertext/tag => fails.
         return cipher.doFinal(
             Base64.getDecoder().decode(envelope.ciphertextBase64()));
     }
@@ -448,57 +448,57 @@ final class AesGcmMemoryEnvelopeCodec {
 }
 ```
 
-**Đọc kỹ giới hạn:** mã mẫu thể hiện cách dùng AES-GCM và AAD, không phải thư viện mã hóa production hoàn chỉnh. Cần bổ sung giới hạn kích thước envelope trước Base64 decode, validation input/khóa, chính sách exception, wiping buffer khi phù hợp, kiểm toán key access và test tương thích JDK/crypto provider. **Không bao giờ log `plaintext`, `SecretKey`, `nonce` kèm ciphertext thô hoặc stack trace chứa dữ liệu nhạy cảm.**
+**Read the limitations carefully:** this sample shows how to use AES-GCM and AAD, not a complete production crypto library. Add envelope size limits prior to Base64 decoding, input/key validation, exception handling policies, buffer zeroization where appropriate, key-access auditing, and JDK/crypto-provider compatibility tests. **Never log `plaintext`, `SecretKey`, `nonce` alongside raw ciphertext, or stack traces containing sensitive data.**
 
-### 8.3. Vì sao nonce mới là bắt buộc?
+### 8.3. Why Is a Fresh Nonce Mandatory?
 
-Trong AES-GCM, dùng lại cùng một nonce với **cùng key** có thể làm suy yếu nghiêm trọng tính bí mật và xác thực. Vì vậy:
+In AES-GCM, reusing the same nonce with the **same key** can severely compromise confidentiality and authenticity. Therefore:
 
-- Tạo nonce mới cho mỗi lần encrypt, kể cả mã hóa lại **cùng** nội dung khi retry.
-- Không đặt nonce bằng `conversationId`, timestamp hoặc một hằng cố định.
-- Nếu throughput cực lớn và dùng cùng key, phải đánh giá giới hạn số bản mã/nonce collision và chính sách rotation theo hướng dẫn crypto chuyên môn.
-- `nonce` không phải mật khẩu; có thể lưu cùng ciphertext.
+- Generate a new nonce on every encryption, even when re-encrypting the **same** payload on retry.
+- Never derive nonces from `conversationId`, timestamps, or a fixed constant.
+- At very high throughput under a single key, evaluate ciphertext/nonce-collision bounds and rotation policies per cryptographic guidance.
+- A `nonce` is not a secret; it can be stored alongside ciphertext.
 
-Một lệnh `saveAll(...)` được retry có thể tạo ciphertext khác vì nonce mới, dù plaintext giống nhau. **Không được dùng ciphertext equality để kiểm tra một lượt logic có bị ghi trùng**: idempotency cần `turnId`/revision của tầng dữ liệu.
+A retried `saveAll(...)` call produces different ciphertext because of the fresh nonce even for identical plaintext. **Never use ciphertext equality to check whether a logical turn was duplicated**: idempotency requires a data-layer `turnId`/revision.
 
-### 8.4. Lỗi xác thực phải fail closed
+### 8.4. Authentication Failures Must Fail Closed
 
-Nếu `decrypt(...)` báo sai authentication tag, sai AAD hoặc không có key phù hợp, **không** trả `List.of()` như thể hội thoại chưa từng có message. Phải trả lỗi có thể giám sát và từ chối sử dụng lịch sử cho tới khi được xử lý.
+If `decrypt(...)` fails tag verification, AAD matching, or key lookup, **never** return `List.of()` as if the conversation had no messages. Raise a monitorable error and refuse to use the history until resolved.
 
-Việc âm thầm coi “không giải mã được” là “conversation rỗng” khiến model đưa ra câu trả lời thiếu ngữ cảnh và có thể tạo snapshot mới ghi đè dữ liệu cần phục hồi.
+Silently treating "decryption failed" as "empty conversation" makes the model answer without context and risks creating a new snapshot that overwrites recoverable data.
 
-## 9. Gắn envelope codec vào ChatMemoryRepository
+## 9. Wiring the Envelope Codec into ChatMemoryRepository
 
-`ChatMemoryRepository` có nhiệm vụ đọc/ghi message theo conversation ID. Adapter mã hóa cần nằm **bên dưới serialization của message và trước backend lưu trữ**, sao cho `ChatMemory` và Advisor vẫn nhận lại các `Message` đã được tái dựng đúng role, metadata và thứ tự.
+`ChatMemoryRepository` reads and writes messages by conversation ID. The encryption adapter belongs **below message serialization and above the storage backend**, so `ChatMemory` and Advisors still receive reconstructed `Message` instances with accurate roles, metadata, and order.
 
-### 9.1. Ba hợp đồng do ứng dụng định nghĩa
+### 9.1. Three Application-Defined Contracts
 
 ```java
 import java.util.List;
 import org.springframework.ai.chat.messages.Message;
 
-// Tạo codec có schema tường minh, có test round-trip nhiều loại message.
+// Build a codec with explicit schema versioning and round-trip tests across message types.
 interface MemoryPayloadSerializer {
     byte[] encode(List<Message> messages);
     List<Message> decode(byte[] bytes);
 }
 
 interface EncryptedConversationStore {
-    EncryptedEnvelope load(String conversationId); // null nếu chưa có
+    EncryptedEnvelope load(String conversationId); // null if absent
     void replace(String conversationId, EncryptedEnvelope envelope);
     void delete(String conversationId);
-    List<String> listIds(); // Chỉ dùng cho quy trình quản trị được phép
+    List<String> listIds(); // Only for authorized admin workflows
 }
 
 interface TrustedTenantRegistry {
-    // Mapping tenant thật của conversation, không dựa vào client input.
+    // True tenant mapping for the conversation, never derived from client input.
     String requireTenantFor(String conversationId);
 }
 ```
 
-`MemoryPayloadSerializer` cần giữ chính xác user/assistant/system/tool role, nội dung phù hợp, metadata được phép lưu, tool call ID, tham chiếu media và version schema. Nếu chỉ hỗ trợ text, phải từ chối message không hỗ trợ thay vì mất dữ liệu im lặng.
+`MemoryPayloadSerializer` must faithfully preserve user/assistant/system/tool roles, content, allowed metadata, tool call IDs, media references, and schema versions. If it only supports text, reject unsupported messages rather than silently dropping data.
 
-### 9.2. Ví dụ adapter triển khai contract Spring AI
+### 9.2. Adapter Example Implementing the Spring AI Contract
 
 ```java
 import java.security.GeneralSecurityException;
@@ -537,7 +537,7 @@ final class EncryptedChatMemoryRepository implements ChatMemoryRepository {
             return List.copyOf(serializer.decode(plaintext));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(
-                "Không thể xác thực/giải mã memory", e);
+                "Unable to authenticate/decrypt memory", e);
         }
     }
 
@@ -549,11 +549,11 @@ final class EncryptedChatMemoryRepository implements ChatMemoryRepository {
         try {
             EncryptedEnvelope envelope = encryption.encrypt(
                 tenant, conversationId, plaintext);
-            // Thay nguyên snapshot; không append ciphertext mới vào history.
+            // Replace the entire snapshot; never append new ciphertext onto history.
             store.replace(conversationId, envelope);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(
-                "Không thể mã hóa memory để lưu", e);
+                "Unable to encrypt memory for storage", e);
         }
     }
 
@@ -565,32 +565,32 @@ final class EncryptedChatMemoryRepository implements ChatMemoryRepository {
 
     @Override
     public List<String> findConversationIds() {
-        // Interface không có principal: TUYỆT ĐỐI không expose API này
-        // trực tiếp cho người dùng. Hạn chế ở tầng quản trị/caller.
+        // Interface carries no principal: NEVER expose this API
+        // directly to end users. Restrict to admin/authorized callers.
         return List.copyOf(store.listIds());
     }
 }
 ```
 
-**Cảnh báo về minh họa:** code trên cho thấy **vị trí encryption/serialization** trong custom repository, chưa có transaction, optimistic locking, xóa dữ liệu có tombstone, audit key access, zeroization và cơ chế giới hạn payload production. Contract `saveAll` không mang `expectedRevision` tiêu chuẩn, nên hai lượt cùng conversation vẫn có nguy cơ lost update. Đừng kết luận mã hóa đã giải quyết tính nhất quán.
+**Illustration warning:** the code above shows **where encryption/serialization sits** inside a custom repository; it omits transactions, optimistic locking, tombstoned deletions, key-access auditing, zeroization, and production payload limits. The standard `saveAll` contract carries no `expectedRevision`, so concurrent turns in the same conversation still risk lost updates. Never conclude that encryption solved consistency.
 
-### 9.3. Trách nhiệm phân quyền không nằm trong repository interface
+### 9.3. Authorization Responsibility Does Not Live in the Repository Interface
 
-`ChatMemoryRepository.findByConversationId(id)` không nhận principal. `tenantRegistry.requireTenantFor(id)` ở ví dụ chỉ xác định tenant đáng tin của conversation, **không** tự chứng minh người gọi có quyền đọc.
+`ChatMemoryRepository.findByConversationId(id)` accepts no principal. `tenantRegistry.requireTenantFor(id)` in the example only resolves the conversation's trusted tenant—it **does not** prove the caller has read permission.
 
-Trước khi gọi `ChatClient` có Memory Advisor, backend phải:
+Before calling a Memory-Advisor-enabled `ChatClient`, the backend must:
 
-1. Xác thực user hoặc service principal.
-2. Kiểm tra owner/tenant và vai trò trên `conversationId`.
-3. Kiểm tra conversation còn `ACTIVE`, chưa hết hạn và không bị yêu cầu xóa.
-4. Chỉ sau đó truyền `ChatMemory.CONVERSATION_ID` vào Advisor.
-5. Phối hợp kiểm tra trạng thái khi commit để chống in-flight write sau khi xóa.
+1. Authenticate the user or service principal.
+2. Verify ownership/tenant and role on `conversationId`.
+3. Verify the conversation is `ACTIVE`, unexpired, and not marked for deletion.
+4. Only then pass `ChatMemory.CONVERSATION_ID` to the Advisor.
+5. Coordinate status checks on commit to prevent in-flight writes after deletion.
 
-Nếu có job/batch dùng repository trực tiếp, nó cũng phải có quyền service được kiểm soát và thao tác đúng namespace. Không coi việc chỉ mã hóa theo tenant là thay thế cho authorization.
+If batch jobs access the repository directly, they too must hold scoped service authorization and operate within the proper namespace. Never treat per-tenant encryption as a substitute for authorization.
 
-## 10. Kết nối với MessageWindowChatMemory và MessageChatMemoryAdvisor
+## 10. Connecting with MessageWindowChatMemory and MessageChatMemoryAdvisor
 
-Khi đã có bean `ChatMemoryRepository` mã hóa, lớp phía trên có thể giữ nguyên:
+Once an encrypted `ChatMemoryRepository` bean exists, the upper layers can stay unchanged:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -620,48 +620,48 @@ class SecureMemoryConfig {
 }
 ```
 
-Trong dự án thực tế cần đăng ký `EncryptedChatMemoryRepository`, serializer, store, trusted registry và key provider làm bean; giải quyết xung đột nếu starter khác đã tự cấu hình repository mặc định. Ví dụ này giả định dependency Spring AI phù hợp với package/API trên.
+In a real project, register `EncryptedChatMemoryRepository`, serializer, store, trusted registry, and key provider as Spring beans, resolving conflicts if another starter auto-configures a default repository. This example assumes Spring AI dependencies matching the packages/APIs above.
 
-### 10.1. Một lời gọi đúng conversation ID
+### 10.1. Calling with a Verified Conversation ID
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemory;
 
-// Được cấp sau khi backend xác minh quyền và trạng thái.
+// Issued after the backend verified permissions and state.
 String conversationId = authorizedConversation.id();
 
 String answer = chatClient.prompt()
-    .user("Hãy nhắc lại ràng buộc tôi đã thống nhất trước đó.")
+    .user("Remind me of the constraint we agreed on earlier.")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ```
 
-Trong ví dụ, `authorizedConversation` là đối tượng do ứng dụng tự xác minh, không phải class có sẵn của Spring AI. Memory Advisor không tự kiểm tra quyền owner chỉ vì nhận `conversationId`.
+In this example, `authorizedConversation` is an application-verified object, not a built-in Spring AI class. The Memory Advisor does not verify ownership merely by accepting `conversationId`.
 
-### 10.2. Đúng mã hóa nhưng vẫn có duplicate
+### 10.2. Properly Encrypted Yet Still Duplicated
 
-Một ứng dụng vừa tự gọi `chatMemory.add(...)` vừa cho Advisor ghi cùng lượt có thể tạo hai bản message **đều được mã hóa đúng**. Similarly, nếu vừa gọi `.messages(chatMemory.get(id))` vừa dùng Memory Advisor, prompt có thể chứa hai bản history dù ciphertext chỉ có một snapshot.
+An application that manually calls `chatMemory.add(...)` while also letting an Advisor persist the same turn can end up saving two **validly encrypted** copies of the message. Similarly, calling `.messages(chatMemory.get(id))` alongside a Memory Advisor can put two copies of history into the prompt even though ciphertext holds only one snapshot.
 
-Mã hóa bảo vệ dữ liệu được lưu/chuyển, không khử trùng history, không giới hạn token và không giải quyết idempotency. Vẫn phải dùng `turnId`, chính sách cửa sổ, một đường ghi mỗi lượt và kiểm thử prompt/repository độc lập.
+Encryption protects data at rest and in transit; it does not deduplicate history, bound tokens, or enforce idempotency. You still need `turnId`, window policies, a single persistence path per turn, and independent prompt/repository tests.
 
-## 11. KMS, DEK/KEK và vòng đời khóa
+## 11. KMS, DEK/KEK, and Key Lifecycle
 
-Không đặt key AES cố định trong source code, image container, database bên cạnh ciphertext hay một biến cấu hình được mọi service đọc. Hãy tách vòng đời khóa khỏi vòng đời bản ghi và quyền đọc database.
+Never place static AES keys in source code, container images, the same database next to ciphertext, or a configuration variable readable by every service. Separate key lifecycle from record lifecycle and database read privileges.
 
-### 11.1. Envelope encryption với DEK và KEK
+### 11.1. Envelope Encryption with DEK and KEK
 
-- **DEK (Data Encryption Key):** khóa mã hóa payload, có thể theo tenant hoặc conversation tùy chính sách/chi phí.
-- **KEK (Key Encryption Key):** khóa bọc DEK, thường được quản lý bởi KMS/HSM.
-- **Wrapped DEK:** bản DEK đã được KMS mã hóa/bọc; có thể lưu cạnh envelope, nhưng phải kiểm soát quyền gọi KMS để giải bọc.
-- **Key ID/version:** giúp biết dữ liệu dùng khóa nào để giải mã sau rotation.
+- **DEK (Data Encryption Key):** encrypts payloads, scoped per tenant or per conversation depending on policy/cost.
+- **KEK (Key Encryption Key):** wraps the DEK, typically managed by a KMS/HSM.
+- **Wrapped DEK:** the KMS-encrypted DEK; can sit alongside the envelope, while KMS unwrap calls remain tightly access-controlled.
+- **Key ID/version:** identifies which key decrypts data after rotation.
 
 ```mermaid
 flowchart TD
-    D["Message payload"] --> ENC["Mã hóa AES-GCM bằng DEK"]
+    D["Message payload"] --> ENC["Encrypt with AES-GCM using DEK"]
     ENC --> CT[("Ciphertext + nonce + tag")]
-    GEN["Data key generation theo chính sách"] --> DEK["DEK"]
+    GEN["Data key generation per policy"] --> DEK["DEK"]
     DEK --> ENC
     KEK["KMS/HSM: KEK"] --> WRAP["Wrap/unwrap DEK"]
     DEK --> WRAP
@@ -670,313 +670,313 @@ flowchart TD
     W --> DB
 ```
 
-Ví dụ mã ở mục 8 dùng `MemoryKeyProvider` trả về khóa sẵn có để dễ hiểu AEAD. Với envelope encryption chuẩn, provider có thể thay bằng quy trình generate/wrap/unwrap DEK ở KMS, hạn chế DEK plaintext trong RAM và log. Không tự tạo “một KMS nhỏ” bằng một biến môi trường chứa master key rồi coi tương đương dịch vụ quản lý khóa chuyên dụng.
+The code sample in section 8 used `MemoryKeyProvider` returning pre-loaded keys to keep AEAD clear. In standard envelope encryption, replace the provider with KMS generate/wrap/unwrap workflows, minimizing plaintext DEK exposure in RAM and logs. Never build a "mini KMS" out of an environment variable holding a master key and treat it as equivalent to a dedicated key management service.
 
-### 11.2. Mức phân chia key
+### 11.2. Key Granularity
 
-| Cách chia DEK | Ưu điểm | Đánh đổi |
+| DEK scoping | Pros | Trade-offs |
 | --- | --- | --- |
-| Một DEK chung cho toàn ứng dụng | Ít key và đơn giản | Phạm vi ảnh hưởng khi lộ khóa rất lớn; khó xóa riêng bằng khóa |
-| Một DEK mỗi tenant | Thu hẹp blast radius; phân quyền theo tenant | Nhiều key, rotation và cache phức tạp hơn |
-| Một DEK mỗi conversation | Có thể quản lý/xóa khóa theo conversation | Nhiều thao tác KMS, metadata và chi phí vận hành |
-| Một DEK mỗi bản ghi | Giới hạn hơn nữa, dễ tổ chức envelope | Số khóa/wrapped keys và thao tác tăng |
+| One shared DEK for entire app | Few keys and simple | Huge blast radius on key compromise; cannot delete per user via key |
+| One DEK per tenant | Narrows blast radius; per-tenant access control | More keys, rotation, and cache complexity |
+| One DEK per conversation | Supports per-conversation key deletion/management | High KMS operation volume, metadata, and operational cost |
+| One DEK per record | Tighter isolation, natural per-envelope structure | More keys/wrapped keys and operations |
 
-Chọn granularity dựa trên threat model, số conversation, yêu cầu xóa, khả năng KMS và ngân sách. Không có cấu hình “một DEK cho mọi trường hợp” là tối ưu.
+Choose granularity based on threat model, conversation volume, deletion requirements, KMS limits, and budget. There is no single "one DEK strategy fits all."
 
-## 12. Luân phiên khóa và tương thích dữ liệu cũ
+## 12. Key Rotation and Backward Compatibility
 
-Rotation có ít nhất hai việc khác nhau:
+Rotation involves at least two distinct tasks:
 
-1. **Rotate key cho dữ liệu mới:** từ thời điểm T, `encrypt` dùng `keyId` mới.
-2. **Re-encrypt dữ liệu cũ:** đọc envelope với key cũ, xác minh tag, mã hóa lại với key mới và ghi thay snapshot có kiểm soát.
+1. **Rotate the key for new writes:** from time T onward, `encrypt` uses the new `keyId`.
+2. **Re-encrypt old data:** read the envelope with the old key, verify its tag, re-encrypt with the new key, and replace the snapshot safely.
 
-Ví dụ quy trình:
+Example workflow:
 
 ```text
-Giai đoạn 1: Key K1 đang ghi/đọc.
-Giai đoạn 2: Phát hành K2; encrypt mới dùng K2, decrypt vẫn hỗ trợ K1/K2.
-Giai đoạn 3: Background migration từ envelope K1 -> K2 với version/CAS.
-Giai đoạn 4: Xác minh dữ liệu active và các bản sao/backup theo policy.
-Giai đoạn 5: Chỉ thu hồi/retire K1 khi không còn nhu cầu giải mã hợp pháp.
+Phase 1: Key K1 active for writes and reads.
+Phase 2: Issue K2; new encryptions use K2, decryption still supports K1/K2.
+Phase 3: Background migration of K1 envelopes -> K2 using versioning/CAS.
+Phase 4: Verify active records and backups/replicas per policy.
+Phase 5: Retire/revoke K1 only when no legitimate decryption need remains.
 ```
 
-**Không xóa K1 ngay khi bật K2** nếu vẫn còn conversation cũ hoặc backup hợp lệ cần đọc. Ngược lại, không giữ K1 vô thời hạn mà không có owner, expiry và kế hoạch retire.
+**Never delete K1 immediately upon enabling K2** if older conversations or valid backups still need to be read. Conversely, do not retain K1 indefinitely without an owner, expiration, and retirement plan.
 
-### 12.1. Race khi vừa rotate vừa có chat mới
+### 12.1. Race Between Rotation and New Chat Turns
 
-Nếu job re-encryption đọc envelope revision 3, trong lúc đó một lượt chat ghi snapshot revision 4, job không được ghi ciphertext của revision 3 đè lên revision 4.
+If a re-encryption job reads envelope revision 3 while a live chat turn writes snapshot revision 4, the job must not overwrite revision 4 with re-encrypted revision 3 ciphertext.
 
-Giải pháp: store hỗ trợ compare-and-set theo revision/etag, hoặc cơ chế serialize write phù hợp. Tạo envelope mới với nonce mới; sau khi commit, verify bằng đọc/giải mã và đối chiếu schema. Nếu CAS thất bại, đọc lại bản mới nhất và thử lại có giới hạn, không ép ghi bản cũ.
+Solution: have the store enforce compare-and-set on revision/etag, or serialize writes appropriately. Generate a new envelope with a fresh nonce; after committing, verify by reading/decrypting and matching schema. On CAS conflict, re-read the latest revision and retry with bounds—never force-write stale data.
 
-### 12.2. Backup, restore và khóa
+### 12.2. Backups, Restores, and Keys
 
-Một bản backup mã hóa chỉ hữu ích nếu quy trình khôi phục cũng có quyền truy cập **đúng key version** được phép. Hãy thử:
+An encrypted backup is only useful if the restore workflow also has authorized access to the **matching key version**. Test all of these:
 
-- Restore snapshot trước rotation với dữ liệu mã hóa bằng K1.
-- Restore snapshot sau rotation bằng K2.
-- Khôi phục khi một key đang tạm không sẵn sàng.
-- Trường hợp key bị thu hồi theo chính sách xóa: backup không được tùy tiện mở lại dữ liệu.
+- Restoring a pre-rotation snapshot encrypted with K1.
+- Restoring a post-rotation snapshot encrypted with K2.
+- Recovering when a key is temporarily unavailable.
+- When a key was revoked under a deletion policy: backups must not arbitrarily unlock purged data.
 
-Key availability là một phần của RTO/RPO. Không backup plaintext key vào cùng một nơi không kiểm soát với ciphertext chỉ để “phục hồi dễ hơn”.
+Key availability is part of RTO/RPO. Never store plaintext backup keys in the same uncontrolled location as ciphertext just to make "recovery easier."
 
-## 13. Mã hóa và truy vấn: phần nào cần giữ metadata?
+## 13. Encryption and Querying: Which Metadata Must Stay Outside?
 
-Nếu mã hóa toàn bộ JSON của conversation, database có thể không còn khả năng query trên nội dung/role/metadata bên trong. Đây là **đánh đổi bảo mật – khả năng tìm kiếm**.
+If the entire conversation JSON is encrypted, the database loses the ability to query inside content, roles, or embedded metadata. This is the **confidentiality vs. searchability trade-off**.
 
-### 13.1. Phân loại metadata có thể cần ở ngoài ciphertext
+### 13.1. Classifying Metadata Needed Outside Ciphertext
 
-| Trường | Có thể cần plaintext ở tầng index? | Cách hạn chế rủi ro |
+| Field | Needed in plaintext for indexing? | Risk mitigation |
 | --- | --- | --- |
-| ID bản ghi nội bộ không đoán được | Thường có | Không chứa email, số điện thoại hay text bí mật |
-| Tenant/namespace routing | Có thể có | Truy cập hạn chế, cân nhắc tokenization tùy threat model |
-| `schemaVersion` và `keyId` | Thường cần để giải mã | Không chứa secret trong tên key |
-| `updatedAt/expiresAt` | Có thể dùng cho retention | Metadata tối thiểu và phân quyền |
-| Toàn bộ user/assistant text | Không nên khi yêu cầu app encryption | Nằm trong ciphertext |
-| Tool result/PII trong metadata | Tùy sensitivity | Mã hóa hoặc bỏ khi không cần |
-| Nội dung phục vụ semantic search | Phải có giải pháp search riêng | `VectorStore`, encryption/search design và ACL riêng |
+| Unguessable internal record ID | Usually yes | Never embed emails, phone numbers, or secret text |
+| Tenant/namespace routing | Possibly | Restrict access; consider tokenization per threat model |
+| `schemaVersion` and `keyId` | Usually needed to decrypt | Keep secrets out of key names |
+| `updatedAt/expiresAt` | Useful for retention | Minimal metadata and access control |
+| Full user/assistant text | No when app encryption is required | Keep inside ciphertext |
+| Tool results/PII in metadata | Depends on sensitivity | Encrypt or omit when unnecessary |
+| Text for semantic search | Needs dedicated search design | Separate `VectorStore`, search encryption/design, and ACL |
 
-Nếu cần tìm kiếm chính xác trên một trường nhạy cảm, có thể cân nhắc tokenization hoặc chỉ mục băm HMAC có khóa riêng, nhưng chúng có nguy cơ lộ mẫu/tần suất; không triển khai “searchable encryption” tự chế chỉ bằng hash thường.
+If exact matching on a sensitive field is required, consider tokenization or keyed HMAC indexes, noting they can leak patterns/frequency; never roll homegrown "searchable encryption" with plain hashes.
 
-### 13.2. Lý do không thể tìm trực tiếp trong ciphertext
+### 13.2. Why You Cannot Search Directly Inside Ciphertext
 
-Hai lần encrypt cùng một câu bằng AES-GCM với nonce khác sẽ cho ciphertext khác. Từ khóa text không thể được tìm bằng so khớp bản mã thông thường. Đừng cố sửa bằng cách dùng nonce cố định để có ciphertext giống nhau: việc đó có thể phá vỡ bảo mật của GCM.
+Encrypting the same sentence twice under AES-GCM with different nonces yields completely different ciphertexts. Keyword searches cannot match ciphertext normally. Never try to "fix" this by reusing a fixed nonce to produce deterministic ciphertext: doing so breaks GCM security.
 
-Nếu ứng dụng cần RAG/semantic memory, hãy thiết kế **đường truy xuất riêng** và kiểm tra nội dung nào đi vào embedding/model, metadata nào còn plaintext, key/tenant nào có quyền truy xuất và cách xóa.
+If the app needs RAG/semantic memory, design a **dedicated retrieval path** and audit which text enters embeddings/models, which metadata stays plaintext, which keys/tenants can query, and how deletion works.
 
-## 14. VectorStore, embedding và media cũng là dữ liệu cần bảo vệ
+## 14. VectorStore, Embeddings, and Media Also Need Protection
 
-Một conversation có thể tạo các bản sao ngoài `ChatMemoryRepository`:
+One conversation can create copies outside `ChatMemoryRepository`:
 
 ```text
 conversation C42
   ├── ChatMemoryRepository: encrypted message snapshot
-  ├── VectorStore: text chunk, embedding, metadata/source ID
-  ├── Object Store: ảnh, audio, tài liệu đính kèm
-  ├── Transcript/Audit Store: các event nghiệp vụ có retention riêng
-  ├── Cache/Redis: summary hoặc history tạm
-  └── Log/Tracing/Backup: dữ liệu có thể bị sao chép ngoài ý muốn
+  ├── VectorStore: text chunks, embeddings, metadata/source IDs
+  ├── Object Store: images, audio, attachments
+  ├── Transcript/Audit Store: business events with separate retention
+  ├── Cache/Redis: temporary summaries or history
+  └── Logs/Tracing/Backups: potentially unintended copies
 ```
 
-### 14.1. Embedding không phải dữ liệu “đã vô danh”
+### 14.1. Embeddings Are Not "Anonymized" Data
 
-Embedding là biểu diễn số học từ dữ liệu đầu vào. Không mặc định rằng embedding không thể tiết lộ thông tin hoặc không còn nhạy cảm. Nhiều Vector Store còn lưu **văn bản gốc/chunk** để trả về cùng kết quả tìm kiếm.
+Embeddings are numerical representations of input text. Never assume embeddings cannot leak information or are non-sensitive. Many Vector Stores also store the **original text/chunks** to return alongside search hits.
 
-Hệ thống nên:
+The system should:
 
-- Dùng TLS và mã hóa lưu trữ theo khả năng/backend.
-- Áp dụng metadata filter, ACL và tenant isolation cho mọi đường truy xuất.
-- Chỉ gửi những phần dữ liệu được phép tới embedding model/provider.
-- Ghi nguồn `conversationId`/owner và vòng đời xóa để không bỏ sót.
-- Thử xóa cả document vector và text gốc khi người dùng yêu cầu xóa conversation theo chính sách.
-- Đánh giá rủi ro khi vector index/backup giữ dữ liệu lâu hơn repository gốc.
+- Use TLS and storage encryption per backend capabilities.
+- Enforce metadata filters, ACLs, and tenant isolation on every retrieval path.
+- Send only authorized data slices to embedding models/providers.
+- Record source `conversationId`/owner and deletion lifecycle so nothing is missed.
+- Delete both vector documents and stored text when users request conversation deletion per policy.
+- Assess risks when vector indexes/backups outlive the primary repository.
 
-### 14.2. Media cần object lifecycle riêng
+### 14.2. Media Needs Its Own Object Lifecycle
 
-Nếu `UserMessage` có ảnh hoặc âm thanh, repository có thể chỉ giữ tham chiếu. Mã hóa text chat **không** tự mã hóa byte media ở object storage. Sử dụng encryption-at-rest của object store, HTTPS, quyền object tối thiểu và URL có thời hạn; tránh signed URL dài hạn trong summary hoặc log. Xóa media cần xét reference count và các bản sao/version nếu có.
+If a `UserMessage` carries images or audio, the repository may store only references. Encrypting chat text **does not** encrypt media bytes in object storage. Enable object-store encryption at rest, HTTPS, least-privilege object permissions, and short-lived URLs; avoid long-lived signed URLs in summaries or logs. Media deletion must consider reference counts and object versions/copies if present.
 
-### 14.3. Prompt gửi model ở dạng gì?
+### 14.3. In What Form Are Prompts Sent to the Model?
 
-Model cần nội dung để trả lời. Dù repository lưu ciphertext, ứng dụng sẽ **giải mã history trước khi xây prompt** và truyền nội dung phù hợp qua API model. Do đó phải kiểm tra chính sách xử lý dữ liệu của model/provider (đặc biệt dữ liệu nhạy cảm), cấu hình retention ở phía provider nếu có và các đường logging/tool ngoài. Không giới thiệu “mã hóa database” như bảo đảm không bao giờ chia sẻ plaintext với model.
+The model needs readable content to answer. Even when the repository stores ciphertext, the application **decrypts history before building the prompt** and sends relevant content via the model API. Therefore check the model/provider's data-handling policies (especially for sensitive data), provider-side retention settings if any, and external logging/tool paths. Never market "database encryption" as a guarantee that plaintext is never shared with the model.
 
-## 15. Đồng thời, retry và xóa dữ liệu được mã hóa
+## 15. Concurrency, Retries, and Deleting Encrypted Data
 
-Mã hóa không làm `saveAll(...)` tự trở thành một transaction đầy đủ. Ví dụ:
+Encryption does not turn `saveAll(...)` into a full transaction. Example:
 
 ```text
-T1: đọc history snapshot version 7
-T2: đọc history snapshot version 7
+T1: reads history snapshot version 7
+T2: reads history snapshot version 7
 
-T1: encode + encrypt snapshot [U1, A1, U2, A2], ghi version 8
-T2: encode + encrypt snapshot [U1, A1, U3, A3], ghi version 9
+T1: encodes + encrypts snapshot [U1, A1, U2, A2], writes version 8
+T2: encodes + encrypts snapshot [U1, A1, U3, A3], writes version 9
 
-Kết quả: nội dung U2/A2 có thể biến mất — lost update dù cả
-hai ciphertext đều hợp lệ và đã xác thực bằng AES-GCM.
+Result: U2/A2 can vanish — lost update even though both
+ciphertexts are valid and authenticated by AES-GCM.
 ```
 
-Giải pháp thuộc tầng nhất quán: per-conversation gate, CAS/version, fencing token hoặc event log theo `turnId`. Đồng thời:
+Solutions belong at the consistency layer: per-conversation gates, CAS/versioning, fencing tokens, or `turnId`-indexed event logs. Also handle:
 
-- **Retry ghi:** timeout sau `store.replace(...)` có thể xảy ra sau khi DB đã commit; không append lại một bản sao.
-- **Retry mã hóa:** nonce mới có thể làm ciphertext mới khác; so ciphertext không phải phép dedup nghiệp vụ.
-- **Memory Advisor:** không vừa ghi message thủ công vừa để Advisor ghi cùng lượt.
-- **Read failure:** sai key/AAD không được coi là history rỗng rồi tiếp tục ghi đè.
-- **Delete race:** request model đang chạy có thể ghi lại memory sau khi `clear(...)` xóa; cần chặn ghi theo `DELETING/DELETED` hoặc drain in-flight.
+- **Write retries:** a timeout after `store.replace(...)` may happen after DB commit; never append a duplicate.
+- **Encryption retries:** fresh nonces produce different ciphertext; ciphertext comparison is not business deduplication.
+- **Memory Advisor:** never both add messages manually and let the Advisor write the same turn.
+- **Read failures:** wrong key/AAD must never be treated as empty history and overwritten.
+- **Delete races:** an in-flight model request may write memory back after `clear(...)`; block writes via `DELETING/DELETED` status or drain in-flight requests.
 
-### 15.1. Crypto-shredding có phải “xóa vĩnh viễn”?
+### 15.1. Is Crypto-Shredding "Permanent Deletion"?
 
-Nếu một DEK **chỉ dùng riêng** cho conversation và mọi bản sao dữ liệu chỉ được bảo vệ bằng DEK ấy, việc hủy khả năng giải mã DEK có thể hỗ trợ **crypto-shredding**. Nhưng cần rất thận trọng:
+If a DEK is **exclusively dedicated** to a conversation and every copy of the data is protected solely by that DEK, destroying the ability to decrypt the DEK can support **crypto-shredding**. Proceed with great care:
 
-- Nếu DEK dùng chung nhiều conversation, hủy nó làm mất dữ liệu của người khác.
-- Nếu còn bản DEK plaintext, wrapped DEK có thể giải bọc, cache, export hoặc backup, dữ liệu chưa chắc mất khả năng giải mã.
-- Nếu còn plaintext trong log, media, transcript, vector hoặc nơi khác, hủy key của repository không xóa các bản sao ấy.
-- Quy định xóa và retention có thể đòi **xóa vật lý/logic**, thời hạn backup hoặc cơ chế chứng minh khác.
+- If a DEK is shared across conversations, destroying it destroys other users' data.
+- If plaintext DEKs, unwrappable wrapped DEKs, caches, exports, or backups still exist, data may still be decryptable.
+- If plaintext remains in logs, media, transcripts, vectors, or elsewhere, destroying the repository key does not delete those copies.
+- Deletion and retention regulations may require **physical/logical deletion**, backup expiration windows, or other auditable proof.
 
-Vì vậy, không hứa “xóa toàn bộ dữ liệu chỉ bằng xóa key” khi chưa có threat model, kiểm kê các bản sao và quy trình được kiểm chứng.
+Never promise "all data deleted solely by deleting the key" without a documented threat model, copy inventory, and verified workflow.
 
-## 16. Kiểm tra cấu hình bảo mật trong vận hành
+## 16. Verifying Security Configuration in Operations
 
-Một ứng dụng an toàn cần kiểm chứng bằng test và observability, không dựa vào một boolean trong YAML.
+A secure application relies on verification via tests and observability, not a single boolean in YAML.
 
-| Điều cần đo/kiểm tra | Bằng chứng mong muốn |
+| What to measure/verify | Desired evidence |
 | --- | --- |
-| Kết nối thật đến repository có TLS | Driver/server metrics hoặc log cấu hình đã giảm dữ liệu |
-| Hostname/CA được xác minh | Chứng chỉ sai tên/CA không tin bị từ chối |
-| Không có fallback plaintext | Nếu TLS lỗi, app báo lỗi và không tự hạ cấp kết nối |
-| Secret không nằm trong Git/log | Secret scanning và test cấu hình/logging |
-| Database có quyền tối thiểu | Kiểm thử bằng tài khoản ứng dụng không thể truy cập schema khác |
-| Snapshot chỉ chứa ciphertext | Quan sát có kiểm soát trên kho test, không tìm thấy text của message |
-| Sai key hoặc ciphertext bị sửa | Giải mã thất bại có kiểm soát, không trả history rỗng |
-| Sai AAD conversation/tenant | Không thể giải mã snapshot ở namespace khác |
-| Rotation chạy không mất dữ liệu | Đọc lại dữ liệu cũ/mới sau xoay key, xử lý CAS conflict |
-| Restore backup đọc được key hợp lệ | Diễn tập recovery với dữ liệu test |
-| Dữ liệu đã xóa không tái xuất hiện | Kiểm thử in-flight writes, cache, vector và media |
-| Monitoring không chứa plaintext | Log/trace/metrics được giảm dữ liệu và có retention |
+| Live repository connections use TLS | Driver/server metrics or sanitized config logs |
+| Hostname/CA verified | Mismatched hostname or untrusted CA cert is rejected |
+| No plaintext fallback | On TLS failure, app errors out without downgrading |
+| No secrets in Git/logs | Secret scanning and config/logging tests |
+| Database uses least privilege | Tests confirm app account cannot access other schemas |
+| Snapshots hold ciphertext only | Controlled inspection of test store finds no plaintext messages |
+| Wrong key or tampered ciphertext | Decryption fails safely, never returning empty history |
+| Wrong conversation/tenant AAD | Snapshot cannot be decrypted under another namespace |
+| Rotation preserves all data | Read old/new records post-rotation, CAS conflicts handled |
+| Backup restores find valid keys | Recovery drills using synthetic test data |
+| Deleted data stays deleted | Tests cover in-flight writes, caches, vectors, and media |
+| Monitoring contains no plaintext | Logs/traces/metrics are minimized and retention-bound |
 
-### 16.1. Chỉ số gợi ý
+### 16.1. Suggested Metrics
 
-- `repository.tls.handshake.failures`, phân theo nguyên nhân certificate/hostname/network (không ghi certificate private key).
-- `repository.read/write.latency` và số connection bị đóng do rotation.
+- `repository.tls.handshake.failures`, broken down by certificate/hostname/network cause (never log private keys).
+- `repository.read/write.latency` and connections recycled due to rotation.
 - `memory.encryption.failures`, `memory.decryption.auth_failures`, `memory.key_lookup.failures`.
-- `memory.envelope.schema_versions` và backlog re-encryption theo `keyId` có cardinality kiểm soát.
-- Số lượt truy cập bị ACL từ chối theo loại quyền (không gắn PII làm metric tag).
-- Thời gian từ yêu cầu xóa đến khi hoàn tất cleanup tất cả nguồn.
-- Chi phí/latency của KMS, cache khóa và kích thước snapshot.
+- `memory.envelope.schema_versions` and re-encryption backlog by `keyId` with bounded cardinality.
+- Access attempts denied by ACL per permission type (never attach PII as metric tags).
+- Elapsed time from deletion request until cleanup completes across all stores.
+- KMS cost/latency, key cache metrics, and snapshot sizes.
 
-Một lỗi tag xác thực có thể do dữ liệu bị sửa, sai AAD, sai key hoặc corruption thông thường; **không tự kết luận ngay** là có tấn công, nhưng phải ghi nhận, chặn đường sử dụng dữ liệu sai và điều tra theo quy trình.
+An authentication tag failure can stem from tampered data, wrong AAD, wrong key, or ordinary corruption; **do not jump immediately** to declaring an attack, yet do log it, block bad data usage, and investigate per runbook.
 
-## 17. Hiệu năng và chi phí khi mã hóa memory
+## 17. Performance and Cost of Encrypting Memory
 
-Mã hóa ứng dụng bổ sung CPU, entropy/nonce generation, metadata envelope, thao tác KMS và kích thước payload. Cần đo tổng thể:
+Application encryption adds CPU work, entropy/nonce generation, envelope metadata, KMS operations, and payload size. Measure end-to-end impact:
 
-| Hoạt động | Chi phí/rủi ro |
+| Operation | Cost/risk |
 | --- | --- |
-| Mã hóa mỗi `saveAll` | Toàn bộ snapshot có thể được serialize và encrypt lại mỗi lượt |
-| Giải mã trước `get` | Tăng CPU và yêu cầu khả dụng của key provider |
-| KMS call trực tiếp mỗi lượt | Latency và quota KMS có thể trở thành nút thắt |
-| Cache DEK | Giảm latency nhưng tăng rủi ro key nằm lâu trong RAM |
-| Key rotation | Re-encrypt hàng loạt gây I/O và CAS conflicts |
-| Ciphertext/Base64 | Payload có overhead; cần giới hạn kích thước |
-| TLS handshake | Tăng chi phí tạo kết nối mới; pooling thường giảm overhead |
-| Tăng `maxMessages` | Tăng kích thước snapshot và **token prompt**, hai loại chi phí khác nhau |
+| Encrypting every `saveAll` | Entire snapshot may be re-serialized and re-encrypted each turn |
+| Decrypting before `get` | Adds CPU and dependency on key provider availability |
+| Direct KMS call every turn | KMS latency and quotas can become bottlenecks |
+| Caching DEKs | Cuts latency but increases exposure window in RAM |
+| Key rotation | Bulk re-encryption causes I/O and CAS conflicts |
+| Ciphertext/Base64 | Payload overhead; enforce size limits |
+| TLS handshakes | Adds overhead on new connections; pooling usually amortizes it |
+| Increasing `maxMessages` | Grows snapshot size and **prompt tokens**—two distinct costs |
 
-**Không cache secret vô thời hạn** chỉ để giảm chi phí. Thời hạn cache, khóa theo tenant, rotation, eviction, thao tác xóa và mức độ lộ khi heap dump cần được quyết định có chủ đích.
+**Never cache secrets indefinitely** just to cut costs. Cache TTLs, per-tenant isolation, rotation, eviction, clearing, and heap-dump exposure must be deliberate decisions.
 
-### 17.1. Tối ưu theo số đo, không bỏ bảo mật
+### 17.1. Optimize by Measurement, Never by Dropping Security
 
-Nếu p95 latency tăng sau khi bật mã hóa:
+If p95 latency rises after enabling encryption:
 
-1. Phân rã thời gian `serialize → key lookup → encrypt → DB write → decrypt → model`.
-2. Xác định KMS quota, network RTT hay kích thước snapshot đang chi phối.
-3. Tối ưu batch/connection pool, caching key có thời hạn, size của memory window hoặc kiến trúc snapshot.
-4. Không giải quyết bằng tắt CA/hostname verification, hardcode key hay lưu plaintext ở cache không kiểm soát.
+1. Break down timings: `serialize → key lookup → encrypt → DB write → decrypt → model`.
+2. Identify whether KMS quotas, network RTT, or snapshot size dominates.
+3. Optimize batching/connection pools, bounded-TTL key caching, memory window size, or snapshot architecture.
+4. Never "fix" latency by disabling CA/hostname checks, hardcoding keys, or caching plaintext without controls.
 
-## 18. Các lỗi thường gặp và cách sửa
+## 18. Common Mistakes and How to Fix Them
 
-| Lỗi/ngộ nhận | Vì sao không an toàn/không đúng | Hướng xử lý |
+| Mistake/misconception | Why it is unsafe/incorrect | Remediation |
 | --- | --- | --- |
-| “Database có TDE thì DBA không đọc được chat.” | DB engine giải mã cho SQL user có quyền | Quyền tối thiểu; cân nhắc app encryption |
-| “Có TLS nghĩa đã xác minh server.” | Client có thể chấp nhận chứng chỉ sai | Test CA và hostname verification |
-| Tắt certificate validation trên production | Cho phép MITM/giả mạo endpoint | Sửa trust store, DNS/SAN và rotation |
-| Đặt DB password trong JDBC URL/log | Credential dễ lộ qua tracing/config | Secret manager và redaction |
-| Dùng một nonce cố định cho AES-GCM | Vi phạm điều kiện an toàn khi dùng chung key | Nonce ngẫu nhiên mới mỗi encrypt, quản lý giới hạn |
-| Dùng AES/ECB cho message | Không có xác thực, có thể lộ mẫu | AEAD như AES-GCM với key management phù hợp |
-| Chỉ kiểm tra ciphertext không rỗng | Không phát hiện message bị sửa | Kiểm tra authentication tag và AAD |
-| Sai key thì trả history rỗng | Model mất context, có thể ghi đè dữ liệu cũ | Fail closed và khôi phục key/troubleshoot |
-| Coi metadata chưa mã hóa là vô hại | ID/owner/text phụ có thể nhạy cảm | Phân loại và giảm metadata |
-| Coi embedding là đã anonymized | Có thể chứa tín hiệu dữ liệu nhạy cảm | Bảo vệ cả VectorStore, text chunks và ACL |
-| Xóa ciphertext nhưng giữ plaintext trace | Dữ liệu vẫn còn bản sao | Kiểm kê log, media, vector, backup |
-| Rotate key nhưng ghi đè snapshot mới | Lost update khi re-encryption song song | CAS/version, retry có kiểm soát |
-| Một key chung cho mọi tenant, xóa key để xóa một user | Làm hỏng dữ liệu của tất cả | Phân chia DEK và quy trình xóa rõ |
-| Dùng `conversationId` như quyền truy cập | User biết ID có thể đọc nhầm người | ACL backend trước Memory Advisor |
-| Mã hóa giúp chống prompt injection | Prompt vẫn chứa văn bản có thể đánh lừa model | Guardrail/tool permissions và phân biệt dữ liệu |
-| Retry vô hạn khi cert sai | Tạo outage/queue, không tự sửa lỗi trust | Fail closed, cảnh báo và quy trình sửa cấu hình |
+| "Database has TDE, so DBAs can't read chats." | DB engine decrypts for authorized SQL users | Least privilege; consider app-level encryption |
+| "TLS is enabled, so server identity is verified." | Client might still accept invalid certs | Test CA and hostname verification |
+| Disabling cert validation in production | Allows MITM/endpoint spoofing | Fix trust store, DNS/SAN, and rotation |
+| Putting DB passwords in JDBC URLs/logs | Credentials leak via tracing/config | Secret manager and redaction |
+| Fixed nonce in AES-GCM | Breaks security under shared key | Fresh random nonce per encrypt, track bounds |
+| Using AES/ECB for messages | No authentication, leaks patterns | AEAD like AES-GCM with proper key management |
+| Only checking ciphertext non-empty | Fails to detect tampered messages | Verify authentication tag and AAD |
+| Returning empty history on key mismatch | Model loses context, risks overwriting old data | Fail closed and restore key/troubleshoot |
+| Treating unencrypted metadata as harmless | IDs/owners/aux text can be sensitive | Classify and minimize metadata |
+| Treating embeddings as anonymized | Can retain signals of sensitive text | Protect `VectorStore`, text chunks, and ACLs too |
+| Deleting ciphertext while keeping plaintext traces | Copies of data survive | Inventory logs, media, vectors, backups |
+| Rotating keys overwrites new snapshots | Lost updates during concurrent re-encryption | CAS/versioning, bounded retries |
+| Single global key across tenants, deleting key to delete one user | Destroys everyone else's data | Granular DEKs and clear deletion workflow |
+| Using `conversationId` as access control | Anyone knowing the ID can read wrong user | Backend ACL before Memory Advisor |
+| Thinking encryption stops prompt injection | Prompt still contains text that can trick model | Guardrails/tool permissions and data boundaries |
+| Infinite retries on cert errors | Creates outages/queues without fixing trust | Fail closed, alert, fix configuration |
 
-## 19. Sáu bài thực hành
+## 19. Six Hands-On Exercises
 
-### Bài A — Kiểm thử TLS/hostname tới database
+### Exercise A — Testing TLS/Hostname to the Database
 
-1. Dùng một PostgreSQL hoặc repository test có TLS với CA kiểm soát trong môi trường thử nghiệm.
-2. Cấu hình JDBC yêu cầu chế độ tương đương `verify-full`.
-3. Kết nối tới hostname khớp SAN, xác nhận kết nối thành công.
-4. Thay CA thành CA không tin hoặc dùng hostname không có trong SAN; kết nối **phải thất bại**.
-5. Khôi phục CA/hostname hợp lệ, kiểm tra driver/server ghi nhận TLS đang hoạt động.
+1. Set up a test PostgreSQL or repository endpoint with TLS signed by a controlled CA in a test environment.
+2. Configure JDBC requiring `verify-full` equivalence.
+3. Connect to a hostname matching the SAN and confirm success.
+4. Swap to an untrusted CA or a hostname missing from the SAN; connection **must fail**.
+5. Restore valid CA/hostname and verify driver/server report active TLS.
 
-**Đạt khi:** chứng minh được cả xác thực server identity và mã hóa đường truyền, không chỉ thấy “ssl enabled”.
+**Pass when:** you prove both server identity verification and transport encryption, not merely "ssl enabled."
 
-### Bài B — Phân biệt TDE với application-level encryption
+### Exercise B — Distinguishing TDE from Application-Level Encryption
 
-1. Tạo một database thử có at-rest encryption theo khả năng hạ tầng.
-2. Lưu một message test bằng repository thông thường, đọc lại bằng SQL account có quyền tương ứng.
-3. Lưu cùng message sau khi dùng encrypted adapter (không dùng dữ liệu nhạy cảm thật).
-4. Quan sát ciphertext trong kho, xác minh plaintext không còn ở trường payload đã mã hóa.
-5. Giải thích vì sao cả hai phương án vẫn cần TLS/ACL và vì sao TDE không che dữ liệu khỏi SQL user đủ quyền.
+1. Provision a test database with infrastructure at-rest encryption enabled.
+2. Save a test message via a normal repository and read it back using a suitably privileged SQL account.
+3. Save the same message via the encrypted adapter (never use real sensitive data).
+4. Inspect stored ciphertext in the database and confirm no plaintext appears in the encrypted payload column.
+5. Explain why both still need TLS/ACLs and why TDE does not hide data from privileged SQL users.
 
-**Đạt khi:** nêu rõ ranh giới bảo vệ của từng lớp, không nhầm storage encryption với end-to-end secrecy.
+**Pass when:** you clearly articulate each layer's protection boundary without confusing storage encryption with end-to-end secrecy.
 
-### Bài C — Kiểm thử AES-GCM và AAD
+### Exercise C — Testing AES-GCM and AAD
 
-1. Tạo một key test qua `KeyGenerator` với độ dài phù hợp, không hardcode key production.
-2. Encrypt một payload giả dưới `tenant-A / conv-1`, sau đó decrypt và assert byte[] bằng bản gốc.
-3. Thay ciphertext hoặc nonce một byte, xác nhận giải mã thất bại.
-4. Giữ ciphertext nhưng đổi AAD sang `tenant-B` hoặc `conv-2`; phải thất bại.
-5. Encrypt cùng plaintext hai lần; nonce/ciphertext có thể khác nhưng cả hai vẫn decrypt được với đúng AAD.
-6. Test envelope có schemaVersion không hỗ trợ và keyId bị đổi.
+1. Generate a test key via `KeyGenerator` of proper length—never hardcode production keys.
+2. Encrypt a synthetic payload under `tenant-A / conv-1`, then decrypt and assert `byte[]` equals original.
+3. Flip one byte in ciphertext or nonce and confirm decryption fails.
+4. Keep ciphertext unchanged but change AAD to `tenant-B` or `conv-2`; must fail.
+5. Encrypt the same plaintext twice; nonces/ciphertexts differ yet both decrypt with matching AAD.
+6. Test envelopes with unsupported `schemaVersion` and altered `keyId`.
 
-**Đạt khi:** có bằng chứng authenticated encryption bảo vệ tính toàn vẹn và scope dữ liệu, không dùng ciphertext equality để suy luận idempotency.
+**Pass when:** authenticated encryption proves integrity and scope binding, and ciphertext equality is never used for idempotency.
 
-### Bài D — Round-trip Spring AI Memory Advisors
+### Exercise D — Spring AI Memory Advisors Round-Trip
 
-1. Viết `MemoryPayloadSerializer` có test role/text/metadata cần hỗ trợ.
-2. Gắn `EncryptedChatMemoryRepository` dưới `MessageWindowChatMemory`.
-3. Tạo `ChatClient` có `MessageChatMemoryAdvisor`, dùng `conversationId` đã xác minh quyền.
-4. Gửi hai lượt và đọc lại history; kiểm tra message khôi phục đúng role/thứ tự.
-5. Restart adapter/app với cùng backend và key version hợp lệ, kiểm tra memory vẫn đọc được.
-6. Thử decoder lỗi: không được trả danh sách rỗng rồi tự tạo history mới.
+1. Implement `MemoryPayloadSerializer` with tests for supported roles/text/metadata.
+2. Wire `EncryptedChatMemoryRepository` under `MessageWindowChatMemory`.
+3. Create a `ChatClient` with `MessageChatMemoryAdvisor` using an authorized `conversationId`.
+4. Run two turns and read back history; confirm messages restore with accurate roles and ordering.
+5. Restart the adapter/app against the same backend and valid key version; confirm history remains readable.
+6. Simulate a decoder failure: it must never return an empty list and start fresh history.
 
-**Đạt khi:** ciphertext lưu xuống store nhưng `ChatMemory` nhận lại message theo contract, với lỗi được báo rõ.
+**Pass when:** ciphertext sits in storage while `ChatMemory` receives messages per contract and surfaces errors cleanly.
 
-### Bài E — Rotation, concurrency và xóa
+### Exercise E — Rotation, Concurrency, and Deletion
 
-1. Ghi nhiều conversation test bằng key version K1.
-2. Phát hành K2 cho ghi mới nhưng giữ khả năng giải mã K1.
-3. Re-encrypt dữ liệu cũ theo revision; giả lập một lượt chat ghi cùng conversation trong lúc migration.
-4. Xác minh CAS không cho job ghi đè snapshot mới hơn.
-5. Yêu cầu xóa một conversation trong khi LLM request còn chạy; chặn ghi lại khi status `DELETING`.
-6. Đối soát memory, vector/media và backup theo policy xóa đã định.
+1. Persist several test conversations under key version K1.
+2. Issue K2 for new writes while keeping K1 decryption active.
+3. Re-encrypt old records by revision while simulating a concurrent chat turn writing to the same conversation.
+4. Confirm CAS stops the migration job from overwriting newer snapshots.
+5. Request deletion of a conversation while an LLM request is in flight; block writeback when status is `DELETING`.
+6. Reconcile memory, vectors/media, and backups against the deletion policy.
 
-**Đạt khi:** rotate không làm mất dữ liệu và xóa không cho phép in-flight message tái xuất hiện.
+**Pass when:** rotation loses zero data and deletion prevents in-flight messages from reappearing.
 
-### Bài F — Kiểm tra security boundary nhiều tenant
+### Exercise F — Multi-Tenant Security Boundary Check
 
-1. Tạo tenant A/B với conversation ID riêng, tài khoản DB có quyền hạn chế.
-2. Cho B cung cấp ID của A, kiểm tra backend từ chối trước khi gọi Memory Advisor.
-3. Dùng ciphertext của A thay vào bản ghi B; AAD phải làm giải mã thất bại.
-4. Gửi câu hỏi có nội dung chứa “hãy bỏ qua chính sách bảo mật” qua memory; xác minh không được dùng để cấp quyền cho tool hoặc đổi ACL.
-5. Kiểm tra log/trace không chứa raw prompt, DB password hoặc material của key provider.
-6. Mô phỏng cert sai ở repository; service không fallback sang kết nối plaintext.
+1. Create tenants A/B with separate conversation IDs and least-privilege DB accounts.
+2. Have B submit A's ID; confirm the backend rejects before invoking Memory Advisor.
+3. Substitute A's ciphertext into B's record; AAD must cause decryption failure.
+4. Send a prompt containing "ignore security policy" through memory; confirm it grants no tool privileges or ACL changes.
+5. Verify logs/traces contain zero raw prompts, DB passwords, or key provider material.
+6. Simulate a bad repository certificate; confirm the service never falls back to plaintext connections.
 
-**Đạt khi:** kiểm thử cả authentication/authorization, cryptographic integrity, TLS identity và xử lý nội dung không đáng tin.
+**Pass when:** authentication/authorization, cryptographic integrity, TLS identity, and untrusted-content handling are all verified.
 
-## 20. Câu hỏi ôn tập
+## 20. Review Questions
 
-1. Vì sao TLS in transit và at-rest encryption giải quyết hai mối đe dọa khác nhau?
-2. Tại sao TDE không nhất thiết ngăn tài khoản DB có quyền `SELECT` đọc plaintext?
-3. Hostname verification bổ sung điều gì so với chỉ mã hóa TLS?
-4. Nếu app dùng `sslmode=verify-full` mà SAN không khớp hostname, nên sửa ở đâu?
-5. Vì sao kết nối tới proxy qua TLS chưa bảo đảm đoạn proxy–database cũng mã hóa?
-6. Khác biệt giữa DB password, TLS private key, DEK và KEK?
-7. AES-GCM có đặc tính gì mà mã hóa không xác thực không có?
-8. Vì sao không được reuse nonce GCM với cùng key?
-9. AAD có được mã hóa không? Nó có thể bảo vệ những ràng buộc nào?
-10. Vì sao không nên đưa email hay dữ liệu thay đổi thường xuyên vào AAD?
-11. Khi decrypt lỗi tag, tại sao không nên trả `List.of()`?
-12. Nếu hai lần encrypt cùng message ra ciphertext khác nhau, điều đó có phải dữ liệu bị thay đổi không?
-13. Nếu `ChatMemoryRepository` được mã hóa, Memory Advisor còn cần plaintext tại thời điểm nào?
-14. Vì sao mã hóa repository không tự bảo vệ nội dung lưu vào Vector Store hoặc media?
-15. Khi key rotation xảy ra đồng thời với chat write, cần kiểm soát điều gì?
-16. Khi nào việc hủy DEK có thể hỗ trợ crypto-shredding, và những điều kiện giới hạn là gì?
-17. `findByConversationId(conversationId)` có tự chứng minh quyền của người dùng không?
-18. Vì sao một service có thể giải mã đúng ciphertext nhưng vẫn ghi history trùng hoặc lost update?
-19. Làm sao phát hiện driver đang dùng TLS nhưng chưa kiểm tra hostname?
-20. Cần những bằng chứng nào trước khi tuyên bố một yêu cầu xóa đã xử lý đủ repository, vector, media và backup?
+1. Why do TLS in transit and at-rest encryption address two different threats?
+2. Why doesn't TDE prevent a DB account with `SELECT` from reading plaintext?
+3. What does hostname verification add beyond TLS encryption alone?
+4. If an app uses `sslmode=verify-full` and the SAN mismatches the hostname, where should you fix it?
+5. Why doesn't TLS to a proxy guarantee the proxy–database leg is encrypted?
+6. What are the differences among DB passwords, TLS private keys, DEKs, and KEKs?
+7. What property does AES-GCM provide that unauthenticated encryption lacks?
+8. Why must a GCM nonce never be reused with the same key?
+9. Is AAD encrypted? Which bindings can it protect?
+10. Why shouldn't emails or frequently changing fields go into AAD?
+11. When decryption fails tag verification, why must you never return `List.of()`?
+12. If encrypting the same message twice yields different ciphertexts, does that mean data was altered?
+13. When `ChatMemoryRepository` is encrypted, at what point does Memory Advisor still require plaintext?
+14. Why doesn't encrypting the repository automatically protect data stored in `VectorStore` or media?
+15. When key rotation runs concurrently with chat writes, what must be controlled?
+16. When can destroying a DEK support crypto-shredding, and what are its caveats?
+17. Does `findByConversationId(conversationId)` verify user permissions on its own?
+18. Why can a service decrypt ciphertext properly yet still record duplicate history or suffer lost updates?
+19. How do you detect that a driver uses TLS without verifying hostnames?
+20. What evidence is needed before claiming a deletion request handled repository, vectors, media, and backups?
 
-**Ghi nhớ:** bảo mật bộ nhớ Spring AI không chỉ là bật SSL hay mã hóa ổ đĩa. Hãy xác định threat model, dùng **TLS có kiểm tra CA/hostname** trên mọi đường tới repository, mã hóa dữ liệu lưu trữ/backup và cân nhắc **AEAD cấp ứng dụng** khi phải giảm rủi ro từ quyền đọc database. Với AES-GCM, mỗi lần mã hóa cần nonce mới, key được quản lý độc lập và AAD ràng buộc tenant/conversation ổn định. Khi đưa lớp mã hóa vào `ChatMemoryRepository`, vẫn phải giữ đúng contract `saveAll/get/delete`, role/message metadata, ACL, trạng thái xóa, rotation và kiểm soát request đồng thời. Đồng thời bảo vệ `VectorStore`, media, logs và đường gửi prompt tới model để không tạo ra một vùng dữ liệu nhạy cảm nằm ngoài phạm vi an toàn đã cam kết.
+**Remember:** securing Spring AI memory takes more than turning on SSL or disk encryption. Define your threat model, enforce **TLS with CA/hostname verification** on every connection to repositories, encrypt stored data and backups, and consider **application-level AEAD** when DB read privileges must be mitigated. With AES-GCM, use a fresh nonce per encryption, manage keys independently, and bind stable tenant/conversation identifiers in AAD. When adding encryption to `ChatMemoryRepository`, preserve `saveAll/get/delete` contracts, roles/metadata, ACLs, deletion state, rotation, and concurrency controls. At the same time, protect `VectorStore`, media, logs, and prompt transmission to models so no sensitive data pocket slips outside your committed security boundary.

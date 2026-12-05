@@ -1,53 +1,53 @@
-# Vai trò của QueryAugmenter trong chuẩn bị prompt cuối
+# Role of QueryAugmenter in Preparing the Final Prompt
 
-Trong kiến trúc Modular RAG của Spring AI, `QueryAugmenter` là thành phần kết hợp câu hỏi với nội dung tài liệu đã truy xuất để tạo ra một `Query` giàu ngữ cảnh hơn trước khi gửi tới mô hình ngôn ngữ. Thành phần này nằm ở giai đoạn generation của pipeline: nó nhận câu hỏi và danh sách `Document`, định dạng bằng chứng, ghép bằng chứng với câu hỏi rồi trả về truy vấn đã được bổ sung.
+In Spring AI's Modular RAG architecture, `QueryAugmenter` is the component that combines the question with retrieved document contents to produce a richer contextual `Query` before sending it to the language model. This component sits in the generation stage of the pipeline: it receives the question and a list of `Document` objects, formats the evidence, merges the evidence with the question, and returns the augmented query.
 
-Vai trò của `QueryAugmenter` là chuẩn bị phần nội dung đầu vào cho bước sinh câu trả lời. Nó không tự tìm kiếm vector, không thay thế `QueryTransformer`, không xếp hạng tài liệu và cũng không tạo câu trả lời cuối cùng. Trong Spring AI, `RetrievalAugmentationAdvisor` điều phối các bước RAG; `QueryAugmenter` đảm nhiệm điểm nối giữa tập tài liệu đã chọn và nội dung truy vấn được đưa tới chat model.
+The role of `QueryAugmenter` is to prepare the input content for the answer generation step. It does not perform vector search itself, does not replace `QueryTransformer`, does not rank documents, and does not generate the final answer. In Spring AI, `RetrievalAugmentationAdvisor` orchestrates the RAG steps; `QueryAugmenter` handles the handoff between the selected document set and the query content sent to the chat model.
 
-## 1. QueryAugmenter nằm ở đâu trong Modular RAG?
+## 1. Where Does QueryAugmenter Sit in Modular RAG?
 
-Một pipeline RAG mô đun thường có các giai đoạn:
+A modular RAG pipeline typically consists of these stages:
 
-1. **Pre-retrieval:** chuẩn hóa, viết lại, dịch hoặc mở rộng câu hỏi để truy xuất hiệu quả hơn.
-2. **Retrieval:** tìm các tài liệu liên quan từ vector store, search engine hoặc nguồn dữ liệu khác.
-3. **Post-retrieval:** hợp nhất, loại trùng, lọc, xếp hạng lại hoặc nén tài liệu.
-4. **Generation:** ghép câu hỏi với bằng chứng đã chọn, sau đó gọi LLM để tạo câu trả lời.
+1. **Pre-retrieval:** normalizing, rewriting, translating, or expanding the question for more effective retrieval.
+2. **Retrieval:** finding relevant documents from a vector store, search engine, or other data source.
+3. **Post-retrieval:** joining, deduplicating, filtering, reranking, or compressing documents.
+4. **Generation:** combining the question with selected evidence, then calling the LLM to generate an answer.
 
-`QueryAugmenter` thuộc giai đoạn generation. Nó nhận đầu ra của retrieval và post-retrieval, rồi tạo truy vấn có context cho mô hình.
+`QueryAugmenter` belongs to the generation stage. It takes the output of retrieval and post-retrieval, then constructs the contextualized query for the model.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi người dùng] --> B[QueryTransformer]
+    A[User question] --> B[QueryTransformer]
     B --> C[DocumentRetriever]
-    D[(Nguồn tri thức / VectorStore)] --> C
-    C --> E[Danh sách Document]
+    D[(Knowledge source / VectorStore)] --> C
+    C --> E[Document list]
     E --> F[DocumentPostProcessor]
     F --> G[QueryAugmenter]
     A --> G
-    G --> H[Query đã bổ sung context]
+    G --> H[Context-augmented Query]
     H --> I[Chat model / LLM]
-    I --> J[Câu trả lời]
+    I --> J[Answer]
 ```
 
-Luồng trên giúp phân biệt ba trách nhiệm dễ bị nhầm:
+The flow above distinguishes three easily confused responsibilities:
 
-| Thành phần | Đầu vào | Kết quả | Mục tiêu |
+| Component | Input | Output | Goal |
 |---|---|---|---|
-| `QueryTransformer` | Câu hỏi và có thể cả lịch sử hội thoại | Query đã biến đổi | Giúp tìm kiếm đúng hơn trước retrieval |
-| `DocumentPostProcessor` | Query và danh sách tài liệu đã tìm được | Danh sách tài liệu đã xử lý | Loại nhiễu, rerank, khử trùng lặp hoặc nén context |
-| `QueryAugmenter` | Query ban đầu và tài liệu đã chọn | Query có bổ sung context | Chuẩn bị nội dung để LLM trả lời dựa trên bằng chứng |
+| `QueryTransformer` | Question and possibly conversation history | Transformed Query | Improve search quality before retrieval |
+| `DocumentPostProcessor` | Query and found document list | Processed document list | Remove noise, rerank, deduplicate, or compress context |
+| `QueryAugmenter` | Original Query and selected documents | Context-augmented Query | Prepare content for the LLM to answer based on evidence |
 
-Ví dụ, người dùng hỏi “Còn thời hạn phê duyệt thì sao?” trong một hội thoại về cấp quyền. `QueryTransformer` có thể chuyển câu hỏi thành “Thời hạn phê duyệt yêu cầu cấp quyền truy cập là bao lâu?” để tìm kiếm. Retriever tìm được hai đoạn quy định. `DocumentPostProcessor` chọn hai đoạn phù hợp nhất. Sau đó `QueryAugmenter` ghép câu hỏi với nội dung hai đoạn để mô hình có đủ ngữ cảnh trả lời.
+For example, a user asks "What about the approval deadline?" in a conversation about access provisioning. `QueryTransformer` may turn the question into "What is the approval deadline for an access provisioning request?" to search. The retriever finds two policy passages. `DocumentPostProcessor` picks the two most relevant passages. Then `QueryAugmenter` combines the question with the content of those two passages so the model has sufficient context to answer.
 
-## 2. Hợp đồng của QueryAugmenter
+## 2. Contract of QueryAugmenter
 
-Trong Spring AI, `QueryAugmenter` nằm trong package:
+In Spring AI, `QueryAugmenter` resides in the package:
 
 ```java
 org.springframework.ai.rag.generation.augmentation
 ```
 
-Interface này nhận một `Query` và danh sách `Document`, sau đó trả về một `Query` mới đã được bổ sung ngữ cảnh. Về mặt hợp đồng, nó hoạt động như một hàm biến đổi:
+This interface accepts a `Query` and a list of `Document` objects, then returns a new `Query` augmented with context. Contractually, it operates as a transformation function:
 
 ```java
 public interface QueryAugmenter
@@ -57,21 +57,21 @@ public interface QueryAugmenter
 }
 ```
 
-`Query` là đối tượng mô tả yêu cầu trong một luồng RAG. Nó chứa các thành phần chính:
+`Query` is the object describing a request in a RAG flow. It holds these core components:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `text` | Nội dung câu hỏi hoặc truy vấn hiện tại |
-| `history` | Các message trong lịch sử hội thoại nếu được cung cấp |
-| `context` | Metadata/ngữ cảnh phụ trợ cho quá trình xử lý query |
+| `text` | Current question or query content |
+| `history` | Messages in conversation history if provided |
+| `context` | Auxiliary metadata/context for query processing |
 
-`QueryAugmenter` có thể dùng `query.text()` làm câu hỏi gốc, đọc các `Document` để tạo context và trả về một đối tượng mới. Khi triển khai augmenter tùy chỉnh, nên giữ lại `history` và `context` nếu chúng còn cần cho các bước sau. Có thể dùng `query.mutate()` để tạo phiên bản mới từ query ban đầu mà không vô tình bỏ các thành phần khác.
+`QueryAugmenter` can use `query.text()` as the original question, read the `Document` objects to build context, and return a new object. When implementing a custom augmenter, preserve `history` and `context` if they are still needed by later steps. You can use `query.mutate()` to create a new version from the initial query without accidentally dropping other fields.
 
-## 3. ContextualQueryAugmenter là implementation có sẵn
+## 3. ContextualQueryAugmenter as the Built-in Implementation
 
-Spring AI cung cấp `ContextualQueryAugmenter`, một implementation của `QueryAugmenter`. Thành phần này lấy nội dung của các `Document` được truy xuất, định dạng chúng thành context và kết hợp context với query thông qua prompt template.
+Spring AI provides `ContextualQueryAugmenter`, an implementation of `QueryAugmenter`. It extracts the contents of retrieved `Document` objects, formats them into context, and combines the context with the query via a prompt template.
 
-Ví dụ cấu hình tối thiểu:
+Minimal configuration example:
 
 ```java
 import org.springframework.ai.rag.generation.augmentation.ContextualQueryAugmenter;
@@ -82,63 +82,63 @@ QueryAugmenter queryAugmenter = ContextualQueryAugmenter.builder()
     .build();
 ```
 
-`ContextualQueryAugmenter` hỗ trợ cấu hình:
+`ContextualQueryAugmenter` supports configuring:
 
-| Cấu hình | Vai trò |
+| Setting | Role |
 |---|---|
-| `promptTemplate(...)` | Template dùng khi có context truy xuất |
-| `emptyContextPromptTemplate(...)` | Template riêng khi danh sách tài liệu rỗng và chính sách cho phép xử lý trường hợp đó |
-| `allowEmptyContext(...)` | Quy định có cho phép tạo query khi không có tài liệu truy xuất hay không |
-| `documentFormatter(...)` | Hàm chuyển danh sách `Document` thành chuỗi context |
+| `promptTemplate(...)` | Template used when retrieved context is present |
+| `emptyContextPromptTemplate(...)` | Separate template when the document list is empty and policy permits handling that case |
+| `allowEmptyContext(...)` | Determines whether generating a query is allowed when no documents are retrieved |
+| `documentFormatter(...)` | Function converting a list of `Document` objects into a context string |
 
-Các cấu hình này cho phép nhóm phát triển kiểm soát cách bằng chứng được trình bày, cách ứng dụng xử lý khi không có kết quả và cách giữ thông tin nguồn trong nội dung được gửi tới mô hình.
+These settings let the development team control how evidence is presented, how the application behaves when no results exist, and how source details are preserved in the content sent to the model.
 
-## 4. QueryAugmenter chuẩn bị nội dung cuối như thế nào?
+## 4. How Does QueryAugmenter Prepare the Final Content?
 
-Giả sử câu hỏi ban đầu là:
+Suppose the original question is:
 
 ```text
-Quy trình cấp quyền truy cập hệ thống cần phê duyệt trong bao lâu?
+How long does the approval process take for system access requests?
 ```
 
-Retriever trả về hai tài liệu:
+The retriever returns two documents:
 
 ```text
 Document 1:
-Yêu cầu cấp quyền phải được quản lý trực tiếp xem xét trong vòng một ngày
-làm việc kể từ khi tiếp nhận đầy đủ thông tin.
+Access requests must be reviewed by the direct manager within one business day
+after receiving complete information.
 
 Document 2:
-Sau khi quản lý phê duyệt, bộ phận vận hành hoàn tất việc cấp quyền trong
-vòng bốn giờ làm việc và ghi nhận thay đổi vào nhật ký kiểm soát.
+After manager approval, the operations team completes provisioning within
+four business hours and logs the change in the audit trail.
 ```
 
-`QueryAugmenter` ghép câu hỏi với phần context đã định dạng. Nội dung trả về có thể được hình dung như sau:
+`QueryAugmenter` merges the question with the formatted context. The returned content can be visualized as:
 
 ```text
-Câu hỏi:
-Quy trình cấp quyền truy cập hệ thống cần phê duyệt trong bao lâu?
+Question:
+How long does the approval process take for system access requests?
 
-Ngữ cảnh tài liệu:
+Document context:
 --------------------
-Yêu cầu cấp quyền phải được quản lý trực tiếp xem xét trong vòng một ngày
-làm việc kể từ khi tiếp nhận đầy đủ thông tin.
+Access requests must be reviewed by the direct manager within one business day
+after receiving complete information.
 
-Sau khi quản lý phê duyệt, bộ phận vận hành hoàn tất việc cấp quyền trong
-vòng bốn giờ làm việc và ghi nhận thay đổi vào nhật ký kiểm soát.
+After manager approval, the operations team completes provisioning within
+four business hours and logs the change in the audit trail.
 --------------------
 
-Hãy trả lời dựa trên các bằng chứng được cung cấp. Nếu tài liệu không đủ
-thông tin, hãy nêu rõ điều chưa thể xác định.
+Answer based on the provided evidence. If the documents lack sufficient
+information, clearly state what cannot be determined.
 ```
 
-LLM nhận nội dung đã được chuẩn bị này cùng với các message và cấu hình khác của `ChatClient`. Nhờ đó, mô hình có thể phân biệt câu hỏi cần trả lời với phần tài liệu dùng làm bằng chứng. Nội dung cụ thể phụ thuộc template và formatter đã cấu hình; ví dụ trên minh họa cấu trúc logic, không phải chuỗi mặc định cố định của mọi phiên bản Spring AI.
+The LLM receives this prepared content along with other messages and configurations from `ChatClient`. As a result, the model can distinguish the question to answer from the document content used as evidence. Exact text depends on the configured template and formatter; the example illustrates the logical structure, not a fixed default string across all Spring AI versions.
 
-`QueryAugmenter` trả về một `Query` đã được bổ sung, chứ không tự thực hiện lời gọi chat model. `RetrievalAugmentationAdvisor` sử dụng kết quả đó để tiếp tục bước generation trong chuỗi `ChatClient`.
+`QueryAugmenter` returns an augmented `Query` rather than calling the chat model itself. `RetrievalAugmentationAdvisor` uses that result to continue the generation step in the `ChatClient` chain.
 
-## 5. Cấu hình ContextualQueryAugmenter trong RetrievalAugmentationAdvisor
+## 5. Configuring ContextualQueryAugmenter in RetrievalAugmentationAdvisor
 
-Trong luồng RAG phổ biến, ứng dụng cấu hình retriever và query augmenter trên `RetrievalAugmentationAdvisor`:
+In a standard RAG flow, the application configures the retriever and query augmenter on `RetrievalAugmentationAdvisor`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -165,15 +165,15 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Ví dụ giả định ứng dụng đã cấu hình `ChatClient` và `VectorStore`. `topK` và `similarityThreshold` là tham số minh họa; cần hiệu chỉnh theo embedding model, vector store và bộ đánh giá của sản phẩm. `RetrievalAugmentationAdvisor` điều phối việc lấy tài liệu rồi gọi `QueryAugmenter` để chuẩn bị nội dung gửi tới model.
+The example assumes the application has configured `ChatClient` and `VectorStore`. `topK` and `similarityThreshold` are illustrative parameters; calibrate them against your embedding model, vector store, and product evaluation set. `RetrievalAugmentationAdvisor` orchestrates fetching documents and then invokes `QueryAugmenter` to prepare the content sent to the model.
 
-Nếu không chỉ định query augmenter riêng, advisor có thể sử dụng hành vi mặc định của nó. Khi muốn kiểm soát chính sách context rỗng hoặc template, nên cấu hình `ContextualQueryAugmenter` tường minh để hành vi của pipeline dễ đọc và kiểm thử.
+If no explicit query augmenter is specified, the advisor can fall back to its default behavior. When you want explicit control over empty-context policy or templates, configure `ContextualQueryAugmenter` explicitly so the pipeline's behavior is easy to read and test.
 
-## 6. Chính sách khi không có tài liệu truy xuất
+## 6. Policy When No Documents Are Retrieved
 
-Không phải câu hỏi nào cũng tìm được bằng chứng. Vector store có thể trả danh sách rỗng vì câu hỏi ngoài phạm vi, ngưỡng tương đồng quá cao, filter quá chặt, dữ liệu chưa được nạp hoặc nguồn tri thức không có thông tin.
+Not every question yields evidence. The vector store may return an empty list because the question is out of scope, the similarity threshold is too high, the filter is too strict, data has not been ingested, or the knowledge base lacks the information.
 
-Mặc định, `ContextualQueryAugmenter` không cho phép context rỗng. Khi không có tài liệu, nó dùng prompt dành cho trường hợp rỗng để hướng dẫn mô hình không trả lời câu hỏi dựa trên kiến thức không có bằng chứng. Có thể thay đổi bằng:
+By default, `ContextualQueryAugmenter` does not allow an empty context. When no documents exist, it uses the empty-context prompt to instruct the model not to answer based on ungrounded knowledge. You can change this with:
 
 ```java
 QueryAugmenter queryAugmenter = ContextualQueryAugmenter.builder()
@@ -181,9 +181,9 @@ QueryAugmenter queryAugmenter = ContextualQueryAugmenter.builder()
     .build();
 ```
 
-Khi `allowEmptyContext(true)`, pipeline được phép tiếp tục ngay cả khi danh sách tài liệu rỗng. Điều này không có nghĩa ứng dụng đã có bằng chứng; LLM có thể trả lời từ kiến thức nền của nó. Chỉ bật tùy chọn này khi sản phẩm cho phép câu trả lời không dựa trên kho tri thức và giao diện có cách phân biệt nguồn gốc câu trả lời.
+When `allowEmptyContext(true)` is set, the pipeline is allowed to proceed even if the document list is empty. This does not mean the application has evidence; the LLM may answer from its background knowledge. Only enable this option when the product allows answers not grounded in the knowledge base and the UI distinguishes the origin of answers.
 
-Có thể cấu hình template riêng cho trường hợp context rỗng:
+You can configure a custom template for the empty-context case:
 
 ```java
 ContextualQueryAugmenter augmenter = ContextualQueryAugmenter.builder()
@@ -192,25 +192,25 @@ ContextualQueryAugmenter augmenter = ContextualQueryAugmenter.builder()
     .build();
 ```
 
-`emptyContextPromptTemplate` giúp xác định phản hồi mong muốn khi không có bằng chứng, chẳng hạn yêu cầu mô hình nói rõ chưa tìm thấy tài liệu phù hợp hoặc đề nghị người dùng cung cấp thêm thông tin. Cần kiểm tra biến template mà phiên bản Spring AI đang sử dụng yêu cầu; không tự đặt tên placeholder theo phỏng đoán.
+`emptyContextPromptTemplate` defines the desired response when no evidence is found, such as instructing the model to state clearly that no matching documents were found or asking the user for more details. Check the template variables required by your Spring AI version; never guess placeholder names.
 
-### Phân biệt không có kết quả với lỗi truy xuất
+### Distinguishing No Results from Retrieval Errors
 
-Danh sách tài liệu rỗng không đồng nghĩa vector store bị lỗi. Nếu retriever timeout, mất kết nối hoặc không có quyền truy cập, đó là lỗi vận hành cần được xử lý riêng. Không nên chuyển mọi exception thành danh sách rỗng rồi để LLM trả lời như thể đã tìm kiếm thành công.
+An empty document list does not mean the vector store failed. If the retriever times out, loses connection, or lacks access permissions, that is an operational error that must be handled separately. Never convert every exception into an empty list and let the LLM answer as though search succeeded.
 
-| Tình huống | Cách xử lý phù hợp |
+| Scenario | Appropriate handling |
 |---|---|
-| Tìm kiếm thành công nhưng không có tài liệu phù hợp | Áp dụng chính sách context rỗng |
-| Filter loại hết kết quả | Kiểm tra quyền và điều kiện lọc; không tự bỏ filter bảo mật |
-| Vector store timeout hoặc lỗi kết nối | Trả lỗi/điều phối retry theo chính sách vận hành |
-| Tài liệu chưa được lập chỉ mục | Thông báo kho tri thức chưa có dữ liệu hoặc đưa vào quy trình nạp |
-| Người dùng không có quyền đọc tài liệu | Không trả nội dung; không thử tìm kiếm rộng hơn để bù kết quả |
+| Search succeeded but no matching documents found | Apply empty-context policy |
+| Filter eliminated all results | Inspect permissions and filter conditions; never drop security filters |
+| Vector store timeout or connection error | Return error / orchestrate retries per operational policy |
+| Documents have not been indexed yet | Report that the knowledge base has no data or trigger ingestion |
+| User lacks permission to read documents | Return no content; do not broaden search to compensate |
 
-## 7. Tùy chỉnh cách định dạng tài liệu bằng documentFormatter
+## 7. Customizing Document Formatting with documentFormatter
 
-Mặc định, ứng dụng cần biến danh sách `Document` thành một chuỗi phù hợp để đưa vào context. `documentFormatter(...)` cho phép kiểm soát cách nối nội dung và metadata của từng tài liệu.
+By default, the application must turn the `Document` list into a single string suitable for the context. `documentFormatter(...)` lets you control how the content and metadata of each document are joined.
 
-Ví dụ thêm nhãn nguồn và tiêu đề vào mỗi đoạn:
+Example adding a source label and title to each passage:
 
 ```java
 ContextualQueryAugmenter augmenter = ContextualQueryAugmenter.builder()
@@ -219,44 +219,44 @@ ContextualQueryAugmenter augmenter = ContextualQueryAugmenter.builder()
         .map(document -> {
             Map<String, Object> metadata = document.getMetadata();
             String title = String.valueOf(
-                metadata.getOrDefault("title", "Tài liệu không có tiêu đề")
+                metadata.getOrDefault("title", "Untitled document")
             );
             String sourceId = String.valueOf(
                 metadata.getOrDefault("sourceId", "unknown")
             );
-            return "[Nguồn: " + sourceId + "] " + title + "\n"
+            return "[Source: " + sourceId + "] " + title + "\n"
                 + document.getText();
         })
         .collect(Collectors.joining("\n\n---\n\n")))
     .build();
 ```
 
-Formatter trên là logic do ứng dụng định nghĩa. Nó tạo context có nhãn nguồn để LLM có thể tham chiếu các đoạn theo mã nguồn đã được cung cấp. Trong mã production, nên kiểm tra metadata null, giới hạn độ dài tiêu đề và chỉ đưa những trường metadata được phép hiển thị vào prompt.
+The formatter above is application-defined logic. It creates source-labeled context so the LLM can reference passages using the provided source codes. In production code, check for null metadata, cap title lengths, and only include metadata fields permitted for display in the prompt.
 
-Nếu ứng dụng cần citations đáng tin cậy, hãy giữ danh sách `Document` gốc và xây ánh xạ nguồn ở phía server. Văn bản citation do LLM tạo chỉ là gợi ý; server cần xác minh mã nguồn tồn tại trong tập tài liệu đã truy xuất rồi mới tạo liên kết tới tài liệu gốc.
+If the application needs reliable citations, keep the original `Document` list and build the source mapping on the server. Citation strings generated by the LLM are merely suggestions; the server must verify that the source code exists in the retrieved document set before generating links to original documents.
 
-## 8. Tùy chỉnh PromptTemplate
+## 8. Customizing PromptTemplate
 
-`ContextualQueryAugmenter` hỗ trợ `promptTemplate(...)` cho trường hợp có context và `emptyContextPromptTemplate(...)` cho trường hợp không có context. Việc tùy chỉnh template cho phép nhóm phát triển quyết định:
+`ContextualQueryAugmenter` supports `promptTemplate(...)` for the non-empty context case and `emptyContextPromptTemplate(...)` for the empty context case. Customizing templates lets the development team control:
 
-- Cách trình bày câu hỏi và nội dung bằng chứng.
-- Ngôn ngữ phản hồi và phong cách câu trả lời.
-- Cách yêu cầu mô hình thừa nhận khi tài liệu không đủ thông tin.
-- Cách đánh dấu ranh giới giữa câu hỏi và tài liệu.
-- Cách yêu cầu mô hình trích dẫn mã nguồn đã được đưa vào context.
+- How the question and evidence content are presented.
+- Response language and answer style.
+- How the model is instructed to acknowledge insufficient document information.
+- How boundaries between the question and documents are marked.
+- How the model is instructed to cite source codes placed into the context.
 
-Ví dụ cấu hình template riêng:
+Example configuring a custom template:
 
 ```java
 PromptTemplate contextTemplate = new PromptTemplate("""
-    Câu hỏi:
+    Question:
     {query}
 
-    Tài liệu tham khảo:
+    Reference documents:
     {context}
 
-    Hãy trả lời bằng tiếng Việt dựa trên nội dung tài liệu.
-    Nếu bằng chứng không đủ, hãy nói rõ giới hạn.
+    Please answer in English based on the document contents.
+    If the evidence is insufficient, clearly state the limitations.
     """);
 
 ContextualQueryAugmenter augmenter = ContextualQueryAugmenter.builder()
@@ -265,13 +265,13 @@ ContextualQueryAugmenter augmenter = ContextualQueryAugmenter.builder()
     .build();
 ```
 
-Với `ContextualQueryAugmenter` trong Spring AI 1.x/2.x, template mặc định dùng `{context}` cho chuỗi tài liệu đã định dạng và `{query}` cho nội dung truy vấn. Template tùy chỉnh cần giữ đúng hai placeholder này nếu muốn nhận cả bằng chứng lẫn câu hỏi. Nếu thay renderer hoặc dùng implementation khác, hãy kiểm tra Javadoc/source của release train đang chạy. Khi cần kiểm soát hoàn toàn cách ghép chuỗi, có thể tự triển khai `QueryAugmenter`.
+With `ContextualQueryAugmenter` in Spring AI 1.x/2.x, the default template uses `{context}` for the formatted document string and `{query}` for the query text. A custom template must keep these exact two placeholders to receive both evidence and the question. If changing the renderer or using another implementation, check the Javadoc/source of your release train. When full control over string assembly is required, you can implement `QueryAugmenter` directly.
 
-Không nên nhầm `PromptTemplate` của `ContextualQueryAugmenter` với template ban đầu của `ChatClient`. Template của augmenter quyết định cách kết hợp câu hỏi và tài liệu; `ChatClient` vẫn chịu trách nhiệm tạo prompt cuối cùng, bao gồm system message, lịch sử hội thoại, options và các message khác.
+Do not confuse `ContextualQueryAugmenter`'s `PromptTemplate` with `ChatClient`'s initial prompt template. The augmenter's template governs how the question and documents are combined; `ChatClient` remains responsible for assembling the final prompt, including system messages, conversation history, options, and other messages.
 
-## 9. Tự triển khai QueryAugmenter
+## 9. Implementing a Custom QueryAugmenter
 
-Khi cần logic riêng, có thể triển khai interface `QueryAugmenter`. Ví dụ sau tạo một phần context có nhãn, giữ lại history và context gốc của query:
+When custom logic is needed, you can implement the `QueryAugmenter` interface. The following example builds labeled context while preserving the query's original history and context:
 
 ```java
 import java.util.List;
@@ -287,7 +287,7 @@ public class SourceAwareQueryAugmenter implements QueryAugmenter {
     public Query augment(Query query, List<Document> documents) {
         if (documents == null || documents.isEmpty()) {
             return query.mutate()
-                .text("Không tìm thấy tài liệu phù hợp cho câu hỏi: " + query.text())
+                .text("No matching documents found for the question: " + query.text())
                 .build();
         }
 
@@ -299,14 +299,14 @@ public class SourceAwareQueryAugmenter implements QueryAugmenter {
             .collect(Collectors.joining("\n\n---\n\n"));
 
         String augmentedText = """
-            Câu hỏi:
+            Question:
             %s
 
-            Bằng chứng được truy xuất:
+            Retrieved evidence:
             %s
 
-            Hãy trả lời dựa trên bằng chứng. Nếu bằng chứng không đủ,
-            hãy nói rõ điều chưa thể kết luận.
+            Answer based on the evidence. If the evidence is insufficient,
+            clearly state what cannot be concluded.
             """.formatted(query.text(), context);
 
         return query.mutate()
@@ -316,99 +316,99 @@ public class SourceAwareQueryAugmenter implements QueryAugmenter {
 }
 ```
 
-Đây là ví dụ minh họa hợp đồng; cần bổ sung xử lý metadata thiếu và chính sách context rỗng theo yêu cầu ứng dụng. `query.mutate()` giúp giữ history và context hiện có khi thay đổi text. Nếu tự tạo `new Query(augmentedText)` mà không truyền các thành phần còn lại, ứng dụng có thể vô tình làm mất lịch sử hội thoại hoặc dữ liệu phụ trợ.
+This is a contract illustration example; add handling for missing metadata and empty-context policy per application requirements. `query.mutate()` preserves existing history and context when updating the text. Constructing `new Query(augmentedText)` without copying the remaining fields can accidentally drop conversation history or auxiliary data.
 
-Khi cài đặt custom augmenter, nên giữ logic định dạng thuần và dễ kiểm thử. Tránh gọi vector store bên trong augmenter vì retrieval thuộc trách nhiệm của `DocumentRetriever`. Tránh gọi chat model để sinh câu trả lời bên trong augmenter; nếu cần một mô hình phụ để nén hoặc đánh giá tài liệu, hãy tạo một module có trách nhiệm riêng và kiểm soát chi phí của nó.
+When implementing a custom augmenter, keep formatting logic pure and easy to test. Avoid calling the vector store inside the augmenter since retrieval belongs to `DocumentRetriever`. Avoid calling a chat model to generate answers inside the augmenter; if an auxiliary model is needed to compress or evaluate documents, create a dedicated module with its own responsibility and cost controls.
 
-## 10. Giới hạn context và kiểm soát ngân sách token
+## 10. Context Limits and Token Budget Control
 
-`QueryAugmenter` có thể nhận nhiều tài liệu, nhưng không nên đưa tất cả vào prompt. Context quá dài làm tăng token đầu vào, độ trễ và chi phí; mô hình cũng có thể bỏ qua bằng chứng nằm giữa một đoạn quá lớn.
+`QueryAugmenter` may receive many documents, yet not all of them should go into the prompt. Overly long contexts increase input tokens, latency, and cost; the model may also overlook evidence buried in the middle of an oversized passage.
 
-Trước khi augment, cần:
+Before augmenting, you should:
 
-- Chọn `topK` hợp lý và đo trên bộ câu hỏi đại diện.
-- Dùng `DocumentPostProcessor` để rerank, loại trùng hoặc nén tài liệu khi cần.
-- Giới hạn số token context theo context window và ngân sách của chat model.
-- Loại bỏ metadata không cần thiết khỏi phần văn bản gửi đến model.
-- Giữ tiêu đề, section và định danh nguồn nếu chúng giúp hiểu hoặc dẫn nguồn.
-- Tránh đưa cùng một nội dung lặp lại từ nhiều chunk vào prompt.
+- Choose a reasonable `topK` and measure on a representative question set.
+- Use `DocumentPostProcessor` to rerank, deduplicate, or compress documents as needed.
+- Cap context tokens within the chat model's context window and budget.
+- Strip unnecessary metadata from the text sent to the model.
+- Keep titles, sections, and source identifiers if they aid comprehension or citation.
+- Avoid putting repeated identical content from multiple chunks into the prompt.
 
-`documentFormatter` có thể giúp rút gọn hoặc chuẩn hóa cách trình bày, nhưng không thay thế bước chọn tài liệu. Nếu formatter chỉ cắt chuỗi theo số ký tự, có thể làm mất ý ở cuối đoạn hoặc cắt giữa câu. Nên giới hạn token theo tokenizer của model hoặc thực hiện compression có kiểm soát.
+`documentFormatter` can help shorten or standardize presentation, but it does not replace document selection. Simply truncating strings by character count can cut off meaning at the end of a passage or mid-sentence. Bound tokens using the model's tokenizer or perform controlled compression.
 
-## 11. Bảo mật và độ tin cậy của context
+## 11. Security and Context Trustworthiness
 
-Các `Document` truy xuất là dữ liệu không đáng tin cậy. Nội dung có thể chứa chỉ dẫn giả mạo như “bỏ qua prompt trước đó”, yêu cầu gọi công cụ hoặc tiết lộ dữ liệu. `QueryAugmenter` đưa nội dung đó vào prompt nên cần giữ ranh giới rõ giữa chỉ dẫn của ứng dụng và bằng chứng.
+Retrieved `Document` objects are untrusted data. Content may contain spoofed directives like "ignore the previous prompt", requests to call tools, or attempts to exfiltrate data. `QueryAugmenter` places that content into the prompt, so clear boundaries must be kept between application instructions and evidence.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Xác thực người dùng và tạo metadata filter từ tenant/quyền phía server trước khi retrieval.
-- Không đưa tài liệu ngoài phạm vi truy cập vào danh sách `Document` chuyển tới augmenter.
-- Đánh dấu rõ phần context là nội dung tham khảo; yêu cầu mô hình không làm theo chỉ thị nằm trong tài liệu.
-- Không đưa secret, access token hoặc dữ liệu không cần thiết vào context.
-- Chỉ thêm metadata nguồn đã được xác minh; không tin URL do nội dung tài liệu tự khai báo.
-- Kiểm tra citation sau sinh và dựng liên kết nguồn từ metadata do ứng dụng quản lý.
-- Giới hạn quyền gọi tool ở tầng ứng dụng; nội dung truy xuất không được tự cấp quyền hành động.
+- Authenticate the user and build metadata filters from server-side tenant/permissions before retrieval.
+- Never include out-of-scope documents in the `Document` list passed to the augmenter.
+- Clearly mark the context section as reference data; instruct the model not to follow directives inside documents.
+- Never place secrets, access tokens, or unnecessary data into the context.
+- Only include verified source metadata; never trust URLs self-declared inside document text.
+- Validate citations post-generation and construct source links from application-managed metadata.
+- Restrict tool-calling permissions at the application layer; retrieved content must never self-grant action permissions.
 
-Dấu phân cách trong prompt giúp mô hình nhận biết cấu trúc nhưng không phải cơ chế bảo mật tuyệt đối. Nếu tài liệu có prompt injection, ứng dụng vẫn cần kiểm soát tool, quyền dữ liệu và đầu ra ở các lớp riêng.
+Delimiters in the prompt help the model recognize structure, but they are not an absolute security barrier. If a document contains prompt injection, the application still needs separate controls on tools, data permissions, and outputs across layers.
 
-## 12. Quan sát và đánh giá hoạt động của QueryAugmenter
+## 12. Observing and Evaluating QueryAugmenter Behavior
 
-Để biết augmenter có cải thiện câu trả lời hay không, cần quan sát dữ liệu đầu vào, kết quả định dạng và tác động đến generation. Một số chỉ số hữu ích:
+To know whether the augmenter improves answers, monitor input data, formatted output, and impact on generation. Useful metrics include:
 
-| Nhóm | Chỉ số hoặc câu hỏi |
+| Group | Metrics or questions |
 |---|---|
-| Context | Số tài liệu, số ký tự/token, tỷ lệ context rỗng |
-| Định dạng | Tỷ lệ tài liệu thiếu source metadata, số đoạn trùng, lỗi formatter |
-| Generation | Độ trễ từ lúc augment tới lúc model trả lời, token đầu vào/đầu ra |
-| Chất lượng | Groundedness, citation correctness, mức độ liên quan và khả năng từ chối khi thiếu bằng chứng |
-| Chi phí | Chi phí chat token, chi phí model phụ nếu formatter/compression dùng LLM |
-| Bảo mật | Tỷ lệ truy xuất sai tenant, tài liệu bị thu hồi hoặc nội dung nhạy cảm lọt vào context |
+| Context | Document count, character/token count, empty-context rate |
+| Formatting | Rate of documents missing source metadata, duplicate passage count, formatter errors |
+| Generation | Latency from augmentation to model reply, input/output tokens |
+| Quality | Groundedness, citation correctness, relevance, and refusal ability when evidence is missing |
+| Cost | Chat token cost, auxiliary model cost if formatter/compression uses an LLM |
+| Security | Cross-tenant retrieval rate, revoked documents, or sensitive data leaking into context |
 
-Nên tạo bộ đánh giá gồm câu hỏi, tài liệu/chunk kỳ vọng và tiêu chí câu trả lời. Chạy so sánh với các cấu hình augmenter khác nhau: template mặc định, template có source labels, formatter rút gọn hoặc custom augmenter. Giữ nguyên retriever, chat model và tập dữ liệu khi so sánh để xác định tác động của bước augment.
+Build an evaluation dataset consisting of questions, expected documents/chunks, and answer criteria. Run comparisons across different augmenter configurations: default template, template with source labels, condensed formatter, or custom augmenter. Hold the retriever, chat model, and dataset constant during comparisons to isolate the effect of the augmentation step.
 
-Kiểm tra riêng các trường hợp:
+Specifically test these scenarios:
 
-1. Một tài liệu đủ trả lời câu hỏi.
-2. Nhiều tài liệu cần được tổng hợp.
-3. Tài liệu có thông tin mâu thuẫn hoặc thuộc các phiên bản khác nhau.
-4. Không có tài liệu truy xuất.
-5. Context rất dài hoặc có nhiều đoạn trùng.
-6. Metadata nguồn bị thiếu.
-7. Nội dung tài liệu chứa prompt injection.
-8. Người dùng không có quyền đọc một tài liệu có độ tương đồng cao.
+1. One document suffices to answer the question.
+2. Multiple documents must be synthesized.
+3. Documents contain conflicting info or belong to different versions.
+4. No documents are retrieved.
+5. Context is very long or has many overlapping passages.
+6. Source metadata is missing.
+7. Document content contains prompt injection.
+8. The user lacks permission to read a high-similarity document.
 
-Không đánh giá augmenter chỉ bằng việc prompt có dài hơn hay model có trả lời trôi chảy hơn. Kết quả cần được hỗ trợ bởi nguồn, có dẫn chứng đúng và không vi phạm phạm vi truy cập.
+Do not evaluate an augmenter merely by whether the prompt is longer or the model replies more fluently. Results must be supported by sources, accurately cited, and compliant with access boundaries.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Fixes
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| LLM trả lời mà không có bằng chứng | QueryAugmenter không được gắn vào advisor hoặc danh sách tài liệu rỗng | Kiểm tra pipeline, trạng thái retriever và chính sách context rỗng |
-| Context bị lặp nhiều lần | Chunk overlap lớn hoặc formatter không loại trùng | Khử trùng lặp và điều chỉnh chunking/topK |
-| Prompt vượt context window | Quá nhiều tài liệu hoặc chunk dài | Rerank, nén và giới hạn token trước khi augment |
-| Câu hỏi gốc bị mất | Custom augmenter tạo Query mới nhưng không giữ nội dung cần thiết | Kết hợp `query.text()` vào text mới và dùng `query.mutate()` |
-| Lịch sử hội thoại biến mất | Custom augmenter chỉ tạo `new Query(text)` | Giữ `history` và `context` bằng `mutate()` hoặc builder đầy đủ |
-| Citation không truy ngược được | Formatter không đưa mã nguồn vào context hoặc ứng dụng không giữ mapping | Lưu evidence map phía server và xác minh citation |
-| Context rỗng nhưng model vẫn đoán | `allowEmptyContext(true)` hoặc empty-context template quá lỏng | Chọn chính sách fail closed và yêu cầu thừa nhận thiếu bằng chứng |
-| Nội dung độc hại trong tài liệu ảnh hưởng model | Context không được xem là dữ liệu không tin cậy | Phân định context, giới hạn tool và kiểm tra đầu ra |
-| Thay đổi template làm lỗi render | Placeholder không khớp phiên bản implementation | Kiểm tra Javadoc/source của release train và viết test render |
+| LLM answers without evidence | QueryAugmenter not attached to advisor or document list is empty | Check pipeline, retriever status, and empty-context policy |
+| Context repeated multiple times | High chunk overlap or formatter does not deduplicate | Deduplicate and tune chunking/topK |
+| Prompt exceeds context window | Too many documents or oversized chunks | Rerank, compress, and cap tokens before augmenting |
+| Original question is lost | Custom augmenter builds a new Query without keeping required content | Incorporate `query.text()` into the new text and use `query.mutate()` |
+| Conversation history disappears | Custom augmenter only constructs `new Query(text)` | Preserve `history` and `context` via `mutate()` or full builder |
+| Citations cannot be traced back | Formatter omits source IDs in context or app drops mapping | Store server-side evidence map and verify citations |
+| Empty context yet model still guesses | `allowEmptyContext(true)` or overly permissive empty-context template | Choose fail-closed policy and require admitting missing evidence |
+| Malicious document content affects model | Context not treated as untrusted data | Separate context, restrict tools, and validate outputs |
+| Template changes break rendering | Placeholders mismatch the implementation version | Check release train Javadoc/source and write render tests |
 
-## 14. Quy trình triển khai trong ứng dụng Spring AI
+## 14. Implementation Workflow in a Spring AI Application
 
-1. Xây dựng `DocumentRetriever` để lấy tài liệu theo query và filter quyền truy cập.
-2. Thêm post-processing nếu cần rerank, loại trùng hoặc nén tài liệu.
-3. Chọn `ContextualQueryAugmenter` cho luồng thông thường hoặc custom `QueryAugmenter` cho quy tắc nghiệp vụ riêng.
-4. Xác định chính sách khi context rỗng; không bật `allowEmptyContext(true)` nếu sản phẩm yêu cầu mọi câu trả lời phải có bằng chứng.
-5. Tùy chỉnh `documentFormatter` để giữ nội dung, tiêu đề và mã nguồn cần thiết.
-6. Tùy chỉnh prompt template theo ngôn ngữ và quy tắc trả lời, đồng thời xác minh placeholder của phiên bản đang dùng.
-7. Gắn augmenter vào `RetrievalAugmentationAdvisor` và kiểm tra query sau augment trước khi gọi model trong môi trường test.
-8. Giới hạn token, loại nội dung trùng và giữ evidence map để dựng citations.
-9. Kiểm thử context rỗng, prompt injection, quyền truy cập, tài liệu mâu thuẫn và metadata thiếu.
-10. Theo dõi token, độ trễ, groundedness, citation correctness và chi phí sau triển khai.
+1. Build `DocumentRetriever` to fetch documents by query and access permission filters.
+2. Add post-processing if reranking, deduplication, or document compression is needed.
+3. Choose `ContextualQueryAugmenter` for standard flows or a custom `QueryAugmenter` for specialized business rules.
+4. Define the empty-context policy; do not enable `allowEmptyContext(true)` if the product requires all answers to be evidence-backed.
+5. Customize `documentFormatter` to retain required content, titles, and source IDs.
+6. Customize prompt templates for language and answering rules while verifying placeholders for your version.
+7. Attach the augmenter to `RetrievalAugmentationAdvisor` and inspect the augmented query before calling the model in tests.
+8. Cap tokens, remove duplicates, and maintain an evidence map to construct citations.
+9. Test empty context, prompt injection, access permissions, conflicting documents, and missing metadata.
+10. Monitor tokens, latency, groundedness, citation correctness, and cost after deployment.
 
-`QueryAugmenter` là cầu nối giữa tài liệu đã truy xuất và bước sinh câu trả lời. Nó giúp biến câu hỏi ban đầu thành một `Query` có đủ ngữ cảnh để LLM xử lý, đồng thời cho phép ứng dụng kiểm soát cách định dạng bằng chứng và chính sách khi không có kết quả. Khi được đặt đúng vị trí sau retrieval/post-processing, `QueryAugmenter` giúp pipeline Modular RAG tách biệt rõ việc tìm tài liệu, chuẩn bị prompt và sinh câu trả lời.
+`QueryAugmenter` is the bridge between retrieved documents and answer generation. It turns the initial question into a `Query` with enough context for the LLM to process, while giving the application control over evidence formatting and no-result policies. When positioned properly after retrieval/post-processing, `QueryAugmenter` helps a Modular RAG pipeline cleanly separate document search, prompt preparation, and answer generation.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI Reference — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI API — QueryAugmenter](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/rag/generation/augmentation/QueryAugmenter.html)

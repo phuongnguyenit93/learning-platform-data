@@ -1,27 +1,27 @@
-# Đường dẫn tài nguyên tĩnh và các lớp bảo vệ vẫn cần áp dụng
+# Static Resource Paths and Defense Layers That Still Apply
 
-> **Chương:** Kiến trúc áp dụng  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session; cấu hình Servlet và Reactive WebFlux, kiểm thử hành vi tấn công web và chẩn đoán xung đột triển khai.  
-> **Tình huống:** Người dùng chưa đăng nhập vẫn cần tải CSS, JavaScript, font, ảnh và trang login. Cần cho phép anonymous ở lớp authorization, nhưng không được vô tình xóa các lớp bảo vệ HTTP hay làm sai chiến lược cache/CDN.
+> **Chapter:** Applied Security Architecture  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and sessions; Servlet and Reactive WebFlux configuration, web attack testing, and deployment conflict diagnostics.  
+> **Scenario:** Unauthenticated users still need to load CSS, JavaScript, fonts, images, and the login page. You need to allow anonymous access at authorization without inadvertently stripping HTTP defenses or breaking caching/CDN strategies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **đường dẫn URL công khai**, **vị trí file trong classpath/file system**, **resource handler**, **security matcher** và **đường dẫn sau reverse proxy rewrite**.
-2. Giải thích vì sao tài nguyên tĩnh thường được **`permitAll()` trong security chain**, thay vì dùng Servlet `web.ignoring()` hoặc để request không khớp chain.
-3. Phân tích lớp nào vẫn cần hoạt động cho response static: HTTP firewall, security headers, CSP, HSTS, CORS khi cần, xác thực/CSRF theo loại request và session policy.
-4. Thiết kế cache policy khác nhau cho asset đã fingerprint/version, HTML và dữ liệu người dùng; nhận biết mối liên hệ với cache header mặc định của Spring Security.
-5. Xác định tác dụng của CSP trên **HTML document** khác với việc ghi CSP lên CSS/JS/JSON riêng lẻ, và xử lý `nosniff` khi MIME type không đúng.
-6. Thiết kế an toàn cho ảnh, SVG, HTML hoặc file do người dùng upload; tránh biến khu vực “public static” thành đường dẫn thực thi active content hoặc rò rỉ tài liệu nội bộ.
-7. Cấu hình Spring MVC/Servlet và Spring WebFlux/Reactive cho static resource handlers, security chains và cache headers.
-8. Viết kiểm thử MockMvc, WebTestClient và kiểm tra HTTP end-to-end qua HTTPS/CDN để xác minh policy thật sự được áp dụng.
+1. Distinguish **public URL paths**, **classpath/filesystem file locations**, **resource handlers**, **security matchers**, and **post-reverse-proxy-rewrite paths**.
+2. Explain why static resources normally use **`permitAll()` inside a security chain** instead of Servlet `web.ignoring()` or leaving requests unmatched by any chain.
+3. Analyze which layers still matter for static responses: HTTP firewall, security headers, CSP, HSTS, CORS when needed, authentication/CSRF per request type, and session policy.
+4. Design distinct cache policies for fingerprinted/versioned assets, HTML, and user-specific data; understand how they interact with Spring Security's default cache headers.
+5. Contrast the effect of CSP on **HTML documents** with CSP on standalone CSS/JS/JSON files, and troubleshoot `nosniff` when MIME types are wrong.
+6. Design safely for images, SVGs, HTML, or user-uploaded files; prevent a "public static" area from becoming an active-content execution vector or leaking internal files.
+7. Configure Spring MVC/Servlet and Spring WebFlux/Reactive for static resource handlers, security chains, and cache headers.
+8. Write MockMvc, WebTestClient, and end-to-end HTTP checks over HTTPS/CDNs to verify policies actually apply.
 
-## 2. Một tài nguyên “tĩnh” vẫn là một HTTP response
+## 2. A "Static" Resource Is Still an HTTP Response
 
-Static resources là các nội dung thường được trả nguyên hoặc ít thay đổi qua nhiều request: `.css`, `.js`, font `.woff2`, ảnh `.png`, `favicon.ico`, source map, file downloadable hoặc HTML shell của SPA. “Tĩnh” mô tả **cách phục vụ nội dung**, không có nghĩa resource an toàn mặc định.
+Static resources are contents typically served verbatim or changing infrequently across requests: `.css`, `.js`, `.woff2` fonts, `.png` images, `favicon.ico`, source maps, downloadable files, or an SPA's HTML shell. "Static" describes **how content is served**, not that the resource is inherently safe.
 
-Ví dụ browser đang ở `https://app.example.com/login` tải:
+For example, a browser at `https://app.example.com/login` fetches:
 
 ```http
 GET /assets/app.2c9a51.css HTTP/1.1
@@ -29,7 +29,7 @@ Host: app.example.com
 Accept: text/css,*/*
 ```
 
-Response giả định:
+Hypothetical response:
 
 ```http
 HTTP/1.1 200 OK
@@ -41,47 +41,47 @@ Strict-Transport-Security: max-age=31536000
 :root { color-scheme: light; }
 ```
 
-Request này không cần session để xác định user, nhưng vẫn có những câu hỏi bảo mật:
+This request needs no session to identify a user, yet security questions still arise:
 
-- URL có khớp đúng **vùng static**, hay pattern quá rộng bắt nhầm `/admin/**`?
-- Resource handler có thể đọc nhầm file ngoài thư mục được phép không?
-- Browser có nhận MIME type chính xác, `nosniff`, CSP của document và TLS/HSTS phù hợp không?
-- Asset có thực sự **bất biến** để được cache dài hạn không?
-- Reverse proxy/CDN có thay header hoặc cache nội dung riêng tư không?
-- Resource có chứa script độc hại, credential, bản build debug hay source map nhạy cảm không?
+- Does the URL match only the **static zone**, or could an overly broad pattern capture `/admin/**`?
+- Could the resource handler accidentally read files outside permitted directories?
+- Does the browser receive the right MIME type, `nosniff`, document CSP, and proper TLS/HSTS?
+- Is the asset genuinely **immutable** enough for long-term caching?
+- Might a reverse proxy/CDN alter headers or cache private content?
+- Does the resource contain malicious scripts, credentials, debug builds, or sensitive source maps?
 
-**Kết luận:** Cho phép anonymous đọc CSS/JS là yêu cầu về **authorization**, không phải lý do bỏ toàn bộ HTTP security pipeline.
+**Conclusion:** Allowing anonymous access to CSS/JS is an **authorization** requirement, not a reason to discard the entire HTTP security pipeline.
 
-## 3. Ba lớp đường dẫn phải được xác định trước khi cấu hình
+## 3. Three Path Layers to Identify Before Configuring
 
-Trong Spring Boot, không thể suy security policy chỉ từ thư mục `static` trên máy. Cần phân biệt rõ ba lớp sau.
+In Spring Boot, you cannot infer security policy solely from the `static` folder on disk. Distinguish these three layers clearly:
 
-| Lớp | Ví dụ | Chủ thể quyết định |
+| Layer | Example | Who decides |
 |---|---|---|
-| **URL browser gọi** | `/assets/app.2c9a51.css` | HTML/CSS/JS, CDN URL, gateway prefix |
-| **Resource handler mapping** | `/assets/**` → `classpath:/static/assets/` | Spring MVC `ResourceHttpRequestHandler` hoặc WebFlux resource handler |
-| **Security chain và matcher** | `securityMatcher("/api/**")`, browser fallback, `requestMatchers("/assets/**").permitAll()` | `FilterChainProxy` / `WebFilterChainProxy` và authorization policy |
+| **URL requested by browser** | `/assets/app.2c9a51.css` | HTML/CSS/JS, CDN URL, gateway prefix |
+| **Resource handler mapping** | `/assets/**` → `classpath:/static/assets/` | Spring MVC `ResourceHttpRequestHandler` or WebFlux resource handler |
+| **Security chain and matchers** | `securityMatcher("/api/**")`, browser fallback, `requestMatchers("/assets/**").permitAll()` | `FilterChainProxy` / `WebFilterChainProxy` and authorization policy |
 
-Ví dụ đường đi:
+Example flow:
 
 ```mermaid
 flowchart TD
     A["Browser GET https://app.example.com/assets/app.css"] --> B["Reverse proxy / HTTPS"]
     B --> C["Spring HTTP security proxy"]
-    C --> D{"Security chain khớp?"}
+    C --> D{"Security chain matches?"}
     D -- "Browser fallback" --> E["CORS / headers / CSRF / auth / authorization"]
     E --> F{"GET /assets/** permitAll?"}
-    F -- "Có" --> G["MVC / WebFlux resource handler"]
+    F -- "Yes" --> G["MVC / WebFlux resource handler"]
     G --> H["classpath:/static/assets/app.css"]
     H --> I["200 + Content-Type + cache headers + security headers"]
-    D -- "Không chain" --> J["Resource handler, thiếu security filters từ chain"]
+    D -- "No chain" --> J["Resource handler without chain security filters"]
 ```
 
-Đường dẫn resource handler xác định **file nào được phục vụ**; matcher trong security chain xác định **request có đi qua các security filters hay không**. Việc handler tìm được file không chứng minh authentication/authorization đã được thực thi.
+The resource handler path determines **which file is served**; security chain matchers determine **whether the request passes through security filters**. The fact that a handler finds a file does not prove authentication/authorization ran.
 
-### 3.1. Những vị trí static thường gặp trong Spring Boot
+### 3.1. Common Static Locations in Spring Boot
 
-Trong cấu hình mặc định thường gặp của Spring Boot, ứng dụng có thể phục vụ tài nguyên tĩnh từ các vị trí classpath như:
+In standard Spring Boot default configurations, apps can serve static resources from classpath locations such as:
 
 ```text
 classpath:/static/
@@ -90,7 +90,7 @@ classpath:/resources/
 classpath:/META-INF/resources/
 ```
 
-Ví dụ:
+Example:
 
 ```text
 src/main/resources/static/
@@ -102,55 +102,55 @@ src/main/resources/static/
         logo.svg
 ```
 
-Khi static path mapping mặc định là `/**`, một file `classpath:/static/assets/app.2c9a51.css` có thể được truy cập qua `GET /assets/app.2c9a51.css`. URL **không chứa** `/static/` chỉ vì file nằm trong thư mục `static`.
+When the default static path mapping is `/**`, `classpath:/static/assets/app.2c9a51.css` is accessible via `GET /assets/app.2c9a51.css`. The URL **does not include** `/static/` simply because the file sits inside `static`.
 
-Tuy nhiên mapping thực phụ thuộc cấu hình Boot/Spring, ví dụ `spring.mvc.static-path-pattern`, `spring.webflux.static-path-pattern`, `spring.web.resources.static-locations`, các resource handlers do ứng dụng tự thêm và version framework.
+However, actual mapping depends on Boot/Spring settings such as `spring.mvc.static-path-pattern`, `spring.webflux.static-path-pattern`, `spring.web.resources.static-locations`, custom resource handlers, and framework version.
 
-**Không dùng các đường dẫn classpath ở trên như một bảo đảm mọi ứng dụng đều đang expose chúng**. Khi đánh giá security, phải quan sát URL HTTP thực và resource handler đang được đăng ký.
+**Do not treat the classpath list above as a guarantee every app exposes them.** When auditing security, inspect the actual HTTP URLs and registered resource handlers.
 
-### 3.2. Resource handler không đồng nghĩa public authorization
+### 3.2. A Resource Handler Does Not Mean Public Authorization
 
-Có thể cấu hình handler `/assets/**` cho phép server tìm CSS/JS, nhưng Spring Security vẫn có thể chặn anonymous trước handler. Ngược lại, có thể `permitAll("/assets/**")` ở authorization nhưng handler không tìm thấy file và trả 404.
+A `/assets/**` handler may let the server locate CSS/JS while Spring Security still blocks anonymous requests before the handler. Conversely, authorization may `permitAll("/assets/**")` while the handler finds no file and returns 404.
 
-Do đó:
+Consequently:
 
-- **403/302/401** có thể đến từ security filters trước handler.
-- **404** có thể đến từ resource handler, dù authorization đã cho qua.
-- **200** có thể đến từ resource handler đi qua chain, hoặc từ tài nguyên ngoài chain.
-- **Header security xuất hiện** có thể đến từ chain **hoặc** proxy/CDN, không đủ chứng minh chain nào được chọn.
+- **403/302/401** can come from security filters before the handler.
+- **404** can come from the resource handler even after authorization permitted access.
+- **200** can come from a resource handler inside a chain—or from a resource outside any chain.
+- **Present security headers** can come from the chain **or** a proxy/CDN, which alone does not prove which chain ran.
 
-Muốn chẩn đoán chính xác, kiểm cả security chain, handler mapping và response cuối.
+To diagnose accurately, inspect the security chain, handler mapping, and final response together.
 
-## 4. Servlet: đường đi tới static resource qua `FilterChainProxy`
+## 4. Servlet: Path to Static Resources Through `FilterChainProxy`
 
-Trong Spring MVC trên Servlet stack, `DelegatingFilterProxy` thường kết nối Servlet filter chain với bean `FilterChainProxy` của Spring Security. Proxy chọn `SecurityFilterChain` khớp đầu tiên.
+In Spring MVC on the Servlet stack, `DelegatingFilterProxy` typically connects the Servlet filter chain to Spring Security's `FilterChainProxy` bean. The proxy picks the first matching `SecurityFilterChain`.
 
 ```mermaid
 flowchart TD
     R["GET /assets/app.css"] --> P["Servlet container"]
     P --> D["DelegatingFilterProxy / FilterChainProxy"]
-    D --> F{"HttpFirewall cho qua?"}
-    F -- "Không" --> X["Rejected response trước security filters"]
-    F -- "Có" --> M{"Chain nào khớp?"}
-    M -- "Browser fallback" --> H["HeaderWriterFilter và các filters khác"]
+    D --> F{"Permitted by HttpFirewall?"}
+    F -- "No" --> X["Rejected response before security filters"]
+    F -- "Yes" --> M{"Which chain matches?"}
+    M -- "Browser fallback" --> H["HeaderWriterFilter and other filters"]
     H --> A{"Authorization: GET /assets/** ?"}
     A -- "permitAll" --> RH["ResourceHttpRequestHandler"]
-    RH --> FILE["Đọc file classpath/resource location"]
-    FILE --> RESP["HTTP response headers và body"]
-    M -- "Không chain" --> GAP["Handler chạy không có security filters được chọn"]
+    RH --> FILE["Read file from classpath/resource location"]
+    FILE --> RESP["HTTP response headers and body"]
+    M -- "No chain" --> GAP["Handler runs without selected security filters"]
 ```
 
-Điểm cần hiểu:
+Key takeaways:
 
-- `HttpSecurity.securityMatcher(...)` xác định phạm vi một chain; một chain chỉ khớp `/api/**` **không bảo vệ** `/assets/**`.
-- `authorizeHttpRequests(...requestMatchers("/assets/**").permitAll())` chỉ được xét **sau khi request đã được chọn vào chain**.
-- `HeaderWriterFilter` trong chain có thể thêm security headers vào response static hoặc response bị từ chối sớm.
-- `CsrfFilter` mặc định thường không đòi token đối với GET/HEAD; **điều đó không phải lý do bỏ filter** cho static requests.
-- `StrictHttpFirewall` có thể từ chối những URL bất thường trước khi handler tìm file. Không nên nới firewall chỉ để xử lý path encode lạ.
+- `HttpSecurity.securityMatcher(...)` defines a chain's scope; a chain matching only `/api/**` **does not protect** `/assets/**`.
+- `authorizeHttpRequests(...requestMatchers("/assets/**").permitAll())` is evaluated **only after the request enters that chain**.
+- `HeaderWriterFilter` inside the chain adds security headers to both static responses and early rejections.
+- `CsrfFilter` by default does not require a token on GET/HEAD; **that is no reason to drop the filter** on static requests.
+- `StrictHttpFirewall` can reject abnormal URLs before the handler searches for files. Never relax the firewall just to accommodate bizarre URL encodings.
 
-### 4.1. Không nên đặt quy tắc static ở chain sai
+### 4.1. Do Not Place Static Rules in the Wrong Chain
 
-Ví dụ sai ý nghĩa:
+Broken configuration example:
 
 ```java
 @Bean
@@ -165,51 +165,51 @@ SecurityFilterChain apiOnly(HttpSecurity http) throws Exception {
 }
 ```
 
-Rule `/assets/**` **không bao giờ giúp public asset** trong chain chỉ match `/api/**`. Nếu không có browser/fallback chain, request asset có thể nằm ngoài Spring Security HTTP protection. Nếu có fallback đòi authentication, asset có thể bị 302/401.
+The `/assets/**` rule **will never make assets public** inside a chain matching only `/api/**`. Without a browser/fallback chain, asset requests sit outside Spring Security HTTP protection. With a fallback requiring authentication, assets return 302/401.
 
-Cách đúng là xác định **chain nào thực sự nhận `/assets/**`**, rồi viết authorization rule trong chain đó.
+The right approach is to identify **which chain actually receives `/assets/**`** and put the authorization rule inside that chain.
 
-### 4.2. Spring Boot matcher tiện dụng không thay khảo sát URL
+### 4.2. Convenient Spring Boot Matchers Do Not Replace URL Auditing
 
-Một số nhánh Spring Boot có tiện ích Servlet `PathRequest.toStaticResources().atCommonLocations()` để nhận diện các vị trí static phổ biến. Đây là công cụ **theo convention**, có thể không bao quát thư mục custom `/assets/**`, management paths hoặc resource mapping mới.
+Some Spring Boot lines include the Servlet helper `PathRequest.toStaticResources().atCommonLocations()` for standard static locations. It is a **convention-based** helper that may miss custom `/assets/**` folders, management paths, or custom resource mappings.
 
-Ví dụ ở môi trường Servlet khi API hỗ trợ:
+Example in Servlet environments where supported:
 
 ```java
 import org.springframework.boot.autoconfigure.security.servlet.PathRequest;
 
-// Bên trong authorizeHttpRequests của chain phù hợp:
+// Inside authorizeHttpRequests of the appropriate chain:
 .requestMatchers(PathRequest.toStaticResources().atCommonLocations())
     .permitAll()
 ```
 
-Không chép matcher Servlet này vào cấu hình WebFlux; không mặc định nó tự bao phủ mọi static path custom. Với vùng URL rõ ràng, `requestMatchers(HttpMethod.GET, "/assets/**")` và kiểm thử mapping thực có thể dễ kiểm soát hơn.
+Never copy this Servlet matcher into WebFlux configurations, and never assume it covers every custom static path automatically. For explicit URL zones, `requestMatchers(HttpMethod.GET, "/assets/**")` paired with real mapping tests is easier to control.
 
-## 5. `permitAll()` và `web.ignoring()`: khác biệt đặc biệt quan trọng cho asset
+## 5. `permitAll()` vs. `web.ignoring()`: A Critical Distinction for Assets
 
-| Cách thiết kế | Anonymous có thể tải asset? | Security filters của chain chạy? | Ảnh hưởng đáng chú ý |
+| Design approach | Can anonymous users load assets? | Do chain security filters run? | Notable consequences |
 |---|---|---|---|
-| `/assets/**` được `permitAll()` trong chain đã match | Có, nếu handler tồn tại và filter khác không chặn | **Có** | Header writer, CORS/CSRF policy, firewall và các filter khác còn cơ hội xử lý |
-| Servlet `web.ignoring().requestMatchers("/assets/**")` | Có thể | **Không** chạy các security filters của chain cho matcher ignore | Mất header writer của chain; các lớp ở proxy/container/gateway có thể vẫn tồn tại |
-| Không có `SecurityFilterChain` nào match asset | Có thể | **Không** có security chain để áp dụng | Khoảng trống authentication/headers/CSRF nếu không có lớp khác |
-| Asset được CDN trả trực tiếp, request không tới app | Có thể | Không có Spring Security application chain | Cần policy headers/cache/TLS tại CDN, không tại backend |
+| `/assets/**` set to `permitAll()` in matching chain | Yes, if handler exists and no earlier filter blocks | **Yes** | Header writer, CORS/CSRF policies, firewall, and other filters still run |
+| Servlet `web.ignoring().requestMatchers("/assets/**")` | Possibly | **No** chain security filters run for ignored matchers | Chain header writer is skipped; proxy/container/gateway layers may remain |
+| No `SecurityFilterChain` matches asset | Possibly | **No** security chain applies | Authentication/headers/CSRF gaps unless covered by another layer |
+| Asset served directly by CDN, never hitting app | Yes | No Spring Security application chain involved | Enforce headers/cache/TLS at the CDN, not only backend |
 
-**Khuyến nghị thực hành:** Khi asset được phục vụ **bởi ứng dụng Spring**, dùng `permitAll()` trong một security chain phù hợp, trừ khi có lý do đã được đánh giá rõ cho việc không chạy security filters. Bỏ qua chain không phải là một phép tối ưu mặc định.
+**Practical recommendation:** When assets are served **by the Spring application**, use `permitAll()` inside an appropriate security chain unless there is an explicitly evaluated reason to skip security filters. Bypassing the chain is not a default optimization.
 
-### 5.1. Vì sao `web.ignoring` có thể làm mất headers?
+### 5.1. Why Can `web.ignoring` Strip Headers?
 
-Servlet `web.ignoring()` bỏ security filters cho request đã match ignore rule. Khi đó `HeaderWriterFilter` thuộc chain không tham gia viết header `X-Content-Type-Options`, CSP, HSTS hoặc cache-control của Spring Security cho response đó.
+Servlet `web.ignoring()` skips security filters for requests matching the ignore rule. Consequently, `HeaderWriterFilter` in the chain does not write Spring Security's `X-Content-Type-Options`, CSP, HSTS, or cache-control headers on that response.
 
-Có hai caveat quan trọng:
+Two critical caveats:
 
-1. Một reverse proxy/CDN hoặc Servlet filter khác vẫn có thể thêm các header ấy. **Header có mặt không chứng minh Spring Security đã chạy.**
-2. Bỏ security filters **không nhất thiết né mọi xử lý `FilterChainProxy`/HTTP firewall**, tùy cách request được tích hợp. Không diễn giải ignoring là bypass hoàn toàn container hoặc proxy.
+1. A reverse proxy/CDN or another Servlet filter might still add those headers. **Seeing a header present does not prove Spring Security ran.**
+2. Skipping security filters **does not necessarily bypass all `FilterChainProxy`/HTTP firewall checks**, depending on integration. Do not interpret ignoring as bypassing containers or proxies altogether.
 
-### 5.2. Static path có nên giới hạn HTTP method?
+### 5.2. Should Static Paths Restrict HTTP Methods?
 
-Thông thường CSS/JS/font/ảnh được đọc bằng GET hoặc HEAD. Nếu URL `/assets/**` vô tình trỏ tới endpoint xử lý POST/DELETE, việc `requestMatchers("/assets/**").permitAll()` cho **mọi method** có thể quá rộng.
+Normally CSS/JS/fonts/images are read via GET or HEAD. If `/assets/**` ever overlaps an endpoint handling POST/DELETE, `requestMatchers("/assets/**").permitAll()` for **every method** can be overly permissive.
 
-Một thiết kế chặt hơn:
+A tighter design:
 
 ```java
 .authorizeHttpRequests(auth -> auth
@@ -219,57 +219,57 @@ Một thiết kế chặt hơn:
     .anyRequest().authenticated())
 ```
 
-Đây là **authorization policy**, không thay thế cấu hình resource handler. Với CORS preflight cho assets cross-origin, cần thiết kế CORS filter để xử lý OPTIONS **trước authorization** nếu chủ ý cho cross-origin GET.
+This is an **authorization policy** and does not replace resource handler configuration. For cross-origin asset CORS preflights, configure the CORS filter so OPTIONS runs **before authorization** when cross-origin GET is intended.
 
-### 5.3. Không ép URL công khai phải xuất hiện trên mọi response policy
+### 5.3. Do Not Force One Policy Onto Every Public Response
 
-Một asset public có thể không cần session nhưng vẫn cần nosniff và HSTS. Một HTML document công khai cần CSP thích hợp. Một font tải từ CDN có thể cần CORS header. Những response này **không nhất thiết cùng một bộ header**, dù đều là `permitAll()`.
+A public asset may not need a session yet still needs nosniff and HSTS. A public HTML document needs an appropriate CSP. A font loaded from a CDN may need CORS headers. These responses **do not necessarily share identical header sets**, even though all use `permitAll()`.
 
-Chọn policy theo **loại tài nguyên + origin + cách client sử dụng**, không theo nhãn “static = một mức bảo vệ duy nhất”.
+Choose policies by **resource type + origin + client usage**, never by a blanket label like "static = one protection level."
 
-## 6. Lớp bảo vệ nào vẫn có giá trị trên response static?
+## 6. Which Defense Layers Still Add Value on Static Responses?
 
-| Lớp | Có cần xem xét cho static? | Ý nghĩa cụ thể |
+| Layer | Worth evaluating for static? | Specific significance |
 |---|---|---|
-| **HTTP firewall / URL normalization** | Có | Chặn đường dẫn encode hoặc không chuẩn hóa có thể khiến matcher và resource handler hiểu khác nhau |
-| **HTTPS/TLS** | Có | Bảo vệ tính toàn vẹn và bảo mật dữ liệu trên đường truyền; đặc biệt quan trọng với JavaScript/CSS |
-| **HSTS** | Có trên origin HTTPS phù hợp | Hướng browser sử dụng HTTPS cho kết nối sau; `includeSubDomains` cần đánh giá mọi subdomain |
-| **`X-Content-Type-Options: nosniff`** | Có | Hạn chế browser sniff sai MIME type; cần server gửi Content-Type đúng |
-| **CSP** | Đặc biệt cho HTML document | Hạn chế nguồn script/style/font/iframe và active content theo policy của document |
-| **Frame protection** | Đặc biệt cho document | `frame-ancestors`/frame headers giúp hạn chế nhúng trang trái phép |
-| **CORS** | Khi resource được tải cross-origin theo cơ chế cần CORS | Origin/method/header allowlist; font và module scripts có tình huống riêng |
-| **CSRF** | Theo method và credential | GET static bình thường không đổi trạng thái; endpoint POST trong cùng namespace cần kiểm phù hợp |
-| **Authentication/authorization** | Có thể cần đối với tài nguyên riêng tư | Không phải mọi file “static” là public; tài liệu riêng tư, avatar nhạy cảm cần quyền |
-| **Caching** | Rất quan trọng | Asset fingerprint có thể cache dài; HTML/user-specific content cần chính sách khác |
-| **Session/cookie scope** | Cần đánh giá | Public asset không cần tạo session; cookie cùng origin có thể vẫn được gửi kèm |
-| **Observability và rate limiting** | Theo hạ tầng | Phát hiện truy cập bất thường mà không ghi credential nhạy cảm |
-| **Content-Disposition** | Với file download không tin cậy | Giúp browser download thay vì render active HTML/SVG khi phù hợp |
-| **Resource isolation** | Với user-uploaded files | Tránh active content cùng origin với ứng dụng và tránh truy cập file ngoài vùng cho phép |
+| **HTTP firewall / URL normalization** | Yes | Blocks encoded or unnormalized paths that matchers and resource handlers could interpret differently |
+| **HTTPS/TLS** | Yes | Protects data integrity and confidentiality in transit—especially vital for JavaScript/CSS |
+| **HSTS** | Yes on valid HTTPS origins | Instructs browsers to enforce HTTPS on future visits; `includeSubDomains` requires evaluating every subdomain |
+| **`X-Content-Type-Options: nosniff`** | Yes | Prevents browsers from sniffing wrong MIME types; requires accurate server `Content-Type` |
+| **CSP** | Especially on HTML documents | Restricts script/style/font/iframe and active content sources per document policy |
+| **Frame protection** | Especially on documents | `frame-ancestors`/frame headers prevent unauthorized framing |
+| **CORS** | When resources load cross-origin under CORS rules | Origin/method/header allowlists; fonts and module scripts have specific rules |
+| **CSRF** | Per method and credentials | Normal static GETs do not mutate state; POST endpoints sharing a namespace require proper checks |
+| **Authentication/authorization** | May be needed for private assets | Not every "static" file is public; private documents and sensitive avatars require authorization |
+| **Caching** | Very important | Fingerprinted assets cache long-term; HTML and user-specific content require different rules |
+| **Session/cookie scope** | Needs review | Public assets need not create sessions; same-origin cookies may still be attached by browsers |
+| **Observability and rate limiting** | Per infrastructure | Detects anomalous traffic without logging sensitive credentials |
+| **`Content-Disposition`** | For untrusted file downloads | Forces download rather than inline active HTML/SVG rendering where appropriate |
+| **Resource isolation** | For user-uploaded files | Avoids serving active content on the app's authenticated origin and prevents out-of-root file access |
 
-Một security chain có `permitAll()` **không tự bật mọi lớp trên**. Nó chỉ giữ những filter đã được cấu hình hoạt động. Ví dụ CSP phải được thiết kế chủ động; CORS cần policy source tương ứng; tài nguyên upload cần xử lý ngoài Spring Security HTTP matcher.
+A security chain with `permitAll()` **does not automatically enable all these layers**. It simply keeps configured filters active. For example, CSP must be configured explicitly, CORS needs a matching source, and user uploads need dedicated handling beyond HTTP matchers.
 
-## 7. CSP cho trang HTML và asset: tránh hiểu lầm phạm vi
+## 7. CSP for HTML Pages and Assets: Avoiding Scope Misconceptions
 
-CSP thường được trả ở **HTML document** đang được browser render, ví dụ:
+CSP is typically delivered on the **HTML document** rendered by the browser, for example:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Khi document `/login` chứa:
+When the `/login` document includes:
 
 ```html
 <link rel="stylesheet" href="/assets/app.2c9a51.css">
 <script defer src="/assets/app.64b32f.js"></script>
 ```
 
-browser dùng CSP của **document `/login`** để đánh giá việc tải và thực thi những asset đó. Việc asset CSS/JS có CSP header riêng **không đồng nghĩa** header ấy điều khiển CSP của document đang nhúng nó.
+the browser uses the **CSP of the `/login` document** to govern loading and executing those assets. A CSP header on the CSS/JS asset itself **does not control** the CSP of the document embedding it.
 
-Ngược lại, nếu `GET /login` bị bỏ ngoài chain và không có CSP được edge thêm, document có thể thiếu policy trình duyệt dù các CSS/JS đều trả 200.
+Conversely, if `GET /login` sits outside any chain and receives no CSP from the edge, the document lacks browser CSP protection even if every CSS/JS asset returns 200.
 
-### 7.1. Chọn directive hợp với frontend thực
+### 7.1. Choosing Directives Matching the Real Frontend
 
-Một ví dụ baseline:
+An illustrative baseline:
 
 ```text
 default-src 'self';
@@ -283,40 +283,40 @@ base-uri 'self';
 frame-ancestors 'none'
 ```
 
-Các directive này mang tính minh họa, có thể **chặn inline scripts/styles** hoặc CDN/font/API khác origin. Trước khi enforce:
+These illustrative directives **block inline scripts/styles** as well as cross-origin CDNs, fonts, or APIs. Before enforcing:
 
-1. Liệt kê script/style/font/image/worker/API/WebSocket origins mà ứng dụng thật cần.
-2. Tạo policy thích hợp; ưu tiên nonce/hash cho script hợp lệ thay vì nới `unsafe-inline` quá rộng.
-3. Dùng `Content-Security-Policy-Report-Only` để quan sát vi phạm khi cần.
-4. Kiểm console/network của trang login, SPA shell và error page.
-5. Giữ header và HTML được sinh nhất quán; nonce cho script phải khớp nonce trong response header.
+1. Inventory all script, style, font, image, worker, API, and WebSocket origins actually required.
+2. Author appropriate policies; prefer nonces/hashes for legitimate inline scripts over broad `unsafe-inline`.
+3. Use `Content-Security-Policy-Report-Only` to observe violations where helpful.
+4. Check console/network behavior on the login page, SPA shell, and error pages.
+5. Keep generated headers and HTML synchronized; script tag `nonce` attributes must match the response header nonce.
 
-**Không dùng CSP để thay thế kiểm soát quyền truy cập file.** Nếu source map hoặc file secret bị expose công khai, CSP của một trang khác không làm file đó trở nên bí mật.
+**Never use CSP as a substitute for file access control.** If a source map or secret file is publicly exposed, another page's CSP does not make that file confidential.
 
-### 7.2. Subresource Integrity (SRI) là lớp khác CSP
+### 7.2. Subresource Integrity (SRI) Is a Separate Layer from CSP
 
-Khi tải JavaScript/CSS từ CDN ngoài origin, có thể dùng integrity hash:
+When loading JavaScript/CSS from an external CDN, you can attach an integrity hash:
 
 ```html
 <script
   src="https://cdn.example.com/lib-v1.min.js"
-  integrity="sha384-GIA_TRI_HASH_CAN_DUOC_TINH_THAT"
+  integrity="sha384-ACTUAL_COMPUTED_HASH_VALUE"
   crossorigin="anonymous"></script>
 ```
 
-Đây là **mẫu cấu trúc**: hash placeholder không hợp lệ để triển khai. Giá trị integrity cần được tính từ đúng nội dung file được phép và cập nhật khi file thay đổi.
+This is a **structural template**: the placeholder hash is invalid for deployment. Compute the integrity value from the exact authorized file bytes and update it whenever the file changes.
 
-SRI giúp browser kiểm nội dung subresource đã tải có khớp hash mong đợi; CSP hạn chế nguồn được phép tải; HTTPS bảo vệ đường truyền. Ba lớp bổ sung nhau, không thay thế authentication/authorization hoặc build pipeline integrity.
+SRI lets browsers verify fetched subresource bytes match the expected hash; CSP restricts allowed origins; HTTPS protects transit. All three complement each other without replacing authentication/authorization or build-pipeline integrity.
 
-### 7.3. Security header còn cần trên trang lỗi
+### 7.3. Error Pages Need Security Headers Too
 
-Trang `/error` hoặc HTML `404` có thể được browser render như document. Nếu nó đi qua browser security chain, security headers có thể được ghi trên cả response lỗi. Nếu lỗi được gateway/CDN tạo trước backend, Spring Security của app không thể đặt header vào response ấy.
+`/error` or HTML `404` pages are rendered as documents by browsers. Passing them through the browser security chain lets headers attach to error responses too. If errors are synthesized by a gateway/CDN ahead of the backend, the app's Spring Security cannot add headers to those responses.
 
-Khi deploy SPA có fallback `index.html`, phải kiểm CSP/cache policy của **HTML shell** được phục vụ cho deep links như `/dashboard/settings`. Một URL fallback trả HTML có thể không nằm trong pattern `/assets/**`, nên chỉ “permit assets” chưa đủ.
+When deploying an SPA with an `index.html` fallback, check the CSP and cache policy on the **HTML shell** served for deep links like `/dashboard/settings`. A fallback URL returning HTML may not match `/assets/**`, so simply "permitting assets" is not enough.
 
-## 8. HSTS, `nosniff` và MIME type: cấu hình đúng từng mục đích
+## 8. HSTS, `nosniff`, and MIME Types: Configuring Each Purpose Properly
 
-### 8.1. HSTS chỉ có tác dụng trên HTTPS hợp lệ
+### 8.1. HSTS Works Only Over Valid HTTPS
 
 Header:
 
@@ -324,46 +324,46 @@ Header:
 Strict-Transport-Security: max-age=31536000
 ```
 
-Browser chỉ ghi nhận HSTS từ HTTPS hợp lệ, áp cho origin/host theo semantics HSTS. Nếu TLS kết thúc ở reverse proxy và backend nhận HTTP, Spring Security header writer có thể không nhận ra request an toàn theo điều kiện mặc định.
+Browsers accept HSTS only over valid HTTPS, applying it to the origin/host per HSTS semantics. When TLS terminates at a reverse proxy and the backend sees plain HTTP, Spring Security's header writer may not see the request as secure by default.
 
-Giải pháp cần dựa trên topology:
+Choose the solution matching your topology:
 
-- Quản lý HSTS tại edge TLS termination, hoặc
-- Truyền scheme qua forwarded headers **chỉ từ proxy tin cậy**, để backend xác định đúng request HTTPS.
+- Manage HSTS at the TLS-terminating edge, or
+- Forward the scheme via forwarded headers **strictly from trusted proxies** so the backend recognizes HTTPS accurately.
 
-Đừng đặt `includeSubDomains` tùy tiện nếu có subdomain cũ chỉ dùng HTTP; chính sách đó có thể khiến browser từ chối truy cập các hệ thống chưa hỗ trợ HTTPS.
+Never add `includeSubDomains` casually if legacy subdomains still serve HTTP only; that policy can lock browsers out of systems not yet supporting HTTPS.
 
-### 8.2. `nosniff` yêu cầu `Content-Type` chính xác
+### 8.2. `nosniff` Requires an Accurate `Content-Type`
 
-Với asset CSS:
+For a CSS asset:
 
 ```http
 Content-Type: text/css
 X-Content-Type-Options: nosniff
 ```
 
-Với JavaScript, Content-Type phải thuộc MIME type JavaScript được browser hỗ trợ. Nếu CDN trả CSS thành `text/plain` hay JavaScript thành `application/octet-stream`, browser có thể từ chối sử dụng khi `nosniff` bật. **Không tắt `nosniff` để “chữa lỗi asset không tải”**; sửa MIME mapping của server/CDN.
+For JavaScript, `Content-Type` must be a browser-supported JavaScript MIME type. If a CDN serves CSS as `text/plain` or JavaScript as `application/octet-stream`, browsers refuse to execute/apply them when `nosniff` is active. **Never disable `nosniff` to "fix broken assets"**; fix MIME mappings on the server/CDN.
 
-Kiểm bằng DevTools Network:
+Verify in DevTools Network:
 
-- Response status và Content-Type.
+- Response status and `Content-Type`.
 - `X-Content-Type-Options`.
-- URL có trả HTML error page thay vì CSS/JS không.
-- CDN có định cấu hình `Content-Type` theo extension/nội dung chính xác không.
+- Whether the URL accidentally returned an HTML error page instead of CSS/JS.
+- Whether the CDN assigns `Content-Type` accurately by extension/content.
 
-Một route SPA fallback sai có thể trả `index.html` (HTML) cho `/assets/app.js` không tồn tại; browser chặn script do MIME type. Đó là tín hiệu cần sửa URL/resource fallback, không phải loại security headers.
+A misconfigured SPA fallback can return `index.html` (HTML) for a missing `/assets/app.js`; the browser blocks the script due to MIME mismatch. That signals fixing the URL or resource fallback, not removing security headers.
 
-## 9. CORS cho tài nguyên tĩnh: chỉ cấu hình khi thực sự cross-origin
+## 9. CORS for Static Resources: Configure Only When Cross-Origin
 
-Nhiều static assets được tải **cùng origin** với HTML, không cần policy CORS riêng. Nhưng một số tình huống cần CORS:
+Most static assets are loaded **same-origin** with HTML and need no dedicated CORS policy. Certain cases do require CORS:
 
-- Font được tải từ `https://static.example.com` vào CSS của `https://app.example.com`.
-- JavaScript ES modules tải cross-origin.
-- JavaScript `fetch()` lấy JSON/icon/font từ host riêng.
-- Website dùng `crossorigin` và SRI đối với CDN resource.
-- Ảnh được sử dụng với canvas và client cần đọc pixel dữ liệu.
+- Fonts loaded from `https://static.example.com` inside CSS served by `https://app.example.com`.
+- Cross-origin JavaScript ES modules.
+- JavaScript `fetch()` retrieving JSON, icons, or fonts from a separate host.
+- Pages using `crossorigin` and SRI with CDN resources.
+- Images drawn onto a `<canvas>` where client code reads pixel data.
 
-Một request ví dụ:
+Example request:
 
 ```http
 GET /fonts/app.woff2 HTTP/1.1
@@ -378,15 +378,15 @@ Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-Chính sách khác origin nên dựa trên allowlist thực; **không cần bật `allowCredentials(true)` cho public fonts/assets nếu client không cần cookie/credential**, và nên tránh gửi cookie tới static domain. Nếu static host phục vụ nội dung public cho mọi origin và không dùng credentials, wildcard có thể phù hợp theo threat model, nhưng phải kiểm mục tiêu cache, browser và data exposure.
+Cross-origin policies should use an explicit allowlist; **avoid enabling `allowCredentials(true)` for public fonts/assets when cookies/credentials are unneeded**, and avoid sending cookies to static domains. If a static host serves public content to all origins without credentials, a wildcard may fit the threat model—still verify caching, browser behavior, and data exposure goals.
 
-### 9.1. CORS không phải bảo vệ bí mật của static file
+### 9.1. CORS Does Not Protect Private Static Files
 
-Một URL public có thể bị truy cập bằng client ngoài browser dù CORS từ chối JavaScript đọc response trong trình duyệt. **CORS không phải authentication**. Nếu file chỉ dành cho user đăng nhập, phải xác minh quyền ở server, dùng signed URL ngắn hạn hoặc thiết kế phân phối tài nguyên riêng tư phù hợp.
+A public URL can still be fetched via non-browser clients even when CORS blocks browser JavaScript from reading the response. **CORS is not authentication.** If a file is meant only for logged-in users, enforce server-side authorization, short-lived signed URLs, or private asset delivery.
 
-### 9.2. Không bỏ qua preflight để “sửa lỗi CORS”
+### 9.2. Do Not Bypass Preflight to "Fix CORS Errors"
 
-Browser có thể gửi OPTIONS preflight khi dùng custom headers/methods:
+Browsers may send an OPTIONS preflight when custom headers or methods are used:
 
 ```http
 OPTIONS /assets/data.json HTTP/1.1
@@ -395,68 +395,68 @@ Access-Control-Request-Method: GET
 Access-Control-Request-Headers: x-client-version
 ```
 
-Nếu tài nguyên được phục vụ bởi Spring Security, preflight nên đi qua chain có CORS filter/source phù hợp. Loại trừ `OPTIONS /assets/**` khỏi security chain có thể khiến chính CORS filter không xử lý request nữa.
+If served through Spring Security, preflights should traverse a chain with the right CORS filter/source. Excluding `OPTIONS /assets/**` from the security chain prevents the CORS filter from handling the request.
 
-Thông thường cross-origin GET font không cần preflight, nhưng vẫn cần response CORS hợp lệ. Cần kiểm cả response GET thật và preflight khi client/browser tạo ra nó.
+Cross-origin font GETs usually do not trigger a preflight yet still require valid CORS response headers. Verify both actual GET responses and preflights whenever clients trigger them.
 
-### 9.3. CORS, CORP và COEP không đồng nghĩa
+### 9.3. CORS, CORP, and COEP Are Not Synonyms
 
-Các cơ chế như `Cross-Origin-Resource-Policy` (CORP), `Cross-Origin-Embedder-Policy` (COEP) và `Cross-Origin-Opener-Policy` (COOP) giải quyết những vấn đề isolation khác với CORS. Khi bật chính sách cách ly cross-origin, một asset CDN có thể bị chặn **dù URL tải được bằng curl**.
+Headers such as `Cross-Origin-Resource-Policy` (CORP), `Cross-Origin-Embedder-Policy` (COEP), and `Cross-Origin-Opener-Policy` (COOP) address isolation concerns distinct from CORS. When cross-origin isolation is enabled, a CDN asset can be blocked **even if `curl` downloads it fine**.
 
-Hãy xác định rõ nhu cầu (ví dụ một ứng dụng muốn cross-origin isolation) rồi cấu hình đồng bộ document headers và resource responses. Đừng thêm các header này hàng loạt nếu chưa biết chúng ảnh hưởng thế nào đến image/font/script/CORS của frontend.
+Confirm the exact requirement (such as enabling cross-origin isolation) and configure document headers and resource responses together. Never sprinkle these headers blindly without testing their impact on frontend images, fonts, scripts, and CORS.
 
-## 10. Cache policy: static fingerprint không giống HTML riêng tư
+## 10. Cache Policy: Fingerprinted Static Files Differ from Private HTML
 
-Một asset có tên gắn content hash:
+Assets with content-hashed filenames:
 
 ```text
 /assets/app.2c9a51.css
 /assets/app.64b32f.js
 ```
 
-thường an toàn để cache dài hạn **nếu tên file thay đổi khi nội dung thay đổi**. Response có thể dùng:
+are normally safe to cache long-term **if filenames change whenever content changes**. Responses can use:
 
 ```http
 Cache-Control: public, max-age=31536000, immutable
 ```
 
-Ngược lại, HTML shell `/index.html` hoặc `/login` có thể thay đổi nội dung hoặc tham chiếu asset mới. Nếu cache HTML quá lâu, client có thể tiếp tục tham chiếu JS cũ đã bị xóa. Tài liệu riêng tư và HTML chứa dữ liệu user cần chính sách cache hạn chế hơn, ví dụ `no-store` khi phù hợp.
+By contrast, an HTML shell `/index.html` or `/login` can change content or point to new asset hashes. Caching HTML too long leaves clients requesting deleted old JS files. Private documents and user-specific HTML need stricter policies, such as `no-store` where appropriate.
 
-| Loại tài nguyên | Chiến lược cache điển hình | Điều cần tránh |
+| Resource type | Typical caching strategy | What to avoid |
 |---|---|---|
-| CSS/JS có content hash | Public, max-age dài, immutable | Không đổi tên khi nội dung thay đổi |
-| Font/ảnh phiên bản cố định | Cache dài nếu immutable và public | CDN phục vụ bản đã thay mà giữ cùng URL |
-| `index.html` / SPA shell | Revalidate thường xuyên hoặc max-age ngắn | Cache HTML lâu khiến trỏ tới asset đã deploy cũ |
-| Trang login có token CSRF | Thường không cache public | Cache nhầm token/session-specific HTML |
-| Trang tài khoản/dữ liệu user | Private/no-store theo độ nhạy | CDN lưu nội dung riêng tư và phân phối chéo user |
-| Download user-specific | Kiểm quyền, cache hạn chế, signed URLs khi phù hợp | Dùng URL public đoán được hoặc shared cache chứa tài liệu riêng |
-| Source map build production | Chủ động quyết định có publish không | Expose nội bộ, secrets hoặc source không muốn công khai |
+| Content-hashed CSS/JS | Public, long max-age, immutable | Reusing filenames when content changes |
+| Versioned fonts/images | Long cache if immutable and public | CDN serving mutated content at the same URL |
+| `index.html` / SPA shell | Frequent revalidation or short max-age | Long HTML caching pointing to stale deployed assets |
+| Login page with CSRF token | Usually not publicly cached | Caching token- or session-specific HTML |
+| Account/user data pages | `private`/`no-store` per sensitivity | CDN caching private content and serving across users |
+| User-specific downloads | Authorized, restricted cache, signed URLs if needed | Guessable public URLs or shared caches holding private files |
+| Production source maps | Deliberate decision whether to publish | Exposing internals, secrets, or unintended source |
 
-### 10.1. Spring Security cache header mặc định có thể ảnh hưởng static
+### 10.1. Spring Security Default Cache Headers Can Affect Static Files
 
-Spring Security có thể thêm các cache-control headers giúp tránh cache nội dung nhạy cảm. Với static assets, nếu muốn cache dài hạn, cần thiết kế **resource handler hoặc proxy/CDN** để trả chính sách phù hợp và kiểm response cuối.
+Spring Security can add cache-control headers to avoid caching sensitive responses. For static assets requiring long-term caching, configure **the resource handler or proxy/CDN** to emit the right policy and verify final responses.
 
-Một số cache-control writers của Spring Security thường tránh ghi đè khi response đã có cache headers, nhưng không nên phụ thuộc máy móc vào giả định này trên mọi phiên bản/chain/proxy. Kiểm bản Spring Security đang chạy và response thực tế.
+Several Spring Security cache-control writers avoid overwriting when cache headers are already present, yet never rely blindly on that assumption across all versions, chains, and proxies. Test against your actual Spring Security version and live responses.
 
-Không tắt cache-control header writer **cho toàn bộ ứng dụng** chỉ để CSS được cache, vì hành động đó có thể làm trang riêng tư bị cache sai. Hãy tách policy theo resource path hoặc quản lý tại tầng phục vụ static với test chống rò rỉ.
+Never disable cache-control header writing **app-wide** just to cache CSS, as that risks exposing private pages to caching. Separate policies by resource path or at the static serving layer and test against leakage.
 
-### 10.2. CDN có thể trả asset trước khi request tới Spring Security
+### 10.2. CDNs Can Serve Assets Before Requests Reach Spring Security
 
 ```mermaid
 flowchart LR
     B["Browser"] --> E{"Edge/CDN cache"}
-    E -- "Hit" --> R["Response từ CDN với headers edge/cache"]
+    E -- "Hit" --> R["Response from CDN with edge/cache headers"]
     E -- "Miss" --> A["Spring Boot static resource handler + security chain"]
     A --> E
 ```
 
-Khi cache hit, Spring Security **không chạy cho request đó**. Đây không nhất thiết là lỗi nếu CDN đã phục vụ đúng nội dung public và áp TLS/header policies phù hợp. Nhưng nếu CDN cache nhầm response riêng tư hoặc loại security headers cần thiết, backend config không cứu được response cache hit.
+On a cache hit, Spring Security **does not execute for that request**. That is fine if the CDN serves legitimate public assets with proper TLS and security headers. However, if a CDN accidentally caches a private response or strips required headers, backend configuration cannot fix cached hits.
 
-Cần phân biệt **hành vi ở origin** và **hành vi ở edge** trong kiểm thử. CDN key cần xét path, version, Vary và các yếu tố liên quan; tránh cache dữ liệu phụ thuộc Cookie/Authorization trừ khi có thiết kế rất cụ thể.
+Distinguish **origin behavior** from **edge behavior** in tests. CDN cache keys must account for path, version, `Vary`, and related factors; avoid caching responses varying by `Cookie`/`Authorization` without an explicit, verified design.
 
-## 11. Spring MVC: cấu hình resource handler tường minh
+## 11. Spring MVC: Explicit Resource Handler Configuration
 
-Nếu ứng dụng sở hữu thư mục `src/main/resources/static/assets/`, có thể cấu hình handler mapping và cache:
+If the app serves `src/main/resources/static/assets/`, you can configure handler mappings and caching:
 
 ```java
 package example.web;
@@ -474,8 +474,8 @@ public class ServletStaticResourceConfig implements WebMvcConfigurer {
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         registry.addResourceHandler("/assets/**")
             .addResourceLocations("classpath:/static/assets/")
-            // Chỉ dùng cache dài khi file thực sự có tên
-            // fingerprint/hash và bất biến theo URL.
+            // Use long caching only when files are truly
+            // fingerprinted/hashed and immutable by URL.
             .setCacheControl(CacheControl.maxAge(Duration.ofDays(365))
                 .cachePublic()
                 .immutable());
@@ -483,32 +483,32 @@ public class ServletStaticResourceConfig implements WebMvcConfigurer {
 }
 ```
 
-**Lưu ý về cache:** Ví dụ áp chính sách cache dài cho **toàn bộ `/assets/**`**; chỉ dùng nếu quy trình build bảo đảm file trong vùng này đều versioned/immutable. Nếu có `/assets/runtime-config.json` thay đổi mà giữ nguyên tên, nó **không được** cache 365 ngày. Tách nhóm URL/cache policy hoặc dùng thời hạn ngắn hơn cho file không fingerprint.
+**Caching caveat:** This applies long-term caching to **all of `/assets/**`**; use it only if your build guarantees every file under that prefix is versioned/immutable. If `/assets/runtime-config.json` changes without changing its filename, it **must not** be cached for 365 days. Split URL prefixes/cache policies or use shorter lifetimes for non-fingerprinted files.
 
-### 11.1. Nhớ rằng handler và security chain là hai nơi khác nhau
+### 11.1. Remember That Handlers and Security Chains Are Two Separate Places
 
-`addResourceHandlers("/assets/**")` làm cho MVC biết phục vụ file từ `classpath:/static/assets/`. Nó **không** tự thêm rule `permitAll` trong Spring Security. Cần khai báo cả hai bên theo thiết kế.
+`addResourceHandlers("/assets/**")` tells MVC to serve files from `classpath:/static/assets/`. It **does not** automatically add `permitAll` in Spring Security. Both must be configured coherently.
 
-Một resource handler có thể trả 404 nếu file không tồn tại; điều đó khác 401/302 do Spring Security từ chối trước khi handler chạy.
+A resource handler returning 404 when a file is absent is distinct from Spring Security returning 401/302 before the handler executes.
 
-### 11.2. Đừng để asset path trùng đường dẫn nghiệp vụ
+### 11.2. Do Not Let Asset Paths Collide with Business Routes
 
-Tránh đặt handler static quá rộng hoặc dùng `/**` mà không hiểu thứ tự handler mappings, SPA fallback và các controller khác. Một fallback trả `index.html` cho mọi URL có thể che 404 tài nguyên static, khiến browser thấy HTML ở URL `*.js`.
+Avoid overly broad static handlers or `/**` mappings without understanding handler mapping order, SPA fallbacks, and other controllers. A fallback serving `index.html` for every unknown URL can mask 404s on static assets, causing browsers to receive HTML at a `*.js` URL.
 
-Có thể tách:
+You can partition cleanly:
 
 ```text
-/assets/**          CSS, JS, fonts, images do build tạo
+/assets/**          Build-generated CSS, JS, fonts, images
 /index.html         SPA shell
-/api/**             API nghiệp vụ
-/uploads/**         Nội dung user-uploaded (policy riêng)
+/api/**             Business API
+/uploads/**         User-uploaded content (separate policy)
 ```
 
-Đây là sơ đồ tham khảo, không phải bắt buộc. Điều quan trọng là nhóm **nguồn tin cậy, policy cache, authorization và content type** phải được nhận diện nhất quán.
+This layout is illustrative, not mandatory. What matters is partitioning **trust level, cache policy, authorization, and content type** consistently.
 
-## 12. Spring MVC: cấu hình security chain cho asset công khai
+## 12. Spring MVC: Configuring Security Chains for Public Assets
 
-Ví dụ ứng dụng vừa có API chỉ nhận Bearer JWT dưới `/api/**`, vừa có browser pages và static resources ở các URL còn lại.
+Example app serving Bearer JWT APIs under `/api/**` alongside browser pages and static resources elsewhere:
 
 ```java
 package example.security;
@@ -549,7 +549,7 @@ public class ServletStaticSecurityConfig {
     @Order(2)
     SecurityFilterChain browser(HttpSecurity http) throws Exception {
         return http
-            // Không securityMatcher: fallback.
+            // No securityMatcher: fallback.
             .authorizeHttpRequests(auth -> auth
                 .requestMatchers(HttpMethod.GET,
                     "/assets/**", "/webjars/**",
@@ -576,20 +576,20 @@ public class ServletStaticSecurityConfig {
 }
 ```
 
-**Ý nghĩa quan trọng:**
+**Key points:**
 
-- API chain đứng trước, chỉ xử lý `/api/**`. Việc tắt CSRF ở đây chỉ hợp lý khi API **không** sử dụng credential được browser tự gửi; cần JWT decoder/dependency hợp lệ.
-- Browser chain làm fallback, chứa security header writers và CSRF cho form/session.
-- Anonymous GET/HEAD tới static resources được authorization cho qua, nhưng filter chain **vẫn chạy**.
-- Những method khác ở `/assets/**` hoặc `/webjars/**` bị deny tại authorization; filter CSRF có thể từ chối unsafe method **trước** authorization, nên status 403 không tự chứng minh rule `denyAll` đã được xét.
-- `/login` và `/index.html` công khai để trang login/SPA shell nhận CSP phù hợp.
-- Nếu ứng dụng có favicon ngoài `/favicon.ico` hoặc static assets dưới prefix khác, phải cập nhật matcher và kiểm URL thực; không giả định `/assets/**` bao phủ mọi file.
+- The API chain comes first, handling only `/api/**`. Disabling CSRF here makes sense only when the API **does not** accept browser auto-sent credentials; requires valid JWT decoder/dependencies.
+- The browser chain acts as fallback, holding security header writers and CSRF for forms/sessions.
+- Anonymous GET/HEAD to static resources pass authorization, while the filter chain **still runs**.
+- Other HTTP methods on `/assets/**` or `/webjars/**` are denied at authorization; the CSRF filter may reject unsafe methods **before** authorization, so a 403 alone does not prove `denyAll` ran.
+- `/login` and `/index.html` are public so the login page and SPA shell receive proper CSP.
+- If the app has favicons outside `/favicon.ico` or static assets under another prefix, update matchers and test real URLs; never assume `/assets/**` covers everything.
 
-**Điều kiện chạy:** Cần dependencies Spring Security, OAuth2 Resource Server/JWT, JWT decoder, user store, handlers và static files thực tế. Đây là mẫu kiến trúc; Spring Security version có thể thay đổi API DSL/default headers.
+**Prerequisites:** Requires Spring Security, OAuth2 Resource Server/JWT dependencies, JWT decoder, user store, handlers, and actual static files. This is an architectural template; DSL APIs and default headers may vary across Spring Security versions.
 
-### 12.1. Vì sao không dùng `web.ignoring()` cho CSS?
+### 12.1. Why Not Use `web.ignoring()` for CSS?
 
-Nếu cấu hình:
+If you configure:
 
 ```java
 @Bean
@@ -599,21 +599,21 @@ WebSecurityCustomizer ignoreStatic() {
 }
 ```
 
-thì các security filters trong chain sẽ không chạy cho nhóm resource đó. Nếu muốn CSP/HSTS/nosniff/cache policy từ Spring Security, hành vi này khác hoàn toàn `permitAll()`. Nó có thể vẫn nhận headers do CDN/proxy/Servlet filter khác thêm, nhưng không nên dựa vào điều đó khi chưa khảo sát.
+then chain security filters do not run for those resources. If you want Spring Security's CSP/HSTS/nosniff/cache policies, this behaves completely differently from `permitAll()`. Headers might still arrive from a CDN, proxy, or another Servlet filter, yet you should never assume so without checking.
 
-**Không dùng đồng thời ignore và `permitAll` cho cùng URL rồi kỳ vọng `permitAll` khôi phục filter coverage**: request ignore đã bị loại khỏi security filters trước authorization.
+**Never combine ignore and `permitAll` on the same URL expecting `permitAll` to restore filter coverage**: ignored requests are excluded from security filters before authorization.
 
-### 12.2. Khi CDN sở hữu toàn bộ static assets
+### 12.2. When a CDN Owns All Static Assets
 
-Nếu CSS/JS đến từ `https://static.example.com/assets/...` do CDN phục vụ trực tiếp, request đó **không đi tới Servlet filter chain của app.example.com**. Khi đó security policies ở CDN, TLS, response header và cache key mới là phạm vi cần kiểm. Không cần thêm `web.ignoring` trong backend cho URL mà backend không bao giờ nhận.
+If CSS/JS are served directly from `https://static.example.com/assets/...` by a CDN, those requests **never hit `app.example.com`'s Servlet filter chain**. Security policies at the CDN, TLS, response headers, and cache keys become the primary scope to audit. There is no need to add `web.ignoring` in a backend for URLs the backend never receives.
 
-Ngược lại, khi CDN cache miss đến backend, response origin cũng phải đúng Content-Type, CORS, cache-control và security headers theo vai trò của origin.
+Conversely, when a CDN cache miss reaches the backend, the origin response must still deliver accurate `Content-Type`, CORS, cache-control, and security headers for its role.
 
-## 13. WebFlux: ResourceHandler và SecurityWebFilterChain
+## 13. WebFlux: ResourceHandler and SecurityWebFilterChain
 
-WebFlux không dùng Servlet `HttpSecurity` hoặc `SecurityFilterChain`. Static files được phục vụ bởi WebFlux resource handler; Spring Security áp dụng `SecurityWebFilterChain` được chọn qua `WebFilterChainProxy`.
+WebFlux does not use Servlet `HttpSecurity` or `SecurityFilterChain`. Static files are served by WebFlux's resource handler, and Spring Security enforces `SecurityWebFilterChain` selected by `WebFilterChainProxy`.
 
-### 13.1. Resource handler reactive
+### 13.1. Reactive Resource Handler
 
 ```java
 package example.web;
@@ -638,9 +638,9 @@ public class ReactiveStaticResourceConfig implements WebFluxConfigurer {
 }
 ```
 
-Ở đây `ResourceHandlerRegistry` thuộc **`org.springframework.web.reactive.config`**, khác class cùng tên trong Spring MVC. Handler vẫn áp thời hạn cache dài cho cả `/assets/**`; phải bảo đảm mọi asset ở prefix đó thực sự immutable.
+Here `ResourceHandlerRegistry` belongs to **`org.springframework.web.reactive.config`**, distinct from Spring MVC's identically named class. The handler still applies long caching across all of `/assets/**`; ensure every file under that prefix is truly immutable.
 
-### 13.2. Reactive security chain
+### 13.2. Reactive Security Chain
 
 ```java
 package example.security;
@@ -706,21 +706,21 @@ public class ReactiveStaticSecurityConfig {
 }
 ```
 
-**Các khác biệt với Servlet:**
+**Differences from Servlet:**
 
-- `ServerHttpSecurity` xây `SecurityWebFilterChain`; `ServerWebExchangeMatcher` quyết định chain theo exchange.
-- `HttpHeaderWriterWebFilter` ghi headers theo reactive response lifecycle, cần hoàn tất trước HTTP commit.
-- `ReactiveSecurityContextHolder` truyền authentication trong Reactor Context; không đọc `SecurityContextHolder` theo ThreadLocal như cách mặc định của Servlet.
-- `NoOpServerSecurityContextRepository` trên API chain ngăn Spring Security dùng repository đó để lưu/khôi phục context qua WebSession; nó không cấm toàn bộ components khác tạo WebSession.
-- WebFlux functional router và annotated controller đều nằm sau security WebFilter chain, vì vậy một route mới dưới `/assets/**` có thể gặp static policy **dù route được code như handler động**. Cần tránh URL namespace conflict.
+- `ServerHttpSecurity` builds `SecurityWebFilterChain`; `ServerWebExchangeMatcher` selects chains by exchange.
+- `HttpHeaderWriterWebFilter` writes headers following the reactive response lifecycle, completing before HTTP commit.
+- `ReactiveSecurityContextHolder` propagates authentication in Reactor Context; never read ThreadLocal `SecurityContextHolder` as in default Servlet code.
+- `NoOpServerSecurityContextRepository` on the API chain stops Spring Security from reading/saving context in `WebSession` via that repository; it does not prevent other components from creating a `WebSession`.
+- Both WebFlux functional routers and annotated controllers sit behind the security WebFilter chain, so a new dynamic route placed under `/assets/**` would still hit static policy. Avoid URL namespace collisions.
 
-**Cẩn trọng:** Nếu chain API khai báo `securityMatcher("/api/**")` nhưng không có browser fallback, `/assets/**` không nhận security WebFilters từ API chain. `anyExchange().permitAll()` nằm trong **API chain** không thể mở phạm vi cho `/assets/**`.
+**Caution:** If an API chain declares `securityMatcher("/api/**")` without a browser fallback, `/assets/**` receives no security WebFilters from the API chain. `anyExchange().permitAll()` inside the **API chain** cannot open scope for `/assets/**`.
 
-## 14. CORS cho static host riêng: mẫu cấu hình có giới hạn
+## 14. CORS for a Dedicated Static Host: Scoped Configuration Example
 
-Nếu app cần đọc font từ một static server Spring WebFlux khác origin, có thể cung cấp CORS source chỉ cho vùng font.
+If an app loads fonts from a separate-origin Spring WebFlux static server, you can provide a CORS source scoped to the font path.
 
-Ví dụ cấu hình Spring WebFlux khi chính WebFlux phục vụ font:
+Example Spring WebFlux config when WebFlux serves the fonts directly:
 
 ```java
 @Bean
@@ -749,48 +749,48 @@ import org.springframework.web.cors.reactive.CorsConfigurationSource;
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 ```
 
-Để source thực sự có hiệu lực trong Spring Security WebFlux, phải gắn nó vào **chain đang nhận `/fonts/**`** bằng cấu hình `cors(cors -> cors.configurationSource(fontCorsSource()))`, hoặc dùng global reactive CORS filter được kiểm soát khác. Cần có fallback/chain phù hợp cho font.
+For this source to take effect in Spring Security WebFlux, attach it to **the chain handling `/fonts/**`** via `cors(cors -> cors.configurationSource(fontCorsSource()))`, or use a controlled global reactive CORS filter. Ensure a chain/fallback covers the font path.
 
-**Tùy nhu cầu thực:** Public fonts thường không cần request header tùy biến. `setAllowedHeaders(List.of("*"))` trong mẫu này giúp minh họa nhưng nên giới hạn hơn nếu client xác định rõ request headers. Static host không cần cookies thì không nên bật credentials.
+**Adjust to real needs:** Public fonts rarely need arbitrary custom request headers. `setAllowedHeaders(List.of("*"))` illustrates the API here, though narrowing allowed headers when clients send known headers is safer. Static hosts needing no cookies should not enable credentials.
 
-Servlet có cách làm tương ứng với `org.springframework.web.cors.CorsConfigurationSource` và `UrlBasedCorsConfigurationSource` **không có `.reactive` trong package**, được gắn vào `HttpSecurity.cors(...)` ở chain phù hợp.
+Servlet has the matching setup with `org.springframework.web.cors.CorsConfigurationSource` and `UrlBasedCorsConfigurationSource` (**without `.reactive`** in the package), wired into `HttpSecurity.cors(...)` on the appropriate chain.
 
-### 14.1. Khác biệt giữa CORS và đường dẫn public
+### 14.1. Difference Between CORS and Public Paths
 
-Một file public `/fonts/app.woff2` có thể được tải bằng curl từ bất kỳ origin nào. CORS điều khiển quyền của **browser JavaScript/subresource request** theo policy; nó không làm file thành private.
+A public file `/fonts/app.woff2` can be downloaded via curl from anywhere. CORS governs **browser JavaScript/subresource access** per policy; it does not make a file private.
 
-Nếu font chỉ dành cho khách hàng có license hoặc file tải chứa thông tin riêng, không dựa vào CORS để chặn truy cập. Phải thiết kế access control/signed URL/resource authorization tương ứng.
+If a font is licensed strictly to paying customers or a download contains private data, never rely on CORS to block access. Implement proper access control, signed URLs, or private resource authorization.
 
-## 15. File upload không nên mặc nhiên nhập chung vùng static public
+## 15. Uploaded Files Should Never Share the Public Static Zone by Default
 
-Một nguồn lỗi nguy hiểm là cho phép upload rồi đặt file trực tiếp vào cùng origin và cùng folder được static resource handler phục vụ:
+A dangerous vulnerability arises when uploads are written straight to the same origin and directory served by the static resource handler:
 
 ```text
-POST /upload               (người dùng tải file)
+POST /upload               (user uploads file)
           ↓
-/static/assets/user.svg     (bị xuất bản như asset tin cậy)
+/static/assets/user.svg     (published as a trusted asset)
           ↓
-GET /assets/user.svg        (browser tải từ origin ứng dụng)
+GET /assets/user.svg        (browser loads from app origin)
 ```
 
-Dù user chỉ upload ảnh, các loại file như HTML, SVG, PDF hoặc một số file active có thể có hành vi nguy hiểm tùy cách browser diễn giải, viewer và Content-Type. Nếu nội dung do attacker kiểm soát được phục vụ **cùng origin với ứng dụng đã đăng nhập**, nó có thể mở rộng rủi ro XSS/content injection.
+Even when users upload "only images," files such as HTML, SVG, PDF, or other active types can execute scripts or dangerous behaviors depending on browser rendering, viewers, and `Content-Type`. Serving attacker-controlled content **from the same origin as the authenticated app** amplifies XSS and content-injection risk.
 
-### 15.1. Các biện pháp cần áp dụng ở lớp upload và serving
+### 15.1. Controls at the Upload and Serving Layers
 
-1. Tách **trusted build assets** ra khỏi **untrusted user content**; không dùng chung namespace `/assets/**`.
-2. Giới hạn loại file được chấp nhận theo nhu cầu nghiệp vụ; kiểm nội dung thực, không tin riêng extension/MIME do client tự khai.
-3. Đặt file trong kho lưu trữ không thể vô tình được server thực thi hoặc truy cập ngoài path cho phép.
-4. Tạo tên file/path an toàn do server quản lý; chống path traversal, overwrite và collision.
-5. Đặt `Content-Type` chính xác, dùng `nosniff` và cân nhắc `Content-Disposition: attachment` cho file active/không tin cậy.
-6. Nếu phải hiển thị content không tin cậy, cân nhắc **origin riêng không dùng cùng cookie ứng dụng**, CSP sandbox hoặc sandbox iframe khi phù hợp.
-7. Giới hạn kích thước, số lượng và tần suất upload/download; quét malware khi threat model yêu cầu.
-8. Quyết định rõ authorization: public avatar khác với hóa đơn/tài liệu riêng tư. Không dùng `permitAll("/uploads/**")` nếu namespace chứa file cần quyền.
+1. Separate **trusted build assets** from **untrusted user content**; never share `/assets/**`.
+2. Restrict accepted file types to business requirements; inspect actual content rather than trusting client-supplied extensions or MIME headers.
+3. Store files in locations the server cannot accidentally execute or expose outside allowed paths.
+4. Generate safe server-controlled filenames/paths; guard against path traversal, overwrites, and collisions.
+5. Set accurate `Content-Type`, enforce `nosniff`, and consider `Content-Disposition: attachment` for active or untrusted files.
+6. If untrusted content must render inline, consider **a separate cookieless origin**, CSP sandboxing, or sandboxed iframes where appropriate.
+7. Enforce upload/download size, count, and rate limits; add malware scanning when the threat model demands it.
+8. Define explicit authorization: public avatars differ from private invoices/documents. Never apply `permitAll("/uploads/**")` if the namespace holds private files.
 
-**Quan trọng:** Đặt `X-Content-Type-Options` hoặc CSP trên response không thay thế kiểm soát file type, storage isolation và authorization. Đặc biệt không thể lấy “đó là static” làm lý do public toàn bộ nội dung upload.
+**Important:** Setting `X-Content-Type-Options` or CSP on responses does not replace file-type validation, storage isolation, and authorization. Never use "it's static" as an excuse to make all uploads public.
 
-### 15.2. Public path có thể rò rỉ file không chủ ý
+### 15.2. Public Paths Can Unintentionally Leak Sensitive Files
 
-Các file cần xem xét khi build/package:
+Files to watch for during build/packaging:
 
 ```text
 /assets/app.js.map
@@ -801,21 +801,21 @@ Các file cần xem xét khi build/package:
 /assets/backup.zip
 ```
 
-Đây là **ví dụ kiểm kê rủi ro**, không phải khẳng định Spring Boot tự expose mọi tên file trên. Rủi ro xuất hiện khi file được deploy vào thư mục static, resource handler/public server thực sự phục vụ nó.
+These are **risk-inventory examples**, not a claim that Spring Boot exposes these filenames automatically. Risk arises whenever files are deployed into static directories and served by a resource handler or public web server.
 
-Source map có thể lộ source code, endpoint names hoặc logic nội bộ; môi trường build tuyệt đối không được đóng gói token/secret vào frontend bundle. Các file cấu hình/backup/keys không nên tồn tại dưới web root, dù đã có `nosniff` hoặc CSP.
+Source maps can expose source code, endpoint names, or internal logic; build pipelines must never bundle tokens or secrets into frontend artifacts. Config files, backups, and private keys must never sit under the web root, even with `nosniff` or CSP enabled.
 
-## 16. Kiểm thử Servlet với MockMvc
+## 16. Testing Servlet with MockMvc
 
-Các test dưới đây giả định dùng Servlet config ở mục 11–12 và đã có fixture:
+These tests assume the Servlet config from sections 11–12 and fixtures:
 
-- `src/main/resources/static/assets/app.2c9a51.css` với MIME type CSS.
-- `src/main/resources/static/assets/app.64b32f.js` với MIME type JavaScript.
-- `GET /login` hoặc `GET /index.html` trả HTML thành công.
-- `GET /api/orders` là API private cần JWT.
-- `GET /profile` là trang cần login.
+- `src/main/resources/static/assets/app.2c9a51.css` with CSS MIME type.
+- `src/main/resources/static/assets/app.64b32f.js` with JavaScript MIME type.
+- `GET /login` or `GET /index.html` returning HTML successfully.
+- `GET /api/orders` as a private API requiring JWT.
+- `GET /profile` as a login-protected page.
 
-Đây là **test minh họa**, không thể chạy nếu chưa tạo fixture/controller và JWT decoder bean phù hợp. Cần `spring-security-test`, MVC Test và dependencies của ứng dụng.
+These are **illustrative tests** and will not pass without creating the fixtures/controllers and a compatible JWT decoder bean. Requires `spring-security-test`, MVC Test, and app dependencies.
 
 ```java
 @SpringBootTest
@@ -895,7 +895,7 @@ class ServletStaticProtectionTest {
 }
 ```
 
-Imports mẫu:
+Sample imports:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -909,16 +909,16 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-**Lưu ý về test:**
+**Test notes:**
 
-- `post("/assets/...").with(csrf())` có token CSRF hợp lệ để giảm khả năng 403 chỉ do CSRF trước authorization. Mục tiêu là xác minh chính sách `denyAll` cho method không được phép. Nếu custom filters/handlers có hành vi khác, cần xem response source và log.
-- Test cache hiện chỉ xác minh header **tồn tại**. Để kiểm `max-age`/`immutable` theo chính sách, assert **giá trị** cụ thể đã quan sát ở application/proxy; đừng xem việc có header là bằng chứng cache tối ưu.
-- `.secure(true)` chỉ giả lập request HTTPS trong MockMvc, không chứng minh TLS/forwarded-header/HSTS hoạt động ở domain public.
-- 404 static file sau khi đã `permitAll` có thể vẫn nhận security headers. Nếu resource handler fallback SPA trả HTML thay vì 404, hãy sửa route/test để tránh che lỗi asset missing.
+- `post("/assets/...").with(csrf())` supplies a valid CSRF token so 403 does not come merely from CSRF before authorization. The goal is verifying `denyAll` for disallowed methods. If custom filters/handlers behave differently, check response sources and logs.
+- The cache test currently checks only header **presence**. To assert `max-age`/`immutable` policy, assert the exact **value** observed from your app/proxy; never treat mere header presence as proof of optimal caching.
+- `.secure(true)` only simulates HTTPS in MockMvc; it does not prove TLS/forwarded-headers/HSTS work on your public domain.
+- A 404 on a `permitAll` static file still receives security headers. If an SPA fallback returns HTML instead of 404, fix the route or test so missing assets aren't masked.
 
-### 16.1. Test `permitAll` so với `web.ignoring` trong context tách biệt
+### 16.1. Testing `permitAll` vs. `web.ignoring` in an Isolated Context
 
-Trong một test application context **riêng**, nếu bật `web.ignoring("/assets/**")` và không có filter/proxy nào khác thêm nosniff:
+In a **separate** test application context where `web.ignoring("/assets/**")` is active and no other filter/proxy emits `nosniff`:
 
 ```java
 @Test
@@ -930,11 +930,11 @@ void ignoredAssetDoesNotGetSpringSecurityNosniff()
 }
 ```
 
-Test này **không áp dụng cho cấu hình `permitAll` ở mục 12**; nó so hai cấu hình khác nhau. Trong triển khai thật, CDN hoặc Servlet filter toàn cục có thể tự ghi nosniff. Mục tiêu là chứng minh **Spring Security header writer không chạy trên ignored resource**, không khẳng định header luôn vắng ở mọi tầng.
+**Do not run this test inside the `permitAll` config in section 12**; it compares two distinct configurations. In real deployments, a CDN or global Servlet filter may emit `nosniff` itself. The goal is proving **Spring Security's header writer skipped the ignored resource**, not claiming the header is absent at every layer.
 
-### 16.2. Kiểm thử asset path không tự mở API
+### 16.2. Testing That Static Asset Paths Do Not Expose APIs
 
-Bổ sung test:
+Add a test:
 
 ```java
 @Test
@@ -944,11 +944,11 @@ void nearPathDoesNotBecomeStaticPublic() throws Exception {
 }
 ```
 
-Dưới cấu hình fallback form login, `/assets2/private` không thuộc `/assets/**` nên anonymous thường bị redirect trước khi handler trả 404. Nếu hệ thống chủ ý có fallback khác, sửa assertion theo chính sách. Quan trọng là **không dùng so prefix thủ công `startsWith("/assets")`** khiến `/assets2/**` bị coi nhầm là static public.
+Under the form-login fallback, `/assets2/private` is outside `/assets/**`, so anonymous callers normally receive a redirect before any handler returns 404. If your app intentionally uses another fallback, adjust the expectation to match policy. What matters is **never using naive `startsWith("/assets")` prefix checks** that accidentally make `/assets2/**` public.
 
-## 17. Kiểm thử WebFlux với WebTestClient
+## 17. Testing WebFlux with WebTestClient
 
-WebFlux test cần resource handler và security chain tương ứng ở mục 13, với các file fixture tại `classpath:/static/assets/`. Sử dụng `WebTestClient` bind vào application context và áp Spring Security test support.
+The WebFlux tests require the resource handler and security chains from section 13 with fixtures under `classpath:/static/assets/`. Use `WebTestClient` bound to the application context with Spring Security test support.
 
 ```java
 @SpringBootTest
@@ -1017,7 +1017,7 @@ class ReactiveStaticProtectionTest {
 }
 ```
 
-Imports mẫu:
+Sample imports:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -1030,93 +1030,93 @@ import org.springframework.test.web.reactive.server.WebTestClient;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.*;
 ```
 
-Cần WebFlux Test, Spring Security Test, `ReactiveJwtDecoder` phù hợp và resource fixtures. Đây không phải test xác thực JWT signature; muốn kiểm JWT thật, cần integration test decoder/issuer.
+Requires WebFlux Test, Spring Security Test, a matching `ReactiveJwtDecoder`, and resource fixtures. This does not test real JWT signature validation; verify real JWTs with decoder/issuer integration tests.
 
-### 17.1. Cẩn thận với test header trên response 404/403
+### 17.1. Watch Out for Header Assertions on 404/403 Responses
 
-Các WebFilters và exception handlers có thể tạo response trước hoặc sau một số header writers. Nếu test 404 static file thiếu header kỳ vọng, hãy xác định chain đã match và header writer đã tham gia chưa, thay vì sửa authorization chỉ để làm header xuất hiện.
+WebFilters and exception handlers can produce responses before or after certain header writers. If a 404 static file test lacks an expected header, check which chain matched and whether the header writer ran rather than altering authorization just to force the header to appear.
 
-Nếu một test `POST /assets/**` trả 403, cần bảo đảm nó không chỉ bị CSRF từ chối trước `denyAll`. Mẫu đã dùng `csrf()` giúp tách nguyên nhân, nhưng vẫn phải kiểm runtime nếu có filter khác chặn.
+If `POST /assets/**` returns 403, confirm it wasn't stopped purely by CSRF ahead of `denyAll`. The example includes `csrf()` to isolate the cause, though still verify runtime behavior if other filters intercept first.
 
-## 18. Kiểm tra end-to-end: response cuối qua CDN, gateway và HTTPS
+## 18. End-to-End Verification: Final Responses Through CDN, Gateway, and HTTPS
 
-MockMvc và WebTestClient bind-to-context không mô phỏng đầy đủ cache hit, MIME mapping của CDN, TLS termination hoặc browser CSP. Trong staging, kiểm resource thật bằng HTTP client và DevTools.
+Context-bound MockMvc and WebTestClient do not fully simulate cache hits, CDN MIME mappings, TLS termination, or browser CSP enforcement. In staging, verify live resources with an HTTP client and DevTools.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Kiểm response GET đầy đủ mà không tải body ra console:
+# Check full GET response without printing body to console:
 curl -sS -D - -o /dev/null \
   https://app.example.com/assets/app.2c9a51.css
 
-# Kiểm HTML document phục vụ SPA/login:
+# Check HTML document serving SPA/login:
 curl -sS -D - -o /dev/null \
   https://app.example.com/login
 
-# Kiểm resource không tồn tại:
+# Check non-existent resource:
 curl -sS -D - -o /dev/null \
   https://app.example.com/assets/missing.css
 
-# Kiểm font cross-origin:
+# Check cross-origin font:
 curl -i 'https://static.example.com/fonts/app.woff2' \
   -H 'Origin: https://app.example.com' \
   -o /dev/null
 ```
 
-Tên miền và file trong ví dụ chỉ là placeholder. Không coi lệnh là test thành công khi host/asset chưa tồn tại.
+Domains and filenames here are placeholders only. Do not treat commands as passing tests unless the target host/asset actually exists.
 
-**Cẩn trọng:** `curl -I` gửi HEAD, có thể có mapping/chính sách khác GET. Khi cần kiểm security policy cho tải asset thật, dùng GET với `-D - -o /dev/null`. Với response qua CDN, ghi cache status/age để so cache hit và miss; kiểm headers từ **response cuối**.
+**Caution:** `curl -I` sends HEAD, which can have a different mapping or policy than GET. To check security policy on actual asset loads, use GET with `-D - -o /dev/null`. On CDN responses, record cache status/age to compare cache hits vs. misses; always inspect headers on the **final response**.
 
-### 18.1. Checklist browser
+### 18.1. Browser Checklist
 
-Trong DevTools Network của browser:
+In browser DevTools Network:
 
-1. Chọn response **document** như `/login` hoặc `/index.html`; kiểm CSP/Referrer-Policy/frame protection.
-2. Chọn response **CSS/JS**; kiểm status, Content-Type, nosniff, cache-control, ETag/version.
-3. Chọn response **font**; kiểm Origin/CORS và console errors nếu cross-origin.
-4. Quan sát HTTPS/HSTS tại domain công khai, không chỉ HTTP nội bộ.
-5. Kiểm asset với tên phiên bản mới sau deploy và asset cũ còn tồn tại đủ lâu cho HTML/clients đã cache.
-6. Thử CDN cache hit/miss và response 404/403; không mặc định proxy giữ mọi header upstream.
-7. Kiểm header `Set-Cookie` không xuất hiện vô lý trên public static request nếu ứng dụng muốn giảm session/cookie usage.
+1. Select a **document** response such as `/login` or `/index.html`; check CSP, `Referrer-Policy`, and frame protection.
+2. Select **CSS/JS** responses; check status, `Content-Type`, `nosniff`, `Cache-Control`, and `ETag`/version.
+3. Select **font** responses; check Origin/CORS and console errors if cross-origin.
+4. Inspect HTTPS/HSTS on the public domain, not only internal HTTP.
+5. Verify newly versioned assets after deploy and ensure old assets remain available long enough for clients holding cached HTML.
+6. Test CDN cache hits/misses and 404/403 responses; never assume proxies preserve every upstream header.
+7. Confirm `Set-Cookie` does not appear needlessly on public static requests if minimizing session/cookie usage.
 
-### 18.2. CORS, CSP và MIME error thường dễ bị nhầm
+### 18.2. Commonly Confused CORS, CSP, and MIME Errors
 
-Một asset JS không chạy có thể do:
+A JS asset failing to run can stem from:
 
-- 404: đường dẫn build sai hoặc CDN chưa cập nhật.
-- 200 nhưng body là HTML: SPA fallback định tuyến sai.
-- `nosniff` từ chối: Content-Type sai.
-- CSP: document không cho phép script/font source đó.
-- CORS: module script/font từ origin khác không được phép.
-- SRI: bytes không khớp integrity hash.
-- Cache: HTML tham chiếu asset version cũ đã bị xóa.
+- 404: wrong build path or unrefreshed CDN.
+- 200 with HTML body: misrouted SPA fallback.
+- `nosniff` rejection: wrong `Content-Type`.
+- CSP: document disallows that script/font source.
+- CORS: cross-origin module script or font lacks permission.
+- SRI: downloaded bytes do not match integrity hash.
+- Cache: HTML references an old asset version that was deleted.
 
-Mỗi nguyên nhân có cách sửa riêng. **Không tắt CSP/nosniff/CORS hay bypass security chain hàng loạt** để che lỗi đường dẫn/build/deploy.
+Each root cause has its own fix. **Never disable CSP/nosniff/CORS or bypass the security chain wholesale** to cover up path, build, or deployment bugs.
 
-## 19. Chẩn đoán theo symptom và tầng chịu trách nhiệm
+## 19. Diagnosis by Symptom and Owning Layer
 
-| Hiện tượng | Giả thuyết đầu tiên | Cách phân biệt |
+| Symptom | First hypothesis | How to differentiate |
 |---|---|---|
-| `GET /assets/app.css` trả 302 login | Static rule nằm trong chain sai hoặc fallback không permit | Kiểm `@Order`, `securityMatcher`, `requestMatchers` |
-| Static asset 200 nhưng thiếu nosniff | `web.ignoring`/no match chain hoặc edge remove header | So response backend và edge, log filter |
-| CSS bị browser từ chối vì MIME | `Content-Type` sai, body trả HTML error | Network tab, body và resource handler mapping |
-| Login HTML có CSP nhưng script không chạy | CSP chặn inline/CDN source | Browser console, policy và nonce/hash |
-| JS CSS trỏ tới path cũ sau deploy | HTML cache dài hoặc asset cũ bị xóa | Cache-Control/ETag và release asset strategy |
-| Font cross-origin bị chặn | Static host thiếu/khác CORS policy | Origin request, allow-origin response, credentials |
-| Một font request CORS 403 | Filter CORS đã chạy nhưng policy từ chối | Kiểm allowlist và selected chain |
-| HSTS thiếu qua HTTPS proxy | Scheme backend/edge policy sai hoặc URL ignored | Trusted forwarded headers và response edge HTTPS |
-| Public CSS tự tạo session cookie | Handler/middleware khác hoặc chain cấu hình state | Kiểm `Set-Cookie` và session creation logs |
-| Source map bị tải công khai | File đã deploy trong static root | Kiểm build package, publish policy và file contents |
-| `/uploads/file.svg` có thể thực thi active content | User file cùng origin/Content-Type không an toàn | Tách origin, upload scanning/serving headers |
-| `/assets2/private` được permit ngoài ý muốn | Matcher prefix thủ công quá rộng | Test `/assets/**` vs `/assets2/**` |
-| Path encoded bị chặn 400 trước handler | HTTP firewall/container/gateway | Raw path, normalization, logs; đừng nới firewall bừa |
-| Response CDN 404 thiếu CSP | CDN tạo lỗi, backend không được gọi | Kiểm cache status và access logs |
-| Static asset cache private HTML nhầm | Cache policy quá rộng/chung header | Tách static immutable vs HTML/user data |
-| OPTIONS preflight 401 | CORS không xử lý trước authentication | Kiểm CORS source, chain matcher, proxy |
+| `GET /assets/app.css` returns 302 login | Static rule placed in wrong chain or fallback doesn't permit | Check `@Order`, `securityMatcher`, `requestMatchers` |
+| Static asset returns 200 yet lacks nosniff | `web.ignoring`/unmatched chain or edge stripped header | Compare backend vs. edge response and filter logs |
+| Browser rejects CSS due to MIME | Wrong `Content-Type` or body returned HTML error | Inspect Network tab, body, and resource handler mapping |
+| Login HTML has CSP yet scripts fail | CSP blocks inline or CDN source | Inspect browser console, policy, and nonces/hashes |
+| JS/CSS points to old path after deploy | Long HTML cache or old assets deleted | Inspect `Cache-Control`/`ETag` and asset release strategy |
+| Cross-origin font blocked | Static host lacks/mismatches CORS policy | Inspect Origin request, allow-origin response, credentials |
+| Font request gets CORS 403 | CORS filter ran and rejected | Check allowlist and selected chain |
+| HSTS missing via HTTPS proxy | Wrong backend scheme/edge policy or URL ignored | Check trusted forwarded headers and edge HTTPS response |
+| Public CSS creates session cookie | Other handler/middleware or stateful chain config | Check `Set-Cookie` and session creation logs |
+| Source maps publicly downloadable | Files deployed inside static root | Review build packaging, publishing policy, and artifacts |
+| `/uploads/file.svg` can execute active content | User file served on same origin with unsafe `Content-Type` | Isolate origin, scan/serve with safe headers |
+| `/assets2/private` unexpectedly permitted | Overly broad manual prefix matcher | Test `/assets/**` vs. `/assets2/**` |
+| Encoded path blocked with 400 before handler | HTTP firewall/container/gateway | Inspect raw path, normalization, logs; avoid loosening firewall blindly |
+| CDN 404 response lacks CSP | CDN generated error; backend never called | Check cache status and access logs |
+| Static policy caches private HTML by mistake | Cache policy too broad or shared header | Separate immutable static assets from HTML/user data |
+| OPTIONS preflight returns 401 | CORS not handled before authentication | Check CORS source, chain matcher, and proxy |
 
-### 19.1. Log phục vụ điều tra
+### 19.1. Investigation Logging
 
-Ở môi trường dev hoặc staging có kiểm soát:
+In a controlled dev or staging environment:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
@@ -1125,32 +1125,32 @@ logging.level.org.springframework.security=DEBUG
 logging.level.org.springframework.web=INFO
 ```
 
-Các logger cụ thể phụ thuộc framework version. Không bật TRACE lâu dài trong production; log không được chứa secrets, JWT, cookies hoặc token CSRF. Có thể cần log từ resource handler, gateway, CDN và HTTP server để tìm nơi request dừng hoặc header thay đổi.
+Exact loggers depend on framework version. Do not leave TRACE enabled long-term in production; logs must never capture secrets, JWTs, cookies, or CSRF tokens. You may also need logs from the resource handler, gateway, CDN, and HTTP server to pinpoint where requests stop or headers change.
 
-**Lưu ý:** Chỉ bật các log ở mức chi tiết cao trong môi trường điều tra phù hợp, rồi giảm mức log sau khi xác định vấn đề.
+**Note:** Enable verbose logs only in an appropriate diagnostic environment, and dial logging back down once the issue is identified.
 
-### 19.2. Sáu bước tìm đúng nguyên nhân
+### 19.2. Six Steps to Find the True Root Cause
 
-1. Xác định URL **browser gọi** và URL **backend thực nhận**, kèm method/Origin/credentials.
-2. Kiểm resource handler nào phục vụ URL, file từ classpath/file system nào, và có SPA fallback không.
-3. Kiểm security proxy/chain match: `permitAll`, ignore, không match hay bị auth/CSRF/CORS chặn.
-4. Kiểm Content-Type, cache headers và security headers **trước CDN**.
-5. Kiểm response **sau CDN/HTTPS** và browser CSP/CORS/SRI enforcement.
-6. Bổ sung một positive test và một negative test cho path/role/cache/header tương ứng, không chỉ assert HTTP 200.
+1. Identify the URL **requested by the browser** and the URL **received by the backend**, along with method, Origin, and credentials.
+2. Check which resource handler serves the URL, which classpath/filesystem location holds the file, and whether an SPA fallback interferes.
+3. Check security proxy/chain matching: `permitAll`, ignored, unmatched, or stopped by auth/CSRF/CORS.
+4. Inspect `Content-Type`, cache headers, and security headers **before the CDN**.
+5. Inspect the response **after CDN/HTTPS** alongside browser CSP/CORS/SRI enforcement.
+6. Add one positive test and one negative test for the path/role/cache/header in question—never assert only HTTP 200.
 
-## 20. Bài tập thực hành
+## 20. Practice Exercises
 
-### Bài tập A — Tìm đường dẫn static thật
+### Exercise A — Find the Real Static Path
 
-Tạo các file ở `classpath:/static/assets/`, đặt resource handler `/assets/**`. Dùng MockMvc hoặc WebTestClient GET `/assets/demo.css`, kiểm `Content-Type`, nosniff và response body. Sau đó thử `/static/assets/demo.css` và giải thích vì sao URL không mặc nhiên chứa tên thư mục `static`.
+Place files in `classpath:/static/assets/` and configure a `/assets/**` resource handler. Use MockMvc or WebTestClient to GET `/assets/demo.css`, checking `Content-Type`, `nosniff`, and response body. Then request `/static/assets/demo.css` and explain why URLs do not automatically include the `static` directory name.
 
-### Bài tập B — So sánh `permitAll` và `web.ignoring`
+### Exercise B — Compare `permitAll` and `web.ignoring`
 
-Trên Servlet, chạy hai application test contexts: một cho `permitAll("/assets/**")` trong browser chain, một cho `web.ignoring("/assets/**")`. Kiểm các response headers của Spring Security, CSP trên HTML document, log invocation và hiệu quả của CDN/global filters. Nêu vì sao status 200 ở cả hai không chứng minh coverage tương đương.
+On Servlet, run two separate test application contexts: one with `permitAll("/assets/**")` in the browser chain, and one with `web.ignoring("/assets/**")`. Compare Spring Security response headers, CSP on HTML documents, filter invocation logs, and the effect of CDN/global filters. Explain why 200 in both does not mean equivalent coverage.
 
-### Bài tập C — Kiểm path boundary
+### Exercise C — Test Path Boundaries
 
-Viết test cho:
+Write tests for:
 
 ```text
 GET  /assets/app.css
@@ -1161,74 +1161,74 @@ GET  /api/orders
 GET  /login
 ```
 
-Ghi chain, authorization rule và status mong đợi. Test POST với CSRF token hợp lệ để tách `denyAll` khỏi CSRF; test GET `/assets2/private` để phát hiện prefix matcher quá rộng.
+Record the chain, authorization rule, and expected status for each. Test POST with a valid CSRF token to isolate `denyAll` from CSRF; test GET `/assets2/private` to catch overly broad prefix matchers.
 
-### Bài tập D — Cache asset fingerprint và HTML
+### Exercise D — Fingerprinted Asset and HTML Caching
 
-Tạo `app.abc123.js` có content hash, đặt cache dài chỉ cho asset versioned. Giữ `index.html`/`login` revalidate hoặc policy cache ngắn. Mô phỏng deploy phiên bản mới, kiểm HTML mới trỏ đúng asset và không yêu cầu xóa asset cũ ngay khi clients có thể đang cache HTML trước đó.
+Create a content-hashed `app.abc123.js` and apply long caching only to versioned assets. Keep `index.html`/`login` revalidating or on short cache lifetimes. Simulate deploying a new release, verifying new HTML references the new asset while avoiding immediate deletion of old assets needed by clients holding cached HTML.
 
-### Bài tập E — Font CDN và CORS
+### Exercise E — Font CDN and CORS
 
-Đặt `/fonts/app.woff2` trên static host riêng, tải từ app origin. Kiểm request có Origin, response allow-origin và `Vary` thích hợp. Không bật credentials nếu không cần. Nếu bật CSP `font-src 'self'` trên app document, cập nhật CSP để cho phép font CDN theo chính sách thực; giải thích CORS và CSP phải đồng bộ nhưng không thay nhau.
+Host `/fonts/app.woff2` on a separate static host and load it from the app origin. Verify the Origin request header, `Access-Control-Allow-Origin` response, and appropriate `Vary`. Keep credentials off if unnecessary. If the app document enforces CSP `font-src 'self'`, update CSP to permit the font CDN per policy; explain why CORS and CSP must align yet do not replace each other.
 
-### Bài tập F — MIME và `nosniff`
+### Exercise F — MIME and `nosniff`
 
-Cố ý cấu hình server trả `text/html` cho một URL `*.js` không tồn tại để tái hiện lỗi SPA fallback. Quan sát browser chặn script hoặc báo MIME error. Sửa routing/file URL và Content-Type đúng, **không** tắt `nosniff`.
+Deliberately configure the server to return `text/html` for a non-existent `*.js` URL to reproduce an SPA fallback bug. Observe the browser blocking the script or reporting a MIME error. Fix routing/file URLs and `Content-Type` properly—**never** disable `nosniff`.
 
-### Bài tập G — Upload file không tin cậy
+### Exercise G — Untrusted File Uploads
 
-Thiết kế hai namespace:
+Design two namespaces:
 
 ```text
-/assets/**    → build assets đáng tin cậy, public, cache theo fingerprint
-/uploads/**   → file user-uploaded, content type + quyền + storage riêng
+/assets/**    → trusted build assets, public, fingerprint-cached
+/uploads/**   → user-uploaded files, separate content type + permissions + storage
 ```
 
-Viết checklist phòng path traversal, XSS từ HTML/SVG, content sniffing, file size, virus scan nếu cần, signed download và cookie-less separate origin. Giải thích vì sao không gộp tất cả dưới `permitAll("/assets/**")`.
+Write a checklist covering path traversal, HTML/SVG XSS, content sniffing, file sizes, virus scanning if required, signed downloads, and a separate cookieless origin. Explain why everything must not be lumped under `permitAll("/assets/**")`.
 
-### Bài tập H — Kiểm CDN cache hit/miss
+### Exercise H — Verify CDN Cache Hits and Misses
 
-Trong staging, kiểm một asset khi cache miss và khi cache hit. So Content-Type, Cache-Control, nosniff, HSTS, CORS nếu liên quan và CSP trên HTML document. Xác định lớp nào là “owner” của mỗi header, và bằng chứng nào cho thấy Spring Security không chạy khi CDN tự phục vụ response.
+In staging, inspect an asset on both a cache miss and a cache hit. Compare `Content-Type`, `Cache-Control`, `nosniff`, HSTS, CORS if applicable, and CSP on the HTML document. Identify the "owner" of each header and what evidence shows Spring Security did not run when the CDN served the hit directly.
 
-## 21. Câu hỏi tự kiểm
+## 21. Self-Check Questions
 
-**1. Thư mục `src/main/resources/static/assets/` có buộc URL phải bắt đầu `/static/assets/` không?**  
-Không. URL do resource handler/static path pattern quyết định; thông thường file dưới `static/assets` được truy cập qua `/assets/...`.
+**1. Does putting files in `src/main/resources/static/assets/` force URLs to start with `/static/assets/`?**  
+No. URLs are determined by the resource handler/static path pattern; typically files under `static/assets` are served at `/assets/...`.
 
-**2. `permitAll("/assets/**")` có vô hiệu hóa security headers không?**  
-Không. Nó cho phép tại authorization; header writer của chain vẫn có thể chạy.
+**2. Does `permitAll("/assets/**")` disable security headers?**  
+No. It permits access at authorization; the chain's header writer can still run.
 
-**3. Vì sao `web.ignoring("/assets/**")` khác `permitAll`?**  
-Vì ignore loại request khỏi security filters của chain; không còn tự nhận CSP/HSTS/nosniff từ các writer của chain.
+**3. Why does `web.ignoring("/assets/**")` differ from `permitAll`?**  
+Because ignoring excludes requests from the chain's security filters, losing CSP/HSTS/nosniff written by that chain's writers.
 
-**4. CSP trên file CSS có quyết định script trong trang HTML được chạy không?**  
-Thông thường CSP của **HTML document** quyết định các subresources của document. CSP header trên response CSS riêng không thay chính sách của document.
+**4. Does CSP on a CSS file control which scripts can run in an HTML page?**  
+Normally the **HTML document's** CSP governs the document's subresources. A CSP header on a standalone CSS response does not replace the document's policy.
 
-**5. Khi `nosniff` chặn JavaScript do MIME sai, nên làm gì?**  
-Sửa Content-Type hoặc URL/resource routing để trả đúng JS, không tắt nosniff tùy tiện.
+**5. What should you do when `nosniff` blocks JavaScript due to a wrong MIME type?**  
+Fix the `Content-Type` or URL/resource routing to serve valid JS rather than turning off `nosniff`.
 
-**6. Static CSS/JS có content hash nên cache giống HTML login không?**  
-Không. Fingerprinted immutable asset có thể cache dài; HTML có thể cần revalidate và tài liệu riêng tư cần policy nghiêm ngặt hơn.
+**6. Should content-hashed static CSS/JS use the same caching rules as login HTML?**  
+No. Fingerprinted immutable assets can be cached long-term; HTML often needs revalidation, and private documents require stricter policies.
 
-**7. CORS có bảo vệ quyền truy cập tài liệu private trên static CDN không?**  
-Không. CORS là browser cross-origin policy; cần authentication/authorization hoặc signed URLs phù hợp cho tài liệu riêng tư.
+**7. Does CORS protect access to private documents on a static CDN?**  
+No. CORS is a browser cross-origin policy; private documents require authentication/authorization or signed URLs.
 
-**8. HSTS của backend có luôn xuất hiện khi TLS kết thúc ở proxy không?**  
-Không. Phụ thuộc scheme được truyền tin cậy và cấu hình tại backend/edge; browser chỉ tin HSTS qua HTTPS hợp lệ.
+**8. Does backend HSTS always appear when TLS terminates at a proxy?**  
+No. It depends on trusted scheme forwarding and backend/edge configuration; browsers honor HSTS only over valid HTTPS.
 
-**9. Có an toàn khi phục vụ file SVG/HTML upload cùng origin với ứng dụng đã login không?**  
-Có thể không. Cần kiểm loại file, content isolation, headers, origin/cookie scope và quyền truy cập; file active không nên mặc định được public như build assets.
+**9. Is it safe to serve user-uploaded SVG/HTML files on the same origin as a logged-in application?**  
+Often not. You need file validation, content isolation, safe headers, origin/cookie separation, and authorization; active files must not be published like build assets by default.
 
-**10. Vì sao 404 static file vẫn có security headers?**  
-Vì request có thể đã đi qua chain và được `permitAll` trước khi resource handler trả 404. Status và header không đồng nghĩa với việc file tồn tại.
+**10. Why can a 404 static file response still carry security headers?**  
+Because the request traversed the chain and passed `permitAll` before the resource handler returned 404. Headers and status do not guarantee the file exists.
 
-## 22. Ghi nhớ kiến trúc
+## 22. Architectural Takeaways
 
-- **Static resource là HTTP endpoint**, không phải vùng miễn trừ toàn bộ bảo mật. Đường dẫn URL, resource handler, security matcher và CDN đều có phạm vi riêng.
-- **Public cho anonymous nên ưu tiên `permitAll()` trong chain phù hợp**, thay vì `web.ignoring()` hoặc để URL ngoài chain khi vẫn cần Spring Security headers/CORS/CSRF/firewall semantics.
-- **CSP ưu tiên kiểm trên HTML document; `nosniff` đòi MIME đúng; HSTS đòi HTTPS hợp lệ.** Không đồng nhất các header này hoặc xem sự hiện diện của chúng là bằng chứng authorization đúng.
-- **Cache dài chỉ dành cho nội dung immutable/versioned**, không áp máy móc cho HTML có token/session, dữ liệu riêng tư hay runtime config.
-- **CORS cho static cần đúng origin và loại resource**, nhất là font/module script/CDN; CORS không biến tài nguyên public thành private.
-- **User-uploaded files cần tách khỏi trusted build assets** và có storage/content-type/authorization/origin policy phù hợp; không phó mặc cho `permitAll`.
-- **Servlet và WebFlux có API resource handler/security chain khác nhau**, nhưng đều cần test request được chọn vào chain, headers trên response và đường đi qua gateway/CDN.
-- **Đánh giá bằng HTTP thực và negative tests**: 200/404, GET/HEAD/POST, `/assets/**` vs `/assets2/**`, HTTPS, CSP/CORS/MIME, cache hit/miss và file không tin cậy.
+- **Static resources are HTTP endpoints**, not security-exempt zones. URLs, resource handlers, security matchers, and CDNs each have distinct scopes.
+- **For anonymous public access, prefer `permitAll()` inside an appropriate chain** rather than `web.ignoring()` or leaving URLs unmatched whenever Spring Security headers/CORS/CSRF/firewall semantics matter.
+- **Verify CSP primarily on HTML documents; `nosniff` requires accurate MIME types; HSTS requires valid HTTPS.** Do not conflate these headers or treat their presence as proof of authorization.
+- **Long-term caching belongs only on immutable/versioned content**, never mechanically applied to token/session HTML, private data, or mutable runtime configs.
+- **Static CORS must match real origins and resource types**, especially for fonts, module scripts, and CDNs; CORS never turns public resources into private ones.
+- **Separate user-uploaded files from trusted build assets** with proper storage, content-type, authorization, and origin isolation—never rely on `permitAll`.
+- **Servlet and WebFlux use different resource-handler and security-chain APIs**, yet both require verifying chain selection, response headers, and gateway/CDN paths.
+- **Evaluate with real HTTP and negative tests**: 200/404, GET/HEAD/POST, `/assets/**` vs. `/assets2/**`, HTTPS, CSP/CORS/MIME, cache hits/misses, and untrusted files.

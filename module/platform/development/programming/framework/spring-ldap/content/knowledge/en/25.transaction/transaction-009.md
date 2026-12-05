@@ -1,118 +1,118 @@
-# Kiểm thử lỗi giữa chuỗi bind, modify và delete trong Spring LDAP
+# Testing Failures Mid-Chain Across Bind, Modify, and Delete in Spring LDAP
 
-Một quy trình làm việc với thư mục LDAP đôi khi gồm nhiều thao tác liên tiếp: tạo một entry, cập nhật thuộc tính, rồi xóa entry hoặc tài nguyên tạm. Nếu một thao tác ở giữa thất bại, liệu các thay đổi trước đó có tự quay về trạng thái ban đầu? Trong **Spring LDAP**, câu trả lời mặc định là **không**. Mỗi yêu cầu LDAP có kết quả riêng; một chuỗi lời gọi `LdapTemplate` thông thường không tự trở thành transaction nguyên tử trên toàn bộ chuỗi.
+A directory workflow sometimes consists of multiple consecutive operations: creating an entry, updating attributes, and then deleting the entry or temporary resource. If an operation in the middle fails, do the earlier changes automatically revert to their initial state? In **Spring LDAP**, the default answer is **no**. Each LDAP request has its own outcome; a standard sequence of `LdapTemplate` calls does not automatically become an atomic transaction across the whole chain.
 
-Ví dụ, ứng dụng thử tạo tài khoản tạm `uid=tx-demo-01`, đổi `description` từ `created` sang `updated` rồi xóa tài khoản. Nếu bước xóa bị từ chối do ACL, entry có thể **vẫn tồn tại với giá trị đã cập nhật**. Nếu đường truyền đứt sau khi server xử lý lệnh xóa nhưng trước khi client nhận phản hồi, ứng dụng thậm chí không biết chắc thao tác đã được áp dụng chưa.
+For example, an application tries to create a temporary account `uid=tx-demo-01`, change `description` from `created` to `updated`, and then delete the account. If the delete step is rejected due to an ACL, the entry may **still exist with the updated value**. If the network drops after the server processes the delete command but before the client receives the response, the application does not even know for sure whether the operation was applied.
 
-Bài học thuộc chương **Transaction** của module **SPRING_LDAP**. Chúng ta sẽ xây một chuỗi thao tác có thể kiểm thử, chèn lỗi có kiểm soát, đối chiếu trạng thái thực trong directory sau từng lỗi và xác định khi nào cần xử lý bù, idempotency hoặc cơ chế transaction do server hỗ trợ.
+This lesson belongs to the **Transaction** chapter of the **SPRING_LDAP** module. We will build a testable sequence of operations, inject controlled failures, verify the actual state in the directory after each failure, and determine when compensation, idempotency, or a server-supported transaction mechanism is required.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `bind` để **tạo entry** trong `LdapTemplate` với **LDAP Bind** để xác thực kết nối.
-2. Xác định ranh giới nguyên tử của một yêu cầu LDAP và giới hạn của chuỗi `bind → modify → delete`.
-3. Lập bảng trạng thái mong đợi khi lỗi xảy ra trước, trong hoặc sau từng thao tác.
-4. Viết bài kiểm thử tích hợp với LDAP thử nghiệm, JUnit và cách chèn lỗi có kiểm soát.
-5. Phân biệt lỗi thực sự được server trả về với tình huống **timeout/mất phản hồi** không rõ trạng thái.
-6. Đánh giá khi nào có thể thử **compensating transaction**, xác minh điều kiện rollback và thiết kế retry an toàn.
-7. Áp dụng nguyên tắc quyền tối thiểu, LDAPS/StartTLS, dữ liệu test riêng và cleanup có kiểm soát.
+1. Distinguish `bind` for **creating an entry** in `LdapTemplate` from an **LDAP Bind** for authenticating a connection.
+2. Identify the atomicity boundary of a single LDAP request and the limits of a `bind → modify → delete` chain.
+3. Build an expected state matrix when errors occur before, during, or after each operation.
+4. Write integration tests with a test LDAP server, JUnit, and controlled fault injection.
+5. Distinguish explicit server-returned errors from **timeout/lost-response** scenarios with unknown state.
+6. Evaluate when a **compensating transaction** can be attempted, verify rollback conditions, and design safe retries.
+7. Apply least-privilege principles, LDAPS/StartTLS, isolated test data, and controlled cleanup.
 
-## 2. Làm rõ từ “bind” trước khi kiểm thử
+## 2. Clarifying the Word "Bind" Before Testing
 
-Trong Spring LDAP, hai thao tác mang chữ **bind** nhưng ý nghĩa hoàn toàn khác nhau:
+In Spring LDAP, two operations carry the word **bind** with completely different meanings:
 
-| API hoặc thao tác | Ý nghĩa | Có làm thay đổi entry? |
+| API or Operation | Meaning | Does It Modify an Entry? |
 |---|---|---|
-| `LdapTemplate.bind(dn, object, attributes)` | **Tạo/bind một entry mới** vào LDAP tree theo DN | Có, tạo entry nếu server chấp nhận |
-| LDAP **Bind Request** / `ContextSource.getContext(principal, password)` | Xác thực danh tính trên kết nối LDAP | Không phải thao tác tạo entry |
-| `LdapTemplate.modifyAttributes(...)` | Cập nhật thuộc tính entry | Có |
-| `LdapTemplate.unbind(dn)` | **Xóa entry** theo DN | Có, xóa entry nếu server chấp nhận |
+| `LdapTemplate.bind(dn, object, attributes)` | **Create/bind a new entry** in the LDAP tree at DN | Yes, creates the entry if the server accepts it |
+| LDAP **Bind Request** / `ContextSource.getContext(principal, password)` | Authenticate identity on the LDAP connection | Not an entry creation operation |
+| `LdapTemplate.modifyAttributes(...)` | Update entry attributes | Yes |
+| `LdapTemplate.unbind(dn)` | **Delete entry** at DN | Yes, deletes the entry if the server accepts it |
 
-Trong chuỗi **bind → modify → delete** thuộc chương Transaction, `bind` thường được hiểu là **tạo entry bằng `LdapTemplate.bind(...)`**, còn `delete` tương ứng với `LdapTemplate.unbind(...)`. Bài sẽ sử dụng nghĩa này cho thao tác dữ liệu.
+In the **bind → modify → delete** chain of the Transaction chapter, `bind` usually means **creating an entry with `LdapTemplate.bind(...)`**, and `delete` corresponds to `LdapTemplate.unbind(...)`. This lesson uses that meaning for data operations.
 
-Một ứng dụng có thể phải **LDAP Bind để xác thực** trước khi được phép thực hiện chuỗi ba thao tác nói trên. LDAP Bind xác thực chỉ quyết định danh tính của context và quyền ACL; nó **không tự nằm trong transaction tạo/sửa/xóa entry**. Mật khẩu dùng để bind dịch vụ là credential nhạy cảm và phải được bảo vệ bằng TLS.
+An application may have to perform an **LDAP Bind for authentication** before it is permitted to execute the three-operation chain above. An authenticating LDAP Bind only establishes the context's identity and ACL permissions; it **is not part of any entry creation/update/deletion transaction**. Service bind passwords are sensitive credentials and must be protected with TLS.
 
-## 3. Tính nguyên tử ở mức LDAP khác transaction nhiều bước
+## 3. LDAP-Level Atomicity Differs from Multi-Step Transactions
 
-LDAP server xử lý từng thao tác như Add, Modify và Delete riêng biệt. Trong một **Modify Request**, danh sách sửa đổi thuộc tính phải được server áp dụng như một đơn vị nguyên tử theo giao thức LDAP: nếu một thay đổi trong request không hợp lệ, server không được để request đó chỉ áp dụng một phần. Nhưng **tính nguyên tử của một Modify Request không kéo dài tới Add hoặc Delete ở các request khác**.
+An LDAP server handles individual operations like Add, Modify, and Delete separately. Within a single **Modify Request**, the list of attribute modifications must be applied by the server as one atomic unit per the LDAP protocol: if one change in the request is invalid, the server must not leave that request partially applied. However, **the atomicity of one Modify Request does not extend to Add or Delete in other requests**.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Spring LDAP
-    participant Dir as LDAP server
+    participant App as Spring LDAP Application
+    participant Dir as LDAP Server
     App->>Dir: Add entry (LdapTemplate.bind)
     Dir-->>App: Success
     App->>Dir: Modify entry (modifyAttributes)
     Dir-->>App: Success
     App->>Dir: Delete entry (LdapTemplate.unbind)
     Dir-->>App: insufficientAccessRights
-    Note over App,Dir: Không có transaction chung mặc định
-    App->>Dir: Read entry để xác minh hậu trạng thái
-    Dir-->>App: Entry vẫn tồn tại và đã được modify
+    Note over App,Dir: No default shared transaction
+    App->>Dir: Read entry to verify post-state
+    Dir-->>App: Entry still exists and was modified
 ~~~
 
-Nếu không cấu hình cơ chế transaction/bù nào khác, chuỗi này có thể đi qua các trạng thái:
+Without any other transaction/compensation mechanism configured, this sequence can pass through these states:
 
-| Mốc xử lý | Trạng thái entry `uid=tx-demo-01` |
+| Processing Milestone | State of Entry `uid=tx-demo-01` |
 |---|---|
-| Trước khi chạy | Chưa tồn tại |
-| Sau `LdapTemplate.bind(...)` thành công | Tồn tại với `description=created` |
-| Sau `modifyAttributes(...)` thành công | Tồn tại với `description=updated` |
-| Sau `LdapTemplate.unbind(...)` thành công | Không còn tồn tại |
-| Delete thất bại sau hai bước đầu thành công | **Vẫn tồn tại**, thường với `description=updated` |
+| Before running | Does not exist |
+| After `LdapTemplate.bind(...)` succeeds | Exists with `description=created` |
+| After `modifyAttributes(...)` succeeds | Exists with `description=updated` |
+| After `LdapTemplate.unbind(...)` succeeds | No longer exists |
+| Delete fails after first two steps succeed | **Still exists**, usually with `description=updated` |
 
-**Không nên gọi toàn bộ ba bước là atomic chỉ vì Java chạy chúng trong một method.** Dùng `@Transactional` cũng không tự bảo đảm các thao tác LDAP được rollback nếu không có transaction manager và cấu hình phù hợp cho LDAP.
+**Do not call all three steps atomic merely because Java runs them in one method.** Using `@Transactional` also does not automatically ensure LDAP operations roll back without an appropriate transaction manager and configuration for LDAP.
 
-## 4. Ma trận lỗi theo từng vị trí trong chuỗi
+## 4. Failure Matrix by Position in the Chain
 
-Trước khi viết test, cần thống nhất **trạng thái hậu điều kiện** cho mỗi điểm lỗi. Bảng sau mô tả hành vi thường thấy khi **không có cơ chế transaction/compensation cho chuỗi**.
+Before writing tests, agree on the **postcondition state** for each failure point. The following table describes typical behavior when **there is no transaction/compensation mechanism for the chain**.
 
-| Điểm xảy ra lỗi | Các thao tác chắc chắn đã thành công | Hậu trạng thái cần kiểm tra | Loại lỗi minh họa |
+| Failure Point | Operations Guaranteed to Have Succeeded | Post-State to Verify | Illustrative Error Types |
 |---|---|---|---|
-| Không tạo được connection hoặc service bind xác thực thất bại | Chưa có | Không có entry mới | TLS, DNS, credential service |
-| `bind` tạo entry bị từ chối | Chưa có | Entry mới không được tạo | Thiếu quyền Add, DN trùng |
-| Lỗi được chèn **sau Add** và trước Modify | Add | Entry tồn tại, còn `description=created` | Exception kiểm thử |
-| Modify bị server từ chối | Add | Entry thường vẫn tồn tại với giá trị trước Modify | Thiếu quyền Modify, schema invalid |
-| Lỗi được chèn **sau Modify** và trước Delete | Add, Modify | Entry tồn tại với `description=updated` | Exception kiểm thử |
-| Delete bị server từ chối | Add, Modify | Entry vẫn tồn tại với giá trị đã cập nhật | ACL Delete, entry có child |
-| Delete thành công và phản hồi đến client | Add, Modify, Delete | Entry không còn tồn tại | Không lỗi |
-| Mất kết nối/timeout khi chờ phản hồi Delete | Add và Modify đã được xác nhận; Delete chưa rõ | **Phải đọc lại/đối soát**, không đoán | Read timeout, network reset |
-| Lỗi lúc chạy thao tác bù | Một số bước đã xảy ra | Có thể tồn tại trạng thái **bù dở dang** | Mất kết nối, ACL hoặc xung đột dữ liệu |
+| Failed to open connection or service bind authentication failed | None | No new entry | TLS, DNS, service credentials |
+| Entry-creating `bind` rejected | None | New entry not created | Missing Add permission, duplicate DN |
+| Fault injected **after Add** and before Modify | Add | Entry exists with `description=created` | Test exception |
+| Modify rejected by server | Add | Entry usually still exists with pre-Modify value | Missing Modify permission, invalid schema |
+| Fault injected **after Modify** and before Delete | Add, Modify | Entry exists with `description=updated` | Test exception |
+| Delete rejected by server | Add, Modify | Entry still exists with updated value | Delete ACL, entry has children |
+| Delete succeeds and response reaches client | Add, Modify, Delete | Entry no longer exists | No error |
+| Connection drop/timeout waiting for Delete response | Add and Modify confirmed; Delete unknown | **Must re-read/reconcile**, do not guess | Read timeout, network reset |
+| Error while running compensating action | Some steps already occurred | May leave **partially compensated** state | Connection loss, ACL, or data conflict |
 
-Với lỗi trả về rõ ràng từ server, có thể dựa vào kết quả thao tác đó để xác định thất bại. Với timeout hoặc mất phản hồi, **client không luôn biết server đã xử lý yêu cầu hay chưa**. Retry mù quáng đặc biệt nguy hiểm nếu thao tác không idempotent hoặc có tiến trình khác cùng sửa entry.
+For explicit errors returned by the server, you can rely on that operation's result to confirm failure. For timeouts or lost responses, **the client does not always know whether the server processed the request**. Blind retries are especially dangerous if the operation is non-idempotent or another process is concurrently editing the entry.
 
-## 5. Chuẩn bị môi trường test đúng ranh giới an toàn
+## 5. Preparing a Test Environment with Safe Boundaries
 
-### 5.1. Cây LDAP và quyền cho tài khoản thử nghiệm
+### 5.1. LDAP Tree and Permissions for the Test Account
 
-Môi trường tích hợp nên dùng LDAP container/embedded directory hoặc máy chủ staging được phép thao tác. Ví dụ:
+An integration environment should use an LDAP container/embedded directory or a staging server authorized for testing. For example:
 
 ~~~text
 dc=example,dc=org
 ├── ou=tx-tests
-│   └── uid=tx-demo-01           # entry do test tạo, ban đầu chưa tồn tại
+│   └── uid=tx-demo-01           # entry created by test, initially absent
 └── ou=system
-    └── cn=svc-tx-test          # service account dành riêng cho test
+    └── cn=svc-tx-test          # dedicated service account for tests
 ~~~
 
-Tài khoản `cn=svc-tx-test,ou=system,dc=example,dc=org` chỉ nên có quyền đọc, tạo, sửa, xóa entry **trong `ou=tx-tests`**, không có quyền đối với OU sản xuất hay thuộc tính mật khẩu của người dùng thực.
+The account `cn=svc-tx-test,ou=system,dc=example,dc=org` should only have permissions to read, create, modify, and delete entries **inside `ou=tx-tests`**, with no permissions on production OUs or real users' password attributes.
 
-Các nguyên tắc dựng test:
+Principles for setting up tests:
 
-1. Mỗi test tạo DN mới với định danh ngẫu nhiên hoặc namespace riêng, tránh đụng dữ liệu của test chạy song song.
-2. Test có quyền delete **chỉ entry do test tạo**, và có cleanup trong `finally`/`@AfterEach` để không để lại dữ liệu.
-3. Với ca lỗi ACL, dùng tài khoản test có quyền khác biệt trên **nhánh thử nghiệm**, không chỉnh ACL production.
-4. Kết nối LDAP qua **LDAPS hoặc StartTLS** và xác minh CA/hostname, kể cả khi kiểm thử trên staging.
-5. Log ID ca thử, DN thử nghiệm, tên bước và mã lỗi vừa đủ; **không log mật khẩu**, thông tin xác thực hoặc giá trị nhạy cảm.
-6. Nếu dùng server embedded, xác nhận nó mô phỏng được ACL, schema, timeout và cách xử lý thực tế cần kiểm chứng; không suy từ test in-memory rằng production cũng có hành vi giống vậy.
+1. Each test creates a new DN with a random identifier or dedicated namespace to avoid colliding with parallel tests.
+2. Tests have delete permission **only on entries created by the test**, and run cleanup in `finally`/`@AfterEach` so no stray data remains.
+3. For ACL failure cases, use a test account with different permissions on the **test branch**, never alter production ACLs.
+4. Connect to LDAP via **LDAPS or StartTLS** with CA/hostname verification, even when testing on staging.
+5. Log just enough detail: test case ID, test DN, step name, and error code; **never log passwords**, authentication credentials, or sensitive values.
+6. If using an embedded server, confirm it accurately models the ACLs, schemas, timeouts, and real handling you need to verify; do not assume from an in-memory test that production behaves identically.
 
-### 5.2. Cấu hình Spring Boot minh họa
+### 5.2. Illustrative Spring Boot Configuration
 
-Giả định ứng dụng dùng Spring LDAP, `LdapTemplate` được inject qua auto-configuration:
+Assume the application uses Spring LDAP and `LdapTemplate` is injected via auto-configuration:
 
 ~~~yaml
-# application-ldap-it.yml — chỉ dùng cho integration test có quyền ghi
+# application-ldap-it.yml — only for integration tests with write access
 spring:
   ldap:
     urls: ${LDAP_TEST_URL:ldaps://ldap-test.example.org:636}
@@ -121,21 +121,21 @@ spring:
     password: ${LDAP_TEST_BIND_PASSWORD}
 ~~~
 
-Các biến môi trường ví dụ trỏ tới LDAP test:
+Example environment variables pointing to the test LDAP:
 
 ~~~text
 LDAP_TEST_URL=ldaps://ldap-test.example.org:636
 LDAP_TEST_BIND_DN=cn=svc-tx-test,ou=system,dc=example,dc=org
-LDAP_TEST_BIND_PASSWORD=(cấp từ secret manager)
+LDAP_TEST_BIND_PASSWORD=(provided from secret manager)
 ~~~
 
-Đây là **cấu hình thử nghiệm**, không phải cấu hình chạy trên LDAP thật. Dùng truststore phù hợp, giới hạn network access, timeout và số lượng kết nối; không hạ cấp sang kết nối không mã hóa để làm test vượt qua lỗi TLS.
+This is a **test configuration**, not a configuration for running against real production LDAP. Use an appropriate truststore, restrict network access, timeouts, and connection counts; never downgrade to unencrypted connections just to make a test pass TLS errors.
 
-## 6. Tạo chuỗi thao tác với `LdapTemplate`
+## 6. Building the Operation Chain with `LdapTemplate`
 
-Ví dụ dưới đây dùng **một entry test** để trạng thái sau từng bước dễ quan sát. Chuỗi tạo → sửa → xóa cùng một entry là **bài tập kiểm thử tính nguyên tử và lỗi**, không phải một workflow nghiệp vụ tối ưu; trong thực tế các bước có thể tác động đến nhiều DN khác nhau.
+The example below uses **a single test entry** so the state after each step is easy to observe. The create → modify → delete sequence on the same entry is **an exercise for testing atomicity and failures**, not an optimal business workflow; in practice, steps often touch different DNs.
 
-### 6.1. Lớp thực hành có điểm chèn lỗi xác định
+### 6.1. Practice Class with Deterministic Fault Injection Points
 
 ~~~java
 import javax.naming.Name;
@@ -148,7 +148,7 @@ import javax.naming.directory.ModificationItem;
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-// Chỉ dùng trong test fixture để nghiên cứu trạng thái từng bước.
+// Used only in test fixtures to inspect step-by-step state.
 public class LdapChainExercise {
 
     public enum StopAfter {
@@ -190,13 +190,13 @@ public class LdapChainExercise {
         attributes.put("sn", "Demo");
         attributes.put("description", "created");
 
-        // Bước 1 — tạo entry (bind ở đây KHÔNG phải login).
+        // Step 1 — create entry (bind here is NOT login).
         ldapTemplate.bind(dn, null, attributes);
         if (stopAfter == StopAfter.AFTER_CREATE) {
             throw new InjectedFailure("create");
         }
 
-        // Bước 2 — cập nhật thuộc tính của cùng entry.
+        // Step 2 — update attribute of the same entry.
         ldapTemplate.modifyAttributes(dn, new ModificationItem[] {
             new ModificationItem(
                 DirContext.REPLACE_ATTRIBUTE,
@@ -207,40 +207,40 @@ public class LdapChainExercise {
             throw new InjectedFailure("modify");
         }
 
-        // Bước 3 — xóa entry test.
+        // Step 3 — delete the test entry.
         ldapTemplate.unbind(dn);
     }
 }
 ~~~
 
-**Giải thích kỹ thuật:**
+**Technical explanation:**
 
-- `dnFor` dựng DN tương đối với base `spring.ldap.base`: `uid=<uid>,ou=tx-tests,dc=example,dc=org`. Dùng `LdapNameBuilder` để escape thành phần DN đúng cú pháp, không nối giá trị user vào DN bằng chuỗi.
-- `LdapTemplate.bind(...)` tạo entry với object class và thuộc tính cần thiết. `inetOrgPerson` có các yêu cầu schema như `cn` và `sn`; dữ liệu test phải tuân thủ schema của server.
-- `modifyAttributes(...)` thực hiện một LDAP Modify Request, ở đây thay `description` bằng `updated`.
-- `unbind(...)` xóa entry; test không bao giờ gọi nó với DN ngoài OU `tx-tests`.
-- `StopAfter` tạo lỗi **ngay sau khi server đã trả thành công** ở bước chỉ định. Đây là một cách thử có tính quyết định trạng thái, không giả vờ là đã mô phỏng đúng mọi kiểu network failure.
+- `dnFor` constructs a DN relative to `spring.ldap.base`: `uid=<uid>,ou=tx-tests,dc=example,dc=org`. Use `LdapNameBuilder` to escape DN components with proper syntax rather than string-concatenating user values into a DN.
+- `LdapTemplate.bind(...)` creates the entry with the required object classes and attributes. `inetOrgPerson` has schema requirements such as `cn` and `sn`; test data must conform to the server's schema.
+- `modifyAttributes(...)` executes one LDAP Modify Request, here replacing `description` with `updated`.
+- `unbind(...)` deletes the entry; the test never calls it with a DN outside the `tx-tests` OU.
+- `StopAfter` raises an error **immediately after the server has returned success** for the specified step. This is a deterministic way to test state, without pretending to model every kind of network failure.
 
-> **Phân biệt cách chèn lỗi:** `AFTER_MODIFY` mô phỏng sự gián đoạn *trước khi gửi Delete*, vì vậy test xác nhận trạng thái “Add và Modify đã thành công, Delete chưa chạy”. Để kiểm thử **Delete bị server từ chối thật**, cần dùng ACL/schema/entry con trong directory thử nghiệm hoặc một adapter có khả năng trả lỗi tại chính lời gọi Delete.
+> **Distinguishing fault injection methods:** `AFTER_MODIFY` simulates an interruption *before sending Delete*, so the test verifies the state "Add and Modify succeeded, Delete has not run." To test **Delete actually rejected by the server**, use ACLs/schemas/child entries in the test directory or an adapter capable of returning an error on the Delete call itself.
 
-### 6.2. Luồng thành công
+### 6.2. Success Flow
 
-Khi gọi:
+When calling:
 
 ~~~java
 LdapChainExercise exercise = new LdapChainExercise(ldapTemplate);
 exercise.run("tx-demo-01", LdapChainExercise.StopAfter.NONE);
 ~~~
 
-Kết quả cuối cùng: entry `uid=tx-demo-01,ou=tx-tests,dc=example,dc=org` **không còn tồn tại**. Tuy nhiên, đã có ba thao tác ghi được gửi đến server. Không nên dùng “không còn entry” để suy luận rằng không có thay đổi trung gian hoặc không có request ghi nào được thực hiện.
+Final result: entry `uid=tx-demo-01,ou=tx-tests,dc=example,dc=org` **no longer exists**. However, three write operations were sent to the server. Never use "entry no longer exists" to infer that no intermediate changes occurred or no write requests were executed.
 
-## 7. Kiểm thử tích hợp bằng JUnit: chứng minh trạng thái dở dang
+## 7. Integration Testing with JUnit: Proving Intermediate State
 
-Một bài test tích hợp dùng LDAP server thật trong môi trường test sẽ giúp phát hiện hành vi kết nối, schema và lỗi directory mà mock `LdapTemplate` không mô phỏng hết.
+An integration test against a real test LDAP server uncovers connection behavior, schema rules, and directory errors that mocking `LdapTemplate` cannot fully simulate.
 
-### 7.1. Test kết thúc sau Modify
+### 7.1. Test Stopping After Modify
 
-Giả định Spring Boot test profile `ldap-it` đã cấu hình `LdapTemplate` trỏ tới directory test và chỉ chạy trên môi trường được phép:
+Assume the Spring Boot test profile `ldap-it` configures `LdapTemplate` against the test directory and runs only in authorized environments:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -287,194 +287,194 @@ class LdapChainIntegrationTest {
 
             assertThat(description).isEqualTo("updated");
         } finally {
-            // Cleanup chỉ nhắm tới DN vừa tạo cho test này.
+            // Cleanup targets only the DN created for this test.
             try {
                 ldapTemplate.unbind(dn);
             } catch (NameNotFoundException ignored) {
-                // Nếu bước tạo đã thất bại, không có gì để dọn.
+                // If creation failed, there is nothing to clean up.
             }
         }
     }
 }
 ~~~
 
-Kết quả mong đợi: test ném `InjectedFailure`, nhưng lookup sau đó vẫn đọc được `description=updated`. Điều này chứng minh **một exception Java không tự rollback các LDAP request đã được server chấp nhận**.
+Expected result: the test throws `InjectedFailure`, yet the subsequent lookup still reads `description=updated`. This proves **a Java exception does not automatically roll back LDAP requests already accepted by the server**.
 
-Không chạy test này với tài khoản có quyền ghi directory production. Nếu quyền LDAP test không cho xóa hoặc dữ liệu có child, cleanup phải dùng cơ chế/fixture dành riêng và báo rõ dữ liệu còn lại thay vì dùng quyền admin rộng để ép xóa.
+Never run this test with an account that has write permissions to a production directory. If the test LDAP permissions disallow deletion or data has children, cleanup must use a dedicated mechanism/fixture and clearly report remaining data rather than using broad admin privileges to force-delete.
 
-### 7.2. Những test cần bổ sung
+### 7.2. Additional Tests to Add
 
-Không nhất thiết sao chép cả lớp JUnit cho từng trường hợp; có thể tái sử dụng fixture trên để kiểm tra:
+You do not need to duplicate the entire JUnit class for each case; reuse the fixture above to verify:
 
-| Ca kiểm thử | Cách tạo tình huống | Assertion quan trọng |
+| Test Case | How to Set Up Scenario | Key Assertion |
 |---|---|---|
-| **Happy path** | `StopAfter.NONE` | Entry bị xóa sau cùng; không còn trong directory |
-| Lỗi sau Create | `StopAfter.AFTER_CREATE` | Entry tồn tại với `description=created`; chưa chạy Modify/Delete |
-| Lỗi sau Modify | `StopAfter.AFTER_MODIFY` | Entry tồn tại với `description=updated`; chưa chạy Delete |
-| Create bị từ chối | Bind DN không có quyền Add hoặc DN trùng | Không ghi đè entry cũ; lỗi được phân loại |
-| Modify bị từ chối | Service account chỉ có quyền Add, không có quyền Modify | Entry đã tạo vẫn tồn tại, chưa bị thay thuộc tính |
-| Delete bị từ chối | ACL deny Delete cho entry do test tạo | Entry vẫn tồn tại với giá trị đã cập nhật |
-| Delete của entry có child | Dựng child entry hợp lệ, gọi Delete parent theo policy server | Lỗi `notAllowedOnNonLeaf` nếu server không cho xóa non-leaf |
-| Server timeout sau gửi Delete | Proxy test làm mất phản hồi theo kịch bản kiểm soát | Đọc lại entry để xác định hậu trạng thái; không đoán |
-| Schema invalid ở Modify | Sửa thuộc tính vi phạm schema trong test directory | Modify Request không được áp dụng dở dang |
-| Lỗi ở cleanup | Chặn Delete trong nhánh cleanup có kiểm soát | Test báo rõ DN và trạng thái tồn dư, không che lỗi gốc |
+| **Happy path** | `StopAfter.NONE` | Entry deleted at the end; no longer in directory |
+| Error after Create | `StopAfter.AFTER_CREATE` | Entry exists with `description=created`; Modify/Delete did not run |
+| Error after Modify | `StopAfter.AFTER_MODIFY` | Entry exists with `description=updated`; Delete did not run |
+| Create rejected | Bind DN lacks Add permission or duplicate DN | Existing entry not overwritten; error properly classified |
+| Modify rejected | Service account has Add permission only, no Modify permission | Created entry still exists, attributes unchanged |
+| Delete rejected | ACL denies Delete on test-created entry | Entry still exists with updated value |
+| Delete on entry with children | Build valid child entry, call Delete on parent per server policy | `notAllowedOnNonLeaf` error if server forbids non-leaf deletion |
+| Server timeout after sending Delete | Test proxy drops response in a controlled scenario | Re-read entry to determine post-state; do not guess |
+| Invalid schema on Modify | Modify an attribute violating schema in test directory | Modify Request is not partially applied |
+| Error in cleanup | Block Delete in a controlled cleanup branch | Test clearly reports DN and leftover state without masking original error |
 
-**Test không chỉ assert exception.** Với chuỗi thao tác có side effect, phải **đọc lại directory** qua lookup/search để khẳng định postcondition. Nếu chỉ kiểm tra một exception đã xuất hiện, test vẫn có thể PASS dù entry đang ở trạng thái sai hoặc có dữ liệu tồn dư.
+**Tests must not assert only exceptions.** For operation chains with side effects, **re-read the directory** via lookup/search to assert postconditions. If a test checks only that an exception occurred, it can still PASS even when the entry sits in an invalid state or leaves stray data behind.
 
-## 8. Gây lỗi thật ở Modify/Delete bằng ACL và schema
+## 8. Triggering Real Modify/Delete Failures with ACLs and Schemas
 
-Fault injection tại boundary rất hữu ích, nhưng chỉ nó chưa đủ để kiểm chứng server từ chối request. Hãy bổ sung test có **directory thật hoặc mô phỏng tương thích**, áp dụng quyền trong phạm vi test:
+Fault injection at boundaries is useful, yet by itself insufficient to verify server-side request rejection. Add tests with a **real directory or compatible emulator** enforcing test-scoped permissions:
 
-### 8.1. Modify thất bại do thiếu quyền
+### 8.1. Modify Failing Due to Missing Permissions
 
-1. Dùng một service account được phép **Add** entry trong `ou=tx-tests` nhưng không có quyền **Modify** thuộc tính mục tiêu.
-2. Tạo entry với `description=created`.
-3. Gửi `modifyAttributes(...)` thay `description=updated`.
-4. Xác nhận LDAP trả lỗi quyền phù hợp (ví dụ `insufficientAccessRights`, tùy server/ACL).
-5. Đọc lại entry bằng tài khoản kiểm thử có quyền phù hợp; khẳng định `description` chưa bị đổi.
-6. Dọn entry bằng tài khoản cleanup được ủy quyền.
+1. Use a service account allowed to **Add** entries in `ou=tx-tests` without permission to **Modify** the target attribute.
+2. Create an entry with `description=created`.
+3. Send `modifyAttributes(...)` to set `description=updated`.
+4. Confirm LDAP returns the appropriate permission error (such as `insufficientAccessRights`, depending on server/ACLs).
+5. Re-read the entry using a test account with read permissions; confirm `description` was not changed.
+6. Clean up the entry using an authorized cleanup account.
 
-### 8.2. Delete thất bại do ACL
+### 8.2. Delete Failing Due to ACLs
 
-1. Dùng danh tính có quyền Add/Modify nhưng bị chặn Delete đối với entry test.
-2. Tạo và cập nhật entry thành công.
-3. Thử `LdapTemplate.unbind(dn)`.
-4. Xác nhận Delete bị server từ chối.
-5. Đọc lại `description=updated`, khẳng định hai bước trước vẫn hiện hữu.
-6. Dọn bằng cơ chế cleanup tách biệt, không vô tình cấp cho workflow production quyền xóa quá rộng.
+1. Use an identity with Add/Modify permissions that is blocked from Delete on test entries.
+2. Create and update the entry successfully.
+3. Attempt `LdapTemplate.unbind(dn)`.
+4. Confirm Delete is rejected by the server.
+5. Re-read `description=updated`, confirming the first two steps remain present.
+6. Clean up via a separate cleanup mechanism, avoiding accidentally granting overly broad delete permissions to the production workflow.
 
-Nếu server tự ẩn entry hoặc trả một mã khác vì chính sách ACL, test cần ghi rõ **mã LDAP, danh tính bind, OU và kết quả đọc lại** thay vì cố chuẩn hóa mọi lỗi thành một exception duy nhất.
+If the server hides the entry or returns a different code due to ACL policy, the test must record **the LDAP result code, bind identity, OU, and re-read result** rather than forcing all errors into a single generic exception.
 
-### 8.3. Modify chứa nhiều thay đổi trong một request
+### 8.3. Modify Containing Multiple Changes in One Request
 
-Để kiểm tra tính nguyên tử **bên trong một Modify Request**, tạo một request có ít nhất hai thay đổi: một hợp lệ và một vi phạm schema. Kết quả cần là request **không áp dụng nửa chừng**. Sau đó xác minh bằng cách đọc lại **cả hai thuộc tính**.
+To test atomicity **within a single Modify Request**, build a request with at least two changes: one valid and one violating the schema. The result must be that the request **is not partially applied**. Verify afterward by re-reading **both attributes**.
 
-Đừng nhầm với bài test chuỗi ba request: server có thể áp dụng một Modify Request nguyên tử nhưng vẫn để nguyên kết quả của Add từ trước khi Modify thất bại.
+Do not confuse this with testing the three-request chain: a server can apply one Modify Request atomically while still preserving the earlier Add when Modify fails.
 
-## 9. Transaction trong Spring LDAP: những giới hạn phải hiểu
+## 9. Transactions in Spring LDAP: Limitations You Must Understand
 
-### 9.1. “Gọi `@Transactional` là mọi bước đều rollback” — sai
+### 9.1. "Calling `@Transactional` Rolls Back Everything" — False
 
-`@Transactional` chỉ có ý nghĩa khi thao tác được thực thi dưới **transaction manager thích hợp** và loại tài nguyên có cơ chế transaction tương ứng. Dùng `DataSourceTransactionManager` cho cơ sở dữ liệu quan hệ không tự làm Add/Modify/Delete trong LDAP rollback.
+`@Transactional` only has effect when operations execute under an **appropriate transaction manager** and the resource type supports a matching transaction mechanism. Using `DataSourceTransactionManager` for a relational database does not automatically roll back LDAP Add/Modify/Delete calls.
 
-Với LDAP, cần phân biệt ba tình huống:
+For LDAP, distinguish three situations:
 
-| Cơ chế | Bản chất | Điều không nên giả định |
+| Mechanism | Nature | What Must Not Be Assumed |
 |---|---|---|
-| Các lời gọi `LdapTemplate` thông thường | Mỗi request LDAP hoạt động riêng | Không có rollback toàn chuỗi mặc định |
-| **Compensating transaction** của Spring LDAP (nếu phiên bản/cấu hình hỗ trợ) | Ghi nhận trạng thái và gọi thao tác **bù ngược** khi rollback | Không phải transaction nguyên tử của LDAP server; compensation có thể thất bại |
-| **LDAP Transactions Extended Operation** (RFC 5805) | Extension transaction phía server **nếu server triển khai và cho phép** | Không phải tính năng mặc định của mọi LDAP server hoặc tự động được mọi cấu hình Spring LDAP sử dụng |
+| Standard `LdapTemplate` calls | Each LDAP request acts independently | No default chain-wide rollback |
+| Spring LDAP **compensating transaction** (if supported by version/config) | Records state and invokes **reverse compensating** operations on rollback | Not an LDAP server atomic transaction; compensation can fail |
+| **LDAP Transactions Extended Operation** (RFC 5805) | Server-side transaction extension **if implemented and permitted by server** | Not a default feature of every LDAP server or automatically used by every Spring LDAP configuration |
 
-Trong Spring LDAP, tài liệu về **compensating transaction support** mô tả cơ chế thực hiện các thay đổi bù tương ứng; các lớp/API cụ thể phải đối chiếu phiên bản đang sử dụng. Một transaction bù có thể thử xóa entry vừa tạo hoặc khôi phục thuộc tính đã sửa, nhưng còn phụ thuộc vào ACL, dữ liệu cũ, kết nối, thứ tự thao tác và các thay đổi đồng thời.
+In Spring LDAP, documentation on **compensating transaction support** describes how corresponding compensating changes are executed; exact classes/APIs must be checked against your version in use. A compensating transaction may attempt to delete a newly created entry or restore modified attributes, yet still depends on ACLs, prior data, connectivity, operation ordering, and concurrent changes.
 
-**Không được tuyên bố “rollback thành công” chỉ vì framework gọi một callback rollback.** Phải xác minh trạng thái thật của directory và giám sát trường hợp thao tác bù thất bại.
+**Never declare "rollback succeeded" just because the framework invoked a rollback callback.** You must verify actual directory state and monitor cases where compensating operations fail.
 
-### 9.2. Bù ngược khi một bước thất bại
+### 9.2. Compensating in Reverse When a Step Fails
 
-Ví dụ workflow nghiệp vụ thật có thể là **tạo một entry A → sửa entry B → xóa một entry C**. Nếu bước cuối thất bại, ứng dụng có thể cần:
+A real business workflow might be **create entry A → modify entry B → delete entry C**. If the last step fails, the application may need to:
 
-1. Khôi phục **đúng trạng thái trước đó của B**, dựa trên snapshot có kiểm soát phiên bản.
-2. Xóa entry A nếu A thực sự do workflow đó tạo và chưa bị tiến trình khác thay đổi.
-3. Chỉ thử khôi phục C nếu C thực sự đã bị xóa và ứng dụng có dữ liệu đầy đủ, quyền phù hợp để phục hồi.
-4. Ghi nhận những thao tác bù không thành công để xử lý thủ công hoặc bằng job đối soát.
+1. Restore **B's exact prior state**, based on a version-checked snapshot.
+2. Delete entry A only if A was genuinely created by that workflow and has not been altered by another process.
+3. Attempt to restore C only if C was actually deleted and the application has complete data and sufficient permissions to restore it.
+4. Record failed compensating operations for manual handling or reconciliation jobs.
 
-Đây là dạng **saga/compensation** theo nghiệp vụ. Cần định nghĩa sự phụ thuộc và dữ liệu nào được phép đảo ngược; việc “đổi thuộc tính về giá trị cũ” có thể ghi đè cập nhật của tiến trình khác nếu không kiểm tra trạng thái.
+This is a business-level **saga/compensation** pattern. You must define dependencies and which data may be reversed; "reverting an attribute to its old value" can overwrite updates from another process if state is not checked.
 
-Trong bài tập tạo → sửa → xóa **cùng một entry**, trạng thái mong đợi sau thành công là “không tồn tại”. Nếu Delete bị từ chối mà nghiệp vụ muốn hoàn tác toàn bộ, một hành động bù có thể là xóa entry do chính workflow vừa tạo **nhưng yêu cầu Delete đang bị từ chối**, nên bù kiểu này cũng có thể thất bại. Vì thế phải thiết kế **đối soát và phục hồi sau lỗi**, thay vì giả định luôn có bước đảo ngược khả thi.
+In the exercise of creating → modifying → deleting **the same entry**, the expected state after success is "absent." If Delete is rejected and the workflow wants to undo everything, a compensating action would be deleting the entry just created by the workflow—**yet Delete is the very request being rejected**, so this style of compensation can fail too. That is why you must design **reconciliation and post-failure recovery**, instead of assuming a feasible undo step always exists.
 
-### 9.3. Timeout và yêu cầu chưa rõ kết quả
+### 9.3. Timeouts and Requests with Unknown Outcomes
 
-Một lỗi quan trọng:
+An important failure mode:
 
 ~~~text
-Ứng dụng            LDAP server
+Application          LDAP Server
    |  Delete request    |
    |------------------->|
-   |                    | Entry đã được xóa
-   |   (mất response)   X
+   |                    | Entry was deleted
+   |   (lost response)  X
    |       TIMEOUT      |
 ~~~
 
-Nếu ứng dụng retry Delete, server có thể báo `noSuchObject` vì entry đã bị xóa ở lần trước. Trong trường hợp đó, thông báo lỗi mới **không tự chứng minh lần Delete ban đầu thất bại**.
+If the application retries Delete, the server may report `noSuchObject` because the entry was already deleted in the first attempt. In that case, the new error message **does not prove the original Delete failed**.
 
-Chiến lược xử lý phụ thuộc hậu điều kiện nghiệp vụ: nếu mục tiêu là “entry không còn tồn tại”, một lookup có quyền phù hợp xác nhận không có entry có thể hoàn thành bước đối soát. Tuy nhiên phải chắc chắn rằng **DN đúng, quyền search đủ và không có tiến trình khác tái tạo entry với DN đó**; lý tưởng là dùng định danh bất biến/marker của workflow.
+The handling strategy depends on the business postcondition: if the goal is "the entry no longer exists," an appropriately authorized lookup confirming the entry is absent can satisfy reconciliation. However, you must be certain **the DN is exact, search permissions are sufficient, and no other process recreated an entry at that DN**; ideally use an immutable workflow identifier/marker.
 
-## 10. Retry, idempotency và xử lý cạnh tranh
+## 10. Retries, Idempotency, and Concurrency Handling
 
-| Thao tác | Retry mù quáng có thể gặp | Cách thiết kế an toàn hơn |
+| Operation | What Blind Retries Can Hit | Safer Design |
 |---|---|---|
-| **Create (`bind`)** | Entry đã tồn tại, hoặc entry cùng DN đã được tiến trình khác tạo | Kiểm tra owner/marker, khóa nghiệp vụ hoặc idempotency key; không ghi đè tùy tiện |
-| **Modify** | Thao tác lặp thay giá trị; có thể ghi đè cập nhật đồng thời | Đọc trạng thái/phiên bản, so sánh điều kiện hoặc dùng cơ chế đồng bộ phù hợp server |
-| **Delete (`unbind`)** | `noSuchObject` sau khi Delete trước đã thành công | Đối soát hậu điều kiện và identity trước khi coi là thành công |
-| **Compensation** | Xóa/khôi phục sai entry hoặc sai phiên bản | Gắn operation ID, xác minh snapshot và kiểm soát đồng thời |
+| **Create (`bind`)** | Entry already exists, or an entry at the same DN was created by another process | Check owner/marker, business lock, or idempotency key; never overwrite blindly |
+| **Modify** | Repeated operations shift values or overwrite concurrent updates | Read state/version, compare conditions, or use server-appropriate sync mechanisms |
+| **Delete (`unbind`)** | `noSuchObject` after an earlier Delete succeeded | Reconcile postconditions and identity before treating as success |
+| **Compensation** | Deleting/restoring the wrong entry or wrong version | Attach operation ID, verify snapshots, and control concurrency |
 
-Một giải pháp tổng quát là gán **operation ID** riêng cho workflow và lưu trạng thái xử lý trong một nguồn tin cậy (có thể là database nghiệp vụ). Khi retry:
+A general solution is assigning a dedicated **operation ID** to the workflow and storing processing state in a trusted store (such as the business database). When retrying:
 
-1. Đọc trạng thái của operation trước.
-2. Đối soát trạng thái LDAP hiện tại với hậu điều kiện đã biết.
-3. Chỉ tiếp tục hoặc bù những bước còn cần thực hiện.
-4. Ghi nhận bước hoàn thành bằng cơ chế idempotency phù hợp.
-5. Cảnh báo nếu trạng thái mâu thuẫn hoặc không thể xác minh chắc chắn.
+1. Read the prior operation status first.
+2. Reconcile current LDAP state with known postconditions.
+3. Only resume or compensate steps that still need execution.
+4. Record completed steps with an appropriate idempotency mechanism.
+5. Alert if state is contradictory or cannot be verified with certainty.
 
-Nếu ứng dụng vừa ghi cơ sở dữ liệu vừa sửa LDAP, **transaction của JDBC/JPA không tự bao trùm LDAP**. Cần xem xét mô hình outbox, sự kiện đáng tin cậy, saga hoặc reconciler theo yêu cầu nhất quán của nghiệp vụ.
+If the application writes to both a database and LDAP, **JDBC/JPA transactions do not automatically encompass LDAP**. Evaluate outbox, reliable events, saga, or reconciler patterns according to business consistency requirements.
 
-## 11. Tiêu chí kiểm thử bảo mật và vận hành
+## 11. Security and Operational Testing Criteria
 
-Các kiểm thử lỗi còn phải kiểm tra tính an toàn của hệ thống:
+Failure tests must also verify system safety:
 
-- **Authentication:** service bind và user bind là thao tác xác thực kết nối, không được nhầm với `LdapTemplate.bind` tạo entry.
-- **Authorization:** service account chỉ có quyền trên OU test, không thể Add/Modify/Delete entry thật ngoài vùng này.
-- **TLS:** LDAPS hoặc StartTLS được xác minh certificate/hostname; lỗi TLS phải dừng quy trình trước khi gửi credential.
-- **Pooling:** context LDAP có danh tính đúng, không lẫn kết nối đã bind của user vào pool service account.
-- **Logging:** không ghi mật khẩu, hash, secret; có operation ID, DN test, bước thất bại, loại exception và correlation ID đủ cho đối soát.
-- **Timeout:** phải có giới hạn thời gian hợp lý và phân biệt lỗi không chắc hậu trạng thái với lỗi server từ chối dứt khoát.
-- **Cleanup:** test dọn dữ liệu trong phạm vi được cấp; lỗi cleanup được báo cáo để xử lý, không che mất lỗi kiểm thử chính.
-- **Không có quyền mặc định rộng:** không chạy integration test ghi trên production hoặc bằng tài khoản admin toàn thư mục.
+- **Authentication:** service bind and user bind are connection authentication operations, never to be confused with `LdapTemplate.bind` entry creation.
+- **Authorization:** the service account only has permissions inside the test OU and cannot Add/Modify/Delete real entries outside that scope.
+- **TLS:** LDAPS or StartTLS verifies certificates/hostnames; TLS errors must halt the flow before sending credentials.
+- **Pooling:** LDAP contexts carry the right identity; user-bound connections must never leak into the service account pool.
+- **Logging:** never log passwords, hashes, or secrets; include operation ID, test DN, failed step, exception type, and correlation ID for reconciliation.
+- **Timeouts:** enforce reasonable timeouts and distinguish uncertain post-state errors from definitive server rejections.
+- **Cleanup:** tests clean up data within their granted scope; cleanup failures are reported for handling without hiding the primary test error.
+- **No broad default privileges:** never run write integration tests against production or using a directory-wide admin account.
 
-### 11.1. Bảng nghiệm thu dành cho bài kiểm thử
+### 11.1. Acceptance Matrix for the Test Suite
 
-| Tiêu chí | Bằng chứng cần thu | PASS khi |
+| Criterion | Evidence to Collect | PASS When |
 |---|---|---|
-| Happy path | Log ba bước và lookup cuối | Entry không còn tồn tại |
-| Lỗi sau Create | Exception và lookup thuộc tính | Entry còn với giá trị ban đầu |
-| Lỗi sau Modify | Exception và lookup thuộc tính | Entry còn với giá trị đã sửa |
-| Modify bị từ chối thật | Mã lỗi LDAP + lookup | Trạng thái Create vẫn còn, Modify không được áp dụng |
-| Delete bị từ chối thật | Mã lỗi LDAP + lookup | Entry còn tồn tại sau Modify |
-| Mất phản hồi Delete | Log proxy test và đối soát | Không retry mù; kết quả được kiểm chứng |
-| Compensation được bật | Log thao tác bù và readback | Trạng thái được phục hồi theo chính sách hoặc ghi rõ phần thất bại |
-| Quyền và TLS | Kiểm thử ACL, chứng chỉ, hostname | Không vượt OU test, không gửi mật khẩu plaintext |
-| Cleanup | Danh sách DN do test tạo | Không còn entry rác hoặc có báo cáo tồn dư cụ thể |
+| Happy path | Log of three steps and final lookup | Entry no longer exists |
+| Error after Create | Exception and attribute lookup | Entry remains with initial value |
+| Error after Modify | Exception and attribute lookup | Entry remains with modified value |
+| Modify truly rejected | LDAP result code + lookup | Create state remains, Modify was not applied |
+| Delete truly rejected | LDAP result code + lookup | Entry still exists after Modify |
+| Lost Delete response | Proxy test logs and reconciliation | No blind retry; result verified |
+| Compensation enabled | Compensating action logs and readback | State restored per policy or failure portion clearly logged |
+| Permissions and TLS | ACL, certificate, and hostname tests | Cannot escape test OU, no plaintext passwords sent |
+| Cleanup | List of test-created DNs | No stray entries left or specific leftover report produced |
 
-## 12. Câu hỏi và bài tập tự kiểm tra
+## 12. Self-Check Questions and Exercises
 
-### Bài tập
+### Exercises
 
-1. Tạo một OU `ou=tx-tests` trên directory thử nghiệm; cấp quyền Add/Modify/Delete riêng cho tài khoản test.
-2. Chạy `LdapChainExercise` với `StopAfter.NONE`; xác nhận entry không còn tồn tại.
-3. Chạy với `AFTER_CREATE` và `AFTER_MODIFY`; sau từng lỗi đọc lại entry để ghi trạng thái.
-4. Tạo một danh tính thử nghiệm được phép Add/Modify nhưng **không** được Delete; chứng minh Delete bị từ chối thật và entry đã sửa vẫn còn.
-5. Dùng fault proxy tại staging để cắt phản hồi Delete; quan sát trạng thái không xác định và xây bước đối soát.
-6. Thiết kế một operation ID và mô tả hành vi retry nếu lần Delete trước đã thành công nhưng response bị mất.
+1. Create an `ou=tx-tests` OU on a test directory; grant Add/Modify/Delete permissions specifically to a test account.
+2. Run `LdapChainExercise` with `StopAfter.NONE`; verify the entry no longer exists.
+3. Run with `AFTER_CREATE` and `AFTER_MODIFY`; after each failure, re-read the entry to record its state.
+4. Create a test identity permitted to Add/Modify yet **denied** Delete; prove Delete is truly rejected and the modified entry remains.
+5. Use a fault proxy in staging to drop the Delete response; observe the indeterminate state and implement a reconciliation step.
+6. Design an operation ID and describe retry behavior if the previous Delete succeeded while the response was lost.
 
-### Câu hỏi
+### Questions
 
-1. `LdapTemplate.bind(...)` khác LDAP Bind Request xác thực ở điểm nào?
-2. Nếu Add thành công, Modify bị từ chối, liệu entry vừa tạo có tự biến mất không?
-3. Tính nguyên tử của một LDAP Modify Request có bảo đảm nguyên tử cho cả Add và Delete trước/sau nó không?
-4. Vì sao `@Transactional` với JDBC transaction manager không tự rollback thao tác LDAP?
-5. Sau timeout khi gọi Delete, có thể kết luận entry chắc chắn vẫn tồn tại không?
-6. Vì sao test chèn lỗi sau Modify chưa phải bằng chứng rằng LDAP server từ chối Delete?
-7. Khi làm compensating transaction, tại sao chỉ ghi log “rollback attempted” chưa đủ để xác nhận dữ liệu đã phục hồi?
+1. How does `LdapTemplate.bind(...)` differ from an authenticating LDAP Bind Request?
+2. If Add succeeds and Modify is rejected, does the newly created entry automatically disappear?
+3. Does the atomicity of one LDAP Modify Request guarantee atomicity across preceding/following Add and Delete requests?
+4. Why does `@Transactional` with a JDBC transaction manager not automatically roll back LDAP operations?
+5. After a timeout calling Delete, can you conclude the entry definitely still exists?
+6. Why is a test that injects an error after Modify not proof that the LDAP server rejects Delete?
+7. When implementing compensating transactions, why is logging "rollback attempted" insufficient to confirm data was restored?
 
-**Gợi ý trả lời:** (1) API `bind` của `LdapTemplate` tạo entry; LDAP Bind Request xác thực kết nối. (2) Không, Add đã được server chấp nhận; cần đối soát hoặc cơ chế bù. (3) Không, mỗi request có ranh giới riêng. (4) LDAP là tài nguyên khác và cần cơ chế transaction thích hợp. (5) Không; có thể server đã xóa nhưng response bị mất. (6) Test đó chỉ chứng minh Delete chưa được gọi, cần test server trả lỗi Delete thật. (7) Cần readback hậu trạng thái và xử lý lỗi khi thao tác bù không thành công.
+**Answer hints:** (1) `LdapTemplate.bind` creates an entry; an LDAP Bind Request authenticates a connection. (2) No, Add was already accepted by the server; reconciliation or compensation is needed. (3) No, each request has its own boundary. (4) LDAP is a separate resource and needs an appropriate transaction mechanism. (5) No; the server may have deleted it while the response was lost. (6) That test only proves Delete was not called; you need a test where the server returns a real Delete error. (7) You need post-state readback and error handling when compensating operations fail.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP)](https://www.rfc-editor.org/rfc/rfc4511): Add, Modify, Delete, Bind và quy tắc xử lý từng thao tác.
-- [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805): LDAP Transactions Extended Operation tùy chọn phía server.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `ContextSource` và hỗ trợ transaction/compensation theo phiên bản.
-- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional`, `PlatformTransactionManager` và phạm vi quản lý transaction.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP)](https://www.rfc-editor.org/rfc/rfc4511): Add, Modify, Delete, Bind, and per-operation processing rules.
+- [RFC 5805 — Lightweight Directory Access Protocol (LDAP) Transactions](https://www.rfc-editor.org/rfc/rfc5805): optional server-side LDAP Transactions Extended Operation.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, `ContextSource`, and version-specific transaction/compensation support.
+- [Spring Framework — Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html): `@Transactional`, `PlatformTransactionManager`, and transaction management scope.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử lỗi giữa **`LdapTemplate.bind → modifyAttributes → unbind`** phải tập trung vào **trạng thái thật của directory sau mỗi bước**, vì chuỗi LDAP thông thường không có rollback nguyên tử mặc định. Hãy phân biệt bind tạo entry với bind xác thực, chèn lỗi có kiểm soát để kiểm chứng từng boundary, bổ sung ca server từ chối Modify/Delete và ca timeout mất phản hồi. Nếu nghiệp vụ yêu cầu nhất quán nhiều bước, cần thiết kế compensating transaction hoặc cơ chế transaction phù hợp với server, kết hợp idempotency, đối soát và kiểm thử việc phục hồi thực tế.
+Testing failures midway through **`LdapTemplate.bind → modifyAttributes → unbind`** must focus on **the actual directory state after each step**, because standard LDAP chains have no default atomic rollback. Distinguish entry-creating bind from authenticating bind, inject controlled faults to verify each boundary, and add cases where the server rejects Modify/Delete or drops responses on timeout. If a workflow requires multi-step consistency, design compensating transactions or a server-compatible transaction mechanism paired with idempotency, reconciliation, and testing of real recovery.

@@ -1,55 +1,55 @@
-# Kiểm thử độ trễ cập nhật chỉ mục bằng tình huống có kiểm soát
+# Testing Index Update Latency with Controlled Scenarios
 
-## 1. Tại sao cần một phép thử riêng cho độ trễ chỉ mục?
+## 1. Why Do We Need a Dedicated Test for Index Latency?
 
-Trong ứng dụng **Spring Data Couchbase**, lệnh ghi một document có thể được xác nhận thành công trước khi **Global Secondary Index (GSI)** dùng cho truy vấn SQL++ bắt kịp mutation đó. Vì vậy, ngay sau khi lưu một Order:
+In a **Spring Data Couchbase** application, a document write can be acknowledged as successful before the **Global Secondary Index (GSI)** used for SQL++ queries catches up with that mutation. Therefore, right after saving an Order:
 
 ~~~java
 OrderDocument saved = orderRepository.save(newOrder);
 
-// Đường KV theo metadata key.
+// KV path by metadata key.
 OrderDocument detail = orderRepository.findById(saved.getId())
         .orElseThrow();
 
-// Đường SQL++ theo field JSON, thường cần index.
+// SQL++ path by JSON field, usually requires an index.
 List<OrderDocument> history =
         orderRepository.findByCustomerId(saved.getCustomerId());
 ~~~
 
-`detail` và `history` không được bảo đảm có cùng **thời điểm nhìn thấy thay đổi** nếu SQL++ chưa yêu cầu index đủ mới. Dù vậy, một bài kiểm thử viết kiểu “ghi xong, truy vấn NOT_BOUNDED phải không thấy row” là **sai về logic**: index có thể đã cập nhật rất nhanh; một cơ chế cho phép đọc stale **không bắt buộc** nó phải stale.
+`detail` and `history` are not guaranteed to share the same **time of visibility** if SQL++ has not requested a sufficiently fresh index. Even so, a test written as "after writing, a `NOT_BOUNDED` query must not see the row" is **logically flawed**: the index may have updated very quickly; a mechanism permitting stale reads **does not force** reads to be stale.
 
-Bài học thuộc chương **Tính nhất quán** của module **SPRING_DATA_COUCHBASE**. Kiến thức liên quan trực tiếp đến document mapping, Repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, index, TTL, CAS, giao dịch, reactive API, hiệu năng và vận hành.
+This lesson belongs to the **Consistency** chapter of the **SPRING_DATA_COUCHBASE** module. The material connects directly to document mapping, Repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, indexes, TTL, CAS, transactions, reactive APIs, performance, and operations.
 
-Chúng ta sẽ thiết kế **hai loại phép thử độc lập**:
+We will design **two independent kinds of tests**:
 
-1. **Correctness test (deterministic theo hợp đồng):** Sau khi write được ACK, query `REQUEST_PLUS` hoặc `consistentWith(MutationState)` thành công phải phản ánh mutation trong phạm vi query/index hỗ trợ, nếu document vẫn thỏa bộ lọc và không có thay đổi cạnh tranh.
-2. **Latency observation (phép đo có kiểm soát):** Dưới workload, lấy mẫu SQL++ `NOT_BOUNDED` sau mutation để ước lượng *thời điểm client lần đầu quan sát được thay đổi*, đồng thời thu metric Index/Query Service. Đây **không** phải một phép assert rằng lag phải xảy ra.
+1. **Correctness test (deterministic per contract):** After a write is ACKed, a successful `REQUEST_PLUS` or `consistentWith(MutationState)` query must reflect the mutation within the supported query/index scope, provided the document still matches filters and no competing changes occurred.
+2. **Latency observation (controlled measurement):** Under workload, sample `NOT_BOUNDED` SQL++ after the mutation to estimate *when the client first observes the change*, while collecting Index/Query Service metrics. This is **not** an assertion that lag must happen.
 
-**Kết quả học tập:** Bạn sẽ biết dựng môi trường thử, chọn dữ liệu/secondary index, viết Java SDK/JUnit test, thiết kế polling có giới hạn, phân biệt đo quan sát và độ trễ nội bộ thực, đọc biểu đồ p95/p99, tránh nhiễu bởi cache hoặc `LIMIT`, lập báo cáo và đưa kết luận kỹ thuật đúng phạm vi.
+**Learning outcomes:** You will know how to set up a test environment, choose test data and secondary indexes, write Java SDK/JUnit tests, design bounded polling, distinguish client-observed latency from true internal lag, read p95/p99 charts, avoid interference from caches or `LIMIT`, write reports, and draw technically scoped conclusions.
 
-## 2. Trước khi đo: phát biểu giả thuyết đúng
+## 2. Before Measuring: Stating the Right Hypotheses
 
-Một phép thử có ý nghĩa cần phân biệt **bảo đảm sản phẩm** với **hiện tượng được phép xảy ra**.
+A meaningful test separates **product guarantees** from **phenomena permitted to occur**.
 
-| Giả thuyết/câu hỏi | Có thể dùng assert cứng? | Giải thích |
+| Hypothesis / question | Can we use a hard assert? | Explanation |
 | --- | --- | --- |
-| KV get theo key thấy document vừa insert được ACK trên active path | Có, nếu không có delete/update cạnh tranh và cùng keyspace | Không cần secondary index |
-| SQL++ `REQUEST_PLUS` sau ACK thấy document phù hợp filter | Có, với index online, query thành công và dữ liệu ổn định | Yêu cầu index đạt mốc request trước scan |
-| SQL++ `consistentWith(state)` thấy mutation đã cung cấp | Có, khi có token hợp lệ và query đúng | Yêu cầu index đạt mốc mutation được nêu |
-| SQL++ `NOT_BOUNDED` *phải* không thấy document ngay | **Không** | Nó có thể nhìn thấy mutation nếu index đã kịp |
-| REQUEST_PLUS *luôn* chậm hơn NOT_BOUNDED X ms | **Không** | Phụ thuộc index lag, query plan, cluster và tải |
-| Sau một lần sleep 100 ms thì index chắc chắn đã cập nhật | **Không** | Không có bảo đảm thời gian cố định |
-| Kết quả query thiếu row đồng nghĩa index lag | **Không** | Có thể do filter, sort, LIMIT, keyspace, cache, quyền |
-| Một bài benchmark cho số liệu chung của mọi cluster | **Không** | Chỉ đại diện cấu hình và workload đã đo |
+| KV get by key sees a newly ACKed insert on the active path | Yes, absent competing deletes/updates and in the same keyspace | Does not require a secondary index |
+| SQL++ `REQUEST_PLUS` after ACK sees a document matching filters | Yes, with online index, succeeding query, and stable data | Requires index to reach request bound before scanning |
+| SQL++ `consistentWith(state)` sees supplied mutations | Yes, with valid tokens and proper query | Requires index to reach specified mutation bounds |
+| SQL++ `NOT_BOUNDED` *must* miss the document immediately | **No** | It can see the mutation if the index caught up |
+| `REQUEST_PLUS` is *always* slower than `NOT_BOUNDED` by X ms | **No** | Depends on index lag, query plan, cluster, and load |
+| After sleeping 100 ms the index has definitely updated | **No** | There is no fixed time guarantee |
+| Missing row in query result means index lag | **No** | Could be filter, sort, `LIMIT`, keyspace, cache, or permissions |
+| One benchmark gives universal numbers for every cluster | **No** | Represents only the measured configuration and workload |
 
-Đặt mục tiêu bằng hai câu rõ ràng:
+State goals with two clear sentences:
 
-- **Hợp đồng về độ mới:** “Khi POST trả thành công, query danh sách ngay sau đó phải nhìn thấy Order nếu Order thỏa WHERE và nằm trong phạm vi kết quả.”
-- **Mục tiêu về hiệu năng:** “Theo workload đại diện, API query đạt latency SLO và Index Service không có backlog kéo dài quá ngưỡng vận hành đã thống nhất.”
+- **Freshness contract:** "When POST returns success, the immediate history query must see the Order if the Order satisfies `WHERE` and falls within the result range."
+- **Performance target:** "Under representative workload, the query API meets its latency SLO and the Index Service does not sustain a backlog above the agreed operational threshold."
 
-Tách hai câu giúp đội phát triển không đánh đổi tính đúng đắn lấy một kết quả benchmark đẹp.
+Separating the two statements keeps teams from trading correctness for flattering benchmark numbers.
 
-## 3. Đường đi mutation và index: nơi có thể xuất hiện khoảng trễ
+## 3. Mutation and Index Paths: Where Lag Can Appear
 
 ~~~mermaid
 sequenceDiagram
@@ -62,63 +62,63 @@ sequenceDiagram
     DATA-->>TEST: Mutation ACK
     TEST->>DATA: KV get(A)
     DATA-->>TEST: Order A
-    Note over DATA,IDX: Mutation được chuyển và xử lý bởi index
-    TEST->>QUERY: SQL++ NOT_BOUNDED theo customerId
-    QUERY->>IDX: Scan index hiện có
-    IDX-->>QUERY: Rows theo mốc đã index
-    QUERY-->>TEST: Có thể thiếu A
-    DATA-->>IDX: Mutation A được index phản ánh
-    TEST->>QUERY: SQL++ REQUEST_PLUS theo customerId
-    QUERY->>IDX: Chờ mốc consistency request
-    IDX-->>QUERY: Đủ mới để scan
-    QUERY-->>TEST: A nếu filter và dữ liệu vẫn phù hợp
+    Note over DATA,IDX: Mutation is streamed and processed by index
+    TEST->>QUERY: SQL++ NOT_BOUNDED by customerId
+    QUERY->>IDX: Scan existing index
+    IDX-->>QUERY: Rows at current index watermark
+    QUERY-->>TEST: May miss A
+    DATA-->>IDX: Mutation A is reflected in the index
+    TEST->>QUERY: SQL++ REQUEST_PLUS by customerId
+    QUERY->>IDX: Wait for request consistency bound
+    IDX-->>QUERY: Fresh enough to scan
+    QUERY-->>TEST: A if filters and data still match
 ~~~
 
-Sơ đồ minh họa **hai lần query khác thời điểm**. Không nên coi lần NOT_BOUNDED đầu luôn stale. Nếu Index Service đã bắt kịp trước query ấy, cả hai truy vấn có thể cùng trả Order.
+The diagram illustrates **two queries at different points in time**. Do not assume the first `NOT_BOUNDED` call is always stale. If the Index Service caught up before that query, both queries can return the Order.
 
-### 3.1. Không nhầm ACK write với readiness của index
+### 3.1. Do not confuse write ACK with index readiness
 
-`Collection.insert(...)` hoặc `Repository.save(...)` thành công nghĩa là client nhận xác nhận mutation theo semantics của thao tác ghi. Nó không mặc định yêu cầu mọi secondary index đã cập nhật, cũng không tự bảo đảm Search index, cache hay bản sao ở cluster khác đủ mới.
+`Collection.insert(...)` or `Repository.save(...)` succeeding means the client received mutation acknowledgment under the write operation's semantics. It does not automatically require all secondary indexes to have updated, nor does it guarantee Search indexes, caches, or replicas in another cluster are fresh.
 
-### 3.2. KV read và SQL++ scan không kiểm tra cùng thứ
+### 3.2. KV reads and SQL++ scans do not check the same thing
 
-- **KV get:** đọc theo metadata key; thích hợp xác minh document nguồn.
-- **SQL++ query theo field:** dùng điều kiện `WHERE customerId = ...`; query plan thường cần secondary index.
-- **Query consistency:** xác định index phải đạt mốc nào trước khi quét.
-- **Cache:** có thể trả kết quả trước khi SQL++ thực thi; phải loại khỏi phép đo nếu mục tiêu là GSI.
+- **KV get:** reads by metadata key; suited for verifying the source document.
+- **Field-based SQL++ query:** uses `WHERE customerId = ...`; the query plan usually needs a secondary index.
+- **Query consistency:** specifies what bound the index must reach before scanning.
+- **Cache:** can return results before SQL++ runs; must be excluded when the goal is measuring GSI.
 
-## 4. Định nghĩa chính xác đại lượng muốn đo
+## 4. Defining Exactly What You Want to Measure
 
-Giả sử mutation `m` được client xác nhận ở `t_ack`. Gọi `t_index_visible` là thời điểm mà một query/index path cụ thể có thể quan sát được tác động của mutation.
+Suppose mutation `m` is acknowledged to the client at `t_ack`. Let `t_index_visible` be the moment a specific query/index path can observe the mutation's effect.
 
-Ta thường muốn biết:
+We often want to know:
 
 \[
 L_{\mathrm{index}}(m)=t_{\mathrm{index\_visible}}(m)-t_{\mathrm{ack}}(m)
 \]
 
-Đây là **định nghĩa khái niệm**. Client không tự nhìn thấy đồng hồ nội bộ của Index Service, không biết chính xác lúc nào mutation được phản ánh vào GSI và thậm chí một mutation có thể được index hóa trước lúc ACK đến client.
+This is a **conceptual definition**. The client cannot directly see the Index Service's internal clock, does not know the exact instant a mutation entered GSI, and a mutation might even be indexed before the ACK arrives at the client.
 
-Vì vậy, một phép thử polling tại client đo một đại lượng khác:
+Consequently, a client-side polling test measures a different quantity:
 
 \[
 L_{\mathrm{first\_observed}} =
  t_{\mathrm{first\_successful\_probe}}-t_{\mathrm{ack}}
 \]
 
-Trong đó “successful probe” là **lần query kết thúc và chứa row mong đợi** theo filter đã xác định.
+Here, a "successful probe" is **a completed query that contains the expected row** under the defined filter.
 
-**Điểm cần nhớ:**
+**Key points to remember:**
 
-- `L_first_observed` bao gồm lịch polling, network, query execution và scheduling của client.
-- Nó **không bằng tuyệt đối** độ trễ nội bộ Index Service.
-- Nếu query đầu tiên đã thấy Order, không thể suy index lag chính xác bằng 0.
-- Nếu chưa thấy ở lần cuối trước deadline, kết quả là **censored/right-censored**: “chưa quan sát được trong cửa sổ thử”, không được tự gán 0 hoặc vô hạn.
-- Nếu thấy row sau mutation khác hoặc document bị xóa/đổi filter, phép thử mất ý nghĩa; dữ liệu test cần cô lập.
+- `L_first_observed` includes polling schedule, network, query execution, and client scheduling.
+- It is **not strictly equal** to internal Index Service latency.
+- If the first query already sees the Order, you cannot deduce index lag equals exactly 0.
+- If still unseen at the last probe before deadline, the outcome is **censored / right-censored**: "not observed within the test window" — never assign 0 or infinity arbitrarily.
+- If a row appears due to another mutation, or the document was deleted/changed filters, the test loses validity; test data must be isolated.
 
-### 4.1. Dùng đồng hồ đơn điệu cho duration
+### 4.1. Use a monotonic clock for durations
 
-Trong Java, nên dùng `System.nanoTime()` để đo khoảng thời gian trên **một process**, không dùng chênh lệch `LocalDateTime.now()` dễ ảnh hưởng bởi điều chỉnh đồng hồ hệ thống.
+In Java, use `System.nanoTime()` to measure elapsed time within **one process**, rather than differences of `LocalDateTime.now()` which can be skewed by system clock adjustments.
 
 ~~~java
 long startedNs = System.nanoTime();
@@ -127,11 +127,11 @@ long elapsedNs = System.nanoTime() - startedNs;
 double elapsedMs = elapsedNs / 1_000_000.0;
 ~~~
 
-Nếu đo từ nhiều máy, chỉ so sánh timestamp wall-clock sau khi đã xem xét đồng bộ đồng hồ, time zone và sai số. Đo duration cục bộ bằng monotonic clock thường đáng tin cậy hơn.
+If measuring across machines, compare wall-clock timestamps only after accounting for clock sync, time zones, and drift. Local duration measurement via a monotonic clock is usually far more reliable.
 
-## 5. Chuẩn bị dữ liệu và namespace cho bài thử
+## 5. Preparing Data and Namespace for the Test
 
-Bộ dữ liệu xuyên suốt:
+Running test dataset:
 
 ~~~text
 Bucket:       shop
@@ -140,7 +140,7 @@ Collection:   orders
 Document key: order::it-<UUID>
 ~~~
 
-Body JSON minh họa:
+Illustrative JSON body:
 
 ~~~json
 {
@@ -151,34 +151,34 @@ Body JSON minh họa:
 }
 ~~~
 
-Mỗi phép thử dùng:
+Each test uses:
 
-- Một `orderId` mới sinh, tránh đụng document khác.
-- Một `customerId` duy nhất, không có traffic nghiệp vụ khác.
-- Một filter chỉ dựa vào field chắc chắn đã lưu.
-- Một secondary index được xác nhận online.
-- Không có ứng dụng khác cập nhật/xóa document test giữa insert và query.
+- A freshly generated `orderId` to avoid colliding with other documents.
+- A unique `customerId` with no other business traffic.
+- A filter relying only on fields definitely stored.
+- A secondary index confirmed online.
+- No other application updating/deleting the test document between insert and query.
 
-Tính độc lập của dữ liệu test rất quan trọng. Nếu hai worker dùng chung customerId và `LIMIT 20`, một Order không có trong kết quả có thể đơn giản là bị loại bởi sort/limit chứ không phải index lag.
+Test data isolation is critical. If two workers share a `customerId` and `LIMIT 20`, an Order missing from results could simply be pushed out by sort/limit rather than index lag.
 
-### 5.1. Thiết kế JSON ổn định
+### 5.1. Stable JSON design
 
-Chọn kiểu field nhất quán: `customerId` là string; `status` là một trong các giá trị xác định; `createdAt` là ISO-8601 UTC theo quy ước chung. Nếu mapper chuyển đổi `Instant` hoặc type discriminator, phải xác minh JSON thực tế.
+Choose consistent field types: `customerId` as string; `status` from a fixed set of values; `createdAt` as UTC ISO-8601 per shared convention. If a mapper converts `Instant` or adds a type discriminator, inspect the actual JSON.
 
-### 5.2. Đừng lấy một field random làm nguyên nhân truy vấn không có index
+### 5.2. Do not let a random field cause a missing-index query
 
-Index phải phục vụ field được lọc. Không chỉ tạo dữ liệu random rồi cho rằng mọi query đều dùng index đang muốn đo. Cần chuẩn bị query, index và kiểm tra `EXPLAIN`.
+Indexes must cover the filtered fields. Do not simply generate random data and assume every query uses the index you intend to measure. Prepare the query, index, and inspect `EXPLAIN`.
 
-## 6. Tạo chỉ mục có thể giải thích được
+## 6. Creating an Explainable Index
 
-Một index khởi đầu cho truy vấn theo `customerId`:
+A starter index for `customerId` queries:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
 ON `shop`.`sales`.`orders`(customerId, createdAt DESC);
 ~~~
 
-Query đo insert visibility:
+Query measuring insert visibility:
 
 ~~~sql
 SELECT META(o).id AS documentId
@@ -186,9 +186,9 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.customerId = $customerId;
 ~~~
 
-Không dùng `LIMIT` trong phép đo insert một row theo customerId duy nhất; điều này loại bỏ nhiễu “document nằm ngoài trang kết quả”. Ở ứng dụng thật vẫn cần pagination, nhưng phép đo index visibility phải **đơn giản hóa có chủ đích**.
+Do not use `LIMIT` in a single-row insert visibility probe on a unique `customerId`; this eliminates noise from "document fell outside the result page". Real applications still need pagination, yet index visibility probes must be **intentionally simplified**.
 
-Kiểm tra kế hoạch:
+Check the plan:
 
 ~~~sql
 EXPLAIN
@@ -197,78 +197,78 @@ FROM `shop`.`sales`.`orders` AS o
 WHERE o.customerId = "it-customer-example";
 ~~~
 
-**Phải ghi lại index thực sự được chọn.** Nếu query dùng primary index, một index khác hoặc có kế hoạch fetch/sort không dự kiến, phép đo có thể không kiểm tra đúng thứ bạn nghĩ.
+**Record the exact index actually chosen.** If the query uses a primary index, another index, or an unexpected fetch/sort plan, the measurement may not be testing what you think.
 
-### 6.1. Covering hay non-covering?
+### 6.1. Covering or non-covering?
 
-Ở truy vấn chỉ cần `META(o).id` và filter `customerId`, có thể có khả năng dùng covering index tùy thiết kế/plan. Nếu query fetch document nguồn, stale index membership có thể biểu hiện khác với query được cover.
+For a query needing only `META(o).id` and filtering `customerId`, a covering index may be possible depending on design/plan. If the query fetches source documents, stale index membership can manifest differently from a covering query.
 
-Do đó:
+Therefore:
 
-1. Ghi lại query plan.
-2. Giữ nguyên plan giữa các đợt benchmark.
-3. Nếu thử riêng tác động covering/non-covering, đặt đó thành **hai nhóm thử nghiệm tách biệt**.
-4. Không suy rằng “index cũ” luôn làm body JSON trả nguyên một bản cũ.
+1. Record the query plan.
+2. Keep the plan constant across benchmark runs.
+3. If separately testing covering vs. non-covering effects, make them **two distinct test groups**.
+4. Do not assume a "stale index" always returns a full stale JSON body.
 
-## 7. Ba mức consistency cần so sánh
+## 7. Three Consistency Levels to Compare
 
-| Chế độ | Yêu cầu đối với index trước scan | Thích hợp trong thử nghiệm |
+| Mode | Requirement on index before scan | Role in testing |
 | --- | --- | --- |
-| `NOT_BOUNDED` | Không buộc đợi mốc mutation mới nhất của request | Quan sát độ trễ thấy row dưới tải |
-| `REQUEST_PLUS` | Đợi index liên quan bắt kịp mốc consistency của request | Correctness test read-after-write và latency chờ |
-| `AT_PLUS` / `consistentWith(MutationState)` | Đợi các mutation token đã biết | Correctness test cho các ghi cụ thể |
+| `NOT_BOUNDED` | No forced wait for latest request mutation bound | Observe row-visibility latency under load |
+| `REQUEST_PLUS` | Waits for relevant indexes to reach request's consistency bound | Read-after-write correctness tests and wait latency |
+| `AT_PLUS` / `consistentWith(MutationState)` | Waits for known mutation tokens | Correctness tests for specific writes |
 
-**`REQUEST_PLUS` không làm mọi query trở thành snapshot bất biến.** Nếu một worker khác sửa/xóa document sau write, query có thể phản ánh mutation mới hơn. Kiểm thử phải kiểm soát concurrency trên document mục tiêu.
+**`REQUEST_PLUS` does not turn queries into immutable snapshots.** If another worker edits/deletes the document after the write, the query can reflect the newer mutation. Tests must control concurrency on the target document.
 
-### 7.1. NOT_BOUNDED không có điều kiện “phải cũ”
+### 7.1. NOT_BOUNDED has no "must be stale" condition
 
-`NOT_BOUNDED` có thể thấy một Order mới ngay vì Index Service đã theo kịp. Không nên thêm `Thread.sleep(10)` để cố tạo một “khoảng cũ”; chờ thêm thường còn làm index dễ bắt kịp hơn.
+`NOT_BOUNDED` can see a new Order immediately because the Index Service already caught up. Do not insert `Thread.sleep(10)` to try to manufacture a "stale window"; waiting longer actually makes the index more likely to catch up.
 
-### 7.2. REQUEST_PLUS có chi phí thực
+### 7.2. REQUEST_PLUS has real cost
 
-Query có thể chờ lâu nếu Index Service còn backlog; khi vượt timeout, kết quả là **lỗi query** chứ không phải “0 rows”. Phải đo latency/error rate cùng nhau; chỉ tính những query thành công có thể tạo sai lệch.
+Queries can wait a long time if the Index Service has a backlog; exceeding the timeout produces a **query error**, not "0 rows". Measure latency and error rate together; counting only successful queries skews results.
 
-### 7.3. MutationState cần token thật
+### 7.3. MutationState requires real tokens
 
-SDK KV mutation có thể cung cấp `MutationResult.mutationToken()`. Nếu token không có, không tạo token giả từ CAS, ID hoặc clock của client. Với use case cần mốc request và không có token, `REQUEST_PLUS` là một fallback có chủ đích, không phải tương đương trong mọi semantics.
+SDK KV mutations may provide `MutationResult.mutationToken()`. If no token is present, do not fabricate one from CAS, ID, or client clocks. For use cases requiring a request bound without tokens, `REQUEST_PLUS` is an intentional fallback, though not identical in every semantic.
 
-## 8. Hai nhóm thử nghiệm: correctness và characterization
+## 8. Two Test Groups: Correctness and Characterization
 
-Nên đặt bộ test thành hai nhóm rõ ràng.
+Organize test suites into two distinct groups.
 
-| Nhóm | Câu hỏi | Dạng kết quả | Có nên chạy trong CI thông thường? |
+| Group | Question | Output form | Run in regular CI? |
 | --- | --- | --- | --- |
-| **Correctness** | REQUEST_PLUS có thấy insert đã ACK trong keyspace/index hợp lệ không? | PASS/FAIL và lỗi rõ | Có, nếu môi trường Couchbase ổn định |
-| **Characterization** | Dưới tải, NOT_BOUNDED mất bao lâu để lần đầu quan sát mutation? | Phân phối, tỷ lệ đã thấy ngay, censored samples | Có thể chạy nightly/performance lab; không ép ngưỡng cứng trong CI thiếu kiểm soát |
-| **Capacity/Stress** | Khi tăng ghi/query, backlog và p99 thay đổi ra sao? | Throughput, p95/p99, timeout, index metrics | Chạy riêng, có giới hạn tài nguyên |
-| **Failure/Recovery** | Khi index chậm hoặc node phục hồi, API đáp ứng thế nào? | Error handling, retry/backoff, recovery time | Chỉ trên cluster thử nghiệm có quyền kiểm soát |
+| **Correctness** | Does `REQUEST_PLUS` see an ACKed insert in a valid keyspace/index? | PASS/FAIL and explicit errors | Yes, if Couchbase test environment is stable |
+| **Characterization** | Under load, how long does `NOT_BOUNDED` take to first observe a mutation? | Distribution, first-probe hit rate, censored samples | Nightly/performance lab; avoid brittle thresholds in noisy CI |
+| **Capacity/Stress** | As writes/queries rise, how do backlog and p99 behave? | Throughput, p95/p99, timeouts, index metrics | Dedicated runs with resource limits |
+| **Failure/Recovery** | When indexes lag or nodes recover, how does the API respond? | Error handling, retry/backoff, recovery time | Only on controlled test clusters with permission |
 
-Không cố gom cả bốn nhóm thành một `@Test` duy nhất với thời gian chờ không giới hạn.
+Do not cram all four groups into a single `@Test` with unbounded wait times.
 
-## 9. Chuẩn bị môi trường: giữ những biến số quan trọng cố định
+## 9. Environment Preparation: Holding Key Variables Fixed
 
-Trước khi chạy, ghi lại:
+Before running, record:
 
-1. Phiên bản Couchbase Server, Java SDK, Spring Boot và Spring Data Couchbase.
-2. Topology: Data, Query và Index Service chạy trên node nào, tài nguyên phân bổ ra sao.
-3. Bucket/scope/collection, index definition và index state.
-4. Dataset size, document size, phân phối `customerId`/`status`.
-5. Có background workloads khác không; nếu có phải ghi rõ.
-6. Write durability, timeout và SDK retry configuration.
-7. Query SQL++, plan, scan consistency và projection.
-8. Có cache ứng dụng/HTTP/Redis/Browser hay không; phép đo index cần bypass.
-9. Network path client tới cluster, số kết nối và mức concurrent requests.
-10. Thời điểm test có đang index build, rebalance, backup hoặc recovery không.
+1. Couchbase Server, Java SDK, Spring Boot, and Spring Data Couchbase versions.
+2. Topology: which nodes run Data, Query, and Index Services, and how resources are allocated.
+3. Bucket/scope/collection, index definitions, and index states.
+4. Dataset size, document size, and distribution of `customerId`/`status`.
+5. Whether other background workloads exist; document them if so.
+6. Write durability, timeouts, and SDK retry configuration.
+7. SQL++ queries, plans, scan consistency, and projections.
+8. Whether application/HTTP/Redis/Browser caches exist; index measurements must bypass them.
+9. Network path from client to cluster, connection counts, and concurrent request levels.
+10. Whether index builds, rebalances, backups, or recoveries are running during the test.
 
-Không thử gây tải nặng lên production. Tạo một môi trường test có tài nguyên giới hạn và quyền quản trị/index rõ, chủ động tách khỏi hệ thống khách hàng thật.
+Never stress-test production. Create a test environment with bounded resources and explicit admin/index privileges, strictly isolated from real customer systems.
 
-### 9.1. Mục tiêu “có kiểm soát” không có nghĩa mọi yếu tố đều cố định hoàn toàn
+### 9.1. "Controlled" does not mean every factor is frozen
 
-Couchbase là hệ thống phân tán; scheduler, network, rebalance, garbage collection, I/O và background maintenance gây biến thiên. “Có kiểm soát” nghĩa là **ghi nhận và giới hạn những biến số chính**, lặp thí nghiệm đủ lần và diễn giải kết quả đúng phạm vi.
+Couchbase is a distributed system; schedulers, networks, rebalances, garbage collection, I/O, and background maintenance introduce variance. "Controlled" means **recording and bounding key variables**, repeating runs enough times, and scoping conclusions accurately.
 
-## 10. Một mẫu cấu hình Spring Boot cho môi trường test
+## 10. A Sample Spring Boot Configuration for the Test Environment
 
-Ví dụ dependency Gradle:
+Example Gradle dependencies:
 
 ~~~groovy
 dependencies {
@@ -277,7 +277,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 spring:
@@ -290,13 +290,13 @@ spring:
       bucket-name: shop
 ~~~
 
-Đừng hard-code credential thật trong source control; lấy từ secret/environment. Cần đảm bảo account có quyền KV và Query phù hợp. Việc create index cần quyền riêng, không nên cho ứng dụng production quyền quản trị index nếu không cần.
+Do not hardcode real credentials in source control; pull them from secrets/environment variables. Ensure the account has appropriate KV and Query permissions. Creating indexes requires separate privileges; avoid giving production applications index-admin rights needlessly.
 
-Tài khoản và đường kết nối trong snippet là **ví dụ**, phải thay bằng cluster test thực tế. `@SpringBootTest` được dùng để lấy bean `Cluster` nếu cấu hình Spring Data Couchbase/SDK phiên bản đang chạy phơi bày bean tương ứng.
+Accounts and connection strings in the snippet are **examples** and must be replaced with your actual test cluster. `@SpringBootTest` is used to obtain the `Cluster` bean if your running Spring Data Couchbase/SDK configuration exposes it.
 
-## 11. Correctness test: REQUEST_PLUS thấy insert đã xác nhận
+## 11. Correctness Test: REQUEST_PLUS Sees Acknowledged Inserts
 
-Bài kiểm thử đầu tiên kiểm tra một bảo đảm rõ ràng, không cố tạo lag.
+The first test checks an explicit guarantee without trying to force lag.
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -367,27 +367,27 @@ class RequestPlusReadAfterWriteIT {
 }
 ~~~
 
-**Điều kiện trước khi chạy:**
+**Preconditions before running:**
 
-- `shop.sales.orders` tồn tại, có index phù hợp và đã online.
-- Không có mutation cạnh tranh trên document test.
-- Query filter không có `LIMIT`/tenant/type discriminator bất ngờ loại row.
-- `orders.get` kiểm tra đường KV, còn `cluster.query` kiểm tra SQL++.
-- SDK raw JSON không tự thêm type discriminator của Spring Data; test Repository/entity mapping phải chuẩn bị fixture tương ứng.
+- `shop.sales.orders` exists, has a suitable index, and is online.
+- No competing mutations touch the test document.
+- Query filters have no `LIMIT`/tenant/type discriminator unexpectedly excluding the row.
+- `orders.get` verifies the KV path, while `cluster.query` verifies SQL++.
+- Raw SDK JSON does not automatically add Spring Data's type discriminator; Repository/entity mapping tests must prepare matching fixtures.
 
-Đây là mẫu **integration test với fixture**, không nên chạy trên production. Nếu insert đã được server xử lý nhưng client không nhận ACK, cờ `insertAcknowledged` có thể false và cleanup trong `finally` không đủ; suite hoàn chỉnh cần dọn fixture theo key/prefix sau các write ambiguous.
+This is a **fixture-based integration test template** and must not run against production. If the insert succeeded on the server while the client missed the ACK, `insertAcknowledged` may stay false and `finally` cleanup alone will be insufficient; complete suites need prefix/key cleanup for ambiguous writes.
 
-### 11.1. Query thành công nhưng thiếu row là lỗi cần điều tra
+### 11.1. A succeeding query missing the row is a bug to investigate
 
-Nếu query REQUEST_PLUS trả thành công mà không có row vừa ghi, trước khi kết luận cơ chế consistency sai cần kiểm tra keyspace, index đang dùng, `WHERE`, body JSON, concurrent delete/update, query error và metadata. Nếu query timeout, test nên fail với exception/diagnostics, **không** trả về empty list giả.
+If a `REQUEST_PLUS` query succeeds without returning the just-written row, before blaming the consistency mechanism check keyspace, index used, `WHERE`, JSON body, concurrent deletes/updates, query errors, and metadata. If the query timed out, the test should fail with an exception/diagnostics rather than returning a fake empty list.
 
-### 11.2. Khi nào bài test này vẫn có thể flaky?
+### 11.2. When can this test still be flaky?
 
-Môi trường không ổn định, index mới đang build hoặc cluster thiếu capacity có thể khiến REQUEST_PLUS timeout. Đây có thể là vấn đề **environment/SLO** cần phân biệt với bug logic. Vì thế correctness test phải có timeout hợp lý, log đủ context và không lạm dụng retry không giới hạn.
+An unstable environment, an index currently building, or an under-provisioned cluster can cause `REQUEST_PLUS` to time out. That may be an **environment/SLO** issue to distinguish from logic bugs. Therefore correctness tests must set reasonable timeouts, log sufficient context, and avoid abusing unbounded retries.
 
-## 12. Một helper query dùng chung cho các phép đo
+## 12. A Shared Query Helper for Measurements
 
-Để so sánh hai chế độ, cần giữ **SQL++ và dữ liệu query giống nhau**, chỉ đổi mode. Có thể xây utility đơn giản:
+To compare both modes, keep **SQL++ and query data identical**, changing only the mode. A simple utility works well:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -425,7 +425,7 @@ public final class IndexVisibilityProbe {
 }
 ~~~
 
-Có thể dùng:
+Usage:
 
 ~~~java
 IndexVisibilityProbe probe = new IndexVisibilityProbe(cluster);
@@ -437,21 +437,21 @@ boolean seenWithRequestPlus = probe.contains(
         customerId, documentId, QueryScanConsistency.REQUEST_PLUS);
 ~~~
 
-Đừng đọc hai boolean này như một phép so sánh “cùng thời điểm”: query thứ hai chạy **sau** query thứ nhất, nên có thêm thời gian cho index bắt kịp. Khi đo latency so sánh, cần dùng nhiều lần thử và cân bằng thứ tự/điều kiện.
+Do not read these two booleans as a "simultaneous" comparison: the second query runs **after** the first, giving the index extra time to catch up. When benchmarking latency across modes, run multiple trials and balance ordering/conditions.
 
-## 13. Observation test: polling NOT_BOUNDED có giới hạn
+## 13. Observation Test: Bounded NOT_BOUNDED Polling
 
-Mục tiêu là **quan sát**, không ép GSI trễ. Một phép thử sau khi insert:
+The goal is **observation**, not forcing GSI to lag. One trial after an insert:
 
-1. Ghi Order mới bằng KV và ghi lại mốc ACK cục bộ.
-2. Gọi `NOT_BOUNDED` với filter customerId duy nhất.
-3. Nếu đã thấy document ở query đầu: ghi nhận **first-probe hit**.
-4. Nếu chưa: lấy mẫu thêm với khoảng nghỉ nhỏ, **có giới hạn số lần và thời gian tổng**.
-5. Nếu nhìn thấy ở lần sau: ghi lại “đã quan sát thành công trong cửa sổ”, thời điểm quan sát và số probe.
-6. Nếu hết deadline: ghi lại **censored sample**; không chuyển thành false correctness assertion cho NOT_BOUNDED.
-7. Dọn dữ liệu và thu metric bên cluster.
+1. Write a new Order via KV and record the local ACK timestamp.
+2. Run `NOT_BOUNDED` filtering on the unique `customerId`.
+3. If the first query already sees the document: record a **first-probe hit**.
+4. Otherwise: sample further with short pauses, **bounded by max attempts and total duration**.
+5. If seen on a later probe: record "observed within window", observation time, and probe count.
+6. If the deadline expires: record a **censored sample**; do not turn it into a false correctness assertion against `NOT_BOUNDED`.
+7. Clean up data and collect cluster metrics.
 
-Mã minh họa:
+Illustrative code:
 
 ~~~java
 import java.time.Duration;
@@ -505,14 +505,14 @@ public class ControlledLagSampler {
             }
         }
 
-        // -1 có nghĩa là chưa quan sát được trước giới hạn,
-        // KHÔNG có nghĩa index lag = -1 ms.
+        // -1 means not yet observed before the limit,
+        // NOT that index lag = -1 ms.
         return new Observation(false, false, maxQueries, -1L);
     }
 }
 ~~~
 
-Cách gọi bên trong thử nghiệm:
+Invocation inside a trial:
 
 ~~~java
 Collection orders = cluster.bucket("shop")
@@ -528,120 +528,120 @@ Observation observation = new ControlledLagSampler(probe)
         .sampleAfterAcknowledgement(
                 customerId, id, acknowledgedNs);
 
-// Lưu observation vào dữ liệu phân tích.
-// Không assert visibleWithinWindow buộc phải true cho NOT_BOUNDED.
+// Store observation in analysis data.
+// Do not assert visibleWithinWindow must be true for NOT_BOUNDED.
 ~~~
 
-Trong snippet cuối, `id`, `body`, `customerId` và kiểu `Observation` phải được khai báo theo fixture; dùng tên đủ `ControlledLagSampler.Observation` nếu code ở ngoài lớp. Không dùng `Thread.sleep` này như logic production để “bảo đảm index mới”; nó chỉ tạo **nhịp lấy mẫu có giới hạn trong thí nghiệm**.
+In the final snippet, `id`, `body`, `customerId`, and the `Observation` type must be declared per your fixture; use the qualified `ControlledLagSampler.Observation` if outside the class. Never use this `Thread.sleep` as production logic to "guarantee a fresh index"; it solely creates a **bounded sampling cadence in an experiment**.
 
-### 13.1. Giới hạn test để tránh tự gây quá tải
+### 13.1. Bound tests to avoid self-inflicted overload
 
-Ví dụ `8 query` và `40 ms` chỉ để minh họa một phép lấy mẫu nhỏ, không phải mức khuyến nghị cho production. Nếu thử hàng nghìn mutations đồng thời và mỗi mutation gửi tám SQL++ queries, **chính phép đo có thể tạo tải lớn** lên Query/Index Service. Cần giới hạn concurrency, tổng QPS và thời gian chạy.
+`8 queries` and `40 ms` merely illustrate a small sampling run, not a production recommendation. If thousands of mutations run concurrently and each sends eight SQL++ queries, **the measurement itself can create heavy load** on the Query/Index Services. Bound concurrency, total QPS, and run duration.
 
-### 13.2. Xử lý lỗi query trong mẫu
+### 13.2. Handling query errors in samples
 
-Nếu bất kỳ query NOT_BOUNDED nào timeout hoặc trả lỗi, đó là **error sample**, không phải “row chưa visible”. Mã `contains` ở trên để exception nổi lên; runner benchmark phải ghi nhận lỗi riêng và quyết định dừng/retry có giới hạn.
+If any `NOT_BOUNDED` query times out or errors, that is an **error sample**, not "row not yet visible". `contains` above lets exceptions propagate; the benchmark runner must record errors separately and enforce bounded stop/retry rules.
 
-## 14. Tính toán thống kê mà không tự bịa mốc index
+## 14. Computing Statistics Without Inventing Index Watermarks
 
-Sau N mutation độc lập, thu:
+After N independent mutations, collect:
 
-- Tổng số lần thử.
-- Tỷ lệ query đầu tiên đã thấy row.
-- Tỷ lệ nhìn thấy row trong cửa sổ thử.
-- Số lượng **censored samples**.
-- Tỷ lệ timeout/error (tách riêng).
-- Thời gian từ ACK tới lần query thành công đầu tiên của những mẫu quan sát được.
-- Query latency và chỉ số Index Service tương ứng.
+- Total number of trials.
+- First-probe hit rate.
+- Rate visible within the trial window.
+- Number of **censored samples**.
+- Timeout/error rate (reported separately).
+- Elapsed time from ACK to first successful probe across observed samples.
+- Query latencies and corresponding Index Service metrics.
 
-Một báo cáo ví dụ ở dạng **mẫu điền số liệu**, chưa có kết quả thật:
+An example report in **placeholder form**, with no fabricated results:
 
-| Chỉ số | Kết quả |
+| Metric | Result |
 | --- | --- |
-| Tổng mutation đã ACK | Điền sau thử |
-| First-probe hit rate | Điền sau thử |
-| Visible within 8 probes | Điền sau thử |
-| Censored within probe window | Điền sau thử |
-| Query error/timeout count | Điền sau thử |
-| p50 first-observed time | Điền sau thử, nêu rõ chỉ trên mẫu observed |
-| p95 first-observed time | Điền sau thử, nêu rõ censored samples |
-| Index backlog/lag metric | Điền từ cluster |
+| Total ACKed mutations | Fill after test |
+| First-probe hit rate | Fill after test |
+| Visible within 8 probes | Fill after test |
+| Censored within probe window | Fill after test |
+| Query error/timeout count | Fill after test |
+| p50 first-observed time | Fill after test, stating observed-only |
+| p95 first-observed time | Fill after test, noting censored samples |
+| Index backlog/lag metric | Fill from cluster |
 
-### 14.1. Thiên lệch do bỏ mẫu censored
+### 14.1. Bias from dropping censored samples
 
-Nếu chỉ tính trung bình/p95 trên những mutation đã được nhìn thấy trong cửa sổ và **bỏ các mẫu chưa thấy**, kết quả có thể trông tốt bất thường. Càng nhiều censored samples, kết luận percentile của thời gian “đến khi visible” càng không chắc chắn.
+If you compute averages/p95 only over mutations seen inside the window and **discard unseen samples**, numbers can look artificially rosy. The more censored samples there are, the less certain "time-to-visibility" percentiles become.
 
-Nên công bố tỷ lệ censored và deadline, hoặc dùng phương pháp phân tích dữ liệu bị kiểm duyệt (survival-analysis) khi mức độ nghiêm túc yêu cầu. Đừng tự thay mẫu chưa thấy thành 0 ms.
+Publish both the censored rate and the deadline, or use survival-analysis methods for censored data when rigor requires it. Never replace unseen samples with 0 ms.
 
-### 14.2. Biên trên quan sát không phải latency nội bộ
+### 14.2. Client observation upper bound is not internal latency
 
-Giữa hai query cách nhau 40 ms, mutation có thể đã visible ngay sau query trước, nhưng chỉ được phát hiện ở query sau. Khoảng chờ lịch polling và network làm phép đo client **kém chính xác hơn** timestamp nội bộ Index Service. Nếu cần chẩn đoán capacity, phải kết hợp metric index update backlog/lag do Couchbase cung cấp.
+Between two queries 40 ms apart, the mutation may have become visible immediately after the first query, yet only been detected by the second. Polling intervals and network latency make client measurements **coarser** than internal Index Service timestamps. For capacity diagnostics, pair this with Couchbase's index update backlog/lag metrics.
 
-## 15. So sánh NOT_BOUNDED và REQUEST_PLUS đúng cách
+## 15. Comparing NOT_BOUNDED and REQUEST_PLUS Properly
 
-Một lỗi benchmark thường gặp:
+A common benchmarking mistake:
 
 ~~~text
 insert Order
-query NOT_BOUNDED   -> chạy trước
-query REQUEST_PLUS  -> chạy sau
-kết luận REQUEST_PLUS "nhìn thấy mới hơn vì policy"
+query NOT_BOUNDED   -> runs first
+query REQUEST_PLUS  -> runs second
+conclude REQUEST_PLUS "sees fresher data because of policy"
 ~~~
 
-Kết luận chưa chặt vì **thời điểm query khác nhau**. REQUEST_PLUS có bảo đảm freshness riêng, nhưng một thử nghiệm như vậy không chứng minh sự khác biệt do policy chứ không phải index tự bắt kịp trong khoảng giữa hai query.
+The conclusion is weak because **the query timestamps differ**. `REQUEST_PLUS` has its own freshness guarantee, yet such a trial does not prove the difference came from policy rather than the index naturally catching up between the two queries.
 
-### 15.1. Thiết kế so sánh tốt hơn
+### 15.1. Better comparison design
 
-- Chạy nhiều mutation ID ngẫu nhiên, độc lập.
-- Với các vòng thử khác nhau, đảo thứ tự/nhóm mode nếu mục tiêu là đo latency.
-- Giữ query, index, dataset, mạng và concurrency tương đồng.
-- Ghi index lag/backlog tại từng khoảng thời gian.
-- Đo latency của mode và tính đúng đắn của row như **hai cột riêng**.
-- Không buộc hai mode nhìn cùng một snapshot nếu có mutation đồng thời.
-- Công bố confidence interval hoặc phân phối khi dữ liệu đủ lớn; tránh kết luận từ hai lần chạy.
+- Run many independent, randomly keyed mutations.
+- Across trial rounds, alternate ordering/mode groups when measuring latency.
+- Keep queries, indexes, dataset, network, and concurrency comparable.
+- Record index lag/backlog at each interval.
+- Measure mode latency and row correctness as **two separate columns**.
+- Do not expect both modes to see the exact same snapshot if concurrent mutations exist.
+- Publish confidence intervals or distributions when sample sizes are large enough; avoid drawing conclusions from two runs.
 
-### 15.2. Có cần chạy hai query thực sự đồng thời?
+### 15.2. Should you run both queries truly concurrently?
 
-Có thể, nếu mục tiêu là mô phỏng cạnh tranh, nhưng khi đó thời điểm bắt đầu và scheduling phải được ghi rõ; hai query đồng thời có thể tạo thêm tải và không dễ tách nguyên nhân. Với bài thực hành cơ bản, nên ưu tiên hai nhóm thử có thứ tự được kiểm soát và số lần lặp đủ thay vì cố tạo “cùng mili giây”.
+You can if the goal is simulating contention, though start times and scheduling must be logged clearly; two concurrent queries add load and make isolating causes harder. For basic exercises, prefer two controlled-order trial groups with sufficient repetitions rather than trying to hit "the exact same millisecond".
 
-### 15.3. Tỷ lệ timeout cũng là một kết quả
+### 15.3. Timeout rate is also a result
 
-Nếu REQUEST_PLUS có p99 của **các truy vấn thành công** thấp nhưng 15% query timeout, không được tuyên bố nó đáp ứng SLO. Phải báo cáo cả lỗi, retry và ngân sách timeout.
+If `REQUEST_PLUS` shows low p99 among **successful queries** while 15% of queries time out, you cannot claim it meets its SLO. Report errors, retries, and timeout budgets together.
 
-## 16. Tạo tải ghi có kiểm soát để quan sát index backlog
+## 16. Generating Controlled Write Load to Observe Index Backlog
 
-Độ trễ index có thể gần như không quan sát được trên cluster nhàn. Muốn đánh giá dưới tải, tăng mutation rate **có kế hoạch** trong môi trường test:
+Index lag may be nearly invisible on an idle cluster. To evaluate under load, ramp up mutation rates **methodically** in a test environment:
 
-1. Đo baseline ở tốc độ ghi thấp.
-2. Tăng write rate theo từng bậc có giới hạn.
-3. Ở mỗi bậc, giữ query rate và các setting chính ổn định.
-4. Ghi mutation backlog/Index Service CPU/memory/disk I/O.
-5. Chạy probe NOT_BOUNDED và correctness REQUEST_PLUS ở dữ liệu test độc lập.
-6. Giảm tải để quan sát recovery.
-7. Dừng khi gần ngưỡng tài nguyên/timeouts đã định trước.
+1. Measure baseline at a low write rate.
+2. Increase write rate in bounded steps.
+3. At each step, hold query rate and primary settings constant.
+4. Record mutation backlog and Index Service CPU/memory/disk I/O.
+5. Run `NOT_BOUNDED` probes and `REQUEST_PLUS` correctness checks on isolated test data.
+6. Reduce load to observe recovery.
+7. Stop before hitting predefined resource/timeout limits.
 
-Ví dụ ma trận **không gắn con số benchmark tự tạo**:
+Example matrix **without fabricated benchmark figures**:
 
-| Giai đoạn | Tải mutation | Tải query | Điều cần quan sát |
+| Phase | Mutation load | Query load | What to observe |
 | --- | --- | --- | --- |
-| Baseline | Thấp | Thấp | Query latency và first-probe hit |
-| Write-step A | Trung bình | Giữ nguyên | Backlog và tốc độ catch-up |
-| Write-step B | Cao có giới hạn | Giữ nguyên | Tail latency và timeout |
-| Read-heavy | Cố định | Tăng có giới hạn | Query Service, scan/fetch pressure |
-| Recovery | Giảm dần | Vẫn đo | Thời gian backlog trở về |
-| Repeat | Như baseline | Như baseline | Hệ thống có phục hồi tương đương không |
+| Baseline | Low | Low | Query latency and first-probe hits |
+| Write-step A | Moderate | Unchanged | Backlog and catch-up speed |
+| Write-step B | Bounded high | Unchanged | Tail latency and timeouts |
+| Read-heavy | Fixed | Bounded increase | Query Service, scan/fetch pressure |
+| Recovery | Decreasing | Continue measuring | Time for backlog to drain |
+| Repeat | Same as baseline | Same as baseline | Whether the system recovers to baseline |
 
-**Không điều chỉnh tải bằng cách bỏ qua mọi lỗi và retry vô hạn.** Khi Index Service hoặc Query Service đã quá tải, một load generator thiếu giới hạn có thể làm thí nghiệm không còn đại diện và gây hại cho cluster test.
+**Never sustain load by ignoring all errors and retrying infinitely.** Once Index Service or Query Service is overloaded, an unbounded load generator invalidates the experiment and harms the test cluster.
 
-### 16.1. Không cố tình tắt Index Service trên production
+### 16.1. Do not intentionally shut down the Index Service in production
 
-Việc tạm dừng index, network partition hoặc failover để “bắt buộc thấy stale data” là fault injection ảnh hưởng khả năng sẵn sàng, không phải điều kiện bắt buộc để chứng minh NOT_BOUNDED semantics. Chỉ tiến hành trên **cluster lab cô lập**, có runbook phục hồi và quyền vận hành rõ ràng. Bài học này không yêu cầu can thiệp dịch vụ hệ thống.
+Pausing indexes, injecting network partitions, or triggering failovers to "force stale data" is fault injection affecting availability, not a prerequisite for proving `NOT_BOUNDED` semantics. Perform such tests only on **isolated lab clusters** with recovery runbooks and explicit operational approval. This lesson does not require disrupting system services.
 
-## 17. Kiểm thử update: membership index cũ và mới
+## 17. Testing Updates: Old and New Index Membership
 
-Insert là trường hợp dễ quan sát nhất. Update có điểm tinh tế hơn: một index theo `status` có thể phải loại entry cũ và thêm/update entry mới.
+Insert is the easiest case to observe. Updates have subtler behavior: an index on `status` may need to remove an old entry and add/update a new entry.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -650,7 +650,7 @@ Ví dụ:
 }
 ~~~
 
-Sau update:
+After update:
 
 ~~~json
 {
@@ -659,7 +659,7 @@ Sau update:
 }
 ~~~
 
-Có thể kiểm tra hai câu SQL++:
+You can test two SQL++ statements:
 
 ~~~sql
 SELECT META(o).id AS documentId
@@ -675,57 +675,57 @@ WHERE o.customerId = $customerId
   AND o.status = "CREATED";
 ~~~
 
-Để có đường index rõ ràng:
+For a clear index path:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_status
 ON `shop`.`sales`.`orders`(customerId, status);
 ~~~
 
-**Correctness test:** Sau khi update được ACK và query REQUEST_PLUS thành công, khi không có mutation cạnh tranh, query `status = PAID` phải có Order, còn `status = CREATED` phải phản ánh điều kiện không còn match. Kiểm tra index/query plan và JSON thực tế.
+**Correctness test:** After the update is ACKed and a `REQUEST_PLUS` query succeeds without competing mutations, `status = PAID` must contain the Order, while `status = CREATED` must reflect that it no longer matches. Check index/query plans and actual JSON.
 
-**Observation test:** Đo thời điểm query NOT_BOUNDED đầu tiên phát hiện membership mới, nhưng không assert phải thấy trạng thái cũ trước đó. Với query phải fetch document nguồn, biểu hiện trong thời gian index lag còn phụ thuộc cơ chế xử lý row và query plan.
+**Observation test:** Measure when a `NOT_BOUNDED` query first detects the new membership, without asserting that the old state must appear first. For queries that fetch source documents, behavior during index lag also depends on row-processing mechanics and the query plan.
 
-### 17.1. Đừng gọi tên “dữ liệu cũ” quá chung
+### 17.1. Do not use "stale data" too loosely
 
-Một query `status = CREATED` có thể vẫn dùng entry index cũ nhưng khi fetch body mới, kết quả thực tế khác. Một covering query có thể thể hiện trạng thái index rõ hơn. Ghi lại query plan; không kết luận mọi row đều chứa body JSON cũ chỉ từ việc index update trễ.
+A `status = CREATED` query may still hit an old index entry yet see different results upon fetching the new body. A covering query may surface the index state more directly. Record the query plan; do not assume every row returns the full old JSON body merely because the index updated late.
 
-## 18. Kiểm thử delete: đừng đồng nhất index entry với document còn tồn tại
+## 18. Testing Deletes: Do Not Equate an Index Entry with a Live Document
 
-Sau lệnh `Collection.remove(id)` được ACK:
+After `Collection.remove(id)` is ACKed:
 
-- KV get theo ID trên active path nên phản ánh document đã bị xóa.
-- Secondary index có thể còn entry trong khoảng chưa xử lý removal.
-- Một SQL++ query có thể thấy/hay không thấy row tùy index scan và việc fetch body nguồn.
+- KV get by ID on the active path should reflect the deleted document.
+- Secondary indexes may still hold an entry until the removal is processed.
+- A SQL++ query may or may not see a row depending on index scan and source-body fetch.
 
-Một phép thử tốt:
+A solid test:
 
-1. Seed Order, dùng REQUEST_PLUS xác nhận index đã nhìn thấy insert.
-2. Xóa Order bằng KV, xác nhận thao tác.
-3. Query REQUEST_PLUS theo field; không có mutation cạnh tranh, query hoàn thành phải phản ánh removal khi điều kiện/keyspace phù hợp.
-4. Lấy mẫu NOT_BOUNDED để quan sát **nếu** còn entry, nhưng không bắt nó stale.
-5. Cleanup idempotent và ghi lỗi riêng.
+1. Seed Order, use `REQUEST_PLUS` to confirm the index has seen the insert.
+2. Remove the Order via KV and confirm the operation.
+3. Query `REQUEST_PLUS` by field; absent competing mutations, a completed query must reflect the removal given matching filters/keyspace.
+4. Sample `NOT_BOUNDED` to observe **if** an entry lingers, without forcing staleness.
+5. Perform idempotent cleanup and record errors separately.
 
-Nếu dùng Search/FTS, phải kiểm thử consistency của **Search Service** riêng. SQL++ `QueryScanConsistency.REQUEST_PLUS` không tự mang cùng semantics sang mọi Search index.
+If using Search/FTS, test **Search Service** consistency separately. SQL++ `QueryScanConsistency.REQUEST_PLUS` does not automatically apply identical semantics to Search indexes.
 
-## 19. TTL và expiry: một nguồn biến thiên phải cô lập
+## 19. TTL and Expiry: A Source of Variance to Isolate
 
-Nếu document có TTL và tự hết hạn trong cửa sổ thử, query có thể thiếu row vì expiry chứ không phải index lag do insert. Để phép đo insert/update đơn giản, **không đặt TTL quá ngắn** cho fixture.
+If a document has a TTL and expires during the test window, queries may miss the row due to expiry rather than insert index lag. To keep insert/update measurements clean, **do not set overly short TTLs** on fixtures.
 
-Các khái niệm tách biệt:
+Separate concepts:
 
-- **Couchbase expiry:** metadata vòng đời document.
-- **Business field `expiresAt`:** JSON do ứng dụng quản lý, không tự kích hoạt TTL.
-- **Cache TTL:** thời gian Redis/Caffeine/HTTP giữ kết quả.
-- **Index visibility:** thời điểm GSI phản ánh mutation/expiry.
+- **Couchbase expiry:** document lifecycle metadata.
+- **Business field `expiresAt`:** application-managed JSON, does not automatically trigger TTL.
+- **Cache TTL:** how long Redis/Caffeine/HTTP retains results.
+- **Index visibility:** when GSI reflects mutations/expiry.
 
-Một bài test TTL cần được thiết kế riêng với thời gian hết hạn, KV check và SQL++ query phù hợp; không trộn vào bài đo insert latency cơ bản.
+A TTL test should be designed separately with tailored expiration times, KV checks, and SQL++ queries; do not mix it into basic insert latency measurements.
 
-## 20. Không để cache làm sai phép đo
+## 20. Do Not Let Caches Distort Measurements
 
-Nếu query được gọi qua một service có `@Cacheable`, client có thể nhận lại danh sách cũ mà **không gửi SQL++ tới Couchbase**. Khi đó, “lag đo được” có thể là TTL/invalidation của cache, không phải Index Service.
+If queries go through a `@Cacheable` service, clients may receive an old list without **sending SQL++ to Couchbase**. In that case, "measured lag" may be cache TTL/invalidation rather than the Index Service.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Cacheable(cacheNames = "order-history", key = "#customerId")
@@ -734,23 +734,23 @@ public List<OrderDocument> history(String customerId) {
 }
 ~~~
 
-Ở lần cache hit, Repository không được gọi. Dù method dưới đã gắn REQUEST_PLUS, query consistency cũng không được thực thi.
+On a cache hit, the Repository is not called. Even if the underlying method carries `REQUEST_PLUS`, query consistency never executes.
 
-**Đối với thí nghiệm GSI:**
+**For GSI experiments:**
 
-- Gọi SDK `cluster.query(...)` trực tiếp hoặc một DAO chắc chắn bypass cache.
-- Không cache rows giữa các probes.
-- Không dùng HTTP/CDN/browser để đo thời gian index.
-- Ghi query execution count để chứng minh mỗi probe đã chạy.
-- Nếu muốn đánh giá **độ mới cuối-đầu của sản phẩm**, làm bài test thứ hai có chủ đích bao gồm cache.
+- Call SDK `cluster.query(...)` directly or a DAO guaranteed to bypass caches.
+- Do not cache rows across probes.
+- Never measure index latency through HTTP/CDN/browsers.
+- Record query execution counts to prove every probe actually ran.
+- If evaluating **product end-to-end freshness**, build a second intentional test that includes caches.
 
-### 20.1. Prepared query plan không phải result cache
+### 20.1. Prepared query plans are not result caches
 
-Việc Query Service dùng prepared plan có thể giảm overhead lập kế hoạch, nhưng không đồng nghĩa tự cache toàn bộ kết quả SQL++. Không viện “plan cache” làm lời giải thích cho row stale nếu chưa có bằng chứng.
+Using prepared plans in the Query Service reduces planning overhead, but does not automatically cache entire SQL++ result sets. Never cite "plan cache" to explain stale rows without evidence.
 
-## 21. Đo REQUEST_PLUS bằng latency và timeout
+## 21. Measuring REQUEST_PLUS Latency and Timeouts
 
-Correctness test ở phần 11 assert row tồn tại khi query thành công. Để đo chi phí consistency, ghi thời gian thực thi quanh SDK call:
+The correctness test in section 11 asserts the row exists when the query succeeds. To measure consistency cost, record execution timing around the SDK call:
 
 ~~~java
 long before = System.nanoTime();
@@ -775,40 +775,40 @@ try {
 }
 ~~~
 
-`sql`, `params` và `recorder` ở snippet là biến/phụ thuộc do benchmark định nghĩa. Code chỉ minh họa cách lưu **cả success lẫn failure**. Nên thêm query metrics/tracing khi API hỗ trợ, nhưng không log toàn bộ dữ liệu nhạy cảm.
+`sql`, `params`, and `recorder` in the snippet are variables/dependencies defined by the benchmark. The code simply illustrates recording **both successes and failures**. Add query metrics/tracing when supported by the API, without logging sensitive payloads.
 
-### 21.1. Đo p50/p95/p99 không chỉ trung bình
+### 21.1. Measure p50/p95/p99, not just averages
 
-Một query `REQUEST_PLUS` có thể nhanh ở phần lớn request nhưng chậm đáng kể khi backlog tăng. Giá trị trung bình che giấu tail latency. Công bố p95, p99, timeout và retry count theo từng giai đoạn tải.
+A `REQUEST_PLUS` query can be fast for most requests yet slow dramatically when backlog grows. Averages hide tail latency. Publish p95, p99, timeouts, and retry counts across each load stage.
 
-### 21.2. Cẩn thận với timeout của từng tầng
+### 21.2. Watch out for timeouts across layers
 
-Query SDK timeout, HTTP server timeout và test runner deadline phải tương thích. Nếu HTTP timeout trước nhưng query phía server vẫn xử lý, concurrency/tải có thể kéo dài hơn điều client quan sát. Cần định nghĩa giới hạn cho từng tầng.
+Query SDK timeouts, HTTP server timeouts, and test runner deadlines must align. If HTTP times out earlier while the server-side query keeps running, load/concurrency can persist longer than the client observes. Define clear bounds at every layer.
 
-## 22. Đo index backlog và trạng thái dịch vụ
+## 22. Measuring Index Backlog and Service Health
 
-Client polling chỉ cho thấy kết quả cuối cùng từ góc nhìn query. Để đánh giá nguyên nhân, ghép metric của Couchbase Server tương ứng phiên bản:
+Client polling only shows the end result from the query perspective. To diagnose causes, pair Couchbase Server metrics matching your version:
 
-| Nhóm metric | Câu hỏi |
+| Metric group | Question |
 | --- | --- |
-| Index mutation backlog/lag | GSI có đang theo kịp tốc độ mutation không? |
-| Index state/build progress | Index có online/hợp lệ khi thử không? |
-| Data Service mutation rate | Tải ghi thực tế là bao nhiêu? |
-| Query Service latency, timeout/error | Query đang chờ index hay tốn scan/fetch? |
-| Query plan / index scan rows | Query có dùng đúng index không? |
-| Index/Query CPU, memory, disk I/O | Có nút thắt tài nguyên rõ ràng không? |
-| Network/SDK metrics | Client/network có gây trễ không? |
-| Retry/cancellation count | Load generator hoặc app có khuếch đại sự cố không? |
+| Index mutation backlog/lag | Is GSI keeping up with the mutation rate? |
+| Index state/build progress | Was the index online and valid during the test? |
+| Data Service mutation rate | What is the actual write load? |
+| Query Service latency, timeouts/errors | Is the query waiting on the index or spending time scanning/fetching? |
+| Query plan / index scan rows | Is the query using the right index? |
+| Index/Query CPU, memory, disk I/O | Is there an obvious resource bottleneck? |
+| Network/SDK metrics | Are client/network issues adding delay? |
+| Retry/cancellation count | Is the load generator or app amplifying an incident? |
 
-Tên metric chính xác, đơn vị, phương thức thu thập và vị trí trong UI/Prometheus có thể thay đổi theo phiên bản Couchbase. Không tự đặt một tên metric rồi coi đó là giao diện chuẩn; phải đối chiếu tài liệu và dashboard của cluster đang chạy.
+Exact metric names, units, collection methods, and UI/Prometheus locations vary by Couchbase version. Never invent a metric name and treat it as a universal standard; verify against your running cluster's docs and dashboards.
 
-### 22.1. Liên hệ metric với mốc thí nghiệm
+### 22.1. Correlating metrics with experiment phases
 
-Ghi timestamp giai đoạn baseline, write-heavy, recovery, đồng thời lưu query correlation/request ID. Nếu biểu đồ Index Service tăng backlog ở đúng giai đoạn REQUEST_PLUS p99 tăng, đây là bằng chứng hỗ trợ giả thuyết; vẫn cần xem query plan, network và CPU để tránh quy nguyên nhân đơn giản hóa.
+Record timestamps for baseline, write-heavy, and recovery phases alongside query correlation/request IDs. If Index Service backlog graphs rise in the exact window where `REQUEST_PLUS` p99 spikes, that supports the hypothesis; still check query plans, network, and CPU to avoid oversimplified root causes.
 
-## 23. Spring Data Repository: kiểm chứng đường query phát sinh
+## 23. Spring Data Repository: Verifying Generated Query Paths
 
-Một entity cho thử nghiệm mapping:
+An entity for mapping tests:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -872,19 +872,19 @@ public interface OrderRepository
 }
 ~~~
 
-Dùng một test mapping riêng để kiểm tra:
+Use a dedicated mapping test to verify:
 
-- `findById` theo metadata key thường dùng KV.
-- Derived query theo `customerId` chạy SQL++ với index phù hợp.
-- `@ScanConsistency` ở method đã được áp dụng tới query options trên version thực.
-- Generated SQL++ có thể thêm type discriminator, khác SQL++ SDK raw dùng trong các thí nghiệm trước.
-- `@Version` phục vụ CAS, **không** phải mutation token hay freshness metric.
+- `findById` by metadata key uses KV as expected.
+- Derived queries by `customerId` run SQL++ with the intended index.
+- Method-level `@ScanConsistency` is applied to query options on your real version.
+- Generated SQL++ may add a type discriminator, differing from raw SDK SQL++ used in earlier experiments.
+- `@Version` serves CAS, **not** mutation tokens or freshness metrics.
 
-Nếu SDK trực tiếp insert JSON không có trường phân biệt type của Spring Data, Repository có thể không trả document đó dù index đã đủ mới. **Không báo lỗi index lag khi vấn đề là mapping/type filter.**
+If the SDK directly inserts JSON lacking Spring Data's type discriminator field, the Repository may miss that document even when the index is completely fresh. **Do not report index lag when the issue is mapping/type filtering.**
 
-## 24. CouchbaseTemplate: cấu hình mode trong bài thử
+## 24. CouchbaseTemplate: Configuring Modes in Tests
 
-Với `CouchbaseTemplate`, những phiên bản hỗ trợ fluent query cho phép đặt consistency riêng từng lần gọi:
+With `CouchbaseTemplate`, versions supporting fluent queries allow setting consistency per call:
 
 ~~~java
 import static org.springframework.data.couchbase.core.query.Query.query;
@@ -917,7 +917,7 @@ public class OrderQueryDao {
 }
 ~~~
 
-Có thể dùng:
+Usage:
 
 ~~~java
 List<OrderDocument> defaultLike = dao.byCustomer(
@@ -927,13 +927,13 @@ List<OrderDocument> fresh = dao.byCustomer(
         customerId, QueryScanConsistency.REQUEST_PLUS);
 ~~~
 
-Mỗi `Query` nên được tạo mới cho từng invocation. Đừng chia sẻ Query mutable rồi để hai worker thay đổi consistency. Với các API version hỗ trợ, `Query.scanConsistency(...)` là lựa chọn khác, nhưng không nên cùng lúc cấu hình hai mức mâu thuẫn và dựa vào precedence không được kiểm chứng.
+Construct a fresh `Query` per invocation. Never share a mutable Query and let two workers mutate consistency. In supporting API versions, `Query.scanConsistency(...)` is an alternative, though never set two conflicting levels at once relying on unverified precedence.
 
-**Về phạm vi phép đo:** Template phải thực sự phát sinh SQL++ query và không bị cache bọc ngoài. Nếu cần so sánh SDK với Template, hãy ghi rõ **khác biệt về converter, generated SQL++ và overhead mapping** để không gán mọi chênh lệch latency cho index.
+**Measurement scope note:** Template must genuinely issue SQL++ queries without an outer cache wrapper. When comparing SDK vs. Template, document **differences in converters, generated SQL++, and mapping overhead** so not every latency gap is attributed to the index.
 
-## 25. MutationState: correctness test theo những ghi đã biết
+## 25. MutationState: Correctness Testing Against Known Writes
 
-Bên cạnh REQUEST_PLUS, Java SDK có thể nhận mutation token từ một KV mutation và tạo `MutationState`:
+Alongside `REQUEST_PLUS`, the Java SDK can obtain mutation tokens from KV mutations and construct `MutationState`:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -943,7 +943,7 @@ import com.couchbase.client.java.kv.MutationResult;
 import com.couchbase.client.java.query.MutationState;
 import com.couchbase.client.java.query.QueryResult;
 
-// orders, cluster, id, customerId đã được chuẩn bị.
+// orders, cluster, id, customerId are already prepared.
 MutationResult mutation = orders.insert(
         id, JsonObject.create()
                 .put("customerId", customerId)
@@ -970,19 +970,19 @@ QueryResult result = cluster.query(
                 .consistentWith(state));
 ~~~
 
-Trong production, nếu token không có, ứng dụng phải có fallback theo SLO như `REQUEST_PLUS` hoặc chuyển sang KV theo ID; **không tự tạo token từ CAS hay timestamp client**.
+In production, if no token is available, the application must follow an SLO-driven fallback like `REQUEST_PLUS` or switch to KV by ID; **never fabricate tokens from CAS or client timestamps**.
 
-### 25.1. Nhiều mutation cần nhiều dấu mốc phù hợp
+### 25.1. Multiple mutations require multiple matching watermarks
 
-Nếu request insert hai Order A và B, state chỉ chứa token A không mặc định chứng minh index đã bắt kịp B. Dùng API SDK ghép các mutation result/token cần thiết trong cùng ngữ cảnh keyspace được hỗ trợ và kiểm thử bằng dữ liệu độc lập.
+If a request inserts two Orders A and B, a state containing only token A does not automatically prove the index caught up with B. Use SDK APIs to merge the needed mutation results/tokens within the supported keyspace context and test with isolated data.
 
-### 25.2. AT_PLUS không tạo snapshot lịch sử
+### 25.2. AT_PLUS does not create a historical snapshot
 
-Một Order vừa được ghi rồi bị worker khác đổi status có thể trả giá trị mới hơn khi query consistentWith đã đủ mốc cũ. Consistency theo mutation là **ràng buộc độ tiến index**, không khóa thời điểm của toàn bộ database.
+An Order just written and then updated by another worker can return the newer status even when `consistentWith` satisfied the earlier bound. Mutation-based consistency is an **index-progress constraint**, not a database-wide point-in-time lock.
 
-## 26. Kiểm thử reactive: thứ tự completion không thay consistency
+## 26. Reactive Testing: Completion Ordering Does Not Replace Consistency
 
-Với Spring WebFlux, một lưu đồ reactive có thể nối write rồi query:
+With Spring WebFlux, a reactive pipeline can chain write then query:
 
 ~~~java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -999,7 +999,7 @@ public interface ReactiveOrderRepository
 }
 ~~~
 
-Service minh họa:
+Illustrative service:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -1014,98 +1014,98 @@ public Flux<OrderDocument> saveThenQuery(
 }
 ~~~
 
-`flatMapMany` đảm bảo Publisher query được subscribe sau khi save phát tín hiệu thành công. Nhưng **Reactive không làm GSI cập nhật ngay**, không giảm mặc định thời gian chờ REQUEST_PLUS và không tạo transaction.
+`flatMapMany` ensures the query Publisher is subscribed after `save` emits success. However, **Reactive does not make GSI update immediately**, does not eliminate `REQUEST_PLUS` wait times, and does not create transactions.
 
-Với integration test reactive, có thể dùng `StepVerifier` ở tầng test để chờ tín hiệu và xác minh row khi query thành công; vẫn phải chuẩn bị index, fixture, cleanup và timeout. Không gọi `block()` trong WebFlux event loop hoặc `subscribe()` fire-and-forget trong service rồi kỳ vọng read-after-write có thứ tự.
+In reactive integration tests, you can use `StepVerifier` at the test layer to await signals and assert rows when queries succeed; you still need indexes, fixtures, cleanup, and timeouts. Never call `block()` on the WebFlux event loop or fire-and-forget `subscribe()` in services expecting ordered read-after-write.
 
-## 27. Failure injection và recovery: chỉ trong phòng thử nghiệm
+## 27. Failure Injection and Recovery: Only in Lab Environments
 
-Nếu cần hiểu hệ thống khi Index Service mất khả năng bắt kịp mutation, có thể xây một kịch bản recovery có kiểm soát trong **cluster cô lập**, nhưng không bắt buộc cho correctness test:
+If you need to understand behavior when the Index Service falls behind mutations, you can build a controlled recovery scenario on an **isolated cluster**, though it is not required for correctness tests:
 
-- Tạo baseline query/index metrics.
-- Áp tải ghi có mức tăng đã định.
-- Quan sát backlog, timeout và mức phục hồi.
-- Nếu thử node failure/rebalance, có runbook khôi phục, quyền vận hành và giới hạn thời gian.
-- Không tác động cluster đang phục vụ khách hàng, và không thực hiện failover chỉ để chứng minh NOT_BOUNDED có thể stale.
-- Không coi một node bị lỗi là đại diện cho độ trễ bình thường khi production hoạt động ổn định.
+- Establish baseline query/index metrics.
+- Apply stepped write load.
+- Observe backlog, timeouts, and recovery.
+- If testing node failures/rebalances, have recovery runbooks, operational approval, and time limits.
+- Never disrupt customer-serving clusters, and never force failovers solely to prove `NOT_BOUNDED` can be stale.
+- Do not treat a degraded node's behavior as representative of steady-state production latency.
 
-**Mục tiêu tách bạch:** correctness test xác nhận bảo đảm query; stress/failure test xem hệ thống ứng xử thế nào dưới sự cố. Không đổi định nghĩa hợp đồng ở giữa hai nhóm thử.
+**Keep goals separate:** correctness tests verify query guarantees; stress/failure tests observe system behavior under distress. Do not blur contract definitions across the two test groups.
 
-## 28. Phân biệt kết quả cũ do GSI với cache, replica và Search
+## 28. Distinguishing GSI Staleness from Caches, Replicas, and Search
 
-| Hiện tượng | Đường điều tra |
+| Symptom | Investigation path |
 | --- | --- |
-| KV active path thấy Order, SQL++ NOT_BOUNDED chưa thấy | GSI freshness, `WHERE`, index plan |
-| KV thấy Order, SQL++ REQUEST_PLUS thấy, service vẫn trả cũ | Application/HTTP cache, code path |
-| SDK direct query đúng, Repository query sai | Type discriminator, converter, keyspace, mapping |
-| Hai instance web trả khác | Local caches, route/deployment, topology |
-| Replica read trả cũ | Replica lag/semantics riêng của KV replica |
-| Search index chưa thấy từ khóa mới | Search/FTS consistency khác SQL++ GSI |
-| Ghi bị timeout, không rõ document có tồn tại | Ambiguous mutation, idempotency, KV lookup |
-| Query trả 0 rows sau khi bị timeout | Lỗi ứng dụng nuốt exception; không phải “không có Order” |
+| Active KV sees Order, `NOT_BOUNDED` SQL++ does not | GSI freshness, `WHERE`, index plan |
+| KV sees Order, `REQUEST_PLUS` SQL++ sees it, service stays stale | Application/HTTP cache, code path |
+| Direct SDK query succeeds, Repository query fails | Type discriminator, converters, keyspace, mapping |
+| Two web instances return different values | Local caches, routing/deployment, topology |
+| Replica read returns stale value | Replica lag / KV replica semantics |
+| Search index misses new keyword | Search/FTS consistency differs from SQL++ GSI |
+| Write timed out, uncertain if document exists | Ambiguous mutation, idempotency, KV lookup |
+| Query returns 0 rows after timeout | Application swallowed exception; not "no Orders" |
 
-Đừng dựa vào một client HTTP qua CDN để đo độ trễ Index Service nếu response đang được cache. Bypass mọi result cache trong phép thử GSI; cache freshness cần thí nghiệm riêng.
+Do not measure Index Service latency through an HTTP client behind a CDN if responses are cached. Bypass all result caches in GSI tests; test cache freshness in separate experiments.
 
-## 29. Sai lầm thường gặp khi viết benchmark index lag
+## 29. Common Mistakes When Writing Index Lag Benchmarks
 
-1. **Chạy một lần và công bố con số chuẩn:** một lần chạy không mô tả phân phối.
-2. **Assert NOT_BOUNDED phải stale:** cơ chế không có bảo đảm này.
-3. **Dùng `Thread.sleep(100)` làm giải pháp nhất quán:** không có chứng cứ index đã kịp.
-4. **Không lưu query plan:** có thể đang đo một index khác.
-5. **Để `LIMIT 20` trên dữ liệu nhiều ID:** row thiếu có thể do pagination.
-6. **Không phân biệt cache hit:** request có thể chưa tới Couchbase.
-7. **Chỉ tính mẫu observed, bỏ censored:** làm đẹp giả tạo thống kê.
-8. **Gộp query timeout thành “chưa thấy”:** lẫn lỗi hệ thống với index freshness.
-9. **Không dọn fixture:** dữ liệu rác làm méo phân phối và tăng tải.
-10. **Dùng customerId chung:** mutation khác thay đổi tập kết quả.
-11. **Không ghi write ACK timestamp:** đo cả thời gian insert mà gọi là index lag.
-12. **Trộn SDK raw JSON và Repository mapper:** query có thể lọc theo discriminator.
-13. **Không theo dõi Index Service:** không biết tình trạng backlog thực.
-14. **Benchmark trên production:** rủi ro ảnh hưởng khách hàng/availability.
-15. **Tự tạo load vô hạn:** phép đo biến thành sự cố.
-16. **Công bố REQUEST_PLUS luôn nhanh/chậm hơn một hằng số:** thiếu căn cứ tải và topology.
+1. **Running once and publishing a baseline figure:** a single run does not show a distribution.
+2. **Asserting `NOT_BOUNDED` must be stale:** the mechanism provides no such guarantee.
+3. **Using `Thread.sleep(100)` as a consistency fix:** no proof the index caught up.
+4. **Omitting the query plan:** you might be measuring a different index.
+5. **Keeping `LIMIT 20` on multi-ID datasets:** missing rows can come from pagination.
+6. **Ignoring cache hits:** requests may never have reached Couchbase.
+7. **Counting only observed samples and dropping censored ones:** artificially skews statistics upward.
+8. **Lumping query timeouts into "not yet visible":** mixes system failures with index freshness.
+9. **Skipping fixture cleanup:** leftover data distorts distributions and adds load.
+10. **Sharing `customerId`:** other mutations alter result sets.
+11. **Not recording write ACK timestamps:** counting insert duration as index lag.
+12. **Mixing raw SDK JSON and Repository mappers:** queries may filter on discriminators.
+13. **Not monitoring the Index Service:** blind to actual backlog state.
+14. **Benchmarking on production:** risks customer impact and availability.
+15. **Generating unbounded load:** turns measurements into outages.
+16. **Claiming `REQUEST_PLUS` is always faster/slower by a constant:** lacks load and topology context.
 
-Một báo cáo tốt mô tả cả **điều thí nghiệm không thể kết luận**.
+A strong report also states **what the experiment cannot conclude**.
 
-## 30. Vận hành và runbook khi kết quả đo bất thường
+## 30. Operations and Runbook When Measurements Look Abnormal
 
 ~~~mermaid
 flowchart TD
-    A["Probe ghi ACK nhưng query không thấy Order"] --> B{"KV get đúng ID thấy source?"}
-    B -->|Không| C["Kiểm tra write ACK, keyspace, TTL, transaction, replica"]
-    B -->|Có| D["Bỏ cache, chạy SQL++ trực tiếp"]
-    D --> E{"WHERE/filter/index plan hợp lệ?"}
-    E -->|Không| F["Sửa query, index, mapping, LIMIT"]
-    E -->|Có| G{"Mode REQUEST_PLUS thành công?"}
-    G -->|Không, timeout/error| H["Đo index backlog, query timeout, service health"]
-    G -->|Có| I["Quan sát NOT_BOUNDED và metrics dưới tải"]
-    I --> J["Tổng hợp first-probe hit, censored, p95/p99"]
+    A["Write ACK probe yet query misses Order"] --> B{"Does KV get by ID see source?"}
+    B -->|No| C["Check write ACK, keyspace, TTL, transaction, replica"]
+    B -->|Yes| D["Bypass cache, run SQL++ directly"]
+    D --> E{"Are WHERE/filter/index plan valid?"}
+    E -->|No| F["Fix query, index, mapping, LIMIT"]
+    E -->|Yes| G{"Did REQUEST_PLUS succeed?"}
+    G -->|No, timeout/error| H["Measure index backlog, query timeout, service health"]
+    G -->|Yes| I["Observe NOT_BOUNDED and metrics under load"]
+    I --> J["Aggregate first-probe hit, censored, p95/p99"]
 ~~~
 
-Khi kết quả không như dự kiến:
+When results deviate from expectations:
 
-1. Xác minh exact write ACK và keyspace.
-2. Đọc active KV source; đừng bắt đầu bằng SQL++ nếu source chưa có.
-3. Xác minh SQL++, index state, `EXPLAIN` và filter.
-4. Bypass result cache và đảm bảo mỗi probe thực sự gửi query.
-5. Kiểm tra REQUEST_PLUS lỗi/timeout trước khi đánh giá lag.
-6. Kiểm tra Index Service backlog, node health, CPU/memory/disk.
-7. Đối chiếu metric với timeline tải ghi/query.
-8. Nếu query chậm do scan/sort/network, đừng quy cho wait-index.
-9. So sánh workload với baseline cùng cấu hình.
-10. Tạo ticket/cải tiến có bằng chứng, không dùng cảm giác “index hơi chậm”.
+1. Verify exact write ACK and keyspace.
+2. Read the active KV source; do not start with SQL++ if the source is missing.
+3. Verify SQL++, index state, `EXPLAIN`, and filters.
+4. Bypass result caches and confirm every probe actually sends a query.
+5. Inspect `REQUEST_PLUS` errors/timeouts before evaluating lag.
+6. Check Index Service backlog, node health, CPU/memory/disk.
+7. Align metrics with the write/query load timeline.
+8. If queries are slow due to scan/sort/network, do not blame index waiting.
+9. Compare workloads against baselines on identical configurations.
+10. File evidence-backed tickets/improvements rather than acting on gut feelings like "index seems slow".
 
-## 31. Mẫu báo cáo kết quả chuẩn
+## 31. Standard Results Report Template
 
-Một báo cáo nội bộ nên gồm:
+An internal report should contain:
 
-**A. Mục tiêu**
+**A. Objectives**
 
-- Correctness: Query REQUEST_PLUS đọc được các write ACK trước mốc query.
-- Characterization: Phân phối first-observed time của NOT_BOUNDED.
-- Performance: Query p95/p99 và timeout dưới các mức mutation rate.
+- Correctness: `REQUEST_PLUS` queries read writes ACKed prior to the query bound.
+- Characterization: Distribution of `NOT_BOUNDED` first-observed times.
+- Performance: Query p95/p99 and timeouts across mutation rates.
 
-**B. Môi trường**
+**B. Environment**
 
 ~~~text
 Server version   : ...
@@ -1122,136 +1122,136 @@ Timeout          : ...
 Cache path       : bypassed
 ~~~
 
-**C. Kết quả**
+**C. Results**
 
-| Nhóm | Metric | Giá trị |
+| Group | Metric | Value |
 | --- | --- | --- |
-| Correctness | REQUEST_PLUS pass/fail | Điền sau thử |
-| Correctness | MutationState pass/fail khi có token | Điền sau thử |
-| Observability | First-probe hit rate | Điền sau thử |
-| Observability | Visible within bounded window | Điền sau thử |
-| Observability | Censored samples | Điền sau thử |
-| Performance | NOT_BOUNDED p95/p99 latency | Điền sau thử |
-| Performance | REQUEST_PLUS p95/p99 latency | Điền sau thử |
-| Performance | Query timeout/error rate | Điền sau thử |
-| Index | Mutation backlog/lag theo giai đoạn | Điền sau thử |
-| Capacity | CPU/memory/disk/throughput | Điền sau thử |
+| Correctness | `REQUEST_PLUS` pass/fail | Fill after test |
+| Correctness | `MutationState` pass/fail when token present | Fill after test |
+| Observability | First-probe hit rate | Fill after test |
+| Observability | Visible within bounded window | Fill after test |
+| Observability | Censored samples | Fill after test |
+| Performance | `NOT_BOUNDED` p95/p99 latency | Fill after test |
+| Performance | `REQUEST_PLUS` p95/p99 latency | Fill after test |
+| Performance | Query timeout/error rate | Fill after test |
+| Index | Mutation backlog/lag by phase | Fill after test |
+| Capacity | CPU/memory/disk/throughput | Fill after test |
 
-**D. Giới hạn kết luận**
+**D. Scope Limits on Conclusions**
 
-- Bounded polling không cung cấp timestamp index update chính xác.
-- Kết quả chỉ đại diện workload và topology đã dùng.
-- Query thứ hai có thể thấy mutation vì index đã bắt kịp trong khoảng trễ tự nhiên.
-- Type discriminator/covering index cần được ghi lại khi so nhiều đường API.
-- Nếu có nhiều censored samples, percentile observed time chưa mô tả toàn bộ population.
+- Bounded polling does not give exact internal index update timestamps.
+- Results represent only the tested workload and topology.
+- A second query may see the mutation simply because the index caught up during natural lag.
+- Type discriminators/covering indexes must be noted when comparing API layers.
+- When censored samples are numerous, observed-time percentiles do not describe the whole population.
 
-**E. Hành động**
+**E. Actions**
 
-- Giữ/đổi consistency theo SLO từng endpoint.
-- Tối ưu index/query/pagination nếu scan quá tốn tài nguyên.
-- Thay query theo field bằng KV khi đã biết ID.
-- Điều chỉnh capacity/backpressure/timeout khi có bằng chứng.
-- Bổ sung monitoring và test regression cho các luồng yêu cầu freshness.
+- Keep/adjust consistency per endpoint SLO.
+- Optimize indexes/queries/pagination if scans are too expensive.
+- Replace field queries with KV where IDs are known.
+- Tune capacity/backpressure/timeouts backed by evidence.
+- Add monitoring and regression tests for flows requiring freshness.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Check Questions
 
-**1. Vì sao một test đòi NOT_BOUNDED phải stale là flaky?** Vì GSI có thể kịp cập nhật; NOT_BOUNDED chỉ không buộc đợi mốc mới.
+**1. Why is a test demanding `NOT_BOUNDED` be stale flaky?** Because GSI can update in time; `NOT_BOUNDED` simply does not force waiting on a new bound.
 
-**2. Correctness test với REQUEST_PLUS cần điều kiện gì?** Write đã ACK, query đúng keyspace/index/filter, không có mutation cạnh tranh, query hoàn tất thành công.
+**2. What conditions does a `REQUEST_PLUS` correctness test require?** ACKed write, matching keyspace/index/filter, no competing mutations, and successful query completion.
 
-**3. Nếu query REQUEST_PLUS timeout thì assert “không có Order” đúng không?** Không. Timeout là lỗi query; không đồng nghĩa kết quả rỗng.
+**3. If a `REQUEST_PLUS` query times out, is asserting "no Order exists" valid?** No. A timeout is a query error, not an empty result.
 
-**4. Polling lần đầu thấy ở 80 ms có nghĩa index lag đúng 80 ms?** Không. Mốc đó gồm độ trễ polling/network/query và chỉ cho một quan sát giới hạn.
+**4. Does seeing an Order on a probe at 80 ms mean index lag is exactly 80 ms?** No. That includes polling/network/query latency and is only a bounded observation.
 
-**5. Vì sao không đưa LIMIT 20 vào probe có nhiều Order?** Row có thể nằm ngoài trang, làm sai kết luận index chưa thấy.
+**5. Why omit `LIMIT 20` in probes with multiple Orders?** The row might fall outside the page, falsely implying the index hadn't seen it.
 
-**6. Khi nào dùng MutationState?** Khi có mutation token hợp lệ và cần query đợi các ghi cụ thể.
+**6. When do you use `MutationState`?** When valid mutation tokens exist and the query needs to wait for specific writes.
 
-**7. Có thể dùng CAS thay mutation token?** Không. CAS bảo vệ ghi cạnh tranh, token mô tả tiến độ mutation cho index consistency.
+**7. Can CAS replace mutation tokens?** No. CAS guards concurrent writes; tokens describe mutation progress for index consistency.
 
-**8. Tại sao phải lưu EXPLAIN?** Để biết query thật sự dùng index/plan nào trong phép đo.
+**8. Why save `EXPLAIN`?** To confirm which index and plan the query actually used during measurements.
 
-**9. Cache ảnh hưởng phép đo ra sao?** Cache hit có thể trả row cũ mà không hề thực thi SQL++ mới.
+**9. How do caches affect measurements?** Cache hits can return old rows without ever running new SQL++.
 
-**10. Reactive có làm index update nhanh hơn không?** Không. Nó thay cách điều phối I/O, không thay thời điểm GSI xử lý mutation.
+**10. Does reactive execution make indexes update faster?** No. It changes I/O orchestration, not when GSI processes mutations.
 
-**11. Censored sample là gì?** Một mutation chưa được quan sát trong cửa sổ lấy mẫu đã định; không biết chính xác thời gian nhìn thấy cuối.
+**11. What is a censored sample?** A mutation not observed within the defined sampling window; its true visibility time is unknown beyond the bound.
 
-**12. Có nên benchmark trên cluster production không?** Không nên; cần môi trường cô lập và giới hạn tải.
+**12. Should you benchmark on a production cluster?** No; use an isolated environment with bounded load.
 
-## 33. Bài tập thực hành có hướng dẫn
+## 33. Guided Practical Exercises
 
-### Bài A — Viết kiểm thử đúng
+### Exercise A — Writing a valid test
 
-Từ `RequestPlusReadAfterWriteIT` ở mục 11, bổ sung assert KV get theo ID và kiểm tra SQL++ query parameter. Chạy trên collection test có index online.
+Starting from `RequestPlusReadAfterWriteIT` in section 11, add a KV get assertion by ID and verify SQL++ query parameters. Run against a test collection with an online index.
 
-**Tiêu chí đạt:** Request_plus query thành công chứa Order, không phụ thuộc việc NOT_BOUNDED có stale hay không.
+**Passing criteria:** Succeeding `REQUEST_PLUS` query contains the Order, independent of whether `NOT_BOUNDED` was stale.
 
-### Bài B — Lấy mẫu có giới hạn
+### Exercise B — Bounded sampling
 
-Chạy `ControlledLagSampler` nhiều vòng với ID/customerId riêng và một deadline cho toàn job. Thu first-probe hit, censored count và phân phối first-observed latency.
+Run `ControlledLagSampler` across many iterations with isolated IDs/customerIds and an overall job deadline. Collect first-probe hits, censored counts, and first-observed latency distributions.
 
-**Tiêu chí đạt:** Không còn assertion bắt buộc lag; timeout/error lưu riêng, không ẩn thành “chưa thấy”.
+**Passing criteria:** No assertions forcing lag; timeouts/errors logged separately rather than hidden as "not seen".
 
-### Bài C — Tăng tải ghi
+### Exercise C — Increasing write load
 
-Trên cluster lab, tạo ba mức mutation rate có kiểm soát. Đo query latency p95/p99, backlog và tỷ lệ first-probe hit.
+On a lab cluster, generate three controlled mutation-rate tiers. Measure query p95/p99 latency, backlog, and first-probe hit rate.
 
-**Câu hỏi:** Index lag có tăng cùng mutation rate không? Có yếu tố query plan hoặc tài nguyên nào gây nhiễu?
+**Questions:** Did index lag rise with mutation rate? Did query plan or resource factors introduce noise?
 
-### Bài D — Kiểm thử update
+### Exercise D — Testing updates
 
-Đổi status `CREATED → PAID`, dùng query theo `status` với index phù hợp. Xác minh REQUEST_PLUS phản ánh membership mới khi không có update cạnh tranh; dùng NOT_BOUNDED chỉ để quan sát thời điểm phát hiện.
+Transition status `CREATED → PAID` using a status query with an appropriate index. Verify `REQUEST_PLUS` reflects the new membership without concurrent updates; use `NOT_BOUNDED` strictly to observe detection timing.
 
-### Bài E — Phân biệt cache
+### Exercise E — Separating caches
 
-Bật Spring Cache cho service list, lấy dữ liệu trước insert và không invalidation, sau đó so:
+Enable Spring Cache on a list service, populate before insert without invalidation, and compare:
 
-- SDK direct SQL++ REQUEST_PLUS.
-- Service `@Cacheable`.
-- Service sau eviction.
+- Direct SDK SQL++ `REQUEST_PLUS`.
+- `@Cacheable` service.
+- Service after eviction.
 
-**Câu hỏi:** Trường hợp nào là index lag, trường hợp nào là cache stale?
+**Question:** Which case is index lag and which is stale cache?
 
-### Bài F — Phân tích dữ liệu bị kiểm duyệt
+### Exercise F — Analyzing censored data
 
-Trong 500 mutation mẫu (số lượng chỉ là ví dụ yêu cầu bài tập), có một tỷ lệ chưa thấy row trong deadline. Hãy giải thích vì sao percentile chỉ từ các sample observed có thể đánh giá quá tốt tốc độ nhìn thấy index.
+Across 500 sample mutations (count is just an exercise parameter), a fraction did not appear before the deadline. Explain why percentiles computed solely from observed samples can overstate index visibility speed.
 
-### Bài G — Chọn API production
+### Exercise G — Choosing production APIs
 
-Người dùng cần xem chính Order vừa tạo theo ID, không cần toàn lịch sử. So sánh một lần `findById` với query REQUEST_PLUS theo customerId có index.
+A user needs to view the exact Order just created by ID, without the full history. Compare one `findById` call with an indexed `REQUEST_PLUS` query by `customerId`.
 
-**Đáp án định hướng:** Dùng saved representation hoặc KV theo ID; không tự thêm chi phí index chờ cho một key đã biết.
+**Suggested answer:** Use the saved representation or KV by ID; do not add index-wait overhead for a key that is already known.
 
-## 34. Checklist trước khi chốt kết quả thí nghiệm
+## 34. Pre-Signoff Checklist for Experiment Results
 
-- [ ] Đã định nghĩa rõ correctness test và latency observation là **hai phép thử khác nhau**?
-- [ ] Query theo field dùng đúng bucket/scope/collection?
-- [ ] Index online, `EXPLAIN` và SQL++ được lưu lại?
-- [ ] Fixture có document ID/customerId duy nhất cho từng vòng?
-- [ ] Không có mutation cạnh tranh làm thay đổi kết quả?
-- [ ] Probe bỏ `LIMIT`/sort gây sai lệch hoặc kiểm soát chúng rõ?
-- [ ] KV source check có mặt để phân biệt write với index?
-- [ ] Không có cache ứng dụng/HTTP trong đường probe GSI?
-- [ ] NOT_BOUNDED **không** bị assert phải stale?
-- [ ] REQUEST_PLUS/MutationState được kiểm tra với đúng điều kiện bảo đảm?
-- [ ] Lấy mẫu có max probes, deadline, QPS và concurrency giới hạn?
-- [ ] Error/timeout được tách khỏi “row not visible”?
-- [ ] Đồng hồ đo duration là monotonic, không nhầm wall-clock?
-- [ ] First-observed time được gọi đúng tên, không tự đồng nhất index internals?
-- [ ] Có công bố censored samples, sampling interval và confidence/giới hạn?
-- [ ] Mutation rate, query rate và cluster topology được lưu?
-- [ ] Có metric Index backlog/lag, Query p95/p99 và tài nguyên?
-- [ ] Đã đo recovery sau khi hạ tải?
-- [ ] Không tự tạo benchmark số liệu hoặc suy rộng sang production?
-- [ ] Cleanup fixture xử lý cả kết quả write ambiguous?
-- [ ] CAS, TTL, transaction, durability và Search được phân biệt riêng?
-- [ ] Có runbook khi REQUEST_PLUS timeout hoặc Index Service quá tải?
-- [ ] Không làm thí nghiệm gây hại trên production?
-- [ ] Báo cáo có kết luận, giới hạn và đề xuất theo SLO?
+- [ ] Clearly defined correctness tests and latency observations as **two distinct test types**?
+- [ ] Field queries target the exact bucket/scope/collection?
+- [ ] Online indexes, `EXPLAIN`, and SQL++ recorded?
+- [ ] Fixtures use unique document IDs/customerIds per iteration?
+- [ ] No competing mutations alter results?
+- [ ] Probes omit skewing `LIMIT`/sorts or explicitly control them?
+- [ ] KV source checks present to separate writes from indexes?
+- [ ] No application/HTTP caches on the GSI probe path?
+- [ ] `NOT_BOUNDED` is **not** asserted to be stale?
+- [ ] `REQUEST_PLUS`/`MutationState` tested under their actual guarantee conditions?
+- [ ] Sampling bounds max probes, deadline, QPS, and concurrency?
+- [ ] Errors/timeouts separated from "row not visible"?
+- [ ] Duration clock is monotonic, not wall-clock?
+- [ ] First-observed time named accurately, never equated with index internals?
+- [ ] Reported censored samples, sampling intervals, and confidence/limits?
+- [ ] Recorded mutation rates, query rates, and cluster topology?
+- [ ] Collected Index backlog/lag, Query p95/p99, and resource metrics?
+- [ ] Measured recovery after dropping load?
+- [ ] Avoided fabricating benchmark figures or overgeneralizing to production?
+- [ ] Fixture cleanup handles ambiguous write outcomes?
+- [ ] CAS, TTL, transactions, durability, and Search distinguished separately?
+- [ ] Runbook ready for `REQUEST_PLUS` timeouts or Index Service overload?
+- [ ] No disruptive experiments run on production?
+- [ ] Report includes conclusions, limitations, and SLO-aligned recommendations?
 
-## 35. Kết luận
+## 35. Conclusion
 
-**Kiểm thử độ trễ cập nhật chỉ mục bằng tình huống có kiểm soát không đồng nghĩa cố tình buộc SQL++ trả dữ liệu cũ.** Với Couchbase, `NOT_BOUNDED` cho phép index chưa mới nhưng không bắt buộc stale; vì thế hãy dùng nó để **quan sát** trong một cửa sổ lấy mẫu có giới hạn, không dùng assertion buộc phải bỏ sót document. Để kiểm tra **bảo đảm đọc sau ghi**, dùng `REQUEST_PLUS` hoặc `MutationState/consistentWith` với mutation đã ACK, query/index đúng và dữ liệu thử nghiệm không bị thay đổi cạnh tranh.
+**Testing index update latency in controlled scenarios does not mean forcing SQL++ to return stale data.** In Couchbase, `NOT_BOUNDED` permits an unrefreshed index without mandating staleness; therefore use it to **observe** within a bounded sampling window, never with assertions requiring missed documents. To test **read-after-write guarantees**, use `REQUEST_PLUS` or `MutationState/consistentWith` with ACKed mutations, proper queries/indexes, and test data free of competing updates.
 
-Trong **Spring Data Couchbase**, cần tách rõ KV theo key, SQL++ qua secondary index, cache và các cơ chế CAS/TTL/transaction. Một kết luận kỹ thuật đáng tin phải có **query plan, fixture, sampling method, dữ liệu censored, timeout/error rate và metric Index Service**, đồng thời chỉ suy rộng trong phạm vi workload đã thử. Làm đúng hai loại phép thử này sẽ giúp nhóm phát triển lựa chọn độ mới theo SLO mà không đánh đổi khả năng vận hành bằng những giả định sai.
+In **Spring Data Couchbase**, cleanly separate KV by key, SQL++ via secondary indexes, caches, and CAS/TTL/transaction mechanisms. A credible engineering conclusion must include **query plans, fixtures, sampling methodology, censored data, timeout/error rates, and Index Service metrics**, generalizing strictly within the tested workload. Conducting both test types properly lets teams choose freshness by SLO without sacrificing operability to flawed assumptions.

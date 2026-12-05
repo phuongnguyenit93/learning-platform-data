@@ -1,273 +1,273 @@
-# Đánh giá thư viện MCP Security cộng đồng theo mức hỗ trợ phiên bản
+# Evaluating the Community MCP Security Library by Version Support
 
-Trong hệ sinh thái **Spring AI MCP** (**Model Context Protocol**), bảo vệ một MCP Server hoặc MCP Client không đơn giản là thêm dependency bảo mật rồi đặt **authenticated()** cho endpoint HTTP. Một thư viện bảo mật phải hiểu đồng thời **phiên bản Spring AI**, **MCP Java SDK**, **đặc tả MCP**, **transport** và **cơ chế ủy quyền** mà ứng dụng sử dụng. Nếu các lớp này không tương thích, hệ thống có thể biên dịch nhưng không thực hiện đúng OAuth discovery, xác thực thiếu một HTTP method, truyền token sai audience hoặc không xử lý được client bất đồng bộ.
+In the **Spring AI MCP** (**Model Context Protocol**) ecosystem, securing an MCP Server or MCP Client is not as simple as adding a security dependency and putting `authenticated()` on an HTTP endpoint. A security library must simultaneously understand the **Spring AI version**, **MCP Java SDK**, **MCP specification**, **transport**, and **authorization mechanism** used by the application. If these layers are incompatible, the system may compile yet fail to perform OAuth discovery properly, miss authenticating an HTTP method, pass wrong-audience tokens, or fail to handle asynchronous clients.
 
-Bài học thuộc chương **Xác thực và bảo vệ kết nối MCP**, trong module **SPRING_AI_MCP**. Chúng ta học cách **đánh giá thư viện MCP Security do cộng đồng duy trì theo mức hỗ trợ phiên bản**, với ví dụ thực tế là dự án **spring-ai-community/mcp-security**. Quy trình gồm tra cứu nguồn chính thức, xây ma trận tương thích có bằng chứng, đánh giá ranh giới bảo mật, thử nghiệm trên đúng stack và quyết định **adopt / pilot / dùng Spring Security trực tiếp / chưa triển khai**.
+This lesson belongs to the **MCP Authentication and Connection Security** chapter in the **SPRING_AI_MCP** module. We learn how to **evaluate a community-maintained MCP Security library by version support level**, using **spring-ai-community/mcp-security** as the concrete example. The workflow covers consulting official sources, building an evidence-backed compatibility matrix, assessing security boundaries, testing on the exact stack, and deciding whether to **adopt / pilot / use Spring Security directly / hold off**.
 
-Phạm vi nghiệp vụ của module: MCP giúp ứng dụng AI truy cập tools, resources và prompts qua hợp đồng thống nhất, có MCP Server/Client, tích hợp ChatClient, lựa chọn STDIO hoặc HTTP, kiểm soát quyền và kiểm thử các trường hợp lỗi khi gọi công cụ. Bảo mật phải được xem xuyên suốt luồng đó, không chỉ ở một **SecurityFilterChain**.
+Business scope of the module: MCP enables AI applications to access tools, resources, and prompts through a unified contract, with MCP Server/Client, ChatClient integration, STDIO or HTTP selection, permission control, and error testing on tool calls. Security must be evaluated across that entire flow, not solely at one `SecurityFilterChain`.
 
-**Điểm mấu chốt:** **một bản thư viện hỗ trợ Spring AI 2.0.x không chứng minh nó hỗ trợ đặc tả MCP ngày 2026-07-28**; một bản có OAuth cho WebMVC không tự động có OAuth cho WebFlux; một bản có client OAuth đồng bộ không đồng nghĩa có async OAuth. Mỗi kết luận phải nêu **phiên bản cụ thể, loại triển khai và mức bằng chứng**.
+**Key point:** **a library release supporting Spring AI 2.0.x does not prove it supports the 2026-07-28 MCP specification**; a release with OAuth for WebMVC does not automatically provide OAuth for WebFlux; a release with synchronous OAuth client support does not imply async OAuth support. Every conclusion must state **the exact version, deployment model, and level of evidence**.
 
-> **Mốc tham khảo:** Các dữ kiện phiên bản cụ thể trong bài được đối chiếu với tài liệu dự án cộng đồng và đặc tả MCP công khai tại thời điểm biên soạn **28/11/2026**. Thông tin release có thể thay đổi; khi triển khai phải xác minh lại repository, tag, dependency graph và integration tests. Các ví dụ cấu hình chỉ áp dụng nếu dependency được chọn thực sự hỗ trợ API đó.
+> **Reference baseline:** Specific version facts in this lesson were cross-checked against public community project documentation and the MCP specification as of **November 28, 2026**. Release details can change; when implementing, re-verify the repository, tags, dependency graph, and integration tests. Configuration examples apply only if the chosen dependency actually supports those APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **MCP protocol revision**, **Spring AI release**, **MCP Java SDK version**, **Spring Boot/Security version** và **community security module version**.
-2. Xác minh độ tương thích của **spring-ai-community/mcp-security** theo từng nhánh Spring AI và nhận diện giới hạn được công bố.
-3. Phân biệt các thành phần **MCP Server Security**, **MCP Client Security** và **MCP Authorization Server**.
-4. Đánh giá hỗ trợ theo trục **STDIO/Streamable HTTP**, **WebMVC/WebFlux**, **SYNC/ASYNC** và **OAuth/API key**.
-5. Hiểu những khác biệt có tác động đến security giữa đặc tả MCP **2025-06-18**, **2025-11-25** và **2026-07-28**.
-6. Kiểm tra **Protected Resource Metadata**, OAuth discovery, PKCE, resource indicators, audience, scope step-up và cơ chế đăng ký client.
-7. Thiết kế **ma trận tính năng với bằng chứng** thay vì dựa vào tên artifact hoặc một README không gắn tag.
-8. Tạo thử nghiệm tích hợp kiểm tra 401/403, issuer, audience, Origin/Host, session, method routing và quyền nghiệp vụ.
-9. Xây kế hoạch nâng cấp, rollback và vận hành dependency cộng đồng không được bảo đảm tương thích mọi release.
-10. Chọn giải pháp an toàn khi một thư viện chỉ hỗ trợ một phần yêu cầu.
+1. Distinguish **MCP protocol revision**, **Spring AI release**, **MCP Java SDK version**, **Spring Boot/Security version**, and **community security module version**.
+2. Verify **spring-ai-community/mcp-security** compatibility per Spring AI branch and identify published limitations.
+3. Distinguish **MCP Server Security**, **MCP Client Security**, and **MCP Authorization Server** components.
+4. Evaluate support across **STDIO/Streamable HTTP**, **WebMVC/WebFlux**, **SYNC/ASYNC**, and **OAuth/API key** axes.
+5. Understand security-impacting differences across MCP specifications **2025-06-18**, **2025-11-25**, and **2026-07-28**.
+6. Inspect **Protected Resource Metadata**, OAuth discovery, PKCE, resource indicators, audience, scope step-up, and client registration mechanisms.
+7. Build an **evidence-backed feature matrix** rather than relying on artifact names or an untagged README.
+8. Create integration tests verifying 401/403, issuer, audience, Origin/Host, sessions, method routing, and business permissions.
+9. Build upgrade, rollback, and operational plans for a community dependency not guaranteed to match every release.
+10. Choose safe alternatives when a library covers only part of your requirements.
 
-## 2. Tình huống: cần bảo vệ trợ lý nhiều MCP Server
+## 2. Scenario: Securing a Multi-MCP-Server Assistant
 
-Một nhóm phát triển **warehouse-assistant** có ba thành phần:
+A team building **warehouse-assistant** has three components:
 
-- **inventory-mcp**, Spring Boot WebMVC, cung cấp **get_stock** và **reserve_stock** qua Streamable HTTP.
-- **docs-mcp**, Spring Boot WebFlux, cung cấp tài liệu qua **resources/read**.
-- **warehouse-host**, Spring AI ChatClient tích hợp MCP Client để gọi hai server, có cả người dùng đăng nhập và job nền.
+- **inventory-mcp**, Spring Boot WebMVC, exposing **get_stock** and **reserve_stock** over Streamable HTTP.
+- **docs-mcp**, Spring Boot WebFlux, serving documents via **resources/read**.
+- **warehouse-host**, a Spring AI ChatClient integrating MCP Clients to call both servers, with both logged-in users and background jobs.
 
-Nhóm dự định bổ sung một dependency tên **mcp-security**, rồi kỳ vọng OAuth tự hoạt động ở cả hai server và mọi client.
+The team plans to add a dependency named **mcp-security** and expects OAuth to work automatically on both servers and all clients.
 
-Các câu hỏi phải làm rõ trước khi chọn thư viện:
+Questions to clarify before choosing the library:
 
-1. Dự án đang chạy **Spring AI 1.1.x hay 2.0.x**? Spring Boot và Spring Security thuộc nhánh nào?
-2. Thư viện hỗ trợ **server WebMVC** hay cả **WebFlux**? Nó chỉ validate Origin hay xử lý JWT trong WebFlux?
-3. MCP Client được auto-configure theo **SYNC** hay **ASYNC**? Transport dùng HttpClient, WebClient, STDIO hay bản cũ SSE?
-4. Đích sử dụng giao thức **2025-11-25** hay **2026-07-28**? Các bên có cùng hỗ trợ revision đó không?
-5. User login dùng **authorization_code + PKCE**, job nền dùng **client_credentials**, hay phải hỗ trợ cả hai?
-6. Thư viện tự thực hiện **OAuth resource indicators**, kiểm tra **audience**, metadata discovery và scope step-up tới mức nào?
-7. Các tool có tác dụng phụ được bảo vệ ở **service/handler** hay chỉ yêu cầu token để vào **/mcp**?
-8. Nếu một tính năng chưa hỗ trợ, chúng ta dùng Spring Security trực tiếp, chỉnh kiến trúc hay chờ nâng cấp?
+1. Is the project running **Spring AI 1.1.x or 2.0.x**? Which Spring Boot and Spring Security lines are in use?
+2. Does the library support **WebMVC servers** only or also **WebFlux**? Does it validate only Origin or also handle JWTs in WebFlux?
+3. Are MCP Clients auto-configured as **SYNC** or **ASYNC**? Does transport use HttpClient, WebClient, STDIO, or legacy SSE?
+4. Is the target protocol **2025-11-25** or **2026-07-28**? Do all parties support that revision?
+5. Do user logins use **authorization_code + PKCE**, background jobs use **client_credentials**, or must both be supported?
+6. To what extent does the library implement **OAuth resource indicators**, **audience** validation, metadata discovery, and scope step-up?
+7. Are side-effecting tools protected inside **services/handlers**, or do they merely require a token to enter **/mcp**?
+8. If a feature is unsupported, do we use Spring Security directly, adjust the architecture, or wait for an upgrade?
 
-Nếu không trả lời bằng bằng chứng, rủi ro là **có dependency nhưng thiếu biện pháp bảo vệ cần thiết**, hoặc nâng phiên bản thư viện làm hỏng toàn bộ kết nối MCP.
+Without answering with evidence, the risk is **having the dependency on the classpath while lacking essential protections**, or upgrading the library and breaking every MCP connection.
 
-## 3. Năm trục phiên bản độc lập
+## 3. Five Independent Version Axes
 
-Một “phiên bản MCP Security” không thể đứng một mình.
+An "MCP Security version" cannot stand on its own.
 
-| Trục | Ví dụ | Tác động đến việc chọn thư viện |
+| Axis | Examples | Impact on Library Selection |
 |---|---|---|
-| **MCP protocol revision** | 2025-06-18, 2025-11-25, 2026-07-28. | Handshake, HTTP headers, authorization discovery, session và khả năng tương tác. |
-| **Spring AI** | 1.1.x, 2.0.x. | Auto-configuration, client/server starter, ToolCallbackProvider, API tích hợp. |
-| **MCP Java SDK** | Bản được Spring AI kéo vào qua BOM/dependency. | Kiểu client, transport builders, authorization hooks, hỗ trợ protocol revision. |
-| **Spring Boot/Spring Security** | Bản thực tế được BOM/Gradle resolve. | Filter chain, OAuth client/resource server, servlet/reactive stack, authorization managers. |
-| **Community MCP Security** | 0.0.6, 0.1.x theo tài liệu dự án. | Tích hợp được với nhánh Spring AI nào, các module và giới hạn đã công bố. |
+| **MCP protocol revision** | 2025-06-18, 2025-11-25, 2026-07-28. | Handshake, HTTP headers, authorization discovery, sessions, and interoperability. |
+| **Spring AI** | 1.1.x, 2.0.x. | Auto-configuration, client/server starters, ToolCallbackProvider, integration APIs. |
+| **MCP Java SDK** | Version pulled in by Spring AI via BOM/dependencies. | Client types, transport builders, authorization hooks, protocol revision support. |
+| **Spring Boot/Spring Security** | Actual versions resolved by BOM/Gradle. | Filter chains, OAuth client/resource server, servlet/reactive stacks, authorization managers. |
+| **Community MCP Security** | 0.0.6, 0.1.x per project docs. | Compatible Spring AI branch, included modules, and published limitations. |
 
-Những số này không có quy tắc phải giống nhau. Ví dụ Spring AI **2.0.x** có thể dùng MCP Java SDK do Spring AI quản lý; thêm MCP Security **0.1.x** có thể tương thích theo README dự án, nhưng vẫn cần xác minh **protocol revision** mà SDK/client/server thực sự thương lượng.
+There is no rule requiring these numbers to align. For example, Spring AI **2.0.x** pulls in a Spring AI-managed MCP Java SDK; adding MCP Security **0.1.x** may align per the project README, yet you still must verify which **protocol revision** the SDK/client/server actually negotiates.
 
-### 3.1. Phiên bản giao thức không phải phiên bản implementation
+### 3.1. Protocol Version Is Not Implementation Version
 
-**MCP protocolVersion** quy định hợp đồng trao đổi thông điệp. **Spring AI version** quy định framework API. **MCP Java SDK version** quy định implementation cụ thể. **mcp-security version** chỉ nói về module bổ sung cơ chế bảo mật. Không thể suy ra:
+**MCP protocolVersion** defines the message-exchange contract. **Spring AI version** defines framework APIs. **MCP Java SDK version** defines the concrete implementation. **mcp-security version** refers only to the security add-on module. You cannot infer:
 
 ~~~text
 mcp-security 0.1.x
-    → chắc chắn hỗ trợ MCP protocol 2026-07-28
-    → chắc chắn hỗ trợ async client
-    → chắc chắn hỗ trợ WebFlux JWT
+    → definitely supports MCP protocol 2026-07-28
+    → definitely supports async clients
+    → definitely supports WebFlux JWT
 ~~~
 
-Các mũi tên trên **không hợp lệ** nếu thiếu thử nghiệm và tài liệu tương ứng.
+Those implications are **invalid** without corresponding tests and documentation.
 
-### 3.2. Phải kiểm tra cả dependency thực sự được resolve
+### 3.2. Inspect the Actually Resolved Dependencies
 
-Một dependency khai trong Gradle/Maven không cho biết cuối cùng classpath có phiên bản nào. BOM, dependency management, transitive dependency và override có thể đưa vào một MCP SDK/Spring Security khác với bản mà dự án community đã thử.
+A dependency declared in Gradle/Maven does not reveal the final versions on the classpath. BOMs, dependency management, transitive dependencies, and overrides can pull in a different MCP SDK or Spring Security version from what the community project tested against.
 
-Mỗi lần đánh giá cần lưu một **dependency baseline**:
+Each evaluation should record a **dependency baseline**:
 
 ~~~text
-Spring AI          : phiên bản đã resolve
-MCP Java SDK       : phiên bản đã resolve
-Spring Boot        : phiên bản đã resolve
-Spring Security    : phiên bản đã resolve
-mcp-security       : phiên bản đã resolve
+Spring AI          : resolved version
+MCP Java SDK       : resolved version
+Spring Boot        : resolved version
+Spring Security    : resolved version
+mcp-security       : resolved version
 Transport          : Streamable HTTP / STDIO
 Server runtime     : WebMVC / WebFlux
 Client mode        : SYNC / ASYNC
-MCP protocol target: revision đã kiểm tra trên wire
+MCP protocol target: wire-verified revision
 ~~~
 
-Không dùng **latest** hoặc dấu cộng phiên bản trong production để tránh dependency tự nhảy sang binary API mới khi build lại.
+Never use **latest** or `+` dynamic version ranges in production so builds cannot silently jump to a new binary API.
 
-## 4. Thư viện cộng đồng cụ thể: spring-ai-community/mcp-security
+## 4. Specific Community Library: spring-ai-community/mcp-security
 
-Nguồn kiểm tra:
+Verification sources:
 
-- [Repository spring-ai-community/mcp-security](https://github.com/spring-ai-community/mcp-security)
-- [Tài liệu MCP Security trong Spring AI Reference](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html)
-- [Bài giới thiệu của Spring, 30/09/2025](https://spring.io/blog/2025/09/30/spring-ai-mcp-server-security/)
+- [spring-ai-community/mcp-security Repository](https://github.com/spring-ai-community/mcp-security)
+- [MCP Security docs in Spring AI Reference](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html)
+- [Spring introductory blog post, Sept 30, 2025](https://spring.io/blog/2025/09/30/spring-ai-mcp-server-security/)
 
-Tài liệu Spring AI xác định đây là dự án **community-driven**, các API còn đang phát triển và **chưa được chính thức bảo chứng như một module được duy trì trọn vẹn bởi Spring AI/MCP**. Điều đó không chứng minh thư viện kém an toàn; nó có nghĩa đội sử dụng phải tự kiểm tra **release support, bảo trì, lỗi bảo mật, khả năng nâng cấp và lộ trình thay thế**.
+Spring AI docs classify this as a **community-driven** project whose APIs are still evolving and **not officially guaranteed as a fully maintained Spring AI/MCP core module**. That does not mean the library is insecure; it means adopting teams must independently verify **release support, maintenance, security advisories, upgrade paths, and fallback options**.
 
-Tại lần tra cứu nêu trên, README của repository mô tả các nhóm chính:
+At the time of lookup, the repository README described these main groups:
 
-| Thành phần | Vai trò | Vấn đề cần thử |
+| Component | Role | What Needs Testing |
 |---|---|---|
-| **mcp-server-security** | Tích hợp xác thực và security filters cho MCP HTTP Server. | HTTP endpoints, resource metadata, token validation, authorization. |
-| **mcp-server-security-spring-boot** | Auto-configuration cho MCP Server. | Boot wiring và filter chains có thực sự bảo vệ endpoint? |
-| **mcp-client-security** | Tích hợp OAuth cho MCP Client đồng bộ qua các HTTP transports được hỗ trợ. | Token acquisition, DCR/CIMD, scope step-up, request headers. |
-| **mcp-client-security-spring-boot** | Auto-configuration cho client. | Khởi tạo client, flow OAuth và Spring Security beans. |
-| **mcp-authorization-server** | Bổ sung thành phần OAuth authorization server phù hợp MCP. | Metadata, client registration, resource indicator và issuer. |
-| **mcp-authorization-server-spring-boot** | Auto-configuration cho authorization server. | Endpoint registration, key management, security policies. |
+| **mcp-server-security** | Integrates authentication and security filters for HTTP MCP Servers. | HTTP endpoints, resource metadata, token validation, authorization. |
+| **mcp-server-security-spring-boot** | Auto-configuration for MCP Server. | Boot wiring and whether filter chains truly protect endpoints. |
+| **mcp-client-security** | OAuth integration for synchronous MCP Clients over supported HTTP transports. | Token acquisition, DCR/CIMD, scope step-up, request headers. |
+| **mcp-client-security-spring-boot** | Auto-configuration for the client. | Client initialization, OAuth flows, and Spring Security beans. |
+| **mcp-authorization-server** | Adds MCP-aligned OAuth authorization server components. | Metadata, client registration, resource indicators, and issuer. |
+| **mcp-authorization-server-spring-boot** | Auto-configuration for the authorization server. | Endpoint registration, key management, security policies. |
 
-Các tên module ở đây xuất phát từ **README**, không phải tuyên bố mọi module hoạt động với mọi phiên bản stack.
+These module names come from the **README**, not a guarantee that every module works with every stack version.
 
-### 4.1. Chốt một phát hiện tương thích đáng chú ý
+### 4.1. Key Compatibility Finding
 
-README repository ghi rõ:
+The repository README explicitly states:
 
-- **mcp-security 0.1.x** chỉ dành cho nhánh **Spring AI 2.0.x**.
-- Với **Spring AI 1.1.x**, dự án hướng dẫn dùng **mcp-security 0.0.6**.
+- **mcp-security 0.1.x** targets only the **Spring AI 2.0.x** branch.
+- For **Spring AI 1.1.x**, the project directs users to **mcp-security 0.0.6**.
 
-Đây là **khai báo hỗ trợ nhánh** từ maintainer. Không được suy luận 0.1.x tương thích ngược với 1.1.x vì cả hai đều dùng Java/Spring. Đồng thời, việc README ghi một nhánh không có nghĩa tất cả **patch/minor versions** thuộc nhánh đó đều đã được kiểm thử riêng.
+This is a **branch support statement** from the maintainers. Never assume `0.1.x` is backward compatible with `1.1.x` simply because both are Java/Spring. Nor does listing a branch mean every **patch/minor version** in that branch was tested individually.
 
-Trong ví dụ dependencies tại thời điểm tra cứu, README sử dụng **0.1.14**. **Đây là phiên bản minh họa trong tài liệu đã xem, không phải tuyên bố “latest mãi mãi”**. Khi chọn release thực tế, ưu tiên thông tin tag, release notes, compatibility guidance và security advisories tại ngày triển khai.
+In dependency examples at the time of inspection, the README used **0.1.14**. **This is an illustrative version from the reviewed docs, not a claim that it is "forever latest."** When picking a real release, prioritize tags, release notes, compatibility guidance, and security advisories as of deployment date.
 
-## 5. Ma trận hỗ trợ theo runtime và transport
+## 5. Support Matrix by Runtime and Transport
 
-Phải đọc **Known limitations** bên cạnh phần Getting Started. Theo README của dự án tại thời điểm kiểm tra:
+Always read **Known limitations** alongside Getting Started. Per the project README at the time of inspection:
 
-| Khả năng | Trạng thái dự án mô tả | Điều không được suy ra |
+| Capability | Status Described by Project | What Must Not Be Inferred |
 |---|---|---|
-| **MCP Server OAuth2** | Có hỗ trợ trên **Spring WebMVC**. | Không mặc định hoạt động với reactive WebFlux server. |
-| **MCP Server API key** | Có hỗ trợ cơ bản trên **WebMVC**. | Không mặc định phù hợp mọi policy API-key production. |
-| **Origin validation** | Có hỗ trợ trên **WebMVC và WebFlux**. | Không có nghĩa WebFlux đã có toàn bộ OAuth2/filter chain của module. |
-| **HTTP Streamable** | README mô tả **STREAMABLE**. | Không mặc định tương thích protocol 2026-07-28 chỉ vì tên transport. |
-| **HTTP stateless theo config Spring AI** | README mô tả **STATELESS**. | Không đồng nghĩa đã triển khai toàn bộ stateless-core 2026-07-28. |
-| **Legacy HTTP+SSE** | README nói **không hỗ trợ** transport SSE cũ. | Không nên áp ví dụ server/client mới cho SSE legacy. |
-| **Opaque access token** | README nói **không hỗ trợ** trong server security đang mô tả; dùng JWT. | Không mặc định introspection hoạt động chỉ vì Spring Security gốc hỗ trợ. |
-| **Client OAuth** | Có hỗ trợ **McpSyncClient**. | Không mặc định hỗ trợ McpAsyncClient. |
-| **Client HTTP transport** | Tài liệu nêu HttpClient-based và WebClient-based MCP clients. | Không đồng nghĩa OAuth trên STDIO hoặc mọi custom transport. |
-| **Authorization Server** | Có module chuyên dụng và Boot starter. | Không mặc định tương thích toàn bộ issuer/AS deployment của doanh nghiệp. |
+| **MCP Server OAuth2** | Supported on **Spring WebMVC**. | Does not automatically work with reactive WebFlux servers. |
+| **MCP Server API key** | Basic support on **WebMVC**. | Not automatically suited to all production API-key policies. |
+| **Origin validation** | Supported on **WebMVC and WebFlux**. | Does not mean WebFlux includes the module's full OAuth2/filter chain. |
+| **HTTP Streamable** | README lists **STREAMABLE**. | Does not imply 2026-07-28 protocol compatibility merely from transport name. |
+| **Spring AI stateless HTTP** | README lists **STATELESS**. | Does not equate to implementing full 2026-07-28 stateless-core. |
+| **Legacy HTTP+SSE** | README states legacy SSE transport is **unsupported**. | Do not apply new server/client examples to legacy SSE. |
+| **Opaque access tokens** | README states **unsupported** in documented server security; uses JWT. | Do not assume introspection works just because core Spring Security supports it. |
+| **Client OAuth** | Supports **McpSyncClient**. | Does not automatically support McpAsyncClient. |
+| **Client HTTP transport** | Docs mention HttpClient-based and WebClient-based MCP clients. | Does not mean OAuth on STDIO or arbitrary custom transports. |
+| **Authorization Server** | Dedicated module and Boot starter available. | Does not automatically fit every enterprise issuer/AS deployment. |
 
-**Cảnh báo về thuật ngữ:** **WebClient-based client** không đồng nghĩa **WebFlux-based MCP Server**. Một ứng dụng có thể dùng WebClient để gọi HTTP server, trong khi module server OAuth chỉ được tác giả xác nhận trên WebMVC.
+**Terminology warning:** A **WebClient-based client** does not mean a **WebFlux-based MCP Server**. An app may use WebClient to call an HTTP server while the server OAuth module is confirmed only on WebMVC.
 
-### 5.1. Bảng kịch bản đưa ra quyết định
+### 5.1. Decision Scenario Table
 
-| Hệ thống cần xây | Có thể đánh giá mcp-security? | Bằng chứng bổ sung cần có |
+| System to Build | Can mcp-security Be Evaluated? | Additional Evidence Needed |
 |---|---|---|
-| Spring AI 2.0.x + WebMVC MCP Server + JWT OAuth | **Có, ứng viên phù hợp** theo README 0.1.x. | Đúng patch versions, PRM, audience, method security và wire tests. |
-| Spring AI 1.1.x + WebMVC Server | **Có, xem nhánh 0.0.6**. | Đối chiếu API/README đúng tag, các tính năng có ở bản 0.0.6. |
-| Spring AI 2.0.x + WebFlux MCP Server + OAuth | **Chưa có bằng chứng hỗ trợ server OAuth** theo README. | Dùng Spring Security WebFlux riêng hoặc xác minh bản mới trước khi chọn. |
-| Spring AI 2.0.x + WebFlux Server chỉ cần Origin validation của module | **Có cơ sở theo README**. | Kiểm tra auto-config/filter đúng endpoint và origin policy. |
-| MCP Async Client cần OAuth tự động | **Không coi là supported** trong phiên bản README đã xem. | Viết adapter được kiểm thử hoặc chọn phiên bản/thư viện khác có chứng cứ. |
-| Server dùng opaque token | **Không theo giới hạn công bố**. | Dùng Spring Security introspection tự triển khai, hoặc chọn giải pháp khác. |
-| Client/server legacy SSE | **Không theo giới hạn công bố**. | Nâng lên transport hỗ trợ hoặc duy trì lớp security legacy riêng. |
-| MCP protocol 2026-07-28 trên Java | **Chưa thể kết luận chỉ từ README**. | Xác minh SDK + mcp-security + wire behavior 2026-07-28. |
+| Spring AI 2.0.x + WebMVC MCP Server + JWT OAuth | **Yes, strong candidate** per 0.1.x README. | Exact patch versions, PRM, audience, method security, and wire tests. |
+| Spring AI 1.1.x + WebMVC Server | **Yes, evaluate 0.0.6 branch**. | Check API/README at the exact tag for features present in 0.0.6. |
+| Spring AI 2.0.x + WebFlux MCP Server + OAuth | **No evidence of server OAuth support** per README. | Use Spring Security WebFlux directly or verify newer releases before choosing. |
+| Spring AI 2.0.x + WebFlux Server needing only Origin validation | **Supported basis per README**. | Verify auto-config/filter matches endpoints and origin policy. |
+| Async MCP Client needing automatic OAuth | **Treat as unsupported** in reviewed README version. | Write a tested adapter or choose another release/library with proof. |
+| Server using opaque tokens | **Unsupported per published limits**. | Build Spring Security introspection yourself or pick another solution. |
+| Legacy SSE client/server | **Unsupported per published limits**. | Upgrade to a supported transport or maintain separate legacy security. |
+| MCP protocol 2026-07-28 on Java | **Cannot conclude from README alone**. | Verify SDK + mcp-security + 2026-07-28 wire behavior. |
 
-Ở đây **“có cơ sở” không phải PASS production**. Nó chỉ nói nhu cầu phù hợp với phạm vi tài liệu; vẫn cần triển khai và kiểm thử thực tế.
+Here **"supported basis" does not mean production PASS**. It means the need aligns with documented scope; real implementation and testing are still required.
 
-## 6. Những khác biệt giao thức phải đánh giá theo mốc năm
+## 6. Protocol Differences to Evaluate by Year Milestone
 
-Thư viện MCP Security thường phụ thuộc sâu vào authorization flow và transport protocol. Vì MCP đã thay đổi, đánh giá chỉ theo tên artifact là chưa đủ.
+An MCP Security library depends deeply on the authorization flow and transport protocol. Because MCP has evolved, evaluating by artifact name alone is insufficient.
 
-### 6.1. Mốc 2025-06-18
+### 6.1. Milestone 2025-06-18
 
-Đặc tả authorization HTTP **2025-06-18** dùng **OAuth 2.0 Protected Resource Metadata** theo RFC 9728. Đường khám phá authorization server dựa trên metadata của protected resource, và yêu cầu một **401** thích hợp công bố resource metadata qua **WWW-Authenticate**. MCP Client phải dùng **RFC 8707 resource indicators** khi yêu cầu token, còn MCP Server phải xác minh **token audience**.
+The **2025-06-18** HTTP authorization spec uses **OAuth 2.0 Protected Resource Metadata** per RFC 9728. Authorization server discovery relies on the protected resource's metadata, requiring an appropriate **401** advertising resource metadata via **WWW-Authenticate**. The MCP Client must use **RFC 8707 resource indicators** when requesting tokens, and the MCP Server must verify **token audience**.
 
-Các điểm kiểm tra:
+Checkpoints:
 
-- Chưa có token → HTTP 401 với challenge theo phiên bản đang dùng.
-- Resource metadata có **authorization_servers** hợp lệ.
-- Client khám phá AS metadata theo chuẩn phù hợp.
-- Authorization/token request mang **resource** trỏ tới MCP Server.
-- Access token có đúng issuer/audience/scope.
-- Không pass-through token được cấp cho downstream API khác.
+- Missing token → HTTP 401 with challenge matching the active version.
+- Resource metadata contains valid **authorization_servers**.
+- Client discovers AS metadata per standard.
+- Authorization/token requests carry **resource** pointing to the MCP Server.
+- Access token carries the right issuer/audience/scopes.
+- Never pass through tokens issued for another downstream API.
 
-### 6.2. Mốc 2025-11-25
+### 6.2. Milestone 2025-11-25
 
-Đặc tả MCP **2025-11-25** tiếp tục dùng Protected Resource Metadata nhưng thay đổi quan trọng ở **cơ chế khám phá**: server có thể hướng client đến metadata bằng **WWW-Authenticate** hoặc cung cấp well-known path theo quy tắc; client phải có logic fallback theo phiên bản. Mốc này cũng tăng cường **OIDC discovery**, hỗ trợ **Client ID Metadata Documents (CIMD)** và **incremental scope consent**.
+The **2025-11-25** MCP spec retains Protected Resource Metadata with an important change in **discovery**: servers may point clients to metadata via **WWW-Authenticate** or serve a well-known path per rules; clients must implement version-appropriate fallback logic. This milestone also strengthens **OIDC discovery**, adds **Client ID Metadata Documents (CIMD)**, and adds **incremental scope consent**.
 
-Điều đó tạo ra một test rất cụ thể: **client cũ chỉ biết đọc WWW-Authenticate có chạy với một server mới chỉ công bố well-known PRM hay không?** Nếu không, client và server có thể đều “hỗ trợ OAuth” nhưng lại không khám phá được nhau.
+This creates a concrete test: **does an older client that only reads `WWW-Authenticate` work against a newer server that only serves well-known PRM?** If not, both sides may claim "OAuth support" yet fail to discover each other.
 
-### 6.3. Mốc 2026-07-28
+### 6.3. Milestone 2026-07-28
 
-Bản đặc tả **2026-07-28** đã được công bố chính thức, không còn chỉ là đề xuất. Nó thay đổi sâu hơn cơ chế HTTP core và authorization:
+The **2026-07-28** specification is officially published, no longer merely a proposal. It makes deeper changes to HTTP core and authorization:
 
-- **Stateless core**: bỏ handshake **initialize/initialized** và **Mcp-Session-Id** ở cấp protocol revision mới; capability discovery có đường riêng như **server/discover** khi cần.
-- Request tự mô tả phiên bản/client information qua metadata tương ứng.
-- HTTP requests có thông tin routing qua header **Mcp-Method**, và **Mcp-Name** khi áp dụng, theo quy tắc mới.
-- Authorization được tăng cường **issuer validation theo RFC 9207**.
-- **Dynamic Client Registration (DCR)** được đánh dấu **deprecated**, còn được duy trì cho tương thích; **CIMD** được ưu tiên trong chiến lược registration phù hợp.
-- Có cập nhật về caching, phương thức mở rộng và khả năng tương tác.
+- **Stateless core**: removes the **initialize/initialized** handshake and **Mcp-Session-Id** at the new protocol revision level; capability discovery has dedicated paths such as **server/discover** when needed.
+- Requests are self-describing with version/client info in metadata.
+- HTTP requests carry routing info via **Mcp-Method** and **Mcp-Name** headers where applicable under the new rules.
+- Authorization strengthens **issuer validation per RFC 9207**.
+- **Dynamic Client Registration (DCR)** is marked **deprecated**, kept for compatibility; **CIMD** is preferred where registration strategy fits.
+- Updates cover caching, extension methods, and interoperability.
 
-Đây là thay đổi **không thể bỏ qua** khi library tích hợp trực tiếp vào MCP Java SDK hoặc tự giả định session lifecycle. Một module bảo mật được viết với initialize/Mcp-Session-Id của đời cũ phải được thử thực tế trước khi được gắn nhãn hỗ trợ 2026-07-28.
+This is **impossible to ignore** when a library hooks directly into the MCP Java SDK or assumes a legacy session lifecycle. A security module written around legacy `initialize`/`Mcp-Session-Id` must be live-tested before being labeled 2026-07-28 compatible.
 
-**Lưu ý:** từ **STATELESS** trong cấu hình Spring AI các bản trước **không tự động mang nghĩa** hỗ trợ protocol core 2026-07-28. Đây là hai ngữ cảnh phiên bản khác nhau.
+**Note:** the **STATELESS** keyword in earlier Spring AI configs **does not automatically mean** support for the 2026-07-28 core protocol. They belong to two different version contexts.
 
-### 6.4. Ma trận thay đổi với bài test tương ứng
+### 6.4. Change Matrix and Matching Tests
 
-| Điểm kiểm tra | 2025-06-18 | 2025-11-25 | 2026-07-28 |
+| Checkpoint | 2025-06-18 | 2025-11-25 | 2026-07-28 |
 |---|---|---|---|
-| PRM/RFC 9728 | Bắt buộc cho HTTP authorization theo đặc tả. | Tiếp tục, thêm đường discovery fallback. | Tiếp tục theo authorization revision mới. |
-| 401 và metadata location | Dựa vào WWW-Authenticate theo quy tắc phiên bản. | Header hoặc well-known fallback phù hợp. | Kiểm tra discovery theo spec 2026; không suy từ client đời cũ. |
-| OAuth resource indicator | Kiểm tra **resource** trong auth/token flow. | Tiếp tục. | Tiếp tục, với hardening liên quan. |
-| Đăng ký OAuth client | DCR được hỗ trợ như một tùy chọn. | CIMD được đưa vào cơ chế được khuyến nghị. | CIMD ưu tiên; DCR deprecated, không mặc định xóa bỏ. |
-| Issuer validation | Kiểm tra issuer/token bình thường. | Theo flow và thư viện thực tế. | Bổ sung yêu cầu chặt chẽ theo RFC 9207 trên authorization response. |
-| Handshake/session | initialize và session model đời tương ứng. | initialize/session model đời tương ứng. | Core stateless mới; không phụ thuộc Mcp-Session-Id. |
-| HTTP method headers | Theo contract Streamable HTTP cũ. | Theo contract revision đó. | Kiểm tra Mcp-Method/Mcp-Name theo rule mới. |
-| Điều kiện đạt | Wire test đúng revision. | Wire test đúng revision. | Wire test riêng cho 2026-07-28, không dùng test đời cũ thay thế. |
+| PRM / RFC 9728 | Mandatory for HTTP authorization per spec. | Retained, adds fallback discovery path. | Retained per updated authorization revision. |
+| 401 and metadata location | Relies on `WWW-Authenticate` per version rules. | Header or matching well-known fallback. | Test discovery per 2026 spec; do not extrapolate from older clients. |
+| OAuth resource indicator | Verify **resource** in auth/token flow. | Retained. | Retained with related hardening. |
+| OAuth client registration | DCR supported as an option. | CIMD introduced as recommended mechanism. | CIMD preferred; DCR deprecated, not necessarily removed. |
+| Issuer validation | Normal issuer/token checks. | Per flow and actual library. | Adds strict RFC 9207 requirement on authorization response. |
+| Handshake / session | Corresponding `initialize` and session model. | Corresponding `initialize`/session model. | New stateless core; does not rely on `Mcp-Session-Id`. |
+| HTTP method headers | Per prior Streamable HTTP contract. | Per that revision's contract. | Verify `Mcp-Method`/`Mcp-Name` per new rules. |
+| Passing condition | Wire test on exact revision. | Wire test on exact revision. | Dedicated 2026-07-28 wire tests; never substitute legacy tests. |
 
-Không đọc bảng như danh sách mọi thay đổi của MCP; đây là **những khác biệt có tác động trực tiếp tới đánh giá thư viện bảo mật**. Luôn kiểm tra thêm changelog của protocol và SDK.
+Do not read this table as a list of every MCP change; these are **the differences directly affecting security library evaluation**. Always check protocol and SDK changelogs as well.
 
-## 7. Bằng chứng hỗ trợ phải được phân cấp
+## 7. Support Evidence Must Be Tiered
 
-Khi đánh giá một thư viện, câu “nó hỗ trợ tính năng X” có thể có bốn ý nghĩa khác nhau.
+When evaluating a library, "it supports feature X" can mean four very different things.
 
-| Mức | Tên | Bằng chứng | Độ tin cậy |
+| Level | Name | Evidence | Reliability |
 |---|---|---|---|
-| **E0** | Suy đoán | Dựa vào tên dependency, blog cũ hoặc đoạn code ngoài context. | Không đủ để chọn. |
-| **E1** | Tài liệu công bố | README/changelog mô tả rõ X trên version/tag. | Cơ sở lựa chọn để thử. |
-| **E2** | Mã nguồn và tests | Có implementation và tests trong tag đang dùng. | Tốt hơn nhưng chưa chắc đúng stack. |
-| **E3** | Integration test trong ứng dụng | Chạy thành công trên stack, transport và identity provider mục tiêu. | Cơ sở triển khai. |
-| **E4** | Production validation | Có regression, telemetry, security review, diễn tập rotate/revoke/rollback. | Cơ sở vận hành lâu dài. |
+| **E0** | Guesswork | Based on dependency name, old blog posts, or out-of-context snippets. | Insufficient to adopt. |
+| **E1** | Published docs | README/changelog explicitly describes X on that version/tag. | Basis to pilot. |
+| **E2** | Source and tests | Implementation and tests exist in the pinned tag. | Better, but may not match your stack. |
+| **E3** | Application integration test | Passes against target stack, transport, and identity provider. | Basis for deployment. |
+| **E4** | Production validation | Regression suite, telemetry, security review, rotate/revoke/rollback drills. | Basis for long-term operations. |
 
-Một library chỉ được gắn **SUPPORTED** trong quyết định production nếu đáp ứng tiêu chí **E3** cho yêu cầu quan trọng; **E4** là mức bảo đảm tốt hơn khi triển khai thực.
+A library earns **SUPPORTED** in production decisions only when it meets **E3** for critical requirements; **E4** provides stronger assurance for live operations.
 
-### 7.1. Ký hiệu trong compatibility matrix
+### 7.1. Compatibility Matrix Notations
 
-Nên dùng bốn trạng thái tách biệt:
+Use four distinct states:
 
-- **DOC**: maintainer ghi có hỗ trợ, cần xác minh.
-- **TESTED**: ứng dụng đã chạy test theo điều kiện xác định.
-- **UNSUPPORTED**: maintainer nói không hỗ trợ hoặc đã chứng minh không hỗ trợ.
-- **UNKNOWN**: chưa đủ chứng cứ, **không tương đương SUPPORTED**.
+- **DOC**: maintainer documents support; needs verification.
+- **TESTED**: application ran tests under defined conditions.
+- **UNSUPPORTED**: maintainer states unsupported or proven unsupported.
+- **UNKNOWN**: insufficient evidence; **never equals SUPPORTED**.
 
-Ví dụ:
+Example:
 
 ~~~text
 MCP Security 0.1.x + Spring AI 2.0.x: DOC
-MCP Security 0.1.x + Spring AI 1.1.x: UNSUPPORTED theo README
-WebFlux server OAuth của module ở README đã xem: UNSUPPORTED
+MCP Security 0.1.x + Spring AI 1.1.x: UNSUPPORTED per README
+Module's WebFlux server OAuth in reviewed README: UNSUPPORTED
 WebFlux Origin validation: DOC
-Async MCP Client OAuth của module ở README đã xem: UNSUPPORTED
-2026-07-28 full protocol compatibility: UNKNOWN cho tới khi test
+Module's Async MCP Client OAuth in reviewed README: UNSUPPORTED
+2026-07-28 full protocol compatibility: UNKNOWN until tested
 ~~~
 
-Một team có thể ghi thêm **evidence URL**, **tag/commit**, **ngày kiểm tra** và **người chịu trách nhiệm** để tránh kết quả đánh giá trở thành lời đồn.
+A team should also record **evidence URL**, **tag/commit**, **test date**, and **owner** so evaluations never degrade into rumor.
 
-## 8. Phương pháp thu thập bằng chứng phiên bản
+## 8. Method for Gathering Version Evidence
 
-Không thể chỉ nhìn trang docs đang ở nhánh main và áp vào một bản release cũ. Quy trình đánh giá nên làm theo thứ tự:
+You cannot simply read docs on `main` and apply them to an older release. Follow this evaluation sequence:
 
-1. Ghi **nhu cầu chức năng** và tổ hợp phiên bản cụ thể.
-2. Ghi **đặc tả MCP** cần nói chuyện với client/server nào.
-3. Xác định **tag hoặc release** của mcp-security sẽ dùng.
-4. Đọc **README/changelog/limitations ở đúng tag**, không chỉ main.
-5. Kiểm tra **pom/Gradle module metadata, dependency management, Java baseline** của bản đó.
-6. Xem những test liên quan OAuth, PRM, Origin, token, transport và startup.
-7. Xác minh **resolved dependency tree** của chính ứng dụng.
-8. Chạy **compile + integration tests** trên đúng Boot/Security/SDK/transport.
-9. Lưu **compatibility record** và kế hoạch nâng cấp/rollback.
-10. Lặp lại khi nâng Spring AI, MCP SDK, security module hoặc IdP.
+1. Record **functional requirements** and exact version combination.
+2. Record the **MCP specification** needed for target clients/servers.
+3. Identify the exact **tag or release** of `mcp-security` to evaluate.
+4. Read the **README/changelog/limitations at that exact tag**, not just `main`.
+5. Inspect **pom/Gradle module metadata, dependency management, and Java baseline** for that release.
+6. Review tests covering OAuth, PRM, Origin, tokens, transport, and startup.
+7. Inspect your application's **resolved dependency tree**.
+8. Run **compile + integration tests** on the exact Boot/Security/SDK/transport stack.
+9. Archive the **compatibility record** and upgrade/rollback plan.
+10. Repeat whenever upgrading Spring AI, MCP SDK, security modules, or IdPs.
 
-Trong bài học, ví dụ manifest bằng YAML là **dữ liệu do team tự quản lý**, không phải file cấu hình chuẩn của Spring AI:
+In this lesson, the YAML manifest below is **team-managed evaluation data**, not a standard Spring AI config file:
 
 ~~~yaml
 security-compatibility-review:
@@ -288,33 +288,33 @@ security-compatibility-review:
   decision: "PILOT_ONLY"
 ~~~
 
-Không dùng biểu mẫu này để tự tuyên bố một bản đã được kiểm thử. **PENDING_TEST** phải giữ nguyên cho đến khi có test result và bằng chứng.
+Never use this template to claim a release is tested prematurely. Keep **PENDING_TEST** until test results and evidence exist.
 
-### 8.1. Cần ghi rõ classpath và API thực tế
+### 8.1. Record Actual Classpath and APIs
 
-Nếu một ví dụ README dùng **McpSyncClient** nhưng ứng dụng thực tế inject **McpAsyncClient**, cần đánh dấu khoảng trống. Nếu mã ví dụ import một Configurer không tồn tại trong tag đã resolve, đó là **binary/source compatibility failure**, không phải lỗi cấu hình nhỏ có thể bỏ qua.
+If a README example uses **McpSyncClient** while your app injects **McpAsyncClient**, flag the gap. If sample code imports a Configurer missing from the resolved tag, treat it as a **binary/source compatibility failure**, not a minor config tweak to skip over.
 
-Nếu app dùng Spring Boot 4/Spring Security 7 hoặc Spring AI release mới hơn nhánh mà thư viện công bố, **không tự suy ra tương thích**. Chỉ kết luận sau khi chứng minh được linkage, dependency alignment và behavior.
+If your app runs Spring Boot 4 / Spring Security 7 or a Spring AI release newer than the library's documented branch, **never assume compatibility**. Conclude compatibility only after proving linkage, dependency alignment, and runtime behavior.
 
-## 9. Đánh giá MCP Server Security
+## 9. Evaluating MCP Server Security
 
-Ở phía server, một MCP Server HTTP thường là **OAuth Resource Server** khi bật OAuth authorization. Không phải server nào cũng là **Authorization Server**. Cấu hình MCP Server cần đảm bảo:
+On the server side, an HTTP MCP Server is normally an **OAuth Resource Server** when OAuth authorization is enabled. Not every server is an **Authorization Server**. Server configuration must ensure:
 
-1. Chỉ chấp nhận token hợp lệ được cấp cho **đúng MCP resource**.
-2. Kiểm tra **issuer, audience, expiry** và claim/role phù hợp.
-3. Bảo vệ các HTTP routes, methods và metadata endpoints đúng chính sách.
-4. Trả **401/403** và **WWW-Authenticate** theo spec phù hợp.
-5. Kiểm tra quyền ở **tools/call**, **resources/read**, **prompts/get** theo từng subject/object.
-6. Không lộ token, stack trace hoặc dữ liệu backend qua tool result.
-7. Áp rate limit, payload budget và streaming restrictions.
+1. Only valid tokens issued for the **exact MCP resource** are accepted.
+2. **Issuer, audience, expiry**, and matching claims/roles are verified.
+3. HTTP routes, methods, and metadata endpoints are protected per policy.
+4. **401/403** and **WWW-Authenticate** are returned per specification.
+5. Permissions on **tools/call**, **resources/read**, and **prompts/get** are checked per subject/object.
+6. Tokens, stack traces, and raw backend data never leak in tool results.
+7. Rate limits, payload budgets, and streaming limits are enforced.
 
-### 9.1. Ví dụ dùng Boot starter (có điều kiện)
+### 9.1. Conditional Boot Starter Example
 
-Theo README, một release ví dụ có artifact:
+Per the README, an example release uses these artifacts:
 
 ~~~gradle
-// CHỈ là ví dụ phiên bản README được tra cứu;
-// trước khi copy, xác minh dependency thực tế tương thích.
+// ONLY an example of the README version reviewed;
+// before copying, verify actual compatible dependencies.
 dependencies {
     implementation("org.springaicommunity:mcp-server-security-spring-boot:0.1.14")
     implementation("org.springframework.boot:spring-boot-starter-security")
@@ -322,7 +322,7 @@ dependencies {
 }
 ~~~
 
-Kèm cấu hình ví dụ:
+With example properties:
 
 ~~~properties
 spring.ai.mcp.server.name=warehouse-inventory-mcp
@@ -330,157 +330,157 @@ spring.ai.mcp.server.protocol=STREAMABLE
 spring.security.oauth2.resourceserver.jwt.issuer-uri=https://identity.example.internal
 ~~~
 
-Tổ hợp property trên **được mô tả theo nhánh thư viện đã xem**, không bảo đảm đúng mọi Spring AI release hoặc đã đủ bảo mật. Cần kiểm tra:
+This property combination is **described for the reviewed library branch**, not guaranteed for every Spring AI release or sufficient for full security. Verify:
 
-- ApplicationContext thực sự tạo **SecurityFilterChain** đúng.
-- Token thiếu/sai không tới handler.
-- Audience được validate, vì issuer-uri mặc định **không tự đảm bảo** business audience policy trong mọi cấu hình.
-- Public metadata/discovery routes có được bảo vệ/cho phép theo spec đúng.
-- Tool ghi có policy cụ thể, không chỉ **authenticated()**.
-- Custom filter chains trong ứng dụng có làm **override/skip** chain mặc định hay không.
+- `ApplicationContext` actually builds the right **SecurityFilterChain**.
+- Missing/invalid tokens never reach handlers.
+- Audience is validated, since `issuer-uri` alone **does not guarantee** business audience enforcement in every setup.
+- Public metadata/discovery routes are permitted/protected strictly per spec.
+- Write tools enforce explicit policies rather than just `authenticated()`.
+- Custom filter chains in the app do not **override/skip** the intended chain.
 
-### 9.2. WebMVC và WebFlux
+### 9.2. WebMVC vs. WebFlux
 
-Trong README đang tham khảo:
+In the referenced README:
 
-- **OAuth2 resource server / API key**: được công bố cho **WebMVC**.
-- **Origin validation**: được công bố cho cả **WebMVC và WebFlux**.
+- **OAuth2 resource server / API key**: documented for **WebMVC**.
+- **Origin validation**: documented for both **WebMVC and WebFlux**.
 
-Vì vậy, với một server **WebFlux + OAuth**, không được đặt dependency rồi tuyên bố an toàn nếu chưa có implementation đúng. Có thể:
+Therefore, for a **WebFlux + OAuth** server, never drop in the dependency and claim safety without a real implementation. Options:
 
-1. Sử dụng Spring Security **SecurityWebFilterChain** và reactive JWT validation trực tiếp.
-2. Viết guard cho MCP routes, method/object authorization, Origin/Host và metadata.
-3. Kiểm thử HTTP 401/403/PRM theo protocol.
-4. Chỉ dùng phần library đã có chứng cứ phù hợp, như Origin validation, tránh trộn security filters servlet và reactive.
+1. Use Spring Security **SecurityWebFilterChain** and reactive JWT validation directly.
+2. Write guards for MCP routes, method/object authorization, Origin/Host, and metadata.
+3. Test HTTP 401/403/PRM per protocol.
+4. Use only the parts of the library backed by evidence, such as Origin validation, avoiding mixing servlet and reactive security filters.
 
-### 9.3. API key không thay OAuth
+### 9.3. API Keys Do Not Replace OAuth
 
-API key có thể phù hợp một số hệ thống nội bộ có trust boundary riêng, nhưng **nó không tự tương đương MCP OAuth authorization**. Những client kỳ vọng protected resource metadata, authorization server discovery và user-grant flow sẽ không thể dùng một API key tĩnh như OAuth access token.
+API keys may suit closed internal systems with dedicated trust boundaries, yet **they do not equal MCP OAuth authorization**. Clients expecting protected resource metadata, authorization server discovery, and user-grant flows cannot treat a static API key as an OAuth access token.
 
-Nếu dùng API key:
+If using API keys:
 
-- Đặt key ở HTTP header được bảo vệ bằng TLS.
-- Không đặt trong URI/prompt/log.
-- Có rotation, revocation, scope hoặc mapping quyền.
-- Phân biệt client identity với end-user.
-- Thực hiện object authorization riêng.
-- Nêu rõ đây là **giải pháp ứng dụng**, không tuyên bố full OAuth spec compliance.
+- Send keys in TLS-protected HTTP headers.
+- Never place them in URIs, prompts, or logs.
+- Enforce rotation, revocation, scopes, or permission mappings.
+- Separate client identity from end users.
+- Enforce independent object-level authorization.
+- State clearly that this is an **application-specific mechanism**, not claiming full OAuth spec compliance.
 
-### 9.4. Opaque token
+### 9.4. Opaque Tokens
 
-Spring Security gốc có thể hỗ trợ opaque token introspection, nhưng README của community module được tham khảo ghi **không hỗ trợ opaque tokens** ở phạm vi server security mô tả; nên dùng JWT. Nếu IdP doanh nghiệp chỉ cấp opaque token, không được assume **Spring Security có sẵn introspection** thì cộng đồng module cũng hoạt động.
+Core Spring Security supports opaque token introspection, yet the referenced community module README states **opaque tokens are unsupported** in the documented server security scope—use JWTs. If your enterprise IdP issues only opaque tokens, never assume the community module works just because **Spring Security has built-in introspection**.
 
-Có thể xây cấu hình introspection riêng, nhưng nó phải đáp ứng PRM, audience, per-request auth, method/tool authorization và transport security; cần test độc lập.
+You can build a dedicated introspection setup, provided it satisfies PRM, audience, per-request auth, method/tool authorization, and transport security; test it independently.
 
-## 10. Đánh giá MCP Client Security
+## 10. Evaluating MCP Client Security
 
-Ở phía client, yêu cầu bảo mật còn bao gồm **tìm Authorization Server**, **đăng ký client**, **lấy token**, **refresh token**, **gắn token vào đúng request** và **xử lý scope**.
+On the client side, security requirements include **finding the Authorization Server**, **client registration**, **acquiring tokens**, **refreshing tokens**, **attaching tokens to the right requests**, and **handling scopes**.
 
-Theo README dự án đã tra cứu, MCP Client Security hỗ trợ **McpSyncClient** dùng HttpClient-based hoặc WebClient-based transport, với các flow:
+Per the reviewed project README, MCP Client Security supports **McpSyncClient** over HttpClient-based or WebClient-based transports with these flows:
 
-- **authorization_code**: có người dùng đăng nhập.
-- **client_credentials**: machine-to-machine, không đại diện người dùng cuối.
-- **hybrid**: dùng client identity ở discovery/startup và user identity khi có yêu cầu người dùng, theo policy.
-- **DCR**: có hỗ trợ, và mặc định tắt trong starter.
-- **CIMD**: có cơ chế tích hợp nhưng tài liệu yêu cầu cấu hình thủ công ở ví dụ, không mặc định tự động hoàn toàn.
-- **Scope step-up**: hỗ trợ luồng xin thêm scope khi server yêu cầu theo cách phù hợp.
+- **authorization_code**: with interactive user login.
+- **client_credentials**: machine-to-machine, not representing an end user.
+- **hybrid**: uses client identity during discovery/startup and user identity when a user request arrives, per policy.
+- **DCR**: supported, and disabled by default in the starter.
+- **CIMD**: integration mechanism exists, though docs require manual setup in examples rather than full automatic defaults.
+- **Scope step-up**: supports requesting additional scopes when challenged appropriately by the server.
 
-**Không coi các khả năng trên áp dụng cho McpAsyncClient**, vì README của phiên bản đang tham khảo nêu client security chỉ hỗ trợ sync clients.
+**Do not assume any of these apply to `McpAsyncClient`**, since the reviewed README states client security supports sync clients only.
 
-### 10.1. Chọn đúng grant flow
+### 10.1. Choosing the Right Grant Flow
 
-| Tình huống | Phương án cần xem xét | Lưu ý |
+| Scenario | Option to Evaluate | Notes |
 |---|---|---|
-| ChatClient phục vụ mỗi user đang đăng nhập | authorization_code + PKCE theo profile. | Token gắn với user và đúng MCP resource. |
-| Batch job nội bộ không có user | client_credentials. | Chỉ quyền ứng dụng; không tự mạo danh user. |
-| Startup cần tools/list trước khi user có mặt, sau đó tools/call theo user | hybrid hoặc thiết kế discovery/registration lại. | Không để startup token quyền app được dùng cho tool thay user. |
-| Desktop public client | Authorization code với PKCE, CIMD/pre-registration theo spec. | Không nhúng client secret cố định vào ứng dụng phát công khai. |
-| Async MCP Client | Không dùng module sync như thể đã hỗ trợ async. | Chọn implementation có chứng cứ hoặc tự thiết kế adapter được kiểm thử. |
+| `ChatClient` serving logged-in users | `authorization_code` + PKCE per profile. | Token bound to user and exact MCP resource. |
+| Internal batch job without user | `client_credentials`. | Application rights only; never impersonate users. |
+| Startup needs `tools/list` before user arrives, then `tools/call` per user | `hybrid` or redesigned discovery/registration. | Never let startup app-level tokens run tools on behalf of users. |
+| Desktop public client | Authorization code with PKCE, CIMD/pre-registration per spec. | Never embed static client secrets in publicly distributed apps. |
+| Async MCP Client | Do not treat the sync module as async-capable. | Pick an implementation with proof or build a tested custom adapter. |
 
-### 10.2. Ví dụ cấu hình sync client có điều kiện
+### 10.2. Conditional Sync Client Configuration Example
 
 ~~~properties
-# Ví dụ theo nhánh mcp-security README tham khảo.
+# Example following the referenced mcp-security README branch.
 spring.ai.mcp.client.type=SYNC
 spring.ai.mcp.client.initialized=false
 spring.ai.mcp.client.streamable-http.connections.inventory.url=https://inventory.example.internal
 
-# DCR chỉ bật khi AS/policy hỗ trợ và đã đánh giá rủi ro.
+# Enable DCR only when AS/policy supports it and risks are assessed.
 spring.ai.mcp.client.authorization.dynamic-client-registration.enabled=false
 ~~~
 
-**Không đưa các property này vào bản Spring AI khác khi chưa xác minh tên/kiểu property.** Các bản mới hơn có thể dùng cơ chế initialize khác (đặc biệt MCP protocol 2026-07-28); client property **initialized=false** không phải lời tuyên bố mọi protocol đã bỏ handshake.
+**Never carry these properties into another Spring AI version without verifying property names and types.** Newer versions may use different initialization mechanics (especially MCP protocol 2026-07-28); a client property `initialized=false` does not mean every protocol dropped handshakes.
 
-### 10.3. DCR và CIMD theo phiên bản protocol
+### 10.3. DCR and CIMD by Protocol Version
 
-Đặc tả **2026-07-28** đánh dấu DCR là **deprecated nhưng giữ tương thích**, đồng thời ưu tiên Client ID Metadata Documents khi đáp ứng điều kiện. Vì vậy một project community có DCR không tự trở nên vô dụng; nhưng với thiết kế mới cần:
+The **2026-07-28** spec marks DCR as **deprecated while preserving compatibility**, favoring Client ID Metadata Documents when conditions are met. Thus a community project with DCR does not immediately become useless; however, new designs should:
 
-1. Đọc **client registration priority** của protocol target.
-2. Kiểm tra AS hỗ trợ **CIMD, pre-registration hay DCR**.
-3. Nếu dùng DCR, kiểm tra phạm vi cho phép, URL validation, rủi ro tự động đăng ký và chính sách issuer.
-4. Nếu dùng CIMD, kiểm tra URL client metadata, owner, TLS, SSRF, nội dung metadata và authentication flow.
-5. Thử với AS mục tiêu, không chỉ test một auth server demo do cùng library cung cấp.
+1. Check the target protocol's **client registration priority**.
+2. Check whether the AS supports **CIMD, pre-registration, or DCR**.
+3. If using DCR, verify allowed scope, URL validation, auto-registration abuse risks, and issuer policies.
+4. If using CIMD, verify client metadata URLs, ownership, TLS, SSRF protections, metadata contents, and auth flow.
+5. Test against your target AS, not merely a demo auth server bundled with the same library.
 
-### 10.4. Nguy cơ SSRF trong OAuth discovery
+### 10.4. SSRF Risks in OAuth Discovery
 
-Client MCP có thể nhận metadata URL và authorization_server URLs từ server chưa hoàn toàn tin cậy. Nếu nó tự tải các URL tùy ý, có thể gặp **SSRF** tới localhost, cloud metadata, service nội bộ hoặc endpoint chuyển hướng.
+An MCP client receives metadata URLs and `authorization_server` URLs from servers that may not be fully trusted. Blindly fetching arbitrary URLs creates **SSRF** risks against localhost, cloud metadata, internal services, or redirect targets.
 
-README mô tả **UrlValidator** cho DCR, giới hạn HTTPS và có cấu hình allow loopback dành cho development. Đây là một biện pháp có ích nhưng **không thay thế đánh giá SSRF tổng thể**:
+The README describes a **UrlValidator** for DCR restricting to HTTPS with a dev option to allow loopback. That is helpful, yet **does not replace a comprehensive SSRF assessment**:
 
-- Validate URL/host/scheme và redirect chain.
-- Đánh giá DNS/IP, private/link-local/loopback theo policy.
-- Chỉ cho phép những AS/domain được phê duyệt hoặc cơ chế khám phá đáng tin.
-- Giới hạn bytes/timeouts và số redirects.
-- Không bật loopback HTTP trong production chỉ để test dễ.
-- Không chuyển bearer token tới URL không đúng audience.
+- Validate URL/host/scheme and redirect chains.
+- Inspect DNS/IP resolution, blocking private/link-local/loopback addresses per policy.
+- Allow only approved AS/domains or trusted discovery paths.
+- Bound response bytes, timeouts, and redirect hops.
+- Never enable HTTP loopback in production just for testing convenience.
+- Never send bearer tokens to URLs with the wrong audience.
 
-## 11. Authorization Server: chọn đúng vai trò
+## 11. Authorization Server: Choosing the Right Role
 
-Một MCP Server được bảo vệ bởi OAuth **không nhất thiết tự cấp token**. Kiến trúc thông thường tách:
+An OAuth-protected MCP Server **does not have to issue tokens itself**. Standard architectures separate:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
+    participant U as User
     participant C as MCP Client / Host
     participant M as MCP HTTP Resource Server
     participant A as OAuth Authorization Server
-    U->>C: Yêu cầu dùng tool có quyền
-    C->>M: MCP HTTP request thiếu token
-    M-->>C: 401 + hướng PRM theo contract
-    C->>M: Lấy Protected Resource Metadata
+    U->>C: Request using privileged tool
+    C->>M: MCP HTTP request missing token
+    M-->>C: 401 + PRM pointer per contract
+    C->>M: Fetch Protected Resource Metadata
     M-->>C: authorization_servers
-    C->>A: OAuth discovery + đăng ký/chứng minh client
+    C->>A: OAuth discovery + client registration/proof
     A-->>C: Authorization endpoints / metadata
-    C->>U: Consent / login khi flow yêu cầu
-    U-->>C: Hoàn tất authorization
-    C->>A: Token request kèm resource
-    A-->>C: Access token cho MCP Server
-    C->>M: Request kèm Bearer token
-    M->>M: Kiểm issuer, audience, scope, object policy
-    M-->>C: MCP result hoặc lỗi bảo mật
+    C->>U: Consent / login when required by flow
+    U-->>C: Complete authorization
+    C->>A: Token request with resource
+    A-->>C: Access token for MCP Server
+    C->>M: Request with Bearer token
+    M->>M: Check issuer, audience, scope, object policy
+    M-->>C: MCP result or security error
 ~~~
 
-Dự án cộng đồng có **mcp-authorization-server** và starter, nhưng không có nghĩa mọi đội phải tự chạy Authorization Server mới. Nếu tổ chức đang có IdP tương thích, có thể cấu hình để dùng IdP đó theo contract MCP và policy.
+The community project provides **mcp-authorization-server** and a starter, which does not mean every team should run a new Authorization Server. If your organization already operates a compatible IdP, configure it to meet the MCP contract and policy.
 
-Các câu hỏi cần kiểm tra khi chọn module authorization server:
+Questions when evaluating an authorization server module:
 
-- AS có phát **RFC 8414/OIDC metadata** theo revision đích không?
-- Có **RFC 8707 resource indicators** không?
-- Có client registration strategy theo **2026-07-28**, đặc biệt CIMD không?
-- Có thực thi **PKCE** và issuer validation cần thiết không?
-- Có key rotation, signing keys, token revocation hoặc policy tương đương không?
-- Có hỗ trợ per-tenant identity, consent và quản lý audit phù hợp không?
+- Does the AS publish **RFC 8414/OIDC metadata** for the target revision?
+- Does it support **RFC 8707 resource indicators**?
+- Does it support **2026-07-28** client registration strategies, especially CIMD?
+- Does it enforce **PKCE** and required issuer validation?
+- Does it support key rotation, signing key management, token revocation, or equivalent policies?
+- Does it support per-tenant identity, consent, and proper auditing?
 
-Không chọn chỉ vì sample có thể tự sinh token hợp lệ cho demo. Production AS là thành phần bảo mật độc lập cần kiểm toán và vận hành.
+Never pick an AS merely because a sample generates valid demo tokens. A production AS is an independent security component requiring auditing and operations.
 
-## 12. OAuth discovery: nơi khác biệt phiên bản thường làm lỗi tích hợp
+## 12. OAuth Discovery: Where Version Differences Commonly Break Integration
 
-Một “client supports OAuth” chưa chắc tương tác được một “server supports OAuth”. Cần kiểm tra trên wire.
+"Client supports OAuth" plus "server supports OAuth" does not guarantee interoperability. Test on the wire.
 
-### 12.1. Challenge và PRM
+### 12.1. Challenges and PRM
 
-Ví dụ phản hồi từ MCP Server được bảo vệ, theo một profile có WWW-Authenticate:
+Example response from a protected MCP Server under a profile using `WWW-Authenticate`:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -488,7 +488,7 @@ WWW-Authenticate: Bearer resource_metadata="https://inventory.example.internal/.
                   scope="stock:read"
 ~~~
 
-Một tài liệu Protected Resource Metadata minh họa:
+Illustrative Protected Resource Metadata document:
 
 ~~~json
 {
@@ -499,45 +499,45 @@ Một tài liệu Protected Resource Metadata minh họa:
 }
 ~~~
 
-Đây là ví dụ rút gọn. Trong sản phẩm thật phải dùng URI đúng chuẩn theo revision được đàm phán, tuân theo quy tắc discovery/metadata URLs, không tự chế hoặc tin một URL nhận được từ bên thứ ba.
+This is a minimal example. Production deployments must use standard-compliant URIs per the negotiated revision, follow discovery/metadata URL rules, and never invent or trust third-party-injected URLs.
 
-### 12.2. So 2025-06-18 với 2025-11-25
+### 12.2. Comparing 2025-06-18 and 2025-11-25
 
-Test compatibility cần ít nhất hai server fixture:
+Compatibility testing requires at least two server fixtures:
 
-- **Fixture A:** server trả PRM URL trong **WWW-Authenticate** theo profile 2025-06-18.
-- **Fixture B:** server công bố PRM ở well-known theo fallback 2025-11-25; header có thể không mang resource_metadata theo quy tắc revision này.
+- **Fixture A:** server returns PRM URL inside **WWW-Authenticate** per the 2025-06-18 profile.
+- **Fixture B:** server publishes PRM at well-known per the 2025-11-25 fallback; the header may omit `resource_metadata` under that revision's rules.
 
-Client chỉ hỗ trợ A không thể được coi là đã hỗ trợ cả B. Mức độ phù hợp phải dựa vào **test kết nối thực**. Với 2026-07-28, dùng riêng fixture theo revision mới, không chỉ đổi chuỗi version trong request cũ.
+A client supporting only A cannot be assumed to support B. Compatibility must be proven by **live connection tests**. For 2026-07-28, build dedicated fixtures for the new revision rather than simply swapping the version string in an old request.
 
-### 12.3. Issuer và authorization-code mix-up
+### 12.3. Issuer and Authorization-Code Mix-Up
 
-Đặc tả 2026-07-28 nhấn mạnh **RFC 9207 issuer validation** trong authorization response. Một client không được lấy authorization code từ AS giả/mismatched issuer rồi gửi nhầm tới token endpoint khác. Vì vậy phải thử:
+The 2026-07-28 spec emphasizes **RFC 9207 issuer validation** in authorization responses. A client must never obtain an authorization code from a rogue/mismatched issuer and forward it to another token endpoint. Test:
 
-- Metadata issuer và authorization response issuer khớp.
-- **iss** bất thường hoặc không khớp → từ chối.
-- Khi metadata công bố cơ chế issuer response, thiếu **iss** được xử lý theo requirement.
-- Không đưa code/token vào logs, URI lạ hoặc endpoint không đáng tin.
-- Dùng **state + PKCE** đúng flow.
+- Metadata issuer matches authorization response issuer.
+- Abnormal or mismatched **`iss`** → reject.
+- When metadata advertises issuer responses, missing **`iss`** is handled per spec requirement.
+- Never leak codes/tokens in logs, unknown URIs, or untrusted endpoints.
+- Enforce **`state` + PKCE** throughout the flow.
 
-MCP Security module có OAuth flow hoặc CIMD không tự chứng minh nó đã đạt mọi yêu cầu 2026; cần integration test đúng phiên bản.
+An MCP Security module implementing OAuth flows or CIMD does not automatically prove full 2026 compliance; run version-matched integration tests.
 
-## 13. Resource indicators, audience và quyền tool
+## 13. Resource Indicators, Audience, and Tool Permissions
 
-Đây là điểm security quan trọng hơn việc build thành công.
+This matters even more than getting a clean build.
 
-### 13.1. Token được cấp cho đúng tài nguyên
+### 13.1. Tokens Must Be Issued for the Exact Target Resource
 
-Ví dụ ứng dụng kết nối hai MCP Server:
+Suppose an app connects to two MCP Servers:
 
 ~~~text
 inventory-mcp: https://inventory.example.internal/mcp
 shipping-mcp : https://shipping.example.internal/mcp
 ~~~
 
-Token dành cho inventory không được mặc định dùng tại shipping. Client cần xin token cho resource đích theo **RFC 8707** và MCP Server phải kiểm tra token **issued for itself**.
+An inventory token must never work at shipping by default. Clients must request tokens bound to the target resource per **RFC 8707**, and the MCP Server must verify the token was **issued for itself**.
 
-Một yêu cầu token minh họa ở mức tham số:
+Illustrative token request parameters:
 
 ~~~text
 grant_type=authorization_code
@@ -546,46 +546,46 @@ code_verifier=<pkce-verifier>
 resource=https://inventory.example.internal/mcp
 ~~~
 
-Đây là **mô tả tham số**, không phải payload hoàn chỉnh của mọi token endpoint. Token request sẽ còn những trường khác theo grant và authorization server.
+This is a **parameter illustration**, not a complete payload for every token endpoint. Token requests require additional fields depending on the grant and authorization server.
 
-### 13.2. Authorization header cho từng request HTTP
+### 13.2. Authorization Header on Every HTTP Request
 
 ~~~http
 POST /mcp HTTP/1.1
 Host: inventory.example.internal
-Authorization: Bearer <access-token-cho-inventory>
+Authorization: Bearer <access-token-for-inventory>
 Content-Type: application/json
 Accept: application/json, text/event-stream
 MCP-Protocol-Version: 2025-11-25
 ~~~
 
-Với **2026-07-28**, request còn phải tuân thủ cấu trúc self-describing và **Mcp-Method/Mcp-Name** theo hợp đồng mới; không dùng ví dụ đời cũ làm payload 2026.
+For **2026-07-28**, requests must also conform to the self-describing structure and **Mcp-Method/Mcp-Name** per the new contract; never use older payloads as 2026 examples.
 
-**Bearer token không được đặt trong URI query string**, không được log nguyên văn và không được forward tới downstream service không đúng audience. Một HTTP MCP session nếu có trên protocol đời cũ cũng không thay Authorization header.
+**Never place Bearer tokens in URI query strings**, log them raw, or forward them to downstream services with a different audience. An HTTP MCP session in legacy protocols never replaces the Authorization header.
 
-### 13.3. Scope không thay object authorization
+### 13.3. Scopes Do Not Replace Object Authorization
 
-Một token có **stock:read** vẫn phải bị chặn khi yêu cầu tồn kho của tenant khác. Tool **reserve_stock** cần policy riêng như **stock:reserve**, kiểm tra warehouseCode, limits và idempotency; không đủ chỉ nhìn caller đã đăng nhập.
+A token holding **stock:read** must still be blocked when requesting another tenant's inventory. The **reserve_stock** tool needs its own policy such as **stock:reserve**, checking `warehouseCode`, limits, and idempotency; checking only that the caller is logged in is insufficient.
 
 ~~~text
 Tool: reserve_stock
 Arguments: sku=SKU-18, warehouseCode=HCM, amount=20
 Token: stock:read
-Outcome: FORBIDDEN — thiếu quyền ghi
+Outcome: FORBIDDEN — missing write permission
 
 Tool: get_stock
 Arguments: warehouseCode=HAN
-Token: stock:read, subject thuộc tenant HCM
-Outcome: FORBIDDEN — sai phạm vi đối tượng
+Token: stock:read, subject belongs to tenant HCM
+Outcome: FORBIDDEN — out-of-scope object
 ~~~
 
-Những lỗi **403** này không nên bị biến thành circuit-breaker outage hay retry bằng credential có quyền cao hơn.
+These **403** responses must never trigger circuit-breaker outages or retries with a higher-privilege credential.
 
-## 14. Scope step-up và xử lý 401/403 theo phiên bản
+## 14. Scope Step-Up and Version-Specific 401/403 Handling
 
-Một MCP Server có thể yêu cầu scope bổ sung khi user cố gọi tool có quyền cao hơn. Một số version MCP auth hỗ trợ **incremental authorization** qua challenge thích hợp.
+An MCP Server may request additional scopes when a user tries calling a higher-privilege tool. Some MCP auth versions support **incremental authorization** via appropriate challenges.
 
-Ví dụ conceptual:
+Conceptual example:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -594,173 +594,173 @@ WWW-Authenticate: Bearer error="insufficient_scope",
                   resource_metadata="https://inventory.example.internal/.well-known/oauth-protected-resource/mcp"
 ~~~
 
-Client có thể khởi động authorization flow để xin thêm scope nếu:
+The client may initiate an authorization flow for the extra scope if:
 
-1. Protocol revision và thư viện client/server hỗ trợ.
-2. Người dùng đang hiện diện hoặc có grant flow được phép.
-3. User được quyền yêu cầu scope này; AS có thể từ chối.
-4. Thao tác chưa được thực thi hoặc có idempotency/reconciliation.
-5. Có **giới hạn số lần re-authorization/retry**, tránh vòng lặp vô hạn.
+1. The protocol revision and client/server libraries support it.
+2. An interactive user is present or an authorized grant flow applies.
+3. The user is permitted to request that scope; the AS may deny it.
+4. The operation has not executed yet or has idempotency/reconciliation.
+5. **Re-authorization/retry counts are bounded** to prevent infinite loops.
 
-Không tự biến **401** thành “thử lại với token admin”. Không tự động xin mọi scope cho một client chỉ để giảm số lần consent. Với tool ghi, sau timeout hoặc lỗi mạng phải phân biệt trạng thái **UNKNOWN** trước khi thử lại.
+Never turn **401** into "retry with an admin token." Never preemptively request every scope for a client merely to reduce consent prompts. For write tools, after a timeout or network error, distinguish **UNKNOWN** state before retrying.
 
-### 14.1. DCR và step-up có thể độc lập
+### 14.1. DCR and Step-Up Can Be Independent
 
-README của community module mô tả **DCR tắt mặc định** trong Boot auto-config, trong khi **scope step-up** vẫn có thể hoạt động với client đã đăng ký trước. Vì vậy không nên khẳng định “muốn scope step-up phải bật DCR”. Hãy kiểm tra client registration và authorized client manager đúng phiên bản.
+The community module README notes **DCR is off by default** in Boot auto-config, while **scope step-up** can still operate with pre-registered clients. Never claim "you must enable DCR to use scope step-up." Verify client registration and authorized client manager configuration for your exact version.
 
-## 15. Kiểm tra ranh giới WebMVC, WebFlux, Sync và Async
+## 15. Testing WebMVC, WebFlux, Sync, and Async Boundaries
 
-Đây là nhóm test thường bị bỏ sót vì API tên gần nhau.
+These tests are frequently missed because API names look similar.
 
 ### 15.1. WebMVC Server
 
-Với WebMVC, **SecurityFilterChain** xử lý HTTP request. Một MCP starter có thể tạo endpoint riêng; filter chain phải match đúng path/method và order. Nếu chain dùng **permitAll** cho endpoint MCP mà chỉ kiểm tra tool ở một số handler, cần xác minh những method khác như resources/read hoặc prompts/get không bị bỏ trống.
+With WebMVC, **SecurityFilterChain** handles HTTP requests. An MCP starter may register dedicated endpoints; the filter chain must match exact paths, methods, and order. If a chain permits `/mcp` and delegates tool checks to only a few handlers, verify other methods like `resources/read` or `prompts/get` are not left open.
 
-Các câu hỏi:
+Questions to verify:
 
-- Có thật tất cả HTTP requests bị kiểm tra credential theo policy?
-- Request GET/stream/DELETE thuộc protocol đời cũ có policy đúng không?
-- PRM metadata/public discovery có route/permission đúng không?
-- Authorization của tool/resource đặt tại service, không dựa vào mô tả từ LLM?
-- Một user với token sai audience có bị reject trước handler không?
+- Are all HTTP requests genuinely credential-checked per policy?
+- Do legacy GET/stream/DELETE protocol requests have matching policies?
+- Do PRM metadata / public discovery routes enforce exact permissions?
+- Is tool/resource authorization placed in services rather than relying on LLM descriptions?
+- Is a user with a wrong-audience token rejected before reaching handlers?
 
 ### 15.2. WebFlux Server
 
-Với WebFlux, cần **SecurityWebFilterChain**, reactive authentication context và handler không blocking event-loop. Nếu community module chỉ hỗ trợ Origin validation trên WebFlux theo README, thì **Spring WebFlux JWT OAuth phải được tích hợp riêng** hoặc dùng một bản có bằng chứng cải tiến.
+With WebFlux, use **SecurityWebFilterChain**, reactive authentication contexts, and handlers that never block the event loop. If the community module supports only Origin validation on WebFlux per its README, **Spring WebFlux JWT OAuth must be integrated separately** or use a release with proven support.
 
-Không copy **HttpSecurity** Servlet config sang reactive server rồi mong nó tự chạy.
+Never copy Servlet **HttpSecurity** configs into a reactive server expecting them to work automatically.
 
 ### 15.3. Sync MCP Client
 
-Một sync client có thể có OAuth error handler, transport customizer và context propagation theo request. Nhưng ở app có nhiều người dùng, phải kiểm tra:
+A sync client may include OAuth error handlers, transport customizers, and per-request context propagation. In multi-user apps, verify:
 
-- User principal được giữ đúng qua thread/callback.
-- Startup tools/list không vô tình dùng token của user cuối cùng được login.
-- Mỗi MCP Server có audience/credentials riêng.
-- Token refresh/client_credentials có resource parameter phù hợp.
-- Authorization-code callback/redirect không bị sai khi host chạy sau proxy.
+- User principals stay accurate across threads and callbacks.
+- Startup `tools/list` never accidentally reuses the last logged-in user's token.
+- Every MCP Server keeps isolated audiences and credentials.
+- Token refreshes and `client_credentials` include the right `resource` parameter.
+- Authorization-code callbacks/redirects stay valid when the host sits behind a proxy.
 
 ### 15.4. Async MCP Client
 
-Nếu client dùng reactive **McpAsyncClient**, không nên import sync-specific error handler vào pipeline rồi xem như giải pháp. Cần một implementation có khả năng:
+If using reactive **McpAsyncClient**, never drop sync-specific error handlers into the pipeline as a shortcut. Ensure the implementation supports:
 
-- Non-blocking auth discovery/token acquisition khi tương thích.
-- Context propagation cho principal.
-- Retry/step-up không nhân đôi request tool ghi.
-- Backpressure/timeout và cancellation đúng.
-- Token isolation giữa các subscribers/tenants.
+- Non-blocking auth discovery and token acquisition where compatible.
+- Principal context propagation.
+- Retries/step-up that never duplicate write-tool requests.
+- Proper backpressure, timeouts, and cancellation.
+- Token isolation across subscribers and tenants.
 
-Nếu không có thư viện đáp ứng, có thể **dùng sync client trong boundary được kiểm soát** với thread pool thích hợp, hoặc viết adapter riêng được kiểm thử, thay vì khẳng định async security được hỗ trợ.
+If no library meets these needs, **run sync clients inside a controlled boundary** with a dedicated thread pool, or build and test a custom adapter rather than claiming async security is supported.
 
-## 16. Đánh giá dự án cộng đồng như một dependency bảo mật
+## 16. Evaluating a Community Project as a Security Dependency
 
-Khả năng chạy được chỉ là một nửa. Với security library, phải có **supply-chain và vận hành**.
+Compiling and running is only half the story. Security libraries require **supply-chain and operational** evaluation.
 
-| Tiêu chí | Bằng chứng cần thu | Quyết định ảnh hưởng |
+| Criterion | Evidence to Collect | Decision Impact |
 |---|---|---|
-| **Maintainer và governance** | Contributors, trách nhiệm review, mức độ được Spring AI endorse hay chưa. | Rủi ro duy trì lâu dài. |
-| **Release cadence** | Tags, changelog, hotfix và thời gian xử lý security issues. | Rủi ro chậm vá. |
-| **CVE/advisories** | GitHub advisories, dependency vulnerabilities, disclosure policy. | Có được đưa vào production không. |
-| **License** | License file ở đúng tag, nghĩa vụ bản quyền. | Phù hợp chính sách pháp lý không. |
-| **CI/CD** | Tests, build matrix, published artifacts và provenance. | Chứng cứ chất lượng và supply chain. |
-| **Dependency tree** | Phiên bản Spring Boot/Security, SDK thực tế. | Binary compatibility và lỗ hổng transitive. |
-| **Test coverage** | Negative tests OAuth/Origin/audience/metadata/refresh. | Các rủi ro chưa được bao phủ. |
-| **Backward compatibility** | Giới hạn/changes giữa 0.0.x và 0.1.x. | Kế hoạch nâng cấp. |
-| **Operational hooks** | Logs/metrics, rotate keys/token, session cleanup. | Khả năng vận hành. |
-| **Architecture scope** | MVC/Flux, SYNC/ASYNC, HTTP/STDIO, JWT/opaque. | Có đáp ứng use case không. |
+| **Maintainers and governance** | Contributors, review ownership, level of Spring AI endorsement. | Long-term maintenance risk. |
+| **Release cadence** | Tags, changelogs, hotfixes, and security-issue turnaround. | Delayed-patching risk. |
+| **CVEs / advisories** | GitHub advisories, dependency vulnerabilities, disclosure policy. | Production eligibility. |
+| **License** | License file at the exact tag, copyright obligations. | Legal compliance. |
+| **CI/CD** | Tests, build matrix, published artifacts, and provenance. | Quality and supply-chain evidence. |
+| **Dependency tree** | Actual Spring Boot/Security and SDK versions pulled in. | Binary compatibility and transitive CVEs. |
+| **Test coverage** | Negative tests for OAuth/Origin/audience/metadata/refresh. | Uncovered security risks. |
+| **Backward compatibility** | Breaking changes between 0.0.x and 0.1.x. | Upgrade planning. |
+| **Operational hooks** | Logs/metrics, key/token rotation, session cleanup. | Operability. |
+| **Architecture scope** | MVC/Flux, SYNC/ASYNC, HTTP/STDIO, JWT/opaque. | Fit for use cases. |
 
-**Đừng dùng số stars hoặc lượt tải về làm bằng chứng an toàn.** Số sao là tín hiệu cộng đồng, nhưng không xác minh được audience validation, SSRF guard hay một client refresh token đúng.
+**Never use GitHub stars or download counts as proof of security.** Stars reflect community interest, not verified audience validation, SSRF guards, or race-free token refreshes.
 
-### 16.1. Nguy cơ dependency conflict
+### 16.1. Dependency Conflict Risks
 
-Dự án có thể build nhưng runtime gặp lỗi linkage hoặc tự thay cấu hình Spring Security khi dùng BOM khác. Nên kiểm tra:
+A project may compile yet fail at runtime with linkage errors or altered Spring Security behavior when paired with another BOM. Check for:
 
-- Duplicate auto-configuration/Bean definitions.
-- Không đồng nhất Spring Security major versions.
+- Duplicate auto-configurations or bean definitions.
+- Mismatched Spring Security major versions.
 - Jackson/Reactor/Netty conflicts.
-- SDK client/server classes đổi chữ ký.
-- Filter chain order và implicit defaults.
-- Dependency đã bị khóa bởi Spring AI BOM hoặc override.
-- Một module kéo transitive dependencies không mong muốn.
+- Changed signatures on SDK client/server classes.
+- Filter chain ordering and implicit defaults.
+- Dependencies pinned by the Spring AI BOM or overrides.
+- Modules pulling in unwanted transitive dependencies.
 
-Nếu có dependency conflicts, đừng dùng **force** nhiều bản thư viện chỉ để qua compile. Điều đó có thể tạo lỗ hổng tinh vi ở runtime.
+When dependency conflicts arise, never force mismatched library versions just to get past compilation. That creates subtle runtime security bugs.
 
-### 16.2. Plan khi cộng đồng ngừng hỗ trợ
+### 16.2. Exit Plan If Community Support Stops
 
-Một security module chưa có cam kết hỗ trợ phù hợp cần đường rút lui:
+A security module without strong support guarantees needs an exit strategy:
 
-1. Giữ interface **McpSecurityAdapter** của ứng dụng để giảm phụ thuộc trực tiếp.
-2. Ghi rõ các behavior cần giữ: PRM, token issuer/audience, Origin, tool authorization.
-3. Có integration tests độc lập với implementation.
-4. Cho phép thay mcp-security bằng Spring Security tự cấu hình hoặc một thư viện khác khi cần.
-5. Lưu cấu hình/token handling được kiểm toán, không phụ thuộc một bean bị deprecated mà không có thay thế.
+1. Wrap direct usage behind an application **McpSecurityAdapter** interface.
+2. Document required behaviors: PRM, token issuer/audience, Origin, tool authorization.
+3. Maintain implementation-independent integration tests.
+4. Keep the option to swap `mcp-security` for direct Spring Security config or another library.
+5. Audit token/config handling so it never depends on deprecated beans with no replacement.
 
-Đây là cách hạn chế **lock-in vào module cộng đồng**, nhất là khi protocol MCP thay đổi nhanh.
+This limits **community-module lock-in**, especially while the MCP protocol evolves rapidly.
 
-## 17. Chọn giải pháp: library, tự tích hợp, hoặc chia lớp
+## 17. Choosing a Solution: Library, Direct Integration, or Layered Split
 
-Một quyết định thực tế có thể dựa trên phạm vi hỗ trợ và mức rủi ro:
+Base practical decisions on documented support and risk profile:
 
-| Nhu cầu | Quyết định sơ bộ | Điều kiện được đưa vào production |
+| Need | Preliminary Decision | Condition for Production |
 |---|---|---|
-| WebMVC + JWT + Spring AI nhánh được công bố | Pilot community module. | E3 tests OAuth, PRM, audience, fine-grained policy PASS. |
-| WebFlux server + OAuth | Cân nhắc Spring Security WebFlux trực tiếp. | Có PRM, JWT/issuer/audience, tool/resource auth, Origin validation tests. |
-| Async MCP Client + OAuth | Không dựa vào module sync-only. | Adapter/toolkit async được chứng minh bằng integration tests. |
-| Opaque token | Chọn introspection integration riêng nếu chính sách yêu cầu. | JWT/opaque policy rõ; audience/scope tests và token lifecycle. |
-| STDIO local MCP Server | OS sandbox/process permissions là lớp chính. | Child process, env, file access, tool authorization tests. |
-| Legacy SSE transport | Không dùng module được công bố không hỗ trợ. | Nâng transport hoặc bảo vệ legacy riêng. |
-| MCP protocol 2026-07-28 | Xem protocol support của Java SDK và community module. | Self-describing headers, auth discovery/issuer, no session assumption, conformance tests PASS. |
+| WebMVC + JWT + documented Spring AI branch | Pilot the community module. | E3 tests PASS for OAuth, PRM, audience, fine-grained policies. |
+| WebFlux server + OAuth | Consider direct Spring Security WebFlux. | Tests for PRM, JWT/issuer/audience, tool/resource auth, Origin validation. |
+| Async MCP Client + OAuth | Do not rely on a sync-only module. | Async adapter/toolkit proven by integration tests. |
+| Opaque tokens | Build dedicated introspection integration if policy requires. | Explicit JWT/opaque policy, audience/scope tests, and token lifecycle. |
+| STDIO local MCP Server | OS sandbox / process permissions are primary defense. | Tests for child process, env, file access, tool authorization. |
+| Legacy SSE transport | Do not adopt a module stating unsupported. | Upgrade transport or maintain separate legacy security. |
+| MCP protocol 2026-07-28 | Check protocol support in Java SDK and community module. | Self-describing headers, auth discovery/issuer, no session assumptions, conformance PASS. |
 
-**Không bắt buộc mọi hệ thống phải dùng thêm community MCP Security.** Với server HTTP có yêu cầu đơn giản hoặc bị giới hạn bởi framework, Spring Security chuẩn có thể xử lý authentication/authorization, còn ứng dụng tự triển khai các quy tắc MCP-specific đúng revision. Điều quan trọng là **không bỏ sót những yêu cầu MCP đặc thù** như PRM/resource indicators.
+**Not every system needs the community MCP Security add-on.** For HTTP servers with focused needs or framework constraints, standard Spring Security can handle authentication/authorization while the app implements version-matched MCP-specific rules. What matters is **never omitting MCP-specific requirements** like PRM or resource indicators.
 
-### 17.1. Không đánh đồng server security với client security
+### 17.1. Do Not Conflate Server Security with Client Security
 
-Ví dụ inventory-mcp dùng server OAuth module nhưng warehouse-host dùng client OAuth riêng; chúng vẫn cần tương thích. Server có thể trả PRM đúng mà client không biết discovery fallback, dẫn đến lỗi dù mỗi phía dùng một thư viện “có OAuth”.
+Suppose `inventory-mcp` uses the server OAuth module while `warehouse-host` uses a separate client OAuth stack; they still must interoperate. The server might return valid PRM while the client lacks discovery fallback, causing failures even though each side uses a library "with OAuth."
 
-Vì vậy **integration test phải là client thật ↔ server thật ↔ AS thật hoặc test AS tương thích**, trên đúng protocol revision.
+Therefore **integration tests must run real client ↔ real server ↔ real or compatible test AS** on the exact protocol revision.
 
-## 18. Bộ thử nghiệm tối thiểu cho compatibility matrix
+## 18. Minimum Test Suite for the Compatibility Matrix
 
-Tất cả ca kiểm thử nên có ba kết quả: **PASS**, **FAIL**, **NOT_SUPPORTED/NOT_APPLICABLE**. Không chuyển test bị skip thành PASS.
+Every test case must record one of three outcomes: **PASS**, **FAIL**, or **NOT_SUPPORTED/NOT_APPLICABLE**. Never convert skipped tests into PASS.
 
-### 18.1. Ma trận kiểm thử
+### 18.1. Test Matrix
 
-| ID | Ca kiểm thử | Kết quả mong đợi |
+| ID | Test Case | Expected Result |
 |---|---|---|
-| **V01** | Spring AI 2.0.x + mcp-security 0.1.x, đúng tag. | Classpath và auto-config khởi tạo; E2/E3 phù hợp. |
-| **V02** | Spring AI 1.1.x + mcp-security 0.1.x. | Không tự xem là supported; chặn theo compatibility policy. |
-| **V03** | Spring AI 1.1.x + mcp-security 0.0.6. | Kiểm chứng tính năng đúng tag, không suy từ docs 0.1.x. |
-| **V04** | WebMVC MCP Server JWT. | 401/403 đúng; Bearer token hợp lệ đến handler. |
-| **V05** | WebFlux MCP Server với module server OAuth. | Đánh dấu chưa hỗ trợ nếu không có bằng chứng; không giả PASS. |
-| **V06** | WebFlux server Origin validation. | Reject Origin không được phép theo cấu hình. |
-| **V07** | Client McpSyncClient + HttpClient transport. | Có auth flow và gửi token mỗi request. |
-| **V08** | Client McpSyncClient + WebClient transport. | Có auth flow đúng, không mất security context. |
-| **V09** | Client McpAsyncClient. | Đánh dấu unsupported/chỉ PASS khi thư viện mới có bằng chứng. |
-| **V10** | Legacy SSE transport. | Không tuyên bố hỗ trợ theo README hiện tại. |
-| **V11** | Streamable HTTP và Spring AI STATELESS. | Kiểm tra riêng từng mode và auth boundaries. |
-| **V12** | HTTP request không Bearer token. | 401 trước tool handler nếu endpoint yêu cầu auth. |
-| **V13** | Token sai issuer. | Reject. |
-| **V14** | Token đúng issuer nhưng sai audience/resource. | Reject. |
-| **V15** | Token hết hạn/giả chữ ký. | Reject. |
-| **V16** | User có stock:read gọi reserve_stock. | 403; không tác dụng phụ. |
-| **V17** | User HCM đọc tài liệu tenant HAN. | Deny tại resources/read. |
-| **V18** | Server dùng WWW-Authenticate PRM 2025-06-18. | Client discovery thành công nếu target có hỗ trợ. |
-| **V19** | Server well-known PRM fallback 2025-11-25. | Client discovery đúng nếu target có hỗ trợ. |
-| **V20** | PRM trỏ AS URL bị cấm hoặc redirect nội bộ. | Client ngăn SSRF theo policy. |
-| **V21** | Authorization code response issuer không khớp. | Client reject theo RFC 9207 khi target 2026 yêu cầu. |
-| **V22** | Token request refresh/client_credentials không có resource. | Test phát hiện thiếu RFC 8707 khi profile yêu cầu. |
-| **V23** | 403 insufficient_scope. | Step-up đúng policy, bounded retry, không tự cấp quyền. |
-| **V24** | HTTP Origin/Host không hợp lệ. | Reject theo policy, kể cả localhost deployment. |
-| **V25** | Session ID hợp lệ nhưng token người khác (protocol cũ). | Không vượt quyền/session binding. |
-| **V26** | HTTP MCP 2026-07-28 request. | Kiểm tra headers mới, self-describing metadata và không giả định initialize/session. |
-| **V27** | Tool result chứa prompt injection. | Không nâng đặc quyền cho nội dung tool. |
-| **V28** | OAuth metadata/cache/refresh sau token rotation. | Không giữ token hết hạn, không leak giữa tenant. |
-| **V29** | App có nhiều SecurityFilterChain. | /mcp và metadata routes không lọt permitAll ngoài policy. |
-| **V30** | Dependency upgrade/rollback. | Test suite PASS, không có silent auth bypass. |
+| **V01** | Spring AI 2.0.x + mcp-security 0.1.x, exact tag. | Classpath and auto-config initialize; E2/E3 aligned. |
+| **V02** | Spring AI 1.1.x + mcp-security 0.1.x. | Do not treat as supported; blocked by compatibility policy. |
+| **V03** | Spring AI 1.1.x + mcp-security 0.0.6. | Verify features on exact tag rather than assuming 0.1.x docs. |
+| **V04** | WebMVC MCP Server JWT. | Proper 401/403; valid Bearer token reaches handler. |
+| **V05** | WebFlux MCP Server with server OAuth module. | Mark unsupported without evidence; never fake PASS. |
+| **V06** | WebFlux server Origin validation. | Rejects disallowed Origins per config. |
+| **V07** | `McpSyncClient` + HttpClient transport. | Auth flow runs and attaches tokens to every request. |
+| **V08** | `McpSyncClient` + WebClient transport. | Auth flow works without losing security context. |
+| **V09** | `McpAsyncClient`. | Mark unsupported / PASS only when newer release proves support. |
+| **V10** | Legacy SSE transport. | Do not claim support per current README. |
+| **V11** | Streamable HTTP and Spring AI STATELESS. | Test each mode and auth boundary independently. |
+| **V12** | HTTP request without Bearer token. | 401 before tool handler when endpoint requires auth. |
+| **V13** | Wrong-issuer token. | Rejected. |
+| **V14** | Valid issuer but wrong audience/resource. | Rejected. |
+| **V15** | Expired token / forged signature. | Rejected. |
+| **V16** | User with `stock:read` calls `reserve_stock`. | 403; zero side effects. |
+| **V17** | HCM user reads HAN tenant document. | Denied at `resources/read`. |
+| **V18** | Server uses 2025-06-18 `WWW-Authenticate` PRM. | Client discovery succeeds if target supports it. |
+| **V19** | Server uses 2025-11-25 well-known PRM fallback. | Client discovery works if target supports it. |
+| **V20** | PRM points to disallowed AS URL or internal redirect. | Client blocks SSRF per policy. |
+| **V21** | Authorization code response issuer mismatch. | Client rejects per RFC 9207 when 2026 target requires it. |
+| **V22** | Refresh/`client_credentials` token request omits `resource`. | Test catches missing RFC 8707 when profile requires it. |
+| **V23** | 403 `insufficient_scope`. | Step-up follows policy, bounded retries, no self-escalation. |
+| **V24** | Invalid HTTP Origin/Host. | Rejected per policy, including localhost deployments. |
+| **V25** | Valid Session ID with another user's token (older protocol). | No permission/session-binding bypass. |
+| **V26** | HTTP MCP 2026-07-28 request. | Verifies new headers, self-describing metadata, no initialize/session assumptions. |
+| **V27** | Tool result contains prompt injection. | No privilege escalation from tool output. |
+| **V28** | OAuth metadata/cache/refresh after token rotation. | No stale tokens retained; no cross-tenant leaks. |
+| **V29** | App with multiple `SecurityFilterChain`s. | `/mcp` and metadata routes never hit out-of-policy `permitAll`. |
+| **V30** | Dependency upgrade/rollback. | Test suite PASS with zero silent auth bypasses. |
 
-### 18.2. Test HTTP mẫu, không cần backend thật
+### 18.2. Sample HTTP Test Without a Real Backend
 
-Một negative test cốt lõi có thể kiểm tra thiếu token:
+A core negative test can verify missing tokens:
 
 ~~~http
 POST /mcp HTTP/1.1
@@ -772,82 +772,82 @@ MCP-Protocol-Version: 2025-11-25
 {"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}
 ~~~
 
-**Kỳ vọng** với protected MCP Server: HTTP 401 và challenge/metadata phù hợp protocol target, không trả danh sách tool nhạy cảm. Nếu hệ thống cố ý cho phép public tools/list và chỉ bảo vệ tools/call, phải ghi rõ **policy này** và kiểm thử không có đường bypass để gọi tool ghi; không lấy ví dụ protected-all áp cho mọi deployment.
+**Expectation** for a protected MCP Server: HTTP 401 and a challenge/metadata matching the target protocol, without returning sensitive tool lists. If a system intentionally permits public `tools/list` and guards only `tools/call`, document **that policy explicitly** and test that no bypass can reach write tools; never generalize a protect-everything example to all deployments.
 
-### 18.3. Test token sai audience
+### 18.3. Wrong-Audience Token Test
 
 ~~~text
 JWT:
-  issuer  = https://identity.example.internal
+  issuer   = https://identity.example.internal
   audience = https://shipping.example.internal/mcp
-  scope = stock:read
+  scope    = stock:read
 
 Request:
   POST https://inventory.example.internal/mcp
 
-Kỳ vọng:
-  401/invalid_token hoặc lỗi tương ứng theo security profile;
-  inventory tool handler không được gọi.
+Expected:
+  401/invalid_token or matching error per security profile;
+  inventory tool handler is never invoked.
 ~~~
 
-Token có cùng issuer vẫn có thể sai audience. Một implementation chỉ kiểm tra chữ ký và issuer là chưa đủ.
+A token from the same issuer can still carry the wrong audience. Checking only signature and issuer is insufficient.
 
-### 18.4. Test bảo vệ tool ghi
+### 18.4. Write-Tool Protection Test
 
 ~~~text
 User subject: staff-hcm
 Token scopes: stock:read
 Request: tools/call reserve_stock(warehouseCode=HCM, amount=5)
 
-Kỳ vọng:
-  DENIED theo authz policy,
-  không có database reservation,
-  không gửi lại bằng credential quản trị,
-  audit event có correlation ID, không log token.
+Expected:
+  DENIED per authz policy,
+  no database reservation created,
+  not retried using an admin credential,
+  audit event includes correlation ID without logging token.
 ~~~
 
-Quan sát DB state và external side effects, không chỉ nhìn HTTP response. Với tool ghi quan trọng, cần thêm test idempotency khi MCP request timeout rồi retry.
+Inspect DB state and external side effects rather than only the HTTP status. For critical write tools, also test idempotency when an MCP request times out and retries.
 
-## 19. Bài thực hành: lập phiếu đánh giá và chạy pilot
+## 19. Lab: Completing an Evaluation Record and Running a Pilot
 
-Hãy xây bộ thử nghiệm nhỏ cho **warehouse-inventory-mcp** và **warehouse-host**, không dùng dữ liệu production.
+Build a small test harness for **warehouse-inventory-mcp** and **warehouse-host** without production data.
 
-### 19.1. Thiết lập giả định
+### 19.1. Hypothetical Setup
 
-- Server: Spring Boot WebMVC, cung cấp **get_stock** và **reserve_stock** qua MCP HTTP.
-- Client: Spring AI **McpSyncClient**, có user login và service-to-service job.
-- IdP thử nghiệm: có JWT issuer/audience/scopes.
-- Candidate library: một tag cụ thể của **spring-ai-community/mcp-security**, chọn theo Spring AI branch.
-- Protocol target: chọn rõ **2025-11-25** hoặc **2026-07-28**; đừng trộn handshake của revision cũ với headers mới.
-- Tool ghi: **reserve_stock** phải kiểm tra permission và idempotency.
+- Server: Spring Boot WebMVC exposing **get_stock** and **reserve_stock** over HTTP MCP.
+- Client: Spring AI **McpSyncClient** with both user login and service-to-service jobs.
+- Test IdP: supports JWT issuer/audience/scopes.
+- Candidate library: a specific tag of **spring-ai-community/mcp-security** matching your Spring AI branch.
+- Protocol target: pick **2025-11-25** or **2026-07-28** explicitly; never mix older revision handshakes with new headers.
+- Write tool: **reserve_stock** must verify permissions and idempotency.
 
-### 19.2. Các bước
+### 19.2. Steps
 
-1. Ghi tất cả phiên bản thực tế: Spring AI, SDK, Boot, Security, mcp-security.
-2. Lấy README/changelog **theo tag** và lập compatibility matrix DOC/UNKNOWN.
-3. Nếu Spring AI đang ở 1.1.x, đối chiếu nhánh 0.0.6; nếu 2.0.x, đánh giá nhánh 0.1.x theo README.
-4. Kiểm tra WebMVC/WebFlux, client SYNC/ASYNC và transport.
-5. Cấu hình protected resource metadata và OAuth issuer/audience theo đúng protocol.
-6. Kết nối client, thực hiện discovery và lấy token.
-7. Kiểm tra mọi HTTP request đến MCP Server mang token phù hợp theo profile.
-8. Thử 401/403, scope step-up, issuer sai, audience sai, token hết hạn.
-9. Thử gọi reserve_stock thiếu scope hoặc sai tenant; phải không có tác dụng phụ.
-10. Thử metadata URL độc hại và Origin không được phép.
-11. Thử restart AS, key rotation, token refresh và reconnect MCP Client.
-12. Nếu target 2026-07-28, chạy riêng conformance cho stateless self-describing request, headers mới và issuer validation.
-13. Kiểm tra dependencies/vulnerabilities và khả năng rollback về bản đã được duyệt.
-14. Chuyển đánh giá từ **DOC** sang **TESTED** chỉ khi integration tests có kết quả.
-15. Ghi rõ các chức năng **UNSUPPORTED** thay vì tắt security để ứng dụng chạy.
+1. Record all actual versions: Spring AI, SDK, Boot, Security, `mcp-security`.
+2. Pull the README/changelog **at the exact tag** and draft a DOC/UNKNOWN compatibility matrix.
+3. If Spring AI is on 1.1.x, check the 0.0.6 line; if 2.0.x, evaluate the 0.1.x line per README.
+4. Check WebMVC/WebFlux, SYNC/ASYNC client, and transport.
+5. Configure protected resource metadata and OAuth issuer/audience per protocol.
+6. Connect the client, run discovery, and acquire tokens.
+7. Confirm every HTTP request to the MCP Server carries an appropriate token per profile.
+8. Test 401/403, scope step-up, wrong issuer, wrong audience, and expired tokens.
+9. Call `reserve_stock` lacking scope or on a wrong tenant; confirm zero side effects.
+10. Test malicious metadata URLs and disallowed Origins.
+11. Test AS restarts, key rotation, token refresh, and MCP Client reconnects.
+12. If targeting 2026-07-28, run dedicated conformance tests for stateless self-describing requests, new headers, and issuer validation.
+13. Audit dependencies/vulnerabilities and verify rollback to a vetted baseline.
+14. Promote entries from **DOC** to **TESTED** only once integration tests pass.
+15. Document **UNSUPPORTED** features explicitly instead of disabling security to make the app run.
 
-### 19.3. Phiếu quyết định mẫu
+### 19.3. Sample Decision Record
 
 ~~~yaml
-# Phiếu đánh giá của team, không phải file Spring AI cấu hình trực tiếp.
+# Team evaluation record, not a direct Spring AI config file.
 decision-record:
   candidate: spring-ai-community/mcp-security
-  candidate-version: "tag-duoc-chon"
-  spring-ai-version: "version-da-resolve"
-  sdk-version: "version-da-resolve"
+  candidate-version: "chosen-tag"
+  spring-ai-version: "resolved-version"
+  sdk-version: "resolved-version"
   protocol-target: "2025-11-25"
   server-stack: "WebMVC"
   client-mode: "SYNC"
@@ -863,108 +863,108 @@ decision-record:
   unsupported-features: []
   evidence-level: "E1"
   decision: "PILOT_PENDING_E3"
-  rollback-plan: "Dùng cấu hình Spring Security đã kiểm thử"
+  rollback-plan: "Use tested Spring Security configuration"
 ~~~
 
-**Đừng ghi evidence-level E3 khi chưa thực sự chạy test.** Nếu thiếu API/SDK hỗ trợ protocol 2026, nên giảm phạm vi target theo thỏa thuận hoặc hoãn rollout; không tùy tiện gắn header để “trông giống 2026”.
+**Never record evidence-level E3 before tests actually run.** If APIs/SDKs lack support for the 2026 protocol, narrow the target scope by agreement or defer rollout rather than bolting on headers to "look like 2026."
 
-### 19.4. Tiêu chí nghiệm thu
+### 19.4. Acceptance Criteria
 
 ~~~text
-Điều kiện                                             | Đạt khi
+Condition                                             | Met When
 ------------------------------------------------------+------------------------
-Mỗi dependency có version và source evidence          | Có
-README/tag compatibility không mâu thuẫn              | Có
-WebMVC/WebFlux, SYNC/ASYNC, transport rõ                | Có
-Không gộp 2026 protocol với session đời cũ             | Có
-401/403 và PRM đúng revision                           | Test PASS
-Token issuer, audience, resource indicator             | Test PASS
-Tool ghi kiểm tra user/object authorization            | Test PASS
-Client refresh và scope step-up không retry vô hạn      | Test PASS
-Origin/Host và SSRF metadata được kiểm soát            | Test PASS
-Không pass-through token sai audience                  | Test PASS
-Dependency upgrade có test và rollback                  | Có
-UNKNOWN/UNSUPPORTED không bị ghi nhầm thành SUPPORTED  | Có
+Every dependency has version and source evidence      | Yes
+README/tag compatibility has no contradictions        | Yes
+WebMVC/WebFlux, SYNC/ASYNC, transport explicit        | Yes
+2026 protocol not conflated with legacy sessions      | Yes
+401/403 and PRM match target revision                 | Test PASS
+Token issuer, audience, resource indicator            | Test PASS
+Write tools check user/object authorization           | Test PASS
+Client refresh and scope step-up cap retries          | Test PASS
+Origin/Host and metadata SSRF controlled              | Test PASS
+No wrong-audience token passthrough                   | Test PASS
+Dependency upgrades have tests and rollback           | Yes
+UNKNOWN/UNSUPPORTED never mislabeled SUPPORTED        | Yes
 ~~~
 
-## 20. Câu hỏi tự kiểm tra và tổng kết
+## 20. Self-Check Questions and Summary
 
-### Câu hỏi 1
+### Question 1
 
-**README dự án nói 0.1.x dành cho Spring AI 2.0.x. Có được dùng 0.1.x trên Spring AI 1.1.x vì Maven resolve thành công không?**
+**The project README says 0.1.x targets Spring AI 2.0.x. Can we use 0.1.x on Spring AI 1.1.x just because Maven resolves it cleanly?**
 
-Không nên. **Dependency resolution thành công không chứng minh binary/API compatibility**. Tài liệu dự án hướng dẫn nhánh 0.0.6 cho 1.1.x; cần chọn đúng tag, kiểm tra limitations và chạy integration tests.
+No. **Successful dependency resolution does not prove binary/API compatibility.** The project docs specify the 0.0.6 line for 1.1.x; pick the right tag, check limitations, and run integration tests.
 
-### Câu hỏi 2
+### Question 2
 
-**WebFlux MCP Server đã có Origin validation, có được kết luận OAuth Server Security cũng đã hoạt động trên WebFlux không?**
+**A WebFlux MCP Server already has Origin validation. Can we conclude OAuth Server Security also works on WebFlux?**
 
-Không. README phân biệt **Origin validation WebMVC/WebFlux** với **OAuth/API-key WebMVC-only** trong phạm vi được công bố. Cần một reactive security configuration có chứng cứ riêng.
+No. The README distinguishes **WebMVC/WebFlux Origin validation** from **WebMVC-only OAuth/API-key** in its documented scope. A reactive security setup requires independent proof.
 
-### Câu hỏi 3
+### Question 3
 
-**Một MCP Client hỗ trợ OAuth nhưng chỉ là McpSyncClient. Có thể thay bằng McpAsyncClient mà không thay bảo mật không?**
+**An MCP Client supports OAuth, but only on `McpSyncClient`. Can we swap in `McpAsyncClient` without changing security?**
 
-Không mặc định. Cần xác minh error handler, token acquisition, refresh, context propagation và transport hooks tương thích async.
+Not by default. Verify error handlers, token acquisition, refresh, context propagation, and transport hooks are async-compatible.
 
-### Câu hỏi 4
+### Question 4
 
-**Spring AI server có cấu hình STATELESS nghĩa là chắc chắn hỗ trợ MCP protocol 2026-07-28?**
+**Does configuring `STATELESS` on a Spring AI server guarantee support for MCP protocol 2026-07-28?**
 
-Không. Chế độ stateless ở một implementation cũ **không đồng nghĩa** đã hỗ trợ giao thức stateless-core mới, không handshake/session và HTTP headers mới.
+No. A stateless flag in an older implementation **does not mean** it supports the new stateless-core protocol without handshakes/sessions and with the new HTTP headers.
 
-### Câu hỏi 5
+### Question 5
 
-**Thư viện có Spring Security JWT là đủ chưa?**
+**Is having Spring Security JWT in the library enough?**
 
-Chưa. Cần **audience/resource validation**, OAuth discovery theo MCP, authorization theo tool/object, Origin/Host và giới hạn request. Token hợp lệ nhưng sai audience vẫn phải bị từ chối.
+No. You also need **audience/resource validation**, MCP-compliant OAuth discovery, per-tool/object authorization, Origin/Host checks, and request bounds. Valid tokens with the wrong audience must still be rejected.
 
-### Câu hỏi 6
+### Question 6
 
-**DCR bị đánh dấu deprecated trong 2026-07-28. Có đồng nghĩa mọi server dùng DCR bị cấm ngay không?**
+**DCR is marked deprecated in 2026-07-28. Does that mean every server using DCR is immediately forbidden?**
 
-Không. DCR còn được giữ vì tương thích nhưng không là lựa chọn ưu tiên cho thiết kế mới. Cần kiểm tra AS hỗ trợ CIMD/pre-registration và lộ trình migration.
+No. DCR remains for compatibility, though it is no longer the preferred choice for new designs. Check AS support for CIMD/pre-registration and plan migration.
 
-### Câu hỏi 7
+### Question 7
 
-**Một thư viện có README công bố OAuth2, nhưng ứng dụng chưa kiểm tra 401/403, PRM và scope step-up. Có được ghi trạng thái PRODUCTION_READY không?**
+**A library README advertises OAuth2, yet the app has not tested 401/403, PRM, or scope step-up. Can it be marked `PRODUCTION_READY`?**
 
-Không. Chỉ có mức bằng chứng **DOC/E1**. Cần integration tests trên đúng phiên bản, transport, issuer và user policy để đạt **TESTED/E3**.
+No. That is only **DOC/E1** evidence. Run integration tests against the exact version, transport, issuer, and user policies to reach **TESTED/E3**.
 
-### Câu hỏi 8
+### Question 8
 
-**Nếu community module không hỗ trợ một yêu cầu bắt buộc, có nên tắt xác thực ở /mcp để dùng tạm?**
+**If a community module lacks a mandatory requirement, should we temporarily disable auth on `/mcp`?**
 
-Không. Chọn giải pháp Spring Security trực tiếp được kiểm thử, thay architecture/version hoặc hoãn tính năng. **Tính năng thiếu không được biện minh bằng việc mở endpoint không kiểm soát**.
+No. Use a tested direct Spring Security setup, change architecture/version, or defer the feature. **Missing features never justify leaving endpoints open.**
 
-### Tổng kết
+### Summary
 
-1. **Đánh giá MCP Security phải theo tổ hợp phiên bản**, không theo một số version đơn lẻ.
-2. **spring-ai-community/mcp-security** là dự án cộng đồng, được tài liệu Spring AI giới thiệu nhưng vẫn cần tự xác minh hỗ trợ và rủi ro vận hành.
-3. **README tại thời điểm tham khảo phân biệt 0.1.x cho Spring AI 2.0.x và 0.0.6 cho Spring AI 1.1.x**.
-4. **WebMVC OAuth/API-key**, **WebFlux Origin validation**, **client SYNC-only**, **JWT thay vì opaque** và **legacy SSE unsupported** là các giới hạn được công bố ở phiên bản tài liệu đã xem.
-5. **MCP 2025-06-18, 2025-11-25 và 2026-07-28 có thay đổi authorization/protocol quan trọng**, nên cần wire tests riêng.
-6. **MCP 2026-07-28 đã bỏ initialize/Mcp-Session-Id trong core mới**; implementation stateless cũ không tự tương thích.
-7. **OAuth security quan trọng gồm PRM, resource indicators, issuer/audience, scope, PKCE, registration và SSRF-safe discovery**.
-8. **Tool authorization và data access policy phải nằm ở handler/service**, không được xem authenticated HTTP là đủ.
-9. **Tài liệu công bố chỉ là một mức bằng chứng**; muốn đưa vào production cần tích hợp thực và negative security tests.
-10. **Giữ kế hoạch thay thế/rollback**, nhất là với thư viện cộng đồng và một giao thức đang tiếp tục thay đổi.
+1. **Evaluate MCP Security by version combination**, never by a single version number.
+2. **spring-ai-community/mcp-security** is a community project referenced in Spring AI docs that still requires independent verification of support and operational risks.
+3. **The referenced README distinguishes 0.1.x for Spring AI 2.0.x and 0.0.6 for Spring AI 1.1.x.**
+4. **WebMVC OAuth/API-key**, **WebFlux Origin validation**, **SYNC-only client**, **JWT rather than opaque**, and **legacy SSE unsupported** are the documented limits in the reviewed docs version.
+5. **MCP 2025-06-18, 2025-11-25, and 2026-07-28 introduce major authorization/protocol changes**, requiring separate wire tests.
+6. **MCP 2026-07-28 removes initialize/Mcp-Session-Id in the new core**; older stateless configurations are not automatically compatible.
+7. **Core OAuth security includes PRM, resource indicators, issuer/audience, scopes, PKCE, registration, and SSRF-safe discovery.**
+8. **Tool authorization and data access policies must live in handlers/services**, never assuming authenticated HTTP is enough.
+9. **Published docs are only one tier of evidence**; production requires real integration and negative security tests.
+10. **Maintain a fallback/rollback plan**, especially with community libraries and a fast-evolving protocol.
 
-Khi áp dụng quy trình này, đội phát triển **SPRING_AI_MCP** có thể chọn lớp security phù hợp với Spring AI, MCP Java SDK, ChatClient, transport và yêu cầu nghiệp vụ thực tế. Mục tiêu không chỉ là kết nối được tới MCP Server, mà còn **chứng minh được từng quyền truy cập, từng OAuth flow và từng tính năng được hỗ trợ trên đúng phiên bản đang chạy**.
+Applying this workflow lets a **SPRING_AI_MCP** team choose the right security layer for its Spring AI, MCP Java SDK, ChatClient, transport, and real business requirements. The goal is not merely connecting to an MCP Server, but **proving every permission, every OAuth flow, and every supported feature on the exact running versions**.
 
-## 21. Tài liệu tham khảo và cách cập nhật đánh giá
+## 21. References and Keeping Evaluations Current
 
-Những liên kết sau là **nguồn đối chiếu**, không thay cho việc kiểm tra tag hoặc integration test của ứng dụng:
+These links are **reference sources**, not substitutes for checking tags or running application integration tests:
 
-1. [Spring AI Community MCP Security — repository và README](https://github.com/spring-ai-community/mcp-security): ma trận nhánh, artifacts, tính năng server/client/auth server và Known limitations.
-2. [Spring AI Reference — MCP Security](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html): trang hướng dẫn Spring AI, lưu ý API đang phát triển và tính chất community-driven.
-3. [Spring Blog — Securing MCP Servers with Spring AI (30/09/2025)](https://spring.io/blog/2025/09/30/spring-ai-mcp-server-security/): bối cảnh giới thiệu dự án.
-4. [MCP Specification — Authorization 2025-06-18](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-06-18/basic/authorization.mdx): protected resource metadata, WWW-Authenticate và resource indicators.
-5. [MCP Specification — Authorization 2025-11-25](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/authorization.mdx): thay đổi khám phá metadata và OAuth client registration.
-6. [MCP Specification — Authorization 2026-07-28](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/authorization/index.mdx): cơ chế authorization cập nhật.
-7. [MCP official blog — The 2026-07-28 Specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/blog/content/posts/2026-07-28-spec-ga/index.md): stateless core, headers mới, security hardening và changelog.
-8. [RFC 9728 — OAuth 2.0 Protected Resource Metadata](https://www.rfc-editor.org/rfc/rfc9728): cấu trúc metadata và discovery.
-9. [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): binding access token với tài nguyên đích.
-10. [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): kiểm tra issuer trong authorization response.
+1. [Spring AI Community MCP Security — Repository and README](https://github.com/spring-ai-community/mcp-security): branch matrix, artifacts, server/client/auth-server features, and Known limitations.
+2. [Spring AI Reference — MCP Security](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-security.html): Spring AI guide noting evolving APIs and community-driven status.
+3. [Spring Blog — Securing MCP Servers with Spring AI (Sept 30, 2025)](https://spring.io/blog/2025/09/30/spring-ai-mcp-server-security/): project introduction context.
+4. [MCP Specification — Authorization 2025-06-18](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-06-18/basic/authorization.mdx): protected resource metadata, WWW-Authenticate, and resource indicators.
+5. [MCP Specification — Authorization 2025-11-25](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/authorization.mdx): metadata discovery and OAuth client registration updates.
+6. [MCP Specification — Authorization 2026-07-28](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/authorization/index.mdx): updated authorization mechanics.
+7. [MCP Official Blog — The 2026-07-28 Specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/blog/content/posts/2026-07-28-spec-ga/index.md): stateless core, new headers, security hardening, and changelog.
+8. [RFC 9728 — OAuth 2.0 Protected Resource Metadata](https://www.rfc-editor.org/rfc/rfc9728): metadata structure and discovery.
+9. [RFC 8707 — Resource Indicators for OAuth 2.0](https://www.rfc-editor.org/rfc/rfc8707): binding access tokens to target resources.
+10. [RFC 9207 — OAuth 2.0 Authorization Server Issuer Identification](https://www.rfc-editor.org/rfc/rfc9207): validating issuer in authorization responses.
 
-**Cách sử dụng lâu dài:** với mỗi lần tăng version Spring AI, MCP SDK hoặc mcp-security, hãy cập nhật compatibility record bằng **ngày, tag, dependency graph và test result**. Đừng chép kết luận của một phiên bản cũ sang phiên bản mới khi chưa xác minh các đường OAuth, transport và tool authorization.
+**Long-term practice:** on every Spring AI, MCP SDK, or `mcp-security` bump, update your compatibility record with **date, tag, dependency graph, and test results**. Never copy conclusions from an older version to a new one without verifying OAuth, transport, and tool authorization paths.

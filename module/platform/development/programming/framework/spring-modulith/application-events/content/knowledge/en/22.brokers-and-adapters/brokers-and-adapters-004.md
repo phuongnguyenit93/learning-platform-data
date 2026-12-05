@@ -1,31 +1,31 @@
-# Consumer adapter
+# Consumer Adapter
 
-## Mục tiêu
+## Objectives
 
-Khi một ứng dụng Spring Modulith nhận message từ Kafka, RabbitMQ hoặc một hệ thống messaging khác, module nghiệp vụ không nên phải biết chi tiết về broker, header, offset hay kiểu acknowledgement. **Consumer adapter** là thành phần ở ranh giới bên ngoài tiếp nhận message, kiểm tra hợp đồng, chuyển đổi dữ liệu transport thành lệnh hoặc dữ liệu ứng dụng, rồi gọi vào module chịu trách nhiệm.
+When a Spring Modulith application receives messages from Kafka, RabbitMQ, or another messaging system, business modules should not need to know details about brokers, headers, offsets, or acknowledgement modes. A **consumer adapter** is the component at the outer boundary that receives messages, validates contracts, translates transport data into application commands or data, and invokes the responsible module.
 
-Adapter giúp giữ ranh giới giữa giao thức bên ngoài và mô hình nghiệp vụ bên trong. Nó cũng là nơi phù hợp để áp dụng xác thực nguồn gửi, kiểm tra schema, ghi nhận idempotency key, phân loại lỗi transport và phối hợp acknowledgement với transaction xử lý.
+The adapter helps preserve the boundary between external protocols and the internal business model. It is also the right place to enforce sender authentication, schema validation, idempotency key recording, transport error classification, and coordination of acknowledgement with the processing transaction.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt consumer adapter với application event listener nội bộ của Spring Modulith.
-- Thiết kế inbound adapter nhận message và chuyển đổi thành lời gọi application API hoặc application event.
-- Xác định thứ tự an toàn giữa transaction database và acknowledgement của broker.
-- Ngăn xử lý trùng bằng inbox/idempotency và hiểu giới hạn của exactly-once.
-- Thiết kế retry, dead-letter, schema evolution, bảo mật và kiểm thử adapter.
+- Distinguish a consumer adapter from Spring Modulith's internal application event listeners.
+- Design an inbound adapter that receives messages and translates them into application API calls or application events.
+- Determine a safe ordering between database transactions and broker acknowledgements.
+- Prevent duplicate processing with inbox/idempotency and understand the limits of exactly-once delivery.
+- Design retries, dead-letters, schema evolution, security, and adapter testing.
 
-## 1. Consumer adapter nằm ở đâu?
+## 1. Where Does the Consumer Adapter Sit?
 
-Giả sử hệ thống Đối tác gửi message `partner.order-confirmed.v1` tới broker. Ứng dụng cần xác nhận đơn hàng và phát application event `OrderConfirmed` để các module nội bộ tiếp tục xử lý.
+Suppose a Partner system sends a `partner.order-confirmed.v1` message to a broker. The application needs to confirm the order and publish an `OrderConfirmed` application event so internal modules can continue processing.
 
-Luồng kiến trúc có thể gồm:
+The architectural flow may include:
 
-1. **Broker** nhận và lưu message theo cơ chế của transport.
-2. **Consumer adapter** đọc message, kiểm tra metadata, giải mã payload và xác thực hợp đồng bên ngoài.
-3. **Mapper/translator** chuyển DTO bên ngoài thành command hoặc kiểu dữ liệu ứng dụng.
-4. **Application service của module** thực hiện nghiệp vụ trong transaction.
-5. **Application event** được phát để các module nội bộ giao tiếp qua hợp đồng của Spring Modulith.
-6. **Acknowledgement** được gửi sau khi ứng dụng đã hoàn thành trách nhiệm tiếp nhận bền vững.
+1. **Broker** receives and stores the message according to transport semantics.
+2. **Consumer adapter** reads the message, checks metadata, decodes the payload, and validates the external contract.
+3. **Mapper/translator** converts the external DTO into a command or application data type.
+4. **Module application service** executes the business logic within a transaction.
+5. **Application event** is published so internal modules communicate via Spring Modulith contracts.
+6. **Acknowledgement** is sent after the application has completed durable intake responsibility.
 
 ```mermaid
 flowchart LR
@@ -39,25 +39,25 @@ flowchart LR
     C --> I[Broker acknowledgement]
 ```
 
-Consumer adapter thuộc lớp tích hợp/inbound của ứng dụng. Nó phụ thuộc vào API công khai của module nghiệp vụ, còn module nghiệp vụ không cần phụ thuộc ngược lại vào thư viện Kafka hoặc RabbitMQ.
+The consumer adapter belongs to the application's integration/inbound layer. It depends on the public API of the business module, while the business module does not depend back on Kafka or RabbitMQ libraries.
 
-## 2. Phân biệt broker consumer và application event listener
+## 2. Distinguishing Broker Consumers and Application Event Listeners
 
-Hai loại consumer có thể cùng tồn tại nhưng phục vụ hai ranh giới khác nhau:
+Both kinds of consumers can coexist, but they serve two different boundaries:
 
-| Thành phần | Nhận dữ liệu từ đâu? | Trách nhiệm chính |
+| Component | Receives data from? | Primary responsibility |
 | --- | --- | --- |
-| Consumer adapter | Broker hoặc hệ thống bên ngoài | Chuyển giao thức/message bên ngoài thành lời gọi ứng dụng; quản lý acknowledgement và lỗi transport. |
-| `@ApplicationModuleListener` | Spring application event trong cùng ứng dụng | Xử lý sự kiện nghiệp vụ giữa các module theo ranh giới module; Event Publication Registry có thể theo dõi publication. |
-| `@EventListener` | Spring application event | Xử lý event trong Spring context; độ bền và retry phụ thuộc cấu hình và cơ chế bổ sung. |
+| Consumer adapter | Broker or external system | Translates external protocols/messages into application calls; manages acknowledgements and transport errors. |
+| `@ApplicationModuleListener` | Spring application events in the same application | Handles business events across modules along module boundaries; Event Publication Registry can track publications. |
+| `@EventListener` | Spring application events | Handles events within the Spring context; durability and retries depend on configuration and additional mechanisms. |
 
-Ví dụ, một Kafka listener nhận `PartnerOrderConfirmed`, sau đó gọi `OrderApplicationService.confirmFromPartner(...)`. Service cập nhật đơn và phát `OrderConfirmed`. Module Kho hoặc Thông báo nhận application event thông qua listener của Spring Modulith.
+For example, a Kafka listener receives `PartnerOrderConfirmed` and then calls `OrderApplicationService.confirmFromPartner(...)`. The service updates the order and publishes `OrderConfirmed`. The Inventory or Notification module receives the application event via a Spring Modulith listener.
 
-Không nên biến từng message broker thành một loại application event chỉ vì cả hai đều mang dữ liệu. Message transport có header, partition, offset, retry và schema riêng. Application event nên biểu diễn điều đã xảy ra trong miền nghiệp vụ. Adapter chịu trách nhiệm chuyển đổi giữa hai hợp đồng.
+Do not turn every broker message directly into an application event type simply because both carry data. Transport messages have their own headers, partitions, offsets, retries, and schemas. Application events should represent what occurred in the business domain. The adapter is responsible for translating between the two contracts.
 
-## 3. Thiết kế hợp đồng message bên ngoài
+## 3. Designing the External Message Contract
 
-Một message envelope nên cung cấp đủ metadata để định danh, tương quan và kiểm tra phiên bản. Ví dụ hợp đồng JSON:
+A message envelope should provide enough metadata for identification, correlation, and version checking. Example JSON contract:
 
 ```json
 {
@@ -74,34 +74,34 @@ Một message envelope nên cung cấp đủ metadata để định danh, tươn
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-- `messageId`: ID ổn định do producer cấp; dùng để nhận diện message redelivery.
-- `messageType`: tên hợp đồng độc lập với tên class Java.
-- `schemaVersion`: phiên bản payload để adapter chọn DTO/mapper tương ứng.
-- `occurredAt`: thời điểm sự kiện ở phía producer xảy ra; khác với thời điểm consumer nhận message.
-- `correlationId`: liên kết message với một quy trình hoặc request xuyên nhiều hệ thống.
-- `payload`: dữ liệu nghiệp vụ tối thiểu cần thiết cho consumer.
+- `messageId`: stable ID assigned by the producer; used to detect message redeliveries.
+- `messageType`: contract name independent of Java class names.
+- `schemaVersion`: payload version so the adapter can pick the right DTO/mapper.
+- `occurredAt`: when the event happened on the producer side; distinct from when the consumer receives the message.
+- `correlationId`: links the message to a process or request spanning multiple systems.
+- `payload`: minimal business data required by the consumer.
 
-Có thể đặt metadata trong broker headers thay vì body. Hãy thống nhất một quy ước cho `messageId`, content type, schema version, correlation ID và event type. Không dùng class name, package Java hoặc tên topic làm định danh hợp đồng duy nhất vì các chi tiết đó có thể thay đổi theo implementation.
+Metadata can be placed in broker headers instead of the body. Agree on a convention for `messageId`, content type, schema version, correlation ID, and event type. Do not use Java class names, packages, or topic names as the sole contract identifier, as those details can change with implementation.
 
-### Validate trước khi gọi module
+### Validating Before Calling the Module
 
-Adapter nên kiểm tra:
+The adapter should verify:
 
-- Message có đủ header/field bắt buộc và đúng content type.
-- Message type và schema version có được hỗ trợ hay không.
-- Payload có đúng cấu trúc, kiểu dữ liệu và giới hạn kích thước.
-- ID và timestamp có hợp lệ theo hợp đồng.
-- Nguồn gửi đã được xác thực và có quyền gửi loại message này.
+- Whether the message has all required headers/fields and the right content type.
+- Whether the message type and schema version are supported.
+- Whether the payload conforms to structure, data type, and size limits.
+- Whether IDs and timestamps are valid per contract.
+- Whether the sender is authenticated and authorized to send this message type.
 
-Validation cấu trúc khác validation nghiệp vụ. Ví dụ `ourOrderReference` có thể đúng định dạng nhưng không tồn tại trong hệ thống. Adapter xác nhận hình dạng message; application service quyết định ý nghĩa và tính hợp lệ của thao tác trong miền nghiệp vụ.
+Structural validation differs from business validation. For example, `ourOrderReference` may be formatted correctly yet not exist in the system. The adapter validates the shape of the message; the application service decides the meaning and validity of the operation in the business domain.
 
-## 4. Chuyển đổi message thành application command
+## 4. Translating Messages into Application Commands
 
-Không nên truyền `ConsumerRecord`, `Message<?>`, `Acknowledgment`, `Channel` hoặc DTO riêng của broker vào module nghiệp vụ. Hãy chuyển chúng thành kiểu dữ liệu thuộc ứng dụng.
+Never pass `ConsumerRecord`, `Message<?>`, `Acknowledgment`, `Channel`, or broker-specific DTOs into business modules. Convert them into application-owned data types.
 
-Ví dụ DTO bên ngoài và command nội bộ:
+Example external DTO and internal command:
 
 ```java
 public record PartnerOrderConfirmedPayload(
@@ -117,7 +117,7 @@ public record ConfirmOrderFromPartner(
         String correlationId) {}
 ```
 
-Mapper thực hiện chuyển đổi tường minh:
+The mapper performs explicit conversion:
 
 ```java
 @Component
@@ -136,7 +136,7 @@ class PartnerOrderMessageMapper {
 }
 ```
 
-Application service thuộc module Đơn hàng chỉ nhận command:
+The Orders module's application service only accepts the command:
 
 ```java
 @Service
@@ -172,25 +172,25 @@ class OrderApplicationService {
 }
 ```
 
-`OrderConfirmed` là application event của hệ thống, không phải DTO do đối tác định nghĩa. Module khác chỉ cần biết hợp đồng nghiệp vụ này; chúng không cần biết message gốc đến từ Kafka, RabbitMQ hay HTTP callback.
+`OrderConfirmed` is the system's own application event, not a partner-defined DTO. Other modules only need to know this business contract; they do not need to know whether the original message arrived via Kafka, RabbitMQ, or an HTTP callback.
 
-## 5. Acknowledgement và transaction database
+## 5. Acknowledgements and Database Transactions
 
-Một trong những quyết định quan trọng nhất của consumer adapter là khi nào xác nhận message với broker. Nếu acknowledgement xảy ra trước khi dữ liệu được ghi bền vững, ứng dụng có thể mất message. Nếu database commit xong nhưng acknowledgement chưa được gửi, broker có thể giao lại message. Vì vậy, thiết kế phổ biến là chấp nhận at-least-once delivery và làm consumer idempotent.
+One of the most critical decisions in a consumer adapter is when to acknowledge a message to the broker. If acknowledgement occurs before data is durably persisted, the application can lose messages. If the database commits but the acknowledgement is never sent, the broker may redeliver the message. Consequently, the standard design is to embrace at-least-once delivery and make the consumer idempotent.
 
-### Thứ tự xử lý an toàn
+### Safe Processing Order
 
-Với một consumer đồng bộ, luồng cơ bản là:
+For a synchronous consumer, the baseline flow is:
 
-1. Broker giao message.
-2. Adapter decode và validate.
-3. Application service xử lý trong transaction database.
-4. Transaction commit thành công.
-5. Adapter/container acknowledge hoặc commit offset.
+1. The broker delivers the message.
+2. The adapter decodes and validates it.
+3. The application service processes it inside a database transaction.
+4. The transaction commits successfully.
+5. The adapter/container acknowledges or commits the offset.
 
-Nếu transaction thất bại, adapter không acknowledge theo nhánh thành công để broker có thể retry hoặc chuyển message theo chính sách lỗi. Nếu tiến trình dừng sau bước 4 nhưng trước bước 5, message có thể được giao lại; inbox/idempotency xử lý trường hợp này.
+If the transaction fails, the adapter does not acknowledge along the success path so the broker can retry or route the message according to the error policy. If the process crashes after step 4 but before step 5, the message may be redelivered; inbox/idempotency handles this case.
 
-Ví dụ listener Kafka dùng manual acknowledgement minh họa thứ tự gọi service rồi mới acknowledge:
+Example Kafka listener using manual acknowledgement illustrating calling the service before acknowledging:
 
 ```java
 @Component
@@ -211,7 +211,7 @@ class PartnerOrderKafkaAdapter {
             PartnerMessage message,
             Acknowledgment acknowledgment) {
         ConfirmOrderFromPartner command = mapper.toCommand(message);
-        handler.handle(command); // Transaction commit hoàn tất khi method trả về.
+        handler.handle(command); // Transaction commit completes when the method returns.
         acknowledgment.acknowledge();
     }
 }
@@ -234,7 +234,7 @@ class InboundOrderHandler {
     @Transactional
     public void handle(ConfirmOrderFromPartner command) {
         if (!inbox.tryRegister("partner-order-confirmed", command.messageId())) {
-            return; // Message đã được xử lý trước đó.
+            return; // Message has already been processed.
         }
 
         orders.confirmFromPartner(command);
@@ -242,19 +242,19 @@ class InboundOrderHandler {
 }
 ```
 
-Ví dụ giả định `InboundOrderHandler` và `OrderApplicationService` tham gia cùng transaction manager/database; `tryRegister` dùng unique constraint để xử lý cạnh tranh. `@KafkaListener` và `Acknowledgment` là API của Spring Kafka, không phải API Spring Modulith. Cấu hình container như ack mode, offset commit, retry và error handler cần phù hợp với phiên bản Spring Kafka đang dùng. Với RabbitMQ, cơ chế acknowledgement và channel có semantics khác; hãy giữ cùng nguyên tắc về thứ tự bền vững nhưng dùng API đúng của adapter tương ứng.
+This example assumes `InboundOrderHandler` and `OrderApplicationService` participate in the same transaction manager/database; `tryRegister` uses a unique constraint to handle concurrency. `@KafkaListener` and `Acknowledgment` are Spring Kafka APIs, not Spring Modulith APIs. Container configurations such as ack mode, offset commits, retries, and error handlers must match the Spring Kafka version in use. With RabbitMQ, acknowledgement and channel mechanisms have different semantics; keep the same principle regarding durability ordering, but use the corresponding adapter's proper APIs.
 
-### Vì sao không thể commit database và broker ack một cách nguyên tử mặc định?
+### Why Can't Database Commit and Broker Ack Be Atomic by Default?
 
-Database transaction và broker acknowledgement thường là hai cơ chế độc lập. Một transaction database có thể commit trong khi broker chưa nhận ack; hoặc broker đã ack trong khi database chưa commit nếu thứ tự xử lý sai. Không nên tuyên bố exactly-once end-to-end chỉ vì broker hỗ trợ transaction hoặc listener có `@Transactional`.
+Database transactions and broker acknowledgements are typically two independent mechanisms. A database transaction may commit while the broker has not received the ack; or the broker may receive an ack while the database has not committed if the ordering is wrong. Do not claim end-to-end exactly-once merely because a broker supports transactions or a listener has `@Transactional`.
 
-Với hệ thống yêu cầu phối hợp chặt giữa offset/ack và database, cần xem xét transaction integration cụ thể của broker, transaction manager và framework. Dù dùng cơ chế nào, hãy xác định crash window, khả năng redelivery và cách chống duplicate. Inbox pattern là lựa chọn thực tế khi side effect nghiệp vụ nằm trong database của ứng dụng.
+For systems requiring tight coordination between offsets/acks and the database, examine the specific transaction integration of the broker, transaction manager, and framework. Regardless of mechanism, identify the crash window, redelivery likelihood, and duplicate prevention strategy. The inbox pattern is a practical choice when business side effects reside in the application's database.
 
-## 6. Inbox và idempotency
+## 6. Inbox and Idempotency
 
-Message broker có thể giao lại message vì consumer mất kết nối, ack timeout, rebalance, crash hoặc lỗi trong lúc commit offset. Vì vậy, một consumer bền vững phải xử lý được cùng message nhiều lần.
+A message broker can redeliver messages due to consumer disconnect, ack timeout, rebalance, crash, or errors during offset commit. Therefore, a resilient consumer must be able to handle the same message multiple times.
 
-Inbox lưu ID message đã được tiếp nhận/hoàn tất theo một consumer cụ thể. Ví dụ schema:
+An inbox stores message IDs received/completed for a specific consumer. Example schema:
 
 ```sql
 CREATE TABLE inbound_message (
@@ -267,92 +267,92 @@ CREATE TABLE inbound_message (
 );
 ```
 
-`consumer_name` giúp cùng một message có thể được xử lý bởi các consumer logic khác nhau mà không va chạm ID. Unique constraint trên `(consumer_name, message_id)` là hàng rào cuối cùng khi nhiều thread hoặc instance cùng nhận một message.
+`consumer_name` allows the same message to be processed by different logical consumers without ID collisions. The unique constraint on `(consumer_name, message_id)` acts as the final guard when multiple threads or instances receive the same message simultaneously.
 
-Luồng xử lý lý tưởng khi nghiệp vụ và inbox dùng cùng database transaction:
+Ideal processing flow when business logic and inbox share the same database transaction:
 
 ```text
 BEGIN
     INSERT inbound_message(consumer_name, message_id, status)
-    nếu unique key đã tồn tại và đã xử lý:
-        COMMIT và trả về kết quả duplicate
-    nếu đăng ký mới:
-        thực hiện thay đổi nghiệp vụ
-        ghi application event/publication theo transaction
-        cập nhật inbound_message thành PROCESSED
+    if unique key already exists and is already processed:
+        COMMIT and return duplicate result
+    if newly registered:
+        apply business changes
+        record application event/publication within transaction
+        update inbound_message to PROCESSED
 COMMIT
 ACK broker
 ```
 
-Nếu transaction rollback, bản ghi inbox và thay đổi nghiệp vụ rollback cùng nhau; lần giao lại có thể thử xử lý. Nếu transaction commit nhưng ack thất bại, lần giao lại gặp unique key và được nhận diện là duplicate đã xử lý. Không nên ghi inbox thành `PROCESSED` trước khi side effect nghiệp vụ commit.
+If the transaction rolls back, the inbox record and business changes roll back together; a redelivery can attempt processing again. If the transaction commits but the ack fails, the redelivery hits the unique key and is recognized as an already-processed duplicate. Never mark the inbox as `PROCESSED` before business side effects commit.
 
-Nếu consumer phải gọi hệ thống ngoài trong lúc xử lý, database transaction không bao phủ được side effect đó. Hãy dùng outbox cho lời gọi đi ra, idempotency key được hệ thống đích hỗ trợ hoặc quy trình saga/compensation. Không giữ transaction database mở trong thời gian chờ mạng dài.
+If the consumer must call an external system during processing, the database transaction cannot cover that side effect. Use an outbox for outbound calls, idempotency keys supported by the target system, or a saga/compensation workflow. Do not hold a database transaction open across long network waits.
 
-Inbox cần chính sách retention. Chỉ xóa ID cũ sau khi thời gian redelivery/replay có thể xảy ra đã qua và nghiệp vụ chấp nhận rủi ro duplicate. Với event có side effect tài chính hoặc không thể lặp, cần lưu dấu idempotency lâu hơn theo yêu cầu kiểm toán.
+The inbox needs a retention policy. Only purge old IDs after the possible redelivery/replay window has passed and the business accepts duplicate risk. For events with financial or non-repeatable side effects, retain idempotency markers longer according to audit requirements.
 
-## 7. Retry, dead-letter và xử lý lỗi
+## 7. Retries, Dead-Letter, and Error Handling
 
-Consumer adapter cần phối hợp ba cấp lỗi:
+A consumer adapter must coordinate three error tiers:
 
-- **Decode/validation failure:** message không thể chuyển thành command hợp lệ. Có thể đưa vào quarantine/DLQ sau khi lưu payload gốc, metadata và lý do.
-- **Transient application failure:** transaction hoặc dependency tạm lỗi. Để exception đi tới retry policy của container hoặc cơ chế retry đã chọn.
-- **Business rejection/non-retryable:** ghi nhận kết quả nghiệp vụ hoặc quarantine theo policy; không lặp lại cùng thao tác vô hạn.
+- **Decode/validation failure:** the message cannot be converted into a valid command. It can be routed to quarantine/DLQ after saving the raw payload, metadata, and reason.
+- **Transient application failure:** the transaction or a dependency temporarily fails. Let the exception propagate to the container's retry policy or chosen retry mechanism.
+- **Business rejection/non-retryable:** record the business outcome or quarantine per policy; do not repeat the same operation indefinitely.
 
-Một chính sách retry nên có exponential backoff, jitter, giới hạn attempt hoặc deadline. Tránh retry đồng thời ở container, listener, HTTP client và scheduler mà không có ngân sách chung. Nếu hết retry, message có thể chuyển sang DLQ hoặc quarantine do ứng dụng quản lý.
+A retry policy should use exponential backoff, jitter, and an attempt limit or deadline. Avoid stacking independent retries simultaneously at the container, listener, HTTP client, and scheduler without a shared budget. Once retries are exhausted, the message can move to a DLQ or an application-managed quarantine.
 
-### DLQ và quarantine
+### DLQ and Quarantine
 
-DLQ thường thuộc broker/transport, còn quarantine có thể là bảng trong database ứng dụng. Cả hai đều cần lưu message ID, nguồn, destination, event type, schema version, payload hoặc payload reference, thời điểm lỗi và error code. Hãy giữ correlation ID để nối message với quy trình nghiệp vụ.
+A DLQ typically belongs to the broker/transport, while a quarantine can be a table in the application database. Both must store the message ID, source, destination, event type, schema version, payload or payload reference, failure timestamp, and error code. Preserve the correlation ID to link the message back to the business process.
 
-Chỉ acknowledge message lỗi sau khi nó đã được chuyển giao bền vững sang DLQ/quarantine theo policy. Nếu thao tác ghi failure record thất bại, cần để lỗi được retry hoặc xử lý theo cơ chế dự phòng; không ack rồi làm mất dữ liệu lỗi.
+Only acknowledge a failed message after it has been durably transferred to the DLQ/quarantine per policy. If writing the failure record fails, let the error trigger a retry or fallback mechanism; never ack and silently drop failure data.
 
-Replay phải có kiểm soát. Trước khi gửi lại, xác minh nguyên nhân đã được sửa, consumer version tương thích và side effect trước đó. Giữ message ID gốc khi replay cùng một message để idempotency hoạt động. Nếu đó là một hành động nghiệp vụ mới, tạo message/event ID mới và liên kết với message gốc bằng causation ID.
+Replay must be controlled. Before resending, verify that the root cause is fixed, the consumer version is compatible, and prior side effects are accounted for. Preserve the original message ID when replaying the exact same message so idempotency works. If it represents a new business action, generate a new message/event ID and link it to the original message via a causation ID.
 
-## 8. Schema evolution và version compatibility
+## 8. Schema Evolution and Version Compatibility
 
-Producer và consumer có thể triển khai ở thời điểm khác nhau. Message cũ có thể còn nằm trong broker khi consumer mới được deploy; consumer cũ cũng có thể nhận payload do producer mới phát.
+Producers and consumers may be deployed at different times. Older messages may remain in the broker when a new consumer deploys; older consumers may also receive payloads emitted by a newer producer.
 
-Các nguyên tắc cần áp dụng:
+Principles to apply:
 
-- Version schema rõ ràng và chọn DTO/mapper theo `messageType` + `schemaVersion`.
-- Ưu tiên thay đổi tương thích ngược như thêm field optional có default.
-- Không đổi ý nghĩa field hoặc tái sử dụng tên field cho kiểu dữ liệu khác.
-- Xác định hành vi với field không biết, field bắt buộc bị thiếu và version không hỗ trợ.
-- Lưu contract mẫu và kiểm thử consumer với payload của các version còn được hỗ trợ.
-- Có thời hạn hỗ trợ version cũ và kế hoạch loại bỏ rõ ràng.
+- Explicitly version schemas and select DTOs/mappers by `messageType` + `schemaVersion`.
+- Favor backward-compatible changes such as adding optional fields with defaults.
+- Never change field semantics or reuse field names for different data types.
+- Define behavior for unknown fields, missing required fields, and unsupported versions.
+- Store sample contracts and test consumers against payloads from all still-supported versions.
+- Set a support lifecycle for old versions and a clear deprecation plan.
 
-Adapter là nơi thích hợp để chuyển nhiều version message bên ngoài về một command nội bộ ổn định. Module nghiệp vụ không nên phải duy trì nhiều DTO transport chỉ vì đối tác thay đổi schema.
+The adapter is the proper place to normalize multiple external message versions into a single stable internal command. Business modules should not have to maintain multiple transport DTOs just because a partner changed a schema.
 
-## 9. Bảo mật và độ tin cậy của inbound adapter
+## 9. Security and Reliability of the Inbound Adapter
 
-Message broker là một ranh giới tin cậy. Consumer adapter nên kiểm tra danh tính producer theo cơ chế broker, ACL/topic permission, TLS và credential phù hợp. Nếu payload có chữ ký hoặc token, xác minh trước khi thực hiện nghiệp vụ. Không coi message hợp lệ về JSON là message đến từ nguồn đáng tin cậy.
+A message broker is a trust boundary. The consumer adapter should verify producer identity via broker mechanisms, ACL/topic permissions, TLS, and appropriate credentials. If the payload carries a signature or token, verify it before running business logic. Never treat valid JSON as proof that a message came from a trusted source.
 
-Các điểm cần kiểm soát:
+Controls to enforce:
 
-- Giới hạn kích thước message và độ sâu/độ phức tạp JSON để tránh tiêu thụ tài nguyên quá mức.
-- Validate field, enum, timestamp và identifier trước khi gọi module.
-- Chống replay ngoài ý muốn nếu hợp đồng yêu cầu timestamp, nonce hoặc idempotency key.
-- Không log secret, access token hoặc payload nhạy cảm.
-- Dùng timeout và concurrency limit phù hợp để broker không làm quá tải module nghiệp vụ.
-- Theo dõi lag, số message đang xử lý, thời gian xử lý và tỷ lệ lỗi.
-- Tách topic/queue và quyền tiêu thụ theo trách nhiệm module; không cấp quyền rộng hơn nhu cầu.
+- Limit message size and JSON depth/complexity to prevent excessive resource consumption.
+- Validate fields, enums, timestamps, and identifiers before calling the module.
+- Guard against unintended replay if the contract requires timestamps, nonces, or idempotency keys.
+- Never log secrets, access tokens, or sensitive payloads.
+- Use appropriate timeouts and concurrency limits so the broker cannot overload business modules.
+- Monitor lag, in-flight messages, processing duration, and error rates.
+- Segregate topics/queues and consume permissions by module responsibility; grant no broader permissions than needed.
 
-Backpressure cũng là một phần của adapter. Nếu database đang quá tải, tăng số consumer thread có thể làm tình trạng xấu hơn. Điều chỉnh concurrency, prefetch, batch size và pause/resume theo khả năng xử lý của module và semantics của broker.
+Backpressure is also part of the adapter. If the database is overloaded, adding more consumer threads can make matters worse. Tune concurrency, prefetch, batch size, and pause/resume behavior to match module capacity and broker semantics.
 
-## 10. Kiểm thử consumer adapter
+## 10. Testing the Consumer Adapter
 
-Nên kiểm thử adapter ở nhiều lớp:
+Test the adapter across multiple layers:
 
-| Loại kiểm thử | Nội dung |
+| Test type | Scope |
 | --- | --- |
-| Unit test mapper/validator | Chuyển DTO đúng, từ chối schema/version không hỗ trợ, xử lý field optional. |
-| Unit test adapter | Gọi đúng application API; ack chỉ sau khi handler trả về; exception đi đúng nhánh. |
-| Integration test database | Inbox, thay đổi nghiệp vụ và publication được commit/rollback nhất quán. |
-| Broker integration test | Kiểm tra deserialize, ack/offset, redelivery, retry và DLQ với broker thật hoặc container. |
-| Contract test | Payload mẫu từ producer được consumer hỗ trợ qua các version. |
-| Failure test | Crash window sau commit trước ack; duplicate; database/broker tạm lỗi; payload độc hại hoặc quá lớn. |
+| Mapper/validator unit test | Converts DTOs accurately, rejects unsupported schemas/versions, handles optional fields. |
+| Adapter unit test | Calls the right application API; acks only after handler returns; exceptions follow expected paths. |
+| Database integration test | Inbox, business changes, and publications commit/roll back consistently. |
+| Broker integration test | Verifies deserialization, ack/offset, redelivery, retries, and DLQ with a real broker or container. |
+| Contract test | Sample payloads from producers are supported across versions by the consumer. |
+| Failure test | Crash window after commit before ack; duplicates; transient DB/broker failures; malformed or oversized payloads. |
 
-Ví dụ unit test cho thứ tự ack:
+Example unit test for acknowledgement ordering:
 
 ```java
 @Test
@@ -377,35 +377,35 @@ void doesNotAcknowledgeWhenHandlerFails() {
 }
 ```
 
-Ví dụ giả định adapter đang dùng manual acknowledgement và container được cấu hình để exception kích hoạt retry phù hợp. Với auto-ack hoặc transaction integration khác, test phải xác minh semantics thật của container thay vì áp dụng nguyên xi ví dụ này.
+This example assumes the adapter uses manual acknowledgement and the container is configured so exceptions trigger appropriate retries. For auto-ack or different transaction integrations, tests must verify the container's actual semantics rather than copying this example verbatim.
 
-Đối với Spring Modulith, kiểm tra application event được phát từ application service và listener nội bộ được theo dõi qua Event Publication Registry. Test transaction cần commit rõ ràng nếu muốn kích hoạt listener sau commit; rollback mặc định ở cuối test có thể khiến listener không chạy. Hãy kiểm tra crash window và redelivery ở mức tích hợp, vì unit test không thể chứng minh semantics offset/ack của broker.
+For Spring Modulith, verify that application events are published from the application service and internal listeners are tracked via the Event Publication Registry. Transaction tests must commit explicitly if they intend to trigger post-commit listeners; the default rollback at the end of a test can prevent listeners from running. Test crash windows and redelivery at the integration level, since unit tests cannot prove broker offset/ack semantics.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đưa Kafka/Rabbit API vào module nghiệp vụ | Module bị phụ thuộc transport và khó kiểm thử độc lập. | Adapter chuyển message thành command hoặc application event. |
-| Ack trước khi transaction commit | Message có thể mất dù nghiệp vụ chưa được lưu. | Ack sau khi application handler trả về sau commit. |
-| Không có inbox/idempotency | Redelivery có thể lặp lại side effect. | Dùng message ID ổn định và unique constraint. |
-| Dùng DTO đối tác làm domain event | Hợp đồng bên ngoài rò rỉ vào các module nội bộ. | Map sang application command/event riêng. |
-| Retry vô hạn message sai schema | Một message lỗi liên tục chiếm tài nguyên. | Quarantine/DLQ với lý do và quy trình xử lý. |
-| Ghi inbox trước side effect nhưng ngoài cùng transaction | Message có thể bị đánh dấu đã xử lý dù nghiệp vụ rollback. | Ghi inbox và thay đổi nghiệp vụ trong cùng transaction. |
-| Không version hóa message | Producer/consumer deploy lệch phiên bản gây lỗi deserialize hoặc sai nghĩa. | Schema version và contract test. |
-| Tăng concurrency không theo năng lực xử lý | Database hoặc downstream bị quá tải. | Áp dụng backpressure và giới hạn concurrency. |
+| Pulling Kafka/Rabbit APIs into business modules | Modules couple to transport and become hard to test independently. | Have the adapter convert messages into commands or application events. |
+| Acking before transaction commit | Messages can be lost even though business state was not saved. | Ack after the application handler returns post-commit. |
+| No inbox/idempotency | Redeliveries can repeat side effects. | Use stable message IDs and a unique constraint. |
+| Using partner DTOs as domain events | External contracts leak into internal modules. | Map to dedicated application commands/events. |
+| Retrying schema-invalid messages forever | One bad message continuously consumes resources. | Quarantine/DLQ with failure reason and handling process. |
+| Writing inbox before side effects in a separate transaction | Messages can be marked processed even if business logic rolls back. | Write inbox and business changes in the same transaction. |
+| Not versioning messages | Producer/consumer version skew causes deserialization or semantic errors. | Use schema versions and contract tests. |
+| Scaling concurrency beyond processing capacity | Database or downstream services get overloaded. | Apply backpressure and limit concurrency. |
 
-## 12. Quy trình áp dụng
+## 12. Adoption Workflow
 
-Khi xây dựng consumer adapter cho một module Spring Modulith:
+When building a consumer adapter for a Spring Modulith module:
 
-1. Xác định broker, topic/queue, producer và hợp đồng message cần nhận.
-2. Định nghĩa envelope, message ID, event type, schema version và correlation metadata.
-3. Viết adapter để decode, xác thực và validate message; không truyền transport type vào module nghiệp vụ.
-4. Map message thành application command và gọi API công khai của module sở hữu nghiệp vụ.
-5. Ghi inbox/idempotency cùng transaction với thay đổi nghiệp vụ và application event cần phát.
-6. Chỉ acknowledge sau khi trách nhiệm tiếp nhận đã commit bền vững; chấp nhận redelivery và xử lý duplicate.
-7. Cấu hình retry, DLQ/quarantine, business rejection và replay có kiểm soát.
-8. Thiết lập schema evolution, bảo mật, backpressure, metric, log và cảnh báo.
-9. Kiểm thử mapper, transaction, ack, redelivery, crash window, DLQ và các version hợp đồng.
+1. Identify the broker, topic/queue, producer, and message contract to consume.
+2. Define the envelope, message ID, event type, schema version, and correlation metadata.
+3. Write the adapter to decode, authenticate, and validate messages; never pass transport types into business modules.
+4. Map messages into application commands and invoke the public API of the owning business module.
+5. Record inbox/idempotency in the same transaction as business changes and application events to be published.
+6. Acknowledge only after intake responsibility has durably committed; expect redeliveries and handle duplicates.
+7. Configure retries, DLQ/quarantine, business rejections, and controlled replay.
+8. Establish schema evolution, security, backpressure, metrics, logging, and alerts.
+9. Test mappers, transactions, acks, redeliveries, crash windows, DLQs, and contract versions.
 
-Consumer adapter là cổng vào giúp message bên ngoài đi vào đúng module thông qua hợp đồng ứng dụng ổn định. Khi tách adapter khỏi nghiệp vụ, phối hợp acknowledgement với transaction và thiết kế idempotency, ứng dụng Spring Modulith có thể tiếp nhận message đáng tin cậy mà vẫn giữ các module độc lập với hạ tầng broker.
+A consumer adapter is the entry gate that routes external messages into the right module through a stable application contract. By separating the adapter from business logic, coordinating acknowledgements with transactions, and designing for idempotency, a Spring Modulith application can intake messages reliably while keeping modules independent of broker infrastructure.

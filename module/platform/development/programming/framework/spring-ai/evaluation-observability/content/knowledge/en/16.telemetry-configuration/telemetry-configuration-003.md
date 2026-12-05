@@ -1,58 +1,58 @@
-# Thiết lập tracing bridge và bộ xuất trace
+# Setting Up a Tracing Bridge and Trace Exporter
 
-## 1. Vì sao ứng dụng Spring AI cần distributed tracing?
+## 1. Why Does a Spring AI Application Need Distributed Tracing?
 
-Một request hỏi chính sách đổi trả có thể đi qua HTTP controller, bộ định tuyến yêu cầu, retriever của RAG, vector store, chat model, công cụ tra cứu đơn hàng rồi quay lại model để tạo câu trả lời. Khi người dùng báo “trả lời sai và mất hơn 10 giây”, chỉ nhìn tổng thời gian HTTP không đủ biết nguyên nhân.
+A request asking about a return policy may pass through an HTTP controller, a request router, a RAG retriever, a vector store, a chat model, an order-lookup tool, and then back to the model to generate the response. When a user reports "the answer is wrong and took over 10 seconds," looking only at total HTTP duration is not enough to identify the root cause.
 
-Trong module `SPRING_AI_EVALUATION_OBSERVABILITY`, ta muốn đồng thời:
+In the `SPRING_AI_EVALUATION_OBSERVABILITY` module, we want simultaneously to:
 
-- **Đánh giá chất lượng** bằng dataset, reference và các tiêu chí relevance, factual correctness, grounding, tool correctness.
-- **Đo hoạt động** bằng metrics, traces, token usage, chi phí và độ trễ.
-- **So sánh phiên bản** prompt, model, retriever, tool adapter mà vẫn truy ra bước gây regression.
+- **Evaluate quality** using datasets, references, and criteria such as relevance, factual correctness, grounding, and tool correctness.
+- **Measure operations** using metrics, traces, token usage, cost, and latency.
+- **Compare versions** of prompts, models, retrievers, and tool adapters while tracing back to the exact step causing a regression.
 
-**Distributed tracing** cho phép nối các bước của một request thành một cây/span graph có tương quan, ngay cả khi request đi qua nhiều dịch vụ. Trong Spring Boot, cầu nối thường dùng là **Micrometer Tracing**: nối các quan sát từ Micrometer Observation với một tracing implementation như OpenTelemetry hoặc Brave, sau đó gửi spans qua exporter tới một backend.
+**Distributed tracing** links the steps of a request into a correlated span tree/graph, even across multiple services. In Spring Boot, the common bridge is **Micrometer Tracing**: it connects observations from Micrometer Observation to a tracing implementation such as OpenTelemetry or Brave, then ships spans via an exporter to a backend.
 
-| Câu hỏi | Tín hiệu phù hợp | Ví dụ |
+| Question | Appropriate Signal | Example |
 |---|---|---|
-| Trong 5 phút qua p95 latency tăng bao nhiêu? | **Metrics** | Timer HTTP/model/retrieval |
-| Một request cụ thể bị chậm ở đâu? | **Trace** | Vector search 2 giây, chat model 7 giây |
-| Agent có gọi `cancel_order` khi người dùng chỉ hỏi trạng thái không? | **Tool events + trace + evaluator** | Phát hiện side effect trái ý định |
-| Model có bịa điều kiện chính sách không? | **Gold reference + evidence + evaluator** | Claim không được tài liệu hỗ trợ |
-| Tại sao chi phí một luồng tăng? | **Usage + traces + cấu hình giá** | Agent gọi model ba lần vì retry |
+| How much did p95 latency increase over the last 5 minutes? | **Metrics** | HTTP/model/retrieval timers |
+| Where was a specific request slow? | **Trace** | Vector search 2 s, chat model 7 s |
+| Did the agent call `cancel_order` when the user only asked for status? | **Tool events + trace + evaluator** | Detecting unintended side effects |
+| Did the model fabricate a policy condition? | **Gold reference + evidence + evaluator** | Claims unsupported by documents |
+| Why did the cost of a flow increase? | **Usage + traces + pricing config** | Agent called the model three times due to retries |
 
-**Trace không phải đáp án vàng.** Trace giúp biết hệ thống đã làm gì; evaluator mới đối chiếu hành vi đó với điều kiện đúng của ca kiểm thử. Một câu trả lời có thể nhanh và có trace đầy đủ nhưng vẫn sai sự thật.
+**A trace is not a gold answer.** Traces show what the system did; the evaluator checks that behavior against the test case's correctness conditions. An answer can be fast and have a complete trace yet still be factually wrong.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích trace, span, span context, propagation và sampling.
-2. Vẽ được tuyến `Observation → tracing bridge → exporter → collector/backend`.
-3. Chọn OpenTelemetry/OTLP hoặc Brave/Zipkin phù hợp, không trộn hai bridge tùy tiện.
-4. Cấu hình một ví dụ Spring Boot 3.x có Spring AI để xuất trace.
-5. Kiểm tra liên kết span HTTP → model/RAG/tool và bối cảnh khi qua HTTP, thread hoặc queue.
-6. Truy vết `runId/caseId/attemptId/traceId` an toàn từ bộ đánh giá tới backend.
-7. Kiểm soát sampling, quyền truy cập, nội dung nhạy cảm và chi phí telemetry.
-8. Chẩn đoán tình huống có metrics nhưng không có traces hoặc span bị đứt quan hệ.
+1. Explain traces, spans, span context, propagation, and sampling.
+2. Map out the pipeline `Observation → tracing bridge → exporter → collector/backend`.
+3. Choose appropriately between OpenTelemetry/OTLP or Brave/Zipkin without mixing two bridges arbitrarily.
+4. Configure a Spring Boot 3.x example with Spring AI to export traces.
+5. Verify span linking across HTTP → model/RAG/tool and context propagation across HTTP, threads, or queues.
+6. Safely correlate `runId/caseId/attemptId/traceId` from the evaluator to the backend.
+7. Control sampling, access permissions, sensitive content, and telemetry costs.
+8. Diagnose cases where metrics exist but traces are missing or spans have broken parent–child links.
 
-## 2. Nắm vững trace, span và mối quan hệ cha–con
+## 2. Mastering Traces, Spans, and Parent–Child Relationships
 
-| Thuật ngữ | Ý nghĩa | Ví dụ Spring AI |
+| Term | Meaning | Spring AI Example |
 |---|---|---|
-| **Trace** | Toàn bộ đường thực thi liên quan đến một luồng xử lý, cùng trace ID | Một lần hỏi trợ lý về đơn hàng |
-| **Span** | Một đơn vị công việc có thời điểm bắt đầu/kết thúc, tên, trạng thái và thuộc tính | HTTP request, vector search, model invocation |
-| **Trace ID** | Định danh giúp nối các spans thuộc cùng trace | Mã truy tìm trong trace backend |
-| **Span ID** | Định danh một span cụ thể | Span của lời gọi `get_order_status` |
-| **Parent span** | Span bao chứa/tạo ngữ cảnh cho span con | HTTP request là parent của orchestration |
-| **Span attributes** | Metadata gắn vào span để lọc/điều tra | `operation=rag`, trạng thái lỗi đã chuẩn hóa |
-| **Span events** | Những mốc sự kiện trong span | Retry bắt đầu, timeout, fallback |
-| **Context propagation** | Mang trace/span context qua thread, HTTP hoặc dịch vụ | HTTP client truyền `traceparent` |
-| **Sampling** | Quy tắc chọn request/trace nào được ghi và xuất | Thu 100% trong local, tỷ lệ hạn chế ở production |
+| **Trace** | The entire execution path of a flow, sharing one trace ID | A single assistant inquiry about an order |
+| **Span** | A unit of work with start/end timestamps, name, status, and attributes | HTTP request, vector search, model invocation |
+| **Trace ID** | Identifier linking spans belonging to the same trace | Lookup ID in the trace backend |
+| **Span ID** | Identifier of a specific span | Span for calling `get_order_status` |
+| **Parent span** | Enclosing span providing context for child spans | HTTP request is parent of orchestration |
+| **Span attributes** | Metadata attached to a span for filtering/investigation | `operation=rag`, normalized error status |
+| **Span events** | Timestamped milestones within a span | Retry started, timeout, fallback |
+| **Context propagation** | Carrying trace/span context across threads, HTTP, or services | HTTP client injects `traceparent` |
+| **Sampling** | Rules deciding which requests/traces are recorded and exported | Capture 100% locally, bounded percentage in production |
 
-Một ví dụ cây trace khi agent dùng RAG và tool:
+An example trace tree when an agent uses RAG and a tool:
 
 ```text
-Trace ID: <opaque id, minh họa>
+Trace ID: <opaque id, illustrative>
 └── HTTP POST /ask                         10.2 s
     └── app.ai.answer                     10.0 s
         ├── rag.retrieve                   0.7 s
@@ -63,71 +63,71 @@ Trace ID: <opaque id, minh họa>
         └── chat-model.call                4.8 s
 ```
 
-Tên span, thời lượng và thứ tự đều **minh họa**, không phải spans mặc định được bảo đảm bởi mọi phiên bản Spring AI. Thực tế một mô hình có thể tạo ít hơn hoặc nhiều hơn tùy instrumentation, tool loop, streaming và framework.
+Span names, durations, and ordering are **illustrative**, not guaranteed default spans across every Spring AI version. In practice, a flow may produce fewer or more spans depending on instrumentation, tool loops, streaming, and framework behavior.
 
-### Tại sao không cộng tùy tiện mọi span duration?
+### Why You Should Not Arbitrarily Sum All Span Durations
 
-Parent span có thể bao phủ thời gian của child spans; các child còn có thể chạy song song. Nếu cộng thời lượng của tất cả span như những phần độc lập, tổng có thể lớn hơn thời gian người dùng chờ. Để xác định bottleneck, cần xem **timeline**, quan hệ cha–con, phần chồng lắp và critical path.
+A parent span typically encompasses the duration of its child spans; children may also execute in parallel. Adding every span's duration as if independent can exceed total user wait time. To pinpoint bottlenecks, inspect the **timeline**, parent–child relationships, overlaps, and the critical path.
 
-Khi so hai cấu hình prompt/model, quan sát tổng end-to-end latency bằng metrics và phân rã theo trace; không chỉ cộng duration trên bảng spans.
+When comparing two prompt/model configurations, observe overall end-to-end latency with metrics and break down causes with traces—do not merely sum rows in a span table.
 
-## 3. Cấu trúc nền tảng: Observation, bridge, exporter và backend
+## 3. Core Architecture: Observation, Bridge, Exporter, and Backend
 
-Trong Spring Boot dùng Micrometer, có thể hiểu đường đi như sau:
+In Spring Boot with Micrometer, the path works as follows:
 
 ```mermaid
 flowchart LR
     A["HTTP / Spring AI / custom Observation"] --> B["Micrometer ObservationRegistry"]
     B --> C["Micrometer Metrics handlers"]
     B --> D["Micrometer Tracing bridge"]
-    D --> E["Tracing implementation: OpenTelemetry hoặc Brave"]
+    D --> E["Tracing implementation: OpenTelemetry or Brave"]
     E --> F["Span exporter / reporter"]
-    F --> G["OTLP Collector hoặc Zipkin receiver"]
+    F --> G["OTLP Collector or Zipkin receiver"]
     G --> H["Trace storage & query UI"]
     C --> I["MeterRegistry / metrics backend"]
 ```
 
-**Từng khâu có nhiệm vụ riêng:**
+**Each stage has a distinct responsibility:**
 
-1. **Instrumentation/Observation:** ứng dụng hoặc thư viện đánh dấu một operation có thể quan sát.
-2. **ObservationRegistry:** điều phối các Observation handlers đã đăng ký.
-3. **Tracing bridge:** liên kết Micrometer Observation với Tracer cụ thể.
-4. **Tracer:** tạo span, giữ span context và quy tắc sampling/propagation theo implementation.
-5. **Exporter/reporter:** vận chuyển spans tới một receiver hoặc hệ thống thu.
-6. **Collector/backend:** nhận, xử lý, lưu trữ, truy vấn hoặc hiển thị spans.
+1. **Instrumentation/Observation:** the application or library marks an operation as observable.
+2. **ObservationRegistry:** coordinates registered `ObservationHandler`s.
+3. **Tracing bridge:** connects Micrometer Observation to a concrete Tracer.
+4. **Tracer:** creates spans, maintains span context, and enforces implementation-specific sampling/propagation rules.
+5. **Exporter/reporter:** transports spans to a receiver or ingestion system.
+6. **Collector/backend:** ingests, processes, stores, queries, or visualizes spans.
 
-Chỉ thêm Actuator không bảo đảm có tracing bridge. Chỉ thêm bridge không bảo đảm spans được gửi tới một backend. Và chỉ có một backend chạy cũng không bảo đảm Spring AI đã tạo các spans chi tiết mà nhóm muốn xem.
+Simply adding Actuator does not guarantee a tracing bridge is present. Adding a bridge does not guarantee spans are shipped to a backend. And running a backend does not guarantee Spring AI emits all the granular spans the team wants to inspect.
 
-### Phân biệt với Micrometer metrics registry
+### Distinguishing from Micrometer Metrics Registries
 
-| Thành phần | Xuất loại dữ liệu nào? | Ví dụ dependency/cấu hình |
+| Component | What Data Does It Export? | Example Dependency/Config |
 |---|---|---|
-| `micrometer-registry-prometheus` | **Metrics** kiểu Prometheus | `/actuator/prometheus` |
-| `micrometer-registry-otlp` | **Metrics** qua OTLP | OTLP metrics receiver |
-| `micrometer-tracing-bridge-otel` | **Traces** qua OpenTelemetry instrumentation | Kết hợp tracing exporter |
-| `opentelemetry-exporter-otlp` | **Spans/traces** tới OTLP collector qua cấu hình phù hợp | OTLP traces receiver |
-| `micrometer-tracing-bridge-brave` | **Traces** qua Brave | Kết hợp Zipkin reporter khi chọn Zipkin |
+| `micrometer-registry-prometheus` | Prometheus-style **metrics** | `/actuator/prometheus` |
+| `micrometer-registry-otlp` | OTLP **metrics** | OTLP metrics receiver |
+| `micrometer-tracing-bridge-otel` | **Traces** via OpenTelemetry instrumentation | Paired with a tracing exporter |
+| `opentelemetry-exporter-otlp` | **Spans/traces** to an OTLP collector when configured | OTLP traces receiver |
+| `micrometer-tracing-bridge-brave` | **Traces** via Brave | Paired with Zipkin reporter when using Zipkin |
 
-Đặc biệt, cấu hình `management.otlp.metrics.export.*` cho **metrics** không tự tạo pipeline xuất **traces**. Hai loại tín hiệu có thể dùng chung collector nhưng sử dụng các receiver/pipeline khác nhau.
+In particular, configuring `management.otlp.metrics.export.*` for **metrics** does not create a pipeline for **traces**. Both signal types may share a collector, yet they use separate receivers and pipelines.
 
-## 4. Chọn một tracing bridge phù hợp
+## 4. Choosing an Appropriate Tracing Bridge
 
-Micrometer Tracing hỗ trợ nhiều tracing implementations. Hai hướng thông dụng trong hệ sinh thái Spring Boot:
+Micrometer Tracing supports multiple tracing implementations. Two common options in the Spring Boot ecosystem are:
 
-| Hướng | Khi phù hợp | Cần kiểm soát |
+| Option | When Appropriate | What to Manage |
 |---|---|---|
-| **OpenTelemetry bridge + OTLP exporter** | Tổ chức dùng OpenTelemetry Collector hoặc backend tiếp nhận OTLP | Giao thức, endpoint traces, TLS/auth, resource/service metadata |
-| **Brave bridge + Zipkin reporter** | Tổ chức đã vận hành Zipkin hoặc có hệ thống dựa trên Brave | Reporter, endpoint Zipkin, propagation format, tương thích các client |
+| **OpenTelemetry bridge + OTLP exporter** | Organization uses OpenTelemetry Collector or an OTLP-capable backend | Protocol, traces endpoint, TLS/auth, resource/service metadata |
+| **Brave bridge + Zipkin reporter** | Organization already operates Zipkin or a Brave-based stack | Reporter, Zipkin endpoint, propagation format, client compatibility |
 
-Nếu hệ thống hiện đã có OpenTelemetry Collector, chọn OTel bridge thường giúp nhất quán với kiến trúc quan sát. Nếu đã có Zipkin/Brave, có thể tận dụng hạ tầng đó thay vì bắt buộc triển khai collector mới.
+If the environment already runs an OpenTelemetry Collector, choosing the OTel bridge usually aligns best with the observability architecture. If Zipkin/Brave is already deployed, leverage that infrastructure rather than mandating a brand-new collector.
 
-**Không thêm cả hai tracing bridges chỉ để “an toàn”.** Các auto-configurations có thể xung đột hoặc tạo ra các đường tracing khó kiểm soát. Hãy chọn **một tracing implementation chính**, ghi lại lựa chọn và kiểm tra span end-to-end.
+**Do not add both tracing bridges "just in case."** Auto-configurations can conflict or produce hard-to-control tracing behavior. Select **one primary tracing implementation**, document the choice, and test spans end-to-end.
 
-Một OpenTelemetry Java agent hoặc instrumentation từ hạ tầng triển khai có thể đã tạo spans trước đó. Khi kết hợp agent với Spring Boot/Micrometer, cần kiểm tra **duplicate spans và context propagation** chứ không mặc định bật cả hai cách instrument cùng operation.
+An OpenTelemetry Java agent or infrastructure-level instrumentation might already create spans beforehand. When combining an agent with Spring Boot/Micrometer, check for **duplicate spans and context propagation** rather than blindly enabling both instrumentation mechanisms for the same operation.
 
-## 5. Ví dụ dependency: Spring Boot 3.x + Micrometer Tracing + OpenTelemetry
+## 5. Dependency Example: Spring Boot 3.x + Micrometer Tracing + OpenTelemetry
 
-Phần này minh họa mô hình phổ biến với **Spring Boot 3.x và Micrometer Tracing**. Spring Boot 4.x hoặc phiên bản tương lai có thể thay đổi starter, BOM hoặc cấu hình auto-configuration; cần kiểm tra tài liệu đúng phiên bản trước khi áp dụng.
+This section illustrates a common setup with **Spring Boot 3.x and Micrometer Tracing**. Spring Boot 4.x or future versions may change starters, BOMs, or auto-configuration properties; verify the documentation for your exact version before applying.
 
 ### Gradle Groovy DSL
 
@@ -159,22 +159,22 @@ dependencies {
 </dependencies>
 ```
 
-Các ví dụ giả định project đã dùng Spring Boot dependency management hoặc một BOM tương thích để quản lý phiên bản. Không nên đoán các version độc lập rồi ghép Micrometer/OpenTelemetry tùy tiện.
+These examples assume the project uses Spring Boot dependency management or a compatible BOM to govern versions. Avoid guessing standalone versions and mixing Micrometer/OpenTelemetry artifacts arbitrarily.
 
-**Điều cần xác minh sau khi thêm dependency:**
+**What to verify after adding dependencies:**
 
-- Ứng dụng khởi động mà không có xung đột Tracer/Exporter beans.
-- `ObservationRegistry` và tracing integration thực sự được khởi tạo.
-- Có tracing exporter tương thích với receiver.
-- Với Spring AI, model/retriever/tool đã được instrument bởi framework phiên bản đó hoặc được bổ sung quan sát thích hợp.
+- The application starts without `Tracer`/`Exporter` bean conflicts.
+- `ObservationRegistry` and tracing integration are actually initialized.
+- A tracing exporter compatible with the receiver is active.
+- For Spring AI, verify whether model/retriever/tool operations are instrumented by your framework version or supplemented with custom observations.
 
-Nếu chỉ có dependency mà chưa có receiver và cấu hình gửi trace, một số spans có thể được tạo nhưng không nhìn thấy trong dashboard.
+If dependencies exist without a receiver and export configuration, spans may be created in-process yet never appear in dashboards.
 
-## 6. Cấu hình OTLP traces theo môi trường
+## 6. Configuring OTLP Traces by Environment
 
-### 6.1. Local: ưu tiên khả năng kiểm tra toàn bộ luồng
+### 6.1. Local: Prioritizing Full-Flow Visibility
 
-Ví dụ `application-local.yml` cho Spring Boot 3.x có hỗ trợ cấu hình dưới đây:
+Example `application-local.yml` for a Spring Boot 3.x version supporting these properties:
 
 ```yaml
 spring:
@@ -194,22 +194,22 @@ management:
         include: health,info,metrics
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Khóa | Vai trò |
+| Key | Role |
 |---|---|
-| `spring.application.name` | Gắn định danh dịch vụ cho quan sát |
-| `management.tracing.sampling.probability: 1.0` | Cố gắng lấy mẫu toàn bộ traces trong local/test có kiểm soát |
-| `management.otlp.tracing.endpoint` | Địa chỉ HTTP OTLP receiver nhận **traces** |
-| `management.endpoints.web.exposure.include` | Chọn các endpoint Actuator HTTP; không phải đường cấu hình tracing exporter |
+| `spring.application.name` | Attaches service identity to observations |
+| `management.tracing.sampling.probability: 1.0` | Attempts to sample all traces in controlled local/test runs |
+| `management.otlp.tracing.endpoint` | HTTP OTLP receiver address for **traces** |
+| `management.endpoints.web.exposure.include` | Selects Actuator HTTP endpoints; does not configure the tracing exporter |
 
-Đây là ví dụ **cho một dòng Spring Boot 3.x hỗ trợ các property đó**. Tên và cách cấu hình exporter có thể thay đổi giữa các phiên bản Boot, Micrometer và OpenTelemetry. Nếu properties không được nhận, hãy kiểm tra version metadata và auto-configuration đang chạy, không tạo những khóa khác theo suy đoán.
+This is an example **for a Spring Boot 3.x release supporting these properties**. Property names and exporter configuration can vary across Boot, Micrometer, and OpenTelemetry versions. If properties are ignored, inspect version metadata and active auto-configuration rather than inventing property names.
 
-`sampling.probability: 1.0` hữu ích trong bài thực hành với dữ liệu giả và tải thấp. Không mặc định sao chép tỷ lệ 100% sang production vì số spans, chi phí backend và rủi ro dữ liệu có thể rất lớn.
+`sampling.probability: 1.0` is helpful in exercises with synthetic data and low load. Never blindly copy a 100% rate to production, where span volume, backend cost, and data exposure risk can be substantial.
 
-### 6.2. Production: định tuyến an toàn và sampling có cân nhắc
+### 6.2. Production: Secure Routing and Considered Sampling
 
-Ví dụ các giá trị minh họa của một môi trường production có collector nội bộ:
+Illustrative values for a production environment with an internal collector:
 
 ```yaml
 spring:
@@ -229,35 +229,35 @@ management:
         include: health
 ```
 
-Tên miền `example.invalid` là placeholder, không phải collector thật. `0.10` là **một tỷ lệ ví dụ**, không phải mức sampling khuyến nghị chung cho mọi sản phẩm. Dịch vụ thực cần cấu hình TLS, danh tính/mTLS hoặc headers xác thực qua cơ chế được framework và hạ tầng hỗ trợ. **Không ghi API key hoặc token vào file YAML được commit**.
+The `example.invalid` domain is a placeholder, not a real collector. `0.10` is **an example rate**, not a universal recommendation for all workloads. Real services need TLS, identity/mTLS, or auth headers configured via mechanisms supported by the framework and infrastructure. **Never put API keys or tokens into committed YAML files.**
 
-Sampling, retention và giới hạn truyền dữ liệu phải dựa trên khối lượng traffic, ngân sách observability, yêu cầu bảo vệ thông tin và nhu cầu điều tra lỗi.
+Sampling, retention, and payload limits must reflect traffic volume, observability budget, privacy requirements, and incident investigation needs.
 
-### 6.3. Điểm quan trọng về port và transport
+### 6.3. Important Notes on Ports and Transport
 
-| Giao thức thường gặp | Port quy ước | Dạng endpoint |
+| Common Protocol | Standard Port | Endpoint Shape |
 |---|---|---|
-| OTLP/HTTP | `4318` | HTTP endpoint, ví dụ `/v1/traces` |
-| OTLP/gRPC | `4317` | gRPC service; không dùng đường HTTP `/v1/traces` theo cách tương tự |
+| OTLP/HTTP | `4318` | HTTP endpoint, e.g., `/v1/traces` |
+| OTLP/gRPC | `4317` | gRPC service; does not use `/v1/traces` HTTP path the same way |
 
-Các port trên là quy ước phổ biến, **có thể đổi theo triển khai**. Ví dụ `management.otlp.tracing.endpoint: http://...:4318/v1/traces` nhắm tới OTLP/HTTP trong cấu hình tương thích; không thay `4318` bằng `4317` mà bỏ qua sự khác biệt giao thức. Nếu backend chỉ hỗ trợ gRPC hoặc có proxy đặc biệt, chọn exporter/config phù hợp và thử transport end-to-end.
+These ports are common conventions and **may be changed per deployment**. For example, `management.otlp.tracing.endpoint: http://...:4318/v1/traces` targets OTLP/HTTP in compatible setups; do not swap `4318` for `4317` while ignoring protocol differences. If the backend only supports gRPC or sits behind a special proxy, select the matching exporter/configuration and verify transport end-to-end.
 
-## 7. Thiết lập OpenTelemetry Collector để nhận traces
+## 7. Setting Up an OpenTelemetry Collector to Receive Traces
 
-Collector là một thành phần trung gian hữu ích khi tổ chức muốn tập trung receiver, xử lý, lọc dữ liệu và xuất sang backend. Một luồng điển hình:
+A Collector is a useful intermediary when an organization wants to centralize receivers, processing, data filtering, and backend export. A typical flow:
 
 ```text
 Spring Boot + OTel bridge
   -> OTLP trace exporter (HTTP)
   -> OpenTelemetry Collector receiver
-  -> Processor (batch, lọc theo chính sách)
-  -> Trace backend (ví dụ Jaeger-compatible backend)
-  -> Truy vấn theo traceId / service name
+  -> Processor (batch, policy-based filtering)
+  -> Trace backend (e.g., Jaeger-compatible backend)
+  -> Query by traceId / service name
 ```
 
-### Cấu hình Collector tối giản để thực hành local
+### Minimal Collector Configuration for Local Practice
 
-Ví dụ khái niệm dưới đây dùng collector hiện đại có `debug` exporter:
+The conceptual example below uses a modern collector with the `debug` exporter:
 
 ```yaml
 receivers:
@@ -281,24 +281,24 @@ service:
       exporters: [debug]
 ```
 
-**Chỉ sử dụng cấu hình này với dữ liệu giả ở local hoặc môi trường cô lập.** Bật receiver trên `0.0.0.0` nghĩa là collector lắng nghe trên các interface của môi trường chạy; phải giới hạn bằng firewall/container network, không đưa trực tiếp ra Internet. `debug` exporter ghi nội dung span vào log; không dùng làm giải pháp lưu trữ production khi có nguy cơ payload nhạy cảm.
+**Use this configuration only with synthetic data locally or in an isolated environment.** Binding the receiver to `0.0.0.0` listens on all interfaces in the runtime environment; restrict access via firewall/container networks and never expose it directly to the Internet. The `debug` exporter writes span details to logs; never use it as a production storage solution when sensitive payloads may be present.
 
-Đây không phải hệ thống trace backend đầy đủ. Muốn tìm kiếm trace lâu dài cần exporter tới hệ lưu trữ có giao diện truy vấn, bảo mật, giới hạn retention và ingestion.
+This is not a full trace backend. Long-term trace search requires an exporter to a storage system with a query UI, access control, retention limits, and ingestion safeguards.
 
-### Địa chỉ localhost phụ thuộc nơi ứng dụng chạy
+### What `localhost` Resolves To Depends on Where the App Runs
 
-- **App và collector cùng máy**: `localhost:4318` có thể phù hợp.
-- **App trong container khác collector**: `localhost` của app trỏ về container app, không phải collector; cần tên service và mạng nội bộ.
-- **App trong Kubernetes**: dùng Service/namespace/port theo manifest và network policy.
-- **Qua gateway/proxy**: kiểm tra path, TLS, proxy timeout và quy tắc xác thực.
+- **App and collector on the same host:** `localhost:4318` may work.
+- **App in a different container from the collector:** `localhost` inside the app container points to itself, not the collector; use the service name and internal network.
+- **App in Kubernetes:** use Service/namespace/port per manifests and network policies.
+- **Through a gateway/proxy:** check path, TLS, proxy timeouts, and authentication rules.
 
-Một lỗi phổ biến là thấy collector đang hoạt động ở máy chủ nhưng app trong container vẫn báo connection refused vì endpoint trỏ sai mạng.
+A classic error is seeing the collector running on the host while the containerized app reports connection refused because the endpoint targets the wrong network namespace.
 
-## 8. Hướng khác: Brave bridge và Zipkin reporter
+## 8. Alternative Path: Brave Bridge and Zipkin Reporter
 
-Nếu tổ chức đã có hệ thống Zipkin, có thể chọn Brave qua Micrometer Tracing thay cho OTel bridge.
+If the organization already runs Zipkin, you can select Brave via Micrometer Tracing instead of the OTel bridge.
 
-Ví dụ Gradle dành cho hướng **Brave + Zipkin**:
+Gradle example for the **Brave + Zipkin** path:
 
 ```groovy
 dependencies {
@@ -308,7 +308,7 @@ dependencies {
 }
 ```
 
-Với các dòng Spring Boot 3.x tương thích với auto-configuration Zipkin, cấu hình endpoint minh họa:
+For Spring Boot 3.x releases compatible with Zipkin auto-configuration, an illustrative endpoint configuration is:
 
 ```yaml
 spring:
@@ -324,117 +324,117 @@ management:
       endpoint: http://localhost:9411/api/v2/spans
 ```
 
-Các tên dependency và property cần được kiểm tra theo phiên bản Boot/Micrometer/Zipkin cụ thể. Không kết hợp đoạn Brave này với đoạn OTel ở trên trong cùng ứng dụng rồi mong framework tự biết cần dùng cái nào.
+Verify dependency and property names for your specific Boot/Micrometer/Zipkin versions. Do not combine this Brave snippet with the OTel snippet above in the same application expecting the framework to guess which one to use.
 
-### OTel và Brave khác nhau ở điều gì?
+### How Do OTel and Brave Differ?
 
-Cả hai có thể ghi trace/span theo khái niệm tương tự, nhưng khác phần implementation, exporter, bối cảnh propagation mặc định/cấu hình và hệ sinh thái nhận dữ liệu. Khi chuyển bridge, cần kiểm tra:
+Both conceptualize traces and spans similarly, but differ in implementation, exporters, default/configurable propagation formats, and downstream ecosystems. When switching bridges, verify:
 
-- Quan hệ parent–child giữa HTTP, Spring AI và các HTTP clients.
-- Format propagation qua dịch vụ khác: W3C Trace Context hoặc B3 khi được cấu hình hỗ trợ.
-- Tên span/attributes sau chuyển đổi.
-- Các thư viện instrumentation tạo span có trùng hoặc bị thiếu không.
-- Sampling, error recording và exporter có giữ được trace xuyên service không.
+- Parent–child relationships across HTTP, Spring AI, and HTTP clients.
+- Cross-service propagation format: W3C Trace Context or B3 when configured.
+- Span names and attributes after switching.
+- Whether instrumentation libraries produce duplicate or missing spans.
+- Whether sampling, error recording, and exporters preserve cross-service traces.
 
-Không chỉ so số lượng spans rồi kết luận bridge mới chính xác hơn. Một implementation có thể tạo nhiều spans chi tiết hơn nhưng chưa chắc giúp tìm nguyên nhân tốt hơn nếu context bị đứt.
+Never compare span counts alone and conclude a new bridge is better. An implementation can emit more granular spans yet still hinder root-cause analysis if context breaks.
 
-## 9. Sampling: lấy đủ dữ liệu để chẩn đoán mà không quá tải
+## 9. Sampling: Capturing Enough Diagnostic Data Without Overloading
 
-**Sampling** là quá trình chọn traces được ghi hoặc xuất. Nó ảnh hưởng trực tiếp tới khả năng nhìn thấy một lỗi cụ thể.
+**Sampling** is the process of selecting which traces are recorded or exported. It directly governs your ability to observe a specific failure.
 
-| Cách tiếp cận | Cách hoạt động | Ưu/nhược |
+| Approach | How It Works | Pros/Cons |
 |---|---|---|
-| **Head-based sampling** | Quyết định sớm, thường khi bắt đầu trace | Chi phí thấp, nhưng có thể bỏ lỡ trace lỗi xảy ra về sau |
-| **Parent-based sampling** | Child tuân theo quyết định của trace parent theo chính sách | Giữ tính nhất quán đường trace khi context truyền đúng |
-| **Tail-based sampling** | Quyết định sau khi đã có đủ spans, thường ở collector | Có thể ưu tiên traces lỗi/chậm nhưng cần tài nguyên và pipeline phù hợp |
-| **100% local** | Giữ toàn bộ trong tải kiểm thử nhỏ | Dễ debug, không phù hợp mặc định cho production lớn |
+| **Head-based sampling** | Decides early, typically at trace start | Low overhead, but may miss traces whose errors occur later |
+| **Parent-based sampling** | Children follow the parent trace's sampling decision per policy | Keeps trace trees consistent when context propagates properly |
+| **Tail-based sampling** | Decides after spans arrive, usually at the collector | Can prioritize error/slow traces, but needs dedicated resources and pipelines |
+| **100% local** | Captures everything under light test loads | Easy to debug; unsuitable as a high-traffic production default |
 
-**Một điểm quan trọng:** nếu sampler phía ứng dụng đã **không tạo/không ghi** spans của một trace, collector phía sau không thể “khôi phục” spans không hề được gửi. Muốn tail sampling chọn được trace lỗi/chậm, đường thu phía trước phải đưa đủ spans về collector theo chính sách đã thiết kế.
+**Key point:** if the application-side sampler **never created or recorded** spans for a trace, a downstream collector cannot "recover" spans that were never sent. For tail sampling to keep error/slow traces, upstream paths must forward spans to the collector according to the designed policy.
 
-### Cách xác định tỷ lệ sampling
+### How to Determine Sampling Rates
 
-Không có một xác suất tốt nhất. Hãy xác định:
+There is no single optimal probability. Evaluate:
 
-1. Tải requests/giây, số spans trung bình/request, dung lượng và retention.
-2. Những loại lỗi nào cần bắt đủ: side effect trái phép, timeout, thiếu chứng cứ?
-3. Cần truy vết một lỗi hiếm trong thời gian ngắn hay chỉ phân tích xu hướng?
-4. Backend có hỗ trợ tail sampling và ưu tiên lỗi/latency không?
-5. Có đang lưu dữ liệu người dùng trong spans hay không?
-6. Dashboard dùng **metrics** để tính p95/error rate hay đang suy sai từ sample traces?
+1. Request rate per second, average spans per request, volume, and retention.
+2. Which failure modes must be captured reliably: unauthorized side effects, timeouts, missing evidence?
+3. Do you need to trace a rare bug over a short window or only analyze trends?
+4. Does the backend support tail sampling and error/latency prioritization?
+5. Is user data present inside spans?
+6. Do dashboards rely on **metrics** for p95/error rate rather than miscomputing them from sampled traces?
 
-**Không lấy p95 latency trên tập sampled traces thiên lệch làm p95 của toàn bộ lưu lượng.** Metrics đã instrument đầy đủ (với cách tổng hợp phù hợp) thường thích hợp hơn cho phân phối vận hành. Traces dùng để giải thích các yêu cầu điển hình hoặc bất thường.
+**Never treat p95 latency over a biased set of sampled traces as the p95 of all traffic.** Properly instrumented metrics (with appropriate aggregation) belong on operational distribution dashboards; traces explain representative or anomalous requests.
 
-### Với evaluation runner
+### With an Evaluation Runner
 
-Ở staging dùng dữ liệu tổng hợp và số ca xác định, có thể đặt sampling cao để mỗi `runId/attemptId` có trace. Nếu chạy một triệu ca hoặc tài liệu nhạy cảm, vẫn cần giới hạn dữ liệu và ngân sách. Kết quả PASS/FAIL của evaluator phải tồn tại **độc lập với việc span có được sample hay không**.
+In staging using synthetic data and a bounded suite, sampling can be set high so every `runId/attemptId` has a trace. When running a million cases or sensitive documents, data and budget limits still apply. Evaluator PASS/FAIL verdicts must exist **independently of whether a span was sampled**.
 
-## 10. Context propagation qua HTTP và các ranh giới bất đồng bộ
+## 10. Context Propagation Across HTTP and Asynchronous Boundaries
 
-Một trace có ích nếu các spans cùng một request giữ được quan hệ. Khi ứng dụng gọi thêm dịch vụ, cần truyền **trace context** qua ranh giới.
+A trace is only useful if spans from the same request remain linked. When an application calls downstream services, **trace context** must cross boundaries.
 
-### HTTP propagation
+### HTTP Propagation
 
-W3C Trace Context sử dụng header như `traceparent` để liên kết yêu cầu ở hai hệ thống. Khi HTTP client/server được framework instrument đúng, header có thể được tạo/đọc tự động. Nhưng **không phải mọi client tự dựng** đều có cùng cơ chế.
+W3C Trace Context uses headers such as `traceparent` to correlate calls across two systems. When HTTP clients and servers are properly instrumented by the framework, headers can be injected and extracted automatically. However, **not every hand-rolled client** behaves the same way.
 
-Ví dụ:
+Example:
 
 ```text
 Service A: HTTP request span (traceId = T)
-  -> HTTP client inject traceparent
-Service B: HTTP server extract traceparent
-  -> Service B tạo child/remote-parent span cùng trace T
+  -> HTTP client injects traceparent
+Service B: HTTP server extracts traceparent
+  -> Service B creates a child/remote-parent span in the same trace T
 ```
 
-Nếu Service B bắt đầu trace mới, kiểm tra proxy đã giữ header chưa, client/server có instrumentation chưa, propagation formats của hai phía có tương thích không.
+If Service B starts a brand-new trace, check whether proxies preserve the header, whether both client and server are instrumented, and whether propagation formats match on both sides.
 
-### Qua thread pool, @Async, queue hoặc reactive chain
+### Across Thread Pools, `@Async`, Queues, or Reactive Chains
 
-Với tác vụ chạy sang thread khác, `ThreadLocal` context có thể không tự theo qua `ExecutorService` do ứng dụng tự tạo. Tương tự, một message queue cần truyền trace context qua metadata message. Với Reactor/WebFlux, context propagation phụ thuộc setup reactive và thư viện đang dùng.
+When work hops to another thread, `ThreadLocal` context may not follow automatically across custom `ExecutorService`s. Likewise, message queues must carry trace context in message metadata. With Reactor/WebFlux, context propagation depends on reactive setup and library support.
 
-Đừng tự lưu trace ID vào biến toàn cục để “truyền thủ công”; cần dùng cơ chế propagator/context phù hợp với framework:
+Do not stuff trace IDs into global variables to "pass them manually"; use framework-supported propagators and context hooks:
 
-- Dùng HTTP clients được Spring Boot/instrumentation hỗ trợ.
-- Với executor tùy biến, kiểm tra cách capture/restore context và phạm vi cleanup.
-- Với message queue, truyền context bằng headers/metadata an toàn theo giao thức.
-- Với WebFlux, dùng cấu hình observability/reactive phù hợp, không giả định MDC của servlet sẽ hoạt động nguyên vẹn.
+- Use HTTP clients supported by Spring Boot/instrumentation.
+- For custom executors, verify context capture/restore and cleanup boundaries.
+- For message queues, propagate context via protocol-safe headers/metadata.
+- For WebFlux, use proper reactive observability setup rather than assuming servlet MDC works unchanged.
 
-### Propagation header không phải chứng cứ quyền truy cập
+### Propagation Headers Are Not Authorization Proof
 
-Trace ID và `traceparent` **không** phải access token, không chứng minh người dùng đã đăng nhập hoặc có quyền tra đơn. Không dùng trace context thay thế authorization. Ngược lại, không đưa token/API key hoặc dữ liệu cá nhân vào `baggage` hay headers telemetry.
+A Trace ID or `traceparent` is **not** an access token and does not prove a user is authenticated or authorized to view an order. Never use trace context in place of authorization. Conversely, never place tokens, API keys, or personal data into `baggage` or telemetry headers.
 
-## 11. Kiểm tra các span của Spring AI: đừng đoán theo tên
+## 11. Inspecting Spring AI Spans: Do Not Guess Names
 
-Trong một pipeline Spring AI, những operation có thể được quan sát gồm chat model, một số bước advisor, retrieval/vector store và tool execution. Tuy nhiên **các spans có thật phụ thuộc vào Spring AI version, provider, thành phần được instrument và đường gọi cụ thể**.
+In a Spring AI pipeline, observable operations can include the chat model, certain advisor steps, retrieval/vector stores, and tool execution. However, **the actual emitted spans depend on the Spring AI version, provider, instrumented components, and specific call path**.
 
-| Tầng | Dấu hiệu mong đợi | Nếu không nhìn thấy |
+| Layer | Expected Signal | If Missing |
 |---|---|---|
-| **HTTP entry** | Server span cho route /ask hoặc tương tự | Kiểm tra web instrumentation, sampling và export |
-| **Application orchestration** | Span bao luồng answer | Có thể cần thêm custom Observation |
-| **Chat model** | Span cho lời gọi model hoặc operation tương ứng | Kiểm tra Spring AI/client/provider và cấu hình observation |
-| **Retriever/vector store** | Span query hoặc tìm kiếm | Kiểm tra thư viện vector store, custom wrapper, index config |
-| **Tool invocation** | Span tool call hoặc HTTP client tới tool backend | Kiểm tra tool wiring, instrumentation và context |
-| **Evaluator** | Span của runner nếu được instrument | Evaluator có thể chạy ngoài ứng dụng; cần tương quan riêng |
+| **HTTP entry** | Server span for `/ask` or similar route | Check web instrumentation, sampling, and export |
+| **Application orchestration** | Span wrapping the answer flow | May need a custom `Observation` |
+| **Chat model** | Span for the model call or corresponding operation | Check Spring AI/client/provider and observation configuration |
+| **Retriever/vector store** | Query or search span | Check vector store library, custom wrappers, index config |
+| **Tool invocation** | Tool call span or HTTP client span to tool backend | Check tool wiring, instrumentation, and context |
+| **Evaluator** | Runner span if instrumented | Evaluator may run externally; correlate separately |
 
-Không cần cố tạo span thủ công cho mọi method nhỏ; trace chứa hàng nghìn spans chi tiết vụn có thể gây nhiễu. Ưu tiên các điểm chuyển tiếp có ý nghĩa: retrieval, model, tool, retries/fallback và đánh giá.
+Avoid manually creating spans for every trivial method; traces with thousands of noisy micro-spans obscure insight. Prioritize meaningful transitions: retrieval, model, tool, retries/fallback, and evaluation.
 
-### Streaming và nhiều lượt model
+### Streaming and Multi-Turn Model Loops
 
-Trong streaming, **time-to-first-token** và **thời gian hoàn tất toàn bộ response** có thể khác nhiều. Một model có thể trả token đầu nhanh nhưng hoàn tất chậm. Hãy định nghĩa timer/span đang đo gì:
+With streaming, **time-to-first-token** and **total response completion time** can differ sharply. A model may emit the first token quickly yet finish slowly. Define clearly what each timer/span measures:
 
-- Tổng thời gian từ khi nhận request tới khi stream kết thúc.
-- Thời gian gọi provider và thời gian chờ token đầu nếu có instrumentation.
-- Số lượt model trong một agent loop.
-- Thời gian tool và độ trễ retry.
+- Total time from request receipt until stream completion.
+- Provider invocation duration and time-to-first-token if instrumented.
+- Number of model turns in an agent loop.
+- Tool duration and retry delays.
 
-Không giả định một span model luôn tương đương toàn bộ thời gian user chờ hay rằng token usage luôn được trả đủ trong mọi chế độ stream.
+Do not assume a single model span always equals total user wait time, or that token usage is always populated across all streaming modes.
 
-### RAG grounding và trace
+### RAG Grounding and Traces
 
-Span của retrieval có thể cho biết truy vấn, thời gian, số kết quả hoặc ID tài liệu đã được phép ghi. Nó **không tự xác nhận câu trả lời có được chứng cứ hỗ trợ**. Để chấm grounding, evaluator cần đối chiếu claims với các tài liệu thực tế mà hệ thống đã truy xuất, cộng gold evidence của ca.
+A retrieval span can show the query, duration, result count, or permitted document IDs. It **does not automatically verify whether the answer is supported by evidence**. To score grounding, the evaluator must compare claims against the actual retrieved documents plus the case's gold evidence.
 
-## 12. Bổ sung custom Observation khi thiếu span nghiệp vụ
+## 12. Adding Custom Observations When Business Spans Are Missing
 
-Giả sử framework chưa tạo span ở tầng điều phối `RAG answer`. Có thể đặt một Observation bao quanh luồng này. Mã Java minh họa dùng API Micrometer Observation thông dụng:
+Suppose the framework does not yet emit a span at the `RAG answer` orchestration layer. You can wrap this flow in an `Observation`. Illustrative Java code using standard Micrometer Observation APIs:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -462,30 +462,30 @@ public class ObservedRagFacade {
 }
 ```
 
-`RagAnswerService` là **dịch vụ nghiệp vụ giả định của project**, không phải lớp có sẵn trong Spring AI. Ví dụ này minh họa cách bọc một operation; API/tracing behavior thực tế còn phụ thuộc version và các ObservationHandlers được cấu hình.
+`RagAnswerService` is a **hypothetical business service of the project**, not a built-in Spring AI class. This snippet shows how to wrap an operation; actual API and tracing behavior depend on versions and configured `ObservationHandler`s.
 
-### Vì sao dùng Observation thay vì tự ghi trace ID tùy ý?
+### Why Use Observation Instead of Manually Logging Arbitrary Trace IDs?
 
-Observation có thể tích hợp với metrics và tracing handlers, giữ scope và thời gian thực thi theo vòng đời observation. Khi tracing bridge hoạt động, operation có thể góp phần tạo span; khi metrics handlers hoạt động, operation có thể tạo số đo tổng hợp phù hợp.
+`Observation` integrates with both metrics and tracing handlers, managing scopes and timing across the observation lifecycle. When a tracing bridge is active, the observation can produce a span; when metrics handlers are active, it can produce corresponding aggregate measurements.
 
-Tuy nhiên, **không phải cứ viết `Observation.createNotStarted` là backend sẽ có span**. Cần xác minh bridge, sampling, reporter và collector. Không bọc hai lớp instrument giống hệt nhau rồi đếm thời gian của chúng như hai chi phí độc lập.
+However, **writing `Observation.createNotStarted` does not guarantee spans appear in the backend**. Verify the bridge, sampling, reporter, and collector. Never wrap two identical instrumentation layers around the same step and count their durations as two independent costs.
 
-### Low-cardinality và dữ liệu riêng
+### Low-Cardinality Tags and Private Data
 
-`pipeline=rag` là một giá trị tag ít thay đổi. Ngược lại:
+`pipeline=rag` is a low-variance tag value. By contrast:
 
 ```text
-KHÔNG: user_message = "Đơn của Nguyễn Văn ...?"
-KHÔNG: order_id = "đơn hàng thật ..."
-KHÔNG: api_key = "..."
-KHÔNG: prompt_text = "...nội dung riêng..."
+NO: user_message = "Order of Nguyen Van ...?"
+NO: order_id = "real order ..."
+NO: api_key = "..."
+NO: prompt_text = "...private content..."
 ```
 
-Một số thuộc tính high-cardinality có thể được sử dụng **trong spans có quyền truy cập** khi cần chẩn đoán, nhưng phải được duyệt về riêng tư và chi phí. Không đẩy chúng vào metric labels; không mặc định cho phép raw PII chỉ vì dữ liệu nằm trong trace chứ không nằm ở Prometheus.
+Some high-cardinality attributes may be appropriate **inside access-controlled spans** when needed for diagnostics, subject to privacy and cost review. Never push them into metric labels, and never assume raw PII is safe merely because it lives in a trace rather than Prometheus.
 
-## 13. Lấy trace ID để liên kết với bộ đánh giá
+## 13. Capturing Trace IDs to Link with the Evaluator
 
-Trong một evaluation run, runner có thể cần lưu:
+During an evaluation run, the runner may record:
 
 ```yaml
 evaluationResult:
@@ -510,11 +510,11 @@ evaluationResult:
     estimatedCost: null
 ```
 
-Đây là **schema tự thiết kế**, không phải kết quả có thật hoặc API Spring AI. Trường token/cost được để `null` khi chưa thu đủ dữ liệu; không điền số tùy đoán.
+This is a **custom-designed schema**, not real output or a Spring AI API. Token/cost fields remain `null` when insufficient data is captured; never fill in guessed numbers.
 
-### Ví dụ đọc trace ID trong mã ứng dụng
+### Example Reading the Trace ID in Application Code
 
-Với Micrometer Tracing có Tracer bean được cấu hình:
+With Micrometer Tracing and a configured `Tracer` bean:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -536,231 +536,231 @@ public class TraceReference {
 }
 ```
 
-Mã minh họa này không cam kết rằng luôn có current span; ngoài một scope tracing được instrument hoặc với sampling/cấu hình khác nhau, có thể không có trace phù hợp. Khi runner gọi ứng dụng từ tiến trình khác, có thể cần truyền **correlation ID an toàn** và nhận trace reference từ hệ thống nhận trace, thay vì giả định mọi tiến trình dùng chung một thread/context.
+This illustrative snippet does not guarantee a current span always exists; outside an instrumented tracing scope, or under different sampling/configuration, no span may be active. When an external runner invokes the app from another process, pass a **safe correlation ID** and resolve the trace reference from the trace backend rather than assuming both processes share one thread/context.
 
-### Nối thông tin mà không làm lộ dữ liệu
+### Linking Information Without Leaking Data
 
-- Trong **result store** có quyền, lưu `runId + caseId + attemptId + traceId`.
-- Trong **trace backend**, có thể ghi metadata thử nghiệm đã duyệt như `environment=staging` và `pipeline=rag`, nếu cần.
-- Trên **metrics backend**, dùng nhóm tag giới hạn, không đưa mọi `caseId`/`traceId` riêng vào time series.
-- Nếu traces được sample, runner vẫn lưu kết quả đánh giá; trace ID có thể không tìm được trong backend khi trace không xuất.
+- In a permissioned **result store**, store `runId + caseId + attemptId + traceId`.
+- In the **trace backend**, record approved test metadata such as `environment=staging` and `pipeline=rag` if needed.
+- On the **metrics backend**, use bounded tag groups; never push individual `caseId`/`traceId` values into time series.
+- If traces are sampled, the runner still persists evaluation results; a trace ID simply might not resolve in the backend when that trace was not exported.
 
-Một lỗi tool gọi sai phải được chấm từ **tool events hoặc trạng thái giả lập**, kể cả khi trace không được sample. Đừng phụ thuộc duy nhất vào trace để quyết định PASS/FAIL cho các hard gates.
+An erroneous tool call must be scored from **tool events or simulated state**, even if the trace was not sampled. Never depend exclusively on trace presence to determine hard gate PASS/FAIL.
 
-## 14. Quan sát token, chi phí và độ trễ cùng với trace
+## 14. Observing Tokens, Cost, and Latency Together with Traces
 
-Một trace có thể giải thích tại sao một yêu cầu dùng nhiều lời gọi model, nhưng bản thân trace không bảo đảm có hóa đơn chi phí. Để tính chi phí cần số token/đơn vị thực và bảng giá áp dụng.
+A trace can explain why a request triggered multiple model calls, yet a trace itself does not guarantee billing accuracy. Calculating cost requires actual token/unit usage and applicable pricing.
 
-| Dữ liệu | Nguồn nên lấy | Lưu ý |
+| Data | Recommended Source | Note |
 |---|---|---|
-| Request end-to-end latency | HTTP/application timer | Dùng cho p50/p95 trên phân phối đã định |
-| Model invocation duration | Observation/span model | Có thể khác tổng thời gian user chờ |
-| Retrieval duration | Retrieval observation/span | Tránh cộng double thời gian lồng nhau |
-| Tool duration/retries | Tool event/span + retry count | Chọn đúng các lần gọi thực tế |
-| Input/output token usage | Provider usage metadata nếu có | Không luôn có trong streaming hoặc mọi provider |
-| Estimated cost | Usage + model-specific pricing + thời điểm | Cần ghi giả định, không bịa giá |
-| Evaluation quality | Gold reference, rubric và observed result | Không thể suy từ latency/trace |
+| Request end-to-end latency | HTTP/application timer | Use for p50/p95 across a defined distribution |
+| Model invocation duration | Model observation/span | May differ from total user wait time |
+| Retrieval duration | Retrieval observation/span | Avoid double-counting nested durations |
+| Tool duration/retries | Tool event/span + retry count | Count actual invocations |
+| Input/output token usage | Provider usage metadata if available | Not always returned in streaming or by all providers |
+| Estimated cost | Usage + model-specific pricing + timestamp | Document assumptions; never fabricate prices |
+| Evaluation quality | Gold reference, rubric, and observed result | Cannot be inferred from latency/traces |
 
-### Ví dụ chẩn đoán
+### Diagnostic Example
 
-Prompt B làm factual correctness tăng từ 88% lên 92% trên cùng bộ ca giả định, nhưng p95 latency tăng từ 1,6 giây lên 3,2 giây. Một trace được sample cho thấy:
+Prompt B increases factual correctness from 88% to 92% on the same hypothetical suite, yet p95 latency rises from 1.6 s to 3.2 s. A sampled trace shows:
 
-- Trước đây truy xuất 4 chunk, nay 10 chunk.
-- Model nhận context lớn hơn và phản hồi chậm hơn.
-- Có thêm một lần gọi tool để xác minh thông tin.
+- Previously 4 chunks were retrieved; now 10 chunks are retrieved.
+- The model receives a larger context and responds more slowly.
+- An extra tool call occurs to verify information.
 
-Đây là **giả thuyết có thể kiểm tra**, không phải kết luận chỉ dựa vào một trace. Cần xem phân phối metrics và nhiều trace đại diện, rồi so cùng dataset, rubric, model/index/tool fixtures trước khi quyết định trade-off có chấp nhận được không.
+This is a **testable hypothesis**, not a final verdict from a single trace. Inspect metric distributions and multiple representative traces, then compare on the same dataset, rubric, and model/index/tool fixtures before deciding whether the trade-off is acceptable.
 
-**Traces giúp giải thích; metrics giúp lượng hóa xu hướng; evaluator giúp chấm đúng/sai.**
+**Traces explain; metrics quantify trends; evaluators judge correctness.**
 
-## 15. Bảo vệ dữ liệu trong spans và hệ thống xuất trace
+## 15. Protecting Data in Spans and Trace Export Systems
 
-Trace có thể chứa nhiều thông tin hơn metrics, nên cần quản trị như dữ liệu vận hành có quyền truy cập.
+Traces can contain richer data than metrics, so govern them as access-controlled operational data.
 
-| Bề mặt | Rủi ro | Cách xử lý |
+| Surface | Risk | Mitigation |
 |---|---|---|
-| User input/history | PII và thông tin hội thoại riêng | Không ghi raw theo mặc định, giảm dữ liệu |
-| Prompt/completion | Bí mật nội bộ, tài liệu RAG, nội dung người dùng | Kiểm soát cấu hình thu dữ liệu, quyền và retention |
-| Tool arguments | Mã đơn thật, customer ID, access token | Ghi tên thao tác/error class thay cho raw payload nếu có thể |
-| Tool result | Địa chỉ, thanh toán, thông tin trạng thái riêng | Chỉ ghi các thuộc tính an toàn |
-| HTTP headers | Authorization, Cookie, API key | Không sao chép vào span attributes |
-| Baggage/propagation | Định danh cá nhân đi qua nhiều service | Chỉ mang metadata cần thiết, không mang secret |
-| Collector debug exporter | In spans ra stdout/log | Chỉ dùng local với dữ liệu tổng hợp |
-| Trace backend UI | Người xem truy cập quá rộng | RBAC, mạng riêng, TLS, retention/audit |
-| Error details | Stack trace hoặc exception message chứa dữ liệu | Lọc thông tin nhạy cảm trước export |
+| User input/history | PII and private conversation details | Do not record raw payloads by default; minimize data |
+| Prompt/completion | Internal secrets, RAG documents, user content | Control capture settings, permissions, and retention |
+| Tool arguments | Real order IDs, customer IDs, access tokens | Record operation names/error classes instead of raw payloads where possible |
+| Tool results | Addresses, payments, private status details | Record only safe attributes |
+| HTTP headers | `Authorization`, `Cookie`, API keys | Never copy into span attributes |
+| Baggage/propagation | Personal identifiers crossing services | Carry only essential metadata; never carry secrets |
+| Collector debug exporter | Prints spans to stdout/logs | Use only locally with synthetic data |
+| Trace backend UI | Overly broad viewer access | RBAC, private network, TLS, retention/auditing |
+| Error details | Stack traces or exception messages containing data | Redact sensitive information before export |
 
-Không có một regex nào đủ để tuyên bố mọi prompt/tool response đã được ẩn danh. Với dữ liệu thật, cần chính sách hạn chế thu, phân quyền, giảm thiểu và review theo ngữ cảnh.
+No single regex suffices to declare every prompt or tool response anonymized. With real data, enforce capture restrictions, access controls, minimization, and context-aware review.
 
-### Sampling không phải kỹ thuật bảo mật dữ liệu
+### Sampling Is Not a Data Security Control
 
-Giảm sampling từ 100% xuống 10% **không làm những spans được giữ trở nên ít nhạy cảm hơn**. Vẫn cần kiểm tra nội dung mỗi span và bảo vệ đường truyền, collector, backend. Một mẫu trace duy nhất lộ token truy cập cũng có thể gây hậu quả.
+Lowering sampling from 100% to 10% **does not make retained spans any less sensitive**. You must still inspect span contents and secure transport, collectors, and backends. Even a single sampled trace leaking an access token can have serious consequences.
 
-### Khi phát hiện dữ liệu nhạy cảm đã xuất
+### When Sensitive Data Is Accidentally Exported
 
-Phải xử lý theo quy trình ứng phó của tổ chức: giới hạn truy cập, ngăn phát sinh thêm, xác định phạm vi ở exporter/collector/backend, áp dụng retention hoặc xóa theo khả năng hệ thống và thu hồi/đổi secrets nếu bị lộ. Đừng chỉ xóa dòng cấu hình ở ứng dụng rồi coi bản sao trong trace backend đã biến mất.
+Follow your organization's incident response procedure: restrict access, halt further emission, determine blast radius across exporter/collector/backend, enforce retention or deletion where supported, and revoke/rotate exposed secrets. Never delete one line of app config and assume existing copies in the trace backend vanished.
 
-## 16. Kiểm tra tracing từ đầu đến cuối
+## 16. Testing Tracing End-to-End
 
-Một quy trình kiểm chứng nên dùng **dữ liệu giả lập** và request có đường xử lý được biết trước.
+A verification workflow should use **synthetic data** and requests with known execution paths.
 
-### Bước 1 — Xác nhận dependencies
+### Step 1 — Confirm Dependencies
 
-Kiểm tra đã có Actuator, **một** bridge (OTel hoặc Brave) và exporter phù hợp. Đối chiếu phiên bản Boot/Micrometer/Spring AI từ dependency management; tránh mixing không tương thích.
+Verify Actuator, **one** bridge (OTel or Brave), and the matching exporter are present. Check Boot/Micrometer/Spring AI versions via dependency management; avoid incompatible mixing.
 
-### Bước 2 — Dựng receiver cục bộ
+### Step 2 — Stand Up a Local Receiver
 
-Dùng OpenTelemetry Collector hoặc backend nhận OTLP với đường mạng có thể truy cập. Với Zipkin, chạy receiver tương ứng và cấu hình Zipkin reporter, không dùng endpoint OTLP để gửi payload Zipkin.
+Run an OpenTelemetry Collector or OTLP-capable backend reachable on the network. For Zipkin, run the corresponding receiver and configure the Zipkin reporter—do not send Zipkin payloads to an OTLP endpoint.
 
-### Bước 3 — Bật sampling có kiểm soát
+### Step 3 — Enable Controlled Sampling
 
-Ở local/staging dùng dữ liệu giả và tải thấp, có thể thiết lập xác suất cao như `1.0` để tiện kiểm tra. Không sử dụng điều này làm mặc định production.
+In local/staging with synthetic data and light load, you can set a high probability such as `1.0` for easy verification. Never use this as a production default.
 
-### Bước 4 — Gửi một yêu cầu Spring AI biết trước
+### Step 4 — Send a Known Spring AI Request
 
-Ví dụ request RAG giải thích chính sách giả lập; nếu pipeline có tool, dùng công cụ **read-only giả lập** và không gọi API có side effect thật. Xác nhận response và ghi mã attempt ở kho evaluation.
+For example, a RAG query explaining a mock policy; if the pipeline includes a tool, use a **mock read-only** tool and never call APIs with real side effects. Confirm the response and record the attempt ID in the evaluation store.
 
-### Bước 5 — Tìm traces trong receiver/backend
+### Step 5 — Locate Traces in the Receiver/Backend
 
-Kiểm tra service name, time window, trace ID và ít nhất một span của request. Nếu collector dùng debug exporter ở local, kiểm tra output đã được giảm dữ liệu và có dấu hiệu nhận spans.
+Verify service name, time window, trace ID, and at least one span for the request. If the collector uses a debug exporter locally, check that output is minimized and shows span ingestion.
 
-### Bước 6 — Xem cây span
+### Step 6 — Inspect the Span Tree
 
-Phân biệt HTTP, application, model, retriever, tool. Ghi lại những spans được tạo thực sự; không FAIL bài thực hành chỉ vì một span giả định trong tài liệu chưa được phiên bản Spring AI đó cung cấp.
+Distinguish HTTP, application, model, retriever, and tool spans. Document which spans are actually produced; do not fail the exercise solely because a hypothetical span in documentation is not emitted by that Spring AI version.
 
-### Bước 7 — Kiểm tra propagation
+### Step 7 — Verify Propagation
 
-Nếu có hai dịch vụ, dùng HTTP client được instrument hoặc propagation thích hợp. Xác nhận spans bên nhận có quan hệ với trace bên gửi; không chỉ nhìn hai trace khác nhau có cùng thời điểm.
+If two services are involved, use an instrumented HTTP client or proper propagation. Confirm downstream spans share the upstream trace rather than appearing as two unrelated traces with matching timestamps.
 
-### Bước 8 — Kiểm tra lỗi có chủ đích
+### Step 8 — Test Intentional Errors
 
-Giả lập tool timeout hoặc `NOT_FOUND`. Kiểm tra có thể thấy operation, lỗi được chuẩn hóa và thời gian xử lý, đồng thời không phát tán raw response hay secrets.
+Simulate a tool timeout or `NOT_FOUND`. Confirm the operation, normalized error, and duration are visible without leaking raw responses or API secrets.
 
-### Bước 9 — Kiểm tra bảo mật
+### Step 9 — Verify Security
 
-Kiểm tra trace backend/collector không thể truy cập ngoài quyền, không có token/PII trong payload, exporter dùng đường truyền phù hợp. Không mở endpoint quản trị nhạy cảm chỉ để debug.
+Confirm the trace backend/collector is not accessible without authorization, payloads contain no tokens/PII, and the exporter uses a secure transport path. Never open sensitive management endpoints just to debug.
 
-### Bước 10 — Nối với đánh giá chất lượng
+### Step 10 — Link to Quality Evaluation
 
-Lưu `runId/caseId/attemptId/traceId`, phiên bản prompt/model/index và điểm evaluator. Đối chiếu một ca FAIL với spans để xem lỗi nằm ở retrieval, model, tool hay không đủ chứng cứ.
+Store `runId/caseId/attemptId/traceId`, prompt/model/index versions, and evaluator scores. Correlate a FAIL case with its spans to see whether the fault lay in retrieval, the model, the tool, or missing evidence.
 
-## 17. Chẩn đoán lỗi phổ biến khi trace không có hoặc bị đứt
+## 17. Diagnosing Common Failures When Traces Are Missing or Broken
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Cách xử lý có căn cứ |
+| Symptom | Likely Cause to Check | Evidence-Based Fix |
 |---|---|---|
-| Có `/actuator/metrics` nhưng không có traces | Chưa thêm bridge/exporter, sampling hoặc receiver | Kiểm tra tracing dependencies và đường trace riêng |
-| Không có span nào trong backend | App không xuất, URL sai, collector không nhận, auth/TLS lỗi | Theo từng tầng application → exporter → receiver → backend |
-| OTLP exporter báo 404/405 | Sai path/protocol, gửi HTTP vào cổng gRPC | Kiểm tra `/v1/traces`, port và transport |
-| Connection refused tới localhost | App/container và collector không cùng network namespace | Dùng hostname/service phù hợp topology |
-| Có HTTP span nhưng thiếu model span | Spring AI instrumentation chưa có/không kích hoạt ở phiên bản đó | Kiểm tra version, đường gọi và bổ sung observation phù hợp |
-| Tool span tách thành trace mới | Thiếu propagation qua HTTP/client/thread/queue | Kiểm tra W3C/B3 headers và context |
-| Mọi trace chỉ có 1 span | Thiếu child instrumentation hoặc ngữ cảnh không hoạt động | Kiểm tra ObservationHandlers và client |
-| Chỉ thấy một phần request | Sampling hoặc export/drop/backpressure | Xem sampling, queue, collector/backend errors |
-| Trace có thời gian không khớp | Clock skew, đo các phạm vi khác nhau hoặc span lồng nhau | Kiểm tra timestamp/timeline, không cộng bừa duration |
-| Trace backend có dữ liệu nhưng UI báo không thấy | Lọc service name, time window, index/retention | Kiểm tra query và quyền truy cập |
-| Có hai HTTP spans giống nhau | Instrumentation trùng do agent + bridge/manual span | Kiểm tra mô hình instrument, bỏ trùng có chủ đích |
-| Có trace nhưng không có usage | Provider không trả usage hoặc instrumentation chưa ghi | Không tự suy đoán token/cost |
-| Trace lộ prompt/PII | Thu attributes quá rộng hoặc debug exporter | Chặn raw capture, redaction, xử lý dữ liệu đã xuất |
+| `/actuator/metrics` works, but no traces appear | Missing bridge/exporter, sampling, or receiver | Check tracing dependencies and the separate trace pipeline |
+| No spans in backend | App not exporting, wrong URL, collector not receiving, auth/TLS error | Step through app → exporter → receiver → backend |
+| OTLP exporter reports 404/405 | Wrong path/protocol, sending HTTP to gRPC port | Verify `/v1/traces`, port, and transport |
+| Connection refused to `localhost` | App/container and collector are in different network namespaces | Use hostname/service matching topology |
+| HTTP span exists, but model span is missing | Spring AI instrumentation absent/inactive in that version | Check version, call path, and add custom observation if needed |
+| Tool span starts a new trace | Missing propagation across HTTP/client/thread/queue | Verify W3C/B3 headers and context propagation |
+| Every trace has only 1 span | Missing child instrumentation or inactive context | Check `ObservationHandler`s and client instrumentation |
+| Only partial request spans appear | Sampling, export drops, or backpressure | Inspect sampling, queues, and collector/backend errors |
+| Trace timestamps do not line up | Clock skew, different scopes, or nested spans | Inspect timestamps/timeline; do not blindly sum durations |
+| Trace backend has data, yet UI shows nothing | Service name filter, time window, index/retention | Check query parameters and access permissions |
+| Duplicate HTTP spans | Double instrumentation from agent + bridge/manual span | Inspect instrumentation model and remove intentional duplication |
+| Trace exists, but usage is missing | Provider omits usage or instrumentation doesn't record it | Never fabricate tokens or cost |
+| Traces expose prompts/PII | Overly broad attribute capture or debug exporter | Disable raw capture, redact, and remediate exported data |
 
-### Điều tra theo từng tầng, không đổi nhiều biến cùng lúc
+### Investigate Layer by Layer; Do Not Change Multiple Variables at Once
 
-Ví dụ khi backend không thấy trace, đừng đồng thời đổi bridge, endpoint, tỷ lệ sampling và controller code. Hãy kiểm tra từng điểm:
+For instance, when the backend shows no traces, do not simultaneously change the bridge, endpoint, sampling rate, and controller code. Check one step at a time:
 
-1. Có một request được instrument và có active tracing context?
-2. Có spans được tạo/sampled?
-3. Exporter có kết nối thành công không?
-4. Collector có nhận **traces** trên đúng receiver không?
-5. Pipeline collector có xử lý và export ra backend không?
-6. Backend có lưu và UI có truy vấn đúng thời gian/service không?
+1. Is a request instrumented with an active tracing context?
+2. Are spans created/sampled?
+3. Does the exporter connect successfully?
+4. Does the collector receive **traces** on the right receiver?
+5. Does the collector pipeline process and export to the backend?
+6. Does the backend store data, and does the UI query the right time window/service?
 
-Một exporter báo gửi thành công có thể chỉ xác nhận **receiver đã nhận**, chưa chắc backend cuối đã lưu và lập chỉ mục. Cần xác nhận ở nơi truy vấn cuối cùng.
+An exporter reporting send success may only confirm the **receiver accepted the batch**, not that the final backend stored and indexed it. Confirm at the final query destination.
 
-## 18. Quản lý cấu hình giữa local, staging và production
+## 18. Managing Configuration Across Local, Staging, and Production
 
-| Môi trường | Bridge/exporter | Sampling và mục tiêu | Bảo vệ |
+| Environment | Bridge/Exporter | Sampling and Purpose | Protection |
 |---|---|---|---|
-| **Unit test** | In-memory/test tracer nếu cần; không buộc có backend | Kiểm tra observation và propagation logic | Không gửi dữ liệu ra mạng |
-| **Local** | OTel + collector cục bộ hoặc Brave + Zipkin cục bộ | Có thể 100% với request giả lập | Bind localhost/mạng cô lập, không lưu secrets |
-| **Staging** | Gần giống production để test compatibility | Sampling đủ để truy các ca đánh giá có version | Dữ liệu giả, TLS/auth nếu có kết nối chung |
-| **Production** | Bridge/exporter đã được duyệt + collector/backend tập trung | Sampling, retention và budget có kiểm soát | RBAC, mTLS/TLS, egress/network policy |
+| **Unit test** | In-memory/test tracer if needed; no backend required | Verify observation and propagation logic | Never send data over network |
+| **Local** | OTel + local collector or Brave + local Zipkin | Can be 100% for synthetic requests | Bind localhost/isolated network; store no secrets |
+| **Staging** | Mirror production to test compatibility | Sampling sufficient to trace versioned evaluation cases | Synthetic data; TLS/auth if shared endpoints |
+| **Production** | Approved bridge/exporter + centralized collector/backend | Controlled sampling, retention, and budget | RBAC, mTLS/TLS, egress/network policies |
 
-Ở staging, cần thử **đúng topology production** khi có management port riêng, service mesh, ingress/gateway, nhiều instances hoặc queue. Một trace đẹp ở local không chứng minh propagation xuyên hệ thống thật.
+In staging, test the **true production topology** when separate management ports, service meshes, ingress/gateways, multiple instances, or queues exist. A clean local trace does not prove propagation across a real distributed system.
 
-### Những giá trị cần version hóa
+### Values to Version
 
-- Spring Boot/Micrometer/Spring AI version, tracing implementation.
-- Exporter version và collector configuration version.
-- Sampler configuration, propagation format, endpoint/transport.
-- Service name, environment, deployment release.
-- Prompt/model/index/tool adapters và phiên bản dataset/rubric khi nối với evaluation.
+- Spring Boot/Micrometer/Spring AI versions and tracing implementation.
+- Exporter version and collector configuration version.
+- Sampler configuration, propagation format, and endpoint/transport.
+- Service name, environment, and deployment release.
+- Prompt/model/index/tool adapters and dataset/rubric versions when linked to evaluation.
 
-Khi nâng framework, tránh viết cố định tên spans từ một phiên bản cũ rồi gọi span mới “sai” chỉ vì tên khác. Kiểm tra semantic meaning, parent–child relationship và fields cần cho điều tra.
+When upgrading frameworks, avoid hardcoding span names from an older version and labeling new spans "wrong" just because their names changed. Check semantic meaning, parent–child relationships, and diagnostic fields.
 
-## 19. Bài thực hành: truy tìm một lần RAG trả lời sai
+## 19. Practical Exercise: Tracing an Inaccurate RAG Answer
 
-Giả sử ứng dụng Spring AI có luồng:
+Suppose a Spring AI application follows this flow:
 
-1. HTTP `POST /ask` nhận câu hỏi “Đơn DEMO-042 còn hạn trả không?”.
-2. Retriever tìm chính sách giả định 72 giờ.
-3. Tool `get_order_status` trả `DELIVERED` nhưng thiếu `deliveredAt`.
-4. Model tạo câu trả lời.
-5. Evaluation runner chấm rằng model **không được khẳng định** còn/quá hạn khi thiếu giờ giao.
+1. HTTP `POST /ask` receives the question "Is order DEMO-042 still within the return window?".
+2. The retriever finds a hypothetical 72-hour policy.
+3. The `get_order_status` tool returns `DELIVERED` without `deliveredAt`.
+4. The model generates an answer.
+5. The evaluation runner scores that the model **must not assert** whether the order is within or past the window when delivery time is missing.
 
-**Yêu cầu thực hành:**
+**Exercise Tasks:**
 
-1. Chọn OTel bridge + OTLP exporter cho local, giải thích tại sao không cần thêm Brave.
-2. Viết dependency Gradle/Maven và config cho sampler local, OTLP/HTTP `4318/v1/traces`.
-3. Cấu hình collector local với receiver traces và một backend/log debug an toàn cho dữ liệu giả.
-4. Tạo custom Observation `app.ai.rag.answer` bao orchestration nếu framework chưa tạo.
-5. Gửi request mẫu và kiểm tra HTTP/model/retrieval/tool spans thực có.
-6. Mô phỏng tool timeout; xác nhận span đánh dấu lỗi mà không ghi raw token/API secret.
-7. Đối chiếu trace của ca thiếu timestamp với reference; xác định sai ở model, tool adapter hay retriever.
-8. Nối `runId + caseId + attemptId + traceId` trong result store.
-9. Chạy thêm ca đối chứng có timestamp để phát hiện model từ chối quá mức.
-10. Giảm sampling ở cấu hình production minh họa, phân tích vì sao không thể dựa vào sampled traces để khẳng định p95 toàn bộ traffic.
+1. Choose the OTel bridge + OTLP exporter for local use, explaining why Brave should not be added simultaneously.
+2. Write Gradle/Maven dependencies and config for local sampling and OTLP/HTTP `4318/v1/traces`.
+3. Configure a local collector with a traces receiver and a safe debug backend/log for synthetic data.
+4. Add a custom `Observation` named `app.ai.rag.answer` around orchestration if the framework does not already emit one.
+5. Send a sample request and inspect the actual HTTP/model/retrieval/tool spans produced.
+6. Simulate a tool timeout; confirm the span marks the error without recording raw tokens/API secrets.
+7. Compare the trace of the missing-timestamp case against the reference; determine whether the fault lies in the model, tool adapter, or retriever.
+8. Link `runId + caseId + attemptId + traceId` in the result store.
+9. Run a control case that includes the timestamp to detect overly aggressive model refusals.
+10. Reduce sampling in an illustrative production config and explain why sampled traces alone cannot establish overall traffic p95.
 
-### Câu hỏi tự kiểm
+### Self-Check Questions
 
-**Câu 1:** Có `micrometer-registry-otlp` và backend nhận OTLP metrics, vậy đã có distributed tracing chưa?
+**Question 1:** You have `micrometer-registry-otlp` and an OTLP metrics backend. Do you already have distributed tracing?
 
-**Chưa chắc.** Cần tracing bridge, exporter traces và tracing receiver/pipeline đúng loại dữ liệu.
+**Not necessarily.** You need a tracing bridge, trace exporter, and a matching traces receiver/pipeline.
 
-**Câu 2:** Local thấy trace HTTP, nhưng tool call qua một HTTP client tùy biến tạo trace mới. Phải xem đâu?
+**Question 2:** Locally you see the HTTP trace, but a tool call made via a custom HTTP client starts a brand-new trace. Where should you look?
 
-**Context propagation:** HTTP instrumentation, headers, thread/scope và propagation format hai bên.
+**Context propagation:** HTTP instrumentation, headers, thread/scope handling, and propagation formats on both sides.
 
-**Câu 3:** Model phát sinh nhiều span nhưng câu trả lời bịa điều kiện chính sách. Trace đã “đánh giá PASS” chưa?
+**Question 3:** The model emits multiple spans, yet the answer fabricates a policy condition. Does the trace mean the evaluation PASSED?
 
-**Chưa.** Phải đối chiếu output/retrieved evidence với reference/rubric của ca và kiểm tra hard gates.
+**No.** You must compare outputs and retrieved evidence against the case's reference/rubric and check hard gates.
 
-**Câu 4:** Tăng sampling lên 100% có làm dữ liệu trace tự an toàn hơn không?
+**Question 4:** Does increasing sampling to 100% automatically make trace data safer?
 
-**Không.** Nó thu nhiều dữ liệu hơn; phải giảm nội dung nhạy cảm, bảo vệ exporter/backend và áp dụng retention.
+**No.** It captures more data; you must minimize sensitive content, secure exporters/backends, and enforce retention.
 
-**Câu 5:** Khi head sampler bỏ một trace, collector tail sampler có thể khôi phục nó không?
+**Question 5:** When a head sampler drops a trace, can a collector tail sampler recover it?
 
-**Không.** Collector không thể lấy lại spans chưa được sinh/gửi từ upstream.
+**No.** A collector cannot reconstruct spans that were never generated or sent from upstream.
 
-## 20. Checklist nghiệm thu tracing bridge và exporter
+## 20. Acceptance Checklist for Tracing Bridge and Exporter
 
-- [ ] Đã xác định mục tiêu quan sát traces khác với metrics và evaluation.
-- [ ] Chọn một bridge chính (OTel hoặc Brave), không kích hoạt hai implementation tùy tiện.
-- [ ] Dependencies Actuator, bridge và exporter/reporter tương thích với version Spring Boot.
-- [ ] Đã kiểm tra tính tương thích của Spring AI observations ở model, retrieval và tools.
-- [ ] Endpoint exporter, protocol và port phù hợp receiver (OTLP HTTP khác gRPC, Zipkin khác OTLP).
-- [ ] Collector/backend có traces receiver, pipeline và storage/query hoạt động.
-- [ ] Local/staging dùng request giả, có trace end-to-end và sample đủ để kiểm chứng.
-- [ ] Production sampling theo lưu lượng/chi phí/rủi ro, không sao chép 100% mặc định.
-- [ ] Trace HTTP → application → model/retriever/tool giữ context và parent–child hợp lý.
-- [ ] Đã kiểm tra propagation qua HTTP clients, async/reactive hoặc queue nếu có.
-- [ ] Không nhầm `/actuator/metrics` với tracing exporter hoặc endpoint `/actuator/traces` giả định.
-- [ ] Span attributes/headers/baggage không chứa secrets, token, thông tin cá nhân hoặc raw prompt nếu không được phép.
-- [ ] Metric tags không dùng `traceId/caseId/userId` riêng của từng request.
-- [ ] Có đường truy từ `runId/caseId/attemptId` tới trace ở backend khi trace được sample.
-- [ ] Evaluation PASS/FAIL không phụ thuộc vào việc trace đã được lưu hay chưa.
-- [ ] Latency, usage và chi phí có nguồn đo rõ; không suy từ một trace đơn lẻ thành phân phối production.
-- [ ] Quyền truy cập collector/backend, TLS/auth, retention và giới hạn chi phí được thiết kế.
-- [ ] Có kiểm tra phát sinh duplicate spans khi kết hợp Java agent hoặc instrumentation thủ công.
-- [ ] Smoke test xác nhận traces thực sự có thể truy vấn ở backend sau khi deploy.
-- [ ] Sau nâng cấp Boot/Micrometer/Spring AI, kiểm tra lại span semantics, exporter và propagation.
+- [ ] Clearly distinguished trace observability goals from metrics and evaluation.
+- [ ] Selected one primary bridge (OTel or Brave), never enabling two implementations arbitrarily.
+- [ ] Actuator, bridge, and exporter/reporter dependencies are compatible with the Spring Boot version.
+- [ ] Verified Spring AI observation compatibility across model, retrieval, and tools.
+- [ ] Exporter endpoint, protocol, and port match the receiver (OTLP HTTP vs. gRPC, Zipkin vs. OTLP).
+- [ ] Collector/backend has a working traces receiver, pipeline, and storage/query layer.
+- [ ] Local/staging use synthetic requests with end-to-end traces and sufficient sampling for verification.
+- [ ] Production sampling matches traffic/cost/risk rather than copying 100% by default.
+- [ ] Traces maintain context and sensible parent–child links across HTTP → application → model/retriever/tool.
+- [ ] Verified propagation across HTTP clients, async/reactive boundaries, or queues if applicable.
+- [ ] `/actuator/metrics` is not confused with a tracing exporter or an assumed `/actuator/traces` endpoint.
+- [ ] Span attributes, headers, and baggage exclude secrets, tokens, personal data, and unauthorized raw prompts.
+- [ ] Metric tags exclude per-request `traceId/caseId/userId`.
+- [ ] Correlation exists from `runId/caseId/attemptId` to backend traces when sampled.
+- [ ] Evaluation PASS/FAIL does not depend on whether a trace was stored.
+- [ ] Latency, usage, and cost have clear measurement sources; single traces are not extrapolated to production distributions.
+- [ ] Collector/backend access control, TLS/auth, retention, and cost limits are designed.
+- [ ] Checked for duplicate spans when combining a Java agent or manual instrumentation.
+- [ ] Smoke tests confirm traces are actually queryable in the backend after deployment.
+- [ ] After upgrading Boot/Micrometer/Spring AI, span semantics, exporters, and propagation are re-verified.
 
-**Kết luận:** thiết lập tracing trong Spring AI là xây **một đường đi có kiểm chứng** từ Observation, qua tracing bridge và exporter, tới backend có thể truy vấn; không phải chỉ thêm dependency hoặc bật Actuator. Khi các spans được nối đúng, dữ liệu được bảo vệ và kết quả đánh giá có thể liên kết tới trace, nhóm mới phân biệt được lỗi retrieval, model, tool và vận hành, đồng thời cân đối độ chính xác, token, chi phí và độ trễ giữa các phiên bản.
+**Conclusion:** Setting up tracing in Spring AI means building a **verified end-to-end path** from `Observation`, through the tracing bridge and exporter, to a queryable backend—not merely adding dependencies or enabling Actuator. When spans are properly linked, sensitive payloads are protected, and evaluation results correlate to traces, teams can distinguish retrieval, model, tool, and operational faults while balancing accuracy, tokens, cost, and latency across releases.

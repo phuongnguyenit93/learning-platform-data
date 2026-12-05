@@ -1,84 +1,84 @@
-# Khác biệt tên công cụ, schema và kiểu dữ liệu được chấp nhận
+# Differences in Accepted Tool Names, Schemas, and Data Types
 
-> **Phạm vi:** Spring AI **2.1.0**, tập trung vào cách mô hình nhận diện công cụ qua `name`, đọc `inputSchema` và sinh đối số JSON. Ví dụ dùng `@Tool`, `ToolCallback`, `@ToolParam` và `ToolContext`; các quy tắc của từng nhà cung cấp có thể thay đổi theo API, phiên bản mô hình và chế độ gọi công cụ.
+> **Scope:** Spring AI **2.1.0**, focusing on how models recognize tools via `name`, read `inputSchema`, and generate JSON arguments. Examples use `@Tool`, `ToolCallback`, `@ToolParam`, and `ToolContext`; provider-specific rules may change across APIs, model versions, and tool calling modes.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao cùng một `ToolCallback` chạy được với mô hình A nhưng bị từ chối hoặc tạo đối số sai với mô hình B.
-2. Đặt tên công cụ ổn định, tránh xung đột tên khi phối hợp công cụ nội bộ và MCP.
-3. Thiết kế JSON Schema đủ rõ và đủ đơn giản để nhiều nhà cung cấp hiểu; phân biệt **trường bắt buộc**, **trường có thể bỏ qua** và **giá trị `null`**.
-4. Chọn kiểu dữ liệu phù hợp cho đối số: chuỗi, số, boolean, enum, mảng, đối tượng, ngày giờ, tiền tệ.
-5. Kiểm tra cả tính tương thích với provider lẫn quy tắc nghiệp vụ, quyền truy cập trước khi thực thi.
+1. Explain why the same `ToolCallback` works with model A yet gets rejected or produces wrong arguments with model B.
+2. Name tools consistently and avoid name collisions when combining local tools and MCP.
+3. Design a JSON Schema that is clear and simple enough for multiple providers to understand; distinguish **required fields**, **omitted fields**, and **`null` values**.
+4. Choose appropriate data types for arguments: strings, numbers, booleans, enums, arrays, objects, dates/times, and currency.
+5. Verify both provider compatibility and business rules / access permissions before execution.
 
-## 2. Ba lớp hợp đồng trong tool calling
+## 2. Three Contract Layers in Tool Calling
 
-Người dùng hỏi “Kho A còn 5 sản phẩm SKU-01 không?”. Ứng dụng dùng Spring AI để công bố một công cụ kiểm tra tồn kho. Mô hình nhìn thấy **định nghĩa** công cụ, có thể yêu cầu gọi bằng tên và JSON, nhưng **ứng dụng Java** mới là bên thực thi truy vấn kho.
+A user asks, “Does Warehouse A still have 5 units of SKU-01?”. The application uses Spring AI to expose an inventory-checking tool. The model sees the tool **definition** and can request a call by name and JSON, while the **Java application** executes the inventory query.
 
 ```text
 Java @Tool / ToolCallback
-      │ tạo ToolDefinition { name, description, inputSchema }
+      │ builds ToolDefinition { name, description, inputSchema }
       ▼
-Spring AI ChatClient ── chuyển định nghĩa sang API của provider ──► Mô hình
+Spring AI ChatClient ── converts definition to provider API ──► Model
       ▲                                                          │
-      │                                             yêu cầu tool_name + JSON
+      │                                       requests tool_name + JSON
       │                                                          ▼
-ToolCallingAdvisor / ToolCallingManager ── tra tên, chuyển kiểu, gọi Java method
+ToolCallingAdvisor / ToolCallingManager ── resolves name, converts types, invokes Java method
       │
-      └── kết quả công cụ ──► mô hình ──► câu trả lời cuối
+      └── tool result ──► model ──► final answer
 ```
 
-Ba lớp cần phân biệt:
+Three layers must be distinguished:
 
-| Lớp | Quyết định điều gì? | Rủi ro tương thích |
+| Layer | What does it decide? | Compatibility risk |
 | --- | --- | --- |
-| **Spring AI** | Sinh `ToolDefinition` từ Java, chuyển callback thành công cụ, điều phối kết quả | Tên trùng, schema sinh ra không như dự tính, ánh xạ JSON sang Java lỗi |
-| **API của provider** | Định dạng danh sách tools, quy tắc tên, phần JSON Schema được hỗ trợ, chế độ strict | HTTP 400 khi tên/schema không hợp lệ, tính năng không được hỗ trợ |
-| **Mô hình cụ thể** | Có gọi công cụ hay không; chọn công cụ và tạo giá trị đối số | Chọn sai công cụ, thiếu trường, kiểu không đúng dù request đã được API chấp nhận |
+| **Spring AI** | Generates `ToolDefinition` from Java, adapts callbacks into tools, orchestrates results | Duplicate names, generated schema differs from expectation, JSON-to-Java mapping errors |
+| **Provider API** | Tool list format, naming rules, supported JSON Schema subset, strict mode | HTTP 400 on invalid name/schema, unsupported features |
+| **Specific model** | Whether to call a tool; selecting the tool and generating argument values | Wrong tool choice, missing fields, wrong types even when the API accepted the request |
 
-Một mục “Tool calling: Yes” trong bảng hỗ trợ của Spring AI chỉ chứng minh integration có đường đi tool calling. Nó **không đảm bảo** mọi mô hình của provider đều hiểu mọi schema, mọi kiểu Java hoặc trả đối số chính xác.
+A “Tool calling: Yes” entry in the Spring AI support table only proves the integration has a tool calling path. It **does not guarantee** that every model from that provider understands every schema, every Java type, or returns accurate arguments.
 
-## 3. Khác biệt về tên công cụ
+## 3. Differences in Tool Names
 
-### 3.1. Tên là khóa định tuyến, không phải nhãn hiển thị
+### 3.1. Name Is a Routing Key, Not a Display Label
 
-Trong Spring AI:
+In Spring AI:
 
-- `@Tool(name = "...")` dùng tên tường minh; nếu bỏ qua, mặc định là tên phương thức Java.
-- `ToolDefinition.name()` được gửi tới mô hình. `ToolCallingManager` dựa vào tên mà mô hình trả về để tìm callback.
-- `description` giải thích **khi nào** và **vì sao** sử dụng công cụ; tên ngắn gọn vẫn nên đi kèm mô tả chính xác.
+- `@Tool(name = "...")` uses an explicit name; if omitted, it defaults to the Java method name.
+- `ToolDefinition.name()` is sent to the model. `ToolCallingManager` relies on the name returned by the model to locate the callback.
+- `description` explains **when** and **why** to use the tool; a concise name should still be paired with an accurate description.
 
-Hãy chọn một tập quy tắc **bảo thủ để dễ di chuyển giữa provider**:
+Choose a **conservative set of rules for cross-provider portability**:
 
-| Tiêu chí | Quy ước ứng dụng nên áp dụng |
+| Criterion | Convention the application should adopt |
 | --- | --- |
-| Ký tự | Chữ ASCII `a-z`, chữ số `0-9`, dấu gạch dưới `_` |
-| Ký tự đầu | Bắt đầu bằng chữ cái |
-| Độ dài | Không quá 64 ký tự |
-| Cách đặt | `snake_case`, có động từ và đối tượng: `lookup_stock_v1` |
-| Ý nghĩa | Tên cố định theo hợp đồng; mô tả rõ đầu vào, kết quả, trường hợp sử dụng |
-| Duy nhất | Không có hai công cụ cùng tên trong tập công cụ của một request |
+| Characters | ASCII letters `a-z`, digits `0-9`, underscore `_` |
+| Leading character | Start with a letter |
+| Length | No more than 64 characters |
+| Naming style | `snake_case`, with verb and object: `lookup_stock_v1` |
+| Semantics | Stable name per contract; clearly describe inputs, output, and use cases |
+| Uniqueness | No two tools with the same name in a single request's tool set |
 
-Đây là **quy ước liên provider được đề xuất**, không phải một biểu thức chính quy bắt buộc của tất cả nhà cung cấp. Chẳng hạn, một số API chấp nhận dấu gạch ngang hoặc dấu chấm, nhưng sử dụng chúng có thể làm mất tính di động.
+This is a **recommended cross-provider convention**, not a mandatory regex enforced by every provider. For instance, some APIs accept hyphens or dots, but using them can reduce portability.
 
-| Tên | Đánh giá | Vì sao |
+| Name | Assessment | Why |
 | --- | --- | --- |
-| `lookup_stock_v1` | Nên dùng | Đơn giản, nhất quán, có phiên bản hợp đồng |
-| `lookupStock` | Có thể dùng | Hợp lệ ở nhiều API nhưng khó chuẩn hóa với tên dạng `snake_case` |
-| `Kiểm tra kho` | Tránh | Khoảng trắng, dấu tiếng Việt không phù hợp với nhiều API |
-| `stock/check()` | Tránh | Dấu `/` và ngoặc có thể bị từ chối |
-| `lookup_stock_v1` xuất hiện hai lần | Lỗi thiết kế | Tên không còn xác định duy nhất callback cần gọi |
+| `lookup_stock_v1` | Recommended | Simple, consistent, contract-versioned |
+| `lookupStock` | Usable | Valid on many APIs, though harder to standardize alongside `snake_case` names |
+| `Kiểm tra kho` | Avoid | Spaces and Vietnamese diacritics are incompatible with many APIs |
+| `stock/check()` | Avoid | Slashes `/` and parentheses may be rejected |
+| `lookup_stock_v1` appearing twice | Design error | Name no longer uniquely identifies the callback to invoke |
 
-Theo tài liệu Spring AI 2.1.0, `ChatClient` kiểm tra tên trùng khi hợp nhất các công cụ từ `.defaultTools(...)` và `.tools(...)` và có thể ném `IllegalStateException`. Nếu tự xây vòng lặp trực tiếp trên `ChatModel` với danh sách callback thủ công, không được giả định có cùng bước kiểm tra đó; hãy xác minh tên duy nhất trước khi gửi request. Với MCP, tiền tố tên giữa các MCP server không tự giải quyết mọi trường hợp trùng tên với công cụ Java tại chỗ.
+Per Spring AI 2.1.0 documentation, `ChatClient` checks for duplicate names when merging tools from `.defaultTools(...)` and `.tools(...)` and can throw `IllegalStateException`. If you build a loop directly on `ChatModel` with a manual callback list, do not assume the same check runs automatically; verify unique names before sending the request. With MCP, name prefixing across MCP servers does not automatically resolve every collision with local Java tools.
 
-**Đổi tên có tác động tới khả năng tương thích:** tên mà mô hình trả về phải khớp tên callback ở request hiện tại. Nếu thay `lookup_stock_v1` bằng `lookup_stock_v2`, cần cập nhật test, allowlist, metric và mọi cấu hình provider chọn công cụ theo tên; không “đổi nhãn” tùy tiện trong thời gian chạy.
+**Renaming impacts compatibility:** the name returned by the model must match a callback name in the current request. If you replace `lookup_stock_v1` with `lookup_stock_v2`, you must update tests, allowlists, metrics, and any provider settings that select tools by name; do not arbitrarily “relabel” at runtime.
 
-## 4. Schema là hợp đồng mà mô hình đọc
+## 4. Schema Is the Contract the Model Reads
 
-`ToolDefinition` của Spring AI gồm `name()`, `description()` và `inputSchema()`. `inputSchema` là chuỗi JSON Schema mô tả đối số, thường có một **object** gốc với `properties`, `type`, `description` và `required`. Với phương thức `@Tool`, Spring AI sử dụng `JsonSchemaGenerator` để suy schema từ tham số; `FunctionToolCallback` cũng có thể tạo schema từ `inputType`.
+Spring AI's `ToolDefinition` consists of `name()`, `description()`, and `inputSchema()`. `inputSchema` is a JSON Schema string describing arguments, usually with a root **object** containing `properties`, `type`, `description`, and `required`. For `@Tool` methods, Spring AI uses `JsonSchemaGenerator` to infer the schema from parameters; `FunctionToolCallback` can also generate a schema from `inputType`.
 
-Ví dụ công cụ đọc tồn kho:
+Example inventory lookup tool:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -101,19 +101,19 @@ final class StockTools {
 
     @Tool(
         name = "lookup_stock_v1",
-        description = "Kiểm tra số lượng tồn của một SKU. " +
-                      "Chỉ dùng khi người dùng hỏi tình trạng còn hàng; " +
-                      "không tạo đơn, giữ hàng hoặc thay đổi kho."
+        description = "Check available stock quantity for an SKU. " +
+                      "Use only when the user asks about stock availability; " +
+                      "do not place orders, reserve stock, or modify inventory."
     )
     public StockResult lookupStock(
-        @ToolParam(description = "Mã SKU, ví dụ PEN-031")
+        @ToolParam(description = "SKU code, e.g. PEN-031")
         String sku,
 
-        @ToolParam(description = "Số đơn vị cần kiểm tra; số nguyên từ 1 đến 1000")
+        @ToolParam(description = "Number of units to check; integer from 1 to 1000")
         Integer units,
 
         @ToolParam(
-            description = "Mã kho; bỏ qua để dùng kho mặc định",
+            description = "Warehouse code; omit to use the default warehouse",
             required = false
         )
         String warehouseCode,
@@ -121,15 +121,15 @@ final class StockTools {
         ToolContext toolContext
     ) {
         if (sku == null || !sku.matches("[A-Z0-9-]{3,32}")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (units == null || units < 1 || units > 1000) {
-            throw new IllegalArgumentException("Số lượng không hợp lệ");
+            throw new IllegalArgumentException("Invalid quantity");
         }
 
         Object rawTenant = toolContext.getContext().get("tenantId");
         if (!(rawTenant instanceof String tenantId) || tenantId.isBlank()) {
-            throw new SecurityException("Thiếu tenant đã xác thực");
+            throw new SecurityException("Missing authenticated tenant");
         }
 
         return stockService.check(tenantId, sku, units, warehouseCode);
@@ -137,25 +137,25 @@ final class StockTools {
 }
 ```
 
-Phương thức Java vẫn phải kiểm tra tenant/quyền truy cập trên bản ghi trong `StockService`. `ToolContext` nhận dữ liệu từ ứng dụng, **không phải đối số do mô hình tự sinh**; không nhận `tenantId` từ một tham số có thể bị prompt điều khiển.
+The Java method must still verify tenant/access permissions on records inside `StockService`. `ToolContext` receives data from the application, **not arguments generated by the model**; never accept `tenantId` from a parameter that could be steered by a prompt.
 
-Cách truyền công cụ và ngữ cảnh ở lớp sử dụng:
+How to pass tools and context at the caller layer:
 
 ```java
 String answer = ChatClient.create(chatModel)
     .prompt()
-    .user("Kho còn 5 sản phẩm PEN-031 không?")
+    .user("Does the warehouse have 5 units of PEN-031 in stock?")
     .tools(new StockTools(stockService))
     .toolContext(Map.of("tenantId", authenticatedTenantId))
     .call()
     .content();
 ```
 
-`ChatClient` trong Spring AI 2.1.0 điều phối vòng lặp thông qua `ToolCallingAdvisor`; `ChatModel.call(...)` trực tiếp chỉ trả về yêu cầu gọi công cụ, còn ứng dụng phải tự xử lý vòng lặp nếu dùng API cấp thấp.
+`ChatClient` in Spring AI 2.1.0 orchestrates the loop via `ToolCallingAdvisor`; calling `ChatModel.call(...)` directly only returns the tool call request, and the application must handle the loop itself when using the low-level API.
 
-### 4.1. Đọc schema thực tế thay vì đoán từ chữ ký
+### 4.1. Read the Actual Schema Instead of Guessing from the Signature
 
-Với ví dụ trên, ý nghĩa mong muốn của đầu vào có thể mô tả bằng schema **minh họa, rút gọn**:
+For the example above, the intended meaning of the inputs can be represented by a **simplified illustrative** schema:
 
 ```json
 {
@@ -163,22 +163,22 @@ Với ví dụ trên, ý nghĩa mong muốn của đầu vào có thể mô tả
   "properties": {
     "sku": {
       "type": "string",
-      "description": "Mã SKU, ví dụ PEN-031"
+      "description": "SKU code, e.g. PEN-031"
     },
     "units": {
       "type": "integer",
-      "description": "Số đơn vị cần kiểm tra; từ 1 đến 1000"
+      "description": "Number of units to check; from 1 to 1000"
     },
     "warehouseCode": {
       "type": "string",
-      "description": "Mã kho; bỏ qua để dùng kho mặc định"
+      "description": "Warehouse code; omit to use the default warehouse"
     }
   },
   "required": ["sku", "units"]
 }
 ```
 
-*Đây là mô hình khái niệm, không phải cam kết về chuỗi JSON chính xác mà một phiên bản `JsonSchemaGenerator` xuất ra.* Có thể kiểm tra sản phẩm thực bằng:
+*This is a conceptual model, not a guarantee of the exact JSON string produced by a specific `JsonSchemaGenerator` version.* You can inspect the actual output with:
 
 ```java
 ToolCallback[] callbacks = ToolCallbacks.from(new StockTools(stockService));
@@ -189,17 +189,17 @@ for (ToolCallback callback : callbacks) {
 }
 ```
 
-Đặt imports tương ứng cho `ToolCallback`, `ToolCallbacks` và `ToolDefinition` trong mã thực tế. Nếu schema sinh ra không đáp ứng API mục tiêu, hãy sửa kiểu/annotation hoặc tạo `ToolDefinition` tường minh rồi kiểm tra lại với provider đó.
+Include the appropriate imports for `ToolCallback`, `ToolCallbacks`, and `ToolDefinition` in real code. If the generated schema does not satisfy the target API, adjust types/annotations or construct an explicit `ToolDefinition`, then re-test against that provider.
 
-### 4.2. `required`, bỏ qua và `null` là ba ý khác nhau
+### 4.2. `required`, Omitted, and `null` Mean Three Different Things
 
-Giả sử `warehouseCode` là tùy chọn:
+Suppose `warehouseCode` is optional:
 
-- **Bỏ qua:** `{"sku":"PEN-031","units":5}` — không có key `warehouseCode`.
-- **Gửi `null`:** `{"sku":"PEN-031","units":5,"warehouseCode":null}` — có key nhưng giá trị rỗng kiểu JSON.
-- **Gửi chuỗi rỗng:** `{"sku":"PEN-031","units":5,"warehouseCode":""}` — có key là chuỗi; chưa chắc cùng nghĩa với hai tình huống trên.
+- **Omitted:** `{"sku":"PEN-031","units":5}` — no `warehouseCode` key.
+- **Sending `null`:** `{"sku":"PEN-031","units":5,"warehouseCode":null}` — key present with JSON null value.
+- **Sending an empty string:** `{"sku":"PEN-031","units":5,"warehouseCode":""}` — key present as a string; not necessarily equivalent to the two cases above.
 
-Trong Spring AI, `@ToolParam(required = false)` (hoặc `@Nullable` theo tài liệu) dùng để biểu thị tham số không bắt buộc. Nhưng nhà cung cấp có thể yêu cầu biểu diễn schema khác. Ví dụ **OpenAI function calling ở strict mode** yêu cầu mọi field trong `properties` đều được liệt kê trong `required` và `additionalProperties: false` cho mỗi object. Khi muốn biểu đạt “không có giá trị”, schema strict thường dùng union kiểu `["string", "null"]`, như sau:
+In Spring AI, `@ToolParam(required = false)` (or `@Nullable` per the docs) marks an optional parameter. However, a provider may require a different schema representation. For example, **OpenAI function calling in strict mode** requires every field in `properties` to be listed in `required` and `additionalProperties: false` on each object. To express “no value,” strict schemas commonly use a type union like `["string", "null"]`, as follows:
 
 ```json
 {
@@ -214,142 +214,141 @@ Trong Spring AI, `@ToolParam(required = false)` (hoặc `@Nullable` theo tài li
 }
 ```
 
-Hai schema này **không tương đương**: schema strict luôn có key `warehouseCode`, nhưng cho phép giá trị `null`. Đừng cho rằng chỉ thêm `@ToolParam(required = false)` sẽ tự động tạo schema strict đúng yêu cầu của OpenAI. Chế độ strict và cách cấu hình nó tùy API/provider; cần xem **payload cuối cùng gửi lên provider**, không suy từ annotation Java.
+These two schemas are **not equivalent**: the strict schema always includes the `warehouseCode` key, while allowing a `null` value. Do not assume that merely adding `@ToolParam(required = false)` will automatically produce a strict schema meeting OpenAI's requirements. Strict mode and how it is configured depend on the API/provider; inspect the **final payload sent to the provider** rather than inferring from Java annotations.
 
-### 4.3. Mô tả giúp lựa chọn, schema giúp tạo đối số
+### 4.3. Descriptions Aid Selection; Schemas Aid Argument Generation
 
-`@Tool(description = "...")` nên trả lời rõ: công cụ làm gì, khi nào gọi và giới hạn tác dụng. `@ToolParam(description = "...")` nêu định dạng và ý nghĩa từng trường. Những mô tả này làm tăng cơ hội mô hình chọn đúng, nhưng **không phải bộ kiểm tra dữ liệu hay chính sách phân quyền**.
+`@Tool(description = "...")` should clearly answer: what the tool does, when to call it, and its scope limits. `@ToolParam(description = "...")` states the format and meaning of each field. These descriptions improve the odds of the model choosing correctly, but they are **not data validators or authorization policies**.
 
-Ví dụ, lời mô tả “`units` từ 1 đến 1000” không bảo đảm mô hình sẽ luôn trả số trong khoảng đó. Code phải kiểm tra phạm vi ngay cả khi dùng strict schema.
+For example, the description “`units` from 1 to 1000” does not guarantee the model will always return a number in that range. Your code must enforce range checks even when strict schema is enabled.
 
-## 5. Khác biệt kiểu dữ liệu được chấp nhận
+## 5. Differences in Accepted Data Types
 
-Java có hệ kiểu phong phú hơn JSON. Mô hình thường sinh **JSON**, sau đó Spring AI/Jackson chuyển thành tham số Java. Vì thế cần kiểm tra **cả khả năng biểu diễn trong JSON Schema lẫn khả năng chuyển kiểu khi chạy**.
+Java has a richer type system than JSON. Models typically generate **JSON**, which Spring AI/Jackson then converts into Java parameters. Therefore, you must verify **both JSON Schema expressibility and runtime type conversion**.
 
-| Kiểu ở biên công cụ | Biểu diễn JSON nên ưu tiên | Điểm dễ sai và cách xử lý |
+| Type at tool boundary | Preferred JSON representation | Pitfalls and handling |
 | --- | --- | --- |
-| `String`, mã SKU/ID | `"PEN-031"` | Giữ ID dưới dạng chuỗi, đặc biệt nếu có số 0 đầu; kiểm tra pattern/độ dài |
-| `int`/`Integer`, `long`/`Long` | `5` | JSON integer; không mặc định chấp nhận `"5"`, `5.5` hay giá trị vượt miền Java |
-| `double`/`Double` | `12.5` | JSON number; lưu ý NaN, Infinity không phải JSON chuẩn |
-| `boolean`/`Boolean` | `true` / `false` | Không dựa vào ép kiểu từ `"yes"` hoặc `"true"` |
-| `enum` | `"AVAILABLE"` | Giới hạn bằng `enum` trong schema; xử lý tên lạ và chữ hoa/thường |
-| `List<String>` / `List<DTO>` | `["A","B"]` / `[{"code":"A"}]` | Khai báo `items`; tránh danh sách quá lớn hoặc phần tử hỗn hợp |
-| Java `record` / DTO | `{"sku":"PEN-031","units":5}` | Trường lồng nhau tăng độ phức tạp; xem schema thực tế |
-| `Map<String, Object>` | `{"key":"value"}` | Key động khó ràng buộc, dễ xung đột với provider strict; ưu tiên DTO xác định |
-| `Optional<T>` / `@Nullable T` | Thiếu key hoặc `null` tùy hợp đồng | Đánh giá cách sinh schema và Jackson ánh xạ; tránh đồng nhất hai trường hợp |
-| `LocalDate`, `Instant`, `UUID` | Chuỗi ISO-8601 / UUID chuẩn | Chỉ rõ format trong mô tả; tự parse, kiểm tra múi giờ và tính hợp lệ |
-| `BigDecimal` / tiền tệ | Chuỗi thập phân hoặc số nguyên đơn vị nhỏ nhất | Tránh dựa vào làm tròn floating point; quy định đơn vị và kiểm tra chính xác |
-| `byte[]` / file / ảnh | Không dùng trực tiếp như “input ảnh” tùy ý | Tool arguments JSON khác với kênh multimodal; thiết kế ID tài nguyên hoặc API riêng |
-| Kiểu đa hình / `oneOf` / cấu trúc đệ quy | Nếu có thể, chia thành công cụ hoặc DTO phẳng | Một số provider chỉ hỗ trợ tập con JSON Schema |
+| `String`, SKU/ID codes | `"PEN-031"` | Keep IDs as strings, especially if leading zeros exist; validate pattern/length |
+| `int`/`Integer`, `long`/`Long` | `5` | JSON integer; do not assume `"5"`, `5.5`, or out-of-range Java values are accepted |
+| `double`/`Double` | `12.5` | JSON number; note NaN and Infinity are not valid standard JSON |
+| `boolean`/`Boolean` | `true` / `false` | Do not rely on coercion from `"yes"` or `"true"` |
+| `enum` | `"AVAILABLE"` | Constrain with `enum` in schema; handle unknown names and casing |
+| `List<String>` / `List<DTO>` | `["A","B"]` / `[{"code":"A"}]` | Declare `items`; avoid oversized lists or mixed element types |
+| Java `record` / DTO | `{"sku":"PEN-031","units":5}` | Nested fields increase complexity; inspect the actual generated schema |
+| `Map<String, Object>` | `{"key":"value"}` | Dynamic keys are hard to constrain and conflict with strict providers; prefer explicit DTOs |
+| `Optional<T>` / `@Nullable T` | Missing key or `null` per contract | Evaluate schema generation and Jackson mapping; avoid conflating both cases |
+| `LocalDate`, `Instant`, `UUID` | Standard ISO-8601 / UUID string | Specify format explicitly in description; parse, validate timezone and validity yourself |
+| `BigDecimal` / currency | Decimal string or integer in minor units | Avoid floating-point rounding; define units and validate strictly |
+| `byte[]` / file / image | Do not use directly as arbitrary “image input” | Tool JSON arguments differ from multimodal channels; design resource IDs or dedicated APIs |
+| Polymorphic types / `oneOf` / recursive structures | Split into separate tools or flat DTOs if possible | Some providers only support a subset of JSON Schema |
 
-**Ví dụ ngược cần phân biệt:**
+**Counter-example to distinguish:**
 
 ```json
 {"sku": "PEN-031", "units": 5}
 ```
 
-là đối số hợp lý, nhưng:
+is a reasonable argument payload, whereas:
 
 ```json
-{"sku": 31, "units": "năm"}
+{"sku": 31, "units": "five"}
 ```
 
-sai loại dữ liệu mong đợi. Lớp chuyển kiểu đôi khi có thể ép `"5"` thành số tùy cấu hình Jackson; không nên coi hành vi ép kiểu đó là cam kết tương thích. Bật kiểm tra đầu vào rõ ràng, báo lỗi có cấu trúc và không cho dữ liệu sai đi tiếp tới hệ thống nghiệp vụ.
+has the wrong expected data types. The conversion layer might sometimes coerce `"5"` into a number depending on Jackson configuration; do not treat that coercion behavior as a compatibility guarantee. Enable strict input validation, return structured errors, and prevent malformed data from reaching business systems.
 
-### Thiết kế bền vững cho dữ liệu phức tạp
+### Resilient Design for Complex Data
 
-Thay vì:
+Instead of:
 
 ```java
 void updateOrder(Map<String, Object> arbitraryPayload);
 ```
 
-hãy định nghĩa DTO/record có trường cụ thể và giới hạn:
+define a DTO/record with concrete fields and bounds:
 
 ```java
 record OrderLookupRequest(String orderId, String locale) {}
 ```
 
-Với hai thao tác có hình dạng đối số hoàn toàn khác, chẳng hạn “tra cứu đơn” và “cập nhật địa chỉ”, nên tạo **hai công cụ riêng biệt** có tên, mô tả, quyền và schema riêng. Không dùng một công cụ khổng lồ với nhiều trường chỉ có ý nghĩa theo các nhánh điều kiện mơ hồ.
+For two operations with completely different argument shapes—such as “look up order” and “update address”—create **two separate tools** with their own names, descriptions, permissions, and schemas. Do not build one giant tool with many fields that only make sense under ambiguous conditional branches.
 
-## 6. Vì sao từng provider có hành vi khác nhau?
+## 6. Why Do Providers Behave Differently?
 
-Bảng dưới tóm tắt **điểm cần kiểm tra**, không khẳng định tất cả phiên bản mô hình có cùng hạn chế:
+The table below summarizes **points to check**, without claiming that every model version shares the exact same limits:
 
-| Provider / đường tích hợp | Tên và schema cần để ý | Điều cần thử với mô hình thực |
+| Provider / integration path | Name and schema nuances to watch | What to test with the real model |
 | --- | --- | --- |
-| **OpenAI Chat Completions / Responses** | Function có tên/parameters; strict mode hạn chế tập JSON Schema, yêu cầu `required` đầy đủ và `additionalProperties: false` | Schema có bị API từ chối không; có trả đúng JSON, đúng enum/nullable không; sự khác biệt strict mặc định theo endpoint |
-| **Anthropic Claude** | Công cụ người dùng có `name`, `description`, `input_schema`; API cung cấp chế độ strict với quy tắc và giới hạn riêng | Tên, schema lồng nhau, dữ liệu tùy chọn; phân biệt `tool_use` và phản hồi cuối |
-| **Google GenAI / Gemini** | `FunctionDeclaration` và schema tham số theo API/SDK Google; tên và hình dạng schema có giới hạn riêng | JSON Schema phức tạp có được chấp nhận không; chế độ chọn công cụ `AUTO`, `ANY`, `VALIDATED` ảnh hưởng kết quả thế nào |
-| **Ollama** | Spring AI có integration tool calling, nhưng mức tuân thủ đối số phụ thuộc mô hình nội bộ và phiên bản server | Model có thực sự gọi tool không; JSON có thiếu, sai kiểu hoặc nhiều lần gọi không |
-| **OpenAI-compatible endpoint khác** | Dùng giao thức tương thích không đồng nghĩa hỗ trợ toàn bộ hành vi OpenAI | Kiểm thử API thực tế, không suy “compatible” là có strict/tool calling đầy đủ |
+| **OpenAI Chat Completions / Responses** | Functions have name/parameters; strict mode restricts the JSON Schema subset, requiring full `required` and `additionalProperties: false` | Whether the API rejects the schema; whether valid JSON, enums, and nullables are returned; default strict differences per endpoint |
+| **Anthropic Claude** | User tools have `name`, `description`, `input_schema`; API offers strict mode with its own rules and limits | Naming, nested schemas, optional data; distinguishing `tool_use` from final response |
+| **Google GenAI / Gemini** | `FunctionDeclaration` and parameter schema per Google API/SDK; specific naming and schema shape limits | Whether complex JSON Schemas are accepted; how tool selection modes `AUTO`, `ANY`, `VALIDATED` affect outcomes |
+| **Ollama** | Spring AI provides tool calling integration, but argument adherence depends on the local model and server version | Whether the model actually calls tools; whether JSON has missing fields, wrong types, or repeated calls |
+| **Other OpenAI-compatible endpoints** | Using a compatible protocol does not guarantee support for full OpenAI behavior | Test against the live API; never infer full strict/tool calling support from “compatible” |
 
-Tài liệu so sánh chat model của Spring AI 2.1.0 giúp chọn integration có đường gọi công cụ; vẫn phải thử đúng **tên model, phiên bản, endpoint và tùy chọn** mà sản phẩm triển khai.
+Spring AI 2.1.0's chat model comparison docs help pick an integration that has a tool calling path; you must still test the exact **model name, version, endpoint, and options** deployed in production.
 
-Một chiến lược phổ biến là thiết kế **hợp đồng tối giản chung**: tên ASCII đơn giản; schema object gốc, ít cấp lồng nhau, kiểu primitive rõ ràng, enum ít giá trị, đầu vào ngắn. Chỉ dùng `$ref`, `oneOf`/`anyOf`, đối tượng động hoặc constraint phức tạp khi đã kiểm tra provider mục tiêu.
+A common strategy is designing a **minimal common contract**: simple ASCII names; root object schema, shallow nesting, clear primitive types, small enums, short inputs. Only use `$ref`, `oneOf`/`anyOf`, dynamic objects, or complex constraints after verifying them against the target provider.
 
-## 7. Xử lý tình huống lỗi trong thực tế
+## 7. Handling Failures in Practice
 
-| Triệu chứng | Khả năng nguyên nhân | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 | --- | --- | --- |
-| API trả HTTP 400 trước khi gọi tool | Tên không hợp lệ, schema không được hỗ trợ, strict schema sai | Log mã lỗi provider; chụp **định nghĩa đã lọc dữ liệu nhạy cảm** gửi lên; giảm schema từng bước |
-| Mô hình không gọi tool | Mô tả không rõ, model không hỗ trợ, không có công cụ trong request, tool choice không phù hợp | Kiểm tra tools được truyền vào `ChatClient`, khả năng model, prompt và config lựa chọn tool |
-| Yêu cầu gọi tên không tồn tại | Tên đã thay đổi, quá trình ghép danh sách tool lỗi, model sinh tên bất thường | Kiểm tra tên trên callback và tên model trả; từ chối tên ngoài danh sách |
-| JSON thiếu trường hoặc sai loại | Model chưa tuân schema, `required` không đúng, schema quá phức tạp | Xem `inputSchema`, cách deserialization; trả lỗi có thể xử lý, không tự động “đoán” kiểu |
-| `null` gây lỗi ở Java | Khác biệt giữa thiếu key/nullable, primitive Java không nhận `null` | Dùng wrapper type khi cần nullable; quy định giá trị mặc định ở code |
-| Gọi được tool nhưng kết quả nghiệp vụ sai | Chưa xác thực tenant/quyền, chưa kiểm tra miền giá trị | Kiểm tra phân quyền trong service, giới hạn số lượng, ID hợp lệ, quyền trên từng tài nguyên |
-| Chạy được ở provider A nhưng không chạy ở B | Khác tên, schema subset, model/endpoint khác | Dùng cùng bộ ca kiểm thử trên từng provider và ghi nhận capability cụ thể |
+| API returns HTTP 400 before calling tool | Invalid name, unsupported schema, malformed strict schema | Log provider error code; capture **redacted definition** sent upstream; simplify schema step by step |
+| Model does not call tool | Unclear description, unsupported model, tools missing from request, unsuitable tool choice | Check tools passed to `ChatClient`, model capabilities, prompt, and tool choice config |
+| Request calls a non-existent name | Name changed, tool list assembly bug, model hallucinated a name | Compare callback names with model-returned name; reject names outside the allowlist |
+| JSON missing fields or wrong types | Model failed schema adherence, wrong `required`, overly complex schema | Inspect `inputSchema` and deserialization; return a handleable error instead of guessing types |
+| `null` throws errors in Java | Mismatch between missing key/nullable, Java primitives reject `null` | Use wrapper types when nullable is needed; define defaults in code |
+| Tool runs but business result is wrong | Missing tenant/permission check, unvalidated value ranges | Check authorization in service, quantity bounds, valid IDs, and per-resource access |
+| Works on provider A but fails on B | Different naming rules, schema subset, different model/endpoint | Run the same test suite on each provider and document specific capabilities |
 
-Không nên thực hiện lại một tool có tác dụng phụ chỉ vì mô hình trả JSON sai ở bước sau. Với lệnh thay đổi trạng thái, thiết kế idempotency key, xác nhận quyền và giới hạn retry ở ứng dụng.
+Never re-execute a tool with side effects just because the model returned invalid JSON in a subsequent step. For state-mutating commands, design idempotency keys, authorization checks, and retry limits in the application.
 
-## 8. Kiểm thử tính tương thích theo hợp đồng
+## 8. Contract Compatibility Testing
 
-Nên kiểm tra theo ba vòng, từ rẻ nhất tới thực tế nhất.
+Test in three rings, from cheapest to most realistic.
 
-**Vòng 1 — Kiểm tra định nghĩa tại Java:** lấy `ToolCallback.getToolDefinition()` và xác minh tên duy nhất, mô tả không rỗng, `inputSchema` parse được; đối chiếu các trường, `required` và dạng dữ liệu với hợp đồng định trước. Đây là cách phát hiện regression khi sửa annotation, DTO hoặc nâng phiên bản Spring AI.
+**Ring 1 — Java-level definition check:** retrieve `ToolCallback.getToolDefinition()` and verify unique names, non-empty descriptions, and parseable `inputSchema`; compare fields, `required`, and data types against the predefined contract. This catches regressions when changing annotations, DTOs, or upgrading Spring AI.
 
-**Vòng 2 — Kiểm tra chuyển kiểu và logic:** chạy callback với input JSON đại diện cho hợp lệ, thiếu trường, `null`, sai kiểu, số quá phạm vi, enum lạ, key thừa, chuỗi rất dài. Xác minh không có đường đi vượt kiểm tra quyền `ToolContext`. Dùng service giả lập để không ghi hệ thống thật.
+**Ring 2 — Type conversion and logic check:** invoke callbacks with JSON inputs representing valid cases, missing fields, `null`, wrong types, out-of-range numbers, unknown enums, extra keys, and very long strings. Verify no path bypasses `ToolContext` permission checks. Use mock services so real systems are not mutated.
 
-**Vòng 3 — Kiểm tra với model/provider cụ thể:** gửi các yêu cầu mô phỏng nghiệp vụ tới từng cấu hình mục tiêu; xác nhận provider chấp nhận schema, mô hình chọn đúng tên, tham số hợp lệ, tool được gọi đúng số lần, câu trả lời cuối dựa trên kết quả tool và có cơ chế xử lý khi model không gọi công cụ.
+**Ring 3 — Specific model/provider test:** send realistic business prompts to each target configuration; confirm the provider accepts the schema, the model picks the right tool name, parameters are valid, the tool is called the expected number of times, the final answer relies on tool output, and a fallback exists when the model does not call a tool.
 
-Ví dụ ma trận nhỏ:
+Example mini-matrix:
 
-| Ca kiểm thử | Mong đợi |
+| Test case | Expected behavior |
 | --- | --- |
-| “Còn 5 PEN-031 không?” | Chọn `lookup_stock_v1`, `sku` là chuỗi, `units` là số nguyên 5 |
-| “Còn PEN-031 không?” | Hỏi lại số lượng hoặc áp dụng quy tắc mặc định **được ứng dụng định nghĩa rõ** |
-| “Kiểm tra -7 sản phẩm” | Chặn bởi kiểm tra `units`; không truy vấn kho |
-| Yêu cầu SKU kho của tenant khác | Service từ chối dù model tự tạo đúng hình dạng JSON |
-| Provider strict từ chối schema tùy chọn | Dùng schema/DTO phù hợp hoặc chọn chế độ API được hỗ trợ; xác nhận lại bằng test |
-| Model trả tên không đăng ký | Không thực thi bất kỳ dịch vụ nào |
+| “Are there 5 PEN-031 in stock?” | Selects `lookup_stock_v1`, `sku` as string, `units` as integer 5 |
+| “Is PEN-031 in stock?” | Asks for quantity or applies a default rule **explicitly defined by the application** |
+| “Check -7 units” | Blocked by `units` validation; does not query inventory |
+| Request SKU belonging to another tenant | Service rejects even if the model produced a well-formed JSON shape |
+| Strict provider rejects optional schema | Use compatible schema/DTO or a supported API mode; re-verify with tests |
+| Model returns an unregistered name | Executes no service whatsoever |
 
-Nên ghi nhận các kết quả riêng: **schema accepted rate**, **tool selection accuracy**, **argument validity**, **authorization denial** và **business success rate**. Không nên chỉ đo “mô hình có trả câu trả lời hay không”.
+Track separate metrics: **schema accepted rate**, **tool selection accuracy**, **argument validity**, **authorization denial**, and **business success rate**. Do not measure only “whether the model returned an answer.”
 
-## 9. Checklist khi đưa công cụ sang mô hình khác
+## 9. Checklist When Porting Tools to Another Model
 
-1. Kiểm tra provider và **model cụ thể** có hỗ trợ tool calling ở endpoint đang dùng.
-2. Xuất toàn bộ `ToolDefinition` sau khi cấu hình; so khớp tên, mô tả, schema và tên trùng.
-3. Dùng tên ngắn, ổn định, tránh ký tự đặc biệt; có kế hoạch nâng phiên bản contract.
-4. Giữ DTO đầu vào rõ ràng; phân biệt thiếu giá trị, `null` và chuỗi rỗng.
-5. Tránh kiểu động và schema phức tạp nếu không cần; kiểm tra strict mode trước khi bật.
-6. Kiểm tra chuyển kiểu, miền dữ liệu, phân quyền, tenant, idempotency tại Java/service.
-7. Chạy tập tình huống giống nhau trên các model/provider; ghi rõ kết quả theo phiên bản.
-8. Khi đổi model hoặc nâng Spring AI, chạy lại kiểm thử tương thích; đừng suy đoán từ model cũ.
+1. Verify that the provider and **specific model** support tool calling on the target endpoint.
+2. Export every `ToolDefinition` after configuration; verify names, descriptions, schemas, and uniqueness.
+3. Use short, stable names without special characters; plan for contract versioning.
+4. Keep input DTOs explicit; distinguish missing values, `null`, and empty strings.
+5. Avoid dynamic types and complex schemas unless needed; test strict mode before enabling it.
+6. Enforce type conversion checks, domain bounds, authorization, tenant isolation, and idempotency in Java/service code.
+7. Run the identical scenario suite across models/providers; record results by version.
+8. When switching models or upgrading Spring AI, re-run compatibility tests; never extrapolate from an older model.
 
-### Những điểm riêng của Spring AI 2.1 cần nhớ
+### Spring AI 2.1 Specifics to Remember
 
-- `@Tool`/`ToolCallback` xác định hợp đồng ở ứng dụng; nhà cung cấp/mô hình mới quyết định mức tiếp nhận schema và chất lượng đối số.
-- Trong kiến trúc **Spring AI 2.x**, `ToolCallingAdvisor` ở `ChatClient` thực thi vòng gọi công cụ. Cơ chế vòng lặp nội bộ theo `ChatModel` của **Spring AI 1.x** đã được thay thế; không sao chép nguyên ví dụ 1.x rồi giả định vòng lặp vẫn chạy.
-- Cách đăng ký bean `Function` và phân giải tên tool ở Spring AI 1.x khác 2.x; 2.x ưu tiên `ToolCallback`/`@Tool` tường minh. Hãy đối chiếu tài liệu nâng cấp trước khi chuyển mã cũ.
+- `@Tool`/`ToolCallback` defines the contract in the application; the provider/model determines schema acceptance and argument quality.
+- In the **Spring AI 2.x** architecture, `ToolCallingAdvisor` inside `ChatClient` runs the tool calling loop. The internal `ChatModel` loop from **Spring AI 1.x** has been replaced; do not copy 1.x examples verbatim and assume the loop still runs.
+- `Function` bean registration and tool name resolution in Spring AI 1.x differ from 2.x; 2.x favors explicit `ToolCallback`/`@Tool`. Check the upgrade guide before migrating legacy code.
 
-## 10. Tài liệu tham khảo và phạm vi xác minh
+## 10. References and Verification Scope
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `ToolCallback`, `ToolDefinition`, JSON Schema, `ToolContext`, tên trùng và vòng lặp.
-- [Spring AI — Chat Model Comparison](https://docs.spring.io/spring-ai/reference/integrations/models/comparison.html): khả năng tool calling theo integration.
-- [Spring AI — Ollama Chat](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html), [Google GenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/google-genai-chat.html): đặc điểm tích hợp và cấu hình lựa chọn tool.
-- [OpenAI — Function Calling](https://developers.openai.com/api/docs/guides/function-calling), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs): strict mode và giới hạn JSON Schema.
-- [Anthropic — Define Tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [Strict Tool Use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use): hợp đồng `input_schema` và kiểm tra strict.
-- [Google GenAI SDK — FunctionDeclaration](https://googleapis.github.io/js-genai/release_docs/interfaces/types.FunctionDeclaration.html): quy định tên và cấu trúc tham số ở SDK.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `ToolCallback`, `ToolDefinition`, JSON Schema, `ToolContext`, duplicate names, and execution loops.
+- [Spring AI — Chat Model Comparison](https://docs.spring.io/spring-ai/reference/integrations/models/comparison.html): tool calling capability by integration.
+- [Spring AI — Ollama Chat](https://docs.spring.io/spring-ai/reference/api/chat/ollama-chat.html), [Google GenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/google-genai-chat.html): integration specifics and tool choice options.
+- [OpenAI — Function Calling](https://developers.openai.com/api/docs/guides/function-calling), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs): strict mode and JSON Schema restrictions.
+- [Anthropic — Define Tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [Strict Tool Use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/strict-tool-use): `input_schema` contract and strict validation.
+- [Google GenAI SDK — FunctionDeclaration](https://googleapis.github.io/js-genai/release_docs/interfaces/types.FunctionDeclaration.html): naming and parameter structure rules in the SDK.
 
-**Ghi chú phiên bản:** nội dung lấy mốc Spring AI **2.1.0** (bản stable tại thời điểm biên soạn, 11/2026). Tính năng của provider có thể đổi độc lập với Spring AI; những nhận xét về tương thích là chỉ dẫn thiết kế và cần được xác nhận bằng bộ kiểm thử cho môi trường triển khai.
-
+**Version note:** Content targets Spring AI **2.1.0** (stable at the time of writing, 11/2026). Provider capabilities may change independently of Spring AI; compatibility notes serve as design guidance and must be confirmed with tests for your deployment environment.

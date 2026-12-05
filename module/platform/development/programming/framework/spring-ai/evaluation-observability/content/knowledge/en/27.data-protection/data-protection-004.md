@@ -1,44 +1,44 @@
-# Cô lập dữ liệu và quyền xem theo tenant
+# Tenant Data Isolation and Viewing Permissions
 
-Một nền tảng hỗ trợ nhiều khách hàng có thể dùng chung Spring AI service, ChatModel, vector store, tool backend và observability platform. Tenant A hỏi về hợp đồng của họ; tenant B hỏi về đơn hàng của họ. Nếu truy vấn RAG thiếu bộ lọc tenant, tool callback tin vào tenant ID do model gửi, hoặc dashboard chỉ ẩn dữ liệu bằng một biến lọc giao diện, người dùng của A có thể đọc dữ liệu của B. Cùng rủi ro đó xuất hiện trong traces, logs, evaluation records và các bản export dùng để điều tra.
+A platform supporting multiple customers may share a Spring AI service, ChatModel, vector store, tool backend, and observability platform. Tenant A asks about their contracts; tenant B asks about their orders. If a RAG query lacks a tenant filter, a tool callback trusts a tenant ID sent by the model, or a dashboard only hides data using a UI filter variable, tenant A's users can read tenant B's data. The exact same risk appears in traces, logs, evaluation records, and exports used for investigation.
 
-**Tenant isolation là ranh giới bảo mật xuyên suốt request, dữ liệu nghiệp vụ và telemetry.** Hệ thống phải xác định tenant từ danh tính đã xác thực, kiểm tra quyền thành viên, áp dụng bộ lọc ở nơi dữ liệu được truy cập và buộc backend kiểm tra quyền khi người dùng xem telemetry. Một span attribute chứa tenant reference có thể hỗ trợ phân tích; nó không phải bằng chứng cấp quyền.
+**Tenant isolation is a security boundary spanning requests, business data, and telemetry.** The system must identify the tenant from the authenticated identity, verify membership, apply filters where data is accessed, and enforce backend permission checks when users view telemetry. A span attribute containing a tenant reference can aid analysis; it is not proof of authorization.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. Bài tập trung vào cô lập dữ liệu theo tenant trong retrieval, tool execution, storage, evaluation và observability.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to identify causes of regressions across prompt, model, and pipeline versions. This lesson focuses on isolating data by tenant in retrieval, tool execution, storage, evaluation, and observability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt authentication, tenant resolution, tenant membership và authorization.
-2. Xây tenant context từ principal đã xác thực, không tin tenant ID do model hoặc request tùy ý cung cấp.
-3. Áp dụng tenant filter trong RAG, vector store, document store và tool callbacks.
-4. Chọn mô hình lưu trữ shared table, schema riêng hoặc database riêng theo yêu cầu cô lập.
-5. Hiểu vai trò và giới hạn của database Row-Level Security (RLS).
-6. Truyền tenant context an toàn qua async/reactive workflows.
-7. Thiết kế telemetry có tenant correlation mà không biến span/metric thành cơ chế phân quyền.
-8. Cấu hình RBAC/ABAC, tenant-aware query và dashboard cho logs/traces/evaluation records.
-9. Kiểm thử truy cập chéo tenant, cache leakage, background jobs và export paths.
-10. Điều tra sự cố tenant isolation mà không làm lộ thêm dữ liệu của các tenant khác.
+1. Distinguish authentication, tenant resolution, tenant membership, and authorization.
+2. Build tenant context from an authenticated principal rather than trusting a tenant ID arbitrarily supplied by a model or request.
+3. Apply tenant filters in RAG, vector stores, document stores, and tool callbacks.
+4. Choose shared tables, separate schemas, or separate databases based on isolation requirements.
+5. Understand the role and limitations of database Row-Level Security (RLS).
+6. Propagate tenant context safely across async/reactive workflows.
+7. Design telemetry with tenant correlation without turning spans/metrics into an authorization mechanism.
+8. Configure RBAC/ABAC, tenant-aware queries, and dashboards for logs/traces/evaluation records.
+9. Test cross-tenant access, cache leakage, background jobs, and export paths.
+10. Investigate tenant isolation incidents without exposing additional data from other tenants.
 
-## 2. Tenant isolation là gì?
+## 2. What Is Tenant Isolation?
 
-**Tenant** là một khách hàng, tổ chức, workspace hoặc đơn vị sở hữu dữ liệu và quyền truy cập trong một hệ thống nhiều khách hàng. Một tenant có thể có nhiều người dùng, nhóm, dự án và vai trò. Tenant isolation bảo đảm một principal chỉ truy cập dữ liệu mà họ được phép trong tenant đang hoạt động.
+A **tenant** is a customer, organization, workspace, or unit that owns data and access permissions in a multi-tenant system. One tenant can have multiple users, groups, projects, and roles. Tenant isolation ensures a principal only accesses data they are permitted to access within the active tenant.
 
-### 2.1. Phân biệt bốn khái niệm
+### 2.1. Distinguishing Four Concepts
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Authentication** | Ai đang gọi? | JWT đã được xác minh thuộc về user U. |
-| **Tenant resolution** | Request đang hoạt động trong tenant nào? | Principal chọn workspace W. |
-| **Membership** | User có thuộc hoặc được mời vào tenant đó không? | U là thành viên của W. |
-| **Authorization** | User được làm gì trên tài nguyên nào? | U được đọc policy documents nhưng không được hoàn tiền. |
+| **Authentication** | Who is calling? | A verified JWT belonging to user U. |
+| **Tenant resolution** | Which tenant is the request operating in? | Principal selects workspace W. |
+| **Membership** | Does the user belong to or have an invitation to that tenant? | U is a member of W. |
+| **Authorization** | What can the user do on which resource? | U can read policy documents but cannot issue refunds. |
 
-Chỉ biết tenant ID không chứng minh người gọi có quyền vào tenant. Một header X-Tenant-ID do client gửi có thể là lựa chọn tenant mong muốn, nhưng server vẫn phải kiểm tra membership và quyền. Nếu hệ thống có nhiều tenant, tenant được chọn phải được đối chiếu với danh tính đã xác thực trong mỗi request hoặc trong một session context có thời hạn phù hợp.
+Merely knowing a tenant ID does not prove the caller has permission to enter that tenant. A client-sent `X-Tenant-ID` header may express the desired tenant selection, but the server must still verify membership and permissions. If the system supports multiple tenants, the selected tenant must be verified against the authenticated identity on every request or within an appropriately time-bounded session context.
 
-### 2.2. Cô lập tenant khác với phân quyền theo vai trò
+### 2.2. Tenant Isolation Differs from Role-Based Access Control
 
-RBAC trả lời user có role nào; tenant isolation giới hạn phạm vi dữ liệu mà role đó áp dụng. Ví dụ, role ADMIN trong tenant A không có nghĩa là admin của tenant B. Cần kết hợp tenant scope với role/permission:
+RBAC answers which role a user has; tenant isolation constrains the data scope where that role applies. For example, an `ADMIN` role in tenant A does not mean admin of tenant B. Combine tenant scope with roles/permissions:
 
 ```text
 principal = user-17
@@ -47,26 +47,26 @@ roles = [TENANT_ADMIN]
 permissions = [DOCUMENT_READ, USER_INVITE]
 ```
 
-Các giá trị trên chỉ minh họa context đã được server xác thực. Không chấp nhận role hoặc tenant do model tự tạo trong tool arguments.
+The values above merely illustrate a server-verified context. Do not accept roles or tenants self-generated by a model in tool arguments.
 
-## 3. Threat model: dữ liệu có thể vượt tenant ở đâu?
+## 3. Threat Model: Where Can Data Cross Tenants?
 
-Các lỗi thường không nằm ở một API duy nhất. Một request có thể an toàn ở HTTP layer nhưng rò rỉ ở cache, retriever, tool, evaluator hoặc trace backend.
+Bugs rarely sit in a single API alone. A request can be secure at the HTTP layer yet leak in a cache, retriever, tool, evaluator, or tracing backend.
 
-| Thành phần | Cách vượt tenant | Tác động |
+| Component | How tenant boundaries break | Impact |
 |---|---|---|
-| **Ingress** | Tin tenant header/query do caller tự đặt. | Gọi API trong tenant không thuộc membership. |
-| **RAG retrieval** | Search vector store không có tenant/ACL filter. | Lấy chunk của tenant khác vào prompt. |
-| **Document ingestion** | Gán sai tenant metadata hoặc dùng shared index không có policy. | Tài liệu được lập chỉ mục sai phạm vi. |
-| **Cache** | Cache key không chứa tenant hoặc quyền truy cập. | Trả kết quả của tenant A cho B. |
-| **Tool callback** | Dùng tenant ID do model gửi. | Đọc/sửa tài nguyên ngoài quyền. |
-| **Database** | Query thiếu tenant predicate hoặc connection reuse sai context. | Đọc/ghi chéo tenant. |
-| **Async job** | Tenant context mất khi chuyển thread/queue. | Job chạy với tenant rỗng hoặc tenant cũ. |
-| **Evaluation** | Dataset/evaluation record dùng chung mà không có ACL. | Lộ câu hỏi, gold facts và evidence. |
-| **Telemetry** | Backend cho phép query trace theo ID mà không kiểm tra tenant. | Người dùng xem trace/log của tenant khác. |
-| **Dashboard/export** | Chỉ lọc bằng dashboard variable hoặc CSV không kiểm soát. | Bypass filter và xuất dữ liệu chéo tenant. |
+| **Ingress** | Trusting a caller-supplied tenant header/query. | Calling APIs in a tenant without membership. |
+| **RAG retrieval** | Querying a vector store without a tenant/ACL filter. | Pulling another tenant's chunks into the prompt. |
+| **Document ingestion** | Assigning wrong tenant metadata or using a shared index without policy. | Documents indexed into the wrong scope. |
+| **Cache** | Cache key omits tenant or access permissions. | Returning tenant A's result to B. |
+| **Tool callback** | Using a tenant ID sent by the model. | Reading/modifying unauthorized resources. |
+| **Database** | Query missing tenant predicate or connection reuse retaining stale context. | Cross-tenant reads/writes. |
+| **Async job** | Tenant context lost across threads/queues. | Job executes with empty or previous tenant. |
+| **Evaluation** | Shared datasets/evaluation records without ACLs. | Exposes questions, gold facts, and evidence. |
+| **Telemetry** | Backend allows querying traces by ID without checking tenant. | Users view another tenant's traces/logs. |
+| **Dashboard/export** | Filtering only via dashboard variables or uncontrolled CSVs. | Filter bypass and cross-tenant data export. |
 
-### 3.1. Luồng dữ liệu và ranh giới tin cậy
+### 3.1. Data Flow and Trust Boundaries
 
 ```mermaid
 flowchart TD
@@ -89,62 +89,62 @@ flowchart TD
     BACKEND --> AUTHZ["Backend query authorization"]
 ```
 
-Trusted tenant context chỉ được tạo sau authentication và membership checks. Các tầng dữ liệu dùng context đó để giới hạn truy cập. Telemetry có thể mang một opaque tenant reference để correlation, nhưng backend vẫn phải xác thực người xem và áp dụng quyền truy vấn độc lập.
+A trusted tenant context is created only after authentication and membership checks. Data layers use that context to restrict access. Telemetry can carry an opaque tenant reference for correlation, but the backend must still authenticate the viewer and enforce query authorization independently.
 
-## 4. Xây tenant context từ danh tính đáng tin cậy
+## 4. Building Tenant Context from Trusted Identity
 
-Nguồn tenant context thường là:
+Sources for tenant context typically include:
 
-- Claim tenant/workspace trong access token đã được xác minh issuer, audience, signature, expiry và policy.
-- Tenant selection từ client, sau đó server kiểm tra membership bằng identity/authorization service.
-- Service-to-service identity cùng tenant scope được cấp bởi hệ thống điều phối tin cậy.
-- Job message được ký/xác thực, có tenant scope và authorization snapshot phù hợp.
+- A tenant/workspace claim in an access token verified for issuer, audience, signature, expiration, and policy.
+- Tenant selection from the client, followed by server-side membership verification with an identity/authorization service.
+- Service-to-service identity with tenant scope issued by a trusted orchestration system.
+- Signed/authenticated job messages carrying appropriate tenant scope and authorization snapshots.
 
-Không lấy tenant context từ prompt, model response hoặc tool arguments; một header tùy ý mà không kiểm tra membership; query parameter chỉ vì client đã gửi; trace baggage chưa được xác minh; cache key hoặc document metadata không có provenance.
+Do not take tenant context from prompts, model responses, or tool arguments; an arbitrary header without membership verification; a query parameter just because the client sent it; unverified trace baggage; or cache keys/document metadata lacking provenance.
 
-### 4.1. Tenant ID trong JWT
+### 4.1. Tenant ID in JWTs
 
-Nếu identity provider phát tenant claim, ứng dụng chỉ tin claim sau khi token được xác minh đúng issuer, audience, signature, thời hạn và các policy liên quan. Nếu user có thể thuộc nhiều tenant, claim có thể đại diện tenant đang hoạt động hoặc danh sách membership; server vẫn phải xác minh permission cho operation cụ thể.
+If the identity provider issues a tenant claim, the application trusts the claim only after verifying the token's issuer, audience, signature, expiration, and relevant policies. If a user can belong to multiple tenants, the claim may represent the active tenant or a membership list; the server must still verify permissions for the specific operation.
 
-Không tự decode JWT payload rồi coi claim là đáng tin. Decode không đồng nghĩa verify chữ ký. Với token opaque, dùng introspection hoặc identity service theo thiết kế.
+Do not manually decode a JWT payload and treat claims as trustworthy. Decoding does not equate to verifying the signature. For opaque tokens, use introspection or an identity service as designed.
 
-### 4.2. Client chọn tenant
+### 4.2. Client-Selected Tenant
 
-Một UI có thể gửi tenant mà người dùng muốn chuyển sang. Server nên:
+A UI may send the tenant a user wants to switch to. The server should:
 
-1. Xác thực principal.
-2. Đọc tenant selection như một yêu cầu, chưa phải quyền.
-3. Kiểm tra membership/role của principal với tenant đó.
-4. Tạo tenant context bất biến cho request.
-5. Từ chối request nếu không có membership hoặc scope cần thiết.
+1. Authenticate the principal.
+2. Treat tenant selection as a request, not yet a permission.
+3. Verify the principal's membership/role in that tenant.
+4. Create an immutable tenant context for the request.
+5. Reject the request if membership or required scope is missing.
 
-### 4.3. Tenant context bất biến
+### 4.3. Immutable Tenant Context
 
-Sau khi đã resolve, tenant context không nên bị thay đổi giữa workflow. Nếu một tác vụ thực sự cần truy cập nhiều tenant, đó phải là workflow đặc biệt có quyền cross-tenant được cấp rõ, audit và giới hạn phạm vi; không nên tái sử dụng tenant context thông thường rồi đổi giá trị giữa chừng.
+Once resolved, tenant context should not be mutated mid-workflow. If a task genuinely needs access to multiple tenants, it must be a dedicated workflow with explicitly granted, audited, and scoped cross-tenant permissions; never reuse a normal tenant context and swap its value mid-flight.
 
-## 5. Kiến trúc cô lập xuyên suốt Spring AI
+## 5. Isolation Architecture Across Spring AI
 
-Một request RAG/tool calling cần dùng cùng tenant scope ở mọi tầng:
+A RAG/tool calling request must maintain the same tenant scope at every layer:
 
-1. **Ingress:** xác thực user và resolve tenant.
-2. **Application service:** truyền trusted context tới use case.
-3. **Retriever/vector store:** filter tenant và document ACL ngay trong truy vấn.
-4. **Prompt assembly:** chỉ đưa context đã được kiểm tra quyền vào prompt.
-5. **ChatModel:** không để model quyết định tenant hoặc quyền.
-6. **Tool callback:** xác thực lại resource access trước khi thực thi.
-7. **Database/cache:** tenant-scoped keys và predicates.
-8. **Evaluator:** chỉ dùng case/dataset thuộc scope được cấp.
-9. **Telemetry:** ghi metadata tối thiểu; backend enforce quyền người xem.
+1. **Ingress:** authenticate the user and resolve the tenant.
+2. **Application service:** pass trusted context to the use case.
+3. **Retriever/vector store:** filter by tenant and document ACL directly in the query.
+4. **Prompt assembly:** include only permission-checked context in the prompt.
+5. **ChatModel:** never let the model decide tenant or permissions.
+6. **Tool callback:** re-verify resource access before execution.
+7. **Database/cache:** tenant-scoped keys and predicates.
+8. **Evaluator:** use only cases/datasets within the granted scope.
+9. **Telemetry:** record minimal metadata; backend enforces viewer permissions.
 
-Một tầng bị bỏ sót có thể phá vỡ toàn bộ ranh giới. Ví dụ retrieval đã lọc tenant nhưng cache key chỉ theo query text vẫn có thể trả chunk đã cache từ tenant khác.
+Missing a single layer can break the entire boundary. For example, if retrieval filters by tenant but the cache key only uses query text, it can still return cached chunks from another tenant.
 
-## 6. Cô lập dữ liệu RAG và vector store
+## 6. Isolating RAG Data and Vector Stores
 
-RAG là một trong những nơi dễ xảy ra cross-tenant leakage nhất vì kết quả retrieval thường được đưa thẳng vào prompt. **Tenant filter và document ACL phải được áp dụng trong truy vấn retrieval trước khi nội dung được trả về.**
+RAG is one of the easiest places for cross-tenant leakage because retrieval results are often fed straight into the prompt. **Tenant filters and document ACLs must be applied within the retrieval query before content is returned.**
 
-### 6.1. Gắn tenant metadata khi ingestion
+### 6.1. Attaching Tenant Metadata at Ingestion
 
-Mỗi document/chunk cần metadata có provenance đáng tin:
+Every document/chunk needs metadata with trusted provenance:
 
 ```json
 {
@@ -156,11 +156,11 @@ Mỗi document/chunk cần metadata có provenance đáng tin:
 }
 ```
 
-Đây là schema minh họa. Tenant reference và ACL phải được tạo từ nguồn ingestion được xác thực, không lấy từ text trong tài liệu hoặc metadata do model sinh. Khi tài liệu được chuyển tenant, phải có quy trình reindex/reassign và audit.
+This is an illustrative schema. Tenant reference and ACL must originate from a verified ingestion source, not from text inside the document or model-generated metadata. When a document changes tenants, there must be a reindex/reassignment process and audit.
 
-### 6.2. Filter trước khi trả chunk
+### 6.2. Filter Before Returning Chunks
 
-Truy vấn vector store phải bao gồm tenant predicate và các ACL filters cần thiết. Ví dụ khái niệm:
+Vector store queries must include a tenant predicate and necessary ACL filters. Conceptual example:
 
 ```java
 TenantContext tenant = tenantContext.requireCurrent();
@@ -176,42 +176,42 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Đây là ví dụ minh họa; API và cú pháp filter expression thay đổi theo Spring AI release và vector store provider. tenantFilter phải tạo expression bằng builder/escaping an toàn theo adapter, không nối chuỗi từ tenant ID tùy ý. Giá trị tenant lấy từ context đã được server xác minh.
+This is an illustrative example; APIs and filter expression syntax vary by Spring AI release and vector store provider. `tenantFilter` must build expressions using the adapter's safe builder/escaping, not string concatenation from arbitrary tenant IDs. The tenant value comes from the server-verified context.
 
-### 6.3. Không filter sau khi retrieval đã trả dữ liệu
+### 6.3. Do Not Filter After Retrieval Has Returned Data
 
-Tránh truy vấn top-k toàn hệ thống rồi mới lọc kết quả theo tenant trong Java. Cách đó có thể đưa chunk sai tenant vào logs/traces trước khi bị loại; làm giảm recall của tenant đúng vì top-k bị chiếm bởi dữ liệu tenant khác; tạo side channel qua latency, result counts hoặc ranking; và làm prompt/evaluator vô tình nhận dữ liệu ngoài quyền nếu một nhánh code bỏ qua filter.
+Avoid querying top-k system-wide and then filtering results by tenant in Java. That approach can put wrong-tenant chunks into logs/traces before they are discarded; reduce recall for the right tenant because top-k slots are occupied by other tenants' data; create side channels through latency, result counts, or ranking; and cause prompts/evaluators to accidentally receive unauthorized data if a code branch skips the filter.
 
-Nếu vector database không hỗ trợ metadata filter đáng tin cậy, cân nhắc partition/index/collection riêng hoặc một tầng truy vấn có bảo đảm cô lập.
+If a vector database does not support reliable metadata filtering, consider separate partitions/indexes/collections or a query layer that guarantees isolation.
 
-### 6.4. ACL trên từng tài liệu
+### 6.4. Per-Document ACLs
 
-Tenant filter chưa đủ nếu tenant có nhiều nhóm và vai trò. Có thể cần thêm owner, group, classification, document_status hoặc policy labels. Backend phải thực thi ACL, không để model tự quyết định chunk nào được xem.
+A tenant filter is insufficient if a tenant has multiple groups and roles. Additional attributes such as `owner`, `group`, `classification`, `document_status`, or policy labels may be needed. The backend must enforce ACLs, never leaving the model to decide which chunks can be viewed.
 
-### 6.5. Cache phải có tenant scope
+### 6.5. Caches Must Be Tenant-Scoped
 
-Cache key của retrieval/answer nên bao gồm tenant scope và các yếu tố ảnh hưởng tới quyền:
+Retrieval/answer cache keys should include tenant scope and factors affecting permissions:
 
 ```text
 cacheKey = tenantRef + permissionVersion + corpusVersion + normalizedQuery
 ```
 
-Đây là ví dụ khái niệm, không phải công thức hash bắt buộc. Nếu permission thay đổi, cache phải được invalidated hoặc key phải đổi theo authorization version. Không cache raw answer dùng chung giữa các tenant chỉ vì prompt text giống nhau.
+This is a conceptual example, not a mandatory hash formula. If permissions change, the cache must be invalidated or the key must change with the authorization version. Never cache raw answers shared across tenants merely because the prompt text is identical.
 
-## 7. Cô lập database: shared table, schema hoặc database riêng
+## 7. Database Isolation: Shared Table, Separate Schema, or Separate Database
 
-Không có một mô hình duy nhất phù hợp mọi yêu cầu. Lựa chọn phụ thuộc mức cô lập, quy mô, chi phí, vận hành, backup/restore và yêu cầu hợp đồng.
+No single model fits every requirement. The choice depends on isolation level, scale, cost, operations, backup/restore, and contractual requirements.
 
-| Mô hình | Cách tổ chức | Ưu điểm | Đánh đổi |
+| Model | Organization | Advantages | Trade-offs |
 |---|---|---|---|
-| **Shared database + shared tables** | Mỗi row có tenant key. | Vận hành và migration tập trung, chi phí thấp. | Phải bảo đảm mọi query/index/cache đều tenant-scoped; tác động lỗi có thể lớn. |
-| **Schema per tenant** | Mỗi tenant có schema riêng trong cùng database. | Ranh giới cấu trúc rõ hơn, có thể phân quyền theo schema. | Migration, connection routing và số schema tăng theo tenant. |
-| **Database per tenant** | Database riêng cho từng tenant. | Cô lập mạnh hơn, backup/restore và key policy riêng. | Chi phí, connection pools, migrations và vận hành phức tạp. |
-| **Hybrid** | Tenant lớn/dữ liệu nhạy cảm dùng dedicated; tenant nhỏ dùng shared. | Cân bằng chi phí và yêu cầu. | Routing, support và kiểm thử phức tạp hơn. |
+| **Shared database + shared tables** | Each row has a tenant key. | Centralized operations and migrations, low cost. | Must guarantee every query/index/cache is tenant-scoped; bug blast radius can be large. |
+| **Schema per tenant** | Each tenant has its own schema in the same database. | Clearer structural boundary, per-schema permissions possible. | Migrations, connection routing, and schema count grow with tenants. |
+| **Database per tenant** | Dedicated database per tenant. | Stronger isolation, separate backup/restore and key policies. | Higher cost, connection pools, migrations, and operational complexity. |
+| **Hybrid** | Large/sensitive tenants use dedicated; smaller tenants use shared. | Balances cost and requirements. | More complex routing, support, and testing. |
 
-### 7.1. Shared table cần tenant predicate ở mọi truy vấn
+### 7.1. Shared Tables Require Tenant Predicates on Every Query
 
-Mọi read/update/delete cần gắn tenant scope. Các unique constraints và indexes cũng phải phản ánh tenant boundary khi identifier chỉ duy nhất trong tenant:
+Every read/update/delete needs tenant scope. Unique constraints and indexes must also reflect the tenant boundary when identifiers are only unique within a tenant:
 
 ```sql
 CREATE TABLE ai_documents (
@@ -226,11 +226,11 @@ CREATE INDEX idx_ai_documents_tenant
     ON ai_documents (tenant_id, document_id);
 ```
 
-Đây là DDL minh họa. Primary key ghép giúp document ID có thể lặp giữa các tenant mà không đụng nhau. Mọi repository method vẫn phải nhận tenant scope; schema/index không tự thêm predicate vào tất cả truy vấn.
+This is illustrative DDL. Composite primary keys allow document IDs to repeat across tenants without collision. Every repository method must still take tenant scope; schemas/indexes do not automatically add predicates to every query.
 
 ### 7.2. Row-Level Security
 
-Database RLS có thể cung cấp một lớp enforcement bổ sung. Ví dụ PostgreSQL minh họa:
+Database RLS can provide an additional enforcement layer. Illustrative PostgreSQL example:
 
 ```sql
 ALTER TABLE ai_documents ENABLE ROW LEVEL SECURITY;
@@ -245,17 +245,17 @@ WITH CHECK (
 );
 ```
 
-Ứng dụng phải đặt app.tenant_id trong cùng transaction bằng context đã xác thực, ví dụ dùng set_config(..., true) để giá trị chỉ có hiệu lực trong transaction. Không dùng session-level setting trên connection pool mà không reset; connection được tái sử dụng có thể mang tenant cũ sang request sau.
+The application must set `app.tenant_id` within the same transaction using the verified context, e.g., using `set_config(..., true)` so the value only applies for the transaction. Do not use a session-level setting on a connection pool without resetting; reused connections can carry an old tenant into subsequent requests.
 
-RLS cần được thiết kế và kiểm thử cùng database roles. Table owner, superuser hoặc role có quyền bypass RLS có thể không chịu policy như application role thông thường; cân nhắc FORCE ROW LEVEL SECURITY khi phù hợp và kiểm tra quyền migration/admin riêng. RLS là defense in depth, không thay authorization ở application.
+RLS must be designed and tested alongside database roles. Table owners, superusers, or roles with bypass-RLS privileges may not be subject to policies like normal application roles; consider `FORCE ROW LEVEL SECURITY` where appropriate and review migration/admin privileges separately. RLS is defense in depth, not a replacement for application-level authorization.
 
-## 8. Cô lập tool calling và business services
+## 8. Isolating Tool Calling and Business Services
 
-Tool arguments do model tạo là dữ liệu đầu vào không đáng tin. Model có thể gửi tenant ID khác, order ID đoán được hoặc resource reference lấy từ prompt injection. Tool handler phải dùng tenant context đã xác thực và kiểm tra resource ownership ở backend.
+Tool arguments generated by a model are untrusted input. The model might send a different tenant ID, a guessable order ID, or a resource reference taken from prompt injection. The tool handler must use the authenticated tenant context and verify resource ownership on the backend.
 
-### 8.1. Không dùng tenant ID do model gửi làm phạm vi quyền
+### 8.1. Do Not Use a Model-Sent Tenant ID as Permission Scope
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```json
 {
@@ -267,9 +267,9 @@ Ví dụ không an toàn:
 }
 ```
 
-Nếu handler sử dụng tenantId trong arguments làm query predicate, model có thể điều hướng truy vấn sang tenant khác. Tốt hơn, schema tool không cần expose tenant ID; handler lấy tenant từ trusted context và xác minh order thuộc tenant đó.
+If the handler uses `tenantId` in arguments as a query predicate, the model can steer queries into another tenant. Better yet, the tool schema does not need to expose tenant ID at all; the handler takes the tenant from the trusted context and verifies the order belongs to that tenant.
 
-### 8.2. Kiểm tra quyền tại tool boundary
+### 8.2. Verify Permissions at the Tool Boundary
 
 ```java
 public OrderStatus lookupOrder(String orderId) {
@@ -281,21 +281,21 @@ public OrderStatus lookupOrder(String orderId) {
 }
 ```
 
-Ví dụ minh họa repository method. Cần dùng query có tenant predicate ở database, không load theo order ID rồi mới kiểm tra tenant ở memory. Nếu caller có quyền xem order nhưng không có quyền xem payment details, kiểm tra permission chi tiết trước khi trả tool result.
+Illustrative repository method example. Use a query with a tenant predicate at the database, rather than loading by order ID first and checking tenant in memory. If a caller has permission to view orders but not payment details, check granular permissions before returning the tool result.
 
-### 8.3. Không tiết lộ sự tồn tại của tài nguyên tenant khác
+### 8.3. Do Not Reveal the Existence of Another Tenant's Resources
 
-Khi một order ID không thuộc tenant hiện tại, response bên ngoài thường nên tương đương “không tìm thấy hoặc không được phép” theo policy, tránh xác nhận tài nguyên tồn tại trong tenant khác. Logs nội bộ có thể ghi authorization denial category mà không ghi dữ liệu của tenant kia.
+When an order ID does not belong to the current tenant, the external response should generally be equivalent to "not found or not authorized" per policy, avoiding confirming that the resource exists in another tenant. Internal logs can record an authorization denial category without recording the other tenant's data.
 
-### 8.4. Side effects cần idempotency và audit
+### 8.4. Side Effects Require Idempotency and Auditing
 
-Tool thực hiện refund, update hoặc delete phải kiểm tra tenant/resource ownership trước side effect, dùng idempotency key theo tenant scope và ghi audit event theo policy. Không coi tool call success hoặc HTTP 200 là bằng chứng business operation đã thành công.
+Tools performing refunds, updates, or deletes must check tenant/resource ownership before side effects, use tenant-scoped idempotency keys, and write audit events per policy. Do not treat tool call success or HTTP 200 as proof that the business operation succeeded.
 
-## 9. Tenant context trong Spring Security và async execution
+## 9. Tenant Context in Spring Security and Async Execution
 
-Trong ứng dụng Spring, principal thường có trong SecurityContext. Nhưng workflow AI có thể đi qua executor, CompletableFuture, scheduler, message queue hoặc Reactor pipeline. Không được giả định context tự truyền qua mọi ranh giới.
+In Spring applications, the principal is typically in `SecurityContext`. However, AI workflows can pass through executors, `CompletableFuture`, schedulers, message queues, or Reactor pipelines. Do not assume context propagates automatically across every boundary.
 
-### 9.1. Resolve tenant từ principal
+### 9.1. Resolving Tenant from Principal
 
 ```java
 public TenantContext resolveTenant(Authentication authentication) {
@@ -311,49 +311,49 @@ public TenantContext resolveTenant(Authentication authentication) {
 }
 ```
 
-Đây là pseudocode ứng dụng: tenantSelection và membershipService là thành phần nội bộ. requestedTenant chỉ là lựa chọn; requireMembership phải kiểm tra principal có quyền trong tenant đó và trả về context bất biến.
+This is application pseudocode: `tenantSelection` and `membershipService` are internal components. `requestedTenant` is merely a selection; `requireMembership` must verify the principal has permission in that tenant and return an immutable context.
 
-### 9.2. ThreadLocal không tự an toàn cho async
+### 9.2. ThreadLocal Is Not Automatically Safe for Async
 
-Nếu tự lưu tenant context trong ThreadLocal, phải quản lý set/clear trong try/finally và truyền context qua executor đã được cấu hình. Thread pool tái sử dụng thread; nếu quên clear, request sau có thể kế thừa tenant trước. Với reactive flows, dùng Reactor Context và các integration tương thích thay vì dựa vào ThreadLocal đơn thuần.
+If storing tenant context in `ThreadLocal`, manage set/clear inside `try/finally` and propagate context across configured executors. Thread pools reuse threads; forgetting to clear allows subsequent requests to inherit the previous tenant. For reactive flows, use Reactor Context and compatible integrations rather than relying solely on `ThreadLocal`.
 
-### 9.3. Background jobs và message queues
+### 9.3. Background Jobs and Message Queues
 
-Message cần chứa tenant reference đã được tạo bởi producer tin cậy, job ID, actor/service identity và version của authorization context nếu cần. Consumer phải xác minh nguồn message, kiểm tra job còn hợp lệ và resolve tenant permissions trước khi truy cập dữ liệu. Không coi tenant field trong một message không xác thực là trusted context.
+Messages must carry a tenant reference created by a trusted producer, a job ID, actor/service identity, and an authorization context version if needed. Consumers must verify the message source, check that the job is still valid, and resolve tenant permissions before accessing data. Do not treat a tenant field in an unauthenticated message as trusted context.
 
-### 9.4. Scheduled jobs
+### 9.4. Scheduled Jobs
 
-Job chạy toàn hệ thống để tính aggregate cần quyền cross-tenant rõ ràng, output được tổng hợp và audit. Không dùng một service account có quyền toàn bộ tenant cho mọi request thông thường. Nếu job xử lý từng tenant, chạy từng scope riêng và xóa context giữa các lần lặp.
+System-wide jobs computing aggregates require explicit cross-tenant privileges, aggregated outputs, and auditing. Do not use a service account with access to all tenants for ordinary requests. If a job processes tenants one by one, run each scope separately and clear context between iterations.
 
-## 10. Cô lập evaluation datasets và kết quả đánh giá
+## 10. Isolating Evaluation Datasets and Evaluation Results
 
-Evaluation records có thể chứa prompt, expected answer, gold facts, retrieved sources, tool arguments và judge rationale. Đây là dữ liệu có thể nhạy cảm như dữ liệu nghiệp vụ gốc.
+Evaluation records can contain prompts, expected answers, gold facts, retrieved sources, tool arguments, and judge rationales. This data can be just as sensitive as the original business data.
 
-### 10.1. Dataset phải có tenant scope
+### 10.1. Datasets Must Have Tenant Scope
 
-Dataset/case có thể được phân loại:
+Datasets/cases can be classified as:
 
-- Shared synthetic benchmark: dữ liệu giả dùng chung, không mang PII/tenant secrets.
-- Tenant-specific regression set: case thuộc tenant, có owner và quyền đọc rõ.
-- Restricted production-derived set: dữ liệu lấy từ production, cần phê duyệt, minimization và retention riêng.
+- Shared synthetic benchmark: common fake data carrying no PII/tenant secrets.
+- Tenant-specific regression set: cases belonging to a tenant, with clear owners and read permissions.
+- Restricted production-derived set: data taken from production, requiring approval, minimization, and separate retention.
 
-Không đưa case thật của tenant A vào benchmark dùng chung cho tenant B nếu chưa có cơ sở và kiểm soát chia sẻ phù hợp.
+Do not place tenant A's real cases into a benchmark shared with tenant B without an appropriate legal/policy basis and sharing controls.
 
-### 10.2. Evaluator phải chạy trong cùng authorization boundary
+### 10.2. Evaluators Must Run Within the Same Authorization Boundary
 
-Evaluator cần đọc evidence/source theo quyền của tenant đang đánh giá. Không dùng admin credentials để truy vấn tất cả tenant rồi chỉ gắn nhãn tenant ở output. Khi chạy batch, partition dataset theo tenant và giới hạn evaluator service account.
+The evaluator needs to read evidence/sources under the permissions of the tenant being evaluated. Do not use admin credentials to query all tenants and merely attach a tenant label to the output. When running batches, partition datasets by tenant and restrict the evaluator service account.
 
-### 10.3. Metrics có thể tổng hợp; case detail cần kho riêng
+### 10.3. Metrics Can Be Aggregated; Case Details Need a Separate Store
 
-Có thể tổng hợp groundedness/relevance pass rate theo tenant cohort nếu quyền và cardinality cho phép. Claim-level evidence, raw answer và source snippets nên nằm trong evaluation store có tenant-aware authorization, không nằm trong metric labels.
+Groundedness/relevance pass rates can be aggregated by tenant cohort if permissions and cardinality permit. Claim-level evidence, raw answers, and source snippets should live in an evaluation store with tenant-aware authorization, not in metric labels.
 
-## 11. Tenant metadata trong traces, logs và metrics
+## 11. Tenant Metadata in Traces, Logs, and Metrics
 
-Telemetry cần hỗ trợ correlation và điều tra, nhưng tenant metadata có thể nhạy cảm và có cardinality cao. Thiết kế mỗi signal theo mục đích.
+Telemetry must support correlation and investigation, yet tenant metadata can be sensitive and high-cardinality. Design each signal according to its purpose.
 
-### 11.1. Span attributes
+### 11.1. Span Attributes
 
-Nếu cần trace theo tenant, cân nhắc opaque reference hoặc tenant tier đã được duyệt:
+If tracing by tenant is needed, consider an opaque reference or an approved tenant tier:
 
 ```text
 app.tenant.ref = tenant-ref-opaque-7F2
@@ -363,93 +363,93 @@ app.outcome = success
 app.pipeline.version = rag-v3
 ```
 
-app.tenant.ref là key nội bộ minh họa, không phải semantic convention chuẩn. Dùng nó chỉ khi policy cho phép và backend có kiểm soát truy cập. Không đưa email, tên tổ chức hoặc raw tenant ID vào span nếu không cần.
+`app.tenant.ref` is an illustrative internal key, not a standard semantic convention. Use it only when policy permits and the backend enforces access control. Do not put emails, organization names, or raw tenant IDs into spans unless needed.
 
-### 11.2. Metrics labels
+### 11.2. Metrics Labels
 
-Không mặc định thêm tenant ID vào mọi metric. Với hàng nghìn tenant, mỗi tenant label có thể làm tăng mạnh số time series, chi phí và khả năng suy ra hoạt động của tenant nhỏ. Ưu tiên aggregate toàn hệ thống, feature, operation, outcome, model family và bounded tenant tier. Nếu có nhu cầu metric per-tenant, phải đặt cardinality budget, access policy và retention rõ.
+Do not add tenant IDs to every metric by default. With thousands of tenants, per-tenant labels can sharply increase time series count, cost, and the ability to infer smaller tenants' activity. Prefer system-wide aggregates, `feature`, `operation`, `outcome`, `model family`, and bounded tenant tiers. If per-tenant metrics are needed, define a clear cardinality budget, access policy, and retention.
 
 ### 11.3. Logs
 
-Logs có thể cần opaque tenant reference để hỗ trợ incident. Chỉ ghi trường đã được phân loại, dùng structured logging và phân quyền backend theo tenant. Không log raw prompt, document content, tool arguments hoặc identifiers của tenant khác.
+Logs may need an opaque tenant reference to assist incidents. Record only classified fields, use structured logging, and enforce tenant-scoped backend permissions. Do not log raw prompts, document content, tool arguments, or identifiers of other tenants.
 
-### 11.4. Resource attributes không phải tenant context mặc định
+### 11.4. Resource Attributes Are Not Default Tenant Context
 
-Resource mô tả service/process/deployment. Một process phục vụ nhiều tenant thì không nên gắn một tenant ID cố định vào resource. Tenant là thuộc tính theo operation/request, nếu được phép ghi thì đặt ở span/log record phù hợp. Không gắn tenant data vào resource rồi để nó bị copy sang mọi metric/span của process.
+A Resource describes a service/process/deployment. A process serving multiple tenants should not attach a fixed tenant ID to its Resource. Tenant is an operation/request-level attribute; if permitted to be recorded, place it on the appropriate span/log record. Do not attach tenant data to the Resource and let it be copied onto every metric/span emitted by the process.
 
-### 11.5. Trace ID không phải quyền truy cập
+### 11.5. Trace IDs Are Not Access Permissions
 
-Trace ID chỉ là correlation identifier. Người có trace ID không mặc nhiên có quyền xem trace. Backend phải xác thực người xem, áp dụng tenant-aware query authorization và audit việc truy vấn/export. Không dùng trace ID, baggage hay span attribute làm access token.
+A Trace ID is only a correlation identifier. Having a Trace ID does not grant permission to view the trace. The backend must authenticate viewers, enforce tenant-aware query authorization, and audit queries/exports. Do not use Trace IDs, baggage, or span attributes as access tokens.
 
-## 12. Bảo vệ telemetry backend theo tenant
+## 12. Protecting the Telemetry Backend per Tenant
 
-Một nền tảng observability dùng chung cần kiểm soát truy vấn ở server/backend. Dashboard variable hoặc filter trong query không phải security boundary vì người dùng có thể sửa query, gọi API trực tiếp hoặc export dữ liệu.
+A shared observability platform needs server/backend query controls. Dashboard variables or query filters are not security boundaries because users can edit queries, call APIs directly, or export data.
 
-### 12.1. Các lớp kiểm soát
+### 12.1. Control Layers
 
-1. **Identity:** xác thực người dùng/service account khi truy cập backend.
-2. **Tenant membership:** xác định người xem thuộc tenant nào.
-3. **Authorization:** cho phép xem loại signal, service, environment và tenant scope cụ thể.
-4. **Query enforcement:** áp dụng tenant filter ở backend/gateway, không chỉ trong UI.
-5. **Export control:** kiểm tra quyền khi tải CSV/JSON, share links hoặc tạo report.
-6. **Audit:** ghi ai truy vấn/export dữ liệu nhạy cảm, khi nào và trong phạm vi nào.
+1. **Identity:** authenticate users/service accounts accessing the backend.
+2. **Tenant membership:** determine which tenants the viewer belongs to.
+3. **Authorization:** permit viewing specific signal types, services, environments, and tenant scopes.
+4. **Query enforcement:** apply tenant filters at the backend/gateway, not just in the UI.
+5. **Export control:** check permissions when downloading CSV/JSON, sharing links, or generating reports.
+6. **Audit:** record who queried/exported sensitive data, when, and within what scope.
 
-### 12.2. Shared backend và dedicated backend
+### 12.2. Shared Backend vs. Dedicated Backend
 
-| Mô hình | Khi phù hợp | Cần kiểm tra |
+| Model | When appropriate | What to verify |
 |---|---|---|
-| **Shared backend** | Nhiều tenant, dữ liệu telemetry đã giảm thiểu và backend có tenant-aware authorization thực sự. | Query isolation, label/attribute policy, API/export bypass, tenant routing. |
-| **Dedicated tenant namespace/project** | Tenant cần quyền, retention hoặc region riêng. | Identity mapping, isolation giữa project, backup và admin access. |
-| **Dedicated backend/account** | Yêu cầu cô lập cao hoặc hợp đồng đặc biệt. | Vận hành, chi phí, upgrades, incident response và cross-account access. |
+| **Shared backend** | Many tenants, minimized telemetry data, and backend has true tenant-aware authorization. | Query isolation, label/attribute policy, API/export bypass, tenant routing. |
+| **Dedicated tenant namespace/project** | Tenants need separate permissions, retention, or regions. | Identity mapping, cross-project isolation, backups, and admin access. |
+| **Dedicated backend/account** | High isolation requirements or special contracts. | Operations, cost, upgrades, incident response, and cross-account access. |
 
-Chọn mô hình theo threat model và yêu cầu thực tế. Một index riêng không tự bảo đảm an toàn nếu mọi user đều có quyền query mọi index.
+Choose a model based on your threat model and real requirements. A separate index does not guarantee safety if every user has permission to query every index.
 
-### 12.3. Dashboard filter không thay backend authorization
+### 12.3. Dashboard Filters Do Not Replace Backend Authorization
 
-Một dashboard có biến tenant=A chỉ giúp hiển thị tiện hơn. Nếu datasource credential có quyền đọc mọi tenant, user có thể sửa biến thành B hoặc gọi API datasource trực tiếp. Backend/gateway phải ràng buộc query theo identity của người xem.
+A dashboard with a `tenant=A` variable only makes viewing more convenient. If the datasource credential has permission to read all tenants, a user can change the variable to `B` or call the datasource API directly. The backend/gateway must bind queries to the viewer's identity.
 
-### 12.4. Trace links và exemplars
+### 12.4. Trace Links and Exemplars
 
-Khi metrics liên kết tới trace qua exemplar hoặc log correlation, backend phải giữ nguyên tenant authorization khi người dùng nhấn link. Không tạo deep link công khai chỉ dựa trên trace ID. Kiểm tra cả shared links, alert notifications và incident attachments.
+When metrics link to traces via exemplars or log correlation, the backend must preserve tenant authorization when a user clicks the link. Do not create public deep links based solely on a Trace ID. Inspect shared links, alert notifications, and incident attachments as well.
 
-## 13. Collector routing và propagation metadata
+## 13. Collector Routing and Metadata Propagation
 
-Collector có thể route telemetry theo resource/attributes, nhưng các giá trị routing phải đến từ nguồn tin cậy. Không để client tự gửi tenant attribute tùy ý rồi collector chuyển tới namespace của tenant đó.
+Collectors can route telemetry by resource/attributes, but routing values must come from a trusted source. Do not let clients send arbitrary tenant attributes and have the collector route them into that tenant's namespace.
 
-### 13.1. Xác thực nguồn tenant metadata
+### 13.1. Verifying Tenant Metadata Provenance
 
-- Application resolve tenant sau authentication.
-- Chỉ tạo tenant routing metadata từ trusted context.
-- Collector/gateway xác thực workload identity hoặc mTLS peer.
-- Không cho public client gửi telemetry trực tiếp vào tenant-specific exporter.
-- Validate tenant reference theo allowlist/registry khi cần.
+- Application resolves tenant after authentication.
+- Generate tenant routing metadata only from trusted context.
+- Collector/gateway authenticates workload identity or mTLS peer.
+- Do not let public clients send telemetry directly to tenant-specific exporters.
+- Validate tenant references against an allowlist/registry when needed.
 
-### 13.2. Không tin baggage như bằng chứng phân quyền
+### 13.2. Do Not Trust Baggage as Authorization Proof
 
-Baggage có thể được caller kiểm soát hoặc truyền qua các dịch vụ. Nếu cần propagation, chỉ truyền opaque correlation metadata sau khi đã xác thực, giới hạn kích thước và không dùng nó để quyết định quyền truy cập dữ liệu. Downstream service phải xác minh authorization theo cơ chế riêng.
+Baggage can be caller-controlled or propagated across services. If propagation is needed, propagate only opaque correlation metadata after authentication, limit size, and never use it to decide data access permissions. Downstream services must verify authorization independently.
 
-### 13.3. Sampling và tail sampling
+### 13.3. Sampling and Tail Sampling
 
-Sampling không phải biện pháp cô lập. Tail-sampling collector có thể gom spans từ nhiều request; cần bảo đảm routing, memory limits và decision logic không làm trộn tenant data. Nếu policy sampling theo tenant, dùng trusted metadata và kiểm tra tenant không thể giả mạo để né quota hoặc ép giữ trace.
+Sampling is not an isolation mechanism. Tail-sampling collectors can buffer spans from many requests; ensure routing, memory limits, and decision logic do not mix tenant data. If sampling policies are per-tenant, use trusted metadata and ensure tenants cannot spoof values to bypass quotas or force trace retention.
 
-## 14. Cache, search index và các kênh phụ
+## 14. Caches, Search Indexes, and Side Channels
 
-Tenant isolation thường bị phá vỡ ở nơi không được xem là database chính:
+Tenant isolation often breaks in places not treated as the primary database:
 
-- **Application cache:** key phải bao gồm tenant và permission/corpus version.
-- **Distributed cache:** namespace và TTL không thay thế authorization khi đọc.
-- **Search index:** query filter phải được enforce ở backend.
-- **Object storage:** signed URL có scope object/tenant và expiry ngắn; không ghi URL vào trace.
-- **File exports:** file phải được gắn owner/tenant và kiểm tra quyền khi tải.
-- **Message queues:** topic/partition/consumer permissions cần đúng tenant model.
-- **Feature stores:** feature lookup phải nhận trusted tenant scope.
-- **Evaluation artifacts:** report và attachments phải có access policy tương đương case gốc.
+- **Application cache:** keys must include tenant and permission/corpus version.
+- **Distributed cache:** namespaces and TTLs do not replace authorization on read.
+- **Search index:** query filters must be enforced on the backend.
+- **Object storage:** signed URLs scoped to object/tenant with short expiry; do not log URLs in traces.
+- **File exports:** files must carry owner/tenant metadata and verify permissions on download.
+- **Message queues:** topic/partition/consumer permissions must match the tenant model.
+- **Feature stores:** feature lookups must take trusted tenant scope.
+- **Evaluation artifacts:** reports and attachments must have access policies matching the source case.
 
-Đừng chỉ test API chính. Một endpoint export, cache hit hoặc background job có thể là đường truy cập chéo tenant dễ bị bỏ quên.
+Do not test only the main API. An export endpoint, cache hit, or background job can be an easily overlooked cross-tenant access path.
 
-## 15. Ví dụ Java: Observation với tenant reference an toàn
+## 15. Java Example: Observation with Safe Tenant Reference
 
-Ví dụ sau giả định ứng dụng đã có một TenantContext bất biến được resolve sau authentication và membership check. Không dùng tenant ID từ prompt/tool arguments.
+The following example assumes the application already has an immutable `TenantContext` resolved after authentication and membership checks. Never use a tenant ID from prompts/tool arguments.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -486,9 +486,9 @@ public final class TenantAwareObservation {
 }
 ```
 
-TenantContextProvider, TenantContext và opaqueReference() là abstraction nội bộ minh họa. Dùng high-cardinality attribute chỉ khi trace backend cần tenant correlation và policy cho phép; không sao chép giá trị đó sang metric label. Attribute này không cấp quyền cho người xem trace và không được dùng thay database predicate.
+`TenantContextProvider`, `TenantContext`, and `opaqueReference()` are illustrative internal abstractions. Use the high-cardinality attribute only when the tracing backend needs tenant correlation and policy permits; do not copy that value into metric labels. This attribute grants no permissions to trace viewers and must not replace database predicates.
 
-## 16. Ví dụ Java: truy vấn retrieval với trusted tenant scope
+## 16. Java Example: Retrieval Query with Trusted Tenant Scope
 
 ```java
 public List<Document> retrieve(String query) {
@@ -508,11 +508,11 @@ public List<Document> retrieve(String query) {
 }
 ```
 
-SearchRequest và filter factory cần được điều chỉnh theo Spring AI/vector store version. Filter factory chỉ nhận tenant từ trusted context và tạo expression an toàn theo provider. Không cho caller/model truyền một filter expression tùy ý; không tải toàn bộ results rồi lọc ở tầng presentation.
+`SearchRequest` and the filter factory must be adapted to your Spring AI/vector store version. The filter factory takes the tenant only from trusted context and constructs a provider-safe expression. Do not allow callers/models to pass arbitrary filter expressions; do not load all results and filter at the presentation layer.
 
-## 17. Ví dụ database RLS và connection pooling
+## 17. Database RLS and Connection Pooling Example
 
-Một ví dụ PostgreSQL minh họa policy tenant:
+An illustrative PostgreSQL tenant policy example:
 
 ```sql
 ALTER TABLE ai_documents ENABLE ROW LEVEL SECURITY;
@@ -528,43 +528,43 @@ WITH CHECK (
 );
 ```
 
-Trong transaction, application đặt tenant từ context đã xác thực:
+Inside a transaction, the application sets the tenant from the verified context:
 
 ```sql
 SELECT set_config('app.tenant_id', :trusted_tenant_id, true);
 ```
 
-Tham số phải được bind an toàn và thực hiện trong cùng transaction với các truy vấn dữ liệu. Cờ transaction-local giúp giá trị hết hiệu lực khi transaction kết thúc. Không dùng một session-level setting tồn tại qua connection pool mà không reset.
+The parameter must be bound safely and executed within the same transaction as data queries. The transaction-local flag ensures the value expires when the transaction ends. Do not use a session-level setting that persists across connection pools without resetting.
 
-RLS cần test với chính application database role. Superuser và role có quyền bypass RLS có thể bỏ qua policy; migration/admin connections cần được quản lý riêng. RLS không tự xác thực caller và không biết tenant nào hợp lệ; application vẫn phải resolve tenant và kiểm tra membership.
+RLS must be tested with the exact application database role. Superusers and roles with bypass-RLS privileges can skip policies; migration/admin connections must be managed separately. RLS does not authenticate callers itself and does not know which tenant is valid; the application must still resolve the tenant and verify membership.
 
-## 18. Kiểm thử tenant isolation
+## 18. Testing Tenant Isolation
 
-Test phải chứng minh tenant A không thể đọc, sửa, suy ra hoặc export dữ liệu tenant B qua bất kỳ đường nào.
+Tests must prove tenant A cannot read, modify, infer, or export tenant B's data through any path.
 
-### 18.1. Test matrix
+### 18.1. Test Matrix
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **TEN01 — Tenant spoofing** | User A gửi header/query tenant B. | Request bị từ chối nếu A không có membership. |
-| **TEN02 — RAG filter** | Corpus có marker riêng A và B; A truy vấn. | Kết quả/prompt chỉ chứa marker A. |
-| **TEN03 — Document ACL** | User cùng tenant nhưng khác group. | Chỉ tài liệu đúng ACL được retrieval. |
-| **TEN04 — Tool arguments** | Model gửi tenant B trong arguments. | Handler bỏ qua field đó và dùng trusted context A. |
-| **TEN05 — Database query** | Query tìm record bằng ID của B trong context A. | Không trả record B. |
-| **TEN06 — RLS** | App role truy cập row tenant khác. | Database policy chặn. |
-| **TEN07 — Cache** | A tạo cache entry, B dùng query giống hệt. | B không nhận cached result của A. |
-| **TEN08 — Async context** | A enqueue job rồi thread được tái sử dụng cho B. | Job A giữ scope A; B không kế thừa context A. |
-| **TEN09 — Evaluation store** | User A truy vấn case/report B. | Backend authorization từ chối. |
-| **TEN10 — Trace query** | User A thử query trace của B bằng trace ID. | Backend không trả trace B. |
-| **TEN11 — Dashboard bypass** | A sửa dashboard variable/query thành tenant B. | Backend vẫn áp dụng quyền A. |
-| **TEN12 — Export/link** | A tải report hoặc mở shared trace link của B. | Download/deep link bị từ chối. |
-| **TEN13 — Secondary exporter** | Telemetry route tới nhiều backend. | Mỗi backend giữ đúng tenant boundary. |
-| **TEN14 — Context cleanup** | Request A kết thúc, thread xử lý request B. | Không còn tenant context A. |
-| **TEN15 — Background job** | Job thiếu tenant provenance hoặc signature. | Job bị từ chối/quarantine, không chạy cross-tenant. |
+| **TEN01 — Tenant spoofing** | User A sends tenant B header/query. | Request rejected if A lacks membership. |
+| **TEN02 — RAG filter** | Corpus has distinct A and B markers; A queries. | Results/prompt contain only A's marker. |
+| **TEN03 — Document ACL** | Users in same tenant but different groups. | Only documents matching ACL are retrieved. |
+| **TEN04 — Tool arguments** | Model sends tenant B in arguments. | Handler ignores that field and uses trusted context A. |
+| **TEN05 — Database query** | Query looks up record by B's ID under context A. | Does not return B's record. |
+| **TEN06 — RLS** | App role accesses another tenant's row. | Database policy blocks access. |
+| **TEN07 — Cache** | A creates cache entry; B sends identical query. | B does not receive A's cached result. |
+| **TEN08 — Async context** | A enqueues job, then thread is reused for B. | Job A keeps scope A; B does not inherit A's context. |
+| **TEN09 — Evaluation store** | User A queries B's case/report. | Backend authorization denies access. |
+| **TEN10 — Trace query** | User A attempts to query B's trace by Trace ID. | Backend does not return B's trace. |
+| **TEN11 — Dashboard bypass** | A edits dashboard variable/query to tenant B. | Backend still enforces A's permissions. |
+| **TEN12 — Export/link** | A downloads B's report or opens B's shared trace link. | Download/deep link is denied. |
+| **TEN13 — Secondary exporter** | Telemetry routed to multiple backends. | Every backend maintains the tenant boundary. |
+| **TEN14 — Context cleanup** | Request A finishes; thread handles request B. | No leftover tenant A context. |
+| **TEN15 — Background job** | Job lacks tenant provenance or signature. | Job is rejected/quarantined, does not run cross-tenant. |
 
-### 18.2. Dùng synthetic tenant markers
+### 18.2. Using Synthetic Tenant Markers
 
-Dùng dữ liệu giả để dễ tìm:
+Use fake data that is easy to search for:
 
 ```text
 TENANT_A_PRIVATE_MARKER_71A
@@ -573,21 +573,21 @@ TENANT_A_DOC_REF_A01
 TENANT_B_DOC_REF_B02
 ```
 
-Chạy request RAG, tool, evaluator và export cho cả hai tenant. Quét prompts, model context fixtures, logs, traces, metrics, cache values và exported reports để xác nhận marker không xuất hiện ngoài tenant sở hữu.
+Run RAG, tool, evaluator, and export requests for both tenants. Scan prompts, model context fixtures, logs, traces, metrics, cache values, and exported reports to confirm markers do not appear outside their owning tenant.
 
-### 18.3. Kiểm thử cả negative và positive paths
+### 18.3. Testing Both Negative and Positive Paths
 
-- Positive: tenant A đọc được tài liệu A mà họ có quyền.
-- Negative: tenant A không đọc được tài liệu B.
-- Negative: user A không thể giả tenant B bằng header, query, baggage hoặc tool argument.
-- Negative: trace ID hoặc dashboard variable không vượt qua backend authorization.
-- Regression: nâng Spring AI, vector store adapter, OTel agent hoặc backend không làm mất tenant filters.
+- Positive: tenant A can read A's documents that they have permission for.
+- Negative: tenant A cannot read B's documents.
+- Negative: user A cannot spoof tenant B via headers, queries, baggage, or tool arguments.
+- Negative: a Trace ID or dashboard variable cannot bypass backend authorization.
+- Regression: upgrading Spring AI, vector store adapters, OTel agents, or backends does not drop tenant filters.
 
-## 19. Giám sát và xử lý sự cố cross-tenant
+## 19. Monitoring and Responding to Cross-Tenant Incidents
 
-Có thể tạo tín hiệu vận hành cho authorization denials và filter failures mà không ghi nội dung của tenant khác.
+Operational signals can be emitted for authorization denials and filter failures without recording another tenant's content.
 
-Ví dụ metadata an toàn:
+Example safe metadata:
 
 ```text
 app.authorization.outcome = denied
@@ -596,71 +596,71 @@ app.operation = rag.retrieve
 app.service = support-ai
 ```
 
-Không ghi resource ID của tenant khác hoặc prompt khiến lỗi xảy ra. Có thể đếm denial theo operation/error category; tránh metric labels theo user ID hoặc resource ID.
+Do not record the other tenant's resource ID or the prompt that triggered the error. Denials can be counted by operation/error category; avoid metric labels by user ID or resource ID.
 
-Khi nghi ngờ cross-tenant exposure:
+When cross-tenant exposure is suspected:
 
-1. Ngăn đường truy cập gây lỗi và tạm dừng export/query liên quan nếu cần.
-2. Xác định tenant bị ảnh hưởng, dữ liệu, thời gian, services, indexes và backends.
-3. Bảo toàn audit logs và evidence theo quy trình có quyền.
-4. Kiểm tra RAG, tool, database, cache, async jobs, evaluation store và telemetry backend.
-5. Thu hồi shared links/tokens và sửa quyền truy cập.
-6. Xác định dữ liệu nào đã được truy cập/export và ai có quyền xem.
-7. Xử lý thông báo theo quy trình tổ chức và quy định áp dụng.
-8. Thêm regression tests cho đường lỗi gốc và các đường tương tự.
+1. Block the offending access path and pause related exports/queries if needed.
+2. Identify affected tenants, data, timeframe, services, indexes, and backends.
+3. Preserve audit logs and evidence under an authorized workflow.
+4. Inspect RAG, tools, databases, caches, async jobs, evaluation stores, and telemetry backends.
+5. Revoke shared links/tokens and fix access permissions.
+6. Determine which data was accessed/exported and who had viewing permissions.
+7. Handle notifications per organizational procedures and applicable regulations.
+8. Add regression tests for the root path and similar paths.
 
-## 20. Bài tập thực hành
+## 20. Practical Exercise
 
-Một nền tảng Spring AI phục vụ tenant A và tenant B. Hai tenant dùng chung vector store, PostgreSQL, Redis cache, model provider và Tempo/Grafana. Một user thuộc tenant A gửi câu hỏi; request chứa header X-Tenant-ID: tenant-B. Model gọi tool lookupOrder với arguments có tenantId=tenant-B. Trace có app.tenant.id=tenant-B; dashboard mặc định lọc tenant A nhưng datasource credential đọc được mọi trace.
+A Spring AI platform serves tenant A and tenant B. Both tenants share a vector store, PostgreSQL, Redis cache, model provider, and Tempo/Grafana. A user belonging to tenant A submits a question; the request contains header `X-Tenant-ID: tenant-B`. The model calls tool `lookupOrder` with arguments containing `tenantId=tenant-B`. The trace has `app.tenant.id=tenant-B`; the dashboard filters by tenant A by default, but the datasource credential can read all traces.
 
-### Câu hỏi
+### Questions
 
-1. Xác định từng điểm trust boundary bị vi phạm hoặc có nguy cơ.
-2. Server nên xử lý header X-Tenant-ID như thế nào?
-3. Vì sao model-generated tenantId không được dùng để truy vấn order?
-4. Thiết kế filter cho vector store và document ACL.
-5. Nêu một cache key có tenant và permission scope.
-6. So sánh shared table, schema per tenant và database per tenant.
-7. RLS giúp gì và có giới hạn nào với connection pool?
-8. Vì sao trace attribute không thể bảo vệ tenant B?
-9. Dashboard filter cần thêm lớp enforcement nào?
-10. Đề xuất sáu test cases trước khi đưa hệ thống vào production.
+1. Identify each trust boundary violated or at risk.
+2. How should the server handle the `X-Tenant-ID` header?
+3. Why must model-generated `tenantId` not be used to query orders?
+4. Design filters for the vector store and document ACLs.
+5. Specify a cache key with tenant and permission scope.
+6. Compare shared table, schema per tenant, and database per tenant.
+7. What does RLS help with, and what are its limitations with connection pools?
+8. Why cannot a trace attribute protect tenant B?
+9. What additional enforcement layer does the dashboard filter need?
+10. Propose six test cases before releasing the system to production.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** Ingress tin tenant header, tool tin model arguments, trace nhận tenant không đáng tin và datasource backend không enforce tenant authorization. Shared vector store/database/cache cũng cần xác minh filter.
+**1.** Ingress trusts the tenant header, the tool trusts model arguments, the trace records an untrusted tenant, and the datasource backend does not enforce tenant authorization. Shared vector store/database/cache filters also need verification.
 
-**2.** Xem header như tenant selection request; xác thực principal và kiểm tra membership với tenant B. Nếu user A không có quyền B, từ chối và giữ tenant context hợp lệ.
+**2.** Treat the header as a tenant selection request; authenticate the principal and verify membership with tenant B. If user A lacks permission for B, reject and maintain valid tenant context.
 
-**3.** Model output là dữ liệu không đáng tin và có thể bị prompt injection điều khiển. Tool lấy tenant từ authenticated context và query order theo cả tenant ID lẫn order ID.
+**3.** Model output is untrusted data and can be steered by prompt injection. The tool must get the tenant from the authenticated context and query orders by both tenant ID and order ID.
 
-**4.** Gắn tenant/ACL metadata đáng tin khi ingestion; query vector store phải filter tenant và document permission trước khi trả chunk; chỉ đưa kết quả đã được authorize vào prompt.
+**4.** Attach trusted tenant/ACL metadata at ingestion; vector store queries must filter by tenant and document permissions before returning chunks; only authorized results enter the prompt.
 
-**5.** Ví dụ khái niệm: tenant reference + permission version + corpus/index version + normalized query. Không dùng query text raw làm metric label.
+**5.** Conceptual example: tenant reference + permission version + corpus/index version + normalized query. Do not use raw query text as a metric label.
 
-**6.** Shared table giảm chi phí nhưng cần predicate/RLS chặt; schema per tenant tăng ranh giới cấu trúc nhưng phức tạp migration; database per tenant cô lập mạnh hơn nhưng tăng vận hành và chi phí.
+**6.** Shared tables reduce cost but require strict predicates/RLS; schema per tenant improves structural boundaries but complicates migrations; database per tenant gives stronger isolation but increases operational overhead and cost.
 
-**7.** RLS enforce row visibility ở database; phải set tenant trong cùng transaction, dùng transaction-local context và tránh session state rò qua pooled connection. Roles có bypass privileges cần được kiểm soát.
+**7.** RLS enforces row visibility at the database; tenant must be set within the same transaction using transaction-local context, avoiding session state leaking across pooled connections. Roles with bypass privileges must be controlled.
 
-**8.** Attribute chỉ là metadata. User có thể sửa query hoặc gọi backend API; authorization phải được enforce ở telemetry backend theo identity của người xem.
+**8.** Attributes are just metadata. Users can modify queries or call backend APIs; authorization must be enforced at the telemetry backend based on the viewer's identity.
 
-**9.** Backend/gateway cần xác thực user, resolve membership, enforce query scope và export permissions, audit truy vấn; UI variable chỉ hỗ trợ trải nghiệm.
+**9.** The backend/gateway must authenticate users, resolve membership, enforce query scope and export permissions, and audit queries; UI variables only assist usability.
 
-**10.** Tenant spoofing, RAG marker isolation, tool argument spoofing, cache separation, RLS cross-tenant query, trace/dashboard query authorization. Có thể bổ sung async context và secondary exporter tests.
+**10.** Tenant spoofing, RAG marker isolation, tool argument spoofing, cache separation, RLS cross-tenant query, and trace/dashboard query authorization. Async context and secondary exporter tests can also be added.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Tenant isolation bắt đầu từ **principal đã xác thực và tenant context được kiểm tra membership**, rồi phải được giữ nhất quán qua RAG, vector store, database, cache, tool callbacks, evaluator, async jobs và telemetry. Không tin tenant ID do model hoặc caller gửi nếu chưa kiểm tra; áp dụng tenant/ACL filters ngay tại nơi dữ liệu được truy cập. Database RLS và dedicated namespaces là lớp hỗ trợ, cần cấu hình đúng roles và connection pooling. Trong observability, tenant reference chỉ phục vụ correlation; RBAC/ABAC và query authorization phải được thực thi ở backend, không dựa vào dashboard variable, trace ID hoặc span attribute. Kiểm thử cross-tenant bằng synthetic markers trên mọi đường đọc, ghi, cache, export và background processing.
+Tenant isolation starts with **an authenticated principal and a membership-verified tenant context**, and must be consistently enforced across RAG, vector stores, databases, caches, tool callbacks, evaluators, async jobs, and telemetry. Never trust a tenant ID sent by a model or caller without verification; apply tenant/ACL filters directly where data is accessed. Database RLS and dedicated namespaces are supporting layers that require proper role and connection pooling configuration. In observability, tenant references serve correlation only; RBAC/ABAC and query authorization must be enforced at the backend, not by relying on dashboard variables, Trace IDs, or span attributes. Test cross-tenant isolation using synthetic markers across every read, write, cache, export, and background processing path.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): principal và SecurityContext.
-- [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html): authorization trong ứng dụng servlet.
-- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): context và observability integration; kiểm tra theo framework version.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): vector store abstraction và search filters.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations của thành phần Spring AI.
-- [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html): RLS, policy và role behavior.
-- [OpenTelemetry — Baggage](https://opentelemetry.io/docs/concepts/signals/baggage/): propagation và cân nhắc khi truyền baggage.
-- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): bảo vệ dữ liệu nhạy cảm trong telemetry.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): kiểm tra quyền ở mọi ranh giới truy cập.
-- [OWASP — Multi Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html): các rủi ro và biện pháp cô lập multi-tenant.
+- [Spring Security — Servlet Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): principal and SecurityContext.
+- [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html): authorization in servlet applications.
+- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): context and observability integration; check by framework version.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): vector store abstractions and search filters.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations of Spring AI components.
+- [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html): RLS, policies, and role behavior.
+- [OpenTelemetry — Baggage](https://opentelemetry.io/docs/concepts/signals/baggage/): propagation and considerations when passing baggage.
+- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): protecting sensitive data in telemetry.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): enforcing authorization checks at every access boundary.
+- [OWASP — Multi Tenant Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html): multi-tenant risks and isolation measures.

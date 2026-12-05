@@ -1,94 +1,94 @@
-# Chọn triển khai pool tương thích phiên bản thư viện
+# Choosing a Pool Implementation Compatible with Library Versions
 
-> **Chương:** Pool kết nối  
-> **Module:** SPRING_DATA_LDAP — truy cập LDAP directory bằng Spring Data LDAP repository và `LdapTemplate`, ánh xạ entry theo DN, `objectClass` và schema; kết nối cần được quản lý hiệu quả và an toàn.
+> **Chapter:** Connection Pool  
+> **Module:** SPRING_DATA_LDAP — accessing an LDAP directory using Spring Data LDAP repositories and `LdapTemplate`, mapping entries by DN, `objectClass`, and schema; connections must be managed efficiently and safely.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **pool kết nối LDAP do JNDI cung cấp**, **pool của Spring LDAP dựa trên Commons Pool 1**, và **pool Spring LDAP dựa trên Commons Pool 2**.
-2. Chọn `PooledContextSource`/`PoolingContextSource` đúng **package, constructor và dependency** cho phiên bản Spring LDAP thực sự có trong ứng dụng.
-3. Cấu hình pool được `LdapTemplate` và Spring Data LDAP repository sử dụng mà không làm mất cấu hình `ContextSource` của Spring Boot.
-4. Chọn giới hạn kết nối, timeout, kiểm tra kết nối và cơ chế dọn idle phù hợp với máy chủ thư mục.
-5. Nhận biết các trường hợp **không nên pool**, đặc biệt kết nối dùng danh tính thay đổi theo người dùng, StartTLS, controls và phân trang LDAP.
-6. Kiểm chứng lợi ích bằng số liệu `getNumActive()`/`getNumIdle()`, kiểm thử timeout, server restart, TLS và CRUD.
+1. Distinguish between **JNDI-provided LDAP connection pooling**, **Spring LDAP pooling based on Commons Pool 1**, and **Spring LDAP pooling based on Commons Pool 2**.
+2. Choose `PooledContextSource`/`PoolingContextSource` with the right **package, constructor, and dependencies** for the Spring LDAP version actually present in your application.
+3. Configure a pool used by `LdapTemplate` and Spring Data LDAP repositories without breaking Spring Boot's `ContextSource` configuration.
+4. Select connection limits, timeouts, connection validation, and idle eviction mechanisms suited to the directory server.
+5. Recognize scenarios where **pooling should not be used**, especially connections with per-user changing identities, StartTLS, controls, and LDAP paging.
+6. Verify benefits using `getNumActive()`/`getNumIdle()` metrics, timeout testing, server restarts, TLS, and CRUD operations.
 
-## 1. Vì sao cần pool cho LDAP?
+## 1. Why is pooling needed for LDAP?
 
-Khi một ứng dụng Java tìm tài khoản `uid=linh` qua Spring Data LDAP repository hoặc `LdapTemplate`, hệ thống cần một LDAP context để trao đổi với directory server. Việc mở kết nối TCP, thương lượng TLS (nếu dùng LDAPS) và bind có chi phí. Nếu mỗi request đều mở rồi đóng kết nối vật lý, ứng dụng nhiều request có thể tạo tải đáng kể.
+When a Java application looks up the account `uid=linh` via a Spring Data LDAP repository or `LdapTemplate`, the system needs an LDAP context to communicate with the directory server. Opening a TCP connection, negotiating TLS (if using LDAPS), and binding all carry overhead. If every request opens and closes a physical connection, a high-traffic application can generate significant load.
 
-**Pool** giữ một tập `DirContext`/kết nối đã được tạo để cho mượn, sau đó nhận lại để tái sử dụng. Đây là một cách tối ưu **vòng đời kết nối**, không thay đổi logic tìm kiếm, DN, `objectClass`, schema hay quyền của tài khoản bind.
+A **pool** retains a set of already created `DirContext`/connections to lend out and then reclaim for reuse. This is an optimization of the **connection lifecycle** and does not alter search logic, DNs, `objectClass`, schema, or the permissions of the bind account.
 
 ```mermaid
 flowchart LR
     A["REST/service"] --> B["LdapRepository / LdapTemplate"]
-    B --> C["ContextSource có pool"]
-    C --> D["Context 1: đang dùng"]
-    C --> E["Context 2: nhàn rỗi"]
-    C --> F["Context N: đang dùng"]
+    B --> C["Pooled ContextSource"]
+    C --> D["Context 1: in use"]
+    C --> E["Context 2: idle"]
+    C --> F["Context N: in use"]
     D --> G["LDAP directory server"]
-    E -. "tái sử dụng" .-> G
+    E -. "reuse" .-> G
     F --> G
 ```
 
-Giả sử có 100 request/s, mỗi thao tác LDAP chỉ kéo dài vài mili giây. Pool có thể giảm việc tạo và bind kết nối lặp lại. Tuy nhiên, **100 request/s không đồng nghĩa cần 100 kết nối đồng thời**: kích thước pool phải dựa trên số thao tác đồng thời, thời gian một thao tác giữ context, giới hạn của directory và kết quả đo thực tế.
+Suppose there are 100 requests/s, with each LDAP operation lasting only a few milliseconds. A pool can reduce repeated connection creation and binding. However, **100 requests/s does not mean you need 100 concurrent connections**: pool size should be based on concurrent operations, how long an operation holds a context, directory limits, and actual measurements.
 
-Pool cũng **không tự làm filter truy vấn hiệu quả hơn**. LDAP search có base DN, scope, filter, index, attribute được trả về và quyền ACL. Một filter tìm kiếm quá rộng hoặc `findAll()` trên directory lớn vẫn có thể gây chậm dù đã bật pool.
+Pooling also **does not automatically make search filters more efficient**. An LDAP search involves a base DN, scope, filter, indexes, returned attributes, and ACL permissions. An overly broad search filter or `findAll()` against a large directory can still be slow even with pooling enabled.
 
-## 2. Ba cách triển khai dễ nhầm tên
+## 2. Three easily confused implementations
 
-| Giải pháp | Tên API chính | Engine pool | Điểm mạnh | Hạn chế |
+| Solution | Primary API name | Pool engine | Strengths | Limitations |
 | --- | --- | --- | --- | --- |
-| **JNDI LDAP pooling tích hợp trong JDK** | `LdapContextSource.setPooled(true)` | LDAP provider của Java | Không cần Commons Pool; bật nhanh | Quản lý bằng JVM system properties, ít tùy chỉnh/validation; **không dùng với StartTLS** |
-| **Spring LDAP pool đời cũ** | `org.springframework.ldap.pool.factory.PoolingContextSource` | **Apache Commons Pool 1** (gói `org.apache.commons.pool`) | API cũ được hỗ trợ trong một số nhánh | Cấu hình và dependency kiểu cũ; dễ nhầm với Pool2 |
-| **Spring LDAP Pool 2** | `org.springframework.ldap.pool2.factory.PooledContextSource` | **Apache Commons Pool 2** (gói `org.apache.commons.pool2`) | `PoolConfig`, giới hạn per-key, timeout, validation, metrics | Cần `commons-pool2` trên runtime classpath và cấu hình Spring bean phù hợp |
+| **Built-in JDK JNDI LDAP pooling** | `LdapContextSource.setPooled(true)` | Java LDAP provider | No Commons Pool needed; quick to enable | Managed via JVM system properties, minimal customization/validation; **do not use with StartTLS** |
+| **Legacy Spring LDAP pool** | `org.springframework.ldap.pool.factory.PoolingContextSource` | **Apache Commons Pool 1** (`org.apache.commons.pool` package) | Legacy API supported in some branches | Legacy configuration and dependency style; easy to confuse with Pool2 |
+| **Spring LDAP Pool 2** | `org.springframework.ldap.pool2.factory.PooledContextSource` | **Apache Commons Pool 2** (`org.apache.commons.pool2` package) | `PoolConfig`, per-key limits, timeouts, validation, metrics | Requires `commons-pool2` on the runtime classpath and proper Spring bean configuration |
 
-**Tên rất dễ bị nhầm:**
+**Very easily confused names:**
 
-- `PoolingContextSource` — có chữ **Pooling** — thuộc package `...ldap.pool.factory`, dùng Commons Pool **1**.
-- `PooledContextSource` — có chữ **Pooled** — thuộc package `...ldap.pool2.factory`, dùng Commons Pool **2**.
-- `MutablePooledContextSource` — thuộc `...ldap.pool2.factory`, dành cho tình huống cần chỉnh **LDAP request controls** như paged results.
+- `PoolingContextSource` — with **Pooling** — belongs to the `...ldap.pool.factory` package, using Commons Pool **1**.
+- `PooledContextSource` — with **Pooled** — belongs to the `...ldap.pool2.factory` package, using Commons Pool **2**.
+- `MutablePooledContextSource` — belongs to `...ldap.pool2.factory`, intended for scenarios that need to modify **LDAP request controls** such as paged results.
 
-**Quy tắc chọn mặc định cho dự án Spring Data LDAP hiện đại:** bắt đầu bằng Spring LDAP **Pool 2** nếu cần validation, giới hạn và quan sát pool; chỉ chọn pool cũ nếu bắt buộc duy trì mã đang dùng. Không dùng hai lớp pool chồng lên nhau trên một `ContextSource`.
+**Default rule of thumb for modern Spring Data LDAP projects:** start with Spring LDAP **Pool 2** when you need validation, limits, and pool observability; only choose the legacy pool if required to maintain existing code. Never layer two pools on top of a single `ContextSource`.
 
-Nguồn: [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html), [Javadoc `PooledContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PooledContextSource.html), [Javadoc `PoolingContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool/factory/PoolingContextSource.html).
+Sources: [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html), [Javadoc `PooledContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PooledContextSource.html), [Javadoc `PoolingContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool/factory/PoolingContextSource.html).
 
-## 3. Khác biệt theo phiên bản phải kiểm tra trước khi copy code
+## 3. Version differences to check before copying code
 
-Spring Boot quản lý một tập phiên bản Spring Data LDAP/Spring LDAP thông qua dependency management (BOM). **Không suy rằng phiên bản Spring LDAP luôn bằng phiên bản Spring Boot.** Chọn Boot trước, để BOM quyết định các thư viện phụ thuộc; sau đó mới xem Javadoc **đúng nhánh Spring LDAP đã resolve**.
+Spring Boot manages a curated set of Spring Data LDAP/Spring LDAP versions through its dependency management (BOM). **Do not assume the Spring LDAP version equals the Spring Boot version.** Choose Boot first, let the BOM resolve the transitive libraries, and then consult the Javadoc for the **exact resolved Spring LDAP branch**.
 
-| Spring LDAP đang dùng | Lớp Pool 2 | Cách dựng bean có thể dùng | Ghi chú |
+| Spring LDAP in use | Pool 2 class | Bean instantiation pattern | Notes |
 | --- | --- | --- | --- |
-| **3.3.x**, thường gặp trong nhánh Boot 3.5 | `PooledContextSource` | `new PooledContextSource(poolConfig)`, sau đó `setContextSource(target)` | API có mặt từ Spring LDAP 2.0 |
-| **4.0.x** | `PooledContextSource` | Cú pháp `(PoolConfig)` và setter tương tự 3.x | Kiểm tra tương thích Spring Framework và Java của Boot 4 |
-| **4.1.x trở lên** | `PooledContextSource` | **Ưu tiên** `new PooledContextSource(target, poolConfig)` | Constructor hai tham số được giới thiệu từ 4.1; constructor một tham số bị deprecated |
-| **Các nhánh có Commons Pool 1** | `PoolingContextSource` | Không dùng constructor/API của Pool 2 | Có thể vẫn tồn tại ở vài nhánh; dành cho di trú mã cũ |
+| **3.3.x**, common in Boot 3.5 | `PooledContextSource` | `new PooledContextSource(poolConfig)`, then `setContextSource(target)` | API present since Spring LDAP 2.0 |
+| **4.0.x** | `PooledContextSource` | Same `(PoolConfig)` constructor and setter as 3.x | Verify Boot 4's Spring Framework and Java compatibility |
+| **4.1.x and later** | `PooledContextSource` | **Prefer** `new PooledContextSource(target, poolConfig)` | Two-argument constructor introduced in 4.1; one-argument constructor deprecated |
+| **Branches with Commons Pool 1** | `PoolingContextSource` | Do not use Pool 2 constructors/APIs | May still exist in some branches; for legacy code migration |
 
-Hai phương thức tạo Pool 2 **khác nhau theo phiên bản**. Đừng lấy ví dụ `new PooledContextSource(target, config)` của Spring LDAP 4.1 để biên dịch trên Spring LDAP 3.3. Ngược lại, mặc dù `new PooledContextSource(config)` vẫn có thể tồn tại trong nhánh mới, cách đó được đánh dấu deprecated ở API mới.
+The two Pool 2 instantiation approaches **differ across versions**. Do not copy Spring LDAP 4.1's `new PooledContextSource(target, config)` syntax and expect it to compile on Spring LDAP 3.3. Conversely, even though `new PooledContextSource(config)` may still exist in newer branches, it is marked deprecated in the newer API.
 
-**Kiểm tra thực tế bằng dependency tree:**
+**Verify the actual dependency tree:**
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.ldap:*,org.apache.commons:commons-pool2,commons-pool:commons-pool
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-ldap-core --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency commons-pool2 --configuration runtimeClasspath
 ```
 
-Trong PowerShell/Windows có thể thay `./gradlew` bằng `gradlew.bat`. Xem chính xác các artifact, version, dependency conflict và có thiếu `commons-pool2` hay không. Việc lớp `PooledContextSource` có trong Spring LDAP **không bảo đảm** engine Commons Pool 2 cũng có ở classpath của ứng dụng.
+In PowerShell/Windows, you can replace `./gradlew` with `gradlew.bat`. Inspect the exact artifacts, versions, dependency conflicts, and whether `commons-pool2` is missing. Having `PooledContextSource` inside Spring LDAP **does not guarantee** the Commons Pool 2 engine is also on the application's classpath.
 
-Khi nâng từ Boot 3.x lên 4.x, ngoài việc kiểm tra hai lớp pool, cần xem Java, Spring Framework, Spring Data LDAP, Jakarta/Javax APIs liên quan và các thay đổi công khai của thư viện. Đừng override riêng Spring LDAP lên major version mới rồi mặc định các package liên quan sẽ tương thích.
+When upgrading from Boot 3.x to 4.x, besides checking the two pool classes, review Java, Spring Framework, Spring Data LDAP, related Jakarta/Javax APIs, and public library changes. Do not override Spring LDAP alone to a new major version and assume related packages remain compatible.
 
-Nguồn tham khảo theo nhánh: [Spring LDAP 3.3 Pooling](https://docs.spring.io/spring-ldap/reference/3.3/pooling.html), [API Pool 2 của Spring LDAP 3.3](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/pool2/factory/PooledContextSource.html), [API Pool 2 của Spring LDAP 4.1+](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PooledContextSource.html).
+Branch references: [Spring LDAP 3.3 Pooling](https://docs.spring.io/spring-ldap/reference/3.3/pooling.html), [Spring LDAP 3.3 Pool 2 API](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/pool2/factory/PooledContextSource.html), [Spring LDAP 4.1+ Pool 2 API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PooledContextSource.html).
 
-## 4. Dependency đúng cho pool Commons Pool 2
+## 4. Correct dependencies for the Commons Pool 2 pool
 
-Ứng dụng Spring Boot cần repository, ODM mapping và `LdapTemplate` thường dùng `spring-boot-starter-data-ldap`. Với Maven đã kế thừa parent hoặc import Spring Boot BOM:
+Spring Boot applications needing repositories, ODM mapping, and `LdapTemplate` typically use `spring-boot-starter-data-ldap`. With Maven inheriting the parent or importing the Spring Boot BOM:
 
 ```xml
 <dependencies>
@@ -97,7 +97,7 @@ Nguồn tham khảo theo nhánh: [Spring LDAP 3.3 Pooling](https://docs.spring.i
         <artifactId>spring-boot-starter-data-ldap</artifactId>
     </dependency>
 
-    <!-- Engine bổ sung cho PooledContextSource (Commons Pool 2). -->
+    <!-- Additional engine for PooledContextSource (Commons Pool 2). -->
     <dependency>
         <groupId>org.apache.commons</groupId>
         <artifactId>commons-pool2</artifactId>
@@ -105,7 +105,7 @@ Nguồn tham khảo theo nhánh: [Spring LDAP 3.3 Pooling](https://docs.spring.i
 </dependencies>
 ```
 
-Gradle (khi plugin/BOM Spring Boot quản lý version của hai dependency):
+Gradle (when the Spring Boot plugin/BOM manages both dependency versions):
 
 ```groovy
 dependencies {
@@ -114,15 +114,15 @@ dependencies {
 }
 ```
 
-**Chú ý:** `commons-pool2` là **artifact bổ sung** để dùng engine pool; không phải `spring-ldap-pool2`. Các lớp `org.springframework.ldap.pool2.*` nằm trong Spring LDAP, còn phần thực thi pool nằm ở Commons Pool 2. `commons-pool` (không có số 2) là library khác, dùng cho lớp `PoolingContextSource` cũ. Không trộn import và API giữa hai engine.
+**Note:** `commons-pool2` is the **additional artifact** required to run the pool engine; there is no `spring-ldap-pool2` artifact. The `org.springframework.ldap.pool2.*` classes live inside Spring LDAP, while the pool execution engine lives in Commons Pool 2. `commons-pool` (without the 2) is a different library used by the legacy `PoolingContextSource` class. Never mix imports and APIs between the two engines.
 
-Trong dự án Boot, ưu tiên version do BOM quản lý nếu tọa độ được quản lý. Nếu không, chọn một version Commons Pool 2 **được hỗ trợ bởi Spring LDAP đang sử dụng** và đã qua kiểm thử; không tự đặt bừa một số version. Kiểm tra bằng `mvn dependency:tree`/`dependencyInsight` trước khi chạy.
+In a Boot project, prefer the BOM-managed version when coordinates are managed. Otherwise, choose a Commons Pool 2 version **supported by the Spring LDAP version in use** and tested; do not pick an arbitrary version number. Verify with `mvn dependency:tree`/`dependencyInsight` before running.
 
-## 5. Ví dụ Spring Boot + Spring LDAP 4.1 trở lên
+## 5. Spring Boot + Spring LDAP 4.1+ example
 
-Spring Boot thường tự cấu hình `LdapContextSource` từ `spring.ldap.*`. Bạn có thể **bọc** bean được Boot tạo trong `PooledContextSource`, sau đó đánh dấu bean bọc là `@Primary` để template và repository dùng pool.
+Spring Boot typically auto-configures an `LdapContextSource` from `spring.ldap.*`. You can **wrap** the Boot-created bean inside a `PooledContextSource`, then mark the wrapper bean as `@Primary` so templates and repositories use the pool.
 
-Ví dụ cấu hình kết nối cho directory thử nghiệm:
+Example connection configuration for a test directory:
 
 ```yaml
 spring:
@@ -133,9 +133,9 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ```
 
-Hostname và mật khẩu ở ví dụ chỉ là placeholder. Phải thiết lập CA/trust phù hợp để xác thực chứng chỉ LDAPS của server. Không commit secret vào source control hay đưa secret vào log.
+The hostname and password in the example are placeholders. You must set up an appropriate CA/truststore to verify the server's LDAPS certificate. Never commit secrets to source control or write secrets to logs.
 
-### JavaConfig cho Spring LDAP 4.1+ (Commons Pool 2)
+### JavaConfig for Spring LDAP 4.1+ (Commons Pool 2)
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -152,7 +152,7 @@ public class LdapPoolConfiguration {
     @Bean
     @Primary
     PooledContextSource pooledContextSource(LdapContextSource target) {
-        // Giới hạn minh họa; cần đo tải thực tế và hạn mức LDAP server.
+        // Illustrative limits; adjust after load testing and checking LDAP server limits.
         PoolConfig config = new PoolConfig();
         config.setMaxTotal(16);
         config.setMaxTotalPerKey(8);
@@ -160,14 +160,14 @@ public class LdapPoolConfiguration {
         config.setMaxWaitMillis(2_000L);
         config.setBlockWhenExhausted(true);
 
-        // Phát hiện context hỏng trước khi trao cho ứng dụng.
+        // Detect broken contexts before handing them to the application.
         config.setTestOnBorrow(true);
 
-        // Chỉ hữu ích khi có tiến trình kiểm tra idle định kỳ.
+        // Only effective when a periodic idle check task is running.
         config.setTestWhileIdle(true);
         config.setTimeBetweenEvictionRunsMillis(60_000L);
 
-        // Constructor nhận ContextSource có từ Spring LDAP 4.1.
+        // Constructor taking ContextSource introduced in Spring LDAP 4.1.
         PooledContextSource pool = new PooledContextSource(target, config);
         pool.setDirContextValidator(new DefaultDirContextValidator());
         return pool;
@@ -175,23 +175,23 @@ public class LdapPoolConfiguration {
 }
 ```
 
-Đoạn trên giả định Spring Boot đã **tạo bean `LdapContextSource`** từ `spring.ldap.urls` và các thuộc tính khác. Không tự thêm một `LdapContextSource` thứ hai cho cùng directory khi không cần. Theo tài liệu Spring Boot, bean `ContextSource` được bọc cần có `@Primary` để `LdapTemplate` tự cấu hình chọn đúng nguồn.
+The snippet above assumes Spring Boot has already **created an `LdapContextSource` bean** from `spring.ldap.urls` and related properties. Do not add a second `LdapContextSource` for the same directory unnecessarily. According to the Spring Boot documentation, the wrapped `ContextSource` bean needs `@Primary` so the auto-configured `LdapTemplate` selects the pooled source.
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-- `maxTotal=16`: tối đa 16 context đang sử dụng hoặc nhàn rỗi trong pool; điều chỉnh theo ngân sách kết nối của directory.
-- `maxTotalPerKey=8`: tối đa 8 context mỗi key (đọc/ghi). Cấu hình read-only và read-write có thể tạo các sub-pool riêng.
-- `maxIdlePerKey=8`: giữ không quá 8 context nhàn rỗi trên mỗi key.
-- `maxWaitMillis=2000`, `blockWhenExhausted=true`: khi pool hết chỗ, client chờ tối đa khoảng 2 giây rồi nhận lỗi borrow nếu vẫn không có context.
-- `testOnBorrow=true`: validator kiểm tra context trước khi mượn; tăng độ tin cậy nhưng thêm chi phí LDAP request.
-- `testWhileIdle=true` **chỉ phát huy tác dụng** khi có eviction/validation task được bật qua `setTimeBetweenEvictionRunsMillis(...)`.
-- `DefaultDirContextValidator` mặc định chạy một LDAP search nhẹ để kiểm tra context. Nếu validation base không truy cập được, sửa base/filter phù hợp với quyền directory trước khi kết luận kết nối bị hỏng.
+- `maxTotal=16`: at most 16 contexts active or idle in the pool; tune according to the directory's connection budget.
+- `maxTotalPerKey=8`: at most 8 contexts per key (read/write). Read-only and read-write operations can create separate sub-pools.
+- `maxIdlePerKey=8`: retain no more than 8 idle contexts per key.
+- `maxWaitMillis=2000`, `blockWhenExhausted=true`: when the pool is full, clients wait up to roughly 2 seconds and receive a borrow failure if no context becomes available.
+- `testOnBorrow=true`: the validator checks the context before lending; improves reliability at the cost of an extra LDAP request.
+- `testWhileIdle=true` **only takes effect** when an eviction/validation task is enabled via `setTimeBetweenEvictionRunsMillis(...)`.
+- `DefaultDirContextValidator` runs a lightweight LDAP search by default to verify the context. If the validation base is inaccessible, adjust the base/filter to match directory permissions before concluding connections are broken.
 
-**Không có “16 kết nối được tạo ngay” chỉ vì `maxTotal=16`.** Đây là giới hạn, không phải `initialSize`. Pool cấp context khi có nhu cầu và duy trì/loại bỏ theo cấu hình.
+**Setting `maxTotal=16` does not "immediately create 16 connections".** It is an upper bound, not an `initialSize`. The pool allocates contexts on demand and retains or evicts them per configuration.
 
-### Các bean dùng pool có cần viết lại?
+### Do beans using the pool need to be rewritten?
 
-Không. `LdapTemplate` và `LdapRepository` sử dụng `ContextSource`; khi bean pool được chọn đúng trong Spring context, repository và template tiếp tục dùng cùng API. Ví dụ:
+No. `LdapTemplate` and `LdapRepository` consume a `ContextSource`; once the pooled bean is properly wired in the Spring context, repositories and templates continue using the exact same API. Example:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -217,11 +217,11 @@ public final class LdapPeopleLookup {
 }
 ```
 
-`query().base("ou=people")` dùng DN tương đối với `spring.ldap.base=dc=example,dc=org`. Query builder giúp escape **giá trị** `uid` an toàn. Pool không thay thế trách nhiệm kiểm tra DN, `objectClass`, schema, filter injection hoặc quyền bind.
+`query().base("ou=people")` uses a DN relative to `spring.ldap.base=dc=example,dc=org`. The query builder safely escapes the `uid` **value**. Pooling does not replace your responsibility for validating DNs, `objectClass`, schema, filter injection, or bind permissions.
 
-## 6. Ví dụ Spring LDAP 3.3 / 4.0: constructor khác
+## 6. Spring LDAP 3.3 / 4.0 example: different constructor
 
-Ở Spring LDAP 3.3 và 4.0, dùng `PooledContextSource(PoolConfig)`, rồi gắn `ContextSource` đích bằng setter.
+In Spring LDAP 3.3 and 4.0, use `PooledContextSource(PoolConfig)`, then attach the target `ContextSource` via setter.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -244,7 +244,7 @@ public class LdapPoolConfiguration {
         config.setMaxWaitMillis(2_000L);
         config.setTestOnBorrow(true);
 
-        // API tồn tại trong Spring LDAP 3.3 và 4.0:
+        // API available in Spring LDAP 3.3 and 4.0:
         PooledContextSource pool = new PooledContextSource(config);
         pool.setContextSource(target);
         pool.setDirContextValidator(new DefaultDirContextValidator());
@@ -253,23 +253,23 @@ public class LdapPoolConfiguration {
 }
 ```
 
-Hai ví dụ này là **hai lựa chọn theo version**, không được đặt cả hai class `@Configuration` giống tên vào cùng một ứng dụng. Với nhánh 4.1 trở lên, dùng constructor hai tham số. Kiểm tra javadoc của đúng artifact đã tải khi bạn áp dụng ví dụ.
+These two examples are **version-specific alternatives**; do not place two `@Configuration` classes with the same name in the same application. For 4.1 and later, use the two-argument constructor. Check the Javadoc of the exact downloaded artifact when applying an example.
 
-Đừng nhầm với một cấu hình legacy khác dùng:
+Do not confuse this with a different legacy configuration using:
 
 ```java
-// Legacy: khác package và khác loại Apache Commons Pool.
-// Không dùng chung với PoolConfig của package pool2.
+// Legacy: different package and different Apache Commons Pool version.
+// Do not mix with PoolConfig from the pool2 package.
 import org.springframework.ldap.pool.factory.PoolingContextSource;
 ```
 
-`PoolingContextSource` dùng những setter như `setMaxActive`, `setMaxWait`, `setTestOnBorrow` và phụ thuộc Commons Pool 1. Cấu hình `PoolConfig.setMaxTotalPerKey` thuộc **Commons Pool 2**, không áp dụng trực tiếp cho lớp legacy.
+`PoolingContextSource` uses setters such as `setMaxActive`, `setMaxWait`, and `setTestOnBorrow`, and depends on Commons Pool 1. `PoolConfig.setMaxTotalPerKey` belongs to **Commons Pool 2** and does not apply directly to the legacy class.
 
-## 7. Pool với paging controls: cần lớp mutable khi phù hợp
+## 7. Pooling with paging controls: use the mutable class when appropriate
 
-Nếu ứng dụng chỉ dùng repository CRUD và `LdapTemplate.search` thông thường, `PooledContextSource` có thể đủ. Nhưng LDAP Simple Paged Results (RFC 2696) và một số operations đặc biệt dùng **request controls** trên `LdapContext`; wrapper `PooledContextSource` thường không thích hợp cho việc sửa control state.
+If the application only uses repository CRUD and standard `LdapTemplate.search`, `PooledContextSource` may suffice. However, LDAP Simple Paged Results (RFC 2696) and certain special operations use **request controls** on `LdapContext`; the standard `PooledContextSource` wrapper is generally unsuitable for mutating control state.
 
-Spring LDAP có `MutablePooledContextSource`, tạo `MutableDelegatingLdapContext` để hỗ trợ những tình huống cần set request controls:
+Spring LDAP provides `MutablePooledContextSource`, which creates a `MutableDelegatingLdapContext` to support scenarios requiring request controls:
 
 ```java
 import org.springframework.ldap.pool2.factory.MutablePooledContextSource;
@@ -277,7 +277,7 @@ import org.springframework.ldap.pool2.factory.PoolConfig;
 import org.springframework.ldap.pool2.validation.DefaultDirContextValidator;
 import org.springframework.ldap.core.support.LdapContextSource;
 
-// Spring LDAP 4.1 trở lên:
+// Spring LDAP 4.1 or later:
 PoolConfig config = new PoolConfig();
 config.setMaxTotal(12);
 config.setMaxTotalPerKey(6);
@@ -288,45 +288,45 @@ MutablePooledContextSource pool =
 pool.setDirContextValidator(new DefaultDirContextValidator());
 ```
 
-Ở **Spring LDAP 3.3 hoặc 4.0**, cú pháp tương ứng là `new MutablePooledContextSource(config)` rồi `pool.setContextSource(targetLdapContextSource)`. Đoạn code ở trên là **phần thân minh họa**, cần đặt trong method config/bean và dùng biến `targetLdapContextSource` đã được truyền/khởi tạo.
+In **Spring LDAP 3.3 or 4.0**, the equivalent syntax is `new MutablePooledContextSource(config)` followed by `pool.setContextSource(targetLdapContextSource)`. The snippet above is an **illustrative method body** that must be placed inside a config/bean method using a passed or initialized `targetLdapContextSource`.
 
-Khi duyệt nhiều trang bằng RFC 2696:
+When iterating across pages with RFC 2696:
 
-- Giữ **cùng search parameters** và dùng **cookie mới nhất** từ server.
-- Nhiều directory cần **cùng kết nối vật lý** cho toàn bộ chuỗi, vì vậy dùng `SingleContextSource.doWithSingleContext(...)` hoặc cơ chế tương đương để giữ context trong một đợt đọc.
-- Không nhầm `countLimit(N)` với phân trang. `countLimit` chỉ giới hạn kết quả một truy vấn, không tạo cookie.
-- Request controls có trạng thái theo từng borrower; **không để control/cookie của một request rò sang request khác** khi trả context vào pool.
+- Keep the **same search parameters** and pass the **latest cookie** from the server.
+- Many directories require the **same physical connection** across the entire sequence, so use `SingleContextSource.doWithSingleContext(...)` or an equivalent mechanism to hold the context for the duration of the paged read.
+- Do not confuse `countLimit(N)` with paging. `countLimit` merely caps the results of a single query and does not produce a cookie.
+- Request controls carry per-borrower state; **do not let controls or cookies from one request leak into another** when returning the context to the pool.
 
-Tài liệu [`MutablePooledContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/MutablePooledContextSource.html) nêu rõ mục đích hỗ trợ paged results và request controls.
+The [`MutablePooledContextSource`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/MutablePooledContextSource.html) documentation explicitly describes its purpose of supporting paged results and request controls.
 
-## 8. Khi nào KHÔNG nên bật pooling?
+## 8. When should you NOT enable pooling?
 
-### 8.1. Xác thực nhiều người dùng bằng thông tin bind khác nhau
+### 8.1. Authenticating multiple users with different bind credentials
 
-Trong ứng dụng dùng Spring Security LDAP, có hai nhu cầu rất khác nhau:
+In an application using Spring Security LDAP, there are two very different needs:
 
-- **Tài khoản dịch vụ cố định** để search hoặc đọc nhóm: có thể cân nhắc pool.
-- **Đăng nhập từng người dùng** bằng bind với DN/mật khẩu riêng: không chia sẻ context đã bind theo người khác như một pool thông thường.
+- **A fixed service account** for searching or reading groups: pooling can be considered.
+- **Per-user login** binding with an individual DN/password: do not share contexts bound as another user in a standard pool.
 
-Spring LDAP ghi rõ rằng khi `PoolingContextSource` bọc một source sử dụng `AuthenticationSource` để thay đổi credentials theo từng thread, pool có thể giữ kết nối tạo bằng danh tính của người dùng đầu tiên và tái sử dụng ở lượt sau. Đây là **lỗi bảo mật tiềm ẩn**, không chỉ là sai hiệu năng.
+Spring LDAP explicitly notes that when `PoolingContextSource` wraps a source using an `AuthenticationSource` that varies credentials per thread, the pool may retain a connection created with the first user's identity and reuse it later. This is a **potential security vulnerability**, not just a performance bug.
 
-Với `ContextSource.getContext(String principal, String credentials)`, Spring LDAP tài liệu hóa việc không sử dụng native JNDI pooling cho thao tác xác thực theo credentials đưa vào, nhằm tránh việc mật khẩu đã đổi vẫn tiếp tục được chấp nhận do kết nối cũ. Với Spring Security LDAP, kiểm tra rõ đường đi authentication và không áp dụng pool chia sẻ service account cho user bind động.
+For `ContextSource.getContext(String principal, String credentials)`, Spring LDAP documents that native JNDI pooling is not used for credential-based authentication calls, preventing changed passwords from continuing to be accepted over an old connection. With Spring Security LDAP, inspect the authentication path carefully and never apply a shared service-account pool to dynamic user binds.
 
-**Nguyên tắc:** pool dành cho kết nối dùng **một danh tính dịch vụ ổn định**; quy trình xác thực người dùng cần chính sách riêng phù hợp Spring Security và directory.
+**Rule:** pools are for connections using a **stable service identity**; user authentication flows require dedicated policies aligned with Spring Security and the directory.
 
-### 8.2. StartTLS hoặc thay đổi trạng thái bảo mật của kết nối
+### 8.2. StartTLS or mutating connection security state
 
-Oracle JNDI documentation cảnh báo **không dùng native LDAP pooling** khi gọi StartTLS hoặc thay đổi principal/security properties sau khi mở context: provider không theo dõi các thay đổi trạng thái này để phân tách kết nối an toàn.
+The Oracle JNDI documentation warns **against using native LDAP pooling** when invoking StartTLS or altering principal/security properties after opening a context: the provider does not track those state transitions to safely isolate connections.
 
-`LdapContextSource.setPooled(true)` bật **native Java LDAP pooling**; Javadoc của Spring LDAP cũng cảnh báo cách này không hoạt động với kết nối dùng TLS authentication strategy. Không bật chỉ để giải quyết timeout mà bỏ qua chính sách TLS.
+`LdapContextSource.setPooled(true)` enables **native Java LDAP pooling**; Spring LDAP's Javadoc also warns this does not work with connections using a TLS authentication strategy. Never enable it just to work around timeouts while ignoring TLS policy.
 
-Với **LDAPS**, kết nối được mã hóa từ đầu. Nếu dùng Commons Pool 2, hãy xác minh trust store/chứng chỉ, vòng đời pool, việc khởi tạo lại sau lỗi TLS và cấu hình server trong integration test. Với **StartTLS**, nên thử ban đầu **không pool**, sau đó chỉ cân nhắc pooling theo một cấu hình chuyên biệt đã được kiểm chứng an toàn cho việc thiết lập và làm sạch trạng thái TLS.
+With **LDAPS**, the connection is encrypted from the outset. If using Commons Pool 2, verify the truststore/certificates, pool lifecycle, re-initialization after TLS failures, and server settings in integration tests. With **StartTLS**, start **without pooling** initially, and only consider pooling under a specialized configuration proven safe for establishing and resetting TLS state.
 
-**Pooling không được phép làm giảm mức bảo mật kết nối.** Đừng chuyển từ `ldaps://` sang `ldap://` không mã hóa chỉ để một cấu hình pool hoạt động.
+**Pooling must never downgrade connection security.** Never switch from `ldaps://` to unencrypted `ldap://` just to make a pool configuration work.
 
-## 9. Bật native JNDI pooling: biết chính xác giới hạn
+## 9. Enabling native JNDI pooling: know its exact limits
 
-Nếu quyết định dùng native pooling trong một ứng dụng cũ, có thể bật trên một `LdapContextSource` do bạn kiểm soát:
+If you decide to use native pooling in a legacy application, you can enable it on an `LdapContextSource` you control:
 
 ```java
 LdapContextSource source = new LdapContextSource();
@@ -334,35 +334,35 @@ source.setUrl("ldap://localhost:389");
 source.setBase("dc=example,dc=org");
 source.setUserDn("cn=reader,dc=example,dc=org");
 source.setPassword(bindPassword);
-source.setPooled(true); // JNDI pool; KHÔNG phải Commons Pool 2.
+source.setPooled(true); // JNDI pool; NOT Commons Pool 2.
 source.afterPropertiesSet();
 ```
 
-Đoạn trên chỉ minh họa khi **tự tạo source bên ngoài Spring container**; nếu source là bean Spring, Spring sẽ gọi lifecycle method và bạn không cần tự gọi `afterPropertiesSet()`. Trong Spring Boot, muốn điều chỉnh auto-configured source hoặc tự khai báo bean phải xem điều kiện auto-configuration tránh trùng bean.
+The snippet above only illustrates **instantiating the source outside the Spring container**; if the source is a Spring bean, Spring invokes lifecycle callbacks and you do not call `afterPropertiesSet()` manually. In Spring Boot, if customizing the auto-configured source or declaring your own bean, check auto-configuration conditions to avoid duplicate beans.
 
-Khi dùng JNDI pooling, các tham số kết nối sử dụng **JVM system properties** (ví dụ `com.sun.jndi.ldap.connect.pool.maxsize`, `com.sun.jndi.ldap.connect.pool.timeout`). Chúng thuộc cơ chế pool của Java provider, **không phải** Spring `PoolConfig`. Do native pool giới hạn validation và có rủi ro trạng thái bảo mật, không chọn cách này cho StartTLS hoặc per-user bind.
+When using JNDI pooling, connection parameters are configured via **JVM system properties** (e.g., `com.sun.jndi.ldap.connect.pool.maxsize`, `com.sun.jndi.ldap.connect.pool.timeout`). They belong to the Java provider's pool mechanism, **not** Spring `PoolConfig`. Because the native pool has limited validation and security state risks, do not choose it for StartTLS or per-user binds.
 
-Tài liệu: [Oracle — JNDI LDAP Connection Pooling](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html), [Spring LDAP — Native Java LDAP Pooling](https://docs.spring.io/spring-ldap/reference/configuration.html).
+References: [Oracle — JNDI LDAP Connection Pooling](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html), [Spring LDAP — Native Java LDAP Pooling](https://docs.spring.io/spring-ldap/reference/configuration.html).
 
-## 10. Cấu hình pool theo mục tiêu và quan sát
+## 10. Configuring the pool by goals and observability
 
-| Thuộc tính Pool 2 | Mục đích | Gợi ý khi bắt đầu |
+| Pool 2 property | Purpose | Starting guidance |
 | --- | --- | --- |
-| `maxTotal` | Tổng số context được giữ/mượn trên pool | Giới hạn theo ngân sách kết nối của server; không mặc định vô hạn |
-| `maxTotalPerKey` | Số context tối đa trên mỗi loại read-only/read-write | Đặt phù hợp tổng limit và nhu cầu thực |
-| `maxIdlePerKey` | Bao nhiêu context nhàn rỗi được giữ trên mỗi loại | Dùng ít hơn/equal ngân sách tổng |
-| `maxWaitMillis` | Thời gian chờ context khi cạn pool | Chọn số dương để tránh request treo vô hạn |
-| `blockWhenExhausted` | Chờ hay báo lỗi ngay khi pool cạn | Thường bật và đặt `maxWaitMillis` hữu hạn |
-| `testOnBorrow` | Kiểm tra context trước khi giao cho request | Cân nhắc bật khi server hay cắt kết nối idle |
-| `testWhileIdle` | Xác minh context nhàn rỗi theo lịch | Chỉ hoạt động với eviction task |
-| `timeBetweenEvictionRunsMillis` | Chu kỳ chạy kiểm tra/loại bỏ idle | Tùy timeout của server và tải validation |
-| `minEvictableIdleTimeMillis` | Thời gian nhàn rỗi đủ điều kiện bị loại | Đối chiếu chính sách LDAP server |
+| `maxTotal` | Total contexts held/borrowed across the pool | Cap according to the server's connection budget; avoid unbounded defaults |
+| `maxTotalPerKey` | Maximum contexts per read-only/read-write type | Size according to the total limit and real workload needs |
+| `maxIdlePerKey` | How many idle contexts to keep per type | Less than or equal to the total budget |
+| `maxWaitMillis` | Wait time for a context when the pool is exhausted | Pick a positive value to prevent requests from hanging indefinitely |
+| `blockWhenExhausted` | Wait or fail immediately when the pool is full | Usually enabled alongside a finite `maxWaitMillis` |
+| `testOnBorrow` | Validate context before handing to a request | Consider enabling when the server frequently drops idle connections |
+| `testWhileIdle` | Validate idle contexts on a schedule | Only works with an eviction task |
+| `timeBetweenEvictionRunsMillis` | Interval for running idle checks/eviction | Depends on server timeout and validation overhead |
+| `minEvictableIdleTimeMillis` | Idle duration qualifying a context for eviction | Align with LDAP server idle policy |
 
-Các giá trị `12`, `16`, `2_000L` trong ví dụ chỉ để **minh họa cơ chế**, không phải preset hiệu năng chung. Nếu LDAP directory giới hạn mỗi client 20 kết nối và ứng dụng có 4 instance, pool mỗi instance `maxTotal=16` có thể tạo khả năng dùng tới 64 kết nối — vượt hạn mức. Cần tính budget **toàn bộ replicas**, service accounts và các consumer khác.
+The values `12`, `16`, and `2_000L` in the examples are strictly to **illustrate mechanics**, not universal performance presets. If the LDAP directory caps each client at 20 connections and your application runs 4 instances, a per-instance pool with `maxTotal=16` can potentially open up to 64 connections — exceeding the limit. Budget across **all replicas**, service accounts, and other consumers.
 
-### Đo số liệu pool
+### Collecting pool metrics
 
-`PooledContextSource` cung cấp:
+`PooledContextSource` exposes:
 
 ```java
 System.out.println("active=" + pool.getNumActive());
@@ -372,9 +372,9 @@ System.out.println("activeRead=" + pool.getNumActiveRead());
 System.out.println("activeWrite=" + pool.getNumActiveWrite());
 ```
 
-Có thể xuất metrics tổng hợp qua công cụ quan sát thích hợp, giới hạn truy cập và không log DN người dùng/mật khẩu. Số `active` tăng gần `maxTotal` cùng `waiting` cao cho thấy pool đang bão hòa; nhưng phải xác định gốc: query LDAP chậm, server giới hạn, connection leak, hoặc maxTotal đặt quá thấp.
+You can export aggregated metrics through an appropriate observability tool, restricting access and never logging user DNs or passwords. An `active` count climbing near `maxTotal` alongside high `waiting` indicates pool saturation; you must still identify the root cause: slow LDAP queries, server throttling, connection leaks, or `maxTotal` set too low.
 
-`LdapTemplate` thông thường tự đóng/hoàn trả context sau một thao tác. Khi dùng trực tiếp `ContextSource.getReadOnlyContext()`, phải đóng context trong `finally`; context bị quên đóng gây **pool leak**.
+`LdapTemplate` normally closes/returns the context after each operation. When using `ContextSource.getReadOnlyContext()` directly, you must close the context inside `finally`; forgetting to close causes a **pool leak**.
 
 ```java
 import javax.naming.directory.DirContext;
@@ -386,83 +386,83 @@ public final class DirectContextExample {
     public void inspect(ContextSource source) throws NamingException {
         DirContext context = source.getReadOnlyContext();
         try {
-            // Thực hiện LDAP operation tại đây.
+            // Perform LDAP operation here.
         } finally {
-            context.close(); // Với pool wrapper, trả context cho pool.
+            context.close(); // With a pool wrapper, returns the context to the pool.
         }
     }
 }
 ```
 
-Không giữ một borrowed context trong field singleton, HTTP session hoặc cache để dùng qua nhiều thread. `DirContext` thường không được thiết kế để chia sẻ đồng thời giữa các luồng. Khi tạo job đồng bộ nhiều entry, mượn và trả theo mỗi đơn vị thao tác phù hợp; nếu phải giữ cùng kết nối cho paging, ràng buộc lifetime rõ ràng.
+Never store a borrowed context in a singleton field, HTTP session, or cache for use across threads. `DirContext` is generally not designed for concurrent multi-threaded sharing. When running a job that syncs many entries, borrow and return per appropriate unit of work; if you must hold the same connection for paging, enforce an explicit lifetime boundary.
 
-## 11. Kế hoạch kiểm thử lựa chọn phiên bản và pool
+## 11. Test plan for verifying version choice and pool setup
 
-Thử trên **LDAP server dành riêng cho kiểm thử** với schema, DN, `objectClass` và ACL hợp lệ. Chỉ bật pool sau khi truy vấn không pool đã chạy đúng.
+Test against a **dedicated test LDAP server** with valid schema, DNs, `objectClass`, and ACLs. Only enable pooling after non-pooled queries already work properly.
 
-### Các ca thử bắt buộc
+### Required test cases
 
-1. **Build/resolve:** chạy `mvn dependency:tree` hoặc `dependencyInsight`, xác định Spring LDAP, Commons Pool 2 và API constructor phù hợp. Kiểm tra compile.
-2. **Bean wiring:** xác nhận Spring Boot tạo `LdapContextSource` và `LdapTemplate` thực sự sử dụng bean `@Primary PooledContextSource`; repository dùng template tương ứng.
-3. **CRUD:** tạo/read/update/delete entry test có `@Entry`, `@Id`, `cn`, `sn` và schema `inetOrgPerson` đúng; lỗi schema không liên quan đến pool.
-4. **Tái sử dụng:** chạy nhiều search tuần tự và quan sát `getNumIdle()` tăng rồi tái sử dụng; kiểm tra active trở về 0 sau request.
-5. **Concurrency:** thực hiện nhiều request hơn `maxTotal`; quan sát threads waiting và timeout; không để request chờ vô hạn.
-6. **Restart LDAP server:** khi đang có context idle, restart server test rồi truy vấn lại. Validation và invalidation phải loại bỏ kết nối hỏng thay vì liên tục trả lỗi mãi.
-7. **TLS:** kiểm tra kết nối LDAPS, trust chain, hostname và chính sách chứng chỉ; không tắt xác thực chứng chỉ để “test cho qua”.
-8. **Per-user authentication:** nếu hệ thống có user bind, xác minh không tái sử dụng context đã xác thực bằng người khác.
-9. **Paged results:** nếu dùng control RFC 2696, thử `MutablePooledContextSource` và `SingleContextSource`; kiểm tra không rò request controls/cookie sau khi trả context.
-10. **Shutdown:** đóng ứng dụng và xác minh pool được destroy, không còn context giữ kết nối vô hạn.
+1. **Build/resolve:** run `mvn dependency:tree` or `dependencyInsight`, verify Spring LDAP, Commons Pool 2, and the matching constructor API. Verify compilation.
+2. **Bean wiring:** confirm Spring Boot creates `LdapContextSource` and `LdapTemplate` actually uses the `@Primary PooledContextSource` bean; repositories use the corresponding template.
+3. **CRUD:** create/read/update/delete a test entry with valid `@Entry`, `@Id`, `cn`, `sn`, and `inetOrgPerson` schema; schema errors are unrelated to pooling.
+4. **Reuse:** run sequential searches and observe `getNumIdle()` grow and get reused; verify active returns to 0 after requests complete.
+5. **Concurrency:** execute more concurrent requests than `maxTotal`; observe waiting threads and timeouts; ensure requests never block indefinitely.
+6. **LDAP server restart:** while idle contexts exist, restart the test server and query again. Validation and invalidation must discard broken connections instead of failing permanently.
+7. **TLS:** verify LDAPS connections, trust chain, hostname, and certificate policy; never disable certificate validation "just to pass tests."
+8. **Per-user authentication:** if the system performs user binds, verify it never reuses a context authenticated as another user.
+9. **Paged results:** if using RFC 2696 controls, test `MutablePooledContextSource` and `SingleContextSource`; verify request controls/cookies do not leak after returning a context.
+10. **Shutdown:** stop the application and verify the pool is destroyed, leaving no context holding connections open indefinitely.
 
-Các kịch bản mạng và crash không thể được chứng minh chỉ bằng unit test mock. Một integration test kết nối với OpenLDAP, 389 Directory Server hoặc server LDAP tương đương sẽ phát hiện các lỗi về timeout, TLS, ACL hoặc idle connection tốt hơn.
+Network and crash scenarios cannot be proven with mocked unit tests alone. An integration test connecting to OpenLDAP, 389 Directory Server, or an equivalent LDAP server will catch timeout, TLS, ACL, and idle-connection bugs far more reliably.
 
-### Phân biệt lỗi pool với lỗi directory
+### Distinguishing pool errors from directory errors
 
-| Triệu chứng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| `NoClassDefFoundError: org/apache/commons/pool2/...` | Thiếu `org.apache.commons:commons-pool2` ở runtime |
-| `NoSuchMethodError` tại `PooledContextSource` constructor | Đã copy cú pháp Spring LDAP 4.1+ vào bản 3.x/4.0, hoặc dependency bị override |
-| `NoUniqueBeanDefinitionException: ContextSource` | Có source gốc + pool; cần `@Primary`/`@Qualifier` rõ ràng |
-| `Failed to borrow DirContext from pool` hoặc timeout | Pool cạn, context giữ quá lâu, LDAP server chậm/chết, validation fail |
-| Validator đánh dấu mọi context đều lỗi | Base/filter kiểm tra không đọc được, thiếu ACL hoặc TLS/network lỗi |
-| `CommunicationException` sau thời gian idle | Server cắt idle, firewall, NAT; điều chỉnh validation và idle eviction |
-| `AuthenticationException` | Tài khoản bind/password/ACL; không sửa pool size để chữa |
-| `SSLHandshakeException` | CA, hostname, TLS/trust; không hạ cấp giao thức |
-| Phân trang bằng request controls không chạy | Xem `MutablePooledContextSource`, giữ cùng kết nối và cookie đúng |
-| `objectClassViolation` hoặc `NameNotFoundException` | Schema, thuộc tính `MUST`, parent/base DN; không phải lỗi pool |
+| `NoClassDefFoundError: org/apache/commons/pool2/...` | Missing `org.apache.commons:commons-pool2` at runtime |
+| `NoSuchMethodError` on `PooledContextSource` constructor | Copied Spring LDAP 4.1+ syntax into 3.x/4.0, or a dependency was overridden |
+| `NoUniqueBeanDefinitionException: ContextSource` | Both raw source and pool present; need explicit `@Primary`/`@Qualifier` |
+| `Failed to borrow DirContext from pool` or timeout | Pool exhausted, context held too long, slow/dead LDAP server, or validation failure |
+| Validator flags every context as invalid | Validation base/filter unreadable, missing ACL, or TLS/network error |
+| `CommunicationException` after idle periods | Server/firewall/NAT dropping idle sockets; tune validation and idle eviction |
+| `AuthenticationException` | Bind account/password/ACL issue; do not resize the pool to fix this |
+| `SSLHandshakeException` | CA, hostname, TLS/truststore issue; do not downgrade the protocol |
+| Paging with request controls fails | Check `MutablePooledContextSource`, keeping the same connection, and valid cookies |
+| `objectClassViolation` or `NameNotFoundException` | Schema, `MUST` attributes, parent/base DN; not a pool error |
 
-## 12. Bài tập lựa chọn triển khai
+## 12. Exercises on choosing an implementation
 
-**Tình huống A.** Dự án Spring Boot 3.5, dependency tree cho thấy Spring LDAP 3.3 và ứng dụng chỉ dùng service-account search. Bạn muốn thêm pooling có `testOnBorrow` và giới hạn theo mỗi loại context.
+**Scenario A.** A Spring Boot 3.5 project whose dependency tree shows Spring LDAP 3.3, and the application only performs service-account searches. You want to add pooling with `testOnBorrow` and per-context-type limits.
 
-**Gợi ý:** chọn `org.springframework.ldap.pool2.factory.PooledContextSource` và `PoolConfig`; với 3.3 dùng `new PooledContextSource(config)` sau đó `setContextSource(target)`. Thêm `commons-pool2` nếu classpath chưa có, dùng `@Primary` để template lấy pool.
+**Hint:** choose `org.springframework.ldap.pool2.factory.PooledContextSource` and `PoolConfig`; for 3.3 use `new PooledContextSource(config)` followed by `setContextSource(target)`. Add `commons-pool2` if missing from the classpath, and use `@Primary` so the template injects the pool.
 
-**Tình huống B.** Dự án nâng lên Spring LDAP 4.1, trước đó dùng `new PooledContextSource(config)`.
+**Scenario B.** The project upgrades to Spring LDAP 4.1, having previously used `new PooledContextSource(config)`.
 
-**Gợi ý:** chuyển sang constructor `new PooledContextSource(target, config)` theo API 4.1+, bỏ setter legacy. Sau nâng cấp kiểm tra dependency tree và integration tests; không nâng chỉ để hết warning nếu thư viện còn cũ.
+**Hint:** switch to the `new PooledContextSource(target, config)` constructor per the 4.1+ API and remove the legacy setter. After upgrading, verify the dependency tree and integration tests; do not upgrade solely to silence a warning if other libraries are incompatible.
 
-**Tình huống C.** Ứng dụng dùng Spring Security bind dưới danh tính của từng nhân viên, đồng thời một tài khoản dịch vụ riêng dùng để tìm group.
+**Scenario C.** The application uses Spring Security to bind under each employee's identity, while a separate service account queries groups.
 
-**Gợi ý:** chỉ cân nhắc pool cho **service-account searches**. Xác thực từng người dùng qua cơ chế phù hợp, không sử dụng pool context có danh tính thay đổi theo thread.
+**Hint:** consider pooling **only for the service-account searches**. Authenticate individual users through the appropriate mechanism without pooling contexts whose identity varies per thread.
 
-**Tình huống D.** Ứng dụng thực hiện paged LDAP search 5000 entry và dùng request controls, nhưng wrapper pool thông thường khiến control không còn hoạt động.
+**Scenario D.** The application runs paged LDAP searches over 5,000 entries using request controls, but a regular pool wrapper breaks control handling.
 
-**Gợi ý:** kiểm tra API `MutablePooledContextSource` của phiên bản đang dùng, kết nối vật lý được giữ qua cả chuỗi trang và cookie mới nhất. Không dùng lại cookie của người khác và không nhầm page size với `countLimit`.
+**Hint:** inspect the `MutablePooledContextSource` API for your version, ensuring the physical connection is held across the entire page sequence with the latest cookie. Never reuse another user's cookie and never confuse page size with `countLimit`.
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-deployment checklist
 
-- [ ] Xác định version **Spring Boot → Spring Data LDAP → Spring LDAP** từ BOM và dependency tree.
-- [ ] Chọn đúng **`PooledContextSource` (Pool 2)** hoặc `PoolingContextSource` (Pool 1) theo API và dependency.
-- [ ] Với Spring LDAP 3.3/4.0 dùng constructor `(PoolConfig)` và setter; với 4.1+ dùng constructor nhận `ContextSource`.
-- [ ] Đã thêm Commons Pool 2 vào runtime classpath khi dùng `PooledContextSource`.
-- [ ] `LdapContextSource` gốc được cấu hình đúng URL, base DN, credentials và TLS; bean pool có `@Primary` khi cần.
-- [ ] Pool chỉ tái sử dụng kết nối theo **danh tính phù hợp**, không làm rò xác thực giữa các người dùng.
-- [ ] Không bật native JNDI pooling cho StartTLS; LDAPS/trust store được kiểm thử.
-- [ ] Đã giới hạn `maxTotal`, `maxTotalPerKey`, thời gian chờ, idle và chọn validator phù hợp ACL.
-- [ ] Có metrics `active`, `idle`, `waiting` và kiểm tra context được trả về pool.
-- [ ] Nếu cần RFC 2696 paging/request controls, đã xem `MutablePooledContextSource` và kết nối cùng cookie.
-- [ ] Đã thử bão hòa pool, restart LDAP server test, TLS, CRUD và nhiều request đồng thời trước khi triển khai.
+- [ ] Identify the **Spring Boot → Spring Data LDAP → Spring LDAP** versions from the BOM and dependency tree.
+- [ ] Choose **`PooledContextSource` (Pool 2)** or `PoolingContextSource` (Pool 1) matching the API and dependencies.
+- [ ] On Spring LDAP 3.3/4.0 use the `(PoolConfig)` constructor + setter; on 4.1+ use the constructor taking `ContextSource`.
+- [ ] Add Commons Pool 2 to the runtime classpath when using `PooledContextSource`.
+- [ ] Configure the underlying `LdapContextSource` with valid URL, base DN, credentials, and TLS; mark the pool bean `@Primary` when needed.
+- [ ] Ensure the pool reuses connections only for the **intended identity**, preventing authentication leaks across users.
+- [ ] Never enable native JNDI pooling for StartTLS; test LDAPS and truststores thoroughly.
+- [ ] Cap `maxTotal`, `maxTotalPerKey`, wait time, idle eviction, and pick an ACL-compatible validator.
+- [ ] Expose `active`, `idle`, and `waiting` metrics and verify contexts are returned to the pool.
+- [ ] If RFC 2696 paging/request controls are needed, evaluate `MutablePooledContextSource` and connection/cookie continuity.
+- [ ] Test pool saturation, test LDAP server restarts, TLS, CRUD, and concurrent requests before deploying.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Spring LDAP — Pooling Support](https://docs.spring.io/spring-ldap/reference/pooling.html)
 - [Spring LDAP 3.3 — Pooling Support](https://docs.spring.io/spring-ldap/reference/3.3/pooling.html)
@@ -472,6 +472,5 @@ Các kịch bản mạng và crash không thể được chứng minh chỉ bằ
 - [Spring LDAP — API `PoolConfig`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool2/factory/PoolConfig.html)
 - [Spring LDAP — API `DefaultDirContextValidator`](https://docs.spring.io/spring-ldap/docs/3.3.x/api/org/springframework/ldap/pool2/validation/DefaultDirContextValidator.html)
 - [Spring LDAP — API `PoolingContextSource` (Commons Pool 1)](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/pool/factory/PoolingContextSource.html)
-- [Spring Boot — LDAP: auto-configured context source, pooling và @Primary](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap)
-- [Oracle — LDAP Connection Pooling: giới hạn và cảnh báo StartTLS](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html)
-
+- [Spring Boot — LDAP: auto-configured context source, pooling and @Primary](https://docs.spring.io/spring-boot/reference/data/nosql.html#data.nosql.ldap)
+- [Oracle — LDAP Connection Pooling: limits and StartTLS warning](https://docs.oracle.com/javase/tutorial/jndi/ldap/pool.html)

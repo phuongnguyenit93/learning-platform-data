@@ -1,39 +1,39 @@
-# Số chiều, thành phần và không gian biểu diễn của vector
+# Vector Dimensions, Components, and Representation Space
 
-Trong một ứng dụng Spring AI sử dụng embedding và vector store, văn bản được chuyển thành một dãy số để máy tính có thể so sánh nội dung theo mức độ gần nhau về ngữ nghĩa. Dãy số đó là **vector embedding**. Muốn hiểu vì sao tìm kiếm ngữ nghĩa hoạt động, trước hết cần nắm ba khái niệm: số chiều cho biết vector có bao nhiêu giá trị, thành phần là từng giá trị nằm ở một vị trí xác định, còn không gian vector là hệ thống hình học dùng để biểu diễn và so sánh các vector.
+In a Spring AI application that uses embeddings and a vector store, text is converted into a sequence of numbers so that a computer can compare content by semantic proximity. That sequence of numbers is an **embedding vector**. To understand why semantic search works, you first need to grasp three concepts: dimensionality indicates how many values a vector has, a component is each individual value at a specific position, and a vector space is the geometric system used to represent and compare vectors.
 
-Các khái niệm này liên kết trực tiếp với nhau. Số chiều xác định cấu trúc của vector; cấu trúc đó xác định không gian mà vector thuộc về; và hình học của không gian cho phép hệ thống tính độ tương đồng giữa câu truy vấn với các đoạn tài liệu.
+These concepts are directly connected to one another. Dimensionality determines the structure of a vector; that structure determines the space to which the vector belongs; and the geometry of the space allows the system to compute the similarity between a query and document chunks.
 
-## 1. Vector là gì trong bài toán embedding?
+## 1. What is a vector in an embedding problem?
 
-Trong toán học, vector có thể được hiểu là một đối tượng có độ lớn và hướng. Trong lập trình, ta thường biểu diễn vector bằng một dãy có thứ tự gồm các số:
+In mathematics, a vector can be understood as an object with magnitude and direction. In programming, we typically represent a vector as an ordered sequence of numbers:
 
 \[
 \mathbf{x} = (x_1, x_2, \ldots, x_d)
 \]
 
-Trong đó:
+Where:
 
-- \(d\) là số chiều của vector.
-- \(x_i\) là thành phần ở vị trí thứ \(i\).
-- Mỗi thành phần là một giá trị số, thường được lưu dưới dạng số thực dấu phẩy động.
+- \(d\) is the dimensionality of the vector.
+- \(x_i\) is the component at position \(i\).
+- Each component is a numeric value, typically stored as a floating-point number.
 
-Ví dụ, vector ba chiều sau có ba thành phần:
+For example, the following three-dimensional vector has three components:
 
 \[
 \mathbf{x} = (0.25,\ -0.70,\ 1.15)
 \]
 
-Vector embedding cũng có cấu trúc như vậy, nhưng các giá trị được mô hình embedding tính toán từ nội dung đầu vào. Với văn bản, mô hình nhận một câu hoặc một đoạn tài liệu và tạo ra một vector số đại diện cho đặc trưng ngữ nghĩa đã học được:
+An embedding vector has the same structure, except its values are computed by an embedding model from the input content. For text, the model takes a sentence or a document chunk and produces a numeric vector representing the learned semantic features:
 
 \[
-f(\text{văn bản}) = \mathbf{v}
+f(\text{text}) = \mathbf{v}
 \]
 
-Có thể hình dung quy trình như sau:
+You can picture the workflow as follows:
 
 ~~~text
-"Spring AI hỗ trợ tìm kiếm ngữ nghĩa"
+"Spring AI supports semantic search"
                  |
                  v
           EmbeddingModel
@@ -42,238 +42,238 @@ Có thể hình dung quy trình như sau:
        [0.12, -0.08, 0.31, ...]
                  |
                  v
-           VectorStore
+            VectorStore
 ~~~
 
-Vector không phải bản mã hóa có thể đảo ngược để lấy lại nguyên văn câu ban đầu. Nó là biểu diễn số phục vụ các phép tính. Khi cần trả nội dung cho người dùng, hệ thống thường lấy lại tài liệu gốc được lưu cùng vector hoặc được liên kết với vector.
+A vector is not a reversible encoding from which you can recover the exact original sentence. It is a numeric representation built for computation. When the system needs to return content to the user, it typically retrieves the original document stored alongside or linked to the vector.
 
-Trong hệ thống RAG, mỗi đoạn tài liệu có thể được chuyển thành một vector riêng. Câu truy vấn của người dùng cũng được chuyển thành vector bằng mô hình tương thích. Vector store so sánh vector truy vấn với các vector tài liệu để tìm những đoạn nằm gần nhau theo một thước đo đã chọn.
+In a RAG system, each document chunk can be converted into its own vector. The user's query is also converted into a vector using a compatible model. The vector store compares the query vector against the document vectors to find the chunks that lie closest according to a chosen metric.
 
-## 2. Thành phần của vector
+## 2. Vector components
 
-### 2.1. Mỗi thành phần là một vị trí trong dãy
+### 2.1. Each component is a position in the sequence
 
-Với vector:
+Given the vector:
 
 \[
 \mathbf{v} = (0.18,\ 0.42,\ -0.11,\ 0.73)
 \]
 
-ta có bốn thành phần:
+we have four components:
 
-| Vị trí | Ký hiệu | Giá trị |
+| Position | Notation | Value |
 |---:|---|---:|
 | 1 | \(v_1\) | 0.18 |
 | 2 | \(v_2\) | 0.42 |
 | 3 | \(v_3\) | -0.11 |
 | 4 | \(v_4\) | 0.73 |
 
-Thứ tự là một phần của dữ liệu. Hai dãy có cùng các giá trị nhưng sắp xếp khác nhau vẫn là hai vector khác nhau:
+Order is part of the data. Two sequences with the same values arranged differently are still two different vectors:
 
 \[
 (0.18,\ 0.42,\ -0.11) \ne (-0.11,\ 0.18,\ 0.42)
 \]
 
-Vì vậy, không được tự ý sắp xếp, đảo vị trí hoặc loại bỏ một số thành phần của embedding. Những thao tác này làm thay đổi vector và có thể khiến kết quả so sánh mất ý nghĩa.
+Therefore, you must never arbitrarily reorder, swap positions, or drop components of an embedding. Such operations alter the vector and can render comparison results meaningless.
 
-### 2.2. Giá trị âm, dương và độ lớn
+### 2.2. Negative, positive values, and magnitude
 
-Một thành phần có thể dương, âm hoặc bằng không. Dấu và độ lớn của từng thành phần tham gia vào cấu trúc số mà mô hình đã học. Tuy nhiên, trong embedding ngữ nghĩa thông thường, không nên tự diễn giải một thành phần riêng lẻ theo cách như “thành phần thứ 12 biểu thị chủ đề cơ sở dữ liệu” nếu mô hình không cung cấp một phương pháp giải thích có căn cứ.
+A component can be positive, negative, or zero. The sign and magnitude of each component participate in the numerical structure that the model has learned. However, in general semantic embeddings, you should not interpret a single component on its own—such as claiming "the 12th component represents the database topic"—unless the model provides a grounded interpretability method.
 
-Thông tin ngữ nghĩa thường được phân bố trên nhiều thành phần. Mối quan hệ giữa toàn bộ các giá trị mới tạo nên vị trí của vector trong không gian biểu diễn. Vì thế, việc đọc một vài con số riêng lẻ thường không giúp con người hiểu chính xác nội dung của câu.
+Semantic information is typically distributed across many components. It is the relationship among all the values that determines the vector's position in the representation space. As a result, reading a few individual numbers usually does not tell a human the exact meaning of a sentence.
 
-### 2.3. Thành phần không đồng nghĩa với từ hoặc đặc trưng có tên
+### 2.3. Components are not words or named features
 
-Một hiểu lầm phổ biến là cho rằng mỗi thành phần tương ứng với một từ, một ký tự hoặc một nhãn ngữ nghĩa cố định. Điều này không đúng với embedding dense được dùng phổ biến.
+A common misconception is that each component corresponds to a word, a character, or a fixed semantic label. This is not true for the dense embeddings commonly used in practice.
 
-Ví dụ, nếu một mô hình tạo vector có 1.024 chiều, điều đó không có nghĩa là vector chứa 1.024 từ quan trọng nhất trong văn bản. Mô hình đã học cách ánh xạ nội dung sang một không gian số nhiều chiều; mỗi tọa độ là một phần của biểu diễn tổng thể.
+For example, if a model produces a 1,024-dimensional vector, that does not mean the vector contains the 1,024 most important words in the text. The model has learned how to map content into a high-dimensional numeric space; each coordinate is part of an overall representation.
 
-Có thể phân biệt:
+We can distinguish between:
 
-- **Token** là đơn vị văn bản mà mô hình xử lý trong quá trình mã hóa.
-- **Thành phần vector** là một giá trị số trong kết quả embedding.
-- **Số chiều** là số lượng thành phần trong vector.
-- **Vector embedding** là toàn bộ dãy số có thứ tự được tạo ra từ đầu vào.
+- **Token**: a unit of text processed by the model during encoding.
+- **Vector component**: a numeric value in the embedding output.
+- **Dimensionality**: the number of components in the vector.
+- **Embedding vector**: the entire ordered sequence of numbers generated from the input.
 
-Các khái niệm này có liên quan trong quá trình mô hình xử lý dữ liệu, nhưng không thể thay thế cho nhau.
+These concepts are related during the model's data processing, but they are not interchangeable.
 
-### 2.4. Vector dense và vector sparse
+### 2.4. Dense vectors and sparse vectors
 
-Vector có thể được lưu dưới dạng dense hoặc sparse:
+Vectors can be stored in either dense or sparse form:
 
-- **Dense vector** có phần lớn hoặc toàn bộ thành phần khác không. Embedding ngữ nghĩa từ các mô hình neural thường thuộc nhóm này.
-- **Sparse vector** có nhiều thành phần bằng không và chỉ một số vị trí mang giá trị khác không. Biểu diễn dựa trên tần suất từ hoặc trọng số đặc trưng thường có dạng sparse.
+- **Dense vectors** have most or all components non-zero. Semantic embeddings from neural models typically belong to this category.
+- **Sparse vectors** have many zero components and only a few positions carrying non-zero values. Representations based on word frequencies or feature weights often take a sparse form.
 
-Hai kiểu biểu diễn có thể phục vụ các chiến lược truy xuất khác nhau. Dense embedding thường hữu ích khi muốn tìm nội dung gần nhau về ngữ nghĩa, kể cả khi cách diễn đạt khác nhau. Sparse representation có thể hữu ích khi mức độ khớp với từ khóa hoặc thuật ngữ cụ thể là yếu tố quan trọng.
+The two representation styles can serve different retrieval strategies. Dense embeddings are typically useful when you want to find content that is semantically close, even when phrased differently. Sparse representations can be useful when matching exact keywords or specific terms is an important factor.
 
-## 3. Số chiều của vector
+## 3. Vector dimensionality
 
-### 3.1. Định nghĩa
+### 3.1. Definition
 
-Số chiều, thường ký hiệu là \(d\), chính là số lượng thành phần của vector. Nếu:
+Dimensionality, often denoted as \(d\), is simply the number of components in a vector. If:
 
 \[
 \mathbf{v} = (v_1, v_2, \ldots, v_{768})
 \]
 
-thì vector có 768 chiều.
+then the vector has 768 dimensions.
 
-Một số ví dụ minh họa:
+Some illustrative examples:
 
-| Vector | Số chiều |
+| Vector | Dimensions |
 |---|---:|
 | \((2.0,\ 3.0)\) | 2 |
 | \((0.1,\ -0.2,\ 0.4)\) | 3 |
 | \((v_1,\ldots,v_{384})\) | 384 |
-| \((v_1,\ldots,v_{1536})\) | 1.536 |
+| \((v_1,\ldots,v_{1536})\) | 1,536 |
 
-Hai chiều và ba chiều dễ vẽ trên mặt phẳng hoặc trong không gian quen thuộc. Embedding thực tế thường có hàng trăm hoặc hàng nghìn chiều nên không thể quan sát trực tiếp bằng hình ảnh thông thường. Dù vậy, các phép toán vector vẫn áp dụng theo cùng nguyên tắc.
+Two and three dimensions are easy to draw on a plane or in familiar space. Real-world embeddings typically have hundreds or thousands of dimensions, so they cannot be directly visualized in ordinary space. Even so, vector operations apply by the same principles.
 
-### 3.2. Ai quyết định số chiều?
+### 3.2. Who determines the dimensionality?
 
-Trong một luồng embedding thông thường, số chiều đầu ra được quyết định bởi kiến trúc và cấu hình của mô hình embedding. Khi gọi mô hình với một đầu vào, ứng dụng nhận được vector có độ dài tương ứng.
+In a typical embedding pipeline, the output dimensionality is determined by the architecture and configuration of the embedding model. When calling the model with an input, the application receives a vector of the corresponding length.
 
-Số chiều không được quyết định bởi:
+Dimensionality is not determined by:
 
-- Số ký tự trong câu.
-- Số từ trong tài liệu.
-- Số lượng đoạn văn bản đã chia.
-- Số lượng bản ghi hiện có trong vector store.
+- The number of characters in the sentence.
+- The number of words in the document.
+- The number of text chunks created.
+- The number of records currently in the vector store.
 
-Hai câu có độ dài rất khác nhau vẫn có thể được cùng mô hình chuyển thành các vector có cùng số chiều. Đây là đặc điểm quan trọng giúp vector của nhiều tài liệu có thể được lưu trong cùng một cấu trúc vector store.
+Two sentences of very different lengths can still be converted by the same model into vectors of the same dimensionality. This is a key property that allows vectors for many documents to be stored in the same vector store structure.
 
-Một số mô hình hoặc dịch vụ cho phép lựa chọn kích thước embedding trong phạm vi được hỗ trợ. Khi có cấu hình như vậy, ứng dụng phải sử dụng nhất quán kích thước đã chọn ở cả lúc lập chỉ mục tài liệu và lúc tạo vector truy vấn.
+Some models or services allow choosing the embedding size within a supported range. When such configuration is available, the application must consistently use the chosen size both when indexing documents and when generating query vectors.
 
-### 3.3. Số chiều ảnh hưởng đến hệ thống như thế nào?
+### 3.3. How does dimensionality affect the system?
 
-Số chiều tác động đến dung lượng lưu trữ và chi phí tính toán. Với vector lưu bằng số thực 32-bit, phần dữ liệu thô của một vector có \(d\) chiều xấp xỉ:
+Dimensionality affects storage capacity and computational cost. For a vector stored as 32-bit floating-point numbers, the raw data size of a \(d\)-dimensional vector is approximately:
 
 \[
-\text{Dung lượng} = d \times 4\ \text{byte}
+\text{Size} = d \times 4\ \text{bytes}
 \]
 
-Ví dụ:
+For example:
 
-| Số chiều | Dung lượng dữ liệu thô cho một vector float32 |
+| Dimensions | Raw data size for one float32 vector |
 |---:|---:|
-| 384 | 1.536 byte, khoảng 1,5 KiB |
-| 768 | 3.072 byte, khoảng 3 KiB |
-| 1.536 | 6.144 byte, khoảng 6 KiB |
-| 3.072 | 12.288 byte, khoảng 12 KiB |
+| 384 | 1,536 bytes, approximately 1.5 KiB |
+| 768 | 3,072 bytes, approximately 3 KiB |
+| 1,536 | 6,144 bytes, approximately 6 KiB |
+| 3,072 | 12,288 bytes, approximately 12 KiB |
 
-Đây chỉ là dung lượng các giá trị vector. Tổng dung lượng thực tế còn phụ thuộc vào kiểu dữ liệu được lưu, metadata, nội dung tài liệu, cấu trúc chỉ mục và phần phụ trợ của vector database.
+This is only the size of the vector values themselves. Actual total storage also depends on the stored data type, metadata, document content, index structures, and vector database overhead.
 
-Khi số chiều tăng, một số phép tính như tích vô hướng hoặc khoảng cách Euclid phải xử lý nhiều thành phần hơn. Chỉ mục vector cũng có thể cần thêm bộ nhớ. Tuy nhiên, nhiều chiều hơn không tự động đồng nghĩa với chất lượng truy xuất tốt hơn. Kết quả còn phụ thuộc vào dữ liệu, mô hình, cách chia đoạn, metric và cấu hình tìm kiếm.
+As dimensionality increases, operations such as dot product or Euclidean distance must process more components. Vector indexes may also require more memory. However, higher dimensionality does not automatically mean better retrieval quality. Results also depend on the data, the model, the chunking strategy, the metric, and search settings.
 
-Khi lựa chọn kích thước embedding, cần cân nhắc đồng thời:
+When choosing an embedding size, you should weigh the following together:
 
-- Chất lượng truy xuất trên tập truy vấn và tài liệu đại diện cho ứng dụng.
-- Dung lượng lưu trữ và kích thước chỉ mục.
-- Độ trễ khi ghi vector và tìm kiếm.
-- Chi phí tạo embedding và vận hành vector database.
-- Khả năng tương thích với mô hình và cấu hình đang triển khai.
+- Retrieval quality on a representative set of queries and documents for the application.
+- Storage capacity and index size.
+- Write latency and search latency.
+- Cost of generating embeddings and operating the vector database.
+- Compatibility with the deployed model and configuration.
 
-Nếu mô hình hỗ trợ nhiều kích thước đầu ra, nên đo lường trên dữ liệu thực tế trước khi chọn. Không nên tự cắt bớt các phần tử của vector để giảm kích thước, vì việc đó có thể phá vỡ biểu diễn mà mô hình đã tạo ra.
+If a model supports multiple output dimensions, you should benchmark on real data before choosing. You should not manually truncate vector elements to reduce size, as doing so can break the representation produced by the model.
 
-## 4. Không gian biểu diễn vector
+## 4. Vector representation space
 
-### 4.1. Tập hợp các vector cùng số chiều
+### 4.1. The set of vectors with the same dimensionality
 
-Tập hợp tất cả vector có \(d\) thành phần tạo thành không gian vector \(d\) chiều, thường ký hiệu là \(\mathbb{R}^d\) khi các thành phần là số thực.
+The set of all vectors with \(d\) components forms a \(d\)-dimensional vector space, commonly denoted \(\mathbb{R}^d\) when the components are real numbers.
 
-Ví dụ:
+For example:
 
-- Vector hai chiều thuộc \(\mathbb{R}^2\).
-- Vector ba chiều thuộc \(\mathbb{R}^3\).
-- Vector 768 chiều thuộc \(\mathbb{R}^{768}\).
+- Two-dimensional vectors belong to \(\mathbb{R}^2\).
+- Three-dimensional vectors belong to \(\mathbb{R}^3\).
+- 768-dimensional vectors belong to \(\mathbb{R}^{768}\).
 
-Mỗi vector tương ứng với một điểm trong không gian đó. Trong không gian hai chiều, một điểm được xác định bằng tọa độ \((x,y)\). Trong không gian ba chiều, điểm được xác định bằng \((x,y,z)\). Với embedding nhiều chiều, nguyên tắc vẫn tương tự nhưng có nhiều tọa độ hơn.
+Each vector corresponds to a point in that space. In two-dimensional space, a point is defined by coordinates \((x,y)\). In three-dimensional space, a point is defined by \((x,y,z)\). With high-dimensional embeddings, the principle remains the same, just with more coordinates.
 
-Có thể hình dung một mô hình embedding như một hàm ánh xạ:
+You can think of an embedding model as a mapping function:
 
 \[
-f: \text{Nội dung} \rightarrow \mathbb{R}^d
+f: \text{Content} \rightarrow \mathbb{R}^d
 \]
 
-Mỗi văn bản đầu vào được ánh xạ thành một điểm. Những văn bản có nội dung hoặc ý định gần nhau thường được mô hình huấn luyện để có vị trí gần nhau theo một thước đo hình học phù hợp.
+Each input text is mapped to a point. Texts with close content or intent are generally trained by the model to lie close to one another according to an appropriate geometric metric.
 
-### 4.2. Vì sao gọi là không gian ngữ nghĩa?
+### 4.2. Why is it called a semantic space?
 
-Mô hình embedding được huấn luyện trên dữ liệu để tạo ra biểu diễn có ích cho những quan hệ mà mô hình học được. Trong không gian đầu ra, các văn bản tương tự về chủ đề, ý định hoặc ngữ cảnh có thể nằm gần nhau hơn những văn bản ít liên quan.
+An embedding model is trained on data to produce representations that are useful for the relationships it has learned. In the output space, texts that are similar in topic, intent, or context can lie closer together than less related texts.
 
-Ví dụ về các nội dung đầu vào:
+Examples of input content:
 
-- “Cách cấu hình kết nối PostgreSQL”.
-- “Thiết lập kết nối tới cơ sở dữ liệu PostgreSQL”.
-- “Công thức làm bánh mì”.
+- "How to configure a PostgreSQL connection".
+- "Setting up a connection to a PostgreSQL database".
+- "Bread baking recipe".
 
-Hai nội dung đầu có chủ đề và ý định gần nhau dù cách dùng từ khác nhau. Một embedding model tốt cho tác vụ này thường tạo vector của hai nội dung đầu gần nhau hơn vector của nội dung thứ ba.
+The first two inputs are close in topic and intent despite using different wording. A good embedding model for this task will typically produce vectors for the first two inputs that are closer to each other than to the vector of the third input.
 
-Đây là cách hiểu ở mức trực giác. Vị trí trong không gian không phải nhãn phân loại tuyệt đối. Những câu gần nhau có thể khác nhau ở chi tiết quan trọng; những câu dùng cùng từ khóa cũng có thể mang ý nghĩa khác nhau tùy ngữ cảnh. Chất lượng của quan hệ hình học phụ thuộc vào dữ liệu huấn luyện và mức độ phù hợp của mô hình với tác vụ.
+This is an intuitive understanding. Position in space is not an absolute classification label. Nearby sentences can still differ in important details; sentences using the same keywords can also carry different meanings depending on context. The quality of geometric relationships depends on the training data and how well the model fits the task.
 
-### 4.3. Tọa độ không có ý nghĩa độc lập dễ đọc
+### 4.3. Coordinates do not have easily readable independent meanings
 
-Trong ví dụ hình học quen thuộc, trục ngang có thể biểu thị thời gian và trục dọc biểu thị nhiệt độ. Với embedding ngữ nghĩa, mỗi trục thường không có tên gọi dễ hiểu như vậy. Mô hình học một hệ tọa độ phục vụ biểu diễn; ý nghĩa nằm trong mẫu quan hệ giữa nhiều thành phần.
+In familiar geometric examples, the horizontal axis might represent time and the vertical axis might represent temperature. With semantic embeddings, each axis typically does not have such an easily understood name. The model learns a coordinate system for representation; meaning resides in the pattern of relationships across many components.
 
-Vì vậy, không nên kết luận rằng:
+Therefore, you should not conclude that:
 
-- Trục thứ nhất luôn biểu thị chủ đề.
-- Giá trị dương luôn có nghĩa tích cực.
-- Hai vector có một thành phần bằng nhau thì hai văn bản có cùng ý nghĩa.
-- Có thể thay một số thành phần bằng giá trị tùy ý mà không ảnh hưởng đến kết quả.
+- The first axis always represents the topic.
+- Positive values always indicate positive sentiment.
+- Two vectors sharing one equal component mean the two texts have the same meaning.
+- Some components can be replaced with arbitrary values without affecting the results.
 
-Điều cần quan tâm trong truy xuất là quan hệ giữa các vector theo metric đã chọn, thay vì diễn giải riêng từng tọa độ.
+What matters in retrieval is the relationship between vectors under the chosen metric, rather than interpreting individual coordinates in isolation.
 
-### 4.4. Không gian phụ thuộc vào mô hình
+### 4.4. The space depends on the model
 
-Mỗi embedding model học một phép ánh xạ và hệ tọa độ riêng. Hai mô hình có thể cùng tạo vector 768 chiều nhưng các tọa độ của chúng không nhất thiết tương ứng.
+Each embedding model learns its own mapping and coordinate system. Two models might both produce 768-dimensional vectors, yet their coordinates do not necessarily correspond to each other.
 
-Do đó, hai vector có cùng số chiều chưa đủ để kết luận chúng có thể so sánh trực tiếp. Để bảo đảm tính nhất quán, vector tài liệu và vector truy vấn cần được tạo trong cùng không gian embedding tương thích, thường là cùng mô hình và cùng cấu hình phiên bản.
+Consequently, having the same dimensionality is not enough to conclude that two vectors can be compared directly. To ensure consistency, document vectors and query vectors must be generated in the same compatible embedding space—typically using the same model and the same version configuration.
 
-Nếu thay embedding model hoặc thay cấu hình làm thay đổi cách biểu diễn, cần đánh giá và thường phải tạo lại embedding cho dữ liệu đã lập chỉ mục. Nếu trộn vector từ các mô hình khác nhau trong cùng một chỉ mục mà không có phương pháp căn chỉnh phù hợp, điểm tương đồng thu được có thể không còn ý nghĩa.
+If you change the embedding model or change a configuration that alters the representation, you need to re-evaluate and usually re-embed the indexed data. Mixing vectors from different models in the same index without a proper alignment method can make the resulting similarity scores meaningless.
 
-## 5. Các phép đo hình học cơ bản
+## 5. Fundamental geometric measurements
 
-Vector store cần một cách định lượng để xác định hai vector gần nhau đến mức nào. Các metric phổ biến dựa trên độ dài, góc hoặc khoảng cách giữa vector.
+A vector store needs a quantitative way to determine how close two vectors are. Common metrics are based on the length, angle, or distance between vectors.
 
-### 5.1. Độ dài vector (norm)
+### 5.1. Vector length (norm)
 
-Với vector:
+Given a vector:
 
 \[
 \mathbf{x} = (x_1, x_2, \ldots, x_d)
 \]
 
-độ dài Euclid, hay chuẩn \(L_2\), được tính bằng:
+the Euclidean length, or \(L_2\) norm, is computed as:
 
 \[
 \|\mathbf{x}\|_2 =
 \sqrt{x_1^2 + x_2^2 + \cdots + x_d^2}
 \]
 
-Độ dài cho biết vector cách gốc tọa độ bao xa. Hai vector có hướng giống nhau vẫn có thể có độ dài khác nhau.
+Length indicates how far the vector is from the origin. Two vectors pointing in the same direction can still have different lengths.
 
-### 5.2. Tích vô hướng (dot product)
+### 5.2. Dot product
 
-Với hai vector cùng số chiều:
+Given two vectors of the same dimensionality:
 
 \[
 \mathbf{x}\cdot\mathbf{y} =
 \sum_{i=1}^{d} x_i y_i
 \]
 
-Tích vô hướng kết hợp giá trị của các thành phần ở cùng vị trí. Nó liên quan đến cả độ dài và góc giữa hai vector:
+The dot product combines the values of components at matching positions. It relates to both the lengths and the angle between the two vectors:
 
 \[
 \mathbf{x}\cdot\mathbf{y}
 = \|\mathbf{x}\|_2\|\mathbf{y}\|_2\cos(\theta)
 \]
 
-Trong đó \(\theta\) là góc giữa hai vector.
+Where \(\theta\) is the angle between the two vectors.
 
 ### 5.3. Cosine similarity
 
-Độ tương đồng cosine đo cosine của góc giữa hai vector:
+Cosine similarity measures the cosine of the angle between two vectors:
 
 \[
 \operatorname{cosine}(\mathbf{x},\mathbf{y}) =
@@ -281,28 +281,28 @@ Trong đó \(\theta\) là góc giữa hai vector.
 {\|\mathbf{x}\|_2\|\mathbf{y}\|_2}
 \]
 
-Khi cả hai vector khác vector không:
+When both vectors are non-zero:
 
-- Giá trị gần 1 biểu thị hai vector có hướng gần nhau.
-- Giá trị gần 0 biểu thị hai vector gần vuông góc.
-- Giá trị gần -1 biểu thị hai vector có hướng đối nhau.
+- A value close to 1 indicates that the two vectors point in nearly the same direction.
+- A value close to 0 indicates that the two vectors are nearly orthogonal.
+- A value close to -1 indicates that the two vectors point in opposite directions.
 
-Cosine similarity tập trung vào hướng và loại bỏ ảnh hưởng trực tiếp của độ lớn vector thông qua phép chuẩn hóa ở mẫu số. Không thể tính công thức này nếu một trong hai vector là vector không vì khi đó mẫu số bằng không.
+Cosine similarity focuses on direction and removes the direct effect of vector magnitude via normalization in the denominator. This formula cannot be computed if either vector is the zero vector because the denominator would be zero.
 
-### 5.4. Khoảng cách Euclid
+### 5.4. Euclidean distance
 
-Khoảng cách Euclid giữa hai vector là:
+The Euclidean distance between two vectors is:
 
 \[
 d(\mathbf{x},\mathbf{y}) =
 \sqrt{\sum_{i=1}^{d}(x_i-y_i)^2}
 \]
 
-Khoảng cách càng nhỏ thì hai điểm càng gần nhau trong hình học Euclid. Khác với cosine similarity, khoảng cách Euclid bị ảnh hưởng bởi độ lớn của vector.
+The smaller the distance, the closer the two points are in Euclidean geometry. Unlike cosine similarity, Euclidean distance is affected by the magnitude of the vectors.
 
-### 5.5. Ví dụ trực quan trong hai chiều
+### 5.5. Visual example in two dimensions
 
-Giả sử có ba vector minh họa:
+Suppose we have three illustrative vectors:
 
 \[
 \mathbf{a}=(1,0),\quad
@@ -310,35 +310,35 @@ Giả sử có ba vector minh họa:
 \mathbf{c}=(-1,0)
 \]
 
-Vector \(\mathbf{a}\) và \(\mathbf{b}\) có hướng gần nhau nên cosine similarity của chúng gần 1. Vector \(\mathbf{a}\) và \(\mathbf{c}\) có hướng đối nhau nên cosine similarity bằng -1.
+Vectors \(\mathbf{a}\) and \(\mathbf{b}\) point in nearly the same direction, so their cosine similarity is close to 1. Vectors \(\mathbf{a}\) and \(\mathbf{c}\) point in opposite directions, so their cosine similarity is -1.
 
-Các vector trong ví dụ này chỉ dùng để minh họa phép toán. Không nên gán ý nghĩa ngôn ngữ cụ thể cho hai trục hoặc xem chúng là embedding thực của một mô hình.
+The vectors in this example are used solely to illustrate the mathematical operations. You should not assign specific linguistic meanings to the two axes or treat them as actual embeddings from a model.
 
-### 5.6. Chuẩn hóa vector
+### 5.6. Vector normalization
 
-Chuẩn hóa \(L_2\) biến vector khác vector không thành vector có độ dài bằng 1:
+\(L_2\) normalization transforms a non-zero vector into a vector of length 1:
 
 \[
 \hat{\mathbf{x}} =
 \frac{\mathbf{x}}{\|\mathbf{x}\|_2}
 \]
 
-Với các vector đã được chuẩn hóa, tích vô hướng bằng cosine similarity:
+For normalized vectors, the dot product equals cosine similarity:
 
 \[
 \hat{\mathbf{x}}\cdot\hat{\mathbf{y}}
 = \operatorname{cosine}(\mathbf{x},\mathbf{y})
 \]
 
-Điều này giải thích vì sao dot product có thể được dùng như một cách tính độ tương đồng cosine trong một số cấu hình.
+This explains why the dot product can be used as a way to compute cosine similarity in certain configurations.
 
-Việc chuẩn hóa có thể được thực hiện bởi mô hình, ứng dụng hoặc hệ thống lưu trữ tùy cấu hình. Cần biết rõ hành vi của thành phần đang sử dụng và chọn metric tương thích. Không nên giả định mọi embedding đều đã chuẩn hóa.
+Normalization may be performed by the model, the application, or the storage system depending on configuration. You should know the behavior of the components you are using and select a compatible metric. Do not assume all embeddings are already normalized.
 
-## 6. Vector được tạo và sử dụng trong Spring AI
+## 6. How vectors are created and used in Spring AI
 
-Trong Spring AI, **EmbeddingModel** là thành phần chuyển nội dung thành biểu diễn vector. **VectorStore** là abstraction để lưu trữ và truy xuất dữ liệu dựa trên vector, thường đi kèm nội dung tài liệu và metadata.
+In Spring AI, **EmbeddingModel** is the component that converts content into a vector representation. **VectorStore** is the abstraction for storing and retrieving data based on vectors, usually accompanied by document content and metadata.
 
-Một cách kiểm tra vector trực tiếp là gọi mô hình embedding và xem số phần tử trả về:
+A direct way to inspect a vector is to call the embedding model and examine the number of returned elements:
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -354,7 +354,7 @@ public class EmbeddingInspection {
     public void inspect(String text) {
         float[] vector = embeddingModel.embed(text);
 
-        System.out.println("Số chiều: " + vector.length);
+        System.out.println("Dimensions: " + vector.length);
 
         int valuesToPrint = Math.min(vector.length, 5);
         for (int i = 0; i < valuesToPrint; i++) {
@@ -364,103 +364,103 @@ public class EmbeddingInspection {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **embeddingModel.embed(text)** tạo vector từ nội dung đầu vào.
-- **vector.length** cho biết số chiều của vector.
-- **vector[i]** truy cập thành phần tại vị trí **i**; chỉ số mảng Java bắt đầu từ 0.
-- Việc in một vài thành phần giúp quan sát cấu trúc dữ liệu, nhưng không đủ để diễn giải ý nghĩa ngữ nghĩa của embedding.
+- **embeddingModel.embed(text)** generates a vector from the input content.
+- **vector.length** indicates the dimensionality of the vector.
+- **vector[i]** accesses the component at position **i**; Java array indices start at 0.
+- Printing a few components helps observe the data structure, but is not sufficient to interpret the semantic meaning of the embedding.
 
-Trong luồng sử dụng VectorStore, ứng dụng thường tạo các đối tượng tài liệu chứa nội dung và metadata rồi thêm chúng vào vector store. Vector store được cấu hình với embedding model phù hợp để tạo vector cho tài liệu. Khi tìm kiếm, ứng dụng gửi câu truy vấn; vector store hoặc lớp tích hợp tạo embedding truy vấn và thực hiện tìm kiếm tương đồng theo cấu hình của backend.
+In a VectorStore workflow, the application typically creates document objects containing content and metadata and then adds them to the vector store. The vector store is configured with an appropriate embedding model to generate vectors for the documents. When searching, the application sends a query string; the vector store or integration layer generates the query embedding and performs similarity search according to the backend's configuration.
 
-Có thể mô tả luồng tổng quát:
+The overall flow can be described as follows:
 
 ~~~text
-                    Ghi dữ liệu
-Tài liệu -> Chia đoạn -> Document + metadata
+                    Writing data
+Document -> Chunking -> Document + metadata
                               |
                               v
                        EmbeddingModel
                               |
                               v
-                       Vector tài liệu
+                      Document vectors
                               |
                               v
                          VectorStore
                               ^
                               |
-                       Chỉ mục vector
+                        Vector index
 
 
-                    Truy vấn dữ liệu
-Câu hỏi -> EmbeddingModel -> Vector truy vấn
+                    Querying data
+Question -> EmbeddingModel -> Query vector
                               |
                               v
                          VectorStore
                               |
                               v
-                   Các đoạn gần nhất
+                       Nearest chunks
                               |
                               v
-                   Nội dung + metadata
+                     Content + metadata
 ~~~
 
-Điểm cần giữ nhất quán là vector truy vấn phải thuộc cùng không gian biểu diễn với vector tài liệu. Cùng dùng một vector store không tự động bảo đảm điều đó; cấu hình embedding model gắn với quá trình ghi và truy vấn mới là yếu tố quyết định.
+The point that must remain consistent is that the query vector must belong to the same representation space as the document vectors. Simply using the same vector store does not automatically guarantee this; the embedding model configuration attached to both the write and query processes is the deciding factor.
 
-## 7. Những lỗi thường gặp khi làm việc với số chiều và thành phần
+## 7. Common mistakes when working with dimensions and components
 
-### 7.1. Vector tài liệu và vector truy vấn khác số chiều
+### 7.1. Document vectors and query vectors have different dimensions
 
-Vector database thường yêu cầu mọi vector trong một cột hoặc collection phải có số chiều phù hợp với schema. Nếu embedding model tạo vector 768 chiều nhưng nơi lưu trữ được cấu hình cho 1.536 chiều, thao tác ghi hoặc truy vấn có thể thất bại.
+Vector databases typically require all vectors in a column or collection to match the schema's dimensionality. If the embedding model generates 768-dimensional vectors while the store is configured for 1,536 dimensions, write or query operations may fail.
 
-Cách xử lý là kiểm tra số chiều thực tế do model tạo ra và cấu hình vector store tương ứng. Khi thay model hoặc kích thước embedding, cần kiểm tra lại schema và kế hoạch lập chỉ mục.
+The solution is to check the actual dimensionality produced by the model and configure the vector store accordingly. When changing the model or embedding size, re-check the schema and indexing plan.
 
-### 7.2. Cùng số chiều nhưng khác mô hình
+### 7.2. Same dimensionality but different models
 
-Hai vector cùng có 768 thành phần vẫn có thể thuộc hai không gian khác nhau. Nếu một bên được tạo bởi mô hình A và bên còn lại bởi mô hình B, phép so sánh trực tiếp thường không có cơ sở ngữ nghĩa đáng tin cậy.
+Two vectors with 768 components can still belong to two different spaces. If one side is generated by model A and the other by model B, direct comparison generally has no reliable semantic basis.
 
-Cần quản lý rõ model, phiên bản và cấu hình embedding được dùng khi tạo dữ liệu. Khi chuyển đổi, hãy tạo lại vector tài liệu bằng mô hình mới và kiểm tra lại chất lượng truy xuất.
+You must clearly manage the model, version, and embedding configuration used when generating data. When switching models, regenerate document vectors with the new model and re-evaluate retrieval quality.
 
-### 7.3. Thay đổi thứ tự hoặc cắt vector
+### 7.3. Reordering or truncating vectors
 
-Đảo thứ tự thành phần, xóa một số phần tử hoặc nối thêm giá trị tùy ý đều làm thay đổi biểu diễn. Không nên thao tác như vậy để khắc phục lỗi kích thước. Hãy điều chỉnh cấu hình model và vector store theo kích thước được hỗ trợ.
+Swapping component order, deleting elements, or appending arbitrary values all alter the representation. You should not do this to work around dimension mismatch errors. Adjust the model and vector store configuration to a supported size instead.
 
-### 7.4. Giả định mọi vector đã chuẩn hóa
+### 7.4. Assuming all vectors are normalized
 
-Nếu backend dùng dot product nhưng ứng dụng hiểu kết quả như cosine similarity trong khi vector chưa được chuẩn hóa, thứ hạng có thể khác mong đợi. Hãy xác định metric của chỉ mục và cách chuẩn hóa ở từng bước.
+If the backend uses dot product while the application interprets scores as cosine similarity when the vectors are not normalized, rankings may differ from expectations. Identify the index's metric and how normalization is handled at each step.
 
-### 7.5. So sánh vector bằng phép bằng nhau tuyệt đối
+### 7.5. Comparing vectors using exact equality
 
-Hai embedding của hai câu tương tự không cần có các thành phần giống hệt nhau. Tìm kiếm ngữ nghĩa dựa trên metric và ngưỡng phù hợp, không dựa trên việc hai mảng số bằng nhau tuyệt đối.
+Two embeddings of two similar sentences do not need to have identical components. Semantic search relies on metrics and appropriate thresholds, not on exact equality between two numeric arrays.
 
-Ngoài ra, số thực dấu phẩy động có sai số biểu diễn. Khi kiểm tra dữ liệu số, cần dùng cách so sánh có dung sai phù hợp thay vì dựa vào phép bằng tuyệt đối trong các tình huống tính toán.
+In addition, floating-point numbers have representation rounding errors. When verifying numeric data, use comparisons with an appropriate tolerance instead of relying on exact equality in computational checks.
 
-### 7.6. Nhầm metadata với thành phần vector
+### 7.6. Confusing metadata with vector components
 
-Metadata như mã tài liệu, loại nội dung, quyền truy cập hoặc ngày tạo thường được lưu cùng tài liệu để lọc kết quả. Metadata không tự động trở thành thành phần của embedding.
+Metadata such as document ID, content type, access permissions, or creation date are typically stored alongside the document for filtering results. Metadata does not automatically become part of the embedding components.
 
-Ví dụ, một tài liệu có thể có:
+For example, a document might have:
 
 ~~~text
-Nội dung: "Hướng dẫn cấu hình PostgreSQL"
-Vector:   [0.12, -0.08, 0.31, ...]
+Content: "PostgreSQL Configuration Guide"
+Vector:  [0.12, -0.08, 0.31, ...]
 Metadata:
   category = "database"
-  language = "vi"
+  language = "en"
   access   = "internal"
 ~~~
 
-Vector hỗ trợ so sánh ngữ nghĩa; metadata hỗ trợ lọc theo thuộc tính có cấu trúc. Trong truy xuất thực tế, hai cơ chế này có thể được kết hợp: tìm các vector gần câu hỏi, đồng thời chỉ xét tài liệu có category hoặc quyền truy cập phù hợp.
+Vectors support semantic comparison; metadata supports filtering by structured attributes. In real-world retrieval, these two mechanisms can be combined: find vectors close to the question while considering only documents with a matching category or access permission.
 
-## 8. Ví dụ tổng hợp: từ văn bản đến vị trí trong không gian vector
+## 8. End-to-end example: from text to positions in vector space
 
-Giả sử một hệ thống hỗ trợ tìm kiếm tài liệu kỹ thuật có ba đoạn:
+Suppose a technical documentation search system has three chunks:
 
-1. “Cách cấu hình kết nối PostgreSQL trong Spring Boot”.
-2. “Thiết lập datasource PostgreSQL cho ứng dụng Java”.
-3. “Hướng dẫn tạo giao diện bằng CSS”.
+1. "How to configure a PostgreSQL connection in Spring Boot".
+2. "Setting up a PostgreSQL datasource for a Java application".
+3. "Guide to building interfaces with CSS".
 
-EmbeddingModel chuyển từng đoạn thành vector có cùng số chiều, chẳng hạn \(d\). Để minh họa, giả sử mô hình tạo ra các vector ba chiều sau:
+EmbeddingModel converts each chunk into a vector with the same dimensionality, say \(d\). For illustration, suppose the model produces the following three-dimensional vectors:
 
 \[
 \mathbf{v}_1=(0.80,\ 0.15,\ 0.10)
@@ -474,40 +474,39 @@ EmbeddingModel chuyển từng đoạn thành vector có cùng số chiều, ch�
 \mathbf{v}_3=(-0.10,\ 0.75,\ 0.60)
 \]
 
-Các giá trị trên là dữ liệu giả định để minh họa, không phải embedding thực từ một mô hình Spring AI.
+The values above are hypothetical data for illustration, not actual embeddings from a Spring AI model.
 
-Khi người dùng hỏi “Làm thế nào để cấu hình datasource PostgreSQL?”, câu hỏi cũng được chuyển thành vector \(\mathbf{q}\) có ba chiều trong ví dụ. Vector store tính độ tương đồng giữa \(\mathbf{q}\) với từng vector tài liệu. Nếu \(\mathbf{q}\) gần \(\mathbf{v}_1\) và \(\mathbf{v}_2\) hơn \(\mathbf{v}_3\), hai đoạn đầu có khả năng được xếp hạng cao hơn.
+When a user asks "How do I configure a PostgreSQL datasource?", the question is also converted into a three-dimensional vector \(\mathbf{q}\) in this example. The vector store computes the similarity between \(\mathbf{q}\) and each document vector. If \(\mathbf{q}\) is closer to \(\mathbf{v}_1\) and \(\mathbf{v}_2\) than to \(\mathbf{v}_3\), the first two chunks are likely to be ranked higher.
 
-Qua ví dụ này có thể thấy:
+From this example we can see:
 
-- Số chiều của mọi vector phải tương thích để phép so sánh được thực hiện.
-- Mỗi thành phần là một tọa độ trong biểu diễn tổng thể.
-- Mỗi văn bản trở thành một điểm trong cùng không gian embedding.
-- Metric xác định cách đo độ gần giữa các điểm.
-- Vector gần nhau có thể gợi ý nội dung liên quan, nhưng ứng dụng vẫn cần đánh giá kết quả theo chất lượng truy xuất thực tế.
+- The dimensionality of all vectors must be compatible so comparisons can be performed.
+- Each component is a coordinate in the overall representation.
+- Each text becomes a point in the same embedding space.
+- The metric determines how proximity between points is measured.
+- Nearby vectors can suggest related content, though the application still needs to evaluate results against real retrieval quality.
 
-## 9. Cách kiểm tra khi tích hợp embedding với vector store
+## 9. How to verify when integrating embeddings with a vector store
 
-Khi xây dựng hoặc vận hành ứng dụng Spring AI, có thể kiểm tra lần lượt các điểm sau:
+When building or operating a Spring AI application, you can verify the following items in order:
 
-1. Gọi EmbeddingModel với một đầu vào đại diện và xác nhận vector trả về không rỗng.
-2. Ghi nhận **vector.length** để biết số chiều thực tế.
-3. Xác nhận schema hoặc cấu hình của vector store chấp nhận đúng số chiều đó.
-4. Bảo đảm tài liệu và câu truy vấn được embedding bằng cùng model cùng cấu hình tương thích.
-5. Xác định metric tìm kiếm đang dùng là cosine, dot product, Euclid hay metric khác.
-6. Kiểm tra yêu cầu chuẩn hóa vector của backend và cấu hình model.
-7. Khi thay model hoặc kích thước embedding, lập kế hoạch tạo lại vector tài liệu và đánh giá lại kết quả tìm kiếm.
-8. Theo dõi dung lượng chỉ mục, thời gian ghi, độ trễ truy vấn và chất lượng các đoạn được truy xuất.
+1. Call EmbeddingModel with a representative input and confirm the returned vector is non-empty.
+2. Record **vector.length** to see the actual dimensionality.
+3. Confirm that the vector store's schema or configuration accepts that exact dimensionality.
+4. Ensure that documents and queries are embedded using the same model with a compatible configuration.
+5. Identify whether the search metric in use is cosine, dot product, Euclidean, or another metric.
+6. Check the vector normalization requirements of the backend and the model configuration.
+7. When changing the model or embedding dimensions, plan to regenerate document vectors and re-evaluate search results.
+8. Monitor index size, write time, query latency, and the quality of retrieved chunks.
 
-Nên sử dụng một tập truy vấn kiểm thử đại diện cho nhu cầu thực tế. Với mỗi truy vấn, kiểm tra xem các tài liệu liên quan có xuất hiện trong nhóm kết quả đầu hay không. Số chiều và metric là các yếu tố kỹ thuật quan trọng, nhưng chỉ kết quả trên dữ liệu thực mới cho biết cấu hình có phù hợp với ứng dụng hay không.
+You should use a test query set representative of real-world needs. For each query, check whether relevant documents appear in the top results. Dimensionality and metrics are important technical factors, but only results on real data reveal whether a configuration suits the application.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- Vector embedding là một dãy số có thứ tự được mô hình tạo ra từ nội dung.
-- Số chiều là số lượng thành phần của vector; số chiều thường do embedding model và cấu hình của nó quyết định.
-- Mỗi thành phần là một tọa độ trong biểu diễn tổng thể, không mặc nhiên tương ứng với một từ hoặc một khái niệm có tên.
-- Các vector cùng số chiều thuộc cùng một dạng không gian toán học, nhưng chỉ có thể so sánh ngữ nghĩa đáng tin cậy khi chúng được tạo trong không gian embedding tương thích.
-- Cosine similarity, dot product và khoảng cách Euclid là những cách đo quan hệ hình học phổ biến; cần chọn metric phù hợp với cách vector được tạo và chuẩn hóa.
-- Trong Spring AI, EmbeddingModel tạo biểu diễn vector và VectorStore hỗ trợ lưu trữ, lọc, tìm kiếm các tài liệu dựa trên biểu diễn đó.
-- Khi thay đổi mô hình hoặc cấu hình số chiều, cần kiểm tra tính tương thích của vector store và xem xét tạo lại embedding cho dữ liệu đã lưu.
-
+- An embedding vector is an ordered sequence of numbers generated by a model from content.
+- Dimensionality is the number of components in a vector; dimensionality is typically determined by the embedding model and its configuration.
+- Each component is a coordinate in the overall representation and does not inherently correspond to a word or a named concept.
+- Vectors with the same dimensionality belong to the same type of mathematical space, but can only be reliably compared semantically when generated in a compatible embedding space.
+- Cosine similarity, dot product, and Euclidean distance are common ways to measure geometric relationships; choose a metric that matches how the vectors were generated and normalized.
+- In Spring AI, EmbeddingModel creates vector representations and VectorStore supports storing, filtering, and searching documents based on those representations.
+- When changing the model or dimensionality configuration, check vector store compatibility and consider regenerating embeddings for stored data.

@@ -1,68 +1,68 @@
-# Đặt tên lệnh theo hành động và tài nguyên
+# Naming Commands by Action and Resource
 
-Tên command là một phần giao diện mà người dùng nhìn thấy, ghi nhớ, nhập trong terminal và có thể lưu vào script. Một tên tốt cho biết **người dùng muốn thực hiện hành động gì trên tài nguyên nào**. Trong ứng dụng Spring Shell, có thể biểu diễn ý nghĩa đó bằng tên ghép như `list-products`, hoặc bằng nhóm tài nguyên và subcommand như `product list`.
+A command name is part of the interface that users see, remember, type in the terminal, and can save into scripts. A good name communicates **what action the user wants to perform on which resource**. In a Spring Shell application, you can express that meaning with a compound name like `list-products`, or with a resource group and subcommand like `product list`.
 
-Bài viết xây dựng quy tắc đặt tên nhất quán cho CLI: chọn động từ rõ nghĩa, gọi đúng tài nguyên, phân biệt một đối tượng với một tập hợp, dùng alias có kiểm soát và tổ chức command theo nhóm. Các ví dụ dùng annotation API của Spring Shell 4.x, phù hợp với phạm vi xây dựng CLI tương tác, chạy script, trợ giúp và tự hoàn thành của module Spring Shell.
+This article establishes consistent naming conventions for a CLI: choosing clear verbs, naming resources accurately, distinguishing a single object from a collection, using aliases deliberately, and organizing commands into groups. The examples use the Spring Shell 4.x annotation API, fitting the scope of building interactive CLIs, running scripts, help, and completion in the Spring Shell module.
 
-## 1. Tên command cần diễn đạt điều gì?
+## 1. What should a command name express?
 
-Một command thường có ba thành phần về mặt ý nghĩa:
+A command usually has three semantic components:
 
-1. **Hành động:** thao tác người dùng muốn thực hiện, ví dụ `list`, `show`, `create`, `update`, `delete`, `export`.
-2. **Tài nguyên:** đối tượng hoặc nhóm dữ liệu chịu tác động, ví dụ `product`, `user`, `report`, `configuration`.
-3. **Phạm vi hoặc biến thể:** thông tin giúp phân biệt trường hợp cụ thể, ví dụ `report export monthly` hoặc `user disable`.
+1. **Action:** the operation the user wants to perform, for example `list`, `show`, `create`, `update`, `delete`, `export`.
+2. **Resource:** the target object or dataset, for example `product`, `user`, `report`, `configuration`.
+3. **Scope or variant:** information that distinguishes a specific case, for example `report export monthly` or `user disable`.
 
-Ví dụ:
+Examples:
 
-| Tên command | Hành động | Tài nguyên | Ý nghĩa |
+| Command name | Action | Resource | Meaning |
 |---|---|---|---|
-| `list-products` | `list` | `products` | Liệt kê nhiều sản phẩm |
-| `show-product` | `show` | `product` | Hiển thị một sản phẩm |
-| `create-user` | `create` | `user` | Tạo người dùng mới |
-| `update-user` | `update` | `user` | Sửa thông tin người dùng hiện có |
-| `delete-user` | `delete` | `user` | Xóa người dùng |
-| `export-report` | `export` | `report` | Xuất báo cáo |
+| `list-products` | `list` | `products` | List multiple products |
+| `show-product` | `show` | `product` | Display a single product |
+| `create-user` | `create` | `user` | Create a new user |
+| `update-user` | `update` | `user` | Edit an existing user's information |
+| `delete-user` | `delete` | `user` | Delete a user |
+| `export-report` | `export` | `report` | Export a report |
 
-Khi đọc tên, người dùng có thể đoán được command làm gì trước khi mở phần trợ giúp. Đây cũng là cơ sở để nhóm các command liên quan và tạo tên nhất quán khi CLI phát triển thêm chức năng.
+When reading the name, users can guess what the command does before opening the help section. This also serves as the foundation for grouping related commands and naming consistently as the CLI grows in functionality.
 
-## 2. Chọn động từ mô tả chính xác hành động
+## 2. Choose verbs that accurately describe the action
 
-Động từ nên nói rõ kết quả mà command tạo ra. Tránh dùng một động từ chung cho nhiều thao tác khác nhau.
+The verb should clearly state the outcome the command produces. Avoid using one generic verb for many different operations.
 
-| Động từ | Khi nên dùng | Ví dụ |
+| Verb | When to use | Example |
 |---|---|---|
-| `list` | Trả về danh sách nhiều tài nguyên | `list-users` |
-| `show` | Hiển thị chi tiết một tài nguyên | `show-user` |
-| `create` | Tạo một tài nguyên mới | `create-user` |
-| `update` | Sửa một tài nguyên đã tồn tại | `update-user` |
-| `delete` | Xóa tài nguyên theo nghiệp vụ | `delete-user` |
-| `enable` / `disable` | Bật hoặc tắt một tính năng/trạng thái | `disable-user` |
-| `start` / `stop` | Bắt đầu hoặc dừng một tiến trình, dịch vụ | `start-job` |
-| `import` / `export` | Đưa dữ liệu vào hoặc xuất dữ liệu ra | `export-report` |
-| `validate` | Kiểm tra tính hợp lệ theo quy tắc | `validate-config` |
-| `check` | Kiểm tra một điều kiện hoặc trạng thái | `check-connection` |
+| `list` | Return a list of multiple resources | `list-users` |
+| `show` | Display details of a single resource | `show-user` |
+| `create` | Create a new resource | `create-user` |
+| `update` | Modify an existing resource | `update-user` |
+| `delete` | Delete a resource according to business logic | `delete-user` |
+| `enable` / `disable` | Turn on or turn off a feature/state | `disable-user` |
+| `start` / `stop` | Start or stop a process or service | `start-job` |
+| `import` / `export` | Bring data in or export data out | `export-report` |
+| `validate` | Check validity against rules | `validate-config` |
+| `check` | Check a condition or status | `check-connection` |
 
-Một số cặp động từ có ý nghĩa gần nhau nhưng không nên hoán đổi tùy tiện:
+Some verb pairs have similar meanings but should not be swapped arbitrarily:
 
-- `show` thường trả về chi tiết một đối tượng; `list` trả về tập hợp. Dùng `show-user --id=42` và `list-users` để phân biệt rõ.
-- `create` diễn tả việc tạo mới; `update` diễn tả việc thay đổi đối tượng đã tồn tại. Nếu một command vừa tạo vừa sửa tùy tình trạng, tên như `save-user` có thể phù hợp, nhưng cần mô tả rõ hành vi trong help.
-- `delete` thường thể hiện thao tác xóa theo nghiệp vụ. `remove` phù hợp hơn khi gỡ một thành viên khỏi nhóm hoặc loại một mục khỏi danh sách mà tài nguyên gốc vẫn tồn tại, ví dụ `remove-user-from-group`.
-- `validate` đánh giá dữ liệu có thỏa quy tắc hay không; `fix` hoặc `repair` hàm ý có thay đổi để khắc phục. Không đặt tên `validate-config` nếu command thực tế tự sửa file cấu hình.
-- `run` chỉ nên dùng khi khái niệm nghiệp vụ thực sự là chạy một job hoặc tác vụ, chẳng hạn `run-migration`. Tránh tên chung như `run-command` hoặc `process-data` nếu có thể nêu hành động cụ thể hơn.
+- `show` usually returns details for one object; `list` returns a collection. Use `show-user --id=42` and `list-users` to distinguish them clearly.
+- `create` describes creating a new object; `update` describes changing an existing object. If a command both creates and updates depending on state, a name like `save-user` may fit, provided the behavior is clearly documented in help.
+- `delete` usually represents a business deletion operation. `remove` is better suited when detaching a member from a group or taking an item out of a list while the underlying resource still exists, such as `remove-user-from-group`.
+- `validate` evaluates whether data satisfies rules; `fix` or `repair` implies making changes to resolve issues. Do not name a command `validate-config` if it actually modifies the configuration file itself.
+- `run` should only be used when the domain concept is genuinely running a job or task, such as `run-migration`. Avoid generic names like `run-command` or `process-data` when a more specific action can be stated.
 
-Nếu một command có tác động phá hủy hoặc không dễ hoàn tác, tên phải thể hiện rõ hành động như `delete`, `reset` hoặc `purge`. Đừng dùng một từ nhẹ nghĩa như `clean` nếu command thực sự xóa dữ liệu.
+If a command has a destructive effect or cannot be easily undone, the name must clearly convey the action such as `delete`, `reset`, or `purge`. Do not use a mild word like `clean` if the command actually deletes data.
 
-## 3. Gọi đúng tài nguyên và dùng số ít, số nhiều nhất quán
+## 3. Name resources accurately and use singular/plural consistently
 
-Tài nguyên trong tên command nên là danh từ quen thuộc với người dùng CLI và trùng với thuật ngữ nghiệp vụ của ứng dụng. Nếu hệ thống gọi đối tượng là `product`, không nên lúc thì dùng `item`, lúc lại dùng `goods` cho cùng một loại dữ liệu.
+The resource in a command name should be a noun familiar to CLI users and match the application's domain terminology. If the system calls an entity `product`, do not use `item` in one place and `goods` in another for the same type of data.
 
-Một quy ước dễ hiểu là:
+An easy-to-follow convention is:
 
-- Dùng danh từ số nhiều khi hành động nhắm đến một tập hợp: `list-products`, `export-users`.
-- Dùng danh từ số ít khi hành động nhắm đến một đối tượng: `show-product`, `update-user`, `delete-report`.
-- Với subcommand theo nhóm tài nguyên, dùng tên nhóm ở dạng số ít và đặt động từ ở subcommand: `product list`, `product show`, `product delete`.
+- Use a plural noun when the action targets a collection: `list-products`, `export-users`.
+- Use a singular noun when the action targets a single object: `show-product`, `update-user`, `delete-report`.
+- For subcommands under a resource group, use the singular noun for the group name and put the verb in the subcommand: `product list`, `product show`, `product delete`.
 
-Ví dụ một CLI quản lý catalog:
+Example of a catalog management CLI:
 
 ```text
 product list
@@ -72,17 +72,17 @@ product update --id=42 --name=Mechanical-Keyboard
 product delete --id=42
 ```
 
-Nhóm `product` cho người dùng biết tất cả command bên dưới làm việc với tài nguyên sản phẩm. Subcommand mô tả hành động. Tên tài nguyên nhất quán giúp người dùng dự đoán command tiếp theo mà không cần ghi nhớ một tập tên rời rạc.
+The `product` group tells users that all commands underneath work with the product resource. Subcommands describe the action. Consistent resource names help users predict the next command without memorizing an unrelated set of names.
 
-Không nên để danh từ quá chung như `data`, `object`, `record` hoặc `thing` đứng một mình nếu CLI có thể dùng thuật ngữ cụ thể hơn. Ví dụ, `export-report` nói rõ hơn `export-data` khi tác vụ chỉ xuất báo cáo.
+Do not let overly generic nouns like `data`, `object`, `record`, or `thing` stand alone if the CLI can use a more specific term. For instance, `export-report` is clearer than `export-data` when the task only exports reports.
 
-## 4. Chọn một kiểu tên: command ghép hoặc nhóm tài nguyên
+## 4. Choose one naming style: compound commands or resource groups
 
-Spring Shell hỗ trợ command nhiều token. Bạn có thể đặt tên ghép với dấu gạch nối, hoặc tổ chức theo prefix và subcommand. Cả hai đều hợp lệ; điều quan trọng là chọn quy ước phù hợp và dùng nhất quán trong cùng CLI.
+Spring Shell supports multi-token commands. You can define compound names with hyphens, or organize by prefix and subcommand. Both are valid; what matters is picking a suitable convention and applying it consistently across the same CLI.
 
-### Kiểu A: tên ghép theo hành động và tài nguyên
+### Style A: compound names by action and resource
 
-Với kiểu này, tên command là một chuỗi kebab-case:
+With this style, the command name is a kebab-case string:
 
 ```text
 list-products
@@ -93,7 +93,7 @@ delete-product
 export-report
 ```
 
-Khai báo bằng Spring Shell 4:
+Declared with Spring Shell 4:
 
 ```java
 @Component
@@ -111,11 +111,11 @@ public class ProductCommands {
 }
 ```
 
-Người dùng gọi `list-products` hoặc `show-product --id=42`. Cách này phù hợp với CLI nhỏ, nơi số lượng tài nguyên và command chưa quá lớn.
+Users invoke `list-products` or `show-product --id=42`. This approach fits small CLIs where the number of resources and commands is not yet large.
 
-### Kiểu B: nhóm tài nguyên và subcommand
+### Style B: resource groups and subcommands
 
-Khi có nhiều hành động trên cùng tài nguyên, gom chúng dưới một prefix:
+When there are multiple actions on the same resource, group them under a prefix:
 
 ```text
 product list
@@ -125,7 +125,7 @@ product update --id=42 --name=Mechanical-Keyboard
 product delete --id=42
 ```
 
-Spring Shell 4 cung cấp `@CommandGroup` để đặt tên nhóm và prefix chung:
+Spring Shell 4 provides `@CommandGroup` to configure a shared group name and prefix:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -159,23 +159,23 @@ public class ProductCommands {
 }
 ```
 
-`prefix` xác định phần đầu của command, còn `name` trên method xác định subcommand. `name` của nhóm là nhãn nhóm trong màn hình trợ giúp; nó không phải prefix dùng để gọi command. Khi cần ghi đè nhóm hiển thị cho một command, có thể đặt `group` trực tiếp trên `@Command`.
+`prefix` specifies the leading part of the command, while `name` on the method specifies the subcommand. The group's `name` is the group label in the help screen; it is not the prefix used to invoke the command. When you need to override the display group for a specific command, you can set `group` directly on `@Command`.
 
-### Chọn kiểu nào?
+### Which style to choose?
 
-| Tiêu chí | Tên ghép | Nhóm tài nguyên và subcommand |
+| Criterion | Compound names | Resource groups and subcommands |
 |---|---|---|
-| Cách gọi | `create-product` | `product create` |
-| Phù hợp | CLI ít command, tác vụ độc lập | CLI có nhiều hành động trên từng tài nguyên |
-| Khả năng mở rộng | Tên command tăng theo từng hành động | Prefix tạo không gian tên chung cho tài nguyên |
-| Tổ chức code | Có thể gom theo class nghiệp vụ | Thường gom class theo tài nguyên và dùng `@CommandGroup` |
-| Điều cần giữ nhất quán | Thứ tự động từ – tài nguyên | Prefix tài nguyên – subcommand hành động |
+| Invocation | `create-product` | `product create` |
+| Best suited for | CLIs with few commands, standalone tasks | CLIs with many actions per resource |
+| Scalability | Command count grows flatly with every action | Prefix creates a shared namespace per resource |
+| Code organization | Can be grouped by business class | Usually grouped per resource class using `@CommandGroup` |
+| Consistency rule | Verb-resource order | Resource prefix – action subcommand |
 
-Không cần áp dụng cả hai kiểu cho cùng một nhóm hành động. Ví dụ, nếu đã chọn `product list`, không nên thêm `show-product` và `product delete` trong cùng một nhóm mà không có lý do rõ ràng.
+Avoid mixing both styles within the same group of actions. For example, if you chose `product list`, do not add `show-product` and `product delete` in the same group without a clear reason.
 
-## 5. Dùng tên nhiều token trực tiếp trong `@Command`
+## 5. Use multi-token names directly in `@Command`
 
-Ngoài `@CommandGroup`, Spring Shell 4 cho phép khai báo tên command bằng nhiều token trong thuộc tính `name`. Có thể truyền chuỗi có dấu cách hoặc mảng chuỗi:
+Besides `@CommandGroup`, Spring Shell 4 allows declaring multi-token command names in the `name` attribute. You can pass a space-separated string or a string array:
 
 ```java
 @Command(name = "report export", description = "Export a report.")
@@ -184,7 +184,7 @@ public String exportReport(@Option(longName = "format") String format) {
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
 @Command(name = {"report", "export"}, description = "Export a report.")
@@ -193,13 +193,13 @@ public String exportReport(@Option(longName = "format") String format) {
 }
 ```
 
-Hai cách biểu diễn này tạo tên command nhiều thành phần như `report export`. API của `@Command` cũng cho phép đặt alias dưới dạng một hoặc nhiều tên thay thế. Khi sử dụng tên nhiều token, hãy kiểm tra cách gọi bằng `help` và command completion để người dùng nhận được đúng cấu trúc đã định.
+Both representations create a multi-part command name such as `report export`. The `@Command` API also lets you configure aliases as one or more alternative names. When using multi-token names, verify invocation with `help` and command completion so users get the exact structure you intended.
 
-## 6. Đặt tên alias có kiểm soát
+## 6. Name aliases deliberately
 
-Alias là tên thay thế để gọi cùng một command. Alias hữu ích khi cần giữ tương thích với script cũ, hỗ trợ một cách gọi ngắn hoặc chuyển dần từ thuật ngữ cũ sang thuật ngữ mới.
+An alias is an alternative name for invoking the same command. Aliases are useful when you need backward compatibility with old scripts, want to support a short form, or are gradually transitioning from an old term to a new one.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -216,23 +216,23 @@ public class ProductCommands {
 }
 ```
 
-Người dùng có thể gọi `list-products` hoặc `products`; cả hai đều chạy cùng một command.
+Users can invoke `list-products` or `products`; both run the same command.
 
-Nên áp dụng các nguyên tắc sau:
+You should apply the following principles:
 
-- Chọn một tên canonical duy nhất để tài liệu, ví dụ và script mới sử dụng.
-- Chỉ thêm alias khi có lý do: tương thích ngược, cách viết tắt quen thuộc hoặc tên cũ cần thời gian chuyển đổi.
-- Alias phải dễ nhớ, không trùng với command khác và không làm người dùng nhầm với một hành động khác.
-- Mô tả alias trong tài liệu help hoặc hướng dẫn nâng cấp; nếu alias chỉ tồn tại tạm thời, cần có kế hoạch loại bỏ.
-- Không tạo nhiều alias chỉ là biến thể chính tả không có giá trị sử dụng.
+- Choose a single canonical name for documentation, examples, and new scripts.
+- Only add an alias for a concrete reason: backward compatibility, a well-known abbreviation, or an old name needing a transition period.
+- Aliases must be memorable, must not collide with other commands, and must not confuse users with a different action.
+- Document aliases in help or upgrade guides; if an alias is temporary, plan for its removal.
+- Do not create multiple aliases that are merely spelling variants with no practical value.
 
-Trước khi đổi tên một command đã được dùng trong script, hãy xem tên đó như một phần hợp đồng giao diện. Có thể giữ tên cũ làm alias trong một giai đoạn chuyển tiếp, cập nhật tài liệu và thông báo thời điểm ngừng hỗ trợ alias.
+Before renaming a command already used in scripts, treat that name as part of an interface contract. You can keep the old name as an alias during a transition period, update documentation, and announce when support for the alias will end.
 
-## 7. Tên command và tên option phải bổ sung ý nghĩa cho nhau
+## 7. Command names and option names must complement each other
 
-Tên command mô tả hành động chính. Option mô tả cách thực hiện hoặc phạm vi cụ thể của hành động đó. Tránh đưa mọi chi tiết thành một phần của tên command.
+The command name describes the primary action. Options describe how to execute it or the specific scope of that action. Avoid baking every detail into the command name.
 
-Ví dụ:
+Examples:
 
 ```text
 report export --period=monthly --format=csv
@@ -240,23 +240,23 @@ user list --status=active --page-size=50
 backup create --target=database --compress=true
 ```
 
-Các thành phần có vai trò khác nhau:
+Each part plays a different role:
 
-- `report export` xác định hành động xuất báo cáo.
-- `--period` xác định khoảng báo cáo.
-- `--format` xác định định dạng đầu ra.
-- `user list` xác định hành động liệt kê người dùng.
-- `--status` và `--page-size` điều chỉnh tập kết quả.
+- `report export` identifies the action of exporting a report.
+- `--period` specifies the reporting period.
+- `--format` specifies the output format.
+- `user list` identifies the action of listing users.
+- `--status` and `--page-size` tune the result set.
 
-Spring Shell phân biệt option có tên với argument vị trí. Khi command có nhiều tham số hoặc subcommand, ưu tiên option có tên như `--id`, `--format`, `--page-size` để lời gọi dễ đọc và tránh phụ thuộc vào thứ tự tham số. Chọn tên option theo cùng một kiểu kebab-case, chẳng hạn `--created-after`, `--include-disabled`.
+Spring Shell distinguishes named options from positional arguments. When a command has multiple parameters or subcommands, prefer named options like `--id`, `--format`, `--page-size` so invocations are readable and avoid relying on argument order. Name options in a consistent kebab-case style, such as `--created-after`, `--include-disabled`.
 
-Không tạo nhiều command chỉ khác nhau bởi một giá trị option. Ví dụ, `export-report-csv` và `export-report-json` có thể được thay bằng `export-report --format=csv` và `export-report --format=json`, trừ khi hai thao tác thực sự có quy trình hoặc quyền hạn khác nhau.
+Do not create multiple commands that differ only by an option value. For example, `export-report-csv` and `export-report-json` can be replaced by `export-report --format=csv` and `export-report --format=json`, unless the two operations genuinely have different workflows or permissions.
 
-## 8. Viết description giúp người dùng hiểu command
+## 8. Write descriptions that help users understand the command
 
-Tên ngắn gọn cần đi cùng description rõ ràng. Spring Shell hiển thị mô tả trong trợ giúp, vì vậy description nên nói command làm gì và tác động lên tài nguyên nào.
+Concise names should be paired with clear descriptions. Spring Shell displays descriptions in help output, so a description should state what the command does and which resource it affects.
 
-Ví dụ:
+Example:
 
 ```java
 @Command(
@@ -269,41 +269,41 @@ public String deleteUser(@Option(longName = "id") String id) {
 }
 ```
 
-Nên viết description bằng câu ngắn, bắt đầu bằng động từ và dùng thuật ngữ nhất quán với tên command. Với thao tác nhạy cảm hoặc phá hủy, phần help cần giải thích tác động, điều kiện và ví dụ sử dụng. Tên command và help cùng trả lời hai câu hỏi: thao tác nào đang được gọi và thao tác đó ảnh hưởng đến điều gì.
+Write descriptions as short sentences starting with a verb and using terminology consistent with the command name. For sensitive or destructive operations, the help text should explain the impact, preconditions, and usage examples. Together, the command name and help answer two questions: which operation is being invoked, and what does that operation affect.
 
-## 9. Những kiểu đặt tên nên tránh
+## 9. Naming patterns to avoid
 
-| Tên chưa rõ nghĩa | Vấn đề | Tên đề xuất |
+| Unclear name | Issue | Suggested name |
 |---|---|---|
-| `process` | Không nói rõ xử lý việc gì | `process-payment`, `import-orders` |
-| `manage-user` | Bao hàm quá nhiều hành động | `user list`, `user create`, `user update` |
-| `data` | Không chỉ ra hành động hoặc loại dữ liệu | `export-report`, `validate-config` |
-| `user-update` và `user delete` trong cùng nhóm | Trộn hai quy ước tên | Chọn `update-user`/`delete-user` hoặc `user update`/`user delete` |
-| `remove-user` khi thực tế xóa tài khoản vĩnh viễn | Động từ làm nhẹ mức độ tác động | `delete-user` |
-| `do-export` | Từ `do` không bổ sung ý nghĩa | `export-report` |
-| `product-list-all-active` | Nhồi điều kiện truy vấn vào tên command | `product list --status=active` |
+| `process` | Does not clarify what is being processed | `process-payment`, `import-orders` |
+| `manage-user` | Encompasses too many actions | `user list`, `user create`, `user update` |
+| `data` | Indicates neither action nor data type | `export-report`, `validate-config` |
+| `user-update` and `user delete` in the same group | Mixes two naming conventions | Choose `update-user`/`delete-user` or `user update`/`user delete` |
+| `remove-user` when it actually deletes the account permanently | Verb understates the impact | `delete-user` |
+| `do-export` | The word `do` adds no meaning | `export-report` |
+| `product-list-all-active` | Stuffs query filters into the command name | `product list --status=active` |
 
-Tên command cũng không nên phụ thuộc vào chi tiết nội bộ như tên class Java, tên repository, tên bảng SQL hoặc tên endpoint HTTP. Người dùng cần biết thao tác nghiệp vụ, không cần biết lớp nào thực thi thao tác đó.
+Command names should also not depend on internal implementation details such as Java class names, repository names, SQL table names, or HTTP endpoint paths. Users need to know the business operation, not which class executes it.
 
-## 10. Checklist rà soát bộ tên command
+## 10. Command naming review checklist
 
-- [ ] Mỗi command có một động từ diễn tả rõ hành động.
-- [ ] Tài nguyên được gọi bằng thuật ngữ thống nhất với nghiệp vụ.
-- [ ] Danh từ số ít/số nhiều phản ánh đúng thao tác trên một đối tượng hay tập hợp.
-- [ ] Tên ghép dùng một quy tắc nhất quán, ví dụ `verb-resource` với kebab-case.
-- [ ] Nếu dùng prefix và subcommand, nhóm tài nguyên và động từ được sắp xếp nhất quán.
-- [ ] Không có command chung chung như `process`, `manage` hoặc `do` khi có thể dùng động từ cụ thể.
-- [ ] Alias có lý do rõ ràng, không xung đột và trỏ về đúng một command.
-- [ ] Option thể hiện điều kiện hoặc cách thực thi, không làm tên command phình to.
-- [ ] Description và help nói rõ tác động, có ví dụ cho command quan trọng.
-- [ ] Đã kiểm tra `help`, gọi command trực tiếp và tự hoàn thành tên command trong shell.
-- [ ] Tên command được xem như giao diện ổn định khi có script hoặc người dùng tự động hóa phụ thuộc vào nó.
+- [ ] Every command has a verb that clearly describes the action.
+- [ ] Resources are named using terminology consistent with the domain.
+- [ ] Singular/plural nouns accurately reflect whether the operation acts on one object or a collection.
+- [ ] Compound names follow a consistent pattern, such as `verb-resource` in kebab-case.
+- [ ] If using prefixes and subcommands, resource groups and verbs are ordered consistently.
+- [ ] There are no vague commands like `process`, `manage`, or `do` when a specific verb can be used.
+- [ ] Aliases have a clear justification, do not conflict, and point to a single command.
+- [ ] Options express conditions or execution modes rather than bloating the command name.
+- [ ] Descriptions and help clearly explain the impact, with examples for important commands.
+- [ ] Verified `help`, direct command invocation, and command-name completion in the shell.
+- [ ] Command names are treated as a stable interface whenever scripts or automation users depend on them.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Shell 4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) – cấu trúc command, subcommand, argument và option.
-2. [Spring Shell 4 – Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html) – nhóm command, `@CommandGroup`, prefix và group.
-3. [Spring Shell 4 – `@Command` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html) – thuộc tính `name`, `alias`, `description`, `group` và `help`.
-4. [Command Line Interface Guidelines](https://clig.dev/) – nguyên tắc thiết kế giao diện dòng lệnh, cách đặt cấu trúc command và giảm sự mơ hồ khi sử dụng.
+1. [Spring Shell 4 – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html) – command structure, subcommands, arguments, and options.
+2. [Spring Shell 4 – Organizing Commands](https://docs.spring.io/spring-shell/reference/commands/organize.html) – command groups, `@CommandGroup`, prefix, and group.
+3. [Spring Shell 4 – `@Command` API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html) – `name`, `alias`, `description`, `group`, and `help` attributes.
+4. [Command Line Interface Guidelines](https://clig.dev/) – CLI design principles, structuring commands, and reducing usage ambiguity.
 
-Hãy bắt đầu từ cách người dùng diễn đạt công việc: họ muốn làm gì và làm trên tài nguyên nào. Sau đó chọn một quy ước tên ghép hoặc nhóm tài nguyên, áp dụng nhất quán cho command mới và giữ alias có kiểm soát để CLI dễ học, dễ trợ giúp và ổn định khi được gọi từ script.
+Start from how users describe their work: what they want to do and on which resource. Then choose either compound names or resource groups, apply that convention consistently to new commands, and keep aliases deliberate so the CLI stays easy to learn, well-documented in help, and stable when invoked from scripts.

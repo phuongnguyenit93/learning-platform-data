@@ -1,31 +1,31 @@
-# Phương thức repository có truyền aggregate để phát sự kiện
+# Repository Methods Passing Aggregates to Publish Events
 
-## 1. Aggregate tạo sự kiện, repository là một điểm kích hoạt publication
+## 1. Aggregates create events, repositories are a publication trigger point
 
-Trong chương **Sự kiện aggregate** của module **SPRING_DATA_COMMONS**, cần phân biệt ba hành động:
+In the **Aggregate Events** chapter of the **SPRING_DATA_COMMONS** module, three actions must be distinguished:
 
-1. Aggregate ghi nhận một sự kiện khi thực hiện hành vi nghiệp vụ.
-2. Một lời gọi repository phù hợp đưa aggregate đó qua cơ chế phát sự kiện.
-3. Listener tiếp nhận sự kiện theo cấu hình của ứng dụng.
+1. An aggregate records an event when executing business behavior.
+2. A suitable repository call passes that aggregate through the event publishing mechanism.
+3. Listeners receive the event according to the application's configuration.
 
-Ba hành động này không tự xảy ra đồng thời chỉ vì một field của entity đã đổi.
+These three actions do not happen simultaneously merely because a field on an entity changed.
 
-Ví dụ:
+For example:
 
 ~~~java
 order.approve(clock.instant());
 orderRepository.save(order);
 ~~~
 
-`approve(...)` có thể đăng ký một `OrderApproved` trong danh sách sự kiện đang chờ của `order`. Lời gọi `save(order)` qua Spring Data repository proxy là điểm để hạ tầng nhận aggregate, lấy các sự kiện và chuyển chúng cho cơ chế application event của Spring.
+`approve(...)` may register an `OrderApproved` in `order`'s pending event list. The `save(order)` call through a Spring Data repository proxy is the point where the infrastructure receives the aggregate, extracts the events, and forwards them to Spring's application event mechanism.
 
-Nếu chỉ sửa entity trong bộ nhớ, hoặc ghi dữ liệu bằng một đường không đi qua cơ chế này, không nên mặc định sự kiện đã được phát.
+If you only modify the entity in memory, or write data through a path that bypasses this mechanism, do not assume the event was published.
 
-Điểm quan trọng của bài là **aggregate được truyền vào lời gọi repository**, không chỉ một ID, một điều kiện truy vấn hay một giá trị trả về từ database.
+The key point of this lesson is **the aggregate passed into the repository call**, not just an ID, a query predicate, or a value returned from the database.
 
-## 2. Vì sao cần chính aggregate làm đối số?
+## 2. Why is the aggregate itself needed as the argument?
 
-Aggregate có thể giữ các sự kiện được tạo trong quá trình thực hiện nghiệp vụ:
+An aggregate can hold events produced while executing business logic:
 
 ~~~text
 PurchaseOrder
@@ -36,43 +36,43 @@ PurchaseOrder
     └── ...
 ~~~
 
-Hạ tầng không thể suy ra toàn bộ danh sách này chỉ từ `orderId`.
+The infrastructure cannot infer this entire list from `orderId` alone.
 
-ID giúp tìm dữ liệu trong store, nhưng không tự chứa:
+An ID helps locate data in the store, but does not itself contain:
 
-- Những sự kiện vừa được aggregate đăng ký trong bộ nhớ.
-- Giá trị nghiệp vụ đã được chụp lại trong từng sự kiện.
-- Số sự kiện đang chờ publication.
-- Thông tin nào cần được dọn sau publication.
+- Events the aggregate just registered in memory.
+- Business values captured inside each event.
+- How many events are awaiting publication.
+- Which state needs to be cleared after publication.
 
-Đó là lý do `save(order)` và `delete(order)` có ý nghĩa khác với các API chỉ nhận ID, dù kết quả dữ liệu cuối cùng có thể liên quan cùng một bản ghi.
+That is why `save(order)` and `delete(order)` differ in meaning from ID-only APIs, even if the final data outcome involves the same record.
 
-### 2.1. Dữ liệu giống nhau chưa chắc mang cùng danh sách sự kiện
+### 2.1. Identical data does not guarantee the same event list
 
-Giả sử `orderA` đã thực hiện `approve(...)` và đang giữ một sự kiện. Nếu code tự tạo một `orderB` có cùng ID và trạng thái, `orderB` không tự có sự kiện đang chờ của `orderA`.
+Suppose `orderA` executed `approve(...)` and holds an event. If code constructs an `orderB` with the same ID and status, `orderB` does not automatically inherit `orderA`'s pending events.
 
 ~~~text
 orderA: id = 501, status = APPROVED, events = [OrderApproved]
 orderB: id = 501, status = APPROVED, events = []
 ~~~
 
-Truyền `orderB` vào repository không có nghĩa hạ tầng sẽ tìm danh sách sự kiện nằm trên `orderA`.
+Passing `orderB` into the repository does not mean the infrastructure will hunt down the event list sitting on `orderA`.
 
-Trong thiết kế thông thường, danh sách sự kiện chờ phát là trạng thái tạm thời của aggregate trong lần xử lý đó. Nó không phải một kho event được tự động khôi phục mỗi lần tải entity từ database.
+In standard designs, the pending event list is transient aggregate state for that unit of processing. It is not an event store automatically restored whenever an entity is loaded from the database.
 
-## 3. Hợp đồng lấy và dọn sự kiện
+## 3. Contract for retrieving and clearing events
 
-Spring Data Commons cung cấp hai annotation liên quan:
+Spring Data Commons provides two related annotations:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `@DomainEvents` | Đánh dấu phương thức không có đối số cung cấp sự kiện của aggregate |
-| `@AfterDomainEventPublication` | Đánh dấu phương thức không có đối số được gọi để xử lý sau publication, thường để dọn danh sách sự kiện |
-| `AbstractAggregateRoot<A>` | Lớp hỗ trợ đăng ký, cung cấp và dọn sự kiện theo hợp đồng này |
+| `@DomainEvents` | Marks a zero-argument method supplying the aggregate's events |
+| `@AfterDomainEventPublication` | Marks a zero-argument method called to handle post-publication work, typically clearing the event list |
+| `AbstractAggregateRoot<A>` | Support class for registering, supplying, and clearing events according to this contract |
 
-Aggregate có thể tự triển khai các phương thức annotation, hoặc dùng `AbstractAggregateRoot`. Không cần tự viết thêm một publisher trong mỗi phương thức nghiệp vụ chỉ để làm lại cùng luồng tự động.
+An aggregate can implement the annotated methods itself or extend `AbstractAggregateRoot`. There is no need to write an extra publisher inside every business method just to replicate the same automatic flow.
 
-Một đoạn minh họa cho cách tự triển khai, đặt bên trong aggregate:
+An illustration of a manual implementation placed inside the aggregate:
 
 ~~~java
 private final transient List<Object> pendingEvents =
@@ -89,77 +89,77 @@ public void clearDomainEvents() {
 }
 ~~~
 
-Đoạn này sử dụng `List`, `ArrayList`, `Collection` từ `java.util` và hai annotation từ `org.springframework.data.domain`. Logic nghiệp vụ phải thêm sự kiện vào `pendingEvents`; annotation không tự phát hiện mọi thay đổi field để tạo event.
+This snippet uses `List`, `ArrayList`, and `Collection` from `java.util` and the two annotations from `org.springframework.data.domain`. Business logic must add events to `pendingEvents`; the annotations do not automatically detect field changes to create events.
 
-Đây là một lựa chọn thay thế cho việc kế thừa `AbstractAggregateRoot`, không phải yêu cầu khai báo thêm một bộ phương thức trùng chức năng khi đã sử dụng lớp hỗ trợ.
+This is an alternative to extending `AbstractAggregateRoot`, not a requirement to declare a duplicate set of methods when already using the support class.
 
-### 3.1. Không có sự kiện chờ thì không có sự kiện nghiệp vụ để phát
+### 3.1. No pending events means no business events to publish
 
-Gọi `save(order)` không tự tạo ra `OrderApproved`, `OrderChanged` hay một event chung cho mọi thay đổi.
+Calling `save(order)` does not automatically generate `OrderApproved`, `OrderChanged`, or a generic event for every mutation.
 
-Nếu aggregate không cung cấp sự kiện nào, repository vẫn có thể lưu dữ liệu bình thường. Publication dựa vào những sự kiện aggregate cung cấp, không phải một phép so sánh tự động giữa các cột trước và sau.
+If the aggregate provides no events, the repository can still persist data normally. Publication relies on the events supplied by the aggregate, not an automatic diff of before-and-after columns.
 
-### 3.2. “Sau publication” khác “sau commit”
+### 3.2. "After publication" differs from "after commit"
 
-`@AfterDomainEventPublication` nói về vòng đời cung cấp và phát application event. Nó không có nghĩa:
+`@AfterDomainEventPublication` refers to the lifecycle of supplying and publishing application events. It does not mean:
 
-- Transaction chắc chắn đã commit.
-- Mọi listener bất đồng bộ đã hoàn tất.
-- Một message broker đã lưu bền vững thông điệp.
-- Mọi hệ thống bên ngoài đã xác nhận xử lý.
+- The transaction definitely committed.
+- All asynchronous listeners completed.
+- A message broker durably persisted the message.
+- All external systems acknowledged processing.
 
-Không dùng callback này như một xác nhận giao thông điệp bền vững từ đầu đến cuối.
+Do not treat this callback as an end-to-end durable message delivery confirmation.
 
-## 4. Phân biệt các lời gọi repository
+## 4. Distinguishing repository calls
 
-Các API phổ biến cần nhận diện:
+Common APIs to recognize:
 
-| Lời gọi | Đối số có chứa aggregate đang giữ event? | Cách hiểu về publication |
+| Call | Does the argument hold an aggregate with events? | How to understand publication |
 | --- | --- | --- |
-| `save(order)` | Có, một aggregate | Là điểm phát sự kiện tiêu biểu của cơ chế aggregate events |
-| `saveAll(orders)` | Có, tập aggregate | Hạ tầng có thể lấy sự kiện từ các aggregate được truyền vào |
-| `delete(order)` | Có, một aggregate | Có aggregate để lấy sự kiện đã đăng ký trước lời gọi xóa |
-| `deleteAll(orders)` | Có, tập aggregate | Có các aggregate để xử lý sự kiện tương ứng |
-| `deleteById(id)` | Không, chỉ có ID | Không phải điểm phát sự kiện aggregate theo cùng hợp đồng |
-| `deleteAllById(ids)` | Không, chỉ có các ID | Không thể thay cho việc truyền các aggregate đang giữ sự kiện |
-| `deleteAll()` | Không có đối số aggregate | Không cung cấp các aggregate qua đối số để lấy sự kiện |
-| `findById(id)` | Đối số là ID | Việc trả về entity không tự kích hoạt publication của các event đang chờ |
-| Derived query theo trạng thái, tên hoặc điều kiện khác | Thường là điều kiện truy vấn | Không phải lời gọi phát sự kiện chỉ vì method thuộc repository |
+| `save(order)` | Yes, one aggregate | Canonical event-publishing point of the aggregate events mechanism |
+| `saveAll(orders)` | Yes, collection of aggregates | Infrastructure can retrieve events from the passed aggregates |
+| `delete(order)` | Yes, one aggregate | Has the aggregate to retrieve events registered before deletion |
+| `deleteAll(orders)` | Yes, collection of aggregates | Has the aggregates to process corresponding events |
+| `deleteById(id)` | No, only ID | Not an aggregate event-publishing point under the same contract |
+| `deleteAllById(ids)` | No, only IDs | Cannot substitute for passing aggregates holding events |
+| `deleteAll()` | No aggregate arguments | Does not supply aggregates via arguments to collect events |
+| `findById(id)` | Argument is ID | Returning an entity does not trigger publication of pending events |
+| Derived query by status, name, or other criteria | Usually query criteria | Not an event-publishing call just because the method belongs to a repository |
 
-Các method phải được gọi qua repository có tích hợp cơ chế aggregate events. Chỉ có một class Java mang tên `Repository` hoặc tự gọi implementation không đủ tạo ra tích hợp đó.
+Methods must be invoked through a repository integrated with the aggregate events mechanism. Simply naming a Java class `Repository` or calling an implementation directly is not enough to create that integration.
 
-### 4.1. Chọn đúng overload
+### 4.1. Choosing the right overload
 
-Hai lời gọi sau khác nhau về đầu vào:
+These two calls differ in their inputs:
 
 ~~~java
 orderRepository.deleteAll(orders);
 orderRepository.deleteAll();
 ~~~
 
-Lời gọi thứ nhất nhận tập aggregate cụ thể. Lời gọi thứ hai không nhận tập aggregate từ caller.
+The first call receives a concrete collection of aggregates. The second call receives no aggregates from the caller.
 
-Không suy từ tên method giống nhau rằng mọi overload đều cung cấp cùng dữ liệu cho cơ chế publication.
+Do not assume from identical method names that every overload supplies the same data to the publication mechanism.
 
-Với các API mở rộng của từng module, như `saveAndFlush(...)`, `deleteAllInBatch(...)` hoặc `deleteInBatch(...)` trong những phiên bản JPA có API tương ứng, cần kiểm tra đúng method, overload và khả năng tích hợp của phiên bản đang dùng.
+For store-specific extended APIs—such as `saveAndFlush(...)`, `deleteAllInBatch(...)`, or `deleteInBatch(...)` in JPA versions that provide them—check the exact method, overload, and integration capability of the version you use.
 
-Đặc biệt, overload batch nhận entity và overload không nhận entity không có cùng tiền đề. Việc một API batch có tích hợp aggregate events cũng không biến nó thành thao tác gọi đầy đủ mọi JPA entity lifecycle callback.
+In particular, a batch overload taking entities and a batch overload without entities do not share the same premise. Even if a batch API integrates aggregate events, that does not turn it into an operation invoking every JPA entity lifecycle callback.
 
-### 4.2. Có đối số aggregate chưa phải điều kiện đủ cho mọi method tùy biến
+### 4.2. Having an aggregate argument is not sufficient for every custom method
 
-Một method tùy biến như:
+A custom method such as:
 
 ~~~java
 void approveAndStore(PurchaseOrder order);
 ~~~
 
-không tự có hợp đồng publication chỉ vì nhận một aggregate.
+does not automatically carry a publication contract merely because it takes an aggregate.
 
-Cần biết lời gọi đó có đi qua điểm tích hợp mà Spring Data nhận diện hay không, hoặc implementation có chủ động gọi repository/publisher phù hợp hay không.
+You must know whether that call passes through an integration point recognized by Spring Data, or whether the implementation explicitly calls an appropriate repository/publisher.
 
-Nguyên tắc thực hành là dùng một điểm lưu/phát rõ ràng, thay vì đặt tên tùy ý rồi suy rằng annotation trên aggregate sẽ khiến mọi method repository phát event.
+A practical rule is to use an explicit save/publish point rather than choosing arbitrary method names and assuming annotations on the aggregate make every repository method publish events.
 
-## 5. Luồng xử lý khái quát
+## 5. High-level processing flow
 
 ~~~mermaid
 sequenceDiagram
@@ -168,28 +168,28 @@ sequenceDiagram
     participant R as Repository proxy
     participant D as Store implementation
     participant P as Application event publisher
-    S->>A: Thực hiện hành vi nghiệp vụ
-    A->>A: Đăng ký event
+    S->>A: Execute business behavior
+    A->>A: Register event
     S->>R: save(aggregate)
-    R->>D: Gọi phương thức lưu
-    D-->>R: Trả về bình thường
-    R->>A: Lấy domain events
-    R->>P: Publish từng event
-    R->>A: Xử lý sau publication
-    R-->>S: Trả kết quả
+    R->>D: Call persistence method
+    D-->>R: Return normally
+    R->>A: Retrieve domain events
+    R->>P: Publish each event
+    R->>A: Post-publication handling
+    R-->>S: Return result
 ~~~
 
-Sơ đồ mô tả đường đi bình thường của publication, không mô tả vị trí commit cho mọi tổ hợp transaction và advisor.
+This diagram illustrates the normal publication path, not the commit point for every combination of transactions and advisors.
 
-Nếu phương thức lưu phát sinh lỗi trước khi hoàn tất lời gọi, không nên kỳ vọng luồng publication thành công như sơ đồ. Ngược lại, repository trả về bình thường tại một thời điểm cũng chưa tự chứng minh outer transaction về sau sẽ commit.
+If the persistence method throws an error before completing the call, do not expect the publication flow to succeed as shown. Conversely, a repository returning normally at a given point does not by itself prove an outer transaction will commit later.
 
-Để kiểm soát rõ phạm vi nghiệp vụ, ví dụ chính trong bài dùng một application service có `@Transactional` bao quanh lời gọi repository.
+To keep the business scope clear, the main example in this lesson uses an application service with `@Transactional` wrapping the repository call.
 
-## 6. Ví dụ aggregate với AbstractAggregateRoot
+## 6. Aggregate example with AbstractAggregateRoot
 
-Ví dụ sau dùng **Spring Data JPA**, Jakarta Persistence và Java hỗ trợ `record`. Mỗi public type được đặt trong một file riêng. Datasource, quét entity/repository, bean `Clock` và các cấu hình ứng dụng được cung cấp bởi dự án sử dụng ví dụ.
+The following example uses **Spring Data JPA**, Jakarta Persistence, and Java with `record` support. Each public type goes in a separate file. DataSource, entity/repository scanning, the `Clock` bean, and application configuration are supplied by the project using the example.
 
-### 6.1. Payload sự kiện là dữ liệu của lần thay đổi
+### 6.1. Event payloads hold the data of the change
 
 ~~~java
 import java.time.Instant;
@@ -213,11 +213,11 @@ public record OrderDeletionRequested(
 }
 ~~~
 
-Payload giữ các giá trị ổn định tại lúc aggregate đăng ký sự kiện. Nó không giữ một tham chiếu entity mutable để listener tùy thời điểm đọc thấy một trạng thái khác.
+Payloads hold stable values captured when the aggregate registered the event. They do not hold a mutable entity reference that lets listeners see different state depending on when they read it.
 
-`eventId` hỗ trợ nhận diện một event; bản thân field này chưa triển khai cơ chế chống xử lý trùng. `occurredAt` là thời điểm hành vi được ghi nhận trong ứng dụng, không phải timestamp commit do database xác nhận.
+`eventId` supports identifying an event instance; this field alone does not implement deduplication. `occurredAt` is when the behavior was recorded in the application, not a commit timestamp confirmed by the database.
 
-### 6.2. Aggregate đăng ký event sau khi kiểm tra quy tắc
+### 6.2. Aggregate registers events after checking rules
 
 ~~~java
 public enum OrderStatus {
@@ -302,17 +302,17 @@ public class PurchaseOrder
 }
 ~~~
 
-`registerEvent(...)` đưa event vào danh sách của aggregate. Nó không tự gọi broker hay listener ngay tại dòng đó.
+`registerEvent(...)` adds the event to the aggregate's list. It does not invoke a broker or listener right on that line.
 
-Trong ví dụ, ID được ứng dụng cung cấp trước khi ghi dữ liệu, nên event có thể chứa ID ngay khi được đăng ký. Nếu store sinh ID về sau, cần thiết kế thời điểm tạo payload để không vô tình giữ một ID chưa có giá trị.
+In this example, the ID is supplied by the application before writing data, so the event can contain the ID as soon as it is registered. If the store generates IDs later, design payload creation timing so you do not accidentally capture a missing ID.
 
-`@Version` phục vụ kiểm soát cập nhật đồng thời. Nó không phải công tắc publication và cũng không thay danh sách event.
+`@Version` serves concurrent update control. It is not a publication switch and does not replace the event list.
 
-`requestDeletion(...)` ghi nhận một yêu cầu xóa hợp lệ theo quy tắc mẫu. Tên sự kiện không tuyên bố database chắc chắn đã xóa và commit thành công tại thời điểm phương thức đó chạy.
+`requestDeletion(...)` records a valid deletion request according to the example's rules. The event name does not declare that the database has already deleted and committed at the moment that method runs.
 
-## 7. Application service truyền đúng aggregate vào save
+## 7. Application service passes the right aggregate to save
 
-Repository JPA minh họa:
+Illustrative JPA repository:
 
 ~~~java
 import java.util.UUID;
@@ -324,7 +324,7 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Service bao quanh thao tác bằng transaction:
+Service wrapping operations in transactions:
 
 ~~~java
 import java.time.Clock;
@@ -369,20 +369,20 @@ public class PurchaseOrderService {
 }
 ~~~
 
-Ở cả hai method, object đã đăng ký event cũng là object được truyền cho repository.
+In both methods, the object that registered the event is the same object passed to the repository.
 
-Application service còn phải được tích hợp với kiểm tra quyền và các quy tắc nghiệp vụ đầy đủ của ứng dụng. Ví dụ tập trung vào ranh giới aggregate/repository; nó không phải một API đặt hàng hoàn chỉnh.
+An application service also needs integration with authorization checks and complete application business rules. This example focuses on the aggregate/repository boundary; it is not a full ordering API.
 
-### 7.1. Tại sao vẫn gọi save khi entity đang managed?
+### 7.1. Why still call save when an entity is managed?
 
-Trong JPA, entity được tải trong transaction có thể được lưu thay đổi nhờ dirty checking mà không cần một lần gọi `save` bổ sung.
+In JPA, an entity loaded within a transaction can have its changes saved via dirty checking without another `save` call.
 
-Nhưng hai yêu cầu sau khác nhau:
+However, these two requirements differ:
 
-- Làm thay đổi của entity được persistence context ghi xuống database.
-- Đi qua lời gọi repository có tích hợp publication của aggregate events.
+- Making entity changes get written to the database by the persistence context.
+- Going through a repository call that integrates aggregate event publication.
 
-Đoạn sau có thể làm trạng thái được ghi khi flush, nhưng thiếu điểm gọi repository để phát event đang chờ theo cơ chế đang xét:
+The following snippet may write state upon flush, yet lacks the repository call to publish pending events under this mechanism:
 
 ~~~java
 @Transactional
@@ -391,50 +391,50 @@ public void approveWithoutRepositoryPublication(UUID orderId) {
             .orElseThrow();
 
     order.approve(clock.instant());
-    // Không có lời gọi repository save/delete tương ứng.
+    // No corresponding repository save/delete call.
 }
 ~~~
 
-Không nên dùng kết quả “database đã có trạng thái APPROVED” làm bằng chứng rằng `OrderApproved` cũng đã được publish.
+Do not use "the database already has APPROVED status" as proof that `OrderApproved` was also published.
 
-### 7.2. Không cần save lần nữa chỉ để nhận cùng event
+### 7.2. No need to save again just to receive the same event
 
-Sau một vòng publication thành công và dọn event, gọi lại `save(order)` không nên được hiểu là tự phát lại sự kiện cũ.
+After a successful publication and cleanup pass, calling `save(order)` again should not be expected to re-publish old events.
 
-Nếu nghiệp vụ có một thay đổi mới, aggregate đăng ký event mới. Nếu cần phát lại dữ liệu lịch sử để phục hồi hệ thống khác, phải có nguồn event bền vững và quy trình replay riêng.
+If the business performs a new change, the aggregate registers a new event. If historical data needs to be replayed to recover another system, you need a durable event source and a dedicated replay process.
 
-## 8. deleteById không thay thế delete với aggregate
+## 8. deleteById does not replace delete with an aggregate
 
-Đoạn sau không truyền aggregate đang giữ event:
+The following does not pass an aggregate holding events:
 
 ~~~java
 orders.deleteById(orderId);
 ~~~
 
-Ngay cả khi một implementation cụ thể có thể tải entity trong quá trình xóa, caller không nên dựa vào chi tiết đó để suy ra cơ chế aggregate event sẽ nhận và phát các event mong muốn.
+Even if a specific implementation might load the entity during deletion, callers should not rely on that detail to assume the aggregate event mechanism will collect and publish desired events.
 
-Một implementation khác có thể xóa bằng truy vấn trực tiếp mà không tạo aggregate instance tương ứng cho caller. Hợp đồng dùng ID không hứa cung cấp danh sách event của một aggregate đã thực hiện hành vi nghiệp vụ trước đó.
+Another implementation can delete via a direct query without constructing a corresponding aggregate instance for the caller. The ID-based contract does not promise to supply the event list of an aggregate that executed prior business behavior.
 
-Nếu nghiệp vụ cần kiểm tra quy tắc xóa và phát event từ aggregate, luồng tường minh là:
+If business rules require checking deletion preconditions and publishing an aggregate event, the explicit flow is:
 
 ~~~text
-Tải aggregate
-    → thực hiện hành vi yêu cầu xóa trên aggregate
-    → aggregate đăng ký event
-    → delete(aggregate) qua repository
+Load aggregate
+    → execute deletion-request behavior on the aggregate
+    → aggregate registers event
+    → delete(aggregate) via repository
 ~~~
 
-Việc tải entity chỉ có ích nếu nó đi kèm hành vi và lời gọi phù hợp. Tải xong rồi tiếp tục gọi `deleteById(id)` vẫn không phải cách truyền object vừa giữ event vào điểm publication này.
+Loading the entity only helps if paired with the behavior and the matching call. Loading and then calling `deleteById(id)` still fails to pass the event-holding object into this publication point.
 
-### 8.1. Xóa không tự sinh một event nghiệp vụ
+### 8.1. Deleting does not automatically generate a business event
 
-Nếu gọi `delete(order)` trên một aggregate có danh sách event rỗng, Spring Data không tự biết ứng dụng muốn một `OrderDeleted` với nội dung nào.
+If `delete(order)` is called on an aggregate with an empty event list, Spring Data does not know on its own that the application wants an `OrderDeleted` or what its contents should be.
 
-Aggregate hoặc một thành phần được thiết kế rõ phải tạo event phù hợp. Không nhầm cơ chế aggregate events với một hệ thống tự động ghi nhận mọi thay đổi dữ liệu hoặc mọi callback persistence.
+The aggregate or an explicitly designed component must create the appropriate event. Do not confuse the aggregate events mechanism with a system that automatically logs every data change or every persistence callback.
 
-## 9. saveAll và deleteAll với tập aggregate
+## 9. saveAll and deleteAll with collections of aggregates
 
-Với thao tác nhiều aggregate, mỗi object cần tự giữ các event thuộc về nó:
+For multi-aggregate operations, each object must hold its own events:
 
 ~~~java
 Instant occurredAt = clock.instant();
@@ -446,53 +446,53 @@ for (PurchaseOrder order : ordersToApprove) {
 orderRepository.saveAll(ordersToApprove);
 ~~~
 
-`ordersToApprove` ở đây là một collection ổn định chứa các aggregate đã được tải và chọn cho thao tác. Khai báo `Instant` thuộc `java.time`.
+Here `ordersToApprove` is a stable collection containing aggregates loaded and selected for the operation. `Instant` comes from `java.time`.
 
-Điểm cần kiểm soát:
+Points to control:
 
-- Truyền các aggregate đã đăng ký event, không truyền một tập object thay thế chỉ có cùng ID.
-- Dùng collection có thể duyệt ổn định; tránh thiết kế phụ thuộc một iterable chỉ dùng được một lần.
-- Không vô tình thêm cùng một aggregate instance nhiều lần rồi kỳ vọng framework tự suy ra số event nghiệp vụ mong muốn.
-- Không suy thứ tự business toàn cục chỉ từ thứ tự collection và timestamp.
-- Không mặc định `saveAll` đồng nghĩa một câu SQL duy nhất hoặc mọi callback được gom thành một lần.
+- Pass the aggregates that registered events, not replacement objects merely sharing the same ID.
+- Use an iterable collection that can be traversed reliably; avoid designs depending on a single-use iterable.
+- Do not accidentally include the same aggregate instance multiple times and expect the framework to guess the intended number of business events.
+- Do not infer global business ordering solely from collection order and timestamps.
+- Do not assume `saveAll` means a single SQL statement or all callbacks are collapsed into one.
 
-Với xóa nhiều aggregate có sự kiện, nguyên tắc tương tự áp dụng cho `deleteAll(entities)` trong phạm vi hỗ trợ của repository.
+For deleting multiple aggregates with events, the same principles apply to `deleteAll(entities)` within the repository's supported scope.
 
-### 9.1. Nhiều aggregate không tự trở thành một aggregate lớn hơn
+### 9.1. Multiple aggregates do not become one larger aggregate
 
-Mỗi aggregate vẫn là một ranh giới nghiệp vụ. Việc truyền cả danh sách cho repository không tự thiết lập tính nhất quán nghiệp vụ giữa mọi object trong danh sách.
+Each aggregate remains its own business boundary. Passing an entire list to a repository does not establish business consistency across all objects in that list.
 
-Tính nguyên tử của ghi dữ liệu phụ thuộc transaction, store và cấu hình. Publication cũng không tự tạo ra một giao dịch bền vững bao trùm database và mọi listener bên ngoài.
+Data-write atomicity depends on transactions, the store, and configuration. Publication also does not create a durable transaction spanning the database and every external listener.
 
-## 10. Đối số truyền vào khác kết quả trả về
+## 10. Input argument vs. return value
 
-Xét:
+Consider:
 
 ~~~java
 PurchaseOrder saved = orders.save(order);
 ~~~
 
-`order` là aggregate được truyền vào và đang giữ các event đã đăng ký. `saved` là kết quả của hợp đồng lưu, có thể cần dùng cho trạng thái persistence hoặc dữ liệu được store bổ sung.
+`order` is the passed aggregate holding the registered events. `saved` is the result of the save contract, which may be needed for persistence state or store-populated fields.
 
-Không nên thiết kế dựa trên giả định mọi store hoặc mọi đường lưu đều trả lại chính cùng một object reference. Chẳng hạn, một đường JPA liên quan merge có thể trả về instance managed khác instance đầu vào.
+Do not design under the assumption that every store or save path returns the exact same object reference. For example, a JPA path involving merge may return a managed instance different from the input instance.
 
-Điểm cần giữ là event được đăng ký trên aggregate đi vào điểm publication. Không chờ đến sau khi `save` trả về mới thêm event rồi cho rằng lời gọi đã kết thúc sẽ tự quay lại phát event mới đó.
+The rule to maintain is that events must be registered on the aggregate entering the publication point. Do not wait until after `save` returns to add an event and assume the already finished call will retroactively publish that new event.
 
-Ví dụ sai về thời điểm:
+Example with wrong timing:
 
 ~~~java
 PurchaseOrder saved = orders.save(order);
 saved.approve(clock.instant());
-// Lời gọi save trước đó không tự phát event vừa đăng ký sau này.
+// The earlier save call does not publish the event registered afterward.
 ~~~
 
-Ngoài việc thiếu publication cho event mới, trạng thái persistence của `saved` còn phải được hiểu theo transaction và store cụ thể. Không dùng một lời gọi đã qua làm cơ chế lên lịch cho thay đổi tương lai.
+Besides missing publication for the new event, the persistence state of `saved` must be understood per the specific transaction and store. Do not use a past call as a scheduler for future changes.
 
-## 11. Listener thường và listener gắn với transaction
+## 11. Regular listeners vs. transaction-bound listeners
 
 ### 11.1. EventListener
 
-Một listener đơn giản có thể nhận event theo kiểu dữ liệu:
+A simple listener can receive events by data type:
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -509,13 +509,13 @@ public class ApprovalTraceListener {
 }
 ~~~
 
-Trong cấu hình event multicaster đồng bộ thông thường, listener được xử lý trên luồng publication. Tuy nhiên, cấu hình executor, listener bất đồng bộ và xử lý lỗi có thể thay đổi cách thực thi.
+In a typical synchronous event multicaster configuration, the listener runs on the publishing thread. However, executor configuration, asynchronous listeners, and error handling can change execution behavior.
 
-Với outer transaction của service trong ví dụ, một listener đồng bộ có thể quan sát event trước khi transaction đó commit. Nếu về sau transaction rollback, tác dụng phụ đã thực hiện bên ngoài database không tự được thu hồi.
+With the service's outer transaction in the example, a synchronous listener can observe the event before that transaction commits. If the transaction later rolls back, side effects performed outside the database are not automatically rolled back.
 
-### 11.2. TransactionalEventListener với AFTER_COMMIT
+### 11.2. TransactionalEventListener with AFTER_COMMIT
 
-Khi cần chỉ xử lý sau khi transaction hiện hành commit thành công, có thể dùng listener theo phase:
+When processing should occur only after the current transaction commits successfully, use a phase-bound listener:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -534,170 +534,170 @@ public class CommittedApprovalTraceListener {
 }
 ~~~
 
-Hai class listener trên minh họa hai thời điểm xử lý. Nếu cùng đăng ký cả hai, chúng là hai listener độc lập cùng nhận event theo điều kiện của từng listener.
+The two listener classes above illustrate two execution timings. If both are registered, they are two independent listeners that each receive the event according to their own conditions.
 
-`@TransactionalEventListener` mặc định không xử lý một event được publish khi không có transaction phù hợp, trừ khi cấu hình cho phép fallback. Vì vậy, vị trí mở transaction là một phần của thiết kế, không phải chi tiết có thể bỏ qua.
+By default, `@TransactionalEventListener` does not handle an event published without a suitable transaction, unless configured to allow fallback. Therefore, where transactions are opened is part of the design, not an ignorable detail.
 
-Listener sau commit không thể làm transaction đã commit quay lại rollback chỉ vì xử lý của nó thất bại. Nếu listener cần ghi thêm dữ liệu, phải thiết kế transaction phù hợp cho lần ghi đó; không coi transaction cũ là một lần commit mới sẵn có.
+A post-commit listener cannot roll back an already committed transaction just because its processing fails. If the listener needs to write additional data, design an appropriate transaction for that write; do not treat the old transaction as a fresh commit context still available.
 
-### 11.3. Bất đồng bộ không tự kế thừa transaction của publisher
+### 11.3. Asynchronous execution does not inherit the publisher's transaction
 
-Đưa listener sang xử lý bất đồng bộ không tự chuyển transaction hiện tại sang luồng khác. Cũng không nên mặc định thứ tự hoàn tất của các listener bằng thứ tự phát event.
+Moving a listener to asynchronous execution does not transfer the current transaction to another thread. Nor should you assume listener completion order matches event publication order.
 
-Payload cần chứa đủ dữ liệu ổn định cho cách xử lý đã chọn. Tránh phụ thuộc một entity còn managed hoặc một ngữ cảnh request sẽ không còn tồn tại khi listener chạy.
+Payloads should contain enough stable data for the chosen processing style. Avoid depending on a still-managed entity or a request context that will no longer exist when the listener runs.
 
-## 12. Dọn event và xử lý lỗi
+## 12. Clearing events and error handling
 
-Việc dọn event giúp một aggregate instance không phát lại cùng danh sách ở mọi lần lưu kế tiếp.
+Clearing events prevents an aggregate instance from re-publishing the same list on every subsequent save.
 
-Tuy nhiên, không nên suy từ đó một bảo đảm “chỉ xử lý đúng một lần”:
+However, do not infer an "exactly-once processing" guarantee from that:
 
-- Một listener có thể đã tạo tác dụng phụ trước khi listener khác lỗi.
-- Một outer transaction có thể rollback sau khi event đã được publish trong process.
-- Một listener bất đồng bộ có thể thất bại sau khi danh sách event trên aggregate đã được dọn.
-- Một lần retry có thể tạo lại event cho cùng yêu cầu nghiệp vụ.
+- One listener may already have caused side effects before another listener failed.
+- An outer transaction may roll back after the event was already published in-process.
+- An asynchronous listener may fail after the aggregate's event list was cleared.
+- A retry may recreate an event for the same business request.
 
-Khi publication gặp lỗi giữa chừng, không giả định mọi listener đều chưa chạy, mọi event đều đã được dọn hoặc có thể retry bằng cách dùng lại chính object cũ mà không xem xét trạng thái.
+When publication fails partway through, do not assume no listeners ran, all events were cleared, or retrying can simply reuse the exact same stale object without inspecting state.
 
-### 12.1. Không tạo vòng lưu lại chính aggregate trong listener
+### 12.1. Do not create a loop re-saving the same aggregate inside a listener
 
-Nếu listener đồng bộ lại gọi `save` cho chính aggregate đang còn các event chờ được dọn, có thể xuất hiện publication lặp hoặc vòng xử lý đệ quy.
+If a synchronous listener calls `save` on the very aggregate whose pending events are still being cleared, duplicate publication or recursive processing loops may occur.
 
-Nên thiết kế trách nhiệm của listener rõ ràng, giới hạn sự phụ thuộc quay lại publisher và dùng định danh/tính idempotent khi có chuỗi xử lý nhiều bước.
+Keep listener responsibilities clear, limit dependencies calling back into the publisher, and use identifiers/idempotency for multi-step processing chains.
 
-Không sửa tùy ý danh sách event đang được publication rồi dựa vào thứ tự nội bộ để điều phối nghiệp vụ.
+Do not arbitrarily mutate the event list currently being published and rely on internal ordering to orchestrate business flow.
 
-### 12.2. Retry cần một hợp đồng riêng
+### 12.2. Retries require an explicit contract
 
-Nếu một request được thực hiện lại, cần quyết định:
+If a request is re-executed, decide:
 
-- Đó là một hành vi mới hay cùng một yêu cầu đã được tiếp nhận trước đó.
-- Event ID có được giữ ổn định qua retry hay một event mới được tạo.
-- Consumer nhận diện và xử lý trùng như thế nào.
-- Trạng thái nào được tải lại sau lỗi transaction.
+- Whether it is a new action or the same previously accepted request.
+- Whether the event ID stays stable across retries or a new event is created.
+- How consumers detect and handle duplicates.
+- Which state is reloaded after a transaction failure.
 
-Danh sách event tạm thời trong aggregate không thay thế một cơ chế idempotency hoặc hàng đợi retry bền vững.
+The transient event list in an aggregate does not replace an idempotency mechanism or a durable retry queue.
 
-## 13. Những đường ghi không tự đi qua điểm publication này
+## 13. Write paths that bypass this publication point
 
-| Đường thao tác | Vì sao cần kiểm tra riêng? |
+| Operation path | Why inspect separately? |
 | --- | --- |
-| JPA dirty checking không có lời gọi repository phù hợp | Persistence có thể ghi field nhưng thiếu điểm interception để lấy event |
-| `EntityManager.persist`, `merge` hoặc `remove` trực tiếp | Không phải lời gọi qua Spring Data repository proxy đang xét |
-| JPQL bulk update hoặc native SQL | Thường không có aggregate đang giữ event đi qua lời gọi |
-| Derived delete query theo điều kiện | Không nên suy rằng nó có cùng hợp đồng với `delete(aggregate)` |
-| Custom repository fragment | Việc tích hợp phụ thuộc đường gọi và implementation thực tế |
-| Gọi method nội bộ trong implementation | Không tự đồng nghĩa đi qua lại proxy và các interceptor cần thiết |
-| Thay đổi một entity con riêng lẻ | Cần kiểm tra aggregate root nào cung cấp event và root nào được truyền vào repository |
-| Script database hoặc ứng dụng khác | Không chạy logic đăng ký event trong aggregate của ứng dụng này |
+| JPA dirty checking without a matching repository call | Persistence may write fields but lacks the interception point to collect events |
+| Direct `EntityManager.persist`, `merge`, or `remove` | Not a call through the Spring Data repository proxy under consideration |
+| JPQL bulk update or native SQL | Typically no aggregate holding events passes through the call |
+| Derived conditional delete query | Should not be assumed to share the `delete(aggregate)` contract |
+| Custom repository fragment | Integration depends on the actual call path and implementation |
+| Calling an internal method within the implementation | Does not automatically pass back through proxies and required interceptors |
+| Mutating an isolated child entity | Must check which aggregate root supplies events and which root is passed to the repository |
+| Database script or external application | Does not execute event registration logic in this application's aggregates |
 
-Nếu một phương thức implementation tự gọi một method nội bộ khác, không dùng sự giống nhau về tên với `save` làm bằng chứng rằng proxy đã chạy lại cơ chế publication.
+If an implementation method calls another internal method on `this`, do not treat naming similarity to `save` as proof that the proxy re-ran the publication mechanism.
 
-Với repository tùy biến, cần kiểm chứng luồng thực tế thay vì chỉ đọc chữ ký method.
+With custom repositories, verify the actual runtime flow rather than just reading method signatures.
 
-## 14. Aggregate con, dữ liệu truy vấn và projection
+## 14. Child entities, query data, and projections
 
-Một object con có field thay đổi không tự làm event xuất hiện trên aggregate root. Domain model phải xác định hành vi nào đăng ký event và danh sách sự kiện nằm ở đâu.
+A child object having its fields modified does not automatically make events appear on the aggregate root. The domain model must specify which behavior registers events and where the event list lives.
 
-Nếu thiết kế aggregate yêu cầu mọi thay đổi dòng hàng đi qua đơn hàng, có thể để root thực hiện hành vi và đăng ký event. Sau đó truyền root vào repository tương ứng.
+If the aggregate design requires all line-item changes to go through the order, the root can execute the behavior and register the event. Then pass the root to the corresponding repository.
 
-Ngược lại, trả về một projection hoặc DTO từ một query không tạo ra một aggregate có khả năng publication:
+Conversely, returning a projection or DTO from a query does not produce an aggregate capable of publication:
 
 ~~~text
-findById(...) → aggregate để thực hiện hành vi
-query projection → dữ liệu phục vụ đọc
+findById(...) → aggregate for executing behavior
+query projection → data for reading
 ~~~
 
-Derived query, phân trang, sắp xếp hoặc Query by Example giúp lấy dữ liệu theo nhu cầu. Chúng không tự đăng ký sự kiện nghiệp vụ, và kết quả đọc không thay thế một lời gọi lưu/xóa phù hợp cho aggregate đang giữ event.
+Derived queries, pagination, sorting, or Query by Example help fetch data as needed. They do not automatically register business events, and read results do not replace an appropriate save/delete call for an aggregate holding events.
 
-## 15. Giới hạn theo module và kiểu thực thi
+## 15. Limits by module and execution model
 
-Spring Data Commons cung cấp abstraction, nhưng khả năng tích hợp phụ thuộc repository và module cụ thể.
+Spring Data Commons provides the abstraction, but integration capability depends on the concrete repository and module.
 
-Ví dụ JPA trong bài không cho phép suy ra mọi repository reactive, mọi custom repository hoặc mọi store đều có cùng thời điểm publication.
+The JPA example in this lesson does not justify assuming every reactive repository, custom repository, or store shares the same publication timing.
 
-Đặc biệt, không lấy kết luận từ một method đồng bộ rồi áp nguyên sang method trả `Mono`, `Flux` hoặc một kiểu trì hoãn thực thi. “Method đã trả về publisher” và “pipeline đã lưu dữ liệu thành công” là hai mốc khác nhau.
+In particular, do not take conclusions from a synchronous method and apply them directly to methods returning `Mono`, `Flux`, or deferred execution types. "Method returned a publisher" and "pipeline successfully persisted data" are two different milestones.
 
-Khi dùng một module khác, cần xác nhận:
+When using another module, confirm:
 
-1. Repository có tích hợp aggregate events theo cơ chế đang xét không.
-2. Những method và overload nào được hỗ trợ.
-3. Điểm publication nằm ở đâu so với thực thi lưu dữ liệu.
-4. Transaction và listener theo phase có tương thích với mô hình thực thi không.
-5. Có đường ghi nào bỏ qua điểm tích hợp đó không.
+1. Whether the repository integrates aggregate events under this mechanism.
+2. Which methods and overloads are supported.
+3. Where the publication point sits relative to actual persistence execution.
+4. Whether transactions and phase-bound listeners are compatible with the execution model.
+5. Whether any write paths bypass that integration point.
 
-Không cần đưa thêm một annotation bất kỳ lên aggregate rồi coi các khác biệt này đã được giải quyết.
+Do not simply slap an annotation onto an aggregate and assume these differences are resolved.
 
-## 16. Aggregate events không tự là thông điệp bền vững
+## 16. Aggregate events are not durable messages by themselves
 
-`AbstractAggregateRoot` và các annotation publication hỗ trợ phát application event trong ứng dụng. Chúng không tự lưu event vào một event store hay một message broker.
+`AbstractAggregateRoot` and the publication annotations support publishing application events inside the application. They do not store events into an event store or message broker.
 
-Nếu ứng dụng cần bảo đảm một thay đổi đã commit cuối cùng sẽ được hệ thống khác nhận, cần thiết kế thêm cơ chế bền vững.
+If the application must guarantee that a committed change eventually reaches another system, design additional durability mechanisms.
 
-Một hướng thường dùng là transactional outbox:
+A common approach is the transactional outbox:
 
 ~~~text
 Local transaction:
-    cập nhật aggregate + ghi outbox
+    update aggregate + write outbox
 
-Worker phát thông điệp:
-    đọc outbox → gửi → ghi nhận tiến độ / retry
+Message relay worker:
+    read outbox → send → record progress / retry
 ~~~
 
-Bản ghi outbox phải được tạo trong cùng transaction phù hợp với cập nhật chính nếu muốn giữ tính nguyên tử tại database đó.
+The outbox record must be created in the same suitable transaction as the primary update to preserve atomicity in that database.
 
-Chỉ dùng một listener `AFTER_COMMIT` để gửi mạng không tự loại bỏ khoảng trống khi tiến trình dừng sau commit nhưng trước khi gửi thành công.
+Using only an `AFTER_COMMIT` listener to send over the network does not eliminate the gap when the process crashes after commit but before sending succeeds.
 
-Outbox cũng cần xử lý trùng, retry và thứ tự theo hợp đồng. Nó là phần bổ sung về độ bền và giao nhận, khác với câu hỏi repository có nhận aggregate để lấy event hay không.
+An outbox also requires handling duplicates, retries, and ordering per the contract. It is an addition for durability and delivery, distinct from whether a repository accepts an aggregate to collect events.
 
-## 17. Kiểm chứng hành vi bằng các tình huống cụ thể
+## 17. Verifying behavior with concrete scenarios
 
-Các tình huống dưới đây là định hướng kiểm thử, không phải báo cáo đã chạy kiểm thử cho một phiên bản Spring Data cụ thể:
+The scenarios below serve as testing guidance, not a test report run against a specific Spring Data version:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Aggregate đăng ký một event rồi gọi `save(aggregate)` | Listener tương ứng nhận event theo cấu hình |
-| `save` một aggregate không có event | Không tự phát sinh một event nghiệp vụ giả định |
-| Gọi `save` lại sau publication và cleanup thành công | Event cũ không xuất hiện lại chỉ vì cùng object được lưu |
-| Nhiều aggregate có event rồi gọi `saveAll` | Nhận đủ event theo hợp đồng, payload gắn đúng aggregate |
-| Đăng ký event rồi gọi `delete(aggregate)` | Xác nhận publication và kết quả dữ liệu theo transaction |
-| Gọi `deleteById` | Không dựa vào lời gọi này để nhận event từ aggregate |
-| Chỉ đổi managed entity và để dirty checking ghi | Phân biệt dữ liệu được ghi với event được publication |
-| Repository hoặc flush phát sinh lỗi | Quan sát transaction và tránh khẳng định tác dụng phụ chưa từng xảy ra |
-| Outer transaction rollback | Listener sau commit không xử lý như một commit thành công |
-| Event được phát ngoài transaction | Kiểm tra điều kiện chạy của transactional listener và fallback |
-| API mở rộng hoặc custom method | Kiểm chứng đúng method, overload và phiên bản |
+| Aggregate registers an event, then `save(aggregate)` is called | Matching listener receives the event per configuration |
+| `save` an aggregate with no events | No synthetic business event is spontaneously generated |
+| Calling `save` again after successful publication and cleanup | Old event does not reappear merely because the same object was saved |
+| Multiple aggregates with events passed to `saveAll` | All events received per contract, payloads linked to the right aggregates |
+| Register event, then call `delete(aggregate)` | Confirm publication and data outcome per transaction |
+| Call `deleteById` | Do not rely on this call to receive aggregate events |
+| Mutate only a managed entity and let dirty checking write | Distinguish written data from published events |
+| Repository or flush throws an error | Observe transaction and avoid claiming side effects that never happened |
+| Outer transaction rolls back | Post-commit listener does not process it as a successful commit |
+| Event published outside a transaction | Check execution conditions for transactional listeners and fallback |
+| Extended API or custom method | Verify the exact method, overload, and version |
 
-Một unit test chỉ gọi `order.approve(...)` có thể chứng minh aggregate đăng ký đúng payload. Nó chưa chứng minh repository proxy thực sự lấy event, listener được đăng ký hoặc transaction chạy đúng phase.
+A unit test that only calls `order.approve(...)` can prove the aggregate registers the right payload. It does not prove the repository proxy actually extracts events, listeners are registered, or transactions run in the expected phase.
 
-Đối với tích hợp publication, cần gọi bean repository thực tế trong môi trường kiểm thử phù hợp. Đối với `AFTER_COMMIT`, kiểm thử phải thực sự đi đến một lần commit; transaction test luôn rollback không tự chứng minh đường xử lý sau commit.
+For publication integration, call the real repository bean in a suitable test environment. For `AFTER_COMMIT`, the test must actually reach a commit; a test transaction that always rolls back does not prove the post-commit path.
 
-## 18. Tự kiểm tra kiến thức
+## 18. Self-check questions
 
-**Tại sao `deleteById` không tương đương `delete(aggregate)` đối với aggregate events?**
+**Why is `deleteById` not equivalent to `delete(aggregate)` for aggregate events?**
 
-Vì lời gọi bằng ID không cung cấp aggregate đang giữ danh sách sự kiện. Không nên phụ thuộc implementation có tải entity nội bộ hay không.
+Because an ID-based call does not supply the aggregate holding the event list. You should not depend on whether an implementation internally loads the entity.
 
-**Chỉ có `@DomainEvents` là đủ để mọi thay đổi field phát event không?**
+**Is `@DomainEvents` alone enough for every field change to publish an event?**
 
-Không. Aggregate phải cung cấp event đã đăng ký và cần đi qua điểm publication phù hợp.
+No. The aggregate must supply registered events and go through an appropriate publication point.
 
-**Vì sao một managed entity có thể được lưu mà listener không nhận event?**
+**Why can a managed entity be saved without listeners receiving events?**
 
-Dirty checking có thể ghi trạng thái mà không có lời gọi repository dùng để lấy danh sách event đang chờ.
+Dirty checking can persist state without a repository call used to collect the pending event list.
 
-**Một custom method nhận aggregate có tự được hỗ trợ không?**
+**Is a custom method taking an aggregate automatically supported?**
 
-Không tự động suy ra như vậy. Cần xác định điểm tích hợp và đường gọi thực tế của method đó.
+Do not assume so automatically. You must check the actual integration point and execution path of that method.
 
-**Dọn event sau publication có nghĩa transaction đã commit không?**
+**Does clearing events after publication mean the transaction committed?**
 
-Không. Cleanup, publication và commit là các mốc khác nhau.
+No. Cleanup, publication, and commit are distinct milestones.
 
-**`AFTER_COMMIT` có tự bảo đảm event được giao bền vững tới hệ thống ngoài không?**
+**Does `AFTER_COMMIT` automatically guarantee durable delivery to an external system?**
 
-Không. Cần cơ chế lưu và giao nhận bền vững nếu đó là yêu cầu của ứng dụng.
+No. A durable storage and delivery mechanism is needed if the application requires that.
 
-**Điều gì cần giữ khi mở rộng repository hoặc đổi store?**
+**What should be checked when extending a repository or switching stores?**
 
-Xác định aggregate nào giữ event, method nào thực sự nhận aggregate đó và điểm tích hợp nào thực hiện publication; sau đó kiểm chứng transaction, listener và khả năng hỗ trợ của module đang dùng.
+Identify which aggregate holds events, which method actually receives that aggregate, and which integration point performs publication; then verify transactions, listeners, and the capabilities supported by the module in use.

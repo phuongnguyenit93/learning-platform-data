@@ -1,20 +1,20 @@
-# list, set, map và lựa chọn cấu trúc phù hợp trong Spring Data Cassandra
+# `list`, `set`, `map`, and Choosing the Right Structure in Spring Data Cassandra
 
-Trong **Apache Cassandra**, một cột có thể chứa tập hợp giá trị thay vì chỉ một giá trị đơn. CQL cung cấp ba kiểu collection phổ biến: `list<T>`, `set<T>` và `map<K, V>`. **Spring Data Cassandra** ánh xạ chúng tương ứng với `List<T>`, `Set<T>` và `Map<K, V>` của Java, để ứng dụng dùng entity mapping, repository hoặc `CassandraTemplate` như với các cột khác.
+In **Apache Cassandra**, a column can hold a collection of values rather than a single scalar value. CQL provides three common collection types: `list<T>`, `set<T>`, and `map<K, V>`. **Spring Data Cassandra** maps them to Java's `List<T>`, `Set<T>`, and `Map<K, V>`, allowing applications to use entity mapping, repositories, or `CassandraTemplate` just as with other columns.
 
-Bài học thuộc chương **Kiểu dữ liệu** của module **SPRING_DATA_CASSANDRA**. Trọng tâm không chỉ là viết đúng cú pháp CQL: cần biết **khi nào một collection là cấu trúc phù hợp**, cách cập nhật từng phần tử, sự khác nhau giữa `frozen` và `non-frozen`, giới hạn về kích thước, tính nhất quán và khi nào phải chuyển sang bảng thiết kế theo truy vấn với partition key, clustering key và paging.
+This lesson belongs to the **Data Types** chapter of the **SPRING_DATA_CASSANDRA** module. The focus goes beyond writing valid CQL syntax: you must know **when a collection is the right structure**, how to update individual elements, the difference between `frozen` and `non-frozen`, size limits, consistency, and when to switch to a query-driven table with partition keys, clustering keys, and paging.
 
-Sau bài này, bạn có thể chọn một kiểu collection từ yêu cầu nghiệp vụ cụ thể, ánh xạ nó sang Java, cập nhật có kiểm soát và nhận diện các trường hợp mà collection sẽ làm truy vấn hoặc hệ thống phân tán khó mở rộng.
+After this lesson, you will be able to select a collection type from concrete business requirements, map it to Java, update it safely, and recognize cases where a collection would hinder queryability or distributed scalability.
 
-## 1. Ba loại collection và ý nghĩa nghiệp vụ
+## 1. The Three Collection Types and Their Business Semantics
 
-| Kiểu CQL | Java | Đặc trưng | Ví dụ thích hợp |
+| CQL Type | Java | Characteristics | Suitable Examples |
 |---|---|---|---|
-| `list<text>` | `List<String>` | Có thứ tự vị trí; **cho phép trùng** phần tử | Vài bước hướng dẫn hiển thị theo thứ tự |
-| `set<text>` | `Set<String>` | Mỗi giá trị chỉ xuất hiện một lần; **không giữ thứ tự thêm vào** | Nhãn của hồ sơ, quyền tính năng nhỏ |
-| `map<text, boolean>` | `Map<String, Boolean>` | Mỗi khóa là duy nhất; ánh xạ khóa → giá trị | Một số lựa chọn bật/tắt thông báo |
+| `list<text>` | `List<String>` | Positionally ordered; **allows duplicate** elements | A few onboarding steps displayed in sequence |
+| `set<text>` | `Set<String>` | Each value appears at most once; **does not preserve insertion order** | Profile tags, small feature permissions |
+| `map<text, boolean>` | `Map<String, Boolean>` | Every key is unique; maps key → value | A few notification channel toggles |
 
-Cú pháp định nghĩa:
+Declaration syntax:
 
 ~~~sql
 list<text>
@@ -22,41 +22,41 @@ set<text>
 map<text, boolean>
 ~~~
 
-Cú pháp giá trị:
+Literal syntax:
 
 ~~~sql
--- list: ngoặc vuông, có thứ tự và có thể lặp.
+-- list: square brackets, ordered and duplicates allowed.
 ['WELCOME', 'VERIFY_EMAIL', 'WELCOME']
 
--- set: ngoặc nhọn, giá trị không được lặp như những phần tử riêng.
+-- set: curly braces, values are deduplicated.
 {'new', 'vip'}
 
--- map: ngoặc nhọn, mỗi key ánh xạ tới value.
+-- map: curly braces, each key maps to a value.
 {'email': true, 'sms': false}
 ~~~
 
-Phân biệt ba câu hỏi sau trước khi chọn:
+Ask these three questions before choosing:
 
-1. **Có cần vị trí hoặc phần tử lặp không?** Nếu có và tập hợp nhỏ, `list` có thể hợp lý.
-2. **Chỉ cần biết một giá trị có mặt hay không?** `set` thường phù hợp hơn `list`.
-3. **Cần tra một giá trị bằng một tên khóa duy nhất?** `map` có thể hợp lý khi số khóa nhỏ và đã biết.
+1. **Do you need positional order or duplicate elements?** If yes and the set is small, `list` may make sense.
+2. **Do you only need to know whether a value is present?** `set` is usually better than `list`.
+3. **Do you need to look up a value by a unique key name?** `map` can make sense when the set of keys is small and known.
 
-Các ví dụ trên là **tập dữ liệu có kích thước hữu hạn và nhỏ**. Không nên dùng collection làm kho chứa hàng nghìn/hàng triệu sự kiện chỉ vì muốn “nhét toàn bộ dữ liệu của một user vào một hàng”.
+These examples assume **small, bounded datasets**. Never use a collection to store thousands or millions of events just to "stuff all data for a user into one row."
 
-## 2. Ví dụ xuyên suốt: cài đặt của một khách hàng
+## 2. Running Example: Customer Preferences
 
-Giả sử một ứng dụng có API:
+Suppose an application exposes an API:
 
 ~~~text
 GET /customers/{customerId}/preferences
 
-Trả về:
-  - Vài bước onboarding đã được hiển thị, theo thứ tự.
-  - Các nhãn gắn vào hồ sơ.
-  - Cách bật/tắt kênh thông báo theo tên kênh.
+Returns:
+  - A few onboarding steps already shown, in order.
+  - Tags attached to the profile.
+  - Notification channel on/off settings by channel name.
 ~~~
 
-Mỗi khách hàng có **một** hàng theo `customer_id`. Số bước, nhãn và kênh thông báo được giới hạn bởi quy tắc nghiệp vụ (ví dụ vài chục giá trị), nên collection nằm trong cùng hàng có thể phù hợp:
+Each customer has **one** row keyed by `customer_id`. Because the number of steps, tags, and notification channels is bounded by business rules (e.g., a few dozen values), keeping collections in the same row can be appropriate:
 
 ~~~sql
 CREATE TABLE customer_preferences_by_id (
@@ -68,9 +68,9 @@ CREATE TABLE customer_preferences_by_id (
 );
 ~~~
 
-`customer_id` là **partition key**, cũng là toàn bộ primary key. Ba cột collection chỉ là dữ liệu của hàng đó, **không giúp Cassandra định tuyến theo tag hoặc kênh thông báo**.
+`customer_id` is the **partition key** as well as the entire primary key. The three collection columns are simply attributes of that row; **they do not help Cassandra route queries by tag or notification channel**.
 
-Viết một hàng mẫu:
+Inserting a sample row:
 
 ~~~sql
 INSERT INTO customer_preferences_by_id (
@@ -88,7 +88,7 @@ INSERT INTO customer_preferences_by_id (
 );
 ~~~
 
-Đọc đúng đường truy cập:
+Reading along the proper access path:
 
 ~~~sql
 SELECT customer_id, onboarding_steps, tags,
@@ -97,11 +97,11 @@ FROM customer_preferences_by_id
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 ~~~
 
-Cassandra xác định partition qua `customer_id`, rồi trả về các cột cần thiết. Dữ liệu collection được giải mã thành cấu trúc tương ứng trong Java; **paging của kết quả nhiều hàng không phân trang các phần tử bên trong một collection**.
+Cassandra locates the partition via `customer_id` and returns the requested columns. Collection data is decoded into the corresponding Java structures; **multi-row result paging does not paginate elements inside a collection**.
 
-## 3. Ánh xạ collection từ CQL sang entity Java
+## 3. Mapping Collections from CQL to a Java Entity
 
-Spring Data Cassandra nhận biết các kiểu collection Java thông thường. Với bảng trên:
+Spring Data Cassandra recognizes standard Java collection types. For the table above:
 
 ~~~java
 package example.preferences;
@@ -172,17 +172,17 @@ public class CustomerPreferences {
 }
 ~~~
 
-| Java | CQL | Điểm cần kiểm tra |
+| Java | CQL | Things to Verify |
 |---|---|---|
-| `List<String>` | `list<text>` | Thứ tự phần tử và việc có thể lặp |
-| `Set<String>` | `set<text>` | Tính duy nhất; thứ tự iteration không phải thứ tự thêm |
-| `Map<String, Boolean>` | `map<text, boolean>` | Kiểu của cả key và value |
-| `UUID` | `uuid` | Dùng trong partition key |
-| `Instant` | `timestamp` | Thời gian theo trục thời gian, khác hiển thị múi giờ |
+| `List<String>` | `list<text>` | Element order and allowance of duplicates |
+| `Set<String>` | `set<text>` | Uniqueness; iteration order is not insertion order |
+| `Map<String, Boolean>` | `map<text, boolean>` | Types of both key and value |
+| `UUID` | `uuid` | Used in the partition key |
+| `Instant` | `timestamp` | Point on the timeline, independent of display time zone |
 
-Spring Data Cassandra thường tự suy ra kiểu CQL từ kiểu Java, nên **không bắt buộc đặt `@CassandraType`** trên ba field đơn giản này. Khi dùng converter tùy chỉnh, enum, UDT hoặc cần định rõ kiểu CQL khác mặc định, có thể phải dùng `@CassandraType` và kiểm tra mapping với schema thật.
+Spring Data Cassandra normally infers CQL types from Java types, so **`@CassandraType` is not mandatory** on these three simple fields. When using custom converters, enums, UDTs, or non-default CQL types, you may need `@CassandraType` and must verify the mapping against the actual schema.
 
-Ví dụ chỉ định rõ một kiểu collection:
+Example explicitly specifying a collection type:
 
 ~~~java
 import org.springframework.data.cassandra.core.mapping.CassandraType;
@@ -193,11 +193,11 @@ import org.springframework.data.cassandra.core.mapping.CassandraType;
 private Set<String> tags;
 ~~~
 
-Đây là **phương án khai báo thay thế** cho field `tags` của entity, không phải khai báo thêm một field thứ hai cùng tên. Nếu có schema đã tồn tại, sửa annotation Java **không tự migrate kiểu cột** trong Cassandra.
+This is an **alternative declaration** for the entity's `tags` field, not a second field with the same name. When a table already exists, changing a Java annotation **does not automatically migrate the column type** in Cassandra.
 
-## 4. Ghi và đọc bằng repository, CassandraTemplate
+## 4. Writing and Reading with Repositories and `CassandraTemplate`
 
-Repository khai báo kiểu khóa `UUID` vì bảng có một partition key đơn:
+The repository declares key type `UUID` because the table has a single partition key:
 
 ~~~java
 package example.preferences;
@@ -210,7 +210,7 @@ public interface CustomerPreferencesRepository
 }
 ~~~
 
-Một service có thể tạo dữ liệu ban đầu:
+A service can create initial data:
 
 ~~~java
 import java.time.Instant;
@@ -219,7 +219,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-// Trong service đã inject CustomerPreferencesRepository repository:
+// Inside a service with CustomerPreferencesRepository injected:
 CustomerPreferences profile = new CustomerPreferences(
         customerId,
         List.of("WELCOME", "VERIFY_EMAIL"),
@@ -231,134 +231,134 @@ CustomerPreferences profile = new CustomerPreferences(
 repository.save(profile);
 ~~~
 
-`customerId` là UUID đã xác nhận quyền truy cập trong nghiệp vụ. Các hàm `List.of`, `Set.of`, `Map.of` giúp biểu đạt dữ liệu nhỏ ban đầu và tạo collection không thay đổi được ở Java. Nếu sau đó muốn sửa collection trong bộ nhớ, hãy tạo bản sao mutable hoặc truyền giá trị mới thay vì cố gọi `add()` vào `List.of(...)`.
+`customerId` is a UUID whose access rights have been verified in business logic. `List.of`, `Set.of`, and `Map.of` express small initial datasets concisely and create immutable collections in Java. If you later mutate a collection in memory, create a mutable copy or supply a new collection rather than calling `add()` on `List.of(...)`.
 
-Đọc một hàng:
+Reading one row:
 
 ~~~java
 Optional<CustomerPreferences> preferences = repository.findById(customerId);
 ~~~
 
-Qua `CassandraTemplate` hoặc `CassandraOperations`:
+Via `CassandraTemplate` or `CassandraOperations`:
 
 ~~~java
-// Trong service đã inject CassandraOperations operations:
+// Inside a service with CassandraOperations injected:
 CustomerPreferences preferences =
         operations.selectOneById(customerId, CustomerPreferences.class);
-// Nếu không có hàng, kết quả có thể là null.
+// If no row exists, the result may be null.
 ~~~
 
-`repository.save(profile)` biểu thị thao tác lưu entity qua mapper; **đừng dùng lời gọi này làm cách mặc định để thêm đúng một phần tử vào set/map** nếu nhiều writer có thể cập nhật cùng hàng. Tùy cơ chế update và trạng thái entity, việc lưu toàn bộ giá trị collection có thể thay thế dữ liệu hiện tại; thay đổi từng phần tử bằng CQL chuyên biệt giúp kiểm soát ý định rõ hơn.
+`repository.save(profile)` saves the entity via the mapper; **do not use it as the default way to add a single element to a set or map** when concurrent writers can update the same row. Depending on update mechanics and entity state, saving the entire collection value can overwrite existing entries; mutating individual elements with targeted CQL expresses intent more cleanly.
 
-## 5. Cập nhật list: có thứ tự nhưng cần thận trọng
+## 5. Updating `list`: Ordered, but Requires Care
 
-`list` có thứ tự vị trí và cho phép trùng. CQL hỗ trợ thay toàn bộ, nối thêm, thêm vào đầu, cập nhật/xóa theo index và xóa theo giá trị.
+`list` preserves positional order and allows duplicates. CQL supports full replacement, appending, prepending, updating/deleting by index, and removing by value.
 
 ~~~sql
--- Thay toàn bộ danh sách bằng giá trị mới.
+-- Replace the entire list with a new value.
 UPDATE customer_preferences_by_id
 SET onboarding_steps = ['WELCOME', 'VERIFY_EMAIL']
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Nối bước vào cuối danh sách.
+-- Append a step to the end of the list.
 UPDATE customer_preferences_by_id
 SET onboarding_steps = onboarding_steps + ['CHOOSE_PLAN']
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Thêm bước vào đầu danh sách.
+-- Prepend a step to the beginning of the list.
 UPDATE customer_preferences_by_id
 SET onboarding_steps = ['START'] + onboarding_steps
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Thay phần tử ở index 0 (index bắt đầu từ 0).
+-- Replace the element at index 0 (0-based indexing).
 UPDATE customer_preferences_by_id
 SET onboarding_steps[0] = 'INTRO'
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 ~~~
 
-Những thao tác này có chi phí và tính chất khác nhau:
+These operations differ in cost and semantics:
 
-| Thao tác | Rủi ro chính |
+| Operation | Key Risk |
 |---|---|
-| Thay cả `list` | Có thể xóa/ghi đè thay đổi từ writer khác |
-| Append/prepend | **Không idempotent**: retry khi timeout có thể thêm trùng |
-| Sửa hoặc xóa theo index | Một số thao tác cần **read-before-write** bên trong Cassandra |
-| Xóa mọi phần tử bằng một giá trị | Có thể phải đọc trước và tạo thêm tombstone |
+| Replace entire `list` | Can erase or overwrite changes from concurrent writers |
+| Append/prepend | **Not idempotent**: retrying on timeout can insert duplicates |
+| Update or delete by index | Some operations require **read-before-write** inside Cassandra |
+| Remove all elements by value | May require reading first and generates additional tombstones |
 
-Thao tác thêm vào `list` **không phù hợp làm nhật ký nghiệp vụ phải ghi đúng một lần** nếu request có thể được retry tự động. Với dữ liệu sự kiện, hãy dùng **một hàng trên mỗi sự kiện** và primary key chứa ID sự kiện ổn định.
+Appending to a `list` **is unsuitable for business logs requiring exactly-once writes** if requests can be retried automatically. For event data, use **one row per event** with a primary key containing a stable event ID.
 
-Ví dụ không nên làm:
+Example of what to avoid:
 
 ~~~text
-User gửi event E1
-  -> ứng dụng append E1 vào list
-  -> Cassandra ghi thành công
-  -> mạng timeout trước khi client nhận phản hồi
-  -> ứng dụng retry append E1
-  -> list có thể chứa E1 hai lần
+User sends event E1
+  -> application appends E1 to list
+  -> Cassandra write succeeds
+  -> network times out before client receives response
+  -> application retries appending E1
+  -> list may contain E1 twice
 ~~~
 
-Nếu nghiệp vụ cho phép phần tử trùng có chủ đích, vẫn phải xây dựng retry/idempotency phù hợp. Chỉ cần đổi `List` thành `Flux` hay gọi bất đồng bộ không thay đổi tính chất của thao tác CQL.
+Even if the business intentionally permits duplicate items, retry and idempotency must still be designed carefully. Merely switching `List` to `Flux` or making asynchronous calls does not change the underlying behavior of the CQL operation.
 
-## 6. Cập nhật set: thêm, bỏ và tính duy nhất
+## 6. Updating `set`: Adding, Removing, and Uniqueness
 
-`set` diễn tả tập hợp giá trị phân biệt; phù hợp với nhãn, danh sách khả năng hoặc các mã chọn trong một phạm vi hữu hạn. CQL:
+`set` models a collection of distinct values, well suited for tags, capability lists, or selections within a bounded domain. CQL:
 
 ~~~sql
--- Ghi đè toàn bộ set.
+-- Overwrite the entire set.
 UPDATE customer_preferences_by_id
 SET tags = {'new', 'beta'}
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Thêm phần tử: thêm lại 'vip' không tạo một phần tử thứ hai.
+-- Add an element: adding 'vip' again does not create a duplicate.
 UPDATE customer_preferences_by_id
 SET tags = tags + {'vip'}
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Loại bỏ một phần tử.
+-- Remove an element.
 UPDATE customer_preferences_by_id
 SET tags = tags - {'beta'}
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 ~~~
 
-Trong CQL, phần tử của `set` được sắp theo bộ so sánh của kiểu dữ liệu, nhưng **đừng dùng set để biểu diễn thứ tự người dùng thêm phần tử**. Trong Java, `HashSet` và các triển khai `Set` cũng không đảm bảo iteration theo thứ tự thêm; nếu thứ tự hiển thị quan trọng, hãy định nghĩa quy tắc sắp xếp riêng.
+In CQL, `set` elements are ordered by the element type's comparator, so **never use a set to represent the user's insertion order**. In Java, `HashSet` and typical `Set` implementations likewise do not preserve insertion order; if display order matters, define an explicit sorting rule.
 
-Thao tác `tags = tags + {'vip'}` với cùng giá trị thường phù hợp hơn append list khi retry vì không tạo nhiều phần tử trùng. Tuy nhiên, **idempotency ở mức phần tử không thay thế kiểm soát nghiệp vụ**: các thao tác thêm và xóa xen kẽ từ nhiều writer vẫn có thể dẫn tới kết quả khác mong đợi theo thứ tự timestamp/mutation.
+`tags = tags + {'vip'}` with the same value is generally safer to retry than list append because it does not create duplicate entries. However, **element-level idempotency does not replace business concurrency control**: interleaved additions and removals from multiple writers can still yield unexpected final states depending on mutation timestamps.
 
-## 7. Cập nhật map: khóa riêng lẻ và giá trị đi kèm
+## 7. Updating `map`: Individual Keys and Associated Values
 
-`map` lưu quan hệ **key → value**; mỗi key chỉ có một value tại thời điểm đọc. Ví dụ `notification_settings` có ba kênh đã biết `email`, `sms`, `push`.
+`map` stores **key → value** pairs; each key holds at most one value at read time. For example, `notification_settings` tracks three known channels: `email`, `sms`, and `push`.
 
 ~~~sql
--- Thay toàn bộ map.
+-- Replace the entire map.
 UPDATE customer_preferences_by_id
 SET notification_settings = {'email': true, 'sms': false}
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Chỉnh riêng giá trị của một key.
+-- Update a single key's value.
 UPDATE customer_preferences_by_id
 SET notification_settings['sms'] = true
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Ghép nhiều key/value.
+-- Merge multiple key/value entries.
 UPDATE customer_preferences_by_id
 SET notification_settings =
     notification_settings + {'email': false, 'push': true}
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Xóa một key khỏi map.
+-- Delete one key from the map.
 DELETE notification_settings['push']
 FROM customer_preferences_by_id
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 ~~~
 
-`map` không giống một bảng quan hệ con. Khi một key của map cần được **truy vấn độc lập trên nhiều khách hàng** (ví dụ “tìm tất cả khách có `sms = true`”), cấu trúc này **không tạo index toàn cục theo key/value**. Hãy xác định query pattern, loại index mà phiên bản Cassandra hỗ trợ, hoặc thiết kế bảng truy cập khác.
+A `map` is not a relational child table. When a map key must be **queried independently across many customers** (e.g., "find all customers with `sms = true`"), this structure **does not create a global index on keys/values**. Evaluate the query pattern, index types supported by your Cassandra version, or a separate access table.
 
-Trong CQL, map được sắp theo key để lưu/đọc, nhưng không có thứ tự chèn phần tử mang ý nghĩa nghiệp vụ như `list`. Cần chuẩn hóa key (`sms`, `SMS`, `Sms`) trước khi ghi để không vô tình tạo nhiều mục khác nhau.
+In CQL, maps are stored and read sorted by key, without a business-meaningful insertion order like `list`. Normalize keys (`sms`, `SMS`, `Sms`) before writing so you do not inadvertently create distinct entries.
 
-### 7.1. Thao tác từng phần tử từ Java Driver
+### 7.1. Element-Level Operations from the Java Driver
 
-Nếu cần sửa đúng một phần tử mà không muốn lưu lại toàn bộ entity, có thể dùng `CqlSession` và prepared statement:
+When you need to update a single entry without rewriting the whole entity, use `CqlSession` with a prepared statement:
 
 ~~~java
 import java.util.UUID;
@@ -383,13 +383,13 @@ public class NotificationSettingsWriter {
 }
 ~~~
 
-Đoạn code minh họa cập nhật `map` theo key; `CqlSession` cần dùng chung từ bean được quản lý vòng đời. Các giá trị `channel` nên nằm trong tập kênh được phép, `customerId` cần kiểm tra quyền truy cập và cần cấu hình timeout/consistency phù hợp môi trường.
+This snippet illustrates updating a `map` by key; `CqlSession` should be injected from a lifecycle-managed bean. `channel` values should be validated against allowed channels, `customerId` should undergo authorization checks, and timeouts/consistency should match your environment.
 
-**Spring Data Cassandra repository và `CassandraTemplate` vẫn phù hợp** cho CRUD, chuyển đổi entity và query theo khóa. Khi cần phép cập nhật CQL riêng cho collection, sử dụng statement có tham số là một lựa chọn rõ ràng thay vì tự ghép chuỗi CQL từ dữ liệu người dùng.
+**Spring Data Cassandra repositories and `CassandraTemplate` remain suitable** for CRUD, entity mapping, and key-based queries. When specialized CQL collection updates are needed, parameterized statements are a clean choice rather than concatenating user input into CQL strings.
 
-## 8. Non-frozen và frozen khác nhau thế nào?
+## 8. How Do `non-frozen` and `frozen` Differ?
 
-Theo mặc định, collection thường được lưu dưới dạng **non-frozen** (đa ô/cell), cho phép cập nhật từng phần tử qua các thao tác CQL phù hợp. Từ khóa `frozen` làm Cassandra xem toàn bộ giá trị collection như **một giá trị đơn** cho mục đích ghi/đọc.
+By default, collections are stored as **non-frozen** (multi-cell), allowing individual elements to be updated via CQL collection operations. The `frozen` keyword makes Cassandra treat the entire collection value as **a single serialized value** for writes and reads.
 
 ~~~sql
 CREATE TABLE customer_preferences_snapshot (
@@ -399,27 +399,27 @@ CREATE TABLE customer_preferences_snapshot (
 );
 ~~~
 
-| Tiêu chí | Non-frozen | Frozen |
+| Criterion | Non-frozen | Frozen |
 |---|---|---|
-| Cách cập nhật | Có thể thay cả collection hoặc cập nhật các phần tử hợp lệ | **Phải thay toàn bộ giá trị** |
-| TTL/timestamp | Có thể áp dụng cho các phần tử mới/được cập nhật | Áp dụng cho giá trị collection như một đơn vị |
-| Mục đích | Tập nhỏ cần thêm/xóa/sửa từng phần tử | Snapshot nhỏ, ít thay đổi, được thay nguyên khối |
-| Trong primary key | Collection thông thường không dùng trực tiếp làm khóa | Một số collection `frozen` có thể tham gia khóa theo quy tắc CQL |
-| Giới hạn thiết kế | Không phù hợp tập dữ liệu không giới hạn | Cũng **không** phù hợp tập dữ liệu không giới hạn |
+| Update behavior | Replace entire collection or update individual elements | **Must replace the entire value** |
+| TTL/timestamp | Can apply per added/updated element | Applies to the collection value as a single unit |
+| Intended use | Small sets needing per-element add/remove/update | Small, rarely changing snapshots replaced wholesale |
+| In primary keys | Regular collections cannot be used directly as keys | Certain `frozen` collections can participate in keys per CQL rules |
+| Design limits | Unsuitable for unbounded datasets | Also **unsuitable** for unbounded datasets |
 
-Thao tác đối với frozen map:
+Operating on a frozen map:
 
 ~~~sql
--- Hợp lệ: thay nguyên giá trị frozen map.
+-- Valid: replace the entire frozen map value.
 UPDATE customer_preferences_snapshot
 SET settings_snapshot = {'email': true, 'sms': true}
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 
--- Không áp dụng cú pháp cập nhật một phần tử như với non-frozen map:
+-- Single-element update syntax for non-frozen maps is not allowed:
 -- SET settings_snapshot['sms'] = true
 ~~~
 
-Trong Spring Data Cassandra, `@Frozen` mô tả cột collection đã được khai báo frozen:
+In Spring Data Cassandra, `@Frozen` annotates a collection column declared as frozen:
 
 ~~~java
 import java.util.Map;
@@ -431,15 +431,15 @@ import org.springframework.data.cassandra.core.mapping.Frozen;
 private Map<String, Boolean> settingsSnapshot;
 ~~~
 
-Đoạn field trên thuộc entity ánh xạ với **bảng `customer_preferences_snapshot`**, không thêm nó vào entity của bảng `customer_preferences_by_id` trước đó. Khi bảng đã tồn tại, gắn `@Frozen` trong Java **không tự đổi CQL schema**; cần bảo đảm mapping và schema vật lý khớp nhau.
+This field belongs to the entity mapped to **`customer_preferences_snapshot`**, not the earlier `customer_preferences_by_id` entity. When a table already exists, adding `@Frozen` in Java **does not alter the CQL schema**; ensure the Java mapping matches the physical schema.
 
-**Không lựa chọn frozen chỉ vì có vẻ nhanh hơn.** Nếu mỗi yêu cầu thường xuyên sửa một key, non-frozen map sẽ thuận tiện hơn. Nếu luôn lưu snapshot và thay nguyên giá trị, frozen có thể phù hợp. Dù chọn cách nào, số phần tử vẫn nên bị giới hạn.
+**Do not pick `frozen` simply because it sounds faster.** If requests frequently modify a single key, a non-frozen map is far more convenient. If you always store a snapshot and replace the entire value, `frozen` can fit well. Either way, keep element counts bounded.
 
-## 9. Vì sao collection không thay thế bảng sự kiện?
+## 9. Why Collections Do Not Replace Event Tables
 
-Hãy so sánh hai thiết kế cho yêu cầu: “Lấy 50 sự kiện mới nhất của một thiết bị trong ngày, rồi tiếp tục xem trang sau”.
+Compare two designs for the requirement: "Fetch the 50 latest events for a device on a given day, then paginate to the next page."
 
-**Cách dễ sai:** lưu tất cả sự kiện vào một `list` của thiết bị:
+**Error-prone approach:** storing every event in a `list` on the device row:
 
 ~~~sql
 CREATE TABLE device_event_lists (
@@ -448,9 +448,9 @@ CREATE TABLE device_event_lists (
 );
 ~~~
 
-Mỗi ngày dữ liệu có thể tăng liên tục. Việc đọc cột `events` phải xử lý một collection ngày càng lớn; **Cassandra không phân trang từng phần tử của collection như các hàng thông thường**. Append list liên tục còn gặp vấn đề retry, tombstone và concurrency.
+Data can grow continuously every day. Reading `events` must load an ever-expanding collection; **Cassandra does not paginate elements inside a collection like ordinary rows**. Continuously appending to a list also introduces retry duplication, tombstone, and concurrency issues.
 
-**Cách phù hợp hơn:** một hàng cho mỗi sự kiện, partition theo thiết bị và ngày, clustering theo thời gian:
+**Better approach:** one row per event, partitioned by device and day, clustered by time:
 
 ~~~sql
 CREATE TABLE events_by_device_day (
@@ -464,7 +464,7 @@ CREATE TABLE events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~sql
 SELECT event_time, event_id, event_type, payload
@@ -474,96 +474,96 @@ WHERE device_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848
 LIMIT 50;
 ~~~
 
-Ưu điểm của thiết kế hàng riêng:
+Advantages of the separate-row design:
 
-- Đường truy vấn được xác định bằng **đầy đủ partition key**.
-- `event_time` là clustering column, cho phép đọc sự kiện mới hơn trước.
-- Driver và Spring Data Cassandra có thể **paging theo các hàng** và paging state của truy vấn.
-- `event_id` phân biệt các sự kiện có cùng timestamp; giữ ID ổn định giữa các lần retry giúp tránh tạo hàng mới ngoài ý muốn.
-- Có thể điều chỉnh day bucket thành hour bucket hoặc thêm shard khi dữ liệu thực tế tạo partition nóng, sau khi cân nhắc chi phí đọc nhiều partition.
+- The access path uses a **complete partition key**.
+- `event_time` is a clustering column, returning newer events first.
+- The driver and Spring Data Cassandra can **paginate across rows** using query paging state.
+- `event_id` disambiguates events sharing the same timestamp; keeping the ID stable across retries avoids creating unintended duplicate rows.
+- You can refine `day_bucket` to an hourly bucket or add a shard key if real traffic creates hot partitions, after weighing multi-partition read overhead.
 
-**Đừng nhầm page size với giới hạn kích thước collection.** Page size chỉ kiểm soát số hàng trong kết quả CQL; nếu một cột chứa collection quá lớn, việc giảm page size xuống 1 **không làm collection đó được chia thành nhiều trang nhỏ**.
+**Do not confuse page size with a collection size limit.** Page size only governs the number of CQL rows returned per page; if a single column holds an oversized collection, lowering page size to 1 **will not split that collection into smaller pages**.
 
-## 10. Chọn collection, bảng truy cập hay index từ nhu cầu
+## 10. Choosing Collection, Access Table, or Index from Requirements
 
-| Nhu cầu sản phẩm | Lựa chọn khởi đầu | Vì sao? |
+| Product Requirement | Starting Choice | Why? |
 |---|---|---|
-| Vài nhãn độc nhất của một khách hàng | `set<text>` | Nhỏ, không quan trọng thứ tự, không cho phép lặp |
-| Danh sách vài bước UI có vị trí và có thể lặp | `list<text>` | Giữ thứ tự và cho phép lặp |
-| Một số tùy chọn `email/sms/push` theo tên kênh | `map<text, boolean>` | Key/value nhỏ, có thể cập nhật một key |
-| Một snapshot lựa chọn ít thay đổi | `frozen<map<...>>` | Thay nguyên khối có chủ đích |
-| Toàn bộ lịch sử hoạt động của user | **Bảng riêng** theo user/time bucket | Có partition, clustering, paging và TTL theo hàng |
-| Truy vấn khách hàng theo một nhãn | **Bảng truy cập theo nhãn** hoặc index phù hợp | `set` của bảng theo user không tự đáp ứng query đảo |
-| Tìm kiếm tự do trên nhiều thuộc tính | Search/index hoặc hệ phân tích | Không phải nhiệm vụ tự nhiên của một collection lớn |
-| Một tập hàng cần cập nhật độc lập, có quyền/TTL riêng | **Bảng riêng** | Mỗi item có khóa, vòng đời và truy vấn độc lập |
+| A few unique tags per customer | `set<text>` | Small, order-insensitive, no duplicates allowed |
+| A short list of UI steps with order and possible repeats | `list<text>` | Preserves order and allows duplicates |
+| Fixed toggles `email/sms/push` by channel name | `map<text, boolean>` | Small key/value structure, updatable per key |
+| A rarely changing snapshot of settings | `frozen<map<...>>` | Intentionally replaced as one unit |
+| Full user activity history | **Separate table** by user/time bucket | Supports partitioning, clustering, paging, and per-row TTL |
+| Finding customers by a specific tag | **Tag-keyed access table** or suitable index | A `set` on the user table does not serve the inverse query automatically |
+| Free-form search across many attributes | Search engine/index or analytics store | Not a natural fit for large collections |
+| A set of items needing independent updates, permissions, or TTL | **Separate table** | Each item gets its own key, lifecycle, and query path |
 
-Một cây quyết định gọn:
+A concise decision tree:
 
 ~~~mermaid
 flowchart TD
-    A[Giá trị có nhiều phần tử] --> B{Số phần tử bị giới hạn nhỏ?}
-    B -->|Không| C[Bảng riêng với partition/clustering và paging]
-    B -->|Có| D{Cần truy vấn hoặc phân trang từng phần tử độc lập?}
-    D -->|Có| C
-    D -->|Không| E{Cần thứ tự hoặc phần tử lặp?}
-    E -->|Có| F[list]
-    E -->|Không| G{Cần key gắn với value?}
-    G -->|Có| H[map]
-    G -->|Không| I[set]
-    F --> J[Đánh giá retry, concurrency, read-before-write]
-    H --> K[Đánh giá cập nhật từng key hay frozen snapshot]
+    A[Value has multiple elements] --> B{Is element count bounded and small?}
+    B -->|No| C[Separate table with partition/clustering and paging]
+    B -->|Yes| D{Need independent element queries or pagination?}
+    D -->|Yes| C
+    D -->|No| E{Need positional order or duplicates?}
+    E -->|Yes| F[list]
+    E -->|No| G{Need keys mapped to values?}
+    G -->|Yes| H[map]
+    G -->|No| I[set]
+    F --> J[Evaluate retry, concurrency, read-before-write]
+    H --> K[Evaluate per-key updates vs frozen snapshot]
     I --> K
-    J --> L[Benchmark kích thước và thao tác thực]
+    J --> L[Benchmark real sizes and operations]
     K --> L
 ~~~
 
-**Câu hỏi quan trọng hơn việc chọn cú pháp:** ứng dụng truy vấn theo **khóa của hàng** hay cần tìm kiếm một phần tử nằm trong collection trên **nhiều hàng**? Nếu là vế sau, phải thiết kế đường đọc riêng hoặc đánh giá loại index mà phiên bản Cassandra hỗ trợ. Thêm `findByTagsContains(...)` vào repository không tự tạo một index phù hợp.
+**The more important question than syntax:** does the application query by the **row key**, or does it need to search for an element inside a collection across **many rows**? If the latter, design a dedicated read table or evaluate index features supported by your Cassandra version. Adding `findByTagsContains(...)` to a repository does not automatically create an appropriate index.
 
-## 11. Hiệu năng, consistency và concurrency
+## 11. Performance, Consistency, and Concurrency
 
-### 11.1. Không để collection tăng vô hạn
+### 11.1. Never Let Collections Grow Unbounded
 
-Cassandra tối ưu cho truy vấn theo partition key, không phải lưu một danh sách khổng lồ trong một ô logic. Với collection lớn:
+Cassandra is optimized for partition-key queries, not storing giant lists inside a single logical cell. With oversized collections:
 
-- Payload đọc/ghi và bộ nhớ của ứng dụng tăng.
-- Một hàng hoặc một phần collection có thể chứa nhiều cell/tombstone, khiến truy vấn chậm.
-- Không có paging theo từng phần tử của collection.
-- List có những thao tác read-before-write và phép nối thêm không idempotent.
-- Có thể chạm giới hạn thực tế của native protocol, driver, tài nguyên cluster trước khi chạm giới hạn kiểu dữ liệu lý thuyết.
+- Read/write payloads and application heap usage grow.
+- A single row or collection column can accumulate many cells/tombstones, slowing queries.
+- There is no per-element pagination inside a collection.
+- `list` has read-before-write operations and non-idempotent append operations.
+- You can hit practical limits of the native protocol, driver, or cluster resources long before theoretical data type limits.
 
-Hãy **giới hạn số phần tử bằng quy tắc nghiệp vụ** và đo p95/p99 theo dữ liệu đại diện. Không dùng “hệ thống cho phép kiểu collection” để kết luận mọi kích thước đều an toàn.
+**Enforce element count limits in business rules** and measure p95/p99 latency on representative data. Do not assume any size is safe simply because "Cassandra supports collections."
 
-### 11.2. TTL và tombstone
+### 11.2. TTL and Tombstones
 
-Với non-frozen collection, việc cập nhật phần tử của `map`/`set` có thể mang TTL riêng cho phần tử mới hoặc được cập nhật. Ví dụ:
+With non-frozen collections, updating elements in a `map`/`set` can attach a separate TTL to newly added or updated elements. For example:
 
 ~~~sql
--- TTL chỉ áp dụng cho phần tử map vừa cập nhật ở statement này.
+-- TTL applies only to the map entry updated in this statement.
 UPDATE customer_preferences_by_id USING TTL 3600
 SET notification_settings['push'] = true
 WHERE customer_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 ~~~
 
-Không suy luận rằng toàn bộ `notification_settings` hoặc cả hàng sẽ hết hạn sau một giờ. Khi xóa phần tử hoặc hết TTL, Cassandra có thể sinh **tombstone**; collection có thay đổi/xóa thường xuyên cần được theo dõi.
+Do not assume the entire `notification_settings` map or the whole row expires after one hour. When deleting elements or when TTLs expire, Cassandra can generate **tombstones**; collections undergoing frequent updates or deletes must be monitored.
 
-Với frozen collection, TTL vận hành ở mức giá trị frozen như một đơn vị. Nếu ứng dụng cần TTL độc lập và truy vấn riêng cho từng item, hãy cân nhắc một **bảng khác có một hàng cho mỗi item**.
+With frozen collections, TTL applies to the frozen value as a single unit. If the application needs independent TTLs and separate queries per item, consider a **separate table with one row per item**.
 
-### 11.3. Consistency level không phải transaction đa phần tử
+### 11.3. Consistency Levels Are Not Multi-Element Transactions
 
-Các mức như `LOCAL_ONE` và `LOCAL_QUORUM` quy định yêu cầu phản hồi replica cho từng thao tác tùy keyspace replication. Chúng **không tự biến** một chuỗi đọc-sửa-ghi collection của ứng dụng thành transaction có isolation giống hệ quan hệ.
+Levels like `LOCAL_ONE` and `LOCAL_QUORUM` govern replica acknowledgment per operation according to keyspace replication. They **do not turn** an application read-modify-write sequence on a collection into an isolated relational transaction.
 
-Ví dụ hai writer đồng thời:
+Example with two concurrent writers:
 
 ~~~text
-Writer A đọc tags = {'new'}
-Writer B đọc tags = {'new'}
-A lưu toàn bộ tags = {'new', 'vip'}
-B lưu toàn bộ tags = {'new', 'beta'}
+Writer A reads tags = {'new'}
+Writer B reads tags = {'new'}
+A saves full tags = {'new', 'vip'}
+B saves full tags = {'new', 'beta'}
 
-Một thay đổi có thể bị ghi đè nếu lưu lại snapshot cũ.
+One change can be overwritten when saving a stale snapshot.
 ~~~
 
-Khi phù hợp, thay vì vòng `read → add Java → save entity`, dùng cập nhật phần tử CQL:
+Where appropriate, instead of `read → Java add → save entity`, use a CQL element-level update:
 
 ~~~sql
 UPDATE customer_preferences_by_id
@@ -571,58 +571,58 @@ SET tags = tags + {'vip'}
 WHERE customer_id = ?;
 ~~~
 
-Dù vậy, update từng phần tử không tạo phép so sánh phiên bản trên toàn bộ nghiệp vụ. Nếu ứng dụng cần điều kiện “chỉ đổi cấu hình khi phiên bản hiện tại là X”, hãy xem xét **lightweight transaction (LWT)** hoặc mô hình kiểm soát version/command phù hợp; LWT có chi phí cao hơn và cần kiểm tra tính tương thích của điều kiện CQL cụ thể.
+Even so, element-level updates do not perform business-wide version checks. If the application requires "only update settings when the current version is X," consider **lightweight transactions (LWT)** or an appropriate versioning/command model; LWTs carry higher latency and require verifying compatibility of the specific CQL condition.
 
-### 11.4. Dấu hiệu cần đo
+### 11.4. Metrics to Monitor
 
-Theo dõi:
+Track:
 
-- Kích thước serialized và số phần tử của từng collection theo percentile, đặc biệt các hàng lớn nhất.
-- p50/p95/p99 latency của truy vấn đọc profile theo partition key.
-- Tần suất list append/prepend, thao tác theo index, timeout và retry.
-- Tombstone scan, compaction, memory/GC và byte trả về từ driver.
-- Số thao tác cùng lúc lên một hàng/partition và tỷ lệ cập nhật cạnh tranh.
-- Chi phí đọc/ghi khi chuyển sang access table khác, gồm fan-out, paging state, consistency và replication.
+- Serialized size and element count percentiles per collection, especially the largest rows.
+- p50/p95/p99 latency for profile reads by partition key.
+- Frequency of list append/prepend, index operations, timeouts, and retries.
+- Tombstone scans, compaction activity, memory/GC, and bytes returned from the driver.
+- Concurrent operations hitting the same row/partition and rate of competing updates.
+- Read/write cost when moving to an access table, including fan-out, paging state, consistency, and replication.
 
-Việc thay repository blocking bằng reactive repository **không tự giảm** chi phí đọc một collection lớn. Mô hình gọi dữ liệu và mô hình lưu dữ liệu phải được tối ưu riêng.
+Replacing a blocking repository with a reactive repository **does not reduce** the cost of reading a huge collection. Request concurrency and data storage design must be optimized independently.
 
-## 12. Lỗi thường gặp và cách tránh
+## 12. Common Pitfalls and How to Avoid Them
 
-| Sai lầm | Biểu hiện | Cách sửa |
+| Mistake | Symptom | Fix |
 |---|---|---|
-| Dùng `list` cho tập tag | Có tag trùng, append khi retry lặp | Dùng `set` nếu không cần thứ tự hoặc phần tử trùng |
-| Dùng `set` cho lịch sử thao tác | Mất ý nghĩa thứ tự/lặp, khó paging | Dùng bảng sự kiện theo khóa và thời gian |
-| Dùng `map` chứa hàng nghìn item độc lập | Hàng rất lớn, không paging phần tử | Tách thành bảng có một hàng cho mỗi item |
-| Gọi `save(entity)` để thêm một tag khi nhiều writer | Snapshot cũ ghi đè thay đổi mới | Cân nhắc thao tác cập nhật phần tử hoặc version control |
-| Retry `list = list + [...] ` sau timeout | Có thể thêm phần tử hai lần | ID ổn định và lưu event theo hàng riêng nếu cần idempotency |
-| Dùng `set` để giữ thứ tự người dùng | Hiển thị không theo thứ tự thêm | Chọn list nhỏ hoặc mô hình riêng có cột thứ tự |
-| Dùng frozen map nhưng update một key | CQL không hỗ trợ sửa phần tử riêng | Thay cả map hoặc đổi sang non-frozen |
-| Chỉ sửa type annotation trong Java | Không khớp schema vật lý | Migration CQL có kiểm soát |
-| Truy vấn `WHERE tags CONTAINS ?` trên bảng không có đường đọc phù hợp | Bị từ chối hoặc chi phí truy vấn khó dự đoán | Đánh giá index phù hợp theo version, hoặc bảng đọc theo tag |
-| Dùng `LIMIT 20` và nghĩ map được chia trang | Vẫn phải xử lý toàn bộ giá trị map của một hàng | Giới hạn map hoặc chuyển thành nhiều hàng |
-| Lưu `null` trong collection | Lỗi binding/CQL hoặc không có ngữ nghĩa mong muốn | Thiết kế giá trị hợp lệ; xử lý vắng mặt ở tầng nghiệp vụ |
+| Using `list` for tags | Duplicate tags, repeated appends on retry | Use `set` when order and duplicates are unwanted |
+| Using `set` for action history | Loses ordering/duplicates, hard to paginate | Use an event table keyed by entity and time |
+| Using `map` for thousands of independent items | Huge rows, no element pagination | Split into a table with one row per item |
+| Calling `save(entity)` to add one tag under concurrent writers | Stale snapshot overwrites newer changes | Use element-level updates or version control |
+| Retrying `list = list + [...]` after a timeout | Elements may be appended twice | Use stable IDs and separate event rows when idempotency is needed |
+| Using `set` to preserve user-defined order | Display order does not match insertion order | Choose a small `list` or a dedicated model with an order column |
+| Updating a single key in a frozen map | CQL rejects single-element updates | Replace the whole map or switch to non-frozen |
+| Changing only the Java type annotation | Mismatch with physical schema | Perform a controlled CQL schema migration |
+| Querying `WHERE tags CONTAINS ?` without a matching read path | Rejected query or unpredictable cost | Evaluate version-appropriate indexes or a tag-keyed read table |
+| Using `LIMIT 20` thinking a `map` is paginated | Still processes the entire `map` value of a row | Bound the map or model items as separate rows |
+| Storing `null` inside a collection | Binding/CQL error or unintended semantics | Enforce valid non-null values; represent absence at the business layer |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-Một hệ thống thương mại có các yêu cầu:
+An e-commerce system has these requirements:
 
-1. Mỗi sản phẩm có tối đa 15 nhãn `tags`, không cần thứ tự.
-2. Mỗi khách chọn bật/tắt đúng ba kênh `email`, `sms`, `push`.
-3. Một đơn hàng chứa vài mục ghi chú hiển thị theo thứ tự, các ghi chú có thể trùng.
-4. Mỗi khách có thể tạo hàng triệu lượt xem sản phẩm; API cần 50 lượt gần nhất và xem trang tiếp.
-5. Nhóm sản phẩm muốn tìm tất cả sản phẩm mang tag `sale` mà không biết trước product ID.
+1. Each product has at most 15 `tags`, with no ordering needed.
+2. Each customer toggles exactly three channels: `email`, `sms`, `push`.
+3. An order holds a few display notes in order, and notes may repeat.
+4. Each customer can generate millions of product views; the API needs the 50 most recent views and pagination to the next page.
+5. The product team wants to find all products tagged `sale` without knowing product IDs upfront.
 
-**Hãy chọn kiểu dữ liệu và giải thích đường truy vấn:**
+**Choose data types and explain the query path:**
 
-| Yêu cầu | Hướng giải tham khảo |
+| Requirement | Reference Solution |
 |---|---|
-| 1 | `set<text>` trong bảng sản phẩm, giới hạn tối đa 15 giá trị |
-| 2 | `map<text, boolean>` trong bảng preferences của khách; chuẩn hóa key |
-| 3 | `list<text>` nếu thật sự ít và có ranh giới kích thước; xem xét retry nếu append |
-| 4 | **Bảng riêng** `views_by_customer_day`, mỗi lượt xem là một hàng với clustering theo thời gian và ID |
-| 5 | Bảng truy cập `products_by_tag` hoặc index tương thích với phiên bản Cassandra và yêu cầu tải |
+| 1 | `set<text>` in the product table, capped at 15 values |
+| 2 | `map<text, boolean>` in the customer preferences table; normalize keys |
+| 3 | `list<text>` if genuinely small and size-bounded; account for retry behavior on append |
+| 4 | **Separate table** `views_by_customer_day`, one row per view clustered by time and ID |
+| 5 | Access table `products_by_tag` or an index compatible with your Cassandra version and load profile |
 
-Ví dụ CQL để giải quyết (4):
+Example CQL solving (4):
 
 ~~~sql
 CREATE TABLE views_by_customer_day (
@@ -641,37 +641,37 @@ WHERE customer_id = ?
 LIMIT 50;
 ~~~
 
-Hãy giải thích vì sao thêm `List<View>` vào entity khách hàng không đáp ứng tốt việc paging và lọc thời gian. Nếu một khách có lưu lượng quá lớn trong một ngày, hãy đề xuất cách chia bucket nhỏ hơn và nêu chi phí tăng số partition cần truy vấn.
+Explain why adding `List<View>` to the customer entity fails to support pagination and time-range filtering cleanly. If a single customer generates excessive daily traffic, propose a smaller bucket strategy and note the trade-off of querying more partitions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. CQL `set` khác `list` về phần tử trùng và thứ tự ra sao?
-2. Thao tác `UPDATE ... SET list = list + [...] ` có an toàn để retry mù sau timeout không? Vì sao?
-3. `frozen<map<text, boolean>>` có cho phép `SET settings['sms'] = true` không?
-4. `repository.save(entity)` có tự bảo đảm tránh ghi đè khi hai request cùng sửa collection không?
-5. `CassandraPageRequest.first(20)` có giới hạn 20 phần tử của một `map` trong một hàng không?
-6. Vì sao muốn tìm tất cả user có tag `vip` không thể mặc định truy vấn tối ưu bằng bảng `customer_preferences_by_id`?
-7. TTL một phần tử non-frozen map có làm toàn bộ map hết hạn cùng lúc không?
+1. How does CQL `set` differ from `list` regarding duplicates and ordering?
+2. Is `UPDATE ... SET list = list + [...]` safe to retry blindly after a timeout? Why or why not?
+3. Does `frozen<map<text, boolean>>` allow `SET settings['sms'] = true`?
+4. Does `repository.save(entity)` automatically prevent lost updates when two requests modify a collection concurrently?
+5. Does `CassandraPageRequest.first(20)` limit a `map` column in one row to 20 entries?
+6. Why can't you assume `customer_preferences_by_id` efficiently serves "find all users with tag `vip`"?
+7. Does setting a TTL on one non-frozen map entry expire the entire map at once?
 
-**Đáp án ngắn:** (1) `set` độc nhất, không có thứ tự thêm; `list` có thứ tự vị trí và cho phép trùng; (2) không, append có thể lặp; (3) không, phải thay cả frozen map; (4) không, cần kiểm soát concurrency; (5) không, paging các hàng; (6) bảng phân vùng theo `customer_id`, chưa có đường đọc theo tag; (7) không, TTL áp dụng cho phần tử được cập nhật.
+**Short Answers:** (1) `set` is unique and ignores insertion order, whereas `list` is positionally ordered and allows duplicates; (2) no, appends can duplicate entries; (3) no, you must replace the entire frozen map; (4) no, concurrency control is still required; (5) no, it paginates rows; (6) the table is partitioned by `customer_id` and has no tag-based read path; (7) no, the TTL applies only to the updated entry.
 
-## 14. Checklist chọn collection
+## 14. Collection Selection Checklist
 
-- [ ] Dữ liệu gồm vài phần tử có giới hạn rõ ràng, không tăng vô hạn.
-- [ ] Đã quyết định có cần thứ tự vị trí, phần tử trùng hay ánh xạ key/value.
-- [ ] Chỉ dùng `list` nếu cần thứ tự/lặp; cân nhắc retry và read-before-write.
-- [ ] Dùng `set` khi cần giá trị duy nhất; không kỳ vọng thứ tự thêm.
-- [ ] Dùng `map` khi số khóa nhỏ, được chuẩn hóa và đã biết cách cập nhật.
-- [ ] Đã phân biệt `frozen` và non-frozen trong CQL lẫn entity mapping.
-- [ ] Java generic types và CQL column types khớp nhau; xử lý dữ liệu thiếu hoặc rỗng rõ ràng.
-- [ ] Không dùng collection cho lịch sử lớn cần tìm, sort, TTL riêng hoặc paging từng item.
-- [ ] Truy vấn đọc luôn có đường theo partition key; kiểm tra nhu cầu tìm theo phần tử collection.
-- [ ] Đã xác định idempotency, concurrency, TTL/tombstone và consistency mong muốn.
-- [ ] Có benchmark trên dữ liệu đại diện với p95/p99, bộ nhớ và kích thước collection.
+- [ ] The dataset has a small, well-defined upper bound and does not grow without limit.
+- [ ] You have decided whether positional order, duplicates, or key/value mapping is required.
+- [ ] `list` is chosen only when order/duplicates are needed, with retry and read-before-write risks assessed.
+- [ ] `set` is chosen for unique values without relying on insertion order.
+- [ ] `map` is chosen when keys are few, normalized, and update patterns are clear.
+- [ ] `frozen` vs non-frozen is aligned across both CQL schema and entity mapping.
+- [ ] Java generic types match CQL column types; absent or empty values are handled explicitly.
+- [ ] Collections are not used for large histories needing search, sorting, per-item TTL, or per-item paging.
+- [ ] Read queries always follow a partition key path; collection-element lookups are evaluated separately.
+- [ ] Idempotency, concurrency, TTL/tombstones, and desired consistency levels are defined.
+- [ ] Benchmarked on representative data for p95/p99 latency, memory, and collection sizes.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Data Types và Collections](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html).
+- [Apache Cassandra — CQL Data Types and Collections](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/types.html).
 - [Apache Cassandra — Creating Collections](https://cassandra.apache.org/doc/latest/cassandra/developing/cql/collections/collection-create.html).
 - [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html).
 - [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html).

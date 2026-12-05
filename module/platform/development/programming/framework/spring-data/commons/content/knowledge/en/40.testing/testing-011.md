@@ -1,55 +1,55 @@
-# Kiểm thử converter, callback, auditing và sự kiện
+# Testing Converters, Callbacks, Auditing, and Events
 
-## 1. Xác định hành vi cần chứng minh
+## 1. Identify the Behavior to Prove
 
-Trong chương **Kiểm thử** của **SPRING_DATA_COMMONS**, converter, callback, auditing và sự kiện đều có thể tham gia đường đi của dữ liệu qua repository. Tuy nhiên, chúng không phải một cơ chế duy nhất và không có cùng thời điểm thực thi.
+In the **Testing** chapter of **SPRING_DATA_COMMONS**, converters, callbacks, auditing, and events can all participate in the data path through a repository. However, they are not a single mechanism and do not execute at the same time.
 
-Một test chỉ gọi repository mock không chứng minh những cơ chế này đã được kích hoạt. Cần xác định từng hợp đồng rồi kiểm tra ở đúng tầng:
+A test calling only a mock repository does not prove any of these mechanisms were triggered. Identify each contract and verify it at the appropriate layer:
 
-| Cơ chế | Câu hỏi kiểm thử chính |
+| Mechanism | Primary test question |
 | --- | --- |
-| Converter | Giá trị domain được đổi sang biểu diễn lưu trữ và đọc ngược đúng không? |
-| Entity callback | Callback có được đăng ký, được gọi ở thao tác phù hợp và tạo ra kết quả mong muốn không? |
-| Auditing | Người thao tác và thời điểm có được điền đúng trong lần tạo và cập nhật không? |
-| Domain event | Sự kiện có được đăng ký và phát qua đường gọi repository được hỗ trợ không? |
-| Transactional event listener | Listener có chạy ở đúng giai đoạn transaction và đúng điều kiện không? |
+| Converter | Is the domain value converted to its stored representation and read back accurately? |
+| Entity callback | Is the callback registered, invoked on the right operation, and producing the expected outcome? |
+| Auditing | Are actor and timestamp populated accurately on creation and update? |
+| Domain event | Is the event registered and published through a supported repository call path? |
+| Transactional event listener | Does the listener run at the right transaction phase and under the right condition? |
 
-Abstraction chung của Commons giúp biểu đạt nhiều hợp đồng này, nhưng khả năng hỗ trợ và tích hợp cụ thể thuộc từng module. Không mang callback MongoDB áp dụng trực tiếp cho JPA, hoặc mặc định mọi store có transaction giống nhau.
+Commons abstractions express many of these contracts, yet concrete support and integration belong to each module. Do not apply a MongoDB callback directly to JPA, or assume every store shares the same transaction semantics.
 
-## 2. Dùng cả kiểm thử đơn vị và kiểm thử tích hợp
+## 2. Use Both Unit Tests and Integration Tests
 
-Hai tầng test trả lời các câu hỏi khác nhau:
+The two test layers answer different questions:
 
 ~~~text
 Unit test:
-Đầu vào → Hàm converter hoặc logic callback → Kết quả
+Input → Converter function or callback logic → Output
 
 Integration test:
-Repository thật → Hạ tầng module → Callback/auditing/conversion
-                → Store thật → Đọc lại dữ liệu và quan sát sự kiện
+Real repository → Module infrastructure → Callback/auditing/conversion
+                → Real store → Read back data and observe events
 ~~~
 
-Unit test giúp kiểm tra thuật toán chuyển đổi và các nhánh đầu vào nhanh, rõ ràng. Integration test xác minh wiring, metadata, thứ tự có ý nghĩa và biểu diễn lưu trữ thực tế.
+Unit tests verify conversion algorithms and input branches cleanly and quickly. Integration tests verify wiring, metadata, meaningful ordering, and actual stored representation.
 
-Ví dụ, converter chuyển CustomerCode thành String có thể vượt qua mọi unit test nhưng chưa được đăng ký vào mapping của store. Ngược lại, converter được đăng ký nhưng logic chuẩn hóa sai thì integration test cũng chưa chắc phát hiện nếu fixture chỉ có giá trị đã chuẩn.
+For example, a converter turning `CustomerCode` into `String` might pass every unit test yet never be registered in the store mapping. Conversely, a registered converter with buggy normalization might slip past an integration test if the fixture only contains already-normalized values.
 
-Bộ test cần có cả dữ liệu phân biệt lỗi và đường thực thi thật.
+Your test suite needs both bug-exposing data and real execution paths.
 
-## 3. Mô hình xuyên suốt
+## 3. Running Example Model
 
-Giả sử ứng dụng quản lý hồ sơ khách hàng với các yêu cầu:
+Suppose an application manages customer profiles with these requirements:
 
-- CustomerCode được chuẩn hóa theo quy tắc nghiệp vụ.
-- Biểu diễn lưu trữ của code là một chuỗi.
-- searchName được tính từ displayName trước khi chuyển thành dữ liệu lưu.
-- Thông tin tạo/cập nhật được điền bởi auditing.
-- Khi đổi tên, aggregate đăng ký ProfileRenamed.
+- `CustomerCode` is normalized according to business rules.
+- The stored representation of the code is a string.
+- `searchName` is computed from `displayName` before converting to stored data.
+- Creation/update metadata is populated by auditing.
+- On rename, the aggregate registers `ProfileRenamed`.
 
-Các đoạn minh họa dùng Java 17. Phần tích hợp chọn **Spring Data MongoDB** để có một ngữ cảnh cụ thể cho conversion và entity callback. Đây là ví dụ của module store, không phải API lưu trữ phổ quát của Spring Data Commons.
+The illustrative snippets use Java 17. The integration portion chooses **Spring Data MongoDB** to provide a concrete context for conversion and entity callbacks. This is a store-module example, not a universal persistence API of Spring Data Commons.
 
-Phần sự kiện dùng abstraction aggregate của Commons; phần transaction phải được cấu hình theo store riêng.
+The events portion uses Commons aggregate abstractions; transactions must be configured per store.
 
-### Value object và sự kiện
+### Value Object and Event
 
 ~~~java
 import java.util.Locale;
@@ -61,24 +61,24 @@ public record CustomerCode(String value) {
         Objects.requireNonNull(value, "value");
         value = value.strip().toUpperCase(Locale.ROOT);
         if (value.isEmpty()) {
-            throw new IllegalArgumentException("CustomerCode không được rỗng");
+            throw new IllegalArgumentException("CustomerCode must not be empty");
         }
     }
 }
 ~~~
 
-Quy tắc viết hoa là quy tắc của mã khách hàng trong ví dụ. Không tự áp dụng nó cho mọi loại định danh hoặc dữ liệu chuỗi.
+The uppercase rule belongs to the customer code in this example. Do not apply it blindly to every identifier or string field.
 
 ~~~java
 public record ProfileRenamed(String profileId, String displayName) {
 }
 ~~~
 
-Sự kiện nên chứa dữ liệu cần thiết theo hợp đồng. Tránh để consumer buộc phải đọc một đối tượng mutable có thể tiếp tục thay đổi sau khi sự kiện được đăng ký.
+Events should carry the data required by contract. Avoid forcing consumers to read a mutable object that might keep changing after the event is registered.
 
-## 4. Kiểm thử converter theo hai chiều
+## 4. Test Converters in Both Directions
 
-Converter ghi và đọc có vai trò khác nhau. Trong Spring Data, annotation về chiều conversion có thể giúp module phân biệt ý định khi đăng ký converter.
+Write and read converters have distinct roles. In Spring Data, directional conversion annotations help the module distinguish intent when registering converters.
 
 ~~~java
 import org.springframework.core.convert.converter.Converter;
@@ -108,9 +108,9 @@ public class CustomerCodeReadConverter
 }
 ~~~
 
-Hai converter phải được đăng ký qua cơ chế custom conversions của module. Việc class có annotation không tự chứng minh mọi cấu hình ứng dụng đã thu thập và đăng ký nó.
+Both converters must be registered through the module's custom-conversions mechanism. Having annotations on the classes does not by itself prove the application configuration collected and registered them.
 
-### Unit test cho hợp đồng chuyển đổi
+### Unit Tests for the Conversion Contract
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -158,19 +158,19 @@ class CustomerCodeConverterTest {
 }
 ~~~
 
-Round trip ở đây bảo toàn giá trị chuẩn hóa, không bảo toàn khoảng trắng hoặc chữ thường của đầu vào ban đầu.
+The round trip here preserves the normalized value, not the original whitespace or lowercase letters of the initial input.
 
-Đối với null, cần kiểm tra hợp đồng của conversion service và mapping đang dùng. Unit test gọi trực tiếp convert(null) không nhất thiết mô phỏng đúng việc framework có gọi converter với null hay bỏ qua nó.
+For `null`, verify the contract of the conversion service and mapping in use. A unit test calling `convert(null)` directly does not necessarily simulate whether the framework invokes the converter with `null` or skips it.
 
-### Round trip chưa đủ để chứng minh định dạng lưu trữ
+### A Round Trip Alone Does Not Prove Storage Format
 
-Nếu cả hai converter cùng dùng sai một định dạng nhưng vẫn đối xứng, test đọc-ghi có thể xanh. Vì vậy, ngoài round trip, cần có assertion độc lập về biểu diễn mong muốn, chẳng hạn chuỗi C-001.
+If both converters share the same wrong format yet remain symmetric, a read-write test can still pass. Therefore, in addition to a round trip, include an independent assertion on the expected stored representation, such as the string `C-001`.
 
-Với thời gian, số thập phân hoặc dữ liệu nhị phân, hãy kiểm tra độ chính xác và các giá trị biên có ý nghĩa. Không chọn fixture vô tình tránh mọi trường hợp mất thông tin.
+For timestamps, decimals, or binary data, test precision and meaningful boundary values. Do not pick fixtures that accidentally avoid all information-loss cases.
 
-## 5. Chuẩn bị aggregate và callback của module
+## 5. Prepare the Aggregate and Module Callback
 
-Một phần domain dùng cho ví dụ MongoDB:
+Domain portion used for the MongoDB example:
 
 ~~~java
 import java.time.Instant;
@@ -247,11 +247,11 @@ public class CustomerProfile
 }
 ~~~
 
-Getter được dùng để viết assertion; entity cần đáp ứng quy tắc mapping của cấu hình thật. Version dạng Long còn tham gia cơ chế nhận diện đối tượng mới và optimistic locking của module.
+Getters support assertions; the entity must satisfy the mapping rules of the real configuration. A `Long` version field also participates in new-entity detection and the module's optimistic locking mechanism.
 
-Với ID được cấp trước, cần hiểu cách isNew được xác định. Không suy ra “ID khác null thì luôn là cập nhật” hoặc “save đầu tiên chắc chắn được coi là tạo mới” cho mọi mô hình.
+With pre-assigned IDs, understand how `isNew` is determined. Do not assume “non-null ID always means update” or “the first save is definitely treated as create” across all models.
 
-Callback MongoDB:
+MongoDB callback:
 
 ~~~java
 import org.springframework.data.mongodb.core.mapping.event.BeforeConvertCallback;
@@ -269,21 +269,21 @@ public class SearchNameCallback
 }
 ~~~
 
-Callback cần được đăng ký theo cơ chế của module, chẳng hạn là bean được cấu hình phù hợp. Việc new callback và gọi trực tiếp chỉ kiểm tra logic bên trong, không kiểm tra việc repository thực sự sử dụng callback.
+The callback must be registered via the module's mechanism, such as an appropriately configured bean. Instantiating the callback with `new` and calling it directly only tests internal logic, not whether the repository actually invokes the callback.
 
-Ví dụ chọn callback trả lại cùng đối tượng. Nếu callback tạo đối tượng mới, caller và test phải dùng kết quả lưu mà repository trả về, thay vì chỉ kiểm tra tham chiếu đầu vào.
+The example callback returns the same object. If a callback creates a new object, callers and tests must use the saved result returned by the repository instead of inspecting only the input reference.
 
-## 6. Kiểm thử callback: logic, kích hoạt và dữ liệu được ghi
+## 6. Testing Callbacks: Logic, Invocation, and Persisted Data
 
-Nên phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. refreshSearchName có tính đúng không?
-2. SearchNameCallback có được gọi trên đường lưu đang kiểm tra không?
-3. Giá trị tính được có thực sự đi vào biểu diễn lưu trữ không?
+1. Does `refreshSearchName` compute accurately?
+2. Is `SearchNameCallback` invoked on the save path under test?
+3. Does the computed value actually make it into the stored representation?
 
-Unit test có thể trả lời câu đầu và một phần câu thứ hai khi gọi callback trực tiếp. Câu hỏi về wiring và persistence cần integration test.
+Unit tests can answer the first question and part of the second when invoking the callback directly. Questions about wiring and persistence require integration tests.
 
-Giả sử repository thật là:
+Assuming the real repository is:
 
 ~~~java
 import org.springframework.data.repository.CrudRepository;
@@ -293,7 +293,7 @@ public interface CustomerProfileRepository
 }
 ~~~
 
-Một phương thức test tích hợp có thể quan sát cả domain sau khi đọc lại và BSON:
+An integration test method can observe both the reloaded domain object and raw BSON:
 
 ~~~java
 @Test
@@ -326,34 +326,34 @@ void savesConvertedCodeAndComputedSearchName() {
 }
 ~~~
 
-Đoạn test giả định fixture được cô lập, custom conversions cùng callback đã được đăng ký, và repository/MongoTemplate cùng trỏ đến database thử nghiệm.
+This snippet assumes an isolated fixture, registered custom conversions and callback, and repository/`MongoTemplate` both pointing to the test database.
 
-Đọc BSON trực tiếp giúp phát hiện tình huống mapping mặc định lưu CustomerCode thành document lồng thay vì chuỗi, dù đối tượng đọc lại có vẻ vẫn đúng.
+Reading raw BSON directly catches situations where default mapping stores `CustomerCode` as a nested document instead of a string, even though the reloaded object looks right.
 
-Cần chọn ID và cách mapping phù hợp. ID profile-001 trong ví dụ không được dùng để suy ra quy tắc chuyển đổi mọi String ID sang kiểu lưu trữ của MongoDB.
+Choose IDs and mappings appropriately. The `profile-001` ID in the example must not be used to infer rules about how every `String` ID converts to a MongoDB storage type.
 
-### Thứ tự callback
+### Callback Ordering
 
-Nếu hai callback phụ thuộc nhau, hãy xác định thứ tự bằng cơ chế ordering được module hỗ trợ rồi kiểm tra kết quả có thể quan sát.
+If two callbacks depend on each other, declare order using the ordering mechanism supported by the module and assert the observable result.
 
-Không dựa vào thứ tự khai báo bean hoặc tên class. Cũng không tự dựng một thứ tự chung như “mọi callback luôn chạy trước mọi event” cho tất cả store.
+Do not rely on bean declaration order or class names. Nor should you invent a universal rule such as “all callbacks always run before all events” across all stores.
 
-Có thể dùng một trace trong test để ghi lại các checkpoint cần kiểm tra. Chỉ assertion những quan hệ thứ tự thuộc hợp đồng, tránh khóa test vào toàn bộ chi tiết nội bộ không cần thiết.
+You can use a trace in tests to record checkpoints to verify. Only assert ordering relationships that belong to the contract, avoiding coupling tests to unnecessary internal details.
 
-Trong ví dụ, searchName không phụ thuộc thời điểm auditing chạy, nên không cần ép thứ tự giữa callback đó và auditing.
+In the example, `searchName` does not depend on when auditing runs, so there is no need to force an order between that callback and auditing.
 
-## 7. Auditing cần nguồn thời gian và người thao tác có thể điều khiển
+## 7. Auditing Needs Controllable Time and Actor Sources
 
-Auditing thường điền các thuộc tính như CreatedBy, CreatedDate, LastModifiedBy và LastModifiedDate. Để test ổn định, không nên phụ thuộc trực tiếp vào thời gian thực hoặc danh tính ngẫu nhiên của môi trường chạy.
+Auditing typically populates properties such as `CreatedBy`, `CreatedDate`, `LastModifiedBy`, and `LastModifiedDate`. For deterministic tests, avoid depending directly on real wall-clock time or random identities from the execution environment.
 
-Dùng hai mốc cố định:
+Use two fixed timestamps:
 
 ~~~text
 T0 = 2030-01-01T08:00:00Z, actor = alice
 T1 = 2030-01-01T09:00:00Z, actor = bob
 ~~~
 
-Fixture hỗ trợ cấu hình nguồn thời gian và auditor:
+Fixture backing the time and auditor providers:
 
 ~~~java
 import java.time.Instant;
@@ -378,7 +378,7 @@ public class AuditScenario {
 }
 ~~~
 
-Cấu hình minh họa dành cho test MongoDB imperative:
+Illustrative configuration for imperative MongoDB tests:
 
 ~~~java
 import java.util.Optional;
@@ -412,15 +412,15 @@ public class AuditingTestConfiguration {
 }
 ~~~
 
-Test cần nạp cấu hình này vào context đang dùng. Nếu test slice không tự quét mọi bean ứng dụng, phải import hoặc cấu hình tường minh.
+Tests must load this configuration into the active context. If a test slice does not automatically scan all application beans, import or configure it explicitly.
 
-AuditScenario là fixture mutable. Cần reset giữa các test và không để các test chạy song song cùng sửa một instance. Nếu suite cần chạy song song, dùng cơ chế cô lập phù hợp.
+`AuditScenario` is a mutable fixture. Reset it between tests and do not allow parallel tests to mutate the same instance concurrently. If the suite needs to run in parallel, use an appropriate isolation mechanism.
 
-Mốc thời gian nên tương thích độ chính xác store hỗ trợ. Không assertion nanosecond nguyên vẹn nếu đường lưu thực tế chỉ giữ millisecond.
+Timestamps should match the precision supported by the store. Do not assert full nanosecond equality if the actual storage path only preserves milliseconds.
 
-## 8. Kiểm thử auditing trên lần tạo và cập nhật
+## 8. Testing Auditing on Creation and Update
 
-Với modifyOnCreate được đặt rõ là true, test mong đợi cả thông tin tạo và sửa được điền trong lần tạo.
+With `modifyOnCreate` explicitly set to `true`, the test expects both creation and modification metadata to be populated on initial creation.
 
 ~~~java
 @Test
@@ -461,54 +461,54 @@ void keepsCreationMetadataAndChangesModificationMetadata() {
 }
 ~~~
 
-Test chứng minh chính sách của cấu hình này, không khẳng định mọi cấu hình auditing phải điền modified metadata ngay khi tạo.
+This test proves the policy of this configuration, not that every auditing setup must populate modified metadata on creation.
 
-Cần đọc và lưu đúng version hiện tại khi module dùng optimistic locking. Không tạo một đối tượng mới cùng ID nhưng bỏ version rồi coi đó là cách cập nhật tương đương.
+Read and save with the current version when the module uses optimistic locking. Do not construct a new object with the same ID while dropping the version and treat that as an equivalent update.
 
-### Các trường hợp auditing cần bổ sung
+### Additional Auditing Cases to Cover
 
-| Trường hợp | Hợp đồng cần xác định |
+| Case | Contract to establish |
 | --- | --- |
-| Không có auditor hiện tại | Giữ trống, giữ giá trị cũ hay ứng dụng phải từ chối thao tác? |
-| Đối tượng được nhận diện là mới | Created metadata có được điền theo chính sách? |
-| Đối tượng được nhận diện là đã tồn tại | Created metadata có được giữ nguyên? |
-| Dữ liệu cũ chưa có audit field | Chính sách bổ sung hoặc tương thích là gì? |
-| Ghi bằng bulk/native update | Đường ghi đó có đi qua auditing không? |
-| Reactive repository | Auditor và thời gian có được lấy trong ngữ cảnh reactive phù hợp không? |
+| No current auditor | Leave blank, retain old value, or must the application reject the operation? |
+| Object recognized as new | Is creation metadata populated per policy? |
+| Object recognized as existing | Is creation metadata preserved? |
+| Legacy data lacking audit fields | What is the backfill or compatibility policy? |
+| Writes via bulk/native updates | Does that write path pass through auditing? |
+| Reactive repository | Are auditor and timestamp resolved in the right reactive context? |
 
-AuditorAware trả Optional.empty không tự tương đương một lỗi xác thực. Nếu nghiệp vụ bắt buộc có danh tính, cần quy tắc riêng và test quy tắc đó.
+`AuditorAware` returning `Optional.empty()` is not automatically an authentication error. If business logic requires an actor identity, enforce a dedicated rule and test that rule.
 
-## 9. Phân biệt domain event với lifecycle event và callback
+## 9. Distinguish Domain Events from Lifecycle Events and Callbacks
 
-Ba cơ chế có thể cùng xuất hiện nhưng không cùng ý nghĩa:
+Three mechanisms can appear together without sharing the same meaning:
 
-| Cơ chế | Nguồn gốc | Ví dụ |
+| Mechanism | Origin | Example |
 | --- | --- | --- |
-| Domain event | Aggregate đăng ký sự kiện nghiệp vụ | ProfileRenamed |
-| Store lifecycle event | Hạ tầng module thông báo mốc xử lý dữ liệu | Sự kiện trước hoặc sau một thao tác mapping/lưu của module |
-| Entity callback | Hạ tầng gọi extension point cho entity | BeforeConvertCallback của MongoDB |
+| Domain event | Aggregate registers a business event | `ProfileRenamed` |
+| Store lifecycle event | Module infrastructure announces a data-processing milestone | Events before or after a module mapping/save operation |
+| Entity callback | Infrastructure invokes an entity extension point | MongoDB's `BeforeConvertCallback` |
 
-Một store lifecycle event không tự là sự kiện nghiệp vụ. Một callback chạy trước ghi không chứng minh transaction đã commit. Domain event được phát cũng không tự chứng minh consumer đã nhận thông điệp bền vững ngoài tiến trình.
+A store lifecycle event is not automatically a business event. A pre-write callback does not prove a transaction committed. Nor does a published domain event prove an out-of-process consumer durably received a message.
 
-Không nên đặt tất cả side effect vào bất kỳ hook nào có tên “after” rồi giả định chúng đều chạy sau commit.
+Do not place all side effects inside any hook named “after” and assume they all run post-commit.
 
-## 10. Kiểm thử domain event qua repository thật
+## 10. Testing Domain Events Through the Real Repository
 
-AbstractAggregateRoot hỗ trợ đăng ký domain event. Hạ tầng repository có thể phát các sự kiện này qua những thao tác được hỗ trợ, thường gặp là save.
+`AbstractAggregateRoot` supports registering domain events. Repository infrastructure can publish these events through supported operations, commonly `save`.
 
-Điều cần kiểm tra là đường đi:
+What needs testing is the path:
 
 ~~~text
-Đổi trạng thái aggregate
+Mutate aggregate state
   → registerEvent
-    → Gọi repository được hỗ trợ
-      → Phát sự kiện
-        → Listener quan sát
+    → Call supported repository method
+      → Publish event
+        → Listener observes
 ~~~
 
-Gọi rename không tự đồng nghĩa sự kiện đã được publish. Gọi native update cũng không tự tương đương lưu aggregate qua repository.
+Calling `rename` does not mean the event has been published. Issuing a native update is also not equivalent to saving the aggregate through the repository.
 
-Một probe đồng bộ dành cho test:
+A synchronous probe for tests:
 
 ~~~java
 import java.util.List;
@@ -535,7 +535,7 @@ public class ProfileEventProbe {
 }
 ~~~
 
-Probe cần là bean trong context thử nghiệm. Với cấu hình event đồng bộ đang được kiểm tra, có thể quan sát ngay sau lời gọi repository:
+The probe must be a bean in the test context. With the synchronous event setup under test, you can observe immediately after the repository call:
 
 ~~~java
 @Test
@@ -565,19 +565,19 @@ void publishesRenameEventAndDoesNotRepublishClearedEvents() {
 }
 ~~~
 
-Test thứ hai trong chuỗi lưu kiểm tra việc không phát lại danh sách sự kiện đã được xử lý trong luồng được cấu hình. Nó không chứng minh hệ thống có bảo đảm exactly-once qua crash, retry hoặc nhiều tiến trình.
+The second save in the chain verifies that already-processed events are not republished in the configured flow. It does not prove the system has exactly-once guarantees across crashes, retries, or multiple processes.
 
-Cần giữ nguyên ngữ cảnh giả định: listener đồng bộ, không có thao tác khác tạo thêm sự kiện, và đối tượng trả về từ save được dùng cho lần lưu tiếp theo.
+Preserve the assumed context: synchronous listener, no other operation registering extra events, and the object returned from `save` is used for the subsequent save.
 
-Nếu cần kiểm tra một thao tác delete, hãy xem module và repository interceptor có aggregate để lấy event hay không. Không coi deleteById tự động tải entity và phát domain event của entity đó.
+When testing a delete operation, check whether the module and repository interceptor receive the aggregate to collect events. Do not assume `deleteById` automatically loads the entity and publishes its domain events.
 
-## 11. Sự kiện được publish không đồng nghĩa transaction đã commit
+## 11. Event Publication Does Not Mean Transaction Commit
 
-Một listener thường và một transactional listener có hợp đồng khác nhau.
+An ordinary listener and a transactional listener have different contracts.
 
-Với cấu hình đồng bộ, EventListener thường có thể chạy trong quá trình xử lý lời gọi, trước khi transaction ngoài commit. Nếu transaction sau đó rollback, listener có thể đã được gọi.
+With synchronous configuration, an ordinary `EventListener` can run during call processing before the outer transaction commits. If the transaction later rolls back, the listener may already have executed.
 
-Listener theo transaction:
+Transactional listener:
 
 ~~~java
 import org.springframework.transaction.event.TransactionPhase;
@@ -587,135 +587,135 @@ public class CommittedProfileListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void on(ProfileRenamed event) {
-        // Xử lý theo hợp đồng sau commit.
+        // Handle per post-commit contract.
     }
 }
 ~~~
 
-Để test AFTER_COMMIT có ý nghĩa, phải có transaction thật và phải đi đến commit thật.
+For an `AFTER_COMMIT` test to be meaningful, there must be a real transaction and it must actually reach commit.
 
-### Ma trận kiểm tra thời điểm
+### Timing Verification Matrix
 
-| Tình huống | EventListener đồng bộ | AFTER_COMMIT mặc định |
+| Scenario | Synchronous `EventListener` | Default `AFTER_COMMIT` |
 | --- | --- | --- |
-| Sự kiện được publish trong transaction rồi commit | Có thể đã chạy trước commit | Chạy sau commit |
-| Sự kiện được publish rồi transaction rollback | Có thể đã chạy trước rollback | Không chạy ở nhánh sau commit |
-| Publish không có transaction phù hợp | Vẫn có thể nhận sự kiện | Mặc định không chạy khi không có transaction |
-| Bật fallbackExecution | Không làm thay đổi bản chất listener thường | Có thêm hành vi ngoài transaction theo cấu hình |
+| Event published in transaction that commits | May run before commit | Runs after commit |
+| Event published and transaction rolls back | May run before rollback | Does not run on the post-commit branch |
+| Published without an active transaction | Can still receive the event | Does not run by default without a transaction |
+| `fallbackExecution` enabled | Does not alter ordinary listener semantics | Adds non-transactional execution per configuration |
 
-Không bật fallbackExecution chỉ để làm test xanh nếu production cần đúng điều kiện sau commit. Nó thay đổi hợp đồng listener.
+Do not enable `fallbackExecution` merely to make a test pass if production requires strict post-commit execution. That changes the listener contract.
 
-### Cấu hình transaction phụ thuộc store
+### Transaction Configuration Depends on the Store
 
-Với ví dụ MongoDB, không mặc định standalone server và một annotation bất kỳ đã tạo được transaction nhiều thao tác. Cần cấu hình transaction manager, topology và tài nguyên hỗ trợ phù hợp.
+In the MongoDB example, do not assume a standalone server and an arbitrary annotation create multi-operation transactions. Configure a compatible transaction manager, topology, and supporting resources.
 
-Nếu test framework tự rollback sau mỗi test, listener AFTER_COMMIT có thể không chạy. Cần chủ động thiết kế test commit/rollback rồi quan sát ở đúng thời điểm, thay vì kết luận listener chưa được đăng ký.
+If the test framework automatically rolls back after each test, an `AFTER_COMMIT` listener will not run. Intentionally design commit/rollback tests and observe at the right point rather than concluding the listener was never registered.
 
-Với listener bất đồng bộ, cần chờ điều kiện có thời hạn hoặc tín hiệu hoàn tất. Không dùng sleep cố định làm bằng chứng và không coi lời gọi repository trả về là consumer đã xử lý xong.
+For asynchronous listeners, await a bounded condition or completion signal. Never use a fixed sleep as proof, and do not treat a repository call returning as proof that the consumer finished processing.
 
-### Sau commit cũng không phải cơ chế giao thông điệp bền vững
+### Post-Commit Is Still Not Durable Messaging
 
-Lỗi listener sau commit không làm transaction gốc tự rollback. Nếu listener ghi dữ liệu, cần ranh giới giao dịch và chính sách lỗi phù hợp.
+An error in a post-commit listener does not automatically roll back the original transaction. If the listener writes data, define proper transaction boundaries and error policies.
 
-Crash sau khi database commit nhưng trước khi gửi thông điệp có thể làm mất tác vụ gửi nếu chỉ dựa vào listener trong bộ nhớ. Khi yêu cầu có độ tin cậy cao hơn, cần cơ chế như outbox cùng retry và tính idempotent của consumer.
+A crash after the database commits but before a message is sent can lose the dispatch if relying solely on in-memory listeners. When higher reliability is required, use mechanisms such as an outbox with retries and idempotent consumers.
 
-## 12. Kiểm thử đường ghi bỏ qua hạ tầng
+## 12. Testing Write Paths That Bypass Infrastructure
 
-Một hành vi đúng qua repository không chứng minh mọi đường ghi khác cũng chạy đủ callback, auditing và domain event.
+Correct behavior through the repository does not prove every other write path runs callbacks, auditing, and domain events.
 
-Cần phân loại đường ghi mà ứng dụng thực sự sử dụng:
+Classify the write paths the application actually uses:
 
 ~~~text
 Repository save
 Store template API
 Bulk update
-Native query hoặc raw driver
-Import dữ liệu
-Tác vụ di chuyển dữ liệu
+Native query or raw driver
+Data import
+Data migration job
 ~~~
 
-Một số API template có thể kích hoạt một phần lifecycle của module, nhưng không vì thế mà tự có domain-event interceptor của repository. Bulk hoặc raw operation cũng có thể bỏ qua bước mapping entity đang được test.
+Some template APIs may trigger part of a module's lifecycle without automatically invoking the repository's domain-event interceptor. Bulk or raw operations can also bypass entity mapping steps under test.
 
-Với mỗi đường quan trọng, hãy hỏi:
+For each important path, ask:
 
-1. Converter có tham gia cho giá trị đang ghi không?
-2. Callback nào được gọi và nhận dạng dữ liệu gì?
-3. Auditing có được áp dụng không?
-4. Có aggregate để thu thập domain event không?
-5. Transaction nào bao quanh thao tác và listener?
+1. Does the converter participate for the values being written?
+2. Which callbacks are invoked and on what data shape?
+3. Is auditing applied?
+4. Is there an aggregate to collect domain events?
+5. Which transaction wraps the operation and listeners?
 
-Không khẳng định một đường ghi chắc chắn bỏ qua hoặc chắc chắn kích hoạt mọi cơ chế chỉ dựa vào tên phương thức. Test bằng thao tác thực tế của module.
+Never claim a write path definitely skips or definitely triggers all mechanisms based solely on method name. Test using the module's real operations.
 
-## 13. Cô lập test và quan sát đúng kết quả
+## 13. Isolate Tests and Observe the Right Outcomes
 
-Một integration test cho các cơ chế này nên có:
+An integration test for these mechanisms should have:
 
-- Store và database/collection thử nghiệm được xác định rõ.
-- Repository, mapping context và custom conversions thật.
-- Callback cùng auditing configuration được nạp tường minh.
-- Nguồn thời gian, auditor và event probe được điều khiển.
-- Cách dọn dữ liệu và reset probe giữa các test.
-- Ranh giới transaction phù hợp với điều cần chứng minh.
+- A clearly identified test store and database/collection.
+- Real repository, mapping context, and custom conversions.
+- Explicitly loaded callbacks and auditing configuration.
+- Controlled time source, auditor, and event probe.
+- Data cleanup and probe reset between tests.
+- Transaction boundaries matching what needs to be proven.
 
-Không để test A đổi auditor sang bob rồi test B vô tình dùng lại bob. Không để event probe còn sự kiện của lần save fixture và quy chúng cho thao tác đang kiểm tra.
+Do not let test A switch the auditor to `bob` and have test B accidentally reuse `bob`. Do not leave fixture-save events inside the event probe and attribute them to the operation under test.
 
-Nên kiểm tra ba mức quan sát khi cần:
+Observe across three levels when needed:
 
 ~~~text
-Kết quả trả về từ thao tác
-Dữ liệu đọc lại qua repository
-Biểu diễn lưu trữ hoặc side effect thực tế
+Return value from the operation
+Data read back through the repository
+Actual stored representation or side effects
 ~~~
 
-Với JPA, persistence context có thể che việc đọc lại từ database; cần cách flush/clear phù hợp khi kiểm tra mapping. Với store khác, dùng cơ chế tương ứng, không sao chép EntityManager vào mọi test.
+With JPA, the persistence context can mask database reads; use appropriate flush/clear steps when testing mapping. With other stores, use their corresponding mechanisms instead of copying `EntityManager` into every test.
 
-Nếu converter hoặc callback xử lý mã hóa, serialization hay thời gian, fixture phải chứa giá trị đủ để phát hiện sai biểu diễn. Chỉ kiểm tra đối tượng không null thường quá yếu.
+If a converter or callback handles encoding, serialization, or timestamps, fixtures must include values capable of exposing format errors. Checking only that an object is non-null is usually too weak.
 
-## 14. Ma trận kiểm thử đề xuất
+## 14. Recommended Test Matrix
 
-| Nhóm | Ca kiểm thử trọng tâm | Bằng chứng |
+| Group | Core test case | Evidence |
 | --- | --- | --- |
-| Converter unit | Chuẩn hóa, giá trị không hợp lệ, round trip | Logic chuyển đổi đúng |
-| Converter integration | Đọc/ghi và kiểm tra raw representation | Đăng ký và mapping thật đúng |
-| Callback unit | Hàm biến đổi entity | Kết quả thuật toán đúng |
-| Callback integration | Lưu qua đường hỗ trợ rồi đọc lại | Callback thực sự tham gia persistence |
-| Auditing tạo mới | Actor alice, thời gian T0 | Created và modified theo chính sách |
-| Auditing cập nhật | Actor bob, thời gian T1 | Giữ created, đổi modified |
-| Auditing thiếu actor | Không có auditor | Chính sách đã chọn được thể hiện rõ |
-| Domain event | Đổi trạng thái rồi save | Đúng payload và số sự kiện trong luồng kiểm soát |
-| Event clearing | Save lại khi không có sự kiện mới | Không phát lại event cũ trong hợp đồng được hỗ trợ |
-| Transaction listener | Commit và rollback thật | Đúng giai đoạn và điều kiện thực thi |
-| Đường ghi thay thế | Bulk/native/template đang dùng | Biết chính xác cơ chế nào được kích hoạt |
+| Converter unit | Normalization, invalid input, round trip | Conversion logic is right |
+| Converter integration | Write/read and inspect raw representation | Real registration and mapping work |
+| Callback unit | Entity transformation method | Algorithm output is right |
+| Callback integration | Save via supported path and read back | Callback genuinely participates in persistence |
+| Auditing create | Actor `alice`, time `T0` | Created and modified follow policy |
+| Auditing update | Actor `bob`, time `T1` | Created preserved, modified updated |
+| Auditing missing actor | No auditor present | Chosen policy is clearly demonstrated |
+| Domain event | Mutate state then save | Right payload and event count in controlled flow |
+| Event clearing | Save again with no new events | Old events are not republished under supported contract |
+| Transaction listener | Real commit and rollback | Right phase and execution condition |
+| Alternate write paths | Active bulk/native/template paths | Know precisely which mechanisms fire |
 
-Không cần kiểm tra mọi chi tiết nội bộ bằng spy. Assertion vào kết quả lưu trữ, metadata và sự kiện có ý nghĩa thường bền hơn assertion vào số lần gọi một hàm nội bộ.
+You do not need to verify every internal detail with spies. Assertions on persisted data, metadata, and meaningful events are usually more resilient than asserting call counts on internal helpers.
 
-Chỉ assertion số lần gọi khi đó là một phần hợp đồng được kiểm soát. Retry, nhiều thao tác lưu hoặc cấu hình async có thể làm kỳ vọng “luôn đúng một lần” không còn hợp lệ.
+Only assert call counts when they are part of a controlled contract. Retries, multiple saves, or async setups can invalidate “always exactly once” expectations.
 
-## 15. Chẩn đoán test thất bại
+## 15. Diagnosing Test Failures
 
-| Biểu hiện | Điểm cần kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Unit converter xanh nhưng raw field sai kiểu | Converter chưa được đăng ký hoặc không được chọn ở đường mapping đó |
-| Callback gọi trực tiếp đúng nhưng dữ liệu lưu sai | Bean chưa được nạp, thao tác ghi khác đường kiểm tra hoặc mapping dùng giá trị khác |
-| Created metadata đổi khi cập nhật | Nhận diện isNew sai, đối tượng mất version hoặc chính sách auditing khác kỳ vọng |
-| Thời gian lệch nhỏ giữa các lần chạy | Dùng đồng hồ thực hoặc precision store không tương thích assertion |
-| Auditor rỗng | Sai bean, thiếu ngữ cảnh danh tính hoặc fixture chưa được reset |
-| Probe nhận sự kiện của fixture | Chưa reset probe trước thao tác cần đo |
-| Event phát nhiều lần | Aggregate còn event, thao tác đăng ký lặp, retry hoặc nhiều đường publish |
-| AFTER_COMMIT không chạy | Không có transaction, chỉ rollback hoặc listener/configuration chưa được nạp |
-| Test xanh nhưng production mất thông điệp | Nhầm application event trong bộ nhớ với giao thông điệp bền vững |
+| Unit converter passes, raw field has wrong type | Converter not registered or not selected on that mapping path |
+| Direct callback call works, saved data is wrong | Bean not loaded, write took a different path, or mapping uses a different value |
+| Created metadata changes on update | Wrong `isNew` detection, entity lost version, or auditing policy differs from expectations |
+| Slight time drift between runs | Using real clock or store precision incompatible with assertion |
+| Empty auditor | Wrong bean, missing identity context, or unreset fixture |
+| Probe receives fixture events | Probe not reset before the measured operation |
+| Events published multiple times | Aggregate retained events, duplicate registration, retries, or multiple publish paths |
+| `AFTER_COMMIT` does not run | No transaction, rollback only, or listener/configuration not loaded |
+| Test passes yet production drops messages | Confusing in-memory application events with durable messaging |
 
-Nên xác định lớp thất bại trước khi sửa test: logic thuần Java, wiring, mapping, lifecycle, transaction hay cơ chế giao sự kiện.
+Identify the failing layer before editing a test: pure Java logic, wiring, mapping, lifecycle, transaction, or event delivery.
 
-## 16. Bài tập áp dụng
+## 16. Practice Exercises
 
-1. Viết converter cho CustomerCode và kiểm tra cả biểu diễn lưu lẫn round trip.
-2. Lưu CustomerProfile qua repository thật, đọc raw field để chứng minh code là chuỗi.
-3. Kiểm tra searchName được cập nhật sau khi đổi displayName và lưu lại.
-4. Dùng actor/thời gian cố định để kiểm tra lần tạo và lần cập nhật.
-5. Mô phỏng thiếu auditor và diễn đạt chính sách nghiệp vụ rõ ràng.
-6. Đăng ký ProfileRenamed, lưu aggregate rồi kiểm tra payload và việc không phát lại event cũ.
-7. Nếu môi trường có transaction thật, kiểm tra listener AFTER_COMMIT ở cả commit và rollback.
-8. Thực hiện một đường ghi thay thế đang dùng trong ứng dụng và xác định những hook nào thực sự chạy.
+1. Write converters for `CustomerCode` and test both the stored representation and round trip.
+2. Save `CustomerProfile` via the real repository and read the raw field to prove `code` is stored as a string.
+3. Verify `searchName` updates after changing `displayName` and saving again.
+4. Use a fixed actor and timestamp to test creation and update auditing.
+5. Simulate a missing auditor and express the business policy explicitly.
+6. Register `ProfileRenamed`, save the aggregate, and verify both payload and non-republication of old events.
+7. If your environment supports real transactions, test an `AFTER_COMMIT` listener on both commit and rollback.
+8. Exercise an alternate write path used in your application and identify which hooks actually run.
 
-Mỗi test cần nêu rõ hành vi được chứng minh và đường thực thi đã sử dụng. Converter đúng logic, callback đã đăng ký, auditing điền đúng và sự kiện đến đúng giai đoạn là các hợp đồng liên quan nhưng cần bằng chứng riêng.
+Each test should state clearly the behavior proven and the execution path used. Correct converter logic, registered callbacks, accurate auditing, and phase-accurate events are related contracts that still require separate evidence.

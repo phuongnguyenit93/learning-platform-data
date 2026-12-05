@@ -1,25 +1,25 @@
-# Quan sát thời gian fetch Git, truy cập backend và retry
+# Observing Git Fetch Duration, Backend Access, and Retries
 
-Spring Cloud Config nằm trên đường khởi động và vận hành của nhiều ứng dụng. Khi một Config Client yêu cầu cấu hình, request đi qua HTTP tới Config Server, sau đó Config Server gọi `EnvironmentRepository` để lấy dữ liệu từ Git hoặc backend đã cấu hình. Nếu backend chậm, lỗi xác thực, không truy cập được hoặc phải fetch lại repository, thời gian phản hồi của Config Server và thời gian khởi động của client đều có thể tăng.
+Spring Cloud Config sits on the startup and runtime path of many applications. When a Config Client requests configuration, the request travels over HTTP to Config Server, which then calls `EnvironmentRepository` to retrieve data from Git or the configured backend. If the backend is slow, fails authentication, is unreachable, or must re-fetch the repository, both Config Server response time and client startup time can increase.
 
-Để điều tra đúng nguyên nhân, cần đo từng chặng: request HTTP, xử lý `EnvironmentRepository`, truy cập backend, Git clone/fetch/checkout và các lần retry. Một HTTP 200 chưa chắc có nghĩa cấu hình vừa được lấy từ commit mới nhất; Config Server có thể đang phục vụ bản working copy cục bộ đã cache khi Git remote tạm thời không khả dụng.
+To diagnose root causes accurately, measure each leg: the HTTP request, `EnvironmentRepository` processing, backend access, Git clone/fetch/checkout, and retries. An HTTP 200 does not guarantee configuration came from the latest commit; Config Server may be serving a cached local working copy while the Git remote is temporarily unavailable.
 
-Bài học này hướng dẫn cách dùng Micrometer Observation, metrics, traces, health indicator và log để quan sát luồng đó; cách hiểu `refreshRate`, `clone-on-start`, timeout và retry; đồng thời xây dashboard và cảnh báo giúp phát hiện backend chậm hoặc cấu hình bị cũ.
+This lesson shows how to use Micrometer Observation, metrics, traces, health indicators, and logs to observe that flow; how to interpret `refreshRate`, `clone-on-start`, timeouts, and retries; and how to build dashboards and alerts that catch slow backends or stale configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi của request từ Config Client qua Config Server đến Git/backend.
-- Đo thời gian xử lý `EnvironmentRepository` bằng metric và span có sẵn.
-- Phân biệt thời gian HTTP, thời gian đọc backend và thời gian fetch Git.
-- Hiểu tác động của lazy clone, local working copy và `refresh-rate`.
-- Theo dõi health của repository và revision thực tế đang được phục vụ.
-- Cấu hình timeout và retry phù hợp cho Config Client.
-- Phân biệt retry của client với việc fetch lại Git ở server.
-- Xây dashboard, cảnh báo và quy trình chẩn đoán có thể lặp lại.
+- Describe the request path from Config Client through Config Server to Git/backends.
+- Measure `EnvironmentRepository` processing time using built-in metrics and spans.
+- Distinguish HTTP duration, backend read duration, and Git fetch duration.
+- Understand the effects of lazy clone, the local working copy, and `refresh-rate`.
+- Track repository health and the actual revision being served.
+- Configure appropriate timeouts and retries for Config Client.
+- Distinguish client retries from server-side Git re-fetches.
+- Build repeatable dashboards, alerts, and diagnostic workflows.
 
-## 1. Đường đi của một lần lấy cấu hình
+## 1. Path of a Configuration Fetch
 
-Với Git backend, Config Server không đọc trực tiếp remote Git cho mọi thao tác file. Server quản lý một local working copy làm cache. Khi có request, server xác định application, profile và label, kiểm tra repository local, có thể fetch remote theo chính sách refresh, sau đó đọc các file cấu hình và trả `Environment` cho client.
+With a Git backend, Config Server does not read the Git remote directly for every file operation. The server manages a local working copy as a cache. When a request arrives, the server resolves application, profile, and label, inspects the local repository, optionally fetches the remote according to its refresh policy, and then reads configuration files to return an `Environment` to the client.
 
 ~~~mermaid
 sequenceDiagram
@@ -31,68 +31,68 @@ sequenceDiagram
 
     Client->>HTTP: GET /{application}/{profile}/{label}
     HTTP->>Repo: findOne(application, profile, label)
-    Repo->>Local: Kiểm tra clone và label
-    alt Cần fetch theo refreshRate
+    Repo->>Local: Check clone and label
+    alt Fetch needed per refreshRate
         Repo->>Git: fetch refs/objects
-        Git-->>Repo: Kết quả fetch
-        Repo->>Local: Cập nhật working copy
-    else Chưa đến thời điểm fetch
-        Note over Repo,Local: Dùng local working copy hiện tại
+        Git-->>Repo: Fetch result
+        Repo->>Local: Update working copy
+    else Not yet time to fetch
+        Note over Repo,Local: Use current local working copy
     end
-    Repo->>Local: Đọc property sources
-    Local-->>Repo: Các file cấu hình
+    Repo->>Local: Read property sources
+    Local-->>Repo: Configuration files
     Repo-->>HTTP: Environment + version
     HTTP-->>Client: HTTP response
 ~~~
 
-Các chặng có thể được đo riêng:
+Each leg can be measured separately:
 
-| Chặng | Thời gian cần quan sát | Dấu hiệu khi chậm |
+| Leg | Duration to Observe | Signs When Slow |
 |---|---|---|
-| Client → Config Server | DNS, connect, TLS, HTTP response | Client startup chậm dù server xử lý nhanh |
-| Config Server HTTP | Queue/thread, controller, serialization | Nhiều request cùng chậm |
-| `EnvironmentRepository.find` | Tổng thời gian lấy Environment | Chỉ request đọc cấu hình chậm |
-| Git remote access | Kết nối, xác thực, fetch objects | Tăng latency hoặc lỗi backend |
-| Local repository | Checkout label, đọc file, search paths | Git remote nhanh nhưng server vẫn chậm |
-| Client retry | Số lần gọi và thời gian backoff | Startup kéo dài theo từng lần thử |
+| Client → Config Server | DNS, connect, TLS, HTTP response | Client startup is slow even when server processing is fast |
+| Config Server HTTP | Queue/threads, controller, serialization | Multiple unrelated requests slow down together |
+| `EnvironmentRepository.find` | Total Environment lookup time | Only configuration read requests are slow |
+| Git remote access | Connect, auth, object fetch | Latency spikes or backend errors |
+| Local repository | Label checkout, file reads, search paths | Git remote is fast yet server remains slow |
+| Client retry | Call count and backoff wait time | Startup stretches across successive attempts |
 
-Một request Config Data có thể tạo nhiều lần gọi Config Server. Spring Boot trước tiên tải cấu hình với profile `default` để xác định profile được kích hoạt, rồi gọi thêm lần nữa cho các profile đang hoạt động. Vì vậy, hai hoặc nhiều request lúc startup không tự động là lỗi hoặc retry. Hãy đối chiếu application, profile, label và trace ID trước khi kết luận. Xem [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html).
+A single Config Data import can trigger multiple calls to Config Server. Spring Boot first loads configuration with the `default` profile to discover active profiles, then makes another call for the active profiles. Thus, two or more requests at startup are not automatically an error or a retry. Compare application, profile, label, and trace ID before drawing conclusions. See [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html).
 
-## 2. Metric có sẵn của Spring Cloud Config
+## 2. Built-In Metrics in Spring Cloud Config
 
-Spring Cloud Config hiện hành tạo Micrometer Observation quanh `EnvironmentRepository`. Observation này cung cấp timer, long-task timer và span:
+Modern Spring Cloud Config creates a Micrometer Observation around `EnvironmentRepository`. This observation provides a timer, a long-task timer, and a span:
 
-| Tên metric/span | Loại | Ý nghĩa |
+| Metric/Span Name | Type | Meaning |
 |---|---|---|
-| `spring.cloud.config.environment.find` | Timer | Thời gian hoàn tất một lần lấy Environment |
-| `spring.cloud.config.environment.find.active` | Long task timer | Những lần lấy Environment vẫn đang chạy |
+| `spring.cloud.config.environment.find` | Timer | Time to complete an Environment lookup |
+| `spring.cloud.config.environment.find.active` | Long task timer | Environment lookups currently in progress |
 
-Observation gắn các tag có cardinality thấp:
+The observation attaches low-cardinality tags:
 
-- `spring.cloud.config.environment.application`: application được yêu cầu.
-- `spring.cloud.config.environment.class`: lớp triển khai `EnvironmentRepository`.
-- `spring.cloud.config.environment.label`: Git label hoặc label của backend.
-- `spring.cloud.config.environment.profile`: profile được yêu cầu.
+- `spring.cloud.config.environment.application`: requested application.
+- `spring.cloud.config.environment.class`: `EnvironmentRepository` implementation class.
+- `spring.cloud.config.environment.label`: Git label or backend label.
+- `spring.cloud.config.environment.profile`: requested profile.
 
-Tên tag được Spring Cloud Config công bố trong convention là nhóm low-cardinality. Tuy nhiên, giá trị thực tế vẫn cần được kiểm soát: nếu `label` là một commit SHA mới sau mỗi lần phát hành, số giá trị label có thể tăng liên tục. Với metric tự tạo, ưu tiên branch/profile ổn định; ghi commit SHA vào log hoặc trace để điều tra một lần phát hành cụ thể.
+The tags documented by Spring Cloud Config conventions belong to the low-cardinality group. Still, actual tag values must be controlled: if `label` is a new commit SHA on every release, the number of label values grows unboundedly. For custom metrics, prefer stable branches/profiles; record commit SHAs in logs or traces to investigate specific releases.
 
-Metric giúp trả lời các câu hỏi:
+Metrics help answer:
 
-- Request đọc cấu hình đang mất bao lâu?
-- Có bao nhiêu lần tìm Environment đã hoàn tất?
-- Có bao nhiêu thao tác đang chạy lâu bất thường?
-- Backend nào đang được sử dụng qua tag `class`?
-- Application/profile/label nào thường tạo request chậm?
+- How long are configuration read requests taking?
+- How many Environment lookups have completed?
+- How many operations are unusually long-running?
+- Which backend is being used via the `class` tag?
+- Which application/profile/label combinations frequently produce slow requests?
 
-Timer có thể được phân tích bằng count, total time, max và percentile/histogram nếu registry được cấu hình. Long-task timer giúp thấy thao tác còn đang chạy, hữu ích khi backend treo hoặc fetch kéo dài.
+Timers can be analyzed by count, total time, max, and percentiles/histograms when the registry is configured. Long-task timers reveal in-flight operations, which is useful when a backend hangs or a fetch stalls.
 
-**Giới hạn cần hiểu:** metric `spring.cloud.config.environment.find` đo toàn bộ thao tác tìm Environment. Nó không phải một metric Git-fetch chuyên biệt. Nếu repository không fetch vì local working copy còn trong thời gian `refreshRate`, timer chủ yếu phản ánh việc đọc local repository và tạo response. Nếu cần tách chính xác thời gian DNS, TLS, JGit fetch, checkout và đọc file, cần bổ sung instrumentation ở các điểm đó.
+**Important limitation:** `spring.cloud.config.environment.find` measures the entire Environment lookup operation. It is not a dedicated Git-fetch metric. If the repository skips fetching because the local working copy is still within `refreshRate`, the timer mainly reflects local repository reads and response assembly. If you need exact breakdowns of DNS, TLS, JGit fetch, checkout, and file reads, add instrumentation at those points.
 
-Các tên metric, span và tag trên được tài liệu Spring Cloud Config mô tả tại [Observability](https://docs.spring.io/spring-cloud-config/reference/observability.html). Kiểm tra tài liệu đúng release train vì tên hoặc mức hỗ trợ có thể thay đổi giữa phiên bản.
+These metric, span, and tag names are documented in Spring Cloud Config [Observability](https://docs.spring.io/spring-cloud-config/reference/observability.html). Check the documentation for your exact release train, as names or support levels can vary between versions.
 
-## 3. Bật metrics và xuất dữ liệu
+## 3. Enabling Metrics and Exporting Data
 
-Spring Boot Actuator dùng Micrometer để thu thập metrics. Nếu muốn Prometheus scrape Config Server, thêm registry tương ứng:
+Spring Boot Actuator uses Micrometer to collect metrics. To let Prometheus scrape Config Server, add the corresponding registry:
 
 ~~~xml
 <dependency>
@@ -105,7 +105,7 @@ Spring Boot Actuator dùng Micrometer để thu thập metrics. Nếu muốn Pro
 </dependency>
 ~~~
 
-Expose những endpoint cần thiết:
+Expose the necessary endpoints:
 
 ~~~yaml
 management:
@@ -118,28 +118,28 @@ management:
       show-details: when_authorized
 ~~~
 
-Prometheus scrape `/actuator/prometheus`. Endpoint `/actuator/metrics` hữu ích để kiểm tra tên meter và tag trong môi trường chẩn đoán, nhưng không nên dùng làm metrics backend để scrape production. Dùng registry/Prometheus hoặc hệ thống giám sát tương ứng để thu thập liên tục.
+Prometheus scrapes `/actuator/prometheus`. `/actuator/metrics` is helpful for inspecting meter names and tags during diagnostics, but should not be used as the metrics backend for production scraping. Use a registry/Prometheus or equivalent monitoring system for continuous collection.
 
-Một số metric nền tảng cũng hữu ích khi điều tra Config Server:
+Several platform metrics are also useful when investigating Config Server:
 
-| Metric family | Dùng để chẩn đoán |
+| Metric Family | Used to Diagnose |
 |---|---|
-| `http.server.requests` | Request count, status, latency của Config Server |
-| `jvm.memory.*` | Áp lực heap và non-heap khi xử lý nhiều file |
-| `jvm.gc.*` | Pause do garbage collection |
-| `jvm.threads.*` | Thread usage và tình trạng nghẽn |
-| `process.*`, `system.*` | CPU, file descriptor và tài nguyên process |
-| `disk.*` | Dung lượng và tình trạng filesystem chứa local clone |
+| `http.server.requests` | Request count, status, and latency of Config Server |
+| `jvm.memory.*` | Heap and non-heap pressure when processing many files |
+| `jvm.gc.*` | Garbage collection pauses |
+| `jvm.threads.*` | Thread usage and contention/blocking |
+| `process.*`, `system.*` | CPU, file descriptors, and process resources |
+| `disk.*` | Capacity and filesystem health holding the local clone |
 
-Các meter mặc định phụ thuộc server runtime và thư viện có trên classpath. Hãy kiểm tra meter thực tế tại `/actuator/metrics` trước khi viết query dashboard.
+Default meters depend on the server runtime and libraries on the classpath. Inspect actual meters at `/actuator/metrics` before writing dashboard queries.
 
-Không expose `metrics`, `prometheus` hoặc health detail công khai nếu endpoint có thể tiết lộ thông tin nội bộ. Bảo vệ bằng network policy, authentication và phân quyền phù hợp.
+Do not expose `metrics`, `prometheus`, or health details publicly if endpoints can leak internal details. Protect them with network policies, authentication, and proper authorization.
 
-## 4. Quan sát thời gian fetch Git
+## 4. Observing Git Fetch Duration
 
-Git backend mặc định clone remote repository khi có request đầu tiên. Đây là lazy clone. Vì vậy, Config Server có thể khởi động thành công dù URI Git sai hoặc Git server đang không truy cập được; lỗi chỉ xuất hiện khi request cấu hình đầu tiên tới repository đó.
+By default, the Git backend clones the remote repository on the first request—a lazy clone. Consequently, Config Server can start up cleanly even if the Git URI is wrong or the Git server is unreachable; the failure surfaces only on the first configuration request targeting that repository.
 
-Có thể yêu cầu clone lúc startup:
+You can require cloning at startup:
 
 ~~~yaml
 spring:
@@ -153,62 +153,62 @@ spring:
           refresh-rate: 30
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `clone-on-start: true`: kiểm tra và clone repository trong lúc Config Server khởi động, giúp phát hiện lỗi nguồn cấu hình sớm.
-- `timeout`: giới hạn thời gian chờ lấy kết nối HTTP/SSH tới Git; mặc định hiện hành là 5 giây.
-- `refresh-rate`: khoảng thời gian tính bằng giây kiểm soát việc fetch cập nhật từ Git.
+- `clone-on-start: true`: validates and clones the repository while Config Server starts up, surfacing configuration source errors early.
+- `timeout`: time limit for establishing an HTTP/SSH connection to Git; currently defaults to 5 seconds.
+- `refresh-rate`: interval in seconds controlling update fetches from Git.
 
-`timeout` là timeout kết nối Git, không phải tổng thời gian hoàn thành clone/fetch, đọc file và trả HTTP response. Một fetch lớn hoặc repository có nhiều object vẫn có thể mất nhiều thời gian hơn.
+`timeout` is the Git connection timeout, not the total time to finish cloning/fetching, reading files, and returning the HTTP response. A large fetch or a repository with many objects can still take longer.
 
-### Hiểu đúng refresh-rate
+### Understanding `refresh-rate`
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 |---|---|
-| `0` (mặc định) | Fetch cập nhật Git mỗi khi có request phù hợp |
-| Số dương, ví dụ `30` | Chỉ kiểm tra/fetch cập nhật theo khoảng thời gian cấu hình |
-| Số âm | Không refresh repository từ remote |
+| `0` (default) | Fetches Git updates on every matching request |
+| Positive number, e.g., `30` | Checks/fetches updates only at the configured interval |
+| Negative number | Does not refresh the repository from remote |
 
-`refresh-rate: 0` giúp server phát hiện commit mới thường xuyên, nhưng mỗi lần request có thể tạo thêm tải lên Git remote. Khi nhiều client khởi động cùng lúc, Git provider có thể nhận một đợt fetch lớn.
+`refresh-rate: 0` helps the server pick up new commits immediately, but each request can add load to the Git remote. When many clients start simultaneously, the Git provider may be hit with a burst of fetches.
 
-Đặt `refresh-rate` dương giúp giảm tần suất fetch và tải lên backend, đổi lại cấu hình mới có thể mất thêm thời gian mới xuất hiện ở local working copy. Chọn khoảng thời gian dựa trên yêu cầu freshness, số lượng Config Client và giới hạn Git provider.
+Setting a positive `refresh-rate` reduces fetch frequency and backend load, at the cost of extra delay before new configuration appears in the local working copy. Choose the interval based on freshness requirements, Config Client count, and Git provider limits.
 
-### Theo dõi fetch thành công và freshness
+### Tracking Fetch Success and Freshness
 
-Không chỉ đo latency. Cần ghi nhận:
+Do not measure latency alone. Record:
 
-- Thời điểm fetch thành công gần nhất.
-- Thời điểm fetch gần nhất thất bại.
-- Revision/commit SHA của local working copy.
-- Revision mong muốn từ pipeline phát hành.
-- Thời gian kể từ lần fetch thành công.
-- Repository/remote tương ứng với request.
+- Timestamp of the latest successful fetch.
+- Timestamp of the latest failed fetch.
+- Revision/commit SHA of the local working copy.
+- Desired revision from the release pipeline.
+- Time elapsed since the last successful fetch.
+- Repository/remote corresponding to the request.
 
-Config Server có thể tiếp tục trả cấu hình từ local working copy nếu Git remote ngừng hoạt động sau lần clone thành công. Với `refresh-rate` dương, lần fetch thất bại có thể không làm request hiện tại lỗi; local copy vẫn giữ revision cũ. Khi Git phục hồi, lần fetch kế tiếp mới cập nhật local copy.
+Config Server can keep returning configuration from its local working copy if the Git remote goes down after a successful clone. With a positive `refresh-rate`, a failed fetch may not fail the current request; the local copy keeps the old revision. When Git recovers, the next fetch updates the local copy.
 
-Nếu local working copy đã bị chỉnh sửa hoặc lệch khỏi remote, fetch có thể không ghi đè được các thay đổi xung đột. Thuộc tính `force-pull` có thể buộc server reset working copy về trạng thái remote, nhưng thao tác này loại bỏ thay đổi cục bộ. Chỉ bật khi local clone được xem là cache có thể tái tạo và không có thay đổi thủ công cần giữ.
+If the local working copy was modified or diverged from the remote, fetch may fail to overwrite conflicting changes. `force-pull` can force the server to reset the working copy to the remote state, discarding local changes. Enable it only when the local clone is treated as a disposable cache with no manual changes to preserve.
 
-Do đó, HTTP 200 và health UP không chứng minh server đang phục vụ commit mới nhất. Cần so sánh revision được trả về với revision mong muốn. Nếu có nhiều Config Server replica, mỗi instance có local working copy riêng và có thể lệch freshness; dashboard phải phân biệt theo instance.
+Hence, HTTP 200 and health UP do not prove the server is serving the latest commit. Compare the returned revision against the desired revision. With multiple Config Server replicas, each instance maintains its own local working copy and may drift in freshness; dashboards must break metrics down by instance.
 
-## 5. Theo dõi truy cập backend và EnvironmentRepository
+## 5. Tracking Backend Access and `EnvironmentRepository`
 
-Spring Cloud Config không chỉ có Git backend. Một server có thể dùng native filesystem, Vault, JDBC, SVN hoặc composite repository tùy module và cấu hình. Tag `spring.cloud.config.environment.class` cho biết implementation `EnvironmentRepository` đang xử lý request.
+Spring Cloud Config supports more than just Git. A server can use the native filesystem, Vault, JDBC, SVN, or a composite repository depending on modules and configuration. The `spring.cloud.config.environment.class` tag identifies which `EnvironmentRepository` implementation served the request.
 
-Khi một backend chậm, hãy kiểm tra cả thời gian tổng `environment.find` và metric riêng của backend nếu thư viện đó cung cấp.
+When a backend is slow, inspect both total `environment.find` duration and backend-specific metrics if provided by its library.
 
-Ví dụ các dấu hiệu:
+Example indicators:
 
-| Backend | Thành phần cần quan sát |
+| Backend | Components to Observe |
 |---|---|
-| Git | DNS/TLS, xác thực, remote fetch, số object tải, checkout và filesystem cache |
-| Native filesystem | Disk latency, quyền truy cập, số file và search path |
-| JDBC | Connection pool, query latency, lock và database availability |
-| Vault | Token/auth, API latency, lease/secret backend và rate limit |
-| Composite | Latency và lỗi của từng repository thành phần; thứ tự/chiến lược tổng hợp |
+| Git | DNS/TLS, auth, remote fetch, fetched object count, checkout, and filesystem cache |
+| Native filesystem | Disk latency, access permissions, file count, and search paths |
+| JDBC | Connection pool, query latency, locks, and database availability |
+| Vault | Token/auth, API latency, lease/secret backend, and rate limits |
+| Composite | Latency and errors of each member repository; aggregation order/strategy |
 
-Không giả định metric Git có thể áp dụng cho JDBC hoặc Vault. Với composite repository, một thành phần chậm có thể kéo dài toàn bộ request hoặc khiến kết quả phụ thuộc chiến lược xử lý lỗi.
+Do not assume Git metrics apply to JDBC or Vault. With a composite repository, a single slow member can drag out the entire request or make the outcome depend on error-handling strategy.
 
-Nếu backend không có instrumentation chi tiết, tạo custom Observation ở adapter hoặc wrapper quanh thao tác backend. Ví dụ dưới đây minh họa cách đo một pha fetch riêng. `fetchFromRemote()` đại diện cho thao tác thực tế của adapter; đây không phải API có sẵn của `EnvironmentRepository`:
+If a backend lacks granular instrumentation, create a custom Observation in the adapter or a wrapper around the backend operation. The example below illustrates timing a dedicated fetch phase. `fetchFromRemote()` represents an actual adapter call; it is not a built-in `EnvironmentRepository` API:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -236,13 +236,13 @@ public class GitFetchObservation {
 }
 ~~~
 
-Observation có thể tạo timer và span khi handler tương ứng được đăng ký. Thêm tag ổn định như backend hoặc repository class. Không đưa commit SHA, token, URL chứa credentials, user ID hoặc tên branch tự do có số lượng lớn vào metric tag. Những thông tin có cardinality cao nên đặt trong trace/log đã kiểm soát hoặc lưu dưới dạng revision field.
+An Observation can produce both timers and spans when corresponding handlers are registered. Attach stable tags such as backend or repository class. Never place commit SHAs, tokens, URLs containing credentials, user IDs, or large numbers of arbitrary branch names into metric tags. Keep high-cardinality values in controlled traces/logs or store them as a revision field.
 
-## 6. Health indicator của Config Server
+## 6. Config Server Health Indicator
 
-Config Server có Health Indicator kiểm tra `EnvironmentRepository` có hoạt động hay không. Mặc định, indicator yêu cầu repository trả cấu hình cho application `app`, profile `default` và label mặc định.
+Config Server includes a Health Indicator that checks whether `EnvironmentRepository` is operational. By default, the indicator asks the repository for configuration for application `app`, profile `default`, and the default label.
 
-Nếu môi trường production dùng application/profile/label khác, hãy cấu hình probe sát với workload:
+If production uses different applications/profiles/labels, configure probes aligned with actual workloads:
 
 ~~~yaml
 spring:
@@ -261,26 +261,26 @@ spring:
               label: release
 ~~~
 
-Health indicator có thể bị tắt bằng `spring.cloud.config.server.health.enabled=false`. Có thể cấu hình trạng thái DOWN riêng theo yêu cầu vận hành.
+The health indicator can be disabled via `spring.cloud.config.server.health.enabled=false`. Separate DOWN status behavior can be configured per operational requirements.
 
-Health indicator hữu ích để phát hiện repository không trả dữ liệu. Tuy nhiên, nó không thay thế revision freshness check. Nếu Config Server đang dùng local working copy cũ, health probe có thể thành công dù Git remote không cập nhật được. Để phát hiện trường hợp đó, cần theo dõi fetch failure và revision của local copy.
+The health indicator is useful for detecting repositories unable to return data. However, it does not replace a revision freshness check. If Config Server is serving a stale local working copy, the health probe can pass even when the Git remote cannot update. Catch that scenario by tracking fetch failures and the local copy's revision.
 
-Ở phía Config Client cũng có health indicator kiểm tra Config Server. Kết quả được cache để giảm request; TTL mặc định hiện hành là 5 phút và có thể điều chỉnh bằng `health.config.time-to-live` (milliseconds). Khi đọc dashboard, hãy tính đến cache này để không diễn giải một trạng thái UP cũ như kiểm tra vừa thực hiện.
+On the Config Client side, there is also a health indicator checking Config Server. Results are cached to reduce requests; the current default TTL is 5 minutes and can be adjusted via `health.config.time-to-live` (milliseconds). Keep this cache in mind when reading dashboards so an old cached UP is not mistaken for a fresh check.
 
-## 7. Quan sát HTTP request và distributed trace
+## 7. Observing HTTP Requests and Distributed Traces
 
-Metrics tổng hợp cho biết request chậm, còn trace giúp tìm chặng gây chậm. Một trace lý tưởng cho lần lấy cấu hình có thể gồm:
+Aggregated metrics tell you requests are slow; traces pinpoint which leg caused the delay. An ideal trace for a configuration fetch includes:
 
-1. Config Client tạo request lấy cấu hình.
-2. Config Server nhận HTTP request.
-3. `EnvironmentRepository.find` bắt đầu.
-4. Git/backend access bắt đầu và kết thúc.
-5. Server đọc property source và trả response.
-6. Config Client hoàn tất nạp cấu hình.
+1. Config Client initiates the config fetch request.
+2. Config Server receives the HTTP request.
+3. `EnvironmentRepository.find` begins.
+4. Git/backend access starts and finishes.
+5. Server reads property sources and returns the response.
+6. Config Client completes loading configuration.
 
-Spring Cloud Config khai báo span `spring.cloud.config.environment.find` quanh `EnvironmentRepository`. Spring Boot dùng Micrometer Observation và Micrometer Tracing để liên kết metrics với traces. Log có thể tự động chứa `traceId` và `spanId` khi Micrometer Tracing được cấu hình.
+Spring Cloud Config declares the `spring.cloud.config.environment.find` span around `EnvironmentRepository`. Spring Boot uses Micrometer Observation and Micrometer Tracing to correlate metrics with traces. Logs can automatically include `traceId` and `spanId` when Micrometer Tracing is configured.
 
-Ví dụ log nên chứa metadata có ích:
+Example log with useful metadata:
 
 ~~~text
 timestamp=2026-11-27T10:15:00Z
@@ -296,26 +296,26 @@ result=success
 traceId=...
 ~~~
 
-Không ghi property values, password, token hoặc toàn bộ response cấu hình vào log. Nếu cần correlation giữa client và server, truyền trace context qua HTTP client được instrument đúng cách. Với custom client không tự động truyền trace context, cần cấu hình propagation tương ứng.
+Never log property values, passwords, tokens, or entire configuration responses. For client-server correlation, propagate trace context via a properly instrumented HTTP client. For custom clients that do not propagate trace context automatically, configure propagation explicitly.
 
-Để xem riêng thời gian JGit fetch, hãy tạo custom span/observation quanh thao tác fetch. Span `environment.find` chỉ bao phủ tổng hoạt động repository; không nên suy ra phần trăm thời gian Git fetch chỉ từ metric tổng.
+To inspect JGit fetch duration separately, create a custom span/observation around the fetch operation. The `environment.find` span covers overall repository work; do not infer Git fetch percentage solely from the aggregate metric.
 
-## 8. Phân biệt retry của Client và fetch lại Git ở Server
+## 8. Distinguishing Client Retries from Server-Side Git Fetches
 
-Hai cơ chế thường bị nhầm:
+Two mechanisms are often confused:
 
-- **Config Client retry:** gọi lại HTTP request tới Config Server khi client không lấy được cấu hình, thường quan trọng trong lúc startup.
-- **Git refresh/fetch:** Config Server kiểm tra remote Git và cập nhật local working copy theo `refresh-rate`.
+- **Config Client retry:** re-issuing the HTTP request to Config Server when the client cannot fetch configuration, especially important at startup.
+- **Git refresh/fetch:** Config Server checking the Git remote and updating its local working copy per `refresh-rate`.
 
-Client retry không tự cấu hình retry cho JGit. Nếu Git remote lỗi nhưng Config Server vẫn trả local working copy, client có thể nhận HTTP 200 với revision cũ; retry client không phát hiện được dữ liệu cũ nếu response vẫn thành công.
+Client retry does not configure retries for JGit. If the Git remote is failing while Config Server still returns its local working copy, the client may receive HTTP 200 with an old revision; client retry cannot detect stale data when the response succeeds.
 
-Các thuộc tính `spring.cloud.config.retry.*` thuộc Config Client. Không có một nhóm thuộc tính retry Git server tương đương được mô tả trong cấu hình Git backend tiêu chuẩn; muốn retry riêng cho fetch hoặc thao tác backend tùy biến, cần triển khai ở tầng repository/adapter hoặc dùng cơ chế phục hồi của Git provider và hạ tầng.
+`spring.cloud.config.retry.*` properties belong to Config Client. Standard Git backend configuration has no equivalent server-side Git retry property group; if dedicated retries are needed for fetch or custom backend operations, implement them in the repository/adapter layer or rely on Git provider and infrastructure resilience.
 
-Nếu Config Server không có local clone và Git không truy cập được, request có thể lỗi. Khi đó client retry có thể gọi lại Config Server, nhưng nếu backend chưa phục hồi, các lần thử tiếp theo chỉ tạo thêm tải. Cần theo dõi nguyên nhân gốc ở server và backend.
+If Config Server has no local clone and Git is unreachable, requests fail. Client retry then re-calls Config Server, but while the backend remains down, extra attempts only add load. Track the root cause on the server and backend.
 
-### Cấu hình retry khi startup
+### Configuring Retries at Startup
 
-Với Spring Cloud Config 5.1, có thể bật retry như sau:
+With Spring Cloud Config 5.1, retries can be enabled as follows:
 
 ~~~yaml
 spring:
@@ -334,182 +334,182 @@ spring:
       request-read-timeout: 5000
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- `fail-fast: true` khiến ứng dụng không tiếp tục startup nếu không thể lấy cấu hình bắt buộc.
-- `retry.enabled: true` bật retry cho request lấy cấu hình.
-- `max-attempts` đếm cả lần gọi đầu tiên. Giá trị 6 nghĩa là một lần gọi ban đầu và tối đa năm lần retry.
-- `initial-interval` là thời gian chờ ban đầu.
-- `multiplier` tăng thời gian chờ theo cấp số nhân.
-- `max-interval` giới hạn thời gian chờ giữa các lần thử.
-- `request-connect-timeout` và `request-read-timeout` giới hạn thời gian kết nối và đọc response từ Config Server.
+- `fail-fast: true` prevents the application from continuing startup if required configuration cannot be obtained.
+- `retry.enabled: true` enables retries for config fetch requests.
+- `max-attempts` includes the initial attempt. A value of 6 means one initial call and up to five retries.
+- `initial-interval` is the initial wait duration.
+- `multiplier` increases wait duration exponentially.
+- `max-interval` caps wait time between attempts.
+- `request-connect-timeout` and `request-read-timeout` bound connecting to and reading responses from Config Server.
 
-Trong ví dụ, `max-interval: 2s` là lựa chọn minh họa do ứng dụng đặt; hãy chọn dựa trên startup budget và timeout thực tế. Không để tổng thời gian retry dài hơn thời gian orchestration cho phép ứng dụng khởi động.
+In the example, `max-interval: 2s` is an illustrative application choice; pick values based on startup budgets and real timeouts. Do not let total retry duration exceed the container startup window allowed by orchestration.
 
-Với Spring Cloud Config trước 5.1, retry dựa trên Spring Retry và cần dependency tương ứng trên classpath. Từ 5.1, retry dùng cơ chế retry của Spring Framework; cần đặt `spring.cloud.config.retry.enabled=true`. Kiểm tra tài liệu đúng phiên bản trước khi nâng cấp vì dependency và cách bật retry đã thay đổi.
+Prior to Spring Cloud Config 5.1, retries relied on Spring Retry and required that dependency on the classpath. Starting with 5.1, retries use Spring Framework's retry mechanism; set `spring.cloud.config.retry.enabled=true`. Check your exact version's documentation before upgrading because dependencies and enablement changed.
 
-Nếu `spring.config.import` nằm trong file profile như `application-prod.yml`, cấu hình retry có thể cần đặt dưới dạng query parameter trên chính URL `configserver:` theo hướng dẫn Config Client. Không giả định các property trong profile luôn có sẵn đủ sớm để điều khiển lần import profile đó.
+If `spring.config.import` is placed inside a profile file like `application-prod.yml`, retry settings may need to be passed as query parameters on the `configserver:` URL itself per Config Client documentation. Do not assume profile-specific properties are available early enough to govern that profile's import.
 
-## 9. Retry, nhiều Config Server URL và giới hạn lỗi
+## 9. Retries, Multiple Config Server URLs, and Error Boundaries
 
-Có thể cấu hình nhiều Config Server URL để client thử các server theo thứ tự. Với danh sách URL trong `spring.cloud.config.uri`, chiến lược mặc định là `always`, nhưng không có nghĩa mọi HTTP error đều kích hoạt fallback: response 500 hoặc 401 không khiến client thử URL tiếp theo. Nếu chọn `connection-timeout-only`, client chỉ chuyển URL khi Config Server không chạy hoặc xảy ra connection timeout. Không phải mọi lỗi đều nên được xem là lỗi availability:
+Multiple Config Server URLs can be configured so the client tries servers in order. With a list of URLs in `spring.cloud.config.uri`, the default strategy is `always`, which does not mean every HTTP error triggers fallback: responses like 500 or 401 do not make the client try the next URL. With `connection-timeout-only`, the client switches URLs only when Config Server is down or a connection timeout occurs. Not all errors represent availability failures:
 
-- Lỗi kết nối hoặc timeout có thể cho thấy một server tạm thời không sẵn sàng.
-- HTTP 401 thường là lỗi credential hoặc authorization.
-- HTTP 400 thường là request không hợp lệ.
-- HTTP 404 có thể là application/profile/label không tồn tại, nhưng khi server dùng Git backend, lỗi gọi Git remote cũng có thể xuất hiện dưới dạng 404 tùy tình huống.
+- Connection errors or timeouts may indicate a server is temporarily unavailable.
+- HTTP 401 usually indicates credential or authorization failure.
+- HTTP 400 usually indicates an invalid request.
+- HTTP 404 may indicate missing application/profile/label, though with a Git backend, remote Git call failures can also surface as 404 depending on context.
 
-`spring.cloud.config.multiple-uri-strategy` điều khiển cách thử nhiều URL khi dùng `spring.cloud.config.uri`. Với nhiều `spring.config.import` locations, nếu `fail-fast` bật thì client dừng khi lần gọi đầu tiên thất bại; nếu tắt thì client thử các location theo thứ tự cho tới khi một lần gọi thành công. Cơ chế `multiple-uri-strategy` không áp dụng cho các import locations. Hãy kiểm tra đúng kiểu cấu hình endpoint đang dùng trước khi kỳ vọng failover.
+`spring.cloud.config.multiple-uri-strategy` controls how multiple URLs are tried when using `spring.cloud.config.uri`. With multiple `spring.config.import` locations, if `fail-fast` is enabled the client stops on the first failed call; if disabled, the client tries locations in order until one succeeds. `multiple-uri-strategy` does not apply to import locations. Verify which endpoint configuration style you use before expecting failover behavior.
 
-Không retry vô hạn các lỗi cấu hình cố định như credential sai, application name sai hoặc label không tồn tại. Retry nên có giới hạn, backoff và jitter để nhiều client không cùng gọi lại đúng một thời điểm. Khi backend lỗi kéo dài, hãy giảm tải, cảnh báo và phục hồi backend thay vì tăng `max-attempts` tùy tiện.
+Never retry permanent configuration errors—such as wrong credentials, wrong application name, or nonexistent labels—indefinitely. Retries must have bounds, backoff, and jitter so clients do not all retry in lockstep. During prolonged backend outages, shed load, alert, and restore the backend instead of arbitrarily raising `max-attempts`.
 
-## 10. Đo retry và lỗi backend
+## 10. Measuring Retries and Backend Failures
 
-Config Client retry cần được quan sát bằng các trường:
+Config Client retries should be observed with:
 
-- Số lần request Config Server trên mỗi lần startup.
-- Số lần retry và tổng thời gian backoff.
-- Lỗi cuối cùng sau khi hết attempts.
-- URL/instance Config Server được gọi.
-- HTTP status và exception class.
-- Application/profile/label được yêu cầu.
+- Config Server request count per startup.
+- Retry count and total backoff duration.
+- Final error after exhausting attempts.
+- Called Config Server URL/instance.
+- HTTP status and exception class.
+- Requested application/profile/label.
 
-Config Server cần theo dõi:
+Config Server should track:
 
-- Số lần `EnvironmentRepository.find`.
-- Timer và long-task timer.
-- Fetch thành công/thất bại theo repository.
-- Thời gian từ lần fetch thành công gần nhất.
-- Revision local đang phục vụ.
-- Git connection timeout, authentication failure, DNS/TLS failure.
-- Local clone disk usage và lỗi đọc filesystem.
+- `EnvironmentRepository.find` invocation count.
+- Timer and long-task timer.
+- Fetch success/failure per repository.
+- Time since last successful fetch.
+- Local revision currently served.
+- Git connection timeouts, authentication failures, DNS/TLS failures.
+- Local clone disk usage and filesystem read errors.
 
-Nếu metric mặc định không cung cấp counter retry chi tiết, thêm custom counter/observation tại client retry interceptor hoặc thành phần điều khiển retry. Đặt tên metric rõ nghĩa, ví dụ `config.client.retry.attempts` và `config.git.fetch.failures`; đây là tên metric do ứng dụng tự tạo, không phải metric mặc định của Spring Cloud Config.
+If default metrics lack detailed retry counters, add custom counters/observations in a client retry interceptor or retry controller component. Name metrics clearly, e.g., `config.client.retry.attempts` and `config.git.fetch.failures`; these are application-defined metric names, not defaults built into Spring Cloud Config.
 
-Một retry thành công sau lần đầu vẫn là dấu hiệu cần theo dõi. Nếu chỉ nhìn tỷ lệ request cuối cùng thành công, bạn có thể bỏ qua tình trạng backend đang chập chờn và thời gian startup đang tăng.
+A retry that eventually succeeds is still a signal worth tracking. Watching only final success rates can hide an intermittent backend and rising startup times.
 
-## 11. Thiết kế dashboard vận hành
+## 11. Designing Operational Dashboards
 
-Một dashboard nên tách Config Client, Config Server và backend thành các hàng quan sát:
+A dashboard should separate Config Client, Config Server, and backends into distinct observation rows:
 
-| Khu vực | Panel nên có |
+| Area | Recommended Panels |
 |---|---|
-| Client | Startup config fetch duration, retry attempts, lỗi lấy cấu hình, số lần request theo profile |
-| Server HTTP | Request rate, p50/p95/p99 latency, status code, thread usage |
+| Client | Startup config fetch duration, retry attempts, fetch errors, request count by profile |
+| Server HTTP | Request rate, p50/p95/p99 latency, status codes, thread usage |
 | EnvironmentRepository | `environment.find` count, duration, active long tasks, backend class |
 | Git | Fetch duration, fetch failures, last successful fetch age, local revision |
-| Backend khác | Latency, timeout, error rate và pool/connection status |
-| Freshness | Desired revision so với revision server đang phục vụ |
-| Runtime | CPU, heap, GC, thread và disk usage |
+| Other backends | Latency, timeouts, error rate, and pool/connection status |
+| Freshness | Desired revision vs. revision served by the server |
+| Runtime | CPU, heap, GC, threads, and disk usage |
 
-Đối với nhiều Config Server replica, thêm instance ID vào dashboard để nhận ra một replica có local working copy cũ hoặc Git connection lỗi riêng. Một request load-balanced thành công từ replica A không chứng minh replica B đang đồng bộ.
+With multiple Config Server replicas, include instance ID on the dashboard to spot a replica with a stale local working copy or isolated Git connectivity issue. A load-balanced request succeeding on replica A does not prove replica B is in sync.
 
-### Gợi ý cảnh báo
+### Alert Suggestions
 
-- p95 của `environment.find` vượt SLO trong nhiều cửa sổ liên tiếp.
-- Long-task timer tăng hoặc có thao tác repository kéo dài bất thường.
-- Git fetch thất bại liên tục hoặc thời gian từ lần fetch thành công cuối cùng vượt giới hạn freshness.
-- Desired revision khác revision local đang phục vụ quá lâu.
-- Client retry tăng đột biến hoặc nhiều instance không thể startup.
-- Config Server health DOWN cho repository production.
-- HTTP 5xx/404 tăng cùng thời điểm backend Git có lỗi.
-- Disk chứa local clone gần đầy hoặc Config Server restart làm mất local cache khi remote đang lỗi.
+- `environment.find` p95 exceeds SLO across multiple consecutive windows.
+- Long-task timer rises or repository operations remain active abnormally long.
+- Git fetches fail repeatedly or time since last successful fetch exceeds freshness limit.
+- Desired revision differs from served local revision for too long.
+- Client retries surge or multiple instances fail startup.
+- Config Server health reports DOWN for a production repository.
+- HTTP 5xx/404 spikes coincide with Git backend errors.
+- Disk holding local clones approaches full or Config Server restarts wipe local cache during a remote outage.
 
-Đặt ngưỡng theo baseline và SLO của hệ thống. Một repository lớn có latency khác repository nhỏ; không dùng một ngưỡng cố định cho mọi môi trường.
+Set thresholds from your system's baseline and SLOs. A large repository has different latency characteristics from a small one; do not apply one fixed threshold across all environments.
 
-## 12. Quy trình điều tra khi Config Client lấy cấu hình chậm
+## 12. Investigation Workflow for Slow Config Client Fetches
 
-Khi nhận cảnh báo, làm theo thứ tự:
+When an alert fires, proceed in order:
 
-1. Xác định client nào chậm, profile/label nào được yêu cầu và thời điểm startup.
-2. Kiểm tra thời gian HTTP ở client và server.
-3. Tìm trace tương ứng và xem span `environment.find`.
-4. Nếu `environment.find` chậm, kiểm tra Git/backend access và local filesystem.
-5. Đối chiếu `refresh-rate` để xác định request đó có cần fetch remote hay đang đọc local copy.
-6. Kiểm tra DNS, TLS, credentials, Git provider rate limit và `git.timeout`.
-7. Kiểm tra server health và revision local đang phục vụ.
-8. Kiểm tra client retry attempts, connect/read timeout và nhiều Config Server URL.
-9. Sau khi backend phục hồi, xác minh revision mới đã được fetch và client đã nạp revision mong muốn.
+1. Identify which client is slow, which profile/label it requested, and its startup timestamp.
+2. Check HTTP durations on both client and server.
+3. Locate the corresponding trace and inspect the `environment.find` span.
+4. If `environment.find` is slow, check Git/backend access and the local filesystem.
+5. Cross-check `refresh-rate` to determine whether the request needed a remote fetch or read the local copy.
+6. Check DNS, TLS, credentials, Git provider rate limits, and `git.timeout`.
+7. Check server health and the local revision being served.
+8. Check client retry attempts, connect/read timeouts, and multiple Config Server URLs.
+9. Once the backend recovers, confirm the new revision was fetched and clients loaded the desired revision.
 
-Một số mẫu chẩn đoán:
+Common diagnostic patterns:
 
-| Quan sát | Nguyên nhân có thể | Hướng kiểm tra |
+| Observation | Possible Cause | Where to Check |
 |---|---|---|
-| HTTP server chậm, `environment.find` cũng chậm | Backend hoặc repository xử lý chậm | Xem trace, Git fetch và disk |
-| HTTP server nhanh nhưng client startup chậm | DNS/connect/TLS, response read hoặc retry ở client | Xem client trace, timeout và số attempts |
-| `environment.find` nhanh nhưng config cũ | Server trả local working copy chưa được cập nhật | So revision, last fetch và refresh-rate |
-| Một Config Server replica chậm | Clone/cache, network hoặc disk riêng của replica | So sánh metrics theo instance |
-| Startup chỉ chậm ở lần đầu | Lazy clone hoặc tải nhiều Git objects | Bật clone-on-start nếu muốn phát hiện sớm và đo startup |
-| Client retry tăng nhưng Git fetch không tăng | Client không kết nối được Config Server hoặc server lỗi trước khi vào backend | Kiểm tra HTTP, network và server health |
-| HTTP 200 nhưng backend remote đang down | Server vẫn phục vụ local working copy | Kiểm tra freshness, không chỉ status code |
+| HTTP server slow, `environment.find` also slow | Backend or repository processing is slow | Inspect traces, Git fetch, and disk |
+| HTTP server fast yet client startup slow | DNS/connect/TLS, response read, or client retries | Inspect client trace, timeouts, and attempt counts |
+| `environment.find` fast yet config is stale | Server returns un-updated local working copy | Compare revision, last fetch, and refresh-rate |
+| Only one Config Server replica slow | Replica-specific clone/cache, network, or disk issue | Compare metrics by instance |
+| Startup slow only on first request | Lazy clone or downloading many Git objects | Enable clone-on-start to detect early and measure startup |
+| Client retries rising while Git fetches stay flat | Client cannot reach Config Server or server errors before backend | Check HTTP, network, and server health |
+| HTTP 200 while remote backend is down | Server still serves local working copy | Check freshness, not status code alone |
 
-## 13. Kiểm thử tình huống backend và retry
+## 13. Testing Backend and Retry Scenarios
 
-Một bài kiểm thử staging nên mô phỏng:
+A staging test suite should simulate:
 
-- **Cold start:** xóa local clone trong môi trường test, khởi động Config Server và đo thời gian clone lần đầu.
-- **Warm request:** gọi cùng application/profile/label lần nữa để đo hiệu quả local working copy.
-- **Refresh rate:** thay đổi Git commit, gọi liên tục và quan sát thời điểm local revision thay đổi với `refresh-rate: 0` và giá trị dương.
-- **Git latency:** thêm độ trễ mạng có kiểm soát để quan sát timer và long-task timer.
-- **Git unavailable:** ngắt kết nối remote sau khi clone thành công, xác minh server có thể trả local copy và revision không đổi.
-- **No local clone:** restart Config Server khi Git đang down, kiểm tra request lỗi khi lazy clone không có cache.
-- **Client retry:** làm Config Server unavailable trong lúc startup rồi khôi phục trước khi hết attempts.
-- **Authentication failure:** dùng credential sai để xác minh hệ thống báo lỗi rõ và không retry vô hạn.
-- **Multiple replicas:** tạo tình huống một replica fetch được, replica khác không fetch được; so sánh revision và health.
-- **Recovery:** khôi phục Git, xác minh lần fetch kế tiếp cập nhật revision và client nhận được cấu hình mới.
+- **Cold start:** clear the local clone in test, start Config Server, and measure initial clone duration.
+- **Warm request:** request the same application/profile/label again to measure local working copy efficiency.
+- **Refresh rate:** push a Git commit, call continuously, and observe when local revision updates with `refresh-rate: 0` vs. a positive value.
+- **Git latency:** inject controlled network delay to observe the timer and long-task timer.
+- **Git unavailable:** sever remote connectivity after a successful clone; verify the server can serve the local copy and revision stays unchanged.
+- **No local clone:** restart Config Server while Git is down; verify requests fail when lazy clone has no cache.
+- **Client retry:** make Config Server unavailable during startup, then restore it before attempts exhaust.
+- **Authentication failure:** supply invalid credentials to verify clear error reporting without infinite retries.
+- **Multiple replicas:** create a scenario where one replica fetches and another fails; compare revisions and health.
+- **Recovery:** restore Git, verify the next fetch updates the revision, and confirm clients receive the new configuration.
 
-Ghi lại thời điểm bắt đầu/kết thúc, application/profile/label, Config Server instance, revision, HTTP status, số lần retry và kết quả backend. Không dùng repository production hoặc ngắt backend đang phục vụ traffic thật để thử nghiệm.
+Record start/end timestamps, application/profile/label, Config Server instance, revision, HTTP status, retry count, and backend outcome. Never use production repositories or disrupt backends serving live traffic for tests.
 
-## 14. Lỗi thường gặp
+## 14. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Config Server startup thành công nhưng request đầu tiên lỗi | Lazy clone chưa chạy trong startup | Bật `clone-on-start` để kiểm tra repository sớm |
-| Mỗi request đều chậm và Git provider bị tải cao | `refresh-rate: 0` khiến fetch mỗi request | Chọn refresh rate dương theo freshness SLO |
-| Config Server trả 200 nhưng client dùng config cũ | Local working copy vẫn được phục vụ khi Git remote down | Theo dõi revision và last successful fetch |
-| Client startup mất nhiều thời gian sau sự cố | Retry/backoff cộng dồn hoặc timeout quá lớn | Đặt retry budget và timeout theo startup budget |
-| Retry không chạy ở Config Client 5.1 | Chưa bật `spring.cloud.config.retry.enabled` | Bật retry rõ ràng và `fail-fast` theo yêu cầu |
-| Retry không hoạt động ở phiên bản cũ | Thiếu Spring Retry dependency hoặc interceptor | Kiểm tra release train và dependency |
-| Health UP nhưng Git chưa có commit mới | Health kiểm tra repository có thể trả dữ liệu từ local clone | Thêm freshness check theo revision |
-| Chỉ một replica trả config cũ | Local working copy của replica đó không đồng bộ | So sánh fetch timestamp và revision theo instance |
-| Git timeout không dừng thao tác tổng thể đúng kỳ vọng | `git.timeout` chỉ giới hạn kết nối | Đặt thêm timeout HTTP client và theo dõi toàn request |
-| Dashboard có quá nhiều time series | Gắn commit SHA hoặc label tùy ý vào metric tags | Dùng tag cardinality thấp; đưa revision vào log/trace |
+| Config Server starts cleanly but first request fails | Lazy clone did not run during startup | Enable `clone-on-start` to validate repository early |
+| Every request is slow and Git provider is overloaded | `refresh-rate: 0` fetches on every request | Choose a positive refresh rate aligned with freshness SLO |
+| Config Server returns 200 yet clients use stale config | Local working copy still served during Git outage | Track revision and last successful fetch |
+| Client startup takes a long time after an outage | Cumulative retry/backoff or excessive timeouts | Size retry budget and timeouts to startup budget |
+| Retries do not run in Config Client 5.1 | `spring.cloud.config.retry.enabled` not enabled | Explicitly enable retry and `fail-fast` as required |
+| Retries do not work in older versions | Missing Spring Retry dependency or interceptor | Check release train and dependencies |
+| Health UP yet Git lacks new commits | Repository health check can succeed from local clone | Add revision-based freshness checks |
+| Only one replica returns stale config | That replica's local working copy is out of sync | Compare fetch timestamps and revisions per instance |
+| Git timeout does not bound overall operation as expected | `git.timeout` limits connection establishment only | Add HTTP client timeouts and monitor full request duration |
+| Dashboard explodes in time series count | Commit SHAs or arbitrary labels placed in metric tags | Use low-cardinality tags; put revisions in logs/traces |
 
-## 15. Checklist production
+## 15. Production Checklist
 
-- Bật Actuator metrics và registry phù hợp; bảo vệ endpoint quản trị.
-- Theo dõi `spring.cloud.config.environment.find` và `.active`.
-- Theo dõi span `spring.cloud.config.environment.find`.
-- Phân biệt HTTP request latency với backend fetch latency.
-- Quyết định rõ `clone-on-start` theo yêu cầu fail-fast.
-- Chọn `refresh-rate` theo freshness SLO và tải Git provider.
-- Theo dõi revision local và thời điểm fetch thành công cuối cùng.
-- Cấu hình Git connection timeout và Config Client connect/read timeout.
-- Bật retry có giới hạn cho Config Client startup khi cần.
-- Phân biệt retry của client với fetch Git ở Config Server.
-- Có health probe cho application/profile/label production thực tế.
-- Theo dõi từng Config Server replica và local working copy.
-- Không log secret hoặc config values.
-- Không gắn commit SHA, token hoặc branch tự do làm metric tag.
-- Kiểm thử Git outage, cold clone, retry exhaustion và recovery.
-- Chỉ đánh dấu rollout thành công sau khi xác nhận revision thực tế được phục vụ.
+- Enable Actuator metrics and the right registry; secure management endpoints.
+- Monitor `spring.cloud.config.environment.find` and `.active`.
+- Monitor the `spring.cloud.config.environment.find` span.
+- Separate HTTP request latency from backend fetch latency.
+- Explicitly decide `clone-on-start` per fail-fast requirements.
+- Choose `refresh-rate` based on freshness SLO and Git provider load.
+- Track local revision and timestamp of the last successful fetch.
+- Configure Git connection timeout and Config Client connect/read timeouts.
+- Enable bounded retries for Config Client startup when needed.
+- Distinguish client retries from Config Server Git fetches.
+- Configure health probes for actual production applications/profiles/labels.
+- Monitor each Config Server replica and its local working copy individually.
+- Never log secrets or config values.
+- Never put commit SHAs, tokens, or arbitrary branches into metric tags.
+- Test Git outages, cold clones, retry exhaustion, and recovery.
+- Mark rollouts successful only after verifying the actual served revision.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. `spring.cloud.config.environment.find` đo phần nào của request?
-2. Vì sao metric `environment.find` không đủ để xác định chính xác thời gian JGit fetch?
-3. `refresh-rate: 0`, giá trị dương và giá trị âm khác nhau thế nào?
-4. Vì sao Config Server có thể trả HTTP 200 trong khi Git remote đang không truy cập được?
-5. `clone-on-start` thay đổi thời điểm phát hiện lỗi Git như thế nào?
-6. Config Server Health Indicator kiểm tra repository với application/profile/label nào theo mặc định?
-7. Client retry và Git refresh/fetch khác nhau ở thành phần nào và thời điểm nào?
-8. Trong Spring Cloud Config 5.1, `max-attempts: 6` có nghĩa là sáu lần retry hay sáu lần gọi tổng cộng?
-9. Vì sao không nên retry vô hạn khi credential Git sai hoặc label không tồn tại?
-10. Cần theo dõi dữ liệu nào để phát hiện một Config Server replica đang phục vụ revision cũ?
+1. Which part of the request does `spring.cloud.config.environment.find` measure?
+2. Why is `environment.find` alone insufficient to determine exact JGit fetch time?
+3. How do `refresh-rate: 0`, a positive value, and a negative value differ?
+4. Why can Config Server return HTTP 200 while the Git remote is unreachable?
+5. How does `clone-on-start` change when Git errors are detected?
+6. Which application/profile/label does Config Server Health Indicator check by default?
+7. How do client retry and Git refresh/fetch differ in component and timing?
+8. In Spring Cloud Config 5.1, does `max-attempts: 6` mean six retries or six total calls?
+9. Why should wrong Git credentials or missing labels not be retried indefinitely?
+10. What data must be tracked to detect a Config Server replica serving a stale revision?
 
-Hãy triển khai Config Server và một Config Client trong staging, dùng Git repository có ít nhất hai commit. Bật `clone-on-start`, Prometheus metrics và tracing. Đo lần clone đầu, request warm và request sau khi commit mới được push. Thử đặt `refresh-rate` thành 0 rồi một giá trị dương, so sánh số lần fetch và độ trễ cập nhật. Tiếp theo ngắt Git remote sau khi local clone đã tồn tại để quan sát server phục vụ revision cũ; restart server khi remote vẫn down để kiểm tra cold-start failure. Cuối cùng tạo lỗi kết nối Config Server để kiểm thử client retry, rồi đối chiếu số lần retry với trace và thời gian startup. Ghi nhận desired revision và applied revision ở từng bước.
+Deploy a Config Server and a Config Client in staging using a Git repository with at least two commits. Enable `clone-on-start`, Prometheus metrics, and tracing. Measure the initial clone, a warm request, and a request after pushing a new commit. Try setting `refresh-rate` to 0 and then to a positive value, comparing fetch counts and update latency. Next, disconnect the Git remote after the local clone exists to observe the server serving the old revision; restart the server while the remote remains down to verify cold-start failure. Finally, induce a Config Server connectivity error to test client retries, then correlate retry count with traces and startup duration. Record desired vs. applied revisions at every step.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Config — Observability](https://docs.spring.io/spring-cloud-config/reference/observability.html)
 - [Spring Cloud Config — Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html)
@@ -518,4 +518,3 @@ Hãy triển khai Config Server và một Config Client trong staging, dùng Git
 - [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
 - [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
-

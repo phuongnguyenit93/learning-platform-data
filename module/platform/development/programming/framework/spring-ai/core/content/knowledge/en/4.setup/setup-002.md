@@ -1,63 +1,63 @@
-# Quản lý phiên bản Spring AI bằng BOM
+# Managing Spring AI Versions with a BOM
 
-Spring AI gồm nhiều thư viện và starter để kết nối mô hình chat, embedding, vector store và các thành phần liên quan. Các module này cần được dùng theo một bộ phiên bản tương thích. Nếu khai báo phiên bản riêng cho từng dependency, dự án dễ vô tình trộn các bản Spring AI khác nhau hoặc nâng một module mà quên module còn lại.
+Spring AI consists of multiple libraries and starters for connecting chat models, embeddings, vector stores, and related components. These modules must be used in a compatible version set. If you declare individual versions for each dependency, a project can easily mix different Spring AI releases by mistake or upgrade one module while forgetting another.
 
-Spring AI cung cấp Bill of Materials (BOM) để quản lý phiên bản tập trung. Khi import BOM vào Maven hoặc Gradle, các dependency Spring AI được BOM quản lý có thể bỏ phần version tại từng khai báo. Nhờ đó, dự án chỉ cần chọn một phiên bản Spring AI tại một nơi và giữ các module trong cùng bộ phát hành.
+Spring AI provides a Bill of Materials (BOM) for centralized version management. When you import the BOM into Maven or Gradle, Spring AI dependencies managed by the BOM can omit the version in individual declarations. As a result, the project only needs to select a single Spring AI version in one place and keeps all modules within the same release train.
 
-Bài học này hướng dẫn cách cấu hình BOM, cách tổ chức dependency trong dự án Spring Boot, cách nâng phiên bản có kiểm soát và cách kiểm tra phiên bản thực tế mà công cụ build đã phân giải.
+This lesson explains how to configure the BOM, how to organize dependencies in a Spring Boot project, how to perform controlled version upgrades, and how to inspect the actual versions resolved by the build tool.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích BOM và vai trò của dependency management.
-- Cấu hình Spring AI BOM trong Maven và Gradle.
-- Phân biệt trách nhiệm quản lý phiên bản của Spring Boot BOM và Spring AI BOM.
-- Kiểm tra dependency graph để tìm xung đột hoặc khai báo ghi đè.
-- Nâng phiên bản Spring AI theo một quy trình có thể kiểm chứng.
+- Explain what a BOM is and the role of dependency management.
+- Configure the Spring AI BOM in Maven and Gradle.
+- Distinguish between the version management responsibilities of the Spring Boot BOM and the Spring AI BOM.
+- Inspect the dependency graph to find conflicts or version overrides.
+- Upgrade Spring AI versions using a verifiable workflow.
 
-## 1. BOM là gì?
+## 1. What is a BOM?
 
-Bill of Materials (BOM) là một POM có kiểu đóng gói `pom`, chứa các quy tắc quản lý phiên bản của một nhóm dependency. BOM cho biết phiên bản nào nên được dùng cho các thư viện thuộc cùng một bộ phát hành.
+A Bill of Materials (BOM) is a POM with `pom` packaging that contains version management rules for a group of dependencies. The BOM specifies which version should be used for libraries belonging to the same release train.
 
-Trong Maven, BOM thường được import trong phần `dependencyManagement` với:
+In Maven, a BOM is typically imported in the `dependencyManagement` section with:
 
-- `type` là `pom`.
-- `scope` là `import`.
+- `type` set to `pom`.
+- `scope` set to `import`.
 
-Sau khi import, Maven có thể lấy phiên bản đã quản lý cho các dependency tương ứng khi dự án khai báo chúng mà không ghi version trực tiếp.
+Once imported, Maven can retrieve the managed version for the corresponding dependencies when the project declares them without specifying a version directly.
 
-Ví dụ, một dự án dùng nhiều thành phần Spring AI có thể cần:
+For example, a project using multiple Spring AI components might need:
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Spring AI model starter | Kết nối một provider chat hoặc embedding. |
-| Spring AI core | Các abstraction và API chung của Spring AI. |
-| Spring AI vector store integration | Tích hợp kho vector cụ thể. |
-| Spring AI observability hoặc module bổ trợ | Hỗ trợ quan sát và các khả năng liên quan, tùy phiên bản. |
+| Spring AI model starter | Connect to a chat or embedding provider. |
+| Spring AI core | Common abstractions and APIs of Spring AI. |
+| Spring AI vector store integration | Integrate with a specific vector store. |
+| Spring AI observability or add-on module | Support observability and related capabilities, depending on the version. |
 
-Các module có thể phụ thuộc lẫn nhau. BOM giúp giữ những module do Spring AI phát hành trong một bộ phiên bản đã được dự án lựa chọn, giảm nguy cơ lỗi do lệch phiên bản.
+Modules can depend on each other. The BOM helps keep modules published by Spring AI aligned to a project-selected version set, reducing the risk of version mismatch errors.
 
-BOM không tự thêm tất cả thư viện vào ứng dụng. Nó quản lý phiên bản. Ứng dụng vẫn phải khai báo những dependency mà mã nguồn hoặc cấu hình thực sự sử dụng.
+A BOM does not automatically add every library to the application. It manages versions. The application must still declare the dependencies that its source code or configuration actually uses.
 
-## 2. Phân biệt Spring Boot BOM và Spring AI BOM
+## 2. Distinguish Between the Spring Boot BOM and the Spring AI BOM
 
-Spring Boot và Spring AI có phạm vi quản lý phiên bản riêng:
+Spring Boot and Spring AI have separate version management scopes:
 
-| BOM | Trách nhiệm chính |
+| BOM | Primary responsibility |
 |---|---|
-| Spring Boot dependency management | Quản lý phiên bản các dependency thuộc hệ sinh thái Spring Boot và những thư viện mà bản Boot đó quản lý. |
-| Spring AI BOM | Quản lý phiên bản các artifact thuộc bộ Spring AI. |
+| Spring Boot dependency management | Manages versions of dependencies in the Spring Boot ecosystem and libraries managed by that Boot release. |
+| Spring AI BOM | Manages versions of artifacts belonging to the Spring AI suite. |
 
-Spring AI chạy trong ứng dụng Spring Boot, vì vậy cần chọn một bản Spring AI tương thích với dòng Spring Boot và Java mà dự án đang sử dụng. Hãy kiểm tra ma trận tương thích và ghi chú phát hành của đúng dòng Spring AI trước khi chọn phiên bản.
+Spring AI runs inside a Spring Boot application, so you need to choose a Spring AI release compatible with the Spring Boot line and Java version your project uses. Check the compatibility matrix and release notes of the exact Spring AI line before picking a version.
 
-Nếu dự án dùng `spring-boot-starter-parent`, parent thường đã cung cấp dependency management cho Spring Boot. Dự án có thể import thêm Spring AI BOM trong `dependencyManagement`. Không nên tự ý đặt phiên bản riêng cho Spring Framework, Spring Boot hoặc các dependency nền tảng chỉ để xử lý một lỗi chưa được xác định.
+If the project uses `spring-boot-starter-parent`, the parent already provides dependency management for Spring Boot. The project can additionally import the Spring AI BOM inside `dependencyManagement`. Do not arbitrarily set custom versions for Spring Framework, Spring Boot, or foundational dependencies just to work around an undiagnosed error.
 
-Trong dự án không dùng Spring Boot parent, nhóm cần quyết định cách quản lý cả Boot BOM và Spring AI BOM. Hãy giữ các quy tắc đó tại một nơi trung tâm và kiểm tra dependency graph sau khi thay đổi, vì các BOM khác nhau có thể cùng quản lý một số dependency bắc cầu.
+In projects that do not use the Spring Boot parent, the team must decide how to manage both the Boot BOM and the Spring AI BOM. Keep those rules in a central place and inspect the dependency graph after changes, because different BOMs may both manage certain transitive dependencies.
 
-## 3. Cấu hình Spring AI BOM với Maven
+## 3. Configure the Spring AI BOM with Maven
 
-### 3.1. Khai báo phiên bản tập trung
+### 3.1. Centralized Version Declaration
 
-Trong `pom.xml`, đặt phiên bản Spring AI thành một property:
+In `pom.xml`, define the Spring AI version as a property:
 
 ~~~xml
 <properties>
@@ -66,9 +66,9 @@ Trong `pom.xml`, đặt phiên bản Spring AI thành một property:
 </properties>
 ~~~
 
-Các giá trị trên là placeholder. Thay chúng bằng phiên bản Java và phiên bản Spring AI phù hợp với dòng Spring Boot của dự án.
+The values above are placeholders. Replace them with a Java version and a Spring AI version compatible with your project's Spring Boot line.
 
-Import BOM trong `dependencyManagement`:
+Import the BOM in `dependencyManagement`:
 
 ~~~xml
 <dependencyManagement>
@@ -84,7 +84,7 @@ Import BOM trong `dependencyManagement`:
 </dependencyManagement>
 ~~~
 
-Sau đó khai báo starter mà ứng dụng cần trong `dependencies`. Ví dụ dưới đây minh họa một starter model; hãy dùng đúng artifact name của dòng Spring AI đã chọn:
+Then declare the starter your application needs under `dependencies`. The example below illustrates a model starter; use the exact artifact name from your selected Spring AI line:
 
 ~~~xml
 <dependencies>
@@ -95,11 +95,11 @@ Sau đó khai báo starter mà ứng dụng cần trong `dependencies`. Ví dụ
 </dependencies>
 ~~~
 
-Dependency không cần ghi version vì Maven tra cứu version đã được quản lý trong BOM. Nếu dự án dùng provider hoặc integration khác, thêm artifact tương ứng nhưng vẫn để BOM quản lý phiên bản.
+The dependency does not need a version because Maven looks up the managed version in the BOM. If the project uses another provider or integration, add the corresponding artifact while still letting the BOM manage the version.
 
-### 3.2. Đặt BOM trong dự án nhiều module
+### 3.2. Placing the BOM in a Multi-Module Project
 
-Với Maven multi-module, có thể đặt property và BOM trong POM cha để các module con cùng kế thừa:
+In a multi-module Maven project, you can place the property and BOM in the parent POM so child modules inherit them together:
 
 ~~~xml
 <!-- Parent pom.xml -->
@@ -122,7 +122,7 @@ Với Maven multi-module, có thể đặt property và BOM trong POM cha để 
 </dependencyManagement>
 ~~~
 
-Module con chỉ khai báo dependency cần dùng:
+Child modules only declare the dependencies they need:
 
 ~~~xml
 <dependencies>
@@ -133,14 +133,14 @@ Module con chỉ khai báo dependency cần dùng:
 </dependencies>
 ~~~
 
-Điều này hoạt động khi module con thực sự kế thừa POM cha có `dependencyManagement`. Chỉ khai báo một POM trong danh sách `<modules>` của aggregator không tự làm cho dependency management được kế thừa nếu quan hệ parent chưa được thiết lập.
+This works when the child module actually inherits the parent POM that contains `dependencyManagement`. Simply listing a POM in an aggregator's `<modules>` list does not automatically inherit dependency management if the parent relationship has not been established.
 
-### 3.3. Tránh ghi đè phiên bản không cần thiết
+### 3.3. Avoid Unnecessary Version Overrides
 
-Khai báo version trực tiếp trong dependency có thể ghi đè phiên bản được quản lý:
+Declaring a version directly inside a dependency can override the managed version:
 
 ~~~xml
-<!-- Không nên làm nếu không có lý do tương thích đã được xác minh -->
+<!-- Do not do this without a verified compatibility reason -->
 <dependency>
     <groupId>org.springframework.ai</groupId>
     <artifactId>spring-ai-core</artifactId>
@@ -148,17 +148,17 @@ Khai báo version trực tiếp trong dependency có thể ghi đè phiên bản
 </dependency>
 ~~~
 
-Khi một starter dùng phiên bản do BOM quản lý nhưng một module Spring AI khác bị ghim ở phiên bản khác, dependency graph có thể chứa các module không cùng bộ phát hành. Chỉ override khi release note, hướng dẫn tương thích hoặc kết quả điều tra xác nhận đó là lựa chọn cần thiết. Ghi lại lý do và thêm kiểm thử để phát hiện hồi quy.
+When a starter uses the BOM-managed version while another Spring AI module is pinned to a different version, the dependency graph can contain modules from mismatched releases. Only override when release notes, compatibility guides, or investigation results confirm it is a necessary choice. Document the reason and add tests to catch regressions.
 
-## 4. Cấu hình Spring AI BOM với Gradle
+## 4. Configure the Spring AI BOM with Gradle
 
-Gradle hỗ trợ import Maven BOM bằng dependency platform. Có thể khai báo phiên bản trong `gradle.properties`:
+Gradle supports importing Maven BOMs via platform dependencies. You can declare the version in `gradle.properties`:
 
 ~~~properties
 springAiVersion=YOUR_COMPATIBLE_SPRING_AI_VERSION
 ~~~
 
-Trong `build.gradle` dùng Groovy DSL:
+In `build.gradle` using Groovy DSL:
 
 ~~~groovy
 dependencies {
@@ -170,7 +170,7 @@ dependencies {
 }
 ~~~
 
-Với Kotlin DSL trong `build.gradle.kts`:
+With Kotlin DSL in `build.gradle.kts`:
 
 ~~~kotlin
 dependencies {
@@ -182,130 +182,130 @@ dependencies {
 }
 ~~~
 
-`platform(...)` đưa các dependency constraint từ BOM vào cấu hình Gradle. Các dependency Spring AI được BOM quản lý có thể bỏ version ở khai báo riêng.
+`platform(...)` imports the dependency constraints from the BOM into the Gradle configuration. Spring AI dependencies managed by the BOM can omit the version in individual declarations.
 
-Với dự án nhiều module, hãy đưa phiên bản vào một nơi dùng chung, chẳng hạn convention plugin, version catalog hoặc cấu hình build dùng chung. Đảm bảo mỗi module có dùng Spring AI đều nhận cùng platform. Đừng giả định rằng khai báo platform trong một module tự động áp dụng cho mọi module khác.
+For multi-module projects, place the version in a shared location, such as a convention plugin, version catalog, or shared build configuration. Ensure every module using Spring AI receives the same platform. Do not assume that declaring a platform in one module automatically applies to all other modules.
 
-Gradle cũng có `enforcedPlatform(...)`, nhưng cơ chế này ép các phiên bản trong platform mạnh hơn và có thể ảnh hưởng đến dependency được khai báo bởi thành phần khác. Chỉ dùng khi nhóm hiểu rõ tác động và thực sự cần ép phiên bản. Với cấu hình thông thường, bắt đầu bằng `platform(...)` rồi kiểm tra kết quả phân giải.
+Gradle also has `enforcedPlatform(...)`, but this mechanism enforces platform versions more strictly and can affect dependencies declared by other components. Only use it when the team understands the impact and genuinely needs to force versions. For standard configurations, start with `platform(...)` and inspect the resolution results.
 
-## 5. Chọn phiên bản Spring AI phù hợp
+## 5. Choose the Right Spring AI Version
 
-Không nên chọn phiên bản chỉ vì đó là số mới nhất nhìn thấy trong một ví dụ. Cần đối chiếu ít nhất các yếu tố:
+Do not pick a version solely because it is the latest number seen in an example. You must cross-check at least these factors:
 
-1. **Spring Boot:** dòng Spring AI được chọn có hỗ trợ phiên bản Boot mà ứng dụng đang dùng không?
-2. **Java:** phiên bản Java tối thiểu của bản Spring AI và Boot có phù hợp với toolchain của dự án không?
-3. **Provider và integration:** starter hoặc vector store mà ứng dụng cần có tồn tại trong dòng phát hành đó không?
-4. **API:** các class, method và tên artifact mà mã nguồn sử dụng có còn tương thích không?
-5. **Vận hành:** provider có hỗ trợ tính năng cần thiết, giới hạn token, streaming và structured output theo cấu hình dự kiến không?
+1. **Spring Boot:** Does the selected Spring AI line support the Spring Boot version your application uses?
+2. **Java:** Does the minimum Java version of the Spring AI and Boot releases match your project's toolchain?
+3. **Providers and integrations:** Does the starter or vector store your application needs exist in that release line?
+4. **API:** Are the classes, methods, and artifact names used by your source code still compatible?
+5. **Operations:** Does the provider support the required features, token limits, streaming, and structured output under the planned configuration?
 
-Đọc tài liệu phát hành và hướng dẫn migration của phiên bản mục tiêu trước khi thay đổi. Tên starter và cách cấu hình có thể thay đổi giữa các dòng phát hành lớn. Ví dụ, không nên sao chép artifact name từ một hướng dẫn cũ mà không kiểm tra nó có thuộc đúng dòng Spring AI đang dùng hay không.
+Read the release documentation and migration guide for the target version before making changes. Starter names and configuration properties can change between major release lines. For example, do not copy an artifact name from an old guide without checking whether it belongs to the exact Spring AI line you are using.
 
-Giữ một phiên bản ổn định trong môi trường phát triển và CI. Tránh dùng phiên bản động hoặc snapshot trong build phát hành nếu nhóm không có quy trình kiểm soát tính thay đổi của artifact.
+Keep a stable version across development and CI environments. Avoid dynamic or snapshot versions in release builds unless the team has a process to control artifact mutability.
 
-## 6. Kiểm tra phiên bản đã được phân giải
+## 6. Inspect the Resolved Versions
 
-Phiên bản trong file build là cấu hình mong muốn. Phiên bản thực tế cần được xác minh qua dependency graph mà Maven hoặc Gradle đã phân giải.
+Versions in the build file represent the desired configuration. Actual versions must be verified via the dependency graph resolved by Maven or Gradle.
 
-### 6.1. Với Maven
+### 6.1. With Maven
 
-Xem dependency tree của Spring AI:
+Inspect the Spring AI dependency tree:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.ai
 ~~~
 
-Xem POM hiệu lực để kiểm tra `dependencyManagement`, property và cấu hình được kế thừa:
+View the effective POM to check inherited `dependencyManagement`, properties, and configuration:
 
 ~~~bash
 mvn help:effective-pom
 ~~~
 
-Khi cần tập trung vào dependency tree đầy đủ, bỏ bộ lọc `-Dincludes` hoặc điều chỉnh bộ lọc theo group/artifact cần điều tra.
+When you need to inspect the full dependency tree, omit the `-Dincludes` filter or adjust the filter for the group/artifact under investigation.
 
-### 6.2. Với Gradle
+### 6.2. With Gradle
 
-Xem dependency tree của runtime:
+Inspect the runtime dependency tree:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Tìm lý do một dependency Spring AI được chọn ở phiên bản cụ thể:
+Find out why a specific Spring AI dependency version was selected:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-ai --configuration runtimeClasspath
 ~~~
 
-Trên Windows PowerShell, có thể chạy lệnh Gradle wrapper trên một dòng:
+On Windows PowerShell, you can run the Gradle wrapper command on a single line:
 
 ~~~powershell
 ./gradlew dependencyInsight --dependency spring-ai --configuration runtimeClasspath
 ~~~
 
-Hãy kiểm tra cả compile và runtime configuration nếu chúng có thể phân giải dependency khác nhau. Đặc biệt chú ý các dòng thể hiện phiên bản được chọn, phiên bản bị loại và nguyên nhân lựa chọn.
+Check both compile and runtime configurations if they may resolve dependencies differently. Pay special attention to lines showing the selected version, rejected versions, and selection reasons.
 
-## 7. Nâng cấp Spring AI theo quy trình
+## 7. Upgrade Spring AI with a Structured Process
 
-Nâng phiên bản nên là một thay đổi có phạm vi rõ ràng:
+A version upgrade should be a clearly scoped change:
 
-1. Ghi nhận phiên bản Spring Boot, Java và Spring AI hiện tại.
-2. Chọn phiên bản mục tiêu sau khi kiểm tra tương thích và release notes.
-3. Thay đổi property phiên bản Spring AI tại nơi trung tâm.
-4. Xem lại tên artifact, cấu hình provider, API đã deprecated hoặc thay đổi.
-5. Đồng bộ và kiểm tra dependency graph để tìm phiên bản bị override hoặc xung đột.
-6. Chạy compile, unit test và integration test liên quan.
-7. Kiểm tra lời gọi thực tế đến provider: chat, streaming, structured output và các integration ứng dụng đang dùng.
-8. Ghi lại phiên bản đã xác minh trong tài liệu triển khai và phát hành.
+1. Record the current Spring Boot, Java, and Spring AI versions.
+2. Choose the target version after checking compatibility and release notes.
+3. Update the Spring AI version property in the central location.
+4. Review artifact names, provider configurations, and deprecated or changed APIs.
+5. Sync and inspect the dependency graph to detect overridden or conflicting versions.
+6. Run compilation, unit tests, and relevant integration tests.
+7. Verify real provider calls: chat, streaming, structured output, and any integrations used by the application.
+8. Record the verified versions in the deployment and release documentation.
 
-Nếu nâng phiên bản Spring Boot cùng lúc với Spring AI, hãy cân nhắc tách thành các thay đổi nhỏ khi có thể. Khi có lỗi, thay đổi từng nhóm giúp xác định nguyên nhân dễ hơn. Nếu bắt buộc nâng cùng lúc, phải kiểm tra tương thích của cả bộ phiên bản và lưu lại dependency graph trước/sau.
+If upgrading Spring Boot alongside Spring AI, consider splitting them into smaller changes when possible. When errors arise, changing one group at a time makes isolating the root cause easier. If upgrading together is unavoidable, verify compatibility of the combined version set and save before/after dependency graphs.
 
-Trong CI, nên chạy build sạch để phát hiện vấn đề mà cache cục bộ có thể che khuất. Với Gradle, dependency locking có thể giúp giữ phiên bản đã phân giải ổn định giữa các lần build. Với Maven, cần bảo đảm property và POM cha được quản lý trong repository, đồng thời kiểm tra kết quả dependency resolution trong pipeline.
+In CI, run clean builds to catch issues that local caches might mask. With Gradle, dependency locking can help keep resolved versions stable across builds. With Maven, ensure properties and parent POMs are tracked in the repository and verify dependency resolution output in the pipeline.
 
-## 8. Xử lý các lỗi thường gặp
+## 8. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | How to check and resolve |
 |---|---|---|
-| Maven không tìm thấy version cho dependency Spring AI | BOM chưa được import đúng vị trí, sai tọa độ hoặc module không kế thừa POM cha. | Xem effective POM; kiểm tra `dependencyManagement`, `type`, `scope` và quan hệ parent. |
-| Artifact không tồn tại | Tên starter không thuộc dòng Spring AI đang chọn hoặc tọa độ bị viết sai. | Tra cứu danh sách artifact của đúng release; không thay bằng tên lấy từ hướng dẫn cũ một cách suy đoán. |
-| Hai module Spring AI có version khác nhau | Có khai báo version trực tiếp, BOM khác hoặc dependency management ở module con ghi đè. | Xem dependency tree/insight; loại bỏ override không cần thiết và tập trung quản lý version. |
-| Lỗi `NoSuchMethodError` hoặc `ClassNotFoundException` | Các thư viện runtime không tương thích hoặc class đã đổi giữa các phiên bản. | Xác định JAR thực tế trong runtime graph; đồng bộ BOM và kiểm tra migration guide. |
-| Build thành công nhưng chạy lỗi khi gọi provider | Khác biệt cấu hình, starter hoặc khả năng provider; có thể thiếu biến môi trường hay model không hỗ trợ tính năng. | Kiểm tra cấu hình provider, secret, log đã che dữ liệu và integration test. |
-| IDE hiển thị dependency cũ | Project model hoặc cache của IDE chưa được đồng bộ. | Reload Maven/Gradle project, sau đó xác minh bằng lệnh build trong terminal. |
+| Maven cannot find the version for a Spring AI dependency | BOM was not imported in the right place, coordinates are wrong, or module does not inherit the parent POM. | Check the effective POM; verify `dependencyManagement`, `type`, `scope`, and parent relationship. |
+| Artifact does not exist | Starter name does not belong to the chosen Spring AI line or coordinates are misspelled. | Look up the artifact list for the exact release; do not guess replacements from old guides. |
+| Two Spring AI modules have different versions | Direct version declaration, another BOM, or child-module dependency management is overriding it. | Inspect dependency tree/insight; remove unnecessary overrides and centralize version management. |
+| `NoSuchMethodError` or `ClassNotFoundException` | Incompatible runtime libraries or classes changed between versions. | Identify the actual JARs on the runtime graph; align the BOM and review the migration guide. |
+| Build succeeds but fails at runtime when calling provider | Differences in configuration, starter, or provider capabilities; missing environment variable or unsupported model feature. | Check provider configuration, secrets, sanitized logs, and integration tests. |
+| IDE shows stale dependencies | IDE project model or cache is out of sync. | Reload the Maven/Gradle project, then verify with a build command in the terminal. |
 
-Không xử lý lỗi phiên bản bằng cách thêm nhiều version override cùng lúc. Trước tiên hãy tìm dependency nào đưa phiên bản không mong muốn vào graph, sau đó sửa tại nguồn quản lý phù hợp.
+Do not fix version errors by adding multiple version overrides at once. First locate which dependency introduces the unwanted version into the graph, then fix it at the appropriate management source.
 
-## 9. Các nguyên tắc quản lý phiên bản trong nhóm
+## 9. Team Version Management Principles
 
-- Chỉ định một nguồn quản lý phiên bản Spring AI cho toàn dự án.
-- Dùng cùng một BOM cho các module Spring AI trong một ứng dụng, trừ khi có ngoại lệ đã được phân tích và ghi lại.
-- Không ghim version riêng cho từng starter nếu BOM đã quản lý dependency đó.
-- Không nâng riêng một module Spring AI lên bản khác chỉ để thử sửa lỗi mà chưa kiểm tra tương thích.
-- Ghi lại phiên bản Spring Boot, Spring AI, Java và provider trong tài liệu build hoặc release.
-- Kiểm tra dependency graph trong CI sau khi thay đổi BOM.
-- Đọc release notes và migration guide trước khi nâng dòng phiên bản lớn.
-- Dùng secret ngoài file build để quản lý API key; BOM không quản lý cấu hình xác thực của provider.
+- Designate a single source of Spring AI version management for the entire project.
+- Use the same BOM across Spring AI modules within an application, unless an exception has been analyzed and documented.
+- Do not pin individual versions on starters if the BOM already manages that dependency.
+- Do not upgrade a single Spring AI module to a different version just to try fixing a bug without verifying compatibility.
+- Record Spring Boot, Spring AI, Java, and provider versions in build or release documentation.
+- Check the dependency graph in CI after changing the BOM.
+- Read release notes and migration guides before upgrading to a new major version line.
+- Use external secrets outside the build file to manage API keys; the BOM does not manage provider authentication configuration.
 
-## 10. Bài tập thực hành
+## 10. Hands-on Exercise
 
-Tạo một ứng dụng Spring Boot nhỏ sử dụng một chat model qua Spring AI:
+Create a small Spring Boot application that uses a chat model via Spring AI:
 
-1. Xác định phiên bản Spring Boot và Java mà dự án đang dùng.
-2. Chọn một phiên bản Spring AI tương thích từ tài liệu phát hành.
-3. Import `spring-ai-bom` trong Maven hoặc khai báo `platform(...)` trong Gradle.
-4. Thêm starter của provider mà ứng dụng sử dụng, không ghi version riêng nếu BOM đã quản lý.
-5. Viết một service gọi `ChatClient` để gửi câu hỏi thử nghiệm.
-6. Chạy dependency tree hoặc dependency insight và ghi lại phiên bản Spring AI được phân giải.
-7. Thử tạm tạo một khai báo version riêng cho một module Spring AI trong nhánh thử nghiệm; quan sát dependency graph thay đổi ra sao, sau đó bỏ override.
-8. Nâng property BOM sang một bản tương thích mới trong nhánh thử nghiệm, đọc release notes và chạy lại kiểm thử.
+1. Identify the Spring Boot and Java versions the project currently uses.
+2. Pick a compatible Spring AI version from the release documentation.
+3. Import `spring-ai-bom` in Maven or declare `platform(...)` in Gradle.
+4. Add the starter for the provider your application uses, omitting an explicit version if the BOM manages it.
+5. Write a service that calls `ChatClient` to send a test prompt.
+6. Run dependency tree or dependency insight and record the resolved Spring AI version.
+7. Temporarily declare an explicit version on one Spring AI module on an experimental branch; observe how the dependency graph changes, then remove the override.
+8. Upgrade the BOM property to a newer compatible release on an experimental branch, read the release notes, and re-run tests.
 
-Kết quả cần có là file build dùng BOM tại một nơi, dependency graph đã xác minh, cùng ghi chú ngắn về phiên bản Boot/Java/Spring AI và các bài kiểm tra đã chạy.
+The expected outcome is a build file using the BOM in a single place, a verified dependency graph, and a brief note listing the Boot/Java/Spring AI versions and tests executed.
 
-## 11. Những điểm cần nhớ
+## 11. Key Takeaways
 
-- BOM quản lý phiên bản dependency theo một bộ; nó không tự thêm thư viện vào ứng dụng.
-- Spring Boot BOM và Spring AI BOM có phạm vi quản lý khác nhau; cần chọn các phiên bản tương thích.
-- Maven import BOM trong `dependencyManagement` với `type=pom` và `scope=import`.
-- Gradle có thể dùng `platform("org.springframework.ai:spring-ai-bom:...")` để nhận dependency constraints.
-- Tập trung version tại property hoặc cấu hình dùng chung và tránh override không có căn cứ.
-- Dependency tree và effective POM/dependency insight cho biết phiên bản build thực sự chọn.
-- Sau khi nâng BOM, cần kiểm tra release notes, dependency graph, build và integration với provider.
+- A BOM manages dependency versions as a cohesive set; it does not automatically add libraries to the application.
+- The Spring Boot BOM and Spring AI BOM have different management scopes; compatible versions must be selected.
+- Maven imports a BOM under `dependencyManagement` with `type=pom` and `scope=import`.
+- Gradle can use `platform("org.springframework.ai:spring-ai-bom:...")` to apply dependency constraints.
+- Centralize the version in a property or shared configuration and avoid ungrounded overrides.
+- Dependency tree and effective POM/dependency insight reveal the versions the build actually selects.
+- After upgrading the BOM, check release notes, the dependency graph, the build, and provider integrations.

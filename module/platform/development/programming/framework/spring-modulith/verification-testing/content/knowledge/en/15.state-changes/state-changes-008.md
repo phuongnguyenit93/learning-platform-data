@@ -1,27 +1,27 @@
-# Đọc state qua public API của module trong Spring Modulith
+# Reading State Through a Module's Public API in Spring Modulith
 
-## 1. Tại sao nguồn đọc state phải tôn trọng ranh giới module?
+## 1. Why Must the State Read Source Respect Module Boundaries?
 
-Trong một ứng dụng Spring Modulith, mỗi application module sở hữu nghiệp vụ và dữ liệu của mình. Ví dụ, module `orders` phát sự kiện `OrderPlaced`, module `inventory` xử lý để giữ hàng. Sau khi listener hoàn tất, dữ liệu bên trong `inventory` có thể chuyển từ `PENDING` sang `RESERVED`.
+In a Spring Modulith application, each application module owns its business logic and data. For example, the `orders` module publishes an `OrderPlaced` event, and the `inventory` module processes it to reserve stock. Once the listener finishes, the record inside `inventory` transitions from `PENDING` to `RESERVED`.
 
-Một bài kiểm thử tích hợp có thể lấy `inventory.internal.ReservationRepository` rồi gọi `findByOrderId(...)` để xem dữ liệu đã đổi hay chưa. Cách này đôi khi thuận tiện, nhưng nếu test đứng ở góc nhìn **module khác** thì việc truy cập repository nội bộ làm mờ ranh giới kiến trúc. Nó còn gắn bài test với cách lưu trữ riêng của `inventory`: đổi JPA entity, tên bảng hay repository có thể khiến test của consumer hỏng dù hợp đồng nghiệp vụ không đổi.
+An integration test could inject `inventory.internal.ReservationRepository` and call `findByOrderId(...)` to check whether the data changed. While sometimes convenient, if the test is written from the perspective of **another module**, accessing an internal repository blurs architectural boundaries. It also couples the test to `inventory`'s private storage layout: changing a JPA entity, table name, or repository can break the consumer's test even when the business contract has not changed.
 
-Giải pháp là **đọc state qua public API do module sở hữu công bố**, chẳng hạn `ReservationQueries.findByOrderId(orderId)` trả về DTO chỉ chứa dữ liệu cần thiết. Kịch bản kiểm thử quan sát được đúng trạng thái mà một consumer hợp lệ có quyền đọc.
+The solution is **reading state through a public API exposed by the owning module**, such as `ReservationQueries.findByOrderId(orderId)` returning a DTO containing only the necessary data. The test scenario observes the exact state that a legitimate consumer is permitted to read.
 
-Chủ đề nằm trong chương *State change* của `SPRING_MODULITH_VERIFICATION_TESTING`: rèn kỹ năng dùng `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu và tích hợp; đồng thời xác minh ranh giới bằng `ApplicationModules` và các quy tắc phụ thuộc giữa module để tạo quality gate trong CI.
+This topic belongs to the *State change* chapter of `SPRING_MODULITH_VERIFICATION_TESTING`: building skills with `@ApplicationModuleTest`, event testing, database testing, and integration testing; while verifying boundaries with `ApplicationModules` and inter-module dependency rules to form a CI quality gate.
 
-**Sau bài học, bạn sẽ có thể:**
+**After this lesson, you will be able to:**
 
-- Phân biệt public API của module với implementation/repository trong package `internal`.
-- Thiết kế query interface và DTO trạng thái đủ biểu đạt kết quả nghiệp vụ.
-- Viết `Scenario.andWaitForStateChange(...)` quan sát state qua API công khai sau một event.
-- Giải thích vì sao cần ID tương quan, predicate đúng, commit, transaction visibility và timeout.
-- Sử dụng `@NamedInterface` và `allowedDependencies` để kiểm soát bề mặt phụ thuộc.
-- Nhận diện test pass nhưng vi phạm kiến trúc hoặc kiểm tra nhầm state của module khác.
+- Distinguish a module's public API from implementations and repositories in its `internal` package.
+- Design query interfaces and state DTOs expressive enough to represent domain outcomes.
+- Write `Scenario.andWaitForStateChange(...)` to observe state through a public API after an event.
+- Explain why correlation IDs, accurate predicates, commits, transaction visibility, and timeouts are essential.
+- Use `@NamedInterface` and `allowedDependencies` to control the dependency surface.
+- Identify tests that pass yet violate architecture or inspect the wrong module's state.
 
-## 2. Một module công khai gì và giữ kín gì?
+## 2. What Does a Module Expose and What Does It Keep Internal?
 
-Xét mô hình một ứng dụng bán hàng:
+Consider the structure of an e-commerce application:
 
 ```text
 com.example.shop
@@ -45,22 +45,22 @@ com.example.shop
         └── OrderPlacedListener.java
 ```
 
-Đây là **cấu trúc minh họa**, không phải cấu trúc bắt buộc của mọi dự án Spring Modulith. Với cách nhận diện module theo package mặc định, các kiểu ở **package gốc của module** thường thuộc API công khai của module; các package con được coi là thành phần nội bộ trừ khi được công khai qua named interface.
+This is an **illustrative structure**, not a mandatory layout for every Spring Modulith project. Under default package-based module detection, types in a **module's root package** generally belong to the module's public API; subpackages are considered internal components unless explicitly exposed via a named interface.
 
-| Thành phần | Ai sở hữu? | Consumer module có nên phụ thuộc trực tiếp? |
+| Component | Owner | Should a consumer module depend on it directly? |
 | --- | --- | --- |
-| `ReservationQueries` trong `inventory` | Module `inventory` | Có, nếu hợp đồng cho phép. |
-| `ReservationSnapshot`/`ReservationStatus` trong API | Module `inventory` | Có, nếu là kiểu hợp đồng công khai. |
-| `inventory.internal.ReservationRepository` | Module `inventory` | Không; thuộc chi tiết triển khai. |
-| `inventory.internal.Reservation` (JPA entity) | Module `inventory` | Không; không dùng làm API liên module. |
-| `orders.events.OrderPlaced` được công khai có chủ đích | Module `orders` | Có, nếu module nhận event được phép phụ thuộc. |
-| `OrderPlacedListener` trong `inventory.internal` | Module `inventory` | Không; consumer gửi event, không gọi listener trực tiếp. |
+| `ReservationQueries` in `inventory` | `inventory` module | Yes, if the contract allows it. |
+| `ReservationSnapshot`/`ReservationStatus` in the API | `inventory` module | Yes, if they are public contract types. |
+| `inventory.internal.ReservationRepository` | `inventory` module | No; it is an implementation detail. |
+| `inventory.internal.Reservation` (JPA entity) | `inventory` module | No; do not use as a cross-module API. |
+| `orders.events.OrderPlaced` intentionally exposed | `orders` module | Yes, if the receiving module is permitted to depend on it. |
+| `OrderPlacedListener` in `inventory.internal` | `inventory` module | No; consumers send events, never call listeners directly. |
 
-**Public API không nhất thiết là REST API.** Trong Spring Modulith, nó có thể là interface Java được gọi trong cùng một tiến trình, class/record mang event, query service hoặc named interface. REST controller có thể sử dụng public query API, nhưng HTTP không phải điều kiện để một API được coi là công khai giữa các module.
+**A public API does not have to be a REST API.** In Spring Modulith, it can be an in-process Java interface, an event class/record, a query service, or a named interface. A REST controller may call the public query API, but HTTP is not a prerequisite for an API to be considered public between modules.
 
-### 2.1. Quy tắc phụ thuộc cho event contract
+### 2.1. Dependency Rules for Event Contracts
 
-Nếu `orders.events` là package con được dùng làm hợp đồng event, có thể khai báo named interface:
+If `orders.events` is a subpackage used for event contracts, you can declare a named interface:
 
 ```java
 // File: com/example/shop/orders/events/package-info.java
@@ -68,7 +68,7 @@ Nếu `orders.events` là package con được dùng làm hợp đồng event, c
 package com.example.shop.orders.events;
 ```
 
-Tại package gốc của `inventory`, một cấu hình minh họa cho dependency được phép:
+In `inventory`'s root package, an illustrative configuration for permitted dependencies:
 
 ```java
 // File: com/example/shop/inventory/package-info.java
@@ -77,19 +77,19 @@ Tại package gốc của `inventory`, một cấu hình minh họa cho dependen
 package com.example.shop.inventory;
 ```
 
-Giá trị `orders::events` biểu thị named interface `events` của module có tên `orders`; phải thay đúng tên module và tên interface thực tế. Nếu `inventory` còn cần các API khác từ `orders`, cần công bố và cho phép chúng trong thiết kế dependency. Không tự mở mọi dependency chỉ để một bài test chạy.
+The value `orders::events` denotes the named interface `events` of the module named `orders`; substitute the actual module and interface names. If `inventory` needs other APIs from `orders`, explicitly expose and allow them in the dependency design. Never open up all dependencies just to make a single test run.
 
-**Lưu ý hướng phụ thuộc:** `inventory` có thể biết sự kiện công khai của `orders`; `orders` không cần import `inventory.internal.ReservationRepository` để thúc ép trạng thái giữ hàng. Chính module nhận sự kiện tự quyết định cách cập nhật state.
+**Note on dependency direction:** `inventory` may know `orders`'s public event; `orders` has no reason to import `inventory.internal.ReservationRepository` to force reservation state. The receiving module decides how to update its own state.
 
-## 3. Thiết kế public query API chỉ biểu lộ trạng thái cần thiết
+## 3. Designing a Public Query API That Exposes Only Needed State
 
-Giả định nghiệp vụ giữ hàng cho mỗi `orderId` có một trạng thái:
+Assume stock reservation has one status per `orderId`:
 
-- `PENDING`: đã tiếp nhận yêu cầu nhưng chưa hoàn tất xử lý.
-- `RESERVED`: đã đặt giữ số lượng hàng yêu cầu.
-- `REJECTED`: xử lý kết thúc với lý do từ chối.
+- `PENDING`: request received, processing not yet finished.
+- `RESERVED`: requested quantity successfully reserved.
+- `REJECTED`: processing finished with a rejection reason.
 
-Thiết kế một DTO bất biến để trả kết quả:
+Design an immutable DTO to return the result:
 
 ```java
 // File: com/example/shop/inventory/ReservationStatus.java
@@ -133,13 +133,13 @@ public interface ReservationQueries {
 }
 ```
 
-`Optional.empty()` nghĩa là chưa có reservation cho ID đang hỏi. `Optional.of(snapshot)` nghĩa là bản ghi đã tồn tại; nó **không tự chứng minh** quy trình giữ hàng đã hoàn tất. Việc trả `record` giúp caller không tùy ý sửa state của module bằng cách thay đổi field của JPA entity.
+`Optional.empty()` means no reservation exists yet for the queried ID. `Optional.of(snapshot)` means a record exists; it **does not prove** the reservation workflow completed. Returning a `record` prevents callers from arbitrarily mutating module state by modifying fields on a JPA entity.
 
-Một API tốt nên công bố **dữ liệu đủ để diễn đạt hợp đồng**, nhưng không phơi bày thông tin lưu trữ như entity đang được JPA quản lý, `EntityManager`, transaction hay tên bảng. Trường `reason` chỉ là thông tin nghiệp vụ minh họa; nếu ứng dụng chứa dữ liệu nhạy cảm, DTO cần hạn chế dữ liệu theo đúng nhu cầu của consumer.
+A well-designed API exposes **enough data to express the contract**, without leaking storage concerns such as JPA-managed entities, `EntityManager`, transactions, or table names. The `reason` field here is illustrative domain information; if an application holds sensitive data, the DTO should restrict fields strictly to consumer needs.
 
-### 3.1. Adapter triển khai nằm trong module sở hữu dữ liệu
+### 3.1. Adapter Implementation Lives Inside the Data-Owning Module
 
-Một implementation ví dụ bằng Spring Data JPA:
+An example implementation using Spring Data JPA:
 
 ```java
 // File: com/example/shop/inventory/internal/ReservationQueriesAdapter.java
@@ -178,15 +178,15 @@ class ReservationQueriesAdapter implements ReservationQueries {
 }
 ```
 
-`ReservationRepository` và các getter của aggregate chỉ là hợp đồng ví dụ của ứng dụng; chúng **không** được Spring Modulith tự sinh. Adapter chuyển từ dữ liệu nội bộ sang kiểu API. Nó có thể dùng JPA, JDBC, MongoDB hoặc truy vấn một read model tùy yêu cầu.
+`ReservationRepository` and the aggregate getters are merely illustrative application contracts; they are **not** auto-generated by Spring Modulith. The adapter translates internal data into API types. It can use JPA, JDBC, MongoDB, or query a read model depending on requirements.
 
-Trên một hệ thống có nhiều quan hệ lazy, nên thiết kế query/projection để lấy đủ trường trong transaction đọc phù hợp. Nếu dữ liệu lớn, tránh tải toàn bộ graph JPA chỉ để kiểm tra một enum trạng thái.
+In a system with many lazy associations, design a query/projection to fetch all needed fields within an appropriate read transaction. For large datasets, avoid loading an entire JPA entity graph just to inspect a status enum.
 
-**Điểm kiến trúc:** `ReservationQueries` thuộc API công khai; `ReservationQueriesAdapter` và repository vẫn ở package nội bộ. Consumer chỉ biết interface và DTO, nhờ đó module sở hữu có thể thay đổi cơ chế persistence mà không đổi hợp đồng đọc state.
+**Architectural point:** `ReservationQueries` belongs to the public API; `ReservationQueriesAdapter` and the repository remain in the internal package. Consumers know only the interface and DTO, allowing the owning module to change its persistence mechanism without changing the state-reading contract.
 
-## 4. Từ event đến state quan sát qua API
+## 4. From Event to Observable State via the API
 
-Giả sử module `orders` công bố một event sau khi tạo đơn hàng:
+Suppose the `orders` module publishes an event after creating an order:
 
 ```java
 // File: com/example/shop/orders/events/OrderPlaced.java
@@ -197,27 +197,27 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId, String sku, int quantity) {}
 ```
 
-Listener trong `inventory` nhận event, gọi application service và chuyển reservation sang `RESERVED`. Handler/service được triển khai bên trong module `inventory`, trong transaction ghi phù hợp. Không cần cho module `orders` truy cập repository tồn kho.
+A listener in `inventory` receives the event, invokes an application service, and transitions the reservation to `RESERVED`. The handler and service live inside the `inventory` module, executing inside an appropriate write transaction. There is no need to grant `orders` access to the inventory repository.
 
 ```mermaid
 flowchart LR
-    A["orders: phát OrderPlaced"] --> B["inventory: event listener"]
-    B --> C["inventory.internal: service cập nhật"]
+    A["orders: publishes OrderPlaced"] --> B["inventory: event listener"]
+    B --> C["inventory.internal: update service"]
     C --> D[("Reservation DB")]
     E["Consumer / module test"] --> F["inventory.ReservationQueries"]
     F --> D
-    F --> G{"status là RESERVED\nvà đủ số lượng?"}
-    G -->|"Đúng"| H["Kỳ vọng đạt"]
-    G -->|"Chưa"| F
+    F --> G{"status is RESERVED\nand quantity matched?"}
+    G -->|"Yes"| H["Expectation met"]
+    G -->|"Not yet"| F
 ```
 
-Khi xử lý event có thể bất đồng bộ, sự kiện được phát trước khi trạng thái trở nên quan sát được. Nếu listener sử dụng `@TransactionalEventListener(phase = AFTER_COMMIT)`, nó còn phụ thuộc vào commit của transaction chứa event. Nếu worker thread ghi dữ liệu riêng, transaction ghi phải hoàn tất trước khi query ở thread khác nhìn thấy `RESERVED`.
+When event handling can be asynchronous, the event is published before the state becomes observable. If the listener uses `@TransactionalEventListener(phase = AFTER_COMMIT)`, it also depends on the commit of the transaction containing the event. If a worker thread writes its own data, that write transaction must finish before a query on another thread observes `RESERVED`.
 
-Trong thực tế, *contract event* và *contract query* có thể thuộc hai module khác nhau. Test cần xác định đúng hướng phụ thuộc. Với listener nằm trong `inventory`, test theo hợp đồng **consumer event** thường được đặt trong module `inventory` và kích hoạt bằng cách phát `OrderPlaced`; còn một test end-to-end có thể bắt đầu từ public API đặt hàng của `orders` và quan sát public API của `inventory`.
+In practice, the *event contract* and the *query contract* can belong to two different modules. Tests must respect the real dependency direction. For a listener inside `inventory`, a **consumer event** contract test typically lives in the `inventory` module and triggers by publishing `OrderPlaced`; an end-to-end test may start from `orders`'s public ordering API and observe `inventory`'s public API.
 
-## 5. Bài test `@ApplicationModuleTest` đọc state qua public API
+## 5. `@ApplicationModuleTest` Reading State Through the Public API
 
-Mẫu dưới đây minh họa test module `inventory`. Fixture giả định chuẩn bị reservation `PENDING` và commit trước khi scenario chạy. Các kiểu `ReservationFixture`, `OrderPlaced`, `ReservationQueries`, `ReservationSnapshot` đã được đề cập hoặc là thành phần do dự án cung cấp; cần import theo package thực tế.
+The sample below illustrates a test for the `inventory` module. An assumed fixture prepares a `PENDING` reservation and commits before the scenario runs. Types such as `ReservationFixture`, `OrderPlaced`, `ReservationQueries`, and `ReservationSnapshot` were introduced earlier or are project-provided components; import them from their actual packages.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -264,22 +264,22 @@ class ReservationStatePublicApiTests {
 }
 ```
 
-`ReservationFixture` là **test helper do ứng dụng xây dựng**. Phương thức `createPendingAndCommit(...)` phải thực sự commit trạng thái ban đầu, không chỉ gọi `saveAndFlush(...)` bên trong transaction test còn mở. Khi listener đọc bản ghi ở transaction khác, dữ liệu chưa commit có thể không khả dụng.
+`ReservationFixture` is an **application-built test helper**. `createPendingAndCommit(...)` must actually commit the initial state, not merely call `saveAndFlush(...)` inside an open test transaction. When a listener reads the record in another transaction, uncommitted data may be unavailable.
 
-Trình tự diễn ra:
+Execution sequence:
 
-1. Fixture tạo reservation `PENDING` có `orderId` duy nhất, commit, rồi test xác minh điểm xuất phát qua API.
-2. `Scenario.publish(...)` kích hoạt event. Listener trong `inventory` cần hiện diện trong test context và có cơ chế transaction/async đúng.
-3. `Supplier` gọi `reservationQueries.findByOrderId(orderId)` mỗi lần quan sát, nhận một DTO snapshot hiện tại.
-4. Predicate chỉ trả `true` khi `reservationCompleted()`, tức trạng thái `RESERVED` **và** số lượng đã giữ bằng số lượng yêu cầu.
-5. `andVerify(...)` nhận snapshot đã thỏa điều kiện để kiểm tra các trường tương quan.
-6. Nếu hết timeout mà predicate chưa đúng, test fail; cần tìm nguyên nhân tại listener, transaction, source read hoặc predicate.
+1. Fixture creates a `PENDING` reservation with a unique `orderId` and commits, then the test verifies the starting point via the API.
+2. `Scenario.publish(...)` triggers the event. The listener in `inventory` must be present in the test context with proper transaction/async mechanics.
+3. `Supplier` calls `reservationQueries.findByOrderId(orderId)` on each observation, receiving a fresh DTO snapshot.
+4. The predicate returns `true` only when `reservationCompleted()` holds—meaning status is `RESERVED` **and** reserved quantity matches requested quantity.
+5. `andVerify(...)` receives the satisfied snapshot to assert related fields.
+6. If the timeout expires before the predicate becomes true, the test fails; investigate the listener, transaction, read source, or predicate.
 
-**Tại sao đọc public API trong một test thuộc chính module sở hữu?** Nó bảo vệ luôn hợp đồng consumer nhìn thấy, giúp phát hiện lỗi adapter/query mapping dù repository nội bộ có thể đã ghi đúng. Một unit test nhỏ hơn có thể kiểm tra trực tiếp domain aggregate; hai loại test có mục tiêu khác nhau.
+**Why read the public API even inside a test belonging to the owning module?** It simultaneously protects the consumer-facing contract, catching adapter or query-mapping bugs even when the internal repository wrote correctly. A smaller unit test can inspect the domain aggregate directly; the two test levels serve different goals.
 
-### 5.1. Cẩn thận với điều kiện chờ mặc định
+### 5.1. Watch Out for the Default Wait Condition
 
-Ví dụ dễ bị dừng quá sớm:
+An example prone to stopping too early:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -290,11 +290,11 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
                         .isEqualTo(ReservationStatus.RESERVED));
 ```
 
-Nếu query trả `Optional.of(PENDING)` ngay lúc bắt đầu, overload chỉ nhận supplier có thể coi `Optional` **đã có phần tử** là điều kiện thành công. Assertion chạy sớm rồi thất bại, vì nó không làm thay công việc chờ. Một predicate cụ thể như `snapshot -> snapshot.filter(ReservationSnapshot::reservationCompleted).isPresent()` mới diễn đạt đúng trạng thái đích.
+If the query returns `Optional.of(PENDING)` right at the start, the supplier-only overload treats a **populated** `Optional` as meeting the success condition. The assertion runs immediately and fails, because it cannot take over the job of waiting. Only an explicit predicate like `snapshot -> snapshot.filter(ReservationSnapshot::reservationCompleted).isPresent()` expresses the true target state.
 
-### 5.2. Nếu state chưa tồn tại khi event được phát
+### 5.2. If State Does Not Exist Yet When the Event Is Published
 
-Không phải ứng dụng nào cũng chuẩn bị bản ghi `PENDING`. Một số listener chỉ tạo reservation khi nhận event; trước đó query trả `Optional.empty()`. Predicate ở ví dụ vẫn phù hợp:
+Not every application pre-creates a `PENDING` record. Some listeners create the reservation only upon receiving the event; beforehand, the query returns `Optional.empty()`. The example predicate still works:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-99", 1))
@@ -307,14 +307,14 @@ scenario.publish(new OrderPlaced(orderId, "SKU-99", 1))
         .andVerify(snapshot -> assertThat(snapshot).isPresent());
 ```
 
-Khi supplier trả `Optional.empty()`, predicate là `false`; khi listener tạo bản ghi `RESERVED` đủ số lượng, nó trở thành `true`. Chỉ dùng tình huống này nếu chính listener có nhiệm vụ tạo mới reservation và test đã thiết lập điều kiện tồn kho tương ứng.
+While the supplier returns `Optional.empty()`, the predicate evaluates to `false`; once the listener creates the `RESERVED` record with the right quantity, it becomes `true`. Use this scenario only if the listener itself is responsible for creating the reservation and the test has provisioned the corresponding stock state.
 
-## 6. Vì sao không đọc trực tiếp repository, entity hoặc schema của module khác?
+## 6. Why Not Read Another Module's Repository, Entity, or Schema Directly?
 
-Một anti-pattern trong test consumer:
+An anti-pattern in consumer tests:
 
 ```java
-// Giả định đoạn mã ở test của module orders (consumer của inventory).
+// Assume this code is inside a test of the orders module (consumer of inventory).
 import com.example.shop.inventory.internal.ReservationRepository;
 
 @Autowired ReservationRepository reservationRepository;
@@ -322,9 +322,9 @@ import com.example.shop.inventory.internal.ReservationRepository;
 assertThat(reservationRepository.findByOrderId(orderId)).isPresent();
 ```
 
-Có hai vấn đề. Thứ nhất, code phụ thuộc vào package `internal` của module khác, dễ vi phạm quy tắc Modulith. Thứ hai, assertion chỉ chứng minh reservation **tồn tại**, chưa chứng minh đã giữ hàng thành công. Tệ hơn, nếu test lấy một JPA entity trước sự kiện rồi giữ reference, trạng thái có thể bị stale.
+There are two problems. First, the code depends on another module's `internal` package, violating Modulith rules. Second, the assertion only proves a reservation **exists**, not that stock was successfully reserved. Worse, if the test fetches a JPA entity before the event and keeps the reference, state can become stale.
 
-Cách thể hiện hợp đồng rõ hơn:
+A clearer way to express the contract:
 
 ```java
 @Autowired ReservationQueries reservationQueries;
@@ -339,35 +339,35 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
                         .isEqualTo(ReservationStatus.RESERVED));
 ```
 
-Đoạn mã thay thế vẫn cần được đặt vào test context có listener phù hợp. Việc test của `orders` import `ReservationQueries` cũng cần được cho phép theo **hướng dependency** thực tế. Trong kiến trúc event-driven thuần, `orders` không nhất thiết được phép phụ thuộc `inventory`: lúc đó, hãy chuyển bài test quan sát xuyên module sang **bài kiểm thử tích hợp toàn ứng dụng** hoặc module trung gian điều phối có hợp đồng rõ, thay vì thêm dependency sai chỉ để test biên dịch.
+The replacement snippet still needs a test context containing the listener. Having an `orders` test import `ReservationQueries` must also be allowed by the actual **dependency direction**. In a pure event-driven architecture, `orders` is not necessarily permitted to depend on `inventory`: in that case, move cross-module observation to an **application-wide integration test** or an orchestrating module with a clear contract, rather than adding an invalid dependency just so a test compiles.
 
-### 6.1. So sánh các nguồn đọc
+### 6.1. Comparing Read Sources
 
-| Nguồn | Thích hợp cho | Rủi ro / giới hạn |
+| Source | Best suited for | Risks / limitations |
 | --- | --- | --- |
-| Repository nội bộ của **chính module** | Unit/integration test chi tiết của module sở hữu dữ liệu. | Bám chặt persistence, chưa bảo đảm API consumer thấy đúng. |
-| Public query API trả DTO | Module test theo hợp đồng; integration test xuyên module. | Phải thiết kế DTO đủ dữ liệu và xử lý transaction/read model. |
-| Public query API trả `boolean` / enum | Kỳ vọng trạng thái đơn giản, ví dụ `isReserved(orderId)`. | Có thể bỏ sót invariant nếu chỉ đọc một cờ. |
-| API HTTP của module/application | Kiểm thử hợp đồng ngoài tiến trình hoặc tầng web. | Có network, serialization/auth và độ trễ thêm; không luôn cần cho module test trong cùng JVM. |
-| Truy cập bảng DB trực tiếp từ module khác | Chỉ cho tooling/hạ tầng được thiết kế cụ thể, không phải mặc định. | Gắn vào schema, vượt ownership, khó refactor. |
-| JPA entity cache từ trước khi publish event | Không nên dùng để chờ state bất đồng bộ. | Có thể mãi đọc cùng trạng thái cũ. |
+| Internal repository of **the same module** | Detailed unit/integration tests of the data-owning module. | Tightly coupled to persistence; does not verify what consumers see via the API. |
+| Public query API returning a DTO | Contract-based module tests; cross-module integration tests. | Must design a rich enough DTO and handle transactions/read models. |
+| Public query API returning `boolean` / enum | Simple state expectations, e.g., `isReserved(orderId)`. | Can miss invariants if only checking a single flag. |
+| Module/application HTTP API | Testing out-of-process contracts or the web layer. | Adds network, serialization/auth, and latency; not always needed for in-JVM module tests. |
+| Direct DB table access from another module | Only purpose-built tooling/infrastructure, never as a default. | Coupled to schema, crosses ownership, hard to refactor. |
+| Cached JPA entity from before publishing event | Should not be used for waiting on async state. | May read the same stale state indefinitely. |
 
-**Một query service công khai không tự động đảm bảo isolation hay dữ liệu mới.** Nó chỉ xác định quyền truy cập và hợp đồng; implementation vẫn phải đọc đúng nguồn, transaction và trạng thái quan sát theo thiết kế.
+**A public query service does not automatically guarantee isolation or fresh data.** It only defines access boundaries and the contract; the implementation must still read the right source, transaction, and observable state by design.
 
-## 7. Transaction visibility khi đọc qua public API
+## 7. Transaction Visibility When Reading Through a Public API
 
-`Supplier` chạy nhiều lần nhưng có thể tiếp tục nhận state cũ. Những tình huống thường gặp:
+`Supplier` runs repeatedly yet can keep receiving stale state. Common causes include:
 
-- **Fixture chưa commit:** listener ở thread/transaction khác không thấy reservation ban đầu.
-- **Event listener `AFTER_COMMIT` chưa chạy:** transaction phát event chưa được commit hoặc bị rollback.
-- **Persistence context cũ:** repository trả entity managed đã được load trước event.
-- **Snapshot isolation:** transaction đọc kéo dài không thấy commit mới từ writer.
-- **Cache/replica:** API query đọc read model hoặc replica cập nhật trễ hơn primary.
-- **Sai ID:** event thay đổi reservation của đơn A, supplier luôn truy vấn đơn B.
+- **Fixture uncommitted:** a listener on another thread/transaction cannot see the initial reservation.
+- **`AFTER_COMMIT` listener didn't run:** the event-publishing transaction didn't commit or rolled back.
+- **Stale persistence context:** repository returns a managed entity loaded prior to the event.
+- **Snapshot isolation:** a long-running read transaction misses new writer commits.
+- **Cache/replica:** query API reads a read model or replica lagging behind primary.
+- **Wrong ID:** event updated order A's reservation, while supplier keeps querying order B.
 
-Nếu cần bảo đảm mỗi lượt poll có cơ hội nhìn thấy commit mới, có thể thiết kế reader dùng **transaction đọc ngắn**, không chia sẻ một persistence context cũ xuyên suốt test. Với Spring, một bean đọc có `@Transactional(readOnly = true)` thường hợp lý khi test không có transaction bao quanh; nếu có transaction đọc kéo dài cần đánh giá lại propagation và isolation.
+When you need to ensure each poll has a chance to observe fresh commits, design the reader to use **short read transactions**, without sharing an old persistence context across the entire test. In Spring, a reader bean with `@Transactional(readOnly = true)` usually works when no outer test transaction is active; if a long-running read transaction exists, re-evaluate propagation and isolation.
 
-Ví dụ transaction đọc tách biệt khi thật sự cần:
+Example of an isolated read transaction when genuinely required:
 
 ```java
 @Transactional(
@@ -378,27 +378,27 @@ public Optional<ReservationSnapshot> findByOrderId(UUID orderId) {
 }
 ```
 
-Đây chỉ là **thân phương thức minh họa** của adapter, cần import `@Transactional`/`Propagation` và implement mapping trong code thật. `REQUIRES_NEW` có chi phí và không bắt buộc trong mọi dự án. Nếu gọi method `@Transactional` qua self-invocation mà không qua proxy Spring, propagation có thể không được áp dụng; hãy kiểm chứng ranh giới transaction thực tế.
+This is only an **illustrative adapter method body**; import `@Transactional`/`Propagation` and implement mapping in real code. `REQUIRES_NEW` has overhead and is not mandatory in every project. Calling a `@Transactional` method via self-invocation without going through a Spring proxy skips propagation; verify actual transaction boundaries.
 
-Không dùng `EntityManager.clear()` hoặc `refresh(...)` tùy tiện trong supplier để ép state mới, vì thao tác đó có thể làm mất thay đổi chưa flush trong test. Thiết kế query DTO đọc state đã commit thường dễ kiểm soát hơn.
+Avoid calling `EntityManager.clear()` or `refresh(...)` arbitrarily inside a supplier to force fresh state, as that can drop unflushed test changes. Designing a query DTO that reads committed state is usually easier to control.
 
-## 8. Những điều kiện chờ đáng tin cậy cho public state
+## 8. Reliable Wait Conditions for Public State
 
-API là **nguồn quan sát**, còn predicate định nghĩa **đích nghiệp vụ**. Không có predicate đúng, public API cũng có thể bị dùng sai.
+The API is the **observation source**, while the predicate defines the **business target**. Without the right predicate, even a public API can be misused.
 
-| Giá trị từ API | Predicate nên dùng | Lý do |
+| API return value | Recommended predicate | Reason |
 | --- | --- | --- |
-| `Optional<ReservationSnapshot>` | `v -> v.filter(ReservationSnapshot::reservationCompleted).isPresent()` | Đòi trạng thái và số lượng giữ hàng đúng. |
-| `Optional<ReservationStatus>` | `v -> v.filter(s -> s == RESERVED).isPresent()` | Đợi chính trạng thái đích, không chỉ có record. |
-| `boolean isReserved` | `reserved -> reserved` | Đúng nếu API chỉ trả `true` khi hoàn tất. |
-| `long reservedCount` | `count -> count >= target` hoặc `== target` | Chọn dựa trên invariant tối thiểu/chính xác. |
-| `List<ReservationSnapshot>` | `list -> !list.isEmpty() && list.stream().allMatch(ReservationSnapshot::reservationCompleted)` | Tránh `allMatch` trả `true` với danh sách rỗng. |
+| `Optional<ReservationSnapshot>` | `v -> v.filter(ReservationSnapshot::reservationCompleted).isPresent()` | Requires both target status and reserved quantity. |
+| `Optional<ReservationStatus>` | `v -> v.filter(s -> s == RESERVED).isPresent()` | Waits for the target status itself, not mere record presence. |
+| `boolean isReserved` | `reserved -> reserved` | Valid if the API returns `true` only upon completion. |
+| `long reservedCount` | `count -> count >= target` or `== target` | Choose based on minimum vs. exact invariant. |
+| `List<ReservationSnapshot>` | `list -> !list.isEmpty() && list.stream().allMatch(ReservationSnapshot::reservationCompleted)` | Prevents `allMatch` from returning `true` on an empty list. |
 
-**Không viết vào predicate** các thao tác ghi DB, publish event, gọi HTTP command hay mutate DTO. Nó sẽ được đánh giá nhiều lần trong quá trình chờ; side effect gây nhiễu chính hành vi đang kiểm tra.
+**Never place inside a predicate** database writes, event publication, HTTP commands, or DTO mutations. It gets evaluated many times while waiting; side effects interfere with the very behavior under test.
 
-### 8.1. Đích thành công và nhánh thất bại cuối cùng
+### 8.1. Success Target and Terminal Failure Branch
 
-Nếu `REJECTED` cũng là trạng thái kết thúc, một bài test kỳ vọng `RESERVED` có thể đợi cả hai terminal state rồi assertion chỉ chấp nhận thành công:
+If `REJECTED` is also a terminal state, a test expecting `RESERVED` can wait for either terminal state and let the assertion accept only success:
 
 ```java
 scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
@@ -415,27 +415,27 @@ scenario.publish(new OrderPlaced(orderId, "SKU-42", 2))
         });
 ```
 
-Khi thấy `REJECTED`, kịch bản dừng và assertion thất bại ngay, giúp phân biệt nghiệp vụ không giữ được hàng với timeout do listener không chạy. Chỉ dùng nếu `REJECTED` thật sự là trạng thái cuối trong kịch bản; nếu có retry từ `REJECTED` sang `RESERVED`, điều kiện này sẽ quá sớm.
+Upon observing `REJECTED`, the scenario stops and the assertion fails immediately, distinguishing a business inability to reserve stock from a timeout caused by an inactive listener. Use this only if `REJECTED` is genuinely a final state in the scenario; if retries from `REJECTED` to `RESERVED` exist, this condition would stop too early.
 
-## 9. Giữ hợp đồng public API ổn định và hữu ích
+## 9. Keeping the Public API Contract Stable and Useful
 
-Một contract truy vấn liên module nên có đặc điểm:
+A cross-module query contract should have these traits:
 
-1. **Định danh ổn định:** dùng business ID/correlation ID rõ ràng, không đoán bản ghi “mới nhất”.
-2. **Kiểu phản hồi độc lập persistence:** dùng DTO/record/enum đã công bố; hạn chế để consumer cần Hibernate hoặc lazy collection.
-3. **Ngữ nghĩa trạng thái rõ ràng:** phân biệt chưa có, đang xử lý, thành công và thất bại.
-4. **Đọc nhất quán:** nếu predicate cần nhiều trường, trả chúng trong cùng một snapshot hoặc hợp đồng nhất quán.
-5. **Quyền truy cập rõ:** API đọc chỉ công khai dữ liệu cần thiết; không tự biến API query thành command sửa state.
-6. **Chi phí chấp nhận được:** projection nhỏ, index theo business ID, không tải aggregate graph lớn cho mỗi lần poll.
-7. **Versioning/refactor có kiểm soát:** sửa tên DTO/enum hoặc thêm trạng thái cần đánh giá tác động lên consumer và test.
+1. **Stable identifiers:** use explicit business IDs/correlation IDs, never guess the "latest" record.
+2. **Persistence-independent return types:** use published DTOs/records/enums; avoid exposing Hibernate proxies or lazy collections to consumers.
+3. **Clear state semantics:** distinguish absent, in-progress, succeeded, and failed.
+4. **Consistent reads:** if a predicate checks multiple fields, return them in a single snapshot or consistent contract.
+5. **Clear access scope:** read APIs expose only needed data; never turn a query API into a state-mutating command.
+6. **Acceptable cost:** lightweight projections indexed by business ID; avoid loading huge aggregate graphs on every poll.
+7. **Controlled versioning/refactoring:** renaming DTOs/enums or adding states requires assessing impact on consumers and tests.
 
-Nếu yêu cầu bài test là “module khác thật sự thấy state mới”, hãy quan sát **chính query API của module đó**, kể cả khi nó đọc một projection eventual consistency. Nếu chỉ cần kiểm tra aggregate chính đã được commit trong module sở hữu, một test nội bộ repository cũng có giá trị nhưng trả lời một câu hỏi khác.
+If the test requirement is "another module actually sees the new state", observe **that module's exact query API**, even if it reads an eventually consistent projection. If you only need to verify the primary aggregate committed inside the owning module, an internal repository test also has value, though it answers a different question.
 
-Đặc biệt, việc public API trả đúng `RESERVED` tại một thời điểm không tự chứng minh state sẽ giữ mãi đúng. Nếu cần invariant bền vững, hãy bổ sung test chuyển trạng thái và xử lý duplicate/rollback tương ứng.
+Specifically, a public API returning `RESERVED` at one instant does not prove state will remain valid forever. When durable invariants matter, add tests for subsequent state transitions and duplicate/rollback handling.
 
-## 10. Kiểm chứng ranh giới module và quality gate
+## 10. Module Boundary Verification and Quality Gates
 
-Kiểm tra qua public API là một quy ước thiết kế. Để ngăn dependency sai lọt vào code khi refactor, Spring Modulith cho phép xác minh cấu trúc:
+Checking state through a public API is a design convention. To stop invalid dependencies from creeping in during refactors, Spring Modulith lets you verify structure:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -450,69 +450,69 @@ class ModulithArchitectureTests {
 }
 ```
 
-`ShopApplication` là class cấu hình Spring Boot giả định. Phép `verify()` kiểm tra quan hệ phụ thuộc module theo mô hình đã khám phá; khi có cấu hình `@ApplicationModule(allowedDependencies = ...)` và `@NamedInterface`, chúng giúp làm rõ phạm vi được phép phụ thuộc. Test hành vi chỉ chứng minh dữ liệu đọc đúng; test kiến trúc bắt import sai package/module mà happy path không nhận diện.
+`ShopApplication` is a hypothetical Spring Boot configuration class. `verify()` checks module dependency relationships against the discovered model; when `@ApplicationModule(allowedDependencies = ...)` and `@NamedInterface` are configured, they clarify permitted dependency boundaries. Behavioral tests only prove data reads right; architecture tests catch invalid package/module imports that happy paths overlook.
 
-Một quality gate có thể tổ chức:
+A quality gate can be structured as:
 
 ```mermaid
 flowchart TD
     A["Pull request"] --> B["ApplicationModules.verify()"]
     B -->|"PASS"| C["@ApplicationModuleTest: event → public query state"]
-    C -->|"PASS"| D["Integration tests với database/broker cần thiết"]
-    D -->|"PASS"| E["Chấp nhận quality gate"]
-    B -->|"FAIL"| F["Chặn: dependency sai"]
-    C -->|"FAIL"| G["Chặn: listener/query/state sai"]
-    D -->|"FAIL"| H["Chặn: regression tích hợp"]
+    C -->|"PASS"| D["Integration tests with required database/broker"]
+    D -->|"PASS"| E["Quality gate passes"]
+    B -->|"FAIL"| F["Block: invalid dependency"]
+    C -->|"FAIL"| G["Block: broken listener/query/state"]
+    D -->|"FAIL"| H["Block: integration regression"]
 ```
 
-Trong dự án Gradle đã cấu hình các bài test tương ứng trong task `test`, ví dụ có thể chạy:
+In a Gradle project with corresponding tests configured under the `test` task, for instance you can run:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu integration test nằm trong task khác, CI cần chạy cả task đó. Timeout của `Scenario` phải hữu hạn và có căn cứ theo độ trễ hợp lệ; không dùng `Thread.sleep(...)` để phỏng đoán khi nào dữ liệu đã đổi.
+If integration tests reside in another task, CI must run that task too. `Scenario` timeouts must be finite and grounded in valid latency; never use `Thread.sleep(...)` to guess when data has changed.
 
-Một bài test ổn định nên lưu trong báo cáo lỗi: ID event và aggregate, state mong đợi, state cuối từ API, thời điểm handler commit, lỗi transaction nếu có. Khi điều tra, hãy so sánh DB primary với kết quả public query để xác định lỗi ở writer hay read model.
+A stable test should capture in failure reports: event and aggregate IDs, expected state, last state from the API, handler commit timestamp, and transaction errors if any. When investigating, compare the primary DB against public query output to determine whether the fault is in the writer or the read model.
 
-## 11. Chẩn đoán khi public API không trả state mong đợi
+## 11. Diagnosing When the Public API Fails to Return Expected State
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| Repository nội bộ đã ghi `RESERVED` nhưng API trả `PENDING`. | Mapper/projection sai, reader cache hoặc transaction stale. | Kiểm tra implementation query, snapshot, cache và commit. |
-| Test timeout và listener không xuất hiện trong log. | Bootstrap module thiếu handler; event không được dispatch; `AFTER_COMMIT` chưa có commit. | Kiểm tra context, event type, transaction publisher. |
-| Test kết thúc quá sớm ở `PENDING`. | Predicate kiểm tra `Optional.isPresent()` hoặc non-null. | Chờ đúng `RESERVED` cùng invariant số lượng. |
-| Code test consumer import `inventory.internal`. | Phụ thuộc vượt ranh giới module. | Chuyển sang public API, chỉnh đúng hướng phụ thuộc hoặc đặt test ở integration scope. |
-| API trả `Optional.empty()` mãi. | Chưa có bản ghi, sai ID hoặc listener không tạo state. | Đối chiếu event order ID, DB và handler. |
-| API trả `REJECTED`, test chỉ chờ `RESERVED`. | Nhánh nghiệp vụ từ chối đã hoàn tất. | Kiểm tra `reason` và chiến lược terminal-state. |
-| Test pass trên máy nhưng fail trong CI. | Race, fixture chung ID, transaction chưa commit, timeout quá thấp. | Cô lập fixture, đo độ trễ và kiểm tra visibility. |
+| Internal repository wrote `RESERVED`, yet API returns `PENDING`. | Faulty mapper/projection, reader cache, or stale transaction. | Inspect query implementation, snapshot, cache, and commit. |
+| Test times out and listener does not appear in logs. | Module bootstrap missing handler; event not dispatched; `AFTER_COMMIT` had no commit. | Check context, event type, and publisher transaction. |
+| Test finishes too early on `PENDING`. | Predicate checks `Optional.isPresent()` or non-null. | Wait specifically for `RESERVED` and quantity invariant. |
+| Consumer test code imports `inventory.internal`. | Dependency crosses module boundary. | Switch to public API, fix dependency direction, or move test to integration scope. |
+| API returns `Optional.empty()` forever. | No record yet, wrong ID, or listener created no state. | Cross-check event order ID, DB, and handler. |
+| API returns `REJECTED`, test only waits for `RESERVED`. | Rejection business branch completed. | Inspect `reason` and terminal-state strategy. |
+| Test passes locally but fails in CI. | Race, shared fixture IDs, uncommitted transaction, too-low timeout. | Isolate fixtures, measure latency, and verify visibility. |
 
-**Không “sửa nhanh” bằng cách gọi thẳng repository nội bộ từ consumer test.** Nếu mục tiêu là xác minh hợp đồng public query, việc bỏ qua API sẽ làm bài test mất khả năng phát hiện lỗi adapter/projection. Nếu mục tiêu là kiểm tra logic lưu trữ, hãy đặt bài test nội bộ ở đúng module.
+**Do not "quick-fix" by calling an internal repository directly from a consumer test.** If the goal is verifying the public query contract, bypassing the API blinds the test to adapter or projection bugs. If the goal is testing persistence logic, put an internal test inside the owning module.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-**Bài A — thiết kế contract:** xác định những trường mà consumer cần biết để khẳng định một reservation đã hoàn tất. Tạo `ReservationQueries` và `ReservationSnapshot` ở package công khai, giữ `ReservationRepository` và JPA entity trong `internal`.
+**Exercise A — Designing the contract:** identify which fields a consumer needs to confirm a reservation completed. Create `ReservationQueries` and `ReservationSnapshot` in the public package while keeping `ReservationRepository` and the JPA entity inside `internal`.
 
-**Bài B — test qua public API:** tạo fixture `PENDING` đã commit, phát `OrderPlaced` bằng `Scenario`, đợi `reservationCompleted()` qua query API và kiểm tra `orderId`, SKU, số lượng. Giải thích vì sao `Optional.isPresent()` chưa đủ.
+**Exercise B — Testing via the public API:** create a committed `PENDING` fixture, publish `OrderPlaced` with `Scenario`, wait for `reservationCompleted()` via the query API, and assert `orderId`, SKU, and quantity. Explain why `Optional.isPresent()` is insufficient.
 
-**Bài C — làm sai mapper:** trên nhánh thực hành, cố tình cho adapter luôn trả `PENDING` dù DB đã `RESERVED`. Xác nhận test public API phát hiện lỗi, trong khi test chỉ đọc repository có thể vẫn pass. Hoàn nguyên mapper.
+**Exercise C — Breaking the mapper:** on a practice branch, intentionally make the adapter always return `PENDING` even when the DB is `RESERVED`. Confirm the public API test catches the bug while a repository-only test might still pass. Revert the mapper.
 
-**Bài D — bảo vệ ranh giới:** thử để module `orders` import `inventory.internal.ReservationRepository`. Chạy `ApplicationModules.verify()` để quan sát lỗi. Sửa lại theo event và public contract, không nới quy tắc chỉ để có test pass.
+**Exercise D — Guarding boundaries:** try letting the `orders` module import `inventory.internal.ReservationRepository`. Run `ApplicationModules.verify()` to observe the error. Fix it using events and public contracts rather than loosening rules just to make a test pass.
 
-**Bài E — named interface:** khai báo `orders::events` rồi giới hạn dependency của `inventory` bằng `allowedDependencies`. Kiểm tra loại import nào hợp lệ và loại nào bị chặn khi xác minh module.
+**Exercise E — Named interface:** declare `orders::events` and constrain `inventory`'s dependencies with `allowedDependencies`. Check which imports are permitted and which are blocked during module verification.
 
-**Bài F — transaction visibility:** dùng listener bất đồng bộ, tạo data fixture không commit và quan sát lỗi. Sau đó thiết kế fixture commit đúng, reader trả snapshot mới mỗi poll; so sánh kết quả.
+**Exercise F — Transaction visibility:** using an async listener, create an uncommitted fixture and observe the failure. Then build a properly committed fixture and a reader returning fresh snapshots per poll; compare the outcomes.
 
-**Tiêu chí hoàn thành:** state được đọc qua contract do module sở hữu công bố, predicate biểu đạt đúng trạng thái mong đợi, dữ liệu được commit và có thể quan sát, test không import implementation nội bộ trái quy tắc, và CI bắt được lỗi hành vi cũng như dependency sai.
+**Completion criteria:** state is read through a contract published by the owning module, predicates express the exact expected state, data is committed and observable, tests do not import disallowed internal implementations, and CI catches both behavioral bugs and invalid dependencies.
 
-## 13. Ghi nhớ và tài liệu tham khảo
+## 13. Takeaways and References
 
-“Đọc state qua public API của module” nghĩa là **chọn đúng bề mặt quan sát mà consumer hợp lệ được phép sử dụng**. Một query interface và DTO công khai giúp giữ ranh giới, giảm phụ thuộc vào persistence và làm cho bài test có giá trị như kiểm chứng hợp đồng. Kết hợp `Scenario.andWaitForStateChange(...)` với predicate rõ ràng, transaction visibility phù hợp và `ApplicationModules.verify()` sẽ bảo vệ cả kết quả nghiệp vụ lẫn cấu trúc Modulith.
+"Reading state through a module's public API" means **choosing the exact observation surface a legitimate consumer is allowed to use**. A public query interface and DTO preserve boundaries, decouple from persistence, and make tests genuine contract verifications. Combining `Scenario.andWaitForStateChange(...)` with clear predicates, proper transaction visibility, and `ApplicationModules.verify()` protects both business outcomes and Modulith structure.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html): cách tổ chức module, API được công khai và named interfaces.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm chứng phụ thuộc giữa module và `ApplicationModules.verify()`.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và chờ thay đổi state.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): giao tiếp qua event và listener.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): event theo transaction và pha commit.
+- [Spring Modulith — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html): how to organize modules, public APIs, and named interfaces.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): verifying inter-module dependencies and `ApplicationModules.verify()`.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and waiting for state changes.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event communication and listeners.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): transaction-bound events and commit phases.

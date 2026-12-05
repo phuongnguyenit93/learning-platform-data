@@ -1,80 +1,80 @@
-# Phạm vi kiến thức, điều kiện đầu vào và thứ tự học Spring Data Cassandra
+# Knowledge Scope, Prerequisites, and Learning Sequence for Spring Data Cassandra
 
-## 1. Mục tiêu và cách tiếp cận
+## 1. Goals and Approach
 
-**Spring Data Cassandra** là mô-đun của hệ sinh thái Spring Data giúp ứng dụng Java truy cập **Apache Cassandra** thông qua ánh xạ entity, repository, `CassandraTemplate` và các truy vấn CQL. Tuy nhiên, viết được repository chưa đủ để xây dựng ứng dụng chạy tốt trên Cassandra: cách **thiết kế bảng theo truy vấn**, chọn **partition key**, hiểu **tính nhất quán**, **paging** và kiểm soát hiệu năng quyết định phần lớn hành vi thực tế của hệ thống.
+**Spring Data Cassandra** is the module in the Spring Data ecosystem that helps Java applications access **Apache Cassandra** through entity mapping, repositories, `CassandraTemplate`, and CQL queries. However, writing a repository is not enough to build an application that runs well on Cassandra: **query-driven table design**, choosing **partition keys**, understanding **consistency**, **paging**, and controlling performance determine most of the system's real-world behavior.
 
-Bài này xác định người học cần biết gì, cần chuẩn bị gì và nên học theo thứ tự nào. Đây là bản đồ học tập để dùng khi đọc các bài chuyên sâu hoặc thực hành dự án, không phải tài liệu tham chiếu đầy đủ cho mọi API.
+This lesson defines what learners need to know, what to prepare, and what order to study in. It serves as a learning roadmap to consult when reading deep-dive lessons or practicing on projects, rather than a complete reference for every API.
 
-Sau khi hoàn thành lộ trình, bạn cần có khả năng:
+After completing the learning path, you should be able to:
 
-1. Giải thích vì sao mô hình dữ liệu Cassandra bắt đầu từ **truy vấn cần phục vụ**, thay vì chuẩn hóa dữ liệu rồi dựa vào phép `JOIN`.
-2. Thiết kế bảng với partition key, clustering columns và kích thước partition phù hợp với nhu cầu đọc/ghi.
-3. Ánh xạ khóa và cột Cassandra sang entity Java; dùng repository hoặc `CassandraTemplate` đúng tình huống.
-4. Viết, kiểm tra và giới hạn truy vấn CQL; triển khai đọc theo trang dựa trên trạng thái phân trang.
-5. Diễn giải ảnh hưởng của replication, consistency level, timeout và lỗi từng phần đến kết quả đọc/ghi.
-6. Nhận diện các nguy cơ như hot partition, partition quá lớn, tombstone, truy vấn quét dữ liệu và thao tác nhiều dòng không có bảo đảm giao dịch như cơ sở dữ liệu quan hệ.
+1. Explain why Cassandra data modeling starts from **the queries to serve**, rather than normalizing data and relying on `JOIN`s.
+2. Design tables with partition keys, clustering columns, and partition sizes suited to read/write demands.
+3. Map Cassandra keys and columns to Java entities; use repositories or `CassandraTemplate` appropriately for the scenario.
+4. Write, verify, and bound CQL queries; implement paginated reads based on continuation paging state.
+5. Interpret how replication, consistency levels, timeouts, and partial failures affect read/write results.
+6. Recognize risks such as hot partitions, oversized partitions, tombstones, full-scan queries, and multi-row operations lacking relational transaction guarantees.
 
-## 2. Phạm vi kiến thức
+## 2. Knowledge Scope
 
-| Nhóm kiến thức | Cần học và thực hành | Ranh giới cần hiểu |
+| Knowledge Area | What to Study and Practice | Boundaries to Understand |
 | --- | --- | --- |
-| Kiến trúc Cassandra | Node, cluster, keyspace, replication, partition và phân phối dữ liệu theo token | Không cần trở thành quản trị viên cluster trước khi học ứng dụng |
-| Thiết kế dữ liệu | Query-first modeling, partition key, clustering columns, bảng phục vụ từng mẫu truy vấn, bucket theo thời gian khi cần | Cassandra không tối ưu cho `JOIN` tùy ý và các truy vấn phân tích tùy hứng |
-| CQL | `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`, `SELECT`, `WHERE`, `LIMIT`, TTL và truy vấn theo khóa | CQL có cú pháp quen thuộc với SQL nhưng quy tắc truy vấn khác đáng kể |
-| Mapping trong Spring | `@Table`, `@PrimaryKey`, khóa tổng hợp, chuyển đổi kiểu, entity lifecycle | Annotation không thay thế cho việc chọn đúng physical data model |
-| Truy cập dữ liệu | `CassandraRepository`, phương thức truy vấn, `@Query`, `CassandraTemplate`, khi nào cần truy cập driver mức thấp | Repository chỉ trừu tượng hóa thao tác; truy vấn vẫn chịu giới hạn Cassandra |
-| Phân trang | Fetch size, paging state, `Slice`/truy vấn kế tiếp và xử lý trang tuần tự | Không coi paging là `OFFSET` hoặc truy cập ngẫu nhiên trang thứ *n* |
-| Tính nhất quán | Replication factor, `ONE`, `LOCAL_QUORUM`, trade-off độ trễ và khả dụng, truy vấn điều kiện khi thực sự cần | Không mặc định rằng mọi thao tác đều có tính nhất quán mạnh hoặc transaction nhiều dòng |
-| Vận hành và hiệu năng | Hot partition, partition size, tombstone, TTL, retry/timeout, đo latency và hành vi khi lỗi | Không suy luận hiệu năng chỉ từ kết quả chạy trên một node ở máy cá nhân |
-| Kiểm thử | Test mapping/CQL, chạy tích hợp với Cassandra, kiểm chứng query pattern và ranh giới dữ liệu | Mock repository không chứng minh được thiết kế partition hoặc CQL hợp lệ |
+| Cassandra Architecture | Nodes, clusters, keyspaces, replication, partitions, and token-based data distribution | No need to become a cluster administrator before learning application development |
+| Data Modeling | Query-first modeling, partition keys, clustering columns, query-dedicated tables, time bucketing when needed | Cassandra is not optimized for arbitrary `JOIN`s or ad-hoc analytical queries |
+| CQL | `CREATE TABLE`, `INSERT`, `UPDATE`, `DELETE`, `SELECT`, `WHERE`, `LIMIT`, TTL, and key-based queries | CQL shares familiar syntax with SQL, yet query rules differ substantially |
+| Mapping in Spring | `@Table`, `@PrimaryKey`, composite keys, type conversion, entity lifecycle | Annotations do not replace choosing the right physical data model |
+| Data Access | `CassandraRepository`, query methods, `@Query`, `CassandraTemplate`, when to drop down to the driver | Repositories only abstract operations; queries remain subject to Cassandra limits |
+| Pagination | Fetch size, paging state, `Slice`/continuation queries, and sequential page handling | Do not treat paging as `OFFSET` or random access to page *n* |
+| Consistency | Replication factor, `ONE`, `LOCAL_QUORUM`, latency vs. availability trade-offs, conditional writes when truly needed | Do not assume every operation is strongly consistent or supports multi-row transactions |
+| Operations and Performance | Hot partitions, partition size, tombstones, TTL, retries/timeouts, measuring latency and failure behavior | Do not extrapolate performance from a single-node run on a personal machine |
+| Testing | Testing mapping/CQL, integration runs against Cassandra, verifying query patterns and data boundaries | Mocking repositories does not prove partition design or valid CQL |
 
-Các chủ đề như tuning nội bộ của toàn cluster, backup đa vùng, bảo mật hạ tầng chuyên sâu, streaming ở quy mô rất lớn và mọi khả năng riêng của từng phiên bản Cassandra thuộc phạm vi mở rộng. **Reactive Cassandra** có thể học sau khi nắm chắc mô hình dữ liệu và truy vấn đồng bộ; sử dụng reactive không tự giải quyết truy vấn kém hiệu quả.
+Topics such as cluster-wide internal tuning, multi-region backups, deep infrastructure security, massive-scale streaming, and version-specific Cassandra features belong to extended study. **Reactive Cassandra** can be learned once data modeling and synchronous querying are solid; using reactive does not automatically fix inefficient queries.
 
-### Tại sao thứ tự kiến thức lại quan trọng?
+### Why Does the Learning Order Matter?
 
-Trong cơ sở dữ liệu quan hệ, một nhóm thực thể thường được chuẩn hóa trước, sau đó truy vấn kết hợp chúng. Với Cassandra, ứng dụng nên liệt kê trước những câu hỏi cần trả lời, ví dụ: “Lấy 20 sự kiện mới nhất của người dùng trong một ngày”. Từ truy vấn đó mới lựa chọn partition key và thứ tự clustering columns. Nếu thiết kế khóa sai, việc thêm annotation hoặc đổi từ repository sang template không làm truy vấn tự nhiên trở nên hiệu quả.
+In relational databases, a group of entities is typically normalized first and then combined via queries. With Cassandra, the application should first list the questions it needs to answer, for example: "Fetch a user's 20 newest events on a single day." From that query, you choose the partition key and clustering column order. If the key design is wrong, adding annotations or switching from a repository to a template will not naturally make the query efficient.
 
 ```mermaid
 flowchart LR
-    A[Đặc tả truy vấn và lưu lượng] --> B[Chọn bảng, partition key, clustering]
-    B --> C[Viết và kiểm tra CQL]
-    C --> D[Mapping entity và repository/template]
-    D --> E[Paging, consistency và xử lý lỗi]
-    E --> F[Đo đạc, kiểm thử và tối ưu]
-    F -->|Phản hồi thực tế| A
+    A[Query and traffic specification] --> B[Choose tables, partition key, clustering]
+    B --> C[Write and verify CQL]
+    C --> D[Entity mapping and repository/template]
+    D --> E[Paging, consistency, and error handling]
+    E --> F[Measure, test, and optimize]
+    F -->|Real-world feedback| A
 ```
 
-## 3. Điều kiện đầu vào
+## 3. Prerequisites
 
-### 3.1. Bắt buộc
+### 3.1. Required
 
-- **Java:** nắm class, interface, generic, collection, `UUID`, `Instant`/`LocalDate`, exception và cách đọc stack trace.
-- **Spring và Spring Boot:** hiểu dependency injection, bean, cấu hình `application.yml`, lớp service, phân biệt tầng web và tầng truy cập dữ liệu.
-- **Build và chạy ứng dụng:** biết sử dụng Maven hoặc Gradle, chạy test, đọc log và quản lý dependency theo phiên bản của dự án.
-- **Dữ liệu cơ bản:** hiểu bản ghi, khóa, chỉ mục ở mức khái niệm, đọc được truy vấn `SELECT` và thao tác CRUD. Biết SQL là lợi thế nhưng cần chủ động bỏ giả định rằng mọi câu SQL đều chuyển nguyên trạng sang CQL.
-- **Môi trường thử nghiệm:** có JDK phù hợp phiên bản Spring Boot/Spring Data được chọn và một Cassandra có thể kết nối qua cổng CQL, chẳng hạn môi trường cục bộ hoặc cluster thử nghiệm. Cần biết tên keyspace, địa chỉ node, cổng, local datacenter và thông tin xác thực nếu có.
+- **Java:** solid grasp of classes, interfaces, generics, collections, `UUID`, `Instant`/`LocalDate`, exceptions, and reading stack traces.
+- **Spring and Spring Boot:** understanding dependency injection, beans, `application.yml` configuration, service layers, and separating web and data access layers.
+- **Building and running apps:** knowing how to use Maven or Gradle, run tests, read logs, and manage dependencies aligned with project versions.
+- **Data fundamentals:** conceptual understanding of records, keys, and indexes, plus reading `SELECT` queries and CRUD operations. Knowing SQL is helpful, provided you actively drop the assumption that every SQL statement translates verbatim to CQL.
+- **Test environment:** a JDK matching your chosen Spring Boot/Spring Data version and a Cassandra instance reachable over the CQL port, such as a local setup or test cluster. Know the keyspace name, node addresses, port, local datacenter, and authentication credentials if enabled.
 
-### 3.2. Nên có nhưng không bắt buộc
+### 3.2. Helpful but Optional
 
-- Biết Docker hoặc cách khởi động môi trường Cassandra thử nghiệm để lặp lại bài thực hành.
-- Biết khái niệm hệ phân tán: network partition, replication, retry, idempotency và eventual consistency.
-- Biết dùng `cqlsh`, đọc log driver và đo độ trễ truy vấn ở mức cơ bản.
+- Familiarity with Docker or spinning up a test Cassandra environment to repeat exercises.
+- Familiarity with distributed systems concepts: network partitions, replication, retries, idempotency, and eventual consistency.
+- Basic familiarity with `cqlsh`, reading driver logs, and measuring query latency.
 
-**Điểm kiểm tra đầu vào:** bạn có thể tạo một ứng dụng Spring Boot chạy được, giải thích được service gọi repository như thế nào, kết nối đến Cassandra thử nghiệm và thực thi một câu CQL đơn giản. Nếu chưa đạt, hãy bổ sung đúng phần còn thiếu trước khi tiếp tục phần mapping.
+**Entry checkpoint:** you can create a runnable Spring Boot app, explain how a service calls a repository, connect to a test Cassandra instance, and execute a simple CQL statement. If not yet there, fill those exact gaps before continuing to mapping.
 
-> **Lưu ý về phiên bản:** tên cấu hình, API, driver và yêu cầu JDK có thể khác giữa các dòng Spring Boot/Spring Data Cassandra. Chọn một bộ phiên bản tương thích và bám theo tài liệu của bộ đó trong suốt bài thực hành. Không sao chép cấu hình từ nhiều thế hệ framework vào cùng một dự án.
+> **Version note:** configuration property names, APIs, driver versions, and JDK requirements can vary across Spring Boot/Spring Data Cassandra releases. Pick a compatible version set and follow that release line's documentation throughout the exercises. Do not mix configuration snippets from multiple framework generations in one project.
 
-## 4. Bài toán xuyên suốt: lịch sử sự kiện theo người dùng
+## 4. Running Problem: User Event History
 
-Giả sử ứng dụng cần ghi nhận sự kiện của người dùng và đáp ứng các truy vấn chính:
+Suppose an application records user events and must serve its primary queries:
 
-1. Ghi một sự kiện với thời điểm xảy ra và loại sự kiện.
-2. Lấy tối đa 20 sự kiện mới nhất **của một người dùng trong một ngày**.
-3. Đọc tiếp trang kế của cùng truy vấn mà không tải toàn bộ lịch sử vào bộ nhớ.
-4. Giữ dữ liệu một khoảng thời gian nhất định và theo dõi hiệu năng khi lưu lượng tăng.
+1. Record an event with its occurrence timestamp and event type.
+2. Fetch at most the 20 newest events **for one user on one day**.
+3. Read the next page of the same query without loading the entire history into memory.
+4. Retain data for a defined period and monitor performance as traffic grows.
 
-Một bảng được thiết kế trực tiếp cho truy vấn số 2 có thể là:
+A table designed directly for query #2 might look like:
 
 ```sql
 CREATE TABLE events_by_user_day (
@@ -88,14 +88,14 @@ CREATE TABLE events_by_user_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `(user_id, event_day)` là **partition key tổng hợp**: các sự kiện của cùng người dùng trong cùng ngày nằm trong một partition logic.
-- `occurred_at` và `event_id` là **clustering columns**: tạo thứ tự trong partition và bảo đảm phân biệt các sự kiện có cùng thời điểm.
-- `event_type`, `payload` là cột dữ liệu thông thường; không thể tùy tiện lọc hiệu quả theo chúng chỉ vì chúng tồn tại trong bảng.
-- Chia theo `event_day` là một cách **time bucketing** minh họa; có ứng dụng nên chia theo giờ, tháng hoặc cơ chế khác, phụ thuộc lưu lượng và kích thước partition đo được.
+- `(user_id, event_day)` is the **composite partition key**: events for the same user on the same day belong to one logical partition.
+- `occurred_at` and `event_id` are **clustering columns**: they establish ordering within the partition and distinguish events sharing the same timestamp.
+- `event_type` and `payload` are regular data columns; you cannot arbitrarily filter efficiently by them merely because they exist in the table.
+- Partitioning by `event_day` is an illustrative **time bucketing** pattern; some applications should bucket by hour, month, or another scheme depending on measured traffic and partition sizes.
 
-Truy vấn đúng với đường truy cập đã thiết kế:
+Query matching the designed access path:
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -104,81 +104,81 @@ WHERE user_id = ? AND event_day = ?
 LIMIT 20;
 ```
 
-Truy vấn này đi thẳng đến partition cần đọc và hưởng thứ tự clustering. Nếu sản phẩm đòi hỏi “lấy tất cả sự kiện theo `event_type` trên toàn hệ thống”, cần **thiết kế thêm đường truy cập/bảng tương ứng** hoặc chọn công cụ phục vụ phân tích; không tự động thêm `ALLOW FILTERING` như một giải pháp mặc định. Nếu cần lịch sử nhiều ngày, ứng dụng phải xác định chiến lược đọc nhiều partition và hợp nhất kết quả phù hợp.
+This query routes directly to the target partition and benefits from clustering order. If the product demands "fetch all events by `event_type` across the entire system", you must **design an additional corresponding access path/table** or choose an analytics tool; never add `ALLOW FILTERING` as a default fix. If multi-day history is needed, the application must define a strategy for querying multiple partitions and merging results.
 
-Trong Spring Data Cassandra, khóa tổng hợp được ánh xạ bằng cấu trúc khóa riêng (ví dụ `@PrimaryKeyClass` và các `@PrimaryKeyColumn`) rồi gắn vào entity với `@PrimaryKey`. Repository thường phù hợp với thao tác CRUD/đường truy cập chuẩn; `CassandraTemplate` phù hợp khi cần chủ động xây dựng câu truy vấn hoặc điều khiển thao tác theo ngữ cảnh. **Cả hai đều dùng cùng bảng và chịu cùng giới hạn CQL.** Việc triển khai chính xác thuộc các chặng thực hành sau.
+In Spring Data Cassandra, composite keys are mapped via a dedicated key type (such as `@PrimaryKeyClass` and `@PrimaryKeyColumn`) attached to the entity via `@PrimaryKey`. Repositories generally fit standard CRUD/access paths; `CassandraTemplate` fits cases requiring programmatic query construction or context-specific operation control. **Both use the same table and are bound by the same CQL constraints.** Exact implementation belongs to subsequent hands-on stages.
 
-## 5. Thứ tự học đề xuất
+## 5. Recommended Learning Sequence
 
-Học lần lượt vì mỗi chặng đặt nền tảng cho chặng sau. Có thể quay lại điều chỉnh thiết kế bảng khi phát hiện truy vấn hoặc tải thực tế khác dự đoán.
+Study sequentially, as each stage lays the foundation for the next. You can revisit and refine table designs whenever actual queries or traffic diverge from initial assumptions.
 
-| Chặng | Nội dung trọng tâm | Việc cần làm và tiêu chí hoàn thành |
+| Stage | Core Focus | Activities and Completion Criteria |
 | --- | --- | --- |
-| **1. Nắm mô hình Cassandra** | Cluster, node, keyspace, replication, partition, khác biệt với RDBMS | Vẽ được đường đi khái niệm từ partition key đến dữ liệu được phân phối; giải thích vì sao truy vấn phải quan tâm khóa |
-| **2. Đặc tả truy vấn trước schema** | Query-first modeling, cardinality, access pattern, hot partition, clustering | Viết danh sách truy vấn cùng tần suất, số bản ghi, độ lớn partition dự kiến và chọn khóa cho từng truy vấn |
-| **3. CQL cơ bản** | Tạo keyspace/bảng trong môi trường thử nghiệm, CRUD, TTL, giới hạn `WHERE` và `ORDER BY` | Tạo bảng ví dụ, ghi dữ liệu và chạy truy vấn theo đủ partition key; biết giải thích truy vấn bị từ chối hoặc tốn kém |
-| **4. Kết nối Spring Boot** | Dependency, cấu hình Cassandra, session/driver, mapping kiểu dữ liệu | Ứng dụng khởi động, kết nối được đến Cassandra và lưu/đọc một entity bằng API Spring Data |
-| **5. Mapping và repository** | `@Table`, `@PrimaryKey`, khóa tổng hợp, repository, derived query/`@Query` | Mapping chính xác bảng ví dụ; phân biệt khóa partition và clustering trong cả Java lẫn CQL |
-| **6. `CassandraTemplate` và truy vấn chủ động** | Chọn repository hay template, query criteria, bind parameter, xử lý lỗi | Viết một đường đọc/ghi bằng template và kiểm tra truy vấn thực thi phù hợp schema |
-| **7. Paging và consistency** | Fetch size, paging state, đọc tiếp `Slice`, replication và consistency level | Duyệt nhiều trang tuần tự, xử lý token/trạng thái trang an toàn, giải thích trade-off của mức nhất quán |
-| **8. Hiệu năng và kiểm thử** | Partition size, tombstone/TTL, hot key, timeout/retry, kiểm thử tích hợp | Kiểm tra các trường hợp dữ liệu lớn, truy vấn chậm và lỗi kết nối; giải thích rủi ro của thiết kế hiện tại |
-| **9. Bài thực hành tổng hợp** | Kết hợp mô hình dữ liệu, mapping, truy vấn, paging và vận hành | Hoàn thiện API lịch sử sự kiện với tiêu chí chấp nhận rõ ràng, đo lường cơ bản và ghi lại quyết định thiết kế |
+| **1. Master Cassandra's model** | Cluster, node, keyspace, replication, partition, differences from RDBMS | Sketch the conceptual path from partition key to distributed data; explain why queries must respect keys |
+| **2. Specify queries before schema** | Query-first modeling, cardinality, access patterns, hot partitions, clustering | Write a query list with frequencies, row counts, expected partition sizes, and choose keys per query |
+| **3. Core CQL** | Creating keyspace/tables in a test environment, CRUD, TTL, `WHERE` and `ORDER BY` limits | Create the sample table, write data, and run queries supplying full partition keys; explain rejected or costly queries |
+| **4. Connect Spring Boot** | Dependencies, Cassandra configuration, session/driver, data type mapping | Boot the app, connect to Cassandra, and save/read an entity using Spring Data APIs |
+| **5. Mapping and repositories** | `@Table`, `@PrimaryKey`, composite keys, repositories, derived queries/`@Query` | Accurately map the sample table; distinguish partition and clustering keys in both Java and CQL |
+| **6. `CassandraTemplate` and programmatic queries** | Choosing repository vs. template, query criteria, bound parameters, error handling | Write a read/write path with template and verify executed queries align with the schema |
+| **7. Paging and consistency** | Fetch size, paging state, `Slice` continuation, replication and consistency levels | Walk multiple pages sequentially, handle page tokens/state safely, explain consistency trade-offs |
+| **8. Performance and testing** | Partition size, tombstones/TTL, hot keys, timeouts/retries, integration testing | Test large-data cases, slow queries, and connection errors; explain risks in the current design |
+| **9. Capstone exercise** | Combining data model, mapping, querying, paging, and operations | Complete the event-history API with clear acceptance criteria, baseline measurements, and documented design decisions |
 
-### Gợi ý học theo vòng lặp nhỏ
+### Small-Loop Learning Tip
 
-Ở mỗi chặng, hãy đi theo chu trình: **nêu nhu cầu đọc/ghi → dự đoán đường truy cập → thực thi trên Cassandra → quan sát kết quả và độ trễ → giải thích bằng mô hình partition**. Khi gặp lỗi, kiểm tra query pattern và khóa trước khi đổi annotation hoặc tăng timeout. Cách này giúp liên kết kiến thức CQL, Spring Data và hệ phân tán thành một kỹ năng thống nhất.
+At each stage, follow the loop: **state read/write need → predict access path → execute on Cassandra → observe results and latency → explain using the partition model**. When encountering errors, check the query pattern and keys before tweaking annotations or increasing timeouts. This binds CQL, Spring Data, and distributed systems knowledge into a cohesive skill.
 
-## 6. Các quyết định cần nắm trước khi dùng trong sản phẩm
+## 6. Key Decisions to Grasp Before Production Use
 
-### 6.1. Thiết kế bảng theo truy vấn
+### 6.1. Query-Driven Table Design
 
-Một bảng Cassandra thường phục vụ một hoặc vài mẫu truy vấn đã biết. **Lặp lại dữ liệu có chủ đích** giữa các bảng phục vụ truy vấn khác nhau là kỹ thuật thường gặp, nhưng đổi lại ứng dụng phải xử lý việc ghi nhiều nơi và trạng thái không đồng bộ tức thời. Đừng chỉ chuyển nguyên schema quan hệ sang Cassandra rồi mong repository tự sinh truy vấn hiệu quả.
+A Cassandra table typically serves one or a few known query patterns. **Intentional data duplication** across tables serving different queries is standard practice, in exchange for the application managing multi-table writes and non-instantaneous synchronization. Never port a relational schema straight to Cassandra expecting repositories to generate efficient queries automatically.
 
-### 6.2. Partition key và phân bố tải
+### 6.2. Partition Keys and Load Distribution
 
-Partition key ảnh hưởng nơi dữ liệu được phân bố và lượng dữ liệu phải đọc. Khóa chỉ có rất ít giá trị có thể tạo **hot partition**; partition tích lũy không giới hạn theo thời gian có thể quá lớn. Với dữ liệu theo thời gian, cân nhắc bucket và đo kích thước thực tế. Bucket quá nhỏ lại làm tăng số partition phải đọc khi truy vấn dài ngày: đây là bài toán đánh đổi, không có kích thước cố định đúng cho mọi ứng dụng.
+The partition key affects where data is distributed and how much data must be read. A key with very few distinct values can create a **hot partition**; a partition accumulating indefinitely over time can grow too large. For time-series data, consider bucketing and measure real sizes. Overly tiny buckets increase the number of partitions read for multi-day queries: this is a trade-off, with no fixed size right for every application.
 
-### 6.3. Tính nhất quán và lỗi từng phần
+### 6.3. Consistency and Partial Failures
 
-Cassandra hỗ trợ các **consistency level** cho thao tác đọc và ghi, chẳng hạn `ONE` hoặc `LOCAL_QUORUM`. Lựa chọn phụ thuộc replication, topology, độ trễ và nhu cầu ứng dụng; lựa chọn nhất quán cao hơn thường đòi hỏi nhiều replica phản hồi hơn. Không nên khái quát rằng Cassandra luôn trả về dữ liệu mới nhất trong mọi điều kiện. Khi thao tác timeout, client cũng không được tự kết luận rằng ghi **chắc chắn thất bại**: cần thiết kế retry/idempotency và xác minh trạng thái theo nghiệp vụ. Nếu cần cập nhật có điều kiện, tìm hiểu lightweight transaction (LWT) và chi phí của nó trước khi dùng.
+Cassandra supports **consistency levels** for read and write operations, such as `ONE` or `LOCAL_QUORUM`. Choices depend on replication, topology, latency, and application needs; stronger consistency generally requires more replicas to respond. Do not generalize that Cassandra always returns the newest data under all conditions. When an operation times out, the client must also never assume the write **definitely failed**: design retries/idempotency and verify business state accordingly. When conditional updates are needed, study lightweight transactions (LWT) and their cost before adopting them.
 
-### 6.4. Phân trang theo trạng thái
+### 6.4. State-Based Pagination
 
-Paging của Cassandra dựa trên **paging state** từ truy vấn trước để tiếp tục đọc, không dựa trên việc bỏ qua tùy ý hàng triệu bản ghi theo `OFFSET`. Giữ ổn định truy vấn, tham số, thứ tự và kích thước trang khi sử dụng trạng thái phân trang; chỉ trả trạng thái này cho client qua cơ chế phù hợp và xem nó như dữ liệu cần bảo vệ. Không hứa hẹn rằng trang 2 là ảnh chụp bất biến của trang 1 khi các ghi mới diễn ra giữa hai lần đọc. Số trang và tổng số dòng có thể không sẵn có hoặc rất tốn kém để tính.
+Cassandra pagination relies on **paging state** from the prior query to continue reading, not on skipping millions of rows arbitrarily via `OFFSET`. Keep the query, parameters, ordering, and page size consistent when using paging state; expose it to clients only through safe mechanisms and treat it as protected data. Do not promise that page 2 is an immutable snapshot of page 1 when new writes occur between reads. Page counts and total row counts may be unavailable or very expensive to compute.
 
-### 6.5. Ghi, xóa và vòng đời dữ liệu
+### 6.5. Writes, Deletes, and Data Lifecycle
 
-TTL giúp dữ liệu tự hết hạn nhưng tạo dấu xóa (**tombstone**) mà hệ thống cần xử lý trong quá trình đọc và compaction. Batch không đồng nghĩa transaction tổng quát cho nhiều partition; dùng batch chỉ khi có lý do rõ ràng, không gom mọi ghi độc lập vào một batch lớn để “tăng tốc”. Các thay đổi schema và chiến lược hết hạn dữ liệu cần được thử với tải tương tự sản phẩm.
+TTLs expire data automatically but create deletion markers (**tombstones**) that the system must process during reads and compaction. Batches do not equal general-purpose multi-partition transactions; use batches only for clear reasons, never bundling unrelated writes into a giant batch to "go faster". Schema changes and expiration strategies should be tested under production-like load.
 
-## 7. Bài thực hành tổng hợp và tiêu chí đánh giá
+## 7. Capstone Practice and Evaluation Criteria
 
-**Đề bài:** tạo một ứng dụng Spring Boot đơn giản cung cấp thao tác ghi sự kiện người dùng và đọc lịch sử theo ngày, có phân trang. Có thể triển khai REST API nếu đã quen Spring Web, hoặc dùng service/test tích hợp nếu muốn tập trung vào dữ liệu.
+**Assignment:** build a simple Spring Boot application providing operations to record user events and read daily history with pagination. You may expose a REST API if comfortable with Spring Web, or use services and integration tests to focus on data access.
 
-Các đầu ra tối thiểu:
+Minimum deliverables:
 
-1. Tài liệu ngắn mô tả **hai mẫu truy vấn chính**, lưu lượng giả định, partition key và lý do chọn clustering order.
-2. CQL tạo bảng `events_by_user_day` cùng dữ liệu mẫu của ít nhất hai người dùng, nhiều ngày và nhiều sự kiện có cùng `occurred_at`.
-3. Entity Java và khóa tổng hợp ánh xạ đúng schema; một đường ghi, một đường đọc bằng repository hoặc `CassandraTemplate`.
-4. Đọc 20 sự kiện mỗi lần, lấy được trang kế mà không dùng `OFFSET` hay tải hết dữ liệu rồi cắt danh sách trong Java.
-5. Kiểm thử tích hợp với Cassandra thật hoặc môi trường thử nghiệm tương đương: đọc đúng người dùng/ngày, đúng thứ tự, đúng ranh giới trang; thử trường hợp không có dữ liệu và dữ liệu tăng trong lúc phân trang.
-6. Ghi lại lựa chọn consistency level, cách ứng dụng phản ứng khi timeout, cách tránh ghi trùng khi retry và ít nhất một chỉ số hiệu năng (chẳng hạn độ trễ truy vấn ở kích thước dữ liệu xác định).
+1. A short document describing **two primary query patterns**, assumed traffic, partition keys, and rationale for clustering order.
+2. CQL creating `events_by_user_day` plus sample data for at least two users, multiple days, and multiple events sharing the same `occurred_at`.
+3. Java entity and composite key accurately matching the schema; one write path and one read path using a repository or `CassandraTemplate`.
+4. Read 20 events at a time and fetch the next page without `OFFSET` or loading all data and slicing in Java.
+5. Integration tests against real Cassandra or an equivalent test environment: verify correct user/day scoping, ordering, and page boundaries; test empty results and data inserted during pagination.
+6. Document consistency level choices, timeout handling, duplicate prevention on retries, and at least one performance metric (such as query latency at a defined data volume).
 
-**Đạt yêu cầu** khi người học giải thích được *vì sao* câu CQL chạy đúng theo thiết kế partition và nhận diện được các giới hạn còn lại. Chạy thành công một API với vài dòng dữ liệu mẫu chỉ chứng minh hệ thống đã kết nối được; chưa đủ chứng minh mô hình dữ liệu phù hợp khi triển khai phân tán.
+**Passing criteria:** the learner can explain *why* the CQL statement executes cleanly under the partition design and identify remaining limitations. Running an API successfully on a few sample rows only proves connectivity; it is not enough to prove the data model holds up in a distributed deployment.
 
-## 8. Tự kiểm tra trước khi chuyển bài
+## 8. Self-Check Before Moving On
 
-Thử trả lời mà không xem lại ví dụ:
+Try answering without looking back at the examples:
 
-1. Vì sao `PRIMARY KEY ((user_id, event_day), occurred_at, event_id)` phù hợp cho truy vấn “sự kiện của một người dùng trong một ngày”?
-2. Nếu cần tìm mọi sự kiện theo `event_type` mà không biết `user_id`, bạn sẽ sửa mô hình truy vấn như thế nào?
-3. Nếu một người dùng phát sinh hàng triệu sự kiện mỗi ngày, thiết kế bucket hiện tại có thể gặp vấn đề gì?
-4. Điểm khác giữa clustering order và sắp xếp toàn bộ dữ liệu trên các partition là gì?
-5. Vì sao repository có thể tạo cảm giác giống CRUD quan hệ nhưng vẫn phải tuân thủ điều kiện CQL?
-6. Tại sao một token phân trang không tương đương với chỉ số trang cố định?
-7. Một thao tác ghi bị timeout có luôn đồng nghĩa với việc dữ liệu chưa được ghi không? Cần xử lý retry như thế nào?
+1. Why does `PRIMARY KEY ((user_id, event_day), occurred_at, event_id)` fit the query "a user's events on a given day"?
+2. If you need to find all events by `event_type` without knowing `user_id`, how would you adapt the query model?
+3. If a user generates millions of events per day, what problem might the current bucket design face?
+4. What is the difference between clustering order and sorting all data across partitions?
+5. Why can a repository feel like relational CRUD yet still have to obey CQL restrictions?
+6. Why is a pagination token not equivalent to a fixed page index?
+7. Does a write timeout always mean data was not written? How should retries be handled?
 
-Nếu chưa trả lời được các câu 1–3, hãy ôn **thiết kế bảng và partition key** trước khi học mapping. Nếu chưa chắc câu 4–6, ôn **truy vấn CQL và paging**. Nếu vướng câu 7, ưu tiên học **consistency và lỗi trong hệ phân tán** trước khi thiết kế quy trình ghi quan trọng.
+If you cannot answer questions 1–3, review **table and partition-key design** before studying mapping. If unsure about 4–6, review **CQL queries and paging**. If stuck on question 7, prioritize **consistency and failures in distributed systems** before designing critical write flows.
 
-## 9. Hướng học tiếp
+## 9. Next Steps
 
-Sau bài định hướng này, bắt đầu từ kiến trúc Cassandra và cách truy vấn phân bố theo partition, rồi luyện CQL với một bảng thật. Chỉ chuyển sang Spring Data repository và `CassandraTemplate` khi đã giải thích được đường truy cập của truy vấn. Tiếp đó, hoàn thiện paging, consistency, kiểm thử tích hợp và đo hiệu năng trên dữ liệu đủ lớn để làm lộ những giới hạn của thiết kế.
+After this orientation lesson, start with Cassandra's architecture and how queries distribute across partitions, then practice CQL on a real table. Move on to Spring Data repositories and `CassandraTemplate` only once you can explain a query's access path. From there, round out paging, consistency, integration testing, and benchmarking on datasets large enough to expose design limits.

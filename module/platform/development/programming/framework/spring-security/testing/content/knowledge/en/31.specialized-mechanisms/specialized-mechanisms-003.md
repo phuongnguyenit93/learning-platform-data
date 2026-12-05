@@ -1,12 +1,12 @@
-# SAML2 với Authentication tùy chỉnh cho ca phân quyền sau đăng nhập
+# SAML2 with Custom Authentication for Post-Login Authorization Tests
 
-Một ứng dụng doanh nghiệp dùng SAML 2.0 có thể xác thực người dùng tại Identity Provider (IdP), rồi cho phép họ xem báo cáo theo vai trò và tenant. Khi IdP gửi một SAML Response hợp lệ, Spring Security xây dựng `Authentication` và đặt nó vào `SecurityContext`. Nhưng **đăng nhập thành công không đồng nghĩa mọi quyền truy cập tài nguyên đều hợp lệ**: Alice thuộc tenant A không được đọc báo cáo tenant B; một nhân viên thiếu nhóm quản trị cũng không được gọi API admin.
+An enterprise application using SAML 2.0 may authenticate users at an Identity Provider (IdP) and then allow them to view reports according to their role and tenant. When the IdP sends a valid SAML Response, Spring Security builds an `Authentication` and places it into the `SecurityContext`. Yet **successful login does not mean every resource access is valid**: Alice from tenant A must not read tenant B's reports, and an employee lacking the admin group must not invoke admin APIs.
 
-Trong chương **Cơ chế chuyên biệt** của **SPRING_SECURITY_TESTING**, chúng ta học cách kiểm chứng hành vi này bằng `spring-security-test` và `MockMvc` trên **Servlet stack**. Trọng tâm là dựng **`Saml2Authentication` với principal và authorities tùy chỉnh** để kiểm thử phân quyền **sau khi đăng nhập**; sau đó phân định rõ những gì phải kiểm chứng bằng luồng SAML thật. Khi ứng dụng có thành phần Reactive, `WebTestClient` có thể kiểm tra tầng API sau khi danh tính đã được chuyển đổi, nhưng không được mặc định dùng nó như một bản sao của SAML2 Servlet login.
+In the **Specialized Mechanisms** chapter of **SPRING_SECURITY_TESTING**, we learn how to verify this behavior using `spring-security-test` and `MockMvc` on the **Servlet stack**. The focus is on building **`Saml2Authentication` with a custom principal and authorities** to test authorization **after login**, and then clearly drawing the line for what must be verified using a real SAML flow. When an application includes Reactive components, `WebTestClient` can test the API layer after the identity has been converted, but it must not be assumed to mirror SAML2 Servlet login.
 
-## 1. Phân biệt xác thực SAML và phân quyền nghiệp vụ
+## 1. Distinguishing SAML Authentication from Business Authorization
 
-Trong mô hình SAML Web Browser SSO, ứng dụng là **Service Provider (SP, hay relying party)** và IdP là **asserting party**. Một luồng SP-initiated thông dụng:
+In the SAML Web Browser SSO model, the application is the **Service Provider (SP, or relying party)** and the IdP is the **asserting party**. A typical SP-initiated flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -14,53 +14,53 @@ sequenceDiagram
     participant SP as Spring Security SP
     participant IdP as Identity Provider
     participant App as Report service
-    User->>SP: Yêu cầu /api/reports/report-a
-    SP-->>User: Redirect để bắt đầu SAML login
-    User->>SP: Truy cập /saml2/authenticate/corp
-    SP-->>User: Redirect với SAML AuthnRequest
-    User->>IdP: Đăng nhập tại IdP
+    User->>SP: Request /api/reports/report-a
+    SP-->>User: Redirect to initiate SAML login
+    User->>SP: Access /saml2/authenticate/corp
+    SP-->>User: Redirect with SAML AuthnRequest
+    User->>IdP: Log in at IdP
     IdP-->>User: SAML Response
     User->>SP: POST /login/saml2/sso/corp
-    SP->>SP: Kiểm tra chữ ký, issuer, audience, thời gian và response
-    SP->>SP: Tạo Saml2Authentication + authorities
-    SP-->>User: Session xác thực / redirect
+    SP->>SP: Verify signature, issuer, audience, timestamps, and response
+    SP->>SP: Create Saml2Authentication + authorities
+    SP-->>User: Authenticated session / redirect
     User->>SP: GET /api/reports/report-a
-    SP->>App: Kiểm tra vai trò và tenant
-    App-->>User: 200 hoặc 403 theo chính sách
+    SP->>App: Check role and tenant
+    App-->>User: 200 or 403 per policy
 ~~~
 
-Các URL trong sơ đồ là mẫu đường dẫn phổ biến của Spring Security Servlet; đường xử lý thực tế tùy `RelyingPartyRegistration` và cấu hình `saml2Login()` của ứng dụng.
+The URLs in the diagram are common Spring Security Servlet path patterns; the actual routing depends on the application's `RelyingPartyRegistration` and `saml2Login()` configuration.
 
-| Lớp | Trách nhiệm | Dạng test phù hợp |
+| Layer | Responsibility | Appropriate test type |
 | --- | --- | --- |
-| **SAML protocol/authentication** | Tiếp nhận response, tìm relying party, xác minh chữ ký, issuer, audience, thời hạn, recipient, correlation và các điều kiện | Integration test dùng response đã ký hợp lệ/không hợp lệ từ IdP kiểm thử |
-| **Authentication conversion** | Biến danh tính/attributes đã xác minh thành principal nội bộ và `GrantedAuthority` | Unit test mapper và test tích hợp provider/converter |
-| **HTTP authorization** | Áp dụng `SecurityFilterChain`, URL, HTTP method và authority | `MockMvc` với `authentication(...)` hoặc `securityContext(...)` |
-| **Method/domain authorization** | Kiểm tra quyền trên tenant, tài liệu, nghiệp vụ ở service | `@PreAuthorize`/policy test với principal tùy chỉnh |
+| **SAML protocol/authentication** | Receive response, resolve relying party, verify signature, issuer, audience, timestamps, recipient, correlation, and conditions | Integration tests using valid/invalid signed responses from a test IdP |
+| **Authentication conversion** | Transform verified identity/attributes into an internal principal and `GrantedAuthority` instances | Mapper unit tests and provider/converter integration tests |
+| **HTTP authorization** | Enforce `SecurityFilterChain`, URL, HTTP method, and authorities | `MockMvc` with `authentication(...)` or `securityContext(...)` |
+| **Method/domain authorization** | Check tenant, document, and business permissions in services | `@PreAuthorize`/policy tests with a custom principal |
 
-**Quan trọng:** một test `MockMvc` dùng `.with(authentication(customSamlAuthentication))` **bỏ qua việc phân tích và xác minh XML SAML**. Nó rất phù hợp để kiểm tra quyền sau đăng nhập, nhưng không chứng minh IdP hay SP đã hoàn tất quy trình SAML một cách an toàn.
+**Important:** a `MockMvc` test using `.with(authentication(customSamlAuthentication))` **bypasses SAML XML parsing and verification**. It is well suited for testing post-login permissions, but it does not prove that the IdP or SP completed the SAML protocol securely.
 
-## 2. Những thông tin của SAML có ý nghĩa với phân quyền
+## 2. SAML Details That Matter for Authorization
 
-Sau khi IdP xác thực, ứng dụng có thể cần ánh xạ các dữ liệu đã được xác minh:
+After IdP authentication, the application may need to map verified data:
 
-| Giá trị | Ví dụ test | Cách sử dụng |
+| Value | Test example | Usage |
 | --- | --- | --- |
-| `NameID` hoặc external subject | `alice@corp.example` | Liên kết định danh người dùng |
-| `tenant_id` | `tenant-a` | Giới hạn dữ liệu theo tổ chức |
-| `groups` | `reports.read`, `reports.admin` | Ánh xạ sang authority nội bộ |
-| `department` | `finance` | Thông tin nghiệp vụ phụ trợ nếu được policy cho phép |
-| `RelyingPartyRegistration` | `corp` | Xác định IdP/relying party đáng tin của phiên |
+| `NameID` or external subject | `alice@corp.example` | Link user identity |
+| `tenant_id` | `tenant-a` | Scope data by organization |
+| `groups` | `reports.read`, `reports.admin` | Map to internal authorities |
+| `department` | `finance` | Auxiliary business metadata if allowed by policy |
+| `RelyingPartyRegistration` | `corp` | Identify the session's trusted IdP/relying party |
 
-Các tên attributes như `tenant_id` và `groups` là **quy ước ứng dụng mẫu**, không phải thuộc tính SAML bắt buộc của mọi IdP. Dự án thật cần xác nhận tên attribute, format, tính ổn định của subject và hợp đồng với IdP.
+Attribute names such as `tenant_id` and `groups` are **sample application conventions**, not mandatory SAML attributes across every IdP. Real projects must confirm attribute names, formats, subject stability, and the contract with the IdP.
 
-Không sử dụng input `tenant_id` từ query parameter hoặc một HTTP header tự gửi để quyết định quyền. Nó phải xuất phát từ **assertion đã được SP xác minh và ánh xạ theo chính sách tin cậy**, hoặc từ cơ sở dữ liệu nội bộ được quản trị.
+Never use `tenant_id` input from a query parameter or a client-supplied HTTP header to make authorization decisions. It must originate from an **assertion verified by the SP and mapped under a trust policy**, or from an internally governed database.
 
-## 3. Tại sao cần Authentication tùy chỉnh?
+## 3. Why Do We Need a Custom Authentication?
 
-Một `Saml2Authentication` thông thường có principal và collection `GrantedAuthority`. Khi ứng dụng muốn kiểm tra tenant, nhóm nghiệp vụ hoặc subject ổn định, ta có thể dùng một **custom principal** hoặc một kiểu Authentication riêng theo nhu cầu. Nhiều trường hợp **không cần kế thừa `AbstractAuthenticationToken`**: chỉ cần xây `Saml2Authentication` với một principal thực hiện `AuthenticatedPrincipal` và authorities do mapper nội bộ cấp.
+A standard `Saml2Authentication` holds a principal and a `GrantedAuthority` collection. When the application needs to inspect tenant, business groups, or a stable subject, we can use a **custom principal** or a specialized Authentication type as needed. In many cases you **do not need to extend `AbstractAuthenticationToken`**: simply construct `Saml2Authentication` with a principal implementing `AuthenticatedPrincipal` and authorities assigned by an internal mapper.
 
-Ví dụ một principal chuyên dùng cho ứng dụng báo cáo:
+Example of a principal tailored for a reporting application:
 
 ~~~java
 import java.util.Set;
@@ -83,23 +83,23 @@ public record AppSamlPrincipal(
 }
 ~~~
 
-`Set.copyOf(...)` tạo tập nhóm không sửa được sau khi dựng, giảm khả năng một test hoặc request khác thay đổi quyền bằng cách sửa cùng một collection. Trong hệ thống thật, nếu principal có dữ liệu lồng nhau khả biến, phải defensive-copy ở những cấp tương ứng. Cũng cần quyết định rõ `name` là NameID hay internal user ID; không tự lấy email làm khóa vĩnh viễn nếu IdP có thể đổi email.
+`Set.copyOf(...)` produces an unmodifiable set once constructed, reducing the chance that another test or request mutates permissions by editing the same collection. In real systems, if a principal holds mutable nested data, perform defensive copies at those levels too. Also decide clearly whether `name` is the NameID or an internal user ID; never treat email as a permanent primary key if the IdP can change emails.
 
-**Điều quan trọng là nguồn gốc các giá trị**, không phải tên lớp `AppSamlPrincipal`. Trong ứng dụng thật, converter phải nhận identity/attributes qua đường xác minh SAML đáng tin. Trong bài test hậu đăng nhập, ta được phép dựng principal giả lập với giá trị xác định nhằm kiểm tra rule.
+**What matters is the provenance of the values**, not the class name `AppSamlPrincipal`. In the real application, the converter must obtain identity/attributes through the trusted SAML verification path. In post-login tests, we are allowed to construct a mocked principal with deterministic values to test rules.
 
-## 4. Ánh xạ nhóm SAML sang quyền có danh sách cho phép
+## 4. Mapping SAML Groups to Permissions with an Allowlist
 
-Một sai lầm dễ gặp là nhận mọi chuỗi trong `groups` rồi ghép tiền tố `ROLE_` để cấp quyền. Nếu IdP thay đổi tên group, mapping không nhất quán; nguy hiểm hơn, nếu có nguồn attribute không đáng tin được đưa vào mapper, ứng dụng có thể cấp quyền vượt dự kiến.
+A common mistake is taking every string in `groups` and prepending `ROLE_` to grant permissions. If the IdP renames a group, mapping becomes inconsistent; worse, if an untrusted attribute source reaches the mapper, the application may grant unintended privileges.
 
-Thay vì cấp authority tùy ý, định nghĩa bảng ánh xạ rõ:
+Instead of granting arbitrary authorities, define an explicit mapping table:
 
-| Group đã được xác minh | Authority ứng dụng |
+| Verified group | Application authority |
 | --- | --- |
 | `reports.read` | `ROLE_REPORT_READER` |
 | `reports.admin` | `ROLE_REPORT_ADMIN` |
-| Group khác hoặc không có group | Không cấp quyền báo cáo |
+| Other group or no group | Grant no report permissions |
 
-Một mapper đơn giản và thuần (pure function):
+A simple, pure-function mapper:
 
 ~~~java
 import java.util.ArrayList;
@@ -127,11 +127,11 @@ final class ReportAuthorityMapper {
 }
 ~~~
 
-Trong fixture bên dưới, `verifiedGroups` chỉ là **tên biến mô tả dữ liệu giả lập**. Nó không làm dữ liệu test có chữ ký thật. Ở production, chỉ gọi mapper sau khi response đã qua bước xác minh của SAML provider; nếu còn yêu cầu quản lý quyền nội bộ, hãy đối chiếu group với trạng thái người dùng/tenant trong hệ thống.
+In the fixtures below, `verifiedGroups` is merely a **variable name describing mocked data**. It does not give test data a real signature. In production, invoke the mapper only after the response has passed the SAML provider's verification step; if internal permission management is also required, reconcile groups against user/tenant status in the system.
 
-## 5. Tạo Saml2Authentication giả lập cho test hậu đăng nhập
+## 5. Building a Mocked Saml2Authentication for Post-Login Tests
 
-Trong bộ test, hãy có factory tạo **mới hoàn toàn** principal và Authentication mỗi lần:
+In the test suite, provide a factory that creates a **completely fresh** principal and Authentication on every call:
 
 ~~~java
 import java.util.Set;
@@ -145,7 +145,7 @@ final class SamlFixtures {
         AppSamlPrincipal principal =
             new AppSamlPrincipal(username, tenantId, groups);
 
-        // Chỉ là marker fixture, KHÔNG phải SAML XML có chữ ký hợp lệ.
+        // Fixture marker only, NOT a validly signed SAML XML.
         String fakeSamlResponse = "<not-a-real-saml-response/>";
 
         return new Saml2Authentication(
@@ -156,7 +156,7 @@ final class SamlFixtures {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Saml2Authentication alice = SamlFixtures.authenticated(
@@ -176,20 +176,20 @@ assertThat(alice.getAuthorities())
     .doesNotContain("ROLE_REPORT_ADMIN");
 ~~~
 
-`Saml2Authentication` đại diện cho kết quả **đã xác thực** của SAML login. Constructor ở ví dụ chỉ dùng trong test downstream; truyền chuỗi XML giả vào object **không khiến XML được validate hoặc signed**. Không gửi `fakeSamlResponse` tới `/login/saml2/sso/{registrationId}` và không dùng fixture làm bằng chứng chữ ký, `InResponseTo`, audience hay thời gian hiệu lực đúng.
+`Saml2Authentication` represents the **authenticated result** of a SAML login. The constructor in this example is intended only for downstream tests; passing a dummy XML string into the object **does not validate or sign the XML**. Never send `fakeSamlResponse` to `/login/saml2/sso/{registrationId}`, and never use the fixture as proof of valid signature, `InResponseTo`, audience, or validity period.
 
-Với một ca kiểm thử phân quyền sau đăng nhập, điều cần làm rõ là: “Giả sử người dùng Alice đã được SAML xác thực và được ánh xạ thành các authorities này, API có cho phép đúng tài nguyên không?”. Để chứng minh câu hỏi “Assertion của IdP có thật sự hợp lệ không?”, phải viết một lớp test khác.
+For a post-login authorization test, the question to clarify is: "Assuming Alice has already been SAML-authenticated and mapped to these authorities, does the API allow access to the right resources?" To prove the question "Is the IdP's assertion actually valid?", you must write a separate test layer.
 
-## 6. Tạo policy theo tenant và authority tại service
+## 6. Creating Tenant and Authority Policies on the Service
 
-Giả sử có hai báo cáo:
+Suppose there are two reports:
 
 ~~~text
 report-a -> tenant-a
 report-b -> tenant-b
 ~~~
 
-Một policy cần cả quyền báo cáo và tenant khớp với tài nguyên. Chúng ta kiểm tra loại principal cụ thể để chắc chắn rule đang dùng **identity nghiệp vụ đã được mapping sau SAML**, chứ không vô tình tin một principal thông thường:
+A policy requires both a report authority and a tenant matching the resource. We inspect the concrete principal type to ensure the rule uses the **business identity mapped after SAML**, instead of accidentally trusting an ordinary principal:
 
 ~~~java
 import java.util.Map;
@@ -228,9 +228,9 @@ public class ReportAccessPolicy {
 }
 ~~~
 
-Các import còn lại gồm `Saml2Authentication` và `GrantedAuthority`. Bản đồ dữ liệu chỉ là fixture để ví dụ độc lập với database. Ở ứng dụng thật, policy phải tra tenant của resource từ repository tin cậy, xử lý tài nguyên không tồn tại, và cân nhắc transaction/race condition nếu quyền sở hữu có thể đổi trong lúc ghi.
+Remaining imports include `Saml2Authentication` and `GrantedAuthority`. The map is only an in-memory fixture so the example does not depend on a database. In a real application, the policy must look up the resource's tenant from a trusted repository, handle missing resources, and consider transactions/race conditions if ownership can change during writes.
 
-Để bảo vệ service, sử dụng `@PreAuthorize`:
+To protect the service, use `@PreAuthorize`:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -246,11 +246,11 @@ public class ReportService {
 }
 ~~~
 
-`#p0` là tham số đầu tiên của phương thức, giúp tránh phụ thuộc việc trình biên dịch có giữ tên parameter `reportId` hay không. Điều kiện `@PreAuthorize` chỉ có hiệu lực khi `@EnableMethodSecurity` được bật và lời gọi đi qua Spring-managed bean/proxy. Một lời gọi `new ReportService()` không kiểm chứng method security.
+`#p0` refers to the method's first parameter, avoiding reliance on whether the compiler preserves the `reportId` parameter name. The `@PreAuthorize` condition takes effect only when `@EnableMethodSecurity` is enabled and the call goes through a Spring-managed bean/proxy. Calling `new ReportService()` bypasses method security.
 
-## 7. SecurityFilterChain cho ứng dụng Servlet có SAML2 login
+## 7. SecurityFilterChain for a Servlet Application with SAML2 Login
 
-SAML2 login trong Spring Security hiện tập trung vào **Servlet SP**. Ứng dụng có thể cấu hình bộ lọc HTTP như sau:
+SAML2 login in Spring Security currently centers on **Servlet SP**. An application can configure the HTTP filter chain as follows:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -281,11 +281,11 @@ class SamlSecurityConfiguration {
 }
 ~~~
 
-Để chạy cấu hình trên, Spring context còn cần `RelyingPartyRegistrationRepository` hợp lệ (hoặc cấu hình relying party của Spring Boot) với metadata/verification credentials dành cho IdP được phép. `saml2Login()` không tự tạo một IdP hay cấu hình relying party. **Test chỉ giả lập Authentication hậu đăng nhập** vẫn phải tải application context hợp lệ, nhưng không cần thực hiện SAML response exchange trong từng case.
+To run this configuration, the Spring context also needs a valid `RelyingPartyRegistrationRepository` (or Spring Boot relying party properties) containing metadata/verification credentials for the permitted IdP. `saml2Login()` does not create an IdP or relying party configuration by itself. **Tests that only mock post-login Authentication** must still load a valid application context, though they do not need to execute a SAML response exchange in every test case.
 
-Các request đọc báo cáo được HTTP filter kiểm tra `authenticated()`, rồi `ReportService.read` kiểm tra tenant + authority. `/api/reports/admin` được bảo vệ thêm bằng authority `ROLE_REPORT_ADMIN` ở filter. Khi unauthenticated request truy cập URL, SAML login entry point thường dẫn tới **redirect**; không mặc định assert `401` như với stateless JWT Resource Server.
+Report-reading requests are checked by the HTTP filter for `authenticated()`, and then `ReportService.read` checks tenant + authority. `/api/reports/admin` is additionally protected by `ROLE_REPORT_ADMIN` at the filter level. When an unauthenticated request hits a URL, the SAML login entry point typically triggers a **redirect**; do not blindly assert `401` as with a stateless JWT Resource Server.
 
-### Controller để quan sát kết quả phân quyền
+### Controller for Observing Authorization Outcomes
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -315,13 +315,13 @@ public class ReportController {
 }
 ~~~
 
-`/admin` được HTTP filter yêu cầu quyền quản trị trước khi controller được gọi; `/{id}` gọi service có method security. Vì controller trả `String`, phép kiểm thử có thể assert response body đơn giản bằng `content().string(...)`.
+`/admin` requires the admin authority at the HTTP filter before the controller is invoked; `/{id}` calls the service guarded by method security. Because the controller returns a `String`, tests can assert the response body simply with `content().string(...)`.
 
-**Giới hạn của mẫu:** đây là minh họa Servlet SP với một relying party đã được cấu hình trong test environment; chưa kèm private key, X.509 certificate hoặc IdP giả lập. Không được chép certificate hay private key sản xuất vào test. Nếu test context chưa có `RelyingPartyRegistrationRepository`, cần thiết lập cấu hình relying party của riêng môi trường test trước khi áp dụng ví dụ `@SpringBootTest` dưới đây.
+**Limits of this sample:** this illustrates a Servlet SP with a relying party configured in the test environment; it does not include private keys, X.509 certificates, or a mock IdP. Never copy production certificates or private keys into tests. If your test context lacks a `RelyingPartyRegistrationRepository`, configure a test-specific relying party before running the `@SpringBootTest` example below.
 
-## 8. MockMvc: phân quyền hậu SAML với Authentication tùy chỉnh
+## 8. MockMvc: Post-SAML Authorization with Custom Authentication
 
-`SecurityMockMvcRequestPostProcessors.authentication(...)` gắn một `Authentication` cụ thể vào request test. Đây là kỹ thuật phù hợp khi muốn mô phỏng một phiên **đã qua SAML login** rồi kiểm tra URL, authority và tenant:
+`SecurityMockMvcRequestPostProcessors.authentication(...)` attaches a specific `Authentication` to the test request. This technique fits when you want to simulate a session **that has already passed SAML login** and test URLs, authorities, and tenants:
 
 ~~~java
 import java.util.Set;
@@ -410,25 +410,25 @@ class SamlPostLoginMvcTest {
 }
 ~~~
 
-`@AutoConfigureMockMvc` phải dùng Spring Security filter chain thật của test context; nếu tự tạo MockMvc thủ công, cần `.apply(springSecurity())` khi dựng builder. Nếu app thay `AuthenticationEntryPoint` bằng cơ chế API trả `401`, test anonymous phải sửa kỳ vọng theo cấu hình đó. Với mẫu SAML browser login, redirect là hành vi phổ biến hơn. Không hardcode `Location` tới một IdP cụ thể khi test chỉ kiểm tra “cần đăng nhập”.
+`@AutoConfigureMockMvc` must load the real Spring Security filter chain of the test context; if constructing MockMvc manually, apply `.apply(springSecurity())` on the builder. If the app replaces `AuthenticationEntryPoint` with an API handler returning `401`, update the anonymous test expectation accordingly. With SAML browser login, redirection is the more common behavior. Do not hardcode `Location` to a specific IdP when a test only verifies "login required."
 
-### Ma trận ca phân quyền đã được bao phủ
+### Authorization Case Matrix Covered
 
-| Người dùng | Tenant | Groups | Request | Kỳ vọng | Lý do |
+| User | Tenant | Groups | Request | Expected | Reason |
 | --- | --- | --- | --- | --- | --- |
-| Alice | A | reports.read | GET report-a | `200` | Đủ authority và cùng tenant |
-| Alice | A | reports.read | GET report-b | `403` | Sai tenant dù có quyền đọc |
-| Bob | B | reports.read | GET report-b | `200` | Đối chứng dương thứ hai |
-| Charlie | A | unknown group | GET report-a | `403` | Mapper không tự cấp quyền đọc |
-| Bob | B | reports.admin | GET /admin | `200` | Có role admin hợp lệ |
-| Alice | A | reports.read | GET /admin | `403` | Thiếu role admin |
-| Anonymous | — | — | GET report-a | Thường `302` | Phải đi qua đăng nhập |
+| Alice | A | reports.read | GET report-a | `200` | Sufficient authority and matching tenant |
+| Alice | A | reports.read | GET report-b | `403` | Wrong tenant despite read permission |
+| Bob | B | reports.read | GET report-b | `200` | Second positive control |
+| Charlie | A | unknown group | GET report-a | `403` | Mapper does not auto-grant read permission |
+| Bob | B | reports.admin | GET /admin | `200` | Has valid admin role |
+| Alice | A | reports.read | GET /admin | `403` | Missing admin role |
+| Anonymous | — | — | GET report-a | Usually `302` | Must go through login |
 
-Nếu một test âm tính `403` nhưng không có test dương `200` tương ứng, lỗi cấu hình (ví dụ method security vô tình chặn mọi người) có thể không bị phát hiện. Cặp Alice đọc report-a và Alice bị từ chối report-b giúp chứng minh **chính sách tenant**, còn test admin/reader chứng minh **quy tắc authority**.
+If you write a negative `403` test without a matching positive `200` test, a configuration bug (such as method security accidentally blocking everyone) can slip by unnoticed. Pairing Alice reading `report-a` with Alice denied on `report-b` proves the **tenant policy**, while admin/reader tests prove the **authority rules**.
 
-### @WithMockUser không thay thế Saml2Authentication
+### @WithMockUser Does Not Replace Saml2Authentication
 
-`@WithMockUser(username = "alice", roles = "REPORT_READER")` tạo một authentication kiểu mock user thông thường, không phải kết quả SAML được ánh xạ sang `AppSamlPrincipal`. Với policy có kiểm tra principal type như ở mục 6, một mock user thông thường **không được cấp quyền** dù tình cờ có authority tương tự.
+`@WithMockUser(username = "alice", roles = "REPORT_READER")` creates an ordinary mock user authentication rather than a SAML result mapped to `AppSamlPrincipal`. With a policy that checks the principal type as in section 6, an ordinary mock user **is denied** even if it happens to hold a similar authority.
 
 ~~~java
 @Test
@@ -440,13 +440,13 @@ void ordinaryMockUserIsNotACompleteSamlDomainIdentity()
 }
 ~~~
 
-Thêm import `org.springframework.security.test.context.support.WithMockUser` và đặt test trong lớp có `MockMvc mvc`. Điều này không có nghĩa `@WithMockUser` là công cụ sai: nó vẫn phù hợp với endpoint chỉ yêu cầu `authenticated()` hoặc authority phổ thông. Nhưng khi policy dựa vào tenant, groups, loại `Authentication` hoặc principal chuyên biệt, cần một fixture phản ánh đúng hợp đồng security của ứng dụng.
+Add `import org.springframework.security.test.context.support.WithMockUser` and place the test in the class with `MockMvc mvc`. That does not mean `@WithMockUser` is the wrong tool: it remains useful for endpoints requiring only `authenticated()` or generic authorities. However, when policies depend on tenant, groups, `Authentication` type, or a specialized principal, you need a fixture reflecting the application's actual security contract.
 
-**Không giả định Spring Security Test có post processor chuyên biệt `saml2Login()` giống `oauth2Login()`.** Cách trực tiếp, có thể kiểm soát ở đây là `authentication(customSamlAuthentication)` hoặc `securityContext(context)`, và phải mô tả rõ chúng tạo sẵn trạng thái hậu đăng nhập.
+**Do not assume Spring Security Test provides a specialized `saml2Login()` post-processor like `oauth2Login()`.** The direct, controllable approach here is `authentication(customSamlAuthentication)` or `securityContext(context)`, while clearly stating that they pre-populate post-login state.
 
-## 9. Kiểm thử service trực tiếp: method security vẫn hoạt động
+## 9. Testing the Service Directly: Method Security Still Works
 
-SecurityFilterChain bảo vệ **HTTP**, còn `@PreAuthorize` bảo vệ phương thức ở Spring bean. Vì thế có thể test domain policy độc lập:
+`SecurityFilterChain` protects **HTTP**, whereas `@PreAuthorize` protects methods on Spring beans. Thus the domain policy can be tested independently:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -485,13 +485,13 @@ class SamlReportMethodSecurityTest {
 }
 ~~~
 
-Phép kiểm thử này gọi **bean được Spring quản lý**, không `new ReportService()`, nhờ vậy method-security interceptor được áp dụng. `SecurityContextHolder.clearContext()` ở `finally` rất quan trọng để tránh rò principal Alice sang test khác trên cùng test thread.
+This test invokes the **Spring-managed bean**, not `new ReportService()`, ensuring the method-security interceptor runs. Calling `SecurityContextHolder.clearContext()` in `finally` is vital to prevent Alice's principal from leaking into another test on the same test thread.
 
-Lỗi `AccessDeniedException` trong unit/service test **không tự tạo một mã HTTP**. Khi truy cập qua Servlet filter chain, framework thường chuyển thành `403`. Đó là hai lớp bằng chứng khác nhau, nên nên duy trì cả service test lẫn MockMvc test.
+An `AccessDeniedException` in a unit/service test **does not produce an HTTP status code by itself**. When accessed through the Servlet filter chain, the framework typically translates it into `403`. Those are two distinct layers of evidence, so maintain both service tests and MockMvc tests.
 
-## 10. Custom @WithSecurityContext cho nhiều test cùng nghiệp vụ
+## 10. Custom @WithSecurityContext for Multiple Tests Sharing Domain Semantics
 
-Nếu cần tạo identity SAML nội bộ trong nhiều lớp test, `@WithSecurityContext` cho phép dùng annotation thay vì lặp lại `SecurityContextHolder.setContext(...)`. Factory phải tạo **context mới trong mỗi lần chạy** và không chia sẻ một principal khả biến toàn suite.
+If many test classes need internal SAML identities, `@WithSecurityContext` lets you use an annotation instead of repeating `SecurityContextHolder.setContext(...)`. The factory must create a **fresh context on each run** and never share a mutable principal across the suite.
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -532,7 +532,7 @@ public final class WithSamlIdentityFactory
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 @Test
@@ -545,40 +545,40 @@ void methodTestUsesSamlDomainPrincipal() {
 }
 ~~~
 
-Đặt annotation, factory và các fixture vào mã test của ứng dụng. `@WithSecurityContext` tạo identity **giả lập** trước test theo listener của Spring Security Test; nó không thực hiện SAML login. Không cache `SecurityContext` trong một biến `static`, không sửa danh sách group dùng chung và không dùng một annotation test để khẳng định chữ ký IdP được xác minh.
+Place the annotation, factory, and fixtures in your application's test source tree. `@WithSecurityContext` creates a **mocked** identity before the test via Spring Security Test's listener; it does not perform a SAML login. Never cache `SecurityContext` in a `static` field, never mutate shared group lists, and never use a test annotation to claim IdP signatures were verified.
 
-## 11. Ở production, Authentication tùy chỉnh được tạo tại đâu?
+## 11. In Production, Where Is the Custom Authentication Created?
 
-Các fixture trong bài mô phỏng **đầu ra** của quá trình xác thực. Để chúng phản ánh đúng hành vi production, ứng dụng phải có một bước ánh xạ thực tế giữa kết quả xác minh SAML của Spring Security và principal/authorities nội bộ.
+The fixtures in this lesson simulate the **output** of authentication. For them to accurately reflect production behavior, the application must implement a real mapping step between Spring Security's SAML verification output and the internal principal/authorities.
 
-Trong những phiên bản Spring Security dùng OpenSAML 5, một extension point là `OpenSaml5AuthenticationProvider#setResponseAuthenticationConverter(...)`. Provider chịu trách nhiệm xác thực response/assertion; converter được áp dụng ở giai đoạn tạo Authentication từ dữ liệu đã qua đường xác minh của provider.
+In Spring Security versions using OpenSAML 5, one extension point is `OpenSaml5AuthenticationProvider#setResponseAuthenticationConverter(...)`. The provider is responsible for validating the response/assertion; the converter is invoked at the stage of constructing an Authentication from data that already passed provider verification.
 
 ~~~text
-SAMLResponse qua HTTP
+SAMLResponse over HTTP
       |
       v
 Saml2WebSsoAuthenticationFilter
       |
       v
 OpenSaml5AuthenticationProvider
-  - chữ ký / issuer / destination
-  - subject / audience / thời gian
-  - những kiểm tra SAML khác theo config
+  - signature / issuer / destination
+  - subject / audience / timestamps
+  - other SAML checks per config
       |
       v
 Response authentication converter
-  - lấy subject và trusted attributes
-  - đối chiếu chính sách nội bộ
-  - tạo principal và granted authorities
+  - extract subject and trusted attributes
+  - evaluate internal policy
+  - build principal and granted authorities
       |
       v
-Saml2Authentication / SAML authentication phù hợp phiên bản
+Saml2Authentication / version-appropriate SAML authentication
       |
       v
 SecurityContext -> HTTP / method authorization
 ~~~
 
-Một helper dễ unit-test có thể tiếp nhận **giá trị đã được xác minh**, kiểm tra dữ liệu bắt buộc và tạo authentication:
+An easily unit-testable helper can accept **already-verified values**, validate required fields, and create the authentication:
 
 ~~~java
 import java.util.Set;
@@ -613,9 +613,9 @@ final class TrustedSamlIdentityFactory {
 }
 ~~~
 
-Tên phương thức `fromVerifiedAttributes(...)` là một **hợp đồng**: caller production phải thực sự lấy dữ liệu từ kết quả đã xác minh của SAML provider hoặc một nguồn nội bộ đáng tin. Bản thân helper **không** kiểm tra chữ ký, issuer, audience, replay hoặc chất lượng của chuỗi `validatedSamlResponse`. Nếu test tự truyền XML chưa ký, chỉ chứng minh business mapping, không chứng minh SAML protocol.
+The method name `fromVerifiedAttributes(...)` is a **contract**: production callers must genuinely supply data from the SAML provider's verified output or a trusted internal source. The helper itself **does not** verify signatures, issuer, audience, replay, or the validity of the `validatedSamlResponse` string. If a test passes unsigned XML, it only proves business mapping, not SAML protocol compliance.
 
-Các test mapper nên bao phủ:
+Mapper tests should cover:
 
 ~~~java
 @Test
@@ -646,15 +646,15 @@ void missingTenantIsRejectedDuringIdentityMapping() {
 }
 ~~~
 
-`TrustedSamlIdentityFactory` cho phép test **chính sách cấp role** độc lập với một IdP đang chạy. Nhưng với tích hợp thật, cần bổ sung test xác nhận response converter đã gọi factory với **đúng attributes** được IdP phát hành và được SP tin cậy.
+`TrustedSamlIdentityFactory` lets you test **role-granting policies** independently of a running IdP. For real integration, however, add a test confirming that the response converter calls the factory with the **exact attributes** issued by the IdP and trusted by the SP.
 
-### Gắn converter vào provider theo phiên bản
+### Attaching the Converter to the Provider by Version
 
-Ở mức cấu hình, luồng ý tưởng với OpenSAML 5 là:
+At the configuration level, the conceptual flow with OpenSAML 5 is:
 
 ~~~java
-// Minh họa điểm gắn extension, không phải một bean cấu hình thứ hai
-// để đặt song song với SecurityFilterChain ở mục 7.
+// Illustrates the extension hook, not a second configuration bean
+// to place alongside SecurityFilterChain in section 7.
 OpenSaml5AuthenticationProvider provider =
     new OpenSaml5AuthenticationProvider();
 
@@ -664,25 +664,25 @@ http.saml2Login(saml2 -> saml2.authenticationManager(
     new ProviderManager(provider)));
 ~~~
 
-`customResponseConverter` ở đây là converter do ứng dụng triển khai theo **API của phiên bản Spring Security đang dùng**. Nó phải trích subject và các attribute từ response/assertion **sau khi provider kiểm tra**, gọi mapping/domain lookup phù hợp và tạo authentication không làm mất dữ liệu SAML cần thiết. Đây là **phác thảo phần tích hợp**; để có cấu hình hoàn chỉnh, dùng đúng import và converter contract theo Spring Security/OpenSAML của dự án.
+`customResponseConverter` here is a converter implemented by your application according to the **API of your Spring Security version**. It must extract the subject and attributes from the response/assertion **after provider validation**, perform the appropriate mapping/domain lookup, and produce an authentication without discarding required SAML data. This is an **integration sketch**; for a complete setup, use the exact imports and converter contracts matching your project's Spring Security/OpenSAML versions.
 
-Đừng thay provider thật bằng `AuthenticationManager` “luôn trả thành công” trong production để tiết kiệm thời gian viết converter. Làm vậy bỏ qua xác minh SAML ở ranh giới quan trọng nhất.
+Never replace the real provider in production with an `AuthenticationManager` that "always succeeds" just to save time writing a converter. Doing so bypasses SAML verification at the most critical boundary.
 
-### Lưu ý phiên bản Spring Security 6.x và 7.x
+### Notes on Spring Security 6.x and 7.x Versions
 
-SAML2 là vùng API có thay đổi theo phiên bản:
+SAML2 is an area with version-specific API changes:
 
-- Spring Security 6.x có `Saml2Authentication` và các API như `Saml2AuthenticatedPrincipal`, `DefaultSaml2AuthenticatedPrincipal`; một số bản 6.x dùng OpenSAML 4 hoặc hỗ trợ OpenSAML 5 tùy cấu hình/dependency.
-- Spring Security 7.x định hướng dùng `Saml2ResponseAssertionAccessor`/`Saml2AssertionAuthentication` cho dữ liệu assertion; `Saml2AuthenticatedPrincipal` và một số API cũ đã được đánh dấu deprecated ở nhánh mới.
-- Khi custom converter thay authentication mà bỏ mất assertion accessor hoặc registration information cần thiết, tính năng **SAML Single Logout** có thể bị ảnh hưởng.
+- Spring Security 6.x has `Saml2Authentication` and APIs such as `Saml2AuthenticatedPrincipal` and `DefaultSaml2AuthenticatedPrincipal`; some 6.x releases use OpenSAML 4 or support OpenSAML 5 depending on configuration/dependencies.
+- Spring Security 7.x moves toward `Saml2ResponseAssertionAccessor`/`Saml2AssertionAuthentication` for assertion data; `Saml2AuthenticatedPrincipal` and several older APIs are deprecated on newer branches.
+- If a custom converter replaces the authentication and drops assertion accessors or registration metadata needed downstream, **SAML Single Logout** may break.
 
-Vì vậy ví dụ fixture hậu đăng nhập trong bài dùng `AuthenticatedPrincipal` riêng và `Saml2Authentication` để tập trung vào domain authorization. Với luồng SSO thực và SLO, cần kiểm tra hướng dẫn migration của **đúng phiên bản** và bảo toàn contract mà Spring Security sử dụng cho logout; không nên sao chép một converter giữa 6.x và 7.x mà không rà API.
+For that reason, the post-login fixtures in this lesson use a custom `AuthenticatedPrincipal` and `Saml2Authentication` to focus on domain authorization. For real SSO and SLO flows, consult the migration guide for your **exact version** and preserve the contract Spring Security uses for logout; never copy a converter across 6.x and 7.x without checking the APIs.
 
-## 12. Một test gắn Authentication vào request không tạo session SAML thật
+## 12. Attaching Authentication to a Request Does Not Create a Real SAML Session
 
-`MockMvc.perform(...).with(authentication(samlAuth))` chỉ gắn identity **cho request đang kiểm thử**. Nó không thực hiện callback ACS, không tự chứng minh session đã được tạo qua SAML login, và không bảo đảm authentication sẽ tiếp tục tồn tại ở request thứ hai không gắn `authentication(...)`.
+`MockMvc.perform(...).with(authentication(samlAuth))` attaches an identity **only for that test request**. It does not execute the ACS callback, does not prove a session was created via SAML login, and does not guarantee authentication persists on a second request omitting `authentication(...)`.
 
-Nếu muốn kiểm tra việc một **session đã có SecurityContext** được dùng trên nhiều request, có thể tạo context và session giả phục vụ test của Servlet security context repository:
+If you want to verify that a **session already holding a SecurityContext** works across multiple requests, you can prepare a context and mock session to test the Servlet security context repository:
 
 ~~~java
 import org.springframework.mock.web.MockHttpSession;
@@ -711,64 +711,64 @@ void sessionCanReuseAnAlreadyEstablishedSamlAuthentication()
 }
 ~~~
 
-Test trên **giả định** cấu hình security context repository của ứng dụng có đọc `SecurityContext` từ HttpSession theo khóa tương ứng. Nó kiểm chứng việc downstream authorization hoạt động khi session chứa authentication được chuẩn bị trước, **không chứng minh SP đã xác minh SAML Response để tạo ra session**. Nếu ứng dụng có custom `SecurityContextRepository` hoặc stateless policy, hãy kiểm tra đúng cơ chế lưu context thực tế thay vì dùng key mặc định.
+This test **assumes** the application's security context repository reads `SecurityContext` from `HttpSession` under the standard key. It proves that downstream authorization works when a session holds a pre-populated authentication, **not that the SP verified a SAML Response to create the session**. If the application uses a custom `SecurityContextRepository` or a stateless policy, test the actual context-persistence mechanism rather than assuming the default key.
 
-Một test tích hợp login thật cần bảo toàn **cùng browser session/cookie** từ AuthnRequest đến callback ACS và request tiếp theo. Chỉ lặp lại `authentication(...)` ở mỗi request có thể che lỗi session persistence.
+A real login integration test must preserve **the same browser session/cookie** from AuthnRequest through the ACS callback and subsequent requests. Simply repeating `authentication(...)` on every request can hide session-persistence bugs.
 
-## 13. Kiểm thử SAML Response thật: một suite khác
+## 13. Testing Real SAML Responses: A Separate Suite
 
-Để xác nhận SP thực sự chấp nhận hoặc từ chối assertion của IdP, cần khởi tạo một **IdP kiểm thử** hoặc dùng những phản hồi SAML được tạo và ký bằng **private key riêng của môi trường test**. Có thể chạy một IdP local/container hoặc môi trường tích hợp đã kiểm soát metadata và certificate; không được dùng private key production trong test repository.
+To confirm that the SP properly accepts or rejects IdP assertions, spin up a **test IdP** or use SAML responses generated and signed with a **test-environment private key**. You can run a local/containerized IdP or a controlled integration environment with explicit metadata and certificates; never put production private keys in the test repository.
 
-Một flow tích hợp SP-initiated tiêu biểu:
+A typical SP-initiated integration flow:
 
-1. Đăng ký relying party `corp` với entity ID, ACS endpoint, IdP metadata và verification certificate test rõ ràng.
-2. Gửi request khởi tạo SAML login tới `/saml2/authenticate/corp` hoặc luồng login tương ứng; lưu session, request ID và `RelayState` cần thiết.
-3. IdP test xác thực người dùng giả rồi phát `SAMLResponse` phù hợp, đã ký, đúng issuer/audience/destination, subject và thời gian hiệu lực.
-4. Browser/test client gửi **form POST** tới ACS `/login/saml2/sso/corp` với `SAMLResponse` đã được Base64-encoded, `RelayState` theo flow và **cùng session** nếu đang kiểm tra correlation của SP-initiated login.
-5. SP thực thi `Saml2WebSsoAuthenticationFilter` và authentication provider; nếu thành công, chuyển/ghi SecurityContext vào session theo cấu hình.
-6. Gửi request tiếp theo tới `/api/reports/report-a`, kiểm tra đúng principal, authorities, tenant và policy. Không dùng `.with(authentication(...))` tại bước này, nếu mục tiêu là kiểm tra dữ liệu đã được lưu bởi SAML login.
-7. Lặp lại với response sai chữ ký, issuer, audience, destination, subject confirmation hoặc thời gian để kiểm tra **authentication failure** trước khi tới controller.
+1. Register relying party `corp` with explicit entity ID, ACS endpoint, IdP metadata, and test verification certificate.
+2. Send a request initiating SAML login to `/saml2/authenticate/corp` or the corresponding login endpoint; retain the session, request ID, and `RelayState` as needed.
+3. The test IdP authenticates a test user and issues a matching `SAMLResponse`, properly signed, with valid issuer/audience/destination, subject, and validity window.
+4. The browser/test client submits a **form POST** to the ACS `/login/saml2/sso/corp` with the Base64-encoded `SAMLResponse`, flow `RelayState`, and the **same session** when testing SP-initiated login correlation.
+5. The SP executes `Saml2WebSsoAuthenticationFilter` and the authentication provider; upon success, it stores/persists the SecurityContext in the session per configuration.
+6. Send a follow-up request to `/api/reports/report-a`, asserting principal, authorities, tenant, and policy. Do not use `.with(authentication(...))` in this step if your goal is to test data saved by SAML login.
+7. Repeat with responses having an invalid signature, issuer, audience, destination, subject confirmation, or timestamps to verify **authentication failure** before reaching the controller.
 
-Ma trận test protocol:
+Protocol test matrix:
 
-| Tình huống | Điểm cần quan sát | Khác gì với test hậu đăng nhập? |
+| Scenario | What to observe | How it differs from post-login tests |
 | --- | --- | --- |
-| SAMLResponse ký hợp lệ, attributes đúng | SP chấp nhận callback và xây Authentication | Provider thực sự xác minh chữ ký |
-| Chữ ký thiếu/sai hoặc certificate không tin cậy | Đăng nhập bị từ chối | Không thể mô phỏng bằng `Saml2Authentication` dựng sẵn |
-| Sai issuer/audience/recipient/destination | Assertion không được chấp nhận | Kiểm tra ranh giới trust giữa SP và IdP |
-| `NotBefore` hoặc `NotOnOrAfter` không hợp lệ | Bị từ chối theo validation/clock skew | Không chỉ kiểm tra business role |
-| `InResponseTo` không tương ứng request đang chờ | Bị từ chối trong flow yêu cầu correlation | Cần giữ session/request ID đúng cách |
-| Response dùng lại | Kiểm tra replay policy/thành phần lưu trạng thái được triển khai | Test hậu đăng nhập không phát hiện replay |
-| Thiếu `tenant_id` sau xác minh | Domain mapping từ chối hoặc không cấp quyền | Tách identity hợp lệ và authorization thiếu dữ liệu |
-| Nhóm SAML chưa được whitelist | Người dùng có thể đăng nhập nhưng không có `ROLE_REPORT_ADMIN` | Kiểm tra conversion và downstream authorization |
+| Validly signed SAMLResponse, valid attributes | SP accepts callback and constructs Authentication | Provider genuinely verifies signature |
+| Missing/invalid signature or untrusted certificate | Login is rejected | Cannot be simulated with pre-built `Saml2Authentication` |
+| Wrong issuer/audience/recipient/destination | Assertion is rejected | Tests the trust boundary between SP and IdP |
+| Invalid `NotBefore` or `NotOnOrAfter` | Rejected per validation/clock skew | Tests more than business roles |
+| `InResponseTo` does not match pending request | Rejected in flows requiring correlation | Requires proper session/request ID retention |
+| Replayed response | Verifies implemented replay policy/state store | Post-login tests never detect replay |
+| Missing `tenant_id` after verification | Domain mapping rejects or grants no permissions | Separates valid identity from missing authorization data |
+| Non-allowlisted SAML group | User may log in without `ROLE_REPORT_ADMIN` | Verifies conversion and downstream authorization |
 
-Không mặc định mọi SAML library/ứng dụng có sẵn cơ chế replay cache giống nhau; cần kiểm tra triển khai cụ thể và policy của sản phẩm. Một response từ IdP test cũng phải tuân theo các điều kiện assertion mà SP đang yêu cầu, không chỉ “có chữ ký” là đủ.
+Do not assume every SAML library or application ships the same built-in replay cache; verify your specific implementation and product policy. A response from a test IdP must also satisfy every assertion condition required by the SP—"signed" alone is not enough.
 
-### Với MockMvc, phân biệt yêu cầu giả lập và yêu cầu vào ACS
+### With MockMvc, Distinguish Mocked Requests from Requests to the ACS
 
 ~~~text
-HTTP test hậu đăng nhập:
+Post-login HTTP test:
   GET /api/reports/report-a
   + authentication(customSamlAuthentication)
-  -> chạy quy tắc phân quyền, KHÔNG parse SAML XML
+  -> runs authorization rules, DOES NOT parse SAML XML
 
-HTTP test SAML thực:
+Real SAML HTTP test:
   POST /login/saml2/sso/corp
   Content-Type: application/x-www-form-urlencoded
-  SAMLResponse=<Base64 của XML đã ký>
-  RelayState=<giá trị từ flow nếu có>
-  -> chạy Saml2WebSsoAuthenticationFilter + provider/validator
+  SAMLResponse=<Base64 of signed XML>
+  RelayState=<value from flow if present>
+  -> runs Saml2WebSsoAuthenticationFilter + provider/validator
 ~~~
 
-Trong đoạn thứ hai, giá trị form chỉ là mô tả cấu trúc request. Bài này **không tạo một SAMLResponse có chữ ký**, vì điều đó đòi hỏi IdP/certificate và cấu hình relying party test. Không đưa placeholder `<not-a-real-saml-response/>` của fixture vào ACS rồi mong đợi login thành công.
+In the second block, the form fields only describe the request structure. This lesson **does not generate a signed SAMLResponse**, as doing so requires a test IdP/certificate and relying party setup. Never feed the fixture placeholder `<not-a-real-saml-response/>` to the ACS expecting a successful login.
 
-## 14. Các lỗi phân quyền đặc thù sau SAML login
+## 14. Authorization Pitfalls Specific to Post-SAML Login
 
-### Role không khớp quy tắc kiểm tra
+### Role Does Not Match the Check Rule
 
-Spring Security phân biệt `hasRole("REPORT_ADMIN")` và `hasAuthority("ROLE_REPORT_ADMIN")`: với prefix mặc định, chúng cùng tìm `ROLE_REPORT_ADMIN`. Nhưng `hasAuthority("REPORT_ADMIN")` là một chuỗi khác. Trong ví dụ, mapper cấp `ROLE_REPORT_ADMIN` nên security chain dùng `hasAuthority("ROLE_REPORT_ADMIN")`.
+Spring Security distinguishes `hasRole("REPORT_ADMIN")` from `hasAuthority("ROLE_REPORT_ADMIN")`: with the default prefix, both check for `ROLE_REPORT_ADMIN`. However, `hasAuthority("REPORT_ADMIN")` checks a different string. In our example, the mapper grants `ROLE_REPORT_ADMIN`, so the security chain uses `hasAuthority("ROLE_REPORT_ADMIN")`.
 
-Test nên xác nhận đồng thời:
+Tests should assert both presence and absence:
 
 ~~~java
 Saml2Authentication reader = SamlFixtures.authenticated(
@@ -781,11 +781,11 @@ assertThat(reader.getAuthorities())
     .doesNotContain("ROLE_REPORT_ADMIN");
 ~~~
 
-Không chỉ assert `Authentication.isAuthenticated() == true`: một user đã xác thực nhưng không có quyền nghiệp vụ phải bị `403` với endpoint tương ứng.
+Do not assert only `Authentication.isAuthenticated() == true`: an authenticated user lacking business permissions must still receive `403` on the corresponding endpoint.
 
-### Sai tenant dù nhóm đã đúng
+### Wrong Tenant Even When Group Matches
 
-Một principal có `reports.admin` không có nghĩa được đọc mọi tenant. Policy mục 6 cố tình yêu cầu:
+Having `reports.admin` does not mean a principal can read every tenant. The policy in section 6 intentionally requires:
 
 ~~~text
 canRead =
@@ -794,7 +794,7 @@ canRead =
     AND principal.tenantId == report.tenantId
 ~~~
 
-Thêm ca admin tenant B cố đọc báo cáo tenant A:
+Add a case where a tenant B admin tries to read a tenant A report:
 
 ~~~java
 @Test
@@ -807,102 +807,102 @@ void reportAdminCannotCrossTenantBoundary() throws Exception {
 }
 ~~~
 
-Nếu nghiệp vụ có **global admin** thực sự được đọc mọi tenant, cần chính sách và test riêng, không tự động biến `reports.admin` thành global superuser.
+If the business truly has a **global admin** allowed to read all tenants, define an explicit policy and separate tests rather than silently turning `reports.admin` into a global superuser.
 
-### NameID thay đổi hoặc không duy nhất giữa các IdP
+### Changing or Non-Unique NameID Across IdPs
 
-Không mặc định `NameID` luôn là email hoặc luôn bất biến. Một IdP có thể phát hành transient/persistent NameID hoặc nhiều relying party/tenant có cùng chuỗi tên. Nếu hệ thống hỗ trợ nhiều IdP, nên gắn danh tính với **issuer/relying-party registration + subject bền vững** và mapping nội bộ; không chỉ khóa authorization bằng chuỗi `alice` mà thiếu nguồn phát hành.
+Never assume `NameID` is always an email or immutable. An IdP may issue transient/persistent NameIDs, or multiple relying parties/tenants may share the same string. If the system supports multiple IdPs, bind identities to **issuer/relying-party registration + stable subject** and an internal mapping; do not key authorization solely on the string `alice` without issuer provenance.
 
-Một test cần tạo hai principal có cùng display name nhưng khác tenant/IdP và chứng minh không thể truy cập tài nguyên của nhau. Để làm được đầy đủ, mô hình `AppSamlPrincipal` nên được mở rộng với external issuer hoặc internal user ID theo thiết kế thực.
+A test should create two principals with the same display name but different tenants/IdPs and prove neither can access the other's resources. To support this fully, `AppSamlPrincipal` should be extended with external issuer or internal user ID per your real design.
 
-### Thiếu attribute quan trọng
+### Missing Critical Attributes
 
-Một assertion có chữ ký đúng vẫn có thể thiếu `tenant_id` hoặc group mà ứng dụng cần. Không nên cấp tenant mặc định có nhiều quyền hoặc tự gán `ROLE_REPORT_ADMIN` khi attribute rỗng. Tách hai bước:
+A validly signed assertion can still omit `tenant_id` or groups needed by the application. Never default to a high-privilege tenant or auto-assign `ROLE_REPORT_ADMIN` when attributes are empty. Separate two steps:
 
-1. **SAML authentication**: SP xác minh response theo protocol.
-2. **Domain authorization mapping**: dữ liệu không đủ thì từ chối mapping, từ chối login theo chính sách hoặc tạo principal không có quyền truy cập tài nguyên.
+1. **SAML authentication**: the SP validates the response according to the protocol.
+2. **Domain authorization mapping**: if data is insufficient, reject mapping, reject login per policy, or create a principal with zero resource permissions.
 
-Ví dụ `TrustedSamlIdentityFactory` ở mục 11 từ chối tenant trống. Quyết định từ chối hẳn login hay chỉ thiếu quyền là chính sách nghiệp vụ, không phải một hành vi cố định của mọi ứng dụng SAML.
+The `TrustedSamlIdentityFactory` example in section 11 rejects an empty tenant. Whether to fail the entire login or allow login with minimal permissions is a business policy decision, not a fixed rule of every SAML app.
 
-### Trạng thái nhóm thay đổi sau khi session được tạo
+### Group Changes After Session Creation
 
-SAML thường xác thực người dùng tại thời điểm SSO. Nếu quyền trong IdP bị thu hồi sau đó, `Authentication` đang nằm trong session SP **không tự cập nhật mọi thay đổi group**. Nếu cần cập nhật quyền nhanh, ứng dụng phải có giải pháp rõ ràng: session TTL, logout, re-authentication, truy vấn quyền nội bộ, hoặc cơ chế đồng bộ/thu hồi session. Test hậu đăng nhập chỉ sử dụng fixture tĩnh không phát hiện trễ đồng bộ quyền.
+SAML typically authenticates users at SSO time. If privileges are revoked in the IdP afterward, the `Authentication` sitting in the SP session **does not automatically refresh on every group change**. If rapid revocation is required, the application must implement an explicit solution: session TTL, logout, re-authentication, internal permission queries, or a session sync/revocation mechanism. Post-login tests using static fixtures will not catch permission-sync lag.
 
-### CSRF và ACS POST
+### CSRF and ACS POST
 
-SAML browser SSO thường dùng POST để gửi `SAMLResponse` tới ACS. Spring Security SAML login có xử lý đặc thù cho endpoint này; khi tùy biến CSRF, cần kiểm tra chính xác rule và endpoint ACS. **Không nên tắt CSRF cho toàn bộ ứng dụng chỉ để một test SAML login POST thành công**, đặc biệt nếu ứng dụng vẫn sử dụng cookie/session cho form hoặc API thay đổi dữ liệu.
+SAML browser SSO typically uses POST to deliver `SAMLResponse` to the ACS. Spring Security SAML login has specific handling for this endpoint; when customizing CSRF, verify the exact rules and ACS endpoints. **Never disable CSRF across the entire application just to make one SAML login POST test pass**, especially if the app still uses cookies/sessions for forms or mutating APIs.
 
-Ở các API `PUT`/`DELETE` sau đăng nhập SAML dùng cookie session, hãy thêm test CSRF dương và âm theo `SecurityFilterChain` thật. Một `403` do thiếu CSRF không chứng minh policy tenant hay authority đang hoạt động.
+For `PUT`/`DELETE` APIs accessed after SAML login with cookie sessions, include both positive and negative CSRF tests against the real `SecurityFilterChain`. A `403` caused by missing CSRF does not prove that tenant or authority policies are working.
 
-## 15. Servlet SAML login và WebFlux/Resource Server không phải cùng một cơ chế
+## 15. Servlet SAML Login and WebFlux/Resource Server Are Not the Same Mechanism
 
-`saml2Login()` và `Saml2WebSsoAuthenticationFilter` trong các ví dụ thuộc **Spring Security Servlet**. Khi kiến trúc có gateway/identity broker dùng SAML để đăng nhập rồi gọi một ứng dụng Reactive, ứng dụng Reactive có thể nhìn thấy **một dạng authentication khác** (chẳng hạn JWT Bearer đã được ký), không nhất thiết là `Saml2Authentication`.
+`saml2Login()` and `Saml2WebSsoAuthenticationFilter` in these examples belong to **Spring Security Servlet**. When an architecture places a gateway/identity broker in front using SAML login and then calls a Reactive application, the Reactive app may observe a **different authentication type** (such as a signed JWT Bearer token), not necessarily `Saml2Authentication`.
 
-| Kiến trúc | Nơi kiểm tra SAML | Tầng downstream nên test |
+| Architecture | Where SAML is verified | Downstream layer to test |
 | --- | --- | --- |
-| Servlet SP trực tiếp phục vụ báo cáo | Tại `saml2Login()` trong Spring MVC | `MockMvc` với `Saml2Authentication` custom cho quyền sau login |
-| Servlet SP xác thực rồi cấp session cho các request của chính ứng dụng | Tại Servlet filter và SAML provider | MockMvc session + method security |
-| SAML broker chuyển sang JWT cho Reactive API | Tại broker/IdP gateway | `WebTestClient` với `mockJwt()` để kiểm tra role/tenant, thêm test Bearer token thật |
-| Ứng dụng chỉ làm OAuth2/OIDC Client | Tại OAuth2/OIDC login provider | `oauth2Login()`, `oidcLogin()` hoặc test flow thật, không gọi đó là SAML |
+| Servlet SP serving reports directly | At `saml2Login()` in Spring MVC | `MockMvc` with custom `Saml2Authentication` for post-login permissions |
+| Servlet SP authenticating and issuing a session for its own requests | At Servlet filter and SAML provider | MockMvc session + method security |
+| SAML broker issuing a JWT for a Reactive API | At the broker/IdP gateway | `WebTestClient` with `mockJwt()` for roles/tenants, plus real Bearer token tests |
+| App acting only as an OAuth2/OIDC Client | At the OAuth2/OIDC login provider | `oauth2Login()`, `oidcLogin()`, or real flow tests; do not call that SAML |
 
-`mockJwt()` và `@WithMockUser` có giá trị để kiểm tra authorization trên API Reactive, nhưng **không xác minh SAML Response**. Nếu trust boundary là “SAML → broker → JWT”, phải có ít nhất một bài integration test kiểm chứng broker không phát JWT chứa quyền mà nguồn SAML chưa được phép cấp. Với JWT Resource Server, cần kiểm tra `iss`, `aud`, chữ ký, thời hạn và converter claims riêng.
+`mockJwt()` and `@WithMockUser` are valuable for testing authorization on Reactive APIs, but **they do not verify SAML Responses**. If the trust boundary is "SAML → broker → JWT", write at least one integration test proving the broker does not mint JWTs containing permissions the SAML source never granted. For a JWT Resource Server, separately test `iss`, `aud`, signatures, expiration, and claims converters.
 
-Không nên tìm cách đưa một `Saml2Authentication` từ Servlet `SecurityContextHolder` vào WebFlux chỉ bằng việc copy ThreadLocal; WebFlux sử dụng Reactor Context và các authentication mechanism riêng được cấu hình trong reactive security chain.
+Do not try to transfer a `Saml2Authentication` from Servlet `SecurityContextHolder` into WebFlux by copying a ThreadLocal; WebFlux uses Reactor Context and its own authentication mechanisms configured in the reactive security chain.
 
-## 16. Checklist test có ý nghĩa và tránh xanh sai
+## 16. Meaningful Test Checklist and Avoiding False Greens
 
-| Câu hỏi | Phép thử nên có | Bằng chứng |
+| Question | Test to include | Evidence |
 | --- | --- | --- |
-| Identity hậu SAML được tạo đúng kiểu? | Fixture `Saml2Authentication` + custom principal | `getPrincipal()`/`getName()` đúng |
-| Group `reports.read` có map đúng không? | Unit test `ReportAuthorityMapper` | Có `ROLE_REPORT_READER` |
-| Group lạ có vô tình thành admin không? | Unknown group và chuỗi giả mạo role | Không có `ROLE_REPORT_ADMIN` |
-| Tenant của principal có được dùng không? | Alice tenant A, report A và report B | `200`/`403` tương ứng |
-| Admin role được áp dụng tại URL không? | Admin/reader gọi `/api/reports/admin` | `200`/`403` |
-| Có thiếu xác thực không? | Request không có authentication | Redirect/login theo entry point |
-| Method security có hoạt động không? | Gọi Spring service bean trực tiếp | `AccessDeniedException` khi sai tenant |
-| `@WithMockUser` có giả lập đầy đủ SAML domain identity không? | Test dùng mock user thường | Không qua được policy yêu cầu principal SAML |
-| Authentication được giữ giữa các request không? | Test session riêng, sau đó flow SAML thật | Có session đúng theo thiết kế, không dùng lại fixture request |
-| Signature/issuer/audience được xác minh không? | Signed SAMLResponse thật và phản hồi sai | Provider chấp nhận/từ chối đúng |
-| Assertion thiếu tenant có bị từ chối? | Converter mapping âm tính | Không mặc định cấp quyền |
-| Quyền bị thu hồi có làm session cũ thay đổi không? | Integration test đổi quyền/expire session | Đúng policy quản lý vòng đời phiên |
-| Test có dùng secret/certificate production không? | Rà cấu hình IdP test | Chỉ dùng fixture và key test |
+| Is the post-SAML identity built with the right type? | `Saml2Authentication` fixture + custom principal | Correct `getPrincipal()`/`getName()` |
+| Does group `reports.read` map properly? | `ReportAuthorityMapper` unit test | Contains `ROLE_REPORT_READER` |
+| Can an unknown group accidentally become admin? | Unknown group and spoofed role string | Does not contain `ROLE_REPORT_ADMIN` |
+| Is the principal's tenant enforced? | Alice tenant A, report A and report B | `200`/`403` accordingly |
+| Is the admin role enforced at the URL level? | Admin/reader calling `/api/reports/admin` | `200`/`403` |
+| What happens when unauthenticated? | Request with no authentication | Redirect/login per entry point |
+| Does method security work? | Call Spring service bean directly | `AccessDeniedException` on wrong tenant |
+| Does `@WithMockUser` fully emulate SAML domain identity? | Test using ordinary mock user | Rejected by policies requiring a SAML principal |
+| Does authentication persist across requests? | Dedicated session test, then real SAML flow | Session persists per design without re-injecting fixture per request |
+| Are signature/issuer/audience verified? | Real signed SAMLResponse and invalid responses | Provider accepts/rejects properly |
+| Are assertions missing a tenant rejected? | Negative converter mapping test | Does not grant default permissions |
+| Do revoked permissions affect an old session? | Integration test changing permissions/expiring session | Matches session lifecycle policy |
+| Do tests avoid production secrets/certificates? | Audit test IdP configuration | Uses test fixtures and keys only |
 
-### Dấu hiệu test không kiểm tra điều bạn nghĩ
+### Signs Your Tests Are Not Checking What You Think
 
-**Mọi test đều 403.** Có thể security chain, CSRF hoặc method annotation sai. Cần test Alice đọc report-a `200`, Bob đọc report-b `200` để làm đối chứng.
+**Every test returns 403.** Security chain, CSRF, or method annotations may be misconfigured. Keep positive controls like Alice reading `report-a` (`200`) and Bob reading `report-b` (`200`).
 
-**Test admin xanh khi dùng @WithMockUser, nhưng SAML user thật bị từ chối.** Có thể ứng dụng chưa ánh xạ đúng attribute group từ assertion sang `GrantedAuthority`. Test mock user chỉ tạo sẵn role, không kiểm chứng converter.
+**Admin tests pass with `@WithMockUser`, but real SAML users are denied.** The application may not be mapping group attributes from the assertion to `GrantedAuthority` properly. Mock user tests pre-create roles and never exercise the converter.
 
-**Test sau đăng nhập xanh dù certificate IdP sai.** Test hậu đăng nhập đã tiêm sẵn `Saml2Authentication`, vì thế không chạy validator. Phải có integration test SAML Response thật.
+**Post-login tests pass even with a bad IdP certificate.** Post-login tests pre-inject `Saml2Authentication` and skip the validator. Real SAML Response integration tests are required.
 
-**Nhóm tên gần giống nhau được cấp cùng quyền.** Mapping tùy ý bằng `contains("admin")` hoặc ghép role từ giá trị raw dễ sai. Nên dùng danh sách group cho phép và so sánh chính xác.
+**Similarly named groups receive the same permissions.** Ad-hoc mapping with `contains("admin")` or prefixing raw values is error-prone. Use an allowlist and exact matching.
 
-**Dùng chung principal hoặc Authentication có thể thay đổi.** Test A thêm group admin rồi test B hưởng trạng thái đó. Mỗi lần tạo fixture phải có object/collection riêng, không cache một principal mutable cho cả suite.
+**Sharing a mutable principal or Authentication.** Test A adds an admin group and Test B inherits that state. Each fixture invocation must produce fresh objects/collections; never cache a mutable principal across the suite.
 
-**Tên user trong response khác NameID mà vẫn 200.** Có thể custom mapper dùng email/display name và không chuẩn hóa/định danh đúng. Cần kiểm tra hợp đồng subject với IdP và khóa liên kết người dùng.
+**User name differs from NameID yet still returns 200.** A custom mapper may be using email/display name without normalizing or binding identity properly. Verify the subject contract with the IdP and user linkage key.
 
-**Khi logout, request sau vẫn được phép dù session phải hết hiệu lực.** Một test luôn dùng `authentication(...)` sẽ tiếp tục tạo identity giả lập; nó không thể kiểm chứng SLO/session logout. Cần thử với cùng session đã login qua flow thực và không tiêm authentication mới.
+**After logout, subsequent requests are still allowed even though the session should be invalid.** A test that keeps applying `authentication(...)` injects a fresh mock identity every time; it cannot test SLO or session logout. Test using the real logged-in session without injecting a new authentication.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Tạo `AppSamlPrincipal` có `name`, `tenantId` và `groups`, dùng `Set.copyOf` để tránh bị sửa sau khi xây. Viết assertion kiểm tra Authentication và principal khác nhau qua hai lần gọi fixture.
-2. Viết `ReportAuthorityMapper` chỉ cấp `ROLE_REPORT_READER` từ `reports.read` và `ROLE_REPORT_ADMIN` từ `reports.admin`. Kiểm tra group không nằm trong allowlist không tự trở thành role admin.
-3. Tạo `Saml2Authentication` giả cho Alice tenant A có quyền đọc; dùng `MockMvc.with(authentication(...))` để GET report-a `200` và report-b `403`.
-4. Tạo Bob tenant B có quyền admin. Kiểm tra `/api/reports/admin` được `200` nhưng Bob vẫn không thể dùng quyền admin để đọc report-a nếu chính sách giới hạn tenant.
-5. Dùng `@WithMockUser(roles="REPORT_READER")` thay fixture SAML và quan sát policy yêu cầu `AppSamlPrincipal` từ chối. Giải thích vì sao đây là khác biệt giữa mock identity chung và SAML domain identity.
-6. Viết `@WithSamlIdentity` và `WithSecurityContextFactory` để tạo context mới cho mỗi test. Chạy các test theo thứ tự bất kỳ và bật parallel sau khi bảo đảm không có shared mutable state.
-7. Gọi `ReportService.read` trực tiếp từ Spring-managed bean dưới context Alice. Kiểm tra `AccessDeniedException` khi đọc report-b, sau đó `clearContext()` ở `finally`.
-8. Viết test session sử dụng `MockHttpSession` chứa `SecurityContext` giả, rồi giải thích tại sao nó vẫn chưa chứng minh login callback đã xác minh chữ ký.
-9. Thực hiện SAML SP-initiated flow với IdP kiểm thử ký bằng test certificate, gửi form `SAMLResponse` tới ACS và giữ session qua redirect. Không dùng `authentication(...)` trong request sau login; kiểm tra role/tenant cuối cùng từ converter thực.
-10. Tạo phản hồi sai chữ ký, sai audience, sai `InResponseTo` hoặc hết hạn. Xác minh chúng bị từ chối **trước** khi áp dụng method authorization. Ghi rõ nơi lỗi xảy ra.
-11. Cho IdP phát hành assertion hợp lệ nhưng thiếu `tenant_id` hoặc chứa group lạ. Xác định rõ chính sách ứng dụng: từ chối login hay cho login với ít quyền; viết test cho chính sách đó.
-12. Nếu ứng dụng có SAML Single Logout, kiểm tra thay đổi custom converter không làm mất thông tin assertion cần cho logout; thử request lại sau logout với **session cũ** và không tạo authentication giả lập mới.
+1. Create `AppSamlPrincipal` with `name`, `tenantId`, and `groups`, using `Set.copyOf` to prevent post-construction mutation. Write assertions verifying that two fixture calls return distinct Authentication and principal instances.
+2. Implement `ReportAuthorityMapper` granting only `ROLE_REPORT_READER` from `reports.read` and `ROLE_REPORT_ADMIN` from `reports.admin`. Verify that groups outside the allowlist never become admin roles.
+3. Create a mock `Saml2Authentication` for Alice in tenant A with read permission; use `MockMvc.with(authentication(...))` to get `200` for `report-a` and `403` for `report-b`.
+4. Create Bob in tenant B with admin permission. Verify `/api/reports/admin` returns `200`, while Bob still cannot use admin permission to read `report-a` when policy enforces tenant isolation.
+5. Use `@WithMockUser(roles="REPORT_READER")` instead of the SAML fixture and observe that the policy requiring `AppSamlPrincipal` denies it. Explain the difference between a generic mock identity and a SAML domain identity.
+6. Write `@WithSamlIdentity` and `WithSecurityContextFactory` to create a new context for each test. Run tests in arbitrary order and enable parallel execution once you ensure zero shared mutable state.
+7. Invoke `ReportService.read` directly from the Spring-managed bean under Alice's context. Verify `AccessDeniedException` when reading `report-b`, then call `clearContext()` in `finally`.
+8. Write a session test using `MockHttpSession` containing a mocked `SecurityContext`, then explain why it still does not prove the login callback verified the signature.
+9. Execute an SP-initiated SAML flow with a test IdP signed by a test certificate, post the `SAMLResponse` form to the ACS, and retain the session across redirects. Do not use `authentication(...)` on post-login requests; verify the final roles/tenant produced by the real converter.
+10. Craft responses with an invalid signature, invalid audience, mismatched `InResponseTo`, or expired timestamps. Verify they are rejected **before** method authorization runs. Record where each failure occurs.
+11. Have the IdP issue a valid assertion missing `tenant_id` or containing an unknown group. Clearly define the application policy—reject login or allow login with minimal permissions—and write tests enforcing that policy.
+12. If the application supports SAML Single Logout, verify that custom converter changes do not drop assertion metadata needed for logout; replay a request after logout using the **old session** without injecting a new mock authentication.
 
-### Kết quả cần đạt
+### Expected Outcomes
 
-Người học cần phân biệt được **xác minh SAML Response** với **phân quyền sau SAML login**. `Saml2Authentication` cùng custom principal/authorities tạo ra một fixture chính xác để kiểm thử chính sách URL và service bằng `MockMvc`, `@PreAuthorize` và `@WithSecurityContext`. Nhưng fixture không kiểm tra chữ ký, audience, thời gian, replay, session creation hay logout. Một bộ kiểm thử mạnh phải có cả **test downstream nhanh** cho `200`/`403` và **integration test IdP/SP** để bảo vệ ranh giới trust của SAML.
+Learners must distinguish **SAML Response verification** from **post-SAML-login authorization**. `Saml2Authentication` paired with a custom principal and authorities provides an accurate fixture for testing URL and service policies with `MockMvc`, `@PreAuthorize`, and `@WithSecurityContext`. Yet fixtures do not test signatures, audiences, timestamps, replay protection, session creation, or logout. A strong test suite needs both **fast downstream tests** for `200`/`403` and **IdP/SP integration tests** to guard SAML's trust boundary.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — SAML 2.0 Login Overview](https://docs.spring.io/spring-security/reference/servlet/saml2/login/overview.html)
 - [Spring Security — Authenticating SAML Responses](https://docs.spring.io/spring-security/reference/servlet/saml2/login/authentication.html)

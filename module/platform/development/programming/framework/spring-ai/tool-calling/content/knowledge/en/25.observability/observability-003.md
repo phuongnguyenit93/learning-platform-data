@@ -1,49 +1,49 @@
-# Liên kết trace giữa ChatClient, tool callback và dịch vụ ngoài
+# Linking Traces Across ChatClient, Tool Callbacks, and External Services
 
-Khi một ứng dụng Spring AI nhận câu hỏi “Đơn hàng của tôi đang ở đâu?”, `ChatClient` có thể gọi mô hình, mô hình yêu cầu chạy `orders_lookup`, callback truy vấn dịch vụ đơn hàng qua HTTP, rồi mô hình tiếp tục tạo câu trả lời. Nếu dịch vụ đơn hàng chậm hoặc trả lỗi, việc chỉ đọc log của `ChatClient` không cho biết thời gian bị tiêu tốn ở model, callback, mạng hay backend.
+When a Spring AI application receives the question "Where is my order?", `ChatClient` may call the model, the model requests running `orders_lookup`, the callback queries the order service over HTTP, and then the model continues to produce an answer. If the order service is slow or returns an error, reading only `ChatClient` logs will not reveal whether time was spent in the model, callback, network, or backend.
 
-**Distributed tracing** liên kết các bước đó bằng **trace** gồm nhiều **span**. Spring AI phát Micrometer Observation cho các thao tác AI; Spring Boot/Micrometer Tracing tạo và xuất span; HTTP client được instrument sẽ truyền trace context đến dịch vụ ngoài. Khi triển khai nhất quán, một trace cho phép lần từ HTTP request ban đầu đến `ChatClient`, lượt gọi `ChatModel`, tool callback và HTTP request sang service nghiệp vụ.
+**Distributed tracing** connects those steps with a **trace** made of multiple **spans**. Spring AI emits Micrometer Observations for AI operations; Spring Boot/Micrometer Tracing creates and exports spans; instrumented HTTP clients propagate trace context to external services. When implemented consistently, a single trace lets you follow an initial HTTP request through `ChatClient`, `ChatModel` calls, tool callbacks, and HTTP requests to business services.
 
-Trace giúp điều tra hành vi thực thi; nó không thay thế audit giao dịch, phân quyền, idempotency hay trạng thái workflow. Đặc biệt, một tool response có thể chứa thông tin khách hàng và bí mật nghiệp vụ: mục tiêu là **quan sát thời gian, lỗi và quan hệ giữa các bước**, không phải sao chép toàn bộ prompt hoặc tool arguments vào hệ thống tracing.
+Tracing helps investigate execution behavior; it does not replace transaction auditing, authorization, idempotency, or workflow state. In particular, a tool response may contain customer information and business secrets: the goal is to **observe timing, errors, and relationships between steps**, not to copy full prompts or tool arguments into the tracing backend.
 
-## Hiểu trace, span, observation và correlation ID
+## Understanding Trace, Span, Observation, and Correlation IDs
 
-| Khái niệm | Ý nghĩa | Ví dụ trong Spring AI |
+| Concept | Meaning | Example in Spring AI |
 | --- | --- | --- |
-| **Trace** | Tập hợp các span của một luồng xử lý có quan hệ nhân quả | HTTP request → model → tool → inventory service. |
-| **Span** | Đơn vị công việc có thời điểm bắt đầu/kết thúc, trạng thái, thuộc tính và quan hệ cha-con | `spring.ai.tool` cho một lần chạy tool. |
-| **Trace ID** | Mã định danh dùng chung cho các span thuộc cùng trace | Một chuỗi hex được truyền qua `traceparent`. |
-| **Span ID** | Mã định danh của một span cụ thể trong trace | Span của HTTP client có ID khác span của tool. |
-| **Observation** | API Micrometer thống nhất để đo thời gian, gắn metadata và phát metric/trace | `Observation.createNotStarted("business.orders.lookup", registry)`. |
-| **Correlation/request ID** | Mã nghiệp vụ hoặc request do ứng dụng quản lý | `requestId`, `workflowId`, `orderWorkflowId`. |
-| **Conversation/session ID** | Định danh lịch sử hội thoại qua nhiều request | `conversationId` hoặc `sessionId`. |
-| **Tool call ID** | Định danh lời yêu cầu gọi tool trong một phản hồi mô hình | `spring.ai.tool.call.id` khi provider cung cấp. |
+| **Trace** | Collection of spans for a causally linked execution flow | HTTP request → model → tool → inventory service. |
+| **Span** | Unit of work with start/end timestamps, status, attributes, and parent-child relationships | `spring.ai.tool` for a single tool execution. |
+| **Trace ID** | Shared identifier for spans belonging to the same trace | A hex string propagated via `traceparent`. |
+| **Span ID** | Identifier of a specific span within a trace | An HTTP client span has a different ID from the tool span. |
+| **Observation** | Unified Micrometer API for timing, attaching metadata, and emitting metrics/traces | `Observation.createNotStarted("business.orders.lookup", registry)`. |
+| **Correlation/request ID** | Business or request identifier managed by the application | `requestId`, `workflowId`, `orderWorkflowId`. |
+| **Conversation/session ID** | Identifier for conversation history across multiple requests | `conversationId` or `sessionId`. |
+| **Tool call ID** | Identifier for a tool invocation request in a model response | `spring.ai.tool.call.id` when provided by the provider. |
 
-`traceId` có vòng đời theo trace kỹ thuật; `conversationId` có thể kéo dài nhiều HTTP request; `workflowId` có thể tồn tại qua nhiều ngày và restart. **Không dùng một trong ba làm vật thay thế cho hai mã còn lại.** Một cuộc hội thoại gồm nhiều lượt thường có nhiều trace. Một workflow chạy nền sau khi HTTP request kết thúc cũng có thể tạo trace mới được liên kết bằng `workflowId` và event metadata.
+`traceId` follows the technical trace lifecycle; `conversationId` can span many HTTP requests; `workflowId` can survive for days across restarts. **Never use one of the three as a substitute for the other two.** A multi-turn conversation typically produces multiple traces. A background workflow running after an HTTP request ends may also create a new trace linked via `workflowId` and event metadata.
 
-Một span có quan hệ parent-child khi context được truyền đúng qua điểm chuyển tiếp. Nếu một request gọi mô hình hai lần, các lần gọi đó là các span khác nhau nhưng có thể thuộc cùng trace. Khi callback chạy đồng thời, các span nhánh có thể trùng thời gian; không suy ra thứ tự gọi tool chỉ từ vị trí của chúng trong trace viewer.
+Spans form parent-child relationships when context is properly propagated across handoff points. If a request calls the model twice, those calls are distinct spans that may belong to the same trace. When callbacks run concurrently, child spans can overlap in time; do not infer tool invocation order solely from their layout in a trace viewer.
 
-## Trace mong đợi của một lượt tool calling
+## Expected Trace of a Tool-Calling Turn
 
-Ví dụ request `POST /assistant/orders` dẫn đến một lần tra cứu từ service ngoài:
+Example request `POST /assistant/orders` leading to a lookup on an external service:
 
 ```text
 HTTP POST /assistant/orders                      [server span]
 └── spring.ai.chat.client                        [ChatClient]
-    └── spring.ai.advisor / ToolCallingAdvisor   [vòng tool calling]
+    └── spring.ai.advisor / ToolCallingAdvisor   [tool calling loop]
         ├── gen_ai.client.operation              [model iteration 1]
         ├── spring.ai.tool                       [execute_tool orders_lookup]
         │   └── business.orders.lookup           [custom observation]
         │       └── HTTP GET order-service       [client span]
-        │           └── GET /orders/{id}         [server span phía order-service]
+        │           └── GET /orders/{id}         [order-service server span]
         └── gen_ai.client.operation              [model iteration 2]
 ```
 
-Sơ đồ là **hình minh họa**: tên hiển thị chính xác và quan hệ lồng nhau thay đổi theo phiên bản Spring AI, provider, cách gọi đồng bộ/streaming và việc các advisor có được instrument hay không. Điều phải xác minh là các span liên quan có cùng trace ID khi luồng đồng bộ thực sự truyền context, tool span được gắn đúng tên và HTTP client/server spans thể hiện ranh giới mạng.
+This diagram is **illustrative**: exact display names and nesting relationships vary by Spring AI version, provider, sync/streaming mode, and whether advisors are instrumented. What you must verify is that related spans share the same trace ID when synchronous flows actually propagate context, tool spans are properly named, and HTTP client/server spans reflect network boundaries.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant API as Spring MVC API
     participant Client as ChatClient
     participant Model as ChatModel
@@ -52,45 +52,45 @@ sequenceDiagram
     participant Remote as order-service
 
     User->>API: POST /assistant/orders
-    Note over API,Remote: Trace context bắt đầu từ HTTP server
+    Note over API,Remote: Trace context starts from HTTP server
     API->>Client: prompt + tools + ToolContext
     Client->>Model: Model call 1
     Model-->>Client: Tool call orders_lookup
     Client->>Tool: Execute tool
-    Tool->>Gateway: Tra cứu có kiểm tra quyền
+    Tool->>Gateway: Authorized lookup
     Gateway->>Remote: GET /orders/{id} + traceparent
     Remote-->>Gateway: Order status
-    Gateway-->>Tool: DTO đã lọc
+    Gateway-->>Tool: Filtered DTO
     Tool-->>Client: Tool result
     Client->>Model: Model call 2 + tool response
     Model-->>Client: Final answer
-    Client-->>API: Câu trả lời
+    Client-->>API: Answer
     API-->>User: HTTP response
 ```
 
-## Các observation Spring AI cung cấp sẵn
+## Out-of-the-Box Spring AI Observations
 
-Spring AI instrument các thành phần chính bằng Micrometer. Với Spring AI 2.x, các observation quan trọng cho chuỗi tool calling gồm:
+Spring AI instruments core components with Micrometer. In Spring AI 2.x, the key observations for a tool-calling chain include:
 
-| Observation name | Công việc được đo | Thuộc tính tiêu biểu |
+| Observation Name | Work Measured | Typical Attributes |
 | --- | --- | --- |
-| `spring.ai.chat.client` | Toàn bộ thao tác `ChatClient.call()` hoặc `stream()` | `spring.ai.kind=chat_client`, danh sách advisor/tool names. |
-| `spring.ai.advisor` | Một lượt thực thi advisor | `spring.ai.advisor.name`, `spring.ai.advisor.order`. |
-| `gen_ai.client.operation` | Gọi `ChatModel` đến provider | `gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, usage tokens. |
-| `spring.ai.tool` | Thời gian thực thi tool call | `gen_ai.operation.name=execute_tool`, `spring.ai.tool.definition.name`, `spring.ai.tool.call.id`. |
-| HTTP client/server observation | Gọi service qua network | HTTP method, URI template, status code và network error. |
+| `spring.ai.chat.client` | Full `ChatClient.call()` or `stream()` operation | `spring.ai.kind=chat_client`, list of advisor/tool names. |
+| `spring.ai.advisor` | One advisor execution pass | `spring.ai.advisor.name`, `spring.ai.advisor.order`. |
+| `gen_ai.client.operation` | Calling `ChatModel` against the provider | `gen_ai.system`, `gen_ai.request.model`, `gen_ai.response.model`, usage tokens. |
+| `spring.ai.tool` | Tool call execution duration | `gen_ai.operation.name=execute_tool`, `spring.ai.tool.definition.name`, `spring.ai.tool.call.id`. |
+| HTTP client/server observation | Network service calls | HTTP method, URI template, status code, and network error. |
 
-Trong tool observation, tên công cụ là thuộc tính low cardinality `spring.ai.tool.definition.name`; tool call ID là high cardinality `spring.ai.tool.call.id`. Spring AI 2.x đặt tên span tool theo dạng `execute_tool <tool-name>`; khi nâng từ 1.x, chú ý tên span cũ `tool_call <tool-name>` và thay đổi `gen_ai.operation.name`. Đừng viết dashboard/alert chỉ dựa vào một tên span mà không kiểm tra version thực tế.
+In tool observations, the tool name is the low-cardinality attribute `spring.ai.tool.definition.name`; the tool call ID is the high-cardinality attribute `spring.ai.tool.call.id`. Spring AI 2.x names tool spans as `execute_tool <tool-name>`; when upgrading from 1.x, note the older span name `tool_call <tool-name>` and changes to `gen_ai.operation.name`. Do not build dashboards/alerts on a single span name without checking the actual version.
 
-Metric `gen_ai.client.token.usage` đo token của một lần gọi model khi provider trả usage. Metric token và thời gian tool có mục tiêu khác nhau: tool chậm không nhất thiết làm token tăng, và mô hình gọi nhiều lượt có thể khiến tổng thời gian cao dù mỗi tool rất nhanh.
+The `gen_ai.client.token.usage` metric measures tokens for a single model call when the provider returns usage. Token metrics and tool durations serve different purposes: a slow tool does not necessarily increase tokens, and a model making many turns can yield high total latency even when each tool is very fast.
 
-**Spring AI không tự đo mọi method trong service nghiệp vụ.** Các observation built-in giúp nhận biết lần gọi model/tool; muốn thấy pha kiểm tra quyền, truy vấn dữ liệu, gọi partner API hoặc xử lý payload, ứng dụng có thể thêm observation ở ranh giới nghiệp vụ phù hợp.
+**Spring AI does not automatically instrument every method in your business services.** Built-in observations surface model/tool calls; to see authorization checks, database queries, partner API calls, or payload processing, the application can add observations at appropriate business boundaries.
 
-## Chọn phiên bản Spring Boot và đường xuất trace
+## Choosing Spring Boot Version and Trace Export Path
 
-Spring AI sử dụng Micrometer Observation; việc một observation trở thành span và được gửi đến backend cần tracer/exporter đúng phiên bản Spring Boot. Ví dụ dưới đây minh họa **Spring Boot 3.5.x + OpenTelemetry + OTLP**. Hãy dùng dependency management từ Spring Boot BOM và phiên bản Spring AI tương thích, tránh hard-code version của từng Micrometer/OpenTelemetry library.
+Spring AI uses Micrometer Observation; turning an observation into a span and shipping it to a backend requires a tracer/exporter matching your Spring Boot version. The example below illustrates **Spring Boot 3.5.x + OpenTelemetry + OTLP**. Use dependency management from the Spring Boot BOM and a compatible Spring AI version, avoiding hardcoding individual Micrometer/OpenTelemetry library versions.
 
-### Maven dependencies cho Spring Boot 3.5.x
+### Maven Dependencies for Spring Boot 3.5.x
 
 ```xml
 <dependencies>
@@ -109,9 +109,9 @@ Spring AI sử dụng Micrometer Observation; việc một observation trở th�
 </dependencies>
 ```
 
-Ứng dụng vẫn cần starter Spring AI/model provider và web starter của chính nó; ví dụ chỉ liệt kê phần bổ sung để tracing hoạt động.
+The application still needs its own Spring AI/model provider starter and web starter; this example only lists the additions needed for tracing to work.
 
-### application.yml cho Boot 3.5.x
+### application.yml for Boot 3.5.x
 
 ```yaml
 spring:
@@ -134,21 +134,21 @@ spring:
 management:
   tracing:
     sampling:
-      probability: 1.0  # Chỉ dùng 100% khi thử nghiệm; giảm trong production
+      probability: 1.0  # Use 100% only for testing; reduce in production
   otlp:
     tracing:
       endpoint: ${OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
 ```
 
-Các property `spring.ai.*.observations` ở trên thuộc nhóm cấu hình Spring AI. Mặc định prompt/completion và tool arguments/results không được xuất để giảm nguy cơ lộ PII. Bài học chủ động đặt `false` để làm rõ chính sách.
+The `spring.ai.*.observations` properties above belong to Spring AI's configuration group. By default, prompts/completions and tool arguments/results are not exported to reduce PII exposure risk. This lesson explicitly sets them to `false` to make the policy clear.
 
-Với **Spring Boot 4.x**, cơ chế dependency và property của OTLP tracing thay đổi: tài liệu Boot 4.2 nêu starter `org.springframework.boot:spring-boot-starter-opentelemetry` và nhóm `management.opentelemetry.tracing.export.otlp.*`. Không copy nguyên cấu hình OTLP của Boot 3.5 sang Boot 4.2 mà không đối chiếu. API `ObservationRegistry` và ý tưởng gắn context qua HTTP client vẫn giữ nguyên.
+With **Spring Boot 4.x**, OTLP tracing dependencies and properties change: Boot 4.2 documentation lists `org.springframework.boot:spring-boot-starter-opentelemetry` and the `management.opentelemetry.tracing.export.otlp.*` properties. Do not copy Boot 3.5 OTLP configuration verbatim into Boot 4.2 without checking. The `ObservationRegistry` API and the concept of propagating context via HTTP clients remain the same.
 
-Khi dùng backend như Tempo, Jaeger hoặc một OpenTelemetry Collector, `OTLP_TRACES_ENDPOINT` phải trỏ đến đúng endpoint nhận trace; một endpoint nhận metrics hoặc HTTP UI thường không nhận dữ liệu traces. Xác minh collector đang chạy và có khả năng export đến kho truy vấn trace.
+When using backends such as Tempo, Jaeger, or an OpenTelemetry Collector, `OTLP_TRACES_ENDPOINT` must point to the trace ingestion endpoint; a metrics endpoint or HTTP UI typically will not accept trace payloads. Verify that the collector is running and able to export to the trace query store.
 
-## Khởi tạo ChatClient để không làm mất observability
+## Initializing ChatClient Without Losing Observability
 
-Trong ứng dụng Spring Boot, nên inject `ChatClient.Builder` đã được auto-configure. Builder này được Spring AI thiết lập observation registry và customizers của ứng dụng.
+In a Spring Boot application, inject the auto-configured `ChatClient.Builder`. This builder comes wired with the application's observation registry and customizers configured by Spring AI.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -165,19 +165,19 @@ public class AssistantChatConfiguration {
 }
 ```
 
-Nếu thay bằng `ChatClient.create(chatModel)` hoặc `ChatClient.builder(chatModel)` trong ứng dụng dùng auto-configuration, bạn có thể bỏ qua cấu hình quan sát/các `ChatClientBuilderCustomizer` đã đăng ký. Khi phải cấu hình nhiều `ChatModel` thủ công, dùng `ChatClientBuilderConfigurer` hoặc overload `ChatClient.builder(chatModel, observationRegistry, ..., toolCallingAdvisorBuilder)` tương ứng với phiên bản dự án.
+If you replace it with `ChatClient.create(chatModel)` or `ChatClient.builder(chatModel)` in an auto-configured application, you may bypass observation setup and registered `ChatClientBuilderCustomizer` beans. When configuring multiple `ChatModel`s manually, use `ChatClientBuilderConfigurer` or the `ChatClient.builder(chatModel, observationRegistry, ..., toolCallingAdvisorBuilder)` overload matching your project version.
 
-Một lưu ý quan trọng từ API 2.x: nếu tự truyền một `ToolCallingAdvisor.Builder` có `ToolCallingManager` riêng, registry của `ChatClient` không nhất thiết tự được áp dụng cho manager tùy chỉnh đó. Hãy cấu hình `ObservationRegistry` trong manager theo builder của phiên bản đang dùng; nếu không, `spring.ai.chat.client` có thể xuất hiện nhưng `spring.ai.tool` lại vắng mặt.
+An important note from the 2.x API: if you pass a `ToolCallingAdvisor.Builder` with its own `ToolCallingManager`, `ChatClient`'s registry is not necessarily applied automatically to that custom manager. Configure `ObservationRegistry` on the manager via the appropriate builder for your version; otherwise `spring.ai.chat.client` may appear while `spring.ai.tool` is missing.
 
-Với Spring AI 1.x, tool execution loop nằm trong `ChatModel`; từ Spring AI 2.x, `ToolCallingAdvisor` điều phối tool loop trong advisor chain. Kiến trúc khác nhau làm vị trí của một số spans và advisor iteration khác nhau; hãy kiểm tra theo BOM của dự án.
+In Spring AI 1.x, the tool execution loop lived inside `ChatModel`; starting in Spring AI 2.x, `ToolCallingAdvisor` orchestrates the tool loop in the advisor chain. This architectural difference changes span placement and advisor iteration behavior; always check against your project's BOM.
 
-## Ví dụ end-to-end: tool gọi dịch vụ đơn hàng
+## End-to-End Example: A Tool Calling an Order Service
 
-Giả sử ứng dụng có `order-service` triển khai REST API và yêu cầu đã được xác thực ở controller. Mục tiêu là thấy span riêng của thao tác nghiệp vụ cùng HTTP client/server spans trong cùng trace.
+Suppose the application has an `order-service` exposing a REST API and the request has already been authenticated in the controller. The goal is to see a dedicated span for the business operation along with HTTP client/server spans in the same trace.
 
-### 1. Đăng ký HTTP client có tracing
+### 1. Registering an HTTP Client with Tracing
 
-Spring Boot tự gắn instrumentation và trace propagation vào `RestClient.Builder` hoặc `WebClient.Builder` được auto-configure. Vì vậy, hãy inject builder đã được Boot cấu hình:
+Spring Boot automatically attaches instrumentation and trace propagation to the auto-configured `RestClient.Builder` or `WebClient.Builder`. Inject the Boot-configured builder:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -203,9 +203,9 @@ partners:
     base-url: ${ORDER_SERVICE_URL:http://localhost:8090}
 ```
 
-Nếu gọi `RestClient.create(...)`, tự `new RestTemplate()` hoặc dùng một SDK HTTP không được instrument, trace context có thể không được gửi tự động. Khi cần dùng một HTTP client khác, kiểm tra cách instrument client đó và test header `traceparent` thay vì giả định nó đã được truyền.
+If you call `RestClient.create(...)`, instantiate `new RestTemplate()` manually, or use an uninstrumented HTTP SDK, trace context may not be sent automatically. When using a different HTTP client, check how to instrument it and test the `traceparent` header rather than assuming it is propagated.
 
-### 2. Tool callback chỉ nhận arguments nghiệp vụ
+### 2. Tool Callback Accepting Only Business Arguments
 
 ```java
 import org.springframework.ai.chat.model.ToolContext;
@@ -222,23 +222,23 @@ public class OrderLookupTools {
         this.orderLookupService = orderLookupService;
     }
 
-    @Tool(name = "orders_lookup", description = "Tra cứu trạng thái đơn hàng có quyền truy cập")
+    @Tool(name = "orders_lookup", description = "Look up status for an authorized order")
     public OrderStatus lookup(
-            @ToolParam(description = "Mã tham chiếu đơn hàng") String orderReference,
+            @ToolParam(description = "Order reference code") String orderReference,
             ToolContext toolContext) {
 
         Object rawTenant = toolContext.getContext().get("tenantId");
         if (!(rawTenant instanceof String tenantId) || tenantId.isBlank()) {
-            throw new IllegalStateException("Thiếu tenant đã xác thực");
+            throw new IllegalStateException("Missing authenticated tenant");
         }
         return this.orderLookupService.findAuthorized(tenantId, orderReference);
     }
 }
 ```
 
-`tenantId` lấy từ `ToolContext` do ứng dụng tạo từ principal, không nằm trong JSON arguments do model đề xuất. Spring AI có thể tạo span `spring.ai.tool` cho lần gọi `orders_lookup`; callback giữ nguyên trace context nếu nó thực thi trong context hiện tại.
+`tenantId` comes from `ToolContext` populated by the application from the principal, not from JSON arguments proposed by the model. Spring AI can create a `spring.ai.tool` span for the `orders_lookup` call; the callback preserves trace context if it executes within the current context.
 
-### 3. Service tạo observation nghiệp vụ rồi gọi HTTP
+### 3. Service Creating a Business Observation and Making the HTTP Call
 
 ```java
 import io.micrometer.observation.Observation;
@@ -279,13 +279,13 @@ public class OrderLookupService {
 }
 ```
 
-`OrderStatus` và `TenantAccessPolicy` là các kiểu nghiệp vụ do ứng dụng định nghĩa. Endpoint service ngoài phải xác thực quyền service-to-service và kiểm tra phạm vi tài nguyên; việc callback đã kiểm tra một lần ở ứng dụng không biến kết nối mạng thành đáng tin tự động.
+`OrderStatus` and `TenantAccessPolicy` are application-defined business types. The external service endpoint must enforce service-to-service authentication and resource scope checks; checking once in the application callback does not make the network connection inherently trusted.
 
-`business.orders.lookup` là observation tùy chỉnh bao quanh **phần logic service**, trong khi `spring.ai.tool` do Spring AI đo thời gian thực thi callback. Khi `RestClient` được instrument, HTTP client span là con trong phạm vi observation đang hoạt động. Không cần tự tạo thêm span cùng tên `spring.ai.tool` quanh callback vì dễ khiến trace có hai span mô tả một thao tác.
+`business.orders.lookup` is a custom observation wrapping the **service logic**, while `spring.ai.tool` is created by Spring AI to measure callback execution. When `RestClient` is instrumented, the HTTP client span is a child within the active observation scope. Do not create another span named `spring.ai.tool` around the callback, as that creates duplicate spans describing the same operation.
 
-Nếu service ngoài không phản hồi, trace thường cho thấy `spring.ai.tool` kéo dài; span HTTP chỉ ra URL template, mã trạng thái hoặc transport error; custom observation giúp phân biệt thời gian xử lý nghiệp vụ với thời gian model suy luận.
+If the external service hangs, the trace will typically show `spring.ai.tool` taking a long time; the HTTP span reveals the URI template, status code, or transport error; the custom observation helps separate business processing time from model reasoning time.
 
-### 4. Điều phối ChatClient trong HTTP request đã xác thực
+### 4. Orchestrating ChatClient Within an Authenticated HTTP Request
 
 ```java
 import java.util.Map;
@@ -314,38 +314,38 @@ public class OrderAssistantService {
 }
 ```
 
-Ví dụ giả định HTTP controller đã xác thực và lấy `authenticatedTenantId` từ principal đáng tin. Nếu có nhiều bean `ChatClient`, phải inject đúng bean bằng `@Qualifier`. Một request có thể không cần tool; khi đó trace chỉ có các span model, không có `spring.ai.tool`.
+This example assumes the HTTP controller has already authenticated and extracted `authenticatedTenantId` from a trusted principal. If multiple `ChatClient` beans exist, inject the right bean using `@Qualifier`. A request might not need any tools; in that case the trace contains only model spans and no `spring.ai.tool` span.
 
-Khi provider yêu cầu nhiều tool calls trong một response, mỗi lần thực thi callback có thể tạo một tool span riêng. Nếu các callback được chạy song song, trace context cần được chuyển đến từng executor/thread để các span vẫn cùng trace, thay vì tạo nhiều root traces không liên quan.
+When the provider requests multiple tool calls in a single response, each callback execution can generate its own tool span. If callbacks run in parallel, trace context must be propagated to each executor/thread so spans remain in the same trace instead of spawning unrelated root traces.
 
-## Trace đi qua HTTP bằng cách nào?
+## How Do Traces Travel Over HTTP?
 
-Khi service được instrument, HTTP client tạo span cho outbound request và inject trace context vào HTTP headers. Theo chuẩn W3C Trace Context, header thường gặp là:
+When a service is instrumented, the HTTP client creates an outbound request span and injects trace context into HTTP headers. Under the W3C Trace Context standard, the common header is:
 
 ```http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ```
 
-Trong chuỗi trên, phần 32 ký tự hex là trace ID, phần 16 ký tự tiếp theo là parent span ID và byte cuối biểu diễn trace flags. Mỗi hop tạo span mới với span ID riêng nhưng vẫn dùng trace ID của yêu cầu gốc nếu context được truyền đúng.
+In this string, the 32 hex characters represent the trace ID, the next 16 characters represent the parent span ID, and the final byte represents trace flags. Each hop creates a new span with its own span ID while keeping the original request's trace ID if context is propagated properly.
 
-Phía `order-service` cần instrument HTTP server và chấp nhận trace context từ caller. Nó trích xuất context từ headers, tạo server span con và tiếp tục truyền context nếu gọi database/HTTP service khác. Chỉ quan sát phía client có thể cho biết request đã gửi đi, nhưng không hiển thị các span nội bộ của service đích nếu service đó không phát trace đến backend truy vấn tương ứng.
+On the `order-service` side, the HTTP server must be instrumented to accept trace context from the caller. It extracts context from headers, creates a child server span, and continues propagating context if it calls databases or other HTTP services. Observing only the client side shows that the request was sent, but does not display internal spans of the target service unless that service also exports traces to a queryable backend.
 
-Không cần tự thêm `traceparent` bằng `.header(...)` khi dùng HTTP client được Boot instrument đúng cách. Nếu tự xây header từ `Tracer.currentSpan()` nhưng không tạo một client span hợp lệ, bạn có thể làm sai quan hệ parent-child. Hãy ưu tiên instrumentation của HTTP client, chỉ cấu hình propagator thủ công khi thực sự dùng transport mà framework chưa hỗ trợ.
+You do not need to manually add `traceparent` via `.header(...)` when using a properly Boot-instrumented HTTP client. Manually constructing the header from `Tracer.currentSpan()` without creating a valid client span can break parent-child relationships. Prefer HTTP client instrumentation, and only configure manual propagators when using a transport the framework does not yet support.
 
-### Điều kiện để trace được liên kết qua mạng
+### Conditions for Traces to Link Across the Network
 
-1. Ứng dụng gọi đã bật Micrometer Tracing và có exporter.
-2. `RestClient`/`WebClient`/SDK thực tế có client instrumentation và được tạo qua builder cấu hình phù hợp.
-3. Service đích có server instrumentation và trích xuất cùng định dạng propagation, ví dụ W3C `traceparent`.
-4. Proxy hoặc API gateway không loại bỏ các propagation headers cần thiết.
-5. Các span được export đến backend có thể truy vấn cùng nhau hoặc có khả năng liên kết theo trace ID.
-6. Sampling policy không loại bỏ phần trace đang cần kiểm chứng.
+1. The calling application has Micrometer Tracing enabled with an exporter.
+2. `RestClient`/`WebClient`/the actual SDK has client instrumentation and is created via a properly configured builder.
+3. The target service has server instrumentation and extracts the same propagation format, such as W3C `traceparent`.
+4. Proxies or API gateways do not strip required propagation headers.
+5. Spans are exported to a backend where they can be queried together or linked by trace ID.
+6. The sampling policy does not drop the trace being verified.
 
-Nếu service đích dùng tracer khác, cần đảm bảo propagator tương thích. Việc hai hệ thống đều dùng OpenTelemetry không tự bảo đảm chúng đang sử dụng cùng định dạng header hoặc cùng nơi xuất trace.
+If the target service uses a different tracer, ensure propagators are compatible. Both systems using OpenTelemetry does not automatically guarantee they use the same header format or export to the same trace store.
 
-## Dùng trace ID để tìm log liên quan
+## Using Trace IDs to Find Related Logs
 
-Spring Boot với Micrometer Tracing thường bổ sung `traceId` và `spanId` vào MDC trong phạm vi có tracing context. Khi log xuất hiện trong tool callback hoặc service, chúng có thể dùng cùng trace ID để truy tìm bản ghi của một request.
+Spring Boot with Micrometer Tracing typically adds `traceId` and `spanId` to MDC whenever a tracing context is active. When logs are emitted inside a tool callback or service, they share the same trace ID so you can locate all records for a request.
 
 ```java
 import org.slf4j.Logger;
@@ -363,9 +363,9 @@ public class OrderAuditLogger {
 }
 ```
 
-Khi `recordToolOutcome(...)` được gọi trong active trace, log formatter của Spring Boot có thể thêm correlation ID như `[traceId-spanId]`. Ứng dụng không cần tự ghi prompt hoặc tool arguments để nối log với trace.
+When `recordToolOutcome(...)` runs inside an active trace, Spring Boot's log formatter can include correlation IDs like `[traceId-spanId]`. The application does not need to log prompts or tool arguments to connect logs with traces.
 
-Nếu cần lấy trace ID phục vụ chẩn đoán ở một API nội bộ, có thể dùng `io.micrometer.tracing.Tracer`:
+If you need to read the trace ID for diagnostics in an internal API, you can use `io.micrometer.tracing.Tracer`:
 
 ```java
 import io.micrometer.tracing.Span;
@@ -375,52 +375,52 @@ Span current = tracer.currentSpan();
 String traceId = current == null ? "none" : current.context().traceId();
 ```
 
-`tracer` là bean được inject. Giá trị `none` có thể xuất hiện trong code chạy ngoài trace hoặc khi context bị mất; không dùng nó làm correlation ID bền vững. Trace ID là metadata kỹ thuật và **không phải credential**; đồng thời, nên hạn chế trả trace ID trực tiếp trong output cho người dùng nếu nó có thể tiết lộ cấu trúc hệ thống hoặc giúp truy vấn log nội bộ không được kiểm soát.
+`tracer` is an injected bean. The value `"none"` can occur in untraced code or when context was lost; do not use it as a durable correlation ID. A trace ID is technical metadata and **not a credential**; at the same time, avoid exposing raw trace IDs directly in end-user output if doing so could reveal internal system structure or enable uncontrolled internal log lookups.
 
-### Một log nên chứa thông tin gì?
+### What Should a Log Entry Contain?
 
-| Trường | Nên dùng | Cần tránh |
+| Field | Recommended | Avoid |
 | --- | --- | --- |
-| `traceId`, `spanId` | Liên kết log và span | Gắn làm low-cardinality metric label. |
-| Tên tool | `orders_lookup`, `inventory_check` | Thêm ID khách hàng hoặc tên tenant vào tên tool. |
-| `outcome` | `success`, `timeout`, `permission_denied` | Raw exception chứa token, SQL hoặc PII. |
-| `durationMs` | Theo dõi latency | Dùng làm nhãn metric có vô hạn giá trị. |
-| `workflowId`, `requestId` | Mã tham chiếu phục vụ audit/correlation | Sao chép cả conversation history vào log. |
-| Endpoint service | Service alias hoặc URI template | URL đầy đủ chứa query PII hoặc access token. |
+| `traceId`, `spanId` | Linking logs and spans | Attaching as low-cardinality metric labels. |
+| Tool name | `orders_lookup`, `inventory_check` | Embedding customer IDs or tenant names in the tool name. |
+| `outcome` | `success`, `timeout`, `permission_denied` | Raw exceptions containing tokens, SQL, or PII. |
+| `durationMs` | Tracking latency | Using as an unbounded metric label. |
+| `workflowId`, `requestId` | Reference IDs for audit/correlation | Copying the entire conversation history into logs. |
+| Service endpoint | Service alias or URI template | Full URL containing PII query params or access tokens. |
 
-Hãy thống nhất mã kết quả lỗi giữa service, callback và HTTP gateway. Nếu provider trả lỗi 503, log nên phân biệt lỗi remote API với lỗi model/provider và lỗi `@Tool` validation.
+Standardize error outcome codes across services, callbacks, and HTTP gateways. If a provider returns 503, logs should distinguish remote API failures from model/provider failures and `@Tool` validation errors.
 
-## Liên kết trace khi có nhiều lần gọi mô hình
+## Linking Traces Across Multiple Model Calls
 
-Với Spring AI 2.x, `ToolCallingAdvisor` lặp lại model call cho đến khi có final response hoặc điều kiện dừng. Một request có thể phát nhiều span `gen_ai.client.operation` và nhiều span `spring.ai.tool`.
+In Spring AI 2.x, `ToolCallingAdvisor` repeats model calls until a final response or stop condition is reached. One request can emit multiple `gen_ai.client.operation` spans and multiple `spring.ai.tool` spans.
 
-| Sự kiện | Ý nghĩa khi đọc trace |
+| Event | Meaning When Reading a Trace |
 | --- | --- |
-| `ChatClient` span kéo dài | Tổng thời gian request, bao gồm model và tool loop. |
-| Model iteration 1 | Thời gian model quyết định gọi công cụ; có thể có token usage. |
-| Tool span 1 | Thời gian callback thực thi, gồm service logic và HTTP calls. |
-| Model iteration 2 | Thời gian model đọc kết quả tool và có thể đề xuất bước tiếp. |
-| Tool span 2 | Công cụ khác được chạy hoặc cùng công cụ được chạy lại. |
-| Final model iteration | Model tạo câu trả lời cuối cùng. |
+| Long `ChatClient` span | Total request duration, including the model and tool loop. |
+| Model iteration 1 | Time for the model to decide to call a tool; may carry token usage. |
+| Tool span 1 | Callback execution duration, including service logic and HTTP calls. |
+| Model iteration 2 | Time for the model to read tool results and possibly propose next steps. |
+| Tool span 2 | Another tool runs or the same tool runs again. |
+| Final model iteration | Model generates the final answer. |
 
-Không suy ra “mô hình chậm” chỉ từ `ChatClient` span dài. Hãy so thời gian của các model spans với tool spans, và với HTTP client spans bên trong tool. Một request mất 8 giây có thể gồm 1 giây model đầu, 6 giây dịch vụ ngoài và 1 giây model cuối.
+Do not conclude "the model is slow" merely from a long `ChatClient` span. Compare the durations of model spans against tool spans and against HTTP client spans inside tools. An 8-second request might consist of 1 second for the first model call, 6 seconds in an external service, and 1 second for the final model call.
 
-Để biết một lần model call thuộc lượt nào của tool loop, dùng thời gian, quan hệ span và tên tool, kết hợp metadata có sẵn. Nếu cần số iteration cụ thể, có thể thêm advisor hoặc custom orchestrator ghi metadata, nhưng phải nhớ advisor nằm **trong** `ToolCallingAdvisor` sẽ chạy nhiều lần. Không tạo span hai lần cho cùng một model call chỉ vì thêm advisor theo dõi.
+To tell which loop turn a model call belongs to, use timestamps, span hierarchy, and tool names together with available metadata. If you need explicit iteration numbers, you can add an advisor or custom orchestrator recording metadata, keeping in mind that an advisor **inside** `ToolCallingAdvisor` runs multiple times. Do not create duplicate spans for the same model call just by adding a tracking advisor.
 
-`spring.ai.tool.call.id` là định danh tool call từ mô hình; nó hữu ích để ghép một yêu cầu với kết quả và debug một lượt. Nó có thể thay đổi khi model được gọi lại, nên không dùng làm idempotency key cho nghiệp vụ thanh toán/hủy đơn hoặc làm workflow ID.
+`spring.ai.tool.call.id` is the tool call identifier from the model; it is useful for pairing a request with its result and debugging a turn. It can change when the model is called again, so never use it as an idempotency key for payments/cancellations or as a `workflowId`.
 
-## Không đánh đồng tracing với error handling
+## Do Not Equate Tracing with Error Handling
 
-Một tool có thể trả kết quả lỗi dưới dạng chuỗi qua `ToolExecutionExceptionProcessor`; mô hình sau đó vẫn trả HTTP 200 với lời giải thích cho người dùng. Trong tình huống đó:
+A tool may return an error result as a string via `ToolExecutionExceptionProcessor`; the model then still returns HTTP 200 with an explanation to the user. In that situation:
 
-- `spring.ai.tool` cho phép biết callback đã thất bại hoặc bị từ chối theo metadata/exception thực tế.
-- HTTP client span có thể cho thấy `5xx` hoặc timeout của dịch vụ ngoài.
-- `ChatClient` span cuối vẫn có thể hoàn tất thành công về mặt HTTP/model.
-- Audit nghiệp vụ phải ghi rõ thao tác thành công hay thất bại, không lấy riêng HTTP 200 làm kết luận.
+- `spring.ai.tool` shows whether the callback failed or was denied based on actual metadata/exceptions.
+- The HTTP client span may show a `5xx` or timeout from the external service.
+- The final `ChatClient` span may still finish successfully at the HTTP/model level.
+- Business audits must explicitly record whether the operation succeeded or failed, rather than treating HTTP 200 as proof.
 
-Nếu converter của tool bắt exception và trả về payload `{"status":"error"}` như một kết quả bình thường, hệ thống tracing không tự biết đó là lỗi nghiệp vụ. Có thể ghi outcome bằng low-cardinality tag hoặc structured event đã lọc ở service. Không ném exception giả chỉ để tạo span màu đỏ; hãy phản ánh đúng trạng thái kỹ thuật và nghiệp vụ.
+If a tool converter catches an exception and returns a `{"status":"error"}` payload as a normal result, tracing will not automatically mark it as a business error. Record the outcome using a low-cardinality tag or a filtered structured event in the service. Do not throw fake exceptions just to turn a span red; accurately reflect both technical and business states.
 
-Ví dụ đo một bước có ngoại lệ và lưu mã lỗi an toàn:
+Example measuring a step with exceptions and safely recording error codes:
 
 ```java
 public OrderStatus lookupWithObservation(String ref) {
@@ -445,13 +445,13 @@ public OrderStatus lookupWithObservation(String ref) {
 }
 ```
 
-Đoạn code giả định `orderGateway` và `observationRegistry` là dependencies của service, `RemoteOrderTimeoutException` là loại exception ứng dụng tự định nghĩa. Mã kết quả `success`/`timeout` được đặt trước khi `stop()` để quan sát có cùng nhãn. Với lỗi không thuộc `RemoteOrderTimeoutException`, mã minh họa sẽ ném tiếp lỗi nhưng không gắn outcome; trong ứng dụng thực tế có thể bắt thêm lỗi đã phân loại hoặc dùng handler chung. `Observation.observe(...)` đơn giản hơn khi không cần phân loại exception riêng.
+This snippet assumes `orderGateway` and `observationRegistry` are service dependencies, and `RemoteOrderTimeoutException` is an application-defined exception type. The `success`/`timeout` outcome tags are set before `stop()` so the observation carries those labels. For errors other than `RemoteOrderTimeoutException`, the snippet rethrows without setting an outcome tag; in production code you can catch additional classified errors or use a shared handler. `Observation.observe(...)` is simpler when custom exception classification is unnecessary.
 
-## Giữ trace context qua @Async và Executor
+## Preserving Trace Context Across `@Async` and Executors
 
-Một lý do phổ biến khiến tool span hoặc HTTP call thành **root trace mới** là thread thay đổi. Observation đang hoạt động thường được lưu trong thread-local; khi callback chuyển sang `@Async`, `CompletableFuture`, pool tự tạo hoặc công việc song song, context không tự lan truyền đến mọi thread.
+A common reason a tool span or HTTP call becomes a **new root trace** is a thread switch. Active observations are typically stored in thread-locals; when a callback offloads work to `@Async`, `CompletableFuture`, a custom pool, or parallel tasks, context does not automatically propagate to every thread.
 
-Với Spring Boot 3.5, có thể đăng ký `ContextPropagatingTaskDecorator` cho executor Spring:
+In Spring Boot 3.5, you can register a `ContextPropagatingTaskDecorator` for Spring executors:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -468,15 +468,15 @@ class AsyncTraceConfiguration {
 }
 ```
 
-Decorator phải được dùng bởi executor thực sự chạy task. Nếu ứng dụng cấu hình executor riêng, hãy gắn decorator vào executor đó; việc chỉ khai báo một bean mà executor custom không sử dụng sẽ không bảo đảm propagation.
+The decorator must actually be used by the executor running the task. If the application configures a custom executor, attach the decorator to it; merely declaring a bean that a custom executor ignores will not guarantee propagation.
 
-Spring Boot 4.2 có thêm tùy chọn `spring.task.execution.propagate-context: true` cho `AsyncTaskExecutor` được auto-configure. Không áp dụng tùy chọn 4.2 cho dự án 3.5 mà chưa kiểm tra hỗ trợ. Đối với executor ngoài Spring hoặc thư viện tự quản lý thread, có thể dùng Micrometer Context Propagation `ContextSnapshot`/decorator phù hợp; phải bảo đảm scope được đóng sau khi task hoàn tất.
+Spring Boot 4.2 adds `spring.task.execution.propagate-context: true` for auto-configured `AsyncTaskExecutor`s. Do not apply Boot 4.2 options to a 3.5 project without verifying support. For non-Spring executors or libraries managing their own threads, use Micrometer Context Propagation's `ContextSnapshot`/decorator appropriately, ensuring the scope is closed after the task completes.
 
-Nếu callback khởi chạy việc nền kéo dài hơn HTTP request, context capture giúp liên kết về mặt nhân quả trong khoảng thời gian sống của request, nhưng không thay thế cơ chế durable queue/recovery. Khi việc nền chạy sau restart, không thể phục hồi thread-local observation cũ; cần trace cho lần thực thi mới và mã nghiệp vụ bền vững để liên kết.
+If a callback launches background work outliving the HTTP request, context capture maintains causal linkage during the request's lifetime, but does not replace durable queues/recovery. When background work runs after a restart, old thread-local observations cannot be restored; you need a new trace for the new execution and durable business identifiers to link them.
 
-### Với Reactor và streaming
+### With Reactor and Streaming
 
-Với `WebClient` và `ChatClient.stream()`, các bước xử lý có thể chạy trên nhiều thread. Spring Boot có property:
+With `WebClient` and `ChatClient.stream()`, processing steps may run across multiple threads. Spring Boot provides the property:
 
 ```yaml
 spring:
@@ -484,66 +484,66 @@ spring:
     context-propagation: auto
 ```
 
-Chế độ tự động cho Reactor giúp chuyển observation context giữa Reactor `Context` và thread-local khi operator chuyển thread. Hãy kiểm tra quyền hạn, timeout và kết quả khi stream bị cancel giữa chừng; span đang chạy phải được đóng đúng cách, tránh rò rỉ context sang subscriber khác.
+Automatic mode for Reactor transfers observation context between Reactor `Context` and thread-locals when operators switch threads. Test permissions, timeouts, and outcomes when a stream is cancelled mid-flight; active spans must close cleanly without leaking context to another subscriber.
 
-Không đọc `Tracer.currentSpan()` một lần lúc xây dựng `Flux` rồi giả định nó luôn là span của subscriber khi thực thi. Trong reactive pipeline, phần lớn công việc chạy lúc subscribe, trên thread khác. Nếu viết instrumentation riêng, dùng Reactor context và cơ chế context propagation của Micrometer ở thời điểm thực thi.
+Do not read `Tracer.currentSpan()` once while assembling a `Flux` and assume it will be the subscriber's span at execution time. In reactive pipelines, most work runs at subscription time on a different thread. When writing custom instrumentation, use Reactor context and Micrometer's context propagation mechanisms at execution time.
 
-Tài liệu Spring AI 2.1 ghi nhận một trường hợp đặc thù: với OpenAI streaming, HTTP span ở tầng SDK có thể được phát nhưng không nằm dưới chat-model span do SDK chuyển sang `ForkJoinPool.commonPool()` mà không giữ observation context. Vì vậy, khi thấy span HTTP tách khỏi cây ChatModel, hãy kiểm tra provider/SDK và path đồng bộ/streaming trước khi kết luận mọi tool tracing bị hỏng. Với synchronous calls và Anthropic streaming, tài liệu mô tả parent-child nesting được duy trì đúng hơn.
+Spring AI 2.1 documentation notes a specific quirk: with OpenAI streaming, the SDK-level HTTP span may be emitted but not nested under the chat-model span because the SDK switches to `ForkJoinPool.commonPool()` without preserving observation context. Thus, if you see an HTTP span detached from the ChatModel tree, check the provider/SDK and sync vs. streaming path before concluding all tool tracing is broken. For synchronous calls and Anthropic streaming, documentation notes parent-child nesting is preserved properly.
 
-## Kết nối MCP tool từ xa
+## Connecting Remote MCP Tools
 
-Trong Spring AI, công cụ từ MCP server cũng được đưa về `ToolCallback`. Ứng dụng thường thấy một tool observation khi callback chạy. Tuy nhiên, **span của callback trong tiến trình Spring AI không đồng nghĩa mọi hoạt động trong MCP server đã được nối trace**.
+In Spring AI, tools from MCP servers are also adapted into `ToolCallback`s. The application typically sees a tool observation when the callback executes. However, **a callback span inside the Spring AI process does not mean everything inside the MCP server is traced**.
 
-| Kết nối MCP | Có thể quan sát | Điều cần kiểm tra để có distributed trace |
+| MCP Connection | Observable | What to Check for Distributed Tracing |
 | --- | --- | --- |
-| MCP qua Streamable HTTP | Tool callback và request HTTP đến MCP server, nếu transport được instrument | HTTP client phải inject W3C context và server phải extract, rồi export spans. |
-| MCP qua SSE/HTTP legacy | Kết nối/HTTP calls theo khả năng instrumentation | Tracing context có thể khác giữa kênh request và kênh stream; test từng transport. |
-| MCP qua STDIO | Tool span ở ứng dụng và log của process MCP | Không có `traceparent` HTTP tự nhiên; cần cơ chế truyền context được hai đầu hỗ trợ. |
-| MCP server gọi tiếp business API | Remote tool result hoặc span server | MCP server cần tracing riêng và tự truyền context đến downstream HTTP client. |
+| MCP over Streamable HTTP | Tool callback and HTTP request to MCP server, if transport is instrumented | HTTP client must inject W3C context and server must extract and export spans. |
+| MCP over legacy SSE/HTTP | Connections/HTTP calls per instrumentation support | Tracing context may differ between request and stream channels; test each transport. |
+| MCP over STDIO | Tool span in application and MCP process logs | No native HTTP `traceparent`; requires a context-passing mechanism supported by both sides. |
+| MCP server calling downstream business APIs | Remote tool result or server span | MCP server needs its own tracing and must propagate context to downstream HTTP clients. |
 
-Nếu transport MCP sử dụng thư viện HTTP riêng, `RestClient.Builder` của ứng dụng chưa chắc instrument được thư viện đó. Hãy kiểm tra HTTP spans thật hoặc cấu hình instrumentation cho MCP client/SDK theo phiên bản. Không truyền toàn bộ trace context dưới dạng model tool arguments hay nhét token vào ToolContext chỉ để làm trace liên kết.
+If the MCP transport uses a separate HTTP library, the application's `RestClient.Builder` might not instrument it. Verify actual HTTP spans or configure instrumentation for the MCP client/SDK per version. Do not pass full trace context as model tool arguments or stuff tokens into `ToolContext` solely to link traces.
 
-Khi cần đối soát giữa MCP client và server chưa thể truyền W3C context, có thể dùng một `requestId`/`workflowId` được xác minh và gửi qua metadata/hợp đồng đã được hai phía thống nhất. Nhãn tương quan này giúp tìm hai trace riêng, nhưng **không biến chúng thành một parent-child trace**. Không nhầm correlation bằng log với trace propagation ở transport.
+When reconciling between an MCP client and server that cannot propagate W3C context, you can use a verified `requestId`/`workflowId` sent over mutually agreed metadata/contracts. This correlation label helps locate two separate traces, but **does not turn them into a single parent-child trace**. Do not confuse log correlation with transport-level trace propagation.
 
-## Workflow nền, message queue và restart
+## Background Workflows, Message Queues, and Restarts
 
-Một yêu cầu AI có thể tạo workflow xử lý lâu hơn HTTP request. API nhận workflow, ghi database/outbox, sau đó worker nhận message và thực thi tool/service ở thời điểm khác.
+An AI request may create a workflow running longer than the HTTP request. The API accepts the workflow, writes to the database/outbox, and later a worker consumes the message and executes tools/services at another time.
 
 ```mermaid
 flowchart LR
     A[HTTP /assistant] --> B[ChatClient]
-    B --> C[Tool tạo workflow]
+    B --> C[Tool creates workflow]
     C --> D[DB + Outbox]
     D --> E[Queue]
     E --> F[Recovery Worker]
-    F --> G[Service ngoài]
-    B -. trace kỹ thuật 1 .-> C
-    F -. trace kỹ thuật 2 .-> G
+    F --> G[External Service]
+    B -. technical trace 1 .-> C
+    F -. technical trace 2 .-> G
 ```
 
-Trong trường hợp này, `workflowId` là khóa bền vững nối các lần xử lý. Nếu broker và consumer hỗ trợ propagation, có thể truyền W3C context trong message headers để tạo quan hệ nhân quả. Khi công việc chạy sau nhiều giờ, hoặc qua nhiều lần retry/restart, nên cân nhắc tạo trace mới và sử dụng **span link** hoặc business correlation ID thay vì kéo dài một trace khổng lồ xuyên nhiều lần thực thi.
+In this case, `workflowId` is the durable key linking executions. If the broker and consumer support propagation, W3C context can be passed in message headers to establish causality. When work runs hours later or across retries/restarts, consider starting a new trace and using **span links** or business correlation IDs rather than stretching one giant trace across multiple executions.
 
-Lưu `traceId` gần nhất trong audit hoặc event metadata nếu chính sách bảo mật cho phép, nhưng không lưu nó như nguồn sự thật của trạng thái workflow. Khi process chết, worker phải đọc operation ledger để biết bước nào đã hoàn tất, chứ không phát lại mọi tool call chỉ vì trace trước kết thúc bất thường.
+Store the latest `traceId` in audit or event metadata if security policy permits, but do not treat it as the source of truth for workflow state. When a process crashes, the worker must read the operation ledger to know which steps completed, rather than replaying every tool call simply because the previous trace ended abnormally.
 
-## Phân biệt cardinality của attributes và metrics
+## Distinguishing Cardinality of Attributes and Metrics
 
-Micrometer Observation phân biệt **low cardinality** và **high cardinality**. Low-cardinality keys có thể trở thành metric labels; nếu dùng user ID, tenant ID, order ID hoặc trace ID ở đây, số chuỗi thời gian sẽ tăng rất nhanh.
+Micrometer Observation distinguishes **low cardinality** and **high cardinality**. Low-cardinality keys can become metric labels; putting user IDs, tenant IDs, order IDs, or trace IDs there will cause time series counts to explode.
 
-| Thông tin | Nơi phù hợp | Lý do |
+| Information | Appropriate Place | Reason |
 | --- | --- | --- |
-| Tên tool ổn định | Low-cardinality (`spring.ai.tool.definition.name`) | Tập tên tool có giới hạn khi registry quản lý tốt. |
-| Loại kết quả | Low-cardinality `outcome=success/timeout/denied` | Ít giá trị, hữu ích để thống kê lỗi. |
-| Tên dependency | Low-cardinality `dependency=order-service` | Tập service cố định, phù hợp tổng hợp metric. |
-| `traceId`, `spanId` | Log/tracing metadata | Giá trị mới trên mỗi trace/span, không nên dùng làm metric tag. |
-| Tool call ID / workflow ID | High-cardinality trace attribute hoặc audit, có kiểm soát | Hữu ích để tìm một lần thực thi, không phù hợp metric labels. |
-| Prompt, tool arguments, tool result | Không xuất theo mặc định | Chứa PII, secret và có thể rất dài. |
-| Raw exception message | Không xuất trực tiếp nếu chưa lọc | Có thể chứa URL, SQL, ID người dùng hoặc credential. |
+| Stable tool name | Low-cardinality (`spring.ai.tool.definition.name`) | Bounded set of tool names when the registry is well managed. |
+| Result category | Low-cardinality `outcome=success/timeout/denied` | Few values, useful for error statistics. |
+| Dependency name | Low-cardinality `dependency=order-service` | Fixed set of services, suitable for metric aggregation. |
+| `traceId`, `spanId` | Log/tracing metadata | New value per trace/span; should not be a metric tag. |
+| Tool call ID / workflow ID | High-cardinality trace attribute or controlled audit | Useful to locate a single execution, unsuitable for metric labels. |
+| Prompt, tool arguments, tool result | Do not export by default | Contains PII, secrets, and can be very large. |
+| Raw exception message | Do not export unfiltered | May contain URLs, SQL, user IDs, or credentials. |
 
-Không nhất thiết gắn `workflowId` vào mọi span. Nếu cần tìm một trace theo workflow, cân nhắc gắn một thuộc tính đã pseudonymize vào span nghiệp vụ chính và giữ mapping trong audit store có phân quyền. Đối với metrics, chỉ dùng các nhãn có tập giá trị nhỏ và ổn định.
+You do not need to attach `workflowId` to every span. If you need to locate a trace by workflow, consider attaching a pseudonymized attribute to the main business span and keeping the mapping in an access-controlled audit store. For metrics, use only tags with small, stable value sets.
 
-## Bảo vệ dữ liệu khi xuất trace
+## Protecting Data When Exporting Traces
 
-Spring AI đặt các nội dung nhạy cảm ở chế độ tắt theo mặc định. Các khóa đặc biệt cần rà soát:
+Spring AI keeps sensitive content disabled by default. Key settings to review:
 
 ```properties
 spring.ai.chat.client.observations.log-prompt=false
@@ -554,55 +554,55 @@ spring.ai.chat.observations.include-error-logging=false
 spring.ai.tools.observations.include-content=false
 ```
 
-Không bật `spring.ai.tools.observations.include-content=true` trên production chỉ để xem input/output tool, vì arguments hoặc result có thể mang địa chỉ, thông tin tài chính, số điện thoại hoặc token. Nếu cần điều tra một lần thực thi, hãy ghi một bản audit đã lọc và có quyền truy cập riêng, không đưa toàn bộ dữ liệu nghiệp vụ vào tracing backend.
+Do not set `spring.ai.tools.observations.include-content=true` in production just to inspect tool inputs/outputs, as arguments or results may contain addresses, financial details, phone numbers, or tokens. If you need to investigate an execution, write a redacted audit record with dedicated access controls instead of sending raw business data to the tracing backend.
 
-Traces cũng có vòng đời riêng: cấu hình sampling, access control, encryption và retention tại collector/backend. Một span có HTTP URL đầy đủ chứa ID hoặc query string nhạy cảm vẫn có thể rò dữ liệu dù Spring AI không export prompt; dùng URI template và hạn chế PII trong URL/query string. Không thêm header `Authorization`, Cookie hoặc raw ToolContext làm span attributes.
+Traces also have their own lifecycle: configure sampling, access control, encryption, and retention at the collector/backend. A span containing a full HTTP URL with sensitive IDs or query strings can still leak data even when Spring AI does not export prompts; use URI templates and avoid PII in URLs/query strings. Never add `Authorization` headers, cookies, or raw `ToolContext` as span attributes.
 
-Nếu tracing context phải đi ra dịch vụ không tin cậy hoặc endpoint được mô hình đề xuất, ứng dụng cần allowlist endpoint và áp dụng chính sách propagation rõ ràng. Việc có một trace đẹp không được phép vượt quy tắc phân quyền hoặc rò rỉ thông tin qua HTTP headers.
+If tracing context must leave toward an untrusted service or model-suggested endpoint, the application must allowlist endpoints and enforce clear propagation policies. Having a clean trace must never override authorization rules or leak information via HTTP headers.
 
-## Sampling, hiệu năng và chi phí lưu trữ
+## Sampling, Performance, and Storage Cost
 
-Trong môi trường phát triển, cấu hình `management.tracing.sampling.probability: 1.0` giúp quan sát mọi request và xác minh parent-child spans. Trong production, sampling 100% có thể tăng chi phí collector, storage và khối lượng dữ liệu gửi ra ngoài.
+In development environments, `management.tracing.sampling.probability: 1.0` lets you inspect every request and verify parent-child spans. In production, 100% sampling can inflate collector, storage, and egress costs.
 
-Lựa chọn thông thường:
+Common options:
 
-- Head sampling ở tỷ lệ phù hợp lưu lượng, ví dụ 0.1 (10%) cho tracing nền.
-- Giữ metrics riêng cho tổng số tool calls, lỗi và latency vì sampling có thể làm mất một phần trace.
-- Nếu backend hỗ trợ, cân nhắc tail sampling ở collector để giữ các trace có lỗi hoặc độ trễ bất thường.
-- Khi điều tra, dùng môi trường test hoặc cơ chế sampling có kiểm soát thay vì bật log prompt/arguments trên toàn production.
-- Giám sát bản thân exporter: collector unavailable, buffer drop hoặc cấu hình endpoint sai sẽ khiến request nghiệp vụ vẫn chạy nhưng không có trace để xem.
+- Head sampling at a rate fitting your traffic, e.g., 0.1 (10%) for baseline tracing.
+- Keep separate metrics for total tool calls, errors, and latency since sampling drops a fraction of traces.
+- If your backend supports it, consider tail sampling at the collector to retain traces with errors or abnormal latency.
+- When investigating, use a test environment or controlled sampling instead of enabling prompt/argument logging across production.
+- Monitor the exporter itself: an unavailable collector, dropped buffers, or misconfigured endpoint lets business requests succeed with zero visible traces.
 
-Không tính số request hay tỷ lệ lỗi production chỉ bằng số trace đã xuất khi sampling nhỏ hơn 100%. Dùng Micrometer metrics, audit hoặc hệ thống đo có thiết kế phù hợp cho số liệu vận hành.
+Never compute production request counts or error rates solely from exported traces when sampling is below 100%. Use Micrometer metrics, audits, or properly designed measurement systems for operational numbers.
 
-## Kiểm thử trace end-to-end
+## Testing Traces End-to-End
 
-Một test tracing tốt xác minh **quan hệ giữa các span**, không chỉ kiểm tra HTTP 200 hoặc có một `traceId` xuất hiện trong log. Dùng model giả trả tool call xác định, dịch vụ HTTP giả và một tracer/exporter in-memory hoặc collector thử nghiệm để lấy span.
+A good tracing test verifies **relationships between spans**, not merely HTTP 200 or a `traceId` appearing in logs. Use a fake model returning deterministic tool calls, a fake HTTP service, and an in-memory tracer/exporter or test collector to capture spans.
 
-Các điều kiện chuẩn bị:
+Preparation checklist:
 
-1. Spring Boot test context có Micrometer Tracing bridge/exporter hoặc reporter test phù hợp.
-2. Sampling là 100% trong test.
-3. `ChatClient` được tạo từ auto-configured builder.
-4. `RestClient`/`WebClient` được tạo từ auto-configured builder.
-5. Model giả sinh một tool call `orders_lookup` rồi trả final answer.
-6. Fake `order-service` ghi nhận HTTP headers và trả JSON hợp lệ.
+1. Spring Boot test context has a Micrometer Tracing bridge/exporter or appropriate test reporter.
+2. Sampling is 100% in tests.
+3. `ChatClient` is built from the auto-configured builder.
+4. `RestClient`/`WebClient` is built from the auto-configured builder.
+5. Fake model emits an `orders_lookup` tool call and then returns a final answer.
+6. Fake `order-service` captures HTTP headers and returns valid JSON.
 
-### Các bằng chứng cần thu thập
+### Evidence to Collect
 
-| Kiểm tra | Kết quả mong đợi |
+| Check | Expected Outcome |
 | --- | --- |
-| Root HTTP server span | Có span của `POST /assistant/orders` hoặc route tương đương. |
-| `ChatClient` observation | Có `spring.ai.chat.client`, cùng trace ID với HTTP request. |
-| ChatModel spans | Có model call trước và sau tool (nếu model giả tạo hai iterations). |
-| Tool span | Có `spring.ai.tool`, `spring.ai.tool.definition.name=orders_lookup`. |
-| Custom observation | Có `business.orders.lookup` trong phạm vi tool. |
-| HTTP client span | Có request đến `order-service`, method/status phù hợp. |
-| Header propagation | Fake server nhận `traceparent` hợp lệ và trace ID khớp. |
-| Downstream server span | Khi downstream instrument, span server dùng cùng trace ID và có quan hệ cha-con hợp lệ. |
-| Error path | HTTP 503 hoặc timeout được ghi nhận ở span đúng; xử lý lỗi nghiệp vụ không bị coi nhầm là lỗi model. |
-| Nội dung nhạy cảm | Không có API key, PII, full prompt, tool arguments/result trong span attributes khi tắt content. |
+| Root HTTP server span | Span exists for `POST /assistant/orders` or equivalent route. |
+| `ChatClient` observation | `spring.ai.chat.client` exists with the same trace ID as the HTTP request. |
+| ChatModel spans | Model call spans appear before and after the tool (if fake model runs two iterations). |
+| Tool span | `spring.ai.tool` exists with `spring.ai.tool.definition.name=orders_lookup`. |
+| Custom observation | `business.orders.lookup` appears within the tool scope. |
+| HTTP client span | Outbound request to `order-service` appears with matching method/status. |
+| Header propagation | Fake server receives a valid `traceparent` with matching trace ID. |
+| Downstream server span | When downstream is instrumented, server span shares the trace ID and valid parent-child linkage. |
+| Error path | HTTP 503 or timeout is recorded on the right span; handled business error is not misclassified as a model error. |
+| Sensitive content | No API keys, PII, full prompts, or tool arguments/results appear in span attributes when content is off. |
 
-Một test có thể kiểm tra `traceparent` nhận được từ HTTP client theo mẫu:
+A test can validate the `traceparent` header received by the HTTP client like this:
 
 ```java
 String traceparent = recordedRequest.getHeader("traceparent");
@@ -611,60 +611,60 @@ assertThat(traceparent)
         .matches("^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$");
 ```
 
-`recordedRequest` ở đây là request bắt được từ fake HTTP server; đây chỉ là một assertion minh họa. Test đầy đủ cần so trace ID trong header với trace ID của các span đã export, vì đúng định dạng header chưa chứng minh trace đã được nối chính xác.
+Here `recordedRequest` is the request captured by the fake HTTP server; this is just one illustrative assertion. A complete test should also compare the trace ID in the header against the trace ID of exported spans, since valid header syntax alone does not prove spans were properly linked.
 
-### Kiểm thử context propagation bất đồng bộ
+### Testing Asynchronous Context Propagation
 
-Gọi callback có `@Async` hoặc executor riêng từ một active trace; xác minh span tạo trong task vẫn có trace ID ban đầu. Sau đó thử bỏ decorator để đảm bảo test có thể phát hiện span tách khỏi cây. Đối với Reactor, đặt `spring.reactor.context-propagation=auto`, dùng `.stream()` và kiểm tra span không mất parent sau khi `publishOn`/`subscribeOn` chuyển thread.
+Invoke a callback with `@Async` or a custom executor from an active trace; verify that spans created inside the task still carry the original trace ID. Then temporarily remove the decorator to verify the test catches detached root spans. For Reactor, set `spring.reactor.context-propagation=auto`, call `.stream()`, and verify spans keep their parent across `publishOn`/`subscribeOn` thread hops.
 
-### Kiểm thử MCP và queue
+### Testing MCP and Queues
 
-Với MCP HTTP, đo `spring.ai.tool` trước, rồi kiểm tra MCP client request có `traceparent` và MCP server tạo span cùng trace nếu transport hỗ trợ. Với MCP STDIO, test tính tương quan bằng metadata đã được hai đầu thống nhất và chấp nhận rằng không có HTTP propagation mặc định.
+For MCP HTTP, verify `spring.ai.tool` first, then confirm the MCP client request carries `traceparent` and the MCP server creates a span in the same trace if the transport supports it. For MCP STDIO, test correlation using agreed-upon metadata and accept that there is no default HTTP propagation.
 
-Với workflow qua queue, gửi `workflowId` và trace metadata theo chính sách, cho consumer chạy muộn rồi xác minh tạo trace mới có thể truy ngược đến workflow. Không coi hai lần xử lý sau retry là “trùng trace” chỉ vì có cùng workflow ID.
+For queue-based workflows, send `workflowId` and trace metadata per policy, run the consumer later, and verify the new trace can be traced back to the workflow. Do not treat two retry executions as "duplicate traces" merely because they share the same `workflowId`.
 
-## Chẩn đoán khi trace bị đứt hoặc thiếu span
+## Diagnosing Broken Traces or Missing Spans
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và sửa |
+| Symptom | Possible Cause | How to Check and Fix |
 | --- | --- | --- |
-| Có HTTP server span nhưng không thấy `spring.ai.chat.client` | Tạo `ChatClient` bỏ qua auto-configured builder hoặc thiếu observation registry | Inject `ChatClient.Builder`; nếu custom builder, truyền registry và customizers phù hợp. |
-| Có ChatClient span nhưng không có `spring.ai.tool` | Model không gọi tool, tool execution không bật, custom manager không gắn registry hoặc callback chạy ngoài manager | Kiểm tra tool call thực tế, manager và đường execution. |
-| Có tool span nhưng không thấy HTTP client span | `RestClient.create()`/client tự tạo, SDK khác chưa được instrument | Dùng Boot-managed builder hoặc instrument SDK thực tế. |
-| HTTP client span là trace mới | Mất observation context trước HTTP call | Kiểm tra thread hop, Reactor context và decorator. |
-| Downstream span thuộc trace khác | `traceparent` không được gửi/nhận hoặc propagator không tương thích | Bắt HTTP headers, so trace ID, kiểm tra gateway và server config. |
-| Không có trace trong Jaeger/Tempo dù logs có traceId | Sampling tắt, exporter lỗi hoặc collector/backend không nhận | Kiểm tra sampler, endpoint/port, exporter logs và collector. |
-| Tool span có tên cũ `tool_call ...` | Dùng Spring AI 1.x hoặc dashboard vẫn lọc theo naming cũ | Kiểm tra version, cập nhật query/dashboard theo phiên bản. |
-| OpenAI streaming HTTP span không lồng trong model span | SDK chuyển thread làm rơi context ở một path streaming | Đối chiếu tài liệu provider/SDK; kiểm tra model/tool spans độc lập. |
-| Không nhìn thấy tool arguments/result | `include-content=false` mặc định | Đây là hành vi bảo mật đúng; dùng audit đã lọc nếu cần. |
-| Mọi span có tên đúng nhưng tổng latency sai | Nhiều nhánh chạy đồng thời hoặc các span có thời gian chồng nhau | Phân tích critical path, không cộng cơ học duration của các span con. |
-| Logs thiếu traceId | Code chạy ngoài scope, MDC không được propagate hoặc logging pattern bị thay đổi | Kiểm tra active span, MDC format, @Async/Reactor propagation. |
+| HTTP server span exists but no `spring.ai.chat.client` | `ChatClient` created bypassing auto-configured builder or missing observation registry | Inject `ChatClient.Builder`; if using a custom builder, pass the registry and customizers. |
+| ChatClient span exists but no `spring.ai.tool` | Model didn't call a tool, tool execution disabled, custom manager missing registry, or callback ran outside manager | Check actual tool calls, manager wiring, and execution path. |
+| Tool span exists but no HTTP client span | `RestClient.create()` / manually instantiated client, or uninstrumented SDK | Use the Boot-managed builder or instrument the actual SDK. |
+| HTTP client span starts a new trace | Observation context lost before HTTP call | Check thread hops, Reactor context, and decorators. |
+| Downstream span has a different trace | `traceparent` not sent/received or incompatible propagators | Capture HTTP headers, compare trace IDs, inspect gateway and server config. |
+| No trace in Jaeger/Tempo despite traceId in logs | Sampling disabled, exporter failing, or collector/backend unreachable | Check sampler, endpoint/port, exporter logs, and collector. |
+| Tool span uses old `tool_call ...` name | Using Spring AI 1.x or dashboard filtering by legacy naming | Check version and update queries/dashboards accordingly. |
+| OpenAI streaming HTTP span not nested in model span | SDK thread switch drops context on a streaming path | Check provider/SDK docs; inspect model/tool spans independently. |
+| Tool arguments/results missing | `include-content=false` by default | Correct security behavior; use redacted audit records if needed. |
+| All spans named right but total latency looks wrong | Concurrent branches or overlapping spans | Analyze critical path; do not mechanically sum child span durations. |
+| Logs missing traceId | Code ran outside scope, MDC not propagated, or log pattern altered | Check active span, MDC format, and `@Async`/Reactor propagation. |
 
-## Quy trình triển khai theo từng bước
+## Step-by-Step Implementation Workflow
 
-1. Khóa Spring AI BOM và Spring Boot version; xác định tool loop nằm trong `ChatModel` (1.x) hay `ToolCallingAdvisor` (2.x).
-2. Bật Spring Boot Actuator, Micrometer Tracing bridge và exporter phù hợp; cấu hình collector/sampling.
-3. Tạo `ChatClient` từ auto-configured `ChatClient.Builder`; bảo đảm tool manager dùng cùng `ObservationRegistry`.
-4. Gắn local/MCP tools theo quyền request; kiểm tra có observation `spring.ai.tool` khi model gọi tool.
-5. Tạo custom observation ở điểm nghiệp vụ có ý nghĩa, ví dụ `business.orders.lookup`, tránh ghi trùng span framework.
-6. Dùng Boot-managed `RestClient.Builder`/`WebClient.Builder` cho outbound HTTP, xác minh `traceparent` ở service đích.
-7. Bật context propagation cho `@Async`, executor và Reactor khi ứng dụng thực sự dùng các luồng này.
-8. Ghi log với traceId/spanId cùng outcome đã lọc; giữ conversation ID/workflow ID cho correlation nghiệp vụ bền vững.
-9. Giữ prompt, completion, tool arguments và tool result ngoài trace theo mặc định; kiểm soát cardinality, retention và access.
-10. Kiểm thử trace tree, cross-service propagation, error path, async/MCP/queue và chi phí sampling trước khi vận hành.
+1. Lock the Spring AI BOM and Spring Boot version; verify whether the tool loop runs in `ChatModel` (1.x) or `ToolCallingAdvisor` (2.x).
+2. Enable Spring Boot Actuator, the Micrometer Tracing bridge, and the right exporter; configure collector and sampling.
+3. Build `ChatClient` from the auto-configured `ChatClient.Builder`; ensure the tool manager uses the same `ObservationRegistry`.
+4. Attach local/MCP tools per request permissions; verify `spring.ai.tool` observations appear when the model calls tools.
+5. Add custom observations at meaningful business boundaries such as `business.orders.lookup`, avoiding duplicating framework spans.
+6. Use Boot-managed `RestClient.Builder`/`WebClient.Builder` for outbound HTTP and verify `traceparent` at target services.
+7. Enable context propagation for `@Async`, executors, and Reactor whenever the application uses those execution paths.
+8. Log `traceId`/`spanId` alongside filtered outcomes; retain conversation IDs/workflow IDs for durable business correlation.
+9. Keep prompts, completions, tool arguments, and tool results out of traces by default; enforce cardinality, retention, and access controls.
+10. Test the trace tree, cross-service propagation, error paths, async/MCP/queues, and sampling costs before going live.
 
-Khi trace được nối đúng, nhóm phát triển có thể trả lời các câu hỏi cụ thể: request chậm vì model hay dịch vụ nghiệp vụ, tool nào được gọi, timeout xảy ra ở đâu và log nào thuộc cùng lần thực thi. Spring AI cung cấp observation cho lớp AI; Spring Boot và Micrometer nối chúng với HTTP spans; ứng dụng bổ sung observation nghiệp vụ và bảo đảm context không bị mất ở các ranh giới thread, process hoặc message queue.
+When traces are linked properly, engineering teams can answer concrete questions: whether a request was slow due to the model or a business service, which tool ran, where a timeout occurred, and which logs belong to the same execution. Spring AI provides observations for the AI layer; Spring Boot and Micrometer connect them to HTTP spans; the application adds business observations and ensures context is preserved across thread, process, and message-queue boundaries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/)
-- [Spring AI 1.0 — Observability và khác biệt thuộc tính](https://docs.spring.io/spring-ai/reference/1.0/observability/index.html)
+- [Spring AI 1.0 — Observability and Attribute Differences](https://docs.spring.io/spring-ai/reference/1.0/observability/index.html)
 - [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1 — ChatClient và cấu hình Builder](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
-- [Spring AI 2.1 — Upgrade Notes về tên span tool calling](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
-- [Spring Boot 3.5 — Tracing với Micrometer/OTLP](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html)
-- [Spring Boot 3.5 — Observability và Context Propagation](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html)
-- [Spring Boot 4.2 — Tracing và OpenTelemetry Starter](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
-- [Spring Boot 4.2 — Observability, @Async và Reactor](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
-- [Micrometer Observation — API và lifecycle](https://docs.micrometer.io/micrometer/reference/observation/introduction.html)
-- [Micrometer Tracing — Creating custom observations](https://docs.micrometer.io/tracing/reference/configuring.html)
+- [Spring AI 2.1 — ChatClient and Builder Configuration](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
+- [Spring AI 2.1 — Upgrade Notes on Tool Calling Span Names](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
+- [Spring Boot 3.5 — Tracing with Micrometer/OTLP](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html)
+- [Spring Boot 3.5 — Observability and Context Propagation](https://docs.spring.io/spring-boot/3.5/reference/actuator/observability.html)
+- [Spring Boot 4.2 — Tracing and OpenTelemetry Starter](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
+- [Spring Boot 4.2 — Observability, @Async, and Reactor](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
+- [Micrometer Observation — API and Lifecycle](https://docs.micrometer.io/micrometer/reference/observation/introduction.html)
+- [Micrometer Tracing — Creating Custom Observations](https://docs.micrometer.io/tracing/reference/configuring.html)
 - [W3C Trace Context](https://www.w3.org/TR/trace-context/)

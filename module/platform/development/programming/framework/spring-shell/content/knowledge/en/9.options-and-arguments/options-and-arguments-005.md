@@ -1,19 +1,19 @@
-# `ShellOption.NULL` và quy ước legacy 3.x
+# `ShellOption.NULL` and Legacy 3.x Conventions
 
-Trong mô hình annotation legacy của Spring Shell 3.x, `@ShellOption` dùng thuộc tính `defaultValue` để quyết định điều gì xảy ra khi người dùng không truyền một option. Một giá trị đặc biệt là `ShellOption.NULL`: nó đánh dấu option không bắt buộc và yêu cầu Spring Shell truyền Java `null` vào tham số nếu người dùng bỏ qua option đó.
+In the legacy annotation model of Spring Shell 3.x, `@ShellOption` uses the `defaultValue` attribute to determine what happens when the user does not pass an option. A special value is `ShellOption.NULL`: it marks an option as optional and tells Spring Shell to pass Java `null` to the parameter if the user omits that option.
 
-Điểm này dễ gây nhầm lẫn vì `ShellOption.NULL` và `ShellOption.NONE` có ý nghĩa trái ngược nhau. `NULL` có nghĩa là *có giá trị mặc định và giá trị đó là null*; `NONE` có nghĩa là *không có giá trị mặc định*, do đó tham số là bắt buộc. Bài học này giải thích quy ước đó trong bộ annotation legacy `@ShellComponent`, `@ShellMethod`, `@ShellOption` của Spring Shell 3.x, đồng thời phân biệt nó với mô hình annotation mới.
+This point is easy to confuse because `ShellOption.NULL` and `ShellOption.NONE` have opposite meanings. `NULL` means *there is a default value and that value is null*; `NONE` means *there is no default value*, so the parameter is required. This lesson explains that convention in the legacy `@ShellComponent`, `@ShellMethod`, and `@ShellOption` annotations of Spring Shell 3.x, while distinguishing it from the newer annotation model.
 
-## 1. Vì sao cần `ShellOption.NULL`?
+## 1. Why Is `ShellOption.NULL` Needed?
 
-Một command có thể nhận dữ liệu bắt buộc và dữ liệu tùy chọn. Ví dụ khi tìm người dùng, email có thể không được cung cấp; nếu không có email, command sẽ tìm theo trạng thái hoặc trả về danh sách mặc định.
+A command can accept both required and optional data. For example, when searching for users, email might not be supplied; if there is no email, the command filters by status or returns a default list.
 
-Java cần biểu diễn được hai tình huống:
+Java needs to represent two situations:
 
-- Người dùng đã truyền một giá trị, ví dụ `--email linh@example.com`.
-- Người dùng bỏ qua option `--email`, vì vậy phương thức nhận `null`.
+- The user passed a value, e.g., `--email linh@example.com`.
+- The user omitted the `--email` option, so the method receives `null`.
 
-Trong legacy annotation model, `@ShellOption` không có thuộc tính `required = false`. Cách đánh dấu option tùy chọn là đặt `defaultValue = ShellOption.NULL`:
+In the legacy annotation model, `@ShellOption` does not have a `required = false` attribute. The way to mark an option as optional is to set `defaultValue = ShellOption.NULL`:
 
 ```java
 @ShellMethod(key = "user search")
@@ -22,39 +22,39 @@ public String search(
         String email) {
 
     if (email == null) {
-        return "Tìm người dùng mà không lọc theo email";
+        return "Search users without filtering by email";
     }
 
-    return "Tìm người dùng theo email " + email;
+    return "Search users by email " + email;
 }
 ```
 
-Hai cách gọi thể hiện hai kết quả khác nhau:
+The two invocations produce two different results:
 
 ```text
 shell:> user search --email linh@example.com
-Tìm người dùng theo email linh@example.com
+Search users by email linh@example.com
 
 shell:> user search
-Tìm người dùng mà không lọc theo email
+Search users without filtering by email
 ```
 
-Khi không có `--email`, Spring Shell truyền `null` cho tham số `email`. Phương thức có thể kiểm tra `email == null` để chọn nhánh xử lý phù hợp.
+When `--email` is absent, Spring Shell passes `null` to the `email` parameter. The method can check `email == null` to pick the appropriate handling branch.
 
-## 2. Phân biệt `ShellOption.NULL`, `ShellOption.NONE` và giá trị mặc định thông thường
+## 2. Distinguishing `ShellOption.NULL`, `ShellOption.NONE`, and Regular Default Values
 
-`ShellOption.defaultValue()` là một chuỗi được chuyển đổi sang kiểu tham số. Spring Shell định nghĩa hai marker đặc biệt để phân biệt “không có default” với “default là null”.
+`ShellOption.defaultValue()` is a string converted to the parameter type. Spring Shell defines two special markers to distinguish "no default" from "default is null".
 
-| Cách khai báo | Ý nghĩa khi người dùng bỏ qua option | Trạng thái |
+| Declaration | Behavior when user omits option | Status |
 | --- | --- | --- |
-| `@ShellOption()` | Không có giá trị mặc định; thiếu option là lỗi | Bắt buộc |
-| `@ShellOption(defaultValue = ShellOption.NONE)` | Không có giá trị mặc định; thiếu option là lỗi | Bắt buộc |
-| `@ShellOption(defaultValue = ShellOption.NULL)` | Gán Java `null` cho tham số | Tùy chọn |
-| `@ShellOption(defaultValue = "ACTIVE")` | Gán chuỗi `ACTIVE`, sau đó chuyển đổi theo kiểu tham số | Có giá trị mặc định |
+| `@ShellOption()` | No default value; missing option is an error | Required |
+| `@ShellOption(defaultValue = ShellOption.NONE)` | No default value; missing option is an error | Required |
+| `@ShellOption(defaultValue = ShellOption.NULL)` | Assigns Java `null` to the parameter | Optional |
+| `@ShellOption(defaultValue = "ACTIVE")` | Assigns the string `ACTIVE`, then converts to parameter type | Has default value |
 
-`ShellOption.NONE` là giá trị mặc định của thuộc tính `defaultValue`; vì vậy, khai báo `@ShellOption()` đã có nghĩa là tham số bắt buộc. Thông thường không cần ghi `defaultValue = ShellOption.NONE` một cách tường minh, trừ khi muốn nhấn mạnh quy ước trong ví dụ hoặc tài liệu.
+`ShellOption.NONE` is the default value of the `defaultValue` attribute; therefore, declaring `@ShellOption()` already means the parameter is required. Normally you do not need to write `defaultValue = ShellOption.NONE` explicitly unless you want to emphasize the convention in examples or documentation.
 
-Ví dụ so sánh ba cách khai báo:
+Example comparing the three declarations:
 
 ```java
 @ShellMethod(key = "user inspect")
@@ -67,13 +67,13 @@ public String inspect(
 }
 ```
 
-Khi gọi `user inspect --id 42`, `id` được truyền từ người dùng, `email` nhận `null`, còn `status` nhận `ACTIVE`. Nếu bỏ `--id`, shell báo thiếu tham số bắt buộc và không gọi phương thức với một mã người dùng hợp lệ.
+When calling `user inspect --id 42`, `id` is supplied by the user, `email` receives `null`, and `status` receives `ACTIVE`. If `--id` is omitted, the shell reports a missing required parameter and does not call the method without a valid user ID.
 
-Không nên thay `ShellOption.NULL` bằng chuỗi ký tự `"null"`. Chuỗi `"null"` là dữ liệu văn bản thông thường và với tham số `String`, phương thức nhận đúng bốn ký tự `n`, `u`, `l`, `l`; nó không phải Java `null`. Hãy dùng hằng `ShellOption.NULL` để framework nhận biết marker đặc biệt.
+Do not replace `ShellOption.NULL` with the string literal `"null"`. The string `"null"` is ordinary text data, and for a `String` parameter, the method receives the exact four characters `n`, `u`, `l`, `l`; it is not Java `null`. Use the constant `ShellOption.NULL` so the framework recognizes the special marker.
 
-## 3. Ví dụ thực tế: tìm kiếm với nhiều option tùy chọn
+## 3. Practical Example: Searching with Multiple Optional Options
 
-Command tìm kiếm thường có một số bộ lọc không bắt buộc. Nếu tất cả bộ lọc đều bị bỏ qua, command có thể trả về danh sách mặc định; nếu người dùng truyền một bộ lọc, command áp dụng bộ lọc đó.
+Search commands often have several optional filters. If all filters are omitted, the command can return a default list; if the user passes a filter, the command applies that filter.
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -83,7 +83,7 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class UserSearchCommands {
 
-    @ShellMethod(key = "user search", value = "Tìm người dùng theo bộ lọc.")
+    @ShellMethod(key = "user search", value = "Search users by filters.")
     public String search(
             @ShellOption(value = "--email", defaultValue = ShellOption.NULL)
             String email,
@@ -92,7 +92,7 @@ public class UserSearchCommands {
             @ShellOption(value = "--min-age", defaultValue = ShellOption.NULL)
             Integer minAge) {
 
-        StringBuilder result = new StringBuilder("Bộ lọc: status=")
+        StringBuilder result = new StringBuilder("Filters: status=")
                 .append(status);
 
         if (email != null) {
@@ -108,37 +108,37 @@ public class UserSearchCommands {
 }
 ```
 
-Các lời gọi minh họa:
+Illustrative invocations:
 
 ```text
 shell:> user search
-Bộ lọc: status=ACTIVE
+Filters: status=ACTIVE
 
 shell:> user search --email linh@example.com
-Bộ lọc: status=ACTIVE, email=linh@example.com
+Filters: status=ACTIVE, email=linh@example.com
 
 shell:> user search --status DISABLED --min-age 21
-Bộ lọc: status=DISABLED, minAge=21
+Filters: status=DISABLED, minAge=21
 
 shell:> user search --email linh@example.com --status DISABLED --min-age 21
-Bộ lọc: status=DISABLED, email=linh@example.com, minAge=21
+Filters: status=DISABLED, email=linh@example.com, minAge=21
 ```
 
-Trong ví dụ, `email` và `minAge` có thể nhận `null`; `status` luôn có giá trị vì đã đặt default `ACTIVE`. `Integer` được dùng cho `minAge` để có thể biểu diễn trường hợp không truyền giá trị. Nếu dùng `int`, Java không thể lưu `null` vào tham số nguyên thủy.
+In this example, `email` and `minAge` can receive `null`; `status` always has a value because its default is `ACTIVE`. `Integer` is used for `minAge` so it can represent the case where no value is passed. If `int` were used, Java could not store `null` in the primitive parameter.
 
-## 4. Dùng kiểu tham chiếu khi giá trị có thể là null
+## 4. Use Reference Types When a Value Can Be Null
 
-`ShellOption.NULL` yêu cầu framework truyền `null` khi option bị bỏ qua. Vì vậy, tham số phải có kiểu dữ liệu có thể nhận `null`.
+`ShellOption.NULL` instructs the framework to pass `null` when the option is omitted. Therefore, the parameter must have a data type that can accept `null`.
 
-| Kiểu tham số | Có thể nhận `null`? | Gợi ý sử dụng |
+| Parameter type | Can accept `null`? | Usage suggestion |
 | --- | --- | --- |
-| `String` | Có | Phù hợp với chuỗi tùy chọn |
-| `Integer`, `Long`, `Double` | Có | Phù hợp với số có thể không được cung cấp |
-| `Boolean` | Có | Có thể phân biệt trạng thái null với true/false nếu cú pháp và arity được cấu hình phù hợp |
-| Enum | Có | Có thể dùng khi một lựa chọn enum là tùy chọn |
-| `int`, `long`, `double`, `boolean` | Không | Không dùng nếu nhánh xử lý cần nhận Java `null` |
+| `String` | Yes | Suitable for optional strings |
+| `Integer`, `Long`, `Double` | Yes | Suitable for numbers that may not be provided |
+| `Boolean` | Yes | Can distinguish null state from true/false if syntax and arity are configured appropriately |
+| Enum | Yes | Can be used when an enum choice is optional |
+| `int`, `long`, `double`, `boolean` | No | Do not use if handling logic needs to receive Java `null` |
 
-Ví dụ nên dùng wrapper type:
+Example recommending a wrapper type:
 
 ```java
 @ShellMethod(key = "user find")
@@ -147,55 +147,55 @@ public String find(
         Integer age) {
 
     if (age == null) {
-        return "Không giới hạn độ tuổi";
+        return "No age limit";
     }
 
-    return "Tìm người dùng từ " + age + " tuổi";
+    return "Find users aged " + age + " and above";
 }
 ```
 
-Nếu khai báo `int age` trong khi cấu hình yêu cầu giá trị mặc định là null, kiểu nguyên thủy không thể biểu diễn kết quả đó. Hãy đổi sang `Integer` hoặc chọn một giá trị mặc định nghiệp vụ như `0` nếu `0` thực sự có ý nghĩa trong miền dữ liệu.
+If `int age` is declared while configuration requests a default value of null, the primitive type cannot represent that result. Switch to `Integer` or choose a domain-meaningful default value such as `0` if `0` actually makes sense in the data domain.
 
-Với boolean, cần chú ý thêm quy tắc arity. Legacy `@ShellOption` thường suy luận option boolean là cờ không cần giá trị; `boolean` và `Boolean` có thể có hành vi khác khi option bị bỏ qua hoặc được truyền trực tiếp. Nếu cần phân biệt rõ “không được cung cấp”, “true” và “false”, hãy thử cú pháp với kiểu wrapper `Boolean` trong đúng phiên bản Spring Shell của dự án và xác định arity rõ ràng khi cần.
+For booleans, pay extra attention to arity rules. Legacy `@ShellOption` often infers boolean options as flags requiring no value; `boolean` and `Boolean` can behave differently when the option is omitted or passed directly. If you need to clearly distinguish "not provided", "true", and "false", test the syntax with the wrapper type `Boolean` in your project's exact Spring Shell version and specify arity explicitly when needed.
 
-## 5. `ShellOption.NULL` không làm cho giá trị sau option trở thành tùy chọn
+## 5. `ShellOption.NULL` Does Not Make the Value After an Option Optional
 
-Có hai câu hỏi khác nhau khi thiết kế option:
+There are two separate questions when designing an option:
 
-1. **Option có bắt buộc xuất hiện hay không?** `ShellOption.NULL` giải quyết câu hỏi này trong legacy annotation model.
-2. **Khi option xuất hiện, nó nhận bao nhiêu từ làm giá trị?** Thuộc tính `arity` điều khiển số từ mà parser tiêu thụ.
+1. **Is the option required to appear?** `ShellOption.NULL` answers this question in the legacy annotation model.
+2. **When the option appears, how many words does it take as its value?** The `arity` attribute controls the number of words consumed by the parser.
 
-Với một tham số `String`, arity mặc định thường là một. Vì vậy, `ShellOption.NULL` có nghĩa người dùng có thể bỏ qua toàn bộ option; nó không có nghĩa người dùng có thể nhập tên option mà không có giá trị theo sau.
+For a `String` parameter, the default arity is usually one. Thus, `ShellOption.NULL` means the user can omit the entire option; it does not mean the user can enter the option name with no value following it.
 
-Ví dụ, khai báo:
+For example, the declaration:
 
 ```java
 @ShellOption(value = "--email", defaultValue = ShellOption.NULL)
 String email
 ```
 
-có các cách dùng sau:
+has the following usages:
 
 ```text
 user search
 user search --email linh@example.com
 ```
 
-Nếu người dùng nhập `user search --email` mà không có giá trị theo sau, parser vẫn cần xử lý theo arity của tham số. Đó là lỗi thiếu giá trị cho một option đã xuất hiện, khác với trường hợp bỏ qua hoàn toàn option.
+If the user types `user search --email` without a following value, the parser still processes it according to the parameter's arity. That is a missing-value error for an option that appeared, which differs from omitting the option entirely.
 
-Nếu muốn một option có thể xuất hiện mà không kèm giá trị, hãy nghiên cứu `arity` và hành vi của kiểu dữ liệu tương ứng. Không dùng `ShellOption.NULL` như một cách thay thế cho cấu hình arity.
+If you want an option to be allowed without an accompanying value, study `arity` and the behavior of the corresponding data type. Do not use `ShellOption.NULL` as a substitute for arity configuration.
 
-## 6. Phân biệt null, chuỗi rỗng và giá trị mặc định
+## 6. Distinguishing Null, Empty Strings, and Default Values
 
-Trong logic nghiệp vụ, ba trạng thái sau có ý nghĩa khác nhau:
+In business logic, these three states have different meanings:
 
-| Trạng thái đầu vào | Ý nghĩa | Ví dụ xử lý |
+| Input state | Meaning | Example handling |
 | --- | --- | --- |
-| Không truyền option | Tham số nhận `null` khi dùng `ShellOption.NULL` | Bỏ qua bộ lọc email |
-| Truyền chuỗi rỗng | Người dùng đã truyền một giá trị chuỗi nhưng không có ký tự | Có thể từ chối hoặc chuẩn hóa thành không lọc |
-| Không truyền option có default thông thường | Tham số nhận giá trị mặc định đã cấu hình | Dùng trạng thái `ACTIVE` |
+| Option not passed | Parameter receives `null` when using `ShellOption.NULL` | Skip the email filter |
+| Empty string passed | User passed a string value with zero characters | May reject or normalize to no filter |
+| Option with regular default not passed | Parameter receives configured default value | Use `ACTIVE` status |
 
-Không nên kiểm tra mọi trường hợp chỉ bằng `isEmpty()`. Với một tham số tùy chọn, hãy xác định rõ ứng dụng có coi chuỗi rỗng là không được cung cấp hay là đầu vào không hợp lệ. Nếu cần, có thể chuẩn hóa chuỗi trước khi gọi service:
+Do not check every case with `isEmpty()` alone. For an optional parameter, clearly define whether the application treats an empty string as not provided or as invalid input. If needed, normalize the string before calling the service:
 
 ```java
 String normalizedEmail = email == null || email.isBlank()
@@ -203,19 +203,19 @@ String normalizedEmail = email == null || email.isBlank()
         : email.trim();
 ```
 
-Khi giá trị được truyền vào service, nên giữ một quy ước nhất quán: `null` nghĩa là không áp dụng bộ lọc; chuỗi có nội dung nghĩa là lọc theo giá trị đó. Điều này tránh việc một lớp coi `null` là “không giới hạn” trong khi lớp khác lại coi đó là lỗi.
+When values are passed to the service, keep a consistent convention: `null` means no filter applied; a non-empty string means filter by that value. This prevents one layer from treating `null` as "unrestricted" while another layer treats it as an error.
 
-## 7. Phân biệt legacy `@ShellOption` và annotation mới `@Option`
+## 7. Distinguishing Legacy `@ShellOption` from the New `@Option` Annotation
 
-Spring Shell 3.x có hai mô hình annotation. `ShellOption.NULL` chỉ thuộc legacy annotation model dùng `@ShellMethod` và `@ShellOption` trong package `org.springframework.shell.standard`.
+Spring Shell 3.x has two annotation models. `ShellOption.NULL` belongs exclusively to the legacy annotation model using `@ShellMethod` and `@ShellOption` in package `org.springframework.shell.standard`.
 
-| Mô hình | Cách khai báo option tùy chọn | Ghi chú |
+| Model | How to declare an optional option | Notes |
 | --- | --- | --- |
-| Legacy 3.x | `@ShellOption(defaultValue = ShellOption.NULL)` | Dùng marker để biểu diễn default null |
-| Annotation mới 3.x | `@Option(required = false)` | Dùng thuộc tính `required` để đánh dấu tùy chọn |
-| Programmatic 3.x | `.required(false)` | Khai báo tính tùy chọn trên `CommandRegistration` |
+| Legacy 3.x | `@ShellOption(defaultValue = ShellOption.NULL)` | Uses marker to represent null default |
+| New annotation 3.x | `@Option(required = false)` | Uses `required` attribute to mark as optional |
+| Programmatic 3.x | `.required(false)` | Declares optionality on `CommandRegistration` |
 
-Ví dụ annotation mới trong Spring Shell 3.x:
+New annotation example in Spring Shell 3.x:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -224,38 +224,38 @@ import org.springframework.shell.command.annotation.Option;
 @Command(command = "user search")
 public String search(@Option(longNames = "email", required = false) String email) {
     return email == null
-            ? "Tìm người dùng không lọc email"
-            : "Tìm theo email " + email;
+            ? "Find users without email filter"
+            : "Find by email " + email;
 }
 ```
 
-Không chuyển `ShellOption.NULL` sang `@Option(defaultValue = "NULL")`. Trong annotation mới, hãy dùng `required = false`; nếu cần một giá trị mặc định cụ thể, dùng `defaultValue` với nội dung phù hợp.
+Do not translate `ShellOption.NULL` into `@Option(defaultValue = "NULL")`. In the new annotation, use `required = false`; if a specific default value is needed, use `defaultValue` with appropriate content.
 
-Khi nâng cấp sang thế hệ Spring Shell không còn legacy annotation, hãy chuyển command sang mô hình annotation mới và khai báo rõ `required = false`. Không mang import `org.springframework.shell.standard.ShellOption` sang một API không còn hỗ trợ legacy model.
+When upgrading to a Spring Shell generation that no longer includes legacy annotations, migrate commands to the new annotation model and explicitly declare `required = false`. Do not carry `org.springframework.shell.standard.ShellOption` imports into an API that no longer supports the legacy model.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Bỏ option nhưng shell vẫn báo thiếu tham số | `defaultValue` vẫn là `ShellOption.NONE` mặc định | Dùng `defaultValue = ShellOption.NULL` nếu tham số thực sự tùy chọn |
-| Phương thức nhận chuỗi `"null"` | Dùng `defaultValue = "null"` thay cho marker | Dùng hằng `ShellOption.NULL` |
-| Không thể gán null cho tham số | Dùng kiểu nguyên thủy như `int` hoặc `boolean` | Dùng kiểu wrapper như `Integer` hoặc `Boolean` khi cần null |
-| Gõ `--email` nhưng parser báo thiếu giá trị | Option đã xuất hiện nhưng arity vẫn yêu cầu một giá trị | Truyền giá trị sau option hoặc cấu hình arity đúng nhu cầu |
-| Dùng `ShellOption.NULL` với `@Option` | Trộn legacy annotation và annotation mới | Dùng `@Option(required = false)` trong mô hình mới |
-| Bỏ qua option nhưng nghiệp vụ xử lý sai | Không kiểm tra `null` trước khi dùng tham số | Xác định nhánh xử lý cho dữ liệu vắng mặt trước khi gọi service |
+| Option omitted but shell still reports missing parameter | `defaultValue` is still the default `ShellOption.NONE` | Use `defaultValue = ShellOption.NULL` if the parameter is truly optional |
+| Method receives string `"null"` | Used `defaultValue = "null"` instead of the marker | Use the `ShellOption.NULL` constant |
+| Cannot assign null to parameter | Used primitive type such as `int` or `boolean` | Use wrapper types such as `Integer` or `Boolean` when null is needed |
+| Typing `--email` but parser reports missing value | Option appeared, yet arity still requires a value | Pass a value after the option or configure arity as needed |
+| Using `ShellOption.NULL` with `@Option` | Mixing legacy and new annotations | Use `@Option(required = false)` in the new model |
+| Option omitted and business logic behaves wrongly | Forgot to check `null` before using the parameter | Define a branch for absent data before calling the service |
 
-## 9. Checklist khi dùng `ShellOption.NULL`
+## 9. Checklist When Using `ShellOption.NULL`
 
-- Xác nhận command đang dùng legacy annotation model của Spring Shell 3.x.
-- Dùng `@ShellOption(defaultValue = ShellOption.NULL)` cho tham số tùy chọn cần nhận Java `null`.
-- Giữ `@ShellOption()` hoặc `ShellOption.NONE` cho tham số bắt buộc.
-- Dùng default thông thường nếu nghiệp vụ cần một giá trị thay thế cụ thể.
-- Dùng kiểu tham chiếu thay cho kiểu nguyên thủy nếu giá trị có thể là null.
-- Phân biệt bỏ qua toàn bộ option với truyền option mà thiếu giá trị theo arity.
-- Xác định cách xử lý chuỗi rỗng và null trong command/service.
-- Nếu dùng annotation mới, khai báo `@Option(required = false)` thay cho `ShellOption.NULL`.
+- Confirm the command uses the legacy annotation model of Spring Shell 3.x.
+- Use `@ShellOption(defaultValue = ShellOption.NULL)` for optional parameters that should receive Java `null`.
+- Keep `@ShellOption()` or `ShellOption.NONE` for required parameters.
+- Use a regular default if business logic needs a concrete fallback value.
+- Use reference types instead of primitives if the value can be null.
+- Distinguish omitting the entire option from passing the option without a value required by arity.
+- Define how empty strings and null are handled in the command/service.
+- If using the new annotations, declare `@Option(required = false)` instead of `ShellOption.NULL`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.1 — Optional Value](https://docs.spring.io/spring-shell/reference/3.4/options/optional.html)
 - [Spring Shell — ShellOption API](https://docs.spring.io/spring-shell/docs/current/api/org/springframework/shell/standard/ShellOption.html)

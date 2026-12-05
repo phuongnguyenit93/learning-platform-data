@@ -1,36 +1,36 @@
-# Giữ nhất quán quy tắc mã hóa, TTL, CAS và ánh xạ khi kết hợp các API
+# Keeping Encoding, TTL, CAS, and Mapping Consistent Across Combined APIs
 
-Trong một ứng dụng **Spring Data Couchbase**, cùng một document có thể được tạo bởi `CouchbaseRepository`, đọc qua `CouchbaseTemplate`, cập nhật một trường bằng **Couchbase Java SDK KV**, lọc bằng SQL++, hoặc xử lý bởi một job reactive. Các API đều có thể trỏ tới **cùng bucket/scope/collection**, nhưng không có nghĩa chúng dùng chung mọi quy tắc chuyển đổi dữ liệu, thời hạn sống, kiểm soát cạnh tranh và callback của Spring.
+In a **Spring Data Couchbase** application, the same document might be created by `CouchbaseRepository`, read via `CouchbaseTemplate`, updated on one field with **Couchbase Java SDK KV**, filtered by SQL++, or processed by a reactive job. Every API may target the **same bucket/scope/collection**, yet that does not mean they share all data conversion rules, lifetimes, concurrency controls, and Spring callbacks.
 
-Một thay đổi tưởng như đơn giản — chuyển từ `repository.save(session)` sang `collection.upsert(id, json)` để tối ưu — có thể gây ra bốn lỗi khó phát hiện:
+A seemingly simple change—switching from `repository.save(session)` to `collection.upsert(id, json)` for optimization—can introduce four subtle bugs:
 
-- **Sai mã hóa/serialization:** JSON field `user_id` bị ghi thành `userId`, hoặc JSON bị lưu dưới **non-JSON common flag** nên truy vấn SQL++ không nhìn thấy như mong đợi.
-- **Sai TTL:** một document phiên làm việc đang hết hạn sau 30 phút bị `replace`/`upsert` làm mất thời hạn và tồn tại lâu ngoài ý định.
-- **Mất optimistic locking:** code raw SDK ghi đè document mà không gửi CAS, trong khi Spring entity có `@Version`.
-- **Sai ánh xạ:** custom converters, type discriminator, auditing hoặc field-level encryption chỉ chạy trong đường Spring Data, không chạy tự động trong raw SDK.
+- **Wrong encoding/serialization:** JSON field `user_id` gets written as `userId`, or JSON is stored under a **non-JSON common flag** so SQL++ queries no longer see it as expected.
+- **Wrong TTL:** a session document expiring in 30 minutes loses its expiration after `replace`/`upsert` and lives far longer than intended.
+- **Lost optimistic locking:** raw SDK code overwrites a document without passing CAS while the Spring entity relies on `@Version`.
+- **Wrong mapping:** custom converters, type discriminators, auditing, or field-level encryption run only on the Spring Data path, never automatically inside raw SDK calls.
 
-Bài thuộc chương **Mở rộng bằng SDK** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase với document mapping, Repository, `CouchbaseTemplate` và SQL++; thiết kế bucket/scope/collection, index, TTL, CAS, transaction và API reactive để bảo đảm hiệu năng, tính nhất quán và khả năng vận hành.
+This lesson belongs to the **Extending with the SDK** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer with document mapping, Repository, `CouchbaseTemplate`, and SQL++; and designing buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability.
 
-> **Nguyên tắc nền tảng:** Kết hợp API ở tầng persistence phải giữ **một hợp đồng document duy nhất**: *keyspace + document key + schema/encoding + TTL policy + CAS policy + security + lifecycle*. SDK direct cho phép thao tác thấp tầng, **không tự thừa hưởng toàn bộ metadata, converter, annotation và callback của Spring Data**.
+> **Foundational Principle:** Combining APIs in the persistence layer must preserve **a single document contract**: *keyspace + document key + schema/encoding + TTL policy + CAS policy + security + lifecycle*. Direct SDK calls give low-level control, **not automatic inheritance of Spring Data's metadata, converters, annotations, and callbacks**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả ranh giới giữa `CouchbaseRepository`, `CouchbaseTemplate`, Java SDK KV, SQL++ và reactive APIs.
-2. Phân biệt **encoding/serialization/transcoding** với **encryption**; hiểu Couchbase **JSON common flags**.
-3. Kiểm tra sự tương thích giữa SDK `JsonSerializer`/`Transcoder` và Spring Data `CouchbaseConverter`, `@Field`, type key, custom conversions, auditing.
-4. Giải thích vị trí lưu **document key, CAS và expiry**: metadata KV chứ không phải các JSON properties được SDK tự điền.
-5. Dùng `GetResult.cas()` và `replaceOptions().cas(...)` để không bỏ optimistic locking khi qua SDK.
-6. Dùng `getOptions().withExpiry(true)` và `replaceOptions().preserveExpiry(true)` để kiểm soát TTL có chủ đích.
-7. Hiểu `@Expiry`/`@Document(expiry=...)`, bucket/collection `maxExpiry` và cách SDK direct có thể đi vòng qua quy tắc Spring.
-8. Tránh ghi đè từ partial SQL++ projection hoặc raw SDK upsert thiếu field metadata/JSON.
-9. Phân tích lỗi trong SQL++ DML, sub-document updates, Search/Analytics read paths và transaction context.
-10. Thiết kế schema contract, compatibility adapter, migration và integration tests **hai chiều Spring ↔ SDK**.
-11. Xác định ranh giới mã hóa bảo mật, key rotation và các trường không nên đưa vào Search index/log.
-12. Xây checklist code review và observability cho mixed-API persistence.
+1. Describe the boundaries between `CouchbaseRepository`, `CouchbaseTemplate`, Java SDK KV, SQL++, and reactive APIs.
+2. Distinguish **encoding/serialization/transcoding** from **encryption**; understand Couchbase **JSON common flags**.
+3. Verify compatibility between SDK `JsonSerializer`/`Transcoder` and Spring Data `CouchbaseConverter`, `@Field`, type keys, custom conversions, and auditing.
+4. Explain where **document key, CAS, and expiry** live: KV metadata rather than JSON properties auto-populated by the SDK.
+5. Use `GetResult.cas()` and `replaceOptions().cas(...)` so optimistic locking is preserved when using the SDK.
+6. Use `getOptions().withExpiry(true)` and `replaceOptions().preserveExpiry(true)` to control TTL intentionally.
+7. Understand `@Expiry`/`@Document(expiry=...)`, bucket/collection `maxExpiry`, and how direct SDK calls can bypass Spring rules.
+8. Avoid overwrites from partial SQL++ projections or raw SDK upserts missing metadata/JSON fields.
+9. Analyze pitfalls in SQL++ DML, sub-document updates, Search/Analytics read paths, and transaction contexts.
+10. Design a schema contract, compatibility adapter, migration, and **bidirectional Spring ↔ SDK** integration tests.
+11. Define security encryption boundaries, key rotation, and fields that must stay out of Search indexes and logs.
+12. Build a code review and observability checklist for mixed-API persistence.
 
-## 2. Một document, nhiều đường đi
+## 2. One Document, Multiple Paths
 
 ~~~text
 Application service
@@ -41,7 +41,7 @@ Application service
     |       |
     +-- CouchbaseTemplate operations
     |       |
-    |   Spring mapping/converters tùy operation
+    |   Spring mapping/converters per operation
     |       |
     +-- SDK Collection.get / replace / mutateIn
     |       |
@@ -62,13 +62,13 @@ Application service
             +-- document key / CAS / expiry metadata
 ~~~
 
-Sơ đồ nhấn mạnh **đường xử lý khác nhau**, không phải mỗi API kết nối tới một bản dữ liệu riêng. Thực tế SQL++ đi qua Query Service và index, có thể có độ trễ cập nhật GSI; KV GET theo key đọc active document. Reactive là mô hình client không chặn thread, **không tự thay đổi tính nhất quán** của mutation.
+The diagram highlights **different execution paths**, not separate copies of data per API. In practice, SQL++ goes through the Query Service and indexes and can lag behind GSI updates; KV GET by key reads the active document. Reactive is a non-blocking client execution model—it **does not change mutation consistency**.
 
-Các quy tắc định dạng và vòng đời phải được ghi thành hợp đồng để mỗi đường đi thực hiện tương đương ở những điểm bắt buộc.
+Formatting and lifecycle rules must be documented as an explicit contract so every path behaves equivalently where required.
 
-## 3. Bài toán xuyên suốt: session có TTL và CAS
+## 3. Running Problem: Session with TTL and CAS
 
-Giả sử hệ thống lưu phiên đăng nhập trong:
+Suppose the system stores login sessions in:
 
 ~~~text
 Bucket:       shop
@@ -77,9 +77,9 @@ Collection:   sessions
 Document ID:  session::tenant-01::s-123
 ~~~
 
-Đây là dữ liệu nhạy cảm: một session phải hết hạn theo chính sách, chỉ thuộc một tenant, và thay đổi đồng thời không được ghi đè tùy tiện.
+This is sensitive data: a session must expire per policy, belong strictly to one tenant, and never allow concurrent edits to overwrite each other blindly.
 
-Entity Spring Data minh họa:
+Illustrative Spring Data entity:
 
 ~~~java
 import java.time.Instant;
@@ -114,11 +114,11 @@ public class SessionEntity {
 
     private boolean revoked;
 
-    // Constructor, getters/setters phù hợp Spring Data.
+    // Constructor and getters/setters matching Spring Data.
 }
 ~~~
 
-Ví dụ field JSON (chỉ để minh họa shape; biểu diễn `Instant` thực tế phụ thuộc converter/serializer đang dùng):
+Example JSON fields (shape illustration only; actual `Instant` representation depends on your active converter/serializer):
 
 ~~~json
 {
@@ -130,41 +130,41 @@ Ví dụ field JSON (chỉ để minh họa shape; biểu diễn `Instant` thự
 }
 ~~~
 
-Chú ý:
+Notes:
 
-- `@Id` xác định key lưu trong KV; trường `id` không cần nằm trong body.
-- `@Version` dùng CAS do server quản lý; không phải một field JSON `version` với số tăng độc lập.
-- `@Field("user_id")` đổi tên field lưu; code SDK raw phải dùng tên JSON thực.
-- Spring Data mặc định có thể lưu type discriminator `_class`; tên/giá trị phải đối chiếu cấu hình converter.
-- `@Expiry` cấu hình expiry ở đường Spring Data; không tự áp cho raw SDK mutations.
-- CAS và thời điểm hết hạn là **metadata ngoài JSON body**.
-- Class Java và package nêu trong `_class` là ví dụ, không phải giá trị mặc định của mọi dự án.
+- `@Id` sets the KV storage key; an `id` field need not appear inside the JSON body.
+- `@Version` uses server-managed CAS, not an independently incremented `version` JSON field.
+- `@Field("user_id")` renames the stored field; raw SDK code must use the actual JSON name.
+- Spring Data by default may store a type discriminator `_class`; check exact key/value against converter configuration.
+- `@Expiry` configures expiry on the Spring Data path; it does not apply automatically to raw SDK mutations.
+- CAS and expiration time live in **metadata outside the JSON body**.
+- The Java class and package shown in `_class` are illustrative only, not universal defaults.
 
-## 4. Ma trận rủi ro khi trộn API
+## 4. Risk Matrix When Mixing APIs
 
-| Thuộc tính | Spring Repository/Template | SDK KV direct | Rủi ro khi trộn |
+| Property | Spring Repository/Template | Direct SDK KV | Risk When Mixed |
 | --- | --- | --- | --- |
-| Field mapping | `@Field`, custom conversions | JSON key/serializer đã cấu hình | Ghi sai tên/kiểu field |
-| Type metadata | Converter/type key | Không tự thêm discriminator | Repository query/mapping lỗi |
-| Auditing | Callback/auditor theo config | Không tự chạy Spring callback | Mất created/modified audit |
-| TTL | `@Expiry`/`@Document` và operation policy | `expiry`/`preserveExpiry`/default behavior | Document sống lâu hơn hoặc hết hạn sớm |
-| CAS | `@Version` qua converter | `GetResult.cas()` và KV options | Lost update nếu raw upsert |
-| Document ID | `@Id`/ID generation | Key truyền tường minh | Đọc/ghi nhầm keyspace/key |
-| Binary/JSON | Spring entity mapping | `Transcoder` + common flags | SQL++/Search không thấy JSON |
-| Encryption | Có thể tích hợp custom converter/crypto | Phải cấu hình riêng | Ghi plaintext hoặc không giải mã được |
-| Security | Service validation + data-access | Cũng cần service validation | Lộ tenant/cross-keyspace |
-| Reactive | Spring reactive repository/template | `ReactiveCollection` | Khác mapping dù cùng nonblocking |
+| Field mapping | `@Field`, custom conversions | Configured JSON keys/serializer | Writing wrong field names or types |
+| Type metadata | Converter / type key | Does not auto-add discriminator | Repository queries or mapping break |
+| Auditing | Configured callbacks/auditors | Does not auto-run Spring callbacks | Missing created/modified audit fields |
+| TTL | `@Expiry`/`@Document` and operation policies | `expiry`/`preserveExpiry`/default behavior | Document lives too long or expires prematurely |
+| CAS | `@Version` via converter | `GetResult.cas()` and KV options | Lost updates if raw upsert is used |
+| Document ID | `@Id` / ID generation | Explicitly passed key | Reading/writing wrong key or keyspace |
+| Binary/JSON | Spring entity mapping | `Transcoder` + common flags | SQL++/Search fail to see JSON |
+| Encryption | Can integrate custom converters/crypto | Must be configured separately | Writing plaintext or failing to decrypt |
+| Security | Service validation + data access | Also needs service validation | Tenant/cross-keyspace leaks |
+| Reactive | Spring reactive repository/template | `ReactiveCollection` | Differing mappings despite both being non-blocking |
 
-Đừng chọn một API chỉ dựa trên khả năng thực hiện `get`/`save`. Tính tương thích đòi **đọc-ghi hai chiều** và giữ nguyên các invariant khi bất kỳ đường nào thực hiện mutation.
+Never pick an API solely because it can execute `get`/`save`. Compatibility requires **bidirectional read-write interoperability** while preserving invariants regardless of which path mutates data.
 
-## 5. “Mã hóa” có hai nghĩa cần phân biệt
+## 5. Two Meanings of "Encoding/Encryption" to Keep Distinct
 
-Trong bài này:
+In this lesson:
 
-1. **Encoding/serialization/transcoding**: biến Java object thành JSON/bytes và ngược lại, gồm UTF-8, field naming, Jackson, SDK common flags.
-2. **Encryption (mã hóa bảo mật)**: biến dữ liệu thành ciphertext bằng thuật toán/mật khóa để bảo mật, gồm mã hóa field phía client, TLS hoặc encryption at rest.
+1. **Encoding/serialization/transcoding**: converting Java objects to JSON/bytes and back, covering UTF-8, field naming, Jackson, and SDK common flags.
+2. **Encryption (cryptographic security)**: transforming data into ciphertext using cryptographic algorithms and keys for confidentiality, including client-side field encryption, TLS, and encryption at rest.
 
-Các thao tác hoàn toàn khác nhau:
+These operations are completely different:
 
 ~~~text
 Java entity
@@ -186,28 +186,28 @@ bytes + common flags
 Couchbase stored document
 ~~~
 
-**JSON encoding không phải encryption**; một field được encode Base64 vẫn không bảo mật. Ngược lại, TLS/encryption-at-rest không làm các JSON field tự khớp `@Field`/converter của Spring.
+**JSON encoding is not encryption**; a Base64-encoded field is still unprotected. Conversely, TLS and encryption at rest do not make JSON fields automatically align with Spring's `@Field`/converters.
 
-Mỗi quy tắc phải có owner và test riêng.
+Each rule needs its own owner and tests.
 
-## 6. JSON common flags: vì sao bytes không đủ?
+## 6. JSON Common Flags: Why Bytes Alone Are Not Enough
 
-Couchbase lưu document body cùng các metadata như CAS, expiry và **common flags**. Với Java SDK:
+Couchbase stores document bodies alongside metadata such as CAS, expiry, and **common flags**. In the Java SDK:
 
-- `JsonTranscoder` mặc định dùng `DefaultJsonSerializer` để chuyển Java object thành JSON bytes và đánh dấu **JSON common flag**.
-- `RawJsonTranscoder` nhận raw JSON `String`/`byte[]` và pass-through, **vẫn đánh dấu JSON**.
-- `RawStringTranscoder` lưu chuỗi dạng non-JSON string.
-- `RawBinaryTranscoder` lưu raw bytes dạng binary.
-- Tùy flags, truy vấn SQL++/index có thể không xử lý document như JSON object.
+- `JsonTranscoder` defaults to `DefaultJsonSerializer`, serializing Java objects into JSON bytes and tagging the **JSON common flag**.
+- `RawJsonTranscoder` passes raw JSON `String`/`byte[]` through while **still tagging JSON**.
+- `RawStringTranscoder` stores strings as non-JSON strings.
+- `RawBinaryTranscoder` stores raw bytes as binary.
+- Depending on flags, SQL++/indexes may not treat a document as a JSON object.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ~~~java
-// Đây là một JSON-looking String ở cấp ứng dụng.
+// This is a JSON-looking String at the application level.
 String jsonText = "{\"tenantId\":\"tenant-01\"}";
 
-// Không chọn RawStringTranscoder khi chủ đích lưu JSON document
-// cần SQL++ query vào trường tenantId.
+// Never choose RawStringTranscoder when intending to store a JSON document
+// that SQL++ needs to query on the tenantId field.
 collection.upsert(
         id,
         jsonText,
@@ -215,13 +215,13 @@ collection.upsert(
                 RawStringTranscoder.INSTANCE));
 ~~~
 
-Raw string là **non-JSON data** về mặt flags, dù bytes có dấu ngoặc nhọn. Một JSON body với wrong flags làm các read/query/mapping không còn tương thích theo kỳ vọng.
+A raw string is **non-JSON data** in terms of flags, even if the bytes contain curly braces. A JSON body tagged with wrong flags breaks reads, queries, and mappings.
 
-Quy tắc: xác định **document type hợp lệ** (JSON object, JSON array, scalar hoặc binary) và dùng cùng convention cho mọi API.
+Rule: define **valid document types** (JSON object, JSON array, scalar, or binary) and enforce the same convention across every API.
 
-## 7. Dùng `JsonTranscoder` và `RawJsonTranscoder` đúng mục đích
+## 7. Using `JsonTranscoder` and `RawJsonTranscoder` Properly
 
-SDK mặc định phù hợp khi truyền `JsonObject` hoặc POJO:
+Default SDK behavior fits when passing `JsonObject` or POJOs:
 
 ~~~java
 JsonObject body = JsonObject.create()
@@ -232,7 +232,7 @@ JsonObject body = JsonObject.create()
 collection.upsert(id, body);
 ~~~
 
-Nếu đã có JSON text hợp lệ từ một serializer riêng:
+When you already have valid JSON text from a dedicated serializer:
 
 ~~~java
 import com.couchbase.client.java.codec.RawJsonTranscoder;
@@ -253,25 +253,25 @@ collection.upsert(
                 .transcoder(RawJsonTranscoder.INSTANCE));
 ~~~
 
-Với `RawJsonTranscoder`, SDK **không tự parse/validate đầy đủ JSON theo domain**; người gọi chịu trách nhiệm chắc chắn content là JSON hợp lệ và đúng schema. Nếu dùng default `JsonTranscoder` với một Java `String`, serializer có thể lưu nó thành **JSON string scalar** thay vì JSON object mong muốn.
+With `RawJsonTranscoder`, the SDK **does not parse or validate JSON against domain schemas**; the caller is responsible for valid JSON and schema conformance. If you pass a Java `String` to the default `JsonTranscoder`, the serializer may store it as a **JSON string scalar** instead of the intended JSON object.
 
-**Không lấy một payload từ nguồn không tin cậy rồi pass-through chỉ vì tên lớp có chữ “Json”.** Phải validate schema, độ dài và security trước khi ghi.
+**Never take an untrusted payload and pass it straight through merely because the class name contains "Json."** Validate schema, length, and security before writing.
 
-## 8. Custom Jackson ở SDK không thay converter của Spring Data
+## 8. Custom Jackson in the SDK Does Not Replace Spring Data Converters
 
-Couchbase SDK cho phép thay `JsonSerializer`, ví dụ để hỗ trợ Java Time hoặc naming strategy. Nhưng trong Spring Data Couchbase có **lớp mapping entity riêng**:
+The Couchbase SDK allows replacing `JsonSerializer`, for example to support Java Time or naming strategies. Yet Spring Data Couchbase maintains its **own entity mapping layer**:
 
-| Chi tiết | Owner chính |
+| Concern | Primary Owner |
 | --- | --- |
-| Java POJO ↔ JSON bytes từ raw SDK | SDK `JsonSerializer` |
-| Lựa chọn JSON/string/binary flags | SDK `Transcoder` |
+| Java POJO ↔ JSON bytes via raw SDK | SDK `JsonSerializer` |
+| JSON/string/binary flag selection | SDK `Transcoder` |
 | `@Field`, type hints, `@Version` | Spring Data `CouchbaseConverter` |
-| `@CreatedDate`/`@LastModifiedDate` | Spring auditing/callback được bật |
-| Token hóa ID/tenant prefix | Ứng dụng/key generator |
-| Kiểm tra bất biến domain | Application/domain service |
-| Cryptographic field conversion | Đường crypto được dự án định nghĩa |
+| `@CreatedDate`/`@LastModifiedDate` | Enabled Spring auditing/callbacks |
+| ID tokenization / tenant prefixes | Application / key generator |
+| Domain invariant checks | Application / domain service |
+| Cryptographic field conversion | Project-defined crypto pipeline |
 
-Nếu Spring entity có `@Field("user_id")` mà raw SDK serialize một POJO với property `userId`, payload có thể thành:
+If a Spring entity uses `@Field("user_id")` while raw SDK serializes a POJO with property `userId`, the stored payload becomes:
 
 ~~~json
 {
@@ -281,7 +281,7 @@ Nếu Spring entity có `@Field("user_id")` mà raw SDK serialize một POJO v�
 }
 ~~~
 
-Trong khi Repository mong đợi:
+Whereas Repository expects:
 
 ~~~json
 {
@@ -291,13 +291,13 @@ Trong khi Repository mong đợi:
 }
 ~~~
 
-Hai JSON đều hợp lệ, nhưng **không tương đương**. SQL++ predicate theo `user_id` có thể bỏ sót document viết qua raw SDK.
+Both JSON objects are valid, yet **not equivalent**. SQL++ predicates on `user_id` will miss documents written via raw SDK.
 
-## 9. Type discriminator `_class` và schema version
+## 9. Type Discriminator `_class` and Schema Version
 
-Spring Data Couchbase mặc định có thể dùng field `_class` làm type key. Tên này có thể được cấu hình khác; không nên hardcode vào mọi microservice khi chưa kiểm tra cấu hình mapping.
+Spring Data Couchbase may default to using `_class` as a type key. That field name can be customized; never hard-code it across microservices without checking mapping configuration.
 
-Ví dụ một document từ Repository:
+Document written by Repository:
 
 ~~~json
 {
@@ -308,7 +308,7 @@ Ví dụ một document từ Repository:
 }
 ~~~
 
-Một raw SDK insert chỉ ghi:
+A raw SDK insert writing only:
 
 ~~~json
 {
@@ -318,20 +318,20 @@ Một raw SDK insert chỉ ghi:
 }
 ~~~
 
-Có thể gây vấn đề nếu Spring Repository generated query dựa vào discriminator hoặc converter cần type hint để tái tạo subtype. Không kết luận raw JSON luôn bị từ chối khi thiếu `_class`: kết quả phụ thuộc repository/query mapping, polymorphism và version.
+can break Spring Repository generated queries that rely on the discriminator, or prevent converters from instantiating polymorphic subtypes. Do not assume raw JSON is always rejected without `_class`: behavior depends on repository/query mapping, polymorphism, and version.
 
-### Contract nên tách hai khái niệm
+### Contracts Should Separate Two Concepts
 
-- **Spring type hint** (ví dụ `_class`): phục vụ mapping/converter.
-- **Domain schemaVersion** (ví dụ `schemaVersion: 2`): phục vụ migration/compatibility quy tắc nghiệp vụ.
+- **Spring type hint** (e.g., `_class`): serves converter/object mapping.
+- **Domain `schemaVersion`** (e.g., `schemaVersion: 2`): serves business schema migrations and compatibility.
 
-Hai field không thay thế nhau. Khi package/class Java đổi tên, type hint có thể cần migration. Khi schema đổi field, `schemaVersion` giúp xử lý V1/V2 mà không phụ thuộc FQN của lớp.
+The two fields do not replace each other. Renaming a Java package or class can require migrating type hints. Evolving document fields uses `schemaVersion` for V1/V2 handling without coupling to class FQNs.
 
-Không tự thêm một giá trị `_class` giả nếu converter của dự án không dùng giá trị đó.
+Never invent a fake `_class` string if your project's converter does not use that value.
 
-## 10. Auditing và callback không tự chạy qua raw SDK
+## 10. Auditing and Callbacks Do Not Auto-Run on Raw SDK Calls
 
-Nếu entity có:
+If an entity defines:
 
 ~~~java
 @CreatedDate
@@ -341,25 +341,25 @@ private Instant createdAt;
 private Instant updatedAt;
 ~~~
 
-và Spring auditing đã bật, thao tác qua Repository/Template có thể kích hoạt các callback tương ứng theo cấu hình. Raw SDK:
+and Spring auditing is enabled, Repository/Template operations trigger the configured callbacks. Raw SDK:
 
 ~~~java
 collection.upsert(id, rawJson);
 ~~~
 
-**Không tự chạy** Spring auditing hoặc validation listener. Rủi ro:
+**does not run** Spring auditing or validation listeners. Risks include:
 
-- `createdAt` mất khi full replace body thiếu field.
-- `updatedAt` không đổi khi `mutateIn` sửa một field.
-- `createdBy`/`lastModifiedBy` không được điền.
-- `schemaVersion` không được nâng cấp khi migration rule nằm ở callback.
-- Business event/audit trail chỉ chạy qua service path cũ.
+- `createdAt` disappears during a full-body replace missing that field.
+- `updatedAt` stays stale when `mutateIn` updates a single field.
+- `createdBy`/`lastModifiedBy` remain unpopulated.
+- `schemaVersion` is never upgraded when migration logic lives in a callback.
+- Business audit trails execute only on the legacy service path.
 
-Giải pháp: xác định **owner của auditing**. Nếu cả Spring và raw SDK cùng ghi, có thể buộc mọi mutation đi qua application service/audit port dùng chung hoặc dùng riêng domain event/CDC pipeline có consistency rõ. Không chỉ thêm dòng `put("updatedAt", now)` ở vài callsites rồi coi tất cả đường viết đã đồng nhất.
+Solution: assign a clear **auditing owner**. If both Spring and raw SDK mutate the same documents, route mutations through a shared application service/audit port or a dedicated domain-event/CDC pipeline with explicit consistency—never sprinkle `put("updatedAt", now)` at a few callsites and assume all write paths are aligned.
 
-## 11. Document key và keyspace cũng thuộc contract
+## 11. Document Keys and Keyspaces Are Also Part of the Contract
 
-Một key như `session::tenant-01::s-123` có ý nghĩa **trong một collection cụ thể**.
+A key like `session::tenant-01::s-123` has meaning **within a specific collection**.
 
 ~~~text
 shop.auth.sessions:
@@ -369,53 +369,53 @@ shop.archive.sessions:
     session::tenant-01::s-123
 ~~~
 
-Hai document khác nhau dù key string giống hệt.
+These are two distinct documents despite identical key strings.
 
-Cần thống nhất:
+Align across all paths:
 
-1. Bucket/scope/collection giữa entity annotations, Template và SDK collection handle.
-2. Quy tắc tạo key (tenant prefix, immutable identifier).
-3. Field `tenantId` trong body có đồng bộ với key prefix không?
-4. Type hints/schema version tương ứng collection.
-5. RBAC và business authorization cho mỗi keyspace.
-6. TTL/maxExpiry ở bucket/collection được triển khai như thế nào.
-7. Index Query/Search có map đúng collection này không?
+1. Bucket/scope/collection across entity annotations, Template, and SDK collection handles.
+2. Key-generation rules (tenant prefix, immutable identifier).
+3. Whether `tenantId` in the JSON body must match the key prefix.
+4. Type hints and schema versions for that collection.
+5. RBAC and business authorization per keyspace.
+6. How bucket/collection TTL/`maxExpiry` are configured.
+7. Whether Query/Search indexes target the exact same collection.
 
-Đừng để client tự chọn bucket/scope/collection từ query param chưa allowlist. Nếu cần multitenancy theo scope/collection, định tuyến dựa vào trusted tenant context.
+Never let clients supply un-allowlisted bucket/scope/collection query parameters. If multi-tenancy isolates by scope/collection, route from the trusted tenant context.
 
-## 12. TTL nằm ngoài body JSON
+## 12. TTL Lives Outside the JSON Body
 
-**TTL / document expiry** là metadata của KV item, không phải field body `expiresAt` do SDK tự đọc/ghi.
+**TTL / document expiry** is KV item metadata, not a JSON field named `expiresAt` automatically enforced by the SDK.
 
 ~~~text
 Document key: session::tenant-01::s-123
 JSON body:    { "user_id": "...", "revoked": false }
 Metadata:     CAS = opaque 64-bit token
-              expiry = thời điểm hết hạn/không hết hạn
+              expiry = expiration time / no expiration
               common flags = JSON
 ~~~
 
-Các điều cần phân biệt:
+Keep these distinct:
 
-- `@Expiry`/`@Document(expiry=...)` cấu hình policy trên Spring entity khi dùng operations phù hợp.
-- `InsertOptions.expiry(...)`, `UpsertOptions.expiry(...)` định nghĩa expiry cho SDK write.
-- `replaceOptions().preserveExpiry(true)` giữ expiry hiện có khi đổi body.
-- Bucket/collection có `maxExpiry`/quy tắc giới hạn expiry do Server áp dụng.
-- `touch`/`getAndTouch` chủ động thay expiry.
-- Xóa/hết hạn document có thể làm GSI/Search/Analytics phản ánh thay đổi sau một độ trễ index/ingestion.
+- `@Expiry`/`@Document(expiry=...)` configures policy on Spring entities for supporting operations.
+- `InsertOptions.expiry(...)` and `UpsertOptions.expiry(...)` set expiry on SDK writes.
+- `replaceOptions().preserveExpiry(true)` preserves existing expiry when updating the body.
+- Buckets/collections enforce Server-level `maxExpiry`/expiration rules.
+- `touch`/`getAndTouch` explicitly modify expiry.
+- Document deletion/expiration may appear in GSI/Search/Analytics after index/ingestion lag.
 
-**Có field `expiresAt` trong JSON không khiến Server tự hết hạn**. Muốn bảo đảm TTL phải kiểm tra metadata/Server policy, không chỉ so JSON.
+**Having an `expiresAt` JSON field does not make Couchbase Server expire the document.** Verify TTL via KV metadata and Server policies, not just JSON fields.
 
-## 13. Spring `@Expiry` không tự truyền qua raw SDK
+## 13. Spring `@Expiry` Does Not Propagate to Raw SDK Calls
 
-Trong mô hình minh họa:
+In our illustrative model:
 
 ~~~java
 @Expiry(expiry = 30, expiryUnit = TimeUnit.MINUTES)
 public class SessionEntity { /* ... */ }
 ~~~
 
-Repository write có thể áp quy tắc expiry theo mapping/config. Nhưng:
+Repository writes apply expiry per mapping/config. However:
 
 ~~~java
 JsonObject body = JsonObject.create()
@@ -426,9 +426,9 @@ JsonObject body = JsonObject.create()
 collection.insert(id, body);
 ~~~
 
-là raw SDK call; **không tự đọc `@Expiry`**.
+is a raw SDK call; **it does not inspect `@Expiry`**.
 
-Nếu nghiệp vụ quy định tạo session mới sống 30 phút, SDK adapter cần explicit policy:
+If business rules dictate new sessions live 30 minutes, the SDK adapter must set the policy explicitly:
 
 ~~~java
 import java.time.Duration;
@@ -440,23 +440,23 @@ collection.insert(
         insertOptions().expiry(Duration.ofMinutes(30)));
 ~~~
 
-Điều này áp thời hạn từ **lúc mutation** theo semantics SDK/Server (và maxExpiry), không nói gì về việc session có được phép *gia hạn* mỗi lần thay đổi hay phải hết hạn tuyệt đối.
+This applies expiration relative to **mutation time** under SDK/Server semantics (and `maxExpiry`), without deciding whether future edits should *extend* the session or enforce an absolute cutoff.
 
-Chính sách TTL nên đặt ở **application configuration/domain port** dùng chung, không sao chép magic number 1800 ở nhiều chỗ.
+Keep TTL policies in shared **application configuration / domain ports** rather than scattering magic numbers like `1800` everywhere.
 
-## 14. Bẫy lớn: `replace`/`upsert` có thể xóa expiry cũ
+## 14. Major Pitfall: `replace`/`upsert` Can Wipe Out Existing Expiry
 
-Một session đang có TTL còn 10 phút:
+A session currently has 10 minutes of TTL remaining:
 
 ~~~text
-T0: session được tạo, TTL 30 phút
-T1: sau 20 phút, còn khoảng 10 phút
-T2: job raw SDK replace session body
-T3: nếu không giữ expiry, quy tắc mutation có thể reset expiry
-    (thường thành "không expire" nếu không có maxExpiry ghi đè)
+T0: session is created, 30-minute TTL
+T1: after 20 minutes, roughly 10 minutes remain
+T2: raw SDK job replaces session body
+T3: without preserving expiry, mutation semantics can reset expiry
+    (often to "no expiration" unless overridden by maxExpiry)
 ~~~
 
-Couchbase Java SDK docs hướng dẫn dùng **`preserveExpiry(true)`** khi update document cần giữ thời điểm hết hạn:
+Couchbase Java SDK docs instruct using **`preserveExpiry(true)`** when updating a document that must keep its original expiration:
 
 ~~~java
 import static com.couchbase.client.java.kv.ReplaceOptions.replaceOptions;
@@ -473,37 +473,37 @@ sessions.replace(
                 .preserveExpiry(true));
 ~~~
 
-Hai bảo đảm riêng:
+Two separate guarantees:
 
-- `cas(...)`: chỉ mutate nếu document vẫn có CAS đã đọc.
-- `preserveExpiry(true)`: giữ expiry cũ thay vì vô tình reset khi replace, trong phạm vi semantics SDK/Server.
+- `cas(...)`: mutates only if the document still holds the read CAS.
+- `preserveExpiry(true)`: retains the existing expiry instead of accidentally resetting it on replace, per SDK/Server semantics.
 
-Một không tự suy ra cái kia. **CAS không tự giữ TTL; preserveExpiry không tự chống lost update**.
+One does not imply the other. **CAS does not preserve TTL; `preserveExpiry` does not prevent lost updates.**
 
-### Không đặt đồng thời expiry mới và preserveExpiry tùy tiện
+### Never Mix New `expiry` and `preserveExpiry` Arbitrarily
 
-Hai mục tiêu khác nhau: *giữ expiry hiện có* hoặc *đặt thời hạn mới*. Một số option API không cho dùng cùng lúc hoặc có precedence riêng; chọn một chính sách nhất quán và kiểm thử.
+These express opposing intents: *keep existing expiry* vs. *set a new expiration*. Certain option APIs disallow combining them or enforce specific precedence; pick one explicit policy and test it.
 
-## 15. “Sliding TTL” khác “Absolute expiry”
+## 15. "Sliding TTL" Differs from "Absolute Expiry"
 
-Hai chính sách cho session:
+Two session policies:
 
-| Chính sách | Ví dụ | Ý nghĩa |
+| Policy | Example | Meaning |
 | --- | --- | --- |
-| Absolute expiry | Session phải hết hạn lúc 11:00 dù có activity | Update body **phải giữ expiry** |
-| Sliding TTL | Mỗi lần hoạt động hợp lệ gia hạn thêm 30 phút | Có thao tác gia hạn expiry chủ đích |
-| Fixed retention | Audit record sống 90 ngày từ ngày tạo | Mọi update phải giữ mốc đã chốt |
-| Cache TTL | Cache có thể refresh expiry khi recompute | Chọn expiry theo cache policy |
+| Absolute expiry | Session must expire at 11:00 regardless of activity | Body updates **must preserve expiry** |
+| Sliding TTL | Each valid activity extends lifetime by 30 minutes | Explicit expiry-extension operations |
+| Fixed retention | Audit record lives 90 days from creation | Every update must keep the original cutoff |
+| Cache TTL | Cache may refresh expiry on recomputation | Expiry chosen per cache policy |
 
-Không chuyển ngầm từ absolute sang sliding chỉ vì gọi `upsert(..., expiry(Duration.ofMinutes(30)))` mỗi lần save.
+Never silently convert absolute expiry into sliding TTL by calling `upsert(..., expiry(Duration.ofMinutes(30)))` on every save.
 
-Nếu business cần sliding TTL, có thể dùng KV `touch` hoặc `getAndTouch`/mutation expiry options theo cách được phép; nhưng phải biết hoạt động nào được phép gia hạn session. Một request đọc session không nhất thiết phải gia hạn.
+When business logic needs sliding TTL, use KV `touch` or `getAndTouch`/mutation expiry options deliberately—and specify which actions are allowed to extend a session. Reading a session should not blindly extend it.
 
-Khi có yêu cầu bảo mật “logout/revoke ngay”, **không phụ thuộc chỉ vào TTL**; cần thao tác/kiểm tra revoke phù hợp và consistency của đường đọc.
+When security requires "immediate logout/revocation," **never rely solely on TTL**; perform an explicit revoke mutation and enforce consistent reads.
 
-## 16. Đọc và kiểm tra expiry đúng cách
+## 16. Reading and Verifying Expiry Properly
 
-SDK không trả expiry mặc định trên mọi `get`. Khi cần kiểm tra:
+The SDK does not return expiry by default on every `get`. When verification is needed:
 
 ~~~java
 import java.time.Instant;
@@ -523,49 +523,49 @@ System.out.println("CAS=" +
 System.out.println("Expiry=" + expiry);
 ~~~
 
-Cần kiểm tra theo môi trường:
+Environment checks:
 
-- `Optional.empty()` diễn đạt expiry không hiện diện/không thiết lập theo response SDK, **không tự gán timestamp giả**.
-- TTL được lưu theo độ phân giải/phương pháp Server; đừng assert expiry timestamp chính xác từng nanosecond.
-- Có thể bị maxExpiry cấp bucket/collection điều chỉnh.
-- Nếu document đã hết hạn giữa hai lần kiểm tra, `DocumentNotFoundException` hợp lý.
-- Nếu cần đặt expiration tuyệt đối, cân nhắc overload `expiry(Instant)` và phiên bản Server/SDK.
-- Đừng dùng Java `System.currentTimeMillis()` làm nguồn duy nhất kết luận Server đã hết hạn khi đồng hồ client/server khác nhau; test với tolerance.
+- `Optional.empty()` indicates expiry was absent/unset in the SDK response—**never fabricate a dummy timestamp**.
+- TTL uses Server-side resolution and storage mechanics; never assert expiry timestamps to the exact nanosecond.
+- Values may be capped by bucket/collection `maxExpiry`.
+- If the document expires between checks, expect `DocumentNotFoundException`.
+- To set an absolute expiration instant, inspect the `expiry(Instant)` overload and Server/SDK compatibility.
+- Never use Java's `System.currentTimeMillis()` alone to declare Server expiration when client/server clocks can skew; test with tolerance.
 
-## 17. Bucket/collection `maxExpiry` là một phần chính sách
+## 17. Bucket/Collection `maxExpiry` Is Part of the Policy
 
-Ngay cả khi SDK gọi:
+Even when SDK code specifies:
 
 ~~~java
 insertOptions().expiry(Duration.ofHours(4));
 ~~~
 
-kết quả expiry còn chịu **quy tắc maxExpiry ở bucket/collection**. Các phiên bản Server mới có cơ chế kế thừa từ bucket xuống collection và tùy chọn collection không expiry; chi tiết có thể khác theo version.
+the effective expiry is governed by **bucket/collection `maxExpiry` rules**. Newer Server versions support bucket-to-collection inheritance and no-expiry collection overrides; exact behavior varies by version.
 
-Đặt câu hỏi:
+Ask:
 
-1. Bucket có cấu hình `maxExpiry` bao nhiêu?
-2. Collection override hay kế thừa?
-3. Document có truyền explicit expiry không?
-4. Mutation có `preserveExpiry` không?
-5. TTL của Repository/Template có tính lại khi save không?
-6. Có `touch`/`getAndTouch` ở một service khác không?
-7. Có workflow backup/restore/replay làm thay thời hạn không?
+1. What is the bucket's `maxExpiry`?
+2. Does the collection override or inherit it?
+3. Does the write specify an explicit expiry?
+4. Does the mutation enable `preserveExpiry`?
+5. Do Repository/Template saves recalculate TTL?
+6. Does another service call `touch`/`getAndTouch`?
+7. Do backup/restore/replay workflows alter lifetimes?
 
-Không tự khẳng định `expiry(Duration.ZERO)` tạo “never expire” khi bucket/collection đã có maxExpiry. Phải kiểm chứng policy thật.
+Never assume `expiry(Duration.ZERO)` means "never expire" when the bucket or collection enforces `maxExpiry`. Verify the actual policy.
 
-## 18. CAS: một token lạc quan theo document
+## 18. CAS: A Per-Document Optimistic Concurrency Token
 
-CAS (**Compare And Swap**) thay đổi khi document bị mutate (bao gồm một số thay đổi metadata). Trong Spring Data:
+CAS (**Compare And Swap**) changes whenever a document mutates (including certain metadata updates). In Spring Data:
 
 ~~~java
 @Version
 private Long version;
 ~~~
 
-được mapping theo CAS ở Repository/Template, không phải một counter integer mà app tự tăng trong JSON body.
+maps to CAS in Repository/Template—it is not a manually incremented JSON counter maintained by the application.
 
-Ở raw SDK:
+In raw SDK:
 
 ~~~java
 GetResult existing = sessions.get(id);
@@ -580,45 +580,45 @@ MutationResult mutation = sessions.replace(
         replaceOptions().cas(expectedCas));
 ~~~
 
-Nếu writer khác đã sửa document, replace có thể nhận `CasMismatchException`. **Không tự sửa bằng `upsert` không CAS** vì như vậy bypass optimistic locking.
+If another writer modified the document, `replace` throws `CasMismatchException`. **Never "fix" that by falling back to an unconditional `upsert`** without CAS, which bypasses optimistic locking.
 
-CAS không phải:
+CAS is not:
 
-- Timestamp có thể so sánh giữa các documents.
-- Số lần thay đổi tuyệt đối.
-- ID/version nghiệp vụ có thể đoán.
-- Token để làm snapshot query nhiều documents.
-- Bằng chứng TTL đã được giữ hoặc mã hóa đã đúng.
+- A comparable timestamp across documents.
+- An absolute modification counter.
+- A predictable business ID/version.
+- A token for multi-document query snapshots.
+- Proof that TTL was preserved or encryption succeeded.
 
-Hãy xem CAS như **opaque concurrency token**.
+Treat CAS strictly as an **opaque concurrency token**.
 
-## 19. CAS và `@Version` khi hai writer dùng API khác nhau
+## 19. CAS and `@Version` When Two Writers Use Different APIs
 
 Timeline:
 
 ~~~text
 T0  Repository.findById(id) -> entity.version = CAS-A
 T1  Raw SDK get(id)         -> cas() = CAS-A
-T2  SDK replace CAS-A       -> thành công, CAS-B
-T3  Repository.save(entity cũ với CAS-A)
+T2  SDK replace CAS-A       -> succeeds, CAS-B
+T3  Repository.save(old entity with CAS-A)
     -> optimistic-lock conflict
 ~~~
 
-Đây là hành vi **mong muốn**: Spring Data không được ghi đè trạng thái mới mà không đọc lại.
+This is the **intended** behavior: Spring Data refuses to overwrite newer state without re-reading.
 
-Tình huống sai:
+Wrong scenario:
 
 ~~~text
 T0  Repository.findById(id) -> CAS-A
-T1  Raw SDK upsert(id, body mới) không CAS -> thành công, CAS-B
-T2  Repository.save(entity với CAS-A)      -> conflict
+T1  Raw SDK upsert(id, new body) without CAS -> succeeds, CAS-B
+T2  Repository.save(entity with CAS-A)       -> conflict
 ~~~
 
-Spring phát hiện xung đột ở T2, nhưng raw SDK đã **ghi đè không điều kiện ở T1**, có thể đã làm mất sửa đổi trước đó. Vì vậy mọi **writer** có thể thay cùng document phải tuân thủ policy, không chỉ bên Repository.
+Spring detects a conflict at T2, yet raw SDK already performed an **unconditional overwrite at T1**, potentially wiping out prior edits. Every **writer** touching the same document must obey the policy, not just Repository callers.
 
-## 20. Phối hợp CAS và TTL trong một read–modify–write
+## 20. Combining CAS and TTL in a Read–Modify–Write
 
-Mẫu SDK khi cần thay một field, giữ body và giữ expiry:
+SDK pattern when updating one field while preserving body and expiry:
 
 ~~~java
 import com.couchbase.client.java.Collection;
@@ -652,21 +652,21 @@ public MutationResult revokeSession(
 }
 ~~~
 
-Đặc tính:
+Properties:
 
-1. Dùng **đúng collection**.
-2. Đọc full body và CAS cùng một GET.
-3. Check tenant dựa trên principal đã xác thực.
-4. Chỉ thay trường cần thay trong full JSON.
-5. Không làm mất các field không được mapper hiểu (nếu JsonObject giữ lại đầy đủ).
-6. Gửi CAS để chặn concurrent overwrite.
-7. Giữ expiry cũ thay vì tạo session không hết hạn.
+1. Targets **the exact collection**.
+2. Reads full body and CAS in one GET.
+3. Verifies tenant against the authenticated principal.
+4. Modifies only the intended field inside the full JSON.
+5. Preserves unrecognized fields (as long as `JsonObject` retains them intact).
+6. Passes CAS to block concurrent overwrites.
+7. Preserves existing expiry instead of turning the session non-expiring.
 
-**Giới hạn:** raw SDK không tự chạy Spring auditing/custom encryption/converter. Nếu entity dùng client-side field encryption hoặc callback bắt buộc, **không dùng mẫu raw full-body replace này nguyên trạng** mà phải đi qua adapter có khả năng tái thực thi đúng quy tắc hoặc dùng Repository/Template thích hợp.
+**Limitation:** raw SDK skips Spring auditing, custom encryption, and converters. If the entity uses client-side field encryption or mandatory callbacks, **do not use this raw full-body replace as-is**—route through an adapter enforcing those rules or use Repository/Template.
 
-## 21. Vì sao full-body replace cần bảo toàn type key và fields lạ?
+## 21. Why Full-Body Replace Must Preserve Type Keys and Unknown Fields
 
-Một document Spring Data lưu:
+A document saved by Spring Data:
 
 ~~~json
 {
@@ -682,7 +682,7 @@ Một document Spring Data lưu:
 }
 ~~~
 
-Một SDK DTO chỉ có:
+An SDK DTO with only:
 
 ~~~java
 public record SessionCard(
@@ -690,25 +690,25 @@ public record SessionCard(
         boolean revoked) {}
 ~~~
 
-Không được:
+Never write:
 
 ~~~java
 sessions.replace(id, sessionCard);
 ~~~
 
-vì serializer có thể tạo một body **chỉ hai field** và mất `_class`, `tenantId`, `last_seen_at`, `schemaVersion`, `internalFlags`. Đó là **partial projection**, không phải full document hợp lệ.
+because the serializer writes a **two-field** body, wiping out `_class`, `tenantId`, `last_seen_at`, `schemaVersion`, and `internalFlags`. That DTO is a **partial projection**, not a valid full document.
 
-Đúng hướng:
+Better options:
 
-- Dùng Repository để đọc entity đầy đủ, update, save theo `@Version` nếu converter/auditing cần thiết.
-- Hoặc dùng SDK `mutateIn` để thay đúng JSON path với CAS/expiry policy.
-- Hoặc đọc **full raw JsonObject** và replace CAS, nhưng chỉ khi đủ điều kiện mapping/crypto/lifecycle.
+- Load the full entity via Repository, mutate, and save with `@Version` when converters/auditing are needed.
+- Or use SDK `mutateIn` to update just the JSON path with CAS/expiry policies.
+- Or read the **full raw `JsonObject`** and CAS-replace, only when mapping/crypto/lifecycle rules allow.
 
-**Projection là read model**, không phải payload an toàn cho full replacement.
+**A projection is a read model**, not a safe payload for full-document replacement.
 
-## 22. Sub-document `mutateIn`: tốt cho field update, vẫn cần quy tắc
+## 22. Sub-Document `mutateIn`: Good for Field Updates, Still Needs Rules
 
-SDK sub-document có thể thay một JSON path mà không gửi cả body:
+SDK sub-document operations update one JSON path without sending the entire body:
 
 ~~~java
 import com.couchbase.client.java.kv.MutateInSpec;
@@ -720,21 +720,21 @@ sessions.mutateIn(
                 "revoked", true)));
 ~~~
 
-Một `mutateIn` atomically áp các specs trong **một document** theo semantics của subdoc operation. Nó giúp tránh việc tự deserialize/serialize toàn bộ body cho thay đổi nhỏ, nhưng phải xem:
+One `mutateIn` atomically applies specs within **a single document** per subdoc semantics. It avoids full-body deserialization/serialization for small edits, yet check:
 
-- Path JSON thật (ví dụ `"last_seen_at"`, không phải Java property `lastSeenAt`).
-- Field path có tồn tại không; `replace` khác `upsert`/`insert`.
-- CAS tùy nhu cầu và chính sách tránh concurrent lost updates.
-- TTL: thao tác này có làm thay đổi expiry hay cần preserve theo SDK/Server/version? **Kiểm chứng** thay vì suy diễn từ KV `replace`.
-- Spring auditing/callback có cần chạy không?
-- Subdoc field được mã hóa bảo mật có thể là ciphertext; sửa plaintext path không tự thực hiện encryption.
-- Đây không phải transaction nhiều documents.
+- Actual stored JSON path (e.g., `"last_seen_at"`, not Java property `lastSeenAt`).
+- Whether the path already exists; `replace` differs from `upsert`/`insert`.
+- CAS per concurrency and lost-update rules.
+- TTL: does this mutation alter expiry or require preserving it in your SDK/Server version? **Verify** rather than inferring from KV `replace`.
+- Whether Spring auditing/callbacks must run.
+- Encrypted subdoc fields may store ciphertext; editing a plaintext path will not automatically encrypt it.
+- This is not a multi-document transaction.
 
-Khi một raw subdoc mutation và Repository cùng sửa fields liên quan, cần integration test về CAS, JSON path, auditing và TTL.
+When raw subdoc mutations and Repository edit related fields, write integration tests covering CAS, JSON paths, auditing, and TTL.
 
-## 23. SQL++ query đọc JSON nhưng không chạy Spring entity converter
+## 23. SQL++ Reads JSON Without Running Spring Entity Converters
 
-Một SDK query:
+An SDK query:
 
 ~~~java
 QueryResult result = cluster.query(
@@ -752,7 +752,7 @@ QueryResult result = cluster.query(
                         .put("tenantId", tenantId)));
 ~~~
 
-Trả **SQL++ rows**, không phải `SessionEntity` của Spring Data:
+returns **SQL++ rows**, not Spring Data `SessionEntity` instances:
 
 ~~~json
 {
@@ -762,7 +762,7 @@ Trả **SQL++ rows**, không phải `SessionEntity` của Spring Data:
 }
 ~~~
 
-Một DTO phù hợp:
+A matching DTO:
 
 ~~~java
 public record SessionCard(
@@ -771,40 +771,40 @@ public record SessionCard(
         boolean revoked) {}
 ~~~
 
-Cần hiểu:
+Understand:
 
-- Alias `userId` do SQL++ định nghĩa, **không phải** `@Field` tự thực thi trên SDK result.
-- Row không có đầy đủ `_class`, `last_seen_at` và mọi field nguồn.
-- Row không mang CAS trừ khi query projection chọn metadata tương ứng.
-- `QueryResult.rowsAs(SessionCard.class)` có thể deserialize sang DTO riêng nếu serializer/schema khớp; không tự chạy Spring callbacks.
-- Query Service có mức consistency theo index, khác KV GET; response có thể chưa phản ánh mutation mới nhất.
-- Một query trả dữ liệu đúng shape không chứng minh write qua SDK có TTL/CAS policy đúng.
+- Alias `userId` is defined by SQL++, **not** `@Field` running automatically on the SDK result.
+- Rows omit `_class`, `last_seen_at`, and other source fields.
+- Rows carry no CAS unless explicitly projected.
+- `QueryResult.rowsAs(SessionCard.class)` can deserialize into a dedicated DTO if serializer/schema match, without running Spring callbacks.
+- Query Service index consistency differs from KV GET; responses may lag behind the latest mutation.
+- A query returning the right shape does not prove SDK writes obey TTL/CAS policies.
 
-**Không chuyển `SessionCard` thành `SessionEntity` rồi gọi `repository.save(...)`**. Partial entity có thể xóa fields, thay TTL hoặc làm mất optimistic locking.
+**Never convert `SessionCard` into `SessionEntity` and call `repository.save(...)`**. Partial entities strip fields, alter TTL, or break optimistic locking.
 
-## 24. Repository query có thể phụ thuộc type metadata
+## 24. Repository Queries Can Depend on Type Metadata
 
-Một repository query method:
+A repository query method:
 
 ~~~java
 List<SessionEntity> findByRevokedFalse();
 ~~~
 
-có thể được Spring Data triển khai dựa trên entity mapping, type discriminator và query/index strategy của phiên bản.
+may be executed by Spring Data using entity mapping, type discriminators, and version-specific query/index strategies.
 
-Nếu raw SDK đã xóa `_class` hoặc đổi field `user_id` thành `userId`:
+If raw SDK writes omitted `_class` or wrote `userId` instead of `user_id`:
 
-- KV `get(id)` có thể vẫn đọc body thành công.
-- SQL++ custom query không lọc discriminator có thể thấy document.
-- Derived Repository query có thể **không trả** document vì type/field predicate không khớp.
-- Converter khi đọc subtype/polymorphic entity có thể thiếu type hint để tái tạo đúng loại.
-- Một custom `SELECT RAW` thiếu metadata Spring cần cũng có thể làm entity mapping sai.
+- KV `get(id)` may still read the body successfully.
+- Custom SQL++ without discriminator filters may still see the document.
+- Derived Repository queries may **fail to return** the document because type or field predicates no longer match.
+- Converters reading polymorphic/subtype entities may lack the type hint needed to instantiate the right class.
+- A custom `SELECT RAW` omitting metadata needed by Spring can also break entity mapping.
 
-Không kết luận “SDK write thành công là tương thích” chỉ từ mutation ack. Test phải chứng minh **Repository, Template, KV và SQL++** tương tác đúng qua các đường.
+Never conclude "SDK write succeeded, therefore it is compatible" from a mutation ack alone. Tests must verify **Repository, Template, KV, and SQL++** interoperate across all paths.
 
-## 25. SQL++ UPDATE và TTL/CAS: không suy từ KV options
+## 25. SQL++ `UPDATE` and TTL/CAS: Do Not Infer from KV Options
 
-Một SQL++ DML:
+A SQL++ DML statement:
 
 ~~~sql
 UPDATE `shop`.`auth`.`sessions` AS s
@@ -813,70 +813,70 @@ WHERE s.tenantId = $tenantId
   AND s.revoked = FALSE;
 ~~~
 
-chạy qua Query Service, không phải nhiều `repository.save(...)`.
+executes on the Query Service, not as multiple `repository.save(...)` calls.
 
-Phải xác minh:
+Verify:
 
-1. DML có giữ expiry theo cú pháp/options **của Server đang chạy** không?
-2. Nó thay CAS của documents đã sửa như thế nào?
-3. Có cần predicate về version/owner để tránh ghi ngoài ý định không?
-4. Có đụng encrypted fields hoặc thay plaintext/ciphertext không?
-5. Có bỏ qua Spring auditing, converter và type hints không?
-6. Predicate có đủ tenant/collection restrictions không?
-7. Timeout có thể gây outcome ambiguous ra sao?
-8. Có cần transaction khi nhiều documents cùng invariant?
+1. Does DML preserve expiry under your **running Server's** syntax and options?
+2. How does it update CAS on modified documents?
+3. Are version/owner predicates needed to prevent unintended overwrites?
+4. Could it touch encrypted fields or mix plaintext and ciphertext?
+5. Does it bypass Spring auditing, converters, and type hints?
+6. Are tenant and collection restrictions airtight?
+7. How can timeouts create ambiguous outcomes?
+8. Is a transaction required if multiple documents share an invariant?
 
-Không copy `preserveExpiry(true)` từ KV option vào một `QueryOptions` giả. Đọc **SQL++ UPDATE** docs và kiểm thử DML expiration behavior trên deployment thực.
+Never copy `preserveExpiry(true)` from KV options into an imaginary `QueryOptions` method. Read **SQL++ `UPDATE`** docs and test DML expiration behavior on a real deployment.
 
-Nếu chỉ thay một session theo key, `replace`/`mutateIn` kèm CAS/TTL policy thường dễ lý giải hơn DML rộng.
+When updating a single session by key, `replace`/`mutateIn` with explicit CAS and TTL policies is usually much easier to reason about than broad DML.
 
-## 26. Index consistency và KV CAS là hai trục khác nhau
+## 26. Index Consistency and KV CAS Are Two Orthogonal Axes
 
 ~~~text
-T0  KV replace CAS-A -> CAS-B; Data Service xác nhận thành công
-T1  KV get trên active document -> nhìn body mới
-T2  SQL++ Query Service chưa bắt kịp GSI -> có thể chưa thấy
-T3  Search index chưa ingest mutation -> FTS hit có thể stale
-T4  Index pipelines hội tụ -> Query/Search bắt kịp
+T0  KV replace CAS-A -> CAS-B; Data Service confirms success
+T1  KV get on active document -> sees new body
+T2  SQL++ Query Service has not caught up on GSI -> may not see it yet
+T3  Search index has not ingested mutation -> FTS hit may be stale
+T4  Index pipelines converge -> Query/Search catch up
 ~~~
 
-`QueryScanConsistency.REQUEST_PLUS` có thể khiến Query Service chờ index đạt freshness thích hợp trước query; Search dùng cơ chế consistency riêng, có thể dựa `MutationState`; Analytics có ingestion và scan consistency riêng. Không dùng option của dịch vụ này để cấu hình dịch vụ khác.
+`QueryScanConsistency.REQUEST_PLUS` makes the Query Service wait for appropriate index freshness before querying; Search uses its own consistency mechanism such as `MutationState`; Analytics has its own ingestion and scan consistency. Never use one service's option expecting it to configure another.
 
-CAS giúp **một KV conditional mutation** đối chiếu version của document; **không** tạo snapshot cho SQL++/Search/Analytics.
+CAS guards **a single KV conditional mutation** against stale versions; it **does not** create a snapshot across SQL++, Search, or Analytics.
 
-Khi test cross-API, phải phân biệt:
+When debugging cross-API tests, separate:
 
-- **Mapping bug:** field/discriminator sai.
-- **TTL bug:** document thực sự hết hạn sớm/muộn.
-- **CAS conflict:** writer dùng expected version cũ.
-- **Index lag:** raw KV body đúng nhưng indexed query chưa thấy.
-- **Authorization bug:** đọc từ sai tenant/keyspace.
+- **Mapping bug:** wrong field name or discriminator.
+- **TTL bug:** document actually expired early or late.
+- **CAS conflict:** writer supplied a stale expected version.
+- **Index lag:** raw KV body is right while indexed queries lag behind.
+- **Authorization bug:** reading from the wrong tenant or keyspace.
 
-Những tình huống này có cách sửa khác nhau.
+Each has a different fix.
 
-## 27. Encryption at rest, TLS và field-level encryption
+## 27. Encryption at Rest, TLS, and Field-Level Encryption
 
-| Bảo vệ | Phạm vi | Có sửa JSON mapping không? | Trách nhiệm |
+| Protection | Scope | Changes JSON Mapping? | Responsibility |
 | --- | --- | --- | --- |
-| TLS in transit | Bytes trên đường truyền | Không | Certificate/endpoint/TLS policy |
-| Server encryption at rest | Dữ liệu trên lưu trữ khi deployment hỗ trợ | Không | Keys, backups, edition, config |
-| Client-side field-level encryption | Một số JSON fields trước khi gửi | **Có thể đổi stored shape** | Crypto library, key IDs, serializer, queries |
+| TLS in transit | Wire bytes in flight | No | Certificates, endpoints, TLS policy |
+| Server encryption at rest | Stored data when supported by deployment | No | Keys, backups, edition, config |
+| Client-side field-level encryption | Selected JSON fields before sending | **Can change stored shape** | Crypto library, key IDs, serializer, queries |
 
-Java SDK có **thư viện Field-Level Encryption tùy chọn** cho JSON fields trong edition/deployment phù hợp. Nó không tự bật vì Spring entity có `@Field` hay vì API gọi `Cluster.connect`.
+The Java SDK offers an optional **Field-Level Encryption library** for JSON fields in supported editions/deployments. It does not turn on automatically just because a Spring entity has `@Field` or the app calls `Cluster.connect`.
 
-Nếu Repository path encrypt `contact_email` mà raw SDK ghi plaintext vào cùng field, có thể gây:
+If the Repository path encrypts `contact_email` while raw SDK writes plaintext to the same field, consequences include:
 
-- Mất confidentiality.
-- Một số readers không decrypt được.
-- Search/Index vô tình chứa plaintext.
-- Key rotation/migration không nhất quán.
-- Audit/compliance phân loại sai.
+- Loss of confidentiality.
+- Readers failing to decrypt.
+- Search/indexes accidentally ingesting plaintext.
+- Inconsistent key rotation and migration.
+- Audit and compliance misclassifications.
 
-**Base64 là encoding, không phải encryption.** Không tự viết crypto algorithm, không để keys trong source code hay cùng document với ciphertext.
+**Base64 is encoding, not encryption.** Never roll your own cryptographic algorithm, and never embed keys in source code or alongside ciphertext in the same document.
 
-## 28. Một contract field-level encryption dùng chung
+## 28. A Shared Field-Level Encryption Contract
 
-Dữ liệu logical:
+Logical data:
 
 ~~~json
 {
@@ -886,34 +886,34 @@ Dữ liệu logical:
 }
 ~~~
 
-Representation lưu khi encrypt có thể là **encrypted field envelope** theo library/config:
+Stored encrypted representation can be an **encrypted field envelope** per library/config:
 
 ~~~text
 Logical plaintext:     user@example.com
 Crypto component:      encrypt(keyId, associatedData, plaintext)
-Stored document:       ciphertext + metadata theo thư viện
+Stored document:       ciphertext + library metadata
 Crypto component:      decrypt(stored representation)
 Domain read model:     user@example.com
 ~~~
 
-Đây là mô tả kiến trúc, **không phải code mã hóa tự chế**.
+This is an architectural description, **not homemade crypto code**.
 
-Chính sách:
+Policies:
 
-1. Xác định field nào được encrypt, khi nào decrypt, ai được quyền.
-2. Cả Spring path và SDK path phải dùng cùng crypto adapter nếu được phép ghi field đó.
-3. SDK raw update field không nhạy cảm không nên ghi lại POJO thiếu encrypted fields.
-4. Update encrypted field phải đi qua component có keys/key IDs hợp lệ.
-5. Quản lý rotation/migration, không ghi plaintext khi fallback.
-6. Không log keys, ciphertext, plaintext không cần thiết.
-7. Kiểm soát Search index, Analytics dataset và logs đối với field này.
-8. Không kỳ vọng equality/FTS/range query trên ciphertext có cùng semantics với plaintext.
-9. Kiểm thử mixed key versions và missing/invalid key.
-10. Không cho phép lỗi decrypt bị biến thành `null`/empty DTO hợp lệ.
+1. Specify which fields are encrypted, when they are decrypted, and who is authorized.
+2. Both Spring paths and SDK paths must use the same crypto adapter when permitted to write encrypted fields.
+3. Raw SDK updates to non-sensitive fields must never rewrite a POJO missing encrypted fields.
+4. Updating encrypted fields must pass through a component holding valid keys and key IDs.
+5. Manage rotation and migration—never fall back to writing plaintext.
+6. Never log keys, ciphertext, or plaintext unnecessarily.
+7. Restrict Search indexes, Analytics datasets, and logs for encrypted fields.
+8. Never expect equality, FTS, or range queries over ciphertext to match plaintext semantics.
+9. Test mixed key versions and missing/invalid keys.
+10. Never let decryption failures turn silently into `null` or valid empty DTOs.
 
-## 29. Schema version, crypto key ID và type hint khác nhau
+## 29. Schema Version, Crypto Key ID, and Type Hint Are Distinct
 
-Một document có thể có:
+A document might carry:
 
 ~~~json
 {
@@ -924,56 +924,56 @@ Một document có thể có:
 }
 ~~~
 
-- `_class`: Spring Data type hint nếu converter sử dụng.
-- `schemaVersion`: phiên bản cấu trúc và quy tắc domain của ứng dụng.
-- `encryptionKeyVersion`: **field ứng dụng minh họa**, nếu crypto library design cần metadata tìm key.
+- `_class`: Spring Data type hint if used by the converter.
+- `schemaVersion`: application structure and domain rule version.
+- `encryptionKeyVersion`: **illustrative application field** if the crypto design needs key-lookup metadata.
 
-Không tự thêm `encryptionKeyVersion` như thể Couchbase SDK bắt buộc có nó. Nhiều FLE implementations dùng envelope/key metadata riêng.
+Do not add `encryptionKeyVersion` assuming the Couchbase SDK mandates it. Many FLE libraries manage their own envelope and key metadata.
 
-Không dùng CAS làm schema version hoặc `_class` làm toàn bộ chiến lược migration: chúng biểu diễn những thứ khác nhau.
+Never treat CAS as a schema version or `_class` as a complete migration strategy: each represents something different.
 
-## 30. Encryption và idempotency: đừng so raw bytes bừa
+## 30. Encryption and Idempotency: Do Not Compare Raw Bytes Blindly
 
-Một job replay cần biết “logical command đã được áp dụng chưa?”. Hash serialized JSON tùy tiện dễ sai:
+A replay job asks: "Was this logical command already applied?" Hashing serialized JSON naively breaks easily:
 
-- Thứ tự JSON object fields có thể đổi.
-- `Instant` có thể serialize khác.
-- Ciphertext có thể khác mỗi lần do random nonce/IV dù plaintext giống.
-- Auditing timestamp thay đổi theo mutation.
-- Type hint thay khi rename class.
-- CAS khác sau mutation.
+- JSON object field ordering can change.
+- `Instant` formatting may vary.
+- Ciphertext changes on every encryption due to random nonces/IVs even for identical plaintext.
+- Auditing timestamps change per mutation.
+- Type hints change on class renames.
+- CAS changes after mutations.
 
-Khi cần idempotency, dùng **event ID/domain version** hoặc canonical logical representation đã được kiểm chứng. Fingerprint chỉ dựa trên fields có ý nghĩa, canonicalization rõ; nếu chứa PII có thể dùng keyed hash/HMAC và retention policy.
+When idempotency is needed, use an **event ID/domain version** or a verified canonical logical representation. Fingerprints should cover only meaningful fields with strict canonicalization; if PII is involved, use keyed hashes/HMAC with retention policies.
 
-Không retry cả batch vì ciphertext/bytes khác khi thực tế chỉ khác encryption nonce/metadata.
+Never replay an entire batch just because ciphertext bytes differ when only encryption nonces or metadata changed.
 
-## 31. Document Contract cho mọi writer
+## 31. Document Contract for All Writers
 
-| Thuộc tính | Quy tắc ứng dụng đề xuất |
+| Attribute | Recommended Application Rule |
 | --- | --- |
 | Keyspace | `shop.auth.sessions` |
 | Key | `session::{tenantId}::{sessionId}`, immutable |
 | Body | JSON object, JSON common flag |
-| Type hint | Theo Spring converter config |
-| Schema | `schemaVersion=3`, migration V2/V3 |
+| Type hint | Per Spring converter configuration |
+| Schema | `schemaVersion=3`, V2/V3 migration |
 | Fields | `user_id`, `last_seen_at`, `tenantId`, `revoked` |
 | Required | `tenantId`, `user_id`, `revoked` |
-| Encryption | Fields nhạy cảm qua crypto policy, không raw plaintext |
-| Creation TTL | 30 phút, xét maxExpiry |
-| Update TTL | Giữ absolute expiry trừ explicit extend |
-| Concurrency | CAS hoặc transaction/domain invariant phù hợp |
-| Auditing | Chạy qua chung audit policy |
-| Authorization | Tenant từ principal, xác minh khi mutation |
+| Encryption | Sensitive fields via crypto policy, never raw plaintext |
+| Creation TTL | 30 minutes, bounded by `maxExpiry` |
+| Update TTL | Preserve absolute expiry unless explicitly extended |
+| Concurrency | CAS or appropriate transaction/domain invariant |
+| Auditing | Enforced via shared audit policy |
+| Authorization | Tenant from principal, verified on mutation |
 | Error handling | CAS conflict ≠ not-found/timeout/permission |
-| Retry | Không retry non-idempotent writes mù |
-| Cross-API | Repository/Template/SDK/SQL++ tương thích |
-| Observability | CAS conflict, TTL violation, schema/crypto errors |
+| Retry | Never blindly retry non-idempotent writes |
+| Cross-API | Compatible across Repository/Template/SDK/SQL++ |
+| Observability | Track CAS conflicts, TTL violations, schema/crypto errors |
 
-**Contract không chỉ là annotation**. Spring `@Expiry` giúp Spring path; raw SDK writer phải thực hiện tương đương trong adapter.
+**A contract is not just annotations.** Spring `@Expiry` serves the Spring path; raw SDK writers must implement the equivalent in an adapter.
 
-## 32. Đặt policy ở port/adapter thay vì controller
+## 32. Put Policy in Ports/Adapters Instead of Controllers
 
-Một port:
+A port:
 
 ~~~java
 public interface SessionStore {
@@ -1003,29 +1003,29 @@ public final class SdkSessionStore implements SessionStore {
         this.policy = policy;
     }
 
-    // Mọi thao tác qua policy:
+    // Every operation goes through policy:
     // keyspace, tenant, JSON, TTL, CAS, crypto, auditing.
 }
 ~~~
 
-`SessionDocumentPolicy` và `SessionView` là **thành phần ứng dụng minh họa**, không phải types SDK. Policy có thể chứa TTL duration, field names, schema version, rule gia hạn và validation.
+`SessionDocumentPolicy` and `SessionView` are **illustrative application components**, not SDK types. The policy can encapsulate TTL durations, field names, schema versions, renewal rules, and validation.
 
-Lợi ích: một nơi sở hữu quy tắc, dễ test hai chiều, không để controllers chọn `preserveExpiry`/bỏ CAS tùy request, không lộ raw `JsonObject` ra API.
+Benefits: one owner for all rules, clean bidirectional testing, controllers never toggle `preserveExpiry` or skip CAS ad hoc, and raw `JsonObject` never leaks to APIs.
 
-## 33. Khi nào giữ Repository/Template thay vì chuyển SDK?
+## 33. When to Stay on Repository/Template Instead of Switching to SDK
 
-Hạ tầng qua SDK khi có nhu cầu rõ:
+Drop down to the SDK only for a clear need:
 
-- `mutateIn` hoặc KV option chưa được abstraction đang dùng expose thuận tiện.
-- Bounded concurrency cho nhiều keys độc lập.
-- Replica reads, Search/Analytics hoặc metadata thấp tầng.
-- Benchmark chứng minh bottleneck ở đường mapping/operation cụ thể.
+- `mutateIn` or KV options not conveniently exposed by your current abstraction.
+- Bounded concurrency across many independent keys.
+- Replica reads, Search/Analytics, or low-level metadata.
+- Benchmarks proving a bottleneck in a specific mapping or operation path.
 
-Nếu tác vụ chỉ là load–modify–save entity đầy đủ có custom conversions, auditing, `@Version`, `@Expiry`, **Repository/Template có thể an toàn và đơn giản hơn**.
+If the task is simply load–modify–save of a full entity with custom conversions, auditing, `@Version`, and `@Expiry`, **Repository/Template is often safer and simpler**.
 
-Không giả định SDK direct luôn nhanh hơn: reimplement mapping, crypto, validation, auditing, CAS retry có thể tốn công và tạo lỗi nghiêm trọng.
+Never assume direct SDK calls are always faster: reimplementing mapping, crypto, validation, auditing, and CAS retries adds substantial complexity and bug risk.
 
-## 34. Reactive SDK không tự kế thừa Spring mapping
+## 34. Reactive SDK Does Not Automatically Inherit Spring Mapping
 
 ~~~java
 public Mono<MutationResult> revokeReactive(
@@ -1055,21 +1055,21 @@ public Mono<MutationResult> revokeReactive(
 }
 ~~~
 
-Đây là code cấu trúc; imports Reactor/SDK và bean lifetime cần bổ sung theo project.
+This is structural code; add Reactor/SDK imports and bean lifecycle wiring per project.
 
-Dù dùng `Mono`:
+Even with `Mono`:
 
-- Field names/JSON vẫn do SDK xử lý.
-- Spring `@Version`/`@Expiry` không tự chạy trên raw SDK call.
-- CAS và preserve expiry vẫn cần explicit.
-- Subscription có thể cancel/timeout, write outcome có thể ambiguous.
-- Conflict retry cần read–merge–write lại đúng invariant.
-- Không `block()` trong WebFlux event loop.
-- Không `subscribe()` lén trong service rồi báo success.
+- Field names and JSON still follow raw SDK rules.
+- Spring `@Version`/`@Expiry` do not run automatically on raw SDK calls.
+- CAS and `preserveExpiry` must still be explicit.
+- Subscriptions can cancel or time out, leaving ambiguous write outcomes.
+- Conflict retries must re-read, merge, and re-verify invariants.
+- Never call `block()` on the WebFlux event loop.
+- Never secretly call `subscribe()` inside a service and report premature success.
 
-**Reactive thay orchestration client, không thay document semantics.**
+**Reactive changes client orchestration, not document semantics.**
 
-## 35. Retry phải giữ CAS và TTL invariants
+## 35. Retries Must Preserve CAS and TTL Invariants
 
 Anti-pattern:
 
@@ -1082,48 +1082,48 @@ try {
 }
 ~~~
 
-Biến CAS conflict thành unconditional write, có thể reset TTL và mất dữ liệu writer khác.
+This turns a CAS conflict into an unconditional write, potentially wiping TTL and overwriting another writer's work.
 
-Hướng đúng:
+Right approach:
 
-1. Phân loại `CasMismatchException`, not-found, timeout, RBAC.
-2. Với conflict, đọc lại document và CAS hiện hành.
-3. Kiểm tra lại tenant/authorization và invariant.
-4. Áp lại **thay đổi domain**, không replay toàn stale body.
-5. CAS replace mới, vẫn giữ đúng TTL/crypto/audit policy.
-6. Retry bounded, có backoff nếu cần.
-7. Ambiguous timeout yêu cầu reconciliation/idempotency, không giả định chưa ghi.
-8. Không retry toàn bộ batch khi chỉ một item conflict.
+1. Distinguish `CasMismatchException`, not-found, timeout, and RBAC errors.
+2. On conflict, re-read the current document and CAS.
+3. Re-verify tenant/authorization and invariants.
+4. Re-apply the **domain change**, never replay an entire stale body.
+5. Issue a new CAS replace preserving TTL, crypto, and audit policies.
+6. Bound retries with backoff where appropriate.
+7. Ambiguous timeouts require reconciliation/idempotency rather than assuming no write occurred.
+8. Never retry a whole batch because a single item conflicted.
 
-Chỉ lấy CAS mới mà không kiểm tra lại business invariant vẫn có thể ghi sai.
+Merely grabbing a fresh CAS without re-checking business invariants can still write invalid state.
 
-## 36. Transaction context không tự lan vào raw SDK call
+## 36. Transaction Contexts Do Not Automatically Flow Into Raw SDK Calls
 
-Nếu use case yêu cầu nhiều documents **all-or-nothing**, phải dùng transaction API và Spring integration đúng phiên bản.
+When a use case requires **all-or-nothing** across multiple documents, use the transaction API and Spring integration supported by your version.
 
-Không giả định:
+Never assume:
 
 ~~~java
 @Transactional
 public void updateSeveral() {
     repository.save(a);
-    collection.upsert(idB, bodyB); // Có thể ngoài transaction context
+    collection.upsert(idB, bodyB); // May run outside transaction context
 }
 ~~~
 
-là transaction nguyên tử cho cả hai thao tác. Một raw `Collection.upsert(...)` không tự enlist trong Spring-managed transaction **chỉ vì dùng cùng Cluster**. Việc một operation tham gia transaction phụ thuộc context/API integration và cách gọi.
+executes both operations inside one atomic transaction. A raw `Collection.upsert(...)` does not automatically enlist in a Spring-managed transaction **merely by sharing a `Cluster`**. Transaction participation depends on explicit context, API integration, and invocation path.
 
-Cần chọn:
+Choose cleanly:
 
-- Tất cả operations đi qua cùng transaction context được hỗ trợ.
-- Hoặc phân tách invariant bằng CAS/idempotency/saga khi phù hợp.
-- Không chèn raw SDK call ngoài context chỉ vì method tiện hơn.
+- Route every participating operation through the supported transaction context.
+- Or split invariants with CAS, idempotency, or sagas where appropriate.
+- Never slip an out-of-context raw SDK call into a transaction just for method convenience.
 
-CAS chống lost update của **một document**. Durability xác nhận mutation theo policy, **không tự tạo atomicity nhiều documents**.
+CAS protects **a single document** against lost updates. Durability confirms mutations per policy—**it does not create multi-document atomicity**.
 
-## 37. CAS, expiry và durability là các chiều độc lập
+## 37. CAS, Expiry, and Durability Are Independent Dimensions
 
-Ví dụ SDK:
+SDK example:
 
 ~~~java
 MutationResult result = sessions.replace(
@@ -1135,114 +1135,114 @@ MutationResult result = sessions.replace(
                 .durability(DurabilityLevel.MAJORITY));
 ~~~
 
-| Option | Giải quyết | Không giải quyết |
+| Option | Solves | Does Not Solve |
 | --- | --- | --- |
-| `cas(expectedCas)` | Chặn conditional write nếu version cũ | Không tự giữ TTL/mã hóa |
-| `preserveExpiry(true)` | Giữ expiry khi update | Không chống lost update |
-| `durability(MAJORITY)` | Chính sách xác nhận mutation | Không bảo đảm schema/transaction |
-| `timeout(...)` | Giới hạn thời gian chờ ở client | Không chắc mutation chưa xảy ra khi timeout |
-| `expiry(Duration)` | Đặt expiry mới | Không tạo lock/CAS |
+| `cas(expectedCas)` | Blocks conditional writes against stale versions | Does not preserve TTL or encryption |
+| `preserveExpiry(true)` | Keeps existing expiry on update | Does not prevent lost updates |
+| `durability(MAJORITY)` | Mutation acknowledgment policy | Does not guarantee schema or transactions |
+| `timeout(...)` | Client wait bound | Does not prove mutation did not occur on timeout |
+| `expiry(Duration)` | Sets new expiration | Does not create locks or CAS |
 
-Dùng options phối hợp khi SDK/Server phiên bản hỗ trợ và hợp đồng yêu cầu; benchmark vì durability có thể tăng latency. Không suy ra Spring Repository và raw SDK có options mặc định giống nhau chỉ vì kết nối cùng Cluster.
+Combine options where supported by your SDK/Server versions and required by contracts; benchmark because higher durability can raise latency. Never assume Spring Repository and raw SDK share identical default mutation options merely because they share a `Cluster`.
 
-## 38. Quy trình migration từ Repository sang SDK có kiểm soát
+## 38. Controlled Migration Process from Repository to SDK
 
-**Pha 1 — Khám phá**
+**Phase 1 — Discovery**
 
-1. Tạo fixture qua Repository trên test cluster.
-2. Đọc raw JSON, CAS, expiry, common flags qua SDK.
-3. Ghi lại `@Field`, type key, custom conversions, auditing.
-4. Kiểm tra encryption và maxExpiry bucket/collection.
-5. Xác định key generator/tenant/authorization.
-6. Viết Document Contract.
+1. Create fixtures via Repository on a test cluster.
+2. Inspect raw JSON, CAS, expiry, and common flags via the SDK.
+3. Document `@Field`, type keys, custom conversions, and auditing.
+4. Check encryption and bucket/collection `maxExpiry`.
+5. Confirm key generators, tenants, and authorization.
+6. Write the Document Contract.
 
-**Pha 2 — Adapter nhỏ**
+**Phase 2 — Small Adapter**
 
-1. Chỉ chọn operation nhỏ, ví dụ revoke một session.
-2. Bắt đầu bằng full GET + CAS replace + preserve expiry.
-3. Nếu cần, tối ưu sang `mutateIn` sau khi test semantics.
-4. Không chạm encrypted fields nếu adapter chưa được cấp crypto policy.
-5. Viết unit tests cho mapper; integration tests Spring ↔ SDK.
-6. Đo CAS conflicts và TTL behavior.
+1. Target one small operation, such as revoking a session.
+2. Start with full GET + CAS replace + `preserveExpiry`.
+3. Optimize to `mutateIn` later only after verifying semantics.
+4. Never touch encrypted fields unless the adapter holds the proper crypto policy.
+5. Write unit tests for mappers and bidirectional Spring ↔ SDK integration tests.
+6. Measure CAS conflicts and TTL behavior.
 
-**Pha 3 — Canary**
+**Phase 3 — Canary**
 
-1. Bật feature flag cho một tập nhỏ.
-2. Theo dõi missing fields, query hits, expiry, error rates.
-3. So sánh behavior Spring-only và SDK path.
-4. Có rollback về write path cũ có kiểm soát; tránh rollback schema tùy tiện.
-5. Giữ một owner rõ khi hai writers cạnh tranh cùng key.
+1. Roll out behind a feature flag for a small cohort.
+2. Monitor missing fields, query hits, expirations, and error rates.
+3. Compare Spring-only vs. SDK-path behavior.
+4. Keep a controlled write-path rollback; avoid arbitrary schema rollbacks.
+5. Keep clear ownership when two writers contend on the same keys.
 
-**Pha 4 — Mở rộng**
+**Phase 4 — Scale-Out**
 
-1. Version hóa schema/key rotation.
-2. Backfill dữ liệu cũ theo pipeline có checkpoint.
-3. Loại bỏ fallback V1 khi biết không còn dữ liệu cần nó.
-4. Tái kiểm tra index/consumer compatibility, audit và SLO.
+1. Version schemas and key rotation.
+2. Backfill legacy data with checkpointed pipelines.
+3. Retire V1 fallbacks once legacy records are confirmed gone.
+4. Re-verify index/consumer compatibility, auditing, and SLOs.
 
-## 39. Integration test hai chiều: Repository → SDK → Repository
+## 39. Bidirectional Integration Test: Repository → SDK → Repository
 
-Kịch bản:
+Scenario:
 
 ~~~text
 Given  Repository.save(SessionEntity)
-       tạo body bằng @Field/type key và CAS, TTL theo policy.
+       writes body using @Field/type key plus CAS and TTL per policy.
 
 When   SDK get + replace(CAS, preserveExpiry)
-       chỉ thay field revoked.
+       updates only the revoked field.
 
-Then   Repository.findById vẫn map đúng SessionEntity.
-And    user_id, _class, schemaVersion và fields khác không mất.
-And    @Version phản ánh CAS mới.
-And    expiry không vô tình reset/gia hạn.
-And    tenant/authorization giữ nguyên.
+Then   Repository.findById still maps SessionEntity cleanly.
+And    user_id, _class, schemaVersion, and other fields remain intact.
+And    @Version reflects the new CAS.
+And    expiry was not accidentally reset or extended.
+And    tenant and authorization remain intact.
 ~~~
 
-Trong bước save sau:
+On subsequent saves:
 
-- Repository phải load current entity/version nếu cần update.
-- Entity cũ chứa CAS trước SDK mutation phải bị conflict.
-- Không tự gán CAS mới vào một partial entity rồi save để vượt kiểm tra.
+- Repository must load the current entity/version before updating.
+- An older entity carrying pre-SDK-mutation CAS must trigger a conflict.
+- Never manually stuff the new CAS into a partial entity just to pass saving checks.
 
-Bài test này trực tiếp bắt lỗi “SDK write thành công nhưng Spring không còn đọc/ghi đúng”.
+This test catches "SDK write succeeded yet Spring can no longer read/write properly."
 
-## 40. Integration test ngược: SDK → Repository → SDK
+## 40. Reverse Integration Test: SDK → Repository → SDK
 
 ~~~text
-Given  SDK tạo document theo shared contract.
-When   Repository.findById(id).
-Then   converter dựng entity đúng type/fields.
+Given  SDK creates a document following the shared contract.
+When   Repository.findById(id) runs.
+Then   the converter constructs the entity with matching type and fields.
 
-When   Repository.save(entity đã thay đổi).
-Then   SDK get thấy đúng raw JSON, CAS mới và TTL theo policy.
-And    common JSON flag tương thích SQL++/index.
-And    encrypted fields và auditing vẫn đúng.
+When   Repository.save(modifiedEntity) runs.
+Then   SDK get observes valid raw JSON, new CAS, and policy-compliant TTL.
+And    the JSON common flag remains compatible with SQL++/indexes.
+And    encrypted fields and auditing remain accurate.
 ~~~
 
-Khi SDK tạo document, **không** tự gán `_class` bằng chuỗi class package tưởng tượng. Lấy contract/type alias thực từ project/test fixtures; nếu Repository derived query cần discriminator, phải test thêm query đó.
+When the SDK creates a document, **never** guess `_class` with an imaginary package string. Pull real type aliases from project/test fixtures; if derived Repository queries depend on a discriminator, test those queries explicitly too.
 
-Tạo cùng ID trong hai collections để kiểm tra routing. Kiểm thử cả JSON body thiếu field, schema v1/v2 và custom converter.
+Create the same ID in two collections to verify routing. Also test missing fields, V1/V2 schemas, and custom converters.
 
-## 41. TTL tests: đo metadata với tolerance
+## 41. TTL Tests: Measuring Metadata with Tolerance
 
-Các kịch bản:
+Scenarios:
 
-1. Tạo document qua Repository với TTL ngắn trong môi trường cô lập.
-2. SDK GET với `withExpiry(true)` ghi nhận expiry.
-3. Raw replace không preserve trong **negative test**; quan sát semantics thật.
-4. Raw replace có `preserveExpiry(true)` trong **positive test**.
-5. So expiry trước/sau với tolerance theo Server độ phân giải.
-6. Test maxExpiry bucket/collection và inheritance.
-7. Test `touch`/`getAndTouch` cho sliding expiry riêng.
-8. Test Repository save sau SDK mutation: expiry có reset/gia hạn theo annotation không?
-9. Test document hết hạn, nhận not-found theo deadline.
-10. Test reactive path có cùng contract.
+1. Create a short-TTL document via Repository in an isolated environment.
+2. Read via SDK GET with `withExpiry(true)` and record expiry.
+3. Run raw replace without `preserveExpiry` in a **negative test**; observe actual semantics.
+4. Run raw replace with `preserveExpiry(true)` in a **positive test**.
+5. Compare before/after expiry within tolerance for Server resolution.
+6. Test bucket/collection `maxExpiry` and inheritance.
+7. Test `touch`/`getAndTouch` separately for sliding expiry.
+8. Test Repository save after an SDK mutation: does annotation TTL reset or extend?
+9. Test actual expiration returning not-found past deadline.
+10. Test the reactive path under the same contract.
 
-Không chỉ `Thread.sleep(500)` rồi assert document đã biến mất: TTL resolution, scheduling, index lag và test cluster load có thể gây flaky tests. Dùng thời hạn/phạm vi đủ hợp lý, polling có timeout và đọc metadata khi cần.
+Never just `Thread.sleep(500)` and assert the document vanished: TTL resolution, pager scheduling, index lag, and cluster load cause flaky tests. Use realistic windows, bounded polling, and metadata reads when appropriate.
 
-## 42. CAS tests cho hai writers
+## 42. CAS Tests for Two Concurrent Writers
 
-**A — SDK thắng trước:**
+**A — SDK wins first:**
 
 ~~~text
 Repo read CAS-A
@@ -1251,7 +1251,7 @@ SDK replace(CAS-A) -> CAS-B
 Repo save(entity CAS-A) -> OptimisticLockingFailureException
 ~~~
 
-**B — Spring thắng trước:**
+**B — Spring wins first:**
 
 ~~~text
 Repo read CAS-A
@@ -1264,223 +1264,222 @@ SDK replace(CAS-A) -> CasMismatchException
 
 ~~~text
 Repo read CAS-A
-SDK upsert không CAS -> CAS-B
+SDK upsert without CAS -> CAS-B
 Repo save CAS-A -> conflict
 ~~~
 
-C cho thấy raw SDK đã có thể ghi đè trước khi Repository phát hiện entity cũ.
+Scenario C demonstrates how raw SDK overwrote data before Repository even noticed its entity was stale.
 
-Lưu ý:
+Notes:
 
-- Không compare CAS bằng số lớn hơn/nhỏ hơn hay wall-clock order.
-- Không dùng CAS của key khác.
-- Không đưa raw 64-bit CAS qua JavaScript `Number` nếu có nguy cơ mất precision.
-- Ánh xạ exception Spring/SDK thành một domain conflict nếu cần, nhưng giữ error diagnostics ở lớp hạ tầng.
+- Never compare CAS values using `<` or `>` or assume wall-clock ordering.
+- Never pass CAS from one key to another.
+- Never pass raw 64-bit CAS through JavaScript `Number` where precision can be lost.
+- Map Spring/SDK exceptions into a unified domain conflict if desired, while preserving diagnostic details in infrastructure logs.
 
-## 43. Kiểm thử encoding và schema evolution
+## 43. Testing Encoding and Schema Evolution
 
-| Case | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| Java property `userId` và JSON `user_id` | Repo/SDK đọc cùng field |
-| `_class` mặc định/custom | Derived query và converter đúng |
-| Schema V1 thiếu `revoked` | Default/migration policy rõ |
-| Schema V2 đổi field name | Cả hai paths xử lý tương thích |
-| Unknown fields | SDK update không xóa ngoài ý định |
-| JSON common flag | SQL++ có thể query document |
-| Raw string/binary document | Không decode như JSON object |
-| `Instant`/timezone | Serializer/converter hiểu cùng mốc |
-| PII field encryption | SDK path không ghi plaintext |
-| Key rotation | Readers xử lý key version cũ/mới |
-| Missing decryption key | Fail closed, không trả null giả |
-| Number/enum sai kiểu | Không coercion tạo sai business |
-| Tenant mismatch | Không đọc/ghi chéo dù key format hợp lệ |
-| Search index | Không index plaintext/ciphertext ngoài policy |
-| Auditing | Có dấu vết thay đổi ở mọi write paths |
+| Java `userId` vs. JSON `user_id` | Repo and SDK read the exact same field |
+| Default/custom `_class` | Derived queries and converters work |
+| Schema V1 missing `revoked` | Explicit default/migration policy |
+| Schema V2 renamed fields | Both paths handle compatibly |
+| Unknown fields | SDK updates do not accidentally strip them |
+| JSON common flag | SQL++ can query the document |
+| Raw string/binary document | Not decoded as a JSON object |
+| `Instant`/timezone | Serializer and converter agree on instants |
+| PII field encryption | SDK path never writes plaintext |
+| Key rotation | Readers handle old and new key versions |
+| Missing decryption key | Fails closed rather than returning fake null |
+| Wrong number/enum types | Coercion never corrupts business logic |
+| Tenant mismatch | Never cross-reads/writes despite valid key format |
+| Search index | No unintended plaintext/ciphertext indexed |
+| Auditing | Audit trail updated across all write paths |
 
-Đừng chỉ kiểm thử POJO ↔ JSON round trip; cần cả **KV flags, Spring mapping, SQL++ predicate và quyền truy cập**.
+Never test only POJO ↔ JSON round-trips; test **KV flags, Spring mappings, SQL++ predicates, and access controls** together.
 
-## 44. Quan sát lỗi cross-API trong vận hành
+## 44. Observing Cross-API Errors in Production
 
-| Tín hiệu | Giả thuyết cần xác minh |
+| Signal | Hypothesis to Verify |
 | --- | --- |
-| CAS conflicts tăng | Hai writers cạnh tranh/stale entity |
-| Session hết hạn quá sớm/muộn | TTL reset/maxExpiry/policy |
-| Repository query 0 hits nhưng KV thấy | Type key/field/index lag |
-| JSON decode errors | Common flag/schema/serializer lệch |
-| Missing `_class`/schemaVersion | Raw writer bypass mapping |
-| Audit fields mất | SDK path không gọi callback |
-| Search/Analytics stale | Index/ingestion lag |
-| Crypto decrypt failures | Key ID/rotation/ciphertext không hợp lệ |
-| Tenant authorization violation | Routing/IDOR/multi-tenant bug |
-| Ambiguous write timeout | Cần reconciliation, không retry mù |
-| Latency và resultSize tăng | Payload/serialization/IO bottleneck |
+| Rising CAS conflicts | Writer contention or stale entities |
+| Sessions expiring early/late | TTL reset, `maxExpiry`, or policy drift |
+| Repository query gets 0 hits while KV finds doc | Type key, field name, or index lag |
+| JSON decode errors | Common flag, schema, or serializer mismatch |
+| Missing `_class`/`schemaVersion` | Raw writer bypassed mapping |
+| Missing audit fields | SDK path skipped callbacks |
+| Stale Search/Analytics | Index or ingestion lag |
+| Crypto decryption failures | Invalid key ID, rotation, or ciphertext |
+| Tenant authorization violations | Routing, IDOR, or multi-tenancy bug |
+| Ambiguous write timeouts | Needs reconciliation, not blind retries |
+| Growing latency and `resultSize` | Payload, serialization, or I/O bottleneck |
 
-Không log plaintext, raw JWT, keys hoặc full document chứa PII để chẩn đoán. Ghi operation, allowlisted keyspace, error category, schemaVersion và correlation ID. Tránh dùng document key như metric label có cardinality cao.
+Never log plaintext secrets, raw JWTs, keys, or full PII documents for diagnostics. Log operation names, allowlisted keyspaces, error categories, `schemaVersion`, and correlation IDs. Avoid using document keys as high-cardinality metric labels.
 
-Query Service trả ít hits sau write có thể do index lag chứ không phải schema drift; xác minh raw KV body và metadata trước khi kết luận.
+A Query Service returning fewer hits right after a write may simply reflect index lag rather than schema drift; verify raw KV body and metadata before jumping to conclusions.
 
-## 45. Các lỗi thường gặp
+## 45. Common Mistakes
 
-| Anti-pattern | Hậu quả | Thay thế |
+| Anti-Pattern | Consequence | Replacement |
 | --- | --- | --- |
-| SDK upsert POJO bằng Java property | Sai `@Field`/converter | Document schema contract |
-| Lưu JSON-looking text bằng RawString | Non-JSON common flag | `JsonTranscoder`/`RawJsonTranscoder` |
-| Base64 gọi là encryption | Không có bảo mật | Crypto library chuẩn |
-| SDK ghi plaintext vào encrypted field | Lộ dữ liệu/không decrypt | Crypto adapter thống nhất |
-| Raw replace xóa `_class` | Derived query/mapping sai | Full JSON contract |
-| `@Version` được map thành JSON counter tự tăng | Mất CAS | CAS của KV/Spring |
-| CAS conflict thì upsert | Lost update | Read–merge–replace với CAS |
-| Replace quên preserve expiry | Session còn sống ngoài ý định | TTL policy explicit |
-| SDK insert dựa vào `@Expiry` | TTL không được cấu hình | SDK expiry options |
-| Gia hạn TTL ở mọi read | Sliding policy ngoài ý định | Touch khi được phép |
-| Đọc expiry không withExpiry | Metadata thiếu | Yêu cầu expiry rõ |
-| Save partial projection thành entity | Mất fields | Read DTO ≠ write entity |
-| DML tưởng chạy callback Spring | Auditing/TTL/encryption sai | DML tests riêng |
-| `REQUEST_PLUS` làm CAS lock | Không chống lost update | CAS/transaction |
-| Raw SDK call trong `@Transactional` | Có thể ngoài transaction | Đúng transaction context |
-| Retry timeout mù | Double apply/ghi đè | Idempotency/reconciliation |
-| Search bỏ tenant filter | Data leak | Tenant filter + KV auth |
-| Chỉ unit-test một mapper | Không bắt drift TTL/CAS/flags | Integration tests hai chiều |
+| SDK upserts POJO using Java property names | Breaks `@Field`/converter mapping | Shared document schema contract |
+| Storing JSON-looking text with `RawStringTranscoder` | Non-JSON common flag | `JsonTranscoder`/`RawJsonTranscoder` |
+| Calling Base64 "encryption" | Zero confidentiality | Standard cryptography library |
+| SDK writes plaintext into encrypted field | Data leak / decryption failure | Unified crypto adapter |
+| Raw replace drops `_class` | Derived queries/mappings break | Full JSON contract |
+| Mapping `@Version` to a manual JSON counter | Loses CAS protection | KV/Spring CAS |
+| On CAS conflict, fall back to `upsert` | Lost updates | Read–merge–replace with CAS |
+| Replace forgets `preserveExpiry` | Session stays alive unintentionally | Explicit TTL policy |
+| SDK insert relies on `@Expiry` | No TTL configured | Explicit SDK expiry options |
+| Extending TTL on every read | Unintended sliding policy | Explicit `touch` only when permitted |
+| Reading expiry without `withExpiry` | Missing metadata | Request expiry explicitly |
+| Saving partial projection as entity | Strips fields | Read DTO ≠ write entity |
+| Assuming DML triggers Spring callbacks | Broken auditing, TTL, encryption | Dedicated DML tests |
+| Using `REQUEST_PLUS` as a CAS lock | Does not stop lost updates | CAS or transactions |
+| Raw SDK call inside `@Transactional` | May execute outside transaction | Proper transaction context |
+| Blindly retrying timeouts | Double application or overwrites | Idempotency and reconciliation |
+| Search without tenant filter | Data leak | Tenant filter + KV auth |
+| Unit-testing only a single mapper | Misses TTL/CAS/flag drift | Bidirectional integration tests |
 
-## 46. Ma trận chọn kỹ thuật
+## 46. Technique Selection Matrix
 
-| Nhu cầu | Đường ưu tiên | Điều kiện |
+| Need | Preferred Path | Conditions |
 | --- | --- | --- |
-| CRUD entity có converter/auditing | Repository/Template | `@Version`/`@Expiry` theo config |
-| Đổi một field session | SDK `mutateIn` hoặc Template | Path thật, CAS/TTL/audit |
-| Full replace có version | SDK `replace` | CAS, preserve expiry, full JSON |
-| Tạo session 30 phút | Repository hoặc SDK `insert(expiry)` | TTL/security đúng |
-| Gia hạn session có điều kiện | `touch`/`getAndTouch`/mutation | Sliding TTL policy |
-| Đọc current version để sửa | KV GET/Repository | CAS/current auth |
-| Lọc nhiều docs | SQL++ Query/GSI | Index/consistency/DTO |
-| Text search | Search Service | Index lag, auth, hydrate |
-| Tổng hợp lịch sử | Analytics | Ingestion lag/aggregate DTO |
-| Nhiều docs cùng commit | Transaction | Context tương thích |
-| Copy/migrate data | Versioned mapper/pipeline | Schema, crypto, TTL |
-| Raw non-JSON binary | `RawBinaryTranscoder` | Không dùng entity JSON query |
-| Field bảo mật | Crypto library + policy | Key rotation, không plaintext |
+| Entity CRUD with converters/auditing | Repository / Template | `@Version`/`@Expiry` per config |
+| Updating a single session field | SDK `mutateIn` or Template | Exact path, CAS/TTL/audit handled |
+| Versioned full replace | SDK `replace` | CAS, `preserveExpiry`, full JSON |
+| Creating a 30-minute session | Repository or SDK `insert(expiry)` | Correct TTL and security |
+| Conditionally extending a session | `touch` / `getAndTouch` / mutation | Explicit sliding TTL policy |
+| Reading current version for edits | KV GET / Repository | CAS and current authorization |
+| Filtering many documents | SQL++ Query / GSI | Indexes, consistency, DTOs |
+| Text search | Search Service | Index lag, auth, hydration |
+| Historical aggregations | Analytics | Ingestion lag and aggregate DTOs |
+| Multi-document atomic commit | Transaction | Compatible transaction context |
+| Data copy/migration | Versioned mapper/pipeline | Schema, crypto, TTL preserved |
+| Raw non-JSON binary | `RawBinaryTranscoder` | Not queried as JSON entities |
+| Sensitive fields | Crypto library + policy | Key rotation, zero plaintext |
 
-## 47. Checklist code review
+## 47. Code Review Checklist
 
-### Encoding và mapping
+### Encoding and Mapping
 
-- [ ] Đúng bucket/scope/collection/key generator.
-- [ ] JSON common flag đúng; không lẫn RawString và JSON object.
-- [ ] Field names khớp `@Field`, nested paths, converters.
-- [ ] Type hint `_class`/alias phù hợp Spring config.
-- [ ] Schema version khác CAS/type hint, có migration policy.
-- [ ] SDK serializer không bị coi là Spring `CouchbaseConverter`.
-- [ ] Auditing/callback owner khi raw SDK mutation.
-- [ ] Không dùng partial projection để full replace.
-- [ ] Encryption đúng field, không log plaintext/keys.
+- [ ] Correct bucket, scope, collection, and key generator.
+- [ ] Correct JSON common flag; never mix `RawStringTranscoder` with JSON objects.
+- [ ] Field names match `@Field`, nested paths, and converters.
+- [ ] Type hint (`_class`/alias) aligns with Spring config.
+- [ ] Schema version stays separate from CAS/type hints with an explicit migration policy.
+- [ ] SDK serializers are never assumed identical to Spring `CouchbaseConverter`.
+- [ ] Clear auditing/callback ownership when raw SDK mutations occur.
+- [ ] Partial projections are never used for full replaces.
+- [ ] Sensitive fields are encrypted properly with zero plaintext/keys in logs.
 
-### TTL, CAS và transaction
+### TTL, CAS, and Transactions
 
-- [ ] TTL absolute hay sliding được viết rõ.
-- [ ] Raw insert/replace/upsert có expiry/preserve policy.
-- [ ] Đã kiểm tra bucket/collection maxExpiry.
-- [ ] Expiry metadata dùng `withExpiry(true)` khi cần.
-- [ ] Conditional writes dùng CAS đúng.
-- [ ] Không giải conflict bằng unconditional upsert.
-- [ ] Retry có idempotency/ambiguous policy.
-- [ ] DML/subdoc TTL/auditing semantics có test riêng.
-- [ ] Multi-doc invariant dùng transaction/saga phù hợp.
+- [ ] Absolute vs. sliding TTL is documented explicitly.
+- [ ] Raw inserts/replaces/upserts enforce explicit expiry/preserve policies.
+- [ ] Bucket/collection `maxExpiry` is accounted for.
+- [ ] Expiry metadata inspection uses `withExpiry(true)` when needed.
+- [ ] Conditional writes pass CAS properly.
+- [ ] Conflicts are never resolved via unconditional upsert.
+- [ ] Retries follow idempotency and ambiguity policies.
+- [ ] DML/subdoc TTL and auditing semantics have dedicated tests.
+- [ ] Multi-document invariants use transactions or sagas appropriately.
 
-### Security, vận hành và QA
+### Security, Operations, and QA
 
-- [ ] Tenant từ authentication context, authorize từng key.
-- [ ] Search/Analytics/Query không rò fields nhạy cảm.
-- [ ] Index lag không bị chẩn đoán thành CAS/TTL bug.
-- [ ] Cluster do Spring quản lý và tái sử dụng.
-- [ ] Reactive path không block event loop.
-- [ ] Có integration tests Spring ↔ SDK cả hai hướng.
-- [ ] Có metrics cho CAS, expiry, decode, crypto errors.
-- [ ] Có canary/rollback plan khi đổi write path.
-- [ ] Đã kiểm chứng Server/SDK/Spring versions trước triển khai.
+- [ ] Tenant comes from authentication context and every key is authorized.
+- [ ] Search, Analytics, and Query never leak sensitive fields.
+- [ ] Index lag is never misdiagnosed as a CAS/TTL bug.
+- [ ] Spring-managed `Cluster` is reused centrally.
+- [ ] Reactive paths never block the event loop.
+- [ ] Bidirectional Spring ↔ SDK integration tests exist.
+- [ ] Metrics track CAS, expiry, decode, and crypto errors.
+- [ ] Canary and rollback plan exist before changing write paths.
+- [ ] Server, SDK, and Spring versions are verified prior to deployment.
 
-## 48. Bài tập thực hành
+## 48. Hands-On Exercise
 
-**Phần A — Khám phá schema thực**
+**Part A — Inspecting the Real Schema**
 
-1. Tạo `SessionEntity` với `@Field`, `@Version` và `@Expiry`.
-2. Save bằng Repository.
-3. SDK GET, quan sát JSON shape, type key, field names.
-4. Dùng `getOptions().withExpiry(true)` đọc expiry, ghi CAS.
-5. So sánh body với Java entity và KV metadata.
-6. SQL++ query bằng `user_id` và tenant filter.
+1. Create `SessionEntity` with `@Field`, `@Version`, and `@Expiry`.
+2. Save an instance via Repository.
+3. Read via SDK GET and inspect JSON shape, type key, and field names.
+4. Read expiry with `getOptions().withExpiry(true)` and record CAS.
+5. Compare the raw body against the Java entity and KV metadata.
+6. Run a SQL++ query filtering by `user_id` and tenant.
 
-**Phần B — Ghi SDK mà không làm hỏng session**
+**Part B — Writing via SDK Without Breaking Sessions**
 
-1. Implement `revokeSession` full GET + CAS replace + preserve expiry.
-2. Đọc lại Repository, kiểm tra mapped fields/`@Version`.
-3. Thử bỏ preserve expiry trong negative test riêng.
-4. Thử body partial và quan sát field bị mất trong fixture.
-5. Sửa bằng full-body contract hoặc subdoc.
-6. Gây CAS conflict giữa Repository/SDK.
+1. Implement `revokeSession` using full GET + CAS replace + `preserveExpiry`.
+2. Read back via Repository and verify mapped fields and `@Version`.
+3. Omit `preserveExpiry` in a dedicated negative test.
+4. Test writing a partial body and observe missing fields in a fixture.
+5. Fix using a full-body contract or sub-document mutation.
+6. Trigger a CAS conflict between Repository and SDK.
 
-**Phần C — Encoding và encryption**
+**Part C — Encoding and Encryption**
 
-1. So Java POJO từ SDK serializer và entity từ Spring converter.
-2. Dùng `RawJsonTranscoder` lưu JSON đã validate.
-3. Test `RawStringTranscoder` để quan sát khác biệt flags/query.
-4. Với môi trường hỗ trợ, kiểm chứng field encryption cả hai paths.
-5. Test key rotation và no-plaintext logs/Search index.
-6. Viết mapper `schemaVersion` V1/V2.
+1. Compare a Java POJO from the SDK serializer against an entity from Spring's converter.
+2. Use `RawJsonTranscoder` to persist validated JSON.
+3. Test `RawStringTranscoder` to observe flag and query differences.
+4. In a supporting environment, verify field-level encryption across both paths.
+5. Test key rotation and verify no plaintext appears in logs or Search indexes.
+6. Implement a `schemaVersion` V1/V2 mapper.
 
-**Phần D — Kiến trúc**
+**Part D — Architecture**
 
-1. Lập Document Contract đầy đủ.
-2. Viết ma trận Spring write/SDK read và SDK write/Spring read.
-3. Test absolute vs sliding TTL.
-4. So KV GET với SQL++ ngay sau mutation, giải thích index lag.
-5. Mô phỏng ambiguous timeout và reconciliation.
-6. Viết ADR chọn Repository/Template hay SDK cho một operation.
-7. Nêu test/QA chuyên môn cần chạy trước production.
+1. Draft a complete Document Contract.
+2. Build a compatibility matrix for Spring write / SDK read and SDK write / Spring read.
+3. Test absolute vs. sliding TTL.
+4. Compare KV GET vs. SQL++ immediately after mutation and explain index lag.
+5. Simulate an ambiguous timeout and design reconciliation.
+6. Write an ADR choosing Repository/Template vs. SDK for an operation.
+7. List technical QA tests required before production release.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Encoding có giống encryption bảo mật không?
-2. JSON common flag có vai trò gì?
-3. RawStringTranscoder có thể làm một JSON-looking string khó query thế nào?
-4. SDK JsonSerializer có tự hiểu `@Field` không?
-5. `_class` và `schemaVersion` khác nhau ra sao?
-6. CAS/expiry/key nằm ở body hay KV metadata?
-7. Vì sao Spring `@Expiry` không tự ảnh hưởng SDK insert?
-8. `preserveExpiry(true)` và `cas(...)` giải quyết hai việc nào?
-9. Absolute TTL và sliding TTL khác nhau thế nào?
-10. Bucket/collection maxExpiry có thể ảnh hưởng explicit TTL ra sao?
-11. Vì sao `@Version` không phải counter Java tăng thủ công?
-12. SDK upsert không CAS có được Spring version bảo vệ không?
-13. Vì sao partial SQL++ projection không làm full replacement?
-14. `mutateIn` có tự chạy Spring auditing/encryption không?
-15. SQL++ DML có kế thừa `@Expiry` không?
-16. `REQUEST_PLUS` có tạo CAS lock không?
-17. Spring transaction có tự enlist raw SDK writes tùy ý không?
-18. Re-serialize encrypted field có nguy cơ gì?
-19. Vì sao hash ciphertext không ổn định cho idempotency?
-20. Các tests Spring ↔ SDK phải bao phủ gì?
-21. Session hết hạn sai: phân biệt TTL reset với index lag ra sao?
-22. Durability có thay CAS/transaction được không?
-23. Tenant auth/audit nên nằm ở đâu khi nhiều write paths?
-24. Khi nào giữ Repository thay vì “tối ưu” sang SDK direct?
+1. Is encoding the same as cryptographic encryption?
+2. What role does the JSON common flag play?
+3. How can `RawStringTranscoder` make a JSON-looking string hard to query?
+4. Does the SDK `JsonSerializer` automatically honor `@Field`?
+5. How do `_class` and `schemaVersion` differ?
+6. Do CAS, expiry, and keys live in the JSON body or KV metadata?
+7. Why does Spring's `@Expiry` not automatically affect SDK inserts?
+8. What distinct problems do `preserveExpiry(true)` and `cas(...)` solve?
+9. How do absolute TTL and sliding TTL differ?
+10. How can bucket/collection `maxExpiry` affect explicit TTLs?
+11. Why is `@Version` not a manually incremented Java counter?
+12. Is an SDK upsert without CAS protected by Spring's version check?
+13. Why must a partial SQL++ projection never be used for full replacement?
+14. Does `mutateIn` automatically trigger Spring auditing or encryption?
+15. Does SQL++ DML inherit `@Expiry`?
+16. Does `REQUEST_PLUS` create a CAS lock?
+17. Does a Spring transaction automatically enlist arbitrary raw SDK writes?
+18. What is the risk of re-serializing an encrypted field?
+19. Why is hashing ciphertext unstable for idempotency?
+20. What must bidirectional Spring ↔ SDK tests cover?
+21. Session expired unexpectedly: how do you distinguish a TTL reset from index lag?
+22. Can durability replace CAS or transactions?
+23. Where should tenant authorization and auditing live across multiple write paths?
+24. When should you keep Repository instead of "optimizing" with direct SDK calls?
 
-## 49. Tài liệu chính thức và đối chiếu phiên bản
+## 49. Official Documentation and Version Cross-Check
 
 - [Couchbase Java SDK — Transcoders and Non-JSON Documents](https://docs.couchbase.com/java-sdk/current/howtos/transcoders-nonjson.html): `JsonTranscoder`, `JsonSerializer`, common flags, RawJson/String/Binary.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, expiry, `withExpiry`, `preserveExpiry`, mutation options.
-- [Couchbase Java SDK — Data Durability and Expiration](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): maxExpiry, durability, transaction boundaries.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, expiry, `withExpiry`, `preserveExpiry`, and mutation options.
+- [Couchbase Java SDK — Data Durability and Expiration](https://docs.couchbase.com/java-sdk/current/concept-docs/data-durability-acid-transactions.html): `maxExpiry`, durability, and transaction boundaries.
 - [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): `lookupIn`/`mutateIn`.
-- [Couchbase Java SDK — Field-Level Encryption](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html): optional library, encryption key management.
-- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Query Service và consistency.
+- [Couchbase Java SDK — Field-Level Encryption](https://docs.couchbase.com/java-sdk/current/howtos/encrypting-using-sdk.html): optional library and encryption key management.
+- [Couchbase Java SDK — SQL++ Queries](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): Query Service and consistency.
 - [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): multi-document transactions.
-- [Couchbase Java SDK — Async/Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive KV và concurrency.
-- [Spring Data Couchbase — Entity Modeling](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Field`, `@Version`, type hints, auditing, expiry.
-- [Spring Data Couchbase — @Expiry API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/Expiry.html): expiry unit/expression.
-- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD/entity mapping và optimistic locking.
+- [Couchbase Java SDK — Async/Reactive APIs](https://docs.couchbase.com/java-sdk/current/howtos/concurrent-async-apis.html): reactive KV and concurrency.
+- [Spring Data Couchbase — Entity Modeling](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Field`, `@Version`, type hints, auditing, and expiry.
+- [Spring Data Couchbase — @Expiry API](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/Expiry.html): expiry units and expressions.
+- [Spring Data Couchbase — Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD/entity mapping and optimistic locking.
 - [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html): lower-level entity operations.
-- [Couchbase Server — SQL++ UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): DML và version-dependent expiry behavior.
+- [Couchbase Server — SQL++ UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): DML and version-dependent expiry behavior.
 
-**Lưu ý phiên bản:** Các code snippets minh họa **Couchbase Java SDK 3.x** và Spring Data Couchbase tương thích. Tên/chữ ký `@Expiry`/`@Document`, maxExpiry, preserve-expiry, common flags, SDK transcoders, custom conversion, transaction integration và field-level encryption phụ thuộc **Server/SDK/Spring Data/edition**. Trước khi dùng production cần khóa dependencies, compile, integration test và đánh giá TTL/CAS/crypto trên deployment thực. Nội dung viết ở STEP 4 không thay vòng Content QA chuyên môn/biên dịch ở STEP 6.
+**Version notes:** Code snippets illustrate **Couchbase Java SDK 3.x** and compatible Spring Data Couchbase versions. `@Expiry`/`@Document` signatures, `maxExpiry`, `preserveExpiry`, common flags, SDK transcoders, custom conversions, transaction integration, and field-level encryption depend on your **Server/SDK/Spring Data/edition**. Before production use, pin dependencies, compile, run integration tests, and validate TTL/CAS/crypto behavior on a real deployment. Authoring at STEP 4 does not replace technical/editorial Content QA at STEP 6.
 
-> **Ghi nhớ:** Cùng truy cập một key không có nghĩa Repository, Template và SDK direct **tự tương thích**. Hãy giữ một Document Contract về encoding/common flags, field names/type hints/schema, encryption, TTL và CAS. `cas(...)` chống ghi đè stale version, `preserveExpiry(...)` giữ thời điểm hết hạn, converter giữ mapping, crypto bảo vệ fields — **không cơ chế nào tự thay nhiệm vụ của cơ chế khác**.
-
+> **Key Takeaway:** Accessing the same key does not make Repository, Template, and direct SDK calls **automatically compatible**. Maintain a single Document Contract covering encoding/common flags, field names/type hints/schema, encryption, TTL, and CAS. `cas(...)` prevents overwriting stale versions, `preserveExpiry(...)` retains expiration timestamps, converters preserve mappings, and crypto protects fields—**no mechanism performs another's job automatically**.

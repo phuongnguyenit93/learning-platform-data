@@ -1,58 +1,58 @@
-# Ánh xạ kết quả thuật toán thành DTO thay vì entity dùng để lưu
+# Mapping Algorithm Results to DTOs Instead of Persistence Entities
 
-Truy vấn chuyên biệt thường trả về dữ liệu được tính toán ngay trong lúc đọc graph: điểm PageRank, độ tương đồng, số lượng láng giềng, thứ hạng, khoảng cách hoặc đường đi. Những giá trị này mô tả kết quả của một phép tính, không nhất thiết là thuộc tính bền vững của node hay relationship. Trong Spring Data Neo4j (SDN), nên ánh xạ chúng thành DTO dành cho đọc thay vì cố biến toàn bộ kết quả thành entity `@Node` để lưu.
+Specialized queries often return values computed on the fly while reading the graph: PageRank scores, similarity scores, neighbor counts, rankings, distances, or paths. These values describe the outcome of a computation, not necessarily durable properties of nodes or relationships. In Spring Data Neo4j (SDN), map them to read-oriented DTOs instead of forcing every result into `@Node` persistence entities.
 
-DTO giúp biểu diễn đúng hình dạng kết quả mà use case cần, giới hạn số field trả về và tránh đưa một object chỉ được hydrate một phần vào luồng ghi. Với thuật toán Neo4j Graph Data Science (GDS), chế độ `stream` trả các hàng kết quả có thể ánh xạ trực tiếp thành DTO bằng `Neo4jClient.fetchAs(...).mappedBy(...)`.
+DTOs represent the exact shape a use case needs, limit the fields returned, and keep partially hydrated objects out of write flows. With Neo4j Graph Data Science (GDS) algorithms, `stream` mode returns result rows that can be mapped directly into DTOs using `Neo4jClient.fetchAs(...).mappedBy(...)`.
 
-## 1. Kết quả thuật toán không đồng nghĩa với entity
+## 1. Algorithm Results Are Not Equivalent to Entities
 
-Một entity `@Node` mô tả dữ liệu có danh tính và vòng đời trong graph. Ví dụ `Person` có `personId`, `name` và các relationship như `FOLLOWS`. Một kết quả thuật toán PageRank lại có thể chỉ gồm `personId`, `name` và `score`.
+A `@Node` entity models data with identity and a lifecycle in the graph. For example, `Person` has `personId`, `name`, and relationships such as `FOLLOWS`. A PageRank algorithm result, by contrast, might only contain `personId`, `name`, and `score`.
 
-Hai loại dữ liệu có mục đích khác nhau:
+The two data types serve different purposes:
 
-| Dữ liệu | Mục đích | Kiểu Java phù hợp |
+| Data | Purpose | Suitable Java Type |
 |---|---|---|
-| Person được lưu trong graph | Đại diện node và các relationship được mapping | Entity `@Node` |
-| Điểm PageRank tại thời điểm truy vấn | Hiển thị thứ hạng hoặc dùng để xếp hạng | `PersonRankDto` |
-| Điểm tương đồng giữa hai người | Hiển thị gợi ý kết nối | `SimilarityDto` |
-| Đường đi ngắn nhất giữa hai điểm | Hiển thị tuyến đường và tổng chi phí | `PathResultDto` |
-| Thống kê số node, số cạnh hoặc percentile | Hiển thị báo cáo tổng hợp | DTO thống kê |
+| `Person` stored in the graph | Represents a node and mapped relationships | `@Node` entity |
+| Query-time PageRank score | Displays rankings or sorts results | `PersonRankDto` |
+| Similarity score between two people | Displays connection recommendations | `SimilarityDto` |
+| Shortest path between two points | Displays route and total cost | `PathResultDto` |
+| Node counts, edge counts, or percentiles | Displays summary reports | Statistics DTO |
 
-Nếu kết quả chỉ dùng để trả API, hiển thị hoặc tính toán tiếp ở tầng ứng dụng, DTO là read model tự nhiên. DTO không cần `@Node`, `@Id`, `@Relationship` và không nên được truyền vào repository `save()`.
+When results are only used for API responses, display, or further application-layer computation, a DTO is the natural read model. DTOs do not need `@Node`, `@Id`, or `@Relationship`, and should never be passed to a repository's `save()` method.
 
-### Vì sao không hydrate entity rồi trả về?
+### Why Not Hydrate and Return the Entity?
 
-Một entity được SDN hydrate từ custom query có thể chỉ chứa một phần property hoặc relationship. Nếu sau đó ứng dụng sửa entity này rồi lưu lại, SDN có thể xem phần graph chưa được hydrate là dữ liệu không có và xóa hoặc ghi đè relationship ngoài ý muốn.
+An entity hydrated by SDN from a custom query may contain only a subset of properties or relationships. If the application later modifies and saves that entity, SDN can treat the unhydrated portions of the graph as absent and unintentionally delete or overwrite relationships.
 
-Kết quả thuật toán còn có thể chứa field không thuộc graph như `score`, `rank`, `similarity` hoặc `totalCost`. Việc thêm những field này vào entity chỉ để nhận kết quả sẽ trộn dữ liệu tính toán tạm thời với mô hình persistence.
+Algorithm results may also include non-graph fields such as `score`, `rank`, `similarity`, or `totalCost`. Adding those fields to an entity merely to receive query output mixes transient computed values into the persistence model.
 
-Hãy giữ ranh giới rõ ràng:
+Keep a clear boundary:
 
-- Entity biểu diễn dữ liệu graph cần đọc/ghi.
-- DTO biểu diễn kết quả truy vấn hoặc thuật toán dành cho một use case.
-- Mapper chuyển dữ liệu từ record Neo4j sang DTO.
-- Nếu kết quả thuật toán cần lưu lâu dài, hãy chủ động ghi nó thành property hoặc relationship bằng quy trình phù hợp rồi đọc lại theo mô hình đã thiết kế.
+- Entities represent graph data to be read and written.
+- DTOs represent query or algorithm outputs tailored to a specific use case.
+- Mappers transform Neo4j records into DTOs.
+- If an algorithm result needs long-term persistence, explicitly write it as a property or relationship through a proper workflow and read it back under the designed model.
 
-## 2. Chọn đúng execution mode của GDS
+## 2. Choosing the Right GDS Execution Mode
 
-Neo4j Graph Data Science cung cấp các execution mode khác nhau. Chọn mode trước khi thiết kế DTO:
+Neo4j Graph Data Science offers different execution modes. Choose the mode before designing your DTO:
 
-| Mode | Kết quả | Có ghi dữ liệu không? | Use case thường gặp |
+| Mode | Output | Writes Data? | Common Use Case |
 |---|---|---|---|
-| `stream` | Các hàng kết quả của thuật toán | Không ghi graph | Trả điểm, thứ hạng hoặc đường đi thành DTO |
-| `stats` | Một hàng thống kê tổng hợp | Không | Lấy số lượng và phân phối kết quả |
-| `mutate` | Thống kê; kết quả được thêm vào graph trong bộ nhớ | Không ghi về database | Dùng kết quả thuật toán tiếp theo trong cùng projected graph |
-| `write` | Thống kê; kết quả được ghi về Neo4j | Có | Lưu điểm hoặc relationship để nhiều truy vấn sau sử dụng |
+| `stream` | Algorithm result rows | Does not write to graph | Returning scores, ranks, or paths as DTOs |
+| `stats` | Single summary statistics row | No | Retrieving counts and result distributions |
+| `mutate` | Statistics; results added to in-memory graph | Does not write to database | Reusing algorithm outputs in subsequent steps on the same projected graph |
+| `write` | Statistics; results written back to Neo4j | Yes | Persisting scores or relationships for many downstream queries |
 
-Với yêu cầu ánh xạ kết quả thành DTO mà không thay đổi graph, `stream` thường là lựa chọn phù hợp. Ví dụ PageRank stream trả `nodeId` và `score`; Cypher có thể bổ sung các property cần thiết rồi trả một record phẳng.
+When mapping results to DTOs without altering the graph, `stream` is usually the right choice. For example, PageRank stream returns `nodeId` and `score`; Cypher can enrich them with needed properties and return a flat record.
 
-Nếu ứng dụng cần đọc lại score nhiều lần mà không chạy thuật toán mỗi request, cân nhắc `write` để lưu score vào property của node. Khi đó kết quả đã trở thành dữ liệu graph và có thể được truy vấn theo mô hình persistence. `mutate` chỉ thay đổi projected graph trong bộ nhớ; nó không tự ghi kết quả về database.
+If the application needs to read scores repeatedly without re-running the algorithm on every request, consider `write` to persist scores onto node properties. At that point, the result becomes graph data queryable under the persistence model. `mutate` only modifies the in-memory projected graph; it does not automatically persist results to the database.
 
-GDS là thư viện/procedure cần được cài đặt và cấu hình trên Neo4j. Các ví dụ dưới đây giả định graph projection `socialGraph` đã tồn tại và có các node `Person` với property `personId` ổn định cùng `name`.
+GDS is a library/procedure package that must be installed and configured on Neo4j. The examples below assume the `socialGraph` projection already exists and contains `Person` nodes with a stable `personId` property and `name`.
 
-## 3. Dùng GDS stream và trả các scalar có ý nghĩa nghiệp vụ
+## 3. Using GDS Stream and Returning Meaningful Business Scalars
 
-PageRank trả về `nodeId` và `score`. `nodeId` là định danh nội bộ của node trong Neo4j, không phải khóa nghiệp vụ phù hợp để lưu vào API hoặc DTO lâu dài. Dùng `gds.util.asNode(nodeId)` để lấy node tương ứng, sau đó trả `personId` và các field cần thiết.
+PageRank returns `nodeId` and `score`. `nodeId` is Neo4j's internal node identifier, not a business key suitable for long-term storage or APIs/DTOs. Use `gds.util.asNode(nodeId)` to fetch the corresponding node, then return `personId` and the needed fields.
 
 ```cypher
 CALL gds.pageRank.stream($graphName)
@@ -67,27 +67,27 @@ ORDER BY score DESC, personId ASC
 LIMIT $limit;
 ```
 
-Truy vấn thực hiện các bước:
+The query performs these steps:
 
-1. Gọi thuật toán PageRank ở mode `stream` trên graph đã project.
-2. Nhận `nodeId` và `score` từ GDS.
-3. Chuyển `nodeId` về node bằng `gds.util.asNode()`.
-4. Loại kết quả không còn node hoặc thiếu business ID.
-5. Chỉ trả ba cột cần cho read model.
-6. Sắp xếp ổn định theo score giảm dần và `personId` tăng dần.
-7. Giới hạn số kết quả ở database bằng `$limit`.
+1. Calls the PageRank algorithm in `stream` mode on the projected graph.
+2. Receives `nodeId` and `score` from GDS.
+3. Resolves `nodeId` to a node using `gds.util.asNode()`.
+4. Filters out records where the node no longer exists or lacks a business ID.
+5. Returns only the three columns needed for the read model.
+6. Sorts deterministically by descending `score` and ascending `personId`.
+7. Limits results in the database with `$limit`.
 
-Alias trong `RETURN` là hợp đồng giữa Cypher và mapper Java. Nếu đổi `personId` thành `id`, mapper cũng phải đổi theo.
+The aliases in `RETURN` form the contract between Cypher and the Java mapper. If `personId` changes to `id`, the mapper must be updated to match.
 
-### Vì sao không trả nodeId trực tiếp?
+### Why Not Return nodeId Directly?
 
-Internal node ID chỉ có ý nghĩa trong database và vòng đời của node. Khi node bị xóa hoặc database được thay đổi, không nên dùng giá trị này như một business key trong DTO, URL hoặc dữ liệu tích hợp giữa các hệ thống. Trả `personId` giúp consumer có một định danh ổn định theo miền nghiệp vụ.
+Internal node IDs only have meaning inside the database and for the lifetime of that node. When nodes are deleted or databases change, internal IDs should never serve as business keys in DTOs, URLs, or cross-system integration payloads. Returning `personId` gives consumers a stable domain identifier.
 
-`gds.util.asNode()` có thể trả `null` nếu node tương ứng không còn tồn tại trong database. Điều kiện `WHERE person IS NOT NULL` bảo vệ các phép truy cập property phía sau. Nếu thuật toán sử dụng một graph projection cũ, cần xem xét thời điểm projection được tạo và chính sách refresh graph.
+`gds.util.asNode()` can return `null` if the corresponding node no longer exists in the database. `WHERE person IS NOT NULL` guards subsequent property accesses. If the algorithm runs on an older graph projection, account for when the projection was created and your graph refresh policy.
 
-## 4. Thiết kế DTO riêng cho kết quả thuật toán
+## 4. Designing a Dedicated DTO for Algorithm Results
 
-DTO chỉ chứa các field mà use case cần:
+The DTO contains only the fields required by the use case:
 
 ```java
 public record PersonRankDto(
@@ -97,18 +97,18 @@ public record PersonRankDto(
 }
 ```
 
-Đây là một read model:
+This is a read model:
 
-- Không có `@Node` vì nó không đại diện node cần persistence.
-- Không có `@Id` vì khóa của DTO chỉ là dữ liệu kết quả.
-- Không có relationship collection vì truy vấn chỉ trả score và thông tin nhận diện.
-- Không cần đưa toàn bộ thuộc tính của `Person` vào DTO.
+- No `@Node`, because it does not represent a persisted node.
+- No `@Id`, because the DTO's fields are merely result values.
+- No relationship collections, because the query only returns scores and identifying metadata.
+- No need to pull every property of `Person` into the DTO.
 
-Nếu API cần thứ hạng, có thể bổ sung `rank` bằng Cypher `row_number()` hoặc tính ở tầng ứng dụng sau khi đã có thứ tự ổn định. Nếu chỉ trả top N, nên giới hạn bằng `ORDER BY` và `LIMIT` ngay trong Cypher để giảm số record truyền qua Bolt.
+If the API needs a rank number, you can add `rank` using Cypher or compute it in the application layer once a deterministic ordering is established. If only returning the top N, apply `ORDER BY` and `LIMIT` directly in Cypher to reduce records transferred over Bolt.
 
-## 5. Ánh xạ bằng Neo4jClient.fetchAs(...).mappedBy(...)
+## 5. Mapping with Neo4jClient.fetchAs(...).mappedBy(...)
 
-`Neo4jClient` phù hợp với custom query có kết quả không phải domain entity. API `fetchAs(Target.class).mappedBy(...)` cho phép đọc từng `Record` và tự tạo DTO. `Neo4jClient` vẫn tham gia transaction management của Spring, đồng thời cung cấp parameter binding và Neo4j type system cho mapper.
+`Neo4jClient` is well suited for custom queries whose outputs are not domain entities. The `fetchAs(Target.class).mappedBy(...)` API lets you read each `Record` and construct the DTO directly. `Neo4jClient` still participates in Spring transaction management while providing parameter binding and access to the Neo4j type system in the mapper.
 
 ```java
 import java.util.Collection;
@@ -169,21 +169,21 @@ public class PersonRankingReader {
 }
 ```
 
-`typeSystem` được cung cấp trong mapper khi cần chuyển đổi kiểu Neo4j đặc thù. Ví dụ này chỉ cần đọc các scalar nên không sử dụng tham số đó. `Value.isNull()` được kiểm tra trước khi gọi `asString()` để xử lý trường hợp `name` không có giá trị.
+`typeSystem` is passed to the mapper when specialized Neo4j type conversions are needed. This example only reads scalars, so it does not use that parameter. `Value.isNull()` is checked before calling `asString()` to handle cases where `name` is absent.
 
-Các điểm cần giữ nhất quán:
+Points to keep consistent:
 
-- `Cypher.parameter`/parameter name và `.bind(...).to(...)` phải khớp nhau.
-- Alias `personId`, `name`, `score` phải khớp với các key đọc từ `Record`.
-- Kiểu dữ liệu Cypher trả về phải phù hợp với cách đọc `asString()` hoặc `asDouble()`.
-- Kiểm tra null trước khi chuyển đổi các field tùy chọn.
-- Dùng `all()` khi thực sự cần collection; với kết quả lớn, giới hạn hoặc phân trang trước khi materialize.
+- Parameter names in the query and `.bind(...).to(...)` must match.
+- The aliases `personId`, `name`, and `score` must match the keys read from `Record`.
+- Returned Cypher types must match calls like `asString()` or `asDouble()`.
+- Check for null before converting optional fields.
+- Use `all()` when a collection is genuinely needed; for large result sets, limit or paginate before materializing.
 
-## 6. Khi nào dùng DTO projection trực tiếp từ repository?
+## 6. When to Use Repository DTO Projections Directly?
 
-SDN hỗ trợ DTO-based projection cho repository query. Cách này thuận tiện khi custom query trả về node domain cùng một vài thuộc tính tính toán bổ sung.
+SDN supports DTO-based projections for repository queries. This is convenient when a custom query returns a domain node together with a few extra computed properties.
 
-Giả sử repository quản lý entity `Person`:
+Suppose a repository manages the `Person` entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -199,7 +199,7 @@ public class Person {
 }
 ```
 
-DTO projection có các field của entity và thêm `score`:
+A DTO projection has the entity's fields plus `score`:
 
 ```java
 public class PersonRankView {
@@ -221,7 +221,7 @@ public class PersonRankView {
 }
 ```
 
-Repository có thể trả projection:
+The repository can return the projection:
 
 ```java
 import java.util.List;
@@ -247,28 +247,28 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Trong DTO projection, các thuộc tính của domain type được dùng để populate phần entity của DTO; thuộc tính bổ sung như `score` được lấy từ record trả về. Tên thuộc tính/alias bổ sung phải khớp chính xác. Các kiểu đơn giản và persistent entity được hỗ trợ; collection của chúng có thể dùng, còn Map không phải kiểu bổ sung được hỗ trợ theo cơ chế projection này.
+In a DTO projection, properties of the domain type populate the entity portion of the DTO; extra properties like `score` are populated from the returned record. Extra property/alias names must match exactly. Simple types and persistent entities (as well as collections of them) are supported, whereas `Map` is not a supported extra property type under this projection mechanism.
 
-Với kết quả thuần thuật toán gồm nhiều scalar hoặc cấu trúc tùy chỉnh, `Neo4jClient` thường rõ ràng hơn vì mapper quyết định trực tiếp từng field. DTO projection qua repository phù hợp khi kết quả vẫn gắn với một root entity và chỉ thêm một số field tính toán.
+For purely algorithmic results made of multiple scalars or custom shapes, `Neo4jClient` is usually clearer because the mapper controls each field directly. Repository DTO projections fit when the result remains anchored to a root entity and only adds a few computed fields.
 
-## 7. Chọn giữa repository projection và Neo4jClient
+## 7. Choosing Between Repository Projections and Neo4jClient
 
-| Tiêu chí | Repository DTO projection | `Neo4jClient` custom mapping |
+| Criterion | Repository DTO Projection | `Neo4jClient` Custom Mapping |
 |---|---|---|
-| Kết quả gắn với root entity | Phù hợp | Có thể làm được nhưng phải tự map |
-| Kết quả là các scalar thuật toán độc lập | Có giới hạn theo quy tắc projection | Rất phù hợp |
-| Cần kiểm soát conversion từng field | Ít trực tiếp hơn | Chủ động qua `mappedBy` |
-| Kết quả có cấu trúc tùy biến | Bị giới hạn bởi kiểu projection | Có thể tự xây DTO hoặc collection |
-| Query cần parameter binding fluent | Dùng `@Query` và `@Param` | Có `.bind(...).to(...)` |
-| Cần fragment repository tái sử dụng | Có thể khai báo method projection | Có thể đóng gói custom fragment dùng `Neo4jClient` |
+| Result tied to a root entity | Suitable | Possible, though mapped manually |
+| Result consists of standalone algorithm scalars | Constrained by projection rules | Very suitable |
+| Need fine-grained per-field conversion control | Less direct | Explicit via `mappedBy` |
+| Result has a custom structure | Constrained by projection types | Can construct custom DTOs or collections |
+| Query needs fluent parameter binding | Uses `@Query` and `@Param` | Uses `.bind(...).to(...)` |
+| Need reusable repository fragment | Can declare projection methods | Can wrap custom fragment using `Neo4jClient` |
 
-Không cần tạo một entity chỉ để có nơi đặt kết quả. Chọn abstraction dựa trên hình dạng kết quả và mục đích của object ở tầng ứng dụng.
+Do not create an entity just to have somewhere to hold results. Choose the abstraction based on the result shape and the object's role in the application layer.
 
-## 8. Ánh xạ kết quả khác kiểu: điểm, thống kê và danh sách ID
+## 8. Mapping Other Result Shapes: Scores, Statistics, and ID Lists
 
-Không phải thuật toán nào cũng trả một node và một score. Một số thuật toán trả cặp node cùng điểm tương đồng; một số trả component ID; một số trả danh sách ID của node trên đường đi.
+Not every algorithm returns one node and one score. Some return node pairs with similarity scores; some return component IDs; some return lists of node IDs along a path.
 
-Ví dụ DTO cho kết quả tương đồng:
+Example DTO for similarity results:
 
 ```java
 public record PersonSimilarityDto(
@@ -278,7 +278,7 @@ public record PersonSimilarityDto(
 }
 ```
 
-Cypher cần chuyển cả hai internal ID về node rồi trả business key:
+Cypher resolves both internal IDs to nodes and returns business keys:
 
 ```cypher
 CALL gds.nodeSimilarity.stream($graphName)
@@ -295,43 +295,43 @@ ORDER BY similarity DESC, sourcePersonId, targetPersonId
 LIMIT $limit;
 ```
 
-Khi viết mapper, ánh xạ từng alias về field tương ứng. Không đưa toàn bộ node vào DTO nếu màn hình chỉ cần ID và score; tránh truyền các property không cần thiết qua network.
+When writing the mapper, map each alias to its corresponding field. Do not put entire nodes into the DTO if the UI only needs IDs and scores; avoid sending unnecessary properties over the network.
 
-Với thuật toán trả danh sách node ID, có thể dùng `gds.util.asNodes(nodeIds)` rồi biến thành list business ID trong Cypher. Hãy kiểm tra node có thể không còn tồn tại và xử lý giá trị null phù hợp. Với kết quả đường đi, DTO có thể chứa `List<String>` business ID và tổng chi phí thay vì lưu một `Path` hoặc graph entity đầy đủ.
+For algorithms returning lists of node IDs, you can use `gds.util.asNodes(nodeIds)` and extract business IDs into a list in Cypher. Check for nodes that may no longer exist and handle nulls appropriately. For path results, a DTO can hold a `List<String>` of business IDs and total cost rather than storing a full `Path` or graph entity.
 
-## 9. Kiểm soát kích thước kết quả và hiệu năng
+## 9. Controlling Result Size and Performance
 
-Kết quả `stream` có thể rất lớn, đôi khi cùng bậc với số node trong projected graph. Không nên gọi `all()` cho toàn bộ kết quả nếu API chỉ cần top 20 hoặc một trang nhỏ.
+`stream` outputs can be very large, sometimes on the order of the number of nodes in the projected graph. Avoid calling `all()` on the entire result set if the API only needs the top 20 or a small page.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Chỉ `RETURN` field cần thiết cho DTO.
-2. Dùng `ORDER BY` và `LIMIT` trong Cypher cho use case top N.
-3. Dùng stable tie-breaker như business ID để thứ tự ổn định khi score bằng nhau.
-4. Dùng pagination/streaming phù hợp khi kết quả lớn; không materialize toàn bộ graph vào heap chỉ để trả một API.
-5. Chọn graph projection và cấu hình thuật toán phù hợp; DTO mapping không làm thuật toán rẻ hơn nếu GDS vẫn phải tính trên toàn graph.
-6. Đo thời gian chạy procedure, số record, dữ liệu trả về và heap phía ứng dụng.
+1. `RETURN` only the fields needed for the DTO.
+2. Use `ORDER BY` and `LIMIT` in Cypher for top-N use cases.
+3. Use a stable tiebreaker such as a business ID to keep ordering deterministic when scores tie.
+4. Use appropriate pagination/streaming for large results; do not materialize an entire graph on the heap just to serve one API call.
+5. Choose an appropriate graph projection and algorithm configuration; DTO mapping does not make the algorithm cheaper if GDS still computes across the whole graph.
+6. Measure procedure runtime, record count, payload size, and application heap usage.
 
-`LIMIT` giới hạn số record được trả về nhưng không nhất thiết làm cho thuật toán chỉ tính trên đúng số node đó. PageRank vẫn có thể phải chạy trên toàn bộ graph projection trước khi Cypher chọn top N. Nếu cần giảm chi phí tính toán, hãy xem xét phạm vi projection, cấu hình thuật toán hoặc cách lưu kết quả dùng lại.
+`LIMIT` restricts the number of records returned, but does not necessarily make the algorithm compute over only that many nodes. PageRank may still need to run across the entire graph projection before Cypher picks the top N. To reduce computation cost, look at projection scope, algorithm configuration, or persisting results for reuse.
 
-## 10. Không lưu nhầm DTO hoặc entity hydrate một phần
+## 10. Never Accidentally Save DTOs or Partially Hydrated Entities
 
-DTO là object đọc. Không truyền `PersonRankDto` hoặc `PersonRankView` vào `personRepository.save(...)`. Nó không đại diện cho node hoàn chỉnh và score có thể thay đổi sau mỗi lần chạy thuật toán.
+A DTO is a read object. Never pass `PersonRankDto` or `PersonRankView` into `personRepository.save(...)`. It does not represent a complete node, and scores can change every time the algorithm runs.
 
-Tương tự, không trả entity `Person` được hydrate một phần từ custom query rồi dùng lại như aggregate đầy đủ để lưu. SDN xem entity mapping là mô hình dữ liệu cần được đồng bộ; các relationship không được query hydrate có thể bị ảnh hưởng khi lưu.
+Likewise, never return a partially hydrated `Person` entity from a custom query and reuse it as a full aggregate for saving. SDN treats entity mapping as the complete data model to synchronize; relationships not hydrated by the query can be affected on save.
 
-Nếu yêu cầu nghiệp vụ thay đổi và score cần được lưu lâu dài:
+If business requirements change and scores must be stored long-term:
 
-1. Chọn property đích rõ ràng, ví dụ `pageRankScore`.
-2. Chạy GDS ở mode `write` hoặc ghi kết quả bằng Cypher theo khóa ổn định.
-3. Quản lý thời điểm tính, phiên bản thuật toán và cấu hình nếu cần audit.
-4. Đọc lại bằng entity hoặc projection phù hợp với mục tiêu sử dụng.
+1. Choose an explicit target property, such as `pageRankScore`.
+2. Run GDS in `write` mode or write results with Cypher keyed by a stable identifier.
+3. Track computation timestamps, algorithm versions, and configuration if auditing is required.
+4. Read the data back using entities or projections tailored to the usage goal.
 
-Không dùng `stream` rồi tự động lưu từng DTO trở lại node nếu chưa xác định rõ tính nhất quán, transaction, phiên bản kết quả và tác động khi thuật toán chạy lại.
+Never use `stream` and then automatically save each DTO back to nodes without clearly defining consistency, transactions, result versioning, and re-run behavior.
 
-## 11. Kiểm thử mapping DTO
+## 11. Testing DTO Mapping
 
-Kiểm thử cần xác nhận cả truy vấn lẫn hợp đồng alias/kiểu dữ liệu:
+Tests should verify both the query and the alias/type contract:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -361,55 +361,55 @@ class PersonRankingReaderTest {
 }
 ```
 
-Đây là integration test cần graph projection `socialGraph` và dữ liệu test được tạo trước. Nếu GDS không có trong môi trường test, có thể kiểm thử mapper độc lập bằng fixture `Record` hoặc kiểm thử custom query với một query Cypher trả cùng alias và kiểu dữ liệu.
+This is an integration test that requires the `socialGraph` projection and test data to be prepared beforehand. If GDS is unavailable in the test environment, you can unit test the mapper independently with fixture `Record` objects or test the custom query with a Cypher query returning the same aliases and types.
 
-Các trường hợp nên kiểm tra thêm:
+Additional cases to test:
 
-- `personId` bị thiếu: query loại bỏ node hoặc mapper từ chối dữ liệu.
-- `name` null: DTO nhận null theo hợp đồng đã chọn.
-- `score` không phải numeric: test phải thất bại để phát hiện schema kết quả sai.
-- Hai node có cùng score: thứ tự vẫn ổn định nhờ tie-breaker.
-- `limit` bằng 0 hoặc âm: tầng ứng dụng từ chối trước khi gửi query.
-- Node trong projection không còn trong database: `gds.util.asNode()` trả null và query xử lý an toàn.
+- Missing `personId`: the query filters out the node or the mapper rejects the data.
+- Null `name`: the DTO receives `null` per the defined contract.
+- Non-numeric `score`: the test must fail to catch a broken result schema.
+- Two nodes with equal scores: ordering stays deterministic thanks to the tiebreaker.
+- Zero or negative `limit`: the application layer rejects it before sending the query.
+- Node in projection no longer in database: `gds.util.asNode()` returns null and the query handles it safely.
 
-## 12. Những lỗi thường gặp
+## 12. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Ánh xạ kết quả thuật toán thành entity `@Node` | Trộn dữ liệu tính toán với mô hình persistence | Tạo DTO riêng cho read model |
-| Dùng `nodeId` làm business ID | ID nội bộ không phù hợp để lưu lâu dài hoặc đưa ra API | Chuyển sang khóa nghiệp vụ bằng `gds.util.asNode()` |
-| Không dùng `gds.util.asNode()` khi cần thuộc tính node | DTO chỉ có internal ID và score | Chuyển ID về node rồi trả scalar cần thiết |
-| Alias Cypher khác key mapper | Đọc sai field hoặc lỗi mapping | Giữ alias và DTO constructor đồng bộ |
-| Gọi `asString()` trên giá trị null | Lỗi chuyển đổi runtime | Kiểm tra `Value.isNull()` trước |
-| Dùng DTO projection nhưng thiếu alias của field bổ sung | SDN không tìm thấy dữ liệu để populate DTO | Trả đúng tên property trong record |
-| Dùng Map làm field bổ sung của DTO projection | Không phù hợp giới hạn kiểu projection | Dùng scalar/collection được hỗ trợ hoặc `Neo4jClient` mapper |
-| Lưu entity hydrate một phần | Có thể xóa hoặc ghi đè relationship chưa tải | Dùng DTO cho truy vấn đọc hoặc hydrate đầy đủ trước khi ghi |
-| Gọi `all()` cho toàn bộ graph | Tốn bộ nhớ và tăng network transfer | Lọc, `ORDER BY`, `LIMIT` hoặc phân trang |
-| Nghĩ `LIMIT` làm PageRank chỉ tính top N node | Đánh giá thấp chi phí thuật toán | Tối ưu graph projection và execution mode |
-| Dùng GDS `stream` khi cần lưu score lâu dài | Mỗi lần đọc phải chạy lại thuật toán | Cân nhắc `write` và quản lý property kết quả |
+| Mapping algorithm outputs into `@Node` entities | Mixes computed outputs with the persistence model | Create a dedicated DTO for the read model |
+| Using `nodeId` as a business ID | Internal ID is unsuitable for long-term storage or APIs | Resolve to a business key via `gds.util.asNode()` |
+| Omitting `gds.util.asNode()` when node properties are needed | DTO only has internal ID and score | Resolve ID to node and return required scalars |
+| Cypher aliases differ from mapper keys | Reads wrong fields or fails mapping | Keep aliases and DTO constructors synchronized |
+| Calling `asString()` on null values | Runtime conversion error | Check `Value.isNull()` first |
+| Using DTO projection without matching alias for extra fields | SDN cannot find data to populate DTO | Return the exact property name in the record |
+| Using `Map` as an extra field in a DTO projection | Exceeds projection type limits | Use supported scalars/collections or a `Neo4jClient` mapper |
+| Saving a partially hydrated entity | Can delete or overwrite unloaded relationships | Use DTOs for read queries or hydrate fully before writing |
+| Calling `all()` over the entire graph | High memory consumption and network transfer | Filter, `ORDER BY`, `LIMIT`, or paginate |
+| Assuming `LIMIT` makes PageRank compute only top N nodes | Underestimates algorithm cost | Optimize graph projection and execution mode |
+| Using GDS `stream` when scores must be persisted long-term | Must re-run algorithm on every read | Consider `write` and manage the result property |
 
-## 13. Bài tập thực hành
+## 13. Hands-on Exercise
 
-Giả sử graph `socialGraph` chứa các node `Person` có `personId` và `name`:
+Assume the `socialGraph` graph contains `Person` nodes with `personId` and `name`:
 
-1. Chạy `gds.pageRank.stream('socialGraph')` và quan sát các cột `nodeId`, `score`.
-2. Dùng `gds.util.asNode(nodeId)` để trả `personId` và `name` thay cho internal ID.
-3. Tạo `PersonRankDto` bằng Java record, không gắn annotation persistence.
-4. Dùng `Neo4jClient.fetchAs(PersonRankDto.class).mappedBy(...)` để ánh xạ từng record.
-5. Bind `graphName` và `limit` thành named parameters.
-6. Kiểm tra trường hợp `name` null và `person` không còn tồn tại.
-7. Thêm tie-breaker vào `ORDER BY` để thứ tự ổn định.
-8. So sánh DTO projection qua repository khi query trả node root cùng score bổ sung.
-9. Chạy cùng thuật toán ở mode `write` trong môi trường thử nghiệm và so sánh với `stream`; giải thích khi nào score nên trở thành property của node.
-10. Viết integration test xác nhận mapper trả đúng DTO và không cần gọi `save()` cho kết quả đọc.
+1. Run `gds.pageRank.stream('socialGraph')` and inspect the `nodeId` and `score` columns.
+2. Use `gds.util.asNode(nodeId)` to return `personId` and `name` instead of internal IDs.
+3. Create `PersonRankDto` as a Java record with no persistence annotations.
+4. Use `Neo4jClient.fetchAs(PersonRankDto.class).mappedBy(...)` to map each record.
+5. Bind `graphName` and `limit` as named parameters.
+6. Test cases where `name` is null and where a `person` no longer exists.
+7. Add a tiebreaker to `ORDER BY` for deterministic ordering.
+8. Compare with a repository DTO projection when the query returns the root node along with extra scores.
+9. Run the same algorithm in `write` mode in a test environment and compare with `stream`; explain when a score should become a node property.
+10. Write an integration test verifying the mapper returns the right DTO and never needs `save()` for read results.
 
-Sau bài tập, hãy giải thích được vì sao kết quả thuật toán là read model, cách ánh xạ `nodeId` thành business ID, khác biệt giữa repository DTO projection và `Neo4jClient`, cũng như khi nào nên dùng GDS `stream` hay `write`.
+After the exercise, explain why algorithm outputs are read models, how `nodeId` is mapped to a business ID, the differences between repository DTO projections and `Neo4jClient`, and when to use GDS `stream` versus `write`.
 
-## Kết luận
+## Conclusion
 
-Kết quả thuật toán như PageRank, similarity hoặc shortest path thường là dữ liệu phục vụ một use case đọc, không phải entity cần lưu. Dùng GDS `stream` để trả các hàng kết quả, chuyển internal node ID thành business ID trong Cypher và ánh xạ bằng `Neo4jClient.fetchAs(...).mappedBy(...)` thành DTO. Dùng repository DTO projection khi kết quả vẫn gắn với root entity và chỉ bổ sung một số field tính toán. Giữ DTO tách khỏi persistence entity, kiểm soát alias và kiểu dữ liệu, giới hạn kết quả ngay trong Cypher và chỉ ghi score về graph khi nghiệp vụ thực sự cần lưu trữ.
+Algorithm outputs such as PageRank, similarity, or shortest paths are typically data serving a read use case rather than entities meant to be saved. Use GDS `stream` to return result rows, translate internal node IDs into business IDs in Cypher, and map results to DTOs using `Neo4jClient.fetchAs(...).mappedBy(...)`. Use repository DTO projections when results remain tied to a root entity and only add computed fields. Keep DTOs separate from persistence entities, control aliases and data types, limit results directly in Cypher, and write scores back to the graph only when the business genuinely requires persistence.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – Custom queries and custom mappings](https://docs.spring.io/spring-data/neo4j/reference/faq.html#custom-queries)
 - [Spring Data Neo4j – Projections](https://docs.spring.io/spring-data/neo4j/reference/projections/sdn-projections.html)

@@ -1,46 +1,46 @@
-# `fetchAs` và `mappedBy` cho DTO hoặc kết quả tùy chỉnh
+# `fetchAs` and `mappedBy` for DTOs or Custom Results
 
-`Neo4jClient` cho phép chạy Cypher tùy chỉnh và tự quyết định cách chuyển từng dòng kết quả thành kiểu Java mà ứng dụng cần. Khi query trả về DTO, record Java, dữ liệu tổng hợp hoặc một cấu trúc không tương ứng với `@Node` entity, cặp API `fetchAs(...).mappedBy(...)` là điểm mở rộng quan trọng.
+`Neo4jClient` lets you execute custom Cypher and decide how each result row is converted into the Java type your application needs. When a query returns a DTO, a Java record, aggregated data, or a structure that does not correspond to a `@Node` entity, the `fetchAs(...).mappedBy(...)` API pair is a key extension point.
 
-`fetchAs(Target.class)` khai báo kiểu kết quả mong muốn cho mỗi dòng. `mappedBy(...)` nhận một hàm ánh xạ để chuyển một `Record` của Neo4j Java Driver thành một object thuộc kiểu đó. Hàm ánh xạ nhận cả `TypeSystem` và `Record`, vì vậy có thể đọc giá trị scalar, danh sách, node hoặc relationship theo đúng kiểu dữ liệu mà driver cung cấp.
+`fetchAs(Target.class)` declares the desired result type for each row. `mappedBy(...)` accepts a mapping function to convert a Neo4j Java Driver `Record` into an object of that type. The mapping function receives both `TypeSystem` and `Record`, so it can read scalars, lists, nodes, or relationships according to the data types supplied by the driver.
 
-Nếu chỉ cần kết quả dạng map, có thể dùng `fetch()` mà không cần viết mapper. Nếu query trả về node entity đã được SDN quản lý, có thể tái sử dụng mapping function từ `Neo4jMappingContext`. Chọn cách phù hợp giúp tách rõ truy vấn, cấu trúc dữ liệu trả về và trách nhiệm tạo object.
+If map-shaped results are enough, you can use `fetch()` without writing a mapper. If the query returns node entities already managed by SDN, you can reuse the mapping function from `Neo4jMappingContext`. Choosing the right approach cleanly separates the query, the returned data structure, and object construction responsibilities.
 
-## 1. Luồng xử lý của Neo4jClient
+## 1. Neo4jClient Processing Flow
 
-Một truy vấn đọc với `Neo4jClient` thường đi qua các bước:
+A read query with `Neo4jClient` typically goes through these steps:
 
-1. Khai báo Cypher bằng `query(...)`.
-2. Gắn giá trị cho các placeholder như `$personId` bằng `bind(...).to(...)` hoặc `bindAll(...)`.
-3. Chọn cách đọc kết quả bằng `fetch()`, hoặc chọn kiểu đích bằng `fetchAs(Target.class)`.
-4. Với `fetchAs`, định nghĩa `mappedBy(...)` để ánh xạ từng `Record` thành một object.
-5. Kết thúc bằng `one()`, `first()` hoặc `all()` tùy số lượng kết quả mong đợi.
+1. Declare the Cypher statement with `query(...)`.
+2. Bind values to placeholders like `$personId` using `bind(...).to(...)` or `bindAll(...)`.
+3. Choose how to read results using `fetch()`, or choose a target type using `fetchAs(Target.class)`.
+4. With `fetchAs`, define `mappedBy(...)` to map each `Record` into an object.
+5. Terminate with `one()`, `first()`, or `all()` depending on the expected result count.
 
 ```mermaid
 flowchart TD
     A[query Cypher] --> B[bind parameters]
-    B --> C{Chọn cách đọc}
+    B --> C{Choose read mode}
     C -->|fetch| D[Map String Object]
     C -->|fetchAs Target| E[mappedBy TypeSystem Record]
-    E --> F[DTO hoặc object tùy chỉnh]
+    E --> F[DTO or custom object]
     D --> G[one / first / all]
     F --> G
 ```
 
-`Neo4jClient` là lớp tiện ích mỏng trên Neo4j Java Driver và tích hợp với transaction management của Spring. Bài viết sử dụng imperative `Neo4jClient`; `ReactiveNeo4jClient` có vocabulary tương tự nhưng trả publisher và có API type riêng.
+`Neo4jClient` is a thin utility layer over the Neo4j Java Driver and integrates with Spring's transaction management. This article uses the imperative `Neo4jClient`; `ReactiveNeo4jClient` has a similar vocabulary but returns publishers and has separate API types.
 
-## 2. Khi nào nên dùng `fetch()` và khi nào dùng `fetchAs()`?
+## 2. When to Use `fetch()` vs. `fetchAs()`?
 
-| Cách đọc | Kiểu kết quả | Khi nên dùng |
+| Read mode | Result type | When to use |
 | --- | --- | --- |
-| `fetch()` | `Map<String, Object>` cho mỗi dòng | Cần đọc nhanh các alias và xử lý map ở tầng gọi |
-| `fetchAs(Dto.class).mappedBy(...)` | DTO hoặc object tùy chỉnh | Muốn có kiểu Java rõ ràng, bất biến, dễ kiểm thử |
-| `fetchAs(Entity.class).mappedBy(...)` với mapper tự viết | Entity do ứng dụng tự tạo | Cần kiểm soát hoàn toàn cách tạo entity |
-| `fetchAs(Dto.class).mappedBy(...)` kết hợp mapping function SDN | DTO chứa các entity con được SDN ánh xạ | Query trả về node đã có mapping metadata và cần tái sử dụng quy tắc entity |
+| `fetch()` | `Map<String, Object>` per row | Need to quickly read aliases and handle maps in the caller |
+| `fetchAs(Dto.class).mappedBy(...)` | DTO or custom object | Want a strongly typed, immutable, easily testable Java type |
+| `fetchAs(Entity.class).mappedBy(...)` with custom mapper | Application-constructed entity | Need complete control over entity instantiation |
+| `fetchAs(Dto.class).mappedBy(...)` combined with SDN mapping function | DTO containing child entities mapped by SDN | Query returns nodes with mapping metadata and needs to reuse entity rules |
 
-`fetchAs` không tự suy ra constructor của DTO chỉ từ alias. Với custom mapping, chính hàm `mappedBy` chịu trách nhiệm tạo object cho mỗi record. Đây là điểm khác với một số cơ chế DTO projection của repository, nơi Spring Data có thể tự dựng object theo constructor hoặc property metadata.
+`fetchAs` does not automatically infer DTO constructors from aliases alone. With custom mapping, the `mappedBy` function itself is responsible for creating the object for each record. This differs from some repository DTO projection mechanisms where Spring Data can instantiate objects automatically from constructor or property metadata.
 
-Ví dụ, nếu chỉ cần map, không cần tạo DTO:
+For example, if a map is sufficient, there is no need to create a DTO:
 
 ```java
 import java.util.Collection;
@@ -57,11 +57,11 @@ Collection<Map<String, Object>> rows = neo4jClient.query("""
 String firstName = (String) rows.iterator().next().get("name");
 ```
 
-Key trong mỗi map là tên cột hoặc alias được trả về từ Cypher. Vì map không có kiểu compile-time cho từng field, cần cast hoặc kiểm tra kiểu khi sử dụng.
+Keys in each map are the column names or aliases returned by Cypher. Because maps do not provide compile-time types per field, you must cast or check types when reading values.
 
-## 3. Ví dụ cơ bản: ánh xạ một record thành Java record
+## 3. Basic Example: Mapping a Record to a Java Record
 
-Giả sử API cần danh sách thông tin gọn của người dùng: mã, tên và số đơn hàng. Cypher trả về các scalar đã đặt alias:
+Suppose an API needs a compact summary for a user: ID, name, and order count. Cypher returns aliased scalars:
 
 ```cypher
 MATCH (p:Person {personId: $personId})
@@ -71,7 +71,7 @@ RETURN p.personId AS personId,
        count(o) AS orderCount
 ```
 
-DTO có thể là Java record:
+The DTO can be a Java record:
 
 ```java
 public record PersonSummary(
@@ -81,7 +81,7 @@ public record PersonSummary(
 ) {}
 ```
 
-Ánh xạ bằng `fetchAs` và `mappedBy`:
+Mapping with `fetchAs` and `mappedBy`:
 
 ```java
 import java.util.Optional;
@@ -120,21 +120,21 @@ public class PersonReadService {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `fetchAs(PersonSummary.class)` khai báo kiểu object mà mỗi dòng sẽ tạo ra.
-- `mappedBy` nhận một `TypeSystem` và một `Record` của driver.
-- `record.get("personId")` đọc cột có alias `personId`.
-- `asString()` và `asLong()` chuyển `Value` thành kiểu Java tương ứng.
-- `new PersonSummary(...)` tạo DTO cho đúng dòng hiện tại.
+- `fetchAs(PersonSummary.class)` declares the object type produced for each row.
+- `mappedBy` receives a `TypeSystem` and a driver `Record`.
+- `record.get("personId")` reads the column aliased `personId`.
+- `asString()` and `asLong()` convert `Value` instances into the corresponding Java types.
+- `new PersonSummary(...)` constructs the DTO for the current row.
 
-Tên trong `record.get(...)` phải khớp alias ở phần `RETURN`. Nếu query đổi `AS personId` thành `AS id` mà mapper vẫn đọc `personId`, mapping sẽ lỗi vì record không có key đó.
+Names passed to `record.get(...)` must match the aliases in the `RETURN` clause. If the query changes `AS personId` to `AS id` while the mapper still reads `personId`, mapping will fail because the record lacks that key.
 
-`TypeSystem` không bắt buộc phải dùng trong mọi mapper. Ví dụ trên nhận tham số này để thể hiện đúng chữ ký callback; khi chỉ đọc scalar bằng các phương thức `asString()`, `asLong()` thì có thể dùng lambda với kiểu tham số được compiler suy luận.
+`TypeSystem` is not required in every mapper. The example above accepts it to show the exact callback signature; when reading only scalars with `asString()`, `asLong()`, etc., you can use a lambda with compiler-inferred parameter types.
 
-## 4. Ánh xạ nhiều record thành collection
+## 4. Mapping Multiple Records into a Collection
 
-Nếu query trả nhiều người, dùng `all()`:
+If the query returns multiple people, use `all()`:
 
 ```java
 import java.util.List;
@@ -161,11 +161,11 @@ public List<PersonSummary> findSummaries(String status) {
 }
 ```
 
-Mỗi `Record` tạo ra một `PersonSummary`; `all()` thu thập các object vào collection. Trong imperative client, `all()` trả collection đồng bộ. Nếu kết quả có thể rất lớn, cân nhắc giới hạn ở Cypher, phân trang hoặc dùng reactive client để xử lý luồng dữ liệu theo nhu cầu.
+Each `Record` produces one `PersonSummary`; `all()` gathers the objects into a collection. In the imperative client, `all()` returns a collection synchronously. If results can be very large, consider limiting in Cypher, paginating, or using the reactive client to stream data as needed.
 
-## 5. Ánh xạ dữ liệu lồng nhau bằng `collect`
+## 5. Mapping Nested Data with `collect`
 
-Một ưu điểm của custom mapping là có thể gom dữ liệu liên quan thành một DTO mà không cần tạo entity graph hoàn chỉnh. Ví dụ, trả về một đạo diễn và danh sách tên phim:
+One advantage of custom mapping is aggregating related data into a DTO without constructing a full entity graph. For example, returning a director and a list of movie titles:
 
 ```cypher
 MATCH (p:Person {personId: $personId})-[:DIRECTED]->(m:Movie)
@@ -184,7 +184,7 @@ public record DirectorSummary(
 ) {}
 ```
 
-Mapper đọc collection từ một cột:
+Mapper reading a collection from one column:
 
 ```java
 public Optional<DirectorSummary> findDirectorSummary(String personId) {
@@ -208,9 +208,9 @@ public Optional<DirectorSummary> findDirectorSummary(String personId) {
 }
 ```
 
-Ở đây, `collect(m.title)` tạo một list trong một record. Mapper dùng `Value.asList(...)` để chuyển từng phần tử thành `String`. Nếu muốn danh sách DTO con, có thể trả về map projection trong Cypher hoặc node rồi đọc từng `Value` theo cấu trúc tương ứng.
+Here, `collect(m.title)` builds a list within a single record. The mapper uses `Value.asList(...)` to convert each element to a `String`. If you want a list of child DTOs, return map projections or nodes in Cypher and read each `Value` according to its structure.
 
-Ví dụ trả về map cho mỗi phim:
+Example returning a map for each movie:
 
 ```cypher
 MATCH (p:Person {personId: $personId})-[:DIRECTED]->(m:Movie)
@@ -218,7 +218,7 @@ RETURN p.name AS directorName,
        collect({title: m.title, released: m.released}) AS movies
 ```
 
-Mapper có thể đọc từng phần tử map:
+The mapper can read each map element:
 
 ```java
 public record MovieItem(String title, int released) {}
@@ -231,11 +231,11 @@ List<MovieItem> movies = record.get("movies").asList(value ->
 );
 ```
 
-Tên key trong map (`title`, `released`) cũng là một phần hợp đồng giữa Cypher và mapper; thay đổi một bên cần cập nhật bên còn lại.
+Key names inside the map (`title`, `released`) are also part of the contract between Cypher and the mapper; changing one side requires updating the other.
 
-## 6. Xử lý null và kiểu dữ liệu
+## 6. Handling Nulls and Data Types
 
-Neo4j không lưu property có giá trị `null`. Khi một property không tồn tại nhưng được trả về với alias, `Record` vẫn có key đó và `Value` biểu diễn null. Hãy kiểm tra trước khi gọi phương thức chuyển đổi:
+Neo4j does not store properties with `null` values. When a property does not exist yet is returned under an alias, the `Record` still contains that key and its `Value` represents null. Check before calling conversion methods:
 
 ```java
 String email = record.get("email").isNull()
@@ -243,7 +243,7 @@ String email = record.get("email").isNull()
     : record.get("email").asString();
 ```
 
-Hoặc ánh xạ thẳng sang `Optional`:
+Or map directly to `Optional`:
 
 ```java
 Optional<String> email = record.get("email").isNull()
@@ -251,15 +251,15 @@ Optional<String> email = record.get("email").isNull()
     : Optional.of(record.get("email").asString());
 ```
 
-Nếu query không trả alias `email` nào cả, `record.get("email")` sẽ không tìm thấy key; điều này khác với alias có giá trị null. Vì vậy, hãy luôn giữ các cột mà mapper cần trong phần `RETURN`, kể cả khi giá trị có thể null.
+If the query does not return an `email` alias at all, `record.get("email")` will not find the key; that differs from an alias whose value is null. Therefore, always keep columns needed by the mapper in the `RETURN` clause, even when values may be null.
 
-Một số phép chuyển đổi thường dùng:
+Common conversions:
 
-| Kiểu dữ liệu trong Neo4j | Cách đọc từ `Value` |
+| Data type in Neo4j | How to read from `Value` |
 | --- | --- |
 | String | `asString()` |
 | Boolean | `asBoolean()` |
-| Integer | `asInt()` hoặc `asLong()` |
+| Integer | `asInt()` or `asLong()` |
 | Float | `asDouble()` |
 | Date | `asLocalDate()` |
 | LocalTime | `asLocalTime()` |
@@ -268,17 +268,17 @@ Một số phép chuyển đổi thường dùng:
 | List | `asList(...)` |
 | Map | `asMap(...)` |
 
-Chọn kiểu Java phù hợp với miền giá trị. Ví dụ, bộ đếm hoặc ID số có thể vượt giới hạn `int`, vì vậy `long` thường an toàn hơn. Với thời gian có múi giờ, đừng chuyển sang kiểu không giữ zone nếu nghiệp vụ cần thông tin đó.
+Choose a Java type suited to the value domain. For example, counters or numeric IDs can exceed `int` range, so `long` is often safer. For zoned timestamps, do not convert to a zoneless type if the business logic needs timezone information.
 
-## 7. Dùng `TypeSystem` trong mapper
+## 7. Using `TypeSystem` in a Mapper
 
-`mappedBy` nhận `BiFunction<TypeSystem, Record, T>`. `TypeSystem` là metadata kiểu của Neo4j Java Driver đang dùng để đọc kết quả. Với scalar đơn giản, có thể gọi `asString()`, `asLong()` hoặc `asLocalDate()` trực tiếp trên `Value`. Khi cần chuyển đổi phức tạp hoặc sử dụng mapping function của SDN, `TypeSystem` là đầu vào cần thiết.
+`mappedBy` accepts a `BiFunction<TypeSystem, Record, T>`. `TypeSystem` is the type metadata used by the Neo4j Java Driver when reading results. For simple scalars, you can call `asString()`, `asLong()`, or `asLocalDate()` directly on `Value`. When complex conversions or SDN mapping functions are needed, `TypeSystem` is a required input.
 
-Không nên coi `TypeSystem` là metadata của entity Java. Nó mô tả hệ kiểu driver/Neo4j; metadata domain của SDN nằm trong `Neo4jMappingContext`. Hai đối tượng giải quyết hai lớp trách nhiệm khác nhau.
+Do not treat `TypeSystem` as Java entity metadata. It describes the driver/Neo4j type system; SDN's domain metadata lives in `Neo4jMappingContext`. The two objects address two different layers of responsibility.
 
-## 8. Tái sử dụng mapping metadata của SDN cho node entity
+## 8. Reusing SDN Mapping Metadata for Node Entities
 
-Đôi khi một DTO tùy chỉnh chứa cả entity đã được khai báo bằng `@Node`. Không cần viết lại toàn bộ logic chuyển `Node` thành entity nếu SDN đã có mapping metadata cho lớp đó. Có thể lấy mapping function từ `Neo4jMappingContext`:
+Sometimes a custom DTO contains an entity already annotated with `@Node`. There is no need to rewrite all logic that turns a `Node` into an entity when SDN already holds mapping metadata for that class. You can obtain the mapping function from `Neo4jMappingContext`:
 
 ```java
 import java.util.List;
@@ -289,7 +289,7 @@ import org.neo4j.driver.types.TypeSystem;
 import org.springframework.data.neo4j.core.mapping.Neo4jMappingContext;
 ```
 
-Ví dụ domain:
+Domain example:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -305,13 +305,13 @@ public class Movie {
 }
 ```
 
-DTO bao gồm tên đạo diễn và danh sách entity phim:
+DTO containing a director's name and a list of movie entities:
 
 ```java
 public record DirectorWithMovies(String name, List<Movie> movies) {}
 ```
 
-Service dùng mapping function đã được SDN xây dựng:
+Service using the mapping function built by SDN:
 
 ```java
 public class DirectorQueryService {
@@ -351,30 +351,30 @@ public class DirectorQueryService {
 }
 ```
 
-Mapping function của SDN nhận `TypeSystem` và `MapAccessor`, rồi áp dụng mapping metadata của `Movie` lên từng phần tử node trong list. Cách này hữu ích khi query trả về graph object đã có entity mapping, nhưng kết quả tổng thể vẫn là DTO tùy chỉnh.
+SDN's mapping function takes `TypeSystem` and `MapAccessor`, then applies `Movie`'s mapping metadata to each node element in the list. This is useful when a query returns graph objects that already have entity mapping, while the overall result remains a custom DTO.
 
-Chỉ tái sử dụng mapping function khi giá trị đầu vào có cấu trúc phù hợp với entity metadata. Nếu query chỉ trả scalar hoặc map tổng hợp, hãy ánh xạ thủ công theo alias thay vì cố chuyển chúng thành entity.
+Reuse the mapping function only when the input value has a structure compatible with the entity metadata. If a query returns only scalars or aggregated maps, map them manually by alias rather than forcing them into entities.
 
-## 9. Phân biệt `one()`, `first()`, `all()` và `run()`
+## 9. Distinguishing `one()`, `first()`, `all()`, and `run()`
 
-Sau `mappedBy`, chọn `one()`, `first()` hoặc `all()` theo cardinality và mục đích. `run()` là nhánh riêng: gọi trực tiếp sau `query(...)` và bind tham số khi không cần đọc record.
+After `mappedBy`, choose `one()`, `first()`, or `all()` based on cardinality and intent. `run()` is a separate branch: call it directly after `query(...)` and parameter binding when no records need to be read.
 
-| Kết thúc | Ý nghĩa | Imperative client |
+| Terminal call | Meaning | Imperative client |
 | --- | --- | --- |
-| `one()` | Trả về kết quả duy nhất; nếu có nhiều hơn một record sẽ ném exception | `Optional<T>` |
-| `first()` | Lấy dòng đầu tiên nếu có | `Optional<T>` |
-| `all()` | Lấy tất cả dòng | `Collection<T>` |
-| `run()` | Thực thi query và chỉ lấy summary, không map record | `ResultSummary` |
+| `one()` | Returns a single result; throws an exception if more than one record is returned | `Optional<T>` |
+| `first()` | Retrieves the first row if present | `Optional<T>` |
+| `all()` | Retrieves all rows | `Collection<T>` |
+| `run()` | Executes the query and returns only a summary, without mapping records | `ResultSummary` |
 
-`one()` phù hợp với truy vấn theo ID hoặc khóa duy nhất. Nếu không có record, imperative client trả `Optional.empty()`; nếu có nhiều hơn một record, phương thức ném exception. Hãy bảo đảm Cypher thực sự chỉ có thể trả về tối đa một dòng; nếu query có relationship nhiều nhánh, có thể cần `DISTINCT`, `collect` hoặc aggregate để tạo một record duy nhất.
+`one()` fits lookups by ID or unique key. If there are no records, the imperative client returns `Optional.empty()`; if there is more than one record, the method throws an exception. Ensure the Cypher query truly returns at most one row; if the query traverses multi-branch relationships, you may need `DISTINCT`, `collect`, or aggregation to produce a single record.
 
-`first()` lấy dòng đầu tiên, nhưng nếu query không có `ORDER BY`, “đầu tiên” không phải một thứ tự nghiệp vụ được bảo đảm. Dùng `ORDER BY` khi kết quả đầu tiên có ý nghĩa.
+`first()` retrieves the first row, but if the query lacks `ORDER BY`, "first" is not a guaranteed business order. Use `ORDER BY` when which record comes first matters.
 
-`run()` không nằm sau `mappedBy`, vì nó không ánh xạ record. Gọi `client.query(...).bind(...).to(...).run()` cho lệnh ghi hoặc truy vấn không cần dữ liệu trả về, ví dụ `CREATE`, `SET`, `DELETE`. Kết quả là `ResultSummary`; nếu cần số node/relationship được tạo, sửa hoặc xóa, đọc counters từ summary.
+`run()` does not follow `mappedBy`, because it does not map records. Call `client.query(...).bind(...).to(...).run()` for write statements or queries that do not need returned data, such as `CREATE`, `SET`, or `DELETE`. The result is `ResultSummary`; if you need counts of created, modified, or deleted nodes/relationships, read the counters from the summary.
 
-## 10. Imperative và reactive mapping
+## 10. Imperative and Reactive Mapping
 
-`Neo4jClient` và `ReactiveNeo4jClient` có fluent API tương tự nhưng không cùng kiểu API. Với imperative client:
+`Neo4jClient` and `ReactiveNeo4jClient` have similar fluent APIs but different API types. With the imperative client:
 
 ```java
 Optional<PersonSummary> result = neo4jClient.query("""
@@ -391,9 +391,9 @@ Optional<PersonSummary> result = neo4jClient.query("""
     .one();
 ```
 
-Với reactive client, mapper tương tự nhưng `one()` trả `Mono<T>` và `all()` trả `Flux<T>`:
+With the reactive client, the mapper is similar, except `one()` returns `Mono<T>` and `all()` returns `Flux<T>`:
 
-Trong ví dụ dưới đây, `reactiveNeo4jClient` được inject từ Spring và `id` là tham số của phương thức service.
+In the example below, `reactiveNeo4jClient` is injected by Spring and `id` is a service method parameter.
 
 ```java
 Mono<PersonSummary> result = reactiveNeo4jClient.query("""
@@ -410,47 +410,47 @@ Mono<PersonSummary> result = reactiveNeo4jClient.query("""
     .one();
 ```
 
-Reactive query chỉ được thực thi khi publisher được subscribe. Không gọi blocking API bên trong `mappedBy` của reactive flow; mapper nên là phép chuyển đổi đồng bộ, nhanh và không có side effect. Không subscribe nhiều lần vào cùng một publisher đã tạo từ query.
+A reactive query executes only when the publisher is subscribed to. Do not call blocking APIs inside `mappedBy` in a reactive flow; the mapper should be a fast, synchronous, side-effect-free transformation. Do not subscribe multiple times to the same publisher created from a query.
 
-## 11. Transaction và trách nhiệm của mapper
+## 11. Transactions and Mapper Responsibility
 
-`Neo4jClient` tích hợp với Spring transaction management. Khi dùng transaction, hãy bảo đảm client dùng cùng `Driver` đã cấu hình cho `Neo4jTransactionManager` hoặc `ReactiveNeo4jTransactionManager`; nếu tự tạo một driver khác, client không thể đồng bộ transaction với manager đó.
+`Neo4jClient` integrates with Spring transaction management. When using transactions, ensure the client uses the same `Driver` configured for `Neo4jTransactionManager` or `ReactiveNeo4jTransactionManager`; if you create a separate driver manually, the client cannot synchronize transactions with that manager.
 
-Mapper chạy trên từng record và nên tập trung vào chuyển đổi dữ liệu. Tránh gọi repository hoặc `Neo4jClient` lần nữa trong `mappedBy` để lấy thêm dữ liệu cho từng dòng. Cách đó dễ tạo N+1 query, tăng độ trễ và làm transaction khó kiểm soát. Nếu cần dữ liệu liên quan, hãy đưa pattern, aggregation hoặc `collect` vào Cypher ban đầu.
+The mapper runs per record and should focus strictly on data conversion. Avoid calling repositories or `Neo4jClient` again inside `mappedBy` to fetch extra data per row. Doing so easily creates N+1 queries, increases latency, and makes transactions hard to reason about. If related data is needed, include the patterns, aggregations, or `collect` in the initial Cypher query.
 
-Nếu mapper có thể ném exception do thiếu alias, null hoặc sai kiểu, lỗi sẽ làm hỏng quá trình đọc kết quả. Hãy kiểm tra null, giữ alias ổn định và viết integration test cho các nhánh dữ liệu thiếu.
+If a mapper can throw exceptions due to missing aliases, nulls, or type mismatches, the failure will break result reading. Check for nulls, keep aliases stable, and write integration tests covering missing-data branches.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `record.get("name")` không tìm thấy key | Cypher không trả alias `name` hoặc alias đã đổi | Đồng bộ `RETURN ... AS name` với mapper |
-| Gọi `asString()` bị lỗi | Giá trị null hoặc kiểu Neo4j khác string | Kiểm tra `isNull()` và dùng conversion đúng kiểu |
-| `one()` báo có nhiều kết quả | Query trả nhiều record dù ứng dụng kỳ vọng một | Sửa điều kiện, dùng `DISTINCT` hoặc aggregate đúng nghiệp vụ |
-| DTO thiếu field | `RETURN` không có cột cần thiết hoặc mapper chưa đọc | Kiểm tra result shape và constructor DTO |
-| Entity con không được ánh xạ đúng | Tự đọc node chưa theo metadata SDN hoặc đầu vào không phải MapAccessor phù hợp | Dùng mapping function từ `Neo4jMappingContext` khi dữ liệu là node entity |
-| Query bị chạy nhiều lần | Gọi client bên trong mapper hoặc subscribe lặp | Giữ mapper thuần và tổ chức query một lần |
-| Reactive code không trả kết quả | Publisher chưa được subscribe | Kết nối publisher vào reactive pipeline của ứng dụng |
+| `record.get("name")` cannot find key | Cypher does not return alias `name` or the alias changed | Keep `RETURN ... AS name` aligned with the mapper |
+| Calling `asString()` fails | Value is null or a Neo4j type other than string | Check `isNull()` and use the right type conversion |
+| `one()` reports multiple results | Query returns multiple records even though one was expected | Fix conditions, use `DISTINCT`, or aggregate per business logic |
+| DTO missing fields | `RETURN` omits needed columns or mapper does not read them | Verify result shape and DTO constructor |
+| Child entity is not mapped properly | Reading node manually without SDN metadata or input is not a suitable `MapAccessor` | Use the mapping function from `Neo4jMappingContext` when data is a node entity |
+| Query executed multiple times | Calling client inside mapper or subscribing repeatedly | Keep mapper pure and structure the query to run once |
+| Reactive code returns no results | Publisher has not been subscribed to | Connect the publisher to the application's reactive pipeline |
 
-## 13. Checklist thiết kế custom mapping
+## 13. Custom Mapping Design Checklist
 
-1. Đặt alias ổn định cho mọi cột mà mapper cần đọc.
-2. Chọn `fetch()` nếu map là đủ; chọn `fetchAs()` khi cần DTO hoặc kiểu rõ ràng.
-3. Dùng `mappedBy()` để chuyển từng record thành đúng một object.
-4. Dùng các phương thức `Value` phù hợp với kiểu dữ liệu và kiểm tra null trước khi convert.
-5. Dùng `collect` hoặc map projection trong Cypher để tạo cấu trúc lồng nhau thay vì truy vấn từng dòng.
-6. Tái sử dụng `Neo4jMappingContext` khi cần ánh xạ node đã có entity metadata.
-7. Chọn `one()`, `first()`, `all()` hoặc `run()` theo số lượng và mục đích kết quả.
-8. Với reactive client, giữ mapper không blocking và subscribe đúng một lần.
-9. Bảo đảm client dùng cùng driver với transaction manager nếu cần đồng bộ transaction.
-10. Kiểm thử các trường hợp thiếu property, null, nhiều dòng và sai kiểu dữ liệu.
+1. Define stable aliases for every column the mapper needs to read.
+2. Choose `fetch()` when maps suffice; choose `fetchAs()` when a DTO or explicit type is needed.
+3. Use `mappedBy()` to convert each record into exactly one object.
+4. Use `Value` methods matching the data types and check for nulls before converting.
+5. Use `collect` or map projections in Cypher to build nested structures instead of querying row by row.
+6. Reuse `Neo4jMappingContext` when mapping nodes that already have entity metadata.
+7. Choose `one()`, `first()`, `all()`, or `run()` based on cardinality and intent.
+8. With the reactive client, keep mappers non-blocking and subscribe exactly once.
+9. Ensure the client shares the same driver as the transaction manager when transaction synchronization is needed.
+10. Test cases with missing properties, nulls, multiple rows, and type mismatches.
 
-## Kết luận
+## Conclusion
 
-`fetchAs(Target.class)` xác định kiểu kết quả mong muốn, còn `mappedBy((TypeSystem, Record) -> T)` chịu trách nhiệm biến từng dòng Neo4j thành object Java. Dùng alias trong Cypher làm hợp đồng với mapper; đọc giá trị qua `Record` và `Value`, kiểm tra null và chuyển kiểu tường minh. Với DTO chứa node entity đã được SDN quản lý, có thể tái sử dụng mapping function từ `Neo4jMappingContext`. Kết thúc bằng `one()`, `first()`, `all()` hoặc `run()` theo cardinality. Giữ mapper thuần, tránh truy vấn lồng nhau và tôn trọng transaction để custom result mapping rõ ràng, hiệu quả.
+`fetchAs(Target.class)` specifies the desired result type, while `mappedBy((TypeSystem, Record) -> T)` converts each Neo4j row into a Java object. Use aliases in Cypher as the contract with the mapper; read values via `Record` and `Value`, check for nulls, and convert types explicitly. For DTOs containing node entities managed by SDN, you can reuse the mapping function from `Neo4jMappingContext`. Terminate with `one()`, `first()`, `all()`, or `run()` according to cardinality. Keep mappers pure, avoid nested queries, and respect transaction boundaries so custom result mapping stays clear and efficient.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.2.0 — Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/appendix/neo4j-client.html)
 - [Spring Data Neo4j 8.1.2 API — Neo4jClient.MappingSpec](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jClient.MappingSpec.html)
-- [Spring Data Neo4j 8.1.2 FAQ — Transaction và Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
+- [Spring Data Neo4j 8.1.2 FAQ — Transactions and Neo4jClient](https://docs.spring.io/spring-data/neo4j/reference/faq.html)

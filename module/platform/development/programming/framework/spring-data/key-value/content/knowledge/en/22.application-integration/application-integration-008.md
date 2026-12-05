@@ -1,21 +1,21 @@
-# Ranh giới tái sử dụng hạ tầng KeyValue trong Spring Data Redis
+# Boundaries of KeyValue Infrastructure Reuse in Spring Data Redis
 
-Spring Data Redis sử dụng nhiều abstraction chung của Spring Data KeyValue để cung cấp Repository cho dữ liệu dạng khóa–giá trị. Nhờ đó, ứng dụng có thể giữ cách làm việc quen thuộc với Repository, metadata entity và template, trong khi adapter Redis chuyển các thao tác thành lệnh phù hợp với Redis. Tuy nhiên, Redis còn có những khả năng riêng như hash, secondary index, TTL, keyspace notifications, geospatial index và các cấu trúc dữ liệu Redis. Những khả năng này nằm ở ranh giới của module Redis và không phải bảo đảm chung của mọi `KeyValueAdapter`.
+Spring Data Redis builds on several shared Spring Data KeyValue abstractions to provide Repositories for key-value data. As a result, applications can keep a familiar workflow with Repositories, entity metadata, and templates, while the Redis adapter translates operations into Redis-appropriate commands. However, Redis also offers dedicated capabilities such as hashes, secondary indexes, TTLs, keyspace notifications, geospatial indexes, and native Redis data structures. These capabilities sit within the Redis module boundary and are not universal guarantees of every `KeyValueAdapter`.
 
-Trong module `SPRING_DATA_KEY_VALUE`, việc học `KeyValueOperations`, `KeyValueTemplate`, `KeyValueAdapter` và Repository cung cấp nền tảng để hiểu cách Spring Data Redis tái sử dụng hạ tầng. Mục tiêu là nhận biết phần nào có thể chuyển giao giữa các backend, phần nào phụ thuộc Redis, và chọn đúng abstraction khi tích hợp vào ứng dụng Spring Boot.
+In the `SPRING_DATA_KEY_VALUE` module, learning `KeyValueOperations`, `KeyValueTemplate`, `KeyValueAdapter`, and Repositories provides the foundation for understanding how Spring Data Redis reuses that infrastructure. The goal is to recognize which parts are portable across backends, which parts depend on Redis, and how to pick the right abstraction when integrating into a Spring Boot application.
 
-## 1. Hai lớp trách nhiệm: KeyValue chung và Redis chuyên biệt
+## 1. Two Layers of Responsibility: Generic KeyValue vs. Redis-Specific
 
-Spring Data KeyValue cung cấp mô hình chung cho thao tác với entity theo cặp keyspace và key. Spring Data Redis dùng mô hình đó, sau đó bổ sung adapter và mapping phù hợp với Redis.
+Spring Data KeyValue provides a common model for operating on entities by keyspace and key. Spring Data Redis adopts that model and adds a Redis-tailored adapter and mapping layer.
 
-| Tầng | Thành phần tiêu biểu | Trách nhiệm |
+| Layer | Typical Components | Responsibility |
 |---|---|---|
-| Ứng dụng | Service, Repository interface | Diễn đạt thao tác nghiệp vụ và truy cập entity |
-| Spring Data Repository | Repository proxy, CRUD/query infrastructure | Tạo proxy, xử lý CRUD và query method theo khả năng module |
-| KeyValue abstraction | `KeyValueOperations`, `KeyValueTemplate`, `KeyValueAdapter` | Chuẩn hóa API thao tác keyspace, key và value |
-| Redis integration | `RedisKeyValueAdapter`, `RedisKeyValueTemplate`, Redis mapping/conversion | Chuyển thao tác KeyValue thành cách lưu và truy vấn trên Redis |
-| Redis client | `RedisOperations`, `RedisTemplate`, connection factory | Cung cấp lệnh và cấu trúc dữ liệu Redis |
-| Redis server | Hash, Set, String, Sorted Set, GEO và các cấu trúc khác | Lưu trữ và thực thi thao tác ở backend |
+| Application | Services, Repository interfaces | Expresses business operations and accesses entities |
+| Spring Data Repository | Repository proxy, CRUD/query infrastructure | Creates proxies, handles CRUD and query methods per module capabilities |
+| KeyValue abstraction | `KeyValueOperations`, `KeyValueTemplate`, `KeyValueAdapter` | Standardizes the API for operating on keyspaces, keys, and values |
+| Redis integration | `RedisKeyValueAdapter`, `RedisKeyValueTemplate`, Redis mapping/conversion | Translates KeyValue operations into Redis storage and queries |
+| Redis client | `RedisOperations`, `RedisTemplate`, connection factory | Provides Redis commands and data structure operations |
+| Redis server | Hash, Set, String, Sorted Set, GEO, and other structures | Stores data and executes operations on the backend |
 
 ```mermaid
 flowchart TD
@@ -29,41 +29,41 @@ flowchart TD
     H --> I[Redis server]
 ```
 
-Sơ đồ thể hiện ranh giới kiến trúc ở mức khái niệm. Chi tiết target repository, mapping converter và cách factory tạo bean có thể thay đổi theo phiên bản Spring Data Redis. Điểm ổn định cần nắm là Repository API hướng entity được nối với Redis qua lớp KeyValue và adapter chuyên biệt.
+The diagram shows the architectural boundaries at a conceptual level. Details of target repositories, mapping converters, and bean factory wiring may vary across Spring Data Redis versions. The stable takeaway is that the entity-oriented Repository API connects to Redis through the KeyValue layer and a specialized adapter.
 
-## 2. Phần được tái sử dụng từ Spring Data KeyValue
+## 2. What Is Reused from Spring Data KeyValue
 
-Những ý tưởng và hợp đồng chung thường được tái sử dụng gồm:
+Common concepts and contracts that are typically reused include:
 
-- **Repository abstraction:** ứng dụng khai báo interface theo entity và ID, sau đó Spring Data tạo proxy.
-- **CRUD semantics:** các thao tác như lưu, tìm theo ID, đếm và xóa được biểu diễn qua API Repository/operations.
-- **Keyspace và ID:** dữ liệu được tổ chức theo namespace của loại entity cùng định danh của từng value.
-- **Template/adapter boundary:** template điều phối thao tác; adapter thực hiện công việc trên backend.
-- **Metadata và conversion infrastructure:** mapping layer xác định entity, ID và cách chuyển đổi thuộc tính theo cấu hình module.
-- **Query method infrastructure:** tên phương thức Repository có thể được phân tích để tạo query nếu module/backend hỗ trợ điều kiện đó.
+- **Repository abstraction:** the application declares an interface parameterized by entity and ID, and Spring Data generates a proxy.
+- **CRUD semantics:** operations such as save, find by ID, count, and delete are expressed through the Repository/operations API.
+- **Keyspace and ID:** data is organized by an entity type's namespace together with each value's identifier.
+- **Template/adapter boundary:** the template coordinates operations; the adapter performs the work against the backend.
+- **Metadata and conversion infrastructure:** the mapping layer identifies the entity, its ID, and property conversions per module configuration.
+- **Query method infrastructure:** Repository method names can be parsed to construct queries if the module/backend supports those conditions.
 
-Nhờ abstraction này, service có thể phụ thuộc vào `PersonRepository` thay vì trực tiếp gọi lệnh Redis cho từng thao tác CRUD. Điều đó giảm sự phụ thuộc vào cấu trúc dữ liệu Redis trong mã nghiệp vụ.
+Thanks to this abstraction, a service can depend on `PersonRepository` rather than issuing raw Redis commands for every CRUD operation. That reduces coupling to Redis data structures in business code.
 
-Tái sử dụng abstraction không có nghĩa mọi backend có cùng ngữ nghĩa. `saveAll`, query method, transaction, atomicity, durability và concurrency vẫn chịu ảnh hưởng của adapter cùng backend.
+Reusing an abstraction does not mean every backend shares identical semantics. `saveAll`, query methods, transactions, atomicity, durability, and concurrency remain governed by the adapter and backend.
 
-## 3. Phần Redis bổ sung
+## 3. Redis-Specific Extensions
 
-Redis không chỉ là một Map dùng chung trong nhiều tiến trình. Đây là một data structure server có lệnh, kiểu dữ liệu và cơ chế vận hành riêng. Spring Data Redis tận dụng các khả năng này để cung cấp:
+Redis is not merely a Map shared across processes. It is a data structure server with its own commands, types, and operational mechanisms. Spring Data Redis leverages these capabilities to provide:
 
-| Khả năng Redis | Cách Spring Data Redis biểu diễn | Lưu ý |
+| Redis Capability | How Spring Data Redis Represents It | Notes |
 |---|---|---|
-| Hash | Lưu các thuộc tính của entity dưới dạng field/value | Phù hợp với mapping entity theo hash |
-| Secondary index | Dùng cấu trúc Redis để tra cứu theo thuộc tính được đánh index | Cần khai báo/index hóa property phù hợp |
-| TTL | Đặt thời gian sống cho key hoặc entity | Hết hạn phụ thuộc đồng hồ và cơ chế Redis |
-| Keyspace notifications | Nhận thông báo khi key hết hạn hoặc có sự kiện tương ứng | Cần cấu hình notifications và listener phù hợp |
-| Geospatial | Dùng Redis GEO và metadata tương ứng | Chỉ áp dụng cho dữ liệu tọa độ và query phù hợp |
-| Redis data structures | String, List, Set, Sorted Set, Hash, Stream... | Truy cập qua Redis operations khi Repository không diễn đạt được |
+| Hash | Stores entity properties as field/value pairs | Fits hash-based entity mapping |
+| Secondary index | Uses Redis structures for lookups by indexed properties | Requires declaring/indexing appropriate properties |
+| TTL | Sets time-to-live for keys or entities | Expiration depends on Redis clocks and eviction mechanisms |
+| Keyspace notifications | Receives notifications when keys expire or matching events occur | Requires configuring notifications and listeners appropriately |
+| Geospatial | Uses Redis GEO and corresponding metadata | Applies only to coordinate data and compatible queries |
+| Redis data structures | String, List, Set, Sorted Set, Hash, Stream, etc. | Accessed via Redis operations when Repositories cannot express them |
 
-Những khả năng này là phần mở rộng của module Redis. Không nên mong đợi `MapKeyValueAdapter` hoặc một custom adapter bất kỳ cung cấp TTL, geo query hay secondary index giống Redis.
+These capabilities are extensions of the Redis module. Do not expect `MapKeyValueAdapter` or an arbitrary custom adapter to provide Redis-style TTLs, geo queries, or secondary indexes.
 
-## 4. Cấu hình Repository cho Redis
+## 4. Configuring Repositories for Redis
 
-Với Spring Data Redis, `@EnableRedisRepositories` kích hoạt repository scanning cho Redis. Trong ứng dụng Spring Boot, `RedisConnectionFactory` thường được cung cấp bởi auto-configuration nếu dependency và cấu hình kết nối phù hợp đã có.
+With Spring Data Redis, `@EnableRedisRepositories` enables repository scanning for Redis. In a Spring Boot application, `RedisConnectionFactory` is typically supplied by auto-configuration once the matching dependencies and connection properties are present.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -75,9 +75,9 @@ public class RedisRepositoryConfiguration {
 }
 ```
 
-Package được chỉ định cần chứa các Repository interface cần đăng ký. Nếu ứng dụng có nhiều backend hoặc nhiều nhóm Repository, hãy tách package scan và cấu hình rõ template/connection tương ứng để tránh gắn nhầm repository vào backend.
+The specified package should contain the Repository interfaces to register. If the application uses multiple backends or multiple Repository groups, separate scan packages and explicitly configure matching templates/connections to avoid binding a repository to the wrong backend.
 
-Ví dụ Repository:
+Repository example:
 
 ```java
 import java.util.List;
@@ -90,11 +90,11 @@ public interface PersonRepository extends CrudRepository<Person, String> {
 }
 ```
 
-`findById` đã được kế thừa từ `CrudRepository`, vì vậy không cần khai báo lại trong interface. Phương thức `findByFirstname` là query method dẫn xuất; để Redis thực thi tìm kiếm theo thuộc tính này, cần cấu hình index tương ứng trên entity.
+`findById` is already inherited from `CrudRepository`, so it does not need to be redeclared in the interface. `findByFirstname` is a derived query method; for Redis to execute lookups by this property, a matching index must be configured on the entity.
 
-## 5. Entity Redis với `@RedisHash`
+## 5. Redis Entities with `@RedisHash`
 
-Spring Data Redis cung cấp `@RedisHash` để đánh dấu entity được lưu như một aggregate trong Redis và chỉ định keyspace. `@Id` đánh dấu thuộc tính định danh.
+Spring Data Redis provides `@RedisHash` to mark an entity stored as an aggregate in Redis and specify its keyspace. `@Id` marks the identifier property.
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -135,18 +135,18 @@ public class Person {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `@RedisHash("people")` xác định keyspace của aggregate.
-- `@Id` xác định ID của entity.
-- `@Indexed` yêu cầu Spring Data Redis duy trì secondary index cho thuộc tính `firstname`.
-- `lastname` không được đánh index trong ví dụ này.
+- `@RedisHash("people")` defines the aggregate's keyspace.
+- `@Id` defines the entity's ID.
+- `@Indexed` instructs Spring Data Redis to maintain a secondary index for the `firstname` property.
+- `lastname` is not indexed in this example.
 
-Redis Repository có thể lưu entity và truy vấn theo thuộc tính đã đánh index. Không nên suy luận rằng mọi thuộc tính trong object đều có thể tìm kiếm hiệu quả chỉ vì entity được lưu dưới dạng hash.
+The Redis Repository can save the entity and query by indexed properties. Do not assume every property on an object is efficiently searchable merely because the entity is stored as a hash.
 
-## 6. Query method phụ thuộc secondary index
+## 6. Query Methods Rely on Secondary Indexes
 
-Với `PersonRepository.findByFirstname(...)`, Spring Data Redis cần cấu trúc index cho thuộc tính `firstname`. Annotation `@Indexed` cho phép module Redis duy trì index phục vụ việc tra cứu.
+For `PersonRepository.findByFirstname(...)`, Spring Data Redis needs an index structure for the `firstname` property. The `@Indexed` annotation enables the Redis module to maintain the index for lookups.
 
 ```java
 Person person = new Person("P-100", "An", "Nguyen");
@@ -155,23 +155,23 @@ personRepository.save(person);
 List<Person> people = personRepository.findByFirstname("An");
 ```
 
-Khi lưu entity, Redis integration cập nhật dữ liệu entity và index liên quan theo cơ chế của module. Khi query, adapter sử dụng index để tìm các ID phù hợp rồi đọc entity tương ứng.
+When saving an entity, the Redis integration updates entity data and associated indexes according to the module's mechanism. When querying, the adapter uses the index to locate matching IDs and then reads the corresponding entities.
 
-Điều này có một số hệ quả:
+This has several consequences:
 
-- Thuộc tính cần tìm kiếm phải được đánh index theo yêu cầu của query.
-- Thêm hoặc thay đổi index annotation có thể cần xử lý dữ liệu/index đã tồn tại.
-- Xóa entity cần cập nhật các index liên quan.
-- Chi phí ghi tăng khi phải duy trì nhiều secondary index.
-- Index có thể cần được tái tạo hoặc đối soát nếu dữ liệu được thay đổi trực tiếp ngoài Spring Data Redis.
+- Properties used in queries must be indexed as required by the query.
+- Adding or changing index annotations may require handling pre-existing data/indexes.
+- Deleting an entity must clean up related indexes.
+- Write overhead increases when maintaining many secondary indexes.
+- Indexes may need rebuilding or reconciliation if data is modified directly outside Spring Data Redis.
 
-Query method parser có thể hiểu tên `findByFirstname`, nhưng khả năng thực thi đến từ Redis-specific query/index support. Đây không phải bảo đảm chung của `KeyValueOperations`.
+The query method parser can understand the name `findByFirstname`, but execution capability comes from Redis-specific query/index support. This is not a general guarantee of `KeyValueOperations`.
 
-## 7. TTL và vòng đời entity trong Redis
+## 7. TTL and Entity Lifecycle in Redis
 
-Redis hỗ trợ thời gian sống (time-to-live, TTL) cho key. Spring Data Redis cung cấp cách cấu hình TTL ở mức entity hoặc property.
+Redis supports time-to-live (TTL) on keys. Spring Data Redis provides ways to configure TTL at the entity or property level.
 
-Có thể đặt TTL mặc định cho entity bằng `@RedisHash`:
+You can set a default TTL for an entity using `@RedisHash`:
 
 ```java
 @RedisHash(value = "sessions", timeToLive = 1800)
@@ -184,7 +184,7 @@ public class UserSession {
 }
 ```
 
-Giá trị `timeToLive` trong `@RedisHash` được tính theo giây. Với TTL thay đổi theo từng entity, có thể dùng `@TimeToLive` trên property hoặc method:
+The `timeToLive` value in `@RedisHash` is expressed in seconds. For per-entity dynamic TTLs, you can place `@TimeToLive` on a property or method:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -195,30 +195,30 @@ import org.springframework.data.redis.core.TimeToLive;
 private Long expiration;
 ```
 
-TTL phù hợp với session, cache entry, token tạm thời hoặc dữ liệu có thời hạn. Cần xác định rõ điều gì xảy ra khi TTL không được đặt, bằng 0 hoặc bị thay đổi trong lần cập nhật entity.
+TTL fits sessions, cache entries, temporary tokens, or expiring data. Define clearly what happens when TTL is unset, zero, or modified during an entity update.
 
-TTL là khả năng của Redis, không phải đặc tính của KeyValue abstraction nói chung. `MapKeyValueAdapter` không tự hết hạn dữ liệu theo annotation Redis.
+TTL is a Redis capability, not a property of the generic KeyValue abstraction. `MapKeyValueAdapter` does not automatically expire data based on Redis annotations.
 
-## 8. Keyspace notifications và sự kiện hết hạn
+## 8. Keyspace Notifications and Expiration Events
 
-Redis có thể phát keyspace notifications khi key hết hạn. Spring Data Redis có thể sử dụng những thông báo này để phát application event như sự kiện entity hết hạn.
+Redis can emit keyspace notifications when keys expire. Spring Data Redis can use these notifications to publish application events such as entity expiration events.
 
-Để nhận thông báo đáng tin cậy, cần quan tâm:
+To receive notifications reliably, pay attention to the following:
 
-1. Redis server phải bật loại keyspace notifications cần thiết.
-2. Spring Data Redis phải được cấu hình để lắng nghe các event tương ứng.
-3. Ứng dụng cần đăng ký listener phù hợp và xử lý payload sự kiện.
-4. Cần hiểu notification có thể đến trễ so với thời điểm TTL đạt 0 do Redis xử lý expiration theo cơ chế của server.
+1. The Redis server must enable the required keyspace notification types.
+2. Spring Data Redis must be configured to listen for the corresponding events.
+3. The application must register appropriate listeners and handle the event payload.
+4. Understand that notifications may arrive after TTL reaches 0 due to how the Redis server processes expirations.
 
-Spring Data Redis có thể giữ một bản sao tạm thời (phantom copy) của entity để cung cấp nội dung entity trong sự kiện hết hạn sau khi key chính đã bị xóa. Cơ chế này tiêu tốn thêm dung lượng và có vòng đời liên quan TTL. Hãy kiểm tra cấu hình expiration event và hành vi của phiên bản module đang sử dụng trước khi dựa vào payload event.
+Spring Data Redis can retain a temporary phantom copy of the entity to supply entity contents in expiration events after the primary key is deleted. This mechanism consumes extra memory and has a lifecycle tied to TTL. Check expiration event configuration and your module version's behavior before relying on event payloads.
 
-Không nên dùng expiration notification như một lịch thực thi chính xác đến từng mili giây. Nếu nghiệp vụ cần deadline chính xác hoặc bảo đảm giao việc, cần một scheduler/queue bền vững phù hợp.
+Do not treat expiration notifications as a millisecond-accurate execution scheduler. If business logic requires strict deadlines or guaranteed delivery, use an appropriate persistent scheduler or queue.
 
-## 9. Geospatial và các loại index riêng của Redis
+## 9. Geospatial and Other Redis-Specific Indexes
 
-Spring Data Redis hỗ trợ geospatial index thông qua `@GeoIndexed` cho thuộc tính vị trí phù hợp. Khả năng này dựa trên Redis GEO, khác với property index thông thường.
+Spring Data Redis supports geospatial indexing via `@GeoIndexed` on an appropriate location property. This capability builds on Redis GEO, distinct from ordinary property indexes.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 import org.springframework.data.redis.core.index.GeoIndexed;
@@ -228,25 +228,25 @@ import org.springframework.data.geo.Point;
 private Point location;
 ```
 
-Geo index hữu ích khi ứng dụng cần tìm vị trí gần một tọa độ hoặc trong một vùng. Kiểu dữ liệu, cách tạo query và giới hạn khoảng cách cần tuân theo API geospatial của Spring Data Redis.
+Geo indexes are useful when an application needs to find locations near coordinates or within a region. Data types, query construction, and distance bounds must follow Spring Data Redis's geospatial API.
 
-Các index như `@Indexed` và `@GeoIndexed` là tiện ích Redis-specific. Chúng không nằm trong hợp đồng CRUD chung của `KeyValueOperations` và không thể mang nguyên sang Map adapter nếu không tự triển khai logic tương đương.
+Indexes such as `@Indexed` and `@GeoIndexed` are Redis-specific utilities. They are not part of `KeyValueOperations`'s general CRUD contract and cannot be ported directly to the Map adapter without implementing equivalent logic yourself.
 
-## 10. Khi nào dùng Repository/KeyValueTemplate và khi nào dùng RedisOperations?
+## 10. When to Use Repository/KeyValueTemplate vs. RedisOperations?
 
-Spring Data Redis cung cấp cả Repository hướng entity lẫn API thao tác Redis trực tiếp. Chọn API theo loại công việc:
+Spring Data Redis provides both entity-oriented Repositories and direct Redis manipulation APIs. Choose the API by workload:
 
-| Nhu cầu | Abstraction nên cân nhắc | Lý do |
+| Need | Abstraction to Consider | Reason |
 |---|---|---|
-| CRUD entity theo ID | Redis Repository | Mã nghiệp vụ làm việc với domain object |
-| Lưu entity theo keyspace và mapping metadata | Redis KeyValue template/repository | Tái sử dụng mapping và abstraction KeyValue |
-| Tìm theo thuộc tính có secondary index | Redis Repository với index phù hợp | Module quản lý index và ánh xạ entity |
-| Đặt TTL theo entity | `@RedisHash` hoặc `@TimeToLive` | Biểu diễn vòng đời entity ở mapping layer |
-| Thao tác Redis List/Set/Sorted Set/Stream | `RedisOperations` hoặc `RedisTemplate` | Truy cập cấu trúc Redis chuyên biệt |
-| Pipeline, Lua script hoặc lệnh Redis riêng | Redis client operations | Cần điều khiển lệnh và semantics Redis cụ thể |
-| Atomic update nhiều key theo script | Redis scripting/transaction API | Cần cơ chế nguyên tử do Redis cung cấp |
+| Entity CRUD by ID | Redis Repository | Business code works with domain objects |
+| Storing entities by keyspace and mapping metadata | Redis KeyValue template/repository | Reuses mapping and KeyValue abstractions |
+| Searching by properties with secondary indexes | Redis Repository with matching indexes | The module manages indexes and entity mapping |
+| Setting per-entity TTLs | `@RedisHash` or `@TimeToLive` | Expresses entity lifecycle in the mapping layer |
+| Manipulating Redis List/Set/Sorted Set/Stream | `RedisOperations` or `RedisTemplate` | Accesses specialized Redis structures |
+| Pipelines, Lua scripts, or custom Redis commands | Redis client operations | Requires direct control over Redis commands and semantics |
+| Atomic multi-key updates via script | Redis scripting/transaction API | Requires atomicity mechanisms provided by Redis |
 
-Ví dụ service dùng Repository cho entity:
+Example service using a Repository for entities:
 
 ```java
 public Person register(Person person) {
@@ -254,7 +254,7 @@ public Person register(Person person) {
 }
 ```
 
-Trong khi đó, một thao tác với Redis Set có thể cần `RedisOperations`:
+Meanwhile, an operation on a Redis Set may require `RedisOperations`:
 
 ```java
 public void addOnlineUser(String userId) {
@@ -262,27 +262,27 @@ public void addOnlineUser(String userId) {
 }
 ```
 
-`redisTemplate` cần được cấu hình serializer phù hợp với key/value. Đoạn mã thứ hai thao tác trực tiếp lên Redis Set, không phải entity Repository. Không nên ép mọi thao tác Redis vào Repository nếu nghiệp vụ thực sự dựa trên cấu trúc dữ liệu hoặc lệnh Redis.
+`redisTemplate` must be configured with serializers suitable for keys and values. The second snippet operates directly on a Redis Set rather than an entity Repository. Avoid forcing every Redis operation into a Repository when the business logic fundamentally relies on Redis data structures or commands.
 
-## 11. Những gì không nên suy ra từ KeyValue abstraction
+## 11. What Not to Infer from the KeyValue Abstraction
 
-Việc Spring Data Redis tái sử dụng KeyValue infrastructure không có nghĩa các đặc tính sau được đảm bảo chung:
+The fact that Spring Data Redis reuses KeyValue infrastructure does not guarantee the following properties universally:
 
-- **Transaction:** `KeyValueOperations` không tự tạo transaction. Redis transaction cần cấu hình connection/template và transaction manager phù hợp; kiểm tra các thao tác Repository có tham gia cùng transaction hay không.
-- **Atomicity của batch:** `saveAll` không tự có nghĩa toàn bộ entity được ghi all-or-nothing.
-- **Query support:** parser hiểu query method không có nghĩa backend có thể truy vấn mọi property. Redis cần index/cơ chế riêng.
-- **Durability:** Redis có RDB/AOF và các chính sách persistence riêng; mức bền phụ thuộc cấu hình server, replication và vận hành.
-- **Expiration event:** TTL không đồng nghĩa ứng dụng chắc chắn nhận notification nếu keyspace notifications chưa được cấu hình.
-- **Concurrency:** nhiều lệnh Redis có semantics riêng; một chuỗi nhiều lệnh không tự động nguyên tử nếu không dùng transaction/script phù hợp.
-- **Portability:** một Repository có thể chuyển backend nếu chỉ dùng hợp đồng chung, nhưng query, index, TTL và cấu trúc dữ liệu riêng có thể cần thiết kế lại.
+- **Transactions:** `KeyValueOperations` does not create transactions automatically. Redis transactions require configuring connections/templates and an appropriate transaction manager; verify whether Repository operations participate in the same transaction.
+- **Batch atomicity:** `saveAll` does not automatically mean all entities are written all-or-nothing.
+- **Query support:** the parser understanding a query method does not mean the backend can query every property. Redis requires explicit indexes or dedicated mechanisms.
+- **Durability:** Redis has RDB/AOF and distinct persistence policies; actual durability depends on server configuration, replication, and operations.
+- **Expiration events:** TTL does not guarantee the application will receive notifications if keyspace notifications are not configured.
+- **Concurrency:** individual Redis commands have their own semantics; a sequence of multiple commands is not automatically atomic without appropriate transactions or scripts.
+- **Portability:** a Repository may switch backends if it uses only the shared contract, while queries, indexes, TTLs, and specialized structures may require redesign.
 
-Hãy xem `KeyValueOperations` như ranh giới API chung, còn bảo đảm cụ thể phải được xác định từ adapter/backend.
+Treat `KeyValueOperations` as a shared API boundary, while deriving concrete guarantees from the adapter and backend.
 
-## 12. Tích hợp trong Spring Boot
+## 12. Integrating in Spring Boot
 
-Trong ứng dụng Spring Boot, dependency Spring Data Redis cùng cấu hình kết nối thường cho phép auto-configuration cung cấp `RedisConnectionFactory` và các bean client. Ứng dụng chỉ cần bật Redis Repository ở package phù hợp nếu không dùng cơ chế auto-enable của cấu hình dự án.
+In a Spring Boot application, the Spring Data Redis dependency together with connection properties usually lets auto-configuration provide `RedisConnectionFactory` and client beans. The application only needs to enable Redis Repositories on the appropriate package if not relying on project auto-enablement mechanisms.
 
-Ví dụ cấu hình đơn giản:
+Simple configuration example:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -294,45 +294,44 @@ public class RedisConfiguration {
 }
 ```
 
-Thông tin kết nối Redis có thể được cấu hình trong `application.yml` theo property prefix của Spring Boot đang dùng. Không hard-code password hoặc credential vào source code.
+Redis connection settings can be placed in `application.yml` under the Spring Boot property prefix in use. Never hard-code passwords or credentials in source code.
 
-Nếu ứng dụng cần nhiều Redis connection factory, nhiều database hoặc cluster khác nhau, cần cấu hình template/repository group rõ ràng và kiểm tra bean được inject vào từng nhóm Repository. Không nên dựa vào bean mặc định khi có nhiều backend.
+If the application needs multiple Redis connection factories, multiple databases, or different clusters, configure template/repository groups explicitly and verify which bean is injected into each Repository group. Do not rely on default beans when multiple backends are present.
 
-## 13. Kiểm thử ranh giới KeyValue và Redis
+## 13. Testing the KeyValue and Redis Boundary
 
-Nên chia test theo tầng để biết phần nào được tái sử dụng và phần nào cần kiểm chứng trên Redis:
+Split tests by layer so it is clear what is reused and what must be verified against Redis:
 
-1. **Service unit test:** mock Repository hoặc `KeyValueOperations`, xác minh logic nghiệp vụ không phụ thuộc lệnh Redis.
-2. **Repository integration test:** chạy `@EnableRedisRepositories` với Redis test instance để kiểm tra proxy, mapping và CRUD.
-3. **Index test:** lưu entity có `@Indexed`, truy vấn theo property và xác nhận kết quả/index được cập nhật khi thay đổi hoặc xóa.
-4. **TTL test:** đặt TTL ngắn, xác minh key hết hạn theo semantics Redis; tránh test dựa vào một mốc thời gian quá chính xác.
-5. **Expiration event test:** bật keyspace notifications, xác nhận listener nhận event và hiểu hành vi phantom copy nếu được bật.
-6. **Redis operations test:** kiểm tra các cấu trúc List/Set/Sorted Set hoặc script khi ứng dụng dùng trực tiếp Redis API.
-7. **Transaction/concurrency test:** kiểm tra trên Redis backend và cấu hình transaction thật, không suy luận từ mock hoặc Map adapter.
-8. **Serialization test:** xác minh key/value serializer, mapping converter và khả năng đọc dữ liệu đã ghi từ phiên bản trước.
+1. **Service unit tests:** mock the Repository or `KeyValueOperations` to verify business logic independent of Redis commands.
+2. **Repository integration tests:** run `@EnableRedisRepositories` against a Redis test instance to test proxies, mapping, and CRUD.
+3. **Index tests:** save entities with `@Indexed`, query by property, and verify results/indexes update on modification or deletion.
+4. **TTL tests:** configure a short TTL and verify keys expire according to Redis semantics; avoid tests sensitive to overly tight timing windows.
+5. **Expiration event tests:** enable keyspace notifications, confirm listeners receive events, and understand phantom copy behavior if enabled.
+6. **Redis operations tests:** test List/Set/Sorted Set structures or scripts when the application uses the Redis API directly.
+7. **Transaction/concurrency tests:** test against a real Redis backend and real transaction configuration rather than inferring from mocks or the Map adapter.
+8. **Serialization tests:** verify key/value serializers, mapping converters, and compatibility reading data written by previous versions.
 
-Test với `MapKeyValueAdapter` phù hợp để kiểm tra logic repository KeyValue chung trong bộ nhớ. Nó không thay thế integration test Redis cho index, TTL, keyspace notification, Redis commands, transaction hoặc durability.
+Testing with `MapKeyValueAdapter` works well for verifying general KeyValue repository logic in memory. It does not replace Redis integration tests for indexes, TTLs, keyspace notifications, Redis commands, transactions, or durability.
 
-## 14. Lộ trình chọn abstraction trong ứng dụng
+## 14. Decision Path for Choosing Abstractions in an Application
 
-Khi tích hợp Spring Data Redis vào ứng dụng đã học Spring Data KeyValue, có thể ra quyết định theo trình tự:
+When integrating Spring Data Redis into an application after learning Spring Data KeyValue, you can make decisions in this order:
 
-1. **Xác định dữ liệu là entity hay cấu trúc Redis:** nếu là aggregate/domain entity, bắt đầu với Redis Repository; nếu là counter, leaderboard, set membership hoặc stream, xem Redis operations.
-2. **Xác định query pattern:** nếu cần tìm theo thuộc tính, thiết kế `@Indexed` hoặc index phù hợp trước khi viết query method.
-3. **Xác định vòng đời:** nếu dữ liệu có TTL, chọn `@RedisHash(timeToLive=...)` hoặc `@TimeToLive`; nếu cần phản ứng khi hết hạn, cấu hình notifications riêng.
-4. **Xác định yêu cầu nguyên tử:** nếu nhiều lệnh phải cùng thành công, chọn Redis transaction hoặc Lua script phù hợp và kiểm thử trên backend.
-5. **Xác định yêu cầu persistence:** kiểm tra RDB/AOF, replication, backup và recovery của Redis deployment.
-6. **Giữ service ở abstraction phù hợp:** dùng Repository cho entity CRUD; dùng RedisOperations khi cần cấu trúc/lệnh Redis chuyên biệt.
+1. **Identify whether the data is an entity or a Redis structure:** if it is an aggregate/domain entity, start with a Redis Repository; if it is a counter, leaderboard, set membership, or stream, look at Redis operations.
+2. **Identify query patterns:** if lookups by property are needed, design `@Indexed` or suitable indexes before writing query methods.
+3. **Identify lifecycle rules:** if data has a TTL, choose `@RedisHash(timeToLive=...)` or `@TimeToLive`; if expiration callbacks are needed, configure notifications explicitly.
+4. **Identify atomicity requirements:** if multiple commands must succeed together, choose Redis transactions or Lua scripts and test them on the backend.
+5. **Identify persistence requirements:** inspect RDB/AOF, replication, backup, and recovery of the Redis deployment.
+6. **Keep services at the right abstraction:** use Repositories for entity CRUD; use `RedisOperations` when Redis-specific structures or commands are needed.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Spring Data Redis tái sử dụng tư tưởng và hạ tầng Repository/KeyValue nhưng cung cấp adapter, template và mapping chuyên biệt cho Redis.
-- `KeyValueOperations`, `KeyValueTemplate` và `KeyValueAdapter` tạo ranh giới chung; Redis-specific implementation chuyển thao tác thành lệnh và cấu trúc Redis.
-- `@EnableRedisRepositories` bật repository scanning; `@RedisHash` xác định keyspace và `@Id` xác định ID.
-- Query theo thuộc tính cần index phù hợp như `@Indexed`; parser hiểu tên method không tự tạo khả năng query tùy ý trên Redis.
-- `@TimeToLive` và `@RedisHash(timeToLive=...)` dùng khả năng expiration của Redis; keyspace notifications cần cấu hình riêng.
-- `@GeoIndexed`, secondary index, expiration event và Redis data structures là khả năng riêng của module/backend Redis.
-- Dùng Repository cho CRUD entity; dùng `RedisOperations`/`RedisTemplate` cho Redis List, Set, Stream, script, pipeline hoặc lệnh chuyên biệt.
-- Không suy ra transaction, batch atomicity, durability, concurrency hoặc query support chung từ abstraction KeyValue.
-- Test Map adapter không thay thế integration test với Redis thật cho index, TTL, notifications, transaction và serialization.
-
+- Spring Data Redis reuses Repository/KeyValue concepts and infrastructure while providing Redis-specific adapters, templates, and mappings.
+- `KeyValueOperations`, `KeyValueTemplate`, and `KeyValueAdapter` form the shared boundary; Redis-specific implementations translate operations into Redis commands and structures.
+- `@EnableRedisRepositories` enables repository scanning; `@RedisHash` defines the keyspace and `@Id` defines the ID.
+- Property queries require appropriate indexes such as `@Indexed`; parsing a method name does not automatically enable arbitrary querying on Redis.
+- `@TimeToLive` and `@RedisHash(timeToLive=...)` leverage Redis expiration; keyspace notifications require separate configuration.
+- `@GeoIndexed`, secondary indexes, expiration events, and Redis data structures are capabilities specific to the Redis module/backend.
+- Use Repositories for entity CRUD; use `RedisOperations`/`RedisTemplate` for Redis Lists, Sets, Streams, scripts, pipelines, or specialized commands.
+- Do not infer shared transactions, batch atomicity, durability, concurrency, or general query support from the KeyValue abstraction.
+- Map adapter tests do not replace real Redis integration tests for indexes, TTLs, notifications, transactions, and serialization.

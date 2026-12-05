@@ -1,23 +1,23 @@
-# Bật module entry spans
+# Enabling Module Entry Spans
 
-## 1. Mục tiêu thực hành
+## 1. Lab Objectives
 
-Trong ứng dụng Spring Boot có nhiều **application module**, các lời gọi Java giữa module thường diễn ra trong cùng một tiến trình. Một công cụ tracing chỉ nhận diện HTTP server, JDBC hay HTTP client có thể cho thấy một request hoàn tất trong 200 ms mà không chỉ ra thời gian đã dành cho module **orders**, **catalog** hay **billing**. **Spring Modulith Documentation & Observability** cung cấp cách quan sát những lần đi vào API của application module, từ đó đối chiếu kiến trúc nguồn với luồng xử lý được ghi nhận khi ứng dụng vận hành.
+In a Spring Boot application with multiple **application modules**, Java calls between modules typically occur within the same process. A tracing tool that only recognizes HTTP servers, JDBC, or HTTP clients might show a request completing in 200 ms without revealing how much time was spent in **orders**, **catalog**, or **billing**. **Spring Modulith Documentation & Observability** provides a way to observe entries into application module APIs, letting you correlate the source architecture with execution flows recorded at runtime.
 
-Bài **“Bật module entry spans”**, thuộc chương **Thực hành tổng hợp**, xây dựng một ứng dụng nhỏ có module **orders** gọi API công khai của **catalog**, bật instrumentation của Spring Modulith, cấu hình Micrometer Tracing và kiểm tra các span sinh ra. Sau bài, bạn có thể:
+The lesson **"Enabling Module Entry Spans"**, part of the **Hands-on Project** chapter, builds a small application where the **orders** module calls the public API of **catalog**, enables Spring Modulith instrumentation, configures Micrometer Tracing, and inspects the resulting spans. After completing this lesson, you will be able to:
 
-1. Giải thích **module entry span** ghi nhận ranh giới nào và khác span HTTP, span JDBC, event metric ra sao.
-2. Khai báo module theo cấu trúc package, xác minh phụ thuộc và xác định API được instrumentation.
-3. Thêm đúng dependency để Spring Modulith tạo observation/span cho lời gọi vào module.
-4. Nối **ObservationRegistry → Micrometer Tracing → tracer bridge → SDK/exporter** để nhìn thấy span đã hoàn tất.
-5. Gửi một HTTP request và đọc span dựa trên các thuộc tính **module.identifier**, **module.name**, **module.method**, **module.invocation-type**.
-6. Kiểm thử bằng exporter trong bộ nhớ, xử lý trường hợp thiếu span, sampling sai hoặc mất context khi chuyển sang listener bất đồng bộ.
+1. Explain which boundary a **module entry span** records and how it differs from HTTP spans, JDBC spans, and event metrics.
+2. Declare modules via package structure, verify dependencies, and identify which APIs are instrumented.
+3. Add the right dependencies so Spring Modulith creates observations/spans for module calls.
+4. Connect **ObservationRegistry → Micrometer Tracing → tracer bridge → SDK/exporter** to see finished spans.
+5. Send an HTTP request and inspect spans using the **module.identifier**, **module.name**, **module.method**, and **module.invocation-type** attributes.
+6. Test with an in-memory exporter, and troubleshoot missing spans, incorrect sampling, or context loss when switching to asynchronous listeners.
 
-Ví dụ định hướng **Java 17+, Spring Boot 3.x, Spring Modulith 1.x tương thích, Micrometer Tracing và OpenTelemetry**. Với Spring Boot/Spring Modulith 2.x hoặc các nhánh mới hơn, hãy dùng BOM và artifact theo tài liệu đúng phiên bản; đặc biệt tên artifact observability ở nhánh 2.x có thể khác. Không lấy một số version từ ví dụ rồi gắn vào một dự án dùng BOM khác.
+The examples target **Java 17+, Spring Boot 3.x, a compatible Spring Modulith 1.x release, Micrometer Tracing, and OpenTelemetry**. For Spring Boot/Spring Modulith 2.x or newer lines, use the BOM and artifacts from the matching version's documentation; in particular, observability artifact names may differ in the 2.x line. Do not copy a version number from an example and paste it into a project using a different BOM.
 
-## 2. Module entry span thực sự quan sát điều gì?
+## 2. What Does a Module Entry Span Actually Observe?
 
-Khi **Spring component nằm trong API của một application module**, Spring Modulith có thể trang trí bean đó bằng interceptor/aspect. Lời gọi qua proxy tới phương thức API được instrument sẽ tạo một Micrometer observation và, nếu tracing handler hoạt động, một **module entry span**. Cơ chế được thiết kế để hiển thị **ranh giới module** khi lời gọi đi qua các API được công bố.
+When a **Spring component resides in the API of an application module**, Spring Modulith can decorate that bean with an interceptor/aspect. A call through the proxy to an instrumented API method creates a Micrometer observation and, if a tracing handler is active, a **module entry span**. This mechanism is designed to highlight **module boundaries** when calls cross exposed APIs.
 
 ~~~mermaid
 sequenceDiagram
@@ -27,38 +27,38 @@ sequenceDiagram
     participant C as catalog module
     participant T as Micrometer + Tracer
     H->>O: POST /orders?sku=SKU-1
-    Note over O: HTTP server span / nghiệp vụ orders
+    Note over O: HTTP server span / orders logic
     O->>P: isAvailable(SKU-1)
-    P->>T: Mở module entry observation (catalog)
+    P->>T: Open module entry observation (catalog)
     P->>C: CatalogFacade.isAvailable()
     C-->>P: true
-    P->>T: Đóng observation / kết thúc span
+    P->>T: Close observation / end span
     P-->>O: true
     O-->>H: ACCEPTED
 ~~~
 
-Những điểm cần hiểu:
+Key takeaways:
 
-- **Module entry span** mô tả lần đi vào một API/module được quan sát; nó không biểu thị mỗi dòng Java, mỗi method private hay mọi thao tác bên trong module.
-- Spring Modulith **không yêu cầu ứng dụng tách thành microservices**. Module là ranh giới logic bên trong cùng ứng dụng.
-- Việc thêm observability dependency **không tự sửa kiến trúc**. Nó giúp quan sát đường gọi qua API; kiểm tra dependency/source vẫn là trách nhiệm của **ApplicationModules.verify()** và bài test kiến trúc.
-- **Span** có thời gian bắt đầu/kết thúc, trace ID, span ID, có thể có parent, tags/attributes và trạng thái lỗi. **Metric** là measurement tổng hợp; một counter event tăng không phải là bằng chứng rằng một module entry span đã được tạo.
-- **Module graph** từ source cho biết quan hệ phụ thuộc có thể xảy ra, còn trace cho biết tương tác được thực thi và ghi nhận trong một kịch bản cụ thể.
+- A **module entry span** describes an entry into an observed API/module; it does not represent every Java line, private method, or internal operation within the module.
+- Spring Modulith **does not require splitting the application into microservices**. Modules are logical boundaries inside the same application.
+- Adding observability dependencies **does not fix architecture on its own**. It helps observe call paths across APIs; enforcing source dependencies remains the responsibility of **ApplicationModules.verify()** and architecture tests.
+- A **span** has start/end timestamps, a trace ID, a span ID, optional parent, tags/attributes, and an error status. A **metric** is an aggregated measurement; an incremented event counter is not proof that a module entry span was created.
+- The **module graph** from source shows possible dependency relationships, while a trace shows the interactions actually executed and recorded in a specific scenario.
 
-Tài liệu Spring Modulith mô tả bốn thuộc tính quan trọng của module entry span:
+The Spring Modulith documentation describes four key attributes on a module entry span:
 
-| Thuộc tính span | Ý nghĩa | Ví dụ minh họa |
+| Span attribute | Meaning | Illustrative example |
 | --- | --- | --- |
-| **module.identifier** | Định danh kỹ thuật của application module | **catalog** |
-| **module.name** | Tên module để người đọc nhận biết | **Catalog** hoặc tên mặc định mà framework xác định |
-| **module.invocation-type** | Kiểu lời gọi được instrument, chẳng hạn **bean** hoặc **event listener** | **bean** |
-| **module.method** | Phương thức đang thực thi trên module | **CatalogFacade.isAvailable(...)** hoặc biểu diễn do framework cung cấp |
+| **module.identifier** | Technical identifier of the application module | **catalog** |
+| **module.name** | Human-readable module name | **Catalog** or the default name determined by the framework |
+| **module.invocation-type** | Type of instrumented invocation, such as **bean** or **event listener** | **bean** |
+| **module.method** | Method executing on the module | **CatalogFacade.isAvailable(...)** or the representation provided by the framework |
 
-Giá trị cụ thể và tên span có thể thay đổi theo convention/phiên bản. Khi viết assertion, ưu tiên key đã được tài liệu của phiên bản sử dụng xác nhận; tránh giả định tên hiển thị của span là một chuỗi bất biến.
+Exact values and span names can vary by convention and version. When writing assertions, prefer the keys confirmed by the documentation for the version in use; avoid assuming the span display name is an immutable string.
 
-## 3. Tạo ứng dụng có một đường gọi xuyên module rõ ràng
+## 3. Building an Application with a Clear Cross-Module Call Path
 
-Giả sử ứng dụng tên **shop** có package gốc **com.example.shop**. Theo cách phát hiện module mặc định, các package con trực tiếp có thể trở thành application module:
+Suppose an application named **shop** has the root package **com.example.shop**. Under default module detection, direct sub-packages become application modules:
 
 ~~~text
 src/main/java/com/example/shop/
@@ -72,9 +72,9 @@ src/main/java/com/example/shop/
         └── CatalogRepository.java
 ~~~
 
-**catalog** công bố **CatalogFacade** trong package gốc của module; phần triển khai nội bộ có thể nằm dưới **catalog.internal**. **orders** chỉ phụ thuộc vào API công khai của catalog, tránh import class nằm trong **catalog.internal**.
+**catalog** exposes **CatalogFacade** in the module's root package; internal implementation details can reside under **catalog.internal**. **orders** depends only on catalog's public API and avoids importing classes from **catalog.internal**.
 
-### 3.1. Spring Boot entry point
+### 3.1. Spring Boot Entry Point
 
 ~~~java
 package com.example.shop;
@@ -90,7 +90,7 @@ public class ShopApplication {
 }
 ~~~
 
-### 3.2. API công khai của catalog
+### 3.2. Public API of `catalog`
 
 ~~~java
 package com.example.shop.catalog;
@@ -101,15 +101,15 @@ import org.springframework.stereotype.Service;
 public class CatalogFacade {
 
     public boolean isAvailable(String sku) {
-        // Dữ liệu giả để cô lập việc quan sát ranh giới module.
+        // Mock data to isolate module boundary observation.
         return "SKU-1".equals(sku);
     }
 }
 ~~~
 
-Ở bài này, class **CatalogFacade** nằm ngay package **catalog**, là một Spring bean và có method **public**. Đây là đường gọi phù hợp để kiểm tra instrumentation của API module. Nếu chuyển toàn bộ API sang **catalog.internal**, Spring Modulith có thể không xem đó là API được công bố theo quy tắc module mặc định; **đừng di chuyển code chỉ để ép instrumentation**. Hãy thiết kế boundary đúng trước.
+In this lesson, **CatalogFacade** lives directly in the **catalog** package, is a Spring bean, and exposes a **public** method. This is an appropriate call target for verifying module API instrumentation. If you move the entire API into **catalog.internal**, Spring Modulith may no longer treat it as an exposed API under default module rules; **do not move code just to force instrumentation**. Design clean boundaries first.
 
-### 3.3. Orders gọi catalog qua bean của Spring
+### 3.3. `orders` Calling `catalog` via a Spring Bean
 
 ~~~java
 package com.example.shop.orders;
@@ -158,15 +158,15 @@ public class OrderController {
 }
 ~~~
 
-Đường đi cần kiểm chứng là **HTTP → orders → catalog**. Một lời gọi tới **CatalogFacade.isAvailable()** đi qua bean mà Spring quản lý; đây là điểm để module instrumentation chặn và ghi span. Nếu chỉ gọi **new CatalogFacade().isAvailable(...)** hoặc tự gọi method khác trong cùng object mà không qua proxy, bạn đã bỏ qua một phần cơ chế AOP và có thể không nhận được span mong đợi.
+The path to verify is **HTTP → orders → catalog**. A call to **CatalogFacade.isAvailable()** goes through a Spring-managed bean; this is where module instrumentation intercepts and records a span. Calling **new CatalogFacade().isAvailable(...)** or invoking another method on the same object bypasses AOP proxying and may prevent you from seeing the expected span.
 
-**Tính chất demo:** phương thức **place** mới giả lập quyết định đặt hàng, chưa lưu order hoặc tạo giao dịch. Khi đưa vào dự án thật cần xác thực đầu vào, transaction, repository, error handling và các test nghiệp vụ.
+**Demo scope:** the **place** method only simulates an ordering decision and does not yet persist orders or open transactions. In a real project, add input validation, transactions, repositories, error handling, and business tests.
 
-## 4. Bật instrumentation của Spring Modulith
+## 4. Enabling Spring Modulith Instrumentation
 
-Ở Spring Modulith dòng **1.x**, dependency **spring-modulith-starter-insight** là lựa chọn thực hành tiện lợi vì tích hợp **Actuator + Modulith observability**. Khi đã có Actuator, có thể dùng artifact observability phù hợp thay vì lặp lại starter. Ở dòng **2.x**, starter Insight tiếp tục là cách chọn ổn định, nhưng artifact triển khai bên trong có thay đổi tên; hãy dùng BOM của đúng nhánh.
+In the Spring Modulith **1.x** line, **spring-modulith-starter-insight** is a convenient practical choice because it integrates **Actuator + Modulith observability**. If Actuator is already present, you can use the appropriate observability artifact rather than repeating the starter. In the **2.x** line, the Insight starter remains a stable choice, though internal implementation artifact names changed; use the BOM for the right branch.
 
-Ví dụ dependencies Maven, đặt trong **pom.xml** của ứng dụng vốn đã có Boot parent hoặc Boot BOM và Modulith BOM tương thích:
+Example Maven dependencies to place in the **pom.xml** of an application already using a compatible Boot parent or Boot BOM and Modulith BOM:
 
 ~~~xml
 <dependencies>
@@ -205,23 +205,23 @@ Ví dụ dependencies Maven, đặt trong **pom.xml** của ứng dụng vốn �
 </dependencies>
 ~~~
 
-**Quan trọng về phiên bản:**
+**Important version notes:**
 
-- **Spring Boot BOM** quản lý nhiều dependency của Micrometer, OTel và Spring; **Spring Modulith BOM** quản lý các artifact Modulith. Khai báo Modulith BOM phù hợp với nhánh Spring Boot của dự án.
-- Nếu dùng riêng artifact trên nhánh **1.x**, tên thường là **spring-modulith-observability**; ở dòng **2.x**, tài liệu có **spring-modulith-observability-core**. Dùng **starter-insight** giúp tránh phụ thuộc trực tiếp vào chi tiết đó khi không cần.
-- **starter-insight** đem tới hỗ trợ Actuator/module observation nhưng không tự bảo đảm có exporter truy vết. **micrometer-tracing-bridge-otel** nối Micrometer Tracing với OTel; SDK/exporter và cấu hình tương ứng hoàn thiện đường gửi span.
-- Nếu dự án đang dùng **micrometer-tracing-bridge-brave**, cần exporter/reporter của Brave phù hợp. Không thêm song song hai bridge chỉ để bật Modulith.
-- Chỉ đặt **spring-modulith-starter-insight** vào scope runtime và dùng **spring-modulith-starter-core** trong compile scope khi cần API core; không để cấu hình production vô tình phụ thuộc vào test classes.
+- **Spring Boot BOM** manages many Micrometer, OTel, and Spring dependencies; **Spring Modulith BOM** manages Modulith artifacts. Declare the Modulith BOM matching your project's Spring Boot line.
+- When using individual artifacts on **1.x**, the name is typically **spring-modulith-observability**; in **2.x**, the documentation references **spring-modulith-observability-core**. Using **starter-insight** avoids depending directly on those internal details when unnecessary.
+- **starter-insight** brings in Actuator/module observation support, but does not by itself guarantee a trace exporter. **micrometer-tracing-bridge-otel** bridges Micrometer Tracing to OTel; the SDK/exporter and corresponding configuration complete the span shipping pipeline.
+- If the project already uses **micrometer-tracing-bridge-brave**, use the matching Brave exporter/reporter. Do not add two bridges side by side just to enable Modulith.
+- Place **spring-modulith-starter-insight** in runtime scope and use **spring-modulith-starter-core** in compile scope when core APIs are needed; never let production configuration accidentally depend on test classes.
 
-Tài liệu chính thức về các cơ chế và artifact: **https://docs.spring.io/spring-modulith/reference/production-ready.html**. Khi tích hợp vào dự án cụ thể, luôn đối chiếu hướng dẫn tương ứng với bản Spring Modulith đã khóa.
+Official reference for mechanisms and artifacts: **https://docs.spring.io/spring-modulith/reference/production-ready.html**. When integrating into a specific project, always consult the documentation matching your locked Spring Modulith version.
 
-### Không cần tự viết aspect cho entry span
+### No Need to Write a Custom Aspect for Entry Spans
 
-Với observability integration được kích hoạt đúng và application module được nhận diện, Spring Modulith tự trang trí các Spring component thuộc API module để tạo observation tại điểm vào. Không cần thêm một **@Aspect** tự viết quanh cùng method để lấy module entry span, vì dễ tạo hai span trùng và đo lặp latency. Bạn vẫn có thể dùng **@Observed** cho tác vụ riêng chưa được Modulith instrument; cần xác định đó là operation khác, không phủ hai lần lên cùng boundary.
+When observability integration is properly enabled and application modules are detected, Spring Modulith automatically decorates Spring components in module APIs to create observations at entry points. There is no need to add a custom **@Aspect** around the same method to capture module entry spans, as doing so easily creates duplicate spans and double-counts latency. You can still use **@Observed** for separate tasks not instrumented by Modulith; just ensure it targets a distinct operation rather than wrapping the same boundary twice.
 
-## 5. Cấu hình Actuator, sampling và exporter
+## 5. Configuring Actuator, Sampling, and Exporter
 
-Trong môi trường chạy thử, cấu hình **src/main/resources/application.yml**:
+In a test environment, configure **src/main/resources/application.yml**:
 
 ~~~yaml
 spring:
@@ -241,56 +241,56 @@ management:
       endpoint: http://localhost:4318/v1/traces
 ~~~
 
-Đây là **cấu hình local/integration** minh họa cho Spring Boot 3.x khi dùng OTLP tracing HTTP; collector phải thực sự được chạy ở địa chỉ cấu hình. Property và cách dựng exporter có thể khác ở bản Boot khác: kiểm tra configuration metadata và startup logs của dự án. **Sampling 1.0 (100%)** giúp dễ xác nhận span trong bài; ở production cần dùng sampling phù hợp thay vì để cố định 100% không kiểm soát.
+This is a **local/integration configuration** illustrating Spring Boot 3.x with HTTP OTLP tracing; a collector must actually be running at the configured address. Properties and exporter setup can differ in other Boot versions: check configuration metadata and your project's startup logs. **Sampling 1.0 (100%)** makes it easy to confirm spans during this exercise; in production, choose an appropriate sampling rate rather than leaving it fixed at 100% unchecked.
 
-Khi chỉ muốn kiểm thử span mà không dựng collector, có thể dùng **InMemorySpanExporter** và cấu hình test ở mục 9; không cần OTLP endpoint chạy để làm test đó. Ngoài ra có thể xem log tracing nếu được cấu hình, nhưng log có trace ID **không chứng minh** span đã tới backend.
+When you only want to test spans without running a collector, you can use **InMemorySpanExporter** and the test configuration in section 9; no running OTLP endpoint is needed for that test. You can also inspect trace logs if configured, though seeing a trace ID in logs **does not prove** spans reached the backend.
 
-**Actuator endpoint** **/actuator/modulith** cung cấp metadata kiến trúc của application module khi dependency và exposure được cấu hình. Nó không phải API để liệt kê toàn bộ module entry spans runtime. Endpoint **/actuator/metrics** cho biết meter, còn span cần đọc từ tracer/exporter/backend tương ứng.
+The **Actuator endpoint** **/actuator/modulith** provides architectural metadata about application modules when dependencies and exposure are configured. It is not an API for listing runtime module entry spans. **/actuator/metrics** shows meters, while spans must be inspected via the tracer/exporter/backend.
 
-Trong môi trường production cần hạn chế Actuator exposure, yêu cầu xác thực/phân quyền và không công khai module graph ra Internet tùy ý. OTLP endpoint nên sử dụng TLS và bảo vệ thông tin đăng nhập theo hạ tầng đang dùng.
+In production environments, restrict Actuator exposure, require authentication/authorization, and never expose the module graph openly to the Internet. OTLP endpoints should use TLS and protect credentials according to your infrastructure standards.
 
-## 6. Chạy thử và nhận diện module entry span
+## 6. Running a Test Call and Identifying the Module Entry Span
 
-Chạy ứng dụng bằng công cụ build của dự án:
+Start the application using your project's build tool:
 
 ~~~bash
 ./mvnw spring-boot:run
 ~~~
 
-Nếu dùng Gradle, lệnh tương ứng thường là **./gradlew bootRun**. Với ứng dụng local chạy ở port 8080, thực hiện:
+With Gradle, the equivalent command is typically **./gradlew bootRun**. With the local app running on port 8080, run:
 
 ~~~bash
 curl -i -X POST 'http://localhost:8080/orders?sku=SKU-1'
 curl -s http://localhost:8080/actuator/modulith
 ~~~
 
-Kết quả HTTP đầu tiên dự kiến là **200 OK** với body **ACCEPTED**; thử **sku=SKU-404** để thấy **OUT_OF_STOCK**. Kết quả Actuator (nếu được bật đúng) cần thể hiện các module như **orders** và **catalog**, cùng quan hệ phụ thuộc từ **orders** sang **catalog**. Kết quả JSON thực tế phụ thuộc bản Spring Modulith; không nên hard-code một cấu trúc response chưa được xác nhận.
+The first HTTP response is expected to be **200 OK** with body **ACCEPTED**; try **sku=SKU-404** to see **OUT_OF_STOCK**. The Actuator response (if properly enabled) should display modules such as **orders** and **catalog**, along with the dependency from **orders** to **catalog**. Actual JSON output depends on the Spring Modulith version; avoid hard-coding an unverified response shape.
 
-Trên Jaeger, Zipkin hoặc Grafana Tempo (tùy collector và exporter), chọn service **shop-modulith** rồi tìm trace tương ứng với HTTP request mới gửi. Một trace có thể hiển thị về mặt logic:
+In Jaeger, Zipkin, or Grafana Tempo (depending on collector and exporter), select the **shop-modulith** service and locate the trace for the HTTP request you just sent. Logically, a trace may look like:
 
 ~~~text
 HTTP POST /orders            [HTTP server span]
-└── orders ...               [có thể có span tùy điểm vào API]
-    └── catalog ...          [module entry span tại CatalogFacade]
+└── orders ...               [optional span depending on API entry point]
+    └── catalog ...          [module entry span at CatalogFacade]
 ~~~
 
-**Điều cần kiểm tra thay vì chỉ nhìn tên:**
+**What to verify instead of looking only at the name:**
 
-1. Có span được gắn **module.identifier=catalog** khi **CatalogFacade.isAvailable()** được gọi qua Spring bean.
-2. **module.invocation-type** phản ánh lời gọi bean; **module.method** gắn tới API được thực thi theo convention đang dùng.
-3. Thời gian bắt đầu/kết thúc tương ứng với đoạn xử lý catalog, nằm trong hoặc có liên hệ nhân quả với HTTP request tùy tracing pipeline.
-4. Có **traceId** thích hợp và parent/link nếu hiện diện; cùng một process, cùng thread và instrumentation được nối đúng thường có quan hệ parent-child.
-5. Không có thông tin như mã đơn hàng, email hoặc khóa bí mật trong span attributes nếu ứng dụng không có yêu cầu thu thập được phê duyệt.
+1. A span tagged with **module.identifier=catalog** exists when **CatalogFacade.isAvailable()** is called via the Spring bean.
+2. **module.invocation-type** reflects the bean call; **module.method** points to the executed API according to the active convention.
+3. Start/end timestamps correspond to the catalog execution segment and sit inside or correlate causally with the HTTP request depending on the tracing pipeline.
+4. A valid **traceId** and parent/link are present if applicable; within the same process, same thread, and properly wired instrumentation, a parent-child relationship usually holds.
+5. No sensitive fields such as order IDs, emails, or secret keys appear in span attributes unless explicitly approved for collection.
 
-**Không thấy một span riêng cho method private trong catalog là điều bình thường.** Mục tiêu của module entry spans là ranh giới module/API; các phương thức nội bộ không nhất thiết tạo span mới.
+**Not seeing a separate span for a private method inside `catalog` is normal.** Module entry spans target module/API boundaries; internal methods do not necessarily produce new spans.
 
-### Phân biệt module entry spans với event metrics
+### Distinguishing Module Entry Spans from Event Metrics
 
-Spring Modulith cũng có khả năng ghi metric cho domain event publication; ở một số nhánh tài liệu, counter tổng hợp được mô tả với tên **module.events.published** và counter theo module/loại event. Metric có thể xuất hiện khi event được phát, nhưng nó **không thay thế** dấu vết thực thi của listener. Nếu ví dụ chỉ gọi method đồng bộ và chưa phát event, không được yêu cầu counter event phải tăng chỉ vì module entry span đã xuất hiện.
+Spring Modulith can also record metrics for domain event publications; in several documentation branches, an aggregate counter is described as **module.events.published** alongside per-module/event-type counters. Metrics may appear when an event is published, but they **do not replace** execution traces of listeners. If the example only calls a synchronous method and has not published an event yet, do not expect the event counter to increment just because a module entry span appeared.
 
-## 7. Kiểm tra source boundary trước khi đánh giá trace
+## 7. Checking Source Boundaries Before Evaluating Traces
 
-Tạo test kiểm tra kiến trúc ứng dụng:
+Create an application architecture test:
 
 ~~~java
 package com.example.shop;
@@ -307,9 +307,9 @@ class ModuleArchitectureTests {
 }
 ~~~
 
-**ApplicationModules.verify()** có thể phát hiện các vi phạm được Spring Modulith hỗ trợ kiểm tra như phụ thuộc vòng hoặc tham chiếu tới phần implementation không được công bố. Nó xác nhận **cấu trúc source**, còn trace/entry span là bằng chứng **runtime**; cần dùng cả hai.
+**ApplicationModules.verify()** can detect violations supported by Spring Modulith checks, such as circular dependencies or references to unexposed implementations. It validates **source structure**, while traces/entry spans provide **runtime** evidence; use both.
 
-Nếu thêm **spring-modulith-docs** vào test classpath, có thể sinh module graph bằng **Documenter**:
+If you add **spring-modulith-docs** to the test classpath, you can generate the module graph with **Documenter**:
 
 ~~~java
 package com.example.shop;
@@ -328,31 +328,31 @@ class ModuleDocumentationTests {
 }
 ~~~
 
-Các artifact được sinh ở vị trí quy định theo phiên bản/cấu hình test. Đối chiếu module graph có cạnh **orders → catalog** với trace cho kịch bản gọi **POST /orders**. Một module dependency có trong source mà chưa thấy span có thể do nhánh chưa được thực thi, phương thức không đi qua proxy, sampling bỏ trace hoặc instrumentation/collector chưa đúng. Không đồng nhất **cạnh source** với **cạnh runtime**.
+Artifacts are generated in the location determined by your test version/configuration. Compare a module graph showing **orders → catalog** against the trace for calling **POST /orders**. A module dependency present in source without a corresponding span can happen because that branch was not executed, the call bypassed the proxy, sampling dropped the trace, or instrumentation/collector setup is incomplete. Never equate **source edges** with **runtime edges**.
 
-## 8. Hiểu điều kiện và giới hạn tự động instrument
+## 8. Understanding Conditions and Limits of Automatic Instrumentation
 
-Để một lời gọi vào catalog có cơ hội tạo module entry span, kiểm tra lần lượt:
+To ensure a call into `catalog` can produce a module entry span, check each condition in order:
 
-| Điều kiện | Tại sao cần | Phép kiểm tra |
+| Condition | Why it is required | How to verify |
 | --- | --- | --- |
-| Module được Spring Modulith phát hiện | Framework phải biết ranh giới module và bean thuộc module nào. | **ApplicationModules.of(...).verify()**, Actuator module metadata. |
-| Target là bean của Spring | Bean post-processor/aspect hoạt động trên object do Spring quản lý. | Inject **CatalogFacade** qua constructor; tránh **new CatalogFacade()**. |
-| API thuộc phần công khai của module | Modulith quan sát các component của module API. | **CatalogFacade** nằm trong package gốc hoặc named interface hợp lệ. |
-| Lời gọi đi qua proxy | Interceptor cần có cơ hội chặn method invocation. | Không kết luận từ self-invocation hay method private. |
-| Có observability integration | Thiếu Modulith observability thì chỉ còn logic nghiệp vụ. | Kiểm tra **starter-insight**/artifact đúng phiên bản trên runtime classpath. |
-| Observation handler hoạt động | Observation cần được chuyển thành span. | Kiểm tra **ObservationRegistry** và tracing handler. |
-| Tracing pipeline sẵn sàng | SDK/exporter/sampler quyết định span có xuất được không. | Test in-memory exporter trước khi kiểm tra backend. |
+| Module is detected by Spring Modulith | The framework must know module boundaries and which beans belong to each module. | **ApplicationModules.of(...).verify()**, Actuator module metadata. |
+| Target is a Spring bean | Bean post-processors/aspects operate on Spring-managed objects. | Inject **CatalogFacade** via constructor; avoid **new CatalogFacade()**. |
+| API is part of the module's public surface | Modulith observes module API components. | **CatalogFacade** resides in the root package or a valid named interface. |
+| Call passes through the proxy | The interceptor needs a chance to intercept the method invocation. | Do not draw conclusions from self-invocation or private methods. |
+| Observability integration is present | Without Modulith observability, only business logic executes. | Check **starter-insight**/matching artifacts on the runtime classpath. |
+| Observation handler is active | Observations must be translated into spans. | Inspect **ObservationRegistry** and tracing handlers. |
+| Tracing pipeline is ready | SDK/exporter/sampler determine whether spans are exported. | Test with an in-memory exporter before checking the backend. |
 
-**Các giới hạn cần lưu ý:** Spring AOP có hạn chế về final class/method, phương thức không được proxy, self-invocation và proxy bị bypass. Nếu API module là interface với nhiều implementation, cần kiểm tra kiểu proxy và điểm injection thực. **Không nên sửa visibility của các class nghiệp vụ chỉ nhằm tăng số span**; instrumentation nên phản ánh boundary thật.
+**Limitations to keep in mind:** Spring AOP has constraints around final classes/methods, non-proxied methods, self-invocation, and bypassed proxies. If a module API is an interface with multiple implementations, check the proxy type and actual injection point. **Never change the visibility of business classes solely to increase span counts**; instrumentation should reflect real boundaries.
 
-Một bean thuộc **catalog.internal** có thể vẫn được ứng dụng gọi qua đường vi phạm kiến trúc, nhưng không vì thế mà Spring Modulith bảo đảm có module entry span cho lời gọi đó. Hãy giải quyết vi phạm boundary trước rồi mới bổ sung kiểm thử observability.
+A bean inside **catalog.internal** might still be called via an architectural violation, yet Spring Modulith does not guarantee a module entry span for such a call. Fix boundary violations first before adding observability assertions.
 
-## 9. Viết integration test kiểm chứng module entry span
+## 9. Writing an Integration Test to Verify the Module Entry Span
 
-Thay vì phụ thuộc collector trên mạng trong mọi bài test, dùng **InMemorySpanExporter** của OpenTelemetry SDK. Ví dụ sau chỉ dành cho phương án **micrometer-tracing-bridge-otel**; với Brave phải dùng cơ chế thu span tương ứng.
+Instead of relying on a network collector in every test, use **InMemorySpanExporter** from the OpenTelemetry SDK. The following example applies only to the **micrometer-tracing-bridge-otel** option; with Brave, use its corresponding span collection mechanism.
 
-Thêm dependencies vào test classpath:
+Add test-classpath dependencies:
 
 ~~~xml
 <dependency>
@@ -367,7 +367,7 @@ Thêm dependencies vào test classpath:
 </dependency>
 ~~~
 
-Ở **src/test/java/com/example/shop/InMemoryTracingConfig.java**:
+In **src/test/java/com/example/shop/InMemoryTracingConfig.java**:
 
 ~~~java
 package com.example.shop;
@@ -408,9 +408,9 @@ public class InMemoryTracingConfig {
 }
 ~~~
 
-**Điều kiện thiết yếu:** Micrometer Tracing bridge trong ApplicationContext phải dùng đúng **OpenTelemetry SDK** đã được nối với **InMemorySpanExporter**, và **ObservationRegistry** phải có tracing observation handler. **@Primary** chỉ ưu tiên một bean khi inject; nếu dự án vẫn dựng provider/exporter khác qua auto-configuration, phải điều chỉnh config theo phiên bản Boot và vô hiệu hóa exporter mạng trong test. Chỉ tạo exporter trong bộ nhớ mà không nối nó vào pipeline tracing thật sẽ khiến danh sách span rỗng.
+**Essential requirement:** The Micrometer Tracing bridge in the ApplicationContext must use the exact **OpenTelemetry SDK** wired to **InMemorySpanExporter**, and **ObservationRegistry** must have a tracing observation handler. **@Primary** only prioritizes a bean during injection; if the project creates another provider/exporter through auto-configuration, adjust configuration per your Boot version and disable network exporters in tests. Creating an in-memory exporter without wiring it into the real tracing pipeline will leave the span list empty.
 
-Ở **src/test/resources/application-test.yml**, đặt sampling 100% và tắt các exporter mạng tùy phiên bản/stack đang dùng. Với ứng dụng đã tự cấu hình export, cần kiểm tra không có telemetry rời máy test:
+In **src/test/resources/application-test.yml**, set sampling to 100% and disable network exporters depending on your version/stack. For applications with custom export config, verify no telemetry leaves the test machine:
 
 ~~~yaml
 management:
@@ -419,7 +419,7 @@ management:
       probability: 1.0
 ~~~
 
-Tạo integration test **src/test/java/com/example/shop/ModuleEntrySpanTests.java**:
+Create the integration test **src/test/java/com/example/shop/ModuleEntrySpanTests.java**:
 
 ~~~java
 package com.example.shop;
@@ -466,15 +466,15 @@ class ModuleEntrySpanTests {
 }
 ~~~
 
-Khi thử trên phiên bản cụ thể, kiểm tra **module.identifier** được ghi dưới dạng string span attribute như tài liệu của phiên bản mô tả. Test này không khóa tên span cụ thể; nó tìm **module entry span của catalog** qua tag. Nếu integration setup chạy request async hoặc span xuất bằng **BatchSpanProcessor**, cần đợi span hoàn tất với timeout rõ ràng trước assertion; cấu hình ví dụ dùng **SimpleSpanProcessor** nên xuất đồng bộ khi span kết thúc.
+When testing on a specific version, check that **module.identifier** is recorded as a string span attribute as described in that version's docs. This test does not lock in a specific span name; it locates the **catalog module entry span** via its tag. If the integration setup runs requests asynchronously or exports spans via **BatchSpanProcessor**, wait for span completion with an explicit timeout before asserting; the example configuration uses **SimpleSpanProcessor**, which exports synchronously when a span ends.
 
-**Kiểm tra sâu hơn:** sau khi tìm span catalog, assert thêm **module.invocation-type** và **module.method** nếu phiên bản hiện dùng ghi các thuộc tính đó; đối chiếu traceId của catalog span với HTTP request span tương ứng. Không buộc **parentSpanId** phải bằng HTTP span nếu có span trung gian hợp lệ.
+**Deeper verification:** after locating the catalog span, also assert **module.invocation-type** and **module.method** if your version records those attributes; compare the catalog span's `traceId` against the corresponding HTTP request span. Do not force **parentSpanId** to equal the HTTP span if valid intermediate spans exist.
 
-Trong ví dụ, class test và test configuration là minh họa để tích hợp vào một project Spring Boot thực; không có nghĩa bài học này đã chạy ứng dụng hay xác nhận mọi auto-configuration của một phiên bản chưa biết.
+In the examples, test classes and test configurations are illustrations for integrating into a real Spring Boot project; they do not imply this lesson has already executed the app or verified every auto-configuration of an unknown version.
 
-## 10. Mở rộng: module entry spans với event listener bất đồng bộ
+## 10. Extension: Module Entry Spans with Asynchronous Event Listeners
 
-Một hệ thống doanh nghiệp thường có luồng **orders** phát **OrderPlaced**, **billing** xử lý event. Với Spring Modulith, việc instrument entry của event listener có thể tạo span với **module.invocation-type** là **event listener** theo hỗ trợ của phiên bản đã chọn. Khi dùng **@ApplicationModuleListener**, nhớ rằng delivery có thể bất đồng bộ và sau transaction commit.
+Enterprise systems commonly feature a flow where **orders** publishes **OrderPlaced** and **billing** handles the event. With Spring Modulith, instrumenting event listener entry can produce spans with **module.invocation-type** set to **event listener** depending on your chosen version's support. When using **@ApplicationModuleListener**, remember that delivery can be asynchronous and post-transaction commit.
 
 ~~~mermaid
 sequenceDiagram
@@ -484,93 +484,93 @@ sequenceDiagram
     participant B as billing
     H->>O: placeOrder
     O->>E: publish OrderPlaced
-    E-->>B: giao event sau commit/async
+    E-->>B: deliver event after commit/async
     B->>B: handle OrderPlaced
-    Note over E,B: Context có thể bị đứt tại thread/commit boundary
+    Note over E,B: Context may break across thread/commit boundaries
 ~~~
 
-Module entry span của **billing** có thể xuất hiện trong trace khác nếu mất context qua executor, transaction callback hoặc replay. Điều này không nhất thiết có nghĩa event bị mất hoặc kiến trúc sai. Khi chẩn đoán:
+The **billing** module entry span may appear in a separate trace if context is lost across an executor, transaction callback, or replay. This does not necessarily mean the event was lost or the architecture is wrong. When diagnosing:
 
-1. Xác minh listener đã thực sự chạy và publication đã hoàn thành hay còn pending.
-2. Kiểm tra tracing handler/exporter đã tạo span của listener chưa.
-3. So traceId/span parent hoặc links giữa publisher và consumer, xác định **thread và executor thực tế**.
-4. Với task chạy trong cùng tiến trình, dùng **ContextPropagatingTaskDecorator** (Spring Framework 6.1+ và **io.micrometer:context-propagation**) trên executor thực sự nhận task.
-5. Với event sau commit, quan sát thời điểm context gốc đã hết scope hay chưa. Với broker hoặc retry/replay sau restart, truyền context qua message headers hoặc dùng span links/correlation ID; ThreadLocal cũ không tồn tại.
+1. Verify the listener actually ran and whether the publication completed or is still pending.
+2. Check whether the tracing handler/exporter created a span for the listener.
+3. Compare traceId/parent spans or links between publisher and consumer, and identify the **actual thread and executor**.
+4. For tasks running in the same process, use **ContextPropagatingTaskDecorator** (Spring Framework 6.1+ and **io.micrometer:context-propagation**) on the executor actually receiving the task.
+5. For post-commit events, check whether the original context has already gone out of scope. With a message broker or retry/replay after restart, propagate context via message headers or use span links/correlation IDs; the old `ThreadLocal` no longer exists.
 
-Đừng giả định mọi async span phải là child trực tiếp của request HTTP. Trace và event ID có thể được liên kết theo mô hình phù hợp với luồng và vòng đời thực tế.
+Do not assume every async span must be a direct child of the HTTP request. Traces and event IDs can be linked in a model suited to the real execution flow and lifecycle.
 
-## 11. Phân biệt Actuator/module graph, spans và event metrics
+## 11. Distinguishing Actuator/Module Graph, Spans, and Event Metrics
 
-Spring Modulith cho ta ba loại dữ liệu bổ sung nhau:
+Spring Modulith gives us three complementary kinds of data:
 
-| Nguồn | Câu hỏi trả lời | Không tự trả lời |
+| Source | Questions it answers | What it does not answer on its own |
 | --- | --- | --- |
-| **ApplicationModules / Documenter / /actuator/modulith** | Module nào tồn tại, dependency nào được phát hiện? | Lời gọi đã thực sự chạy ở request này chưa? |
-| **Module entry spans** | Phương thức API/module nào được truy cập trong kịch bản được tracing? | Tất cả các dependency source và tất cả nhánh chưa chạy? |
-| **Event publication metrics / registry** | Event nào được phát, bao nhiêu lượt/loại event; trạng thái xử lý nếu registry hỗ trợ? | Trace context đã được nối qua async hay chưa? |
+| **ApplicationModules / Documenter / /actuator/modulith** | Which modules exist, and which dependencies are detected? | Did a call actually run in this request? |
+| **Module entry spans** | Which API/module methods were entered during a traced scenario? | All source dependencies and all unexecuted branches? |
+| **Event publication metrics / registry** | Which events were published, how many per event type; processing state if registry is supported? | Whether trace context remained connected across async? |
 
-Một module graph có cạnh **orders → catalog**, nhưng không thấy catalog entry span có thể là vì request kiểm thử không đi qua nhánh gọi catalog hoặc instrumentation bị thiếu. Một span **catalog** xuất hiện trong trace cũng không tự chứng minh mọi quy tắc ranh giới module đều đúng. Hãy giữ hai lớp kiểm tra: **static architecture** và **runtime observation**.
+A module graph having an **orders → catalog** edge without showing a catalog entry span may occur because the test request did not hit the branch calling catalog or instrumentation is missing. A **catalog** span appearing in a trace also does not prove all module boundary rules are obeyed. Maintain both layers of verification: **static architecture** and **runtime observation**.
 
-Khi phát hiện span có tên khó đọc hoặc tag không chính xác, kiểm tra **ModulithObservationConvention** (nếu phiên bản có SPI này) và convention Micrometer trước khi tùy biến. Việc đổi convention có thể khiến dashboard/test cũ không nhận ra span; ghi rõ tên key nào được dự án quy ước, khóa version và lưu trường hợp hồi quy.
+If you notice spans with hard-to-read names or inaccurate tags, inspect **ModulithObservationConvention** (if your version provides this SPI) and Micrometer conventions before customizing. Changing conventions can break old dashboards/tests expecting prior span names; document which key names the project standardizes on, lock versions, and add regression tests.
 
-## 12. Chẩn đoán các lỗi thường gặp
+## 12. Troubleshooting Common Errors
 
-| Triệu chứng | Khả năng nguyên nhân | Cách kiểm tra |
+| Symptom | Likely cause | How to check |
 | --- | --- | --- |
-| **/actuator/modulith** trả 404 | Thiếu Actuator/Modulith actuator, endpoint không exposed hoặc URL/context path khác. | Kiểm tra dependency, endpoint exposure và Spring Security. |
-| Graph có catalog nhưng trace không có catalog entry | API bị đặt trong package internal, gọi không qua Spring proxy, hoặc instrumentation không được bật. | So cấu trúc package, điểm injection, runtime classpath. |
-| Có HTTP span nhưng không có module entry span | Thiếu Modulith observability hoặc bean post-processor/interceptor chưa áp dụng. | Kiểm tra starter, module được phát hiện và bean/API thực tế. |
-| Có counter nhưng không có span | Metric handler có, tracing handler/bridge/sampler/exporter thiếu hoặc sai. | Test in-memory exporter, kiểm tra **Tracer.currentSpan()**. |
-| Span có trong test nhưng collector rỗng | OTLP endpoint, protocol, TLS, xác thực hoặc exporter không hoạt động. | Đọc exporter logs, collector logs và test network. |
-| Listener xuất hiện ở trace khác | Context mất khi đổi thread, sau commit hoặc replay. | Kiểm tra executor, context propagation, message carrier. |
-| Span không có **module.identifier** | Span đang xem không phải module entry, hoặc convention/version khác. | Xem raw attributes, phân biệt HTTP/JDBC span với module span. |
-| Tên span/module khác dự kiến | Thay module display name, conventions hoặc bản Modulith. | Đối chiếu module graph và tài liệu API phiên bản đang dùng. |
-| Test exporter rỗng dù service trả đúng | Test SDK không được bridge dùng, span chưa hoàn tất hoặc sampler bỏ. | Kiểm tra bean/provider/handler được inject và trạng thái span. |
-| Hai span cùng ý nghĩa | Instrumentation tự động và **@Observed**/custom **@Aspect** cùng đo một API. | Tìm trùng instrumentation và chọn một boundary cần quan sát. |
+| **/actuator/modulith** returns 404 | Missing Actuator/Modulith actuator, endpoint not exposed, or different URL/context path. | Check dependencies, endpoint exposure, and Spring Security. |
+| Graph shows `catalog` but trace has no `catalog` entry | API placed in internal package, called without Spring proxy, or instrumentation not enabled. | Inspect package structure, injection point, runtime classpath. |
+| HTTP span exists but no module entry span | Missing Modulith observability or bean post-processor/interceptor not applied. | Check starter, detected modules, and actual bean/API. |
+| Counters appear but no spans | Metric handler present, tracing handler/bridge/sampler/exporter missing or misconfigured. | Test with in-memory exporter, check **Tracer.currentSpan()**. |
+| Spans appear in tests but collector is empty | OTLP endpoint, protocol, TLS, authentication, or exporter not working. | Read exporter logs, collector logs, and test network connectivity. |
+| Listener appears in a different trace | Context lost across thread switch, post-commit, or replay. | Check executor, context propagation, message carrier. |
+| Span lacks **module.identifier** | Viewed span is not a module entry span, or convention/version differs. | Inspect raw attributes, distinguish HTTP/JDBC spans from module spans. |
+| Span/module names differ from expected | Changed module display name, conventions, or Modulith version. | Compare against module graph and API docs for current version. |
+| Test exporter empty despite service returning OK | Test SDK not used by bridge, span unfinished, or sampler dropped it. | Check injected bean/provider/handler and span status. |
+| Duplicate spans with same meaning | Auto instrumentation and **@Observed**/custom **@Aspect** measure the same API. | Find overlapping instrumentation and pick one boundary to observe. |
 
-### Quy trình gỡ lỗi có thể tái hiện
+### Reproducible Debugging Workflow
 
-1. Khóa revision, active profile, dependency versions và sampling; dùng một request có thể lặp lại.
-2. Chạy **ApplicationModules.verify()**, kiểm tra package API và quan hệ orders → catalog.
-3. Thử trực tiếp **CatalogFacade** qua Spring bean; nếu không có entry span, kiểm tra Modulith instrumentation.
-4. Xác nhận ObservationRegistry có tracing handler, bridge dùng đúng SDK và exporter nhận span.
-5. Nếu in-memory exporter nhận span nhưng collector ngoài không có, chuyển sang kiểm tra network/exporter/collector.
-6. Nếu thêm event async, tách lỗi **event chưa xử lý** khỏi lỗi **đã xử lý nhưng không nối trace**.
-7. Sau khi sửa, chạy lại cùng bài test, so span tags/trace links và kết quả nghiệp vụ.
+1. Pin revision, active profile, dependency versions, and sampling; use a repeatable request.
+2. Run **ApplicationModules.verify()**, checking the API package and the `orders → catalog` relationship.
+3. Call **CatalogFacade** directly via a Spring bean; if no entry span appears, check Modulith instrumentation.
+4. Confirm `ObservationRegistry` has a tracing handler, the bridge uses the right SDK, and the exporter receives spans.
+5. If the in-memory exporter receives spans while the external collector does not, shift focus to network/exporter/collector checks.
+6. If async events are added, separate **unprocessed event** bugs from **processed but disconnected trace** bugs.
+7. After fixing, re-run the same test, comparing span tags/trace links and business outcomes.
 
-Không nên “chữa” bằng cách tăng sampling production lên 100% lâu dài hoặc bỏ assertion span. Khi kiểm tra telemetry có dữ liệu người dùng, tránh đưa **orderId**, **email**, **traceId** vào metric labels có cardinality cao, giới hạn trace/log retention và phân quyền truy cập.
+Never "fix" issues by permanently raising production sampling to 100% or deleting span assertions. When inspecting telemetry containing user data, avoid putting **orderId**, **email**, or **traceId** into high-cardinality metric labels, limit trace/log retention, and enforce access control.
 
-## 13. Bài tập mở rộng và tiêu chí nghiệm thu
+## 13. Extended Exercises and Acceptance Criteria
 
-### Bài tập
+### Exercises
 
-1. Thêm module **shipping** và một API **ShippingFacade** công khai. Cho **orders** lần lượt gọi **catalog** và **shipping**; so module graph và trace sau một HTTP request.
-2. Chuyển **CatalogFacade** từ package gốc sang **catalog.internal** trong nhánh test có kiểm soát; chạy **ApplicationModules.verify()** và quan sát hành vi instrumentation. Hoàn nguyên để giữ thiết kế hợp lệ.
-3. Dùng **InMemorySpanExporter** để kiểm tra **module.identifier=catalog**. Bổ sung assertion **module.invocation-type** cho phiên bản của bạn và tránh khóa tên span hiển thị nếu đó là implementation detail.
-4. Bật event **OrderPlaced** với listener **billing**. Xác minh event chạy, counter publication phù hợp và module entry span của listener nếu instrumentation hỗ trợ.
-5. Chuyển listener sang async, thử context decorator ở đúng executor và so trước/sau; ghi rõ điều kiện after-commit hoặc replay có thể cần span link thay parent trực tiếp.
-6. Đổi từ OTel bridge sang Brave ở một nhánh test cô lập cùng BOM tương thích, dùng exporter/test handler phù hợp rồi so tên/tags và quan hệ trace.
+1. Add a **shipping** module and a public **ShippingFacade** API. Have **orders** call **catalog** and **shipping** sequentially; compare the module graph and trace after an HTTP request.
+2. Temporarily move **CatalogFacade** from the root package to **catalog.internal** in a controlled test branch; run **ApplicationModules.verify()** and observe instrumentation behavior. Revert to keep the valid design.
+3. Use **InMemorySpanExporter** to verify **module.identifier=catalog**. Add an assertion for **module.invocation-type** for your version and avoid pinning the display span name if it is an implementation detail.
+4. Enable the **OrderPlaced** event with a **billing** listener. Verify event execution, matching publication counters, and listener module entry spans if supported by instrumentation.
+5. Switch the listener to async, test a context decorator on the exact executor, and compare before/after; note conditions where after-commit or replay may require span links instead of a direct parent.
+6. Switch from the OTel bridge to Brave in an isolated test branch with a matching BOM, use an appropriate exporter/test handler, and compare span names/tags and trace relationships.
 
-### Bảng nghiệm thu
+### Acceptance Table
 
-| Tiêu chí | Bằng chứng cần lưu | Kết quả mong đợi |
+| Criterion | Evidence to keep | Expected result |
 | --- | --- | --- |
-| Cấu trúc module | **ApplicationModules.verify()** và module graph | Nhận diện **orders**, **catalog**, phụ thuộc hợp lệ |
-| Gọi API module | POST **/orders?sku=SKU-1** | HTTP 200, **ACCEPTED**, method CatalogFacade chạy |
-| Instrumentation Modulith | Raw span attributes | Có module entry span của **catalog** |
-| Tracing pipeline | InMemorySpanExporter hoặc collector test | Có finished span, traceId hợp lệ |
-| Quan hệ trace | Parent/span link hoặc cùng trace theo kịch bản | Liên hệ HTTP → module được giải thích rõ |
-| Event (nếu mở rộng) | Publication state, listener log/trace | Event xử lý đúng; không nhầm delivery với trace |
-| Bảo mật và vận hành | Actuator exposure, sampling, labels | Không lộ thông tin nhạy cảm, không tăng cardinality bất hợp lý |
+| Module structure | **ApplicationModules.verify()** and module graph | Recognizes **orders**, **catalog**, and valid dependencies |
+| Module API call | POST **/orders?sku=SKU-1** | HTTP 200, **ACCEPTED**, CatalogFacade method executes |
+| Modulith instrumentation | Raw span attributes | **catalog** module entry span present |
+| Tracing pipeline | InMemorySpanExporter or test collector | Finished span present with valid traceId |
+| Trace relationship | Parent/span link or same trace per scenario | HTTP → module relationship clearly explained |
+| Events (if extended) | Publication state, listener logs/traces | Event processed properly; delivery not confused with trace |
+| Security and operations | Actuator exposure, sampling, labels | No sensitive data leaked, no unreasonable cardinality growth |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao lời gọi vào **CatalogFacade** qua Spring bean có thể tạo module entry span, còn **new CatalogFacade()** không thể trông chờ cùng instrumentation?
-2. **module.identifier**, **module.invocation-type** và **module.method** giúp giải thích điều gì về trace?
-3. Vì sao **/actuator/modulith** hiển thị module nhưng collector chưa chắc có span?
-4. Vì sao counter **module.events.published** tăng không có nghĩa listener đã có span nối với publisher?
-5. Khi một span chỉ xuất hiện ở test exporter nhưng không xuất hiện trên Jaeger/Tempo, cần điều tra tầng nào?
-6. Khi có **@ApplicationModuleListener** sau commit, tại sao một decorator đúng vẫn có thể không thấy parent span ban đầu?
-7. Khi nào việc thay **ModulithObservationConvention** làm thay đổi dashboard hoặc assertion?
+1. Why does calling **CatalogFacade** through a Spring bean produce a module entry span, while **new CatalogFacade()** cannot rely on the same instrumentation?
+2. What do **module.identifier**, **module.invocation-type**, and **module.method** help explain about a trace?
+3. Why might **/actuator/modulith** display modules while the collector still shows no spans?
+4. Why does an incremented **module.events.published** counter not guarantee the listener has a span connected to the publisher?
+5. When a span only shows up in the test exporter and not in Jaeger/Tempo, which layer should you investigate?
+6. With a post-commit **@ApplicationModuleListener**, why might a properly configured decorator still miss the original parent span?
+7. When does changing **ModulithObservationConvention** break dashboards or assertions?
 
-**Kết quả cần nộp:** ứng dụng mẫu hai module, đồ thị source và phép kiểm tra ranh giới, cấu hình Modulith observability cùng Micrometer Tracing, HTTP request minh họa, module entry span **catalog** có các attributes phù hợp, test exporter và bảng bằng chứng trước/sau khi sửa lỗi (nếu có). Qua đó, bạn bật và kiểm chứng được **module entry spans** để liên hệ thiết kế application module với hành vi thực sự được quan sát trong Spring Boot.
+**Deliverables:** the two-module sample application, source graph and boundary verification test, Modulith observability configuration with Micrometer Tracing, sample HTTP request, **catalog** module entry span with matching attributes, exporter test, and before/after evidence table (if troubleshooting was needed). By completing this, you enable and verify **module entry spans** to connect application module design with actual observed behavior in Spring Boot.

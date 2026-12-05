@@ -1,20 +1,20 @@
-# Đăng ký một broker với nhiều foundation bằng platformInstanceId
+# Registering a Broker with Multiple Foundations Using platformInstanceId
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, một tổ chức có thể vận hành nhiều Cloud Foundry foundation, chẳng hạn development, staging và production, nhưng muốn dùng chung một dịch vụ Spring Cloud Service Broker. Mỗi foundation đăng ký broker với cùng endpoint, cùng catalog offering và plan, trong khi các service instance được tạo ở từng foundation phải được quản lý độc lập.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, an organization may operate multiple Cloud Foundry foundations—such as development, staging, and production—while sharing a single Spring Cloud Service Broker service. Each foundation registers the broker with the same endpoint and the same catalog offerings and plans, while service instances created in each foundation must be managed independently.
 
-Thách thức xuất hiện khi mỗi foundation gửi các request OSB API tới cùng một broker. Các foundation có thể tạo ra những service instance ID hoặc binding ID giống nhau về mặt giá trị, nhưng chúng thuộc các platform khác nhau. Nếu broker chỉ dùng instance ID làm khóa toàn cục, dữ liệu và thao tác giữa các foundation có thể va chạm. Một request deprovision từ foundation A thậm chí có nguy cơ tác động nhầm tài nguyên được tạo bởi foundation B nếu broker không xác định đúng nguồn.
+Challenges arise when each foundation sends OSB API requests to the same broker. Foundations may generate identical service instance IDs or binding IDs by value, yet they belong to different platforms. If the broker uses only instance ID as a global key, data and operations across foundations can collide. A deprovision request from foundation A could even risk affecting a resource created by foundation B if the broker fails to identify the origin accurately.
 
-Open Service Broker API cung cấp query parameter **platformInstanceId** để phân biệt các platform instance khi một broker được đăng ký với nhiều platform instance. Broker cần dùng giá trị này như một phần của namespace định danh, kết hợp với instance ID, binding ID và operation ID. Bài học này trình bày cách đăng ký broker dùng chung trên nhiều Cloud Foundry foundation, cách tiếp nhận platformInstanceId, tổ chức persistence và idempotency, bảo vệ ranh giới tin cậy và vận hành an toàn.
+The Open Service Broker API provides the **platformInstanceId** query parameter to distinguish platform instances when a single broker is registered with multiple platform instances. The broker must use this value as part of its identifier namespace, combined with instance ID, binding ID, and operation ID. This lesson covers registering a shared broker across multiple Cloud Foundry foundations, accepting `platformInstanceId`, structuring persistence and idempotency, enforcing trust boundaries, and operating safely.
 
-## 1. Mô hình một broker dùng chung nhiều foundation
+## 1. Single Broker Shared Across Multiple Foundations
 
-Giả sử một tổ chức có ba Cloud Foundry foundation:
+Suppose an organization operates three Cloud Foundry foundations:
 
-- **cf-dev:** môi trường phát triển.
-- **cf-staging:** môi trường kiểm thử trước phát hành.
-- **cf-prod:** môi trường production.
+- **cf-dev:** development environment.
+- **cf-staging:** pre-release testing environment.
+- **cf-prod:** production environment.
 
-Cả ba foundation đăng ký cùng một broker endpoint, ví dụ service broker chạy tại một URL nội bộ. Broker công bố một catalog PostgreSQL và các plan small, standard, enterprise. Người dùng ở mỗi foundation có thể provision service instance theo quyền của foundation đó.
+All three foundations register the same broker endpoint—for instance, a service broker running at an internal URL. The broker publishes a PostgreSQL catalog with `small`, `standard`, and `enterprise` plans. Users in each foundation can provision service instances according to that foundation's permissions.
 
 ~~~mermaid
 flowchart TD
@@ -26,20 +26,20 @@ flowchart TD
     F --> G["Cloud database / Kubernetes / infrastructure"]
 ~~~
 
-Broker có một deployment hoặc một cụm deployment dùng chung, nhưng nhận diện mỗi foundation như một platform namespace riêng. Các foundation có thể dùng cùng service offering ID và plan ID vì chúng đang tiêu thụ cùng catalog. Tuy nhiên, instance và binding được tạo từ những foundation khác nhau phải được lưu trong phạm vi platformInstanceId tương ứng.
+The broker has a shared deployment or cluster of deployments, yet treats each foundation as an isolated platform namespace. Foundations can use the same service offering IDs and plan IDs because they consume the same catalog. However, instances and bindings created from different foundations must be stored under their respective `platformInstanceId` scopes.
 
-Cần phân biệt hai khái niệm:
+Distinguish two concepts:
 
-- **Một broker endpoint:** địa chỉ HTTP mà nhiều foundation gọi tới.
-- **Nhiều platform instances:** các foundation riêng biệt cùng sử dụng endpoint đó.
+- **One broker endpoint:** the HTTP address called by multiple foundations.
+- **Multiple platform instances:** distinct foundations sharing that endpoint.
 
-Dùng chung endpoint không có nghĩa dùng chung dữ liệu tenant, service instance, binding hoặc quyền truy cập. Broker phải cô lập các resource theo foundation và theo tenant bên trong foundation.
+Sharing an endpoint does not mean sharing tenant data, service instances, bindings, or access rights. The broker must isolate resources by foundation and by tenant within each foundation.
 
-## 2. platformInstanceId là gì?
+## 2. What Is platformInstanceId?
 
-**platformInstanceId** là một định danh do platform gửi trong query string của request OSB API để broker biết request đến từ platform instance nào. Khi broker được đăng ký với nhiều foundation, giá trị này giúp phân biệt các foundation đang gọi chung một endpoint.
+**platformInstanceId** is an identifier sent by the platform in the query string of OSB API requests so the broker knows which platform instance originated the request. When a broker is registered with multiple foundations, this value distinguishes foundations calling the same endpoint.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 PUT /v2/service_instances/instance-7f3a?platformInstanceId=cf-foundation-dev
@@ -47,7 +47,7 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Cùng một instance ID có thể xuất hiện trong request từ foundation khác:
+The exact same instance ID can appear in a request from another foundation:
 
 ~~~http
 PUT /v2/service_instances/instance-7f3a?platformInstanceId=cf-foundation-prod
@@ -55,34 +55,34 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Hai request này thuộc hai namespace platform khác nhau. Broker không được coi chúng là cùng một service instance chỉ vì path chứa cùng instance ID.
+These two requests belong to two different platform namespaces. The broker must not treat them as the same service instance merely because the path contains the same instance ID.
 
-Một số nguyên tắc:
+Key principles:
 
-- Xem platformInstanceId là giá trị opaque do platform cung cấp; không tự phân tích theo quy tắc tên foundation nếu contract không quy định.
-- Lưu giá trị chính xác sau khi validate độ dài và định dạng cho phép.
-- Không dùng platformInstanceId thay cho service instance ID, binding ID hoặc tenant ID.
-- Không coi platformInstanceId tự nó là credential hoặc bằng chứng authorization.
-- Giữ giá trị ổn định theo vòng đời platform instance; nếu thay đổi, cần có kế hoạch migration và mapping.
-- Nếu broker dùng chung nhiều foundation, không được bỏ qua parameter rồi gộp tất cả resource vào một namespace toàn cục.
+- Treat `platformInstanceId` as an opaque platform-supplied value; do not parse it by foundation naming conventions unless specified by contract.
+- Persist the exact value after validating permitted length and format.
+- Do not use `platformInstanceId` as a substitute for service instance ID, binding ID, or tenant ID.
+- Do not treat `platformInstanceId` by itself as a credential or proof of authorization.
+- Keep the value stable across the platform instance's lifecycle; if it changes, plan migration and mapping carefully.
+- If a broker is shared across multiple foundations, never ignore the parameter and merge all resources into a single global namespace.
 
-Giá trị thực tế được Cloud Foundry gửi phụ thuộc phiên bản và cấu hình platform. Broker cần xác minh behavior của từng foundation đang tích hợp và tuân theo phiên bản OSB API mà platform hỗ trợ.
+The actual value sent by Cloud Foundry depends on platform version and configuration. The broker must verify the behavior of each integrated foundation and comply with the OSB API version supported by the platform.
 
-## 3. platformInstanceId khác context và tenant ID
+## 3. platformInstanceId Differs from Context and Tenant ID
 
-Ba loại định danh thường bị nhầm:
+Three kinds of identifiers are commonly confused:
 
-| Giá trị | Đại diện cho | Ví dụ |
+| Value | Represents | Example |
 |---|---|---|
-| **platformInstanceId** | Một platform instance/foundation | cf-foundation-prod |
-| **tenant_id** | Khách hàng hoặc phạm vi sở hữu bên trong platform | tenant-payments |
-| **service_instance_id** | Một service instance do platform định danh | instance-7f3a |
+| **platformInstanceId** | A platform instance/foundation | cf-foundation-prod |
+| **tenant_id** | Customer or ownership scope inside the platform | tenant-payments |
+| **service_instance_id** | A platform-identified service instance | instance-7f3a |
 
-Một foundation có thể chứa nhiều organization, space hoặc tenant. Một tenant có thể có nhiều service instance. Vì vậy, platformInstanceId chỉ tạo namespace ở cấp platform; nó không thay thế tenant scoping.
+One foundation can contain many organizations, spaces, or tenants. One tenant can have many service instances. Therefore, `platformInstanceId` only establishes a namespace at the platform level; it does not replace tenant scoping.
 
-Context trong body request có thể chứa organization GUID, space GUID hoặc metadata khác. Broker cần dùng platform adapter để xác thực và chuẩn hóa context, sau đó resolve tenant. Không lấy tenant ID từ platformInstanceId hoặc suy luận tenant từ chuỗi tên foundation.
+`context` in the request body may contain organization GUID, space GUID, or other metadata. The broker should use a platform adapter to validate and normalize `context`, then resolve the tenant. Never take tenant ID from `platformInstanceId` or infer a tenant from a foundation name string.
 
-Một mô hình nội bộ:
+An internal model:
 
 ~~~text
 platformInstanceId
@@ -92,13 +92,13 @@ platformInstanceId
                       └── provider credential/resource
 ~~~
 
-Khi xử lý request, broker nên kiểm tra cả platform namespace lẫn tenant ownership. Request có platformInstanceId hợp lệ nhưng context tenant không khớp owner của instance vẫn phải bị từ chối.
+When processing a request, the broker should check both platform namespace and tenant ownership. A request with a valid `platformInstanceId` whose tenant context does not match the instance owner must still be rejected.
 
-## 4. Đăng ký broker trên từng Cloud Foundry foundation
+## 4. Registering the Broker on Each Cloud Foundry Foundation
 
-Mỗi foundation quản lý broker registration của riêng nó. Với Cloud Foundry CLI, administrator đăng nhập vào foundation đích rồi đăng ký cùng broker endpoint trong foundation đó.
+Each foundation manages its own broker registration. With the Cloud Foundry CLI, an administrator logs in to the target foundation and registers the same broker endpoint in that foundation.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~bash
 cf api https://api.cf-dev.example.invalid
@@ -107,7 +107,7 @@ cf create-service-broker shared-postgres-broker BROKER_USERNAME BROKER_PASSWORD 
 cf enable-service-access postgresql
 ~~~
 
-Thực hiện quy trình đăng ký tương tự trên foundation staging và production:
+Repeat the registration process on staging and production foundations:
 
 ~~~bash
 cf api https://api.cf-staging.example.invalid
@@ -121,21 +121,21 @@ cf create-service-broker shared-postgres-broker BROKER_USERNAME BROKER_PASSWORD 
 cf enable-service-access postgresql
 ~~~
 
-Các URL, broker name, credential và service access trong ví dụ là minh họa. Trong triển khai thật, administrator cần dùng endpoint API và tên foundation thực tế, secret được quản lý an toàn, cùng quyền service access phù hợp.
+The URLs, broker names, credentials, and service access commands in the examples are illustrative. In real deployments, administrators must use real API endpoints and foundation names, securely managed secrets, and appropriate service access rights.
 
-Mỗi foundation có bản ghi registration riêng, dù URL broker giống nhau. Platform gọi endpoint catalog để lấy danh sách offering/plan và gọi các endpoint lifecycle khi người dùng provision, update, bind hoặc deprovision.
+Each foundation maintains its own registration record, even though the broker URL is identical. Each platform calls the catalog endpoint to fetch offerings/plans and calls lifecycle endpoints when users provision, update, bind, or deprovision.
 
-### 4.1. Cùng catalog hay catalog riêng?
+### 4.1. Shared Catalog or Separate Catalogs?
 
-Nếu các foundation dùng chung một sản phẩm, broker thường công bố cùng service ID, plan ID, schema và capability cho tất cả. Mỗi foundation có thể áp dụng service access hoặc entitlement riêng ở phía Cloud Foundry.
+If foundations share the same product, the broker typically publishes identical service IDs, plan IDs, schemas, and capabilities to all of them. Each foundation can still enforce its own service access or entitlements on the Cloud Foundry side.
 
-Nếu catalog hoặc capability khác nhau đáng kể theo foundation, cần xác định rõ broker có thể biểu diễn sự khác biệt đó theo contract và phiên bản platform hay không. Không nên thay đổi cùng một service ID theo cách khiến foundation đang cache catalog hiểu sai semantics. Nếu cần các catalog độc lập hoàn toàn, có thể cần broker endpoint hoặc deployment/configuration riêng thay vì cố gộp mọi khác biệt vào một broker dùng chung.
+If catalogs or capabilities differ substantially across foundations, determine clearly whether the broker can express those differences under the contract and platform version. Do not alter the same service ID in ways that cause foundations caching the catalog to misinterpret semantics. If completely independent catalogs are needed, separate broker endpoints or separate deployments/configurations may be better than cramming every divergence into one shared broker.
 
-## 5. Request OSB API mang platformInstanceId
+## 5. OSB API Requests Carrying platformInstanceId
 
-Khi platform hỗ trợ cơ chế multi-platform identification, broker nhận platformInstanceId trong query string của các request service lifecycle tương ứng.
+When the platform supports multi-platform identification, the broker receives `platformInstanceId` in the query string of the corresponding service lifecycle requests.
 
-Ví dụ provision:
+Provision example:
 
 ~~~http
 PUT /v2/service_instances/instance-7f3a?platformInstanceId=cf-foundation-dev&accepts_incomplete=true
@@ -143,7 +143,7 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Ví dụ create binding:
+Create binding example:
 
 ~~~http
 PUT /v2/service_instances/instance-7f3a/service_bindings/binding-billing?platformInstanceId=cf-foundation-dev
@@ -151,7 +151,7 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Ví dụ update:
+Update example:
 
 ~~~http
 PATCH /v2/service_instances/instance-7f3a?platformInstanceId=cf-foundation-dev
@@ -159,49 +159,49 @@ X-Broker-API-Version: 2.17
 Content-Type: application/json
 ~~~
 
-Ví dụ deprovision:
+Deprovision example:
 
 ~~~http
 DELETE /v2/service_instances/instance-7f3a?platformInstanceId=cf-foundation-dev&accepts_incomplete=true
 X-Broker-API-Version: 2.17
 ~~~
 
-Ví dụ last operation:
+Last operation example:
 
 ~~~http
 GET /v2/service_instances/instance-7f3a/last_operation?platformInstanceId=cf-foundation-dev&operation=op-123
 X-Broker-API-Version: 2.17
 ~~~
 
-Các query parameter và endpoint cụ thể phải tuân theo phiên bản OSB API mà foundation gửi. Broker không nên giả định platformInstanceId luôn xuất hiện trên mọi request trong mọi phiên bản. Hãy xác minh request thực tế và contract của phiên bản được hỗ trợ, đồng thời xử lý rõ trường hợp thiếu parameter khi multi-foundation mode đang bật.
+Exact query parameters and endpoints must adhere to the OSB API version sent by the foundation. The broker should not assume `platformInstanceId` always appears on every request in every version. Verify actual requests and the supported version's contract, and explicitly handle missing parameters when multi-foundation mode is enabled.
 
-Catalog là metadata mô tả offering và plan, thường được dùng chung. Không đưa dữ liệu instance hoặc tenant vào catalog chỉ để phân biệt foundation. Với endpoint catalog, hãy tuân theo contract OSB API/platform tương ứng; không tự yêu cầu platformInstanceId nếu endpoint và phiên bản không quy định.
+The catalog is metadata describing offerings and plans, typically shared. Do not place instance or tenant data into the catalog merely to distinguish foundations. For the catalog endpoint, follow the corresponding OSB API/platform contract; do not unilaterally require `platformInstanceId` if the endpoint and version do not specify it.
 
-## 6. Tạo namespace composite cho resource identity
+## 6. Creating Composite Namespaces for Resource Identity
 
-Trong mô hình một foundation, broker có thể dùng instance ID làm khóa chính. Khi nhiều foundation cùng gọi một broker, nên chuyển sang khóa composite.
+In a single-foundation model, a broker might use instance ID as its primary key. When multiple foundations call one broker, switch to composite keys.
 
-Một số khóa gợi ý:
+Suggested keys:
 
-| Entity | Khóa nghiệp vụ |
+| Entity | Business Key |
 |---|---|
-| Service instance | platform_instance_id + instance_id |
-| Service binding | platform_instance_id + instance_id + binding_id |
-| Async operation | platform_instance_id + operation_id |
-| Request idempotency | platform_instance_id + resource identity + operation type |
-| Tenant mapping | platform_instance_id + platform tenant reference |
+| Service instance | `platform_instance_id` + `instance_id` |
+| Service binding | `platform_instance_id` + `instance_id` + `binding_id` |
+| Async operation | `platform_instance_id` + `operation_id` |
+| Request idempotency | `platform_instance_id` + resource identity + operation type |
+| Tenant mapping | `platform_instance_id` + platform tenant reference |
 | Provider resource mapping | provider account + external resource key |
 
-Ví dụ, hai foundation tạo instance cùng có ID instance-7f3a:
+For example, two foundations create instances sharing the ID `instance-7f3a`:
 
 | platform_instance_id | instance_id | tenant_id | provider_resource_id |
 |---|---|---|---|
 | cf-foundation-dev | instance-7f3a | tenant-dev | pg-dev-991 |
 | cf-foundation-prod | instance-7f3a | tenant-prod | pg-prod-441 |
 
-Hai bản ghi hợp lệ vì platform namespace khác nhau. Nếu broker chỉ có unique constraint trên instance_id, request thứ hai sẽ bị xem nhầm là duplicate hoặc ghi đè tài nguyên thứ nhất.
+Both records are valid because their platform namespaces differ. If the broker only has a unique constraint on `instance_id`, the second request will falsely be treated as a duplicate or overwrite the first resource.
 
-### 6.1. Database schema minh họa
+### 6.1. Illustrative Database Schema
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -229,13 +229,13 @@ CREATE TABLE service_binding (
 );
 ~~~
 
-Đây là schema minh họa. Production schema cần thêm index, timestamp, foreign key phù hợp, encryption và migration. Mọi query repository phải luôn bao gồm platform_instance_id trong điều kiện tìm kiếm và cập nhật.
+This is an illustrative schema. A production schema needs appropriate indexes, timestamps, foreign keys, encryption, and migrations. Every repository query must always include `platform_instance_id` in search and update predicates.
 
-### 6.2. Không chỉ thêm cột mà quên unique key
+### 6.2. Do Not Just Add a Column While Leaving Global Unique Keys
 
-Nếu thêm platform_instance_id vào entity nhưng vẫn giữ unique constraint toàn cục trên instance_id hoặc binding_id, broker vẫn gặp collision. Cần rà soát đồng bộ:
+If you add `platform_instance_id` to entities while leaving global unique constraints on `instance_id` or `binding_id`, the broker will still suffer collisions. Audit consistently across:
 
-- Primary key.
+- Primary keys.
 - Unique constraints.
 - Foreign keys.
 - Repository query methods.
@@ -245,67 +245,67 @@ Nếu thêm platform_instance_id vào entity nhưng vẫn giữ unique constrain
 - Provider external names.
 - Audit and metrics dimensions.
 
-Mỗi lớp cần dùng cùng namespace để tránh một request được tìm đúng trong database nhưng nhầm trong cache hoặc distributed lock.
+Every layer must use the same namespace to prevent a request from looking up the right database record while hitting the wrong cache entry or distributed lock.
 
-## 7. Idempotency phải nằm trong phạm vi foundation
+## 7. Idempotency Must Be Scoped to the Foundation
 
-Platform có thể retry request do timeout. Cùng instance ID từ hai foundation không phải cùng một resource. Vì vậy request fingerprint và idempotency key phải chứa platformInstanceId.
+Platforms may retry requests due to timeouts. The same instance ID from two foundations is not the same resource. Therefore, request fingerprints and idempotency keys must include `platformInstanceId`.
 
-Ví dụ khóa idempotency:
+Example idempotency keys:
 
 ~~~text
 cf-foundation-dev:instance-7f3a:provision
 cf-foundation-prod:instance-7f3a:provision
 ~~~
 
-Khi nhận retry:
+When receiving a retry:
 
-1. Resolve platformInstanceId.
-2. Tạo resource identity composite.
-3. Chuẩn hóa request và tạo fingerprint.
-4. Tra cứu reservation hoặc operation trong namespace đó.
-5. Nếu cùng fingerprint, trả hoặc tiếp tục kết quả hiện có.
-6. Nếu fingerprint khác, trả conflict theo policy.
-7. Nếu không có bản ghi, reserve resource trong transaction.
+1. Resolve `platformInstanceId`.
+2. Build the composite resource identity.
+3. Normalize the request and compute its fingerprint.
+4. Look up the reservation or operation within that namespace.
+5. If fingerprints match, return or resume the existing result.
+6. If fingerprints differ, return conflict per policy.
+7. If no record exists, reserve the resource within a transaction.
 
-Không được tìm operation chỉ theo instance ID. Nếu foundation DEV và PROD cùng có instance ID, một request retry từ DEV không được trả operation của PROD.
+Never look up operations solely by instance ID. If DEV and PROD foundations share an instance ID, a retry request from DEV must never return an operation from PROD.
 
-Với binding, fingerprint cần gắn với cả platformInstanceId, instance ID và binding ID. Unbind cũng phải tìm đúng binding composite để không thu hồi credential của foundation khác.
+For bindings, the fingerprint must be bound to `platformInstanceId`, instance ID, and binding ID together. Unbind must also look up the exact composite binding so it never revokes another foundation's credentials.
 
-## 8. Async operation và last_operation trong multi-foundation mode
+## 8. Async Operations and last_operation in Multi-Foundation Mode
 
-Khi provision, update hoặc deprovision bất đồng bộ, platform poll last operation bằng instance ID và operation token. Broker phải namespace operation theo platformInstanceId.
+When provisioning, updating, or deprovisioning asynchronously, the platform polls `last_operation` using instance ID and operation token. The broker must namespace operations by `platformInstanceId`.
 
-Một operation record:
+An operation record:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| **platform_instance_id** | Foundation sở hữu operation |
-| **operation_id** | Token operation được trả cho platform |
-| **instance_id** | Instance liên quan |
-| **operation_type** | Provision, update hoặc deprovision |
-| **state** | Accepted, running, succeeded hoặc failed |
-| **request_fingerprint** | Nhận diện retry |
-| **provider_request_id** | ID request phía provider |
-| **created_at / updated_at** | Thời điểm |
-| **completed_at** | Thời điểm kết thúc |
+| **platform_instance_id** | Foundation owning the operation |
+| **operation_id** | Operation token returned to the platform |
+| **instance_id** | Related instance |
+| **operation_type** | Provision, update, or deprovision |
+| **state** | Accepted, running, succeeded, or failed |
+| **request_fingerprint** | Identifies retries |
+| **provider_request_id** | Request ID on the provider side |
+| **created_at / updated_at** | Timestamps |
+| **completed_at** | Completion timestamp |
 
-Khi platform gửi last_operation, broker phải kiểm tra đồng thời platformInstanceId, instance ID và operation ID. Token operation không phải authorization credential; broker vẫn xác thực foundation và kiểm tra ownership.
+When the platform calls `last_operation`, the broker must check `platformInstanceId`, instance ID, and operation ID together. An operation token is not an authorization credential; the broker still authenticates the foundation and checks ownership.
 
-Một khóa database có thể là:
+A database index could be:
 
 ~~~sql
 CREATE UNIQUE INDEX uq_operation_platform_token
 ON service_operation(platform_instance_id, operation_id);
 ~~~
 
-Nếu broker dùng operation token ngẫu nhiên toàn cục, vẫn nên lưu platformInstanceId và kiểm tra namespace. Không dựa vào xác suất token không trùng để bỏ qua kiểm tra ownership.
+Even if the broker generates globally random operation tokens, still persist `platformInstanceId` and verify the namespace. Do not rely on the low probability of token collisions to skip ownership checks.
 
-## 9. Catalog và plan khi nhiều foundation cùng đăng ký
+## 9. Catalog and Plans When Multiple Foundations Register Together
 
-Catalog thường được dùng chung nếu broker phục vụ cùng một sản phẩm cho mọi foundation. Những trường như service ID, plan ID, tags, metadata, schemas, bindable và plan_updateable cần ổn định giữa các foundation.
+The catalog is typically shared if the broker serves the same product to every foundation. Fields such as service ID, plan ID, tags, metadata, schemas, `bindable`, and `plan_updateable` should remain consistent across foundations.
 
-Một catalog minh họa:
+An illustrative catalog:
 
 ~~~json
 {
@@ -320,12 +320,12 @@ Một catalog minh họa:
         {
           "id": "plan-small",
           "name": "small",
-          "description": "Plan cho workload nhỏ"
+          "description": "Plan for small workloads"
         },
         {
           "id": "plan-standard",
           "name": "standard",
-          "description": "Plan cho production"
+          "description": "Plan for production"
         }
       ]
     }
@@ -333,50 +333,50 @@ Một catalog minh họa:
 }
 ~~~
 
-Cần giữ service ID và plan ID ổn định giữa các foundation nếu chúng biểu diễn cùng một offering. Nếu plan ID có cùng giá trị nhưng semantics khác nhau giữa foundation, broker cần có policy rõ và tránh làm platform hiểu nhầm rằng plan là tương đương.
+Keep service IDs and plan IDs consistent across foundations when they represent the same offering. If a plan ID carries the same value yet has different semantics across foundations, the broker needs clear policies and must avoid misleading platforms into treating disparate plans as equivalent.
 
-Một số khác biệt có thể được kiểm soát ở foundation thông qua service access, quota hoặc entitlement. Không đưa secret hoặc foundation-specific tenant data vào catalog dùng chung.
+Certain differences can be controlled per foundation via service access, quotas, or entitlements. Never place secrets or foundation-specific tenant data into a shared catalog.
 
-## 10. Xác thực platform và liên kết credential với platformInstanceId
+## 10. Platform Authentication and Binding Credentials to platformInstanceId
 
-platformInstanceId là query parameter do platform gửi; broker không nên tin nó một cách độc lập. Nếu mọi foundation dùng chung một bộ Basic Auth credential, một foundation bị xâm nhập có thể thử gửi platformInstanceId của foundation khác.
+`platformInstanceId` is a query parameter sent by the platform; the broker should not trust it in isolation. If all foundations share one set of Basic Auth credentials, a compromised foundation could attempt to pass another foundation's `platformInstanceId`.
 
-Một phương án mạnh hơn là cấp credential riêng cho từng foundation:
+A stronger approach is issuing dedicated credentials per foundation:
 
-| Foundation | Broker username/principal | platformInstanceId được phép |
+| Foundation | Broker Username/Principal | Allowed platformInstanceId |
 |---|---|---|
 | cf-dev | cf-dev-broker-client | cf-foundation-dev |
 | cf-staging | cf-staging-broker-client | cf-foundation-staging |
 | cf-prod | cf-prod-broker-client | cf-foundation-prod |
 
-Sau khi xác thực request, broker xác định principal đã đăng nhập và kiểm tra platformInstanceId thuộc principal đó. Nếu không khớp, từ chối request trước khi truy cập resource.
+After authenticating a request, the broker identifies the logged-in principal and verifies that `platformInstanceId` belongs to that principal. If they do not match, reject the request before accessing resources.
 
-Nếu platform registration hoặc môi trường không hỗ trợ credential riêng, cần có biện pháp trust khác như mTLS identity, network allowlist hoặc gateway assertion đã ký. Không xem source IP đơn lẻ là danh tính bền vững nếu traffic đi qua proxy hoặc NAT dùng chung.
+If platform registration or environment constraints prevent separate credentials, use other trust controls such as mTLS identities, network allowlists, or signed gateway assertions. Never treat source IP alone as a durable identity if traffic traverses shared proxies or NAT.
 
-### 10.1. Authentication và authorization là hai bước riêng
+### 10.1. Authentication and Authorization Are Two Separate Steps
 
-- Authentication xác định foundation/platform client đang gọi broker.
-- platformInstanceId chọn namespace resource trong request.
-- Context được dùng để resolve tenant/organization/space bên trong foundation.
-- Authorization kiểm tra caller có quyền thao tác đúng instance hoặc binding.
-- Provider adapter dùng service identity có scope tối thiểu để thực hiện side effect.
+- Authentication identifies which foundation/platform client is calling the broker.
+- `platformInstanceId` selects the resource namespace in the request.
+- `context` is used to resolve the tenant/organization/space inside the foundation.
+- Authorization checks that the caller has permission to act on that specific instance or binding.
+- Provider adapters use a least-privilege service identity to execute side effects.
 
-Một request có credential hợp lệ nhưng platformInstanceId không thuộc credential đó phải bị từ chối. Một request có platformInstanceId hợp lệ nhưng tenant context không khớp owner cũng phải bị từ chối.
+A request with valid credentials whose `platformInstanceId` does not belong to those credentials must be rejected. A request with a valid `platformInstanceId` whose tenant context does not match the owner must also be rejected.
 
-## 11. Provider resource naming và tag attribution
+## 11. Provider Resource Naming and Tag Attribution
 
-Broker có thể tạo tài nguyên trên một cloud account hoặc Kubernetes cluster dùng chung. Tên resource nên tránh collision giữa foundation.
+The broker may create resources in a shared cloud account or Kubernetes cluster. Resource names should avoid collisions across foundations.
 
-Một external key có thể được tạo từ platformInstanceId và instance ID:
+An external key can be constructed from `platformInstanceId` and instance ID:
 
 ~~~text
 cfdev-pg-instance-7f3a
 cfprod-pg-instance-7f3a
 ~~~
 
-Không nên dùng nguyên platformInstanceId nếu giá trị có thể dài, chứa ký tự không hợp lệ hoặc tiết lộ thông tin nội bộ. Có thể tạo prefix từ hash rút gọn ổn định, đồng thời lưu mapping đầy đủ trong database.
+Avoid using raw `platformInstanceId` directly if it may be long, contain invalid characters, or leak internal naming. You can derive a prefix from a stable shortened hash while storing the full mapping in the database.
 
-Tags/labels provider nên chứa reference đã chuẩn hóa:
+Provider tags/labels should hold normalized references:
 
 ~~~json
 {
@@ -388,68 +388,68 @@ Tags/labels provider nên chứa reference đã chuẩn hóa:
 }
 ~~~
 
-Tags hỗ trợ inventory và reconciliation, nhưng database mapping vẫn là nguồn chuẩn. Không dùng tag có thể bị người dùng sửa làm bằng chứng authorization.
+Tags assist inventory and reconciliation, yet the database mapping remains the source of truth. Never use user-editable tags as proof of authorization.
 
-## 12. Cache và distributed lock phải có namespace
+## 12. Caches and Distributed Locks Must Be Namespaced
 
-Một lỗi dễ bỏ sót là database đã dùng composite key nhưng cache vẫn dùng instance ID đơn lẻ.
+An easily overlooked bug is switching the database to composite keys while the cache still keys solely on instance ID.
 
-Ví dụ cache key sai:
+Example wrong cache key:
 
 ~~~text
 service-instance:instance-7f3a
 ~~~
 
-Cache key có namespace:
+Namespaced cache keys:
 
 ~~~text
 service-instance:cf-foundation-dev:instance-7f3a
 service-instance:cf-foundation-prod:instance-7f3a
 ~~~
 
-Tương tự, distributed lock cho provision/update/deprovision phải bao gồm platformInstanceId. Nếu không, thao tác trên foundation DEV có thể khóa nhầm hoặc giải phóng khóa của foundation PROD.
+Similarly, distributed locks for provision/update/deprovision must include `platformInstanceId`. Otherwise, an operation on the DEV foundation could mistakenly lock or release a lock belonging to the PROD foundation.
 
-Áp dụng cùng nguyên tắc cho:
+Apply the same rule to:
 
-- Redis cache.
-- Lock provider.
-- In-memory cache.
+- Redis caches.
+- Lock providers.
+- In-memory caches.
 - Request deduplication.
-- Rate limiting nếu giới hạn theo foundation.
-- Metrics và audit aggregation.
+- Rate limiting if scoped by foundation.
+- Metrics and audit aggregation.
 
-Không dùng chuỗi platformInstanceId chưa validate trực tiếp làm key nếu có thể chứa separator hoặc ký tự gây nhập nhằng. Hãy encode hoặc cấu trúc key bằng các thành phần riêng.
+Do not use an unvalidated `platformInstanceId` string directly in keys if it might contain separators or ambiguous characters. Encode or structure keys from distinct components.
 
-## 13. Migration từ single-foundation sang multi-foundation
+## 13. Migrating from Single-Foundation to Multi-Foundation
 
-Nếu broker ban đầu chỉ phục vụ một foundation, dữ liệu hiện tại có thể chỉ có instance ID làm khóa. Khi bật multi-foundation, cần migration có kiểm soát.
+If the broker initially served only one foundation, existing data may use instance ID alone as a key. When enabling multi-foundation support, perform a controlled migration.
 
-Một quy trình:
+A procedure:
 
-1. Xác định foundation hiện tại và platformInstanceId sẽ đại diện cho nó.
-2. Thêm cột platform_instance_id vào các bảng instance, binding, operation và reservation.
-3. Backfill dữ liệu cũ bằng platformInstanceId đã xác minh của foundation hiện hữu.
-4. Tạo composite primary/unique keys và foreign keys.
-5. Cập nhật repository queries, cache keys, lock keys và idempotency.
-6. Cập nhật API boundary để parse platformInstanceId.
-7. Ràng buộc credential của foundation với platformInstanceId.
-8. Kiểm thử request từ foundation cũ trước khi bật foundation mới.
-9. Bật registration trên foundation thứ hai sau khi migration và kiểm thử hoàn tất.
-10. Theo dõi collision, missing platformInstanceId và cross-foundation access.
+1. Identify the existing foundation and the `platformInstanceId` that will represent it.
+2. Add the `platform_instance_id` column to instance, binding, operation, and reservation tables.
+3. Backfill legacy data with the verified `platformInstanceId` of the existing foundation.
+4. Create composite primary/unique keys and foreign keys.
+5. Update repository queries, cache keys, lock keys, and idempotency logic.
+6. Update the API boundary to parse `platformInstanceId`.
+7. Bind the foundation's credentials to its `platformInstanceId`.
+8. Test requests from the existing foundation before onboarding a new foundation.
+9. Enable registration on the second foundation once migration and testing finish.
+10. Monitor collisions, missing `platformInstanceId`, and cross-foundation access attempts.
 
-Không backfill platformInstanceId bằng một giá trị đoán từ tên môi trường hoặc hostname. Phải xác minh foundation sở hữu từng resource cũ. Nếu không thể xác định, đưa record vào quy trình điều tra thay vì gán mặc định.
+Never backfill `platformInstanceId` by guessing from environment names or hostnames. Verify the owning foundation for every legacy resource. If ownership cannot be determined, route the record into investigation rather than assigning a default.
 
-### 13.1. Chế độ tương thích tạm thời
+### 13.1. Temporary Compatibility Mode
 
-Trong giai đoạn chuyển tiếp, broker có thể cần hỗ trợ request không có platformInstanceId từ foundation cũ. Chỉ cho phép fallback khi broker đang ở chế độ single-foundation rõ ràng và chỉ có một namespace được cấu hình.
+During transition, the broker may need to support requests without `platformInstanceId` from an older foundation. Allow fallback only when the broker is explicitly in single-foundation mode and only one namespace is configured.
 
-Khi đã đăng ký nhiều foundation, request thiếu platformInstanceId phải bị từ chối nếu broker không thể xác định duy nhất nguồn. Không tự gán về foundation mặc định vì có thể truy cập nhầm resource.
+Once multiple foundations are registered, requests missing `platformInstanceId` must be rejected if the broker cannot uniquely determine the source. Never fall back to a default foundation, as that risks accessing the wrong resources.
 
-## 14. Spring Cloud: xử lý platformInstanceId ở API boundary
+## 14. Spring Cloud: Handling platformInstanceId at the API Boundary
 
-Trong Spring Cloud Service Broker, nên parse platformInstanceId tại lớp HTTP/request adapter và chuyển nó thành một phần của command nội bộ. Không để mọi repository tự đọc query string hoặc tự suy luận foundation.
+In Spring Cloud Service Broker, parse `platformInstanceId` at the HTTP/request adapter layer and pass it as part of internal commands. Do not let every repository read query strings or infer foundations on its own.
 
-Một model nội bộ:
+An internal model:
 
 ~~~java
 public record PlatformScope(
@@ -470,7 +470,7 @@ public record ServiceBindingKey(
 ) {}
 ~~~
 
-Pseudocode resolver:
+Resolver pseudocode:
 
 ~~~java
 public PlatformScope resolveScope(
@@ -498,11 +498,11 @@ public PlatformScope resolveScope(
 }
 ~~~
 
-Đây là pseudocode về trách nhiệm; cách Spring Cloud Open Service Broker expose query parameters và request metadata phụ thuộc phiên bản thư viện. Hãy dùng extension point phù hợp để lấy query parameter và authenticated principal, sau đó truyền PlatformScope vào application service.
+This is pseudocode illustrating responsibilities; how Spring Cloud Open Service Broker exposes query parameters and request metadata depends on the library version. Use the appropriate extension point to extract the query parameter and authenticated principal, then pass `PlatformScope` into application services.
 
-### 14.1. Repository methods luôn nhận scope
+### 14.1. Repository Methods Always Accept Scope
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface ServiceInstanceRepository {
@@ -514,116 +514,116 @@ public interface ServiceInstanceRepository {
 }
 ~~~
 
-Không tạo method chỉ nhận instanceId cho các đường xử lý multi-foundation nếu nó có thể trả về resource từ namespace khác. Nếu có use case quản trị toàn cục, hãy tách method và yêu cầu quyền admin rõ ràng.
+Do not expose methods accepting only `instanceId` on multi-foundation execution paths if they could return resources from another namespace. If a global administrative use case exists, separate the method and require explicit admin privileges.
 
-### 14.2. Provider adapter nhận resource mapping đã xác minh
+### 14.2. Provider Adapter Receives Verified Resource Mappings
 
-Provider adapter nên nhận resource reference đã được broker resolve từ composite key. Không để adapter tự dựng provider resource name chỉ từ instance ID. Việc này giúp adapter không vô tình tác động resource của foundation khác.
+The provider adapter should receive a resource reference already resolved by the broker from the composite key. Do not let the adapter construct provider resource names solely from instance ID. This prevents the adapter from inadvertently touching resources of another foundation.
 
-## 15. Audit, metrics và vận hành theo foundation
+## 15. Auditing, Metrics, and Operations per Foundation
 
-Khi broker dùng chung nhiều foundation, log và metric cần cho biết request đến từ foundation nào mà không gây lộ dữ liệu nhạy cảm.
+When a broker is shared across multiple foundations, logs and metrics must show which foundation originated a request without exposing sensitive data.
 
-Structured log có thể chứa:
+Structured logs may include:
 
-- platformInstanceId đã chuẩn hóa.
+- Normalized `platformInstanceId`.
 - Authenticated platform principal.
-- Service instance ID hoặc binding ID theo policy log.
-- Tenant reference nội bộ.
+- Service instance ID or binding ID per logging policy.
+- Internal tenant reference.
 - OSB operation type.
 - Correlation ID.
-- Kết quả authorization.
-- Provider resource reference đã làm sạch.
+- Authorization outcome.
+- Sanitized provider resource reference.
 
-Không ghi Basic Auth password, originating identity raw payload hoặc credentials binding.
+Never log Basic Auth passwords, raw originating identity payloads, or binding credentials.
 
-Metric nên có dimension platformInstanceId nếu số foundation hữu hạn và được kiểm soát. Không đưa instance ID, binding ID hoặc tenant ID có cardinality rất lớn vào metric label. Có thể dùng log/tracing cho định danh chi tiết.
+Metrics should carry a `platformInstanceId` dimension when the number of foundations is finite and controlled. Do not place high-cardinality instance IDs, binding IDs, or tenant IDs into metric labels. Use logs/tracing for detailed identifiers.
 
-Một dashboard vận hành nên theo dõi:
+An operations dashboard should track:
 
-- Request count và error rate theo foundation.
-- Request thiếu hoặc sai platformInstanceId.
-- Authentication principal không khớp platformInstanceId.
-- Provision/update/deprovision operation đang chạy theo foundation.
-- Provider error và timeout theo foundation/provider.
-- Quota reservation bị kẹt.
-- Resource mapping thiếu hoặc duplicate.
-- Cross-foundation mismatch bị từ chối.
+- Request count and error rate per foundation.
+- Requests missing or carrying an invalid `platformInstanceId`.
+- Authentication principal mismatches against `platformInstanceId`.
+- Active provision/update/deprovision operations per foundation.
+- Provider errors and timeouts per foundation/provider.
+- Stuck quota reservations.
+- Missing or duplicate resource mappings.
+- Rejected cross-foundation mismatches.
 
-## 16. Reconciliation và disaster recovery
+## 16. Reconciliation and Disaster Recovery
 
-Broker cần đối soát cả database nội bộ lẫn provider resource. Khi nhiều foundation cùng dùng một broker, reconciliation phải chạy trong từng namespace hoặc có bộ lọc rõ ràng.
+The broker must reconcile both its internal database and provider resources. When multiple foundations share a broker, reconciliation must run within each namespace or apply explicit filtering.
 
-Một quy trình reconciliation:
+A reconciliation process:
 
-1. Đọc registry instance theo platformInstanceId.
-2. Tra cứu provider resource bằng provider ID hoặc external key đã lưu.
-3. Kiểm tra tag/label platform reference.
-4. So sánh lifecycle state giữa broker và provider.
-5. Phân loại missing, orphan, duplicate hoặc stale mapping.
-6. Tạo issue theo foundation và tenant.
-7. Thực hiện repair có kiểm soát, không xóa resource khi chưa xác minh owner.
-8. Ghi audit và xác nhận kết quả.
+1. Read instance registry entries by `platformInstanceId`.
+2. Look up provider resources using stored provider ID or external key.
+3. Verify platform reference tags/labels.
+4. Compare lifecycle state between broker and provider.
+5. Classify missing, orphaned, duplicate, or stale mappings.
+6. Raise issues scoped by foundation and tenant.
+7. Execute controlled repair without deleting resources before confirming ownership.
+8. Record audit logs and verify outcomes.
 
-Backup và restore cũng cần giữ mapping platformInstanceId. Nếu restore database từ snapshot nhưng mất platform registry hoặc credential mapping, broker có thể không xác định đúng foundation sở hữu resource. Lưu trữ cấu hình platform registration và secret reference cần có quy trình backup/rotation riêng.
+Backups and restores must also preserve `platformInstanceId` mappings. If a database is restored from a snapshot while losing platform registry or credential mappings, the broker may fail to identify which foundation owns which resources. Platform registration configs and secret references require dedicated backup/rotation procedures.
 
-## 17. Kiểm thử multi-foundation
+## 17. Multi-Foundation Testing
 
-Kiểm thử phải xác minh cùng một endpoint xử lý đúng request từ nhiều foundation.
+Tests must verify that the same endpoint properly handles requests from multiple foundations.
 
-| Test case | Foundation DEV | Foundation PROD | Kết quả mong đợi |
+| Test Case | Foundation DEV | Foundation PROD | Expected Result |
 |---|---|---|---|
-| Cùng instance ID | instance-7f3a | instance-7f3a | Hai instance độc lập |
-| Cùng binding ID | binding-billing | binding-billing | Hai binding độc lập |
-| Provision retry | Cùng platform ID + fingerprint | Không liên quan | Chỉ một resource trong DEV |
-| Cross-foundation lookup | Query DEV namespace | Request PROD | Không đọc resource DEV |
-| Deprovision | Xóa instance DEV | Instance PROD cùng ID | Chỉ xóa resource DEV |
-| Async polling | Operation DEV | Operation PROD cùng token giả định | Không trả state chéo namespace |
-| Credential mismatch | Principal DEV | platformInstanceId PROD | Bị từ chối |
-| Missing platformInstanceId | Multi-foundation mode | Không có namespace | Bị từ chối an toàn |
-| Catalog | Cùng service/plan IDs | Cùng service/plan IDs | Metadata nhất quán nếu catalog dùng chung |
-| Cache | Cùng instance ID | Cùng instance ID | Cache entries tách biệt |
-| Lock | Update DEV | Update PROD | Lock độc lập theo namespace |
-| Migration | Legacy resource | Foundation thứ hai | Backfill đúng owner, không collision |
+| Same instance ID | `instance-7f3a` | `instance-7f3a` | Two independent instances |
+| Same binding ID | `binding-billing` | `binding-billing` | Two independent bindings |
+| Provision retry | Same platform ID + fingerprint | Unrelated | Only one resource in DEV |
+| Cross-foundation lookup | Query DEV namespace | Request PROD | Does not read DEV resource |
+| Deprovision | Delete DEV instance | PROD instance with same ID | Deletes only DEV resource |
+| Async polling | DEV operation | PROD operation with hypothetical same token | Does not return cross-namespace state |
+| Credential mismatch | DEV principal | PROD `platformInstanceId` | Rejected |
+| Missing `platformInstanceId` | Multi-foundation mode | No namespace | Safely rejected |
+| Catalog | Same service/plan IDs | Same service/plan IDs | Consistent metadata when catalog is shared |
+| Cache | Same instance ID | Same instance ID | Isolated cache entries |
+| Lock | Update DEV | Update PROD | Independent locks per namespace |
+| Migration | Legacy resource | Second foundation | Correct owner backfilled, zero collisions |
 
-Ngoài unit test, nên có integration test chạy hai platform client độc lập, mỗi client có credential và platformInstanceId riêng. Kiểm tra cả database key, provider external name, cache key và audit event. Chỉ kiểm tra response HTTP là chưa đủ để phát hiện dữ liệu bị ghi chéo.
+Beyond unit tests, run integration tests with two independent platform clients, each with its own credentials and `platformInstanceId`. Inspect database keys, provider external names, cache keys, and audit events. Checking HTTP responses alone is insufficient to detect cross-written data.
 
-## 18. Những lỗi thiết kế thường gặp
+## 18. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Bỏ qua platformInstanceId | Resource ID giữa các foundation có thể va chạm | Dùng composite identity |
-| Xem platformInstanceId là tenant ID | Mất phân tách tenant bên trong foundation | Tách platform scope và tenant scope |
-| Dùng chung Basic Auth mà không bind principal với platform ID | Foundation có thể giả namespace của foundation khác | Credential riêng hoặc trust assertion có kiểm soát |
-| Chỉ thêm cột nhưng giữ unique instance_id toàn cục | Vẫn xảy ra collision | Sửa primary/unique key và mọi query |
-| Cache key chỉ có instance ID | Trả dữ liệu chéo foundation | Namespace cache và lock |
-| Operation lookup chỉ theo instance ID | Poll nhầm operation | Scope operation theo platformInstanceId |
-| Provider resource name không có namespace | Provider resource collision | External key ổn định có platform reference |
-| Fallback platform ID mặc định trong multi-foundation mode | Request thiếu ID có thể tác động sai foundation | Từ chối khi không thể resolve duy nhất |
-| Dùng catalog metadata để lưu foundation state | Catalog sai phạm vi và khó cache | Tách catalog với instance registry |
-| Backfill migration bằng giá trị đoán | Gán sai ownership tài nguyên cũ | Xác minh owner trước migration |
-| Reconciliation không lọc platform | Có thể sửa hoặc xóa resource của foundation khác | Scope mọi đối soát theo platform namespace |
+| Ignoring `platformInstanceId` | Resource IDs across foundations can collide | Use composite identity |
+| Treating `platformInstanceId` as tenant ID | Loss of tenant isolation within a foundation | Separate platform scope and tenant scope |
+| Sharing Basic Auth without binding principal to platform ID | A foundation can spoof another foundation's namespace | Dedicated credentials or controlled trust assertions |
+| Adding column only while keeping global unique `instance_id` | Collisions still happen | Update primary/unique keys and every query |
+| Cache key uses instance ID alone | Returns cross-foundation data | Namespace caches and locks |
+| Operation lookup by instance ID alone | Polls the wrong operation | Scope operations by `platformInstanceId` |
+| Unnamespaced provider resource names | Provider resource collisions | Stable external key with platform reference |
+| Default fallback platform ID in multi-foundation mode | Requests missing ID can hit the wrong foundation | Reject when source cannot be uniquely resolved |
+| Using catalog metadata to store foundation state | Wrong catalog scope and caching issues | Separate catalog from instance registry |
+| Migration backfill with guessed values | Misattributes ownership of legacy resources | Verify owners before migration |
+| Reconciliation without platform filtering | Can modify or delete another foundation's resources | Scope all reconciliation by platform namespace |
 
-## 19. Checklist đăng ký một broker với nhiều foundation
+## 19. Checklist for Registering a Broker with Multiple Foundations
 
-Trước khi bật foundation mới, hãy xác nhận:
+Before onboarding a new foundation, verify:
 
-- [ ] Broker endpoint có thể được truy cập an toàn từ từng foundation.
-- [ ] Mỗi foundation có broker registration và service access phù hợp.
-- [ ] Catalog service ID và plan ID nhất quán nếu dùng chung offering.
-- [ ] Broker nhận platformInstanceId theo phiên bản OSB API/platform hỗ trợ.
-- [ ] platformInstanceId được validate và lưu như namespace opaque.
-- [ ] Authentication principal được liên kết với platformInstanceId được phép.
-- [ ] Tenant context được resolve riêng bên trong mỗi foundation.
-- [ ] Instance identity dùng platformInstanceId + instance ID.
-- [ ] Binding identity dùng platformInstanceId + instance ID + binding ID.
-- [ ] Operation, idempotency key, cache và distributed lock có namespace.
-- [ ] Provider resource naming và labels tránh collision giữa foundation.
-- [ ] Request thiếu platformInstanceId được xử lý rõ, không fallback mơ hồ.
-- [ ] Migration dữ liệu single-foundation đã xác minh ownership.
-- [ ] Async polling và deprovision không thể truy cập operation/resource chéo foundation.
-- [ ] Audit và metrics có thể phân tích theo foundation mà không lộ secret.
-- [ ] Reconciliation, backup và restore giữ được platform mapping.
-- [ ] Có integration tests với ít nhất hai platform identity độc lập.
+- [ ] Broker endpoint is securely reachable from each foundation.
+- [ ] Each foundation has its own broker registration and appropriate service access.
+- [ ] Catalog service IDs and plan IDs are consistent if offerings are shared.
+- [ ] Broker receives `platformInstanceId` per supported OSB API/platform version.
+- [ ] `platformInstanceId` is validated and persisted as an opaque namespace.
+- [ ] Authentication principal is bound to allowed `platformInstanceId` values.
+- [ ] Tenant context is resolved separately inside each foundation.
+- [ ] Instance identity uses `platformInstanceId` + instance ID.
+- [ ] Binding identity uses `platformInstanceId` + instance ID + binding ID.
+- [ ] Operations, idempotency keys, caches, and distributed locks are namespaced.
+- [ ] Provider resource naming and labels prevent cross-foundation collisions.
+- [ ] Requests missing `platformInstanceId` are handled explicitly without ambiguous fallbacks.
+- [ ] Single-foundation data migration verified resource ownership.
+- [ ] Async polling and deprovisioning cannot access cross-foundation operations/resources.
+- [ ] Audits and metrics can be analyzed per foundation without leaking secrets.
+- [ ] Reconciliation, backup, and restore preserve platform mappings.
+- [ ] Integration tests exist with at least two independent platform identities.
 
-Một broker có thể phục vụ nhiều Cloud Foundry foundation bằng một endpoint và catalog chung, nhưng mọi resource lifecycle phải được namespace theo platformInstanceId. Khi kết hợp platformInstanceId với instance ID, binding ID, operation ID, authentication principal và tenant context, broker phân biệt đúng nguồn request và tránh truy cập chéo foundation. Đây là nền tảng để Spring Cloud Service Broker mở rộng từ một foundation sang nhiều môi trường Cloud Foundry mà vẫn giữ được idempotency, ownership, bảo mật và khả năng đối soát.
+A single broker can serve multiple Cloud Foundry foundations through a shared endpoint and catalog, provided every resource lifecycle is namespaced by `platformInstanceId`. Combining `platformInstanceId` with instance ID, binding ID, operation ID, authentication principal, and tenant context lets the broker accurately identify request origins and prevent cross-foundation access. This is the foundation for scaling Spring Cloud Service Broker from one foundation to multiple Cloud Foundry environments while preserving idempotency, ownership, security, and reconcilability.

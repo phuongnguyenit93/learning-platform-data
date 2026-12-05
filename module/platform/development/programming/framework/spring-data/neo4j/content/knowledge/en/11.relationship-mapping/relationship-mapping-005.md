@@ -1,26 +1,26 @@
-# Chọn đầu chịu trách nhiệm cập nhật khi mô hình có hai chiều
+# Choosing the owning side responsible for updates in a bidirectional model
 
-Trong Neo4j, relationship có hướng và nối hai node. Ở tầng Java, Spring Data Neo4j (SDN) có thể ánh xạ cùng một relationship từ cả node nguồn lẫn node đích. Cách ánh xạ hai chiều giúp điều hướng thuận tiện, nhưng cũng đặt ra câu hỏi: khi cần thêm hoặc xóa quan hệ, phần nào của ứng dụng chịu trách nhiệm ghi thay đổi đó?
+In Neo4j, a relationship is directed and connects two nodes. At the Java layer, Spring Data Neo4j (SDN) can map the same relationship from both the source node and the target node. Bidirectional mapping makes navigation convenient, but it also raises a question: when adding or removing a relationship, which part of the application is responsible for persisting that change?
 
-Cần phân biệt hướng của relationship trong graph, hướng ánh xạ bằng `@Relationship` và quyền chịu trách nhiệm cập nhật trong nghiệp vụ. Hướng ánh xạ cho SDN biết cách đọc hoặc ghi quan hệ tương ứng với entity. Quyền cập nhật nên được xác định rõ ở tầng domain/service để mọi thao tác đi qua một quy tắc nhất quán.
+You need to distinguish between the relationship direction in the graph, the mapping direction via `@Relationship`, and the update responsibility in business logic. The mapping direction tells SDN how to read or write the relationship relative to the entity. Update responsibility should be clearly defined in the domain/service layer so all operations follow one consistent rule.
 
-## 1. Hướng relationship không tự quyết định đầu chịu trách nhiệm nghiệp vụ
+## 1. Relationship direction does not automatically determine business ownership
 
-Giả sử hệ thống quản lý việc sinh viên đăng ký khóa học. Graph có relationship `ENROLLED_IN` từ `Student` đến `Course`:
+Suppose a system manages student course enrollments. The graph has an `ENROLLED_IN` relationship from `Student` to `Course`:
 
 ~~~text
 (Student)-[:ENROLLED_IN]->(Course)
 ~~~
 
-Trong SDN, `direction = OUTGOING` trên `Student` mô tả quan hệ đi từ sinh viên đến khóa học. Ở phía `Course`, cùng relationship có thể được nhìn theo hướng `INCOMING`. Hai cách nhìn này cùng biểu diễn một relationship trong Neo4j; không cần tạo thêm relationship ngược.
+In SDN, `direction = OUTGOING` on `Student` describes the relationship going from student to course. On the `Course` side, the same relationship can be viewed with `INCOMING` direction. Both perspectives represent the same relationship in Neo4j; there is no need to create an additional reverse relationship.
 
-`@Relationship(direction = OUTGOING)` và `@Relationship(direction = INCOMING)` mô tả cách ánh xạ quan hệ tương ứng với node hiện tại. Chúng không phải cơ chế phân quyền hay một khai báo owner tương tự `mappedBy` trong JPA. Vì vậy, ứng dụng cần tự quy định entity hoặc use case nào là đầu mối thực hiện thay đổi.
+`@Relationship(direction = OUTGOING)` and `@Relationship(direction = INCOMING)` describe how the relationship is mapped relative to the current node. They are not an authorization mechanism or an ownership declaration like `mappedBy` in JPA. Therefore, the application must define which entity or use case acts as the focal point for performing changes.
 
-Một quy ước dễ duy trì là chọn một aggregate root hoặc service làm nơi điều phối việc tạo và xóa relationship. Các chức năng khác có thể truy vấn graph theo chiều ngược mà không cần tự ghi lại cùng một quan hệ.
+A maintainable convention is to choose one aggregate root or service to coordinate creating and deleting the relationship. Other features can query the graph in the reverse direction without rewriting the same relationship themselves.
 
-## 2. Mô hình hóa hai phía của cùng một relationship
+## 2. Modeling both sides of the same relationship
 
-Ví dụ ánh xạ quan hệ từ phía `Student`:
+Example mapping the relationship from the `Student` side:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -40,11 +40,11 @@ public class Student {
     @Relationship(type = "ENROLLED_IN", direction = Relationship.Direction.OUTGOING)
     private Set<Course> courses = new HashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Ở phía `Course`, có thể ánh xạ cùng quan hệ theo chiều vào:
+On the `Course` side, you can map the same relationship in the incoming direction:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -64,21 +64,21 @@ public class Course {
     @Relationship(type = "ENROLLED_IN", direction = Relationship.Direction.INCOMING)
     private Set<Student> students = new HashSet<>();
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Với hai khai báo này, `Student.courses` và `Course.students` là hai góc nhìn của relationship `ENROLLED_IN`. Khi đọc một sinh viên, ứng dụng có thể điều hướng đến các khóa học; khi đọc một khóa học, ứng dụng có thể điều hướng đến các sinh viên.
+With these two declarations, `Student.courses` and `Course.students` are two views of the `ENROLLED_IN` relationship. When reading a student, the application can navigate to the courses; when reading a course, the application can navigate to the students.
 
-Tuy nhiên, việc có hai thuộc tính Java không có nghĩa hai collection tự động đồng bộ trong bộ nhớ mỗi khi một bên thay đổi. Nếu ứng dụng đang giữ cả `Student` và `Course`, thêm khóa học vào `student.getCourses()` không tự động thêm sinh viên vào `course.getStudents()`. Muốn cả hai object đang nằm trong bộ nhớ phản ánh cùng trạng thái, code domain phải cập nhật cả hai tham chiếu hoặc tải lại dữ liệu sau khi ghi.
+However, having two Java properties does not mean the two collections automatically stay synchronized in memory whenever one side changes. If the application holds both `Student` and `Course`, adding a course to `student.getCourses()` does not automatically add the student to `course.getStudents()`. For both in-memory objects to reflect the same state, domain code must update both references or reload the data after writing.
 
-## 3. Chọn một đầu làm write owner ở tầng nghiệp vụ
+## 3. Choosing one side as the write owner in the business layer
 
-Trong ví dụ đăng ký học, có thể chọn `Student` làm đầu mối chịu trách nhiệm thay đổi quan hệ. Mọi thao tác đăng ký hoặc hủy đăng ký đều đi qua `EnrollmentService`. Phía `Course` chủ yếu phục vụ truy vấn danh sách sinh viên.
+In the enrollment example, you can choose `Student` as the focal point responsible for changing the relationship. All enrollment or unenrollment operations go through `EnrollmentService`. The `Course` side primarily serves queries for the student list.
 
-Quy tắc này nên được thể hiện trong API của service: caller gửi `studentId` và `courseId`; service kiểm tra điều kiện đăng ký rồi thực hiện một thao tác ghi. Caller không tự sửa `Course.students` ở nhiều nơi khác nhau.
+This rule should be reflected in the service API: the caller sends `studentId` and `courseId`; the service checks enrollment conditions and then performs a single write operation. Callers do not modify `Course.students` across multiple different places.
 
-Ví dụ cập nhật relationship bằng Cypher qua repository:
+Example updating the relationship with Cypher through a repository:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -106,9 +106,9 @@ public interface StudentRepository extends Neo4jRepository<Student, String> {
 }
 ~~~
 
-`MERGE` tìm hoặc tạo pattern relationship giữa cặp node đó, nên các lần gọi tuần tự với cùng pattern sẽ dùng lại relationship đã có. Hai lệnh `MATCH` yêu cầu cả sinh viên và khóa học phải tồn tại; nếu một node không tồn tại, truy vấn không tạo ra relationship. Với yêu cầu duy nhất nghiêm ngặt dưới tải đồng thời, cần thiết kế thêm kiểm soát cạnh tranh phù hợp; không coi riêng `MERGE` là ràng buộc duy nhất cho mọi tình huống.
+`MERGE` finds or creates the relationship pattern between that pair of nodes, so sequential calls with the same pattern reuse the existing relationship. The two `MATCH` clauses require both the student and the course to exist; if either node does not exist, the query does not create a relationship. For strict uniqueness requirements under concurrent load, design appropriate concurrency controls; do not treat `MERGE` alone as a uniqueness guarantee in every scenario.
 
-Service là nơi đặt quy tắc nghiệp vụ và transaction:
+The service is where business rules and transactions live:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -124,7 +124,7 @@ public class EnrollmentService {
 
     @Transactional
     public void enroll(String studentId, String courseId) {
-        // Có thể kiểm tra điều kiện đăng ký trước khi ghi.
+        // Enrollment conditions can be checked before writing.
         studentRepository.enroll(studentId, courseId);
     }
 
@@ -135,11 +135,11 @@ public class EnrollmentService {
 }
 ~~~
 
-Trong hệ thống thực tế, service có thể kiểm tra trạng thái khóa học, giới hạn sĩ số, thời hạn đăng ký hoặc quyền của sinh viên. Các thao tác kiểm tra và ghi cần nằm trong transaction phù hợp để giữ tính nhất quán. Nếu có nhiều request đồng thời đăng ký suất cuối cùng, cần thiết kế thêm cơ chế kiểm soát cạnh tranh cho điều kiện sĩ số; `MERGE` relationship không tự bảo đảm giới hạn nghiệp vụ đó.
+In a real system, the service can validate course status, capacity limits, registration deadlines, or student eligibility. Validation and write operations must reside in an appropriate transaction to preserve consistency. If multiple concurrent requests register for the last available seat, design an explicit concurrency control mechanism for the capacity check; a relationship `MERGE` does not enforce that business limit by itself.
 
-## 4. Truy vấn từ đầu ngược lại mà không cần ghi từ đầu đó
+## 4. Querying from the opposite side without writing from that side
 
-Dù `Student` là đầu mối ghi, ứng dụng vẫn có thể tìm sinh viên theo một khóa học bằng Cypher:
+Even though `Student` is the write owner, the application can still find students for a course using Cypher:
 
 ~~~cypher
 MATCH (course:Course {id: $courseId})<-[:ENROLLED_IN]-(student:Student)
@@ -147,7 +147,7 @@ RETURN student.id AS id, student.name AS name
 ORDER BY name
 ~~~
 
-Repository ở phía `Course` có thể cung cấp chức năng đọc này:
+The repository on the `Course` side can provide this read capability:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -172,9 +172,9 @@ public interface CourseRepository extends Neo4jRepository<Course, String> {
 }
 ~~~
 
-Truy vấn đi ngược hướng relationship đã lưu để tìm sinh viên. Nó không cần tạo một relationship khác từ `Course` đến `Student`, và cũng không cần gọi `save(course)` chỉ để cập nhật danh sách sinh viên.
+The query traverses against the stored relationship direction to find students. It does not need to create another relationship from `Course` to `Student`, nor does it need to call `save(course)` just to update the student list.
 
-Nếu cần số lượng đăng ký, dùng phép tổng hợp thay vì tải toàn bộ entity:
+If you need the enrollment count, use aggregation instead of loading full entities:
 
 ~~~cypher
 MATCH (course:Course {id: $courseId})
@@ -182,11 +182,11 @@ OPTIONAL MATCH (course)<-[:ENROLLED_IN]-(student:Student)
 RETURN course.id AS courseId, count(DISTINCT student) AS enrollmentCount
 ~~~
 
-Cách đọc riêng bằng projection giúp hợp đồng API rõ ràng và không làm phát sinh thao tác ghi ngoài ý muốn.
+Dedicated projection-based reads keep the API contract clear and prevent unintended write operations.
 
-## 5. Đồng bộ hai phía trong bộ nhớ
+## 5. Synchronizing both sides in memory
 
-Nếu domain đang giữ cả hai entity và cần thao tác trên object graph trước khi lưu, hãy cung cấp phương thức nghiệp vụ có tên rõ ràng để cập nhật hai phía:
+If the domain holds both entities and needs to manipulate the object graph before saving, provide clearly named business methods to update both sides:
 
 ~~~java
 public void addCourse(Course course) {
@@ -199,32 +199,32 @@ public void addStudentReference(Student student) {
 }
 ~~~
 
-Ví dụ này chỉ minh họa đồng bộ object trong bộ nhớ. Nó không thay thế quy ước write owner và không có nghĩa SDN tự biết collection nào là nguồn chân lý khi hai phía khác nhau. Hãy xác định rõ object nào được lưu làm aggregate root và tránh gọi `save` từ cả hai phía cho cùng một thay đổi nếu chưa thiết kế rõ tác động của từng lần lưu.
+This example only illustrates in-memory object synchronization. It does not replace the write-owner convention and does not mean SDN automatically knows which collection is the source of truth when the two sides differ. Clearly define which object is saved as the aggregate root and avoid calling `save` from both sides for the same change unless the impact of each save is explicitly designed.
 
-Nếu không cần cả hai object tồn tại trong cùng một object graph, cách đơn giản hơn là chỉ ánh xạ collection ở phía write owner và dùng truy vấn Cypher để đọc chiều ngược. Đây thường là lựa chọn dễ kiểm soát hơn đối với quan hệ có số lượng lớn hoặc có vòng tham chiếu.
+If both objects do not need to exist in the same object graph, a simpler approach is to map the collection only on the write owner side and use Cypher queries to read the reverse direction. This is often easier to control for large relationships or cyclic references.
 
-## 6. Rủi ro khi lưu từ phía không chịu trách nhiệm
+## 6. Risks of saving from the non-owning side
 
-Một entity SDN có thể chứa các trường `@Relationship` mà mapper dùng để đồng bộ graph khi lưu. Nếu ứng dụng đọc một entity với quan hệ chưa tải đầy đủ, thay đổi một thuộc tính đơn giản rồi lưu lại, cần hiểu rõ hình dạng graph được đưa vào thao tác save và hành vi của phiên bản SDN đang dùng.
+An SDN entity can contain `@Relationship` fields that the mapper uses to synchronize the graph when saving. If an application reads an entity with partially loaded relationships, modifies a simple property, and saves it again, you must understand the graph shape passed into the save operation and the behavior of the SDN version in use.
 
-Các rủi ro khi nhiều nơi cùng ghi một relationship gồm:
+Risks when multiple places write to the same relationship include:
 
-- Hai service có thể áp dụng quy tắc khác nhau cho cùng một quan hệ.
-- Một collection chỉ chứa một phần dữ liệu có thể bị hiểu nhầm là toàn bộ trạng thái quan hệ cần lưu.
-- Object đang nằm trong bộ nhớ có thể giữ collection ngược đã cũ sau khi một transaction khác thay đổi graph.
-- Lưu cả hai entity ở hai thời điểm khác nhau có thể làm việc điều tra lỗi khó hơn vì không rõ thao tác nào là nguồn thay đổi cuối cùng.
+- Two services may apply different rules to the same relationship.
+- A collection containing only partial data may be mistaken for the entire relationship state to be saved.
+- An object in memory may hold an outdated inverse collection after another transaction modifies the graph.
+- Saving both entities at different times can make debugging harder because it is unclear which operation was the last source of change.
 
-Để giảm rủi ro, hãy:
+To reduce these risks:
 
-1. Quy định một service hoặc aggregate root chịu trách nhiệm ghi relationship.
-2. Dùng projection/DTO cho các màn hình chỉ đọc hoặc các truy vấn chiều ngược.
-3. Không dùng entity có collection quan hệ chưa đầy đủ làm dữ liệu đầu vào cho thao tác save toàn graph.
-4. Sau thao tác ghi, tải lại dữ liệu nếu cần object graph mới nhất ở cả hai phía.
-5. Dùng transaction cho các bước kiểm tra và cập nhật cần tính nguyên tử.
+1. Designate one service or aggregate root responsible for writing the relationship.
+2. Use projections/DTOs for read-only screens or reverse-direction queries.
+3. Do not use an entity with an incompletely loaded relationship collection as input to a full-graph save operation.
+4. After a write operation, reload data if the latest object graph is needed on both sides.
+5. Use transactions for validation and update steps that require atomicity.
 
-## 7. Relationship có thuộc tính riêng
+## 7. Relationships with their own properties
 
-Nếu relationship có dữ liệu như ngày đăng ký, trạng thái hoặc nguồn đăng ký, hãy dùng relationship properties. Ví dụ:
+If the relationship carries data such as enrollment date, status, or enrollment source, use relationship properties. For example:
 
 ~~~java
 import java.time.LocalDate;
@@ -247,34 +247,34 @@ public class Enrollment {
 }
 ~~~
 
-Phía `Student` có thể ánh xạ collection `Set<Enrollment>` theo hướng `OUTGOING`:
+The `Student` side can map a `Set<Enrollment>` collection in the `OUTGOING` direction:
 
 ~~~java
 @Relationship(type = "ENROLLED_IN", direction = Relationship.Direction.OUTGOING)
 private Set<Enrollment> enrollments = new HashSet<>();
 ~~~
 
-Khi đó, service chịu trách nhiệm cập nhật relationship cũng cần quản lý các thuộc tính của enrollment như trạng thái và ngày đăng ký. Nếu `Course` cũng ánh xạ quan hệ theo chiều vào, hãy xác định rõ cách đọc và cập nhật relationship properties từ phía đó để tránh hai biểu diễn trong bộ nhớ mâu thuẫn.
+Then the service responsible for updating the relationship must also manage enrollment properties such as status and enrollment date. If `Course` also maps the relationship in the incoming direction, clearly define how relationship properties are read and updated from that side to prevent two conflicting in-memory representations.
 
-Khi relationship có thuộc tính riêng, không nên chỉ xóa rồi tạo lại quan hệ nếu nghiệp vụ cần giữ lịch sử hoặc định danh relationship. Hãy quyết định rõ thao tác là cập nhật trạng thái relationship hiện tại, kết thúc một enrollment hay tạo một enrollment mới theo mô hình lịch sử.
+When a relationship has its own properties, do not simply delete and recreate the relationship if the business requires preserving history or relationship identity. Explicitly decide whether the operation updates the current relationship state, ends an enrollment, or creates a new enrollment under a historical model.
 
-## 8. Chọn chiến lược theo loại quan hệ
+## 8. Choosing a strategy by relationship type
 
-| Tình huống | Chiến lược phù hợp |
+| Scenario | Suitable strategy |
 | --- | --- |
-| Quan hệ đơn giản, một use case chủ yếu ghi từ một phía | Một collection `@Relationship` làm đường ghi chính |
-| Cần truy vấn thường xuyên từ phía còn lại | Viết Cypher chiều ngược hoặc thêm ánh xạ inverse có quy ước chỉ đọc |
-| Hai phía cần được thao tác trong cùng domain operation | Một service điều phối, đồng bộ object trong bộ nhớ và lưu theo quy ước đã chọn |
-| Quan hệ có thuộc tính nghiệp vụ | `@RelationshipProperties` và một đầu mối quản lý trạng thái relationship |
-| Quan hệ lớn hoặc collection thường phân trang | Truy vấn projection riêng, tránh tải cả collection vào entity |
+| Simple relationship, one use case primarily writes from one side | One `@Relationship` collection as the main write path |
+| Frequent queries needed from the opposite side | Write reverse-direction Cypher or add an inverse mapping with a read-only convention |
+| Both sides must be manipulated within the same domain operation | One coordinating service, synchronize objects in memory, and save following the chosen convention |
+| Relationship has business properties | `@RelationshipProperties` and a single point managing relationship state |
+| Large relationship or frequently paginated collection | Query dedicated projections, avoid loading the entire collection into the entity |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-check exercises
 
-1. Trong graph `(Student)-[:ENROLLED_IN]->(Course)`, `OUTGOING` trên `Student` và `INCOMING` trên `Course` mô tả điều gì?
-2. Vì sao hướng `@Relationship` không tự quyết định service nào có quyền cập nhật nghiệp vụ?
-3. Chọn `Student` làm write owner: hãy mô tả luồng đăng ký và hủy đăng ký một khóa học.
-4. Viết truy vấn Cypher tìm tất cả sinh viên từ `courseId` mà không tạo relationship ngược.
-5. Vì sao thay đổi `Student.courses` không tự cập nhật `Course.students` trong hai object đang nằm trong bộ nhớ?
-6. Khi relationship có `status` và `enrolledAt`, cần bổ sung trách nhiệm gì cho service quản lý quan hệ?
+1. In the graph `(Student)-[:ENROLLED_IN]->(Course)`, what do `OUTGOING` on `Student` and `INCOMING` on `Course` describe?
+2. Why does the `@Relationship` direction not automatically determine which service owns business update rights?
+3. Choosing `Student` as the write owner: describe the flow for enrolling in and unenrolling from a course.
+4. Write a Cypher query to find all students for a `courseId` without creating a reverse relationship.
+5. Why does modifying `Student.courses` not automatically update `Course.students` in two objects currently in memory?
+6. When a relationship has `status` and `enrolledAt`, what additional responsibilities should be added to the service managing the relationship?
 
-Khi hoàn thành bài học, bạn cần xác định được một đầu mối ghi relationship rõ ràng, hiểu cách SDN ánh xạ cùng relationship từ hai hướng và biết cách truy vấn chiều ngược mà không tạo ra nhiều nơi cùng chịu trách nhiệm cập nhật. Điều này giúp mô hình quan hệ nhất quán, dễ kiểm thử và dễ bảo trì.
+Upon completing this lesson, you should be able to establish a clear write owner for a relationship, understand how SDN maps the same relationship from both directions, and know how to query the reverse direction without creating multiple places responsible for updates. This keeps the relationship model consistent, testable, and maintainable.

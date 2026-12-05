@@ -1,145 +1,145 @@
-# Kiểm tra matcher miễn trừ cùng các endpoint vẫn phải bảo vệ
+# Testing Exemption Matchers Alongside Endpoints That Must Remain Protected
 
-> **Chương:** Kiểm thử Servlet  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session; cấu hình Servlet/Reactive, thử tình huống tấn công web và chẩn đoán xung đột khi triển khai.  
-> **Trọng tâm:** Với `Spring Security Servlet`, một matcher miễn CSRF phải **khớp đúng phạm vi đã chủ đích** và không làm các endpoint khác mất bảo vệ. `csrf(csrf -> csrf.ignoringRequestMatchers(...))` chỉ bỏ yêu cầu CSRF cho những request khớp, **không** tự bỏ xác thực bằng chữ ký, HTTP authorization, security headers, firewall, rate limiting hay bảo vệ dữ liệu. Bài dùng `MockMvc` và các phép thử đối chứng để chứng minh cả *ngoại lệ hợp lệ* lẫn *phần còn lại vẫn được bảo vệ*.
+> **Chapter:** Servlet Testing  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection; configuring Servlet/Reactive stacks, testing web attack scenarios, and diagnosing deployment conflicts.  
+> **Focus:** In `Spring Security Servlet`, a CSRF exemption matcher must **match only its intended scope** without stripping protection from other endpoints. `csrf(csrf -> csrf.ignoringRequestMatchers(...))` only waives CSRF checks for matching requests; it **does not** waive signature verification, HTTP authorization, security headers, firewalls, rate limiting, or data protection. This lesson uses `MockMvc` and controlled comparisons to prove both the *valid exemption* and that *everything else remains protected*.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao CSRF matcher ngoại lệ là một **thay đổi phạm vi bảo vệ**, không phải chỉ là “sửa lỗi 403”.
-2. Phân biệt `csrf().ignoringRequestMatchers(...)`, `csrf().requireCsrfProtectionMatcher(...)`, `http.securityMatcher(...)`, `authorizeHttpRequests().requestMatchers(...)` và `web.ignoring()`.
-3. Thiết kế ngoại lệ **đúng HTTP method và đúng URL** như `POST /webhooks/partner`, không miễn cả `/webhooks/**` vô ý.
-4. Kiểm một request khớp ngoại lệ **không cần CSRF token** nhưng vẫn phải đáp ứng một cơ chế tin cậy phù hợp, ví dụ chữ ký HMAC, timestamp và chống phát lại.
-5. Kiểm endpoint private, public `permitAll()`, quản trị, login/logout vẫn cần CSRF trên unsafe request theo browser chain.
-6. Viết các negative tests cho near-prefix, suffix, slash, phương thức khác, URL rewrite và case matcher quá rộng.
-7. Phân biệt 403 do CSRF với 401 do chữ ký webhook hoặc 403 do phân quyền và các lỗi MVC khác.
-8. Bảo đảm `MockMvc` có `springSecurityFilterChain` thực; dùng missing/invalid/valid token và business side effects làm bằng chứng.
-9. Hiểu `CsrfFilter.DEFAULT_CSRF_MATCHER` mặc định bỏ qua GET/HEAD/OPTIONS/TRACE, và vì sao TRACE vẫn có thể bị firewall từ chối.
-10. Biết cách kiểm nhiều `SecurityFilterChain` có `@Order`/first-match và không suy rằng authorization matcher chọn security chain.
-11. Chẩn đoán URL sau reverse proxy/context path/servlet mapping và khác biệt giữa matcher URI với `servletPath`.
-12. Đánh giá API chỉ dùng Bearer header, webhook machine-to-machine và browser session cookie theo các threat model khác nhau.
-13. Thêm kiểm thử CORS preflight, security headers, StrictHttpFirewall, session và cookie để biết ngoại lệ CSRF không làm mất các lớp khác.
-14. Hiểu giới hạn MockMvc đối với signature/cookie/TLS/gateway và chuẩn bị browser/HTTP integration tests.
-15. Tạo một regression matrix để mọi thay đổi matcher, filter order hoặc security chain làm test phản chứng thất bại nếu vô tình nới bảo vệ.
+1. Explain why a CSRF exemption matcher is a **change in protection scope**, not just a "403 fix".
+2. Distinguish `csrf().ignoringRequestMatchers(...)`, `csrf().requireCsrfProtectionMatcher(...)`, `http.securityMatcher(...)`, `authorizeHttpRequests().requestMatchers(...)`, and `web.ignoring()`.
+3. Design exemptions scoped to **exact HTTP method and exact URL**, such as `POST /webhooks/partner`, rather than accidentally exempting `/webhooks/**`.
+4. Verify that a request matching the exemption **needs no CSRF token** yet still must satisfy an appropriate trust mechanism, such as HMAC signatures, timestamps, and anti-replay protection.
+5. Verify that private, public `permitAll()`, admin, and login/logout endpoints still require CSRF on unsafe requests in the browser chain.
+6. Write negative tests for near-prefix, suffix, trailing slash, other methods, URL rewrites, and overly broad matchers.
+7. Distinguish a CSRF 403 from a webhook-signature 401, an authorization 403, and other MVC errors.
+8. Ensure `MockMvc` runs the real `springSecurityFilterChain`; use missing/invalid/valid tokens and business side effects as evidence.
+9. Understand that `CsrfFilter.DEFAULT_CSRF_MATCHER` skips GET/HEAD/OPTIONS/TRACE by default, and why TRACE can still be rejected by the firewall.
+10. Know how to test multiple `SecurityFilterChain`s with `@Order`/first-match and never assume authorization matchers select a security chain.
+11. Diagnose URLs behind reverse proxies/context paths/servlet mappings and differences between raw URI matchers and `servletPath`.
+12. Evaluate Bearer-header-only APIs, machine-to-machine webhooks, and browser session cookies under their distinct threat models.
+13. Add tests for CORS preflights, security headers, `StrictHttpFirewall`, sessions, and cookies to confirm the CSRF exemption did not drop other layers.
+14. Understand MockMvc's limits regarding signatures/cookies/TLS/gateways and prepare browser/HTTP integration tests.
+15. Build a regression matrix so any change to matchers, filter order, or security chains fails counter-proof tests if protection is inadvertently weakened.
 
-## 2. Bài toán: không biến một webhook thành cửa hậu
+## 2. The Problem: Do Not Turn a Webhook into a Backdoor
 
-Một ứng dụng browser dùng `JSESSIONID` cho nhân viên và có các endpoint:
+A browser app uses `JSESSIONID` for staff and exposes these endpoints:
 
-| Đường dẫn | Ai sử dụng? | Cơ chế tin cậy | CSRF mong muốn |
+| Path | Who Uses It? | Trust Mechanism | Desired CSRF |
 |---|---|---|---|
-| `POST /webhooks/partner` | Máy chủ đối tác, không dùng browser cookie | HMAC chữ ký, timestamp, event ID chống replay | **Miễn CSRF đúng endpoint + method** |
-| `POST /account/profile` | Người dùng đã đăng nhập bằng session | Session + role/owner | **Bắt buộc token** |
-| `POST /public/feedback` | Biểu mẫu browser anonymous | CSRF token trên public form + validation/rate limit | **Bắt buộc token**, dù `permitAll()` |
-| `POST /admin/settings` | Quản trị viên | Session + ROLE_ADMIN + CSRF | **Bắt buộc token** |
-| `POST /login` | Browser form login | Password/provider + CSRF | **Bắt buộc token** |
-| `POST /logout` | Browser session | Session + CSRF | **Bắt buộc token** |
-| `GET /public/docs` | Browser anonymous | Public authorization, security headers | Không cần *submitted* CSRF |
-| `POST /webhooks/partner/debug` | Đường dẫn gần giống nhưng không được cấp ngoại lệ | Policy riêng; nếu đi browser chain thì CSRF áp dụng | **Không được miễn theo prefix** |
+| `POST /webhooks/partner` | Partner server, no browser cookies | HMAC signature, timestamp, anti-replay event ID | **CSRF-exempt for exact endpoint + method** |
+| `POST /account/profile` | Session-logged-in user | Session + role/owner | **Token required** |
+| `POST /public/feedback` | Anonymous browser form | CSRF token on public form + validation/rate limit | **Token required**, despite `permitAll()` |
+| `POST /admin/settings` | Administrators | Session + `ROLE_ADMIN` + CSRF | **Token required** |
+| `POST /login` | Browser form login | Password/provider + CSRF | **Token required** |
+| `POST /logout` | Browser session | Session + CSRF | **Token required** |
+| `GET /public/docs` | Anonymous browser | Public authorization, security headers | No *submitted* CSRF needed |
+| `POST /webhooks/partner/debug` | Similar-looking path outside the exemption | Separate policy; if in browser chain, CSRF applies | **Must NOT be prefix-exempted** |
 
-Tại sao webhook có thể miễn CSRF? Vì một HTTP client máy-máy không dùng credential do trình duyệt tự gửi và có cơ chế xác thực riêng mạnh hơn việc yêu cầu token CSRF của browser. **Ngoại lệ này không có nghĩa webhook được phép thực thi không cần kiểm chữ ký.**
+Why can the webhook be exempt from CSRF? Because a machine-to-machine HTTP client does not rely on browser-auto-sent credentials and carries its own authentication stronger than a browser CSRF token. **This exemption does not mean the webhook can execute without signature verification.**
 
-Một cấu hình thiếu an toàn:
+An unsafe configuration:
 
 ```java
-// QUÁ RỘNG nếu chỉ POST /webhooks/partner cần miễn:
+// TOO BROAD if only POST /webhooks/partner needs exemption:
 http.csrf(csrf -> csrf
     .ignoringRequestMatchers("/webhooks/**"));
 ```
 
-Nó có thể miễn mọi HTTP method và endpoint dưới prefix phù hợp, kể cả một admin/debug endpoint mới được thêm sau này. Test cho riêng webhook trả 202 **không phát hiện** sự nới phạm vi đó; phải thử các đường dẫn lân cận và endpoints browser khác.
+This can exempt every HTTP method and endpoint under the prefix, including an admin/debug endpoint added later. Testing only the webhook returning 202 **will not catch** that scope creep; you must test neighboring paths and other browser endpoints.
 
-### 2.1. Threat model là điều kiện bắt buộc trước khi tạo ngoại lệ
+### 2.1. Threat Model Is a Prerequisite Before Creating an Exemption
 
-CSRF protection đặc biệt quan trọng khi browser tự gắn credentials (cookie session, một số hình thức Basic auth). Với webhook chỉ nhận chữ ký/secret bên ngoài, người gửi không có browser session; CSRF token của browser thường không phù hợp. Nhưng nếu cùng URL còn chấp nhận cookie authentication, cơ chế tin cậy hỗn hợp có thể tái tạo rủi ro CSRF: **không miễn chỉ dựa trên tên đường dẫn**.
+CSRF protection is critical whenever browsers auto-attach credentials (session cookies, certain Basic auth). For a webhook accepting only external signatures/secrets, callers have no browser session; browser CSRF tokens do not fit. Yet if that same URL also accepts cookie authentication, mixed trust models reintroduce CSRF risk: **never exempt based solely on path names**.
 
-### 2.2. Mục tiêu của bài là hai mệnh đề có thể kiểm chứng
+### 2.2. Goal of This Lesson: Two Testable Claims
 
-1. **Mệnh đề tích cực:** đúng `POST /webhooks/partner` không bị CSRF filter từ chối khi không gửi CSRF token, nhưng chữ ký hợp lệ mới được chấp nhận.
-2. **Mệnh đề phản chứng:** ngoài matcher ngoại lệ, các unsafe request browser vẫn bị CSRF từ chối khi thiếu/sai token, và quy tắc authentication/authorization vẫn có hiệu lực khi token hợp lệ.
+1. **Positive claim:** exact `POST /webhooks/partner` is not rejected by the CSRF filter when lacking a CSRF token, yet only a valid signature is accepted.
+2. **Counter-proof claim:** outside the exemption matcher, unsafe browser requests are still rejected by CSRF when tokens are missing/invalid, and authentication/authorization rules still hold when tokens are valid.
 
-Hai nhóm kiểm thử phải cùng tồn tại. Chỉ kiểm nhóm đầu có thể để lọt một cấu hình `csrf().disable()` áp cho toàn bộ chain.
+Both test groups must coexist. Testing only the first group can let `csrf().disable()` across the entire chain slip through.
 
-## 3. Năm matcher/DSL rất dễ bị nhầm lẫn
+## 3. Five Matchers/DSLs Commonly Confused
 
-| API | Phạm vi quyết định | Điều xảy ra khi request khớp |
+| API | Decision Scope | What Happens When a Request Matches |
 |---|---|---|
-| `http.securityMatcher("/api/**")` | **Security chain selection** | Chain này có cơ hội được chọn; `FilterChainProxy` dùng **chain khớp đầu tiên** |
-| `http.authorizeHttpRequests(auth -> auth.requestMatchers(...).permitAll())` | **Authorization trong chain được chọn** | Cho phép qua HTTP authorization rule; các security filters khác vẫn chạy |
-| `http.csrf(csrf -> csrf.ignoringRequestMatchers(...))` | **CSRF exception trong chain** | Request khớp không phải nộp CSRF token; authentication/authorization/headers vẫn theo chain |
-| `http.csrf(csrf -> csrf.requireCsrfProtectionMatcher(...))` | **Quy tắc request nào cần CSRF** | Có thể thay default matcher; sai một method/path có thể bỏ lọt hoặc chặn nhầm |
-| `web.ignoring().requestMatchers(...)` | **Bỏ Spring Security chain cho URL** | Không chạy các security filters/header writers trong chain; ảnh hưởng rộng hơn CSRF |
+| `http.securityMatcher("/api/**")` | **Security chain selection** | This chain can be selected; `FilterChainProxy` picks the **first matching chain** |
+| `http.authorizeHttpRequests(auth -> auth.requestMatchers(...).permitAll())` | **Authorization inside the selected chain** | Permits through HTTP authorization rules; other security filters still run |
+| `http.csrf(csrf -> csrf.ignoringRequestMatchers(...))` | **CSRF exemption inside the chain** | Matching request skips CSRF token check; auth/authz/headers still follow the chain |
+| `http.csrf(csrf -> csrf.requireCsrfProtectionMatcher(...))` | **Rule for which requests need CSRF** | Replaces default matcher; a wrong method/path can leak or over-block |
+| `web.ignoring().requestMatchers(...)` | **Skips the Spring Security chain for URLs** | Chain security filters/header writers do not run; broader impact than CSRF |
 
-Lưu ý `web.ignoring()` còn có thể tương tác với lựa chọn chain/firewall theo cách khác `permitAll()`. Không dùng nó như cách thông thường để bỏ CSRF cho webhook.
+Note that `web.ignoring()` also interacts with chain selection and the firewall differently from `permitAll()`. Never use it as the standard way to exempt a webhook from CSRF.
 
-### 3.1. `securityMatcher` không phải `requestMatchers` trong authorization
+### 3.1. `securityMatcher` Is Not `authorizeHttpRequests`'s `requestMatchers`
 
-`securityMatcher` quyết định **cả chain có áp dụng không**. `requestMatchers` trong `authorizeHttpRequests` chỉ quyết định **rule authorization trong chain đã chọn**. Nếu một API chain có thứ tự ưu tiên cao bắt `/webhooks/partner` và CSRF đã disabled ở chain ấy, các CSRF exceptions khai báo ở browser chain sau **không có tác dụng** với webhook request.
+`securityMatcher` decides **whether the entire chain applies**. `requestMatchers` inside `authorizeHttpRequests` only selects **an authorization rule inside the chosen chain**. If a higher-priority API chain catches `/webhooks/partner` with CSRF disabled there, CSRF exemptions declared on a later browser chain **have no effect** on webhook requests.
 
-### 3.2. `permitAll()` không phải “skip filter”
+### 3.2. `permitAll()` Is Not "Skip Filters"
 
-`permitAll()` giữ HTTP security chain và headers; một POST public vẫn có thể nhận 403 do `CsrfFilter` trước khi authorization. Ngược lại, `csrf().ignoringRequestMatchers(...)` không tự trả 200 và không tạo authenticated principal; nó chỉ không bắt CSRF ở request đã được miễn.
+`permitAll()` keeps the HTTP security chain and headers; a public POST can still return 403 from `CsrfFilter` before authorization. Conversely, `csrf().ignoringRequestMatchers(...)` neither returns 200 nor creates an authenticated principal; it only skips CSRF checks for exempted requests.
 
-### 3.3. Miễn CSRF không miễn các phương thức HTTP sai
+### 3.3. Exempting CSRF Does Not Exempt Wrong HTTP Methods
 
-Nếu matcher chỉ khớp `POST /webhooks/partner`, một `PUT` cùng URL vẫn ở trong phạm vi CSRF theo default unsafe-method matcher, ngay cả khi controller trả 405 nếu đến MVC. Cần kiểm **đúng boundary method** và tránh dùng URL pattern quá rộng trong ngoại lệ.
+If the matcher matches only `POST /webhooks/partner`, a `PUT` to that URL remains under CSRF protection per the default unsafe-method matcher, even if the controller would return 405 upon reaching MVC. Test **exact method boundaries** and avoid overly broad URL patterns in exemptions.
 
-## 4. Luồng xử lý Servlet có ngoại lệ CSRF
+## 4. Servlet Processing Flow with a CSRF Exemption
 
 ```mermaid
 flowchart TD
-    REQ["Request tới ứng dụng Servlet"] --> FIREWALL["HttpFirewall / FilterChainProxy"]
-    FIREWALL --> CHAIN{"SecurityFilterChain nào khớp đầu tiên?"}
-    CHAIN -- "Không có chain" --> OUT["Không có security filters của Spring chain"]
-    CHAIN -- "Có chain" --> CSRF{"CSRF request matcher yêu cầu token?"}
-    CSRF -- "Safe method hoặc đúng ngoại lệ" --> AUTH["Authentication / Authorization"]
-    CSRF -- "Unsafe không được miễn" --> TOKEN{"Submitted token hợp lệ?"}
-    TOKEN -- "Không" --> REJECT["403 CSRF denial"]
-    TOKEN -- "Có" --> AUTH
-    AUTH -- "Không đủ quyền" --> LOGIN["302 / 401 / 403 theo entry point"]
-    AUTH -- "Qua HTTP authorization" --> CONTROLLER["Controller, signature/owner validation"]
-    CONTROLLER -- "Webhook chữ ký/timestamp sai" --> DENIED["401 / 409 / 400 theo webhook contract"]
-    CONTROLLER -- "Hợp lệ" --> SUCCESS["2xx + business side effect"]
+    REQ["Request to Servlet app"] --> FIREWALL["HttpFirewall / FilterChainProxy"]
+    FIREWALL --> CHAIN{"Which SecurityFilterChain matches first?"}
+    CHAIN -- "No matching chain" --> OUT["No Spring chain security filters"]
+    CHAIN -- "Matching chain" --> CSRF{"Does CSRF request matcher require a token?"}
+    CSRF -- "Safe method or exact exemption" --> AUTH["Authentication / Authorization"]
+    CSRF -- "Non-exempt unsafe" --> TOKEN{"Valid submitted token?"}
+    TOKEN -- "No" --> REJECT["403 CSRF denial"]
+    TOKEN -- "Yes" --> AUTH
+    AUTH -- "Insufficient rights" --> LOGIN["302 / 401 / 403 per entry point"]
+    AUTH -- "Passes HTTP authz" --> CONTROLLER["Controller, signature/owner validation"]
+    CONTROLLER -- "Invalid webhook sig/timestamp" --> DENIED["401 / 409 / 400 per webhook contract"]
+    CONTROLLER -- "Valid" --> SUCCESS["2xx + business side effect"]
 ```
 
-Một request qua firewall và selected chain vẫn có thể được CORS hoặc custom filter xử lý sớm, nên sơ đồ là cách nhìn logic, không phải lệnh gọi cố định mọi filter ở từng phiên bản.
+A request passing the firewall and selected chain can still be handled early by CORS or custom filters, so this diagram is a logical view, not a fixed call graph across every version.
 
-**Điểm cần ghi nhớ:** bỏ CSRF ở một webhook không tự cho webhook đi qua signature verification. Nhưng nếu signature check chỉ tồn tại ở controller/service, request có thể đi đến đó sau khi CSRF được miễn; vì vậy phải kiểm chữ ký **trước tác dụng phụ**, có phản chứng không chữ ký và sai chữ ký.
+**Key takeaway:** exempting CSRF on a webhook does not skip signature verification. If signature checks live only in the controller/service, requests reach them once CSRF is exempted; therefore verify signatures **before side effects**, with missing-signature and bad-signature counter-tests.
 
-## 5. Safe/unsafe method matcher và ngoại lệ được kết hợp thế nào?
+## 5. How Safe/Unsafe Method Matchers Combine with Exemptions
 
-Theo default `CsrfFilter.DEFAULT_CSRF_MATCHER`, `GET`/`HEAD`/`OPTIONS`/`TRACE` không bị yêu cầu submitted token, còn `POST`/`PUT`/`PATCH`/`DELETE` thường cần token trên CSRF-enabled browser chain.
+Under default `CsrfFilter.DEFAULT_CSRF_MATCHER`, `GET`/`HEAD`/`OPTIONS`/`TRACE` require no submitted token, while `POST`/`PUT`/`PATCH`/`DELETE` typically require tokens on a CSRF-enabled browser chain.
 
-Khi thêm `ignoringRequestMatchers(webhookExemption)`, policy hợp lý là:
+Adding `ignoringRequestMatchers(webhookExemption)` yields the logical policy:
 
 ```text
 requiresCsrf(request)
     = defaultUnsafeMethod(request) AND NOT webhookExemption(request)
 ```
 
-Đây là mô hình giải thích, không phải source code nội bộ được cam kết ở mọi Spring Security version.
+This is an explanatory model, not guaranteed internal source code across all Spring Security versions.
 
-| HTTP method / URL | Default unsafe? | Đúng ngoại lệ webhook? | CSRF cần? |
+| HTTP Method / URL | Default Unsafe? | Matches Webhook Exemption? | CSRF Needed? |
 |---|---:|---:|---:|
-| POST /webhooks/partner | Có | Có | **Không** |
-| PUT /webhooks/partner | Có | Không | **Có** |
-| PATCH /webhooks/partner | Có | Không | **Có** |
-| DELETE /webhooks/partner | Có | Không | **Có** |
-| POST /webhooks/partner/debug | Có | Không | **Có** |
-| POST /webhooks/partner-extra | Có | Không | **Có** |
-| POST /account/profile | Có | Không | **Có** |
-| POST /public/feedback | Có | Không | **Có** |
-| GET /account/profile | Không | Không | **Không**, nhưng vẫn cần quyền |
-| OPTIONS /account/profile | Không | Không | **Không**, CORS có thể từ chối |
-| TRACE /webhooks/partner | Không ở default CSRF matcher | Không | Không do CSRF, nhưng thường bị HTTP firewall từ chối |
+| `POST /webhooks/partner` | Yes | Yes | **No** |
+| `PUT /webhooks/partner` | Yes | No | **Yes** |
+| `PATCH /webhooks/partner` | Yes | No | **Yes** |
+| `DELETE /webhooks/partner` | Yes | No | **Yes** |
+| `POST /webhooks/partner/debug` | Yes | No | **Yes** |
+| `POST /webhooks/partner-extra` | Yes | No | **Yes** |
+| `POST /account/profile` | Yes | No | **Yes** |
+| `POST /public/feedback` | Yes | No | **Yes** |
+| `GET /account/profile` | No | No | **No**, still requires permissions |
+| `OPTIONS /account/profile` | No | No | **No**, CORS may reject |
+| `TRACE /webhooks/partner` | No in default CSRF matcher | No | Not by CSRF, usually rejected by HTTP firewall |
 
-**Lưu ý TRACE:** Spring Security `StrictHttpFirewall` thường không cho TRACE dù `CsrfFilter` coi nó là safe method. Không nới firewall để chứng minh matcher CSRF bằng HTTP test.
+**TRACE note:** Spring Security's `StrictHttpFirewall` typically disallows TRACE even though `CsrfFilter` treats it as safe. Never relax the firewall just to verify the CSRF matcher via HTTP tests.
 
-## 6. Thiết kế ngoại lệ với path và method chính xác
+## 6. Designing an Exemption with Exact Path and Method
 
-Một cách minh họa rõ ràng là dùng `RequestMatcher` kiểm đồng thời HTTP method và `servletPath`:
+One clear illustration uses a `RequestMatcher` checking both HTTP method and `servletPath`:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -156,33 +156,33 @@ final class WebhookRequestMatchers {
 }
 ```
 
-Khi `DispatcherServlet` được map thông thường tới `/`, `getServletPath()` thường phản ánh application path như `/webhooks/partner` sau khi bỏ context path. Nếu app dùng servlet mapping đặc biệt, path-prefix hoặc forward/proxy rewrite, semantics có thể khác. **Đừng áp matcher bằng `getRequestURI()` và so string thô khi chưa xét contextPath/servletPath/pathInfo.**
+When `DispatcherServlet` is mapped normally to `/`, `getServletPath()` reflects the application path such as `/webhooks/partner` after stripping the context path. If an app uses special servlet mappings, path prefixes, or forward/proxy rewrites, semantics can differ. **Never match using `getRequestURI()` with raw string comparisons without accounting for `contextPath`/`servletPath`/`pathInfo`.**
 
-### 6.1. Tại sao dùng đối chiếu exact thay cho `startsWith()`?
+### 6.1. Why Use Exact Matching Instead of `startsWith()`?
 
-Sai:
+Wrong:
 
 ```java
-// Anti-pattern: /webhooks/partner-extra cũng được miễn.
+// Anti-pattern: /webhooks/partner-extra is also exempted.
 RequestMatcher tooBroad = request ->
     "POST".equals(request.getMethod())
     && request.getServletPath()
         .startsWith("/webhooks/partner");
 ```
 
-Khi đó `POST /webhooks/partner-extra`, `POST /webhooks/partner/debug` và các đường lân cận có thể bị miễn ngoài ý muốn. Một giá trị bí mật cấu hình ở frontend/client không sửa được lỗi matcher rộng.
+Then `POST /webhooks/partner-extra`, `POST /webhooks/partner/debug`, and neighboring paths get exempted unintentionally. No frontend/client secret can fix an overly broad matcher.
 
-### 6.2. Tại sao phải khóa HTTP method?
+### 6.2. Why Lock the HTTP Method?
 
-Một ngoại lệ theo path trần có thể miễn cả PUT/PATCH/DELETE. Nếu sau này developer thêm `@DeleteMapping("/webhooks/partner")` phục vụ admin, path-only exemption làm DELETE khỏi CSRF. Matcher kiểm chính `POST` giúp fail closed với method mới.
+A path-only exemption exempts PUT/PATCH/DELETE too. If a developer later adds `@DeleteMapping("/webhooks/partner")` for admin use, a path-only exemption strips CSRF from DELETE. Locking the matcher to `POST` fails closed for new methods.
 
-### 6.3. Nếu dùng matcher theo framework MVC
+### 6.3. When Using Framework MVC Matchers
 
-Spring Security có các implementation như `MvcRequestMatcher` hoặc PathPattern-based matchers tùy version. Với MVC servlet mapping, cần cấu hình đúng `HandlerMappingIntrospector` hoặc servlet path nếu matcher yêu cầu. Mục tiêu bài này không phải chọn một class matcher bất biến theo mọi version; mục tiêu là test **HTTP method + request path + chain selection** và xác minh các near-prefix không được miễn.
+Spring Security provides implementations like `MvcRequestMatcher` or PathPattern-based matchers depending on version. With MVC servlet mappings, configure `HandlerMappingIntrospector` or servlet paths properly when required. The goal of this lesson is not picking a single version-invariant matcher class, but testing **HTTP method + request path + chain selection** and verifying near-prefixes are not exempted.
 
-## 7. Servlet SecurityFilterChain mẫu: miễn CSRF đúng webhook
+## 7. Sample Servlet SecurityFilterChain: Exempting Only the Webhook
 
-Ví dụ browser chain dùng form login/session, với webhook được miễn CSRF **chỉ ở đúng POST URL**:
+Example browser chain using form login/session, with CSRF exempted **only on the exact webhook POST URL**:
 
 ```java
 package example.security;
@@ -232,27 +232,27 @@ public class BrowserSecurityConfig {
 }
 ```
 
-Ở đây webhook POST được `permitAll()` ở **HTTP authorization** vì đối tác chưa đăng nhập bằng browser session. Tuy nhiên **controller/service phải xác thực chữ ký HMAC trước khi xử lý**, ví dụ tại `PartnerWebhookVerifier` dưới đây. Đừng coi `permitAll()` là chữ ký xác thực.
+Here the webhook POST has `permitAll()` in **HTTP authorization** because the partner does not log in with a browser session. However, **the controller/service must verify the HMAC signature before processing**, as in `PartnerWebhookVerifier` below. Never treat `permitAll()` as signature authentication.
 
-### 7.1. Ba tầng độc lập ở webhook
+### 7.1. Three Independent Layers at the Webhook
 
-- **CSRF exception**: cho máy ngoài gửi POST không có CSRF token của browser.
-- **HTTP authorization rule**: cho request tới endpoint webhook (anonymous theo session model).
-- **Webhook authenticity policy**: chữ ký, timestamp, event id, chống replay, payload limits và business validation quyết định có chấp nhận sự kiện hay không.
+- **CSRF exemption**: allows an external machine to POST without a browser CSRF token.
+- **HTTP authorization rule**: lets requests reach the webhook endpoint (anonymous under the session model).
+- **Webhook authenticity policy**: signature, timestamp, event ID, anti-replay, payload limits, and business validation decide whether to accept the event.
 
-Nếu bỏ tầng thứ ba, một attacker không cần session cũng có thể gửi POST webhook và gây side effects. Điều đó là lỗi bảo vệ nghiêm trọng hơn việc test CSRF exemption có trả 2xx hay không.
+If you omit the third layer, an unauthenticated attacker can POST to the webhook and trigger side effects. That is a far worse vulnerability than whether a CSRF-exemption test returns 2xx.
 
-### 7.2. Các endpoint khác vẫn nằm trong chain
+### 7.2. Other Endpoints Remain in the Chain
 
-Vì chỉ dùng `csrf().ignoringRequestMatchers(WEBHOOK_POST)`, `HeaderWriterFilter`, `AuthorizationFilter` và các security filters khác theo chain vẫn có thể xử lý request webhook. `StrictHttpFirewall` áp trước/ở proxy chain. Đây là lý do không nên dùng `web.ignoring()` để miễn CSRF.
+Because only `csrf().ignoringRequestMatchers(WEBHOOK_POST)` is used, `HeaderWriterFilter`, `AuthorizationFilter`, and other chain security filters still process webhook requests. `StrictHttpFirewall` runs before/at the proxy chain. This is why `web.ignoring()` must not be used to exempt CSRF.
 
-### 7.3. Cấu hình trên là một fixture same-origin chưa bật CORS
+### 7.3. Configuration Above Is a Same-Origin Fixture Without CORS
 
-Nếu webhook là máy-máy, CORS browser policy thường không cần cho nó. Nếu frontend SPA khác Origin dùng các endpoint browser, phải cấu hình `CorsConfigurationSource` ở browser chain phù hợp; đừng mở wildcard CORS chỉ để webhook gửi được — HTTP server-to-server clients không chịu browser CORS enforcement.
+If the webhook is machine-to-machine, it does not need browser CORS policies. If a cross-origin SPA calls browser endpoints, configure an appropriate `CorsConfigurationSource` on the browser chain; never open wildcard CORS just so webhooks can arrive—server-to-server HTTP clients are not subject to browser CORS enforcement.
 
-## 8. Controller fixture cho browser endpoints
+## 8. Controller Fixture for Browser Endpoints
 
-Để chứng minh các browser endpoints khác vẫn cần CSRF, tạo một service chỉ ghi nhận mutation khi controller thực sự chạy:
+To prove other browser endpoints still require CSRF, create a service that records mutations only when the controller actually runs:
 
 ```java
 package example.web;
@@ -265,7 +265,7 @@ public interface ChangeRecorder {
 }
 ```
 
-Và controller:
+And the controller:
 
 ```java
 package example.web;
@@ -310,18 +310,18 @@ class BrowserController {
 }
 ```
 
-Để chạy snippets, application/test context phải cung cấp bean `ChangeRecorder` và controller phải được scan/import. Trong tests có thể dùng Mockito mock bean được inject vào controller và reset history đúng cách. Các positive cases kỳ vọng 204 **chỉ khi** fixture này tồn tại và parameter nghiệp vụ hợp lệ.
+To run the snippets, the application/test context must supply a `ChangeRecorder` bean and scan/import the controller. In tests you can inject a Mockito mock bean and reset interaction history properly. Positive cases expect 204 **only when** this fixture exists and business parameters are valid.
 
-### 8.1. Vì sao cần fixture luôn có positive path?
+### 8.1. Why Does the Fixture Always Need a Positive Path?
 
-Nếu `POST /account/profile` thiếu token trả 403, nhưng `with(csrf())` cũng 403 vì service/controller hoặc role lỗi, bạn chưa chứng minh được CSRF policy. Test phải có negative **và** positive counterpart cùng URL, user và payload để tách CSRF khỏi các failure khác.
+If `POST /account/profile` without a token returns 403, yet `with(csrf())` also returns 403 due to a service/controller or role error, you have not proven the CSRF policy. Tests need negative **and** positive counterparts on the same URL, user, and payload to isolate CSRF from other failures.
 
-### 8.2. Đừng để verification thiếu wiring tạo giả dương
+### 8.2. Do Not Let Unwired Verification Create False Positives
 
-Một `verifyNoInteractions(recorder)` trên mock không được inject vào controller vẫn pass dù request được xử lý bởi implementation khác. Cần test `with(csrf())` gọi `recorder.profileUpdated(...)` đúng một lần để xác minh bean wiring trước khi tin no-side-effect assertion ở negative case.
-## 9. Controller webhook: miễn CSRF nhưng vẫn xác minh người gửi
+Calling `verifyNoInteractions(recorder)` on a mock not injected into the controller still passes even if a real implementation handled the request. Run a `with(csrf())` test verifying `recorder.profileUpdated(...)` is called once to confirm bean wiring before trusting negative no-side-effect assertions.
+## 9. Webhook Controller: CSRF-Exempt Yet Still Verifies the Sender
 
-Một webhook không phải HTML form. Khi không dùng CSRF token, phải có cơ chế tin cậy phù hợp **trước** khi cập nhật database/hàng đợi. Thiết kế một controller nhận nguyên văn bytes của body cùng metadata chữ ký:
+A webhook is not an HTML form. Without CSRF tokens, there must be a proper trust mechanism **before** updating databases or queues. Design a controller accepting raw body bytes alongside signature metadata:
 
 ```java
 package example.web;
@@ -355,8 +355,8 @@ class PartnerWebhookController {
                 required = false) String signature,
             @RequestBody byte[] rawBody) {
 
-        // Phải từ chối thiếu/sai chữ ký, timestamp/replay
-        // TRƯỚC khi gọi nghiệp vụ hoặc lưu dữ liệu.
+        // Must reject missing/invalid signature, timestamp/replay
+        // BEFORE calling business logic or storing data.
         verifier.verify(eventId, timestamp, signature, rawBody);
 
         recorder.webhookDelivered(eventId);
@@ -365,7 +365,7 @@ class PartnerWebhookController {
 }
 ```
 
-Contract của verifier:
+Verifier contract:
 
 ```java
 package example.web;
@@ -379,31 +379,31 @@ public interface PartnerWebhookVerifier {
 }
 ```
 
-Ví dụ quy ước HTTP status trong fixture:
+Illustrative HTTP status conventions in the fixture:
 
-- Header/chữ ký thiếu hoặc sai: `401 Unauthorized` (do verifier chủ động trả, không phải CSRF).
-- Timestamp nằm ngoài giới hạn chấp nhận: `401`.
-- Event ID phát lại: `409 Conflict` nếu ứng dụng chọn contract này.
-- Payload hợp lệ, chữ ký đúng và event ID chưa xử lý: `202 Accepted`.
-- Content-Type sai, body không giải mã được hoặc header/request validation lỗi: có thể `400/415` theo MVC/controller/gateway.
+- Missing or invalid header/signature: `401 Unauthorized` (explicitly returned by the verifier, not CSRF).
+- Timestamp outside accepted window: `401`.
+- Replayed Event ID: `409 Conflict` if the app chooses this contract.
+- Valid payload, right signature, unseen event ID: `202 Accepted`.
+- Wrong `Content-Type`, unreadable body, or header/request validation error: potentially `400`/`415` per MVC/controller/gateway.
 
-Status trên là **contract minh họa**. Một webhook provider có thể yêu cầu trả `200` kể cả event trùng để tránh retry; khi đó test phải theo contract sản phẩm mà **vẫn bảo đảm không xử lý lại**.
+These statuses are an **illustrative contract**. Some webhook providers expect `200` even for duplicate events to stop retries; in that case tests follow the product contract while **still guaranteeing zero duplicate processing**.
 
-### 9.1. Vì sao `@RequestBody byte[]` thay vì deserialize JSON trước?
+### 9.1. Why `@RequestBody byte[]` Instead of Deserializing JSON First?
 
-Nhiều webhook provider ký **raw request bytes**. Nếu parse JSON rồi serialize lại, thứ tự thuộc tính/whitespace/encoding có thể khác khiến chữ ký không khớp. Verifier cần dùng đúng canonical signing input được provider định nghĩa (ví dụ timestamp + event ID + raw bytes), sau đó mới parse, validate schema và xử lý nghiệp vụ.
+Many webhook providers sign **raw request bytes**. Parsing JSON and re-serializing can alter key order, whitespace, or encoding so the signature no longer matches. The verifier should use the exact canonical signing input defined by the provider (e.g., timestamp + event ID + raw bytes), and only then parse, validate schema, and run business logic.
 
-### 9.2. Chữ ký phải bao gồm dữ liệu chống replay
+### 9.2. Signatures Must Cover Anti-Replay Data
 
-Một HMAC thuần chỉ ký body mà không timestamp/event ID có thể bị replay. Nên xác thực timestamp trong cửa sổ ngắn, bind event ID/timestamp với body trong nội dung được ký, và lưu idempotency key có tính atomic/TTL đủ dài theo retry policy của đối tác.
+A plain HMAC over the body alone without timestamp/event ID can be replayed. Validate the timestamp within a tight window, bind event ID/timestamp with the body in the signed payload, and store idempotency keys atomically with a TTL matching partner retry policies.
 
-### 9.3. Đừng lấy JWT mock principal để thay chữ ký webhook
+### 9.3. Never Substitute Mock JWT Principals for Webhook Signatures
 
-`with(user())` hay `with(jwt())` trong Spring Security Test tạo một authentication test identity. Nếu HTTP authorization của webhook là `permitAll()` và trust model thật là chữ ký HTTP, inject principal mock **không** kiểm HMAC/timestamp/replay. Test endpoint webhook phải gửi headers/payload theo protocol thực và kiểm verifier, không “giả lập đã tin cậy” chỉ vì CSRF được miễn.
+`with(user())` or `with(jwt())` in Spring Security Test creates a test authentication identity. When the webhook's HTTP authorization is `permitAll()` and the real trust model is an HTTP signature, injecting a mock principal **does not** test HMAC/timestamp/replay. Webhook endpoint tests must send protocol headers/payloads and exercise the verifier—never "mock trust" just because CSRF is exempted.
 
-## 10. Một verifier HMAC-SHA256 có kiểm timestamp và replay
+## 10. An HMAC-SHA256 Verifier Checking Timestamps and Replay
 
-Đây là ví dụ giáo dục dùng quy ước **do bài học tự định nghĩa**: chữ ký hex với prefix `v1=` của HMAC-SHA256 trên chuỗi bytes `eventId + "." + timestamp + "." + rawBody`. Provider thực có thể dùng canonicalization, versioning, key ID hoặc cách encode khác; **phải theo đúng tài liệu chính thức của provider**.
+This is an educational example using a **lesson-defined convention**: a hex signature prefixed with `v1=` of HMAC-SHA256 over the byte sequence `eventId + "." + timestamp + "." + rawBody`. Real providers may use different canonicalization, versioning, key IDs, or encodings; **always follow the provider's official documentation**.
 
 ```java
 package example.web;
@@ -525,7 +525,7 @@ public final class HmacPartnerWebhookVerifier
 }
 ```
 
-Replay guard là abstraction cho một hệ thống lưu event ID đã xử lý:
+The replay guard abstracts a store recording processed event IDs:
 
 ```java
 package example.web;
@@ -533,27 +533,27 @@ package example.web;
 import java.time.Instant;
 
 public interface ReplayGuard {
-    // Phải trả true một lần duy nhất cho mỗi eventId trong
-    // phạm vi đối tác/tenant tương ứng, và có TTL bền vững.
+    // Must return true once per eventId within the
+    // corresponding partner/tenant scope, with durable TTL.
     boolean claimOnce(String eventId, Instant expiresAt);
 }
 ```
 
-**Giới hạn quan trọng của đoạn minh họa:** Cần bổ sung key rotation, per-partner identity, secret ở secret manager, body size limit, timestamp/clock drift policy, atomic durable replay store và chiến lược retry/idempotency. Việc claim event ID và ghi side effect cần phối hợp transactional/outbox để không mất sự kiện nếu xử lý lỗi. Không dùng một `HashSet` global trong RAM làm replay guard production trên nhiều instances.
+**Important limitations of this illustrative code:** Production requires key rotation, per-partner identity, secrets stored in a secret manager, body size limits, timestamp/clock-drift policies, an atomic durable replay store, and retry/idempotency strategies. Claiming the event ID and recording side effects should coordinate transactionally/via outbox so events are not lost on failure. Never use an in-memory global `HashSet` as a multi-instance production replay guard.
 
-### 10.1. Vì sao không so chữ ký bằng `String.equals()`?
+### 10.1. Why Not Compare Signatures Using `String.equals()`?
 
-So sánh chữ ký với `MessageDigest.isEqual(expected, submitted)` giúp tránh việc branch so sánh string từng ký tự theo content. Nhưng constant-time compare **chỉ là một phần**: cách parse, message canonicalization, timing của lỗi và bảo vệ secret cũng cần xét. Không log chữ ký và raw body có nội dung nhạy cảm chỉ để debug.
+Comparing signatures with `MessageDigest.isEqual(expected, submitted)` avoids content-dependent early-exit string comparison branches. Constant-time comparison is **only part** of the defense: parsing, message canonicalization, error timing, and secret protection also matter. Never log signatures or sensitive raw bodies just for debugging.
 
-### 10.2. Nếu muốn không leak lý do thất bại cho attacker
+### 10.2. Avoiding Leaking Failure Reasons to Attackers
 
-Đoạn code dùng thông báo `Invalid webhook signature` cho cả thiếu/sai timestamp/chữ ký. Ở production có thể dùng generic 401/403 và log sự kiện điều tra bằng correlation ID **không chứa secret**; đừng trả chi tiết chữ ký mong đợi hoặc token nào thiếu cho client không tin cậy.
+The snippet returns `Invalid webhook signature` for missing/bad timestamps and signatures alike. Production systems can return a generic 401/403 and log investigation events under a correlation ID **containing zero secrets**; never expose expected signature details or which specific token is missing to untrusted clients.
 
-### 10.3. Replay guard không nên tạo lỗ hổng DoS
+### 10.3. Replay Guards Should Not Introduce DoS Vectors
 
-Event ID phải được giới hạn độ dài, namespace theo đối tác/tenant, TTL theo retry policy. Nếu lưu vô hạn mọi event hoặc claim trước khi kiểm chữ ký, attacker có thể làm cạn storage hoặc cố tình khóa event ID hợp lệ. Ví dụ trên xác minh chữ ký/timestamp trước khi gọi replay guard để giảm rủi ro ấy.
+Bound event ID length, namespace by partner/tenant, and align TTL with retry policies. Storing unbounded events or claiming before verifying signatures lets attackers exhaust storage or lock legitimate event IDs. The example above verifies signature/timestamp before calling the replay guard to mitigate that risk.
 
-## 11. Chuẩn bị Spring Security Test và MockMvc đúng đường xử lý
+## 11. Preparing Spring Security Test and MockMvc on the Real Execution Path
 
 Gradle Kotlin DSL:
 
@@ -583,7 +583,7 @@ class CsrfExceptionMatcherTest {
 }
 ```
 
-Các phiên bản Spring Boot thường tích hợp servlet filters từ application context khi dùng `@AutoConfigureMockMvc` (mặc định `addFilters=true`). Với builder tự tạo:
+Spring Boot versions typically integrate Servlet filters from the application context when using `@AutoConfigureMockMvc` (`addFilters=true` by default). With a manual builder:
 
 ```java
 @SpringBootTest
@@ -604,7 +604,7 @@ class ManualMockMvcSecurityTest {
 }
 ```
 
-Imports thường dùng:
+Common imports:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -617,25 +617,25 @@ import org.springframework.web.context.WebApplicationContext;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 ```
 
-### 11.1. Hai kiểu test làm “mọi URL đều được miễn CSRF” giả
+### 11.1. Two Setups That Falsely Make "Every URL CSRF-Exempt"
 
 ```java
-// Không dùng cho CSRF integration tests:
+// Do not use for CSRF integration tests:
 @AutoConfigureMockMvc(addFilters = false)
 ```
 
 ```java
-// Không tự có Spring Security filters:
+// Does not automatically include Spring Security filters:
 MockMvc mvc = MockMvcBuilders
     .standaloneSetup(controller)
     .build();
 ```
 
-Nếu filter chain không chạy, mọi POST có thể tới controller bất kể `csrf()`; từ đó bạn **không thể** kết luận matcher ngoại lệ đã đúng hay toàn bộ endpoints được bảo vệ.
+If the filter chain never runs, any POST reaches the controller regardless of `csrf()`; you **cannot** conclude the exemption matcher is right or that remaining endpoints are protected.
 
-### 11.2. Canary xác nhận CSRF filters vẫn tồn tại
+### 11.2. Canary Confirming CSRF Filters Still Exist
 
-Trước khi test ngoại lệ webhook, kiểm:
+Before testing the webhook exemption, verify:
 
 ```java
 mvc.perform(post("/account/profile")
@@ -650,17 +650,17 @@ mvc.perform(post("/account/profile")
     .andExpect(status().isNoContent());
 ```
 
-Chỉ khi cặp test này qua, bạn mới có cơ sở nói **ngoài ngoại lệ, browser POST vẫn được CsrfFilter bảo vệ**. Nếu thiếu-token test trả 204, có thể `csrf().disable()`, selected chain khác, matcher quá rộng hoặc builder thiếu filters.
+Only when this pair passes do you have grounds to say **outside the exemption, browser POSTs remain protected by `CsrfFilter`**. If the tokenless test returns 204, check `csrf().disable()`, wrong chain selection, an overly broad matcher, or a filterless builder.
 
-### 11.3. Một 403 không đủ chứng minh CSRF
+### 11.3. A Single 403 Does Not Prove CSRF
 
-POST 403 có thể do `CorsFilter`, `AuthorizationFilter`, `@PreAuthorize` hoặc service. Giữ principal/payload có quyền rồi đổi **mỗi CSRF token** để tạo missing/invalid/valid controls. Khi cần, verify không có business side effects ở negative test.
+A POST 403 can come from `CorsFilter`, `AuthorizationFilter`, `@PreAuthorize`, or services. Keep a privileged principal/payload and vary **only the CSRF token** to create missing/invalid/valid controls. When needed, verify zero business side effects on negative tests.
 
-## 12. Tạo chữ ký hợp lệ trong test mà không dùng secret production
+## 12. Generating Valid Signatures in Tests Without Production Secrets
 
-Các test dưới đây dùng cố định một **test-only key 32 bytes**, fixed clock và raw JSON body. Key này chỉ dùng cho test fixtures, không dùng ở production hoặc copy vào app config.
+Tests below use a fixed **test-only 32-byte key**, fixed clock, and raw JSON body. This key is strictly for test fixtures—never use it in production or copy it into app configs.
 
-Ví dụ helper riêng trong test:
+Example test-only helper:
 
 ```java
 static final String EVENT_ID = "event-42";
@@ -685,7 +685,7 @@ static String hmacHeader(
 }
 ```
 
-Đặt test `Clock.fixed(Instant.ofEpochSecond(1790000000L), ZoneOffset.UTC)` để timestamp hợp lệ trong toàn bộ runtime test, tránh thất bại do thời gian thực. Các test trường hợp “timestamp quá cũ” nên dùng `time - 10 phút` thay vì một literal khác gắn với ngày hiện tại.
+Use a test `Clock.fixed(Instant.ofEpochSecond(1790000000L), ZoneOffset.UTC)` so timestamps remain valid across all test runs without wall-clock flakiness. "Timestamp too old" tests should use `time - 10 minutes` rather than another literal tied to the current date.
 
 Imports:
 
@@ -699,9 +699,9 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 ```
 
-### 12.1. Kết nối test fixture vào Spring context
+### 12.1. Wiring Test Fixtures into the Spring Context
 
-Ví dụ `@TestConfiguration` gắn verifier thực và một replay guard **chỉ cho test**:
+Example `@TestConfiguration` wiring the real verifier and a **test-only** replay guard:
 
 ```java
 @TestConfiguration
@@ -736,7 +736,7 @@ class WebhookSecurityTestBeans {
 }
 ```
 
-Imports thêm:
+Additional imports:
 
 ```java
 import java.util.Set;
@@ -746,17 +746,17 @@ import org.springframework.context.annotation.Bean;
 import org.mockito.Mockito;
 ```
 
-Test class có thể dùng `@Import(WebhookSecurityTestBeans.class)`. Bean `ChangeRecorder` trong ví dụ là Mockito mock **chỉ dành cho test**; nếu application đã có bean cùng loại thì điều chỉnh cấu hình test để tránh trùng hoặc nhập nhằng. Reset Mockito interaction history giữa tests nếu dùng verify side effects. **In-memory replay guard ở đây chỉ là fixture**: nó không có TTL, không persistent, không đủ cho distributed production và phải được reset giữa tests để event ID không trùng ngẫu nhiên.
+Test classes can use `@Import(WebhookSecurityTestBeans.class)`. The `ChangeRecorder` bean here is a **test-only** Mockito mock; if the application already defines one, adjust test configuration to prevent duplicates or ambiguity. Reset Mockito interaction history between tests when verifying side effects. **The in-memory replay guard here is strictly a fixture**: it has no TTL, is non-persistent, is unsuitable for distributed production, and must be isolated/reset across tests so event IDs never collide accidentally.
 
-### 12.2. Reset state giữa tests để tránh 409 giả
+### 12.2. Reset State Between Tests to Avoid False 409s
 
-Nếu mỗi test gửi cùng `event-42` vào replay guard dùng chung Spring test context, test thành công thứ hai có thể gặp 409 vì event ID đã claim. Dùng event ID unique cho mỗi test, reset test store, hoặc tạo per-test context/isolated verifier.
+If every test submits the same `event-42` into a replay guard shared across a Spring test context, the second passing test will hit 409 because the event ID was already claimed. Use a unique event ID per test, reset the test store, or isolate verifiers per test.
 
-Một test fail do replay guard state từ test trước không phản ánh matcher CSRF sai. Fixture deterministic cần tách state và thứ tự test.
+A test failing from stale replay-guard state does not reflect a broken CSRF matcher. Deterministic fixtures require isolated state and order independence.
 
-## 13. Kiểm webhook khớp ngoại lệ nhưng thiếu chữ ký vẫn bị từ chối
+## 13. Verifying Webhooks Matching the Exemption Without Signatures Are Still Rejected
 
-Trường hợp **đúng** `POST /webhooks/partner`, không CSRF token, không chữ ký:
+Case for **exact** `POST /webhooks/partner`, no CSRF token, no signature:
 
 ```java
 @Test
@@ -769,9 +769,9 @@ void webhookWithoutCsrfAndWithoutSignatureIsUnauthorized()
 }
 ```
 
-Vì request được miễn CSRF, nó đi đến controller/verifier. Verifier từ chối vì thiếu X-Webhook-* headers, tạo 401 theo fixture. **Nếu security filter trả 403 CSRF**, matcher không khớp hoặc request vào chain khác. **Nếu trả 202**, webhook authentication bị bỏ qua hoặc fixture verifier không hoạt động.
+Because the request is CSRF-exempt, it reaches the controller/verifier. The verifier rejects the missing `X-Webhook-*` headers, producing 401 per fixture. **If the security filter returns CSRF 403**, the matcher missed or the request hit another chain. **If it returns 202**, webhook authentication was bypassed or the verifier fixture is inactive.
 
-### 13.1. Chữ ký sai cũng phải 401, không gây side effect
+### 13.1. Wrong Signatures Must Also Return 401 with Zero Side Effects
 
 ```java
 @Test
@@ -788,9 +788,9 @@ void wrongSignatureIsDeniedEvenThoughCsrfIsExempt()
 }
 ```
 
-Nếu `ChangeRecorder` là mock bean thật trong controller, thêm `verify(recorder, never()).webhookDelivered(anyString())` sau request. Khi token sai, controller có thể được gọi nhưng verifier phải chặn **trước** business mutation; điều đó khác CSRF denial chặn trước controller.
+If `ChangeRecorder` is a real mock bean in the controller, add `verify(recorder, never()).webhookDelivered(anyString())` afterward. With an invalid signature, the controller executes yet the verifier must block **before** business mutations; that differs from a CSRF denial blocking before the controller.
 
-### 13.2. Chữ ký đúng nhưng timestamp quá cũ vẫn bị từ chối
+### 13.2. Valid Signature with an Expired Timestamp Is Still Rejected
 
 ```java
 @Test
@@ -811,11 +811,11 @@ void staleWebhookTimestampIsRejected() throws Exception {
 }
 ```
 
-Test quan trọng: chữ ký có thể **đúng về mật mã** nhưng message đã quá hạn nên không được xử lý. CSRF exemption không tự cung cấp freshness/replay protection.
+Crucial test: the signature is **cryptographically valid**, yet the message expired and must not be processed. A CSRF exemption never provides freshness or replay protection by itself.
 
-## 14. Kiểm webhook hợp lệ không gửi CSRF vẫn được xử lý
+## 14. Verifying Valid Webhooks Without CSRF Still Execute
 
-Một positive test đúng trọng tâm:
+A focused positive test:
 
 ```java
 @Test
@@ -835,17 +835,17 @@ void signedWebhookWithoutCsrfIsAccepted()
 }
 ```
 
-Không có `.with(csrf())` hay CSRF header/parameter. Nếu verifier chấp nhận signature/timestamp và event ID chưa dùng, controller trả 202. Test này chứng minh **ngoại lệ có tác dụng** trong request path, nhưng **chưa** chứng minh ngoại lệ chỉ áp dụng đúng một URL — phải test phần còn lại trong các mục sau.
+No `.with(csrf())` and no CSRF header/parameter. When the verifier accepts signature/timestamp and an unseen event ID, the controller returns 202. This proves **the exemption works** on the request path, yet **does not** prove the exemption applies only to that single URL—test the remaining boundaries next.
 
-### 14.1. Tại sao không gắn `with(csrf())` vào positive webhook test?
+### 14.1. Why Not Attach `with(csrf())` to the Positive Webhook Test?
 
-Nếu bạn thêm `with(csrf())`, một cấu hình sai **không miễn webhook** vẫn có thể pass vì token hợp lệ. Mục tiêu kiểm *ngoại lệ* là chứng minh webhook hợp lệ có thể gửi **không có browser CSRF token**.
+If you add `with(csrf())`, a broken config that **fails to exempt the webhook** still passes because the token is valid. The goal of testing the *exemption* is proving a valid webhook works **without a browser CSRF token**.
 
-### 14.2. Không inject principal giả lập vào webhook signature test
+### 14.2. Do Not Inject a Mock Principal into Webhook Signature Tests
 
-Một webhook thực có thể không có session/JWT principal. Nếu test thêm `with(user("root").roles("ADMIN"))`, request có thể pass do HTTP authorization rule dành riêng cho admin dù signature flow bị hỏng. Giữ test ở trạng thái anonymous đúng threat model, kiểm headers signature và side effect.
+A real webhook has no session/JWT principal. If a test adds `with(user("root").roles("ADMIN"))`, the request might pass an admin-only HTTP authorization rule even if the signature flow broke. Keep tests anonymous per the threat model, verifying signature headers and side effects.
 
-### 14.3. Replay test: hợp lệ lần đầu, lần sau không xử lý lại
+### 14.3. Replay Test: Accepted Once, Never Processed Twice
 
 ```java
 @Test
@@ -874,18 +874,18 @@ void replayedWebhookEventIsNotProcessedTwice()
 }
 ```
 
-Đây là fixture có `ReplayGuard` trả false cho event ID đã thấy; provider thực có thể yêu cầu duplicate trả 200/202 idempotently, nhưng **không** được tạo mutation lần hai. Kiểm recorder/service count để xác minh no duplicate side effect.
+Here the fixture `ReplayGuard` returns false for seen event IDs; real providers may expect duplicates to return 200/202 idempotently, yet **must never** trigger a second mutation. Verify recorder/service call counts to confirm zero duplicate side effects.
 
-## 15. Test near-prefix: chỉ đúng URL webhook được miễn CSRF
+## 15. Near-Prefix Tests: Only the Exact Webhook URL Is CSRF-Exempt
 
-Một matcher quá rộng rất dễ vô tình miễn:
+An overly broad matcher easily exempts by accident:
 
 - `/webhooks/partner/debug`
 - `/webhooks/partner-extra`
 - `/webhooks/partner/`
 - `/webhooks/other`
 
-Với browser fixture, các URL đó không thuộc exception, nên **POST thiếu CSRF token** phải bị từ chối trước khi MVC trả 404/405, ngay cả khi controller chưa định nghĩa route:
+Under the browser fixture, these URLs fall outside the exemption, so **POSTs missing CSRF tokens** must be rejected before MVC returns 404/405, even if no controller defines those routes:
 
 ```java
 @ParameterizedTest
@@ -912,11 +912,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 ```
 
-### 15.1. Vì sao 403 trên URL chưa có controller vẫn có giá trị giới hạn?
+### 15.1. Why Does a 403 on an Unmapped URL Still Have Bounded Value?
 
-CsrfFilter có thể kiểm request trước DispatcherServlet/handler mapping, nên một URL không có controller vẫn 403 khi thiếu token. Để tránh hiểu nhầm “đã kiểm bảo vệ route nghiệp vụ”, hãy bổ sung một **controller thật** ở một endpoint cần CSRF, và positive test có `with(csrf())` trả 204. Near-prefix tests chủ yếu chứng minh matcher không mở rộng.
+`CsrfFilter` checks requests before `DispatcherServlet`/handler mapping, so an unmapped URL still returns 403 when missing a token. To avoid mistakenly believing you "tested a business route's protection", add a **real controller** on a CSRF-protected endpoint and a positive test with `with(csrf())` returning 204. Near-prefix tests primarily prove the matcher did not widen.
 
-### 15.2. Đối chứng token hợp lệ trên near-prefix chưa mapping
+### 15.2. Valid-Token Control on an Unmapped Near-Prefix
 
 ```java
 mvc.perform(post("/webhooks/partner-extra")
@@ -925,15 +925,15 @@ mvc.perform(post("/webhooks/partner-extra")
     .andExpect(status().isNotFound());
 ```
 
-Nếu controller thật không mapping đường dẫn đó, khi CSRF pass, MVC thường trả 404. Test này có giá trị chẩn đoán: thiếu token 403 không có nghĩa route tồn tại. Nếu app có catch-all SPA/error controller, status có thể khác, nên sửa expectation theo routing contract thực.
+If no real controller maps that path, MVC returns 404 once CSRF passes. This test has diagnostic value: a tokenless 403 does not mean the route exists. If the app has a catch-all SPA/error controller, status may differ, so match your actual routing contract.
 
-### 15.3. Path normalization và firewall là bài test riêng
+### 15.3. Path Normalization and Firewall Are Separate Tests
 
-Encoded slash, double slash, `..` segment, semicolon, `%2F` hoặc URL do gateway rewrite có thể bị HTTP parser/`StrictHttpFirewall` từ chối **trước** CsrfFilter. Không ép mọi đường dẫn bất thường trả 403 CSRF; kiểm rằng chúng không vượt qua firewall hoặc trở thành một URL được miễn CSRF sau normalize ngoài ý muốn.
+Encoded slashes, double slashes, `..` segments, semicolons, `%2F`, or gateway-rewritten URLs can be rejected by the HTTP parser/`StrictHttpFirewall` **before** `CsrfFilter`. Never force all anomalous paths to return CSRF 403; verify they cannot bypass the firewall or normalize unexpectedly into the exempted URL.
 
-## 16. Test giới hạn phương thức: POST miễn, PUT/PATCH/DELETE không miễn
+## 16. Testing Method Boundaries: POST Exempt, PUT/PATCH/DELETE Not Exempt
 
-Matcher đã khóa `"POST".equals(request.getMethod())`. Vì vậy unsafe methods khác với cùng path vẫn phải có CSRF nếu chain áp dụng:
+The matcher locked `"POST".equals(request.getMethod())`. Other unsafe methods on the same path must still require CSRF if the chain applies:
 
 ```java
 @Test
@@ -958,19 +958,19 @@ void deleteToWebhookUrlIsNotCsrfExempt() throws Exception {
 }
 ```
 
-Tuy nhiên `GET/HEAD/OPTIONS` trên webhook URL **mặc định không cần CSRF** vì *method safe*, không phải vì webhook exception. Đừng viết “GET webhook không token 403 CSRF” làm test khóa scope; GET có thể 302 login hoặc 404 theo authorization/MVC, và OPTIONS có thể bị CORS policy xử lý.
+However, `GET`/`HEAD`/`OPTIONS` on the webhook URL **require no CSRF by default** because they are *safe methods*, not because of the webhook exemption. Never write "tokenless GET webhook gets CSRF 403" as a scope-locking test; GET may return 302 login or 404 per authorization/MVC, and OPTIONS may be handled by CORS policy.
 
-### 16.1. Không dùng `csrf().useInvalidToken()` trên GET để kiểm ngoại lệ
+### 16.1. Never Use `csrf().useInvalidToken()` on GET to Test Exemptions
 
-Safe GET không yêu cầu submitted token theo default matcher, nên dù nộp token sai vẫn có thể đến handler. Kiểm method boundary bằng **unsafe methods khác POST**, không bằng GET hoặc OPTIONS.
+Safe GETs require no submitted token under the default matcher, so even with a bad token they reach the handler. Test method boundaries using **non-POST unsafe methods**, not GET or OPTIONS.
 
-### 16.2. HEAD/TRACE có quy tắc riêng
+### 16.2. HEAD/TRACE Have Separate Rules
 
-HEAD có thể được Spring MVC xử lý giống GET tương ứng và cần authorization nếu private; TRACE thường bị `StrictHttpFirewall` chặn trước CSRF. Không nới firewall chỉ để thử “TRACE không khớp ngoại lệ”.
+HEAD may be handled by Spring MVC like its matching GET and require authorization if private; TRACE is usually blocked by `StrictHttpFirewall` before CSRF. Never relax the firewall just to verify "TRACE does not match the exemption".
 
-## 17. Public `permitAll()` vẫn phải CSRF, dù webhook exempt
+## 17. Public `permitAll()` Still Requires CSRF Even When Webhooks Are Exempt
 
-Public browser POST ví dụ `/public/feedback` có `permitAll()` nhưng không nằm trong CSRF exception:
+Public browser POSTs such as `/public/feedback` have `permitAll()` yet sit outside the CSRF exemption:
 
 ```java
 @Test
@@ -991,18 +991,18 @@ void publicFeedbackWithValidCsrfIsAllowed()
 }
 ```
 
-Đây là một regression canary mạnh: nếu vô tình sửa `ignoringRequestMatchers("/**")` hoặc `csrf().disable()`, public POST không token có thể chạy và negative test sẽ fail.
+This is a strong regression canary: if someone accidentally changes to `ignoringRequestMatchers("/**")` or `csrf().disable()`, the tokenless public POST runs and the negative test fails.
 
-### 17.1. Không cần authenticated user để có CSRF token
+### 17.1. No Authenticated User Is Needed to Hold a CSRF Token
 
-Một browser public feedback form có thể được cấp token ngay khi anonymous GET trang form. `csrf()` trong MockMvc tạo token hợp lệ cho test mà không cần principal. Token chống request forgery **không** tự cấp identity.
+A browser public feedback form can receive a token when anonymously GETting the form page. `csrf()` in MockMvc generates a valid token for tests without needing a principal. Anti-forgery tokens **never** grant identity.
 
-### 17.2. Nếu không có CSRF token trên browser form thật
+### 17.2. If a Real Browser Form Lacks a CSRF Token
 
-Đừng vội ngoại lệ `/public/feedback`. Kiểm GET form có hidden input, token/cookie được server phát, JavaScript/client có submit parameter/header đúng, session/token lifecycle và Origin/cookie policy. Test helper pass không chứng minh UI thực đã nộp token.
-## 18. Private browser POST phải giữ nguyên CSRF
+Do not rush to exempt `/public/feedback`. Inspect whether the GET form has its hidden input, whether the server issues the token/cookie, whether JS/clients submit the right parameter/header, and the session/token lifecycle and Origin/cookie policy. A passing helper test does not prove the real UI submits the token.
+## 18. Private Browser POSTs Must Preserve CSRF
 
-Với `POST /account/profile` trong browser chain, kiểm *thiếu, sai, hợp lệ* theo cùng principal và payload:
+For `POST /account/profile` in the browser chain, test *missing, invalid, valid* with identical principal and payload:
 
 ```java
 @Test
@@ -1032,9 +1032,9 @@ void profileValidCsrfCanProceed() throws Exception {
 }
 ```
 
-Nếu thiếu-token test trả 204, hãy nghi ngờ matcher CSRF quá rộng, selected chain sai hoặc MockMvc không gắn filters. Nếu valid-token test cũng trả 403, cần kiểm role, controller/service, custom CSRF request handler hoặc MVC input binding.
+If the missing-token test returns 204, suspect an overly broad CSRF matcher, wrong chain selection, or MockMvc lacking filters. If the valid-token test also returns 403, check roles, controller/service, custom CSRF request handlers, or MVC input binding.
 
-### 18.1. Kiểm token qua header nếu frontend là SPA
+### 18.1. Test Header Tokens If the Frontend Is an SPA
 
 ```java
 mvc.perform(post("/account/profile")
@@ -1044,15 +1044,15 @@ mvc.perform(post("/account/profile")
     .andExpect(status().isNoContent());
 ```
 
-Negative `csrf().asHeader().useInvalidToken()` phải bị từ chối. Header token thường là `X-CSRF-TOKEN` hoặc `X-XSRF-TOKEN` tùy repository; không đồng nhất với `Authorization: Bearer`.
+Negative `csrf().asHeader().useInvalidToken()` must be rejected. Token headers are typically `X-CSRF-TOKEN` or `X-XSRF-TOKEN` depending on repository; never confuse with `Authorization: Bearer`.
 
-### 18.2. Side effects là bằng chứng mạnh
+### 18.2. Side Effects Are Strong Evidence
 
-Nếu `ChangeRecorder` được inject thật, sau missing-token 403 có thể dùng `verify(recorder, never()).profileUpdated(anyString())`; sau valid-token positive case verify `profileUpdated("Alice")` một lần. Reset mock history giữa tests. Một mock không được inject vào controller làm negative verification vô nghĩa.
+If `ChangeRecorder` is truly injected, after a missing-token 403 you can assert `verify(recorder, never()).profileUpdated(anyString())`; after a valid-token positive case verify `profileUpdated("Alice")` once. Reset mock history between tests. An uninjected mock makes negative verification meaningless.
 
-## 19. Admin vẫn đòi CSRF và ROLE_ADMIN
+## 19. Admin Endpoints Still Demand CSRF and `ROLE_ADMIN`
 
-Một ngoại lệ cho webhook không được ảnh hưởng `POST /admin/settings`:
+A webhook exemption must never affect `POST /admin/settings`:
 
 ```java
 @Test
@@ -1083,11 +1083,11 @@ void adminWithValidCsrfCanCallAdmin() throws Exception {
 }
 ```
 
-**Lưu ý:** USER + missing CSRF trả 403 không chứng minh rule ROLE_ADMIN còn nguyên; CSRF có thể từ chối trước authorization. Để kiểm role, phải cấp CSRF hợp lệ. Để kiểm CSRF, dùng principal đủ quyền. Quyền theo tài nguyên/tenant (IDOR/BOLA) vẫn cần test riêng với CSRF hợp lệ.
+**Note:** USER + missing CSRF returning 403 does not prove `ROLE_ADMIN` remains intact; CSRF can reject before authorization. To test roles, supply valid CSRF. To test CSRF, use a sufficiently privileged principal. Resource/tenant permissions (IDOR/BOLA) still need dedicated tests with valid CSRF.
 
-## 20. Login/logout vẫn nằm ngoài CSRF exception
+## 20. Login/Logout Remain Outside the CSRF Exemption
 
-Webhook matcher chỉ khớp `POST /webhooks/partner`; browser form-login và logout không được miễn:
+The webhook matcher matches only `POST /webhooks/partner`; browser form-login and logout are not exempted:
 
 ```java
 @Test
@@ -1108,23 +1108,23 @@ void logoutPostWithoutCsrfIsStillForbidden()
 }
 ```
 
-Để kiểm password thật, phải gửi login POST **có token hợp lệ**, dùng test user store/PasswordEncoder và kiểm redirect/session. 403 do thiếu CSRF trên login **không chứng minh password sai**. Logout thật cần kiểm session không bị hủy khi POST thiếu token, và session mất quyền khi POST có token hợp lệ.
+To test real passwords, submit a login POST **with a valid token**, using a test user store/`PasswordEncoder` and checking redirects/sessions. A missing-CSRF 403 on login **does not prove the password is wrong**. Real logout tests must verify the session is preserved on tokenless POSTs and revoked on valid-token POSTs.
 
-### 20.1. Không sửa bằng cách miễn login hoặc logout
+### 20.1. Never Fix by Exempting Login or Logout
 
-Sau login/logout, expected CSRF token có thể bị xóa/rotate, nhất là khi dùng `CsrfAuthenticationStrategy` hoặc `CsrfLogoutHandler`. Frontend có thể cần token mới. Không thêm `/login/**`, `/logout/**` vào ngoại lệ chỉ để tránh lỗi token stale.
+After login/logout, expected CSRF tokens may be cleared/rotated, especially with `CsrfAuthenticationStrategy` or `CsrfLogoutHandler`. Frontends may need a fresh token. Never add `/login/**` or `/logout/**` to exemptions just to work around stale-token errors.
 
-### 20.2. Safe GET cũng không có nghĩa public
+### 20.2. Safe GET Does Not Mean Public
 
-`GET /account` không đòi submitted CSRF token theo default matcher, nhưng anonymous vẫn phải login. `GET/HEAD/OPTIONS/TRACE` được CSRF matcher coi safe; TRACE vẫn có thể bị `StrictHttpFirewall` hoặc Servlet container chặn. CSRF exemption không phải authorization exemption.
+`GET /account` requires no submitted CSRF token under the default matcher, yet anonymous callers must log in. `GET`/`HEAD`/`OPTIONS`/`TRACE` are treated as safe by the CSRF matcher; TRACE can still be blocked by `StrictHttpFirewall` or Servlet containers. A CSRF exemption is not an authorization exemption.
 
-## 21. Multiple chains: ngoại lệ chỉ có tác dụng trong chain được chọn
+## 21. Multiple Chains: An Exemption Only Applies Inside the Selected Chain
 
-Spring Security `FilterChainProxy` chọn **security chain khớp đầu tiên**. `http.securityMatcher(...)` chọn phạm vi chain; `authorizeHttpRequests().requestMatchers(...)` chỉ chọn authorization rule **trong chain đó**. Nếu webhook đi vào API chain ưu tiên cao thay vì browser chain, CSRF matcher browser sẽ không bao giờ được xét.
+Spring Security `FilterChainProxy` selects the **first matching security chain**. `http.securityMatcher(...)` selects chain scope; `authorizeHttpRequests().requestMatchers(...)` only selects authorization rules **within that chain**. If the webhook enters a higher-priority API chain instead of the browser chain, the browser chain's CSRF matcher is never evaluated.
 
-### 21.1. Phương án hai chains tách Bearer API và browser
+### 21.1. Two-Chain Alternative Separating Bearer API and Browser
 
-Đây là **phương án cấu hình thay thế** ví dụ một chain ở mục 7; không thêm chồng hai phương án mà không kiểm bean order.
+This is an **alternative configuration approach** to Section 7's single chain; never stack both configs without checking bean ordering.
 
 ```java
 @Configuration
@@ -1142,7 +1142,7 @@ class MultiChainSecurity {
             throws Exception {
         return http
             .securityMatcher("/api/**")
-            // Chỉ khi API không sử dụng auto-sent browser credentials.
+            // Only when the API uses no auto-sent browser credentials.
             .csrf(AbstractHttpConfigurer::disable)
             .sessionManagement(s -> s.sessionCreationPolicy(
                 SessionCreationPolicy.STATELESS))
@@ -1173,12 +1173,12 @@ class MultiChainSecurity {
 }
 ```
 
-Ví dụ cần JWT resource-server dependencies, `JwtDecoder` và API controller. Nó minh họa chain matching, không đầy đủ mọi rule/header/public endpoint của browser fixture; nên dùng chính browser policy mục 7 cho các tests feedback/public form.
+Requires JWT resource-server dependencies, `JwtDecoder`, and API controllers. It illustrates chain matching without all browser-fixture rules/headers/public endpoints; use Section 7's browser policy for feedback/public-form tests.
 
-### 21.2. Kiểm ba ranh giới khác nhau
+### 21.2. Testing Three Distinct Boundaries
 
 ```java
-// Bearer-only API: không cần CSRF nếu threat model cho phép.
+// Bearer-only API: needs no CSRF when threat model permits.
 mvc.perform(post("/api/orders")
         .with(jwt().authorities(
             new SimpleGrantedAuthority(
@@ -1187,51 +1187,51 @@ mvc.perform(post("/api/orders")
         .content("{\"sku\":\"book\"}"))
     .andExpect(status().isCreated());
 
-// Browser private: vẫn cần CSRF.
+// Private browser: still requires CSRF.
 mvc.perform(post("/account/profile")
         .with(user("alice").roles("USER"))
         .param("displayName", "Alice"))
     .andExpect(status().isForbidden());
 
-// Webhook: CSRF exempt, nhưng cần HMAC hợp lệ.
+// Webhook: CSRF-exempt, yet needs valid HMAC.
 mvc.perform(post("/webhooks/partner")
         .contentType(MediaType.APPLICATION_JSON)
         .content(BODY))
     .andExpect(status().isUnauthorized());
 ```
 
-API positive test cần handler trả 201; `with(jwt())` chỉ mock authentication, không kiểm chữ ký JWT/expiry. Nếu API POST thiếu Bearer bị redirect tới login thay vì nhận 401, hoặc browser POST thiếu CSRF lại được 204, kiểm `@Order` và `securityMatcher`.
+The API positive test needs a handler returning 201; `with(jwt())` mocks authentication without checking JWT signatures/expiry. If a Bearer-less API POST redirects to login instead of returning 401, or a tokenless browser POST returns 204, check `@Order` and `securityMatcher`.
 
-### 21.3. Chain quá rộng có thể che chain phía sau
+### 21.3. An Overly Broad Chain Can Shadow Later Chains
 
-Một chain `@Order(1)` có `securityMatcher("/**")` có thể làm fallback khác không bao giờ được dùng. Đừng tin một test `permitAll()`/401 đơn lẻ; chạy tập URLs đại diện cho từng chain và kiểm selected filters trong debug logs.
+An `@Order(1)` chain with `securityMatcher("/**")` prevents fallback chains from ever running. Never trust a single `permitAll()`/401 test; test representative URLs for every chain and inspect selected filters in debug logs.
 
-## 22. CSRF exception không phải `web.ignoring()`
+## 22. CSRF Exemption Is Not `web.ignoring()`
 
-| Trường hợp | Spring Security filters chạy? | CSRF filter đòi token? | Các lớp khác |
+| Case | Spring Security Filters Run? | CSRF Filter Demands Token? | Other Layers |
 |---|---|---|---|
-| Chain có `csrf().ignoringRequestMatchers(WEBHOOK_POST)` | Có theo chain | Không trên request khớp | HTTP auth, headers, firewall tiếp tục áp dụng |
-| Chain có `permitAll()`, không ngoại lệ | Có | Có nếu unsafe | Public POST vẫn có thể 403 CSRF |
-| `web.ignoring()` hoặc không matching chain | Không chạy security filters của chain | Không có CsrfFilter của chain | Mất HTTP authorization/header writers của chain |
+| Chain with `csrf().ignoringRequestMatchers(WEBHOOK_POST)` | Yes per chain | Not on matching requests | HTTP auth, headers, firewall still apply |
+| Chain with `permitAll()`, no exemption | Yes | Yes if unsafe | Public POST can still get CSRF 403 |
+| `web.ignoring()` or no matching chain | Chain security filters do not run | No chain `CsrfFilter` | Loses chain HTTP authz/header writers |
 
-Đừng dùng `web.ignoring()` để chữa webhook 403. Nó có thể bỏ nhiều lớp bảo vệ hơn dự kiến. **Caveat:** Gateway/Servlet container vẫn có thể sinh vài headers hoặc lỗi riêng dù Spring Security chain không chạy; kiểm đúng response owner.
+Never use `web.ignoring()` to fix a webhook 403. It can strip more defense layers than intended. **Caveat:** Gateways/Servlet containers may still emit some headers or errors on their own even if the Spring Security chain does not run; verify actual response ownership.
 
-### 22.1. Không matching chain cũng là một bug
+### 22.1. Having No Matching Chain Is Also a Bug
 
-Nếu chỉ có API chain `securityMatcher("/api/**")` mà thiếu browser fallback, `/account/profile` có thể hoàn toàn không nhận HTTP security filters. Một cặp missing/valid CSRF canary ở browser path sẽ phát hiện lỗ hổng này khi handler được xử lý mà không cần token.
+If you only define an API chain `securityMatcher("/api/**")` without a browser fallback, `/account/profile` can run with zero HTTP security filters. A missing/valid CSRF canary pair on browser paths catches this gap when the handler executes without a token.
 
-## 23. Context path, servletPath và rewrite qua gateway
+## 23. Context Path, `servletPath`, and Gateway Rewrites
 
-Với `RequestMatcher` ở mục 6, `request.getServletPath()` được so chính xác với `/webhooks/partner`. Nhưng public URL có thể là `/service/webhooks/partner` khi application `contextPath="/service"`, hoặc gateway rewrite `/incoming/partner` thành `/webhooks/partner`.
+With Section 6's `RequestMatcher`, `request.getServletPath()` is compared exactly to `/webhooks/partner`. Yet the public URL might be `/service/webhooks/partner` when `contextPath="/service"`, or a gateway might rewrite `/incoming/partner` to `/webhooks/partner`.
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 |---|---|
 | Public URL | `https://app.example.com/service/webhooks/partner` |
-| Servlet contextPath | `/service` |
+| Servlet `contextPath` | `/service` |
 | Servlet path | `/webhooks/partner` |
 | Request URI | `/service/webhooks/partner` |
 
-Không so raw `requestURI` với `servletPath` nếu chưa hiểu context path và servlet mapping của hệ thống.
+Never compare raw `requestURI` against `servletPath` without understanding your system's context path and servlet mapping.
 
 ```java
 @Test
@@ -1253,15 +1253,15 @@ void exactServletPathCanMatchWithContextPath()
 }
 ```
 
-Ví dụ này yêu cầu MockMvc/app fixture có servlet mapping/URL phù hợp; không copy vào app root-context không hỗ trợ `/service` rồi coi test fail là matcher sai. Với rewrite/forward/case sensitivity, bổ sung HTTP integration test qua public ingress, không chỉ MockMvc.
+This example requires MockMvc/app fixtures with matching servlet mappings/URLs; do not paste into a root-context app lacking `/service` and blame the matcher when it fails. For rewrites/forwards/case sensitivity, add HTTP integration tests through public ingress, not just MockMvc.
 
-### 23.1. Encoded paths và `StrictHttpFirewall`
+### 23.1. Encoded Paths and `StrictHttpFirewall`
 
-Các biến thể `%2F`, `..`, double slash và semicolon có thể bị firewall/HTTP parser từ chối **trước** CSRF matcher. Khi kiểm chúng, assert không có side effect/không được 2xx; status có thể là 400/403 hoặc exception tùy exception handling. Không vô hiệu hóa firewall để cho URL “đẹp” trong test.
+Variants with `%2F`, `..`, double slashes, and semicolons can be rejected by the firewall/HTTP parser **before** the CSRF matcher. When testing them, assert zero side effects/non-2xx outcomes; status may be 400/403 or an exception depending on exception handling. Never disable the firewall just to make test URLs "pretty".
 
-## 24. Security headers và HTTPS vẫn cần trên webhook exempt
+## 24. Security Headers and HTTPS Are Still Needed on Exempt Webhooks
 
-Vì webhook vẫn nằm trong security chain, configured headers vẫn thường được viết vào response do controller tạo, kể cả 401 từ verifier:
+Because the webhook stays inside the security chain, configured headers are normally written to controller responses, including 401s from the verifier:
 
 ```java
 @Test
@@ -1278,9 +1278,9 @@ void webhookErrorKeepsConfiguredSecurityHeaders()
 }
 ```
 
-Fixture mục 7 có cấu hình CSP. Header hiện diện trên JSON 401 không tự chứng minh browser HTML được CSP bảo vệ, nhưng là regression check cho chain/header-writing path.
+Section 7's fixture configures CSP. Having headers on a JSON 401 does not prove browser HTML is CSP-protected, yet serves as a regression check on the chain/header-writing path.
 
-### 24.1. HSTS cần request HTTPS theo góc nhìn ứng dụng
+### 24.1. HSTS Requires an HTTPS Request from the App's Perspective
 
 ```java
 mvc.perform(get("/account")
@@ -1290,15 +1290,15 @@ mvc.perform(get("/account")
         "Strict-Transport-Security"));
 ```
 
-`secure(true)` mô phỏng secure request flag, không kiểm TLS thật, reverse proxy forwarded scheme hay browser HSTS cache. Cần kiểm public HTTPS ingress và trusted proxy headers. Firewall/gateway có thể tạo response trước HeaderWriterFilter và có header set khác.
+`secure(true)` simulates the secure request flag without testing real TLS, reverse proxy forwarded schemes, or browser HSTS caches. Verify public HTTPS ingress and trusted proxy headers. Firewalls/gateways may generate responses before `HeaderWriterFilter` with a different header set.
 
-### 24.2. Cookie/session không được xem là webhook authentication
+### 24.2. Cookies/Sessions Must Never Count as Webhook Authentication
 
-Nếu webhook không sử dụng session, một browser cookie không nên thay chữ ký. Tránh authentication fallback chấp nhận `JSESSIONID` cho webhook trong khi CSRF đã exempt, vì có thể tạo đường tấn công với auto-sent cookie. Test webhook có session cookie nhưng **không chữ ký** vẫn bị verifier từ chối.
+If a webhook does not use sessions, a browser cookie must never substitute for a signature. Avoid authentication fallbacks accepting `JSESSIONID` on CSRF-exempt webhooks, as that opens an attack path with auto-sent cookies. Verify a webhook carrying a session cookie **without a signature** is still rejected by the verifier.
 
-## 25. CORS của SPA và webhook là hai chuyện khác nhau
+## 25. SPA CORS and Webhooks Are Two Separate Matters
 
-Webhook server-to-server không chịu browser CORS enforcement. Bật `Access-Control-Allow-Origin: *` không giúp đối tác gửi webhook; nó có thể mở rộng bề mặt browser access không cần thiết. Nhưng SPA cross-origin dùng cookie + CSRF header cần CORS source hẹp và được xử lý preflight:
+Server-to-server webhooks are not subject to browser CORS enforcement. Setting `Access-Control-Allow-Origin: *` does not help partners send webhooks; it can needlessly widen browser access surface. Conversely, a cross-origin SPA using cookies + CSRF headers needs a narrow CORS source and preflight handling:
 
 ```http
 OPTIONS /account/profile HTTP/1.1
@@ -1307,9 +1307,9 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ```
 
-Preflight khai **tên header**, không nộp CSRF token value; actual POST vẫn phải có token hợp lệ theo browser CSRF policy.
+Preflight declares **header names**, without submitting a CSRF token value; the actual POST still needs a valid token per browser CSRF policy.
 
-### 25.1. CORS allowlist mẫu
+### 25.1. Sample CORS Allowlist
 
 ```java
 @Bean
@@ -1330,9 +1330,9 @@ CorsConfigurationSource browserCors() {
 }
 ```
 
-Đặt `.cors(c -> c.configurationSource(browserCors()))` trong browser chain và cung cấp imports `java.util.List` cùng các type của `org.springframework.web.cors`. Không dùng `Access-Control-Allow-Origin: *` với credentialed CORS; cookie SameSite/Secure và frontend `credentials: "include"` vẫn phải được thiết kế.
+Add `.cors(c -> c.configurationSource(browserCors()))` to the browser chain with imports for `java.util.List` and `org.springframework.web.cors` types. Never use `Access-Control-Allow-Origin: *` with credentialed CORS; cookie `SameSite`/`Secure` and frontend `credentials: "include"` must still align.
 
-### 25.2. Test preflight và actual POST độc lập
+### 25.2. Test Preflight and Actual POST Independently
 
 ```java
 @Test
@@ -1357,17 +1357,17 @@ void actualPostFromAllowedOriginStillNeedsCsrf()
 }
 ```
 
-Chỉ chạy preflight success test khi CORS source đã được load và cho phép headers tương ứng. CORS không tự xác thực chữ ký webhook và không phải lớp chống gửi CSRF request thay token.
-## 26. Bộ regression tests: bao phủ đúng ngoại lệ và vùng không được miễn
+Only run the preflight success test once the CORS source is loaded and permits those headers. CORS neither authenticates webhook signatures nor replaces anti-CSRF tokens.
+## 26. Regression Suite: Covering Exact Exemptions and Protected Areas
 
-Một bộ test mạnh phải có ít nhất bốn nhóm:
+A strong suite must include at least four groups:
 
-1. **Exempt-positive:** đúng POST webhook ký hợp lệ, không CSRF token → 202.
-2. **Exempt-negative-auth:** đúng POST webhook thiếu/sai HMAC hoặc replay → 401/409, không side effect.
-3. **Not-exempt-negative:** POST near-prefix và PUT/PATCH/DELETE cùng path thiếu CSRF → 403 theo browser chain.
-4. **Still-protected:** POST browser private/public/admin/login/logout thiếu CSRF → 403; positive cases hợp lệ vẫn xử lý.
+1. **Exempt-positive:** exact webhook POST with valid signature and no CSRF token → 202.
+2. **Exempt-negative-auth:** exact webhook POST missing/bad HMAC or replayed → 401/409, zero side effects.
+3. **Not-exempt-negative:** near-prefix POSTs and PUT/PATCH/DELETE on the same path missing CSRF → 403 in browser chain.
+4. **Still-protected:** private/public/admin/login/logout browser POSTs missing CSRF → 403; valid positive cases still succeed.
 
-Dưới đây là khung kiểm thử hợp đồng sử dụng fixtures đã tạo ở các mục trước. Bean `PartnerWebhookVerifier`, `ReplayGuard`, `ChangeRecorder` phải được cung cấp bởi app/test config; test key và fixed clock chỉ dùng test.
+Below is a contract test skeleton using the fixtures from earlier sections. `PartnerWebhookVerifier`, `ReplayGuard`, and `ChangeRecorder` beans must be provided by app/test config; the test key and fixed clock are test-only.
 
 ```java
 @SpringBootTest
@@ -1472,22 +1472,22 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-### 26.1. Điều kiện chạy thực tế
+### 26.1. Conditions to Run Properly
 
-- Fixture browser chain mục 7 phải được load và chính xác URL/method trong test.
-- `ChangeRecorder` có bean; positive controller calls phải trả 204 theo ví dụ.
-- Webhook verifier/test clock/replay guard được import, và endpoint webhook thực sự được mapping.
-- Để test webhook signature đúng bằng HMAC, dùng helper `hmacHeader` mục 12 và unique event ID mỗi test; lớp trên chỉ minh họa khung regression tối thiểu.
-- MockMvc phải có security filters; `@AutoConfigureMockMvc(addFilters=false)` không phù hợp.
-- Không chạy hai bộ security config ví dụ cùng lúc nếu chúng tạo nhiều overlapping chains không chủ đích.
+- Section 7's browser chain fixture must load with exact URLs/methods matching the tests.
+- `ChangeRecorder` bean exists; positive controller calls return 204 per example.
+- Webhook verifier/test clock/replay guard are imported and the webhook endpoint is actually mapped.
+- To test valid HMAC webhook signatures, use Section 12's `hmacHeader` helper and a unique event ID per test; the class above shows only the minimal regression skeleton.
+- MockMvc must include security filters; `@AutoConfigureMockMvc(addFilters=false)` is unsuitable.
+- Do not load both example security configs simultaneously if they create unintended overlapping chains.
 
-### 26.2. Lý do có positive test ngoài ngoại lệ
+### 26.2. Why Include Positive Tests Outside the Exemption?
 
-Nếu tất cả endpoints trả 403 do thiếu controller hoặc một custom filter luôn deny, negative tests có thể pass sai. Positive browser POST với CSRF hợp lệ phải tới controller/204; positive webhook có chữ ký đúng nhưng không CSRF phải tới verifier/202. Các cặp đối chứng giúp khẳng định **đúng phạm vi** thay vì một app luôn từ chối.
+If all endpoints return 403 due to missing controllers or an always-denying custom filter, negative tests pass falsely. A positive browser POST with valid CSRF must reach the controller/204; a positive signed webhook without CSRF must reach the verifier/202. Controlled pairs confirm **exact scope** rather than an always-denying app.
 
-## 27. Bảng matcher regression theo method và near-prefix
+## 27. Matcher Regression Table by Method and Near-Prefix
 
-Dùng một parameterized test để thử nhiều biến thể mà không lặp code:
+Use a parameterized test to cover many variants without repeating code:
 
 ```java
 static Stream<Arguments> notExemptRequests() {
@@ -1535,69 +1535,69 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.HttpMethod;
 ```
 
-Tất cả các case ở đây là **unsafe methods**; nếu bạn đưa GET/HEAD/OPTIONS vào bảng mà kỳ vọng 403 CSRF thì sai về default matcher. Test trên chủ đích kiểm CsrfFilter từ chối *trước MVC*, nên có thể trả 403 ngay cả khi URL không mapping; thêm positive tests với URL thật để chứng minh routes nghiệp vụ tồn tại.
+All cases here are **unsafe methods**; placing GET/HEAD/OPTIONS in this table expecting CSRF 403 would misrepresent the default matcher. This test targets `CsrfFilter` rejecting *before MVC*, so unmapped URLs still return 403; add positive tests on real URLs to prove business routes exist.
 
-### 27.1. Nếu matcher dùng regex hay MVC patterns
+### 27.1. When Matchers Use Regex or MVC Patterns
 
-Thử cả path có ký tự escape, case difference, matrix params, trailing slash và servlet mapping khác. Nhưng những request có encoded path bất thường có thể bị firewall từ chối trước CsrfFilter; test nên assert **không có 2xx/side effect** thay vì ép cố định 403 từ CSRF.
+Test escaped characters, case differences, matrix params, trailing slashes, and alternate servlet mappings. However, requests with anomalous encoded paths may be rejected by the firewall before `CsrfFilter`; tests should assert **no 2xx/side effects** rather than hardcoding CSRF 403.
 
-### 27.2. Tương đương của “deny by default” trong test
+### 27.2. Test Equivalent of "Deny by Default"
 
-Matcher ngoại lệ chỉ khớp **một phương thức + một đường dẫn**. Mỗi endpoint mới được thêm vào browser chain sẽ mặc định vẫn cần CSRF nếu dùng unsafe method. Việc thêm một `/webhooks/partner/admin` mới mà không cập nhật matcher không tự nới bảo vệ cho route ấy.
+The exemption matcher matches **one method + one path**. Any new endpoint added to the browser chain requires CSRF by default if it uses an unsafe method. Adding a new `/webhooks/partner/admin` without updating the matcher will not weaken protection on that new route.
 
-## 28. Mutation testing: cấu hình sai nào bị bộ test bắt được?
+## 28. Mutation Testing: Which Faulty Configs Does the Suite Catch?
 
-Một phương pháp hiệu quả là thay đổi cố ý trong **nhánh test cô lập**, chạy regression matrix và khôi phục ngay sau đó:
+An effective technique is intentionally altering config in an **isolated test branch**, running the regression matrix, and reverting immediately afterward:
 
-| Mutation cấu hình | Test nào phải thất bại? | Nguy cơ nó phát hiện |
+| Config Mutation | Which Tests Must Fail? | Risk Detected |
 |---|---|---|
-| `csrf(AbstractHttpConfigurer::disable)` trên browser chain | Missing-token tests `/account/profile`, `/public/feedback` | Toàn bộ browser CSRF mất |
-| `ignoringRequestMatchers("/**")` | Private/public/admin missing-token tests | Ngoại lệ rộng toàn app |
-| `ignoringRequestMatchers("/webhooks/**")` | Near-prefix `/webhooks/partner/debug`, `/webhooks/other` | Ngoại lệ rộng theo prefix |
-| Exemption matcher bỏ kiểm method | PUT/PATCH/DELETE same-path tests | Method khác bị miễn |
-| Loại `csrf.ignoringRequestMatchers(WEBHOOK_POST)` | Signed webhook without-CSRF positive test | Webhook không được miễn như thiết kế |
-| `web.ignoring()` cho webhook | Security-header checks, signature/controller flow có thể thay đổi | Bỏ toàn bộ security chain |
-| Cho `/admin/**` `permitAll()` | USER + valid-CSRF test | Mất role authorization |
-| Bỏ hoặc stub luôn cho phép verifier | Unsigned/invalid-HMAC tests và side effects | Webhook nhận payload không tin cậy |
-| Bỏ replay guard | Duplicate-event test | Xử lý event nhiều lần |
-| Cấu hình chain ưu tiên cao bắt `/**` | Đại diện các URLs trên từng chain | Shadowed chain hoặc thiếu CSRF |
+| `csrf(AbstractHttpConfigurer::disable)` on browser chain | Missing-token tests `/account/profile`, `/public/feedback` | All browser CSRF lost |
+| `ignoringRequestMatchers("/**")` | Private/public/admin missing-token tests | App-wide exemption |
+| `ignoringRequestMatchers("/webhooks/**")` | Near-prefix `/webhooks/partner/debug`, `/webhooks/other` | Broad prefix exemption |
+| Exemption matcher drops method check | Same-path PUT/PATCH/DELETE tests | Other methods exempted |
+| Remove `csrf.ignoringRequestMatchers(WEBHOOK_POST)` | Signed webhook without-CSRF positive test | Webhook not exempted as designed |
+| `web.ignoring()` for webhook | Security-header checks, signature/controller flow changes | Entire security chain bypassed |
+| Change `/admin/**` to `permitAll()` | USER + valid-CSRF test | Role authorization lost |
+| Remove or always-accept stub verifier | Unsigned/invalid-HMAC tests and side effects | Webhook accepts untrusted payloads |
+| Remove replay guard | Duplicate-event test | Events processed multiple times |
+| High-priority chain matching `/**` | Representative URLs per chain | Shadowed chain or missing CSRF |
 
-**Quan trọng:** Nếu test thiếu token vẫn trả 403 ngay cả khi tắt CSRF, có thể một lớp khác đang từ chối (role, CORS hoặc controller). Sửa test fixture/positive counterpart trước khi coi test bắt được regression.
+**Important:** If a missing-token test still returns 403 even when CSRF is disabled, another layer is rejecting (role, CORS, or controller). Fix the test fixture/positive counterpart before claiming the test catches regressions.
 
-## 29. Chẩn đoán theo triệu chứng khi kiểm matcher miễn trừ
+## 29. Symptom-Based Troubleshooting When Testing Exemption Matchers
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách tách nguyên nhân |
+| Symptom | Common Cause | How to Isolate |
 |---|---|---|
-| Webhook không CSRF trả 403 | Exemption matcher không khớp, chọn sai chain, authorization, CORS | Kiểm servletPath/method/selected chain và signature-bearing positive |
-| Webhook không chữ ký trả 202 | Verifier bỏ qua, mock stub luôn accept, controller xử lý trước verify | Kiểm HMAC implementation, signature negative, recorder count |
-| Webhook chữ ký đúng trả 401 | Header/timestamp/clock mismatch, body canonicalization, key sai | Dùng fixed clock, raw body, test signer và verifier riêng |
-| Webhook duplicate trả 202 lần hai | Replay guard không atomic/không lưu state/cho phép retry không idempotent | Kiểm event ID state và side effects |
-| Webhook signed no-CSRF chỉ pass khi gắn `with(csrf())` | Chưa có ngoại lệ hoặc request vào wrong chain | Bỏ helper và kiểm matcher exact |
-| Browser private POST không CSRF trả 204 | CSRF disabled, exception quá rộng, filter không chạy | Canary missing/valid, FilterChainProxy |
-| Near-prefix POST không CSRF trả 202 | Matcher `startsWith` hoặc wildcard quá rộng | Exact method/path test |
-| Near-prefix POST trả 403 dù không có route | CSRF filter chặn trước MVC | Gắn valid CSRF để xác định route 404 |
-| PUT cùng webhook path không CSRF trả 405 | Exemption có thể quá rộng khiến tới MVC | Kiểm `requireCsrfProtectionMatcher` và method-specific exception |
-| Admin USER + valid CSRF trả 204 | Rule `ROLE_ADMIN` bị mất hoặc sai chain | HTTP authorization/method security test |
-| Login POST không CSRF trả redirect thay 403 | Chain khác, matcher exemption quá rộng, policy/custom filter | Login CSRF canary + selected chain |
-| OPTIONS CORS 401/302 | CorsFilter chưa xử lý sớm hoặc wrong CORS source | Preflight với Origin/request headers |
-| App log 403 nhưng browser báo CORS | Không trả allow-origin cho response, preflight thất bại | So actual/preflight browser Network |
-| Test webhook chỉ fail khi qua gateway | Path rewrite, header strip, body mutation, TLS/clock | Staging ingress test giữ raw body và correlation ID |
-| HSTS header thiếu ở HTTPS | Reverse proxy forwarded scheme/header writer | Kiểm public HTTPS edge response, không chỉ `secure(true)` |
-| `web.ignoring()` đã thêm và CSP không còn | HeaderWriterFilter bị bỏ qua | Dùng CSRF exception thay vì ignore |
-| Test signature pass nhưng cập nhật DB hai lần | Race/idempotency guard không transactional | Replay/transaction/outbox integration |
-| POST lỗi 404/415 thay 401 | MVC mapping/Content-Type/body binding trước verifier | Đặt controller fixture và payload đúng protocol |
+| Webhook without CSRF returns 403 | Exemption matcher mismatch, wrong chain, authorization, CORS | Check `servletPath`/method/selected chain and signature-bearing positive |
+| Unsigned webhook returns 202 | Verifier skipped, always-accept mock stub, controller runs before verify | Check HMAC implementation, signature negative, recorder count |
+| Right-signature webhook returns 401 | Header/timestamp/clock mismatch, body canonicalization, wrong key | Use fixed clock, raw body, separate signer/verifier tests |
+| Duplicate webhook returns 202 twice | Non-atomic/stateless replay guard or non-idempotent retries | Check event ID state and side effects |
+| Signed no-CSRF webhook passes only with `with(csrf())` | Missing exemption or request hit wrong chain | Drop helper and inspect exact matcher |
+| Tokenless private browser POST returns 204 | CSRF disabled, overly broad exemption, filters not running | Missing/valid canaries, `FilterChainProxy` |
+| Tokenless near-prefix POST returns 202 | `startsWith` or overly broad wildcard matcher | Exact method/path test |
+| Near-prefix POST returns 403 despite no route | CSRF filter blocks before MVC | Add valid CSRF to confirm 404 route |
+| Tokenless PUT on webhook path returns 405 | Exemption may be too broad, letting it reach MVC | Check `requireCsrfProtectionMatcher` and method-specific exemption |
+| Admin USER + valid CSRF returns 204 | `ROLE_ADMIN` rule lost or wrong chain | HTTP authorization/method security test |
+| Tokenless login POST redirects instead of 403 | Another chain, overly broad exemption, custom filter/policy | Login CSRF canary + selected chain |
+| CORS OPTIONS returns 401/302 | `CorsFilter` not early enough or wrong CORS source | Preflight with Origin/request headers |
+| App logs 403 yet browser reports CORS | Missing allow-origin on response or failed preflight | Compare actual/preflight in browser Network |
+| Webhook fails only through gateway | Path rewrite, stripped headers, body mutation, TLS/clock | Staging ingress test preserving raw body and correlation ID |
+| HSTS header missing on HTTPS | Reverse proxy forwarded scheme/header writer | Check public HTTPS edge response, not just `secure(true)` |
+| `web.ignoring()` added and CSP disappears | `HeaderWriterFilter` bypassed | Use CSRF exemption instead of ignoring |
+| Signature test passes yet DB updates twice | Race/non-transactional idempotency guard | Replay/transaction/outbox integration |
+| POST fails 404/415 instead of 401 | MVC mapping/`Content-Type`/body binding before verifier | Match controller fixture and protocol payload |
 
-### 29.1. Bảy bước điều tra
+### 29.1. Seven-Step Investigation
 
-1. **Request thực:** HTTP method, canonicalized path, contextPath/servletPath, Origin, headers và body có đúng?
-2. **Filter registration:** MockMvc có security filters, `FilterChainProxy` và `HeaderWriterFilter` không?
-3. **First matching chain:** Request vào browser, webhook hay JWT API chain? `@Order` nào đang thắng?
-4. **CSRF exemption:** Matcher có giới hạn cả method/path, exclude không vượt sang near-prefix?
-5. **Authentication/authorization:** Webhook verifier, role, token/session, JWT và owner checks nào còn áp dụng?
-6. **Positive/negative controls:** Signed webhook no-CSRF → 202, unsigned → 401; browser missing CSRF → 403, valid → 204?
-7. **Edge/network:** Gateway rewrite/strip, CORS preflight, cookies, TLS/forwarded headers hoặc WAF tạo response trước app?
+1. **Actual request:** Are HTTP method, canonicalized path, `contextPath`/`servletPath`, Origin, headers, and body right?
+2. **Filter registration:** Does MockMvc include security filters, `FilterChainProxy`, and `HeaderWriterFilter`?
+3. **First matching chain:** Did the request enter browser, webhook, or JWT API chain? Which `@Order` wins?
+4. **CSRF exemption:** Does the matcher constrain both method and path, without spilling into near-prefixes?
+5. **Authentication/authorization:** Which webhook verifier, role, token/session, JWT, and owner checks still apply?
+6. **Positive/negative controls:** Signed no-CSRF webhook → 202, unsigned → 401; browser missing CSRF → 403, valid → 204?
+7. **Edge/network:** Did gateway rewrites/stripping, CORS preflight, cookies, TLS/forwarded headers, or WAF generate the response before the app?
 
-### 29.2. Logging có kiểm soát
+### 29.2. Controlled Logging
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=TRACE
@@ -1606,35 +1606,35 @@ logging.level.org.springframework.security.web.access=DEBUG
 logging.level.org.springframework.security.web.authentication=DEBUG
 ```
 
-Tên logger và thông điệp phụ thuộc Spring Security version. Bật tạm trong test/staging với dữ liệu giả; không log raw CSRF token, webhook signature, secret, request body nhạy cảm, `JSESSIONID`, JWT hoặc password. Ghi correlation ID, method/path, selected chain, boolean signature-valid/CSRF-present và status.
+Logger names and messages depend on Spring Security version. Enable temporarily in test/staging with dummy data; never log raw CSRF tokens, webhook signatures, secrets, sensitive request bodies, `JSESSIONID`, JWTs, or passwords. Log correlation ID, method/path, selected chain, boolean signature-valid/CSRF-present, and status.
 
-## 30. Hàng rào bổ sung không nên biến mất vì CSRF exemption
+## 30. Additional Guardrails That Must Not Vanish with a CSRF Exemption
 
-Ngoài CSRF/HTTP authorization, một webhook có thể cần:
+Beyond CSRF/HTTP authorization, a webhook may need:
 
-- **Mật mã:** HMAC với key đủ entropy, key ID/rotation, constant-time comparison, ký đúng raw bytes và timestamp/event ID.
-- **Replay/idempotency:** atomic event ID claim với TTL, namespace per partner, transaction/outbox và retry semantics.
-- **Input validation:** schema, JSON depth, max body size, accepted Content-Type, character encoding và reject unknown event types.
-- **Rate limiting/bulkhead:** giới hạn theo partner identity, IP nếu phù hợp, queues/backpressure; IP allowlist chỉ là lớp bổ sung.
-- **Transport:** TLS, certificate validation (mTLS nếu cần), reverse proxy trusted headers, HSTS khi browser-facing domain.
-- **Observability:** correlation ID, audit sự kiện, tránh log token/secret/body nhạy cảm, metrics rejection.
-- **HTTP firewall:** không chấp nhận URL normalization bất thường hoặc phương thức không dự kiến.
-- **Domain authorization:** webhook chỉ được tạo/cập nhật đúng tenant/resource của đối tác; chữ ký đúng không cấp toàn quyền trong hệ thống.
+- **Cryptography:** HMAC with sufficient-entropy keys, key IDs/rotation, constant-time comparison, signing exact raw bytes plus timestamp/event ID.
+- **Replay/idempotency:** atomic event ID claim with TTL, per-partner namespace, transaction/outbox, and retry semantics.
+- **Input validation:** schema, JSON depth, max body size, accepted `Content-Type`, character encoding, and rejecting unknown event types.
+- **Rate limiting/bulkhead:** limits per partner identity (and IP where appropriate), queues/backpressure; IP allowlists are supplemental only.
+- **Transport:** TLS, certificate validation (mTLS if needed), reverse proxy trusted headers, HSTS on browser-facing domains.
+- **Observability:** correlation IDs, event auditing, zero sensitive tokens/secrets/bodies in logs, rejection metrics.
+- **HTTP firewall:** reject anomalous URL normalization or unexpected methods.
+- **Domain authorization:** webhooks may only create/update their partner's tenant/resources; a valid signature grants no system-wide privileges.
 
-Các cơ chế này **khác CSRF token**. Đừng cố dùng `csrf().disable()` hoặc `permitAll()` thay toàn bộ chính sách ở trên. Hãy test từng điều kiện tại ranh giới mà nó thuộc về.
+These mechanisms **differ from CSRF tokens**. Never try to replace all of those policies with `csrf().disable()` or `permitAll()`. Test each condition at its proper boundary.
 
-### 30.1. Cookie-based fallback là nguy cơ lớn
+### 30.1. Cookie-Based Fallback Is a High Risk
 
-Nếu webhook controller chấp nhận session cookie hoặc một authentication option browser tự đính kèm **để thay HMAC**, CSRF-exempt route có thể bị cross-site POST lạm dụng. Với webhook thuần máy-máy, nên đòi xác thực đối tác độc lập trên **mọi** request, kể cả khi browser cookie tồn tại.
+If the webhook controller accepts a session cookie or another browser-auto-attached authentication **instead of HMAC**, the CSRF-exempt route becomes vulnerable to cross-site POST abuse. For pure machine-to-machine webhooks, enforce independent partner verification on **every** request, even if a browser cookie is present.
 
-### 30.2. CORS deny không thay chữ ký
+### 30.2. CORS Denial Does Not Replace Signatures
 
-CORS có thể chặn JavaScript ở một origin đọc response, nhưng **không** thay server-side authentication. Nhiều requests có thể được gửi mà không cần đọc response; server-to-server clients cũng không bị browser CORS enforcement. Luôn verify HMAC/replay trước side effects.
-## 31. Kiểm thử qua Servlet HTTP server và gateway
+CORS can stop cross-origin JavaScript from reading responses, yet **does not** replace server-side authentication. Many requests can be sent without reading responses, and server-to-server clients ignore browser CORS anyway. Always verify HMAC/replay before side effects.
+## 31. Testing Through a Servlet HTTP Server and Gateway
 
-`MockMvc` mô phỏng Servlet request/response và gọi Spring Security filters được đăng ký trong test, nhưng không khởi tạo HTTP listener, không chạy reverse proxy hay browser. Vì vậy một matcher đúng trong MockMvc có thể khác production khi public URL được rewrite, header chữ ký bị gateway strip hoặc body bị biến đổi.
+`MockMvc` simulates Servlet requests/responses and invokes test-registered Spring Security filters, without starting an HTTP listener, reverse proxy, or browser. Thus a matcher passing in MockMvc can behave differently in production if public URLs are rewritten, signature headers are stripped by gateways, or bodies are altered.
 
-### 31.1. Skeleton HTTP integration test
+### 31.1. HTTP Integration Test Skeleton
 
 ```java
 @SpringBootTest(
@@ -1642,259 +1642,255 @@ CORS có thể chặn JavaScript ở một origin đọc response, nhưng **khô
 class RealWebhookHttpIntegrationTest {
     // HTTP client:
     // 1) POST /webhooks/partner raw JSON + HMAC headers,
-    //    không CSRF token -> 202, chỉ một side effect.
-    // 2) Thiếu/sai HMAC -> 401, không mutation.
-    // 3) Duplicate event -> response theo idempotency contract.
-    // 4) POST /account/profile với session nhưng thiếu
+    //    no CSRF token -> 202, exactly one side effect.
+    // 2) Missing/wrong HMAC -> 401, zero mutations.
+    // 3) Duplicate event -> response per idempotency contract.
+    // 4) POST /account/profile with session yet missing
     //    CSRF token -> 403.
-    // 5) POST browser với token thực cùng session -> 204.
+    // 5) Browser POST with real token in same session -> 204.
 }
 ```
 
-Với session browser, HTTP client cần cookie jar, thực hiện login/token issuance trước khi test POST thiếu token. Với HMAC, signer và verifier phải cùng dùng raw request bytes; tránh serializer trung gian bất ngờ chuẩn hóa payload.
+For browser sessions, the HTTP client needs a cookie jar performing login/token issuance before testing a tokenless POST. For HMAC, signer and verifier must use identical raw request bytes; avoid intermediate serializers that unexpectedly reformat payloads.
 
-### 31.2. Đi qua public ingress là một phép thử khác
+### 31.2. Passing Through Public Ingress Is a Different Test
 
-Nếu production có load balancer/CDN/WAF/API gateway, test qua **staging ingress** để kiểm:
+If production uses a load balancer/CDN/WAF/API gateway, test via **staging ingress** to verify:
 
-- Request path sau rewrite vẫn là matcher đã chủ đích.
-- Không có alias `/external/partner/anything` vô tình được miễn.
-- HTTP method không bị chuyển hoặc override trước Spring Security.
-- HMAC headers và raw body bytes còn nguyên, không bị gateway strip/modify.
-- TLS và forwarded scheme đúng trusted proxy config.
-- Body-size limits, timeouts, rate limits và response caching phù hợp.
-- CSRF cookie/session vẫn đến đúng backend cho browser forms.
-- HTTP firewall và error responses ở edge có chính sách phù hợp.
+- The rewritten request path still matches the intended matcher.
+- No alias like `/external/partner/anything` is inadvertently exempted.
+- The HTTP method is not altered or overridden before Spring Security.
+- HMAC headers and raw body bytes remain intact without gateway stripping/modification.
+- TLS and forwarded schemes match trusted proxy config.
+- Body-size limits, timeouts, rate limits, and response caching are appropriate.
+- CSRF cookies/sessions still reach the backend for browser forms.
+- Edge HTTP firewall and error responses follow policy.
 
-### 31.3. Ví dụ curl để quan sát request shape
+### 31.3. Illustrative curl Commands to Observe Request Shapes
 
 ```bash
-# Một webhook thiếu chữ ký có thể trả 401 theo fixture:
+# An unsigned webhook returns 401 per fixture:
 curl -i -X POST https://app.example.com/webhooks/partner \
   -H 'Content-Type: application/json' \
   --data-binary '{"kind":"invoice.paid"}'
 
-# Một browser POST thiếu token không được đổi dữ liệu:
+# A tokenless browser POST must not mutate data:
 curl -i -X POST https://app.example.com/account/profile \
   -H 'Content-Type: application/x-www-form-urlencoded' \
   --data 'displayName=Alice'
 ```
 
-Các lệnh không gửi session cookie thật nên status ở public ingress còn tùy authentication/CSRF policy; chúng chỉ minh họa request shapes, **không** tự chứng minh matcher hoặc HMAC đầy đủ. Không đưa secrets, CSRF token, cookies, JWT, body nhạy cảm vào lịch sử shell/CI logs công khai.
+These commands omit real session cookies, so public-ingress statuses depend on auth/CSRF policy; they only illustrate request shapes and **do not** prove the matcher or HMAC end-to-end. Never place secrets, CSRF tokens, cookies, JWTs, or sensitive bodies in shell history or public CI logs.
 
-### 31.4. Servlet vs Reactive
+### 31.4. Servlet vs. Reactive
 
-WebFlux dùng `SecurityWebFilterChain`, `ServerHttpSecurity`, `CsrfWebFilter`, `ServerCsrfTokenRepository` và `WebTestClient`. Ý tưởng ngoại lệ CSRF phải hẹp và giữ authentication/authorization giống nhau, nhưng không dùng Servlet `HttpSecurity`/`RequestMatcher`/`MockMvc` như API reactive. Khi kiểm một module có cả hai stacks, cần viết regression suite riêng theo đúng runtime stack.
+WebFlux uses `SecurityWebFilterChain`, `ServerHttpSecurity`, `CsrfWebFilter`, `ServerCsrfTokenRepository`, and `WebTestClient`. The principle of keeping CSRF exemptions narrow while retaining auth/authz is identical, yet never use Servlet `HttpSecurity`/`RequestMatcher`/`MockMvc` as reactive APIs. When testing a module covering both stacks, maintain separate regression suites per runtime stack.
 
-## 32. Checklist thiết kế và review matcher trước khi merge
+## 32. Matcher Design and Review Checklist Before Merging
 
-Dùng checklist này trước code review/triển khai. Một ngoại lệ CSRF chỉ nên được chấp nhận khi có **bằng chứng** cho các mục tương ứng:
+Use this checklist before code review/deployment. A CSRF exemption should only be approved with **evidence** for each item:
 
-| Kiểm tra | Bằng chứng cần có |
+| Check | Required Evidence |
 |---|---|
-| Trust model được mô tả | Webhook machine-to-machine không dùng browser auto-credentials |
-| Scope hẹp | `POST` và exact `/webhooks/partner`, không wildcard prefix |
-| Chain selection rõ | Request vào chain intended theo `@Order`/`securityMatcher` |
-| Webhook HMAC có hiệu lực | Positive valid signature và negative missing/invalid signature |
-| Chống replay | Timestamp window, event ID idempotency với store atomic |
-| Browser POST vẫn có CSRF | Missing/invalid 403, valid 204 cho private |
-| Public POST không bị miễn nhầm | Anonymous `permitAll` missing token 403, valid token được xử lý |
-| Admin đủ hai điều kiện | ADMIN+missing token 403, USER+valid token 403, ADMIN+valid 204 |
-| Login/logout không mở | POST thiếu CSRF vẫn bị chặn |
-| Method-boundary được khóa | PUT/PATCH/DELETE cùng webhook URL không được CSRF exempt |
-| Near-prefix được test | `/webhooks/partner-extra`, `/webhooks/partner/debug`, trailing slash |
-| Security headers còn | CSP/nosniff/HSTS theo response type và HTTPS condition |
-| Firewall/proxy đúng | Encoded/malformed path không bypass matcher |
-| CORS đúng owner | Browser preflight và actual request tách biệt, webhook không dùng CORS thay HMAC |
-| Side effects có kiểm | No mutation khi CSRF/signature/role fail |
-| Test environment đúng | MockMvc có filters, config tương thích production, không dùng `addFilters=false` |
-| HTTP ingress coverage | Gateway rewrite/strip, TLS, cookie, body bytes và rate limits được kiểm khi phù hợp |
+| Trust model documented | Machine-to-machine webhook uses no browser auto-credentials |
+| Narrow scope | `POST` and exact `/webhooks/partner`, no wildcard prefix |
+| Clear chain selection | Request enters intended chain via `@Order`/`securityMatcher` |
+| Effective webhook HMAC | Positive valid signature and negative missing/invalid signatures |
+| Anti-replay | Timestamp window, atomic event ID idempotency store |
+| Browser POST keeps CSRF | Missing/invalid 403, valid 204 for private routes |
+| Public POST not exempted | Anonymous `permitAll` missing token 403, valid token processed |
+| Admin checks both | ADMIN + missing token 403, USER + valid token 403, ADMIN + valid 204 |
+| Login/logout closed | Tokenless POSTs still rejected |
+| Method boundary locked | PUT/PATCH/DELETE on same webhook URL not CSRF-exempt |
+| Near-prefixes tested | `/webhooks/partner-extra`, `/webhooks/partner/debug`, trailing slash |
+| Security headers intact | CSP/nosniff/HSTS per response type and HTTPS condition |
+| Firewall/proxy right | Encoded/malformed paths cannot bypass matcher |
+| Correct CORS owner | Browser preflight and actual requests separated; webhook uses HMAC not CORS |
+| Side effects checked | Zero mutations when CSRF/signature/role fails |
+| Proper test environment | MockMvc runs filters, config matches production, no `addFilters=false` |
+| HTTP ingress coverage | Gateway rewrites/stripping, TLS, cookies, body bytes, and rate limits tested as needed |
 
-### 32.1. Quy tắc review khi có thêm endpoint mới
+### 32.1. Review Rule When Adding New Endpoints
 
-Mỗi khi thêm một route under `/webhooks/partner/**` hoặc một phương thức mới, review matcher bằng regression tests trước khi merge. Không mặc định “webhook prefix thì mọi route đều miễn CSRF”; scope mới cần trust model, signature policy và test riêng.
+Whenever adding a route under `/webhooks/partner/**` or a new HTTP method, review the matcher with regression tests before merging. Never assume "under the webhook prefix means CSRF-exempt"; new scopes need their own trust model, signature policy, and tests.
 
-### 32.2. Quy tắc review khi refactor security config
+### 32.2. Review Rule When Refactoring Security Config
 
-Nếu chuyển từ một browser chain sang nhiều chains, kiểm first-match order, default fallback và chính xác nơi `csrf().ignoringRequestMatchers(...)` được khai. Một matcher được viết đúng nhưng nằm trong **chain không bao giờ được chọn** không bảo vệ/miễn trừ như mong đợi.
+When moving from one browser chain to multiple chains, verify first-match ordering, default fallbacks, and where `csrf().ignoringRequestMatchers(...)` is declared. A well-written matcher placed inside **a chain that never gets selected** does not protect or exempt as intended.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-### Bài A — Chỉ miễn một POST đúng đường dẫn
+### Exercise A — Exempt Only an Exact POST Path
 
-Tạo `RequestMatcher` kiểm `POST` và `servletPath="/webhooks/partner"`, thêm vào `csrf().ignoringRequestMatchers(...)`. Viết positive POST webhook không CSRF đi đến verifier; viết negative PUT/PATCH/DELETE cùng URL thiếu token → 403.
+Create a `RequestMatcher` checking `POST` and `servletPath="/webhooks/partner"`, and pass it to `csrf().ignoringRequestMatchers(...)`. Write a positive tokenless webhook POST reaching the verifier; write negative tokenless PUT/PATCH/DELETE tests on the same URL returning 403.
 
-### Bài B — Bắt lỗi prefix quá rộng
+### Exercise B — Catching an Overly Broad Prefix
 
-Thay exact matcher bằng `startsWith("/webhooks/partner")` ở một nhánh **test-only**. Chạy `POST /webhooks/partner-extra` và `POST /webhooks/partner/debug` thiếu token. Hai tests nào sẽ phát hiện vùng bị miễn ngoài ý muốn? Khôi phục exact matcher.
+Replace the exact matcher with `startsWith("/webhooks/partner")` in a **test-only** branch. Run tokenless `POST /webhooks/partner-extra` and `POST /webhooks/partner/debug`. Which two tests catch the unintended exemption? Restore the exact matcher.
 
-### Bài C — Bắt lỗi wildcard `/webhooks/**`
+### Exercise C — Catching Wildcard `/webhooks/**`
 
-Thử `ignoringRequestMatchers("/webhooks/**")` trong nhánh test. Tạo thêm một private `POST /webhooks/admin/resend`; xác minh request thiếu token không được đi tới controller. Giải thích vì sao wildcard có thể gây nợ bảo mật khi hệ thống tăng endpoints.
+Try `ignoringRequestMatchers("/webhooks/**")` in a test branch. Add a private `POST /webhooks/admin/resend`; verify tokenless requests do not reach the controller. Explain why wildcards create security debt as endpoints grow.
 
-### Bài D — `permitAll()` không tự miễn CSRF
+### Exercise D — `permitAll()` Does Not Exempt CSRF
 
-Cho `POST /public/feedback` là `permitAll()`. Test anonymous thiếu CSRF → 403 và anonymous valid CSRF → 204. Chuyển sang `web.ignoring()` trong test-only branch và quan sát khác biệt về filter/header behavior; không đưa thay đổi này vào production.
+Set `POST /public/feedback` to `permitAll()`. Test anonymous without CSRF → 403 and anonymous with valid CSRF → 204. Switch to `web.ignoring()` in a test-only branch and observe differences in filter/header behavior; never push this change to production.
 
-### Bài E — Webhook thiếu chữ ký vẫn bị chặn
+### Exercise E — Unsigned Webhooks Are Still Blocked
 
-Dùng verifier HMAC test fixture. POST webhook không CSRF, không X-Webhook-Signature → 401; sai HMAC → 401; valid signature → 202. Không mock verifier thành “luôn accept” cho cả ba tests.
+Use the test HMAC verifier fixture. Webhook POST without CSRF and without `X-Webhook-Signature` → 401; wrong HMAC → 401; valid signature → 202. Never stub the verifier to "always accept" across all three tests.
 
-### Bài F — Timestamp và sự kiện trùng
+### Exercise F — Timestamps and Duplicate Events
 
-Dùng fixed Clock. Một chữ ký đúng với timestamp quá cũ phải bị từ chối. Cùng event ID gửi hai lần: chỉ xử lý business mutation một lần, response duplicate theo contract. Giải thích vì sao signature đúng không đủ chống replay.
+Use a fixed `Clock`. A valid signature with a stale timestamp must be rejected. Sending the same event ID twice executes the business mutation only once, with duplicate responses per contract. Explain why a valid signature alone is insufficient against replay.
 
-### Bài G — Raw-body HMAC
+### Exercise G — Raw-Body HMAC
 
-Ký hai JSON payload cùng object nhưng khác whitespace/trình tự properties; cho thấy HMAC trên raw bytes khác nhau. Test verifier ký/so đúng bytes trên wire, không deserialize/serialize trước khi verify.
+Sign two JSON payloads representing the same object with different whitespace/key order; show their raw-byte HMACs differ. Verify the verifier signs/compares the exact wire bytes without deserializing/re-serializing beforehand.
 
-### Bài H — Bảo vệ private POST
+### Exercise H — Protecting Private POSTs
 
-Dùng cặp `POST /account/profile` user Alice thiếu/valid CSRF, kỳ vọng 403/204 và ghi nhận recorder. Nếu chuyển `csrf().disable()` toàn chain, negative test phải fail.
+Use the Alice `POST /account/profile` missing/valid CSRF pair expecting 403/204 and recording calls. If you switch the whole chain to `csrf().disable()`, the negative test must fail.
 
-### Bài I — Kiểm role độc lập CSRF
+### Exercise I — Testing Roles Independently of CSRF
 
-Test ADMIN+missing CSRF → 403; USER+valid CSRF → 403; ADMIN+valid CSRF → 204. Ghi rõ điều kiện nào đang được kiểm trong từng test.
+Test ADMIN + missing CSRF → 403; USER + valid CSRF → 403; ADMIN + valid CSRF → 204. Document which condition each test verifies.
 
-### Bài J — Login và logout
+### Exercise J — Login and Logout
 
-Gửi POST login/logout thiếu CSRF → bị từ chối. Với login hợp lệ, kiểm authentication; với logout, dùng session thật để xác minh request thiếu CSRF không kết thúc phiên, valid token mới logout.
+Send tokenless login/logout POSTs → rejected. With valid login, verify authentication; with logout, use a real session to verify tokenless requests do not end the session while valid-token logout succeeds.
 
-### Bài K — Multiple security chains
+### Exercise K — Multiple Security Chains
 
-Tạo Bearer-only API `/api/**` và browser fallback. Viết ba tests: API JWT write scope, browser POST thiếu CSRF, webhook signed no-CSRF. Đổi `@Order`/`securityMatcher` trong test branch để chứng minh suite bắt được shadowed chain.
+Configure a Bearer-only `/api/**` chain and a browser fallback. Write three tests: API write-scope JWT, tokenless browser POST, and signed no-CSRF webhook. Swap `@Order`/`securityMatcher` in a test branch to prove the suite catches shadowed chains.
 
-### Bài L — Context path và servlet mapping
+### Exercise L — Context Path and Servlet Mapping
 
-Giả lập `contextPath="/service"` và `servletPath="/webhooks/partner"`. Kiểm external URI có prefix vẫn match đúng nội bộ. Bổ sung near-prefix `/service/webhooks/partner-extra` không được miễn.
+Simulate `contextPath="/service"` and `servletPath="/webhooks/partner"`. Verify external prefixed URIs still match internally. Add near-prefix `/service/webhooks/partner-extra` as non-exempt.
 
-### Bài M — Encoded path và firewall
+### Exercise M — Encoded Paths and Firewall
 
-Kiểm URL có `%2F`, semicolon, double slash hoặc `..` không được xử lý thành event hợp lệ ngoài scope. Nếu firewall từ chối trước CSRF, không gán sai kết quả là “CSRF matcher deny”.
+Verify URLs with `%2F`, semicolons, double slashes, or `..` are not processed as valid out-of-scope events. If the firewall rejects before CSRF, do not mislabel the outcome as "CSRF matcher denial".
 
-### Bài N — Security headers không biến mất
+### Exercise N — Security Headers Remain Intact
 
-POST webhook thiếu chữ ký và kiểm 401 vẫn có configured CSP/nosniff trong browser chain. Dùng MockMvc `secure(true)` kiểm HSTS, rồi kiểm public HTTPS ingress để phát hiện proxy scheme/header issue.
+Send an unsigned webhook POST and verify the 401 still carries configured CSP/nosniff in the browser chain. Use MockMvc `secure(true)` to test HSTS, then check public HTTPS ingress to catch proxy scheme/header issues.
 
-### Bài O — CORS không thay signature
+### Exercise O — CORS Does Not Replace Signatures
 
-Tạo SPA CORS preflight tới browser endpoint cho phép Origin/header. Actual POST thiếu CSRF vẫn 403. Webhook máy-máy không có Origin vẫn cần HMAC; có Origin được CORS allow cũng không tự làm chữ ký hợp lệ.
+Create an SPA CORS preflight to a browser endpoint allowing Origin/headers. A tokenless actual POST still gets 403. Machine-to-machine webhooks without an `Origin` still need HMAC; having a CORS-allowed `Origin` does not make signatures valid.
 
-### Bài P — Regression bằng mutation
+### Exercise P — Regression by Mutation
 
-Tắt CSRF browser hoặc dùng CSRF ignore `/**` trong test-only branch; negative private/public/admin tests phải fail. Sau đó bỏ verifier, replay guard và role ADMIN lần lượt, ghi lại test nào phát hiện từng regression.
+Disable browser CSRF or use CSRF ignore `/**` in a test-only branch; negative private/public/admin tests must fail. Then remove verifier, replay guard, and `ROLE_ADMIN` one by one, recording which test catches each regression.
 
-### Bài Q — Dữ liệu đa tenant
+### Exercise Q — Multi-Tenant Data
 
-Thêm partner/tenant ID vào signature contract; mỗi partner có HMAC secret và replay namespace riêng. Test chữ ký của partner A không được tạo mutation cho tenant B dù CSRF-exempt endpoint được gọi.
+Add a partner/tenant ID to the signature contract; give each partner its own HMAC secret and replay namespace. Verify partner A's signature cannot mutate tenant B's data even through a CSRF-exempt endpoint.
 
-### Bài R — Audit side effects
+### Exercise R — Auditing Side Effects
 
-Với verifier missing/sai HMAC, CSRF thiếu trên browser, role sai trên admin, kiểm recorder/repository không được thay đổi. Chứng minh một status 403/401 có thể đánh lừa nếu controller vẫn làm mutation trước khi trả error.
+Across missing/wrong HMAC, missing browser CSRF, and wrong admin role, verify recorder/repository state remains unchanged. Show how a 403/401 status can mislead if a controller mutates data before returning an error.
 
-### Bài S — Bài tập triển khai staging
+### Exercise S — Staging Deployment Exercise
 
-Gửi webhook ký đúng qua public ingress; so raw body, signature headers, path rewrite, HSTS, WAF và response status với MockMvc. Không dùng secret thật trong log, và kiểm rate limiting/body limits.
+Send a properly signed webhook through public ingress; compare raw bodies, signature headers, path rewrites, HSTS, WAF, and response statuses against MockMvc. Never put real secrets in logs, and check rate/body limits.
 
-## 34. Câu hỏi tự kiểm
+## 34. Self-Check Questions
 
-**1. `csrf().ignoringRequestMatchers(...)` có bỏ toàn bộ Spring Security chain không?**  
-Không. Nó bỏ yêu cầu CSRF cho những request khớp, còn authentication, authorization, headers và filters khác phụ thuộc chain vẫn hoạt động.
+**1. Does `csrf().ignoringRequestMatchers(...)` skip the entire Spring Security chain?**  
+No. It waives CSRF checks for matching requests while authentication, authorization, headers, and other chain filters still run.
 
-**2. `permitAll()` có đủ để webhook không cần CSRF không?**  
-Không. Authorization cho phép nhưng CsrfFilter vẫn có thể yêu cầu token cho POST, trừ khi được miễn đúng matcher hoặc chain policy khác.
+**2. Is `permitAll()` enough to exempt a webhook from CSRF?**  
+No. Authorization permits it, yet `CsrfFilter` still requires a token on POSTs unless exempted by the matcher or a separate chain policy.
 
-**3. Vì sao ngoại lệ nên ràng cả method và path?**  
-Để không miễn PUT/PATCH/DELETE hay near-prefix URL ngoài ý muốn, đặc biệt khi thêm endpoint mới.
+**3. Why should an exemption constrain both method and path?**  
+To avoid accidentally exempting PUT/PATCH/DELETE or near-prefix URLs, especially when new endpoints are added later.
 
-**4. `http.securityMatcher(...)` khác `authorizeHttpRequests().requestMatchers(...)` ở đâu?**  
-Một bên chọn scope của chain, bên kia chọn authorization rule trong chain đã được chọn.
+**4. How do `http.securityMatcher(...)` and `authorizeHttpRequests().requestMatchers(...)` differ?**  
+One selects the chain's scope; the other selects an authorization rule inside the already-selected chain.
 
-**5. Nếu webhook ký hợp lệ không CSRF vẫn trả 403, kiểm gì đầu tiên?**  
-Selected security chain, exact servletPath/method, matcher exemption, CORS/firewall và authorization.
+**5. If a validly signed webhook without CSRF still returns 403, what should you check first?**  
+Selected security chain, exact `servletPath`/method, matcher exemption, CORS/firewall, and authorization.
 
-**6. Tại sao signed webhook positive test không nên gọi `with(csrf())`?**  
-Vì helper có thể che lỗi ngoại lệ CSRF: một webhook không được miễn vẫn pass nếu test tự nộp token hợp lệ.
+**6. Why shouldn't a positive signed-webhook test call `with(csrf())`?**  
+Because the helper masks a broken CSRF exemption: an unexempted webhook still passes if the test supplies a valid token.
 
-**7. Webhook không chữ ký nhưng POST được CSRF exempt phải trả gì?**  
-Theo fixture, verifier từ chối 401; không được ghi mutation. Status có thể khác theo contract nhưng không được nhận sự kiện trái policy.
+**7. What must an unsigned POST to a CSRF-exempt webhook return?**  
+Per the fixture, the verifier rejects with 401 and records zero mutations. Status can vary by contract, yet unauthorized events must never be accepted.
 
-**8. Chữ ký HMAC hợp lệ có chống replay hoàn toàn không?**  
-Không. Cần timestamp window, event ID idempotency/replay guard và atomic storage.
+**8. Does a valid HMAC signature completely prevent replay attacks?**  
+No. You also need timestamp windows, event ID idempotency/replay guards, and atomic storage.
 
-**9. Vì sao nên ký raw request body bytes?**  
-Vì serialize lại JSON có thể thay whitespace/encoding/property order khiến signing input không giống provider đã ký.
+**9. Why sign raw request body bytes?**  
+Because re-serializing JSON can change whitespace, encoding, or key order, making the signing input differ from what the provider signed.
 
-**10. HMAC signature nên so theo cách nào?**  
-Có thể dùng `MessageDigest.isEqual` cho byte arrays và bảo vệ secret/key rotation, thay vì so string từng ký tự không kiểm soát.
+**10. How should HMAC signatures be compared?**  
+Use `MessageDigest.isEqual` on byte arrays while protecting secrets/key rotation, rather than uncontrolled character-by-character string equality.
 
-**11. Một `POST /webhooks/partner-extra` thiếu CSRF phải bị miễn không?**  
-Không, nếu ngoại lệ chỉ exact `POST /webhooks/partner`.
+**11. Should a tokenless `POST /webhooks/partner-extra` be exempted?**  
+No, if the exemption covers only exact `POST /webhooks/partner`.
 
-**12. Tại sao near-prefix URL chưa có controller vẫn có thể trả 403?**  
-Vì CsrfFilter có thể chặn request trước DispatcherServlet/handler mapping; valid-CSRF counterpart mới có thể tới 404.
+**12. Why can an unmapped near-prefix URL still return 403?**  
+Because `CsrfFilter` blocks before `DispatcherServlet`/handler mapping; a valid-CSRF counterpart reaches 404.
 
-**13. PUT cùng URL webhook cần CSRF theo matcher exact POST không?**  
-Có, nếu request vào browser chain CSRF-enabled theo default unsafe method matcher.
+**13. Does PUT on the webhook URL need CSRF under an exact-POST matcher?**  
+Yes, if the request enters a CSRF-enabled browser chain under the default unsafe-method matcher.
 
-**14. GET webhook có thể không cần CSRF mà không liên quan ngoại lệ không?**  
-Có. GET thường là safe method theo default matcher; vẫn chịu authentication/authorization hoặc firewall.
+**14. Can a GET webhook require no CSRF unrelated to the exemption?**  
+Yes. GET is normally a safe method under the default matcher; it remains subject to authentication/authorization or the firewall.
 
-**15. TRACE được CSRF matcher coi safe có nghĩa nên mở TRACE không?**  
-Không. StrictHttpFirewall/container/proxy thường từ chối TRACE và không nên nới bảo vệ chỉ để có 200.
+**15. Does TRACE being considered safe by the CSRF matcher mean TRACE should be enabled?**  
+No. `StrictHttpFirewall`/containers/proxies usually reject TRACE and should never be relaxed just to get a 200.
 
-**16. `web.ignoring()` có giống ngoại lệ CSRF không?**  
-Không. Nó bỏ nhiều security filters của chain, có thể mất headers/authorization; không dùng như cách thông thường để miễn webhook.
+**16. Is `web.ignoring()` the same as a CSRF exemption?**  
+No. It skips many chain security filters, losing headers/authorization; never use it as the normal way to exempt webhooks.
 
-**17. Public `permitAll()` POST thiếu CSRF có thể 403 không?**  
-Có. Public authorization không thay CSRF protection cho unsafe browser request.
+**17. Can a tokenless public `permitAll()` POST return 403?**  
+Yes. Public authorization does not replace CSRF protection for unsafe browser requests.
 
-**18. USER + valid CSRF đến admin endpoint 403 chứng minh gì?**  
-Kiểm authorization/role độc lập với CSRF; nếu USER thiếu CSRF, 403 có thể đến từ CsrfFilter trước role.
+**18. What does USER + valid CSRF to an admin endpoint returning 403 prove?**  
+It tests role authorization independently of CSRF; without valid CSRF, 403 can come from `CsrfFilter` before roles.
 
-**19. Có HSTS/CSP trên webhook 401 nghĩa là chữ ký đã được kiểm đúng?**  
-Không. Security headers và signature verification khác mục đích; cần negative/positive HMAC tests.
+**19. Does having HSTS/CSP on a webhook 401 mean signatures were verified properly?**  
+No. Security headers and signature verification serve different goals; negative/positive HMAC tests are needed.
 
-**20. Vì sao webhook server-to-server không cần CORS để hoạt động?**  
-CORS là browser policy; HTTP clients máy-máy không phụ thuộc browser CORS enforcement.
+**20. Why don't server-to-server webhooks need CORS to function?**  
+CORS is a browser policy; machine-to-machine HTTP clients are not subject to browser CORS enforcement.
 
-**21. Browser CORS preflight 200 có thay CSRF trên POST thật không?**  
-Không. OPTIONS khai header names, actual POST vẫn cần token, authentication và quyền nếu sử dụng session.
+**21. Does a browser CORS preflight 200 replace CSRF on the actual POST?**  
+No. OPTIONS declares header names; the actual POST still needs a token, authentication, and permissions when using sessions.
 
-**22. Nếu API thuần Bearer được miễn CSRF, điều đó có áp cho browser chain không?**  
-Không. Cần threat model cho từng credential/chain, bảo đảm API không chấp nhận auto-sent browser authentication.
+**22. If a Bearer-only API is CSRF-exempt, does that apply to the browser chain?**  
+No. Evaluate threat models per credential/chain, ensuring the API never accepts auto-sent browser authentication.
 
-**23. Tại sao `requestURI` và `servletPath` có thể khác?**  
-Vì contextPath/servlet mapping/gateway rewrites; matcher phải dùng canonical path semantics của runtime và được kiểm qua ingress.
+**23. Why can `requestURI` and `servletPath` differ?**  
+Due to `contextPath`, servlet mappings, or gateway rewrites; matchers must follow runtime canonical path semantics and be tested through ingress.
 
-**24. MockMvc có tự kiểm WAF/gateway rewrite không?**  
-Không. Cần HTTP/staging ingress tests cho path normalization, header strip, TLS và body alteration.
+**24. Does MockMvc test WAF/gateway rewrites automatically?**  
+No. HTTP/staging ingress tests are needed for path normalization, header stripping, TLS, and body modifications.
 
-**25. Khi đổi `csrf().disable()` mà negative test vẫn 403, vì sao đáng ngờ?**  
-Có thể CORS/role/controller luôn deny, nên test 403 không thực sự chứng minh CSRF. Cần positive counterpart 2xx và side-effect checks.
+**25. Why is it suspicious if switching to `csrf().disable()` leaves a negative test returning 403?**  
+CORS/roles/controllers may be denying unconditionally, so the 403 never tested CSRF. Positive 2xx counterparts and side-effect checks are needed.
 
-**26. `@AutoConfigureMockMvc(addFilters=false)` có phù hợp kiểm ngoại lệ CSRF không?**  
-Không. Nó bỏ filters làm test không chứng minh được CSRF matcher/chain behavior.
+**26. Is `@AutoConfigureMockMvc(addFilters=false)` suitable for testing CSRF exemptions?**  
+No. Omitting filters prevents tests from proving CSRF matcher or chain behavior.
 
-**27. Event ID nên được lưu chống replay như thế nào?**  
-Có namespace theo partner, atomic claim, TTL phù hợp retry policy, và được phối hợp với xử lý nghiệp vụ/idempotent transactions.
+**27. How should event IDs be stored for anti-replay?**  
+Namespaced by partner, claimed atomically, given a TTL matching retry policies, and coordinated with idempotent business transactions.
 
-**28. Ngoại lệ CSRF có bảo đảm domain authorization theo tenant không?**  
-Không. Chữ ký hợp lệ và CSRF-exempt request vẫn phải được ràng đúng partner, tenant và tài nguyên.
+**28. Does a CSRF exemption guarantee tenant-level domain authorization?**  
+No. Validly signed and CSRF-exempt requests must still be constrained to the right partner, tenant, and resources.
 
-## 35. Ghi nhớ kiến trúc
+## 35. Architectural Takeaways
 
-- **Một ngoại lệ CSRF phải được chứng minh theo hai hướng**: đúng `POST /webhooks/partner` được miễn, còn mọi unsafe browser endpoint khác vẫn đòi token.
-- **`csrf().ignoringRequestMatchers(...)` khác `permitAll()`, `web.ignoring()` và `securityMatcher()`.** Nhầm phạm vi có thể mở cả chain hoặc làm matcher không bao giờ được dùng.
-- **Khóa method + exact path** là cách giới hạn dễ review cho webhook. Test near-prefix, trailing slash và PUT/PATCH/DELETE để phát hiện nới matcher ngoài ý muốn.
-- **Webhook CSRF exempt không có nghĩa anonymous data được tin cậy.** HMAC signature trên raw bytes, timestamp, event ID chống replay, payload limits và tenant authorization vẫn phải chạy trước mutation.
-- **Đừng cấp CSRF helper cho positive webhook test.** Chữ ký hợp lệ nhưng không có CSRF token phải vẫn xử lý được — đó mới là phép thử ngoại lệ.
-- **Browser private/public/admin/login/logout vẫn phải bảo vệ.** Dùng cặp missing/valid CSRF để xác minh; với admin, thêm USER+valid token để test role độc lập.
-- **Nhiều security chains chọn first match.** Cần biết request vào chain nào, tránh `@Order`/`securityMatcher` che khuất ngoại lệ hoặc bỏ vùng browser khỏi filter chain.
-- **CORS, security headers, HSTS, firewall và session là các lớp độc lập.** Một webhook exempt vẫn nên đi qua security chain và có headers phù hợp; webhook máy-máy không cần mở rộng CORS để hoạt động.
-- **MockMvc phải có filters và positive/negative controls.** Một status 403/202 riêng lẻ không đủ chứng minh matcher đúng hay chữ ký đã được xác minh.
-- **Luôn bổ sung HTTP/ingress tests cho deployment thật** khi có context path, gateway rewrite, WAF, TLS, body transformation hoặc nhiều instances.
-
-
-
-
+- **A CSRF exemption must be proven in both directions**: exact `POST /webhooks/partner` is exempted, while all other unsafe browser endpoints still demand tokens.
+- **`csrf().ignoringRequestMatchers(...)` differs from `permitAll()`, `web.ignoring()`, and `securityMatcher()`.** Confusing their scopes can expose an entire chain or render a matcher unreachable.
+- **Locking method + exact path** keeps webhook exemptions easy to audit. Test near-prefixes, trailing slashes, and PUT/PATCH/DELETE to catch accidental matcher widening.
+- **A CSRF-exempt webhook does not mean anonymous payloads are trusted.** Raw-byte HMAC signatures, timestamps, anti-replay event IDs, payload limits, and tenant authorization must still run before mutations.
+- **Never give positive webhook tests the CSRF helper.** Valid signatures without CSRF tokens must still succeed—that is the actual exemption test.
+- **Private/public/admin/login/logout browser endpoints must stay protected.** Use missing/valid CSRF pairs to verify; on admin routes, add USER + valid token to test roles independently.
+- **Multiple security chains pick the first match.** Know which chain handles each request so `@Order`/`securityMatcher` neither shadows the exemption nor drops browser paths outside filter chains.
+- **CORS, security headers, HSTS, firewalls, and sessions are independent layers.** Exempt webhooks should still pass through the security chain with proper headers; machine-to-machine webhooks do not need wide-open CORS.
+- **MockMvc must run filters with positive/negative controls.** A single 403/202 status does not prove the matcher is narrow or signatures are verified.
+- **Always add HTTP/ingress tests for real deployments** involving context paths, gateway rewrites, WAFs, TLS, body transformations, or multi-instance setups.

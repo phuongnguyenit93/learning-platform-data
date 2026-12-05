@@ -1,31 +1,31 @@
-# Tùy biến instantiateModel
+# Customizing instantiateModel
 
-**RepresentationModelAssemblerSupport<T, D>** là lớp cơ sở của Spring HATEOAS giúp triển khai assembler cho một loại tài nguyên. Lớp này hỗ trợ tạo representation model, thêm self link dựa trên mapping của controller và chuyển một tập hợp entity thành collection model. Mặc định, nó tạo instance của lớp model bằng reflection và yêu cầu model có constructor không tham số.
+**RepresentationModelAssemblerSupport<T, D>** is the Spring HATEOAS base class that helps implement an assembler for a resource type. It assists with creating the representation model, adding a self link based on the controller mapping, and converting a collection of entities into a collection model. By default, it instantiates the model class via reflection and requires the model to have a no-arg constructor.
 
-Khi model cần constructor có tham số, được tạo từ factory riêng hoặc cần cách khởi tạo khác, có thể override phương thức **instantiateModel(T entity)**. Đây là extension point dành riêng cho bước tạo object. **createModelWithId(...)** gọi phương thức này, sau đó bổ sung self link vào model. Vì vậy, assembler có thể kiểm soát cách khởi tạo model mà vẫn giữ cơ chế tạo link tự động.
+When a model needs a parameterized constructor, is created by a custom factory, or requires a different instantiation strategy, you can override **instantiateModel(T entity)**. This is the extension point dedicated to the object-creation step. **createModelWithId(...)** calls this method and then attaches the self link to the model. As a result, the assembler can control how the model is instantiated while preserving automatic link generation.
 
-Trong SPRING_HATEOAS, assembler chuyển domain object thành representation có dữ liệu và hypermedia links. Bài học này tập trung vào vòng đời tạo model, lý do override instantiateModel, cách dùng constructor tham số, cách phối hợp với createModelWithId và toModel, cũng như các lưu ý về hiệu năng, bất biến dữ liệu và kiểm thử.
+In Spring HATEOAS, an assembler converts a domain object into a representation containing data and hypermedia links. This lesson focuses on the model creation lifecycle, reasons to override instantiateModel, using parameterized constructors, coordinating with createModelWithId and toModel, as well as performance, immutability, and testing considerations.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vai trò của RepresentationModelAssemblerSupport.
-- Mô tả cách instantiateModel(T entity) được gọi trong quá trình tạo representation.
-- Hiểu giới hạn của cơ chế khởi tạo mặc định bằng constructor không tham số.
-- Override instantiateModel để dùng constructor tham số hoặc factory.
-- Giữ self link tự động bằng createModelWithId(...).
-- Phân biệt trách nhiệm của instantiateModel, toModel và toCollectionModel.
-- Kiểm thử model được khởi tạo đúng và có các link cần thiết.
+- Explain the role of RepresentationModelAssemblerSupport.
+- Describe how instantiateModel(T entity) is invoked during representation creation.
+- Understand the limitations of the default no-arg constructor instantiation mechanism.
+- Override instantiateModel to use a parameterized constructor or factory.
+- Preserve automatic self-link creation with createModelWithId(...).
+- Distinguish the responsibilities of instantiateModel, toModel, and toCollectionModel.
+- Test that the model is instantiated properly and carries the required links.
 
-## RepresentationModelAssemblerSupport giải quyết vấn đề gì?
+## What problem does RepresentationModelAssemblerSupport solve?
 
-Một ứng dụng Spring HATEOAS thường phải chuyển domain object thành một representation model. Quá trình đó thường gồm hai việc:
+A Spring HATEOAS application often needs to convert a domain object into a representation model. That process typically involves two tasks:
 
-1. Tạo instance của lớp model dành cho API.
-2. Điền dữ liệu và thêm link hypermedia, đặc biệt là self link trỏ đến tài nguyên hiện tại.
+1. Creating an instance of the API's model class.
+2. Populating data and adding hypermedia links, especially the self link pointing to the current resource.
 
-Nếu mỗi assembler tự viết lại phần tạo self link, mã nguồn dễ lặp lại và có thể không nhất quán. RepresentationModelAssemblerSupport gom phần khởi tạo model và tạo self link vào một lớp cơ sở.
+If every assembler writes its own self-link construction logic, the codebase easily becomes repetitive and inconsistent. RepresentationModelAssemblerSupport consolidates model instantiation and self-link generation into a single base class.
 
-Ví dụ, domain object Order được chuyển thành OrderModel:
+For example, the domain object Order is converted into OrderModel:
 
 ~~~java
 public class OrderModel extends RepresentationModel<OrderModel> {
@@ -62,7 +62,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Assembler có thể kế thừa RepresentationModelAssemblerSupport:
+The assembler can extend RepresentationModelAssemblerSupport:
 
 ~~~java
 import org.springframework.hateoas.server.mvc.RepresentationModelAssemblerSupport;
@@ -87,26 +87,26 @@ class OrderModelAssembler
 }
 ~~~
 
-Constructor của lớp cơ sở nhận:
+The base class constructor accepts:
 
-- controllerClass: controller dùng để suy ra URI của tài nguyên.
-- resourceType: lớp representation model mà assembler sẽ tạo.
+- controllerClass: the controller used to derive the resource URI.
+- resourceType: the representation model class that the assembler will instantiate.
 
-createModelWithId(order.id(), order) tạo OrderModel và thêm self link theo mapping của OrderController. Assembler chỉ cần điền các thuộc tính còn lại.
+createModelWithId(order.id(), order) creates an OrderModel and adds a self link based on OrderController's mapping. The assembler only needs to populate the remaining properties.
 
-## instantiateModel làm nhiệm vụ gì?
+## What does instantiateModel do?
 
-instantiateModel(T entity) là phương thức protected trong RepresentationModelAssemblerSupport. Nó chịu trách nhiệm tạo instance của kiểu D, trong đó D là một kiểu con của RepresentationModel.
+instantiateModel(T entity) is a protected method in RepresentationModelAssemblerSupport. It is responsible for creating an instance of type D, where D is a subtype of RepresentationModel.
 
-Chữ ký khái quát:
+Conceptual signature:
 
 ~~~java
 protected D instantiateModel(T entity)
 ~~~
 
-Tham số entity là domain object đang được chuyển đổi. Mặc định, phương thức dùng reflection để tạo instance từ resourceType đã truyền vào constructor của lớp cơ sở. Cách mặc định giả định lớp model có constructor không tham số.
+The entity parameter is the domain object being converted. By default, the method uses reflection to create an instance from the resourceType passed into the base class constructor. The default approach assumes the model class has a no-arg constructor.
 
-Trong luồng thông thường, assembler gọi createModelWithId(...); phương thức này tạo model thông qua instantiateModel(entity) rồi gắn self link. Có thể hình dung luồng xử lý:
+In the normal flow, the assembler calls createModelWithId(...); this method creates the model via instantiateModel(entity) and then attaches the self link. You can visualize the flow as:
 
 ~~~text
 toModel(entity)
@@ -118,23 +118,23 @@ createModelWithId(id, entity)
 instantiateModel(entity)
     |
     v
-tạo instance của D
+create instance of D
     |
     v
-gắn self link từ controller mapping + id
+attach self link from controller mapping + id
     |
     v
-assembler điền các thuộc tính còn lại
+assembler populates remaining properties
     |
     v
-trả RepresentationModel
+return RepresentationModel
 ~~~
 
-Điểm quan trọng là instantiateModel chỉ chịu trách nhiệm khởi tạo object. Nó không phải nơi truy vấn repository, kiểm tra quyền, xử lý nghiệp vụ hoặc tự tạo self link.
+The key point is that instantiateModel is only responsible for object instantiation. It is not the place to query repositories, check permissions, run business logic, or manually build self links.
 
-### Hành vi mặc định
+### Default behavior
 
-Nếu model có constructor không tham số, có thể không cần override:
+If the model has a no-arg constructor, you may not need to override it:
 
 ~~~java
 public class OrderModel extends RepresentationModel<OrderModel> {
@@ -149,25 +149,25 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Lớp cơ sở có thể tạo instance bằng reflection. Sau đó assembler điền dữ liệu trong toModel.
+The base class can instantiate the object via reflection. Then the assembler populates fields inside toModel.
 
-Ưu điểm của cách mặc định là ít mã và dễ dùng với các model JavaBean. Nhược điểm là model phải đáp ứng yêu cầu constructor không tham số, đồng thời quá trình tạo instance dựa trên reflection.
+The advantage of the default behavior is minimal code and ease of use with JavaBean models. The drawback is that the model must satisfy the no-arg constructor requirement, and instantiation relies on reflection.
 
-### Khi nào cần override?
+### When should you override it?
 
-Override instantiateModel khi:
+Override instantiateModel when:
 
-- Model chỉ cung cấp constructor có tham số để bảo đảm object được khởi tạo ở trạng thái hợp lệ.
-- Model dùng các trường final và không có setter.
-- Cần tạo model thông qua factory hoặc builder riêng.
-- Muốn khởi tạo trước một số giá trị từ entity.
-- Đã đo được chi phí reflection đáng kể trong đường xử lý có tần suất cao và muốn dùng cách tạo instance trực tiếp.
+- The model only provides a parameterized constructor to ensure the object is initialized in a valid state.
+- The model uses final fields and has no setters.
+- The model needs to be created via a dedicated factory or builder.
+- You want to pre-populate certain values from the entity.
+- Significant reflection overhead has been measured on a hot path and you want direct instantiation.
 
-Không cần override chỉ để thêm dữ liệu vào model. Nếu model có constructor không tham số và dữ liệu có thể được gán trong toModel, hãy giữ cách triển khai đơn giản.
+Do not override it just to populate fields on the model. If the model has a no-arg constructor and data can be assigned in toModel, keep the implementation simple.
 
-## Override instantiateModel với constructor tham số
+## Overriding instantiateModel with a parameterized constructor
 
-Giả sử OrderModel là representation bất biến, chỉ có constructor nhận các giá trị bắt buộc:
+Suppose OrderModel is a representation that only has a constructor accepting required values:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -201,7 +201,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Model này không có constructor không tham số. Vì vậy, cần override instantiateModel:
+This model has no no-arg constructor. Therefore, instantiateModel must be overridden:
 
 ~~~java
 import org.springframework.hateoas.server.mvc.RepresentationModelAssemblerSupport;
@@ -229,44 +229,44 @@ class OrderModelAssembler
 }
 ~~~
 
-Khi toModel gọi createModelWithId, lớp cơ sở gọi instantiateModel(order). Phương thức override tạo model bằng constructor tham số, sau đó lớp cơ sở gắn self link. toModel tiếp tục điền status và trả model.
+When toModel calls createModelWithId, the base class calls instantiateModel(order). The overridden method instantiates the model with the parameterized constructor, and then the base class attaches the self link. toModel continues by setting status and returning the model.
 
-Luồng này giữ được cả hai lợi ích:
+This flow preserves both benefits:
 
-- Model được khởi tạo theo invariant mà constructor quy định.
-- Self link vẫn được tạo tự động theo controller mapping.
+- The model is initialized according to the invariants enforced by its constructor.
+- The self link is still generated automatically from the controller mapping.
 
-Không nên tự tạo new OrderModel(...) trong toModel rồi bỏ qua createModelWithId nếu muốn tận dụng self link tự động của lớp cơ sở.
+Do not manually call new OrderModel(...) inside toModel and bypass createModelWithId if you want to take advantage of the base class's automatic self-link generation.
 
-## Phân biệt instantiateModel và createModelWithId
+## Distinguishing instantiateModel and createModelWithId
 
-Hai phương thức có liên quan nhưng trách nhiệm khác nhau:
+The two methods are related, but they have distinct responsibilities:
 
-| Phương thức | Trách nhiệm | Khi nào tùy biến |
+| Method | Responsibility | When to customize |
 | --- | --- | --- |
-| instantiateModel(entity) | Tạo instance của kiểu representation model | Khi cần constructor tham số, factory hoặc cách khởi tạo riêng |
-| createModelWithId(id, entity) | Tạo model và thêm self link theo ID | Dùng trong toModel để giữ cơ chế tạo self link |
-| createModelWithId(id, entity, parameters...) | Tạo model và xây self link có thêm tham số URI | Khi mapping cần thêm path parameters |
-| toModel(entity) | Điều phối chuyển entity thành representation hoàn chỉnh | Override để điền dữ liệu và thêm link |
-| toCollectionModel(entities) | Chuyển một iterable entity thành collection model | Thường dùng mặc định; có thể override nếu collection cần xử lý riêng |
+| instantiateModel(entity) | Creates an instance of the representation model type | When a parameterized constructor, factory, or custom instantiation is needed |
+| createModelWithId(id, entity) | Creates the model and adds a self link by ID | Used inside toModel to retain automatic self-link creation |
+| createModelWithId(id, entity, parameters...) | Creates the model and builds a self link with extra URI parameters | When the mapping needs additional path parameters |
+| toModel(entity) | Coordinates converting an entity into a complete representation | Override to populate data and add links |
+| toCollectionModel(entities) | Converts an iterable of entities into a collection model | Usually uses the default; override if the collection needs custom handling |
 
-instantiateModel không nhận ID riêng vì nó chỉ cần entity nguồn để khởi tạo object. ID được truyền cho createModelWithId để xây self link.
+instantiateModel does not take a separate ID because it only needs the source entity to instantiate the object. The ID is passed to createModelWithId to build the self link.
 
-### Vì sao không tự thêm self link trong instantiateModel?
+### Why shouldn't you add the self link inside instantiateModel?
 
-instantiateModel có thể được gọi từ createModelWithId, nơi lớp cơ sở đã biết controller, resource type và ID. Nếu tự thêm self link trong instantiateModel, có nguy cơ:
+instantiateModel may be called from createModelWithId, where the base class already knows the controller, resource type, and ID. Adding a self link manually inside instantiateModel risks:
 
-- Lặp lại logic tạo URI đã có trong lớp cơ sở.
-- Tạo link sai khi assembler hỗ trợ nhiều dạng ID hoặc path parameters.
-- Khó giữ nhất quán nếu controller mapping thay đổi.
+- Duplicating URI construction logic already present in the base class.
+- Generating wrong links when the assembler supports multiple ID forms or path parameters.
+- Making consistency harder to maintain when controller mappings change.
 
-Hãy để instantiateModel tạo object. Dùng createModelWithId để gắn self link. Các link nghiệp vụ khác có thể được thêm trong toModel.
+Let instantiateModel create the object. Use createModelWithId to attach the self link. Other business links can be added in toModel.
 
-## Dùng factory để tạo model
+## Using a factory to create models
 
-Không nhất thiết phải gọi constructor trực tiếp. Nếu model cần khởi tạo qua một factory, assembler có thể nhận factory bằng constructor injection rồi gọi factory trong instantiateModel.
+You do not have to invoke a constructor directly. If a model needs to be created via a factory, the assembler can receive the factory through constructor injection and call it inside instantiateModel.
 
-Ví dụ factory:
+Factory example:
 
 ~~~java
 @Component
@@ -306,13 +306,13 @@ class OrderModelAssembler
 }
 ~~~
 
-Factory hữu ích khi khởi tạo model có nhiều quy tắc hoặc cần tái sử dụng. Tuy nhiên, không nên đưa repository hoặc logic nghiệp vụ vào factory chỉ để tạo DTO. Việc lấy dữ liệu và quyết định nghiệp vụ nên nằm ở service; factory tập trung vào việc tạo representation model.
+A factory is useful when model creation involves multiple rules or needs to be reused. However, do not put repositories or business logic into a factory just to build a DTO. Data fetching and business decisions belong in services; the factory should focus on constructing the representation model.
 
-Nếu factory là Spring bean, hãy inject vào assembler. Không gọi new để tự tạo các dependency cần quản lý bởi Spring. Bản thân model thường chỉ là object dữ liệu, không nên chứa service hoặc repository.
+If the factory is a Spring bean, inject it into the assembler. Do not call new to manually create Spring-managed dependencies. The model itself should generally be a data object and should not hold services or repositories.
 
-## Kết hợp instantiateModel với assembler hoàn chỉnh
+## Combining instantiateModel in a complete assembler
 
-Ví dụ dưới đây thể hiện rõ vai trò của lớp cơ sở, phương thức override và việc thêm link bổ sung:
+The example below clearly shows the roles of the base class, the overridden method, and additional links:
 
 ~~~java
 import org.springframework.hateoas.server.mvc.RepresentationModelAssemblerSupport;
@@ -353,20 +353,20 @@ class OrderModelAssembler
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. instantiateModel tạo model với ID và mã đơn hàng qua constructor.
-2. createModelWithId gọi phương thức override và tự thêm self link.
-3. toModel điền trạng thái và thêm link đến collection.
-4. Link edit chỉ xuất hiện khi domain object cho biết đơn hàng có thể chỉnh sửa.
+1. instantiateModel creates the model with ID and order number via the constructor.
+2. createModelWithId invokes the overridden method and automatically adds the self link.
+3. toModel populates the status and adds the link to the collection.
+4. The edit link only appears when the domain object indicates the order is editable.
 
-Ví dụ giả định Order có id(), orderNumber(), status() và isEditable(), OrderController có các method all() và patch(id, request). Link edit chỉ công bố khả năng tương tác; server vẫn phải kiểm tra quyền và trạng thái khi nhận request.
+The example assumes Order has id(), orderNumber(), status(), and isEditable(), and OrderController has all() and patch(id, request) methods. The edit link only advertises interaction capability; the server must still check permissions and state when handling the request.
 
-## Tạo collection model
+## Creating a collection model
 
-RepresentationModelAssemblerSupport cũng hỗ trợ chuyển một tập hợp entity thành CollectionModel<D> thông qua toCollectionModel(...). Phương thức này gọi toModel cho từng entity, vì vậy logic khởi tạo trong instantiateModel được áp dụng cho mỗi item.
+RepresentationModelAssemblerSupport also supports converting a collection of entities into CollectionModel<D> via toCollectionModel(...). This method calls toModel for each entity, so the instantiation logic in instantiateModel is applied to every item.
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 @GetMapping
@@ -375,9 +375,9 @@ CollectionModel<OrderModel> all() {
 }
 ~~~
 
-Nếu service trả về List<Order>, mỗi phần tử được chuyển thành OrderModel thông qua toModel. Vì toModel gọi createModelWithId, mỗi item có self link.
+If the service returns List<Order>, each element is converted to OrderModel via toModel. Because toModel calls createModelWithId, each item gets a self link.
 
-Nếu collection cần link ở cấp ngoài như self, có thể bổ sung sau khi tạo:
+If the collection needs outer-level links such as self, add them after creation:
 
 ~~~java
 CollectionModel<OrderModel> collection =
@@ -385,28 +385,28 @@ CollectionModel<OrderModel> collection =
         .add(linkTo(methodOn(OrderController.class).all()).withSelfRel());
 ~~~
 
-instantiateModel chỉ tạo từng item; nó không tạo collection wrapper và không quyết định link cấp collection.
+instantiateModel only creates individual items; it does not create the collection wrapper and does not determine collection-level links.
 
-## Lưu ý về hiệu năng và thiết kế model
+## Performance and model design considerations
 
-Mặc định reflection giúp giảm mã khởi tạo, nhưng có thể tạo chi phí nhỏ khi mỗi entity đều cần tạo representation model. Override bằng constructor trực tiếp có thể giảm chi phí reflection, song chỉ nên làm khi có lý do rõ ràng hoặc đã đo hiệu năng.
+Default reflection reduces boilerplate initialization code, though it can introduce minor overhead when every entity requires creating a representation model. Overriding with a direct constructor call can avoid reflection overhead, though it should only be done when there is a clear reason or measured performance data.
 
-Một số nguyên tắc:
+Some guiding principles:
 
-- Model nên nhẹ, không chứa logic nghiệp vụ nặng.
-- Không truy vấn database trong instantiateModel; nếu cần dữ liệu, hãy tải ở service trước khi assembler chạy.
-- Không inject service hoặc repository vào representation model.
-- Ưu tiên constructor thể hiện các thuộc tính bắt buộc, nhưng không cần biến mọi model thành immutable nếu điều đó làm code phức tạp không cần thiết.
-- Nếu cần tạo model bằng factory, giữ factory tập trung vào việc dựng representation.
-- Không override instantiateModel chỉ để thêm link; dùng createModelWithId và toModel.
+- Models should be lightweight and contain no heavy business logic.
+- Do not query the database inside instantiateModel; if data is needed, load it in the service before the assembler runs.
+- Do not inject services or repositories into a representation model.
+- Prefer constructors that express mandatory properties, without forcing every model to be immutable if doing so adds unnecessary complexity.
+- If using a factory to build models, keep the factory focused on assembling the representation.
+- Do not override instantiateModel just to add links; use createModelWithId and toModel.
 
-Với collection lớn, instantiateModel được gọi nhiều lần qua quá trình assemble. Hãy tránh xử lý tốn kém ở đây và cân nhắc phân trang để giới hạn số model phải tạo trong một response.
+For large collections, instantiateModel is called many times during assembly. Avoid expensive operations here and consider pagination to limit how many models are constructed per response.
 
-## Kiểm thử instantiateModel
+## Testing instantiateModel
 
-Kiểm thử nên xác minh hai khía cạnh: model được tạo theo cách tùy biến và self link vẫn được gắn đúng. Có thể kiểm thử assembler trực tiếp để xác minh dữ liệu, sau đó dùng MVC test để xác minh serialization.
+Tests should verify two aspects: the model is created using the custom logic, and the self link is still attached accurately. You can unit test the assembler directly to verify data, then use MVC tests to verify serialization.
 
-Ví dụ unit test:
+Unit test example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -429,9 +429,9 @@ class OrderModelAssemblerTest {
 }
 ~~~
 
-Ví dụ giả định Order có constructor tương ứng, test nằm cùng package với assembler để truy cập phương thức protected và OrderModelAssembler không cần dependency bổ sung. Nếu assembler nhận factory qua constructor, hãy cung cấp factory giả hoặc cấu hình test phù hợp. Test này tập trung vào bước khởi tạo; status được gán sau đó trong toModel.
+The example assumes Order has a matching constructor, the test is in the same package as the assembler to access the protected method, and OrderModelAssembler needs no additional dependencies. If the assembler takes a factory via its constructor, provide a fake factory or appropriate test configuration. This test focuses on instantiation; status is populated later in toModel.
 
-### Kiểm thử self link qua MVC
+### Testing the self link via MVC
 
 ~~~java
 import static org.hamcrest.Matchers.endsWith;
@@ -464,38 +464,38 @@ class OrderControllerHypermediaTest {
 }
 ~~~
 
-Test giả định order ID 42 tồn tại, controller dùng mapping /orders/{id} và trả representation HAL. MVC test xác minh self link sau khi request context đã được thiết lập. Khi ứng dụng dùng context path hoặc proxy prefix, nên kiểm tra URI theo cấu hình thực tế.
+The test assumes order ID 42 exists, the controller uses the /orders/{id} mapping, and it returns a HAL representation. The MVC test verifies the self link once the request context has been set up. When the application uses a context path or proxy prefix, verify URIs against the actual deployment configuration.
 
-Các trường hợp nên kiểm thử:
+Cases that should be tested:
 
-1. Model dùng constructor tham số được tạo đúng từ entity.
-2. Các thuộc tính được điền trong toModel có giá trị chính xác.
-3. createModelWithId vẫn tạo self link với ID đúng.
-4. Link nghiệp vụ được thêm theo trạng thái phù hợp.
-5. toCollectionModel áp dụng cùng quy tắc khởi tạo cho từng phần tử.
-6. Entity đầu vào không hợp lệ được xử lý theo hợp đồng assembler.
-7. Model không cần constructor không tham số khi instantiateModel đã được override.
+1. Models with parameterized constructors are instantiated accurately from the entity.
+2. Properties populated in toModel have the expected values.
+3. createModelWithId still generates the self link with the right ID.
+4. Business links are added according to the appropriate state.
+5. toCollectionModel applies the same instantiation rules to each element.
+6. Invalid input entities are handled per the assembler contract.
+7. The model does not require a no-arg constructor when instantiateModel is overridden.
 
-## Những sai lầm thường gặp
+## Common mistakes
 
-**Nghĩ instantiateModel là nơi chuyển đổi toàn bộ entity.** Phương thức này chỉ khởi tạo instance. Hãy điền dữ liệu và thêm link trong toModel.
+**Thinking instantiateModel is where the entire entity is converted.** This method only instantiates the instance. Populate remaining data and add links in toModel.
 
-**Quên override khi model không có constructor không tham số.** Cơ chế mặc định dùng reflection và giả định constructor không tham số. Hãy override instantiateModel nếu model cần constructor khác.
+**Forgetting to override when the model lacks a no-arg constructor.** The default mechanism uses reflection and assumes a no-arg constructor. Override instantiateModel if the model requires another constructor.
 
-**Tự tạo model trong toModel rồi bỏ qua createModelWithId.** Cách này có thể khiến self link tự động không được thêm. Dùng createModelWithId nếu muốn tận dụng mapping controller.
+**Instantiating the model manually in toModel and skipping createModelWithId.** This prevents the automatic self link from being added. Use createModelWithId if you want to leverage the controller mapping.
 
-**Tự thêm self link trong instantiateModel.** Việc này trộn trách nhiệm khởi tạo object với tạo link. Để createModelWithId xử lý self link.
+**Adding the self link manually inside instantiateModel.** This mixes object instantiation with link creation. Let createModelWithId handle the self link.
 
-**Đặt truy vấn hoặc nghiệp vụ trong instantiateModel.** Assembler không nên trở thành tầng truy cập dữ liệu. Chuẩn bị dữ liệu ở service trước khi chuyển đổi.
+**Putting queries or business logic in instantiateModel.** An assembler should not become a data access layer. Prepare data in services before conversion.
 
-**Dùng reflection hoặc factory phức tạp mà không có lý do.** Nếu model có constructor không tham số, mặc định thường đủ dùng. Chỉ tùy biến khi cấu trúc model hoặc yêu cầu đo được đòi hỏi.
+**Using complex reflection or factories without reason.** If the model has a no-arg constructor, the default is usually sufficient. Only customize when model structure or measured requirements call for it.
 
-**Đưa dependency nghiệp vụ vào model.** Representation model nên là dữ liệu được serialize, không phải Spring service. Giữ dependency ở assembler hoặc factory.
+**Putting business dependencies inside the model.** A representation model should be serializable data, not a Spring service. Keep dependencies in the assembler or factory.
 
-## Kết luận
+## Conclusion
 
-instantiateModel(T entity) là extension point của RepresentationModelAssemblerSupport, dùng để tạo instance representation model. Mặc định, Spring HATEOAS tạo object bằng reflection và yêu cầu constructor không tham số. Khi model cần constructor tham số, factory hoặc cách khởi tạo khác, override phương thức này để kiểm soát việc tạo object.
+instantiateModel(T entity) is an extension point of RepresentationModelAssemblerSupport used to instantiate representation models. By default, Spring HATEOAS creates objects using reflection and requires a no-arg constructor. When a model needs a parameterized constructor, a factory, or custom initialization, override this method to control object creation.
 
-Trong toModel, hãy gọi createModelWithId(id, entity) để lớp cơ sở dùng instantiateModel và thêm self link theo controller mapping. Sau đó điền các thuộc tính và link nghiệp vụ. Cách tách trách nhiệm này giữ model dễ kiểm soát, tránh lặp logic tạo URI và giúp cùng một quy tắc khởi tạo được tái sử dụng khi assemble collection.
+Inside toModel, call createModelWithId(id, entity) so the base class invokes instantiateModel and adds the self link according to the controller mapping. Then populate properties and business links. This separation of responsibilities keeps models easy to control, avoids duplicating URI construction logic, and lets the same instantiation rule be reused when assembling collections.
 
-Tài liệu tham khảo: [Spring HATEOAS Reference — Representation model assembler support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-relation-assembler).
+Reference: [Spring HATEOAS Reference — Representation model assembler support](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.link-relation-assembler).

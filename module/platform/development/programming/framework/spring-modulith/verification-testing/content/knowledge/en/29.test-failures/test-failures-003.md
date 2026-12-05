@@ -1,74 +1,74 @@
-# NoSuchBeanDefinitionException do bootstrap quá hẹp
+# NoSuchBeanDefinitionException Due to Overly Narrow Bootstrap
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Test failure** của học phần **Spring Modulith Verification & Testing**, lỗi `NoSuchBeanDefinitionException` có thể xuất hiện khi chạy `@ApplicationModuleTest` dù cùng ứng dụng vẫn khởi động bình thường với `@SpringBootTest`. Một nguyên nhân đặc trưng của ứng dụng modular là **phạm vi bootstrap quá hẹp**: test chỉ khởi động module đang kiểm tra, trong khi một service của module đó cần bean triển khai nằm ở module phụ thuộc.
+In the **Test failure** chapter of the **Spring Modulith Verification & Testing** module, `NoSuchBeanDefinitionException` can occur when running `@ApplicationModuleTest` even though the same application starts normally with `@SpringBootTest`. A characteristic cause in modular applications is an **overly narrow bootstrap scope**: the test starts only the module under test, while a service in that module needs an implementation bean residing in a dependent module.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **class tồn tại trên classpath** không đồng nghĩa **bean tồn tại trong ApplicationContext**.
-- Đọc chuỗi `Failed to load ApplicationContext → UnsatisfiedDependencyException → NoSuchBeanDefinitionException` và xác định đúng dependency bị thiếu.
-- Hiểu các chế độ `@ApplicationModuleTest`: `STANDALONE`, `DIRECT_DEPENDENCIES` và `ALL_DEPENDENCIES`, cùng hệ quả đối với component scanning và test context.
-- Chọn giữa **test double cho API công khai** và **bootstrap module phụ thuộc thật** tùy mục tiêu kiểm thử.
-- Viết test Spring Modulith minh họa cả cách sửa bằng `@TestConfiguration` lẫn cách sửa bằng `BootstrapMode.DIRECT_DEPENDENCIES`.
-- Phân biệt lỗi bootstrap quá hẹp với bean không được đăng ký do `@Profile`, `@Conditional`, thiếu `@Component`, qualifier, classpath hay lỗi khởi tạo.
-- Kết hợp `ApplicationModules.verify()`, `PublishedEvents`, kiểm thử tích hợp database và quality gate trong CI mà không làm mất giá trị kiểm tra ranh giới module.
+- Explain why **a class existing on the classpath** does not mean **a bean exists in the ApplicationContext**.
+- Read the `Failed to load ApplicationContext → UnsatisfiedDependencyException → NoSuchBeanDefinitionException` chain and pinpoint the missing dependency.
+- Understand `@ApplicationModuleTest` modes: `STANDALONE`, `DIRECT_DEPENDENCIES`, and `ALL_DEPENDENCIES`, along with their impact on component scanning and the test context.
+- Choose between a **test double for a public API** and **bootstrapping real dependent modules** depending on the test objective.
+- Write Spring Modulith tests illustrating both the `@TestConfiguration` fix and the `BootstrapMode.DIRECT_DEPENDENCIES` fix.
+- Distinguish an overly narrow bootstrap failure from beans unregistered due to `@Profile`, `@Conditional`, missing `@Component`, qualifiers, classpath issues, or initialization failures.
+- Combine `ApplicationModules.verify()`, `PublishedEvents`, database integration testing, and CI quality gates without sacrificing module boundary verification.
 
-## 1. Bài toán: ứng dụng chạy, module test lại thiếu bean
+## 1. The Problem: Application Runs, Module Test Lacks a Bean
 
-Giả sử ứng dụng Spring Boot có hai application module:
+Suppose a Spring Boot application has two application modules:
 
-- `orders`: tiếp nhận yêu cầu đặt hàng và phát `OrderPlaced`.
-- `inventory`: cung cấp API công khai `StockAvailability` để trả lời còn hàng hay không.
+- `orders`: receives order requests and publishes `OrderPlaced`.
+- `inventory`: provides the public API `StockAvailability` to answer whether stock is available.
 
-`OrderCheckoutService` trong `orders` nhận `StockAvailability` qua constructor. Implementation `DatabaseStockAvailability` nằm trong package nội bộ `inventory.internal`, được đăng ký làm Spring bean.
+`OrderCheckoutService` in `orders` receives `StockAvailability` through its constructor. The implementation `DatabaseStockAvailability` resides in the internal package `inventory.internal`, registered as a Spring bean.
 
-Khi chạy toàn bộ ứng dụng, Spring có thể tạo bean ở cả hai module:
+When running the full application, Spring can create beans in both modules:
 
 ```text
-ApplicationContext toàn ứng dụng
+Full application ApplicationContext
   orders.OrderCheckoutService
-    └─ inventory.StockAvailability (interface công khai)
+    └─ inventory.StockAvailability (public interface)
          └─ inventory.internal.DatabaseStockAvailability (@Service)
 ```
 
-Nhưng một test `@ApplicationModuleTest` của `orders` ở chế độ `STANDALONE` tập trung bootstrap module `orders`. Module `inventory` **không mặc nhiên được khởi động** chỉ vì `orders` có một dependency về kiểu Java tới nó.
+However, an `@ApplicationModuleTest` for `orders` in `STANDALONE` mode focuses on bootstrapping the `orders` module. The `inventory` module **is not automatically started** just because `orders` has a Java type dependency on it.
 
 ```text
-ApplicationContext của orders module test (STANDALONE)
-  orders.OrderCheckoutService       [Có]
-    └─ yêu cầu StockAvailability     [Không có bean phù hợp]
+orders module test ApplicationContext (STANDALONE)
+  orders.OrderCheckoutService       [Present]
+    └─ requires StockAvailability    [No matching bean]
 
   inventory.internal.DatabaseStockAvailability
-                                   [Ngoài phạm vi bootstrap]
+                                   [Outside bootstrap scope]
 ```
 
-Kết quả thường là lỗi khi Spring tạo `OrderCheckoutService`, trước khi phương thức `@Test` được thực thi.
+The result is usually an error when Spring creates `OrderCheckoutService`, before the `@Test` method executes.
 
-> **“Bootstrap quá hẹp” không có nghĩa Spring Modulith bị lỗi.** `STANDALONE` cố ý cô lập module để tạo test nhanh và làm rõ API phụ thuộc. Cần chọn cách cung cấp dependency phù hợp, chứ không mặc định tải toàn ứng dụng để lỗi biến mất.
+> **“Overly narrow bootstrap” does not mean Spring Modulith is broken.** `STANDALONE` intentionally isolates the module to keep tests fast and make dependency APIs explicit. Choose the right way to supply the dependency rather than loading the entire application by default just to make the error vanish.
 
-## 2. Bean trên classpath khác bean trong context như thế nào?
+## 2. How Does a Class on the Classpath Differ from a Bean in the Context?
 
-Để hiểu `NoSuchBeanDefinitionException`, cần phân biệt ba tầng.
+To understand `NoSuchBeanDefinitionException`, distinguish three layers.
 
-| Tầng | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Classpath** | JVM có thể tải lớp/interface không? | `com.example.shop.inventory.StockAvailability` compile và import được |
-| **Bean definition** | Spring context có đăng ký một bean phù hợp không? | Bean definition của `DatabaseStockAvailability` có được scan/import không? |
-| **Bean instance / injection** | Spring có tạo được bean rồi inject cho service không? | `OrderCheckoutService` có nhận được một `StockAvailability` không? |
+| **Classpath** | Can the JVM load the class/interface? | `com.example.shop.inventory.StockAvailability` compiles and can be imported |
+| **Bean definition** | Did the Spring context register a matching bean? | Is `DatabaseStockAvailability`'s bean definition scanned/imported? |
+| **Bean instance / injection** | Can Spring instantiate the bean and inject it into the service? | Did `OrderCheckoutService` receive a `StockAvailability`? |
 
-Trong trường hợp bootstrap hẹp, interface `StockAvailability` **có trên classpath**, nhưng implementation của nó không được đăng ký trong context hiện tại. Vì vậy:
+In a narrow-bootstrap failure, the `StockAvailability` interface **is on the classpath**, yet its implementation is not registered in the current context. Therefore:
 
-- Không nhất thiết có `ClassNotFoundException`.
-- Không nhất thiết có lỗi biên dịch.
-- Có thể có `NoSuchBeanDefinitionException` do không có bean candidate phù hợp.
-- Nếu sau khi mở phạm vi module mà implementation được đăng ký nhưng database không kết nối được, lỗi mới có thể chuyển thành `BeanCreationException` hoặc exception về datasource.
+- There is not necessarily a `ClassNotFoundException`.
+- There is not necessarily a compilation error.
+- There may be a `NoSuchBeanDefinitionException` because there is no qualifying bean candidate.
+- If, after widening module scope, the implementation is registered yet the database cannot connect, the error may turn into a `BeanCreationException` or datasource exception.
 
-Lỗi là ở **đồ thị bean của test context**, chưa chứng minh logic đặt hàng hay event `OrderPlaced` sai.
+The failure is in the **test context's bean graph**, not proof that order logic or the `OrderPlaced` event is wrong.
 
-## 3. Đọc stack trace để nhận biết lỗi bootstrap
+## 3. Reading the Stack Trace to Recognize Bootstrap Failures
 
-Đây là một **stack trace giả lập đã rút gọn** cho test `OrderCheckoutModuleTests`:
+Here is an **abbreviated simulated stack trace** for `OrderCheckoutModuleTests`:
 
 ```text
 java.lang.IllegalStateException:
@@ -94,18 +94,18 @@ Caused by: org.springframework.beans.factory.
        DefaultListableBeanFactory.raiseNoMatchingBeanFound(...)
 ```
 
-Đọc log theo trình tự:
+Reading the log in sequence:
 
-1. **Tên test:** `OrderCheckoutModuleTests` thuộc package `orders`.
-2. **Lỗi bọc ngoài:** `Failed to load ApplicationContext` báo context không tạo được; chưa có assertion chạy.
-3. **Bean không tạo được:** `orderCheckoutService`.
-4. **Injection point:** `constructor parameter 0` là dependency đầu tiên.
-5. **Nguyên nhân cụ thể:** không có bean candidate kiểu `com.example.shop.inventory.StockAvailability`.
-6. **Giả thuyết cần kiểm chứng:** implementation thực ở module `inventory` không được đưa vào phạm vi `STANDALONE` của `orders`.
+1. **Test name:** `OrderCheckoutModuleTests` in package `orders`.
+2. **Outer error:** `Failed to load ApplicationContext` indicates the context failed to initialize; no assertions ran.
+3. **Bean that failed to instantiate:** `orderCheckoutService`.
+4. **Injection point:** `constructor parameter 0` is the first dependency.
+5. **Specific cause:** no bean candidate of type `com.example.shop.inventory.StockAvailability`.
+6. **Hypothesis to verify:** the real implementation in the `inventory` module was not included in `orders`'s `STANDALONE` scope.
 
-Không nên kết luận chỉ từ dòng `Failed to load ApplicationContext`; cần đọc chuỗi `Caused by` và **fully qualified type**. Cũng không nên thấy thiếu một interface rồi lập tức thêm `@ComponentScan("com.example.shop")`, vì cách này có thể phá mục tiêu của module test.
+Do not draw conclusions from the `Failed to load ApplicationContext` line alone; read the `Caused by` chain and the **fully qualified type**. Nor should you see a missing interface and immediately add `@ComponentScan("com.example.shop")`, because doing so can defeat the purpose of a module test.
 
-### 3.1. Đọc exception từ ngoài vào trong, rồi kiểm tra từ trong ra ngoài
+### 3.1. Read Exceptions Outside-In, Then Verify Inside-Out
 
 ```mermaid
 flowchart TD
@@ -113,29 +113,29 @@ flowchart TD
     B --> C["Bean: orderCheckoutService"]
     C --> D["Constructor parameter 0"]
     D --> E["NoSuchBeanDefinitionException: StockAvailability"]
-    E --> F{"Implementation ở đâu?"}
-    F -->|"Cùng orders"| G["Kiểm tra @Component, @Bean, profile, qualifier"]
-    F -->|"Module inventory"| H["Kiểm tra BootstrapMode và dependency graph"]
-    H --> I{"Mục tiêu test?"}
-    I -->|"Contract của orders"| J["Test stub tại public interface"]
-    I -->|"Orders + inventory thật"| K["DIRECT_DEPENDENCIES/integration test"]
+    E --> F{"Where is the implementation?"}
+    F -->|"Inside orders"| G["Check @Component, @Bean, profile, qualifier"]
+    F -->|"Module inventory"| H["Check BootstrapMode and dependency graph"]
+    H --> I{"Test goal?"}
+    I -->|"Contract of orders"| J["Test stub at public interface"]
+    I -->|"Real orders + inventory"| K["DIRECT_DEPENDENCIES/integration test"]
 ```
 
-**Nguyên nhân sâu nhất** thường là điểm khởi đầu tốt, nhưng không phải lúc nào cũng là kết luận cuối. Nếu `NoSuchBeanDefinitionException` xuất hiện vì `@Qualifier("primaryStock")` không khớp tên bean, mở thêm module chưa chắc giải quyết được. Cần kiểm tra injection point và quy tắc chọn bean.
+**The deepest cause** is usually a good starting point, though not always the final conclusion. If `NoSuchBeanDefinitionException` occurs because `@Qualifier("primaryStock")` does not match a bean name, adding more modules might not solve it. Inspect the injection point and bean selection rules.
 
-## 4. STANDALONE, DIRECT_DEPENDENCIES và ALL_DEPENDENCIES
+## 4. STANDALONE, DIRECT_DEPENDENCIES, and ALL_DEPENDENCIES
 
-`@ApplicationModuleTest` của Spring Modulith khởi động test context theo module chứa test. Các bootstrap mode xác định phạm vi được phép khởi động:
+Spring Modulith's `@ApplicationModuleTest` starts the test context based on the module containing the test. Bootstrap modes define the allowed startup scope:
 
-| Bootstrap mode | Ý nghĩa | Thích hợp khi |
+| Bootstrap mode | Meaning | Suitable when |
 | --- | --- | --- |
-| `STANDALONE` | Chỉ bootstrap module đang được test theo quy tắc của Spring Modulith; dependency ngoài có thể cần test double | Unit/module integration test tập trung API và hành vi của một module |
-| `DIRECT_DEPENDENCIES` | Bootstrap module đang test cùng **các module mà nó phụ thuộc trực tiếp** | Kiểm tra integration của module với dependency trực tiếp |
-| `ALL_DEPENDENCIES` | Bootstrap module đang test cùng **các module phụ thuộc bắc cầu** cần thiết | Luồng test cần nhiều lớp dependency thực |
+| `STANDALONE` | Bootstraps only the module under test per Spring Modulith rules; external dependencies may need test doubles | Unit/module integration tests focused on a single module's API and behavior |
+| `DIRECT_DEPENDENCIES` | Bootstraps the module under test plus **the modules it directly depends on** | Testing integration between the module and its direct dependencies |
+| `ALL_DEPENDENCIES` | Bootstraps the module under test plus **required transitive dependency modules** | Test flows needing multiple layers of real dependencies |
 
-`ALL_DEPENDENCIES` **không có nghĩa toàn bộ các module không liên quan cũng được khởi động**. Nó khác một bài `@SpringBootTest` toàn ứng dụng. Tùy cấu trúc project, Spring Modulith còn có cấu hình riêng về module detection, exposed API và dependency constraints; vì vậy phạm vi thực tế phải được hiểu từ module graph, không chỉ nhìn tên mode.
+`ALL_DEPENDENCIES` **does not mean all unrelated modules are started too**. It differs from a full-application `@SpringBootTest`. Depending on project structure, Spring Modulith also has dedicated settings for module detection, exposed APIs, and dependency constraints; therefore actual scope must be understood from the module graph, not just the mode name.
 
-Mẫu khai báo:
+Declaration patterns:
 
 ```java
 import org.springframework.modulith.test.ApplicationModuleTest;
@@ -144,31 +144,31 @@ import org.springframework.modulith.test.ApplicationModuleTest.BootstrapMode;
 @ApplicationModuleTest(
         mode = BootstrapMode.STANDALONE)
 class OrdersAloneTests {
-    // Chỉ orders; cung cấp test double nếu cần API ngoài.
+    // Only orders; provide test doubles if external APIs are needed.
 }
 
 @ApplicationModuleTest(
         mode = BootstrapMode.DIRECT_DEPENDENCIES)
 class OrdersWithInventoryTests {
-    // Orders + các module dependency trực tiếp.
+    // Orders + direct dependency modules.
 }
 
 @ApplicationModuleTest(
         mode = BootstrapMode.ALL_DEPENDENCIES)
 class OrdersWithTransitiveDependenciesTests {
-    // Orders + các module dependency trực tiếp/bắc cầu.
+    // Orders + direct/transitive dependency modules.
 }
 ```
 
-Các class trên chỉ minh họa annotation/mode, chưa phải ba bài test hoàn chỉnh. Không nên đặt tất cả trong một source file với test setup thực và cho rằng chúng đều cần chạy trong project.
+The classes above only illustrate annotations/modes, not three complete tests. You should not put them all in one source file with real test setup and assume all of them need to run in a project.
 
-**Không có mode nào bảo đảm mọi bean cần thiết sẽ tạo được.** Nếu implementation thiếu `@Service`, bị vô hiệu hóa bởi profile hoặc cần DB chưa cấu hình, mở rộng bootstrap vẫn có thể thất bại vì lý do khác.
+**No mode guarantees every required bean will be created.** If an implementation lacks `@Service`, is disabled by a profile, or needs an unconfigured DB, expanding bootstrap can still fail for another reason.
 
-## 5. Ví dụ đầy đủ: thiếu StockAvailability ở module orders
+## 5. Complete Example: Missing StockAvailability in the orders Module
 
-Giả định Java 17+, Spring Boot, JUnit Jupiter, AssertJ và Spring Modulith. Lớp `ShopApplication` có `@SpringBootApplication` nằm trong package `com.example.shop`, còn `orders` và `inventory` được nhận diện là hai application module trực tiếp dưới package gốc.
+Assume Java 17+, Spring Boot, JUnit Jupiter, AssertJ, and Spring Modulith. `ShopApplication` with `@SpringBootApplication` resides in package `com.example.shop`, while `orders` and `inventory` are detected as two direct application modules under the root package.
 
-Thư mục ví dụ:
+Example directory layout:
 
 ```text
 src/main/java/com/example/shop/
@@ -187,7 +187,7 @@ src/test/java/com/example/shop/orders/
 └── OrderInventoryIntegrationTests.java
 ```
 
-Thêm `spring-modulith-starter-test` trong phạm vi test bằng dependency Maven; dùng BOM tương thích với Spring Boot để quản lý version:
+Add `spring-modulith-starter-test` in test scope via Maven dependency; use a Spring Boot–compatible BOM to manage the version:
 
 ```xml
 <dependency>
@@ -197,9 +197,9 @@ Thêm `spring-modulith-starter-test` trong phạm vi test bằng dependency Mave
 </dependency>
 ```
 
-### 5.1. Public interface của module inventory
+### 5.1. Public Interface of the inventory Module
 
-Tệp `src/main/java/com/example/shop/inventory/StockAvailability.java`:
+File `src/main/java/com/example/shop/inventory/StockAvailability.java`:
 
 ```java
 package com.example.shop.inventory;
@@ -212,11 +212,11 @@ public interface StockAvailability {
 }
 ```
 
-Interface được đặt ở **package gốc của module `inventory`** để thể hiện API mà module `orders` có thể sử dụng. Nếu đặt API trong một package con, ứng dụng thực tế có thể cần định nghĩa **named interface** hoặc exposed API phù hợp với quy tắc module.
+The interface is placed in the **root package of the `inventory` module** to represent the API that `orders` may use. If placed in a subpackage, a real application might need a **named interface** or exposed API conforming to module rules.
 
-### 5.2. Bean thật nằm trong module inventory
+### 5.2. Real Bean Inside the inventory Module
 
-Tệp `src/main/java/com/example/shop/inventory/internal/InMemoryStockAvailability.java`:
+File `src/main/java/com/example/shop/inventory/internal/InMemoryStockAvailability.java`:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -231,19 +231,19 @@ public class InMemoryStockAvailability
 
     @Override
     public boolean isAvailable(UUID productId) {
-        // Demo: tồn kho luôn đủ. Production sẽ dùng repository.
+        // Demo: stock is always sufficient. Production would use a repository.
         return true;
     }
 }
 ```
 
-Trong ứng dụng đầy đủ, `@Service` này là bean có thể inject qua `StockAvailability`. Nhưng vì nó thuộc **module inventory**, ta **không mặc định** nó có mặt trong module test `orders` ở `STANDALONE`.
+In the full application, this `@Service` is an injectable bean for `StockAvailability`. However, since it belongs to the **inventory module**, we **do not assume** it is present in an `orders` module test under `STANDALONE`.
 
-Không nên di chuyển class implementation này vào `orders` chỉ để một test xanh: điều đó trộn trách nhiệm tồn kho vào module đặt hàng, làm yếu tính modular.
+Do not move this implementation class into `orders` just to make a test pass: that mixes inventory responsibilities into the orders module, weakening modularity.
 
-### 5.3. Service của module orders
+### 5.3. Service of the orders Module
 
-Tệp `src/main/java/com/example/shop/orders/OrderPlaced.java`:
+File `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
 ```java
 package com.example.shop.orders;
@@ -256,7 +256,7 @@ public record OrderPlaced(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/orders/OrderCheckoutService.java`:
+File `src/main/java/com/example/shop/orders/OrderCheckoutService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -294,11 +294,11 @@ public class OrderCheckoutService {
 }
 ```
 
-Khi Spring tạo `OrderCheckoutService`, nó cần một bean `StockAvailability` trước khi phương thức `checkout(…)` được gọi. Nếu bean không tồn tại, **lỗi bootstrap** xảy ra; `PublishedEvents` chưa có dịp ghi nhận `OrderPlaced`.
+When Spring creates `OrderCheckoutService`, it needs a `StockAvailability` bean before `checkout(…)` is ever called. If the bean does not exist, a **bootstrap failure** occurs; `PublishedEvents` never gets a chance to record `OrderPlaced`.
 
-### 5.4. Test gây lỗi do bootstrap quá hẹp
+### 5.4. Test Failing Due to Overly Narrow Bootstrap
 
-Tệp demo `src/test/java/com/example/shop/orders/OrderCheckoutBrokenTests.java`:
+Demo file `src/test/java/com/example/shop/orders/OrderCheckoutBrokenTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -316,22 +316,22 @@ class OrderCheckoutBrokenTests {
 
     @Test
     void shouldPlaceOrder() {
-        // Nếu thiếu StockAvailability, test không tới dòng này.
+        // If StockAvailability is missing, the test never reaches this line.
     }
 }
 ```
 
-**Dự kiến lỗi:** không có bean `StockAvailability`, bean `OrderCheckoutService` tạo thất bại và Spring Test báo `Failed to load ApplicationContext`. Đây là test **cố tình sai** nhằm tái hiện vấn đề; không giữ nó trong suite CI sau khi bài thực hành kết thúc.
+**Expected error:** without a `StockAvailability` bean, `OrderCheckoutService` instantiation fails and Spring Test reports `Failed to load ApplicationContext`. This test is **intentionally broken** to reproduce the issue; do not keep it in the CI suite after completing the exercise.
 
-Chú ý: tên exception và thông báo có thể hơi khác theo phiên bản Spring Boot/Spring Framework. Điểm ổn định của chẩn đoán là **một dependency cần inject không có candidate trong context**.
+Note: exact exception names and messages may vary slightly by Spring Boot/Spring Framework version. The constant diagnostic signal is that **a dependency required for injection has no candidate in the context**.
 
-## 6. Cách sửa A: test double cho dependency ngoài module
+## 6. Fix A: Test Double for Cross-Module Dependency
 
-Nếu mục tiêu là kiểm thử **hợp đồng nghiệp vụ của module orders** — có hàng thì phát `OrderPlaced`, hết hàng thì không phát — ta không cần khởi động implementation thật của module `inventory`. Hãy cung cấp một bean stub cho public interface `StockAvailability` trong test context.
+If the goal is to test the **business contract of the orders module** — publish `OrderPlaced` when in stock, do not publish when out of stock — we do not need to boot the real `inventory` module implementation. Provide a stub bean for the public `StockAvailability` interface in the test context.
 
-### 6.1. Module test với @TestConfiguration và @Import
+### 6.1. Module Test with @TestConfiguration and @Import
 
-Tệp `src/test/java/com/example/shop/orders/OrderCheckoutModuleTests.java`:
+File `src/test/java/com/example/shop/orders/OrderCheckoutModuleTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -432,32 +432,32 @@ class OrderCheckoutModuleTests {
 }
 ```
 
-**Vì sao cách này giải quyết đúng vấn đề?**
+**Why does this solve the right problem?**
 
-1. `@ApplicationModuleTest` vẫn chỉ bootstrap module `orders`.
-2. `@Import(TestStockConfiguration.class)` đăng ký một bean test trong context.
-3. `StubStockAvailability` implements public interface `StockAvailability`, nên Spring có candidate để inject vào `OrderCheckoutService`.
-4. Test điều khiển kết quả phụ thuộc ngoài module theo từng tình huống; `PublishedEvents` xác minh chính service của `orders` đã phát đúng event.
+1. `@ApplicationModuleTest` still bootstraps only the `orders` module.
+2. `@Import(TestStockConfiguration.class)` registers a test bean in the context.
+3. `StubStockAvailability` implements the public `StockAvailability` interface, giving Spring a candidate to inject into `OrderCheckoutService`.
+4. The test controls the external dependency's outcome per scenario; `PublishedEvents` verifies that `orders`'s own service published the proper event.
 
-Hai test xác minh **behavior contract** của `orders`, không khẳng định code tồn kho production hoạt động. Việc dùng public interface thay vì truy cập `inventory.internal` giữ ranh giới Spring Modulith rõ ràng.
+Both tests verify the **behavior contract** of `orders`, without claiming production inventory code works. Using the public interface rather than accessing `inventory.internal` keeps Spring Modulith boundaries clear.
 
-### 6.2. Vì sao dùng stub thay vì mock toàn bộ service?
+### 6.2. Why Use a Stub Instead of Mocking the Entire Service?
 
-Nếu mock `OrderCheckoutService`, ta không còn kiểm chứng nhánh `checkout(…)` hoặc việc gọi `ApplicationEventPublisher` của chính service đó. Stub **dependency nằm ngoài phạm vi test** thì hợp lý; mock **đối tượng đang cần kiểm tra** thì dễ tạo bài test không phản ánh hành vi production.
+If you mock `OrderCheckoutService`, you no longer verify its `checkout(…)` branches or its `ApplicationEventPublisher` calls. Stubbing a **dependency outside the test scope** makes sense; mocking **the very subject under test** produces tests that do not reflect production behavior.
 
-Spring Framework/Spring Boot ở các phiên bản khác nhau cung cấp khả năng test bean override bằng `@MockitoBean` hoặc `@MockBean`. Cơ chế mock cũng có thể dùng thay stub khi phù hợp với phiên bản dự án. Nhưng ví dụ `@TestConfiguration` ở đây không phụ thuộc API mocking và làm rõ **bean được cung cấp cho đúng interface**, không cần thay đổi code production.
+Different Spring Framework/Spring Boot versions provide test bean overrides via `@MockitoBean` or `@MockBean`. Mocking mechanisms can also replace stubs when appropriate for your project's version. However, the `@TestConfiguration` example here does not rely on a mocking API and clearly shows **a bean provided for the exact interface**, with no production code changes required.
 
-### 6.3. Cẩn thận với test context cache
+### 6.3. Be Careful with the Test Context Cache
 
-Spring Test có thể cache context và dùng lại bean giữa các test method. `StubStockAvailability` trong ví dụ có trạng thái, nên test đặt `setAvailable(true/false)` trước hành động và reset tại `@AfterEach`.
+Spring Test can cache contexts and reuse beans across test methods. `StubStockAvailability` in the example holds state, so tests call `setAvailable(true/false)` before acting and reset in `@AfterEach`.
 
-Nếu suite cho chạy test song song trong cùng context, một stub mutable dùng chung có thể khiến test tác động lẫn nhau. Khi đó nên dùng fixture cô lập hơn, stub không trạng thái, cấu hình test riêng hoặc hạn chế chạy song song đối với bean trạng thái chung.
+If the suite runs tests in parallel within the same context, a shared mutable stub can cause tests to interfere with each other. In that case, use more isolated fixtures, stateless stubs, dedicated test configurations, or restrict parallel execution on stateful shared beans.
 
-Không coi context cache là lỗi framework; đó là cơ chế tối ưu. Test phải kiểm soát shared state của chính mình.
+Do not treat context caching as a framework bug; it is an optimization. Tests must manage their own shared state.
 
-## 7. Cách sửa B: bootstrap module inventory thật
+## 7. Fix B: Bootstrapping the Real inventory Module
 
-Nếu mục tiêu của test là **orders dùng chính implementation của inventory** — ví dụ cần kiểm tra wiring, repository hoặc transaction thực — stub không đủ. Có thể chọn mode rộng hơn:
+If the test goal is that **orders uses inventory's actual implementation** — for instance to verify real wiring, repositories, or transactions — a stub is not enough. You can choose a wider mode:
 
 ```java
 package com.example.shop.orders;
@@ -494,71 +494,71 @@ class OrderInventoryIntegrationTests {
 }
 ```
 
-Trong cấu trúc mẫu, module `orders` có dependency trực tiếp tới API công khai của `inventory`. Mode `DIRECT_DEPENDENCIES` cho phép test bootstrap dependency module phù hợp, vì vậy bean `InMemoryStockAvailability` trong `inventory.internal` có thể được tạo và inject vào `orders`.
+In the sample layout, `orders` has a direct dependency on `inventory`'s public API. `DIRECT_DEPENDENCIES` mode allows the test to bootstrap matching dependency modules, so the `InMemoryStockAvailability` bean in `inventory.internal` can be created and injected into `orders`.
 
-Đây là một **module integration test**, không còn cô lập `orders` như phương án A. Nếu implementation thật của inventory truy cập JPA, datasource, migration hoặc Testcontainers, test cần cung cấp hạ tầng tương ứng. Một context fail mới về DB không chứng minh `DIRECT_DEPENDENCIES` là sai; nó chỉ cho thấy phạm vi được mở rộng và cần cấu hình integration đúng.
+This is a **module integration test**, no longer isolating `orders` like option A. If `inventory`'s real implementation accesses JPA, a datasource, migrations, or Testcontainers, the test must provide the corresponding infrastructure. A new DB context failure does not prove `DIRECT_DEPENDENCIES` is wrong; it simply shows the scope widened and proper integration configuration is needed.
 
-### 7.1. Khi nào chọn ALL_DEPENDENCIES?
+### 7.1. When to Choose ALL_DEPENDENCIES?
 
-Giả sử `orders` phụ thuộc `inventory`, còn `inventory` phụ thuộc `catalog` thông qua một API hợp lệ. Nếu integration test cần cả chuỗi module, `ALL_DEPENDENCIES` có thể là lựa chọn phù hợp:
+Suppose `orders` depends on `inventory`, and `inventory` depends on `catalog` via a valid API. If an integration test needs the full chain of modules, `ALL_DEPENDENCIES` may be appropriate:
 
 ```java
 @ApplicationModuleTest(
         mode = BootstrapMode.ALL_DEPENDENCIES)
 class OrderWithInventoryAndCatalogTests {
-    // Bootstrap các module phụ thuộc bắc cầu phù hợp.
+    // Bootstraps appropriate transitive dependency modules.
 }
 ```
 
-Đoạn trên minh họa annotation, không phải một test hoàn chỉnh. Không chọn `ALL_DEPENDENCIES` theo thói quen nếu chỉ cần một public port stub. Phạm vi càng rộng thì thời gian khởi động, dữ liệu fixture và nguy cơ nhiễu hạ tầng càng cao.
+The snippet above illustrates the annotation, not a complete test. Do not pick `ALL_DEPENDENCIES` out of habit if a public port stub is all you need. Wider scope increases startup time, fixture data demands, and infrastructure noise.
 
-### 7.2. So sánh hai phương án
+### 7.2. Comparing the Two Options
 
-| Tiêu chí | Stub + STANDALONE | DIRECT_DEPENDENCIES |
+| Criterion | Stub + STANDALONE | DIRECT_DEPENDENCIES |
 | --- | --- | --- |
-| Mục tiêu | Hợp đồng riêng của `orders` | Tích hợp `orders` với module phụ thuộc |
-| `StockAvailability` | Bean fake trong test | Bean implementation thật của `inventory` |
-| Tốc độ / cô lập | Thường nhanh, dễ điều khiển | Có thể chậm hơn, nhiều infrastructure hơn |
-| Phát hiện bug trong inventory | Không | Có thể, nếu test đi qua code thật |
-| Database và migration | Không bắt buộc cho ví dụ | Có thể bắt buộc theo implementation |
-| Kiểm chứng public dependency | Có thể dùng API công khai | Có thể dùng API công khai |
-| Bảo đảm toàn ứng dụng đúng | Không | Không: chỉ phạm vi module bootstrap được chọn |
+| Goal | Isolated contract of `orders` | Integration of `orders` with dependent modules |
+| `StockAvailability` | Fake bean in test | Real implementation bean of `inventory` |
+| Speed / isolation | Usually fast, easy to control | May be slower, more infrastructure |
+| Catches bugs in inventory | No | Possible, if the test exercises real code |
+| Database and migrations | Not required for the example | May be required by the implementation |
+| Verifies public dependency | Can use public API | Can use public API |
+| Guarantees whole app works | No | No: only the selected bootstrap module scope |
 
-**Khuyến nghị thiết kế suite:** có nhiều test module nhỏ dùng stub đúng boundary và một số integration test chạy implementation thật ở các luồng quan trọng. Kết hợp với test kiến trúc và test database khi hợp đồng thực sự cần tính bền vững.
+**Suite design recommendation:** maintain many small module tests using stubs at boundaries alongside targeted integration tests running real implementations on critical flows. Combine with architecture tests and database tests where the contract genuinely requires durability.
 
-## 8. Checklist xác nhận đúng là “bootstrap quá hẹp”
+## 8. Checklist to Confirm It Really Is “Overly Narrow Bootstrap”
 
-Không phải mọi `NoSuchBeanDefinitionException` đều do `STANDALONE`. Trước khi mở rộng mode hoặc tạo stub, tự trả lời:
+Not every `NoSuchBeanDefinitionException` is caused by `STANDALONE`. Before widening mode or adding stubs, ask yourself:
 
-1. **Exception yêu cầu type nào?** Đọc fully qualified type từ `NoSuchBeanDefinitionException`.
-2. **Injection point nằm ở đâu?** Tên bean/constructor parameter từ `UnsatisfiedDependencyException`.
-3. **Type này thuộc module nào?** Không suy đoán theo tên đơn giản nếu package là bằng chứng rõ hơn.
-4. **Có một Spring bean triển khai thật không?** Kiểm tra annotation `@Service`, `@Component` hoặc `@Bean` trong thiết kế được mô tả.
-5. **Bean đó có được bootstrap không?** Kiểm tra `@ApplicationModuleTest`, bootstrap mode và module dependency graph.
-6. **Bean có bị điều kiện loại không?** `@Profile`, `@ConditionalOnProperty`, qualifier hoặc test configuration có thể làm bean vắng mặt.
-7. **Implementation có tạo được khi tải vào không?** Một bean có thể được đăng ký nhưng hỏng khi khởi tạo do DB/config.
-8. **Test đang chứng minh điều gì?** Hợp đồng của một module hay tích hợp thật qua boundary?
+1. **Which type does the exception request?** Read the fully qualified type from `NoSuchBeanDefinitionException`.
+2. **Where is the injection point?** Bean name/constructor parameter from `UnsatisfiedDependencyException`.
+3. **Which module owns this type?** Do not guess from the simple name when the package provides clear evidence.
+4. **Is there a real Spring implementation bean?** Check `@Service`, `@Component`, or `@Bean` annotations in the described design.
+5. **Is that bean bootstrapped?** Check `@ApplicationModuleTest`, bootstrap mode, and the module dependency graph.
+6. **Was the bean excluded by a condition?** `@Profile`, `@ConditionalOnProperty`, qualifiers, or test configuration can omit a bean.
+7. **Can the implementation instantiate once loaded?** A bean can be registered yet fail initialization due to DB/config.
+8. **What is the test proving?** One module's contract or real integration across a boundary?
 
-Nếu vấn đề nằm ở **số 5** và mục tiêu ở **số 8** đã rõ, mới chọn stub hoặc thay bootstrap mode. Đây là cách tránh sửa sai nguyên nhân.
+Only when the issue is at **item 5** and the goal at **item 8** is clear should you pick a stub or change the bootstrap mode. This prevents fixing the wrong cause.
 
-## 9. Các lỗi trông giống nhưng không phải bootstrap hẹp
+## 9. Errors That Look Similar but Are Not Narrow Bootstrap
 
-| Dấu hiệu / exception | Ý nghĩa thường gặp | Cách xử lý đúng hướng |
+| Symptom / exception | Common meaning | Correct line of action |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException`, implementation ở module khác | Có thể bootstrap thiếu dependency module | Stub công khai hoặc mode tích hợp |
-| `NoSuchBeanDefinitionException`, implementation ở **cùng module** | Component chưa được scan/đăng ký hoặc bị condition loại | Kiểm tra `@Service`, `@Bean`, `@Import`, profile |
-| `NoSuchBeanDefinitionException` có `@Qualifier("primaryStock")` | Có thể có bean nhưng sai qualifier/name | Kiểm tra injection point và candidate qualifiers |
-| `NoUniqueBeanDefinitionException` | Có nhiều candidate cùng type | Chọn `@Primary`, `@Qualifier` hoặc thiết kế lại |
-| `BeanDefinitionOverrideException` | Hai definitions tranh cùng bean name | Đổi tên/loại definition trùng, không mở bootstrap vô tội vạ |
-| `BeanCreationException` | Bean definition tồn tại nhưng khởi tạo thất bại | Đọc `Caused by` về constructor, property, DB |
-| `ClassNotFoundException` / `NoClassDefFoundError` | Lớp không có trong runtime classpath hoặc không load được | Kiểm tra dependency build/version |
-| `Not a managed type` | Entity không được JPA quản lý trong context | Kiểm tra `@Entity` và phạm vi JPA scan |
-| `Cannot load driver class` / `Connection refused` | Datasource thiếu driver hoặc DB không kết nối | Cấu hình test database/infrastructure |
-| `ApplicationModules.verify()` báo lỗi | Vi phạm cấu trúc module/API/chu kỳ phụ thuộc | Sửa đồ thị phụ thuộc kiến trúc |
+| `NoSuchBeanDefinitionException`, implementation in another module | Bootstrap may be missing a dependent module | Public stub or integration mode |
+| `NoSuchBeanDefinitionException`, implementation in the **same module** | Component not scanned/registered or excluded by condition | Check `@Service`, `@Bean`, `@Import`, profile |
+| `NoSuchBeanDefinitionException` with `@Qualifier("primaryStock")` | Bean may exist with a different qualifier/name | Check injection point and candidate qualifiers |
+| `NoUniqueBeanDefinitionException` | Multiple candidates of the same type | Choose `@Primary`, `@Qualifier`, or redesign |
+| `BeanDefinitionOverrideException` | Two definitions compete for the same bean name | Rename/remove duplicate definition; do not widen bootstrap blindly |
+| `BeanCreationException` | Bean definition exists, but instantiation fails | Read `Caused by` for constructor, property, DB |
+| `ClassNotFoundException` / `NoClassDefFoundError` | Class missing from runtime classpath or unloadable | Check build dependencies/versions |
+| `Not a managed type` | Entity not managed by JPA in the context | Check `@Entity` and JPA scan scope |
+| `Cannot load driver class` / `Connection refused` | Datasource missing driver or DB unreachable | Configure test database/infrastructure |
+| `ApplicationModules.verify()` failure | Module structure/API/dependency cycle violation | Fix architectural dependency graph |
 
-### 9.1. @Profile hoặc @Conditional khiến bean biến mất
+### 9.1. @Profile or @Conditional Making Beans Disappear
 
-Giả sử inventory có:
+Suppose `inventory` has:
 
 ```java
 @Profile("prod")
@@ -569,13 +569,13 @@ class DatabaseStockAvailability
 }
 ```
 
-Nếu test dùng profile `test`, bean này **không được đăng ký ngay cả khi bootstrap inventory**. Mở `DIRECT_DEPENDENCIES` không đủ; cần cấu hình bean phù hợp profile test hoặc một implementation test chủ đích.
+If the test uses the `test` profile, this bean **is not registered even when bootstrapping inventory**. Enabling `DIRECT_DEPENDENCIES` is not enough; you must configure a bean suitable for the test profile or a dedicated test implementation.
 
-Với `@ConditionalOnProperty`, xem điều kiện và property có được cung cấp không. Khi thấy `NoSuchBeanDefinitionException`, đừng mặc định thiếu package scan; hãy kiểm tra cả **điều kiện tạo bean**.
+For `@ConditionalOnProperty`, verify whether the condition and property are supplied. When seeing `NoSuchBeanDefinitionException`, do not assume missing package scanning; inspect **bean creation conditions** as well.
 
-### 9.2. Qualifier không được đáp ứng
+### 9.2. Unsatisfied Qualifier
 
-Ví dụ consumer yêu cầu:
+For example, a consumer requests:
 
 ```java
 public OrderCheckoutService(
@@ -586,55 +586,55 @@ public OrderCheckoutService(
 }
 ```
 
-Đoạn constructor minh họa cần import `org.springframework.beans.factory.annotation.Qualifier`. Nếu có một bean `StockAvailability` nhưng **không có qualifier/tên phù hợp**, Spring vẫn có thể báo thiếu candidate cho injection point này. Thêm stub theo type nhưng không đúng qualifier sẽ không giải quyết lỗi.
+This illustrative constructor requires importing `org.springframework.beans.factory.annotation.Qualifier`. If a `StockAvailability` bean exists **without a matching qualifier/name**, Spring can still report no candidate for this injection point. Adding a stub by type without the right qualifier will not solve the error.
 
-Điểm cần nhớ: **có bean cùng type** không có nghĩa **có bean phù hợp injection point**.
+Key point: **having a bean of the same type** does not mean **having a bean matching the injection point**.
 
-### 9.3. Vòng dependency giữa module
+### 9.3. Dependency Cycles Between Modules
 
-Nếu một thiết kế cần:
+If a design requires:
 
 ```text
 orders → inventory → orders
 ```
 
-thì mở rộng bootstrap có thể dẫn tới phụ thuộc vòng bean hoặc vi phạm module architecture. Đừng bật `spring.main.allow-circular-references=true` như một phương án sửa mặc định. Hãy kiểm tra lại boundary, public API, domain event và dependency rule. `ApplicationModules.verify()` giúp phát hiện quan hệ module không hợp lệ.
+then widening bootstrap can lead to circular bean dependencies or module architecture violations. Do not enable `spring.main.allow-circular-references=true` as a default fix. Revisit boundaries, public APIs, domain events, and dependency rules. `ApplicationModules.verify()` helps detect invalid module relationships.
 
-## 10. Tại sao không sửa bằng @SpringBootTest cho mọi trường hợp?
+## 10. Why Not Fix Everything with @SpringBootTest?
 
-Đổi `@ApplicationModuleTest` sang `@SpringBootTest` có thể làm bean `inventory` xuất hiện vì test tải rộng hơn. Tuy nhiên, điều đó có thể tạo ba vấn đề:
+Switching `@ApplicationModuleTest` to `@SpringBootTest` may make the `inventory` bean appear because the test loads more broadly. However, that can introduce three problems:
 
-1. **Mất tính tập trung:** test hợp đồng `orders` phải khởi động nhiều bean không liên quan.
-2. **Che lỗi boundary:** một test module lẽ ra cần khai báo public dependency rõ ràng lại âm thầm sử dụng implementation của module khác.
-3. **Kéo hạ tầng vào test:** JPA, migration, broker hoặc gateway của module khác có thể làm test chậm/flaky.
+1. **Loss of focus:** an `orders` contract test must start many unrelated beans.
+2. **Hidden boundary flaws:** a module test that should explicitly declare a public dependency silently uses another module's implementation.
+3. **Pulling infrastructure into tests:** JPA, migrations, brokers, or gateways from other modules can make tests slow/flaky.
 
-`@SpringBootTest` hoàn toàn hợp lý cho một **integration test toàn tuyến có chủ đích**. Nó chỉ không phải cách sửa tự động cho mọi `NoSuchBeanDefinitionException`.
+`@SpringBootTest` is completely reasonable for an **intentional end-to-end integration test**. It is just not an automatic fix for every `NoSuchBeanDefinitionException`.
 
-Tương tự, việc thêm `@ComponentScan("com.example.shop")` để quét toàn bộ ứng dụng vào module test có thể làm mất sự cô lập; chỉ dùng mở rộng scan khi thật sự thuộc thiết kế bootstrap của test.
+Similarly, adding `@ComponentScan("com.example.shop")` to scan the entire application into a module test breaks isolation; only widen scanning when it genuinely belongs to the test's bootstrap design.
 
-## 11. Cách đọc log khi context cache che lỗi đầu tiên
+## 11. Reading Logs When Context Caching Hides the First Error
 
-Spring Test có **ApplicationContext cache**. Ở các phiên bản Spring Framework hỗ trợ context failure threshold, khi một cấu hình context đã thất bại, những test sau dùng cùng key có thể nhận thông báo:
+Spring Test has an **ApplicationContext cache**. In Spring Framework versions supporting a context failure threshold, once a context configuration fails, later tests sharing the same cache key may emit:
 
 ```text
 ApplicationContext failure threshold (1) exceeded:
 skipping repeated attempt to load context
 ```
 
-Đây thường **không phải nguyên nhân gốc**. Nó nói framework đang bỏ qua nỗ lực tải lại cùng cấu hình đã thất bại.
+This is usually **not the root cause**. It says the framework is skipping retries for a configuration that already failed.
 
-Quy trình:
+Workflow:
 
-1. Tìm **lần đầu tiên** xuất hiện `Failed to load ApplicationContext` của context đó trong log build.
-2. Đọc toàn bộ chuỗi `Caused by` cho lần đầu, nhất là type bean thiếu.
-3. Xác định bootstrap mode, module test, active profile và `@Import`.
-4. Sửa đúng nguyên nhân rồi chạy lại test nhỏ nhất.
+1. Locate the **first occurrence** of `Failed to load ApplicationContext` for that context in the build log.
+2. Read the entire `Caused by` chain of that first occurrence, especially the missing bean type.
+3. Identify the bootstrap mode, test module, active profiles, and `@Import`.
+4. Fix the true cause and re-run the smallest test.
 
-Đừng tăng threshold chỉ để giữ build chạy lâu hơn; nó không tạo bean bị thiếu.
+Do not raise the threshold just to keep the build running longer; it will not create the missing bean.
 
-## 12. Module dependency hợp lệ không tự tạo bean
+## 12. Valid Module Dependencies Do Not Automatically Create Beans
 
-`ApplicationModules.verify()` kiểm tra đồ thị và ranh giới kiến trúc giữa các application module. Ví dụ:
+`ApplicationModules.verify()` verifies the dependency graph and architectural boundaries across application modules. For example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -649,69 +649,69 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là lớp ứng dụng Spring Boot gốc minh họa; thay bằng class thực tế. Nếu `orders` chỉ tham chiếu `inventory.StockAvailability` là API công khai, dependency có thể **hợp lệ** trong kiến trúc. Tuy nhiên, `ApplicationModules.verify()` pass **không đồng nghĩa** Spring test context `STANDALONE` có bean triển khai interface.
+`ShopApplication` is an illustrative root Spring Boot application class; substitute your real class. If `orders` only references `inventory.StockAvailability` as a public API, the dependency may be **architecturally valid**. However, `ApplicationModules.verify()` passing **does not guarantee** that a `STANDALONE` Spring test context has a bean implementing that interface.
 
-Hai phép kiểm trả lời hai câu hỏi khác nhau:
+The two checks answer different questions:
 
-| Phép kiểm | Câu hỏi được trả lời |
+| Check | Question answered |
 | --- | --- |
-| `ApplicationModules.verify()` | Quan hệ phụ thuộc giữa các module và truy cập API có đúng quy tắc không? |
-| `@ApplicationModuleTest` `STANDALONE` với stub | Module `orders` có thực thi hợp đồng khi dependency đáp ứng public API không? |
-| `@ApplicationModuleTest` `DIRECT_DEPENDENCIES` | Các bean của module `orders` và dependency trực tiếp có tích hợp được không? |
-| `PublishedEvents` | Publisher có phát event đúng type, payload và số lần không? |
-| `Scenario` và test listener | Consumer async/hậu commit có tạo kết quả phù hợp không? |
-| Integration test repository | Side effect dữ liệu có được lưu và commit đúng không? |
+| `ApplicationModules.verify()` | Do cross-module dependencies and API access follow the rules? |
+| `@ApplicationModuleTest` `STANDALONE` with stub | Does `orders` fulfill its contract when the dependency satisfies the public API? |
+| `@ApplicationModuleTest` `DIRECT_DEPENDENCIES` | Do `orders` beans and direct dependency beans integrate properly? |
+| `PublishedEvents` | Does the publisher emit events of the right type, payload, and count? |
+| `Scenario` and listener tests | Do async/post-commit consumers produce the expected result? |
+| Repository integration tests | Are data side effects persisted and committed properly? |
 
-Do vậy, quality gate phải kết hợp **kiến trúc**, **bootstrap/wiring**, **event behavior** và **database/integration** khi mục tiêu khóa học yêu cầu.
+Therefore, quality gates must combine **architecture**, **bootstrap/wiring**, **event behavior**, and **database/integration** checks when course objectives require them.
 
-## 13. Mẫu quy trình debug tại máy phát triển và trong CI
+## 13. Debugging Workflow Template Locally and in CI
 
-Khi một bài `@ApplicationModuleTest` bị lỗi, thực hiện các bước nhỏ:
+When an `@ApplicationModuleTest` fails, take small steps:
 
-### Bước 1 — Thu thập stack trace của test đầu tiên thất bại
+### Step 1 — Collect the stack trace of the first failing test
 
-Ghi tên test class/method, chuỗi `Caused by` và fully qualified type thiếu. Đừng copy mỗi dòng `Failed to load ApplicationContext`.
+Record the test class/method name, `Caused by` chain, and missing fully qualified type. Do not copy only the `Failed to load ApplicationContext` line.
 
-### Bước 2 — Viết một giả thuyết cụ thể
+### Step 2 — Formulate a concrete hypothesis
 
-Ví dụ: “`OrderCheckoutService` trong `orders` inject `StockAvailability` từ `inventory`, nhưng `STANDALONE` không bootstrap `inventory` nên không có bean candidate.”
+For example: "`OrderCheckoutService` in `orders` injects `StockAvailability` from `inventory`, yet `STANDALONE` does not bootstrap `inventory`, so there is no bean candidate."
 
-Giả thuyết tốt **có thể bị bác bỏ**: nếu kiểm tra cho thấy implementation thuộc chính `orders`, cần quay lại scan/profile, không tiếp tục hướng module dependency.
+A good hypothesis **can be falsified**: if inspection reveals the implementation actually belongs to `orders`, return to scanning/profiles rather than pursuing module dependencies.
 
-### Bước 3 — Xác định mục tiêu test
+### Step 3 — Clarify the test goal
 
-Chọn một trong hai:
+Pick one of two:
 
-- **Module contract:** chỉ kiểm tra hành vi của `orders` trước public port; cấp stub.
-- **Integration dependency:** cần triển khai thật của `inventory`; dùng `DIRECT_DEPENDENCIES` nếu dependency trực tiếp hợp lệ.
+- **Module contract:** only test `orders`'s behavior against the public port; supply a stub.
+- **Dependency integration:** need `inventory`'s real implementation; use `DIRECT_DEPENDENCIES` if the direct dependency is valid.
 
-### Bước 4 — Sửa thay đổi tối thiểu
+### Step 4 — Make the minimal change
 
-Không chỉnh nhiều thứ cùng lúc: vừa đổi bootstrap mode, vừa bật component scan toàn app, vừa thêm mock và đổi profile sẽ khó biết thay đổi nào thực sự giải quyết lỗi.
+Do not change multiple things at once: changing bootstrap mode, enabling app-wide component scan, adding mocks, and switching profiles together makes it hard to know which change actually fixed the error.
 
-### Bước 5 — Rerun đúng test
+### Step 5 — Re-run the exact test
 
-Khi bước thực thi test thuộc quyền của người làm QA, có thể chạy:
+When test execution is part of the QA workflow, you can run:
 
 ```bash
 ./mvnw -Dtest=OrderCheckoutModuleTests test
 ```
 
-Hoặc:
+Or:
 
 ```bash
 ./gradlew test --tests "com.example.shop.orders.OrderCheckoutModuleTests" --stacktrace
 ```
 
-Đây là **lệnh minh họa**, không phải kết quả đã chạy cho bài này. Nếu context khởi động thành công nhưng assertion `PublishedEvents` fail, đó là **lỗi hành vi sau bootstrap** cần kiểm tra riêng: nhánh `checkout`, matching `orderId`, số lần publish và payload.
+These are **illustrative commands**, not results executed for this lesson. If the context starts successfully yet `PublishedEvents` assertions fail, that is a **post-bootstrap behavioral failure** to inspect separately: `checkout` branches, `orderId` matching, publish counts, and payload.
 
-### Bước 6 — Chạy lại các quality gate liên quan
+### Step 6 — Re-run related quality gates
 
-Kiểm tra `ApplicationModules.verify()` để ngăn vi phạm boundary khi sửa. Nếu đổi bootstrap mode hoặc thêm implementation thật, chạy thêm integration test với datasource/transaction phù hợp.
+Run `ApplicationModules.verify()` to prevent boundary violations introduced by your fix. If you changed bootstrap mode or added real implementations, also run integration tests with appropriate datasource/transaction setup.
 
-### Bước 7 — Ghi lại nguyên nhân và phòng ngừa
+### Step 7 — Document root cause and prevention
 
-Một ghi chú pull request tốt nên có:
+A good pull request note should include:
 
 ```text
 Failure: NoSuchBeanDefinitionException for inventory.StockAvailability
@@ -723,79 +723,79 @@ Validation: module test passes; architecture verification passes
 Integration coverage: separate DIRECT_DEPENDENCIES test
 ```
 
-Dòng “passes” ở trên là **mẫu ghi chú sau khi thực sự rerun thành công**; không tự ghi nó nếu chưa chạy test.
+The "passes" line above is a **template note after actually re-running successfully**; never write it without having run the tests.
 
-## 14. Anti-pattern và lý do không nên áp dụng
+## 14. Anti-Patterns and Why to Avoid Them
 
-| Anti-pattern | Hệ quả | Giải pháp |
+| Anti-pattern | Consequence | Solution |
 | --- | --- | --- |
-| Chỉ đọc dòng `Failed to load ApplicationContext` | Không biết dependency nào thiếu | Đọc `Caused by` và injection point |
-| Thêm `@ComponentScan` toàn ứng dụng | Che bootstrap scope, tải nhiều bean | Stub public port hoặc chọn mode phù hợp |
-| Đổi toàn bộ module test thành `@SpringBootTest` | Test nặng, mất tính cô lập | Giữ module test nhỏ, tách integration test |
-| Di chuyển `inventory.internal` sang `orders` để test xanh | Phá ownership và kiến trúc | Dùng API công khai và đúng bootstrap |
-| Mock `OrderCheckoutService` trong chính test của nó | Không kiểm chứng logic checkout | Mock/stub dependency bên ngoài |
-| Bật profile production để xuất hiện bean | Có thể kết nối dịch vụ thật | Cấu hình test bean/profile riêng |
-| Bật circular references để che chu trình | Giữ phụ thuộc vòng thiết kế | Sửa dependency graph, verify kiến trúc |
-| Sửa bằng `@Primary` dù bean bị thiếu | Không tạo ra candidate bị thiếu | Đăng ký stub hoặc bootstrap bean thật |
-| Chỉ assert event nguồn sau khi test context fail | Assertion chưa chạy | Sửa wiring trước, rồi kiểm tra event |
-| Bỏ qua database failure sau khi mở mode | Integration test còn thiếu hạ tầng | Cấu hình DB/test infrastructure đúng mục tiêu |
+| Reading only `Failed to load ApplicationContext` | Cannot tell which dependency is missing | Read `Caused by` and injection point |
+| Adding app-wide `@ComponentScan` | Masks bootstrap scope, loads too many beans | Stub public port or choose the right mode |
+| Turning every module test into `@SpringBootTest` | Heavy tests, loss of isolation | Keep module tests small, separate integration tests |
+| Moving `inventory.internal` into `orders` to turn tests green | Breaks ownership and architecture | Use public API and proper bootstrap |
+| Mocking `OrderCheckoutService` in its own test | Fails to verify checkout logic | Mock/stub external dependencies |
+| Enabling production profile to surface beans | May connect to real external services | Configure dedicated test beans/profiles |
+| Enabling circular references to hide cycles | Preserves cyclic design flaws | Fix dependency graph, verify architecture |
+| Fixing with `@Primary` when a bean is missing | Does not create the missing candidate | Register a stub or bootstrap real bean |
+| Only asserting source events when context fails | Assertions never ran | Fix wiring first, then verify events |
+| Ignoring database failures after widening mode | Integration test still lacks infrastructure | Configure DB/test infrastructure purposefully |
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-Dùng `OrderCheckoutService`, `StockAvailability` và các test ví dụ ở phần 5–7:
+Using `OrderCheckoutService`, `StockAvailability`, and the example tests in sections 5–7:
 
-1. **Tái hiện lỗi:** chạy (trong môi trường thực hành) `OrderCheckoutBrokenTests` ở `STANDALONE` mà không có stub. Ghi tên bean thất bại, kiểu cần inject và tầng `Caused by`.
-2. **Đọc log:** tìm `UnsatisfiedDependencyException`, `constructor parameter 0` và `NoSuchBeanDefinitionException`. Phân biệt class trên classpath với bean trong context.
-3. **Sửa bằng stub:** thêm `@TestConfiguration` chứa bean `StockAvailability`. Kiểm tra `OrderPlaced` được publish đúng một lần khi có hàng.
-4. **Nhánh từ chối:** đổi stub trả `false`; kiểm tra service ném `IllegalStateException` và không phát `OrderPlaced` cho đơn.
-5. **Sửa bằng mode:** bỏ stub và dùng `DIRECT_DEPENDENCIES`. Giải thích tại sao implementation `inventory` được bootstrap khi dependency graph hợp lệ.
-6. **Mode bắc cầu:** thêm dependency hợp lệ `inventory → catalog` rồi dùng `ALL_DEPENDENCIES`. So sánh phạm vi với `STANDALONE` và `DIRECT_DEPENDENCIES`.
-7. **Lỗi khác:** thêm `@Profile("prod")` cho implementation tồn kho. Giải thích vì sao mở bootstrap chưa đủ nếu test chạy profile khác.
-8. **Qualifier:** đặt qualifier cho constructor rồi cung cấp stub không đúng qualifier. Chẩn đoán sự khác biệt giữa bean tồn tại và bean phù hợp injection point.
-9. **Database:** thay implementation giả bằng JPA repository cần datasource. Phân biệt lỗi thiếu bean do mode với lỗi driver/schema sau khi mở scope.
-10. **Architecture gate:** dùng `ApplicationModules.of(ShopApplication.class).verify()` (theo cách gọi `ApplicationModules.of(...)` được minh họa) để kiểm tra dependency `orders → inventory` đúng API công khai và không truy cập `inventory.internal`.
+1. **Reproduce the error:** run (in a practice environment) `OrderCheckoutBrokenTests` in `STANDALONE` without a stub. Record the failing bean name, required injection type, and `Caused by` layer.
+2. **Read the log:** locate `UnsatisfiedDependencyException`, `constructor parameter 0`, and `NoSuchBeanDefinitionException`. Distinguish a class on the classpath from a bean in the context.
+3. **Fix with a stub:** add `@TestConfiguration` containing a `StockAvailability` bean. Verify `OrderPlaced` is published exactly once when in stock.
+4. **Rejection branch:** change the stub to return `false`; verify the service throws `IllegalStateException` and publishes no `OrderPlaced` for the order.
+5. **Fix with mode:** remove the stub and use `DIRECT_DEPENDENCIES`. Explain why `inventory`'s implementation is bootstrapped when the dependency graph is valid.
+6. **Transitive mode:** add a valid `inventory → catalog` dependency and use `ALL_DEPENDENCIES`. Compare the scope against `STANDALONE` and `DIRECT_DEPENDENCIES`.
+7. **A different failure:** add `@Profile("prod")` to the inventory implementation. Explain why widening bootstrap is not enough if the test runs under a different profile.
+8. **Qualifier:** add a qualifier to the constructor and provide a stub with the wrong qualifier. Diagnose the difference between a bean existing and a bean matching the injection point.
+9. **Database:** replace the dummy implementation with a JPA repository requiring a datasource. Distinguish missing-bean errors due to mode from driver/schema errors after widening scope.
+10. **Architecture gate:** use `ApplicationModules.of(ShopApplication.class).verify()` (following the illustrated `ApplicationModules.of(...)` usage) to verify `orders → inventory` respects the public API and does not access `inventory.internal`.
 
-**Tiêu chí đạt:** người học chỉ ra được *bean nào thiếu và vì sao bootstrap hẹp*, chọn được stub hay mode tích hợp theo hợp đồng, không phá ranh giới module để test xanh và phân biệt lỗi context với lỗi event assertion.
+**Completion criteria:** the learner identifies *which bean is missing and why bootstrap is narrow*, selects either a stub or an integration mode according to the contract, never breaks module boundaries to make tests pass, and distinguishes context failures from event assertion failures.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** `StockAvailability` có source code và import Java compile được. Vì sao `@ApplicationModuleTest` vẫn có thể ném `NoSuchBeanDefinitionException`?
+**Question 1.** `StockAvailability` has source code and Java imports compile. Why can `@ApplicationModuleTest` still throw `NoSuchBeanDefinitionException`?
 
-**Trả lời:** Class/interface trên classpath khác bean candidate trong ApplicationContext. Implementation thuộc module `inventory` có thể không được bootstrap trong test `orders` chế độ `STANDALONE`.
+**Answer:** A class/interface on the classpath is different from a bean candidate in `ApplicationContext`. The implementation belonging to the `inventory` module may not be bootstrapped in an `orders` test running in `STANDALONE` mode.
 
-**Câu 2.** Khi thấy `UnsatisfiedDependencyException` cho `orderCheckoutService` với constructor parameter 0, nên làm gì tiếp?
+**Question 2.** When seeing `UnsatisfiedDependencyException` for `orderCheckoutService` at constructor parameter 0, what should you do next?
 
-**Trả lời:** Xem type đầy đủ cần inject trong chuỗi `Caused by`, xác định module sở hữu implementation và các điều kiện đăng ký bean. Không sửa logic event khi context chưa chạy.
+**Answer:** Inspect the fully qualified type needed for injection in the `Caused by` chain, identify which module owns the implementation, and check bean registration conditions. Do not edit event logic while the context is not running.
 
-**Câu 3.** Nếu test chỉ kiểm tra `OrderPlaced` của module `orders`, nên chọn stub hay `DIRECT_DEPENDENCIES`?
+**Question 3.** If a test only checks `OrderPlaced` in the `orders` module, should you choose a stub or `DIRECT_DEPENDENCIES`?
 
-**Trả lời:** Stub public `StockAvailability` thường phù hợp hơn để cô lập module và điều khiển nhánh nghiệp vụ. Integration test riêng kiểm tra implementation thật.
+**Answer:** A stub of public `StockAvailability` is usually better for isolating the module and controlling business branches. Separate integration tests verify the real implementation.
 
-**Câu 4.** `DIRECT_DEPENDENCIES` có tự động sửa việc implementation thiếu `@Service` hoặc bị loại bởi `@Profile` không?
+**Question 4.** Does `DIRECT_DEPENDENCIES` automatically fix an implementation missing `@Service` or excluded by `@Profile`?
 
-**Trả lời:** Không. Mode quyết định phạm vi module, không tự sinh bean hay bỏ qua điều kiện đăng ký.
+**Answer:** No. The mode determines module scope; it does not auto-generate beans or bypass registration conditions.
 
-**Câu 5.** `ALL_DEPENDENCIES` có giống `@SpringBootTest` toàn ứng dụng không?
+**Question 5.** Is `ALL_DEPENDENCIES` the same as a full-application `@SpringBootTest`?
 
-**Trả lời:** Không. `ALL_DEPENDENCIES` mở các module mà module đang test phụ thuộc trực tiếp và bắc cầu, không đồng nghĩa mọi module độc lập trong ứng dụng.
+**Answer:** No. `ALL_DEPENDENCIES` opens the modules that the module under test depends on directly and transitively, which does not mean every independent module in the application.
 
-**Câu 6.** `ApplicationModules.verify()` pass có bảo đảm `@ApplicationModuleTest` sẽ tìm đủ bean không?
+**Question 6.** Does `ApplicationModules.verify()` passing guarantee `@ApplicationModuleTest` will find all beans?
 
-**Trả lời:** Không. Verification bảo vệ cấu trúc phụ thuộc module; bean availability còn phụ thuộc bootstrap scope, Spring configuration, profile và infrastructure.
+**Answer:** No. Verification protects module dependency structure; bean availability still depends on bootstrap scope, Spring configuration, profiles, and infrastructure.
 
-**Câu 7.** Sau khi dùng `DIRECT_DEPENDENCIES`, lỗi đổi thành `Cannot load driver class`. Còn là `NoSuchBeanDefinitionException` do bootstrap hẹp không?
+**Question 7.** After switching to `DIRECT_DEPENDENCIES`, the error changes to `Cannot load driver class`. Is it still a `NoSuchBeanDefinitionException` from narrow bootstrap?
 
-**Trả lời:** Không nhất thiết. Module phụ thuộc đã được đưa vào context, nhưng bean đó cần JDBC driver hoặc database chưa cấu hình; phải chẩn đoán lỗi datasource riêng.
+**Answer:** Not necessarily. The dependent module was brought into the context, yet that bean needs a JDBC driver or unconfigured database; diagnose the datasource error separately.
 
-**Câu 8.** Tại sao không nên bật `@ComponentScan("com.example.shop")` trong mọi module test?
+**Question 8.** Why shouldn't you enable `@ComponentScan("com.example.shop")` in every module test?
 
-**Trả lời:** Nó có thể kéo cả application vào context, che các dependency ngoài module, làm test nặng và giảm giá trị kiểm tra ranh giới của `@ApplicationModuleTest`.
+**Answer:** It can pull the entire application into the context, mask cross-module dependencies, make tests heavy, and reduce the boundary-checking value of `@ApplicationModuleTest`.
 
-## Kết luận
+## Conclusion
 
-`NoSuchBeanDefinitionException` trong `@ApplicationModuleTest` đôi khi là dấu hiệu **bootstrap quá hẹp**, không phải class Java bị thiếu hay Spring Modulith không hoạt động. Hãy đọc `Caused by` để xác định injection point và type, sau đó đối chiếu module chứa bean implementation với phạm vi `STANDALONE`. Nếu test chỉ cần hợp đồng của module đang kiểm tra, cung cấp **test double qua public interface**; nếu kiểm tra tích hợp thật, dùng `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES` theo dependency graph. Đừng mở quét toàn ứng dụng hoặc di chuyển implementation sai ownership để dập lỗi. Kết hợp `ApplicationModules.verify()` với `PublishedEvents`, test database và quality gate CI để vừa giữ đúng kiến trúc vừa phát hiện hồi quy behavior.
+`NoSuchBeanDefinitionException` in `@ApplicationModuleTest` is sometimes a sign of **overly narrow bootstrap**, not a missing Java class or broken Spring Modulith. Read `Caused by` to pinpoint the injection point and type, then compare the module holding the implementation bean against `STANDALONE` scope. If the test only needs the contract of the module under test, supply a **test double via the public interface**; if testing real integration, use `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` per the dependency graph. Do not open app-wide scanning or move implementations across ownership boundaries just to silence the error. Combine `ApplicationModules.verify()` with `PublishedEvents`, database tests, and CI quality gates to both preserve architecture and catch behavioral regressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith Reference — Application Module Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

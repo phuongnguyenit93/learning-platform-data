@@ -1,57 +1,57 @@
-# Kiểm thử lỗi, retry, hạn mức và điều kiện dừng
+# Testing Errors, Retries, Limits, and Stop Conditions
 
-Một hệ thống dùng Spring AI tool calling có thể hoạt động bình thường khi mô hình gọi một công cụ rồi trả câu trả lời cuối, nhưng thất bại khi công cụ ném exception, model gọi lặp, request bị timeout hoặc một hành động đã tạo tác động nghiệp vụ trước khi ứng dụng kịp lưu kết quả. Kiểm thử những trường hợp này quan trọng hơn việc chỉ xác minh câu trả lời của mô hình “nghe có vẻ đúng”.
+A system using Spring AI tool calling may work fine when the model calls one tool and returns a final answer, yet fail when a tool throws an exception, the model loops repeatedly, a request times out, or an action commits a business side effect before the application saves the result. Testing these edge cases matters far more than merely checking whether the model's answer "sounds right."
 
-Trong module `SPRING_AI_TOOL_CALLING`, mô hình tạo yêu cầu gọi công cụ; `ToolCallingAdvisor` hoặc mã điều phối thủ công quyết định thực thi qua `ToolCallingManager`, và `ToolCallback` mới gọi dịch vụ nghiệp vụ. Vì vậy một bộ kiểm thử tốt cần kiểm chứng ba điều độc lập: **phản hồi hội thoại**, **số lần callback thực thi**, và **trạng thái nghiệp vụ thực sự đã thay đổi**.
+In the `SPRING_AI_TOOL_CALLING` module, the model generates a tool call request; `ToolCallingAdvisor` or manual orchestration code decides execution through `ToolCallingManager`, and `ToolCallback` invokes the business service. Therefore, a solid test suite must verify three independent things: **conversation responses**, **actual callback execution counts**, and **actual business state mutations**.
 
-Bài học sử dụng các hợp đồng Spring AI **2.1.0**, JUnit 5, AssertJ và Mockito để thiết kế test xác định được kết quả. Các đối tượng như `OrderService`, `OperationLedger`, `ScriptedChatModel` trong ví dụ là test double/abstraction do ứng dụng tự xây dựng; chúng không phải tất cả đều là API có sẵn của Spring AI.
+This lesson uses Spring AI **2.1.0** contracts, JUnit 5, AssertJ, and Mockito to design deterministic tests. Objects such as `OrderService`, `OperationLedger`, and `ScriptedChatModel` in the examples are application-defined test doubles/abstractions, not necessarily built-in Spring AI APIs.
 
-## 1. Điều gì cần được kiểm thử?
+## 1. What Needs to Be Tested?
 
-Đừng gộp tất cả thành một phép thử `assertThat(answer).contains(...)`. Hãy phân chia:
+Do not collapse everything into a single `assertThat(answer).contains(...)` check. Separate your tests:
 
-| Lớp kiểm thử | Đối tượng | Câu hỏi |
+| Test layer | Target | Question |
 |---|---|---|
-| Unit: hợp đồng callback | `@Tool`, `ToolCallback`, validation, converter | Tool nhận arguments đúng, trả DTO đúng, không lộ dữ liệu? |
-| Unit: xử lý exception | `ToolExecutionExceptionProcessor` | Runtime, checked, `Error`, allowlist có đi đúng nhánh? |
-| Component: manager | `ToolCallingManager` và callback giả | Tool có được dispatch, bị chặn, bị deny, trả direct hay ném exception? |
-| Integration: vòng ChatClient | Fake `ChatModel` + `ToolCallingAdvisor` | Vòng model → tool → model có dừng đúng lúc? |
-| Integration: orchestration thủ công | `ChatModel`, `ToolCallingManager` và history | Có giữ đúng tool responses, returnDirect, giới hạn và opt-out không? |
-| Business integration | Repository, service, transaction/outbox | Một hành động có xảy ra đúng một lần khi retry/replay? |
-| Resilience/e2e có kiểm soát | Gateway giả, timeout, concurrency, cancellation | Sau lỗi không rõ kết quả, ứng dụng có đối soát thay vì ghi lặp? |
+| Unit: callback contract | `@Tool`, `ToolCallback`, validation, converters | Does the tool accept valid arguments, return the right DTO, and leak no data? |
+| Unit: exception handling | `ToolExecutionExceptionProcessor` | Do runtime, checked, `Error`, and allowlisted exceptions take the right branch? |
+| Component: manager | `ToolCallingManager` and fake callbacks | Are tools dispatched, blocked, denied, returned direct, or thrown properly? |
+| Integration: ChatClient loop | Fake `ChatModel` + `ToolCallingAdvisor` | Does the model → tool → model loop stop at the right time? |
+| Integration: manual orchestration | `ChatModel`, `ToolCallingManager`, and history | Are tool responses, `returnDirect`, limits, and opt-outs preserved? |
+| Business integration | Repository, service, transaction/outbox | Does an action execute exactly once across retries/replays? |
+| Controlled resilience/e2e | Fake gateway, timeouts, concurrency, cancellation | After an ambiguous outcome, does the app reconcile instead of double-writing? |
 
-Các lớp này có thể dùng chung một tập tình huống, nhưng **không nên phụ thuộc vào model thật** để tạo thứ tự tool calls cho unit/integration test deterministic. Provider thật có thể thay cách diễn đạt, tên tool, finish reason hoặc độ trễ giữa các lần chạy.
+These layers can share a common scenario set, yet **must not depend on a real model** to emit tool call sequences in deterministic unit/integration tests. Live providers can vary wording, tool names, finish reasons, or latency across runs.
 
-## 2. Ma trận hành vi tối thiểu
+## 2. Minimum Behavior Matrix
 
-| Tình huống | Phản hồi mong đợi | Callback thực tế | Tác động nghiệp vụ |
+| Scenario | Expected response | Actual callbacks | Business effect |
 |---|---|---:|---|
-| Model không yêu cầu tool | Trả final answer | 0 | 0 |
-| Model yêu cầu một tool đọc | Tool result rồi final answer | 1 | 0 mutation |
-| Runtime exception, mặc định | Error string chuyển về model | 1 | Theo trạng thái service |
-| Checked exception ở callback | Lỗi propagate tới caller | 1 attempt | Không tự retry |
-| `Error` trong callback | Không được coi là business error thành công | Tùy điểm lỗi | Không nuốt lỗi |
-| `alwaysThrow=true` | Runtime exception propagate | 1 attempt | Không tự retry |
-| Runtime exception nằm trong allowlist | Cause được unwrap/rethrow | 1 attempt | Không tự retry |
-| Vượt per-tool limit, `THROW` | Dừng với finish reason đặc biệt trên advisor | Call bị chặn = 0 | Partial effects có thể tồn tại |
-| Vượt total limit, `THROW` | Dừng và giữ partial results | Call bị chặn = 0 | Đối soát call trước |
-| Vượt limit, `RETURN_ERROR_RESPONSE` | Tool response tổng hợp, model có thể tiếp tục | Call bị chặn = 0 | Không có effect mới từ call bị chặn |
-| Tool cần xác nhận | Paused reply + awaiting keys | 0 cho batch đang chờ | 0 cho batch đó |
-| Quyết định `deny` | Denial tool result | 0 cho call bị deny | 0 cho call bị deny |
-| `returnDirect=true` | Kết quả tool trả thẳng caller | 1 | Tùy tool |
-| Timeout sau khi ghi thành công | Kết quả chưa xác định, cần đối soát | Có thể >1 attempt | Chỉ 1 commit khi idempotent |
-| Streaming partial arguments | Chỉ hiển thị progress | 0 trước khi call hoàn chỉnh | 0 |
+| Model requests no tools | Returns final answer | 0 | 0 |
+| Model requests one read tool | Tool result then final answer | 1 | 0 mutations |
+| Runtime exception, default | Error string returned to model | 1 | Per service state |
+| Checked exception in callback | Error propagates to caller | 1 attempt | No auto-retry |
+| `Error` in callback | Never treated as business success | Per failure point | Never swallowed |
+| `alwaysThrow=true` | Runtime exception propagates | 1 attempt | No auto-retry |
+| Allowlisted runtime exception | Cause is unwrapped/rethrown | 1 attempt | No auto-retry |
+| Exceeds per-tool limit, `THROW` | Stops with special finish reason on advisor | Blocked call = 0 | Partial effects may exist |
+| Exceeds total limit, `THROW` | Stops and preserves partial results | Blocked call = 0 | Reconcile prior calls |
+| Exceeds limit, `RETURN_ERROR_RESPONSE` | Synthetic tool response; model may continue | Blocked call = 0 | No new effect from blocked call |
+| Tool requires confirmation | Paused reply + awaiting keys | 0 for pending batch | 0 for that batch |
+| `deny` decision | Denial tool result | 0 for denied call | 0 for denied call |
+| `returnDirect=true` | Tool result goes straight to caller | 1 | Per tool |
+| Timeout after successful write | Unknown outcome, requires reconciliation | May be >1 attempt | Only 1 commit if idempotent |
+| Streaming partial arguments | Displays progress only | 0 before call completes | 0 |
 
-Khi ghi báo cáo test, nên có **requestedCalls**, **executedCalls**, **committedOperations** và **modelIterations**. Không suy ra số callback từ số `ToolCall` model đề xuất.
+When reporting test metrics, track **requestedCalls**, **executedCalls**, **committedOperations**, and **modelIterations**. Never infer callback execution counts from the number of `ToolCall` items proposed by the model.
 
-## 3. Sơ đồ tổ chức test deterministic
+## 3. Deterministic Test Organization Diagram
 
 ```mermaid
 flowchart TD
-    TEST[Test case JUnit 5] --> MODEL[Scripted / fake ChatModel]
-    TEST --> CLIENT[ChatClient + một ToolCallingAdvisor]
+    TEST[JUnit 5 test case] --> MODEL[Scripted / fake ChatModel]
+    TEST --> CLIENT[ChatClient + single ToolCallingAdvisor]
     CLIENT --> MODEL
-    MODEL -->|tool reply hoặc final reply đã định trước| CLIENT
+    MODEL -->|predetermined tool reply or final reply| CLIENT
     CLIENT --> MANAGER[ToolCallingManager]
     MANAGER --> CALLBACK[Recording ToolCallback]
     CALLBACK --> SERVICE[Fake business service / ledger]
@@ -63,13 +63,13 @@ flowchart TD
     CALLBACK --> ASSERT2
 ```
 
-Một `ScriptedChatModel` có thể nhận danh sách phản hồi cần phát lần lượt: tool call → tool result → final answer. Test không quan tâm mô hình sẽ “nghĩ” gì, chỉ quan tâm application xử lý **phản hồi đã biết** như thế nào.
+A `ScriptedChatModel` receives an ordered list of responses to emit: tool call → tool result → final answer. The test does not care what the model "thinks"—only how the application handles **known responses**.
 
-Nếu có một test nhỏ dùng model/provider thật, hãy đặt nó vào smoke/e2e suite riêng và dùng assertion theo hợp đồng, không yêu cầu câu trả lời văn bản giống từng ký tự. Với test timeout, tránh gọi API ngoài thật: dùng fake clock, `CountDownLatch`, stub HTTP server hoặc một `CompletableFuture` được điều khiển.
+If you keep a small test using a real model/provider, place it in a separate smoke/e2e suite with contract-level assertions rather than requiring character-for-character text matches. For timeout tests, avoid hitting real external APIs: use a fake clock, `CountDownLatch`, a stub HTTP server, or a controlled `CompletableFuture`.
 
-## 4. Dựng response giả có tool call
+## 4. Building Fake Responses with Tool Calls
 
-Spring AI 2.1 biểu diễn yêu cầu tool của model bằng `AssistantMessage.ToolCall` gồm `id`, `type`, `name`, `arguments`. `ChatResponse` chứa các `Generation`.
+Spring AI 2.1 represents a model's tool request using `AssistantMessage.ToolCall` containing `id`, `type`, `name`, and `arguments`. `ChatResponse` wraps `Generation` items.
 
 ```java
 static ChatResponse toolReply(
@@ -90,9 +90,9 @@ static ChatResponse finalReply(String text) {
 }
 ```
 
-Sử dụng `ObjectMapper.writeValueAsString(Map.of(...))` để tạo chuỗi arguments hợp lệ, tránh tự ghép JSON. Khi fake model trả hai tool calls trong cùng assistant message, tạo một `AssistantMessage` với danh sách hai `ToolCall` thay vì hai response rời.
+Use `ObjectMapper.writeValueAsString(Map.of(...))` to produce valid argument strings rather than hand-concatenating JSON. When a fake model returns two tool calls in the same assistant message, build one `AssistantMessage` with a list of two `ToolCall` items rather than two separate responses.
 
-Ví dụ chuẩn bị fake model bằng Mockito:
+Example preparing a fake model with Mockito:
 
 ```java
 ChatModel fakeModel = mock(ChatModel.class);
@@ -101,16 +101,16 @@ String argsJson = objectMapper.writeValueAsString(
 
 when(fakeModel.call(any(Prompt.class))).thenReturn(
         toolReply("call_001", "getOrderStatus", argsJson),
-        finalReply("Đơn hàng đang được giao."));
+        finalReply("The order is out for delivery."));
 
 ChatClient client = ChatClient.builder(fakeModel).build();
 ```
 
-Trong test thật, fake/model stub có thể cần triển khai thêm các phương thức `getDefaultOptions()` hoặc metadata tùy interface/phiên bản. Một adapter fake riêng thường ổn định hơn mock sâu vào nội bộ `ChatModel`. Không dùng snapshot text của provider để tái dựng tool call thiếu ID hay sai JSON.
+In real tests, a fake/stub model may also need to implement `getDefaultOptions()` or metadata depending on the interface/version. A dedicated fake adapter is often more stable than mocking deep internals of `ChatModel`. Never use raw provider text snapshots to reconstruct tool calls lacking IDs or valid JSON.
 
-## 5. Tool thử nghiệm có bộ đếm riêng
+## 5. A Test Tool with Its Own Counter
 
-Một `@Tool` đơn giản có thể đo số lần **callback được gọi** mà không động chạm cơ sở dữ liệu:
+A simple `@Tool` can measure how many times the **callback was invoked** without touching a database:
 
 ```java
 public final class RecordingOrderTools {
@@ -119,9 +119,9 @@ public final class RecordingOrderTools {
 
     @Tool(
             name = "getOrderStatus",
-            description = "Tra cứu trạng thái đơn hàng, chỉ đọc dữ liệu.")
+            description = "Look up order status, read-only.")
     public String getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng") String orderId) {
+            @ToolParam(description = "Order ID") String orderId) {
         attempts.incrementAndGet();
         return "SHIPPED";
     }
@@ -132,34 +132,34 @@ public final class RecordingOrderTools {
 }
 ```
 
-Ví dụ integration test dạng chuẩn:
+Standard integration test example:
 
 ```java
 RecordingOrderTools tools = new RecordingOrderTools();
 ChatClient client = ChatClient.builder(fakeModel).build();
 
 String answer = client.prompt()
-        .user("Trạng thái ORD-2048?")
+        .user("Status of ORD-2048?")
         .tools(tools)
         .call()
         .content();
 
 assertThat(tools.attemptCount()).isEqualTo(1);
-assertThat(answer).contains("Đơn hàng");
+assertThat(answer).contains("order");
 verify(fakeModel, times(2)).call(any(Prompt.class));
 ```
 
-Test này có ý nghĩa khi `fakeModel` phát đúng chuỗi `toolReply` rồi `finalReply` đã định trước. Đếm lượt `ChatModel.call` bảo đảm advisor đã tái gọi model với tool result; đếm `attemptCount` bảo đảm callback không chạy hai lần.
+This test is meaningful when `fakeModel` emits the predetermined `toolReply` followed by `finalReply`. Counting `ChatModel.call` ensures the advisor re-invoked the model with the tool result; counting `attemptCount` ensures the callback did not run twice.
 
-## 6. Kiểm thử tool result và history, không chỉ text cuối
+## 6. Testing Tool Results and History, Not Just Final Text
 
-Trường hợp nhiều tool calls có thể ghép nhầm kết quả khi chạy đồng thời hoặc khi tự xây manual loop. Test nên kiểm tra:
+Multi-tool cases can mismatch results when running concurrently or via a custom manual loop. Tests should verify:
 
-- Mỗi `ToolResponseMessage.ToolResponse.id()` tương ứng đúng `AssistantMessage.ToolCall.id()`.
-- `ToolResponse.name()` giữ tên callback được gọi.
-- `responseData()` đúng kết quả của **chính arguments** của call đó.
-- History chứa assistant tool calls trước tool responses và đủ cặp theo protocol.
-- Retry hoặc replay history không tự chạy lại callback đã hoàn thành.
+- Every `ToolResponseMessage.ToolResponse.id()` matches its corresponding `AssistantMessage.ToolCall.id()`.
+- `ToolResponse.name()` preserves the invoked callback's name.
+- `responseData()` matches the output for **that call's exact arguments**.
+- History places assistant tool calls before tool responses with complete protocol pairs.
+- Retries or history replays never re-execute already completed callbacks.
 
 ```java
 List<ToolResponseMessage.ToolResponse> responses =
@@ -170,11 +170,11 @@ assertThat(responses)
         .containsExactly("call_a1", "call_b2");
 ```
 
-Ở đây `toolResponseMessage` là kết quả từ manager/fake workflow test. Với callback cùng tên nhưng khác arguments, **không** ghép theo tên tool hoặc theo thứ tự future hoàn tất; dùng tool call ID và original index.
+Here `toolResponseMessage` comes from the manager/fake workflow test. For callbacks sharing a name with different arguments, **never** correlate by tool name or future completion order; correlate by tool call ID and original index.
 
-## 7. Kiểm thử RuntimeException theo processor mặc định
+## 7. Testing RuntimeException with the Default Processor
 
-Spring AI đưa lỗi thực thi callback vào `ToolExecutionException` để `ToolExecutionExceptionProcessor` quyết định trả thông điệp cho model hay propagate. Khi `alwaysThrow=false` (mặc định), cause thuộc `RuntimeException` có thể được chuyển thành tool result.
+Spring AI wraps callback execution failures in `ToolExecutionException` so `ToolExecutionExceptionProcessor` decides whether to return a message to the model or propagate. When `alwaysThrow=false` (the default), a `RuntimeException` cause can be converted into a tool result.
 
 ```java
 @Test
@@ -182,23 +182,23 @@ void runtimeErrorIsReturnedAsMessageByDefault() {
     ToolDefinition definition = mock(ToolDefinition.class);
     ToolExecutionException error = new ToolExecutionException(
             definition,
-            new IllegalArgumentException("Mã đơn không hợp lệ."));
+            new IllegalArgumentException("Invalid order ID."));
 
     ToolExecutionExceptionProcessor processor =
             new DefaultToolExecutionExceptionProcessor(false);
 
     assertThat(processor.process(error))
-            .isEqualTo("Mã đơn không hợp lệ.");
+            .isEqualTo("Invalid order ID.");
 }
 ```
 
-Unit test này kiểm tra **exception policy**, chưa kiểm tra manager hay model. Integration test cần thêm một callback chủ động ném runtime exception và fake model trả final answer sau khi nhận tool error message. Khi đó kiểm tra callback chỉ chạy một lần, lượt model tiếp theo có error result, và người dùng không nhận stack trace hoặc dữ liệu nhạy cảm.
+This unit test verifies the **exception policy**, not the manager or model. Integration tests should also include a callback that deliberately throws a runtime exception and a fake model that returns a final answer after receiving the tool error message. Verify the callback ran only once, the next model turn received the error result, and the user received no stack traces or sensitive data.
 
-Không nhầm “runtime exception được gửi về model” với “Spring AI tự retry callback”. Model **có thể quyết định tạo tool call mới**, nhưng processor chỉ đổi lỗi thành chuỗi theo policy; không cung cấp retry tự động cho side effect.
+Do not confuse "a runtime exception is returned to the model" with "Spring AI automatically retries the callback." The model **may decide to emit a new tool call**, but the processor only turns errors into strings per policy; it provides no automatic retry for side effects.
 
-## 8. Checked exception và Error có nhánh kiểm thử riêng
+## 8. Checked Exceptions and Errors Have Separate Test Branches
 
-Với default processor, checked exception như `IOException` và `Error` được propagate thay vì biến thành tool result. Vì `ToolExecutionException` vốn là runtime wrapper, test phải nhìn vào **cause**:
+Under the default processor, checked exceptions like `IOException` and `Error` propagate instead of becoming tool results. Because `ToolExecutionException` itself is a runtime wrapper, tests must inspect the **cause**:
 
 ```java
 @ParameterizedTest
@@ -222,11 +222,11 @@ static Stream<Arguments> nonRecoverableCauses() {
 }
 ```
 
-Chỉ dùng `AssertionError` giả lập để kiểm tra nhánh `Error`; đừng cố tạo `OutOfMemoryError` thật trong test thông thường. Nếu một custom `ToolCallback` tự ném lỗi thô thay vì bọc `ToolExecutionException`, manager có thể không đi qua processor; test phải bắt đúng exception ở ranh giới caller và sửa callback cho đúng hợp đồng.
+Use a simulated `AssertionError` to test the `Error` branch; never try to trigger a real `OutOfMemoryError` in routine tests. If a custom `ToolCallback` throws a raw exception instead of wrapping it in `ToolExecutionException`, the manager may bypass the processor; tests should catch the exact exception at the caller boundary and fix the callback to honor the contract.
 
-## 9. Kiểm thử alwaysThrow và allowlist
+## 9. Testing alwaysThrow and Allowlists
 
-Cần có hai phép thử tách biệt:
+Write two separate tests:
 
 ```java
 @Test
@@ -268,43 +268,43 @@ void allowlistedRuntimeCauseIsRethrown() {
 }
 ```
 
-Allowlist `rethrowExceptions` chỉ nhận `RuntimeException` classes. Nếu callback bọc exception bảo mật trong một runtime wrapper khác, phép thử cần xác minh **cause trực tiếp** mà processor thực sự nhận; không giả định allowlist tự tìm sâu toàn bộ cause chain.
+The `rethrowExceptions` allowlist accepts only `RuntimeException` classes. If a callback wraps a security exception inside another runtime wrapper, tests should verify the **direct cause** the processor actually inspects; do not assume the allowlist walks the entire cause chain automatically.
 
-## 10. Lỗi trước và sau callback không phải mọi thứ đều qua processor
+## 10. Pre- and Post-Callback Errors Do Not All Go Through the Processor
 
-Một test suite đầy đủ phải phân biệt nguồn lỗi:
+A complete test suite distinguishes error sources:
 
-| Điểm xảy ra lỗi | Ví dụ | Điểm assert |
+| Failure point | Example | Where to assert |
 |---|---|---|
- Model/provider | HTTP 429, timeout, provider 5xx | Caller/ChatModel retry policy; callback chưa được dispatch nếu model chưa trả tool call |
- Tool resolution | Tên callback không được đăng ký | Manager/resolver error; không cho tự lookup tool ngoài scope |
- Argument conversion | Arguments sai JSON/schema | Callback wrapper hoặc manager theo vị trí lỗi; không tạo side effect |
- Business authorization | Actor không sở hữu orderId | Service từ chối và log security event |
- Tool callback | IOException, runtime domain error | `ToolExecutionException` + processor |
- Result conversion | Jackson không serialize được DTO | Lỗi serialization; không trả success giả |
- Caller/API response | HTTP client disconnect sau side effect | Operation ledger/reconciliation |
+ Model/provider | HTTP 429, timeout, provider 5xx | Caller/`ChatModel` retry policy; callback is never dispatched if no tool call returned |
+ Tool resolution | Unregistered callback name | Manager/resolver error; block global out-of-scope lookup |
+ Argument conversion | Malformed JSON/schema | Callback wrapper or manager depending on failure point; zero side effects |
+ Business authorization | Actor does not own `orderId` | Service rejects and logs security event |
+ Tool callback | `IOException`, runtime domain error | `ToolExecutionException` + processor |
+ Result conversion | Jackson fails to serialize DTO | Serialization error; never report false success |
+ Caller/API response | HTTP client disconnects after side effect | Operation ledger/reconciliation |
 
-Không cấu hình `spring.ai.tools.throw-exception-on-error` rồi kỳ vọng mọi lỗi network, schema và provider sẽ tự đi qua `ToolExecutionExceptionProcessor`. Test phải assert đúng **lớp sở hữu lỗi**.
+Do not set `spring.ai.tools.throw-exception-on-error` expecting every network, schema, and provider error to flow through `ToolExecutionExceptionProcessor`. Assert at the **exact layer owning each error**.
 
-## 11. Retry tồn tại ở nhiều tầng
+## 11. Retries Exist at Multiple Layers
 
-Từ “retry” có ít nhất năm ý nghĩa:
+The word "retry" has at least five distinct meanings:
 
-| Tầng retry | Điều lặp lại | Rủi ro đối với tool ghi |
+| Retry layer | What repeats | Risk to write tools |
 |---|---|---|
- Provider/client model retry | Gửi lại một yêu cầu model do 429/network error | Model có thể phát tool call mới; không nhất thiết callback đã chạy |
- Model-generated retry | Mô hình nhận tool error rồi đề xuất lại tool | Có thể lặp business command, thậm chí dùng tool call ID mới |
- Application loop retry | Code gọi `executeToolCalls` hai lần với cùng response | Chạy lại callback nếu không có dedupe |
- Business service retry | HTTP/DB call đến hệ thống đích được gọi lại | Có thể trùng side effect khi outcome chưa rõ |
- API/queue retry | Người dùng hoặc queue gửi lại cả request | Có thể phát sinh thêm một model response và tool call mới |
+ Provider/client model retry | Resends a model request on 429/network error | Model may emit a fresh tool call; callback may not have run yet |
+ Model-generated retry | Model receives a tool error and proposes the tool again | Can duplicate business commands, even with a new tool call ID |
+ Application loop retry | Code calls `executeToolCalls` twice with the same response | Re-runs callbacks unless deduplicated |
+ Business service retry | HTTP/DB call to target system is retried | Can duplicate side effects when outcome is unknown |
+ API/queue retry | User or queue redelivers the entire request | Can generate a new model response and new tool calls |
 
-Với tool chỉ đọc, retry có giới hạn sau timeout thường ít rủi ro mutation nhưng vẫn có chi phí, rate limiting và quyền. Với tool ghi, phải có operation ID **do server tạo**, idempotency key ở nơi commit và trạng thái `UNKNOWN_OUTCOME` để đối soát khi không rõ giao dịch đã hoàn tất hay chưa.
+For read-only tools, bounded retries after timeouts pose little mutation risk, though cost, rate limits, and permissions still apply. For write tools, enforce a **server-generated** operation ID, an idempotency key at the commit point, and an `UNKNOWN_OUTCOME` state for reconciliation whenever commit status is unclear.
 
-Spring AI tool loop không bảo đảm exactly-once cho hành động nghiệp vụ. Test retry phải đo **attempt count** và **business effect count** riêng.
+The Spring AI tool loop does not guarantee exactly-once business actions. Retry tests must measure **attempt count** and **business effect count** separately.
 
-## 12. Test retry không dựa vào Thread.sleep
+## 12. Testing Retries Without Thread.sleep
 
-Để test nhanh và ổn định, nên điều khiển số lần lỗi bằng counter hoặc fake gateway:
+To keep tests fast and deterministic, control failure counts using counters or fake gateways:
 
 ```java
 final class FlakyOrderLookup {
@@ -323,7 +323,7 @@ final class FlakyOrderLookup {
 }
 ```
 
-Gọi class trên từ **retry policy có kiểm soát của ứng dụng**, không mặc định mong `ToolCallingManager` tự gọi lại:
+Invoke it through the **application's controlled retry policy**, rather than expecting `ToolCallingManager` to retry automatically:
 
 ```java
 FlakyOrderLookup gateway = new FlakyOrderLookup();
@@ -333,19 +333,19 @@ assertThat(status).isEqualTo("SHIPPED");
 assertThat(gateway.attempts()).isEqualTo(3);
 ```
 
-`boundedRetry` là adapter ứng dụng cho resilience library hoặc code retry với ngân sách tối đa, backoff và deadline. Test cần thêm trường hợp lần nào cũng lỗi: policy phải dừng sau N attempts, không lặp vô hạn hoặc che lỗi thành success.
+`boundedRetry` is an application adapter around a resilience library or retry loop with a max budget, backoff, and deadline. Also test permanent failure: the policy must stop after N attempts rather than looping infinitely or masking failures as success.
 
-Với Reactor, sử dụng `StepVerifier` và virtual time nếu cần kiểm tra backoff. Không cần `Thread.sleep(1000)` cho từng lần chạy test.
+With Reactor, use `StepVerifier` and virtual time when testing backoff delays. There is no need for `Thread.sleep(1000)` on every test run.
 
-## 13. Retry sau timeout chưa biết kết quả: kiểm thử quan trọng nhất của tool ghi
+## 13. Retrying After an Ambiguous Timeout: The Most Critical Write-Tool Test
 
-Tình huống nguy hiểm:
+Dangerous scenario:
 
-1. Model gọi `sendInvoice(invoiceId)`.
-2. Callback gửi request đến nhà cung cấp; nhà cung cấp **đã gửi hóa đơn**.
-3. Response của nhà cung cấp bị mất nên caller nhận timeout.
-4. Caller retry hoặc model tạo tool call mới.
-5. Nếu không có idempotency, hóa đơn bị gửi lần hai.
+1. Model invokes `sendInvoice(invoiceId)`.
+2. Callback sends request to provider; provider **actually sends the invoice**.
+3. Provider response is lost, so caller sees a timeout.
+4. Caller retries or model emits a new tool call.
+5. Without idempotency, the invoice is sent twice.
 
 ```mermaid
 sequenceDiagram
@@ -355,26 +355,26 @@ sequenceDiagram
     A->>L: Claim operationId=op-500
     L-->>A: RUNNING
     A->>G: Send invoice, Idempotency-Key=op-500
-    G->>G: Thực thi một lần
-    G--xA: Response bị mất
+    G->>G: Executes once
+    G--xA: Response lost
     A->>L: UNKNOWN_OUTCOME
-    Note over A,L: Retry dùng lại operationId=op-500
-    A->>G: Tra trạng thái hoặc gửi lại idempotently
-    G-->>A: Cùng receipt đã có
-    A->>L: SUCCEEDED, lưu receipt
+    Note over A,L: Retry reuses operationId=op-500
+    A->>G: Query status or resend idempotently
+    G-->>A: Same existing receipt
+    A->>L: SUCCEEDED, save receipt
 ```
 
-Test cần tạo fake gateway có thể hoàn tất side effect rồi ném timeout. Khẳng định:
+Tests must build a fake gateway that completes the side effect and then throws a timeout. Assert that:
 
-- Caller không trả “chưa gửi” chỉ vì thiếu response.
-- Retry giữ cùng `operationId` và cùng payload hash.
-- Gateway/ledger chỉ ghi **một** effect nghiệp vụ, dù callback được thử lại.
-- Nếu provider không hỗ trợ idempotency, chuyển sang đối soát thay vì khẳng định exactly-once.
-- Một intent mới của người dùng được cấp operation ID mới, không bị nhầm với retry cũ.
+- The caller never reports "not sent" merely because the response was lost.
+- Retries preserve the same `operationId` and payload hash.
+- The gateway/ledger records only **one** business effect even if the callback is retried.
+- If the provider does not support idempotency, transition to reconciliation instead of claiming exactly-once.
+- A fresh user intent receives a new operation ID and is never conflated with an old retry.
 
-## 14. Test concurrent retry bằng barrier/latch
+## 14. Testing Concurrent Retries with a Barrier/Latch
 
-Một kịch bản khác là hai request HTTP cùng nhận approval hoặc message queue giao lại cùng công việc. Đừng kiểm tra bằng cách chạy hai thread rồi hy vọng race condition xảy ra. Dùng `CountDownLatch` hoặc barrier để điều khiển đúng thời điểm:
+Another scenario is two HTTP requests approving the same action concurrently or a message queue redelivering the same job. Do not test by launching two threads and hoping a race occurs. Use a `CountDownLatch` or barrier to synchronize timing deterministically:
 
 ```java
 CountDownLatch ready = new CountDownLatch(2);
@@ -392,17 +392,17 @@ Future<InvoiceResult> second = pool.submit(job);
 assertThat(ready.await(2, TimeUnit.SECONDS)).isTrue();
 release.countDown();
 
-// Thu kết quả theo contract: một SUCCEEDED, một REPLAYED hoặc cùng receipt.
-// Không yêu cầu cả hai thread đều gọi external gateway.
+// Collect results per contract: one SUCCEEDED, one REPLAYED or identical receipt.
+// Assert both threads never hit the external gateway together.
 ```
 
-Trong test thực tế phải đóng executor bằng `finally`/`shutdownNow` và đặt timeout cho `Future.get`. Với transaction/database, unique constraint hoặc compare-and-set mới bảo vệ claim; một `synchronized` trong một JVM không đủ khi chạy nhiều instance.
+In real tests, shut down the executor in `finally`/`shutdownNow` and set timeouts on `Future.get`. In databases/transactions, unique constraints or compare-and-set protect the claim; an in-JVM `synchronized` block is insufficient across multiple instances.
 
-Assert kết quả ở kho nghiệp vụ sau hai requests, ví dụ `committedOperations == 1`, `uniqueReceipts == 1`, `providerCharges == 1`.
+Assert business store state after both requests, such as `committedOperations == 1`, `uniqueReceipts == 1`, and `providerCharges == 1`.
 
-## 15. Cấu hình hạn mức tool calls để test
+## 15. Configuring Tool Call Limits for Tests
 
-Spring AI 2.1 đặt giới hạn mặc định trên `DefaultToolCallingManager`: tối đa **40 calls cho một tên tool** và **150 calls trong một turn**. Trong test, nên đặt giá trị nhỏ để chạm ngưỡng bằng một vài phản hồi giả, không phát hàng trăm requests.
+Spring AI 2.1 sets default limits on `DefaultToolCallingManager`: at most **40 calls per tool name** and **150 total calls per turn**. In tests, configure small thresholds so you hit the limit with just a few fake responses instead of emitting hundreds of requests.
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -416,7 +416,7 @@ ToolCallingAdvisor advisor = ToolCallingAdvisor.builder()
         .build();
 ```
 
-Nếu dùng Spring Boot auto-configuration, có thể kiểm thử binding của properties bằng một cấu hình riêng:
+When using Spring Boot auto-configuration, verify property binding with a dedicated configuration test:
 
 ```yaml
 spring:
@@ -430,32 +430,32 @@ spring:
         on-limit-exceeded: THROW
 ```
 
-`excludeToolFromLimit(name)` chỉ miễn **giới hạn per-tool**, không miễn giới hạn tổng. `-1` có thể vô hiệu hóa một hạn mức qua property; đừng đặt vô hạn trong test loop không có deadline, vì có thể tạo test treo.
+`excludeToolFromLimit(name)` only exempts the **per-tool limit**, not the total limit. `-1` can disable a limit via properties; never configure unlimited calls in a test loop without a deadline, as it can hang the test.
 
-## 16. Manager đếm theo turn, không theo instance
+## 16. Manager Counts per Turn, Not per Instance
 
-Giới hạn được tính lại từ history của `Prompt`: Spring AI đếm `ToolResponseMessage` kể từ `UserMessage` gần nhất, chứ không giữ counter toàn cục trong singleton manager.
+Limits are recalculated from the `Prompt` history: Spring AI counts `ToolResponseMessage` entries since the most recent `UserMessage`, rather than keeping a global counter on a singleton manager.
 
-Các case quan trọng:
+Key cases:
 
-| History | Kỳ vọng |
+| History | Expectation |
 |---|---|
- Turn mới, chưa có tool response | Counter bắt đầu lại |
- Turn hiện tại đã gọi `findOrder` một lần | Lần kế tiếp chịu per-tool limit |
- Turn hiện tại có calls của nhiều tool | Total counter tính chung |
- History chứa tool calls của turn cũ trước `UserMessage` mới | Không cộng vào turn mới |
- Prompt resume bị cắt mất lịch sử tool của turn đang chạy | Có nguy cơ đếm thiếu |
- Tool được miễn per-tool limit | Vẫn tham gia tổng số calls |
+ New turn, no tool responses yet | Counter starts fresh |
+ Current turn already called `findOrder` once | Next call hits per-tool limit |
+ Current turn has calls across multiple tools | Total counter sums all of them |
+ History has tool calls from an older turn before a new `UserMessage` | Does not count toward the new turn |
+ Resumed prompt truncates tool history of the active turn | Risks undercounting |
+ Tool exempted from per-tool limit | Still counts toward total calls |
 
-Vì vậy, không viết test kiểu gọi manager hai lần trên cùng **prompt cũ không cập nhật history** rồi yêu cầu lần thứ hai nhất định vượt limit. Để kiểm thử qua nhiều vòng, hãy lấy `ToolExecutionResult.conversationHistory()` của vòng trước và dựng `Prompt` tiếp theo đúng contract.
+Therefore, do not write a test calling the manager twice with the **same stale prompt lacking updated history** expecting the second call to hit the limit. To test across multiple rounds, construct the next `Prompt` from the prior round's `ToolExecutionResult.conversationHistory()` per contract.
 
-Nếu ứng dụng dùng memory/Session Memory, test phải đảm bảo một turn có đầy đủ assistant tool calls và tool responses. Một repository làm mất `ToolResponseMessage` có thể khiến bộ đếm, prompt validity và hành vi model khác dự kiến.
+If your application uses memory / Session Memory, tests must verify a turn retains all assistant tool calls and tool responses. A repository that drops `ToolResponseMessage` can distort counters, prompt validity, and model behavior.
 
-## 17. Kiểm thử THROW trực tiếp trên ToolCallingManager
+## 17. Testing THROW Directly on ToolCallingManager
 
-Khi `onLimitExceeded(THROW)`, manager ném `ToolCallLimitExceededException`. Exception có `getToolName()`, `getLimit()` và `getPartialToolExecutionResult()` để ứng dụng biết tool nào bị chặn và batch đã làm được gì.
+With `onLimitExceeded(THROW)`, the manager throws `ToolCallLimitExceededException`. The exception exposes `getToolName()`, `getLimit()`, and `getPartialToolExecutionResult()` so the application knows which tool was blocked and what the batch already accomplished.
 
-Ví dụ test một batch **hai lần gọi cùng tên** khi per-tool limit là 1:
+Example testing a batch with **two calls to the same tool** when the per-tool limit is 1:
 
 ```java
 RecordingOrderTools tools = new RecordingOrderTools();
@@ -465,7 +465,7 @@ ChatOptions options = ToolCallingChatOptions.builder()
         .toolCallbacks(callbacks)
         .build();
 
-Prompt prompt = new Prompt("Kiểm tra hai đơn hàng", options);
+Prompt prompt = new Prompt("Check both orders", options);
 ChatResponse twoCalls = batchReply(
         call("call_a1", "getOrderStatus", orderArgs("ORD-2048")),
         call("call_b2", "getOrderStatus", orderArgs("ORD-2049")));
@@ -488,11 +488,11 @@ assertThatThrownBy(() -> manager.executeToolCalls(prompt, twoCalls))
 assertThat(tools.attemptCount()).isEqualTo(1);
 ```
 
-`batchReply`, `call` và `orderArgs` là fixture builder của test, không phải method của Spring AI. `orderArgs` nên sử dụng Jackson để tạo JSON cho đúng input schema. Bài test cần kiểm tra thêm danh sách kết quả thành công và error response của call bị chặn bên trong `getPartialToolExecutionResult()`; không chỉ bắt exception rồi bỏ qua partial state.
+`batchReply`, `call`, and `orderArgs` are test fixture builders, not Spring AI methods. `orderArgs` should use Jackson to produce JSON matching the input schema. Tests should also inspect the succeeded responses and blocked-call error response inside `getPartialToolExecutionResult()`, rather than catching the exception and ignoring partial state.
 
-## 18. Kiểm thử THROW trên đường ChatClient khác đường manual
+## 18. Testing THROW on ChatClient Differs from Manual Loops
 
-Với `ToolCallingAdvisor` tự động, exception vượt limit được advisor bắt và chuyển thành **final generation**. Finish reason là `ToolCallLimitExceededException.FINISH_REASON`; những tool thành công trước đó được giữ trong metadata `METADATA_PARTIAL_TOOL_RESPONSES`.
+With the automatic `ToolCallingAdvisor`, limit exceptions are caught by the advisor and turned into a **final generation**. The finish reason is `ToolCallLimitExceededException.FINISH_REASON`, and previously succeeded tools are stored under metadata `METADATA_PARTIAL_TOOL_RESPONSES`.
 
 ```java
 ChatClient client = ChatClient.builder(fakeModel)
@@ -502,7 +502,7 @@ ChatClient client = ChatClient.builder(fakeModel)
         .build();
 
 ChatResponse response = client.prompt()
-        .user("Thử chạy công cụ nhiều lần")
+        .user("Try running the tool multiple times")
         .tools(tools)
         .call()
         .chatResponse();
@@ -511,13 +511,13 @@ assertThat(response.getResult().getMetadata().getFinishReason())
         .isEqualTo(ToolCallLimitExceededException.FINISH_REASON);
 ```
 
-Test dùng fake model trả batch vượt limit được xác định trước. Với `ChatModel` trực tiếp hoặc user-controlled loop, **caller** gọi `ToolCallingManager.executeToolCalls(...)` và tự bắt exception; không có advisor tự chuyển thành generation cuối.
+This test uses a fake model returning a predetermined over-limit batch. With direct `ChatModel` or a user-controlled loop, the **caller** invokes `ToolCallingManager.executeToolCalls(...)` and catches the exception itself; no advisor converts it into a final generation.
 
-Không kiểm tra `.content()` chứa một câu lỗi cụ thể vì thông điệp có thể thay đổi theo phiên bản. Ưu tiên finish reason, tool call ID, limit và partial tool results.
+Never assert that `.content()` contains a specific error sentence whose wording may change across versions. Prefer finish reason, tool call IDs, limit value, and partial tool results.
 
-## 19. Kiểm thử RETURN_ERROR_RESPONSE
+## 19. Testing RETURN_ERROR_RESPONSE
 
-Chế độ `ToolCallLimitBehavior.RETURN_ERROR_RESPONSE` **không chạy callback vượt hạn mức**. Thay vào đó manager tạo một `ToolResponseMessage.ToolResponse` tổng hợp để mô hình biết call đã bị từ chối vì limit.
+`ToolCallLimitBehavior.RETURN_ERROR_RESPONSE` **never executes the over-limit callback**. Instead, the manager synthesizes a `ToolResponseMessage.ToolResponse` informing the model that the call was rejected due to limits.
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -534,47 +534,47 @@ assertThat(result.conversationHistory())
         .anyMatch(ToolResponseMessage.class::isInstance);
 ```
 
-Tiếp tục parse `ToolResponseMessage.getResponses()` trong fixture và xác minh có đúng hai tool response: một kết quả callback thật, một synthetic error gắn với call ID vượt limit. Đừng chỉ đếm message, vì cả hai tool responses có thể nằm trong **cùng một `ToolResponseMessage`**.
+Continue by parsing `ToolResponseMessage.getResponses()` in the fixture and verifying there are exactly two tool responses: one real callback output and one synthetic error tied to the over-limit call ID. Do not just count messages, because both tool responses can reside inside **the same `ToolResponseMessage`**.
 
-Với advisor tự động, `RETURN_ERROR_RESPONSE` khiến model có thể được gọi tiếp. Test phải có final reply trong script và một deadline/budget rõ ràng; một model liên tục gọi tool đã bị chặn có thể làm vòng lặp tiếp tục sinh token và phí.
+With an automatic advisor, `RETURN_ERROR_RESPONSE` allows the model to be called again. Tests must include a final reply in the script and a clear deadline/budget; a model that keeps invoking the blocked tool can otherwise continue generating tokens and costs.
 
-## 20. Kiểm thử partial batch, không giả định rollback
+## 20. Testing Partial Batches Without Assuming Rollback
 
-Một reply có ba tool calls, trong đó hai callback đầu có thể chạy rồi callback thứ ba vượt giới hạn. Manager ném exception có partial `ToolExecutionResult`, nhưng **không rollback những tác động đã tạo ra trước đó**.
+In a reply with three tool calls, the first two callbacks may execute before the third hits a limit. The manager throws an exception carrying a partial `ToolExecutionResult`, yet **does not roll back effects already created**.
 
-| Call trong batch | Kết quả | Cần assert |
+| Call in batch | Outcome | What to assert |
 |---|---|---|
- `call_1` – `getOrder` | Thành công | Tool response đúng ID |
- `call_2` – `reserveInventory` | Đã tạo reservation | Operation ledger ghi một reservation |
- `call_3` – `reserveInventory` | Vượt per-tool limit | Callback thứ ba không được gọi |
+ `call_1` – `getOrder` | Succeeded | Tool response matches ID |
+ `call_2` – `reserveInventory` | Created reservation | Operation ledger records one reservation |
+ `call_3` – `reserveInventory` | Exceeded per-tool limit | Third callback never runs |
 
-Nếu test chỉ assert `ToolCallLimitExceededException` mà không kiểm tra ledger, nó có thể bỏ qua trạng thái kho đã thay đổi. Test phục hồi phải biết operation nào **đã commit**, operation nào **chưa bắt đầu**, và liệu có trường hợp `UNKNOWN_OUTCOME` không.
+If a test asserts only `ToolCallLimitExceededException` without checking the ledger, it misses mutated inventory state. Recovery tests must know which operations **committed**, which **never started**, and whether any entered `UNKNOWN_OUTCOME`.
 
-Tương tự, nếu callback thứ hai ném exception sau khi gọi dịch vụ ngoài, không được khẳng định toàn batch “chưa làm gì”. Dùng receipt, transaction state và idempotency key để đối soát thay vì đọc thông điệp của model.
+Similarly, if the second callback throws an exception after calling an external service, never claim the entire batch "did nothing." Use receipts, transaction state, and idempotency keys to reconcile rather than reading model messages.
 
-## 21. Kiểm thử các điều kiện dừng bình thường
+## 21. Testing Normal Stop Conditions
 
-Không phải mọi lần vòng lặp kết thúc đều là lỗi. Cần test:
+Not every loop termination is an error. Test:
 
-| Điều kiện | Đường chạy | Assertion chính |
+| Condition | Execution path | Key assertion |
 |---|---|---|
- Response đầu không có tool calls | Model trả final answer | Một lần gọi model, không callback |
- Có tool call rồi final answer | Tool loop tự động | Hai lần gọi model, callback một lần |
- Tool có `returnDirect=true` | Manager trả tool result trực tiếp | Callback chạy, **không** gọi model thêm |
- Batch toàn tool `returnDirect=true` | Dừng sau batch | Không model iteration tiếp |
- Batch trộn direct và non-direct | Model vẫn nhận tool results | Không dừng direct chỉ vì một tool |
- Manager gặp confirmation | Tạm dừng trước khi chạy batch | Không gọi callback nào của reply đang chờ |
- Limit `THROW` | Kết thúc cưỡng bức | Finish reason limit và partial results |
- Provider timeout | Thất bại ở model layer | Lỗi/timeout tới boundary, không gọi callback nếu chưa có tool response |
+ First response has no tool calls | Model returns final answer | One model call, zero callbacks |
+ Tool call then final answer | Automatic tool loop | Two model calls, callback runs once |
+ Tool has `returnDirect=true` | Manager returns tool result directly | Callback runs, **no** extra model call |
+ Batch where all tools have `returnDirect=true` | Stops after batch | No further model iteration |
+ Mixed direct and non-direct batch | Model still receives tool results | Does not stop directly just for one tool |
+ Manager encounters confirmation | Pauses before executing batch | Zero callbacks run for pending reply |
+ `THROW` limit | Forced termination | Limit finish reason and partial results |
+ Provider timeout | Fails at model layer | Error/timeout reaches boundary; no callbacks if no tool response |
 
-Để kiểm thử `returnDirect`:
+To test `returnDirect`:
 
 ```java
 public final class DirectTools {
 
     private final AtomicInteger count = new AtomicInteger();
 
-    @Tool(description = "Trả mã tham chiếu trực tiếp.",
+    @Tool(description = "Return reference code directly.",
           returnDirect = true)
     public String getReference(String orderId) {
         count.incrementAndGet();
@@ -583,17 +583,17 @@ public final class DirectTools {
 }
 ```
 
-Fake model chỉ phát một tool call `getReference`. Sau `.call()`, assert `count==1`, model call count `==1` và nội dung direct result theo contract. Nếu code vẫn đòi model trả thêm `finalReply`, test sẽ phát hiện sai điều kiện dừng.
+The fake model emits a single `getReference` tool call. After `.call()`, assert `count==1`, model call count `==1`, and direct result content per contract. If the code still asks the model for a `finalReply`, the test catches the broken stop condition.
 
-## 22. Confirmation: dừng để chờ quyết định không phải lỗi
+## 22. Confirmation: Pausing for a Decision Is Not an Error
 
-Từ Spring AI 2.1, `@Tool(requiresConfirmation=true)` yêu cầu người có quyền duyệt trước khi tool thực thi. Nếu **một** call trong assistant reply cần xác nhận thì **toàn bộ reply tạm dừng trước khi bất kỳ call nào trong reply chạy**.
+Since Spring AI 2.1, `@Tool(requiresConfirmation=true)` requires an authorized approver before the tool executes. If **one** call in an assistant reply requires confirmation, **the entire reply pauses before any call in that reply executes**.
 
 ```java
 public final class ApprovalTools {
     private final AtomicInteger bookingCount = new AtomicInteger();
 
-    @Tool(description = "Đặt vé và tạo giao dịch.",
+    @Tool(description = "Book flight and create transaction.",
           requiresConfirmation = true)
     public String bookFlight(String flightNumber) {
         bookingCount.incrementAndGet();
@@ -608,7 +608,7 @@ public final class ApprovalTools {
 
 ```java
 ChatResponse paused = client.prompt()
-        .user("Đặt chuyến bay VN204")
+        .user("Book flight VN204")
         .tools(approvalTools)
         .call()
         .chatResponse();
@@ -617,17 +617,17 @@ assertThat(ToolCallDecisions.awaitingDecision(paused)).isNotEmpty();
 assertThat(approvalTools.bookings()).isZero();
 ```
 
-Đừng so sánh `.content()` với chuỗi rỗng để phát hiện confirmation: paused reply thường không có text. Trong streaming, awaiting keys nằm ở **chunk cuối**; aggregated response có thể không giữ keys. Test streaming phải kiểm tra chunk cuối và chỉ cho callback chạy khi đã nhận quyết định hợp lệ.
+Do not compare `.content()` to an empty string to detect confirmation: paused replies normally have no text. In streaming, awaiting keys reside on the **final chunk**; an aggregated response may not preserve those keys. Streaming tests must inspect the final chunk and allow callbacks to run only once valid decisions arrive.
 
-## 23. Kiểm thử deny, allow, quyết định không hợp lệ và replay
+## 23. Testing Deny, Allow, Invalid Decisions, and Replays
 
-Khi ứng dụng resume:
+When the application resumes:
 
 ```java
 ToolCallDecisions decisions = ToolCallDecisions.of(
         ToolCallDecision.deny(
                 "call_booking",
-                "Người dùng không đồng ý đặt vé."));
+                "User declined booking the ticket."));
 
 ToolExecutionResult denied = manager.executeToolCalls(
         originalPrompt, serverStoredPausedReply, decisions);
@@ -635,26 +635,26 @@ ToolExecutionResult denied = manager.executeToolCalls(
 assertThat(approvalTools.bookings()).isZero();
 ```
 
-`originalPrompt` và `serverStoredPausedReply` được lấy từ test fixture **không cho client sửa**. Deny tạo tool result mô tả từ chối chứ không gọi callback. Khi allow, callback chạy; application phải xác thực approver và kiểm tra quyền tại service.
+`originalPrompt` and `serverStoredPausedReply` come from **server-side fixtures the client cannot modify**. Denying generates a denial tool result without invoking the callback. Allowing runs the callback; the application must still authenticate the approver and check permissions in the service.
 
-Cần thêm test:
+Additional tests to include:
 
-- Assistant reply có nhiều calls thì decisions phải bao phủ **tất cả** calls.
-- Key không nằm trong paused reply bị từ chối.
-- Reply có tool call ID thiếu/trùng thì dùng `ToolCallDecisions.toolCallKeys(assistantMessage)`, kiểm tra key theo vị trí `#0`, `#1` nhưng giữ reply gốc khi resume.
-- Người dùng deny một call không làm `bookings` tăng.
-- Hai requests resume cùng approval chỉ **một** request claim được approval, nếu app có trạng thái bền vững.
-- Gọi lại chính `manager.executeToolCalls(prompt, reply, decisions)` bằng cùng allow decision **có thể chạy tool lần hai**; framework không tự dedupe.
+- When an assistant reply contains multiple calls, decisions must cover **all** calls.
+- Keys absent from the paused reply are rejected.
+- When a reply has missing or duplicate tool call IDs, inspect positional keys `#0`, `#1` via `ToolCallDecisions.toolCallKeys(assistantMessage)` while keeping the original reply when resuming.
+- Denying a call never increments `bookings`.
+- When two requests resume the same approval concurrently, only **one** claims the approval if the app persists state.
+- Calling `manager.executeToolCalls(prompt, reply, decisions)` again with the same allow decision **can execute the tool a second time**; the framework does not deduplicate automatically.
 
-Đây là ranh giới giữa **kiểm thử Spring AI** và **kiểm thử idempotency của ứng dụng**. Bài test manager có thể chứng minh duplicate callback attempts; bài test service phải chứng minh cùng `operationId` không tạo duplicate business effects.
+This is the boundary between **testing Spring AI** and **testing application idempotency**. Manager tests prove duplicate callback attempts can happen; service tests must prove the same `operationId` never creates duplicate business effects.
 
-## 24. Đường ChatClient tự động và đường ChatModel thủ công cần test riêng
+## 24. Automatic ChatClient Path and Manual ChatModel Path Must Be Tested Separately
 
-Trong Spring AI 2.x:
+In Spring AI 2.x:
 
-- `ChatClient` thường có `ToolCallingAdvisor` tự điều phối vòng model/tool.
-- `ChatModel.call(prompt)` trả **raw ChatResponse**, không tự thực thi callback.
-- Khi dùng `ChatClient` để tự chạy vòng thủ công, phải tắt auto-registration ở **mọi request** của vòng đó.
+- `ChatClient` normally attaches `ToolCallingAdvisor` to orchestrate the model/tool loop automatically.
+- `ChatModel.call(prompt)` returns a **raw `ChatResponse`** without executing callbacks automatically.
+- When using `ChatClient` for a manual loop, disable auto-registration on **every request** in that loop.
 
 ```java
 ChatResponse raw = chatClient.prompt()
@@ -668,31 +668,31 @@ assertThat(raw.hasToolCalls()).isTrue();
 assertThat(recordingTools.attemptCount()).isZero();
 ```
 
-Sau đó application mới gọi `manager.executeToolCalls(prompt, raw)`, lấy `conversationHistory()` và gọi model vòng tiếp theo với opt-out giữ nguyên.
+Only then does the application call `manager.executeToolCalls(prompt, raw)`, extract `conversationHistory()`, and call the next model turn with the opt-out still active.
 
-Test chống double execution: nếu application chủ ý sở hữu manual loop, **không** đăng ký thêm một custom tool advisor đang tự chạy manager. Spring AI 2.1 dùng marker `ToolAdvisor` và invariant một tool advisor trong chain, nhưng không thể ngăn code ứng dụng gọi manager lần nữa trên cùng raw response. Kiểm tra số callback attempts để phát hiện lỗi đó.
+Double-execution prevention test: when the application intentionally owns a manual loop, **never** register a custom tool advisor that also calls the manager. Spring AI 2.1 enforces a `ToolAdvisor` marker and single-tool-advisor chain invariant, yet cannot stop application code from calling the manager a second time on the same raw response. Assert callback attempt counts to catch that bug.
 
-## 25. Streaming: partial arguments không được dispatch
+## 25. Streaming: Partial Arguments Must Not Be Dispatched
 
-Một số provider gửi tool arguments theo nhiều `ToolCallPart` delta khi streaming. Mảnh arguments riêng lẻ thường chưa phải JSON hợp lệ và **không phải một tool call hoàn chỉnh**. Spring AI dùng `StreamingParts.isPartial(part)` để đánh dấu partial; `AssistantMessage.getToolCalls()` và `hasToolCalls()` bỏ qua các part đó, nên manager không thực thi chúng.
+Some providers stream tool arguments across multiple `ToolCallPart` deltas. Individual argument fragments are usually not valid JSON yet and **are not complete tool calls**. Spring AI marks partials with `StreamingParts.isPartial(part)`; `AssistantMessage.getToolCalls()` and `hasToolCalls()` ignore them, so the manager does not execute them.
 
-Test streaming nên mô phỏng:
+Streaming tests should simulate:
 
-1. Chunk 1 chứa partial ID/name.
-2. Chunk 2 chứa một phần arguments.
-3. Chunk 3 chứa phần arguments còn lại.
-4. Chunk cuối chứa assistant tool call hoàn chỉnh.
-5. Callback chỉ chạy sau khi đã có tool call hoàn chỉnh.
+1. Chunk 1 contains partial ID/name.
+2. Chunk 2 contains part of the arguments.
+3. Chunk 3 contains the remaining arguments.
+4. Final chunk contains the complete assistant tool call.
+5. Callback runs only after the complete tool call arrives.
 
-Trước chunk cuối, assert `attemptCount == 0`. Sau chunk cuối, assert đúng một lần thực thi, đúng arguments và đúng tool call ID.
+Before the final chunk, assert `attemptCount == 0`. After the final chunk, assert one execution with exact arguments and tool call ID.
 
-Đối với `.stream().content()`, các delta tool arguments không có text, nên không kỳ vọng nó hiển thị tiến trình. Test muốn quan sát tool call parts phải dùng `.stream().chatResponse()`.
+With `.stream().content()`, tool argument deltas carry no text, so do not expect progress text there. Tests observing tool call parts must use `.stream().chatResponse()`.
 
-## 26. Streaming cancellation và timeout
+## 26. Streaming Cancellation and Timeouts
 
-Một subscriber có thể hủy stream khi tool đã bắt đầu chạy. Tín hiệu Reactor `CANCEL` không có nghĩa tác động bên ngoài đã bị rollback.
+A subscriber may cancel a stream once a tool has started running. Reactor's `CANCEL` signal does not roll back external side effects.
 
-Dùng `StepVerifier`, `TestPublisher`, `VirtualTimeScheduler` hoặc fake `Flux` tùy tình huống:
+Use `StepVerifier`, `TestPublisher`, `VirtualTimeScheduler`, or a fake `Flux` depending on the scenario:
 
 ```java
 StepVerifier.create(streamUnderTest)
@@ -700,28 +700,28 @@ StepVerifier.create(streamUnderTest)
         .verify();
 ```
 
-Sau cancellation, kiểm tra:
+After cancellation, verify:
 
-- Stream kết thúc với tín hiệu cancel, không phát final answer giả.
-- Không còn dispatch thêm callback **sau khi cancel** nếu contract cho phép dừng.
-- Callback đã gửi request ra hệ thống đích được đối soát bằng operation ID.
-- Những resource thuộc request được dọn hoặc được quản lý bởi service lifecycle.
-- Tool result/assistant message chưa hoàn chỉnh không bị ghi vào conversation history như một lượt thành công.
+- The stream terminates on the cancel signal without emitting a fabricated final answer.
+- No further callbacks dispatch **after cancel** when the contract allows halting.
+- Any callback that already sent a request downstream is reconciled via its operation ID.
+- Request-scoped resources are cleaned up or managed by service lifecycle hooks.
+- Incomplete tool results or assistant messages are not persisted to conversation history as a completed turn.
 
-Với timeout, test có hai nhánh: **trước** khi callback được dispatch (no mutation), và **sau** khi side effect hoàn tất nhưng response bị mất (unknown outcome). Không gộp cả hai thành “retry một lần là được”.
+For timeouts, test both branches: **before** the callback dispatches (no mutation), and **after** a side effect commits while the response is lost (unknown outcome). Never collapse both into "just retry once."
 
-## 27. Fake đồng hồ, deadline và test tránh treo
+## 27. Fake Clocks, Deadlines, and Hanging-Test Prevention
 
-Một bộ test giới hạn vòng không nên phụ thuộc tốc độ của máy CI:
+A loop-limit test suite must not depend on CI machine speed:
 
-- Dùng fake clock/virtual time để đo backoff và timeout.
-- Có giới hạn tối đa số model calls trong scripted fake; nếu hết script mà vẫn gọi, ném lỗi test rõ ràng.
-- Đặt `timeout` cho `Future.get`, `CountDownLatch.await` và `StepVerifier.verify`.
-- Không ngủ ngẫu nhiên rồi khẳng định thứ tự concurrent callback.
-- Với tool ghi, không gọi thật email gateway, payment gateway hoặc hệ thống production.
-- Test reset counters, session IDs, operation IDs và kho dữ liệu giữa mỗi test.
+- Use a fake clock / virtual time to verify backoffs and timeouts.
+- Cap maximum model calls in scripted fakes; if the script runs out and the app still calls, throw a clear test error.
+- Set timeouts on `Future.get`, `CountDownLatch.await`, and `StepVerifier.verify`.
+- Never use random sleeps to assert concurrent callback ordering.
+- For write tools, never call real email gateways, payment gateways, or production systems.
+- Reset counters, session IDs, operation IDs, and fake stores between tests.
 
-Ví dụ fake có budget:
+Example budgeted fake:
 
 ```java
 final class ModelScript {
@@ -740,99 +740,98 @@ final class ModelScript {
 }
 ```
 
-Khi fake hết responses, test thất bại ngay thay vì bị treo. Có thể dùng `when(fakeModel.call(any(Prompt.class))).thenAnswer(invocation -> script.next())` để nối vào Mockito.
+When the fake runs out of responses, the test fails immediately instead of hanging. Wire it into Mockito with `when(fakeModel.call(any(Prompt.class))).thenAnswer(invocation -> script.next())`.
 
-## 28. Quan sát và bảo mật trong test
+## 28. Observability and Security in Tests
 
-Đừng chỉ kiểm thử behavior mà quên thông tin rò rỉ qua log/telemetry. Tool error message, stack trace và partial result có thể chứa dữ liệu nhạy cảm.
+Do not test behavior while ignoring data leaks through logs or telemetry. Tool error messages, stack traces, and partial results can contain sensitive information.
 
-Test nên xác minh:
+Tests should verify:
 
-| Dữ liệu | Chính sách cần kiểm tra |
+| Data | Policy to check |
 |---|---|
- Prompt và model completion | Không xuất nguyên văn ở production nếu không được cho phép |
- Tool arguments và result | Không log toàn bộ dữ liệu cá nhân, token hay bí mật |
- Throwable / stack trace | Giữ ở server log được bảo vệ; không đưa vào tool response |
- Metric labels | Chỉ dùng tập outcome/reason cố định, tránh tool call ID hoặc user ID |
- Approval deny message | Được làm sạch trước khi đưa thành tool result cho model |
- Operation ID | Được lưu trong ledger/audit, không do model tạo |
+ Prompt and model completion | Never logged verbatim in production unless explicitly authorized |
+ Tool arguments and results | Never log full PII, tokens, or secrets |
+ Throwable / stack trace | Kept in protected server logs; never placed in tool responses |
+ Metric labels | Fixed outcome/reason enums only; avoid tool call IDs or user IDs |
+ Approval deny message | Sanitized before becoming a tool result for the model |
+ Operation ID | Recorded in ledger/audit, never invented by the model |
 
-Ví dụ một integration test có thể gửi fake `orderId` chứa token giả, rồi kiểm tra sink log/trace giả không chứa token đó. Không dùng secret thật trong test. Với Spring AI, `spring.ai.tools.observations.include-content` mặc định tắt; test có thể xác minh cấu hình production giữ `false`.
+For example, an integration test can pass a fake `orderId` containing a dummy token and verify the mock log/trace sink never records that token. Never use real secrets in tests. In Spring AI, `spring.ai.tools.observations.include-content` is off by default; tests can confirm production configuration keeps it `false`.
 
-## 29. Danh sách test tiêu biểu cho CI
+## 29. Representative CI Test Checklist
 
-| Nhóm | Test | Điều phải quan sát |
+| Group | Test | What to observe |
 |---|---|---|
- Happy path | Một tool đọc rồi final | 2 model iterations, 1 callback |
- No-tool | Final ngay ở lượt đầu | 1 model iteration, 0 callback |
- Validation | JSON sai schema | Không side effect, lỗi rõ |
- Runtime error | Default processor | Error string về model, không retry ngầm |
- Checked error | `IOException` cause | Propagate |
- Fatal error | `AssertionError` cause | Không convert thành business success |
- Error policy | `alwaysThrow=true` | Runtime propagate |
- Allowlist | Runtime type đã chọn | Cause được unwrap/rethrow |
- Model retry | Model tạo cùng tool lần nữa | Có idempotency bảo vệ mutation |
- Gateway retry | Timeout sau commit | 1 business effect |
- Parallel retry | Hai request cùng operation ID | 1 atomic claim hoặc 1 commit |
- Per-tool limit | Một tool gọi vượt ngưỡng | Call vượt limit không chạy |
- Total limit | Nhiều tool vượt tổng | Call vượt limit không chạy |
- Limit THROW | ChatClient path | Special finish reason, partial results |
- Limit THROW | Manual manager path | Exception chứa partial `ToolExecutionResult` |
- Limit RETURN_ERROR_RESPONSE | Synthetic tool response | Không dispatch call bị chặn |
- Return direct | `returnDirect=true` | Không gọi model thêm |
- Mixed direct batch | Direct + non-direct | Model tiếp tục theo contract |
- Confirmation | Pause reply | Chưa callback nào trong batch |
+ Happy path | One read tool then final | 2 model iterations, 1 callback |
+ No-tool | Final on first turn | 1 model iteration, 0 callbacks |
+ Validation | Schema-invalid JSON | Zero side effects, clear error |
+ Runtime error | Default processor | Error string sent to model, no silent retry |
+ Checked error | `IOException` cause | Propagates |
+ Fatal error | `AssertionError` cause | Never converted to business success |
+ Error policy | `alwaysThrow=true` | Runtime propagates |
+ Allowlist | Selected runtime type | Cause unwrapped/rethrown |
+ Model retry | Model emits same tool again | Idempotency protects mutation |
+ Gateway retry | Timeout after commit | 1 business effect |
+ Parallel retry | Two requests sharing operation ID | 1 atomic claim or 1 commit |
+ Per-tool limit | One tool exceeds threshold | Over-limit call does not run |
+ Total limit | Multiple tools exceed total | Over-limit call does not run |
+ `THROW` limit | `ChatClient` path | Special finish reason, partial results |
+ `THROW` limit | Manual manager path | Exception holds partial `ToolExecutionResult` |
+ `RETURN_ERROR_RESPONSE` limit | Synthetic tool response | Blocked call is never dispatched |
+ Return direct | `returnDirect=true` | No further model calls |
+ Mixed direct batch | Direct + non-direct | Model continues per contract |
+ Confirmation | Paused reply | Zero callbacks run in batch |
  Approval denied | Deny decision | Denied callback 0 calls |
- Duplicate resume | Cùng paused reply/decisions | Operation ledger chặn duplicate effect |
- Manual mode | Opt-out advisor ở mỗi request | Không double execution |
- Streaming partial | Nhiều fragments | Không dispatch từ partial |
- Streaming cancel | Subscriber cancel | Cleanup + đối soát side effect |
- Security | Không có quyền | Không mutation, không lộ dữ liệu |
+ Duplicate resume | Same paused reply/decisions | Operation ledger blocks duplicate effect |
+ Manual mode | Opt-out advisor on every request | Zero double execution |
+ Streaming partial | Multiple fragments | Never dispatched from partial |
+ Streaming cancel | Subscriber cancels | Cleanup + side-effect reconciliation |
+ Security | Unauthorized | Zero mutations, zero data leaks |
 
-Đừng chỉ có một test E2E khổng lồ chạy mọi trường hợp. Chia các test ngắn theo boundary để khi CI fail biết lỗi ở model fake, manager policy, callback, gateway hay database.
+Avoid a single giant E2E test covering every case. Split short tests by boundary so CI failures pinpoint whether the fault lies in the fake model, manager policy, callback, gateway, or database.
 
-## 30. Những lỗi kiểm thử phổ biến
+## 30. Common Testing Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
- Dùng model thật cho mọi unit test | Kết quả chập chờn, chậm, tốn phí | Fake/script model cho contract tests |
- Chỉ assert câu trả lời text | Bỏ qua callback chạy trùng | Đếm callback attempts và business commits |
- Chỉ gọi manager lặp với prompt cũ | Không tái hiện per-turn limit | Dựng history với `ToolExecutionResult.conversationHistory()` |
- Coi HTTP 200 là tool success | Error result có thể được model diễn giải | Assert outcome tại service/processor |
- Coi `ToolExecutionException` luôn runtime cause | Checked/`Error` bị nhầm | Assert `getCause()` |
- Dùng `Thread.sleep` để tạo race | Flaky test | Latch, barrier, fake time |
- Test retry mà không có unique operation ID | Không phát hiện double side effect | Ledger/idempotency test |
- Chỉ bắt limit exception | Bỏ qua partial batch results | Assert partial result và ledger |
- Nhầm paused reply với final answer | Callback có thể chưa chạy | Kiểm tra `ToolCallDecisions.awaitingDecision` |
- Stream partial đã gọi callback | Chạy arguments chưa hoàn chỉnh | Chờ tool call hoàn chỉnh |
- Test batch cùng tool nhưng không gắn call IDs | Kết quả có thể ghép sai | Assert ID/name/responseData |
- Đăng ký cả auto advisor và manual manager | Callback bị thực thi hai lần | Chọn một loop owner |
+ Using a real model for every unit test | Flaky, slow, expensive | Fake/script models for contract tests |
+ Asserting only final text answers | Misses duplicate callback runs | Count callback attempts and business commits |
+ Re-calling manager in a loop with stale prompt | Fails to reproduce per-turn limits | Build history with `ToolExecutionResult.conversationHistory()` |
+ Treating HTTP 200 as tool success | Error results may be interpreted by the model | Assert outcomes at service/processor level |
+ Assuming `ToolExecutionException` always wraps runtime causes | Checked/`Error` cases misread | Assert `getCause()` |
+ Using `Thread.sleep` to force races | Flaky tests | Latches, barriers, virtual time |
+ Testing retries without unique operation IDs | Misses double side effects | Ledger/idempotency tests |
+ Catching only the limit exception | Ignores partial batch results | Assert partial results and ledger state |
+ Confusing paused replies with final answers | Callbacks may not have run | Check `ToolCallDecisions.awaitingDecision` |
+ Calling callbacks on streaming partials | Executes incomplete arguments | Wait for complete tool calls |
+ Testing batches of the same tool without call IDs | Results can be mismatched | Assert ID/name/`responseData` |
+ Registering both auto advisor and manual manager | Callbacks execute twice | Pick a single loop owner |
 
-## 31. Checklist trước khi merge
+## 31. Pre-Merge Checklist
 
-- Đã cố định version Spring AI dùng trong test và ghi rõ khác biệt 1.x/2.x.
-- Unit test bao phủ runtime, checked exception, `Error`, `alwaysThrow` và `rethrowExceptions`.
-- Test có callback spy/counter và business operation ledger, không chỉ assert final text.
-- Test manager có per-tool limit, total limit, `THROW` và `RETURN_ERROR_RESPONSE`.
-- Test khẳng định call bị chặn không dispatch và partial batch có thể đã commit.
-- Test đếm limits từ history của turn hiện tại và reset khi có `UserMessage` mới.
-- Test dừng bình thường, `returnDirect`, confirmation pause, deny, error và streaming cancel.
-- Nếu tự điều phối, test opt-out auto advisor ở mọi lượt của `ChatClient`.
-- Retry test giữ operation ID qua timeout/replay và kiểm tra một business effect.
-- Concurrency test dùng barrier/latch, timeout và transaction/unique constraint.
-- Không dùng dữ liệu production, provider credential thật hoặc sleep dài trong unit test.
-- Test telemetry/log không lộ arguments, tool results, token, PII hoặc stack trace.
-- CI tách unit/component/integration/e2e và có báo cáo rõ test failure boundary.
+- Pin the Spring AI version used in tests and note 1.x/2.x differences.
+- Unit tests cover runtime exceptions, checked exceptions, `Error`, `alwaysThrow`, and `rethrowExceptions`.
+- Tests include callback spies/counters and a business operation ledger rather than asserting final text alone.
+- Manager tests cover per-tool limits, total limits, `THROW`, and `RETURN_ERROR_RESPONSE`.
+- Tests prove blocked calls do not dispatch and partial batches may have committed earlier calls.
+- Tests verify limits count from current-turn history and reset upon a new `UserMessage`.
+- Tests cover normal stops, `returnDirect`, confirmation pauses, denials, errors, and streaming cancellation.
+- When orchestrating manually, tests verify auto-advisor opt-out on every `ChatClient` turn.
+- Retry tests preserve operation IDs across timeouts/replays and verify a single business effect.
+- Concurrency tests use barriers/latches, timeouts, and transactions/unique constraints.
+- Unit tests avoid production data, live provider credentials, and long sleeps.
+- Telemetry/log tests verify arguments, tool results, tokens, PII, and stack traces never leak.
+- CI separates unit/component/integration/e2e suites and reports failure boundaries clearly.
 
-## 32. Tài liệu tham khảo
+## 32. References
 
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng tool calling, `ToolCallingManager`, exception processor, giới hạn theo tool/turn và hai behavior khi vượt ngưỡng.
-- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): `requiresConfirmation`, pause toàn batch, `ToolCallDecisions`, deny/allow và replay warning.
-- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): auto loop, hook, opt-out và sự khác biệt đường tự động/thủ công.
-- [Spring AI 2.1 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): vòng thực thi thủ công và `ToolExecutionResult.conversationHistory()`.
-- [ToolCallLimitExceededException API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/ToolCallLimitExceededException.html): `getLimit()`, `getToolName()`, partial result và `FINISH_REASON`.
-- [DefaultToolExecutionExceptionProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/DefaultToolExecutionExceptionProcessor.html): xử lý lỗi và `alwaysThrow`.
-- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): các observations cho tool và cách tránh xuất nội dung nhạy cảm.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool calling loop, `ToolCallingManager`, exception processor, per-tool/per-turn limits, and both overflow behaviors.
+- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): `requiresConfirmation`, batch-wide pause, `ToolCallDecisions`, deny/allow, and replay warning.
+- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): auto loop, hooks, opt-out, and automatic vs. manual differences.
+- [Spring AI 2.1 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): manual execution loop and `ToolExecutionResult.conversationHistory()`.
+- [ToolCallLimitExceededException API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/model/tool/ToolCallLimitExceededException.html): `getLimit()`, `getToolName()`, partial result, and `FINISH_REASON`.
+- [DefaultToolExecutionExceptionProcessor API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/DefaultToolExecutionExceptionProcessor.html): error handling and `alwaysThrow`.
+- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): tool observations and avoiding sensitive content emission.
 
-**Kết luận:** kiểm thử lỗi, retry, hạn mức và điều kiện dừng phải đo được **mô hình yêu cầu gì**, **manager cho phép chạy gì**, **callback chạy bao nhiêu lần**, **business operation đã commit bao nhiêu lần** và **vì sao vòng lặp kết thúc**. Khi fake model deterministic kết hợp với exception processor tests, limit/history tests và idempotency tests, ứng dụng có thể phát hiện lỗi điều phối trước khi chúng trở thành email gửi trùng, đơn hàng hủy nhầm hoặc giao dịch không thể đối soát.
-
+**Conclusion:** testing errors, retries, limits, and stop conditions must measure **what the model requested**, **what the manager allowed**, **how many times callbacks executed**, **how many times business operations committed**, and **why the loop terminated**. Combining deterministic fake models with exception processor tests, limit/history tests, and idempotency tests catches orchestration bugs before they turn into duplicate emails, mistaken order cancellations, or unreconcilable transactions.

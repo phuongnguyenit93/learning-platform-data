@@ -1,19 +1,19 @@
-# Before-publish và after-receive post processor
+# Before-Publish and After-Receive Post Processors
 
-Khi tích hợp RabbitMQ qua **Spring AMQP**, một ứng dụng không chỉ gửi và nhận body của message. Trước lúc publish, ta có thể cần bổ sung metadata, kiểm tra định dạng, nén dữ liệu hoặc áp dụng cơ chế bảo vệ payload. Sau khi nhận, ta có thể cần giải nén, kiểm tra những thuộc tính đã thống nhất hoặc ghi thông tin phục vụ quan sát trước khi chuyển dữ liệu cho nghiệp vụ. Spring AMQP hỗ trợ những thao tác này thông qua **MessagePostProcessor** và các điểm gắn xử lý trong **RabbitTemplate** cũng như **listener container**.
+When integrating RabbitMQ through **Spring AMQP**, an application does more than just send and receive a message body. Before publishing, you may need to attach metadata, validate format, compress data, or apply payload protection. After receiving, you may need to decompress, inspect agreed properties, or record observability details before handing data to business logic. Spring AMQP supports these operations via **MessagePostProcessor** and processing hooks on **RabbitTemplate** as well as **listener containers**.
 
-Bài học thuộc chương **Gửi thông điệp**, tập trung vào hai điểm mở rộng:
+This lesson belongs to the **Message Publishing** chapter and focuses on two extension points:
 
-- **Before-publish post processor:** xử lý đối tượng **Message** ngay trước khi RabbitTemplate publish lên RabbitMQ.
-- **After-receive post processor:** xử lý **Message** sau khi nhận từ broker nhưng trước giai đoạn xử lý tiếp theo, như message conversion hoặc lời gọi listener, tùy thành phần nhận.
+- **Before-publish post processor:** processes the **Message** object right before `RabbitTemplate` publishes it to RabbitMQ.
+- **After-receive post processor:** processes the **Message** after it is received from the broker but before subsequent processing stages, such as message conversion or listener invocation, depending on the receiving component.
 
-Mục tiêu là hiểu **đặt processor ở đâu**, phân biệt các biến thể xử lý và tránh biến post processor thành nguồn gây lỗi lặp, phá metadata hoặc vô tình tạo thông điệp trùng.
+The goal is to understand **where to place a processor**, distinguish the processing variants, and avoid turning post processors into a source of retry loops, broken metadata, or accidental duplicate messages.
 
-Sau bài học, bạn có thể cấu hình Spring AMQP để bổ sung header trước khi gửi, theo dõi thông tin sau khi nhận, thực hành nén/giải nén, hiểu luồng convert/receive và biết cách kiểm chứng bằng RabbitMQ Management, publisher confirm, ACK, retry và dead-letter.
+After this lesson, you will be able to configure Spring AMQP to add headers before sending, observe properties after receiving, practice compression/decompression, understand the convert/receive flow, and verify behavior with RabbitMQ Management, publisher confirms, ACKs, retries, and dead-lettering.
 
-## 1. MessagePostProcessor là gì?
+## 1. What is MessagePostProcessor?
 
-Spring AMQP định nghĩa giao diện **org.springframework.amqp.core.MessagePostProcessor**. Phương thức chính nhận một đối tượng **Message** và trả lại một đối tượng **Message**, cho phép chỉnh sửa payload bytes và/hoặc **MessageProperties**.
+Spring AMQP defines the interface **org.springframework.amqp.core.MessagePostProcessor**. Its primary method receives a **Message** object and returns a **Message** object, allowing modification of payload bytes and/or **MessageProperties**.
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -26,7 +26,7 @@ MessagePostProcessor tagSource = message -> {
 };
 ~~~
 
-Một **Message** trong Spring AMQP có hai thành phần chính:
+A **Message** in Spring AMQP has two main parts:
 
 ~~~text
 Message
@@ -35,77 +35,77 @@ Message
     ├── contentType / contentEncoding
     ├── messageId / correlationId / type
     ├── deliveryMode / priority / expiration
-    └── headers (metadata mở rộng)
+    └── headers (extensible metadata)
 ~~~
 
-Post processor có thể thay đổi cả hai, nhưng cần hiểu rằng **MessagePostProcessor không phải MessageConverter**:
+A post processor can change both, but you must understand that **MessagePostProcessor is not a MessageConverter**:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **MessageConverter** | Chuyển đổi object Java thành Message khi gửi và Message thành dữ liệu Java khi nhận |
-| **MessagePostProcessor** | Can thiệp Message và MessageProperties ở một điểm trong pipeline |
-| **RabbitTemplate** | API gửi/nhận, chịu trách nhiệm gọi converter và processor tương ứng |
-| **Listener container** | Nhận delivery, gọi after-receive processor rồi chuyển message đến listener adapter |
-| **RabbitAdmin** | Khai báo exchange, queue và binding, không phải nơi xử lý body message |
+| **MessageConverter** | Converts a Java object into a Message when sending and a Message into Java data when receiving |
+| **MessagePostProcessor** | Intercepts Message and MessageProperties at a specific point in the pipeline |
+| **RabbitTemplate** | Send/receive API responsible for invoking the corresponding converter and processors |
+| **Listener container** | Receives deliveries, invokes after-receive processors, then passes the message to the listener adapter |
+| **RabbitAdmin** | Declares exchanges, queues, and bindings; not a place for processing message bodies |
 
-Ví dụ: nếu cần chuyển DTO Java sang JSON, bạn ưu tiên cấu hình **Jackson message converter**. Nếu cần gắn **messageId**, **contentEncoding** hoặc nén dữ liệu sau khi đã convert thành bytes, **MessagePostProcessor** là một điểm mở rộng phù hợp.
+For example, if you need to convert a Java DTO to JSON, prefer configuring a **Jackson message converter**. If you need to attach **messageId**, **contentEncoding**, or compress data after it has already been converted to bytes, **MessagePostProcessor** is a suitable extension point.
 
-## 2. Luồng gửi và luồng nhận
+## 2. Publishing flow and receiving flow
 
-### 2.1. Trước lúc publish
+### 2.1. Before publishing
 
 ~~~mermaid
 flowchart LR
-    A["Object Java<br/>hoặc byte payload"] --> B["MessageConverter<br/>nếu dùng convertAndSend"]
+    A["Java object<br/>or byte payload"] --> B["MessageConverter<br/>if using convertAndSend"]
     B --> C["Message + MessageProperties"]
-    C --> D["Post processor theo lần gửi<br/>nếu có"]
+    C --> D["Per-send post processor<br/>if provided"]
     D --> E["RabbitTemplate<br/>beforePublishPostProcessors"]
     E --> F["AMQP publish<br/>Exchange + routing key"]
-    F --> G[("RabbitMQ queue<br/>qua binding")]
+    F --> G[("RabbitMQ queue<br/>via binding")]
 ~~~
 
-Với **RabbitTemplate.convertAndSend(...)**, converter tạo **Message** trước; processor được gọi **trên Message**, không trực tiếp trên DTO. Một overload của convertAndSend cho phép cung cấp processor riêng của **một lần gửi**. Ngoài ra, template có danh sách processor **beforePublishPostProcessors** áp dụng trên các hoạt động publish của template đó.
+With **RabbitTemplate.convertAndSend(...)**, the converter creates the **Message** first; the processor is called **on the Message**, not directly on the DTO. An overload of `convertAndSend` lets you provide a processor for a **single send call**. In addition, the template has a **beforePublishPostProcessors** list applied across publish operations of that template.
 
-Nếu sử dụng **RabbitTemplate.send(...)** với **Message** tự tạo, không cần bước chuyển đổi Java object thành Message; điểm before-publish vẫn là nơi can thiệp trước publish.
+If you use **RabbitTemplate.send(...)** with a manually built **Message**, there is no Java-object-to-Message conversion step; the before-publish hook is still the place to intercept before publishing.
 
-### 2.2. Sau khi nhận
+### 2.2. After receiving
 
 ~~~mermaid
 flowchart LR
     R[("RabbitMQ queue")] --> A["AMQP delivery"]
-    A --> B["Message bytes<br/>và properties"]
-    B --> C["afterReceivePostProcessors<br/>ở đúng thành phần nhận"]
+    A --> B["Message bytes<br/>and properties"]
+    B --> C["afterReceivePostProcessors<br/>on the right receiver"]
     C --> D["MessageConverter / listener adapter"]
     D --> E["Business handler"]
-    E --> F["ACK / NACK / retry<br/>theo cấu hình"]
+    E --> F["ACK / NACK / retry<br/>as configured"]
 ~~~
 
-**Điểm cần phân biệt:** RabbitTemplate và **@RabbitListener** không phải cùng một đường nhận.
+**Important distinction:** `RabbitTemplate` and **@RabbitListener** do not share the same receiving path.
 
-- **RabbitTemplate.setAfterReceivePostProcessors(...)** tác động đến các thao tác nhận qua **RabbitTemplate** (ví dụ receive/receiveAndConvert; các đường reply khi thích hợp).
-- Listener tạo từ **@RabbitListener** nhận message thông qua **listener container**. Muốn post-process message trước listener, cần cấu hình **afterReceivePostProcessors cho container/factory** mà listener sử dụng.
+- **RabbitTemplate.setAfterReceivePostProcessors(...)** affects receive operations through **RabbitTemplate** (e.g., `receive`/`receiveAndConvert`, and reply paths where applicable).
+- Listeners created from **@RabbitListener** receive messages through a **listener container**. To post-process messages before the listener, configure **afterReceivePostProcessors on the container or factory** used by that listener.
 
-Chỉ cấu hình after-receive ở RabbitTemplate **không có nghĩa tất cả @RabbitListener tự sử dụng processor ấy**.
+Configuring after-receive only on `RabbitTemplate` **does not mean all `@RabbitListener`s will automatically run that processor**.
 
-## 3. Ba cách gắn post processor và phạm vi áp dụng
+## 3. Three ways to attach post processors and their scope
 
-| API hoặc cấu hình | Vị trí | Phạm vi điển hình |
+| API or configuration | Location | Typical scope |
 | --- | --- | --- |
-| **convertAndSend(..., MessagePostProcessor)** | Tham số lần gửi | Chỉ message của lời gọi convertAndSend đó |
-| **RabbitTemplate.setBeforePublishPostProcessors(...)** | Template publisher | Những message được publish qua template đó |
-| **RabbitTemplate.setAfterReceivePostProcessors(...)** | Template receiver | Message nhận bằng các API receive của template |
-| **SimpleRabbitListenerContainerFactory.setAfterReceivePostProcessors(...)** | Factory tạo listener container | Các listener container do factory đó tạo |
-| **SimpleMessageListenerContainer.setAfterReceivePostProcessors(...)** | Một container cụ thể | Những delivery của container đó |
+| **convertAndSend(..., MessagePostProcessor)** | Send-call argument | Only the message of that specific `convertAndSend` call |
+| **RabbitTemplate.setBeforePublishPostProcessors(...)** | Template publisher | Messages published through that template |
+| **RabbitTemplate.setAfterReceivePostProcessors(...)** | Template receiver | Messages received via the template's `receive` APIs |
+| **SimpleRabbitListenerContainerFactory.setAfterReceivePostProcessors(...)** | Listener container factory | Listener containers created by that factory |
+| **SimpleMessageListenerContainer.setAfterReceivePostProcessors(...)** | A specific container | Deliveries handled by that container |
 
-Các điểm gắn này giúp phân biệt **chính sách chung** với **thông tin của sự kiện cụ thể**.
+These attachment points help separate **shared policy** from **event-specific metadata**.
 
-**Chính sách chung:** gắn header tên dịch vụ, đo kích thước message, nén body của toàn bộ kênh publisher đã thống nhất hợp đồng.
+**Shared policy:** attaching a service-name header, measuring message size, or compressing bodies across an entire publisher channel with an agreed contract.
 
-**Thông tin riêng theo lần gửi:** đặt **eventId** đã tạo khi nghiệp vụ phát sinh, correlationId, loại sự kiện hoặc một header chỉ áp dụng cho sự kiện đó.
+**Per-send information:** setting an **eventId** generated when the business event occurred, `correlationId`, event type, or a header that applies only to that event.
 
-## 4. Post processor theo từng lần convertAndSend
+## 4. Per-call post processor with convertAndSend
 
-Giả sử một sự kiện tạo đơn đã có định danh ổn định. Ta muốn gửi nội dung chuỗi, đồng thời đặt **messageId** và **correlationId** trước publish.
+Suppose an order-creation event already has a stable identifier. We want to send a string payload while setting **messageId** and **correlationId** before publishing.
 
 ~~~java
 public record OrderCreatedEvent(
@@ -150,13 +150,13 @@ public class OrderEventPublisher {
 }
 ~~~
 
-**Lý do đặt ID ở đây:** processor dùng **event.eventId()** đã có. Nếu publisher timeout và gửi lại cùng event, ta gọi **publish(event)** lần nữa, vẫn dùng đúng messageId. Không nên gọi **UUID.randomUUID()** bên trong processor này mỗi khi retry cùng một sự kiện.
+**Why set the ID here:** the processor uses the existing **event.eventId()**. If the publisher times out and resends the same event, calling **publish(event)** again preserves the exact same `messageId`. Do not call **UUID.randomUUID()** inside this processor on every retry of the same event.
 
-**Lưu ý:** **messageId** trong AMQP properties là thông tin do publisher quản lý; RabbitMQ không dùng nó như một bảo đảm chống phát trùng. Consumer muốn idempotent phải dựa vào định danh ổn định đã thống nhất và trạng thái xử lý riêng.
+**Note:** **messageId** in AMQP properties is publisher-managed metadata; RabbitMQ does not use it as a deduplication guarantee. An idempotent consumer must rely on an agreed stable identifier and its own persisted processing state.
 
-## 5. Before-publish post processor dùng chung cho RabbitTemplate
+## 5. Shared before-publish post processor on RabbitTemplate
 
-Một template có thể gửi nhiều loại message. Để áp dụng một quy tắc chung, đặt processor qua **setBeforePublishPostProcessors**.
+A template can publish many kinds of messages. To apply a shared rule, register a processor via **setBeforePublishPostProcessors**.
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -177,7 +177,7 @@ public final class SourceHeaderProcessor implements MessagePostProcessor {
 }
 ~~~
 
-Sử dụng trong cấu hình Spring Boot **3.x** với template do Boot auto-configure:
+Using it in **Spring Boot 3.x** configuration with Boot's auto-configured template:
 
 ~~~java
 import org.springframework.boot.autoconfigure.amqp.RabbitTemplateCustomizer;
@@ -196,7 +196,7 @@ public class OutgoingProcessorConfig {
 }
 ~~~
 
-Đối với dự án Spring Boot có API customizer khác giữa các phiên bản, hoặc khi chủ động tạo RabbitTemplate, có thể cấu hình trực tiếp:
+For Spring Boot projects whose customizer API differs across versions, or when explicitly creating a `RabbitTemplate`, you can configure it directly:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -208,30 +208,30 @@ template.setBeforePublishPostProcessors(
 );
 ~~~
 
-Đoạn cuối minh họa API trong phần cấu hình có sẵn **connectionFactory**; nếu dùng Spring Boot tự khai báo **@Bean RabbitTemplate**, cần chú ý các cấu hình khác mà Boot thường đặt cho template như converter, retry, publisher returns và observation. Không nên vô tình mất chúng chỉ để thêm processor.
+The last snippet illustrates the API in a configuration block that already has a **connectionFactory**; if you declare your own **@Bean RabbitTemplate** in Spring Boot, watch out for other settings Boot normally applies to the template such as converters, retries, publisher returns, and observation. Do not accidentally lose them just to add a processor.
 
-### Khi nào before-publish chạy?
+### When does before-publish run?
 
-Với **convertAndSend**, trình tự khái niệm là chuyển payload Java thành **Message**, áp dụng processor của lời gọi (nếu có), rồi chạy các processor before-publish đã đăng ký trước khi chuyển message đến broker. Chi tiết thứ tự giữa nhiều processor cùng loại có thể chịu ảnh hưởng của cấu hình thứ tự; đừng thiết kế ngầm rằng một phép biến đổi nhạy cảm về thứ tự sẽ luôn chạy trước phép khác nếu chưa kiểm tra.
+With **convertAndSend**, the conceptual sequence is converting the Java payload into a **Message**, applying the per-call processor (if any), and then running the registered before-publish processors before sending the message to the broker. Exact ordering details among multiple processors of the same kind can be influenced by framework ordering configuration; do not implicitly assume an order-sensitive transformation always runs before another without testing.
 
-Với ví dụ hiện tại, message rời publisher có các thông tin:
+With the current example, the message leaving the publisher contains:
 
 ~~~text
 Body: order.created:O-1001
 MessageProperties:
-  messageId: <eventId đã có>
+  messageId: <existing eventId>
   type: order.created
-  correlationId: <nếu có>
+  correlationId: <if present>
   headers:
     x-event-schema: 1
     x-source-app: order-service
 ~~~
 
-Trong môi trường có nhiều publisher, giá trị **x-source-app** là metadata do ứng dụng tự khai báo, không phải chứng thực danh tính. Consumer không nên xem một header tùy ý là bằng chứng bảo mật.
+In an environment with multiple publishers, **x-source-app** is self-declared application metadata, not identity verification. Consumers should not treat an arbitrary header as security proof.
 
-## 6. After-receive trên RabbitTemplate
+## 6. After-receive on RabbitTemplate
 
-RabbitTemplate cũng có những API chủ động lấy message khỏi queue, ví dụ **receive(...)** và **receiveAndConvert(...)**. Có thể cấu hình xử lý ngay sau khi template nhận được Message:
+`RabbitTemplate` also has APIs that actively pull messages from a queue, such as **receive(...)** and **receiveAndConvert(...)**. You can configure processing right after the template receives a `Message`:
 
 ~~~java
 import org.slf4j.Logger;
@@ -259,28 +259,28 @@ public final class IncomingObservationProcessor
 }
 ~~~
 
-Đăng ký với template:
+Register it on the template:
 
 ~~~java
 rabbitTemplate.setAfterReceivePostProcessors(
         new IncomingObservationProcessor()
 );
 
-// Lấy message qua chính RabbitTemplate:
+// Pull a message through RabbitTemplate itself:
 Object payload = rabbitTemplate.receiveAndConvert(
         "lab.order.handlers"
 );
 ~~~
 
-Processor sẽ nhìn thấy **Message và MessageProperties** trước khi template thực hiện chuyển đổi body thành object, khi thao tác nhận có message. Nếu không có message, receive có thể trả **null**; không có đối tượng nào để processor xử lý. Cần xử lý tình huống rỗng khi viết code gọi receive.
+The processor sees the **Message and MessageProperties** before the template converts the body into an object, when the receive call gets a message. If there is no message, `receive` may return **null**; there is no object for the processor to run on. Handle the null case when calling `receive`.
 
-**Không nhầm:** một @RabbitListener cùng sử dụng ConnectionFactory với RabbitTemplate vẫn **không tự chạy** after-receive processor được cài trên template. Listener có pipeline độc lập.
+**Do not confuse:** a `@RabbitListener` sharing the same `ConnectionFactory` as `RabbitTemplate` still **does not automatically run** after-receive processors set on the template. The listener has an independent pipeline.
 
-## 7. After-receive trước @RabbitListener
+## 7. After-receive before @RabbitListener
 
-Để tác động đến message đến một **@RabbitListener**, cần cấu hình trên listener container hoặc **factory** tạo container.
+To intercept messages arriving at a **@RabbitListener**, configure it on the listener container or the **factory** creating the container.
 
-Ví dụ Spring Boot **3.x** với **SimpleRabbitListenerContainerFactoryConfigurer**:
+Spring Boot **3.x** example with **SimpleRabbitListenerContainerFactoryConfigurer**:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -300,10 +300,10 @@ public class IncomingListenerConfig {
         SimpleRabbitListenerContainerFactory factory =
                 new SimpleRabbitListenerContainerFactory();
 
-        // Giữ cấu hình listener mặc định của Spring Boot:
+        // Preserve Spring Boot's default listener configuration:
         configurer.configure(factory, connectionFactory);
 
-        // Chạy trước bước gọi handler/convert của listener:
+        // Run before the listener's handler/conversion step:
         factory.setAfterReceivePostProcessors(
                 new IncomingObservationProcessor()
         );
@@ -312,7 +312,7 @@ public class IncomingListenerConfig {
 }
 ~~~
 
-Với một listener:
+With a listener:
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -334,18 +334,18 @@ public class OrderEventListener {
 }
 ~~~
 
-Khi có message, log từ **IncomingObservationProcessor** sẽ xuất hiện trước log của **onOrder** trong cùng lượt xử lý:
+When a message arrives, the log from **IncomingObservationProcessor** appears before the log from **onOrder** in the same processing turn:
 
 ~~~text
 AMQP receive messageId=evt-001 type=order.created bytes=20
 Business received: order.created:O-1001
 ~~~
 
-Con số bytes trong ví dụ chỉ minh họa. Với listener method nhận **String/DTO** thay vì **Message**, conversion xảy ra sau processor tại lớp listener adapter.
+The byte count in the example is illustrative. For listener methods accepting **String/DTO** instead of **Message**, conversion occurs after the processor at the listener adapter layer.
 
-### Nếu có nhiều listener container factory
+### When there are multiple listener container factories
 
-Một ứng dụng có thể định nghĩa factory khác nhau, ví dụ:
+An application may define different factories, for example:
 
 ~~~java
 @RabbitListener(
@@ -357,11 +357,11 @@ public void onOrder(String payload) {
 }
 ~~~
 
-Khi đó cần gắn after-receive processor vào **observedListenerFactory**, không phải vào factory mặc định rồi mong mọi listener đều nhận. Tương tự, nếu dùng **DirectRabbitListenerContainerFactory**, hãy cấu hình processor trên factory thực sự được listener sử dụng.
+In that case, attach the after-receive processor to **observedListenerFactory**, not to the default factory while expecting every listener to pick it up. Similarly, if using **DirectRabbitListenerContainerFactory**, configure the processor on the factory actually used by the listener.
 
-## 8. Ví dụ đầy đủ: topology, publish và quan sát
+## 8. Complete example: topology, publish, and observation
 
-Để chạy hai ví dụ processor ở trên, cần một exchange, queue và binding tương ứng.
+To run the two processor examples above, we need a corresponding exchange, queue, and binding.
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -397,7 +397,7 @@ public class LabTopology {
 }
 ~~~
 
-Tài khoản RabbitMQ và địa chỉ broker đặt trong **application.yml**:
+RabbitMQ credentials and broker address go in **application.yml**:
 
 ~~~yaml
 spring:
@@ -409,7 +409,7 @@ spring:
     virtual-host: /
 ~~~
 
-Đây là credential ví dụ cho lab, không dùng cố định trong production. Cần RabbitMQ broker đã chạy và dependency **spring-boot-starter-amqp**:
+These are example lab credentials; do not hardcode them in production. You need a running RabbitMQ broker and the **spring-boot-starter-amqp** dependency:
 
 ~~~groovy
 dependencies {
@@ -417,9 +417,9 @@ dependencies {
 }
 ~~~
 
-Spring AMQP thường dùng RabbitAdmin để tự khai báo các bean Queue/Exchange/Binding khi có kết nối phù hợp; nếu bạn tắt auto-declare hoặc dùng tài nguyên do bên khác quản lý, hãy tạo topology trước.
+Spring AMQP normally uses `RabbitAdmin` to auto-declare `Queue`/`Exchange`/`Binding` beans when an appropriate connection is available; if you disable auto-declare or use resources managed externally, create the topology beforehand.
 
-Chạy thử publish với **eventId** được tạo đúng một lần:
+Test publishing with an **eventId** generated exactly once:
 
 ~~~java
 OrderCreatedEvent event = new OrderCreatedEvent(
@@ -430,26 +430,26 @@ OrderCreatedEvent event = new OrderCreatedEvent(
 
 orderEventPublisher.publish(event);
 
-// Nếu cần thử gửi lại chính event đó:
+// If testing resending the exact same event:
 orderEventPublisher.publish(event);
 ~~~
 
-Hai lần gọi trên chủ ý publish **hai bản vận chuyển của cùng một sự kiện logic**. Consumer sẽ nhận hai message nếu cả hai lần đều được broker chấp nhận; việc cùng messageId **không khiến RabbitMQ tự loại trùng**. Nếu nghiệp vụ không cho phép xử lý side effect hai lần, consumer cần cơ chế **idempotency** riêng.
+Those two calls intentionally publish **two deliveries of the same logical event**. The consumer will receive two messages if both are accepted by the broker; having the same `messageId` **does not make RabbitMQ automatically deduplicate them**. If business logic cannot allow side effects twice, the consumer needs its own **idempotency** mechanism.
 
-Trong RabbitMQ Management, mở queue **lab.order.handlers** để kiểm tra **Ready**, **Unacked**, **Consumers** và message rates. Nếu listener đang chạy, message có thể được nhận/ACK quá nhanh khiến Ready bằng 0; quan sát log và biểu đồ rates thay vì suy luận rằng message chưa được publish.
+In RabbitMQ Management, open queue **lab.order.handlers** to inspect **Ready**, **Unacked**, **Consumers**, and message rates. If the listener is running, messages may be received/ACKed so quickly that Ready stays 0; watch logs and rate charts rather than assuming the message was never published.
 
-## 9. Nén trước publish và giải nén sau receive
+## 9. Compressing before publish and decompressing after receive
 
-Một ví dụ nổi bật của post processor là **compression**. Khi publisher nén body bytes bằng GZIP, consumer phải giải nén **trước khi** message converter cố diễn giải dữ liệu như text/JSON.
+A prominent example of post processors is **compression**. When the publisher compresses body bytes with GZIP, the consumer must decompress them **before** the message converter tries to interpret the data as text/JSON.
 
-Spring AMQP cung cấp các processor nén/giải nén, ví dụ:
+Spring AMQP provides compression/decompression processors, for example:
 
 ~~~java
 import org.springframework.amqp.support.postprocessor.GZipPostProcessor;
 import org.springframework.amqp.support.postprocessor.GUnzipPostProcessor;
 ~~~
 
-Ở publisher:
+On the publisher:
 
 ~~~java
 rabbitTemplate.setBeforePublishPostProcessors(
@@ -457,7 +457,7 @@ rabbitTemplate.setBeforePublishPostProcessors(
 );
 ~~~
 
-Nếu nhận bằng **RabbitTemplate.receiveAndConvert(...)**:
+If receiving via **RabbitTemplate.receiveAndConvert(...)**:
 
 ~~~java
 rabbitTemplate.setAfterReceivePostProcessors(
@@ -465,7 +465,7 @@ rabbitTemplate.setAfterReceivePostProcessors(
 );
 ~~~
 
-Nếu nhận bằng **@RabbitListener**, cấu hình giải nén trên listener factory:
+If receiving via **@RabbitListener**, configure decompression on the listener factory:
 
 ~~~java
 factory.setAfterReceivePostProcessors(
@@ -473,210 +473,210 @@ factory.setAfterReceivePostProcessors(
 );
 ~~~
 
-Ba đoạn trên là các phần cấu hình **tại những vị trí khác nhau**, không phải một chương trình Java hoàn chỉnh đứng độc lập. Khi áp dụng vào ví dụ lab, hãy quyết định **receiver nào thực sự sử dụng pipeline nén** và cấu hình đúng receiver đó.
+The three snippets above are configuration pieces **at different locations**, not a single standalone Java program. When applying them to the lab example, decide **which receiver actually uses the compression pipeline** and configure that receiver properly.
 
 ~~~mermaid
 flowchart LR
-    A["Object Java"] --> B["MessageConverter"]
-    B --> C["GZipPostProcessor<br/>trước publish"]
-    C --> Q[("RabbitMQ queue<br/>body nén")]
-    Q --> U["GUnzipPostProcessor<br/>sau receive"]
+    A["Java object"] --> B["MessageConverter"]
+    B --> C["GZipPostProcessor<br/>before publish"]
+    C --> Q[("RabbitMQ queue<br/>compressed body")]
+    Q --> U["GUnzipPostProcessor<br/>after receive"]
     U --> D["MessageConverter"]
     D --> L["Listener / business"]
 ~~~
 
-### Những điều cần chú ý khi nén
+### Things to watch out for when compressing
 
-- **Thỏa thuận giao thức giữa producer và consumer:** nếu publisher nén nhưng consumer không giải nén, listener có thể nhận bytes không đọc được hoặc lỗi conversion.
-- **Content encoding:** processor nén/giải nén thường sử dụng metadata để mô tả thuật toán và quản lý nội dung gốc. Không tự gán **contentEncoding** tùy tiện sau khi nén vì có thể khiến bên nhận giải mã sai.
-- **Thứ tự xử lý:** nếu vừa nén vừa mã hóa, thông thường nén trước rồi mã hóa; lúc nhận phải giải mã trước rồi giải nén. Cần cấu hình và kiểm thử thứ tự processor thực tế.
-- **Payload nhỏ:** nén có thể không giảm kích thước đáng kể, thậm chí tăng overhead và CPU; hãy đo với dữ liệu thật.
-- **Bảo vệ tài nguyên:** giới hạn kích thước message và kích thước sau giải nén; dữ liệu nén không tin cậy có thể gây rủi ro tiêu thụ bộ nhớ quá lớn.
-- **Thay đổi hợp đồng:** trước khi bật nén cho queue có consumer cũ, cần kiểm tra khả năng tương thích, đặc biệt khi DLQ còn chứa message với định dạng cũ.
+- **Protocol agreement between producer and consumer:** if the publisher compresses but the consumer does not decompress, the listener may receive unreadable bytes or hit conversion errors.
+- **Content encoding:** compression/decompression processors typically use metadata to describe the algorithm and preserve the original content details. Do not arbitrarily overwrite **contentEncoding** after compression, as that can cause the receiver to decode incorrectly.
+- **Processing order:** when combining compression and encryption, you normally compress first and encrypt second; when receiving, you must decrypt first and decompress second. Configure and test the actual processor order.
+- **Small payloads:** compression may not reduce size noticeably and can even increase overhead and CPU; benchmark with real payloads.
+- **Resource protection:** bound message sizes and decompressed sizes; untrusted compressed data can cause excessive memory consumption risks.
+- **Contract changes:** before enabling compression on a queue with existing consumers, verify compatibility, especially if a DLQ still holds messages in the old format.
 
-**Nén không phải mã hóa và không thay thế TLS**. Nếu yêu cầu bảo mật dữ liệu trên đường truyền, cấu hình AMQPS/TLS, phân quyền broker và bảo vệ thông tin nhạy cảm trong logging.
+**Compression is not encryption and does not replace TLS**. If data confidentiality on the wire is required, configure AMQPS/TLS, broker permissions, and protect sensitive information in logs.
 
-## 10. Nhiều post processor: thứ tự và tính an toàn
+## 10. Multiple post processors: ordering and safety
 
-Đôi khi ứng dụng cần kết hợp:
+Sometimes an application needs to combine:
 
-1. Gắn **eventId**, type và các header tương quan.
-2. Validate hợp đồng MessageProperties.
-3. Ghi metadata quan sát (không in toàn bộ dữ liệu nhạy cảm).
-4. Nén body.
-5. Mã hóa hoặc ký message theo cơ chế riêng nếu yêu cầu.
+1. Attaching **eventId**, type, and correlation headers.
+2. Validating the `MessageProperties` contract.
+3. Recording observability metadata (without printing entire sensitive payloads).
+4. Compressing the body.
+5. Encrypting or signing the message via a custom mechanism if required.
 
-Nếu phép biến đổi thứ hai phụ thuộc kết quả của phép thứ nhất, **thứ tự là một phần của hợp đồng**. Spring AMQP hỗ trợ nhiều processor trong các danh sách before-publish và after-receive; việc sắp xếp có thể dựa trên cơ chế ordering của framework ở phiên bản sử dụng. Khi thứ tự bắt buộc, hãy thể hiện ưu tiên rõ ràng và viết **integration test** kiểm tra body/properties cuối cùng thay vì phó mặc cho thứ tự đăng ký tình cờ.
+If the second transformation depends on the output of the first, **order is part of the contract**. Spring AMQP supports multiple processors in the before-publish and after-receive lists; ordering can rely on framework ordering mechanisms in your version. When order is mandatory, declare explicit priorities and write an **integration test** asserting the final body and properties rather than relying on incidental registration order.
 
-Ví dụ về khác biệt:
+Example of the difference:
 
 ~~~text
-Đúng cho hợp đồng nén rồi mã hóa:
+Correct for compress-then-encrypt contract:
   JSON bytes -> gzip -> encrypt -> broker
   broker -> decrypt -> gunzip -> JSON decode
 
-Sai nếu receiver đảo thứ tự:
-  broker -> gunzip ciphertext -> lỗi xử lý
+Broken if receiver reverses the order:
+  broker -> gunzip ciphertext -> processing failure
 ~~~
 
-### Processor nên stateless và thread-safe
+### Processors should be stateless and thread-safe
 
-Một bean **MessagePostProcessor** có thể được dùng đồng thời bởi nhiều thread publish/consume. Nên:
+A **MessagePostProcessor** bean can be used concurrently by multiple publishing/consuming threads. Therefore:
 
-- Tránh lưu **eventId cuối cùng** hoặc body hiện tại vào field chia sẻ có thể thay đổi.
-- Nếu cần bộ đếm, dùng metric registry/thread-safe structure thay vì biến toàn cục không đồng bộ.
-- Tránh chặn network/database trong processor cho mọi message; những thao tác nặng gây tăng latency hoặc nghẽn consumer.
-- Nếu tạo Message mới, bảo toàn metadata cần thiết (messageId, correlationId, deliveryMode, headers) và không làm hỏng body.
-- Không sửa định danh sự kiện ở **after-receive** để che dữ liệu đầu vào sai.
-- Không đặt bí mật như token hoặc số thẻ vào header, trace hoặc log.
+- Avoid storing the **last eventId** or current body in mutable shared fields.
+- If counters are needed, use a metric registry or thread-safe structures instead of unsynchronized globals.
+- Avoid blocking network/database calls inside a processor for every message; heavy work increases latency or stalls consumers.
+- If creating a new `Message`, preserve essential metadata (`messageId`, `correlationId`, `deliveryMode`, headers) and do not corrupt the body.
+- Never alter event identifiers in **after-receive** to mask invalid input data.
+- Never place secrets such as tokens or card numbers in headers, traces, or logs.
 
-### Có thể return Message khác không?
+### Can you return a different Message?
 
-**Có.** MessagePostProcessor nhận **Message** và trả về **Message**, do đó có thể tạo Message mới với body bytes sau biến đổi. Nhưng nếu thay body thì phải giữ **MessageProperties** thích hợp, đặc biệt **contentType**, **contentEncoding**, **messageId**, **deliveryMode**, correlation và headers. Với nén/giải nén, nên ưu tiên các processor có sẵn của Spring AMQP thay vì tự viết thao tác bytes khi không cần.
+**Yes.** `MessagePostProcessor` takes a **Message** and returns a **Message**, so it can construct a new `Message` with transformed body bytes. However, if you replace the body, you must keep **MessageProperties** consistent, especially **contentType**, **contentEncoding**, **messageId**, **deliveryMode**, correlation, and headers. For compression/decompression, prefer Spring AMQP's built-in processors instead of rolling custom byte manipulation unnecessarily.
 
-## 11. Phân biệt processor với interceptor, confirm và listener advice
+## 11. Distinguishing processors from interceptors, confirms, and listener advice
 
-Một hệ thống đáng tin cậy có thể dùng nhiều điểm mở rộng, nhưng chúng **không tương đương**:
+A reliable system may use multiple extension points, but they are **not equivalent**:
 
-| Cơ chế | Vấn đề giải quyết | Khác post processor ở đâu? |
+| Mechanism | Problem solved | How it differs from post processors |
 | --- | --- | --- |
-| **MessagePostProcessor** | Thay đổi/kiểm tra Message trước publish hoặc sau receive | Can thiệp trực tiếp body/properties tại một vị trí pipeline |
-| **MessageConverter** | Java object ↔ AMQP Message | Chuyển kiểu và serialization, không phải chính sách xử lý message |
-| **Publisher confirm** | Broker xác nhận publish ở phía producer | Không thay đổi body; không xác nhận consumer xử lý xong |
-| **Publisher returns** | Thông báo message mandatory không được route đến queue | Không giải quyết lỗi parse/nén/deserialize ở consumer |
-| **Listener advice/retry interceptor** | Retry, transaction hoặc cross-cutting logic khi xử lý listener | Can thiệp vòng gọi handler; khác bước biến đổi AMQP Message đầu vào |
-| **Consumer ACK/NACK** | Xác nhận hoặc từ chối delivery | Không tự bổ sung metadata và không bảo đảm exactly-once |
-| **Dead-letter exchange** | Route message bị dead-letter theo điều kiện queue | Dùng cho luồng message lỗi/hết hạn, không thay thế validation |
+| **MessagePostProcessor** | Modify/inspect Message before publish or after receive | Directly intercepts body/properties at a pipeline point |
+| **MessageConverter** | Java object ↔ AMQP Message | Type conversion and serialization, not message-handling policy |
+| **Publisher confirm** | Broker confirms publish on producer side | Does not alter body; does not confirm consumer finished processing |
+| **Publisher returns** | Reports mandatory message could not be routed to a queue | Does not fix consumer parse/decompression/deserialization errors |
+| **Listener advice/retry interceptor** | Retries, transactions, or cross-cutting logic during listener execution | Wraps handler invocation; distinct from transforming incoming AMQP Message |
+| **Consumer ACK/NACK** | Confirms or rejects a delivery | Does not add metadata and does not guarantee exactly-once |
+| **Dead-letter exchange** | Routes dead-lettered messages per queue rules | Handles failed/expired message flows; does not replace validation |
 
-**Ví dụ:** gắn **messageId** bằng post processor và bật publisher confirm đều hữu ích, nhưng không bảo đảm một message chỉ được xử lý một lần. Nếu publish retry sau timeout hoặc consumer mất connection trước ACK, message có thể xuất hiện lại. Cần **idempotent consumer**, có thể dựa trên eventId lưu bền cùng side effect nghiệp vụ.
+**Example:** attaching **messageId** via a post processor and enabling publisher confirms are both useful, yet they do not guarantee a message is processed only once. If a publish retries after a timeout or a consumer loses its connection before ACKing, the message can appear again. You need an **idempotent consumer**, potentially backed by a durable `eventId` stored alongside the business side effect.
 
-## 12. Nếu post processor lỗi thì chuyện gì xảy ra?
+## 12. What happens if a post processor fails?
 
-### Trước publish
+### Before publish
 
-Nếu before-publish processor ném exception, hoạt động publish có thể thất bại **trước khi message được gửi thành công**. Bên gọi phải phân biệt lỗi local serialization/validation với lỗi broker hoặc timeout. Đừng retry vô hạn một payload chắc chắn không hợp lệ. Nếu publisher không chắc message đã được gửi, retry phải **giữ eventId ổn định**.
+If a before-publish processor throws an exception, the publish operation can fail **before the message is successfully sent**. Callers should distinguish local serialization/validation errors from broker errors or timeouts. Do not retry a definitely invalid payload infinitely. If the publisher is uncertain whether a message was sent, retries must **preserve a stable eventId**.
 
-### Sau receive
+### After receive
 
-Nếu after-receive processor của listener ném exception, message không đi tiếp vào handler bình thường. Hệ quả ACK/NACK/requeue tùy **listener container**, acknowledge mode, error handler, advice, retry configuration và cài đặt DLQ. Nếu cấu hình requeue không giới hạn cho dữ liệu không thể giải nén, có thể tạo vòng lặp **poison message**.
+If a listener's after-receive processor throws an exception, the message never enters the normal handler. The resulting ACK/NACK/requeue behavior depends on the **listener container**, acknowledge mode, error handler, advice, retry configuration, and DLQ setup. Configuring unbounded requeues for un-decompressable data can create a **poison message** loop.
 
-Ví dụ:
+Example:
 
 ~~~text
-message có contentEncoding=gzip nhưng body hỏng
+message has contentEncoding=gzip but body is corrupted
     |
     v
-GUnzipPostProcessor ném lỗi
+GUnzipPostProcessor throws error
     |
     v
-Listener method chưa được gọi
+Listener method is not invoked
     |
     v
-Container áp dụng xử lý exception/ACK/NACK theo cấu hình
+Container applies configured exception/ACK/NACK handling
     |
-    +-- Requeue vô hạn -> nguy cơ lặp
-    +-- Reject/nack không requeue -> DLQ nếu có cấu hình
+    +-- Infinite requeue -> loop risk
+    +-- Reject/nack without requeue -> DLQ if configured
 ~~~
 
-Trong thiết kế hệ thống xử lý bất đồng bộ tin cậy, nên:
+In reliable asynchronous system design, you should:
 
-- **Phân loại lỗi không thể sửa bằng retry** (schema sai, payload nén hỏng, thiếu field bắt buộc).
-- Cấu hình **retry giới hạn/backoff** cho lỗi có thể tạm thời, kèm **dead-letter** cho message phải chuyển ra luồng xử lý chính.
-- Ghi **messageId/eventId**, queue, nguyên nhân lỗi và lần thử trong log (tránh log dữ liệu nhạy cảm).
-- Kiểm chứng message lỗi có thực sự vào DLQ hay chỉ bị reject/bị mất theo chính sách queue.
-- Quan sát **Ready/Unacked**, tần suất retry, DLQ backlog và độ trễ consumer.
+- **Classify non-retryable errors** (invalid schema, corrupted compressed payload, missing required fields).
+- Configure **bounded retry/backoff** for potentially transient errors, paired with **dead-lettering** for messages that must exit the main flow.
+- Log **messageId/eventId**, queue, error reason, and attempt count (avoiding sensitive data in logs).
+- Verify failed messages actually land in the DLQ rather than just being rejected/dropped per queue policy.
+- Monitor **Ready/Unacked**, retry rates, DLQ backlog, and consumer lag.
 
-## 13. Hiệu năng và quan sát hệ thống
+## 13. Performance and observability
 
-Post processor chạy trên đường xử lý message, nên chi phí nhỏ **nhân với số message** có thể trở thành đáng kể.
+Post processors run on the message-handling hot path, so a small per-message cost **multiplied by message volume** can become significant.
 
-| Yếu tố | Ảnh hưởng | Gợi ý |
+| Factor | Impact | Recommendation |
 | --- | --- | --- |
-| Nén/giải nén | Tăng CPU và allocation | Đo payload thật, bật khi thực sự có lợi |
-| Logging mọi message | I/O, latency và chi phí lưu log | Dùng sampling hoặc log có mục đích |
-| Sao chép body bytes | Tăng áp lực GC và bộ nhớ | Hạn chế copy không cần thiết |
-| Gọi HTTP/DB trong processor | Có thể nghẽn luồng publish/consume | Đưa sang service nghiệp vụ hoặc pipeline async có kiểm soát |
-| Quá nhiều processor theo chuỗi | Khó theo dõi thứ tự, lỗi và metadata | Chuẩn hóa hợp đồng, test từng stage |
-| Retry lỗi parse vô hạn | Message chặn tiến trình xử lý | Error classification và DLQ |
+| Compression/decompression | Increases CPU and allocations | Measure real payloads; enable only where genuinely beneficial |
+| Logging every message | I/O, latency, and log storage cost | Use sampling or purposeful logging |
+| Copying body bytes | Increases GC pressure and memory use | Minimize unnecessary copies |
+| HTTP/DB calls inside processor | Can stall publish/consume pipelines | Move to business services or controlled async pipelines |
+| Too many chained processors | Harder to trace order, errors, and metadata | Standardize contracts and test each stage |
+| Infinite retries on parse errors | Messages block processing throughput | Classify errors and route to DLQ |
 
-Nên dùng **Micrometer Observation/Tracing** hoặc cơ chế tracing do ứng dụng cấu hình để đo send/receive, đồng thời dùng metadata như **eventType**, **queue**, **result** làm dimension có cardinality hợp lý. Không nên dùng **messageId duy nhất của từng message** làm metric label, vì tạo số lượng time series quá lớn. MessageId phù hợp cho **log/tracing** khi tuân thủ chính sách dữ liệu.
+Use **Micrometer Observation/Tracing** or your application's configured tracing system to instrument send/receive, using dimensions with reasonable cardinality such as **eventType**, **queue**, and **result**. Do not use **per-message unique messageId** as a metric label, as it explodes time-series cardinality. `messageId` belongs in **logs/traces** in compliance with data policies.
 
-Trong **RabbitMQ Management**, theo dõi exchange, queue, binding, số consumers, Ready/Unacked, publish/deliver/ack rate. Không thể xác nhận processor đã chạy chỉ bằng việc queue có message; cần quan sát **headers/body/properties** hoặc log của ứng dụng.
+In **RabbitMQ Management**, monitor exchanges, queues, bindings, consumer counts, Ready/Unacked counts, and publish/deliver/ack rates. You cannot prove a processor ran merely by seeing a message in a queue; inspect **headers/body/properties** or application logs.
 
-## 14. Quy trình thực hành kiểm chứng
+## 14. Verification workflow
 
-Một chuỗi thử nghiệm gợi ý:
+A suggested verification sequence:
 
-1. Khởi động RabbitMQ với Management UI và một ứng dụng Spring Boot có **spring-boot-starter-amqp**.
-2. Tạo exchange **lab.order.events**, queue **lab.order.handlers** và binding key **order.created** theo cấu hình ở phần 8.
-3. Bật **SourceHeaderProcessor** tại **RabbitTemplate.setBeforePublishPostProcessors(...)** và publish một event.
-4. Khi muốn xem message trên Management UI, tạm dừng consumer để message nằm trong queue; kiểm tra header **x-source-app** và **messageId**. Tránh thao tác **Get messages** với ACK/xóa nếu muốn giữ lại dữ liệu lab.
-5. Bật **IncomingObservationProcessor** trên factory mà @RabbitListener sử dụng, chạy consumer và xem log messageId/type/body size.
-6. Thử dùng **rabbitTemplate.receiveAndConvert(...)** trong một tình huống riêng; cấu hình processor qua **RabbitTemplate.setAfterReceivePostProcessors(...)** để thấy đường nhận của template độc lập với listener container.
-7. Bật nén **GZipPostProcessor** trên publisher và giải nén **GUnzipPostProcessor** trên đúng phía nhận; kiểm tra handler vẫn đọc body gốc.
-8. Cố ý thử một message nén sai **chỉ ở môi trường lab**; kiểm tra error handler và chính sách DLQ, không để vòng requeue vô hạn.
-9. Nếu thử publish lại cùng event, giữ nguyên eventId; xác minh consumer cần idempotency riêng, không dựa vào messageId để broker tự loại trùng.
+1. Start RabbitMQ with the Management UI and a Spring Boot application with **spring-boot-starter-amqp**.
+2. Create exchange **lab.order.events**, queue **lab.order.handlers**, and binding key **order.created** as configured in Section 8.
+3. Enable **SourceHeaderProcessor** via **RabbitTemplate.setBeforePublishPostProcessors(...)** and publish an event.
+4. To inspect the message in the Management UI, temporarily stop the consumer so the message stays in the queue; check the **x-source-app** header and **messageId**. Avoid **Get messages** with ACK/requeue-off if you want to keep the lab data.
+5. Enable **IncomingObservationProcessor** on the factory used by `@RabbitListener`, start the consumer, and check the `messageId`/type/body-size log.
+6. Test **rabbitTemplate.receiveAndConvert(...)** in a separate scenario; configure the processor via **RabbitTemplate.setAfterReceivePostProcessors(...)** to observe that the template's receive path is independent of the listener container.
+7. Enable **GZipPostProcessor** on the publisher and **GUnzipPostProcessor** on the matching receiver; verify the handler still reads the original body.
+8. Intentionally send a malformed compressed message **only in the lab environment**; inspect the error handler and DLQ policy without causing an infinite requeue loop.
+9. When testing republishing the same event, keep the `eventId` unchanged; verify the consumer needs its own idempotency rather than relying on `messageId` for automatic broker deduplication.
 
-Khi kiểm chứng nén, **không** nên dùng một queue chứa hỗn hợp message cũ không nén và message mới có nén nếu receiver chỉ hỗ trợ một định dạng cố định. Nếu phải chuyển đổi dần, thiết kế một giai đoạn tương thích hoặc tách queue/version theo hợp đồng dữ liệu.
+When testing compression, **do not** use a single queue holding a mix of old uncompressed messages and new compressed messages if the receiver only supports one fixed format. If migrating gradually, design a compatibility phase or separate queues/versions by data contract.
 
-## 15. Sai lầm thường gặp
+## 15. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ cấu hình afterReceive trên **RabbitTemplate**, mong @RabbitListener cũng chạy | Processor không được gọi trên listener | Đăng ký trên đúng listener container factory |
-| Tưởng **MessagePostProcessor** tự deserialize JSON thành DTO | Sai trách nhiệm của pipeline | Dùng MessageConverter cho chuyển kiểu |
-| Sinh UUID mới ở before-publish mỗi lần retry | Một event logic có nhiều ID | Tạo eventId ở nguồn, truyền vào processor theo lần gửi |
-| Nén trước publish nhưng quên giải nén sau nhận | Lỗi parse hoặc dữ liệu không đọc được | Bật GUnzip đúng thành phần consumer |
-| Giải nén sau message converter | Converter đọc bytes nén thay vì dữ liệu gốc | Xử lý after-receive trước conversion |
-| Processor làm network I/O chậm | Nghẽn luồng publish/consume | Giữ processor nhẹ, tách logic nghiệp vụ |
-| Dùng header **x-source-app** làm bằng chứng xác thực | Header có thể bị bên gửi tự khai báo | Dùng TLS, tài khoản và ACL broker |
-| Ghi log body đầy đủ | Rủi ro lộ dữ liệu và tốn tài nguyên | Log metadata tối thiểu, che dữ liệu nhạy cảm |
-| Nghĩ messageId giúp RabbitMQ tự khử trùng | Publish lại có thể tạo message trùng | Idempotency ở consumer |
-| Processor ném lỗi parse nhưng không có DLQ | Message có thể retry vô hạn hoặc bị loại không mong muốn | Xác định chiến lược retry/nack/dead-letter |
-| Đăng ký nhiều processor phụ thuộc thứ tự nhưng không kiểm thử | Nén/mã hóa/validation không nhất quán | Cấu hình order rõ và kiểm chứng integration |
-| Thay body nhưng không cập nhật contentEncoding/contentType | Bên nhận giải mã sai | Giữ metadata phù hợp với bytes thực tế |
+| Setting afterReceive only on **RabbitTemplate** and expecting `@RabbitListener` to run it | Processor is never invoked for listener deliveries | Register it on the right listener container factory |
+| Assuming **MessagePostProcessor** automatically deserializes JSON into a DTO | Misplaced pipeline responsibility | Use `MessageConverter` for type conversion |
+| Generating a new UUID in before-publish on every retry | One logical event gets multiple IDs | Generate `eventId` at the source and pass it per send |
+| Compressing before publish but forgetting to decompress after receive | Parse errors or unreadable data | Enable GUnzip on the matching consumer component |
+| Decompressing after the message converter | Converter reads compressed bytes instead of original data | Run after-receive before conversion |
+| Doing slow network I/O inside a processor | Blocks publishing/consuming flow | Keep processors lightweight and separate business logic |
+| Treating **x-source-app** header as authentication proof | Headers can be self-declared by senders | Use TLS, broker accounts, and ACLs |
+| Logging full message bodies | Data exposure risk and resource waste | Log minimal metadata and redact sensitive data |
+| Assuming `messageId` makes RabbitMQ deduplicate automatically | Retried publishes can produce duplicate messages | Implement idempotency in the consumer |
+| Processor throws parse errors with no DLQ | Messages may retry forever or be silently dropped | Define retry/nack/dead-letter strategy |
+| Registering multiple order-dependent processors without testing | Inconsistent compression/encryption/validation | Configure explicit order and write integration tests |
+| Replacing body without updating `contentEncoding`/`contentType` | Receiver decodes incorrectly | Keep metadata aligned with actual bytes |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** Trong một ứng dụng Spring Boot, bạn đã gọi **rabbitTemplate.setAfterReceivePostProcessors(new GUnzipPostProcessor())** nhưng @RabbitListener vẫn không đọc được message nén. Vì sao?
+**Question 1.** In a Spring Boot application, you called **rabbitTemplate.setAfterReceivePostProcessors(new GUnzipPostProcessor())**, yet `@RabbitListener` still cannot read compressed messages. Why?
 
-**Câu 2.** Muốn đặt **messageId** bằng eventId đã tạo ở nghiệp vụ cho từng event, nên dùng processor theo từng lần gửi hay một processor chung tự sinh UUID mới?
+**Question 2.** To set **messageId** to the business-generated `eventId` for each event, should you use a per-send processor or a shared processor that generates a fresh UUID?
 
-**Câu 3.** Vì sao không thể thay thế Jackson MessageConverter bằng before-publish processor đơn giản gắn header?
+**Question 3.** Why can't a Jackson `MessageConverter` be replaced by a simple before-publish processor that sets headers?
 
-**Câu 4.** Nếu publisher nén rồi mã hóa, listener cần biến đổi theo thứ tự nào trước khi convert JSON?
+**Question 4.** If the publisher compresses and then encrypts, in what order must the listener transform the message before JSON conversion?
 
-**Câu 5.** Message bị gửi lặp với cùng AMQP messageId. RabbitMQ có tự động loại một bản không?
+**Question 5.** A message is published twice with the same AMQP `messageId`. Does RabbitMQ automatically drop one copy?
 
-**Câu 6.** Một after-receive processor ném exception do dữ liệu hỏng. Có thể chắc chắn message được chuyển vào DLQ chỉ vì đã cấu hình processor không?
+**Question 6.** An after-receive processor throws an exception due to corrupted data. Can you be certain the message goes to a DLQ solely because a processor was configured?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. Vì **@RabbitListener nhận qua listener container**, không đi qua đường receive của RabbitTemplate. Phải cấu hình **afterReceivePostProcessors** trên container/factory thực sự dùng.
-2. Dùng **processor của convertAndSend theo lần gửi** để lấy eventId từ event có sẵn, hoặc bảo toàn ID đã lưu từ outbox. Không sinh ID mới ở mỗi lần publish retry.
-3. Vì **MessageConverter** thực hiện chuyển đổi Java object ↔ bytes/message, còn processor can thiệp Message đã được tạo.
-4. **Giải mã trước, giải nén sau, rồi mới convert JSON**, theo đúng thứ tự đảo ngược quá trình publish.
-5. **Không.** messageId là metadata; consumer cần idempotency theo định danh logic.
-6. **Không.** Còn phụ thuộc acknowledge mode, error handler, retry/requeue và cấu hình DLX/DLQ.
+1. Because **@RabbitListener receives via a listener container**, not via `RabbitTemplate`'s receive path. You must configure **afterReceivePostProcessors** on the container/factory actually in use.
+2. Use **the per-send `convertAndSend` processor** to pick up the existing `eventId` from the event, or preserve the ID stored in an outbox. Never generate a new ID on publish retries.
+3. Because **MessageConverter** performs Java object ↔ bytes/message conversion, whereas a post processor intercepts a `Message` that has already been created.
+4. **Decrypt first, decompress second, then convert JSON**, reversing the exact order of publishing.
+5. **No.** `messageId` is metadata; consumers need idempotency based on logical identifiers.
+6. **No.** It also depends on acknowledge mode, error handler, retry/requeue settings, and DLX/DLQ configuration.
 
-## 17. Checklist khi đưa vào production
+## 17. Production readiness checklist
 
-Trước khi triển khai, hãy xác nhận:
+Before deploying, confirm:
 
-- **Processor chạy ở đường nào:** per-send, RabbitTemplate before-publish, RabbitTemplate after-receive hay listener container after-receive?
-- **MessageConverter** nào được dùng? Phép biến đổi bytes thực hiện **trước hay sau converter**?
-- **Metadata nào phải giữ nguyên**, đặc biệt eventId/messageId, correlationId, contentType, encoding, deliveryMode và headers?
-- **Retry publish** có bảo toàn eventId không? Consumer đã có idempotency chưa?
-- **Nén/mã hóa** có được mọi producer/consumer trong queue hiểu đúng không?
-- **Thứ tự processor** có được cấu hình và kiểm thử khi có nhiều bước?
-- **Lỗi post processor** có được phân loại và xử lý bằng retry giới hạn, ACK/NACK, DLQ đúng chính sách?
-- **Latency và tài nguyên** có được đo, log có tránh payload nhạy cảm và metric cardinality cao không?
-- **Publisher confirms/returns và consumer acknowledgements** đã được cấu hình và giám sát khi cần độ tin cậy chưa?
-- **RabbitMQ Management** có giúp kiểm chứng header, queue/backlog, kết nối và rates tương ứng không?
+- **Which path does the processor run on:** per-send, `RabbitTemplate` before-publish, `RabbitTemplate` after-receive, or listener container after-receive?
+- **Which `MessageConverter` is used?** Do byte transformations occur **before or after the converter**?
+- **Which metadata must be preserved**, especially `eventId`/`messageId`, `correlationId`, `contentType`, encoding, `deliveryMode`, and headers?
+- **Do publish retries** preserve `eventId`? Are consumers idempotent?
+- **Is compression/encryption** consistently understood by every producer and consumer on the queue?
+- **Is processor order** explicitly configured and tested when multiple steps exist?
+- **Are post-processor failures** classified and handled with bounded retries, ACK/NACK, and DLQs per policy?
+- **Are latency and resources** measured, and do logs avoid sensitive payloads and high-cardinality metrics?
+- **Are publisher confirms/returns and consumer acknowledgements** configured and monitored where reliability is needed?
+- **Does RabbitMQ Management** help verify headers, queue/backlog, connections, and corresponding rates?
 
-**Kết luận:** **before-publish** là điểm điều chỉnh Message ở **phía gửi**, còn **after-receive** là điểm điều chỉnh Message ở **phía nhận** trước xử lý tiếp theo. Với Spring AMQP, cần gắn đúng processor vào **RabbitTemplate** hoặc **listener container**; không mặc định một cấu hình bao trùm mọi đường gửi/nhận. Post processor giúp chuẩn hóa metadata và xử lý payload, nhưng độ tin cậy end-to-end vẫn cần exchange/queue/binding đúng, publisher confirm/returns, consumer ACK, retry, dead-letter, transaction, idempotency và observability.
+**Conclusion:** **before-publish** is the hook to adjust a `Message` on the **sending side**, while **after-receive** is the hook to adjust a `Message` on the **receiving side** before further processing. In Spring AMQP, attach processors to the right **RabbitTemplate** or **listener container**; do not assume one configuration covers all send/receive paths. Post processors help standardize metadata and payload handling, while end-to-end reliability still requires proper exchanges/queues/bindings, publisher confirms/returns, consumer ACKs, retries, dead-lettering, transactions, idempotency, and observability.
 
-### Tài liệu đọc thêm
+### Further reading
 
 - [Spring AMQP – RabbitTemplate: Message Post Processing](https://docs.spring.io/spring-amqp/reference/amqp/template.html)
 - [Spring AMQP – Asynchronous Consumer: Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html)

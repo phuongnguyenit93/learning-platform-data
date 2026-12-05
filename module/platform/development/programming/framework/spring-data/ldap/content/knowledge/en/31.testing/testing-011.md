@@ -1,87 +1,87 @@
-# Kiểm thử xác thực, phân quyền và TLS
+# Testing Authentication, Authorization, and TLS
 
-## 1. Ba câu hỏi bảo mật cần kiểm thử riêng
+## 1. Three Security Questions to Test Independently
 
-Khi một ứng dụng Spring Data LDAP kết nối directory, việc truy vấn thành công chưa chứng minh ứng dụng đã bảo vệ đúng danh tính và dữ liệu. Cần trả lời ba câu hỏi độc lập:
+When a Spring Data LDAP application connects to a directory, a successful query does not prove the app properly protects identities and data. Three independent questions must be answered:
 
-1. **Xác thực (authentication):** LDAP server có xác minh đúng danh tính và credential được gửi không?
-2. **Phân quyền (authorization):** Sau khi xác thực, danh tính đó được phép tìm, đọc, so sánh, thêm, sửa hoặc xóa entry/attribute nào?
-3. **Bảo mật đường truyền (transport security):** Kết nối có mã hóa, xác minh đúng máy chủ và dùng chứng thư phù hợp không?
+1. **Authentication:** Does the LDAP server verify the submitted identity and credentials accurately?
+2. **Authorization:** Once authenticated, which entries and attributes is that identity permitted to search, read, compare, add, modify, or delete?
+3. **Transport security:** Is the connection encrypted, does it verify the server's identity, and does it use the right certificates?
 
-Ba lớp này không thay thế nhau:
+These three layers do not substitute for each other:
 
 ```text
 Client
   |
-  | 1. TLS handshake: kiểm tra certificate và hostname
+  | 1. TLS handshake: verify certificate and hostname
   v
 LDAP server
   |
-  | 2. Bind: kiểm tra DN + credential
+  | 2. Bind: verify DN + credentials
   v
 Authenticated identity
   |
-  | 3. ACL: kiểm tra quyền trên entry/attribute
+  | 3. ACL: verify permissions on entry/attribute
   v
 Search / Read / Compare / Add / Modify / Delete
 ```
 
-Ví dụ, user `linh` có thể Bind thành công nhưng chỉ được đọc hồ sơ của mình. Một service account có thể Bind thành công và được đọc `ou=people`, nhưng không được sửa `userPassword`. Một TLS handshake có thể thành công nhưng Bind vẫn thất bại do mật khẩu sai.
+For example, user `linh` might Bind successfully yet only be allowed to read her own profile. A service account might Bind and read `ou=people`, yet be barred from modifying `userPassword`. A TLS handshake might succeed while Bind still fails due to a wrong password.
 
-Trong module **SPRING_DATA_LDAP**, Spring Data LDAP cung cấp repository và ánh xạ entry; Spring LDAP cung cấp `ContextSource`, `LdapTemplate` và API Bind; Spring Security LDAP có thể dùng Bind authentication và tải authorities từ group. Bài này tập trung vào cách kiểm thử các ranh giới bảo mật đó bằng fixture LDAP cô lập và integration test.
+In the **SPRING_DATA_LDAP** module, Spring Data LDAP provides repositories and entry mapping; Spring LDAP provides `ContextSource`, `LdapTemplate`, and Bind APIs; Spring Security LDAP can handle Bind authentication and load authorities from groups. This lesson focuses on testing those security boundaries with isolated LDAP fixtures and integration tests.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt kiểm thử Bind với kiểm thử quyền đọc/ghi.
-2. Tạo fixture gồm user, group và service account cho từng quyền.
-3. Kiểm thử credential đúng, sai, user không tồn tại và mật khẩu rỗng.
-4. Kiểm thử `LdapTemplate.authenticate` và Spring Security `AuthenticationManager`.
-5. Kiểm tra role/authority được ánh xạ từ group membership.
-6. Kiểm thử ACL bằng nhiều bind identity độc lập.
-7. Phân biệt quyền trên entry với quyền trên từng attribute.
-8. Kiểm thử LDAPS và StartTLS, trust chain, hostname, certificate expiry và client certificate.
-9. Viết test phân biệt lỗi TLS, lỗi Bind, lỗi ACL và lỗi cấu hình.
-10. Chọn đúng loại LDAP server cho embedded test và vendor-specific contract test.
+1. Distinguish Bind testing from read/write permission testing.
+2. Create fixtures containing users, groups, and per-permission service accounts.
+3. Test valid credentials, invalid credentials, non-existent users, and empty passwords.
+4. Test `LdapTemplate.authenticate` and Spring Security's `AuthenticationManager`.
+5. Verify roles/authorities mapped from group memberships.
+6. Test ACLs across multiple independent bind identities.
+7. Distinguish entry-level permissions from per-attribute permissions.
+8. Test LDAPS and StartTLS, trust chains, hostnames, certificate expiry, and client certificates.
+9. Write tests that differentiate TLS errors, Bind errors, ACL errors, and configuration errors.
+10. Pick the right LDAP server for embedded tests versus vendor-specific contract tests.
 
-## 2. Authentication khác Authorization như thế nào?
+## 2. How Does Authentication Differ from Authorization?
 
-| Khái niệm | Câu hỏi | Ví dụ | Cách kiểm thử |
+| Concept | Question | Example | How to test |
 | --- | --- | --- | --- |
-| Authentication | Bạn là ai? | DN `uid=linh,ou=people,...` cùng mật khẩu hợp lệ. | Bind bằng đúng/sai credential. |
-| Authorization | Bạn được phép làm gì? | `linh` được đọc entry của mình nhưng không sửa group. | Thử Search/Read/Modify/Delete bằng từng identity. |
-| Transport security | Kết nối có an toàn và đúng server không? | TLS certificate có CA tin cậy và SAN khớp hostname. | Handshake thành công/thất bại theo truststore và hostname. |
-| Application authority | Ứng dụng gán quyền nghiệp vụ nào? | LDAP group `readers` ánh xạ thành `ROLE_READERS`. | Kiểm thử authorities và HTTP/method access. |
+| Authentication | Who are you? | DN `uid=linh,ou=people,...` with a valid password. | Bind with right/wrong credentials. |
+| Authorization | What are you allowed to do? | `linh` can read her own entry but cannot edit groups. | Attempt Search/Read/Modify/Delete per identity. |
+| Transport security | Is the connection secure and talking to the right server? | TLS certificate has a trusted CA and SAN matching the hostname. | Handshake succeeds/fails per truststore and hostname. |
+| Application authority | Which business roles does the app assign? | LDAP group `readers` maps to `ROLE_READERS`. | Test granted authorities and HTTP/method access. |
 
-Bind thành công không có nghĩa caller được đọc mọi entry. Ngược lại, một search trả kết quả không chứng minh ứng dụng đã xác thực user theo cách dự kiến: directory có thể cho anonymous read.
+A successful Bind does not mean the caller can read every entry. Conversely, a search returning results does not prove the app authenticated the user as intended: the directory might allow anonymous reads.
 
-Một số LDAP server có thể chấp nhận unauthenticated simple Bind khi DN không rỗng nhưng password rỗng, rồi chuyển session sang anonymous authorization state. Vì vậy, không dùng mật khẩu rỗng để đại diện cho Bind hợp lệ và không coi Bind success là đủ nếu chưa xác nhận password khác rỗng. RFC 4513 yêu cầu client nhận diện tình huống này khi kết quả Bind được dùng cho quyết định xác thực.
+Some LDAP servers accept an unauthenticated simple Bind when the DN is non-empty yet the password is empty, transitioning the session to an anonymous authorization state. Therefore, never use an empty password to represent a valid Bind, and never treat Bind success as sufficient without confirming a non-empty password. RFC 4513 requires clients to detect this case when Bind outcomes drive authentication decisions.
 
-## 3. Chọn đúng test environment
+## 3. Choosing the Right Test Environment
 
-Không có một loại LDAP test server nào mô phỏng mọi hành vi bảo mật của mọi directory.
+No single test LDAP server simulates every security behavior of every directory.
 
-| Môi trường | Dùng để kiểm tra | Không nên mặc định dùng để kết luận |
+| Environment | Use it to test | Do not assume it proves |
 | --- | --- | --- |
-| Embedded UnboundID | Bind cơ bản, user search, group lookup, mapping, repository, LDAPS cơ bản nếu cấu hình certificate. | ACL phức tạp của OpenLDAP/AD, password policy, replication, Kerberos, mọi hành vi vendor. |
-| OpenLDAP container | Bind, ACL theo `olcAccess`, quyền entry/attribute, TLS, StartTLS, schema/overlay cụ thể. | Hành vi riêng của Active Directory. |
-| Active Directory test domain | UPN/domain bind, group membership, nested groups, linked attributes, channel binding và policy của AD. | Hành vi của OpenLDAP. |
-| LDAP staging gần production | Contract test với schema, ACL, TLS, referral, identity thực tế. | Chạy test phá hủy dữ liệu hoặc dùng credential production không được phép. |
+| Embedded UnboundID | Basic Bind, user search, group lookup, mapping, repositories, basic LDAPS with configured certs. | Complex OpenLDAP/AD ACLs, password policies, replication, Kerberos, or all vendor behaviors. |
+| OpenLDAP container | Bind, `olcAccess` ACLs, entry/attribute permissions, TLS, StartTLS, specific schemas/overlays. | Active Directory-specific behavior. |
+| Active Directory test domain | UPN/domain bind, group memberships, nested groups, linked attributes, channel binding, and AD policies. | OpenLDAP behavior. |
+| Near-production staging LDAP | Contract tests with real schemas, ACLs, TLS, referrals, and identities. | Destructive tests or unauthorized production credentials. |
 
-Spring Boot hỗ trợ embedded UnboundID từ dependency `com.unboundid:unboundid-ldapsdk`; có thể nạp LDIF và bật LDAPS bằng SSL bundle. Spring LDAP cũng có `spring-ldap-test` với embedded server, nhưng cần kiểm tra tương thích phiên bản server được hỗ trợ.
+Spring Boot supports embedded UnboundID via `com.unboundid:unboundid-ldapsdk`, loading LDIFs and enabling LDAPS with SSL bundles. Spring LDAP also offers `spring-ldap-test` with embedded servers; verify compatibility with your supported server version.
 
-**Quy tắc:** embedded server dùng để test luồng ứng dụng nhanh; ACL và TLS phụ thuộc vendor phải được xác minh trên đúng loại server, cấu hình và phiên bản triển khai.
+**Rule:** use embedded servers for fast app-flow tests; vendor-dependent ACLs and TLS must be verified against the exact target server type, configuration, and version.
 
-## 4. Chuẩn bị fixture test
+## 4. Preparing the Test Fixture
 
-Tạo naming context `dc=example,dc=org` với:
+Create naming context `dc=example,dc=org` with:
 
-- Hai user: `linh` và `an`.
-- Hai group: `readers` và `writers`.
-- Hai service account: `svc-reader` và `svc-writer`.
+- Two users: `linh` and `an`.
+- Two groups: `readers` and `writers`.
+- Two service accounts: `svc-reader` and `svc-writer`.
 
-Ví dụ `src/test/resources/ldap-security.ldif`:
+Example `src/test/resources/ldap-security.ldif`:
 
 ```ldif
 dn: dc=example,dc=org
@@ -154,11 +154,11 @@ cn: svc-writer
 userPassword: test-writer-password
 ```
 
-Mật khẩu trong LDIF chỉ là credential dùng riêng cho test. Với server có password policy hoặc yêu cầu hash cụ thể, nạp mật khẩu bằng cơ chế quản trị của test server thay vì giả định mọi implementation chấp nhận cùng định dạng `userPassword`.
+Passwords in LDIF are strictly test-only credentials. For servers enforcing password policies or specific hashes, provision passwords through the test server's administrative tooling instead of assuming every implementation accepts the same `userPassword` format.
 
-### 4.1. Dependency cho embedded LDAP
+### 4.1. Dependencies for Embedded LDAP
 
-Ví dụ Gradle với Spring Boot dependency management:
+Gradle example with Spring Boot dependency management:
 
 ```kotlin
 dependencies {
@@ -171,11 +171,11 @@ dependencies {
 }
 ```
 
-Chỉ thêm `spring-security-ldap` nếu ứng dụng kiểm thử Spring Security LDAP. Dùng version được BOM của Spring Boot quản lý, tránh tự ghim một version UnboundID hoặc Spring Security không tương thích.
+Include `spring-security-ldap` only if the application tests Spring Security LDAP. Use versions managed by the Spring Boot BOM instead of manually pinning incompatible UnboundID or Spring Security versions.
 
-### 4.2. Cấu hình test profile
+### 4.2. Test Profile Configuration
 
-Ví dụ `src/test/resources/application-test.yml`:
+Example `src/test/resources/application-test.yml`:
 
 ```yaml
 spring:
@@ -186,13 +186,13 @@ spring:
       ldif: classpath:ldap-security.ldif
 ```
 
-Spring Boot khởi động embedded LDAP trên port ngẫu nhiên nếu không cấu hình port cố định. Khi dùng embedded server, client lấy port, scheme, credential và SSL bundle từ cấu hình `spring.ldap.embedded.*`; các thuộc tính kết nối production như `spring.ldap.urls` hoặc `spring.ldap.username` có thể bị bỏ qua theo quy tắc embedded auto-configuration.
+Spring Boot starts embedded LDAP on a random port when no fixed port is set. With the embedded server, clients obtain port, scheme, credentials, and SSL bundles from `spring.ldap.embedded.*`; production connection properties like `spring.ldap.urls` or `spring.ldap.username` may be ignored per embedded auto-configuration rules.
 
-## 5. Kiểm thử Bind bằng Spring LDAP
+## 5. Testing Bind with Spring LDAP
 
-`LdapTemplate.authenticate(LdapQuery, password)` thực hiện Search để tìm entry cần xác thực, sau đó dùng DN của entry và password để Bind. Query phải xác định duy nhất một entry. Các overload cũ nhận `base` và raw filter vẫn tồn tại; ưu tiên `LdapQuery` để khai báo truy vấn theo cấu trúc.
+`LdapTemplate.authenticate(LdapQuery, password)` runs a Search to locate the target entry, then Binds using that entry's DN and password. The query must match a single unique entry. Legacy overloads taking `base` and raw filters still exist; prefer `LdapQuery` for structured queries.
 
-Ví dụ:
+Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -239,9 +239,9 @@ class LdapBindAuthenticationIT {
 }
 ```
 
-Hãy chạy test trên server fixture có hỗ trợ simple Bind. Query dùng base tương đối với base DN của `ContextSource`. API mới trả về `void`: Bind thành công thì method hoàn tất; Bind thất bại thì exception được ném ra.
+Run tests against a fixture server supporting simple Bind. The query uses a base relative to the `ContextSource` base DN. The modern API returns `void`: a successful Bind completes normally; a failed Bind throws an exception.
 
-Nếu service đang dùng `LdapClient`, API fluent tương ứng là:
+If the service uses `LdapClient`, the equivalent fluent API is:
 
 ```java
 ldapClient.authenticate()
@@ -250,43 +250,43 @@ ldapClient.authenticate()
     .execute();
 ```
 
-Kết quả cũng được thể hiện bằng việc hoàn tất bình thường hoặc ném exception. Khi cần thao tác tiếp trên authenticated context, dùng overload `execute(AuthenticatedLdapEntryContextMapper)`.
+Outcomes are likewise conveyed by normal completion or throwing an exception. When further operations on the authenticated context are needed, use the `execute(AuthenticatedLdapEntryContextMapper)` overload.
 
-### 5.1. Kiểm tra user không tồn tại và filter không duy nhất
+### 5.1. Testing Non-Existent Users and Non-Unique Filters
 
-Thêm test cho:
+Add tests for:
 
-- UID không tồn tại.
-- UID trùng trong search scope (nếu schema/test server cho phép fixture lỗi).
-- Search base sai hoặc caller không có quyền tìm user.
+- Non-existent UID.
+- Duplicate UID within the search scope (if schema/test server permits the error fixture).
+- Wrong search base or caller lacking permission to search users.
 
-Không gom tất cả các lỗi thành “sai mật khẩu”. User không tồn tại, filter trả nhiều entry và ACL chặn Search là những lỗi khác nhau. Trong ứng dụng, có thể chủ động chuẩn hóa thông báo ra bên ngoài để tránh lộ thông tin tài khoản, nhưng test nội bộ vẫn cần nhận diện nguyên nhân đúng.
+Never collapse all failures into "wrong password". Non-existent user, multi-entry filter match, and ACL-blocked Search are distinct failures. In production apps, you may intentionally return a uniform external message to prevent account enumeration, while internal tests must still distinguish the exact underlying cause.
 
-### 5.2. Không chấp nhận password rỗng
+### 5.2. Rejecting Empty Passwords
 
-Không viết test kỳ vọng:
+Never write a test expecting:
 
 ```java
 ldapTemplate.authenticate(userQuery("linh"), "");
 ```
 
-thành công. Một số LDAP server có unauthenticated simple Bind semantics; password rỗng có thể đưa session vào anonymous state. Test phải xác minh ứng dụng từ chối credential rỗng trước khi gửi Bind, và không dùng anonymous read để chứng minh authentication thành công.
+to succeed. Some LDAP servers support unauthenticated simple Bind semantics where an empty password yields an anonymous session. Tests must verify the app rejects empty credentials before sending Bind, and never use anonymous reads as proof of successful authentication.
 
-### 5.3. Kiểm tra operation trên authenticated context
+### 5.3. Testing Operations on the Authenticated Context
 
-Một số server hoặc authentication mechanism yêu cầu thực hiện thao tác tiếp theo trên context vừa Bind để xác nhận hành vi thực tế. Spring LDAP có overload `authenticate(LdapQuery, password, AuthenticatedLdapEntryContextMapper<T>)` để chạy mapper trên authenticated context. Dùng API này khi ứng dụng cần đọc entry/attribute dưới quyền của chính user.
+Some servers or authentication mechanisms require executing a follow-up operation on the newly bound context to verify real behavior. Spring LDAP provides `authenticate(LdapQuery, password, AuthenticatedLdapEntryContextMapper<T>)` to run a mapper on the authenticated context. Use this API when the app must read entries/attributes under the user's own permissions.
 
-Không tự viết một hàm Bind riêng rồi quên đóng context. Nếu dùng trực tiếp `ContextSource.getContext(userDn, password)`, phải đóng context trong `finally`/try-with-resources tương ứng.
+Never write a custom Bind call and forget to close the context. When calling `ContextSource.getContext(userDn, password)` directly, always close the context in `finally` or try-with-resources.
 
-## 6. Kiểm thử Spring Security LDAP
+## 6. Testing Spring Security LDAP
 
-Khi cần tích hợp với HTTP authentication, authorities, method security hoặc user context, nên kiểm thử `AuthenticationManager`/`LdapAuthenticationProvider` thay vì chỉ test một lệnh Bind đơn lẻ.
+When integrating with HTTP authentication, authorities, method security, or user contexts, test `AuthenticationManager`/`LdapAuthenticationProvider` rather than testing a standalone Bind call alone.
 
-Spring Security LDAP sử dụng `LdapAuthenticator`; với Bind authentication, server nhận credential và tự xác minh mật khẩu. Ứng dụng không cần đọc `userPassword` về để so sánh ở Java.
+Spring Security LDAP uses `LdapAuthenticator`; with Bind authentication, the server receives credentials and verifies the password itself. The application never needs to read `userPassword` into Java for comparison.
 
-### 6.1. Cấu hình Bind Authentication
+### 6.1. Configuring Bind Authentication
 
-Ví dụ cấu hình `AuthenticationManager` với user DN pattern:
+Example `AuthenticationManager` setup with a user DN pattern:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -311,9 +311,9 @@ class LdapAuthenticationConfiguration {
 }
 ```
 
-Nếu user không nằm tại một DN pattern cố định, cấu hình `setUserSearchBase("ou=people")` và `setUserSearchFilter("(uid={0})")` để tìm DN trước khi Bind.
+If users do not reside under a fixed DN pattern, configure `setUserSearchBase("ou=people")` and `setUserSearchFilter("(uid={0})")` to locate the DN before binding.
 
-### 6.2. Test đúng mật khẩu, sai mật khẩu và user lạ
+### 6.2. Testing Valid Password, Wrong Password, and Unknown User
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -383,11 +383,11 @@ class SpringSecurityLdapAuthenticationIT {
 }
 ```
 
-Spring Security LDAP từ chối password rỗng trong Bind authentication. Đây là test quan trọng để tránh nhầm unauthenticated Bind với authenticated user.
+Spring Security LDAP rejects empty passwords in Bind authentication. This is an essential test to avoid confusing an unauthenticated Bind with an authenticated user.
 
-### 6.3. Kiểm thử group membership và authorities
+### 6.3. Testing Group Membership and Authorities
 
-Ví dụ `DefaultLdapAuthoritiesPopulator` tìm group có attribute `member` bằng DN user:
+Example `DefaultLdapAuthoritiesPopulator` searching groups where `member` equals the user's DN:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -412,7 +412,7 @@ LdapAuthoritiesPopulator authorities(
 }
 ```
 
-Gắn populator vào factory:
+Attach the populator to the factory:
 
 ```java
 @Bean
@@ -429,12 +429,12 @@ AuthenticationManager authenticationManager(
 }
 ```
 
-Với fixture ở trên:
+With the fixture above:
 
-- `linh` là member của group `readers`.
-- `an` là member của group `writers`.
-- Group role attribute là `cn`.
-- Role prefix là `ROLE_`.
+- `linh` is a member of `readers`.
+- `an` is a member of `writers`.
+- The group role attribute is `cn`.
+- The role prefix is `ROLE_`.
 
 Test:
 
@@ -455,40 +455,40 @@ void mapsGroupMembershipToExpectedAuthority() {
 }
 ```
 
-Kiểm thử cả trường hợp user không thuộc group nào, user thuộc nhiều group, group search base sai và group attribute bị ACL ẩn. Không chỉ assert Bind thành công; phải xác minh authorities đúng với membership trong directory.
+Also test users belonging to no groups, users belonging to multiple groups, wrong group search bases, and group attributes hidden by ACLs. Do not assert only that Bind succeeded; verify that authorities match directory memberships.
 
-Trong cấu hình production, group search có thể chạy bằng manager/service identity của ContextSource thay vì user vừa Bind. Identity đó phải có quyền search group và read attribute membership cần thiết. Nếu test group mapping thất bại sau khi Bind thành công, kiểm tra quyền đọc group của ContextSource dùng bởi authorities populator.
+In production setups, group searches may run under the `ContextSource` manager/service identity rather than the newly bound user. That identity must hold permission to search groups and read membership attributes. If group mapping tests fail after Bind succeeds, check the group-read permissions of the `ContextSource` used by the authorities populator.
 
-### 6.4. Test HTTP authorization khác với test LDAP authentication
+### 6.4. Testing HTTP Authorization Differs from Testing LDAP Authentication
 
-`@WithMockUser` hoặc request post-processor `user(...)` tạo Authentication giả cho test Spring Security web. Chúng hữu ích để kiểm tra endpoint yêu cầu role, nhưng **không** gọi LDAP và không kiểm tra Bind.
+`@WithMockUser` or the `user(...)` request post-processor construct a mock `Authentication` for Spring Security web tests. They are helpful for testing role-protected endpoints, yet **never** call LDAP or test Bind.
 
-Chia test thành hai lớp:
+Split tests into two layers:
 
-- Integration test với `AuthenticationManager` thật để xác minh Bind và group mapping.
-- Web/security test để xác minh `ROLE_READERS` được phép gọi endpoint đọc, còn user không có role bị từ chối.
+- Integration tests with a real `AuthenticationManager` to verify Bind and group mapping.
+- Web/security tests to verify `ROLE_READERS` can access read endpoints while users lacking the role are denied.
 
-Nếu muốn kiểm tra toàn bộ chuỗi HTTP login → LDAP Bind → authority mapping → endpoint authorization, dùng `@SpringBootTest`/MockMvc với security configuration và LDAP test server thật, không thay Authentication bằng mock.
+To test the entire chain HTTP login → LDAP Bind → authority mapping → endpoint authorization, use `@SpringBootTest`/MockMvc with real security configuration and a real test LDAP server without mocking `Authentication`.
 
-## 7. Kiểm thử ACL trên LDAP server
+## 7. Testing ACLs on the LDAP Server
 
-ACL (Access Control List) được LDAP server thực thi. Spring Data LDAP không tự cấp quyền chỉ vì repository method đã chạy được. Để kiểm thử ACL, cần tạo các bind identity khác nhau và thực hiện operation thật bằng từng identity.
+ACLs (Access Control Lists) are enforced by the LDAP server. Spring Data LDAP does not grant permissions just because a repository method runs. To test ACLs, configure distinct bind identities and execute real operations under each identity.
 
-Ví dụ ma trận:
+Example matrix:
 
 | Identity | Search people | Read mail | Read userPassword | Modify people | Modify groups |
 | --- | --- | --- | --- | --- | --- |
-| Anonymous | Không | Không | Không | Không | Không |
-| `svc-reader` | Có | Có | Không | Không | Không |
-| `svc-writer` | Có | Có | Không | Có | Không |
-| `linh` | Theo policy | Theo policy | Chỉ auth/self | Chỉ entry của mình nếu policy cho phép | Không |
-| Directory administrator | Có | Có | Theo policy quản trị | Có | Có |
+| Anonymous | No | No | No | No | No |
+| `svc-reader` | Yes | Yes | No | No | No |
+| `svc-writer` | Yes | Yes | No | Yes | No |
+| `linh` | Per policy | Per policy | Auth/self only | Own entry only if permitted | No |
+| Directory administrator | Yes | Yes | Per admin policy | Yes | Yes |
 
-Quyền cụ thể phải phản ánh policy của hệ thống. Ví dụ này chỉ là policy mẫu để tạo test case rõ ràng.
+Exact permissions must reflect your system policy. This example illustrates a sample policy for clear test cases.
 
-### 7.1. OpenLDAP ACL là đặc thù vendor
+### 7.1. OpenLDAP ACLs Are Vendor-Specific
 
-OpenLDAP dùng ACL trong `slapd.conf` hoặc `olcAccess` của dynamic configuration. Ví dụ `slapd.conf` minh họa:
+OpenLDAP configures ACLs in `slapd.conf` or `olcAccess` under dynamic configuration. Illustrative `slapd.conf` example:
 
 ```text
 access to attrs=userPassword
@@ -511,19 +511,19 @@ access to *
     by * none
 ```
 
-Đây là cú pháp OpenLDAP, không phải cú pháp ACL chung cho mọi LDAP server. `by self =w` cấp đúng write privilege cho chủ thể self trên `userPassword`, không cấp read privilege cho password value. Trong policy minh họa, reader được đọc people và groups; writer được sửa people nhưng chỉ đọc groups. ACL được đánh giá theo thứ tự; entry/attribute phù hợp với rule nào thì kết quả phụ thuộc rule đó và các access level được cấp.
+This is OpenLDAP syntax, not a universal ACL syntax across all LDAP servers. `by self =w` grants write privilege to self on `userPassword` without granting read privilege on the password value. In this illustrative policy, reader can read people and groups; writer can modify people but only read groups. ACLs are evaluated in order; whichever rule matches an entry/attribute governs the granted access levels.
 
-**Không dùng `rootdn` để test deny.** OpenLDAP root DN luôn có toàn quyền và bỏ qua ACL; nếu test bằng root DN, các assertion “reader không được ghi” hoặc “anonymous không được đọc” sẽ không có giá trị.
+**Never use `rootdn` to test denials.** OpenLDAP's root DN always holds full privileges and bypasses ACLs; testing with root DN renders assertions like "reader cannot write" or "anonymous cannot read" meaningless.
 
-### 7.2. Quyền entry và quyền attribute
+### 7.2. Entry Permissions vs. Attribute Permissions
 
-Một search có thể:
+A search can:
 
-- Bị từ chối vì không có quyền `search` trên search base.
-- Trả entry nhưng bỏ một attribute mà caller không có quyền `read`.
-- Trả `insufficientAccessRights` hoặc lỗi khác tùy operation/server.
+- Be rejected for lacking `search` permission on the search base.
+- Return the entry while omitting an attribute the caller lacks `read` permission on.
+- Return `insufficientAccessRights` or another error depending on operation/server.
 
-Vì vậy, test không nên chỉ kiểm tra số lượng entry. Cần assert từng attribute quan trọng:
+Therefore, tests should not check only entry counts. Assert key individual attributes:
 
 ```java
 import javax.naming.directory.Attributes;
@@ -541,11 +541,11 @@ void readerCanReadMailButCannotReadPasswordAttribute() {
 }
 ```
 
-Kết quả cụ thể phụ thuộc ACL và API lookup. Nếu server từ chối toàn bộ lookup thay vì ẩn attribute, test phải assert exception tương ứng. Không giả định mọi server xử lý attribute bị ẩn giống nhau.
+Exact outcomes depend on ACLs and the lookup API. If the server rejects the whole lookup instead of hiding the attribute, assert the corresponding exception. Never assume every server handles hidden attributes identically.
 
-### 7.3. Tạo ContextSource riêng cho từng identity
+### 7.3. Creating a Separate `ContextSource` per Identity
 
-Không dùng một `LdapTemplate` với administrator credentials để giả lập reader. Tạo ContextSource với bind DN và password của từng principal:
+Never reuse one `LdapTemplate` with administrator credentials to simulate a reader. Create a `ContextSource` with each principal's bind DN and password:
 
 ```java
 import org.springframework.ldap.core.LdapTemplate;
@@ -568,7 +568,7 @@ LdapTemplate templateFor(
 }
 ```
 
-Dùng helper trong test:
+Using the helper in tests:
 
 ```java
 LdapTemplate readerTemplate = templateFor(
@@ -586,11 +586,11 @@ LdapTemplate writerTemplate = templateFor(
 );
 ```
 
-Trong thực tế, khởi tạo một ContextSource cho mỗi identity trong test fixture hoặc test configuration, rồi đóng/destroy theo lifecycle. Không tạo ContextSource mới cho mỗi assertion nếu không cần.
+In practice, initialize one `ContextSource` per identity in the test fixture or configuration, then close/destroy it with the lifecycle. Avoid creating a new `ContextSource` for every single assertion unless needed.
 
-### 7.4. Test quyền đọc và ghi
+### 7.4. Testing Read and Write Permissions
 
-Ví dụ:
+Example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -650,36 +650,36 @@ void readerCanSearchButCannotModifyEntry() {
 }
 ```
 
-Test tương ứng với `svc-writer` cần xác minh writer được phép sửa đúng entry/attribute cần thiết. Cũng cần xác minh writer không được sửa group hoặc `userPassword` nếu policy cấm.
+Tests for `svc-writer` must confirm the writer can modify permitted entries/attributes while being denied updates to groups or `userPassword` if policy forbids them.
 
-### 7.5. Kiểm thử quyền password
+### 7.5. Testing Password Permissions
 
-Một policy thường gặp:
+A typical policy:
 
-- User có quyền đổi password của chính mình.
-- Anonymous chỉ có quyền `auth` trên `userPassword` để server kiểm tra Bind.
-- Service reader không được đọc password attribute.
-- Service account không có quyền sửa password của user khác.
+- Users can change their own password.
+- Anonymous holds only `auth` permission on `userPassword` so the server can evaluate Bind.
+- Service readers cannot read password attributes.
+- Service accounts cannot modify another user's password.
 
-Không assert password bằng cách đọc giá trị `userPassword`. Hãy kiểm tra bằng hành vi Bind đúng/sai và thao tác Modify password được phép/từ chối. Password có thể được hash, multi-valued hoặc do password policy overlay quản lý.
+Never verify passwords by reading `userPassword` values. Test through valid/invalid Bind behavior and permitted/denied password Modify operations. Passwords may be hashed, multi-valued, or managed by a password-policy overlay.
 
-## 8. Kiểm thử LDAPS và StartTLS
+## 8. Testing LDAPS and StartTLS
 
-LDAPS và StartTLS đều dùng TLS nhưng thiết lập TLS ở thời điểm khác nhau:
+LDAPS and StartTLS both use TLS, but establish TLS at different points:
 
-| Cách kết nối | URL | Thời điểm TLS |
+| Connection mode | URL | When TLS starts |
 | --- | --- | --- |
-| LDAP không TLS | `ldap://host:389` | Không có TLS. |
-| LDAPS | `ldaps://host:636` | TLS ngay khi mở socket. |
-| StartTLS | `ldap://host:389` | Kết nối LDAP trước, sau đó gửi StartTLS extended operation để nâng cấp cùng connection lên TLS. |
+| Plaintext LDAP | `ldap://host:389` | No TLS. |
+| LDAPS | `ldaps://host:636` | TLS immediately upon opening the socket. |
+| StartTLS | `ldap://host:389` | Connects over LDAP first, then sends StartTLS extended operation to upgrade the connection to TLS. |
 
-Không cấu hình `ldaps://` rồi lại gửi StartTLS trên cùng session. Cũng không coi việc mở được TCP port 389 là chứng minh TLS đã được bật.
+Never configure `ldaps://` and also send StartTLS over the same session. Nor does opening TCP port 389 prove TLS is enabled.
 
-RFC 4513 khuyến nghị client thực hiện StartTLS trước Bind khi cần cả hai, để Bind request/response được bảo vệ. Client phải xác minh danh tính server dựa trên certificate; automated client nên đóng connection nếu identity check thất bại.
+RFC 4513 recommends executing StartTLS before Bind whenever both are used, so Bind requests/responses are protected. Clients must verify server identity from the certificate; automated clients should close the connection if identity verification fails.
 
-### 8.1. Cấu hình LDAPS trong Spring Boot
+### 8.1. Configuring LDAPS in Spring Boot
 
-Với Spring Boot, cấu hình SSL bundle cho client và URL `ldaps://`:
+With Spring Boot, configure an SSL bundle for the client and an `ldaps://` URL:
 
 ```yaml
 spring:
@@ -692,13 +692,13 @@ spring:
       bundle: ldap-client
 ```
 
-Bundle `ldap-client` phải có trust material tin cậy CA phát hành certificate của LDAP server. Nếu certificate là self-signed, chỉ import certificate test vào truststore của test profile; không tắt xác minh certificate để làm test pass.
+The `ldap-client` bundle must hold trust material trusting the CA that issued the LDAP server's certificate. For self-signed certificates, import only the test certificate into the test profile's truststore; never disable certificate verification just to make tests pass.
 
-Nếu không cần custom trust/key material, Spring Boot có thể dùng platform default trust material qua `spring.ldap.ssl.enabled=true`. Với test deterministic, nên cấu hình truststore rõ ràng.
+If custom trust/key material is unnecessary, Spring Boot can use platform default trust material via `spring.ldap.ssl.enabled=true`. For deterministic tests, configure an explicit truststore.
 
-### 8.2. Bật LDAPS cho embedded UnboundID
+### 8.2. Enabling LDAPS for Embedded UnboundID
 
-Spring Boot embedded LDAP có thể bật SSL bằng SSL bundle riêng cho embedded server:
+Spring Boot embedded LDAP can enable SSL with a dedicated SSL bundle for the embedded server:
 
 ```yaml
 spring:
@@ -710,14 +710,14 @@ spring:
         bundle: ldap-test
 ```
 
-Bundle `ldap-test` phải chứa:
+The `ldap-test` bundle must contain:
 
-- Key store với certificate và private key mà embedded LDAP server trình ra.
-- Trust store để client tin cậy certificate đó.
+- A keystore with the certificate and private key presented by the embedded LDAP server.
+- A truststore so the client trusts that certificate.
 
-Certificate phải có SAN khớp hostname client dùng để kết nối, ví dụ `DNS:localhost` nếu test kết nối `ldaps://localhost`. Boot embedded server có thể tự cấu hình client dùng cùng bundle; nếu cần kiểm thử trust material độc lập giữa client và server, dùng `LdapConnectionDetails`/ContextSource riêng hoặc một LDAP test server bên ngoài.
+The certificate must have a SAN matching the hostname the client connects to, e.g., `DNS:localhost` if tests connect to `ldaps://localhost`. Boot's embedded server can auto-configure clients with the same bundle; to test independent trust material between client and server, use separate `LdapConnectionDetails`/`ContextSource` beans or an external test LDAP server.
 
-Ví dụ cấu hình JKS/PKCS12 SSL bundle trong `application-test.yml` (đường dẫn và password là giá trị test):
+Example JKS/PKCS12 SSL bundle config in `application-test.yml` (paths and passwords are test values):
 
 ```yaml
 spring:
@@ -737,11 +737,11 @@ spring:
             type: PKCS12
 ```
 
-Nếu server và client dùng hai bundle khác nhau, cấu hình bundle cho từng bên và đảm bảo truststore của client tin cậy CA/certificate server. Private key chỉ nằm trong key store phía server hoặc client tương ứng; không chia sẻ private key của server để thay cho trust configuration.
+If server and client use separate bundles, configure each bundle and ensure the client's truststore trusts the server's CA/certificate. Private keys belong solely in the respective server or client keystore; never share the server's private key as a substitute for trust configuration.
 
-### 8.3. Tạo certificate test có SAN
+### 8.3. Generating a Test Certificate with SAN
 
-Ví dụ tạo certificate test self-signed cho `localhost` bằng `keytool`:
+Example generating a self-signed test certificate for `localhost` with `keytool`:
 
 ```bash
 keytool -genkeypair \
@@ -770,16 +770,16 @@ keytool -importcert \
   -noprompt
 ```
 
-`changeit` chỉ là password ví dụ cho test. Dùng password từ environment/CI secret và không dùng certificate/private key test làm credential production.
+`changeit` is only a test example password. Supply passwords via environment/CI secrets and never use test certificates/private keys as production credentials.
 
-### 8.4. Cấu hình StartTLS trong Spring LDAP
+### 8.4. Configuring StartTLS in Spring LDAP
 
-StartTLS dùng `ldap://` rồi nâng cấp TLS qua `DirContextAuthenticationStrategy`. Spring LDAP có:
+StartTLS uses `ldap://` and upgrades to TLS via `DirContextAuthenticationStrategy`. Spring LDAP provides:
 
-- `DefaultTlsDirContextAuthenticationStrategy`: StartTLS, sau đó SIMPLE Bind bằng DN/password.
-- `ExternalTlsDirContextAuthenticationStrategy`: StartTLS và SASL EXTERNAL, dùng client certificate theo cấu hình.
+- `DefaultTlsDirContextAuthenticationStrategy`: StartTLS, followed by SIMPLE Bind with DN/password.
+- `ExternalTlsDirContextAuthenticationStrategy`: StartTLS and SASL EXTERNAL, using a configured client certificate.
 
-Ví dụ dùng SSL socket factory từ Spring Boot SSL bundle:
+Example using an SSL socket factory from a Spring Boot SSL bundle:
 
 ```java
 import org.springframework.boot.ssl.SslBundles;
@@ -805,7 +805,7 @@ class LdapStartTlsConfiguration {
 }
 ```
 
-ContextSource của ứng dụng phải dùng URL `ldap://...` và nhận bean `DirContextAuthenticationStrategy` này. Ví dụ phần URL/Bind config:
+The application's `ContextSource` must use an `ldap://...` URL and receive this `DirContextAuthenticationStrategy` bean. Example URL/Bind config:
 
 ```yaml
 spring:
@@ -816,37 +816,37 @@ spring:
     password: ${LDAP_TEST_BIND_PASSWORD}
 ```
 
-Không gắn SSL bundle bằng `spring.ldap.ssl.bundle` cho StartTLS: thuộc tính đó dành cho LDAPS. Nếu tự định nghĩa ContextSource, phải cấu hình strategy trên ContextSource đó.
+Do not attach an SSL bundle via `spring.ldap.ssl.bundle` for StartTLS: that property is for LDAPS. When defining a custom `ContextSource`, wire the strategy onto that `ContextSource`.
 
-### 8.5. TLS strategy và connection pooling
+### 8.5. TLS Strategy and Connection Pooling
 
-Spring LDAP hỗ trợ `DefaultTlsDirContextAuthenticationStrategy` và `ExternalTlsDirContextAuthenticationStrategy`. `DefaultTls...` dùng SIMPLE authentication trên TLS session; `ExternalTls...` dùng SASL EXTERNAL.
+Spring LDAP supports `DefaultTlsDirContextAuthenticationStrategy` and `ExternalTlsDirContextAuthenticationStrategy`. `DefaultTls...` uses SIMPLE authentication over the TLS session; `ExternalTls...` uses SASL EXTERNAL.
 
-Với TLS strategy:
+With TLS strategies:
 
-- Tắt native Java LDAP pooling; Spring LDAP cảnh báo native pooling không hoạt động đúng với TLS authentication strategies.
-- Nếu cần pooling, dùng `PoolingContextSource` của Spring LDAP.
-- Chỉ bật graceful TLS shutdown khi server cần; hành vi shutdown khác nhau theo implementation.
-- Giữ hostname verification mặc định. Chỉ cấu hình verifier riêng khi có yêu cầu kỹ thuật rõ ràng và vẫn xác minh đúng server identity.
+- Disable native Java LDAP pooling; Spring LDAP warns native pooling does not work properly with TLS authentication strategies.
+- When pooling is needed, use Spring LDAP's `PoolingContextSource`.
+- Enable graceful TLS shutdown only when the server requires it; shutdown behavior varies across implementations.
+- Keep default hostname verification enabled. Only plug in a custom verifier when there is a clear technical requirement, while still verifying true server identity.
 
-## 9. Ma trận kiểm thử TLS
+## 9. TLS Test Matrix
 
-| Kịch bản | Kết quả mong đợi | Lỗi cần phân biệt |
+| Scenario | Expected outcome | Errors to distinguish |
 | --- | --- | --- |
-| Certificate do CA tin cậy ký, SAN đúng hostname | TLS handshake thành công | Không có lỗi trust/hostname. |
-| Certificate do CA không tin cậy ký | Handshake thất bại | PKIX path/trust failure. |
-| Certificate hết hạn | Handshake thất bại | Certificate validity failure. |
-| SAN không khớp hostname | Handshake thất bại | Hostname verification failure. |
-| Certificate thiếu SAN phù hợp | Handshake thất bại theo policy client | Server identity không được xác minh. |
-| TLS protocol/cipher không giao nhau | Handshake thất bại | Protocol/cipher negotiation failure. |
-| StartTLS bị server từ chối | Không thực hiện Bind credential trên kết nối plaintext | StartTLS extended operation failure. |
-| Server yêu cầu client certificate, client không gửi | TLS handshake thất bại hoặc server từ chối theo policy | Client certificate failure. |
-| Client certificate hợp lệ, SASL EXTERNAL được cấu hình | TLS và Bind EXTERNAL thành công | Xác minh certificate mapping/authorization identity. |
-| Certificate đúng nhưng password Bind sai | TLS thành công, Bind thất bại | Authentication failure, không phải TLS failure. |
+| Trusted CA certificate with matching SAN | TLS handshake succeeds | No trust/hostname errors. |
+| Certificate signed by untrusted CA | Handshake fails | PKIX path/trust failure. |
+| Expired certificate | Handshake fails | Certificate validity failure. |
+| SAN does not match hostname | Handshake fails | Hostname verification failure. |
+| Certificate lacks appropriate SAN | Handshake fails per client policy | Server identity unverified. |
+| No overlapping TLS protocol/cipher | Handshake fails | Protocol/cipher negotiation failure. |
+| StartTLS rejected by server | Never sends Bind credentials over plaintext | StartTLS extended operation failure. |
+| Server requires client certificate, client sends none | TLS handshake fails or server rejects per policy | Client certificate failure. |
+| Valid client certificate, SASL EXTERNAL configured | TLS and EXTERNAL Bind succeed | Verify certificate mapping/authorization identity. |
+| Valid certificate yet wrong Bind password | TLS succeeds, Bind fails | Authentication failure, not TLS failure. |
 
-### 9.1. Test trusted certificate
+### 9.1. Testing Trusted Certificates
 
-Với embedded LDAPS hoặc test server có certificate được truststore tin cậy:
+With embedded LDAPS or a test server whose certificate is trusted by the truststore:
 
 ```java
 @Test
@@ -860,11 +860,11 @@ void connectsOverLdapsWithTrustedCertificate() {
 }
 ```
 
-Test này chứng minh client đã kết nối, TLS handshake và LDAP Search thành công. Để chắc chắn test đang đi qua LDAPS, hãy kiểm tra URL/cấu hình test profile và server listener; một search thành công trên `ldap://` không chứng minh TLS.
+This test proves the client connected, completed the TLS handshake, and executed an LDAP Search. To be sure the test used LDAPS, inspect the URL/test profile config and server listener; a successful search over `ldap://` does not prove TLS.
 
-### 9.2. Test untrusted certificate
+### 9.2. Testing Untrusted Certificates
 
-Khởi tạo một ContextSource riêng với truststore không chứa CA test, rồi thực hiện một Search:
+Initialize a separate `ContextSource` with a truststore lacking the test CA, then run a Search:
 
 ```java
 @Test
@@ -883,43 +883,43 @@ void rejectsCertificateFromUntrustedAuthority() {
 }
 ```
 
-`ldapTemplateUsingTrustStore` là helper test dựng `LdapContextSource` với SSL socket factory/truststore riêng. Exception Spring LDAP có thể bọc `SSLHandshakeException`/`CertPathValidatorException`; khi chẩn đoán, kiểm tra cả cause chain thay vì chỉ assert một thông báo chuỗi.
+`ldapTemplateUsingTrustStore` is a test helper building an `LdapContextSource` with a custom SSL socket factory/truststore. Spring LDAP exceptions may wrap `SSLHandshakeException`/`CertPathValidatorException`; when diagnosing, inspect the full cause chain rather than asserting only a string message.
 
-### 9.3. Test hostname mismatch
+### 9.3. Testing Hostname Mismatch
 
-Tạo certificate có SAN `DNS:ldap-test.internal`, sau đó kết nối tới hostname `localhost`. Client phải từ chối certificate dù CA đã được trust. Nếu test chỉ trust certificate mà không kiểm tra hostname, nó chưa kiểm tra server identity đầy đủ.
+Generate a certificate with SAN `DNS:ldap-test.internal`, then connect to hostname `localhost`. The client must reject the certificate even when the CA is trusted. If a test trusts the certificate without verifying the hostname, it has not fully verified server identity.
 
-Không cấu hình `HostnameVerifier` luôn trả `true`, không dùng trust-all `TrustManager` và không tắt hostname verification trong test profile.
+Never configure a `HostnameVerifier` that always returns `true`, never use a trust-all `TrustManager`, and never disable hostname verification in test profiles.
 
-### 9.4. Test StartTLS bắt buộc
+### 9.4. Testing Mandatory StartTLS
 
-Với server test được cấu hình yêu cầu TLS:
+Against a test server configured to require TLS:
 
-1. Kết nối tới `ldap://host:389`.
-2. Thực hiện StartTLS thành công.
-3. Bind bằng credential đúng và kiểm tra Search.
-4. Thử một client không cấu hình StartTLS; server phải từ chối simple Bind/operation nhạy cảm theo policy.
-5. Thử certificate không tin cậy hoặc hostname mismatch; handshake phải thất bại trước Bind.
+1. Connect to `ldap://host:389`.
+2. Execute StartTLS successfully.
+3. Bind with valid credentials and run a Search.
+4. Try a client without StartTLS configured; the server must reject plaintext simple Bind/sensitive operations per policy.
+5. Try an untrusted certificate or hostname mismatch; the handshake must fail before Bind.
 
-Nếu server vẫn cho phép simple Bind plaintext, test có thể phát hiện policy server chưa ép TLS. Không chỉ kiểm tra rằng ứng dụng có bean StartTLS; hãy xác minh request thực sự được nâng cấp trước Bind.
+If the server still permits plaintext simple Bind, the test catches that the server policy does not yet enforce TLS. Do not merely check that the app has a StartTLS bean; confirm requests actually upgrade before binding.
 
-## 10. Kiểm thử mTLS và SASL EXTERNAL
+## 10. Testing mTLS and SASL EXTERNAL
 
-Với mutual TLS, server yêu cầu client certificate trong TLS handshake. Sau handshake, client có thể dùng SASL EXTERNAL để server ánh xạ certificate sang authorization identity.
+With mutual TLS, the server requests a client certificate during the TLS handshake. Afterward, the client can use SASL EXTERNAL so the server maps the certificate to an authorization identity.
 
-Spring LDAP có `ExternalTlsDirContextAuthenticationStrategy`. Kiểm thử cần ít nhất:
+Spring LDAP provides `ExternalTlsDirContextAuthenticationStrategy`. Tests should cover at least:
 
-- Certificate client do CA được server tin cậy ký.
-- Certificate client hết hạn/không được trust.
-- Client không gửi certificate khi server yêu cầu.
-- Certificate hợp lệ nhưng không được phép ánh xạ sang identity mong muốn.
-- SASL EXTERNAL bind thành công và trả về authorization identity đúng.
+- Client certificate signed by a server-trusted CA.
+- Expired or untrusted client certificate.
+- Client omitting a certificate when the server requires one.
+- Valid certificate not permitted to map to the target identity.
+- Successful SASL EXTERNAL bind yielding the expected authorization identity.
 
-Không đồng nhất client certificate hợp lệ với quyền LDAP. Server vẫn cần authorization policy cho identity được ánh xạ từ certificate.
+Never equate a valid client certificate with LDAP permissions. The server still enforces authorization policies on the certificate-mapped identity.
 
-## 11. Kiểm thử quyền nghiệp vụ trong Spring Security
+## 11. Testing Business Permissions in Spring Security
 
-Sau khi LDAP authorities được tải, ứng dụng thường bảo vệ endpoint hoặc method bằng role:
+Once LDAP authorities are loaded, applications often guard endpoints or methods with roles:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -937,19 +937,19 @@ class DirectoryAdminService {
 
     @PreAuthorize("hasRole('DIRECTORY_ADMIN')")
     public void rebuildDirectoryIndex() {
-        // Thao tác quản trị.
+        // Administrative operation.
     }
 }
 ```
 
-Test hai luồng:
+Test two flows:
 
-1. User được LDAP group mapping thành `ROLE_DIRECTORY_ADMIN`, gọi method thành công.
-2. User không thuộc group đó, xác thực LDAP có thể thành công nhưng gọi method bị từ chối.
+1. A user mapped from an LDAP group to `ROLE_DIRECTORY_ADMIN` calls the method successfully.
+2. A user outside that group—even if LDAP authentication succeeds—is denied when calling the method.
 
-Không assert user không thuộc group là “authentication failed”. User có thể đã được xác thực chính xác nhưng không có authority cần thiết.
+Never assert that a user outside the group failed with "authentication failed". The user may have authenticated accurately yet lacked the required authority.
 
-Ví dụ unit/web security test cho policy method:
+Example unit/web security test for method policy:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -983,49 +983,49 @@ class DirectoryAdminServiceSecurityTests {
 }
 ```
 
-Đây là test authorization ở tầng Spring Security; nó cố ý dùng Authentication giả. Giữ integration test LDAP ở mục 6 để kiểm tra Bind và authorities thực tế.
+This tests authorization at the Spring Security layer; it intentionally uses a mock `Authentication`. Keep the LDAP integration tests in Section 6 to verify real Bind and authorities.
 
-## 12. Chẩn đoán lỗi theo lớp
+## 12. Diagnosing Errors by Layer
 
-| Triệu chứng | Lớp có thể lỗi | Kiểm tra |
+| Symptom | Likely failing layer | What to inspect |
 | --- | --- | --- |
-| `SSLHandshakeException` | TLS trust/protocol | CA chain, expiry, SAN, hostname, protocol và cipher. |
-| `CommunicationException` trước Bind | TLS/network | Host/port, certificate, listener, firewall. |
-| `AuthenticationException` hoặc `invalidCredentials` | Bind | Full DN, password, empty password, account state. |
-| Bind thành công nhưng Search bị từ chối | ACL | Quyền `search` trên base và `read` trên entry/attribute. |
-| Search trả entry nhưng thiếu attribute | ACL/projection | Quyền read attribute và returning attributes. |
-| Modify bị `insufficientAccessRights` | ACL | Quyền write trên entry/attribute và parent children. |
-| User login thành công nhưng thiếu role | Group mapping | Group base/filter, attribute `member`/`uniqueMember`, role attribute/prefix. |
-| `ROLE_...` không khớp endpoint | Application authorization | Role prefix, method/HTTP policy, authorities thực tế. |
-| Anonymous request vẫn đọc được dữ liệu | Anonymous ACL | Server default policy, anonymous read và bind identity thực tế. |
-| Test deny luôn pass/fail sai | Test identity | Có đang dùng rootdn/admin bind hoặc ContextSource dùng chung credential không? |
+| `SSLHandshakeException` | TLS trust/protocol | CA chain, expiry, SAN, hostname, protocol, and cipher. |
+| `CommunicationException` before Bind | TLS/network | Host/port, certificate, listener, firewall. |
+| `AuthenticationException` or `invalidCredentials` | Bind | Full DN, password, empty password, account state. |
+| Bind succeeds yet Search is denied | ACL | `search` permission on base and `read` on entries/attributes. |
+| Search returns entry missing an attribute | ACL/projection | Attribute read permissions and returning attributes. |
+| Modify fails with `insufficientAccessRights` | ACL | Write permissions on entry/attribute and parent/children. |
+| User logs in yet lacks role | Group mapping | Group base/filter, `member`/`uniqueMember` attribute, role attribute/prefix. |
+| `ROLE_...` mismatches endpoint | Application authorization | Role prefix, method/HTTP policy, actual granted authorities. |
+| Anonymous request can still read data | Anonymous ACL | Server default policy, anonymous read, and actual bind identity. |
+| Deny tests always pass/fail unexpectedly | Test identity | Is `rootdn`/admin bind in use or is a `ContextSource` sharing credentials? |
 
-Khi test ACL, hãy log danh tính bind đã chuẩn hóa và operation đang thử; không log password, `userPassword`, access token hoặc private key. Nếu cần log LDAP result code, không trả chi tiết nhạy cảm này cho end user.
+When testing ACLs, log the normalized bind identity and attempted operation; never log passwords, `userPassword`, access tokens, or private keys. If logging LDAP result codes, never expose those sensitive details to end users.
 
-## 13. Test trên OpenLDAP container
+## 13. Testing on an OpenLDAP Container
 
-Để kiểm thử ACL và StartTLS gần thực tế, chạy OpenLDAP container với:
+To test near-realistic ACLs and StartTLS, run an OpenLDAP container with:
 
-- Image version cố định.
+- A pinned image version.
 - Suffix `dc=example,dc=org`.
-- LDIF fixture.
-- ACL config riêng cho test.
-- Certificate test có SAN.
-- Health check chờ Bind/Search thành công.
+- LDIF fixtures.
+- Dedicated test ACL config.
+- A test certificate with SAN.
+- A health check waiting for Bind/Search success.
 
-Ví dụ policy ACL OpenLDAP ở mục 7.1 nên được nạp vào đúng test server. Dùng `ldapwhoami`, `ldapsearch`, `ldapmodify` với các bind DN khác nhau để xác minh server trước khi test Spring:
+Load the OpenLDAP ACL policy from Section 7.1 into the test server. Use `ldapwhoami`, `ldapsearch`, and `ldapmodify` with distinct bind DNs to verify the server before testing Spring:
 
 ```bash
-# Xác minh reader bind và identity.
+# Verify reader bind and identity.
 ldapwhoami -x -H "ldaps://localhost:636" \
   -D "cn=svc-reader,ou=service,dc=example,dc=org" -W
 
-# Reader được search people.
+# Reader can search people.
 ldapsearch -LLL -x -H "ldaps://localhost:636" \
   -D "cn=svc-reader,ou=service,dc=example,dc=org" -W \
   -b "ou=people,dc=example,dc=org" "(uid=linh)" uid mail
 
-# Writer không được sửa group nếu ACL không cấp quyền.
+# Writer cannot modify group if ACL does not grant permission.
 ldapmodify -x -H "ldaps://localhost:636" \
   -D "cn=svc-writer,ou=service,dc=example,dc=org" -W <<'LDIF'
 dn: cn=readers,ou=groups,dc=example,dc=org
@@ -1035,117 +1035,117 @@ description: forbidden change
 LDIF
 ```
 
-Lệnh cuối phải thất bại theo policy nếu writer không có quyền sửa group. Trong automation, kiểm tra exit code và result code thay vì chỉ tìm từ “error” trong output.
+The last command must fail per policy when writer lacks group-modify rights. In automation, check exit codes and LDAP result codes rather than just grepping for the word "error".
 
-Không dùng tài khoản `rootdn` trong các lệnh deny. Root DN của OpenLDAP luôn có toàn quyền và bỏ qua ACL.
+Never use `rootdn` in deny commands. OpenLDAP's root DN always has full privileges and bypasses ACLs.
 
-## 14. Ma trận kiểm thử bảo mật
+## 14. Security Test Matrix
 
-| Nhóm | Test case | Assertion |
+| Category | Test case | Assertion |
 | --- | --- | --- |
-| Bind | User/password hợp lệ | Authentication thành công. |
-| Bind | Password sai | Authentication thất bại. |
-| Bind | User không tồn tại | Authentication thất bại, không cấp anonymous session như user đó. |
-| Bind | Password rỗng | Ứng dụng từ chối. |
-| Bind | Search filter không duy nhất | Cấu hình/test phát hiện user lookup ambiguity. |
-| Group mapping | User thuộc readers | Có `ROLE_READERS`. |
-| Group mapping | User không thuộc writers | Không có `ROLE_WRITERS`. |
-| Group mapping | User thuộc nhiều group | Authorities đúng toàn bộ membership. |
-| HTTP/method | User có role phù hợp | Endpoint/method cho phép. |
-| HTTP/method | User thiếu role | Bị từ chối dù Bind thành công. |
-| ACL | Anonymous search | Bị từ chối theo policy. |
-| ACL | Reader search people | Thành công. |
-| ACL | Reader modify people | Bị từ chối. |
-| ACL | Reader đọc userPassword | Không được đọc. |
-| ACL | Writer sửa attribute được cấp | Thành công. |
-| ACL | Writer sửa group không được cấp | Bị từ chối. |
-| LDAPS | Trusted CA + SAN đúng | Handshake thành công. |
-| LDAPS | CA không trust | Handshake thất bại. |
-| LDAPS | Hostname mismatch | Handshake thất bại. |
-| LDAPS | Certificate expired | Handshake thất bại. |
-| StartTLS | StartTLS trước Bind | TLS và Bind thành công. |
-| StartTLS | Bind plaintext khi server yêu cầu TLS | Server từ chối. |
-| mTLS | Client certificate hợp lệ | TLS/mTLS và EXTERNAL theo policy thành công. |
-| mTLS | Certificate thiếu/không hợp lệ | Handshake hoặc EXTERNAL Bind thất bại. |
+| Bind | Valid user/password | Authentication succeeds. |
+| Bind | Wrong password | Authentication fails. |
+| Bind | Non-existent user | Authentication fails; never grants anonymous session as that user. |
+| Bind | Empty password | Rejected by application. |
+| Bind | Non-unique search filter | Config/test detects ambiguous user lookup. |
+| Group mapping | User in `readers` | Has `ROLE_READERS`. |
+| Group mapping | User not in `writers` | Lacks `ROLE_WRITERS`. |
+| Group mapping | User in multiple groups | Authorities reflect all memberships. |
+| HTTP/method | User with matching role | Endpoint/method permitted. |
+| HTTP/method | User lacking role | Denied even though Bind succeeded. |
+| ACL | Anonymous search | Denied per policy. |
+| ACL | Reader searches people | Succeeds. |
+| ACL | Reader modifies people | Denied. |
+| ACL | Reader reads `userPassword` | Not readable. |
+| ACL | Writer modifies granted attribute | Succeeds. |
+| ACL | Writer modifies ungranted group | Denied. |
+| LDAPS | Trusted CA + matching SAN | Handshake succeeds. |
+| LDAPS | Untrusted CA | Handshake fails. |
+| LDAPS | Hostname mismatch | Handshake fails. |
+| LDAPS | Expired certificate | Handshake fails. |
+| StartTLS | StartTLS before Bind | TLS and Bind succeed. |
+| StartTLS | Plaintext Bind when server requires TLS | Server rejects. |
+| mTLS | Valid client certificate | TLS/mTLS and EXTERNAL succeed per policy. |
+| mTLS | Missing/invalid certificate | Handshake or EXTERNAL Bind fails. |
 
-## 15. Chạy test trong CI an toàn và ổn định
+## 15. Running Tests Safely and Reliably in CI
 
-- Dùng LDAP server/container cô lập cho mỗi test job.
-- Pin image version và fixture LDIF; không phụ thuộc directory dùng chung.
-- Dùng user, group và service account riêng cho test.
-- Không dùng `rootdn` cho test quyền bị từ chối.
-- Dùng certificate test có SAN; tạo truststore riêng cho test.
-- Đưa password/keystore password qua CI secret hoặc environment variable.
-- Không commit private key production hoặc credential thật.
-- Tách embedded test nhanh khỏi OpenLDAP/AD contract test.
-- Chạy test ACL trên đúng vendor/version có policy triển khai.
-- Đảm bảo test dọn container/context và không để bind session hoặc connection pool rò rỉ.
-- Không retry vô hạn khi TLS/Bind/ACL fail; fail sớm để giữ nguyên bằng chứng.
-- Không tắt hostname verification hoặc trust validation để làm pipeline xanh.
+- Use an isolated LDAP server/container per test job.
+- Pin image versions and LDIF fixtures; never rely on shared directories.
+- Use dedicated test users, groups, and service accounts.
+- Never use `rootdn` for denial tests.
+- Use test certificates with SANs; build a dedicated test truststore.
+- Pass passwords and keystore passwords through CI secrets or environment variables.
+- Never commit production private keys or real credentials.
+- Separate fast embedded tests from OpenLDAP/AD contract tests.
+- Run ACL tests against the exact server vendor/version carrying the deployment policy.
+- Ensure tests clean up contexts and containers without leaking bind sessions or connection pools.
+- Never retry infinitely when TLS/Bind/ACL fail; fail fast to preserve evidence.
+- Never disable hostname verification or trust validation to turn a pipeline green.
 
-### 15.1. Test âm cần được xác nhận đúng lớp
+### 15.1. Negative Tests Must Be Confirmed at the Right Layer
 
-Một test “request thất bại” chưa đủ. Ví dụ certificate không tin cậy phải thất bại ở TLS handshake, chứ không phải kết nối được rồi Bind sai. Tương tự, reader sửa entry phải thất bại ở ACL, không phải do password reader sai.
+Asserting "the request failed" is not enough. For example, an untrusted certificate must fail at the TLS handshake, not connect and fail at Bind. Likewise, a reader modifying an entry must fail at ACL enforcement, not because the reader's password was wrong.
 
-Với test âm, xác minh:
+For negative tests, verify:
 
-1. Kết nối tới đúng host/port.
-2. Bind identity đúng.
-3. Operation đã tới đúng tầng cần kiểm tra.
-4. Kết quả thất bại là do policy mong muốn.
-5. Không có fallback vô tình sang anonymous/admin connection.
+1. Connected to the right host/port.
+2. Correct Bind identity used.
+3. The operation reached the intended layer under test.
+4. Failure occurred due to the expected policy.
+5. No accidental fallback to an anonymous or admin connection occurred.
 
-## 16. Checklist trước khi merge
+## 16. Pre-Merge Checklist
 
-- [ ] Test phân biệt authentication, authorization và transport security.
-- [ ] Fixture có user, group và service identity riêng.
-- [ ] Có test credential đúng, sai, user lạ và password rỗng.
-- [ ] Không dùng empty password để chứng minh Bind thành công.
-- [ ] Có test Spring Security `AuthenticationManager` thật.
-- [ ] Có test group-to-authority mapping.
-- [ ] Web/method authorization test được tách khỏi LDAP Bind test.
-- [ ] ACL test dùng nhiều ContextSource/bind DN khác nhau.
-- [ ] Không dùng rootdn/administrator trong test deny.
-- [ ] Có test quyền entry và quyền attribute.
-- [ ] Có test reader/writer và password attribute.
-- [ ] LDAPS test xác minh CA trust và hostname SAN.
-- [ ] Có test untrusted/expired/mismatched certificate.
-- [ ] StartTLS được thực hiện trước Bind và server từ chối plaintext theo policy.
-- [ ] mTLS/SASL EXTERNAL được kiểm thử nếu triển khai.
-- [ ] Không tắt hostname verification hoặc dùng trust-all manager.
-- [ ] TLS strategy không dùng native LDAP pooling.
-- [ ] Vendor-specific ACL test chạy trên đúng LDAP server.
-- [ ] Password, private key và cookie/credential không xuất hiện trong log.
-- [ ] Test cleanup context, connection và container.
+- [ ] Tests distinguish authentication, authorization, and transport security.
+- [ ] Fixtures include dedicated users, groups, and service identities.
+- [ ] Tests cover valid credentials, wrong credentials, unknown users, and empty passwords.
+- [ ] Empty passwords are never used as proof of successful Bind.
+- [ ] Tests exercise a real Spring Security `AuthenticationManager`.
+- [ ] Tests cover group-to-authority mapping.
+- [ ] Web/method authorization tests are separated from LDAP Bind tests.
+- [ ] ACL tests use distinct `ContextSource`/bind DNs.
+- [ ] `rootdn`/administrator is never used in denial tests.
+- [ ] Both entry permissions and attribute permissions are tested.
+- [ ] Reader/writer permissions and password attributes are tested.
+- [ ] LDAPS tests verify CA trust and hostname SANs.
+- [ ] Untrusted/expired/mismatched certificates are tested.
+- [ ] StartTLS runs before Bind and plaintext is rejected per server policy.
+- [ ] mTLS/SASL EXTERNAL is tested if deployed.
+- [ ] Hostname verification is never disabled and trust-all managers are never used.
+- [ ] TLS strategies do not use native LDAP pooling.
+- [ ] Vendor-specific ACL tests run against the matching LDAP server.
+- [ ] Passwords, private keys, and cookies/credentials never appear in logs.
+- [ ] Tests clean up contexts, connections, and containers.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-1. Tạo LDIF có `linh`, `an`, group `readers`, group `writers` và hai service account.
-2. Viết test `LdapTemplate.authenticate` cho password đúng/sai và user không tồn tại.
-3. Viết test chứng minh password rỗng bị từ chối.
-4. Cấu hình `LdapBindAuthenticationManagerFactory` và xác minh authorities của `linh`.
-5. Tạo endpoint yêu cầu `ROLE_READERS`; test user readers được phép và user writers bị từ chối.
-6. Cấu hình OpenLDAP ACL để reader chỉ đọc people, writer sửa một số attribute nhưng không sửa group.
-7. Dùng hai ContextSource với bind DN riêng và kiểm thử quyền.
-8. Thử đọc `userPassword` bằng reader; xác minh attribute không lộ ra.
-9. Tạo certificate test SAN `localhost`, bật LDAPS và xác minh handshake.
-10. Thay truststore bằng truststore không chứa CA; xác minh lỗi TLS.
-11. Kết nối bằng hostname không khớp SAN; xác minh client từ chối.
-12. Bật StartTLS và xác minh Bind chỉ diễn ra sau TLS negotiation.
-13. Nếu hệ thống dùng mTLS, kiểm tra client certificate và SASL EXTERNAL.
-14. Ghi lại một lỗi mỗi lớp: TLS, Bind, ACL và Spring Security authority; phân loại chính xác từng lỗi.
+1. Create an LDIF containing `linh`, `an`, group `readers`, group `writers`, and two service accounts.
+2. Write `LdapTemplate.authenticate` tests for right/wrong passwords and unknown users.
+3. Write a test proving empty passwords are rejected.
+4. Configure `LdapBindAuthenticationManagerFactory` and verify `linh`'s authorities.
+5. Create an endpoint requiring `ROLE_READERS`; test that `readers` users are allowed and `writers` users are denied.
+6. Configure OpenLDAP ACLs so reader only reads `people`, while writer edits select attributes but cannot edit groups.
+7. Use two `ContextSource` instances with separate bind DNs and test permissions.
+8. Attempt to read `userPassword` as reader; verify the attribute is not exposed.
+9. Create a test certificate with SAN `localhost`, enable LDAPS, and verify the handshake.
+10. Swap in a truststore lacking the CA; verify the TLS error.
+11. Connect with a hostname mismatching the SAN; verify the client rejects it.
+12. Enable StartTLS and verify Bind occurs only after TLS negotiation.
+13. If using mTLS, test client certificates and SASL EXTERNAL.
+14. Reproduce one error per layer—TLS, Bind, ACL, and Spring Security authority—and classify each accurately.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): Simple Bind, unauthenticated Bind, StartTLS, server identity check và SASL EXTERNAL.
-- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): embedded LDAP server, UnboundID, ApacheDS và LDIF fixture.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): ContextSource, authentication strategy, StartTLS, LDAPS và pooling.
-- [Spring LDAP — User Authentication](https://docs.spring.io/spring-ldap/reference/user-authentication.html): `LdapClient` authenticate, authenticated context mapper và các API cũ đã deprecated.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `authenticate` bằng Bind.
-- [Spring LDAP API — LdapClient](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapClient.html): fluent authentication và search API.
-- [Spring LDAP API — DefaultTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/DefaultTlsDirContextAuthenticationStrategy.html): StartTLS và SIMPLE Bind.
-- [Spring LDAP API — AbstractTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractTlsDirContextAuthenticationStrategy.html): hostname verifier, SSL socket factory, shutdown và pooling.
-- [Spring Boot — Working with LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): `spring.ldap.ssl.bundle`, embedded LDAPS và SSL bundle.
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/7.0/servlet/authentication/passwords/ldap.html): Bind authentication, AuthenticationManager và authorities populator.
-- [OpenLDAP 2.6 Administrator's Guide — Access Control](https://www.openldap.org/doc/admin26/access-control.html): ACL selectors, access levels, ordering và rootdn behavior.
-- [Oracle Java SE — SSL/TLS](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html): JSSE trust/key material và TLS.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): Simple Bind, unauthenticated Bind, StartTLS, server identity check, and SASL EXTERNAL.
+- [Spring LDAP — Testing](https://docs.spring.io/spring-ldap/reference/testing.html): embedded LDAP servers, UnboundID, ApacheDS, and LDIF fixtures.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): `ContextSource`, authentication strategies, StartTLS, LDAPS, and pooling.
+- [Spring LDAP — User Authentication](https://docs.spring.io/spring-ldap/reference/user-authentication.html): `LdapClient` authenticate, authenticated context mappers, and deprecated legacy APIs.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `authenticate` via Bind.
+- [Spring LDAP API — LdapClient](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapClient.html): fluent authentication and search API.
+- [Spring LDAP API — DefaultTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/DefaultTlsDirContextAuthenticationStrategy.html): StartTLS and SIMPLE Bind.
+- [Spring LDAP API — AbstractTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractTlsDirContextAuthenticationStrategy.html): hostname verifier, SSL socket factory, shutdown, and pooling.
+- [Spring Boot — Working with LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html): `spring.ldap.ssl.bundle`, embedded LDAPS, and SSL bundles.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/7.0/servlet/authentication/passwords/ldap.html): Bind authentication, `AuthenticationManager`, and authorities populator.
+- [OpenLDAP 2.6 Administrator's Guide — Access Control](https://www.openldap.org/doc/admin26/access-control.html): ACL selectors, access levels, ordering, and `rootdn` behavior.
+- [Oracle Java SE — SSL/TLS](https://docs.oracle.com/en/java/javase/17/security/java-secure-socket-extension-jsse-reference-guide.html): JSSE trust/key material and TLS.

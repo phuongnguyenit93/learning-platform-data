@@ -1,72 +1,72 @@
-# Luồng chạy callback và cô lập công việc chặn hoặc tốn CPU
+# Callback Execution Threads and Isolating Blocking or CPU-Intensive Work
 
-Khi truy cập **Apache Cassandra bằng Spring Data Cassandra** hoặc **Java Driver 4**, ứng dụng có thể sử dụng API bất đồng bộ để gửi câu lệnh CQL mà **không phải chờ đồng bộ** tại luồng đang gọi. Nhưng *gửi request bất đồng bộ* không đồng nghĩa mọi đoạn code xử lý kết quả đều chạy trên một worker thread an toàn để chờ lâu.
+When accessing **Apache Cassandra with Spring Data Cassandra** or **Java Driver 4**, an application can use asynchronous APIs to send CQL statements without **waiting synchronously** on the calling thread. Yet *sending an async request* does not mean every piece of code processing the result runs on a worker thread where long waits are safe.
 
-Trong Java Driver, callback gắn với `CompletionStage<AsyncResultSet>` thường được kích hoạt trên **luồng I/O nội bộ** của driver khi response hoàn tất. Nếu callback thực hiện truy vấn đồng bộ, gọi HTTP blocking, `Thread.sleep`, `join()` hoặc tính toán CPU kéo dài, nó có thể chiếm I/O thread đang phục vụ **nhiều request Cassandra khác**. Hậu quả không chỉ là request hiện tại chậm: độ trễ của các truy vấn không liên quan cũng tăng, throughput giảm và thậm chí xuất hiện lỗi do driver phát hiện lệnh đồng bộ từ callback.
+In the Java Driver, callbacks attached to `CompletionStage<AsyncResultSet>` are often triggered on the driver's **internal I/O thread** when a response completes. If a callback performs a synchronous query, a blocking HTTP call, `Thread.sleep`, `join()`, or long CPU computation, it can tie up an I/O thread serving **many other Cassandra requests**. The fallout goes beyond slowing down the current request: latency rises for unrelated queries, throughput drops, and errors even appear as the driver detects synchronous calls from callbacks.
 
-Bài học thuộc chương **Truy cập bất đồng bộ** của module **SPRING_DATA_CASSANDRA**. Trọng tâm là **luồng chạy callback và cách cô lập công việc chặn hoặc tốn CPU**. Ta sẽ dùng CQL, `CqlSession.executeAsync`, `CompletionStage`, `Executor`, `AsyncCassandraOperations`, `CassandraTemplate`, repository, paging, consistency và các biện pháp vận hành phù hợp với mô hình dữ liệu phân tán.
+This lesson belongs to the **Asynchronous Access** chapter of the **SPRING_DATA_CASSANDRA** module. The focus is **callback execution threads and isolating blocking or CPU-intensive work**. We will use CQL, `CqlSession.executeAsync`, `CompletionStage`, `Executor`, `AsyncCassandraOperations`, `CassandraTemplate`, repositories, paging, consistency, and operational practices suited to a distributed data model.
 
-> **Nguyên tắc:** callback I/O nên làm rất ít việc. Nếu cần CPU lớn hoặc gọi thư viện blocking, chuyển phần đó sang **executor chuyên dụng, có giới hạn**. Nếu cần truy vấn Cassandra tiếp, dùng **API async và `thenCompose`**, không chờ kết quả bằng `get()/join()` trong callback.
+> **Principle:** I/O callbacks should do very little work. If heavy CPU or blocking library calls are required, offload that part to a **dedicated, bounded executor**. If another Cassandra query is required, use **async APIs and `thenCompose`**, never waiting via `get()/join()` inside callbacks.
 
-## 1. Kết quả mong đợi
+## 1. Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả đường đi của request từ luồng ứng dụng tới I/O thread của Java Driver và executor nghiệp vụ.
-2. Phân biệt `thenApply`, `thenCompose`, `thenApplyAsync`, `whenComplete`, `handle`, `exceptionally` theo cả **ngữ nghĩa** lẫn **luồng thực thi**.
-3. Nhận diện vì sao `session.execute(...)`, `CompletableFuture.join()` hay xử lý CPU lâu **không được đặt trong callback I/O**.
-4. Thiết lập hai pool có giới hạn riêng cho **CPU-bound** và **blocking I/O**; giải thích queue, rejection và backpressure.
-5. Dùng `AsyncCassandraOperations` trong Spring Data Cassandra mà không nhầm với `@Async` trên repository hoặc reactive API.
-6. Phân trang bất đồng bộ bằng `AsyncResultSet.currentPage()` và `fetchNextPage()`, đồng thời kiểm soát lượng công việc đang chờ.
-7. Kiểm thử thread boundary, lỗi callback, timeout, cancellation và độ trễ p95/p99.
+1. Describe a request's path from application threads to Java Driver I/O threads and business executors.
+2. Distinguish `thenApply`, `thenCompose`, `thenApplyAsync`, `whenComplete`, `handle`, and `exceptionally` by both **semantics** and **execution thread**.
+3. Identify why `session.execute(...)`, `CompletableFuture.join()`, or long CPU processing **must not reside in I/O callbacks**.
+4. Configure two separate bounded pools for **CPU-bound** and **blocking I/O** work; explain queues, rejections, and backpressure.
+5. Use `AsyncCassandraOperations` in Spring Data Cassandra without confusing it with `@Async` on repositories or reactive APIs.
+6. Perform asynchronous paging with `AsyncResultSet.currentPage()` and `fetchNextPage()` while controlling pending work.
+7. Test thread boundaries, callback failures, timeouts, cancellation, and p95/p99 latency.
 
-## 2. Ba loại luồng có vai trò khác nhau
+## 2. Three Thread Groups with Distinct Roles
 
-Một service truy cập Cassandra bất đồng bộ thường liên quan ít nhất ba nhóm:
+An asynchronous Cassandra access service typically involves at least three groups:
 
-| Luồng/Executor | Vai trò | Những việc không nên thực hiện |
+| Thread / Executor | Role | What Must Not Be Done Here |
 |---|---|---|
-| Luồng gọi từ HTTP/job | Tạo request, xác thực input, trả `CompletionStage` | `join()` để giả lập sync nếu muốn giữ request non-blocking |
-| **Driver I/O event loop** | Gửi/nhận response, decode mạng, hoàn tất async stage | Blocking HTTP/JDBC, `Thread.sleep`, CPU nặng, truy vấn Cassandra sync |
-| **Executor nghiệp vụ** | Xử lý CPU hoặc thư viện blocking sau khi đã offload | Queue không giới hạn, không có deadline, chia sẻ vô tình với driver I/O |
+| Calling thread from HTTP/job | Create request, validate input, return `CompletionStage` | `join()` to simulate sync if preserving non-blocking requests |
+| **Driver I/O event loop** | Send/receive responses, decode network frames, complete async stages | Blocking HTTP/JDBC, `Thread.sleep`, heavy CPU, sync Cassandra queries |
+| **Business executor** | Run CPU work or blocking libraries after offloading | Unbounded queues, missing deadlines, accidental sharing with driver I/O |
 
-Java Driver còn có nhóm **admin event loop** cho tác vụ metadata, topology, schema và lifecycle. Callback hoàn tất việc tạo session hoặc tác vụ quản trị có thể chạy trên luồng admin; không được mặc định *mọi* callback đều chạy cùng một nhóm I/O.
+The Java Driver also maintains an **admin event loop** group for metadata, topology, schema, and lifecycle tasks. Callbacks completing session creation or admin tasks may run on admin threads; never assume *every* callback runs on the same I/O pool.
 
 ~~~mermaid
 flowchart LR
     A[HTTP request / service] --> B[CqlSession.executeAsync]
     B --> C[Driver Netty I/O]
-    C --> D[CompletionStage complete]
-    D --> E{Callback làm gì?}
-    E -->|Mapping rất nhẹ| F[thenApply / thenCompose]
-    E -->|CPU nặng| G[thenApplyAsync CPU executor]
-    E -->|I/O blocking| H[thenApplyAsync blocking executor]
-    F --> I[Trả kết quả / async query tiếp]
+    C --> D[CompletionStage completes]
+    D --> E{What does the callback do?}
+    E -->|Very light mapping| F[thenApply / thenCompose]
+    E -->|Heavy CPU| G[thenApplyAsync CPU executor]
+    E -->|Blocking I/O| H[thenApplyAsync blocking executor]
+    F --> I[Return result / next async query]
     G --> I
     H --> I
 ~~~
 
-**Điều kiện quan trọng:** các stage *không có hậu tố* `Async` (`thenApply`, `thenCompose`, `whenComplete`) **không bảo đảm chạy trong một executor riêng**. Chúng thường chạy trên luồng hoàn tất stage; với response Cassandra đó có thể là driver I/O thread. Nếu stage đã hoàn tất trước khi callback được đăng ký, callback cũng có thể chạy ngay trên **luồng đang đăng ký**. Vì vậy không dựa vào tên thread cụ thể để quyết định code có an toàn hay không.
+**Important condition:** stages *without* the `Async` suffix (`thenApply`, `thenCompose`, `whenComplete`) **do not guarantee running on a separate executor**. They typically run on the thread completing the stage; for Cassandra responses, that may be a driver I/O thread. If the stage already completed before the callback was registered, the callback can even run inline on the **registering thread**. Therefore, never rely on specific thread names to decide whether code is safe.
 
-Các hàm `thenApplyAsync`/**`thenComposeAsync` với `Executor` chỉ định** cho phép xác lập ranh giới rõ ràng. Không truyền executor vào overload `*Async` thường sẽ dùng executor mặc định của `CompletableFuture`, thường là `ForkJoinPool.commonPool()`; đó chưa chắc là nơi phù hợp cho blocking I/O hay tải CPU được phân lập.
+Overloads like `thenApplyAsync`/**`thenComposeAsync` with an explicit `Executor`** establish clean boundaries. Omitting an executor on `*Async` overloads usually defaults to `CompletableFuture`'s default executor—typically `ForkJoinPool.commonPool()`—which is rarely appropriate for blocking I/O or isolated CPU workloads.
 
-## 3. Thiết kế bảng theo truy vấn trước khi tối ưu callback
+## 3. Query-Driven Table Design Before Optimizing Callbacks
 
-Giả sử một API hiển thị sự kiện thiết bị trong một ngày và chạy phép phân tích rủi ro trên payload:
+Suppose an API displays device events for a day and runs risk scoring on payloads:
 
 ~~~text
 GET /tenants/{tenantId}/devices/{deviceId}/events
     ?day=2026-11-25&pageSize=20
 
-Yêu cầu:
-- Chỉ đọc tenant và thiết bị có quyền;
-- Mới nhất trước;
-- Có thể tải trang tiếp;
-- Tính điểm rủi ro trên mỗi sự kiện (CPU);
-- Tùy chọn gọi dịch vụ enrich cũ (HTTP blocking).
+Requirements:
+- Read only authorized tenant and device;
+- Newest first;
+- Support loading subsequent pages;
+- Compute risk score per event (CPU);
+- Optionally call a legacy enrichment service (blocking HTTP).
 ~~~
 
-Bảng truy cập theo partition:
+Partition-keyed table:
 
 ~~~sql
 CREATE TABLE device_events_by_day (
@@ -84,17 +84,17 @@ CREATE TABLE device_events_by_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-| Cột | Vai trò | Tác động tới truy cập |
+| Column | Role | Impact on Access |
 |---|---|---|
-| `tenant_id` | Partition key 1 | Cô lập tenant |
-| `device_id` | Partition key 2 | Đường đọc theo thiết bị |
-| `event_day` | Partition key 3 | Bucket theo ngày, giới hạn partition |
-| `occurred_at` | Clustering DESC | Sự kiện mới trước |
-| `event_id` | Clustering ASC | Phá hòa timestamp |
-| `event_type` | Cột thường | Thông tin nghiệp vụ |
-| `payload` | Cột thường | Có thể lớn, nên hạn chế khi không cần |
+| `tenant_id` | Partition key 1 | Tenant isolation |
+| `device_id` | Partition key 2 | Device access path |
+| `event_day` | Partition key 3 | Daily bucket, bounds partition size |
+| `occurred_at` | Clustering DESC | Recent events first |
+| `event_id` | Clustering ASC | Timestamp tie-breaker |
+| `event_type` | Regular column | Business metadata |
+| `payload` | Regular column | Potentially large; omit when unneeded |
 
-CQL hợp lệ:
+Valid CQL:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type, payload
@@ -104,11 +104,11 @@ WHERE tenant_id = ?
   AND event_day = ?;
 ~~~
 
-**Truy cập bất đồng bộ không sửa sai mô hình khóa**. Một query thiếu `tenant_id` hoặc muốn `ORDER BY payload` vẫn có thể bị Cassandra từ chối/đọc kém hiệu quả. Chạy query trên executor khác **không** làm partition key biến mất hoặc giảm chi phí quét trên cluster.
+**Async access does not fix a broken key model.** A query omitting `tenant_id` or attempting `ORDER BY payload` can still be rejected or execute poorly in Cassandra. Running a query on a different executor **does not** eliminate partition key requirements or reduce cluster scan costs.
 
-## 4. Java Driver 4: executeAsync trả về CompletionStage
+## 4. Java Driver 4: executeAsync Returns CompletionStage
 
-API chuẩn:
+Standard API:
 
 ~~~java
 import java.time.LocalDate;
@@ -134,11 +134,11 @@ public CompletionStage<AsyncResultSet> fetchFirstPage(
 }
 ~~~
 
-`executeAsync` trả `CompletionStage<AsyncResultSet>`. Nó cho phép **nối tiếp xử lý** mà không gọi `get()` trên thread hiện tại. `setPageSize(20)` là **kích thước fetch theo trang**, không phải `LIMIT 20` cố định cho toàn bộ kết quả.
+`executeAsync` returns `CompletionStage<AsyncResultSet>`. It lets you **chain downstream work** without calling `get()` on the current thread. `setPageSize(20)` is the **per-page fetch size**, not a fixed `LIMIT 20` on total results.
 
-`CqlSession` thường là singleton do Spring quản lý; **không khởi tạo và đóng session mỗi request**. Khi sử dụng Java Driver 4.18+ nên đối chiếu các trang tài liệu Apache Java Driver hiện hành thay vì dựa vào snippet Driver 3 (`ListenableFuture<ResultSet>`) đã có mô hình phân trang khác.
+`CqlSession` is normally a Spring-managed singleton; **never initialize and close a session per request**. When using Java Driver 4.18+, consult current Apache Java Driver documentation rather than Driver 3 snippets (`ListenableFuture<ResultSet>`), which used a different paging model.
 
-### 4.1. Callback ngắn có thể dùng thenApply
+### 4.1. Short Callbacks Can Use thenApply
 
 ~~~java
 CompletionStage<Integer> countOnFirstPage =
@@ -152,45 +152,45 @@ CompletionStage<Integer> countOnFirstPage =
                 });
 ~~~
 
-Đây là phép đếm nhẹ trên **trang hiện tại**. Trường hợp page size nhỏ, không có CPU nặng hoặc I/O chặn, `thenApply` có thể hợp lý. Tuy nhiên vẫn phải đo: parse một payload JSON lớn, giải nén hàng chục MB hoặc xử lý hàng nghìn dữ liệu trong callback là câu chuyện khác.
+This performs a lightweight count on the **current page**. When page size is small with no heavy CPU or blocking I/O, `thenApply` can be reasonable. Still measure carefully: parsing huge JSON payloads, decompressing tens of megabytes, or iterating thousands of items inside a callback is another story.
 
-**Không suy** callback luôn chạy trên một thread tên `s0-io-1`: tên pool tùy session/driver, và callback đăng ký sau khi stage hoàn tất có thể chạy trên thread gọi.
+**Never assume** callbacks always run on a thread named `s0-io-1`: pool names depend on session/driver config, and callbacks registered after stage completion may run on the calling thread.
 
-## 5. Chống mẫu: đồng bộ hóa trong callback của Driver
+## 5. Anti-Pattern: Synchronous Calls Inside Driver Callbacks
 
-Một ví dụ sai:
+A broken example:
 
 ~~~java
-// CHỐNG MẪU — không dùng trong production.
+// ANTI-PATTERN — do not use in production.
 CompletionStage<String> bad =
         session.executeAsync(statement)
                 .thenApply(rs -> {
-                    // Nếu callback chạy trên I/O thread, đây là lời gọi
-                    // synchronous driver API, nguy cơ deadlock.
+                    // If callback runs on an I/O thread, this invokes a
+                    // synchronous driver API, risking deadlock.
                     var another = session.execute(
                             "SELECT release_version FROM system.local");
 
-                    // Còn tệ hơn nếu gọi sleep, JDBC, HTTP sync, ...
+                    // Even worse if calling sleep, JDBC, sync HTTP, etc.
                     return another.one().getString("release_version");
                 });
 ~~~
 
-Java Driver 4 có khả năng **phát hiện lời gọi API đồng bộ từ driver thread** và fail-fast bằng lỗi runtime vì nguy cơ deadlock. Không nên “sửa lỗi” bằng cách bắt exception rồi retry cùng đoạn sync code trên I/O thread.
+Java Driver 4 can **detect synchronous API calls from driver threads** and fail fast with a runtime exception due to deadlock risk. Never “fix” this by catching the exception and retrying the same sync code on the I/O thread.
 
-Chống mẫu khác:
+Another anti-pattern:
 
 ~~~java
-// CHỐNG MẪU — async request nhưng chặn khi chờ:
+// ANTI-PATTERN — async request followed by blocking wait:
 session.executeAsync(statement)
        .toCompletableFuture()
        .join();
 ~~~
 
-Gọi `join()` hoặc `get()` ngay trong callback (hay trên Netty event loop của WebFlux) có thể **chặn luồng quan trọng**. Gọi `join()` trên một thread của test hoặc một boundary **chủ đích đồng bộ** không nhất thiết sai, nhưng lúc đó đó là **lựa chọn blocking rõ ràng** và cần được kiểm soát. Không gọi nó để “làm đơn giản” chuỗi async trong code production.
+Calling `join()` or `get()` inside a callback (or on WebFlux's Netty event loop) can **block critical threads**. Calling `join()` on a test thread or an **intentionally synchronous** boundary is not necessarily wrong, but it is an **explicit blocking choice** that must stay controlled. Never call it just to “simplify” an async chain in production code.
 
-### 5.1. Cách đúng: thenCompose cho query tiếp theo
+### 5.1. The Right Way: thenCompose for Follow-Up Queries
 
-Nếu cần một query Cassandra sau khi nhận ID từ query đầu, **nối stage**:
+If you need another Cassandra query after receiving an ID from the first query, **chain stages**:
 
 ~~~java
 CompletionStage<AsyncResultSet> chain =
@@ -212,29 +212,29 @@ CompletionStage<AsyncResultSet> chain =
                 });
 ~~~
 
-Ở đây `firstStatement`, `objects_by_id` và cột `referenced_id` là **một ví dụ khác cần schema đã được provision**, nhằm minh họa toán tử, không phải phần của bảng `device_events_by_day` phía trên.
+Here `firstStatement`, `objects_by_id`, and `referenced_id` represent **another example requiring a provisioned schema** to illustrate the operator, not part of `device_events_by_day` above.
 
-`thenCompose` **làm phẳng** `CompletionStage<CompletionStage<T>>` thành `CompletionStage<T>`. Lệnh `session.executeAsync` là non-blocking nên có thể gọi trong callback ngắn. Không thay bằng `session.execute`, `toCompletableFuture().get()` hoặc `join()`.
+`thenCompose` **flattens** `CompletionStage<CompletionStage<T>>` into `CompletionStage<T>`. `session.executeAsync` is non-blocking, so calling it inside a brief callback is safe. Never substitute `session.execute`, `toCompletableFuture().get()`, or `join()`.
 
-## 6. Các toán tử CompletionStage và vị trí chạy callback
+## 6. CompletionStage Operators and Where Callbacks Execute
 
-| Toán tử | Đầu vào → kết quả | Về thread |
+| Operator | Input → Output | Threading Behavior |
 |---|---|---|
-| `thenApply(fn)` | `T → U`, ánh xạ đồng bộ | Chạy inline trên thread hoàn tất/đăng ký nếu stage đã xong |
-| `thenCompose(fn)` | `T → CompletionStage<U>` | Callback inline; dùng để nối thêm async I/O |
-| `thenAccept(fn)` | Tiêu thụ kết quả, trả `Void` | Inline, không phù hợp side effect blocking |
-| `whenComplete(fn)` | Quan sát cả thành công và lỗi | Inline; stage mới vẫn mang lỗi nếu callback không chữa lỗi |
-| `handle(fn)` | Biến đổi cả thành công/lỗi | Inline; có thể recover nếu trả giá trị |
-| `exceptionally(fn)` | Fallback khi có lỗi | Inline; dễ che lỗi nếu fallback không phù hợp |
-| `thenApplyAsync(fn, executor)` | `T → U` | Chủ động đưa công việc vào `executor` |
-| `thenComposeAsync(fn, executor)` | `T → CompletionStage<U>` | Đưa phần callback tạo stage tiếp vào executor |
-| `whenCompleteAsync(fn, executor)` | Quan sát completion | Thực thi callback trên executor đã chọn |
+| `thenApply(fn)` | `T → U`, synchronous mapping | Runs inline on completing thread (or registering thread if already done) |
+| `thenCompose(fn)` | `T → CompletionStage<U>` | Inline callback; used to chain further async I/O |
+| `thenAccept(fn)` | Consumes result, returns `Void` | Inline; unsuitable for blocking side effects |
+| `whenComplete(fn)` | Observes both success and failure | Inline; resulting stage preserves error unless callback throws |
+| `handle(fn)` | Transforms both success/failure | Inline; can recover if returning a value |
+| `exceptionally(fn)` | Fallback on failure | Inline; easily masks errors if fallback is inappropriate |
+| `thenApplyAsync(fn, executor)` | `T → U` | Explicitly dispatches work onto `executor` |
+| `thenComposeAsync(fn, executor)` | `T → CompletionStage<U>` | Dispatches the stage-creating callback onto `executor` |
+| `whenCompleteAsync(fn, executor)` | Observes completion | Runs callback on the chosen `executor` |
 
-**Lưu ý ngữ nghĩa:** hậu tố `Async` không làm hàm `fn` bên trong tự trở thành non-blocking; nó chỉ **đổi nơi chạy**. Ví dụ `thenApplyAsync(x -> jdbcTemplate.queryForObject(...), blockingExecutor)` vẫn là thao tác blocking, nhưng không còn chặn driver I/O thread. Đó là lý do cần pool đúng loại.
+**Semantic note:** the `Async` suffix does not make `fn` itself non-blocking; it only **changes where it runs**. For example, `thenApplyAsync(x -> jdbcTemplate.queryForObject(...), blockingExecutor)` remains a blocking operation, yet it no longer blocks a driver I/O thread. That is why properly typed pools are needed.
 
-### 6.1. Khi nào thenApply vs thenApplyAsync?
+### 6.1. When to Use thenApply vs. thenApplyAsync?
 
-Giả sử cần `Row` → DTO chỉ gồm vài field: mapping nhẹ có thể thực hiện trong `thenApply`.
+Suppose you map `Row` → DTO with just a few fields: lightweight mapping can run in `thenApply`.
 
 ~~~java
 import java.time.Instant;
@@ -255,7 +255,7 @@ public record EventInput(
 }
 ~~~
 
-Nhưng nếu cần chạy một thuật toán CPU nặng cho `EventInput`, không đặt nó trong `thenApply`. Chuyển sang executor riêng:
+However, if a CPU-intensive algorithm must run on `EventInput`, do not place it in `thenApply`. Offload to a dedicated executor:
 
 ~~~java
 import java.util.concurrent.CompletionStage;
@@ -278,17 +278,17 @@ public CompletionStage<Integer> loadAndScore(
 }
 ~~~
 
-`EventInput.from(row)` chỉ đọc một số field, cần nhanh và không thực hiện I/O. `scorer.applyAsInt(event)` có thể nặng, nên chạy trên **CPU executor**, không chiếm driver I/O thread. Nếu không có dữ liệu, ví dụ trả score 0 cho đơn giản; API thật nên chọn `Optional`, `404` hoặc result type rõ ràng thay vì lẫn giá trị mặc định và “không có bản ghi”.
+`EventInput.from(row)` reads only a few fields, staying fast with no I/O. `scorer.applyAsInt(event)` may be heavy, so it runs on the **CPU executor** without occupying driver I/O threads. When no data exists, this returns score 0 for simplicity; real APIs should choose `Optional`, `404`, or an explicit result type rather than conflating defaults with “record missing”.
 
-## 7. Tách executor CPU và blocking I/O trong Spring
+## 7. Separating CPU and Blocking I/O Executors in Spring
 
-CPU-bound và blocking I/O có cấu hình khác nhau:
+CPU-bound and blocking I/O pools have different tuning profiles:
 
-- **CPU-bound** (mã hóa, phân tích dữ liệu, tính toán): thường giới hạn gần với số CPU hữu dụng của service, hàng đợi nhỏ, kiểm soát contention.
-- **Blocking I/O** (legacy HTTP/JDBC/file): thread có thể đợi network/storage; cần giới hạn theo số kết nối và SLA downstream, thường cấu hình khác CPU executor.
-- **Driver I/O**: pool nội bộ của Java Driver/Netty, **không** phải nơi ứng dụng chạy CPU lâu hoặc blocking.
+- **CPU-bound** (encryption, analytics, computation): usually bounded near the service's available CPU cores, small queue, tight contention control.
+- **Blocking I/O** (legacy HTTP/JDBC/files): threads sit waiting on network/storage; size according to connection pools and downstream SLAs, typically differently from CPU executors.
+- **Driver I/O**: internal Java Driver/Netty pool, **never** where apps run long CPU or blocking tasks.
 
-Một ví dụ cấu hình Spring:
+Example Spring configuration:
 
 ~~~java
 package example.telemetry;
@@ -331,31 +331,31 @@ public class WorkerExecutorConfig {
 }
 ~~~
 
-**Các con số 8/16/32/64 chỉ để minh họa, không phải cấu hình mặc định nên dùng cho mọi dự án.** Điều chỉnh theo CPU quota của container, DB/HTTP connection pool, latency downstream và tải thực. Spring quản lý lifecycle của các bean executor trong ví dụ; không tạo một `ThreadPoolTaskExecutor` mới trong mỗi request.
+**Values like 8/16/32/64 are purely illustrative, not universal defaults for every project.** Tune them for container CPU quotas, DB/HTTP connection pools, downstream latency, and real load. Spring manages the lifecycle of these executor beans; never instantiate a new `ThreadPoolTaskExecutor` per request.
 
-### 7.1. Vì sao không dùng queue vô hạn?
+### 7.1. Why Avoid Unbounded Queues?
 
-Nếu Cassandra trả về 2.000 response/giây nhưng CPU chỉ xử lý 200/giây, một queue vô hạn tích lũy dần các DTO/payload và làm tăng latency đến mức hết memory. Tăng `maxPoolSize` với queue không giới hạn thường **không giải quyết** vì nhiều executor sẽ xếp vào queue trước khi mở rộng threads.
+If Cassandra returns 2,000 responses/sec while CPU processes only 200/sec, an unbounded queue piles up DTOs/payloads, inflating latency until memory exhausts. Raising `maxPoolSize` with an unbounded queue usually **does not help** because standard executors queue tasks before growing past `corePoolSize`.
 
-Một queue giới hạn tạo được **tín hiệu quá tải**, thường là `RejectedExecutionException` hoặc `TaskRejectedException` (tùy adapter). Service phải định nghĩa cách trả `429/503`, retry có backoff, hoặc giảm số request in-flight.
+A bounded queue creates **overload signals**, typically `RejectedExecutionException` or `TaskRejectedException` (depending on adapter). Services must define how to return `429/503`, apply backoff retries, or throttle in-flight requests.
 
-### 7.2. Cẩn thận với CallerRunsPolicy
+### 7.2. Beware of CallerRunsPolicy
 
-`ThreadPoolExecutor.CallerRunsPolicy` thực thi task ngay trên **luồng submit** khi pool và queue đầy. Nếu `thenApplyAsync(..., executor)` được submit **từ callback hoàn tất trên driver I/O thread**, fallback này có thể **chạy chính phần CPU/blocking trên I/O thread** — phá ranh giới cần bảo vệ.
+`ThreadPoolExecutor.CallerRunsPolicy` executes the task directly on the **submitting thread** when both pool and queue are full. If `thenApplyAsync(..., executor)` is submitted **from a callback completing on a driver I/O thread**, this fallback can **execute the heavy CPU/blocking work right on the I/O thread**—breaking the exact boundary you intended to protect.
 
 ~~~text
 Driver I/O thread
-    -> gửi CPU task vào executor
-    -> executor đầy
+    -> submits CPU task to executor
+    -> executor is full
     -> CallerRunsPolicy
-    -> CPU task chạy ngay trên Driver I/O thread  ❌
+    -> CPU task runs directly on Driver I/O thread  ❌
 ~~~
 
-Vì vậy ví dụ chọn `AbortPolicy` và yêu cầu tầng API xử lý tín hiệu overload. **Không nuốt lỗi rejection** hay âm thầm chạy công việc nặng inline trên I/O thread.
+That is why the example uses `AbortPolicy` and delegates overload handling to the API layer. **Never swallow rejection errors** or silently run heavy work inline on I/O threads.
 
-## 8. Cô lập CPU-bound với một service cụ thể
+## 8. Isolating CPU-Bound Work in a Concrete Service
 
-Một service nhận event, map nhanh và tính score trên pool CPU:
+A service receiving an event, mapping lightly, and scoring on the CPU pool:
 
 ~~~java
 package example.telemetry;
@@ -421,17 +421,17 @@ public class EventRiskService {
 }
 ~~~
 
-Đây là **service skeleton**: cần cung cấp bean `RiskAnalyzer` có thuật toán thực tế, giới hạn kích thước input và timeout. Bài chỉ minh họa ranh giới luồng, không khuyến nghị thuật toán score cụ thể.
+This is a **service skeleton**: supply a `RiskAnalyzer` bean with real logic, input size bounds, and timeouts. This lesson demonstrates thread boundaries, not a specific scoring algorithm.
 
-Với `setPageSize(1)`, `rs.one()` đọc hàng đầu từ **trang hiện tại**. Nếu không có event, trả `Optional.empty()`. Nếu API cần duyệt toàn bộ lịch sử, phải sử dụng cơ chế paging riêng (phần 13), không coi một `AsyncResultSet` là danh sách vô hạn đã tải vào RAM.
+With `setPageSize(1)`, `rs.one()` reads the first row from the **current page**. If no events exist, it returns `Optional.empty()`. If the API must iterate full history, use dedicated paging (section 13) rather than treating an `AsyncResultSet` as an infinite list preloaded in RAM.
 
-### 8.1. Vì sao không tăng số I/O threads để chữa CPU chậm?
+### 8.1. Why Not Add More I/O Threads to Fix Slow CPU?
 
-Nếu callback nặng chiếm I/O thread, việc tăng Netty I/O threads có thể che vấn đề tạm thời nhưng không thay bản chất **CPU/business work đang chạy sai nơi**. Nên đo và offload trước, sau đó mới tuning số I/O threads của driver theo số connection, CPU quota và tải thực.
+If heavy callbacks occupy I/O threads, increasing Netty I/O threads may temporarily mask symptoms without changing the fact that **CPU/business work is running in the wrong place**. Measure and offload first; only then tune driver I/O thread counts for connection counts, CPU quotas, and real load.
 
-## 9. Cô lập tác vụ blocking từ thư viện cũ
+## 9. Isolating Blocking Calls from Legacy Libraries
 
-Giả sử cần enrich event bằng một HTTP client **chỉ có API đồng bộ**, ví dụ `LegacyGeoClient.lookup(...)`. Không gọi nó trong callback không-`Async`.
+Suppose you must enrich events via an HTTP client **offering only a synchronous API**, such as `LegacyGeoClient.lookup(...)`. Never call it inside a non-`Async` callback.
 
 ~~~java
 public CompletionStage<EnrichedEvent> enrich(
@@ -449,33 +449,33 @@ public CompletionStage<EnrichedEvent> enrich(
                 if (event == null) {
                     return null;
                 }
-                // Đây là lời gọi blocking, nhưng đang chạy
-                // trên executor chuyên cho blocking I/O.
+                // This is a blocking call, but it runs
+                // on a dedicated blocking I/O executor.
                 String region = legacyClient.lookup(event.eventId());
                 return new EnrichedEvent(event, region);
             }, blockingExecutor);
 }
 ~~~
 
-Các kiểu `LegacyGeoClient` và `EnrichedEvent` là **hợp đồng ứng dụng minh họa**, cần định nghĩa trong dự án. Chỉ dùng executor blocking khi không có lựa chọn non-blocking; nếu HTTP client có API async thật, nên nối bằng `thenCompose` thay vì chiếm một thread chờ response.
+`LegacyGeoClient` and `EnrichedEvent` are **illustrative application contracts** to define in your project. Use a blocking executor only when no non-blocking client exists; if the HTTP client has a true async API, compose via `thenCompose` instead of pinning a thread waiting for the response.
 
-### 9.1. Không biến blocking thành non-blocking chỉ bằng tên Async
+### 9.1. Do Not Pretend Blocking Is Non-Blocking Just by Naming It Async
 
-Một method `@Async` hoặc `CompletableFuture.supplyAsync` chạy JDBC/HTTP đồng bộ trên thread khác vẫn **blocking ở thread đó**. Điều này có thể chấp nhận khi có pool riêng và giới hạn hợp lý, nhưng nó không tương đương API network non-blocking.
+An `@Async` method or `CompletableFuture.supplyAsync` running synchronous JDBC/HTTP on another thread still **blocks on that thread**. That can be acceptable with a dedicated, properly bounded pool, yet it is not equivalent to a non-blocking network API.
 
-Nếu downstream chậm 30 giây, 16 blocking threads chỉ cho tối đa khoảng 16 tác vụ chờ đồng thời trên pool đó; khi nhu cầu vượt khả năng, cần deadline và overload handling, không sinh thêm thread không giới hạn.
+If downstream slows to 30 seconds, 16 blocking threads permit at most ~16 concurrent waits on that pool; when demand exceeds capacity, enforce deadlines and overload handling rather than spawning unbounded threads.
 
-## 10. @Async của Spring khác executeAsync của Driver
+## 10. Spring @Async Differs from Driver executeAsync
 
-Có ba khái niệm dễ bị trộn:
+Three concepts are easily conflated:
 
-| Cơ chế | Thao tác diễn ra ở đâu? | Đặc điểm |
+| Mechanism | Where Does Execution Happen? | Characteristics |
 |---|---|---|
-| `CqlSession.executeAsync` | Driver non-blocking I/O | Trả `CompletionStage<AsyncResultSet>` |
-| Spring `@Async` | `TaskExecutor` của Spring | Đưa **method invocation** sang executor, method bên trong có thể vẫn blocking |
-| Reactive `Mono/Flux` | Theo scheduler/operator của Reactor | Cần giữ nguồn non-blocking và tránh `block()` trên event loop |
+| `CqlSession.executeAsync` | Driver non-blocking I/O | Returns `CompletionStage<AsyncResultSet>` |
+| Spring `@Async` | Spring `TaskExecutor` | Dispatches **method invocation** to executor; internals may still block |
+| Reactive `Mono/Flux` | Reactor schedulers/operators | Must keep sources non-blocking and avoid `block()` on event loops |
 
-Ví dụ hợp lệ khi phải gọi một thư viện blocking:
+Valid example when wrapping a blocking library:
 
 ~~~java
 import java.util.UUID;
@@ -493,29 +493,29 @@ public class LegacyEnrichmentService {
 
     @Async("blockingWorkExecutor")
     public CompletableFuture<String> lookupAsync(UUID eventId) {
-        // Đây là lời gọi blocking, nhưng Spring đã đưa
-        // method invocation sang blockingWorkExecutor.
+        // This is a blocking call, but Spring dispatches
+        // the method invocation onto blockingWorkExecutor.
         String value = client.lookup(eventId);
         return CompletableFuture.completedFuture(value);
     }
 }
 ~~~
 
-Cần bật `@EnableAsync` trong Spring configuration để cơ chế proxy `@Async` hoạt động. Method phải được gọi **qua Spring proxy**, ví dụ từ bean khác; **self-invocation** (`this.lookupAsync(...)`) thường bỏ qua proxy và không tạo luồng async như mong đợi.
+Enable `@EnableAsync` in Spring configuration so the `@Async` proxy works. Calls must pass **through the Spring proxy**, e.g., from another bean; **self-invocation** (`this.lookupAsync(...)`) bypasses the proxy and does not dispatch asynchronously.
 
-Không bọc method `@Async` ở trên bằng `CompletableFuture.supplyAsync(...)` một lần nữa nếu không có lý do: có thể gây **double scheduling**, khó kiểm soát executor và context.
+Do not wrap an `@Async` method above inside `CompletableFuture.supplyAsync(...)` again without good reason: that causes **double scheduling**, complicating executor and context control.
 
-### 10.1. Repository query @Async không đồng nghĩa native driver async
+### 10.1. @Async Repository Queries Are Not Native Driver Async
 
-Một số Spring Data repositories có hỗ trợ phương thức `@Async` trả `Future<T>` hoặc `CompletableFuture<T>`. Theo tài liệu Spring Data, query có thể được đưa sang `TaskExecutor`; điều đó **khác với reactive queries** và không phải bằng chứng backend query dùng non-blocking driver path trong mọi cấu hình.
+Some Spring Data repositories support `@Async` methods returning `Future<T>` or `CompletableFuture<T>`. Per Spring Data documentation, the query can be submitted to a `TaskExecutor`; that **differs from reactive queries** and does not prove the backend executes via a non-blocking driver path across all setups.
 
-Muốn khai thác **native Cassandra async**, hãy dùng `AsyncCassandraOperations`/`AsyncCassandraTemplate` hoặc `CqlSession.executeAsync` và xác minh API/version. Đừng coi việc thêm annotation `@Async` lên repository là đủ để thay đổi semantics phân trang, consistency hoặc CQL.
+To leverage **native Cassandra async**, use `AsyncCassandraOperations`/`AsyncCassandraTemplate` or `CqlSession.executeAsync` and verify API/versions. Never assume putting `@Async` on a repository alters paging, consistency, or CQL semantics.
 
-## 11. AsyncCassandraOperations: API bất đồng bộ của Spring Data
+## 11. AsyncCassandraOperations: Spring Data's Async API
 
-Spring Data Cassandra cung cấp `AsyncCassandraOperations` và triển khai `AsyncCassandraTemplate`; các method async hiện hành như `selectOne`, `select`, `slice` có thể trả `CompletableFuture`.
+Spring Data Cassandra provides `AsyncCassandraOperations` and its `AsyncCassandraTemplate` implementation; current async methods such as `selectOne`, `select`, and `slice` can return `CompletableFuture`.
 
-Một entity mapping cho bảng minh họa:
+An entity mapping for our example table:
 
 ~~~java
 package example.telemetry;
@@ -637,9 +637,9 @@ public class DeviceEvent {
 }
 ~~~
 
-Hai class `public` trên phải nằm trong **hai file Java riêng**, với repository/entity scan và keyspace phù hợp. `PrimaryKeyType` thuộc `core.cql`; `ordinal` được đánh liên tục từ 0 đến 4 trên toàn bộ composite key. `Instant` của clustering column map CQL `timestamp`, có độ chính xác mili giây.
+Both `public` classes must live in **separate Java files** with appropriate repository/entity scanning and keyspace config. `PrimaryKeyType` comes from `core.cql`; `ordinal` is numbered sequentially from 0 to 4 across the composite key. `Instant` on the clustering column maps to CQL `timestamp` at millisecond precision.
 
-### 11.1. Lấy slice async rồi offload phần tính toán
+### 11.1. Fetching an Async Slice and Offloading Computation
 
 ~~~java
 import java.time.LocalDate;
@@ -676,27 +676,27 @@ public CompletableFuture<List<Integer>> analyzeOnePage(
 }
 ~~~
 
-`Query.pageRequest(pageable)` trả một **Query đã gắn phân trang**; cần dùng giá trị trả về, không bỏ qua. `AsyncCassandraOperations.slice(...)` trả `CompletableFuture<Slice<T>>`. Tính toán score chạy trong `thenApplyAsync(..., cpuExecutor)`, không giả định implementation template luôn dùng một callback executor riêng có thể chạy CPU nặng.
+`Query.pageRequest(pageable)` returns a **new paginated `Query`**; capture the return value rather than discarding it. `AsyncCassandraOperations.slice(...)` returns `CompletableFuture<Slice<T>>`. Score calculation runs inside `thenApplyAsync(..., cpuExecutor)` rather than assuming the template implementation always uses a separate callback pool safe for heavy CPU work.
 
-Nếu cần trang 2, giữ `Slice.hasNext()` và `slice.nextPageable()` để gọi **cùng query/bind values** lần tiếp theo. Đừng tạo lại `CassandraPageRequest.first(20)` và đừng đổi tenant/day khi tái sử dụng paging state.
+To fetch page 2, check `Slice.hasNext()` and pass `slice.nextPageable()` to **the exact same query/bind values** on the next call. Never recreate `CassandraPageRequest.first(20)` or change tenant/day while reusing paging state.
 
-### 11.2. Repository/CassandraTemplate không bắt buộc thay thế driver API
+### 11.2. Repository/CassandraTemplate Need Not Always Replace Driver APIs
 
-Dùng `CassandraRepository`/`CassandraTemplate` synchronous cho CRUD đơn giản vẫn hợp lý trong ứng dụng đồng bộ có thread model thích hợp. Nếu muốn không chặn event loop, ưu tiên API `AsyncCassandraTemplate` hoặc Driver `executeAsync`; **đừng** gọi `cassandraTemplate.select(...)` trong callback I/O rồi hy vọng `CompletableFuture` làm nó không chặn.
+Using synchronous `CassandraRepository`/`CassandraTemplate` for straightforward CRUD remains appropriate in synchronous applications with fitting thread models. When you must avoid blocking event loops, prefer `AsyncCassandraTemplate` or Driver `executeAsync`; **never** call `cassandraTemplate.select(...)` inside an I/O callback hoping `CompletableFuture` makes it non-blocking.
 
-## 12. Hạn chế các callback xử lý lỗi
+## 12. Constraining Error-Handling Callbacks
 
-Các exception của database **không tự in ra log** nếu bạn đăng ký callback thành công mà bỏ rơi stage thất bại:
+Database exceptions **do not automatically log themselves** if you attach a success callback and discard the derived stage:
 
 ~~~java
-// Chống mẫu: chỉ đăng ký callback success, không quan sát failure.
+// Anti-pattern: registering only a success callback without observing failure.
 session.executeAsync(statement)
         .thenAccept(rs -> sendNotification(rs.one()));
 ~~~
 
-Nếu query thất bại, `thenAccept` không chạy; nếu ứng dụng bỏ qua stage trả về, lỗi có thể bị bỏ sót. Ngay cả callback `whenComplete` cũng có thể tự ném exception và tạo ra **một stage thất bại mới**.
+If the query fails, `thenAccept` does not run; if the app drops the returned stage, failures can go unnoticed. Even `whenComplete` callbacks can throw their own exceptions, creating **a newly failed stage**.
 
-Một pattern đúng ở tầng service là **trả stage về caller**:
+A sound service-layer pattern is **returning the stage to the caller**:
 
 ~~~java
 public CompletionStage<Integer> queryCount(
@@ -712,16 +712,16 @@ public CompletionStage<Integer> queryCount(
             })
             .whenComplete((count, error) -> {
                 if (error != null) {
-                    // Log/metrics ngắn, không blocking, không log PII.
+                    // Brief, non-blocking log/metrics; never log PII.
                     metrics.recordQueryFailure(error);
                 }
             });
 }
 ~~~
 
-`metrics` là dependency quan sát của service, với hàm ghi chỉ số phải **rất nhẹ và không blocking**; nếu logging sink có thể chặn (I/O đồng bộ), offload hoặc dùng asynchronous logger. Caller nhận `CompletionStage<Integer>` và chịu trách nhiệm hoàn tất HTTP/job lifecycle, thay vì “fire and forget”.
+`metrics` is an observability dependency of the service whose recording method must be **very fast and non-blocking**; if a logging sink can block (synchronous I/O), offload it or use an asynchronous logger. The caller receives `CompletionStage<Integer>` and handles HTTP/job lifecycle completion rather than “fire and forget”.
 
-### 12.1. whenComplete, handle và exceptionally không thay thế nhau
+### 12.1. whenComplete, handle, and exceptionally Are Not Interchangeable
 
 ~~~java
 CompletionStage<String> observed =
@@ -735,15 +735,15 @@ CompletionStage<String> normalized =
                 error == null ? value : mapFailure(error));
 ~~~
 
-- `whenComplete`: quan sát kết quả/lỗi; bản thân nó **không tự biến lỗi thành thành công**.
-- `exceptionally`: tạo **giá trị thay thế** khi thất bại; chỉ dùng fallback nếu nghiệp vụ cho phép.
-- `handle`: chuyển cả thành công và lỗi thành một kết quả khác; dễ **che** lỗi nếu luôn trả giá trị mặc định.
+- `whenComplete`: observes outcome/error; by itself it **does not turn a failure into success**.
+- `exceptionally`: supplies a **replacement value** on failure; use fallbacks only when business rules permit.
+- `handle`: transforms both success and error into another result; easily **hides** errors if defaulting blindly.
 
-Không trả response “không có dữ liệu” khi thực chất Cassandra timeout; điều đó khiến lỗi hạ tầng bị ngụy trang thành kết quả nghiệp vụ rỗng.
+Never return “no data” when Cassandra actually timed out; that disguises infrastructure outages as empty business results.
 
-### 12.2. CompletionException và nguyên nhân gốc
+### 12.2. CompletionException and Root Causes
 
-Các stage có thể bọc lỗi trong `CompletionException`; khi log/phân loại lỗi, unwrap có kiểm soát:
+Stages may wrap exceptions in `CompletionException`; when logging or classifying errors, unwrap systematically:
 
 ~~~java
 import java.util.concurrent.CompletionException;
@@ -758,11 +758,11 @@ static Throwable unwrap(Throwable failure) {
 }
 ~~~
 
-Đừng bắt mọi lỗi rồi retry vô điều kiện. Phân biệt `InvalidQueryException`, unavailable, timeout, authorization, rejection từ executor, lỗi mapping và lỗi thuật toán nghiệp vụ.
+Never catch every error and retry unconditionally. Distinguish `InvalidQueryException`, unavailable, timeouts, authorization failures, executor rejections, mapping bugs, and business logic errors.
 
-## 13. Phân trang bất đồng bộ mà không giữ I/O thread quá lâu
+## 13. Async Paging Without Holding I/O Threads Too Long
 
-Khác với `ResultSet` đồng bộ, **`AsyncResultSet` chỉ cung cấp trang hiện tại**, qua `currentPage()`. Để lấy tiếp phải gọi **`fetchNextPage()`**, cũng trả `CompletionStage<AsyncResultSet>`.
+Unlike synchronous `ResultSet`, **`AsyncResultSet` supplies only the current page** via `currentPage()`. To advance, call **`fetchNextPage()`**, which also returns `CompletionStage<AsyncResultSet>`.
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -788,11 +788,11 @@ public CompletionStage<Long> countAllPages(
 }
 ~~~
 
-Ví dụ chỉ **đếm trong bộ test/dataset nhỏ** để minh họa API. Nó có thể duyệt rất nhiều trang và tốn nhiều request nếu không có giới hạn; không dùng làm cách tính total-count rẻ trên production. Trong Cassandra, bảng time-series nên được truy vấn **theo partition key**, và tổng số cần thiết có thể yêu cầu read model thống kê riêng.
+This example is strictly for **counting in small tests/datasets** to illustrate the API. Unbounded, it can traverse many pages and spend many requests; never use it as a cheap production total-count mechanism. In Cassandra, time-series tables should be queried **by partition key**, and needed totals often require dedicated statistics read models.
 
-### 13.1. Duyệt từng trang và xử lý CPU trên pool riêng
+### 13.1. Iterating Page-by-Page with CPU Work on a Separate Pool
 
-Khi mỗi hàng cần công việc CPU, nên **copy dữ liệu nhỏ ra DTO**, offload tính toán và **chỉ fetch trang kế tiếp khi trang này đã xử lý xong**:
+When each row requires CPU work, **copy minimal fields into a DTO**, offload computation, and **fetch the next page only once the current page finishes processing**:
 
 ~~~java
 import java.util.ArrayList;
@@ -806,13 +806,13 @@ public CompletionStage<Long> processPages(
         Executor cpuExecutor,
         java.util.function.Consumer<EventInput> processor) {
 
-    // Mapping tối thiểu trên callback/driver thread.
+    // Minimal mapping on callback/driver thread.
     List<EventInput> snapshot = new ArrayList<>();
     for (Row row : page.currentPage()) {
         snapshot.add(EventInput.from(row));
     }
 
-    // Công việc CPU thực tế chạy ngoài driver I/O.
+    // Actual CPU work runs outside driver I/O.
     return CompletableFuture.supplyAsync(() -> {
         for (EventInput event : snapshot) {
             processor.accept(event);
@@ -824,7 +824,7 @@ public CompletionStage<Long> processPages(
             return CompletableFuture.completedFuture(nextCount);
         }
 
-        // Backpressure: xử lý xong trang N rồi mới fetch N+1.
+        // Backpressure: finish page N before fetching N+1.
         return page.fetchNextPage()
                 .thenCompose(next ->
                         processPages(next, nextCount,
@@ -833,19 +833,19 @@ public CompletionStage<Long> processPages(
 }
 ~~~
 
-Ưu điểm: chỉ giữ một page snapshot đang xử lý; không khởi động đồng thời hàng trăm page fetches và hàng nghìn CPU tasks.
+Advantage: retains only one active page snapshot in memory instead of launching hundreds of concurrent page fetches and thousands of CPU tasks.
 
-**Đánh đổi:** fetch tuần tự theo page có thể không đạt throughput tối đa, nhưng dễ kiểm soát bộ nhớ và áp lực downstream. Cần giới hạn tổng số trang/hàng, thời gian và data size nếu chạy trong request HTTP. Với pipeline quét rất lớn, thiết kế iterative state machine/streaming và checkpoint thay vì giữ một chuỗi continuation vô hạn.
+**Trade-off:** sequential page fetching may not maximize raw throughput, yet it keeps memory and downstream pressure predictable. Cap total pages/rows, duration, and byte volume inside HTTP requests. For massive scans, design an iterative state machine/streaming pipeline with checkpoints instead of an unbounded continuation chain.
 
-### 13.2. Page size không phải giới hạn CPU
+### 13.2. Page Size Is Not a CPU Cap
 
-Page size 100 có thể vẫn quá lớn nếu mỗi payload vài MB hoặc mỗi score mất nhiều mili giây CPU. Cần kết hợp **giới hạn độ rộng projection**, kích thước payload, số page đồng thời và worker capacity. `LIMIT` và page size không xóa đi tombstone scan hoặc hot partition trên Cassandra.
+A page size of 100 can still be too large if each payload is megabytes or scoring takes milliseconds of CPU per event. Combine **narrow projections**, payload size caps, concurrent page bounds, and worker capacity. Neither `LIMIT` nor page size eliminates tombstone scans or hot partitions in Cassandra.
 
-## 14. Backpressure đầu vào: giới hạn tác vụ đang xử lý
+## 14. Ingress Backpressure: Bounding In-Flight Tasks
 
-Sử dụng async không giới hạn rất dễ dẫn tới **hàng nghìn query in-flight** nếu HTTP handler cứ gọi `executeAsync` cho mọi request.
+Unbounded async calls easily escalate to **thousands of in-flight queries** if an HTTP handler simply invokes `executeAsync` for every request.
 
-Một semaphore không chặn cho phép admission control:
+A non-blocking semaphore enables admission control:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -893,25 +893,25 @@ public final class BoundedEventQueries {
 }
 ~~~
 
-Cơ chế `tryAcquire()` **không block driver I/O thread**. Giới hạn 64 là ví dụ, cần tuning; permit chỉ được trả sau khi **toàn bộ chuỗi query + CPU** hoàn tất hoặc thất bại, không trả ngay khi nhận response Cassandra.
+`tryAcquire()` **never blocks driver I/O threads**. The limit of 64 is illustrative and requires tuning; permits are released only after the **entire query + CPU chain** finishes or fails, not prematurely when Cassandra replies.
 
-Khi executor CPU đầy, `thenApplyAsync` có thể bị từ chối, và stage chuyển sang trạng thái thất bại. Tầng HTTP/job cần map overload sang lỗi có kiểm soát (`429` hoặc `503` tùy policy), không nuốt lỗi hay chạy nặng inline trên I/O thread.
+When the CPU executor fills up, `thenApplyAsync` can reject, failing the stage. The HTTP/job layer must map overload cleanly (`429` or `503` per policy), never swallowing errors or running heavy work inline on I/O threads.
 
-**Lưu ý ranh giới:** semaphore trên một instance giới hạn **đồng thời trong một JVM**, không phải global rate limit cho mọi pod. Với nhiều instance, cần tính capacity của cả cluster và downstream.
+**Boundary note:** a semaphore in one instance limits **concurrency within a single JVM**, not a global rate limit across all pods. Across multiple instances, plan aggregate cluster and downstream capacity.
 
-## 15. Timeout, cancellation và retry không tự hủy Cassandra work
+## 15. Timeouts, Cancellation, and Retries Do Not Automatically Stop Cassandra Work
 
-Các cơ chế có phạm vi khác nhau:
+Each mechanism has a different scope:
 
-| Cơ chế | Ý nghĩa | Không được mặc định |
+| Mechanism | Meaning | What Must Not Be Assumed |
 |---|---|---|
-| Driver request timeout | Giới hạn request theo cấu hình/profile | “Mutation chắc chắn chưa được áp dụng” |
-| API deadline | HTTP/job ngừng chờ quá thời hạn | Cassandra đã dừng toàn bộ xử lý |
-| `CompletableFuture.orTimeout` | Stage hoàn tất exceptional sau thời gian | Tự động hủy network request/cluster work |
-| `cancel(true)` trên future | Tín hiệu cancel phía Java | Guaranteed rollback/reversal của mutation Cassandra |
-| Retry policy | Có thể thử lại lỗi đủ điều kiện | Mọi command đều idempotent |
+| Driver request timeout | Request wait limit per config/profile | “Mutation definitely did not apply” |
+| API deadline | HTTP/job stops waiting past deadline | Cassandra stopped all processing |
+| `CompletableFuture.orTimeout` | Stage completes exceptionally after duration | Network request/cluster work auto-aborted |
+| `cancel(true)` on a future | Java-side cancellation signal | Guaranteed rollback/reversal of Cassandra mutation |
+| Retry policy | Can retry eligible errors | Every command is idempotent |
 
-Ví dụ (Java 9+):
+Example (Java 9+):
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -922,31 +922,31 @@ CompletableFuture<Integer> boundedResponse =
                 .orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-`loadAndScore(...)` ở đây tượng trưng cho method ở phần 6 với tham số đã được truyền. `orTimeout` là **deadline ở mức future**, không phải bằng chứng server đã dừng xử lý hoặc mutation chưa xảy ra. Với write có side effect, sau timeout trạng thái có thể **chưa xác định**, nên cần command ID/idempotency và kiểm tra lại bằng khóa.
+`loadAndScore(...)` represents the method from section 6 with arguments supplied. `orTimeout` is a **future-level deadline**, not proof the server stopped executing or that a mutation never occurred. For writes with side effects, post-timeout state may be **unknown**, requiring command IDs/idempotency and key-based verification.
 
-**Không** gọi `get(2, SECONDS)` trong callback driver thay vì `orTimeout`: đó lại là chờ blocking trên luồng nhạy cảm.
+**Never** call `get(2, SECONDS)` inside a driver callback instead of `orTimeout`: that introduces blocking on a sensitive thread.
 
-### 15.1. Retry cần hiểu CQL và thao tác ghi
+### 15.1. Retries Must Understand CQL and Write Semantics
 
-- `INSERT` với key/payload ổn định thường có thể thiết kế idempotent.
-- Counter increment, list append và sinh UUID mới mỗi retry **không mặc nhiên idempotent**.
-- LWT có thể đã `[applied]=true` nhưng response bị mất; retry có thể thấy `[applied]=false`.
-- Consistency `LOCAL_ONE`, `LOCAL_QUORUM` không chữa query thiếu partition key hoặc callback blocking.
-- Giữ `statement`/bind values và execution profile rõ ràng; đừng hạ consistency một cách tùy tiện để “giảm timeout”.
+- `INSERT` with stable keys/payloads can generally be made idempotent.
+- Counter increments, list appends, and generating fresh UUIDs per retry **are not idempotent by default**.
+- An LWT may have succeeded (`[applied]=true`) while its response was lost; a retry can observe `[applied]=false`.
+- `LOCAL_ONE` or `LOCAL_QUORUM` does not fix missing partition keys or blocking callbacks.
+- Keep `statement`/bind values and execution profiles clear; never lower consistency arbitrarily just to “reduce timeouts”.
 
-## 16. ThreadLocal, security context và distributed tracing
+## 16. ThreadLocal, Security Context, and Distributed Tracing
 
-Đổi executor thường có nghĩa **đổi thread**. Các dữ liệu lưu trong `ThreadLocal` có thể **không tự đi theo**:
+Switching executors usually means **switching threads**. Data stored in `ThreadLocal` may **not follow automatically**:
 
-- MDC/log correlation ID.
-- `SecurityContextHolder` của Spring Security theo chiến lược thread-local.
-- Thông tin locale/time zone được gắn với request thread.
-- Transaction/thread-bound resources của các framework khác.
-- Context tracing tùy OpenTelemetry/instrumentation.
+- MDC/log correlation IDs.
+- Spring Security's thread-local `SecurityContextHolder`.
+- Locale/time-zone metadata attached to the request thread.
+- Transactions or thread-bound resources from other frameworks.
+- Tracing context depending on OpenTelemetry/instrumentation setup.
 
-**Không** suy rằng `tenantId` có thể lấy an toàn từ một `ThreadLocal` bên trong callback sau khi offload. Truyền `tenantId` và quyền đã xác minh vào context bất biến rõ ràng, kiểm tra authorization trước khi truy vấn và tránh log payload/ID nhạy cảm.
+**Never** assume `tenantId` can be read safely from a `ThreadLocal` inside a callback after offloading. Pass `tenantId` and verified permissions explicitly in immutable context objects, enforce authorization before querying, and avoid logging sensitive payloads/IDs.
 
-Một ví dụ gắn MDC cục bộ cho CPU executor:
+Example binding MDC locally for a CPU executor:
 
 ~~~java
 import org.slf4j.MDC;
@@ -961,11 +961,11 @@ CompletionStage<Integer> scored = dataStage.thenApplyAsync(
         cpuExecutor);
 ~~~
 
-`dataStage`, `requestId` và `analyzer` ở đây là context của service cần định nghĩa. Dùng `try-with-resources` giúp tránh **rò MDC sang task sau** khi pool tái sử dụng thread. Khi dùng distributed tracing, ưu tiên cơ chế context propagation của thư viện/SDK có hỗ trợ thay vì tự nhân bản tất cả `ThreadLocal`.
+Here `dataStage`, `requestId`, and `analyzer` come from the service context to define. Using `try-with-resources` prevents **leaking MDC entries onto subsequent tasks** when pool threads are reused. For distributed tracing, prefer supported context-propagation SDKs/libraries instead of manually copying arbitrary `ThreadLocal`s.
 
-## 17. Reactor/WebFlux: async và scheduler phải cùng đúng
+## 17. Reactor/WebFlux: Async and Schedulers Must Both Be Right
 
-Nếu ứng dụng dùng Spring WebFlux/Reactor, có thể chuyển `CompletionStage` thành `Mono`:
+In Spring WebFlux/Reactor apps, you can adapt `CompletionStage` into `Mono`:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -977,9 +977,9 @@ Mono<EventInput> mono =
             .map(analyzer::normalize);
 ~~~
 
-`loadInputAsync()` là method trả `CompletionStage<EventInput>`; `analyzer.normalize` là phần CPU-bound cần triển khai. `publishOn(Schedulers.parallel())` chuyển các toán tử phía sau sang scheduler phục vụ CPU.
+`loadInputAsync()` returns `CompletionStage<EventInput>`; `analyzer.normalize` represents the CPU-bound work to implement. `publishOn(Schedulers.parallel())` moves downstream operators onto a CPU-suited scheduler.
 
-Nếu phải gọi hàm blocking:
+When calling a blocking function is unavoidable:
 
 ~~~java
 Mono<String> external =
@@ -987,15 +987,15 @@ Mono<String> external =
             .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-`boundedElastic` phù hợp hơn cho tác vụ chờ I/O đồng bộ; `parallel()` không nên bị dùng làm blocking pool. Không gọi `block()` trên Netty/WebFlux event loop.
+`boundedElastic` fits synchronous I/O waits; `parallel()` must never serve as a blocking pool. Never call `block()` on a Netty/WebFlux event loop.
 
-**Nhưng đừng trộn mô hình vô lý:** `Mono.fromCompletionStage(...)` không tự làm toàn bộ thao tác của một future blocking trở thành non-blocking. Nếu `loadInputAsync()` thực chất gọi JDBC đồng bộ ngay trước khi trả future, thì đã chặn thread trước khi tạo `Mono`.
+**Do not mix models carelessly:** `Mono.fromCompletionStage(...)` does not make a blocking future non-blocking. If `loadInputAsync()` runs synchronous JDBC right before returning a future, the thread was already blocked before creating the `Mono`.
 
-Spring Data Cassandra còn có **reactive APIs** riêng; reactive query không giống repository `@Async` dùng TaskExecutor. Cần chọn một mô hình có chủ đích và xác minh backpressure của từng tầng.
+Spring Data Cassandra also provides dedicated **reactive APIs**; reactive queries differ from `@Async` repositories backed by a `TaskExecutor`. Choose one model deliberately and verify backpressure at every layer.
 
-## 18. Observability: đo cả driver và worker executor
+## 18. Observability: Measure Both Driver and Worker Executors
 
-Nếu p99 tăng khi thêm thuật toán enrichment, không kết luận ngay “Cassandra chậm”. Đo các giai đoạn:
+If p99 climbs after adding an enrichment algorithm, do not jump to “Cassandra is slow”. Measure each stage:
 
 ~~~text
 HTTP admission
@@ -1017,29 +1017,29 @@ CPU executor
 HTTP response
 ~~~
 
-Các chỉ số nên có:
+Metrics to capture:
 
-| Chỉ số | Chỉ ra vấn đề |
+| Metric | Reveals |
 |---|---|
-| Cassandra request latency và timeout | Database/network/partition access |
-| Driver in-flight requests, pool usage | Quá nhiều request trên driver |
-| I/O event-loop delay / callback duration | Callback nặng hoặc có blocking |
-| CPU executor active threads, queue depth, rejected tasks | CPU saturation và overload |
-| Blocking executor active/queue/rejections | Downstream chậm hoặc thiếu giới hạn |
+| Cassandra request latency and timeouts | Database/network/partition access |
+| Driver in-flight requests, pool usage | Excessive load on the driver |
+| I/O event-loop delay / callback duration | Heavy or blocking callbacks |
+| CPU executor active threads, queue depth, rejected tasks | CPU saturation and overload |
+| Blocking executor active/queue/rejections | Slow downstream or missing bounds |
 | In-flight semaphore available permits | Admission capacity |
-| Async page fetch count/latency | Paging/truy vấn quá rộng |
-| CPU time của scoring/enrichment | Thuật toán quá đắt hoặc payload lớn |
-| p95/p99 end-to-end theo route | Trải nghiệm API thực |
-| Errors phân theo Cassandra/CPU/rejection/timeout | Khoanh vùng lỗi thay vì retry mù |
-| Context/correlation coverage | Có thể truy vết yêu cầu qua executor |
+| Async page fetch count/latency | Overly broad paging/queries |
+| Scoring/enrichment CPU time | Expensive algorithms or oversized payloads |
+| End-to-end p95/p99 by route | Actual API experience |
+| Errors split by Cassandra/CPU/rejection/timeout | Pinpointing failures instead of blind retries |
+| Context/correlation coverage | End-to-end traceability across executors |
 
-**Không** đo bằng cách `Thread.sleep()` trong callback driver. Dùng timer/metrics không blocking, Java Flight Recorder, profiling có kiểm soát và load test staging. Khi ghi log, tránh xuất CQL bind values nhạy cảm hoặc toàn bộ payload của tenant.
+**Never** benchmark by calling `Thread.sleep()` inside driver callbacks. Use non-blocking timers/metrics, Java Flight Recorder, controlled profiling, and staging load tests. When logging, avoid printing sensitive CQL bind values or full tenant payloads.
 
-## 19. Integration test: chứng minh callback nặng chạy trên pool riêng
+## 19. Integration Testing: Prove Heavy Callbacks Run on a Dedicated Pool
 
-Một unit test mock repository chứng minh service gọi executor, nhưng không chứng minh driver thật hoàn tất stage theo đường mong muốn. Dùng Cassandra test instance đã provision, chạy query hợp lệ và kiểm tra **thread name của executor ta sở hữu**, không assert driver I/O thread luôn có một tên cố định.
+Unit tests with mocked repositories prove the service invokes an executor, yet do not prove the real driver completes stages along the expected path. Against a provisioned Cassandra test instance, run a valid query and inspect the **thread name of an executor you own**, rather than asserting a fixed driver I/O thread name.
 
-### 19.1. JUnit: thenApplyAsync chạy trên executor chỉ định
+### 19.1. JUnit: thenApplyAsync Runs on the Specified Executor
 
 ~~~java
 package example.telemetry;
@@ -1078,7 +1078,7 @@ class AsyncCallbackThreadIntegrationTest {
 
             CompletableFuture<String> callbackThread =
                     session.executeAsync(query)
-                            .thenApply(rs -> rs.one()) // Mapping nhẹ
+                            .thenApply(rs -> rs.one()) // Light mapping
                             .thenApplyAsync(
                                     row -> Thread.currentThread().getName(),
                                     cpu)
@@ -1093,11 +1093,11 @@ class AsyncCallbackThreadIntegrationTest {
 }
 ~~~
 
-**Vì sao test hợp lý?** Tên thread `test-cpu-worker` do chính test tạo ra; `thenApplyAsync(..., cpu)` được bảo đảm lên executor đó. Không cần có event thật trong partition: test chỉ đọc tên luồng sau khi query hoàn tất, không lấy field của `row`.
+**Why is this test valid?** The thread name `test-cpu-worker` is created by the test itself; `thenApplyAsync(..., cpu)` is guaranteed to schedule onto that executor. No real events need to exist in the partition: the test only reads the thread name after completion without reading fields from `row`.
 
-**Giới hạn:** `get(10, SECONDS)` nằm trên **JUnit test thread**, không phải callback driver. Test phải có keyspace và bảng từ migration; ở STEP 4 chỉ viết tài liệu, **chưa chạy CI/test**.
+**Boundary:** `get(10, SECONDS)` runs on the **JUnit test thread**, not a driver callback. The test requires the keyspace and table from migrations; at STEP 4 we are only authoring documentation, **CI/tests have not been executed yet**.
 
-### 19.2. Test failure propagation mà không cần Cassandra
+### 19.2. Testing Failure Propagation Without Cassandra
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1122,57 +1122,57 @@ void callbackChainKeepsFailureVisible() {
 }
 ~~~
 
-Bài test chứng minh stage downstream vẫn thất bại; nếu code thực tế bỏ qua stage kết quả, caller không thể nhận lỗi đó.
+This test proves downstream stages remain failed; if production code discards the derived stage, callers can never observe that failure.
 
-### 19.3. Test tải/rejection
+### 19.3. Load and Rejection Testing
 
-Với executor có queue capacity nhỏ, dùng latch trong một test unit cô lập để giữ worker bận, submit thêm task, rồi xác minh rejection được báo thành **thất bại có kiểm soát**. Không dùng `CallerRunsPolicy` trong bài test này vì nó có thể chạy task trên thread submit và che lỗi cô lập.
+With a small-capacity executor queue, use a latch in an isolated unit test to keep workers busy, submit additional tasks, and verify rejections surface as **controlled failures**. Never use `CallerRunsPolicy` in this test since it may execute tasks on the submitting thread and mask isolation bugs.
 
-Nếu muốn kiểm tra driver I/O không bị callback chặn, chạy **load test** nhiều query độc lập cùng lúc, so sánh p95/p99 giữa `thenApply` với CPU nặng và `thenApplyAsync` có executor. Không rút ra kết luận hiệu năng từ một lần test vài record.
+To confirm driver I/O is never blocked by callbacks, run a **load test** with many concurrent independent queries comparing p95/p99 between heavy CPU inside `thenApply` vs. `thenApplyAsync` with an executor. Never draw performance conclusions from a tiny test of a few records.
 
-### 19.4. Các test nên bổ sung
+### 19.4. Additional Tests to Include
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Query trả 0 hàng | Không NPE; kết quả absent theo contract |
-| Query trả 1 hàng | Mapping nhẹ, CPU offload đúng executor |
-| Callback CPU ném exception | Stage lỗi; metrics/caller thấy đúng |
-| Executor queue đầy | Rejection/busy có kiểm soát, không chạy trên I/O |
-| Driver query timeout | Phân loại lỗi khác với lỗi CPU/rejection |
-| Client cancel HTTP request | Không mặc định DB request đã bị rollback |
-| Nhiều trang dữ liệu | `fetchNextPage()` non-blocking, giới hạn pages/in-flight |
-| Thay tenant/day giữa paging | Không dùng lại state không phù hợp |
-| Legacy HTTP chậm | Blocking pool bị giới hạn, không chặn driver I/O |
-| MDC/tracing qua executor | Context được truyền và dọn đúng |
-| Nhiều tenant/concurrent requests | Không lẫn dữ liệu/authorization |
-| Hot partition hoặc payload lớn | p99 và resource consumption được đo |
-| Repository `@Async` | Không nhầm việc schedule thread với non-blocking driver |
+| Query returns 0 rows | No NPE; absent result per contract |
+| Query returns 1 row | Light mapping, CPU offloaded to right executor |
+| CPU callback throws exception | Stage fails; metrics/callers observe it cleanly |
+| Executor queue full | Controlled busy/rejection; does not fall back onto I/O |
+| Driver query timeout | Classified separately from CPU/rejection errors |
+| Client cancels HTTP request | Do not assume DB request rolled back |
+| Multi-page data | Non-blocking `fetchNextPage()`, bounded pages/in-flight |
+| Tenant/day changes during paging | Stale paging state rejected |
+| Slow legacy HTTP | Blocking pool bounded without stalling driver I/O |
+| MDC/tracing across executors | Context propagated and cleared cleanly |
+| Multi-tenant concurrent requests | Zero cross-tenant leakage or auth bypass |
+| Hot partition or large payloads | p99 and resource usage measured |
+| `@Async` repository | Scheduled thread dispatch not mistaken for non-blocking driver |
 
-## 20. Lỗi phổ biến và cách khắc phục
+## 20. Common Mistakes and Fixes
 
-| Chống mẫu | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| `session.execute()` trong `thenApply` của driver | Có thể bị driver phát hiện, deadlock risk | `executeAsync` + `thenCompose` |
-| `future.join()` trong callback I/O | Chặn event loop | Nối stage, không block |
-| `Thread.sleep` trong callback | Kéo dài p99 cho request khác | Deadline/async timer hoặc offload |
-| Parse/decompress payload lớn bằng `thenApply` | Chiếm CPU driver I/O | `thenApplyAsync(..., cpuExecutor)` |
-| HTTP/JDBC sync trong `thenApply` | Chặn I/O thread | Client async hoặc blocking executor |
-| `thenApplyAsync` không có executor | Dùng pool mặc định khó kiểm soát | Executor rõ, bounded |
-| CPU và blocking chia một pool nhỏ | Downstream chậm chiếm hết CPU workers | Pool riêng, giới hạn riêng |
-| Queue worker vô hạn | Memory/latency tăng khi overload | Bounded queue + rejection |
-| `CallerRunsPolicy` để giảm rejection | CPU work rơi lại vào driver I/O thread | AbortPolicy và admission control |
-| Chỉ `thenAccept`, bỏ stage trả về | Lỗi có thể mất theo callback chain | Return stage, `whenComplete`/terminal handler |
-| `exceptionally` trả empty list mọi lỗi | Timeout bị che như “không có data” | Chỉ fallback khi contract cho phép |
-| `@Async` gọi từ `this.method()` | Bỏ qua Spring proxy | Gọi qua bean/proxy hoặc thiết kế khác |
-| `@Async` bọc API driver async vô điều kiện | Double scheduling | Dùng native async trực tiếp |
-| Tưởng `cancel(true)` rollback Cassandra | Sai trạng thái write | Idempotency và reconciliation |
-| Fetch mọi async page rồi collect | OOM, quá tải Cassandra | Xử lý từng trang và giới hạn |
-| Bỏ qua partition key vì “async nhanh” | Query sai/scan rộng | Thiết kế bảng theo truy vấn |
-| Trông chờ ThreadLocal qua executor | Mất tenant/tracing, nguy cơ lỗi quyền | Context rõ, propagation có kiểm soát |
+| `session.execute()` inside driver `thenApply` | Driver detection failure, deadlock risk | `executeAsync` + `thenCompose` |
+| `future.join()` inside I/O callback | Blocks event loop | Chain stages without blocking |
+| `Thread.sleep` inside callback | Inflates p99 for unrelated requests | Deadlines/async timers or offload |
+| Parsing/decompressing huge payloads in `thenApply` | Consumes driver I/O CPU | `thenApplyAsync(..., cpuExecutor)` |
+| Sync HTTP/JDBC inside `thenApply` | Blocks I/O threads | Async client or blocking executor |
+| `thenApplyAsync` without an executor | Uses default pool, hard to control | Explicit, bounded executor |
+| CPU and blocking sharing one small pool | Slow downstream starves CPU workers | Separate pools with separate bounds |
+| Unbounded worker queue | Memory/latency spike under overload | Bounded queue + rejection |
+| `CallerRunsPolicy` to avoid rejections | CPU work falls back onto driver I/O thread | `AbortPolicy` and admission control |
+| Calling `thenAccept` and dropping returned stage | Errors lost down the chain | Return stage, `whenComplete`/terminal handler |
+| `exceptionally` returning empty list on all errors | Masks timeouts as “no data” | Fallback only when contract allows |
+| Calling `@Async` via `this.method()` | Bypasses Spring proxy | Call through bean/proxy or redesign |
+| Wrapping native async driver API in `@Async` needlessly | Double scheduling | Use native async directly |
+| Assuming `cancel(true)` rolls back Cassandra | Broken write state | Idempotency and reconciliation |
+| Fetching and collecting all async pages | OOM, overloads Cassandra | Process page-by-page with bounds |
+| Omitting partition keys because “async is fast” | Invalid queries/wide scans | Query-driven table design |
+| Relying on `ThreadLocal` across executors | Lost tenant/tracing, auth bugs | Explicit context, controlled propagation |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập A — nhận diện callback nguy hiểm
+### Exercise A — Identifying a Dangerous Callback
 
 ~~~java
 session.executeAsync(statement)
@@ -1182,76 +1182,76 @@ session.executeAsync(statement)
         });
 ~~~
 
-Vì sao cách làm này làm giảm throughput? Ngoài việc `Thread.sleep` ném checked exception cần xử lý, phải sửa **ranh giới luồng** thế nào? Nếu mục tiêu là chờ một tác vụ I/O khác, nên dùng một API async và `thenCompose` hay một CPU executor?
+Why does this hurt throughput? Beyond the checked exception thrown by `Thread.sleep`, how should the **thread boundary** be fixed? If the goal is waiting on another I/O task, should you use an async API with `thenCompose` or a CPU executor?
 
-### Bài tập B — CPU executor
+### Exercise B — CPU Executor
 
-Một hệ thống dùng 4 CPU cores, phải tính score mất 10 ms CPU mỗi event. Hãy thiết kế `ThreadPoolTaskExecutor` với queue hữu hạn, đo throughput, active workers và rejection. Vì sao không tạo 1.000 CPU threads để tăng hiệu năng?
+A system with 4 CPU cores runs scoring taking 10 ms CPU per event. Design a `ThreadPoolTaskExecutor` with a bounded queue and measure throughput, active workers, and rejections. Why shouldn't you create 1,000 CPU threads to boost performance?
 
-### Bài tập C — blocking HTTP cũ
+### Exercise C — Legacy Blocking HTTP
 
-`LegacyGeoClient.lookup` có latency p99 = 2 giây. Hãy đưa nó ra khỏi callback I/O, tạo blocking executor, đặt request timeout và overload policy. Nếu downstream tăng latency lên 20 giây, cần cơ chế gì để không dồn queue vô hạn?
+`LegacyGeoClient.lookup` has a p99 latency of 2 seconds. Move it out of the I/O callback, create a blocking executor, and define request timeouts and an overload policy. If downstream latency jumps to 20 seconds, what prevents unbounded queue growth?
 
-### Bài tập D — truy vấn nối tiếp
+### Exercise D — Sequential Queries
 
-Một query trả `deviceId`, query tiếp theo lấy events của device/day. Viết chuỗi `executeAsync(...).thenCompose(...)` không dùng `get()/join()`; nêu cách xử lý query đầu trả `null`.
+One query returns `deviceId`, and the next fetches events for that device/day. Write an `executeAsync(...).thenCompose(...)` chain without `get()/join()`; explain how to handle `null` from the first query.
 
-### Bài tập E — paging và CPU
+### Exercise E — Paging and CPU
 
-Một partition có 800 events, page size 50. Thiết kế xử lý **một page CPU xong mới `fetchNextPage()`**, không materialize 800 events trong một danh sách lớn. Khi payload tăng từ 1 KB lên 2 MB, cần đánh giá lại page size và heap như thế nào?
+A partition holds 800 events with page size 50. Design processing so **one page's CPU work finishes before calling `fetchNextPage()`**, without materializing 800 events in one large list. If payloads grow from 1 KB to 2 MB, how should page size and heap be re-evaluated?
 
-### Bài tập F — lỗi callback
+### Exercise F — Callback Errors
 
-Một `whenComplete` chỉ log success, không log failure. Khi Cassandra timeout, stage downstream trạng thái gì? Vì sao phải **return/observe** stage thay vì bỏ qua nó? Nếu callback tự ném `IllegalArgumentException`, ai phải nhận lỗi?
+A `whenComplete` callback logs only success, not failure. When Cassandra times out, what state is the downstream stage in? Why must you **return/observe** the stage instead of discarding it? If the callback itself throws `IllegalArgumentException`, who receives that error?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Callback gắn vào `CompletionStage` của `executeAsync` thường chạy ở đâu?
-2. Nếu stage đã hoàn tất khi đăng ký `thenApply`, callback có thể chạy trên thread nào?
-3. Vì sao `session.execute()` trong callback Driver có nguy cơ deadlock?
-4. `thenApply` khác `thenCompose` về kiểu giá trị trả về thế nào?
-5. Khi cần CPU nặng, nên chọn toán tử/executor nào?
-6. `thenApplyAsync` không chỉ định executor có tự tạo pool cách ly nghiệp vụ không?
-7. `CallerRunsPolicy` nguy hiểm thế nào ở callback I/O?
-8. `AsyncCassandraOperations` khác Spring `@Async` về cơ chế nào?
-9. `AsyncResultSet.currentPage()` có chứa mọi hàng của truy vấn không?
-10. `fetchNextPage()` có bắt buộc block luồng gọi không?
-11. `CompletableFuture.orTimeout` có bảo đảm server ngừng xử lý mutation không?
-12. Vì sao không nên lưu tenant context chỉ trong `ThreadLocal` rồi dùng ở pool khác?
-13. `LOCAL_QUORUM` có chữa lỗi callback CPU chậm không?
-14. API bất đồng bộ có cho phép `WHERE` thiếu partition key không?
-15. CPU pool rejection nên được xử lý ra sao?
+1. Where do callbacks attached to `executeAsync`'s `CompletionStage` usually execute?
+2. If a stage has already completed when `thenApply` is registered, which thread might run the callback?
+3. Why does `session.execute()` inside a Driver callback risk deadlock?
+4. How do `thenApply` and `thenCompose` differ in return value types?
+5. Which operator/executor should you pick for heavy CPU work?
+6. Does `thenApplyAsync` without an executor create an isolated business pool?
+7. How is `CallerRunsPolicy` dangerous on I/O callbacks?
+8. Mechanically, how does `AsyncCassandraOperations` differ from Spring `@Async`?
+9. Does `AsyncResultSet.currentPage()` contain every row of a query?
+10. Does `fetchNextPage()` block the calling thread?
+11. Does `CompletableFuture.orTimeout` guarantee the server stopped processing a mutation?
+12. Why shouldn't tenant context live solely in `ThreadLocal` when crossing pools?
+13. Does `LOCAL_QUORUM` fix a slow CPU callback?
+14. Does an async API permit `WHERE` clauses missing the partition key?
+15. How should CPU pool rejections be handled?
 
-**Đáp án gợi ý:** (1) thường driver I/O khi response hoàn tất; (2) có thể là thread đăng ký; (3) chặn I/O event loop cần để hoàn tất request; (4) ánh xạ `T→U` vs làm phẳng `T→CompletionStage<U>`; (5) `thenApplyAsync(fn, cpuExecutor)`; (6) không; (7) fallback chạy việc nặng ngay trên driver thread; (8) native driver non-blocking vs schedule method trên TaskExecutor; (9) không; (10) không, trả stage; (11) không; (12) context có thể không propagate; (13) không; (14) không; (15) overload/busy, backoff, không chạy inline.
+**Suggested Answers:** (1) usually driver I/O when the response completes; (2) potentially the registering thread; (3) blocks the I/O event loop needed to complete requests; (4) mapping `T→U` vs. flattening `T→CompletionStage<U>`; (5) `thenApplyAsync(fn, cpuExecutor)`; (6) no; (7) fallback runs heavy work directly on the driver thread; (8) native non-blocking driver vs. scheduling a method on `TaskExecutor`; (9) no; (10) no, it returns a stage; (11) no; (12) context may not propagate; (13) no; (14) no; (15) overload/busy response with backoff, never running inline.
 
-## 22. Checklist trước khi triển khai
+## 22. Pre-Deployment Checklist
 
-- [ ] Truy vấn Cassandra có **đầy đủ partition key**, clustering/range đúng schema.
-- [ ] Dùng `executeAsync` hoặc `AsyncCassandraOperations` cho đường muốn non-blocking.
-- [ ] Không gọi `execute()`, `get()`, `join()` hay `sleep()` trong driver I/O callback.
-- [ ] `thenApply` và `whenComplete` chỉ thực hiện thao tác rất nhẹ, có giới hạn.
-- [ ] Query nối tiếp bằng `thenCompose`, không block để lấy kết quả.
-- [ ] CPU work dùng `thenApplyAsync(..., cpuExecutor)` với pool giới hạn.
-- [ ] Blocking legacy I/O được cô lập trên executor riêng hoặc thay bằng client async thật.
-- [ ] Không dùng `CallerRunsPolicy` nếu nó có thể chạy việc nặng trên driver I/O thread.
-- [ ] Executor queue hữu hạn, có metrics và chính sách reject/admission.
-- [ ] Có giới hạn tổng số request/stage in-flight và throughput phù hợp Cassandra.
-- [ ] Caller nhận/quan sát `CompletionStage`; exception không bị nuốt.
-- [ ] Phân biệt timeout/cancel/retry với kết quả mutation chưa xác định.
-- [ ] Có chính sách idempotency cho writes, counters và LWT.
-- [ ] Không coi `@Async` repository là native driver async mặc định.
-- [ ] `@Async` đã bật, gọi qua Spring proxy và chọn executor đúng khi sử dụng.
-- [ ] Reactive pipeline dùng `parallel` cho CPU, `boundedElastic` cho blocking khi phù hợp.
-- [ ] Async paging dùng `currentPage`/`fetchNextPage`, không gom mọi page không giới hạn.
-- [ ] Không đổi query/bind values khi tiếp tục paging state.
-- [ ] Kiểm soát payload size, projection và hot partitions.
-- [ ] Tenant/security/tracing context được truyền rõ qua executor, không phụ thuộc ThreadLocal ngầm.
-- [ ] Có integration test kiểm chứng offload thread, lỗi/rejection/paging.
-- [ ] Đã đo driver I/O, executor queue, p95/p99, timeout và in-flight.
-- [ ] Đã xác nhận phiên bản Java Driver/Spring Data và API cụ thể trước khi build.
-- [ ] Bài Markdown được ghi ở STEP 4; QA học thuật/Gradle/CI là bước riêng.
+- [ ] Cassandra queries supply the **full partition key** with schema-aligned clustering/ranges.
+- [ ] `executeAsync` or `AsyncCassandraOperations` used for non-blocking paths.
+- [ ] No `execute()`, `get()`, `join()`, or `sleep()` inside driver I/O callbacks.
+- [ ] `thenApply` and `whenComplete` perform only tiny, bounded operations.
+- [ ] Sequential queries chained via `thenCompose` without blocking.
+- [ ] CPU work dispatched with `thenApplyAsync(..., cpuExecutor)` on a bounded pool.
+- [ ] Legacy blocking I/O isolated on a dedicated executor or replaced with a true async client.
+- [ ] No `CallerRunsPolicy` where heavy work could fall back onto driver I/O threads.
+- [ ] Executor queues bounded, metered, with explicit rejection/admission policies.
+- [ ] Total in-flight requests/stages and throughput bounded to match Cassandra capacity.
+- [ ] Callers receive/observe `CompletionStage`; exceptions are never swallowed.
+- [ ] Timeouts/cancellations/retries distinguished from unknown mutation outcomes.
+- [ ] Idempotency policies in place for writes, counters, and LWTs.
+- [ ] `@Async` repositories not assumed to be native async driver execution.
+- [ ] `@Async` enabled, invoked through Spring proxies, and mapped to proper executors when used.
+- [ ] Reactive pipelines use `parallel` for CPU and `boundedElastic` for blocking when appropriate.
+- [ ] Async paging uses `currentPage`/`fetchNextPage` rather than unbounded page collection.
+- [ ] Query/bind values kept unchanged when resuming paging state.
+- [ ] Payload sizes, projections, and hot partitions controlled.
+- [ ] Tenant/security/tracing context passed explicitly across executors without relying on implicit `ThreadLocal`.
+- [ ] Integration tests verify offloaded threads, errors, rejections, and paging.
+- [ ] Driver I/O, executor queues, p95/p99, timeouts, and in-flight counts measured.
+- [ ] Exact Java Driver/Spring Data versions and APIs verified before building.
+- [ ] Markdown lesson authored at STEP 4; academic QA/Gradle/CI are separate steps.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Cassandra Java Driver 4.19 — Async Programming](https://apache.github.io/cassandra-java-driver/4.19.0/core/async/).
 - [Apache Cassandra Java Driver 4 — Paging](https://docs.datastax.com/en/developer/java-driver/latest/manual/core/paging/).

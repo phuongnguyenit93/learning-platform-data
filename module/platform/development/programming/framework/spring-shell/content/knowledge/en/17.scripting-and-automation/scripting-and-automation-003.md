@@ -1,26 +1,26 @@
-# Đường dẫn tệp, thư mục làm việc và mã hóa văn bản
+# File Paths, Working Directory, and Text Encoding
 
-Script Spring Shell thường đọc lệnh từ một tệp, còn chính các command trong script có thể đọc hoặc ghi thêm cấu hình, dữ liệu và báo cáo. Những lỗi như “không tìm thấy file”, đọc nhầm thư mục, tiếng Việt thành ký tự lỗi hoặc script chạy được trong IDE nhưng thất bại trên máy khác thường xuất phát từ ba yếu tố: đường dẫn, thư mục làm việc và encoding.
+Spring Shell scripts often read commands from a file, while the commands inside the script may read or write additional configuration, data, and reports. Errors such as "file not found", reading the wrong directory, Vietnamese characters turning into garbled text, or a script working in the IDE but failing on another machine usually stem from three factors: paths, working directory, and encoding.
 
-Để script chạy ổn định, cần xác định rõ file nằm ở đâu, đường dẫn tương đối được tính từ đâu và văn bản được giải mã bằng charset nào. Bài học này tập trung vào built-in `script` của Spring Shell, Java NIO `Path`/`Files` và cách tổ chức tệp để chạy được trong IDE, terminal, CI và môi trường đóng gói.
+For scripts to run reliably, you need to determine where files live, where relative paths are resolved from, and which charset is used to decode text. This lesson focuses on Spring Shell's built-in `script` command, Java NIO `Path`/`Files`, and how to organize files to run consistently across IDEs, terminals, CI, and packaged environments.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Đường dẫn tệp | Cách định vị một file hoặc thư mục trong file system | `scripts/setup.shell` |
-| Working directory | Thư mục hiện hành của tiến trình Java | `/opt/task-cli` |
-| Charset/encoding | Quy tắc chuyển byte trong file thành ký tự và ngược lại | UTF-8 |
+| File path | How a file or directory is located in the filesystem | `scripts/setup.shell` |
+| Working directory | The current directory of the Java process | `/opt/task-cli` |
+| Charset/encoding | Rules for converting bytes in a file into characters and vice versa | UTF-8 |
 
-Một đường dẫn tương đối không tự mô tả thư mục gốc. Nó cần được kết hợp với working directory hoặc một thư mục gốc do ứng dụng quy định. Tương tự, một file chứa tiếng Việt chỉ được đọc đúng nếu chương trình dùng charset phù hợp với charset đã dùng khi lưu file.
+A relative path does not specify its root directory on its own. It must be combined with the working directory or a base directory defined by the application. Similarly, a file containing Vietnamese text is read correctly only if the program uses a charset matching the one used when saving the file.
 
-Đừng nhầm **đường dẫn script** với **đường dẫn dữ liệu mà command bên trong script sử dụng**. Ví dụ `script` mở `scripts/deploy.shell`, nhưng một dòng trong file gọi `import-config config/app.yml`. Đường dẫn `config/app.yml` được command xử lý theo quy tắc của command đó; Java thường giải quyết đường dẫn tương đối theo working directory của tiến trình, không tự động theo thư mục chứa `deploy.shell`.
+Do not confuse the **script path** with **data paths used by commands inside the script**. For example, `script` opens `scripts/deploy.shell`, but a line inside the file calls `import-config config/app.yml`. The path `config/app.yml` is handled according to that command's rules; Java typically resolves relative paths against the process working directory, not automatically relative to the directory containing `deploy.shell`.
 
-## 2. Working directory là gì?
+## 2. What Is the Working Directory?
 
-Working directory (thư mục làm việc hiện tại) là thư mục mà tiến trình Java xem như điểm bắt đầu khi giải quyết đường dẫn tương đối. Với file system mặc định của Java, thư mục này được thể hiện bởi system property `user.dir` và thường là thư mục mà JVM được khởi chạy.
+The working directory (current working directory) is the directory that the Java process uses as the starting point when resolving relative paths. With Java's default filesystem, this directory is represented by the `user.dir` system property and is typically the directory from which the JVM was launched.
 
-Có thể in ra để chẩn đoán:
+You can print it for diagnostics:
 
 ```java
 System.out.println("user.dir = " + System.getProperty("user.dir"));
@@ -28,26 +28,26 @@ System.out.println("working directory = "
         + Path.of("").toAbsolutePath().normalize());
 ```
 
-Working directory có thể khác nhau tùy cách khởi chạy:
+The working directory can vary depending on how the process is launched:
 
-- IDE dùng giá trị trong cấu hình Run/Debug.
-- Terminal thường dùng thư mục hiện hành tại thời điểm gọi `java -jar`.
-- CI runner dùng thư mục checkout hoặc thư mục làm việc do job chỉ định.
-- Container dùng `WORKDIR` trong image hoặc thư mục được truyền lúc chạy container.
-- Service manager có thể thiết lập working directory riêng cho tiến trình.
+- An IDE uses the value in the Run/Debug configuration.
+- A terminal usually uses the current directory at the time `java -jar` is invoked.
+- A CI runner uses the checkout directory or the working directory specified by the job.
+- A container uses `WORKDIR` from the image or the directory passed when running the container.
+- A service manager may configure a dedicated working directory for the process.
 
-Vì vậy, không giả định working directory luôn là thư mục chứa file JAR, thư mục dự án hoặc thư mục chứa script. Hãy cấu hình rõ và ghi nhận giá trị thực tế khi cần chẩn đoán.
+Therefore, do not assume the working directory is always the directory containing the JAR file, the project directory, or the directory containing the script. Configure it explicitly and log the actual value when diagnosing issues.
 
-## 3. Đường dẫn tuyệt đối và tương đối
+## 3. Absolute Paths vs. Relative Paths
 
-Đường dẫn tuyệt đối xác định vị trí từ gốc của file system hoặc volume, ví dụ:
+An absolute path specifies a location starting from the root of the filesystem or volume, for example:
 
 ```text
 /opt/task-cli/scripts/deploy.shell
 C:/work/task-cli/scripts/deploy.shell
 ```
 
-Đường dẫn tương đối được giải quyết dựa trên working directory:
+A relative path is resolved against the working directory:
 
 ```text
 scripts/deploy.shell
@@ -55,13 +55,13 @@ scripts/deploy.shell
 data/output/report.csv
 ```
 
-Nếu tiến trình có `user.dir=/opt/task-cli`, đường dẫn `scripts/deploy.shell` được giải quyết thành `/opt/task-cli/scripts/deploy.shell`. Nếu IDE chạy với `user.dir=/tmp/run-config`, cùng chuỗi đó lại trỏ đến `/tmp/run-config/scripts/deploy.shell`.
+If the process has `user.dir=/opt/task-cli`, the path `scripts/deploy.shell` resolves to `/opt/task-cli/scripts/deploy.shell`. If the IDE runs with `user.dir=/tmp/run-config`, the exact same string points to `/tmp/run-config/scripts/deploy.shell`.
 
-Đường dẫn tuyệt đối phù hợp với lệnh vận hành cần chỉ rõ một file cụ thể. Đường dẫn tương đối phù hợp với cấu trúc thư mục dự án khi ứng dụng kiểm soát working directory. Với script dùng trong nhiều môi trường, nên truyền đường dẫn gốc qua cấu hình thay vì dựa vào một thư mục ngầm định.
+Absolute paths suit operational commands that need to point to a specific file. Relative paths suit a project directory structure when the application controls the working directory. For scripts used across multiple environments, pass the root path via configuration instead of relying on an implicit directory.
 
-## 4. Dùng `Path` thay vì ghép chuỗi đường dẫn
+## 4. Using `Path` Instead of Concatenating Path Strings
 
-Java NIO cung cấp `Path` và `Paths` để biểu diễn đường dẫn độc lập hơn với hệ điều hành. Dùng `resolve` để nối các thành phần đường dẫn, `normalize` để rút gọn `.` và `..`, `toAbsolutePath` để tạo đường dẫn tuyệt đối theo working directory hiện tại.
+Java NIO provides `Path` and `Paths` to represent paths in a more OS-independent way. Use `resolve` to join path segments, `normalize` to simplify `.` and `..`, and `toAbsolutePath` to produce an absolute path based on the current working directory.
 
 ```java
 import java.nio.file.Path;
@@ -76,73 +76,73 @@ Path absoluteScriptPath = scriptPath.toAbsolutePath().normalize();
 System.out.println(absoluteScriptPath);
 ```
 
-Tránh ghép chuỗi bằng dấu `/` hoặc `\\`:
+Avoid concatenating strings with `/` or `\\`:
 
 ```java
-// Không nên ghép chuỗi theo hệ điều hành
+// Avoid OS-specific string concatenation
 String path = root + "/scripts/" + fileName;
 
-// Nên dùng Path
+// Prefer Path
 Path path = rootPath.resolve("scripts").resolve(fileName);
 ```
 
-`Path.normalize()` chỉ chuẩn hóa cấu trúc đường dẫn về mặt từ vựng; nó không kiểm tra file có tồn tại và không giải quyết symbolic link. `toRealPath()` trả về đường dẫn thực đã phân giải, yêu cầu mục tiêu tồn tại và có thể truy cập.
+`Path.normalize()` only normalizes the path structure lexically; it does not check whether the file exists and does not resolve symbolic links. `toRealPath()` returns the resolved real path, requiring the target to exist and be accessible.
 
-## 5. Built-in `script` và khác biệt giữa phiên bản
+## 5. Built-in `script` Command and Differences Between Versions
 
-Lệnh `script` đọc một file chứa các command rồi thực thi lần lượt. Cách truyền file và khả năng dùng Spring resource đã thay đổi theo phiên bản:
+The `script` command reads a file containing commands and executes them sequentially. How the file is passed and whether Spring resources are supported have changed across versions:
 
-| Phiên bản | Cách chỉ định file theo tài liệu |
+| Version | Documented way to specify the file |
 | --- | --- |
-| Spring Shell 3.4.3 | Nhận một local file argument; kiểm tra `help script` của bản đang dùng để xác nhận cú pháp option |
-| Spring Shell 4.0.3 | Dùng option `--file` với đường dẫn file tuyệt đối |
-| Spring Shell 4.0.4 | Nhận đường dẫn file tuyệt đối hoặc Spring resource reference như `classpath:` và `file:` |
+| Spring Shell 3.4.3 | Accepts a local file argument; check `help script` on your running version to confirm option syntax |
+| Spring Shell 4.0.3 | Uses the `--file` option with an absolute file path |
+| Spring Shell 4.0.4 | Accepts an absolute file path or Spring resource references such as `classpath:` and `file:` |
 
-Ví dụ Spring Shell 4.0.3:
+Spring Shell 4.0.3 example:
 
 ```text
 script --file /opt/task-cli/scripts/deploy.shell
 ```
 
-Trên Windows, có thể dùng đường dẫn tuyệt đối và đặt trong dấu nháy khi có khoảng trắng:
+On Windows, you can use an absolute path and wrap it in quotes when it contains spaces:
 
 ```text
 script --file "C:/work/task cli/scripts/deploy.shell"
 ```
 
-Spring Shell 4.0.4 còn cho phép tham chiếu resource:
+Spring Shell 4.0.4 also allows resource references:
 
 ```text
 script --file classpath:scripts/bootstrap.shell
 script --file file:/opt/task-cli/scripts/deploy.shell
 ```
 
-`classpath:` phù hợp với script mẫu được đóng gói cùng ứng dụng và chỉ đọc. `file:` phù hợp với file nằm ngoài JAR mà người vận hành có thể cập nhật. Khả năng này được ghi trong tài liệu 4.0.4; không mặc định áp dụng cú pháp resource reference cho Spring Shell 4.0.3 hoặc 3.4.3. <Link url="https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/script.html" title="Script — Spring Shell 3.4.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/commands/builtin/script.html" title="Script — Spring Shell 4.0.4"/>.
+`classpath:` is suitable for read-only sample scripts packaged with the application. `file:` is suitable for files outside the JAR that operators can update. This capability is documented in 4.0.4; do not assume resource reference syntax applies to Spring Shell 4.0.3 or 3.4.3. <Link url="https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/script.html" title="Script — Spring Shell 3.4.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/commands/builtin/script.html" title="Script — Spring Shell 4.0.4"/>.
 
-## 6. Cú pháp và nội dung của script file
+## 6. Script File Syntax and Contents
 
-Tài liệu Spring Shell mô tả file script là danh sách command được thực thi theo thứ tự. Các dòng bắt đầu bằng `//` là comment. Spring Shell 3.4.3 còn mô tả dấu gạch chéo ngược ở cuối dòng để nối dòng lệnh tiếp theo. Tài liệu Spring Shell 4.0.3/4.0.4 mô tả một command trên mỗi dòng và comment `//`; không nên mặc định tính năng line continuation của 3.4 hoạt động giống hệt trong mọi bản 4.x.
+The Spring Shell documentation describes a script file as a list of commands executed in order. Lines starting with `//` are comments. Spring Shell 3.4.3 also documents a trailing backslash at the end of a line to continue onto the next line. The Spring Shell 4.0.3/4.0.4 documentation describes one command per line and `//` comments; do not assume the 3.4 line-continuation feature behaves identically in all 4.x releases.
 
-Ví dụ file `deploy.shell`:
+Example `deploy.shell` file:
 
 ```text
-// Chọn cấu hình triển khai
+// Select deployment configuration
 config use staging
 environment show
 
-// Kiểm tra trước khi triển khai
+// Pre-deployment checks
 artifact verify --file build/app.jar
 deploy --environment staging --version 2.5.0
 deployment status
 ```
 
-Các dòng command được chạy theo thứ tự. Nếu command sau phụ thuộc kết quả command trước, hãy sắp xếp rõ ràng và xác định cách xử lý khi một command lỗi. Đừng đưa mật khẩu hoặc token trực tiếp vào script vì file có thể được lưu trong repository, backup hoặc log.
+Command lines run in order. If a later command depends on the outcome of an earlier one, order them explicitly and define how failures are handled. Do not put passwords or tokens directly into scripts, as files may be stored in repositories, backups, or logs.
 
-Nếu script cần một file cấu hình khác, hãy truyền đường dẫn theo hợp đồng của command đó. Để tránh phụ thuộc working directory, có thể dùng đường dẫn tuyệt đối hoặc cấu hình một thư mục dữ liệu gốc mà mọi command cùng tuân theo.
+If a script needs another configuration file, pass its path according to that command's contract. To avoid depending on the working directory, use an absolute path or configure a root data directory that all commands follow.
 
-## 7. Đường dẫn của script và đường dẫn trong script
+## 7. Script Path vs. Paths Inside the Script
 
-Giả sử cấu trúc triển khai:
+Suppose the deployment layout is:
 
 ```text
 /opt/task-cli/
@@ -155,15 +155,15 @@ Giả sử cấu trúc triển khai:
     exports/
 ```
 
-Nếu tiến trình được chạy với working directory `/opt/task-cli`, script có thể gọi command với đường dẫn tương đối `config/staging.yml`. Nhưng nếu người vận hành chạy JAR từ `/tmp`, command sẽ tìm `/tmp/config/staging.yml` trừ khi ứng dụng tự áp dụng một base directory khác.
+If the process runs with working directory `/opt/task-cli`, the script can invoke a command with the relative path `config/staging.yml`. However, if an operator runs the JAR from `/tmp`, the command will look for `/tmp/config/staging.yml` unless the application explicitly applies a different base directory.
 
-Đường dẫn của chính file script cũng không tự động trở thành working directory cho các command trong file. Nếu muốn đường dẫn tương đối trong script được tính theo thư mục chứa script, ứng dụng cần chủ động thiết kế quy ước đó: ví dụ custom script runner truyền script base directory vào context hoặc yêu cầu command nhận tham số gốc rõ ràng.
+The directory of the script file itself does not automatically become the working directory for commands inside the file. If you want relative paths inside a script to resolve relative to the script's directory, the application must actively design that convention: for example, a custom script runner passing the script base directory into context or requiring commands to accept an explicit root parameter.
 
-Một quy ước dễ vận hành là cấu hình `app.data-directory` hoặc `app.workspace`, chuẩn hóa thành một `Path` tuyệt đối lúc khởi động, rồi mọi command dùng service chung để resolve file dưới thư mục đó.
+An easy-to-operate convention is configuring `app.data-directory` or `app.workspace`, normalizing it into an absolute `Path` at startup, and having every command use a shared service to resolve files under that directory.
 
-## 8. Kiểm tra file và thư mục trước khi đọc hoặc ghi
+## 8. Checking Files and Directories Before Reading or Writing
 
-Lớp `Files` cung cấp các thao tác kiểm tra và tạo thư mục:
+The `Files` class provides operations for checking and creating directories:
 
 ```java
 import java.io.IOException;
@@ -175,24 +175,24 @@ Path script = Path.of("scripts", "deploy.shell")
         .normalize();
 
 if (!Files.exists(script)) {
-    throw new IllegalArgumentException("Không tìm thấy script: " + script);
+    throw new IllegalArgumentException("Script not found: " + script);
 }
 if (!Files.isRegularFile(script)) {
-    throw new IllegalArgumentException("Đường dẫn không phải file thường: " + script);
+    throw new IllegalArgumentException("Path is not a regular file: " + script);
 }
 if (!Files.isReadable(script)) {
-    throw new IllegalArgumentException("Không có quyền đọc script: " + script);
+    throw new IllegalArgumentException("No read permission for script: " + script);
 }
 
 Path outputDirectory = Path.of("data", "exports");
 Files.createDirectories(outputDirectory);
 ```
 
-`Files.createDirectories` tạo cả các thư mục cha còn thiếu và không báo lỗi chỉ vì thư mục đã tồn tại. Khi ghi file, kiểm tra thư mục cha và quyền ghi; khi đọc, kiểm tra file tồn tại, là file thường và đọc được. Các kiểm tra này giúp thông báo sớm, nhưng thao tác đọc/ghi vẫn phải bắt và xử lý `IOException` vì file hoặc quyền có thể thay đổi sau lúc kiểm tra.
+`Files.createDirectories` creates any missing parent directories and does not throw an error just because the directory already exists. When writing a file, check the parent directory and write permission; when reading, check that the file exists, is a regular file, and is readable. These checks help report errors early, but read/write operations must still catch and handle `IOException` because files or permissions can change after the check.
 
-## 9. Giới hạn đường dẫn trong một workspace
+## 9. Restricting Paths Within a Workspace
 
-Nếu command chỉ được phép đọc script trong một thư mục, không kiểm tra bằng `String.startsWith`. Cách so sánh chuỗi có thể nhầm `/workspace/scripts-old` là con của `/workspace/scripts`. Hãy dùng `Path` theo từng thành phần và phân giải symbolic link khi file đã tồn tại.
+If a command is only allowed to read scripts inside a specific directory, do not validate with `String.startsWith`. String comparison can mistakenly treat `/workspace/scripts-old` as a child of `/workspace/scripts`. Use `Path` component-by-component and resolve symbolic links when the file already exists.
 
 ```java
 import java.io.IOException;
@@ -203,40 +203,40 @@ Path allowedRoot = Path.of("/opt/task-cli/scripts").toRealPath();
 Path requested = allowedRoot.resolve(userSuppliedName).normalize();
 
 if (!requested.startsWith(allowedRoot)) {
-    throw new IllegalArgumentException("Script nằm ngoài thư mục cho phép.");
+    throw new IllegalArgumentException("Script is outside the allowed directory.");
 }
 
 Path realScript = requested.toRealPath();
 if (!realScript.startsWith(allowedRoot)) {
-    throw new IllegalArgumentException("Script trỏ ra ngoài thư mục cho phép.");
+    throw new IllegalArgumentException("Script points outside the allowed directory.");
 }
 if (!Files.isRegularFile(realScript) || !Files.isReadable(realScript)) {
-    throw new IllegalArgumentException("Script không phải file có thể đọc.");
+    throw new IllegalArgumentException("Script is not a readable file.");
 }
 ```
 
-`normalize()` ngăn đường dẫn kiểu `../secret.txt` thoát khỏi root về mặt từ vựng; `toRealPath()` giúp phát hiện symbolic link trỏ ra ngoài root. Nếu ứng dụng ghi file mới, file đích có thể chưa tồn tại nên cần xác minh thư mục cha thực tế rồi mới resolve tên file. Với môi trường nhiều tiến trình có thể thay đổi symlink đồng thời, cần thiết kế quyền file và thao tác mở file an toàn để tránh race condition.
+`normalize()` lexically prevents paths like `../secret.txt` from escaping the root; `toRealPath()` helps detect symbolic links pointing outside the root. If the application writes a new file, the target file may not exist yet, so verify the real parent directory first before resolving the file name. In environments where multiple processes may modify symlinks concurrently, design file permissions and safe file-opening operations to avoid race conditions.
 
-## 10. Encoding của tệp văn bản
+## 10. Text File Encoding
 
-File lưu byte; Java xử lý văn bản dưới dạng ký tự. Charset quy định cách giải mã byte thành ký tự khi đọc và mã hóa ký tự thành byte khi ghi. Nếu file được lưu bằng UTF-8 nhưng chương trình đọc bằng charset khác, chữ tiếng Việt có dấu có thể bị sai.
+Files store bytes; Java processes text as characters. A charset defines how bytes are decoded into characters when reading and how characters are encoded into bytes when writing. If a file is saved as UTF-8 but read by a program using a different charset, accented Vietnamese characters can become corrupted.
 
-Với script, YAML, JSON, CSV và file cấu hình văn bản, nên thống nhất UTF-8. Không dựa vào charset mặc định của máy hoặc constructor cũ có thể dùng platform default như `FileReader`/`FileWriter` không chỉ định charset.
+For scripts, YAML, JSON, CSV, and text configuration files, standardize on UTF-8. Do not rely on the machine's default charset or legacy constructors that may use the platform default, such as `FileReader`/`FileWriter` without an explicit charset.
 
-Trong Java NIO:
+In Java NIO:
 
-- `Files.newBufferedReader(path)` đọc UTF-8.
-- `Files.readString(path)` đọc UTF-8 từ Java 11 trở lên.
-- Có thể chỉ định charset tường minh bằng overload nhận `Charset`.
-- Khi ghi, dùng `Files.newBufferedWriter(path, StandardCharsets.UTF_8, ...)` hoặc `Files.writeString(..., StandardCharsets.UTF_8, ...)`.
+- `Files.newBufferedReader(path)` reads UTF-8.
+- `Files.readString(path)` reads UTF-8 starting in Java 11.
+- You can specify a charset explicitly using the overloads that accept `Charset`.
+- When writing, use `Files.newBufferedWriter(path, StandardCharsets.UTF_8, ...)` or `Files.writeString(..., StandardCharsets.UTF_8, ...)`.
 
-Tài liệu Java xác nhận các overload không nhận charset của `Files.newBufferedReader` và `Files.readString` sử dụng UTF-8. <Link url="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html" title="Java 17 — Files API"/>.
+The Java documentation confirms that the no-charset overloads of `Files.newBufferedReader` and `Files.readString` use UTF-8. <Link url="https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html" title="Java 17 — Files API"/>.
 
-Tài liệu built-in `script` của Spring Shell mô tả cách chỉ định file, command theo dòng và comment, nhưng không công bố một cam kết charset thống nhất cho mọi nhánh phiên bản. Vì vậy, không suy luận rằng built-in `script` luôn đọc UTF-8 chỉ từ việc Java NIO có API mặc định UTF-8. Nếu script chứa tiếng Việt hoặc ký tự ngoài ASCII, hãy kiểm tra với đúng release Spring Shell đang dùng; nếu ứng dụng tự đọc script, chỉ định `StandardCharsets.UTF_8` như các ví dụ dưới đây.
+Spring Shell's built-in `script` documentation describes how to specify the file, commands per line, and comments, but does not publish a uniform charset guarantee across all release branches. Therefore, do not infer that built-in `script` always reads UTF-8 simply because Java NIO has UTF-8 default APIs. If a script contains Vietnamese or non-ASCII characters, test it with the exact Spring Shell release you are using; if the application reads scripts itself, specify `StandardCharsets.UTF_8` as shown in the examples below.
 
-## 11. Đọc và ghi UTF-8 bằng `Files`
+## 11. Reading and Writing UTF-8 with `Files`
 
-Với file nhỏ, có thể đọc toàn bộ nội dung:
+For small files, you can read the entire content:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -247,7 +247,7 @@ Path configFile = Path.of("config", "staging.yml");
 String content = Files.readString(configFile, StandardCharsets.UTF_8);
 ```
 
-Với file lớn hoặc cần xử lý từng dòng, dùng `BufferedReader`:
+For large files or line-by-line processing, use `BufferedReader`:
 
 ```java
 import java.io.BufferedReader;
@@ -267,9 +267,9 @@ try (BufferedReader reader = Files.newBufferedReader(
 }
 ```
 
-`processLine` là phương thức xử lý từng dòng do ứng dụng định nghĩa; thay nó bằng logic đọc cấu hình hoặc xử lý bản ghi của command.
+`processLine` is an application-defined method for processing each line; replace it with the command's configuration-reading or record-processing logic.
 
-Khi ghi, chỉ định rõ charset và chính sách mở file:
+When writing, explicitly specify the charset and file-opening policy:
 
 ```java
 import java.io.BufferedWriter;
@@ -287,32 +287,32 @@ try (BufferedWriter writer = Files.newBufferedWriter(
         StandardOpenOption.CREATE,
         StandardOpenOption.TRUNCATE_EXISTING,
         StandardOpenOption.WRITE)) {
-    writer.write("Kết quả triển khai thành công");
+    writer.write("Deployment succeeded");
     writer.newLine();
 }
 ```
 
-`TRUNCATE_EXISTING` xóa nội dung cũ trước khi ghi. Nếu muốn thêm vào cuối file, dùng `APPEND` và xác định rõ khi file chưa tồn tại có cần `CREATE` hay không. Không dùng chế độ ghi đè cho file quan trọng nếu chưa có chính sách backup hoặc ghi nguyên tử phù hợp.
+`TRUNCATE_EXISTING` erases existing content before writing. If you want to append to the end of the file, use `APPEND` and decide explicitly whether `CREATE` is needed when the file does not exist yet. Do not use overwrite mode on important files without an appropriate backup or atomic write strategy.
 
-## 12. BOM, line ending và ký tự tiếng Việt
+## 12. BOM, Line Endings, and Vietnamese Characters
 
-UTF-8 không yêu cầu byte order mark (BOM). Một số editor có thể lưu file UTF-8 kèm BOM; khi giải mã bằng UTF-8 thông thường, ký tự BOM có thể xuất hiện ở đầu chuỗi dưới dạng `\uFEFF`. Nếu parser không xử lý ký tự này, command đầu tiên trong script có thể bị nhận diện sai.
+UTF-8 does not require a byte order mark (BOM). Some editors may save UTF-8 files with a BOM; when decoded as standard UTF-8, the BOM character can appear at the start of the string as `\uFEFF`. If a parser does not handle this character, the first command in the script may be misidentified.
 
-Khuyến nghị:
+Recommendations:
 
-- Lưu script UTF-8 không BOM nếu parser không công bố hỗ trợ BOM.
-- Nếu nhận file từ nguồn bên ngoài, kiểm tra ký tự đầu tiên và xử lý BOM một cách tường minh.
-- Dùng font terminal hỗ trợ tiếng Việt; encoding của file đúng không tự bảo đảm terminal hiển thị đúng.
-- Giữ line ending LF hoặc CRLF nhất quán trong cùng repository.
-- Kiểm tra file có dòng cuối kết thúc bằng newline nếu công cụ xử lý theo dòng.
+- Save scripts as UTF-8 without BOM if the parser does not advertise BOM support.
+- If receiving files from external sources, inspect the first character and handle BOM explicitly.
+- Use a terminal font that supports Vietnamese; correct file encoding alone does not guarantee the terminal renders glyphs properly.
+- Keep LF or CRLF line endings consistent within the same repository.
+- Check that the final line ends with a newline if tools process line-by-line.
 
-`BufferedReader.readLine()` đọc được dòng kết thúc bằng LF, CRLF hoặc CR và bỏ ký tự kết thúc dòng khỏi chuỗi trả về. Nếu ứng dụng cần giữ nguyên line ending để ghi lại nội dung, không dùng `readLine()` như một phép round-trip vì nó không giữ lại dấu phân cách dòng.
+`BufferedReader.readLine()` reads lines ending in LF, CRLF, or CR and strips the line-ending characters from the returned string. If the application needs to preserve original line endings when writing content back, do not use `readLine()` as a round-trip because it does not retain the line separator.
 
-## 13. Resource `classpath:` khác với đường dẫn file
+## 13. `classpath:` Resources Differ from File Paths
 
-Một resource nằm trong `src/main/resources` thường được đóng gói bên trong JAR. Khi chạy từ IDE, resource có thể trông giống một file trong thư mục build; khi chạy JAR, resource có thể nằm bên trong archive và không có đường dẫn file hệ thống tương ứng.
+A resource placed in `src/main/resources` is normally packaged inside the JAR. When running from an IDE, the resource may look like a file in the build directory; when running the JAR, the resource may reside inside an archive and have no corresponding filesystem path.
 
-Vì vậy, không nên chuyển mọi `classpath:` resource thành `File` hoặc `Path`. Dùng Spring `Resource` để đọc resource:
+Therefore, you should not convert every `classpath:` resource into a `File` or `Path`. Use Spring `Resource` to read resources:
 
 ```java
 import java.io.IOException;
@@ -344,75 +344,75 @@ public class ScriptTemplateLoader {
 }
 ```
 
-Resource có thể đại diện classpath, file hoặc nguồn khác; `getInputStream()` là cách đọc tổng quát. Với file người dùng có thể sửa, dùng filesystem path bên ngoài JAR. Với script mẫu chỉ đọc, `classpath:` giúp đóng gói cùng ứng dụng. Built-in `script` chỉ hỗ trợ các dạng resource được tài liệu của phiên bản công bố; Spring Shell 4.0.4 có mô tả `classpath:` và `file:` trong option `--file`.
+`Resource` can represent a classpath entry, file, or other source; `getInputStream()` is the general way to read it. For files that users can edit, use a filesystem path outside the JAR. For read-only template scripts, `classpath:` helps package them with the application. Built-in `script` only supports the resource forms documented by the version in use; Spring Shell 4.0.4 documents `classpath:` and `file:` in the `--file` option.
 
-## 14. Kiểm thử script trong nhiều working directory
+## 14. Testing Scripts Across Multiple Working Directories
 
-Một bài test chạy từ thư mục dự án có thể che giấu lỗi đường dẫn. Hãy thử cùng một JAR và cùng một script từ nhiều working directory khác nhau:
+A test run from the project directory can hide path bugs. Test the same JAR and the same script from multiple different working directories:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Chạy từ thư mục gốc dự án | Đường dẫn tương đối theo quy ước hoạt động |
-| Chạy từ thư mục khác | Không vô tình phụ thuộc vào vị trí dự án |
-| Chạy trong IDE | Working directory khớp cấu hình Run/Debug |
-| Chạy executable JAR | File ngoài JAR được tìm đúng vị trí |
-| Chạy trong container | `WORKDIR` và volume mount khớp cấu hình |
-| Đường dẫn có dấu cách hoặc Unicode | Parser và file system nhận đúng path |
-| File UTF-8 tiếng Việt | Nội dung đọc đúng dấu và không có ký tự thay thế |
-| File có BOM | Parser không nhận nhầm BOM thành ký tự đầu command |
-| File CRLF/LF | Script được đọc theo dòng đúng |
+| Running from the project root | Convention-based relative paths work |
+| Running from another directory | No accidental dependency on the project location |
+| Running in the IDE | Working directory matches the Run/Debug configuration |
+| Running the executable JAR | External files outside the JAR are located properly |
+| Running in a container | `WORKDIR` and volume mounts match configuration |
+| Paths with spaces or Unicode | Parser and filesystem accept the path properly |
+| UTF-8 file with Vietnamese | Content reads with proper accents and no replacement characters |
+| File with BOM | Parser does not mistake BOM for the first character of the command |
+| CRLF/LF files | Script is read line-by-line properly |
 
-Khi kiểm thử built-in `script`, dùng đúng cú pháp của phiên bản Spring Shell đang chạy. Kiểm tra command đầu tiên, một command có đường dẫn tương đối, một comment `//` và một command có giá trị tiếng Việt. Với Spring Shell 3.4.3, kiểm tra thêm line continuation nếu script sử dụng dấu `\\` cuối dòng.
+When testing the built-in `script` command, use the exact syntax of the running Spring Shell version. Test the first command, a command with a relative path, a `//` comment, and a command containing Vietnamese values. On Spring Shell 3.4.3, also test line continuation if the script uses a trailing `\\` at the end of a line.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to resolve |
 | --- | --- | --- |
-| IDE chạy được nhưng JAR không tìm thấy file | Working directory khác nhau | In `user.dir`, cấu hình working directory hoặc dùng base directory rõ ràng |
-| Script file không được mở | Dùng relative path trong khi phiên bản yêu cầu absolute path | Kiểm tra tài liệu đúng phiên bản và truyền đường dẫn tuyệt đối |
-| `classpath:` bị báo không phải file | Đang coi Spring Resource như filesystem path | Dùng Resource API hoặc built-in `script` hỗ trợ resource trong phiên bản tương ứng |
-| Command trong script không tìm thấy config | Đường dẫn tương đối được tính theo process working directory | Dùng absolute path hoặc cấu hình workspace root |
-| Tên file có dấu cách bị tách | Không quote giá trị option | Đặt toàn bộ đường dẫn trong dấu nháy phù hợp parser |
-| Tiếng Việt thành ký tự lỗi | Charset đọc và charset lưu khác nhau | Chuẩn hóa UTF-8 và chỉ định `StandardCharsets.UTF_8` |
-| Command đầu tiên không nhận diện | File có UTF-8 BOM chưa được xử lý | Lưu UTF-8 không BOM hoặc loại BOM tường minh |
-| Script chạy khác giữa Windows và Linux | Dùng dấu phân cách, quyền file hoặc line ending giả định | Dùng `Path`, kiểm tra quyền và test trên môi trường mục tiêu |
-| File output không ghi được | Thư mục cha chưa tồn tại hoặc thiếu quyền | `Files.createDirectories` và kiểm tra quyền ghi |
-| Đường dẫn vượt khỏi workspace | Chỉ kiểm tra chuỗi hoặc bỏ qua `..`/symlink | Dùng `Path.normalize`, `startsWith` và `toRealPath` |
+| Runs in IDE but JAR cannot find the file | Different working directories | Print `user.dir`, configure the working directory, or use an explicit base directory |
+| Script file cannot be opened | Using a relative path when the version requires an absolute path | Check the exact version's documentation and pass an absolute path |
+| `classpath:` reported as not a file | Treating a Spring Resource as a filesystem path | Use the Resource API or a built-in `script` command that supports resources in that version |
+| Command inside script cannot find config | Relative path is resolved against the process working directory | Use an absolute path or configure a workspace root |
+| File name with spaces gets split | Option value is not quoted | Wrap the entire path in quotes suitable for the parser |
+| Vietnamese text turns into garbled characters | Reading charset and saving charset differ | Standardize on UTF-8 and specify `StandardCharsets.UTF_8` |
+| First command is not recognized | File has an unhandled UTF-8 BOM | Save as UTF-8 without BOM or strip BOM explicitly |
+| Script behaves differently between Windows and Linux | Assuming path separators, file permissions, or line endings | Use `Path`, check permissions, and test on the target environment |
+| Output file cannot be written | Parent directory does not exist or lacks permission | Call `Files.createDirectories` and check write permission |
+| Path escapes the workspace | Only checking strings or ignoring `..`/symlinks | Use `Path.normalize`, `startsWith`, and `toRealPath` |
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive Hands-On Exercise
 
-Tạo một CLI chạy script triển khai và đọc file cấu hình UTF-8:
+Create a CLI that runs a deployment script and reads a UTF-8 configuration file:
 
-1. Tạo thư mục `scripts`, `config` và `data/exports` trong workspace.
-2. Tạo file `scripts/deploy.shell` gồm comment, command kiểm tra cấu hình, command triển khai và command xem trạng thái.
-3. Chạy script bằng built-in `script` theo đúng cú pháp của phiên bản Spring Shell trong dự án.
-4. In `user.dir` và thử chạy JAR từ thư mục gốc dự án rồi từ một thư mục khác.
-5. Dùng `Path.resolve` để tạo đường dẫn đến file cấu hình và thư mục báo cáo.
-6. Đọc cấu hình bằng `Files.newBufferedReader(..., UTF_8)` và ghi báo cáo bằng `Files.newBufferedWriter(..., UTF_8, ...)`.
-7. Đưa vào file cấu hình một số nội dung tiếng Việt có dấu; xác nhận nội dung không bị lỗi encoding.
-8. Thử file UTF-8 có BOM, CRLF và LF; ghi lại hành vi parser của phiên bản đang dùng.
-9. Thêm kiểm tra để mọi script phải nằm trong workspace cho phép, bao gồm kiểm tra symbolic link nếu cần.
-10. Viết README ghi rõ working directory, cấu trúc thư mục, cú pháp `script`, charset và ví dụ chạy trên Windows/macOS/Linux.
+1. Create `scripts`, `config`, and `data/exports` directories in the workspace.
+2. Create `scripts/deploy.shell` containing comments, a configuration-check command, a deployment command, and a status command.
+3. Run the script using the built-in `script` command with the exact syntax for the Spring Shell version in your project.
+4. Print `user.dir` and test running the JAR from the project root directory and then from a different directory.
+5. Use `Path.resolve` to construct paths to the configuration file and report directory.
+6. Read the configuration using `Files.newBufferedReader(..., UTF_8)` and write the report using `Files.newBufferedWriter(..., UTF_8, ...)`.
+7. Put some accented Vietnamese content in the configuration file; verify there are no encoding errors.
+8. Test UTF-8 files with BOM, CRLF, and LF; record the parser behavior of the running version.
+9. Add validation so every script must stay within the allowed workspace, including checking symbolic links if needed.
+10. Write a README documenting the working directory, directory layout, `script` syntax, charset, and example commands on Windows/macOS/Linux.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Working directory | Xác định và chẩn đoán được `user.dir` ở IDE, terminal và container |
-| Path | Dùng `Path.resolve`, `normalize`, `toAbsolutePath` thay cho ghép chuỗi |
-| Spring Shell script | Biết cú pháp và khả năng path/resource theo phiên bản |
-| File system | Kiểm tra file, thư mục, quyền đọc/ghi và tạo thư mục |
-| Encoding | Đọc và ghi UTF-8 tường minh |
-| Script format | Hiểu comment, line ending và khác biệt line continuation theo phiên bản |
-| Resource | Phân biệt `classpath:` resource với file system path |
-| An toàn đường dẫn | Giới hạn đường dẫn trong workspace bằng Path và real path |
-| Kiểm thử | Chạy được từ nhiều working directory và xác minh tiếng Việt |
+| Working directory | Identify and diagnose `user.dir` across IDE, terminal, and container |
+| Path | Use `Path.resolve`, `normalize`, `toAbsolutePath` instead of string concatenation |
+| Spring Shell script | Know version-specific syntax and path/resource capabilities |
+| Filesystem | Check files, directories, read/write permissions, and create directories |
+| Encoding | Explicitly read and write UTF-8 |
+| Script format | Understand comments, line endings, and version differences in line continuation |
+| Resource | Distinguish `classpath:` resources from filesystem paths |
+| Path safety | Confine paths within a workspace using `Path` and real paths |
+| Testing | Run from multiple working directories and verify Vietnamese text |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — Script](https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/script.html)
 - [Spring Shell 4.0.3 — Script](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html)
-- [Spring Shell 4.0.4 — Script và Spring Resource](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html)
+- [Spring Shell 4.0.4 — Script and Spring Resource](https://docs.spring.io/spring-shell/reference/commands/builtin/script.html)
 - [Java 17 — `Path` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html)
 - [Java 17 — `Files` API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html)
 - [Spring Framework — Resource abstraction](https://docs.spring.io/spring-framework/reference/core/resources.html)

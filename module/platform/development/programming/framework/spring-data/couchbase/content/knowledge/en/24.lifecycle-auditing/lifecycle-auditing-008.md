@@ -1,71 +1,71 @@
-# Cấu hình thời gian và nguồn xác định người thao tác trong Spring Data Couchbase
+# Configuring Time and Actor Sources in Spring Data Couchbase
 
-Một document Couchbase có thể được tạo từ HTTP request, cập nhật bởi background job, sửa bởi consumer hoặc khôi phục từ dữ liệu import. Trong mỗi trường hợp, ứng dụng thường muốn lưu bốn thông tin: **thời điểm tạo**, **thời điểm cập nhật**, **người/tác nhân tạo** và **người/tác nhân cập nhật**. Việc điền đúng các trường đó không chỉ là thêm annotation: phải xác định **đồng hồ nào được tin cậy**, **identity nào được sử dụng**, **ngữ cảnh đó truyền đến callback bằng cách nào**, và **đường ghi có thực sự đi qua Spring Data auditing hay không**.
+A Couchbase document can be created from an HTTP request, updated by a background job, modified by a consumer, or restored from imported data. In each case, the application typically wants to store four pieces of information: **creation time**, **modification time**, **creating user/agent**, and **modifying user/agent**. Populating those fields accurately requires more than adding annotations: you must decide **which clock is trusted**, **which identity is used**, **how that context reaches callbacks**, and **whether the write path actually passes through Spring Data auditing**.
 
-Bài thuộc chương **Vòng đời và auditing** của module `SPRING_DATA_COUCHBASE`. Trọng tâm là cấu hình thực tiễn `DateTimeProvider` và `AuditorAware`, đồng thời liên hệ với document mapping, repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, CAS, TTL, transaction và API reactive.
+This lesson belongs to the **Lifecycle and Auditing** chapter of the `SPRING_DATA_COUCHBASE` module. The focus is practical configuration of `DateTimeProvider` and `AuditorAware`, connecting with document mapping, repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection, CAS, TTL, transactions, and reactive APIs.
 
-Một thiết kế tốt phải thỏa ba nguyên tắc:
+A solid design satisfies three principles:
 
-1. **Thời gian audit do hệ thống quản lý và có ngữ nghĩa rõ**; không tin thời gian do client tự gửi làm “thời điểm server ghi nhận”.
-2. **Actor audit xuất phát từ identity đã được xác thực hoặc service/job identity tin cậy**; không tự suy quyền từ tên người hoặc từ tên collection.
-3. **Auditing được kiểm tra ở đường ghi thực tế**, bằng dữ liệu đã persist trong Couchbase, chứ không chỉ bằng việc bean hoặc annotation có mặt.
+1. **Audit timestamps are system-managed with clear semantics**; never trust client-supplied timestamps as “server-recorded time.”
+2. **Audit actors originate from authenticated identities or trusted service/job identities**; never infer permissions from a username or collection name.
+3. **Auditing is verified on the actual write path** using data persisted in Couchbase, rather than merely checking that beans or annotations exist.
 
-## 1. Phân biệt thời gian và actor đang nói đến
+## 1. Distinguishing which timestamp and actor are meant
 
-Một đơn hàng có thể có nhiều loại timestamp:
+An order can carry several kinds of timestamps:
 
-| Field | Câu hỏi nó trả lời | Nguồn phù hợp |
+| Field | Question it answers | Appropriate source |
 | --- | --- | --- |
-| `createdAt` | Ứng dụng ghi nhận entity được tạo lúc nào? | Spring Data auditing qua `DateTimeProvider`. |
-| `lastModifiedAt` | Entity được save/cập nhật qua pipeline auditing lần gần nhất lúc nào? | `DateTimeProvider` ở lần ghi. |
-| `submittedAt` | Người dùng thực hiện hành vi gửi yêu cầu lúc nào? | Domain event/command; nguồn thời gian phải rõ. |
-| `paidAt` | Thanh toán được hệ thống có thẩm quyền xác nhận lúc nào? | Payment workflow, không phải timestamp của mọi save. |
-| `serverReceivedAt` | Edge/API nhận request lúc nào? | API/observability layer. |
-| `expiresAt` hoặc expiry metadata | Document hết hạn khi nào? | TTL/expiry của Couchbase hoặc domain policy. |
+| `createdAt` | When did the application record entity creation? | Spring Data auditing via `DateTimeProvider`. |
+| `lastModifiedAt` | When was the entity last saved/updated via the auditing pipeline? | `DateTimeProvider` on write. |
+| `submittedAt` | When did the user submit the request? | Domain event/command; time source must be explicit. |
+| `paidAt` | When was payment confirmed by an authoritative system? | Payment workflow, not every save timestamp. |
+| `serverReceivedAt` | When did the edge/API receive the request? | API/observability layer. |
+| `expiresAt` or expiry metadata | When does the document expire? | Couchbase TTL/expiry or domain policy. |
 
-Tương tự, “ai thao tác” có thể mang nhiều nghĩa:
+Similarly, “who acted” can carry multiple meanings:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `createdBy` | Actor mà auditing quan sát khi entity được tạo. |
-| `lastModifiedBy` | Actor mà auditing quan sát khi entity được cập nhật. |
-| `requestedBy` | User khởi xướng business command (có thể khác service chạy). |
-| `executedBy` | Service/job thực thi thay user. |
-| `approvedBy` | Người phê duyệt nghiệp vụ, không tự đồng nghĩa người ghi document. |
+| `createdBy` | Actor observed by auditing when the entity is created. |
+| `lastModifiedBy` | Actor observed by auditing when the entity is updated. |
+| `requestedBy` | User who initiated the business command (may differ from the executing service). |
+| `executedBy` | Service/job executing on behalf of a user. |
+| `approvedBy` | Business approver, not automatically identical to the document writer. |
 
-**Không gộp mọi mốc thời gian thành `lastModifiedAt`**, và cũng không nhét cả requester, executor và approver vào một field `@LastModifiedBy`. Những trường nghiệp vụ khác nhau phải có contract riêng.
+**Do not collapse every milestone timestamp into `lastModifiedAt`**, and do not cram requester, executor, and approver into a single `@LastModifiedBy` field. Distinct business fields require distinct contracts.
 
-## 2. Ba lớp tạo nên auditing trong Spring Data Couchbase
+## 2. Three layers forming auditing in Spring Data Couchbase
 
-Đường imperative tiêu biểu:
+Typical imperative path:
 
 ```mermaid
 flowchart TD
-    A["API / Job / Message Consumer"] --> B["Xác thực actor + kiểm tra quyền/tenant"]
-    B --> C["Service tạo hoặc cập nhật entity"]
+    A["API / Job / Message Consumer"] --> B["Authenticate actor + check permissions/tenant"]
+    B --> C["Service creates or updates entity"]
     C --> D["Repository / CouchbaseTemplate"]
     E["AuditorAware<String>"] --> F["Spring Data auditing callback"]
     G["DateTimeProvider"] --> F
     D --> F
-    F --> H["Điền created*/lastModified* theo newness"]
+    F --> H["Populate created*/lastModified* based on newness"]
     H --> I["MappingCouchbaseConverter"]
-    I --> J["KV mutation ở bucket.scope.collection"]
-    J --> K["Kết quả hoặc CAS/conflict/error"]
+    I --> J["KV mutation in bucket.scope.collection"]
+    J --> K["Result or CAS/conflict/error"]
 ```
 
-Các thành phần cần phân biệt:
+Components to distinguish:
 
-- `@EnableCouchbaseAuditing`: đăng ký hạ tầng auditing cho Spring Data Couchbase imperative.
-- `AuditorAware<T>`: cung cấp actor hiện hành cho `@CreatedBy`, `@LastModifiedBy`.
-- `DateTimeProvider`: cung cấp thời gian cho `@CreatedDate`, `@LastModifiedDate`.
+- `@EnableCouchbaseAuditing`: registers auditing infrastructure for imperative Spring Data Couchbase.
+- `AuditorAware<T>`: supplies current actor for `@CreatedBy`, `@LastModifiedBy`.
+- `DateTimeProvider`: supplies timestamps for `@CreatedDate`, `@LastModifiedDate`.
 
-Trong Spring Data Couchbase hiện đại, auditing được tích hợp vào cơ chế entity callback. Sơ đồ không cam kết thứ tự tuyệt đối với mọi callback/event tùy chỉnh ở mọi release; nếu một callback khác phụ thuộc audit metadata, cần kiểm tra ordering và integration test.
+In modern Spring Data Couchbase, auditing is integrated into entity callbacks. The diagram does not guarantee absolute ordering relative to all custom callbacks/events across all releases; if another callback depends on audit metadata, check ordering and write integration tests.
 
-**Couchbase Server không chạy Java `AuditorAware`.** Việc cấp CAS hoặc tự hết hạn document không tự điền bốn annotation trong một ứng dụng Spring đang chạy.
+**Couchbase Server does not execute Java `AuditorAware`.** Assigning CAS or expiring documents on the server does not populate the four annotations in a running Spring app.
 
-## 3. Entity mẫu: kiểu audit field và @Version
+## 3. Sample entity: audit field types and @Version
 
-Giả sử bucket `shop`, scope `commerce`, collection `orders` đã tồn tại. Entity:
+Suppose bucket `shop`, scope `commerce`, and collection `orders` exist. Entity:
 
 ```java
 package example.shop.persistence;
@@ -138,13 +138,13 @@ public interface OrderRepository
 }
 ```
 
-Bốn annotation auditing nằm trong `org.springframework.data.annotation`. `@Document` nằm trong `org.springframework.data.couchbase.core.mapping`; `@Scope` và `@Collection` của Couchbase nằm trong `org.springframework.data.couchbase.repository`.
+The four auditing annotations reside in `org.springframework.data.annotation`. `@Document` resides in `org.springframework.data.couchbase.core.mapping`; Couchbase's `@Scope` and `@Collection` reside in `org.springframework.data.couchbase.repository`.
 
-**Tại sao có `@Version`?** Tài liệu Spring Data Couchbase nhấn mạnh entity cần `@Version` để creation auditing phân biệt một entity **mới nhưng đã có ID** với một entity đang cập nhật. Với kiểu `long`, `0L` là dấu hiệu newness; sau khi đọc/lưu, version đại diện CAS. Không tự tăng `version` như bộ đếm nghiệp vụ.
+**Why include `@Version`?** Spring Data Couchbase docs emphasize entities need `@Version` so creation auditing distinguishes a **new entity that already has an ID** from an entity being updated. With `long`, `0L` is the newness sentinel; after read/save, version represents CAS. Never increment `version` manually as a business counter.
 
-## 4. Bật auditing và cấu hình tường minh hai nguồn
+## 4. Enabling auditing and configuring both sources explicitly
 
-Cấu hình có tên bean rõ ràng:
+Configuration with explicit bean names:
 
 ```java
 package example.shop.config;
@@ -163,28 +163,28 @@ public class AuditActivationConfiguration {
 }
 ```
 
-Bốn thuộc tính chính:
+Four primary attributes:
 
-| Thuộc tính | Mặc định | Ý nghĩa |
+| Attribute | Default | Meaning |
 | --- | --- | --- |
-| `auditorAwareRef` | `""` | Chọn bean `AuditorAware<?>` theo tên. |
-| `dateTimeProviderRef` | `""` | Chọn bean `DateTimeProvider` theo tên. |
-| `setDates` | `true` | Cho auditing tự điền các trường ngày. |
-| `modifyOnCreate` | `true` | Ghi cả trường last-modified khi entity mới được tạo. |
+| `auditorAwareRef` | `""` | Selects `AuditorAware<?>` bean by name. |
+| `dateTimeProviderRef` | `""` | Selects `DateTimeProvider` bean by name. |
+| `setDates` | `true` | Lets auditing auto-populate date fields. |
+| `modifyOnCreate` | `true` | Populates last-modified fields when a new entity is created. |
 
-Hai bean tên `securityAuditActor` và `utcAuditTime` phải được đăng ký trước khi context sử dụng chúng. Nếu application có nhiều auditor/clock provider, chọn bằng tên tránh phụ thuộc việc framework tự suy ra bean nào được dùng.
+Beans named `securityAuditActor` and `utcAuditTime` must be registered before the context uses them. When an application has multiple auditor/clock providers, selecting by name avoids relying on framework auto-discovery guessing which bean to wire.
 
-**Không bật hai cấu hình `@EnableCouchbaseAuditing` không chủ đích** cùng context. Nếu đã có auditing ở một class `AbstractCouchbaseConfiguration`, hãy tích hợp cấu hình hoặc dùng cơ chế thay thế đúng, không tạo hạ tầng chồng lấn chỉ để thử một bean.
+**Do not unintentionally enable two `@EnableCouchbaseAuditing` configurations** in the same context. If auditing is already on an `AbstractCouchbaseConfiguration` class, integrate there or use a clean override mechanism rather than duplicating infrastructure just to test a bean.
 
-### Ngữ nghĩa modifyOnCreate
+### Semantics of modifyOnCreate
 
-Với `modifyOnCreate=true`, lần tạo có thể điền cả `createdAt/by` và `lastModifiedAt/by`. Với `false`, hai trường last-modified có thể để trống đến lần cập nhật.
+With `modifyOnCreate=true`, creation populates both `createdAt/by` and `lastModifiedAt/by`. With `false`, the two last-modified fields remain empty until an update.
 
-Đặt `modifyOnCreate=false` rồi áp `@NotNull` bắt buộc cho `lastModifiedAt` ngay trước save có thể khiến một entity mới hợp lệ bị từ chối. Phải định nghĩa contract dữ liệu và validation tương thích.
+Setting `modifyOnCreate=false` while applying a mandatory `@NotNull` on `lastModifiedAt` right before save can cause valid new entities to be rejected. Keep data contracts and validation compatible.
 
-## 5. DateTimeProvider: SPI thực sự trả về gì?
+## 5. DateTimeProvider: what does the SPI actually return?
 
-Spring Data Commons định nghĩa:
+Spring Data Commons defines:
 
 ```java
 package org.springframework.data.auditing;
@@ -195,21 +195,21 @@ public interface DateTimeProvider {
 }
 ```
 
-Điểm chính là **`getNow()` trả `Optional<TemporalAccessor>`**, không phải mặc định một chuỗi ISO, `LocalDateTime` hoặc một HTTP timestamp. `Instant` triển khai `TemporalAccessor`, nên có thể dùng `Instant.now(clock)`.
+The key point is **`getNow()` returns `Optional<TemporalAccessor>`**, not automatically an ISO string, `LocalDateTime`, or HTTP timestamp. `Instant` implements `TemporalAccessor`, so `Instant.now(clock)` works cleanly.
 
-Nếu không cấu hình riêng, Spring Data có `CurrentDateTimeProvider` làm lựa chọn mặc định. Tùy dự án bạn có thể thay bằng một bean `DateTimeProvider` và chọn nó qua `dateTimeProviderRef`.
+Without custom configuration, Spring Data uses `CurrentDateTimeProvider` as default. Depending on your project, you can replace it with a `DateTimeProvider` bean and select it via `dateTimeProviderRef`.
 
-### Vì sao ưu tiên Instant?
+### Why prefer Instant?
 
-`Instant` biểu diễn **một thời điểm trên trục thời gian UTC**, không mang timezone hiển thị. Nó phù hợp cho việc so sánh và lưu metadata máy chủ.
+`Instant` represents **a point on the UTC timeline** without carrying a display timezone. It is suited for comparisons and storing server metadata.
 
-Một giá trị `LocalDateTime` như `2026-11-25T09:30:00` không nói rõ đó là giờ ở Việt Nam, Singapore hay UTC. Nếu dùng không nhất quán ở nhiều deployment, việc phân tích sự cố dễ sai vài giờ.
+A `LocalDateTime` value like `2026-11-25T09:30:00` does not say whether that is Vietnam time, Singapore time, or UTC. If used inconsistently across deployments, incident analysis can easily drift by hours.
 
-Chọn kiểu audit field theo converter mà phiên bản Spring Data/Couchbase hỗ trợ. Với `Instant`, vẫn phải kiểm tra **định dạng JSON thực tế** trong cluster do converter có thể ảnh hưởng cách biểu diễn ngày.
+Pick audit field types supported by your Spring Data/Couchbase converter version. Even with `Instant`, verify the **actual JSON format** stored in the cluster because converters determine date serialization.
 
-## 6. Triển khai Clock và DateTimeProvider có thể kiểm thử
+## 6. Implementing a testable Clock and DateTimeProvider
 
-Dùng một `Clock` injectable thay vì gọi rải rác `System.currentTimeMillis()` hoặc `Instant.now()` ở nhiều class.
+Use an injectable `Clock` instead of scattering `System.currentTimeMillis()` or `Instant.now()` across classes.
 
 ```java
 package example.shop.config;
@@ -241,48 +241,48 @@ public class AuditClockConfiguration {
 }
 ```
 
-`@Qualifier` ở đây được viết fully qualified để thấy rõ tên bean cần chọn. Có thể rút gọn bằng import:
+`@Qualifier` is written fully qualified here to highlight the exact bean name selected. It can be shortened with an import:
 
 ```java
 import org.springframework.beans.factory.annotation.Qualifier;
 
-// Trong chữ ký phương thức @Bean:
+// Inside @Bean method signature:
 DateTimeProvider utcAuditTime(@Qualifier("auditClock") Clock clock)
 ```
 
-Dòng rút gọn là **mảnh chữ ký minh họa**, không phải method hoàn chỉnh để biên dịch độc lập.
+The shortened line is an **illustrative signature fragment**, not a standalone compilable method.
 
-### Clock.systemUTC() thực sự bảo đảm gì?
+### What does Clock.systemUTC() actually guarantee?
 
-- Phép lấy `Instant` được biểu diễn trên trục UTC.
-- Tránh phụ thuộc múi giờ mặc định của JVM khi sinh timestamp.
-- Tăng khả năng kiểm thử bằng việc thay `Clock`.
+- `Instant` retrieval is expressed on the UTC timeline.
+- Avoids depending on the JVM's default timezone when generating timestamps.
+- Improves testability by allowing `Clock` substitution.
 
-Nó **không** bảo đảm các node ứng dụng có đồng hồ vật lý được đồng bộ hoàn hảo. Hai JVM cùng dùng `Clock.systemUTC()` vẫn có thể bị lệch vài trăm mili giây hoặc nhiều hơn nếu đồng hồ hệ điều hành có vấn đề.
+It does **not** guarantee physical clocks across application nodes are perfectly synchronized. Two JVMs both calling `Clock.systemUTC()` can still drift by hundreds of milliseconds or more if OS clocks diverge.
 
-## 7. UTC, múi giờ hiển thị và daylight saving time
+## 7. UTC, display timezones, and daylight saving time
 
-Ví dụ cùng một thời điểm:
+Example of the same instant:
 
 ```text
 Instant:
   2026-11-25T02:30:00Z
 
-Múi giờ Asia/Ho_Chi_Minh (UTC+07):
+Timezone Asia/Ho_Chi_Minh (UTC+07):
   2026-11-25 09:30:00
 
-Hai biểu diễn nói về cùng một thời điểm.
+Both representations refer to the exact same point in time.
 ```
 
-Nguyên tắc:
+Rules:
 
-1. **Lưu audit timestamp như một thời điểm có thể so sánh**, ví dụ `Instant`.
-2. **Hiển thị theo múi giờ của người xem** tại API/UI, không biến múi giờ hiển thị thành nguồn thời gian hệ thống.
-3. Nếu cần lịch nghiệp vụ (“ngày kết sổ tại Hà Nội”, “đầu ngày ở New York”), dùng `ZoneId` và local date phù hợp tại tầng domain.
-4. Tránh ép `LocalDateTime.now()` trên server thành UTC bằng cách gắn hậu tố `Z`; đó là gán nhầm timezone.
-5. Với vùng có DST, cùng giờ địa phương có thể xảy ra hai lần hoặc không xảy ra. Audit timestamp cần giữ mốc tuyệt đối để không bị mơ hồ.
+1. **Store audit timestamps as comparable instants**, such as `Instant`.
+2. **Format into the viewer's timezone** at the API/UI layer, never making display timezones the system's time source.
+3. If business calendars are needed (“closing day in Hanoi,” “start of day in New York”), use `ZoneId` and local dates explicitly in the domain layer.
+4. Avoid taking `LocalDateTime.now()` on a server and slapping a `Z` suffix onto it; that mislabels the timezone.
+5. In DST regions, the same local wall-clock hour can occur twice or be skipped. Audit timestamps must preserve absolute instants to stay unambiguous.
 
-Ví dụ chuyển đổi chỉ để hiển thị:
+Display-only conversion example:
 
 ```java
 Instant storedAt = Instant.parse("2026-11-25T02:30:00Z");
@@ -291,33 +291,33 @@ java.time.ZonedDateTime display =
     storedAt.atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-Không chuyển ngược `display.toLocalDateTime()` rồi lưu nó như timestamp toàn cục mà không lưu timezone/offset nếu hợp đồng cần phân biệt thời điểm tuyệt đối.
+Never convert `display.toLocalDateTime()` back and save it as a global timestamp without storing the timezone/offset if the contract requires distinguishing absolute instants.
 
-## 8. Độ chính xác của timestamp và cách kiểm thử
+## 8. Timestamp precision and how to test it
 
-`Instant` có thể có phần nano giây, nhưng **độ chính xác có thể thay đổi ở các lớp**:
+`Instant` can carry nanoseconds, yet **precision can change across layers**:
 
-- Clock của hệ điều hành.
-- `DateTimeProvider` trong Spring.
-- Converter từ Java sang JSON.
-- Các custom converters.
-- Hệ thống import/ETL hoặc SQL++ DML.
-- Client/API hiển thị (làm tròn giây/mili giây).
+- Operating system clock.
+- `DateTimeProvider` in Spring.
+- Java-to-JSON converter.
+- Custom converters.
+- Import/ETL pipelines or SQL++ DML.
+- Client/API presentation (truncating to seconds/milliseconds).
 
-Vì vậy, có hai loại test khác nhau:
+Therefore, there are two categories of tests:
 
-| Test | Assertion phù hợp |
+| Test | Appropriate assertion |
 | --- | --- |
-| Kiểm tra callback/auditing gọi đúng DateTimeProvider với clock cố định | So sánh `Instant` chính xác khi mapping giữ độ chính xác như cấu hình. |
-| Kiểm tra round-trip qua JSON có thể cắt độ chính xác | So sánh theo độ chính xác đã quy định, hoặc chuẩn hóa về millisecond/second trước so sánh. |
-| Kiểm tra định dạng API | Assert ISO-8601 UTC theo serialization contract. |
-| Kiểm tra thứ tự hai lần cập nhật bằng đồng hồ thực | Tránh dựa tuyệt đối vào chênh lệch mili giây; dùng controlled clock. |
+| Verify callback/auditing invokes `DateTimeProvider` with a fixed clock | Compare exact `Instant` when mapping preserves configured precision. |
+| Verify round-trip through JSON that may truncate precision | Compare at the documented precision, or truncate to milliseconds/seconds before asserting. |
+| Verify API serialization format | Assert ISO-8601 UTC per serialization contract. |
+| Verify ordering of two updates using real wall clock | Avoid relying on millisecond deltas; use a controlled clock. |
 
-Không viết test `assertEquals(Instant.now(), entity.getCreatedAt())`: hai lời gọi `now()` diễn ra ở hai thời điểm khác nhau.
+Never write `assertEquals(Instant.now(), entity.getCreatedAt())`: the two `now()` calls happen at different moments.
 
-### Provider cần trả thời gian ổn định theo một đơn vị kiểm thử
+### Providers should return stable timestamps per test unit
 
-Một test với `Clock.fixed(...)` đơn giản:
+A simple `Clock.fixed(...)` test:
 
 ```java
 Clock fixed = Clock.fixed(
@@ -329,59 +329,59 @@ DateTimeProvider provider = () ->
     Optional.of(Instant.now(fixed));
 ```
 
-Kết quả chính xác và lặp lại được. Trong production, không dùng `Clock.fixed` vì mọi document có thể nhận cùng timestamp cố định.
+Results are exact and repeatable. Never use `Clock.fixed` in production, as every document would receive the exact same frozen timestamp.
 
-## 9. Clock skew: timestamp không phải CAS
+## 9. Clock skew: timestamps are not CAS
 
-Giả sử hai instance cùng ghi collection:
+Suppose two instances write to the same collection:
 
 ```text
-Instance A: đồng hồ nhanh 800 ms
-Instance B: đồng hồ chậm 500 ms
+Instance A: clock is 800 ms fast
+Instance B: clock is 500 ms slow
 
-10:00:00.800 (A) ghi lần 1
-10:00:00.300 (B) ghi lần 2 sau đó
+10:00:00.800 (A) writes first
+10:00:00.300 (B) writes second later
 ```
 
-Nếu mỗi instance lấy thời gian local, document sau cập nhật thứ hai có thể có `lastModifiedAt` **nhỏ hơn** lần thứ nhất dù cả hai mutation đều thành công.
+When each instance reads local time, the document after the second update can carry a `lastModifiedAt` **earlier** than the first write even though both mutations succeeded.
 
-**Đây không có nghĩa CAS đã quay ngược.** CAS do Couchbase cấp để phát hiện xung đột document; timestamp auditing là giá trị do ứng dụng cung cấp.
+**This does not mean CAS went backward.** CAS is issued by Couchbase to detect document conflicts; auditing timestamps are values supplied by the application.
 
-Biện pháp vận hành:
+Operational safeguards:
 
-- Đồng bộ đồng hồ node/container bằng cơ chế thời gian của hạ tầng (NTP hoặc nguồn tương đương).
-- Theo dõi clock offset và bất thường thời gian.
-- Không dùng `lastModifiedAt` thay cho CAS trong optimistic locking.
-- Khi cần thứ tự sự kiện toàn cục, thiết kế log/sequence/stream hoặc cơ chế order phù hợp thay vì chỉ so sánh timestamp.
-- Định nghĩa độ chính xác và tolerance cho kiểm thử đọc sau ghi trên nhiều node.
+- Synchronize node/container clocks using infrastructure time sync (NTP or equivalent).
+- Monitor clock offset and time anomalies.
+- Never use `lastModifiedAt` instead of CAS for optimistic locking.
+- When global event ordering is required, use logs/sequences/streams or an appropriate ordering mechanism rather than comparing timestamps alone.
+- Define precision and tolerance for multi-node read-after-write tests.
 
-Một CAS khác không chứng minh “lần ghi mới hơn theo timestamp” nếu hai tác vụ đang ghi metadata với clock khác nhau.
+A different CAS does not prove “a newer write by timestamp” when two writers supply metadata from skewed clocks.
 
-## 10. Auditing time khác Couchbase server time và expiry
+## 10. Auditing time differs from Couchbase server time and expiry
 
-Có ba “đồng hồ” cần tách:
+Separate three “clocks”:
 
-1. **Application audit time:** giá trị `DateTimeProvider` dùng cho `@CreatedDate/@LastModifiedDate`.
-2. **Couchbase server clock/metadata:** server xử lý request, CAS và expiry theo cơ chế của server.
-3. **Business event time:** thời điểm một sự kiện xảy ra theo nguồn có thẩm quyền, ví dụ payment provider hoặc event producer.
+1. **Application audit time:** `DateTimeProvider` value used for `@CreatedDate/@LastModifiedDate`.
+2. **Couchbase server clock/metadata:** server request processing, CAS, and expiry managed by server mechanisms.
+3. **Business event time:** when an event occurred per an authoritative source, such as a payment provider or event producer.
 
-Ví dụ session tạo lúc 09:00, TTL 30 phút:
+Example session created at 09:00 with a 30-minute TTL:
 
 ```text
 createdAt (audit) = 09:00
-expiry / TTL      = 30 phút theo chính sách document
-lastModifiedAt    = thời điểm lần lưu gần nhất
+expiry / TTL      = 30 minutes per document policy
+lastModifiedAt    = timestamp of most recent save
 ```
 
-Không suy rằng `createdAt + 30 phút` luôn bằng expiry thực tế nếu nghiệp vụ có thao tác gia hạn, preserve expiry, collection max TTL hoặc lệch thời gian các thành phần. Tương tự, Couchbase tự xóa document khi TTL hết hạn **không kích hoạt** `DateTimeProvider` của JVM để điền `lastModifiedAt`.
+Do not assume `createdAt + 30 minutes` always equals actual expiry if the business flow extends TTL, uses preserve-expiry, applies collection max TTL, or experiences clock skew across components. Likewise, Couchbase automatically deleting an expired document **does not trigger** the JVM's `DateTimeProvider` to update `lastModifiedAt`.
 
-### Vì sao không dùng audit timestamp làm “last accessed”?
+### Why not use audit timestamps as “last accessed”?
 
-Một lời gọi `findById` hoặc query SQL++ thông thường **không phải save**, nên auditing không tự cập nhật `lastModifiedAt` thành “thời điểm truy cập cuối cùng”. Nếu nghiệp vụ cần `lastAccessedAt`, thiết kế trường/cơ chế riêng, cân nhắc chi phí ghi và CAS.
+A `findById` or normal SQL++ query **is not a save**, so auditing does not update `lastModifiedAt` to “last accessed time.” If the business needs `lastAccessedAt`, design a dedicated field/mechanism weighing write cost and CAS impact.
 
-## 11. AuditorAware<T>: nguồn xác định actor
+## 11. AuditorAware<T>: actor resolution source
 
-Spring Data Commons định nghĩa:
+Spring Data Commons defines:
 
 ```java
 package org.springframework.data.domain;
@@ -391,9 +391,9 @@ public interface AuditorAware<T> {
 }
 ```
 
-Generic `T` tương ứng với kiểu `@CreatedBy` và `@LastModifiedBy` trên entity. Với `String`, dùng `AuditorAware<String>`.
+Generic `T` matches the type of `@CreatedBy` and `@LastModifiedBy` on the entity. For `String`, use `AuditorAware<String>`.
 
-Ví dụ code cấu hình bean (chưa gắn bảo mật để dễ hiểu):
+Bean configuration example (without security attached for clarity):
 
 ```java
 @Configuration
@@ -406,15 +406,15 @@ public class ExampleAuditorBeans {
 }
 ```
 
-Đây **chỉ là ví dụ thử nghiệm**; không hardcode actor trong production. `AuditorAware` là nguồn metadata: nó không xác nhận quyền truy cập Couchbase hoặc tenant. Policy authorization vẫn phải chạy trước command.
+This is **strictly a test/learning example**; never hardcode an actor in production. `AuditorAware` is a metadata source: it does not verify Couchbase or tenant access permissions. Authorization policies must still run before commands.
 
-### Có thể không cần AuditorAware không?
+### Can AuditorAware be omitted?
 
-Có, khi entity chỉ cần `@CreatedDate` và `@LastModifiedDate`. Tài liệu Spring Data Commons nêu rằng auditing chỉ thời gian không bắt buộc cung cấp `AuditorAware`. Nếu có `@CreatedBy/@LastModifiedBy` mà thiếu auditor, hai trường đó có thể không được điền như mong đợi; cần test contract.
+Yes, when entities only need `@CreatedDate` and `@LastModifiedDate`. Spring Data Commons docs state that date-only auditing does not require `AuditorAware`. If `@CreatedBy/@LastModifiedBy` exist without an auditor, those two fields will not be populated as expected; test your contract.
 
-## 12. Lấy actor từ Spring Security: không tin username do client gửi
+## 12. Obtaining the actor from Spring Security: never trust client-sent usernames
 
-Với đường imperative Spring MVC, một provider mẫu:
+For imperative Spring MVC, a sample provider:
 
 ```java
 package example.shop.config;
@@ -447,17 +447,17 @@ public class AuditActorConfiguration {
 }
 ```
 
-Điểm đáng chú ý:
+Key details:
 
-- `Authentication::isAuthenticated` **không đủ một mình** để loại anonymous authentication; ví dụ trên lọc `AnonymousAuthenticationToken`.
-- `getName()` không luôn là ID bất biến. Nó có thể là username/email tùy authentication provider.
-- Khi không có authentication hợp lệ, provider trả `Optional.empty()`, không tự giả một actor.
-- Spring Security phải được cấu hình xác thực thực sự; code trên không tự tạo filter chain hay chứng minh quyền.
-- Không đưa access token, raw JWT, session cookie hoặc password vào auditing document.
+- `Authentication::isAuthenticated` **alone is not enough** to reject anonymous authentication; the example explicitly filters `AnonymousAuthenticationToken`.
+- `getName()` is not always an immutable ID. It may be a username or email depending on the authentication provider.
+- When no valid authentication exists, the provider returns `Optional.empty()` rather than inventing an actor.
+- Spring Security must actually be configured to authenticate requests; this bean does not set up filter chains or prove permissions.
+- Never store access tokens, raw JWTs, session cookies, or passwords in audited documents.
 
-### Stable subject ID thay cho username
+### Stable subject ID instead of username
 
-Nếu ứng dụng có principal tự định nghĩa:
+If your app has a custom principal:
 
 ```java
 public record ShopPrincipal(
@@ -466,7 +466,7 @@ public record ShopPrincipal(
 ) {}
 ```
 
-thì có thể lưu `userId`:
+you can store `userId`:
 
 ```java
 @Bean("stableAuditActor")
@@ -486,11 +486,11 @@ AuditorAware<String> stableAuditActor() {
 }
 ```
 
-Bean này chỉ làm việc nếu principal **thực sự** là `ShopPrincipal`; ứng dụng cần xây dựng/kiểm tra authentication đúng cách. Khi chọn nó, đổi `auditorAwareRef` thành `"stableAuditActor"`. Không khai báo cả hai bean mà để cấu hình auditing tự đoán actor nào cần dùng.
+This bean only works when the principal **actually is** a `ShopPrincipal`; the application must construct and verify authentication properly. When selecting it, update `auditorAwareRef` to `"stableAuditActor"`. Do not declare both beans without specifying which one auditing should use.
 
-## 13. Actor string nên biểu diễn điều gì?
+## 13. What should the actor string represent?
 
-Một convention đơn giản:
+A simple convention:
 
 ```text
 user:7841
@@ -499,90 +499,90 @@ job:daily-reconciliation
 integration:warehouse-sync
 ```
 
-Ưu điểm: ID ngắn, ổn định, dễ phân loại trong log. Tuy nhiên:
+Advantages: short, stable ID, easy to classify in logs. However:
 
-- Tên user là **identity**, không phải role/permission.
-- Actor có thể đã bị khóa tài khoản sau thời điểm lưu.
-- Nếu actor ID được tái sử dụng, audit metadata mất ý nghĩa; identity service nên tránh tái sử dụng ID.
-- Không dùng actor field để quyết định query tenant hoặc quyền cập nhật.
+- User identifiers represent **identity**, not roles/permissions.
+- An actor's account may be disabled after the save timestamp.
+- If actor IDs are recycled, audit metadata loses meaning; the identity service should never reuse IDs.
+- Never use actor fields to decide tenant queries or update permissions.
 
-Với hành vi thay mặt người dùng, có thể cần **hai trường** ngoài auditing:
+For actions executed on behalf of a user, you may need **two separate fields** outside auditing:
 
 ```java
-private String initiatedBy;  // user khởi xướng command
-private String executedBy;   // service thi hành
+private String initiatedBy;  // user who initiated the command
+private String executedBy;   // service that executed it
 ```
 
-`@LastModifiedBy` vẫn đại diện actor theo chính sách auditor của hệ thống. Không bịa ra “người đã phê duyệt” từ metadata này khi thực tế chỉ có một service account gửi mutation.
+`@LastModifiedBy` still records the actor according to the system's auditor policy. Never infer “who approved” from this metadata when in reality a service account sent the mutation.
 
-## 14. Tenant và principal: ranh giới bảo mật
+## 14. Tenant and principal: security boundaries
 
-Với hệ thống multi-tenant:
+In a multi-tenant system:
 
 ```text
 shop.tenant_acme.orders
 shop.tenant_globex.orders
 ```
 
-Một user có thể có quyền ở tenant A nhưng không có ở tenant B. Lưu `createdBy="user:7841"` không tự chứng minh họ được truy cập mọi scope.
+A user may hold permissions in tenant A but not tenant B. Recording `createdBy="user:7841"` does not imply permission across every scope.
 
-Luồng đúng:
+Correct flow:
 
 ```mermaid
 flowchart LR
-    A["Request + authenticated principal"] --> B["Kiểm tra membership/permission"]
+    A["Request + authenticated principal"] --> B["Check membership/permissions"]
     B --> C["Resolve tenant registry"]
-    C --> D["Chọn bucket.scope.collection"]
+    C --> D["Select bucket.scope.collection"]
     D --> E["Domain command + validation"]
     E --> F["Spring Data save + auditing"]
 ```
 
-**Không lấy scope/collection từ input người dùng mà chưa kiểm tra**, và không suy tenant chỉ từ tham số `String collection` của callback vì tên collection thường là `orders` trên nhiều scope.
+**Never accept scope/collection directly from unvalidated user input**, and never infer the tenant solely from the callback's `String collection` parameter because collection names like `orders` repeat across scopes.
 
-Một actor có thể được dùng cho cả hai tenant hợp lệ; cần field tenant/domain ownership hoặc routing được xác thực riêng.
+One actor may legitimately access both tenants; maintain explicit tenant/domain ownership fields or verified routing.
 
-## 15. Batch job, scheduler và message consumer: actor lấy từ đâu?
+## 15. Batch jobs, schedulers, and message consumers: where does the actor come from?
 
-Một job không có request HTTP:
+A job has no HTTP request:
 
 ```java
 @Scheduled(cron = "0 0 2 * * *")
 public void reconcile() {
-    // Job khởi chạy từ scheduler, không có user session HTTP.
+    // Job triggered by scheduler, no HTTP user session.
 }
 ```
 
-Nếu auditor luôn đọc `SecurityContextHolder`, job có thể nhận `Optional.empty()`. Điều đó **không** nên được sửa bằng:
+If the auditor always reads `SecurityContextHolder`, the job will likely receive `Optional.empty()`. That should **never** be patched by doing:
 
 ```java
-// Sai chính sách:
+// Bad policy:
 return Optional.of("admin");
 ```
 
-vì mọi request không xác thực cũng có thể bị gán audit actor “admin”.
+because unauthenticated requests would also receive `"admin"` as their audit actor.
 
-Các thiết kế nên cân nhắc:
+Designs to consider:
 
-1. **Job identity độc lập:** scheduler gọi một entrypoint đã được cấu hình service principal `job:reconcile-orders` tin cậy.
-2. **Tầng command tường minh:** service nhận command và metadata actor đáng tin cậy từ envelope đã xác thực, không chấp nhận actor tùy ý từ payload public.
-3. **Cơ chế context propagation riêng:** nếu ứng dụng thật sự cần dùng một auditor chung cho request và job, phải làm rõ cách set/clear context trong scope của từng job.
-4. **Đường ETL/SDK direct:** nếu không dùng Spring Data mapping, job phải tự ghi metadata đúng schema, không kỳ vọng annotation Java chạy ở Couchbase Server.
+1. **Dedicated job identity:** the scheduler calls an entrypoint configured with a trusted `job:reconcile-orders` service principal.
+2. **Explicit command layer:** the service receives commands and trusted actor metadata from an authenticated envelope, never trusting arbitrary actor strings from public payloads.
+3. **Dedicated context propagation:** if the app truly shares one auditor across requests and jobs, explicitly set and clear context scoped to each job run.
+4. **Direct ETL/SDK path:** when bypassing Spring Data mapping, the job must write schema-compliant audit metadata itself rather than expecting Java annotations to run on Couchbase Server.
 
-### Khi job chạy “thay mặt user”
+### When a job runs “on behalf of a user”
 
-Thông điệp có thể chứa `initiatedBy=user:7841` và được xử lý bởi `service:fulfillment-worker`. Không nên đánh đồng hai identity. Lựa chọn:
+A message may carry `initiatedBy=user:7841` and be processed by `service:fulfillment-worker`. Do not conflate the two identities. Options:
 
-- Audit `lastModifiedBy=service:fulfillment-worker` để thể hiện writer thực thi.
-- Lưu riêng `initiatedBy=user:7841` từ command đã được xác thực.
-- Hoặc nếu nghiệp vụ yêu cầu lastModifiedBy là người khởi xướng, policy phải được định nghĩa rõ và dữ liệu chứng minh nguồn user đáng tin.
+- Audit `lastModifiedBy=service:fulfillment-worker` to reflect the actual writer.
+- Store `initiatedBy=user:7841` separately from the verified command.
+- Or if business rules mandate `lastModifiedBy` be the initiator, define the policy explicitly and prove the user source is trusted.
 
-Không dùng một trường user ID tùy ý trong message broker để giả mạo principal nếu message chưa được xác thực/ủy quyền.
+Never accept an arbitrary user ID field from a message broker to impersonate a principal unless the message is authenticated and authorized.
 
-## 16. Spring @Async và thread pool: tránh rò rỉ actor
+## 16. Spring @Async and thread pools: avoiding actor leaks
 
-Trong ứng dụng imperative, `SecurityContextHolder` thường gắn với execution context/thread. Khi gọi `@Async` hoặc executor khác, context không tự tồn tại như ở HTTP thread trong mọi cấu hình.
+In imperative apps, `SecurityContextHolder` typically binds to the execution thread/context. When invoking `@Async` or another executor, context does not automatically carry over from HTTP threads in every setup.
 
-Rủi ro:
+Risk:
 
 ```text
 Request A: actor=user:alice
@@ -590,29 +590,29 @@ Request A: actor=user:alice
 Request B: actor=user:bob
     -> enqueue task
 
-Nếu task dùng global mutable currentUser:
-    audit có thể ghi nhầm bob cho task của alice.
+If tasks read a global mutable currentUser:
+    audit may wrongly record bob for alice's task.
 ```
 
-**Không sử dụng biến static/singleton mutable để lưu actor hiện hành.**
+**Never use static/singleton mutable variables to store the current actor.**
 
-Nếu cần truyền security context hợp pháp sang executor, sử dụng cơ chế context propagation của Spring Security (ví dụ các wrapper `DelegatingSecurityContextExecutor` theo đúng phiên bản). Nếu job không nên kế thừa quyền của request, thay vì sao chép security context hãy dùng một service identity và authorization riêng.
+When legitimately propagating security context to executors, use Spring Security's context propagation mechanisms (e.g., `DelegatingSecurityContextExecutor` wrappers for your version). If a job should not inherit user request permissions, use a dedicated service identity and authorization instead of copying the security context.
 
-### ThreadLocal tự định nghĩa có an toàn không?
+### Are custom ThreadLocals safe?
 
-Có thể dẫn đến rò rỉ danh tính giữa request khi thread được tái sử dụng nếu quên cleanup. Hạn chế dùng nó làm nguồn sự thật của auditing. Nếu không thể tránh, phải:
+They can leak identity across requests when pool threads are reused if cleanup is forgotten. Avoid using them as the source of truth for auditing. When unavoidable:
 
-- Set context từ entrypoint đã được xác thực.
-- Clear trong `finally`.
-- Không chia sẻ mutable singleton.
-- Kiểm thử đồng thời và đường lỗi.
-- Có policy rõ khi context thiếu.
+- Set context only from an authenticated entrypoint.
+- Always clear in `finally`.
+- Never share mutable singletons.
+- Test concurrency and failure paths.
+- Define clear policy when context is absent.
 
-Trong reactive, không sử dụng ThreadLocal theo giả định cũ; dùng Reactor security context.
+In reactive flows, never rely on ThreadLocal assumptions; use Reactor security context.
 
-## 17. Reactive: cùng chính sách audit, khác cách lấy actor
+## 17. Reactive: same audit policy, different actor resolution
 
-Spring Data Couchbase reactive có cấu hình:
+Reactive Spring Data Couchbase configures:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -629,15 +629,15 @@ public class ReactiveAuditConfiguration {
 }
 ```
 
-Dòng reactive cần `ReactiveAuditorAware<T>`:
+The reactive path requires `ReactiveAuditorAware<T>`:
 
 ```java
 import org.springframework.data.domain.ReactiveAuditorAware;
 ```
 
-Nó trả `org.reactivestreams.Publisher<T>`, chẳng hạn `Mono<T>`. Không lấy một bean `AuditorAware<T>` đồng bộ rồi mặc định nó phục vụ đúng reactive path.
+It returns `org.reactivestreams.Publisher<T>`, such as `Mono<T>`. Do not take a synchronous `AuditorAware<T>` bean and assume it serves the reactive path.
 
-### Ví dụ ReactiveAuditorAware từ Spring Security
+### ReactiveAuditorAware example from Spring Security
 
 ```java
 package example.shop.config;
@@ -670,22 +670,22 @@ public class ReactiveActorConfiguration {
 }
 ```
 
-`Mono.justOrEmpty(...)` xử lý trường hợp security context không có `Authentication`. Nếu không có principal hợp lệ, publisher có thể empty; application phải quyết định có cho command chạy hay từ chối trước DB.
+`Mono.justOrEmpty(...)` handles security contexts lacking an `Authentication`. Without a valid principal, the publisher can emit empty; the application must decide whether to proceed or reject upfront before hitting the DB.
 
-### DateTimeProvider có phải reactive không?
+### Is DateTimeProvider reactive?
 
-`DateTimeProvider` là SPI cung cấp thời gian (đồng bộ) và được dùng thông qua thuộc tính `dateTimeProviderRef` của `@EnableReactiveCouchbaseAuditing`. Nguồn **actor** dùng `ReactiveAuditorAware` do cần truy cập Reactor context. Không biến DateTimeProvider thành một phép network I/O blocking trên event loop.
+`DateTimeProvider` is a (synchronous) time-supplying SPI configured via the `dateTimeProviderRef` attribute of `@EnableReactiveCouchbaseAuditing`. The **actor** source uses `ReactiveAuditorAware` because it needs access to the Reactor context. Never turn `DateTimeProvider` into blocking network I/O on the event loop.
 
-## 18. Subscription, retry và thời gian audit reactive
+## 18. Subscription, retries, and reactive audit timing
 
-Một đoạn mã:
+Code like:
 
 ```java
 Mono<OrderDocument> saved =
     reactiveOrderRepository.save(order);
 ```
 
-chỉ xây dựng publisher; không kết luận write/auditing đã hoàn tất nếu chưa được consume.
+only builds a publisher; never assume write/auditing completed without consumption.
 
 Test:
 
@@ -699,22 +699,22 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Đoạn code là **thân test minh họa**; cần dependency `reactor-test`, static import `assertNotNull`, repository và bucket test. Muốn xác minh principal, cung cấp Spring Security Reactor context qua `contextWrite(...)` hoặc test support tương ứng.
+This snippet is an **illustrative test body**; it requires the `reactor-test` dependency, JUnit `assertNotNull` static import, repository, and test bucket. To verify principals, supply Spring Security Reactor context via `contextWrite(...)` or matching test support.
 
-### Retry có thể lấy audit time/actor lần nữa
+### Retries may re-evaluate audit time/actor
 
 ```java
 reactiveOrderRepository.save(order)
     .retry(2);
 ```
 
-Khi upstream lỗi và publisher được resubscribe, pipeline có thể chạy lại. Không có bảo đảm cả ba attempt lấy **cùng Instant** hoặc cùng trạng thái context nếu ứng dụng thay đổi context giữa các lần.
+When upstream errors and the publisher resubscribes, the pipeline can re-run. There is no guarantee all three attempts obtain the **exact same `Instant`** or same context state if context changes between runs.
 
-Không dùng retry như cơ chế bảo đảm giao dịch bên ngoài. Với CAS conflict, chỉ retry cùng stale entity không tự reload CAS; cần xây lại command theo trạng thái mới và kiểm tra idempotency. Không tạo message/email trong DateTimeProvider hoặc ReactiveAuditorAware.
+Do not use retry as an external transaction mechanism. With CAS conflicts, merely retrying the stale entity does not refresh CAS; rebuild the command from fresh state and verify idempotency. Never send messages/emails inside `DateTimeProvider` or `ReactiveAuditorAware`.
 
-## 19. Thứ tự pha auditing và callback tùy chỉnh
+## 19. Auditing phase ordering and custom callbacks
 
-Giả sử một `BeforeConvertCallback<OrderDocument>` muốn tính field phụ dựa trên `createdAt`:
+Suppose a `BeforeConvertCallback<OrderDocument>` wants to compute a derived field from `createdAt`:
 
 ```java
 @Override
@@ -722,20 +722,20 @@ public OrderDocument onBeforeConvert(
         OrderDocument entity, String collection) {
 
     if (entity.getCreatedAt() != null) {
-        // Dựa vào createdAt phải biết callback auditing đã chạy hay chưa.
+        // Relying on createdAt requires knowing whether the auditing callback already ran.
     }
 
     return entity;
 }
 ```
 
-Trong Spring Data Couchbase hiện đại, hạ tầng auditing cũng tham gia entity callback lifecycle. Không tự khẳng định một custom callback chạy **trước** hay **sau** auditing chỉ từ tên phương thức. Cần xem `@Order`/`Ordered` của callback auditing ở phiên bản đang resolve và viết integration test cụ thể.
+In modern Spring Data Couchbase, auditing infrastructure also participates in the entity callback lifecycle. Never assume a custom callback runs **before** or **after** auditing solely from method names. Check `@Order`/`Ordered` on the auditing callback in your resolved version and write explicit integration tests.
 
-**Khuyến nghị:** logic normalization dữ liệu nghiệp vụ nên độc lập với timestamp auditing nếu có thể. Nếu một field có ngữ nghĩa business event time thì service/domain chủ động đặt field đó, không chờ lifecycle callback cung cấp “đúng thời điểm” một cách ngầm định.
+**Recommendation:** business normalization logic should remain independent of auditing timestamps whenever possible. If a field has business-event time semantics, set it explicitly in the service/domain rather than implicitly relying on lifecycle callbacks to supply “the right timestamp.”
 
-## 20. Auditing time và các giá trị thời gian khác trong JSON
+## 20. Auditing timestamps and other temporal values in JSON
 
-Ví dụ document có thể trông như:
+An example document might look like:
 
 ```json
 {
@@ -748,13 +748,13 @@ Ví dụ document có thể trông như:
 }
 ```
 
-JSON này chỉ để minh họa hình dạng. **Định dạng thật phụ thuộc converter**. Tùy phiên bản/custom conversions, timestamp có thể được biểu diễn bằng chuỗi hoặc số/đối tượng khác. Test nên đọc document bằng SDK để xác nhận schema, không tự mặc định `JsonObject.getString("createdAt")` luôn đúng trong mọi môi trường.
+This JSON only illustrates the shape. **Actual formatting depends on the converter**. Depending on version or custom conversions, timestamps may be represented as strings, numbers, or other structures. Tests should inspect documents with the SDK to confirm schema rather than assuming `JsonObject.getString("createdAt")` always works in every environment.
 
-Couchbase metadata CAS và expiry không tự xuất hiện như hai field trong body JSON ở ví dụ trên.
+Couchbase CAS and expiry metadata do not automatically appear as fields inside the JSON body above.
 
-### Migrate JSON cũ khi đổi time format
+### Migrating legacy JSON when changing time formats
 
-Một collection có thể chứa document đời cũ:
+A collection might contain older documents:
 
 ```json
 {
@@ -763,36 +763,36 @@ Một collection có thể chứa document đời cũ:
 }
 ```
 
-Nếu thay converter/time zone policy, cần kế hoạch migration. Không đổi ngẫu nhiên tất cả timestamp thành local time rồi gắn `Z`; điều đó thay đổi ý nghĩa thời gian. Nên:
+If changing converter/timezone policies, plan the migration carefully. Do not blindly treat all timestamps as local time and slap `Z` onto them; that changes their meaning in time. Instead:
 
-1. Kiểm kê biểu diễn hiện có và các nguồn ghi.
-2. Xác định time zone gốc của legacy value.
-3. Xây dựng conversion có kiểm chứng và khả năng rollback.
-4. Giữ riêng `migratedAt` nếu cần đánh dấu thời điểm migration.
-5. Test repository/Template đọc được dữ liệu cũ mới.
-6. Đối soát chênh lệch thời gian ở biên DST nếu dữ liệu nguồn dùng local timezone.
+1. Inventory existing representations and write sources.
+2. Identify original timezones of legacy values.
+3. Build verified conversion scripts with rollback capability.
+4. Keep a separate `migratedAt` field if tracking migration time.
+5. Test reading both old and new data via repositories/Templates.
+6. Reconcile DST boundary offsets if legacy data used local timezones.
 
-Nếu không biết timezone gốc, không bịa ra một mốc chính xác; ghi nhận mức độ tin cậy của dữ liệu.
+If the original timezone is unknown, never fabricate exact precision; document the confidence level of the data.
 
-## 21. SQL++ và Java SDK có sử dụng hai provider này không?
+## 21. Do SQL++ and Java SDK use these two providers?
 
-**Không**, nếu thao tác bypass Spring Data entity mapping. Bảng:
+**No**, whenever operations bypass Spring Data entity mapping. Table:
 
-| Đường truy cập | DateTimeProvider/AuditorAware của Spring có tự chạy? |
+| Access path | Do Spring's DateTimeProvider/AuditorAware run automatically? |
 | --- | --- |
-| `CouchbaseRepository.save(entity)` | Có thể, khi auditing bật và đi qua lifecycle hỗ trợ. |
-| `CouchbaseTemplate.upsertById(Entity.class)...one(entity)` | Có thể, nếu Template/callbacks được cấu hình đúng. |
-| `ReactiveCouchbaseRepository.save(entity)` | Qua reactive auditing khi publisher được consume. |
-| Java SDK `collection.upsert(id, JsonObject)` | Không tự chạy Spring Data provider. |
-| SQL++ `UPDATE/INSERT/MERGE` từ Query Service | Không tự chạy callback cho từng entity Java. |
-| ETL/import/XDCR từ hệ thống khác | Không tự chạy callback trong Spring JVM. |
-| Document tự hết hạn do TTL | Không tự kích hoạt save auditing. |
+| `CouchbaseRepository.save(entity)` | Yes, when auditing is enabled and flowing through supported lifecycle. |
+| `CouchbaseTemplate.upsertById(Entity.class)...one(entity)` | Yes, if Template/callbacks are configured properly. |
+| `ReactiveCouchbaseRepository.save(entity)` | Via reactive auditing when publisher is consumed. |
+| Java SDK `collection.upsert(id, JsonObject)` | Does not automatically run Spring Data providers. |
+| SQL++ `UPDATE/INSERT/MERGE` via Query Service | Does not automatically invoke callbacks per Java entity. |
+| ETL/import/XDCR from other systems | Does not automatically run callbacks in the Spring JVM. |
+| Document auto-expiring via TTL | Does not trigger save auditing. |
 
-Nếu một job dùng Java SDK direct transaction, nó phải xác định actor/timestamp từ service identity tin cậy và ghi metadata trong schema của đường đó. Không trông chờ `@CreatedDate` Java chạy trên Couchbase Server.
+If a job uses direct Java SDK transactions, it must derive actor/timestamps from a trusted service identity and write metadata matching that path's schema. Never expect Java `@CreatedDate` to run inside Couchbase Server.
 
-### SQL++ UPDATE có cập nhật audit field được không?
+### Can SQL++ UPDATE update audit fields?
 
-Có thể đặt tường minh:
+They can be set explicitly:
 
 ```sql
 UPDATE `shop`.`commerce`.`orders` AS o
@@ -802,36 +802,36 @@ SET o.status = $newStatus,
     o.lastModifiedBy = $auditActor;
 ```
 
-Nhưng `$auditTime` phải dùng **định dạng tương thích với schema đã chọn**, và `$auditActor` phải được xác thực/truyền từ tầng service có quyền. Không dùng string user do client nhập mà chưa kiểm chứng.
+However, `$auditTime` must use **a format compatible with your chosen schema**, and `$auditActor` must be authenticated and supplied by an authorized service layer. Never pass unverified client-supplied user strings.
 
-Đừng suy từ câu SQL++ này rằng CAS optimistic locking của Spring Data cũng tự được áp dụng; với update cạnh tranh cần điều kiện version/transaction hoặc một quy trình phù hợp riêng.
+Do not infer from this SQL++ statement that Spring Data's CAS optimistic locking automatically applies; concurrent updates require explicit version/CAS conditions, transactions, or a dedicated concurrency strategy.
 
-## 22. Dữ liệu đa nguồn và chính sách actor thống nhất
+## 22. Multi-source data and unified actor policies
 
-Giả sử cùng collection nhận:
+Suppose one collection receives writes from:
 
 ```text
-HTTP API      -> principal = user:7841
-Nightly job   -> principal = job:order-reconcile
-Inventory sync-> principal = service:inventory-sync
-Manual repair -> principal = admin:operator-42
+HTTP API       -> principal = user:7841
+Nightly job    -> principal = job:order-reconcile
+Inventory sync -> principal = service:inventory-sync
+Manual repair  -> principal = admin:operator-42
 ```
 
-Nên thống nhất:
+Standardize across all sources:
 
-- Format actor ID.
-- Ai có quyền khai actor đó.
-- Trường `createdBy` có được phép sửa qua migration hay không.
-- Actor của job ghi “service” hay người khởi xướng.
-- Có trường nguồn hành động `sourceSystem`/`commandId` riêng hay không.
-- Quyền nào được dùng để ghi vào collection.
-- Cách giải quyết `Optional.empty()`: từ chối, chấp nhận null, hay đặt một actor hệ thống có bằng chứng.
+- Actor ID formatting.
+- Who is authorized to assert each actor type.
+- Whether `createdBy` may ever be modified during migrations.
+- Whether job actors record the “service” or the initiating user.
+- Whether separate action-source fields like `sourceSystem`/`commandId` exist.
+- Which permissions govern writing to the collection.
+- How `Optional.empty()` is resolved: reject, allow null, or use a documented system actor.
 
-Nếu yêu cầu audit compliance cao, có thể cần log bất biến, event archive và retention policy. `createdBy`/`lastModifiedBy` là **snapshot metadata của document**, không cung cấp toàn bộ chuỗi thay đổi lịch sử.
+If audit compliance requirements are strict, consider immutable logs, event archives, and retention policies. `createdBy`/`lastModifiedBy` are **current document snapshot metadata**, not a complete historical audit chain.
 
-## 23. Kiểm thử DateTimeProvider và AuditorAware ở mức unit
+## 23. Unit testing DateTimeProvider and AuditorAware
 
-### 23.1. Test đồng hồ cố định
+### 23.1. Fixed clock test
 
 ```java
 import java.time.Clock;
@@ -864,9 +864,9 @@ class AuditClockTest {
 }
 ```
 
-Test này chứng minh **provider** đúng, chưa chứng minh entity auditing callback sử dụng bean đã chọn. Cần test integration.
+This test proves the **provider** works, not that entity auditing callbacks use the chosen bean. Integration tests are required.
 
-### 23.2. Test auditor từ security context
+### 23.2. Security context auditor test
 
 ```java
 import java.util.List;
@@ -904,15 +904,15 @@ class SecurityAuditActorTest {
 }
 ```
 
-Đoạn code giả định test cùng package với bean method package-private, hoặc method đã được đưa vào một provider class có thể truy cập. **Dọn SecurityContext trong finally** để không làm actor của test khác bị lẫn.
+This snippet assumes the test shares a package with the package-private bean method, or the method was moved into an accessible provider class. **Clear `SecurityContext` in `finally`** so actors do not leak into subsequent tests.
 
-Test thêm anonymous token, authentication absent và principal name blank. Không nên xác nhận “actor đúng” chỉ bằng unit test với SecurityContext giả rồi bỏ qua authorization của ứng dụng.
+Also test anonymous tokens, absent authentication, and blank principal names. Never validate “correct actor” solely via a unit test with a mocked `SecurityContext` while ignoring application authorization.
 
-## 24. Integration test với clock và actor đổi được
+## 24. Integration testing with mutable test clock and actor
 
-Để chứng minh metadata thực sự persist, cần một nguồn audit điều khiển được trong **test context**, không dùng global mutable provider ở production.
+To prove metadata truly persists, use controllable audit sources inside a **test context**, never a global mutable provider in production.
 
-Ví dụ source test:
+Example test source:
 
 ```java
 import java.time.Instant;
@@ -947,7 +947,7 @@ public final class MutableAuditSource {
 }
 ```
 
-Cấu hình integration test:
+Integration test configuration:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -981,11 +981,11 @@ public class AuditingTestConfiguration {
 }
 ```
 
-**Quan trọng:** trong test context, không đồng thời kích hoạt cấu hình auditing production và test theo cách xung đột. Hãy dùng một context dành riêng cho test, `@Import` phù hợp hoặc cơ chế override có kiểm soát. Nếu chạy các test song song dùng chung `MutableAuditSource`, giá trị actor/time có thể bị trộn; nên cô lập từng test hoặc tắt parallel.
+**Important:** in the test context, never enable production and test auditing configurations simultaneously in a conflicting way. Use a dedicated test context, appropriate `@Import`, or controlled overrides. If tests run in parallel sharing `MutableAuditSource`, actor/time values can bleed across tests; isolate contexts or disable parallel execution.
 
-## 25. Test create/update và kiểm tra bằng SDK oracle
+## 25. Create/update testing and SDK oracle verification
 
-Một phương thức integration test có thể gồm:
+An integration test method might include:
 
 ```java
 Instant t1 = Instant.parse("2026-11-25T02:30:00Z");
@@ -1016,9 +1016,9 @@ assertEquals(t2, updated.getLastModifiedAt());
 assertEquals("user:bob", updated.getLastModifiedBy());
 ```
 
-Đây là **thân test**, cần Spring context, Couchbase test instance, repository, SDK, `source`, static imports JUnit và fixture keyspace sẵn. Nếu converter làm tròn timestamp, chọn giá trị Instant/test assertion phù hợp độ chính xác hỗ trợ.
+This is a **test body** requiring a Spring context, Couchbase test instance, repository, SDK, `source`, JUnit static imports, and provisioned keyspace fixtures. If the converter truncates timestamps, choose `Instant` values and assertions matching supported precision.
 
-### Kiểm tra document đã lưu thật
+### Inspecting the actually persisted document
 
 ```java
 var content = sdkCluster.bucket("shop")
@@ -1031,15 +1031,15 @@ assertEquals("user:alice", content.getString("createdBy"));
 assertEquals("user:bob", content.getString("lastModifiedBy"));
 ```
 
-Không mặc định `content.getString("createdAt")` luôn đúng: kiểm tra định dạng JSON thực tế trước. Đọc trực tiếp bằng SDK theo **đúng bucket.scope.collection** giúp phát hiện trường hợp repository save/find cùng nhắm sai collection mà test vẫn tưởng thành công.
+Do not assume `content.getString("createdAt")` always works: inspect the actual JSON format first. Reading directly via the SDK at the **exact `bucket.scope.collection`** catches bugs where repository save and find both silently target the wrong collection yet tests still pass.
 
-### Với CAS conflict
+### With CAS conflicts
 
-Test hai writer load cùng document; writer A save thành công, writer B save với CAS cũ bị conflict. Auditor/clock có thể đã thay object của B trong JVM, nhưng document ở server **không được nhận** audit metadata của lần ghi thất bại.
+Test two writers loading the same document; Writer A saves successfully, Writer B saves with stale CAS and hits a conflict. Auditor/clock may have updated B's JVM object, but the server document **must not receive** audit metadata from the failed write.
 
-## 26. Reactive integration test với principal đúng
+## 26. Reactive integration test with the right principal
 
-Trong test reactive, cung cấp authentication bằng Reactor security context:
+In reactive tests, provide authentication using Reactor security context:
 
 ```java
 import java.util.List;
@@ -1071,142 +1071,141 @@ StepVerifier.create(saveCommand)
     .verifyComplete();
 ```
 
-Đây là test fragment, cần `@EnableReactiveCouchbaseAuditing`, bean `ReactiveAuditorAware<String>`, callback wiring, test cluster, JUnit static import và subscription. Không dùng một `ThreadLocal` singleton làm auditor cho reactive concurrent flows.
+This is a test fragment needing `@EnableReactiveCouchbaseAuditing`, a `ReactiveAuditorAware<String>` bean, callback wiring, test cluster, JUnit static imports, and subscription. Never use a `ThreadLocal` singleton as the auditor for concurrent reactive flows.
 
-Test thêm hai publishers có hai principals khác nhau. Khi concurrency gây trộn identity, lỗi nằm ở thiết kế truyền context, không nên chữa bằng cách dùng toàn bộ auditor là `"system"`.
+Also test two publishers with two distinct principals. When concurrency mixes up identities, fix context propagation rather than setting the auditor to `"system"` everywhere.
 
-## 27. Bảng chẩn đoán dữ liệu audit sai
+## 27. Diagnostic table for bad audit data
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `createdAt` null sau create | Auditing chưa bật, bean không dùng, entity thiếu `@Version` hoặc `setDates=false`. | Kiểm tra config, newness, callback và SDK JSON. |
-| `createdBy` null nhưng `createdAt` có | Auditor bean thiếu/trả empty, context principal không có hoặc ref sai. | Test `AuditorAware.getCurrentAuditor()` tại entrypoint. |
-| `createdBy="anonymousUser"` | Không lọc anonymous authentication. | Lọc token, bổ sung negative test. |
-| Job bị gán user request khác | Mutable global identity hoặc rò rỉ ThreadLocal. | Kiểm tra context propagation và cleanup. |
-| Reactive auditing thiếu actor | Dùng `AuditorAware` imperative thay vì `ReactiveAuditorAware` hoặc mất Reactor context. | Kiểm tra bean, `contextWrite` và subscription. |
-| Timestamp lệch 7 giờ | Lưu/hiển thị local time như UTC hoặc client parse sai offset. | Kiểm tra `Instant`, `ZoneId` và JSON codec. |
-| Timestamp sau update nhỏ hơn trước | Đồng hồ các node lệch, provider không monotonic, hoặc migration ghi time cũ. | Kiểm tra offset hệ thống, log nguồn thời gian. |
-| Test timestamp thỉnh thoảng fail | Assert `Instant.now()` hai lần, rounding/precision không được kiểm soát. | Dùng fixed clock, test precision. |
-| Audit time luôn giống nhau ở production | Vô tình cấu hình `Clock.fixed(...)` hoặc test bean lọt production. | Kiểm tra bean graph và profile. |
-| Hai AuditorAware bean gây nhầm actor | Không dùng `auditorAwareRef` rõ ràng. | Đặt bean name, kiểm tra context và integration. |
-| SQL++ UPDATE không cập nhật `lastModifiedAt` | DML server bypass Spring Data auditing. | Set metadata có kiểm soát trong DML. |
-| SDK upsert chỉ có CAS mà không có `createdBy` | SDK không gọi `AuditorAware`. | Chọn ghi qua Spring Data hoặc áp policy ở SDK path. |
-| `lastModifiedAt` đổi khi save không đổi business status | Auditing theo lần lưu, không theo business transition. | Tách `statusChangedAt`/business event. |
-| Có actor ID nhưng user không được phép sửa | Auditor chỉ ghi nhận danh tính, không phân quyền. | Thêm authorization/tenant policy trước DB. |
-| Document archive có sai created metadata | Copy object/version và audit semantics không được định nghĩa. | Thiết kế entity archive, phân biệt created gốc và archived. |
-| Audit log báo “save” nhưng KV bị CAS conflict | Callback/log chạy trước mutation thành công. | Dựa vào kết quả commit, không chỉ trạng thái JVM. |
+| `createdAt` null after create | Auditing disabled, bean unused, entity lacks `@Version`, or `setDates=false`. | Check config, newness, callbacks, and SDK JSON. |
+| `createdBy` null while `createdAt` is present | Missing/empty auditor bean, missing context principal, or wrong ref. | Test `AuditorAware.getCurrentAuditor()` at entrypoint. |
+| `createdBy="anonymousUser"` | Anonymous authentication not filtered out. | Filter token, add negative test. |
+| Job stamped with another user's request identity | Mutable global identity or ThreadLocal leak. | Check context propagation and cleanup. |
+| Reactive auditing missing actor | Used imperative `AuditorAware` instead of `ReactiveAuditorAware` or lost Reactor context. | Check beans, `contextWrite`, and subscription. |
+| Timestamp off by 7 hours | Stored/displayed local time as UTC or client parsed offset wrong. | Check `Instant`, `ZoneId`, and JSON codec. |
+| Timestamp after update earlier than before | Skewed node clocks, non-monotonic provider, or migration writing old times. | Check host clock offsets and log time sources. |
+| Timestamp tests fail intermittently | Asserted `Instant.now()` twice, uncontrolled rounding/precision. | Use fixed clock, test precision. |
+| Audit time always identical in production | Accidentally wired `Clock.fixed(...)` or leaked test bean into prod. | Inspect bean graph and profiles. |
+| Two `AuditorAware` beans pick wrong actor | `auditorAwareRef` not specified explicitly. | Name beans explicitly, inspect context and integration tests. |
+| SQL++ UPDATE leaves `lastModifiedAt` unchanged | Server DML bypasses Spring Data auditing. | Set metadata explicitly in DML. |
+| SDK upsert has CAS but lacks `createdBy` | SDK does not invoke `AuditorAware`. | Route via Spring Data or enforce policy on SDK path. |
+| `lastModifiedAt` changes on save without business status change | Auditing tracks persistence saves, not business transitions. | Separate `statusChangedAt`/business events. |
+| Actor ID present yet user lacks edit permission | Auditor only records identity, not authorization. | Add authorization/tenant checks before DB. |
+| Archived document has wrong created metadata | Copied object/version without defining archival audit semantics. | Design archive entity distinguishing original creation vs. archival. |
+| Audit log says “saved” despite KV CAS conflict | Callback/log ran before mutation succeeded. | Rely on commit outcome, not JVM state alone. |
 
-## 28. Ma trận kiểm thử trước khi triển khai
+## 28. Pre-deployment test matrix
 
-| Mã | Tình huống | Assertion chính |
+| Code | Scenario | Key assertion |
 | --- | --- | --- |
-| T01 | Create với clock cố định và actor Alice | `createdAt=t1`, `createdBy=alice`. |
-| T02 | `modifyOnCreate=true` | Last-modified được điền khi tạo. |
-| T03 | `modifyOnCreate=false` | Last-modified có semantics theo policy. |
-| T04 | Update bởi Bob lúc t2 | Created giữ nguyên, modified đổi. |
-| T05 | Chỉ theo dõi timestamp | Không bắt buộc `AuditorAware`. |
-| T06 | Anonymous request | Không giả danh actor hợp lệ. |
-| T07 | Job có service identity | Actor job được gắn đúng, không lấy ngẫu nhiên user request. |
-| T08 | Hai tác vụ async chạy đồng thời | Không trộn actor. |
-| T09 | Reactive với hai principals | Reactor context được cô lập. |
-| T10 | Test clock lệch giữa hai node | Không suy thứ tự commit từ audit timestamp. |
-| T11 | Converter làm tròn timestamp | Assertions phù hợp precision đã chọn. |
-| T12 | Direct SDK/SQL++ DML | Spring callbacks không tự chạy. |
-| T13 | CAS conflict | Audit metadata của mutation lỗi không bị persist. |
-| T14 | Tenant A vs tenant B cùng collection name | Không ghi nhầm keyspace/actor. |
-| T15 | Template multi-bucket | Audit callbacks thực sự gắn với Template được dùng. |
-| T16 | Legacy timestamp không có timezone | Có migration policy và test round-trip. |
+| T01 | Create with fixed clock and actor Alice | `createdAt=t1`, `createdBy=alice`. |
+| T02 | `modifyOnCreate=true` | Last-modified populated on create. |
+| T03 | `modifyOnCreate=false` | Last-modified follows policy semantics. |
+| T04 | Update by Bob at t2 | Created fields preserved, modified fields updated. |
+| T05 | Timestamp tracking only | `AuditorAware` not required. |
+| T06 | Anonymous request | Never disguised as a valid actor. |
+| T07 | Job with service identity | Job actor recorded cleanly, never borrowing random user request. |
+| T08 | Two concurrent async tasks | No actor mixing. |
+| T09 | Reactive with two principals | Reactor contexts isolated. |
+| T10 | Simulated clock skew between nodes | Never infer commit order from audit timestamps. |
+| T11 | Converter rounds timestamps | Assertions match chosen precision. |
+| T12 | Direct SDK/SQL++ DML | Spring callbacks do not run automatically. |
+| T13 | CAS conflict | Audit metadata from failed mutation is not persisted. |
+| T14 | Tenant A vs. Tenant B sharing collection name | No misrouted keyspace or actor. |
+| T15 | Multi-bucket Template | Audit callbacks actually wired to the Template used. |
+| T16 | Legacy timestamps lacking timezone | Migration policy and round-trip tests exist. |
 
-Test không nên dùng shared production bucket; dùng test Couchbase instance, key unique, cleanup và quyền tối thiểu.
+Tests must never target shared production buckets; use a test Couchbase instance, unique keys, cleanup, and least-privilege credentials.
 
-## 29. Checklist code review và vận hành
+## 29. Code review and operations checklist
 
-- [ ] Đã định nghĩa semantics cho created/modified time và actor; không trộn với business event time.
-- [ ] Đã bật `@EnableCouchbaseAuditing` đúng context imperative.
-- [ ] Nếu dùng reactive, đã bật `@EnableReactiveCouchbaseAuditing` và đúng auditor reactive.
-- [ ] `auditorAwareRef` và `dateTimeProviderRef` chọn đúng tên bean.
-- [ ] Không để đồng thời nhiều hạ tầng auditing chồng lấn ngoài ý muốn.
-- [ ] Entity có `@Version` khi creation auditing cần nhận diện ID được cấp trước.
-- [ ] Dùng `Instant`/kiểu thời gian được converter hỗ trợ và thống nhất UTC.
-- [ ] Có `Clock` injectable; production không dùng fixed test clock.
-- [ ] Đồng hồ các node được đồng bộ và có giám sát clock skew.
-- [ ] Có quy ước timestamp precision, time zone hiển thị và format JSON.
-- [ ] Không xem audit timestamp là CAS hay bằng chứng thứ tự tuyệt đối giữa node.
-- [ ] `AuditorAware<T>` có generic type tương thích audit fields.
-- [ ] Actor từ identity đã xác thực, không từ request body/header không tin cậy.
-- [ ] Anonymous authentication được xử lý có chủ đích.
-- [ ] User ID audit ổn định, không lưu raw token/JWT/credentials.
-- [ ] Job/service account có actor riêng và chính sách truy vết rõ.
-- [ ] Async thread pool có context propagation/cleanup phù hợp.
-- [ ] Reactive path dùng Reactor context, không dùng singleton mutable actor.
-- [ ] Tenant authorization và keyspace routing đã được kiểm tra trước save.
-- [ ] `modifyOnCreate` và `setDates` phù hợp schema validation.
-- [ ] Direct SDK, SQL++ DML, ETL có chính sách audit metadata riêng.
-- [ ] Không nhầm auditing với TTL, transaction hoặc audit history bất biến.
-- [ ] Test create/update với provider clock và actor điều khiển được.
-- [ ] Test CAS failure không bị tính thành update thành công.
-- [ ] Có test JSON/CAS thật bằng SDK ở đúng bucket.scope.collection.
-- [ ] Có kế hoạch chuyển đổi timestamp legacy nếu thay đổi kiểu/định dạng.
-- [ ] Hạn chế dữ liệu cá nhân trong audit metadata và response/log.
-- [ ] Đối chiếu import/API với phiên bản Spring Data Couchbase đang resolve.
+- [ ] Defined semantics for created/modified time and actor; never mixed with business event timestamps.
+- [ ] `@EnableCouchbaseAuditing` enabled in the right imperative context.
+- [ ] For reactive flows, enabled `@EnableReactiveCouchbaseAuditing` with a reactive auditor.
+- [ ] `auditorAwareRef` and `dateTimeProviderRef` explicitly name the intended beans.
+- [ ] No overlapping, unintended auditing infrastructures active simultaneously.
+- [ ] Entities have `@Version` when creation auditing must handle pre-assigned IDs.
+- [ ] Uses `Instant`/converter-supported temporal types standardized on UTC.
+- [ ] Injectable `Clock` configured; production never uses fixed test clocks.
+- [ ] Node clocks synchronized with clock skew monitoring enabled.
+- [ ] Timestamp precision, display timezones, and JSON format conventions documented.
+- [ ] Audit timestamps are never treated as CAS or proof of absolute cross-node ordering.
+- [ ] `AuditorAware<T>` generic type matches audit fields.
+- [ ] Actor derived from authenticated identity, never from untrusted request bodies/headers.
+- [ ] Anonymous authentication handled intentionally.
+- [ ] Audit user IDs are stable; raw tokens/JWTs/credentials are never stored.
+- [ ] Jobs/service accounts have dedicated actors and clear traceability policies.
+- [ ] Async thread pools enforce context propagation/cleanup.
+- [ ] Reactive paths use Reactor context, never mutable singleton actors.
+- [ ] Tenant authorization and keyspace routing checked before saving.
+- [ ] `modifyOnCreate` and `setDates` aligned with schema validation.
+- [ ] Direct SDK, SQL++ DML, and ETL have dedicated audit metadata policies.
+- [ ] Auditing is not confused with TTL, transactions, or immutable audit history.
+- [ ] Create/update tests use controllable clock and actor providers.
+- [ ] CAS failure tests verify uncommitted audit metadata is not persisted.
+- [ ] Real JSON/CAS verified via SDK in the exact `bucket.scope.collection`.
+- [ ] Legacy timestamp migration plan exists if types/formats change.
+- [ ] Personal data minimized in audit metadata, responses, and logs.
+- [ ] Imports/APIs verified against the resolved Spring Data Couchbase version.
 
-## 30. Câu hỏi vận dụng
+## 30. Applied questions
 
-**Câu 1.** `Clock.systemUTC()` có đảm bảo mọi node cho ra timestamp tuyệt đối theo thứ tự commit không?
+**Question 1.** Does `Clock.systemUTC()` guarantee all nodes produce timestamps strictly in commit order?
 
-**Đáp án:** Không. Nó cung cấp cách lấy `Instant` trên trục UTC, nhưng không đồng bộ chính xác đồng hồ vật lý giữa các node hay với Couchbase Server. CAS và transaction mới phục vụ các yêu cầu concurrency/consistency tương ứng.
+**Answer:** No. It provides UTC `Instant` retrieval, but does not synchronize physical clocks precisely across nodes or with Couchbase Server. CAS and transactions address concurrency and consistency requirements.
 
-**Câu 2.** `DateTimeProvider.getNow()` trả gì?
+**Question 2.** What does `DateTimeProvider.getNow()` return?
 
-**Đáp án:** `Optional<TemporalAccessor>`. Có thể trả `Instant` thông qua `Optional.of(Instant.now(clock))`.
+**Answer:** `Optional<TemporalAccessor>`. It can return an `Instant` via `Optional.of(Instant.now(clock))`.
 
-**Câu 3.** Chỉ dùng `@CreatedDate` và `@LastModifiedDate`, có cần `AuditorAware` không?
+**Question 3.** When using only `@CreatedDate` and `@LastModifiedDate`, is `AuditorAware` required?
 
-**Đáp án:** Không bắt buộc. Nguồn auditor phục vụ các trường `@CreatedBy/@LastModifiedBy`; DateTimeProvider phục vụ trường ngày.
+**Answer:** Not mandatory. The auditor source serves `@CreatedBy/@LastModifiedBy`; `DateTimeProvider` serves date fields.
 
-**Câu 4.** Nếu `createdBy` trống trong scheduled job, có nên tự fallback về admin không?
+**Question 4.** If `createdBy` is empty in a scheduled job, should it fall back to `"admin"`?
 
-**Đáp án:** Không. Hãy cấp service/job identity đáng tin cậy hoặc chọn policy thiếu actor rõ ràng. Fallback vô điều kiện có thể giả mạo actor cho request chưa xác thực.
+**Answer:** No. Assign a trusted service/job identity or define an explicit missing-actor policy. Unconditional fallbacks can attribute unauthenticated requests to an admin.
 
-**Câu 5.** Actor `user:7841` có được phép ghi sang tenant khác chỉ vì auditing lưu đúng ID không?
+**Question 5.** Can actor `user:7841` write to another tenant simply because auditing records the right ID?
 
-**Đáp án:** Không. Actor là metadata, authorization và tenant routing là quyết định riêng cần kiểm tra trước DB.
+**Answer:** No. The actor is metadata; authorization and tenant routing are separate decisions enforced prior to DB operations.
 
-**Câu 6.** Vì sao một update lúc 10:00 có thể có `lastModifiedAt` nhỏ hơn update trước đó?
+**Question 6.** Why can an update at 10:00 have an earlier `lastModifiedAt` than a prior update?
 
-**Đáp án:** Clock skew, dữ liệu migration hoặc chính sách provider khác nhau. Timestamp ứng dụng không phải sequence commit. Phải kiểm tra hạ tầng thời gian và dữ liệu nguồn.
+**Answer:** Clock skew, migrated data, or different provider policies. Application timestamps are not commit sequence numbers. Inspect time infrastructure and data sources.
 
-**Câu 7.** `@LastModifiedDate` có tự cập nhật khi dùng Couchbase SDK trực tiếp `collection.upsert` không?
+**Question 7.** Does `@LastModifiedDate` update automatically when calling Couchbase SDK `collection.upsert` directly?
 
-**Đáp án:** Không. SDK bypass callback Spring Data; giá trị audit phải được điền bởi chính đường SDK hoặc service bao quanh.
+**Answer:** No. The SDK bypasses Spring Data callbacks; audit values must be populated by the SDK path or wrapping service itself.
 
-**Câu 8.** Reactive auditor có thể dùng `SecurityContextHolder` imperative một cách an toàn không?
+**Question 8.** Can a reactive auditor safely use imperative `SecurityContextHolder`?
 
-**Đáp án:** Không nên mặc định. Reactive dùng `ReactiveSecurityContextHolder` và Reactor context; thread có thể thay đổi giữa các signal.
+**Answer:** Do not rely on it by default. Reactive uses `ReactiveSecurityContextHolder` and Reactor context; threads can switch between signals.
 
-**Câu 9.** Một report cần “thời điểm khách thanh toán”, có nên dùng `lastModifiedAt` không?
+**Question 9.** A report needs “when the customer paid”—should `lastModifiedAt` be used?
 
-**Đáp án:** Không. Lần lưu document cuối có thể do migration/ghi chú, không phải thanh toán. Dùng `paidAt` từ workflow nghiệp vụ có thẩm quyền.
+**Answer:** No. The latest document save might be a migration or note edit rather than payment. Use a dedicated `paidAt` set by the authoritative payment workflow.
 
-**Câu 10.** Vì sao integration test nên dùng SDK đọc JSON chứ không chỉ `repository.findById`?
+**Question 10.** Why should integration tests read JSON with the SDK instead of only `repository.findById`?
 
-**Đáp án:** Để có oracle độc lập cho định dạng và keyspace persist thật; save/find cùng bị cấu hình sai vẫn có thể tự xác nhận cho nhau.
+**Answer:** To obtain an independent oracle for actual persisted formatting and keyspace; misconfigured save and find paths can otherwise mask each other's routing errors.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Couchbase, cấu hình **thời gian** và **nguồn xác định người thao tác** phải đi cùng nhau nhưng không thay thế nhau: `DateTimeProvider` trả thời điểm cho created/modified date, `AuditorAware<T>` hoặc `ReactiveAuditorAware<T>` trả actor cho created/modified by. `@EnableCouchbaseAuditing`/`@EnableReactiveCouchbaseAuditing` nối các thành phần này vào lifecycle entity đã được quản lý.
+In Spring Data Couchbase, **time** and **actor source** configuration go hand in hand without replacing each other: `DateTimeProvider` supplies timestamps for created/modified dates, while `AuditorAware<T>` or `ReactiveAuditorAware<T>` supplies actors for created/modified by. `@EnableCouchbaseAuditing`/`@EnableReactiveCouchbaseAuditing` wires these components into managed entity lifecycles.
 
-Một cấu hình vận hành tốt dùng `Clock` có thể kiểm thử, biểu diễn thời điểm bằng kiểu rõ múi giờ như `Instant`, giám sát clock skew, lấy actor từ principal đã xác thực hoặc service identity đáng tin, phân biệt requester/executor khi cần và không lạm dụng metadata audit làm authorization hay business event log. Cuối cùng, hãy kiểm tra trên **đúng đường ghi và đúng bucket.scope.collection** vì SDK/SQL++ DML trực tiếp không tự gọi các provider của Spring Data.
+A sound production configuration uses a testable `Clock`, represents timestamps with timezone-unambiguous types like `Instant`, monitors clock skew, derives actors from authenticated principals or trusted service identities, separates requester from executor when needed, and avoids misusing audit metadata as authorization or a business event log. Finally, verify behavior on **the actual write path and exact `bucket.scope.collection`**, because direct SDK/SQL++ DML calls do not automatically invoke Spring Data providers.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): bốn annotation, `AuditorAware`, `ReactiveAuditorAware`, các kiểu date/time và nguồn thời gian mặc định.
-2. [Spring Data Commons — DateTimeProvider Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/auditing/DateTimeProvider.html): chữ ký `Optional<TemporalAccessor> getNow()`.
-3. [Spring Data Couchbase — EnableCouchbaseAuditing Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/auditing/EnableCouchbaseAuditing.html): `auditorAwareRef`, `dateTimeProviderRef`, `setDates` và `modifyOnCreate`.
-4. [Spring Data Couchbase — EnableReactiveCouchbaseAuditing Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/auditing/EnableReactiveCouchbaseAuditing.html): chọn reactive auditor và time provider.
-5. [Spring Data Couchbase — Entity Modeling & Auditing](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version` cho creation auditing, mapping và CAS.
-6. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): auditing trong lifecycle callback, ordering và reactive.
-7. [Spring Security — ReactiveSecurityContextHolder Javadoc](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html): lấy principal từ Reactor security context.
-8. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, expiry metadata, get/upsert và khác biệt so với Spring Data mapping.
-9. [Couchbase SQL++ — UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): update document qua Query Service và các giới hạn khi bypass entity callback.
-
+1. [Spring Data Commons — Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html): the four annotations, `AuditorAware`, `ReactiveAuditorAware`, date/time types, and default time sources.
+2. [Spring Data Commons — DateTimeProvider Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/auditing/DateTimeProvider.html): `Optional<TemporalAccessor> getNow()` signature.
+3. [Spring Data Couchbase — EnableCouchbaseAuditing Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/auditing/EnableCouchbaseAuditing.html): `auditorAwareRef`, `dateTimeProviderRef`, `setDates`, and `modifyOnCreate`.
+4. [Spring Data Couchbase — EnableReactiveCouchbaseAuditing Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/auditing/EnableReactiveCouchbaseAuditing.html): configuring reactive auditing and actor providers.
+5. [Spring Data Couchbase — Entity Modeling & Auditing](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version` for creation auditing, mapping, and CAS.
+6. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): auditing in lifecycle callbacks, ordering, and reactive usage.
+7. [Spring Security — ReactiveSecurityContextHolder Javadoc](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html): retrieving principals from Reactor security context.
+8. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, expiry metadata, get/upsert, and differences from Spring Data mapping.
+9. [Couchbase SQL++ — UPDATE](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/update.html): updating documents via Query Service and limits when bypassing entity callbacks.

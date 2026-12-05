@@ -1,65 +1,65 @@
-# Dùng fixture dùng chung có thể thay đổi
+# Using Shared Mutable Fixtures
 
-Trong chương **Lỗi thường gặp** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**, một anti-pattern làm test Spring Modulith khó tin cậy là **nhiều bài test dùng chung cùng một fixture có trạng thái thay đổi được** (*shared mutable fixture*). Test đầu tiên sửa object hoặc database row; test kế tiếp tưởng đang nhận dữ liệu ban đầu nhưng thực ra đọc trạng thái còn sót. Kết quả là cùng một bài `@ApplicationModuleTest` có thể xanh khi chạy riêng, đỏ khi chạy cả suite hoặc thất bại tùy thứ tự và lịch thực thi.
+In the **Common Mistakes** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** module, one anti-pattern that makes Spring Modulith tests unreliable is **multiple tests sharing the same mutable fixture** (*shared mutable fixture*). The first test mutates an object or database row; the next test assumes it receives fresh initial data, yet actually reads leftover state. As a result, the exact same `@ApplicationModuleTest` can pass when run in isolation, fail when run as part of the suite, or break depending on execution order and scheduling.
 
-Đây là vấn đề **cô lập dữ liệu kiểm thử**, không đơn thuần là “builder tạo sai field”. Bài này tập trung vào cách phát hiện **aliasing của object**, **state tồn dư trong Spring context được cache**, **dữ liệu database chia sẻ**, **worker bất đồng bộ chạy muộn** và **test song song**; từ đó thiết kế fixture độc lập mà vẫn giữ các kiểm chứng module boundary, event, database và CI.
+This is a **test data isolation** problem, not merely “the builder populated a wrong field.” This lesson focuses on spotting **object aliasing**, **residual state inside a cached Spring context**, **shared database records**, **late-running async workers**, and **parallel test execution**; and designing independent fixtures while preserving module boundary, event, database, and CI verifications.
 
-## 1. Dấu hiệu và bản chất của shared mutable fixture
+## 1. Symptoms and Nature of a Shared Mutable Fixture
 
-Một fixture có thể là object Java, entity JPA, bộ dữ liệu SQL, hàng đợi sự kiện hoặc state của fake gateway. **Dùng chung** trở thành lỗi khi một bài test có thể làm biến đổi thứ mà bài khác mặc định là dữ liệu đầu vào chưa đổi.
+A fixture can be a Java object, a JPA entity, a SQL dataset, an event queue, or the state of a fake gateway. **Sharing** becomes a bug when one test can mutate something that another test assumes is unchanged initial input.
 
-Ví dụ nghiệp vụ `orders`:
+Business example in `orders`:
 
 ```text
-Fixture ban đầu:
+Initial fixture:
   orderId = A
   status  = CONFIRMED
   total   = 120.00
 
-Test thanh toán:
-  pay(A) → status của cùng object đổi thành PAID
+Payment test:
+  pay(A) -> status of the same object changes to PAID
 
-Test kiểm tra xác nhận đơn:
-  tưởng nhận order CONFIRMED
-  thực tế nhận chính object A đang PAID
-  → assertion fail / transition bị từ chối
+Order-confirmation check test:
+  expects a CONFIRMED order
+  actually receives the same object A, now PAID
+  -> assertion fails / transition rejected
 ```
 
-Các triệu chứng thường gặp:
+Common symptoms:
 
-- Test A pass, test B pass khi chạy riêng; chạy A trước B thì B fail.
-- Test B thất bại do `status == PAID` dù fixture builder mang tên `confirmedOrder`.
-- `PublishedEvents` không có `OrderPaid`, nhưng lý do là service từ chối đơn **đã PAID từ test trước**, không phải publisher bỏ quên event.
-- H2/Testcontainers còn row với ID cố định, gây `DataIntegrityViolationException` hoặc cùng query đọc nhầm dữ liệu cũ.
-- Một `@Async` listener cập nhật store **sau khi test đã dọn dữ liệu**, làm test tiếp theo nhiễu.
-- Test chạy với JUnit parallel execution fail nhưng chế độ tuần tự thường xanh.
+- Test A passes and test B passes when run individually; running A before B makes B fail.
+- Test B fails due to `status == PAID` even though the fixture builder is named `confirmedOrder`.
+- `PublishedEvents` lacks `OrderPaid`, because the service rejected an order **already PAID in a previous test**, not because the publisher forgot to emit the event.
+- H2/Testcontainers retains rows with hardcoded IDs, causing `DataIntegrityViolationException` or queries accidentally reading stale rows.
+- An `@Async` listener updates a store **after the test already cleaned up**, polluting the next test.
+- Tests running under JUnit parallel execution fail while sequential runs usually stay green.
 
-### 1.1. “final” không có nghĩa trạng thái không đổi
+### 1.1. `final` Does Not Mean Immutable State
 
 ```java
 static final Order SHARED =
         OrderFixtures.confirmedOrder();
 ```
 
-`final` chỉ chặn việc gán lại tham chiếu `SHARED`; nếu `Order` là mutable, mọi người giữ tham chiếu đó vẫn có thể gọi `SHARED.markPaid()`. Tương tự, một `record` chứa `List<Order>` không tự tạo deep immutability: list hoặc các phần tử mutable vẫn có thể thay đổi nếu không được sao chép và bảo vệ.
+`final` only prevents reassigning the `SHARED` reference; if `Order` is mutable, anyone holding that reference can still call `SHARED.markPaid()`. Likewise, a `record` containing a `List<Order>` does not automatically provide deep immutability: the list or its mutable elements can still change if not copied and protected.
 
-**Phân biệt:** dùng chung `String`, `BigDecimal` hoặc enum bất biến là bình thường. Vấn đề là dùng chung **instance có thể đổi state**, bộ sưu tập chứa instance mutable, hoặc external store có dữ liệu bị ghi lại.
+**Distinction:** sharing immutable `String`, `BigDecimal`, or enum values is fine. The issue is sharing **mutable instances**, collections holding mutable instances, or external stores whose data gets overwritten.
 
-### 1.2. Ba cấp độ rò rỉ state
+### 1.2. Three Levels of State Leakage
 
-| Nơi state được giữ | Ví dụ | Vì sao lan sang test khác? |
+| Where state is held | Examples | Why it leaks to other tests |
 | --- | --- | --- |
-| **JVM / class** | `static final Order`, `static List`, singleton fake | Nhiều test thấy cùng object/bộ sưu tập |
-| **Spring Test context** | `@Repository` in-memory, bean cache/singleton, embedded event store | Test class khác có thể dùng lại context và bean nếu cache key phù hợp |
-| **Hạ tầng ngoài process** | DB row, Redis key, queue, outbox, email sink | Dữ liệu tiếp tục tồn tại dù Java object và context đã bị hủy |
+| **JVM / class** | `static final Order`, `static List`, singleton fake | Multiple tests observe the same object/collection |
+| **Spring Test context** | In-memory `@Repository`, cached/singleton beans, embedded event store | Other test classes can reuse the context and beans if cache keys match |
+| **Out-of-process infrastructure** | DB row, Redis key, queue, outbox, email sink | Data persists even after Java objects and contexts are destroyed |
 
-Đừng chỉ tạo lại test class để kết luận fixture đã được reset: JUnit tạo instance test mới **không đồng nghĩa** Spring singleton bean hay database đã được làm sạch.
+Do not assume creating a fresh test class instance resets the fixture: JUnit instantiating a new test class **does not mean** Spring singleton beans or databases were cleaned.
 
-## 2. Tái hiện aliasing: hai biến, một Order mutable
+## 2. Reproducing Aliasing: Two Variables, One Mutable Order
 
-Để chỉ ra bản chất mà không phụ thuộc Spring, tạo một aggregate đơn giản. Nó chỉ phục vụ bài học về fixture; repository thực tế có thể là JPA, nhưng ví dụ dưới dùng in-memory.
+To demonstrate the root cause without depending on Spring, create a simple aggregate. It serves only this fixture lesson; a real repository might use JPA, while the example below uses in-memory storage.
 
-Tệp `src/main/java/com/example/shop/orders/OrderStatus.java`:
+File `src/main/java/com/example/shop/orders/OrderStatus.java`:
 
 ```java
 package com.example.shop.orders;
@@ -70,7 +70,7 @@ public enum OrderStatus {
 }
 ```
 
-Tệp `src/main/java/com/example/shop/orders/Order.java`:
+File `src/main/java/com/example/shop/orders/Order.java`:
 
 ```java
 package com.example.shop.orders;
@@ -124,9 +124,9 @@ public final class Order {
 }
 ```
 
-`Order` cố ý có method `markPaid()` thay đổi state. `BigDecimal` là immutable, nhưng `Order.status` thì không. Hai reference trỏ đến cùng `Order` sẽ thấy cùng trạng thái mới.
+`Order` intentionally exposes `markPaid()` that mutates state. `BigDecimal` is immutable, whereas `Order.status` is not. Two references pointing to the same `Order` observe the same mutated status.
 
-JUnit chứng minh aliasing một cách **xác định**, không cần dựa vào thứ tự chạy các test:
+A JUnit test proving aliasing **deterministically**, without relying on test execution order:
 
 ```java
 package com.example.shop.orders;
@@ -155,18 +155,18 @@ class MutableFixtureAliasingTests {
 
         testAView.markPaid();
 
-        // Không cần test B chạy: đã chứng minh cùng instance.
+        // No need to run test B: same instance already proved.
         assertThat(testBView.status()).isEqualTo(OrderStatus.PAID);
     }
 }
 ```
 
-Đây là bài test **pass để chứng minh cơ chế rò state**, không phải test hồi quy của use case thanh toán. Nếu fixture là `static final Order`, hiện tượng tương tự có thể lan qua nhiều method và class dùng chung tham chiếu.
+This test **passes to prove the state-leakage mechanism**, not as a regression test for the payment use case. If a fixture is a `static final Order`, the same effect can span multiple methods and classes sharing the reference.
 
-### 2.1. Mẫu lỗi phụ thuộc thứ tự test
+### 2.1. Order-Dependent Failure Pattern
 
 ```java
-@Disabled("Chỉ dùng trình diễn anti-pattern; không chạy trong CI")
+@Disabled("Only for demonstrating anti-pattern; do not run in CI")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class BrokenSharedOrderFixtureTests {
 
@@ -185,18 +185,18 @@ class BrokenSharedOrderFixtureTests {
     @Test
     @org.junit.jupiter.api.Order(2)
     void secondTestAssumesFreshConfirmedOrder() {
-        // Cố ý fail khi test đầu đã đổi SHARED.
+        // Intentionally fails when the first test already mutated SHARED.
         assertThat(SHARED.status())
                 .isEqualTo(OrderStatus.CONFIRMED);
     }
 }
 ```
 
-Đoạn trên đặt trong package `com.example.shop.orders`, với import JUnit `Disabled`, `TestMethodOrder`, `MethodOrderer`, `Test`, AssertJ, `UUID` và `BigDecimal`. `@Disabled` trên **class** giữ ví dụ lỗi khỏi CI; bỏ annotation khi chủ động trình diễn. **`@TestMethodOrder` chỉ giúp tái hiện hiện tượng**, không phải biện pháp sửa. Nếu đổi thứ tự để test xanh, shared state vẫn nguy hiểm và có thể hỏng khi chạy suite hoặc song song.
+The snippet above sits in package `com.example.shop.orders`, with JUnit imports `Disabled`, `TestMethodOrder`, `MethodOrderer`, `Test`, AssertJ, `UUID`, and `BigDecimal`. `@Disabled` on the **class** keeps this broken example out of CI; remove the annotation when actively demonstrating it. **`@TestMethodOrder` only helps reproduce the symptom**—it is not a fix. Even if you reorder tests so both pass, shared state remains hazardous and can break across full-suite or parallel runs.
 
-## 3. Các nguồn chia sẻ thường bị bỏ sót trong JUnit và Spring Test
+## 3. Often-Overlooked Sources of Sharing in JUnit and Spring Test
 
-### 3.1. Static field và @BeforeAll
+### 3.1. Static Fields and `@BeforeAll`
 
 ```java
 private static Order order;
@@ -207,9 +207,9 @@ static void createFixtureOnce() {
 }
 ```
 
-`@BeforeAll` mặc định chạy một lần cho test class. Nếu nhiều method thao tác `order.markPaid()`, chúng cùng sửa một instance. `@BeforeAll` phù hợp để chuẩn bị **dữ liệu bất biến hoặc hạ tầng đắt tiền có quản lý vòng đời**, không phù hợp để giữ một aggregate mutable mà mỗi method cần trạng thái ban đầu.
+`@BeforeAll` runs once per test class by default. If multiple methods call `order.markPaid()`, they mutate the same instance. `@BeforeAll` is appropriate for preparing **immutable data or expensive lifecycle-managed infrastructure**, not for holding a mutable aggregate where each method needs clean initial state.
 
-### 3.2. @TestInstance(PER_CLASS) và field không reset
+### 3.2. `@TestInstance(PER_CLASS)` and Unreset Fields
 
 ```java
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -218,11 +218,11 @@ class PaymentTests {
 }
 ```
 
-Khi dùng `PER_CLASS`, JUnit dùng chung một **test class instance** cho nhiều method. Trường `order` không được tự reset trước mỗi test. Với `PER_METHOD` mặc định, instance field của test class được tạo lại theo method, nhưng **static field** và **Spring singleton bean** vẫn có thể chia sẻ.
+When using `PER_CLASS`, JUnit shares a single **test class instance** across methods. The `order` field is not automatically reset before each test. With the default `PER_METHOD`, instance fields of the test class are recreated per method, yet **static fields** and **Spring singleton beans** can still be shared.
 
-### 3.3. @BeforeEach chưa chắc reset state
+### 3.3. `@BeforeEach` Does Not Automatically Reset State
 
-Đoạn nguy hiểm:
+A dangerous snippet:
 
 ```java
 private static final Order SHARED =
@@ -234,41 +234,41 @@ void setup() {
 }
 ```
 
-Mỗi method gọi `save(SHARED)` lại nhưng **vẫn là một object** đã có thể bị chuyển sang PAID. `@BeforeEach` không làm object tự quay về CONFIRMED. Tạo mới **bên trong** `@BeforeEach` hoặc trong test, rồi cleanup theo ID.
+Each method calls `save(SHARED)` again, **yet it is still the same object** that may have already flipped to PAID. `@BeforeEach` does not magically revert the object back to CONFIRMED. Create a fresh instance **inside** `@BeforeEach` or inside the test itself, then clean up by ID.
 
-### 3.4. Spring context cache / singleton repository
+### 3.4. Spring Context Cache / Singleton Repositories
 
-`@ApplicationModuleTest` dùng Spring TestContext Framework; các test có cấu hình context phù hợp có thể **dùng lại `ApplicationContext`** và những bean singleton bên trong. Bean `@Repository` in-memory lưu map sẽ giữ dữ liệu nếu không reset; một test mới có thể thấy row mà test trước tạo.
+`@ApplicationModuleTest` uses the Spring TestContext Framework; tests with matching context configurations can **reuse the `ApplicationContext`** and the singleton beans inside it. An in-memory `@Repository` bean holding a map retains its entries unless reset; a subsequent test can observe rows inserted by an earlier test.
 
-Đây là khác biệt quan trọng:
+This distinction is critical:
 
-| Thứ được tạo lại | Thường tạo lại mỗi method? | Có nghĩa singleton Spring đã reset? |
+| Item recreated | Usually recreated per method? | Means Spring singletons reset? |
 | --- | --- | --- |
-| JUnit `PER_METHOD` test instance | Có | **Không** |
-| Local variable `Order order = …` | Có | Không liên quan |
-| `static Order` | Không | Không |
-| Spring `@Repository` bean trong cached context | Không nhất thiết | **Không** |
-| Database bên ngoài | Không nhất thiết | **Không** |
+| JUnit `PER_METHOD` test instance | Yes | **No** |
+| Local variable `Order order = …` | Yes | Unrelated |
+| `static Order` | No | No |
+| Spring `@Repository` bean in cached context | Not necessarily | **No** |
+| External database | Not necessarily | **No** |
 
-`@DirtiesContext` có thể yêu cầu Spring đóng/evict context sau test theo scope quy định, nhưng thường làm suite chậm và **không tự xóa database/queue ngoài process**. Không dùng nó làm giải pháp đầu tiên khi vấn đề có thể giải quyết bằng fixture mới và cleanup chính xác.
+`@DirtiesContext` can instruct Spring to close/evict the context after a test within a configured scope, yet it typically slows down suites and **does not automatically wipe out-of-process databases/queues**. Do not reach for it as the first fix when fresh fixtures and accurate cleanup solve the problem.
 
-### 3.5. @Nested và thư viện fixture chung
+### 3.5. `@Nested` and Shared Fixture Helpers
 
-`@Nested` chỉ tổ chức test. Nếu outer class giữ một `Order` mutable hoặc fixture helper trả về singleton, các test bên trong vẫn có thể thấy dữ liệu chung tùy lifecycle. Tương tự, một “Object Mother”:
+`@Nested` only organizes tests. If the outer class holds a mutable `Order` or a fixture helper returns a singleton, nested tests can still share state depending on lifecycle. Likewise, an “Object Mother”:
 
 ```java
 static Order confirmedOrder() {
-    return SHARED_CONFIRMED_ORDER; // Sai khi SHARED mutable.
+    return SHARED_CONFIRMED_ORDER; // Wrong when SHARED is mutable.
 }
 ```
 
-nhìn như factory nhưng thực chất trả lại **cùng một tham chiếu**. Cần kiểm chứng `assertThat(a).isNotSameAs(b)` với object mutable.
+looks like a factory while actually returning **the exact same reference**. Verify `assertThat(a).isNotSameAs(b)` for mutable objects.
 
-## 4. Cách sửa căn bản: fixture factory trả object mới mỗi lần
+## 4. Fundamental Fix: A Fixture Factory Returning a Fresh Object Every Time
 
-Một fixture factory tốt có thể dùng chung **quy tắc tạo dữ liệu**, nhưng không dùng chung **instance mutable**.
+A good fixture factory may share **data creation rules**, but never **mutable instances**.
 
-Tệp `src/test/java/com/example/shop/orders/OrderFixtures.java`:
+File `src/test/java/com/example/shop/orders/OrderFixtures.java`:
 
 ```java
 package com.example.shop.orders;
@@ -278,7 +278,7 @@ import java.util.UUID;
 
 public final class OrderFixtures {
 
-    // Dùng chung immutable value là an toàn.
+    // Sharing immutable values is safe.
     private static final BigDecimal DEFAULT_TOTAL =
             new BigDecimal("120.00");
 
@@ -297,15 +297,15 @@ public final class OrderFixtures {
 }
 ```
 
-Các bảo đảm:
+Guarantees:
 
-- Mỗi lời gọi trả **một `new Order`**, không trả cache/shared instance.
-- Factory không có `static List<Order>` mutable, không mutate global registry.
-- Default total là `BigDecimal` bất biến.
-- Test có thể chủ động cung cấp `orderId` và `customerId` khi cần liên kết event/DB.
-- Phương thức tên `confirmedOrder` khẳng định trạng thái **đầu vào** cho use case thanh toán.
+- Each call returns **a `new Order`**, never a cached/shared instance.
+- The factory holds no mutable `static List<Order>` and mutates no global registry.
+- The default total is an immutable `BigDecimal`.
+- Tests can explicitly supply `orderId` and `customerId` when correlating events or DB rows.
+- The method name `confirmedOrder` states the expected **initial** state for the payment use case.
 
-### 4.1. Unit test bảo vệ chính fixture
+### 4.1. Unit Test Protecting the Fixture Itself
 
 ```java
 package com.example.shop.orders;
@@ -337,23 +337,23 @@ class OrderFixtureIsolationTests {
 }
 ```
 
-Đây là phép kiểm **độc lập với Spring và DB**, nên nếu ai đó sửa factory để trả singleton, failure xuất hiện gần nguyên nhân hơn một `Scenario` timeout vài giây.
+This check is **independent of Spring and the DB**, so if someone changes the factory to return a singleton, the failure surfaces much closer to the root cause than a multi-second `Scenario` timeout.
 
-### 4.2. Với List và record, cần xem cấp độ sao chép
+### 4.2. Watch Copy Depth with `List` and `record`
 
-Đoạn code:
+This code:
 
 ```java
 List<Order> copied = List.copyOf(sourceOrders);
 ```
 
-tạo một list không sửa được bằng các thao tác `add/remove`, nhưng các `Order` bên trong **vẫn chính là các instance có thể đổi trạng thái**. `List.copyOf` không deep-copy các phần tử. Nếu test cần các aggregate độc lập, phải **tạo Order mới theo dữ liệu mẫu** cho từng test, không chỉ copy container.
+creates a list that cannot be modified via `add/remove`, yet the `Order` elements inside **remain the same mutable instances**. `List.copyOf` does not deep-copy elements. If tests need independent aggregates, **construct fresh `Order` instances from template values** per test rather than copying only the container.
 
-Đừng clone JPA entity một cách cơ học cùng ID/version: điều đó có thể khiến persistence layer tưởng đây là một row đã tồn tại, gây merge/unique collision. Với JPA, “fresh fixture” còn bao gồm **identity và transaction scope phù hợp**.
+Do not mechanically clone JPA entities with the same ID/version: that can make the persistence layer think the row already exists, causing merge/unique collisions. With JPA, a “fresh fixture” also requires **proper identity and transaction scope**.
 
-### 4.3. Supplier và builder phải tạo mới tại thời điểm dùng
+### 4.3. `Supplier` and Builders Must Instantiate at Call Time
 
-Nếu muốn trì hoãn tạo fixture:
+If you want to defer fixture creation:
 
 ```java
 Supplier<Order> freshOrder = OrderFixtures::confirmedOrder;
@@ -364,22 +364,22 @@ Order two = freshOrder.get();
 assertThat(one).isNotSameAs(two);
 ```
 
-Đây là đoạn trong test cần `java.util.function.Supplier` và AssertJ. Tránh đóng kín một object đã tạo:
+This test snippet requires `java.util.function.Supplier` and AssertJ. Avoid closing over an already-created object:
 
 ```java
 Order shared = OrderFixtures.confirmedOrder();
 Supplier<Order> notFresh = () -> shared;
 ```
 
-Lambda thứ hai **mỗi lần trả lại cùng object**; việc dùng `Supplier` không mặc nhiên tạo mới dữ liệu.
+The second lambda **returns the exact same object every time**; wrapping in `Supplier` does not automatically create fresh data.
 
-## 5. Module test kiểm chứng: fixture độc lập và event chính xác
+## 5. Verification Module Test: Independent Fixtures and Accurate Events
 
-Để thấy shared fixture làm hỏng **Spring Modulith verification & testing** như thế nào, thêm repository in-memory và use case thanh toán. Bài test không dùng DB hoặc async, nên nguyên nhân khi fail có thể được thu hẹp về trạng thái fixture/repository.
+To see how shared fixtures break **Spring Modulith verification & testing**, add an in-memory repository and the payment use case. Because this test uses neither a DB nor async listeners, failures narrow directly to fixture/repository state.
 
-### 5.1. Repository và service trong module orders
+### 5.1. Repository and Service in the `orders` Module
 
-Tệp `src/main/java/com/example/shop/orders/OrderRepository.java`:
+File `src/main/java/com/example/shop/orders/OrderRepository.java`:
 
 ```java
 package com.example.shop.orders;
@@ -394,7 +394,7 @@ public interface OrderRepository {
 }
 ```
 
-Tệp `src/main/java/com/example/shop/orders/InMemoryOrderRepository.java`:
+File `src/main/java/com/example/shop/orders/InMemoryOrderRepository.java`:
 
 ```java
 package com.example.shop.orders;
@@ -428,9 +428,9 @@ class InMemoryOrderRepository implements OrderRepository {
 }
 ```
 
-Repository này cố ý giữ **tham chiếu `Order`**, không sao chép object. Nó đủ để minh họa lỗi mutable fixture nhưng **không** mô phỏng JPA dirty checking, transaction/rollback hoặc nhiều instance ứng dụng.
+This repository intentionally stores **`Order` references** without defensive copying. It suffices to illustrate mutable fixture bugs, but **does not** simulate JPA dirty checking, transactions/rollbacks, or multiple application instances.
 
-Tệp `src/main/java/com/example/shop/orders/OrderPaid.java`:
+File `src/main/java/com/example/shop/orders/OrderPaid.java`:
 
 ```java
 package com.example.shop.orders;
@@ -444,7 +444,7 @@ public record OrderPaid(
 }
 ```
 
-Tệp `src/main/java/com/example/shop/orders/OrderPaymentService.java`:
+File `src/main/java/com/example/shop/orders/OrderPaymentService.java`:
 
 ```java
 package com.example.shop.orders;
@@ -480,11 +480,11 @@ public class OrderPaymentService {
 }
 ```
 
-Hợp đồng của ví dụ: **đơn CONFIRMED được pay một lần** → trạng thái PAID và **một `OrderPaid`**. Lần pay tiếp theo bị từ chối, **không phát event mới**. Đây là service đồng bộ/demo; đối với production dùng JPA cần transaction và cơ chế publication phù hợp.
+Contract of the example: **a CONFIRMED order can be paid once** → status becomes PAID and **one `OrderPaid`** event is emitted. A second payment attempt is rejected with **no new event published**. This is a synchronous/demo service; JPA production setups need transactions and an appropriate publication mechanism.
 
-### 5.2. Test đúng: cấp fixture mới, assert trước/sau, cleanup
+### 5.2. Proper Test: Fresh Fixture, Pre/Post Assertions, Cleanup
 
-Tệp `src/test/java/com/example/shop/orders/OrderPaymentModuleTests.java`:
+File `src/test/java/com/example/shop/orders/OrderPaymentModuleTests.java`:
 
 ```java
 package com.example.shop.orders;
@@ -563,32 +563,32 @@ class OrderPaymentModuleTests {
 }
 ```
 
-Ở mỗi test:
+In each test:
 
-1. `OrderFixtures.confirmedOrder()` trả **instance mới** và `orderId` mới.
-2. `save` đặt dữ liệu vào repository, nhưng chưa dựa vào state từ test trước.
-3. Assertion ở Arrange bảo đảm **trước Act** là CONFIRMED.
-4. `PublishedEvents` lọc đúng `OrderPaid` theo `orderId`, tránh nhầm event của fixture khác.
-5. `finally` cleanup theo ID khi happy path hoặc assertion fail.
+1. `OrderFixtures.confirmedOrder()` returns a **new instance** and fresh `orderId`.
+2. `save` inserts data into the repository without relying on state from prior tests.
+3. The Arrange assertion verifies **before Act** that status is CONFIRMED.
+4. `PublishedEvents` filters `OrderPaid` specifically by `orderId`, avoiding confusion with events from other fixtures.
+5. `finally` cleans up by ID whether the happy path succeeds or an assertion fails.
 
-Test thứ hai **cố tình** trả tiền hai lần trong **cùng bài test** để kiểm tra idempotency/transition; đó không phải shared fixture anti-pattern, vì toàn bộ trạng thái thay đổi thuộc **một test có ownership rõ ràng**.
+The second test **intentionally** pays twice within **the same test** to verify idempotency/transition rules; that is not a shared-fixture anti-pattern because all state changes belong to **one test with clear ownership**.
 
-### 5.3. Những gì test này chưa chứng minh
+### 5.3. What This Test Does Not Yet Prove
 
-`InMemoryOrderRepository` dùng `ConcurrentHashMap` có thể tồn tại suốt context cache, nhưng cleanup theo ID giúp cô lập các test đồng bộ. Tuy nhiên, điều này không chứng minh:
+`InMemoryOrderRepository` uses a `ConcurrentHashMap` that may live across context caching, yet per-ID cleanup isolates synchronous tests. However, this does not prove:
 
-- Database thật đã commit hoặc rollback đúng.
-- Listener `AFTER_COMMIT` nhận event sau commit.
-- Một `@Async` consumer đã hoàn tất.
-- Một order có thể được pay đúng một lần khi **nhiều application instances** chạy đồng thời.
+- A real database committed or rolled back properly.
+- An `AFTER_COMMIT` listener received the event after commit.
+- An `@Async` consumer completed.
+- An order can be paid at most once when **multiple application instances** run concurrently.
 
-Các hợp đồng ấy cần kiểm chứng khác. Không nên dùng kết quả của fixture isolation test để kết luận chắc chắn về concurrency hoặc durability production.
+Those contracts require separate verification. Do not use a fixture-isolation test result to draw firm conclusions about production concurrency or durability.
 
-## 6. Dữ liệu database dùng chung: rollback không phải “bàn chải toàn năng”
+## 6. Shared Database Data: Rollback Is Not a “Silver Bullet”
 
-Chuyển sang JPA hoặc SQL test, shared mutable fixture có thể trở thành **row được nhiều bài test đọc/ghi**. Mỗi test dùng object Java mới vẫn có thể chia sẻ **cùng business ID hoặc unique key** trong database.
+Moving to JPA or SQL tests, a shared mutable fixture can become **a row read and written by multiple tests**. Even when each test uses a fresh Java object, tests can still collide on **the same business ID or unique key** in the database.
 
-### 6.1. Save cùng ID không tạo fixture độc lập
+### 6.1. Saving the Same ID Does Not Create an Independent Fixture
 
 ```java
 UUID FIXED_ORDER_ID = UUID.fromString(
@@ -597,25 +597,25 @@ UUID FIXED_ORDER_ID = UUID.fromString(
 orderRepository.save(newOrderWithId(FIXED_ORDER_ID));
 ```
 
-Đây là **snippet minh họa** với JPA entity/repository riêng của dự án, không phải `OrderRepository` in-memory ở mục 5. Nếu test khác đã dùng `FIXED_ORDER_ID`, `save` có thể cập nhật/merge một entity cũ hoặc vướng unique constraint tùy entity mapping. Không giả định hai object mới có cùng ID là hai row độc lập.
+This is an **illustrative snippet** using a project's own JPA entity/repository, not the in-memory `OrderRepository` from Section 5. If another test already used `FIXED_ORDER_ID`, `save` may update/merge an existing entity or hit a unique constraint depending on entity mapping. Do not assume two new Java objects sharing the same ID represent two independent rows.
 
-Ngoài khóa chính, `email`, `orderNumber`, `paymentReference` hoặc `sku` có unique constraint cũng có thể va chạm giữa tests. Hãy tạo **business key test riêng** hoặc seed bằng một cơ chế cô lập thật sự.
+Beyond primary keys, unique constraints on `email`, `orderNumber`, `paymentReference`, or `sku` can also collide across tests. Generate **unique per-test business keys** or seed through a mechanism with real isolation.
 
-### 6.2. @Transactional test rollback được phần nào?
+### 6.2. What Does a `@Transactional` Test Actually Roll Back?
 
-Trong Spring Test, một `@Transactional` test thường rollback các thay đổi tham gia **test-managed transaction** khi method kết thúc. Nhưng điều đó **không đồng nghĩa**:
+In Spring Test, a `@Transactional` test normally rolls back changes participating in the **test-managed transaction** when the method ends. However, that **does not**:
 
-- Xóa dữ liệu test đã commit qua một transaction khác.
-- Rollback thao tác của listener `@Async` trong thread riêng.
-- Dọn dữ liệu Redis/broker hoặc file ngoài DB.
-- Undo một `@Transactional(propagation = REQUIRES_NEW)` đã commit độc lập.
-- Đặt lại sequence, cache, scheduled work hoặc state singleton trong JVM.
+- Delete test data committed via a separate transaction.
+- Roll back work done by an `@Async` listener on another thread.
+- Clean up Redis/broker messages or files outside the DB.
+- Undo an independently committed `@Transactional(propagation = REQUIRES_NEW)` transaction.
+- Reset sequences, caches, scheduled work, or singleton state in the JVM.
 
-Đặc biệt, khi test dùng `@Sql` hoặc setup scripts, cần xác định script chạy trong transaction nào và cleanup thực sự xảy ra ở đâu; không suy “có annotation là tự sạch”.
+Especially when tests use `@Sql` or setup scripts, identify which transaction each script runs in and where cleanup actually happens; never assume “having the annotation means auto-clean.”
 
-### 6.3. @DataJpaTest kiểm tra trạng thái persisted
+### 6.3. `@DataJpaTest` Checking Persisted State
 
-Mẫu trong một dự án có `OrderEntity` và `OrderJpaRepository` thật:
+Template in a project with a real `OrderEntity` and `OrderJpaRepository`:
 
 ```java
 @DataJpaTest
@@ -644,11 +644,11 @@ class OrderJpaFixtureTests {
 }
 ```
 
-Đây là **mẫu tích hợp**: `OrderEntity` và repository là các kiểu ứng dụng phải cung cấp, còn import `DataJpaTest`/`TestEntityManager` phụ thuộc package Spring Boot của phiên bản đang dùng. `flush()` giúp lộ một số lỗi constraint ngay trong Arrange; `clear()` tránh nhận lại entity chỉ vì first-level cache. **`flush()` không phải commit**: thread/connection khác chưa chắc đọc được row, và rollback cuối `@DataJpaTest` vẫn có thể xóa thay đổi.
+This is an **integration template**: `OrderEntity` and the repository are types the application provides, while `DataJpaTest`/`TestEntityManager` imports depend on your Spring Boot version's packages. `flush()` surfaces certain constraint errors right in Arrange; `clear()` avoids retrieving the cached entity from the first-level cache. **`flush()` is not a commit**: other threads/connections cannot necessarily see the row, and the end-of-test rollback in `@DataJpaTest` can still erase the change.
 
-### 6.4. @Sql và cleanup có trách nhiệm
+### 6.4. `@Sql` and Responsible Cleanup
 
-Với fixture SQL:
+With SQL fixtures:
 
 ```java
 @Sql(
@@ -663,13 +663,13 @@ void paysSeededOrder() {
 }
 ```
 
-Các đường dẫn SQL ở đây chỉ là **ví dụ**, không khẳng định file tồn tại trong dự án. Import từ `org.springframework.test.context.jdbc.Sql`. Script cleanup phải tránh xóa dữ liệu test khác: ưu tiên schema/database cách ly, khóa namespace riêng hoặc delete theo ID test. Không chạy câu `DELETE FROM orders` không giới hạn trên database chung.
+The SQL paths here are **examples only**, not an assertion that those files exist in your project. Import from `org.springframework.test.context.jdbc.Sql`. Cleanup scripts must avoid wiping another test's data: prefer isolated schemas/databases, dedicated namespace keys, or deleting by test-owned IDs. Never run an unbounded `DELETE FROM orders` on a shared database.
 
-Nếu test thực sự chạy song song với một DB, hai test cùng seed `order_number='ORDER-001'` vẫn có thể tranh chấp dù cả hai đều có `@Sql` teardown. **Unique test data + transaction/schema isolation** quan trọng hơn chỉ cleanup sau cùng.
+If tests actually run in parallel against a single DB, two tests seeding `order_number='ORDER-001'` can still collide even when both have `@Sql` teardown. **Unique test data + transaction/schema isolation** matters more than post-test cleanup alone.
 
-## 7. Event, Scenario và listener bất đồng bộ: cleanup quá sớm cũng là mutation
+## 7. Events, `Scenario`, and Async Listeners: Early Cleanup Is Also Mutation
 
-Một kiểu rò state khó nhìn thấy hơn xuất hiện khi test A kết thúc nhưng callback async của nó **vẫn đang chạy**:
+A harder-to-spot state leak happens when test A finishes while its async callback is **still running**:
 
 ```mermaid
 sequenceDiagram
@@ -679,29 +679,29 @@ sequenceDiagram
     participant B as Test B
 
     A->>L: publish OrderPaid(orderA)
-    A->>S: remove(orderA) trong finally
-    A-->>B: Test A kết thúc
-    B->>S: seed/read fixture mới
-    L->>S: ghi kết quả trễ cho orderA
-    Note over B,S: Store có dữ liệu cũ quay lại sau cleanup
+    A->>S: remove(orderA) in finally
+    A-->>B: Test A ends
+    B->>S: seed/read fresh fixture
+    L->>S: late write for orderA
+    Note over B,S: Store gets stale data back after cleanup
 ```
 
-Nếu dùng cùng một ID cố định giữa A và B, listener muộn còn có thể ghi đè đúng row B đang đọc. Thậm chí khi dùng UUID riêng, state trễ vẫn làm nhiễu những assertion đếm **tất cả event cùng loại** hoặc truy vấn **không lọc ID**.
+If A and B share a fixed ID, a late listener can overwrite the very row B is reading. Even with unique UUIDs, late state still pollutes assertions that count **all events of a type** or query **without filtering by ID**.
 
-### 7.1. Phân biệt source event với completion
+### 7.1. Distinguishing Event Emission from Completion
 
-`PublishedEvents` xác nhận event được publish trong test context, nhưng không tự chứng minh:
+`PublishedEvents` confirms an event was published inside the test context, yet does not prove on its own:
 
-- Listener `@Async` đã kết thúc.
-- Transaction của listener đã commit.
-- Repository/outbox bên ngoài đã bền vững.
-- Không còn callback trễ sẽ mutate fixture sau cleanup.
+- The `@Async` listener finished.
+- The listener's transaction committed.
+- An external repository/outbox persisted the result.
+- No late callbacks remain that will mutate the fixture after cleanup.
 
-Tương tự, `Scenario` thấy một outcome phù hợp không mặc nhiên chứng minh **tất cả** callback khác đã hoàn tất. Nếu có nhiều listener hoặc retry, cần xác định mốc completion của từng công việc liên quan.
+Similarly, `Scenario` observing one expected outcome does not automatically prove **all** other callbacks finished. When there are multiple listeners or retries, establish completion milestones for every relevant piece of work.
 
-### 7.2. Scenario với correlation ID riêng
+### 7.2. `Scenario` with a Dedicated Correlation ID
 
-Giả sử module `billing` có listener thực nhận `orders.OrderPaid` và publish `InvoiceCreated(orderId)`, một test **thuộc module billing** có thể chờ:
+Suppose the `billing` module has a real listener receiving `orders.OrderPaid` and publishing `InvoiceCreated(orderId)`; a test **in the `billing` module** can wait via:
 
 ```java
 @ApplicationModuleTest
@@ -729,56 +729,56 @@ class BillingListenerModuleTests {
 }
 ```
 
-Đây là **mẫu consumer contract test**; cần các import JUnit, Spring Modulith, `ApplicationEventPublisher`, `UUID`, `BigDecimal` và `InvoiceCreated`/listener thuộc dự án billing thực. Không tự tạo ra `InvoiceCreated` nếu contract của consumer chỉ cập nhật DB; lúc đó dùng `andWaitForStateChange(…)` đọc lại repository theo `orderId`.
+This is a **consumer contract test template**; it requires JUnit, Spring Modulith, `ApplicationEventPublisher`, `UUID`, `BigDecimal`, and the real `InvoiceCreated`/listener in the `billing` project. Do not invent `InvoiceCreated` if the consumer's contract is purely a DB update; in that case use `andWaitForStateChange(…)` querying the repository by `orderId`.
 
-Điểm liên quan fixture:
+Fixture-related highlights:
 
-1. Event mang `orderId` mới cho **mỗi test**.
-2. `matching` lọc đúng kết quả của stimulus đó.
-3. Nếu listener ghi một store singleton, việc cleanup chỉ an toàn sau khi đã biết **công việc cần thiết hoàn tất**.
-4. Khi có retry hoặc nhiều listener, thêm cơ chế đồng bộ/quiescence thích hợp; không dựa vào thời gian ngủ.
+1. The event carries a fresh `orderId` for **each test**.
+2. `matching` filters specifically for the outcome of that stimulus.
+3. If the listener writes to a singleton store, cleanup is safe only after knowing **the required work has completed**.
+4. When retries or multiple listeners exist, add proper synchronization/quiescence rather than relying on sleep durations.
 
-### 7.3. Đừng dùng Thread.sleep để “bảo đảm sạch”
+### 7.3. Do Not Use `Thread.sleep` to “Ensure Cleanliness”
 
 ```java
-Thread.sleep(500); // Không bảo đảm mọi callback đã chạy xong.
-store.clear();      // Có thể xóa dữ liệu của test khác.
+Thread.sleep(500); // Does not guarantee all callbacks have finished.
+store.clear();      // May delete another test's data.
 ```
 
-Thay vào đó dùng state/event condition có timeout hữu hạn, `Future`/`CountDownLatch` hoặc test-specific executor có thể drain được. Cleanup theo **ID riêng của test**; không gọi `clear()` toàn store nếu test song song hoặc một context được nhiều test dùng chung.
+Instead, use state/event conditions with finite timeouts, `Future`/`CountDownLatch`, or a drainable test-specific executor. Clean up by **the test's own ID**; never call store-wide `clear()` if tests run in parallel or share one context.
 
-### 7.4. Transaction-bound listener làm khác biệt rõ hơn
+### 7.4. Transaction-Bound Listeners Sharpen the Distinction
 
-Nếu consumer dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`, cần nguồn publish trong transaction **commit thành công**, không giữ `@Transactional` test chưa kết thúc rồi chờ callback ngay trong method. Điều đó có thể tạo timeout dù listener đã đăng ký đúng.
+If a consumer uses `@TransactionalEventListener(phase = AFTER_COMMIT)`, the publisher needs a transaction that **commits successfully**, rather than holding an unfinished `@Transactional` test open and waiting for the callback inside the method. That causes timeouts even when the listener is registered properly.
 
-Không giải thích timeout hậu commit bằng “fixture bị test khác sửa” nếu chưa có bằng chứng. **Shared mutation**, **missing listener**, **chưa commit** và **predicate sai** là các nguyên nhân khác nhau có thể tạo cùng triệu chứng.
+Do not explain an after-commit timeout as “another test mutated the fixture” without evidence. **Shared mutation**, **missing listener**, **uncommitted transaction**, and **wrong predicate** are distinct root causes that can look identical.
 
-## 8. Chạy song song: từ test order-dependence sang race condition
+## 8. Parallel Execution: From Order-Dependence to Race Conditions
 
-Khi JUnit parallel execution được bật, hai bài test có thể cùng sửa một singleton hoặc cùng row DB. Thậm chí dữ liệu bắt đầu ở trạng thái hợp lệ, kết quả vẫn phụ thuộc lịch thread.
+When JUnit parallel execution is enabled, two tests can concurrently mutate the same singleton or DB row. Even when data starts in a valid state, outcomes become thread-schedule dependent.
 
-### 8.1. Vì sao check-then-act không an toàn?
+### 8.1. Why Check-Then-Act Is Unsafe
 
 ```java
-// Pseudocode trong fake repository dùng chung:
+// Pseudocode in a shared fake repository:
 if (!orders.containsKey(orderId)) {
     orders.put(orderId, OrderFixtures.confirmedOrder(
             orderId, customerId));
 }
 ```
 
-Hai thread có thể cùng thấy `containsKey == false`. Nếu fixture có ID/khóa dùng chung, cả hai tưởng mình sở hữu dữ liệu. Một test có thể pay order trong lúc test kia vẫn đang validate trạng thái CONFIRMED.
+Two threads can simultaneously observe `containsKey == false`. If the fixture has a shared ID/key, both believe they own the data. One test can pay the order while the other is still validating its CONFIRMED state.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-- **Tính cô lập test:** mỗi test có `orderId`/row riêng.
-- **Tính đúng concurrent business operation:** nhiều request cùng một `orderId` có cần chặn double payment bằng constraint/transaction/locking không?
+- **Test isolation:** each test owns its own `orderId`/row.
+- **Concurrent business correctness:** do concurrent requests on the same `orderId` prevent double payment via constraints/transactions/locking?
 
-Không dùng fixture chia sẻ để vô tình “test concurrency”; tạo một concurrency test riêng có điểm đồng bộ và assertion theo contract.
+Do not use shared fixtures to accidentally “test concurrency”; write a dedicated concurrency test with synchronization barriers and contract assertions.
 
-### 8.2. JUnit chứng minh mutation giữa hai thread bằng latch
+### 8.2. JUnit Proving Cross-Thread Mutation with a Latch
 
-Một đoạn JUnit nhỏ, có điểm đồng bộ xác định:
+A small JUnit snippet with a deterministic synchronization point:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -818,81 +818,81 @@ class SharedOrderConcurrencyTests {
 }
 ```
 
-Đặt test trong package `com.example.shop.orders` hoặc import `Order`, `OrderFixtures`, `OrderStatus` tương ứng. `CountDownLatch` tạo quan hệ happens-before để quan sát state **đã bị đổi** mà không phụ thuộc `sleep`. Test này **pass để minh họa shared mutation**, không chứng minh service production thread-safe.
+Place the test in package `com.example.shop.orders` or import `Order`, `OrderFixtures`, and `OrderStatus` accordingly. `CountDownLatch` establishes a happens-before edge to observe the **mutated** state without relying on `sleep`. This test **passes to illustrate shared mutation**; it does not prove a production service is thread-safe.
 
-### 8.3. @ResourceLock có giải quyết nguyên nhân không?
+### 8.3. Does `@ResourceLock` Fix the Root Cause?
 
-JUnit `@ResourceLock("shared-repository")` có thể phối hợp các test cùng tuân thủ khóa resource khi chạy song song. Nó có thể cần thiết với một tài nguyên thật sự không thể cô lập, nhưng:
+JUnit's `@ResourceLock("shared-repository")` can coordinate tests that honor the same lock during parallel execution. It can be necessary for a resource that truly cannot be isolated, yet:
 
-- Không biến một `static Order` thành fixture mới.
-- Không ngăn async worker ngoài lifecycle test mutate sau khi lock của method được nhả.
-- Không bảo vệ process khác, CI job khác hoặc database ngoài JUnit engine đó.
-- Có thể che sự phụ thuộc thứ tự giữa tests dù đã tuần tự hóa.
+- It does not turn a `static Order` into a fresh fixture.
+- It does not stop an async worker outside the test's lifecycle from mutating after the method's lock is released.
+- It does not protect separate processes, other CI jobs, or databases outside that JUnit engine.
+- It can mask order-dependence between tests even while serializing them.
 
-Ưu tiên **fixture mới + ID riêng + dọn đúng scope**. Chỉ dùng `@ResourceLock` như biện pháp quản lý resource chia sẻ **có chủ đích**, và ghi rõ lý do/giới hạn.
+Prefer **fresh fixtures + unique IDs + scope-accurate cleanup**. Use `@ResourceLock` only as an **intentional** mechanism for truly shared resources, documenting its reason and limits.
 
-## 9. Quy trình debug rò state và checklist xử lý
+## 9. State-Leakage Debugging Workflow and Resolution Checklist
 
-Đừng gắn nhãn “flaky” rồi tăng timeout trước khi so sánh **trạng thái fixture** tại ba thời điểm.
+Do not slap on a “flaky” label and raise timeouts before comparing **fixture state** at three checkpoints.
 
-### 9.1. Thu bằng chứng có thể tái hiện
+### 9.1. Collecting Reproducible Evidence
 
-| Bước | Bằng chứng cần thu | Ý nghĩa |
+| Step | Evidence to collect | Meaning |
 | --- | --- | --- |
-| **1. Đơn lẻ** | Test B chạy riêng pass/fail? | Có phụ thuộc suite hoặc external state không? |
-| **2. Cặp A→B** | Chạy A trước B có làm B fail? | Gợi ý rò state qua ordering |
-| **3. Fixture identity** | `System.identityHashCode(order)` và `order.id()` | Phân biệt cùng Java object với cùng business ID |
-| **4. Before/after Act** | `status`, totals, IDs, bean instance | Xác nhận ai đã mutate |
-| **5. Spring context** | `ApplicationContext`/repository bean có dùng lại không? | Context cache và singleton scope |
-| **6. External store** | Query row/unique key trước seed, sau cleanup | Tìm dữ liệu tồn dư ở DB |
-| **7. Worker** | Listener start/finish, timeout, transaction commit | Xác nhận cleanup xảy ra trước async completion? |
-| **8. Parallel mode** | Runner, count, lệnh chạy, số lần fail | Phân biệt race và ordering |
+| **1. Isolation** | Does test B pass/fail on its own? | Depends on suite or external state? |
+| **2. Pair A→B** | Does running A before B make B fail? | Suggests order-based state leak |
+| **3. Fixture identity** | `System.identityHashCode(order)` and `order.id()` | Distinguishes same Java object from same business ID |
+| **4. Before/after Act** | `status`, totals, IDs, bean instance | Identifies who mutated it |
+| **5. Spring context** | Is the `ApplicationContext`/repository bean reused? | Context cache and singleton scope |
+| **6. External store** | Query row/unique key before seeding, after cleanup | Finds leftover DB records |
+| **7. Worker** | Listener start/finish, timeout, transaction commit | Did cleanup run before async completion? |
+| **8. Parallel mode** | Runner, count, command, failure rate | Distinguishes races from ordering |
 
-`System.identityHashCode` chỉ hữu ích như dấu vết **trong một JVM/run**, không phải định danh bền vững giữa các lần chạy. `order.id()` là business key, không chứng minh hai object có cùng reference. Nếu object A và B có **cùng UUID nhưng khác instance**, nguyên nhân có thể là **DB key collision**, không phải Java aliasing.
+`System.identityHashCode` is only useful as a trace **within one JVM/run**, not as a persistent identifier across runs. `order.id()` is a business key, not proof two objects share the same reference. If objects A and B have **the same UUID yet different instances**, the cause may be a **DB key collision**, not Java aliasing.
 
-### 9.2. Quy trình sửa theo nguyên nhân
+### 9.2. Root-Cause Remediation Procedure
 
-1. **Nếu cùng Java instance:** thay `static mutable` hoặc factory trả singleton bằng `new Order` mỗi lần gọi.
-2. **Nếu Spring bean giữ state:** reset/cleanup theo test-owned IDs hoặc thiết kế fake có lifecycle phù hợp; không ép scope production thành prototype chỉ để test.
-3. **Nếu DB row bị tái sử dụng:** tạo unique key, seed dữ liệu độc lập, xác định transaction và cleanup FK/children đúng cách.
-4. **Nếu async callback chạy muộn:** chờ completion/quiescence và quản lý executor trước khi cleanup; dùng correlation ID.
-5. **Nếu test phụ thuộc thứ tự:** bỏ `@TestMethodOrder` dùng để né lỗi, rồi chứng minh từng test chạy độc lập.
-6. **Nếu concurrency thật sự được yêu cầu:** viết test riêng với barrier và invariant atomicity; không dùng việc suite chạy song song làm concurrency harness.
-7. **Nếu test sai tiền điều kiện:** khẳng định fixture CONFIRMED trước Act; nếu đúng rồi vẫn fail thì chuyển sang service/event/transaction.
-8. **Sau sửa:** chạy lại test riêng, cặp A/B, full suite và chế độ parallel liên quan; lưu kết quả thật.
+1. **If same Java instance:** replace `static mutable` or singleton-returning factories with a `new Order` per call.
+2. **If a Spring bean retains state:** reset/clean up by test-owned IDs or design a fake with proper lifecycle; do not force production scope to prototype solely for tests.
+3. **If a DB row is reused:** generate unique keys, seed independent data, define transactions, and clean up FKs/child rows properly.
+4. **If an async callback runs late:** wait for completion/quiescence and manage executors before cleanup; use correlation IDs.
+5. **If tests depend on execution order:** remove `@TestMethodOrder` used to mask failures, then prove each test runs independently.
+6. **If concurrency is actually being tested:** write a dedicated test with barriers and atomicity invariants; do not use parallel suite execution as a concurrency harness.
+7. **If test fails precondition:** assert the fixture is CONFIRMED before Act; if it is right yet still fails, inspect the service/event/transaction.
+8. **After fixing:** re-run the isolated test, the A/B pair, the full suite, and relevant parallel modes; record real results.
 
-### 9.3. Checklist trước khi merge fixture helper
+### 9.3. Checklist Before Merging a Fixture Helper
 
-- [ ] Factory trả **instance mới** mỗi lần đối với object mutable.
-- [ ] Tên factory diễn tả trạng thái nghiệp vụ mà use case cần.
-- [ ] ID/unique keys riêng cho mỗi test, hoặc có scope cách ly được chứng minh.
-- [ ] Không có `static` mutable ẩn trong helper/`@BeforeAll`.
-- [ ] `@BeforeEach` không lưu lại **cùng object đã bị mutate**.
-- [ ] Test không dựa vào thứ tự chạy hoặc dữ liệu test khác tạo ra.
-- [ ] Với JPA, đã kiểm tra FK, unique constraint, flush/commit và readback phù hợp.
-- [ ] Cleanup chỉ tác động dữ liệu test sở hữu; listener async đã hoàn tất khi cleanup.
-- [ ] Assertion `PublishedEvents` lọc đúng event type và correlation ID.
-- [ ] Các test chạy song song không cùng sửa một row/queue/fake state ngoài kiểm soát.
+- [ ] Factory returns a **fresh instance** every call for mutable objects.
+- [ ] Factory name expresses the business state required by the use case.
+- [ ] Unique IDs/unique keys per test, or proven isolated scopes.
+- [ ] No hidden mutable `static` fields in helpers/`@BeforeAll`.
+- [ ] `@BeforeEach` never re-saves **the same already-mutated object**.
+- [ ] Tests do not rely on execution order or data created by other tests.
+- [ ] For JPA, FKs, unique constraints, flush/commit, and fresh readbacks are verified.
+- [ ] Cleanup affects only test-owned data; async listeners finished before cleanup.
+- [ ] `PublishedEvents` assertions filter by exact event type and correlation ID.
+- [ ] Parallel tests never concurrently mutate an uncontrolled shared row/queue/fake state.
 
-**Giá trị của checklist:** không đảm bảo tự động mọi test đều đúng, nhưng giúp review phát hiện một nguồn flakiness **trước** khi nó làm fail CI.
+**Value of the checklist:** it does not automatically guarantee every test is bug-free, yet it helps reviewers catch a major source of flakiness **before** it breaks CI.
 
-## 10. CI, kiểm chứng kiến trúc và bài thực hành
+## 10. CI, Architectural Verification, and Practice Exercises
 
-Fixture isolation không thay thế các quality gate cốt lõi của Spring Modulith:
+Fixture isolation does not replace Spring Modulith's core quality gates:
 
-| Gate | Mục tiêu | Failure liên quan |
+| Gate | Goal | Related failures |
 | --- | --- | --- |
-| **Fixture unit test** | Mỗi lần factory tạo object mới, đúng trạng thái | Static/shared instance, default mutable |
-| **Module test** | `@ApplicationModuleTest` với dữ liệu độc lập | State leak làm service từ chối, event thiếu |
-| **Event assertion** | `PublishedEvents` đúng type/count/ID | Event sai hoặc test đọc nhầm event khác |
-| **Consumer Scenario** | Listener xử lý đúng stimulus và hoàn thành | Shared state, async late writes, predicate sai |
-| **JPA/database integration** | Row/relationship/commit đúng giữa test cases | Unique collision, rollback không bao phủ |
-| **Parallel test run** | Test không phụ thuộc scheduling/order | Race trên fixture/store dùng chung |
-| **Architecture verification** | `ApplicationModules.verify()` | Import sai API, dependency cycle |
+| **Fixture unit test** | Factory creates a fresh object with proper state on each call | Static/shared instance, mutable defaults |
+| **Module test** | `@ApplicationModuleTest` with independent data | State leak causing service rejections, missing events |
+| **Event assertion** | `PublishedEvents` with right type/count/ID | Wrong event or reading another test's event |
+| **Consumer `Scenario`** | Listener handles stimulus properly and completes | Shared state, late async writes, wrong predicate |
+| **JPA/database integration** | Rows/relationships/commits isolated across test cases | Unique collisions, incomplete rollback coverage |
+| **Parallel test run** | Tests independent of thread scheduling/order | Races on shared fixtures/stores |
+| **Architecture verification** | `ApplicationModules.verify()` | Illegal API imports, dependency cycles |
 
-### 10.1. Giữ ApplicationModules.verify() độc lập
+### 10.1. Keeping `ApplicationModules.verify()` Independent
 
-Test kiến trúc:
+Architecture test:
 
 ```java
 package com.example.shop;
@@ -909,40 +909,40 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`ShopApplication` là `@SpringBootApplication` gốc ở package `com.example.shop` của ví dụ. Test này **không kiểm tra fixture**: nó xác minh quan hệ phụ thuộc và các quy tắc module được Spring Modulith hỗ trợ. Khi cần test data của module khác, không vì tiện seed mà cho production code import `inventory.internal.*` rồi bỏ `verify()`; nên sử dụng public API hoặc test-support boundary hợp lệ.
+`ShopApplication` is the root `@SpringBootApplication` in package `com.example.shop` of the example. This test **does not check fixtures**: it verifies dependencies and the module rules supported by Spring Modulith. When needing test data from another module, never let production code import `inventory.internal.*` just for seeding convenience and drop `verify()`; use public APIs or valid test-support boundaries instead.
 
-### 10.2. Lệnh chạy minh họa và nguyên tắc quan sát CI
+### 10.2. Illustrative Run Commands and CI Observation Principles
 
-Khi được phép thực thi trong project Maven:
+When permitted to execute in a Maven project:
 
 ```bash
 ./mvnw -Dtest=OrderFixtureIsolationTests,OrderPaymentModuleTests test
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```bash
 ./gradlew test --tests "com.example.shop.orders.OrderFixtureIsolationTests" --tests "com.example.shop.orders.OrderPaymentModuleTests"
 ```
 
-Đây là **lệnh tham khảo, chưa được chạy trong quá trình soạn bài**. Ghi nhận lệnh chạy thực sự và kết quả khi điều tra. JUnit parallel execution phụ thuộc cấu hình JUnit/build tool; không mặc định một lệnh bình thường đã bật parallel. Khi lỗi chỉ xuất hiện trong full suite, ghi thứ tự/cách lọc test, profile, worker count và dữ liệu tồn dư.
+These are **reference commands, not executed while authoring this lesson**. Record actual commands executed and outputs when investigating. JUnit parallel execution depends on JUnit/build tool configuration; do not assume a standard command enables parallelism. When a bug reproduces only in the full suite, capture test order/filtering, profiles, worker count, and leftover data.
 
-Không dùng `@DirtiesContext` bừa bãi hoặc tắt parallel cho toàn repository chỉ để che fixture mutable. Chỉ dùng chúng khi đã xác định tài nguyên thực sự cần serialize/recreate, sau đó đo lại hiệu quả test isolation.
+Do not sprinkle `@DirtiesContext` indiscriminately or disable parallelism repository-wide merely to hide mutable fixtures. Use them only after proving a resource genuinely requires serialization/recreation, then re-measure test isolation.
 
-### 10.3. Bài thực hành
+### 10.3. Practice Exercises
 
-1. **Chứng minh aliasing:** chạy `MutableFixtureAliasingTests` và giải thích vì sao hai biến khác tên vẫn thấy `PAID` sau một lần mutation.
-2. **Tái hiện theo thứ tự:** bỏ `@Disabled` của `BrokenSharedOrderFixtureTests` khi chủ động thực hành, quan sát test thứ hai fail; ghi lại dữ liệu nào được chia sẻ.
-3. **Sửa fixture:** thay `static final Order` bằng `OrderFixtures.confirmedOrder()` bên trong từng test; bỏ `@TestMethodOrder` và chứng minh test độc lập.
-4. **Factory regression:** sửa factory cố tình trả một singleton, chạy `OrderFixtureIsolationTests` và xem assertion `isNotSameAs` phát hiện.
-5. **Context cache:** thêm một singleton in-memory repository rồi seed cùng ID cố định trong hai test; ghi state trước/sau và sửa bằng ID riêng/cleanup.
-6. **Mutable collection:** tạo `List.copyOf` từ list chứa `Order` mutable, mutate phần tử gốc và giải thích shallow-copy không bảo vệ state.
-7. **JPA:** seed cùng một unique key từ hai tests, phân biệt `save`, `flush`, `commit` và rollback của test-managed transaction.
-8. **Async:** cho listener ghi result sau khi test kết thúc, dùng latch/`Scenario` có timeout hữu hạn để tái hiện late write, rồi sửa lifecycle/cleanup.
-9. **Parallel:** hai task cùng sửa một order, dùng `CountDownLatch` để có điểm đồng bộ thay vì `Thread.sleep`; giải thích khác nhau giữa fixture isolation và business concurrency.
-10. **CI gate:** chạy module test, fixture unit tests và `ApplicationModules.verify()` độc lập, viết báo cáo rõ lỗi fixture và lỗi dependency có bằng chứng khác nhau.
+1. **Prove aliasing:** run `MutableFixtureAliasingTests` and explain why two differently named variables both observe `PAID` after a single mutation.
+2. **Reproduce via ordering:** remove `@Disabled` on `BrokenSharedOrderFixtureTests` during active practice and observe the second test fail; record which data is shared.
+3. **Fix the fixture:** replace `static final Order` with `OrderFixtures.confirmedOrder()` inside each test; remove `@TestMethodOrder` and prove tests run independently.
+4. **Factory regression:** intentionally modify the factory to return a singleton, run `OrderFixtureIsolationTests`, and see the `isNotSameAs` assertion catch it.
+5. **Context cache:** add a singleton in-memory repository and seed the same fixed ID in two tests; record pre/post state and fix with unique IDs/cleanup.
+6. **Mutable collection:** create `List.copyOf` from a list holding mutable `Order`s, mutate an original element, and explain why shallow copying fails to protect state.
+7. **JPA:** seed the same unique key from two tests, distinguishing `save`, `flush`, `commit`, and test-managed transaction rollback.
+8. **Async:** have a listener write a result after the test exits, use a bounded latch/`Scenario` to reproduce the late write, then fix lifecycle/cleanup.
+9. **Parallel:** have two tasks mutate the same order using `CountDownLatch` as a synchronization point instead of `Thread.sleep`; explain the difference between fixture isolation and business concurrency.
+10. **CI gate:** run module tests, fixture unit tests, and `ApplicationModules.verify()` independently, writing a report clearly separating fixture failures from dependency failures with distinct evidence.
 
-### 10.4. Mẫu báo cáo flakiness có ích
+### 10.4. Useful Flakiness Report Template
 
 ```text
 Failure: payment module test rejects CONFIRMED order
@@ -963,13 +963,13 @@ Fix: <new fixture/unique ID/cleanup/transaction>
 Validation: <actual reruns if executed>
 ```
 
-Không log PII hoặc bí mật trong fixture. Nếu một trường chưa được đo, ghi **unknown** thay vì tự suy thành “no”.
+Do not log PII or secrets in fixtures. If a field has not been measured, record **unknown** instead of guessing “no.”
 
-### Kết luận
+### Conclusion
 
-Sai lầm **dùng fixture dùng chung có thể thay đổi** không nằm ở việc tái sử dụng helper, mà ở việc vô tình tái sử dụng **trạng thái** giữa các bài test. `static final`, `@BeforeAll`, `PER_CLASS`, Spring context cache, JPA database và worker async đều có thể giữ hoặc sửa dữ liệu qua ranh giới test. Cách sửa ưu tiên là **tạo object mới, cấp khóa tương quan riêng, kiểm tra precondition trước Act, chỉ dọn state mà test sở hữu và đồng bộ hóa công việc bất đồng bộ**. Giữ `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, integration DB tests và `ApplicationModules.verify()` thành các gate độc lập để phát hiện hồi quy đúng nguồn gốc, thay vì biến một suite flaky thành suite “xanh” bằng cách đổi thứ tự hoặc tăng thời gian ngủ.
+The mistake of **using shared mutable fixtures** is not reusing helpers, but accidentally reusing **state** across tests. `static final`, `@BeforeAll`, `PER_CLASS`, the Spring context cache, JPA databases, and async workers can all retain or mutate data across test boundaries. The primary fix is **creating fresh objects, issuing unique correlation keys, asserting preconditions before Act, cleaning up only test-owned state, and synchronizing asynchronous work**. Keep `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, DB integration tests, and `ApplicationModules.verify()` as independent gates to catch regressions at their true source, instead of making a flaky suite appear “green” by reordering tests or extending sleep durations.
 
-## Tài liệu tham khảo
+## References
 
 - [JUnit 5 User Guide — Test Instance Lifecycle](https://junit.org/junit5/docs/current/user-guide/#writing-tests-test-instance-lifecycle)
 - [JUnit 5 User Guide — Parallel Execution](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parallel-execution)

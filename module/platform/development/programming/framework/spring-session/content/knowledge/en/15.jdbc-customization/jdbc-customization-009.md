@@ -1,58 +1,58 @@
-# Quan hệ giữa rollback nghiệp vụ với giao dịch lưu phiên độc lập
+# Relationship Between Business Rollback and Independent Session Save Transactions
 
-Trong ứng dụng Spring Session JDBC, dữ liệu phiên và dữ liệu nghiệp vụ có thể cùng nằm trong một database nhưng không nhất thiết thuộc cùng một giao dịch. Đây là khác biệt quan trọng khi một request vừa cập nhật đơn hàng, thanh toán hoặc hồ sơ, vừa thay đổi thuộc tính `HttpSession`.
+In a Spring Session JDBC application, session data and business data may live in the same database yet not necessarily belong to the same transaction. This is an important distinction when a single request updates orders, payments, or profiles while also modifying `HttpSession` attributes.
 
-Spring Session JDBC quản lý việc ghi session thông qua cơ chế giao dịch của repository. Ở cấu hình phổ biến, thao tác lưu session được thực hiện trong một transaction độc lập với transaction nghiệp vụ, thường theo propagation `REQUIRES_NEW`. Vì vậy, rollback của transaction nghiệp vụ không tự động rollback thay đổi session đã được repository commit. Ngoài ra, trong luồng Servlet thông thường, Spring Session thường lưu session khi response được hoàn tất, tức là sau khi một service method có `@Transactional` đã trả về và transaction nghiệp vụ của nó đã commit hoặc rollback.
+Spring Session JDBC manages session writes through the repository's transaction mechanism. In a common configuration, the session save operation runs in a transaction independent of the business transaction, typically with `REQUIRES_NEW` propagation. Therefore, rolling back the business transaction does not automatically roll back session changes committed by the repository. Additionally, in a typical Servlet flow, Spring Session usually saves the session when the response completes—that is, after a `@Transactional` service method has returned and its business transaction has committed or rolled back.
 
-Hiểu đúng ranh giới này giúp tránh trạng thái khó giải thích, chẳng hạn đơn hàng đã rollback nhưng session vẫn chứa thông báo hoặc cờ trạng thái cho biết thao tác đã hoàn tất.
+Understanding this boundary prevents hard-to-explain states, such as an order rolling back while the session still contains a message or status flag indicating the operation succeeded.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt transaction nghiệp vụ với transaction lưu session.
-- Giải thích vì sao thay đổi session có thể tồn tại sau khi transaction nghiệp vụ rollback.
-- Hiểu tác động của `REQUIRES_NEW` và thời điểm Spring Session JDBC ghi dữ liệu.
-- Thiết kế thuộc tính session sao cho không trở thành nguồn dữ liệu nghiệp vụ có thẩm quyền.
-- Nhận biết rủi ro khi lưu session và cập nhật dữ liệu nghiệp vụ trong cùng request.
-- Kiểm thử commit, rollback, lỗi lưu session và request đồng thời.
+- Distinguish a business transaction from a session save transaction.
+- Explain why session changes can persist after a business transaction rolls back.
+- Understand the impact of `REQUIRES_NEW` and when Spring Session JDBC writes data.
+- Design session attributes so they do not become an authoritative source of business data.
+- Recognize the risks of saving sessions and updating business data in the same request.
+- Test commits, rollbacks, session save failures, and concurrent requests.
 
-## 1. Hai loại dữ liệu, hai mục đích
+## 1. Two Types of Data, Two Purposes
 
-Transaction nghiệp vụ bảo vệ tính nhất quán của dữ liệu như đơn hàng, số dư, thanh toán, tồn kho hoặc hồ sơ khách hàng. Transaction lưu session bảo vệ trạng thái truy cập tạm thời cần được dùng giữa các request, ví dụ thông tin điều hướng, ngôn ngữ, mã giỏ hàng hoặc thông báo flash.
+Business transactions protect the consistency of data such as orders, balances, payments, inventory, or customer profiles. Session save transactions protect transient access state needed across requests, such as navigation hints, language, cart ID, or flash messages.
 
-| Nội dung | Transaction nghiệp vụ | Transaction lưu session |
+| Aspect | Business Transaction | Session Save Transaction |
 |---|---|---|
-| Dữ liệu | Đơn hàng, thanh toán, tồn kho, hồ sơ | Metadata và thuộc tính `HttpSession` |
-| Mục đích | Bảo đảm quy tắc nghiệp vụ và tính nguyên tử | Lưu trạng thái phiên để request tiếp theo sử dụng |
-| Thành phần quản lý | Service/repository nghiệp vụ và transaction manager | Spring Session JDBC và `JdbcIndexedSessionRepository` |
-| Phạm vi rollback | Các thao tác thuộc transaction nghiệp vụ | Các thao tác lưu/xóa session trong transaction repository |
-| Vòng đời | Theo quy tắc lưu trữ nghiệp vụ | Thường ngắn hạn, có timeout và cleanup |
+| Data | Orders, payments, inventory, profiles | `HttpSession` metadata and attributes |
+| Purpose | Guarantee business rules and atomicity | Persist session state for subsequent requests |
+| Managing component | Business service/repository and transaction manager | Spring Session JDBC and `JdbcIndexedSessionRepository` |
+| Rollback scope | Operations within the business transaction | Session save/delete operations within the repository transaction |
+| Lifecycle | Follows business retention rules | Typically short-lived, with timeouts and cleanup |
 
-Dù hai nhóm dữ liệu có thể nằm trong cùng database, điều đó không tự động khiến chúng dùng chung một transaction. Database chỉ là nơi lưu; ranh giới transaction do transaction manager và cách gọi repository quyết định.
+Even though both sets of data may reside in the same database, that does not automatically place them in a shared transaction. The database is merely storage; transaction boundaries are determined by the transaction manager and how the repository is invoked.
 
-Ví dụ một request xác nhận thanh toán:
+For example, consider a payment confirmation request:
 
-1. Service tạo bản ghi thanh toán và cập nhật đơn hàng trong transaction nghiệp vụ.
-2. Service phát hiện lỗi và transaction nghiệp vụ rollback.
-3. Request vẫn cần hiển thị thông báo lỗi cho người dùng.
-4. Spring Session lưu thuộc tính flash hoặc trạng thái giao diện ở giai đoạn hoàn tất response.
+1. The service creates a payment record and updates the order inside a business transaction.
+2. The service encounters an error and the business transaction rolls back.
+3. The request still needs to display an error message to the user.
+4. Spring Session saves a flash attribute or UI state during response completion.
 
-Trong trường hợp này, việc transaction session commit trong khi transaction nghiệp vụ rollback là hành vi có chủ đích: thông báo lỗi vẫn cần tồn tại để hiển thị ở request kế tiếp. Điều quan trọng là session chỉ lưu thông tin giao diện như “thanh toán thất bại”, không lưu sự thật thay thế cho trạng thái thanh toán trong database.
+In this case, having the session transaction commit while the business transaction rolls back is intentional behavior: the error message still needs to survive for display on the next request. What matters is that the session only stores UI information like "payment failed," not a substitute source of truth for the payment status in the database.
 
-## 2. Spring Session JDBC lưu phiên ở ranh giới nào?
+## 2. At Which Boundary Does Spring Session JDBC Save the Session?
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request và response để ánh xạ API `HttpSession` sang repository của Spring Session. Controller và service có thể gọi `getAttribute`, `setAttribute` hoặc `invalidate` như bình thường.
+In a Servlet application, `SessionRepositoryFilter` wraps the request and response to map the `HttpSession` API to Spring Session's repository. Controllers and services can call `getAttribute`, `setAttribute`, or `invalidate` as usual.
 
-Ở chế độ lưu theo request, thay đổi session thường được gom lại và ghi khi request kết thúc hoặc response được commit. Do đó, lời gọi:
+Under request-scoped save modes, session changes are typically batched and written when the request ends or the response commits. Therefore, calling:
 
 ~~~java
-session.setAttribute("checkoutMessage", "Thanh toán chưa thành công");
+session.setAttribute("checkoutMessage", "Payment was not successful");
 ~~~
 
-chủ yếu thay đổi đối tượng session đang được request sử dụng. Lệnh SQL có thể chỉ được thực hiện sau khi controller và các service đã hoàn tất. Thời điểm gọi `setAttribute` và thời điểm dữ liệu được commit vào database là hai mốc khác nhau.
+primarily updates the in-request session object. The SQL statement may execute only after the controller and services have finished. The moment `setAttribute` is called and the moment data commits to the database are two separate points in time.
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -62,41 +62,41 @@ sequenceDiagram
     participant DB as Database
     participant R as Spring Session JDBC
     C->>F: HTTP request
-    F->>R: Tải session nếu có
-    R->>DB: Đọc session
+    F->>R: Load session if present
+    R->>DB: Read session
     DB-->>R: Session attributes
     R-->>F: HttpSession
-    F->>S: Gọi service nghiệp vụ
-    S->>DB: Bắt đầu transaction nghiệp vụ
-    S->>DB: Cập nhật đơn hàng
-    S-->>F: Thành công hoặc exception
-    Note over S,DB: Transaction nghiệp vụ commit hoặc rollback
-    F->>R: Lưu thay đổi session khi hoàn tất response
-    R->>DB: Transaction lưu session
-    DB-->>R: Commit hoặc lỗi
-    R-->>F: Kết quả lưu phiên
+    F->>S: Invoke business service
+    S->>DB: Begin business transaction
+    S->>DB: Update order
+    S-->>F: Success or exception
+    Note over S,DB: Business transaction commits or rolls back
+    F->>R: Save session changes on response completion
+    R->>DB: Session save transaction
+    DB-->>R: Commit or error
+    R-->>F: Session save result
     F-->>C: HTTP response
 ~~~
 
-Sơ đồ mô tả luồng Servlet thông thường với session flush khi hoàn tất request. Nếu ứng dụng dùng `FlushMode.IMMEDIATE`, tự quản lý transaction bao quanh toàn request hoặc có cấu hình repository tùy chỉnh, thời điểm ghi có thể khác. Hãy kiểm tra cấu hình thực tế thay vì suy luận chỉ từ vị trí gọi `setAttribute`.
+The diagram depicts a standard Servlet flow with session flushing at request completion. If the application uses `FlushMode.IMMEDIATE`, manages a request-spanning transaction manually, or has custom repository configuration, write timing can differ. Verify actual configuration rather than inferring purely from where `setAttribute` is called.
 
-## 3. Transaction lưu session độc lập
+## 3. Independent Session Save Transactions
 
-Spring Session JDBC sử dụng cơ chế `TransactionOperations` để quản lý transaction của thao tác lưu repository. Cấu hình mặc định trong các dòng Spring Session JDBC phổ biến dùng propagation `REQUIRES_NEW` cho transaction lưu session. Propagation này yêu cầu tạo transaction mới, tạm treo transaction đang tồn tại nếu cùng transaction manager quản lý.
+Spring Session JDBC uses `TransactionOperations` to manage the transaction of repository save operations. The default configuration in standard Spring Session JDBC releases uses `REQUIRES_NEW` propagation for the session save transaction. This propagation requests a new transaction, suspending any active transaction if governed by the same transaction manager.
 
-Ý nghĩa:
+Implications:
 
-- Transaction nghiệp vụ có thể đang hoạt động.
-- Khi repository bắt đầu transaction lưu session với `REQUIRES_NEW`, transaction nghiệp vụ hiện tại được suspend.
-- Transaction lưu session chạy và commit/rollback độc lập.
-- Sau đó transaction nghiệp vụ được resume nếu nó vẫn còn trong phạm vi thực thi.
+- A business transaction may be active.
+- When the repository begins the session save transaction with `REQUIRES_NEW`, the current business transaction is suspended.
+- The session save transaction runs and commits/rolls back independently.
+- Afterward, the business transaction resumes if it is still within execution scope.
 
-Trong luồng Servlet phổ biến, việc lưu session có thể diễn ra sau khi transaction của service method đã kết thúc, nên không còn transaction nghiệp vụ để suspend. Dù vậy, ranh giới độc lập vẫn quan trọng khi session được lưu trong lúc có transaction khác đang hoạt động hoặc khi ứng dụng tùy chỉnh ranh giới request.
+In a typical Servlet flow, saving the session may occur after the service method's transaction has already ended, so there is no longer a business transaction to suspend. Even so, the independent boundary still matters when the session is saved while another transaction is active or when the application customizes request boundaries.
 
-Ví dụ minh họa propagation:
+Propagation illustration:
 
 ~~~text
-Transaction nghiệp vụ (REQUIRED)
+Business transaction (REQUIRED)
   BEGIN
   UPDATE ORDERS ...
   |
@@ -105,26 +105,26 @@ Transaction nghiệp vụ (REQUIRED)
         UPDATE SPRING_SESSION ...
         COMMIT
   |
-  ROLLBACK transaction nghiệp vụ
+  ROLLBACK business transaction
 
-Kết quả:
-  - Thay đổi ORDERS bị rollback.
-  - Thay đổi SPRING_SESSION đã commit vẫn tồn tại.
+Result:
+  - Changes to ORDERS are rolled back.
+  - Committed changes to SPRING_SESSION remain.
 ~~~
 
-`REQUIRES_NEW` không có nghĩa session luôn được lưu thành công. Transaction session vẫn có thể rollback do lỗi SQL, constraint, timeout, mất kết nối hoặc lỗi serializer trước khi ghi. Nó chỉ tách kết quả transaction session khỏi transaction đang bị suspend.
+`REQUIRES_NEW` does not mean the session is guaranteed to save successfully. The session transaction can still roll back due to SQL errors, constraint violations, timeouts, dropped connections, or serializer failures prior to writing. It only decouples the session transaction's outcome from the suspended transaction.
 
-### 3.1. Phạm vi của transaction manager
+### 3.1. Scope of the Transaction Manager
 
-Propagation chỉ có thể phối hợp với transaction đang hoạt động nếu transaction manager quản lý cùng tài nguyên và có thể nhận biết transaction đó. Nếu ứng dụng có nhiều `DataSource` hoặc nhiều transaction manager, hãy xác định rõ repository session dùng manager nào.
+Propagation can only coordinate with an active transaction if the transaction manager governs the same resource and can recognize that transaction. If an application has multiple `DataSource`s or multiple transaction managers, verify explicitly which manager the session repository uses.
 
-Ví dụ, transaction nghiệp vụ dùng `JpaTransactionManager` cho một datasource còn session repository dùng một datasource/manager khác. Khi đó, không nên giả định transaction session sẽ suspend hoặc tham gia transaction nghiệp vụ theo cùng cách như khi cả hai cùng dùng một manager tương thích.
+For example, suppose the business transaction uses `JpaTransactionManager` on one datasource while the session repository uses a different datasource/manager. In that case, do not assume the session transaction will suspend or join the business transaction the same way as when both share one compatible manager.
 
-Kiểm tra cấu hình `DataSource`, transaction manager và transaction operations của repository. Không chỉ dựa vào việc hai bảng nằm trong cùng database server để kết luận chúng cùng transaction.
+Inspect the `DataSource`, transaction manager, and repository `TransactionOperations` configuration. Never assume two tables share a transaction merely because they reside on the same database server.
 
-## 4. Ví dụ: nghiệp vụ rollback nhưng thông báo session vẫn được lưu
+## 4. Example: Business Rolls Back While Session Message Still Saves
 
-Giả sử checkout có thể thất bại vì tồn kho thay đổi. Service chạy trong transaction nghiệp vụ:
+Suppose checkout can fail because inventory changes. The service runs inside a business transaction:
 
 ~~~java
 @Service
@@ -152,7 +152,7 @@ public class CheckoutService {
 }
 ~~~
 
-Controller bắt lỗi nghiệp vụ và đặt thông báo giao diện vào session:
+The controller catches the business exception and puts a UI message in the session:
 
 ~~~java
 @PostMapping("/checkout/confirm")
@@ -164,20 +164,20 @@ public String confirm(
     try {
         checkoutService.confirm(orderId);
         redirectAttributes.addFlashAttribute(
-                "message", "Đơn hàng đã được xác nhận");
+                "message", "Order has been confirmed");
     } catch (InsufficientStockException ex) {
         request.getSession().setAttribute(
                 "checkoutMessage",
-                "Không đủ hàng để xác nhận đơn hàng");
+                "Insufficient stock to confirm order");
     }
 
     return "redirect:/checkout";
 }
 ~~~
 
-Nếu `checkoutService.confirm` ném `InsufficientStockException` làm transaction trong service rollback, dữ liệu đơn hàng và tồn kho được hoàn tác. Thông báo được đặt sau khi exception đã thoát khỏi service proxy và controller bắt được lỗi; Spring Session có thể lưu thông báo đó khi response hoàn tất.
+If `checkoutService.confirm` throws `InsufficientStockException`, causing the service transaction to roll back, order and inventory changes are undone. The message is set after the exception leaves the service proxy and the controller catches it; Spring Session can save that message when the response completes.
 
-Ở request tiếp theo, trang checkout đọc `checkoutMessage` rồi xóa nó sau khi hiển thị:
+On the next request, the checkout page reads `checkoutMessage` and removes it after displaying:
 
 ~~~java
 @GetMapping("/checkout")
@@ -198,13 +198,13 @@ public String checkout(
 }
 ~~~
 
-Thông báo giao diện có thể tồn tại dù transaction nghiệp vụ rollback. Đây là một use case hợp lý vì session lưu thông tin hiển thị, không lưu kết quả xác nhận đơn hàng làm nguồn dữ liệu chính.
+The UI message can survive even though the business transaction rolled back. This is a reasonable use case because the session stores display information, not the order confirmation outcome as a primary source of truth.
 
-Lưu ý: nếu controller hoặc service đặt thuộc tính session trước khi transaction nghiệp vụ rollback, thuộc tính đó cũng có thể được lưu. Không dựa vào thứ tự code trong cùng method để giả định rollback sẽ tự hoàn tác session.
+Note: if a controller or service sets a session attribute before the business transaction rolls back, that attribute can still be saved as well. Do not rely on statement order within the same method to assume a rollback will automatically undo session changes.
 
-## 5. Ví dụ nguy hiểm: session tuyên bố nghiệp vụ đã thành công
+## 5. Dangerous Example: Session Claims Business Succeeded
 
-Xem đoạn code:
+Consider this snippet:
 
 ~~~java
 @PostMapping("/checkout/confirm")
@@ -220,16 +220,16 @@ public String confirm(
 }
 ~~~
 
-Nếu `checkoutService.confirm` ném exception và transaction nghiệp vụ rollback, thuộc tính `checkoutStatus=COMPLETED` vẫn có thể được Spring Session ghi khi request kết thúc. Giao diện có thể hiển thị trạng thái sai dù database không có đơn hàng đã xác nhận.
+If `checkoutService.confirm` throws an exception and the business transaction rolls back, the attribute `checkoutStatus=COMPLETED` can still be written by Spring Session when the request ends. The UI could display an invalid status even though the database has no confirmed order.
 
-Cách thiết kế tốt hơn:
+A better design:
 
-- Không đặt trạng thái thành công trước khi service xác nhận thành công.
-- Lấy trạng thái đơn hàng từ database khi render trang.
-- Dùng session chỉ cho thông báo hoặc trạng thái giao diện tạm thời.
-- Nếu cần ghi nhận kết quả xử lý bền vững, lưu trong bảng nghiệp vụ và cập nhật cùng transaction phù hợp.
+- Do not set a success status before the service confirms success.
+- Fetch order status from the database when rendering the page.
+- Use the session only for notifications or transient UI state.
+- If a durable processing result must be recorded, store it in a business table updated within the appropriate transaction.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/checkout/confirm")
@@ -245,52 +245,52 @@ public String confirm(
 }
 ~~~
 
-Ngay cả ở ví dụ này, `lastConfirmedOrderId` chỉ là gợi ý giao diện. Khi trang hiển thị đơn hàng, service vẫn phải tải đơn hàng từ database và kiểm tra quyền truy cập. Không dùng thuộc tính session làm bằng chứng duy nhất rằng thanh toán đã thành công.
+Even in this example, `lastConfirmedOrderId` is merely a UI hint. When the page displays the order, the service must still load the order from the database and verify access permissions. Never use a session attribute as sole proof that a payment succeeded.
 
-## 6. Khi nào cần transaction nghiệp vụ và session cùng commit?
+## 6. When Must Business and Session Transactions Commit Together?
 
-Một số thiết kế có thể muốn trạng thái session chỉ thay đổi nếu transaction nghiệp vụ commit, hoặc muốn session và dữ liệu nghiệp vụ cùng rollback. Cần xác định yêu cầu trước khi thay đổi transaction policy.
+Some designs may require that session state only changes if the business transaction commits, or that session and business data roll back together. Clarify requirements before altering transaction policies.
 
-### 6.1. Không lưu dữ liệu nghiệp vụ có thẩm quyền trong session
+### 6.1. Do Not Store Authoritative Business Data in the Session
 
-Đây thường là giải pháp đơn giản và bền vững nhất. Nếu trạng thái phải tuân theo transaction nghiệp vụ, hãy lưu nó trong database nghiệp vụ cùng transaction. Session chỉ giữ ID tham chiếu hoặc thông tin giao diện có thể tái tạo.
+This is usually the simplest and most durable solution. If state must follow the business transaction, store it in the business database within the same transaction. Keep only reference IDs or reproducible UI state in the session.
 
-Ví dụ:
+Examples:
 
-- Trạng thái đơn hàng: lưu trong bảng `ORDERS`.
-- Trạng thái thanh toán: lưu trong bảng payment/ledger.
-- Tồn kho: cập nhật trong transaction nghiệp vụ với cơ chế khóa/version.
-- Thông báo lỗi tạm thời: có thể lưu flash attribute hoặc session.
+- Order status: store in the `ORDERS` table.
+- Payment status: store in the payment/ledger table.
+- Inventory: update inside the business transaction with locking/versioning.
+- Temporary error messages: can be stored in flash attributes or the session.
 
-### 6.2. Chỉ đặt session attribute sau khi nghiệp vụ thành công
+### 6.2. Set Session Attributes Only After Business Logic Succeeds
 
-Đặt thuộc tính sau khi lời gọi service đã trả về thành công giúp tránh một số trạng thái sai:
+Setting attributes after the service call returns successfully prevents certain inconsistent states:
 
 ~~~java
 checkoutService.confirm(orderId);
 request.getSession().setAttribute("lastAction", "checkout-confirmed");
 ~~~
 
-Tuy nhiên, đây vẫn không phải một transaction nguyên tử giữa dữ liệu nghiệp vụ và session. Service transaction có thể commit xong, sau đó việc lưu session thất bại. Khi đó nghiệp vụ đã thành công nhưng session không có cờ giao diện. Vì vậy, cờ session phải có thể tái tạo và không được quyết định tính đúng đắn của nghiệp vụ.
+However, this is still not an atomic transaction between business data and the session. The service transaction can commit, and then saving the session can fail. In that scenario, business logic succeeded while the session lacks the UI flag. Thus, session flags must be reproducible and must never determine business correctness.
 
-### 6.3. Thay đổi transaction policy của repository
+### 6.3. Changing the Repository's Transaction Policy
 
-Nếu có yêu cầu đặc biệt, cần kiểm tra API cấu hình của đúng phiên bản Spring Session JDBC để tùy chỉnh `TransactionOperations` hoặc transaction manager mà repository sử dụng. Không giả định một property Boot tiêu chuẩn có thể đổi propagation của transaction lưu session.
+If you have special requirements, inspect the configuration API of your exact Spring Session JDBC version to customize `TransactionOperations` or the transaction manager used by the repository. Do not assume a standard Boot property exists to change the session save transaction propagation.
 
-Muốn transaction session tham gia transaction nghiệp vụ thường cần propagation `REQUIRED` và cùng transaction manager/tài nguyên. Tuy nhiên, nếu Spring Session flush ở cuối request sau khi service transaction đã kết thúc, việc đổi propagation không tự làm cho session và service trở thành một transaction chung. Phải thay đổi và kiểm soát ranh giới transaction/request một cách rõ ràng, đồng thời đánh giá filter lifecycle.
+To make the session transaction join the business transaction usually requires `REQUIRED` propagation and the same transaction manager/resource. However, if Spring Session flushes at the end of the request after the service transaction has finished, changing propagation alone does not put the session and service into one shared transaction. You must explicitly change and control transaction/request boundaries while evaluating the filter lifecycle.
 
-Không nên tùy chỉnh repository transaction chỉ để đạt atomicity nếu không có integration test chứng minh. Kết hợp transaction nghiệp vụ và session có thể làm tăng thời gian giữ connection/lock, ảnh hưởng response và làm logout hoặc cập nhật session phụ thuộc vào kết quả giao dịch nghiệp vụ.
+Avoid customizing repository transactions solely to achieve atomicity unless proven by integration tests. Combining business and session transactions can increase connection/lock hold times, impact responses, and make logouts or session updates dependent on business transaction outcomes.
 
-## 7. Sự khác biệt giữa REQUIRED và REQUIRES_NEW
+## 7. Differences Between REQUIRED and REQUIRES_NEW
 
-Hai propagation thường được nhắc tới:
+Two commonly discussed propagations:
 
-| Propagation | Khi đã có transaction hiện tại | Kết quả nếu transaction bên ngoài rollback |
+| Propagation | When a Current Transaction Exists | Result If Outer Transaction Rolls Back |
 |---|---|---|
-| `REQUIRED` | Tham gia transaction hiện tại | Công việc tham gia cũng rollback |
-| `REQUIRES_NEW` | Suspend transaction hiện tại và tạo transaction mới | Transaction mới đã commit vẫn giữ kết quả |
+| `REQUIRED` | Joins the current transaction | Participating work also rolls back |
+| `REQUIRES_NEW` | Suspends the current transaction and starts a new transaction | Committed new transaction retains its result |
 
-Ví dụ khái niệm với `TransactionTemplate`:
+Conceptual example with `TransactionTemplate`:
 
 ~~~java
 TransactionTemplate required = new TransactionTemplate(transactionManager);
@@ -302,129 +302,129 @@ requiresNew.setPropagationBehavior(
         TransactionDefinition.PROPAGATION_REQUIRES_NEW);
 ~~~
 
-Đây là minh họa semantics của Spring transaction, không phải đoạn cấu hình để thay thế transaction operations của `JdbcIndexedSessionRepository`. Repository có thể nhận `TransactionOperations` theo constructor hoặc cơ chế cấu hình riêng của phiên bản; hãy dùng API đúng phiên bản và không tự tạo repository thứ hai nếu Boot đã quản lý repository.
+This illustrates Spring transaction semantics, not a configuration snippet meant to replace `JdbcIndexedSessionRepository`'s transaction operations. The repository may accept `TransactionOperations` via constructor or a version-specific configuration mechanism; use your version's API and avoid creating a second repository if Boot already manages the repository.
 
-`REQUIRES_NEW` cần một transaction mới thực sự. Khi transaction ngoài đang giữ connection, transaction mới có thể cần connection khác. Nếu connection pool quá nhỏ, nhiều request đồng thời có transaction ngoài rồi gọi `REQUIRES_NEW` có thể chờ connection, dẫn tới nghẽn hoặc timeout. Hãy đo pool và tải thực tế.
+`REQUIRES_NEW` requires a genuinely new transaction. When the outer transaction holds a connection, the new transaction may need another connection. If the connection pool is too small, multiple concurrent requests holding outer transactions and calling `REQUIRES_NEW` can wait on connections, causing bottlenecks or timeouts. Measure pool capacity and real workload.
 
-## 8. Lỗi lưu session sau khi nghiệp vụ đã commit
+## 8. Session Save Failure After Business Commit
 
-Vì session có thể được lưu sau khi service transaction hoàn tất, có thể xảy ra tình huống:
+Because the session may be saved after the service transaction finishes, the following scenario can occur:
 
-1. Transaction nghiệp vụ commit đơn hàng thành công.
-2. Controller trả về và response bắt đầu hoàn tất.
-3. Spring Session ghi session vào JDBC.
-4. Database session gặp lỗi kết nối hoặc constraint.
-5. Response có thể gặp lỗi trong giai đoạn commit hoặc hoàn tất.
+1. The business transaction commits the order successfully.
+2. The controller returns and the response begins finalizing.
+3. Spring Session writes the session to JDBC.
+4. The session database encounters a connection or constraint error.
+5. The response may fail during response commit or completion.
 
-Khi đó, đơn hàng có thể đã được lưu thành công nhưng session không được cập nhật. Ứng dụng không nên cố rollback đơn hàng đã commit chỉ vì session write thất bại; transaction đã hoàn tất và không còn nằm trong phạm vi rollback.
+In that case, the order may already be saved successfully while the session was not updated. The application should not try to roll back an already committed order just because the session write failed; that transaction has finished and is no longer within rollback scope.
 
-Thiết kế cần bảo đảm:
+The design must ensure:
 
-- Dữ liệu nghiệp vụ có thể được đọc lại từ nguồn có thẩm quyền.
-- Thuộc tính session chỉ là dữ liệu phụ trợ và có thể tái tạo.
-- Lỗi session được ghi log/metric mà không lộ session ID hoặc nội dung nhạy cảm.
-- Client có thể tải lại trạng thái nghiệp vụ sau khi nhận lỗi hoặc thử lại request theo idempotency key.
-- API không báo giao dịch thất bại nếu thực tế transaction nghiệp vụ đã commit; cần xác định rõ lỗi thuộc giai đoạn nghiệp vụ hay giai đoạn lưu session.
+- Business data can be re-read from an authoritative source.
+- Session attributes are purely auxiliary and reproducible.
+- Session errors are logged/metered without exposing session IDs or sensitive contents.
+- Clients can reload business state after receiving an error or retry requests using an idempotency key.
+- APIs do not report that the business transaction failed if it actually committed; distinguish errors in the business phase from errors in the session save phase.
 
-## 9. Rollback không tự hoàn tác side effect bên ngoài transaction
+## 9. Rollback Does Not Automatically Undo Side Effects Outside the Transaction
 
-Rollback chỉ hoàn tác các thao tác tham gia transaction đang rollback. Nó không tự động:
+Rollback only undoes operations participating in the rolling-back transaction. It does not automatically:
 
-- Xóa thuộc tính session đã được repository commit bằng transaction độc lập.
-- Hoàn tác email đã gửi hoặc message đã publish ra broker.
-- Hủy HTTP request khác đã được gửi.
-- Dừng background job đang chạy.
-- Hoàn tác thay đổi đã commit trong transaction `REQUIRES_NEW`.
+- Delete session attributes committed by the repository in an independent transaction.
+- Unsend an email or unpublish a message already sent to a broker.
+- Cancel another HTTP request that was already dispatched.
+- Stop an already running background job.
+- Undo changes committed inside a `REQUIRES_NEW` transaction.
 
-Nguyên tắc này rộng hơn Spring Session. Khi thiết kế service, hãy phân loại side effect theo ranh giới transaction và dùng outbox, after-commit event hoặc cơ chế bù trừ cho các hệ thống bên ngoài khi cần.
+This principle extends beyond Spring Session. When designing services, classify side effects by transaction boundary and use outbox patterns, after-commit events, or compensating mechanisms for external systems where needed.
 
-Đối với session, hãy xem việc lưu thuộc tính là một side effect độc lập. Không đưa các thuộc tính quyết định tính đúng đắn của giao dịch vào session.
+For sessions, treat attribute persistence as an independent side effect. Never place attributes that determine transaction correctness inside the session.
 
-## 10. Kiểm thử quan hệ giữa hai transaction
+## 10. Testing the Relationship Between the Two Transactions
 
-Nên kiểm thử trên database cùng loại với production hoặc môi trường tích hợp tương đương. Mock `HttpSession` không thể chứng minh transaction lưu session được commit độc lập.
+Test against the same database type as production or an equivalent integration environment. A mock `HttpSession` cannot prove that session save transactions commit independently.
 
-### 10.1. Kiểm thử rollback nghiệp vụ nhưng session vẫn tồn tại
+### 10.1. Testing Business Rollback While Session Persists
 
-Thiết kế test:
+Test design:
 
-1. Gửi request tạo session và ghi thuộc tính ban đầu.
-2. Gọi service `@Transactional` cập nhật bảng nghiệp vụ rồi chủ động ném exception runtime.
-3. Controller bắt exception và đặt thông báo session sau khi service transaction rollback.
-4. Để request hoàn tất để Spring Session flush dữ liệu.
-5. Gửi request tiếp theo kèm session cookie.
-6. Xác minh bản ghi nghiệp vụ đã rollback nhưng thông báo session vẫn đọc được.
+1. Send a request that creates a session and writes an initial attribute.
+2. Invoke a `@Transactional` service that updates a business table and intentionally throws a runtime exception.
+3. Have the controller catch the exception and set a session message after the service transaction rolls back.
+4. Let the request finish so Spring Session flushes data.
+5. Send a follow-up request with the session cookie.
+6. Verify the business record rolled back while the session message can still be read.
 
-Test cần kiểm tra cả hai nguồn dữ liệu: bảng nghiệp vụ và repository session. Không chỉ assert response body của request đầu tiên.
+The test must check both data sources: the business table and the session repository. Do not assert only the first request's response body.
 
-### 10.2. Kiểm thử nghiệp vụ commit nhưng session write thất bại
+### 10.2. Testing Business Commit When Session Write Fails
 
-Trong môi trường kiểm thử có kiểm soát:
+In a controlled test environment:
 
-1. Cho service commit thay đổi nghiệp vụ.
-2. Làm cho thao tác ghi session thất bại, ví dụ dùng test double cho repository hoặc database fault injection.
-3. Xác minh dữ liệu nghiệp vụ vẫn được commit.
-4. Xác minh lỗi session được quan sát và xử lý theo chính sách.
-5. Kiểm tra request tiếp theo có thể tải lại trạng thái nghiệp vụ từ database.
+1. Let the service commit business changes.
+2. Cause the session write operation to fail, for example using a repository test double or database fault injection.
+3. Verify the business data remains committed.
+4. Verify the session error is observed and handled per policy.
+5. Verify a subsequent request can reload business state from the database.
 
-Không tạo lỗi bằng cách phá schema production. Dùng database test riêng hoặc test double ở đúng ranh giới.
+Do not induce failures by breaking the production schema. Use a dedicated test database or a test double at the right boundary.
 
-### 10.3. Kiểm thử transaction propagation
+### 10.3. Testing Transaction Propagation
 
-Nếu repository được cấu hình transaction operations tùy chỉnh, hãy kiểm tra:
+If the repository is configured with custom transaction operations, verify:
 
-- Transaction session dùng đúng transaction manager.
-- `REQUIRES_NEW` thực sự suspend transaction ngoài khi cùng manager.
-- Rollback transaction ngoài không rollback session transaction đã commit.
-- Nếu dùng `REQUIRED`, session write tham gia transaction ngoài khi transaction đó còn hoạt động.
-- Trường hợp flush diễn ra sau service transaction được mô phỏng đúng trong test.
-- Connection pool đủ cho số transaction lồng nhau trong tải dự kiến.
+- The session transaction uses the right transaction manager.
+- `REQUIRES_NEW` actually suspends the outer transaction when using the same manager.
+- Rolling back the outer transaction does not roll back an already committed session transaction.
+- If using `REQUIRED`, session writes join the outer transaction while that transaction is active.
+- The case where flushing happens after the service transaction is accurately simulated in tests.
+- The connection pool has enough capacity for nested transactions under expected load.
 
-## 11. Quan sát trong production
+## 11. Production Observability
 
-Theo dõi riêng hai nhóm transaction:
+Monitor the two transaction groups separately:
 
-| Nhóm chỉ số | Gợi ý quan sát |
+| Metric Group | Suggested Observations |
 |---|---|
-| Nghiệp vụ | Số transaction commit/rollback, thời gian xử lý service, lỗi domain |
-| Session JDBC | Số lần insert/update/delete session, độ trễ SQL, lỗi connection, lỗi serialization |
-| Tài nguyên | Connection pool active/idle, thời gian chờ connection, lock wait |
-| HTTP | Response lỗi sau khi nghiệp vụ đã commit, request hoàn tất chậm |
+| Business | Transaction commit/rollback counts, service processing duration, domain errors |
+| Session JDBC | Session insert/update/delete counts, SQL latency, connection errors, serialization errors |
+| Resources | Connection pool active/idle counts, connection wait time, lock waits |
+| HTTP | Response errors after business commit, slow request completions |
 
-Log nên có correlation ID để liên kết request, transaction nghiệp vụ và thao tác lưu session. Không ghi session ID thô, cookie, token hoặc toàn bộ session attributes.
+Logs should include a correlation ID linking the request, business transaction, and session save operation. Do not log raw session IDs, cookies, tokens, or full session attributes.
 
-Khi điều tra một request lỗi, hãy xác định:
+When investigating a failed request, determine:
 
-1. Transaction nghiệp vụ đã commit hay rollback?
-2. Session repository đã bắt đầu ghi chưa?
-3. Transaction lưu session commit hay rollback?
-4. Response lỗi trước hay sau khi transaction nghiệp vụ hoàn tất?
-5. Trạng thái cuối cùng trong database nghiệp vụ và session repository là gì?
+1. Did the business transaction commit or roll back?
+2. Did the session repository begin writing?
+3. Did the session save transaction commit or roll back?
+4. Did the response fail before or after the business transaction completed?
+5. What is the final state in the business database and session repository?
 
-Việc tách hai kết quả này giúp tránh kết luận sai rằng “request lỗi” đồng nghĩa “nghiệp vụ đã rollback”.
+Separating these two outcomes prevents the false conclusion that "the request errored" means "the business operation rolled back."
 
-## 12. Các lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Service rollback nhưng session vẫn có thuộc tính mới | Session được ghi trong transaction độc lập hoặc ở cuối request | Chỉ lưu thông tin giao diện; không đặt trạng thái nghiệp vụ có thẩm quyền trong session |
-| Đơn hàng đã commit nhưng response báo lỗi | Session write thất bại sau khi transaction nghiệp vụ kết thúc | Phân biệt lỗi nghiệp vụ với lỗi session; hỗ trợ tải lại trạng thái và idempotency |
-| Session không rollback cùng transaction service | Repository dùng `REQUIRES_NEW` hoặc flush sau service transaction | Hiểu ranh giới transaction; chỉ tùy chỉnh propagation khi có yêu cầu atomicity rõ ràng |
-| `REQUIRES_NEW` gây cạn connection pool | Transaction ngoài giữ connection trong khi transaction mới cần connection khác | Đánh giá kích thước pool, thời gian giữ transaction và tải đồng thời |
-| Trạng thái giao diện báo thành công nhưng database rollback | Session attribute được đặt trước khi nghiệp vụ commit | Đặt thông báo sau khi service thành công và đọc trạng thái chính từ database |
-| Hai bảng cùng database nhưng rollback không đồng bộ | Hai repository dùng transaction manager hoặc transaction boundary khác nhau | Kiểm tra transaction manager, datasource và propagation thực tế |
+| Service rolls back, yet session still has new attribute | Session was written in an independent transaction or at request end | Store only UI information; never keep authoritative business state in the session |
+| Order committed, yet response reports an error | Session write failed after the business transaction ended | Distinguish business errors from session errors; support state reloading and idempotency |
+| Session does not roll back with service transaction | Repository uses `REQUIRES_NEW` or flushes after the service transaction | Understand transaction boundaries; customize propagation only with explicit atomicity requirements |
+| `REQUIRES_NEW` exhausts connection pool | Outer transaction holds a connection while the new transaction needs another | Evaluate pool size, transaction duration, and concurrent load |
+| UI status shows success, yet database rolled back | Session attribute was set before business commit | Set notifications after service succeeds and read authoritative status from the database |
+| Two tables in the same database roll back inconsistently | Two repositories use different transaction managers or transaction boundaries | Check the actual transaction managers, datasources, and propagation |
 
-## 13. Checklist thiết kế
+## 13. Design Checklist
 
-- [ ] Phân biệt dữ liệu nghiệp vụ với dữ liệu giao diện trong session.
-- [ ] Hiểu thời điểm Spring Session JDBC flush session trong vòng đời request.
-- [ ] Xác định transaction manager và transaction operations của repository.
-- [ ] Không giả định rollback nghiệp vụ tự động rollback session.
-- [ ] Không dùng session làm nguồn sự thật cho đơn hàng, thanh toán, tồn kho hoặc quyền.
-- [ ] Đặt thuộc tính thông báo sau khi biết kết quả nghiệp vụ.
-- [ ] Xử lý trường hợp nghiệp vụ commit nhưng session write thất bại.
-- [ ] Đánh giá connection pool khi dùng `REQUIRES_NEW`.
-- [ ] Chỉ thay propagation khi có yêu cầu nhất quán và test chứng minh.
-- [ ] Kiểm thử cả trạng thái database nghiệp vụ và session repository.
+- [ ] Separate business data from UI data stored in the session.
+- [ ] Understand when Spring Session JDBC flushes the session in the request lifecycle.
+- [ ] Identify the repository's transaction manager and transaction operations.
+- [ ] Do not assume business rollbacks automatically roll back sessions.
+- [ ] Do not use the session as the source of truth for orders, payments, inventory, or permissions.
+- [ ] Set notification attributes only after knowing the business outcome.
+- [ ] Handle the case where business logic commits while session write fails.
+- [ ] Evaluate connection pool sizing when using `REQUIRES_NEW`.
+- [ ] Change propagation only when consistency requirements and tests prove the need.
+- [ ] Test both the business database state and the session repository state.
 
-Transaction lưu session và transaction nghiệp vụ có mục đích, thời điểm và phạm vi rollback riêng. Với Spring Session JDBC, thao tác lưu session thường được quản lý độc lập, phổ biến là `REQUIRES_NEW`, và trong ứng dụng Servlet còn có thể diễn ra khi response hoàn tất sau transaction service. Vì vậy, session có thể giữ thông báo hoặc trạng thái giao diện dù nghiệp vụ rollback; ngược lại, nghiệp vụ có thể đã commit dù session write gặp lỗi. Hãy lưu sự thật nghiệp vụ trong database nghiệp vụ, giữ session cho trạng thái tạm thời và kiểm thử riêng kết quả của cả hai transaction.
+Session save transactions and business transactions have distinct purposes, timing, and rollback scopes. With Spring Session JDBC, session save operations are usually managed independently—commonly with `REQUIRES_NEW`—and in Servlet applications may also occur at response completion after the service transaction. Consequently, a session can retain a notification or UI state even when business logic rolls back; conversely, business logic may have committed even if a session write fails. Store business truth in the business database, reserve sessions for transient state, and test the outcomes of both transactions separately.

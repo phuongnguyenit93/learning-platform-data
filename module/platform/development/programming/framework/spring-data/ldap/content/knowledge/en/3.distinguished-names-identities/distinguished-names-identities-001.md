@@ -1,43 +1,43 @@
-# DN, RDN và thứ tự các thành phần định danh trong LDAP
+# DN, RDN, and Component Ordering of Identifiers in LDAP
 
-Trong LDAP, dữ liệu không được tổ chức thành các hàng độc lập như trong bảng quan hệ. Mỗi **entry** nằm tại một vị trí trong cây thông tin thư mục (*Directory Information Tree*, DIT), có tập thuộc tính và được định danh bằng một **Distinguished Name (DN)**. Khi dùng **Spring Data LDAP**, hiểu chính xác DN là điều kiện để ánh xạ entry thành đối tượng Java, xác định phạm vi tìm kiếm và thực hiện thao tác tạo, đổi tên hoặc di chuyển entry đúng vị trí.
+In LDAP, data is not organized into independent rows as in a relational table. Each **entry** resides at a position in the Directory Information Tree (DIT), holds a set of attributes, and is identified by a **Distinguished Name (DN)**. When using **Spring Data LDAP**, accurately understanding DNs is essential for mapping entries to Java objects, defining search scopes, and performing create, rename, or move operations in the right location.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa DN, Relative Distinguished Name (RDN), thuộc tính LDAP và định danh người dùng như `uid`.
-- Đọc đúng thứ tự các thành phần của DN và xác định DN của entry cha.
-- Nhận biết RDN gồm một hay nhiều cặp thuộc tính–giá trị; phân biệt dấu `,` và dấu `+`.
-- Hiểu DN tương đối so với một *base DN* và tác động của cách cấu hình base trong Spring LDAP.
-- Tạo, phân tích DN bằng API Java thay vì ghép chuỗi thủ công, đồng thời tránh lỗi escape và sai vị trí entry.
+- Explain the difference between a DN, a Relative Distinguished Name (RDN), an LDAP attribute, and a user identifier such as `uid`.
+- Read the component order of a DN accurately and determine the DN of a parent entry.
+- Recognize RDNs with single or multiple attribute–value pairs; distinguish between `,` and `+`.
+- Understand relative DNs with respect to a *base DN* and the impact of base configuration in Spring LDAP.
+- Construct and parse DNs using Java APIs instead of manual string concatenation, while avoiding escaping errors and misplaced entries.
 
-## 2. DN và RDN là gì?
+## 2. What Are DN and RDN?
 
-**DN (Distinguished Name)** là tên phân biệt dùng để xác định một entry theo đường đi từ chính entry đó qua các entry cha trong cây LDAP. Trong cách biểu diễn DN dạng chuỗi thường dùng (RFC 4514), các RDN được ngăn cách bằng dấu phẩy.
+A **DN (Distinguished Name)** is a unique name used to identify an entry along the path from the entry itself through its parent entries in the LDAP tree. In the commonly used string representation of a DN (RFC 4514), RDNs are separated by commas.
 
-Ví dụ:
+Example:
 
 ```text
 uid=alice,ou=people,dc=example,dc=com
 ```
 
-**RDN (Relative Distinguished Name)** là tên phân biệt một entry *trong phạm vi entry cha trực tiếp của nó*. Ở DN trên, `uid=alice` là RDN của entry người dùng; `ou=people` là RDN của entry cha; các thành phần `dc=example` và `dc=com` mô tả các cấp phía trên.
+An **RDN (Relative Distinguished Name)** is a name that distinguishes an entry *within the scope of its immediate parent entry*. In the DN above, `uid=alice` is the RDN of the user entry; `ou=people` is the RDN of the parent entry; the `dc=example` and `dc=com` components describe the levels above.
 
-| Thành phần | Ý nghĩa trong ví dụ |
+| Component | Meaning in the Example |
 | --- | --- |
-| `uid=alice` | RDN của entry cần truy cập; `uid` là tên thuộc tính, `alice` là giá trị. |
-| `ou=people` | Đơn vị tổ chức chứa entry người dùng. |
-| `dc=example` | Một cấp domain component của cây thư mục. |
-| `dc=com` | Cấp domain component cao hơn trong nhánh ví dụ. |
+| `uid=alice` | RDN of the target entry; `uid` is the attribute name, `alice` is the value. |
+| `ou=people` | Organizational unit containing the user entry. |
+| `dc=example` | A domain component level of the directory tree. |
+| `dc=com` | Higher domain component level in the example branch. |
 
-Các ký hiệu thường gặp là `cn` (*commonName*), `ou` (*organizationalUnitName*), `o` (*organizationName*), `dc` (*domainComponent*) và `uid` (*userId*). Chúng là tên **loại thuộc tính**; việc một thuộc tính có được phép dùng, có bắt buộc hay có thể lặp lại phụ thuộc vào schema và `objectClass` của entry.
+Commonly used labels are `cn` (*commonName*), `ou` (*organizationalUnitName*), `o` (*organizationName*), `dc` (*domainComponent*), and `uid` (*userId*). These are **attribute type** names; whether an attribute is allowed, required, or repeatable depends on the entry's schema and `objectClass`.
 
-> DN không phải là mật khẩu, tài khoản đăng nhập hay giá trị `uid` đơn lẻ. `uid=alice` có thể xuất hiện dưới hai nhánh cha khác nhau; hai DN đầy đủ khi đó vẫn định danh hai entry khác nhau.
+> A DN is not a password, a login account, or a standalone `uid` value. `uid=alice` can appear under two different parent branches; the two full DNs still identify two distinct entries.
 
-## 3. Đọc thứ tự DN: từ entry đến các ancestor
+## 3. Reading DN Order: From Entry to Ancestors
 
-Một DN được viết theo thứ tự **RDN của entry đích ở bên trái, lần lượt đến RDN của các ancestor ở bên phải**. Nó không được đọc theo thứ tự thư mục trong đường dẫn tệp, nơi cha thường đứng trước con.
+A DN is written in the order **target entry's RDN on the left, followed by the RDNs of its ancestors to the right**. It is not read in file-path directory order, where the parent typically comes before the child.
 
 ```mermaid
 flowchart TB
@@ -47,39 +47,39 @@ flowchart TB
     C --> E["uid=bob"]
 ```
 
-Với entry `uid=alice`:
+For the entry `uid=alice`:
 
 ```text
-DN của entry:     uid=alice,ou=people,dc=example,dc=com
-RDN của entry:    uid=alice
-DN của cha:       ou=people,dc=example,dc=com
-DN của cấp trên:  dc=example,dc=com
+Entry DN:     uid=alice,ou=people,dc=example,dc=com
+Entry RDN:    uid=alice
+Parent DN:    ou=people,dc=example,dc=com
+Ancestor DN:  dc=example,dc=com
 ```
 
-Quy tắc thao tác có thể ghi nhớ: **DN của con = RDN của con + dấu phẩy + DN của cha** (theo biểu diễn chuỗi của DN). Nếu `uid=alice` được đặt dưới `ou=contractors,dc=example,dc=com`, DN mới là `uid=alice,ou=contractors,dc=example,dc=com`. Thay đổi một RDN ở giữa chuỗi làm thay đổi đường dẫn định danh của entry và các entry con bên dưới.
+A useful rule of thumb: **Child DN = Child RDN + comma + Parent DN** (in DN string representation). If `uid=alice` is placed under `ou=contractors,dc=example,dc=com`, the new DN is `uid=alice,ou=contractors,dc=example,dc=com`. Changing an RDN in the middle of the string changes the identifying path of that entry and all child entries beneath it.
 
-**Thứ tự các RDN có ý nghĩa.** Hai tên sau trỏ đến hai vị trí khác nhau về cấu trúc, dù chứa những cặp ký tự tương tự:
+**The order of RDNs is significant.** The following two names point to two structurally different locations, even though they contain similar pairs of characters:
 
 ```text
 uid=alice,ou=people,dc=example,dc=com
 ou=people,uid=alice,dc=example,dc=com
 ```
 
-Trong chuỗi thứ hai, `ou=people` trở thành RDN của entry dưới `uid=alice`; đây là một cây khác. Không được sắp xếp các RDN theo bảng chữ cái.
+In the second string, `ou=people` becomes the RDN of an entry under `uid=alice`; this is a completely different tree. Never sort RDNs alphabetically.
 
-### Một RDN có thể có nhiều giá trị
+### An RDN Can Have Multiple Values
 
-RDN phổ biến có một cặp thuộc tính–giá trị như `uid=alice`. LDAP cũng hỗ trợ **RDN đa giá trị** với các cặp được ngăn bằng dấu `+`:
+A common RDN has a single attribute–value pair such as `uid=alice`. LDAP also supports **multi-valued RDNs** with pairs separated by `+`:
 
 ```text
 cn=Alice Nguyen+uid=alice,ou=people,dc=example,dc=com
 ```
 
-Ở đây `cn=Alice Nguyen+uid=alice` là **một RDN**, còn dấu phẩy sau `uid=alice` mới tách RDN đó khỏi `ou=people`. Thứ tự những cặp thuộc tính–giá trị bên trong cùng một RDN đa giá trị không mang ý nghĩa thứ bậc, khác với thứ tự các RDN ngăn bằng dấu phẩy. Schema và quy tắc so khớp của directory quyết định tính hợp lệ, tương đương của các giá trị.
+Here `cn=Alice Nguyen+uid=alice` is **one RDN**, and the comma after `uid=alice` separates that RDN from `ou=people`. The order of attribute–value pairs within the same multi-valued RDN carries no hierarchical meaning, unlike the order of comma-separated RDNs. The directory's schema and matching rules determine the validity and equivalence of the values.
 
-## 4. Phân biệt DN, tên thuộc tính, objectClass và identity
+## 4. Distinguishing DN, Attribute Name, objectClass, and Identity
 
-Xét dữ liệu LDIF minh họa:
+Consider the illustrative LDIF data:
 
 ```ldif
 dn: ou=people,dc=example,dc=com
@@ -98,17 +98,17 @@ sn: Nguyen
 mail: alice@example.com
 ```
 
-Entry có DN `uid=alice,ou=people,dc=example,dc=com` chứa các **thuộc tính** như `uid`, `cn`, `sn`, `mail`. DN mô tả *entry nằm ở đâu trong cây*, còn thuộc tính mô tả *entry chứa thông tin gì*. `objectClass` quy định các yêu cầu và tập thuộc tính theo schema; ví dụ `inetOrgPerson` kế thừa các yêu cầu của `person`/`organizationalPerson` và thuộc tính bắt buộc như `cn`, `sn`.
+The entry with DN `uid=alice,ou=people,dc=example,dc=com` contains **attributes** such as `uid`, `cn`, `sn`, `mail`. The DN describes *where the entry resides in the tree*, while attributes describe *what information the entry contains*. `objectClass` defines schema requirements and attribute sets; for example, `inetOrgPerson` inherits the requirements of `person`/`organizationalPerson` and required attributes such as `cn` and `sn`.
 
-RDN thông thường phải tương ứng với thuộc tính và giá trị gắn với entry. Khi đổi RDN từ `uid=alice` sang `uid=alice2`, directory có thể cập nhật giá trị thuộc tính liên quan tùy thao tác *Modify DN* và lựa chọn giữ/xóa giá trị RDN cũ. Đừng giả định đổi một trường `uid` trong đối tượng Java là đủ để tự động đổi DN trên máy chủ.
+An RDN typically corresponds to an attribute and value attached to the entry. When changing an RDN from `uid=alice` to `uid=alice2`, the directory may update the related attribute value depending on the *Modify DN* operation and the option to keep/delete the old RDN value. Do not assume that changing a `uid` field in a Java object is enough to automatically rename the DN on the server.
 
-DN cũng không đương nhiên là định danh bền vững theo thời gian. Entry có thể bị đổi tên hoặc chuyển nhánh, khiến DN đổi. Nếu hệ thống cần khóa tham chiếu ổn định khi di chuyển entry, hãy xem xét thuộc tính định danh bất biến do directory cung cấp và quy tắc nghiệp vụ tương ứng, thay vì lưu DN như khóa vĩnh viễn.
+A DN is also not inherently a persistent identifier over time. An entry can be renamed or moved to another branch, causing its DN to change. If the system needs a stable reference key across entry moves, consider an immutable identifier attribute provided by the directory and the corresponding business rules, rather than storing the DN as a permanent key.
 
-## 5. DN tuyệt đối theo cây và DN tương đối theo base
+## 5. Absolute Tree DN and Base-Relative DN
 
-Khi làm việc với LDAP, cần phân biệt **DN đầy đủ trong directory** với **tên tương đối so với ngữ cảnh tìm kiếm đã cấu hình**.
+When working with LDAP, it is necessary to distinguish the **full DN in the directory** from the **relative name with respect to the configured search context**.
 
-Giả sử cấu hình Spring LDAP dùng base:
+Suppose the Spring LDAP configuration uses a base:
 
 ```yaml
 spring:
@@ -117,24 +117,24 @@ spring:
     base: dc=example,dc=com
 ```
 
-Khi đó các tên có quan hệ sau:
+The names then have the following relationships:
 
-| Vai trò | DN / tên tương đối |
+| Role | DN / Relative Name |
 | --- | --- |
-| Entry trên directory | `uid=alice,ou=people,dc=example,dc=com` |
-| Base của ngữ cảnh LDAP | `dc=example,dc=com` |
-| Tên entry tương đối với base | `uid=alice,ou=people` |
-| RDN của chính entry | `uid=alice` |
+| Entry in directory | `uid=alice,ou=people,dc=example,dc=com` |
+| Base of LDAP context | `dc=example,dc=com` |
+| Entry name relative to base | `uid=alice,ou=people` |
+| Entry's own RDN | `uid=alice` |
 
-Nếu đổi base thành `ou=people,dc=example,dc=com`, tên tương đối của cùng entry chỉ còn `uid=alice`. **RDN của entry không đổi**; chỉ đoạn tên được biểu diễn tương đối theo base khác đi. Giá trị `@Entry(base = "ou=people")` trong Spring Data LDAP là phạm vi tương đối theo ngữ cảnh LDAP được cấu hình, không nên vô điều kiện nối thêm `dc=example,dc=com` trong mọi thao tác.
+If you change the base to `ou=people,dc=example,dc=com`, the relative name of the same entry becomes only `uid=alice`. **The entry's RDN does not change**; only the portion of the name expressed relative to the base differs. The `@Entry(base = "ou=people")` value in Spring Data LDAP is a scope relative to the configured LDAP context, and `dc=example,dc=com` should not be unconditionally appended in every operation.
 
-Khi truyền DN vào API, hãy kiểm tra tài liệu của **đúng phương thức** xem API đó chờ tên tương đối với base của `ContextSource` hay DN đầy đủ. Tự nối base hai lần dễ tạo ra DN sai, ví dụ `uid=alice,ou=people,dc=example,dc=com,dc=example,dc=com`.
+When passing a DN to an API, check the documentation of the **exact method** to see whether it expects a name relative to the `ContextSource` base or a full DN. Manually appending the base twice easily produces an invalid DN, such as `uid=alice,ou=people,dc=example,dc=com,dc=example,dc=com`.
 
-## 6. Làm việc an toàn với DN trong Java và Spring Data LDAP
+## 6. Working Safely with DNs in Java and Spring Data LDAP
 
-### 6.1. Tạo DN bằng `LdapNameBuilder`
+### 6.1. Building DNs with `LdapNameBuilder`
 
-Spring LDAP cung cấp `org.springframework.ldap.support.LdapNameBuilder` để xây DN theo từng RDN. Ví dụ dưới đây bắt đầu từ base rồi thêm nhánh con:
+Spring LDAP provides `org.springframework.ldap.support.LdapNameBuilder` to construct DNs RDN by RDN. The example below starts from the base and adds child branches:
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -150,17 +150,17 @@ System.out.println(dn);
 // uid=alice,ou=people,dc=example,dc=com
 ```
 
-Đối với giá trị RDN do người dùng nhập, cách tạo từ từng thuộc tính và giá trị giúp API xử lý ký tự cần escape theo cú pháp DN. Ví dụ một giá trị `cn` là `Doe, Jane` phải được biểu diễn với dấu phẩy nằm **trong giá trị**, thay vì trở thành dấu tách RDN:
+For user-supplied RDN values, building from individual attributes and values allows the API to handle characters that require escaping according to DN syntax. For instance, a `cn` value of `Doe, Jane` must be represented with the comma **inside the value**, rather than becoming an RDN separator:
 
 ```text
 cn=Doe\, Jane,ou=people,dc=example,dc=com
 ```
 
-Đừng ghép trực tiếp `"cn=" + userInput + ",ou=people,..."`: dấu phẩy, dấu cộng, dấu bằng, dấu gạch chéo ngược hoặc khoảng trắng ở vị trí đặc biệt có thể làm sai cấu trúc DN. Việc escape DN và escape **LDAP search filter** là hai cơ chế riêng; bảo vệ giá trị DN không thay thế cho bảo vệ đầu vào của bộ lọc truy vấn.
+Do not directly concatenate `"cn=" + userInput + ",ou=people,..."`: commas, plus signs, equals signs, backslashes, or spaces in special positions can break the DN structure. DN escaping and **LDAP search filter** escaping are two separate mechanisms; protecting DN values does not replace protecting query filter inputs.
 
-### 6.2. Phân tích DN với `LdapName` và `Rdn`
+### 6.2. Parsing DNs with `LdapName` and `Rdn`
 
-`javax.naming.ldap.LdapName` hỗ trợ phân tích DN thành các thành phần có cấu trúc:
+`javax.naming.ldap.LdapName` supports parsing a DN into structured components:
 
 ```java
 import javax.naming.InvalidNameException;
@@ -181,11 +181,11 @@ public class DnInspection {
 }
 ```
 
-Một điểm dễ nhầm: **chuỗi DN hiển thị leaf trước**, nhưng chỉ số RDN trong `LdapName` của JNDI đi từ thành phần phía phải sang phía trái. Vì thế `getRdn(0)` ứng với RDN ngoài cùng bên phải (`dc=com` trong ví dụ), còn `getRdn(size() - 1)` ứng với RDN của entry đích (`uid=alice`). Hãy dùng API đặt tên thay vì tự viết `split(",")`: dấu phẩy được escape trong giá trị không phải dấu phân cách RDN.
+A common point of confusion: **the DN string displays the leaf first**, whereas RDN indices in JNDI's `LdapName` go from right to left. Therefore, `getRdn(0)` corresponds to the rightmost RDN (`dc=com` in the example), while `getRdn(size() - 1)` corresponds to the target entry's RDN (`uid=alice`). Use the naming API instead of writing `split(",")` manually: escaped commas inside values are not RDN delimiters.
 
-### 6.3. Ánh xạ entry với Spring Data LDAP
+### 6.3. Mapping Entries with Spring Data LDAP
 
-Một mô hình repository có thể khai báo như sau:
+A repository model can be declared as follows:
 
 ```java
 import javax.naming.Name;
@@ -210,11 +210,11 @@ public class PersonEntry {
     @Attribute(name = "sn")
     private String surname;
 
-    // Constructor, getter và setter phù hợp với cơ chế mapping.
+    // Constructors, getters, and setters compatible with the mapping mechanism.
 }
 ```
 
-Tạo repository riêng trong tệp `PersonRepository.java`:
+Create a separate repository in `PersonRepository.java`:
 
 ```java
 import org.springframework.data.ldap.repository.LdapRepository;
@@ -224,11 +224,11 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Trong ví dụ này, `@Entry(base = "ou=people")` xác định nhánh của entity so với ngữ cảnh LDAP; `@Id` ánh xạ tên phân biệt của entry; `@Attribute` ánh xạ thuộc tính LDAP sang trường Java. Với `spring.ldap.base = dc=example,dc=com`, entry mẫu nằm dưới `ou=people,dc=example,dc=com`. Hình thức DN mà trường `dn` nhận khi đọc/ghi chịu ảnh hưởng bởi ngữ cảnh LDAP của ứng dụng; cần kiểm tra cách `ContextSource` và repository của ứng dụng xử lý base trước khi tạo hoặc lưu entry mới.
+In this example, `@Entry(base = "ou=people")` specifies the entity's branch relative to the LDAP context; `@Id` maps the entry's distinguished name; `@Attribute` maps LDAP attributes to Java fields. With `spring.ldap.base = dc=example,dc=com`, sample entries reside under `ou=people,dc=example,dc=com`. The form of the DN that the `dn` field receives during reads/writes is influenced by the application's LDAP context; you should verify how the application's `ContextSource` and repository handle the base before creating or saving new entries.
 
-`findByUid("alice")` là truy vấn theo **giá trị thuộc tính** `uid` trong phạm vi repository; nó không có nghĩa là đối số `alice` đã là một DN đầy đủ. Truy vấn có thể trả nhiều entry nếu phạm vi dữ liệu và ràng buộc schema cho phép trùng `uid`. Với ứng dụng yêu cầu một người dùng duy nhất, cần xác định rõ phạm vi cây và quy tắc duy nhất của thuộc tính.
+`findByUid("alice")` is a query by the `uid` **attribute value** within the repository's scope; it does not mean the argument `alice` is already a full DN. The query may return multiple entries if the data scope and schema constraints allow duplicate `uid` values. For applications requiring a single unique user, clearly define the tree scope and uniqueness rules for the attribute.
 
-Khi cần tìm kiếm động bằng `LdapTemplate`, dùng API dựng filter thay cho tự nối chuỗi:
+When dynamic searches with `LdapTemplate` are needed, use the filter builder API instead of manual string concatenation:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -239,48 +239,48 @@ java.util.List<String> matches = ldapTemplate.search(
 );
 ```
 
-Đây là minh họa một truy vấn theo `uid` với base tương đối. Khi dùng ngoài ví dụ, cần xử lý ngoại lệ, thuộc tính thiếu và cấu hình `ContextSource` thực tế. Dạng builder cho filter giúp escape giá trị tìm kiếm đúng ngữ cảnh; DN tạo bằng `LdapNameBuilder` phục vụ một mục đích khác.
+This illustrates a query by `uid` with a relative base. Beyond this example, you must handle exceptions, missing attributes, and the actual `ContextSource` configuration. The filter builder escapes search values appropriately for the filter context; DNs built with `LdapNameBuilder` serve a different purpose.
 
-## 7. Những lỗi thường gặp
+## 7. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 | --- | --- | --- |
-| Đọc DN từ trái sang phải như chuỗi cha → con | Chọn sai DN của cha hoặc nhầm leaf | Xác định RDN bên trái là của entry; ancestor nằm dần sang phải. |
-| Hoán đổi vị trí RDN | DN trỏ sang một nhánh cây khác | Giữ nguyên thứ tự phân cấp của các RDN. |
-| Dùng `split(",")` để phân tích DN | Tách nhầm dấu phẩy nằm trong giá trị đã escape | Dùng `LdapName`, `Rdn` hoặc tiện ích LDAP có hỗ trợ parser. |
-| Xem dấu `+` như dấu tách entry cha/con | Đếm sai số RDN | Hiểu `+` chỉ nối các cặp thuộc tính–giá trị trong cùng RDN. |
-| Nhầm `uid`, `cn` với DN | Truy vấn hoặc thao tác sai entry, đặc biệt khi trùng tên ở nhiều nhánh | Phân biệt giá trị thuộc tính, RDN và DN đầy đủ. |
-| Nối base DN vào tên đã đủ base | Tạo tên có đoạn `dc=...` bị lặp | Xác nhận API nhận DN đầy đủ hay tương đối với base. |
-| Nối trực tiếp dữ liệu đầu vào vào DN hoặc filter | Dễ sai cú pháp và có rủi ro chèn điều kiện LDAP | Dùng DN builder và query/filter builder tương ứng. |
-| Đổi thuộc tính của RDN rồi cho rằng DN tự đổi | Directory vẫn ở tên cũ, hoặc lệnh cập nhật bị từ chối | Dùng thao tác đổi tên/di chuyển DN tương thích với directory. |
+| Reading a DN from left to right as parent → child | Selecting the wrong parent DN or misidentifying the leaf | Identify the leftmost RDN as the entry; ancestors follow to the right. |
+| Swapping RDN positions | The DN points to a different branch of the tree | Preserve the exact hierarchical order of RDNs. |
+| Using `split(",")` to parse a DN | Splitting erroneously on escaped commas inside values | Use `LdapName`, `Rdn`, or an LDAP utility with a built-in parser. |
+| Treating `+` as a parent/child entry delimiter | Miscounting the number of RDNs | Remember `+` only joins attribute–value pairs within the same RDN. |
+| Confusing `uid` or `cn` with a DN | Querying or operating on the wrong entry, especially when names collide across branches | Distinguish attribute values, RDNs, and full DNs. |
+| Appending the base DN to an already fully qualified name | Creating a name with duplicated `dc=...` segments | Verify whether the API expects a full DN or one relative to the base. |
+| Concatenating user input directly into DNs or filters | Syntax errors and LDAP injection risks | Use the DN builder and query/filter builder respectively. |
+| Changing an RDN attribute and assuming the DN updates automatically | The directory keeps the old name, or the update is rejected | Use a directory-compatible DN rename/move operation. |
 
-## 8. Bài thực hành đọc và kiểm tra DN
+## 8. Practice Reading and Verifying DNs
 
-**Bài 1.** Cho DN `cn=Mai Tran,ou=engineering,ou=staff,dc=example,dc=org`. Hãy xác định (a) RDN của entry, (b) DN của cha trực tiếp, (c) nhánh tổ chức gần entry nhất.
+**Exercise 1.** Given the DN `cn=Mai Tran,ou=engineering,ou=staff,dc=example,dc=org`, determine (a) the entry's RDN, (b) the DN of its immediate parent, and (c) the organizational branch closest to the entry.
 
-**Đáp án:** (a) `cn=Mai Tran`; (b) `ou=engineering,ou=staff,dc=example,dc=org`; (c) `ou=engineering`.
+**Answer:** (a) `cn=Mai Tran`; (b) `ou=engineering,ou=staff,dc=example,dc=org`; (c) `ou=engineering`.
 
-**Bài 2.** Hai DN sau có giống nhau không?
+**Exercise 2.** Are the following two DNs the same?
 
 ```text
 uid=alice,ou=staff,dc=example,dc=com
 uid=alice,ou=vendors,dc=example,dc=com
 ```
 
-**Đáp án:** Không. Chúng có cùng RDN `uid=alice` nhưng cha trực tiếp khác nhau, vì vậy xác định hai vị trí khác nhau trong cây.
+**Answer:** No. They share the same RDN `uid=alice` but have different immediate parents, so they identify two different locations in the tree.
 
-**Bài 3.** Ứng dụng cấu hình `base = dc=example,dc=com`, cần tham chiếu entry `cn=Doe, Jane` dưới `ou=people`. Hãy nêu (a) DN chuỗi có escape và (b) tên tương đối so với base.
+**Exercise 3.** An application configures `base = dc=example,dc=com` and needs to reference the entry `cn=Doe, Jane` under `ou=people`. Provide (a) the escaped DN string and (b) the relative name with respect to the base.
 
-**Đáp án:** (a) `cn=Doe\, Jane,ou=people,dc=example,dc=com`; (b) `cn=Doe\, Jane,ou=people`. Đây là một giá trị `cn` chứa dấu phẩy, không phải hai RDN.
+**Answer:** (a) `cn=Doe\, Jane,ou=people,dc=example,dc=com`; (b) `cn=Doe\, Jane,ou=people`. This is a single `cn` value containing a comma, not two RDNs.
 
-**Bài 4.** Với `new LdapName("uid=alice,ou=people,dc=example,dc=com")`, `getRdn(0)` trả về gì? Tại sao?
+**Exercise 4.** Given `new LdapName("uid=alice,ou=people,dc=example,dc=com")`, what does `getRdn(0)` return and why?
 
-**Đáp án:** `dc=com`, vì thứ tự chỉ số thành phần của `LdapName` bắt đầu từ RDN phía phải của chuỗi, khác thứ tự hiển thị DN.
+**Answer:** `dc=com`, because `LdapName` indexes components starting from the rightmost RDN of the string, opposite to the DN display order.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- **DN** là chuỗi các **RDN** định vị entry trong cây LDAP; **RDN** chỉ phân biệt entry trong phạm vi cha trực tiếp.
-- Khi hiển thị DN, **entry ở bên trái, các ancestor ở bên phải**; thứ tự các RDN không hoán đổi được.
-- Dấu **`,`** tách các RDN; dấu **`+`** nối các cặp thuộc tính–giá trị trong một RDN đa giá trị.
-- DN đầy đủ khác với DN tương đối theo *base*; trong Spring Data LDAP phải hiểu `spring.ldap.base`, `@Entry(base=...)` và API đang gọi.
-- Ưu tiên `LdapName`/`LdapNameBuilder` cho DN và query builder cho LDAP filter; schema, `objectClass` và phạm vi tìm kiếm vẫn quyết định tính hợp lệ của entry và truy vấn.
+- A **DN** is a sequence of **RDNs** locating an entry in the LDAP tree; an **RDN** distinguishes an entry only within its immediate parent.
+- In DN display order, **the entry is on the left and ancestors are on the right**; RDN order cannot be swapped.
+- **`,`** separates RDNs; **`+`** joins attribute–value pairs within a multi-valued RDN.
+- A full DN differs from a *base*-relative DN; in Spring Data LDAP you must understand `spring.ldap.base`, `@Entry(base=...)`, and the specific API being called.
+- Prefer `LdapName`/`LdapNameBuilder` for DNs and the query builder for LDAP filters; schema, `objectClass`, and search scope still determine entry and query validity.

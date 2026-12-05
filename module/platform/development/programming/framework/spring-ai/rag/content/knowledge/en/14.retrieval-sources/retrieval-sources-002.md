@@ -1,51 +1,51 @@
-# VectorStoreDocumentRetriever với ngưỡng, topK và filter
+# VectorStoreDocumentRetriever with Threshold, topK, and Filter
 
-## Vai trò của VectorStoreDocumentRetriever
+## Role of VectorStoreDocumentRetriever
 
-Trong Retrieval-Augmented Generation (RAG), ứng dụng cần tìm các đoạn tài liệu có liên quan đến câu hỏi trước khi đưa chúng vào prompt cho mô hình ngôn ngữ. Spring AI cung cấp VectorStoreDocumentRetriever để thực hiện bước này trên một VectorStore và trả về các Document phù hợp cho pipeline retrieval augmentation.
+In Retrieval-Augmented Generation (RAG), an application needs to find document chunks relevant to a question before placing them into a prompt for a language model. Spring AI provides VectorStoreDocumentRetriever to perform this step against a VectorStore and return matching Documents for the retrieval augmentation pipeline.
 
-Retriever nhận truy vấn, yêu cầu vector store tìm kiếm theo embedding và áp dụng các điều kiện đã cấu hình. Ba tùy chọn thường quyết định tập kết quả là:
+The retriever accepts a query, asks the vector store to search by embedding, and applies the configured conditions. Three options typically determine the result set:
 
-- **similarity threshold:** ngưỡng tương đồng tối thiểu để một tài liệu được chấp nhận.
-- **topK:** số lượng tài liệu tối đa muốn lấy.
-- **filter expression:** điều kiện lọc theo metadata, chẳng hạn tenant, trạng thái xuất bản hoặc loại tài liệu.
+- **similarity threshold:** the minimum similarity required for a document to be accepted.
+- **topK:** the maximum number of documents to retrieve.
+- **filter expression:** a filtering condition on metadata, such as tenant, publication status, or document type.
 
-Ba tùy chọn giải quyết ba câu hỏi khác nhau: tài liệu cần gần với truy vấn đến mức nào, lấy tối đa bao nhiêu tài liệu và chỉ tìm trong phạm vi dữ liệu nào. Cần hiểu từng tùy chọn và cách chúng kết hợp để tránh trả về quá nhiều đoạn nhiễu hoặc bỏ sót bằng chứng.
+These three options answer three different questions: how close a document must be to the query, at most how many documents to retrieve, and which data scope to search within. Understanding each option and how they combine helps avoid returning too many noisy chunks or missing relevant evidence.
 
-Trong module **SPRING_AI_RAG**, retriever là một thành phần của pipeline gồm nạp tài liệu, chia chunk, embedding, lưu vector, truy xuất và bổ sung ngữ cảnh cho mô hình. Chất lượng retriever ảnh hưởng đến câu trả lời, dẫn nguồn, độ trễ và chi phí token; vì vậy các tham số phải được chọn dựa trên đánh giá dữ liệu thực tế.
+In the **SPRING_AI_RAG** module, the retriever is one component of a pipeline consisting of document ingestion, chunking, embedding, vector storage, retrieval, and context augmentation for the model. Retriever quality affects answers, citations, latency, and token cost; therefore, parameters must be chosen based on evaluation against real data.
 
-## Luồng truy xuất
+## Retrieval Flow
 
-Một request RAG thường đi qua các bước:
+A RAG request typically goes through these steps:
 
-1. Ứng dụng nhận câu hỏi và xác định phạm vi dữ liệu mà người dùng được phép truy cập.
-2. Retriever chuyển câu hỏi thành yêu cầu tìm kiếm cho VectorStore.
-3. VectorStore tìm các vector gần với embedding truy vấn.
-4. Filter giới hạn kết quả theo metadata, còn similarity threshold loại các kết quả không đạt ngưỡng.
-5. topK giới hạn số Document tối đa được trả về.
-6. Pipeline sử dụng Document và metadata nguồn để tạo ngữ cảnh cho ChatModel.
+1. The application receives a question and determines the data scope the user is permitted to access.
+2. The retriever converts the question into a search request for the VectorStore.
+3. The VectorStore searches for vectors close to the query embedding.
+4. The filter restricts results by metadata, while the similarity threshold drops results that fail to meet the threshold.
+5. topK limits the maximum number of Documents returned.
+6. The pipeline uses the Documents and source metadata to build context for the ChatModel.
 
 ~~~mermaid
 flowchart TD
-    A[Câu hỏi] --> B[VectorStoreDocumentRetriever]
-    B --> C[Embedding truy vấn]
+    A[Question] --> B[VectorStoreDocumentRetriever]
+    B --> C[Query embedding]
     C --> D[(VectorStore)]
     F[Metadata filter] --> D
-    D --> E[Tìm kiếm vector]
-    E --> G[Lọc theo similarity threshold]
-    G --> H[Giới hạn topK]
-    H --> I[Document và metadata]
+    D --> E[Vector search]
+    E --> G[Filter by similarity threshold]
+    G --> H[Limit topK]
+    H --> I[Document and metadata]
     I --> J[Retrieval augmentation]
-    J --> K[Prompt gửi ChatModel]
+    J --> K[Prompt sent to ChatModel]
 ~~~
 
-Thứ tự thực thi nội bộ giữa filter, tìm kiếm và ngưỡng phụ thuộc backend. Về mặt logic, filter giới hạn phạm vi tài liệu hợp lệ, threshold xác định mức tương đồng chấp nhận được và topK giới hạn số kết quả. Adapter của vector store có thể đẩy filter xuống truy vấn cơ sở dữ liệu hoặc áp dụng theo cách riêng; cần kiểm tra khả năng và semantics của backend đang dùng.
+The internal execution order among filtering, searching, and thresholding depends on the backend. Logically, the filter limits the scope of valid documents, the threshold sets the acceptable similarity level, and topK caps the number of results. A vector store adapter may push the filter down into the database query or apply it in its own way; verify the capabilities and semantics of the backend in use.
 
-## Cấu hình VectorStoreDocumentRetriever
+## Configuring VectorStoreDocumentRetriever
 
-Có thể tạo retriever bằng builder, cung cấp vector store, ngưỡng tương đồng, số kết quả tối đa và filter metadata.
+You can create the retriever using a builder, providing the vector store, similarity threshold, maximum result count, and metadata filter.
 
-Ví dụ dưới đây dùng API Filter.Expression của Spring AI để tìm tài liệu thuộc một tenant và đã được xuất bản:
+The example below uses Spring AI's Filter.Expression API to find documents belonging to a tenant that have been published:
 
 ~~~java
 import org.springframework.ai.rag.retrieval.search.VectorStoreDocumentRetriever;
@@ -72,76 +72,76 @@ VectorStoreDocumentRetriever retriever =
                 .build();
 ~~~
 
-Các giá trị trong ví dụ chỉ để minh họa. Tên package và API builder có thể thay đổi theo phiên bản Spring AI. Kiểm tra đúng dependency đang dùng để xác nhận phương thức filterExpression, các kiểu biểu thức và khả năng hỗ trợ filter của VectorStore adapter.
+The values in the example are for illustration only. Package names and builder APIs may change across Spring AI versions. Check the exact dependency you are using to confirm the filterExpression method, expression types, and filter support of your VectorStore adapter.
 
-Biểu thức trên yêu cầu cả hai điều kiện đều đúng: metadata tenant_id bằng tenant-a và status bằng PUBLISHED. Có thể kết hợp nhiều điều kiện bằng AND, OR hoặc phủ định theo grammar mà Filter API và backend hỗ trợ. Kiểu dữ liệu của Filter.Value cần tương thích với kiểu metadata đã lưu; ví dụ số nên được lọc bằng giá trị số, không chuyển tùy tiện thành chuỗi.
+The expression above requires both conditions to hold: metadata tenant_id equals tenant-a and status equals PUBLISHED. Multiple conditions can be combined with AND, OR, or negation following the grammar supported by the Filter API and the backend. The data type of Filter.Value must be compatible with the stored metadata type; for example, numbers should be filtered with numeric values rather than arbitrarily converted to strings.
 
-## Hiểu similarity threshold
+## Understanding similarity threshold
 
-Similarity threshold đặt mức tương đồng tối thiểu để nhận một kết quả. Trong cách biểu diễn similarity thường gặp của Spring AI, ngưỡng cao hơn làm điều kiện chặt hơn và chỉ giữ các kết quả có điểm tương đồng đủ cao. Ví dụ 0.72 thường được hiểu là chỉ chấp nhận kết quả đạt mức tương đồng từ ngưỡng đã đặt trở lên.
+Similarity threshold sets the minimum similarity required to accept a result. In Spring AI's common similarity representation, a higher threshold makes the condition stricter and retains only results with sufficiently high similarity scores. For example, 0.72 is typically understood as accepting only results whose similarity score meets or exceeds the configured threshold.
 
-Không nên coi 0.72 là giá trị phù hợp cho mọi model hoặc vector store. Điểm tương đồng phụ thuộc vào:
+Do not treat 0.72 as a suitable value for every model or vector store. Similarity scores depend on:
 
-- Embedding model và cách model được huấn luyện.
-- Ngôn ngữ của câu hỏi và tài liệu.
-- Cách chia chunk, chuẩn hóa văn bản và tiền xử lý.
-- Metric và cách backend chuyển khoảng cách thành similarity score.
-- Đặc điểm corpus và cách truy vấn được diễn đạt.
+- The embedding model and how it was trained.
+- The language of the questions and documents.
+- Chunking strategy, text normalization, and preprocessing.
+- The distance metric and how the backend converts distance to a similarity score.
+- Corpus characteristics and how queries are phrased.
 
-Một số backend làm việc trực tiếp với distance, một số adapter chuẩn hóa điểm về thang similarity. Vì vậy cần xác minh semantics mà Spring AI adapter cung cấp thay vì suy luận từ tên metric trong database. Không sao chép ngưỡng từ một vector store sang backend khác nếu chưa đo lại phân bố điểm.
+Some backends operate directly on distance, while some adapters normalize scores onto a similarity scale. Therefore, verify the semantics provided by the Spring AI adapter rather than inferring from metric names in the database. Do not copy a threshold from one vector store to another backend without re-measuring the score distribution.
 
-### Ngưỡng quá cao và quá thấp
+### Threshold Too High vs. Too Low
 
-Nếu threshold quá cao, các đoạn có liên quan nhưng cách diễn đạt khác câu hỏi có thể bị loại. Kết quả là retriever trả ít tài liệu hoặc danh sách rỗng, dù corpus có bằng chứng phù hợp.
+If the threshold is too high, relevant chunks phrased differently from the question may be dropped. As a result, the retriever returns few documents or an empty list, even when the corpus contains suitable evidence.
 
-Nếu threshold quá thấp, retriever có thể trả về nhiều đoạn chỉ liên quan lỏng lẻo. Những đoạn này làm tăng nhiễu trong prompt, tiêu thụ token và khiến mô hình dễ kết hợp thông tin không cần thiết.
+If the threshold is too low, the retriever may return many loosely related chunks. These chunks increase noise in the prompt, consume tokens, and make the model more likely to pull in unnecessary information.
 
-Nên đánh giá phân bố điểm của truy vấn trên tập dữ liệu có nhãn. Lấy một mẫu câu hỏi, xác định đoạn nào thực sự liên quan, rồi quan sát điểm của nhóm liên quan và không liên quan. Chọn threshold dựa trên trade-off giữa recall và precision thay vì điều chỉnh theo một vài câu hỏi thử.
+Evaluate the query score distribution on a labeled dataset. Take a sample of questions, identify which chunks are truly relevant, and observe the scores of the relevant and irrelevant groups. Choose the threshold based on the trade-off between recall and precision rather than tuning on a few test questions.
 
-## Hiểu topK
+## Understanding topK
 
-topK xác định số Document tối đa retriever yêu cầu lấy về. Nếu đặt topK bằng 5, retriever sẽ lấy tối đa năm kết quả phù hợp với các điều kiện tìm kiếm. Số lượng thực tế có thể ít hơn do filter, threshold hoặc kho dữ liệu không có đủ kết quả.
+topK determines the maximum number of Documents the retriever asks to fetch. If topK is set to 5, the retriever retrieves at most five results matching the search criteria. The actual count may be lower due to filters, the threshold, or the data store not having enough results.
 
-topK ảnh hưởng trực tiếp đến lượng context được đưa vào prompt:
+topK directly affects the amount of context placed into the prompt:
 
-- **topK nhỏ:** giảm số đoạn nhiễu, token và thời gian xử lý; có thể bỏ sót bằng chứng cần thiết.
-- **topK lớn:** tăng cơ hội tìm đủ bằng chứng, nhất là câu hỏi cần tổng hợp nhiều tài liệu; đồng thời tăng context, chi phí và nguy cơ lặp nội dung.
-- **topK quá lớn:** mô hình có thể bị phân tán bởi nhiều đoạn ít liên quan, kể cả khi các đoạn đầu tốt.
+- **Small topK:** reduces noisy chunks, tokens, and processing time; may miss necessary evidence.
+- **Large topK:** increases the chance of finding sufficient evidence, especially for questions requiring synthesis across multiple documents; also increases context size, cost, and risk of content repetition.
+- **Excessively large topK:** the model can be distracted by many marginally relevant chunks, even when the top chunks are good.
 
-topK không phải số chunk mà mô hình chắc chắn sẽ đọc. Retriever có thể trả ít hơn giới hạn; bước sau còn có thể lọc, loại trùng, rerank hoặc giới hạn context theo token budget.
+topK is not the number of chunks the model is guaranteed to read. The retriever may return fewer than the limit; downstream steps may also filter, deduplicate, rerank, or cap context by a token budget.
 
-Nên bắt đầu với một giá trị nhỏ, chẳng hạn 4 hoặc 5, rồi đánh giá Recall@K, Precision@K, độ trễ và số token context. Với câu hỏi cần nhiều bằng chứng, có thể tăng topK hoặc bổ sung reranking. Với câu hỏi hẹp, topK thấp thường giúp prompt gọn hơn.
+Start with a small value, such as 4 or 5, then evaluate Recall@K, Precision@K, latency, and context token count. For questions requiring multiple pieces of evidence, you can increase topK or add reranking. For narrow questions, a low topK usually keeps the prompt concise.
 
-## Kết hợp threshold và topK
+## Combining threshold and topK
 
-Hai tham số này bổ sung cho nhau. Threshold quyết định kết quả có đạt mức tương đồng tối thiểu hay không; topK giới hạn số kết quả tối đa sau truy vấn. Có thể mô tả kết quả mong muốn như sau:
+These two parameters complement each other. Threshold determines whether a result meets the minimum similarity level; topK limits the maximum number of results after querying. The desired outcome can be described as follows:
 
-- Chỉ xét tài liệu nằm trong phạm vi filter.
-- Loại các kết quả không đạt threshold theo semantics của adapter.
-- Trả về tối đa topK kết quả phù hợp, thường theo thứ hạng tương đồng.
+- Consider only documents within the filter scope.
+- Exclude results that fail to meet the threshold according to the adapter's semantics.
+- Return at most topK matching results, typically ordered by similarity rank.
 
-Ví dụ, topK bằng 5 và threshold bằng 0.72 không đảm bảo luôn có năm Document. Nếu chỉ có hai tài liệu đạt ngưỡng, kết quả có thể chỉ gồm hai tài liệu. Nếu không có tài liệu đạt ngưỡng, kết quả rỗng là một kết quả truy xuất hợp lệ.
+For example, topK equal to 5 and threshold equal to 0.72 do not guarantee five Documents will always be returned. If only two documents meet the threshold, the result may contain only two documents. If no documents meet the threshold, an empty result is a valid retrieval outcome.
 
-Không nên hạ threshold tự động mỗi khi danh sách rỗng mà không có chính sách. Kết quả rỗng có thể do câu hỏi ngoài phạm vi, filter quá hẹp, index chưa được nạp hoặc threshold chưa phù hợp. Cần phân biệt các nguyên nhân bằng metrics và kiểm tra truy vấn.
+Do not automatically lower the threshold whenever the list is empty without a policy. An empty result may be caused by an out-of-scope question, an overly narrow filter, an unpopulated index, or an unsuitable threshold. Distinguish these causes using metrics and query inspection.
 
-## Filter expression giới hạn phạm vi dữ liệu
+## Filter Expressions to Restrict Data Scope
 
-Filter expression là điều kiện trên metadata của Document. Các trường thường dùng gồm:
+A filter expression is a condition on Document metadata. Commonly used fields include:
 
-| Metadata | Ví dụ điều kiện | Mục đích |
+| Metadata | Example Condition | Purpose |
 |---|---|---|
-| tenant_id | Bằng tenant đã xác thực | Cô lập dữ liệu giữa tenant |
-| status | Bằng PUBLISHED | Loại tài liệu nháp hoặc đã ngừng hiệu lực |
-| document_type | Bằng POLICY hoặc GUIDE | Giới hạn loại nguồn |
-| language | Bằng vi hoặc en | Chọn ngôn ngữ tài liệu |
-| department | Thuộc bộ phận được phép | Giới hạn phạm vi nghiệp vụ |
-| effective_date | Nhỏ hơn hoặc bằng ngày hiện tại | Chọn tài liệu đã có hiệu lực, nếu backend hỗ trợ phép so sánh |
+| tenant_id | Equals authenticated tenant | Isolate data across tenants |
+| status | Equals PUBLISHED | Exclude draft or retired documents |
+| document_type | Equals POLICY or GUIDE | Restrict source types |
+| language | Equals vi or en | Select document language |
+| department | Belongs to permitted department | Restrict business scope |
+| effective_date | Less than or equal to current date | Select effective documents, if the backend supports comparison |
 
-Filter chỉ hoạt động khi metadata được gắn và lưu đúng kiểu trong quá trình ingest. Nếu một số Document thiếu tenant_id, điều kiện filter có thể loại chúng hoặc được backend xử lý theo quy tắc riêng. Không được giả định trường bị thiếu sẽ tự có giá trị mặc định.
+Filters only work when metadata is attached and stored with the correct type during ingestion. If some Documents are missing tenant_id, the filter condition may exclude them or be handled by the backend according to its own rules. Never assume a missing field automatically takes a default value.
 
-### Tạo filter từ security context
+### Building Filters from the Security Context
 
-Trong ứng dụng đa tenant, tenant filter là một điều kiện bảo mật. Giá trị tenant phải đến từ principal hoặc security context đã được xác thực, không lấy từ câu hỏi, prompt hay metadata do client tự gửi.
+In a multi-tenant application, a tenant filter is a security condition. The tenant value must come from an authenticated principal or security context, not from the question, prompt, or client-submitted metadata.
 
 ~~~java
 String verifiedTenantId = authenticatedUser.tenantId();
@@ -152,21 +152,21 @@ Filter.Expression tenantFilter = new Filter.Expression(
         new Filter.Value(verifiedTenantId));
 ~~~
 
-Đoạn mã minh họa cách tạo điều kiện từ danh tính đã xác minh. Trong hệ thống thật, cần kiểm tra tenant có nằm trong phạm vi quyền của người dùng và dùng API filter có kiểu để tránh ghép chuỗi không an toàn.
+The snippet illustrates constructing a condition from a verified identity. In a real system, verify that the tenant falls within the user's permission scope and use a typed filter API to avoid unsafe string concatenation.
 
-Không truy xuất toàn bộ tài liệu rồi lọc tenant trong Java sau khi đã nhận Document. Khi đó nội dung ngoài phạm vi có thể đã đi qua ứng dụng, cache, log hoặc prompt. Filter phải được áp dụng trong vector store hoặc tại tầng dữ liệu bảo đảm ranh giới quyền tương đương trước khi trả nội dung về.
+Do not retrieve all documents and then filter by tenant in Java after receiving the Documents. By then, out-of-scope content may already have passed through the application, caches, logs, or prompts. The filter must be applied inside the vector store or at a data layer guaranteeing an equivalent permission boundary before returning content.
 
-### Filter tĩnh và filter theo request
+### Static Filters and Per-Request Filters
 
-Filter được truyền vào builder của VectorStoreDocumentRetriever thường là cấu hình của instance retriever. Nếu retriever được đăng ký thành bean dùng chung với filter cố định, mọi request dùng instance đó sẽ chia sẻ cùng phạm vi filter.
+A filter passed to the VectorStoreDocumentRetriever builder is usually configured on the retriever instance. If the retriever is registered as a shared bean with a fixed filter, every request using that instance shares the same filter scope.
 
-Điều này phù hợp với một retriever chỉ phục vụ một kho dữ liệu hoặc một phạm vi cố định. Với ứng dụng đa tenant, không được sửa filter trên retriever singleton trước mỗi request vì các request đồng thời có thể ghi đè điều kiện của nhau.
+This suits a retriever serving a single data store or a fixed scope. In a multi-tenant application, never mutate the filter on a singleton retriever before each request because concurrent requests can overwrite each other's conditions.
 
-Nếu filter cần thay đổi theo người dùng, hãy dùng một cơ chế truy xuất nhận context đã xác thực cho từng request: tạo retriever riêng theo request khi phù hợp, hoặc triển khai DocumentRetriever tùy chỉnh gọi VectorStore với filter được tạo từ security context. Không cho phép client truyền filter tùy ý để mở rộng quyền truy cập.
+If the filter must vary by user, use a retrieval mechanism that receives verified context per request: create a per-request retriever when appropriate, or implement a custom DocumentRetriever that calls VectorStore with a filter constructed from the security context. Never allow clients to pass arbitrary filters to expand access permissions.
 
-## Kết hợp retriever với RetrievalAugmentationAdvisor
+## Combining the Retriever with RetrievalAugmentationAdvisor
 
-VectorStoreDocumentRetriever có thể được dùng như DocumentRetriever trong pipeline RAG của Spring AI. RetrievalAugmentationAdvisor điều phối việc truy xuất và bổ sung Document vào prompt cho ChatModel.
+VectorStoreDocumentRetriever can be used as the DocumentRetriever in Spring AI's RAG pipeline. RetrievalAugmentationAdvisor coordinates retrieval and appends Documents to the prompt for the ChatModel.
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -190,72 +190,72 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Quy trình thu hồi API key bị lộ được mô tả như thế nào?")
+        .user("How is the process for revoking an exposed API key described?")
         .call()
         .content();
 ~~~
 
-Trong ví dụ, retriever chọn Document theo vector similarity và metadata filter. Advisor đưa các đoạn tìm được vào ngữ cảnh trước khi ChatModel sinh câu trả lời. Nếu cần citation, ứng dụng phải giữ metadata nguồn như title, source URI, document version và vị trí trang hoặc mục xuyên suốt pipeline.
+In the example, the retriever selects Documents based on vector similarity and the metadata filter. The advisor places the retrieved chunks into context before the ChatModel generates an answer. If citations are required, the application must preserve source metadata such as title, source URI, document version, and page or section location throughout the pipeline.
 
-Ví dụ trên minh họa filter được cấu hình khi tạo retriever. Với request cần tenant filter riêng, hãy đảm bảo retriever nhận filter đúng của request hiện tại theo thiết kế động đã nêu; không tái sử dụng một filter cố định cho mọi người dùng nếu phạm vi quyền khác nhau.
+The example above illustrates a filter configured when creating the retriever. For requests requiring a per-request tenant filter, ensure the retriever receives the current request's proper filter following the dynamic design described earlier; do not reuse a fixed filter for all users if permission scopes differ.
 
-## Cách chọn tham số theo dữ liệu thực tế
+## Selecting Parameters Based on Real Data
 
-Nên điều chỉnh threshold và topK bằng một quy trình có kiểm soát:
+Tune threshold and topK through a controlled process:
 
-1. Chuẩn bị tập câu hỏi đại diện cho ngôn ngữ, lĩnh vực và loại tài liệu trong corpus.
-2. Gán nhãn các Document hoặc chunk có liên quan cho từng câu hỏi.
-3. Giữ cố định embedding model, chunking, filter và vector store trong lượt thử.
-4. Thử một số cặp threshold và topK trên cùng tập truy vấn.
-5. Đo Recall@K, Precision@K, MRR và tỷ lệ truy vấn không có kết quả.
-6. Đo độ trễ retrieval, số token context và chi phí model ở bước trả lời.
-7. Chọn cấu hình cân bằng chất lượng, độ trễ và ngân sách; kiểm thử lại trên dữ liệu chưa dùng để điều chỉnh.
+1. Prepare a set of questions representative of the languages, domains, and document types in the corpus.
+2. Label the relevant Documents or chunks for each question.
+3. Keep the embedding model, chunking, filter, and vector store fixed during a trial run.
+4. Test several pairs of threshold and topK on the same query set.
+5. Measure Recall@K, Precision@K, MRR, and the rate of queries returning no results.
+6. Measure retrieval latency, context token count, and model cost in the answering step.
+7. Select a configuration that balances quality, latency, and budget; re-test on held-out data not used for tuning.
 
-Bảng dưới đây minh họa cách diễn giải kết quả:
+The table below illustrates how to interpret the results:
 
-| Quan sát | Nguyên nhân có thể | Hướng kiểm tra |
+| Observation | Possible Cause | Investigation Direction |
 |---|---|---|
-| Recall thấp, kết quả ít | Threshold quá cao, topK thấp, embedding hoặc chunking chưa phù hợp | Xem điểm các chunk liên quan và thử cấu hình khác |
-| Precision thấp, nhiều đoạn nhiễu | Threshold thấp, filter thiếu hoặc corpus có nhiều bản trùng | Kiểm tra metadata và độ liên quan của topK |
-| Không có kết quả cho tenant cụ thể | Filter sai, metadata thiếu hoặc tenant chưa có tài liệu | Kiểm tra metadata đã ingest và filter được gửi |
-| Kết quả đúng nhưng context quá dài | topK cao hoặc chunk quá lớn | Giảm số đoạn, giới hạn token hoặc rerank |
-| Độ trễ cao | Truy vấn rộng, index/backend chậm hoặc quá nhiều kết quả | Theo dõi thời gian từng bước và tối ưu index/filter |
-| Citation thiếu vị trí | Metadata nguồn không được bảo toàn | Kiểm tra ingest và quá trình chia chunk |
+| Low recall, few results | Threshold too high, topK too low, unsuitable embedding or chunking | Inspect scores of relevant chunks and test other configurations |
+| Low precision, many noisy chunks | Threshold too low, missing filter, or corpus contains many duplicates | Inspect metadata and relevance of topK results |
+| No results for a specific tenant | Wrong filter, missing metadata, or tenant has no documents yet | Check ingested metadata and the sent filter |
+| Accurate results but context too long | High topK or oversized chunks | Reduce chunk count, cap tokens, or rerank |
+| High latency | Broad queries, slow index/backend, or too many results | Track per-step timing and optimize index/filter |
+| Citations missing location | Source metadata not preserved | Check ingestion and chunking process |
 
-Không thay đổi đồng thời threshold, topK, chunk size và embedding model nếu muốn biết yếu tố nào tạo ra khác biệt. Thử từng nhóm tham số, lưu phiên bản cấu hình và so sánh trên cùng bộ dữ liệu.
+Do not change threshold, topK, chunk size, and embedding model simultaneously if you want to know which factor made the difference. Test one parameter group at a time, version configurations, and compare on the same dataset.
 
-## Theo dõi kết quả truy xuất trong vận hành
+## Monitoring Retrieval Results in Operations
 
-Nên ghi nhận các chỉ số ở mỗi lần truy xuất:
+Record metrics on every retrieval:
 
-- Số Document được trả về và số đoạn sau hậu xử lý.
-- Điểm similarity hoặc score nếu adapter cung cấp và cho phép quan sát.
-- Tỷ lệ truy vấn không có kết quả.
-- Thời gian embedding truy vấn và thời gian tìm kiếm vector.
-- Filter profile hoặc loại phạm vi truy xuất, tránh log giá trị nhạy cảm.
-- Kích thước context cuối cùng và số token được gửi đến ChatModel.
-- Tỷ lệ câu trả lời có citation hợp lệ và kết quả đánh giá groundedness.
+- Number of Documents returned and chunk count after post-processing.
+- Similarity score or distance score if provided and observable by the adapter.
+- Rate of queries returning no results.
+- Query embedding duration and vector search duration.
+- Filter profile or retrieval scope type, avoiding logging sensitive values.
+- Final context size and number of tokens sent to ChatModel.
+- Rate of answers with valid citations and groundedness evaluation results.
 
-Không ghi API key, nội dung tài liệu nhạy cảm hoặc filter chứa thông tin định danh cá nhân vào log mặc định. Với metrics, tránh dùng tenant ID, câu hỏi hoặc source URI riêng lẻ làm label có cardinality cao. Có thể ghi loại filter, backend, index logic và trạng thái kết quả để hỗ trợ chẩn đoán.
+Do not write API keys, sensitive document contents, or filters containing personally identifiable information into default logs. For metrics, avoid using tenant ID, individual questions, or source URIs as high-cardinality labels. You can record filter type, backend, logical index, and result status to aid diagnostics.
 
-Cần phân biệt danh sách rỗng sau truy vấn thành công với exception hoặc timeout của vector store. Danh sách rỗng cho biết không có Document đạt điều kiện hiện tại; lỗi kết nối cho biết truy vấn chưa hoàn tất. Không biến lỗi hạ tầng thành thông báo “không tìm thấy tài liệu”.
+Distinguish an empty list after a successful query from a vector store exception or timeout. An empty list indicates no Documents matched the current criteria; a connection error indicates the query did not complete. Do not turn infrastructure failures into a "no documents found" message.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-**Đặt threshold quá cao theo cảm tính.** Tài liệu diễn đạt khác câu hỏi bị loại. Đánh giá phân bố similarity và Recall@K trước khi chọn ngưỡng.
+**Setting the threshold too high by intuition.** Documents phrased differently from the question get dropped. Evaluate the similarity distribution and Recall@K before choosing a threshold.
 
-**Đặt topK lớn để bù retrieval kém.** Nhiều chunk nhiễu làm prompt dài và tăng chi phí. Kiểm tra embedding, chunking, filter và reranking trước khi tăng số lượng.
+**Setting a large topK to compensate for poor retrieval.** Many noisy chunks lengthen the prompt and increase cost. Check embedding, chunking, filtering, and reranking before increasing the count.
 
-**Dùng filter không khớp kiểu metadata.** Giá trị số, ngày hoặc boolean có thể bị so sánh như chuỗi. Chuẩn hóa schema và kiểm tra khả năng filter của backend.
+**Using filters that mismatch metadata types.** Numeric, date, or boolean values may be compared as strings. Standardize the schema and verify backend filter capabilities.
 
-**Tin filter do client gửi lên.** Người dùng có thể sửa tenant hoặc status để lấy dữ liệu ngoài quyền. Tạo filter từ security context đã xác thực.
+**Trusting client-supplied filters.** Users could modify tenant or status to access unauthorized data. Build filters from the authenticated security context.
 
-**Thay filter trên retriever singleton theo từng request.** Request đồng thời có thể dùng nhầm filter. Dùng request context hoặc retriever riêng bất biến.
+**Mutating the filter on a singleton retriever per request.** Concurrent requests can use the wrong filter. Use request context or separate immutable retrievers.
 
-**Giả định mọi vector store hỗ trợ cùng biểu thức.** Backend có thể khác về toán tử, kiểu metadata, null handling và khả năng đẩy filter xuống index. Kiểm tra adapter cụ thể.
+**Assuming every vector store supports the same expressions.** Backends can differ in operators, metadata types, null handling, and filter pushdown to the index. Check the specific adapter.
 
-**Coi threshold và topK bảo đảm chất lượng câu trả lời.** Hai tham số chỉ điều khiển tập kết quả. Chất lượng còn phụ thuộc corpus, embedding, chunking, prompt và khả năng tổng hợp của ChatModel.
+**Assuming threshold and topK guarantee answer quality.** Those two parameters only control the result set. Quality also depends on the corpus, embeddings, chunking, prompt, and the ChatModel's synthesis capability.
 
-## Ghi nhớ
+## Key Takeaways
 
-VectorStoreDocumentRetriever dùng vector store để tìm Document và có thể cấu hình bằng similarity threshold, topK cùng filter expression. Threshold đặt mức tương đồng tối thiểu, topK giới hạn số kết quả tối đa, còn filter giới hạn phạm vi metadata được tìm. Hãy xác minh semantics của adapter, chọn tham số bằng tập câu hỏi có nhãn và theo dõi recall, precision, độ trễ cùng token context. Với dữ liệu đa tenant, tạo filter từ security context và áp dụng trước khi Document được đưa vào prompt; không sửa trạng thái retriever dùng chung theo từng request.
+VectorStoreDocumentRetriever uses a vector store to find Documents and can be configured with a similarity threshold, topK, and a filter expression. Threshold sets the minimum similarity, topK caps the maximum number of results, and the filter restricts the metadata scope searched. Verify adapter semantics, select parameters using a labeled question set, and monitor recall, precision, latency, and context tokens. For multi-tenant data, build filters from the security context and apply them before Documents enter the prompt; never mutate shared retriever state per request.

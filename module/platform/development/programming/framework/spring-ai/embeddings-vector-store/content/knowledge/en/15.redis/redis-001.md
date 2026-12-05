@@ -1,46 +1,46 @@
-# Khả năng tìm kiếm vector của Redis và điều kiện môi trường cần có
+# Redis Vector Search Capabilities and Environment Requirements
 
-Redis có thể hoạt động như một kho vector khi được triển khai cùng Redis Search and Query (Redis Query Engine). Thành phần tìm kiếm này cho phép lập chỉ mục trường vector, truy vấn K-nearest neighbors (KNN), tìm kiếm theo bán kính, lọc metadata và kết hợp tìm kiếm vector với văn bản. Trong Spring AI, **RedisVectorStore** kết nối **EmbeddingModel** với Redis để lưu nội dung, vector và metadata rồi thực hiện tìm kiếm tương đồng.
+Redis can operate as a vector store when deployed with Redis Search and Query (Redis Query Engine). This search component enables indexing vector fields, K-nearest neighbors (KNN) queries, range search, metadata filtering, and combining vector search with text search. In Spring AI, **RedisVectorStore** connects an **EmbeddingModel** to Redis to store content, vectors, and metadata, and then perform similarity search.
 
-Để sử dụng được, ứng dụng cần một Redis server có các tính năng Search và JSON mà integration yêu cầu, một embedding model tạo vector, dependency Spring AI phù hợp và cấu hình kết nối đúng. Redis server chỉ có các cấu trúc dữ liệu cơ bản mà thiếu Search/JSON sẽ không đáp ứng đầy đủ yêu cầu của **RedisVectorStore**.
+To use it, the application needs a Redis server with the Search and JSON features required by the integration, an embedding model to generate vectors, appropriate Spring AI dependencies, and the right connection configuration. A Redis server that only has basic data structures without Search/JSON will not fully satisfy the requirements of **RedisVectorStore**.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, Redis là một lựa chọn vector store bên cạnh PGvector và SimpleVectorStore. Việc chọn Redis cần dựa trên khả năng tìm kiếm, yêu cầu độ bền dữ liệu, mô hình triển khai, giới hạn bộ nhớ và cách tổ chức vận hành.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, Redis is a vector store option alongside PGvector and SimpleVectorStore. Choosing Redis should be based on search capabilities, data durability requirements, deployment model, memory limits, and operational practices.
 
-## 1. Redis cung cấp những khả năng tìm kiếm vector nào?
+## 1. What vector search capabilities does Redis provide?
 
-Redis Search mở rộng Redis để lập chỉ mục và truy vấn dữ liệu có cấu trúc, văn bản và vector. Với vector search, ứng dụng lưu embedding dưới dạng trường vector của một document; khi truy vấn, ứng dụng tạo embedding cho câu hỏi rồi gửi vector đó tới Redis để tìm các vector gần nhất.
+Redis Search extends Redis to index and query structured data, text, and vectors. With vector search, the application stores embeddings as a vector field of a document; when querying, the application generates an embedding for the question and sends that vector to Redis to find the nearest vectors.
 
-Các khả năng chính:
+Key capabilities:
 
-- **KNN search:** tìm k vector gần câu truy vấn nhất.
-- **Range search:** tìm các vector nằm trong một bán kính hoặc ngưỡng khoảng cách.
-- **Metadata filtering:** giới hạn kết quả theo trường như tenant, loại tài liệu, ngôn ngữ hoặc trạng thái.
-- **Full-text search:** tìm theo từ khóa trên các trường văn bản được lập chỉ mục.
-- **Hybrid search:** kết hợp điều kiện văn bản và vector để hỗ trợ cả ý nghĩa lẫn từ khóa.
-- **Nhiều phép đo khoảng cách:** hỗ trợ các lựa chọn như COSINE, L2 và IP tùy cấu hình.
-- **Nhiều thuật toán lập chỉ mục:** có FLAT và HNSW, với đặc tính chính xác và hiệu năng khác nhau.
+- **KNN search:** finds the k nearest vectors to the query vector.
+- **Range search:** finds vectors within a specified radius or distance threshold.
+- **Metadata filtering:** restricts results by fields such as tenant, document type, language, or status.
+- **Full-text search:** searches by keywords on indexed text fields.
+- **Hybrid search:** combines text and vector conditions to support both semantic meaning and keywords.
+- **Multiple distance metrics:** supports options such as COSINE, L2, and IP depending on configuration.
+- **Multiple indexing algorithms:** provides FLAT and HNSW, with different accuracy and performance characteristics.
 
-Redis có thể lưu vector cùng nội dung và metadata trong Redis JSON document hoặc Redis hash, tùy cách tích hợp và cấu hình. **RedisVectorStore** của Spring AI hiện sử dụng RedisJSON cùng Redis Query Engine để lưu Document và tạo chỉ mục vector.
+Redis can store vectors along with content and metadata in Redis JSON documents or Redis hashes, depending on the integration and configuration. Spring AI's **RedisVectorStore** currently uses RedisJSON together with Redis Query Engine to store Documents and create vector indexes.
 
-## 2. Redis Search và RedisJSON là điều kiện quan trọng
+## 2. Redis Search and RedisJSON are essential requirements
 
-Để **RedisVectorStore** hoạt động, môi trường Redis cần đáp ứng các thành phần:
+For **RedisVectorStore** to work, the Redis environment needs to satisfy these components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Redis server | Lưu dữ liệu và cung cấp kết nối |
-| Redis Search / Query Engine | Tạo index, tìm kiếm văn bản, lọc metadata và truy vấn vector |
-| RedisJSON | Lưu document JSON chứa nội dung, metadata và vector theo cách integration sử dụng |
-| Redis client | Cho phép ứng dụng Java/Spring kết nối tới Redis |
-| EmbeddingModel | Chuyển nội dung tài liệu và câu truy vấn thành vector |
+| Redis server | Stores data and provides connections |
+| Redis Search / Query Engine | Creates indexes, performs text search, filters metadata, and runs vector queries |
+| RedisJSON | Stores JSON documents containing content, metadata, and vectors as used by the integration |
+| Redis client | Allows Java/Spring applications to connect to Redis |
+| EmbeddingModel | Converts document content and query text into vectors |
 
-Với Redis 8 trở lên, Search và JSON đã được tích hợp trong Redis. Với các phiên bản Redis cũ hơn, cần dùng Redis Stack hoặc một bản phân phối có cài và bật đầy đủ module Search và JSON tương thích. Không giả định mọi image hoặc gói cài đặt Redis tối giản đều có các lệnh cần thiết.
+With Redis 8 and later, Search and JSON are built directly into Redis. For older Redis versions, you need to use Redis Stack or a distribution with compatible Search and JSON modules installed and enabled. Do not assume that every minimal Redis image or installation package includes the required commands.
 
-Spring AI reference mô tả Redis Stack là một lựa chọn triển khai. Có thể dùng Redis Cloud hoặc image Docker **redis/redis-stack** cho môi trường phát triển. Khi chọn Redis Cloud hoặc dịch vụ được quản lý, xác nhận gói dịch vụ và phiên bản có hỗ trợ Search, JSON và vector search trước khi cấu hình ứng dụng.
+The Spring AI reference describes Redis Stack as one deployment option. You can use Redis Cloud or the **redis/redis-stack** Docker image for development environments. When choosing Redis Cloud or a managed service, confirm that the service plan and version support Search, JSON, and vector search before configuring the application.
 
-## 3. Chuẩn bị Redis bằng Docker
+## 3. Preparing Redis with Docker
 
-Để thử nghiệm cục bộ, có thể chạy Redis Stack:
+For local experimentation, you can run Redis Stack:
 
 ~~~bash
 docker run -d \
@@ -51,71 +51,71 @@ docker run -d \
   redis/redis-stack:latest
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Cổng **6379** phục vụ kết nối Redis từ ứng dụng.
-- Cổng **8001** mở giao diện RedisInsight đi kèm image Redis Stack để quan sát dữ liệu và index.
-- Volume **redis-vector-data** giữ dữ liệu trong thư mục dữ liệu của container qua vòng đời container, theo cấu hình persistence của Redis.
+- Port **6379** serves Redis connections from the application.
+- Port **8001** opens the RedisInsight UI bundled with the Redis Stack image to inspect data and indexes.
+- Volume **redis-vector-data** preserves data in the container's data directory across the container lifecycle, according to Redis persistence settings.
 
-Volume không tự xác định chính sách durability. Với môi trường cần giữ dữ liệu, cần cấu hình và kiểm thử RDB hoặc AOF, backup, restore và cách phục hồi index theo phiên bản Redis đang triển khai. Với môi trường production, dùng phiên bản image được ghim rõ ràng thay vì phụ thuộc tag **latest**.
+A volume alone does not define a durability policy. For environments that must retain data, you need to configure and test RDB or AOF, backup, restore, and index recovery according to the deployed Redis version. For production environments, use an explicitly pinned image version rather than relying on the **latest** tag.
 
-Nếu môi trường đã có Redis 8 trở lên, có thể dùng dịch vụ đó thay Redis Stack sau khi xác minh Search và JSON hoạt động. Không cần chạy thêm Redis Stack chỉ vì tên integration có chữ Stack.
+If your environment already has Redis 8 or later, you can use that service instead of Redis Stack after verifying that Search and JSON work. There is no need to run Redis Stack separately just because the integration name contains the word Stack.
 
-## 4. Kiểm tra server trước khi kết nối Spring
+## 4. Checking the server before connecting Spring
 
-Trước khi cấu hình ứng dụng, xác nhận Redis có thể nhận kết nối và cung cấp lệnh Search/JSON.
+Before configuring the application, confirm that Redis accepts connections and provides the Search/JSON commands.
 
-Kiểm tra kết nối:
+Check the connection:
 
 ~~~bash
 redis-cli -h localhost -p 6379 PING
 ~~~
 
-Kết quả mong đợi là **PONG**. Nếu Redis yêu cầu xác thực, dùng tài khoản và cơ chế đăng nhập đã được cấp; không đưa mật khẩu thật vào lệnh được lưu trong lịch sử shell hoặc tài liệu chia sẻ.
+The expected result is **PONG**. If Redis requires authentication, use the assigned account and login mechanism; do not put real passwords in commands saved in shell history or shared documentation.
 
-Có thể kiểm tra sự hiện diện của các lệnh cần thiết:
+You can check for the presence of required commands:
 
 ~~~bash
 redis-cli -h localhost -p 6379 COMMAND INFO FT.SEARCH
 redis-cli -h localhost -p 6379 COMMAND INFO JSON.SET
 ~~~
 
-Nếu server trả thông tin command, đây là dấu hiệu các tính năng tương ứng sẵn sàng. Tài khoản kiểm tra cần được phép gọi lệnh. Với Redis Stack dựa trên module, **MODULE LIST** có thể giúp xem module đã nạp; với Redis 8 có tính năng tích hợp, không nên dùng riêng **MODULE LIST** làm tiêu chí duy nhất vì Search và JSON có thể không được trình bày như module ngoài.
+If the server returns command metadata, this indicates that the corresponding features are available. The account used for checking must have permission to invoke the commands. For module-based Redis Stack, **MODULE LIST** can help view loaded modules; for Redis 8 with built-in features, do not rely solely on **MODULE LIST** as the only criterion because Search and JSON may not appear as external modules.
 
-Sau khi Spring AI tạo index, có thể dùng lệnh Search để liệt kê index:
+After Spring AI creates the index, you can use a Search command to list indexes:
 
 ~~~bash
 redis-cli -h localhost -p 6379 FT._LIST
 ~~~
 
-Tên lệnh và khả năng quan sát có thể phụ thuộc phiên bản Redis Search. Không dùng việc Redis trả **PONG** làm bằng chứng rằng vector search đã sẵn sàng; PING chỉ xác nhận kết nối cơ bản.
+Command names and observability capabilities may depend on the Redis Search version. Do not use Redis returning **PONG** as proof that vector search is ready; PING only confirms basic connectivity.
 
-## 5. Chuẩn bị EmbeddingModel
+## 5. Preparing EmbeddingModel
 
-Redis lưu và tìm vector, nhưng không tự quyết định cách chuyển văn bản thành embedding. Spring AI cần một bean **EmbeddingModel** để:
+Redis stores and searches vectors, but it does not decide how text is converted into embeddings. Spring AI needs an **EmbeddingModel** bean to:
 
-1. Tạo vector cho từng Document trước khi lưu.
-2. Tạo vector cho câu hỏi khi thực hiện similarity search.
-3. Bảo đảm vector tài liệu và vector truy vấn thuộc cùng một không gian embedding.
+1. Generate a vector for each Document before storing it.
+2. Generate a vector for the query when performing similarity search.
+3. Ensure that document vectors and query vectors belong to the same embedding space.
 
-Có thể sử dụng model từ nhà cung cấp API hoặc model chạy cục bộ. Nếu dùng dịch vụ API, cấu hình khóa truy cập và giới hạn sử dụng theo hướng dẫn của provider. Với tài liệu tiếng Việt, nên kiểm tra chất lượng embedding trên bộ câu hỏi thực tế, bao gồm từ đồng nghĩa, thuật ngữ chuyên ngành, tên sản phẩm và cách viết có dấu.
+You can use a model from an API provider or a locally running model. If using an API service, configure the access key and usage limits according to the provider's guidelines. For Vietnamese documents, you should test embedding quality on a real set of queries, including synonyms, domain terminology, product names, and diacritical spelling.
 
-### 5.1. Số chiều vector phải tương thích
+### 5.1. Vector dimensions must be compatible
 
-Index Redis được tạo với số chiều vector xác định. Vector được ghi và vector truy vấn phải có đúng số chiều đó. Ví dụ, một model có thể tạo vector 1.536 chiều theo cấu hình mặc định, nhưng không nên lấy con số này áp dụng cho mọi model.
+A Redis index is created with a fixed number of vector dimensions. Stored vectors and query vectors must have that exact same dimension count. For example, a model might produce 1,536-dimensional vectors by default, but you should not assume this number applies to every model.
 
-Khi đổi model hoặc thay tùy chọn số chiều:
+When changing models or modifying dimension options:
 
-- Xác nhận chiều vector thực tế do model trả về.
-- Tạo lại index với số chiều tương ứng nếu schema cũ không tương thích.
-- Tạo lại embedding cho dữ liệu cần tìm kiếm bằng model mới.
-- Không trộn vector của các model khác nhau trong cùng một không gian chỉ vì chúng có cùng số chiều.
+- Verify the actual vector dimensions returned by the model.
+- Recreate the index with the matching dimensions if the old schema is incompatible.
+- Re-generate embeddings for searchable data using the new model.
+- Do not mix vectors from different models in the same space just because they happen to have the same dimension count.
 
-Một số implementation có thể lưu document nhưng không lập chỉ mục được vector sai chiều. Vì vậy, thao tác ghi thành công không đủ để xác nhận dữ liệu có thể được tìm kiếm; cần kiểm tra chỉ số lỗi lập chỉ mục và chạy truy vấn thử.
+Some implementations may store a document without indexing a vector of the wrong dimension. Therefore, a successful write operation is not enough to confirm that the data is searchable; you need to check indexing error metrics and run test queries.
 
-## 6. Khai báo dependency cho Spring AI
+## 6. Declaring dependencies for Spring AI
 
-Với dòng Spring AI hiện hành, có thể dùng starter Redis Vector Store và starter Redis Data của Spring Boot. Thêm starter cho embedding provider mà dự án chọn; ví dụ dưới đây dùng OpenAI để minh họa:
+With the current Spring AI line, you can use the Redis Vector Store starter and Spring Boot's Redis Data starter. Add the starter for the embedding provider chosen by your project; the example below uses OpenAI for illustration:
 
 ~~~xml
 <dependencyManagement>
@@ -148,13 +148,13 @@ Với dòng Spring AI hiện hành, có thể dùng starter Redis Vector Store v
 </dependencies>
 ~~~
 
-Thay **SPRING_AI_VERSION** bằng phiên bản Spring AI tương thích với Spring Boot trong dự án. Artifact name của starter đã thay đổi qua các dòng Spring AI; không trộn starter và module thủ công từ những phiên bản khác nhau. Nếu dùng Ollama hoặc provider khác, thay starter model bằng tích hợp tương ứng.
+Replace **SPRING_AI_VERSION** with a Spring AI version compatible with the Spring Boot version in your project. Starter artifact names have changed across Spring AI releases; do not mix starters and manual modules from different versions. If using Ollama or another provider, replace the model starter with the corresponding integration.
 
-Redis integration hiện dùng Jedis. Với Spring Boot có cả Jedis và Lettuce trên classpath, cần chọn client type phù hợp để auto-configuration tạo **JedisConnectionFactory**. Nếu không, ứng dụng có thể khởi động với client mặc định khác và thiếu bean mà Redis vector store yêu cầu.
+The Redis integration currently uses Jedis. When Spring Boot has both Jedis and Lettuce on the classpath, you need to select the appropriate client type so auto-configuration creates a **JedisConnectionFactory**. Otherwise, the application may start with a different default client and lack the bean required by the Redis vector store.
 
-## 7. Cấu hình kết nối Redis và RedisVectorStore
+## 7. Configuring the Redis connection and RedisVectorStore
 
-Ví dụ cấu hình trong **application.yml** cho Redis chạy cục bộ:
+Example configuration in **application.yml** for locally running Redis:
 
 ~~~yaml
 spring:
@@ -184,29 +184,29 @@ spring:
         vector-algorithm: HNSW
 ~~~
 
-Các thuộc tính chính:
+Key properties:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 |---|---|
-| **spring.data.redis.host** | Host Redis |
-| **spring.data.redis.port** | Cổng Redis |
-| **spring.data.redis.username** | Tài khoản ACL nếu server yêu cầu |
-| **spring.data.redis.password** | Mật khẩu, nên lấy từ biến môi trường hoặc secret manager |
-| **spring.data.redis.client-type** | Chọn Jedis cho integration yêu cầu Jedis |
-| **spring.ai.vectorstore.redis.initialize-schema** | Cho phép Spring AI tạo index cần thiết |
-| **spring.ai.vectorstore.redis.index-name** | Tên Search index |
-| **spring.ai.vectorstore.redis.prefix** | Prefix của các key do vector store quản lý |
-| **spring.ai.vectorstore.redis.dimensions** | Số chiều vector của index |
-| **spring.ai.vectorstore.redis.distance-metric** | Phép đo khoảng cách |
-| **spring.ai.vectorstore.redis.vector-algorithm** | Thuật toán lập chỉ mục vector |
+| **spring.data.redis.host** | Redis host |
+| **spring.data.redis.port** | Redis port |
+| **spring.data.redis.username** | ACL username if required by the server |
+| **spring.data.redis.password** | Password, which should come from an environment variable or secret manager |
+| **spring.data.redis.client-type** | Selects Jedis for an integration requiring Jedis |
+| **spring.ai.vectorstore.redis.initialize-schema** | Allows Spring AI to create the required index |
+| **spring.ai.vectorstore.redis.index-name** | Search index name |
+| **spring.ai.vectorstore.redis.prefix** | Prefix of keys managed by the vector store |
+| **spring.ai.vectorstore.redis.dimensions** | Vector dimensions of the index |
+| **spring.ai.vectorstore.redis.distance-metric** | Distance metric |
+| **spring.ai.vectorstore.redis.vector-algorithm** | Vector indexing algorithm |
 
-**initialize-schema** mặc định là **false** trong cấu hình được tài liệu hóa. Bật **true** thuận tiện trong local hoặc môi trường thử nghiệm để Spring AI khởi tạo index. Trong production, nên quản lý schema/index theo quy trình triển khai và quyền vận hành; chỉ bật tự khởi tạo khi chính sách của hệ thống cho phép.
+**initialize-schema** defaults to **false** in the documented configuration. Setting it to **true** is convenient locally or in test environments so Spring AI initializes the index. In production, schema/index management should follow deployment procedures and operational permissions; only enable auto-initialization when system policy permits.
 
-Khóa API và mật khẩu trong ví dụ là biến môi trường. Không commit giá trị bí mật vào Git hoặc ghi chúng vào log. Với Redis Cloud hoặc môi trường production, cấu hình TLS, ACL, mạng riêng và timeout theo yêu cầu dịch vụ.
+The API key and password in the example are environment variables. Do not commit secret values to Git or write them to logs. For Redis Cloud or production environments, configure TLS, ACLs, private networking, and timeouts as required by the service.
 
-## 8. Tạo index và lưu Document
+## 8. Creating an index and storing Documents
 
-Khi schema đã sẵn sàng và Spring Boot tạo được **EmbeddingModel** cùng **VectorStore**, có thể thêm tài liệu:
+Once the schema is ready and Spring Boot can create both **EmbeddingModel** and **VectorStore**, you can add documents:
 
 ~~~java
 import java.util.List;
@@ -216,7 +216,7 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 
 Document document = new Document(
-    "Redis hỗ trợ tìm kiếm vector bằng KNN và lọc metadata.",
+    "Redis supports vector search with KNN and metadata filtering.",
     Map.of(
         "source", "redis-vector-guide",
         "language", "vi",
@@ -227,44 +227,44 @@ Document document = new Document(
 vectorStore.add(List.of(document));
 ~~~
 
-Trong luồng này, Spring AI dùng **EmbeddingModel** được cấu hình để tạo vector cho nội dung rồi lưu Document cùng metadata vào Redis. Nếu ứng dụng dùng một **VectorStore** khác cùng lúc, hãy định danh bean phù hợp hoặc cấu hình rõ implementation được inject.
+In this flow, Spring AI uses the configured **EmbeddingModel** to generate a vector for the content and then saves the Document along with metadata to Redis. If the application uses another **VectorStore** at the same time, qualify the appropriate bean or explicitly configure the injected implementation.
 
-Index cần biết tên trường vector, số chiều và các trường metadata cần lập chỉ mục. Nếu index đã được tạo, việc thay đổi schema metadata hoặc vector thường cần quy trình tạo lại index; không giả định cập nhật thuộc tính cấu hình sẽ tự thay đổi index hiện có.
+The index needs to know the vector field name, dimensions, and the metadata fields to index. Once an index has been created, changing metadata or vector schemas usually requires an index recreation process; do not assume updating configuration properties will automatically modify an existing index.
 
-## 9. FLAT và HNSW: chọn thuật toán lập chỉ mục
+## 9. FLAT and HNSW: choosing an indexing algorithm
 
-Redis hỗ trợ các thuật toán vector phổ biến:
+Redis supports common vector algorithms:
 
-| Thuật toán | Đặc điểm | Khi cân nhắc |
+| Algorithm | Characteristics | When to consider |
 |---|---|---|
-| FLAT | So sánh chính xác với các vector trong tập được tìm; công việc tăng theo kích thước tập | Corpus nhỏ, cần kết quả exact hoặc làm mốc đánh giá |
-| HNSW | Tìm kiếm gần đúng qua đồ thị nhiều lớp; thường cải thiện tốc độ khi dữ liệu lớn nhưng có đánh đổi về recall và bộ nhớ | Corpus lớn hơn, cần giảm độ trễ và có thể chấp nhận ANN |
+| FLAT | Exact comparison against vectors in the searched set; work scales with set size | Small corpus, exact results needed, or as an evaluation baseline |
+| HNSW | Approximate search via a multi-layer graph; typically improves speed on large datasets with recall and memory trade-offs | Larger corpus, lower latency needed, and ANN is acceptable |
 
-HNSW có các tham số ảnh hưởng tới việc xây dựng và tìm kiếm:
+HNSW has parameters that affect building and searching:
 
-- **hnsw-m:** số kết nối tối đa của mỗi node trong đồ thị.
-- **hnsw-ef-construction:** lượng ứng viên được xem xét khi xây dựng index; giá trị cao hơn có thể tăng chất lượng index nhưng làm tăng chi phí xây dựng.
-- **hnsw-ef-runtime:** lượng ứng viên xem xét khi tìm kiếm; giá trị cao hơn thường tăng recall và chi phí truy vấn.
+- **hnsw-m:** maximum number of connections per node in the graph.
+- **hnsw-ef-construction:** number of candidates considered when building the index; higher values can improve index quality but increase build cost.
+- **hnsw-ef-runtime:** number of candidates considered during search; higher values typically improve recall and query cost.
 
-Các thuộc tính và giá trị mặc định phụ thuộc phiên bản Spring AI/Redis. Bắt đầu với mặc định được tài liệu hóa, sau đó benchmark trên corpus và truy vấn thực tế. Không chọn HNSW chỉ dựa vào tốc độ của một demo nhỏ; cần đo cả recall, độ trễ, RAM và thời gian xây dựng index.
+Properties and default values depend on the Spring AI/Redis version. Start with the documented defaults, then benchmark on your actual corpus and queries. Do not choose HNSW solely based on the speed of a small demo; measure recall, latency, RAM, and index build time.
 
-## 10. Chọn phép đo khoảng cách
+## 10. Choosing a distance metric
 
-Redis hỗ trợ nhiều phép đo vector, trong đó thường gặp:
+Redis supports multiple vector metrics, commonly including:
 
-- **COSINE:** so sánh hướng của hai vector; thường dùng cho embedding văn bản.
-- **L2:** khoảng cách Euclidean giữa hai vector.
-- **IP:** inner product, phụ thuộc cách mô hình và vector được chuẩn hóa.
+- **COSINE:** compares the direction of two vectors; commonly used for text embeddings.
+- **L2:** Euclidean distance between two vectors.
+- **IP:** inner product, depending on the model and how vectors are normalized.
 
-Phép đo phải phù hợp với cách embedding model tạo vector và cấu hình index. Không thay distance metric tùy tiện sau khi đã lưu dữ liệu mà không đánh giá lại. Khi tạo index mới hoặc chuyển metric, chạy lại bộ truy vấn đánh giá để so sánh thứ hạng và chất lượng kết quả.
+The metric must match how the embedding model produces vectors and the index configuration. Do not arbitrarily change the distance metric after storing data without re-evaluating. When creating a new index or switching metrics, re-run your evaluation query suite to compare ranking and result quality.
 
-Điểm khoảng cách và điểm tương đồng có thể có chiều diễn giải khác nhau. Với cosine distance, giá trị khoảng cách nhỏ biểu thị vector gần nhau hơn; không nên diễn giải trực tiếp mọi điểm trả về thành xác suất đúng.
+Distance scores and similarity scores may be interpreted in opposite directions. With cosine distance, smaller distance values indicate closer vectors; do not directly interpret every returned score as a correctness probability.
 
-## 11. Metadata fields và lọc kết quả
+## 11. Metadata fields and filtering results
 
-Metadata cho phép lọc tài liệu theo tenant, loại tài liệu, ngôn ngữ hoặc trạng thái. Redis Search cần biết kiểu trường được lập chỉ mục, ví dụ TAG, NUMERIC hoặc TEXT. **RedisVectorStore** hỗ trợ khai báo metadata fields để tạo schema và cho phép filter expression.
+Metadata lets you filter documents by tenant, document type, language, or status. Redis Search needs to know the type of indexed fields, such as TAG, NUMERIC, or TEXT. **RedisVectorStore** supports declaring metadata fields to build the schema and enable filter expressions.
 
-Ví dụ khai báo các trường metadata có kiểu:
+Example of declaring typed metadata fields:
 
 ~~~java
 import java.util.List;
@@ -287,7 +287,7 @@ class RedisVectorMetadataConfiguration {
 }
 ~~~
 
-Ví dụ tìm kiếm có filter:
+Example of searching with a filter:
 
 ~~~java
 import java.util.List;
@@ -318,83 +318,83 @@ class RedisSearchService {
 }
 ~~~
 
-Tên trường trong filter phải được khai báo và hỗ trợ bởi schema của Redis vector store. Kiểu TAG phù hợp cho giá trị phân loại hoặc nhãn; NUMERIC phù hợp cho số có thể so sánh; TEXT dùng cho trường văn bản cần tìm kiếm theo từ.
+Field names in a filter must be declared and supported by the Redis vector store schema. The TAG type is suitable for categorical values or labels; NUMERIC is suitable for comparable numbers; TEXT is used for text fields that need word-based search.
 
-Trong các phiên bản được tài liệu hóa, Redis lưu metadata được ghi cùng Document nhưng kết quả tìm kiếm chỉ trả các trường được khai báo trong **metadataFields**. Vì vậy, hãy khai báo cả trường cần filter và trường cần đọc lại trong kết quả. Xác minh hành vi này theo phiên bản integration đang dùng.
+In documented versions, Redis stores metadata written with the Document, but search results only return fields declared in **metadataFields**. Therefore, declare both fields needed for filtering and fields that need to be read back in results. Verify this behavior for the integration version you are using.
 
-Không dùng metadata filter từ client làm cơ chế phân quyền. Tạo điều kiện tenant và access scope từ danh tính đã xác thực ở phía máy chủ, đồng thời kiểm tra quyền trước khi trả nội dung.
+Do not use client-supplied metadata filters as an authorization mechanism. Construct tenant and access-scope conditions from an authenticated server-side identity, and verify permissions before returning content.
 
-## 12. Kiểm tra lỗi thường gặp
+## 12. Checking common errors
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Không tìm thấy JedisConnectionFactory | Spring Boot chọn Lettuce hoặc thiếu cấu hình Jedis | Kiểm tra client dependency và spring.data.redis.client-type=jedis |
-| SEARCH_INDEX_NOT_FOUND | Index chưa được tạo hoặc sai index name | Kiểm tra initialize-schema, tên index và trạng thái tạo schema |
-| Lệnh FT.SEARCH không tồn tại | Redis không có Search/Query Engine tương thích | Kiểm tra phiên bản Redis, Redis Stack hoặc gói dịch vụ |
-| Lệnh JSON.SET không tồn tại | Redis thiếu RedisJSON hoặc phiên bản không hỗ trợ | Kiểm tra Search/JSON capabilities của server |
-| Lỗi vector dimension | Số chiều model khác số chiều index | So sánh dimensions với vector thực tế |
-| Document đã ghi nhưng không xuất hiện khi tìm | Vector có thể không được index, filter sai hoặc index chưa cập nhật | Kiểm tra FT.INFO, lỗi indexing, metadata fields và truy vấn thử |
-| Filter báo identifier không được phép | Trường filter chưa khai báo trong metadata schema | Khai báo metadata field đúng kiểu rồi tạo lại index nếu cần |
-| Ứng dụng timeout | Mạng, TLS, tải Redis hoặc truy vấn quá tốn tài nguyên | Kiểm tra latency, kết nối, kích thước batch và tham số index |
-| Mất dữ liệu sau restart | Persistence chưa được cấu hình hoặc snapshot không mới | Kiểm tra RDB/AOF, volume, backup và quy trình restore |
+| JedisConnectionFactory not found | Spring Boot selected Lettuce or Jedis configuration is missing | Check client dependencies and spring.data.redis.client-type=jedis |
+| SEARCH_INDEX_NOT_FOUND | Index has not been created or wrong index name | Check initialize-schema, index name, and schema creation status |
+| FT.SEARCH command does not exist | Redis lacks compatible Search/Query Engine | Check Redis version, Redis Stack, or service plan |
+| JSON.SET command does not exist | Redis lacks RedisJSON or version does not support it | Check the server's Search/JSON capabilities |
+| Vector dimension error | Model dimensions differ from index dimensions | Compare configured dimensions with actual vector dimensions |
+| Document written but does not appear in search | Vector may not be indexed, wrong filter, or index not updated | Check FT.INFO, indexing errors, metadata fields, and test queries |
+| Filter reports identifier not allowed | Filter field not declared in metadata schema | Declare metadata field with the right type and recreate index if needed |
+| Application timeout | Network, TLS, Redis load, or overly expensive query | Check latency, connections, batch size, and index parameters |
+| Data loss after restart | Persistence not configured or snapshot is stale | Check RDB/AOF, volume, backups, and restore procedure |
 
-Một trường hợp cần chú ý: Redis có thể nhận document nhưng vector không được lập chỉ mục nếu độ rộng vector không khớp index. Trong một số phiên bản, lỗi này được phản ánh qua bộ đếm **hash_indexing_failures** trong **FT.INFO**. Do đó, cần xác minh cả số bản ghi lẫn khả năng tìm kiếm của vector sau ingest.
+One noteworthy case: Redis may accept a document while failing to index the vector if the vector width does not match the index. In some versions, this error is reflected via the **hash_indexing_failures** counter in **FT.INFO**. Therefore, verify both the record count and vector searchability after ingestion.
 
-## 13. Yêu cầu vận hành và bảo mật
+## 13. Operational and security requirements
 
-Redis thường lưu dữ liệu và index trong bộ nhớ, nên cần dự trù RAM cho:
+Redis typically stores data and indexes in memory, so you need to budget RAM for:
 
-- Vector theo số lượng document và số chiều.
-- Nội dung văn bản và metadata.
-- Cấu trúc index FLAT hoặc HNSW.
-- Dữ liệu phụ trợ, key và overhead của Redis.
-- Batch ingest và truy vấn đồng thời.
+- Vectors based on document count and dimensions.
+- Text content and metadata.
+- FLAT or HNSW index structures.
+- Auxiliary data, keys, and Redis overhead.
+- Batch ingestion and concurrent queries.
 
-HNSW có thêm chi phí bộ nhớ cho đồ thị index. Dung lượng thực tế không chỉ bằng số chiều nhân số byte của một phần tử vector. Hãy benchmark bằng corpus gần production và theo dõi memory usage, độ trễ, số key, index health và tỷ lệ lỗi.
+HNSW adds memory overhead for the index graph. Actual memory usage is not just the number of dimensions multiplied by bytes per vector element. Benchmark with a near-production corpus and monitor memory usage, latency, key count, index health, and error rates.
 
-Redis hỗ trợ các cơ chế persistence như RDB và AOF tùy phiên bản/cấu hình, nhưng ứng dụng vẫn cần quyết định RPO/RTO, lịch backup, nơi lưu backup, cách restore và cách kiểm tra index sau phục hồi. Với Redis Cluster hoặc dịch vụ quản lý, xác minh giới hạn module, phân mảnh, replication và hành vi truy vấn vector trên từng shard.
+Redis supports persistence mechanisms such as RDB and AOF depending on version/configuration, yet the application still needs to define RPO/RTO, backup schedules, backup storage locations, restore procedures, and post-recovery index verification. With Redis Cluster or managed services, verify module limitations, sharding, replication, and vector query behavior across shards.
 
-Về bảo mật:
+For security:
 
-- Bật xác thực ACL và chỉ cấp quyền cần thiết cho tài khoản ứng dụng.
-- Dùng TLS khi kết nối qua mạng không tin cậy hoặc theo chính sách hạ tầng.
-- Giới hạn Redis trong mạng riêng; không mở cổng database trực tiếp ra Internet.
-- Không ghi password, token hoặc dữ liệu nhạy cảm vào metadata.
-- Phân tách namespace/index/prefix theo ứng dụng hoặc tenant khi cần.
-- Đặt timeout, giới hạn batch và theo dõi truy vấn để tránh chiếm dụng tài nguyên.
+- Enable ACL authentication and grant only necessary permissions to the application account.
+- Use TLS when connecting over untrusted networks or according to infrastructure policy.
+- Restrict Redis to a private network; do not expose the database port directly to the Internet.
+- Do not store passwords, tokens, or sensitive data in metadata.
+- Isolate namespaces/indexes/prefixes per application or tenant when needed.
+- Set timeouts, limit batch sizes, and monitor queries to avoid resource exhaustion.
 
-## 14. Khi nào Redis phù hợp làm vector store?
+## 14. When is Redis suitable as a vector store?
 
-Redis là lựa chọn đáng cân nhắc khi:
+Redis is worth considering when:
 
-- Hệ thống đã vận hành Redis và muốn dùng cùng nền tảng cho cache, dữ liệu và tìm kiếm.
-- Cần kết hợp vector search với metadata filter hoặc full-text search.
-- Cần KNN, range search hoặc hybrid search trong một hệ thống Redis Search.
-- Ứng dụng cần độ trễ thấp và có ngân sách RAM phù hợp.
-- Đội ngũ đã có kỹ năng vận hành Redis, index và persistence.
+- The system already operates Redis and wants to use the same platform for cache, data, and search.
+- You need to combine vector search with metadata filters or full-text search.
+- You need KNN, range search, or hybrid search within a Redis Search system.
+- The application requires low latency and has an adequate RAM budget.
+- The team already has operational skills for Redis, indexes, and persistence.
 
-Nên đánh giá PGvector hoặc vector database khác khi workload cần transaction quan hệ sâu, quy mô vector lớn hơn khả năng RAM, chính sách durability đặc thù, hoặc khả năng phân phối/tìm kiếm mà Redis deployment hiện tại không đáp ứng. So sánh bằng cùng dữ liệu, embedding model, filter, topK và tập truy vấn có nhãn.
+Consider evaluating PGvector or another vector database when workloads require deep relational transactions, vector scales larger than available RAM, specific durability policies, or distribution/search capabilities that the current Redis deployment cannot satisfy. Compare using the same dataset, embedding model, filters, topK, and labeled query set.
 
-## 15. Checklist môi trường trước khi tích hợp
+## 15. Pre-integration environment checklist
 
-Trước khi kết nối Spring AI với Redis, xác nhận:
+Before connecting Spring AI with Redis, verify:
 
-1. Redis server có phiên bản và gói triển khai hỗ trợ Redis Search/Query Engine và RedisJSON.
-2. Tài khoản ứng dụng kết nối được tới host/port và có quyền cần thiết.
-3. Các lệnh Search và JSON cần thiết có sẵn.
-4. Mạng, TLS, ACL và timeout được cấu hình đúng.
-5. Spring AI BOM tương thích với Spring Boot.
-6. Redis vector store starter và Redis data client đã được khai báo.
-7. Jedis được chọn nếu phiên bản integration yêu cầu JedisConnectionFactory.
-8. EmbeddingModel hoạt động và trả vector có số chiều xác định.
-9. Index name, prefix, distance metric, algorithm và dimensions được chọn rõ ràng.
-10. Metadata fields cần filter và cần trả về đã được khai báo.
-11. Persistence, backup, restore và giám sát được thiết kế theo yêu cầu dữ liệu.
-12. Có bài kiểm tra ingest một Document, tìm lại bằng câu hỏi và xác minh metadata.
+1. The Redis server version and deployment package support Redis Search/Query Engine and RedisJSON.
+2. The application account can connect to host/port and has the necessary permissions.
+3. Required Search and JSON commands are available.
+4. Network, TLS, ACLs, and timeouts are properly configured.
+5. Spring AI BOM is compatible with Spring Boot.
+6. The Redis vector store starter and Redis data client are declared.
+7. Jedis is selected if the integration version requires JedisConnectionFactory.
+8. EmbeddingModel works and returns vectors with a known dimension count.
+9. Index name, prefix, distance metric, algorithm, and dimensions are explicitly chosen.
+10. Metadata fields needed for filtering and returning are declared.
+11. Persistence, backup, restore, and monitoring are designed according to data requirements.
+12. A test exists to ingest a Document, search for it by query, and verify metadata.
 
-## 16. Luồng tích hợp RedisVectorStore
+## 16. RedisVectorStore integration flow
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 flowchart TD
@@ -410,13 +410,13 @@ flowchart TD
     I --> J["Document results"]
 ~~~
 
-Khi ingest, **EmbeddingModel** tạo vector cho nội dung; **RedisVectorStore** ghi Document, metadata và vector vào Redis, đồng thời sử dụng Search index để truy vấn. Khi tìm kiếm, cùng embedding model tạo vector cho câu hỏi, Redis thực hiện KNN hoặc truy vấn phù hợp rồi trả các Document tương ứng.
+During ingestion, **EmbeddingModel** generates vectors for the content; **RedisVectorStore** writes the Document, metadata, and vector to Redis, while using the Search index for querying. During search, the same embedding model generates a vector for the question, Redis executes KNN or the appropriate query, and then returns the matching Documents.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 - [Spring AI Redis Vector Store Reference](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html)
 - [Redis with Spring AI](https://redis.io/docs/latest/integrate/spring-ai/)
 - [Redis Vector Search](https://redis.io/docs/latest/develop/ai/search-and-query/query/vector-search/)
 - [Redis Search and Query](https://redis.io/docs/latest/interact/search-and-query/)
 
-Tên artifact, thuộc tính cấu hình và API có thể thay đổi giữa các phiên bản Spring AI. Khi triển khai, hãy dùng tài liệu đúng phiên bản BOM và đối chiếu phiên bản Redis/Redis Stack đang chạy.
+Artifact names, configuration properties, and APIs may change across Spring AI versions. When implementing, use the documentation for your exact BOM version and cross-check the running Redis/Redis Stack version.

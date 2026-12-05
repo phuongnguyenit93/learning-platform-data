@@ -1,61 +1,61 @@
-# CsrfConfigurer.spa() trên dòng phiên bản có hỗ trợ
+# CsrfConfigurer.spa() on Supported Version Lines
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **CSRF cho SPA và API** của module **SPRING_SECURITY_HTTP_PROTECTION**, việc tích hợp Single-Page Application (SPA) với Spring Security dễ gặp ba vấn đề cùng lúc: JavaScript đọc **CSRF token gốc từ cookie**, request handler mặc định có thể sử dụng **XOR masking** để giảm rủi ro BREACH, và token cũ có thể bị xóa khi **đăng nhập hoặc đăng xuất**.
+In the **CSRF for SPA and API** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, integrating a Single-Page Application (SPA) with Spring Security easily hits three issues at once: JavaScript reads the **raw CSRF token from a cookie**, the default request handler may use **XOR masking** to mitigate BREACH risks, and old tokens may be cleared upon **login or logout**.
 
-Từ **Spring Security 7.0**, cấu hình **Servlet** cung cấp phương thức tiện ích **CsrfConfigurer.spa()**, được gọi qua **HttpSecurity.csrf(...)**, để thiết lập một bộ mặc định phù hợp hơn cho SPA. Đây **không phải API có thể dùng ở mọi phiên bản Spring Security**, cũng không phải một phương thức chung có cùng chữ ký trên **ServerHttpSecurity** của WebFlux.
+Starting in **Spring Security 7.0**, **Servlet** configuration provides the convenience method **CsrfConfigurer.spa()**, invoked via **HttpSecurity.csrf(...)**, to set up defaults better suited for SPAs. This is **not an API available across every Spring Security version**, nor is it a shared method with the same signature on WebFlux's **ServerHttpSecurity**.
 
-Bài học giải thích mục đích và giới hạn của preset này, cách viết cấu hình đúng trên dòng phiên bản hỗ trợ, cách triển khai tương đương trên Spring Security 6.x, cách đồng bộ frontend và thiết kế kiểm thử cho cả **Servlet** lẫn **Reactive**. Các nội dung liên quan gồm CORS, SameSite, security headers, CSP, HSTS, HTTP firewall, CSRF token rotation và bảo vệ session.
+This lesson explains the purpose and limits of this preset, how to write valid configuration on supported versions, how to implement the equivalent on Spring Security 6.x, how to keep the frontend synchronized, and how to design tests for both **Servlet** and **Reactive**. Related topics include CORS, SameSite, security headers, CSP, HSTS, the HTTP firewall, CSRF token rotation, and session protection.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định được phiên bản có **CsrfConfigurer.spa()** và không cố dùng lời gọi này trên 6.x.
-2. Hiểu preset cấu hình repository cookie và request handler cho SPA, nhưng **không tự cấu hình authentication, CORS hoặc phân quyền**.
-3. Phân biệt giá trị **raw XSRF-TOKEN** với biểu diễn **XOR-masked** được xuất qua request attribute.
-4. Cấu hình Spring Security 7.x Servlet bằng **csrf.spa()** và cấu hình tương đương thủ công cho 6.x.
-5. Tạo luồng frontend **GET bootstrap → đọc cookie → X-XSRF-TOKEN header** và đồng bộ token sau login/logout.
-6. Biết lúc nào **không** dùng preset: API Bearer-only, cơ chế CSRF JSON-masked riêng, cookie cross-origin không thể đọc và ứng dụng WebFlux.
-7. Viết kiểm thử chứng minh POST thiếu/sai token bị chặn, raw header đúng hoạt động, còn phiên/role vẫn được kiểm tra độc lập.
+1. Identify which versions include **CsrfConfigurer.spa()** and avoid attempting to call it on 6.x.
+2. Understand that the preset configures the cookie repository and request handler for SPAs, yet **does not automatically configure authentication, CORS, or authorization**.
+3. Distinguish the **raw XSRF-TOKEN** value from the **XOR-masked** representation exposed via request attributes.
+4. Configure Spring Security 7.x Servlet with **csrf.spa()** and configure the manual equivalent for 6.x.
+5. Build the frontend flow **bootstrap GET → read cookie → X-XSRF-TOKEN header** and resync tokens after login/logout.
+6. Know when **not** to use the preset: Bearer-only APIs, custom JSON-masked CSRF schemes, unreadable cross-origin cookies, and WebFlux applications.
+7. Write tests proving POSTs with missing/invalid tokens are blocked, valid raw headers succeed, and session/roles remain verified independently.
 
-## 1. Ma trận phiên bản: có spa() ở đâu?
+## 1. Version Matrix: Where Is spa() Available?
 
-**CsrfConfigurer.spa() là một bổ sung từ Spring Security 7.0.** JavaDoc của chính phương thức đánh dấu **Since: 7.0**. Trong Spring Security 6.5, cấu hình tương đương phải được viết bằng **CookieCsrfTokenRepository** và một **CsrfTokenRequestHandler** phù hợp, thay vì gọi phương thức không có trong API.
+**CsrfConfigurer.spa() is an addition in Spring Security 7.0.** The method's own JavaDoc marks **Since: 7.0**. In Spring Security 6.5, the equivalent configuration must be written using **CookieCsrfTokenRepository** and an appropriate **CsrfTokenRequestHandler** instead of calling a method absent from the API.
 
-| Stack / dòng phiên bản | Có thể gọi csrf.spa()? | Hướng triển khai |
+| Stack / Version Line | Can you call csrf.spa()? | Implementation Approach |
 | --- | --- | --- |
-| **Spring Security 7.0+ — Servlet HttpSecurity** | **Có**, theo API CsrfConfigurer.spa() | Dùng **.csrf(csrf -> csrf.spa())** |
-| **Spring Security 6.5 / 6.x — Servlet HttpSecurity** | **Không có phương thức này** | Cấu hình cookie repository + SPA request handler thủ công |
-| **Spring Security 7.x — Reactive ServerHttpSecurity** | **Không dùng API Servlet CsrfConfigurer.spa()** | Cấu hình CSRF WebFlux bằng các class **Server...** riêng |
-| **API không có browser-managed credentials, chỉ Bearer header** | API có thể tồn tại nhưng preset không phải giải pháp mặc định phù hợp | Đánh giá CSRF theo đường xác thực, không tự bật preset do tên SPA |
+| **Spring Security 7.0+ — Servlet HttpSecurity** | **Yes**, per CsrfConfigurer.spa() API | Use **.csrf(csrf -> csrf.spa())** |
+| **Spring Security 6.5 / 6.x — Servlet HttpSecurity** | **Method does not exist** | Configure cookie repository + SPA request handler manually |
+| **Spring Security 7.x — Reactive ServerHttpSecurity** | **Does not use Servlet's CsrfConfigurer.spa() API** | Configure WebFlux CSRF with dedicated **Server...** classes |
+| **API with no browser-managed credentials, Bearer header only** | API may compile, yet the preset is not the right default | Evaluate CSRF by auth path; do not enable the preset merely because the app is an SPA |
 
-**Đừng nhầm phiên bản Spring Boot với phiên bản Spring Security.** Dự án có thể quản lý dependency bằng Spring Boot BOM hoặc cấu hình độc lập. Khi dùng một ví dụ, hãy kiểm tra **phiên bản spring-security-config đang được resolve thật sự**, không dựa vào tên IDE hoặc bài viết trên Internet.
+**Do not confuse Spring Boot versions with Spring Security versions.** Projects may manage dependencies via the Spring Boot BOM or custom overrides. When following an example, check **the actual resolved version of spring-security-config**, rather than relying on IDE guesses or online articles.
 
-Cách kiểm tra dependency trong một dự án (lệnh dành để người học tự chạy, không phải bước bắt buộc của bài):
+How to check the dependency in a project (commands for learners to run optionally, not a mandatory step of the lesson):
 
 ~~~bash
-# Maven (một số dự án dùng Maven Wrapper):
+# Maven (some projects use Maven Wrapper):
 ./mvnw dependency:tree -Dincludes=org.springframework.security:spring-security-config
 
 # Gradle:
 ./gradlew dependencyInsight --dependency spring-security-config --configuration runtimeClasspath
 ~~~
 
-Trong IDE có thể xem JavaDoc của **org.springframework.security.config.annotation.web.configurers.CsrfConfigurer**. Nếu ở phiên bản 6.x **không thấy spa()**, đó là giới hạn API của phiên bản, không phải lỗi import Kotlin/Java hay một option phải bật thêm.
+In your IDE, inspect the JavaDoc of **org.springframework.security.config.annotation.web.configurers.CsrfConfigurer**. If **spa()** is absent on 6.x, that is a version API boundary, not a Kotlin/Java import mistake or missing feature flag.
 
-### 1.1. Kết luận nhanh khi thấy lỗi biên dịch
+### 1.1. Quick Conclusion When Seeing a Compile Error
 
 ~~~text
 Cannot resolve method 'spa' in 'CsrfConfigurer'
 ~~~
 
-Hãy kiểm tra dependency version. Không sửa bằng cách bỏ CSRF, tự thêm một phương thức extension thiếu kiểm chứng hay mix jar Spring Security 6 và 7. Hai hướng đúng là **dùng phiên bản thực sự hỗ trợ** nếu dự án đã có kế hoạch nâng cấp và tương thích, hoặc **giữ phiên bản hiện tại và cấu hình tương đương thủ công**.
+Check the dependency version. Do not fix it by disabling CSRF, adding an unverified extension method, or mixing Spring Security 6 and 7 jars. The two right paths are **using a version that truly supports it** when your project is ready and compatible to upgrade, or **staying on the current version and writing the manual equivalent**.
 
-## 2. Vì sao SPA cần một cấu hình riêng?
+## 2. Why Does an SPA Need Dedicated Configuration?
 
-Với API dùng cookie phiên hoặc cookie JWT để xác thực, browser có thể tự gắn cookie vào request đã đăng nhập. CSRF khai thác sự khác nhau giữa request **mang credential hợp lệ** và request **do người dùng chủ ý thực hiện**.
+For APIs authenticating via session cookies or JWT cookies, the browser can automatically attach cookies to authenticated requests. CSRF exploits the gap between requests **carrying valid credentials** and requests **intentionally initiated by the user**.
 
-Spring Security có thể yêu cầu token cho phương thức không an toàn. Frontend thường triển khai:
+Spring Security can require a token on unsafe methods. Frontends commonly send:
 
 ~~~http
 POST /api/preferences HTTP/1.1
@@ -67,71 +67,71 @@ Content-Type: application/json
 {"notifications":true}
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- **JSESSIONID** hoặc cookie xác thực khác cho biết danh tính/phiên, browser tự gửi; cookie xác thực nên giữ **HttpOnly**.
-- **XSRF-TOKEN** là cookie CSRF do server cấp. Khi SPA cần tự đọc cookie, cookie này phải **JavaScript-readable**, thường bằng **HttpOnly=false**.
-- **X-XSRF-TOKEN** là header do JavaScript chủ động gắn bằng giá trị raw đọc từ cookie.
-- **CsrfFilter** so khớp giá trị client gửi với token từ repository, rồi mới cho nghiệp vụ tiếp tục khi hợp lệ.
+- **JSESSIONID** or another auth cookie establishes identity/session and is sent automatically by the browser; auth cookies should remain **HttpOnly**.
+- **XSRF-TOKEN** is the server-issued CSRF cookie. When the SPA needs to read it directly, this cookie must be **JavaScript-readable**, typically via **HttpOnly=false**.
+- **X-XSRF-TOKEN** is the header actively added by JavaScript with the raw value read from the cookie.
+- **CsrfFilter** compares the client-submitted value against the repository token before letting business logic proceed when valid.
 
-Một trang tấn công có thể kích hoạt form POST có cookie được browser tự gửi, nhưng không tùy tiện đọc được cookie CSRF host-only của ứng dụng hoặc gắn một custom header đã biết token. Vì vậy **chỉ có cookie CSRF** trong request không được coi là bằng chứng đủ. Spring Security cần **header hoặc form parameter** hợp lệ.
+An attack page can trigger a form POST carrying browser-attached cookies, yet cannot arbitrarily read the app's host-only CSRF cookie or attach a custom header containing the token. Thus, **having the CSRF cookie alone** on a request is never sufficient proof. Spring Security requires a valid **header or form parameter**.
 
-### 2.1. Vấn đề XOR masking và BREACH
+### 2.1. The XOR Masking and BREACH Issue
 
-Từ Spring Security 6, request handler mặc định Servlet thường sử dụng **XorCsrfTokenRequestAttributeHandler**. Khi đưa CSRF token ra request attribute để nhúng vào HTML, handler có thể **mask** giá trị bằng ngẫu nhiên nhằm giảm một dạng rò rỉ qua response compression (BREACH).
+Starting in Spring Security 6, the default Servlet request handler normally uses **XorCsrfTokenRequestAttributeHandler**. When exposing the CSRF token on a request attribute for HTML embedding, the handler can **mask** the value randomly to mitigate a response-compression leak class (BREACH).
 
-Có hai đường giá trị:
+There are two value paths:
 
-| Vị trí | Định dạng cần hiểu |
+| Location | Expected Format |
 | --- | --- |
-| Cookie **XSRF-TOKEN** | **Raw token** lưu bởi repository |
-| JavaScript đọc **document.cookie** | **Raw token** |
-| Header **X-XSRF-TOKEN** của SPA | **Raw token** nếu frontend lấy từ cookie |
-| Token trong request attribute/template | Có thể là **XOR-masked token** |
-| Form parameter do template phát | Có thể là **masked token** cần XOR handler giải mã |
+| **XSRF-TOKEN** cookie | **Raw token** stored by repository |
+| JavaScript reading **document.cookie** | **Raw token** |
+| SPA's **X-XSRF-TOKEN** header | **Raw token** if frontend reads from cookie |
+| Token in request attribute / template | Can be an **XOR-masked token** |
+| Form parameter rendered by template | Can be a **masked token** requiring the XOR handler to decode |
 
-Nếu request handler cố giải mã **raw header** như token đã XOR-mask, POST có thể nhận **403 InvalidCsrfTokenException**, dù hai chuỗi cookie và header trông giống nhau.
+If the request handler attempts to decode a **raw header** as an XOR-masked token, POST requests can fail with **403 InvalidCsrfTokenException**, even though cookie and header strings look identical.
 
-Preset SPA của Spring Security 7 hướng đến việc kết hợp cả hai đường: **raw header từ SPA** và **masked token được trình bày cho HTML**.
+Spring Security 7's SPA preset aims to combine both paths: **raw headers from the SPA** and **masked tokens rendered into HTML**.
 
-### 2.2. Token có thể bị xóa sau login/logout
+### 2.2. Tokens May Be Cleared After Login/Logout
 
-Trên Servlet, **CsrfAuthenticationStrategy** và **CsrfLogoutHandler** có thể xóa token hiện hành khi login hoặc logout thành công. Cookie XSRF cũ có thể bị xóa/hết hạn; token mới không nhất thiết xuất hiện ngay trong cùng response xác thực.
+In Servlet, **CsrfAuthenticationStrategy** and **CsrfLogoutHandler** can clear the active token upon successful login or logout. The old XSRF cookie may be deleted/expired, and a fresh token does not necessarily appear in the authentication response itself.
 
-SPA nên có luồng **GET token/bootstrap mới sau sự kiện xác thực** trước khi gửi POST tiếp theo. Preset **spa()** giúp thiết lập cơ chế token phù hợp với SPA nhưng **không thay client quản lý trạng thái login/logout**, không tự viết UI retry hoặc đồng bộ các tab.
+The SPA should run a **fresh token GET/bootstrap flow after authentication events** before sending the next POST. The **spa()** preset sets up token handling suited for SPAs, yet **does not manage login/logout state on the client**, implement UI retries, or synchronize tabs.
 
-## 3. CsrfConfigurer.spa() thực sự làm gì?
+## 3. What Does CsrfConfigurer.spa() Actually Do?
 
-Theo JavaDoc của **CsrfConfigurer.spa()** trên dòng 7.x, phương thức này cấu hình:
+According to the **CsrfConfigurer.spa()** JavaDoc on the 7.x line, this method configures:
 
-- **CookieCsrfTokenRepository.withHttpOnlyFalse()** — lưu token trong cookie phù hợp cho JavaScript đọc;
-- một **SPA-specific CsrfTokenRequestHandler** — nhận giá trị token thực tế từ header thay vì luôn giả định nó là biểu diễn encoded/masked;
-- trả lại chính **CsrfConfigurer** để tiếp tục chain cấu hình nếu cần.
+- **CookieCsrfTokenRepository.withHttpOnlyFalse()** — stores the token in a cookie readable by JavaScript;
+- an **SPA-specific CsrfTokenRequestHandler** — accepts the actual token value from headers instead of always assuming an encoded/masked representation;
+- returns the **CsrfConfigurer** itself so configuration can continue chaining if needed.
 
-Triển khai trên nhánh Spring Security 7 có handler phối hợp **CsrfTokenRequestAttributeHandler** (plain) và **XorCsrfTokenRequestAttributeHandler** (XOR). Giá trị từ header được giải theo đường plain; token không đến từ header có thể đi qua đường XOR. Handler SPA tích hợp cũng điều chỉnh cách nạp deferred token để cookie được cung cấp phù hợp cho luồng SPA.
+The implementation in Spring Security 7 coordinates **CsrfTokenRequestAttributeHandler** (plain) and **XorCsrfTokenRequestAttributeHandler** (XOR). Values from headers resolve through the plain path; non-header tokens can pass through the XOR path. The built-in SPA handler also adjusts deferred token loading so the cookie is supplied properly for SPA flows.
 
-Điều rất quan trọng: **CsrfConfigurer.spa() không phải là một class public tên SpaCsrfTokenRequestHandler để người học tự import từ mọi phiên bản.** Trong triển khai 7.x được đối chiếu, handler dùng nội bộ bởi CsrfConfigurer. Với 6.x, bạn viết class tùy chỉnh riêng; không cố import một class private của 7.x.
+Crucially: **CsrfConfigurer.spa() is not a public class named SpaCsrfTokenRequestHandler that learners can import across every version.** In the referenced 7.x implementation, the handler is used internally by CsrfConfigurer. On 6.x, write your own custom class; do not attempt to import a package-private 7.x class.
 
-### 3.1. Những gì spa() không làm
+### 3.1. What spa() Does Not Do
 
-| Tác vụ | spa() xử lý? | Cần ai làm? |
+| Task | Handled by spa()? | Who Must Handle It? |
 | --- | --- | --- |
-| Chọn cookie CSRF repo và request handler cho SPA Servlet | **Có** | Preset của Spring Security 7 |
-| Giữ CsrfFilter để xác minh POST/PATCH/DELETE | **Có**, trong cấu hình CSRF thông thường | Spring Security filter chain |
-| Tạo tài khoản, login và đăng xuất | **Không** | Authentication và logout configuration |
-| Cấp quyền truy cập endpoint hoặc role | **Không** | Authorization rules |
-| Tự động cấu hình allowlist CORS | **Không** | CORS của Servlet và browser policy |
-| Tự biến host-only cookie API thành cookie đọc được từ subdomain SPA | **Không** | Thiết kế origin, cookie scope hoặc endpoint JSON |
-| Đồng bộ token sau login/logout ở JavaScript | **Không** | SPA state/service và bootstrap |
-| Chống XSS, cookie injection và mọi BREACH variant | **Không** | Phòng vệ nhiều lớp, CSP, HTTPS, cookie policy |
-| Thay đổi đường xác thực Bearer-only thành cookie session | **Không** | Thiết kế authentication |
-| Áp dụng trực tiếp sang WebFlux | **Không** | ServerHttpSecurity/Reactive handlers riêng |
+| Select cookie CSRF repo and request handler for Servlet SPA | **Yes** | Spring Security 7 preset |
+| Keep CsrfFilter verifying POST/PATCH/DELETE | **Yes**, in standard CSRF configuration | Spring Security filter chain |
+| Account creation, login, and logout | **No** | Authentication and logout configuration |
+| Endpoint access permissions or roles | **No** | Authorization rules |
+| Automatic CORS allowlist configuration | **No** | Servlet CORS and browser policies |
+| Turning a host-only API cookie into one readable from an SPA subdomain | **No** | Origin design, cookie scope, or JSON endpoint |
+| Resyncing tokens after login/logout in JavaScript | **No** | SPA state/service and bootstrap |
+| Preventing XSS, cookie injection, and all BREACH variants | **No** | Defense in depth, CSP, HTTPS, cookie policies |
+| Changing a Bearer-only auth path into cookie sessions | **No** | Authentication design |
+| Applying directly to WebFlux | **No** | Dedicated ServerHttpSecurity/Reactive handlers |
 
-**Bật preset không có nghĩa có thể bỏ đánh giá threat model.** Nếu backend nhận cookie xác thực, CSRF cần được bảo vệ; nếu backend chỉ nhận Bearer header do JS chủ động gửi, đánh giá có thể khác.
+**Enabling the preset does not remove the need for threat modeling.** If the backend accepts auth cookies, CSRF must be protected; if the backend only accepts JS-attached Bearer headers, the assessment differs.
 
-## 4. Cấu hình Servlet Spring Security 7.x tối giản
+## 4. Minimal Spring Security 7.x Servlet Configuration
 
-Trên **Spring Security 7.0+**, HttpSecurity hỗ trợ:
+On **Spring Security 7.0+**, HttpSecurity supports:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -161,19 +161,19 @@ class WebSecurityConfiguration {
 }
 ~~~
 
-**Cách đọc ví dụ:**
+**How to read this example:**
 
-1. **csrf.spa()** là thành viên **CsrfConfigurer** mà lambda của **HttpSecurity.csrf(...)** nhận được.
-2. **/api/csrf** được **permitAll** để SPA lấy token trước login và sau logout, nhưng **permitAll không tắt CsrfFilter**.
-3. **formLogin** và **logout** chỉ minh họa một web app sử dụng cookie/session. Với API JSON login hoặc OAuth/OIDC, cần cấu hình authentication thực tế.
-4. Các endpoint dưới **/api/** yêu cầu đăng nhập nhưng vẫn cần phân quyền theo nghiệp vụ; ví dụ không thay thế authorization chi tiết.
-5. Trong hệ thống có nhiều SecurityFilterChain, phải xác minh GET /api/csrf và POST protected cùng đi qua cấu hình CSRF tương thích.
+1. **csrf.spa()** is a member of **CsrfConfigurer** received by the **HttpSecurity.csrf(...)** lambda.
+2. **/api/csrf** is **permitAll** so the SPA can fetch a token before login and after logout, yet **permitAll does not disable CsrfFilter**.
+3. **formLogin** and **logout** merely illustrate a cookie/session web app. For JSON login APIs or OAuth/OIDC, configure your actual authentication mechanism.
+4. Endpoints under **/api/** require authentication and still need business-level authorization; this example does not replace granular authorization rules.
+5. In systems with multiple SecurityFilterChains, verify GET /api/csrf and protected POSTs share compatible CSRF configurations.
 
-**Không chạy snippet này trên Spring Security 6.x.** Trên 6.x, lỗi không có phương thức spa() là đúng theo API; xem phần cấu hình thay thế ở dưới.
+**Do not run this snippet on Spring Security 6.x.** On 6.x, the missing spa() method error is expected per API; see the manual fallback configuration below.
 
-### 4.1. Khi cần tùy chỉnh cookie CSRF
+### 4.1. When Customizing the CSRF Cookie
 
-Nếu ứng dụng muốn đặt **Secure, SameSite, Path** phù hợp với HTTPS production, có thể tạo repository riêng và truyền vào CsrfConfigurer. Nhưng phải hiểu **thứ tự lời gọi**: **spa() chọn repository/handler mặc định**, nên việc gọi **csrfTokenRepository(...) sau spa()** có thể thay repository mà vẫn dùng SPA request handler.
+If the app needs **Secure, SameSite, Path** tailored for HTTPS production, create a custom repository and pass it to CsrfConfigurer. Understand the **call order**: **spa() sets default repository/handler**, so calling **csrfTokenRepository(...) after spa()** replaces the repository while keeping the SPA request handler.
 
 ~~~java
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
@@ -187,20 +187,20 @@ repository.setCookieCustomizer(cookie -> cookie
     .path("/")
 );
 
-// Bên trong HttpSecurity; Spring Security 7.x:
+// Inside HttpSecurity; Spring Security 7.x:
 http.csrf(csrf -> csrf
     .spa()
     .csrfTokenRepository(repository)
 );
 ~~~
 
-Đây là **biến thể thay thế** cho dòng .csrf(csrf -> csrf.spa()) ở phần 4, không cấu hình cả hai chồng lên nhau. Khi thay repository, phải giữ được hợp đồng **XSRF-TOKEN cookie → X-XSRF-TOKEN raw header**. Nếu thay bằng repository session hoặc tên header khác, cần sửa frontend và kiểm thử.
+This is an **alternative variant** replacing section 4's `.csrf(csrf -> csrf.spa())` line—do not stack both. When replacing the repository, preserve the **XSRF-TOKEN cookie → X-XSRF-TOKEN raw header** contract. If switching to a session repository or a different header name, update the frontend and tests accordingly.
 
-**Không đặt HttpOnly=true** cho chính XSRF cookie nếu JavaScript được yêu cầu đọc cookie. Cookie xác thực JSESSIONID/JWT vẫn cần cấu hình **HttpOnly** độc lập. Cookie Secure chỉ hoạt động với kết nối an toàn theo chính sách browser; ưu tiên HTTPS local thay vì hạ bảo mật production.
+**Never set HttpOnly=true** on the XSRF cookie itself if JavaScript is required to read it. Authentication cookies JSESSIONID/JWT must still be configured **HttpOnly** independently. Secure cookies only work over secure connections per browser policy; prefer local HTTPS over weakening production security.
 
-### 4.2. Bảo vệ cookie phiên tách biệt
+### 4.2. Protecting Session Cookies Separately
 
-Trong ứng dụng Servlet sử dụng session, Spring Boot có các thuộc tính cấu hình cookie phiên, ví dụ tùy dòng phiên bản Boot:
+In session-based Servlet applications, Spring Boot offers session cookie configuration properties depending on your Boot version:
 
 ~~~properties
 server.servlet.session.cookie.http-only=true
@@ -208,13 +208,13 @@ server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ~~~
 
-Các thuộc tính này dành cho **session cookie**, không thay thế cấu hình cookie **XSRF-TOKEN** của CookieCsrfTokenRepository. Nếu ứng dụng tự phát cookie JWT, phải cấu hình HttpOnly/Secure/SameSite trực tiếp cho cookie JWT.
+These properties configure the **session cookie** and do not replace CookieCsrfTokenRepository's **XSRF-TOKEN** cookie setup. If the application issues its own JWT cookie, configure HttpOnly/Secure/SameSite directly on that JWT cookie.
 
-**CSRF token không cấp quyền:** trình duyệt gửi CSRF token hợp lệ nhưng thiếu session hoặc quyền ghi vẫn phải bị từ chối.
+**A CSRF token grants no permissions:** a browser sending a valid CSRF token while missing a session or write permission must still be rejected.
 
-## 5. Luồng frontend cùng origin sử dụng preset
+## 5. Same-Origin Frontend Flow Using the Preset
 
-Giả sử SPA được phục vụ tại **https://app.example.com** và API nằm dưới cùng origin đó. Browser có thể nhận **XSRF-TOKEN** do Spring Security phát, JavaScript đọc nó và thêm header ở request không an toàn.
+Suppose the SPA is served at **https://app.example.com** and the API lives under the same origin. The browser receives **XSRF-TOKEN** issued by Spring Security, JavaScript reads it, and attaches the header on unsafe requests.
 
 ~~~mermaid
 sequenceDiagram
@@ -224,22 +224,22 @@ sequenceDiagram
     participant S as Spring Security Servlet
     participant API as API Controller
     SPA->>S: GET /api/csrf
-    S->>S: spa() dùng cookie CSRF repo + SPA handler
+    S->>S: spa() uses cookie CSRF repo + SPA handler
     S-->>B: Set-Cookie XSRF-TOKEN=raw
-    B-->>SPA: document.cookie có raw XSRF token
+    B-->>SPA: document.cookie has raw XSRF token
     SPA->>S: POST /api/profile + Cookie + X-XSRF-TOKEN=raw
-    S->>S: Handler lấy raw header và CsrfFilter so khớp
-    alt CSRF hợp lệ, người dùng đủ quyền
-        S->>API: Cho phép controller xử lý
-        API-->>SPA: Response nghiệp vụ
-    else Thiếu hoặc token sai
-        S-->>SPA: Thường 403
+    S->>S: Handler reads raw header and CsrfFilter matches
+    alt Valid CSRF, user authorized
+        S->>API: Allow controller execution
+        API-->>SPA: Business response
+    else Missing or invalid token
+        S-->>SPA: Typically 403
     end
 ~~~
 
-### 5.1. Endpoint GET bootstrap có kiểm soát
+### 5.1. Controlled Bootstrap GET Endpoint
 
-Dù preset có cơ chế nạp token phục vụ SPA, một endpoint **GET /api/csrf** giúp giao diện chủ động khởi tạo hoặc làm mới token, đặc biệt sau login/logout.
+Even when the preset loads tokens for SPAs, a **GET /api/csrf** endpoint lets the UI proactively initialize or refresh the token, especially after login/logout.
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -261,7 +261,7 @@ class SpaCsrfBootstrapController {
             throw new IllegalStateException("CSRF filter not configured");
         }
 
-        token.getToken(); // Bảo đảm token đã được truy cập.
+        token.getToken(); // Ensure the token is accessed.
         return ResponseEntity.noContent()
             .cacheControl(CacheControl.noStore())
             .build();
@@ -269,11 +269,11 @@ class SpaCsrfBootstrapController {
 }
 ~~~
 
-Endpoint trả **204 No Content** vì SPA lấy raw token qua cookie thay vì lấy token masked qua JSON. Đừng chỉ kiểm tra 204; browser còn phải nhận **Set-Cookie**, và trang frontend phải ở **đúng phạm vi Domain/Path** để đọc.
+The endpoint returns **204 No Content** because the SPA reads the raw token from the cookie rather than a masked token from JSON. Do not check only for 204; the browser must also receive **Set-Cookie**, and the frontend page must sit within the matching **Domain/Path** scope to read it.
 
-**Lý do không trả token request attribute qua JSON ở đây:** preset SPA xử lý header từ cookie như **raw token**. Trong khi token trình bày ở request attribute có thể **XOR-masked**. Nếu frontend lấy masked token từ JSON rồi gửi qua header mà backend coi header là raw, sẽ xuất hiện **InvalidCsrfTokenException**. Hãy chọn một contract rõ ràng, không trộn hai nguồn.
+**Why not return the request attribute token via JSON here?** The SPA preset handles cookie-sourced headers as **raw tokens**, whereas the token exposed in the request attribute may be **XOR-masked**. If the frontend grabs a masked token from JSON and sends it in a header that the backend treats as raw, **InvalidCsrfTokenException** occurs. Pick one clear contract without mixing sources.
 
-### 5.2. JavaScript đọc cookie
+### 5.2. JavaScript Reading the Cookie
 
 ~~~javascript
 function readCookie(name) {
@@ -304,9 +304,9 @@ async function bootstrapXsrf() {
 }
 ~~~
 
-**Không log giá trị token** hay đưa vào URL. Việc đọc cookie là thao tác của JS; **JSESSIONID HttpOnly** sẽ không xuất hiện trong document.cookie nhưng browser vẫn tự gửi nó khi request phù hợp.
+**Never log token values** or put them in URLs. Cookie reading is performed by JS; **HttpOnly JSESSIONID** will not show up in document.cookie, yet the browser still sends it automatically on matching requests.
 
-### 5.3. Gửi POST với token gốc
+### 5.3. Sending POST Requests with the Raw Token
 
 ~~~javascript
 async function saveProfile(profile) {
@@ -323,7 +323,7 @@ async function saveProfile(profile) {
   });
 
   if (response.status === 403) {
-    // 403 có thể do CSRF hoặc quyền; không tự lặp PATCH.
+    // 403 may stem from CSRF or permissions; do not auto-replay PATCH.
     throw new Error("Forbidden; inspect CSRF and authorization");
   }
   if (!response.ok) {
@@ -334,58 +334,58 @@ async function saveProfile(profile) {
 }
 ~~~
 
-Với React, Vue, Angular hoặc Axios, có thể gom logic vào HTTP service/interceptor. Chỉ thêm header này khi gọi **backend tin cậy**; không gửi token tới origin ngoài danh sách API. Một số client tự động chỉ thêm header XSRF cho URL tương đối/same-origin; phải kiểm tra request thật trong DevTools thay vì suy đoán từ cấu hình.
+With React, Vue, Angular, or Axios, you can centralize this logic into an HTTP service/interceptor. Only attach this header when calling **trusted backends**; never send tokens to origins outside your API allowlist. Some automatic clients only add the XSRF header on relative/same-origin URLs; inspect actual requests in DevTools rather than guessing from config.
 
-## 6. Làm mới XSRF token sau đăng nhập và đăng xuất
+## 6. Refreshing the XSRF Token After Login and Logout
 
-### 6.1. Sau login thành công
+### 6.1. After Successful Login
 
-Với Spring Security Servlet, **CsrfAuthenticationStrategy** có thể xóa token trước đăng nhập. Token mới được tạo/nạp theo request handler và repository; không giả định response login luôn phát sẵn cookie mới.
+With Spring Security Servlet, **CsrfAuthenticationStrategy** may clear the pre-login token. A new token is created/loaded according to the request handler and repository; do not assume the login response always pre-issues a fresh cookie.
 
-Luồng đúng:
-
-~~~text
-Mở SPA → GET /api/csrf → XSRF token A
-POST /login cùng cookie và X-XSRF-TOKEN: A
-Backend xác thực thành công → session/cookie có thể đổi, A có thể bị xóa
-GET /api/csrf với cookie phiên hiện hành → XSRF token B
-POST /api/profile với X-XSRF-TOKEN: B
-~~~
-
-Frontend cần **đợi backend xác nhận login thật sự thành công**. Với formLogin mặc định có redirect, status 200 cuối cùng của Fetch có thể là một trang HTML sau redirect chứ không phải bằng chứng login thành công. JSON login custom phải có response/error contract rõ ràng.
-
-### 6.2. Sau logout thành công
+Correct flow:
 
 ~~~text
-POST /logout dùng XSRF token B đang hợp lệ và cookie phiên
-Backend logout thành công → token/cookie cũ có thể bị xóa
-SPA xóa token/cache thuộc phiên đã đăng nhập
-GET /api/csrf trong trạng thái anonymous mới → XSRF token C nếu cần
+Open SPA → GET /api/csrf → XSRF token A
+POST /login with session cookie and X-XSRF-TOKEN: A
+Backend authenticates successfully → session/cookie may change, A may be cleared
+GET /api/csrf with active session cookie → XSRF token B
+POST /api/profile with X-XSRF-TOKEN: B
 ~~~
 
-**Đừng xóa XSRF token trước khi gửi POST logout** nếu logout cũng được CsrfFilter bảo vệ. Không dùng GET cho logout có side effect chỉ để tiện SPA.
+The frontend must **wait for the backend to confirm login truly succeeded**. With default formLogin redirects, a final 200 Fetch status might just be an HTML page after redirect rather than proof of login success. Custom JSON logins need explicit response/error contracts.
 
-### 6.3. Không có session đăng nhập vẫn có thể có CSRF cookie
+### 6.2. After Successful Logout
 
-Sau logout, Spring Security có thể cấp CSRF token mới cho anonymous để bảo vệ form login hoặc endpoint public không an toàn. Vì vậy nhìn thấy **XSRF-TOKEN** sau logout **không chứng minh người dùng còn đăng nhập**. Cần xác minh SecurityContext/principal và quyền.
+~~~text
+POST /logout using currently valid XSRF token B and session cookie
+Backend logs out successfully → old token/cookie may be cleared
+SPA clears tokens/cache belonging to the authenticated session
+GET /api/csrf in new anonymous state → XSRF token C if needed
+~~~
 
-### 6.4. Trường hợp nhiều tab và request đến trễ
+**Do not clear the XSRF token before sending POST logout** if logout is also protected by CsrfFilter. Never use GET for side-effecting logout merely for SPA convenience.
 
-Cookie browser có thể được chia sẻ giữa các tab, nhưng biến JavaScript trong mỗi tab không tự đồng bộ. Một GET token cũ gửi trước login có thể trả response **sau** GET token mới.
+### 6.3. An Anonymous Session Can Still Have a CSRF Cookie
 
-Để tránh token cũ ghi đè:
+After logout, Spring Security can issue a fresh anonymous CSRF token to protect login forms or unsafe public endpoints. Therefore, seeing **XSRF-TOKEN** after logout **does not prove the user is still logged in**. Verify SecurityContext/principal and permissions.
 
-- Xóa cached CSRF token sau khi backend xác nhận auth transition.
-- Dùng **generation/epoch** hoặc AbortController kết hợp kiểm tra trạng thái cho các request bootstrap đang chạy.
-- Không gửi POST mới khi trạng thái login/logout đang chuyển.
-- Với nhiều tab, phát tín hiệu **auth changed** qua kênh cùng origin nếu cần, nhưng không chia sẻ giá trị token cho mục tiêu thông báo.
-- Server luôn phải kiểm tra cookie, CSRF token và quyền, không chỉ dựa vào cờ client.
+### 6.4. Multiple Tabs and Late-Arriving Requests
 
-## 7. Tương đương trên Spring Security 6.x: tự cấu hình hai thành phần
+Browser cookies can be shared across tabs, while JavaScript variables in each tab do not synchronize automatically. An older token GET started before login can return **after** a newer token GET.
 
-**Spring Security 6.5 không có CsrfConfigurer.spa().** Để giữ phòng vệ tương đương cho SPA Servlet, cấu hình **CookieCsrfTokenRepository** cùng **CsrfTokenRequestHandler** nhận token raw ở header và token XOR-masked trong form.
+To avoid stale tokens overwriting fresh ones:
 
-### 7.1. SecurityFilterChain của Servlet 6.x
+- Clear cached CSRF tokens once the backend confirms an auth transition.
+- Use a **generation/epoch** or AbortController paired with state checks for in-flight bootstrap requests.
+- Block new POSTs while login/logout transitions are in progress.
+- Across multiple tabs, broadcast an **auth changed** signal over a same-origin channel if needed, without sharing raw token values for notification purposes.
+- The server must always verify cookies, CSRF tokens, and permissions rather than trusting client flags.
+
+## 7. Spring Security 6.x Equivalent: Configuring Both Components Manually
+
+**Spring Security 6.5 does not have CsrfConfigurer.spa().** To maintain equivalent protection for a Servlet SPA, configure **CookieCsrfTokenRepository** alongside a **CsrfTokenRequestHandler** that accepts raw tokens in headers and XOR-masked tokens in forms.
+
+### 7.1. Servlet 6.x SecurityFilterChain
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -421,7 +421,7 @@ class LegacySpaSecurityConfiguration {
 }
 ~~~
 
-**LegacySpaCsrfTokenRequestHandler** là class ứng dụng tự viết, không phải một class public cùng tên nằm sẵn trong mọi phiên bản framework:
+**LegacySpaCsrfTokenRequestHandler** is an application-written class, not a public framework class present across all versions:
 
 ~~~java
 import java.util.function.Supplier;
@@ -448,10 +448,10 @@ final class LegacySpaCsrfTokenRequestHandler
             HttpServletResponse response,
             Supplier<CsrfToken> csrfToken) {
 
-        // Giữ XOR masking cho request attribute/HTML form.
+        // Keep XOR masking for request attributes / HTML forms.
         this.xor.handle(request, response, csrfToken);
 
-        // Hiện thực hóa deferred token để XSRF cookie được phát khi cần.
+        // Materialize deferred token so the XSRF cookie is issued when needed.
         csrfToken.get().getToken();
     }
 
@@ -462,42 +462,42 @@ final class LegacySpaCsrfTokenRequestHandler
 
         String header = request.getHeader(csrfToken.getHeaderName());
 
-        // Header có raw token từ JS; form parameter dùng masked token.
+        // Header carries the raw token from JS; form parameters use masked tokens.
         return (StringUtils.hasText(header) ? this.plain : this.xor)
             .resolveCsrfTokenValue(request, csrfToken);
     }
 }
 ~~~
 
-Nếu chỉ có JSON API, có thể chọn handler plain đơn giản hơn, nhưng khi nhúng token vào HTML có response compression, phải đánh giá BREACH/masking. Class kết hợp ở trên tránh việc đánh đổi masking cho toàn bộ ứng dụng chỉ để frontend gửi raw header.
+If you only have JSON APIs, a simpler plain handler is possible, though when embedding tokens into compressed HTML, you must assess BREACH/masking. The combined class above avoids sacrificing masking across the whole application just so the frontend can send raw headers.
 
-### 7.2. Điểm giống và khác với preset Spring Security 7
+### 7.2. Similarities and Differences with the Spring Security 7 Preset
 
-| Phần | Spring Security 6.x thủ công | CsrfConfigurer.spa() ở 7.x |
+| Aspect | Manual Spring Security 6.x | CsrfConfigurer.spa() in 7.x |
 | --- | --- | --- |
-| Lưu CSRF token | CookieCsrfTokenRepository.withHttpOnlyFalse() | Cookie repository JavaScript-readable do preset chọn |
-| Đọc raw header của SPA | Plain CsrfTokenRequestAttributeHandler | SPA handler nội bộ xử lý |
-| Xử lý masked token ở form | XorCsrfTokenRequestAttributeHandler | SPA handler nội bộ xử lý |
-| Deferred loading | Mẫu tự gọi token supplier | Cơ chế nạp token do handler tích hợp đảm nhiệm |
-| Mã cần duy trì | Một class custom handler | Không cần class custom cho trường hợp thường gặp |
-| Phân quyền, login và CORS | Vẫn phải cấu hình riêng | Vẫn phải cấu hình riêng |
+| Storing CSRF tokens | CookieCsrfTokenRepository.withHttpOnlyFalse() | JavaScript-readable cookie repository selected by preset |
+| Reading SPA raw headers | Plain CsrfTokenRequestAttributeHandler | Handled by built-in SPA handler |
+| Handling masked form tokens | XorCsrfTokenRequestAttributeHandler | Handled by built-in SPA handler |
+| Deferred loading | Pattern explicitly invoking token supplier | Token loading handled by built-in handler |
+| Code to maintain | One custom handler class | No custom class needed for standard cases |
+| Authorization, login, and CORS | Still configured separately | Still configured separately |
 
-Trong mã nguồn 7.x được đối chiếu, handler nội bộ điều chỉnh tên request attribute của XOR handler để đảm bảo nạp token phù hợp; trong ví dụ 6.x ở đây ta dùng **csrfToken.get().getToken()** một cách tường minh. Không coi cách triển khai private của một phiên bản là API public bất biến. Khi nâng cấp, phải chạy regression test.
+In the referenced 7.x source, the built-in handler adjusts the XOR handler's request attribute handling to ensure proper token loading; in the 6.x example here, we call **csrfToken.get().getToken()** explicitly. Never treat one version's private implementation details as an immutable public API. Always run regression tests when upgrading.
 
-### 7.3. Không nâng cấp cả dự án chỉ vì một method tiện ích
+### 7.3. Do Not Upgrade an Entire Project Just for One Convenience Method
 
-Nâng từ Spring Security 6 sang 7 có thể kéo theo thay đổi Spring Framework, Spring Boot, các API và dependency test. Đừng ép upgrade nếu dự án chưa sẵn sàng, cũng đừng trộn jar 6.x và 7.x để cố làm hiện ra spa(). Một cấu hình thủ công được kiểm thử tốt trên phiên bản hiện tại vẫn là lựa chọn hợp lý.
+Upgrading from Spring Security 6 to 7 can pull in changes across Spring Framework, Spring Boot, APIs, and test dependencies. Do not force an upgrade if the project is not ready, and never mix 6.x and 7.x jars to make spa() appear. A well-tested manual configuration on your current version remains a sound choice.
 
-## 8. WebFlux: ServerHttpSecurity không dùng DSL Servlet spa()
+## 8. WebFlux: ServerHttpSecurity Does Not Use the Servlet spa() DSL
 
-**CsrfConfigurer.spa() thuộc HttpSecurity Servlet.** Reactive dùng **ServerHttpSecurity**, **SecurityWebFilterChain**, **ServerCsrfTokenRepository** và **ServerCsrfTokenRequestHandler** riêng. Không sao chép trực tiếp lời gọi Servlet vào cấu hình WebFlux:
+**CsrfConfigurer.spa() belongs to Servlet HttpSecurity.** Reactive uses dedicated **ServerHttpSecurity**, **SecurityWebFilterChain**, **ServerCsrfTokenRepository**, and **ServerCsrfTokenRequestHandler**. Never copy the Servlet call directly into WebFlux configuration:
 
 ~~~java
-// KHÔNG dùng đoạn này như ví dụ ServerHttpSecurity:
+// DO NOT use this snippet as a ServerHttpSecurity example:
 http.csrf(csrf -> csrf.spa());
 ~~~
 
-Với WebFlux API JSON cùng origin, SPA đọc raw XSRF cookie, cấu hình tham khảo:
+For a same-origin WebFlux JSON API where the SPA reads the raw XSRF cookie, reference configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -525,9 +525,9 @@ SecurityWebFilterChain reactiveApiSecurity(ServerHttpSecurity http) {
 }
 ~~~
 
-Đây là **biến thể raw token**, không phải bản sao đầy đủ mọi hành vi của SPA handler Servlet 7. Nếu cùng ứng dụng còn HTML form cần XOR masking, phải xây dựng request handler Reactive tương ứng và kiểm thử, không đưa HttpServletRequest vào WebFlux.
+This is the **raw token variant**, not a full copy of every behavior of Servlet 7's SPA handler. If the same app also has HTML forms needing XOR masking, build and test a matching Reactive request handler rather than bringing HttpServletRequest into WebFlux.
 
-### 8.1. Bootstrap Reactive với Mono<CsrfToken>
+### 8.1. Reactive Bootstrap with Mono<CsrfToken>
 
 ~~~java
 import org.springframework.http.CacheControl;
@@ -561,32 +561,32 @@ class ReactiveXsrfBootstrapController {
 }
 ~~~
 
-Không gọi **block()** trong WebFlux controller. Pipeline phải subscribe Mono để token được nạp/tạo. Các cơ chế authentication, logout, WebSession và cookie trong WebFlux cần được kiểm thử bằng flow Reactive thật; không giả định các strategy/logout handler Servlet đang chạy ở stack này.
+Never call **block()** in a WebFlux controller. The pipeline must subscribe to the Mono for the token to be loaded/created. Reactive authentication, logout, WebSession, and cookies must be verified with real Reactive flows; do not assume Servlet strategies/logout handlers run on this stack.
 
-## 9. Khi SPA và API khác origin: preset không mở phạm vi cookie
+## 9. When SPA and API Are Cross-Origin: The Preset Does Not Widen Cookie Scope
 
-Ví dụ SPA ở **https://app.example.com**, API ở **https://api.example.com**. Cookie host-only **XSRF-TOKEN** do API phát cho api.example.com sẽ **không được JavaScript ở app.example.com đọc qua document.cookie**. Dù hai subdomain thường cùng site, chúng khác origin, và Fetch khác origin cần **credentials: "include"** nếu muốn gửi cookie.
+For example, SPA at **https://app.example.com** and API at **https://api.example.com**. A host-only **XSRF-TOKEN** cookie issued by the API for api.example.com will **not be readable by JavaScript at app.example.com via document.cookie**. Even though both subdomains are usually same-site, they are cross-origin, and cross-origin Fetch requires **credentials: "include"** to send cookies.
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/csrf", {
   credentials: "include",
   cache: "no-store"
 });
-// credentials=include không cho JavaScript quyền đọc cookie host-only
-// thuộc api.example.com qua document.cookie tại app.example.com.
+// credentials=include does not grant JavaScript read access to host-only cookies
+// belonging to api.example.com via document.cookie on app.example.com.
 ~~~
 
-**spa() không thay đổi quy tắc cookie của trình duyệt.** Đánh giá ba hướng:
+**spa() does not alter browser cookie rules.** Evaluate three options:
 
-| Giải pháp | Lợi ích | Điều cần kiểm soát |
+| Solution | Benefit | What Must Be Controlled |
 | --- | --- | --- |
-| Reverse proxy/BFF để SPA và API chung origin | Giữ cookie host-only, tránh CORS phức tạp | Bảo vệ ranh giới browser → BFF và quyền |
-| GET /api/csrf trả token JSON cho origin tin cậy | SPA khác origin đọc response qua CORS | Handler phải nhận **đúng định dạng token JSON** (raw hoặc XOR-masked) |
-| Đặt Domain=example.com cho cookie XSRF | JS ở subdomain khác có thể đọc cookie | Rủi ro cookie injection và rò rỉ trên subdomain không tin cậy |
+| Reverse proxy/BFF so SPA and API share one origin | Keeps host-only cookies, avoids complex CORS | Protect browser → BFF boundary and permissions |
+| GET /api/csrf returns JSON token to trusted origin | Cross-origin SPA reads response via CORS | Handler must accept **the exact JSON token format** (raw or XOR-masked) |
+| Set Domain=example.com on XSRF cookie | JS on another subdomain can read the cookie | Cookie injection and leakage risks on untrusted subdomains |
 
-**Tránh trộn hợp đồng:** Nếu GET JSON trả một token đã XOR-mask từ request attribute nhưng handler SPA nhận token header theo đường raw, POST có thể bị **InvalidCsrfTokenException**. Khi chọn JSON, phải cấu hình repository và request handler đồng bộ với định dạng trả về; không cho rằng spa() tự chấp nhận mọi biểu diễn token.
+**Avoid mixing contracts:** If GET JSON returns an XOR-masked token from the request attribute while the SPA handler parses header tokens as raw, POSTs can fail with **InvalidCsrfTokenException**. When choosing JSON, align repository and request handler with the returned format; do not assume spa() accepts every representation automatically.
 
-### 9.1. CORS allowlist Servlet
+### 9.1. Servlet CORS Allowlist
 
 ~~~java
 import java.util.List;
@@ -611,48 +611,48 @@ CorsConfigurationSource corsConfigurationSource() {
 }
 ~~~
 
-Trong HttpSecurity dùng **.cors(Customizer.withDefaults())** để xử lý preflight đúng thứ tự. WebFlux cần CORS Reactive với các package tương ứng.
+In HttpSecurity, add **.cors(Customizer.withDefaults())** so preflight executes in proper order. WebFlux needs Reactive CORS from its corresponding packages.
 
-Không dùng wildcard Origin cùng credentials. Một custom header như **X-XSRF-TOKEN** thường khiến browser gửi OPTIONS preflight từ origin khác. CORS ngăn JavaScript không được phép đọc response, nhưng **không thay CsrfFilter** cho các đường request giả mạo có cookie.
+Never combine wildcard Origin with credentials. Custom headers like **X-XSRF-TOKEN** usually cause browsers to send cross-origin OPTIONS preflight requests. CORS prevents unauthorized JavaScript from reading responses, yet **does not replace CsrfFilter** for cookie-bearing forged requests.
 
-**SameSite, Secure, Domain/Path, third-party cookies và Fetch credentials** vẫn quyết định cookie có được gửi/lưu hay không. Cookie có HttpOnly=false cho XSRF không thay đổi quyền đọc session cookie HttpOnly.
+**SameSite, Secure, Domain/Path, third-party cookies, and Fetch credentials** still determine whether cookies are sent/stored. Setting HttpOnly=false on XSRF does not alter read restrictions on HttpOnly session cookies.
 
-## 10. Giới hạn bảo mật và phương pháp phòng vệ bổ sung
+## 10. Security Limits and Supplementary Defenses
 
 ### 10.1. XSS
 
-Trong mô hình SPA đọc cookie CSRF, **XSRF-TOKEN không có HttpOnly** để JavaScript hợp lệ có thể lấy token. Script XSS chạy cùng origin cũng có thể đọc nó hoặc gọi API với cookie đăng nhập HttpOnly do browser tự gửi.
+In the cookie-reading SPA CSRF model, **XSRF-TOKEN lacks HttpOnly** so legitimate JavaScript can retrieve it. XSS scripts running on the same origin can also read it or invoke APIs using browser-sent HttpOnly login cookies.
 
-Vì vậy phải chống XSS riêng: output encoding đúng ngữ cảnh, tránh DOM injection, giới hạn script bên thứ ba và cấu hình **CSP** phù hợp. spa() không làm XSS biến mất.
+Therefore, prevent XSS independently: context-aware output encoding, avoiding DOM injection, restricting third-party scripts, and configuring a strong **CSP**. spa() does not make XSS disappear.
 
-### 10.2. Cookie injection và double-submit
+### 10.2. Cookie Injection and Double-Submit
 
-CookieCsrfTokenRepository dùng cookie làm nguồn token. Một subdomain không đáng tin cậy có thể tạo rủi ro cookie injection nếu cookie đặt Domain quá rộng hoặc hệ thống cho phép cookie trùng tên với scope khác nhau.
+CookieCsrfTokenRepository uses cookies as the token source. An untrusted subdomain can create cookie injection risks if the cookie sets an overly broad Domain or the system allows duplicate-named cookies across scopes.
 
-Biện pháp:
+Mitigations:
 
-- Ưu tiên cookie **host-only**, hạn chế Domain chia sẻ.
-- Dùng **Secure** và HTTPS/HSTS production.
-- Xem xét tiền tố **__Host-** khi cookie đáp ứng Secure, Path=/ và không có Domain; frontend/repository phải cùng tên.
-- Quản lý subdomain và những điểm có thể tạo Set-Cookie.
-- Với yêu cầu cao, cân nhắc **signed double-submit token** có ràng buộc mật mã với phiên hoặc synchronizer token có state.
-- Dùng Origin/Referer hoặc Fetch Metadata làm lớp hỗ trợ theo chính sách rõ ràng.
+- Prefer **host-only** cookies, avoiding shared Domains.
+- Use **Secure** and production HTTPS/HSTS.
+- Consider the **__Host-** prefix when cookies meet Secure, Path=/, and no-Domain requirements; keep frontend/repository names aligned.
+- Govern subdomains and any endpoints capable of setting Set-Cookie.
+- For high-assurance needs, consider a **signed double-submit token** cryptographically bound to the session or a stateful synchronizer token.
+- Use Origin/Referer or Fetch Metadata as an auxiliary layer under a clear policy.
 
-**XOR masking nhằm giảm BREACH, không phải chữ ký HMAC.** Cũng không được coi spa() là giải pháp cho mọi biến thể cookie injection.
+**XOR masking mitigates BREACH, not HMAC signing.** Nor should spa() be treated as a cure for every cookie-injection variant.
 
-### 10.3. Stateless và Bearer-only
+### 10.3. Stateless and Bearer-Only
 
-Nếu API chỉ chấp nhận **Authorization: Bearer** do frontend chủ động gửi, không có cookie/Basic/SSO browser-managed credential fallback, CSRF trình duyệt truyền thống thường không phải mối đe dọa chính trên các route đó. Không dùng preset cookie chỉ vì frontend là React hoặc Angular.
+If an API only accepts **Authorization: Bearer** actively sent by the frontend, with no cookie/Basic/SSO browser-managed credential fallback, traditional browser CSRF is generally not the main threat on those routes. Do not enable the cookie preset simply because the frontend uses React or Angular.
 
-Nếu API stateless xác thực bằng **JWT cookie**, gateway/BFF dùng cookie hoặc endpoint refresh/logout dùng cookie, vẫn phải đánh giá CSRF theo đường xác thực thực tế.
+If a stateless API authenticates via a **JWT cookie**, a cookie-based gateway/BFF, or cookie-based refresh/logout endpoints, you must still assess CSRF along the actual authentication path.
 
-## 11. Kiểm thử Servlet trên dòng 7.x bằng MockMvc
+## 11. Testing Servlet on 7.x with MockMvc
 
-Một test tốt không chỉ kiểm tra ứng dụng đã có cookie, mà phải chứng minh **cookie tự gửi không đủ** để vượt CSRF, còn **raw header đúng** được request handler giải quyết và so khớp. Đồng thời server vẫn phải kiểm tra người dùng và quyền.
+Good tests verify not only that the app emits a cookie, but prove that **an auto-sent cookie alone is insufficient** to bypass CSRF, while a **valid raw header** is resolved and matched by the request handler. Meanwhile, the server must still check user identity and permissions.
 
-### 11.1. Test GET bootstrap, POST thiếu/sai/đúng header
+### 11.1. Testing Bootstrap GET and Missing/Invalid/Valid Header POSTs
 
-Giả sử ứng dụng dùng **csrf.spa()**, đã triển khai GET **/api/csrf** trả 204 như phần 5, có POST **/api/preferences** nhận JSON trả 2xx khi dữ liệu hợp lệ, và dùng **spring-security-test**.
+Assuming the app uses **csrf.spa()**, implements **GET /api/csrf** returning 204 as in section 5, exposes **POST /api/preferences** accepting JSON and returning 2xx for valid payloads, and includes **spring-security-test**.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -671,7 +671,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 class SpaCsrfFilterTests {
 
-    // Dự án cần tạo MockMvc có Spring Security filters qua test config.
+    // Project must configure MockMvc wired with Spring Security filters via test config.
     @Autowired MockMvc mvc;
 
     @Test
@@ -684,7 +684,7 @@ class SpaCsrfFilterTests {
         assertNotNull(xsrf, "Expected XSRF cookie after bootstrap");
         assertFalse(xsrf.isHttpOnly(), "SPA must read this CSRF cookie");
 
-        // Browser có cookie XSRF nhưng client không chủ động gửi header.
+        // Browser has XSRF cookie yet client did not actively send the header.
         mvc.perform(post("/api/preferences")
                 .with(user("alice"))
                 .cookie(xsrf)
@@ -711,48 +711,48 @@ class SpaCsrfFilterTests {
 }
 ~~~
 
-Đây là **đoạn test tích hợp minh họa**, yêu cầu test context riêng của phiên bản Boot/Framework dự án để tạo và inject **MockMvc** đã gắn SecurityFilterChain. Nó cũng giả định endpoint POST có thật và cho phép thao tác hợp lệ. **user("alice")** mô phỏng principal, không kiểm chứng authentication/session cookie thực tế.
+This is an **illustrative integration test snippet**, requiring your project's Boot/Framework test configuration to create and inject a **MockMvc** wired with SecurityFilterChain. It also assumes the POST endpoint exists and permits valid operations. **user("alice")** mocks a principal and does not validate real authentication/session cookies.
 
-Nên assert thêm **dữ liệu không thay đổi** khi 403; chỉ xem status code chưa đủ nếu có một side effect xảy ra trước khi request bị từ chối.
+Also assert that **data remains unchanged** on 403; checking status codes alone is insufficient if side effects occurred before rejection.
 
-### 11.2. Test form HTML masked token
+### 11.2. Testing Masked-Token HTML Forms
 
-Nếu ứng dụng còn dùng Thymeleaf/JSP:
+If the app also uses Thymeleaf/JSP:
 
-1. GET trang form có hidden input **_csrf**, dùng token request attribute.
-2. Giữ cookie XSRF của cùng browser.
-3. POST form với masked token trong parameter **_csrf**, không có X-XSRF-TOKEN header.
-4. Kỳ vọng CSRF filter giải mã token bằng đường XOR và cho request hợp lệ đi tiếp.
-5. POST form với token sai: phải bị từ chối.
-6. Thử gắn một header raw không khớp vào request form: handler có thể chọn nhánh header và từ chối dù parameter masked đúng.
+1. GET the form page containing the hidden **_csrf** input using the request attribute token.
+2. Keep the same browser's XSRF cookie.
+3. POST the form with the masked token in the **_csrf** parameter and no X-XSRF-TOKEN header.
+4. Expect the CSRF filter to decode the token via the XOR branch and let valid requests proceed.
+5. POST the form with a wrong token: must be rejected.
+6. Try attaching a mismatched raw header to the form request: the handler may pick the header branch and reject even when the masked parameter is valid.
 
-Bước cuối chứng minh **thứ tự ưu tiên header/parameter là một phần hợp đồng**. Không tự để interceptor gắn XSRF header bị lỗi vào mọi form HTML.
+The last step proves **header/parameter precedence is part of the contract**. Never let an interceptor attach a broken XSRF header to every HTML form.
 
-### 11.3. Kiểm thử login/logout với cookie thật
+### 11.3. Testing Login/Logout with Real Cookies
 
-Test dùng một HTTP client hoặc browser giữ cookie jar:
+Test using an HTTP client or browser maintaining a cookie jar:
 
 ~~~text
 GET /api/csrf anonymous → XSRF cookie token A
-POST /login + A → authentication thật thành công
+POST /login + A → real authentication succeeds
 GET /api/csrf authenticated → XSRF cookie token B
-POST /api/preferences + B → xử lý khi đủ quyền
-POST /logout + B → logout thật
-GET /api/csrf anonymous → XSRF cookie token C nếu cần
-POST /api/preferences anonymous + C → vẫn không có quyền
+POST /api/preferences + B → processed when authorized
+POST /logout + B → real logout
+GET /api/csrf anonymous → XSRF cookie token C if needed
+POST /api/preferences anonymous + C → still unauthorized
 ~~~
 
-Với các authentication/logout strategy thông thường, token cũ có thể bị xóa và cần bootstrap lại. Không tự khẳng định chuỗi A, B, C **luôn khác nhau** trong mọi implementation; kiểm tra trạng thái repository, request thành công/thất bại và principal thực tế.
+With standard authentication/logout strategies, old tokens may be cleared and need re-bootstrapping. Never assert strings A, B, C are **always distinct** across every implementation; verify repository state, request success/failure, and the active principal.
 
-### 11.4. WebFlux cần test riêng, không tái dùng MockMvc
+### 11.4. WebFlux Needs Dedicated Tests, Not MockMvc
 
-Reactive dùng WebTestClient và test helper của **spring-security-test**:
+Reactive uses WebTestClient and **spring-security-test** helpers:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
 
-// Đoạn thân test; webTestClient đã được gắn SecurityWebFilterChain.
+// Test body snippet; webTestClient wired with SecurityWebFilterChain.
 webTestClient.mutateWith(mockUser("alice"))
     .post().uri("/api/preferences")
     .bodyValue(Map.of("notifications", true))
@@ -766,120 +766,119 @@ webTestClient.mutateWith(mockUser("alice")).mutateWith(csrf())
     .expectStatus().is2xxSuccessful();
 ~~~
 
-Cần khai báo **java.util.Map**, WebTestClient và handler tương ứng. **mockUser()** cùng **csrf()** chỉ kiểm tra filter ở mức test helper; để chứng minh **CookieServerCsrfTokenRepository** hoạt động, phải chạy integration test GET bootstrap và POST cùng cookie/raw header thật.
+Declare **java.util.Map**, WebTestClient, and the corresponding handler. **mockUser()** and **csrf()** only test the filter at the test-helper level; to prove **CookieServerCsrfTokenRepository** works, run integration tests doing bootstrap GET and POST with real cookies and raw headers.
 
-## 12. Ma trận acceptance và regression trước khi triển khai
+## 12. Pre-Deployment Acceptance and Regression Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| Spring Security 7.0+ Servlet dùng csrf.spa() | Code biên dịch bằng đúng version spring-security-config |
-| Spring Security 6.5 Servlet dùng csrf.spa() | Lỗi do method chưa tồn tại; dùng cấu hình thủ công |
-| WebFlux gọi CsrfConfigurer.spa() của Servlet | Sửa sang ServerHttpSecurity và request handler Reactive |
-| GET bootstrap khi XSRF cookie chưa có | Cookie được cấp khi token được hiện thực hóa |
-| SPA cùng origin đọc XSRF-TOKEN | JavaScript đọc được cookie token đã chủ đích đặt HttpOnly=false |
-| JSESSIONID có HttpOnly | JavaScript không đọc trực tiếp giá trị cookie đăng nhập |
-| POST chỉ mang cookie session và XSRF, thiếu header | CSRF filter chặn, dữ liệu không đổi |
-| POST raw header không khớp | Bị từ chối |
-| POST raw header khớp và session/quyền hợp lệ | Vượt CSRF và nghiệp vụ có thể xử lý |
-| POST raw header khớp nhưng thiếu quyền | Bị từ chối do authorization |
-| Form HTML gửi masked _csrf parameter | Handler XOR giải quyết được khi cấu hình phù hợp |
-| SPA gửi masked JSON vào handler nhận raw header | Không được mặc định chấp nhận; phải sửa hợp đồng |
-| Login thành công làm token cũ hết hiệu lực | SPA bootstrap token mới trước POST |
-| Logout thành công rồi tiếp tục anonymous | Có token CSRF mới nếu cần, không còn quyền user cũ |
-| Request khác origin có custom header | Preflight phải được CORS cho phép đúng origin/method/header |
-| SPA ở subdomain khác đọc host-only cookie API | Không đọc được; thiết kế BFF/JSON contract |
-| Session timeout hoặc nhiều tab thay đổi auth | Không tự lặp request ghi nguy hiểm, đồng bộ state |
-| Subdomain không tin cậy có thể chèn cookie | Đánh giá scope cookie, signed double-submit và subdomain |
+| Spring Security 7.0+ Servlet using csrf.spa() | Code compiles with the right spring-security-config version |
+| Spring Security 6.5 Servlet using csrf.spa() | Error because method does not exist yet; use manual configuration |
+| WebFlux calling Servlet's CsrfConfigurer.spa() | Switch to ServerHttpSecurity and Reactive request handlers |
+| Bootstrap GET when XSRF cookie does not yet exist | Cookie is issued once token is materialized |
+| Same-origin SPA reads XSRF-TOKEN | JavaScript reads token cookie intentionally configured with HttpOnly=false |
+| JSESSIONID has HttpOnly | JavaScript cannot directly read login cookie value |
+| POST carries only session and XSRF cookies, missing header | CSRF filter blocks, data unchanged |
+| POST with mismatched raw header | Rejected |
+| POST with matching raw header and valid session/permissions | Passes CSRF and business logic can run |
+| POST with matching raw header yet insufficient permissions | Rejected by authorization |
+| HTML form sends masked _csrf parameter | XOR handler resolves when configured properly |
+| SPA sends masked JSON to handler expecting raw header | Must not be accepted by default; fix contract |
+| Successful login invalidates old token | SPA bootstraps new token before POST |
+| Successful logout then continuing anonymously | Fresh CSRF token if needed, old user privileges gone |
+| Cross-origin request with custom header | Preflight must be allowed by CORS for exact origin/method/header |
+| SPA on another subdomain reading host-only API cookie | Unreadable; design BFF/JSON contract |
+| Session timeout or multi-tab auth change | Never auto-replay unsafe write requests; synchronize state |
+| Untrusted subdomain can inject cookies | Assess cookie scope, signed double-submit, and subdomains |
 
-**Đừng dùng kết quả curl thành công làm bằng chứng trình duyệt luôn thành công.** Browser thực thi cookie policy, SameSite và CORS; một HTTP client dòng lệnh không tự mô phỏng đầy đủ những cơ chế này.
+**Do not treat a successful curl command as proof that browsers will always succeed.** Browsers enforce cookie policies, SameSite, and CORS; command-line HTTP clients do not simulate all of those mechanisms automatically.
 
-## 13. Lỗi phổ biến và cách chẩn đoán
+## 13. Common Errors and How to Diagnose Them
 
 ### “Cannot resolve method spa()”
 
-Kiểm tra class **CsrfConfigurer** được IDE resolve từ jar nào. JavaDoc chính thức ghi **Since: 7.0**, nên không có trên Spring Security 6.5. Không tắt CSRF để sửa lỗi compile; dùng cấu hình thủ công hoặc nâng cấp toàn stack theo kế hoạch.
+Check which jar the IDE resolves **CsrfConfigurer** from. Official JavaDoc states **Since: 7.0**, so it does not exist in Spring Security 6.5. Never disable CSRF to fix a compile error; use manual configuration or plan a full-stack upgrade.
 
-### “Biên dịch trên 7.x nhưng runtime NoSuchMethodError”
+### “Compiles on 7.x yet throws NoSuchMethodError at runtime”
 
-Kiểm tra dependency của module **spring-security-config** ở **runtime**, đặc biệt khi dự án override BOM hoặc có jar 6.x cũ trong classpath. Đồng bộ các Spring Security modules, không trộn phiên bản chỉ để gọi spa().
+Inspect **spring-security-config** dependencies at **runtime**, especially if the project overrides the BOM or leaves old 6.x jars on the classpath. Align all Spring Security modules instead of mixing versions just to call spa().
 
-### “Đã dùng spa() mà POST vẫn 403”
+### “Used spa(), yet POST still returns 403”
 
-Kiểm tra thứ tự: GET bootstrap đã cấp token, XSRF cookie có nằm trong đúng phạm vi, frontend có gắn **X-XSRF-TOKEN** raw, cookie/token có bị xóa sau login/logout, SecurityFilterChain nào thực tế xử lý POST. 403 cũng có thể do thiếu quyền, không chỉ do CSRF.
+Check in sequence: whether bootstrap GET issued a token, whether the XSRF cookie is in scope, whether the frontend attaches raw **X-XSRF-TOKEN**, whether cookies/tokens were cleared after login/logout, and which SecurityFilterChain actually handles the POST. 403 can also indicate missing permissions, not just CSRF.
 
-### “Tôi gọi spa() rồi tùy biến csrfTokenRequestHandler mà raw token không còn hoạt động”
+### “Called spa() then customized csrfTokenRequestHandler, and raw tokens stopped working”
 
-Các lời gọi setter **sau preset** có thể thay thế request handler tích hợp. Hãy xác minh handler cuối cùng nhận raw cookie token hay masked JSON. Chỉ giữ một hợp đồng nhất quán rồi chạy lại test.
+Setter calls **after the preset** can overwrite the built-in request handler. Verify whether the final handler expects raw cookie tokens or masked JSON. Keep one consistent contract and re-run tests.
 
-### “GET /api/csrf thành công nhưng document.cookie không có XSRF-TOKEN”
+### “GET /api/csrf succeeds, yet document.cookie lacks XSRF-TOKEN”
 
-Kiểm tra hostname, Path, Domain, Secure, HttpOnly và việc cookie được phát qua **Set-Cookie**. Nếu SPA và API ở hai subdomain, cookie host-only của API không hiển thị trong document.cookie ở SPA. Việc thêm credentials include không vượt qua ranh giới đó.
+Check hostname, Path, Domain, Secure, HttpOnly, and whether **Set-Cookie** issued the cookie. If SPA and API are on two subdomains, the API's host-only cookie is hidden from document.cookie on the SPA. Adding credentials include does not cross that boundary.
 
-### “Sau login/logout, POST đầu tiên lỗi nhưng F5 lại được”
+### “After login/logout, the first POST fails, then F5 fixes it”
 
-Có thể token cũ bị xóa và SPA chưa bootstrap token mới hoặc POST chạy trước khi cookie mới được browser áp dụng. Gọi GET token sau khi backend xác nhận auth transition, đợi hoàn thành rồi mới cho thao tác ghi.
+The old token may have been cleared and the SPA did not bootstrap a fresh token, or the POST ran before the browser applied the new cookie. Call token GET after the backend confirms the auth transition, wait for completion, and only then allow writes.
 
-### “Angular/Axios có cookie nhưng không có header XSRF trên production”
+### “Angular/Axios has the cookie on production, yet no XSRF header”
 
-Kiểm tra tên header/cookie, URL request là tương đối hay absolute, khác origin hay không, điều kiện interceptor của phiên bản HTTP client và CORS preflight. Không mở rộng Domain hoặc phản chiếu Origin tùy ý chỉ để sửa lỗi HTTP client.
+Check cookie/header names, whether request URLs are relative or absolute, whether they are cross-origin, your HTTP client version's interceptor rules, and CORS preflight. Never widen Domain or reflect Origins arbitrarily just to work around HTTP client behavior.
 
-### “Có CSP/HSTS/SameSite/HTTP firewall thì CSRF có còn cần?”
+### “With CSP/HSTS/SameSite/HTTP firewall in place, is CSRF still needed?”
 
-Các cơ chế này giải quyết những khía cạnh khác nhau: **CSP** giảm rủi ro script độc hại, **HSTS** cải thiện bảo vệ kết nối HTTPS, **SameSite** hạn chế nhiều tình huống browser tự gửi cookie, **HTTP firewall** từ chối request bất thường, còn **CORS** điều khiển script khác origin. Chúng **không** thay thế việc chứng minh CSRF token hợp lệ khi API chấp nhận cookie xác thực.
+These mechanisms address different concerns: **CSP** lowers malicious script risk, **HSTS** improves HTTPS transport enforcement, **SameSite** restricts many auto-sent cookie scenarios, **HTTP firewall** drops anomalous requests, and **CORS** governs cross-origin scripts. They **do not** replace proving a valid CSRF token when an API accepts auth cookies.
 
-## 14. Quy trình chuyển từ cấu hình 6.x sang spa() trên 7.x
+## 14. Process for Migrating from 6.x Configuration to 7.x spa()
 
-Một dự án đã có custom SPA request handler trên 6.x nên nâng cấp có kiểm soát, không chỉ xóa class và thay một dòng:
+A project with a custom 6.x SPA request handler should upgrade methodically rather than just deleting a class and swapping in one line:
 
-1. **Chốt phiên bản dependency** Spring Security, Framework, Boot và spring-security-test.
-2. **Ghi nhận cookie và header hiện tại**: XSRF-TOKEN, X-XSRF-TOKEN, HttpOnly, Secure, SameSite, Domain, Path và vòng đời token.
-3. **Xác minh threat model**: cookie-auth ở browser hay Bearer-only; SPA cùng origin hay khác origin.
-4. **Thay cấu hình** sang **csrf.spa()** trên 7.x; chỉ tùy biến repository khi có lý do và kiểm tra thứ tự gọi method.
-5. **Kiểm tra GET bootstrap** lần đầu, sau login và sau logout.
-6. **Kiểm tra raw-header contract** bằng Fetch/Angular/Axios thực tế.
-7. **Kiểm tra form HTML nếu có** để bảo đảm masked parameter vẫn được chấp nhận.
-8. **Chạy ma trận regression** về CSRF, authentication, authorization, CORS, cookie policy và dữ liệu không đổi khi request bị chặn.
-9. **Giám sát triển khai an toàn** bằng loại exception/status/correlation ID, không ghi CSRF token hay session ID vào log.
+1. **Pin dependency versions** for Spring Security, Framework, Boot, and spring-security-test.
+2. **Document current cookies and headers**: XSRF-TOKEN, X-XSRF-TOKEN, HttpOnly, Secure, SameSite, Domain, Path, and token lifecycle.
+3. **Verify the threat model**: browser cookie-auth vs. Bearer-only; same-origin vs. cross-origin SPA.
+4. **Update configuration** to **csrf.spa()** on 7.x; customize the repository only with good reason and verify method call order.
+5. **Verify bootstrap GET** initially, after login, and after logout.
+6. **Verify the raw-header contract** with real Fetch/Angular/Axios calls.
+7. **Test HTML forms if present** to ensure masked parameters are still accepted.
+8. **Run the regression matrix** covering CSRF, authentication, authorization, CORS, cookie policies, and unchanged data when requests are rejected.
+9. **Monitor deployment safely** via exception types/statuses/correlation IDs, never logging CSRF tokens or session IDs.
 
-Khi thay đổi version, masked token có thể có biểu diễn khác; không kết luận nguyên nhân chỉ bằng so sánh chuỗi. Tập trung vào **repository, request handler, cookie và giá trị token mà client thực sự gửi**.
+Across version upgrades, masked token representations may differ; do not diagnose solely by comparing strings. Focus on **repository, request handler, cookies, and the actual token value sent by the client**.
 
-## 15. Tình huống thực hành và kết luận
+## 15. Practice Scenarios and Conclusion
 
-**Tình huống A — Dự án Spring Security 6.5 dùng đoạn ví dụ csrf.spa().** IDE báo thiếu method.  
-**Kết luận:** Đúng với API 6.5. Chọn cấu hình repository + custom handler thủ công hoặc nâng cấp có kế hoạch.
+**Scenario A — A Spring Security 6.5 project uses the csrf.spa() example.** IDE reports a missing method.  
+**Conclusion:** Expected for the 6.5 API. Use manual repository + custom handler configuration or plan an upgrade.
 
-**Tình huống B — Spring Security 7.x Servlet, SPA cùng origin.** Cookie XSRF đã được cấp nhưng POST thiếu header.  
-**Kết luận:** Browser tự gửi cookie không đủ. SPA phải đọc raw token và thêm **X-XSRF-TOKEN**.
+**Scenario B — Spring Security 7.x Servlet, same-origin SPA.** XSRF cookie is issued, yet POST lacks the header.  
+**Conclusion:** Browser-auto-sent cookies are insufficient. The SPA must read the raw token and add **X-XSRF-TOKEN**.
 
-**Tình huống C — SPA ở app.example.com, API ở api.example.com.** API phát cookie host-only nhưng JavaScript trên SPA không đọc được.  
-**Kết luận:** spa() không phá ranh giới cookie. Ưu tiên BFF cùng origin hoặc GET JSON với CORS và request handler nhất quán.
+**Scenario C — SPA at app.example.com, API at api.example.com.** API issues a host-only cookie that SPA JavaScript cannot read.  
+**Conclusion:** spa() does not break cookie boundaries. Prefer a same-origin BFF or JSON GET with CORS and a matching request handler.
 
-**Tình huống D — Form HTML và SPA cùng một ứng dụng.** Form gửi masked parameter, SPA gửi raw header.  
-**Kết luận:** Cơ chế handler SPA cho phép giải quyết hai đường dữ liệu; phải test cả hai và tránh interceptor header không đồng bộ.
+**Scenario D — HTML forms and SPA in the same app.** Forms submit a masked parameter; the SPA sends a raw header.  
+**Conclusion:** The SPA handler resolves both paths; test both and avoid letting interceptors attach out-of-sync headers.
 
-**Tình huống E — Hệ thống tự thay CSRF repository sau spa().** Frontend vẫn kỳ vọng XSRF cookie nhưng repo mới lưu token trong session.  
-**Kết luận:** Đã thay đổi contract; cần thiết kế lại nguồn token và handler, không coi preset là lớp bảo vệ bất biến sau khi override.
+**Scenario E — System overrides the CSRF repository after spa().** Frontend still expects the XSRF cookie, yet the new repository stores tokens in the session.  
+**Conclusion:** The contract changed; redesign the token source and handler rather than assuming the preset stays intact after overriding.
 
-### Nguyên tắc cần nhớ
+### Principles to Remember
 
-1. **CsrfConfigurer.spa() có từ Spring Security 7.0 trên Servlet HttpSecurity.**
-2. **Preset chọn cookie CSRF JavaScript-readable và SPA request handler**, nhưng không thêm interceptor JS hay thay authentication/CORS.
-3. **Raw XSRF cookie → raw X-XSRF-TOKEN header**, trong khi form HTML có thể sử dụng XOR-masked token.
-4. **Dòng 6.x cần custom handler thủ công** hoặc một thiết kế CSRF phù hợp khác, không tắt bảo vệ vì thiếu method.
-5. **WebFlux dùng các API Server... riêng**, không copy csrf.spa() Servlet.
-6. **Login/logout và deferred token đòi hỏi bootstrap/làm mới token** theo cookie/session hiện hành.
-7. **CORS, SameSite, Secure, Domain/Path và CSP/HSTS** bổ sung phòng vệ nhưng không tự thay CsrfFilter.
-8. **Kiểm thử request thật và side effects**, không chỉ nhìn cookie, status hoặc có biên dịch thành công.
+1. **CsrfConfigurer.spa() is available starting in Spring Security 7.0 on Servlet HttpSecurity.**
+2. **The preset selects a JavaScript-readable CSRF cookie and SPA request handler**, without adding JS interceptors or replacing authentication/CORS.
+3. **Raw XSRF cookie → raw X-XSRF-TOKEN header**, while HTML forms can continue using XOR-masked tokens.
+4. **The 6.x line needs a manual custom handler** or another suitable CSRF design—never disable protection just because a method is absent.
+5. **WebFlux uses dedicated Server... APIs**; never copy Servlet csrf.spa().
+6. **Login/logout and deferred tokens require bootstrapping/refreshing tokens** against the active cookie/session.
+7. **CORS, SameSite, Secure, Domain/Path, and CSP/HSTS** add defense layers without replacing CsrfFilter.
+8. **Test real requests and side effects**, not just cookies, status codes, or compilation.
 
-**Kết luận:** Dùng **csrf.spa()** khi dự án thực sự ở dòng phiên bản hỗ trợ **và** cơ chế xác thực/cookie phù hợp. Lợi ích của preset là bớt cấu hình lặp, chứ không thay việc hiểu cách token được lưu, JavaScript đọc, request handler giải quyết và CsrfFilter xác minh.
+**Conclusion:** Use **csrf.spa()** when your project actually runs on a supported version line **and** your auth/cookie model matches. The benefit of the preset is reducing boilerplate, not replacing an understanding of how tokens are stored, read by JavaScript, resolved by the request handler, and verified by CsrfFilter.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Security 7.0 — CsrfConfigurer JavaDoc, phương thức spa() ghi Since: 7.0](https://docs.spring.io/spring-security/reference/7.0/api/java/org/springframework/security/config/annotation/web/configurers/CsrfConfigurer.html)
-- [Spring Security 7.0 — CSRF cho Servlet và Single-Page Applications](https://docs.spring.io/spring-security/reference/7.0/servlet/exploits/csrf.html)
+- [Spring Security 7.0 — CsrfConfigurer JavaDoc, spa() method marked Since: 7.0](https://docs.spring.io/spring-security/reference/7.0/api/java/org/springframework/security/config/annotation/web/configurers/CsrfConfigurer.html)
+- [Spring Security 7.0 — CSRF for Servlet and Single-Page Applications](https://docs.spring.io/spring-security/reference/7.0/servlet/exploits/csrf.html)
 - [Spring Security 6.5 — CsrfConfigurer JavaDoc](https://docs.spring.io/spring-security/reference/6.5/api/java/org/springframework/security/config/annotation/web/configurers/CsrfConfigurer.html)
-- [Spring Security 6.5 — CSRF và custom request handler cho SPA](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
-- [Spring Security 7.0 — CSRF trong Reactive/WebFlux](https://docs.spring.io/spring-security/reference/7.0/reactive/exploits/csrf.html)
-
+- [Spring Security 6.5 — CSRF and custom request handlers for SPAs](https://docs.spring.io/spring-security/reference/6.5/servlet/exploits/csrf.html)
+- [Spring Security 7.0 — CSRF in Reactive/WebFlux](https://docs.spring.io/spring-security/reference/7.0/reactive/exploits/csrf.html)
 
 

@@ -1,18 +1,18 @@
-# Đồng bộ relationship từ trạng thái đồ thị đối tượng
+# Synchronizing Relationships from Object Graph State
 
-Trong Spring Data Neo4j (SDN), một entity có thể chứa các thuộc tính `@Relationship` để biểu diễn những node liên quan. Khi lưu entity, SDN dùng object graph cùng metadata ánh xạ để ghi node và các relationship thuộc phạm vi thao tác. Vì vậy, collection quan hệ trong Java cần được hiểu là một phần trạng thái graph mà ứng dụng đang muốn duy trì.
+In Spring Data Neo4j (SDN), an entity can declare `@Relationship` fields to represent related nodes. When saving an entity, SDN uses the object graph along with mapping metadata to write nodes and relationships within the operation's scope. Therefore, a relationship collection in Java should be understood as part of the graph state that the application intends to maintain.
 
-Điểm quan trọng là phân biệt thao tác lưu trạng thái của một object graph với thao tác cập nhật một relationship đơn lẻ. Nếu collection được dùng làm trạng thái đầy đủ của quan hệ nhưng entity lại được đọc thiếu dữ liệu, việc lưu có thể tạo ra kết quả ngoài ý muốn. Bài học này trình bày cách đồng bộ thêm, xóa, thay thế quan hệ và cách chọn Cypher tường minh khi không có toàn bộ graph cần thiết.
+The key is to distinguish saving the state of an object graph from updating a single relationship. If a collection is treated as the full state of the relationships while the entity was only partially loaded, saving can produce unintended results. This lesson covers how to synchronize additions, removals, and replacements of relationships, and how to choose explicit Cypher when you do not have the complete graph.
 
-## 1. Graph lưu trữ và object graph trong Java
+## 1. Stored Graph and Object Graph in Java
 
-Giả sử một nhóm dự án có nhiều thành viên. Trong Neo4j, graph được biểu diễn bằng node và relationship:
+Suppose a project team has multiple members. In Neo4j, the graph is represented by nodes and relationships:
 
 ~~~text
 (Team)-[:HAS_MEMBER]->(Person)
 ~~~
 
-Một entity SDN có thể mô tả các thành viên của nhóm:
+An SDN entity can describe the team's members:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -44,19 +44,19 @@ public class Team {
         members = new HashSet<>(newMembers);
     }
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ~~~
 
-Trong database, mỗi thành viên được nối với nhóm bằng một relationship riêng. Trong Java, `members` là collection các node `Person` mà SDN ánh xạ từ những relationship đó. Collection không phải property dạng danh sách được lưu nguyên khối trên node `Team`.
+In the database, each member is connected to the team by a separate relationship. In Java, `members` is the collection of `Person` nodes that SDN maps from those relationships. The collection is not a list property stored as a single value on the `Team` node.
 
-Object graph là hình dạng dữ liệu đã được đọc vào bộ nhớ. Nó có thể chứa node gốc, các node liên quan và relationship properties trong phạm vi mà thao tác đọc đã tải. Graph trong database có thể lớn hơn object graph hiện tại nhiều lần.
+The object graph is the shape of data loaded into memory. It may contain the root node, related nodes, and relationship properties within the scope loaded by the read operation. The graph in the database can be many times larger than the current object graph.
 
-## 2. `save()` đồng bộ trạng thái quan hệ như thế nào?
+## 2. How `save()` Synchronizes Relationship State
 
-Khi lưu một entity có các trường `@Relationship`, SDN sử dụng những trường đó để xác định các relationship thuộc graph được ánh xạ cho lần lưu. Với collection được tải đầy đủ và được dùng như trạng thái quan hệ của entity, việc thêm hoặc loại phần tử rồi gọi `save()` sẽ đồng bộ thay đổi tương ứng xuống Neo4j.
+When saving an entity with `@Relationship` fields, SDN uses those fields to determine the relationships belonging to the mapped graph for that save operation. When a collection is fully loaded and used as the entity's relationship state, adding or removing elements and calling `save()` synchronizes the corresponding changes to Neo4j.
 
-Ví dụ thêm thành viên:
+Example of adding a member:
 
 ~~~java
 Team team = teamRepository.findById(teamId)
@@ -68,29 +68,29 @@ team.addMember(person);
 Team saved = teamRepository.save(team);
 ~~~
 
-Sau khi lưu, graph có relationship `HAS_MEMBER` từ `Team` đến `Person`. Dùng entity trả về từ `save()` khi cần trạng thái đã được SDN cập nhật, chẳng hạn ID hoặc version do framework quản lý.
+After saving, the graph has a `HAS_MEMBER` relationship from `Team` to `Person`. Use the entity returned by `save()` when you need state updated by SDN, such as framework-managed IDs or versions.
 
-Điều tương tự áp dụng khi xóa một thành viên khỏi collection đã được tải đầy đủ:
+The same applies when removing a member from a fully loaded collection:
 
 ~~~java
 team.removeMember(person);
 teamRepository.save(team);
 ~~~
-Khi collection đại diện cho trạng thái đầy đủ của relationship trong phạm vi ánh xạ, phần tử bị loại khỏi collection có thể tương ứng với relationship bị xóa khỏi graph. Vì vậy, thao tác xóa khỏi collection là một thay đổi persistence có ý nghĩa, không chỉ là thay đổi giao diện Java.
+When the collection represents the full relationship state within the mapping scope, removing an element from the collection can correspond to deleting the relationship from the graph. Therefore, removing from a collection is a meaningful persistence change, not merely a Java-side UI adjustment.
 
-Không nên gọi `save()` với một entity mới chỉ có ID và collection rỗng nếu ý định chỉ là cập nhật tên nhóm. Một object như vậy không chứa các quan hệ hiện có mà thao tác lưu có thể cần duy trì. Hãy đọc entity cùng quan hệ cần quản lý, hoặc dùng một truy vấn cập nhật thuộc tính đơn giản nếu chỉ muốn đổi tên.
+Do not call `save()` with a newly instantiated entity containing only an ID and an empty collection if the intention is just to update the team's name. Such an object lacks the existing relationships that the save operation may need to preserve. Read the entity along with its managed relationships, or use a simple property-update query if you only want to rename it.
 
-## 3. Thêm, xóa và thay thế collection
+## 3. Adding, Removing, and Replacing a Collection
 
-Ba thao tác này có ngữ nghĩa khác nhau và cần được thể hiện rõ trong API nghiệp vụ.
+These three operations have different semantics and must be expressed clearly in your business API.
 
-| Thao tác | Ý nghĩa | Trước khi lưu cần xác nhận |
+| Operation | Meaning | Verify Before Saving |
 | --- | --- | --- |
-| Thêm một phần tử | Tạo relationship mới nếu chưa có theo quy tắc mô hình | Node nguồn và node đích tồn tại; quan hệ có được phép lặp không |
-| Xóa một phần tử | Gỡ relationship nối đến node đích đó | Đã xác định đúng relationship cần xóa |
-| Thay thế collection | Đặt tập relationship mong muốn bằng toàn bộ tập mới | Collection đầu vào là trạng thái đầy đủ, không phải trang dữ liệu |
+| Add an element | Create a new relationship if not already present per model rules | Source and target nodes exist; whether duplicate relationships are allowed |
+| Remove an element | Remove the relationship connecting to that target node | The exact relationship to delete has been identified |
+| Replace collection | Set the desired relationships to the entire new set | The input collection represents the full state, not a page of data |
 
-Ví dụ thay thế toàn bộ danh sách thành viên:
+Example of replacing the entire member list:
 
 ~~~java
 import java.util.HashSet;
@@ -107,7 +107,7 @@ public void replaceTeamMembers(String teamId, Set<String> personIds) {
     personRepository.findAllById(personIds).forEach(members::add);
 
     if (members.size() != personIds.size()) {
-        throw new IllegalArgumentException("Một hoặc nhiều thành viên không tồn tại");
+        throw new IllegalArgumentException("One or more members do not exist");
     }
 
     team.replaceMembers(members);
@@ -115,31 +115,31 @@ public void replaceTeamMembers(String teamId, Set<String> personIds) {
 }
 ~~~
 
-Phương thức trên diễn tả rõ rằng `personIds` là danh sách đầy đủ các thành viên mong muốn sau cập nhật. Nếu `personIds` rỗng, nhóm sẽ không còn thành viên theo trạng thái mới. Đây là hành vi khác hẳn với yêu cầu thêm một thành viên.
+This method clearly expresses that `personIds` is the complete list of desired members after the update. If `personIds` is empty, the team will have no members in the new state. This behavior is completely different from a request to add a single member.
 
-Với API HTTP, nên phân biệt rõ lệnh thay thế toàn bộ collection và lệnh thêm/xóa một phần tử. Một request chứa danh sách rỗng có thể mang ý nghĩa xóa hết quan hệ nếu endpoint được thiết kế theo kiểu replace; đừng dùng cùng một payload cho cả hai ý nghĩa.
+For HTTP APIs, clearly separate commands that replace the entire collection from commands that add or remove a single element. A request containing an empty list can mean deleting all relationships if the endpoint has replace semantics; do not reuse the same payload for both meanings.
 
-Không dựa vào giá trị `null` của collection để ngầm biểu thị “không cập nhật quan hệ”. Hãy thiết kế lệnh nghiệp vụ rõ ràng như `addMember`, `removeMember` hoặc `replaceMembers`, và xác định collection đã được nạp đầy đủ hay chưa trước khi lưu.
+Do not rely on a `null` collection to implicitly mean "do not update relationships." Design explicit business commands such as `addMember`, `removeMember`, or `replaceMembers`, and verify whether the collection has been fully loaded before saving.
 
-## 4. Không đồng bộ từ một object graph đọc thiếu
+## 4. Do Not Synchronize from a Partially Read Object Graph
 
-Một thao tác đọc không phải lúc nào cũng tải mọi relationship của node. Độ sâu mapping, truy vấn tùy chỉnh, projection, điều kiện lọc và giới hạn kết quả đều có thể làm object graph chỉ chứa một phần dữ liệu.
+A read operation does not always load every relationship of a node. Mapping depth, custom queries, projections, filter conditions, and result limits can all leave the object graph with only partial data.
 
-Ví dụ, database có năm thành viên nhưng truy vấn đọc chỉ trả về hai thành viên để hiển thị trang đầu. Collection hai phần tử đó không phải trạng thái đầy đủ của nhóm. Nếu dùng collection này để thay thế toàn bộ relationship khi lưu, ba relationship còn lại có thể bị mất.
+For example, the database has five members, but a read query only returns two members to display the first page. That two-element collection is not the full state of the team. If you use that collection to replace all relationships on save, the other three relationships can be lost.
 
-Các tình huống cần đặc biệt chú ý:
+Situations requiring special attention:
 
-- Truy vấn dùng `LIMIT`, `SKIP` hoặc điều kiện lọc trên relationship.
-- Repository trả về projection hoặc DTO chỉ có một phần dữ liệu.
-- Entity được đọc ở độ sâu không bao gồm các quan hệ mà use case định cập nhật.
-- Object được giữ lâu trong bộ nhớ và graph đã bị transaction khác thay đổi.
-- Ứng dụng tạo entity mới với ID đã có nhưng không nạp trạng thái quan hệ hiện tại.
+- Queries using `LIMIT`, `SKIP`, or filter conditions on relationships.
+- Repositories returning projections or DTOs with only partial data.
+- Entities loaded at a depth that excludes the relationships the use case intends to update.
+- Objects held in memory for a long time while another transaction has modified the graph.
+- The application creates a new entity with an existing ID without loading current relationship state.
 
-Quy tắc thực hành: chỉ dùng collection làm trạng thái thay thế khi đã biết nó được tải đầy đủ cho phạm vi quan hệ cần quản lý. Nếu chỉ cần thêm hoặc xóa một relationship cụ thể, hãy dùng truy vấn Cypher nhắm đúng cặp node và quan hệ.
+Practical rule: only use a collection as replacement state when you know it was fully loaded for the relationship scope being managed. If you only need to add or remove a specific relationship, use a Cypher query targeting the exact pair of nodes and relationship.
 
-## 5. Cập nhật một relationship bằng Cypher
+## 5. Updating a Single Relationship with Cypher
 
-Khi không muốn tải toàn bộ collection, có thể thao tác trực tiếp trên relationship. Ví dụ thêm thành viên:
+When you do not want to load the entire collection, you can operate directly on the relationship. Example of adding a member:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -158,7 +158,7 @@ void addMember(@Param("teamId") String teamId,
 }
 ~~~
 
-Xóa relationship giữa một nhóm và một người:
+Removing the relationship between a team and a person:
 
 ~~~java
 @Query("""
@@ -171,15 +171,15 @@ void removeMember(@Param("teamId") String teamId,
                   @Param("personId") String personId);
 ~~~
 
-Các phương thức này có thể đặt trong `TeamRepository` kế thừa `Neo4jRepository<Team, String>`. Cần import `@Query` và `@Param` từ Spring Data Neo4j/Spring Data Repository tương ứng.
+These methods can be placed in `TeamRepository` extending `Neo4jRepository<Team, String>`. Import `@Query` and `@Param` from Spring Data Neo4j / Spring Data Repository accordingly.
 
-`MERGE` tìm hoặc tạo pattern relationship giữa hai node, nên các lần gọi tuần tự với cùng pattern sẽ dùng lại relationship đã có. Nếu mô hình cho phép nhiều relationship cùng loại giữa cùng hai node, cần bổ sung thuộc tính phân biệt vào pattern hoặc điều kiện truy vấn. Không xem riêng `MERGE` là ràng buộc duy nhất tuyệt đối dưới mọi tình huống đồng thời.
+`MERGE` matches or creates the relationship pattern between the two nodes, so sequential calls with the same pattern reuse the existing relationship. If the model allows multiple relationships of the same type between the same two nodes, add distinguishing properties to the pattern or query condition. Do not treat `MERGE` alone as an absolute uniqueness constraint under all concurrency scenarios.
 
-Truy vấn `DELETE membership` ở trên xóa mọi relationship `HAS_MEMBER` khớp với cặp node. Nếu chỉ muốn xóa một bản ghi quan hệ cụ thể trong mô hình có nhiều edge song song, hãy xác định relationship bằng ID nghiệp vụ hoặc thuộc tính riêng.
+The `DELETE membership` query above deletes every `HAS_MEMBER` relationship matching the node pair. If you only want to delete one specific relationship record in a model with parallel edges, identify the relationship by a business ID or specific property.
 
-## 6. Đồng bộ relationship có thuộc tính
+## 6. Synchronizing Relationships with Properties
 
-Nếu quan hệ có dữ liệu riêng như vai trò, ngày tham gia hoặc trạng thái, collection nên chứa lớp được đánh dấu `@RelationshipProperties` thay vì chỉ chứa node đích.
+If a relationship carries its own data such as role, join date, or status, the collection should contain a class annotated with `@RelationshipProperties` rather than only target nodes.
 
 ~~~java
 import java.time.LocalDate;
@@ -204,22 +204,22 @@ public class Membership {
 }
 ~~~
 
-Trong `Team`, khai báo quan hệ tương ứng:
+In `Team`, declare the corresponding relationship:
 
-Thay trường `Set<Person> members` ở ví dụ đầu bài bằng trường `memberships` dưới đây:
+Replace the `Set<Person> members` field from the opening example with the `memberships` field below:
 
 ~~~java
 @Relationship(type = "HAS_MEMBER", direction = Relationship.Direction.OUTGOING)
 private Set<Membership> memberships = new HashSet<>();
 ~~~
 
-Khi đồng bộ collection này, ứng dụng không chỉ quản lý việc một người có thuộc nhóm hay không mà còn quản lý trạng thái của từng membership. Đổi `role` trên một phần tử là cập nhật property của relationship; loại phần tử khỏi collection có thể mang ý nghĩa xóa relationship; thêm phần tử mới có thể tạo relationship mới.
+When synchronizing this collection, the application manages not only whether a person belongs to the team, but also the state of each membership. Changing `role` on an element updates the relationship property; removing an element from the collection can mean deleting the relationship; adding a new element can create a new relationship.
 
-`@RelationshipId` là định danh nội bộ SDN sử dụng để nhận diện relationship đã ánh xạ. Nếu nghiệp vụ cần giữ lịch sử tham gia hoặc định danh ổn định, hãy thêm property nghiệp vụ riêng và thiết kế quy tắc vòng đời rõ ràng. Không xóa rồi tạo lại relationship nếu việc đó làm mất dữ liệu lịch sử cần bảo toàn.
+`@RelationshipId` is an internal identifier used by SDN to recognize a mapped relationship. If the business domain needs to preserve membership history or stable identifiers, add a separate business property and design explicit lifecycle rules. Do not delete and recreate a relationship if doing so would lose historical data that must be preserved.
 
-## 7. Giao dịch và cập nhật đồng thời
+## 7. Transactions and Concurrent Updates
 
-Các bước đọc entity, kiểm tra điều kiện, thay đổi collection và lưu thường nên nằm trong một transaction nếu chúng tạo thành một nghiệp vụ nguyên tử:
+Reading entities, checking conditions, modifying collections, and saving should generally reside in a single transaction if they form an atomic business operation:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -249,35 +249,35 @@ public class TeamService {
 }
 ~~~
 
-Transaction giúp các thao tác persistence tham gia cùng một đơn vị công việc, nhưng không tự giải quyết mọi xung đột logic. Hai request có thể cùng đọc một collection cũ rồi ghi các trạng thái khác nhau. Với entity có `@Version`, SDN có thể dùng optimistic locking cho thao tác lưu entity được quản lý bởi mapping. Với custom Cypher, cần tự đưa điều kiện version hoặc cơ chế kiểm soát cạnh tranh vào truy vấn nếu nghiệp vụ yêu cầu.
+Transactions ensure persistence operations participate in the same unit of work, but they do not automatically resolve all logical conflicts. Two requests can read the same stale collection and write different states. For entities with `@Version`, SDN can apply optimistic locking on mapping-managed entity saves. With custom Cypher, you must explicitly include version conditions or concurrency control mechanisms in the query if the business domain requires it.
 
-Đặc biệt, `@Version` trên node không tự biến mọi câu Cypher tùy chỉnh ghi relationship thành thao tác optimistic locking. Nếu truy vấn cập nhật relationship trực tiếp, hãy xác định cách kiểm tra phiên bản hoặc khóa nghiệp vụ phù hợp.
+In particular, `@Version` on a node does not automatically turn custom relationship-writing Cypher queries into optimistic-locking operations. If a query updates relationships directly, define how to check versions or appropriate business locks.
 
-## 8. Phân biệt lưu trạng thái graph với lệnh nghiệp vụ
+## 8. Distinguishing Graph State Saves from Business Commands
 
-Một số use case phù hợp với cách tải entity, thay đổi collection rồi gọi `save()`. Ví dụ, màn hình quản trị cho phép chỉnh sửa toàn bộ danh sách thành viên của một nhóm và backend đã tải đầy đủ danh sách đó.
+Some use cases fit loading an entity, modifying its collection, and calling `save()`. For example, an admin screen lets users edit the entire member list of a team and the backend has loaded that full list.
 
-Những use case khác phù hợp hơn với lệnh nghiệp vụ tường minh:
+Other use cases fit explicit business commands better:
 
-- Thêm một thành viên vào nhóm có hàng nghìn thành viên.
-- Xóa một membership được nhận diện bằng mã riêng.
-- Đổi trạng thái một relationship mà không cần tải toàn bộ nhóm.
-- Đếm thành viên hoặc kiểm tra tồn tại mà không cần tạo object graph.
+- Adding a member to a team that has thousands of members.
+- Removing a membership identified by its own code.
+- Changing the status of a single relationship without loading the entire team.
+- Counting members or checking existence without constructing an object graph.
 
-Trong các trường hợp này, Cypher targeted update thường giảm lượng dữ liệu phải đọc và giúp phạm vi thay đổi rõ ràng. Có thể dùng `Neo4jClient` hoặc repository `@Query` tùy mức độ cần thiết của thao tác.
+In these cases, targeted Cypher updates usually reduce the amount of data read and make the scope of change explicit. You can use `Neo4jClient` or repository `@Query` methods depending on the needs of the operation.
 
-## 9. Kiểm thử đồng bộ object graph
+## 9. Testing Object Graph Synchronization
 
-Nên kiểm tra cả trạng thái Java sau khi lưu và graph thực tế trong Neo4j:
+You should verify both the Java state after saving and the actual graph in Neo4j:
 
-1. **Tạo quan hệ:** thêm một `Person` vào `Team.members`, lưu rồi xác nhận relationship `HAS_MEMBER` tồn tại.
-2. **Xóa quan hệ:** xóa thành viên khỏi collection đầy đủ, lưu và xác nhận relationship tương ứng đã mất.
-3. **Thay thế collection:** cung cấp tập thành viên mới đầy đủ và xác nhận graph chỉ còn các quan hệ mong muốn.
-4. **Collection chưa đầy đủ:** đọc một phần danh sách, sau đó xác nhận ứng dụng không dùng phần đó để thay thế toàn bộ quan hệ.
-5. **Relationship properties:** đổi `role` hoặc `status` và xác nhận property của đúng relationship được cập nhật.
-6. **Cạnh tranh:** mô phỏng hai transaction cùng thay đổi quan hệ và xác nhận quy tắc xung đột được thực thi.
+1. **Create relationship:** add a `Person` to `Team.members`, save, and confirm the `HAS_MEMBER` relationship exists.
+2. **Delete relationship:** remove a member from a full collection, save, and confirm the corresponding relationship is gone.
+3. **Replace collection:** supply a complete new set of members and confirm the graph contains only the expected relationships.
+4. **Incomplete collection:** read a partial list, then verify the application does not use that partial list to replace all relationships.
+5. **Relationship properties:** change `role` or `status` and confirm the property on the right relationship is updated.
+6. **Concurrency:** simulate two transactions modifying relationships concurrently and confirm conflict rules are enforced.
 
-Có thể kiểm tra graph bằng truy vấn:
+You can inspect the graph with a query:
 
 ~~~cypher
 MATCH (team:Team {id: $teamId})-[r:HAS_MEMBER]->(person:Person)
@@ -285,15 +285,15 @@ RETURN count(r) AS membershipCount,
        collect(person.id) AS memberIds
 ~~~
 
-Khi cần so sánh danh sách, hãy sắp xếp kết quả hoặc so sánh theo tập ID thay vì dựa vào thứ tự mặc định của Neo4j.
+When comparing lists, sort the results or compare as sets of IDs rather than relying on Neo4j's default ordering.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. `Team.members` biểu diễn dữ liệu gì trong object graph và Neo4j lưu dữ liệu đó ra sao?
-2. Khi nào việc xóa một phần tử khỏi collection có thể dẫn đến xóa relationship trong database?
-3. Vì sao không nên thay thế collection đầy đủ bằng một trang kết quả có `LIMIT`?
-4. Khi nào nên dùng `save(team)` và khi nào nên dùng Cypher để thêm hoặc xóa một relationship đơn lẻ?
-5. `@RelationshipProperties` thay đổi cách collection biểu diễn relationship như thế nào?
-6. Vì sao `@Version` trên entity không tự bảo vệ mọi truy vấn Cypher tùy chỉnh?
+1. What does `Team.members` represent in the object graph, and how does Neo4j store that data?
+2. When can removing an element from a collection lead to deleting a relationship in the database?
+3. Why should you not replace a full collection with a paginated result that used `LIMIT`?
+4. When should you use `save(team)` versus Cypher to add or remove a single relationship?
+5. How does `@RelationshipProperties` change the way a collection represents relationships?
+6. Why does `@Version` on an entity not automatically protect all custom Cypher queries?
 
-Khi hoàn thành bài học, bạn cần hiểu cách SDN đồng bộ relationship từ object graph, phân biệt cập nhật toàn bộ trạng thái quan hệ với một lệnh ghi có phạm vi hẹp và biết cách bảo vệ graph khi entity được đọc thiếu hoặc nhiều transaction cùng cập nhật.
+After completing this lesson, you should understand how SDN synchronizes relationships from the object graph, how to distinguish updating full relationship state from a narrowly scoped write command, and how to protect the graph when an entity is partially loaded or updated concurrently by multiple transactions.

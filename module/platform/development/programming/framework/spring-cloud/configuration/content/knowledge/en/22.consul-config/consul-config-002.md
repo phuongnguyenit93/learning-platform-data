@@ -1,28 +1,28 @@
-# Context dùng chung, context ứng dụng và context theo profile
+# Shared Context, Application Context, and Profile Context
 
-Spring Cloud Consul Config dùng Consul Key/Value Store làm nguồn cung cấp cấu hình cho Spring Boot. Thay vì đặt mọi thuộc tính vào một key duy nhất, ứng dụng đọc nhiều **context** theo tên ứng dụng và profile đang hoạt động. Cách phân lớp này cho phép chia sẻ giá trị mặc định giữa các dịch vụ, ghi đè riêng cho một ứng dụng và tiếp tục ghi đè theo môi trường như `dev`, `test` hoặc `prod`.
+Spring Cloud Consul Config uses the Consul Key/Value Store as a configuration source for Spring Boot. Instead of putting every property into a single key, the application reads multiple **contexts** based on the application name and active profiles. This layered approach allows sharing default values across services, overriding them for a specific application, and further overriding them by environment such as `dev`, `test`, or `prod`.
 
-Ba khái niệm cần phân biệt là **context dùng chung** (`default-context`), **context ứng dụng** (tên ứng dụng) và **context theo profile** (tên context kết hợp profile). Spring Cloud Consul tạo các `PropertySource` từ những context này theo thứ tự ưu tiên xác định. Hiểu đúng thứ tự giúp tránh đặt một giá trị vào nhầm tầng và tránh nghĩ rằng cấu hình `application,prod` luôn ghi đè cấu hình riêng của một ứng dụng.
+The three concepts to distinguish are the **shared context** (`default-context`), the **application context** (application name), and the **profile context** (context name combined with profile). Spring Cloud Consul creates `PropertySource` instances from these contexts in a deterministic order of precedence. Understanding the exact order prevents placing a value in the wrong layer and avoids assuming that `application,prod` configuration always overrides an application's own configuration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của prefix, default context, application context và profile context.
-- Dự đoán các Consul KV path được truy vấn từ application name và active profile.
-- Tổ chức giá trị dùng chung, giá trị riêng ứng dụng và giá trị theo môi trường.
-- Hiểu thứ tự ưu tiên giữa bốn context tự động.
-- Cấu hình `default-context`, `name`, `profile-separator` và `prefixes`.
-- Chọn cách lưu cấu hình dạng key-value hoặc YAML/Properties blob.
-- Kiểm tra property source và giá trị cuối cùng mà Spring `Environment` nhận được.
+- Explain the roles of prefix, default context, application context, and profile context.
+- Predict the Consul KV paths queried from an application name and active profile.
+- Organize shared values, application-specific values, and environment-specific values.
+- Understand the precedence order among the four automatic contexts.
+- Configure `default-context`, `name`, `profile-separator`, and `prefixes`.
+- Choose between storing configuration as key-value pairs or YAML/Properties blobs.
+- Inspect the property sources and final values received by the Spring `Environment`.
 
-## Consul Config đưa dữ liệu vào Spring Environment như thế nào?
+## How Does Consul Config Feed Data into the Spring Environment?
 
-Consul cung cấp một Key/Value Store. Spring Cloud Consul Config đọc các key dưới những prefix được chỉ định, tạo nhiều `PropertySource` rồi thêm chúng vào Spring `Environment`. Ứng dụng tiếp tục sử dụng `@Value`, `Environment` hoặc `@ConfigurationProperties` như khi đọc cấu hình từ các nguồn Spring khác.
+Consul provides a Key/Value Store. Spring Cloud Consul Config reads keys under the specified prefixes, creates multiple `PropertySource` instances, and adds them to the Spring `Environment`. The application continues using `@Value`, `Environment`, or `@ConfigurationProperties` just as when reading configuration from other Spring sources.
 
-Spring Cloud Consul Config là một lựa chọn cung cấp cấu hình trực tiếp từ Consul KV. Nó không phải Spring Cloud Config Server backend: ứng dụng có Consul Config Client đọc Consul Agent/KV theo các context, không gọi endpoint `/{application}/{profile}/{label}` của Config Server.
+Spring Cloud Consul Config is an option for providing configuration directly from Consul KV. It is not a Spring Cloud Config Server backend: the application with Consul Config Client reads from the Consul Agent/KV by context rather than calling Config Server's `/{application}/{profile}/{label}` endpoint.
 
-Với Spring Boot 2.4 trở lên, cách mặc định để kết nối là Config Data import:
+With Spring Boot 2.4 and later, the default way to connect is Config Data import:
 
 ```yaml
 spring:
@@ -34,7 +34,7 @@ spring:
     import: "optional:consul:"
 ```
 
-Dependency cần có trong ứng dụng:
+Required dependency in the application:
 
 ```xml
 <dependency>
@@ -43,20 +43,20 @@ Dependency cần có trong ứng dụng:
 </dependency>
 ```
 
-`optional:consul:` kết nối Consul Agent mặc định tại `localhost:8500` và cho phép ứng dụng tiếp tục nếu nguồn Consul không sẵn sàng. Bỏ `optional:` nếu Consul là nguồn bắt buộc và ứng dụng phải dừng khi không tải được cấu hình. Có thể chỉ định host/port trong import hoặc dùng `spring.cloud.consul.host` và `spring.cloud.consul.port`; địa chỉ nằm trong import có độ ưu tiên cao hơn host/port được khai báo riêng.
+`optional:consul:` connects to the default Consul Agent at `localhost:8500` and allows the application to continue if the Consul source is unavailable. Omit `optional:` if Consul is a required source and the application must stop when configuration cannot be loaded. You can specify host/port in the import or use `spring.cloud.consul.host` and `spring.cloud.consul.port`; the address in the import takes higher precedence than the separately declared host/port.
 
-Với Config Data import, không cần `bootstrap.yml`. Nếu ứng dụng chủ động dùng bootstrap legacy, `spring-cloud-starter-bootstrap` hoặc `spring.config.use-legacy-processing=true`, các thuộc tính Consul Config cần được đặt trong `bootstrap.yml` theo hướng dẫn của phiên bản đó.
+With Config Data import, `bootstrap.yml` is not needed. If the application intentionally uses legacy bootstrap, `spring-cloud-starter-bootstrap`, or `spring.config.use-legacy-processing=true`, Consul Config properties must be placed in `bootstrap.yml` per that version's instructions.
 
-## Bốn context tự động
+## The Four Automatic Contexts
 
-Spring Cloud Consul Config tạo bốn context dựa trên:
+Spring Cloud Consul Config creates four contexts based on:
 
-- `spring.cloud.consul.config.name`: tên dùng để tra cứu cấu hình; mặc định lấy từ `spring.application.name`.
-- `spring.cloud.consul.config.default-context`: context dùng chung; mặc định là `application`.
-- `spring.cloud.consul.config.profile-separator`: ký tự nối tên context với profile; mặc định là dấu phẩy `,`.
-- Prefix của cấu hình: mặc định là `config`.
+- `spring.cloud.consul.config.name`: the name used for configuration lookup; defaults to `spring.application.name`.
+- `spring.cloud.consul.config.default-context`: the shared context; defaults to `application`.
+- `spring.cloud.consul.config.profile-separator`: the character joining the context name and profile; defaults to a comma `,`.
+- The configuration prefix: defaults to `config`.
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
 ```yaml
 spring:
@@ -66,7 +66,7 @@ spring:
     active: prod
 ```
 
-Với cấu hình mặc định, Spring Cloud Consul tìm các context theo thứ tự:
+With the default configuration, Spring Cloud Consul searches contexts in the following order:
 
 ```text
 config/order-service,prod/
@@ -75,29 +75,29 @@ config/application,prod/
 config/application/
 ```
 
-Đây là thứ tự từ cụ thể nhất đến tổng quát nhất. Property source ở trên có độ ưu tiên cao hơn property source ở dưới. Các thuộc tính trong `config/application/` dùng chung cho các ứng dụng; `config/order-service/` chỉ áp dụng cho ứng dụng có tên `order-service`.
+This is ordered from most specific to most general. Property sources above have higher precedence than property sources below. Properties in `config/application/` are shared across applications; `config/order-service/` applies only to the application named `order-service`.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng: order-service] --> B[Profile: prod]
+    A[Application: order-service] --> B[Profile: prod]
     B --> C[config/order-service,prod]
     C --> D[config/order-service]
     D --> E[config/application,prod]
     E --> F[config/application]
-    C --> G[PropertySource ưu tiên cao nhất]
-    F --> H[PropertySource ưu tiên thấp nhất]
+    C --> G[Highest priority PropertySource]
+    F --> H[Lowest priority PropertySource]
 ```
 
-### Context dùng chung: `application`
+### Shared Context: `application`
 
-Context mặc định `application` là nơi đặt các giá trị có thể áp dụng cho nhiều dịch vụ, ví dụ:
+The default `application` context is where you place values that apply across multiple services, for example:
 
-- Múi giờ mặc định, locale hoặc định dạng ngày giờ.
-- Timeout mặc định cho kết nối nội bộ.
-- Tên header tương quan hoặc chuẩn logging chung.
-- Feature flag có cùng chính sách cho toàn hệ thống.
+- Default timezone, locale, or date/time format.
+- Default timeout for internal connections.
+- Correlation header names or common logging conventions.
+- Feature flags with a system-wide policy.
 
-Ví dụ Consul KV:
+Consul KV example:
 
 ```text
 config/application/platform.time-zone = Asia/Ho_Chi_Minh
@@ -105,53 +105,53 @@ config/application/platform.request-timeout = 3s
 config/application/logging.level.root = INFO
 ```
 
-Các key này trở thành thuộc tính mặc định cho ứng dụng dùng Spring Cloud Consul Config và đọc prefix `config`. Không nên đặt password, token hoặc private key vào context dùng chung; một context được nhiều ứng dụng đọc sẽ mở rộng phạm vi truy cập của dữ liệu nhạy cảm.
+These keys become default properties for applications using Spring Cloud Consul Config and reading the `config` prefix. Do not place passwords, tokens, or private keys in the shared context; a context read by many applications widens the access scope of sensitive data.
 
-### Context dùng chung theo profile: `application,prod`
+### Profile-Specific Shared Context: `application,prod`
 
-Context này chứa giá trị dùng chung cho các ứng dụng khi chạy profile `prod`. Ví dụ:
+This context holds values shared across applications when running with the `prod` profile. Example:
 
 ```text
 config/application,prod/platform.request-timeout = 5s
 config/application,prod/logging.level.root = WARN
 ```
 
-Ứng dụng `order-service` và `inventory-service` cùng dùng profile `prod` đều có thể nhận các giá trị này, trừ khi một context có độ ưu tiên cao hơn ghi đè.
+Both `order-service` and `inventory-service` running with the `prod` profile can receive these values, unless overridden by a higher-precedence context.
 
-### Context ứng dụng: `order-service`
+### Application Context: `order-service`
 
-Context ứng dụng chứa giá trị riêng của một dịch vụ, không phụ thuộc profile:
+The application context holds values specific to a single service, independent of profile:
 
 ```text
 config/order-service/orders.max-items = 40
 config/order-service/payment.gateway.connect-timeout = 2s
 ```
 
-Các dịch vụ khác không tự động nhận những key này nếu chúng dùng application name khác. Đây là nơi phù hợp cho cấu hình riêng của `order-service` nhưng giống nhau giữa các môi trường.
+Other services do not automatically receive these keys if they use a different application name. This is the right place for `order-service`-specific configuration that remains the same across environments.
 
-### Context ứng dụng theo profile: `order-service,prod`
+### Profile-Specific Application Context: `order-service,prod`
 
-Context cụ thể nhất kết hợp tên ứng dụng và profile:
+The most specific context combines the application name and the profile:
 
 ```text
 config/order-service,prod/orders.max-items = 80
 config/order-service,prod/payment.gateway.connect-timeout = 4s
 ```
 
-Các giá trị này chỉ dành cho `order-service` khi chạy profile `prod`. Nếu cùng key xuất hiện ở nhiều context, context cụ thể hơn có độ ưu tiên cao hơn theo thứ tự đã nêu.
+These values apply only to `order-service` when running with the `prod` profile. If the same key appears in multiple contexts, the more specific context has higher precedence in the order described above.
 
-## Thứ tự ưu tiên khi cùng một key xuất hiện nhiều nơi
+## Precedence Order When the Same Key Appears in Multiple Places
 
-Thứ tự bốn property source là điểm quan trọng nhất khi thiết kế context. Với `order-service` và profile `prod`:
+The ordering of the four property sources is the most important point when designing contexts. For `order-service` and profile `prod`:
 
-| Thứ tự | Context | Phạm vi | Ưu tiên |
+| Order | Context | Scope | Precedence |
 |---:|---|---|---|
-| 1 | `config/order-service,prod/` | Một ứng dụng, một profile | Cao nhất |
-| 2 | `config/order-service/` | Một ứng dụng, mọi profile | Cao |
-| 3 | `config/application,prod/` | Mọi ứng dụng, một profile | Thấp |
-| 4 | `config/application/` | Mọi ứng dụng, mọi profile | Thấp nhất |
+| 1 | `config/order-service,prod/` | One application, one profile | Highest |
+| 2 | `config/order-service/` | One application, all profiles | High |
+| 3 | `config/application,prod/` | All applications, one profile | Low |
+| 4 | `config/application/` | All applications, all profiles | Lowest |
 
-Ví dụ cùng key `platform.request-timeout` có các giá trị:
+Example where the same key `platform.request-timeout` has these values:
 
 ```text
 config/application/platform.request-timeout       = 3s
@@ -160,15 +160,15 @@ config/order-service/platform.request-timeout     = 4s
 config/order-service,prod/platform.request-timeout = 8s
 ```
 
-Với `order-service` chạy `prod`, giá trị hiệu lực là `8s`. Nếu key không tồn tại trong `config/order-service,prod/` nhưng có trong `config/order-service/`, giá trị ứng dụng riêng sẽ thắng giá trị `application,prod`. Điều này có nghĩa một cấu hình riêng ứng dụng không theo profile có thể ghi đè cấu hình chung theo profile.
+For `order-service` running `prod`, the effective value is `8s`. If the key does not exist in `config/order-service,prod/` but exists in `config/order-service/`, the application-specific value wins over the `application,prod` value. This means a profile-independent application-specific configuration can override a profile-specific shared configuration.
 
-Khi một key không xuất hiện ở context ưu tiên cao hơn, Spring `Environment` tiếp tục lấy giá trị từ property source tiếp theo. Nếu key không có trong cả bốn context, ứng dụng có thể nhận giá trị từ `application.yml`, biến môi trường, system property hoặc một nguồn Spring khác theo thứ tự precedence chung của Spring Boot.
+When a key does not appear in a higher-precedence context, the Spring `Environment` continues looking up the value from the next property source. If the key is absent from all four contexts, the application may receive a value from `application.yml`, environment variables, system properties, or another Spring source according to Spring Boot's general precedence order.
 
-Không nên sao chép cùng một key vào cả bốn context nếu không có lý do. Việc đó làm khó truy nguyên giá trị cuối cùng và tăng nguy cơ môi trường có hành vi khác nhau ngoài dự kiến.
+Do not duplicate the same key into all four contexts without reason. Doing so makes it harder to trace the final value and increases the risk of unexpected behavior across environments.
 
-## Cấu hình tên và context
+## Configuring Names and Contexts
 
-Có thể thay đổi các quy tắc mặc định:
+The default rules can be customized:
 
 ```yaml
 spring:
@@ -189,17 +189,17 @@ spring:
           - config
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `enabled`: bật hoặc tắt Consul Config; mặc định `true`.
-- `name`: tên context ứng dụng; nếu bỏ qua, lấy từ `spring.application.name`.
-- `default-context`: tên context dùng chung; mặc định `application`.
-- `profile-separator`: ký tự nối tên context với profile; mặc định `,`.
-- `prefixes`: một hoặc nhiều thư mục gốc chứa context. Mặc định dùng một prefix `config`.
+- `enabled`: enables or disables Consul Config; defaults to `true`.
+- `name`: the application context name; if omitted, taken from `spring.application.name`.
+- `default-context`: the shared context name; defaults to `application`.
+- `profile-separator`: the character joining context name and profile; defaults to `,`.
+- `prefixes`: one or more root folders containing contexts. Defaults to a single prefix `config`.
 
-Trong tài liệu Spring Cloud Consul 5.1, `prefixes` là thuộc tính được khuyến nghị để khai báo một hoặc nhiều base folder; `prefix` đơn lẻ đã deprecated để chuyển sang `prefixes`. Với release train cũ, kiểm tra appendix đúng phiên bản vì tên thuộc tính và khả năng hỗ trợ có thể khác.
+In the Spring Cloud Consul 5.1 documentation, `prefixes` is the recommended property for declaring one or more base folders; the singular `prefix` is deprecated in favor of `prefixes`. For older release trains, check the appendix for your exact version because property names and support may differ.
 
-Ví dụ đổi separator thành dấu gạch ngang:
+Example changing the separator to a hyphen:
 
 ```yaml
 spring:
@@ -209,20 +209,20 @@ spring:
         profile-separator: '-'
 ```
 
-Khi đó, context profile của `order-service` và `prod` được đặt thành:
+Then the profile contexts for `order-service` and `prod` become:
 
 ```text
 config/order-service-prod/
 config/application-prod/
 ```
 
-Chọn một separator thống nhất trong toàn bộ môi trường. Nếu Consul KV đang có key theo dấu phẩy mà ứng dụng đổi sang dấu gạch ngang, client sẽ tìm context khác và có thể không tải được các giá trị cũ.
+Choose one consistent separator across all environments. If Consul KV already has keys using a comma and the application switches to a hyphen, the client will look up different contexts and may fail to load existing values.
 
-Nếu `spring.application.name` chưa được khai báo, context ứng dụng có thể không mang tên mong muốn. Hãy đặt tên ứng dụng ổn định và tránh đổi tên tùy tiện vì tên đó ảnh hưởng cả cấu hình lẫn các tích hợp Consul khác như service discovery.
+If `spring.application.name` is not declared, the application context may not have the intended name. Keep the application name stable and avoid changing it arbitrarily, since that name affects both configuration and other Consul integrations such as service discovery.
 
-## Nhiều prefix và context tùy chỉnh
+## Multiple Prefixes and Custom Contexts
 
-Trong phiên bản hỗ trợ `prefixes`, có thể tách dữ liệu thành nhiều nhóm:
+In versions supporting `prefixes`, data can be split into multiple groups:
 
 ```yaml
 spring:
@@ -234,9 +234,9 @@ spring:
           - shared-platform
 ```
 
-Mỗi prefix tạo một vùng tìm kiếm cho các context tương ứng. Ví dụ có thể đặt cấu hình dịch vụ trong `config` và các giá trị nền tảng dùng chung trong `shared-platform`. Khi cùng một key xuất hiện ở nhiều prefix, hãy kiểm tra thứ tự property source thực tế của release train đang dùng; không tự giả định thứ tự chỉ từ thứ tự YAML nếu chưa xác minh.
+Each prefix creates a lookup area for the corresponding contexts. For example, service configurations can be placed in `config` and shared platform values in `shared-platform`. When the same key appears in multiple prefixes, check the actual property source order of the release train in use; do not assume the order solely from the YAML order without verification.
 
-Nếu muốn chọn các context cụ thể thay vì bốn context tự động, Config Data import cho phép khai báo đường dẫn:
+If you want to select specific contexts instead of the four automatic contexts, Config Data import allows specifying paths:
 
 ```yaml
 spring:
@@ -244,15 +244,15 @@ spring:
     import: "optional:consul:consul.internal:8500/shared-platform;/teams/commerce"
 ```
 
-Ví dụ này yêu cầu đọc các context được chỉ định trong import. Khi tự khai báo context, cần quản lý rõ phạm vi chia sẻ và thứ tự; không mặc định rằng client vẫn tự tạo thêm bốn context từ `application` và `spring.application.name` như cấu hình tự động.
+This example requests reading the contexts specified in the import. When declaring contexts manually, carefully manage the sharing scope and ordering; do not assume the client will still automatically generate the four contexts from `application` and `spring.application.name` as in the automatic configuration.
 
-## Lưu dữ liệu dạng key-value hoặc YAML
+## Storing Data as Key-Value or YAML
 
-Spring Cloud Consul Config hỗ trợ nhiều cách biểu diễn dữ liệu trong KV Store. Cách chọn format quyết định vị trí key và cấu trúc nội dung.
+Spring Cloud Consul Config supports multiple ways to represent data in the KV Store. The chosen format determines key locations and content structure.
 
-### `KEY_VALUE`: mỗi thuộc tính là một key
+### `KEY_VALUE`: Each Property Is a Key
 
-Đây là format mặc định. Mỗi property được lưu thành một entry riêng dưới context. Ví dụ:
+This is the default format. Each property is stored as a separate entry under the context. Example:
 
 ```text
 config/application/platform.time-zone = Asia/Ho_Chi_Minh
@@ -260,11 +260,11 @@ config/order-service/orders.max-items = 40
 config/order-service,prod/orders.max-items = 80
 ```
 
-Ưu điểm là có thể thay đổi từng thuộc tính và cấp ACL theo prefix/key. Cần thống nhất cách đặt tên property, dấu phân cấp và quy ước key để tránh nhiều nhóm ghi cùng một giá trị bằng tên khác nhau.
+The advantage is that individual properties can be changed and ACLs can be granted per prefix/key. Agree on property naming, hierarchy separators, and key conventions to avoid multiple teams writing the same value under different names.
 
-### `YAML`: một tài liệu dưới key `data`
+### `YAML`: One Document Under the `data` Key
 
-Nếu muốn quản lý nhiều thuộc tính trong một blob YAML, cấu hình:
+If you want to manage multiple properties in a single YAML blob, configure:
 
 ```yaml
 spring:
@@ -275,7 +275,7 @@ spring:
         data-key: data
 ```
 
-Với prefix `config`, các context được lưu bằng key cuối là `data`:
+With the `config` prefix, contexts are stored using the final key `data`:
 
 ```text
 config/application/data
@@ -284,7 +284,7 @@ config/order-service/data
 config/order-service,prod/data
 ```
 
-Ví dụ nội dung tại `config/order-service,prod/data`:
+Example content at `config/order-service,prod/data`:
 
 ```yaml
 orders:
@@ -294,17 +294,17 @@ payment:
     connect-timeout: 4s
 ```
 
-Spring Cloud Consul đọc YAML từ key `data` và đưa các property vào `Environment`. Có thể đổi tên key cuối bằng `spring.cloud.consul.config.data-key`.
+Spring Cloud Consul reads the YAML from the `data` key and puts the properties into `Environment`. You can change the final key name with `spring.cloud.consul.config.data-key`.
 
-### `PROPERTIES` và `FILES`
+### `PROPERTIES` and `FILES`
 
-`PROPERTIES` dùng cách lưu một blob theo định dạng Java properties, cũng theo `data-key`. `FILES` dành cho mô hình dùng công cụ như `git2consul` đưa file trong Git thành các key Consul riêng; tên file trở thành key và file `.yml`/`.properties` được phân tích như tài liệu cấu hình. Chỉ chọn `FILES` khi quy trình đồng bộ Git vào Consul thực sự được triển khai.
+`PROPERTIES` uses a single blob stored in Java properties format, also under `data-key`. `FILES` is intended for setups using a tool like `git2consul` that pushes files from Git into separate Consul keys; the filename becomes the key and `.yml`/`.properties` files are parsed as configuration documents. Only choose `FILES` when a Git-to-Consul synchronization workflow is actually deployed.
 
-Không trộn lẫn cách lưu blob `YAML` với cách lưu từng key `KEY_VALUE` trong cùng một context mà không có thiết kế rõ ràng. Chọn một format nhất quán để dễ kiểm tra quyền, thay đổi và precedence.
+Do not mix `YAML` blob storage with `KEY_VALUE` individual-key storage in the same context without a clear design. Choose one consistent format to make permissions, changes, and precedence easy to verify.
 
-## Ví dụ tổ chức Consul KV cho nhiều dịch vụ
+## Example Organizing Consul KV for Multiple Services
 
-Giả sử hệ thống có `order-service` và `inventory-service`, cả hai chạy `prod`. Một cách tổ chức:
+Suppose a system has `order-service` and `inventory-service`, both running `prod`. One way to organize it:
 
 ```text
 config/
@@ -324,22 +324,22 @@ config/
     └── inventory.batch-size
 ```
 
-Giá trị dùng chung nằm trong `application`; các điều chỉnh chung cho production nằm trong `application,prod`; các thuộc tính riêng của từng dịch vụ nằm trong context ứng dụng; và các ngoại lệ theo môi trường nằm trong context ứng dụng-profile.
+Shared values reside in `application`; common production adjustments reside in `application,prod`; service-specific properties reside in each application context; and environment-specific exceptions reside in the application-profile context.
 
-Một nguyên tắc hữu ích là chỉ đặt giá trị ở tầng hẹp nhất khi nó thực sự khác với tầng tổng quát. Nếu `orders.max-items` luôn là 40 ở mọi môi trường, giữ nó trong `order-service/`. Nếu production cần 80, thêm override trong `order-service,prod/`.
+A useful rule of thumb is to place a value in the narrowest layer only when it genuinely differs from the more general layer. If `orders.max-items` is always 40 across all environments, keep it in `order-service/`. If production requires 80, add an override in `order-service,prod/`.
 
-## Kiểm tra context và giá trị cuối cùng
+## Inspecting Contexts and Final Values
 
-Sau khi ghi key vào Consul, kiểm tra theo đúng application name và profile đang chạy:
+After writing keys to Consul, verify using the exact running application name and profile:
 
-1. Xác nhận `spring.application.name` và `spring.profiles.active` có giá trị mong đợi.
-2. Xác nhận `spring.cloud.consul.config.name`, `default-context`, `profile-separator` và `prefixes` không bị override bởi environment/JVM option.
-3. Kiểm tra các KV path tồn tại trong Consul UI hoặc API với ACL token phù hợp.
-4. Khởi động ứng dụng hoặc kích hoạt reload theo cơ chế được cấu hình.
-5. Kiểm tra các property source Consul được thêm vào `Environment` và thứ tự của chúng.
-6. So sánh giá trị cuối cùng với giá trị mong muốn trong từng profile.
+1. Confirm `spring.application.name` and `spring.profiles.active` have the expected values.
+2. Confirm `spring.cloud.consul.config.name`, `default-context`, `profile-separator`, and `prefixes` are not overridden by environment/JVM options.
+3. Verify the KV paths exist in the Consul UI or API with an appropriate ACL token.
+4. Start the application or trigger a reload according to the configured mechanism.
+5. Inspect the Consul property sources added to `Environment` and their order.
+6. Compare the final values against the expected values for each profile.
 
-Ví dụ gọi Consul HTTP API để đọc key theo prefix (cần token/ACL phù hợp nếu Consul bật ACL):
+Example calling the Consul HTTP API to read keys by prefix (requires a suitable token/ACL if Consul has ACL enabled):
 
 ```bash
 curl -sS \
@@ -347,49 +347,49 @@ curl -sS \
   "http://localhost:8500/v1/kv/config/order-service,prod?recurse"
 ```
 
-API KV trả dữ liệu dạng Base64 trong trường `Value`; dùng Consul UI hoặc công cụ giải mã được tổ chức phê duyệt để xem nội dung. Không đưa ACL token vào shell history, log hoặc ví dụ chia sẻ.
+The KV API returns data Base64-encoded in the `Value` field; use the Consul UI or an organization-approved decoding tool to inspect the content. Do not leave ACL tokens in shell history, logs, or shared examples.
 
-Để xác minh phía Spring, có thể dùng Actuator `env` trong môi trường thử nghiệm để xem property source và origin của một key. Endpoint này có thể lộ cấu hình nội bộ, nên chỉ bật tạm thời, bảo vệ bằng xác thực/phân quyền và tắt sau khi kiểm tra. Không dựa vào việc key tồn tại trong Consul KV để kết luận ứng dụng đã nhận đúng giá trị; cần kiểm tra `Environment` thực tế.
+To verify on the Spring side, you can use Actuator's `env` endpoint in a test environment to view property sources and the origin of a key. This endpoint can expose internal configuration, so only enable it temporarily, protect it with authentication/authorization, and disable it after verification. Do not rely solely on a key existing in Consul KV to conclude that the application received the right value; inspect the actual `Environment`.
 
-## Profile và nhiều profile đang hoạt động
+## Profiles and Multiple Active Profiles
 
-Spring Cloud Consul tạo context theo active profile của Spring. Nếu ứng dụng kích hoạt nhiều profile, mỗi profile có thể tạo context profile-specific tương ứng; thứ tự profile có thể ảnh hưởng thứ tự các property source. Ví dụ ứng dụng dùng `prod` và `region-hcm` có thể có các context theo từng profile bên cạnh context không gắn profile.
+Spring Cloud Consul creates contexts based on Spring's active profiles. If the application activates multiple profiles, each profile can generate corresponding profile-specific contexts; profile ordering can affect property source ordering. For example, an application using `prod` and `region-hcm` can have per-profile contexts alongside the profile-less context.
 
-Hãy kiểm tra log và `Environment` của đúng release train để xác nhận thứ tự khi có nhiều profile. Không tự gộp hai tên profile thành một context `order-service,prod,region-hcm` trừ khi phiên bản/tài liệu đang dùng quy định cách đó. Nếu một thuộc tính phải có giá trị theo tổ hợp nhiều profile, hãy kiểm thử cách phân giải thực tế hoặc thiết kế một profile tổng hợp rõ ràng.
+Check the logs and `Environment` of your exact release train to confirm ordering when multiple profiles are active. Do not combine two profile names into a single context like `order-service,prod,region-hcm` unless your specific version/documentation specifies that behavior. If a property must have a value for a combination of multiple profiles, test the actual resolution behavior or design an explicit composite profile.
 
-## Các lỗi thường gặp
+## Common Errors
 
-| Hiện tượng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không đọc được cấu hình dùng chung | Sai `prefix`/`prefixes` hoặc `default-context` không khớp key trong KV | Kiểm tra prefix và context thực tế |
-| Chỉ cấu hình chung có hiệu lực, app context không được đọc | `spring.application.name` hoặc `spring.cloud.consul.config.name` khác tên folder | Đồng bộ tên ứng dụng và key path |
-| Profile-specific không được áp dụng | Sai `profile-separator`, profile chưa active hoặc key nằm sai context | Kiểm tra active profiles và separator |
-| Giá trị application context thắng giá trị `application,prod` | Đây là thứ tự mặc định: app context đứng trên shared profile context | Đặt override vào `application,prod` chỉ khi không có app-specific key; hoặc đặt ở app profile context |
-| Đổi separator khiến toàn bộ profile config biến mất | Key cũ vẫn dùng dấu phẩy, client tìm dấu khác | Đồng bộ migration key và client cùng thời điểm |
-| YAML không được parse | Chọn `format: YAML` nhưng nội dung không nằm trong key `data` (hoặc data-key đã đổi) | Kiểm tra `data-key` và cấu trúc YAML |
-| Config Data import không kết nối Consul | Sai địa chỉ import, host/port hoặc ACL token | Kiểm tra import URI, network, ACL và log |
-| Một ứng dụng nhận nhầm context | `name` hoặc import context tùy chỉnh không đúng | Kiểm tra context đã resolve và application name |
+| Shared configuration cannot be read | Incorrect `prefix`/`prefixes` or `default-context` does not match KV keys | Check the actual prefix and contexts |
+| Only shared configuration takes effect; app context is not read | `spring.application.name` or `spring.cloud.consul.config.name` differs from the folder name | Align the application name and key paths |
+| Profile-specific config is not applied | Wrong `profile-separator`, profile is not active, or keys are in the wrong context | Check active profiles and separator |
+| Application context value overrides `application,prod` value | This is the default order: app context sits above shared profile context | Put the override in `application,prod` only when there is no app-specific key, or put it in the app profile context |
+| Changing separator causes all profile config to disappear | Old keys still use comma while client looks up another separator | Synchronize key migration and client update together |
+| YAML is not parsed | `format: YAML` selected but content is not in the `data` key (or data-key was changed) | Check `data-key` and YAML structure |
+| Config Data import cannot connect to Consul | Incorrect import address, host/port, or ACL token | Check import URI, network, ACL, and logs |
+| An application receives the wrong context | Incorrect `name` or custom import context | Check resolved contexts and application name |
 
-## Nguyên tắc thiết kế và vận hành
+## Design and Operational Principles
 
-- Dùng `application` cho giá trị mặc định thật sự dùng chung.
-- Dùng `application,profile` cho điều chỉnh theo môi trường áp dụng cho nhiều dịch vụ.
-- Dùng `<application>` cho giá trị riêng ứng dụng, không phụ thuộc profile.
-- Dùng `<application><separator><profile>` cho ngoại lệ hẹp nhất.
-- Giữ tên ứng dụng ổn định và separator nhất quán giữa môi trường.
-- Chỉ thêm nhiều prefix khi có ranh giới quản trị rõ ràng; kiểm thử thứ tự precedence.
-- Chọn `KEY_VALUE` khi muốn quản lý từng property; chọn `YAML`/`PROPERTIES` khi muốn quản lý blob theo context.
-- Không lưu secret tùy tiện trong context dùng chung; dùng ACL và secret backend phù hợp.
-- Thay đổi Consul KV cần có review, audit, backup và quy trình hoàn nguyên như các thay đổi cấu hình khác.
-- Sau khi thay đổi, xác nhận ứng dụng đã reload và bean thực sự dùng giá trị mới; cập nhật KV không đồng nghĩa mọi singleton tự thay đổi.
+- Use `application` for truly shared default values.
+- Use `application,profile` for environment-specific adjustments that apply to multiple services.
+- Use `<application>` for application-specific, profile-independent values.
+- Use `<application><separator><profile>` for the narrowest exceptions.
+- Keep application names stable and separators consistent across environments.
+- Only add multiple prefixes when there are clear governance boundaries; test precedence order.
+- Choose `KEY_VALUE` when you want to manage individual properties; choose `YAML`/`PROPERTIES` when you want to manage blobs per context.
+- Do not store secrets arbitrarily in shared contexts; use appropriate ACLs and secret backends.
+- Changes to Consul KV require review, audit, backup, and rollback procedures just like other configuration changes.
+- After changes, confirm the application reloaded and beans actually use the new values; updating KV does not mean every singleton automatically updates.
 
-## Kết luận
+## Conclusion
 
-Spring Cloud Consul Config xây dựng cấu hình từ các context theo prefix, application name, default context và active profile. Với mặc định, bốn context là `config/{application},{profile}/`, `config/{application}/`, `config/application,{profile}/` và `config/application/`, theo thứ tự ưu tiên từ cao xuống thấp.
+Spring Cloud Consul Config builds configuration from contexts based on prefix, application name, default context, and active profiles. By default, the four contexts are `config/{application},{profile}/`, `config/{application}/`, `config/application,{profile}/`, and `config/application/`, ordered from highest to lowest precedence.
 
-Thiết kế phân lớp hợp lý giúp chia sẻ giá trị mặc định mà vẫn cho phép từng ứng dụng và từng môi trường ghi đè khi cần. Hãy giữ nhất quán `spring.application.name`, `default-context`, `profile-separator` và `prefixes`; chọn format KV phù hợp; rồi kiểm chứng property source và giá trị hiệu lực trong Spring `Environment` trước khi phát hành.
+A sound layered design makes it possible to share default values while still allowing each application and environment to override as needed. Keep `spring.application.name`, `default-context`, `profile-separator`, and `prefixes` consistent; choose an appropriate KV format; and verify the property sources and effective values in the Spring `Environment` before release.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Consul – Distributed Configuration with Consul](https://docs.spring.io/spring-cloud-consul/reference/config.html)
 - [Spring Cloud Consul – Common Application Properties](https://docs.spring.io/spring-cloud-consul/reference/appendix.html)

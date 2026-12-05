@@ -1,103 +1,103 @@
-# Mô phỏng kết nối rồi thay đổi availability theo trạng thái phiên
+# Simulating a Connection and Changing Availability by Session State
 
-Trong một CLI quản trị, có những command chỉ hợp lệ sau khi người dùng hoàn thành một bước chuẩn bị. Ví dụ, người vận hành cần kết nối tới máy chủ trước khi xem danh sách tệp hoặc tải dữ liệu. Khi chưa kết nối, các command đó vẫn cần xuất hiện trong help để người dùng biết chúng tồn tại, nhưng Spring Shell phải giải thích vì sao chưa thể chạy.
+In an administrative CLI, some commands are only valid after the user completes a preparatory step. For example, an operator needs to connect to a server before listing files or downloading data. When not yet connected, those commands still need to appear in help so users know they exist, while Spring Shell should explain why they cannot run yet.
 
-Spring Shell 3.3 cung cấp `Availability` và `@ShellMethodAvailability` để mô tả trạng thái này. Một phương thức kiểm tra có thể đọc trạng thái kết nối hiện tại và trả về `Availability.available()` hoặc `Availability.unavailable(reason)`. Khi command `connect` thay đổi trạng thái phiên, các command phụ thuộc được đánh giá lại theo trạng thái mới.
+Spring Shell 3.3 provides `Availability` and `@ShellMethodAvailability` to describe this state. A check method can read the current connection state and return `Availability.available()` or `Availability.unavailable(reason)`. When the `connect` command updates the session state, dependent commands are re-evaluated against the new state.
 
-Bài thực hành xây dựng một phiên kết nối máy chủ từ xa được mô phỏng trong bộ nhớ. Người dùng chạy `connect`, sau đó có thể chạy `remote list` và `remote download`. Khi chạy `disconnect`, các command cần kết nối trở lại trạng thái unavailable. Không có kết nối mạng thật trong bài này; mục tiêu là hiểu cách quản lý trạng thái phiên và điều khiển command availability.
+This practice exercise builds an in-memory simulated remote server connection session. Users run `connect`, after which they can run `remote list` and `remote download`. When running `disconnect`, commands that require a connection return to the unavailable state. There is no real network connection in this exercise; the goal is to understand how to manage session state and control command availability.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mô hình hóa trạng thái kết nối của một phiên shell.
-- Tách trạng thái phiên khỏi lớp command.
-- Dùng `Availability.available()` và `Availability.unavailable(reason)`.
-- Gắn một phương thức availability cho một command bằng `@ShellMethodAvailability`.
-- Dùng một phương thức availability chung cho nhiều command.
-- Thay đổi trạng thái sau `connect` và `disconnect`.
-- Chỉ chuyển sang trạng thái connected sau khi thao tác kết nối thành công.
-- Bảo vệ service bằng cách kiểm tra trạng thái trước khi thực hiện nghiệp vụ.
-- Kiểm thử trạng thái và hành vi command bằng unit test và `@ShellTest`.
-- Phân biệt trạng thái phiên của một tiến trình CLI với session của ứng dụng web nhiều người dùng.
+- Model the connection state of a shell session.
+- Separate session state from command classes.
+- Use `Availability.available()` and `Availability.unavailable(reason)`.
+- Bind an availability method to a command using `@ShellMethodAvailability`.
+- Share one availability method across multiple commands.
+- Update state after `connect` and `disconnect`.
+- Transition to the connected state only after the connection operation succeeds.
+- Protect the service by checking state before executing business logic.
+- Test state and command behavior using unit tests and `@ShellTest`.
+- Distinguish the session state of a single CLI process from a multi-user web application session.
 
-> Ví dụ dùng Spring Shell 3.3.4, Spring Boot 3.x và Java 17 trở lên. Phần annotation sử dụng mô hình legacy `@ShellComponent`, `@ShellMethod` và `@ShellMethodAvailability` của Spring Shell 3.x.
+> The example uses Spring Shell 3.3.4, Spring Boot 3.x, and Java 17 or later. Annotations use the legacy `@ShellComponent`, `@ShellMethod`, and `@ShellMethodAvailability` model of Spring Shell 3.x.
 
-## 1. Bài toán: command phụ thuộc trạng thái kết nối
+## 1. Problem Statement: Commands Depending on Connection State
 
-Giả sử ứng dụng quản trị một máy chủ lưu trữ tệp. Người dùng cần thực hiện các thao tác:
+Suppose an application administers a file storage server. Users need to perform the following operations:
 
-| Command | Điều kiện |
+| Command | Condition |
 |---|---|
-| `status` | Luôn khả dụng |
-| `connect --host --user` | Chỉ khả dụng khi chưa có kết nối |
-| `disconnect` | Chỉ khả dụng khi đang kết nối |
-| `remote list` | Chỉ khả dụng khi đang kết nối |
-| `remote download --file` | Chỉ khả dụng khi đang kết nối |
+| `status` | Always available |
+| `connect --host --user` | Available only when not connected |
+| `disconnect` | Available only when connected |
+| `remote list` | Available only when connected |
+| `remote download --file` | Available only when connected |
 
-Nếu người dùng chạy `remote list` ngay sau khi mở shell, Spring Shell nên thông báo command hiện có nhưng chưa khả dụng vì chưa kết nối. Sau khi kết nối thành công, `remote list` và `remote download` được bật. Khi disconnect, chúng bị khóa lại.
+If the user runs `remote list` right after opening the shell, Spring Shell should report that the command exists but is not currently available because no connection is active. After connecting successfully, `remote list` and `remote download` are enabled. On disconnect, they are locked again.
 
-Đây là bài toán command availability động. Command được đăng ký khi ứng dụng khởi động, còn khả năng thực thi được xác định theo trạng thái hiện tại.
+This is a dynamic command availability problem. Commands are registered at application startup, while executability is determined by the current state.
 
-## 2. Mô hình trạng thái phiên
+## 2. Session State Model
 
-Trong bài thực hành, phiên kết nối có hai trạng thái:
+In this practice exercise, the connection session has two states:
 
-- `DISCONNECTED`: chưa có kết nối tới máy chủ.
-- `CONNECTED`: đã thiết lập kết nối mô phỏng với một máy chủ và tài khoản.
+- `DISCONNECTED`: no active connection to a server.
+- `CONNECTED`: a simulated connection has been established with a host and account.
 
-Các chuyển trạng thái:
+State transitions:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DISCONNECTED
-    DISCONNECTED --> CONNECTED: connect thành công
+    DISCONNECTED --> CONNECTED: connect succeeds
     CONNECTED --> DISCONNECTED: disconnect
-    CONNECTED --> DISCONNECTED: mất kết nối / hết hạn
-    DISCONNECTED --> DISCONNECTED: connect thất bại
+    CONNECTED --> DISCONNECTED: connection lost / expired
+    DISCONNECTED --> DISCONNECTED: connect fails
 ~~~
 
-Trạng thái kết nối chỉ được cập nhật sau khi thao tác mô phỏng thành công. Nếu máy chủ mô phỏng không phản hồi, phiên vẫn ở `DISCONNECTED`. Khi disconnect hoặc phát hiện kết nối bị mất, thông tin kết nối phải được xóa để command phụ thuộc không còn khả dụng.
+Connection state is updated only after the simulated operation succeeds. If the simulated server does not respond, the session remains `DISCONNECTED`. When disconnecting or detecting a lost connection, connection info must be cleared so dependent commands become unavailable again.
 
-### Availability thay đổi theo trạng thái
+### Availability Changes with State
 
-| Trạng thái hiện tại | `connect` | `disconnect` | `remote list` | `remote download` |
+| Current State | `connect` | `disconnect` | `remote list` | `remote download` |
 |---|---|---|---|---|
 | `DISCONNECTED` | Available | Unavailable | Unavailable | Unavailable |
 | `CONNECTED` | Unavailable | Available | Available | Available |
-| Kết nối bị mất | Available | Unavailable | Unavailable | Unavailable |
+| Connection lost | Available | Unavailable | Unavailable | Unavailable |
 
-`status` luôn available để người dùng biết phiên đang ở trạng thái nào.
+`status` is always available so users can inspect which state the session is currently in.
 
-## 3. Availability trong Spring Shell hoạt động thế nào?
+## 3. How Does Availability Work in Spring Shell?
 
-Spring Shell biểu diễn trạng thái bằng lớp `Availability`:
+Spring Shell represents status using the `Availability` class:
 
 ~~~java
 Availability.available()
 Availability.unavailable("you are not connected")
 ~~~
 
-`available()` cho biết command có thể được gọi. `unavailable(reason)` cho biết command đang bị khóa và cung cấp lý do. Spring Shell hiển thị lý do này khi người dùng cố chạy command, đồng thời thông tin availability cũng được dùng trong help tích hợp.
+`available()` indicates the command can be invoked. `unavailable(reason)` indicates the command is locked and provides a reason. Spring Shell displays this reason when the user tries to run the command, and availability information is also used in the built-in help.
 
-Ví dụ thông báo:
+Example message:
 
 ~~~text
 shell:>remote list
 Command 'remote list' exists but is not currently available because you are not connected to a remote host.
 ~~~
 
-Lý do truyền vào `unavailable(...)` được nối sau từ “because”. Vì vậy, hãy viết lý do như một cụm tiếp nối tự nhiên, bắt đầu bằng chữ thường và không có dấu chấm cuối câu. Với tiếng Việt, có thể dùng:
+The reason passed to `unavailable(...)` is appended after the word "because". Therefore, write the reason as a natural continuation phrase, starting with lowercase and without a trailing period. For the default setup:
 
-Với thông báo mặc định bằng tiếng Anh của Spring Shell 3.3, reason nên tiếp nối tự nhiên sau từ “because”, ví dụ:
+With Spring Shell 3.3's default English message, the reason should continue naturally after the word "because", for example:
 
 ~~~java
 Availability.unavailable("you are not connected to a remote host")
 ~~~
 
-Nếu ứng dụng đã tùy chỉnh thông báo availability sang tiếng Việt, hãy dịch cả phần mở đầu và reason để câu hiển thị thống nhất.
+If the application localizes the availability message into another language, translate both the prefix and the reason so the displayed sentence reads consistently.
 
-### Gắn availability cho một command
+### Binding Availability to One Command
 
-Đặt `@ShellMethodAvailability` trên method command để chỉ định tên method kiểm tra:
+Place `@ShellMethodAvailability` on the command method to specify the name of the check method:
 
 ~~~java
 @ShellMethod(key = "remote list")
@@ -109,30 +109,30 @@ public String list() {
 public Availability remoteListAvailability() {
     return connected
             ? Availability.available()
-            : Availability.unavailable("bạn chưa kết nối tới máy chủ từ xa");
+            : Availability.unavailable("you are not connected to a remote host");
 }
 ~~~
 
-Method kiểm tra không nhận tham số và trả về `Availability`.
+The check method takes no parameters and returns `Availability`.
 
-### Dùng một availability method cho nhiều command
+### Sharing One Availability Method Across Multiple Commands
 
-Khi nhiều command phụ thuộc cùng trạng thái, đặt annotation trên method kiểm tra và liệt kê tên command:
+When multiple commands depend on the same state, place the annotation on the check method and list the command names:
 
 ~~~java
 @ShellMethodAvailability({"disconnect", "remote list", "remote download"})
 public Availability connectedCommandsAvailability() {
     return connected
             ? Availability.available()
-            : Availability.unavailable("bạn chưa kết nối tới máy chủ từ xa");
+            : Availability.unavailable("you are not connected to a remote host");
 }
 ~~~
 
-Giá trị trong annotation là tên command hoặc alias được đăng ký. Nếu bỏ danh sách, giá trị mặc định `*` áp dụng cho mọi command trong class. Chỉ dùng wildcard khi tất cả command trong class thật sự có cùng điều kiện; nếu không, các command như `status` hoặc `connect` cũng có thể bị khóa ngoài ý muốn.
+The values in the annotation are the registered command names or aliases. If omitted, the default `*` applies to every command in the class. Use the wildcard only when every command in the class truly shares the same condition; otherwise, commands such as `status` or `connect` may be unintentionally locked.
 
-## 4. Tổ chức lớp giữ trạng thái phiên
+## 4. Structuring the Session State Holder Class
 
-Không nên đặt biến `connected` riêng trong từng command. Nếu `connect`, `remote list` và `disconnect` giữ các biến khác nhau, chúng có thể không đồng bộ. Tạo một bean dùng chung để lưu thông tin kết nối:
+Do not store separate `connected` fields inside each command. If `connect`, `remote list`, and `disconnect` hold separate variables, they can fall out of sync. Create a shared bean to hold connection details:
 
 ~~~java
 import java.time.Instant;
@@ -155,12 +155,12 @@ public class RemoteSession {
             throw new IllegalArgumentException("username must not be blank");
         }
 
-        // Mô phỏng một máy chủ không phản hồi để kiểm tra nhánh thất bại.
+        // Simulate an unresponsive server to test the failure branch.
         if ("offline".equalsIgnoreCase(host)) {
             throw new IllegalStateException("the simulated server is unavailable");
         }
 
-        // Chỉ ghi trạng thái sau khi bước kết nối mô phỏng thành công.
+        // Record state only after the simulated connection step succeeds.
         connection = new ConnectionInfo(host, username, Instant.now());
         return connection;
     }
@@ -182,9 +182,9 @@ public class RemoteSession {
 
     public synchronized String describe() {
         if (connection == null) {
-            return "Trạng thái: DISCONNECTED";
+            return "Status: DISCONNECTED";
         }
-        return "Trạng thái: CONNECTED, host=%s, user=%s, since=%s"
+        return "Status: CONNECTED, host=%s, user=%s, since=%s"
                 .formatted(
                         connection.host(),
                         connection.username(),
@@ -199,20 +199,20 @@ public class RemoteSession {
 }
 ~~~
 
-Một số quyết định trong lớp này:
+Several design decisions in this class:
 
-- Thông tin kết nối được gom trong một record bất biến.
-- `synchronized` giữ cho các thao tác đọc và thay đổi trạng thái nhất quán nếu có tác vụ khác truy cập đồng thời.
-- `connect` từ chối kết nối thứ hai khi phiên đang hoạt động.
-- Host `offline` được dành riêng để mô phỏng lỗi kết nối.
-- Trạng thái chỉ được ghi sau khi các bước kiểm tra thành công.
-- `requireConnection()` bảo vệ service khi thao tác cần kết nối.
+- Connection information is grouped into an immutable record.
+- `synchronized` keeps state reads and mutations consistent if other tasks access it concurrently.
+- `connect` rejects a second connection while a session is active.
+- Host `offline` is reserved to simulate a connection failure.
+- State is written only after validation checks succeed.
+- `requireConnection()` protects the service when an operation requires a connection.
 
-Trong ứng dụng thật, phần mô phỏng `offline` sẽ được thay bằng lời gọi client hoặc gateway kết nối. Chỉ gọi `session.connect(...)` sau khi handshake thành công. Nếu handshake thất bại, không được để phiên chuyển sang `CONNECTED`.
+In a real application, the `offline` simulation is replaced by a client or gateway connection call. Call `session.connect(...)` only after the handshake succeeds. If the handshake fails, the session must never transition to `CONNECTED`.
 
-## 5. Tạo service mô phỏng dữ liệu từ xa
+## 5. Creating a Simulated Remote Data Service
 
-Service không cần biết command nào đang available. Nó nhận thông tin kết nối đã được xác thực trạng thái và thực hiện nghiệp vụ:
+The service does not need to know which commands are available. It receives validated connection info and executes business logic:
 
 ~~~java
 import java.util.List;
@@ -237,16 +237,16 @@ public class SimulatedRemoteCatalog {
             throw new IllegalArgumentException("file does not exist: " + fileName);
         }
 
-        return "Đã tải " + fileName + " từ " + connection.host();
+        return "Downloaded " + fileName + " from " + connection.host();
     }
 }
 ~~~
 
-Trong ứng dụng thật, service có thể dùng `connection.host()` để chọn client hoặc endpoint. Không truyền password qua command line trong ví dụ này. Nếu cần credential, hãy dùng cơ chế nhập bí mật hoặc credential provider phù hợp.
+In a real application, the service can use `connection.host()` to pick a client or endpoint. Do not pass passwords via the command line in this example. If credentials are needed, use an appropriate secret input mechanism or credential provider.
 
-## 6. Xây dựng các command điều khiển phiên
+## 6. Building Session-Control Commands
 
-Class dưới đây gom các command có chung trạng thái phiên. `connect` chỉ khả dụng khi chưa kết nối; `disconnect`, `remote list` và `remote download` dùng chung điều kiện connected:
+The class below groups commands sharing session state. `connect` is available only when disconnected; `disconnect`, `remote list`, and `remote download` share the connected condition:
 
 ~~~java
 import org.springframework.shell.Availability;
@@ -270,7 +270,7 @@ public class RemoteCommands {
 
     @ShellMethod(
             key = "connect",
-            value = "Kết nối tới máy chủ từ xa mô phỏng.")
+            value = "Connect to the simulated remote server.")
     @ShellMethodAvailability("connectAvailability")
     public String connect(
             @ShellOption("--host") String host,
@@ -279,8 +279,8 @@ public class RemoteCommands {
         RemoteSession.ConnectionInfo connection =
                 session.connect(host, username);
 
-        return "Đã kết nối tới " + connection.host()
-                + " bằng tài khoản " + connection.username();
+        return "Connected to " + connection.host()
+                + " as user " + connection.username();
     }
 
     public Availability connectAvailability() {
@@ -290,15 +290,15 @@ public class RemoteCommands {
                 : Availability.available();
     }
 
-    @ShellMethod(key = "status", value = "Xem trạng thái phiên kết nối.")
+    @ShellMethod(key = "status", value = "View connection session status.")
     public String status() {
         return session.describe();
     }
 
-    @ShellMethod(key = "disconnect", value = "Ngắt kết nối khỏi máy chủ.")
+    @ShellMethod(key = "disconnect", value = "Disconnect from the server.")
     public String disconnect() {
         session.disconnect();
-        return "Đã ngắt kết nối";
+        return "Disconnected";
     }
 
     @ShellMethodAvailability({
@@ -313,16 +313,16 @@ public class RemoteCommands {
                         "you are not connected to a remote host");
     }
 
-    @ShellMethod(key = "remote list", value = "Liệt kê tệp trên máy chủ.")
+    @ShellMethod(key = "remote list", value = "List files on the server.")
     public String list() {
         RemoteSession.ConnectionInfo connection = session.requireConnection();
-        return "Các tệp trên " + connection.host() + ":\n"
+        return "Files on " + connection.host() + ":\n"
                 + String.join("\n", catalog.listFiles(connection));
     }
 
     @ShellMethod(
             key = "remote download",
-            value = "Tải một tệp từ máy chủ mô phỏng.")
+            value = "Download a file from the simulated server.")
     public String download(@ShellOption("--file") String fileName) {
         RemoteSession.ConnectionInfo connection = session.requireConnection();
         return catalog.download(connection, fileName);
@@ -330,135 +330,135 @@ public class RemoteCommands {
 }
 ~~~
 
-### Tại sao có hai phương thức kiểm tra?
+### Why Are There Two Check Methods?
 
-`connectAvailability()` chỉ kiểm soát command `connect`. Khi phiên đã kết nối, không cho phép gọi connect lần nữa; người dùng cần disconnect trước.
+`connectAvailability()` controls only the `connect` command. When a session is already connected, calling connect again is disallowed; the user must disconnect first.
 
-`connectedCommandsAvailability()` kiểm soát nhóm command cần kết nối. Một phương thức duy nhất giữ cho `disconnect`, `remote list` và `remote download` có cùng quy tắc. Khi session đổi trạng thái, tất cả command trong nhóm cùng thay đổi availability.
+`connectedCommandsAvailability()` controls the group of commands requiring a connection. A single method ensures `disconnect`, `remote list`, and `remote download` share the exact same rule. When the session changes state, every command in the group changes availability together.
 
-`status` không nằm trong nhóm này vì người dùng phải luôn có cách xem trạng thái. Nếu đặt `status` vào nhóm connected, người dùng sẽ không thể hỏi vì sao các command khác đang bị khóa.
+`status` is excluded from this group because users must always have a way to inspect status. If `status` were placed in the connected group, users could not ask why the other commands are locked.
 
-## 7. Chạy thử toàn bộ luồng
+## 7. Running Through the Full Flow
 
-Khởi động ứng dụng ở interactive mode, sau đó thực hiện các lệnh theo thứ tự:
+Start the application in interactive mode, then run the commands in sequence:
 
-### Bước 1: Kiểm tra trạng thái ban đầu
+### Step 1: Check Initial Status
 
 ~~~text
 shell:>status
-Trạng thái: DISCONNECTED
+Status: DISCONNECTED
 ~~~
 
-Command `connect` khả dụng. Các command cần kết nối chưa khả dụng.
+The `connect` command is available. Commands requiring a connection are not yet available.
 
-### Bước 2: Thử command trước khi kết nối
+### Step 2: Try a Command Before Connecting
 
 ~~~text
 shell:>remote list
-Command 'remote list' exists but is not currently available because bạn chưa kết nối tới máy chủ từ xa.
+Command 'remote list' exists but is not currently available because you are not connected to a remote host.
 ~~~
 
-Thông báo cho biết command đã đăng ký nhưng chưa thể thực thi.
+The message indicates that the command is registered but cannot currently execute.
 
-### Bước 3: Kết nối thành công
+### Step 3: Connect Successfully
 
 ~~~text
 shell:>connect --host demo.example.test --user alice
-Đã kết nối tới demo.example.test bằng tài khoản alice
+Connected to demo.example.test as user alice
 
 shell:>status
-Trạng thái: CONNECTED, host=demo.example.test, user=alice, ...
+Status: CONNECTED, host=demo.example.test, user=alice, ...
 ~~~
 
-Sau khi `session.connect(...)` hoàn tất, `connectedCommandsAvailability()` trả về available. `connectAvailability()` trả về unavailable.
+Once `session.connect(...)` finishes, `connectedCommandsAvailability()` returns available. `connectAvailability()` returns unavailable.
 
-### Bước 4: Chạy command phụ thuộc kết nối
+### Step 4: Run Connection-Dependent Commands
 
 ~~~text
 shell:>remote list
-Các tệp trên demo.example.test:
+Files on demo.example.test:
 daily-report.csv
 inventory.json
 users.csv
 
 shell:>remote download --file inventory.json
-Đã tải inventory.json từ demo.example.test
+Downloaded inventory.json from demo.example.test
 ~~~
 
-### Bước 5: Ngắt kết nối
+### Step 5: Disconnect
 
 ~~~text
 shell:>disconnect
-Đã ngắt kết nối
+Disconnected
 
 shell:>status
-Trạng thái: DISCONNECTED
+Status: DISCONNECTED
 ~~~
 
-Sau bước này, `remote list`, `remote download` và `disconnect` trở lại unavailable. `connect` được bật lại.
+After this step, `remote list`, `remote download`, and `disconnect` become unavailable again. `connect` is re-enabled.
 
-### Bước 6: Mô phỏng kết nối thất bại
+### Step 6: Simulate a Failed Connection
 
 ~~~text
 shell:>connect --host offline --user alice
 the simulated server is unavailable
 
 shell:>status
-Trạng thái: DISCONNECTED
+Status: DISCONNECTED
 ~~~
 
-Lớp `RemoteSession` chỉ cập nhật `connection` sau khi kiểm tra mô phỏng thành công. Vì vậy, lỗi kết nối không để lại trạng thái connected giả.
+The `RemoteSession` class updates `connection` only after the simulated check succeeds. Therefore, a connection error does not leave behind a false connected state.
 
-## 8. Availability không thay thế kiểm tra nghiệp vụ
+## 8. Availability Does Not Replace Business Validation
 
-Availability giúp giao diện shell hướng dẫn người dùng. Nó không phải cơ chế bảo mật và không thay thế validation ở service.
+Availability helps the shell UI guide the user. It is not a security mechanism and does not replace validation in the service.
 
-Có ba lý do:
+There are three reasons:
 
-1. Trạng thái có thể thay đổi sau khi shell kiểm tra availability nhưng trước khi command thực thi.
-2. Service có thể được gọi từ một luồng khác, không thông qua command shell.
-3. Một ứng dụng có nhiều người dùng hoặc nhiều tiến trình không thể dựa vào một cờ boolean toàn cục để phân quyền.
+1. State may change after the shell checks availability and before the command executes.
+2. The service might be called from another thread or path rather than through the shell command.
+3. A multi-user or multi-process application cannot rely on a single global boolean flag for authorization.
 
-Vì vậy, command `remote list` vẫn gọi `session.requireConnection()` trước khi truy cập catalog. Service thật cũng phải kiểm tra quyền, trạng thái credential và điều kiện nghiệp vụ của thao tác.
+Therefore, the `remote list` command still calls `session.requireConnection()` before accessing the catalog. A real service must also verify permissions, credential validity, and business preconditions for the operation.
 
-Không dùng availability để che giấu một command nhạy cảm thay cho authorization. Nếu người dùng không có quyền tải tệp, service phải từ chối thao tác ngay cả khi command đang available.
+Do not use availability to hide a sensitive command as a substitute for authorization. If a user lacks permission to download files, the service must reject the operation even when the command is available.
 
-## 9. Quản lý phạm vi và vòng đời của trạng thái phiên
+## 9. Managing Scope and Lifecycle of Session State
 
-Trong bài thực hành, `RemoteSession` là một Spring bean tồn tại trong một application context. Điều này phù hợp với một tiến trình shell và một người vận hành tại một thời điểm.
+In this practice exercise, `RemoteSession` is a Spring bean living inside a single application context. This fits one shell process and one operator at a time.
 
-Hãy phân biệt ba phạm vi:
+Distinguish three scopes:
 
-| Phạm vi | Ví dụ | Nơi lưu trạng thái phù hợp |
+| Scope | Example | Appropriate State Location |
 |---|---|---|
-| Một command invocation | Giá trị option của một lần gọi | Tham số command hoặc `CommandContext` |
-| Một tiến trình shell | Một người vận hành dùng REPL trong một tiến trình | Bean giữ trạng thái trong bộ nhớ |
-| Nhiều người dùng/phiên đồng thời | Nhiều terminal hoặc nhiều người dùng qua một dịch vụ chung | Trạng thái được khóa theo principal hoặc session identifier |
+| Single command invocation | Option values of one call | Command parameters or `CommandContext` |
+| Single shell process | One operator using the REPL in a single process | In-memory state holder bean |
+| Multiple concurrent users/sessions | Multiple terminals or users over a shared service | State keyed by principal or session identifier |
 
-Nếu một ứng dụng phục vụ nhiều người dùng đồng thời, không dùng một field `connection` chung cho mọi người. Một người dùng có thể connect trong khi người khác chưa connect; state singleton sẽ làm availability của hai người ảnh hưởng lẫn nhau. Khi đó, cần một kho trạng thái có khóa theo danh tính người dùng hoặc session ID do lớp tích hợp cung cấp.
+If an application serves multiple concurrent users, do not use a single shared `connection` field for everyone. One user might connect while another has not; singleton state would make one user's availability affect the other. In that case, you need a state store keyed by user identity or a session ID provided by the integration layer.
 
-Trạng thái trong bộ nhớ cũng mất khi tiến trình khởi động lại. Nếu kết nối cần được khôi phục sau restart, phải thiết kế cơ chế reconnect và kiểm tra credential riêng; không serialize một kết nối mạng đang mở rồi xem nó như phiên còn hợp lệ.
+In-memory state is also lost when the process restarts. If a connection must be restored after a restart, design an explicit reconnect flow and credential validation; never serialize an open network connection and treat it as still valid.
 
-### Khi kết nối hết hạn hoặc bị mất
+### When a Connection Expires or Drops
 
-Trong ứng dụng thực tế, connection có thể mất do timeout, server đóng socket hoặc credential hết hạn. Khi phát hiện lỗi:
+In real applications, connections can drop due to timeouts, server-closed sockets, or expired credentials. When an error is detected:
 
-1. Đánh dấu phiên disconnected.
-2. Đóng tài nguyên client cũ.
-3. Xóa token hoặc thông tin tạm thời không còn hợp lệ.
-4. Trả thông báo dễ hiểu.
-5. Để availability provider đọc trạng thái mới ở lần kiểm tra tiếp theo.
+1. Mark the session disconnected.
+2. Close old client resources.
+3. Clear tokens or temporary state that are no longer valid.
+4. Return a clear message.
+5. Let the availability provider read the updated state on the next check.
 
-Không giữ `CONNECTED` chỉ vì lần connect ban đầu từng thành công. Trạng thái phiên phải phản ánh khả năng thực hiện thao tác tại thời điểm hiện tại.
+Do not keep `CONNECTED` simply because the initial connect succeeded. Session state must reflect the ability to perform operations at the current moment.
 
-## 10. Kiểm thử trạng thái và availability
+## 10. Testing State and Availability
 
-Nên kiểm thử hai lớp riêng:
+Test two separate layers:
 
-- Unit test cho state holder và các phương thức availability.
-- Shell integration test để xác nhận Spring Shell thực sự chặn hoặc cho chạy command theo trạng thái.
+- Unit tests for the state holder and availability methods.
+- Shell integration tests to confirm Spring Shell actually blocks or permits commands based on state.
 
-### Unit test cho chuyển trạng thái
+### Unit Test for State Transitions
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -499,7 +499,7 @@ class RemoteSessionTest {
 }
 ~~~
 
-### Unit test cho availability method
+### Unit Test for Availability Methods
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -533,11 +533,11 @@ class RemoteCommandsAvailabilityTest {
 }
 ~~~
 
-Unit test này xác nhận cả hai chiều chuyển trạng thái. Nó không thay thế test đăng ký command vì việc Spring Shell liên kết annotation với method availability cần được kiểm tra ở mức tích hợp.
+This unit test verifies both directions of the state transition. It does not replace command registration tests because Spring Shell's binding between annotations and availability methods must be verified at the integration level.
 
-### Shell integration test với @ShellTest
+### Shell Integration Test with @ShellTest
 
-`ShellTestClient` có thể mở interactive session, gửi chuỗi lệnh và đọc màn hình giả lập. Ví dụ:
+`ShellTestClient` can open an interactive session, send command sequences, and inspect the simulated screen. For example:
 
 ~~~java
 import static org.awaitility.Awaitility.await;
@@ -573,7 +573,7 @@ class RemoteShellAvailabilityTest {
         send(session, "connect --host demo.example.test --user alice");
         await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
                 ShellAssertions.assertThat(session.screen())
-                        .containsText("Đã kết nối tới demo.example.test"));
+                        .containsText("Connected to demo.example.test"));
 
         send(session, "remote list");
         await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
@@ -583,7 +583,7 @@ class RemoteShellAvailabilityTest {
         send(session, "disconnect");
         await().atMost(2, TimeUnit.SECONDS).untilAsserted(() ->
                 ShellAssertions.assertThat(session.screen())
-                        .containsText("Đã ngắt kết nối"));
+                        .containsText("Disconnected"));
     }
 
     private static void send(
@@ -598,22 +598,22 @@ class RemoteShellAvailabilityTest {
 }
 ~~~
 
-Ví dụ dùng `@Import` để đưa ba bean của bài thực hành vào test context. Trong dự án có `@SpringBootApplication` riêng, có thể dùng cấu hình test của ứng dụng thay cho danh sách import. `@DirtiesContext` tạo context mới sau mỗi test method, tránh trạng thái phiên từ test trước ảnh hưởng test sau.
+The example uses `@Import` to bring the three practice beans into the test context. In a project with its own `@SpringBootApplication`, you can use the application's test configuration instead of listing imports. `@DirtiesContext` creates a fresh context after each test method, preventing session state from one test from leaking into the next.
 
-Khi mở rộng bài test, hãy kiểm tra thêm:
+When expanding the test suite, also verify:
 
-- `connect` bị khóa khi đã có phiên kết nối.
-- `disconnect` bị khóa khi chưa kết nối.
-- `remote download` bị khóa trước khi connect.
-- Sau disconnect, `remote list` lại bị từ chối.
-- Host `offline` làm connect thất bại và phiên vẫn disconnected.
-- Help hiển thị lý do unavailable đúng với trạng thái.
+- `connect` is locked when a session is already connected.
+- `disconnect` is locked when not connected.
+- `remote download` is locked before connecting.
+- After disconnect, `remote list` is rejected again.
+- Host `offline` causes connect to fail while leaving the session disconnected.
+- Help displays unavailable reasons matching the current state.
 
-## 11. Nếu dùng Spring Shell 4
+## 11. If Using Spring Shell 4
 
-Spring Shell 4 loại bỏ các annotation legacy `@ShellComponent`, `@ShellMethod`, `@ShellOption` và `@ShellMethodAvailability`. Mô hình mới dùng `@Command` cùng thuộc tính `availabilityProvider`, trỏ tới một bean `AvailabilityProvider`.
+Spring Shell 4 removes the legacy annotations `@ShellComponent`, `@ShellMethod`, `@ShellOption`, and `@ShellMethodAvailability`. The new model uses `@Command` together with the `availabilityProvider` attribute, pointing to an `AvailabilityProvider` bean.
 
-Ví dụ rút gọn:
+Abbreviated example:
 
 ~~~java
 import org.springframework.shell.core.command.annotation.Command;
@@ -634,7 +634,7 @@ public class RemoteCommandsV4 {
     @Command(name = "remote list", availabilityProvider = "connectedAvailability")
     public String list() {
         RemoteSession.ConnectionInfo connection = session.requireConnection();
-        return "Đang liệt kê tệp trên " + connection.host();
+        return "Listing files on " + connection.host();
     }
 
     @Bean
@@ -647,61 +647,61 @@ public class RemoteCommandsV4 {
 }
 ~~~
 
-Đây chỉ là ví dụ chuyển cơ chế availability. Khi nâng cấp toàn bộ command, cần chuyển cả option, argument, package và test API theo migration guide của Spring Shell 4. Không trộn `@ShellMethodAvailability` của v3 với `@Command` của v4 trong cùng một ví dụ.
+This is only an example of migrating the availability mechanism. When upgrading the full command set, migrate options, arguments, packages, and test APIs according to the Spring Shell 4 migration guide. Do not mix v3's `@ShellMethodAvailability` with v4's `@Command` in the same example.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| `remote list` luôn unavailable | State holder không được chia sẻ giữa command và availability method | Inject cùng một bean `RemoteSession` |
-| `remote list` luôn available | Method availability không được phát hiện hoặc annotation trỏ sai tên | Kiểm tra tên method và `@ShellMethodAvailability` |
-| `connect` vẫn chạy khi đã kết nối | Chưa gắn availability riêng cho connect | Thêm `connectAvailability()` |
-| `status` cũng bị khóa | Dùng wildcard `*` cho toàn bộ command trong class | Chỉ liệt kê các command thực sự cần kết nối |
-| Command được bật dù kết nối thất bại | Đặt state connected trước khi handshake thành công | Chỉ cập nhật state sau khi kết nối thành công |
-| Command chạy nhưng service không có connection | Chỉ kiểm tra availability ở giao diện | Gọi `requireConnection()` trong đường nghiệp vụ |
-| Test lúc pass lúc fail | State bean được dùng chung giữa các test | Reset state hoặc dùng `@DirtiesContext` |
-| Người dùng khác thấy trạng thái kết nối của nhau | Dùng một singleton state cho nhiều phiên/người dùng | Lưu state theo principal hoặc session ID |
-| Thông báo unavailable không tự nhiên | Reason có viết hoa hoặc dấu chấm cuối | Viết reason như phần tiếp nối sau “because” |
-| Kết nối cũ vẫn được xem là hợp lệ | Không cập nhật state khi timeout hoặc mất mạng | Xóa connection và đóng client khi phát hiện lỗi |
+| `remote list` is always unavailable | State holder is not shared between command and availability method | Inject the same `RemoteSession` bean |
+| `remote list` is always available | Availability method is not discovered or annotation points to wrong name | Check method name and `@ShellMethodAvailability` |
+| `connect` still runs when already connected | Separate availability not bound to connect | Add `connectAvailability()` |
+| `status` also gets locked | Wildcard `*` used for all commands in the class | List only commands that truly require a connection |
+| Command is enabled even when connection fails | State set to connected before handshake succeeds | Update state only after connection succeeds |
+| Command runs but service has no connection | Availability checked only at the UI layer | Call `requireConnection()` on the business path |
+| Tests pass and fail intermittently | State bean shared across tests | Reset state or use `@DirtiesContext` |
+| Different users see each other's connection state | Single singleton state used for multiple sessions/users | Store state keyed by principal or session ID |
+| Unavailable message reads awkwardly | Reason capitalized or ends with a period | Write reason as a continuation after "because" |
+| Stale connection still treated as valid | State not updated on timeout or network loss | Clear connection and close client when errors occur |
 
-## 13. Checklist hoàn thành bài thực hành
+## 13. Practice Completion Checklist
 
-- Có một bean riêng lưu trạng thái kết nối.
-- Trạng thái ban đầu là disconnected.
-- `connect` chỉ khả dụng khi chưa có kết nối.
-- `disconnect`, `remote list` và `remote download` chỉ khả dụng khi đã kết nối.
-- `status` luôn khả dụng.
-- Kết nối thất bại không làm state chuyển sang connected.
-- Disconnect xóa thông tin kết nối.
-- Các command phụ thuộc gọi `requireConnection()` trước khi xử lý.
-- Availability reason ngắn, dễ hiểu và đúng ngữ cảnh.
-- Unit test xác nhận cả hai chiều chuyển trạng thái.
-- Shell integration test xác nhận command bị chặn và được bật đúng lúc.
-- Test context được reset để không rò trạng thái giữa các test.
-- Phạm vi state phù hợp với số lượng người dùng/phiên thực tế.
-- Có kế hoạch xử lý timeout, mất kết nối và reconnect.
+- A dedicated bean stores connection state.
+- Initial state is disconnected.
+- `connect` is available only when disconnected.
+- `disconnect`, `remote list`, and `remote download` are available only when connected.
+- `status` is always available.
+- Failed connections do not transition state to connected.
+- Disconnect clears connection info.
+- Dependent commands call `requireConnection()` before processing.
+- Availability reasons are short, clear, and contextual.
+- Unit tests verify state transitions in both directions.
+- Shell integration tests verify commands are blocked and enabled at the right times.
+- Test context is reset so state does not leak across tests.
+- State scope matches the actual number of users/sessions.
+- Plans exist for handling timeouts, disconnects, and reconnects.
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-Mở rộng ứng dụng quản trị từ xa:
+Extend the remote administration application:
 
-1. Thêm command `remote upload --file` chỉ khả dụng khi đã kết nối.
-2. Thêm command `connect` không cho kết nối trùng khi phiên đang hoạt động.
-3. Thêm command `status` hiển thị host, username và thời điểm kết nối.
-4. Thêm trạng thái `EXPIRED` khi thời gian kết nối vượt quá giới hạn mô phỏng.
-5. Khi phiên hết hạn, tự chuyển về disconnected và cập nhật availability.
-6. Thêm command `reconnect` chỉ khả dụng khi phiên bị mất hoặc hết hạn.
-7. Tạo test xác nhận command availability thay đổi sau mỗi chuyển trạng thái.
-8. Thử chạy command trước khi kết nối, sau khi kết nối và sau khi disconnect.
-9. Thêm test cho lỗi host `offline` và xác nhận state không bị thay đổi.
-10. Thiết kế phiên bản có nhiều người dùng, lưu state theo user ID thay vì một field toàn cục.
+1. Add a `remote upload --file` command available only when connected.
+2. Add a `connect` check preventing duplicate connections when a session is active.
+3. Add a `status` output showing host, username, and connection timestamp.
+4. Add an `EXPIRED` state when connection duration exceeds a simulated limit.
+5. When a session expires, automatically transition back to disconnected and update availability.
+6. Add a `reconnect` command available only when the session was lost or expired.
+7. Write tests confirming command availability updates after each state transition.
+8. Try running commands before connecting, after connecting, and after disconnecting.
+9. Add a test for the `offline` host error and verify state remains unchanged.
+10. Design a multi-user version storing state per user ID instead of a single global field.
 
-Khi hoàn thành, hãy giải thích vì sao availability là một phần của trải nghiệm command, còn việc kiểm tra kết nối và quyền truy cập vẫn phải nằm trong service nghiệp vụ.
+When finished, explain why availability is part of the command experience while connection checks and access control must still reside in the business service.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Command Availability](https://docs.spring.io/spring-shell/reference/3.3/commands/availability.html): `Availability`, `@ShellMethodAvailability`, availability method dùng chung và thông báo unavailable.
-- [Spring Shell 3.3 – Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html): `@ShellTest`, `ShellTestClient`, interactive session và kiểm tra màn hình.
-- [Spring Shell 3.3.0 – ShellMethodAvailability API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/ShellMethodAvailability.html): cách ánh xạ availability method tới command name hoặc alias.
-- [Spring Shell 3.3.0 – Availability API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/Availability.html): trạng thái available/unavailable và lý do.
-- [Spring Shell – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): chuyển từ annotation legacy sang `@Command` và `availabilityProvider`.
+- [Spring Shell 3.3 – Command Availability](https://docs.spring.io/spring-shell/reference/3.3/commands/availability.html): `Availability`, `@ShellMethodAvailability`, shared availability methods, and unavailable messages.
+- [Spring Shell 3.3 – Testing Basics](https://docs.spring.io/spring-shell/reference/3.3/testing/basics.html): `@ShellTest`, `ShellTestClient`, interactive sessions, and screen assertions.
+- [Spring Shell 3.3.0 – ShellMethodAvailability API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/ShellMethodAvailability.html): mapping availability methods to command names or aliases.
+- [Spring Shell 3.3.0 – Availability API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/Availability.html): available/unavailable states and reasons.
+- [Spring Shell – v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): migrating from legacy annotations to `@Command` and `availabilityProvider`.

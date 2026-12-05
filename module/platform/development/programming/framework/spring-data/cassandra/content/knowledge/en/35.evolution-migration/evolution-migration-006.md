@@ -1,17 +1,17 @@
-# Backfill theo token range hoặc partition với giới hạn tải trong Spring Data Cassandra
+# Backfilling by Token Range or Partition with Load Throttling in Spring Data Cassandra
 
-Khi ứng dụng dùng **Spring Data Cassandra** cần đổi mô hình dữ liệu theo truy vấn mới, tạo thêm bảng phi chuẩn hóa hoặc chia lại partition để giảm điểm nóng, chỉ tạo schema mới chưa đủ: dữ liệu lịch sử vẫn nằm ở bảng cũ. **Backfill** là tiến trình đọc dữ liệu nguồn và ghi vào bảng đích, có thể tạm dừng, tiếp tục sau lỗi, đối soát dữ liệu và bảo vệ hiệu năng Cassandra.
+When an application using **Spring Data Cassandra** needs to change its data model for new queries, add denormalized tables, or re-partition to reduce hotspots, simply creating the new schema is not enough: historical data still resides in the old table. **Backfilling** is the process of reading source data and writing it to the target table with support for pausing, resuming after failures, reconciling data, and protecting Cassandra performance.
 
-Vì Apache Cassandra phân phối dữ liệu theo **partition key** trên một vòng token (*token ring*), có hai cách chia công việc thường gặp:
+Because Apache Cassandra distributes data by **partition key** across a *token ring*, there are two common ways to split the work:
 
-- **Theo partition:** biết trước toàn bộ partition key cần di trú và đọc từng partition bằng truy vấn đúng khóa.
-- **Theo token range:** chia miền token thành các khoảng, quét các partition thuộc từng khoảng. Phù hợp khi không có danh mục partition key đầy đủ.
+- **By partition:** you know the complete set of partition keys to migrate in advance and read each partition with a keyed query.
+- **By token range:** divide the token space into intervals and scan partitions belonging to each range. Suitable when no complete partition-key catalog exists.
 
-Bài học phân tích lựa chọn giữa hai cách, tổ chức paging/checkpoint, triển khai worker bằng Java Driver 4.x và Reactor bên cạnh Spring Data Cassandra, giới hạn concurrency và QPS, xử lý dữ liệu thay đổi trong khi quét, retry idempotent và xác minh trước khi cutover.
+This lesson analyzes choosing between the two approaches, organizing paging/checkpoints, implementing workers with Java Driver 4.x and Reactor alongside Spring Data Cassandra, capping concurrency and QPS, handling live data mutations during scans, idempotent retries, and pre-cutover verification.
 
-## 1. Bài toán di trú bảng theo truy vấn
+## 1. The Query-Driven Table Migration Problem
 
-Giả sử dữ liệu gốc lưu sự kiện bất biến theo ID:
+Suppose the source table stores immutable events by ID:
 
 ~~~sql
 CREATE TABLE events_by_id (
@@ -22,7 +22,7 @@ CREATE TABLE events_by_id (
 );
 ~~~
 
-Ứng dụng hiện cần đọc sự kiện theo tài khoản và tháng. Truy vấn tương lai nên có bảng đích với partition key phù hợp:
+The application now needs to read events by account and month. Future queries should have a target table with a suitable partition key:
 
 ~~~sql
 CREATE TABLE events_by_account_month (
@@ -35,7 +35,7 @@ CREATE TABLE events_by_account_month (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ~~~
 
-Đích dùng partition key tổng hợp `(account_id, month_bucket)` và clustering key `(occurred_at, event_id)`. Bucket tháng được tính theo UTC, ví dụ sự kiện ngày 2026-11-25 có `month_bucket=202611`. Cách này giới hạn phạm vi mỗi partition, tránh lịch sử một tài khoản lớn thành một partition không giới hạn.
+The target uses a composite partition key `(account_id, month_bucket)` and clustering key `(occurred_at, event_id)`. The monthly bucket is calculated in UTC—for example, an event on 2026-11-25 gets `month_bucket=202611`. This bounds each partition's scope and prevents a large account's history from becoming an unbounded partition.
 
 ~~~sql
 SELECT event_id, occurred_at, event_type
@@ -44,53 +44,53 @@ WHERE account_id = ? AND month_bucket = ?
 LIMIT 100;
 ~~~
 
-`LIMIT 100` chỉ giới hạn kết quả truy vấn; không thay thế paging hoặc giới hạn tải. Thứ tự clustering được bảo đảm **trong partition** chứ không tạo thứ tự toàn cục cho mọi tài khoản.
+`LIMIT 100` only caps the query result; it does not replace paging or load throttling. Clustering order is guaranteed **within a partition**, not globally across all accounts.
 
-Trong phần mã chính, giả định sự kiện **bất biến**: một `event_id` luôn có cùng `account_id`, `occurred_at` và `event_type`; không UPDATE, DELETE hay TTL trên sự kiện. Nhờ vậy, ghi cùng một bản sao vào cùng primary key đích nhiều lần có kết quả nghiệp vụ như một lần. Mục 7 giải thích các rủi ro khi giả định này không đúng.
+In the main code examples, events are assumed **immutable**: a given `event_id` always has the same `account_id`, `occurred_at`, and `event_type`, with no UPDATEs, DELETEs, or TTLs on events. Consequently, writing the same copy to the same target primary key multiple times has the same business effect as writing once. Section 7 explains the risks when that assumption does not hold.
 
 ~~~mermaid
 flowchart LR
-    A["events_by_id<br/>PK: event_id"] --> B["Backfill theo partition / token"]
+    A["events_by_id<br/>PK: event_id"] --> B["Backfill by partition / token"]
     B --> C["events_by_account_month<br/>PK: account_id, month_bucket"]
-    D["Ghi mới hoặc CDC"] --> C
-    E["Checkpoint / Manifest"] -. "Đã xử lý đến đâu" .-> B
-    F["Giới hạn tải"] -. "Concurrency và RPS" .-> B
+    D["Live writes or CDC"] --> C
+    E["Checkpoint / Manifest"] -. "Progress so far" .-> B
+    F["Load throttling"] -. "Concurrency and RPS" .-> B
 ~~~
 
-## 2. Chọn quét theo partition hay token range
+## 2. Choosing Partition Scans vs. Token-Range Scans
 
-| Tiêu chí | Quét theo partition | Quét theo token range |
+| Criterion | Partition Scan | Token-Range Scan |
 | --- | --- | --- |
-| Điều kiện | Có **danh mục partition key đầy đủ**. | Không cần danh mục key; biết cấu trúc key và partitioner. |
-| Truy vấn | `WHERE partition_key = ?`. | `WHERE token(partition_key) >= ? AND token(partition_key) < ?`. |
-| Khả năng giới hạn công việc | Theo số partition, số row hoặc clustering range. | Theo các subrange token và số page/row. |
-| Hiệu quả đọc | Thường tốt hơn nếu có key; Cassandra định tuyến tới replica của partition. | Có thể tốn nhiều I/O khi quét hàng loạt partition trên cluster. |
-| Tính đầy đủ | Phụ thuộc độ đầy đủ và cập nhật của danh mục key. | Phụ thuộc độ bao phủ các khoảng token và sự thay đổi dữ liệu trong lúc quét. |
-| Checkpoint | Từng key hoặc nhóm key; partition lớn cần paging. | Từng range; nên chia đủ nhỏ để có thể chạy lại. |
-| Rủi ro | Thiếu key, hot/large partition, danh mục không nhất quán. | Lỗi ranh giới, tải cao, các range có lượng dữ liệu không đều. |
+| Prerequisite | Has a **complete partition-key catalog**. | No key catalog needed; knows key structure and partitioner. |
+| Query | `WHERE partition_key = ?`. | `WHERE token(partition_key) >= ? AND token(partition_key) < ?`. |
+| Work bounding | By partition count, row count, or clustering range. | By token subranges and page/row count. |
+| Read efficiency | Often better when keys are known; Cassandra routes to the partition's replicas. | Can incur heavy I/O scanning bulk partitions across the cluster. |
+| Completeness | Depends on completeness and freshness of the key catalog. | Depends on token-interval coverage and live mutations during the scan. |
+| Checkpointing | Per key or batch of keys; large partitions require paging. | Per range; keep ranges small enough to re-run safely. |
+| Risks | Missing keys, hot/large partitions, inconsistent catalog. | Boundary bugs, high load, uneven data distribution across ranges. |
 
-**Ưu tiên partition** nếu một hệ thống upstream sở hữu danh mục key đáng tin cậy. Ví dụ bảng nguồn có partition key `account_id` và đã có manifest đầy đủ mọi tài khoản cần xử lý: worker có thể đọc `WHERE account_id = ?` và paging theo clustering key.
+**Prefer partition scans** if an upstream system owns a reliable key catalog. For example, if the source table is partitioned by `account_id` and a complete manifest of every account to migrate exists, workers can query `WHERE account_id = ?` and page over the clustering key.
 
-Trong ví dụ `events_by_id`, partition key nguồn là `event_id`. Danh sách `account_id` **không giúp đọc trực tiếp** nguồn theo tài khoản; nếu có danh sách toàn bộ `event_id`, mới có thể quét theo partition bằng `WHERE event_id = ?`. Khi không có danh mục đầy đủ, quét theo token là một lựa chọn thực tế.
+In the `events_by_id` example, the source partition key is `event_id`. A list of `account_id`s **does not let you query** the source directly by account; only a complete list of `event_id`s would allow partition scans via `WHERE event_id = ?`. Without a complete catalog, token-range scanning is a practical alternative.
 
-Với partition key tổng hợp như `PRIMARY KEY ((tenant_id, bucket_id), occurred_at)`, phải dùng **đủ cả `tenant_id` và `bucket_id`** cho truy vấn partition; token scan phải dùng `token(tenant_id, bucket_id)` với đúng thứ tự thành phần.
+For a composite partition key like `PRIMARY KEY ((tenant_id, bucket_id), occurred_at)`, you must supply **both `tenant_id` and `bucket_id`** in partition queries; token scans must use `token(tenant_id, bucket_id)` in the exact column order.
 
-Không coi một câu `SELECT * FROM events_by_id` chạy đến hết là kiến trúc backfill an toàn: thiếu cơ chế chia việc, giới hạn tải, resume và kiểm soát độ nhất quán khi nguồn có thay đổi.
+Never treat a single `SELECT * FROM events_by_id` run to completion as a safe backfill architecture: it lacks work splitting, load throttling, resumability, and consistency control when the source changes.
 
-## 3. Chia token range đúng ranh giới
+## 3. Splitting Token Ranges with Correct Boundaries
 
-Partitioner chuyển partition key thành token để phân phối dữ liệu. Với **`Murmur3Partitioner`**, token thuộc miền số nguyên có dấu 64-bit:
+A partitioner hashes the partition key into a token to distribute data. With **`Murmur3Partitioner`**, tokens span the 64-bit signed integer space:
 
 \[
 \text{min}=-2^{63}, \qquad \text{max}=2^{63}-1.
 \]
 
-Có thể tạo manifest của các khoảng rời nhau theo quy ước:
+You can generate a manifest of disjoint intervals by convention:
 
-- Mọi range trung gian là **`[lowerInclusive, upperExclusive)`**.
-- Range đầu bắt đầu ở `Long.MIN_VALUE`, **bao gồm** token nhỏ nhất.
-- Range cuối dùng **`[lowerInclusive, Long.MAX_VALUE]`** để bao gồm token lớn nhất.
-- Range tiếp theo bắt đầu đúng tại cận trên của range trước; không có lỗ hoặc chồng lấn.
+- Every intermediate range is **`[lowerInclusive, upperExclusive)`**.
+- The first range starts at `Long.MIN_VALUE`, **inclusive** of the minimum token.
+- The last range uses **`[lowerInclusive, Long.MAX_VALUE]`** to include the maximum token.
+- Each subsequent range starts strictly at the previous range's upper bound; zero gaps or overlaps.
 
 ~~~text
 Long.MIN_VALUE                                   Long.MAX_VALUE
@@ -99,7 +99,7 @@ Long.MIN_VALUE                                   Long.MAX_VALUE
           range A              range B             range C
 ~~~
 
-Quét một khoảng trung gian trên nguồn có partition key đơn `event_id`:
+Scanning an intermediate range on a source with single partition key `event_id`:
 
 ~~~sql
 SELECT event_id, account_id, occurred_at, event_type
@@ -107,62 +107,62 @@ FROM events_by_id
 WHERE token(event_id) >= ? AND token(event_id) < ?;
 ~~~
 
-Range cuối thay dấu so sánh bên phải thành `<= ?`. Khi binding token dạng `long`, **chỉ áp dụng trực tiếp ví dụ này với `Murmur3Partitioner`**. Kiểm tra partitioner thực tế của cluster trước khi lập manifest; một số partitioner khác không dùng token kiểu `bigint` giống ví dụ.
+The final range changes the right-hand comparison operator to `<= ?`. When binding tokens as `long`, **apply this example directly only with `Murmur3Partitioner`**. Verify your cluster's actual partitioner before building the manifest; some other partitioners do not use `bigint` tokens like this example.
 
-**Không tính `Long.MAX_VALUE + 1` bằng `long`** vì sẽ overflow. Nếu sinh N range trải đều miền token, dùng `BigInteger` để tính các boundary trung gian và xác minh giá trị trước khi đổi về `long`. Các khoảng token dài bằng nhau không có nghĩa chứa số row hoặc kích thước dữ liệu bằng nhau: cần đo và có thể chia nhỏ work unit quá nặng.
+**Do not compute `Long.MAX_VALUE + 1` in `long`** because it overflows. When generating N evenly spaced ranges across the token domain, use `BigInteger` to compute intermediate boundaries and validate values before converting back to `long`. Equal-length token intervals do not guarantee equal row counts or data sizes: measure and subdivide overly heavy work units as needed.
 
-### Vì sao checkpoint mỗi `lastToken` không đủ?
+### Why Checkpointing Only `lastToken` Is Not Enough
 
-Giả sử một page chứa nhiều row cùng partition, worker ghi được một nửa rồi crash. Nếu chỉ nhớ token của row cuối và lần sau đọc `token(pk) > lastToken`, những row chưa ghi thuộc cùng partition/token sẽ **bị bỏ sót**. Hash collision giữa các partition khác nhau cũng có thể xảy ra.
+Suppose a page contains multiple rows in the same partition, and the worker writes half of them before crashing. If it only persisted the last row's token and later resumed with `token(pk) > lastToken`, the unwritten rows sharing that partition/token would be **skipped**. Hash collisions across distinct partitions can also occur.
 
-Giải pháp đơn giản, tin cậy: đánh dấu **toàn range `DONE`** chỉ sau khi tất cả page và write của range đã được xác nhận. Nếu crash giữa range, replay **toàn range** bằng các phép ghi idempotent. Chia range nhỏ giúp việc replay rẻ hơn.
+A simple, reliable solution: mark the **entire range `DONE`** only after all pages and writes in that range are acknowledged. If a crash happens mid-range, replay the **entire range** using idempotent writes. Keeping ranges small makes replays cheap.
 
-Nếu muốn lưu paging state để resume giữa range, phải tính đến CQL statement cố định, phiên bản driver/protocol, paging state dạng opaque và sự biến động nguồn; **paging state không phải ảnh chụp nhất quán của dữ liệu**. Không tự coi nó là một cursor có thể tiếp tục mãi sau khi schema hoặc truy vấn thay đổi.
+If you attempt to persist paging states to resume mid-range, you must account for fixed CQL statements, driver/protocol versions, opaque paging states, and source mutations; **a paging state is not a consistent snapshot of the data**. Never treat it as a cursor resumable indefinitely across schema or query changes.
 
-## 4. Thiết kế worker với checkpoint bền vững
+## 4. Designing Workers with Durable Checkpoints
 
-Một job lớn nên có **manifest các work unit** và nhiều worker có lease:
+A large job should maintain a **manifest of work units** and multiple lease-based workers:
 
 ~~~mermaid
 flowchart TD
-    P["Sinh manifest"] --> Q["PENDING"]
-    Q --> W["Worker claim lease"]
-    W --> S["Đọc partition/range + paging"]
-    S --> T["Điều tiết read/write"]
-    T --> I["UPSERT bảng đích"]
-    I --> A{"Mọi page/write đã ack?"}
-    A -- "Không" --> F["FAILED / retry với backoff"]
+    P["Generate manifest"] --> Q["PENDING"]
+    Q --> W["Worker claims lease"]
+    W --> S["Read partition/range + paging"]
+    S --> T["Throttle reads/writes"]
+    T --> I["UPSERT target table"]
+    I --> A{"All pages/writes acked?"}
+    A -- "No" --> F["FAILED / retry with backoff"]
     F --> Q
-    A -- "Có" --> D["Checkpoint DONE"]
-    D --> V["Đối soát và đồng bộ thay đổi"]
+    A -- "Yes" --> D["Checkpoint DONE"]
+    D --> V["Reconcile and sync live changes"]
 ~~~
 
-Một work unit nên lưu:
+Each work unit should track:
 
-| Thuộc tính | Công dụng |
+| Attribute | Purpose |
 | --- | --- |
-| `job_id`, `work_id` | Định danh đợt di trú và unit. |
-| `lower_token`, `upper_token`, `upper_inclusive` | Ranh giới quét token; hoặc `partition_key` đầy đủ nếu chia theo partition. |
+| `job_id`, `work_id` | Identifies the migration run and unit. |
+| `lower_token`, `upper_token`, `upper_inclusive` | Token-scan bounds; or full `partition_key` when sharding by partition. |
 | `state` | `PENDING`, `LEASED`, `DONE`, `FAILED`. |
-| `lease_owner`, `lease_until`, `fencing_version` | Chặn worker cũ ghi checkpoint của lease mới. |
-| `attempts`, `rows_read`, `write_acks`, `error_class` | Thống kê/retry và điều tra. |
-| `migration_version`, `started_at`, `finished_at` | Phát hiện job chạy mã chuyển đổi khác phiên bản. |
+| `lease_owner`, `lease_until`, `fencing_version` | Prevents a stale worker from overwriting a newer lease's checkpoint. |
+| `attempts`, `rows_read`, `write_acks`, `error_class` | Metrics/retries and investigation. |
+| `migration_version`, `started_at`, `finished_at` | Detects workers running mismatched migration code versions. |
 
-Quy trình:
+Workflow:
 
-1. Claim một unit và lấy lease bền vững; chỉ một worker được quyền **đánh dấu kết quả** theo phiên bản lease hiện hành.
-2. Đọc từng page, ghi các row vào bảng đích trong giới hạn tải, chờ tất cả write được xác nhận.
-3. Nếu bất kỳ page hoặc write gặp lỗi chưa xử lý được, **không đánh dấu `DONE`**; đưa unit trở lại hàng retry có kiểm soát.
-4. Khi toàn bộ range hoàn tất, đánh dấu `DONE` bằng thao tác bền vững, có xác nhận và kiểm tra fencing.
-5. Sau restart, chỉ lấy unit còn công việc. Chấp nhận thực tế hai worker có thể từng chạy trùng khi lease hết hạn; nội dung ghi phải hỗ trợ **at-least-once**.
+1. Claim a unit and acquire a durable lease; only the worker holding the active fencing version may **record completion**.
+2. Read each page, write rows to the target within load bounds, and wait for all writes to be acknowledged.
+3. If any page or write encounters an unhandled failure, **do not mark `DONE`**; return the unit to a controlled retry queue.
+4. Once the whole range finishes, persist `DONE` durably with confirmation and fencing verification.
+5. After restarts, pick up only incomplete units. Accept that two workers may briefly overlap when a lease expires; target writes must support **at-least-once** execution.
 
-Conditional update/LWT có thể phù hợp để điều phối **một số ít record trạng thái** nếu cần, nhưng không nên dùng LWT cho từng row dữ liệu chỉ để ghi dấu backfill. Ghi trạng thái `DONE` xác nhận tiến trình worker, **chưa tự chứng minh dữ liệu đích đã đồng bộ với mọi thay đổi mới nhất**.
+Conditional updates/LWT can fit coordinating **a small number of status records** if needed, but never use LWT on every data row solely to mark backfill progress. Recording `DONE` confirms worker progress; **it does not by itself prove target data matches all latest live changes**.
 
-## 5. Worker đọc theo token và ghi bất đồng bộ bằng Java Driver + Reactor
+## 5. Worker Reading by Token and Writing Asynchronously with Java Driver + Reactor
 
-Spring Data Cassandra hỗ trợ entity mapping, repository và `CassandraTemplate`; còn một backfill scan token theo paging có thể dùng **`CqlSession` của Java Driver 4.x** để điều khiển statement rõ ràng. Worker không thay thế toàn bộ đường truy cập repository của ứng dụng.
+Spring Data Cassandra handles entity mapping, repositories, and `CassandraTemplate`; meanwhile, a paginated token-scan backfill can use **Java Driver 4.x's `CqlSession`** for explicit statement control. The worker does not replace the application's repository access layer.
 
-Ví dụ dưới đây thực hiện **một token range**, đọc tuần tự từng page nguồn và cho phép tối đa tám lệnh ghi target chạy đồng thời **trong một page**.
+The example below processes **a single token range**, reading source pages sequentially and allowing up to eight concurrent target writes **within one page**.
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -185,7 +185,7 @@ final class EventRangeBackfill {
         this.session = session;
     }
 
-    // Boundaries phải được sinh cho Murmur3Partitioner.
+    // Boundaries must be generated for Murmur3Partitioner.
     Mono<Void> range(long lowerInclusive, long upper,
                      boolean includeUpper) {
         String upperPredicate = includeUpper ? "<= ?" : "< ?";
@@ -235,7 +235,7 @@ final class EventRangeBackfill {
             .addPositionalValue(row.getUuid("event_id"))
             .addPositionalValue(row.getString("event_type"))
             .setConsistencyLevel(DefaultConsistencyLevel.LOCAL_QUORUM)
-            .setIdempotent(true) // Chỉ an toàn vì event bất biến.
+            .setIdempotent(true) // Safe only because events are immutable.
             .build();
 
         return Mono.fromCompletionStage(() -> session.executeAsync(upsert))
@@ -244,13 +244,13 @@ final class EventRangeBackfill {
 }
 ~~~
 
-Các giả định: source/target đã có schema, trường bắt buộc không `null`, keyspace/cluster hỗ trợ consistency level `LOCAL_QUORUM`. Đoạn mã chỉ xử lý **một range**, chưa bao gồm manifest, checkpoint, rate limiter tổng thể hoặc retry. Caller phải bắt `onError` và không đánh dấu `DONE` khi pipeline lỗi.
+Assumptions: source/target schemas exist, required fields are non-`null`, and the keyspace/cluster supports `LOCAL_QUORUM`. This code processes only **one range** and omits the manifest, checkpointing, global rate limiter, and retries. Callers must catch `onError` and avoid marking `DONE` when the pipeline fails.
 
-Nếu một ghi gặp lỗi, `flatMap` có thể hủy subscription của các ghi khác, nhưng việc hủy ở phía client **không bảo đảm** Cassandra đã dừng/rollback các mutation đang chạy. Vì vậy một lần replay có thể viết lại những row đã ghi thành công từ lần trước; đây là lý do dữ liệu đích phải idempotent.
+If a write fails, `flatMap` may cancel subscriptions for sibling writes, yet client-side cancellation **does not guarantee** Cassandra stops or rolls back in-flight mutations. Consequently, a replay may re-write rows that succeeded in the previous attempt; this is why target writes must be idempotent.
 
-### Giới hạn số range chạy cùng lúc
+### Limiting Concurrent Ranges
 
-Một coordinator có thể xử lý manifest bằng `Flux` với giới hạn số inner subscriptions:
+A coordinator can process a manifest via `Flux` while capping active inner subscriptions:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -259,7 +259,7 @@ import reactor.core.publisher.Mono;
 record TokenUnit(long fromInclusive, long to, boolean includeUpper) {}
 
 interface CheckpointStore {
-    // Lưu trạng thái bền vững và kiểm tra quyền lease/fencing.
+    // Persist status durably and verify lease/fencing ownership.
     Mono<Void> markDone(TokenUnit unit);
 }
 
@@ -280,13 +280,13 @@ final class BackfillCoordinator {
 }
 ~~~
 
-Đây là **đoạn mã minh họa phần điều phối**: `claimedUnits` và `CheckpointStore` phải được cung cấp bởi hệ thống manifest/lease; `markDone` trả về `Mono<Void>` đại diện cho **thao tác checkpoint bền vững có kiểm tra lease/fencing**. Nhờ `then(Mono.defer(...))`, thao tác đánh dấu `DONE` chỉ bắt đầu sau khi scan và mọi ghi của unit hoàn tất thành công. Bản thân ví dụ chưa hiện thực checkpoint store hoặc cơ chế claim lease.
+This snippet **illustrates coordination**: `claimedUnits` and `CheckpointStore` must be backed by the manifest/lease system; `markDone` returns a `Mono<Void>` representing a **durable checkpoint write guarded by lease/fencing checks**. Because of `then(Mono.defer(...))`, marking `DONE` only begins once the scan and all writes for the unit succeed. The example itself does not implement the checkpoint store or lease claiming.
 
-Với 4 range và 8 ghi/range, pipeline có tối đa khoảng **32 write target in-flight** nếu không có nguồn request khác; số này không bao gồm retries/speculative execution nội bộ driver và những pod khác. `flatMap(..., 4)` giới hạn **một subscription**, không giới hạn toàn cluster.
+With 4 ranges and 8 writes/range, the pipeline keeps at most roughly **32 target writes in flight** if no other request sources exist; this excludes internal driver retries/speculative executions and other pods. `flatMap(..., 4)` bounds **one subscription**, not the entire cluster.
 
-### Quét theo partition với key đầy đủ
+### Scanning by Partition with Full Key
 
-Nếu nguồn được thiết kế theo `account_id` (một mô hình **khác** với `events_by_id`), và có manifest đầy đủ các account, worker nên đọc trực tiếp partition:
+If the source is keyed by `account_id` (a **different** model from `events_by_id`) and a complete manifest of accounts is available, workers should read partitions directly:
 
 ~~~java
 SimpleStatement byPartition = SimpleStatement.builder(
@@ -298,43 +298,43 @@ SimpleStatement byPartition = SimpleStatement.builder(
     .build();
 ~~~
 
-Đoạn code chỉ hợp lệ khi bảng `events_by_account` có partition key `account_id`; không thể dùng query này trên bảng nguồn chỉ được khóa bởi `event_id`. Một partition lớn vẫn cần paging và giới hạn tải. Nếu manifest chỉ chứa `tenant_id` mà partition key thật là `(tenant_id, bucket_id)`, manifest chưa đủ để khẳng định đã xử lý hết dữ liệu.
+This snippet is valid only when `events_by_account` has partition key `account_id`; you cannot run it against a source table keyed solely by `event_id`. Large partitions still require paging and throttling. If the manifest only lists `tenant_id` while the true partition key is `(tenant_id, bucket_id)`, that manifest is insufficient to guarantee complete coverage.
 
-## 6. Giới hạn tải: concurrency, RPS, queue và deadline
+## 6. Load Throttling: Concurrency, RPS, Queues, and Deadlines
 
-Backfill là workload nền, nên ưu tiên SLA/SLO của request người dùng. **Concurrency limit** kiểm soát bao nhiêu request đang chạy, còn **rate limit** kiểm soát bao nhiêu request mới có thể gửi theo giây. Cần dùng cả hai: khi Cassandra trả lời rất nhanh, giới hạn 32 request đồng thời vẫn có thể tạo hàng nghìn request/giây.
+Backfilling is a background workload, so user-request SLAs/SLOs take priority. **Concurrency limits** cap how many requests run simultaneously, whereas **rate limits** cap how many new requests are dispatched per second. Both are required: when Cassandra responds very quickly, a limit of 32 concurrent requests can still generate thousands of requests per second.
 
-| Thông số minh họa | Mức dùng trong thử nghiệm | Ý nghĩa |
+| Illustrative Parameter | Test Setting | Purpose |
 | --- | ---: | --- |
-| Số range đang chạy | 4 | Tránh mở quá nhiều scan cùng lúc. |
-| Ghi đồng thời/range | 8 | Giới hạn số target writes từ một page. |
-| `pageSize` | 200 row | Giới hạn bộ nhớ và kích thước page. |
-| Tổng write attempts/s | 300 | Giới hạn QPS kể cả retry. |
-| Queue chờ permit | 64 | Không dồn vô hạn công việc khi cluster chậm. |
-| Retry sau lỗi tạm thời | Tối đa 2 lần thêm nếu còn deadline | Tránh khuếch đại sự cố. |
+| Concurrent ranges | 4 | Avoid opening too many simultaneous scans. |
+| Concurrent writes/range | 8 | Bound target writes spawned per page. |
+| `pageSize` | 200 rows | Bound memory footprint and page size. |
+| Total write attempts/s | 300 | Cap QPS including retries. |
+| Permit wait queue | 64 | Prevent unbounded work accumulation when cluster slows. |
+| Retries on transient errors | Up to 2 more attempts within deadline | Avoid amplifying incidents. |
 
-**Các số liệu là ví dụ để tuning, không phải cấu hình khuyến nghị**. Giá trị thực phụ thuộc replication factor, consistency level, kích thước row, tổng node, network, compaction, partition distribution và traffic ứng dụng.
+**These numbers are tuning examples, not recommended defaults.** Real settings depend on replication factor, consistency level, row size, node count, network, compaction, partition distribution, and live application traffic.
 
-### Gate trước mỗi request
+### Gating Every Request
 
-Đặt **rate gate dùng chung** trước lệnh gọi `CqlSession.executeAsync(...)`, tính cả các attempt retry và page fetch. Một giao diện giả lập bằng Reactor:
+Place a **shared rate gate** in front of `CqlSession.executeAsync(...)`, counting retry attempts and page fetches as well. Illustrative Reactor sketch:
 
 ~~~java
-// Pseudocode: rateGate là thành phần được dùng chung,
-// có queue hữu hạn và deadline rõ ràng.
+// Pseudocode: rateGate is a shared component
+// with a bounded queue and explicit deadline.
 Mono<Void> writeWithRateLimit(Row row) {
     return rateGate.acquireWritePermit()
         .then(Mono.defer(() -> writeEvent(row)));
 }
 ~~~
 
-Thay `this::writeEvent` trong `copyPage` bằng `this::writeWithRateLimit`. Đây là pseudocode vì `rateGate` cần hiện thực bằng token bucket hoặc thư viện rate limiter phù hợp với hệ thống. Nếu một job có nhiều pod, cần **quota toàn job** hoặc phân bổ quota cố định theo pod; giới hạn 300 RPS **mỗi pod** với 10 pod có thể tạo 3.000 RPS tổng cộng.
+Replace `this::writeEvent` in `copyPage` with `this::writeWithRateLimit`. This is pseudocode because `rateGate` must be implemented via a token bucket or rate-limiter library suited to your stack. If a job runs across multiple pods, enforce a **job-wide quota** or fixed per-pod allocation; a 300 RPS limit **per pod** across 10 pods generates 3,000 RPS total.
 
-Hạn mức cần tính **attempt**, không chỉ số hàng nghiệp vụ; mỗi retry là một request thật. Đừng để queue chờ kéo dài vượt deadline; một request đã mất phần lớn thời gian ở queue thường sẽ timeout dù chưa chạy CQL.
+Quotas must count **attempts**, not just logical rows; each retry is a real request. Do not let waiting queues exceed request deadlines; a request spending most of its budget in a queue will likely time out before executing CQL.
 
-### Hạn mức của Java Driver
+### Java Driver Throttling
 
-Java Driver 4.x có `ConcurrencyLimitingRequestThrottler` để giới hạn số request in-flight và queue ở cấp `CqlSession`:
+Java Driver 4.x provides `ConcurrencyLimitingRequestThrottler` to limit in-flight requests and queue depth at the `CqlSession` level:
 
 ~~~hocon
 datastax-java-driver {
@@ -347,149 +347,149 @@ datastax-java-driver {
 }
 ~~~
 
-Các giá trị chỉ minh họa; cần kiểm tra cấu hình theo bản driver/ứng dụng đang sử dụng. Driver throttler không tự giới hạn RPS **toàn job** và không thay thế rate gate. Đừng đặt queue lớn ở cả ứng dụng lẫn driver khiến request chờ hai tầng rồi tăng timeout để che nguyên nhân.
+These values are illustrative; verify configuration against your driver/application version. The driver throttler does not enforce a **job-wide** RPS limit and does not replace a rate gate. Avoid configuring oversized queues in both the application and the driver, causing double-queued requests and inflating timeouts to mask the bottleneck.
 
-### Giảm tải thích nghi
+### Adaptive Backoff
 
-Worker cần có khả năng **pause** khi traffic production bị ảnh hưởng. Theo dõi latency p95/p99, `ReadTimeout`, `WriteTimeout`, `Overloaded`, queue, CPU/I/O, GC, compaction, dropped messages và retry rate. Khi những chỉ số vượt ngưỡng đã xác định, giảm concurrency/RPS hoặc ngừng nhận range mới; khi ổn định mới tăng chậm trở lại.
+Workers must be able to **pause** when production traffic degrades. Watch p95/p99 latency, `ReadTimeout`, `WriteTimeout`, `Overloaded`, queues, CPU/I/O, GC, compaction, dropped messages, and retry rates. When metrics cross defined thresholds, lower concurrency/RPS or stop claiming new ranges; ramp back up gradually once stable.
 
-Không nhìn duy nhất CPU trung bình toàn cluster. Một hot partition hoặc một token range chứa nhiều row/tombstone có thể làm nhóm replica chịu tải cao dù nhiều node khác vẫn còn tài nguyên.
+Never look only at cluster-wide average CPU. A single hot partition or dense/tombstone-heavy token range can overload one replica group while other nodes appear idle.
 
-## 7. Đồng bộ thay đổi mới trong lúc backfill
+## 7. Syncing New Changes During Backfill
 
-**Quét token ring không tạo snapshot giao dịch nhất quán toàn cluster.** Khi worker quét xong một range, ứng dụng vẫn có thể thêm, sửa hoặc xóa dữ liệu trong chính range đó. Nếu chỉ chạy backfill một lần rồi chuyển truy vấn, có thể bỏ sót thay đổi phát sinh trong lúc quét.
+**Scanning the token ring does not create a cluster-wide transactionally consistent snapshot.** After a worker finishes a range, the application may still insert, update, or delete rows inside that very range. Running a one-off backfill and immediately switching queries can lose changes made during the scan.
 
-Lộ trình migration an toàn hơn:
+A safer migration roadmap:
 
 ~~~mermaid
 flowchart LR
-    A["Tạo bảng đích"] --> B["Dual-write hoặc CDC"]
-    B --> C["Backfill lịch sử"]
-    C --> D["Đuổi kịp change stream"]
+    A["Create target table"] --> B["Dual-write or CDC"]
+    B --> C["Historical backfill"]
+    C --> D["Catch up change stream"]
     D --> E["Reconciliation + shadow read"]
-    E --> F["Chuyển read traffic dần"]
-    F --> G["Giữ rollback window"]
+    E --> F["Gradual read traffic shift"]
+    F --> G["Hold rollback window"]
 ~~~
 
-**Dual-write:** ứng dụng ghi cả nguồn và đích. Không mặc định hai thao tác ở các partition khác nhau là một transaction ACID; một phía có thể thành công và phía kia thất bại. Phải có operation ID, retry/đối soát và xử lý trạng thái ghi chưa xác định.
+**Dual-write:** the application writes to both source and target. Never assume operations across different partitions form an ACID transaction; one side may succeed while the other fails. Maintain operation IDs, retries/reconciliation, and handling for ambiguous write outcomes.
 
-**CDC/change stream:** dữ liệu được ghi nguồn rồi phát sự kiện thay đổi sang đích. Job cần theo dõi offset/watermark, lag, replay và khả năng xử lý sai thứ tự. Không giả định thứ tự toàn cục giữa mọi partition nếu hệ thống CDC không bảo đảm.
+**CDC / change stream:** data is written to the source and emits change events to the target. The job must track offsets/watermarks, lag, replays, and out-of-order handling. Never assume global ordering across all partitions unless the CDC system guarantees it.
 
-**Tạm dừng ghi:** đôi khi hợp lý cho tập dữ liệu nhỏ với cửa sổ downtime được phép; phải xác nhận không còn writer khác hoặc message consumer tiếp tục tạo dữ liệu.
+**Write pause:** occasionally viable for small datasets with an approved maintenance window; confirm no other writers or message consumers continue mutating data.
 
-### Ghi lại dữ liệu cũ có thể đè dữ liệu mới
+### Replaying Old Data Can Overwrite New Data
 
-Giả sử backfill đọc bản ghi có `state=NEW` tại T1; ứng dụng cập nhật `state=PAID` vào đích tại T2; sau đó backfill ghi lại dữ liệu cũ ở T3. Cassandra áp dụng **last-write-wins theo timestamp của cell**. Nếu lệnh backfill mang timestamp mới hơn, dữ liệu cũ có thể **đè** dữ liệu mới.
+Suppose backfill reads a record with `state=NEW` at T1; the app updates `state=PAID` in the target at T2; then backfill writes the old record at T3. Cassandra applies **cell-level last-write-wins by timestamp**. If the backfill write carries a newer timestamp, stale data can **overwrite** newer data.
 
-Đối với row mutable cần một chiến lược cụ thể:
+Mutable rows require an explicit strategy:
 
-1. Có **version hoặc timestamp logic** với quy tắc đơn điệu, nhất quán giữa nguồn/đích/change events.
-2. Nếu copy write timestamp từ nguồn, phải hiểu `writetime(column)` là **theo cell**, không mặc nhiên biểu diễn một snapshot hợp lệ của cả row.
-3. Replay change stream từ watermark đúng và đối soát sau backfill, không cho backfill cũ thắng bản cập nhật mới.
-4. Truyền cả **DELETE/tombstone** theo thứ tự phù hợp; không được hồi sinh bản ghi đã xóa.
-5. Thiết kế riêng cho **TTL, counter, collection, LWT**. Copy một row đang có TTL bằng insert mới không TTL có thể làm dữ liệu tồn tại quá lâu; retry counter increment có thể tăng nhiều lần.
+1. Maintain a **monotonic version or logical timestamp** applied consistently across source, target, and change events.
+2. If copying write timestamps from source, remember `writetime(column)` is **per cell**, not an automatic valid snapshot of the whole row.
+3. Replay the change stream from the proper watermark and reconcile post-backfill so stale backfill never beats newer updates.
+4. Propagate **DELETEs/tombstones** in proper order; never resurrect deleted rows.
+5. Design explicitly for **TTLs, counters, collections, and LWT**. Copying a TTL row via a fresh insert without TTL can extend data lifetime improperly; retrying counter increments can over-count.
 
-Với sự kiện **bất biến** ở ví dụ, cùng một `event_id` ánh xạ đến đúng một khóa đích và các giá trị cố định. Replay cùng UPSERT thường có kết quả cuối như một lần ghi, miễn không có TTL hoặc tác dụng phụ bên ngoài thay đổi qua mỗi lần thử.
+For **immutable** events in our example, the same `event_id` maps deterministically to one target key and constant values. Replaying the same UPSERT generally yields the same outcome as a single write, provided no TTL or external side effect varies across attempts.
 
-Không dùng `BATCH` lớn trên nhiều partition như cách tăng throughput. Batch Cassandra có các mục đích và bảo đảm riêng, không thay thế giới hạn request hoặc tạo giao dịch ACID tổng quát cho di trú nhiều bảng.
+Never use large cross-partition `BATCH`es as a throughput shortcut. Cassandra batches serve specific purposes with defined guarantees; they neither replace request throttling nor provide general multi-table ACID transactions for migrations.
 
-## 8. Retry và xử lý lỗi khi backfill
+## 8. Retries and Error Handling During Backfill
 
-Backfill dài hạn phải coi lỗi node, timeout và restart là điều dự kiến. Nhưng retry chỉ hợp lý khi phép ghi có thể lặp lại an toàn.
+Long-running backfills must treat node failures, timeouts, and restarts as expected. Yet retries are safe only when the write operation can be repeated safely.
 
-| Lỗi | Ý nghĩa | Xử lý |
+| Error | Meaning | Handling |
 | --- | --- | --- |
-| `UnavailableException` | CL không đủ replica đang khả dụng. | Giảm/pause job, kiểm tra RF/CL và node; retry có giới hạn khi có cơ sở. |
-| `ReadTimeoutException` | Page đọc chưa nhận đủ phản hồi đúng hạn. | Retry page/range chưa checkpoint; **không coi như hết dữ liệu**. |
-| `WriteTimeoutException` | Có thể một số replica đã áp dụng mutation. | Không kết luận ghi chưa xảy ra; replay chỉ khi idempotent/đã có đối soát. |
-| `OverloadedException` | Coordinator quá tải. | Giảm concurrency/RPS, backoff có jitter; không retry tức thì hàng loạt. |
-| `RequestThrottlingException` | Driver chạm giới hạn in-flight/queue. | Giảm admission, theo dõi queue và deadline. |
-| `DriverTimeoutException` | Hết thời gian chờ phía driver. | Đánh giá trạng thái chưa xác định, deadline và khả năng replay. |
-| CQL/schema/serialization sai | Lỗi logic cố định. | Đưa unit `FAILED`, sửa migration; không retry vô hạn. |
+| `UnavailableException` | Insufficient live replicas for CL. | Throttle/pause job, inspect RF/CL and nodes; bounded retry when justified. |
+| `ReadTimeoutException` | Read page missed timely replica responses. | Retry uncheckpointed page/range; **never treat as end-of-data**. |
+| `WriteTimeoutException` | Some replicas may have applied the mutation. | Do not assume write failed; replay only if idempotent or reconciled. |
+| `OverloadedException` | Coordinator is overloaded. | Reduce concurrency/RPS, backoff with jitter; avoid immediate retry storms. |
+| `RequestThrottlingException` | Driver hit in-flight/queue cap. | Reduce admission rate; monitor queue depth and deadlines. |
+| `DriverTimeoutException` | Driver-side request deadline expired. | Treat outcome as uncertain, check deadline and replayability. |
+| Bad CQL/schema/serialization | Permanent logic bug. | Mark unit `FAILED`, fix migration; never retry infinitely. |
 
-Ví dụ worker ghi 199/200 hàng của page trước khi gặp `WriteTimeout`. Nếu replay cả page/range, 199 hàng đã ghi sẽ bị UPSERT lần nữa. Đây là **at-least-once processing**. Với dữ liệu bất biến và khóa đích xác định, replay có thể chấp nhận; với counter hoặc thao tác gửi email/thanh toán bên ngoài, replay có thể tạo tác dụng phụ trùng lặp.
+Suppose a worker writes 199/200 rows of a page before hitting `WriteTimeout`. Replaying the page/range UPSERTs those 199 rows again. This is **at-least-once processing**. For immutable data with deterministic target keys, replay is acceptable; for counters or external side effects like emails or payments, replay can duplicate effects.
 
-Đặt `setIdempotent(true)` ở statement **chỉ sau khi kiểm chứng idempotency thật**. Tránh nhiều tầng retry chồng nhau (driver, service, HTTP) tạo hàng chục attempt cho một bản ghi. Mọi retry phải bị tính vào rate budget và deadline tổng. Nếu unit lỗi liên tục, chuyển sang `FAILED` và tiếp tục các unit độc lập, không để một range lỗi giữ hết workers.
+Set `setIdempotent(true)` on statements **only after verifying real idempotency**. Avoid stacking retry layers (driver, service, HTTP) that multiply a single record into dozens of attempts. Every retry must count against the rate budget and overall deadline. If a unit fails persistently, transition it to `FAILED` and keep independent units moving rather than blocking all workers on one bad range.
 
-Consistency level phải phù hợp với nghiệp vụ: `LOCAL_ONE` có thể có latency thấp hơn nhưng cũng có thể đọc bản sao chưa cập nhật; `LOCAL_QUORUM` đòi hỏi đủ replica trong datacenter cục bộ. Không giảm CL chỉ để backfill chạy nhanh mà chưa đánh giá hậu quả dữ liệu và reconciliation.
+Consistency levels must fit business requirements: `LOCAL_ONE` can reduce latency yet risk reading stale replicas; `LOCAL_QUORUM` requires enough local-DC replicas. Never lower CL solely to speed up backfill without assessing data accuracy and reconciliation impact.
 
-## 9. Xác minh dữ liệu trước khi cutover
+## 9. Verifying Data Before Cutover
 
-Tất cả work unit có trạng thái `DONE` chỉ có nghĩa là worker đã hoàn tất quy trình đã định. Để chuyển truy vấn sang bảng đích cần đối soát:
+Every work unit reaching `DONE` only proves workers completed their scheduled scan. Switching queries to the target table requires reconciliation:
 
-1. **Độ bao phủ:** manifest có bao hết token ring hoặc tất cả partition key không? Range đầu/cuối, ranh giới inclusive/exclusive có đúng?
-2. **Số key:** tập `event_id` ở đích có tương ứng tập nguồn tại watermark xác định không? Có thiếu/dư do biến động nguồn, retry hay TTL không?
-3. **Nội dung:** `account_id`, `occurred_at`, `event_type` và `month_bucket` UTC có đúng không? Clustering query có cho kết quả hợp lệ không?
-4. **Tính mới:** dual-write hoặc CDC đã đuổi kịp, không còn event thất lạc hoặc write thất bại một phía?
-5. **Khả năng khôi phục:** crash/restart và lease expiry có tạo thiếu dữ liệu hoặc lỗi trùng lặp không?
-6. **Hiệu năng:** partition size, p95/p99, page count, tombstone và mức tải của truy vấn mới có đáp ứng SLO?
+1. **Coverage:** did the manifest cover the full token ring or every partition key? Are first/last ranges and inclusive/exclusive bounds exact?
+2. **Key parity:** does the target `event_id` set match the source at the defined watermark? Are there gaps or extras from source churn, retries, or TTLs?
+3. **Content accuracy:** are `account_id`, `occurred_at`, `event_type`, and UTC `month_bucket` accurate? Do clustering queries return valid results?
+4. **Freshness:** have dual-write or CDC caught up with no lost events or half-failed writes?
+5. **Recoverability:** did crashes/restarts or lease expirations introduce missing data or duplicate bugs?
+6. **Performance:** do partition sizes, p95/p99, page counts, tombstones, and new query load meet SLOs?
 
-### Không chỉ dùng `COUNT(*)`
+### Do Not Rely Only on `COUNT(*)`
 
-`COUNT(*)` trên bảng Cassandra lớn có thể rất tốn kém và hai bảng có cùng số row vẫn có thể khác key/value. Dùng đối chiếu **theo key hoặc partition** và canonical hash trên dữ liệu chuẩn hóa, có watermark để giải thích những thay đổi đang được xử lý:
+`COUNT(*)` on large Cassandra tables can be very expensive, and two tables with matching row counts can still differ in keys or values. Compare **by key or partition** and canonical hashes over normalized data, anchored to a watermark explaining in-flight changes:
 
-| Chỉ số | Điều xác minh | Giới hạn |
+| Metric | What It Verifies | Limitation |
 | --- | --- | --- |
-| `rows_read` | Số row nguồn đã quan sát. | Có thể lặp khi retry; nguồn có thể đổi. |
-| `write_ack` | Số write đã được driver xác nhận. | Không tự chứng minh toàn bộ dữ liệu đích đúng. |
-| Missing target keys | Các event cần replay/khắc phục. | Phải xét CDC lag và thời điểm đối soát. |
-| Mismatched values | Lỗi mapping, phiên bản hoặc copy. | Cần chuẩn hóa format và so dữ liệu đúng watermark. |
-| CDC high watermark/lag | Các thay đổi đến đâu. | Không thay thế kiểm tra lỗi xử lý event. |
-| P99 ở bảng đích | Hiệu năng theo access pattern mới. | Cần test với nhiều account và partition thực tế. |
+| `rows_read` | Source rows observed. | Can double-count on retries; source may mutate. |
+| `write_ack` | Writes acknowledged by driver. | Does not prove target data is wholly accurate. |
+| Missing target keys | Events needing replay/repair. | Must account for CDC lag and reconciliation timing. |
+| Mismatched values | Mapping, version, or copy bugs. | Requires normalized formats and watermark-aligned comparison. |
+| CDC high watermark/lag | How far changes have propagated. | Does not catch silent event-processing bugs. |
+| Target P99 | Performance under new access pattern. | Must test across real accounts and partition shapes. |
 
-**Shadow read** có thể đọc bảng mới ở một tỉ lệ nhỏ trong khi API vẫn dùng nguồn làm kết quả chính, sau đó so sánh theo ngữ nghĩa nghiệp vụ. Quá trình so sánh cũng cần **giới hạn tải**, bảo vệ dữ liệu nhạy cảm trong log và phân loại sai khác do lag hợp lệ hoặc lỗi di trú thực sự. Chỉ chuyển traffic khi ngưỡng sai khác và SLO đạt yêu cầu.
+**Shadow reads** can query the new table for a small fraction of requests while the API returns the source result, then compare outputs semantically. Shadow comparisons must also be **throttled**, scrub sensitive data from logs, and distinguish legitimate replication lag from real migration bugs. Shift live traffic only when mismatch rates and SLOs meet targets.
 
-## 10. Quan sát tiến độ và điều hành backfill
+## 10. Observing Progress and Operating the Backfill
 
-Nên phát metrics theo job, operation và loại lỗi, không thêm `event_id`, `account_id` hoặc token riêng lẻ làm metric label vì cardinality cao và có thể chứa dữ liệu nhạy cảm.
+Emit metrics tagged by job, operation, and error class—never add `event_id`, `account_id`, or individual tokens as metric labels due to high cardinality and PII risks.
 
-| Metric minh họa | Công dụng |
+| Illustrative Metric | Purpose |
 | --- | --- |
-| `backfill_units_total{state}` | Unit `PENDING`, `LEASED`, `DONE`, `FAILED`. |
-| `backfill_rows_read_total` | Số row đọc và số row bị replay nếu đo riêng. |
-| `backfill_write_attempts_total{result}` | Tổng write attempts, bao gồm retry. |
-| `backfill_inflight` | Số read/write request đang chạy. |
-| `backfill_page_fetch_duration_seconds` | Độ trễ đọc từng trang. |
-| `backfill_throttle_wait_seconds` | Thời gian chờ quota. |
-| `backfill_retries_total{error_class}` | Tỷ lệ lỗi và nguyên nhân retry. |
-| `backfill_cdc_lag_seconds` | Độ trễ đồng bộ thay đổi. |
-| `backfill_reconciliation_mismatches_total{type}` | Sai khác khóa/giá trị/version/TTL. |
+| `backfill_units_total{state}` | Units in `PENDING`, `LEASED`, `DONE`, `FAILED`. |
+| `backfill_rows_read_total` | Rows read (and rows replayed if tracked separately). |
+| `backfill_write_attempts_total{result}` | Total write attempts, including retries. |
+| `backfill_inflight` | Active read/write requests in flight. |
+| `backfill_page_fetch_duration_seconds` | Latency per page fetch. |
+| `backfill_throttle_wait_seconds` | Time spent waiting on quota permits. |
+| `backfill_retries_total{error_class}` | Retry rate and failure categories. |
+| `backfill_cdc_lag_seconds` | Change-sync propagation lag. |
+| `backfill_reconciliation_mismatches_total{type}` | Key/value/version/TTL discrepancies. |
 
-Các tên trên là **metric ứng dụng tự định nghĩa**, không phải metric Java Driver mặc định. Kết hợp với driver/Cassandra metrics về pending tasks, request latency, connection pool, dropped messages, compaction, CPU, disk I/O và GC.
+These names are **application-defined metrics**, not built-in Java Driver metrics. Pair them with driver/Cassandra metrics for pending tasks, request latency, connection pools, dropped messages, compaction, CPU, disk I/O, and GC.
 
-### Runbook từng giai đoạn
+### Phased Runbook
 
-1. **Chuẩn bị:** tạo schema đích, kiểm tra RF/CL, partitioner, danh mục key hoặc token manifest, checkpoint store, dashboard và cách pause.
-2. **Canary:** chạy vài range/partition đại diện, bao gồm nhóm lớn/hot; đo correct mapping và tác động lên production traffic.
-3. **Tăng dần:** mở rộng concurrency/RPS theo SLO, không nhắm mục tiêu throughput tối đa bằng mọi giá.
-4. **Sự cố:** ngừng claim unit mới, giảm quota, giữ checkpoint an toàn, phân loại lỗi và resume sau khi cluster ổn định.
-5. **Đối soát:** hoàn tất lịch sử, theo dõi CDC lag, so key/value và shadow read.
-6. **Cutover:** chuyển dần read traffic sang bảng mới, giữ rollback window và observability.
-7. **Dọn dẹp:** chỉ bỏ đường đọc/ghi cũ hoặc xóa bảng nguồn khi đã xác minh không còn phụ thuộc, sau các yêu cầu retention/khôi phục.
+1. **Prepare:** create target schema, verify RF/CL, partitioner, key catalog or token manifest, checkpoint store, dashboards, and pause controls.
+2. **Canary:** run a few representative ranges/partitions including large/hot ones; validate mapping accuracy and production traffic impact.
+3. **Ramp:** scale concurrency/RPS within SLOs rather than chasing peak throughput at all costs.
+4. **Incident:** stop claiming new units, lower quotas, preserve checkpoints safely, triage error classes, and resume once cluster stabilizes.
+5. **Reconcile:** complete historical backfill, watch CDC lag, verify key/value parity, and run shadow reads.
+6. **Cutover:** gradually shift read traffic to the new table while keeping a rollback window and observability active.
+7. **Cleanup:** remove legacy read/write paths or drop the source table only after proving zero dependencies and meeting retention/recovery rules.
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-**Bối cảnh:** `events_by_id` có 80 triệu sự kiện bất biến; API mới cần truy vấn `events_by_account_month`. Traffic mới vẫn liên tục phát sinh và cluster có nhiều ứng dụng cùng truy cập.
+**Context:** `events_by_id` holds 80 million immutable events; the new API needs to query `events_by_account_month`. Live traffic continues arriving, and multiple applications share the cluster.
 
-Một kế hoạch hợp lý:
+A sound plan:
 
-1. Chuẩn bị schema đích và đường dual-write/CDC có cơ chế phục hồi.
-2. Sinh token manifest phủ miền Murmur3 hoặc danh mục `event_id` đầy đủ; chia unit nhỏ, có lease/checkpoint.
-3. Chạy canary ở các range nhỏ. Thử `pageSize=200`, 4 ranges và 8 writes/range như ví dụ, sau đó chỉnh bằng số đo thực.
-4. Dùng rate gate toàn job, giới hạn queue và deadline. Khi production p99 tăng hay Cassandra báo `Overloaded`, giảm tải.
-5. Chỉ checkpoint `DONE` sau khi toàn bộ page và write được xác nhận. Crash giữa unit thì replay idempotent.
-6. Đuổi kịp thay đổi mới, đối chiếu key/value và đo query đích với workload thực tế.
-7. Chuyển read traffic dần, quan sát sai khác và hiệu năng rồi mới quyết định ngừng dùng bảng cũ.
+1. Prepare the target schema and a recoverable dual-write/CDC path.
+2. Generate a token manifest spanning the Murmur3 space (or a complete `event_id` catalog); split into small leased/checkpointed units.
+3. Canary a few small ranges. Start with settings like `pageSize=200`, 4 ranges, and 8 writes/range as illustrated, then tune using real measurements.
+4. Apply a job-wide rate gate, bounded queue, and deadlines. Throttle down whenever production p99 spikes or Cassandra reports `Overloaded`.
+5. Checkpoint `DONE` only after every page and write is acknowledged. On mid-unit crash, replay idempotently.
+6. Catch up live changes, verify key/value parity, and benchmark target queries under realistic workloads.
+7. Shift read traffic gradually, monitor discrepancies and latency, and only later decide to retire the old table.
 
-**Câu hỏi tự kiểm tra:** Vì sao checkpoint theo `token(pk) > lastToken` có thể bỏ sót dữ liệu? Vì sao `flatMap(..., 8)` không giới hạn toàn cluster? `WriteTimeout` có nghĩa row chắc chắn chưa được ghi không? Tại sao backfill cũ có thể đè UPDATE mới? Và tại sao mọi range `DONE` vẫn chưa đủ để cutover?
+**Self-check questions:** Why can checkpointing via `token(pk) > lastToken` drop rows? Why does `flatMap(..., 8)` not cap cluster-wide load? Does `WriteTimeout` mean the row was definitely not written? Why can a stale backfill overwrite a newer UPDATE? And why is every range being `DONE` still insufficient for cutover?
 
-## 12. Tổng kết
+## 12. Summary
 
-Backfill trong Spring Data Cassandra là bài toán **điều phối dữ liệu phân tán có giới hạn tài nguyên**. Nếu có manifest partition key đầy đủ, nên đọc trực tiếp theo partition. Nếu không, chia token ring thành các range bao phủ không gian token, paging có kiểm soát và checkpoint theo unit đã ghi thành công. Cả hai cách đều cần giới hạn **concurrency, RPS, queue và deadline** cũng như retry idempotent.
+Backfilling in Spring Data Cassandra is a problem of **resource-bounded distributed data orchestration**. When a complete partition-key catalog exists, read directly by partition. Otherwise, split the token ring into contiguous intervals covering the token space, page safely, and checkpoint per completed unit. Both strategies require bounding **concurrency, RPS, queues, and deadlines** alongside idempotent retries.
 
-Với dữ liệu đang thay đổi, backfill chỉ di trú phần lịch sử; dual-write/CDC, version/tombstone/TTL, reconciliation và shadow read mới tạo cơ sở an toàn để cutover. Thiết kế bảng đích theo partition key của truy vấn mới và đo hiệu năng thực tế trước khi chuyển lưu lượng.
+For mutable datasets, backfill migrates only historical rows; dual-write/CDC, versioning/tombstones/TTLs, reconciliation, and shadow reads establish the safety foundation for cutover. Design the target table around the new query's partition key and measure actual performance before shifting traffic.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Cassandra — Data modeling](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/).
 - [Apache Cassandra — Architecture and partitioners](https://cassandra.apache.org/doc/latest/cassandra/architecture/).

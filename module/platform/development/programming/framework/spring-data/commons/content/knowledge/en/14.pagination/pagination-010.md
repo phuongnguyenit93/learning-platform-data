@@ -1,61 +1,61 @@
-# Tính count từ cùng bộ lọc và các tối ưu phụ thuộc triển khai
+# Computing Count from the Same Filter and Implementation-Dependent Optimizations
 
-## 1. Count phải trả lời cùng một câu hỏi với dữ liệu trang
+## 1. Count Must Answer the Same Question as Page Data
 
-Một trang có thể chứa đúng những đơn hàng người dùng được phép xem nhưng vẫn có metadata sai. Ví dụ, query dữ liệu lọc theo tenant và trạng thái, còn query count quên điều kiện tenant. Nội dung nhìn có vẻ đúng, nhưng tổng số phần tử và tổng số trang không còn mô tả cùng một tập dữ liệu.
+A page may contain the exact orders a user is allowed to view and still carry wrong metadata. For instance, the data query filters by tenant and status, whereas the count query omits the tenant condition. Content looks right, yet total elements and total pages no longer describe the same dataset.
 
-Vấn đề này không được giải quyết bằng việc count chạy nhanh. Trước khi tối ưu, cần xác định count đang đếm đúng đối tượng, đúng phạm vi và đúng ngữ nghĩa bộ lọc.
+This issue is not solved by making the count run fast. Before optimizing, confirm that count is counting the right object, the right scope, and the right filter semantics.
 
-Trong Spring Data Commons, `Page<T>` biểu đạt nội dung trang cùng thông tin tổng. Commons không quy định rằng mọi kho dữ liệu phải tạo cùng một câu SQL hoặc luôn thực hiện đúng hai query. Mô-đun repository, provider và kho dữ liệu quyết định cách lấy nội dung, sinh count và áp dụng tối ưu.
+In Spring Data Commons, `Page<T>` expresses page content along with total information. Commons does not dictate that every data store must generate the same SQL statement or always execute exactly two queries. The repository module, provider, and data store decide how content is fetched, counts are generated, and optimizations are applied.
 
-Bài học tập trung vào hai yêu cầu đi cùng nhau:
+This lesson focuses on two requirements that go together:
 
-- Giữ query dữ liệu và count cùng hợp đồng về tập kết quả.
-- Chỉ áp dụng tối ưu khi các giả định của cách triển khai thực sự đúng.
+- Keep the data query and count sharing the same contract over the result set.
+- Only apply optimizations when the implementation's assumptions actually hold.
 
-Các đoạn triển khai bằng Criteria và JPQL thuộc Spring Data JPA cùng Jakarta Persistence. Chúng minh họa nguyên tắc chung, không phải mã dùng nguyên trạng cho MongoDB, JDBC hoặc mọi repository khác.
+The Criteria and JPQL implementation snippets belong to Spring Data JPA and Jakarta Persistence. They illustrate general principles, not code usable verbatim for MongoDB, JDBC, or every other repository.
 
-## 2. Mô hình hóa tập cần đếm trước khi viết query
+## 2. Modeling the Set to Count Before Writing Queries
 
-Giả sử tập các đơn hàng hợp lệ sau toàn bộ điều kiện lọc là S:
+Suppose the set of valid orders after all filter conditions is S:
 
 ```text
-S       = các đơn vị kết quả phù hợp trước phân trang
-content = một đoạn của S sau khi áp dụng thứ tự, offset và size
-total   = số đơn vị kết quả trong S
+S       = matching result units before pagination
+content = a slice of S after applying ordering, offset, and size
+total   = number of result units in S
 ```
 
-Trong ví dụ trả đơn hàng, đơn vị là một đơn hàng phân biệt. Nếu query trả nhóm theo trạng thái, đơn vị có thể là một nhóm. Nếu query trả dòng hàng, đơn vị lại là dòng hàng.
+In an example returning orders, the unit is a distinct order. If the query returns groups by status, the unit may be a group. If the query returns line items, the unit is a line item.
 
-`content.size()` chỉ cho biết số phần tử của trang hiện tại. Nó không tự bằng total. Một trang có 20 phần tử có thể thuộc bộ lọc với 20, 21 hoặc hàng triệu phần tử.
+`content.size()` only tells the number of elements on the current page. It does not equal total on its own. A 20-element page can belong to a filter matching 20, 21, or millions of elements.
 
-### 2.1. “Cùng bộ lọc” bao gồm nhiều hơn các trường tìm kiếm trên giao diện
+### 2.1. "Same Filter" Includes More Than UI Search Fields
 
-| Nhóm điều kiện | Ví dụ phải giữ nhất quán |
+| Condition group | Examples that must stay consistent |
 | --- | --- |
-| Phạm vi dữ liệu | Tenant, khách hàng, tổ chức hoặc phạm vi được phép xem |
-| Trạng thái vòng đời | Đã xóa mềm hay chưa, đã công bố hay chưa |
-| Tiêu chí người dùng | Trạng thái đơn, khoảng thời gian, tổng tiền tối thiểu |
-| Ngữ nghĩa giá trị | Null, tập rỗng, hoa/thường, chuẩn hóa dữ liệu |
-| Điều kiện quan hệ | Có ít nhất một dòng hàng phù hợp, quan hệ bắt buộc |
-| Điều kiện tổng hợp | Group, having hoặc quy tắc chọn nhóm |
-| Ngữ nghĩa đơn vị kết quả | Entity phân biệt, giá trị phân biệt hay hàng join |
+| Data scope | Tenant, customer, organization, or permitted viewing scope |
+| Lifecycle state | Soft-deleted or not, published or not |
+| User criteria | Order status, time range, minimum total |
+| Value semantics | Null, empty set, case sensitivity, data normalization |
+| Relationship conditions | At least one matching line item, required association |
+| Aggregation conditions | Group, having, or group-selection rules |
+| Result unit semantics | Distinct entity, distinct value, or joined row |
 
-Một count quên điều kiện xóa mềm hoặc thay tập trạng thái rỗng thành “không lọc” cũng sai dù vẫn giữ tenant và ngày tháng.
+A count that omits soft-delete filtering or treats an empty status set as "unfiltered" is wrong even if it keeps tenant and date range.
 
-### 2.2. Cùng ngữ nghĩa không có nghĩa cùng toàn bộ câu query
+### 2.2. Same Semantics Does Not Mean Identical Full Query
 
-Query count thường không cần tải entity, fetch graph hoặc thứ tự chỉ dùng để hiển thị trang. Có thể thay biểu thức select bằng aggregate thích hợp và bỏ những thành phần không ảnh hưởng đến tập cần đếm.
+Count queries usually do not need to load entities, fetch graphs, or apply ordering used only for page display. You can replace the select expression with an appropriate aggregate and drop components that do not affect the set being counted.
 
-Nhưng việc bỏ phải có lý do về ngữ nghĩa. Một join vừa phục vụ lọc vừa phục vụ tải dữ liệu không được xóa chỉ vì query count không cần trả thuộc tính của quan hệ đó.
+However, dropping parts must be justified semantically. A join that serves both filtering and data loading must not be removed just because the count query does not need to return properties from that association.
 
-Trong bài, total được hiểu là số kết quả phù hợp trước phân trang. Nếu một giới hạn hoặc phép chọn top là một phần riêng của yêu cầu nghiệp vụ, cần xác định lại S theo hợp đồng đó trước khi quyết định phần nào được bỏ.
+In this lesson, total is understood as the number of matching results before pagination. If a limit or top selection is separately part of the business requirement, redefine S per that contract before deciding which parts can be omitted.
 
-## 3. Ví dụ count khai báo cùng phạm vi trong JPA
+## 3. JPA Example Declaring Count with the Same Scope
 
-Giả sử `PurchaseOrder` là entity JPA có `id`, `tenantId`, `status`, `deleted`, `createdAt` và `total`. Tenant được xác định từ ngữ cảnh truy cập đáng tin cậy, không phải tùy ý tin một định danh do người dùng gửi.
+Suppose `PurchaseOrder` is a JPA entity with `id`, `tenantId`, `status`, `deleted`, `createdAt`, and `total`. Tenant is derived from a trusted access context, not by blindly trusting a user-submitted identifier.
 
-Một query đơn giản theo tenant và trạng thái có thể khai báo:
+A simple query by tenant and status can be declared as:
 
 ```java
 @Query(
@@ -74,35 +74,35 @@ Page<PurchaseOrder> findVisibleOrders(
         Pageable pageable);
 ```
 
-Đây là phương thức trong một repository JPA phù hợp. Các kiểu sử dụng gồm `org.springframework.data.jpa.repository.Query`, `org.springframework.data.repository.query.Param`, `org.springframework.data.domain.Page` và `org.springframework.data.domain.Pageable`.
+This is a method inside an appropriate JPA repository. Types used include `org.springframework.data.jpa.repository.Query`, `org.springframework.data.repository.query.Param`, `org.springframework.data.domain.Page`, and `org.springframework.data.domain.Pageable`.
 
-Trong ví dụ root không có join làm nhân số hàng, `count(o)` đếm các đơn phù hợp. Query dữ liệu và count giữ cùng ba điều kiện bắt buộc.
+In this root example without row-multiplying joins, `count(o)` counts matching orders. Both the data query and count preserve the same three mandatory conditions.
 
-Cung cấp `countQuery` cho biết biểu thức đếm dùng khi cần. Nó không có nghĩa mọi lời gọi chắc chắn chạy count riêng bất kể các tối ưu hợp lệ của mô-đun.
+Providing `countQuery` specifies the count expression used when needed. It does not mean every call necessarily runs a separate count regardless of valid module optimizations.
 
-### 3.1. Khi nào việc sao chép điều kiện bắt đầu nguy hiểm?
+### 3.1. When Does Duplicating Conditions Become Dangerous?
 
-Nếu chỉ có vài điều kiện cố định, hai biểu thức có thể còn dễ đối chiếu. Khi thêm bộ lọc tùy chọn, điều kiện quyền xem hoặc join, việc sửa một biểu thức mà quên biểu thức kia trở nên dễ xảy ra.
+With only a few fixed conditions, two expressions may still be easy to compare. Once optional filters, visibility rules, or joins are added, editing one expression while forgetting the other becomes prone to happen.
 
-Ví dụ dữ liệu thêm `createdAt < :createdBefore` nhưng count vẫn dùng cận trên bao gồm, một đơn đúng tại biên có thể làm hai phần khác nhau. Cả hai query đều chạy thành công nên lỗi không nhất thiết thể hiện bằng exception.
+For example, data adds `createdAt < :createdBefore` while count still uses an inclusive upper bound; an order right on the boundary can make the two parts differ. Both queries succeed, so the bug does not necessarily show up as an exception.
 
-Với truy vấn động, nên chia sẻ quy tắc tạo điều kiện hoặc dùng abstraction của mô-đun phù hợp. Mục tiêu là giảm hai bản định nghĩa độc lập cho cùng một hợp đồng, không phải ép mọi query thành cùng một chuỗi.
+For dynamic queries, share predicate-building rules or use an appropriate module abstraction. The goal is reducing two independent definitions for the same contract, not forcing every query into the same string.
 
-## 4. Thiết kế bộ lọc có ngữ nghĩa rõ
+## 4. Designing Filters with Clear Semantics
 
-Ví dụ tiếp theo tìm đơn hàng theo các quy tắc:
+The next example searches orders under these rules:
 
-| Tiêu chí | Ngữ nghĩa |
+| Criterion | Semantics |
 | --- | --- |
-| Tenant | Bắt buộc cho cả dữ liệu và count |
-| Xóa mềm | Chỉ nhận `deleted = false` |
-| `statuses == null` | Không thêm điều kiện trạng thái |
-| `statuses` rỗng | Không trạng thái nào được chấp nhận, tập kết quả rỗng |
-| `createdFrom` | Cận dưới bao gồm |
-| `createdBefore` | Cận trên không bao gồm |
-| `minTotal` | Cận dưới tổng tiền khi có giá trị |
+| Tenant | Required for both data and count |
+| Soft delete | Accept only `deleted = false` |
+| `statuses == null` | Add no status condition |
+| Empty `statuses` | No status accepted, empty result set |
+| `createdFrom` | Inclusive lower bound |
+| `createdBefore` | Exclusive upper bound |
+| `minTotal` | Minimum total amount when present |
 
-Các ví dụ Java dưới dùng Java 17 trở lên. Entity có các thuộc tính tương ứng: id và tenantId là Long, status là OrderStatus, createdAt là Instant, total là BigDecimal, deleted là boolean. Mapping entity và tích hợp JPA là điều kiện của ứng dụng, không được tạo tự động chỉ từ các đoạn mã.
+The Java examples below use Java 17 or higher. The entity has corresponding properties: `id` and `tenantId` as `Long`, `status` as `OrderStatus`, `createdAt` as `Instant`, `total` as `BigDecimal`, `deleted` as `boolean`. Entity mapping and JPA integration are application prerequisites, not automatically generated from these snippets alone.
 
 ```java
 package com.example.orders;
@@ -112,7 +112,7 @@ public enum OrderStatus {
 }
 ```
 
-Đối tượng tiêu chí:
+Criteria object:
 
 ```java
 package com.example.orders;
@@ -135,24 +135,24 @@ public record OrderFilter(
 
         if (createdFrom != null && createdBefore != null
                 && !createdFrom.isBefore(createdBefore)) {
-            throw new IllegalArgumentException("Khoảng thời gian không hợp lệ");
+            throw new IllegalArgumentException("Invalid time range");
         }
         if (minTotal != null && minTotal.signum() < 0) {
-            throw new IllegalArgumentException("minTotal phải không âm");
+            throw new IllegalArgumentException("minTotal must be non-negative");
         }
     }
 }
 ```
 
-Sao chép tập trạng thái giúp giữ tiêu chí ổn định trong phạm vi sử dụng; `Set.copyOf` cũng từ chối phần tử null. Ngữ nghĩa null khác tập rỗng được giữ nguyên theo hợp đồng đã nêu.
+Copying the status set keeps criteria stable within scope; `Set.copyOf` also rejects null elements. Distinct semantics between `null` and empty sets are preserved per the stated contract.
 
-Nếu bộ lọc dùng một mốc như “đến thời điểm bắt đầu request”, nên xác định mốc một lần rồi truyền cùng giá trị vào các query. Việc cùng truyền một mốc thời gian giúp giữ điều kiện nhất quán, nhưng không tự đóng băng toàn bộ trạng thái DB.
+If a filter uses a reference timestamp like "up to request start time", capture that timestamp once and pass the same value to both queries. Passing the same timestamp keeps conditions consistent, though it does not freeze the entire DB state.
 
-## 5. Chia sẻ quy tắc tạo predicate, không dùng lại đối tượng query
+## 5. Share Predicate-Building Rules, Not Query Objects
 
-Criteria API tạo các đối tượng gắn với query và root đang xây dựng. Không nên lấy một Predicate từ query dữ liệu rồi gắn nguyên nó sang query count có root khác.
+The Criteria API creates objects bound to the query and root being built. Do not take a `Predicate` built for the data query and attach that exact object to a count query with a different root.
 
-Hãy chia sẻ hàm tạo predicate và gọi lại hàm cho từng root:
+Share a predicate-building function and call it again for each root:
 
 ```java
 package com.example.orders;
@@ -203,42 +203,42 @@ final class OrderPredicates {
 }
 ```
 
-Trong trường hợp tập trạng thái rỗng, `cb.disjunction()` biểu đạt điều kiện sai; khi kết hợp cùng các điều kiện khác bằng AND, tập phù hợp rỗng ở cả hai query.
+For an empty status set, `cb.disjunction()` expresses a false condition; when combined with other conditions via AND, the matching set is empty in both queries.
 
-Hàm không thêm fetch, sort hoặc phân trang. Nó giữ trách nhiệm xác định điều kiện thành viên của tập kết quả. Mỗi lần gọi tạo các Predicate mới cho root được truyền vào.
+The function adds no fetches, sorting, or pagination. It keeps the responsibility of defining membership conditions for the result set. Each call creates fresh `Predicate` instances for the passed root.
 
-Tên thuộc tính vẫn là chuỗi cần bảo trì cùng entity. Nếu dự án dùng static metamodel, có thể thay cách tham chiếu thuộc tính theo cấu hình đó. Tái sử dụng quy tắc lọc không tự làm mọi tên thuộc tính an toàn ở thời điểm biên dịch.
+Property names remain strings that must be maintained alongside the entity. If the project uses the static metamodel, property references can be updated per that setup. Reusing filter rules does not automatically make all property names compile-time safe.
 
-## 6. Những thành phần count có thể thay đổi và phải giữ
+## 6. Components Count Can Change vs. Must Preserve
 
-| Thành phần ở query dữ liệu | Khi xây count |
+| Component in data query | When building count |
 | --- | --- |
-| Tenant và quyền xem | Giữ cùng phạm vi |
-| Xóa mềm | Giữ cùng điều kiện |
-| Predicate thời gian, trạng thái, số tiền | Giữ cùng ngữ nghĩa và giá trị tham số |
-| Thứ tự chỉ để hiển thị | Thường không cần trong count của toàn bộ bộ lọc |
-| Offset và size của trang | Không dùng chúng để cắt tổng cần đếm |
-| Fetch chỉ phục vụ tải graph | Xem xét bỏ nếu chứng minh không thay đổi tập phù hợp |
-| Join có tác dụng lọc | Không được bỏ nếu nó thay đổi điều kiện tồn tại |
-| Distinct theo đơn vị kết quả | Giữ ngữ nghĩa phân biệt tương ứng khi đếm |
-| Group và having | Xác định count cần đếm nhóm hay đối tượng đầu vào |
+| Tenant and visibility scope | Keep the exact same scope |
+| Soft delete | Keep the exact same condition |
+| Time, status, amount predicates | Keep the exact same semantics and parameter values |
+| Display-only ordering | Usually unnecessary in count of the whole filter |
+| Page offset and size | Do not use them to truncate the total to count |
+| Fetch purely for graph loading | Consider dropping if proven not to alter the matching set |
+| Join serving a filter | Must not be dropped if it changes existence conditions |
+| Distinct by result unit | Preserve corresponding distinct semantics when counting |
+| Group and having | Determine whether count counts groups or input objects |
 
-Không có quy tắc “count là query dữ liệu bỏ select và order by” đúng cho mọi cấu trúc. Nó có thể đúng với một query root đơn giản nhưng không đủ cho join, group hoặc truy vấn có phép chọn theo thứ hạng.
+There is no rule "count is the data query without select and order by" that holds for every structure. It may hold for a simple root query, yet fails for joins, groups, or queries selecting by rank.
 
-### 6.1. Phân biệt count hàng, count giá trị và count entity
+### 6.1. Distinguishing Row Count, Value Count, and Entity Count
 
-- `count` trên hàng join có thể lớn hơn số đơn hàng.
-- `count` trên một thuộc tính nullable có thể bỏ qua các giá trị null theo ngữ nghĩa aggregate.
-- Đếm định danh đơn phân biệt khác với đếm số dòng hàng của các đơn ấy.
-- Đếm nhóm trả lời câu hỏi khác với đếm số entity trước khi nhóm.
+- `count` over joined rows can exceed the number of orders.
+- `count` over a nullable property can skip null values per aggregate semantics.
+- Counting distinct order identifiers differs from counting line items of those orders.
+- Counting groups answers a different question than counting entities before grouping.
 
-Nếu một đơn có ba dòng hàng phù hợp bộ lọc, query dữ liệu trả đơn đó một lần thì total cũng phải phản ánh một đơn, không phải ba hàng join.
+If one order has three line items matching the filter and the data query returns that order once, total must reflect one order, not three joined rows.
 
-Với mô hình đơn giản có khóa Long, một query thích hợp có thể cần `count(distinct o.id)`. Tuy nhiên, biểu thức chính xác vẫn phụ thuộc đơn vị kết quả và cấu trúc query. Không dùng count distinct như một cách che join sai hoặc một count nhóm chưa được thiết kế.
+In a simple model with a `Long` key, an appropriate query might need `count(distinct o.id)`. However, the exact expression still depends on the result unit and query structure. Do not use `count distinct` to mask a broken join or an un-designed group count.
 
-## 7. Fragment dùng cùng hàm tạo điều kiện cho dữ liệu và count
+## 7. Fragment Using the Same Predicate Builder for Data and Count
 
-Interface fragment:
+Fragment interface:
 
 ```java
 package com.example.orders;
@@ -250,7 +250,7 @@ public interface OrderSearch {
 }
 ```
 
-Implementation minh họa sử dụng utility `PageableExecutionUtils` của Commons ở phiên bản có API tương ứng:
+Illustrative implementation using Commons' `PageableExecutionUtils` utility in versions with the corresponding API:
 
 ```java
 package com.example.orders;
@@ -283,7 +283,7 @@ public class OrderSearchImpl implements OrderSearch {
         Objects.requireNonNull(filter, "filter");
         if (page < 0 || size < 1 || size > 100) {
             throw new IllegalArgumentException(
-                    "page phải không âm; size phải trong [1, 100]");
+                    "page must be non-negative; size must be in [1, 100]");
         }
 
         Pageable pageable = PageRequest.of(page, size, Sort.by(
@@ -292,7 +292,7 @@ public class OrderSearchImpl implements OrderSearch {
         long offset = pageable.getOffset();
         if (offset > Integer.MAX_VALUE) {
             throw new IllegalArgumentException(
-                    "Offset vượt giới hạn của API JPA trong ví dụ");
+                    "Offset exceeds JPA API limit in this example");
         }
 
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -332,7 +332,7 @@ public class OrderSearchImpl implements OrderSearch {
 }
 ```
 
-Repository ghép fragment:
+Repository composing the fragment:
 
 ```java
 package com.example.orders;
@@ -344,34 +344,34 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Ví dụ cần entity đã ánh xạ, EntityManager được tích hợp đúng, transaction management và cơ chế phát hiện fragment phù hợp. Trong cấu hình hậu tố `Impl`, tên `OrderSearchImpl` gắn với interface `OrderSearch`; việc đặt tên không thay thế cấu hình của mô-đun.
+The example requires a mapped entity, properly integrated `EntityManager`, transaction management, and matching fragment detection configuration. Under the `Impl` suffix configuration, the name `OrderSearchImpl` binds to the `OrderSearch` interface; naming alone does not replace module configuration.
 
-### 7.1. Những điểm được giữ có chủ đích
+### 7.1. Intentionally Preserved Points
 
-- Query dữ liệu và count nhận cùng một OrderFilter.
-- Mỗi query có Root và Predicate riêng.
-- Tenant, xóa mềm và toàn bộ bộ lọc động được tạo qua cùng quy tắc.
-- Count không nhận offset và size của trang.
-- Count không tải entity hoặc thêm thứ tự hiển thị.
-- Query mẫu chỉ dùng root, nên `count(countRoot)` phù hợp đơn vị là đơn hàng.
+- The data query and count receive the same `OrderFilter`.
+- Each query has its own `Root` and `Predicate` instances.
+- Tenant, soft delete, and all dynamic filters are built through the same rule.
+- Count does not receive page offset and size.
+- Count does not load entities or add display sorting.
+- The sample query uses only the root, so `count(countRoot)` matches the order unit.
 
-Nếu thêm join làm nhân số hàng vào quy tắc lọc, phải đánh giá lại cả query dữ liệu lẫn biểu thức count. Có chung một hàm predicate không tự chứng minh select và count vẫn cùng đơn vị kết quả.
+If a row-multiplying join is added to the filter rules, both the data query and count expression must be re-evaluated. Sharing a predicate function does not by itself prove `select` and `count` still share the same result unit.
 
-Giới hạn offset trong ví dụ xuất phát từ API phân trang JPA nhận giá trị int. Nó không phải giới hạn chung do Page của Commons áp đặt. Bài toán trang sâu cần được thiết kế theo khả năng kho dữ liệu thay vì ép kiểu một offset lớn làm mất giá trị.
+The offset limit in the example stems from the JPA pagination API accepting an `int`. It is not a general limit imposed by Commons `Page`. Deep-page access must be designed around data store capabilities rather than casting a large offset and losing precision.
 
-## 8. LongSupplier cho phép trì hoãn count, không tự làm count rẻ
+## 8. LongSupplier Enables Deferring Count, Not Making Count Cheap by Itself
 
-Lệnh gọi chính của utility có dạng:
+The utility's key invocation has the form:
 
 ```java
 PageableExecutionUtils.getPage(content, pageable, () -> executeCount(filter));
 ```
 
-Đối số cuối là một `LongSupplier`: cách lấy tổng khi utility cần nó. Lambda chưa chạy count chỉ vì nó được tạo.
+The last argument is a `LongSupplier`: how to fetch the total when the utility needs it. The lambda does not run count just by being created.
 
-Utility có thể tránh gọi supplier khi đủ điều kiện suy ra total từ nội dung và Pageable. Các nhánh tối ưu cụ thể cần được đối chiếu với phiên bản đang sử dụng. Không suy ra mọi query method của mọi mô-đun đều sử dụng đúng utility hoặc cùng chiến lược này.
+The utility can avoid invoking the supplier when conditions allow deducing total from content and `Pageable`. Specific optimization branches must be checked against the version in use. Do not assume every query method across every module uses this exact utility or strategy.
 
-Ngược lại, đoạn sau đã chạy count trước:
+Conversely, the snippet below already ran count beforehand:
 
 ```java
 long total = executeCount(filter);
@@ -379,215 +379,215 @@ Page<PurchaseOrder> result = PageableExecutionUtils.getPage(
         content, pageable, () -> total);
 ```
 
-Dù utility không gọi supplier, chi phí count đã phát sinh để tạo biến total. Lambda chỉ trả lại một số đã tính.
+Even if the utility skips invoking the supplier, the count cost was already incurred to compute `total`. The lambda merely returns a precomputed number.
 
-### 8.1. Trì hoãn không đồng nghĩa chạy song song
+### 8.1. Deferring Does Not Mean Running in Parallel
 
-`LongSupplier` trong ví dụ là một hàm đồng bộ được dùng khi utility cần giá trị. Nó không tự mở một tác vụ nền, không tự chạy song song với query dữ liệu và không tạo một transaction mới.
+`LongSupplier` in the example is a synchronous function invoked when the utility needs the value. It does not spawn a background task, does not run in parallel with the data query, and does not open a new transaction.
 
-Nếu triển khai khác chọn đếm bất đồng bộ hoặc qua nguồn đọc khác, đó là một thiết kế riêng. Cần giữ an toàn ngữ cảnh truy cập, phạm vi dữ liệu và hợp đồng nhất quán tương ứng.
+If another implementation chooses asynchronous counting or reads from another source, that is a separate design. Keep access context, data scope, and corresponding consistency contracts safe.
 
-### 8.2. Utility không phân tích query của bạn
+### 8.2. The Utility Does Not Analyze Your Query
 
-Utility nhận content, Pageable và cách lấy total. Nó không biết query có join, có khử lặp sau giới hạn hay đã lọc bỏ một phần tử ở Java hay không.
+The utility receives `content`, `Pageable`, and how to obtain total. It does not know whether the query has joins, post-limit deduplication, or Java-side element filtering.
 
-Do đó, nó không thể tự sửa:
+Therefore, it cannot automatically fix:
 
-- Count thiếu điều kiện tenant.
-- Query dữ liệu dùng điều kiện khác supplier.
-- List content đã bị lọc sau khi query.
-- Dữ liệu bị cắt hoặc gom lại theo một đơn vị khác trước khi tạo Page.
+- A count missing a tenant condition.
+- A data query using different conditions than the supplier.
+- A `content` list filtered after the query.
+- Data sliced or regrouped into a different unit before constructing `Page`.
 
-Tối ưu metadata chỉ đúng khi content đầu vào đáp ứng những giả định của thuật toán và có quan hệ đúng với Pageable.
+Metadata optimizations are only valid when the input `content` meets the algorithm's assumptions and relates properly to `Pageable`.
 
-## 9. Khi nào có thể suy ra total từ nội dung?
+## 9. When Can Total Be Deduced from Content?
 
-Xét trường hợp query thực sự phân trang một tập kết quả đúng đơn vị, chưa bị lọc hoặc khử lặp sai sau giới hạn. Một số suy luận về mặt thuật toán là:
+Consider the case where the query truly paginates a result set of the right unit, without improper post-limit filtering or deduplication. Some algorithmic deductions are:
 
-| Tình huống | Thông tin có thể suy ra |
+| Situation | Information that can be deduced |
 | --- | --- |
-| Trang đầu có ít phần tử hơn size | Có thể biết đã lấy hết tập phù hợp ở lần đọc ấy |
-| Trang sau không rỗng nhưng ngắn hơn size | Có thể biết điểm cuối tại offset cộng số phần tử |
-| Trang đủ size | Chưa biết còn hàng phía sau hay không chỉ từ content |
-| Trang sau rỗng | Không tự biết total bằng 0, bằng offset hay nhỏ hơn offset bao nhiêu |
-| Đã lấy toàn bộ tập phù hợp theo hợp đồng unpaged | Kích thước nội dung có thể phản ánh tổng nếu thực sự không có giới hạn ẩn |
+| First page has fewer elements than size | Can know the entire matching set was fetched in that read |
+| Subsequent page is non-empty yet shorter than size | Can know the end lies at offset plus element count |
+| Page fills size | Cannot tell from content alone whether rows follow |
+| Subsequent page is empty | Cannot tell on its own whether total is 0, offset, or how much below offset |
+| Fetched full matching set under unpaged contract | Content size can reflect total if genuinely no hidden limit exists |
 
-Ví dụ offset 60 và nội dung cuối có 7 phần tử có thể cho total 67 khi các tiền đề phân trang đúng. Nhưng offset 60 và nội dung rỗng không cho phép khẳng định total 60: toàn bộ tập có thể chỉ có 12 phần tử.
+For example, offset 60 and tail content of 7 elements can give total 67 when pagination premises hold. Yet offset 60 and empty content does not allow concluding total is 60: the entire set might only have 12 elements.
 
-Đây là giải thích điều kiện suy luận, không phải cam kết thứ tự các nhánh của mọi implementation. Cần dùng hợp đồng và hành vi utility của phiên bản được tích hợp.
+This explains deduction conditions, not a guarantee of branch ordering across every implementation. Rely on the utility's contract and behavior in the integrated version.
 
-### 9.1. Ít entity hơn size chưa luôn chứng minh đã ở phần cuối
+### 9.1. Fewer Entities Than Size Does Not Always Prove We Are at the End
 
-Nếu query hoặc bước xử lý kết quả gom nhiều hàng SQL về cùng một entity sau khi giới hạn, số entity nhận được có thể ít hơn size dù còn dữ liệu phù hợp phía sau.
+If the query or result processing merges multiple SQL rows into the same entity after limiting, the number of entities received can be less than size even though matching data remains behind.
 
-Tương tự, nếu lấy một trang rồi lọc quyền xem hoặc loại các phần tử ở Java, content ngắn không phải bằng chứng query đã chạm phần cuối.
+Similarly, if you fetch a page and then filter visibility or drop items in Java, short content is not proof the query hit the end.
 
-Không được áp dụng suy luận “ngắn hơn size nghĩa là biết tổng” trước khi xác nhận giới hạn được áp dụng đúng ở đơn vị kết quả mong muốn. Bộ lọc xác định phần tử được phép trả cần được đặt ở ranh giới truy vấn hoặc thiết kế dữ liệu phù hợp.
+Never apply the deduction "shorter than size means total is known" before confirming the limit applies cleanly to the desired result unit. Filters determining which elements may be returned belong at the query boundary or appropriate data design.
 
-### 9.2. Đừng lấy toàn bộ dữ liệu chỉ để tránh một count
+### 9.2. Do Not Load All Data Just to Avoid a Count
 
-Nếu một triển khai nạp toàn bộ S vào bộ nhớ rồi dùng `size()` để biết total, con số có thể đúng với tập đã nạp nhưng chi phí có thể lớn hơn nhiều so với lấy một trang và count hợp lý.
+If an implementation loads all of S into memory and uses `size()` to get total, the number may be accurate for the loaded set, yet the cost can far exceed fetching one page and running a reasonable count.
 
-“Tổng đã có trong bộ nhớ” chỉ hữu ích khi dữ liệu ấy vốn cần được lấy theo hợp đồng. Nó không phải một lý do mặc định để bỏ phân trang thực sự.
+"Total already in memory" is only useful when that data already had to be loaded by contract. It is not a default excuse to abandon real pagination.
 
-## 10. Tối ưu thuộc tầng nào?
+## 10. Which Layer Does Optimization Belong To?
 
-| Tầng | Trách nhiệm hoặc khả năng tối ưu | Điều không được mặc định |
+| Layer | Responsibility or optimization capability | What must not be assumed |
 | --- | --- | --- |
-| Abstraction Page | Mang nội dung và metadata tổng | Tự kiểm chứng query count đúng |
-| Pageable | Mô tả phần dữ liệu và thứ tự yêu cầu | Tự tính tổng |
-| Utility tạo Page | Có thể suy ra tổng khi đủ điều kiện | Hiểu toàn bộ query và dữ liệu đã biến đổi |
-| Mô-đun Spring Data | Chọn cách thực thi, sinh hoặc dùng query count | Mọi mô-đun sinh cùng dạng query |
-| Provider hoặc client kho dữ liệu | Ánh xạ, dịch hoặc thực thi truy vấn | Mọi cấu trúc query đều được tối ưu giống nhau |
-| Hệ quản trị | Chọn kế hoạch thực thi dựa trên query, index, thống kê | Count luôn rẻ hoặc luôn quét toàn bộ bảng |
-| Ứng dụng | Cache, thống kê riêng, chọn Page hay Slice | Metadata cũ tự tương đương total hiện tại |
+| Page abstraction | Carries content and total metadata | Verifying the count query is accurate on its own |
+| Pageable | Describes requested data slice and ordering | Computing total on its own |
+| Page-building utility | Can deduce total when qualifying conditions hold | Understanding the full query and transformed data |
+| Spring Data module | Chooses execution strategy, generates or uses count query | Every module generates the same query shape |
+| Provider or data store client | Maps, translates, or executes queries | Every query structure is optimized identically |
+| Database engine | Chooses execution plan based on query, indexes, stats | Count is always cheap or always scans full table |
+| Application | Caches, separate statistics, chooses Page vs. Slice | Stale metadata automatically equals current total |
 
-Một query root đơn giản có thể được suy ra count thuận lợi. Query native, projection phức tạp, group hoặc cấu trúc đặc thù có thể cần khai báo hay triển khai riêng tùy mô-đun và phiên bản.
+A simple root query may have count deduced smoothly. Native queries, complex projections, groups, or specialized constructs may require explicit declaration or custom implementation depending on module and version.
 
-Khi thay phiên bản, provider hoặc kho dữ liệu, số query thực thi hoặc hình dạng câu lệnh có thể đổi dù hợp đồng quan sát được vẫn cần giữ. Không nên viết quy tắc nghiệp vụ phụ thuộc vào tên lớp nội bộ hoặc một nhánh tối ưu quan sát được khi debug.
+When upgrading versions, changing providers, or switching data stores, executed query counts or statement shapes may change while the observable contract must hold. Avoid writing business logic tied to internal class names or a specific optimization branch observed while debugging.
 
-## 11. Những hướng giảm chi phí và đánh đổi tương ứng
+## 11. Cost-Reduction Approaches and Their Trade-offs
 
-### 11.1. Làm query count phù hợp hơn
+### 11.1. Making the Count Query Leaner
 
-Có thể xem xét loại bỏ phần tải dữ liệu không cần thiết, dùng biểu thức count đúng đơn vị, tránh join không có tác dụng lọc và kiểm tra index theo bộ lọc thực tế.
+Consider dropping unnecessary data-loading clauses, using a unit-accurate count expression, avoiding joins that do not filter, and checking indexes against actual predicates.
 
-Mọi thay đổi phải giữ tập S. Bỏ một join mà trước đó có tác dụng yêu cầu tồn tại quan hệ có thể làm count nhanh hơn nhưng sai.
+Every change must preserve set S. Removing a join that previously enforced existence of a relationship can make count faster yet wrong.
 
-Index và kế hoạch thực thi cần được đánh giá trên dữ liệu đại diện. Không có một kiểu index chung làm mọi count nhanh, cũng không thể kết luận count luôn cần đọc toàn bộ bảng vật lý.
+Indexes and execution plans must be evaluated on representative data. There is no single universal index making every count fast, nor can you conclude count always requires a full physical table scan.
 
-### 11.2. Không yêu cầu total nếu người gọi không cần
+### 11.2. Do Not Request Total If Callers Do Not Need It
 
-Nếu giao diện chỉ cần nội dung và còn phần tiếp theo, Slice có thể phù hợp hơn Page. Khi ấy không còn hợp đồng bắt buộc xác định tổng cho mỗi lần gọi.
+If the UI only needs content and whether more follows, `Slice` can fit better than `Page`. There is then no mandatory contract requiring a total on every call.
 
-Nhưng đổi kiểu biến từ Page sang Slice sau khi query Page đã chạy không loại bỏ count. Cần chọn đường query hoặc implementation phù hợp và điều chỉnh API nếu trước đó API công khai tổng.
+However, changing the variable type from `Page` to `Slice` after a `Page` query already ran does not eliminate count. Choose an appropriate query path or implementation, and adjust the API if it previously exposed a total.
 
-### 11.3. Thống kê hoặc cache tổng cần phạm vi và thời điểm rõ
+### 11.3. Cached Totals or Statistics Need Explicit Scope and Freshness
 
-Nếu dùng cache, khóa phải bao phủ những yếu tố xác định tập kết quả: tenant, bộ lọc, quy tắc quyền xem và các trạng thái liên quan. Cache chỉ theo trạng thái đơn mà quên tenant sẽ không giữ đúng hợp đồng.
+If caching is used, the key must cover all factors defining the result set: tenant, filters, visibility rules, and relevant states. Caching only by order status while omitting tenant breaks the contract.
 
-Ngoài khóa, cần chính sách cập nhật, vô hiệu hóa và độ trễ chấp nhận được. Một tổng từ thời điểm trước không tự tương đương count theo dữ liệu hiện tại.
+Besides the key, define update, invalidation, and acceptable staleness policies. A total from an earlier time does not automatically equal a count against current data.
 
-Nếu dùng số ước lượng hoặc thống kê không đồng thời với nội dung, nên mô tả bằng metadata có tên và ý nghĩa rõ. Không điền một con số ước lượng vào total rồi để người tiêu thụ hiểu nó là count chính xác của cùng phạm vi đọc.
+If using an estimate or statistics not synchronous with content, describe it via metadata with an explicit name and meaning. Do not put an estimate into `total` where consumers treat it as an exact count for the same read scope.
 
-### 11.4. Ít câu lệnh không tự đồng nghĩa ít công việc
+### 11.4. Fewer Statements Do Not Automatically Mean Less Work
 
-Một triển khai có thể kết hợp nội dung và tổng bằng cơ chế truy vấn đặc thù, chẳng hạn khả năng tổng hợp hoặc hàm cửa sổ của kho dữ liệu. Việc giảm số lượt trao đổi không làm việc xác định tổng tự miễn phí.
+An implementation can combine content and total using specialized store query mechanisms, such as aggregations or window functions. Reducing round-trips does not make computing the total free.
 
-Còn phải xem số hàng được xét, chi phí sắp xếp, dữ liệu trả về và cách xử lý trường hợp trang không có hàng để mang metadata. Đây là lựa chọn phụ thuộc kho dữ liệu, không phải bảo đảm của Page trong Commons.
+You must still consider rows scanned, sorting cost, returned payload, and how empty-page metadata is handled when no rows match. That is a store-dependent option, not a guarantee of Commons `Page`.
 
-## 12. Cùng bộ lọc khác với cùng snapshot
+## 12. Same Filter Differs from Same Snapshot
 
-### 12.1. Hai yêu cầu độc lập
+### 12.1. Two Independent Requirements
 
-Cùng bộ lọc bảo đảm hai query đặt cùng câu hỏi về tập phù hợp. Cùng snapshot bảo đảm chúng quan sát một trạng thái dữ liệu nhất quán theo hợp đồng đọc đã chọn.
+Using the same filter ensures both queries ask the same question about the matching set. Sharing a snapshot ensures they observe a consistent data state under the chosen read contract.
 
-Ngay cả khi predicate giống nhau hoàn toàn, một đơn mới được thêm hoặc đổi trạng thái giữa query dữ liệu và count vẫn có thể làm hai phần phản ánh các thời điểm khác nhau.
+Even when predicates are completely identical, an order inserted or changing status between the data query and count can still cause the two parts to reflect different timestamps.
 
-Annotation transaction read-only trong ví dụ không tự bảo đảm mọi DB và mức isolation cung cấp cùng snapshot cho mọi câu lệnh. Cần đối chiếu cấu hình transaction, nguồn đọc và đặc tính kho dữ liệu khi yêu cầu này quan trọng.
+The read-only transaction annotation in the example does not automatically guarantee every DB and isolation level provides the same snapshot across all statements. Check transaction configuration, read sources, and store characteristics when this requirement matters.
 
-### 12.2. Đổi nguồn count cũng là một thay đổi hợp đồng đọc
+### 12.2. Changing the Count Source Also Changes the Read Contract
 
-Nếu dữ liệu trang đến từ một nguồn còn count đến từ cache hoặc nguồn đọc có độ trễ, predicate giống nhau vẫn chưa đủ. Cần xác định trạng thái dữ liệu mà mỗi nguồn phản ánh.
+If page content comes from a live source while count comes from a cache or lagged replica, identical predicates are still insufficient. Clarify which data state each source reflects.
 
-Tương tự, dùng một mốc thời gian cố định trong filter chỉ cố định điều kiện so sánh với mốc đó. Nó không ngăn một bản ghi đáp ứng điều kiện được ghi thêm sau khi query đầu đã chạy.
+Similarly, using a fixed timestamp in filters only fixes comparison against that timestamp. It does not prevent a matching record from being inserted after the first query ran.
 
-### 12.3. Metadata không thay thế việc đọc lại khi cần
+### 12.3. Metadata Does Not Replace Re-Reading When Needed
 
-Total phục vụ hợp đồng phân trang và thống kê của lần đọc. Nó không bảo đảm một đơn cụ thể vẫn còn tồn tại hoặc còn phù hợp khi người dùng thực hiện thao tác tiếp theo.
+Total serves the pagination and summary contract of that read. It does not guarantee a specific order still exists or still qualifies when the user takes the next action.
 
-Nếu cần quyết định một thay đổi nghiệp vụ, vẫn phải áp dụng điều kiện và cơ chế nhất quán của thao tác ấy. Không dùng total của một trang trước để suy ra trạng thái hiện tại của từng bản ghi.
+If deciding a business mutation, still enforce that operation's conditions and consistency mechanisms. Do not rely on a previous page's total to infer the current state of individual records.
 
-## 13. Kiểm chứng bộ lọc và đường count thực sự
+## 13. Verifying Filters and the Actual Count Path
 
-Một bộ dữ liệu kiểm chứng nên có các bản ghi dễ làm lộ điều kiện bị quên. Ví dụ filter là tenant 1, trạng thái PAID, khoảng thời gian từ đầu tháng 1 đến trước đầu tháng 2, tổng tiền tối thiểu 100.
+A verification dataset should include records that easily expose forgotten conditions. For example, filter is tenant 1, status `PAID`, time range from start of January to before start of February, minimum total 100.
 
-Các thời điểm biên trong bảng được hiểu là 00:00 UTC của ngày ghi tương ứng:
+Boundary timestamps in the table are interpreted as 00:00 UTC on the indicated date:
 
-| Đơn | Tenant | Status | Deleted | CreatedAt | Total | Phù hợp? |
+| Order | Tenant | Status | Deleted | CreatedAt | Total | Matches? |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1 | PAID | false | 01-01 | 100 | Có |
-| 2 | 1 | PAID | false | 01-02 | 100 | Không, đúng cận trên bị loại |
-| 3 | 2 | PAID | false | 15-01 | 100 | Không, tenant khác |
-| 4 | 1 | PAID | true | 15-01 | 100 | Không, đã xóa mềm |
-| 5 | 1 | NEW | false | 15-01 | 100 | Không, trạng thái khác |
-| 6 | 1 | PAID | false | 15-01 | 90 | Không, dưới cận tiền |
+| 1 | 1 | PAID | false | 01-01 | 100 | Yes |
+| 2 | 1 | PAID | false | 01-02 | 100 | No, exact upper bound excluded |
+| 3 | 2 | PAID | false | 15-01 | 100 | No, different tenant |
+| 4 | 1 | PAID | true | 15-01 | 100 | No, soft-deleted |
+| 5 | 1 | NEW | false | 15-01 | 100 | No, different status |
+| 6 | 1 | PAID | false | 15-01 | 90 | No, below amount threshold |
 
-Dữ liệu trong bảng thuộc cùng một năm minh họa; cách ghi ngày là ngày-tháng. Với các điều kiện ấy, total mong muốn là 1.
+Data in the table belongs to a single illustrative year; dates are written day-month. Under those conditions, expected total is 1.
 
-### 13.1. Một Page đúng total chưa chứng minh count query đúng
+### 13.1. A Page with the Right Total Does Not Prove the Count Query Is Right
 
-Nếu trang đầu chỉ có một phần tử trong khi size là 20, một đường tối ưu có thể suy ra total và không gọi supplier. Khi đó kết quả total bằng 1 chưa chứng minh câu query count đã được thực thi đúng.
+If the first page has only one element when size is 20, an optimization path may deduce total and skip calling the supplier. In that case, getting total 1 does not prove the count query executes accurately.
 
-Cần có ca kiểm chứng đi qua đường thực sự xác định tổng bằng count, hoặc kiểm chứng riêng phần thực thi count theo thiết kế phù hợp. Quan sát query thực tế giúp phân biệt nhánh suy luận với nhánh đếm.
+Include verification cases that traverse paths actually computing total via count, or test the count execution part separately per design. Observing actual queries helps distinguish the deduction branch from the counting branch.
 
-Không biến điều này thành assertion cứng rằng mọi Page luôn phải có đúng hai query. Mục tiêu là kiểm chứng cả tính đúng của count và tính hợp lệ của tối ưu, không khóa chặt implementation vào một số câu lệnh ở mọi trường hợp.
+Do not turn this into a rigid assertion that every `Page` must always run two queries. The goal is verifying both count correctness and optimization validity, without locking implementations to a fixed statement count in all cases.
 
-### 13.2. Ma trận tình huống cần bao phủ
+### 13.2. Scenario Matrix to Cover
 
-| Ca | Mục tiêu kiểm chứng |
+| Case | Verification goal |
 | --- | --- |
-| Mỗi điều kiện loại đúng một bản ghi | Dữ liệu và count không lệch predicate |
-| Statuses null | Cùng hiểu là không thêm bộ lọc trạng thái |
-| Statuses rỗng | Cùng hiểu là tập kết quả rỗng |
-| Bằng cận thời gian và cận tiền | Giữ đúng bao gồm hoặc không bao gồm |
-| Trang đầu ngắn | Suy luận total đúng khi đủ tiền đề |
-| Trang đủ size | Đường xác định tổng không dựa vào kích thước trang đơn thuần |
-| Trang sau rỗng | Không gán total bằng offset hoặc 0 một cách tùy tiện |
-| Join có nhiều hàng cho một entity | Count đúng đơn vị kết quả |
-| Group và having | Count đúng số nhóm cần phân trang |
-| Content bị lọc sau query | Phát hiện suy luận total không còn hợp lệ |
-| Cache hoặc nguồn count riêng | Phạm vi và độ trễ được thể hiện đúng hợp đồng |
-| Dữ liệu thay đổi giữa hai query | Hành vi phù hợp mức nhất quán đã chọn |
+| Each condition excludes exactly one record | Data and count do not diverge on predicates |
+| Null statuses | Both interpret as adding no status filter |
+| Empty statuses | Both interpret as an empty result set |
+| Equal to time and amount bounds | Preserve exact inclusive/exclusive boundaries |
+| Short first page | Accurate total deduction when premises hold |
+| Full-size page | Total determination path does not rely solely on page size |
+| Empty subsequent page | Do not arbitrarily set total to offset or 0 |
+| Join with multiple rows per entity | Count matches the exact result unit |
+| Group and having | Count matches the number of groups to paginate |
+| Content filtered after query | Catch invalid total deductions |
+| Cache or separate count source | Scope and staleness match the contract |
+| Data changes between two queries | Behavior matches chosen consistency level |
 
-Mock repository trả sẵn một Page chỉ kiểm chứng được cách service dùng Page đó. Nó không chứng minh query count, Criteria, mapping hoặc kế hoạch thực thi đang đúng.
+A mock repository returning a canned `Page` only tests how the service consumes that `Page`. It does not prove count queries, Criteria, mapping, or execution plans are correct.
 
-## 14. Quy trình tối ưu một đường phân trang
+## 14. Workflow for Optimizing a Pagination Path
 
-1. **Viết rõ tập S và đơn vị kết quả.** Xác định total là số đơn, số dòng, giá trị phân biệt hay số nhóm.
-2. **Liệt kê toàn bộ điều kiện thành viên.** Bao gồm tenant, quyền xem, xóa mềm và ngữ nghĩa null/tập rỗng.
-3. **Giữ một định nghĩa quy tắc lọc khi có thể.** Tạo Predicate mới cho mỗi query hoặc dùng abstraction tương ứng của mô-đun.
-4. **Kiểm chứng count trước khi đo tốc độ.** Count nhanh nhưng sai không phải một giải pháp.
-5. **Xác định count có thực sự chạy không.** Đừng đo một ca luôn bỏ qua count rồi suy ra chi phí của mọi trang.
-6. **Tách chi phí nội dung, tổng và mapping.** Offset sâu hoặc N+1 có thể là phần tốn kém khác.
-7. **Chọn tối ưu theo khả năng triển khai.** Count riêng, supplier, index, Slice, thống kê hoặc cache đều có điều kiện áp dụng.
-8. **Ghi rõ đánh đổi về thông tin và nhất quán.** Không biến số ước lượng thành tổng chính xác hoặc thay đổi phạm vi lọc để đạt thời gian thấp hơn.
-9. **Giữ kiểm chứng theo hợp đồng khi nâng cấp.** Hình dạng query có thể đổi, nhưng tập kết quả và metadata vẫn phải có ý nghĩa đúng.
+1. **Explicitly define set S and result unit.** Clarify whether total is order count, row count, distinct value count, or group count.
+2. **List all membership conditions.** Include tenant, visibility permissions, soft delete, and null/empty-set semantics.
+3. **Keep a single filter-rule definition when possible.** Build fresh `Predicate` instances per query or use the module's equivalent abstraction.
+4. **Verify count before measuring speed.** A fast but wrong count is not a solution.
+5. **Check whether count actually ran.** Do not benchmark a case that always skips count and generalize to all pages.
+6. **Separate content, total, and mapping costs.** Deep offsets or N+1 may be the real bottleneck elsewhere.
+7. **Choose optimizations by implementation capability.** Custom count, supplier, indexes, `Slice`, statistics, or caching all have applicability conditions.
+8. **Document information and consistency trade-offs.** Do not turn estimates into exact totals or alter filter scope for lower latency.
+9. **Keep contract-based tests across upgrades.** Query shapes may change, while result sets and metadata must retain accurate semantics.
 
-## 15. Tình huống tự đánh giá
+## 15. Self-Assessment Scenarios
 
-### A. Nội dung đúng, total của tenant khác
+### A. Right Content, Another Tenant's Total
 
-Query dữ liệu có tenant và trạng thái. Count chỉ lọc trạng thái. Người dùng thấy đúng đơn hàng nhưng tổng số trang lớn bất thường.
+The data query filters by tenant and status. Count only filters by status. Users see the right orders, yet total page count is abnormally huge.
 
-Hãy xác định hợp đồng bị vi phạm, dữ liệu kiểm chứng làm lộ lỗi và lý do không thể chỉ sửa metadata ở giao diện.
+Identify the violated contract, test data exposing the bug, and why fixing metadata only in the UI is insufficient.
 
-### B. Tái sử dụng nguyên Predicate
+### B. Reusing Raw Predicate Objects
 
-Một fragment xây Predicate cho root của query dữ liệu rồi dùng nguyên các đối tượng đó trong query count có root khác.
+A fragment builds `Predicate` objects for the data query's root and reuses those exact objects in a count query with a different root.
 
-Giải thích vì sao nên chia sẻ hàm tạo quy tắc thay vì các đối tượng Criteria đã gắn với query. Nêu phần nào của query vẫn cần được thiết kế riêng.
+Explain why rule-building functions should be shared instead of query-bound Criteria objects. State which parts of the queries still must be designed separately.
 
-### C. Supplier nhưng count vẫn chạy mọi lần
+### C. Supplier Provided Yet Count Still Runs Every Time
 
-Người viết tính `long total = executeCount(filter)` rồi truyền `() -> total` cho utility tạo Page.
+The author computes `long total = executeCount(filter)` and passes `() -> total` to the `Page`-building utility.
 
-Chỉ ra thời điểm chi phí đã phát sinh và cách truyền hành vi lấy tổng thay vì giá trị tính sẵn.
+Point out when the cost was incurred and how to pass the counting behavior rather than a precomputed value.
 
-### D. Ít entity hơn size do khử lặp
+### D. Fewer Entities Than Size Due to Deduplication
 
-Query có join trả nhiều hàng cho một entity, sau đó kết quả được gom còn ít entity hơn size. Một helper suy ra đã tới trang cuối.
+A query with a join returns multiple rows per entity, and then results are collapsed into fewer entities than size. A helper deduces the last page was reached.
 
-Xác định tiền đề đã sai và cách kiểm tra lại đơn vị phân trang, giới hạn và count.
+Identify the broken premise and how to re-examine pagination unit, limits, and count.
 
-### E. Bài kiểm chứng không hề chạy count
+### E. Tests Never Actually Ran Count
 
-Bộ dữ liệu chỉ có hai bản ghi, size là 20. Page luôn có total đúng, nhưng khi triển khai với nhiều trang thì count bị lỗi.
+The test dataset only has two records and size is 20. `Page` always reports the right total, yet in production with multiple pages the count fails.
 
-Giải thích đường tối ưu có thể đã che phần chưa được kiểm chứng. Đề xuất những ca cần bổ sung mà không khóa mọi phiên bản vào giả định luôn có hai query.
+Explain how an optimization path masked the untested code. Propose cases to add without locking every version to an assumption of always running two queries.
 
-### F. Giữ predicate nhưng đổi count sang cache
+### F. Same Predicates Yet Count Switched to Cache
 
-Nội dung được đọc từ dữ liệu hiện tại, count lấy từ cache theo tenant và trạng thái, nhưng filter còn có khoảng thời gian và tổng tiền.
+Content is read from live data while count comes from a cache keyed by tenant and status, yet the filter also includes time range and total amount.
 
-Nêu các yếu tố còn thiếu trong khóa hoặc hợp đồng cache. Phân biệt việc sửa khóa với việc giải quyết độ trễ và tính nhất quán của total.
+List the missing elements in the cache key or contract. Distinguish fixing the key from addressing staleness and consistency of the total.

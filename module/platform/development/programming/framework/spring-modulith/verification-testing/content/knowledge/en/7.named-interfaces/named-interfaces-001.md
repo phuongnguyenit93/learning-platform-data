@@ -1,20 +1,20 @@
-# Named interface biểu diễn API module như thế nào?
+# How do named interfaces represent module APIs?
 
-Trong Spring Modulith, **named interface** là một nhóm kiểu (type) mà một *application module* chủ động công bố để module khác được phép sử dụng. Nó giúp mô tả chính xác **module cung cấp hợp đồng gì**, **hợp đồng nằm ở đâu** và **module tiêu thụ được phụ thuộc vào phần nào**. Nhờ vậy, ranh giới kiến trúc có thể được kiểm chứng bằng `ApplicationModules.verify()` và đưa vào quy trình kiểm thử/CI.
+In Spring Modulith, a **named interface** is a group of types that an *application module* explicitly exposes so that other modules are allowed to use them. It helps describe precisely **what contract a module provides**, **where the contract lives**, and **which parts a consuming module is permitted to depend on**. As a result, architectural boundaries can be verified with `ApplicationModules.verify()` and integrated into testing/CI workflows.
 
-Chủ đề thuộc phần **Named interfaces** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng kiểm chứng ranh giới kiến trúc của ứng dụng Spring Modulith bằng `ApplicationModules`, quy tắc phụ thuộc giữa module và các phép thử chống hồi quy. Từ “interface” ở đây mang nghĩa **giao diện công khai của module**, không đồng nghĩa với riêng từ khóa Java `interface`, giao diện người dùng hay REST API.
+This topic belongs to the **Named interfaces** section of the **SPRING_MODULITH_VERIFICATION_TESTING** track: developing skills in verifying the architectural boundaries of a Spring Modulith application with `ApplicationModules`, inter-module dependency rules, and regression tests. The word “interface” here means a **module's public interface**, not specifically the Java `interface` keyword, a user interface, or a REST API.
 
-## 1. Vì sao module cần một API rõ ràng?
+## 1. Why does a module need an explicit API?
 
-Một ứng dụng Spring Boot dạng modular monolith có nhiều module nghiệp vụ cùng chạy trong một tiến trình JVM. Theo quy ước mặc định, mỗi package con trực tiếp của package chứa lớp `@SpringBootApplication` có thể được Spring Modulith nhận diện là một application module.
+A Spring Boot application structured as a modular monolith has multiple business modules running together in a single JVM process. By default convention, each direct subpackage of the package containing the `@SpringBootApplication` class can be recognized by Spring Modulith as an application module.
 
-Giả sử lớp khởi động ở `com.acme.shop`, ta tổ chức như sau:
+Suppose the main application class is in `com.acme.shop`, organized as follows:
 
 ```text
 com.acme.shop
 ├── ShopApplication.java
 ├── order/                       ← application module: order
-│   ├── OrderManagement.java     ← API mặc định (package gốc)
+│   ├── OrderManagement.java     ← Default API (root package)
 │   ├── spi/
 │   │   ├── package-info.java
 │   │   ├── OrderLookup.java
@@ -27,34 +27,34 @@ com.acme.shop
     └── InventoryReservationService.java
 ```
 
-Với module **đóng** (*closed module*, chế độ thông thường):
+For a **closed module** (the standard mode):
 
-- Những kiểu public ở **package gốc** `com.acme.shop.order` thuộc API mặc định của module `order` (còn gọi là *unnamed interface*).
-- Những kiểu trong **subpackage** như `order.internal` hoặc `order.spi` mặc định được coi là phần bên trong module, kể cả khi khai báo `public` để các package nội bộ cùng sử dụng.
-- `public` là mức truy cập của **Java**; nó chưa nói rằng kiểu đó được phép trở thành phụ thuộc của **module nghiệp vụ khác**. Spring Modulith bổ sung một quy tắc kiến trúc trên cấu trúc package.
+- `public` types in the **root package** `com.acme.shop.order` belong to the default API of the `order` module (also called the *unnamed interface*).
+- Types in **subpackages** such as `order.internal` or `order.spi` are treated by default as internal to the module, even when declared `public` so internal packages can use them together.
+- `public` is a **Java** access level; it does not state that a type is allowed to become a dependency of **another business module**. Spring Modulith adds an architectural rule on top of package structure.
 
-Vấn đề thường gặp: `inventory` cần một tính năng tra cứu đơn hàng từ `order`, nhưng không nên truy cập `order.internal.OrderRepository`. Đặt mọi kiểu public vào package gốc để tiện tái sử dụng sẽ làm API phình to. **Named interface cho phép công bố một nhóm API chuyên biệt trong subpackage**, giữ phần triển khai ở bên trong.
+Common issue: `inventory` needs an order lookup capability from `order`, but should not access `order.internal.OrderRepository`. Putting every public type into the root package for convenient reuse bloats the API. **Named interfaces allow exposing a dedicated group of APIs in a subpackage**, keeping the implementation internal.
 
-## 2. Named interface được biểu diễn bằng những gì?
+## 2. What constitutes a named interface?
 
-Một named interface gồm ba yếu tố có quan hệ với nhau:
+A named interface consists of three interrelated elements:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Module cung cấp** | Chủ sở hữu API và phần triển khai | `order` |
-| **Tên giao diện** | Định danh một phần API do module công bố | `spi` |
-| **Các kiểu được công bố** | Lớp, Java interface, record, enum, sự kiện… thuộc giao diện | `OrderLookup`, `OrderSnapshot` |
+| **Providing module** | Owner of the API and its implementation | `order` |
+| **Interface name** | Identifies a part of the API exposed by the module | `spi` |
+| **Exposed types** | Classes, Java interfaces, records, enums, events, etc. belonging to the interface | `OrderLookup`, `OrderSnapshot` |
 
-Tên đủ để một module khác tham chiếu giao diện này trong khai báo phụ thuộc là **`order::spi`**: `order` là tên logic của module, dấu `::` phân tách và `spi` là tên named interface. `spi` thường viết tắt của *Service Provider Interface*, nhưng có thể dùng tên theo nghiệp vụ như `events`, `query` hoặc `integration`.
+The full name another module uses to reference this interface in dependency declarations is **`order::spi`**: `order` is the module's logical name, `::` is the separator, and `spi` is the named interface name. `spi` usually stands for *Service Provider Interface*, though domain-oriented names such as `events`, `query`, or `integration` can also be used.
 
-Để công bố package `order.spi`, tạo file `src/main/java/com/acme/shop/order/spi/package-info.java`:
+To expose the `order.spi` package, create `src/main/java/com/acme/shop/order/spi/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("spi")
 package com.acme.shop.order.spi;
 ```
 
-Hai kiểu nằm trong package đó là các hợp đồng được công bố:
+The two types located in that package are the exposed contracts:
 
 ```java
 // src/main/java/com/acme/shop/order/spi/OrderSnapshot.java
@@ -74,33 +74,33 @@ public interface OrderLookup {
 }
 ```
 
-Chú ý: `OrderSnapshot` cũng nằm trong package được công bố. Nếu một API public trả về hoặc nhận một kiểu chỉ tồn tại trong `order.internal`, người dùng API có thể bị kéo theo một phụ thuộc mà kiến trúc muốn cấm. Vì vậy, **chữ ký của API cũng phải tôn trọng ranh giới module**.
+Note: `OrderSnapshot` also resides in the exposed package. If a public API returns or accepts a type that only exists in `order.internal`, consumers of the API could be pulled into a dependency the architecture intends to forbid. Therefore, **the API signature must also respect module boundaries**.
 
-Một Spring bean ở `order.internal` có thể hiện thực `OrderLookup`; bean này thực hiện nghiệp vụ nhưng module khác chỉ cần thấy `OrderLookup` và `OrderSnapshot`. Việc gắn `@NamedInterface` vào package **không tự tạo bean, không đăng ký endpoint, không tự sinh implementation**. Đây là khai báo về *mặt tiếp xúc kiến trúc* của module.
+A Spring bean in `order.internal` can implement `OrderLookup`; that bean executes the business logic while other modules only need to see `OrderLookup` and `OrderSnapshot`. Annotating a package with `@NamedInterface` **does not automatically create beans, register endpoints, or generate implementations**. It is a declaration of the module's *architectural surface area*.
 
 ```mermaid
 flowchart LR
-    subgraph inventory[Module inventory]
+    subgraph inventory[inventory module]
         Consumer[InventoryReservationService]
     end
-    subgraph order[Module order]
-        Root[API mặc định: OrderManagement]
-        SPI[Named interface spi: OrderLookup và OrderSnapshot]
-        Impl[Internal: OrderLookupAdapter và OrderRepository]
-        SPI -. hiện thực bên trong .-> Impl
+    subgraph order[order module]
+        Root[Default API: OrderManagement]
+        SPI[Named interface spi: OrderLookup and OrderSnapshot]
+        Impl[Internal: OrderLookupAdapter and OrderRepository]
+        SPI -. internal implementation .-> Impl
     end
-    Consumer -->|phụ thuộc được phép: order::spi| SPI
-    Consumer -.->|không được truy cập| Impl
-    Consumer -.->|bị giới hạn theo allowedDependencies| Root
+    Consumer -->|allowed dependency: order::spi| SPI
+    Consumer -.->|not accessible| Impl
+    Consumer -.->|restricted by allowedDependencies| Root
 ```
 
-Trong sơ đồ này, module **`order` là chủ sở hữu API**; `inventory` là module **tiêu thụ API**. Dù cả hai chạy cùng JVM, `inventory` không nên biết chi tiết kho lưu trữ hay cách `order` hiện thực nghiệp vụ.
+In this diagram, the **`order` module is the API owner**; `inventory` is the **API consumer** module. Even though both run in the same JVM, `inventory` should not know storage details or how `order` implements its business logic.
 
-## 3. Named interface và `allowedDependencies` phối hợp ra sao?
+## 3. How do named interfaces and `allowedDependencies` work together?
 
-`@NamedInterface` đặt ở **module cung cấp** để chọn phần được công bố. `@ApplicationModule(allowedDependencies = ...)` đặt ở **module tiêu thụ** để giới hạn những module hoặc named interface mà nó được phụ thuộc.
+`@NamedInterface` is placed on the **providing module** to select what is exposed. `@ApplicationModule(allowedDependencies = ...)` is placed on the **consuming module** to restrict which modules or named interfaces it is allowed to depend on.
 
-Ví dụ, `inventory` chỉ được dựa vào giao diện tra cứu của `order`:
+For example, `inventory` is only allowed to rely on the lookup interface of `order`:
 
 ```java
 // src/main/java/com/acme/shop/inventory/package-info.java
@@ -110,7 +110,7 @@ Ví dụ, `inventory` chỉ được dựa vào giao diện tra cứu của `ord
 package com.acme.shop.inventory;
 ```
 
-Ứng dụng của API đó:
+Using that API:
 
 ```java
 // src/main/java/com/acme/shop/inventory/InventoryReservationService.java
@@ -136,33 +136,33 @@ public class InventoryReservationService {
 }
 ```
 
-Nếu `order` có Spring bean hiện thực `OrderLookup`, Spring có thể inject bean đó vào `InventoryReservationService`. **Sự phụ thuộc ở mã nguồn hướng tới hợp đồng** `order.spi.OrderLookup` thay vì lớp hiện thực ở `order.internal`.
+If `order` has a Spring bean implementing `OrderLookup`, Spring can inject that bean into `InventoryReservationService`. **The source code dependency targets the contract** `order.spi.OrderLookup` instead of the implementation class in `order.internal`.
 
-Lưu ý hai lớp quy tắc:
+Keep in mind the two layers of rules:
 
-1. **Có được công bố không?** Một kiểu của `order` phải thuộc API mặc định hoặc named interface thì các module khác mới có thể phụ thuộc hợp lệ vào nó (đối với module đóng).
-2. **Module tiêu thụ có được chọn giao diện đó không?** Nếu `inventory` đã khai báo `allowedDependencies`, nó chỉ được dùng các đích có trong danh sách cho phép. Danh sách này không làm hợp lệ một kiểu nội bộ chưa được công bố.
+1. **Is it exposed?** A type in `order` must belong to the default API or a named interface for other modules to validly depend on it (for closed modules).
+2. **Is the consuming module allowed to select that interface?** If `inventory` declares `allowedDependencies`, it may only use targets listed in the allowlist. This list does not make an unexposed internal type valid.
 
-Với `allowedDependencies = "order::spi"`, ba phụ thuộc sau cho kết quả khác nhau:
+With `allowedDependencies = "order::spi"`, the following three references produce different results:
 
-| Tham chiếu từ `inventory` | Hợp lệ? | Lý do |
+| Reference from `inventory` | Valid? | Reason |
 | --- | --- | --- |
-| `order.spi.OrderLookup` | **Có** | Thuộc named interface `order::spi` và đã được cho phép |
-| `order.OrderManagement` | **Không** | Thuộc API mặc định của `order`, nhưng `inventory` chỉ khai báo quyền dùng `spi` |
-| `order.internal.OrderRepository` | **Không** | Thuộc phần nội bộ; không được công bố qua API module |
+| `order.spi.OrderLookup` | **Yes** | Belongs to named interface `order::spi` and is allowed |
+| `order.OrderManagement` | **No** | Belongs to `order`'s default API, but `inventory` only declared permission for `spi` |
+| `order.internal.OrderRepository` | **No** | Belongs to internals; not exposed through the module API |
 
-Nếu `inventory` **không khai báo** `allowedDependencies`, nó vẫn phải tuân thủ quy tắc không truy cập `order.internal`, nhưng có thể tham chiếu các phần **được công bố** của các module khác. Khai báo `allowedDependencies` giúp thu hẹp phạm vi đó thành một hợp đồng rõ ràng và có thể kiểm chứng.
+If `inventory` **does not declare** `allowedDependencies`, it still must obey the rule against accessing `order.internal`, but it can reference the **exposed** parts of other modules. Declaring `allowedDependencies` narrows that scope into an explicit, verifiable contract.
 
-### Các cú pháp phụ thuộc dễ nhầm
+### Commonly confused dependency syntaxes
 
-| Khai báo trên module tiêu thụ | Phần API `order` được phép sử dụng |
+| Declaration on consuming module | Part of `order` API allowed |
 | --- | --- |
-| `"order"` | Chỉ giao diện **mặc định**, tức API ở package gốc của `order` |
-| `"order::spi"` | Chỉ named interface `spi` |
-| `"order::*"` | **Tất cả named interface được khai báo tường minh** của `order`, **không gồm** API mặc định ở package gốc |
-| `"order::**"` | Toàn bộ phần **được công bố** của `order`: API mặc định **và** các named interface |
+| `"order"` | Only the **default** interface, i.e., the API in `order`'s root package |
+| `"order::spi"` | Only the named interface `spi` |
+| `"order::*"` | **All explicitly declared named interfaces** of `order`, **excluding** the default API in the root package |
+| `"order::**"` | All **exposed** parts of `order`: both the default API **and** named interfaces |
 
-Ví dụ, khi `inventory` cần đồng thời API gốc và `spi` nhưng không muốn mở mọi named interface khác, có thể viết:
+For example, when `inventory` needs both the root API and `spi` without opening up every other named interface, you can write:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -171,13 +171,13 @@ Ví dụ, khi `inventory` cần đồng thời API gốc và `spi` nhưng không
 package com.acme.shop.inventory;
 ```
 
-Không nên dùng `"order::**"` chỉ để làm một bài kiểm chứng hết lỗi: phạm vi được phép rộng hơn thì ranh giới sẽ kém hữu ích. Ngược lại, `"order::spi"` cũng không tự động cho phép truy cập API gốc; dấu `::` là một phần của ý nghĩa khai báo.
+You should not use `"order::**"` just to make a verification check pass: a broader allowed scope makes boundaries less useful. Conversely, `"order::spi"` does not automatically grant access to the root API; the `::` delimiter carries semantic meaning in the declaration.
 
-> **Phân biệt:** `@NamedInterface` là *định nghĩa API mà module cung cấp* (provided interface). `allowedDependencies` là *giới hạn API mà module khác tiêu thụ* (required dependency). Hai khai báo nằm ở hai phía của quan hệ phụ thuộc.
+> **Distinction:** `@NamedInterface` *defines the API a module provides* (provided interface). `allowedDependencies` *restricts the APIs another module consumes* (required dependency). The two declarations sit on opposite sides of the dependency relationship.
 
-## 4. Xác minh ranh giới bằng `ApplicationModules`
+## 4. Verifying boundaries with `ApplicationModules`
 
-Spring Modulith dựng mô hình các module từ package và annotation, rồi dùng `verify()` để phát hiện những tham chiếu không phù hợp. Tạo một phép thử JUnit cho toàn bộ ứng dụng:
+Spring Modulith builds a module model from packages and annotations, then uses `verify()` to detect invalid references. Create a JUnit test for the whole application:
 
 ```java
 // src/test/java/com/acme/shop/ModulithArchitectureTest.java
@@ -195,75 +195,75 @@ class ModulithArchitectureTest {
 }
 ```
 
-`ShopApplication` là lớp `@SpringBootApplication` nằm ở package `com.acme.shop`, bao quanh hai module. Test cần các thư viện Spring Modulith phù hợp trên classpath, chẳng hạn phần core/test trong cấu hình Maven hoặc Gradle của dự án.
+`ShopApplication` is the `@SpringBootApplication` class in the `com.acme.shop` package enclosing both modules. The test requires the appropriate Spring Modulith libraries on the classpath, such as the core/test artifacts in the project's Maven or Gradle configuration.
 
-Khi chạy, việc kiểm chứng kiến trúc bao gồm các quy tắc quan trọng:
+When executed, architectural verification checks key rules including:
 
-- **Không có vòng phụ thuộc giữa các module** (module dependency cycle).
-- **Không tham chiếu trực tiếp vào kiểu nội bộ** của một module đóng từ module khác.
-- **Không vượt quá `allowedDependencies`** đã khai báo, nếu module tiêu thụ có đặt ràng buộc này.
+- **No dependency cycles between modules** (module dependency cycles).
+- **No direct references to internal types** of a closed module from another module.
+- **No exceeding declared `allowedDependencies`**, if the consuming module sets this constraint.
 
-Ví dụ một người sửa `InventoryReservationService` thành:
+Suppose someone modifies `InventoryReservationService` to add:
 
 ```java
-// Ví dụ SAI: minh họa phụ thuộc bị kiểm chứng từ chối.
+// WRONG example: illustrates a dependency rejected by verification.
 import com.acme.shop.order.internal.OrderRepository;
 ```
 
-Giả sử `OrderRepository` được khai báo `public` để đoạn mã vẫn biên dịch, `ApplicationModules.verify()` vẫn phát hiện truy cập chéo vào phần `internal` không được công bố. Tương tự, dùng `order.OrderManagement` tại `inventory` cũng vi phạm **ràng buộc cụ thể** `allowedDependencies = "order::spi"` dù `OrderManagement` là API mặc định của `order`.
+Assuming `OrderRepository` is declared `public` so the code still compiles, `ApplicationModules.verify()` still detects the cross-module access into the unexposed `internal` package. Similarly, using `order.OrderManagement` inside `inventory` violates the **specific constraint** `allowedDependencies = "order::spi"`, even though `OrderManagement` is `order`'s default API.
 
-Để sửa đúng nguyên nhân, chuyển nhu cầu tra cứu qua hợp đồng `OrderLookup` ở `order.spi`, để `order` tự quyết định cách lấy dữ liệu từ repository. Nếu có yêu cầu nghiệp vụ khác, bổ sung một thao tác phù hợp vào API công bố hoặc thiết kế tương tác qua sự kiện thay vì mở rộng quyền truy cập một cách vô điều kiện.
+To fix the root cause, route the lookup requirement through the `OrderLookup` contract in `order.spi`, letting `order` decide how to fetch data from the repository. If another business requirement arises, add an appropriate operation to the exposed API or design interaction via events rather than widening access unconditionally.
 
-Việc xác minh này là **phân tích kiến trúc**, không phải bài test kết nối database hay khởi động toàn bộ ngữ cảnh Spring để thực thi luồng nghiệp vụ. Đó là lý do nên giữ phép thử `verify()` độc lập, chạy nhanh và xuất hiện trong mọi lần kiểm tra chất lượng.
+This verification is **architectural analysis**, not a database connectivity test or a full Spring context startup executing business flows. That is why the `verify()` test should remain standalone, fast, and included in every quality check.
 
-## 5. Quan hệ với `@ApplicationModuleTest`, sự kiện và CI
+## 5. Relationship with `@ApplicationModuleTest`, events, and CI
 
-Named interface xác định **biên của API hợp lệ**, còn các kiểu kiểm thử khác xác nhận **hành vi của API đó**:
+Named interfaces define the **boundary of valid APIs**, while other test types verify the **behavior of those APIs**:
 
-| Công cụ/kiểu kiểm thử | Câu hỏi chính | Vai trò với named interface |
+| Tool/test type | Primary question | Role with named interfaces |
 | --- | --- | --- |
-| `ApplicationModules.of(...).verify()` | Có phụ thuộc chéo module sai hoặc vòng phụ thuộc không? | Kiểm tra cấu trúc, API được công bố và `allowedDependencies` |
-| `@ApplicationModuleTest` | Module có khởi tạo/chạy đúng ở phạm vi kiểm thử mong muốn không? | Kiểm thử tương tác Spring và hành vi của module trong phạm vi phù hợp |
-| Test sự kiện/module interaction | Khi phát sinh sự kiện, bên nhận phản ứng đúng không? | Kiểm chứng hợp đồng giao tiếp bất đồng bộ nếu module chọn dùng sự kiện |
-| Test database/tích hợp | Repository, transaction, adapter có xử lý đúng không? | Bổ sung bảo đảm cho implementation phía sau API |
-| CI quality gate | Một thay đổi có làm hỏng cấu trúc hoặc hành vi không? | Chạy test kiến trúc và test liên quan trước khi chấp nhận thay đổi |
+| `ApplicationModules.of(...).verify()` | Are there invalid cross-module dependencies or dependency cycles? | Checks structure, exposed APIs, and `allowedDependencies` |
+| `@ApplicationModuleTest` | Does the module initialize/run properly in the desired test scope? | Tests Spring wiring and module behavior within the appropriate scope |
+| Event/module interaction tests | When an event is published, do listeners react properly? | Verifies asynchronous communication contracts if modules use events |
+| Database/integration tests | Do repositories, transactions, and adapters behave properly? | Adds assurance for the implementation behind the API |
+| CI quality gate | Does a change break structure or behavior? | Runs architectural and relevant behavioral tests before accepting changes |
 
-Chẳng hạn, `order` có thể công bố một kiểu sự kiện trong API mặc định hoặc một named interface như `order::events`; module khác chỉ nên tham chiếu kiểu sự kiện **đã được công bố và được phép phụ thuộc**. Việc một event được Spring phân phối thành công không chứng minh rằng cấu trúc phụ thuộc giữa các module là hợp lệ. Ngược lại, `verify()` thành công không bảo đảm event listener xử lý đúng, giao dịch đúng hoặc cơ sở dữ liệu luôn sẵn sàng.
+For example, `order` can expose an event type in the default API or a named interface such as `order::events`; other modules should only reference event types **that are exposed and permitted as dependencies**. The fact that Spring delivers an event successfully does not prove that the dependency structure between modules is valid. Conversely, a passing `verify()` check does not guarantee that event listeners handle logic properly, transactions behave correctly, or the database is available.
 
-Vì vậy, một quality gate hợp lý sẽ thực thi test kiến trúc cùng các test hành vi trong pipeline kiểm thử. Với Gradle, lệnh minh họa là `./gradlew test` (hoặc `gradlew.bat test` trên Windows), miễn là bài test kiến trúc đã nằm trong test suite được chạy. Khi có vi phạm, JUnit test thất bại và job CI phải báo thất bại; không nên chỉ ghi log cảnh báo rồi tiếp tục.
+Therefore, a sensible quality gate runs architectural tests alongside behavioral tests in the testing pipeline. With Gradle, an illustrative command is `./gradlew test` (or `gradlew.bat test` on Windows), provided the architectural test is part of the executed test suite. When a violation occurs, the JUnit test fails and the CI job must fail; do not merely log a warning and continue.
 
-## 6. Những sai lầm thường gặp
+## 6. Common misconceptions
 
-**“Class `public` thì mọi module được dùng.”** Java có thể cho phép import, nhưng Spring Modulith còn kiểm chứng package API và quy tắc phụ thuộc. Một class `public` trong `order.internal` vẫn là implementation detail của `order`.
+**"If a class is `public`, any module can use it."** Java may allow the import, but Spring Modulith also verifies package APIs and dependency rules. A `public` class in `order.internal` remains an implementation detail of `order`.
 
-**“Có `@NamedInterface` thì module khác tự động được dùng mọi API của module cung cấp.”** Annotation chỉ công bố đúng nhóm kiểu của giao diện đó. Nếu module tiêu thụ có `allowedDependencies`, nó còn phải cho phép giao diện tương ứng; quyền dùng `order::spi` không đồng nghĩa quyền dùng API gốc hoặc các named interface khác.
+**"Having `@NamedInterface` automatically lets other modules use all APIs of the providing module."** The annotation only exposes that interface's specific group of types. If the consuming module specifies `allowedDependencies`, it must also permit the corresponding interface; permission to use `order::spi` does not imply permission to use the root API or other named interfaces.
 
-**“Named interface phải là Java `interface`.”** Không bắt buộc. Giao diện module có thể gồm `interface`, `record`, class, enum hoặc kiểu sự kiện. Điều quan trọng là hợp đồng được công bố có ổn định, cần thiết và không làm rò rỉ kiểu nội bộ.
+**"A named interface must be a Java `interface`."** Not required. A module interface can contain `interface`s, `record`s, classes, enums, or event types. What matters is that the exposed contract is stable, necessary, and does not leak internal types.
 
-**“Tạo package `spi` là đủ.”** Tên package là quy ước đặt tên; trong module đóng, subpackage `spi` chỉ trở thành API được công bố khi có khai báo named interface tương ứng (hoặc cơ chế cấu hình kiến trúc tương đương).
+**"Creating an `spi` package is enough."** Package naming is just a convention; in a closed module, the `spi` subpackage only becomes an exposed API when there is a corresponding named interface declaration (or equivalent architectural configuration mechanism).
 
-**“Named interface chặn lời gọi lúc runtime.”** Đây là ràng buộc kiến trúc kiểm chứng từ mã nguồn/bytecode, không phải sandbox bảo mật, Java Platform Module System hay cơ chế chặn reflection lúc chạy. Cần đưa `verify()` vào test/CI để phát hiện vi phạm kịp thời.
+**"Named interfaces block calls at runtime."** This is an architectural constraint verified from source/bytecode, not a security sandbox, the Java Platform Module System, or a mechanism that blocks reflection at runtime. Include `verify()` in tests/CI to catch violations early.
 
-**“Chuyển module sang `OPEN` sẽ giải quyết được thiết kế API.”** Open module cho phép truy cập rộng hơn vào phần bên trong và hữu ích khi chuyển đổi hệ thống cũ theo từng bước; nó không thay thế việc xác định hợp đồng rõ ràng cho modular monolith lâu dài.
+**"Switching a module to `OPEN` solves API design."** Open modules allow broader access to internals and are useful when migrating legacy systems incrementally; they do not replace defining clear contracts for a long-lived modular monolith.
 
-## 7. Bài thực hành tự kiểm chứng
+## 7. Self-verification exercise
 
-Giữ cấu trúc `order`–`inventory` như ví dụ và thực hiện lần lượt:
+Keep the `order`–`inventory` structure from the example and perform these steps in order:
 
-1. **Công bố API:** tạo `order.spi/package-info.java`, `OrderLookup` và `OrderSnapshot`. Kiểm tra rằng `order.internal` không được gắn `@NamedInterface`.
-2. **Giới hạn phụ thuộc:** đặt `@ApplicationModule(allowedDependencies = "order::spi")` trên package `inventory`. Dùng `OrderLookup` trong service của `inventory`.
-3. **Tạo baseline:** chạy `ModulithArchitectureTest`. Nếu các module khác trong ứng dụng không có vi phạm, phép kiểm tra kiến trúc phải vượt qua.
-4. **Chủ động tạo vi phạm:** thay một tham chiếu bằng `order.internal.OrderRepository` (giả sử kiểu được khai báo public). Chạy lại test và giải thích vì sao dependency bị từ chối dù Java biên dịch được.
-5. **So sánh hai loại vi phạm:** thử phụ thuộc vào `order.OrderManagement` khi vẫn chỉ cho phép `order::spi`. Đây là lỗi *allowed dependency*, khác với lỗi truy cập *internal* ở bước trước.
-6. **Sửa và khóa hồi quy:** loại bỏ các tham chiếu sai, dùng hợp đồng `OrderLookup`, chạy lại test và bảo đảm CI chạy cùng test này trong các lần thay đổi sau.
+1. **Expose the API:** create `order.spi/package-info.java`, `OrderLookup`, and `OrderSnapshot`. Verify that `order.internal` is not annotated with `@NamedInterface`.
+2. **Restrict dependencies:** place `@ApplicationModule(allowedDependencies = "order::spi")` on the `inventory` package. Use `OrderLookup` in `inventory`'s service.
+3. **Establish a baseline:** run `ModulithArchitectureTest`. Assuming other modules in the application have no violations, the architectural check should pass.
+4. **Intentionally introduce a violation:** replace a reference with `order.internal.OrderRepository` (assuming the type is declared public). Re-run the test and explain why the dependency is rejected even though Java compiles it.
+5. **Compare the two violation types:** try depending on `order.OrderManagement` while still only allowing `order::spi`. This is an *allowed dependency* error, distinct from the *internal* access error in the previous step.
+6. **Fix and lock against regression:** remove invalid references, use the `OrderLookup` contract, re-run the test, and ensure CI runs this same test on future changes.
 
-Để tự đánh giá, hãy giải thích được ba nhận định: **(a)** `order.spi.OrderLookup` được phép vì được công bố và được `inventory` cho phép; **(b)** `order.OrderManagement` được công bố nhưng chưa được `inventory` cho phép trong cấu hình `order::spi`; **(c)** `order.internal.OrderRepository` không thuộc API được công bố của module đóng, nên thêm tên module vào `allowedDependencies` không giải quyết nguyên nhân.
+To self-evaluate, make sure you can explain three statements: **(a)** `order.spi.OrderLookup` is allowed because it is exposed and permitted by `inventory`; **(b)** `order.OrderManagement` is exposed but not yet permitted by `inventory` under the `order::spi` configuration; **(c)** `order.internal.OrderRepository` does not belong to the closed module's exposed API, so adding the module name to `allowedDependencies` does not fix the root cause.
 
-## 8. Ghi nhớ
+## 8. Takeaways
 
-**Named interface là một phần API có tên do module sở hữu và công bố cho các module khác.** Package gốc là API mặc định, còn các subpackage muốn công bố riêng có thể khai báo `@NamedInterface`. Module tiêu thụ chọn đúng phần API cần thiết qua `allowedDependencies` với cú pháp `module::interface`. Sau đó, `ApplicationModules.verify()` giúp giữ cam kết này trước những thay đổi mã nguồn; các test module, event và database bổ sung xác nhận hành vi ở bên trong hợp đồng.
+**A named interface is a named part of an API owned and exposed by a module for other modules.** The root package is the default API, while subpackages intended to be exposed separately can declare `@NamedInterface`. Consuming modules select the exact API parts they need via `allowedDependencies` using the `module::interface` syntax. Afterwards, `ApplicationModules.verify()` enforces this commitment against source code changes; additional module, event, and database tests confirm behavior behind the contract.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Fundamentals, mục Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Fundamentals, Named Interfaces section](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)

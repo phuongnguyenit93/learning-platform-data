@@ -1,12 +1,12 @@
-# Ràng buộc tiền tố clustering khi lọc theo khoảng trong Cassandra
+# Clustering prefix constraints when range-filtering in Cassandra
 
-Trong Apache Cassandra, câu lệnh `SELECT` không thể tùy ý đặt điều kiện trên các cột của primary key giống như khi truy vấn một bảng quan hệ có nhiều chỉ mục. Dữ liệu trước hết được phân bố theo **partition key**, rồi được tổ chức theo thứ tự của các **clustering columns** trong từng partition. Vì vậy, khi lọc theo khoảng (`>`, `>=`, `<`, `<=`), vị trí cột cần lọc trong **thứ tự clustering** quyết định một truy vấn có được Cassandra hỗ trợ hiệu quả hay không.
+In Apache Cassandra, a `SELECT` statement cannot arbitrarily place conditions on primary key columns the way it can when querying a relational table with multiple indexes. Data is first distributed by the **partition key**, and then organized in the order of the **clustering columns** within each partition. Therefore, when range-filtering (`>`, `>=`, `<`, `<=`), a column's position in the **clustering order** determines whether Cassandra supports the query efficiently.
 
-Bài học trong chương **Khóa và phân vùng** của `SPRING_DATA_CASSANDRA` tập trung vào quy tắc **tiền tố clustering**: phải ràng buộc đúng các cột đứng trước trước khi lọc theo khoảng trên cột tiếp theo. Kiến thức này ảnh hưởng trực tiếp đến thiết kế bảng theo truy vấn, repository, CassandraTemplate, paging và hiệu năng của ứng dụng Spring Data Cassandra.
+This lesson in the **Keys and Partitioning** chapter of `SPRING_DATA_CASSANDRA` focuses on the **clustering prefix** rule: preceding columns must be properly constrained before applying a range filter to the next column. This knowledge directly affects query-driven table design, repositories, CassandraTemplate, pagination, and performance in Spring Data Cassandra applications.
 
-## 1. Vì sao Cassandra yêu cầu tiền tố clustering?
+## 1. Why does Cassandra require a clustering prefix?
 
-Xem một primary key gồm partition key và ba clustering columns:
+Consider a primary key with a partition key and three clustering columns:
 
 ```sql
 PRIMARY KEY (
@@ -17,9 +17,9 @@ PRIMARY KEY (
 )
 ```
 
-Trong một partition được xác định bởi `account_id + bucket_day`, các hàng được tổ chức theo thứ tự từ trái sang phải của clustering key: **`event_type` → `occurred_at` → `event_id`**. Thứ tự đó giống việc sắp một danh sách theo loại sự kiện, rồi theo thời điểm và cuối cùng theo mã sự kiện để phân biệt các hàng trùng thời điểm.
+Inside a partition identified by `account_id + bucket_day`, rows are organized left-to-right by the clustering key: **`event_type` → `occurred_at` → `event_id`**. That ordering is like sorting a list by event type, then by timestamp, and finally by event ID to distinguish rows with matching timestamps.
 
-Cassandra tận dụng thứ tự này để tìm các đoạn dữ liệu liền kề. Ví dụ, khi đã biết `event_type = 'PAYMENT'`, các sự kiện cùng loại nằm trong một nhóm có thứ tự theo thời gian, nên lọc `occurred_at` từ thời điểm A đến B tương đối trực tiếp. Ngược lại, nếu bỏ qua `event_type`, các sự kiện cùng khoảng thời gian có thể nằm rải rác dưới nhiều giá trị `event_type` khác nhau.
+Cassandra leverages this ordering to locate contiguous slices of data. For example, once `event_type = 'PAYMENT'` is known, events of the same type sit in a time-ordered group, so filtering `occurred_at` from time A to B is straightforward. Conversely, if `event_type` is omitted, events in the same time window are scattered across different `event_type` values.
 
 ```text
 Partition: account_id = A, bucket_day = 2026-11-25
@@ -36,15 +36,15 @@ VIEW         11:10:00             V-02
 VIEW         09:00:00             V-01
 ```
 
-Đây là biểu diễn logic để giải thích thứ tự clustering; SSTable và cấu trúc lưu trữ thật phức tạp hơn. Vì `event_type` là cột clustering đầu tiên, các hàng `PAYMENT` liền nhau trong partition, còn mọi hàng của ngày đó trong khoảng 09:00–11:00 **không tạo thành một nhóm liên tiếp theo thời gian trên toàn bộ loại sự kiện**.
+This is a logical representation to explain clustering order; actual SSTables and storage structures are more complex. Because `event_type` is the first clustering column, `PAYMENT` rows are contiguous within the partition, whereas all rows for that day in the 09:00–11:00 range **do not form a single contiguous chronological group across all event types**.
 
-> **Quy tắc cốt lõi:** Với truy vấn CQL thông thường trên clustering key, hãy cung cấp **đầy đủ partition key**, ràng buộc các clustering columns đứng trước bằng **đẳng thức**, rồi có thể đặt điều kiện **khoảng trên clustering column tiếp theo**. Sau cột đã dùng điều kiện khoảng, không tiếp tục ràng buộc cột clustering phía sau như một bộ lọc độc lập thông thường.
+> **Core rule:** For standard CQL queries on clustering keys, supply the **full partition key**, bind preceding clustering columns with **equality**, and then you may place a **range condition on the next clustering column**. After a column using a range condition, do not continue constraining subsequent clustering columns as standard independent filters.
 
-Quy tắc trên là cách thiết kế an toàn cho các đường đọc hiệu quả. Một số dạng cú pháp đặc biệt như quan hệ tuple, `IN`, chỉ mục hoặc lọc do engine hỗ trợ có các điều kiện riêng; chúng không thay thế việc hiểu thứ tự primary key.
+This rule is the safe design guideline for efficient read paths. Special syntax forms such as tuple relations, `IN`, indexes, or engine-supported filtering have their own conditions; they do not replace understanding primary key order.
 
-## 2. Một bảng ví dụ dùng xuyên suốt
+## 2. A running example table
 
-Giả sử nền tảng cần truy vấn nhật ký sự kiện của tài khoản theo ngày:
+Suppose the platform needs to query an account's event log by day:
 
 ```sql
 CREATE TABLE events_by_account_day (
@@ -67,62 +67,62 @@ CREATE TABLE events_by_account_day (
 );
 ```
 
-Các thành phần của khóa:
+Key components:
 
-| Thành phần | Vai trò | Ảnh hưởng đến truy vấn |
+| Component | Role | Query impact |
 |---|---|---|
-| `account_id`, `bucket_day` | Hai cột cùng tạo **partition key** | Truy vấn mục tiêu phải truyền **cả hai** để xác định partition |
-| `event_type` | Clustering column thứ nhất | Có thể lọc `event_type = ?` hoặc một khoảng trên chính cột này |
-| `occurred_at` | Clustering column thứ hai, thứ tự giảm dần | Muốn lọc khoảng thời gian hiệu quả thì trước đó cần `event_type = ?` |
-| `event_id` | Clustering column thứ ba | Phân biệt hai sự kiện trùng timestamp; muốn lọc khoảng trên nó thì các cột đứng trước cần đẳng thức |
+| `account_id`, `bucket_day` | Two columns forming the **partition key** | Targeted queries must pass **both** to identify the partition |
+| `event_type` | First clustering column | Can filter `event_type = ?` or a range on this column itself |
+| `occurred_at` | Second clustering column, descending order | Efficient time-range filtering requires `event_type = ?` before it |
+| `event_id` | Third clustering column | Distinguishes two events sharing a timestamp; range filtering it requires equality on preceding columns |
 
-Giá trị `bucket_day` được tính theo múi giờ nghiệp vụ đã quy định, chẳng hạn lấy ngày của `occurred_at` theo UTC. Ứng dụng phải tính nhất quán giá trị đó khi ghi và khi truy vấn; `bucket_day` không tự động được suy ra từ `occurred_at` bởi câu `CREATE TABLE`.
+The `bucket_day` value is computed according to the defined business timezone, such as taking the UTC date of `occurred_at`. The application must compute that value consistently on writes and queries; `bucket_day` is not automatically derived from `occurred_at` by `CREATE TABLE`.
 
-Ví dụ này giả định mã sự kiện ổn định, đủ duy nhất theo từng timestamp trong partition. Khi tạo `event_id` mới, ứng dụng cần tránh tạo lại ID khác trong mỗi lần retry cùng một sự kiện nghiệp vụ.
+This example assumes event IDs are stable and unique per timestamp within the partition. When generating a new `event_id`, the application must avoid regenerating a different ID on retries of the same business event.
 
-## 3. Quy tắc tiền tố: đẳng thức trước, khoảng sau
+## 3. Prefix rule: equality first, range later
 
-Gọi thứ tự clustering trong bảng là:
+Denote the clustering order in the table as:
 
 ```text
 C1 = event_type, C2 = occurred_at, C3 = event_id
 ```
 
-Các mẫu lọc thông thường và hiệu quả có thể hình dung theo bảng:
+Common and efficient filter patterns can be mapped in a table:
 
-| Mẫu trên clustering key | Ví dụ | Kết quả |
+| Pattern on clustering key | Example | Result |
 |---|---|---|
-| Không ràng buộc clustering | Chỉ đủ `account_id`, `bucket_day` | Đọc partition, có thể dùng `LIMIT`; cần kiểm soát kích thước partition |
-| `C1 = ?` | `event_type = ?` | Hợp lệ |
-| `C1 = ? AND C2 = ?` | `event_type = ? AND occurred_at = ?` | Hợp lệ |
-| `C1 = ? AND C2 >= ? AND C2 < ?` | Loại sự kiện + khoảng thời gian | Hợp lệ; dạng rất thường dùng |
-| `C1 = ? AND C2 = ? AND C3 > ?` | Loại + thời điểm chính xác + khoảng ID | Hợp lệ |
-| `C1 >= ?` | Khoảng trên clustering column đầu tiên | Hợp lệ về nguyên tắc, cần giới hạn lượng dữ liệu |
-| `C2 >= ?` nhưng không có `C1` | Lọc thời gian mọi loại sự kiện | Không thỏa tiền tố clustering |
-| `C1 = ? AND C2 > ? AND C3 = ?` | Ràng buộc cột sau khi đã lấy khoảng trên `C2` | Không thỏa mẫu hạn chế clustering thông thường |
-| `C1 = ? AND C3 = ?` nhưng bỏ `C2` | Bỏ qua cột clustering ở giữa | Không thỏa tiền tố clustering |
+| No clustering constraint | Only full `account_id`, `bucket_day` | Reads the partition; `LIMIT` can be used; partition size must be controlled |
+| `C1 = ?` | `event_type = ?` | Valid |
+| `C1 = ? AND C2 = ?` | `event_type = ? AND occurred_at = ?` | Valid |
+| `C1 = ? AND C2 >= ? AND C2 < ?` | Event type + time range | Valid; very common pattern |
+| `C1 = ? AND C2 = ? AND C3 > ?` | Type + exact timestamp + ID range | Valid |
+| `C1 >= ?` | Range on the first clustering column | Valid in principle; bound data volume |
+| `C2 >= ?` without `C1` | Time filter across all event types | Violates clustering prefix |
+| `C1 = ? AND C2 > ? AND C3 = ?` | Constraining a later column after a range on `C2` | Does not match standard clustering restriction pattern |
+| `C1 = ? AND C3 = ?` skipping `C2` | Skipping a middle clustering column | Violates clustering prefix |
 
-**Mọi hàng trong bảng trên giả định truy vấn cũng cung cấp đầy đủ `account_id` và `bucket_day`.** Nếu thiếu một thành phần của partition key, việc chỉ có điều kiện clustering không biến câu truy vấn thành point lookup hiệu quả. Các truy vấn bị hạn chế có thể bị Cassandra từ chối, hoặc đòi hỏi cơ chế đặc biệt/ lọc bổ sung; không nên coi `ALLOW FILTERING` là cách sửa mô hình dữ liệu.
+**Every row in the table above assumes the query also supplies both `account_id` and `bucket_day`.** If a partition key component is missing, having clustering conditions alone does not make the query an efficient point lookup. Restricted queries may be rejected by Cassandra or require special mechanisms/extra filtering; `ALLOW FILTERING` should not be treated as a fix for data modeling issues.
 
-Có thể ghi nhớ bằng sơ đồ:
+You can remember this with a flowchart:
 
 ```mermaid
 flowchart TD
-    P["Đã biết đầy đủ partition key?"] -->|Không| X["Thiết kế lại đường truy cập hoặc bảng"]
-    P -->|Có| C1{"Có điều kiện trên C1?"}
-    C1 -->|Không| A["Đọc partition với giới hạn phù hợp"]
-    C1 -->|"C1 = giá trị"| C2{"Điều kiện C2?"}
-    C1 -->|"C1 trong một khoảng"| R1["Khoảng trên C1; dừng ràng buộc clustering tiếp theo"]
-    C2 -->|Không| B["Đọc nhóm C1"]
-    C2 -->|"C2 = giá trị"| C3{"Điều kiện C3?"}
-    C2 -->|"C2 trong một khoảng"| R2["Khoảng trên C2; dừng ràng buộc clustering tiếp theo"]
-    C3 -->|Không| D["Đọc nhóm C1, C2"]
-    C3 -->|"C3 = hoặc trong một khoảng"| E["Lọc theo C3"]
+    P["Is full partition key known?"] -->|No| X["Redesign access path or table"]
+    P -->|Yes| C1{"Condition on C1?"}
+    C1 -->|No| A["Read partition with appropriate bounds"]
+    C1 -->|"C1 = value"| C2{"Condition on C2?"}
+    C1 -->|"C1 in a range"| R1["Range on C1; stop constraining subsequent clustering columns"]
+    C2 -->|No| B["Read C1 group"]
+    C2 -->|"C2 = value"| C3{"Condition on C3?"}
+    C2 -->|"C2 in a range"| R2["Range on C2; stop constraining subsequent clustering columns"]
+    C3 -->|No| D["Read C1, C2 group"]
+    C3 -->|"C3 = or in a range"| E["Filter by C3"]
 ```
 
-## 4. Những truy vấn CQL hợp lệ
+## 4. Valid CQL queries
 
-### 4.1. Tất cả sự kiện của một loại trong một ngày
+### 4.1. All events of one type in a day
 
 ```sql
 SELECT event_type, occurred_at, event_id, payload
@@ -133,9 +133,9 @@ WHERE account_id = ?
 LIMIT 50;
 ```
 
-Hai thành phần partition key đã đầy đủ; `event_type` là clustering column đầu tiên, dùng đẳng thức. Kết quả trong nhóm `event_type` được sắp theo `occurred_at DESC, event_id DESC` theo schema.
+Both partition key components are complete; `event_type` is the first clustering column and uses equality. Results within the `event_type` group are ordered by `occurred_at DESC, event_id DESC` per schema.
 
-### 4.2. Lọc khoảng thời gian: trường hợp điển hình
+### 4.2. Time-range filtering: typical case
 
 ```sql
 SELECT occurred_at, event_id, payload
@@ -148,11 +148,11 @@ WHERE account_id = ?
 LIMIT 100;
 ```
 
-Ví dụ dùng khoảng nửa mở **`[start, end)`** từ 09:00:00 đến trước 11:00:00 của ngày đã chọn. Dùng `>= start` và `< end` giúp tách các cửa sổ kề nhau mà không tính trùng phần tử đúng tại mốc `end`.
+This example uses the half-open interval **`[start, end)`** from 09:00:00 until before 11:00:00 on the chosen day. Using `>= start` and `< end` cleanly separates adjacent windows without double-counting items right at the `end` boundary.
 
-Điều kiện `event_type = ?` đứng trước `occurred_at` trong clustering key và là đẳng thức, vì thế Cassandra có thể xác định đoạn thời gian cần đọc trong nhóm loại sự kiện. Dù `occurred_at` được cấu hình **DESC**, toán tử `>=` và `<` vẫn so sánh **giá trị timestamp**, không đảo nghĩa thành “lớn hơn về vị trí vật lý”.
+The `event_type = ?` condition precedes `occurred_at` in the clustering key and uses equality, so Cassandra can locate the time slice to read inside that event type group. Even though `occurred_at` is configured as **DESC**, the `>=` and `<` operators still compare **timestamp values**, rather than flipping meaning to "greater in physical position".
 
-### 4.3. Lọc khoảng trên cột clustering đầu tiên
+### 4.3. Range filtering on the first clustering column
 
 ```sql
 SELECT event_type, occurred_at, event_id
@@ -164,9 +164,9 @@ WHERE account_id = ?
 LIMIT 100;
 ```
 
-Về mặt thứ tự clustering, khoảng trên `event_type` có thể được xem là một phạm vi liên tiếp. Nhưng điều kiện so sánh chuỗi dựa vào thứ tự giá trị, **không có nghĩa nghiệp vụ** “loại sự kiện từ LOGIN đến VIEW” trừ khi hệ thống định nghĩa và kiểm soát rõ bộ giá trị. Mẫu này chủ yếu giúp hiểu nguyên tắc; thực tế nên dùng đẳng thức trên loại sự kiện khi yêu cầu là “một loại cụ thể”.
+In terms of clustering order, a range on `event_type` can be treated as a contiguous range. However, string comparison relies on lexicographic value order, and **has no business meaning** like "event types from LOGIN to VIEW" unless the system strictly defines and controls the value set. This pattern mainly illustrates the rule; in practice, use equality on event type when the requirement is "a specific type".
 
-### 4.4. Lọc cột thứ ba khi hai cột trước bằng nhau
+### 4.4. Filtering the third column when the first two are equal
 
 ```sql
 SELECT event_id, payload
@@ -178,9 +178,9 @@ WHERE account_id = ?
   AND event_id >= ?;
 ```
 
-Ở đây `event_type` và `occurred_at` đều được ràng buộc bằng `=`, nên có thể đặt khoảng trên `event_id`. Tuy nhiên, `uuid` thường không mang thứ tự thời gian có ý nghĩa nghiệp vụ; truy vấn theo khoảng ID chỉ hợp lý nếu yêu cầu thực sự dùng thứ tự giá trị của kiểu ID đó. Không nên thay paging state bằng `event_id > ?` một cách máy móc.
+Here both `event_type` and `occurred_at` are constrained with `=`, so a range can be placed on `event_id`. However, `uuid` typically carries no meaningful business time ordering; range querying on IDs only makes sense if the requirement genuinely relies on the value ordering of that ID type. Do not mechanically replace paging state with `event_id > ?`.
 
-### 4.5. Truy vấn một hàng xác định
+### 4.5. Querying one specific row
 
 ```sql
 SELECT *
@@ -192,14 +192,14 @@ WHERE account_id = ?
   AND event_id = ?;
 ```
 
-Khi đã biết tất cả thành phần primary key, truy vấn xác định một hàng cụ thể. Đây là ví dụ đầy đủ nhất của **chuỗi đẳng thức** trên clustering prefix.
+When all primary key components are known, the query identifies one specific row. This is the fullest example of an **equality chain** on the clustering prefix.
 
-## 5. Những câu truy vấn có vấn đề và nguyên nhân
+## 5. Problematic queries and their causes
 
-### 5.1. Bỏ qua clustering column đầu tiên
+### 5.1. Skipping the first clustering column
 
 ```sql
--- Không thỏa mô hình truy vấn theo clustering prefix.
+-- Does not satisfy the clustering prefix query model.
 SELECT *
 FROM events_by_account_day
 WHERE account_id = ?
@@ -208,14 +208,14 @@ WHERE account_id = ?
   AND occurred_at < ?;
 ```
 
-Truy vấn thiếu `event_type`. Vì dữ liệu cùng thời gian nhưng khác `event_type` nằm ở những nhóm khác nhau, không thể đọc một dải thời gian duy nhất theo cấu trúc hiện tại.
+The query omits `event_type`. Because data at the same timestamp with different `event_type` values resides in separate groups, a single contiguous time slice cannot be read under the current structure.
 
-**Cách xử lý:** nếu ứng dụng thường cần “mọi loại sự kiện trong khoảng thời gian”, hãy tạo một bảng phục vụ truy vấn đó, với `occurred_at` đứng đầu clustering key. Ví dụ ở mục 8.
+**Solution:** if the application frequently needs "all event types in a time range", create a table serving that query with `occurred_at` at the front of the clustering key. See section 8 for an example.
 
-### 5.2. Bỏ cột clustering ở giữa
+### 5.2. Skipping a middle clustering column
 
 ```sql
--- Thiếu occurred_at giữa event_type và event_id.
+-- Missing occurred_at between event_type and event_id.
 SELECT *
 FROM events_by_account_day
 WHERE account_id = ?
@@ -224,14 +224,14 @@ WHERE account_id = ?
   AND event_id = ?;
 ```
 
-Biết `event_type` và `event_id` không tương đương biết giá trị `occurred_at`. Các hàng cùng `event_type` trước hết được chia theo timestamp, nên không có đường tìm trực tiếp theo `event_id` ở vị trí thứ ba nếu bỏ qua timestamp.
+Knowing `event_type` and `event_id` is not equivalent to knowing `occurred_at`. Rows sharing `event_type` are first ordered by timestamp, so there is no direct lookup path by `event_id` in the third position if timestamp is skipped.
 
-**Cách xử lý:** nếu thường tra cứu sự kiện chỉ bằng ID, tạo bảng `events_by_id` có `event_id` làm partition key, hoặc thay primary key của projection phù hợp với pattern thực tế.
+**Solution:** if looking up an event solely by ID is common, create an `events_by_id` table with `event_id` as the partition key, or adjust the projection's primary key to match the actual pattern.
 
-### 5.3. Lọc tiếp một clustering column sau điều kiện khoảng
+### 5.3. Filtering another clustering column after a range condition
 
 ```sql
--- C2 đã là khoảng; ràng buộc C3 độc lập không theo prefix thông thường.
+-- C2 is already a range; constraining C3 independently violates normal prefix rules.
 SELECT *
 FROM events_by_account_day
 WHERE account_id = ?
@@ -241,14 +241,14 @@ WHERE account_id = ?
   AND event_id = ?;
 ```
 
-`event_id` không thể được dùng như một bộ lọc độc lập hiệu quả cho toàn bộ khoảng thời gian chỉ vì nó nằm trong primary key. Nó được sắp **bên trong từng giá trị timestamp**; để tìm một ID trên mọi timestamp cần cách bố trí dữ liệu khác.
+`event_id` cannot be used as an efficient independent filter across the whole time range just because it is in the primary key. It is sorted **within each timestamp value**; finding an ID across all timestamps requires a different data layout.
 
-**Cách xử lý:** nếu biết chính xác timestamp thì thay `occurred_at >= ?` bằng `occurred_at = ?`. Nếu cần tìm bằng `event_id` trên mọi thời điểm, dùng một bảng tra cứu theo ID.
+**Solution:** if the exact timestamp is known, replace `occurred_at >= ?` with `occurred_at = ?`. If searching by `event_id` across all timestamps is needed, use a lookup table keyed by ID.
 
-### 5.4. Thiếu partition key
+### 5.4. Missing partition key
 
 ```sql
--- Thiếu account_id, không xác định được partition mục tiêu.
+-- Missing account_id, cannot determine target partition.
 SELECT *
 FROM events_by_account_day
 WHERE bucket_day = ?
@@ -256,14 +256,14 @@ WHERE bucket_day = ?
   AND occurred_at >= ?;
 ```
 
-`bucket_day` chỉ là **một thành phần** của partition key tổng hợp. `event_type` và `occurred_at` dù là clustering columns cũng không bù được thành phần còn thiếu.
+`bucket_day` is only **one component** of the composite partition key. `event_type` and `occurred_at`, even though they are clustering columns, cannot compensate for the missing component.
 
-**Cách xử lý:** dựa trên mẫu truy vấn thật để chọn partition key khác, bổ sung bảng projection, hoặc dùng hệ thống tìm kiếm/phân tích chuyên dụng nếu cần truy vấn toàn cluster tùy ý.
+**Solution:** based on real query patterns, choose a different partition key, add a projection table, or use a dedicated search/analytics engine if arbitrary cluster-wide queries are required.
 
-### 5.5. Vì sao không dùng `ALLOW FILTERING` cho tất cả?
+### 5.5. Why not use `ALLOW FILTERING` for everything?
 
 ```sql
--- Ví dụ giải pháp nguy hiểm khi dữ liệu tăng:
+-- Example of a dangerous workaround as data grows:
 SELECT *
 FROM events_by_account_day
 WHERE account_id = ?
@@ -272,40 +272,40 @@ WHERE account_id = ?
 ALLOW FILTERING;
 ```
 
-Trong một số trường hợp, Cassandra cho phép chạy truy vấn phải lọc bổ sung nếu dùng `ALLOW FILTERING`, nhưng từ khóa này **không tạo lại trật tự clustering** theo `occurred_at`. Để trả ít hàng, node vẫn có thể phải xem xét rất nhiều hàng trong partition. Chi phí tăng theo dữ liệu và độ chọn lọc của điều kiện, thay vì phụ thuộc chủ yếu vào số hàng thực sự cần trả.
+In some cases, Cassandra allows queries requiring extra filtering to run when `ALLOW FILTERING` is supplied, but this keyword **does not rebuild clustering order** by `occurred_at`. To return a few rows, the node may still have to inspect a huge number of rows in the partition. Cost scales with total data size and condition selectivity rather than primarily with the number of rows actually returned.
 
-Không nên dùng `ALLOW FILTERING` như cách xử lý lỗi mô hình khóa trên đường đọc có SLA nghiêm ngặt. Nếu cân nhắc dùng nó cho một tập dữ liệu nhỏ, cố định và được kiểm soát, vẫn phải đo trên dữ liệu đại diện.
+Do not use `ALLOW FILTERING` to paper over key-modeling flaws on read paths with strict SLAs. If considering it for a small, bounded, and controlled dataset, still benchmark on representative data.
 
-## 6. “Tiền tố” không đồng nghĩa “phải lọc mọi cột”
+## 6. "Prefix" does not mean "must filter every column"
 
-Cho primary key `((account_id, bucket_day), event_type, occurred_at, event_id)`, hoàn toàn có thể:
+Given primary key `((account_id, bucket_day), event_type, occurred_at, event_id)`, it is completely valid to:
 
-- Chỉ lọc **partition key**: đọc một phần hoặc toàn bộ partition có giới hạn hợp lý.
-- Lọc partition key và **`event_type = ?`**: đọc một nhóm loại sự kiện.
-- Lọc partition key, `event_type = ?` rồi **khoảng `occurred_at`**: đọc một đoạn thời gian.
-- Lọc partition key, `event_type = ?`, `occurred_at = ?` rồi điều kiện trên **`event_id`**: đọc phần con dưới một timestamp.
+- Filter only the **partition key**: read part or all of a partition with reasonable bounds.
+- Filter the partition key and **`event_type = ?`**: read one event type group.
+- Filter the partition key, `event_type = ?`, and an **`occurred_at` range**: read a time slice.
+- Filter the partition key, `event_type = ?`, `occurred_at = ?`, and a condition on **`event_id`**: read a sub-slice under one timestamp.
 
-Đó là các **tiền tố liên tiếp** của thứ tự clustering, không đòi hỏi mọi cột cuối đều có điều kiện. Vấn đề phát sinh khi bỏ qua một cột đứng trước, hoặc muốn tiếp tục dùng những cột phía sau sau khi đã mở một khoảng không được thu hẹp bằng đẳng thức.
+These are **contiguous prefixes** of the clustering order, and do not require trailing columns to have conditions. Problems arise when an earlier column is skipped, or when you try to continue filtering later columns after opening a range without narrowing the preceding column via equality.
 
-Đặc biệt, điều kiện khoảng **có thể gồm cả cận dưới và cận trên cùng trên một clustering column**, chẳng hạn `occurred_at >= ? AND occurred_at < ?`. Đây vẫn chỉ là **một cột đang được lọc theo khoảng**, không vi phạm quy tắc.
+In particular, a range condition **may include both a lower and an upper bound on the same clustering column**, such as `occurred_at >= ? AND occurred_at < ?`. That is still **a single column being range-filtered**, and does not violate the rule.
 
-## 7. Các trường hợp dễ nhầm: `IN`, tuple, `ORDER BY` và paging
+## 7. Common edge cases: `IN`, tuples, `ORDER BY`, and paging
 
-### 7.1. `IN` không tự động thay thế chuỗi đẳng thức
+### 7.1. `IN` does not automatically substitute for an equality chain
 
-Đôi khi ứng dụng muốn cùng lúc lấy `event_type IN ('LOGIN', 'PAYMENT')`. `IN` có các quy tắc và giới hạn riêng khi kết hợp với các điều kiện clustering khác; không nên mặc định đổi `event_type = ?` thành `event_type IN (...)` rồi giữ mọi điều kiện khoảng theo sau sẽ luôn hợp lệ hoặc tối ưu trên mọi phiên bản Cassandra.
+Sometimes an application wants to fetch `event_type IN ('LOGIN', 'PAYMENT')` at once. `IN` has its own rules and limits when combined with other clustering conditions; do not assume changing `event_type = ?` to `event_type IN (...)` while keeping trailing range conditions will always be valid or optimal across all Cassandra versions.
 
-Nếu truy vấn theo **một số loại xác định** là nhu cầu ổn định, một chiến lược rõ ràng là thực hiện những truy vấn có `event_type = ?` trên cùng partition rồi hợp nhất kết quả phía ứng dụng khi cần. Đo chi phí của cách fan-out này và giới hạn số loại; nếu pattern chính là “mọi loại theo thời gian”, hãy xem xét bảng mới với `occurred_at` đứng trước.
+If querying by **a small known set of types** is a stable need, a clear strategy is running separate `event_type = ?` queries on the same partition and merging results in the application when needed. Measure the cost of this fan-out and cap the number of types; if the main pattern is "all types over time", consider a new table with `occurred_at` first.
 
-### 7.2. So sánh tuple là cú pháp đặc biệt
+### 7.2. Tuple comparisons are special syntax
 
-CQL có hỗ trợ các dạng điều kiện nhiều clustering columns theo tuple trong những trường hợp được engine/phiên bản cho phép. Ví dụ, cặp `(occurred_at, event_id)` có thể được xét theo **thứ tự từ điển** của hai giá trị, chứ không phải hai bộ lọc độc lập tùy ý.
+CQL supports certain multi-column clustering conditions using tuples when permitted by the engine/version. For example, `(occurred_at, event_id)` can be compared in **lexicographic order** of the two values, rather than as two arbitrary independent filters.
 
-Cú pháp nhiều cột này **khác** với viết `occurred_at > ? AND event_id > ?`: biểu thức sau yêu cầu cả hai điều kiện độc lập, có thể loại bỏ những hàng nằm trong đoạn thứ tự mong muốn. Khi dùng tuple để thực hiện seek pagination, còn phải xét chiều `ASC/DESC` của schema, trường hợp trùng timestamp và các giới hạn phiên bản. Với phần lớn luồng phân trang Cassandra, **driver paging state** dễ an toàn hơn tự chế điều kiện so sánh tuple.
+This multi-column syntax is **different** from writing `occurred_at > ? AND event_id > ?`: the latter enforces both independent conditions, which can exclude rows within the desired ordered range. When using tuples for seek pagination, you must also account for schema `ASC/DESC` directions, duplicate timestamps, and version limits. For most Cassandra pagination flows, **driver paging state** is safer than hand-rolling tuple comparisons.
 
-### 7.3. `ORDER BY` không sửa được sai thứ tự clustering
+### 7.3. `ORDER BY` cannot fix the wrong clustering order
 
-Với schema đã cho, trong nhóm `event_type`, các sự kiện được lưu theo `occurred_at DESC`. Query đúng prefix có thể tận dụng thứ tự này.
+With the given schema, within an `event_type` group, events are stored in `occurred_at DESC` order. A prefix-compliant query can leverage this order.
 
 ```sql
 SELECT occurred_at, event_id
@@ -316,21 +316,21 @@ WHERE account_id = ?
 LIMIT 20;
 ```
 
-Không thể thêm tùy ý `ORDER BY payload` để biến `payload` thành cột sắp xếp hiệu quả: Cassandra chỉ hỗ trợ những dạng `ORDER BY` tương thích với clustering order và điều kiện partition tương ứng. Nếu màn hình cần sắp xếp theo trường không thuộc clustering key, hãy cân nhắc bảng đọc riêng hoặc xử lý tập kết quả nhỏ ở ứng dụng.
+You cannot arbitrarily append `ORDER BY payload` to turn `payload` into an efficient sort column: Cassandra only supports `ORDER BY` forms compatible with the clustering order and corresponding partition constraints. If a screen needs sorting by a field outside the clustering key, consider a dedicated read table or sorting small result sets in the application.
 
-### 7.4. `LIMIT` và paging state giải quyết các vấn đề khác nhau
+### 7.4. `LIMIT` and paging state solve different problems
 
-`LIMIT 20` giới hạn số hàng trả về, **không** giúp một truy vấn sai access path trở thành hiệu quả. Đối với danh sách dài, dùng page size và paging state của driver để lấy các trang tiếp theo của **cùng truy vấn, cùng điều kiện**, tránh lối tư duy `OFFSET 10000` thường gặp ở SQL quan hệ.
+`LIMIT 20` bounds the number of rows returned; it does **not** make a query with the wrong access path efficient. For long lists, use page size and the driver's paging state to fetch subsequent pages of **the same query and same conditions**, avoiding the `OFFSET 10000` mindset common in relational SQL.
 
-Ví dụ, khoảng `[09:00, 11:00)` có 500 sự kiện `PAYMENT` có thể được đọc từng trang 50 hàng. Nếu yêu cầu nối ngày 24 và ngày 25, mỗi ngày có partition key khác; ứng dụng phải quản lý truy vấn theo bucket và xử lý thứ tự/kết quả khi chuyển bucket.
+For example, the window `[09:00, 11:00)` containing 500 `PAYMENT` events can be read in pages of 50 rows. If a requirement spans days 24 and 25, each day has a different partition key; the application must manage queries per bucket and handle ordering/results when crossing bucket boundaries.
 
-Paging state không phải chỉ số hàng, không nên tự sửa, và không nên sử dụng tùy tiện với một query khác hoặc sau khi thay đổi bộ tham số quan trọng.
+Paging state is not a row index, should not be manually modified, and should not be reused arbitrarily with another query or after changing key query parameters.
 
-## 8. Khi cần lọc thời gian mà không biết `event_type`: thiết kế bảng khác
+## 8. When you need time filtering without knowing `event_type`: design another table
 
-Giả sử màn hình lịch sử muốn lấy **50 sự kiện gần nhất của một tài khoản trong một ngày, bất kể loại**. Bảng hiện tại có `event_type` đứng trước `occurred_at`, nên không phù hợp cho một dải thời gian toàn bộ các loại sự kiện.
+Suppose a history screen wants to fetch the **50 latest events for an account in a day, regardless of type**. The current table has `event_type` before `occurred_at`, so it is unsuitable for a time range across all event types.
 
-Thiết kế projection bổ sung:
+Design an additional projection:
 
 ```sql
 CREATE TABLE events_by_account_day_time (
@@ -351,7 +351,7 @@ CREATE TABLE events_by_account_day_time (
 );
 ```
 
-Lúc này, `occurred_at` là **clustering column đầu tiên**:
+Now, `occurred_at` is the **first clustering column**:
 
 ```sql
 SELECT occurred_at, event_id, event_type, payload
@@ -363,16 +363,16 @@ WHERE account_id = ?
 LIMIT 50;
 ```
 
-Đây là truy vấn đúng prefix cho bảng mới. Tuy nhiên, nếu cần **chỉ sự kiện PAYMENT**, bảng mới không có `event_type` trong primary key để lọc riêng một cách hiệu quả theo mọi khoảng thời gian. Vì vậy, có thể cần **hai bảng đọc** cho hai mẫu truy vấn:
+This is a prefix-compliant query for the new table. However, if you need **only PAYMENT events**, the new table does not have `event_type` in its primary key to filter efficiently across arbitrary time ranges. Thus, you may need **two read tables** for the two query patterns:
 
-| Mẫu truy vấn | Bảng đọc phù hợp | Tại sao |
+| Query pattern | Suitable read table | Why |
 |---|---|---|
-| Loại sự kiện + ngày + khoảng thời gian | `events_by_account_day` | `event_type = ?` rồi range trên `occurred_at` |
-| Tất cả loại sự kiện + ngày + khoảng thời gian | `events_by_account_day_time` | Range trực tiếp trên clustering column đầu tiên `occurred_at` |
+| Event type + day + time range | `events_by_account_day` | `event_type = ?` followed by range on `occurred_at` |
+| All event types + day + time range | `events_by_account_day_time` | Direct range on the first clustering column `occurred_at` |
 
-**Đánh đổi:** cùng một sự kiện có thể được ghi vào cả hai bảng. Ứng dụng cần có cơ chế ghi/đồng bộ, retry idempotent, giám sát độ trễ projection và quy tắc xóa/TTL tương ứng. Consistency level như `LOCAL_QUORUM` xác định cách xác nhận **mỗi mutation** giữa replica, nhưng không tự biến hai lần ghi vào hai bảng thành một giao dịch ACID đa partition có tính cô lập.
+**Trade-off:** the same event may be written to both tables. The application needs write/synchronization mechanisms, idempotent retries, projection lag monitoring, and matching delete/TTL rules. A consistency level like `LOCAL_QUORUM` defines how **each mutation** is acknowledged among replicas, but does not turn two writes to two tables into an isolated multi-partition ACID transaction.
 
-Một phương án khác là đưa `event_type` vào **partition key** thay vì clustering key:
+Another option is moving `event_type` into the **partition key** instead of the clustering key:
 
 ```sql
 CREATE TABLE events_by_account_type_day (
@@ -393,26 +393,26 @@ CREATE TABLE events_by_account_type_day (
 );
 ```
 
-Phương án này phân tách các loại sự kiện thành các partition riêng, hữu ích nếu bảng gốc có partition `account_id + bucket_day` quá lớn hoặc nóng. Khi truy vấn một loại, phải cung cấp **đầy đủ `account_id`, `event_type`, `bucket_day`**; sau đó lọc khoảng `occurred_at`. Nó không tự đáp ứng mẫu truy vấn “mọi loại” mà không biết `event_type`.
+This option separates event types into distinct partitions, which helps if the original table's `account_id + bucket_day` partition becomes too large or hot. When querying a type, you must supply **all of `account_id`, `event_type`, `bucket_day`**, then range-filter `occurred_at`. It does not satisfy the "all types" query pattern without knowing `event_type`.
 
-## 9. Chọn thứ tự clustering dựa trên truy vấn ưu tiên
+## 9. Choosing clustering order based on priority queries
 
-Giả sử có ba yêu cầu:
+Suppose there are three requirements:
 
-- **Q1:** sự kiện PAYMENT của một tài khoản trong ngày, từ thời gian A đến B.
-- **Q2:** mọi sự kiện của tài khoản trong ngày, từ A đến B.
-- **Q3:** tra cứu một sự kiện chỉ từ `event_id`.
+- **Q1:** PAYMENT events for an account in a day, from time A to B.
+- **Q2:** all events for an account in a day, from A to B.
+- **Q3:** look up a single event by `event_id` alone.
 
-Một primary key không nhất thiết phục vụ tối ưu cả ba:
+One primary key does not necessarily serve all three optimally:
 
 ```mermaid
 flowchart LR
-    Q1["Q1: Theo loại + thời gian"] --> T1["((account, day), type, time, id)"]
-    Q2["Q2: Mọi loại + thời gian"] --> T2["((account, day), time, id)"]
-    Q3["Q3: Theo event_id"] --> T3["(event_id)"]
+    Q1["Q1: By type + time"] --> T1["((account, day), type, time, id)"]
+    Q2["Q2: All types + time"] --> T2["((account, day), time, id)"]
+    Q3["Q3: By event_id"] --> T3["(event_id)"]
 ```
 
-Nếu Q3 là truy vấn rất thường gặp, có thể tạo bảng tra cứu:
+If Q3 is a very frequent query, you can create a lookup table:
 
 ```sql
 CREATE TABLE events_by_id (
@@ -425,17 +425,17 @@ CREATE TABLE events_by_id (
 );
 ```
 
-Nếu chỉ cần Q3 hiếm khi và đã biết đủ các khóa còn lại, có thể dùng bảng gốc thay vì tạo bảng mới. Quyết định phụ thuộc chi phí lưu trữ, số mutation bổ sung, SLA và khả năng duy trì bản sao dữ liệu.
+If Q3 is rarely needed and the remaining keys are already known, you can use the original table instead of creating a new one. The decision depends on storage cost, extra mutation count, SLAs, and ability to maintain data copies.
 
-**Điểm mấu chốt:** thay đổi thứ tự clustering là thay đổi **các truy vấn có thể thực hiện hiệu quả**. Thêm cột vào cuối clustering key không tạo khả năng lọc tùy ý theo cột đó; muốn đọc theo cột đó độc lập, nó thường cần xuất hiện sớm hơn trong một primary key khác.
+**Key takeaway:** changing the clustering order changes **which queries can run efficiently**. Appending a column to the end of the clustering key does not grant arbitrary filtering on that column; to read independently by that column, it usually needs to appear earlier in another primary key.
 
-## 10. Ràng buộc clustering trong Spring Data Cassandra
+## 10. Clustering constraints in Spring Data Cassandra
 
-Spring Data Cassandra cung cấp **entity mapping**, **repository**, **CassandraTemplate** và khả năng gửi truy vấn CQL. Các API này không nới lỏng quy tắc prefix của Cassandra: phương thức Java chỉ hiệu quả khi CQL cuối cùng phù hợp với partition/clustering key.
+Spring Data Cassandra provides **entity mapping**, **repositories**, **`CassandraTemplate`**, and CQL query execution. These APIs do not relax Cassandra's prefix rules: a Java method is only efficient when the resulting CQL aligns with the partition/clustering keys.
 
-### 10.1. Ánh xạ composite primary key
+### 10.1. Mapping a composite primary key
 
-Ví dụ ánh xạ bảng `events_by_account_day`:
+Example mapping for `events_by_account_day`:
 
 ```java
 import java.io.Serializable;
@@ -471,7 +471,7 @@ public class AccountDayEventKey implements Serializable {
             type = PrimaryKeyType.CLUSTERED, ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Bổ sung constructor, getter/setter, equals/hashCode.
+    // Add constructors, getters/setters, and equals/hashCode.
 }
 ```
 
@@ -489,13 +489,13 @@ public class AccountDayEvent {
     @Column("payload")
     private String payload;
 
-    // Bổ sung constructor, getter/setter.
+    // Add constructors and getters/setters.
 }
 ```
 
-Trong dự án Java, các lớp `public` đặt ở file riêng. Đây là ví dụ mapping tập trung vào thứ tự của primary key, chưa bao gồm cấu hình keyspace, driver/session và mã tạo đối tượng. `AccountDayEventKey` cần triển khai đầy đủ `equals/hashCode` để biểu diễn khóa ổn định.
+In a Java project, `public` classes go in separate files. This mapping example focuses on primary key order and omits keyspace configuration, driver/session setup, and object instantiation code. `AccountDayEventKey` must fully implement `equals/hashCode` to represent a stable key.
 
-### 10.2. Repository: viết đúng câu CQL theo tiền tố
+### 10.2. Repository: writing prefix-compliant CQL
 
 ```java
 import java.time.Instant;
@@ -523,15 +523,15 @@ public interface AccountDayEventRepository
 }
 ```
 
-Trình tự `account_id + bucket_day` (partition), `event_type = ?` (clustering prefix), `occurred_at >= ? AND occurred_at < ?` (range) phù hợp schema. Mẫu `LIMIT 50` minh họa cách lấy tối đa 50 hàng; nếu cần đọc tất cả kết quả theo từng trang, hãy thiết kế truy vấn paging riêng thay vì coi `List` này là cơ chế phân trang tổng quát.
+The sequence `account_id + bucket_day` (partition), `event_type = ?` (clustering prefix), `occurred_at >= ? AND occurred_at < ?` (range) matches the schema. `LIMIT 50` illustrates fetching at most 50 rows; if you need to read all results page by page, design a dedicated paging query rather than treating this `List` as a general pagination mechanism.
 
-Ngược lại, một phương thức tự đặt tên kiểu `findByOccurredAtBetween(...)` **không thể tự biến** điều kiện thiếu `event_type` thành truy vấn có đường đọc tối ưu. Nếu query do Spring Data sinh ra bỏ qua clustering prefix hoặc partition key bắt buộc, Cassandra có thể từ chối truy vấn hoặc buộc người dùng chọn chiến lược lọc khác.
+Conversely, a derived method named like `findByOccurredAtBetween(...)` **cannot automatically turn** a condition missing `event_type` into an optimal read path. If the query generated by Spring Data omits a required clustering prefix or partition key, Cassandra may reject the query or force you to choose another filtering strategy.
 
-### 10.3. CassandraTemplate và driver
+### 10.3. CassandraTemplate and driver
 
-Khi cần xây truy vấn động, thiết lập page size hoặc consistency ở mức statement, có thể dùng `CassandraTemplate`/Spring Data query API và driver. Dù dùng tầng nào, vẫn phải kiểm tra **CQL thực tế** gửi tới Cassandra.
+When you need dynamic query building, page size settings, or statement-level consistency, you can use `CassandraTemplate`/Spring Data query APIs and the driver. Regardless of the layer used, always inspect the **actual CQL** sent to Cassandra.
 
-Ví dụ với Java Driver để minh họa việc giữ điều kiện theo key và page size:
+Example using the Java Driver illustrating key conditions and page size:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -550,56 +550,56 @@ SimpleStatement query = SimpleStatement.builder(
 ResultSet result = session.execute(query);
 ```
 
-`session` là một `CqlSession` được cấu hình sẵn; các biến đầu vào được ứng dụng cung cấp. Trong code thực tế, nên chuẩn bị/cached prepared statement khi truy vấn lặp lại nhiều lần, dùng paging state qua API driver phù hợp và xác định timeout/CL theo nhu cầu nghiệp vụ. `setPageSize(50)` định kích thước trang fetch, **khác** với `LIMIT 50` về giới hạn tổng số hàng của truy vấn.
+`session` is a preconfigured `CqlSession`; input variables are supplied by the application. In production code, prepare/cache prepared statements for repeated queries, handle paging state via the appropriate driver API, and set timeout/CL according to business requirements. `setPageSize(50)` sets the fetch page size, which is **different** from `LIMIT 50` capping the total rows returned by the query.
 
-Nếu dùng `CassandraTemplate` để biểu diễn cùng các điều kiện, các `Criteria` cũng phải giữ đầy đủ partition key và `event_type = ?` trước khi giới hạn `occurred_at`. Không có lớp abstraction nào tự sửa được mô hình bảng mà ứng dụng thiết kế sai với access pattern.
+If using `CassandraTemplate` to express the same conditions, the `Criteria` must also preserve the full partition key and `event_type = ?` before bounding `occurred_at`. No abstraction layer can automatically fix a table model poorly designed for its access patterns.
 
-## 11. Hiệu năng và giới hạn khi áp dụng đúng tiền tố
+## 11. Performance and limits even with a valid prefix
 
-Việc câu CQL hợp lệ và đúng prefix là **điều kiện cần**, chưa đủ để bảo đảm độ trễ tốt. Còn phải đánh giá:
+Having valid, prefix-compliant CQL is a **necessary condition**, not sufficient to guarantee low latency. You must also evaluate:
 
-| Khía cạnh | Rủi ro | Cách kiểm soát |
+| Aspect | Risk | Mitigation |
 |---|---|---|
-| Partition quá rộng | Một `account_id + bucket_day` có hàng triệu sự kiện | Bucket theo giờ hoặc thêm khóa phân phối phù hợp; chấp nhận logic đọc nhiều partition |
-| Hot partition | Tài khoản có lưu lượng đột biến tạo tải tập trung | Xem phân phối ghi thực tế; cân nhắc thêm thành phần shard vào partition key |
-| Khoảng thời gian quá lớn | Đọc gần như cả partition dù điều kiện CQL hợp lệ | Bắt buộc khoảng thời gian giới hạn, trả dữ liệu theo trang |
-| `LIMIT` nhưng không đúng khóa | Vẫn có thể phải quét/lọc nhiều dữ liệu | Thiết kế đúng khóa, tránh dựa vào `ALLOW FILTERING` |
-| TTL/xóa nhiều | Tombstone làm đường đọc tốn công | Thiết kế TTL phù hợp, quản lý repair/compaction và kiểm tra tombstone |
-| Lặp dữ liệu ở nhiều bảng | Tốn ghi, lưu trữ, khó đồng bộ | Chỉ tạo projection cho pattern quan trọng; có retry và reconciliation |
-| Paging qua nhiều bucket | Cursor của một partition không bao phủ partition khác | Quản lý cursor theo bucket và quy tắc merge ở tầng ứng dụng |
+| Overly wide partition | One `account_id + bucket_day` holds millions of events | Bucket by hour or add an appropriate distribution key; accept multi-partition read logic |
+| Hot partition | An account with traffic spikes concentrates load | Inspect real write distribution; consider adding a shard component to the partition key |
+| Overly wide range | Reads nearly the whole partition despite valid CQL | Enforce bounded time windows, paginate results |
+| `LIMIT` on the wrong key | May still scan/filter lots of data | Design proper keys, avoid relying on `ALLOW FILTERING` |
+| Heavy TTL/deletes | Tombstones make read paths expensive | Design appropriate TTLs, manage repair/compaction, and monitor tombstones |
+| Duplicated data across tables | Extra writes, storage, synchronization complexity | Create projections only for important patterns; implement retries and reconciliation |
+| Paging across multiple buckets | One partition's cursor does not span another partition | Manage per-bucket cursors and merge rules at the application layer |
 
-Chẳng hạn một partition ngày chứa 2 triệu sự kiện của một tài khoản. Ngay cả khi ràng buộc `event_type = ? AND occurred_at >= ?` đúng, câu hỏi “lấy tất cả PAYMENT trong 24 giờ” vẫn có thể trả rất nhiều dữ liệu. Clustering prefix giúp truy vấn **tìm đúng dải**, chứ không giới hạn kích thước dải hoặc bảo đảm partition luôn nhỏ.
+For instance, a daily partition holds 2 million events for one account. Even if `event_type = ? AND occurred_at >= ?` is valid, asking for "all PAYMENT events in 24 hours" can still return huge amounts of data. The clustering prefix helps the query **locate the right slice**, not cap the slice's size or keep partitions small.
 
-Thiết kế một bảng theo truy vấn phải phối hợp **partition key**, **clustering prefix**, **cửa sổ thời gian**, **số hàng/trang**, **consistency level** và **khả năng phân phối tải**. Đo latency, số hàng đọc, tombstone, SSTable, compaction và tài nguyên node với dữ liệu giống production trước khi chốt schema.
+Query-driven table design must coordinate **partition key**, **clustering prefix**, **time windows**, **rows/page**, **consistency level**, and **load distribution**. Benchmark latency, rows read, tombstones, SSTables, compaction, and node resources with production-like data before finalizing a schema.
 
-## 12. Tình huống thực hành: chọn truy vấn phù hợp
+## 12. Practice scenario: choosing the right query
 
-Cho bảng `events_by_account_day` đã định nghĩa, giả sử `account_id` và `bucket_day` luôn được cung cấp:
+Given the `events_by_account_day` table defined above, assuming `account_id` and `bucket_day` are always supplied:
 
-| Yêu cầu | Cách viết điều kiện clustering | Phù hợp? | Giải thích |
+| Requirement | How to write clustering conditions | Valid? | Explanation |
 |---|---|---|---|
-| A. Lấy LOGIN từ 10:00 tới 11:00 | `event_type = 'LOGIN' AND occurred_at >= t1 AND occurred_at < t2` | Có | Đẳng thức trên C1 trước khoảng C2 |
-| B. Lấy mọi loại sự kiện từ 10:00 tới 11:00 | `occurred_at >= t1 AND occurred_at < t2` | Không theo schema hiện tại | Bỏ C1 |
-| C. Lấy sự kiện PAYMENT đúng lúc 10:15 | `event_type = 'PAYMENT' AND occurred_at = t` | Có | Chuỗi đẳng thức C1, C2 |
-| D. Tìm một `event_id` nhưng không biết timestamp | `event_type = 'LOGIN' AND event_id = id` | Không theo schema hiện tại | Bỏ C2 |
-| E. Tìm ID trong khoảng tại timestamp cố định | `event_type = 'LOGIN' AND occurred_at = t AND event_id >= id` | Có về cấu trúc | C1 và C2 bằng nhau, range ở C3 |
-| F. Lấy một số timestamp và lọc một ID cụ thể trên toàn khoảng | `event_type = 'LOGIN' AND occurred_at >= t1 AND event_id = id` | Không theo prefix thông thường | Ràng buộc C3 độc lập sau range C2 |
+| A. Fetch LOGIN from 10:00 to 11:00 | `event_type = 'LOGIN' AND occurred_at >= t1 AND occurred_at < t2` | Yes | Equality on C1 before range on C2 |
+| B. Fetch all event types from 10:00 to 11:00 | `occurred_at >= t1 AND occurred_at < t2` | No under current schema | Skips C1 |
+| C. Fetch PAYMENT events at exactly 10:15 | `event_type = 'PAYMENT' AND occurred_at = t` | Yes | Equality chain C1, C2 |
+| D. Find an `event_id` without knowing timestamp | `event_type = 'LOGIN' AND event_id = id` | No under current schema | Skips C2 |
+| E. Find IDs in a range at a fixed timestamp | `event_type = 'LOGIN' AND occurred_at = t AND event_id >= id` | Structurally yes | C1 and C2 use equality, range on C3 |
+| F. Take a timestamp range and filter a specific ID across it | `event_type = 'LOGIN' AND occurred_at >= t1 AND event_id = id` | No under normal prefix | Independent constraint on C3 after range on C2 |
 
-**Bài tập:** sản phẩm yêu cầu tìm sự kiện chỉ qua `event_id` trên tất cả tài khoản và mọi ngày, với độ trễ thấp. Có thể đổi thứ tự của điều kiện `WHERE` để chạy nhanh trên bảng hiện tại không?
+**Exercise:** product requirements ask to find an event solely by `event_id` across all accounts and all days with low latency. Can you reorder the `WHERE` clauses to make it run fast on the current table?
 
-**Đáp án:** không. Thứ tự viết các mệnh đề `WHERE` không thay đổi thứ tự thành phần trong primary key. Bảng hiện tại phân bố theo `account_id + bucket_day` và sắp xếp trong partition theo `event_type`, `occurred_at`, `event_id`. Nên tạo một bảng tra cứu theo `event_id` hoặc thay đổi yêu cầu để ứng dụng truyền đủ khóa đã thiết kế. Một bảng mới đòi hỏi quy trình ghi, cập nhật, xóa và đồng bộ projection rõ ràng.
+**Answer:** no. The order in which `WHERE` clauses are written does not change the order of components in the primary key. The current table partitions by `account_id + bucket_day` and orders inside each partition by `event_type`, `occurred_at`, `event_id`. You should create a lookup table keyed by `event_id` or revise the requirement so the application supplies the designed keys. A new table requires clear write, update, delete, and projection synchronization workflows.
 
-## 13. Checklist khi thiết kế truy vấn khoảng trên clustering key
+## 13. Checklist when designing range queries on clustering keys
 
-1. **Có đầy đủ partition key chưa?** Với composite partition key, đã truyền mọi thành phần của nó chưa?
-2. **Cột cần range đứng thứ mấy trong clustering key?** Tất cả clustering columns đứng trước đã được ràng buộc bằng đẳng thức phù hợp chưa?
-3. **Có lọc cột phía sau range không?** Nếu có, kiểm tra lại thiết kế; không giả định có thể đặt mọi điều kiện lên primary key tùy ý.
-4. **Khoảng có cận rõ ràng không?** Ưu tiên `[start, end)` cho cửa sổ thời gian liên tiếp và tính bucket nhất quán.
-5. **Thứ tự kết quả có khớp schema?** `ASC/DESC` của clustering key có phục vụ cách hiển thị/paging thực tế không?
-6. **Một partition có quá lớn hoặc quá nóng không?** Đánh giá tốc độ ghi, độ lệch khóa, kích thước hàng và TTL.
-7. **Cần truy vấn theo một thứ tự khác không?** Xem xét bảng projection phù hợp thay vì lọc toàn partition.
-8. **Ứng dụng dùng API nào?** Đảm bảo `@Query`, repository, CassandraTemplate và driver đều phát sinh CQL đúng với khóa.
-9. **Phân trang và consistency ra sao?** Dùng paging state đúng ngữ cảnh; phân biệt CL từng mutation với đồng bộ dữ liệu giữa nhiều bảng.
-10. **Đã kiểm thử với tải thật chưa?** Kiểm tra p95/p99, số hàng, tombstone và mức độ phân phối partition.
+1. **Is the partition key complete?** With a composite partition key, are all of its components supplied?
+2. **What position does the range column hold in the clustering key?** Are all preceding clustering columns bound with appropriate equality conditions?
+3. **Are any columns filtered after the range?** If so, re-examine the design; do not assume arbitrary conditions can be placed on the primary key.
+4. **Does the range have explicit bounds?** Prefer `[start, end)` for contiguous time windows and consistent bucket calculation.
+5. **Does result ordering match the schema?** Do the `ASC/DESC` clustering directions serve real display/paging needs?
+6. **Can any partition become too large or too hot?** Evaluate write rates, key skew, row sizes, and TTL.
+7. **Is a query needed in a different order?** Consider an appropriate projection table instead of scanning an entire partition.
+8. **Which API does the application use?** Ensure `@Query`, repositories, `CassandraTemplate`, and the driver emit key-aligned CQL.
+9. **How are pagination and consistency handled?** Use paging state in the right context; distinguish per-mutation CL from cross-table data synchronization.
+10. **Has it been tested under realistic load?** Check p95/p99, row counts, tombstones, and partition distribution.
 
-Hãy nhớ trật tự suy nghĩ: **partition key xác định nơi đọc → các clustering columns đứng trước được cố định bằng đẳng thức → clustering column tiếp theo xác định khoảng cần đọc**. Khi một mẫu truy vấn không đi theo trật tự đó, hãy đánh giá lại thiết kế primary key hoặc tạo một bảng đọc mới. Spring Data Cassandra giúp biểu diễn truy vấn bằng Java, nhưng kiến trúc dữ liệu phân tán của Cassandra mới là yếu tố quyết định truy vấn có đúng và hiệu quả hay không.
+Keep the mental sequence in mind: **partition key locates where to read → preceding clustering columns are fixed by equality → the next clustering column defines the range to read**. When a query pattern does not follow that sequence, re-evaluate the primary key design or create a new read table. Spring Data Cassandra helps express queries in Java, but Cassandra's distributed data architecture determines whether a query is correct and efficient.

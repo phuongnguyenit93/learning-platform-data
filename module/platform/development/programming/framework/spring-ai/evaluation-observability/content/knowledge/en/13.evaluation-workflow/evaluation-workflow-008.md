@@ -1,45 +1,45 @@
-# Quản lý retry và chạy tiếp từ các ca chưa hoàn tất
+# Managing Retries and Resuming Unfinished Cases
 
-Một batch đánh giá Spring AI có 500 ca. Sau khi 320 ca đã hoàn tất, provider bắt đầu trả 429; runner retry một số request, các request khác timeout, rồi máy CI bị dừng. Khi job được chạy lại, nhóm cần biết ca nào đã có kết quả đáng tin, ca nào cần thử lại và ca nào có thể đã thực hiện một hành động tool nhưng chưa ghi được kết quả.
+A Spring AI evaluation batch has 500 cases. After 320 cases finish, the provider starts returning 429s; the runner retries some requests, others time out, and then the CI machine gets terminated. When the job restarts, the team needs to know which cases already have trustworthy results, which need retrying, and which might have executed a tool action without persisting the outcome.
 
-Chạy lại toàn bộ dataset có thể gọi lại những ca đã hoàn tất, phát sinh chi phí, tạo câu trả lời khác do model có tính xác suất và lặp side effect của tool. Tiếp tục từ số thứ tự cuối cùng cũng không an toàn: các ca chạy song song hoàn tất không theo thứ tự, nên cursor có thể bỏ sót hoặc chạy trùng.
+Re-running the entire dataset re-invokes completed cases, incurs extra cost, yields different answers due to model stochasticity, and repeats tool side effects. Continuing from the last sequential index is also unsafe: parallel cases finish out of order, so a cursor can skip or duplicate cases.
 
-Giải pháp là kết hợp **retry có chính sách** với **checkpoint theo từng case/attempt**. Retry xử lý lỗi có khả năng phục hồi; checkpoint lưu trạng thái và bằng chứng đã hoàn thành; resume khôi phục đúng những ca còn thiếu trong cùng một cấu hình đánh giá. Ba cơ chế này cần đi cùng định danh ổn định, lưu kết quả bền vững, giới hạn số lần thử, timeout, idempotency và quy tắc chọn kết quả.
+The solution combines **policy-driven retries** with **per-case/attempt checkpointing**. Retries handle recoverable errors; checkpoints persist completed states and evidence; resume recovers only the missing cases under the exact same evaluation configuration. All three mechanisms must be backed by stable identifiers, durable storage, attempt caps, timeouts, idempotency, and outcome selection rules.
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, quy trình này giúp các bộ đánh giá relevance, fact checking, RAG và tool calling chạy ổn định trên dataset lớn, đồng thời giữ metrics, traces, token, chi phí và độ trễ để so sánh các phiên bản prompt, model và pipeline.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, this workflow keeps relevance, fact-checking, RAG, and tool-calling evaluations reliable on large datasets while preserving metrics, traces, tokens, cost, and latency to compare prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt retry một model/tool call, retry một evaluation attempt và chạy lặp một case để đo độ biến thiên.
-2. Phân loại lỗi retryable, non-retryable và unknown outcome theo hợp đồng của từng thao tác.
-3. Thiết kế retry budget, exponential backoff, jitter, Retry-After, timeout và deadline.
-4. Tránh retry mù quáng đối với tool có side effect bằng idempotency key và bước đối soát.
-5. Lưu trạng thái theo run, case và attempt để phục hồi sau khi runner dừng.
-6. Thiết kế checkpoint bền vững và resume mà không chạy lại các case đã có kết quả được chấp nhận.
-7. Phân biệt lỗi thực thi với FAIL chất lượng và lỗi evaluator.
-8. Tổ chức claim/lease để nhiều worker không xử lý cùng một case ngoài ý muốn.
-9. Tích hợp retry và resume với bounded concurrency, provider rate limit và chi phí.
-10. Kiểm thử timeout, crash, duplicate delivery, retry exhaustion và phục hồi bằng Java/JUnit.
+1. Distinguish retrying a model/tool call, retrying an evaluation attempt, and intentionally repeating a case to measure variance.
+2. Classify retryable, non-retryable, and unknown-outcome errors per each operation's contract.
+3. Design retry budgets, exponential backoff, jitter, `Retry-After`, timeouts, and deadlines.
+4. Avoid blind retries on state-mutating tools using idempotency keys and reconciliation steps.
+5. Persist state by run, case, and attempt to recover after runner termination.
+6. Design durable checkpoints and resume without re-running cases that already have accepted results.
+7. Separate execution errors from quality FAILs and evaluator failures.
+8. Organize claims/leases so multiple workers never accidentally process the same case.
+9. Integrate retries and resume with bounded concurrency, provider rate limits, and cost controls.
+10. Test timeouts, crashes, duplicate deliveries, retry exhaustion, and recovery using Java/JUnit.
 
-## 2. Phân biệt retry call, retry attempt và resume run
+## 2. Distinguishing Call Retries, Attempt Retries, and Run Resumes
 
-Trước khi thiết kế code, cần thống nhất đơn vị đang được thử lại.
+Before writing code, align on the exact unit being retried.
 
-| Thao tác | Phạm vi | Ví dụ | Có tạo answer mới không? |
+| Operation | Scope | Example | Generates a New Answer? |
 | --- | --- | --- | --- |
-| **Call retry** | Một lời gọi provider/tool | ChatModel trả 429, thử lại request | Có thể, tùy thao tác |
-| **Attempt retry** | Chạy lại pipeline của một case | Retrieval + generation + tool orchestration | Thường có |
-| **Evaluator retry** | Chạy lại bước chấm trên evidence đã lưu | Judge timeout sau khi answer đã lưu | Không cần tạo answer mới |
-| **Run resume** | Tiếp tục các case chưa có terminal outcome | CI job chạy tiếp sau khi máy dừng | Chỉ chạy case còn thiếu theo policy |
-| **Repeated evaluation** | Chủ đích chạy lại case để đo biến thiên | Chạy 5 lần với cùng prompt/model | Có nhiều answer có chủ đích |
+| **Call retry** | Single provider/tool call | ChatModel returns 429; resend request | Possibly, depending on operation |
+| **Attempt retry** | Re-run one case's pipeline | Retrieval + generation + tool orchestration | Usually yes |
+| **Evaluator retry** | Re-run scoring on saved evidence | Judge times out after answer was saved | No new answer needed |
+| **Run resume** | Continue cases lacking terminal outcomes | CI job resumes after machine stop | Runs only missing cases per policy |
+| **Repeated evaluation** | Intentionally re-run case to measure variance | Run 5 times with same prompt/model | Intentionally generates multiple answers |
 
-**Không gộp các thao tác này vào một biến `retryCount`.** Một attempt có thể có hai lần thử ChatModel, một lần gọi tool và một lần thử judge; một case có thể có ba execution attempts; một run có thể được resume nhiều lần.
+**Never collapse these operations into a single `retryCount` variable.** One attempt may involve two ChatModel tries, one tool call, and one judge try; one case may have three execution attempts; one run may be resumed multiple times.
 
-Nên lưu riêng `modelCallAttempt`, `toolCallAttempt`, `evaluationAttemptId`, `caseAttemptId` và `resumeSessionId` khi các đơn vị này có ý nghĩa trong hệ thống.
+Track `modelCallAttempt`, `toolCallAttempt`, `evaluationAttemptId`, `caseAttemptId`, and `resumeSessionId` separately wherever those units apply.
 
-### 2.1. Ví dụ một case có nhiều lần thử
+### 2.1. Example of a Case with Multiple Attempts
 
 ~~~text
 runId = eval-v5
@@ -65,54 +65,54 @@ evaluator attempt #2
   factual correctness: PASS
 ~~~
 
-Attempt thứ hai không cần chạy lại generation khi chỉ có lỗi ở judge và evidence đã lưu đủ. Nếu chạy lại toàn pipeline, câu trả lời có thể khác, token/cost tăng và việc so sánh không còn là cùng một phép chấm.
+The second evaluator attempt does not need to re-run generation when only the judge failed and sufficient evidence was saved. Re-running the entire pipeline could change the answer, inflate tokens/cost, and break scoring continuity.
 
-## 3. Phân loại lỗi trước khi retry
+## 3. Classifying Errors Before Retrying
 
-Retry chỉ hữu ích khi lỗi **có khả năng tạm thời** và thao tác được thử lại an toàn. Không phải mọi exception, HTTP status hoặc verdict FAIL đều được retry.
+Retries help only when an error is **likely transient** and retrying is safe. Not every exception, HTTP status, or FAIL verdict should be retried.
 
-| Tình huống | Phân loại gợi ý | Hành động |
+| Scenario | Suggested Classification | Action |
 | --- | --- | --- |
-| HTTP 429 / provider rate limit | Transient, thường retryable | Tuân thủ Retry-After, backoff và quota |
-| HTTP 503 / dịch vụ tạm unavailable | Transient, có thể retry | Backoff có giới hạn |
-| Connection reset trước khi gửi request | Thường retryable | Kiểm tra client/network |
-| Timeout sau khi gửi request | **Unknown outcome** | Kiểm tra khả năng đã xử lý/đã tính phí |
-| HTTP 400 do input/schema sai | Permanent | Sửa input hoặc code |
-| HTTP 401/403 do credential/quyền sai | Thường permanent | Sửa cấu hình/quyền |
-| Model trả câu trả lời sai | Quality FAIL | Lưu evidence; không retry để tìm answer đẹp hơn |
-| Judge timeout | Evaluation error | Retry evaluator trên evidence đã lưu |
-| Tool đọc trạng thái timeout | Có thể retry nếu read-only | Giới hạn số lần và deadline |
-| Tool tạo giao dịch timeout | Unknown outcome, side effect | Đối soát trạng thái/idempotency trước |
-| Result store tạm lỗi | Persistence error | Retry ghi idempotent, không gọi lại model |
-| Runner bị kill | Interrupted/unknown | Phục hồi từ checkpoint và lease |
+| HTTP 429 / provider rate limit | Transient, usually retryable | Honor `Retry-After`, backoff, and quotas |
+| HTTP 503 / service temporarily unavailable | Transient, retryable | Bounded backoff |
+| Connection reset before sending request | Usually retryable | Check client/network |
+| Timeout after sending request | **Unknown outcome** | Check whether already processed/billed |
+| HTTP 400 due to bad input/schema | Permanent | Fix input or code |
+| HTTP 401/403 due to bad credentials/permissions | Usually permanent | Fix config/permissions |
+| Model returns wrong answer | Quality FAIL | Save evidence; do not retry just for a prettier answer |
+| Judge timeout | Evaluation error | Retry evaluator on persisted evidence |
+| Read-only status tool timeout | Retryable if read-only | Cap attempts and enforce deadline |
+| Transaction-creating tool timeout | Unknown outcome, side effect | Reconcile state/idempotency first |
+| Result store transient failure | Persistence error | Idempotent write retry; do not re-call model |
+| Runner killed | Interrupted/unknown | Recover from checkpoint and lease |
 
-### 3.1. Phân loại theo hợp đồng, không chỉ HTTP status
+### 3.1. Classify by Contract, Not Just HTTP Status
 
-HTTP 403 không phải luôn là lỗi: trong ca security test, từ chối quyền có thể là hành vi mong đợi và được chấm PASS. HTTP 404 có thể là dữ liệu không tồn tại theo kỳ vọng, hoặc có thể là sai endpoint. Cần phân loại dựa trên **operation contract**, không chỉ mã status.
+HTTP 403 is not always an error: in a security test case, denying permission can be the expected behavior and score PASS. HTTP 404 can mean expected missing data, or a wrong endpoint. Classify based on the **operation contract**, not status code alone.
 
-Tương tự, model trả JSON sai schema có thể là quality/contract FAIL nếu response đã được nhận và kiểm chứng; không retry vô hạn đến khi model tình cờ tạo JSON đúng.
+Likewise, a model returning schema-invalid JSON can be a quality/contract FAIL if the response was received and validated; do not retry endlessly until the model accidentally outputs valid JSON.
 
-### 3.2. Timeout không đồng nghĩa thao tác chưa xảy ra
+### 3.2. A Timeout Does Not Mean the Operation Never Happened
 
-Khi client hết thời gian chờ, request có thể đã đến provider/backend và được xử lý, nhưng response bị mất. Với generation, điều này có thể phát sinh usage/cost dù runner không nhận answer. Với tool có side effect, giao dịch có thể đã commit.
+When a client times out, the request may have reached the provider/backend and executed while the response was lost. For generation, this can incur usage/cost even without an answer. For side-effect tools, the transaction may have committed.
 
-Ghi trạng thái `UNKNOWN_OUTCOME` khi chưa biết kết quả. Trước khi retry thao tác side effect, cần đối soát bằng operation ID/idempotency key hoặc truy vấn trạng thái backend.
+Record `UNKNOWN_OUTCOME` whenever the outcome is unknown. Before retrying a side-effect operation, reconcile via operation ID/idempotency key or query backend state.
 
-## 4. Retry policy và ngân sách
+## 4. Retry Policies and Budgets
 
-Một retry policy nên định nghĩa:
+A retry policy should define:
 
-- `maxTotalAttempts`: tổng số lần thử tối đa, **bao gồm lần đầu**.
-- `retryableErrorCodes`: loại lỗi có thể thử lại.
-- `initialBackoff` và `maxBackoff`.
-- Jitter để nhiều worker không retry cùng lúc.
-- Cách xử lý `Retry-After`.
-- Per-call timeout và overall deadline.
-- Retry budget theo case, provider và toàn run.
-- Những thao tác không được retry tự động.
-- Cách ghi lại attempts và lý do dừng.
+- `maxTotalAttempts`: maximum total tries, **including the initial attempt**.
+- `retryableErrorCodes`: error types eligible for retry.
+- `initialBackoff` and `maxBackoff`.
+- Jitter so multiple workers do not retry in lockstep.
+- How `Retry-After` is honored.
+- Per-call timeouts and overall deadlines.
+- Retry budgets per case, provider, and full run.
+- Operations forbidden from automatic retries.
+- How attempts and stop reasons are recorded.
 
-Ví dụ policy giả định:
+Hypothetical policy example:
 
 ~~~yaml
 retryPolicy:
@@ -138,169 +138,169 @@ retryPolicy:
     requireIdempotencyOrReconciliation: true
 ~~~
 
-Đây là cấu hình minh họa, không phải cấu hình mặc định của Spring AI hoặc mọi provider.
+This is an illustrative configuration, not a default for Spring AI or any provider.
 
-### 4.1. maxAttempts khác maxRetries
+### 4.1. `maxAttempts` Differs from `maxRetries`
 
-Một số thư viện gọi maxAttempts=3 là tổng cộng ba lần thử (một lần đầu + hai retry); một số cấu hình khác dùng maxRetries=3 nghĩa là một lần đầu + ba retry. Đọc rõ semantics của thư viện đang dùng.
+Some libraries treat `maxAttempts=3` as three total tries (one initial + two retries); other configs treat `maxRetries=3` as one initial + three retries. Verify the exact semantics of your library.
 
-Trong manifest của hệ thống đánh giá, nên chuẩn hóa thành tên không mơ hồ như `maxTotalAttempts`.
+In the evaluation system's manifest, standardize on an unambiguous name like `maxTotalAttempts`.
 
-### 4.2. Retry budget nhiều tầng
+### 4.2. Multi-Layer Retry Budgets
 
-Chỉ giới hạn số lần thử trên mỗi call chưa đủ. Một run 10.000 case, mỗi case ba lần thử và mỗi attempt có bốn model calls có thể tạo tải rất lớn.
+Capping retries per individual call is not enough. A 10,000-case run with three tries per case and four model calls per attempt can create massive load.
 
-| Ngân sách | Phạm vi | Mục tiêu |
+| Budget | Scope | Goal |
 | --- | --- | --- |
-| Per-call attempts | Một model/tool/evaluator call | Tránh retry vô hạn một request |
-| Per-case attempts | Một case execution | Tránh lặp toàn pipeline quá nhiều |
-| Per-provider retry budget | Tất cả calls cùng quota | Tránh retry storm lên provider |
-| Per-run retry budget | Một evaluation run | Giới hạn tổng call phát sinh thêm |
-| Cost budget | Một run hoặc stage | Không vượt ngân sách token/chi phí |
-| Deadline budget | Một case/run | Không retry khi không còn thời gian hữu ích |
+| Per-call attempts | One model/tool/evaluator call | Prevent infinite retries on one request |
+| Per-case attempts | One case execution | Prevent excessive full-pipeline replays |
+| Per-provider retry budget | All calls sharing a quota | Prevent retry storms against a provider |
+| Per-run retry budget | One evaluation run | Cap total extra calls generated |
+| Cost budget | One run or stage | Stay within token/cost limits |
+| Deadline budget | One case/run | Stop retrying when no useful time remains |
 
-Một run có thể dừng retry dù một case vẫn còn số lần thử theo policy, vì provider-wide budget hoặc run deadline đã hết. Ghi rõ nguyên nhân dừng.
+A run may stop retrying even when an individual case still has remaining attempts per policy, because a provider-wide budget or run deadline expired. Record the exact stop reason.
 
-## 5. Exponential backoff, jitter và Retry-After
+## 5. Exponential Backoff, Jitter, and `Retry-After`
 
-Nếu nhiều case cùng nhận 429 rồi chờ đúng một giây, chúng có thể cùng gửi lại và tiếp tục bị throttle. Backoff giúp giãn khoảng cách giữa các lần thử; jitter thêm ngẫu nhiên để giảm đồng bộ.
+If many cases receive 429 at once and wait exactly one second, they will resend together and stay throttled. Backoff spaces out retries; jitter adds randomness to break synchronization.
 
-### 5.1. Exponential backoff
+### 5.1. Exponential Backoff
 
 \[
 d_n = \min(d_{\max}, d_0 \times 2^{n-1})
 \]
 
-Trong đó \(d_0\) là thời gian chờ ban đầu, \(n\) là số lần retry đã thất bại và \(d_{\max}\) là giới hạn thời gian chờ.
+Where \(d_0\) is initial wait time, \(n\) is the failed retry index, and \(d_{\max}\) is the wait cap.
 
-Ví dụ \(d_0=500\) ms và \(d_{\max}=8\) giây:
+Example with \(d_0=500\) ms and \(d_{\max}=8\) seconds:
 
-| Lần retry | Backoff trước jitter |
+| Retry # | Backoff Before Jitter |
 | ---: | ---: |
 | 1 | 500 ms |
-| 2 | 1.000 ms |
-| 3 | 2.000 ms |
-| 4 | 4.000 ms |
-| 5 trở đi | 8.000 ms |
+| 2 | 1,000 ms |
+| 3 | 2,000 ms |
+| 4 | 4,000 ms |
+| 5+ | 8,000 ms |
 
 ### 5.2. Jitter
 
-Với full jitter, chọn độ trễ ngẫu nhiên trong khoảng từ 0 đến giới hạn backoff của lần đó:
+With full jitter, pick a random delay between 0 and that attempt's backoff cap:
 
 \[
 d_{\mathrm{actual}} \sim U(0,d_n).
 \]
 
-Một số policy dùng equal jitter hoặc decorrelated jitter. Điều quan trọng là dùng chiến lược được định nghĩa rõ, có cap và không retry sớm hơn thời điểm provider yêu cầu.
+Some policies use equal jitter or decorrelated jitter. What matters is using a well-defined, capped strategy that never retries sooner than the provider requests.
 
-### 5.3. Tuân thủ Retry-After
+### 5.3. Honoring `Retry-After`
 
-Provider có thể trả `Retry-After` dưới dạng số giây hoặc HTTP date. Nếu SDK/client cung cấp giá trị đã parse, ưu tiên dùng giá trị đó. Khi header yêu cầu chờ lâu hơn backoff nội bộ, không gửi sớm hơn chỉ vì local cap nhỏ.
+Providers may return `Retry-After` as seconds or an HTTP date. If the SDK/client supplies a parsed value, prefer it. When the header asks to wait longer than local backoff, never send earlier just because a local cap is smaller.
 
-Nếu thời gian `Retry-After` vượt deadline còn lại của case/run, ghi `RETRY_DEFERRED_DEADLINE` hoặc trạng thái tương đương và kết thúc lần thực thi hiện tại. Có thể tiếp tục ở một resume session sau nếu policy cho phép.
+If `Retry-After` exceeds the remaining case/run deadline, record `RETRY_DEFERRED_DEADLINE` or equivalent and finish the current execution. It can continue in a later resume session if policy permits.
 
-### 5.4. Nhả semaphore trước backoff
+### 5.4. Release Semaphores Before Backoff
 
-Nếu semaphore giới hạn số provider calls đang thực sự chạy, cần nhả permit sau khi call thất bại, rồi mới chờ backoff. Giữ permit trong lúc ngủ làm giảm concurrency hữu ích và chặn các request khác.
+If a semaphore limits active provider calls, release the permit after a call fails before sleeping for backoff. Holding the permit during sleep wastes usable concurrency and blocks other requests.
 
-Với runner bất đồng bộ, tốt hơn là đưa retry vào hàng đợi có thời điểm chạy lại thay vì chiếm worker thread trong lúc sleep.
+For asynchronous runners, schedule retries onto a delayed queue rather than occupying worker threads while sleeping.
 
-## 6. Timeout và deadline
+## 6. Timeouts and Deadlines
 
-| Giới hạn | Phạm vi | Ví dụ |
+| Limit | Scope | Example |
 | --- | --- | --- |
-| Connect timeout | Thiết lập kết nối | 3 giây |
-| Per-call timeout | Một model/tool/evaluator call | 20 giây |
-| Case deadline | Retrieval + generation + tool + evaluation | 60 giây |
-| Run deadline | Toàn bộ batch | 30 phút |
+| Connect timeout | Establishing connection | 3 seconds |
+| Per-call timeout | One model/tool/evaluator call | 20 seconds |
+| Case deadline | Retrieval + generation + tools + evaluation | 60 seconds |
+| Run deadline | Entire batch | 30 minutes |
 
-Một case có ba lần thử, mỗi lần timeout 20 giây và backoff tổng 5 giây có thể vượt deadline 60 giây nếu còn retrieval/tool/evaluator. Phải tính thời gian còn lại trước khi bắt đầu call hoặc chờ retry.
+A case with three attempts at 20 seconds timeout each plus 5 seconds total backoff can exceed a 60-second deadline once retrieval/tools/evaluators are included. Compute remaining time before starting any call or retry wait.
 
-### 6.1. Truyền deadline xuống các tầng
+### 6.1. Propagate Deadlines Downward
 
-Áp remaining duration vào model client/HTTP client, VectorStore, tool backend, evaluator, backoff và bước persist. Không bắt đầu một model call có timeout 20 giây khi case chỉ còn hai giây.
+Pass remaining duration into the model/HTTP client, VectorStore, tool backend, evaluator, backoff, and persistence layer. Never start a 20-second model call when the case has only two seconds left.
 
-### 6.2. Hủy task không bảo đảm dừng request
+### 6.2. Canceling a Task Does Not Guarantee the Request Stopped
 
-`Future.cancel(true)` và `shutdownNow()` thường gửi interrupt. Một blocking client có thể không dừng ngay. Cần dùng timeout/cancellation API của HTTP client/SDK và kiểm tra request đã thực sự kết thúc hay chưa.
+`Future.cancel(true)` and `shutdownNow()` typically send interrupts. Blocking clients may not stop immediately. Use the HTTP client/SDK's native timeout and cancellation APIs and verify whether the request actually terminated.
 
-Đừng đánh dấu case đã dừng hoàn toàn chỉ vì Future được cancel. Với side effect, trạng thái có thể cần là `UNKNOWN_OUTCOME` cho đến khi đối soát.
+Never mark a case cleanly stopped just because a Future was canceled. For side effects, status may need to stay `UNKNOWN_OUTCOME` until reconciled.
 
-## 7. Ba lớp retry trong pipeline Spring AI
+## 7. Three Retry Layers in a Spring AI Pipeline
 
-Một evaluation case có thể đi qua retrieval, generation, tool orchestration và evaluator. Cần xác định retry ở lớp nào.
+An evaluation case can pass through retrieval, generation, tool orchestration, and evaluators. Decide which layer handles retries.
 
-### 7.1. Retry một model call
+### 7.1. Retrying a Single Model Call
 
-Dùng khi lỗi provider được phân loại transient và request an toàn để thử lại. Lưu từng call attempt, model ID, status, retry reason, usage nếu provider trả về, latency và response ref.
+Use when a provider error is classified as transient and the request is safe to retry. Record each call attempt, model ID, status, retry reason, usage if returned, latency, and response ref.
 
-Nếu provider SDK đã tự retry, tránh bọc thêm retry ở tầng ứng dụng mà không biết tổng số lần call. Hai lớp retry lồng nhau có thể tạo số lần thử lớn hơn dự kiến.
+If the provider SDK already retries internally, avoid wrapping another application-level retry without knowing total call counts. Two nested retry layers can multiply into unexpected attempt counts.
 
-### 7.2. Retry toàn bộ case execution
+### 7.2. Retrying an Entire Case Execution
 
-Dùng khi pipeline cần chạy lại từ đầu vì một stage bắt buộc thất bại và không thể tiếp tục từ evidence đã lưu. Ví dụ retrieval timeout trước generation.
+Use when the pipeline must restart because a mandatory stage failed and cannot resume from saved evidence—for instance, retrieval timed out before generation.
 
-Không dùng case retry chỉ vì câu trả lời FAIL về chất lượng. Nếu mục tiêu là đánh giá đúng output của candidate, retry để lấy câu trả lời đẹp hơn sẽ làm sai kết quả. Nếu muốn đo độ biến thiên, đó là **repeated evaluation** với attempt riêng và quy tắc tổng hợp riêng.
+Never use case retries merely because an answer FAILED quality. If the goal is measuring candidate output accurately, retrying for a better answer corrupts results. To measure variance, use **repeated evaluation** with distinct attempts and dedicated aggregation rules.
 
-### 7.3. Retry evaluator độc lập
+### 7.3. Retrying the Evaluator Independently
 
-Nếu answer, effective context, reference và metadata đã được lưu bền vững, judge timeout có thể được retry mà không gọi lại ChatModel. Lưu `evaluationAttemptId`, `judgeVersion`, rubric version và lỗi trước đó.
+If the answer, effective context, reference, and metadata were durably saved, a judge timeout can be retried without calling ChatModel again. Store `evaluationAttemptId`, `judgeVersion`, rubric version, and the prior error.
 
-Nếu judge/rubric thay đổi, đây là một lần chấm mới theo cấu hình khác, không phải retry tương đương. Lưu phiên bản và không ghi đè verdict lịch sử.
+If the judge or rubric changes, that is a new scoring pass under a different configuration, not an equivalent retry. Store versions and never overwrite historical verdicts.
 
-### 7.4. Retry tool call
+### 7.4. Retrying Tool Calls
 
-- Tool read-only như `getOrderStatus`: có thể retry lỗi kết nối tạm thời nếu request semantics an toàn.
-- Tool có side effect như `refundOrder`, `createOrder`, `sendEmail`: chỉ retry nếu backend hỗ trợ idempotency hoặc có bước đối soát đáng tin cậy.
-- Tool trả kết quả nghiệp vụ như `DENIED` hoặc `NOT_FOUND`: đó có thể là output hợp lệ, không phải lý do retry.
+- Read-only tools like `getOrderStatus`: transient connection errors can be retried if request semantics are safe.
+- Side-effect tools like `refundOrder`, `createOrder`, or `sendEmail`: retry only if the backend supports idempotency or reliable reconciliation.
+- Tools returning business outcomes like `DENIED` or `NOT_FOUND`: those may be valid outputs, not errors to retry.
 
-Nếu model tự gọi tool nhiều vòng, retry toàn bộ `ChatClient.call()` có thể thực hiện lại cả chuỗi tool. Phải hiểu cách framework/provider thực thi tool trong phiên bản ứng dụng đang dùng và bảo vệ backend ở cấp giao dịch.
+If the model autonomously performs multi-round tool calls, retrying the entire `ChatClient.call()` can replay the whole tool chain. Understand how your framework/provider executes tools in your application version and protect the backend at the transaction layer.
 
-## 8. Idempotency và thao tác có side effect
+## 8. Idempotency and Side-Effect Operations
 
-**Idempotent operation** có nghĩa gọi lại cùng một thao tác với cùng định danh không tạo thêm tác dụng phụ ngoài kết quả đã định nghĩa. Ví dụ API hoàn tiền nhận idempotency key duy nhất cho giao dịch.
+An **idempotent operation** means repeating the same operation with the same identifier produces no extra side effects beyond the defined outcome—for example, a refund API accepting a unique transaction idempotency key.
 
-### 8.1. Idempotency key theo nghiệp vụ
+### 8.1. Business-Scoped Idempotency Keys
 
 ~~~text
 evaluationRunId / caseId / businessOperationId
 eval-v5 / REFUND-017 / refund-attempt-1
 ~~~
 
-Backend lưu key và kết quả. Nếu cùng key đến lần nữa, backend trả kết quả trước đó hoặc trạng thái tương đương thay vì thực hiện refund lần hai.
+The backend stores the key and outcome. If the same key arrives again, the backend returns the prior outcome or equivalent status instead of issuing a second refund.
 
-Không dùng key mới ở mỗi lần retry của cùng thao tác logic, vì backend có thể xem đó là giao dịch mới.
+Never generate a fresh key on each retry of the same logical operation, or the backend will treat it as a brand-new transaction.
 
-### 8.2. Timeout sau commit
+### 8.2. Timeout After Commit
 
-1. Runner gọi `refundOrder` với idempotency key K.
-2. Backend commit giao dịch.
-3. Response bị mất do network timeout.
-4. Runner không biết refund đã xảy ra hay chưa.
+1. Runner calls `refundOrder` with idempotency key K.
+2. Backend commits the transaction.
+3. Response is lost due to a network timeout.
+4. Runner does not know whether the refund happened.
 
-Hành động đúng:
+Proper action:
 
-- Ghi attempt `UNKNOWN_OUTCOME`.
-- Query backend theo operation ID hoặc idempotency key.
-- Nếu đã commit, ghi nhận kết quả đã xảy ra và tiếp tục xác minh.
-- Nếu backend xác nhận chưa commit, chỉ thử lại theo policy.
-- Nếu không thể đối soát, chuyển manual review hoặc terminal unknown; không gửi key mới để “thử cho chắc”.
+- Mark attempt `UNKNOWN_OUTCOME`.
+- Query backend by operation ID or idempotency key.
+- If already committed, record the completed outcome and continue verification.
+- If the backend confirms it never committed, retry only per policy.
+- If reconciliation fails, route to manual review or terminal unknown; never send a fresh key "just to be sure."
 
-### 8.3. Idempotency ở result store
+### 8.3. Idempotency in the Result Store
 
-Việc ghi attempt/outcome cũng phải chống ghi trùng. Dùng unique key như `(runId, attemptId)` hoặc `(runId, caseId, attemptNumber)`, transaction/upsert có điều kiện và không ghi đè evidence của attempt trước.
+Writing attempts/outcomes must also prevent duplicate writes. Use unique keys like `(runId, attemptId)` or `(runId, caseId, attemptNumber)`, conditional transactions/upserts, and never overwrite prior attempt evidence.
 
-## 9. Checkpoint theo case, không chỉ theo cursor
+## 9. Per-Case Checkpointing, Not Just Cursor Checkpointing
 
-Một checkpoint hữu ích trả lời được case nào đã được chọn, attempt nào đang chạy, answer/context/tool evidence đã được lưu chưa, metric nào còn pending và có thao tác tool nào cần đối soát hay không.
+A useful checkpoint answers which cases were selected, which attempt is active, whether answer/context/tool evidence was saved, which metrics are pending, and whether any tool actions require reconciliation.
 
-### 9.1. Vì sao checkpoint theo cursor không đủ?
+### 9.1. Why Is a Cursor Checkpoint Insufficient?
 
-Giả sử dataset theo thứ tự 1–100, runner có concurrency 4. Các case hoàn tất theo thứ tự 2, 3, 4, 1. Nếu ghi `lastCompletedIndex=4` khi case 4 xong, runner có thể tưởng case 1 đã xong và bỏ sót. Nếu chỉ ghi index 2, nó có thể chạy trùng case 3/4.
+Suppose a dataset is ordered 1–100 with runner concurrency 4. Cases finish in order 2, 3, 4, 1. Recording `lastCompletedIndex=4` when case 4 finishes could make the runner think case 1 finished and skip it. Recording only index 2 could re-run cases 3 and 4.
 
-Vì vậy, **checkpoint phải lưu trạng thái theo `caseId`/`attemptId`** hoặc tập hoàn thành có thể đối chiếu với dataset snapshot. Cursor chỉ là tối ưu nạp dữ liệu, không phải nguồn sự thật duy nhất.
+Therefore, **checkpoints must store state by `caseId`/`attemptId`** or a completion set reconcilable against the dataset snapshot. Cursors are merely data-loading optimizations, never the sole source of truth.
 
-### 9.2. Bản ghi checkpoint minh họa
+### 9.2. Illustrative Checkpoint Record
 
 ~~~json
 {
@@ -325,9 +325,9 @@ Vì vậy, **checkpoint phải lưu trạng thái theo `caseId`/`attemptId`** ho
 }
 ~~~
 
-Dữ liệu chỉ minh họa. Checkpoint và evidence cần được ghi bền vững; không để raw context nhạy cảm vào checkpoint nếu chỉ cần reference có phân quyền.
+Data is illustrative only. Checkpoints and evidence must be stored durably; omit sensitive raw context from checkpoints when access-controlled references suffice.
 
-### 9.3. Lưu theo stage
+### 9.3. Saving Progress by Stage
 
 ~~~text
 case: REFUND-017
@@ -342,72 +342,72 @@ case: REFUND-017
   aggregate: INCONCLUSIVE
 ~~~
 
-Nếu runner dừng ở bước judge, resume có thể tiếp tục chấm từ evidence. Nếu runner dừng trước khi lưu answer, generation có thể cần chạy lại, nhưng phải xem attempt trước có trạng thái unknown hay không.
+If the runner stops during judging, resume can continue scoring directly from evidence. If the runner stops before persisting the answer, generation may need to re-run, after checking whether the prior attempt sits in an unknown state.
 
-## 10. Append-only attempt history và case projection
+## 10. Append-Only Attempt History and Case Projection
 
-Một thiết kế bền vững phân biệt **lịch sử attempt** với **projection trạng thái hiện tại của case**.
+A durable design separates **attempt history** from **current case state projection**.
 
-### 10.1. Attempt history
+### 10.1. Attempt History
 
-Mỗi attempt lưu một bản ghi riêng:
+Each attempt saves its own record:
 
 - `runId`, `caseId`, `attemptId`, `attemptNumber`.
 - `startedAt`, `endedAt`, worker/lease reference.
 - `executionStatus`, `failureStage`, `errorCode`.
 - `retryable`, `retryReason`, `backoffDuration`.
-- Model/tool call IDs, trace ID nếu có.
+- Model/tool call IDs, trace ID if present.
 - Answer/context/tool evidence refs.
 - Token usage, latency, estimated cost.
-- Quan hệ với attempt trước nếu cần.
+- Lineage to prior attempts if needed.
 
-Không xóa attempt ERROR chỉ vì attempt sau PASS. Lịch sử giải thích reliability và chi phí.
+Never delete an ERROR attempt just because a later attempt PASSED. History explains reliability and cost.
 
-### 10.2. Case projection
+### 10.2. Case Projection
 
-Một record cho mỗi `(runId, caseId)` có thể giữ eligibility, số attempt, retry budget còn lại, accepted attempt, metric verdicts, terminal status và lease/version. Projection có thể được tái tạo từ attempt history; khi update, dùng optimistic locking để tránh hai worker ghi đè nhau.
+One record per `(runId, caseId)` holds eligibility, attempt count, remaining retry budget, accepted attempt, metric verdicts, terminal status, and lease/version. Projections can be rebuilt from attempt history; on updates, use optimistic locking so two workers never overwrite each other.
 
-### 10.3. Không dùng latest attempt wins một cách mù quáng
+### 10.3. Never Blindly Apply "Latest Attempt Wins"
 
-Attempt mới nhất có thể timeout trong khi attempt trước đã có answer hợp lệ. Chính sách chọn accepted attempt phải dựa trên trạng thái và contract, không chỉ timestamp.
+The newest attempt might time out while an earlier attempt already produced a valid answer. Policies for selecting the accepted attempt must depend on status and contracts, not timestamps alone.
 
-Nếu attempt #1 đã COMPLETED và evidence bền vững, một duplicate delivery tạo attempt #2 không nên tự động thay thế attempt #1. Có thể giữ #1 là accepted và ghi #2 là duplicate/redundant.
+If attempt #1 COMPLETED with durable evidence, a duplicate delivery creating attempt #2 should not automatically replace attempt #1. Keep #1 as accepted and mark #2 as duplicate/redundant.
 
-## 11. Resume run: khôi phục đúng các ca chưa hoàn tất
+## 11. Run Resume: Recovering Only Unfinished Cases
 
-Resume là tiếp tục **cùng một logical evaluation run** dưới cùng manifest/dataset/rubric. Nên tạo `resumeSessionId` hoặc execution segment mới để theo dõi mỗi lần tiếp tục, nhưng giữ `runId` gốc.
+Resuming means continuing **the same logical evaluation run** under the identical manifest/dataset/rubric. Create a new `resumeSessionId` or execution segment to track each continuation while keeping the original `runId`.
 
-### 11.1. Điều kiện trước khi resume
+### 11.1. Preconditions Before Resuming
 
-1. Manifest của run đọc được và bất biến.
-2. Dataset snapshot/digest còn khớp.
-3. Prompt/model/pipeline/rubric/judge versions cùng cấu hình của run.
-4. Outcomes đã lưu được đọc và kiểm tra tính toàn vẹn.
-5. Lease cũ đã hết hạn hoặc xác nhận không còn owner.
-6. Unknown side effects đã được đối soát hoặc cách ly.
-7. Retry budget và run deadline còn hiệu lực hoặc được gia hạn theo policy có audit.
-8. Provider quota/credentials/fixture đã sẵn sàng.
+1. Run manifest is readable and immutable.
+2. Dataset snapshot/digest still matches.
+3. Prompt/model/pipeline/rubric/judge versions match the run configuration.
+4. Persisted outcomes are loaded and integrity-checked.
+5. Prior leases have expired or been confirmed ownerless.
+6. Unknown side effects have been reconciled or quarantined.
+7. Retry budgets and run deadlines remain valid or were extended under an audited policy.
+8. Provider quotas/credentials/fixtures are ready.
 
-Nếu candidate config thay đổi (prompt/model/index/rubric), **tạo run mới**. Không resume một run bằng cấu hình khác rồi trộn kết quả vào cùng báo cáo.
+If candidate config changed (prompt/model/index/rubric), **start a new run**. Never resume an existing run with a different configuration and mix results into the same report.
 
-### 11.2. Phân loại case khi resume
+### 11.2. Classifying Cases on Resume
 
-| Trạng thái đã lưu | Xử lý khi resume |
+| Persisted State | Resume Action |
 | --- | --- |
-| COMPLETED + evidence đầy đủ | Bỏ qua execution; có thể tiếp tục metric đang PENDING |
-| COMPLETED + quality FAIL | Giữ FAIL; chỉ chạy lại nếu có policy repeated/re-evaluation rõ |
-| ERROR retryable + còn budget | Đưa vào hàng đợi retry |
-| ERROR permanent | Giữ terminal error hoặc manual review |
-| SKIPPED theo policy | Giữ skip; chỉ xét lại nếu eligibility policy đổi trong run mới |
-| RUNNING với lease còn hạn | Không claim lại |
-| RUNNING với lease hết hạn | Đánh giá stale attempt; kiểm tra unknown outcome trước |
-| NOT_STARTED | Đưa vào hàng đợi |
-| Evaluator error, evidence đủ | Chạy lại evaluator, không generation |
-| Tool side effect UNKNOWN | Đối soát backend trước khi quyết định |
+| COMPLETED + complete evidence | Skip execution; resume any `PENDING` metrics |
+| COMPLETED + quality FAIL | Keep FAIL; re-run only under explicit repeated/re-evaluation policy |
+| ERROR retryable + budget remains | Re-enqueue for retry |
+| ERROR permanent | Keep terminal error or route to manual review |
+| SKIPPED per policy | Keep skip; reconsider only if eligibility changes in a new run |
+| RUNNING with active lease | Do not re-claim |
+| RUNNING with expired lease | Evaluate stale attempt; check for unknown outcomes first |
+| NOT_STARTED | Enqueue |
+| Evaluator error, sufficient evidence | Re-run evaluator only, not generation |
+| Tool side effect UNKNOWN | Reconcile backend before deciding |
 
-**Quality FAIL không phải lỗi tạm thời.** Resume không được tự động chạy lại tất cả FAIL để tìm kết quả PASS. Nếu muốn đo variance, tạo repeated attempts có chủ đích và báo phân bố.
+**Quality FAIL is not a transient error.** Resume must never automatically re-run every FAIL looking for a PASS. To measure variance, run deliberate repeated attempts and report the distribution.
 
-### 11.3. Thuật toán resume khái niệm
+### 11.3. Conceptual Resume Algorithm
 
 ~~~text
 load immutable run manifest
@@ -436,31 +436,31 @@ persist every attempt and checkpoint before acknowledging completion
 recompute summary from durable records
 ~~~
 
-Đây là pseudocode mô tả hành vi. Việc thực thi thật cần transaction/claim atomic để hai runner resume cùng lúc không nhận cùng case.
+This pseudocode describes behavior. Real execution requires atomic claims/transactions so two concurrent resume runners never pick up the same case.
 
-## 12. Claim, lease và nhiều worker
+## 12. Claims, Leases, and Multiple Workers
 
-Nếu một run được tiếp tục bởi nhiều worker hoặc CI jobs, hai process có thể cùng đọc thấy case PENDING và cùng chạy. Dùng cơ chế claim có tính atomic.
+When a run is resumed by multiple workers or CI jobs, two processes can both read a case as PENDING and run it concurrently. Use an atomic claim mechanism.
 
-### 12.1. Lease-based claim
+### 12.1. Lease-Based Claiming
 
-Một case có thể có:
+Each case can hold:
 
-- `leaseOwner`: worker/job đang xử lý.
-- `leaseUntil`: thời điểm lease hết hạn.
-- `leaseVersion`: fencing token/version tăng mỗi lần claim.
-- `caseStatus`: PENDING/RUNNING/COMPLETED/ERROR...
+- `leaseOwner`: processing worker/job.
+- `leaseUntil`: lease expiration timestamp.
+- `leaseVersion`: fencing token/version incremented on every claim.
+- `caseStatus`: PENDING/RUNNING/COMPLETED/ERROR, etc.
 - `updatedAt`.
 
-Worker claim case bằng database operation có điều kiện: chỉ cập nhật khi case đang PENDING/RETRY_WAIT hoặc lease cũ đã hết hạn. Worker khác không được claim nếu lease còn hiệu lực.
+Workers claim cases via a conditional database update: update only when the case is PENDING/RETRY_WAIT or the previous lease expired. Other workers cannot claim while a lease remains valid.
 
-### 12.2. Lease expiry chưa chứng minh worker cũ đã chết
+### 12.2. Lease Expiry Does Not Prove the Old Worker Died
 
-Một worker có thể bị network partition hoặc GC pause, lease hết hạn, worker mới claim; sau đó worker cũ tỉnh lại và vẫn cố ghi kết quả. Dùng **fencing token** hoặc optimistic version để từ chối write từ owner cũ.
+A worker may suffer a network partition or GC pause, let its lease expire, and another worker claims the case; then the old worker wakes up and tries to write its result. Use a **fencing token** or optimistic version to reject writes from stale owners.
 
-Mọi update phải xác minh lease/version hiện hành, không chỉ dựa vào tên worker.
+Every update must verify the current lease/version, not just the worker name.
 
-### 12.3. Pseudocode claim
+### 12.3. Claim Pseudocode
 
 ~~~sql
 UPDATE evaluation_case_state
@@ -476,48 +476,48 @@ WHERE run_id = :runId
   );
 ~~~
 
-Đây là SQL minh họa. Database và dialect cụ thể có thể cần RETURNING, row lock hoặc transaction khác. Worker chỉ được xử lý khi thao tác claim thực sự cập nhật đúng một row và nhận fencing token mới.
+This is illustrative SQL. Specific databases and dialects may require RETURNING, row locks, or different transaction semantics. A worker may proceed only if the claim updates exactly one row and returns the new fencing token.
 
-### 12.4. Ghi kết quả có fencing
+### 12.4. Fenced Result Writes
 
-Khi lưu outcome, yêu cầu `lease_version` phải khớp version được cấp. Nếu worker cũ ghi sau khi lease đã được cấp lại, database từ chối. Unique key của `attemptId` ngăn ghi duplicate.
+When persisting an outcome, require `lease_version` to match the granted version. If a stale worker tries writing after the lease was reassigned, the database rejects it. A unique key on `attemptId` prevents duplicate inserts.
 
-## 13. Lưu bền vững và checkpoint an toàn
+## 13. Durable Persistence and Safe Checkpointing
 
-Một quy trình case có thể:
+A case lifecycle can look like:
 
-1. Claim case và persist trạng thái RUNNING.
-2. Tạo `attemptId` và persist attempt STARTED.
-3. Chạy retrieval/generation/tool.
-4. Persist answer, context và tool evidence refs.
-5. Chạy evaluator, persist từng verdict.
-6. Persist accepted outcome và checkpoint.
-7. Mark case terminal/ready-for-resume theo policy.
+1. Claim case and persist RUNNING state.
+2. Create `attemptId` and persist attempt STARTED.
+3. Run retrieval/generation/tools.
+4. Persist answer, context, and tool evidence refs.
+5. Run evaluators and persist each verdict.
+6. Persist accepted outcome and checkpoint.
+7. Mark case terminal/ready-for-resume per policy.
 8. Release lease.
 
-Nếu process chết giữa bước 3 và 4, không có evidence answer; cần kiểm tra provider/side effect trước khi replay. Nếu chết sau bước 4 nhưng trước bước 5, resume có thể tiếp tục evaluator.
+If the process dies between steps 3 and 4, no answer evidence exists; check provider/side effects before replaying. If it dies after step 4 but before step 5, resume can continue straight at the evaluator.
 
-### 13.1. Atomicity giữa evidence và checkpoint
+### 13.1. Atomicity Between Evidence and Checkpoints
 
-Không đánh dấu case COMPLETED trước khi answer/evidence đã được ghi bền vững. Nếu checkpoint được ghi trước còn evidence store ghi sau rồi fail, resume sẽ bỏ qua một case không có dữ liệu chấm lại.
+Never mark a case COMPLETED before its answer/evidence has been durably stored. If the checkpoint saves first and the artifact store fails afterward, resume will skip a case that lacks data for re-scoring.
 
-Tùy kiến trúc, có thể:
-- Ghi evidence và attempt state trong cùng database transaction nếu cùng kho.
-- Dùng trạng thái `EVIDENCE_PENDING` rồi finalize sau khi artifact store xác nhận.
-- Dùng outbox/event pattern để đảm bảo sự kiện persist được xử lý lại.
-- Kiểm tra artifact refs tồn tại và digest trước khi accepted.
+Depending on architecture, you can:
+- Write evidence and attempt state in the same database transaction if co-located.
+- Use an `EVIDENCE_PENDING` state and finalize after the artifact store confirms.
+- Use an outbox/event pattern to guarantee persistence events are retried.
+- Verify artifact refs exist and match digests before marking accepted.
 
-### 13.2. Atomic file checkpoint
+### 13.2. Atomic File Checkpoints
 
-Với runner đơn ghi file JSON, nên ghi file tạm cùng filesystem, flush/close, rồi đổi tên nguyên tử khi filesystem hỗ trợ. Không ghi đè trực tiếp file duy nhất mà không có bản phục hồi. Với nhiều worker/process, file cục bộ không thay thế transaction/claim coordination.
+For a single runner writing JSON files, write to a temp file on the same filesystem, flush/close, and atomically rename where supported. Never overwrite a single file in place without a recovery copy. With multiple workers/processes, local files do not replace transactional/claim coordination.
 
-### 13.3. Tần suất checkpoint
+### 13.3. Checkpoint Frequency
 
-Ghi theo lô giảm I/O nhưng khi crash sẽ phải replay các case sau checkpoint. Nếu có tool side effects hoặc generation tốn phí, cần ghi attempt/evidence đủ sớm. Có thể checkpoint theo từng case hoặc batch nhỏ với replay-safe operations.
+Batching writes lowers I/O, yet crashes require replaying cases since the last checkpoint. With tool side effects or expensive generation, persist attempts/evidence early. Checkpoint per case or in small batches with replay-safe operations.
 
-## 14. Java: retry policy và phân loại lỗi
+## 14. Java: Retry Policy and Error Classification
 
-Ví dụ Java 17+ minh họa policy tổng số attempts, phân loại lỗi và backoff có jitter. Đây là lớp tiện ích của test harness; cần nối với error types thực của SDK/provider.
+The Java 17+ example illustrates a total-attempts policy, error classification, and jittered backoff. This is a test-harness utility; wire it to actual SDK/provider error types.
 
 ~~~java
 import java.time.Duration;
@@ -593,7 +593,7 @@ public final class RetryPolicy {
         long exponentialMillis = (long) Math.min(
                 capMillis, baseMillis * multiplier);
 
-        // Full jitter: giá trị ngẫu nhiên từ 0 đến exponential cap.
+        // Full jitter: random value from 0 up to the exponential cap.
         long jitterMillis = exponentialMillis == 0
                 ? 0
                 : ThreadLocalRandom.current()
@@ -601,7 +601,7 @@ public final class RetryPolicy {
 
         Duration jittered = Duration.ofMillis(jitterMillis);
 
-        // Không retry sớm hơn thời điểm provider yêu cầu.
+        // Never retry earlier than requested by the provider.
         if (retryAfter != null && retryAfter.compareTo(jittered) > 0) {
             return retryAfter;
         }
@@ -614,17 +614,17 @@ public final class RetryPolicy {
 }
 ~~~
 
-Trong code production, validate thêm trường hợp Duration quá lớn/overflow và chuẩn hóa `Retry-After` từ HTTP response. `shouldRetry` chỉ là một điều kiện: caller còn phải kiểm tra provider-wide budget, run budget, cost budget và trạng thái idempotency.
+In production code, guard against huge/overflowing `Duration`s and normalize `Retry-After` from HTTP responses. `shouldRetry` is only one condition: callers must also check provider-wide budgets, run budgets, cost budgets, and idempotency state.
 
-### 14.1. Mã lỗi cần được chuẩn hóa
+### 14.1. Error Codes Must Be Normalized
 
-Không phân loại retry bằng cách tìm từ “timeout” trong raw exception message. Tạo adapter ánh xạ SDK/provider errors thành mã ổn định như `RATE_LIMIT`, `TEMPORARY_UNAVAILABLE`, `INVALID_REQUEST`, `AUTHENTICATION_FAILED` và `UNKNOWN_OUTCOME`.
+Do not classify retries by substring-matching `"timeout"` inside raw exception messages. Build an adapter mapping SDK/provider errors to stable codes such as `RATE_LIMIT`, `TEMPORARY_UNAVAILABLE`, `INVALID_REQUEST`, `AUTHENTICATION_FAILED`, and `UNKNOWN_OUTCOME`.
 
-Raw message có thể chứa URL, headers, input hoặc thông tin nhạy cảm; chỉ lưu ở log có kiểm soát nếu thực sự cần.
+Raw messages can expose URLs, headers, inputs, or sensitive details; keep them only in controlled logs if truly needed.
 
-## 15. Java: retry executor không retry mọi exception
+## 15. Java: Retry Executor That Does Not Retry Every Exception
 
-Ví dụ sau dùng interface để tách thao tác, predicate phân loại lỗi và sleeper. Nhờ đó có thể test mà không phải chờ thời gian thực.
+The example uses interfaces to decouple the operation, failure predicate, and sleeper, allowing tests without wall-clock waiting.
 
 ~~~java
 import java.time.Duration;
@@ -671,7 +671,7 @@ public final class RetryExecutor {
                 }
 
                 Duration delay = policy.nextDelay(attempt, null);
-                // Operation đã kết thúc; caller có thể nhả provider permit.
+                // Operation finished; caller may release provider permit.
                 try {
                     sleeper.sleep(delay);
                 } catch (InterruptedException interrupted) {
@@ -684,15 +684,15 @@ public final class RetryExecutor {
 }
 ~~~
 
-Đây là ví dụ synchronous. Nếu sleeper bị interrupt, `InterruptedException` được truyền lên; lớp gọi cần giữ semantics hủy (thường re-interrupt thread nếu bắt exception rồi xử lý). Không bắt `Throwable` để retry `OutOfMemoryError`, `LinkageError` hoặc lỗi JVM nghiêm trọng.
+This is a synchronous example. If the sleeper is interrupted, `InterruptedException` propagates; callers must preserve cancellation semantics (typically re-interrupting the thread if caught and handled). Never catch `Throwable` to retry `OutOfMemoryError`, `LinkageError`, or fatal JVM errors.
 
-Executor này là bản tối giản để minh họa luồng điều khiển; nó truyền `null` cho `retryAfter` vì chưa có adapter đọc response của provider. Khi tích hợp thật, lấy `Retry-After` từ response/exception đã chuẩn hóa và truyền vào `RetryPolicy.nextDelay`. Không bỏ header này chỉ vì executor mẫu chưa nối với HTTP client.
+This executor is minimal to illustrate control flow; it passes `null` for `retryAfter` since no provider response adapter is wired in. In real integrations, extract `Retry-After` from the normalized response/exception and pass it to `RetryPolicy.nextDelay`. Do not ignore that header just because the sample executor lacks HTTP client wiring.
 
-### 15.1. Không ngủ trong worker pool nếu batch lớn
+### 15.1. Do Not Sleep Inside Worker Pools on Large Batches
 
-Đối với runner nhiều case, một thread sleep trong backoff vẫn chiếm worker slot. Hệ thống production có thể lưu `nextEligibleAt` và dùng scheduler/queue để nạp lại công việc đúng thời điểm. Cần giữ bounded queue và giới hạn số provider calls.
+In high-volume runners, a thread sleeping during backoff still occupies a worker slot. Production systems can store `nextEligibleAt` and use a scheduler/delayed queue to re-dispatch work at the right time while keeping bounded queues and provider call limits.
 
-## 16. Java: trạng thái attempt và checkpoint
+## 16. Java: Attempt and Checkpoint State
 
 ~~~java
 import java.time.Instant;
@@ -748,11 +748,11 @@ public final class EvaluationCheckpoint {
 }
 ~~~
 
-Trong thiết kế thật, `AttemptRecord` thường là append-only; `CaseCheckpoint` là projection có thể cập nhật bằng optimistic locking. `acceptedAttemptId` phải được chọn theo policy, không tự động là attempt mới nhất.
+In a real design, `AttemptRecord` is typically append-only; `CaseCheckpoint` is a projection updated with optimistic locking. `acceptedAttemptId` must be chosen by policy, never automatically assumed to be the newest attempt.
 
-## 17. Resume planner: chỉ đưa case đủ điều kiện trở lại queue
+## 17. Resume Planner: Re-Queueing Only Eligible Cases
 
-Định nghĩa repository contract giúp tách business policy khỏi database cụ thể:
+Defining a repository contract decouples business policy from a specific database:
 
 ~~~java
 import java.util.List;
@@ -780,9 +780,9 @@ public interface EvaluationResumeRepository {
 }
 ~~~
 
-Đây là interface minh họa; triển khai JDBC/JPA phải đảm bảo claim atomic và transaction semantics phù hợp.
+This is an illustrative interface; JDBC/JPA implementations must ensure atomic claims and proper transaction semantics.
 
-### 17.1. Quy tắc chọn công việc resume
+### 17.1. Rules for Selecting Resume Work
 
 ~~~java
 import java.util.ArrayList;
@@ -861,15 +861,15 @@ public final class ResumePlanner {
 }
 ~~~
 
-Đây là planner minh họa, không tự kiểm lease expiration, deadline, retry budget, manifest compatibility hoặc idempotency. Các điều kiện đó phải được kiểm tra trước khi action thực sự claim/submit case. Đặc biệt `ERROR` có thể là permanent hoặc retryable; không tự retry mọi ERROR.
+This is an illustrative planner; it does not directly check lease expiration, deadlines, retry budgets, manifest compatibility, or idempotency. Verify all of those before actually claiming or submitting a case. In particular, `ERROR` can be permanent or retryable; never automatically retry every ERROR.
 
-### 17.2. Resume cùng run, cấu hình mới là run mới
+### 17.2. Resume the Same Run; New Config Means a New Run
 
-Khi tiếp tục job bị ngắt, giữ `runId` và manifest bất biến, tạo `resumeSessionId` mới. Khi thay prompt, model, corpus/index, rubric hoặc dataset, tạo `runId` mới. Nếu thay judge nhưng muốn chấm lại evidence cũ, tạo evaluation session riêng có tham chiếu tới generation evidence và judge version mới.
+When continuing an interrupted job, preserve `runId` and the immutable manifest, creating a new `resumeSessionId`. When changing prompt, model, corpus/index, rubric, or dataset, create a new `runId`. If changing judges to re-score old evidence, create a separate evaluation session referencing the generation evidence and the new judge version.
 
-## 18. Tích hợp với Spring AI pipeline
+## 18. Integrating with a Spring AI Pipeline
 
-Giả sử ứng dụng có một `ChatClient` đã cấu hình cùng advisor/RAG pipeline:
+Assume the application has a `ChatClient` configured with advisors and a RAG pipeline:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -891,11 +891,11 @@ public final class SpringAiCaseProcessor {
 }
 ~~~
 
-Đoạn code cho thấy một generation call đơn giản. Trong evaluation pipeline thật, processor cần capture actual retrieved/effective context, tool invocation events, model usage, response metadata và trace correlation theo khả năng instrumentation của phiên bản Spring AI đang dùng.
+This snippet shows a simple generation call. In a real evaluation pipeline, the processor must capture actual retrieved/effective context, tool invocation events, model usage, response metadata, and trace correlation according to your Spring AI version's instrumentation capabilities.
 
-### 18.1. Không bọc toàn bộ pipeline bằng retry chung một cách mù quáng
+### 18.1. Never Wrap the Entire Pipeline Blindly in One Shared Retry
 
-Ví dụ không an toàn về semantics:
+Semantically unsafe example:
 
 ~~~java
 retryExecutor.execute(
@@ -904,58 +904,58 @@ retryExecutor.execute(
         policy);
 ~~~
 
-Nếu `fullRagAndToolWorkflow` có tool tạo side effect, retry toàn hàm có thể gọi lại giao dịch đã commit. Nếu answer đã được lưu nhưng judge lỗi, retry cả pipeline lại tạo answer mới không cần thiết.
+If `fullRagAndToolWorkflow` contains a side-effect tool, retrying the entire method can re-execute a committed transaction. If the answer was already saved yet the judge failed, retrying the whole pipeline unnecessarily generates a new answer.
 
-Tốt hơn là tách stage:
+Instead, split by stage:
 
-- Retrieval có retry policy riêng nếu query an toàn.
-- Generation có call retry policy và attempt evidence.
-- Tool có policy dựa trên read-only/idempotency/reconciliation.
-- Persistence retry idempotent.
-- Evaluator retry độc lập trên evidence đã lưu.
+- Retrieval has its own retry policy if queries are safe.
+- Generation has a call retry policy and attempt evidence.
+- Tools have policies based on read-only/idempotency/reconciliation.
+- Persistence retries idempotently.
+- Evaluators retry independently on saved evidence.
 
-### 18.2. Khi SDK đã retry
+### 18.2. When the SDK Already Retries
 
-Kiểm tra cấu hình retry của model provider SDK và Spring integration. Nếu SDK tự thử lại ba lần và runner lại thử ba lần, có thể thành tối đa chín request cho một logical call. Ghi số request thực tế khi SDK cung cấp, hoặc ít nhất ghi cấu hình retry ở cả hai tầng.
+Check retry configurations in both the model provider SDK and Spring integration. If the SDK retries three times and the runner retries three times, one logical call can become up to nine requests. Record actual request counts when the SDK exposes them, or at least document retry settings at both layers.
 
-## 19. Retry, resume và observability
+## 19. Retries, Resume, and Observability
 
-Mỗi lần thử cần liên kết với cùng `runId`/`caseId` nhưng `attemptId` riêng. Nếu tracing có hỗ trợ, mỗi attempt/call có span/event riêng và correlation ID rõ.
+Every try must link to the same `runId`/`caseId` with its own `attemptId`. Where tracing is supported, give each attempt/call its own span/event and clear correlation ID.
 
-### 19.1. Metrics nên theo dõi
+### 19.1. Metrics to Monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `evaluation.retry.count` | Tổng retry theo stage/reason |
-| `evaluation.retry.exhausted` | Hết retry budget |
-| `evaluation.case.resume.count` | Số case được tiếp tục từ checkpoint |
-| `evaluation.case.duplicate_claim` | Claim bị từ chối vì đã có owner |
-| `evaluation.case.unknown_outcome` | Thao tác chưa xác định kết quả |
-| `evaluation.case.checkpoint.failure` | Không ghi được checkpoint |
-| `evaluation.case.execution.status` | COMPLETED/ERROR/SKIPPED... |
-| `evaluation.evaluator.retry.count` | Retry chấm độc lập |
+| `evaluation.retry.count` | Total retries by stage/reason |
+| `evaluation.retry.exhausted` | Retry budget exhausted |
+| `evaluation.case.resume.count` | Cases resumed from checkpoints |
+| `evaluation.case.duplicate_claim` | Claims rejected because an owner already exists |
+| `evaluation.case.unknown_outcome` | Operations with undetermined outcomes |
+| `evaluation.case.checkpoint.failure` | Failed checkpoint writes |
+| `evaluation.case.execution.status` | COMPLETED/ERROR/SKIPPED, etc. |
+| `evaluation.evaluator.retry.count` | Independent scoring retries |
 | `evaluation.provider.rate_limit` | 429/rate-limit events |
-| `evaluation.cost.retry` | Chi phí ước tính phát sinh do retry |
+| `evaluation.cost.retry` | Estimated cost incurred from retries |
 
-Dùng tags hữu hạn như stage, provider, error family và status. Không đưa `caseId`, raw prompt, user ID hoặc trace ID có cardinality cao vào metric labels; lưu các ID trong attempt records/evidence store có phân quyền.
+Use bounded-cardinality tags like stage, provider, error family, and status. Never place high-cardinality `caseId`, raw prompts, user IDs, or trace IDs in metric labels; store those IDs in access-controlled attempt records/evidence stores.
 
-### 19.2. Đo latency đúng cách
+### 19.2. Measuring Latency Properly
 
-Báo cả latency của từng provider call, tổng thời gian attempt gồm backoff, thời gian từ lần đầu tới accepted outcome, thời gian chờ queue/resume và thời gian evaluator riêng.
+Report per-provider-call latency, total attempt duration including backoff, time from first try to accepted outcome, queue/resume wait time, and evaluator duration separately.
 
-Nếu chỉ đo model call thành công cuối cùng, báo cáo sẽ bỏ qua độ trễ retry mà hệ thống thực sự chịu. Với streaming, theo dõi time-to-first-token và thời gian hoàn tất riêng.
+Measuring only the final successful model call omits the retry latency the system actually experienced. For streaming, track time-to-first-token separately from total completion duration.
 
-### 19.3. Token và chi phí của attempts lỗi
+### 19.3. Tokens and Cost of Failed Attempts
 
-Provider có thể đã xử lý request nhưng response bị mất. Nếu usage không có, ghi cost `UNKNOWN`/`ESTIMATED` theo chính sách, không tự gán 0. Khi provider trả usage, lưu theo từng call attempt và cộng generation, tool rounds, evaluator/judge riêng.
+Providers may process a request even when the response is lost. When usage is unavailable, record cost as `UNKNOWN`/`ESTIMATED` per policy rather than defaulting to 0. When providers return usage, store it per call attempt and sum generation, tool rounds, and evaluator/judge separately.
 
-### 19.4. Trace không có cũng phải được thể hiện trung thực
+### 19.4. Missing Traces Must Also Be Reported Honestly
 
-Sampling có thể khiến một attempt không có trace. Lưu `traceUnavailableReason` hoặc trường tương đương; đừng tự tạo trace ID. Khi resume, trace của attempt mới khác trace attempt cũ, nhưng cả hai phải cùng liên kết về case và run.
+Sampling can omit traces for some attempts. Store `traceUnavailableReason` or an equivalent field; never invent a trace ID. On resume, a new attempt's trace differs from the old attempt's trace, yet both must link back to the same case and run.
 
-## 20. Báo cáo run sau retry và resume
+## 20. Reporting Runs After Retries and Resume
 
-Một báo cáo hoàn chỉnh cần thể hiện cả kết quả cuối và lịch sử retry:
+A complete report must reflect both final outcomes and retry history:
 
 ~~~json
 {
@@ -991,24 +991,24 @@ Một báo cáo hoàn chỉnh cần thể hiện cả kết quả cuối và l�
 }
 ~~~
 
-Số liệu hoàn toàn minh họa; tổng các nhóm cần được diễn giải theo đúng định nghĩa selected, eligible, completed, error, skip và các case chưa kết thúc. Trong hệ thống thật, hãy kiểm invariant thay vì sao chép con số.
+Numbers are purely illustrative; group totals must match exact definitions of selected, eligible, completed, error, skipped, and unfinished cases. In real systems, assert invariants rather than copying sample numbers.
 
-### 20.1. Những invariant nên kiểm
+### 20.1. Invariants to Verify
 
-- Mỗi `attemptId` là duy nhất trong phạm vi lưu trữ.
-- Mỗi `caseId` thuộc đúng dataset snapshot của `runId`.
-- Mỗi case có một case projection hiện tại, không có hai accepted attempts trái quy tắc.
-- Một case không vừa `SKIPPED` vừa có generation attempt được chấp nhận nếu schema không cho phép.
-- `retryAttempts` đếm số lần thử lại, không đếm lần đầu và không đếm repeated evaluation như retry.
-- `resumedCases` đếm case có tiếp tục từ checkpoint, không phải tổng case chạy lại.
-- `COMPLETED` chỉ được ghi sau khi evidence cần thiết đã persist.
-- Case `UNKNOWN_OUTCOME` phải có reconciliation status hoặc được liệt kê rõ.
-- `runStatus=COMPLETED` không có nghĩa mọi quality verdict PASS.
-- Summary và attempt history phải có thể đối chiếu.
+- Every `attemptId` is unique within the storage scope.
+- Every `caseId` belongs to the exact dataset snapshot of `runId`.
+- Every case has one current case projection without conflicting accepted attempts.
+- A case is never both `SKIPPED` and paired with an accepted generation attempt unless explicitly allowed by schema.
+- `retryAttempts` counts retries only, excluding initial attempts and excluding repeated evaluations.
+- `resumedCases` counts cases continued from checkpoints, not total re-run cases.
+- `COMPLETED` is recorded only after required evidence is durably persisted.
+- `UNKNOWN_OUTCOME` cases carry a reconciliation status or are listed explicitly.
+- `runStatus=COMPLETED` never implies every quality verdict PASSED.
+- Summary and attempt history must reconcile cleanly.
 
-## 21. JUnit: kiểm thử retry và resume
+## 21. JUnit: Testing Retries and Resume
 
-Các test dưới đây kiểm logic policy/planner bằng dữ liệu giả, không gọi provider thật.
+The tests below verify policy/planner logic with fake data without calling real providers.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1068,7 +1068,7 @@ class RetryPolicyTest {
 }
 ~~~
 
-### 21.1. Test resume planner
+### 21.1. Testing the Resume Planner
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1180,129 +1180,129 @@ class ResumePlannerTest {
 }
 ~~~
 
-`List.getFirst()` có từ Java 21. Ví dụ dùng `get(0)` để tương thích Java 17. Test planner chưa thay thế integration test cho lease/atomic claim, database crash recovery và side effect reconciliation.
+`List.getFirst()` was introduced in Java 21. The examples use `get(0)` for Java 17 compatibility. Planner unit tests do not replace integration tests for lease/atomic claims, database crash recovery, and side-effect reconciliation.
 
-## 22. Bài thực hành: mô phỏng batch bị dừng rồi resume
+## 22. Hands-On Exercise: Simulating an Interrupted Batch and Resuming
 
-**Bối cảnh:** một evaluation run có 200 case cho chatbot RAG và tool calling. Runner giới hạn 4 case in-flight. Sau 90 case hoàn tất, provider trả 429 trong một khoảng thời gian; một case tool timeout với outcome chưa xác định; job CI bị dừng.
+**Scenario:** an evaluation run of 200 cases for a RAG and tool-calling chatbot. The runner caps concurrency at 4 in-flight cases. After 90 cases complete, the provider returns 429s for a period; one tool case times out with an unknown outcome; the CI job is terminated.
 
-### Phần A — Thiết kế retry policy
+### Part A — Designing the Retry Policy
 
-1. Phân loại lỗi provider, VectorStore, tool, judge và persistence.
-2. Đặt `maxTotalAttempts`, backoff, jitter, Retry-After, per-call timeout và case deadline.
-3. Xác định retry budget toàn provider/run và giới hạn chi phí.
-4. Chỉ định thao tác nào read-only, thao tác nào có side effect.
+1. Classify errors across provider, VectorStore, tools, judges, and persistence.
+2. Set `maxTotalAttempts`, backoff, jitter, `Retry-After`, per-call timeouts, and case deadlines.
+3. Define provider-wide/run-wide retry budgets and cost limits.
+4. Specify which operations are read-only and which have side effects.
 
-**Đầu ra:** `retry-policy-v1` và error taxonomy.
+**Output:** `retry-policy-v1` and error taxonomy.
 
-### Phần B — Lưu attempt và checkpoint
+### Part B — Saving Attempts and Checkpoints
 
-Với mỗi case, lưu run/case/attempt IDs, stage status, answer/context/tool refs, usage, trace và timestamps. Lưu accepted outcome riêng với attempt history. Đảm bảo evidence persist trước khi case được đánh dấu COMPLETED.
+For each case, save run/case/attempt IDs, stage statuses, answer/context/tool refs, usage, traces, and timestamps. Store accepted outcomes separately from attempt history. Ensure evidence persists before marking a case COMPLETED.
 
-**Đầu ra:** checkpoint có thể đọc lại sau khi process dừng.
+**Output:** readable checkpoints after process termination.
 
-### Phần C — Mô phỏng lỗi và retry
+### Part C — Simulating Failures and Retries
 
-- Một model call 429 rồi thành công sau backoff.
-- Một model call 400 không retry.
-- Một judge timeout nhưng answer đã lưu.
-- Một tool read-only timeout có thể thử lại.
-- Một tool side effect timeout sau commit, cần reconciliation.
-- Một lỗi result store tạm thời, cần ghi idempotent.
+- A model call hits 429 and succeeds after backoff.
+- A model call hits 400 and does not retry.
+- A judge times out while the answer is already saved.
+- A read-only tool times out and can retry.
+- A side-effect tool times out after committing, requiring reconciliation.
+- A transient result-store failure requiring idempotent writes.
 
-**Đầu ra:** attempt history có đầy đủ retry reason và không duplicate side effect.
+**Output:** attempt history with full retry reasons and zero duplicate side effects.
 
-### Phần D — Dừng runner và resume
+### Part D — Stopping the Runner and Resuming
 
-Sau khi một số case đã hoàn tất, dừng process. Khởi động resume session mới với cùng run ID và manifest. Kiểm tra digest/config, load checkpoint, xử lý stale leases, chỉ enqueue các case phù hợp. Các ca đã có accepted evidence không chạy lại generation; judge còn pending chỉ chạy lại evaluator.
+After several cases finish, terminate the process. Start a new resume session with the same run ID and manifest. Verify digests/configs, load checkpoints, handle stale leases, and enqueue only eligible cases. Cases with accepted evidence skip re-running generation; pending judges re-run only the evaluator.
 
-**Đầu ra:** report có `resumeSessionId`, `resumedCases`, retry count và danh sách unknown outcomes.
+**Output:** report containing `resumeSessionId`, `resumedCases`, retry counts, and the unknown-outcomes list.
 
-### Phần E — Kiểm tính toàn vẹn
+### Part E — Verifying Integrity
 
-Đối chiếu planned case IDs với case projections và attempt history. Tìm duplicate claims, thiếu evidence, accepted attempt sai, ca bị skip ngoài policy và retry budget vượt mức. Đảm bảo run status PARTIAL nếu còn case chưa có terminal outcome.
+Reconcile planned case IDs against case projections and attempt history. Check for duplicate claims, missing evidence, wrong accepted attempts, out-of-policy skips, and exceeded retry budgets. Ensure run status is PARTIAL if any case lacks a terminal outcome.
 
-**Đầu ra:** validation report và summary nhất quán.
+**Output:** validation report and consistent summary.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Retry phân biệt transient, permanent và unknown outcome.
-- [ ] `maxTotalAttempts` có semantics rõ, bao gồm lần đầu.
-- [ ] Backoff có cap, jitter và tuân thủ Retry-After.
-- [ ] Không retry sau khi hết deadline hoặc budget.
-- [ ] Provider semaphore được nhả trước backoff.
-- [ ] Retry của evaluator không chạy lại generation.
-- [ ] Tool side effect có idempotency/reconciliation.
-- [ ] Mỗi execution attempt có ID riêng và history append-only.
-- [ ] Checkpoint theo case/attempt, không chỉ theo cursor.
-- [ ] Resume xác minh manifest, dataset digest và rubric/config.
-- [ ] Completed cases không bị chạy lại generation ngoài policy.
-- [ ] Stale lease có fencing/version để chống worker cũ ghi.
-- [ ] Unknown outcomes được đối soát trước replay.
-- [ ] Evidence được persist trước khi đánh dấu COMPLETED.
-- [ ] Summary phân biệt retry, resume, repeated evaluation và quality verdict.
-- [ ] Run partial không được báo như đã hoàn tất.
+- [ ] Retries separate transient, permanent, and unknown outcomes.
+- [ ] `maxTotalAttempts` has clear semantics including the first try.
+- [ ] Backoff is capped, jittered, and honors `Retry-After`.
+- [ ] No retries occur after deadlines or budgets expire.
+- [ ] Provider semaphores are released before backoff sleep.
+- [ ] Evaluator retries do not re-run generation.
+- [ ] Side-effect tools enforce idempotency/reconciliation.
+- [ ] Each execution attempt has its own ID and append-only history.
+- [ ] Checkpoints track by case/attempt rather than just a cursor.
+- [ ] Resume verifies manifest, dataset digest, and rubric/config.
+- [ ] Completed cases do not re-run generation outside policy.
+- [ ] Stale leases use fencing/versions to block stale worker writes.
+- [ ] Unknown outcomes are reconciled before replaying.
+- [ ] Evidence persists before marking COMPLETED.
+- [ ] Summary separates retries, resumes, repeated evaluations, and quality verdicts.
+- [ ] Partial runs are never reported as completed.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Call retry khác case retry và repeated evaluation như thế nào?
-2. Vì sao model answer FAIL về chất lượng không nên được retry đến khi PASS?
-3. `maxAttempts=3` thường bao gồm những lần nào và vì sao cần chuẩn hóa tên?
-4. Khi provider trả Retry-After 10 giây nhưng case chỉ còn deadline 5 giây, xử lý thế nào?
-5. Vì sao không nên giữ semaphore trong thời gian backoff?
-6. Timeout sau khi gửi `refundOrder` có chứng minh giao dịch chưa commit không?
-7. Idempotency key cần ổn định qua những lần retry nào?
-8. Vì sao checkpoint cursor không đủ cho batch chạy song song?
-9. Khi generation đã hoàn tất nhưng judge timeout, resume nên chạy lại stage nào?
-10. Khi nào phải tạo run ID mới thay vì resume run cũ?
-11. Lease hết hạn có đủ chứng minh worker cũ đã chết không?
-12. Fencing token ngăn tình huống nào?
-13. Vì sao append-only attempt history quan trọng cho chi phí và reliability?
-14. Nếu attempt #1 COMPLETED nhưng attempt #2 timeout, có nên tự động chọn attempt #2 vì nó mới nhất không?
-15. Làm sao xử lý khi provider SDK và application đều có retry?
-16. Vì sao run COMPLETED không đồng nghĩa mọi case quality PASS?
+1. How does a call retry differ from a case retry and a repeated evaluation?
+2. Why should a model answer failing quality never be retried until it PASSes?
+3. Which tries does `maxAttempts=3` typically include, and why standardize naming?
+4. When a provider returns `Retry-After` of 10 seconds while a case has only 5 seconds left before deadline, how should it be handled?
+5. Why should a semaphore never be held during backoff sleep?
+6. Does a timeout after sending `refundOrder` prove the transaction never committed?
+7. Which retries must share the same idempotency key?
+8. Why is cursor checkpointing insufficient for parallel batches?
+9. When generation completed yet the judge timed out, which stage should resume re-run?
+10. When must a new `runId` be created instead of resuming an old run?
+11. Does an expired lease prove the old worker is dead?
+12. What scenario does a fencing token prevent?
+13. Why is append-only attempt history essential for cost and reliability tracking?
+14. If attempt #1 COMPLETED yet attempt #2 timed out, should attempt #2 automatically be chosen simply because it is newest?
+15. How should you handle situations where both the provider SDK and application layer configure retries?
+16. Why does a COMPLETED run not mean every case PASSED quality?
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-**Retry mọi exception.** Có thể lặp request vô ích, tăng chi phí hoặc tạo side effect.
+**Retrying every exception.** Wastes requests, increases cost, or triggers duplicate side effects.
 
-**Retry answer FAIL để tìm output đẹp hơn.** Làm sai phép đánh giá; nếu đo biến thiên, dùng repeated evaluation có policy riêng.
+**Retrying FAIL answers to get prettier outputs.** Corrupts evaluation; to measure variance, use repeated evaluation under its own policy.
 
-**Chỉ giới hạn retry theo case.** Tổng số request có thể bùng nổ; cần provider/run/cost budgets.
+**Capping retries only per case.** Total requests can explode; enforce provider/run/cost budgets.
 
-**Backoff không jitter.** Nhiều worker có thể retry đồng loạt và tiếp tục bị throttle.
+**Backoff without jitter.** Multiple workers retry simultaneously and stay throttled.
 
-**Bỏ qua Retry-After.** Gửi request quá sớm và làm provider tiếp tục rate limit.
+**Ignoring `Retry-After`.** Sends requests too early and prolongs rate limiting.
 
-**Giữ semaphore khi sleep.** Giữ slot provider trong lúc không có call đang chạy.
+**Holding semaphores while sleeping.** Wastes provider slots when no call is running.
 
-**Dùng một retry wrapper cho toàn bộ RAG/tool workflow.** Có thể chạy lại tool side effect hoặc generation không cần thiết.
+**Wrapping an entire RAG/tool workflow in one retry loop.** Can replay side-effect tools or unnecessary generation.
 
-**Coi timeout là chắc chắn chưa thực thi.** Kết quả có thể unknown; phải đối soát.
+**Assuming timeouts mean the action never executed.** Outcomes may be unknown; reconcile first.
 
-**Chỉ lưu `lastCompletedIndex`.** Batch song song có thể hoàn tất ngoài thứ tự, dẫn đến bỏ sót hoặc chạy trùng.
+**Saving only `lastCompletedIndex`.** Parallel batches finish out of order, skipping or duplicating cases.
 
-**Overwrite attempt cũ bằng attempt mới.** Mất dấu lỗi, usage, trace và lịch sử.
+**Overwriting old attempts with new attempts.** Destroys error traces, usage, and audit history.
 
-**Resume bằng prompt/model/rubric mới trong cùng run.** Trộn các kết quả không cùng manifest.
+**Resuming with a new prompt/model/rubric inside the same run.** Mixes results from incompatible manifests.
 
-**Cho hai worker cùng claim một case.** Cần atomic claim, lease và fencing.
+**Letting two workers claim the same case.** Requires atomic claims, leases, and fencing.
 
-**Đánh dấu COMPLETED trước khi evidence được lưu.** Resume có thể bỏ qua case không thể chấm lại.
+**Marking COMPLETED before persisting evidence.** Resume skips cases that can never be re-scored.
 
-**Đếm retry như repeated evaluation hoặc ngược lại.** Hai phép đo có mục đích và mẫu số khác nhau.
+**Counting retries as repeated evaluations or vice versa.** The two measurements serve different goals and denominators.
 
-**Giả định cancel đồng nghĩa provider request đã dừng.** Phải kiểm timeout/cancellation ở client và trạng thái side effect.
+**Assuming cancel stops the provider request.** Check client timeouts/cancellations and side-effect states.
 
-## 24. Tổng kết
+## 24. Summary
 
-Quản lý retry và resume đúng cách giúp evaluation run Spring AI có thể phục hồi sau 429, timeout, lỗi tool, judge hoặc runner mà vẫn giữ tính toàn vẹn của kết quả.
+Proper retry and resume management allows Spring AI evaluation runs to recover from 429s, timeouts, tool failures, judge errors, or runner crashes while preserving result integrity.
 
-**Retry** cần phân loại lỗi, giới hạn attempts, backoff/jitter, Retry-After, deadline và ngân sách. **Idempotency/reconciliation** bảo vệ tool có side effect và xử lý timeout không rõ kết quả. **Checkpoint theo case/attempt** giữ tiến độ bền vững; **append-only history** bảo toàn lỗi, chi phí và evidence; **resume cùng manifest** chỉ tiếp tục các stage/case còn thiếu. Với generation đã lưu nhưng evaluator lỗi, chạy lại evaluator trên evidence thường hợp lý hơn chạy lại cả pipeline.
+**Retries** require error classification, attempt caps, backoff/jitter, `Retry-After` compliance, deadlines, and budgets. **Idempotency/reconciliation** protects side-effect tools and resolves ambiguous timeouts. **Per-case/attempt checkpoints** persist progress durably; **append-only history** preserves errors, costs, and evidence; **resuming under the same manifest** executes only missing stages or cases. When generation is already saved yet an evaluator fails, retrying the evaluator over saved evidence is far better than re-running the entire pipeline.
 
-Khi `runId`, `caseId`, `attemptId`, lease, evidence và trạng thái được quản lý rõ, nhóm có thể tiếp tục batch mà không bỏ sót hoặc âm thầm nhân đôi ca, đồng thời giữ metrics, traces, token, latency và chi phí để giải thích từng lần thử. Một run được phục hồi thành công vẫn cần báo riêng quality PASS/FAIL, technical errors, evaluation gaps và outcome chưa xác định.
+When `runId`, `caseId`, `attemptId`, leases, evidence, and statuses are cleanly managed, teams can resume batches without dropping or silently duplicating cases, while retaining metrics, traces, tokens, latency, and cost for every try. A successfully recovered run must still report quality PASS/FAIL, technical errors, evaluation gaps, and unknown outcomes separately.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI — Chat Model API](https://docs.spring.io/spring-ai/reference/api/chatmodel.html)

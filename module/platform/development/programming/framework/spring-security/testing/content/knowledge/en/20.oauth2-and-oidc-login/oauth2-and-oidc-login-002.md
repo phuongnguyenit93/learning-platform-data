@@ -1,81 +1,81 @@
-# `oidcLogin` trong MockMvc và principal `OidcUser`
+# `oidcLogin` in MockMvc and the `OidcUser` Principal
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-OpenID Connect (OIDC) mở rộng OAuth2 để bổ sung lớp nhận dạng người dùng. Khi đăng nhập OIDC thành công, Spring Security tạo một authentication chuyên biệt và principal triển khai **`OidcUser`**. Principal này cung cấp thông tin từ ID Token và, nếu được sử dụng, UserInfo endpoint.
+OpenID Connect (OIDC) extends OAuth2 to add a user identity layer. When OIDC login succeeds, Spring Security creates a specialized authentication and a principal implementing **`OidcUser`**. This principal provides information from the ID Token and, if used, the UserInfo endpoint.
 
-Trong ứng dụng Servlet, controller có thể nhận principal bằng `@AuthenticationPrincipal OidcUser`. Khi viết test, `@WithMockUser` không tạo được kiểu principal này; `oauth2Login()` tạo một `OAuth2User` tổng quát. Spring Security Test cung cấp **`oidcLogin()`** để dựng một OIDC authentication giả lập cho request `MockMvc`.
+In Servlet applications, a controller can receive the principal using `@AuthenticationPrincipal OidcUser`. When writing tests, `@WithMockUser` cannot create this principal type; `oauth2Login()` creates a generic `OAuth2User`. Spring Security Test provides **`oidcLogin()`** to build a mock OIDC authentication for `MockMvc` requests.
 
-Bài học thuộc chương **Đăng nhập OAuth2 và OIDC** của module **SPRING_SECURITY_TESTING**. Module tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive; người học sử dụng `MockMvc`, `WebTestClient`, `SecurityContext`, `@WithMockUser` và các công cụ giả lập JWT/OAuth2/OIDC để kiểm tra các ca được phép hoặc bị từ chối.
+This lesson belongs to the **OAuth2 and OIDC Login** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and real HTTP protection using `spring-security-test` in Servlet and Reactive applications; learners use `MockMvc`, `WebTestClient`, `SecurityContext`, `@WithMockUser`, and JWT/OAuth2/OIDC mocking tools to test allowed and denied cases.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ giữa `OAuth2AuthenticationToken` và principal `OidcUser`.
-- Dùng `oidcLogin()` trong MockMvc để tạo ID Token và UserInfo claims giả lập.
-- Đọc subject, claims, ID Token và UserInfo qua `OidcUser`.
-- Kiểm tra authority của OIDC principal và quy tắc phân quyền HTTP.
-- Phân biệt OIDC Login với OAuth2 Login thuần túy.
-- Hiểu giới hạn của helper đối với chữ ký ID Token, issuer, audience, expiry, nonce và authorization code flow.
-- Chọn test riêng cho controller, token validation và tích hợp Identity Provider.
+- Explain the relationship between `OAuth2AuthenticationToken` and the `OidcUser` principal.
+- Use `oidcLogin()` in MockMvc to create mock ID Token and UserInfo claims.
+- Read the subject, claims, ID Token, and UserInfo through `OidcUser`.
+- Test OIDC principal authorities and HTTP authorization rules.
+- Distinguish OIDC Login from pure OAuth2 Login.
+- Understand the helper's limitations regarding ID Token signature, issuer, audience, expiry, nonce, and the authorization code flow.
+- Choose separate tests for controllers, token validation, and Identity Provider integration.
 
-## 2. OIDC bổ sung điều gì cho OAuth2 Login?
+## 2. What Does OIDC Add to OAuth2 Login?
 
-OAuth2 là framework ủy quyền. OIDC xây dựng trên OAuth2 để chuẩn hóa cách client nhận biết người dùng. Trong Authorization Code Flow, client nhận authorization code, đổi code lấy token và nhận ID Token theo quy trình OIDC. ID Token là JWT chứa các claim xác định người dùng và thông tin về quá trình xác thực.
+OAuth2 is an authorization framework. OIDC builds on OAuth2 to standardize how a client identifies a user. In the Authorization Code Flow, the client receives an authorization code, exchanges the code for tokens, and receives an ID Token according to the OIDC flow. The ID Token is a JWT containing claims that identify the user and provide information about the authentication event.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
     participant U as User / Browser
     participant A as Spring Security Client
     participant I as OpenID Provider
-    U->>A: Truy cập tài nguyên cần đăng nhập
-    A->>U: Redirect tới authorization endpoint
+    U->>A: Access a protected resource
+    A->>U: Redirect to authorization endpoint
     U->>I: Authorization request (scope openid, state, nonce)
-    I->>U: Đăng nhập và consent
-    I->>U: Redirect về client với authorization code
-    U->>A: Callback chứa code và state
+    I->>U: Login and consent
+    I->>U: Redirect back to client with authorization code
+    U->>A: Callback with code and state
     A->>I: Token request
-    I->>A: ID Token và access token
-    A->>I: UserInfo request (nếu được cấu hình)
+    I->>A: ID Token and access token
+    A->>I: UserInfo request (if configured)
     I->>A: UserInfo claims
-    A->>A: Xác minh ID Token và tạo OidcUser
-    A->>U: Tạo session / chuyển hướng tới ứng dụng
+    A->>A: Verify ID Token and create OidcUser
+    A->>U: Create session / redirect to application
 ```
 
-Trong ứng dụng, Spring Security thường biểu diễn kết quả bằng:
+In the application, Spring Security typically represents the result with:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `OAuth2AuthenticationToken` | Authentication cho người dùng đăng nhập bằng OAuth2 hoặc OIDC |
-| `OidcUser` | Principal chứa claims từ ID Token và UserInfo |
-| `OidcIdToken` | ID Token đã được biểu diễn thành đối tượng claim-aware |
-| `OidcUserInfo` | Các claims lấy từ UserInfo endpoint |
-| `OidcUserAuthority` | Authority mang thông tin ID Token và UserInfo |
-| `getAuthorizedClientRegistrationId()` | ID cấu hình client đã dùng để đăng nhập |
+| `OAuth2AuthenticationToken` | Authentication for a user logged in via OAuth2 or OIDC |
+| `OidcUser` | Principal containing claims from the ID Token and UserInfo |
+| `OidcIdToken` | The ID Token represented as a claim-aware object |
+| `OidcUserInfo` | Claims retrieved from the UserInfo endpoint |
+| `OidcUserAuthority` | Authority carrying ID Token and UserInfo information |
+| `getAuthorizedClientRegistrationId()` | ID of the client configuration used to log in |
 
-`OidcUser` kế thừa `OAuth2User`, vì vậy nó cũng có `getName()`, `getAttributes()` và `getAuthorities()`. Nó bổ sung các phương thức truy cập ID Token và UserInfo.
+`OidcUser` extends `OAuth2User`, so it also has `getName()`, `getAttributes()`, and `getAuthorities()`. It adds methods for accessing the ID Token and UserInfo.
 
-## 3. ID Token và UserInfo khác nhau thế nào?
+## 3. How Do the ID Token and UserInfo Differ?
 
-ID Token và UserInfo đều có thể chứa thông tin người dùng, nhưng có vai trò khác nhau:
+Both the ID Token and UserInfo can contain user information, but they serve different roles:
 
-- **ID Token** là bằng chứng nhận dạng do OpenID Provider phát hành cho client. Nó có các claim chuẩn như `iss`, `sub`, `aud`, `exp`, `iat`; tùy flow có thể có `nonce`, `auth_time` và các claim khác.
-- **UserInfo** là tài nguyên được truy cập bằng access token. Endpoint trả về các claim về người dùng mà client được phép nhận.
-- Claim `sub` trong UserInfo phải khớp với subject trong ID Token. Sự không khớp là lỗi giao thức trong luồng OIDC thực tế.
+- The **ID Token** is proof of identity issued by the OpenID Provider to the client. It contains standard claims such as `iss`, `sub`, `aud`, `exp`, `iat`; depending on the flow, it may include `nonce`, `auth_time`, and other claims.
+- **UserInfo** is a resource accessed using an access token. The endpoint returns claims about the user that the client is authorized to receive.
+- The `sub` claim in UserInfo must match the subject in the ID Token. A mismatch is a protocol error in a real OIDC flow.
 
-| Nguồn | Ví dụ claim | Truy cập qua |
+| Source | Example Claims | Accessed Via |
 | --- | --- | --- |
 | ID Token | `sub`, `iss`, `aud`, `exp`, `iat`, `auth_time` | `oidcUser.getIdToken()` |
 | UserInfo | `name`, `email`, `preferred_username`, `picture` | `oidcUser.getUserInfo()` |
-| Tập claims tổng hợp | Các claim OIDC được principal cung cấp | `oidcUser.getClaims()` |
-| Tên principal | Thường là `sub` | `oidcUser.getName()` hoặc `getSubject()` |
+| Combined claims | OIDC claims exposed by the principal | `oidcUser.getClaims()` |
+| Principal name | Typically `sub` | `oidcUser.getName()` or `getSubject()` |
 
-Không phải mọi provider đều trả tất cả claim. Ứng dụng nên xử lý claim tùy chọn như `email`, `name` hoặc `picture` theo hợp đồng thực tế.
+Not every provider returns all claims. An application should handle optional claims such as `email`, `name`, or `picture` according to its actual contract.
 
-## 4. Principal OidcUser và OAuth2AuthenticationToken
+## 4. The OidcUser Principal and OAuth2AuthenticationToken
 
-Trong controller, có thể nhận principal trực tiếp:
+In a controller, you can receive the principal directly:
 
 ```java
 @GetMapping("/oidc-profile")
@@ -89,19 +89,19 @@ OidcProfileResponse profile(
 }
 ```
 
-Một số phương thức hữu ích:
+Some useful methods:
 
-| Phương thức | Dữ liệu |
+| Method | Data |
 | --- | --- |
-| `getSubject()` | Subject (`sub`) của người dùng |
-| `getName()` | Tên principal theo name attribute key; với OIDC thường là subject |
-| `getIdToken()` | Đối tượng `OidcIdToken` |
-| `getUserInfo()` | `OidcUserInfo` nếu UserInfo được sử dụng |
-| `getClaims()` | Map claims của principal |
-| `getClaimAsString("email")` | Lấy một claim dạng chuỗi |
-| `getAuthorities()` | Danh sách quyền của principal |
+| `getSubject()` | The user's subject (`sub`) |
+| `getName()` | Principal name according to the name attribute key; for OIDC, typically the subject |
+| `getIdToken()` | The `OidcIdToken` object |
+| `getUserInfo()` | `OidcUserInfo` if UserInfo is used |
+| `getClaims()` | Map of the principal's claims |
+| `getClaimAsString("email")` | Retrieves a claim as a String |
+| `getAuthorities()` | The principal's list of authorities |
 
-Authentication có thể được ép kiểu khi cần registration ID:
+The `Authentication` can be cast when the registration ID is needed:
 
 ```java
 OAuth2AuthenticationToken oidcAuthentication =
@@ -111,18 +111,18 @@ String registrationId =
         oidcAuthentication.getAuthorizedClientRegistrationId();
 ```
 
-Trong code ứng dụng, ưu tiên inject đúng kiểu `OidcUser` nếu controller cần claim OIDC. Nếu chỉ cần giao diện chung, có thể nhận `OAuth2User`, vì `OidcUser` cũng triển khai giao diện đó.
+In application code, prefer injecting the specific `OidcUser` type if the controller needs OIDC claims. If only the generic interface is needed, you can accept `OAuth2User`, since `OidcUser` also implements that interface.
 
-## 5. oidcLogin() của Spring Security Test
+## 5. oidcLogin() in Spring Security Test
 
-Với MockMvc, request post-processor được cung cấp bởi:
+With MockMvc, the request post-processor is provided by:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.oidcLogin;
 ```
 
-Dùng mặc định:
+Default usage:
 
 ```java
 mockMvc.perform(get("/oidc-profile")
@@ -130,9 +130,9 @@ mockMvc.perform(get("/oidc-profile")
     .andExpect(status().isOk());
 ```
 
-`oidcLogin()` tạo một OIDC authentication giả lập với principal triển khai `OidcUser`. Test helper cung cấp dữ liệu mặc định hợp lý cho ID Token và user info để controller có thể được gọi mà không cần một Identity Provider bên ngoài.
+`oidcLogin()` creates a mock OIDC authentication with a principal implementing `OidcUser`. The test helper supplies sensible default data for the ID Token and user info so the controller can be invoked without an external Identity Provider.
 
-Có thể tùy chỉnh ID Token:
+You can customize the ID Token:
 
 ```java
 mockMvc.perform(get("/oidc-profile")
@@ -145,7 +145,7 @@ mockMvc.perform(get("/oidc-profile")
     .andExpect(status().isOk());
 ```
 
-Và tùy chỉnh UserInfo:
+And customize UserInfo:
 
 ```java
 mockMvc.perform(get("/oidc-profile")
@@ -160,13 +160,13 @@ mockMvc.perform(get("/oidc-profile")
     .andExpect(status().isOk());
 ```
 
-Khi tự cung cấp UserInfo, hãy đặt `sub` khớp với ID Token để dữ liệu test phản ánh đúng quy tắc OIDC. Request post-processor dựng principal trực tiếp; nó không gửi request tới UserInfo endpoint.
+When providing UserInfo manually, set `sub` to match the ID Token so the test data reflects OIDC rules. The request post-processor builds the principal directly; it does not send a request to the UserInfo endpoint.
 
-## 6. Cấu hình ClientRegistration cho OIDC test
+## 6. Configuring ClientRegistration for OIDC Tests
 
-Security chain bật `oauth2Login()` cần một `ClientRegistrationRepository`. Một OIDC registration phải yêu cầu scope `openid`; thường thêm `profile` và `email` khi ứng dụng cần các claim đó.
+A security chain enabling `oauth2Login()` requires a `ClientRegistrationRepository`. An OIDC registration must request the `openid` scope; `profile` and `email` are commonly added when the application needs those claims.
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ```java
 @TestConfiguration
@@ -202,9 +202,9 @@ class OidcClientTestConfiguration {
 }
 ```
 
-Các URL thuộc miền `.test` chỉ là placeholder. Với test dùng `oidcLogin()`, helper không truy cập authorization endpoint, token endpoint, JWK Set URI hoặc UserInfo endpoint. Repository cung cấp registration để security configuration có thể khởi tạo và để test có thể gắn registration tương ứng.
+The `.test` domain URLs are placeholders only. In tests using `oidcLogin()`, the helper does not access the authorization endpoint, token endpoint, JWK Set URI, or UserInfo endpoint. The repository provides the registration so the security configuration can initialize and so the test can attach the corresponding registration.
 
-Các import của test configuration:
+Imports for the test configuration:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -216,16 +216,16 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 ```
 
-Trong production, cấu hình OIDC thường dùng `issuer-uri` để Spring Security khám phá metadata của OpenID Provider, gồm authorization endpoint, token endpoint, JWK Set URI và UserInfo endpoint. Cần xác minh issuer và chữ ký ID Token trong luồng thực; một test dùng request post-processor không chứng minh các bước đó.
+In production, OIDC configuration often uses `issuer-uri` so Spring Security discovers the OpenID Provider metadata, including the authorization endpoint, token endpoint, JWK Set URI, and UserInfo endpoint. The issuer and ID Token signature must be verified in the real flow; a test using the request post-processor does not prove those steps.
 
-## 7. SecurityFilterChain và controller mẫu
+## 7. Sample SecurityFilterChain and Controller
 
-Ta xây dựng hai endpoint:
+We will build two endpoints:
 
-- `GET /oidc-profile`: yêu cầu đăng nhập.
-- `GET /reports`: yêu cầu authority `report:read`.
+- `GET /oidc-profile`: requires login.
+- `GET /reports`: requires the `report:read` authority.
 
-### 7.1. Security configuration
+### 7.1. Security Configuration
 
 ```java
 @Configuration
@@ -245,7 +245,7 @@ class OidcSecurityConfig {
 }
 ```
 
-Các import:
+Imports:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -255,7 +255,7 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 ```
 
-### 7.2. Controller nhận OidcUser
+### 7.2. Controller Accepting OidcUser
 
 ```java
 record OidcProfileResponse(
@@ -293,7 +293,7 @@ class OidcProfileController {
 }
 ```
 
-Các import:
+Imports:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -304,11 +304,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 ```
 
-Controller đọc claims từ principal. Trong ứng dụng thực tế, nếu `preferred_username` hoặc `email` không được provider trả về, giá trị có thể là `null`; đừng giả định claim tùy chọn luôn tồn tại.
+The controller reads claims from the principal. In a real application, if `preferred_username` or `email` is not returned by the provider, the value may be `null`; do not assume optional claims are always present.
 
-## 8. Kiểm thử OidcUser bằng MockMvc
+## 8. Testing OidcUser with MockMvc
 
-### 8.1. Cấu hình test slice
+### 8.1. Configuring the Test Slice
 
 ```java
 @WebMvcTest(OidcProfileController.class)
@@ -323,7 +323,7 @@ class OidcLoginMockMvcTest {
 }
 ```
 
-Import:
+Imports:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -341,7 +341,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ```
 
-### 8.2. Cung cấp ID Token và UserInfo claims
+### 8.2. Providing ID Token and UserInfo Claims
 
 ```java
 @Test
@@ -370,11 +370,11 @@ void oidcUserClaimsReachController() throws Exception {
 }
 ```
 
-Trong ví dụ, `OidcClientTestConfiguration.oidcRegistration()` trả về cùng `ClientRegistration` có registration ID `test-oidc` như bean trong test context. Factory method tĩnh được dùng lại để request post-processor và repository sử dụng cùng một cấu hình. Điều quan trọng là helper sử dụng registration có scope `openid` và name attribute phù hợp.
+In the example, `OidcClientTestConfiguration.oidcRegistration()` returns the same `ClientRegistration` with registration ID `test-oidc` as the bean in the test context. The static factory method is reused so the request post-processor and the repository share the same configuration. What matters is that the helper uses a registration with the `openid` scope and an appropriate name attribute.
 
-### 8.3. Kiểm tra trực tiếp principal và ID Token
+### 8.3. Verifying the Principal and ID Token Directly
 
-Ngoài response HTTP, có thể kiểm tra authentication được gắn vào request:
+In addition to the HTTP response, you can verify the authentication attached to the request:
 
 ```java
 @Test
@@ -390,7 +390,7 @@ void requestUsesOidcAuthentication() throws Exception {
 }
 ```
 
-Các static import:
+Static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.result
@@ -400,11 +400,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ```
 
-Đây là kiểm tra principal mà request đang sử dụng. Nó không xác minh chữ ký hoặc issuer của ID Token; helper tạo đối tượng token trực tiếp để kiểm tra phần ứng dụng phía sau bước xác thực.
+This checks the principal that the request is using. It does not verify the ID Token signature or issuer; the helper creates the token object directly to test the application logic downstream of authentication.
 
-## 9. Kiểm thử authorities của OIDC principal
+## 9. Testing OIDC Principal Authorities
 
-OIDC principal có thể mang nhiều authority. Để test authorization theo một quyền nghiệp vụ, hãy chỉ định authority rõ ràng:
+An OIDC principal can carry multiple authorities. To test authorization against a business permission, specify the authority explicitly:
 
 ```java
 @Test
@@ -423,7 +423,7 @@ void oidcUserWithReportReadCanReadReports() throws Exception {
 }
 ```
 
-Ca thiếu quyền:
+Missing-authority case:
 
 ```java
 @Test
@@ -438,7 +438,7 @@ void oidcUserWithoutReportReadIsForbidden() throws Exception {
 }
 ```
 
-Static import:
+Static imports:
 
 ```java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -449,13 +449,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 ```
 
-Test thứ nhất cấp `report:read` trực tiếp; test thứ hai không cấp quyền nghiệp vụ này. Khi endpoint yêu cầu `hasAuthority("report:read")`, request thứ hai bị từ chối.
+The first test grants `report:read` directly; the second test does not grant this business authority. When the endpoint requires `hasAuthority("report:read")`, the second request is denied.
 
-Đừng giả định một claim như `roles: ["ADMIN"]` tự biến thành `ROLE_ADMIN`. Nếu ứng dụng có `GrantedAuthoritiesMapper` hoặc custom `OidcUserService`, hãy kiểm thử mapping đó riêng. Khi dùng `.authorities(...)` trong helper, test đang kiểm tra authorization với tập authority được chỉ định; nó có thể bỏ qua mapping production.
+Do not assume a claim like `roles: ["ADMIN"]` automatically turns into `ROLE_ADMIN`. If the application has a `GrantedAuthoritiesMapper` or a custom `OidcUserService`, test that mapping separately. When using `.authorities(...)` in the helper, the test is checking authorization with the specified set of authorities; it can bypass production mapping.
 
-## 10. ID Token claims và UserInfo claims trong test
+## 10. ID Token Claims vs. UserInfo Claims in Tests
 
-Có thể cố ý đặt các dữ liệu khác nhau ở hai nguồn để xác minh controller đọc đúng nguồn:
+You can intentionally place different data in the two sources to verify that the controller reads from the right source:
 
 ```java
 import java.time.Instant;
@@ -476,7 +476,7 @@ mockMvc.perform(get("/oidc-profile")
     .andExpect(status().isOk());
 ```
 
-Đối tượng `OidcUser` cung cấp:
+The `OidcUser` object provides:
 
 ```java
 OidcIdToken idToken = oidcUser.getIdToken();
@@ -487,26 +487,26 @@ String emailFromUserInfo =
         userInfo == null ? null : userInfo.getEmail();
 ```
 
-Các claim được hợp nhất để tiện truy cập qua principal, nhưng khi nghiệp vụ cần phân biệt nguồn, hãy đọc trực tiếp `getIdToken()` hoặc `getUserInfo()`. Điều này giúp tránh nhầm một profile attribute với claim bảo mật trong ID Token.
+Claims are merged for convenient access on the principal, but when business logic needs to distinguish the source, read `getIdToken()` or `getUserInfo()` directly. This helps avoid confusing a profile attribute with a security claim in the ID Token.
 
-## 11. OIDC Login khác OAuth2 Login như thế nào trong test?
+## 11. How Does OIDC Login Differ from OAuth2 Login in Tests?
 
-Hai helper tạo hai loại authentication/principal khác nhau:
+The two helpers create different authentication/principal types:
 
-| Cách | Authentication | Principal |
+| Approach | Authentication | Principal |
 | --- | --- | --- |
 | `oauth2Login()` | `OAuth2AuthenticationToken` | `OAuth2User` |
 | `oidcLogin()` | `OAuth2AuthenticationToken` | `OidcUser` |
 
-`OidcUser` kế thừa `OAuth2User`, nhưng có thêm ID Token và UserInfo. Nếu controller yêu cầu `OidcUser`, hãy dùng `oidcLogin()`; `oauth2Login()` không tự tạo ID Token hoặc OIDC principal.
+`OidcUser` extends `OAuth2User`, adding an ID Token and UserInfo. If the controller requires `OidcUser`, use `oidcLogin()`; `oauth2Login()` does not automatically create an ID Token or an OIDC principal.
 
-Nếu controller chỉ nhận `OAuth2User` và không dùng claim OIDC đặc thù, cả hai principal đều tương thích về kiểu. Tuy nhiên, hãy chọn helper phản ánh đúng hợp đồng mà controller cần.
+If the controller only accepts `OAuth2User` and does not use OIDC-specific claims, both principals are type-compatible. However, choose the helper that reflects the exact contract the controller expects.
 
-## 12. @WithMockUser không thay thế oidcLogin()
+## 12. @WithMockUser Does Not Replace oidcLogin()
 
-`@WithMockUser` tạo principal mặc định kiểu `User` và `UsernamePasswordAuthenticationToken`. Nó không tạo `OidcUser`, `OidcIdToken` hoặc OAuth2 authentication mang principal OIDC.
+`@WithMockUser` creates a default `User` principal and a `UsernamePasswordAuthenticationToken`. It does not create an `OidcUser`, `OidcIdToken`, or an OAuth2 authentication carrying an OIDC principal.
 
-Ví dụ controller:
+Example controller:
 
 ```java
 @GetMapping("/oidc-profile")
@@ -515,7 +515,7 @@ String profile(@AuthenticationPrincipal OidcUser principal) {
 }
 ```
 
-Nếu test dùng:
+If a test uses:
 
 ```java
 @Test
@@ -525,53 +525,53 @@ void wrongPrincipalForOidcController() throws Exception {
 }
 ```
 
-principal không có kiểu mà controller yêu cầu. Tùy cấu hình argument resolver và cách controller sử dụng tham số, ứng dụng có thể nhận `null` hoặc lỗi khi truy cập. Dùng `oidcLogin()` để dựng đúng kiểu principal.
+the principal does not have the type the controller requires. Depending on the argument resolver configuration and how the controller uses the parameter, the application may receive `null` or fail when accessing it. Use `oidcLogin()` to construct the right principal type.
 
-Ngược lại, nếu endpoint chỉ kiểm tra `hasRole("ADMIN")` và không phụ thuộc principal OIDC, `@WithMockUser(roles = "ADMIN")` vẫn có thể phù hợp cho một test authorization riêng. Không cần dùng OIDC helper ở mọi endpoint chỉ vì ứng dụng bật OIDC Login.
+Conversely, if an endpoint only checks `hasRole("ADMIN")` and does not depend on an OIDC principal, `@WithMockUser(roles = "ADMIN")` can still be suitable for a separate authorization test. There is no need to use the OIDC helper on every endpoint simply because the application enables OIDC Login.
 
-## 13. oidcLogin() kiểm tra được gì và không kiểm tra được gì?
+## 13. What Does oidcLogin() Test and What Does It Not Test?
 
-`oidcLogin()` tạo một OIDC authentication giả lập để kiểm tra phần ứng dụng sử dụng principal sau khi đăng nhập. Nó phù hợp để xác minh:
+`oidcLogin()` creates a mock OIDC authentication to test the parts of the application that use the principal after login. It is well suited to verify:
 
-- Controller nhận đúng kiểu `OidcUser`.
-- Ứng dụng đọc subject và các claims từ ID Token.
-- Ứng dụng đọc UserInfo claims nếu có.
-- Quy tắc authorization theo authorities.
-- Xử lý registration ID và các thuộc tính principal.
-- Các ca được phép hoặc bị từ chối sau khi danh tính đã được thiết lập.
+- The controller receives the right `OidcUser` type.
+- The application reads the subject and claims from the ID Token.
+- The application reads UserInfo claims if present.
+- Authorization rules based on authorities.
+- Handling of the registration ID and principal attributes.
+- Allowed or denied cases once the identity is established.
 
-Helper không thực hiện OIDC Authorization Code Flow và không xác minh:
+The helper does not execute the OIDC Authorization Code Flow and does not verify:
 
-- Redirect tới OpenID Provider và authorization request.
-- `state` và `nonce` trong callback.
-- Authorization code exchange tại token endpoint.
-- Chữ ký ID Token và khóa lấy từ JWK Set URI.
-- Issuer (`iss`), audience (`aud`), expiry (`exp`) và các validator khác.
-- `nonce` trong ID Token có khớp request ban đầu không.
-- UserInfo endpoint có được gọi và subject có khớp ID Token không.
-- Client authentication, token response hoặc refresh token.
+- Redirects to the OpenID Provider and the authorization request.
+- `state` and `nonce` in the callback.
+- Authorization code exchange at the token endpoint.
+- ID Token signature and keys fetched from the JWK Set URI.
+- Issuer (`iss`), audience (`aud`), expiry (`exp`), and other validators.
+- Whether `nonce` in the ID Token matches the original request.
+- Whether the UserInfo endpoint was called and whether `sub` matches the ID Token.
+- Client authentication, token responses, or refresh tokens.
 
-| Mục tiêu | Công cụ phù hợp |
+| Goal | Appropriate Tool |
 | --- | --- |
-| Controller dùng `OidcUser` | `oidcLogin()` + MockMvc |
-| Authorization theo authority | `oidcLogin().authorities(...)` |
-| Đọc ID Token và UserInfo | `oidcLogin().idToken(...).userInfoToken(...)` |
-| Ánh xạ claim thành authority | Test `GrantedAuthoritiesMapper` hoặc custom `OidcUserService` |
-| Xác minh chữ ký và claim ID Token | Test decoder/validator với token ký bằng khóa kiểm thử |
-| Kiểm tra nonce/state và callback | Integration test với mock/test OpenID Provider |
-| Kiểm tra code exchange và UserInfo HTTP | Mock token/UserInfo endpoint hoặc test IdP |
+| Controller using `OidcUser` | `oidcLogin()` + MockMvc |
+| Authority-based authorization | `oidcLogin().authorities(...)` |
+| Reading ID Token and UserInfo | `oidcLogin().idToken(...).userInfoToken(...)` |
+| Mapping claims to authorities | Test `GrantedAuthoritiesMapper` or custom `OidcUserService` |
+| Verifying ID Token signature and claims | Test decoder/validator with tokens signed by test keys |
+| Verifying nonce/state and callback | Integration test with a mock/test OpenID Provider |
+| Verifying code exchange and UserInfo HTTP | Mock token/UserInfo endpoints or test IdP |
 
-Để kiểm tra flow thật, dùng OpenID Provider giả lập hoặc sandbox và gửi request qua các endpoint OAuth2 Login thực tế. Không dùng tài khoản production hoặc bí mật production trong test.
+To test the real flow, use a mock OpenID Provider or a sandbox and send requests through the actual OAuth2 Login endpoints. Do not use production accounts or production secrets in tests.
 
-## 14. Kiểm thử request chưa đăng nhập và entry point
+## 14. Testing Unauthenticated Requests and the Entry Point
 
-Với OAuth2/OIDC Login, request chưa xác thực có thể được chuyển hướng tới endpoint bắt đầu đăng nhập, thay vì luôn trả `401`. Hành vi phụ thuộc entry point, login page và loại request:
+With OAuth2/OIDC Login, an unauthenticated request may be redirected to the login initiation endpoint instead of always returning `401`. Behavior depends on the entry point, login page, and request type:
 
-- Ứng dụng web có thể redirect tới `/oauth2/authorization/{registrationId}`.
-- API có thể cấu hình entry point trả `401`.
-- Ứng dụng có thể có trang đăng nhập tùy chỉnh.
+- A web application may redirect to `/oauth2/authorization/{registrationId}`.
+- An API may configure an entry point that returns `401`.
+- An application may have a custom login page.
 
-Do đó, khi test khách chưa đăng nhập, hãy kiểm tra cấu hình thực tế và status/Location tương ứng. `oidcLogin()` dùng để tạo danh tính OIDC; để kiểm tra entry point, gửi request không gắn helper:
+Therefore, when testing an unauthenticated visitor, check the actual configuration and the corresponding status/Location. `oidcLogin()` is used to create an OIDC identity; to test the entry point, send a request without the helper:
 
 ```java
 @Test
@@ -581,37 +581,37 @@ void anonymousRequestUsesConfiguredEntryPoint() throws Exception {
 }
 ```
 
-Assertion redirect ở trên chỉ phù hợp khi ứng dụng đang dùng entry point chuyển hướng. Nếu API cấu hình `HttpStatusEntryPoint` hoặc bearer entry point, hãy mong đợi status tương ứng thay vì `302`.
+The redirect assertion above is only appropriate when the application uses a redirecting entry point. If the API configures an `HttpStatusEntryPoint` or a bearer entry point, expect the corresponding status instead of `302`.
 
-## 15. WebFlux và WebTestClient
+## 15. WebFlux and WebTestClient
 
-`oidcLogin()` trong bài là request post-processor dành cho **MockMvc/Servlet**. Với WebFlux, sử dụng `WebTestClient` và configurer của Spring Security Reactive Test; không dùng request post-processor MockMvc cho client Reactive.
+`oidcLogin()` in this lesson is a request post-processor for **MockMvc/Servlet**. For WebFlux, use `WebTestClient` and Spring Security Reactive Test configurers; do not use a MockMvc request post-processor with a Reactive client.
 
-Nếu phiên bản Spring Security của dự án cung cấp OIDC configurer cho `WebTestClient`, dùng configurer đó để thiết lập OIDC authentication giả lập và kiểm tra controller Reactive. Nếu chỉ cần kiểm tra một policy chung không phụ thuộc OIDC principal, có thể dùng user mock hoặc JWT mock phù hợp với endpoint. Khi cần xác minh reactive OAuth2/OIDC login flow, phải test các thành phần Reactive tương ứng và Reactor Context.
+If your project's Spring Security version provides an OIDC configurer for `WebTestClient`, use that configurer to establish a mock OIDC authentication and test Reactive controllers. If you only need to test a general policy that does not depend on an OIDC principal, you can use a mock user or mock JWT appropriate for the endpoint. When you need to verify a reactive OAuth2/OIDC login flow, test the corresponding Reactive components and Reactor Context.
 
-Tránh đọc `SecurityContextHolder` theo giả định context Reactive luôn nằm trên thread hiện tại. Hãy kiểm tra qua `WebTestClient` và các configurer Reactive.
+Avoid reading `SecurityContextHolder` under the assumption that the Reactive context always resides on the current thread. Verify via `WebTestClient` and Reactive configurers.
 
-## 16. Lỗi thường gặp
+## 16. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Controller nhận `OidcUser` nhưng test dùng `@WithMockUser` | Principal mặc định là Spring `User` | Dùng `oidcLogin()` |
-| Test dùng `oauth2Login()` nhưng controller cần ID Token | OAuth2User không có OIDC ID Token | Dùng `oidcLogin()` |
-| `getSubject()` không đúng | ID Token fixture thiếu hoặc dùng subject khác | Cấu hình `idToken(...)` với `sub` mong đợi |
-| UserInfo không có dữ liệu | Chưa cấu hình `userInfoToken(...)` hoặc provider không trả UserInfo | Cấp fixture phù hợp và xử lý UserInfo optional |
-| ID Token và UserInfo có subject khác nhau | Fixture vi phạm quan hệ subject của OIDC | Dùng cùng `sub` trong cả hai |
-| Endpoint trả `403` | Principal có nhưng thiếu authority | Cấp authority chính xác hoặc kiểm tra mapper |
-| Claim `roles` không trở thành authority | Chưa có mapper | Test custom `OidcUserService`/authorities mapper |
-| Không tìm thấy ClientRegistrationRepository | Test context chưa nạp OAuth2 client config | Import hoặc cấu hình repository |
-| Test helper thành công nhưng production token lỗi | Helper bỏ qua ID Token validation | Test decoder/validator và flow với mock IdP |
-| Anonymous nhận redirect thay vì 401 | OAuth2 Login entry point chuyển hướng | Kiểm tra status/Location theo cấu hình |
-| WebFlux test không thấy OIDC context | Dùng nhầm helper MockMvc hoặc thiếu Reactive integration | Dùng configurer WebTestClient phù hợp |
+| Controller expects `OidcUser` but test uses `@WithMockUser` | Default principal is Spring `User` | Use `oidcLogin()` |
+| Test uses `oauth2Login()` but controller needs ID Token | `OAuth2User` does not have an OIDC ID Token | Use `oidcLogin()` |
+| `getSubject()` is wrong | ID Token fixture missing or uses a different subject | Configure `idToken(...)` with expected `sub` |
+| UserInfo has no data | `userInfoToken(...)` not configured or provider does not return UserInfo | Supply appropriate fixture and handle optional UserInfo |
+| ID Token and UserInfo have different subjects | Fixture violates the OIDC subject relationship | Use the same `sub` in both |
+| Endpoint returns `403` | Principal exists but lacks authority | Grant the exact authority or check the mapper |
+| `roles` claim does not become an authority | No mapper configured | Test custom `OidcUserService`/authorities mapper |
+| `ClientRegistrationRepository` not found | Test context has not loaded OAuth2 client config | Import or configure the repository |
+| Test helper succeeds but production token fails | Helper bypasses ID Token validation | Test decoder/validator and flow with mock IdP |
+| Anonymous receives redirect instead of 401 | OAuth2 Login entry point redirects | Assert status/Location according to configuration |
+| WebFlux test does not see OIDC context | Wrongly using MockMvc helper or missing Reactive integration | Use appropriate `WebTestClient` configurer |
 
-Khi debug, kiểm tra lần lượt: **kiểu Authentication → kiểu principal → subject của ID Token → UserInfo → authorities → security matcher → entry point**.
+When debugging, check in order: **Authentication type → principal type → ID Token subject → UserInfo → authorities → security matcher → entry point**.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-Một ứng dụng OIDC Login có provider trả về:
+An OIDC Login application has a provider returning:
 
 ID Token:
 
@@ -637,29 +637,29 @@ UserInfo:
 }
 ```
 
-Các endpoint:
+Endpoints:
 
-- `GET /oidc-profile`: yêu cầu đăng nhập và trả subject, name, email.
-- `GET /reports`: yêu cầu authority `report:read`.
-- `POST /reports/approve`: yêu cầu authority `report:approve` và CSRF hợp lệ.
+- `GET /oidc-profile`: requires login and returns subject, name, and email.
+- `GET /reports`: requires the `report:read` authority.
+- `POST /reports/approve`: requires the `report:approve` authority and a valid CSRF token.
 
-Hãy thực hiện:
+Complete the following tasks:
 
-1. Tạo OIDC `ClientRegistration` với scope `openid profile email` và name attribute `sub`.
-2. Bật `oauth2Login()` trong `SecurityFilterChain`.
-3. Viết controller nhận `@AuthenticationPrincipal OidcUser`.
-4. Dùng `oidcLogin().idToken(...).userInfoToken(...)` để kiểm tra response profile.
-5. Kiểm tra `getIdToken().getSubject()` và `getUserInfo().getSubject()` cùng bằng `staff-100`.
-6. Cấp `report:read` bằng `.authorities(...)` và xác minh GET được phép; bỏ authority và xác minh bị từ chối.
-7. Cấp `report:approve` cùng CSRF hợp lệ để kiểm tra POST.
-8. So sánh principal từ `oauth2Login()` và `oidcLogin()`.
-9. Viết test riêng cho validator kiểm tra issuer, audience và expiry của ID Token.
-10. Dùng mock OpenID Provider để kiểm tra state, nonce, code exchange và UserInfo HTTP; nêu rõ vì sao `oidcLogin()` không kiểm tra các bước này.
+1. Create an OIDC `ClientRegistration` with scope `openid profile email` and name attribute `sub`.
+2. Enable `oauth2Login()` in `SecurityFilterChain`.
+3. Write a controller accepting `@AuthenticationPrincipal OidcUser`.
+4. Use `oidcLogin().idToken(...).userInfoToken(...)` to verify the profile response.
+5. Verify that `getIdToken().getSubject()` and `getUserInfo().getSubject()` both equal `staff-100`.
+6. Grant `report:read` with `.authorities(...)` and verify GET is allowed; remove the authority and verify it is denied.
+7. Grant `report:approve` along with a valid CSRF token to test POST.
+8. Compare principals from `oauth2Login()` and `oidcLogin()`.
+9. Write a separate test for a validator that checks the ID Token's issuer, audience, and expiry.
+10. Use a mock OpenID Provider to verify `state`, `nonce`, code exchange, and UserInfo HTTP calls; explain why `oidcLogin()` does not verify these steps.
 
-**Câu hỏi tự kiểm tra:** Nếu test `oidcLogin()` trả `200` và controller đọc được `OidcUser.getIdToken()`, có thể kết luận chữ ký ID Token đã được xác minh không? **Không.** Helper tạo principal và ID Token giả lập trực tiếp. Muốn kiểm tra chữ ký, issuer, audience, expiry và nonce, cần test decoder/validator hoặc luồng tích hợp với OpenID Provider giả lập.
+**Self-check question:** If an `oidcLogin()` test returns `200` and the controller reads `OidcUser.getIdToken()`, can you conclude that the ID Token signature has been verified? **No.** The helper creates a mock principal and ID Token directly. To verify signature, issuer, audience, expiry, and nonce, you need decoder/validator tests or an integration test with a mock OpenID Provider.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-`oidcLogin()` của Spring Security Test tạo một `OAuth2AuthenticationToken` có principal `OidcUser` cho request MockMvc. Dùng `idToken(...)` để cung cấp claims trong ID Token, `userInfoToken(...)` để cung cấp UserInfo claims và `authorities(...)` để kiểm tra authorization. `OidcUser` cho phép truy cập subject, claims, ID Token và UserInfo; `oauth2Login()` tạo principal `OAuth2User` tổng quát.
+`oidcLogin()` in Spring Security Test creates an `OAuth2AuthenticationToken` with an `OidcUser` principal for MockMvc requests. Use `idToken(...)` to supply ID Token claims, `userInfoToken(...)` to supply UserInfo claims, and `authorities(...)` to test authorization. `OidcUser` gives access to the subject, claims, ID Token, and UserInfo; `oauth2Login()` creates a generic `OAuth2User` principal.
 
-Helper này kiểm tra controller và chính sách phân quyền sau khi danh tính OIDC đã được dựng sẵn. Nó không xác minh chữ ký ID Token, issuer, audience, expiry, nonce, state, authorization code exchange hoặc UserInfo endpoint thật. Khi cần kiểm chứng những bước đó, hãy dùng decoder/validator test và integration test với OpenID Provider giả lập hoặc sandbox.
+This helper tests controllers and authorization policies after an OIDC identity has been pre-built. It does not verify the ID Token signature, issuer, audience, expiry, nonce, state, authorization code exchange, or a real UserInfo endpoint. When you need to verify those steps, use decoder/validator tests and integration tests with a mock OpenID Provider or sandbox.

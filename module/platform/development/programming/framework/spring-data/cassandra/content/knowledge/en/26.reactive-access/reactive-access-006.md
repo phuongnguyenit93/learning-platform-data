@@ -1,27 +1,27 @@
-# Giới hạn đồng thời, prefetch và nhu cầu nhận dữ liệu
+# Concurrency Limits, Prefetch, and Downstream Demand
 
-## 1. Vì sao truy cập reactive vẫn có thể làm quá tải Cassandra?
+## 1. Why can reactive access still overload Cassandra?
 
-Trong **Spring Data Cassandra**, ứng dụng có thể đọc dữ liệu Apache Cassandra bằng `ReactiveCassandraRepository`, `ReactiveCassandraTemplate` và các API reactive dựa trên Java Driver. Kết quả thường được biểu diễn bằng **Reactor `Mono<T>` hoặc `Flux<T>`** thay vì chặn một thread để đợi từng truy vấn.
+In **Spring Data Cassandra**, an application can read Apache Cassandra using `ReactiveCassandraRepository`, `ReactiveCassandraTemplate`, and Java Driver-backed reactive APIs. Results are typically expressed as **Reactor `Mono<T>` or `Flux<T>`** instead of blocking a thread while awaiting each query.
 
-Tuy nhiên, **không chặn thread** và **không tạo quá nhiều công việc cho Cassandra** là hai vấn đề khác nhau. Xét một HTTP endpoint nhận danh sách 2.000 ID bài viết:
+However, **not blocking a thread** and **not generating excessive work for Cassandra** are two different problems. Consider an HTTP endpoint accepting a list of 2,000 article IDs:
 
 ```java
 return Flux.fromIterable(articleIds)
     .flatMap(repository::findById);
 ```
 
-Đoạn code rất ngắn nhưng có thể khiến ứng dụng phát nhiều truy vấn vào các partition khác nhau với lượng song song lớn hơn dự tính; tải thực tế còn phụ thuộc phiên bản Reactor, downstream demand, việc request được đăng ký, timeout và driver. Nếu mỗi HTTP request lại làm vậy, số truy vấn in-flight trên toàn hệ thống có thể tăng nhanh.
+This tiny snippet can fire queries across many partitions with higher parallelism than intended; actual load also depends on Reactor version, downstream demand, how requests are subscribed, timeouts, and the driver. If every HTTP request does this, total in-flight queries across the system can climb rapidly.
 
-Ngược lại, giới hạn quá chặt làm các query hoàn toàn độc lập phải chờ nhau, khiến **tail latency** tăng dù cluster còn năng lực.
+Conversely, setting limits too tight forces completely independent queries to wait on each other, driving up **tail latency** even while the cluster has spare capacity.
 
-Muốn thiết kế một API reactive hiệu quả, phải phân biệt:
+To design an effective reactive API, distinguish:
 
-1. **Nhu cầu nhận dữ liệu (*demand/backpressure*):** downstream đã yêu cầu bao nhiêu phần tử thông qua `request(n)`?
-2. **Giới hạn đồng thời (*concurrency*):** có tối đa bao nhiêu publisher con hoặc truy vấn đang được xử lý cùng lúc?
-3. **Prefetch:** một operator chủ động yêu cầu trước bao nhiêu phần tử từ upstream/inner publisher để duy trì pipeline?
-4. **Cassandra page size:** driver thường lấy dữ liệu từ server theo những page như thế nào?
-5. **Giới hạn nghiệp vụ:** endpoint có được yêu cầu hàng nghìn partition hay hàng triệu rows không, bất kể pipeline reactive?
+1. **Downstream demand (*backpressure*):** how many items has downstream requested via `request(n)`?
+2. **Concurrency limit (*concurrency*):** at most how many inner publishers or queries are active simultaneously?
+3. **Prefetch:** how many elements does an operator proactively request ahead from upstream/inner publishers to keep the pipeline fed?
+4. **Cassandra page size:** how many rows per page does the driver fetch from the server?
+5. **Business bounds:** is an endpoint allowed to request thousands of partitions or millions of rows regardless of reactive piping?
 
 ```mermaid
 flowchart LR
@@ -37,20 +37,20 @@ flowchart LR
     D --> B
 ```
 
-**Thông điệp quan trọng:** `request(10)` không có nghĩa Cassandra chỉ đọc đúng 10 ô dữ liệu trên đĩa; `prefetch(10)` không đồng nghĩa driver page size là 10; `flatMap(..., 8)` không tự áp đặt giới hạn tám truy vấn cho **toàn bộ ứng dụng**.
+**Key message:** `request(10)` does not mean Cassandra reads strictly 10 cells on disk; `prefetch(10)` does not mean the driver page size is 10; `flatMap(..., 8)` does not impose a limit of eight queries across the **entire application**.
 
-## 2. Reactive Streams: demand và tín hiệu `request(n)`
+## 2. Reactive Streams: demand and the `request(n)` signal
 
-Reactive Streams có bốn vai trò thường được nhắc đến:
+Reactive Streams defines four classic roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Publisher<T>` | Nguồn có thể phát phần tử, lỗi hoặc tín hiệu hoàn tất |
-| `Subscriber<T>` | Bên nhận phần tử và các tín hiệu vòng đời |
-| `Subscription` | Kênh điều khiển `request(n)` và `cancel()` |
-| `Processor<T, R>` | Vừa tiêu thụ vừa phát phần tử; trong Reactor thường thao tác qua operator |
+| `Publisher<T>` | Source capable of emitting items, errors, or completion |
+| `Subscriber<T>` | Receiver of items and lifecycle signals |
+| `Subscription` | Channel controlling `request(n)` and `cancel()` |
+| `Processor<T, R>` | Both consumes and emits items; in Reactor usually handled via operators |
 
-Luồng nguyên lý:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
@@ -66,37 +66,37 @@ sequenceDiagram
     P-->>S: onComplete()
 ```
 
-`request(n)` biểu diễn **số phần tử yêu cầu**, không biểu diễn:
+`request(n)` expresses **the number of requested items**, not:
 
-- Số byte trong cột `payload` hoặc một collection lớn.
-- Số Cassandra partitions cần truy cập.
-- Số request CQL chính xác được gửi trên mạng.
-- Số hàng vật lý/tombstone mà Cassandra phải đọc để trả dữ liệu.
-- Một giao dịch, snapshot nhất quán hay cam kết tốc độ ghi.
+- The number of bytes in a `payload` column or large collection.
+- The number of Cassandra partitions touched.
+- The exact number of CQL network requests sent.
+- The number of physical rows or tombstones Cassandra must scan to return data.
+- A transaction, consistent snapshot, or write-rate commitment.
 
-Một `Row` chứa 10 KB hoặc 5 MB vẫn có thể được tính là **một** phần tử trên luồng Reactor. Vì thế phải kết hợp backpressure với **projection**, giới hạn kích thước hàng và partition, TTL/retention cùng thiết kế bảng theo truy vấn.
+A `Row` carrying 10 KB or 5 MB still counts as **one** item on a Reactor stream. Therefore, pair backpressure with **projections**, row/partition size bounds, TTL/retention, and query-driven table design.
 
-### 2.1. `Mono` và `Flux` khác nhau thế nào?
+### 2.1. How do `Mono` and `Flux` differ?
 
-`Mono<T>` phát **tối đa một** phần tử; `Flux<T>` phát **0 đến nhiều** phần tử. Với Cassandra:
+`Mono<T>` emits **at most one** element; `Flux<T>` emits **0 to many** elements. With Cassandra:
 
-- `findById(UUID)` của reactive repository thường là `Mono<Entity>`.
-- Một câu đọc danh sách theo partition có thể là `Flux<Entity>`.
-- `Mono.empty()` / một `Flux` không phát phần tử biểu thị không có kết quả, **khác** lỗi `Timeout`, `Unavailable` hoặc lỗi mapping.
-- Hai luồng `Flux` có thể hoàn tất bất đồng bộ nhưng vẫn được giới hạn bởi tốc độ phát của downstream, prefetch và các bộ đệm nội bộ.
+- `findById(UUID)` on a reactive repository typically returns `Mono<Entity>`.
+- A partition-scoped list query returns `Flux<Entity>`.
+- `Mono.empty()` / an empty `Flux` represents no results, **distinct** from `Timeout`, `Unavailable`, or mapping errors.
+- Two `Flux` streams can complete asynchronously while still bounded by downstream emission speed, prefetch, and internal buffers.
 
-Trong Reactor, một pipeline thường **chỉ bắt đầu thực thi khi được subscribe**; các publisher từ Spring Data Cassandra nhìn chung được thiết kế để khởi tạo I/O khi được đăng ký. Không gọi `subscribe()` thủ công bên trong service chỉ để “kích hoạt query”: như vậy tách truy vấn khỏi vòng đời HTTP, xử lý lỗi và backpressure của caller.
+In Reactor, a pipeline usually **starts executing only when subscribed**; Spring Data Cassandra publishers are generally designed to initiate I/O upon subscription. Never call `subscribe()` manually inside a service just to "kick off a query": that detaches the query from the caller's HTTP lifecycle, error handling, and backpressure.
 
-### 2.2. Backpressure không bảo đảm mọi tầng đọc từng hàng đúng lúc
+### 2.2. Backpressure does not guarantee row-by-row reading at every layer
 
-Một driver/nguồn dữ liệu có thể đã **fetch một page** hoặc giữ một số rows trong buffer trước khi downstream yêu cầu thêm. Reactor operators cũng có thể prefetch phần tử. Bởi vậy `request(n)` bảo vệ hợp đồng phát tín hiệu Reactive Streams theo khả năng triển khai, **không phải cam kết một-to-một giữa `request(1)` và một network packet**.
+A driver or data source may already have **fetched a page** or buffered rows before downstream requests more. Reactor operators can also prefetch items. Thus, `request(n)` enforces the Reactive Streams signaling contract according to implementation capabilities, **not a one-to-one mapping between `request(1)` and a single network packet**.
 
-## 3. Schema ví dụ: đọc đúng partition trước khi bàn về concurrency
+## 3. Example schema: reading the right partition before tuning concurrency
 
-Giả sử hệ thống tra cứu bài viết theo ID và liệt kê sự kiện của một khách trong một ngày:
+Suppose a system looks up articles by ID and lists a customer's events for a day:
 
 ```sql
--- Chỉ dùng SimpleStrategy/RF=1 ở môi trường học local một node.
+-- Use SimpleStrategy/RF=1 only in a single-node local learning environment.
 CREATE KEYSPACE IF NOT EXISTS reactive_lab
 WITH replication = {
     'class': 'SimpleStrategy',
@@ -122,7 +122,7 @@ CREATE TABLE IF NOT EXISTS reactive_lab.events_by_customer_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Hai đường đọc cơ bản:
+Two baseline read paths:
 
 ```sql
 SELECT article_id, title, status
@@ -135,27 +135,27 @@ WHERE customer_id = ? AND day_bucket = ?
 LIMIT 100;
 ```
 
-Truy vấn thứ nhất biết đầy đủ primary key `article_id`. Truy vấn thứ hai biết đầy đủ composite partition key `(customer_id, day_bucket)` và chỉ chọn những cột cần cho danh sách; clustering columns cung cấp thứ tự trong partition.
+The first query supplies the full primary key `article_id`. The second supplies the full composite partition key `(customer_id, day_bucket)` and selects only the columns needed for listing; clustering columns provide ordering within the partition.
 
-Ngược lại:
+Conversely:
 
 ```sql
--- Không tự nhiên hợp lệ/hiệu quả chỉ vì ứng dụng dùng Flux.
+-- Does not magically become valid or efficient just because the app uses Flux.
 SELECT * FROM reactive_lab.articles_by_id
 WHERE status = 'PUBLISHED';
 ```
 
-Nếu bảng không có đường truy cập phù hợp theo `status`, cần index được hỗ trợ và đánh giá theo workload hoặc một **read model thiết kế theo truy vấn**. Reactive/backpressure không thay đổi luật CQL, partition key hay chi phí quét nhiều partition.
+If the table lacks a proper access path by `status`, you need a workload-evaluated index or a **query-driven read model**. Reactive streams and backpressure do not alter CQL rules, partition keys, or multi-partition scan costs.
 
-### 3.1. Điều gì xảy ra khi yêu cầu đọc nhiều partition?
+### 3.1. What happens when a request reads many partitions?
 
-Nếu cần lấy bài theo 100 ID khác nhau, service có thể thực thi 100 lookup độc lập. Đây là fan-out có thể kiểm soát bằng `flatMap(concurrency)`. Nhưng nếu API cần *“100 bài mới nhất của một tác giả”*, bắt đầu từ danh sách toàn bộ ID rồi fan-out có thể là thiết kế sai: nên có bảng `articles_by_author_day` với partition/clustering phù hợp, sau đó dùng một truy vấn hẹp và paging.
+If you need articles for 100 distinct IDs, the service can execute 100 independent lookups—a fan-out controllable with `flatMap(concurrency)`. However, if the API needs *"an author's 100 newest articles,"* fetching a list of all IDs and fanning out is likely the wrong design: build an `articles_by_author_day` table with matching partition/clustering keys, then issue one narrow query with paging.
 
-**Không dùng concurrency để chữa data model.** Giảm từ 100 query đồng thời xuống tám query đồng thời chỉ làm chậm tốc độ gây tải; nó không giảm số partition cần đọc.
+**Never use concurrency to fix a flawed data model.** Dropping from 100 concurrent queries to eight only slows down how fast load is generated; it does not reduce the number of partitions read.
 
-## 4. Cấu hình và entity reactive trong Spring
+## 4. Reactive configuration and entities in Spring
 
-Ứng dụng Spring Boot dùng Spring Data Cassandra reactive có thể bổ sung starter:
+A Spring Boot application using reactive Spring Data Cassandra includes these starters:
 
 ```xml
 <dependency>
@@ -168,7 +168,7 @@ Nếu cần lấy bài theo 100 ID khác nhau, service có thể thực thi 100 
 </dependency>
 ```
 
-Để chạy bài học với Cassandra local:
+To run locally with Cassandra:
 
 ```yaml
 spring:
@@ -179,9 +179,9 @@ spring:
     schema-action: none
 ```
 
-`datacenter1` là **ví dụ**, phải thay bằng tên local datacenter thật. Trong production, cấu hình replication, profiles, consistency, TLS và credentials theo môi trường; không sao chép `SimpleStrategy`/RF=1 lên cluster nhiều DC.
+`datacenter1` is an **example**; replace it with your real local datacenter name. In production, configure replication, profiles, consistency, TLS, and credentials per environment; never copy `SimpleStrategy`/RF=1 onto a multi-DC cluster.
 
-### 4.1. Entity theo primary key
+### 4.1. Entity by primary key
 
 ```java
 import java.time.Instant;
@@ -215,7 +215,7 @@ public class ArticleById {
     public String getTitle() { return title; }
     public String getStatus() { return status; }
 
-    // Constructor, setters và accessors khác theo nhu cầu dự án.
+    // Constructors, setters, and other accessors as needed by the project.
 }
 ```
 
@@ -231,17 +231,17 @@ public interface ReactiveArticleRepository
 }
 ```
 
-Một lookup:
+A lookup:
 
 ```java
 Mono<ArticleById> article = repository.findById(articleId);
 ```
 
-`findById` trả `Mono.empty()` nếu không có hàng, còn lỗi kết nối hoặc timeout tạo **error signal**. Với môi trường Spring Data Cassandra reactive, tránh dùng `CassandraRepository` đồng bộ rồi bọc `Mono.just(repository.findById(...))`: cách ấy **đã gọi blocking repository trước khi publisher được tạo**. Ngay cả `Mono.fromCallable(...).subscribeOn(boundedElastic())` chỉ chuyển blocking work sang pool khác, không trở thành native reactive I/O.
+`findById` returns `Mono.empty()` when no row exists, while connection failures or timeouts produce an **error signal**. In a reactive Spring Data Cassandra setup, avoid calling synchronous `CassandraRepository` inside `Mono.just(repository.findById(...))`: that **runs the blocking repository before the publisher is even created**. Even `Mono.fromCallable(...).subscribeOn(boundedElastic())` merely moves blocking work to another thread pool rather than achieving native reactive I/O.
 
 ### 4.2. ReactiveCassandraTemplate
 
-API template có thể đọc theo khóa bằng câu query:
+The template API can read by key with a query:
 
 ```java
 import java.util.UUID;
@@ -267,24 +267,24 @@ public class ArticleTemplateReader {
 }
 ```
 
-Các overload/cách đặt options cụ thể phụ thuộc phiên bản Spring Data Cassandra trong BOM của Spring Boot. Không bê nguyên `Pageable` hoặc `MongoTemplate` API từ datastore khác sang Cassandra; với bảng nhiều clustering rows, phải thiết kế truy vấn và paging đúng CQL.
+Specific overloads and option setters depend on the Spring Data Cassandra version in your Spring Boot BOM. Do not copy `Pageable` or `MongoTemplate` idioms straight from other datastores into Cassandra; for tables with clustering rows, design queries and paging around CQL.
 
-## 5. Ba khái niệm dễ nhầm: demand, concurrency, prefetch
+## 5. Three easily confused concepts: demand, concurrency, prefetch
 
-| Thuật ngữ | Điều khiển chủ yếu | Phạm vi | Không bảo đảm |
+| Term | Primarily controls | Scope | Does not guarantee |
 | --- | --- | --- | --- |
-| Downstream demand `request(n)` | Số item mà subscriber muốn nhận | Mỗi subscription và chuỗi operator | Số bytes hoặc số CQL network requests chính xác |
-| `flatMap(mapper, concurrency, prefetch)` | Số inner publishers hoạt động và nhu cầu đọc trước từ inner publishers | Thường **mỗi subscription** | Global QPS limit cho mọi HTTP request |
-| `limitRate(highTide, lowTide)` | Chia/bố trí lại demand gửi lên upstream | Một đoạn của pipeline | Chặn mọi I/O đã được tạo trước đó |
-| Driver page size | Số rows mục tiêu mỗi page Cassandra trả/fetch | Statement/session/request driver | Giới hạn tổng rows hoặc chi phí index scan |
-| CQL `LIMIT n` | Số hàng tối đa trả về của câu query | Một CQL query | Chỉ đọc n cell trên đĩa hoặc n network packets |
-| Rate limit/admission control | Số request được nhận/xử lý trong một khoảng hoặc số in-flight | API, tenant, service hoặc resource key | Tự tạo snapshot/transaction trong Cassandra |
+| Downstream demand `request(n)` | Number of items the subscriber wants | Per subscription and operator chain | Exact byte count or CQL network request count |
+| `flatMap(mapper, concurrency, prefetch)` | Number of active inner publishers and upfront demand on inner publishers | Usually **per subscription** | Global QPS limit across all HTTP requests |
+| `limitRate(highTide, lowTide)` | Reshapes/splits demand sent upstream | One segment of the pipeline | Stopping I/O already initiated upstream |
+| Driver page size | Target rows per page returned/fetched by Cassandra | Driver statement/session/request | Capping total rows or eliminating index scan cost |
+| CQL `LIMIT n` | Maximum rows returned by the query | One CQL query | Reading strictly `n` cells on disk or `n` packets |
+| Rate limit / admission control | Requests accepted/processed per interval or in-flight count | API, tenant, service, or resource key | Creating snapshots or transactions in Cassandra |
 
-**Quy tắc:** chọn demand/prefetch để điều tiết **dòng phần tử**; chọn concurrency/admission control để giới hạn **việc đang diễn ra**; chọn CQL `WHERE`/`LIMIT`, partition, projection, paging để giới hạn **công việc của Cassandra**.
+**Rule of thumb:** tune demand/prefetch to regulate the **flow of items**; tune concurrency/admission control to bound **in-flight work**; design CQL `WHERE`/`LIMIT`, partitions, projections, and paging to bound **Cassandra's workload**.
 
-## 6. `flatMap(..., concurrency, prefetch)` hoạt động ra sao?
+## 6. How does `flatMap(..., concurrency, prefetch)` work?
 
-Reactor có overload:
+Reactor provides the overload:
 
 ```java
 Flux<R> output = source.flatMap(
@@ -294,14 +294,14 @@ Flux<R> output = source.flatMap(
 );
 ```
 
-Giải thích:
+Explanation:
 
-- **`concurrency=8`**: tối đa khoảng tám **inner publishers** được subscribe đồng thời cho một subscription của đoạn `flatMap`. Với mỗi inner là một `Mono` dùng để đọc một partition, đây là giới hạn hữu ích đối với số lookup đang xử lý trên đoạn đó.
-- **`prefetch=1`**: nhu cầu ban đầu mỗi inner publisher được operator yêu cầu trước ở mức nhỏ. Với inner **`Mono` phát tối đa một item**, thay đổi prefetch thường **ít ý nghĩa về lượng dữ liệu** hơn khi inner là `Flux` nhiều item.
-- Những tham số này **không** tự giới hạn tất cả Cassandra requests của hệ thống: 100 HTTP requests đồng thời, mỗi request có `concurrency=8`, vẫn có thể dẫn tới hàng trăm lookup in-flight.
-- Kết quả `flatMap` có thể được **phát ra không theo thứ tự đầu vào**, vì các request Cassandra hoàn thành ở thời điểm khác nhau.
+- **`concurrency=8`**: up to roughly eight **inner publishers** are subscribed concurrently for one subscription to this `flatMap` stage. When each inner is a `Mono` reading a partition, this usefully caps concurrent lookups in that stage.
+- **`prefetch=1`**: small initial demand requested ahead from each inner publisher by the operator. When the inner is a **`Mono` emitting at most one item**, varying prefetch generally **matters much less for memory/data volume** than when the inner is a multi-item `Flux`.
+- These parameters **do not** globally cap Cassandra requests across the whole system: 100 concurrent HTTP requests, each with `concurrency=8`, can still yield hundreds of in-flight lookups.
+- `flatMap` outputs may **emit out of input order** because Cassandra requests finish at different times.
 
-### 6.1. Ví dụ đọc nhiều ID có giới hạn
+### 6.1. Example: bounded multi-ID lookup
 
 ```java
 import java.util.List;
@@ -314,7 +314,7 @@ public Flux<ArticleById> findMany(
 
     if (ids.size() > 100) {
         return Flux.error(
-            new IllegalArgumentException("Không quá 100 IDs")
+            new IllegalArgumentException("No more than 100 IDs")
         );
     }
 
@@ -323,36 +323,36 @@ public Flux<ArticleById> findMany(
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Input có tối đa 100 ID, đây là **giới hạn số partition** dự kiến cần tra.
-2. `flatMap(..., 8, 1)` giúp tránh subscribe hàng loạt 100 `Mono` cùng một lúc từ một downstream subscription.
-3. Nếu ID không tồn tại, `findById` trả `Mono.empty()` và không phát ra entity tương ứng; số kết quả có thể nhỏ hơn số ID.
-4. Output **không đảm bảo đúng thứ tự ID**.
-5. `findById` dùng primary key, không ép Cassandra lọc toàn bảng.
+1. Input has at most 100 IDs, setting an upper bound on **partitions** queried.
+2. `flatMap(..., 8, 1)` avoids subscribing to all 100 `Mono`s simultaneously from one downstream subscription.
+3. If an ID does not exist, `findById` returns `Mono.empty()` and emits no entity; output count may be smaller than input IDs.
+4. Output **is not guaranteed to match ID order**.
+5. `findById` uses the primary key and never forces a full-table scan.
 
-Số 8 và 100 là **giá trị minh họa**, không phải mức tối ưu mặc định. Giá trị phù hợp phải đo theo latency p95/p99, RF, node count, mức tải nền, khả năng kết nối và số subscriptions đồng thời.
+The numbers 8 and 100 are **illustrative values**, not universal defaults. Pick real values by measuring p95/p99 latency, RF, node count, background load, connection capacity, and concurrent subscriptions.
 
-### 6.2. Không đặt concurrency bằng “tổng số record dự kiến”
+### 6.2. Do not set concurrency to "expected record count"
 
-Một phản mẫu:
+An anti-pattern:
 
 ```java
 return Flux.fromIterable(ids)
     .flatMap(repository::findById, ids.size());
 ```
 
-Với danh sách rất lớn, cách này có thể khiến nhiều truy vấn vào những partition khác nhau được phát cùng lúc. Tăng concurrency đôi khi giảm latency của request nhỏ, nhưng tăng quá mức làm pressure lên coordinator, replica và driver, đặc biệt khi nhiều client chạy song song.
+For large lists, this fires queries to many partitions simultaneously. Raising concurrency can lower single-request latency for small batches, but excessive concurrency overwhelms coordinators, replicas, and the driver—especially with concurrent clients.
 
-### 6.3. Tại sao giới hạn này không phải global bulkhead?
+### 6.3. Why isn't this a global bulkhead?
 
-Giả sử mỗi yêu cầu HTTP được phép tám lookups, nhưng ứng dụng đồng thời xử lý 500 yêu cầu. Mức in-flight lý thuyết của riêng đường này có thể tiến tới **500 × 8 = 4.000** tác vụ, chưa kể retry, những API khác và page fetch.
+Suppose each HTTP request permits eight lookups, and the app handles 500 concurrent requests. Theoretical in-flight work on this path alone reaches **500 x 8 = 4,000** tasks, excluding retries, other APIs, and page fetches.
 
-Muốn ràng buộc **toàn service**, cần thêm admission control/bulkhead/rate limiter có phối hợp giữa các subscriptions và instance (khi cần). Không dùng một `Semaphore.acquire()` blocking ngay trong callback driver để “chặn” tác vụ: nó có thể làm nghẽn thread; nên dùng bộ điều phối phi blocking, queue có sức chứa hoặc giới hạn từ API gateway.
+To enforce **service-wide bounds**, add admission control, bulkheads, or rate limiters coordinating across subscriptions and instances as needed. Never call a blocking `Semaphore.acquire()` inside a driver callback to "throttle" work: it stalls threads; use non-blocking coordinators, bounded queues, or API gateway limits.
 
-## 7. `flatMap`, `concatMap` và `flatMapSequential`: đúng thứ tự hay giảm latency?
+## 7. `flatMap`, `concatMap`, and `flatMapSequential`: order vs. latency
 
-Một API đôi khi phải giữ nguyên thứ tự ID đầu vào, ví dụ UI gửi `A, B, C` và muốn phản hồi theo đúng thứ tự.
+An API sometimes must preserve input ID order—for instance, a UI sends `A, B, C` and expects the response in the same order.
 
 ```java
 Flux<ArticleById> unordered = Flux.fromIterable(ids)
@@ -365,81 +365,81 @@ Flux<ArticleById> orderedParallel = Flux.fromIterable(ids)
     .flatMapSequential(repository::findById, 8, 1);
 ```
 
-| Operator | Bắt đầu inner publishers | Thứ tự kết quả | Đánh đổi |
+| Operator | Inner subscription | Output order | Trade-off |
 | --- | --- | --- | --- |
-| `flatMap` | Có thể nhiều inner đồng thời | **Không bảo đảm** giữ thứ tự nguồn | Thường ít chờ nhau hơn |
-| `concatMap` | Tuần tự theo nguồn | **Có** | Latency tăng khi từng lookup phải chờ trước đó |
-| `flatMapSequential` | Có thể đồng thời đến `concurrency` | **Có** theo thứ tự nguồn của inner | Có thể phải **buffer** kết quả của inner về trước |
+| `flatMap` | Multiple inners concurrently | **Not guaranteed** to match source | Less waiting across items |
+| `concatMap` | Sequential per source | **Preserved** | Higher latency as each lookup waits on the previous |
+| `flatMapSequential` | Concurrent up to `concurrency` | **Preserved** matching inner source order | Must **buffer** results from earlier-finishing inners |
 
-**Không có operator tốt nhất cho mọi use case.** Nếu nguồn IDs có thứ tự nghiệp vụ quan trọng, cân nhắc `flatMapSequential`; nếu không cần thứ tự, `flatMap` đơn giản và có thể giảm critical-path latency.
+**No single operator fits every use case.** When ID order matters to the business contract, consider `flatMapSequential`; when order does not matter, `flatMap` is simpler and can cut critical-path latency.
 
-Nếu một ID không tồn tại, output của cả ba ví dụ có thể bị **thiếu một phần tử**; chỉ giữ thứ tự **những phần tử đã phát**. Nếu API phải trả đúng một kết quả cho mỗi ID, bao gồm lỗi `NOT_FOUND`, hãy map mỗi lookup thành một DTO kiểu `Found/NotFound` thay vì để `Mono.empty()` làm mất vị trí.
+If an ID is missing, the output of all three snippets will **omit that element**, preserving order only among **emitted elements**. If the API must return one slot per ID including `NOT_FOUND`, map each lookup into a `Found/NotFound` wrapper DTO so `Mono.empty()` does not drop the position.
 
-## 8. Prefetch là gì và khi nào nó đáng quan tâm?
+## 8. What is prefetch and when does it matter?
 
-Prefetch là cơ chế operator **yêu cầu trước** một số phần tử để giữ pipeline không bị ngắt quãng vì chờ từng item. Với một inner `Flux`, `flatMap(..., concurrency, prefetch)` có thể cùng lúc nhận dữ liệu từ nhiều nguồn và buffer phần tử đang đến sớm.
+Prefetch is the mechanism where an operator **requests ahead** a number of items to keep the pipeline fed without stalling between items. With an inner `Flux`, `flatMap(..., concurrency, prefetch)` can pull from multiple inner streams simultaneously and buffer early items.
 
-Hình dung:
+Visualization:
 
 ```text
 Source: 10 buckets / partitions
 flatMap concurrency = 4
-prefetch mỗi inner = 16
+prefetch per inner = 16
 
-           inner bucket A -> tối đa một số item đang được request/buffer
-           inner bucket B -> tối đa một số item đang được request/buffer
-           inner bucket C -> tối đa một số item đang được request/buffer
-           inner bucket D -> tối đa một số item đang được request/buffer
+           inner bucket A -> up to several items requested/buffered
+           inner bucket B -> up to several items requested/buffered
+           inner bucket C -> up to several items requested/buffered
+           inner bucket D -> up to several items requested/buffered
 
-Downstream nhận theo demand, không bắt buộc bằng tốc độ từng nguồn.
+Downstream receives per demand, not necessarily at each source's speed.
 ```
 
-Các giá trị mô tả **cơ chế request/prefetch ở operator**, không phải một hạn mức bộ nhớ cứng bằng `4 × 16` rows cho toàn bộ pipeline. Nhiều buffer khác, kích thước row, page của Cassandra và những request đang xử lý bên dưới đều góp vào tổng bộ nhớ.
+These numbers illustrate the **operator request/prefetch mechanics**, not a hard memory cap of `4 x 16` rows for the whole pipeline. Additional buffers, row sizes, Cassandra pages, and in-flight requests all contribute to memory usage.
 
-### 8.1. Prefetch cao: thông lượng có thể tốt hơn nhưng dễ tốn bộ nhớ
+### 8.1. High prefetch: potentially higher throughput, higher memory risk
 
 ```java
 Flux<EventSummary> stream = Flux.fromIterable(buckets)
     .flatMap(bucket -> readEvents(bucket), 4, 32);
 ```
 
-`readEvents(bucket)` là hàm minh họa trả `Flux<EventSummary>` đọc một partition phù hợp. Khi downstream chậm, mỗi inner có thể có nhiều item đã được request hoặc đang chờ trong buffer. Nếu `EventSummary` rất lớn, một prefetch cao khiến memory pressure đáng kể.
+`readEvents(bucket)` is an illustrative function returning `Flux<EventSummary>` for a single partition. When downstream is slow, each inner can have many items requested or queued in buffers. If `EventSummary` is large, high prefetch creates significant memory pressure.
 
-### 8.2. Prefetch thấp: kiểm soát tốt hơn nhưng có thể thiếu dữ liệu sẵn
+### 8.2. Low prefetch: tighter control, potential starvation
 
 ```java
 Flux<EventSummary> stream = Flux.fromIterable(buckets)
     .flatMap(bucket -> readEvents(bucket), 4, 2);
 ```
 
-Prefetch nhỏ giảm nhu cầu tích lũy item ở nhiều trường hợp, nhưng có thể khiến nhiều vòng yêu cầu dữ liệu từ upstream hơn và giảm throughput nếu nguồn/callback có độ trễ đáng kể.
+Small prefetch reduces item accumulation in many cases, but can trigger more frequent upstream demand cycles and hurt throughput if sources or callbacks have non-trivial latency.
 
-**Đo thay vì đoán:** prefetch tối ưu phụ thuộc inner là `Mono` hay `Flux`, item size, tốc độ subscriber, Cassandra paging và kích thước fan-out. Đừng tự tăng `prefetch` với mục tiêu “Cassandra query nhanh hơn”: nó không thay đổi partition key, số hàng phù hợp hoặc khả năng index.
+**Measure instead of guessing:** optimal prefetch depends on whether the inner is `Mono` or `Flux`, item size, subscriber speed, Cassandra paging, and fan-out width. Never crank up `prefetch` thinking "Cassandra will query faster": it does not change partition keys, matching row counts, or indexes.
 
-### 8.3. Prefetch không phải `pageSize`
+### 8.3. Prefetch is not `pageSize`
 
 ```text
-Reactor flatMap prefetch = 16  -> điều tiết demand giữa operators.
-Cassandra driver page size=128 -> mục tiêu số rows của một page.
-CQL LIMIT 100                   -> giới hạn tổng rows của query.
+Reactor flatMap prefetch = 16  -> regulates demand between operators.
+Cassandra driver page size=128 -> target row count per fetched page.
+CQL LIMIT 100                  -> caps total rows returned by the query.
 ```
 
-Một `Flux` có thể được nạp từ driver theo page, và page có thể chứa nhiều rows hơn số item mà một subscriber vừa yêu cầu. Do đó không suy rằng `prefetch=1` khiến driver gửi request cho từng row hoặc loại bỏ hoàn toàn buffering.
+A `Flux` can be populated by the driver page by page, and a page can hold more rows than the subscriber just requested. Therefore, never assume `prefetch=1` forces the driver to issue one network request per row or eliminates buffering altogether.
 
-Khi cần giảm payload, chọn **các cột cần thiết** thay vì `SELECT *`, giới hạn query theo partition/bucket và sử dụng paging/cursor phù hợp với API Spring Data Cassandra/Driver đang dùng.
+To shrink payloads, select **only needed columns** instead of `SELECT *`, scope queries by partition/bucket, and use paging/cursors suited to your Spring Data Cassandra and driver versions.
 
-## 9. `limitRate`: chia lại nhu cầu, không tự giới hạn mọi I/O
+## 9. `limitRate`: reshaping demand, not capping all I/O
 
-Reactor cung cấp:
+Reactor provides:
 
 ```java
 Flux<ArticleById> result = source
     .limitRate(32);
 ```
 
-`limitRate(highTide)` điều chỉnh cách request từ downstream được chuyển thành các đợt request lên upstream; overload `limitRate(highTide, lowTide)` cho phép kiểm soát ngưỡng cấp lại demand. Không nên diễn giải `limitRate(32)` như **giới hạn 32 truy vấn Cassandra trên toàn ứng dụng**.
+`limitRate(highTide)` shapes how downstream requests translate into upstream request batches; the `limitRate(highTide, lowTide)` overload controls the replenishment threshold. Never interpret `limitRate(32)` as a **global cap of 32 Cassandra queries across the app**.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<ArticleById> result = Flux.fromIterable(ids)
@@ -447,41 +447,41 @@ Flux<ArticleById> result = Flux.fromIterable(ids)
     .flatMap(repository::findById, 8, 1);
 ```
 
-Đoạn này có hai cơ chế:
+Two mechanisms operate here:
 
-- `limitRate(16)` định hình nhu cầu cấp lên **nguồn IDs**.
-- `flatMap(..., 8, 1)` giới hạn số inner publishers được subscribe đồng thời ở đoạn tương ứng.
+- `limitRate(16)` shapes demand sent up to the **source of IDs**.
+- `flatMap(..., 8, 1)` bounds how many inner publishers are subscribed concurrently in that stage.
 
-Vị trí `limitRate` quan trọng: đặt nó sau một operator đã phát nhiều request/khởi chạy nhiều nhánh sẽ không thể “thu hồi” công việc upstream đã bắt đầu trước đó. Để giới hạn CQL thực tế, thiết kế cạnh `flatMap` và bổ sung bulkhead/rate-limit nếu có nhiều subscriptions song song.
+Placement of `limitRate` matters: placing it after an operator that already issued many requests or spawned branches cannot "recall" upstream work already started. To bound real CQL load, tune `flatMap` and add service-level bulkheads/rate limits across concurrent subscriptions.
 
-### 9.1. `take(n)` cũng không biến một truy vấn không giới hạn thành miễn phí
+### 9.1. `take(n)` does not make an unbounded query free either
 
 ```java
 return repository.findAll()
     .take(20);
 ```
 
-Ví dụ này có thể phát tối đa 20 entity về downstream rồi cancel, nhưng **`findAll()` có thể tương ứng một truy vấn toàn bảng không phù hợp**. Cassandra/driver có thể đã làm công việc hoặc fetch page trước khi luồng bị hủy. Không dùng `take(20)` để hợp lý hóa quét toàn bộ bảng trên production.
+This snippet emits at most 20 entities downstream and cancels, yet **`findAll()` can correspond to an undesirable full-table scan**. Cassandra and the driver may already have done work or fetched pages before cancellation. Never use `take(20)` to justify full-table scans in production.
 
-Tốt hơn là dùng **CQL `WHERE` định vị partition, `LIMIT` hợp lệ và page size** được kiểm soát, sau đó mới sử dụng `.take(...)` như một hàng rào bổ sung ở tầng Reactor.
+Instead, use **CQL `WHERE` targeting a partition, valid `LIMIT`, and controlled page size**, then layer `.take(...)` as an extra Reactor-side safeguard if desired.
 
-## 10. Driver paging: cách phối hợp với nhu cầu của Flux
+## 10. Driver paging: coordinating with Flux demand
 
-Một câu CQL có `LIMIT 100` chưa chắc được trả trong một gói. Java Driver có thể sử dụng paging để fetch từng phần. Reactive Spring Data Cassandra có thể kết hợp cơ chế này với `Publisher<Row>`/Reactor theo cách triển khai của phiên bản driver/framework.
+A CQL query with `LIMIT 100` is not guaranteed to arrive in a single network packet. The Java Driver can use paging to fetch chunks incrementally, and Reactive Spring Data Cassandra integrates with `Publisher<Row>`/Reactor per the driver/framework implementation.
 
-### 10.1. Phân biệt ba giới hạn
+### 10.1. Distinguishing three limits
 
-| Biểu thức | Phạm vi thực tế |
+| Construct | Actual scope |
 | --- | --- |
-| `WHERE customer_id=? AND day_bucket=?` | Giới hạn **partition** cần đọc |
-| `LIMIT 100` | Giới hạn **tổng số hàng CQL có thể trả** |
-| Driver page size 25 | Mục tiêu **số rows mỗi page/fetch** |
-| `Flux.take(10)` | Giới hạn **số item được chuyển tiếp cho downstream** |
-| `flatMap(concurrency=4,prefetch=8)` | Giới hạn/cấp demand cho các **inner publishers** |
+| `WHERE customer_id=? AND day_bucket=?` | Restricts which **partition** is read |
+| `LIMIT 100` | Caps **total rows CQL can return** |
+| Driver page size 25 | Target **rows per page/fetch** |
+| `Flux.take(10)` | Caps **items forwarded downstream** |
+| `flatMap(concurrency=4,prefetch=8)` | Caps/requests demand across **inner publishers** |
 
-Một truy vấn có thể chọn `LIMIT 100`, driver page size 25 và downstream gọi `take(10)`. Không thể từ ba con số ấy kết luận Cassandra chỉ đọc 10 hàng vật lý. Nhưng nếu client chỉ cần tối đa 10 và truy vấn được hỗ trợ, **đặt `LIMIT 10` trong CQL** là một tối ưu minh bạch hơn.
+A query can specify `LIMIT 100`, driver page size 25, and downstream `.take(10)`. You cannot deduce from those numbers that Cassandra read strictly 10 physical rows. Still, when the client needs at most 10 and the query supports it, **setting `LIMIT 10` in CQL** is the clearer optimization.
 
-### 10.2. Ví dụ CQL theo partition và trang
+### 10.2. Partition and page CQL example
 
 ```sql
 SELECT occurred_at, event_id, event_type
@@ -491,13 +491,13 @@ WHERE customer_id = ?
 LIMIT 100;
 ```
 
-Truy vấn trên có phạm vi một partition và thứ tự clustering. `payload` không được chọn để giảm bytes; nếu payload lớn, `request(1)` vẫn chỉ có nghĩa một item, không phải một MB. Khi liệt kê nhiều ngày, nên chọn các `day_bucket` một cách có kiểm soát và kết hợp ở application service, không dựa vào filtering rộng.
+This query targets one partition in clustering order. `payload` is omitted to save bytes; if `payload` is huge, `request(1)` still means one item, not one MB. When listing multiple days, select `day_bucket` values explicitly and combine in the application service rather than using broad filtering.
 
-Với WebFlux, nếu API trả một page duy nhất mỗi HTTP request, hãy thiết kế **cursor/paging state opaque** theo statement và tham số, thay vì tải toàn bộ 100 hàng rồi dùng `skip(offset)` để bắt chước offset pagination. Paging state không phải offset có thể tùy ý dùng lại với filter hoặc CQL khác.
+In WebFlux, if an API returns one page per HTTP request, design an **opaque cursor/paging state** tied to the statement and parameters instead of fetching 100 rows and calling `skip(offset)` to mimic offset pagination. Paging state is not a reusable offset across altered filters or queries.
 
-### 10.3. Ví dụ cấu hình page size ở driver
+### 10.3. Driver page-size configuration example
 
-Java Driver hỗ trợ execution profile/request options cho page size; ví dụ HOCON tham khảo:
+The Java Driver supports execution profiles and request options for page size; reference HOCON snippet:
 
 ```hocon
 datastax-java-driver {
@@ -507,19 +507,19 @@ datastax-java-driver {
 }
 ```
 
-Phải xác minh `CqlSession` mà Spring Data Cassandra sử dụng **thực sự nạp cấu hình driver** và không bị ghi đè bởi query-specific options. Đây là setting của **driver**, không phải `prefetch` của Reactor. Mức 128 chỉ để minh họa; chọn theo kích thước row, thời gian server fetch, client memory, query latency và SLO.
+Verify that the `CqlSession` used by Spring Data Cassandra **actually loads the driver config** and is not overridden by query-specific options. This is a **driver** setting, not Reactor `prefetch`. `128` is illustrative; tune for row width, server fetch latency, client memory, query latency, and SLOs.
 
-## 11. Backpressure với nguồn dữ liệu nhanh và subscriber chậm
+## 11. Backpressure with fast producers and slow subscribers
 
-Nếu downstream xử lý chậm hơn tốc độ dữ liệu được sản xuất, Reactor có nhiều chiến lược:
+When downstream processes slower than data arrives, Reactor offers several strategies:
 
-- **Giảm nhu cầu hoặc prefetch:** giảm buffering khi upstream hỗ trợ backpressure.
-- **Giới hạn concurrency:** giảm số nguồn đang tạo dữ liệu đồng thời.
-- **Buffer có hạn:** giữ một số item khi nguồn không giảm tốc kịp.
-- **Drop/latest/error:** chỉ dùng khi nghiệp vụ cho phép mất item hoặc cần báo quá tải.
-- **Backpressure tới nguồn:** nếu toàn đường đi có khả năng tôn trọng demand, chậm downstream sẽ làm hạn chế việc phát thêm item.
+- **Reduce demand or prefetch:** slows buffering when upstream honors backpressure.
+- **Cap concurrency:** reduces how many sources generate items simultaneously.
+- **Bounded buffer:** holds a limited burst when upstream cannot decelerate instantly.
+- **Drop/latest/error:** only when business rules tolerate losing items or signaling overload.
+- **Propagate backpressure to source:** if every hop honors demand, a slow downstream naturally throttles upstream emission.
 
-### 11.1. `onBackpressureBuffer` không phải giải pháp vô hạn
+### 11.1. `onBackpressureBuffer` is not an infinite safety net
 
 ```java
 return fastPublisher
@@ -527,24 +527,24 @@ return fastPublisher
     .flatMap(this::processEvent, 8);
 ```
 
-`fastPublisher` và `processEvent` là các hàm minh họa. Buffer có hạn có thể bảo vệ tốt hơn một buffer không giới hạn, nhưng **256 là số item, không phải 256 bytes**. Nếu mỗi item chứa payload lớn, mức bộ nhớ vẫn có thể đáng kể. Khi buffer đầy, cần hiểu hành vi lỗi/overflow của overload Reactor đang dùng và chuyển thành một phản hồi/metric thích hợp.
+`fastPublisher` and `processEvent` are illustrative. A bounded buffer protects better than an unbounded one, yet **256 is an item count, not 256 bytes**. If each item carries a large payload, memory consumption can still be substantial. When the buffer fills, understand the overflow/error behavior of the Reactor overload you chose and emit appropriate responses and metrics.
 
-**Không đưa cơ chế drop vào dòng thanh toán, trừ tồn kho hoặc ghi audit bắt buộc** chỉ để giảm tải. `onBackpressureDrop` hoặc `onBackpressureLatest` chỉ phù hợp với những tín hiệu **có thể mất hoặc gộp** (ví dụ UI telemetry/preview) theo hợp đồng rõ ràng.
+**Never add drop policies to payments, inventory deductions, or mandatory audit writes** just to shed load. `onBackpressureDrop` or `onBackpressureLatest` only fit signals **explicitly allowed to be dropped or coalesced** (e.g., UI telemetry/previews) under a clear contract.
 
-### 11.2. Hot source không giống cold Cassandra read
+### 11.2. Hot sources differ from cold Cassandra reads
 
-Một `Flux` đọc Cassandra khi được subscribe có thể tạo query theo demand/driver. Nhưng một nguồn nóng từ message bus, WebSocket hoặc producer ngoài có thể **tiếp tục phát** bất kể subscriber. Nếu nguồn không có cơ chế backpressure tương ứng, chỉ thêm `.limitRate(10)` ở cuối không nhất thiết làm producer ngoài chậm lại. Cần **rate limiting, bounded buffer hoặc chính sách overflow** ngay ở điểm tích hợp nguồn.
+A `Flux` reading Cassandra starts querying upon subscription driven by demand/driver paging. By contrast, a hot source from a message bus, WebSocket, or external producer may **keep emitting** regardless of subscriber demand. If the source lacks backpressure support, tacking `.limitRate(10)` onto the end will not automatically slow the external producer. Put **rate limiting, bounded buffers, or overflow policies** right at the ingestion boundary.
 
-## 12. `publishOn`, `subscribeOn` và blocking trong pipeline
+## 12. `publishOn`, `subscribeOn`, and blocking in pipelines
 
-Không nên nhầm reactive với việc chạy mọi thứ trên nhiều thread.
+Do not equate reactive with throwing work onto random threads.
 
 ```java
 return repository.findById(id)
     .map(this::toDto);
 ```
 
-Nếu `toDto` là phép biến đổi nhẹ, thường không cần chuyển scheduler. Nhưng nếu phải thực hiện CPU work nặng:
+If `toDto` is lightweight, no scheduler switch is needed. If heavy CPU work is required:
 
 ```java
 return repository.findById(id)
@@ -552,18 +552,18 @@ return repository.findById(id)
     .map(this::expensiveCalculation);
 ```
 
-Ví dụ này chỉ minh họa **chuyển khối CPU work**. Trong ứng dụng thật, `Schedulers.parallel()` là tài nguyên dùng chung; cần giới hạn workloads và queue nếu biến đổi nặng hoặc dữ liệu lớn, không mặc định offload mọi mapping nhỏ.
+This illustrates **offloading CPU-bound work**. In real apps, `Schedulers.parallel()` is a shared pool; bound workloads and queues when transformations or payloads are heavy rather than blindly offloading trivial mappings.
 
-Với một thư viện đồng bộ bắt buộc phải gọi:
+For an unavoidable synchronous library call:
 
 ```java
 return Mono.fromCallable(() -> blockingLegacyCall(id))
     .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic());
 ```
 
-Đây là **cách cách ly blocking work** sang scheduler phù hợp hơn, **không phải** biến một API Cassandra sync thành native reactive I/O. `boundedElastic` vẫn có thread/queue giới hạn, và nhiều blocking calls có thể gây quá tải. Với Cassandra, ưu tiên `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` thay vì bọc mọi `CassandraRepository.findById` bằng scheduler.
+This **isolates blocking work** onto an appropriate scheduler—it **does not** turn a synchronous Cassandra API into native reactive I/O. `boundedElastic` still has bounded threads and queues, and excessive blocking calls can exhaust it. For Cassandra, prefer `ReactiveCassandraRepository`/`ReactiveCassandraTemplate` over wrapping synchronous `CassandraRepository.findById` in a scheduler.
 
-### 12.1. Prefetch của `publishOn` là một chỗ khác
+### 12.1. `publishOn` prefetch is a separate knob
 
 ```java
 return source
@@ -571,22 +571,22 @@ return source
     .map(this::cpuTransform);
 ```
 
-Tham số `32` ở đây là prefetch của **`publishOn`**, không phải concurrency của `flatMap` hoặc driver page size. Operator có thể có queue giữa upstream và scheduler, vì vậy `publishOn` liên tiếp hoặc có prefetch lớn cũng ảnh hưởng memory và latency.
+Here `32` is **`publishOn`'s prefetch**, not `flatMap` concurrency or driver page size. Operators can maintain internal queues between upstream and the target scheduler, so stacked `publishOn` calls or large prefetches also affect memory and latency.
 
-### 12.2. Tuyệt đối tránh `.block()` giữa luồng WebFlux
+### 12.2. Strictly avoid `.block()` inside WebFlux streams
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 return Flux.fromIterable(ids)
     .map(id -> repository.findById(id).block());
 ```
 
-`block()` làm thread phải chờ I/O và có thể bị Reactor chặn khi dùng trên thread non-blocking, đồng thời đánh mất khả năng backpressure tự nhiên. Dùng `.flatMap(repository::findById, concurrency, prefetch)` để phối hợp bất đồng bộ; không `subscribe()` thủ công rồi ném kết quả vào list dùng chung.
+`block()` stalls the thread on I/O, can be rejected by Reactor on non-blocking threads, and breaks natural backpressure. Use `.flatMap(repository::findById, concurrency, prefetch)` for async coordination; never manually `subscribe()` and push results into a shared list.
 
-## 13. HTTP/WebFlux: backpressure có đi đến client không?
+## 13. HTTP/WebFlux: does backpressure reach the client?
 
-Ví dụ endpoint nhận danh sách ID có validation:
+Example endpoint accepting an ID list with validation:
 
 ```java
 import java.util.List;
@@ -613,7 +613,7 @@ public class ArticleController {
     public Flux<ArticleCard> byIds(@RequestParam List<UUID> ids) {
         if (ids.isEmpty() || ids.size() > 50) {
             throw new ResponseStatusException(
-                HttpStatus.BAD_REQUEST, "Số article IDs không hợp lệ"
+                HttpStatus.BAD_REQUEST, "Invalid number of article IDs"
             );
         }
         return Flux.fromIterable(ids)
@@ -625,19 +625,19 @@ public class ArticleController {
 record ArticleCard(UUID articleId, String title) {}
 ```
 
-**Hợp đồng quan trọng:**
+**Key contracts:**
 
-- Endpoint chỉ nhận tối đa 50 IDs; số này cần quyết định theo capacity/SLO.
-- Phải xác thực **tenant/authorization** trước khi trả dữ liệu, không chỉ kiểm tra UUID có đúng định dạng.
-- Kết quả có thể **khác thứ tự IDs đầu vào** và ít hơn số IDs do hàng không tồn tại.
-- Trả `Flux` để WebFlux subscribe, xử lý lifecycle và lỗi; controller không tự gọi `.block()`/`.subscribe()`.
-- Một response JSON array có thể đi qua encoder, network buffers, proxy và client libraries; không mặc định mỗi `request(1)` từ Reactor được phản ánh trực tiếp thành client đọc một row trên TCP.
+- The endpoint caps requests at 50 IDs; pick the cap according to capacity and SLOs.
+- Enforce **tenant/authorization** checks before returning data, not just UUID format validation.
+- Results may arrive **out of input ID order** and omit missing rows.
+- Return `Flux` so WebFlux owns subscription, lifecycle, and error handling; never call `.block()` or `.subscribe()` in the controller.
+- A JSON array response passes through encoders, network buffers, proxies, and client libraries; never assume every Reactor `request(1)` maps directly to the HTTP client reading one row over TCP.
 
-Nếu cần streaming event theo thời gian, có thể dùng **Server-Sent Events (SSE)** với media type phù hợp, nhưng phải thiết kế chính sách ngắt kết nối, slow consumers, bounded buffer và authorization. Không dùng HTTP streaming như cách bỏ qua `LIMIT`, partition key hoặc quota tenant.
+For time-ordered event streaming, **Server-Sent Events (SSE)** with an appropriate media type can work, provided you design disconnect handling, slow-consumer policies, bounded buffers, and authorization. Never use HTTP streaming as an excuse to skip `LIMIT`, partition keys, or tenant quotas.
 
-## 14. Bất đồng bộ không đồng nghĩa mọi truy vấn là transaction
+## 14. Asynchronous does not turn queries into transactions
 
-Một endpoint có thể đọc nhiều bảng và ghép chúng:
+An endpoint might read two tables and combine them:
 
 ```java
 Mono<OrderDetail> detail = detailRepository.findById(orderId);
@@ -647,39 +647,39 @@ return Mono.zip(detail, stats)
     .map(tuple -> toOverview(tuple.getT1(), tuple.getT2()));
 ```
 
-Đây là **ví dụ cấu trúc**: `OrderDetail`, `ViewStats`, `toOverview` và hai repository giả định là các thành phần được định nghĩa theo domain. `Mono.zip` phối hợp hai Mono độc lập; nếu một Mono hoàn tất rỗng, `zip` có thể hoàn tất rỗng mà không gọi hàm mapping, nên cần xử lý nhánh dữ liệu thiếu nếu API muốn fallback.
+This is a **structural example**: `OrderDetail`, `ViewStats`, `toOverview`, and both repositories represent domain types. `Mono.zip` coordinates two independent `Mono`s; if either completes empty, `zip` can complete empty without invoking the mapper, so handle missing branches explicitly if fallback is desired.
 
-Hai read models Cassandra có thể được cập nhật ở những thời điểm khác nhau. `zip`, `flatMap`, `flatMapSequential` và `thenCombine` không tạo **một snapshot ACID xuyên các bảng**, không tự khóa partition và không làm giảm độ trễ đồng bộ giữa chúng.
+Two Cassandra read models can be updated at different times. `zip`, `flatMap`, `flatMapSequential`, and `thenCombine` do not create **an ACID snapshot across tables**, do not lock partitions, and do not eliminate replication/projection lag between them.
 
-### 14.1. Việc ghi cần giữ đúng thứ tự và idempotency
+### 14.1. Writes require ordering and idempotency
 
-Nếu bước B chỉ được làm sau khi bước A thành công:
+When step B must run only after step A succeeds:
 
 ```java
 return updateSourceOfTruth(orderId)
     .then(updateReadModel(orderId));
 ```
 
-Đoạn code là **mẫu cấu trúc** với hai hàm giả định trả `Mono<Void>`: Reactor `then(...)` bảo đảm bước tiếp theo được subscribe sau khi bước trước hoàn tất bình thường. Tuy vậy, nếu bước A đã ghi thành công rồi bước B timeout, **A không tự rollback**. Cần workflow, stable request ID, retry và reconciliation theo nghiệp vụ.
+This is a **structural template** with two hypothetical `Mono<Void>` functions: Reactor `then(...)` ensures the second step is subscribed after the first completes normally. Even so, if step A succeeds and step B times out, **A does not automatically roll back**. Use workflows, stable request IDs, retries, and reconciliation per business requirements.
 
-Với counter `+1`, list append hay thao tác không idempotent, `retryWhen` mù quáng sau timeout có thể tạo side effects trùng. Các cơ chế demand/concurrency/prefetch **không thay thế chính sách retry**.
+For `+1` counters, list appends, or non-idempotent operations, blind `retryWhen` after timeouts can cause duplicate side effects. Demand, concurrency, and prefetch controls **do not replace a retry policy**.
 
-## 15. Timeout, retry và cancellation trong Reactive Cassandra
+## 15. Timeouts, retries, and cancellation in Reactive Cassandra
 
-### 15.1. Deadline cho `Mono` và `Flux`
+### 15.1. Deadlines on `Mono` and `Flux`
 
-Một truy vấn đơn:
+Single query:
 
 ```java
 return repository.findById(id)
     .timeout(java.time.Duration.ofSeconds(2));
 ```
 
-`Mono.timeout(Duration)` đặt giới hạn chờ kết quả cho Mono theo semantics Reactor; nếu vượt hạn, downstream nhận lỗi timeout. **Không suy rằng server đã hủy thao tác hoặc mutation chưa áp dụng**.
+`Mono.timeout(Duration)` bounds how long downstream waits for the `Mono` per Reactor semantics; if exceeded, downstream receives a timeout error. **Never assume the server cancelled the work or the mutation did not apply**.
 
-Với `Flux`, overload `timeout(Duration)` có thể là **timeout chờ phần tử đầu và khoảng cách giữa những phần tử tiếp theo**, không phải luôn là **deadline tổng của cả stream**. Nếu ứng dụng cần deadline tổng cho một trang response, hãy thiết kế một phép tổng hợp hữu hạn, cancellation/deadline ở HTTP boundary hoặc cơ chế deadline phù hợp; **không `collectList()` vô hạn** chỉ để tận dụng `Mono.timeout`.
+On `Flux`, `timeout(Duration)` commonly enforces **timeout until the first item and maximum gap between subsequent items**, not always a **total deadline for the whole stream**. When an endpoint needs a total deadline for a response page, design a finite aggregation, HTTP-boundary cancellation/deadline, or explicit timer—**never `collectList()` unboundedly** just to apply `Mono.timeout`.
 
-### 15.2. Retry `Flux` có thể phát lại phần tử
+### 15.2. Retrying a `Flux` can replay items
 
 ```java
 Flux<ArticleById> stream = source
@@ -690,64 +690,64 @@ Flux<ArticleById> stream = source
     );
 ```
 
-Đây là **minh họa operator**, không phải chính sách retry phù hợp cho mọi query. Khi retry, Reactor **subscribe lại nguồn**; nếu một số items đã được phát trước khi lỗi, subscriber có thể **nhận lại** các items của lần subscribe mới. Với paging Cassandra, state/dữ liệu có thể thay đổi giữa các lần retry.
+This is an **operator illustration**, not a universal retry policy for every query. On retry, Reactor **re-subscribes to the source**; if items were already emitted before the error, the subscriber can **receive items again** from the fresh subscription. With Cassandra paging, state and data can also shift between retries.
 
-Ứng dụng phải quyết định:
+The application must decide:
 
-- Query là **đọc idempotent** hay có side effects?
-- Lỗi nào đáng retry (`Unavailable`, timeout do tải) và lỗi nào không (`invalid query`, mapping bug, authorization)?
-- Có **deadline tổng**, số lần retry tối đa và jitter chưa?
-- Có cần **dedup theo primary key/event ID** khi stream được phát lại không?
-- Việc đọc lại một page có còn dùng đúng **paging state và tham số query** không?
+- Is the query an **idempotent read** or does it trigger side effects?
+- Which errors merit retry (`Unavailable`, transient overload timeout) and which do not (`invalid query`, mapping bug, authorization)?
+- Are there a **total deadline**, max attempts, and jitter?
+- Is **deduplication by primary key/event ID** needed if the stream replays?
+- Does re-reading a page still match the **paging state and query parameters**?
 
-Không retry LWT/counter hoặc nhiều bước ghi như thể chúng là SELECT vô hại. Cancellation sau khi client đóng kết nối có thể chặn nhu cầu phát thêm items, nhưng **không bảo đảm network request đã gửi được rollback**.
+Never retry LWTs, counters, or multi-step writes as if they were harmless `SELECT`s. Downstream cancellation when a client disconnects stops further demand, yet **does not guarantee an already-sent network request rolled back**.
 
-## 16. `onBackpressure*` không sửa được hotspot và lỗi thiết kế bảng
+## 16. `onBackpressure*` cannot fix hotspots or bad table design
 
-Một bài viết viral có thể là **một partition nóng** dù API đã dùng reactive và `flatMap(concurrency=4)`. Nếu mọi request đều đọc/cập nhật cùng một partition, dàn đều ở client không thay đổi replica set chịu tải.
+A viral article creates a **hot partition** even if the API is reactive and uses `flatMap(concurrency=4)`. If every request reads or updates the same partition, client-side concurrency tuning does not change which replica set bears the load.
 
-Các biện pháp theo thứ tự ưu tiên:
+Remediation in priority order:
 
-1. Định nghĩa **partition key** đúng với câu truy vấn và kích thước mỗi partition.
-2. Giới hạn **số ID/ngày/bucket** API được yêu cầu và khối lượng bytes trả về.
-3. Chọn CQL `WHERE`, `LIMIT`, projection và paging đúng ngay ở server.
-4. Cài **concurrency per subscription** cho fan-out; dùng **global admission control** nếu cần.
-5. Chọn prefetch và buffer theo item size và tốc độ subscriber.
-6. Giảm tác vụ CPU/blocking trong callback và bố trí scheduler có giới hạn.
-7. Thiết kế **cache/read model/bucket/shard** khi dữ liệu/traffic cho thấy hotspot; đo fan-out của giải pháp mới.
-8. Quan sát latency, timeout, queue và pressure trên driver/replica để điều chỉnh.
+1. Define **partition keys** matching queries and bounding partition size.
+2. Cap **IDs/days/buckets** requested per API call and bytes returned.
+3. Enforce proper CQL `WHERE`, `LIMIT`, projections, and server paging.
+4. Set **per-subscription concurrency** for fan-out, and **global admission control** where needed.
+5. Tune prefetch and buffers to item size and subscriber speed.
+6. Keep CPU/blocking work out of callbacks and isolate onto bounded schedulers.
+7. Introduce **caches/read models/bucketing/sharding** when metrics show hotspots, and measure the new design's fan-out.
+8. Monitor latency, timeouts, queues, and driver/replica pressure to iterate.
 
-Chỉ thêm `limitRate`, `onBackpressureBuffer` hoặc `Schedulers.boundedElastic` để che một CQL đang quét rộng **không làm truy vấn ấy rẻ hơn**.
+Merely slapping on `limitRate`, `onBackpressureBuffer`, or `Schedulers.boundedElastic` to mask a wide CQL scan **does not make the query cheaper**.
 
-## 17. Đo lường: biết mình giới hạn cái gì
+## 17. Measurement: know what you are bounding
 
-| Nhóm metric | Trả lời câu hỏi |
+| Metric group | Question answered |
 | --- | --- |
-| HTTP request rate, active subscriptions | Có bao nhiêu pipeline đang chạy? |
-| In-flight Cassandra requests | Concurrency thực tế đã được kiểm soát chưa? |
-| Outstanding demand / request patterns khi debug | Operator đang yêu cầu thêm items như thế nào? |
-| Prefetch/queue/buffer occupancy | Có tích lũy item và memory pressure không? |
-| Driver page fetch count / rows per query | Có fetch nhiều page dù UI chỉ cần một trang? |
-| CQL results và bytes returned | Tối ưu projection/payload có hiệu quả không? |
-| p50/p95/p99 query và end-to-end latency | Concurrency tăng có cải thiện p99 hay chỉ tăng tải? |
-| Timeout, overload, retry/cancel | Có dấu hiệu quá tải hoặc retry storm không? |
-| Partition hot, số partition per request | Bottleneck đến từ data model hay Reactor? |
-| Scheduler threads/queue | Có callback blocking hoặc CPU nặng không? |
-| GC/heap/allocations | Prefetch/buffer có làm memory tăng không? |
+| HTTP request rate, active subscriptions | How many pipelines are currently active? |
+| In-flight Cassandra requests | Is real concurrency actually under control? |
+| Outstanding demand / request patterns in debug | How are operators requesting more items? |
+| Prefetch/queue/buffer occupancy | Are items piling up and causing memory pressure? |
+| Driver page fetch count / rows per query | Are multiple pages fetched even when UI shows one page? |
+| CQL results and bytes returned | Are projections/payload trims working? |
+| p50/p95/p99 query and end-to-end latency | Did raising concurrency help p99 or just add load? |
+| Timeouts, overloads, retries/cancellations | Are there overload or retry-storm symptoms? |
+| Hot partitions, partitions per request | Is the bottleneck in the data model or Reactor? |
+| Scheduler threads/queues | Are callbacks blocking or CPU-heavy? |
+| GC/heap/allocations | Are prefetch/buffers inflating memory? |
 
-Tên metric cụ thể phụ thuộc phiên bản Spring Boot, Micrometer, Reactor, Cassandra Driver và môi trường giám sát. Không thêm raw UUID/email/token vào metric labels có cardinality cao; dùng query family, tenant group được ẩn danh và log/tracing có chọn lọc.
+Exact metric names depend on Spring Boot, Micrometer, Reactor, Java Driver, and your monitoring stack. Never attach raw UUIDs, emails, or tokens as high-cardinality metric labels; use query families, anonymized tenant groups, and selective logs/traces.
 
-### 17.1. Kết quả nào cho thấy concurrency đang quá cao?
+### 17.1. What signals that concurrency is too high?
 
-Một benchmark có thể cho thấy tăng `flatMap` từ 4 → 8 giảm latency trung bình, nhưng 8 → 32 khiến p99, timeout và queue đều tăng. Điều đó chỉ ra đã vượt năng lực hữu ích của cluster hoặc gặp hotspot. Mục tiêu không phải tăng concurrency tối đa mà là **giữ throughput cần thiết trong SLO với đủ headroom khi có lỗi replica**.
+A benchmark may show `flatMap` 4 -> 8 lowering mean latency, while 8 -> 32 pushes p99, timeouts, and queues up together. That indicates exceeding useful cluster capacity or hitting a hotspot. The goal is not maximum concurrency, but **sustaining target throughput within SLOs with headroom for replica failures**.
 
-### 17.2. Kết quả nào cho thấy prefetch quá cao?
+### 17.2. What signals that prefetch is too high?
 
-Nếu upstream có thể phát nhanh hơn downstream, heap/buffer occupancy tăng rõ rệt khi `prefetch=128`, trong khi p95/p99 không giảm so với `prefetch=16`, thì mức prefetch lớn không có lợi. Test này phải kiểm soát **kích thước mỗi item** và số inner publishers, vì hai yếu tố ấy ảnh hưởng mạnh tới bộ nhớ.
+If upstream emits faster than downstream consumes, heap/buffer occupancy climbs noticeably at `prefetch=128` while p95/p99 barely improves over `prefetch=16`, then high prefetch brings no gain. Control for **item size** and inner publisher count during tests, since both strongly drive memory.
 
-## 18. Kiểm thử demand bằng `StepVerifier`
+## 18. Testing demand with `StepVerifier`
 
-Reactor Test cung cấp `StepVerifier` để kiểm soát lượng item được yêu cầu. Dependency test:
+Reactor Test provides `StepVerifier` to control requested items. Test dependency:
 
 ```xml
 <dependency>
@@ -757,7 +757,7 @@ Reactor Test cung cấp `StepVerifier` để kiểm soát lượng item được
 </dependency>
 ```
 
-### 18.1. Yêu cầu item theo từng đợt
+### 18.1. Requesting items in controlled steps
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -782,9 +782,9 @@ class DemandTest {
 }
 ```
 
-`StepVerifier.create(source, 0)` thiết lập **initial request = 0**, sau đó test chủ động gọi `thenRequest(1)` từng lần. Đây là kiểm tra semantics Reactive Streams ở Reactor, **không phải bằng chứng driver chỉ lấy đúng ba row/ba packet**.
+`StepVerifier.create(source, 0)` sets **initial request = 0**, then explicitly issues `thenRequest(1)` step by step. This verifies Reactive Streams semantics in Reactor—**it does not prove the driver fetched strictly three rows or three network packets**.
 
-### 18.2. Quan sát demand qua `doOnRequest`
+### 18.2. Observing demand via `doOnRequest`
 
 ```java
 Flux<Integer> stream = Flux.range(1, 10)
@@ -802,122 +802,122 @@ StepVerifier.create(stream, 0)
     .verify();
 ```
 
-`doOnRequest` ở đây chỉ để học cách quan sát demand khi debug. Không log từng request signal của mọi subscription trên production, vì logging có overhead lớn và có thể thay đổi timing. Lưu ý một operator `limitRate` **điều chỉnh yêu cầu lên upstream**, nên số xuất hiện trong log không bắt buộc trùng từng `thenRequest` của subscriber.
+`doOnRequest` here is solely for learning how to inspect demand during debugging. Never log every request signal of every subscription in production, as logging adds heavy overhead and alters timing. Note that `limitRate` **reshapes upstream demand**, so logged numbers need not match each `thenRequest` one-for-one.
 
-## 19. Kiểm thử concurrency và thứ tự kết quả
+## 19. Testing concurrency and output ordering
 
-### 19.1. Dùng publisher điều khiển thủ công
+### 19.1. Using manually controlled publishers
 
-Để chứng minh `flatMap(..., concurrency=2)` không subscribe quá hai inner cùng lúc, có thể tạo nhiều `Mono` chưa hoàn tất bằng `Sinks.One`/`CompletableFuture` và đếm số lần inner được subscribe.
+To prove `flatMap(..., concurrency=2)` never subscribes to more than two inners simultaneously, create pending `Mono`s backed by `Sinks.One`/`CompletableFuture` and count active inner subscriptions.
 
-Quy trình:
+Procedure:
 
-1. Tạo nguồn `Flux.just(idA, idB, idC, idD)`.
-2. Stub `findById` trả `Mono` có thể điều khiển, ghi lại lúc subscribe và khi hoàn tất.
-3. Subscribe source qua `flatMap(mapper, 2, 1)`.
-4. Chứng minh ban đầu chỉ có tối đa hai **inner đang active**.
-5. Hoàn tất `idB` trước `idA`; với `flatMap` kết quả có thể tới theo `B, A`.
-6. Sau khi một inner hoàn tất, một inner mới có thể được subscribe; không có nhiều hơn hai active tại cùng thời điểm.
-7. Lặp lại với `flatMapSequential(..., 2, 1)` để kiểm tra thứ tự emission theo nguồn.
-8. Cho một inner lỗi; kiểm tra hành vi error propagation, các inner khác và cancellation/cleanup.
+1. Create `Flux.just(idA, idB, idC, idD)`.
+2. Stub `findById` to return controllable `Mono`s, recording subscribe and completion events.
+3. Subscribe through `flatMap(mapper, 2, 1)`.
+4. Assert at most two **inners are active** initially.
+5. Complete `idB` before `idA`; with `flatMap`, results arrive as `B, A`.
+6. Once an inner finishes, a new one can be subscribed; active count never exceeds two at any instant.
+7. Repeat with `flatMapSequential(..., 2, 1)` to verify source-ordered emission.
+8. Fail one inner; inspect error propagation, sibling behavior, and cancellation/cleanup.
 
-Test nên dùng **tín hiệu hoàn tất có kiểm soát**, tránh `Thread.sleep` gây flaky. Kiểm thử `Mono` không đánh giá toàn bộ ảnh hưởng của `prefetch`: cần thêm case với inner `Flux` nhiều items nếu muốn quan sát buffering và reorder.
+Tests should use **deterministic completion signals** rather than flaky `Thread.sleep`. Testing only `Mono` inners does not exercise `prefetch` effects fully: add multi-item inner `Flux` cases to observe buffering and reordering.
 
-### 19.2. Integration test với Cassandra thật
+### 19.2. Integration tests with real Cassandra
 
-Trên Cassandra local:
+On local Cassandra:
 
-- Tạo schema và seed một số `articles_by_id` khác nhau.
-- Dùng `ReactiveCassandraRepository.findById` trong `flatMap` và xác minh kết quả đọc đúng, lỗi không bị biến thành `Mono.empty()`.
-- Với bảng `events_by_customer_day`, seed nhiều clustering rows, đo CQL `LIMIT`, page size và số items nhận khi `.take(n)`.
-- Thử một read model có cột `payload` lớn; đo memory/bytes returned khi chọn `payload` so với chỉ chọn cột cần thiết.
-- Thử fan-out nhiều ID, đo in-flight requests, p95/p99 và thay đổi `concurrency`.
-- Thử áp lực downstream chậm với prefetch nhỏ/lớn, theo dõi buffer/heap.
+- Create the schema and seed several distinct `articles_by_id` rows.
+- Use `ReactiveCassandraRepository.findById` inside `flatMap`, verifying accurate reads and ensuring errors are not turned into `Mono.empty()`.
+- On `events_by_customer_day`, seed many clustering rows and measure CQL `LIMIT`, page size, and items received with `.take(n)`.
+- Test a read model with a large `payload` column; compare memory/bytes returned when selecting `payload` vs. only required columns.
+- Run multi-ID fan-out tests, measuring in-flight requests and p95/p99 as `concurrency` varies.
+- Simulate slow downstream consumption under small vs. large prefetch while tracking buffers and heap.
 
-**Test nhiều replica:** nếu muốn xác minh failover, consistency hoặc độ trễ mạng, phải dùng cluster có RF/topology đại diện. Một Cassandra container RF=1 không kiểm tra được hành vi `LOCAL_QUORUM` khi một replica down.
+**Multi-replica tests:** verifying failover, consistency, or network latency requires a cluster with representative RF and topology. A single RF=1 Cassandra container cannot verify `LOCAL_QUORUM` behavior when a replica goes down.
 
-### 19.3. Test cancellation và timeout
+### 19.3. Testing cancellation and timeouts
 
-1. Subscribe một nguồn có nhiều page, yêu cầu ít item rồi `cancel`.
-2. Kiểm tra operator dừng phát thêm item cho subscriber, tài nguyên được giải phóng theo contract.
-3. Không khẳng định hủy stage sẽ rollback một mutation Cassandra đã gửi.
-4. Tạo `Mono` lỗi timeout và xác nhận endpoint không trả `404 Not Found` sai.
-5. Tạo `Flux` đã phát một phần rồi lỗi: kiểm tra retry có làm lặp items và cách API/dedup xử lý.
-6. Đánh giá đường quá tải: queue đầy phải báo lỗi hoặc từ chối có kiểm soát, không giữ một buffer vô hạn.
+1. Subscribe to a multi-page source, request a few items, then `cancel`.
+2. Verify the operator stops emitting items downstream and releases resources per contract.
+3. Never claim cancelling a stage rolled back a previously sent Cassandra mutation.
+4. Inject a timeout `Mono` error and confirm the endpoint does not falsely return `404 Not Found`.
+5. Inject an error mid-`Flux` after partial emission: check whether retries duplicate items and how API/dedup handles it.
+6. Test overload paths: full queues must fail or reject cleanly rather than growing unbounded buffers.
 
-## 20. Những phản mẫu thường gặp
+## 20. Common anti-patterns
 
-| Phản mẫu | Hậu quả | Hướng thay thế |
+| Anti-pattern | Consequence | Alternative |
 | --- | --- | --- |
-| `flatMap(repo::findById)` với một danh sách khổng lồ, không cap | Bùng nổ concurrent lookups | Giới hạn số ID và `flatMap(..., concurrency, prefetch)` |
-| Tin rằng `concurrency=8` là global limit | Nhiều subscriptions nhân tổng tải | Bulkhead/admission control cấp service |
-| Đặt `prefetch=128` để Cassandra chắc chắn nhanh | Có thể tốn RAM mà không giảm I/O | Benchmark inner Flux, item size và page size |
-| Coi `request(1)` = một CQL row vật lý được đọc | Sai về driver paging và buffering | Phân biệt demand với page/bytes |
-| Dùng `.take(20)` trên `findAll()` thay cho query hẹp | Có thể quét rộng hoặc fetch trước | CQL theo partition key + `LIMIT` |
-| Dùng `concatMap` cho tất cả dù có thể song song | Latency cao do tuần tự hóa | `flatMap` nếu không cần thứ tự |
-| Dùng `flatMap` khi output phải giữ thứ tự | Kết quả về sai thứ tự kỳ vọng | `flatMapSequential` hoặc `concatMap` |
-| `collectList()` trên nguồn lớn/vô hạn | Tích lũy mọi item trên heap | Bounded pages/cursor hoặc streaming |
-| `onBackpressureBuffer()` không giới hạn | OOM khi downstream chậm | Bounded buffer, overflow policy |
-| `onBackpressureDrop` trên thanh toán/audit | Mất dữ liệu nghiệp vụ | Hàng đợi bền vững/backpressure nguồn |
-| `.block()` trong WebFlux | Chặn thread, giảm throughput | Compose bằng `flatMap`, `zip`, `then` |
-| `subscribe()` trong service để “chạy nền” | Mất vòng đời request/error handling | Trả Publisher cho caller |
-| Dùng `subscribeOn(boundedElastic())` như chữa query sync | Chỉ di chuyển blocking I/O | Reactive repository/template thật |
-| `retryWhen` toàn bộ `Flux` sau khi đã emit items | Có thể phát trùng kết quả | Retry scope hẹp/dedup, xử lý paging |
-| Timeout Future nghĩa ghi Cassandra bị rollback | Có thể ghi đã áp dụng | Outcome unknown, idempotency/reconciliation |
-| Tăng concurrency để chữa hot partition | Replica vẫn quá tải cùng key | Thiết kế partition/bucket/shard hoặc giảm rate |
-| Ghép các read models rồi coi snapshot ACID | Dữ liệu có thể đến từ thời điểm khác | Workflow đồng bộ và hiểu eventual consistency |
+| `flatMap(repo::findById)` on a huge uncapped list | Explodes concurrent lookups | Cap input IDs and use `flatMap(..., concurrency, prefetch)` |
+| Believing `concurrency=8` is a global limit | Concurrent subscriptions multiply total load | Service-level bulkheads / admission control |
+| Setting `prefetch=128` assuming Cassandra gets faster | Wastes RAM without cutting I/O | Benchmark inner `Flux`, item size, and page size |
+| Treating `request(1)` = one physical CQL row read | Misunderstands driver paging and buffering | Separate demand from pages/bytes |
+| Using `.take(20)` on `findAll()` instead of narrow queries | Triggers wide scans or prefetching | Partition-key CQL + `LIMIT` |
+| Using `concatMap` everywhere even when parallelizable | High latency from serialization | `flatMap` when order is unnecessary |
+| Using `flatMap` when output order must match input | Results arrive out of expected order | `flatMapSequential` or `concatMap` |
+| `collectList()` on large/unbounded sources | Accumulates everything on heap | Bounded pages/cursors or streaming |
+| Unbounded `onBackpressureBuffer()` | OOM when downstream slows | Bounded buffer + overflow policy |
+| `onBackpressureDrop` on payments/audit | Loses critical business data | Durable queues / source backpressure |
+| `.block()` in WebFlux | Stalls threads, hurts throughput | Compose with `flatMap`, `zip`, `then` |
+| `subscribe()` in services for "background execution" | Loses request lifecycle and error handling | Return the Publisher to the caller |
+| `subscribeOn(boundedElastic())` to "fix" sync queries | Only relocates blocking I/O | True reactive repository/template |
+| `retryWhen` over an entire `Flux` after partial emission | Duplicates already-emitted results | Narrow retry scope / dedup, handle paging |
+| Thinking Future timeout rolled back Cassandra writes | Write may already have applied | Treat outcome as unknown; idempotency/reconciliation |
+| Raising concurrency to fix a hot partition | Replicas remain overloaded on the same key | Redesign partitions/buckets/shards or rate-limit |
+| Zipping read models and assuming an ACID snapshot | Data may reflect different timestamps | Sync workflows and eventual-consistency design |
 
-## 21. Bài tập thực hành
+## 21. Practice exercises
 
-**Bài 1 — Phân biệt ba giới hạn.** Giải thích vì sao `request(10)`, `flatMap(concurrency=10, prefetch=10)` và driver `page-size=10` không phải cùng một cơ chế. Cho một ví dụ trong đó Cassandra vẫn xử lý nhiều hơn 10 cell dù downstream chỉ nhận 10 entities.
+**Exercise 1 — Distinguish three limits.** Explain why `request(10)`, `flatMap(concurrency=10, prefetch=10)`, and driver `page-size=10` are not the same mechanism. Give an example where Cassandra still processes more than 10 cells even though downstream only receives 10 entities.
 
-**Bài 2 — Đọc nhiều ID.** Viết repository reactive theo `article_id`, rồi xây `findMany(ids)` với tối đa 100 IDs và `flatMap(..., 8, 1)`. Xử lý ID không tồn tại mà không biến timeout thành `404`.
+**Exercise 2 — Reading multiple IDs.** Write a reactive repository keyed by `article_id`, then build `findMany(ids)` capped at 100 IDs with `flatMap(..., 8, 1)`. Handle missing IDs without turning timeouts into `404`.
 
-**Bài 3 — Sắp xếp kết quả.** Cho ba ID `A, B, C`, nhưng Cassandra trả `B` rồi `C` rồi `A`. So sánh output của `flatMap`, `concatMap`, `flatMapSequential`; xác định cách phù hợp với UI cần giữ thứ tự IDs.
+**Exercise 3 — Result ordering.** Given three IDs `A, B, C`, Cassandra returns `B`, then `C`, then `A`. Compare the outputs of `flatMap`, `concatMap`, and `flatMapSequential`; choose the right one for a UI requiring input ID order.
 
-**Bài 4 — Hot source.** Một WebSocket producer phát 10.000 events/s, downstream chỉ xử lý 1.000/s. `limitRate(100)` có bảo đảm producer tự chậm không? Đề xuất bounded buffer, overflow policy và phản hồi khi quá tải.
+**Exercise 4 — Hot source.** A WebSocket producer emits 10,000 events/s while downstream processes 1,000/s. Does `limitRate(100)` guarantee the producer slows down? Propose a bounded buffer, overflow policy, and overload response.
 
-**Bài 5 — Prefetch.** Với bốn inner Flux và mỗi item 200 KB, so sánh áp lực bộ nhớ khi prefetch 4 và 64. Tại sao không thể khẳng định memory = `concurrency × prefetch × itemSize` một cách tuyệt đối?
+**Exercise 5 — Prefetch.** With four inner `Flux` streams and 200 KB items, compare memory pressure at prefetch 4 vs. 64. Why can't you claim memory equals strictly `concurrency x prefetch x itemSize`?
 
-**Bài 6 — Paging.** CQL đọc một partition `events_by_customer_day` với `LIMIT 100`; driver page size 25; downstream `.take(10)`. Những giới hạn này tác động lên nguồn dữ liệu ở các tầng nào? Khi chỉ cần 10 rows, nên thay đổi CQL ra sao?
+**Exercise 6 — Paging.** A CQL query reads an `events_by_customer_day` partition with `LIMIT 100`, driver page size 25, and downstream `.take(10)`. At which layers do these limits act? If you only ever need 10 rows, how should CQL change?
 
-**Bài 7 — Global bulkhead.** Một server có 400 HTTP requests đang chạy, mỗi request cho tối đa tám inner lookups. Ước lượng mức request in-flight tối đa riêng đường này và đề xuất một cơ chế admission control chung theo service/tenant.
+**Exercise 7 — Global bulkhead.** A server handles 400 concurrent HTTP requests, each allowing up to eight inner lookups. Estimate max in-flight requests for this path alone and propose a service/tenant-wide admission control mechanism.
 
-**Bài 8 — Blocking.** Một developer dùng `Flux.fromIterable(ids).map(id -> repository.findById(id).block())`. Phân tích nguy cơ deadlock/throughput và viết lại bằng `flatMap`.
+**Exercise 8 — Blocking.** A developer writes `Flux.fromIterable(ids).map(id -> repository.findById(id).block())`. Analyze the deadlock/throughput risks and rewrite it with `flatMap`.
 
-**Bài 9 — Demand với StepVerifier.** Tạo `Flux.range(1,5)`, `StepVerifier.create(source,0)`, yêu cầu lần lượt 2 và 3 items, xác nhận đầy đủ và hoàn tất. Gắn `doOnRequest` để quan sát các đợt demand.
+**Exercise 9 — Demand with StepVerifier.** Create `Flux.range(1,5)`, `StepVerifier.create(source,0)`, request 2 then 3 items, and verify all items and completion. Attach `doOnRequest` to observe demand batches.
 
-**Bài 10 — Test concurrency.** Dùng `Sinks.One` hoặc các `Mono` điều khiển được để chứng minh `flatMap(...,2,1)` không subscribe hơn hai inner đang active; sau đó so sánh thứ tự với `flatMapSequential`.
+**Exercise 10 — Concurrency test.** Use `Sinks.One` or controllable `Mono`s to prove `flatMap(...,2,1)` never keeps more than two active inners; then compare emission order with `flatMapSequential`.
 
-**Bài 11 — Retry sau page lỗi.** Một `Flux` đã phát 20 events, sau đó timeout; `retryWhen` subscribe lại từ đầu. API có thể phát trùng những events nào? Đề xuất chiến lược cursor/dedup dựa trên khóa chính.
+**Exercise 11 — Retry after page failure.** A `Flux` emits 20 events and then times out; `retryWhen` re-subscribes from the beginning. Which events might the API emit twice? Propose a cursor/dedup strategy using primary keys.
 
-**Bài 12 — Read model.** Endpoint cần 50 bài mới nhất của một tác giả. So sánh việc dùng hàng nghìn `findById` với bảng `articles_by_author_day` có partition và clustering key. Tại sao thay schema có thể quan trọng hơn tăng concurrency?
+**Exercise 12 — Read model.** An endpoint needs an author's 50 latest articles. Compare issuing thousands of `findById` calls against an `articles_by_author_day` table with partition and clustering keys. Why can schema changes matter more than raising concurrency?
 
-**Bài 13 — Metrics.** Thiết kế benchmark đổi `concurrency` 4/8/16/32 và `prefetch` 1/8/32, cùng dataset và RF. Chọn metric để nhận biết điểm p99 xấu đi, heap tăng và retry storm.
+**Exercise 13 — Metrics.** Design a benchmark varying `concurrency` (4/8/16/32) and `prefetch` (1/8/32) with constant dataset and RF. Choose metrics that expose p99 degradation, heap growth, and retry storms.
 
-**Bài 14 — Failure semantics.** Khi client hủy subscription lúc Cassandra đang xử lý một counter increment, có được kết luận counter không tăng không? Trình bày cách phân biệt cancellation, timeout, applied result và idempotency.
+**Exercise 14 — Failure semantics.** When a client cancels a subscription while Cassandra is processing a counter increment, can you conclude the counter was not incremented? Explain how to distinguish cancellation, timeouts, applied outcomes, and idempotency.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. `request(n)` điều khiển số item hay số byte/network requests?
-2. Khi nào `Mono` phù hợp hơn `Flux` cho truy vấn Cassandra?
-3. `flatMap` concurrency và prefetch tác động lên các đối tượng nào?
-4. Vì sao prefetch của inner `Mono` ít tác động hơn với inner `Flux` dài?
-5. `flatMapSequential` đổi lấy điều gì để giữ thứ tự kết quả?
-6. `limitRate` có giới hạn toàn ứng dụng hay chỉ định hình demand ở pipeline?
-7. Khác biệt giữa `LIMIT`, page size, `.take(n)` là gì?
-8. Vì sao Reactive Streams backpressure không thay thế thiết kế partition key?
-9. Điều gì xảy ra khi nhiều HTTP subscriptions cùng có concurrency bằng 8?
-10. `onBackpressureDrop` có an toàn cho sự kiện thanh toán không?
-11. Khi nào dùng `publishOn` và vì sao không lạm dụng `boundedElastic`?
-12. Tại sao `.block()` trong callback WebFlux có thể gây nghẽn?
-13. `Mono.zip` có tự tạo transaction giữa hai bảng Cassandra không?
-14. Timeout/cancel downstream có chứng minh server đã dừng mutation không?
-15. Vì sao retry toàn bộ một `Flux` đã phát items có thể làm trùng dữ liệu?
-16. Test với `StepVerifier` chứng minh điều gì, và điều gì vẫn cần Cassandra thật?
-17. Nếu p50 tốt hơn nhưng p99 xấu đi khi tăng concurrency, nên xem metric nào?
-18. Khi nào cần global bulkhead thay vì chỉ `flatMap(concurrency)`?
+1. Does `request(n)` control item count or bytes/network requests?
+2. When is `Mono` better suited than `Flux` for a Cassandra query?
+3. What do `flatMap` concurrency and prefetch act upon?
+4. Why does inner `Mono` prefetch matter less than on a long inner `Flux`?
+5. What does `flatMapSequential` trade off to preserve output order?
+6. Is `limitRate` application-wide or scoped to shaping pipeline demand?
+7. What are the differences between `LIMIT`, page size, and `.take(n)`?
+8. Why does Reactive Streams backpressure not replace partition key design?
+9. What happens when many HTTP subscriptions each run with `concurrency=8`?
+10. Is `onBackpressureDrop` safe for payment events?
+11. When should you use `publishOn`, and why avoid overusing `boundedElastic`?
+12. Why can `.block()` inside a WebFlux callback cause stalls?
+13. Does `Mono.zip` automatically create a transaction across two Cassandra tables?
+14. Does a downstream timeout or cancellation prove the server stopped a mutation?
+15. Why can retrying an entire `Flux` after partial emission duplicate data?
+16. What do `StepVerifier` tests prove, and what still requires real Cassandra?
+17. If p50 improves while p99 worsens as concurrency rises, which metrics should you inspect?
+18. When is a global bulkhead needed instead of `flatMap(concurrency)` alone?
 
-## Kết luận
+## Conclusion
 
-Trong **Spring Data Cassandra reactive**, **nhu cầu nhận dữ liệu** (`request(n)`), **giới hạn đồng thời** (`flatMap(..., concurrency, prefetch)`) và **prefetch** là các cơ chế điều tiết luồng Reactor ở những phạm vi khác nhau. Chúng giúp tránh đăng ký quá nhiều truy vấn hoặc buffer quá nhiều phần tử, nhưng **không đồng nghĩa với Cassandra page size, CQL `LIMIT` hay tổng số bytes/partition đã đọc**. `flatMap` cho phép song song nhưng có thể đổi thứ tự, `concatMap` bảo toàn thứ tự bằng tuần tự hóa, còn `flatMapSequential` giữ thứ tự với khả năng buffer. Hãy đặt **giới hạn input và fan-out theo từng request, global admission control khi có nhiều subscriptions, CQL theo partition key, projection và paging hẹp**, đồng thời xử lý lỗi/cancel/retry đúng semantics. Một hệ reactive tốt không chỉ *non-blocking* mà còn có **backpressure có chủ đích, tài nguyên hữu hạn, dữ liệu đúng và p95/p99 ổn định** dưới tải thực.
+In **Spring Data Cassandra reactive**, **downstream demand** (`request(n)`), **concurrency limits** (`flatMap(..., concurrency, prefetch)`), and **prefetch** govern Reactor streams at distinct scopes. They help avoid subscribing to too many queries or buffering excessive items, yet **they are not equivalent to Cassandra page size, CQL `LIMIT`, or total bytes/partitions read**. `flatMap` enables parallelism while potentially reordering results, `concatMap` preserves order through serialization, and `flatMapSequential` preserves order through buffering. Set **per-request input and fan-out caps, global admission control across concurrent subscriptions, partition-key CQL, narrow projections, and bounded paging**, while handling errors, cancellations, and retries per Cassandra semantics. A sound reactive system is not merely *non-blocking*—it enforces **intentional backpressure, bounded resources, accurate data semantics, and stable p95/p99 latency** under real load.

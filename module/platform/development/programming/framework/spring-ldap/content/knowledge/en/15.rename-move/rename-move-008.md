@@ -1,12 +1,12 @@
-# Kiểm tra conflict khi DN đích đã tồn tại trong Spring LDAP
+# Checking for Conflicts When the Destination DN Already Exists in Spring LDAP
 
-Trong một hệ thống quản lý người dùng hoặc nhóm bằng **Spring LDAP**, đổi tên entry thường có nghĩa là đổi **Distinguished Name (DN)**. Điều gì xảy ra nếu DN mới đã được một entry khác sử dụng? Chẳng hạn, ứng dụng muốn đổi `cn=legacy-readers` thành `cn=platform-readers`, nhưng nhóm `platform-readers` đã tồn tại. Đây là **xung đột DN đích (destination DN conflict)**: LDAP không được ghi đè tùy tiện lên entry ở tên đích.
+In a system managing users or groups with **Spring LDAP**, renaming an entry usually means changing its **Distinguished Name (DN)**. What happens if the new DN is already used by another entry? For instance, an application wants to rename `cn=legacy-readers` to `cn=platform-readers`, yet the `platform-readers` group already exists. This is a **destination DN conflict**: LDAP must not arbitrarily overwrite the entry at the target name.
 
-Bài học thuộc phần **Rename và move**, tập trung vào cách phát hiện xung đột trước thao tác, xử lý lỗi thực tế từ `LdapTemplate.rename()`, hiểu giới hạn của bước kiểm tra trước và thiết kế phản hồi an toàn khi nhiều yêu cầu chạy đồng thời. Các ví dụ giả định ứng dụng đã cấu hình `ContextSource`, quyền truy cập LDAP phù hợp và kết nối bảo mật bằng LDAPS hoặc StartTLS theo môi trường triển khai.
+This lesson belongs to the **Rename and Move** section and focuses on detecting conflicts prior to the operation, handling real errors from `LdapTemplate.rename()`, understanding the limits of pre-checks, and designing safe responses when multiple requests run concurrently. The examples assume the application has configured `ContextSource`, appropriate LDAP permissions, and a secure connection via LDAPS or StartTLS per deployment environment.
 
-## 1. Hiểu rõ DN đích và điều kiện gây conflict
+## 1. Understanding the Destination DN and Conflict Conditions
 
-Giả sử directory có hai entry:
+Suppose the directory contains two entries:
 
 ```ldif
 dn: cn=legacy-readers,ou=groups,dc=example,dc=org
@@ -22,61 +22,61 @@ cn: platform-readers
 member: uid=minh,ou=people,dc=example,dc=org
 ```
 
-Ứng dụng yêu cầu:
+The application requests:
 
 ```text
-DN nguồn: cn=legacy-readers,ou=groups,dc=example,dc=org
-DN đích : cn=platform-readers,ou=groups,dc=example,dc=org
+Source DN     : cn=legacy-readers,ou=groups,dc=example,dc=org
+Destination DN: cn=platform-readers,ou=groups,dc=example,dc=org
 ```
 
-Trong trường hợp này, `cn=platform-readers,ou=groups,dc=example,dc=org` đã định danh một entry đang tồn tại. Máy chủ LDAP phải từ chối phép đổi DN nếu kết quả dẫn đến hai entry có cùng DN.
+In this case, `cn=platform-readers,ou=groups,dc=example,dc=org` already identifies an existing entry. The LDAP server must reject the DN change if the result would produce two entries with the same DN.
 
-**Conflict được xét theo toàn bộ DN**, không chỉ theo chuỗi `cn`:
+**Conflicts are evaluated across the entire DN**, not solely by the `cn` string:
 
-| Yêu cầu | Có xung đột DN đích không? | Giải thích |
+| Request | Is there a destination DN conflict? | Explanation |
 | --- | --- | --- |
-| Đổi thành `cn=platform-readers,ou=groups,...` khi DN này đã tồn tại | **Có** | Hai entry sẽ trùng cùng DN đầy đủ. |
-| Đổi thành `cn=platform-readers,ou=archive,...` khi DN đó chưa tồn tại | **Không vì trùng DN** | RDN giống nhau nhưng khác parent; thao tác move có thể còn bị chặn bởi ACL, schema hoặc chính sách khác. |
-| Đổi `legacy-readers` thành chính `legacy-readers` | **Không phải conflict với entry khác** | DN nguồn và DN đích giống nhau; nên xem là yêu cầu không thay đổi. |
-| Đổi thành DN chưa tồn tại, nhưng không có quyền đổi tên | **Không phải conflict** | Đây là lỗi quyền truy cập, phải xử lý riêng. |
+| Rename to `cn=platform-readers,ou=groups,...` when this DN already exists | **Yes** | Two entries would collide on the same full DN. |
+| Rename to `cn=platform-readers,ou=archive,...` when that DN does not exist | **No DN collision** | Same RDN under a different parent; the move may still be blocked by ACLs, schema, or other policies. |
+| Rename `legacy-readers` to `legacy-readers` itself | **Not a conflict with another entry** | Source and destination DNs are identical; treat as a no-op request. |
+| Rename to a non-existent DN, without rename permission | **Not a conflict** | This is an access-rights error and must be handled separately. |
 
-Việc tên `cn` bị trùng ở các nhánh khác nhau không đồng nghĩa với việc trùng DN. Một số ứng dụng có **quy tắc nghiệp vụ riêng** yêu cầu tên nhóm duy nhất trên toàn directory; khi đó cần kiểm tra bổ sung ở phạm vi nghiệp vụ. LDAP chỉ áp đặt tính duy nhất của **DN đầy đủ**.
+Having duplicate `cn` values across different branches does not equate to a DN conflict. Some applications enforce a **custom business rule** requiring group names to be unique across the whole directory; in that case, perform additional checks at the business layer. LDAP only enforces uniqueness of the **full DN**.
 
-## 2. Phản hồi của LDAP khi DN đích đã tồn tại
+## 2. LDAP Response When the Destination DN Already Exists
 
-`LdapTemplate.rename(oldDn, newDn)` gọi thao tác đổi DN của directory (LDAP **Modify DN**). Theo RFC 4511, máy chủ có thể trả về kết quả:
+`LdapTemplate.rename(oldDn, newDn)` invokes the directory's DN-change operation (LDAP **Modify DN**). Under RFC 4511, the server can return:
 
 ```text
 LDAP resultCode: 68
 LDAP result name: entryAlreadyExists
-Ý nghĩa: entry tại DN đích đã tồn tại
+Meaning: an entry at the destination DN already exists
 ```
 
-Trên đường đi từ máy chủ tới ứng dụng Java:
+Along the path from the server to the Java application:
 
-1. LDAP server đánh giá yêu cầu đổi DN và trả về `entryAlreadyExists (68)` nếu đích đã có entry.
-2. Nhà cung cấp LDAP của JNDI thường chuyển mã 68 thành `javax.naming.NameAlreadyBoundException`.
-3. Spring LDAP chuyển ngoại lệ JNDI tương ứng thành `org.springframework.ldap.NameAlreadyBoundException` (runtime exception), cho phép ứng dụng bắt riêng xung đột.
+1. The LDAP server evaluates the DN-change request and returns `entryAlreadyExists (68)` if the target already holds an entry.
+2. The JNDI LDAP provider typically maps code 68 to `javax.naming.NameAlreadyBoundException`.
+3. Spring LDAP translates the corresponding JNDI exception into `org.springframework.ldap.NameAlreadyBoundException` (a runtime exception), allowing the application to catch conflicts specifically.
 
-Như vậy, khi gặp mã 68, **không có ý nghĩa là entry nguồn đã đổi tên thành công**; cần báo tên đích đã được sử dụng. Cũng không nên tự `unbind()` hoặc `rebind()` DN đích như một cách “sửa conflict”: các thao tác đó có thể xóa hay thay thế entry không thuộc về yêu cầu rename.
+Thus, encountering code 68 **never means the source entry was renamed successfully**; you must report that the target name is already in use. Nor should you call `unbind()` or `rebind()` on the destination DN as a way to "resolve the conflict": those operations could delete or replace an entry unrelated to the rename request.
 
-> **Phân biệt ngoại lệ:** Tài liệu Java và RFC ánh xạ `entryAlreadyExists (68)` với `NameAlreadyBoundException`; trong Javadoc của `LdapOperations.rename` còn có mô tả `ContextNotEmptyException` khi DN mới đã được bind. Tuy nhiên `ContextNotEmptyException` cũng gắn với tình huống *non-leaf* (ví dụ server từ chối thao tác với entry có con), nên **không tự động quy mọi `ContextNotEmptyException` thành trùng DN**. Hãy kiểm tra phản hồi thực tế từ server hoặc xác minh DN đích trước khi phân loại lỗi.
+> **Distinguishing exceptions:** Java documentation and RFCs map `entryAlreadyExists (68)` to `NameAlreadyBoundException`; `LdapOperations.rename` Javadoc also mentions `ContextNotEmptyException` when the new DN is already bound. However, `ContextNotEmptyException` is also associated with *non-leaf* scenarios (e.g., when a server rejects operations on an entry with children), so **do not automatically treat every `ContextNotEmptyException` as a duplicate DN**. Inspect the actual server response or verify the destination DN before classifying the error.
 
-Những lỗi sau cần được phân biệt:
+The following errors must be distinguished:
 
-| Tình huống | Mã kết quả LDAP thường gặp | Hướng xử lý |
+| Scenario | Common LDAP result code | Handling approach |
 | --- | --- | --- |
-| DN đích đã tồn tại | `entryAlreadyExists (68)` | Báo conflict, đề nghị chọn DN khác. |
-| DN nguồn hoặc parent yêu cầu không tồn tại | `noSuchObject (32)` | Kiểm tra DN nguồn, parent và base DN. |
-| Tài khoản không đủ quyền | `insufficientAccessRights (50)` | Từ chối và kiểm tra ACL; không xem là conflict. |
-| Tên vi phạm chính sách đặt tên | `namingViolation (64)` | Kiểm tra RDN, schema và chính sách server. |
-| Máy chủ không hỗ trợ/cấm thao tác trong hoàn cảnh đó | Có thể là `unwillingToPerform (53)` hoặc mã khác | Xem chẩn đoán của server, không gộp thành lỗi trùng tên. |
+| Destination DN already exists | `entryAlreadyExists (68)` | Report conflict and ask for another DN. |
+| Source DN or required parent does not exist | `noSuchObject (32)` | Check source DN, parent, and base DN. |
+| Account lacks permissions | `insufficientAccessRights (50)` | Reject and inspect ACLs; do not treat as a conflict. |
+| Name violates naming policy | `namingViolation (64)` | Check RDN, schema, and server policy. |
+| Server does not support/forbids operation in this context | May be `unwillingToPerform (53)` or another code | Inspect server diagnostics; do not lump into duplicate-name errors. |
 
-Nhà cung cấp LDAP và máy chủ có thể trả thông điệp hoặc ngoại lệ khác nhau. Khi phân loại lỗi, ưu tiên **mã kết quả và loại ngoại lệ đáng tin cậy**, tránh kiểm tra thông điệp lỗi bằng chuỗi như `contains("already exists")` vì ngôn ngữ hoặc nội dung thông điệp có thể thay đổi.
+LDAP providers and servers may return varying messages or exceptions. When classifying errors, rely on **reliable result codes and exception types**, avoiding string checks on error messages like `contains("already exists")` because wording or language may vary.
 
-## 3. Kiểm tra DN đích trước khi rename
+## 3. Checking the Destination DN Before Renaming
 
-Kiểm tra trước (preflight check) giúp giao diện thông báo sớm rằng tên được chọn đã được dùng. Với `LdapTemplate`, có thể lookup trực tiếp DN đích:
+A preflight check lets the UI warn early that the chosen name is already in use. With `LdapTemplate`, you can look up the destination DN directly:
 
 ```java
 import javax.naming.Name;
@@ -102,9 +102,9 @@ public final class LdapDnChecker {
 }
 ```
 
-Tên phương thức `isVisibleAt` có chủ ý: lookup thành công chứng minh entry **có thể được tìm thấy với quyền và truy vấn hiện tại**. Khi lookup báo `NameNotFoundException`, ở một số directory cấu hình ACL che giấu entry, kết quả này chưa bảo đảm tên thực sự có thể được dùng. Các ngoại lệ khác như mất kết nối, xác thực không hợp lệ hoặc thiếu quyền phải được truyền lên để xử lý, không được coi là “DN đích chưa tồn tại”.
+The method name `isVisibleAt` is intentional: a successful lookup proves the entry **is visible under the current permissions and query**. When lookup throws `NameNotFoundException`, on directories whose ACLs hide entries, that result still does not guarantee the name is truly available. Other exceptions such as connection loss, invalid credentials, or insufficient permissions must propagate for handling rather than being treated as "destination DN does not exist."
 
-Để bảo đảm check đúng entry, hãy tạo **DN tương đối với base DN đã cấu hình**. Ví dụ `ContextSource` có base `dc=example,dc=org`:
+To ensure you check the right entry, build a **DN relative to the configured base DN**. For example, with `ContextSource` base `dc=example,dc=org`:
 
 ```java
 import javax.naming.Name;
@@ -118,18 +118,18 @@ Name newDn = LdapNameBuilder.newInstance()
 boolean visible = new LdapDnChecker(ldapTemplate).isVisibleAt(newDn);
 ```
 
-Giá trị `newDn` tương ứng với DN đầy đủ `cn=platform-readers,ou=groups,dc=example,dc=org`. `LdapNameBuilder` xử lý cú pháp và escape các ký tự đặc biệt trong giá trị tên, tránh nối chuỗi DN trực tiếp từ input người dùng.
+The `newDn` value corresponds to the full DN `cn=platform-readers,ou=groups,dc=example,dc=org`. `LdapNameBuilder` handles syntax and escapes special characters in name values, avoiding direct string concatenation from user input.
 
-**Giới hạn quan trọng:** Một lần kiểm tra `isVisibleAt(newDn) == false` không bảo đảm `rename` sẽ thành công. Giữa hai lệnh, một request khác có thể tạo hoặc đổi tên entry tới cùng DN đích.
+**Important limitation:** Observing `isVisibleAt(newDn) == false` does not guarantee `rename` will succeed. Between the two calls, another request may create or rename an entry to the same destination DN.
 
-## 4. Xử lý conflict đúng tại thao tác rename
+## 4. Handling Conflicts Properly at the Rename Operation
 
-Hãy xây một service thực hiện hai tầng kiểm tra:
+Let us build a service that performs two layers of checks:
 
-1. **Kiểm tra trước** để cung cấp phản hồi sớm khi DN đích đang hiện diện.
-2. **Bắt `NameAlreadyBoundException` ngay khi rename** vì máy chủ mới có quyền quyết định cuối cùng tại thời điểm ghi.
+1. **Preflight check** to give early feedback when the destination DN is currently present.
+2. **Catch `NameAlreadyBoundException` directly on rename** because only the server holds final authority at write time.
 
-Ví dụ có thể đưa vào dự án Spring đã cấu hình `LdapTemplate`:
+Example ready to drop into a Spring project with `LdapTemplate` configured:
 
 ```java
 import javax.naming.Name;
@@ -155,28 +155,28 @@ public class SafeGroupRenameService {
     public RenameResult renameGroup(String oldCn, String newCn) {
         if (oldCn == null || oldCn.isBlank()
                 || newCn == null || newCn.isBlank()) {
-            throw new IllegalArgumentException("Tên nhóm không được rỗng");
+            throw new IllegalArgumentException("Group name must not be blank");
         }
 
         Name oldDn = groupDn(oldCn);
         Name newDn = groupDn(newCn);
 
-        // Đổi về cùng DN: không cần gọi máy chủ.
+        // Renaming to the same DN: no need to call the server.
         if (oldDn.equals(newDn)) {
             return RenameResult.UNCHANGED;
         }
 
-        // Hỗ trợ giao diện phát hiện trùng tên sớm.
+        // Helps the UI detect duplicate names early.
         if (targetVisible(newDn)) {
             return RenameResult.TARGET_EXISTS;
         }
 
         try {
-            // Quyết định cuối cùng luôn thuộc về LDAP server.
+            // The final decision always belongs to the LDAP server.
             ldapTemplate.rename(oldDn, newDn);
             return RenameResult.RENAMED;
         } catch (NameAlreadyBoundException ex) {
-            // Một request khác có thể đã chiếm DN đích sau bước lookup.
+            // Another request may have claimed the destination DN after the lookup.
             return RenameResult.TARGET_EXISTS;
         }
     }
@@ -191,7 +191,7 @@ public class SafeGroupRenameService {
     }
 
     private Name groupDn(String cn) {
-        // Các DN này tương đối với base dc=example,dc=org.
+        // These DNs are relative to base dc=example,dc=org.
         return LdapNameBuilder.newInstance()
                 .add("ou", "groups")
                 .add("cn", cn)
@@ -200,7 +200,7 @@ public class SafeGroupRenameService {
 }
 ```
 
-Ví dụ gọi:
+Example usage:
 
 ```java
 SafeGroupRenameService service =
@@ -211,84 +211,84 @@ SafeGroupRenameService.RenameResult result =
 
 switch (result) {
     case RENAMED:
-        System.out.println("Đã đổi DN thành công");
+        System.out.println("DN renamed successfully");
         break;
     case UNCHANGED:
-        System.out.println("DN không thay đổi");
+        System.out.println("DN unchanged");
         break;
     case TARGET_EXISTS:
-        System.out.println("Tên nhóm đích đã được sử dụng");
+        System.out.println("Destination group name is already in use");
         break;
 }
 ```
 
-Mã sử dụng `String.isBlank()` nên cần Java 11+. Đối với phương án chỉ cần **thực hiện rename và phản hồi conflict**, có thể bỏ bước `targetVisible(newDn)` để giảm một round-trip LDAP; khi đó vẫn phải bắt `NameAlreadyBoundException`:
+The code uses `String.isBlank()`, requiring Java 11+. If you only need to **execute the rename and report conflicts**, you can omit the `targetVisible(newDn)` step to save one LDAP round-trip; even then, you must still catch `NameAlreadyBoundException`:
 
 ```java
 try {
     ldapTemplate.rename(oldDn, newDn);
 } catch (NameAlreadyBoundException ex) {
-    // Trả về lỗi nghiệp vụ "destination already exists".
+    // Return business error "destination already exists".
 }
 ```
 
-Đoạn rút gọn giả định `oldDn` và `newDn` đã được tạo hợp lệ. Nếu lỗi khác `NameAlreadyBoundException` xảy ra, hãy để nó đi vào cơ chế xử lý lỗi tương ứng; **không trả `TARGET_EXISTS` cho tất cả ngoại lệ**.
+This shortened snippet assumes `oldDn` and `newDn` are already validly constructed. If an error other than `NameAlreadyBoundException` occurs, let it flow into the appropriate error-handling path; **do not return `TARGET_EXISTS` for all exceptions**.
 
-## 5. Race condition: kiểm tra xong vẫn có thể conflict
+## 5. Race Conditions: Conflicts Can Still Happen After Checking
 
-Giả sử hai người quản trị A và B cùng muốn sử dụng DN `cn=platform-readers,ou=groups,...`:
+Suppose administrators A and B simultaneously want to claim the DN `cn=platform-readers,ou=groups,...`:
 
 ```text
-Thời điểm  | Quản trị viên A                  | Quản trị viên B
------------|---------------------------------|-------------------------------
-T1         | Lookup DN đích -> không thấy    |
-T2         |                                 | Tạo entry ở DN đích -> thành công
-T3         | Gọi rename tới DN đích          |
-T4         | Nhận entryAlreadyExists (68)   |
+Time       | Administrator A                  | Administrator B
+-----------|----------------------------------|-------------------------------
+T1         | Lookup target DN -> not found    |
+T2         |                                  | Create entry at target DN -> succeeds
+T3         | Call rename to target DN         |
+T4         | Receives entryAlreadyExists (68) |
 ```
 
-Đây là lỗi **time-of-check to time-of-use (TOCTOU)**: trạng thái có thể thay đổi giữa bước đọc và bước ghi. Một phép lookup trước đó không có khả năng “đặt chỗ” tên trong LDAP. Khóa trong bộ nhớ của một instance ứng dụng cũng không chặn được người dùng hoặc ứng dụng khác ghi trực tiếp lên directory.
+This is a **time-of-check to time-of-use (TOCTOU)** issue: state can change between reading and writing. A prior lookup cannot "reserve" a name in LDAP. An in-memory lock inside a single application instance also cannot stop other users or applications from writing directly to the directory.
 
-Do đó:
+Therefore:
 
-- Lookup trước phù hợp để cải thiện **trải nghiệm người dùng**, không đủ làm điều kiện bảo toàn nhất quán.
-- Lệnh `rename` và kết quả server trả về là **điểm quyết định** tên có được đổi hay không.
-- Khi nhận conflict, trả về kết quả rõ ràng; không tự xóa entry ở DN đích hoặc âm thầm chọn tên mới.
-- Nếu buộc phải bảo đảm một quy tắc đặt tên chặt hơn phạm vi DN, cần cơ chế phối hợp ở nơi quản lý danh tính/tên nghiệp vụ, đồng thời vẫn xử lý xung đột tại directory.
+- A preflight lookup is suitable for improving **user experience**, not as a consistency guarantee.
+- The `rename` call and the server's response are the **decision point** for whether the name change succeeds.
+- Upon receiving a conflict, return a clear result; never automatically delete the entry at the destination DN or silently pick a new name.
+- If a naming rule stricter than DN scope must be enforced, coordinate it at the service managing business identities/names while still handling directory-level conflicts.
 
-## 6. Xử lý trường hợp lỗi không rõ ràng và thử lại
+## 6. Handling Ambiguous Errors and Retries
 
-Trong hệ thống thực tế, không phải lỗi nào xảy ra khi `rename` cũng xác định được kết quả cuối cùng. Ví dụ, máy chủ có thể đã đổi tên thành công nhưng kết nối bị cắt trước khi ứng dụng nhận phản hồi.
+In production systems, not every error during `rename` reveals the final outcome. For instance, the server may have completed the rename successfully while the connection dropped before the application received the response.
 
-| Quan sát | Có thể kết luận? | Xử lý đề xuất |
+| Observation | What can be concluded? | Recommended handling |
 | --- | --- | --- |
-| `rename` trả về bình thường | Lệnh đã được máy chủ chấp nhận; thành công theo phản hồi API. | Tra cứu DN mới nếu nghiệp vụ cần xác minh trạng thái/thuộc tính. |
-| `NameAlreadyBoundException` | Có bằng chứng xung đột DN tại thời điểm thực hiện. | Báo conflict; giữ nguyên entry đích. |
-| `NameNotFoundException` | Không đủ để nói DN đích trùng. | Kiểm tra DN nguồn, parent đích và base DN. |
-| Lỗi truyền thông hoặc timeout | **Chưa biết** máy chủ đã hoàn thành thao tác hay chưa. | Đọc lại trạng thái khi kết nối ổn định trước khi thử lại. |
-| Lookup báo lỗi quyền | Không thể kết luận entry có tồn tại hay không. | Bảo toàn nguyên nhân quyền truy cập, không suy ra DN còn trống. |
+| `rename` returns normally | Command was accepted by the server; succeeded per API response. | Look up the new DN if business logic needs to verify state/attributes. |
+| `NameAlreadyBoundException` | Evidence of a DN conflict at execution time. | Report conflict; keep the target entry intact. |
+| `NameNotFoundException` | Not sufficient to claim destination DN collided. | Check source DN, target parent, and base DN. |
+| Communication error or timeout | **Unknown** whether the server completed the operation. | Re-read state once connectivity stabilizes before retrying. |
+| Lookup reports permission error | Cannot conclude whether the entry exists. | Preserve the access-rights error cause; do not infer the DN is free. |
 
-Với timeout sau rename, có thể kiểm tra cả `oldDn` và `newDn`:
+For timeouts after a rename, you can inspect both `oldDn` and `newDn`:
 
-- **Chỉ DN cũ tìm thấy:** Có khả năng rename chưa diễn ra, nhưng vẫn cần đánh giá các thao tác đồng thời trước khi retry.
-- **Chỉ DN mới tìm thấy:** Có thể rename đã thành công; xác minh đây đúng là entry nguồn bằng thuộc tính định danh ổn định nếu server cung cấp (chẳng hạn `entryUUID` trên một số LDAP server hoặc `objectGUID` trên Active Directory).
-- **Cả hai DN đều tìm thấy:** Có thể đã có entry khác tại DN đích; không mặc định kết quả là thành công.
-- **Không tìm thấy DN nào:** Kiểm tra quyền, parent, replication và kết nối; không suy diễn hoặc tự động tạo entry mới.
+- **Only old DN found:** The rename likely did not happen, though concurrent operations should still be evaluated before retrying.
+- **Only new DN found:** The rename may have succeeded; verify it is indeed the source entry using a stable identifier attribute if provided by the server (such as `entryUUID` on some LDAP servers or `objectGUID` in Active Directory).
+- **Both DNs found:** Another entry may already occupy the destination DN; do not assume success.
+- **Neither DN found:** Check permissions, parent, replication, and connectivity; do not guess or automatically create a new entry.
 
-**Không dựa vào `cn` để xác nhận hai entry là cùng một đối tượng**, vì `cn` có thể thay đổi trong quá trình rename. Đồng thời, không phải tất cả máy chủ đều cung cấp `entryUUID` hoặc `objectGUID` dưới cùng cách truy vấn; ứng dụng phải chọn thuộc tính ổn định tương thích với directory đang dùng.
+**Do not rely on `cn` to confirm two entries are the same object**, since `cn` may change during a rename. Likewise, not all servers expose `entryUUID` or `objectGUID` under the same query mechanism; the application must select a stable attribute compatible with the directory in use.
 
-## 7. Quy trình kiểm thử với directory thử nghiệm
+## 7. Testing Workflow Against a Test Directory
 
-Sử dụng môi trường LDAP thử nghiệm với quyền tối thiểu cần thiết để tạo và rename nhóm. Giả sử `ContextSource` trỏ base `dc=example,dc=org` và có sẵn hai entry `legacy-readers`, `platform-readers`.
+Use an LDAP test environment with the minimum permissions needed to create and rename groups. Assume `ContextSource` points to base `dc=example,dc=org` and two entries `legacy-readers` and `platform-readers` already exist.
 
-1. Tra cứu hai DN trước khi đổi tên và ghi nhận `cn`, `member` của mỗi entry.
-2. Gọi `renameGroup("legacy-readers", "platform-readers")`. Dự kiến nhận `TARGET_EXISTS`; cả hai entry vẫn truy cập được ở DN ban đầu và dữ liệu không bị ghi đè.
-3. Gọi `renameGroup("legacy-readers", "new-readers")` khi DN `new-readers` chưa có. Dự kiến `RENAMED`; kiểm tra `new-readers` xuất hiện và entry nguồn không còn ở DN cũ.
-4. Gọi `renameGroup("new-readers", "new-readers")`. Dự kiến `UNCHANGED` và không có lệnh LDAP rename.
-5. Tạo hai tác nhân cạnh tranh cho cùng DN đích: một bên tạo/rename thành công trước, bên còn lại nhận conflict. Có thể mô phỏng xen kẽ bước lookup và bước ghi; **không coi kiểm tra trước là khóa độc quyền**.
-6. Kiểm tra thêm trường hợp tài khoản thiếu quyền, DN nguồn không tồn tại và mất kết nối; bảo đảm chúng không bị gán nhầm thành `TARGET_EXISTS`.
+1. Look up both DNs before renaming and record `cn` and `member` of each entry.
+2. Call `renameGroup("legacy-readers", "platform-readers")`. Expect `TARGET_EXISTS`; both entries remain accessible at their original DNs and no data is overwritten.
+3. Call `renameGroup("legacy-readers", "new-readers")` when `new-readers` does not exist. Expect `RENAMED`; verify `new-readers` appears and the source entry is no longer at the old DN.
+4. Call `renameGroup("new-readers", "new-readers")`. Expect `UNCHANGED` with no LDAP rename command issued.
+5. Simulate two competing actors targeting the same destination DN: one creates/renames first successfully, the other receives a conflict. You can interleave the lookup and write steps; **never treat the pre-check as an exclusive lock**.
+6. Also test insufficient permissions, non-existent source DN, and dropped connections; ensure none are misclassified as `TARGET_EXISTS`.
 
-Ví dụ chuỗi thao tác LDAP để minh họa yêu cầu rename ở mức giao thức (LDIF change record):
+Example LDAP operation sequence illustrating a rename request at the protocol level (LDIF change record):
 
 ```ldif
 dn: cn=legacy-readers,ou=groups,dc=example,dc=org
@@ -297,21 +297,21 @@ newrdn: cn=platform-readers
 deleteoldrdn: 1
 ```
 
-Nếu DN đích đã có entry, máy chủ thông thường từ chối yêu cầu với `entryAlreadyExists (68)`. `deleteoldrdn: 1` quy định việc xử lý giá trị RDN cũ nếu rename thành công; nó **không** là tùy chọn ghi đè DN đích.
+If an entry already exists at the destination DN, the server typically rejects the request with `entryAlreadyExists (68)`. `deleteoldrdn: 1` specifies how to handle the old RDN value if the rename succeeds; it is **not** an option to overwrite the destination DN.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-1. Vì sao `cn=platform-readers,ou=groups,...` và `cn=platform-readers,ou=archive,...` không trùng DN?
-2. Nếu lookup DN đích trả `NameNotFoundException`, tại sao bạn vẫn cần bắt `NameAlreadyBoundException` tại `rename`?
-3. LDAP result code `68` thể hiện lỗi gì? Khác `32` và `50` như thế nào?
-4. Vì sao không được gọi `rebind(newDn, ...)` để xử lý conflict?
-5. Sau một lần rename bị timeout, cần xác nhận điều gì trước khi thử lại?
+1. Why do `cn=platform-readers,ou=groups,...` and `cn=platform-readers,ou=archive,...` not collide on DN?
+2. If looking up the destination DN throws `NameNotFoundException`, why must you still catch `NameAlreadyBoundException` on `rename`?
+3. What error does LDAP result code `68` represent? How does it differ from `32` and `50`?
+4. Why must you not call `rebind(newDn, ...)` to resolve a conflict?
+5. After a rename times out, what must be verified before retrying?
 
-**Ghi nhớ:** Kiểm tra DN đích giúp thông báo sớm, nhưng không thay thế kiểm tra nhất quán của LDAP server. Với Spring LDAP, xây DN chính xác, xử lý `NameAlreadyBoundException` từ `LdapTemplate.rename()`, giữ tách biệt lỗi trùng DN với lỗi quyền, thiếu entry và mất kết nối, đồng thời không ghi đè dữ liệu của entry đang chiếm DN đích.
+**Key takeaway:** Checking the destination DN enables early feedback, yet never replaces the LDAP server's consistency enforcement. With Spring LDAP, construct DNs accurately, handle `NameAlreadyBoundException` from `LdapTemplate.rename()`, keep duplicate-DN errors distinct from permission, missing-entry, and connection errors, and never overwrite data belonging to an entry already occupying the destination DN.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 — LDAPv3: Modify DN và result codes](https://www.rfc-editor.org/rfc/rfc4511.html)
+- [RFC 4511 — LDAPv3: Modify DN and result codes](https://www.rfc-editor.org/rfc/rfc4511.html)
 - [Spring LDAP Javadoc — LdapOperations](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapOperations.html)
 - [Spring LDAP Javadoc — LdapTemplate](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
 - [Spring LDAP Javadoc — NameAlreadyBoundException](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/NameAlreadyBoundException.html)

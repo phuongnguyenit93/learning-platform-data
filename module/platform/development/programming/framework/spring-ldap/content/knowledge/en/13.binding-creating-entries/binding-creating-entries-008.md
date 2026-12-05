@@ -1,8 +1,8 @@
-# Kiểm tra dữ liệu trước khi tạo entry trong Spring LDAP
+# Validating Data Before Creating an Entry in Spring LDAP
 
-## 1. Từ một yêu cầu API đến một LDAP Add an toàn
+## 1. From an API Request to a Safe LDAP Add
 
-Một ứng dụng quản lý danh tính có thể nhận yêu cầu tạo người dùng từ API, hệ thống nhân sự hoặc một tác vụ đồng bộ. Ví dụ:
+An identity management application may receive a user-creation request from an API, an HR system, or a sync job. For example:
 
 ~~~json
 {
@@ -14,36 +14,36 @@ Một ứng dụng quản lý danh tính có thể nhận yêu cầu tạo ngư�
 }
 ~~~
 
-Với **Spring LDAP**, một lối triển khai là chuyển dữ liệu thành đối tượng **DirContextAdapter** rồi gọi **LdapTemplate.bind(context)**. Tuy nhiên, nếu lập tức gửi dữ liệu chưa kiểm tra, server có thể từ chối vì DN trùng, parent không tồn tại, thiếu thuộc tính bắt buộc, object class không tương thích, ACL không cho phép, hoặc giá trị vi phạm schema.
+With **Spring LDAP**, one implementation approach is converting the data into a **DirContextAdapter** object and calling **LdapTemplate.bind(context)**. However, if unvalidated data is sent immediately, the server may reject it due to duplicate DNs, nonexistent parents, missing required attributes, incompatible object classes, disallowed ACLs, or schema-violating values.
 
-**Kiểm tra dữ liệu trước khi tạo entry** là bước xác minh hợp đồng đầu vào, định danh/DN, vị trí tạo, tập thuộc tính và những chính sách nghiệp vụ có thể kiểm tra tại client. Nó giúp phát hiện sớm yêu cầu sai, giảm thao tác LDAP không cần thiết và đưa ra phản hồi rõ ràng. Nhưng **pre-validation không thay thế LDAP server**, nơi vẫn quyết định cuối cùng về schema, quyền, trùng DN và trạng thái đồng thời.
+**Validating data before creating an entry** is the step of verifying the input contract, identifier/DN, creation location, attribute set, and business policies that can be checked client-side. It catches invalid requests early, avoids unnecessary LDAP round trips, and returns clear feedback. Yet **pre-validation does not replace the LDAP server**, which still makes the final decision on schema, permissions, DN collisions, and concurrency state.
 
-Bài học thuộc chương **Bind và tạo entry** của module **Spring LDAP**, liên kết các kiến thức DN, schema, filter, tìm kiếm và thao tác entry bằng **LdapTemplate**, **LdapClient** hoặc ODM với TLS, xác thực, pooling, xử lý lỗi và kiểm thử truy cập thư mục an toàn.
+This lesson belongs to the **Binding and Creating Entries** chapter of the **Spring LDAP** module, linking knowledge of DNs, schemas, filters, searching, and entry operations using **LdapTemplate**, **LdapClient**, or ODM with TLS, authentication, pooling, error handling, and safe directory access testing.
 
-**Mục tiêu sau bài học:** bạn sẽ biết kiểm tra dữ liệu để tạo LDAP entry hợp lệ, phân biệt validation và quyền của server, xây DN an toàn, thiết kế DTO/Bean Validation, hiểu giới hạn của pre-check uniqueness, triển khai thao tác Add, kiểm thử và xử lý các lỗi quan trọng.
+**Lesson objectives:** you will learn how to validate data to create valid LDAP entries, distinguish validation from server permissions, construct safe DNs, design DTOs/Bean Validation, understand the limits of uniqueness pre-checks, implement Add operations, test, and handle critical errors.
 
-### Bind tạo entry và Bind xác thực không giống nhau
+### Binding to Create an Entry vs. Binding to Authenticate Are Not the Same
 
-Trong ngữ cảnh Spring LDAP/JNDI, `LdapTemplate.bind(context)` dùng để **tạo một entry** tương đương LDAP **Add**. Từ “Bind” trong giao thức LDAP còn chỉ thao tác **xác thực** một danh tính trên kết nối. Không được nhầm hai việc này:
+In Spring LDAP/JNDI, `LdapTemplate.bind(context)` is used to **create an entry**, equivalent to LDAP **Add**. The word "Bind" in the LDAP protocol also refers to **authenticating** an identity on a connection. Do not confuse these two actions:
 
-| Công việc | API/khái niệm | Tác dụng |
+| Task | API/concept | Effect |
 | --- | --- | --- |
-| Tạo entry | `LdapTemplate.bind(context)` | Gửi LDAP Add cho DN mới |
-| Xác thực mật khẩu | LDAP Bind, `authenticate(...)` | Kiểm tra danh tính và credentials |
-| Sửa entry | `modifyAttributes(...)` | Gửi LDAP Modify |
-| Đổi RDN hoặc di chuyển | `rename(oldDn, newDn)` | Gửi LDAP Modify DN |
-| Xóa entry | `unbind(dn)` | Gửi LDAP Delete |
+| Create entry | `LdapTemplate.bind(context)` | Sends LDAP Add for a new DN |
+| Password authentication | LDAP Bind, `authenticate(...)` | Verifies identity and credentials |
+| Modify entry | `modifyAttributes(...)` | Sends LDAP Modify |
+| Change RDN or move | `rename(oldDn, newDn)` | Sends LDAP Modify DN |
+| Delete entry | `unbind(dn)` | Sends LDAP Delete |
 
-Entry có UID, tên và họ hợp lệ **chưa đồng nghĩa tài khoản đã được cấp quyền đăng nhập**. Cấp phát thông tin xác thực và chính sách mật khẩu là quy trình riêng, không nên tự lưu mật khẩu plaintext vào entry chỉ để thao tác Add thành công.
+An entry with a valid UID, common name, and surname **does not automatically mean the account is authorized to log in**. Credential provisioning and password policies belong to a separate workflow; never write plaintext passwords into an entry just to make Add succeed.
 
-## 2. Một entry hợp lệ cần đáp ứng những điều kiện nào?
+## 2. What Conditions Must a Valid Entry Satisfy?
 
-Xét cấu trúc thư mục thử nghiệm:
+Consider a test directory structure:
 
 ~~~text
 dc=example,dc=org
 |
-+-- ou=people                  <-- OU đã tồn tại
++-- ou=people                  <-- Existing OU
 |   +-- uid=alice
 |   +-- ou=engineering
 |       +-- uid=bob
@@ -56,7 +56,7 @@ dc=example,dc=org
     +-- cn=directory-editor
 ~~~
 
-Dữ liệu dự kiến tạo:
+Data planned to be created:
 
 ~~~ldif
 dn: uid=training-01,ou=people,dc=example,dc=org
@@ -72,73 +72,73 @@ telephoneNumber: +84 28 1111 2222
 telephoneNumber: +84 28 3333 4444
 ~~~
 
-Trước khi gọi Add, cần trả lời:
+Before calling Add, answer these questions:
 
-| Nhóm kiểm tra | Câu hỏi | Ví dụ |
+| Check group | Question | Example |
 | --- | --- | --- |
-| Hợp đồng đầu vào | Trường bắt buộc có mặt, không rỗng, đúng kiểu/độ dài? | `uid`, `cn`, `sn` |
-| Định danh | UID hợp chính sách? RDN nhất quán? | `uid=training-01` |
-| Vị trí | Parent OU có tồn tại và nằm trong vùng được phép? | `ou=people` |
-| Schema | `objectClass`, `MUST`, `MAY` và cú pháp hợp lệ? | `inetOrgPerson` |
-| Tính đa trị | Số lượng/phân bố giá trị thuộc tính đúng? | Hai `telephoneNumber` |
-| Nghiệp vụ | Cần unique UID trên cả subtree hay chỉ không trùng DN? | Định danh nhân viên |
-| Quyền truy cập | Tài khoản dịch vụ có quyền Add tại OU? | `directory-editor` |
-| Đồng thời | Request khác có thể tạo trùng trước không? | LDAP result code 68 |
+| Input contract | Required fields present, non-blank, valid type/length? | `uid`, `cn`, `sn` |
+| Identifier | Does UID comply with policy? Is RDN consistent? | `uid=training-01` |
+| Location | Does the parent OU exist and sit inside an allowed region? | `ou=people` |
+| Schema | Are `objectClass`, `MUST`, `MAY`, and syntax valid? | `inetOrgPerson` |
+| Multi-valued fields | Are value counts/distribution valid? | Two `telephoneNumber`s |
+| Business rules | Need subtree-wide unique UID or only non-duplicate DN? | Employee ID |
+| Access permissions | Does the service account have Add permission in the OU? | `directory-editor` |
+| Concurrency | Could another request create a duplicate first? | LDAP result code 68 |
 
-Một số kiểm tra có thể làm trước ở Java. Một số khác phải để **LDAP server** kiểm tra tại thời điểm Add.
+Some checks can run upfront in Java. Others must be evaluated by the **LDAP server** at the moment of Add.
 
-### 2.1. Bảng phân quyền trách nhiệm validation
+### 2.1. Validation Responsibility Matrix
 
-| Điều kiện | Kiểm tra ở Java | Server kiểm tra cuối cùng |
+| Condition | Checked in Java | Final check by server |
 | --- | --- | --- |
-| Trường không rỗng hoặc giới hạn API | Có | Có thể không áp cùng policy |
-| Regex UID nội bộ | Có | Naming constraints có thể khác |
-| DN đúng cú pháp | Có, với `LdapNameBuilder` | Có |
-| Parent DN tồn tại | Có thể lookup hỗ trợ | **Có tại thời điểm Add** |
-| DN chưa tồn tại | Có thể lookup trước | **Có tại thời điểm Add** |
-| Object class và thuộc tính MUST/MAY | Có theo kiến thức schema | **Có** |
-| Thuộc tính SINGLE-VALUE, format | Có thể kiểm tra trước | **Có** |
-| UID duy nhất trên toàn subtree | Có thể search hỗ trợ | Không mặc định; cần chính sách server |
-| Quyền Add của bind identity | Có thể dự đoán | **ACL phía server quyết định** |
-| Không có request khác tạo đồng thời | Không thể khẳng định bằng một lookup | Add tại server quyết định trùng DN |
+| Non-blank fields or API limits | Yes | May not enforce the same policy |
+| Internal UID regex | Yes | Naming constraints may differ |
+| Syntactically valid DN | Yes, with `LdapNameBuilder` | Yes |
+| Parent DN exists | Can lookup as helper | **Yes at Add time** |
+| DN does not exist yet | Can pre-lookup | **Yes at Add time** |
+| Object class and MUST/MAY attributes | Yes per schema knowledge | **Yes** |
+| SINGLE-VALUE attributes, format | Can pre-validate | **Yes** |
+| Subtree-wide unique UID | Can search as helper | Not by default; requires server policy |
+| Add permission of bind identity | Can predict | **Server-side ACL decides** |
+| No concurrent conflicting creation | Cannot guarantee via lookup | Server Add resolves DN conflicts |
 
-**Kết luận quan trọng:** nếu pre-check đều PASS, vẫn cần xử lý ngoại lệ từ `LdapTemplate.bind`. Không nên coi validator là bằng chứng rằng mọi thao tác ghi sau đó chắc chắn thành công.
+**Key takeaway:** even if all pre-checks PASS, you must still handle exceptions from `LdapTemplate.bind`. Never treat a validator as proof that every subsequent write will succeed.
 
-## 3. Kiểm tra DN và RDN trước khi tạo
+## 3. Validating DNs and RDNs Before Creation
 
-DN mới trong ví dụ:
+New DN in the example:
 
 ~~~text
 uid=training-01,ou=people,dc=example,dc=org
 |-------------| |--------| |---------------|
-      RDN       OU cha       Hậu tố vùng tên
+      RDN       Parent OU     Namespace suffix
 ~~~
 
-Giả sử `LdapContextSource` đã cấu hình:
+Suppose `LdapContextSource` is configured with:
 
 ~~~text
 base = dc=example,dc=org
 ~~~
 
-DN tương đối đưa vào `LdapTemplate` thường là:
+The relative DN passed to `LdapTemplate` is typically:
 
 ~~~text
 uid=training-01,ou=people
 ~~~
 
-Không lặp lại `dc=example,dc=org` vào DN tương đối nếu base đã được đặt trong ContextSource.
+Do not repeat `dc=example,dc=org` in the relative DN if the base is already set on ContextSource.
 
-### 3.1. Tránh nối DN từ chuỗi đầu vào
+### 3.1. Avoid Concatenating DNs from Input Strings
 
-**Cách không an toàn:**
+**Unsafe approach:**
 
 ~~~java
 String unsafeDn = "uid=" + inputUid + ",ou=people";
 ~~~
 
-Một UID có dấu phẩy, dấu cộng, dấu bằng hoặc các ký tự DN đặc biệt có thể thay đổi cách chuỗi được diễn giải.
+A UID containing commas, plus signs, equals signs, or special DN characters can alter how the string is parsed.
 
-**Dùng bộ dựng DN có cấu trúc:**
+**Use a structured DN builder:**
 
 ~~~java
 import javax.naming.Name;
@@ -149,33 +149,33 @@ Name relativeDn = LdapNameBuilder.newInstance("ou=people")
         .build();
 ~~~
 
-`LdapNameBuilder` xử lý cấu trúc và escaping RDN. Nó **không** thay validation nghiệp vụ: UID có thể được escape đúng nhưng vẫn bị từ chối do quy tắc tên của tổ chức.
+`LdapNameBuilder` handles DN structure and RDN escaping. It **does not** replace business validation: a UID may be properly escaped yet still be rejected by organizational naming rules.
 
-### 3.2. Quy tắc UID là chính sách của từng tổ chức
+### 3.2. UID Rules Are Organization-Specific Policies
 
-Một ví dụ policy hợp lý trong hệ thống đào tạo:
+A reasonable policy example in a training system:
 
 ~~~regex
 ^[a-z][a-z0-9._-]{2,31}$
 ~~~
 
-Quy tắc này cho phép UID dài 3–32 ký tự ASCII, bắt đầu bằng chữ thường rồi gồm chữ thường, số, dấu chấm, dấu gạch dưới hoặc gạch ngang. Đây là **ví dụ ứng dụng**, không phải chuẩn bắt buộc cho mọi LDAP directory. Có hệ thống dùng Unicode, hệ thống dùng `cn` làm RDN, hoặc yêu cầu những ký tự khác.
+This rule allows 3–32 ASCII character UIDs, starting with a lowercase letter followed by lowercase letters, digits, dots, underscores, or hyphens. This is an **application example**, not a mandatory standard across all LDAP directories. Some systems allow Unicode, some use `cn` as the RDN, or require different character sets.
 
-Không tự động `trim()` hoặc chuyển chữ hoa thành chữ thường nếu quy trình không quy định rõ. Nếu có chuẩn hóa, phải thực hiện nhất quán **trước** khi tính DN, kiểm tra uniqueness và đặt thuộc tính.
+Do not automatically `trim()` or lowercase values unless the workflow explicitly specifies it. If normalization is applied, perform it consistently **before** constructing the DN, checking uniqueness, and setting attributes.
 
-### 3.3. RDN và thuộc tính phải nhất quán
+### 3.3. RDN and Attributes Must Be Consistent
 
-Với DN `uid=training-01,...`, entry cần có thuộc tính `uid` phù hợp với RDN và naming rules của server. Không dùng một trường bên ngoài để tạo DN nhưng lại ghi giá trị UID khác.
+With DN `uid=training-01,...`, the entry needs a `uid` attribute matching the RDN and server naming rules. Do not use one external field to construct the DN while writing a different UID value.
 
-Một số server từ chối entry nếu giá trị RDN không có mặt hoặc bị mâu thuẫn với thuộc tính được khai báo. Việc kiểm tra cùng một biến UID khi dựng DN và đặt attribute giúp phòng lỗi từ ứng dụng.
+Some servers reject entries if the RDN value is absent or conflicts with declared attributes. Using the same UID variable when building both the DN and the attribute prevents application-level inconsistencies.
 
-### 3.4. OU đích phải là giá trị đáng tin cậy
+### 3.4. Target OU Must Be a Trusted Value
 
-Nếu endpoint chỉ được phép thêm user dưới `ou=people`, hãy cố định hoặc chọn OU từ một **allowlist phía ứng dụng**. Không cho client gửi một chuỗi `baseDn` tùy ý để đặt entry vào những nhánh khác. Escaping DN đúng vẫn không có nghĩa vị trí tạo đó được phép về nghiệp vụ.
+If an endpoint is only permitted to add users under `ou=people`, hardcode it or select the OU from an **application-side allowlist**. Never let clients pass an arbitrary `baseDn` string to place entries into other branches. Proper DN escaping does not mean that target location is authorized by business rules.
 
-## 4. Kiểm tra objectClass và MUST/MAY trong schema
+## 4. Checking objectClass and MUST/MAY in the Schema
 
-Với schema LDAP thường gặp, `inetOrgPerson` kế thừa:
+Under common LDAP schemas, `inetOrgPerson` inherits:
 
 ~~~text
 top
@@ -187,23 +187,23 @@ organizationalPerson
 inetOrgPerson
 ~~~
 
-`person` yêu cầu `cn` và `sn`. `inetOrgPerson` thường cho phép `uid`, `mail` và `telephoneNumber`. Server có thể dùng schema mở rộng hoặc chính sách bổ sung, vì thế schema đang chạy là nguồn xác thực cuối cùng.
+`person` requires `cn` and `sn`. `inetOrgPerson` typically permits `uid`, `mail`, and `telephoneNumber`. A server may use extended schemas or extra policies, so the running schema is the final source of truth.
 
-| Thuộc tính | Giá trị ví dụ | Ghi chú |
+| Attribute | Example value | Notes |
 | --- | --- | --- |
-| `objectClass` | top, person, organizationalPerson, inetOrgPerson | Thuộc tính đa trị; xác định cấu trúc entry |
-| `cn` | Training User | Bắt buộc qua `person` |
-| `sn` | User | Bắt buộc qua `person` |
-| `uid` | training-01 | Dùng cho RDN và định danh theo policy |
-| `mail` | training-01@example.org | Thường tùy chọn theo schema |
-| `telephoneNumber` | Hai số điện thoại | Có thể có nhiều giá trị |
-| `description` | training | Tùy chọn, có thể nhiều giá trị |
+| `objectClass` | top, person, organizationalPerson, inetOrgPerson | Multi-valued attribute; defines entry structure |
+| `cn` | Training User | Required via `person` |
+| `sn` | User | Required via `person` |
+| `uid` | training-01 | Used for RDN and identifier per policy |
+| `mail` | training-01@example.org | Typically optional per schema |
+| `telephoneNumber` | Two phone numbers | Can hold multiple values |
+| `description` | training | Optional, can hold multiple values |
 
-**MUST/MAY khác quy tắc API.** Một thuộc tính MAY theo schema vẫn có thể bắt buộc trong nghiệp vụ, ví dụ một hệ thống chỉ tạo hồ sơ khi có email doanh nghiệp. Khi đó service phải validate email, nhưng không nên nói rằng `mail` là MUST của mọi entry `inetOrgPerson`.
+**MUST/MAY differs from API rules.** A `MAY` attribute in the schema can still be required by business logic—for example, a system only creating profiles when a corporate email is supplied. In that case, the service must validate email, without claiming `mail` is a schema `MUST` for every `inetOrgPerson`.
 
-### 4.1. Đừng cho người dùng tự quyết định objectClass
+### 4.1. Do Not Let Users Choose objectClass Freely
 
-**Nên cấu hình từ code tin cậy:**
+**Configure from trusted code:**
 
 ~~~java
 entry.setAttributeValues("objectClass", new String[] {
@@ -211,7 +211,7 @@ entry.setAttributeValues("objectClass", new String[] {
 });
 ~~~
 
-**Không nên cho phép:**
+**Do not allow:**
 
 ~~~java
 entry.setAttributeValues(
@@ -220,18 +220,18 @@ entry.setAttributeValues(
 );
 ~~~
 
-Cho client tùy ý chọn class có thể khiến entry sai schema hoặc chạm đến các thuộc tính/quyền không được sản phẩm dự kiến. Nếu có nhiều loại entry, nên ánh xạ một enum/loại hợp lệ sang tập object class đã được phê duyệt.
+Letting clients pick arbitrary classes can break schema compliance or expose attributes/permissions unintended by the product. If multiple entry types exist, map an approved enum/type to a vetted set of object classes.
 
-### 4.2. Không nhầm đa trị với chuỗi có dấu phẩy
+### 4.2. Do Not Confuse Multi-Valued with Comma-Separated Strings
 
-**Sai nếu muốn hai giá trị LDAP:**
+**Wrong if intending two LDAP values:**
 
 ~~~java
 entry.setAttributeValue("telephoneNumber",
         "+84 28 1111 2222, +84 28 3333 4444");
 ~~~
 
-Đây chỉ là **một giá trị String**. Với thuộc tính cho phép nhiều giá trị, sử dụng:
+This is **a single String value**. For attributes allowing multiple values, use:
 
 ~~~java
 entry.setAttributeValues("telephoneNumber", new String[] {
@@ -240,19 +240,19 @@ entry.setAttributeValues("telephoneNumber", new String[] {
 });
 ~~~
 
-Cần kiểm tra danh sách không có null, phần tử rỗng, quá dài, trùng theo policy, hoặc vượt số lượng mà API cho phép. Không coi thứ tự giá trị của attribute đa trị LDAP là thứ tự ưu tiên được bảo đảm.
+Check that the list contains no nulls, blank elements, overly long strings, policy-disallowed duplicates, or more items than permitted by the API. Do not treat the order of values in a multi-valued LDAP attribute as a guaranteed priority order.
 
-### 4.3. Thuộc tính nhị phân và do server quản lý
+### 4.3. Binary and Server-Managed Attributes
 
-Một số thuộc tính chứa `byte[]` (ảnh/chứng chỉ), không phải text. Các operational attributes như `entryUUID`, `createTimestamp` và `modifyTimestamp` thường được server quản lý, không nên ghi tùy ý lúc Add. Cần xác nhận kiểu dữ liệu, kích thước và quyền với schema cụ thể.
+Some attributes hold `byte[]` (photos/certificates) rather than text. Operational attributes like `entryUUID`, `createTimestamp`, and `modifyTimestamp` are typically server-managed and should not be written arbitrarily during Add. Verify data types, sizes, and permissions against the exact schema.
 
-### 4.4. LDAP server vẫn là thẩm quyền schema
+### 4.4. The LDAP Server Remains the Schema Authority
 
-Validator Java có thể phản ánh một phần schema để đưa lỗi dễ hiểu, nhưng bản schema trên LDAP server có thể thay đổi hoặc khác giữa môi trường. Nếu cần đối chiếu schema, hãy dùng tài liệu quản trị hoặc cơ chế schema discovery (như `subschemaSubentry`) với quyền phù hợp. Không tự thay schema production chỉ để một request sai được chấp nhận.
+A Java validator can mirror parts of the schema to give clear errors, but the schema on the LDAP server can change or vary across environments. When cross-checking the schema, consult administrative docs or schema discovery mechanisms (such as `subschemaSubentry`) with appropriate permissions. Never modify a production schema just to let an invalid request pass.
 
-## 5. Bean Validation cho dữ liệu đầu vào
+## 5. Bean Validation for Input Data
 
-Ví dụ Java 17 record với Jakarta Bean Validation, thích hợp trong ứng dụng Spring Boot hiện đại:
+Java 17 record example with Jakarta Bean Validation, well suited for modern Spring Boot applications:
 
 ~~~java
 import java.util.List;
@@ -284,55 +284,55 @@ public record CreatePersonRequest(
 ) {}
 ~~~
 
-Những annotation này có ý nghĩa:
+What these annotations mean:
 
-- `@NotBlank`: trường bắt buộc không null/rỗng/toàn khoảng trắng.
-- `@Pattern`: UID tuân theo **policy minh họa**, không đại diện mọi LDAP server.
-- `@Size`: giới hạn độ dài hoặc số phần tử theo hợp đồng API.
-- `@Email`: hỗ trợ kiểm tra format cơ bản, **không chứng minh email tồn tại hoặc nhận được thư**; null được chấp nhận khi email tùy chọn.
-- `List<@NotBlank String>`: phần tử phone không được rỗng, nhưng chưa chứng minh format số điện thoại đáp ứng yêu cầu một quốc gia.
+- `@NotBlank`: required field, not null/empty/whitespace-only.
+- `@Pattern`: UID complies with an **illustrative policy**, not representative of every LDAP server.
+- `@Size`: limits length or element count per API contract.
+- `@Email`: provides basic format checking, **does not prove the email exists or can receive mail**; null is permitted when email is optional.
+- `List<@NotBlank String>`: phone elements cannot be blank, though this does not prove phone numbers match a country-specific format.
 
-**Annotation không tự chạy** khi record được khởi tạo. Ứng dụng phải có Bean Validation provider và gọi `Validator.validate(...)`, hoặc cấu hình method validation / `@Valid` tại Spring MVC đúng cách. Với các bản Spring cũ, package có thể là `javax.validation` thay vì `jakarta.validation`.
+**Annotations do not execute automatically** when a record is instantiated. The application must have a Bean Validation provider and call `Validator.validate(...)`, or configure method validation / `@Valid` properly in Spring MVC. On older Spring versions, the package may be `javax.validation` instead of `jakarta.validation`.
 
-### 5.1. Quy tắc nhiều trường
+### 5.1. Cross-Field Rules
 
-Một số yêu cầu cần domain validation riêng:
+Some requirements need custom domain validation:
 
-- Email bắt buộc nếu account thuộc loại nhân viên nhưng tùy chọn với tài khoản thực tập.
-- Không cho phép phoneNumbers trùng; nếu cần theo E.164, dùng validator định dạng chuyên biệt.
-- UID có thể cần không nằm trong danh sách từ khóa dự trữ.
-- Thuộc tính mở rộng nào được ghi phụ thuộc vào loại tài khoản đã được phê duyệt.
-- Mọi thao tác cần được người gọi **ủy quyền**, không chỉ có DTO hợp lệ.
+- Email is required for employee accounts yet optional for intern accounts.
+- Duplicate `phoneNumbers` are disallowed; if E.164 format is needed, use a dedicated format validator.
+- UIDs may need to be excluded from a reserved-keywords list.
+- Which extended attributes are written depends on the approved account type.
+- Every operation must be **authorized** for the caller, not merely backed by a valid DTO.
 
-Không nên cố chứa mọi quy tắc trong một regex khó đọc; tách class validator và có test riêng.
+Avoid cramming every rule into an unreadable regex; separate out a validator class with its own tests.
 
-### 5.2. Email và dữ liệu tùy chọn
+### 5.2. Email and Optional Data
 
-Nếu email là optional, chọn chính sách nhất quán: dùng null để biểu diễn không được cung cấp, hoặc chuẩn hóa chuỗi rỗng thành null có chủ đích. Đừng tự ghi giá trị email rỗng vào LDAP và mong server xử lý như “không có thuộc tính”.
+If email is optional, pick a consistent policy: use `null` to represent omitted values, or deliberately normalize blank strings to `null`. Never write an empty email string into LDAP expecting the server to treat it as "attribute absent".
 
-Với dữ liệu người dùng nhập, validate giá trị trước khi ghi. `DirContextAdapter.setAttributeValue` không phải công cụ xác thực email, phone, permission hoặc schema.
+For user-supplied inputs, validate values before writing. `DirContextAdapter.setAttributeValue` is not a validator for emails, phone numbers, permissions, or schemas.
 
-## 6. Tạo entry sau khi kiểm tra DTO
+## 6. Creating the Entry After DTO Validation
 
-Sơ đồ xử lý tiêu chuẩn:
+Standard processing diagram:
 
 ~~~text
 HTTP / HR source
    |
    v
-Kiểm tra authn/authz của người gọi
+Check caller authn/authz
    |
    v
 Bean Validation + domain validation
    |
    v
-Chọn OU từ cấu hình/allowlist
+Select OU from config/allowlist
    |
    v
-LdapNameBuilder tạo DN tương đối
+LdapNameBuilder builds relative DN
    |
    v
-DirContextAdapter nhận objectClass và attributes
+DirContextAdapter receives objectClass and attributes
    |
    v
 LdapTemplate.bind(entry) --> LDAP Add
@@ -341,11 +341,11 @@ LdapTemplate.bind(entry) --> LDAP Add
    |                            +-- parent + DN uniqueness
    |                            +-- ACL/naming policy
    |
-   +-- Thành công: readback nếu cần
-   +-- Thất bại: phân loại lỗi, không ghi đè
+   +-- Success: readback if needed
+   +-- Failure: classify error, do not overwrite
 ~~~
 
-### 6.1. Cấu hình ContextSource bằng Spring
+### 6.1. Configuring ContextSource with Spring
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -380,7 +380,7 @@ public class LdapConfiguration {
 ~~~
 
 ~~~yaml
-# application.yml: LDAP test; secrets từ môi trường
+# application.yml: test LDAP; secrets from environment
 app:
   ldap:
     url: ${LDAP_URL:ldaps://ldap.example.org:636}
@@ -389,9 +389,9 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Đây là nhóm property `app.ldap.*` **do ứng dụng tự định nghĩa**. Spring Boot còn có các thuộc tính `spring.ldap.*` khi dùng auto-configuration phù hợp. Chọn một cách cấu hình nhất quán, tránh có hai bean `ContextSource` không rõ bean nào được repository sử dụng.
+These `app.ldap.*` properties are **application-defined**. Spring Boot also offers `spring.ldap.*` properties when using auto-configuration. Pick one consistent configuration style to avoid creating two `ContextSource` beans where it is unclear which one repositories use.
 
-### 6.2. Dùng Validator trực tiếp trước LDAP Add
+### 6.2. Using Validator Directly Before LDAP Add
 
 ~~~java
 import java.util.List;
@@ -475,25 +475,25 @@ public class PersonProvisioningService {
 }
 ~~~
 
-Mã minh họa sử dụng Java hiện đại và cần Bean Validation provider, Spring LDAP cùng directory test hợp schema. Hàm `Validator.validate` chạy trước việc dựng entry và mở kết nối LDAP. Các phần tử null trong danh sách phone bị annotation `@NotBlank` của record kiểm tra khi provider hỗ trợ container element constraints.
+This illustrative code uses modern Java and requires a Bean Validation provider, Spring LDAP, and a schema-compatible test directory. `Validator.validate` runs before building the entry or opening an LDAP connection. Null elements inside the phone list are caught by the record's `@NotBlank` annotation when the provider supports container element constraints.
 
-`Set.copyOf(phones)` kiểm tra trùng theo Java equality, **không có nghĩa kết quả khớp mọi matching rule của LDAP server**. Nếu cần format số điện thoại chuẩn, bổ sung policy chuyên biệt. Việc service trả DN không làm entry được tạo trong bộ nhớ; **lời gọi `ldapTemplate.bind(entry)` mới gửi LDAP Add**.
+`Set.copyOf(phones)` checks duplicates using Java equality, **which does not mean it matches every LDAP server matching rule**. If standardized phone formatting is needed, add a dedicated policy. Returning the DN from the service does not mean the entry was created only in memory; **`ldapTemplate.bind(entry)` is what sends the LDAP Add**.
 
-Ứng dụng vẫn phải kiểm tra **quyền người gọi** và dữ liệu định danh nguồn bên ngoài service. Bản thân việc tạo record và gọi validator không tự là một authentication/authorization policy.
+The application must still verify **caller permissions** and upstream identity data outside the service. Constructing a record and invoking a validator does not by itself constitute an authentication/authorization policy.
 
-## 7. Kiểm tra parent OU đúng cách
+## 7. Checking the Parent OU Properly
 
-Một LDAP Add tại:
+An LDAP Add at:
 
 ~~~text
 uid=training-01,ou=people,dc=example,dc=org
 ~~~
 
-đòi hỏi entry cha `ou=people,dc=example,dc=org` tồn tại. LDAP Add **không tự tạo OU cha** khi thêm người dùng.
+requires the parent entry `ou=people,dc=example,dc=org` to exist. LDAP Add **does not automatically create the parent OU** when adding a user.
 
-Nếu OU đã được triển khai cố định, không nhất thiết phải lookup parent trước mọi lần Add. Việc đó có thể tăng round trip mà không bảo đảm parent vẫn tồn tại tại thời điểm Add. Tuy nhiên, kiểm tra một lần trong cấu hình/health check có thể giúp phát hiện sai base.
+If the OU is statically provisioned, it is not always necessary to look up the parent before every single Add. Doing so adds round trips without guaranteeing the parent still exists at Add time. However, checking it once during startup configuration/health checks helps catch wrong base DNs.
 
-Ví dụ kiểm tra entry cha có thể lookup được:
+Example checking whether the parent entry is visible via lookup:
 
 ~~~java
 import org.springframework.ldap.core.AttributesMapper;
@@ -504,34 +504,34 @@ Boolean parentVisible = ldapTemplate.lookup(
 );
 ~~~
 
-Ví dụ giả định `ContextSource.base = dc=example,dc=org`. **Không thấy parent không luôn chứng minh nó không tồn tại**, vì ACL, sai credentials hoặc lỗi kết nối có thể che khuất. Server vẫn kiểm tra parent và quyền Add tại thời điểm tạo.
+The example assumes `ContextSource.base = dc=example,dc=org`. **Not seeing the parent does not always prove it does not exist**, because ACLs, bad credentials, or connection errors can obscure it. The server still checks parent existence and Add permissions at creation time.
 
-Đừng tự thêm chức năng tạo OU thiếu trong endpoint tạo người dùng nếu không có yêu cầu và phê duyệt quản trị. Cấu trúc OU, naming context và ACL thuộc phạm vi quản lý directory.
+Never automatically add logic to create missing OUs inside a user-creation endpoint without explicit requirements and administrative approval. OU structure, naming contexts, and ACLs belong to directory administration.
 
-## 8. Trùng DN và trùng UID không phải cùng một ràng buộc
+## 8. Duplicate DN and Duplicate UID Are Not the Same Constraint
 
-### 8.1. DN là vị trí duy nhất của entry
+### 8.1. A DN Is an Entry's Unique Location
 
-Nếu đã tồn tại:
+If the following already exists:
 
 ~~~text
 uid=training-01,ou=people,dc=example,dc=org
 ~~~
 
-thì Add thêm một entry vào **đúng DN đó** thường bị từ chối với LDAP result code **68 — entryAlreadyExists**. Đây là nguyên tắc uniqueness của DN trong cùng vùng tên directory.
+then adding another entry at **that exact DN** normally fails with LDAP result code **68 — entryAlreadyExists**. This is the principle of DN uniqueness within the same directory namespace.
 
-### 8.2. UID có thể trùng ở hai OU khác nhau
+### 8.2. A UID Can Be Duplicated Across Two Different OUs
 
 ~~~text
 uid=alex,ou=engineering,ou=people,dc=example,dc=org
 uid=alex,ou=sales,ou=people,dc=example,dc=org
 ~~~
 
-Hai entry có DN khác nhau. Nếu sản phẩm yêu cầu `uid` duy nhất **trên toàn subtree**, cần chính sách enforce uniqueness hoặc một bộ cấp phát định danh/điều phối đáng tin cậy. LDAP DN uniqueness tự nó **không đảm bảo uniqueness cho UID qua các OU**.
+These two entries have distinct DNs. If the product requires `uid` to be unique **across an entire subtree**, you need an enforced uniqueness policy or a reliable centralized identifier allocator/coordinator. LDAP DN uniqueness by itself **does not guarantee UID uniqueness across OUs**.
 
-### 8.3. Search trước Add là pre-check hỗ trợ, không phải khóa
+### 8.3. Searching Before Add Is a Helper Pre-Check, Not a Lock
 
-Một kiểm tra nghiệp vụ có thể sử dụng query builder:
+A business check can use the query builder:
 
 ~~~java
 import org.springframework.ldap.query.LdapQuery;
@@ -551,123 +551,123 @@ boolean uidSeen = !ldapTemplate.search(
 ).isEmpty();
 ~~~
 
-Builder escape **giá trị LDAP filter**, khác với escaping **DN/RDN**. Nhưng search vẫn chịu ảnh hưởng ACL, base/scope và replication. Nếu tài khoản không thấy một OU, kết quả “không có UID” không chứng minh UID chưa tồn tại.
+The builder escapes **LDAP filter values**, which differs from escaping **DNs/RDNs**. Yet search is still subject to ACLs, base/scope, and replication. If the account cannot see an OU, a "UID not found" result does not prove the UID does not exist.
 
-### 8.4. Race condition giữa hai request
+### 8.4. Race Condition Between Two Requests
 
 ~~~text
 Request A                         Request B
     |                                 |
-    +-- Search chưa có UID            +-- Search chưa có UID
+    +-- Search: UID not found         +-- Search: UID not found
     |                                 |
-    +-- Add DN mới                    |
-    |                                 +-- Add cùng DN
+    +-- Add new DN                    |
+    |                                 +-- Add same DN
     v                                 v
- Thành công                      Server báo trùng DN
+ Succeeded                      Server reports duplicate DN
 ~~~
 
-Không có lời gọi `lookup` hoặc `search` trước Add nào loại bỏ race condition này. Server quyết định kết quả khi nhận từng Add. Do đó **luôn xử lý lỗi duplicate**, kể cả khi pre-check đều PASS.
+No `lookup` or `search` call before Add eliminates this race condition. The server decides the outcome as it processes each Add. Therefore **always handle duplicate errors**, even when all pre-checks PASS.
 
-### 8.5. Không tự chuyển từ Add lỗi sang Modify
+### 8.5. Do Not Automatically Fall Back from Failed Add to Modify
 
-Nếu Add trả conflict, không tự chuyển sang `modifyAttributes(...)` để ghi đè entry cũ. Entry có thể được tạo bởi người dùng hoặc request khác. Một API tạo mới cần trả conflict hoặc dùng **idempotency policy được định nghĩa trước**, có khả năng xác minh đúng owner và trạng thái entry.
+If Add returns a conflict, do not automatically switch to `modifyAttributes(...)` to overwrite the old entry. That entry may have been created by another user or request. A creation API should return a conflict or follow a **predefined idempotency policy** capable of verifying the exact owner and entry state.
 
-Pre-validation giúp có thông báo lỗi sớm; nó không được dùng làm lý do bỏ qua kiểm tra conflict từ LDAP server.
+Pre-validation helps deliver early error messages; it must never be used as an excuse to skip conflict handling from the LDAP server.
 
-## 9. Bảo mật và quyền truy cập trước khi tạo
+## 9. Security and Access Permissions Before Creation
 
-### 9.1. Người gọi hợp lệ chưa chắc được phép Add
+### 9.1. A Valid Request Payload Does Not Mean the Caller Is Permitted to Add
 
-Endpoint tạo người dùng phải xác minh danh tính và **ủy quyền người gọi** tại tầng ứng dụng. Có JSON hợp lệ không đồng nghĩa người đó được phép cấp phát tài khoản.
+A user-creation endpoint must verify the identity and **authorization of the caller** at the application layer. Valid JSON does not mean that caller is allowed to provision accounts.
 
-Tài khoản bind của service cũng phải theo nguyên tắc least privilege:
+The service bind account must also follow the principle of least privilege:
 
-| Identity | Công việc | Quyền nên hạn chế |
+| Identity | Task | Permissions to restrict |
 | --- | --- | --- |
-| Reader | Search/lookup | Không Add/Delete/sửa schema |
-| Directory editor/provisioner | Thêm entry ở OU đã phê duyệt | Không quyền quản trị toàn directory |
-| Admin | Vận hành schema/ACL và cấu trúc thư mục | Không dùng làm credential mặc định của API |
+| Reader | Search/lookup | No Add/Delete/schema modification |
+| Directory editor/provisioner | Add entries in approved OUs | No directory-wide admin rights |
+| Admin | Manage schema/ACL and directory structure | Never use as default API credential |
 
-`ContextSource.getReadWriteContext()` **không tự cấp quyền ghi**. LDAP server dựa vào bind identity và ACL để chấp nhận hoặc từ chối Add.
+`ContextSource.getReadWriteContext()` **does not grant write permissions on its own**. The LDAP server relies on the bind identity and ACLs to allow or deny Add.
 
-### 9.2. TLS và secrets
+### 9.2. TLS and Secrets
 
-- **LDAPS** dùng TLS từ đầu; xác minh chuỗi chứng chỉ và hostname.
-- Với `ldap://` và **StartTLS**, phải thực sự nâng cấp TLS **trước** khi gửi simple bind password và dữ liệu nhạy cảm; URL `ldap://` không tự bật StartTLS.
-- Không tắt xác minh chứng chỉ để “làm cho môi trường test hoạt động”.
-- Mật khẩu dịch vụ từ secret manager hoặc biến môi trường bảo vệ; không hard-code hay ghi log.
-- DN và thuộc tính có thể chứa dữ liệu cá nhân; chỉ log những trường được phép và giảm thiểu chi tiết diagnostic.
+- **LDAPS** uses TLS from the start; verify the certificate chain and hostname.
+- With `ldap://` and **StartTLS**, actually upgrade to TLS **before** sending simple-bind passwords and sensitive data; an `ldap://` URL does not enable StartTLS automatically.
+- Never disable certificate verification just to "make the test environment work".
+- Source service passwords from a secret manager or protected environment variables; never hardcode or log them.
+- DNs and attributes can contain personal data; log only permitted fields and minimize diagnostic details.
 
-### 9.3. Allowlist thuộc tính khi xây adapter
+### 9.3. Attribute Allowlist When Building the Adapter
 
-**Không nên dùng map attribute tùy ý từ client:**
+**Do not accept arbitrary attribute maps from clients:**
 
 ~~~java
-// Rủi ro nếu tên thuộc tính đến từ input chưa kiểm soát:
+// Risky if attribute name comes from uncontrolled input:
 entry.setAttributeValue(clientAttributeName, clientValue);
 ~~~
 
-Client có thể cố tạo các thuộc tính nhạy cảm hoặc không được schema cho phép. **Nên map từng trường đã phê duyệt** như `uid`, `cn`, `sn`, `mail` và `telephoneNumber` theo DTO và quyền nghiệp vụ.
+A client could try writing sensitive attributes or ones disallowed by the schema. **Map each approved field explicitly** such as `uid`, `cn`, `sn`, `mail`, and `telephoneNumber` according to the DTO and business permissions.
 
-Validation cho tên attribute không chỉ là escaping: **tên thuộc tính phải thuộc allowlist**, còn giá trị phải đúng định dạng/kiểu/số lượng. 
+Validating attribute names is more than escaping: **attribute names must belong to an allowlist**, and values must conform to expected formats/types/counts.
 
 
-## 10. Phân loại lỗi LDAP: validator không thay thế phản hồi của server
+## 10. Classifying LDAP Errors: Validators Do Not Replace Server Responses
 
-Ngay cả khi DTO và adapter hợp lệ tại client, server vẫn có thể từ chối LDAP Add. Các mã thường gặp gồm:
+Even when the DTO and adapter are valid client-side, the server can still reject LDAP Add. Common codes include:
 
-| LDAP result | Tên phổ biến | Nguyên nhân cần điều tra |
+| LDAP result | Common name | Root cause to investigate |
 | --- | --- | --- |
-| **68** | `entryAlreadyExists` | DN đã có entry |
-| **32** | `noSuchObject` | Parent/base DN không tồn tại hoặc không được thấy |
-| **34** | `invalidDNSyntax` | DN không hợp cú pháp |
-| **65** | `objectClassViolation` | Thiếu thuộc tính MUST, object class sai hoặc có thuộc tính không được phép |
-| **17** | `undefinedAttributeType` | Attribute type chưa có trong schema |
-| **21** | `invalidAttributeSyntax` | Giá trị không hợp syntax của attribute type |
-| **19** | `constraintViolation` | Vi phạm SINGLE-VALUE hoặc ràng buộc khác |
-| **50** | `insufficientAccessRights` | Tài khoản dịch vụ không được tạo entry trong OU |
-| **53** | `unwillingToPerform` | Server từ chối theo chính sách |
-| Lỗi kết nối/TLS/bind | Tùy provider | Endpoint, truststore, credentials hoặc mạng không phù hợp |
+| **68** | `entryAlreadyExists` | DN already has an entry |
+| **32** | `noSuchObject` | Parent/base DN does not exist or is invisible |
+| **34** | `invalidDNSyntax` | DN has invalid syntax |
+| **65** | `objectClassViolation` | Missing MUST attribute, wrong object class, or disallowed attribute |
+| **17** | `undefinedAttributeType` | Attribute type not in schema |
+| **21** | `invalidAttributeSyntax` | Value does not match attribute type syntax |
+| **19** | `constraintViolation` | Violates SINGLE-VALUE or other constraint |
+| **50** | `insufficientAccessRights` | Service account not permitted to create entry in OU |
+| **53** | `unwillingToPerform` | Server refuses per policy |
+| Connection/TLS/bind error | Provider-dependent | Misconfigured endpoint, truststore, credentials, or network |
 
-Mã và diagnostic có thể khác theo sản phẩm LDAP và chính sách che dữ liệu. Spring LDAP chuyển nhiều ngoại lệ JNDI sang hệ ngoại lệ của framework; ứng dụng nên phân loại **theo ý nghĩa lỗi**, không dựa hoàn toàn vào một chuỗi thông báo.
+Codes and diagnostics can vary across LDAP products and data-hiding policies. Spring LDAP translates many JNDI exceptions into the framework's exception hierarchy; applications should classify errors **by error semantics**, never relying solely on a single message string.
 
-### 10.1. Đầu vào sai, conflict, ACL và lỗi hạ tầng
+### 10.1. Bad Input, Conflicts, ACLs, and Infrastructure Errors
 
-Các nhóm phản hồi API có thể tách như sau:
+API response groups can be separated as follows:
 
-- **Validation error:** UID, tên hoặc số điện thoại sai hợp đồng. Đưa danh sách trường cần sửa cho người gọi; không cần gửi LDAP Add.
-- **Conflict:** DN tồn tại hoặc quy tắc định danh nghiệp vụ bị vi phạm. Không ghi đè entry không rõ owner.
-- **Lỗi schema/quyền:** cần kiểm tra cấu hình object class, thuộc tính và bind identity; không tự cấp thêm quyền.
-- **Lỗi TLS/bind/timeout:** phản ánh sự cố kết nối/hạ tầng, không được báo “không tìm thấy người dùng”.
+- **Validation error:** UID, name, or phone violates the contract. Return the list of fields to fix; no need to send LDAP Add.
+- **Conflict:** DN exists or business identifier rules are violated. Never overwrite an entry whose owner is unclear.
+- **Schema/permission error:** inspect object class config, attributes, and bind identity; never self-escalate permissions.
+- **TLS/bind/timeout error:** reflects connection/infrastructure failure; never report "user not found".
 
-Việc ánh xạ sang HTTP 400, 409, 503 hoặc mã khác tùy thiết kế API. Điểm cần giữ là **không gộp tất cả thành một lỗi validation** và không đưa LDAP diagnostic chứa DN/thuộc tính nhạy cảm ra API công khai.
+Mapping to HTTP 400, 409, 503, or other codes depends on API design. The key principle is **never collapsing everything into one generic validation error** and never exposing raw LDAP diagnostics containing sensitive DNs/attributes in public APIs.
 
-### 10.2. Một response bị mất không chứng minh Add thất bại
+### 10.2. A Lost Response Does Not Prove Add Failed
 
 ~~~text
 Client                             LDAP server
    |                                   |
    +----------- Add(entry) ----------->|
-   |                                   +-- Có thể đã tạo thành công
+   |                                   +-- May have been created successfully
    X <--------- Response --------------|
- Kết nối đứt trước khi client nhận
+ Connection drops before client receives
 ~~~
 
-Nếu mất kết nối sau khi gửi yêu cầu, client **không biết chắc** server đã tạo entry hay chưa. Trước khi tự retry, hãy **tra cứu lại DN** bằng danh tính được phép và xác minh nội dung, chính sách ownership và request identifier nếu hệ thống có lưu.
+If the connection drops after sending the request, the client **cannot know for sure** whether the server created the entry. Before retrying, **re-query the DN** using an authorized identity and verify contents, ownership policy, and any stored request identifier.
 
-Retry mù quáng có thể tạo lỗi duplicate; việc nhận code 68 ở lần thử lại không chứng minh lần đầu không thành công. Một quy trình idempotent cần được thiết kế rõ thay vì tự giả định.
+Blindly retrying can trigger duplicate errors; receiving code 68 on a retry does not prove the first attempt failed. Design an explicit idempotent workflow instead of guessing.
 
-### 10.3. LDAP Add không tạo transaction xuyên nhiều hệ thống
+### 10.3. LDAP Add Does Not Create a Cross-System Transaction
 
-Tạo entry LDAP, thêm người dùng vào một nhóm, ghi bản ghi SQL và gửi email chào mừng là **nhiều thao tác riêng**. Nếu bước hai thất bại, Spring LDAP không tự rollback bước một hoặc những side effect khác.
+Creating an LDAP entry, adding the user to a group, inserting a SQL record, and sending a welcome email are **multiple separate operations**. If step two fails, Spring LDAP does not automatically roll back step one or other side effects.
 
-Với một luồng provisioning nhiều bước, cần mô tả thứ tự, trạng thái trung gian, retry, bù trừ và giám sát. Không nên dùng pre-validation làm lời hứa rằng mọi bước chắc chắn cùng thành công.
+For a multi-step provisioning flow, explicitly design ordering, intermediate states, retries, compensation, and monitoring. Never treat pre-validation as a guarantee that all steps will succeed together.
 
-## 11. Đối chiếu validation bằng LDIF và ldapadd
+## 11. Cross-Checking Validation with LDIF and ldapadd
 
-Một cách xác nhận giả định về schema là dùng **LDAP directory thử nghiệm**, chuẩn bị LDIF và gửi Add bằng công cụ LDAP.
+One way to verify schema assumptions is using a **test LDAP directory**, preparing an LDIF file, and sending Add with LDAP tools.
 
-### 11.1. Entry hợp lệ minh họa
+### 11.1. Illustrative Valid Entry
 
 ~~~ldif
 dn: uid=training-01,ou=people,dc=example,dc=org
@@ -683,7 +683,7 @@ telephoneNumber: +84 28 1111 2222
 telephoneNumber: +84 28 3333 4444
 ~~~
 
-Lưu thành `training-01.ldif` rồi chạy **một lần** nếu DN chưa được Spring tạo:
+Save as `training-01.ldif` and run **once** if Spring has not created the DN yet:
 
 ~~~bash
 ldapadd -x \
@@ -692,11 +692,11 @@ ldapadd -x \
   -f training-01.ldif
 ~~~
 
-`-H` chỉ endpoint LDAPS, `-D` là bind DN, `-W` nhập mật khẩu tương tác và `-f` trỏ tới file LDIF. Đừng để mật khẩu trong lịch sử shell hoặc commit file secrets.
+`-H` points to the LDAPS endpoint, `-D` is the bind DN, `-W` prompts for the password interactively, and `-f` points to the LDIF file. Never leave passwords in shell history or commit secret files.
 
-### 11.2. Entry sai schema minh họa
+### 11.2. Illustrative Schema-Invalid Entry
 
-Nếu bỏ thuộc tính `sn` bắt buộc của `person`:
+If you omit the `sn` attribute required by `person`:
 
 ~~~ldif
 dn: uid=bad-example,ou=people,dc=example,dc=org
@@ -708,11 +708,11 @@ uid: bad-example
 cn: Bad Example
 ~~~
 
-server LDAP tuân schema thông thường sẽ từ chối Add vì thiếu thuộc tính MUST. Chỉ dùng DN dữ liệu giả trong môi trường test, không thử gây lỗi trên tài khoản thật.
+a schema-enforcing LDAP server will reject the Add because a `MUST` attribute is missing. Use only dummy test DNs in a test environment; never trigger errors against real accounts.
 
-Một trường hợp khác: DN là `uid=training-01,...` nhưng attribute `uid` bị đặt thành `different`; đây là vi phạm tính nhất quán naming mà application validator cần ngăn trước khi gửi.
+Another case: the DN is `uid=training-01,...` yet the `uid` attribute is set to `different`; this is a naming-consistency violation that an application validator should block before sending.
 
-### 11.3. Kiểm tra kết quả bằng ldapsearch
+### 11.3. Checking Results with ldapsearch
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -723,13 +723,13 @@ ldapsearch -LLL -x \
   dn objectClass uid cn sn mail telephoneNumber
 ~~~
 
-Đây là một **base search** cho chính entry tại DN đích. Nếu dùng `ContextSource.base = dc=example,dc=org`, Java truyền DN tương đối `uid=training-01,ou=people`, còn `ldapsearch -b` nhận DN đầy đủ. Đừng lẫn hai cách biểu diễn.
+This is a **base search** for the exact entry at the target DN. If using `ContextSource.base = dc=example,dc=org`, Java passes relative DN `uid=training-01,ou=people`, whereas `ldapsearch -b` takes the full DN. Do not mix up the two representations.
 
-Nếu không thấy `mail` dù Add trả thành công, cần xét ACL và returning attributes. Việc không nhìn thấy một thuộc tính **không tự chứng minh** nó không tồn tại trên server.
+If `mail` is missing even though Add succeeded, inspect ACLs and returned attributes. Not seeing an attribute **does not automatically prove** it does not exist on the server.
 
-## 12. Đọc lại trạng thái bằng LdapTemplate
+## 12. Reading Back State with LdapTemplate
 
-Sau khi gọi `bind`, service có thể lookup entry để xác minh một vài thuộc tính:
+After calling `bind`, the service can look up the entry to verify specific attributes:
 
 ~~~java
 import javax.naming.Name;
@@ -747,26 +747,26 @@ String createdUid = ldapTemplate.lookup(
 );
 ~~~
 
-Biến `dn` ở đây là DN tương đối đã dùng để Add; `ldapTemplate` là bean đã cấu hình. Nếu đọc được thuộc tính UID, có thể đối chiếu nó với request và DN được dựng.
+Here `dn` is the relative DN used for Add; `ldapTemplate` is the configured bean. Once the UID attribute is read, compare it with the request and constructed DN.
 
-Với thuộc tính đa trị như `telephoneNumber` hoặc `objectClass`, phải đọc toàn bộ bằng `Attribute.getAll()`, đóng `NamingEnumeration` đúng cách và so sánh **tập giá trị** thay vì dựa vào thứ tự.
+For multi-valued attributes such as `telephoneNumber` or `objectClass`, read all values via `Attribute.getAll()`, close `NamingEnumeration` properly, and compare **value sets** rather than relying on order.
 
-### 12.1. Cần đọc lại khi nào?
+### 12.1. When Should You Read Back?
 
-Readback hữu ích khi:
+Readback is helpful when:
 
-- Cần xác minh các giá trị được server chuẩn hóa, bổ sung hoặc biến đổi.
-- Gặp lỗi mạng không chắc request đã được áp dụng hay chưa.
-- Muốn xác nhận trạng thái của một batch hoặc workflow provisioning.
-- Test schema, ACL hoặc dữ liệu đa trị.
+- Verifying values normalized, populated, or transformed by the server.
+- Handling network failures where it is unclear whether the request was applied.
+- Confirming the state of a provisioning batch or workflow.
+- Testing schemas, ACLs, or multi-valued attributes.
 
-Tuy nhiên, một lookup thất bại có thể do quyền đọc bị hạn chế hoặc hạ tầng; không nên tự kết luận Add thất bại rồi xóa hoặc gửi lại một yêu cầu khác khi chưa xác minh nguyên nhân.
+However, a failed lookup may stem from restricted read permissions or infrastructure issues; do not assume Add failed and delete or resend another request without investigating the cause.
 
-## 13. Kiểm thử đơn vị các quy tắc đầu vào
+## 13. Unit Testing Input Validation Rules
 
-Unit test giúp phát hiện lỗi nhanh mà không cần mở kết nối LDAP. Trọng tâm là policy UID, thuộc tính bắt buộc, chiều dài, danh sách đa trị và dựng DN.
+Unit tests catch errors quickly without opening an LDAP connection. Focus on UID policies, required attributes, lengths, multi-valued lists, and DN construction.
 
-### 13.1. Test Jakarta Bean Validation
+### 13.1. Testing Jakarta Bean Validation
 
 ~~~java
 import java.util.List;
@@ -807,9 +807,9 @@ class CreatePersonRequestTest {
 }
 ~~~
 
-Đây là code minh họa cho JUnit 5/Bean Validation có provider phù hợp, **không** yêu cầu LDAP server. Nên thêm test giá trị null, UID quá dài, email không đúng, danh sách điện thoại quá nhiều và phần tử phone rỗng.
+This is illustrative code for JUnit 5/Bean Validation with an appropriate provider, requiring **no** LDAP server. Also add tests for null values, overly long UIDs, invalid emails, oversized phone lists, and blank phone elements.
 
-### 13.2. Test adapter được dựng đúng
+### 13.2. Testing That the Adapter Is Built Properly
 
 ~~~java
 import javax.naming.Name;
@@ -847,48 +847,48 @@ class EntryConstructionTest {
 }
 ~~~
 
-Test này chỉ kiểm tra đối tượng Java: nó **không thể khẳng định** LDAP server chấp nhận DN, schema, ACL hoặc TLS. Tách các ca test client và server sẽ giúp báo cáo chất lượng chính xác hơn.
+This test only inspects Java objects: it **cannot verify** that the LDAP server accepts the DN, schema, ACLs, or TLS. Separating client and server test cases makes quality reporting more accurate.
 
-### 13.3. Chứng minh dữ liệu sai không gửi Add
+### 13.3. Proving Invalid Data Does Not Send Add
 
-Khi test service, sử dụng mock `LdapTemplate` và validator hoặc fixture phù hợp để xác minh:
+When testing the service, use a mocked `LdapTemplate` and validator or matching fixture to verify:
 
-- Với UID sai policy, service từ chối trước khi gọi `bind`.
-- Với commonName/surname rỗng, cũng không gọi `bind`.
-- Với nhiều phoneNumbers trùng, logic domain từ chối trước Add.
-- Với dữ liệu hợp lệ, adapter được dựng từ một allowlist thuộc tính.
+- With a policy-violating UID, the service rejects before calling `bind`.
+- With blank commonName/surname, `bind` is never called either.
+- With duplicate `phoneNumbers`, domain logic rejects before Add.
+- With valid input, the adapter is populated from an attribute allowlist.
 
-Một mock chỉ chứng minh sự tương tác Java mong muốn, không chứng minh server sẽ cho phép tạo entry. Đó là mục đích của kiểm thử tích hợp tiếp theo.
+A mock only proves the expected Java interactions, not that the server will permit entry creation. That is the purpose of the integration tests that follow.
 
-## 14. Kiểm thử tích hợp với directory thử nghiệm
+## 14. Integration Testing with a Test Directory
 
-Một LDAP server test với schema/ACL tương tự môi trường mục tiêu là cần thiết vì JNDI/provider và server mới xác định các quy tắc thật.
+A test LDAP server with schema/ACLs matching the target environment is essential because the JNDI provider and server determine the actual rules.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| Ca kiểm thử | Tiền điều kiện | Kết quả cần quan sát |
+| Test case | Precondition | Outcome to observe |
 | --- | --- | --- |
-| Add người dùng hợp lệ | Parent có sẵn, DN mới, editor có ACL | Tạo thành công, lookup đúng |
-| DTO thiếu `uid` | Null/rỗng | Validation từ chối trước LDAP |
-| UID có dấu phẩy trái policy | `bad,uid` | Java validator từ chối |
-| Thiếu `sn` trong LDIF test | `person` cần `sn` | Schema server từ chối |
-| Trùng DN | Entry đã tồn tại | LDAP code 68/conflict |
-| Trùng UID hai OU | DN khác nhau | Chỉ bị chặn nếu có policy uniqueness phù hợp |
-| Parent OU không tồn tại | `ou=missing` | LDAP Add thất bại |
-| ObjectClass sai | Thiếu class hoặc class không cho phép | Server từ chối |
-| Attribute chưa định nghĩa | Tên trường không có schema | Server từ chối |
-| Thuộc tính SINGLE-VALUE có hai giá trị | Vi phạm schema | Server từ chối |
-| Reader cố Add | Bind DN không có ACL ghi | LDAP từ chối; entry không xuất hiện |
-| Hai request Add đồng thời | Cùng DN | Xung đột được xử lý; không ghi đè |
-| Sai chứng chỉ TLS | Truststore hoặc hostname không hợp lệ | Kết nối thất bại an toàn |
-| Mất mạng sau gửi Add | Test mô phỏng mất response | Phải đọc lại trước retry |
-| Hai phoneNumbers | Schema cho phép đa trị | Đọc được đủ hai giá trị, không phụ thuộc thứ tự |
+| Add valid user | Parent exists, new DN, editor has ACL | Creation succeeds, lookup matches |
+| DTO missing `uid` | Null/blank | Validation rejects before LDAP |
+| UID with comma violating policy | `bad,uid` | Java validator rejects |
+| Missing `sn` in test LDIF | `person` needs `sn` | Server schema rejects |
+| Duplicate DN | Entry already exists | LDAP code 68/conflict |
+| Duplicate UID across two OUs | Different DNs | Blocked only if matching uniqueness policy exists |
+| Parent OU does not exist | `ou=missing` | LDAP Add fails |
+| Invalid ObjectClass | Missing class or disallowed class | Server rejects |
+| Undefined attribute | Field name not in schema | Server rejects |
+| SINGLE-VALUE attribute with two values | Schema violation | Server rejects |
+| Reader attempts Add | Bind DN lacks write ACL | LDAP rejects; entry does not appear |
+| Two concurrent Add requests | Same DN | Conflict handled; no overwrite |
+| Invalid TLS certificate | Invalid truststore or hostname | Connection fails securely |
+| Network loss after sending Add | Test simulates lost response | Must read back before retrying |
+| Two `phoneNumbers` | Schema allows multi-valued | Both values read back, order-independent |
 
-Các mã lỗi cụ thể phụ thuộc LDAP server. Test nên so sánh **trạng thái cuối thực tế** của entry, không chỉ bắt một exception bất kỳ.
+Exact error codes depend on the LDAP server. Tests should compare the **actual final state** of entries rather than just catching any arbitrary exception.
 
-### 14.2. Khung integration test JUnit
+### 14.2. JUnit Integration Test Skeleton
 
-Giả sử dự án có `LdapTemplate` trỏ tới LDAP server **thử nghiệm**, parent `ou=people` tồn tại và fixture cung cấp quyền Add:
+Suppose the project has an `LdapTemplate` pointing to a **test** LDAP server, parent `ou=people` exists, and the fixture grants Add permissions:
 
 ~~~java
 import javax.naming.Name;
@@ -904,7 +904,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class CreateEntryIntegrationTest {
     private final LdapTemplate template;
 
-    // Spring Test/fixture phải cung cấp template này.
+    // Spring Test/fixture must supply this template.
     CreateEntryIntegrationTest(LdapTemplate template) {
         this.template = template;
     }
@@ -937,71 +937,71 @@ class CreateEntryIntegrationTest {
 }
 ~~~
 
-Đây là **khung minh họa**: cần cấu hình Spring Test/LDAP server, inject template, tạo dữ liệu và dọn dẹp. Dùng DN test riêng cho mỗi ca, tránh hai test chạy cùng DN song song và **chỉ xóa entry do chính test tạo** khi đã xác minh sở hữu. Không chuyển logic xóa thử nghiệm sang thư mục production.
+This is an **illustrative skeleton**: you need Spring Test/LDAP server configuration, template injection, test data creation, and cleanup. Use a dedicated test DN per case, avoid running two tests with the same DN concurrently, and **delete only entries created by the test itself** after confirming ownership. Never apply test deletion logic to a production directory.
 
-## 15. Quy trình triển khai và giám sát trong production
+## 15. Production Deployment and Monitoring Process
 
-Trước khi bật chức năng tạo entry, đội vận hành nên chốt các quyết định sau:
+Before enabling entry creation, operations teams should finalize these decisions:
 
-1. **Cấu trúc DN:** OU nào được dùng, attribute nào làm RDN, quy tắc chuẩn hóa UID nào được phép.
-2. **Schema contract:** object classes, MUST/MAY, tập attribute được hỗ trợ, giới hạn đa trị và định dạng dữ liệu.
-3. **Business contract:** trường bắt buộc, giới hạn đầu vào, uniqueness, ownership và hành vi khi trùng.
-4. **Authorization:** danh tính người gọi và tài khoản bind có quyền Add đúng nhánh.
-5. **TLS/secrets:** chứng chỉ tin cậy, hostname được xác minh, mật khẩu từ nguồn bảo mật.
-6. **Timeout/pooling:** timeout kết nối/đọc phù hợp; pooling không được lẫn bind identity hoặc trạng thái TLS.
-7. **Lỗi và retry:** phân biệt validation, schema, ACL, duplicate, lỗi hạ tầng và trạng thái không chắc sau khi gửi.
-8. **Kiểm toán:** correlation ID, loại thao tác, mã kết quả và DN đã lược bỏ dữ liệu nhạy cảm.
-9. **Kiểm thử:** directory test, ACL hạn chế, trường hợp đồng thời, timeout và cleanup.
+1. **DN structure:** which OUs are used, which attribute serves as RDN, and which UID normalization rules are allowed.
+2. **Schema contract:** object classes, MUST/MAY, supported attribute set, multi-value limits, and data formats.
+3. **Business contract:** required fields, input limits, uniqueness, ownership, and conflict behavior.
+4. **Authorization:** caller identity and bind account having Add permissions on the exact branch.
+5. **TLS/secrets:** trusted certificates, verified hostnames, and passwords from a secure source.
+6. **Timeouts/pooling:** appropriate connect/read timeouts; pooling must never mix bind identities or TLS states.
+7. **Errors and retries:** distinguish validation, schema, ACL, duplicate, infrastructure failure, and post-send uncertain state.
+8. **Auditing:** correlation ID, operation type, result code, and DN scrubbed of sensitive data.
+9. **Testing:** test directory, restricted ACLs, concurrency, timeouts, and cleanup.
 
-Một health check chỉ cần kiểm tra một thao tác LDAP đọc nhẹ phù hợp. **Không tạo một entry thật trong mỗi lần health check**, vì sẽ làm bẩn directory và tiêu hao tài nguyên.
+A health check only needs a lightweight, appropriate LDAP read operation. **Never create a real entry on every health check**, as it pollutes the directory and wastes resources.
 
-### 15.1. Pooling không thay thế validation
+### 15.1. Pooling Does Not Replace Validation
 
-Pool có thể giảm chi phí thiết lập kết nối nhưng **không kiểm tra schema, UID, ACL hoặc duplicate**. Khi sử dụng nhiều bind identity hay StartTLS, phải xác minh khả năng tương thích và cách trả context. Với `LdapTemplate`, framework quản lý vòng đời context cho thao tác thông thường; khi lấy `DirContext` trực tiếp, người gọi phải đóng đúng cách.
+Pooling can reduce connection setup overhead, but **does not validate schemas, UIDs, ACLs, or duplicates**. When using multiple bind identities or StartTLS, verify compatibility and how contexts are returned. With `LdapTemplate`, the framework manages context lifecycles for standard operations; when acquiring a `DirContext` directly, callers must close it properly.
 
-### 15.2. Kiểm soát dữ liệu cá nhân trong log
+### 15.2. Controlling Personal Data in Logs
 
-Không log nguyên request JSON nếu nó chứa thông tin cá nhân, credentials hoặc các trường mở rộng nhạy cảm. Với lỗi validation, chỉ hiển thị tên trường và lý do an toàn cho người gọi. Với lỗi LDAP, dùng mã lỗi, loại thao tác và correlation ID để điều tra, đồng thời hạn chế lộ DN và diagnostic thô.
+Never log full request JSON if it contains personal data, credentials, or sensitive extended fields. For validation errors, return only safe field names and reasons to the caller. For LDAP errors, use error codes, operation types, and correlation IDs for investigation while limiting exposure of raw DNs and diagnostics.
 
-## 16. Bài thực hành và tự đánh giá
+## 16. Practical Exercise and Self-Assessment
 
-**Bối cảnh:** tạo tài khoản `training-01` trong `ou=people`, schema `inetOrgPerson`, email tùy chọn và tối đa ba số điện thoại.
+**Scenario:** create account `training-01` under `ou=people`, schema `inetOrgPerson`, optional email, and up to three phone numbers.
 
-### 16.1. Thực hành từng bước
+### 16.1. Step-by-Step Practice
 
-1. Chuẩn bị LDAP directory test, OU cha có sẵn và editor identity chỉ có quyền Add trong OU này.
-2. Cấu hình `LdapContextSource` với LDAPS đã xác minh chứng chỉ, base DN và credentials từ nguồn an toàn.
-3. Viết DTO dùng Bean Validation cho UID, commonName, surname, email và phoneNumbers.
-4. Xác định đâu là quy tắc API, đâu là yêu cầu MUST/MAY của schema.
-5. Dùng `LdapNameBuilder` tạo DN tương đối; giải thích vì sao không nối DN từ UID trực tiếp.
-6. Dùng `DirContextAdapter` gắn object classes cố định, UID, cn, sn và các thuộc tính tùy chọn đã qua validation.
-7. Gọi `LdapTemplate.bind(entry)` một lần; lookup lại và so sánh giá trị sau tạo.
-8. Thử UID rỗng, quá dài, chứa dấu phẩy và hai số điện thoại trùng; xác nhận không gửi Add cho dữ liệu sai.
-9. Thử Add cùng DN lần hai, kiểm tra conflict và không ghi đè entry cũ.
-10. Tạo hai entry với cùng UID ở OU khác nhau để đánh giá uniqueness theo policy.
-11. Thử thiếu sn trong LDIF, parent DN không tồn tại và reader identity thiếu quyền; phân loại lỗi.
-12. Thực hiện hai request Add song song, xác minh pre-check không thay thế kiểm tra duplicate của server.
-13. Mô phỏng mất response sau khi gửi Add trong test; đọc lại trạng thái trước retry.
-14. Chỉ dọn dữ liệu do chính bài thực hành tạo và kiểm tra log không chứa secrets.
+1. Prepare a test LDAP directory, an existing parent OU, and an editor identity permitted to Add only within this OU.
+2. Configure `LdapContextSource` with certificate-verified LDAPS, base DN, and credentials from a secure source.
+3. Write a DTO using Bean Validation for UID, commonName, surname, email, and phoneNumbers.
+4. Identify which rules belong to the API contract and which are schema MUST/MAY requirements.
+5. Use `LdapNameBuilder` to construct the relative DN; explain why you must not concatenate the DN directly from the UID.
+6. Use `DirContextAdapter` to attach fixed object classes, UID, cn, sn, and validated optional attributes.
+7. Call `LdapTemplate.bind(entry)` once; look up and compare values after creation.
+8. Test blank UID, overly long UID, UID with comma, and two duplicate phone numbers; confirm no Add is sent for invalid data.
+9. Try Adding the same DN a second time; verify conflict handling and that the existing entry is not overwritten.
+10. Create two entries with the same UID in different OUs to evaluate uniqueness per policy.
+11. Test missing `sn` in LDIF, nonexistent parent DN, and a read-only identity lacking permissions; classify each error.
+12. Send two concurrent Add requests, confirming pre-checks do not replace server duplicate checking.
+13. Simulate a lost response after sending Add in a test; read back state before retrying.
+14. Clean up only data created by this exercise and verify logs contain no secrets.
 
-### 16.2. Câu hỏi tự kiểm tra
+### 16.2. Self-Check Questions
 
-1. Vì sao Bean Validation PASS vẫn chưa đủ để đảm bảo LDAP Add sẽ thành công?
-2. `LdapTemplate.bind(context)` khác LDAP Bind xác thực ở điểm nào?
-3. Với ContextSource base `dc=example,dc=org`, DN tương đối nào tạo user ở `ou=people`?
-4. Vì sao `LdapNameBuilder` không thay được validation UID?
-5. Thuộc tính nào là MUST của `person` trong chuỗi kế thừa `inetOrgPerson`?
-6. Tại sao `mail` có thể optional theo schema nhưng bắt buộc theo nghiệp vụ?
-7. Một chuỗi hai số điện thoại phân cách dấu phẩy có tương đương hai LDAP attribute values không?
-8. Vì sao ứng dụng không nên cho client chọn objectClass hoặc OU tùy ý?
-9. Khác biệt giữa duplicate DN và duplicate UID xuyên hai OU là gì?
-10. Vì sao search trước Add không phòng được race condition?
-11. Khi Add timeout sau khi gửi, tại sao cần đọc lại entry trước khi retry?
-12. Vì sao unit test adapter không chứng minh schema/ACL server hoạt động đúng?
-13. Nếu parent OU không tồn tại, Add có tự tạo OU không?
-14. Vì sao không được tự chuyển lỗi duplicate sang Modify ghi đè entry có sẵn?
-15. TLS, bind identity và logging ảnh hưởng an toàn của thao tác tạo thế nào?
+1. Why is passing Bean Validation still insufficient to guarantee LDAP Add will succeed?
+2. How does `LdapTemplate.bind(context)` differ from an LDAP Bind authentication?
+3. With ContextSource base `dc=example,dc=org`, which relative DN creates a user under `ou=people`?
+4. Why cannot `LdapNameBuilder` replace UID validation?
+5. Which attributes are `MUST` for `person` in the `inetOrgPerson` inheritance chain?
+6. Why can `mail` be optional in the schema yet required by business logic?
+7. Is a single string containing two comma-separated phone numbers equivalent to two LDAP attribute values?
+8. Why shouldn't an application let clients choose `objectClass` or OU freely?
+9. What is the difference between a duplicate DN and a duplicate UID across two OUs?
+10. Why cannot searching before Add prevent race conditions?
+11. When Add times out after sending, why must you read back the entry before retrying?
+12. Why do adapter unit tests not prove server schemas/ACLs work properly?
+13. If the parent OU does not exist, does Add create the OU automatically?
+14. Why must you not automatically convert duplicate errors into a Modify that overwrites an existing entry?
+15. How do TLS, bind identity, and logging affect the safety of creation operations?
 
-## 17. Tổng kết
+## 17. Summary
 
-**Kiểm tra dữ liệu trước khi tạo entry** trong Spring LDAP là quy trình từ **ủy quyền người gọi, validate DTO, dựng DN/RDN an toàn, xác định objectClass/attributes hợp schema đến gửi LDAP Add bằng `LdapTemplate.bind(DirContextAdapter)`**. Client giúp phát hiện lỗi sớm nhưng **LDAP server vẫn phán quyết cuối cùng** về parent, DN trùng, schema, ACL và trạng thái đồng thời. Không coi pre-check uniqueness là transaction, không tự cho client chọn OU/objectClass, không ghi đè entry khi bị conflict và không retry mù quáng sau khi mất response. Kết hợp quyền tối thiểu, LDAPS/StartTLS được xác minh, chính sách dữ liệu rõ ràng, giám sát và kiểm thử tích hợp sẽ giúp tính năng tạo LDAP entry chính xác, an toàn và dễ vận hành.
+**Validating data before creating an entry** in Spring LDAP is an end-to-end process spanning **caller authorization, DTO validation, safe DN/RDN construction, schema-valid objectClass/attributes, and sending LDAP Add via `LdapTemplate.bind(DirContextAdapter)`**. The client catches bad inputs early, yet the **LDAP server remains the final arbiter** of parent existence, duplicate DNs, schemas, ACLs, and concurrency state. Never treat uniqueness pre-checks as transactions, never let clients pick arbitrary OUs/objectClasses, never overwrite entries on conflict, and never retry blindly after a lost response. Combining least-privilege permissions, verified LDAPS/StartTLS, clear data policies, monitoring, and integration tests makes LDAP entry creation accurate, secure, and maintainable.

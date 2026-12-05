@@ -1,40 +1,40 @@
-# StepVerifier cho tạo, đọc, lưu, xóa phiên
+# StepVerifier for Session Creation, Reading, Saving, and Deletion
 
-Trong Spring WebFlux, session được biểu diễn qua `WebSession` và có thể được lưu bằng Spring Session thông qua một `ReactiveSessionRepository` như Redis reactive. Các thao tác tạo, tìm, lưu và xóa đều trả về Reactor `Mono`. Vì vậy, kiểm thử cần xác minh cả giá trị phát ra, thời điểm publisher thực thi, trạng thái sau khi lưu và hành vi khi kho dữ liệu gặp lỗi.
+In Spring WebFlux, sessions are represented via `WebSession` and can be persisted with Spring Session through a `ReactiveSessionRepository` such as reactive Redis. Creation, lookup, save, and delete operations all return a Reactor `Mono`. Therefore, tests must verify emitted values, when publishers execute, post-save state, and behavior when the data store encounters errors.
 
-`StepVerifier` thuộc `reactor-test`, cho phép subscribe có kiểm soát vào `Publisher`, yêu cầu tín hiệu theo thứ tự và xác nhận publisher hoàn tất hoặc phát lỗi. Với Spring Session reactive, StepVerifier đặc biệt hữu ích để kiểm tra hợp đồng CRUD của repository. Nó không tự chứng minh HTTP handshake, cookie hay filter WebFlux hoạt động; các phần đó cần được kiểm thử bổ sung bằng `WebTestClient` và repository thật.
+`StepVerifier`, part of `reactor-test`, allows controlled subscription to a `Publisher`, asserting signals in order and confirming that the publisher completes or emits an error. For reactive Spring Session, `StepVerifier` is especially useful for verifying the repository's CRUD contract. It does not by itself prove that the HTTP handshake, cookies, or WebFlux filters work; those parts must be tested separately with `WebTestClient` and a real repository.
 
-## 1. Phân biệt WebSession và HttpSession
+## 1. Distinguishing WebSession and HttpSession
 
-Spring Session hỗ trợ hai mô hình ứng dụng khác nhau:
+Spring Session supports two different application models:
 
-| Mô hình | API session | Repository |
+| Model | Session API | Repository |
 |---|---|---|
 | Servlet/MVC | `HttpSession` | `SessionRepository` |
 | WebFlux/reactive | `WebSession` | `ReactiveSessionRepository` |
 
-Trong WebFlux, request được xử lý theo mô hình reactive. Session API mà handler thường sử dụng là `WebSession`. Không nên đưa `HttpSession` hoặc `MockHttpSession` vào test để kết luận về reactive session repository.
+In WebFlux, requests are processed using the reactive model. The session API handlers typically use is `WebSession`. Do not bring `HttpSession` or `MockHttpSession` into a test to draw conclusions about a reactive session repository.
 
-Spring Session có thể lưu session reactive trong Redis. Khi dùng cấu hình Redis WebFlux, `@EnableRedisWebSession` kích hoạt tích hợp reactive tương ứng. Ứng dụng cũng có thể dùng repository reactive khác nếu implementation đáp ứng contract.
+Spring Session can store reactive sessions in Redis. When using the WebFlux Redis configuration, `@EnableRedisWebSession` enables the corresponding reactive integration. An application can also use another reactive repository if the implementation fulfills the contract.
 
-## 2. ReactiveSessionRepository cung cấp các thao tác nào?
+## 2. What Operations Does ReactiveSessionRepository Provide?
 
-`ReactiveSessionRepository<S extends Session>` cung cấp các thao tác chính:
+`ReactiveSessionRepository<S extends Session>` provides the core operations:
 
-| Phương thức | Kiểu trả về | Ý nghĩa |
+| Method | Return type | Meaning |
 |---|---|---|
-| `createSession()` | `Mono<S>` | Tạo đối tượng session mới |
-| `save(session)` | `Mono<Void>` | Lưu session và các thay đổi |
-| `findById(id)` | `Mono<S>` | Tìm session theo ID; có thể hoàn tất rỗng |
-| `deleteById(id)` | `Mono<Void>` | Xóa session theo ID |
+| `createSession()` | `Mono<S>` | Creates a new session object |
+| `save(session)` | `Mono<Void>` | Saves the session and its changes |
+| `findById(id)` | `Mono<S>` | Finds a session by ID; may complete empty |
+| `deleteById(id)` | `Mono<Void>` | Deletes a session by ID |
 
-`Mono<S>` phát tối đa một session. `Mono<Void>` biểu diễn thao tác chỉ cần biết hoàn tất hay lỗi, không phát giá trị dữ liệu.
+`Mono<S>` emits at most one session. `Mono<Void>` represents an operation where only completion or error matters, emitting no data value.
 
-Một điểm quan trọng: `createSession()` tạo session mới trong bộ nhớ của repository implementation; ứng dụng thường cần gọi `save(session)` để lưu nó. Không kết luận session đã tồn tại trong Redis/JDBC chỉ vì `createSession()` phát ra một đối tượng.
+An important point: `createSession()` creates a new session in the memory of the repository implementation; the application typically needs to call `save(session)` to persist it. Do not conclude a session exists in Redis/JDBC merely because `createSession()` emitted an object.
 
-## 3. Thêm reactor-test vào dự án
+## 3. Adding reactor-test to the Project
 
-Với Gradle và Spring Boot dependency management:
+With Gradle and Spring Boot dependency management:
 
 ```kotlin
 dependencies {
@@ -42,7 +42,7 @@ dependencies {
 }
 ```
 
-Với Maven:
+With Maven:
 
 ```xml
 <dependency>
@@ -52,23 +52,23 @@ Với Maven:
 </dependency>
 ```
 
-Nên để Spring Boot dependency management hoặc BOM quản lý phiên bản Reactor để tránh lệch version giữa `reactor-core` và `reactor-test`. Test thường dùng cùng JUnit Jupiter và AssertJ/JUnit assertions.
+Let Spring Boot dependency management or the BOM manage Reactor versions to avoid version mismatches between `reactor-core` and `reactor-test`. Tests typically combine this with JUnit Jupiter and AssertJ/JUnit assertions.
 
-Import chính:
+Main imports:
 
 ```java
 import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 ```
 
-## 4. Cách StepVerifier quan sát publisher
+## 4. How StepVerifier Observes a Publisher
 
-Một test StepVerifier thường có ba phần:
-1. Tạo publisher cần kiểm tra.
-2. Khai báo tín hiệu mong đợi theo thứ tự.
-3. Gọi `verify()` hoặc phương thức tương đương để bắt đầu subscribe và chờ kết quả.
+A `StepVerifier` test typically has three parts:
+1. Create the publisher to test.
+2. Declare expected signals in order.
+3. Call `verify()` or an equivalent method to start subscribing and wait for the result.
 
-Ví dụ publisher đơn giản:
+Simple publisher example:
 
 ```java
 Mono<String> result = Mono.just("session-ready");
@@ -78,13 +78,13 @@ StepVerifier.create(result)
         .verifyComplete();
 ```
 
-`StepVerifier.create` chưa tự thực thi publisher cho đến khi verifier bắt đầu verify. `expectNext` kiểm tra giá trị, `verifyComplete` yêu cầu publisher hoàn tất bình thường và không phát thêm tín hiệu ngoài dự kiến.
+`StepVerifier.create` does not execute the publisher until verification starts. `expectNext` checks the value, and `verifyComplete` requires the publisher to complete normally without emitting unexpected extra signals.
 
-Không gọi `block()` hoặc `subscribe()` trước StepVerifier để “lấy kết quả” rồi mới assert. Làm như vậy có thể chạy publisher hai lần hoặc làm thay đổi thứ tự thực thi, khiến test không còn kiểm tra đúng luồng reactive.
+Do not call `block()` or `subscribe()` before `StepVerifier` to "grab the result" and then assert on it. Doing so can run the publisher twice or alter execution order, causing the test to stop checking the real reactive flow.
 
-## 5. Kiểm thử tạo session
+## 5. Testing Session Creation
 
-Bài test đầu tiên xác nhận `createSession()` phát một session có ID và trạng thái ban đầu phù hợp:
+The first test confirms that `createSession()` emits a session with an ID and appropriate initial state:
 
 ```java
 @Test
@@ -100,13 +100,13 @@ void createsNewSession() {
 }
 ```
 
-`assertNext` nhận session và chạy các assertion đồng bộ trên giá trị đó. Nếu assertion ném lỗi, test thất bại.
+`assertNext` receives the session and runs synchronous assertions on that value. If an assertion throws, the test fails.
 
-Test này chỉ kiểm tra việc tạo đối tượng session. Nếu muốn chứng minh repository đã lưu session, phải gọi `save` và sau đó `findById`.
+This test only checks creating the session object. To prove the repository persisted the session, you must call `save` and then `findById`.
 
-## 6. Kiểm thử findById khi session không tồn tại
+## 6. Testing findById When the Session Does Not Exist
 
-Khi không tìm thấy session, contract thường biểu diễn kết quả bằng `Mono.empty()`, tức là hoàn tất mà không phát `Session`.
+When a session is not found, the contract typically represents the result as `Mono.empty()`, completing without emitting a `Session`.
 
 ```java
 @Test
@@ -118,13 +118,13 @@ void returnsEmptyWhenSessionDoesNotExist() {
 }
 ```
 
-`verifyComplete()` cũng xác nhận không có giá trị nào được phát trước khi hoàn tất. Nếu repository phát một session bất ngờ, test sẽ thất bại.
+`verifyComplete()` also confirms no value was emitted before completion. If the repository unexpectedly emits a session, the test fails.
 
-Dùng ID duy nhất để test không phụ thuộc dữ liệu còn sót từ lần chạy trước. Không dùng một ID cố định trong Redis dùng chung nếu test có thể chạy song song hoặc nhiều lần.
+Use a unique ID so the test does not depend on leftover data from a previous run. Do not use a fixed ID in a shared Redis instance if tests may run in parallel or repeatedly.
 
-## 7. Kiểm thử lưu session và đọc lại
+## 7. Testing Saving and Reading Back a Session
 
-Để xác minh save, hãy tạo session, thêm thuộc tính, lưu rồi đọc lại bằng ID. Các bước phải được nối trong cùng reactive chain để bảo đảm thứ tự.
+To verify `save`, create a session, add an attribute, save it, and then read it back by ID. Steps must be chained within the same reactive chain to guarantee ordering.
 
 ```java
 private <S extends Session> Mono<Void> saveAndRead(
@@ -153,13 +153,13 @@ void savesAndReadsSession() {
 }
 ```
 
-`then` chỉ subscribe đến publisher tiếp theo sau khi thao tác trước hoàn tất. Vì vậy `findById` chỉ chạy sau khi `save` hoàn tất.
+`then` subscribes to the next publisher only after the preceding operation completes. Thus `findById` runs only after `save` completes.
 
-`switchIfEmpty` biến trường hợp không tìm thấy session thành lỗi test rõ ràng. Nếu bỏ qua bước này, chain có thể hoàn tất rỗng và test pass dù session chưa được lưu.
+`switchIfEmpty` turns a missing-session case into a clear test failure. If you omit this step, the chain could complete empty and pass even though the session was never saved.
 
-## 8. Kiểm thử cập nhật session đã lưu
+## 8. Testing Updating a Saved Session
 
-Lưu session lần đầu rồi thay đổi một thuộc tính và lưu lại. Sau đó đọc lại để xác minh phiên bản mới:
+Save the session the first time, then modify an attribute and save it again. Read it back afterward to verify the new version:
 
 ```java
 private <S extends Session> Mono<Void> updateAndVerify(
@@ -200,15 +200,15 @@ void savesUpdatedSessionAttributes() {
 }
 ```
 
-Đọc lại sau lần save thứ hai giúp test kiểm tra dữ liệu được ghi vào repository, thay vì chỉ kiểm tra object mutable còn trong heap. Với Redis/JDBC thật, đây là một phần của integration test.
+Reading back after the second save lets the test verify the data written to the repository, rather than merely inspecting a mutable object still sitting on the heap. With real Redis/JDBC, this is part of integration testing.
 
-## 9. Kiểm thử xóa session
+## 9. Testing Session Deletion
 
-Xóa session cần xác nhận hai điều:
-- `deleteById` hoàn tất không lỗi.
-- `findById` sau đó không phát session.
+Deleting a session must confirm two things:
+- `deleteById` completes without error.
+- Subsequent `findById` emits no session.
 
-Ví dụ:
+Example:
 
 ```java
 private <S extends Session> Mono<Void> deleteAndVerify(
@@ -236,15 +236,15 @@ void deletesSession() {
 }
 ```
 
-Nếu `findById` trả `Mono.empty()`, chain hoàn tất và test pass. Nếu session còn tồn tại, `flatMap` tạo lỗi và test thất bại.
+If `findById` returns `Mono.empty()`, the chain completes and the test passes. If the session still exists, `flatMap` produces an error and the test fails.
 
-Không chỉ kiểm tra `deleteById` hoàn tất. Một publisher hoàn tất không chứng minh dữ liệu đã biến mất nếu test không đọc lại.
+Do not only assert that `deleteById` completes. A completing publisher does not prove the data is gone if the test never reads it back.
 
-## 10. Ghép toàn bộ CRUD thành một vòng đời
+## 10. Combining Full CRUD into One Lifecycle
 
-Một contract test có thể ghép create, save, find, update, save lần nữa, find lại và delete trong cùng một publisher. Điều này giúp bảo đảm thứ tự và tránh dùng `block()` giữa các bước.
+A contract test can chain create, save, find, update, save again, find again, and delete within one publisher. This guarantees ordering and avoids calling `block()` between steps.
 
-Luồng logic:
+Logic flow:
 
 ```mermaid
 flowchart TD
@@ -265,7 +265,7 @@ flowchart TD
     M -->|Yes| N["Complete"]
 ```
 
-Ví dụ tổng hợp:
+Combined example:
 
 ```java
 private <S extends Session> Mono<Void> crudLifecycle(
@@ -312,13 +312,13 @@ void supportsCompleteCrudLifecycle() {
 }
 ```
 
-`Mono.defer` tạo session mới khi có subscription. Điều này hữu ích nếu publisher có thể được subscribe lại trong test hoặc trong helper dùng chung.
+`Mono.defer` creates a new session upon subscription. This is useful if the publisher may be re-subscribed in tests or shared helpers.
 
-## 11. Vì sao phải nối publisher thay vì gọi subscribe thủ công?
+## 11. Why Chain Publishers Instead of Calling subscribe Manually?
 
-Reactive publisher thường lazy: tạo `Mono` chưa có nghĩa thao tác đã chạy. Subscription kích hoạt luồng xử lý.
+Reactive publishers are typically lazy: creating a `Mono` does not mean the operation has run. Subscription triggers the execution pipeline.
 
-Mẫu không nên dùng trong test:
+Anti-pattern to avoid in tests:
 
 ```java
 repository.createSession()
@@ -328,32 +328,32 @@ StepVerifier.create(repository.findById(id))
         .verifyComplete();
 ```
 
-Đoạn này có nhiều vấn đề:
-- `subscribe` chạy một luồng tách rời.
-- Test không chờ thao tác tạo/lưu hoàn tất.
-- Biến `id` có thể chưa được gán.
-- Lỗi trong luồng subscribe có thể không được gắn với assertion của test.
-- Thứ tự thực thi không được bảo đảm.
+This snippet has multiple issues:
+- `subscribe` runs a detached pipeline.
+- The test does not wait for creation/saving to finish.
+- The `id` variable may not even be assigned yet.
+- Errors in the subscribed pipeline may not be tied to the test's assertions.
+- Execution order is not guaranteed.
 
-Hãy nối bằng `flatMap`, `then`, `map` hoặc `concatMap` theo semantics cần thiết, rồi chỉ subscribe một lần thông qua StepVerifier.
+Compose with `flatMap`, `then`, `map`, or `concatMap` according to the required semantics, and subscribe only once via `StepVerifier`.
 
-## 12. Phân biệt complete rỗng và phát giá trị null
+## 12. Distinguishing Empty Completion from Emitting Null
 
-Reactive Streams không cho phép `onNext(null)`. Một publisher không có kết quả biểu diễn bằng `Mono.empty()`, không phải `Mono.just(null)`.
+Reactive Streams forbids `onNext(null)`. A publisher with no result represents it as `Mono.empty()`, not `Mono.just(null)`.
 
-Các assertion thường dùng:
-- `expectNext(value)`: yêu cầu đúng giá trị kế tiếp.
-- `assertNext(consumer)`: chạy assertion trên giá trị.
-- `expectNextMatches(predicate)`: kiểm tra điều kiện trên giá trị.
-- `expectComplete()`: yêu cầu hoàn tất bình thường.
-- `expectError(...)`: yêu cầu phát lỗi.
-- `verifyComplete()`: xác nhận hoàn tất và không còn tín hiệu ngoài dự kiến.
+Commonly used assertions:
+- `expectNext(value)`: requires the exact next value.
+- `assertNext(consumer)`: runs assertions on the value.
+- `expectNextMatches(predicate)`: checks a condition on the value.
+- `expectComplete()`: requires normal completion.
+- `expectError(...)`: requires an error signal.
+- `verifyComplete()`: confirms completion with no unexpected extra signals.
 
-Đối với `findById`, test session không tồn tại nên dùng `verifyComplete` mà không có `expectNext`. Đối với session phải tồn tại sau save, hãy dùng `assertNext` hoặc `expectNextMatches` trước `verifyComplete`.
+For `findById`, tests for non-existent sessions should use `verifyComplete` without `expectNext`. For sessions that must exist after saving, use `assertNext` or `expectNextMatches` before `verifyComplete`.
 
-## 13. Kiểm tra lỗi từ repository
+## 13. Testing Errors from the Repository
 
-Nếu datastore lỗi, publisher có thể phát `onError`. StepVerifier cho phép xác nhận lỗi được truyền ra đúng cách:
+If the datastore fails, the publisher may emit `onError`. `StepVerifier` allows verifying that errors propagate properly:
 
 ```java
 @Test
@@ -369,13 +369,13 @@ void propagatesRepositoryFailure() {
 }
 ```
 
-Ví dụ trên kiểm tra hành vi Reactor khi publisher lỗi. Để kiểm tra repository thật, cần làm test integration có thể kiểm soát datastore outage hoặc mock repository ở service boundary và xác nhận service xử lý lỗi đúng.
+The example above tests Reactor behavior when a publisher errors. To test a real repository, write an integration test that can control a datastore outage or mock the repository at the service boundary and confirm the service handles errors properly.
 
-Không phụ thuộc quá chặt vào message exception nội bộ của Redis/JDBC nếu nó có thể thay đổi theo driver. Thường nên kiểm tra loại lỗi ở abstraction của ứng dụng hoặc kiểm tra rằng lỗi được chuyển thành response phù hợp.
+Do not couple too tightly to internal Redis/JDBC exception messages if they can vary by driver. Usually check the error type at the application abstraction level or verify the error is translated into an appropriate response.
 
-## 14. Kiểm tra thứ tự và số lượng tín hiệu
+## 14. Testing Signal Order and Count
 
-`StepVerifier` có thể kiểm tra publisher phát đúng số lượng tín hiệu:
+`StepVerifier` can verify that a publisher emits the exact expected number of signals:
 
 ```java
 StepVerifier.create(repository.createSession())
@@ -383,19 +383,19 @@ StepVerifier.create(repository.createSession())
         .verifyComplete();
 ```
 
-Cách này phù hợp khi chỉ quan tâm có một session được phát. Nếu cần kiểm tra ID, timestamp hoặc thuộc tính, dùng `assertNext`.
+This approach suits cases where you only care that one session was emitted. If you need to inspect the ID, timestamps, or attributes, use `assertNext`.
 
-Với `Flux` có nhiều session, có thể dùng:
-- `expectNextCount(n)` để kiểm tra số phần tử.
-- `expectNextSequence(values)` để kiểm tra chuỗi.
-- `recordWith` và `consumeRecordedWith` để thu thập và assert tập giá trị.
-- `thenRequest(n)` để kiểm soát demand.
+For a `Flux` with multiple sessions, you can use:
+- `expectNextCount(n)` to check the element count.
+- `expectNextSequence(values)` to check a sequence.
+- `recordWith` and `consumeRecordedWith` to collect and assert a set of values.
+- `thenRequest(n)` to control demand.
 
-Các CRUD method của `ReactiveSessionRepository` chủ yếu trả `Mono`, nhưng truy vấn nhiều session hoặc stream event có thể trả `Flux` và cần kiểm tra backpressure riêng.
+`ReactiveSessionRepository` CRUD methods mostly return `Mono`, while multi-session queries or event streams may return `Flux` and require separate backpressure testing.
 
-## 15. Kiểm thử lazy execution và demand
+## 15. Testing Lazy Execution and Demand
 
-StepVerifier cho phép bắt đầu với demand bằng 0:
+`StepVerifier` lets you start with zero initial demand:
 
 ```java
 StepVerifier.create(repository.createSession(), 0)
@@ -405,13 +405,13 @@ StepVerifier.create(repository.createSession(), 0)
         .verifyComplete();
 ```
 
-Điều này kiểm tra publisher chỉ phát giá trị sau khi subscriber yêu cầu. Với `Mono`, thao tác thường chỉ phát tối đa một giá trị, nhưng test demand vẫn có thể xác nhận contract reactive.
+This verifies the publisher emits a value only after the subscriber requests it. With `Mono`, an operation normally emits at most one value, yet demand testing can still confirm the reactive contract.
 
-Không nên suy diễn rằng repository chỉ thực hiện I/O sau demand nếu implementation có hành vi chuẩn bị tài nguyên trước subscription. Điều cần kiểm tra là publisher tuân thủ Reactive Streams và không phát `onNext` vượt quá demand.
+Do not infer that a repository performs I/O only after demand if an implementation prepares resources before subscription. What to check is that the publisher obeys Reactive Streams and never emits `onNext` beyond demand.
 
-## 16. Cancellation và timeout của test
+## 16. Cancellation and Test Timeouts
 
-Một publisher có thể bị cancel khi client ngắt request hoặc timeout. StepVerifier hỗ trợ:
+A publisher can be canceled when a client disconnects or a request times out. `StepVerifier` supports:
 
 ```java
 StepVerifier.create(repository.findById(sessionId))
@@ -419,22 +419,22 @@ StepVerifier.create(repository.findById(sessionId))
         .verify(Duration.ofSeconds(3));
 ```
 
-Cancellation kiểm tra subscription bị hủy; nó không có nghĩa thao tác đã rollback hoặc session đã bị xóa. Với lệnh ghi, nếu client cancel khi lệnh đã được gửi tới Redis/database, kết quả commit có thể phụ thuộc thời điểm và implementation.
+Cancellation verifies the subscription is canceled; it does not mean the operation rolled back or the session was deleted. For write commands, if a client cancels after a command has already been dispatched to Redis/database, commit results can depend on timing and implementation.
 
-Đối với thao tác CRUD, nên đặt timeout để test không treo vô hạn:
+For CRUD operations, set a timeout so tests do not hang forever:
 ```java
 StepVerifier.create(repository.save(session))
         .expectComplete()
         .verify(Duration.ofSeconds(5));
 ```
 
-Nếu test timeout, hãy kiểm tra connection pool, Redis/database availability, scheduler và publisher chain. Đừng tăng timeout quá lớn để che lỗi treo.
+If a test times out, inspect the connection pool, Redis/database availability, schedulers, and publisher chain. Do not increase timeouts excessively to mask hangs.
 
-## 17. Kiểm thử WebSession ở tầng WebFlux
+## 17. Testing WebSession at the WebFlux Layer
 
-`ReactiveSessionRepository` kiểm tra persistence abstraction. Nếu muốn kiểm tra cách WebFlux tạo `WebSession` và gắn nó với HTTP cookie, cần test ở tầng WebFlux bằng `WebTestClient`.
+`ReactiveSessionRepository` tests the persistence abstraction. If you want to test how WebFlux creates a `WebSession` and binds it to an HTTP cookie, test at the WebFlux layer using `WebTestClient`.
 
-Một endpoint chỉ dành cho test có thể ghi và đọc attribute:
+A test-only endpoint can write and read an attribute:
 
 ```java
 @RestController
@@ -454,13 +454,13 @@ class SessionProbeController {
 }
 ```
 
-Test client cần giữ cookie được phát sau POST và gửi lại trong GET. `WebTestClient` xác nhận HTTP/WebFlux session integration; StepVerifier có thể dùng riêng cho publisher repository hoặc response body stream. Không dùng endpoint probe production có khả năng ghi tùy ý session.
+The test client must retain the cookie issued after `POST` and send it back on `GET`. `WebTestClient` verifies HTTP/WebFlux session integration; `StepVerifier` can be used separately for repository publishers or response body streams. Do not expose a production probe endpoint capable of writing arbitrary session data.
 
-## 18. Cấu hình Redis reactive cho integration test
+## 18. Configuring Reactive Redis for Integration Tests
 
-Với Spring Session reactive Redis, ứng dụng thường bật `@EnableRedisWebSession` và cung cấp `ReactiveRedisConnectionFactory`. Testcontainers có thể khởi chạy Redis thật để test repository.
+With reactive Redis in Spring Session, applications typically enable `@EnableRedisWebSession` and provide a `ReactiveRedisConnectionFactory`. Testcontainers can launch a real Redis instance to test the repository.
 
-Ví dụ khung cấu hình test:
+Example test configuration skeleton:
 
 ```java
 @Testcontainers
@@ -484,46 +484,46 @@ class ReactiveRedisSessionRepositoryIT {
 }
 ```
 
-Tên property có thể khác theo phiên bản Spring Boot. Hãy dùng đúng cấu hình reactive Redis của phiên bản dự án và xác minh bean được inject là repository reactive mong đợi, không phải map/in-memory repository.
+Property names may vary by Spring Boot version. Use the exact reactive Redis configuration for your project's version and confirm the injected bean is the expected reactive repository, not a map/in-memory repository.
 
-Khi viết helper generic nhận `ReactiveSessionRepository<S>`, có thể truyền repository có kiểu session cụ thể mà không phải ép kiểu không an toàn. Không dùng `block()` để lấy kết quả repository trong test reactive.
+When writing a generic helper accepting `ReactiveSessionRepository<S>`, you can pass a repository with a concrete session type without unsafe casts. Do not call `block()` to retrieve repository results in reactive tests.
 
-## 19. Kiểm thử TTL và thời gian hết hạn
+## 19. Testing TTL and Expiration Time
 
-Session có `maxInactiveInterval` và `lastAccessedTime`. Khi dùng Redis, repository có thể dựa vào TTL và cơ chế expiration notification/cleanup. StepVerifier không tự làm đồng hồ Redis chạy nhanh hơn.
+Sessions have `maxInactiveInterval` and `lastAccessedTime`. When using Redis, the repository may rely on TTL and expiration notification/cleanup mechanisms. `StepVerifier` does not make Redis's clock run faster.
 
-`StepVerifier.withVirtualTime` chỉ điều khiển scheduler ảo mà publisher sử dụng. Nó không tua thời gian của Redis server hoặc database. Vì vậy, không thể dùng virtual time đơn thuần để chứng minh key Redis đã hết TTL.
+`StepVerifier.withVirtualTime` only controls the virtual scheduler used by a publisher. It does not advance time on a Redis server or database. Therefore, virtual time alone cannot prove a Redis key's TTL has expired.
 
-Đối với TTL thật:
-1. Dùng Redis/JDBC repository thật.
-2. Cấu hình timeout ngắn trong test profile.
-3. Tạo và lưu session.
-4. Poll repository với deadline hữu hạn hoặc chờ khoảng thời gian có kiểm soát.
-5. Xác nhận `findById` hoàn tất rỗng sau khi session hết hạn.
-6. Kiểm tra event/cleanup riêng nếu ứng dụng phụ thuộc vào chúng.
+For real TTLs:
+1. Use a real Redis/JDBC repository.
+2. Configure a short timeout in the test profile.
+3. Create and save a session.
+4. Poll the repository with a bounded deadline or wait for a controlled duration.
+5. Confirm `findById` completes empty after the session expires.
+6. Verify events/cleanup separately if the application depends on them.
 
-Virtual time phù hợp cho logic timeout do ứng dụng tự triển khai trên Reactor scheduler, không thay thế kiểm thử expiration của datastore.
+Virtual time suits timeout logic implemented by the application itself on Reactor schedulers; it does not replace datastore expiration testing.
 
-## 20. Kiểm tra xóa và tính idempotent
+## 20. Testing Deletion and Idempotency
 
-Sau khi `deleteById(id)` hoàn tất, lần đọc tiếp theo phải không tìm thấy session. Một test có thể gọi xóa lần nữa nếu contract repository và ứng dụng mong đợi thao tác delete lặp lại an toàn.
+After `deleteById(id)` completes, the next read must not find the session. A test may invoke delete a second time if the repository contract and application expect repeated deletes to be safe.
 
-Không mặc định mọi thao tác xóa có semantics giống nhau giữa mọi datastore. Kiểm tra contract public của repository implementation đang dùng. Nếu delete session không tồn tại được xem là no-op, test có thể xác nhận lần xóa thứ hai hoàn tất; nếu ứng dụng cần behavior khác, hãy kiểm tra ở service layer.
+Do not assume every delete operation has identical semantics across all datastores. Check the public contract of the repository implementation in use. If deleting a non-existent session is treated as a no-op, a test can verify the second delete completes; if the application needs different behavior, check it at the service layer.
 
-Đừng nhầm idempotency của delete với việc xử lý đồng thời: một request có thể đọc session trước khi request khác xóa. Nếu yêu cầu không cho phép thao tác sau logout, cần kiểm tra session/revocation trong luồng xử lý và kiểm thử race riêng.
+Do not confuse delete idempotency with concurrent processing: one request may read a session before another request deletes it. If operations must not be allowed after logout, check session/revocation in the processing flow and test races separately.
 
-## 21. Dọn dữ liệu test và tránh test phụ thuộc nhau
+## 21. Cleaning Up Test Data and Avoiding Test Interdependence
 
-Test session store dùng chung cần tạo ID và namespace riêng. Một số nguyên tắc:
-- Dùng UUID hoặc identifier riêng cho test.
-- Xóa session đã tạo trong `doFinally` hoặc `usingWhen` khi phù hợp.
-- Không gọi `FLUSHDB` trên Redis dùng chung.
-- Không dùng một session ID cố định giữa test song song.
-- Không phụ thuộc thứ tự test.
-- Đảm bảo cleanup vẫn chạy khi assertion thất bại.
-- Nếu test bị cancel, có cơ chế cleanup độc lập hoặc TTL ngắn cho fixture.
+Shared session store tests need unique IDs and namespaces. Some principles:
+- Use UUIDs or test-specific identifiers.
+- Delete created sessions in `doFinally` or `usingWhen` when appropriate.
+- Do not call `FLUSHDB` on a shared Redis instance.
+- Do not share a fixed session ID across parallel tests.
+- Do not depend on test execution order.
+- Ensure cleanup still runs when assertions fail.
+- If a test is canceled, have independent cleanup or short TTLs for fixtures.
 
-Ví dụ cleanup theo reactive flow:
+Example cleanup in a reactive flow:
 
 ```java
 Mono<Void> testFlow =
@@ -541,73 +541,72 @@ StepVerifier.create(testFlow)
         .verifyComplete();
 ```
 
-Trong test phức tạp, cần giữ ID để cleanup trong `doFinally` hoặc dùng `usingWhen` nhằm bảo đảm resource cleanup phù hợp với complete, error và cancel. Tránh đặt cleanup fire-and-forget bằng `subscribe()`.
+In complex tests, retain the ID for cleanup inside `doFinally` or use `usingWhen` to guarantee resource cleanup handles complete, error, and cancel signals. Avoid fire-and-forget cleanup via `subscribe()`.
 
-## 22. Các lỗi thường gặp khi dùng StepVerifier
+## 22. Common Pitfalls When Using StepVerifier
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Test pass nhưng session không nằm trong store | Chỉ gọi `createSession`, chưa `save` | Save rồi đọc lại bằng ID |
-| Test treo | Publisher không hoàn tất hoặc datastore không phản hồi | Dùng `verify(Duration)` và kiểm tra connection |
-| Test đọc được object nhưng không có dữ liệu sau restart | Dùng repository in-memory hoặc chỉ kiểm tra object vừa tạo | Dùng Redis/JDBC thật và instance mới |
-| Test luôn thấy session cũ | Dùng ID cố định hoặc cleanup thiếu | Dùng UUID và xóa fixture |
-| `findById` phát rỗng dù vừa save | Save chưa được nối trước read, sai namespace hoặc store chưa sẵn sàng | Nối bằng `then` và kiểm tra repository |
-| Test TTL dùng virtual time nhưng Redis key vẫn còn | Virtual scheduler không điều khiển đồng hồ Redis | Kiểm tra TTL bằng datastore thật |
-| Lỗi không xuất hiện trong test | Có `subscribe()` tách rời khỏi StepVerifier | Nối publisher vào chain được verify |
-| Delete pass nhưng session vẫn còn | Chỉ assert delete completion | Đọc lại và yêu cầu publisher hoàn tất rỗng |
+| Test passes but session is not in store | Called only `createSession`, never `save` | Save then read back by ID |
+| Test hangs | Publisher never completes or datastore is unresponsive | Use `verify(Duration)` and check connections |
+| Test reads object but no data remains after restart | Using in-memory repository or checking only the newly created object | Use real Redis/JDBC and a fresh instance |
+| Test always sees old session | Using a fixed ID or missing cleanup | Use UUIDs and delete fixtures |
+| `findById` emits empty right after save | Save not chained before read, wrong namespace, or store not ready | Chain with `then` and inspect the repository |
+| TTL test uses virtual time but Redis key remains | Virtual scheduler does not control Redis clock | Test TTL against real datastore |
+| Errors do not surface in test | Detached `subscribe()` outside `StepVerifier` | Chain publishers into the verified chain |
+| Delete passes but session remains | Only asserted delete completion | Read back and require empty completion |
 
-## 23. Ma trận chọn công cụ kiểm thử
+## 23. Test Tool Selection Matrix
 
-| Mục tiêu | Công cụ phù hợp |
+| Goal | Suitable tool |
 |---|---|
-| Tạo/lưu/tìm/xóa publisher repository | StepVerifier |
-| Xác nhận thuộc tính sau save | StepVerifier + `findById` |
-| Kiểm tra empty/error/complete | StepVerifier |
-| Kiểm tra demand/cancel | StepVerifier với request/cancel |
-| Kiểm tra WebFlux `WebSession` và cookie | WebTestClient |
-| Kiểm tra Redis reactive persistence | StepVerifier + Redis Testcontainers |
-| Kiểm tra session qua hai instance | Hai context/instance + cùng Redis |
-| Kiểm tra session qua restart | Store ngoài JVM + khởi động instance mới |
-| Kiểm tra TTL Redis | Redis thật + poll/deadline |
-| Kiểm tra authorization | WebTestClient + Spring Security test support |
+| Create/save/find/delete repository publishers | `StepVerifier` |
+| Verify attributes after save | `StepVerifier` + `findById` |
+| Verify empty/error/complete | `StepVerifier` |
+| Verify demand/cancel | `StepVerifier` with request/cancel |
+| Verify WebFlux `WebSession` and cookies | `WebTestClient` |
+| Verify reactive Redis persistence | `StepVerifier` + Redis Testcontainers |
+| Verify sessions across two instances | Two contexts/instances + shared Redis |
+| Verify sessions across restart | External store + new instance startup |
+| Verify Redis TTL | Real Redis + polling/deadline |
+| Verify authorization | `WebTestClient` + Spring Security test support |
 
-StepVerifier không thay WebTestClient. Một bên kiểm tra tín hiệu reactive ở abstraction, bên kia kiểm tra request/response WebFlux. Kết hợp hai công cụ giúp xác định lỗi nằm ở repository, filter/session adapter hay HTTP cookie.
+`StepVerifier` does not replace `WebTestClient`. One checks reactive signals at the abstraction level, while the other checks WebFlux requests/responses. Combining both tools helps pinpoint whether a bug sits in the repository, the filter/session adapter, or HTTP cookies.
 
-## 24. Quy trình viết contract test cho repository
+## 24. Workflow for Writing Repository Contract Tests
 
-Một quy trình thực tế:
-1. Inject đúng `ReactiveSessionRepository` implementation.
-2. Tạo publisher CRUD trong một chain, không gọi `block`.
-3. Dùng `StepVerifier` để xác nhận create phát session.
-4. Set attribute và gọi save.
-5. Đọc lại bằng ID và assert giá trị.
-6. Cập nhật session, save lại và đọc lần nữa.
-7. Xóa session và xác nhận findById hoàn tất rỗng.
-8. Kiểm tra error và timeout.
-9. Dùng Redis Testcontainers hoặc repository thực tế tương ứng.
-10. Dùng WebTestClient để kiểm tra WebSession/cookie ở tầng HTTP.
-11. Dùng instance/process mới nếu yêu cầu chứng minh persistence qua ranh giới JVM.
-12. Cleanup fixture mà không xóa dữ liệu của test khác.
+A practical workflow:
+1. Inject the right `ReactiveSessionRepository` implementation.
+2. Build CRUD publishers in a single chain without calling `block`.
+3. Use `StepVerifier` to confirm create emits a session.
+4. Set attributes and call save.
+5. Read back by ID and assert values.
+6. Update the session, save again, and read again.
+7. Delete the session and confirm `findById` completes empty.
+8. Verify errors and timeouts.
+9. Use Redis Testcontainers or the corresponding real repository.
+10. Use `WebTestClient` to verify `WebSession`/cookies at the HTTP layer.
+11. Use a fresh instance/process if cross-JVM persistence must be proven.
+12. Clean up fixtures without deleting data belonging to other tests.
 
-Nên có contract test dùng chung cho nhiều repository implementation. Cùng một bộ assertion có thể chạy với Redis reactive và repository khác để phát hiện implementation nào không đáp ứng hành vi mong đợi.
+Shared contract tests across multiple repository implementations are recommended. The same assertion suite can run against reactive Redis and another repository to catch any implementation that fails expected behavior.
 
-## 25. Checklist trước khi kết luận CRUD reactive hoạt động
+## 25. Pre-Conclusion Checklist for Reactive CRUD
 
-- Test dùng `reactor-test` đúng phiên bản Reactor.
-- Publisher được subscribe bởi StepVerifier.
-- Không gọi `block()` hoặc `subscribe()` tách rời trong test.
-- `createSession` được phân biệt với `save`.
-- Sau save, đọc lại bằng `findById`.
-- Giá trị attribute được assert trên session đã đọc lại.
-- Update được save và đọc lại.
-- Delete được xác nhận bằng lần findById tiếp theo.
-- Empty và error được kiểm tra riêng.
-- Có timeout cho verify để tránh test treo.
-- TTL dùng store thật, không chỉ virtual time.
-- Test dùng ID duy nhất và cleanup an toàn.
-- Repository là implementation reactive cần kiểm tra, không phải map giả.
-- WebSession/cookie được kiểm tra riêng bằng WebTestClient.
-- Nếu cần chứng minh ngoài JVM, dùng instance hoặc process độc lập.
+- Tests use `reactor-test` matching the Reactor version.
+- Publishers are subscribed to by `StepVerifier`.
+- No `block()` or detached `subscribe()` calls appear in tests.
+- `createSession` is distinguished from `save`.
+- After saving, the session is read back via `findById`.
+- Attribute values are asserted on the restored session.
+- Updates are saved and read back.
+- Deletion is confirmed by a subsequent `findById`.
+- Empty and error cases are tested separately.
+- Timeouts are set on `verify` to avoid hanging tests.
+- TTL uses a real store, not just virtual time.
+- Tests use unique IDs and safe cleanup.
+- The repository is the real reactive implementation under test, not a fake map.
+- `WebSession`/cookies are tested separately with `WebTestClient`.
+- Independent instances or processes are used when proving persistence outside the JVM.
 
-StepVerifier cung cấp cách kiểm tra có thứ tự và có kiểm soát cho các publisher CRUD của Spring Session reactive. Một bài test đáng tin cậy phải tạo session, lưu, đọc lại từ repository, cập nhật, lưu lần nữa, xóa và xác nhận không còn dữ liệu. Hãy dùng `StepVerifier` cho contract của `ReactiveSessionRepository`, `WebTestClient` cho WebFlux `WebSession` và cookie, cùng Redis/JDBC test store thật để kiểm tra persistence. Virtual time không tua TTL của datastore; và `createSession` phát ra object không đồng nghĩa session đã được lưu.
-
+`StepVerifier` provides an ordered, controlled way to test Spring Session reactive CRUD publishers. A reliable test must create a session, save it, read it back from the repository, update it, save it again, delete it, and confirm no data remains. Use `StepVerifier` for the `ReactiveSessionRepository` contract, `WebTestClient` for WebFlux `WebSession` and cookies, and a real Redis/JDBC test store for persistence. Virtual time does not advance datastore TTLs; and `createSession` emitting an object does not mean the session has been saved.

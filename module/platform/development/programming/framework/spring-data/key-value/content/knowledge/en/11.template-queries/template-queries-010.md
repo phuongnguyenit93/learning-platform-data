@@ -1,16 +1,16 @@
-# Giới hạn độ tin cậy của biểu thức và tránh ghép dữ liệu đầu vào trực tiếp
+# Restricting Expression Trust and Avoiding Direct Input Concatenation
 
-## Bối cảnh
+## Context
 
-Spring Data KeyValue cho phép truy vấn dữ liệu thông qua `KeyValueTemplate` và query engine của adapter. Với Map adapter, biểu thức truy vấn có thể được viết bằng Spring Expression Language (SpEL), chẳng hạn `email == 'an@example.com'` hoặc `age >= 18`. Biểu thức mô tả điều kiện cần đánh giá trên các value được lưu trong keyspace.
+Spring Data KeyValue allows querying data through `KeyValueTemplate` and the adapter's query engine. With the Map adapter, query expressions can be written using Spring Expression Language (SpEL), such as `email == 'an@example.com'` or `age >= 18`. The expression describes the condition to evaluate against values stored in the keyspace.
 
-Biểu thức là nội dung có cú pháp và toán tử, còn dữ liệu đầu vào của người dùng là giá trị cần so sánh. Nếu nối trực tiếp input vào chuỗi SpEL, ký tự đặc biệt hoặc toán tử do người dùng gửi có thể làm thay đổi cấu trúc biểu thức. Khi đó, ứng dụng có nguy cơ thực thi một điều kiện khác với ý định ban đầu, chẳng hạn mở rộng kết quả truy vấn ngoài phạm vi được phép.
+An expression contains syntax and operators, whereas user input is the value to compare against. If input is concatenated directly into a SpEL string, special characters or operators sent by the user can alter the structure of the expression. When that happens, the application risks executing a different condition than intended, such as expanding query results beyond the authorized scope.
 
-Module `SPRING_DATA_KEY_VALUE` tập trung vào entity, keyspace, `KeyValueTemplate`, repository, truy vấn và adapter. Bài này giải thích ranh giới tin cậy giữa query text và dữ liệu, cách tránh ghép input trực tiếp vào biểu thức, cũng như các biện pháp thiết kế, kiểm tra và kiểm thử truy vấn an toàn.
+The `SPRING_DATA_KEY_VALUE` module focuses on entities, keyspaces, `KeyValueTemplate`, repositories, queries, and adapters. This article explains the trust boundary between query text and data, how to avoid concatenating input directly into expressions, and measures for designing, validating, and testing safe queries.
 
-## 1. Biểu thức truy vấn là query text
+## 1. Query Expressions Are Query Text
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -54,7 +54,7 @@ public class Customer {
 }
 ```
 
-Một biểu thức SpEL tĩnh có thể mô tả điều kiện:
+A static SpEL expression can describe a condition:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -66,20 +66,20 @@ KeyValueQuery<String> query =
 Iterable<Customer> result = operations.find(query, Customer.class);
 ```
 
-Trong ví dụ, chuỗi `email == 'an@example.com'` là query text. Query engine phân tích cú pháp và đánh giá biểu thức trên property của từng value theo cơ chế của adapter. Tên property, toán tử so sánh và cấu trúc biểu thức đều là một phần của câu truy vấn.
+In this example, the string `email == 'an@example.com'` is query text. The query engine parses and evaluates the expression on each value's properties according to the adapter's mechanism. Property names, comparison operators, and expression structure are all part of the query itself.
 
-Hãy phân biệt hai loại nội dung:
+Distinguish two kinds of content:
 
-| Nội dung | Ví dụ | Mức độ tin cậy cần có |
+| Content | Example | Required Trust Level |
 | --- | --- | --- |
-| Cấu trúc biểu thức | `email == '...'`, `age >= ...`, `active == true` | Phải do ứng dụng kiểm soát hoặc được tạo từ cấu trúc đã allowlist |
-| Giá trị cần tìm | Email, tuổi, trạng thái do request cung cấp | Có thể không đáng tin cậy; phải được truyền như dữ liệu và được kiểm tra theo nghiệp vụ |
+| Expression structure | `email == '...'`, `age >= ...`, `active == true` | Must be controlled by the application or generated from an allowlisted structure |
+| Search value | Email, age, or status supplied by a request | Potentially untrusted; must be passed as data and validated per business rules |
 
-Không xem toàn bộ chuỗi request là một giá trị vô hại khi nó được ghép vào một ngôn ngữ biểu thức.
+Never treat an entire request string as harmless data when it is concatenated into an expression language.
 
-## 2. Rủi ro khi nối chuỗi input vào SpEL
+## 2. Risks of Concatenating Input Strings into SpEL
 
-Một cách viết dễ mắc lỗi là tạo query text bằng phép nối chuỗi:
+An error-prone approach is building query text via string concatenation:
 
 ```java
 public Iterable<Customer> findByEmail(String email) {
@@ -89,21 +89,21 @@ public Iterable<Customer> findByEmail(String email) {
 }
 ```
 
-Đoạn mã trên giả định `email` luôn chỉ chứa ký tự dữ liệu bình thường. Nhưng input có thể chứa dấu nháy, toán tử hoặc một phần cú pháp SpEL. Khi được ghép vào query text, những ký tự đó có thể kết thúc literal và thay đổi điều kiện.
+The snippet above assumes `email` only ever contains ordinary data characters. However, input can contain quotes, operators, or fragments of SpEL syntax. When concatenated into query text, those characters can close the literal and alter the condition.
 
-Ví dụ, một giá trị có chứa nội dung giống toán tử logic có thể biến biểu thức dự kiến:
+For example, a value containing content resembling logical operators can turn the intended expression:
 
 ```text
-email == '<giá trị người dùng>'
+email == '<user value>'
 ```
 
-thành một biểu thức có thêm nhánh điều kiện. Kết quả có thể trả về nhiều entity hơn dự kiến hoặc làm truy vấn thất bại. Mức độ ảnh hưởng phụ thuộc biểu thức, query engine và evaluation context mà adapter sử dụng.
+into an expression with an extra conditional branch. This can return more entities than intended or cause the query to fail. The exact impact depends on the expression, query engine, and evaluation context used by the adapter.
 
-Đây là lỗi phân tách giữa dữ liệu và cú pháp. Vấn đề không được giải quyết chỉ bằng cách kiểm tra input có phải email hợp lệ hay không nếu ứng dụng vẫn đưa input đó trực tiếp vào chuỗi biểu thức. Validation giúp bảo đảm quy tắc nghiệp vụ; nó không thay thế cơ chế truyền giá trị an toàn.
+This is a failure to separate data from syntax. The problem is not solved merely by checking whether the input looks like a valid email if the application still inserts that input directly into the expression string. Validation enforces business rules; it does not replace a safe value-passing mechanism.
 
-## 3. Ưu tiên derived query của repository
+## 3. Prefer Repository Derived Queries
 
-Với các điều kiện tìm kiếm phổ biến, hãy khai báo phương thức repository để Spring Data xử lý tham số như giá trị truy vấn:
+For common search conditions, declare repository methods so Spring Data handles arguments as query values:
 
 ```java
 import java.util.List;
@@ -120,7 +120,7 @@ public interface CustomerRepository
 }
 ```
 
-Service gọi repository bằng giá trị nhận từ request:
+The service calls the repository with the value received from the request:
 
 ```java
 public List<Customer> searchByEmail(String email) {
@@ -129,15 +129,15 @@ public List<Customer> searchByEmail(String email) {
 }
 ```
 
-Ở đây, `email` được truyền như tham số của phương thức repository. Ứng dụng không chèn nội dung của nó vào query text. Query creator phân tích tên phương thức và xây dựng điều kiện dựa trên metadata entity cùng các đối số.
+Here, `email` is passed as a repository method parameter. The application does not inject its contents into query text. The query creator parses the method name and builds the condition based on entity metadata and the arguments.
 
-Derived query phù hợp với các điều kiện đã biết trước như `findByEmail`, `findByEmailAndActive` hoặc `findByAgeGreaterThanEqual`. Cách này giúp cấu trúc truy vấn nằm trong mã nguồn, dễ review và ít rủi ro hơn việc nhận một chuỗi biểu thức từ client.
+Derived queries fit predetermined conditions like `findByEmail`, `findByEmailAndActive`, or `findByAgeGreaterThanEqual`. This keeps the query structure in source code, easy to review and far less risky than accepting an expression string from a client.
 
-Khả năng hỗ trợ keyword và cách thực thi còn phụ thuộc query creator, query engine và adapter. Hãy kiểm tra các phương thức cần dùng trên phiên bản Spring Data KeyValue đang cấu hình.
+Keyword support and execution behavior still depend on the query creator, query engine, and adapter. Verify the methods you plan to use on the configured Spring Data KeyValue version.
 
-## 4. Giữ query text tĩnh khi dùng KeyValueQuery
+## 4. Keep Query Text Static When Using KeyValueQuery
 
-Có những trường hợp ứng dụng cần dùng `KeyValueQuery` trực tiếp. Khi đó, hãy giữ biểu thức là hằng số hoặc được tạo hoàn toàn từ cấu trúc mà ứng dụng kiểm soát:
+There are cases where an application needs to use `KeyValueQuery` directly. In those cases, keep the expression as a constant or construct it strictly from structures controlled by the application:
 
 ```java
 private static final String ACTIVE_CUSTOMERS_EXPRESSION = "active == true";
@@ -150,24 +150,24 @@ public Iterable<Customer> findActiveCustomers() {
 }
 ```
 
-Ví dụ này không đưa input bên ngoài vào biểu thức. Điều kiện `active == true` được định nghĩa trong code và không thay đổi theo request.
+This example puts no external input into the expression. The `active == true` condition is defined in code and does not change per request.
 
-Nếu cần lọc theo một giá trị do người dùng cung cấp, ưu tiên derived query có tham số. Nếu backend hoặc query engine có API bind biến an toàn, chỉ sử dụng khi tài liệu của đúng phiên bản xác nhận rõ cơ chế đó. Không giả định `KeyValueQuery` hỗ trợ placeholder kiểu SQL như `?` hoặc `:email` nếu API đang dùng không cung cấp hợp đồng tương ứng.
+When filtering by a user-supplied value is required, prefer parameterized derived queries. If the backend or query engine provides a safe variable-binding API, use it only when the documentation for your exact version explicitly confirms that mechanism. Do not assume `KeyValueQuery` supports SQL-style placeholders such as `?` or `:email` unless the API in use provides that contract.
 
-## 5. Không nhận biểu thức SpEL tùy ý từ client
+## 5. Do Not Accept Arbitrary SpEL Expressions from Clients
 
-Không thiết kế endpoint nhận nguyên chuỗi expression rồi chuyển thẳng vào `KeyValueQuery`:
+Do not design an endpoint that accepts a raw expression string and forwards it straight into `KeyValueQuery`:
 
 ```java
-// Không nên: queryText đến trực tiếp từ HTTP request.
+// Avoid: queryText comes directly from the HTTP request.
 public Iterable<Customer> search(String queryText) {
     return operations.find(new KeyValueQuery<>(queryText), Customer.class);
 }
 ```
 
-Khi làm như vậy, client có thể kiểm soát cấu trúc truy vấn, property path và toán tử. Điều này có thể vượt quá quyền tìm kiếm mà endpoint dự kiến cung cấp. Expression language có khả năng diễn đạt logic; phạm vi biểu thức được phép còn tùy evaluation context mà ứng dụng và adapter cấu hình.
+Doing so allows clients to control query structure, property paths, and operators. This can exceed the search permissions the endpoint was intended to grant. An expression language can express arbitrary logic; the permitted expression scope also depends on the evaluation context configured by the application and adapter.
 
-Thay vào đó, hãy định nghĩa một DTO tìm kiếm có các trường được phép:
+Instead, define a search DTO with permitted fields:
 
 ```java
 public record CustomerSearchRequest(
@@ -177,7 +177,7 @@ public record CustomerSearchRequest(
 }
 ```
 
-Sau đó, service kiểm tra từng trường và chọn một truy vấn đã được khai báo trước. Ví dụ:
+Then the service inspects each field and selects a pre-declared query. For example:
 
 ```java
 public List<Customer> search(CustomerSearchRequest request) {
@@ -198,13 +198,13 @@ public List<Customer> search(CustomerSearchRequest request) {
 }
 ```
 
-Đây là ví dụ minh họa một tập hợp điều kiện hữu hạn. Nếu nghiệp vụ cần kết hợp nhiều bộ lọc tùy chọn, hãy thiết kế API tìm kiếm có cấu trúc và kiểm soát số tổ hợp được hỗ trợ thay vì cho client gửi mã biểu thức.
+This illustrates a finite set of conditions. If business requirements call for combining multiple optional filters, design a structured search API and control the supported combinations instead of letting clients send expression code.
 
-## 6. Allowlist tên property, toán tử và sort
+## 6. Allowlist Property Names, Operators, and Sorting
 
-Giá trị dữ liệu và tên property là hai loại input khác nhau. Derived query có thể nhận giá trị như tham số, nhưng tên property, toán tử và hướng sắp xếp phải được ứng dụng chọn từ danh sách cho phép.
+Data values and property names are two different kinds of input. Derived queries can accept values as parameters, whereas property names, operators, and sort directions must be chosen by the application from an allowlist.
 
-Ví dụ, nếu client gửi tên trường để sắp xếp, không truyền trực tiếp chuỗi đó vào `Sort.by` hoặc một biểu thức động. Chuyển giá trị bên ngoài sang một tập lựa chọn cố định:
+For example, if a client sends a field name to sort by, do not pass that string directly into `Sort.by` or a dynamic expression. Map external values onto a fixed set of choices:
 
 ```java
 public enum CustomerSortField {
@@ -222,22 +222,22 @@ public String resolveSortProperty(CustomerSortField field) {
 }
 ```
 
-Hướng sắp xếp cũng cần được giới hạn thành `ASC` hoặc `DESC`. Không nhận một biểu thức sort tùy ý từ request. Nếu dùng `Sort`, hãy tạo đối tượng từ property đã allowlist và direction đã kiểm tra.
+Sort direction must also be constrained to `ASC` or `DESC`. Never accept an arbitrary sort expression from a request. When using `Sort`, build the object from an allowlisted property and a validated direction.
 
-Nguyên tắc này cũng áp dụng cho các bộ lọc động: client có thể chọn một field trong tập field cho phép và gửi value; ứng dụng quyết định cách diễn giải field cùng toán tử. Không để client tự định nghĩa cú pháp truy vấn.
+This principle also applies to dynamic filters: the client can choose a field from a permitted set and supply a value; the application decides how to interpret the field and operator. Never let clients define query syntax.
 
-## 7. Validation vẫn cần thiết
+## 7. Validation Remains Essential
 
-Sau khi tách cấu trúc query khỏi giá trị input, vẫn cần validation theo nghiệp vụ:
+Even after separating query structure from input values, business validation is still required:
 
-- Email cần đúng định dạng và có giới hạn độ dài.
-- Chuỗi tìm kiếm cần giới hạn độ dài để tránh request quá lớn.
-- Tuổi hoặc khoảng số cần nằm trong miền hợp lệ.
-- Enum chỉ nhận các giá trị được khai báo.
-- Giá trị null, rỗng và khoảng trắng cần có chính sách rõ ràng.
-- Danh sách ID hoặc filter cần giới hạn số phần tử.
+- Emails must match the expected format and have a length limit.
+- Search strings must have length limits to prevent oversized requests.
+- Ages or numeric ranges must fall within valid bounds.
+- Enums must accept only declared values.
+- Null, empty, and whitespace-only values must have a clear policy.
+- Lists of IDs or filters must bound the number of elements.
 
-Ví dụ kiểm tra đơn giản ở service:
+Simple validation example in a service:
 
 ```java
 private void validateEmail(String email) {
@@ -251,22 +251,22 @@ private void validateEmail(String email) {
 }
 ```
 
-Đoạn kiểm tra này chỉ là ví dụ rút gọn, không thay thế validator email đầy đủ nếu ứng dụng cần xác thực định dạng chặt chẽ. Quan trọng là validation được thực hiện trước khi truy vấn và giá trị vẫn được truyền qua tham số repository, không ghép vào expression.
+This check is only an abbreviated example and does not replace a full email validator if the application requires strict format validation. What matters is that validation runs before querying and the value is still passed through a repository parameter rather than concatenated into an expression.
 
-## 8. Vì sao tự escape chuỗi thường không phải giải pháp tốt?
+## 8. Why Manual String Escaping Is Usually Not a Good Solution
 
-Một cách xử lý thường gặp là thay dấu nháy hoặc ký tự đặc biệt trước khi ghép input vào expression. Cách này dễ sai vì:
+A common workaround is replacing quotes or special characters before concatenating input into an expression. This approach is error-prone because:
 
-- Quy tắc escape phụ thuộc cú pháp và loại literal của SpEL.
-- Một biểu thức có thể chứa nhiều loại literal, toán tử hoặc đường dẫn property.
-- Chỉ escape một vài ký tự không bảo đảm phần còn lại không thể thay đổi cấu trúc expression.
-- Việc tự xây dựng bộ escape mới có thể bỏ sót trường hợp biên hoặc khác biệt giữa phiên bản parser.
+- Escaping rules depend on SpEL syntax and literal types.
+- An expression can contain multiple kinds of literals, operators, or property paths.
+- Escaping only a few characters does not guarantee the remaining input cannot alter expression structure.
+- Writing a custom escaper risks missing edge cases or parser differences across versions.
 
-Nếu API truy vấn không cung cấp cơ chế bind value an toàn, đừng tự tạo một bộ escape tổng quát để biến chuỗi bên ngoài thành SpEL. Hãy chuyển sang derived query, một API truy vấn có tham số được hỗ trợ, hoặc tự lọc dữ liệu bằng code trong phạm vi nhỏ và có giới hạn.
+If a query API does not provide a safe value-binding mechanism, do not write a general-purpose escaper to turn external strings into SpEL. Switch to derived queries, a supported parameterized query API, or filter data in code within a small, bounded scope.
 
-## 9. Lọc trong service khi không có query phù hợp
+## 9. Filtering in a Service When No Suitable Query Exists
 
-Với Map adapter và tập dữ liệu nhỏ, đôi khi có thể đọc các entity rồi lọc bằng Java:
+With the Map adapter and small datasets, it is sometimes practical to read entities and filter in Java:
 
 ```java
 import java.util.stream.StreamSupport;
@@ -278,48 +278,48 @@ public List<Customer> findAtLeastAge(int minimumAge) {
 }
 ```
 
-Ví dụ sử dụng property `age` của entity ở phần đầu và repository trả về toàn bộ entity qua `findAll()`. Cách này không tạo expression từ input, nhưng đọc toàn bộ dữ liệu rồi lọc trong heap. Chỉ dùng khi số lượng entity nhỏ, có giới hạn và chi phí đã được chấp nhận.
+This example uses the entity's `age` property shown earlier, and the repository returns all entities via `findAll()`. It avoids constructing expressions from input, but reads all data and filters on the heap. Use this only when entity counts are small, bounded, and the cost has been accepted.
 
-Với dữ liệu lớn, không nên dùng `findAll()` như một cách né query an toàn. Hãy chọn adapter/backend có API truy vấn tham số phù hợp, thiết kế query method được hỗ trợ hoặc xây dựng query engine có cơ chế truyền giá trị rõ ràng.
+For large datasets, do not use `findAll()` as a workaround to avoid safe querying. Choose an adapter/backend with an appropriate parameterized query API, design supported query methods, or build a query engine with an explicit value-passing mechanism.
 
-## 10. Phân biệt dữ liệu lưu trong store với cấu trúc truy vấn
+## 10. Distinguishing Stored Data from Query Structure
 
-Giá trị được lưu trong entity cũng có thể đến từ nguồn không đáng tin cậy. Khi query engine đánh giá biểu thức trên value, property được đọc theo cơ chế mapping/property access của adapter. Vì vậy:
+Values stored in entities can also come from untrusted sources. When the query engine evaluates an expression over a value, properties are read via the adapter's mapping/property-access mechanism. Therefore:
 
-- Không đưa dữ liệu lưu trong entity trở thành một phần của query text.
-- Không tạo expression bằng cách nối các field lấy từ database hoặc message queue.
-- Không cho phép property getter có tác dụng phụ hoặc thực thi logic nhạy cảm chỉ vì truy vấn có thể đọc property đó.
-- Chỉ cho query engine tiếp cận mô hình đối tượng cần thiết cho việc lọc.
+- Never turn data stored inside an entity into part of query text.
+- Never build expressions by concatenating fields read from a database or message queue.
+- Never allow property getters to have side effects or execute sensitive logic just because a query might read that property.
+- Only expose the object model needed for filtering to the query engine.
 
-Đối với ứng dụng có evaluation context tùy chỉnh, cần xem xét các chức năng được phép trong context đó. Không mở rộng context để expose bean hoặc khả năng truy cập không cần thiết cho một truy vấn dữ liệu thông thường.
+For applications with a custom evaluation context, review which capabilities are permitted in that context. Do not expand the context to expose beans or access unnecessary for ordinary data queries.
 
-## 11. Xử lý lỗi truy vấn
+## 11. Handling Query Errors
 
-Expression sai cú pháp, property không tồn tại hoặc kiểu dữ liệu không tương thích có thể làm query engine báo lỗi khi phân tích hoặc đánh giá truy vấn. Ứng dụng nên:
+Malformed expressions, nonexistent properties, or incompatible data types can cause the query engine to raise errors when parsing or evaluating a query. Applications should:
 
-1. Xây dựng và kiểm tra biểu thức tĩnh trong code review hoặc test.
-2. Chỉ cho phép tổ hợp property/toán tử đã được xác định.
-3. Validate input trước khi gọi repository/template.
-4. Ghi log lỗi với thông tin đủ chẩn đoán nhưng không log bí mật hoặc toàn bộ payload nhạy cảm.
-5. Trả lỗi đầu vào có thông điệp phù hợp, không trả stack trace hay chi tiết evaluation context cho client.
+1. Build and verify static expressions during code review or tests.
+2. Permit only pre-defined property/operator combinations.
+3. Validate input before calling the repository/template.
+4. Log errors with enough information for diagnosis without logging secrets or full sensitive payloads.
+5. Return appropriate input error messages without exposing stack traces or evaluation context details to clients.
 
-Nếu query text được tạo từ cấu hình nội bộ, cần kiểm tra cấu hình đó khi ứng dụng khởi động hoặc trong test. Cấu hình nội bộ cũng có thể sai hoặc bị sửa nhầm; không nên coi mọi chuỗi đọc từ file cấu hình là hợp lệ mặc định.
+If query text is loaded from internal configuration, validate that configuration at application startup or in tests. Internal configuration can also be wrong or accidentally edited; do not treat every string read from a config file as valid by default.
 
-## 12. Kiểm thử để xác nhận input được xử lý như dữ liệu
+## 12. Testing to Verify Input Is Treated as Data
 
-Kiểm thử nên xác nhận cả kết quả đúng và khả năng chống thay đổi cú pháp ngoài ý muốn:
+Tests should verify both correct results and resistance to unintended syntax changes:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| Email hợp lệ thông thường | Chỉ trả entity khớp email đó |
-| Email có dấu nháy hoặc ký tự đặc biệt | Bị validation từ chối hoặc được truyền như literal value; không làm thay đổi cấu trúc truy vấn |
-| Chuỗi chứa từ khóa logic như `or` | Được xử lý như dữ liệu, không trở thành toán tử của expression |
-| Chuỗi rỗng hoặc quá dài | Bị xử lý theo quy tắc validation |
-| Sort field không nằm trong allowlist | Bị từ chối trước khi tạo `Sort` hoặc query |
-| Property path không tồn tại trong code | Được phát hiện qua test hoặc kiểm tra khởi tạo, không để client điều khiển |
-| Expression tĩnh sai cú pháp | Test phát hiện trước khi triển khai |
+| Normal valid email | Returns only entities matching that email |
+| Email containing quotes or special characters | Rejected by validation or passed as a literal value; does not alter query structure |
+| String containing logical keywords such as `or` | Treated as data, does not become an expression operator |
+| Empty or overly long string | Handled according to validation rules |
+| Sort field not on allowlist | Rejected before constructing `Sort` or query |
+| Nonexistent property path in code | Caught by tests or startup checks, never client-controlled |
+| Syntactically invalid static expression | Caught by tests before deployment |
 
-Ví dụ test cho derived query:
+Example test for a derived query:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -350,28 +350,28 @@ class CustomerSearchTest {
 }
 ```
 
-Ví dụ giả định entity và repository có constructor/property tương ứng, đồng thời test context đã bật Map repositories. Bổ sung test với chuỗi chứa ký tự đặc biệt và kiểm tra service không tạo query text bằng cách ghép chuỗi. Mỗi test nên dùng ID riêng và cô lập store để kết quả không phụ thuộc thứ tự chạy.
+This example assumes the entity and repository have the corresponding constructors/properties and that the test context has Map repositories enabled. Add tests with strings containing special characters and verify the service does not build query text via string concatenation. Each test should use distinct IDs and isolate the store so outcomes do not depend on execution order.
 
-## 13. Checklist thiết kế truy vấn an toàn
+## 13. Safe Query Design Checklist
 
-- [ ] Query text là hằng số hoặc được tạo từ cấu trúc do ứng dụng kiểm soát.
-- [ ] Không ghép trực tiếp HTTP input, message hoặc dữ liệu lưu trữ vào SpEL.
-- [ ] Ưu tiên derived query cho các điều kiện tìm kiếm thông thường.
-- [ ] Chỉ dùng placeholder/bind variables khi API của phiên bản xác nhận hỗ trợ.
-- [ ] Property, operator và sort direction được allowlist.
-- [ ] Giá trị đầu vào được validate theo nghiệp vụ và giới hạn kích thước.
-- [ ] Không nhận raw expression tùy ý từ client.
-- [ ] Evaluation context chỉ expose chức năng cần thiết.
-- [ ] Có test cho ký tự đặc biệt, toán tử logic, dữ liệu rỗng và sort field lạ.
-- [ ] Không trả lỗi parser hoặc evaluation chi tiết cho client.
+- [ ] Query text is a constant or built strictly from application-controlled structures.
+- [ ] HTTP input, messages, or stored data are never concatenated directly into SpEL.
+- [ ] Derived queries are preferred for common search conditions.
+- [ ] Placeholders/bind variables are used only when confirmed supported by the version's API.
+- [ ] Properties, operators, and sort directions are allowlisted.
+- [ ] Input values are validated against business rules and size limits.
+- [ ] Arbitrary raw expressions are never accepted from clients.
+- [ ] Evaluation context exposes only necessary functionality.
+- [ ] Tests cover special characters, logical operators, empty data, and unknown sort fields.
+- [ ] Detailed parser or evaluation errors are not returned to clients.
 
-## Kết luận
+## Conclusion
 
-Biểu thức SpEL dùng trong truy vấn Spring Data KeyValue là query text có cú pháp. Khi nối dữ liệu đầu vào trực tiếp vào chuỗi đó, người dùng có thể làm thay đổi cấu trúc điều kiện thay vì chỉ cung cấp một giá trị tìm kiếm. Hãy giữ biểu thức do ứng dụng kiểm soát, dùng derived query để truyền giá trị qua tham số, allowlist property và toán tử, đồng thời validate dữ liệu theo quy tắc nghiệp vụ.
+SpEL expressions used in Spring Data KeyValue queries are query text with syntax. When input data is concatenated directly into that string, users can alter the condition structure instead of merely supplying a search value. Keep expressions under application control, use derived queries to pass values as parameters, allowlist properties and operators, and validate data according to business rules.
 
-Nếu cần truy vấn động, hãy biểu diễn yêu cầu bằng DTO hoặc cấu trúc filter có giới hạn rồi chuyển nó thành các truy vấn đã được kiểm soát. Chỉ sử dụng cơ chế bind giá trị nếu API của adapter/query engine đang dùng xác nhận hỗ trợ. Không nhận raw SpEL từ client và không dựa vào một bộ escape tự viết để biến input không tin cậy thành expression an toàn.
+When dynamic querying is required, represent the request with a DTO or bounded filter structure and translate it into controlled queries. Only use value-binding mechanisms if the adapter/query engine API in use explicitly supports them. Never accept raw SpEL from clients and do not rely on a custom escaper to turn untrusted input into safe expressions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Template API](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [Spring Data KeyValue — Repository support](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repositories.html)

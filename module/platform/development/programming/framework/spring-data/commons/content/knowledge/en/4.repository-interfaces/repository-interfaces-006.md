@@ -1,63 +1,63 @@
-# CrudRepository và ListCrudRepository
+# CrudRepository and ListCrudRepository
 
-`CrudRepository<T, ID>` cung cấp contract cho những thao tác dữ liệu phổ biến: tạo hoặc lưu thay đổi, tìm theo định danh, kiểm tra tồn tại, đếm và xóa. `ListCrudRepository<T, ID>` mở rộng contract đó để một số phương thức trả về `List` thay cho `Iterable`.
+`CrudRepository<T, ID>` provides the contract for common data operations: creating or saving changes, finding by identifier, checking existence, counting, and deleting. `ListCrudRepository<T, ID>` extends that contract so certain methods return `List` instead of `Iterable`.
 
-Sự khác biệt này làm mã gọi thuận tiện hơn, nhưng không thay đổi bản chất kho dữ liệu. Chọn `ListCrudRepository` không tự làm truy vấn có thứ tự, không bật phân trang và không biến thao tác nhiều phần tử thành một câu lệnh batch.
+This difference makes caller code more convenient, but it does not change the nature of the data store. Choosing `ListCrudRepository` does not automatically make queries ordered, enable pagination, or turn multi-element operations into a single batch statement.
 
-Bài học thuộc chương **Giao diện repository** của mô-đun **SPRING_DATA_COMMONS**. Chúng ta tìm hiểu cách đọc hai interface, chọn contract phù hợp và sử dụng đúng kết quả của các phương thức CRUD.
+This lesson belongs to the **Repository Interfaces** chapter of the **SPRING_DATA_COMMONS** module. We explore how to read both interfaces, choose the right contract, and properly use the results of CRUD methods.
 
-## 1. Quan hệ giữa ba interface
+## 1. Relationship Between the Three Interfaces
 
-`Repository<T, ID>` là marker interface gốc và không khai báo phương thức CRUD. `CrudRepository` bổ sung các thao tác dữ liệu. `ListCrudRepository` kế thừa chúng và thu hẹp kiểu trả về của ba phương thức.
+`Repository<T, ID>` is the root marker interface and declares no CRUD methods. `CrudRepository` adds data operations. `ListCrudRepository` extends them and narrows the return type of three methods.
 
 ```mermaid
 flowchart TD
     A["Repository<T, ID>: marker"]
-    B["CrudRepository<T, ID>: contract CRUD"]
-    C["ListCrudRepository<T, ID>: ba kết quả tập hợp trả về List"]
+    B["CrudRepository<T, ID>: CRUD contract"]
+    C["ListCrudRepository<T, ID>: three collection results return List"]
 
     A --> B
     B --> C
 ```
 
-Trong các khai báo này:
+In these declarations:
 
-- `T` là kiểu đối tượng miền được quản lý.
-- `ID` là kiểu định danh của đối tượng đó.
-- Với phương thức lưu, `S extends T` giữ thông tin kiểu của đối tượng đầu vào trong kiểu trả về.
+- `T` is the managed domain object type.
+- `ID` is the identifier type of that object.
+- For save methods, `S extends T` preserves the input object's type information in the return type.
 
-`ListCrudRepository` có từ Spring Data Commons 3.0. Các ví dụ sử dụng contract của dòng API này trở lên; dự án cần một bộ phiên bản Spring Data tương thích có chứa interface đó.
+`ListCrudRepository` has been available since Spring Data Commons 3.0. Examples use the contract of this API line and above; projects need a compatible Spring Data release train containing that interface.
 
-Commons định nghĩa contract. Để thực thi CRUD, vẫn cần mô-đun lưu trữ như Spring Data JPA hoặc Spring Data MongoDB và cấu hình phù hợp.
+Commons defines the contract. To execute CRUD, a storage module such as Spring Data JPA or Spring Data MongoDB and proper configuration are still required.
 
-## 2. Các phương thức của CrudRepository
+## 2. Methods of CrudRepository
 
-Có thể đọc contract theo từng nhóm:
+The contract can be read by group:
 
-| Nhóm | Chữ ký tiêu biểu | Ý nghĩa |
+| Group | Representative signature | Meaning |
 | --- | --- | --- |
-| Lưu một đối tượng | `<S extends T> S save(S entity)` | Lưu đối tượng và trả về kết quả sau khi lưu |
-| Lưu nhiều đối tượng | `<S extends T> Iterable<S> saveAll(Iterable<S> entities)` | Lưu các đối tượng đầu vào |
-| Đọc theo ID | `Optional<T> findById(ID id)` | Tìm một đối tượng theo định danh |
-| Kiểm tra tồn tại | `boolean existsById(ID id)` | Kiểm tra có đối tượng tương ứng hay không |
-| Đọc toàn bộ | `Iterable<T> findAll()` | Đọc các đối tượng thuộc phạm vi repository |
-| Đọc theo nhiều ID | `Iterable<T> findAllById(Iterable<ID> ids)` | Đọc những đối tượng có định danh được yêu cầu |
-| Đếm | `long count()` | Đếm số đối tượng theo phạm vi thực thi |
-| Xóa theo ID | `void deleteById(ID id)` | Xóa đối tượng tương ứng định danh |
-| Xóa một đối tượng | `void delete(T entity)` | Xóa đối tượng được cung cấp |
-| Xóa theo nhiều ID | `void deleteAllById(Iterable<? extends ID> ids)` | Xóa theo tập định danh |
-| Xóa nhiều đối tượng | `void deleteAll(Iterable<? extends T> entities)` | Xóa các đối tượng được cung cấp |
-| Xóa toàn bộ | `void deleteAll()` | Xóa toàn bộ đối tượng thuộc phạm vi thao tác repository |
+| Save one object | `<S extends T> S save(S entity)` | Saves the object and returns the post-save result |
+| Save multiple objects | `<S extends T> Iterable<S> saveAll(Iterable<S> entities)` | Saves the input objects |
+| Read by ID | `Optional<T> findById(ID id)` | Finds an object by identifier |
+| Check existence | `boolean existsById(ID id)` | Checks whether a matching object exists |
+| Read all | `Iterable<T> findAll()` | Reads objects within the repository's scope |
+| Read by multiple IDs | `Iterable<T> findAllById(Iterable<ID> ids)` | Reads objects matching the requested identifiers |
+| Count | `long count()` | Counts objects within the execution scope |
+| Delete by ID | `void deleteById(ID id)` | Deletes the object matching the identifier |
+| Delete one object | `void delete(T entity)` | Deletes the given object |
+| Delete by multiple IDs | `void deleteAllById(Iterable<? extends ID> ids)` | Deletes by a collection of identifiers |
+| Delete multiple objects | `void deleteAll(Iterable<? extends T> entities)` | Deletes the given objects |
+| Delete all | `void deleteAll()` | Deletes all objects within the repository's operation scope |
 
-Đây là contract chung, không phải mô tả số câu SQL, thời điểm flush hoặc chi tiết API driver.
+This is a shared contract, not a specification of SQL statement counts, flush timing, or driver API details.
 
-Những tham số mà contract yêu cầu không null phải được cung cấp hợp lệ. Chẳng hạn, không dùng `findById(null)` để biểu thị “chưa chọn đối tượng”; hãy xử lý trường hợp đó ở bên gọi.
+Parameters required by the contract to be non-null must be supplied validly. For instance, do not use `findById(null)` to represent "no object selected"; handle that case in the caller.
 
-Với đầu vào nhiều phần tử, không truyền một tập chứa phần tử null rồi kỳ vọng repository tự bỏ qua.
+For multi-element inputs, do not pass a collection containing null elements and expect the repository to silently skip them.
 
-## 3. Chính xác ListCrudRepository thay đổi điều gì?
+## 3. What Exactly Does ListCrudRepository Change?
 
-Dạng rút gọn của interface là:
+The condensed form of the interface is:
 
 ```java
 import java.util.List;
@@ -78,25 +78,25 @@ public interface ListCrudRepository<T, ID>
 }
 ```
 
-Đây là minh họa contract, không phải interface cần tự tạo trong dự án. Khi sử dụng, import `org.springframework.data.repository.ListCrudRepository`.
+This illustrates the contract, not an interface you need to create yourself in a project. When using it, import `org.springframework.data.repository.ListCrudRepository`.
 
-Chỉ ba phương thức trên đổi kiểu trả về:
+Only the three methods above change their return type:
 
-| Phương thức | CrudRepository | ListCrudRepository |
+| Method | CrudRepository | ListCrudRepository |
 | --- | --- | --- |
 | `saveAll(...)` | `Iterable<S>` | `List<S>` |
 | `findAll()` | `Iterable<T>` | `List<T>` |
 | `findAllById(...)` | `Iterable<T>` | `List<T>` |
 
-Các phương thức như `save`, `findById`, `count` và `deleteById` được kế thừa mà không có sự thay đổi kiểu trả về này.
+Methods such as `save`, `findById`, `count`, and `deleteById` are inherited without this return-type change.
 
-Đầu vào của `saveAll` và `findAllById` vẫn là `Iterable`. Không cần chuyển mọi đầu vào thành `List` chỉ vì chọn `ListCrudRepository`.
+Inputs to `saveAll` and `findAllById` remain `Iterable`. You do not need to convert every input into a `List` just because you chose `ListCrudRepository`.
 
-Java cho phép thu hẹp kiểu trả về tương thích khi override. Vì `List<T>` cũng là một `Iterable<T>`, contract mới vẫn tương thích với khả năng duyệt phần tử mà contract cha cung cấp.
+Java permits covariant return-type narrowing when overriding. Because `List<T>` is also an `Iterable<T>`, the new contract remains compatible with the iteration capability provided by the parent contract.
 
-## 4. Mô hình và repository dùng trong ví dụ
+## 4. Domain Model and Repositories Used in Examples
 
-Phần minh họa chọn Spring Data JPA với mapping Jakarta Persistence. Ví dụ entity tối thiểu:
+The illustrations use Spring Data JPA with Jakarta Persistence mapping. Minimal entity example:
 
 ```java
 package example.crud.domain;
@@ -126,7 +126,7 @@ public class Product {
     public void rename(String name) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException(
-                "Tên sản phẩm không được rỗng"
+                "Product name must not be blank"
             );
         }
 
@@ -143,7 +143,7 @@ public class Product {
 }
 ```
 
-Hai repository phục vụ so sánh:
+Two repositories for comparison:
 
 ```java
 package example.crud.data;
@@ -169,15 +169,15 @@ public interface ProductListRepository
 }
 ```
 
-Ứng dụng thường chỉ cần chọn một contract phù hợp cho cùng nhu cầu. Không cần tạo cả hai repository chỉ để được phép gọi CRUD.
+An application usually only needs to pick one suitable contract for the same need. There is no need to create both repositories just to call CRUD methods.
 
-Để các ví dụ thực thi, ứng dụng cần mapping, kết nối và cơ chế đăng ký repository của JPA. Các annotation entity phía trên là lựa chọn của môi trường JPA, không phải yêu cầu chung của Commons đối với mọi loại kho dữ liệu.
+To execute the examples, the application needs JPA mapping, connectivity, and repository registration mechanisms. The entity annotations above are choices for the JPA environment, not a universal Commons requirement for every kind of data store.
 
-Những đoạn gọi tiếp theo nằm trong phương thức của một thành phần đã được cung cấp repository tương ứng.
+The call snippets that follow sit inside methods of a component provided with the corresponding repository.
 
-## 5. Đọc dữ liệu: Iterable và List khác nhau ở contract của bên gọi
+## 5. Reading Data: Iterable and List Differ in the Caller's Contract
 
-### 5.1. Với CrudRepository, hãy dựa vào khả năng Iterable cam kết
+### 5.1. With CrudRepository, Rely on the Guarantees of Iterable
 
 ```java
 Iterable<Product> products = productCrudRepository.findAll();
@@ -187,9 +187,9 @@ for (Product product : products) {
 }
 ```
 
-`Iterable` cho phép duyệt. Nó không tự cung cấp `get(index)`, `size()` hoặc `stream()` trong interface của nó.
+`Iterable` allows iteration. It does not provide `get(index)`, `size()`, or `stream()` in its own interface.
 
-Không nên ép kiểu kết quả thành `List` chỉ vì một implementation hiện tại tình cờ trả về danh sách. Nếu bên gọi cần một danh sách, có thể chuyển đổi rõ ràng:
+You should not cast the result to `List` just because a current implementation happens to return a list. If the caller needs a list, convert it explicitly:
 
 ```java
 import java.util.ArrayList;
@@ -200,9 +200,9 @@ List<Product> result = new ArrayList<>();
 productCrudRepository.findAll().forEach(result::add);
 ```
 
-Việc chuyển đổi có chi phí cấp phát và không tạo ra giới hạn dữ liệu.
+Conversion incurs allocation cost and does not introduce any data limit.
 
-### 5.2. Với ListCrudRepository, List là một phần của contract
+### 5.2. With ListCrudRepository, List Is Part of the Contract
 
 ```java
 import java.util.List;
@@ -217,15 +217,15 @@ if (!products.isEmpty()) {
 }
 ```
 
-`List` giúp thao tác với kết quả thuận tiện hơn, nhưng cần phân biệt:
+`List` makes working with results more convenient, but distinguish carefully:
 
-- Có phần tử ở vị trí đầu không có nghĩa đó là sản phẩm mới nhất.
-- Có `size()` không có nghĩa việc lấy toàn bộ dữ liệu là rẻ.
-- Kiểu trả về `List` không cam kết đó là `ArrayList`, danh sách có thể sửa hoặc danh sách an toàn cho truy cập đồng thời.
+- Having an element at index 0 does not mean it is the newest product.
+- Having `size()` does not mean fetching all data is cheap.
+- A `List` return type does not guarantee it is an `ArrayList`, a mutable list, or a thread-safe list.
 
-Nếu cần sửa cấu trúc danh sách ở phía ứng dụng, có thể tạo bản sao phù hợp thay vì mặc định implementation cho phép thêm/xóa phần tử.
+If you need to mutate the list structure on the application side, create an appropriate copy rather than assuming the implementation supports adding/removing elements.
 
-### 5.3. Kiểu biến quyết định những gì trình biên dịch nhìn thấy
+### 5.3. The Variable Type Determines What the Compiler Sees
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -235,64 +235,64 @@ CrudRepository<Product, Long> repository = productListRepository;
 Iterable<Product> products = repository.findAll();
 ```
 
-Đối tượng repository hỗ trợ contract `ListCrudRepository`, nhưng biến đang được khai báo là `CrudRepository`. Bên gọi nhận kiểu trả về theo chữ ký của contract mà nó đang dùng.
+The repository object supports the `ListCrudRepository` contract, yet the variable is declared as `CrudRepository`. Callers receive the return type per the signature of the contract they are using.
 
-Điều này hữu ích khi một thành phần chỉ cần abstraction tổng quát. Nếu cần cam kết kết quả là `List`, hãy công bố đúng contract thay vì dựa vào ép kiểu.
+This is useful when a component only needs the general abstraction. If you need a guaranteed `List` result, expose the right contract instead of relying on casting.
 
-## 6. save: sử dụng kết quả và hiểu đúng ý nghĩa “lưu”
+## 6. save: Using the Result and Understanding What "Save" Means
 
-Ví dụ tạo sản phẩm:
+Example creating a product:
 
 ```java
 Product saved = productListRepository.save(
-    new Product("Bàn phím cơ")
+    new Product("Mechanical keyboard")
 );
 
 Long productId = saved.getId();
 ```
 
-Bên gọi sử dụng đối tượng trả về để lấy định danh sau khi lưu. Không nên giả định mọi mô-đun luôn cập nhật chính đối tượng đầu vào theo cùng một cách.
+The caller uses the returned object to obtain the post-save identifier. You should not assume every module always mutates the passed-in object in the exact same way.
 
-Ở JPA, việc lưu có thể liên quan đến `persist` hoặc `merge`, tùy cách nhận diện trạng thái mới của entity. Kết quả của `merge` có thể là một instance khác với đối tượng được truyền vào.
+In JPA, saving may involve `persist` or `merge`, depending on how the entity's new state is detected. The result of `merge` may be a different instance from the object passed in.
 
-### 6.1. Không suy ra insert hay update chỉ từ tên save
+### 6.1. Do Not Infer Insert or Update Solely from the Name save
 
-`save` là contract lưu, không phải một lệnh SQL có ngữ nghĩa cố định trong mọi kho dữ liệu.
+`save` is a persistence contract, not a SQL command with fixed semantics across every data store.
 
-Việc xác định đối tượng mới có thể liên quan đến ID, thuộc tính phiên bản hoặc chiến lược nhận diện khác của mô-đun. “ID khác null thì chắc chắn update” không phải quy tắc phổ quát.
+Detecting whether an object is new may involve the ID, a version property, or another module-specific detection strategy. "Non-null ID definitely means update" is not a universal rule.
 
-Cũng không nên gán một ID bất kỳ vào đối tượng rồi kỳ vọng mọi mô-đun sẽ thực hiện cùng một kiểu upsert.
+Nor should you assign an arbitrary ID to an object and expect every module to perform the same kind of upsert.
 
-### 6.2. Ví dụ thay đổi dữ liệu đã đọc
+### 6.2. Example Modifying Read Data
 
 ```java
 Product product = productListRepository.findById(productId)
     .orElseThrow(() ->
-        new IllegalArgumentException("Không tìm thấy sản phẩm")
+        new IllegalArgumentException("Product not found")
     );
 
-product.rename("Bàn phím cơ bản mới");
+product.rename("New mechanical keyboard");
 
 Product saved = productListRepository.save(product);
 ```
 
-Hành vi `rename` giữ quy tắc tên không rỗng. Repository thực hiện phần lưu trữ.
+The `rename` behavior preserves the non-blank name rule. The repository handles persistence.
 
-Trong JPA, thay đổi một entity đang được quản lý trong giao dịch có thể được phát hiện qua dirty checking mà không cần gọi `save` để kích hoạt từng thay đổi. Ví dụ vẫn gọi `save` để thể hiện contract repository; không nên suy ra mọi kho dữ liệu có cơ chế theo dõi entity như JPA.
+In JPA, modifying a managed entity within a transaction can be detected via dirty checking without calling `save` to trigger each change. The example still calls `save` to demonstrate the repository contract; do not infer that every data store has JPA-like entity tracking.
 
-Khi nghiệp vụ cần thao tác đọc–kiểm tra–ghi trong một giao dịch, phải đặt ranh giới giao dịch phù hợp. Hai lời gọi repository tách rời không tự chứng minh toàn bộ use case là nguyên tử.
+When business logic needs read-check-write within one transaction, place an appropriate transaction boundary. Two separate repository calls do not by themselves make the entire use case atomic.
 
-## 7. saveAll: nhiều đầu vào, không phải cam kết batch
+## 7. saveAll: Multiple Inputs, Not a Batch Guarantee
 
-Với `ListCrudRepository`:
+With `ListCrudRepository`:
 
 ```java
 import java.util.List;
 
 List<Product> savedProducts = productListRepository.saveAll(
     List.of(
-        new Product("Chuột không dây"),
-        new Product("Đế laptop")
+        new Product("Wireless mouse"),
+        new Product("Laptop stand")
     )
 );
 
@@ -301,23 +301,23 @@ for (Product saved : savedProducts) {
 }
 ```
 
-Kiểu trả về là `List<Product>`, nên bên gọi không cần tự chuyển từ `Iterable`.
+The return type is `List<Product>`, so the caller does not need to convert from `Iterable`.
 
-Contract của `saveAll` yêu cầu kết quả có cùng số phần tử với đầu vào. Tuy nhiên, không nên dựa vào vị trí để gán thêm những giả định về cách thực thi mà contract không cam kết.
+The contract of `saveAll` requires the result to have the same number of elements as the input. However, do not rely on positions to attach extra execution assumptions that the contract does not promise.
 
-Đặc biệt:
+Specifically:
 
-- `saveAll` không đồng nghĩa với một câu SQL duy nhất.
-- `ListCrudRepository` không tự bật JDBC batching.
-- Số lần trao đổi với kho dữ liệu còn phụ thuộc mô-đun, chiến lược ID và cấu hình.
-- Kết quả trả về nên được dùng khi cần ID hoặc trạng thái sau lưu.
-- Khả năng rollback toàn bộ nhóm phụ thuộc ranh giới giao dịch và khả năng của công nghệ lưu trữ.
+- `saveAll` does not equate to a single SQL statement.
+- `ListCrudRepository` does not automatically enable JDBC batching.
+- The number of round-trips to the data store still depends on the module, ID strategy, and configuration.
+- The returned result should be used when post-save IDs or state are needed.
+- Whether the whole group rolls back together depends on transaction boundaries and the storage technology's capabilities.
 
-Tên “lưu tất cả” mô tả tập đầu vào mà thao tác xử lý. Nó không tự xác định cơ chế batch hoặc bảo đảm giao dịch xuyên mọi loại kho dữ liệu.
+The name "save all" describes the set of inputs the operation processes. It does not itself define a batching mechanism or transactional guarantee across all kinds of data stores.
 
-## 8. findAllById: thiếu ID và thứ tự kết quả
+## 8. findAllById: Missing IDs and Result Ordering
 
-Giả sử `firstId` và `secondId` là hai ID lấy từ kết quả lưu thực tế:
+Suppose `firstId` and `secondId` are two IDs obtained from actual save results:
 
 ```java
 List<Product> found = productListRepository.findAllById(
@@ -325,17 +325,17 @@ List<Product> found = productListRepository.findAllById(
 );
 ```
 
-Không được mặc định:
+Do not assume:
 
 ```text
-found.get(0) luôn có ID bằng secondId
+found.get(0) always has ID equal to secondId
 ```
 
-Contract không bảo đảm kết quả theo đúng thứ tự ID đầu vào.
+The contract does not guarantee results are returned in the exact order of the input IDs.
 
-Nếu một ID không tồn tại, phương thức không tạo một phần tử null hoặc một `Optional.empty()` giữ chỗ cho ID đó. Kết quả chỉ chứa các đối tượng tìm được; số phần tử có thể nhỏ hơn số ID được yêu cầu.
+If an ID does not exist, the method does not insert a null element or an `Optional.empty()` placeholder for that ID. The result contains only the found objects; the element count can be smaller than the number of requested IDs.
 
-Nếu cần kết quả theo thứ tự yêu cầu, ứng dụng phải thực hiện bước sắp lại một cách rõ ràng. Ví dụ:
+If results are needed in the requested order, the application must perform an explicit reordering step. Example:
 
 ```java
 import java.util.List;
@@ -361,13 +361,13 @@ List<Product> ordered = requestedIds.stream()
     .toList();
 ```
 
-Đoạn mã dùng `Stream.toList()`, có trên Java 16 trở lên. Nó chủ động giữ thứ tự ID và bỏ qua ID không tìm được.
+The snippet uses `Stream.toList()`, available on Java 16 and higher. It intentionally preserves ID order and omits unfound IDs.
 
-Nếu nghiệp vụ yêu cầu báo lỗi khi thiếu bất kỳ ID nào, hãy kiểm tra và trả lỗi thay vì dùng chính sách bỏ qua của ví dụ. Nếu đầu vào có ID lặp, cũng cần xác định ứng dụng muốn giữ hay loại phần lặp; không nên suy ra chính sách đó chỉ từ kiểu `List`.
+If business rules require throwing an error when any ID is missing, check and report the error instead of adopting the example's skip policy. If the input contains duplicate IDs, also decide whether the application wants to keep or deduplicate them; do not infer that policy solely from the `List` type.
 
-## 9. findById, existsById và count
+## 9. findById, existsById, and count
 
-### 9.1. Optional biểu thị khả năng không có kết quả
+### 9.1. Optional Expresses the Possibility of No Result
 
 ```java
 import java.util.Optional;
@@ -377,78 +377,78 @@ Optional<Product> product = productListRepository.findById(
 );
 ```
 
-Không có sản phẩm tương ứng được biểu diễn bằng `Optional.empty()`. Bên gọi cần quyết định cách xử lý:
+Absence of a matching product is represented by `Optional.empty()`. The caller must decide how to handle it:
 
-- Trả kết quả không tìm thấy cho use case đọc.
-- Chuyển thành exception phù hợp.
-- Dùng một nhánh hành vi khác nếu nghiệp vụ cho phép.
+- Return a not-found result for a read use case.
+- Convert into an appropriate exception.
+- Take an alternate branch if business rules allow.
 
-Không gọi `get()` chỉ vì vừa thực hiện truy vấn. Kiểu `Optional` đã thể hiện khả năng thiếu dữ liệu.
+Do not call `get()` blindly just because you just ran a query. The `Optional` type already signals the possibility of missing data.
 
-Phương thức cơ sở `findById` tìm theo định danh được mapping của đối tượng, không chỉ dựa vào suy đoán rằng phải có một field Java mang tên đúng là `id`.
+The base `findById` method looks up by the object's mapped identifier, rather than assuming there must be a Java field literally named `id`.
 
-### 9.2. Kiểm tra tồn tại không khóa trạng thái tương lai
+### 9.2. Existence Checks Do Not Lock Future State
 
 ```java
 boolean exists = productListRepository.existsById(productId);
 ```
 
-Kết quả đúng tại thời điểm quan sát không bảo đảm đối tượng vẫn tồn tại khi thao tác tiếp theo chạy. Một tiến trình khác có thể xóa hoặc cập nhật dữ liệu ở giữa.
+A true result at the time of observation does not guarantee the object still exists when the next operation runs. Another process may delete or update the data in between.
 
-Do đó, mẫu “`existsById` trả true rồi thực hiện hành động bất kỳ” không thay thế xử lý xung đột hoặc thiết kế giao dịch.
+Therefore, the pattern "`existsById` returns true then perform an arbitrary action" does not replace conflict handling or transaction design.
 
-### 9.3. count không phải phép đếm theo mọi điều kiện nghiệp vụ
+### 9.3. count Is Not a Count for Every Business Condition
 
-`count()` là phương thức cơ sở không nhận điều kiện lọc. Nếu cần số sản phẩm đang bán trong một danh mục, phải dùng một truy vấn đếm phù hợp, chẳng hạn derived query được mô-đun hỗ trợ.
+`count()` is a base method that takes no filter criteria. If you need the count of active products in a category, use an appropriate count query, such as a module-supported derived query.
 
-Chi phí đếm phụ thuộc cách thực thi và kho dữ liệu. Không mặc định đó là một thao tác đọc một biến đếm có sẵn trong bộ nhớ.
+The cost of counting depends on the implementation and data store. Do not assume it is merely reading an in-memory counter variable.
 
-## 10. Đọc đúng các phương thức xóa
+## 10. Reading Delete Methods Correctly
 
-### 10.1. Xóa theo ID và xóa theo entity là hai contract đầu vào
+### 10.1. Delete by ID and Delete by Entity Are Two Input Contracts
 
 ```java
 productListRepository.deleteById(productId);
 ```
 
-hoặc:
+or:
 
 ```java
 Product product = productListRepository.findById(productId)
     .orElseThrow(() ->
-        new IllegalArgumentException("Không tìm thấy sản phẩm")
+        new IllegalArgumentException("Product not found")
     );
 
 productListRepository.delete(product);
 ```
 
-Với contract API hiện đại, `deleteById` mô tả trường hợp không tìm thấy đối tượng là bỏ qua. Điều đó không đồng nghĩa mọi lỗi xóa đều bị bỏ qua: ràng buộc dữ liệu, xung đột phiên bản hoặc lỗi kết nối vẫn có thể làm thao tác thất bại.
+In modern API contracts, `deleteById` specifies that when an object is not found, it is ignored. That does not mean all delete errors are ignored: data constraints, version conflicts, or connection errors can still cause the operation to fail.
 
-Không nên chuyển kết quả “không tìm thấy” thành một bảo đảm rằng “người dùng có quyền xóa”. Kiểm tra quyền và quy tắc nghiệp vụ là những trách nhiệm khác.
+Do not turn a "not found" outcome into a guarantee that "the user is authorized to delete." Permission checks and business rules are separate responsibilities.
 
-### 10.2. Các phương thức nhiều phần tử cần được phân biệt
+### 10.2. Multi-Element Delete Methods Must Be Distinguished
 
-| Lời gọi | Phạm vi đối tượng được yêu cầu xóa |
+| Call | Scope of objects requested for deletion |
 | --- | --- |
-| `deleteAllById(ids)` | Những đối tượng tương ứng các ID được cung cấp |
-| `deleteAll(entities)` | Những đối tượng được cung cấp |
-| `deleteAll()` | Toàn bộ đối tượng thuộc phạm vi thao tác của repository |
+| `deleteAllById(ids)` | Objects matching the supplied IDs |
+| `deleteAll(entities)` | The supplied objects |
+| `deleteAll()` | All objects within the repository's operation scope |
 
-`deleteAll()` không có nghĩa “xóa tất cả các bảng trong cơ sở dữ liệu”. Tuy vậy, mapping quan hệ, cascade và ràng buộc có thể ảnh hưởng hành vi thực tế khi xóa các đối tượng được quản lý.
+`deleteAll()` does not mean "drop or wipe every table in the database." However, relationship mappings, cascades, and constraints can affect actual behavior when deleting managed objects.
 
-Những tên phương thức này cũng không cam kết một bulk query duy nhất. Các phương thức chuyên biệt theo mô-đun, chẳng hạn một API batch của JPA, cần được đọc theo contract riêng; chúng không tự xuất hiện chỉ vì chọn `ListCrudRepository`.
+These method names also do not guarantee a single bulk query. Module-specific methods, such as a JPA batch API, must be read according to their own contracts; they do not appear merely by choosing `ListCrudRepository`.
 
-### 10.3. Lifecycle và optimistic locking vẫn có thể tham gia
+### 10.3. Lifecycle and Optimistic Locking Can Still Participate
 
-Các mô-đun có thể cần đọc dữ liệu hoặc xử lý vòng đời khi cập nhật/xóa. Một thao tác có thể thất bại do kiểm tra phiên bản nếu công nghệ và mapping hỗ trợ optimistic locking.
+Modules may need to read data or process lifecycle events during updates/deletes. An operation can fail due to version checks if the technology and mapping support optimistic locking.
 
-Không nên suy ra “đã có ID thì xóa chỉ tốn một lệnh và không cần quan tâm phiên bản”. Chi tiết này cần được xác minh theo mô-đun đang dùng.
+Do not infer "having the ID means delete takes one command and ignores versions." Verify this detail for the module in use.
 
-## 11. List không đồng nghĩa với sort hoặc paging
+## 11. List Does Not Mean Sorting or Paging
 
-Cả `CrudRepository` và `ListCrudRepository` không tự cung cấp toàn bộ API phân trang/sắp xếp chỉ từ tên CRUD của chúng.
+Neither `CrudRepository` nor `ListCrudRepository` provides the sorting/paging API merely from their CRUD names.
 
-Nếu muốn vừa có kết quả CRUD dạng `List`, vừa có contract sắp xếp và phân trang, có thể kết hợp:
+If you want both `List`-typed CRUD results and sorting/paging contracts, you can combine them:
 
 ```java
 package example.crud.data;
@@ -464,7 +464,7 @@ public interface ProductRepository
 }
 ```
 
-Trong mô-đun hỗ trợ phù hợp:
+In a supporting module:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -485,35 +485,35 @@ Page<Product> page = productRepository.findAll(
 );
 ```
 
-Đoạn gọi giả định đã import `java.util.List` và kiểu `Product`.
+The call snippet assumes `java.util.List` and `Product` are imported.
 
-Phân biệt ba kết quả:
+Distinguish the three results:
 
-| Lời gọi | Kiểu kết quả | Điều được diễn đạt |
+| Call | Result type | What is expressed |
 | --- | --- | --- |
-| `findAll()` | `List<Product>` | Danh sách không có yêu cầu sort hoặc trang từ tham số |
-| `findAll(Sort)` | `List<Product>` | Danh sách theo yêu cầu sắp xếp |
-| `findAll(Pageable)` | `Page<Product>` | Kết quả có contract phân trang |
+| `findAll()` | `List<Product>` | List with no sort or page request parameter |
+| `findAll(Sort)` | `List<Product>` | List following the sort request |
+| `findAll(Pageable)` | `Page<Product>` | Result carrying the pagination contract |
 
-`ListPagingAndSortingRepository` không phải interface cha tự có của `ListCrudRepository`; chúng được kết hợp có chủ đích trong ví dụ.
+`ListPagingAndSortingRepository` is not an automatic parent interface of `ListCrudRepository`; they are intentionally combined in the example.
 
-Một danh sách quá lớn vẫn có thể tốn nhiều bộ nhớ. Đổi kiểu từ `Iterable` sang `List` không phải giải pháp cho bài toán giới hạn tập kết quả.
+An overly large list can still consume substantial memory. Changing the type from `Iterable` to `List` does not solve the problem of bounding result sets.
 
-Ngược lại, `Iterable` cũng không cam kết dữ liệu được đọc lười, được stream từ cơ sở dữ liệu hoặc không nằm sẵn trong bộ nhớ.
+Conversely, `Iterable` also does not guarantee data is lazily loaded, streamed from the database, or kept out of memory.
 
-## 12. Giao dịch và thay đổi danh sách kết quả
+## 12. Transactions and Mutating Returned Lists
 
-### 12.1. Giao dịch thuộc cấu hình và implementation
+### 12.1. Transactions Belong to Configuration and Implementation
 
-Những implementation như repository JPA có thể cung cấp cấu hình giao dịch cho các thao tác cơ sở. Tuy nhiên, Commons không định nghĩa một transaction manager dùng chung cho mọi kho dữ liệu.
+Implementations such as JPA repositories may provide transaction configuration for base operations. However, Commons does not define a single shared transaction manager for all data stores.
 
-Nếu một use case cần tải sản phẩm, kiểm tra điều kiện, đổi tên và lưu kết quả trong một ranh giới giao dịch, hãy tổ chức ranh giới đó ở thành phần điều phối phù hợp.
+If a use case needs to load a product, check conditions, rename it, and save the result within one transaction boundary, establish that boundary on the appropriate orchestrating component.
 
-`@Transactional` thuộc hạ tầng giao dịch của Spring. Nó cần cấu hình và cơ chế áp dụng tương ứng; sự hiện diện của interface CRUD không tự bảo đảm mọi bước nghiệp vụ đã nằm trong cùng một giao dịch.
+`@Transactional` belongs to Spring's transaction infrastructure. It requires corresponding configuration and application mechanisms; the presence of a CRUD interface does not guarantee all business steps already run inside a single transaction.
 
-### 12.2. Sửa cấu trúc List không phải gọi repository
+### 12.2. Modifying a List's Structure Is Not Calling the Repository
 
-Giả sử đã tạo một bản sao danh sách có thể sửa:
+Suppose a mutable copy of the list was created:
 
 ```java
 import java.util.ArrayList;
@@ -527,56 +527,56 @@ if (!local.isEmpty()) {
 }
 ```
 
-`remove(0)` ở đây xóa phần tử khỏi danh sách `local`. Nó không tương đương với `delete` hoặc `deleteById` trên repository.
+`remove(0)` here removes an element from the `local` list. It is not equivalent to calling `delete` or `deleteById` on the repository.
 
-Cũng cần phân biệt sửa danh sách với sửa đối tượng bên trong danh sách. Trong JPA, thay đổi field của một entity đang được quản lý có thể được dirty checking theo dõi trong giao dịch; đó là cơ chế persistence context, không phải hành vi “List tự lưu”.
+Also distinguish mutating a list from mutating an object inside the list. In JPA, changing fields of a managed entity can be tracked by dirty checking inside a transaction; that is a persistence context mechanism, not "the List auto-saving itself."
 
-Hiểu sự khác nhau này giúp tránh suy luận sai từ API collection sang thao tác kho dữ liệu.
+Understanding this difference helps prevent false inferences from collection APIs to data-store operations.
 
-## 13. Chọn interface theo nhu cầu thực tế
+## 13. Choosing an Interface Based on Actual Needs
 
-| Nhu cầu | Lựa chọn có thể phù hợp |
+| Need | Potentially suitable choice |
 | --- | --- |
-| Cần tập thao tác CRUD và chỉ cần duyệt kết quả | `CrudRepository` |
-| Cần CRUD và muốn ba phương thức tập hợp cam kết trả `List` | `ListCrudRepository` |
-| Chỉ muốn công bố một vài thao tác đọc hoặc ghi | Interface chọn lọc trên `Repository` |
-| Cần CRUD cùng paging/sorting | Kết hợp các contract tương ứng hoặc dùng interface theo mô-đun phù hợp |
-| Cần một khả năng đặc trưng của JPA hoặc kho khác | Interface hoặc cơ chế mở rộng của mô-đun đó |
+| Need CRUD operations and only need to iterate results | `CrudRepository` |
+| Need CRUD and want the three collection methods guaranteed to return `List` | `ListCrudRepository` |
+| Want to expose only a few read or write operations | Selective interface extending `Repository` |
+| Need CRUD along with paging/sorting | Combine the corresponding contracts or use a suitable module-specific interface |
+| Need a feature specific to JPA or another store | Interface or extension mechanism of that module |
 
-Không cần nâng lên một interface theo mô-đun chỉ để lấy `List` nếu `ListCrudRepository` đã đáp ứng nhu cầu.
+There is no need to move up to a module-specific interface just to get `List` if `ListCrudRepository` already meets the need.
 
-Cũng không cần công bố mọi phương thức CRUD nếu nghiệp vụ không cho phép chúng. Ví dụ, một thành phần xem lịch sử đơn hàng có thể chỉ cần đọc, dù công nghệ lưu trữ có khả năng xóa.
+Nor is there a need to expose every CRUD method if business rules do not permit them. For example, an order history viewer may only need reads, even if the storage technology can delete.
 
-Các abstraction khác như projection, QBE hoặc auditing không tự được bật chỉ vì chuyển từ `CrudRepository` sang `ListCrudRepository`. Chúng có contract và yêu cầu tích hợp riêng.
+Other abstractions such as projections, QBE, or auditing are not automatically enabled simply by switching from `CrudRepository` to `ListCrudRepository`. They have their own contracts and integration requirements.
 
-## 14. Tình huống tự kiểm tra
+## 14. Self-Check Scenarios
 
-### Tình huống A: muốn gọi size trên kết quả
+### Scenario A: Wanting to Call size on the Result
 
-Một service có biến kiểu `CrudRepository<Product, Long>` và gọi `findAll().size()`.
+A service has a variable of type `CrudRepository<Product, Long>` and calls `findAll().size()`.
 
-**Nhận xét:** kiểu trả về được công bố là `Iterable`, nên không có `size()` trong contract đó. Service cần chuyển đổi có chủ đích hoặc được cung cấp contract trả `List` nếu đó là nhu cầu đã lựa chọn.
+**Observation:** the exposed return type is `Iterable`, so `size()` does not exist in that contract. The service must convert intentionally or be provided a contract returning `List` if that is the chosen need.
 
-### Tình huống B: muốn giữ thứ tự ID đầu vào
+### Scenario B: Wanting to Preserve Input ID Order
 
-Client yêu cầu ba ID theo một thứ tự cụ thể. Lập trình viên đổi repository sang `ListCrudRepository` rồi dựa vào vị trí của `findAllById`.
+A client requests three IDs in a specific order. The developer switches the repository to `ListCrudRepository` and relies on positional order from `findAllById`.
 
-**Nhận xét:** `List` có thứ tự phần tử, nhưng contract truy vấn không bảo đảm đó là thứ tự của danh sách ID đầu vào. Cần sắp lại và quyết định cách xử lý ID thiếu/lặp.
+**Observation:** `List` has element ordering, but the query contract does not guarantee it matches the order of the input ID list. Reorder explicitly and decide how to handle missing/duplicate IDs.
 
-### Tình huống C: muốn lưu nhanh hơn
+### Scenario C: Wanting Faster Saves
 
-Nhóm kỳ vọng `ListCrudRepository.saveAll` dùng một câu SQL vì nó nhận nhiều phần tử.
+A team expects `ListCrudRepository.saveAll` to use a single SQL statement because it accepts multiple elements.
 
-**Nhận xét:** thay đổi kiểu trả về không làm xuất hiện bảo đảm batch. Cần xem mô-đun, cấu hình, chiến lược ID và cách thực thi cụ thể.
+**Observation:** changing the return type does not introduce batching guarantees. Check the module, configuration, ID strategy, and actual execution.
 
-### Tình huống D: muốn trang đầu 20 sản phẩm
+### Scenario D: Wanting the First Page of 20 Products
 
-Nhóm chọn `ListCrudRepository` rồi gọi `findAll()`, sau đó lấy 20 phần tử đầu trong bộ nhớ.
+A team chooses `ListCrudRepository`, calls `findAll()`, and takes the first 20 elements in memory.
 
-**Nhận xét:** cách đó có thể đã tải toàn bộ kết quả trước khi cắt danh sách. Khi cần phân trang ở nguồn dữ liệu, hãy dùng contract và truy vấn phân trang được mô-đun hỗ trợ, cùng thứ tự rõ ràng.
+**Observation:** that approach may load the entire result set before slicing the list. When pagination at the data source is needed, use pagination contracts and queries supported by the module, along with an explicit sort order.
 
-## 15. Điểm cần ghi nhớ
+## 15. Key Takeaways
 
-`CrudRepository` cung cấp contract CRUD dùng chung. `ListCrudRepository` kế thừa contract đó và làm ba kết quả tập hợp của `saveAll`, `findAll`, `findAllById` có kiểu `List`.
+`CrudRepository` provides the shared CRUD contract. `ListCrudRepository` extends that contract and types the three collection results of `saveAll`, `findAll`, and `findAllById` as `List`.
 
-Chọn interface dựa trên khả năng mà bên gọi thực sự cần. Luôn tách **kiểu dữ liệu trả về** khỏi **thứ tự truy vấn, batching, giao dịch và ngữ nghĩa lưu trữ**; những yếu tố sau cần được xét theo contract cụ thể, mô-đun thực thi và yêu cầu nghiệp vụ.
+Choose an interface based on the capabilities callers genuinely need. Always separate **return data types** from **query ordering, batching, transactions, and persistence semantics**; the latter must be evaluated per concrete contract, execution module, and business requirements.

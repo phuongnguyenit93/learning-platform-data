@@ -1,23 +1,23 @@
-# Tạo node entity và Neo4jRepository đầu tiên
+# Creating Your First Node Entity and Neo4jRepository
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Data Neo4j (SDN) giúp ứng dụng Java làm việc với dữ liệu graph bằng các node entity, relationship và repository. Trong bài đầu tiên của chương Khởi tạo, chúng ta sẽ kết nối một ứng dụng Spring Boot với Neo4j, định nghĩa node `Person`, tạo `PersonRepository` và thực hiện thao tác lưu, tìm kiếm dữ liệu.
+Spring Data Neo4j (SDN) helps Java applications work with graph data using node entities, relationships, and repositories. In the first lesson of the Setup chapter, we will connect a Spring Boot application to Neo4j, define a `Person` node, create a `PersonRepository`, and perform save and query operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thêm dependency Spring Data Neo4j vào dự án.
-- Cấu hình kết nối tới Neo4j bằng URI và thông tin xác thực.
-- Ánh xạ một lớp Java thành node bằng `@Node`.
-- Khai báo định danh bằng `@Id` và hiểu vai trò của `@Version`.
-- Tạo repository kế thừa `Neo4jRepository` để dùng các thao tác CRUD và truy vấn theo tên phương thức.
-- Kiểm tra dữ liệu đã được lưu trong graph.
+- Add the Spring Data Neo4j dependency to your project.
+- Configure the connection to Neo4j using a URI and authentication credentials.
+- Map a Java class to a node with `@Node`.
+- Declare an identifier with `@Id` and understand the role of `@Version`.
+- Create a repository extending `Neo4jRepository` to use CRUD operations and derived query methods.
+- Verify persisted data in the graph.
 
-## 1. Chuẩn bị Neo4j và dự án Spring Boot
+## 1. Preparing Neo4j and the Spring Boot Project
 
-Ứng dụng cần một Neo4j instance đang hoạt động và có thể truy cập qua Bolt. Có thể dùng Neo4j Desktop, Neo4j Aura hoặc một instance chạy trong môi trường phát triển. Với cài đặt local thông thường, Bolt sử dụng cổng `7687`, còn Neo4j Browser thường truy cập qua cổng `7474`.
+The application needs a running Neo4j instance reachable over Bolt. You can use Neo4j Desktop, Neo4j Aura, or an instance running in your development environment. In a typical local installation, Bolt uses port `7687`, while Neo4j Browser is usually accessed on port `7474`.
 
-Nếu dùng Docker để chạy Neo4j 5 trong môi trường phát triển, có thể khởi động một instance như sau:
+If you use Docker to run Neo4j 5 in your development environment, you can start an instance as follows:
 
 ```bash
 docker run --name neo4j-dev \
@@ -27,11 +27,11 @@ docker run --name neo4j-dev \
   neo4j:5
 ```
 
-Thay `replace-with-local-password` bằng mật khẩu phù hợp với môi trường local. Mật khẩu trong ví dụ chỉ dành cho phát triển; không ghi mật khẩu thật vào source code hoặc đưa cấu hình bí mật lên hệ thống quản lý phiên bản. Nếu đã có database, hãy dùng URI, username và password do môi trường đó cung cấp.
+Replace `replace-with-local-password` with a password suitable for your local environment. The password in the example is for development only; never write real passwords in source code or commit secret configurations to version control. If you already have a database, use the URI, username, and password provided by that environment.
 
-### Thêm dependency
+### Adding the Dependency
 
-Với Gradle, thêm Spring Data Neo4j starter vào phần dependencies:
+With Gradle, add the Spring Data Neo4j starter to the dependencies block:
 
 ```groovy
 dependencies {
@@ -39,7 +39,7 @@ dependencies {
 }
 ```
 
-Với Maven, khai báo dependency tương ứng:
+With Maven, declare the corresponding dependency:
 
 ```xml
 <dependency>
@@ -48,13 +48,13 @@ Với Maven, khai báo dependency tương ứng:
 </dependency>
 ```
 
-Khi dự án dùng Spring Boot dependency management, phiên bản starter thường được quản lý theo phiên bản Spring Boot của dự án. Hãy giữ các dependency Spring Boot cùng một bộ phiên bản tương thích thay vì tự chọn một phiên bản SDN rời rạc.
+When the project uses Spring Boot dependency management, the starter version is normally managed according to the project's Spring Boot version. Keep Spring Boot dependencies within a single compatible version set rather than manually picking an isolated SDN version.
 
-Starter cung cấp tích hợp Neo4j Driver, Spring Data Neo4j và cơ chế cấu hình repository. Với cấu hình Spring Boot thông thường, ứng dụng không cần tự tạo driver hoặc transaction manager bằng tay.
+The starter provides Neo4j Driver integration, Spring Data Neo4j, and repository configuration support. With a standard Spring Boot setup, the application does not need to manually construct a driver or transaction manager.
 
-## 2. Cấu hình kết nối tới Neo4j
+## 2. Configuring the Connection to Neo4j
 
-Trong `src/main/resources/application.properties`, khai báo URI và thông tin xác thực:
+In `src/main/resources/application.properties`, declare the URI and authentication credentials:
 
 ```properties
 spring.neo4j.uri=${NEO4J_URI:bolt://localhost:7687}
@@ -62,31 +62,31 @@ spring.neo4j.authentication.username=${NEO4J_USERNAME:neo4j}
 spring.neo4j.authentication.password=${NEO4J_PASSWORD}
 ```
 
-Các thuộc tính này có ý nghĩa:
+Meaning of these properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `spring.neo4j.uri` | Địa chỉ kết nối Bolt hoặc URI do dịch vụ Neo4j cung cấp |
-| `spring.neo4j.authentication.username` | Tài khoản dùng để xác thực |
-| `spring.neo4j.authentication.password` | Mật khẩu của tài khoản |
+| `spring.neo4j.uri` | Bolt connection address or URI provided by the Neo4j service |
+| `spring.neo4j.authentication.username` | Account username used for authentication |
+| `spring.neo4j.authentication.password` | Account password |
 
-Ví dụ trên cho phép ghi đè URI và username qua biến môi trường. Biến `NEO4J_PASSWORD` cần được thiết lập trong môi trường chạy ứng dụng. Nếu dùng Neo4j Aura hoặc máy chủ từ xa, hãy thay URI local bằng URI kết nối được cấp; các dịch vụ từ xa có thể yêu cầu scheme bảo mật như `neo4j+s`.
+The example above allows overriding the URI and username via environment variables. The `NEO4J_PASSWORD` variable must be set in the application runtime environment. If using Neo4j Aura or a remote server, replace the local URI with the provided connection URI; remote services may require a secure scheme such as `neo4j+s`.
 
-Không commit password vào `application.properties`. Trong môi trường triển khai, lấy thông tin xác thực từ secret manager hoặc cơ chế quản lý biến môi trường của nền tảng. Nếu ứng dụng khởi động nhưng không kết nối được, kiểm tra URI, cổng Bolt, trạng thái server, firewall và thông tin xác thực.
+Do not commit passwords into `application.properties`. In deployment environments, load credentials from a secret manager or your platform's environment variable management mechanism. If the application starts up but cannot connect, check the URI, Bolt port, server status, firewall, and credentials.
 
-Có thể thử kết nối trực tiếp trong Neo4j Browser bằng một câu lệnh đơn giản:
+You can test the connection directly in Neo4j Browser with a simple statement:
 
 ```cypher
 RETURN 1 AS connected;
 ```
 
-Khi nhận được kết quả `connected = 1`, kết nối tới database đang hoạt động. Bước này giúp tách lỗi kết nối database khỏi lỗi ánh xạ entity trong ứng dụng.
+When you receive `connected = 1`, the database connection is working. This step separates database connectivity errors from entity mapping errors in the application.
 
-## 3. Tạo node entity đầu tiên với @Node
+## 3. Creating Your First Node Entity with @Node
 
-Trong Neo4j, node là một thực thể trong graph và có thể mang một hoặc nhiều label. Trong SDN, annotation `@Node` đánh dấu một lớp Java là node entity. Tên trong annotation là label được dùng trong graph.
+In Neo4j, a node is an entity in the graph and can carry one or more labels. In SDN, the `@Node` annotation marks a Java class as a node entity. The name in the annotation specifies the label used in the graph.
 
-Ví dụ, hệ thống quản lý người dùng cần node `Person` với mã định danh, tên và email:
+For example, a user management system needs a `Person` node with an identifier, name, and email:
 
 ```java
 import java.util.UUID;
@@ -109,7 +109,7 @@ public class Person {
     private String email;
 
     protected Person() {
-        // Constructor dùng cho cơ chế ánh xạ.
+        // Constructor used by the mapping mechanism.
     }
 
     public Person(String name, String email) {
@@ -140,43 +140,43 @@ public class Person {
 }
 ```
 
-Một số điểm cần hiểu:
+Key points to understand:
 
-- `@Node("Person")` khai báo label `Person`. Khi lưu entity, SDN ánh xạ nó thành node mang label này.
-- `@Id` đánh dấu trường định danh của node. Trong ví dụ, mã được tạo ở phía ứng dụng bằng UUID nên có thể dùng ổn định ngoài database.
-- `@Version` bật cơ chế optimistic locking và giúp SDN nhận biết entity mới khi dùng định danh được gán từ ứng dụng. Để trường version ở `null` khi tạo entity mới; SDN quản lý giá trị version trong quá trình lưu.
-- Các trường `name` và `email` được ánh xạ thành thuộc tính node theo tên trường.
-- Constructor không tham số được để ở mức `protected` cho cơ chế ánh xạ. Các constructor và phương thức truy cập còn lại tùy theo quy ước của dự án.
+- `@Node("Person")` declares the `Person` label. When saving the entity, SDN maps it to a node carrying this label.
+- `@Id` marks the node's identifier field. In this example, the ID is generated application-side using a UUID so it can be used reliably outside the database.
+- `@Version` enables optimistic locking and helps SDN recognize new entities when using application-assigned identifiers. Leave the version field `null` when creating a new entity; SDN manages the version value during persistence.
+- The `name` and `email` fields are mapped to node properties using the field names.
+- The no-arg constructor is kept `protected` for the mapping mechanism. Other constructors and accessors follow your project's conventions.
 
-### Chọn chiến lược định danh
+### Choosing an Identifier Strategy
 
-Định danh là phần quan trọng của entity. Với ví dụ trên, ứng dụng tự sinh UUID và gán vào `id`. Cách này thuận tiện khi mã cần được sử dụng trong API hoặc trao đổi giữa các dịch vụ.
+The identifier is a critical part of an entity. In the example above, the application generates a UUID itself and assigns it to `id`. This is convenient when the ID needs to be used in APIs or exchanged across services.
 
-Khi dùng ID do ứng dụng gán, nên khai báo `@Version` như ví dụ để SDN có thể phân biệt entity mới với entity đã tồn tại và kiểm soát cập nhật đồng thời. Không tự gán hoặc sửa version bằng logic nghiệp vụ.
+When using application-assigned IDs, declare `@Version` as shown so SDN can distinguish new entities from existing ones and control concurrent updates. Do not manually assign or modify the version in business logic.
 
-SDN cũng hỗ trợ `@GeneratedValue` để dùng cơ chế sinh ID của Neo4j. Cần hiểu rõ loại ID được sinh và giới hạn của nó trước khi chọn. ID nội bộ của database không nên mặc định trở thành mã công khai hoặc mã nghiệp vụ của ứng dụng. Dù chọn chiến lược nào, kiểu ID của entity phải khớp với kiểu ID khai báo ở repository.
+SDN also supports `@GeneratedValue` to use Neo4j's ID generation mechanisms. Understand the generated ID type and its limitations before choosing it. Internal database IDs should not by default become public or business identifiers in the application. Whichever strategy you choose, the entity's ID type must match the ID type declared on the repository.
 
-### Ràng buộc dữ liệu cho node
+### Node Data Constraints
 
-Nếu `id` phải duy nhất trong label `Person`, tạo uniqueness constraint trong Neo4j:
+If `id` must be unique within the `Person` label, create a uniqueness constraint in Neo4j:
 
 ```cypher
 CREATE CONSTRAINT person_id_unique IF NOT EXISTS
 FOR (p:Person) REQUIRE p.id IS UNIQUE;
 ```
 
-Nếu email cũng là duy nhất theo quy tắc nghiệp vụ, có thể tạo thêm constraint:
+If email must also be unique according to business rules, you can create an additional constraint:
 
 ```cypher
 CREATE CONSTRAINT person_email_unique IF NOT EXISTS
 FOR (p:Person) REQUIRE p.email IS UNIQUE;
 ```
 
-Constraint bảo vệ tính duy nhất ngay tại database, kể cả khi có nhiều ứng dụng hoặc nhiều luồng cùng ghi. Chỉ tạo constraint email khi nghiệp vụ thực sự yêu cầu email duy nhất và dữ liệu hiện có đáp ứng điều kiện đó.
+Constraints enforce uniqueness directly at the database level, even when multiple applications or multiple threads write concurrently. Only create an email constraint when business rules genuinely require unique emails and existing data satisfies that condition.
 
-## 4. Tạo Neo4jRepository đầu tiên
+## 4. Creating Your First Neo4jRepository
 
-Spring Data Neo4j cung cấp `Neo4jRepository` để xây dựng repository cho node entity. Tạo interface `PersonRepository`:
+Spring Data Neo4j provides `Neo4jRepository` for building repositories for node entities. Create the `PersonRepository` interface:
 
 ```java
 import java.util.Optional;
@@ -192,29 +192,29 @@ public interface PersonRepository
 }
 ```
 
-Hai tham số kiểu của `Neo4jRepository` là:
+The two type parameters of `Neo4jRepository` are:
 
-- `Person`: entity mà repository quản lý.
-- `String`: kiểu của trường `@Id` trong entity.
+- `Person`: the entity managed by the repository.
+- `String`: the type of the `@Id` field in the entity.
 
-Kế thừa `Neo4jRepository` cung cấp sẵn các thao tác thông dụng như:
+Extending `Neo4jRepository` provides common operations out of the box, such as:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| `save(entity)` | Lưu entity mới hoặc cập nhật entity đã tồn tại |
-| `findById(id)` | Tìm entity theo ID, kết quả là `Optional` |
-| `findAll()` | Lấy các entity phù hợp với repository |
-| `existsById(id)` | Kiểm tra entity có tồn tại theo ID |
-| `deleteById(id)` | Xóa entity theo ID |
-| `count()` | Đếm số entity |
+| `save(entity)` | Saves a new entity or updates an existing entity |
+| `findById(id)` | Finds an entity by ID, returning an `Optional` |
+| `findAll()` | Retrieves entities matching the repository |
+| `existsById(id)` | Checks whether an entity exists by ID |
+| `deleteById(id)` | Deletes an entity by ID |
+| `count()` | Counts the number of entities |
 
-Ngoài các phương thức có sẵn, SDN hỗ trợ tạo truy vấn từ tên phương thức. Ví dụ `findByEmail` được phân tích để tìm node `Person` có thuộc tính `email` khớp với tham số. `existsByEmail` trả về kết quả tồn tại mà không cần viết câu Cypher thủ công.
+Beyond built-in methods, SDN supports derived queries from method names. For example, `findByEmail` is parsed to look up a `Person` node whose `email` property matches the parameter. `existsByEmail` returns whether a match exists without writing Cypher manually.
 
-Tên phương thức phải dùng thuộc tính Java đã được ánh xạ và tuân theo quy tắc đặt tên truy vấn của Spring Data. Với truy vấn phức tạp, điều kiện trên relationship hoặc kết quả tùy chỉnh, có thể khai báo Cypher bằng `@Query` ở repository trong các bài tiếp theo.
+Method names must reference mapped Java properties and follow Spring Data's query naming conventions. For complex queries, conditions on relationships, or custom results, you can declare Cypher using `@Query` on the repository in subsequent lessons.
 
-## 5. Gọi repository từ service
+## 5. Calling the Repository from a Service
 
-Repository là thành phần truy cập dữ liệu. Tầng service nên đảm nhận quy tắc nghiệp vụ và xác định ranh giới transaction. Ví dụ dưới đây minh họa đăng ký một người dùng và tìm người dùng theo email:
+A repository is the data access component. The service layer should handle business rules and define transaction boundaries. The example below illustrates registering a user and finding a user by email:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -248,21 +248,21 @@ public class PersonService {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. Spring inject `PersonRepository` qua constructor.
-2. Service kiểm tra email theo quy tắc nghiệp vụ.
-3. Service tạo entity `Person` với UUID mới và version ban đầu là `null`.
-4. `save` gửi thao tác ghi tới Neo4j và trả về entity sau khi lưu.
-5. Phương thức đọc tìm theo email và xử lý trường hợp không có kết quả.
+1. Spring injects `PersonRepository` via the constructor.
+2. The service checks the email according to business rules.
+3. The service creates a `Person` entity with a new UUID and an initial `null` version.
+4. `save` sends the write operation to Neo4j and returns the persisted entity.
+5. The read method looks up by email and handles the case where no result is found.
 
-Kiểm tra tồn tại trước khi lưu giúp thông báo lỗi thân thiện hơn, nhưng không thay thế uniqueness constraint. Hai request đồng thời vẫn có thể cùng vượt qua bước kiểm tra; constraint ở database mới là lớp bảo vệ cuối cùng. Ứng dụng nên xử lý lỗi vi phạm constraint thành phản hồi phù hợp.
+Checking existence before saving yields friendlier error messages, but it does not replace a uniqueness constraint. Two concurrent requests can still pass the check simultaneously; the database constraint is the final line of defense. The application should translate constraint violation errors into appropriate responses.
 
-Với nghiệp vụ gồm nhiều lần đọc và ghi cần thành công hoặc rollback cùng nhau, đặt `@Transactional` ở service method bao quanh toàn bộ quy trình. Spring Boot cùng starter Data Neo4j cấu hình hạ tầng transaction cho ứng dụng thông thường. Các thao tác repository riêng lẻ cũng được thực hiện trong transaction theo cơ chế của Spring Data.
+For business workflows involving multiple reads and writes that must succeed or roll back together, place `@Transactional` on the service method encompassing the whole workflow. Spring Boot together with the Data Neo4j starter configures the transaction infrastructure for standard applications. Individual repository operations also run inside transactions according to Spring Data's mechanism.
 
-## 6. Để Spring Boot tìm thấy repository
+## 6. Letting Spring Boot Discover Repositories
 
-Spring Boot tự động cấu hình repository khi interface nằm trong phạm vi package scan của lớp có `@SpringBootApplication`. Một cấu trúc package đơn giản có thể như sau:
+Spring Boot automatically configures repositories when their interfaces reside within the package scan scope of the `@SpringBootApplication` class. A simple package layout might look like:
 
 ```text
 com.example.graphapp
@@ -274,7 +274,7 @@ com.example.graphapp
 └── config
 ```
 
-Lớp ứng dụng chính:
+The main application class:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -289,13 +289,13 @@ public class GraphApplication {
 }
 ```
 
-Đặt lớp chính ở package gốc để component scan và repository scan bao phủ các package con. Nếu repository nằm ngoài phạm vi scan mặc định, cần cấu hình package scan phù hợp, chẳng hạn bằng `@EnableNeo4jRepositories`. Không thêm annotation này nếu cấu trúc package đã được Spring Boot tự động phát hiện.
+Place the main class in the root package so component scanning and repository scanning cover all sub-packages. If repositories live outside the default scan scope, configure package scanning accordingly, such as with `@EnableNeo4jRepositories`. Do not add this annotation if your package layout is already discovered automatically by Spring Boot.
 
-Khi ứng dụng khởi động, Spring tạo bean cho repository và inject nó vào service. Nếu nhận lỗi không tìm thấy bean repository, hãy kiểm tra package của lớp ứng dụng, package repository và dependency starter trước khi viết cấu hình thủ công.
+When the application starts, Spring creates a bean for the repository and injects it into the service. If you encounter an error stating that the repository bean could not be found, check the main application class's package, the repository's package, and the starter dependency before writing manual configuration.
 
-## 7. Kiểm tra node đã được lưu
+## 7. Verifying the Saved Node
 
-Sau khi gọi `PersonService.register`, mở Neo4j Browser và chạy:
+After calling `PersonService.register`, open Neo4j Browser and run:
 
 ```cypher
 MATCH (p:Person)
@@ -303,43 +303,43 @@ RETURN p.id AS id, p.name AS name, p.email AS email
 ORDER BY p.name;
 ```
 
-Kết quả cần có node mang label `Person` cùng các thuộc tính tương ứng. Có thể kiểm tra một bản ghi cụ thể bằng ID:
+The output should contain a node with the `Person` label and corresponding properties. You can inspect a specific record by ID:
 
 ```cypher
 MATCH (p:Person {id: $personId})
 RETURN p;
 ```
 
-Trong Neo4j Browser, thay `$personId` bằng giá trị thực hoặc truyền parameter theo giao diện của Browser. Nếu truy vấn không trả về node, kiểm tra service đã được gọi thành công, transaction đã hoàn tất và ứng dụng đang kết nối đúng database.
+In Neo4j Browser, replace `$personId` with an actual value or pass the parameter through Browser's interface. If the query returns no node, verify that the service was called successfully, the transaction committed, and the application is connected to the right database.
 
-Có thể kiểm tra số lượng node:
+You can check the node count:
 
 ```cypher
 MATCH (p:Person)
 RETURN count(p) AS personCount;
 ```
 
-Không nên dùng `findAll()` để tải toàn bộ node khi dữ liệu đã lớn. Với danh sách có quy mô lớn, hãy thiết kế phân trang hoặc truy vấn có điều kiện để giới hạn dữ liệu trả về.
+Avoid using `findAll()` to load every node once the dataset grows large. For large collections, design pagination or filtered queries to limit returned data.
 
-## 8. Các lỗi thường gặp khi khởi tạo
+## 8. Common Setup Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Connection refused hoặc timeout | Neo4j chưa chạy, sai URI hoặc cổng Bolt bị chặn | Kiểm tra trạng thái server, URI và cổng `7687` |
-| Authentication failed | Username hoặc password không đúng | Kiểm tra thông tin xác thực của database |
-| Không tìm thấy bean `PersonRepository` | Repository nằm ngoài package scan hoặc thiếu starter | Kiểm tra dependency và vị trí package |
-| Entity không lưu được | Thiếu `@Id`, kiểu ID không khớp hoặc cấu hình entity sai | Kiểm tra entity và log ánh xạ |
-| Tạo node trùng mã | Không có uniqueness constraint hoặc chiến lược ID không nhất quán | Tạo constraint và kiểm tra quy tắc sinh ID |
-| Lỗi optimistic locking | Version cũ hoặc entity được cập nhật đồng thời | Đọc lại entity mới nhất và xử lý xung đột theo nghiệp vụ |
-| Tìm theo email không có kết quả | Giá trị lưu và giá trị tìm kiếm khác nhau | Kiểm tra dữ liệu, chuẩn hóa email nhất quán ở tầng ứng dụng |
+| Connection refused or timeout | Neo4j is not running, wrong URI, or Bolt port blocked | Check server status, URI, and port `7687` |
+| Authentication failed | Incorrect username or password | Verify database credentials |
+| `PersonRepository` bean not found | Repository is outside package scan or starter is missing | Check dependencies and package placement |
+| Entity fails to save | Missing `@Id`, mismatched ID type, or invalid entity config | Inspect the entity and mapping logs |
+| Duplicate ID nodes created | Missing uniqueness constraint or inconsistent ID strategy | Create a constraint and check ID generation rules |
+| Optimistic locking error | Stale version or entity updated concurrently | Re-read the latest entity and handle the conflict per business rules |
+| Finding by email returns no result | Stored value and search value differ | Inspect stored data and normalize emails consistently in the application layer |
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. `@Node("Person")` có vai trò gì trong quá trình SDN ánh xạ dữ liệu?
-2. Vì sao kiểu ID ở `Neo4jRepository<Person, String>` phải khớp với kiểu trường `@Id`?
-3. Khi tự gán UUID cho entity, `@Version` hỗ trợ SDN như thế nào?
-4. `findByEmail` được Spring Data xử lý ra sao dù repository không viết Cypher?
-5. Vì sao kiểm tra `existsByEmail` trước khi lưu không thể thay thế uniqueness constraint?
-6. Khi nào nên đặt `@Transactional` ở service thay vì chỉ gọi repository trực tiếp?
+1. What role does `@Node("Person")` play when SDN maps data?
+2. Why must the ID type in `Neo4jRepository<Person, String>` match the type of the `@Id` field?
+3. When assigning UUIDs manually to an entity, how does `@Version` assist SDN?
+4. How does Spring Data handle `findByEmail` even though the repository has no Cypher written?
+5. Why can checking `existsByEmail` before saving not replace a uniqueness constraint?
+6. When should `@Transactional` be placed on a service method rather than calling the repository directly?
 
-Hãy thử tạo một node `Person`, lưu bằng `PersonRepository`, tìm lại bằng email và xác nhận node trong Neo4j Browser. Sau đó thay đổi email, lưu lại entity và quan sát dữ liệu đã cập nhật trong graph.
+Try creating a `Person` node, saving it with `PersonRepository`, finding it again by email, and verifying the node in Neo4j Browser. Then change the email, save the entity again, and observe the updated data in the graph.

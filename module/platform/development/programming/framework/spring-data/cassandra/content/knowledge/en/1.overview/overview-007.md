@@ -1,36 +1,36 @@
-# Mô hình đồng bộ, bất đồng bộ và phản ứng trong Spring Data Cassandra
+# Synchronous, Asynchronous, and Reactive Models in Spring Data Cassandra
 
-Khi truy cập **Apache Cassandra** từ ứng dụng Spring, chúng ta có thể thực hiện cùng một câu lệnh CQL theo ba mô hình: **đồng bộ (synchronous/imperative)**, **bất đồng bộ (asynchronous)** và **phản ứng (reactive)**. Chúng khác nhau chủ yếu ở cách mã gọi chờ kết quả, cách biểu diễn kết quả và cách tổ chức luồng xử lý; cả ba vẫn phải tuân theo thiết kế bảng theo truy vấn, khóa phân vùng, paging và mô hình nhất quán của Cassandra.
+When accessing **Apache Cassandra** from a Spring application, we can execute the same CQL statement under three models: **synchronous/imperative**, **asynchronous**, and **reactive**. They differ mainly in how the calling code waits for results, how results are represented, and how execution flows are organized; all three must still adhere to query-driven table design, partition keys, paging, and Cassandra's consistency model.
 
-Bài học sử dụng **Spring Data Cassandra** để minh họa entity mapping, repository, `CassandraTemplate`, `AsyncCassandraTemplate`, `ReactiveCassandraTemplate` và khả năng kết hợp với CQL. Mục tiêu là biết mô hình nào phù hợp với từng kiểu tải và tránh nhầm lẫn giữa “không chặn luồng” với “truy vấn Cassandra nhanh hơn”.
+This lesson uses **Spring Data Cassandra** to illustrate entity mapping, repositories, `CassandraTemplate`, `AsyncCassandraTemplate`, `ReactiveCassandraTemplate`, and integration with CQL. The goal is to know which model fits each workload type and avoid confusing "non-blocking threads" with "faster Cassandra queries".
 
-## 1. Ba cách thực thi cùng một công việc
+## 1. Three Ways to Execute the Same Work
 
-Giả sử một dịch vụ nhận yêu cầu đọc trạng thái thiết bị theo `device_id`. Ứng dụng phải gửi câu lệnh đến Cassandra, đợi cụm Cassandra phản hồi, ánh xạ hàng dữ liệu về đối tượng Java rồi trả kết quả cho bên gọi.
+Suppose a service receives a request to read device state by `device_id`. The application must send a statement to Cassandra, wait for the Cassandra cluster to respond, map the row to a Java object, and return the result to the caller.
 
-| Tiêu chí | Đồng bộ | Bất đồng bộ | Phản ứng |
+| Criterion | Synchronous | Asynchronous | Reactive |
 |---|---|---|---|
-| Giá trị trả về điển hình | `DeviceState`, `Optional<DeviceState>`, `List<T>` | `CompletableFuture<T>` | `Mono<T>`, `Flux<T>` |
-| Luồng đang gọi | Chờ cho đến khi thao tác hoàn tất | Nhận future và có thể làm việc khác | Xây dựng pipeline, xử lý tín hiệu khi có subscription |
-| API Spring Data Cassandra | `CassandraTemplate`, `CassandraRepository` | `AsyncCassandraTemplate`, `AsyncCassandraOperations` | `ReactiveCassandraTemplate`, `ReactiveCassandraRepository` |
-| Kết hợp nhiều thao tác | Lệnh tuần tự, `try/catch` | `thenApply`, `thenCompose`, `exceptionally` | `map`, `flatMap`, `onErrorResume` |
-| Dữ liệu nhiều hàng | List, Iterator hoặc paging tùy API | Future của một kết quả/tập kết quả | `Flux` phát từng phần tử, kết hợp paging |
-| Điểm cần kiểm soát | Số request thread và thời gian chờ | Số thao tác đang bay, callback, lỗi và timeout | Subscription, nhu cầu tiêu thụ, concurrency và tác vụ blocking |
+| Typical return value | `DeviceState`, `Optional<DeviceState>`, `List<T>` | `CompletableFuture<T>` | `Mono<T>`, `Flux<T>` |
+| Calling thread | Waits until operation completes | Receives a future and can do other work | Builds a pipeline, processes signals upon subscription |
+| Spring Data Cassandra API | `CassandraTemplate`, `CassandraRepository` | `AsyncCassandraTemplate`, `AsyncCassandraOperations` | `ReactiveCassandraTemplate`, `ReactiveCassandraRepository` |
+| Composing multiple operations | Sequential statements, `try/catch` | `thenApply`, `thenCompose`, `exceptionally` | `map`, `flatMap`, `onErrorResume` |
+| Multi-row data | List, Iterator, or paging depending on API | Future of a single result/result set | `Flux` emitting items individually, combined with paging |
+| Points to control | Request thread count and wait time | In-flight operations, callbacks, errors, and timeouts | Subscriptions, consumer demand, concurrency, and blocking tasks |
 
-Hình dung vòng đời một yêu cầu:
+Visualizing the lifecycle of a request:
 
 ~~~text
-Đồng bộ:     Request ──> gọi Cassandra ──[luồng gọi chờ]──> kết quả ──> trả về
-Bất đồng bộ: Request ──> bắt đầu I/O ──> Future ──[I/O hoàn thành]──> callback
-Phản ứng:    Tạo Publisher ──> subscribe ──> truy vấn ──> onNext/onComplete
-                                                           hoặc onError
+Synchronous:  Request ──> call Cassandra ──[calling thread waits]──> result ──> return
+Asynchronous: Request ──> start I/O ──> Future ──[I/O finishes]──> callback
+Reactive:     Build Publisher ──> subscribe ──> query ──> onNext/onComplete
+                                                          or onError
 ~~~
 
-Không có mô hình nào tự khắc phục được truy vấn sai partition key, partition quá lớn, timeout từ cluster hay lựa chọn consistency level không phù hợp. Mô hình thực thi giải quyết cách **ứng dụng quản lý I/O và tài nguyên**, còn mô hình dữ liệu giải quyết cách **Cassandra tìm và trả dữ liệu**.
+None of these models automatically fixes a query with a missing/wrong partition key, an oversized partition, cluster timeouts, or an inappropriate consistency level. The execution model addresses how **the application manages I/O and resources**, whereas the data model addresses how **Cassandra locates and returns data**.
 
-## 2. Chuẩn bị dữ liệu chung cho ba mô hình
+## 2. Shared Data Setup for All Three Models
 
-Ta có bảng lưu trạng thái hiện tại, mỗi thiết bị đúng một hàng:
+We have a table storing current state, with exactly one row per device:
 
 ~~~sql
 CREATE TABLE device_state_by_device (
@@ -39,15 +39,15 @@ CREATE TABLE device_state_by_device (
     updated_at timestamp
 );
 
--- Truy vấn được bảng hỗ trợ trực tiếp bằng partition key:
+-- Query directly supported by the table via its partition key:
 SELECT device_id, status, updated_at
 FROM device_state_by_device
 WHERE device_id = 8f6e37fa-7af2-47e2-b4be-542e83a83848;
 ~~~
 
-`device_id` là **partition key**. Cassandra dùng khóa này để xác định replica chứa dữ liệu; truy vấn theo đúng khóa giúp tránh quét dữ liệu không cần thiết. Nếu nhu cầu thay đổi thành “đọc 100 sự kiện mới nhất của một thiết bị”, ta cần xem xét **bảng khác** như `events_by_device` với partition key `device_id` và clustering column theo thời gian, thay vì lấy `findAll()` rồi lọc ở Java.
+`device_id` is the **partition key**. Cassandra uses this key to locate replicas holding the data; querying by the exact key avoids unnecessary scans. If the requirement changes to "read the 100 newest events of a device", consider a **different table** such as `events_by_device` with partition key `device_id` and a time-based clustering column, rather than calling `findAll()` and filtering in Java.
 
-Entity ánh xạ sang bảng:
+Entity mapped to the table:
 
 ~~~java
 import java.time.Instant;
@@ -84,11 +84,11 @@ public class DeviceState {
 }
 ~~~
 
-Các ví dụ tiếp theo giả định đã có cấu hình kết nối `CqlSession`, keyspace và các bean Spring Data Cassandra tương ứng. Đây là **ba cách triển khai để so sánh**, không yêu cầu một ứng dụng phải dùng đồng thời cả ba. Các đoạn mã service lược bỏ import thông thường để tập trung vào luồng dữ liệu.
+The following examples assume a configured `CqlSession`, keyspace, and corresponding Spring Data Cassandra beans are already in place. These are **three implementation approaches to compare**, not a requirement that one application must use all three simultaneously. Service snippets omit routine imports to focus on data flow.
 
-## 3. Đồng bộ: gọi và chờ kết quả
+## 3. Synchronous: Call and Wait for the Result
 
-Với API đồng bộ, phương thức truy cập dữ liệu chỉ trả về khi driver hoàn tất thao tác hoặc ném ngoại lệ. Luồng đang thực hiện lời gọi bị chặn trong thời gian đó.
+With synchronous APIs, the data access method returns only after the driver completes the operation or throws an exception. The calling thread is blocked during that wait.
 
 ~~~java
 import java.util.Optional;
@@ -109,29 +109,29 @@ class SyncDeviceStateService {
     }
 
     public Optional<DeviceState> find(UUID deviceId) {
-        return repository.findById(deviceId); // Chờ kết quả đọc Cassandra.
+        return repository.findById(deviceId); // Waits for Cassandra read result.
     }
 }
 ~~~
 
-Khi cần truy cập ở mức template:
+When template-level access is needed:
 
 ~~~java
-// cassandraOperations được inject dưới dạng CassandraOperations.
+// cassandraOperations is injected as CassandraOperations.
 DeviceState state =
         cassandraOperations.selectOneById(deviceId, DeviceState.class);
-// Nếu không có hàng, kết quả có thể là null.
+// If no row exists, the result may be null.
 ~~~
 
-`CassandraTemplate` triển khai `CassandraOperations` và lo mapping hàng CQL sang entity. Repository phù hợp với CRUD và truy vấn được định nghĩa qua interface; template thích hợp khi cần ghép `Query`, `Criteria`, tùy chọn truy vấn hoặc thao tác linh hoạt hơn.
+`CassandraTemplate` implements `CassandraOperations` and handles mapping CQL rows to entities. Repositories fit CRUD and interface-defined queries; the template fits cases needing `Query`, `Criteria`, query options, or more flexible operations.
 
-**Khi nên chọn:** dịch vụ Spring MVC truyền thống, batch nhỏ, thao tác đơn giản, tải vừa phải hoặc mã nghiệp vụ vốn đang chạy tuần tự. Cách viết dễ đọc, thuận tiện debug và xử lý lỗi bằng `try/catch`.
+**When to choose:** traditional Spring MVC services, small batches, simple operations, moderate loads, or business code that is already sequential. The code is easy to read, straightforward to debug, and handles errors with `try/catch`.
 
-**Đánh đổi:** mỗi lời gọi đang đợi I/O chiếm thời gian của luồng gọi. Nếu lượng request đồng thời tăng, request-thread pool có thể cạn trước khi CPU đạt tải cao. Tăng số luồng vô hạn không giải quyết vấn đề và có thể làm xấu độ trễ.
+**Trade-off:** each call waiting on I/O occupies the calling thread. If concurrent requests spike, the request thread pool can exhaust before CPU saturates. Growing thread counts indefinitely does not solve the issue and can worsen latency.
 
-## 4. Bất đồng bộ: nhận CompletableFuture rồi xử lý khi hoàn tất
+## 4. Asynchronous: Receive CompletableFuture and Process on Completion
 
-`AsyncCassandraTemplate` triển khai `AsyncCassandraOperations`. Thay vì trả ngay một entity, API trả về `CompletableFuture` biểu diễn kết quả sẽ có trong tương lai.
+`AsyncCassandraTemplate` implements `AsyncCassandraOperations`. Instead of returning an entity immediately, the API returns a `CompletableFuture` representing the result that will arrive later.
 
 ~~~java
 import java.util.Optional;
@@ -155,7 +155,7 @@ class AsyncDeviceStateService {
 }
 ~~~
 
-Nếu ứng dụng chưa khai báo bean cho giao diện async, có thể cấu hình `AsyncCassandraTemplate` từ `CqlSession` dùng chung:
+If the application has not yet declared a bean for the async interface, you can configure `AsyncCassandraTemplate` from the shared `CqlSession`:
 
 ~~~java
 @Configuration
@@ -167,43 +167,43 @@ class AsyncCassandraConfig {
 }
 ~~~
 
-Cần import `org.springframework.context.annotation.Configuration`, `Bean`, `com.datastax.oss.driver.api.core.CqlSession` và các kiểu `AsyncCassandraOperations`, `AsyncCassandraTemplate` từ `org.springframework.data.cassandra.core`. Chỉ thêm cấu hình này nếu application context chưa cung cấp bean phù hợp.
+Import `org.springframework.context.annotation.Configuration`, `Bean`, `com.datastax.oss.driver.api.core.CqlSession`, and `AsyncCassandraOperations`, `AsyncCassandraTemplate` from `org.springframework.data.cassandra.core`. Only add this configuration if the application context does not already supply a matching bean.
 
-Hai phép biến đổi phổ biến:
+Two common transformations:
 
 ~~~java
 CompletableFuture<DeviceState> future =
         operations.selectOneById(deviceId, DeviceState.class);
 
-// Xử lý giá trị sau khi I/O hoàn thành.
+// Process value after I/O finishes.
 CompletableFuture<String> label = future.thenApply(
         state -> state == null ? "UNKNOWN" : state.getStatus());
 
-// Nếu bước tiếp theo cũng bất đồng bộ, dùng thenCompose để không lồng future.
+// If the next step is also async, use thenCompose to avoid nested futures.
 CompletableFuture<String> normalized = label.thenCompose(
         status -> CompletableFuture.completedFuture(status.toLowerCase()));
 ~~~
 
-Ở đây, `thenCompose` chỉ minh họa quy tắc ghép các bước bất đồng bộ; việc đổi chữ thường không thực sự cần một future mới. Trong thực tế, bước thứ hai có thể là truy vấn một bảng khác hoặc gọi dịch vụ I/O khác.
+Here, `thenCompose` only illustrates the rule for chaining async steps; lowercasing does not genuinely need a new future. In practice, the second step might query another table or call another I/O service.
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- `CompletableFuture` không đồng nghĩa “tạo thêm một thread cho mỗi query”. Driver Cassandra có cơ chế I/O bất đồng bộ; cần tránh thực hiện tính toán nặng hoặc lời gọi blocking trong callback chạy trên luồng I/O.
-- Gọi `future.get()` hoặc `future.join()` ngay sau khi tạo future sẽ khiến luồng gọi **chờ trở lại** và làm mất lợi ích của bất đồng bộ.
-- Ngoại lệ từ tác vụ xuất hiện khi future hoàn tất thất bại; xử lý bằng `handle`, `exceptionally` hoặc `whenComplete`, đồng thời duy trì logging và timeout phù hợp.
-- Việc áp timeout cho future ở tầng ứng dụng không bảo đảm đã hủy được truy vấn đang chạy trong Cassandra. Cần phối hợp timeout ở driver và quản trị retry.
+- `CompletableFuture` does not mean "spawn a new thread per query". The Cassandra driver uses asynchronous I/O; avoid heavy computation or blocking calls inside callbacks running on I/O threads.
+- Calling `future.get()` or `future.join()` right after creating a future forces the calling thread to **wait again** and forfeits async benefits.
+- Exceptions from the task surface when the future completes exceptionally; handle them with `handle`, `exceptionally`, or `whenComplete`, while maintaining proper logging and timeouts.
+- Applying an application-level timeout to a future does not guarantee canceling the query already running in Cassandra. Coordinate with driver timeouts and retry management.
 
-**Khi nên chọn:** muốn chồng lấp nhiều thao tác I/O độc lập, ghép các bước bằng future hoặc tích hợp vào ứng dụng chưa tổ chức toàn bộ xử lý theo Reactive Streams.
+**When to choose:** when you want to overlap multiple independent I/O operations, compose steps via futures, or integrate into an application not structured end-to-end around Reactive Streams.
 
-## 5. Phản ứng: Publisher và luồng dữ liệu có kiểm soát nhu cầu
+## 5. Reactive: Publishers and Demand-Controlled Streams
 
-Spring Data Cassandra cung cấp `ReactiveCassandraTemplate`/`ReactiveCassandraOperations` và `ReactiveCassandraRepository`, thường dùng với Project Reactor:
+Spring Data Cassandra provides `ReactiveCassandraTemplate`/`ReactiveCassandraOperations` and `ReactiveCassandraRepository`, commonly used with Project Reactor:
 
-- `Mono<T>`: phát **0 hoặc 1** giá trị rồi hoàn tất (chẳng hạn tìm entity bằng khóa).
-- `Flux<T>`: phát **0 đến nhiều** giá trị (chẳng hạn đọc nhiều hàng của một truy vấn).
-- `onError` và `onComplete`: biểu diễn lỗi và hoàn tất bằng tín hiệu, thay vì buộc bên gọi lấy kết quả đồng bộ.
+- `Mono<T>`: emits **0 or 1** value and completes (such as finding an entity by key).
+- `Flux<T>`: emits **0 to many** values (such as reading multiple rows from a query).
+- `onError` and `onComplete`: represent failures and completion via signals rather than forcing the caller to retrieve results synchronously.
 
-Ví dụ repository và service:
+Repository and service example:
 
 ~~~java
 import java.util.UUID;
@@ -229,16 +229,16 @@ class ReactiveDeviceStateService {
 }
 ~~~
 
-Hoặc dùng template:
+Or using the template:
 
 ~~~java
-// reactiveOperations được inject dưới dạng ReactiveCassandraOperations.
+// reactiveOperations is injected as ReactiveCassandraOperations.
 Mono<DeviceState> result =
         reactiveOperations.selectOneById(deviceId, DeviceState.class);
-// Không tìm thấy dữ liệu: Mono.empty(), không phát null.
+// No data found: Mono.empty(), does not emit null.
 ~~~
 
-Một endpoint **Spring WebFlux** có thể giữ pipeline từ HTTP đến Cassandra:
+A **Spring WebFlux** endpoint can maintain the pipeline from HTTP to Cassandra:
 
 ~~~java
 @GetMapping("/devices/{id}")
@@ -249,77 +249,77 @@ public Mono<ResponseEntity<DeviceState>> find(@PathVariable UUID id) {
 }
 ~~~
 
-Trong đó, controller đã inject `ReactiveDeviceStateService reactiveService`; các kiểu `GetMapping`, `PathVariable`, `ResponseEntity` thuộc Spring Web. Trên nhánh không tìm thấy, `Mono` hoàn thành rỗng và endpoint trả HTTP 404.
+Here, the controller injects `ReactiveDeviceStateService reactiveService`; `GetMapping`, `PathVariable`, and `ResponseEntity` come from Spring Web. On the not-found branch, `Mono` completes empty and the endpoint returns HTTP 404.
 
-### 5.1. Subscription và tính lazy
+### 5.1. Subscription and Laziness
 
-Với các thao tác đọc reactive thông thường, việc tạo `Mono` hoặc `Flux` mới chủ yếu là **mô tả công việc**. Truy vấn được thực thi khi có subscriber; trong WebFlux, framework thường thực hiện subscription cho publisher mà controller trả về. Không tự gọi `subscribe()` bên trong service để “kích hoạt cho chắc”: cách đó tách công việc khỏi lifecycle của request và làm khó việc truyền lỗi, hủy hoặc kiểm soát tải.
+For standard reactive read operations, creating a new `Mono` or `Flux` primarily **describes the work**. The query executes when a subscriber subscribes; in WebFlux, the framework handles subscribing to the publisher returned by the controller. Do not call `subscribe()` inside a service "just to trigger it": doing so detaches work from the request lifecycle and makes error propagation, cancellation, and load control difficult.
 
 ~~~java
 Mono<DeviceState> pipeline =
         reactiveOperations.selectOneById(deviceId, DeviceState.class)
-                .map(state -> state); // Chưa có giá trị để xử lý nếu chưa subscribe.
+                .map(state -> state); // No value processed until subscribed.
 ~~~
 
-Mỗi subscription có thể kích hoạt lại thao tác truy cập dữ liệu. Vì vậy, không xem `Mono` như một giá trị đã cache, và không tự động retry một thao tác ghi nếu chưa xác định được tính idempotent của câu lệnh.
+Each subscription can re-trigger the data access operation. Therefore, do not treat `Mono` as a cached value, and do not blindly retry a write operation without confirming statement idempotency.
 
-### 5.2. Backpressure và paging không phải cùng một thứ
+### 5.2. Backpressure and Paging Are Not the Same Thing
 
-Trong Reactive Streams, downstream thể hiện nhu cầu nhận phần tử; upstream có thể điều tiết việc phát theo nhu cầu đó. Trên phía Cassandra, driver thường lấy dữ liệu **theo trang**. `Flux` có thể lần lượt phát hàng và lấy trang tiếp theo khi cần, nhưng **một tín hiệu `request(1)` không có nghĩa một truy vấn mạng chỉ trả đúng một hàng**.
+In Reactive Streams, downstream signals demand for items; upstream can pace emissions according to that demand. On the Cassandra side, the driver generally fetches data **in pages**. `Flux` can emit rows one by one and pull the next page when needed, yet **a `request(1)` signal does not mean a network query fetches only a single row**.
 
-Backpressure giúp kiểm soát luồng tiêu thụ dữ liệu; nó không sửa được truy vấn CQL quét quá rộng, hot partition hay số lượng truy vấn độc lập chạy đồng thời quá lớn. Ví dụ:
+Backpressure helps regulate data consumption flow; it does not fix an overly broad CQL scan, a hot partition, or too many concurrent independent queries. Example:
 
 ~~~java
 Flux<DeviceState> states = Flux.fromIterable(deviceIds)
         .flatMap(id -> reactiveRepository.findById(id), 8);
-// Tối đa 8 truy vấn tra cứu trong phép flatMap này đang hoạt động đồng thời.
+// At most 8 lookup queries inside this flatMap run concurrently.
 ~~~
 
-Để ví dụ trên chạy, `deviceIds` là danh sách `UUID` và `reactiveRepository` là `ReactiveDeviceStateRepository`. Số `8` chỉ là **giới hạn minh họa**, cần đo tải thực để chọn. Đây là 8 lượt tra cứu theo khóa, không phải một câu CQL đọc 8 thiết bị.
+For the snippet above to run, `deviceIds` is a list of `UUID`s and `reactiveRepository` is `ReactiveDeviceStateRepository`. The number `8` is merely an **illustrative concurrency limit**; measure real loads to choose a value. This issues 8 primary-key lookups, not a single CQL statement reading 8 devices.
 
-**Sai lầm thường gặp:** gọi `.block()` trên `Mono` trong một WebFlux request, hoặc gọi thư viện blocking ngay trong `map/flatMap`, có thể làm nghẽn event-loop. Khi bắt buộc tích hợp thư viện blocking, có thể chuyển tạm sang bounded elastic scheduler; đó là cách cô lập phần blocking bằng luồng khác, **không biến thao tác Cassandra đồng bộ thành I/O non-blocking thật sự**.
+**Common mistake:** calling `.block()` on a `Mono` inside a WebFlux request, or calling a blocking library inside `map/flatMap`, can stall the event loop. When integrating a blocking library is unavoidable, you can offload it to a bounded elastic scheduler; that isolates blocking work on separate threads, **it does not turn synchronous Cassandra calls into true non-blocking I/O**.
 
-## 6. So sánh trong một kịch bản tải thực tế
+## 6. Comparing Under a Realistic Load Scenario
 
-Giả sử API phải xử lý 2.000 lượt đọc trạng thái trong một khoảng thời gian ngắn, mỗi lượt đọc theo `device_id` và cluster có độ trễ mạng đáng kể:
+Suppose an API must handle 2,000 status reads in a short burst, each by `device_id`, against a cluster with noticeable network latency:
 
-1. **Đồng bộ:** mã gọn, dễ kiểm soát; cần đủ request thread để chịu những lời gọi đang chờ. Nếu thread pool nhỏ, yêu cầu có thể xếp hàng.
-2. **Bất đồng bộ:** ứng dụng khởi phát I/O rồi xử lý khi `CompletableFuture` hoàn tất; có thể phối hợp nhiều truy vấn mà không giữ mỗi luồng gọi chờ trực tiếp. Cần đặt giới hạn số request đang bay.
-3. **Phản ứng:** rất phù hợp với chuỗi endpoint WebFlux → service → reactive repository, nhất là khi xử lý nhiều hàng và nhiều bước I/O bằng `Mono/Flux`. Cần thiết kế subscription, concurrency và streaming cẩn thận.
+1. **Synchronous:** concise code, easy to reason about; requires enough request threads to hold waiting calls. If the thread pool is small, requests queue up.
+2. **Asynchronous:** the application initiates I/O and reacts when `CompletableFuture` completes; can coordinate multiple queries without holding a calling thread blocked per call. Must bound in-flight requests.
+3. **Reactive:** fits the WebFlux → service → reactive repository chain well, especially when streaming multiple rows and composing multiple I/O steps with `Mono/Flux`. Requires careful management of subscriptions, concurrency, and streaming.
 
-Ba cách **không mặc nhiên có cùng throughput và độ trễ**: còn phụ thuộc dữ liệu, replication, consistency, kích thước partition, số connection, timeout, kích thước trang, GC và mức cạnh tranh trên cluster. Hãy benchmark dưới tải thực tế thay vì suy luận “reactive luôn nhanh nhất”.
+The three approaches **do not automatically yield identical throughput and latency**: outcomes also depend on data shape, replication, consistency, partition sizes, connection count, timeouts, page size, GC, and cluster contention. Benchmark under realistic load instead of assuming "reactive is always fastest".
 
-## 7. Những điều vẫn phải làm đúng trong Cassandra
+## 7. Things You Still Must Get Right in Cassandra
 
-### 7.1. Thiết kế bảng theo truy vấn
+### 7.1. Query-Driven Table Design
 
-Cassandra không phải cơ sở dữ liệu quan hệ phục vụ truy vấn tùy ý. Bảng `device_state_by_device` ở trên tối ưu cho câu hỏi “trạng thái của một thiết bị là gì?”.
+Cassandra is not a relational database built for arbitrary queries. The `device_state_by_device` table above is optimized for "what is the state of one device?".
 
-Một truy vấn như:
+A query such as:
 
 ~~~sql
--- Không phải lối truy cập hiệu quả theo bảng đã thiết kế:
+-- Not an efficient access path for the designed table:
 SELECT * FROM device_state_by_device WHERE status = 'OFFLINE';
 ~~~
 
-không có đường truy cập phù hợp qua partition key. Không thêm `ALLOW FILTERING` chỉ để lệnh “chạy được” trong production; hãy thiết kế một bảng riêng phục vụ truy vấn theo trạng thái (với partitioning hợp lý), hoặc cân nhắc khả năng lập chỉ mục theo yêu cầu và tính chất dữ liệu.
+lacks a valid access path via the partition key. Do not add `ALLOW FILTERING` merely to "make it work" in production; design a separate table serving status queries (with sensible partitioning), or evaluate indexing options based on requirements and data characteristics.
 
-### 7.2. Consistency level độc lập với mô hình thực thi
+### 7.2. Consistency Level Is Independent of the Execution Model
 
-`LOCAL_ONE` và `LOCAL_QUORUM` quy định mức phản hồi replica cần thiết cho một thao tác trong datacenter cục bộ. Chúng áp dụng cho cả ba mô hình. Chọn consistency theo yêu cầu sản phẩm và replication factor, không theo chuyện code trả `T`, `Future<T>` hay `Mono<T>`.
+`LOCAL_ONE` and `LOCAL_QUORUM` define the replica acknowledgment level required for an operation within the local datacenter. They apply across all three models. Choose consistency based on product requirements and replication factor, not based on whether code returns `T`, `Future<T>`, or `Mono<T>`.
 
-Ví dụ, Spring Data Cassandra hỗ trợ khai báo consistency trên query method bằng `@Consistency`:
+For example, Spring Data Cassandra supports declaring consistency on a query method with `@Consistency`:
 
 ~~~java
 @Consistency(ConsistencyLevel.LOCAL_QUORUM)
 Optional<DeviceState> findByDeviceId(UUID deviceId);
 ~~~
 
-Đây là **chữ ký minh họa** trong một `CassandraRepository`; cần import `org.springframework.data.cassandra.repository.Consistency` và `com.datastax.oss.driver.api.core.ConsistencyLevel`. Với bảng mẫu, `findById(deviceId)` đã đáp ứng nhu cầu và có thể cấu hình consistency ở cấp statement/driver khi phù hợp. Consistency level cao hơn có thể tăng chi phí và độ trễ; nó không biến mọi chuỗi nhiều câu lệnh thành giao dịch ACID.
+This is an **illustrative signature** in a `CassandraRepository`; import `org.springframework.data.cassandra.repository.Consistency` and `com.datastax.oss.driver.api.core.ConsistencyLevel`. For the sample table, `findById(deviceId)` already covers the lookup, and consistency can be configured at the statement/driver level where appropriate. Higher consistency levels can increase cost and latency; they do not turn arbitrary multi-statement sequences into ACID transactions.
 
-### 7.3. Paging là tiến về phía trước theo paging state
+### 7.3. Paging Moves Forward via Paging State
 
-Cassandra dùng **paging state** thay vì cơ chế `OFFSET` tùy ý như nhiều hệ quản trị quan hệ. Với repository đồng bộ:
+Cassandra uses **paging state** instead of arbitrary `OFFSET` pagination as in many relational databases. With a synchronous repository:
 
 ~~~java
 Slice<DeviceState> first =
@@ -331,42 +331,42 @@ if (first.hasNext()) {
 }
 ~~~
 
-`CassandraPageRequest` thuộc `org.springframework.data.cassandra.core.query`, còn `Slice` thuộc `org.springframework.data.domain`. Ví dụ chỉ nhằm minh họa API `Slice` và paging state; **không nên dùng `findAll` để quét toàn bộ bảng lớn trong một API production**. Với truy vấn thực tế, nên giới hạn theo partition key và dùng `Slice`/paging state của chính truy vấn ấy. Bản reactive có thể trả `Mono<Slice<T>>` đối với các truy vấn phân trang.
+`CassandraPageRequest` belongs to `org.springframework.data.cassandra.core.query`, while `Slice` belongs to `org.springframework.data.domain`. This example only illustrates the `Slice` and paging-state API; **do not use `findAll` to scan an entire large table in a production API**. In real queries, scope by partition key and use `Slice`/paging state on that query. Reactive variants can return `Mono<Slice<T>>` for paginated queries.
 
-### 7.4. Timeout, retry, paging và quan sát vận hành
+### 7.4. Timeouts, Retries, Paging, and Operational Observability
 
-- Đặt timeout theo SLA và cấu hình Cassandra driver; phân biệt timeout của HTTP/request với timeout của statement.
-- Retry chỉ khi thao tác được xác định an toàn/idempotent, tránh tạo bão truy vấn lúc cluster quá tải.
-- Giới hạn tổng số thao tác đồng thời. Bất đồng bộ/reactive có thể tăng số query đang bay rất nhanh nếu bỏ giới hạn.
-- Giữ `fetch size` đủ nhỏ để hạn chế bùng bộ nhớ, nhưng không quá nhỏ khiến tăng lượt mạng; đo theo truy vấn.
-- Theo dõi **p50/p95/p99 latency**, timeout, số thao tác đang chạy, hàng đợi, mức sử dụng thread và các chỉ số Cassandra (read latency, tombstones, hot partitions). So sánh khi cấu hình và tải đầu vào tương đương.
+- Set timeouts aligned with SLAs and Cassandra driver configuration; distinguish HTTP/request timeouts from statement timeouts.
+- Retry only when an operation is confirmed safe/idempotent, avoiding query storms when the cluster is overloaded.
+- Cap total concurrent operations. Asynchronous/reactive code can spike in-flight queries rapidly if left unbounded.
+- Keep `fetch size` small enough to restrain memory growth, yet not so small as to inflate network round-trips; measure per query.
+- Monitor **p50/p95/p99 latency**, timeouts, active operations, queues, thread utilization, and Cassandra metrics (read latency, tombstones, hot partitions). Compare under equivalent configuration and input load.
 
-## 8. Chọn API theo trường hợp sử dụng
+## 8. Choosing the API by Use Case
 
-| Trường hợp | Lựa chọn khởi đầu phù hợp | Lý do |
+| Case | Suitable Starting Choice | Reason |
 |---|---|---|
-| Ứng dụng Spring MVC hiện có, truy vấn nhỏ và tuyến tính | `CassandraRepository` hoặc `CassandraTemplate` | Mã dễ đọc, phù hợp xử lý blocking |
-| Service xử lý nhiều lời gọi I/O độc lập nhưng chưa dùng Reactor | `AsyncCassandraTemplate` | Dễ ghép `CompletableFuture`, tránh chờ trực tiếp |
-| API Spring WebFlux theo chuỗi non-blocking | `ReactiveCassandraRepository` hoặc `ReactiveCassandraTemplate` | Giữ luồng `Mono/Flux` xuyên suốt các tầng |
-| Truy vấn CQL riêng, cần điều khiển statement và mapping | Template hoặc driver ở mức phù hợp | Linh hoạt cấu hình statement/consistency/paging |
-| Đọc nhiều hàng từ partition đã thiết kế | API có paging; cân nhắc `Flux` khi cần streaming | Kiểm soát bộ nhớ và tốc độ tiêu thụ |
+| Existing Spring MVC app, small linear queries | `CassandraRepository` or `CassandraTemplate` | Readable code, natural fit for blocking handlers |
+| Service handling multiple independent I/O calls without Reactor | `AsyncCassandraTemplate` | Easy to compose `CompletableFuture`, avoids direct thread waiting |
+| Non-blocking Spring WebFlux API end-to-end | `ReactiveCassandraRepository` or `ReactiveCassandraTemplate` | Keeps `Mono/Flux` flows across all layers |
+| Custom CQL queries requiring statement and mapping control | Template or driver at the right level | Flexible statement/consistency/paging settings |
+| Reading many rows from a well-designed partition | Paged API; consider `Flux` when streaming is needed | Controls memory footprint and consumption pace |
 
-**Quy tắc thực hành:** chọn mô hình nhất quán với stack ứng dụng, đừng trộn blocking call vào reactive pipeline nếu không có lý do rõ ràng. Đo độ trễ, số truy vấn đang chạy và mức sử dụng tài nguyên, sau đó mới điều chỉnh concurrency hoặc đổi mô hình.
+**Practical rule:** choose a model consistent with your application stack, and do not mix blocking calls into reactive pipelines without a clear reason. Measure latency, in-flight query counts, and resource usage before tuning concurrency or switching models.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check
 
-1. Một endpoint WebFlux đang dùng `ReactiveCassandraRepository` nhưng gọi `.block()` trước khi trả response. Điều gì có thể xảy ra khi nhiều request cùng đến?
-2. `AsyncCassandraTemplate.selectOneById(...)` trả về kiểu gì, và tại sao gọi `.join()` ngay sau đó làm mất một phần lợi ích?
-3. Nếu cần “lấy các sự kiện mới nhất theo `device_id`”, vì sao thiết kế partition/clustering key quan trọng hơn việc chọn `Flux` thay cho `List`?
-4. `Flux` có backpressure thì đã đảm bảo một consumer chậm không gây tải lớn cho Cassandra chưa? Còn giới hạn đồng thời và fetch size thì sao?
-5. Khi đổi từ đồng bộ sang reactive, liệu mức nhất quán đọc/ghi của Cassandra tự động thay đổi không? Vì sao?
+1. A WebFlux endpoint uses `ReactiveCassandraRepository` but calls `.block()` before returning a response. What can happen when many requests arrive concurrently?
+2. What type does `AsyncCassandraTemplate.selectOneById(...)` return, and why does calling `.join()` immediately afterward sacrifice much of its benefit?
+3. If you need to "fetch the latest events by `device_id`", why does designing partition/clustering keys matter more than choosing `Flux` over `List`?
+4. Does `Flux` backpressure alone guarantee a slow consumer cannot overload Cassandra? What about concurrency limits and fetch size?
+5. When switching from synchronous to reactive, does Cassandra's read/write consistency level change automatically? Why or why not?
 
-**Gợi ý đáp án:** (1) blocking có thể làm nghẽn event-loop; (2) `CompletableFuture<T>`, `join()` chặn luồng; (3) khóa xác định vị trí và thứ tự truy cập dữ liệu; (4) chưa, vẫn cần hạn chế truy vấn và paging; (5) không, consistency là thuộc tính vận hành của truy vấn/driver.
+**Answer hints:** (1) blocking can stall the event loop; (2) `CompletableFuture<T>`, `.join()` blocks the thread; (3) keys determine data placement and access ordering; (4) no, you still need query limits and paging; (5) no, consistency is an operational property of the query/driver.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Cassandra – Persisting Entities (Template API)](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html).
 - [Spring Data Cassandra – Reactive Infrastructure](https://docs.spring.io/spring-data/cassandra/reference/cassandra/reactive-cassandra.html).
-- [Spring Data Cassandra – Cassandra Repositories và paging](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html).
-- [Spring Data Cassandra – Query Methods và consistency](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html).
+- [Spring Data Cassandra – Cassandra Repositories and paging](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html).
+- [Spring Data Cassandra – Query Methods and consistency](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html).
 - [Spring Data Cassandra – AsyncCassandraOperations API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/AsyncCassandraOperations.html).

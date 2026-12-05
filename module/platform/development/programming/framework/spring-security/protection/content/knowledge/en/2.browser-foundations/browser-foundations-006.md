@@ -1,34 +1,34 @@
-# HTTP method an toàn và hành động làm thay đổi trạng thái
+# Safe HTTP Methods and State-Changing Actions
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trình duyệt có thể tự phát sinh yêu cầu HTTP khi người dùng bấm liên kết, tải hình, xem trước một trang hoặc được điều hướng từ website khác. Một số yêu cầu có thể tự mang cookie phiên và thông tin xác thực đã lưu. Do đó, **HTTP method có ý nghĩa bảo mật**, đặc biệt đối với ứng dụng dùng session và bảo vệ **Cross-Site Request Forgery (CSRF)**.
+Browsers can automatically generate HTTP requests when a user clicks a link, loads an image, previews a page, or navigates from another website. Some requests can automatically carry session cookies and stored credentials. Therefore, **HTTP methods carry security significance**, especially for applications using sessions and **Cross-Site Request Forgery (CSRF)** protection.
 
-Bài thuộc chương **Nền tảng trình duyệt** của module **SPRING_SECURITY_HTTP_PROTECTION**: áp dụng các lớp phòng vệ HTTP và trình duyệt bằng Spring Security, từ CSRF, CORS, security headers, CSP, HSTS, HTTP firewall đến bảo vệ session; đồng thời triển khai và chẩn đoán trên cả **Servlet** và **Reactive (WebFlux)**.
+This lesson belongs to the **Browser Foundations** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module: applying HTTP and browser defense layers with Spring Security, from CSRF, CORS, security headers, CSP, HSTS, and the HTTP firewall to session protection, while implementing and diagnosing on both **Servlet** and **Reactive (WebFlux)**.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **safe method**, **unsafe method**, **idempotent method** và tính **cacheable** của một yêu cầu.
-2. Giải thích vì sao **GET, HEAD, OPTIONS và TRACE** được HTTP định nghĩa là safe, nhưng không có nghĩa server nên cho phép TRACE hay bỏ qua xác thực.
-3. Thiết kế URL sao cho các thao tác như **đặt hàng, chuyển tiền, đổi mật khẩu, hủy đơn và đăng xuất** sử dụng method có ngữ nghĩa phù hợp.
-4. Nhận diện rủi ro từ liên kết GET, tải ảnh, crawler, prefetch và cookie **SameSite=Lax**.
-5. Giải thích cơ chế mặc định của Spring Security về CSRF theo method, áp dụng trên **HttpSecurity** (Servlet) và **ServerHttpSecurity** (WebFlux).
-6. Kiểm tra một endpoint bằng DevTools, curl và các công cụ kiểm thử Spring Security, phân biệt lỗi **CSRF, CORS, xác thực và phân quyền**.
+1. Distinguish **safe methods**, **unsafe methods**, **idempotent methods**, and whether a request is **cacheable**.
+2. Explain why **GET, HEAD, OPTIONS, and TRACE** are defined by HTTP as safe, yet that does not mean a server should allow TRACE or skip authentication.
+3. Design URLs so operations such as **placing an order, transferring money, changing a password, canceling an order, and logging out** use semantically appropriate methods.
+4. Identify risks from GET links, image loads, crawlers, prefetching, and **SameSite=Lax** cookies.
+5. Explain Spring Security's default method-based CSRF mechanism and apply it on **HttpSecurity** (Servlet) and **ServerHttpSecurity** (WebFlux).
+6. Test an endpoint using DevTools, curl, and Spring Security testing utilities, distinguishing **CSRF, CORS, authentication, and authorization** errors.
 
-## 1. “An toàn” trong HTTP có nghĩa gì?
+## 1. What Does "Safe" Mean in HTTP?
 
-Trong ngữ nghĩa HTTP, một method được coi là **safe** nếu **hành động mà client yêu cầu không nhằm làm thay đổi trạng thái ứng dụng trên server**. Nói cách khác, client thực hiện method đó với mục đích truy xuất thông tin hoặc kiểm tra khả năng của tài nguyên, không yêu cầu server thực hiện tác vụ nghiệp vụ gây tác dụng phụ.
+In HTTP semantics, a method is considered **safe** if **the action requested by the client is not intended to alter application state on the server**. In other words, the client invokes that method to retrieve information or inspect a resource's capabilities, not to ask the server to execute a business operation with side effects.
 
-Ví dụ về hành vi mong đợi của một API:
+Example of expected API behavior:
 
 ~~~http
 GET /api/orders/42 HTTP/1.1
 Host: shop.example.com
 ~~~
 
-Server trả thông tin đơn hàng, không tự tạo đơn hàng mới, thu tiền, xóa đơn hoặc xác nhận giao hàng chỉ vì GET được gọi.
+The server returns order information; it does not create a new order, collect payment, delete the order, or confirm delivery simply because GET was called.
 
-Ngược lại:
+Conversely:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -38,97 +38,97 @@ Content-Type: application/json
 {"productId":42,"quantity":1}
 ~~~
 
-Đây là một yêu cầu **chủ động tạo đơn hàng**, vì thế không thuộc nhóm safe.
+This request **actively creates an order**, so it does not belong to the safe group.
 
-### 1.1. Safe không có nghĩa server tuyệt đối không ghi gì
+### 1.1. Safe Does Not Mean the Server Writes Absolutely Nothing
 
-Việc xử lý một yêu cầu GET có thể tạo các tác dụng phụ phụ trợ, chẳng hạn:
+Processing a GET request may produce auxiliary side effects, such as:
 
-- Ghi access log, trace hoặc số liệu vận hành.
-- Tăng bộ đếm kỹ thuật phục vụ giám sát.
-- Làm đầy cache, tạo bản sao tạm cho mục đích tối ưu truy xuất.
+- Writing access logs, traces, or operational metrics.
+- Incrementing technical counters for monitoring.
+- Populating caches or creating temporary copies for retrieval optimization.
 
-Những thay đổi phụ trợ này không nhất thiết vi phạm ngữ nghĩa safe, miễn **hành động mà client yêu cầu** không phải là thao tác thay đổi trạng thái có ý nghĩa nghiệp vụ.
+These auxiliary changes do not necessarily violate safe semantics, provided **the action requested by the client** is not a state-changing operation with business meaning.
 
-Tuy vậy, nếu GET **đánh dấu hóa đơn đã thanh toán**, **ghi nhận sự đồng ý pháp lý**, **trừ lượt sử dụng có tính phí** hoặc **thay đổi trạng thái tài khoản**, thì endpoint đó đang triển khai sai ngữ nghĩa safe. Không thể gọi đó là GET an toàn chỉ vì server trả HTTP 200.
+However, if GET **marks an invoice as paid**, **records legal consent**, **deducts a paid usage credit**, or **changes account state**, that endpoint is violating safe semantics. It cannot be called a safe GET just because the server returns HTTP 200.
 
-**Câu hỏi thiết kế quan trọng:** Nếu một crawler, trình duyệt hoặc công cụ xem trước liên kết tự mở URL, hành động nghiệp vụ nào sẽ xảy ra? Với một URL GET đúng nghĩa, không được có hành động làm thay đổi trạng thái theo ý định nghiệp vụ.
+**Key design question:** If a crawler, browser, or link previewer automatically opens the URL, what business action will occur? For a genuine GET URL, no business-intended state change must happen.
 
-### 1.2. Safe không đồng nghĩa được công khai
+### 1.2. Safe Does Not Mean Public
 
-Một yêu cầu GET để xem hồ sơ cá nhân vẫn phải được **xác thực và phân quyền**. Safe chỉ nói đến ngữ nghĩa hành động, không nói rằng người gọi đã có quyền.
+A GET request to view a personal profile must still be **authenticated and authorized**. Safe only describes action semantics; it does not say the caller is authorized.
 
-Ví dụ:
+Example:
 
 ~~~text
-GET /api/users/me             → đọc dữ liệu, nhưng phải đăng nhập
-GET /api/admin/audit-events   → đọc dữ liệu, nhưng chỉ quản trị viên có quyền
-GET /api/public/catalog      → đọc dữ liệu công khai
+GET /api/users/me             → reads data, but requires login
+GET /api/admin/audit-events   → reads data, but only administrators have permission
+GET /api/public/catalog      → reads public data
 ~~~
 
-Cả ba đều có thể là safe. Chính sách authentication/authorization của chúng có thể hoàn toàn khác nhau.
+All three may be safe. Their authentication/authorization policies can be completely different.
 
-## 2. Phân loại các HTTP method phổ biến
+## 2. Classification of Common HTTP Methods
 
-Bảng sau nói về **ngữ nghĩa method theo HTTP**, không phải bảo đảm rằng mọi ứng dụng thực tế đã triển khai đúng.
+The table below describes **HTTP method semantics**, not a guarantee that every real-world application implements them correctly.
 
-| Method | Safe? | Idempotent? | Mục đích thông thường |
+| Method | Safe? | Idempotent? | Typical purpose |
 | --- | --- | --- | --- |
-| **GET** | Có | Có | Truy xuất biểu diễn của tài nguyên. |
-| **HEAD** | Có | Có | Nhận metadata của tài nguyên như GET nhưng không nhận response body. |
-| **OPTIONS** | Có | Có | Hỏi về tùy chọn truyền thông hoặc khả năng của tài nguyên; còn dùng trong CORS preflight. |
-| **TRACE** | Có theo ngữ nghĩa HTTP | Có | Kiểm tra đường truyền bằng việc phản chiếu thông điệp nhận được; thường bị vô hiệu hóa vì lý do bảo mật. |
-| **POST** | Không | Không được bảo đảm | Gửi dữ liệu để server xử lý, tạo tài nguyên hoặc thực hiện hành động. |
-| **PUT** | Không | Có theo ngữ nghĩa HTTP | Tạo hoặc thay thế trạng thái tài nguyên ở URI đích. |
-| **PATCH** | Không | Không được bảo đảm | Cập nhật một phần tài nguyên. |
-| **DELETE** | Không | Có theo ngữ nghĩa HTTP | Yêu cầu xóa liên kết giữa URI và chức năng/trạng thái hiện tại của tài nguyên. |
+| **GET** | Yes | Yes | Retrieve a representation of a resource. |
+| **HEAD** | Yes | Yes | Retrieve resource metadata like GET without receiving a response body. |
+| **OPTIONS** | Yes | Yes | Query communication options or capabilities of a resource; also used in CORS preflight. |
+| **TRACE** | Yes per HTTP semantics | Yes | Test the request path by echoing back the received message; typically disabled for security reasons. |
+| **POST** | No | Not guaranteed | Submit data for server processing, create resources, or perform actions. |
+| **PUT** | No | Yes per HTTP semantics | Create or replace the state of the resource at the target URI. |
+| **PATCH** | No | Not guaranteed | Partially update a resource. |
+| **DELETE** | No | Yes per HTTP semantics | Request deletion of the association between the URI and the resource's current functionality/state. |
 
-Lưu ý:
+Notes:
 
-- Một ứng dụng có thể thiết kế **POST hoặc PATCH mang tính idempotent**, nhưng HTTP không mặc định bảo đảm điều đó.
-- **PUT/DELETE idempotent vẫn là unsafe**: chúng yêu cầu thay đổi trạng thái. Đây là điểm dễ nhầm khi đánh giá CSRF.
-- **TRACE được đặc tả là safe và idempotent về mặt ngữ nghĩa**, nhưng không vì thế nên bật TRACE trong ứng dụng. Nhiều hệ thống chặn TRACE để hạn chế việc phản chiếu request, dữ liệu nhạy cảm hoặc lộ thông tin qua công cụ chẩn đoán.
-- **Cacheable** là thuộc tính riêng, không thể suy ra chỉ từ safe hoặc idempotent. GET/HEAD thường được cache theo các điều kiện HTTP; một số phản hồi POST có thể được cache khi thỏa yêu cầu đặc tả và chính sách triển khai, dù không phổ biến.
+- An application may design **POST or PATCH to be idempotent**, though HTTP does not guarantee it by default.
+- **Idempotent PUT/DELETE are still unsafe**: they request state changes. This is an easy point of confusion when assessing CSRF.
+- **TRACE is specified as semantically safe and idempotent**, yet that is no reason to enable TRACE in an application. Many systems block TRACE to limit request echoing, sensitive data exposure, or information leakage via diagnostic tools.
+- **Cacheable** is a separate property and cannot be inferred solely from safe or idempotent. GET/HEAD are commonly cached under HTTP conditions; some POST responses can be cached when specification and deployment requirements are met, though it is uncommon.
 
-### 2.1. Sơ đồ quyết định khi thiết kế endpoint
+### 2.1. Decision Flowchart for Designing Endpoints
 
 ~~~mermaid
 flowchart TD
-    A["Người dùng/client muốn thực hiện hành động gì?"] --> B{"Hành động có chủ đích thay đổi trạng thái nghiệp vụ?"}
-    B -->|Không| C["Dùng ngữ nghĩa đọc: GET hoặc HEAD khi thích hợp"]
-    B -->|Có| D{"Mô hình tài nguyên và cập nhật là gì?"}
-    D -->|Tạo hoặc tác vụ| E["POST"]
-    D -->|Thay thế trạng thái tài nguyên| F["PUT"]
-    D -->|Cập nhật một phần| G["PATCH"]
-    D -->|Xóa tài nguyên| H["DELETE"]
-    C --> I["Vẫn xác thực/phân quyền và bảo vệ dữ liệu phản hồi"]
-    E --> J["Xác thực, phân quyền và chống CSRF khi có credential tự gửi"]
+    A["What action does the user/client want to perform?"] --> B{"Does the action intentionally change business state?"}
+    B -->|No| C["Use read semantics: GET or HEAD where appropriate"]
+    B -->|Yes| D{"What is the resource and update model?"}
+    D -->|Create or task| E["POST"]
+    D -->|Replace resource state| F["PUT"]
+    D -->|Partial update| G["PATCH"]
+    D -->|Delete resource| H["DELETE"]
+    C --> I["Still authenticate/authorize and protect response data"]
+    E --> J["Authenticate, authorize, and defend against CSRF when automatic credentials exist"]
     F --> J
     G --> J
     H --> J
 ~~~
 
-Sơ đồ là cách chọn method ở mức thiết kế ban đầu. API thực tế cần cân nhắc hợp đồng nghiệp vụ, khả năng lặp lại request, giao dịch và cách các client đang sử dụng endpoint.
+This flowchart guides method selection at the initial design level. Real APIs must also consider business contracts, request retryability, transactions, and how clients consume the endpoint.
 
-## 3. Safe khác idempotent như thế nào?
+## 3. How Does Safe Differ from Idempotent?
 
-Hai thuật ngữ thường xuất hiện cùng nhau nhưng **không tương đương**.
+The two terms often appear together yet are **not equivalent**.
 
-- **Safe:** hành động được yêu cầu không nhằm thay đổi trạng thái ứng dụng trên server.
-- **Idempotent:** hiệu quả dự định trên server của **nhiều request giống nhau** tương đương hiệu quả dự định của **một request**. Server có thể vẫn ghi log hoặc sinh metadata khác nhau.
+- **Safe:** the requested action is not intended to alter application state on the server.
+- **Idempotent:** the intended server effect of **multiple identical requests** equals the intended effect of **a single request**. The server may still write logs or generate different metadata.
 
-Mọi method safe tiêu chuẩn đều idempotent theo ngữ nghĩa HTTP. Chiều ngược lại **không đúng**.
+Every standard safe method is idempotent under HTTP semantics. The converse is **not true**.
 
-### 3.1. GET: safe và idempotent
+### 3.1. GET: Safe and Idempotent
 
 ~~~http
 GET /api/products/42 HTTP/1.1
 Host: shop.example.com
 ~~~
 
-Gọi nhiều lần chỉ yêu cầu đọc sản phẩm. Dữ liệu sản phẩm có thể đổi do một người dùng khác cập nhật giữa các lần gọi; điều đó **không làm GET mất tính safe**.
+Calling it repeatedly only requests reading the product. Product data might change because another user updated it between calls; that **does not make GET lose its safe property**.
 
-### 3.2. PUT: idempotent nhưng unsafe
+### 3.2. PUT: Idempotent Yet Unsafe
 
 ~~~http
 PUT /api/profile/preferences HTTP/1.1
@@ -138,20 +138,20 @@ Content-Type: application/json
 {"theme":"dark"}
 ~~~
 
-Nếu hai request PUT cùng đặt trạng thái theme=dark, hiệu quả dự định của việc thực hiện hai lần giống một lần: trạng thái cuối là dark. Tuy vậy, client **đã yêu cầu thay đổi trạng thái**, nên PUT là unsafe.
+If two PUT requests both set theme=dark, the intended effect of executing twice is the same as once: the final state is dark. Still, the client **requested a state change**, so PUT is unsafe.
 
-### 3.3. DELETE: idempotent nhưng unsafe
+### 3.3. DELETE: Idempotent Yet Unsafe
 
 ~~~http
 DELETE /api/saved-items/42 HTTP/1.1
 Host: app.example.com
 ~~~
 
-Gọi một lần làm mục đã lưu không còn tồn tại; gọi thêm lần nữa về mặt **hiệu quả dự định** vẫn là mục đó không tồn tại. Server có thể trả **204** ở lần đầu và **404** ở lần sau; **status HTTP có thể khác mà hành động vẫn idempotent**.
+Calling once makes the saved item no longer exist; calling again has the same **intended effect** that the item does not exist. The server may return **204** the first time and **404** afterward; **HTTP status codes can differ while the action remains idempotent**.
 
-Nếu triển khai DELETE thực hiện một hành động mới ở mỗi lần gọi, ví dụ tính thêm tiền mỗi lần xóa, thì ứng dụng đang phá vỡ tính idempotent được mong đợi của DELETE.
+If a DELETE implementation performs a new action on every call—for example, charging an additional fee on every deletion—then the application breaks DELETE's expected idempotency.
 
-### 3.4. POST: thường không idempotent
+### 3.4. POST: Usually Not Idempotent
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -161,7 +161,7 @@ Content-Type: application/json
 {"productId":42,"quantity":1}
 ~~~
 
-Nếu client gửi hai POST giống nhau, server có thể tạo **hai đơn hàng**. Với thao tác có giá trị tài chính, cần thiết kế cách chống xử lý trùng khi retry hoặc người dùng bấm hai lần, chẳng hạn **idempotency key** do server kiểm tra và lưu đúng phạm vi.
+If a client sends two identical POSTs, the server may create **two orders**. For operations with financial impact, design duplicate-handling protection for retries or double clicks, such as a server-validated and properly scoped **idempotency key**.
 
 ~~~http
 POST /api/payments HTTP/1.1
@@ -172,13 +172,13 @@ Content-Type: application/json
 {"orderId":"o-42","amount":100000}
 ~~~
 
-Đây là ví dụ về hợp đồng API tự thiết kế: header Idempotency-Key **không tự có tác dụng chỉ vì client gửi**; server phải định nghĩa cơ chế nhận diện request trùng, kiểm soát phạm vi, thời hạn và lưu kết quả đúng cách.
+This is an example of a custom API contract: the Idempotency-Key header **does not take effect merely because the client sent it**; the server must define duplicate detection, scope, expiration, and proper result storage.
 
-**Chống xử lý trùng không phải chống CSRF.** Một POST có idempotency key vẫn là unsafe và phải chịu kiểm tra xác thực, phân quyền, CSRF khi áp dụng mô hình session/cookie.
+**Duplicate prevention is not CSRF protection.** A POST with an idempotency key is still unsafe and must undergo authentication, authorization, and CSRF checks when using a session/cookie model.
 
-### 3.5. PATCH: an toàn về mặt lặp lại hay không là do thao tác
+### 3.5. PATCH: Whether Repeatable Depends on the Operation
 
-Hai PATCH khác nhau:
+Two different PATCH requests:
 
 ~~~http
 PATCH /api/counters/42 HTTP/1.1
@@ -187,7 +187,7 @@ Content-Type: application/json
 {"incrementBy":1}
 ~~~
 
-Request trên mang ý nghĩa tăng 1 mỗi lần nên không idempotent.
+The request above means increment by 1 each time, so it is not idempotent.
 
 ~~~http
 PATCH /api/profiles/42 HTTP/1.1
@@ -196,173 +196,173 @@ Content-Type: application/json
 {"displayName":"An"}
 ~~~
 
-Nếu endpoint chỉ đặt displayName thành An, thao tác có thể được thiết kế idempotent. Dù vậy, **PATCH vẫn unsafe** vì yêu cầu thay đổi trạng thái. Không thay đổi CSRF policy chỉ vì một kiểu PATCH cụ thể có tính idempotent.
+If the endpoint simply sets displayName to An, the operation can be designed as idempotent. Even so, **PATCH remains unsafe** because it requests a state change. Never alter CSRF policy just because one specific PATCH is idempotent.
 
-## 4. Vì sao GET thay đổi trạng thái đặc biệt nguy hiểm?
+## 4. Why Is State-Changing GET Especially Dangerous?
 
-Trình duyệt, crawler và các hệ thống hạ tầng thường giả định GET có thể được gọi nhằm **xem** dữ liệu, vì thế chúng có thể chủ động truy cập một URL GET mà không nhằm xác nhận hành động nghiệp vụ.
+Browsers, crawlers, and infrastructure systems normally assume GET can be called simply to **view** data, so they may proactively fetch a GET URL without intending to confirm a business action.
 
-### 4.1. Liên kết, ảnh và bản xem trước
+### 4.1. Links, Images, and Previews
 
-Một số ngữ cảnh có thể phát sinh GET:
+Several contexts can trigger GET:
 
 ~~~html
 <a href="https://app.example.com/api/orders/42/cancel">
-  Xem đơn hàng
+  View order
 </a>
 
 <img src="https://app.example.com/api/orders/42/cancel" alt="Preview">
 ~~~
 
-Nếu GET đến URL **/cancel** thực sự hủy đơn hàng thì việc bấm liên kết, nhúng ảnh hoặc crawler truy cập URL có thể **kích hoạt hủy đơn ngoài ý muốn**. Đây là thiết kế sai về ngữ nghĩa HTTP.
+If GET to **/cancel** actually cancels the order, clicking a link, embedding an image, or a crawler visiting the URL can **trigger unintended order cancellation**. This is an HTTP semantics design error.
 
-Các trình duyệt hoặc dịch vụ còn có thể:
+Browsers or services can also:
 
-- Tạo **link preview** khi người dùng chia sẻ URL.
-- **Prefetch/prerender** tài nguyên hoặc trang, tùy trình duyệt và cấu hình.
-- Tự theo liên kết để lập chỉ mục hoặc kiểm tra trạng thái.
-- Retry yêu cầu đọc trong một số tình huống mạng.
-- Sử dụng GET để kiểm tra đường dẫn hoặc làm ấm cache.
+- Generate **link previews** when users share URLs.
+- **Prefetch/prerender** resources or pages, depending on browser and settings.
+- Automatically follow links for indexing or status checking.
+- Retry read requests in certain network situations.
+- Use GET to probe paths or warm caches.
 
-Không phải mọi trình duyệt thực hiện tất cả hành vi trên, nhưng **server không được dựa vào giả định rằng GET chỉ được gửi sau một cú nhấp có chủ ý**.
+Not every browser performs all of the above, yet **servers must never rely on the assumption that GET is only sent after an intentional click**.
 
-### 4.2. Cookie SameSite=Lax và điều hướng GET
+### 4.2. SameSite=Lax Cookies and GET Navigation
 
-Giả sử người dùng đã đăng nhập tại **https://bank.example**; trình duyệt giữ session cookie:
+Suppose a user is logged into **https://bank.example**; the browser holds a session cookie:
 
 ~~~http
 Set-Cookie: session=opaque; Secure; HttpOnly; Path=/; SameSite=Lax
 ~~~
 
-Kẻ tấn công gửi một liên kết từ **https://outside.test** dẫn tới:
+An attacker places a link on **https://outside.test** pointing to:
 
 ~~~text
 https://bank.example/transfer?to=someone&amount=100
 ~~~
 
-Khi người dùng bấm liên kết, trình duyệt thực hiện **điều hướng cấp cao nhất bằng GET**. Cookie **SameSite=Lax thường được gửi** trong kiểu điều hướng cross-site này khi các điều kiện cookie khác phù hợp.
+When the user clicks the link, the browser performs a **top-level GET navigation**. A **SameSite=Lax cookie is typically sent** in this kind of cross-site navigation when other cookie conditions match.
 
-Nếu endpoint GET lại thực hiện chuyển tiền thì **SameSite=Lax không bảo vệ được thiết kế đó**. Ngoài ra, request GET có thể đến máy chủ dù trang nguồn khác origin không được phép đọc nội dung phản hồi.
+If that GET endpoint executes a money transfer, **SameSite=Lax cannot protect that flawed design**. Furthermore, the GET request can reach the server even though the cross-origin source page is not permitted to read the response body.
 
-Bài học: **Không thực hiện chuyển tiền, xác nhận email mang tác dụng nghiệp vụ, đổi mật khẩu, xóa dữ liệu hoặc đăng xuất qua GET chỉ vì có session cookie và SameSite.**
+Lesson: **Never perform money transfers, business-effect email confirmations, password changes, deletions, or logouts over GET merely because you have session cookies and SameSite.**
 
-### 4.3. GET nhúng tài nguyên và GET điều hướng không hoàn toàn giống nhau
+### 4.3. Subresource GET and Navigation GET Are Not Identical
 
-SameSite=Lax thường phân biệt **top-level navigation** với các dạng request subresource như ảnh, iframe hoặc fetch cross-site. Một request ảnh cross-site có thể **không mang cookie Lax**, trong khi người dùng bấm liên kết GET dẫn tới trang đích có thể **mang cookie Lax**.
+SameSite=Lax normally distinguishes **top-level navigation** from subresource requests such as images, iframes, or cross-site fetch. A cross-site image request may **not carry a Lax cookie**, whereas a user clicking a GET link to the target page may **carry the Lax cookie**.
 
-Vì vậy không nên nói tuyệt đối rằng “mọi GET đều có cookie” hoặc “cookie Lax chặn mọi GET cross-site”. Cần xét **site, loại request, method, credentials và thuộc tính cookie**.
+Therefore, avoid absolute claims like "every GET carries cookies" or "Lax cookies block every cross-site GET". Evaluate **site, request type, method, credentials, and cookie attributes**.
 
-Bất kể cookie có được gửi hay không, GET vẫn phải giữ đúng ngữ nghĩa safe. Một API chỉ an toàn khi browser tình cờ không gửi cookie là một API có thiết kế rủi ro.
+Regardless of whether cookies are sent, GET must preserve safe semantics. An API that is only safe when the browser happens not to send cookies is a risky design.
 
-### 4.4. Không dùng GET cho đăng xuất
+### 4.4. Do Not Use GET for Logout
 
-Đăng xuất thường vô hiệu hóa session, làm mới trạng thái xác thực hoặc xóa credential. Đây là **hành động làm thay đổi trạng thái**, không phải hoạt động đọc.
+Logging out typically invalidates a session, refreshes authentication state, or clears credentials. This is a **state-changing action**, not a read operation.
 
-Một liên kết GET như:
+A GET link such as:
 
 ~~~html
-<a href="/logout">Đăng xuất</a>
+<a href="/logout">Log out</a>
 ~~~
 
-có thể tạo hành vi không mong muốn nếu ứng dụng cho phép GET /logout làm mất hiệu lực session. Trong Spring Security khi bật CSRF, cơ chế logout mặc định sử dụng **POST với CSRF token** cho thao tác logout, thay vì biến GET thành endpoint thay đổi trạng thái chỉ để tiện làm liên kết.
+can create unwanted behavior if the application lets GET /logout invalidate the session. In Spring Security with CSRF enabled, the default logout mechanism uses **POST with a CSRF token** for logging out, rather than turning GET into a state-changing endpoint just for link convenience.
 
-Ví dụ form đăng xuất phía server-rendered với token đã được cấp hợp lệ:
+Example server-rendered logout form with a validly issued token:
 
 ~~~html
 <form method="post" action="/logout">
-  <input type="hidden" name="_csrf" value="TOKEN_DO_SERVER_CAP">
-  <button type="submit">Đăng xuất</button>
+  <input type="hidden" name="_csrf" value="SERVER_ISSUED_TOKEN">
+  <button type="submit">Log out</button>
 </form>
 ~~~
 
-Giá trị token ở đây là **chỗ giữ chỗ minh họa**, server phải cấp và xác thực token thực. Với các template engine tích hợp Spring Security, cách chèn trường CSRF có thể được hỗ trợ tự động tùy cấu hình.
+The token value here is an **illustrative placeholder**; the server must issue and verify a real token. With template engines integrated with Spring Security, inserting the CSRF field can be handled automatically depending on configuration.
 
-## 5. CSRF gắn với hành động thay đổi trạng thái ra sao?
+## 5. How Does CSRF Connect to State-Changing Actions?
 
-**Cross-Site Request Forgery (CSRF)** là tình huống bên ngoài khiến trình duyệt của một người dùng đã được xác thực thực hiện thao tác không mong muốn. Rủi ro điển hình xuất hiện khi cookie/session hay dạng credential khác được **browser tự đính kèm**.
+**Cross-Site Request Forgery (CSRF)** is a situation where an external party causes an authenticated user's browser to perform an unwanted action. Typical risk arises when cookies/sessions or other credentials are **automatically attached by the browser**.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant B as Trình duyệt
-    participant A as Website ngoài
-    participant S as Spring Security / Ứng dụng
-    U->>B: Đăng nhập ứng dụng
-    B->>S: Yêu cầu đăng nhập
+    participant U as User
+    participant B as Browser
+    participant A as External website
+    participant S as Spring Security / Application
+    U->>B: Log into application
+    B->>S: Login request
     S-->>B: Session cookie
-    U->>A: Truy cập website ngoài
-    A->>B: Kích hoạt request đến endpoint thay đổi trạng thái
-    B->>S: Request (có thể kèm cookie nếu policy cho phép)
-    S->>S: Kiểm tra xác thực, CSRF token và quyền
-    alt Token/điều kiện không hợp lệ
-        S-->>B: 403 hoặc phản hồi từ chối phù hợp
-    else Hợp lệ
-        S->>S: Thực hiện thao tác được phép
-        S-->>B: Phản hồi nghiệp vụ
+    U->>A: Visit external website
+    A->>B: Trigger request to state-changing endpoint
+    B->>S: Request (may carry cookie if policy permits)
+    S->>S: Check authentication, CSRF token, and permissions
+    alt Invalid token/conditions
+        S-->>B: 403 or appropriate rejection response
+    else Valid
+        S->>S: Execute permitted operation
+        S-->>B: Business response
     end
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- **Có cookie hợp lệ** cho biết browser có thể đang sử dụng session của người dùng, **không chứng minh người dùng chủ ý khởi tạo request**.
-- **SOP/CORS** chủ yếu điều chỉnh quyền mã trình duyệt đọc phản hồi cross-origin; một số request qua form hoặc điều hướng vẫn có thể tới server.
-- **SameSite** giảm rủi ro khi cookie được dùng trong nhiều ngữ cảnh cross-site, nhưng một subdomain **same-site, cross-origin** không đáng tin vẫn có thể khởi tạo request.
-- **CSRF token** là lớp phòng vệ ứng dụng cho các thao tác thay đổi trạng thái. Server phải cấp và kiểm tra token theo mô hình bảo mật được chọn.
-- **Authentication và authorization** vẫn cần thiết dù CSRF token hợp lệ. Token CSRF không cấp quyền quản trị hay quyền truy cập tài nguyên của người khác.
+- **Having a valid cookie** shows the browser may be using the user's session; it **does not prove the user intentionally initiated the request**.
+- **SOP/CORS** mainly governs browser code's permission to read cross-origin responses; some form or navigation requests can still reach the server.
+- **SameSite** reduces risk when cookies are used in many cross-site contexts, yet an untrusted **same-site, cross-origin** subdomain can still initiate requests.
+- **CSRF tokens** provide an application defense layer for state-changing operations. The server must issue and validate tokens per the chosen security model.
+- **Authentication and authorization** remain necessary even when the CSRF token is valid. A CSRF token does not grant admin privileges or permission to access another user's resources.
 
-### 5.1. Những phương thức nào Spring Security thường kiểm tra CSRF?
+### 5.1. Which Methods Does Spring Security Normally Check for CSRF?
 
-Với các cấu hình mặc định của Spring Security Servlet và WebFlux, bảo vệ CSRF được bật; bộ xác định mặc định thường coi **GET, HEAD, TRACE, OPTIONS** là những method không cần CSRF token và yêu cầu CSRF token cho **các method còn lại**, như POST, PUT, PATCH, DELETE.
+In default Spring Security Servlet and WebFlux configurations, CSRF protection is enabled; the default matcher typically treats **GET, HEAD, TRACE, OPTIONS** as methods not requiring a CSRF token and requires a CSRF token for **all other methods**, such as POST, PUT, PATCH, DELETE.
 
-Có thể hình dung:
+Think of it as:
 
 ~~~text
-GET     /api/orders/42       → không yêu cầu CSRF token theo matcher mặc định
-HEAD    /api/orders/42       → không yêu cầu CSRF token theo matcher mặc định
-OPTIONS /api/orders          → không yêu cầu CSRF token theo matcher mặc định
-TRACE   /diagnostics        → không yêu cầu CSRF token theo matcher mặc định
+GET     /api/orders/42       → no CSRF token required by default matcher
+HEAD    /api/orders/42       → no CSRF token required by default matcher
+OPTIONS /api/orders          → no CSRF token required by default matcher
+TRACE   /diagnostics        → no CSRF token required by default matcher
 
-POST    /api/orders          → yêu cầu CSRF token
-PUT     /api/orders/42       → yêu cầu CSRF token
-PATCH   /api/orders/42       → yêu cầu CSRF token
-DELETE  /api/orders/42       → yêu cầu CSRF token
+POST    /api/orders          → CSRF token required
+PUT     /api/orders/42       → CSRF token required
+PATCH   /api/orders/42       → CSRF token required
+DELETE  /api/orders/42       → CSRF token required
 ~~~
 
-Ví dụ trên giả định yêu cầu đi qua **security filter chain** có CSRF mặc định, các tùy chỉnh không vô hiệu hóa CSRF và trình xử lý token phù hợp. Đây là **quy tắc matcher**, không phải bằng chứng rằng endpoint GET không thể bị lạm dụng hay endpoint POST chỉ cần CSRF mà không cần xác thực.
+The example above assumes requests pass through a **security filter chain** with default CSRF, customizations have not disabled CSRF, and a compatible token handler is configured. This is a **matcher rule**, not proof that a GET endpoint cannot be abused or that a POST endpoint needs only CSRF without authentication.
 
-**Nếu lập trình viên vô tình tạo GET /api/orders/42/cancel thực hiện hủy đơn, Spring Security mặc định sẽ không chặn GET đó bằng CSRF token**. Vấn đề cần sửa là **ngữ nghĩa và thiết kế endpoint**.
+**If a developer accidentally creates GET /api/orders/42/cancel that cancels an order, default Spring Security will not block that GET with a CSRF token**. What needs fixing is **endpoint semantics and design**.
 
-### 5.2. Idempotent vẫn cần CSRF
+### 5.2. Idempotent Methods Still Need CSRF
 
-Một số người cho rằng PUT hoặc DELETE idempotent nên không cần chống CSRF. Điều này sai.
+Some people argue PUT or DELETE are idempotent and thus do not need CSRF protection. That is false.
 
-- PUT thay đổi nội dung hồ sơ, có thể làm mất dữ liệu người dùng.
-- DELETE xóa tài nguyên, dù gọi lại nhiều lần không đổi trạng thái cuối.
-- PATCH có thể cập nhật dữ liệu nhạy cảm.
-- POST thường khởi tạo tác vụ hoặc tạo đối tượng mới.
+- PUT alters profile content and can overwrite/lose user data.
+- DELETE deletes resources, even if repeating it yields the same final state.
+- PATCH can update sensitive data.
+- POST typically initiates tasks or creates new objects.
 
-Tất cả đều là **unsafe**. Nếu xác thực dựa trên cookie tự gửi, chúng là mục tiêu cần được đánh giá và bảo vệ CSRF theo mô hình ứng dụng.
+All of them are **unsafe**. If authentication relies on automatically sent cookies, they are targets that must be evaluated and protected against CSRF per the application model.
 
-### 5.3. Không tắt CSRF để chữa mọi lỗi 403
+### 5.3. Do Not Disable CSRF to Fix Every 403
 
-Khi SPA gửi POST mà Spring Security trả 403, nguyên nhân có thể là CSRF token không có/sai, nhưng cũng có thể do phân quyền. Tắt CSRF hàng loạt chỉ vì thấy 403 có thể làm mất lớp phòng vệ quan trọng.
+When an SPA sends POST and Spring Security returns 403, the cause may be a missing/invalid CSRF token, or it may be authorization. Turning off CSRF wholesale just because you see 403 can remove a vital defense layer.
 
-Nếu API thực sự **stateless** và chỉ chấp nhận Bearer token trong Authorization do mã client chủ động cấp (không có credential tự động gửi có thể dùng cho các hành động), mô hình đe dọa CSRF có thể khác. Nhưng trước khi quyết định tùy chỉnh hoặc vô hiệu hóa CSRF, phải kiểm tra **cơ chế xác thực thực tế**, ví dụ cookie vẫn dùng để refresh token hay endpoint đăng nhập vẫn dựa trên session không.
+If an API is truly **stateless** and accepts only a Bearer token in Authorization actively provided by client code (with no automatically sent credentials usable for actions), the CSRF threat model may differ. Still, before deciding to customize or disable CSRF, inspect the **actual authentication mechanism**—for instance, whether cookies are still used for token refresh or whether login endpoints still rely on sessions.
 
-**Không mặc định xem mọi API REST là miễn nhiễm CSRF.** Cách trình duyệt gửi credential quan trọng hơn tên gọi “REST”.
+**Do not assume every REST API is immune to CSRF by default.** How the browser sends credentials matters more than the label "REST".
 
-## 6. HEAD, OPTIONS và TRACE: safe nhưng không thể bỏ qua thiết kế bảo mật
+## 6. HEAD, OPTIONS, and TRACE: Safe, Yet Security Design Cannot Be Ignored
 
-### 6.1. HEAD phải nhất quán với ngữ nghĩa GET
+### 6.1. HEAD Must Be Consistent with GET Semantics
 
-**HEAD** yêu cầu metadata giống GET nhưng **response không có body**. Nó hữu ích để kiểm tra sự tồn tại, header, kích thước hoặc trạng thái tài nguyên mà không tải nội dung.
+**HEAD** requests metadata identical to GET, yet **the response has no body**. It is useful for checking existence, headers, size, or resource status without downloading content.
 
 ~~~http
 HEAD /api/reports/42 HTTP/1.1
 Host: app.example.com
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -370,13 +370,13 @@ Content-Type: application/pdf
 Cache-Control: private, no-store
 ~~~
 
-HEAD không nên làm thay đổi trạng thái nghiệp vụ. Endpoint nào đang “xác nhận đã đọc báo cáo” khi HEAD được gọi là ví dụ vi phạm ngữ nghĩa safe.
+HEAD must not alter business state. An endpoint that "marks a report as read" whenever HEAD is called violates safe semantics.
 
-Do nhiều framework có thể ánh xạ HEAD qua xử lý GET trong những trường hợp thích hợp, càng cần bảo đảm logic GET chỉ đọc. Nếu GET có tác dụng phụ, HEAD có thể gây tác dụng phụ theo đường xử lý tương ứng.
+Since many frameworks may route HEAD through GET handling where appropriate, it is even more important to keep GET logic strictly read-only. If GET has side effects, HEAD can trigger side effects along that code path.
 
-### 6.2. OPTIONS thường được trình duyệt dùng làm CORS preflight
+### 6.2. OPTIONS Is Typically Used by Browsers for CORS Preflight
 
-Một SPA tại **https://app.example.com** muốn gọi API tại **https://api.example.com** bằng POST JSON kèm header CSRF:
+An SPA at **https://app.example.com** wants to call an API at **https://api.example.com** using a JSON POST with a CSRF header:
 
 ~~~http
 OPTIONS /api/orders HTTP/1.1
@@ -386,9 +386,9 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Đây là **preflight** để browser hỏi server có cho phép một loại yêu cầu cross-origin hay không. Nó **không phải** yêu cầu đặt hàng và không phải bước xác thực người dùng.
+This is a **preflight** where the browser asks the server whether a type of cross-origin request is permitted. It is **not** an order-placement request and not a user authentication step.
 
-Phản hồi ví dụ:
+Example response:
 
 ~~~http
 HTTP/1.1 204 No Content
@@ -399,45 +399,45 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Trong môi trường dùng session, preflight **thường không mang cookie**, vì vậy cần bảo đảm **CORS được xử lý trước các bước có thể chặn preflight do thiếu xác thực**. Browser chỉ gửi POST thực theo quy tắc CORS khi preflight được chấp nhận. **POST vẫn phải kiểm tra CSRF token và quyền**.
+In session-based environments, preflight **usually carries no cookies**, so ensure **CORS is processed before steps that could block preflight due to missing authentication**. The browser sends the actual POST under CORS rules only after preflight is accepted. **The actual POST must still pass CSRF token and permission checks**.
 
-Không nên thay đổi trạng thái nghiệp vụ khi nhận OPTIONS. Nếu một OPTIONS /api/orders lại tạo đơn hàng, đó là lỗi thiết kế, dù OPTIONS thuộc nhóm safe.
+Never alter business state when receiving OPTIONS. If OPTIONS /api/orders creates an order, that is a design bug even though OPTIONS belongs to the safe group.
 
-### 6.3. TRACE: safe theo đặc tả, nhưng nên hạn chế hoặc vô hiệu hóa
+### 6.3. TRACE: Safe per Specification, Yet Should Be Restricted or Disabled
 
-TRACE là method chẩn đoán phản chiếu thông điệp đã nhận. Tuy được đặc tả safe và idempotent, việc bật TRACE có thể làm tăng bề mặt rò thông tin trong những kiến trúc cụ thể (chẳng hạn phản chiếu header nhạy cảm). Nó thường không cần thiết cho ứng dụng kinh doanh.
+TRACE is a diagnostic method that echoes back the received message. Although specified as safe and idempotent, enabling TRACE can increase information leakage surface in specific architectures (e.g., reflecting sensitive headers). It is generally unnecessary for business applications.
 
-Một hệ thống có thể **chặn TRACE** tại web server, reverse proxy, container hoặc tầng bảo mật thích hợp. **Việc Spring Security không yêu cầu CSRF token cho TRACE theo matcher mặc định không phải khuyến nghị bật TRACE**.
+A system can **block TRACE** at the web server, reverse proxy, container, or appropriate security layer. **The fact that Spring Security's default CSRF matcher does not require a CSRF token for TRACE is not a recommendation to enable TRACE**.
 
-Khi chẩn đoán, phân biệt:
+When diagnosing, distinguish:
 
-- **CSRF matcher**: xem method có cần CSRF token theo cấu hình hay không.
-- **HTTP firewall / web server / proxy**: có cho phép method đó đi qua hay không.
-- **Authorization**: người gọi có được truy cập chức năng tương ứng không.
+- **CSRF matcher**: whether the method requires a CSRF token per configuration.
+- **HTTP firewall / web server / proxy**: whether that method is allowed through at all.
+- **Authorization**: whether the caller is permitted to access the corresponding functionality.
 
-Ba quyết định có thể độc lập với nhau.
+These three decisions can be independent of one another.
 
-## 7. Thiết kế endpoint nghiệp vụ theo đúng method
+## 7. Designing Business Endpoints with the Right Methods
 
-Xét một API quản lý đơn hàng. Thiết kế rõ ràng giúp frontend, trình duyệt, crawler, cache và Spring Security hiểu đúng ý định request.
+Consider an order management API. Clean design helps the frontend, browser, crawlers, caches, and Spring Security understand request intent properly.
 
-| Tác vụ | Endpoint đề xuất | Ngữ nghĩa |
+| Task | Suggested endpoint | Semantics |
 | --- | --- | --- |
-| Xem danh sách đơn | GET /api/orders | Safe: chỉ truy vấn. |
-| Xem chi tiết đơn | GET /api/orders/{id} | Safe: chỉ đọc. |
-| Kiểm tra metadata đơn | HEAD /api/orders/{id} | Safe: không trả body. |
-| Tạo đơn hàng | POST /api/orders | Unsafe: tạo tài nguyên. |
-| Thay thế thông tin có thể chỉnh | PUT /api/orders/{id} | Unsafe, idempotent theo hợp đồng. |
-| Cập nhật một số trường | PATCH /api/orders/{id} | Unsafe, có thể idempotent hoặc không. |
-| Hủy đơn | POST /api/orders/{id}/cancel | Unsafe: thực hiện tác vụ nghiệp vụ. |
-| Xóa mục nháp | DELETE /api/draft-orders/{id} | Unsafe, idempotent theo ngữ nghĩa. |
-| Đăng xuất | POST /logout | Unsafe: thay đổi trạng thái xác thực. |
+| View order list | GET /api/orders | Safe: query only. |
+| View order details | GET /api/orders/{id} | Safe: read only. |
+| Check order metadata | HEAD /api/orders/{id} | Safe: returns no body. |
+| Create order | POST /api/orders | Unsafe: creates a resource. |
+| Replace editable info | PUT /api/orders/{id} | Unsafe, idempotent by contract. |
+| Update certain fields | PATCH /api/orders/{id} | Unsafe, may or may not be idempotent. |
+| Cancel order | POST /api/orders/{id}/cancel | Unsafe: executes a business action. |
+| Delete draft item | DELETE /api/draft-orders/{id} | Unsafe, semantically idempotent. |
+| Log out | POST /logout | Unsafe: alters authentication state. |
 
-Một thao tác nghiệp vụ như **hủy đơn** có thể biểu diễn bằng POST tới một action endpoint. Trong kiến trúc coi trạng thái hủy là một tài nguyên riêng, có thể chọn PUT/PATCH theo hợp đồng. Điều bắt buộc là **không dùng GET chỉ vì nó dễ tạo liên kết**.
+A business action like **canceling an order** can be represented by a POST to an action endpoint. In architectures treating cancellation state as its own resource, PUT/PATCH may be chosen per contract. What is mandatory is **never using GET just because it makes creating a link convenient**.
 
-### 7.1. Ví dụ controller Servlet bằng Spring MVC
+### 7.1. Servlet Controller Example with Spring MVC
 
-Dưới đây là một controller minh họa cách tách thao tác đọc và ghi. **OrderService, Order và CreateOrderRequest** là các thành phần nghiệp vụ do ứng dụng định nghĩa:
+Below is a controller illustrating how to separate read and write operations. **OrderService, Order, and CreateOrderRequest** are application-defined business types:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -455,7 +455,7 @@ class OrderController {
 
     @GetMapping("/{id}")
     Order find(@PathVariable long id) {
-        // Chỉ đọc; không tự hủy, thanh toán hay đánh dấu hoàn thành.
+        // Read only; never auto-cancel, pay, or mark completed.
         return orders.findById(id);
     }
 
@@ -479,13 +479,13 @@ class OrderController {
 }
 ~~~
 
-Các mapping trên **không tự tạo đầy đủ authentication, authorization và CSRF protection**. Spring Security filter chain thực thi những kiểm tra đó theo cấu hình; service còn phải kiểm tra quyền sở hữu đơn, trạng thái hợp lệ và các quy tắc nghiệp vụ.
+The mappings above **do not automatically provide complete authentication, authorization, and CSRF protection**. The Spring Security filter chain enforces those checks per configuration; the service must also verify order ownership, valid state transitions, and business rules.
 
-**Đặc biệt:** Phương thức GET **không gọi orders.cancel(id)** hoặc cập nhật thông tin nhạy cảm chỉ để đáp ứng ý muốn của frontend.
+**Especially:** GET methods **must not call orders.cancel(id)** or update sensitive data just to satisfy a frontend convenience.
 
-### 7.2. Ví dụ controller Reactive bằng Spring WebFlux
+### 7.2. Reactive Controller Example with Spring WebFlux
 
-Trên WebFlux, annotation như GetMapping, PostMapping và DeleteMapping vẫn thể hiện ngữ nghĩa method. Service có thể cung cấp giá trị reactive:
+In WebFlux, annotations like GetMapping, PostMapping, and DeleteMapping still express method semantics. The service can return reactive types:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -514,13 +514,13 @@ class ReactiveOrderController {
 }
 ~~~
 
-Ở đây **ReactiveOrderService** và **Order** là thành phần nghiệp vụ minh họa; **orders.cancel(id)** được giả định trả một Publisher hoàn thành khi thao tác hoàn tất. Việc dùng Mono không thay đổi quy tắc safe/unsafe hay làm CSRF tự biến mất.
+Here **ReactiveOrderService** and **Order** are illustrative business components; **orders.cancel(id)** is assumed to return a Publisher that completes when the operation finishes. Using Mono does not change safe/unsafe rules or make CSRF vanish.
 
-**Servlet và Reactive đều phải tuân thủ ngữ nghĩa HTTP**: GET/HEAD/OPTIONS không chủ ý làm thay đổi trạng thái; POST/PUT/PATCH/DELETE phải được kiểm soát quyền và chống CSRF khi cơ chế xác thực yêu cầu.
+**Both Servlet and Reactive must respect HTTP semantics**: GET/HEAD/OPTIONS must not intentionally alter state; POST/PUT/PATCH/DELETE must have access control and CSRF defense when required by the authentication mechanism.
 
-## 8. Spring Security Servlet: giữ CSRF theo method
+## 8. Spring Security Servlet: Preserving Method-Based CSRF
 
-Trong Spring Security với Servlet, CSRF protection mặc định được bật trừ khi cấu hình đã thay đổi. Ví dụ cấu hình bộ lọc bảo mật cho API dùng session cookie và CORS giới hạn frontend hợp lệ:
+In Spring Security with Servlet, CSRF protection is enabled by default unless configuration changes it. Example security filter configuration for an API using session cookies and CORS restricted to the valid frontend:
 
 ~~~java
 import java.util.List;
@@ -540,7 +540,7 @@ class ServletSecurityConfig {
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         return http
                 .cors(Customizer.withDefaults())
-                // Không tắt csrf(): CSRF protection mặc định vẫn được giữ.
+                // Do not disable csrf(): default CSRF protection remains active.
                 .authorizeHttpRequests(auth ->
                         auth.anyRequest().authenticated())
                 .build();
@@ -563,45 +563,45 @@ class ServletSecurityConfig {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **GET** đến endpoint được bảo vệ vẫn phải xác thực, nhưng matcher CSRF mặc định không yêu cầu CSRF token cho GET.
-2. **POST/PUT/PATCH/DELETE** gửi tới các endpoint áp dụng CSRF mặc định cần token hợp lệ, kể cả khi chúng idempotent.
-3. CORS cho phép frontend **https://app.example.com** gọi API **/api/** từ browser. Không ghi đường dẫn như **/dashboard** vào allowed origin.
-4. Preflight OPTIONS cần được xử lý trước các bước xác thực có thể từ chối yêu cầu thiếu cookie.
-5. **CORS chỉ kiểm soát quyền đọc phản hồi cross-origin**, không thay thế CSRF token hoặc quyền truy cập.
-6. Các endpoint khác ngoài **/api/** phải có chính sách CORS phù hợp riêng nếu thực sự cần được truy cập cross-origin.
+1. **GET** to a protected endpoint still requires authentication, though the default CSRF matcher does not require a CSRF token for GET.
+2. **POST/PUT/PATCH/DELETE** sent to endpoints covered by default CSRF require a valid token, even when idempotent.
+3. CORS permits frontend **https://app.example.com** to call APIs under **/api/** from the browser. Do not include paths like **/dashboard** in allowed origins.
+4. OPTIONS preflight must be processed before authentication steps that might reject unauthenticated requests lacking cookies.
+5. **CORS only controls cross-origin response read access**; it does not replace CSRF tokens or authorization.
+6. Endpoints outside **/api/** must have their own appropriate CORS policy if they truly need cross-origin access.
 
-Ví dụ tập trung vào CORS và CSRF. Authentication thực tế có thể dùng form login, OAuth2 login hoặc cơ chế khác, và ứng dụng cần thiết kế **cách cấp CSRF token**. Đoạn code này không tự cung cấp endpoint lấy token cho SPA.
+This example focuses on CORS and CSRF. Real authentication may use form login, OAuth2 login, or another mechanism, and the application must design **how CSRF tokens are issued**. This snippet does not automatically provide a token-retrieval endpoint for an SPA.
 
-### 8.1. Khi dùng cookie phiên, phải có đường cấp CSRF token hợp lệ
+### 8.1. When Using Session Cookies, Provide a Valid CSRF Token Issuance Path
 
-Với một SPA hoạt động khác origin, một lựa chọn là cung cấp **endpoint JSON đã được bảo vệ** để frontend nhận token cho request thay đổi trạng thái. Token phải được tạo bởi cơ chế CSRF phía server và liên kết với session hoặc repository tương ứng.
+For an SPA operating on a different origin, one option is providing a **protected JSON endpoint** so the frontend obtains a token for state-changing requests. The token must be generated by the server-side CSRF mechanism and bound to the session or corresponding repository.
 
-Luồng minh họa:
+Illustrative flow:
 
 ~~~text
-1. User đăng nhập → browser có session cookie phù hợp
-2. SPA gọi endpoint cấp CSRF token do ứng dụng triển khai
-3. Browser được phép đọc token response qua CORS phù hợp
-4. SPA gửi POST/PUT/PATCH/DELETE kèm session cookie và token
-5. Spring Security kiểm tra CSRF token, session và quyền truy cập
-6. Nghiệp vụ chỉ được thực hiện sau khi các kiểm tra đạt
+1. User logs in → browser holds a matching session cookie
+2. SPA calls the application-implemented CSRF token endpoint
+3. Browser is allowed to read the token response via proper CORS
+4. SPA sends POST/PUT/PATCH/DELETE with session cookie and token
+5. Spring Security checks CSRF token, session, and permissions
+6. Business action runs only after checks pass
 ~~~
 
-Tùy phiên bản Spring Security và cách lưu token, có thể cần xử lý **deferred token**, cách biểu diễn token và chiến lược đọc token từ request. **Không hard-code token cố định**, không tự sinh một giá trị ngẫu nhiên ở frontend rồi giả định server chấp nhận.
+Depending on Spring Security version and token storage, you may need to handle **deferred tokens**, token representation, and request token resolution strategies. **Do not hard-code a fixed token**, and do not generate a random value on the frontend assuming the server will accept it.
 
-### 8.2. Không dùng ignoreRequestMatchers quá rộng
+### 8.2. Do Not Use Overly Broad ignoreRequestMatchers
 
-Một sai lầm là bỏ CSRF cho toàn bộ **/api/** để mọi request POST hết lỗi 403, trong khi chính API đó đang sử dụng **session cookie**.
+A common mistake is disabling CSRF for all of **/api/** just to clear 403 errors on POST requests while that very API uses **session cookies**.
 
-Nếu có trường hợp cần bỏ CSRF cho một endpoint cụ thể do cơ chế xác thực của endpoint không dùng credential tự động, phải đánh giá đúng ranh giới, tách đường dẫn và kiểm tra phương thức xác thực thực tế. Những ngoại lệ đó không được suy ra chỉ vì endpoint trả JSON.
+If there is a case where CSRF should be skipped for a specific endpoint because its authentication mechanism uses no automatic credentials, evaluate the boundary carefully, isolate the path, and verify the actual authentication method. Such exceptions must never be inferred merely because an endpoint returns JSON.
 
-Không dùng cấu hình “bỏ CSRF cho tất cả POST/PUT/DELETE” trong một ứng dụng dùng session cookie.
+Never configure "disable CSRF for all POST/PUT/DELETE" in an application using session cookies.
 
-## 9. Spring Security Reactive: ServerHttpSecurity và CSRF
+## 9. Spring Security Reactive: ServerHttpSecurity and CSRF
 
-Trên **WebFlux**, Spring Security dùng **SecurityWebFilterChain** và **ServerHttpSecurity**. Cơ chế mặc định về CSRF cũng bảo vệ các method unsafe theo cấu hình tương ứng.
+On **WebFlux**, Spring Security uses **SecurityWebFilterChain** and **ServerHttpSecurity**. The default CSRF mechanism also protects unsafe methods according to its configuration.
 
 ~~~java
 import java.util.List;
@@ -622,7 +622,7 @@ class ReactiveSecurityConfig {
     SecurityWebFilterChain springSecurityFilterChain(ServerHttpSecurity http) {
         return http
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
-                // CSRF mặc định vẫn được giữ.
+                // Default CSRF protection remains active.
                 .authorizeExchange(auth ->
                         auth.anyExchange().authenticated())
                 .build();
@@ -645,29 +645,29 @@ class ReactiveSecurityConfig {
 }
 ~~~
 
-**Điểm tương đồng:** Spring Security không nên yêu cầu CSRF token cho GET/HEAD/OPTIONS theo matcher mặc định, nhưng vẫn yêu cầu cho unsafe methods khi CSRF đang hoạt động. Browser áp dụng SOP/CORS, cookie và SameSite như nhau dù backend dùng Servlet hay WebFlux.
+**Similarities:** Spring Security should not require a CSRF token for GET/HEAD/OPTIONS under the default matcher, yet still requires one for unsafe methods when CSRF is active. Browsers enforce SOP/CORS, cookies, and SameSite identically whether the backend uses Servlet or WebFlux.
 
-**Điểm khác biệt:** WebFlux có WebSession, reactive chain và các lớp **CorsConfigurationSource** riêng. Không trộn gói Servlet **org.springframework.web.cors.UrlBasedCorsConfigurationSource** với gói WebFlux **org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource**.
+**Differences:** WebFlux has WebSession, a reactive chain, and dedicated **CorsConfigurationSource** classes. Do not mix the Servlet package **org.springframework.web.cors.UrlBasedCorsConfigurationSource** with the WebFlux package **org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource**.
 
-Cũng như Servlet, ứng dụng WebFlux dùng session phải có cơ chế cấp/đọc token tương thích với CSRF repository và frontend. Xử lý CSRF có thể liên quan publisher bất đồng bộ; cần kiểm thử trên stack thực tế.
+As with Servlet, session-based WebFlux applications must have a token issuance/reading mechanism compatible with the CSRF repository and frontend. CSRF handling may involve asynchronous publishers; test on the actual stack.
 
-## 10. Frontend: gửi method đúng và kèm credential/CSRF phù hợp
+## 10. Frontend: Sending the Right Method with Appropriate Credentials/CSRF
 
-Giả sử SPA tại **https://app.example.com** gọi API tại **https://api.example.com**. Hai origin khác nhau nhưng thường same-site nếu cùng scheme và miền có thể đăng ký.
+Suppose an SPA at **https://app.example.com** calls an API at **https://api.example.com**. The two origins differ, yet are typically same-site if sharing scheme and registrable domain.
 
-### 10.1. GET: truy xuất thông tin
+### 10.1. GET: Retrieving Information
 
 ~~~javascript
 const response = await fetch("https://api.example.com/api/orders/42", {
   credentials: "include"
 });
-if (!response.ok) throw new Error("GET thất bại: " + response.status);
+if (!response.ok) throw new Error("GET failed: " + response.status);
 const order = await response.json();
 ~~~
 
-GET không cần CSRF token theo matcher mặc định, nhưng vẫn có thể cần cookie/session để xác thực. **credentials: "include"** yêu cầu browser xử lý credential cho request cross-origin; cookie chỉ được gửi khi Domain/Path/Secure/SameSite và các điều kiện khác phù hợp.
+GET does not need a CSRF token under the default matcher, yet may still need cookies/sessions for authentication. **credentials: "include"** instructs the browser to handle credentials for a cross-origin request; cookies are sent only when Domain/Path/Secure/SameSite and other conditions match.
 
-Để JavaScript đọc phản hồi có credentials từ origin khác, server cần trả header CORS đúng, chẳng hạn:
+For JavaScript to read a credentialed response from another origin, the server must return proper CORS headers, such as:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
@@ -675,12 +675,12 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Không sử dụng wildcard **Access-Control-Allow-Origin: *** cho phản hồi CORS có credentials.
+Do not use wildcard **Access-Control-Allow-Origin: *** for credentialed CORS responses.
 
-### 10.2. POST: thao tác tạo hoặc thay đổi trạng thái
+### 10.2. POST: Creating or Changing State
 
 ~~~javascript
-// csrfToken phải được lấy từ cơ chế cấp token hợp lệ của ứng dụng.
+// csrfToken must be retrieved from the application's valid token-issuance mechanism.
 const response = await fetch("https://api.example.com/api/orders", {
   method: "POST",
   credentials: "include",
@@ -690,16 +690,16 @@ const response = await fetch("https://api.example.com/api/orders", {
   },
   body: JSON.stringify({ productId: 42, quantity: 1 })
 });
-if (!response.ok) throw new Error("POST thất bại: " + response.status);
+if (!response.ok) throw new Error("POST failed: " + response.status);
 ~~~
 
-Request JSON có custom header thường cần **OPTIONS preflight**. Browser kiểm tra CORS trước, rồi mới gửi POST thực nếu được phép. Sau đó Spring Security kiểm tra **CSRF token, xác thực và phân quyền**.
+A JSON request with custom headers typically requires an **OPTIONS preflight**. The browser checks CORS first, then sends the actual POST if allowed. Next, Spring Security validates the **CSRF token, authentication, and authorization**.
 
-Mã JavaScript không được phép tự ý đặt header **Cookie** để vượt cookie policy. Browser quản lý Cookie header; **HttpOnly** ngăn JavaScript đọc cookie nhưng không chặn browser gửi cookie hợp lệ.
+JavaScript is not allowed to set the **Cookie** header manually to bypass cookie policy. The browser manages the Cookie header; **HttpOnly** prevents JavaScript from reading the cookie without blocking the browser from sending valid cookies.
 
-### 10.3. API dùng Authorization: Bearer có gì khác?
+### 10.3. How Is an API Using Authorization: Bearer Different?
 
-Nếu mã ứng dụng nhận access token và chủ động thêm:
+If application code obtains an access token and explicitly attaches it:
 
 ~~~javascript
 await fetch("https://api.example.com/api/orders", {
@@ -712,20 +712,20 @@ await fetch("https://api.example.com/api/orders", {
 });
 ~~~
 
-thì token không tự xuất hiện chỉ vì browser đã lưu nó trong localStorage hoặc bộ nhớ. Mô hình CSRF có thể khác hệ thống sử dụng cookie/session. Tuy vậy:
+then the token does not appear automatically simply because the browser stored it in localStorage or memory. The CSRF threat model can differ from a cookie/session system. Even so:
 
-- Header Authorization thường khiến request cross-origin cần preflight.
-- XSS hoặc lộ access token là rủi ro riêng.
-- Nếu ứng dụng vẫn sử dụng cookie tự gửi để refresh token, logout hoặc chức năng khác, các endpoint đó vẫn phải được xem xét CSRF.
-- Authentication và authorization không bao giờ biến mất chỉ vì dùng Bearer.
+- The Authorization header typically causes cross-origin requests to require a preflight.
+- XSS or access token leakage remains a distinct risk.
+- If the application still uses automatically sent cookies for token refresh, logout, or other features, those endpoints must still be evaluated for CSRF.
+- Authentication and authorization never disappear merely by using Bearer tokens.
 
-**Không thay đổi chính sách CSRF chỉ dựa vào tên HTTP method hay từ “REST”; phải xét thực sự credential được đưa vào request bằng cơ chế nào.**
+**Never change CSRF policy based solely on the HTTP method name or the word "REST"; evaluate how credentials are actually attached to requests.**
 
-## 11. Cache, retry, redirect và ảnh hưởng tới ngữ nghĩa method
+## 11. Caching, Retries, Redirects, and Their Impact on Method Semantics
 
-### 11.1. GET có thể được cache nhưng vẫn cần bảo vệ dữ liệu
+### 11.1. GET Can Be Cached, Yet Data Still Needs Protection
 
-Các phản hồi GET có thể được browser/proxy cache theo header và trạng thái HTTP. Với dữ liệu riêng tư như hồ sơ hoặc sao kê, server phải cân nhắc **Cache-Control** thích hợp:
+GET responses can be cached by browsers/proxies according to HTTP headers and status. For private data like profiles or statements, servers must consider an appropriate **Cache-Control** header:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -735,23 +735,23 @@ Content-Type: application/json
 {"accountBalance":100000}
 ~~~
 
-**Safe không đồng nghĩa cache được**, và cũng không đồng nghĩa dữ liệu có thể chia sẻ công khai. Bảo vệ dữ liệu trong cache, CORS và phân quyền vẫn là trách nhiệm riêng của hệ thống.
+**Safe does not mean cacheable**, nor does it mean the data may be shared publicly. Protecting cached data, CORS, and authorization remain distinct system responsibilities.
 
-### 11.2. Retry và idempotency
+### 11.2. Retries and Idempotency
 
-Hệ thống mạng có thể làm mất phản hồi dù server đã xử lý request. Client thường có thể retry một request idempotent theo chính sách riêng, nhưng với POST tạo giao dịch, retry vô điều kiện có thể gây tạo trùng.
+Networks can drop responses even after the server processed a request. Clients can often retry idempotent requests under their own policies, whereas for transaction-creating POSTs, unconditional retries can cause duplicate creation.
 
-Nếu cần retry nghiệp vụ nhạy cảm, thiết kế **idempotency key**, giao dịch và kiểm soát trùng ở server. Song song, vẫn phải bảo vệ **CSRF** nếu request mang credential tự gửi.
+If sensitive business operations need retries, design **idempotency keys**, transactions, and server-side deduplication. In parallel, still enforce **CSRF protection** if requests carry automatically sent credentials.
 
-### 11.3. Redirect 303, 307 và 308
+### 11.3. 303, 307, and 308 Redirects
 
-Redirect có thể ảnh hưởng phương thức của request:
+Redirects can affect the method of the follow-up request:
 
-- **303 See Other** hướng client thực hiện yêu cầu tới URL mới bằng **GET** (ngoại trừ trường hợp HEAD), thường dùng trong mẫu **POST → Redirect → GET** sau khi xử lý form.
-- **307 Temporary Redirect** và **308 Permanent Redirect** yêu cầu giữ **method và body** theo ngữ nghĩa redirect.
-- Với **301/302**, một số hành vi tương thích lịch sử cho phép chuyển POST thành GET; phải kiểm tra redirect thực tế thay vì giả định mọi redirect giữ nguyên method.
+- **303 See Other** directs the client to request the new URL using **GET** (except for HEAD), commonly used in the **POST → Redirect → GET** pattern after form handling.
+- **307 Temporary Redirect** and **308 Permanent Redirect** require preserving **method and body** per redirect semantics.
+- For **301/302**, legacy compatibility behavior allows converting POST to GET; verify actual redirect behavior rather than assuming all redirects preserve the method.
 
-Ví dụ mẫu **POST → 303 → GET**:
+Example of the **POST → 303 → GET** pattern:
 
 ~~~http
 POST /checkout HTTP/1.1
@@ -769,32 +769,32 @@ Location: /orders/123/confirmation
 GET /orders/123/confirmation HTTP/1.1
 ~~~
 
-POST thực hiện giao dịch; GET sau redirect **chỉ hiển thị kết quả**, không lặp lại giao dịch. Thiết kế này giúp tránh việc refresh trang xác nhận vô tình tái thực hiện POST, nhưng **không tự thay thế cơ chế chống request trùng hoặc CSRF**.
+POST executes the transaction; GET after the redirect **only displays the result**, without repeating the transaction. This design helps prevent refreshing the confirmation page from accidentally re-submitting POST, yet **does not replace duplicate-request prevention or CSRF protection**.
 
-### 11.4. HEAD và điều kiện đọc
+### 11.4. HEAD and Conditional Reads
 
-Một endpoint có thể hỗ trợ GET/HEAD với các header như **ETag**, **Last-Modified**, **If-None-Match**, nhưng bản thân những điều kiện HTTP đó không thay đổi yêu cầu GET phải safe. Response **304 Not Modified** cho GET có điều kiện không có nghĩa server được phép thay đổi trạng thái nghiệp vụ.
+An endpoint may support GET/HEAD with headers such as **ETag**, **Last-Modified**, and **If-None-Match**, yet those HTTP conditionals do not alter the requirement that GET must be safe. A **304 Not Modified** response to a conditional GET does not mean the server may alter business state.
 
-## 12. Kiểm thử hành động làm thay đổi trạng thái
+## 12. Testing State-Changing Actions
 
-Để kiểm thử đúng, dùng môi trường và dữ liệu do bạn kiểm soát, tránh thao tác thực với dữ liệu nhạy cảm khi minh họa request lặp lại.
+To test properly, use an environment and data you control, avoiding real actions on sensitive data when demonstrating repeated requests.
 
-### 12.1. Xác minh GET không làm thay đổi dữ liệu
+### 12.1. Verifying GET Does Not Alter Data
 
-Một kịch bản kiểm thử:
+A test scenario:
 
-1. Ghi lại trạng thái đơn hàng **42** ở môi trường test.
-2. Gọi **GET /api/orders/42** nhiều lần và có thể gọi **HEAD /api/orders/42**.
-3. Kiểm tra trạng thái nghiệp vụ (status, số tiền, trạng thái thanh toán, thời gian xác nhận) **không bị thay đổi bởi việc đọc**.
-4. Cho chạy crawler/link checker giả lập đối với các URL GET trong môi trường test; xác nhận không có thao tác gây tác dụng phụ nghiệp vụ.
+1. Record the state of order **42** in the test environment.
+2. Call **GET /api/orders/42** multiple times and optionally call **HEAD /api/orders/42**.
+3. Verify business state (status, amount, payment status, confirmation timestamp) **was not altered by reading**.
+4. Run a simulated crawler/link checker against GET URLs in the test environment; confirm no business side effects occur.
 
-Nếu GET thay đổi trạng thái đơn, sửa endpoint theo ngữ nghĩa HTTP trước khi cân nhắc cách cấu hình CSRF.
+If GET changes order state, fix the endpoint to follow HTTP semantics before considering CSRF configuration.
 
-### 12.2. Kiểm tra POST thiếu hoặc sai CSRF token
+### 12.2. Testing POST Missing or Wrong CSRF Token
 
-Trong môi trường test dùng session/cookie, gọi endpoint thay đổi trạng thái mà **không có CSRF token hợp lệ**. Với Spring Security có CSRF protection đang bật, request thường bị từ chối **403** trước khi service thực hiện thay đổi.
+In a test environment using sessions/cookies, call a state-changing endpoint **without a valid CSRF token**. With Spring Security CSRF protection enabled, the request is typically rejected with **403** before the service performs changes.
 
-Ví dụ request minh họa:
+Illustrative request:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -805,17 +805,17 @@ Content-Type: application/json
 {"productId":42,"quantity":1}
 ~~~
 
-Kết quả kỳ vọng trong môi trường có cấu hình CSRF chuẩn:
+Expected result in a standard CSRF-configured environment:
 
 ~~~http
 HTTP/1.1 403 Forbidden
 ~~~
 
-Tuy nhiên, **403 có nhiều nguyên nhân**: thiếu CSRF token, token không khớp, không đủ quyền hoặc lớp kiểm tra khác. Cần xem log, security trace và điều kiện thử nghiệm để xác định đúng nguyên nhân.
+However, **403 has multiple causes**: missing CSRF token, mismatched token, insufficient permissions, or another check layer. Inspect logs, security traces, and test conditions to pinpoint the exact cause.
 
-### 12.3. Ví dụ kiểm thử Servlet với MockMvc
+### 12.3. Servlet Testing Example with MockMvc
 
-Khi có **spring-security-test** và môi trường test tích hợp Spring Security, có thể so sánh request POST có/không có CSRF token. Ví dụ sau giả định endpoint **POST /api/orders** tồn tại và người dùng mock có quyền thực hiện thao tác:
+With **spring-security-test** and Spring Security test integration, you can compare POST requests with and without a CSRF token. The example below assumes **POST /api/orders** exists and the mock user has permission to perform the operation:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -861,13 +861,13 @@ class OrderCsrfMvcTest {
 }
 ~~~
 
-Giá trị **201 Created** ở test thứ hai là kỳ vọng khi controller và dữ liệu test được thiết kế đúng như ví dụ; ứng dụng thực tế có thể trả mã khác. Việc sử dụng **.with(csrf())** tạo dữ liệu test cho security filter, **không phải hướng dẫn client production tự tạo token tùy ý**.
+The **201 Created** expectation in the second test holds when the controller and test data match the example; real applications may return another status. Using **.with(csrf())** supplies test data for the security filter; **it does not mean production clients can invent arbitrary tokens**.
 
-Đừng chỉ khẳng định request có token là an toàn. Test cũng cần xác minh token không hợp lệ bị chặn, user không có quyền bị từ chối và dữ liệu nghiệp vụ không đổi sau request thất bại.
+Do not assert only that a request with a token passes. Tests must also verify invalid tokens are blocked, unauthorized users are rejected, and business data stays unchanged after failed requests.
 
-### 12.4. Reactive với WebTestClient
+### 12.4. Reactive with WebTestClient
 
-Trong WebFlux, có thể dùng **WebTestClient** và bộ hỗ trợ kiểm thử **spring-security-test**, ví dụ một đoạn minh họa về thao tác POST khi đã thiết lập client kiểm thử tích hợp security:
+In WebFlux, you can use **WebTestClient** and **spring-security-test** helpers, as in this snippet illustrating a POST operation once a security-integrated test client is configured:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -875,32 +875,32 @@ import static org.springframework.security.test.web.reactive.server
 import static org.springframework.security.test.web.reactive.server
         .SecurityMockServerConfigurers.mockUser;
 
-// webTestClient là client đã được ứng dụng test cấu hình đầy đủ.
+// webTestClient is already fully configured by the test application.
 webTestClient
     .mutateWith(mockUser("tester"))
     .post().uri("/api/orders/42/cancel")
     .exchange()
-    .expectStatus().isForbidden(); // Thiếu CSRF token.
+    .expectStatus().isForbidden(); // Missing CSRF token.
 
 webTestClient
     .mutateWith(mockUser("tester"))
     .mutateWith(csrf())
     .post().uri("/api/orders/42/cancel")
     .exchange()
-    .expectStatus().isNoContent(); // Theo hợp đồng endpoint test.
+    .expectStatus().isNoContent(); // Per test endpoint contract.
 ~~~
 
-Đoạn này minh họa các assertion bên trong bài test, chưa phải một lớp test hoàn chỉnh. Nó giả định endpoint hủy đơn và quyền của user test hợp lệ. Khi CSRF pass, authorization hoặc quy tắc nghiệp vụ vẫn có thể trả mã khác.
+This snippet shows assertions inside a test method, not a complete test class. It assumes the cancel endpoint and test user permissions are valid. Once CSRF passes, authorization or business rules can still return a different status.
 
-### 12.5. Dùng curl để quan sát phương thức và preflight
+### 12.5. Using curl to Observe Methods and Preflight
 
-Trong môi trường test có endpoint phù hợp:
+In a test environment with matching endpoints:
 
 ~~~bash
 curl -i "https://api.example.com/api/orders/42"
 ~~~
 
-Kiểm tra preflight:
+Check preflight:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/orders" \
@@ -909,118 +909,118 @@ curl -i -X OPTIONS "https://api.example.com/api/orders" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-**curl không thực thi SOP/CORS hoặc các quy tắc SameSite giống browser.** Khi kiểm tra hành vi cookie và browser, dùng thêm **DevTools → Network, Application/Storage và Console**. Trong PowerShell, sử dụng **curl.exe** nếu cần tránh bí danh curl.
+**curl does not enforce SOP/CORS or SameSite rules like a browser.** When verifying cookie and browser behavior, also use **DevTools → Network, Application/Storage, and Console**. In PowerShell, use **curl.exe** if needed to avoid the curl alias.
 
-## 13. Chẩn đoán xung đột trong triển khai
+## 13. Diagnosing Conflicts in Implementation
 
-Một SPA gọi API bằng POST, trả 403 hoặc bị browser chặn. Hãy tách rõ các nguyên nhân:
+An SPA calls an API with POST and receives 403 or is blocked by the browser. Separate the causes clearly:
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Cách xử lý |
+| Symptom | Hypothesis to check | Resolution |
 | --- | --- | --- |
-| GET thành công, POST trả 403. | POST thiếu CSRF token, token sai hoặc thiếu quyền. | Kiểm tra CSRF repository, session, quyền và log bảo mật. |
-| OPTIONS trả 401/403 trước POST. | CORS preflight bị xử lý sau bộ lọc xác thực hoặc policy không cho phép method/header. | Kiểm tra thứ tự CORS và cấu hình allowed methods/headers. |
-| OPTIONS đạt nhưng POST bị 403. | CORS đã cho phép preflight, request thực bị CSRF/authorization từ chối. | Kiểm tra POST thực và log Spring Security. |
-| Browser báo CORS nhưng server log thấy POST đã thực hiện. | Response thiếu CORS header phù hợp; thao tác có thể đã xảy ra. | Không retry mù quáng; kiểm tra trạng thái nghiệp vụ, CORS và idempotency. |
-| GET /cancel làm đơn bị hủy. | Thiết kế GET có tác dụng phụ nghiệp vụ. | Chuyển hành động sang method unsafe và bảo vệ CSRF/quyền. |
-| DELETE bị 403 dù có thể gọi nhiều lần giống nhau. | Idempotent bị hiểu nhầm là safe. | Giữ CSRF protection khi cookie/session tự gửi. |
-| Cookie không gửi cho POST cross-origin. | credentials mặc định, Domain/Path/Secure/SameSite hoặc chính sách browser. | Kiểm tra request Cookie, credentials và ngữ cảnh site. |
-| Browser hiện cảnh báo Mixed Content khi gọi HTTP từ HTTPS. | Kết nối không an toàn hoặc bị chính sách trình duyệt chặn. | Dùng HTTPS và kiểm tra HSTS, proxy, redirect. |
-| TRACE được trả lời dù ứng dụng không dùng. | Web server/proxy/container bật TRACE. | Đánh giá và chặn method ở tầng phù hợp. |
-| Công cụ kiểm thử có CSRF pass nhưng production vẫn 403. | Khác cách cấp token, session, CORS hoặc token handler giữa test và browser. | Kiểm tra luồng thực bằng DevTools, cookie và CSRF token thực. |
+| GET succeeds, POST returns 403. | POST is missing CSRF token, wrong token, or insufficient permissions. | Check CSRF repository, session, permissions, and security logs. |
+| OPTIONS returns 401/403 before POST. | CORS preflight handled after authentication filter or policy disallows method/header. | Check CORS ordering and allowed methods/headers configuration. |
+| OPTIONS passes, yet POST gets 403. | CORS allowed preflight; actual request rejected by CSRF/authorization. | Inspect actual POST and Spring Security logs. |
+| Browser reports CORS, yet server logs show POST executed. | Response missing appropriate CORS headers; operation may already have run. | Do not retry blindly; inspect business state, CORS, and idempotency. |
+| GET /cancel cancels an order. | GET designed with business side effects. | Move action to an unsafe method and protect with CSRF/permissions. |
+| DELETE gets 403 even though it can be repeated identically. | Idempotent mistaken for safe. | Keep CSRF protection when cookies/sessions are sent automatically. |
+| Cookie not sent for cross-origin POST. | Default credentials, Domain/Path/Secure/SameSite, or browser policy. | Check request Cookie, credentials, and site context. |
+| Browser shows Mixed Content warning calling HTTP from HTTPS. | Insecure connection or blocked by browser policy. | Use HTTPS and check HSTS, proxy, redirects. |
+| TRACE responds even though app does not use it. | Web server/proxy/container enables TRACE. | Evaluate and block the method at the appropriate layer. |
+| Test suite passes with CSRF, yet production still gets 403. | Differences in token issuance, session, CORS, or token handler between test and browser. | Inspect the live flow via DevTools, cookies, and actual CSRF tokens. |
 
-### 13.1. Thứ tự điều tra với request POST từ SPA
+### 13.1. Investigation Order for SPA POST Requests
 
-1. **Xác định URL và method thực tế**, bao gồm redirect nếu có.
-2. **Xem OPTIONS** có xảy ra không; nếu có, nó được phép hay bị chặn?
-3. **Xem POST thực** đã tới server chưa; request có Cookie hoặc Authorization như dự kiến không?
-4. **Kiểm tra CSRF token** có được ứng dụng cấp và được gửi đúng tên field/header hay không.
-5. **Kiểm tra authentication và authorization**, không suy ra mọi 403 đều do CSRF.
-6. **Xem chính sách CORS của phản hồi thực**, kể cả phản hồi lỗi; nếu thiếu header, frontend có thể chỉ thấy lỗi CORS và không đọc được lý do thật.
-7. **Xem trạng thái nghiệp vụ** để tránh vô tình retry một POST đã thực hiện thành công ở server nhưng mất phản hồi trên browser.
+1. **Identify the actual URL and method**, including any redirects.
+2. **Check whether OPTIONS occurred**; if so, was it allowed or blocked?
+3. **Check whether the actual POST reached the server**; did the request carry Cookie or Authorization as expected?
+4. **Verify the CSRF token** was issued by the app and sent under the expected field/header name.
+5. **Check authentication and authorization**; do not assume every 403 is caused by CSRF.
+6. **Inspect CORS policy on the actual response**, including error responses; if headers are missing, the frontend may see only a CORS error and miss the real reason.
+7. **Check business state** to avoid accidentally retrying a POST that already succeeded on the server while its response was blocked in the browser.
 
-Ở các hệ thống qua reverse proxy hoặc gateway, kiểm tra phương thức, URL, scheme và header được chuyển tiếp. Chỉ tin **Forwarded/X-Forwarded-*** từ proxy đã được cấu hình tin cậy. Các security headers/CSP có thể ảnh hưởng hành vi browser, nhưng không thay thế CSRF hoặc thiết kế method đúng.
+In systems behind a reverse proxy or gateway, verify the forwarded method, URL, scheme, and headers. Only trust **Forwarded/X-Forwarded-*** from a proxy configured as trusted. Security headers/CSP can influence browser behavior, yet do not replace CSRF or proper method design.
 
-## 14. Bài tập tình huống
+## 14. Scenario Exercises
 
-### Tình huống A — GET xác nhận đơn hàng
+### Scenario A — GET Confirming an Order
 
-Một API có **GET /api/orders/42/confirm**. Khi mở URL, server chuyển đơn từ PENDING sang CONFIRMED. Endpoint có safe không?
+An API has **GET /api/orders/42/confirm**. Opening the URL moves the order from PENDING to CONFIRMED. Is this endpoint safe?
 
-**Đáp án:** Không. Server đang thực hiện thay đổi trạng thái nghiệp vụ theo yêu cầu GET. Cần chuyển sang POST/PATCH phù hợp, kiểm tra quyền và CSRF khi dựa trên cookie/session.
+**Answer:** No. The server is executing a business state change on a GET request. Move it to an appropriate POST/PATCH, enforcing permissions and CSRF when using cookies/sessions.
 
-### Tình huống B — GET ghi log
+### Scenario B — GET Writing a Log
 
-**GET /api/products/42** chỉ trả thông tin sản phẩm, đồng thời access log ghi thêm một dòng. Có thể coi GET này là safe không?
+**GET /api/products/42** only returns product info while writing a line to the access log. Can this GET be considered safe?
 
-**Đáp án:** Có thể. Tác dụng phụ vận hành như log không nhất thiết vi phạm safe khi client không yêu cầu một hành động thay đổi trạng thái nghiệp vụ. Phải phân biệt log phụ trợ với tính phí hoặc thay đổi trạng thái được kỳ vọng từ endpoint.
+**Answer:** Yes. Operational side effects like logging do not necessarily violate safe when the client did not request a business state change. Distinguish auxiliary logging from billing or expected endpoint state changes.
 
-### Tình huống C — DELETE có idempotent
+### Scenario C — Idempotent DELETE
 
-**DELETE /api/draft-orders/42** xóa một bản nháp. Gửi lần đầu trả 204, gửi lần sau trả 404. Method có idempotent không, và có cần CSRF khi dùng session cookie không?
+**DELETE /api/draft-orders/42** deletes a draft. The first call returns 204; a subsequent call returns 404. Is the method idempotent, and is CSRF needed when using session cookies?
 
-**Đáp án:** Có thể vẫn idempotent vì hiệu quả trạng thái mong muốn giống nhau sau nhiều lần. DELETE vẫn unsafe, nên cần đánh giá và bảo vệ CSRF nếu request sử dụng cookie/session.
+**Answer:** It can still be idempotent because the intended state outcome is the same across repetitions. DELETE is still unsafe, so evaluate and enforce CSRF protection if the request uses cookies/sessions.
 
-### Tình huống D — Cookie Lax và liên kết chuyển tiền
+### Scenario D — Lax Cookie and Money Transfer Link
 
-Người dùng đã đăng nhập ngân hàng, cookie có SameSite=Lax. Website khác dẫn người dùng tới **GET /transfer?amount=100** bằng liên kết cấp cao nhất. Cookie có thể được gửi không?
+A user is logged into a bank with a SameSite=Lax cookie. Another website navigates the user to **GET /transfer?amount=100** via a top-level link. Can the cookie be sent?
 
-**Đáp án:** Có thể, vì SameSite=Lax thường cho phép cookie trong điều hướng GET cấp cao nhất cross-site. Endpoint không được làm chuyển tiền qua GET.
+**Answer:** Yes, because SameSite=Lax typically permits cookies on cross-site top-level GET navigations. The endpoint must never perform money transfers over GET.
 
-### Tình huống E — OPTIONS preflight bị yêu cầu đăng nhập
+### Scenario E — OPTIONS Preflight Prompted for Login
 
-Frontend gửi POST JSON đến API Spring Security khác origin. Browser gửi OPTIONS trước và nhận 401 vì không có cookie. Có nên bắt buộc OPTIONS phải có session?
+A frontend sends a JSON POST to a cross-origin Spring Security API. The browser sends OPTIONS first and receives 401 because it has no cookie. Should OPTIONS be required to have a session?
 
-**Đáp án:** Không. CORS preflight thông thường không mang session cookie. Hãy xử lý CORS trước các bước có thể chặn preflight; POST thực mới chịu xác thực, phân quyền và CSRF.
+**Answer:** No. CORS preflight normally carries no session cookie. Handle CORS before steps that block preflight; the actual POST must undergo authentication, authorization, and CSRF.
 
-### Tình huống F — PUT idempotent
+### Scenario F — Idempotent PUT
 
-API dùng PUT để đặt trạng thái đơn thành CANCELLED. Lập trình viên cho rằng PUT idempotent nên tắt CSRF cho PUT. Đúng hay sai?
+An API uses PUT to set an order's status to CANCELLED. A developer claims PUT is idempotent and turns off CSRF for PUT. Right or wrong?
 
-**Đáp án:** Sai. PUT là unsafe vì thay đổi trạng thái. Idempotency chỉ mô tả hiệu quả lặp lại, không xác nhận request được người dùng chủ ý thực hiện.
+**Answer:** Wrong. PUT is unsafe because it modifies state. Idempotency only describes repeated effect; it does not confirm the user intentionally triggered the request.
 
-### Tình huống G — POST có CSRF token nhưng thiếu quyền
+### Scenario G — POST with CSRF Token Yet Missing Permission
 
-Người dùng đã đăng nhập và gửi POST với CSRF token hợp lệ để hủy đơn của người khác. Server có được xử lý không?
+A logged-in user sends a POST with a valid CSRF token to cancel someone else's order. Should the server process it?
 
-**Đáp án:** Không. CSRF token không cấp quyền thao tác với tài nguyên. Server phải kiểm tra authorization và các quy tắc sở hữu/nghiệp vụ.
+**Answer:** No. A CSRF token does not grant permission to act on a resource. The server must check authorization and ownership/business rules.
 
-### Tình huống H — Refresh trang xác nhận
+### Scenario H — Refreshing the Confirmation Page
 
-Sau khi POST đặt hàng, server trả trang HTML xác nhận trực tiếp. Người dùng refresh, trình duyệt có thể hỏi gửi lại form. Cần cân nhắc mô hình nào?
+After a POST to place an order, the server returns an HTML confirmation page directly. When the user refreshes, the browser may prompt to resubmit the form. Which pattern should be considered?
 
-**Đáp án:** Có thể dùng **POST → 303 See Other → GET** cho trang xác nhận chỉ đọc; đồng thời dùng cơ chế idempotency/deduplication khi cần để tránh tạo trùng trong trường hợp retry.
+**Answer:** Consider **POST → 303 See Other → GET** for a read-only confirmation page, along with idempotency/deduplication mechanisms where needed to prevent duplicates on retry.
 
-### Tình huống I — Trace có safe?
+### Scenario I — Is TRACE Safe?
 
-Một đồng nghiệp nói “TRACE là safe, nên có thể bật công khai trên production”. Đúng không?
+A colleague says "TRACE is safe, so we can enable it publicly in production." Is that right?
 
-**Đáp án:** Không. TRACE được HTTP định nghĩa là safe theo ngữ nghĩa, nhưng có thể tạo rủi ro lộ thông tin từ request; thường nên hạn chế hoặc vô hiệu hóa qua các tầng phù hợp.
+**Answer:** No. TRACE is defined by HTTP as semantically safe, yet can pose request-information disclosure risks; it should generally be restricted or disabled across appropriate layers.
 
-### Tình huống J — API không dùng cookie session
+### Scenario J — API Not Using Session Cookies
 
-API chỉ nhận Bearer token do ứng dụng khách chủ động gửi trong Authorization; không có credential tự gửi nào khác. Có thể điều chỉnh CSRF không?
+An API only accepts Bearer tokens actively sent by the client app in Authorization; no other automatic credentials exist. Can CSRF be adjusted?
 
-**Đáp án:** Có thể đánh giá một chính sách CSRF khác theo mô hình đe dọa thực tế. Tuy nhiên phải xác minh không còn endpoint dùng cookie/session hoặc cơ chế credential tự động, và vẫn cần bảo vệ XSS, xác thực, phân quyền, token và quyền truy cập API. Không đưa ra quyết định chỉ vì API có tên REST.
+**Answer:** A different CSRF policy may be evaluated based on the actual threat model. However, confirm no endpoints still use cookies/sessions or automatic credentials, and keep XSS defenses, authentication, authorization, token security, and API access controls. Never decide solely because an API is called REST.
 
-### Tình huống K — HEAD cập nhật trạng thái đã đọc
+### Scenario K — HEAD Updating Read Status
 
-Ứng dụng đánh dấu một tài liệu “đã xem” mỗi khi có HEAD request tới URL tài liệu. Đây có phải thiết kế phù hợp không?
+An application marks a document "viewed" whenever a HEAD request hits the document URL. Is this an appropriate design?
 
-**Đáp án:** Không nếu đó là thay đổi trạng thái có ý nghĩa nghiệp vụ. HEAD phải mang ngữ nghĩa truy vấn metadata an toàn, không dùng làm lệnh xác nhận đã đọc.
+**Answer:** No, if that represents a meaningful business state change. HEAD must carry safe metadata-query semantics, never serving as a read-receipt command.
 
-### Tình huống L — Bị CORS nhưng giao dịch đã thành công
+### Scenario L — CORS Error After Transaction Succeeded
 
-Frontend gửi POST tạo đơn và nhận lỗi CORS; server log cho thấy đơn hàng đã được tạo. Có nên tự động gửi lại POST ngay không?
+Frontend sends a POST to create an order and receives a CORS error; server logs show the order was created. Should it automatically resend the POST immediately?
 
-**Đáp án:** Không. Cần kiểm tra lại trạng thái giao dịch và nguyên nhân CORS, tránh tạo trùng đơn. Thiết kế idempotency phù hợp cho API tạo giao dịch và bảo đảm response CORS chính xác; xử lý lỗi HTTP/browser đúng theo từng lớp.
+**Answer:** No. Check the transaction status and the CORS root cause first to avoid duplicate orders. Design proper idempotency for transaction-creating APIs and ensure accurate CORS responses; handle HTTP/browser errors per layer.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **Safe** nghĩa là request không **nhằm** thay đổi trạng thái nghiệp vụ. **GET, HEAD, OPTIONS và TRACE** được HTTP đặc tả là safe, nhưng TRACE thường cần hạn chế vì bảo mật.
-- **Idempotent khác safe**: GET/HEAD/OPTIONS/TRACE safe và idempotent; PUT/DELETE idempotent nhưng **unsafe**; POST/PATCH có thể được thiết kế idempotent trong từng trường hợp cụ thể.
-- **GET không được dùng để chuyển tiền, hủy đơn, đổi mật khẩu, đăng xuất hoặc thực hiện tác vụ trạng thái khác**. Trình duyệt, crawler, link preview, prefetch và điều hướng có thể kích hoạt GET mà không mang ý nghĩa xác nhận giao dịch.
-- **SameSite=Lax có thể gửi cookie trong điều hướng GET cấp cao nhất từ website khác**; không dựa vào SameSite để hợp thức hóa GET có tác dụng phụ.
-- **SOP/CORS giới hạn quyền JavaScript đọc phản hồi cross-origin**; một số request nguy hiểm vẫn có thể đến server. **CSRF token** và phân quyền bảo vệ hành động có credential tự gửi.
-- Trong **Spring Security Servlet và Reactive**, CSRF mặc định bỏ qua những safe methods và yêu cầu token với **POST, PUT, PATCH, DELETE** khi CSRF đang hoạt động. **Không tắt CSRF hàng loạt chỉ để tránh lỗi 403**.
-- **CORS preflight OPTIONS** cần được xử lý trước các bước xác thực có thể chặn request không có cookie; POST thực vẫn phải qua CSRF, authentication và authorization.
-- Khi kiểm thử, hãy quan sát **method thật, cookie/credentials, OPTIONS, CSRF token, HTTP status, CORS header và trạng thái nghiệp vụ** để xác định đúng nguyên nhân và tránh xử lý trùng.
+- **Safe** means a request is not **intended** to change business state. **GET, HEAD, OPTIONS, and TRACE** are specified by HTTP as safe, though TRACE usually should be restricted for security.
+- **Idempotent differs from safe**: GET/HEAD/OPTIONS/TRACE are safe and idempotent; PUT/DELETE are idempotent yet **unsafe**; POST/PATCH can be designed as idempotent in specific cases.
+- **GET must never be used to transfer money, cancel orders, change passwords, log out, or perform other state-changing tasks**. Browsers, crawlers, link previews, prefetching, and navigations can trigger GET without implying transaction confirmation.
+- **SameSite=Lax can send cookies on top-level GET navigations from other websites**; never rely on SameSite to justify GET endpoints with side effects.
+- **SOP/CORS restricts JavaScript's ability to read cross-origin responses**; dangerous requests can still reach the server. **CSRF tokens** and authorization protect actions using automatic credentials.
+- In **Spring Security Servlet and Reactive**, CSRF ignores safe methods by default and requires tokens on **POST, PUT, PATCH, DELETE** when CSRF is active. **Never disable CSRF wholesale just to avoid 403 errors**.
+- **CORS preflight OPTIONS** must be processed before authentication steps that could block unauthenticated requests; the actual POST still passes through CSRF, authentication, and authorization.
+- When testing, observe **actual method, cookies/credentials, OPTIONS, CSRF token, HTTP status, CORS headers, and business state** to identify the true cause and prevent duplicate processing.

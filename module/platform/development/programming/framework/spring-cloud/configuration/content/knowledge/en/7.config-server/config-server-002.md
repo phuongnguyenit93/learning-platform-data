@@ -1,53 +1,53 @@
-# Cấu hình cổng, context path và tiền tố đường dẫn máy chủ
+# Configuring Port, Context Path, and Server Path Prefix
 
-Spring Cloud Config Server cung cấp cấu hình qua HTTP. Để Config Client truy cập được máy chủ, nhóm phải thống nhất địa chỉ mạng, cổng lắng nghe và đường dẫn API. Ba phần này thường bị nhầm lẫn: cổng xác định kết nối đến tiến trình, context path xác định gốc của ứng dụng web, còn tiền tố Config Server thay đổi vị trí các endpoint cấu hình.
+Spring Cloud Config Server serves configuration over HTTP. For Config Clients to reach the server, the team must agree on the network address, listening port, and API path. These three parts are frequently confused: the port identifies the connection to the process, the context path defines the root of the web application, and the Config Server prefix shifts the location of configuration endpoints.
 
-Ví dụ, Config Server có thể lắng nghe tại cổng `8888`, phục vụ API dưới tiền tố `/config`, và được truy cập qua địa chỉ `https://config.example.com/config`. Nếu client gọi thiếu tiền tố hoặc proxy chuyển tiếp sai đường dẫn, ứng dụng có thể gặp `404 Not Found` dù tiến trình Config Server vẫn đang chạy bình thường.
+For example, Config Server may listen on port `8888`, serve its API under the `/config` prefix, and be accessed via `https://config.example.com/config`. If a client omits the prefix or a proxy forwards the wrong path, the application may receive `404 Not Found` even though the Config Server process is running normally.
 
-## 1. Phân biệt cổng, context path và tiền tố Config Server
+## 1. Distinguishing Port, Context Path, and Config Server Prefix
 
-| Thành phần | Thuộc tính | Tác dụng | Ví dụ |
+| Component | Property | Effect | Example |
 |---|---|---|---|
-| Cổng HTTP | `server.port` | Cổng mà web server của Spring Boot lắng nghe | `8888` |
-| Context path của servlet | `server.servlet.context-path` | Tiền tố gốc áp dụng cho các endpoint trong ứng dụng servlet | `/platform` |
-| Tiền tố API Config Server | `spring.cloud.config.server.prefix` | Tiền tố được thêm vào các endpoint cấu hình của Config Server | `/config` |
-| Tiền tố công khai của proxy | Cấu hình ở reverse proxy/API gateway | Đường dẫn mà client nhìn thấy từ bên ngoài | `/central-config` |
+| HTTP port | `server.port` | Port that Spring Boot's web server listens on | `8888` |
+| Servlet context path | `server.servlet.context-path` | Root prefix applied to endpoints in the servlet application | `/platform` |
+| Config Server API prefix | `spring.cloud.config.server.prefix` | Prefix prepended to Config Server configuration endpoints | `/config` |
+| Public proxy prefix | Configured at reverse proxy/API gateway | Path seen by external clients | `/central-config` |
 
-Các giá trị trên có thể phối hợp, nhưng mỗi lớp có phạm vi khác nhau. `server.port` không thêm đoạn nào vào URL. `server.servlet.context-path` áp dụng cho ứng dụng web servlet, bao gồm các endpoint web khác cùng chạy trong ứng dụng. `spring.cloud.config.server.prefix` chỉ thay đổi các request mapping của Config Server và nằm bên dưới servlet path/context path của Spring Boot. Tiền tố do proxy quản lý phụ thuộc proxy giữ nguyên hay loại bỏ đoạn đường dẫn trước khi chuyển tiếp request.
+These values can be combined, but each layer has a different scope. `server.port` adds no segment to the URL. `server.servlet.context-path` applies to the servlet web application, including other web endpoints running in the same application. `spring.cloud.config.server.prefix` only modifies Config Server request mappings and sits beneath Spring Boot's servlet path/context path. A proxy-managed prefix depends on whether the proxy preserves or strips the path segment before forwarding the request.
 
-Với Config Server chạy độc lập theo mô hình servlet thông thường, hãy bắt đầu bằng cách xác định ba thông tin: cổng nội bộ, đường dẫn API mà ứng dụng cần gọi và đường dẫn công khai nếu có reverse proxy.
+For a standalone Config Server using the standard servlet model, start by identifying three details: the internal port, the API path applications need to call, and the public path if a reverse proxy is present.
 
-## 2. Cấu hình cổng lắng nghe bằng `server.port`
+## 2. Configuring the Listening Port with `server.port`
 
-Config Server là một ứng dụng Spring Boot. Nếu không cấu hình cổng riêng, Spring Boot dùng cổng mặc định `8080`. Nhiều ví dụ triển khai Config Server chọn `8888` để dễ nhận diện, nhưng đây là lựa chọn cấu hình chứ không phải yêu cầu bắt buộc của Config Server.
+Config Server is a Spring Boot application. If no custom port is configured, Spring Boot uses the default port `8080`. Many Config Server deployment examples choose `8888` for easy recognition, though this is a configuration choice rather than a mandatory requirement of Config Server.
 
-Có thể khai báo cổng trong `application.yml`:
+You can declare the port in `application.yml`:
 
 ```yaml
 server:
   port: 8888
 ```
 
-Trong môi trường triển khai, nên cho phép ghi đè bằng biến môi trường:
+In deployment environments, it is good practice to allow overriding via an environment variable:
 
 ```yaml
 server:
   port: ${CONFIG_SERVER_PORT:8888}
 ```
 
-Nếu biến `CONFIG_SERVER_PORT` được cấp, Spring Boot dùng giá trị đó; nếu không, ứng dụng dùng `8888`. Cách này giúp một artifact có thể chạy ở các môi trường có quy ước cổng khác nhau mà không cần sửa mã nguồn.
+If `CONFIG_SERVER_PORT` is provided, Spring Boot uses that value; otherwise, the application uses `8888`. This approach lets a single artifact run in environments with different port conventions without modifying source code.
 
-Ví dụ khởi chạy trên một cổng khác:
+Example starting on a different port:
 
 ```bash
 java -jar config-server.jar --server.port=9090
 ```
 
-Tham số dòng lệnh là một nguồn cấu hình của Spring Boot và có thể ghi đè giá trị trong file cấu hình. Khi điều tra cổng thực tế, hãy kiểm tra cả file, biến môi trường, tham số JVM và tham số dòng lệnh được dùng khi tiến trình khởi động.
+Command-line arguments are a Spring Boot configuration source and can override values in configuration files. When investigating the actual port in use, inspect the configuration files, environment variables, JVM arguments, and command-line arguments passed when starting the process.
 
-### Cổng trong container và Kubernetes
+### Ports in Containers and Kubernetes
 
-Trong container, `server.port` là cổng bên trong container mà ứng dụng thực sự bind. Docker publish port ánh xạ cổng trên máy host vào cổng container. Ví dụ:
+In a container, `server.port` is the port inside the container that the application actually binds to. Docker port publishing maps a host port to the container port. For example:
 
 ```bash
 docker run --rm -p 8888:8888 \
@@ -55,9 +55,9 @@ docker run --rm -p 8888:8888 \
   config-server:1.0.0
 ```
 
-Trong ví dụ này, `8888` bên trái là cổng host, `8888` bên phải là cổng container. Hai số có thể khác nhau nếu ánh xạ phù hợp, nhưng cổng bên phải phải khớp với cổng ứng dụng đang lắng nghe.
+In this example, the `8888` on the left is the host port, and the `8888` on the right is the container port. The two numbers can differ with an appropriate mapping, but the port on the right must match the port the application is listening on.
 
-Với Kubernetes, Service thường nhận traffic ở `port` và chuyển đến `targetPort` của Pod:
+With Kubernetes, a Service typically receives traffic on `port` and forwards it to the Pod's `targetPort`:
 
 ```yaml
 apiVersion: v1
@@ -73,11 +73,11 @@ spec:
       targetPort: 8888
 ```
 
-`targetPort` phải trỏ đến cổng mà tiến trình trong container sử dụng. Nếu ứng dụng chạy ở `9090` nhưng Service vẫn chuyển đến `8888`, kết nối sẽ thất bại dù Service đã có địa chỉ. Cần đồng bộ `server.port`, cổng container, `targetPort`, health probe và cấu hình firewall/network policy.
+`targetPort` must point to the port used by the process inside the container. If the application runs on `9090` while the Service still forwards to `8888`, connections will fail even though the Service has an address. Keep `server.port`, the container port, `targetPort`, health probes, and firewall/network policy rules aligned.
 
-## 3. Đặt context path cho toàn bộ ứng dụng servlet
+## 3. Setting a Context Path for the Entire Servlet Application
 
-`server.servlet.context-path` thay đổi đường dẫn gốc của ứng dụng web servlet. Ví dụ:
+`server.servlet.context-path` changes the root path of the servlet web application. For example:
 
 ```yaml
 server:
@@ -86,27 +86,27 @@ server:
     context-path: /platform
 ```
 
-Khi đó, endpoint cấu hình của Config Server nằm bên dưới `/platform`. Nếu tiền tố riêng của Config Server chưa được đặt, request lấy cấu hình sẽ có dạng:
+In that case, Config Server configuration endpoints reside under `/platform`. If a dedicated Config Server prefix is not set, a configuration request looks like:
 
 ```text
 http://localhost:8888/platform/order-service/prod/main
 ```
 
-Context path áp dụng cho các endpoint servlet trong ứng dụng. Ví dụ, nếu Actuator dùng base path mặc định `/actuator` và chạy cùng web server, đường dẫn health thường cũng nằm dưới context path:
+The context path applies to servlet endpoints across the application. For example, if Actuator uses the default base path `/actuator` and runs on the same web server, the health path will typically also sit under the context path:
 
 ```text
 http://localhost:8888/platform/actuator/health
 ```
 
-Đây là khác biệt quan trọng so với tiền tố riêng của Config Server. Khi chỉ thay đổi tiền tố API Config Server, không nên giả định endpoint Actuator cũng tự động chuyển sang tiền tố đó.
+This is an important distinction from Config Server's own prefix. When changing only the Config Server API prefix, do not assume Actuator endpoints automatically move under that prefix as well.
 
-Context path thường hữu ích khi ứng dụng được triển khai dưới một nhánh URL chung cùng các ứng dụng web khác. Nếu chỉ cần đặt Config Server API dưới `/config`, tiền tố riêng của Config Server thường thể hiện ý định rõ hơn và không làm thay đổi đường dẫn của các endpoint web khác.
+A context path is useful when the application is deployed under a shared URL branch alongside other web applications. If you only need to place the Config Server API under `/config`, using Config Server's dedicated prefix usually expresses the intent more clearly and avoids changing the paths of other web endpoints.
 
-## 4. Đặt tiền tố API bằng `spring.cloud.config.server.prefix`
+## 4. Setting an API Prefix with `spring.cloud.config.server.prefix`
 
-Spring Cloud Config hỗ trợ thuộc tính `spring.cloud.config.server.prefix` để phục vụ các endpoint cấu hình dưới một tiền tố. Tiền tố phải bắt đầu bằng dấu `/` và không kết thúc bằng dấu `/`.
+Spring Cloud Config supports the `spring.cloud.config.server.prefix` property to serve configuration endpoints under a prefix. The prefix must start with `/` and must not end with `/`.
 
-Ví dụ:
+Example:
 
 ```yaml
 server:
@@ -122,19 +122,19 @@ spring:
           default-label: main
 ```
 
-Với cấu hình này, endpoint lấy cấu hình cho `order-service`, profile `prod`, label `main` là:
+With this configuration, the endpoint to fetch configuration for `order-service`, profile `prod`, label `main` is:
 
 ```text
 http://localhost:8888/config/order-service/prod/main
 ```
 
-Nếu không khai báo `spring.cloud.config.server.prefix`, Config Server dùng đường dẫn endpoint mặc định:
+If `spring.cloud.config.server.prefix` is not declared, Config Server uses the default endpoint path:
 
 ```text
 http://localhost:8888/order-service/prod/main
 ```
 
-Tiền tố này được áp dụng vào các request mapping của Config Server bên dưới servlet path và context path của Spring Boot. Vì vậy, nếu đồng thời đặt:
+This prefix is applied to Config Server's request mappings beneath Spring Boot's servlet path and context path. Therefore, if both are set:
 
 ```yaml
 server:
@@ -148,19 +148,19 @@ spring:
         prefix: /config
 ```
 
-đường dẫn API sẽ chứa cả hai phần:
+the API path will include both segments:
 
 ```text
 http://localhost:8888/platform/config/order-service/prod/main
 ```
 
-Chỉ kết hợp hai thuộc tính khi thật sự cần hai lớp đường dẫn riêng. Nếu chỉ cần một tiền tố cho API cấu hình, dùng `spring.cloud.config.server.prefix` thường đơn giản hơn. Nếu cần toàn bộ ứng dụng servlet nằm dưới một context path, dùng `server.servlet.context-path`.
+Only combine the two properties when you genuinely need two separate path layers. If you only need a prefix for the configuration API, using `spring.cloud.config.server.prefix` is usually simpler. If you need the entire servlet application to sit under a context path, use `server.servlet.context-path`.
 
-## 5. Cập nhật địa chỉ ở Config Client
+## 5. Updating the Address in Config Client
 
-Config Client phải gọi đúng base URL, bao gồm scheme, host, cổng và mọi context path hoặc tiền tố API đã cấu hình ở server.
+Config Client must call the exact base URL, including scheme, host, port, and any context path or API prefix configured on the server.
 
-Ví dụ Config Server dùng cổng `8888` và tiền tố `/config`:
+Example where Config Server uses port `8888` and prefix `/config`:
 
 ```yaml
 spring:
@@ -172,9 +172,9 @@ spring:
     import: "configserver:http://config-server:8888/config"
 ```
 
-Trong ví dụ này, `config-server` là hostname có thể phân giải từ mạng của client, chẳng hạn tên Kubernetes Service. Config Client dùng base URL kết thúc ở `/config`; client tự xây dựng request theo tên ứng dụng, profile và label. Không thêm lặp lại `/order-service/prod/main` vào giá trị `spring.config.import`.
+In this example, `config-server` is a hostname resolvable from the client's network, such as a Kubernetes Service name. Config Client uses the base URL ending at `/config`; the client builds the request itself from the application name, profile, and label. Do not append `/order-service/prod/main` redundantly to the `spring.config.import` value.
 
-Nếu server dùng context path `/platform` và tiền tố Config Server `/config`, base URL của client phải bao gồm cả hai:
+If the server uses context path `/platform` and Config Server prefix `/config`, the client's base URL must include both:
 
 ```yaml
 spring:
@@ -182,7 +182,7 @@ spring:
     import: "configserver:http://config-server:8888/platform/config"
 ```
 
-Nếu không có context path và không có tiền tố API riêng, base URL chỉ cần là origin của server:
+If there is neither a context path nor a dedicated API prefix, the base URL only needs the server origin:
 
 ```yaml
 spring:
@@ -190,27 +190,27 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Với ứng dụng dùng cơ chế bootstrap cũ, `spring.cloud.config.uri` cũng cần trỏ đến đúng base URL có context path/prefix. Không nên cấu hình hai cơ chế bootstrap khác nhau cùng lúc nếu chưa xác định rõ thứ tự và hành vi mong muốn. Với Spring Boot hiện đại, `spring.config.import` là cách khai báo Config Data được khuyến nghị.
+For applications using the legacy bootstrap mechanism, `spring.cloud.config.uri` must also point to the exact base URL including context path/prefix. Avoid configuring two different bootstrap mechanisms at the same time unless you have clearly verified their precedence and intended behavior. With modern Spring Boot, `spring.config.import` is the recommended way to declare Config Data.
 
-## 6. Kết hợp reverse proxy hoặc API gateway
+## 6. Combining with a Reverse Proxy or API Gateway
 
-Trong production, Config Server thường được đặt sau reverse proxy, ingress hoặc API gateway. Proxy có thể cung cấp TLS, xác thực, giới hạn truy cập, ghi log và tên miền ổn định. Khi có tiền tố URL công khai, cần thống nhất proxy giữ nguyên hay loại bỏ tiền tố trước khi gửi request đến ứng dụng.
+In production, Config Server is often placed behind a reverse proxy, ingress, or API gateway. A proxy can provide TLS, authentication, access restrictions, logging, and a stable domain name. When there is a public URL prefix, you must decide whether the proxy preserves or strips the prefix before forwarding requests to the application.
 
-Có hai cách tổ chức phổ biến:
+There are two common approaches:
 
-| Cách tổ chức | Đường dẫn client gọi | Đường dẫn proxy gửi đến Config Server |
+| Approach | Path called by client | Path proxy forwards to Config Server |
 |---|---|---|
-| Proxy loại bỏ tiền tố `/central-config` | `/central-config/order-service/prod/main` | `/order-service/prod/main` |
-| Proxy giữ nguyên tiền tố và Config Server khai báo prefix `/central-config` | `/central-config/order-service/prod/main` | `/central-config/order-service/prod/main` |
+| Proxy strips the `/central-config` prefix | `/central-config/order-service/prod/main` | `/order-service/prod/main` |
+| Proxy preserves the prefix and Config Server declares prefix `/central-config` | `/central-config/order-service/prod/main` | `/central-config/order-service/prod/main` |
 
-Ở cách thứ nhất, Config Server không cần biết tiền tố công khai. Proxy nhận `/central-config/...`, loại bỏ `/central-config` và chuyển tiếp phần còn lại đến server chạy ở root path. Ở cách thứ hai, proxy giữ nguyên đường dẫn và Config Server phải khai báo `spring.cloud.config.server.prefix: /central-config`.
+In the first approach, Config Server does not need to know the public prefix. The proxy receives `/central-config/...`, strips `/central-config`, and forwards the remainder to the server running at the root path. In the second approach, the proxy preserves the path and Config Server must declare `spring.cloud.config.server.prefix: /central-config`.
 
-Nếu dùng `server.servlet.context-path` thay cho tiền tố Config Server, proxy phải chuyển tiếp đường dẫn phù hợp với context path đó. Ví dụ context path `/platform` yêu cầu upstream nhận request bắt đầu bằng `/platform/...`. Kiểm tra cấu hình rewrite của proxy để tránh trường hợp proxy vừa giữ nguyên prefix vừa thêm prefix lần nữa.
+If you use `server.servlet.context-path` instead of the Config Server prefix, the proxy must forward paths matching that context path. For example, context path `/platform` requires the upstream to receive requests starting with `/platform/...`. Check the proxy's rewrite rules to avoid situations where the proxy both keeps the prefix and adds the prefix a second time.
 
-### Minh họa hai luồng request
+### Illustrating the Two Request Flows
 
 ```text
-Cách A: Proxy loại bỏ tiền tố
+Option A: Proxy strips the prefix
 
 Config Client
   GET https://config.example.com/central-config/order-service/prod/main
@@ -223,7 +223,7 @@ Config Server :8888
   GET /order-service/prod/main
 
 
-Cách B: Config Server xử lý tiền tố
+Option B: Config Server handles the prefix
 
 Config Client
   GET https://config.example.com/central-config/order-service/prod/main
@@ -236,48 +236,48 @@ Config Server :8888, prefix=/central-config
   GET /central-config/order-service/prod/main
 ```
 
-Không nhất thiết phải dùng cùng một tiền tố ở URL nội bộ và URL công khai. Điều cần bảo đảm là đường dẫn sau khi proxy xử lý khớp với request mapping mà Config Server thực sự cung cấp.
+It is not necessary to use the same prefix in the internal URL and the public URL. What must be ensured is that the path after proxy processing matches the request mapping actually exposed by Config Server.
 
-## 7. Kiểm tra endpoint và đường dẫn thực tế
+## 7. Verifying Endpoints and Effective Paths
 
-Sau khi khởi động Config Server, hãy kiểm tra theo từng lớp thay vì chỉ dựa vào việc tiến trình đã chạy:
+After starting Config Server, verify layer by layer instead of relying only on the process being alive:
 
-1. Kiểm tra log khởi động để xác nhận cổng bind thành công và không có lỗi cấu hình.
-2. Kiểm tra health endpoint nếu Actuator đã được bật và bảo vệ phù hợp.
-3. Gọi API cấu hình bằng đúng application, profile và label.
-4. Gọi lại qua hostname, cổng và proxy mà Config Client sẽ dùng.
-5. Khởi động một Config Client thử nghiệm để xác nhận `spring.config.import` nhận được cấu hình.
+1. Check startup logs to confirm the port bound successfully and there are no configuration errors.
+2. Check the health endpoint if Actuator is enabled and appropriately secured.
+3. Call the configuration API with the exact application, profile, and label.
+4. Call it again through the hostname, port, and proxy that Config Clients will use.
+5. Start a test Config Client to confirm `spring.config.import` retrieves configuration.
 
-Ví dụ kiểm tra API Config Server dùng prefix `/config`:
+Example verifying the Config Server API using the `/config` prefix:
 
 ```bash
 curl -i http://localhost:8888/config/order-service/prod/main
 ```
 
-Endpoint môi trường thường trả về biểu diễn JSON gồm tên ứng dụng, profile, label và các property source. Có thể kiểm tra endpoint YAML dành cho client hoặc công cụ cần định dạng YAML:
+The environment endpoint typically returns a JSON representation containing the application name, profiles, label, and property sources. You can verify the YAML endpoint for clients or tools that need YAML format:
 
 ```bash
 curl -i http://localhost:8888/config/order-service-prod.yml
 ```
 
-Các request trên chỉ là ví dụ cho server không có context path bổ sung. Nếu có context path `/platform`, thêm `/platform` vào đầu đường dẫn; nếu proxy có prefix được giữ nguyên, dùng URL và đường dẫn upstream tương ứng với cấu hình proxy.
+The requests above are only examples for a server without an additional context path. If there is a `/platform` context path, prepend `/platform` to the path; if a proxy keeps a prefix, use the URL and upstream path matching the proxy configuration.
 
-### Đọc mã lỗi để khoanh vùng
+### Reading Error Codes to Isolate Issues
 
-| Kết quả | Nguyên nhân có thể | Nơi cần kiểm tra |
+| Result | Possible Cause | Where to Check |
 |---|---|---|
-| Connection refused hoặc timeout | Sai host/cổng, tiến trình chưa lắng nghe, Service không chuyển đúng targetPort, firewall hoặc network policy | `server.port`, container port, Service, ingress và mạng |
-| `404 Not Found` | Thiếu hoặc lặp prefix, sai context path, sai application/profile/label hoặc file không tồn tại | URL đầy đủ, `server.servlet.context-path`, `spring.cloud.config.server.prefix`, proxy rewrite và tên file |
-| `401 Unauthorized` | Thiếu hoặc sai thông tin xác thực HTTP | Security filter, credential ở Config Client và proxy |
-| `403 Forbidden` | Danh tính đã được nhận diện nhưng không được phép truy cập | Quy tắc phân quyền Config Server/gateway |
-| `5xx` | Lỗi nội bộ server hoặc backend repository | Log Config Server, Git URI, credential, kết nối mạng và trạng thái repository |
-| Client khởi động nhưng không nhận giá trị mong đợi | Client gọi nhầm base URL, sai tên/profile/label hoặc property source có ưu tiên khác | `spring.config.import`, request thực tế và môi trường thuộc tính của client |
+| Connection refused or timeout | Wrong host/port, process not listening, Service not forwarding to the right targetPort, firewall, or network policy | `server.port`, container port, Service, ingress, and networking |
+| `404 Not Found` | Missing or duplicated prefix, wrong context path, wrong application/profile/label, or file does not exist | Full URL, `server.servlet.context-path`, `spring.cloud.config.server.prefix`, proxy rewrite, and file names |
+| `401 Unauthorized` | Missing or invalid HTTP authentication credentials | Security filter, credentials in Config Client and proxy |
+| `403 Forbidden` | Identity was authenticated but is not permitted to access | Authorization rules on Config Server/gateway |
+| `5xx` | Internal server error or backend repository error | Config Server logs, Git URI, credentials, network connectivity, and repository state |
+| Client starts but does not receive expected values | Client calls the wrong base URL, wrong name/profile/label, or another property source has higher precedence | `spring.config.import`, actual request, and client property environment |
 
-`404` không phải lúc nào cũng có nghĩa file cấu hình không tồn tại. Một prefix sai hoặc context path bị thiếu cũng tạo ra `404`. Hãy gọi trực tiếp server từ cùng mạng với client và so sánh request trước/sau proxy để tìm nơi đường dẫn thay đổi.
+`404` does not always mean the configuration file is missing. An incorrect prefix or a missing context path also produces `404`. Call the server directly from the same network as the client and compare the request before and after the proxy to locate where the path changes.
 
-## 8. Actuator và các endpoint quản trị
+## 8. Actuator and Management Endpoints
 
-Config Server thường cần endpoint health để load balancer hoặc nền tảng điều phối biết server có sẵn sàng nhận request hay không. Nếu dùng Spring Boot Actuator, có thể cấu hình base path:
+Config Server often needs a health endpoint so load balancers or orchestration platforms know whether the server is ready to accept requests. If using Spring Boot Actuator, you can configure its base path:
 
 ```yaml
 management:
@@ -288,47 +288,47 @@ management:
         include: health,info
 ```
 
-Chỉ expose các endpoint thật sự cần thiết. Endpoint quản trị có thể tiết lộ thông tin môi trường, tên property source hoặc dữ liệu nhạy cảm; cần dùng Spring Security, network policy hoặc cổng quản trị riêng để giới hạn truy cập. Nếu Actuator chạy cùng cổng với ứng dụng, context path servlet sẽ ảnh hưởng đến URL của Actuator. Tiền tố riêng `spring.cloud.config.server.prefix` chỉ dành cho các endpoint Config Server và không tự đổi base path Actuator.
+Expose only the endpoints that are genuinely needed. Management endpoints can reveal environment details, property source names, or sensitive data; use Spring Security, network policies, or a separate management port to restrict access. If Actuator runs on the same port as the application, the servlet context path affects Actuator URLs. The dedicated `spring.cloud.config.server.prefix` property applies only to Config Server endpoints and does not automatically change Actuator's base path.
 
-Khi tách cổng quản trị bằng `management.server.port`, cần cập nhật health probe và quy tắc mạng cho cổng đó. Không mở cổng quản trị ra Internet chỉ để phục vụ health check nội bộ.
+When separating the management port with `management.server.port`, update health probes and network rules for that port. Do not expose the management port to the public Internet just to serve internal health checks.
 
-## 9. Quy ước triển khai để tránh sai đường dẫn
+## 9. Deployment Conventions to Prevent Path Mismatches
 
-Nên ghi lại một địa chỉ chuẩn cho từng môi trường và dùng cùng giá trị đó trong cấu hình client, proxy, health check và tài liệu vận hành. Một bảng triển khai có thể gồm:
+Record one canonical address per environment and use that same value in client configurations, proxies, health checks, and operational documentation. A deployment table might look like:
 
-| Môi trường | Hostname client dùng | Cổng nội bộ | Context path | Config Server prefix | Base URL client |
+| Environment | Hostname used by client | Internal port | Context path | Config Server prefix | Client base URL |
 |---|---|---:|---|---|---|
-| Local | `localhost` | `8888` | *(rỗng)* | `/config` | `http://localhost:8888/config` |
-| Docker network | `config-server` | `8888` | *(rỗng)* | `/config` | `http://config-server:8888/config` |
-| Kubernetes nội bộ | `config-server` | `8888` | *(rỗng)* | `/config` | `http://config-server:8888/config` |
-| Production qua proxy | `config.example.com` | `8888` upstream | *(rỗng)* | `/central-config` hoặc proxy strip prefix | `https://config.example.com/central-config` |
+| Local | `localhost` | `8888` | *(empty)* | `/config` | `http://localhost:8888/config` |
+| Docker network | `config-server` | `8888` | *(empty)* | `/config` | `http://config-server:8888/config` |
+| Internal Kubernetes | `config-server` | `8888` | *(empty)* | `/config` | `http://config-server:8888/config` |
+| Production via proxy | `config.example.com` | `8888` upstream | *(empty)* | `/central-config` or proxy strips prefix | `https://config.example.com/central-config` |
 
-Các giá trị trong bảng là ví dụ. Cổng upstream và cổng công khai có thể khác nhau; hostname phải phân giải được từ mạng của Config Client. Nếu proxy loại bỏ prefix, cột Config Server prefix có thể để rỗng và proxy chịu trách nhiệm rewrite. Hãy ghi rõ lựa chọn này để người vận hành không thêm prefix lần thứ hai.
+Values in the table are examples. The upstream port and public port may differ; the hostname must resolve from the Config Client's network. If the proxy strips the prefix, the Config Server prefix column can be left empty and the proxy is responsible for rewriting. Document this choice clearly so operators do not add the prefix a second time.
 
-Trước khi đưa thay đổi đường dẫn vào production:
+Before rolling path changes into production:
 
-- Thay đổi cấu hình server và client trong cùng một kế hoạch triển khai.
-- Kiểm tra đường dẫn từ mạng của client, không chỉ từ máy chạy Config Server.
-- Kiểm tra tất cả instance sau khi rollout để tránh các replica dùng cấu hình path khác nhau.
-- Cập nhật ingress, load balancer, health probe, service discovery và tài liệu hỗ trợ.
-- Bảo đảm TLS và xác thực được áp dụng cho cả đường dẫn client và endpoint quản trị.
-- Có kế hoạch rollback nếu client không thể lấy cấu hình sau khi đổi port hoặc prefix.
+- Coordinate server and client configuration changes within the same deployment plan.
+- Test the path from the client's network, not only from the machine running Config Server.
+- Verify all instances after rollout so replicas do not run with differing path configurations.
+- Update ingress, load balancer, health probes, service discovery, and support documentation.
+- Ensure TLS and authentication are applied to both client paths and management endpoints.
+- Prepare a rollback plan in case clients cannot fetch configuration after changing the port or prefix.
 
-## 10. Nguyên tắc cần ghi nhớ
+## 10. Key Principles to Remember
 
-- `server.port` quyết định cổng web server Spring Boot lắng nghe; Config Server không bắt buộc phải dùng `8888`.
-- `server.servlet.context-path` đặt gốc URL cho toàn bộ ứng dụng servlet.
-- `spring.cloud.config.server.prefix` đặt tiền tố riêng cho các endpoint Config Server; tiền tố bắt đầu bằng `/` và không kết thúc bằng `/`.
-- Client phải dùng base URL chứa đúng context path và prefix đang có hiệu lực.
-- Reverse proxy cần có quy tắc rõ ràng về việc giữ nguyên hoặc loại bỏ tiền tố đường dẫn.
-- Phân biệt cổng host, cổng container, `port` và `targetPort` khi triển khai Docker/Kubernetes.
-- Kiểm tra endpoint cấu hình và health từ đúng mạng của client; phân tích `404`, `401`, `403` và `5xx` theo từng lớp.
-- Giới hạn endpoint Actuator và bảo vệ Config Server bằng TLS, xác thực và phân quyền phù hợp.
+- `server.port` determines the port Spring Boot's web server listens on; Config Server is not required to use `8888`.
+- `server.servlet.context-path` sets the URL root for the entire servlet application.
+- `spring.cloud.config.server.prefix` sets a dedicated prefix for Config Server endpoints; the prefix starts with `/` and does not end with `/`.
+- Clients must use a base URL containing the exact active context path and prefix.
+- Reverse proxies need clear rules on whether to preserve or strip the path prefix.
+- Distinguish host port, container port, `port`, and `targetPort` when deploying on Docker/Kubernetes.
+- Verify configuration and health endpoints from the client's network; analyze `404`, `401`, `403`, and `5xx` layer by layer.
+- Restrict Actuator endpoints and protect Config Server with appropriate TLS, authentication, and authorization.
 
-Cổng, context path và tiền tố API là các lớp độc lập trong địa chỉ Config Server. Khi cấu hình đúng từng lớp và đồng bộ với URL của Config Client, reverse proxy và cổng triển khai, các ứng dụng có thể truy cập cấu hình ổn định qua một địa chỉ nhất quán.
+Port, context path, and API prefix are independent layers in the Config Server address. When each layer is configured properly and kept in sync with the Config Client URL, reverse proxy, and deployment ports, applications can reliably fetch configuration through a consistent address.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config Server — tài liệu chính thức](https://docs.spring.io/spring-cloud-config/reference/server.html)
-- [Embedding the Config Server — tiền tố `spring.cloud.config.server.prefix`](https://docs.spring.io/spring-cloud-config/reference/5.0/server/embedding.html)
-- [Spring Cloud Config Client — cách khai báo Config Data import và định vị tài nguyên](https://docs.spring.io/spring-cloud-config/reference/client.html)
+- [Spring Cloud Config Server — official documentation](https://docs.spring.io/spring-cloud-config/reference/server.html)
+- [Embedding the Config Server — `spring.cloud.config.server.prefix`](https://docs.spring.io/spring-cloud-config/reference/5.0/server/embedding.html)
+- [Spring Cloud Config Client — declaring Config Data import and locating resources](https://docs.spring.io/spring-cloud-config/reference/client.html)

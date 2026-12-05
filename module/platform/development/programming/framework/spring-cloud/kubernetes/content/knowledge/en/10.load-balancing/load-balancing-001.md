@@ -1,129 +1,129 @@
-# Tích hợp Spring Cloud LoadBalancer với Kubernetes DiscoveryClient
+# Integrating Spring Cloud LoadBalancer with Kubernetes DiscoveryClient
 
-Trong chương **Cân bằng tải** của module **SPRING_CLOUD_KUBERNETES**, mục tiêu của việc tích hợp là để ứng dụng gọi một **service ID ổn định**, còn địa chỉ instance được tìm và lựa chọn khi thực hiện yêu cầu.
+In the **Load Balancing** chapter of the **SPRING_CLOUD_KUBERNETES** module, the goal of integration is for the application to call a **stable service ID**, while instance addresses are discovered and selected when executing a request.
 
-Ví dụ xuyên suốt bài học: orders-api cần gọi inventory-api có ba Pod. Mã nghiệp vụ dùng địa chỉ logic http://inventory-api/internal/identity thay vì giữ danh sách IP Pod. Kubernetes DiscoveryClient cung cấp các instance; Spring Cloud LoadBalancer chọn một instance; HTTP client gửi yêu cầu đến địa chỉ đã chọn.
+Running example throughout the lesson: orders-api needs to call inventory-api which has three Pods. Business code uses the logical address http://inventory-api/internal/identity instead of maintaining a list of Pod IPs. Kubernetes DiscoveryClient provides the instances; Spring Cloud LoadBalancer selects an instance; the HTTP client sends the request to the selected address.
 
-Đây là một phần của việc tích hợp ứng dụng Spring với Kubernetes bên cạnh ConfigMap, Secret và Configuration Watcher. Cân bằng tải chỉ cần những thành phần phục vụ khám phá và gọi dịch vụ. Không cần bật thêm cơ chế cập nhật cấu hình hay cấp quyền đọc Secret chỉ để gọi được một service ID.
+This is one part of integrating a Spring application with Kubernetes alongside ConfigMap, Secret, and Configuration Watcher. Load balancing only needs the components that serve service discovery and service invocation. There is no need to enable configuration update mechanisms or grant Secret read permissions just to call a service ID.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích trách nhiệm riêng của DiscoveryClient, LoadBalancer và HTTP client.
-- Chọn dependency phù hợp cho một luồng discovery dựa trên Kubernetes.
-- Cấu hình WebClient có hỗ trợ LoadBalancer và gọi bằng service ID.
-- Đối chiếu Service, namespace, endpoint, cổng và quyền RBAC.
-- Kiểm chứng yêu cầu thực sự đi tới nhiều instance.
-- Nhận diện ảnh hưởng của readiness, cache, timeout và retry khi Pod thay đổi.
+- Explain the distinct responsibilities of DiscoveryClient, LoadBalancer, and the HTTP client.
+- Choose suitable dependencies for a Kubernetes-based discovery flow.
+- Configure a LoadBalancer-enabled WebClient and invoke services using a service ID.
+- Cross-check Service, namespace, endpoint, port, and RBAC permissions.
+- Verify that requests actually reach multiple instances.
+- Identify the effects of readiness, cache, timeout, and retry when Pods change.
 
-## 1. Từ service ID tới một yêu cầu HTTP thật
+## 1. From a service ID to a real HTTP request
 
-Giả sử inventory-api có các endpoint sẵn sàng sau:
+Suppose inventory-api has the following ready endpoints:
 
-| Instance | Địa chỉ | Cổng ứng dụng |
+| Instance | Address | Application port |
 | --- | --- | --- |
 | inventory-api-a | 10.42.1.11 | 8080 |
 | inventory-api-b | 10.42.2.12 | 8080 |
 | inventory-api-c | 10.42.3.13 | 8080 |
 
-Các địa chỉ trong bảng chỉ minh họa. Không chép chúng vào cấu hình ứng dụng.
+The addresses in the table are illustrative only. Do not copy them into application configuration.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Mã gọi trong orders-api
-    participant W as WebClient có LoadBalancer
+    participant A as Calling code in orders-api
+    participant W as LoadBalancer-enabled WebClient
     participant L as Spring Cloud LoadBalancer
     participant D as Kubernetes DiscoveryClient
-    participant P as Một instance inventory-api
+    participant P as An inventory-api instance
     A->>W: GET http://inventory-api/internal/identity
-    W->>L: Chọn đích cho service ID inventory-api
-    L->>D: Lấy danh sách instance qua supplier
-    D-->>L: Danh sách ServiceInstance
-    L-->>W: Instance được chọn, ví dụ 10.42.2.12:8080
+    W->>L: Select target for service ID inventory-api
+    L->>D: Get instance list via supplier
+    D-->>L: List of ServiceInstance
+    L-->>W: Selected instance, e.g., 10.42.2.12:8080
     W->>P: GET /internal/identity
-    P-->>A: Kết quả nghiệp vụ
+    P-->>A: Business result
 ~~~
 
-Sơ đồ thể hiện quan hệ trách nhiệm. Nó không có nghĩa mỗi yêu cầu đều tạo một lần đọc trực tiếp từ Kubernetes API. Danh sách có thể đi qua bộ nhớ đệm và cơ chế theo dõi tài nguyên.
+The diagram illustrates responsibility relationships. It does not mean every request triggers a direct read from the Kubernetes API. The list may go through caches and resource watch mechanisms.
 
-| Thành phần | Trách nhiệm | Điều không tự thực hiện |
+| Component | Responsibility | What it does not do on its own |
 | --- | --- | --- |
-| Kubernetes DiscoveryClient | Tìm dịch vụ và cung cấp ServiceInstance | Chọn thay ứng dụng mọi chính sách cân bằng tải |
-| ServiceInstanceListSupplier | Cung cấp danh sách ứng viên cho LoadBalancer | Gửi HTTP request nghiệp vụ |
-| Spring Cloud LoadBalancer | Chọn một ứng viên theo thuật toán và cấu hình | Tạo Pod hoặc tăng số replica |
-| WebClient được tích hợp | Ánh xạ địa chỉ logic thành đích thực và gửi HTTP | Tự cấp quyền truy cập Kubernetes API |
-| Kubernetes | Quản lý Service, endpoint, Pod và mạng | Tự gắn bộ lọc LoadBalancer vào mọi HTTP client Java |
+| Kubernetes DiscoveryClient | Find services and provide ServiceInstance | Choose every load-balancing policy on behalf of the application |
+| ServiceInstanceListSupplier | Provide the candidate list to LoadBalancer | Send business HTTP requests |
+| Spring Cloud LoadBalancer | Select a candidate according to algorithm and configuration | Create Pods or scale replicas |
+| Integrated WebClient | Map logical address to actual target and send HTTP | Grant Kubernetes API access permissions |
+| Kubernetes | Manage Service, endpoint, Pod, and networking | Automatically attach LoadBalancer filters to every Java HTTP client |
 
-Spring Cloud LoadBalancer có supplier dựa trên DiscoveryClient và mặc định cung cấp thuật toán round-robin. Các chính sách tùy biến có thể thay đổi hành vi này. [Tài liệu Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+Spring Cloud LoadBalancer has a DiscoveryClient-based supplier and provides a round-robin algorithm by default. Custom policies can alter this behavior. [Spring Cloud LoadBalancer documentation](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Một danh sách instance chính xác vẫn chưa đủ: caller phải có đường mạng đến địa chỉ được trả, dịch vụ phải lắng nghe đúng cổng và yêu cầu phải dùng giao thức phù hợp.
+An accurate instance list is still not enough: the caller must have network reachability to the returned address, the service must listen on the right port, and the request must use the appropriate protocol.
 
-## 2. Phân biệt ba cơ chế thường bị gọi chung là “load balancing”
+## 2. Distinguishing three mechanisms often grouped under “load balancing”
 
-### 2.1. Gọi Kubernetes Service bằng DNS
+### 2.1. Calling a Kubernetes Service via DNS
 
-Một HTTP client thông thường có thể gọi:
+A regular HTTP client can call:
 
 ~~~text
 http://inventory-api.shop-demo.svc.cluster.local/internal/identity
 ~~~
 
-Với Service ClusterIP thông thường, tên DNS dẫn đến địa chỉ Service, rồi tầng mạng Kubernetes chuyển lưu lượng tới backend. Việc phân phối thực tế còn phụ thuộc dataplane, kết nối đang dùng và cấu hình Service. Không được mặc định mỗi HTTP request trên một kết nối giữ lâu sẽ đổi Pod.
+With a standard ClusterIP Service, the DNS name resolves to the Service address, and then the Kubernetes networking layer routes traffic to the backends. Actual distribution also depends on the dataplane, active connections, and Service configuration. You should not assume every HTTP request over a keep-alive connection switches Pods.
 
-Nếu nhu cầu chỉ là gọi một Service nội bộ, cách này có thể đã đủ. Không cần thêm DiscoveryClient chỉ vì hệ thống có nhiều replica.
+If the requirement is simply to call an internal Service, this approach may already be sufficient. You do not need to add DiscoveryClient just because the system has multiple replicas.
 
-### 2.2. Cân bằng tải phía ứng dụng bằng danh sách instance
+### 2.2. Application-side load balancing using an instance list
 
-Ở luồng chính của bài, Kubernetes DiscoveryClient cung cấp các endpoint ứng viên và Spring Cloud LoadBalancer chọn đích ở phía caller. WebClient nhận URI có service ID:
+In the main flow of this lesson, Kubernetes DiscoveryClient provides candidate endpoints and Spring Cloud LoadBalancer selects the target on the caller side. WebClient receives a URI containing a service ID:
 
 ~~~text
 http://inventory-api/internal/identity
 ~~~
 
-Địa chỉ cuối có thể là IP Pod và cổng endpoint. Cơ chế này hữu ích khi ứng dụng thật sự cần tích hợp với giao diện DiscoveryClient, điều khiển việc chọn instance hoặc dùng các khả năng của Spring Cloud LoadBalancer.
+The final address can be a Pod IP and endpoint port. This mechanism is useful when the application genuinely needs to integrate with the DiscoveryClient interface, control instance selection, or use Spring Cloud LoadBalancer capabilities.
 
-Không phải mọi chuỗi http://inventory-api đều chứng minh đang dùng cơ chế này: một HTTP client thường cũng có thể phân giải tên ngắn qua DNS nếu chạy trong namespace phù hợp.
+Not every http://inventory-api string proves this mechanism is in use: a regular HTTP client can also resolve a short name via DNS if running in the appropriate namespace.
 
-### 2.3. Kubernetes Service kiểu LoadBalancer
+### 2.3. Kubernetes Service of type LoadBalancer
 
-spec.type: LoadBalancer là một loại Service Kubernetes dùng để tích hợp với cơ chế cung cấp điểm truy cập mạng bên ngoài được môi trường hỗ trợ. Đây là khái niệm khác với Spring Cloud LoadBalancer chạy trong ứng dụng. Bài thực hành dùng Service ClusterIP, không cần chuyển Service sang loại LoadBalancer. [Các loại Service Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/).
+spec.type: LoadBalancer is a Kubernetes Service type used to integrate with an environment-supported external network entry point provisioning mechanism. This is a different concept from Spring Cloud LoadBalancer running inside the application. The lab uses a ClusterIP Service and does not need to switch the Service to type LoadBalancer. [Kubernetes Service types](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-## 3. Chọn một đường tích hợp rõ ràng
+## 3. Choosing a clear integration path
 
-Có hai cách tổ chức dependency cần phân biệt:
+There are two dependency organization approaches to distinguish:
 
-| Cách tổ chức | Ý nghĩa |
+| Approach | Meaning |
 | --- | --- |
-| Kubernetes discovery starter và Spring Cloud LoadBalancer starter chung | Dùng supplier dựa trên DiscoveryClient; đây là đường chính của bài |
-| Kubernetes LoadBalancer starter chuyên biệt | Có cấu hình đặc thù Kubernetes, trong đó có chế độ POD và SERVICE |
+| Kubernetes discovery starter and generic Spring Cloud LoadBalancer starter | Uses the DiscoveryClient-based supplier; this is the main path of the lesson |
+| Dedicated Kubernetes LoadBalancer starter | Has Kubernetes-specific configuration, including POD and SERVICE modes |
 
-Spring Cloud Kubernetes cung cấp starter LoadBalancer riêng cho Fabric8 và Kubernetes Java Client. Trong chế độ POD của tích hợp chuyên biệt, việc tìm instance dựa trên DiscoveryClient. Chế độ SERVICE sử dụng đích ở cấp Service và có quy tắc chọn cổng, namespace riêng. [LoadBalancer cho Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Spring Cloud Kubernetes provides dedicated LoadBalancer starters for Fabric8 and the Kubernetes Java Client. In POD mode of the dedicated integration, instance lookup relies on DiscoveryClient. SERVICE mode uses a Service-level target and has its own port and namespace selection rules. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Ví dụ tên dependency chuyên biệt:
+Example of a dedicated dependency name:
 
 ~~~xml
-<!-- Lựa chọn tích hợp chuyên biệt dùng Fabric8 -->
+<!-- Dedicated integration option using Fabric8 -->
 <dependency>
     <groupId>org.springframework.cloud</groupId>
     <artifactId>spring-cloud-starter-kubernetes-fabric8-loadbalancer</artifactId>
 </dependency>
 ~~~
 
-Không thêm mọi starter vào cùng một ứng dụng để “chắc chắn đủ”. Cần xem dependency bắc cầu và auto-configuration của phiên bản đang dùng, rồi giữ một cách cung cấp danh sách instance dễ giải thích.
+Do not add every starter into the same application “just to be safe.” Inspect the transitive dependencies and auto-configuration of the version in use, and keep one clearly explainable way of supplying the instance list.
 
-Thuộc tính spring.cloud.kubernetes.loadbalancer.mode thuộc tích hợp Kubernetes LoadBalancer chuyên biệt. Không thêm nó vào cấu hình của đường starter chung rồi giả định nó điều khiển supplier bất kỳ.
+The spring.cloud.kubernetes.loadbalancer.mode property belongs to the dedicated Kubernetes LoadBalancer integration. Do not add it to the configuration of the generic starter path and assume it controls any arbitrary supplier.
 
-Các ví dụ bên dưới chọn:
+The examples below choose:
 
-- Ứng dụng Spring Boot có WebFlux và WebClient.
-- Kubernetes DiscoveryClient dùng Fabric8, truy cập API trong cluster.
-- Spring Cloud LoadBalancer starter chung.
-- Namespace thực hành shop-demo.
-- EndpointSlice làm nguồn endpoint; phiên bản thư viện và cluster phải hỗ trợ chế độ này.
-- Một caller orders-api và ba replica inventory-api.
+- A Spring Boot application with WebFlux and WebClient.
+- Kubernetes DiscoveryClient using Fabric8, accessing the in-cluster API.
+- The generic Spring Cloud LoadBalancer starter.
+- The lab namespace shop-demo.
+- EndpointSlice as the endpoint source; the library and cluster versions must support this mode.
+- One caller orders-api and three inventory-api replicas.
 
-## 4. Khai báo dependency ở caller
+## 4. Declaring dependencies on the caller
 
-Đưa các dependency sau vào dự án orders-api đã có Spring Boot và Spring Cloud BOM tương thích:
+Add the following dependencies to an orders-api project that already has compatible Spring Boot and Spring Cloud BOMs:
 
 ~~~xml
 <dependencies>
@@ -144,15 +144,15 @@ Các ví dụ bên dưới chọn:
 </dependencies>
 ~~~
 
-Đây là phần dependency, không phải một pom.xml hoàn chỉnh. Version được quản lý bởi cấu hình BOM của dự án; không chọn tùy ý các version riêng cho Spring Boot, Spring Cloud Commons và Spring Cloud Kubernetes.
+This is only the dependencies section, not a complete pom.xml. Versions are managed by the project's BOM configuration; do not arbitrarily mix separate versions for Spring Boot, Spring Cloud Commons, and Spring Cloud Kubernetes.
 
-Fabric8 là implementation được chọn trong bài. Nếu dùng Kubernetes Java Client, chọn discovery starter tương ứng theo tài liệu phiên bản thay cho Fabric8. Không cần nạp đồng thời hai implementation để thực hiện cùng ví dụ. [Các implementation Kubernetes DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Fabric8 is the implementation chosen in this lesson. If using Kubernetes Java Client, select the corresponding discovery starter from the version's documentation instead of Fabric8. There is no need to load both implementations simultaneously to run the same example. [Kubernetes DiscoveryClient implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Nếu classpath có nhiều nguồn discovery, chẳng hạn Kubernetes và một hệ đăng ký khác, cần xác định supplier và DiscoveryClient nào đang cung cấp dữ liệu. Không mặc định mọi instance được tìm thấy đều thuộc Kubernetes chỉ vì dự án có một Kubernetes starter.
+If the classpath contains multiple discovery sources, such as Kubernetes and another registry, determine which supplier and DiscoveryClient are providing the data. Do not assume every discovered instance belongs to Kubernetes just because the project includes a Kubernetes starter.
 
-## 5. Tạo Service và endpoint phía inventory-api
+## 5. Creating the Service and endpoints on the inventory-api side
 
-Service đích trong namespace shop-demo:
+Target Service in the shop-demo namespace:
 
 ~~~yaml
 apiVersion: v1
@@ -170,7 +170,7 @@ spec:
       targetPort: http
 ~~~
 
-Deployment backend minh họa:
+Illustrative backend Deployment:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -202,9 +202,9 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-Namespace shop-demo cần tồn tại trước. Địa chỉ registry.example.invalid và tag REPLACE_WITH_BUILT_TAG là placeholder; phải thay bằng image có thật của ứng dụng trước khi áp dụng manifest. Ví dụ không khẳng định các image này đã được xây dựng hoặc chạy.
+The shop-demo namespace must exist beforehand. The address registry.example.invalid and tag REPLACE_WITH_BUILT_TAG are placeholders; replace them with a real application image before applying the manifest. The example does not claim these images have already been built or are running.
 
-Backend có thể là một ứng dụng Spring Boot WebFlux đơn giản, cổng 8080, với controller sau. Controller này thuộc dự án inventory-api riêng:
+The backend can be a simple Spring Boot WebFlux application on port 8080 with the following controller. This controller belongs to the separate inventory-api project:
 
 ~~~java
 package com.example.inventory;
@@ -222,30 +222,30 @@ public class IdentityController {
 }
 ~~~
 
-Trong bài thực hành, giá trị HOSTNAME giúp quan sát Pod nào xử lý yêu cầu. Endpoint minh họa chỉ trả một định danh, không xuất toàn bộ biến môi trường hay metadata của Pod.
+In the lab, the HOSTNAME value helps observe which Pod handles the request. The illustrative endpoint returns only an identifier, without exposing all environment variables or Pod metadata.
 
-Có ba liên kết phải đúng:
+Three links must be correct:
 
-1. Service tên inventory-api là service ID mà caller sử dụng trong ví dụ.
-2. selector của Service phải khớp label app trên Pod.
-3. targetPort: http phải tìm được cổng có tên http trong Pod, tương ứng 8080.
+1. The Service named inventory-api is the service ID used by the caller in the example.
+2. The Service's selector must match the app label on the Pod.
+3. targetPort: http must resolve to the port named http on the Pod, corresponding to 8080.
 
-spring.application.name của caller có thể là orders-api. Nó không đổi tên Service inventory-api và không làm một Service Kubernetes được tạo tự động.
+The caller's spring.application.name may be orders-api. It does not rename the inventory-api Service and does not cause a Kubernetes Service to be created automatically.
 
-### Cổng 80 và cổng 8080 đi vào đâu?
+### Where do port 80 and port 8080 apply?
 
-| Đường gọi | Địa chỉ dự kiến trong ví dụ |
+| Call path | Expected address in the example |
 | --- | --- |
-| Gọi Service ClusterIP bằng DNS | inventory-api.shop-demo.svc.cluster.local:80 |
-| Gọi instance do discovery cung cấp | Một endpoint, ví dụ 10.42.2.12:8080 |
+| Calling ClusterIP Service via DNS | inventory-api.shop-demo.svc.cluster.local:80 |
+| Calling instance provided by discovery | An endpoint, e.g., 10.42.2.12:8080 |
 
-Với đường gọi instance, phải đối chiếu cổng trong ServiceInstance và EndpointSlice thực tế. Không lấy Service port 80 rồi ghép máy móc với IP Pod đang lắng nghe 8080.
+For the instance call path, verify the port in the actual ServiceInstance and EndpointSlice. Do not take Service port 80 and mechanically combine it with a Pod IP listening on 8080.
 
-Nếu Service có nhiều cổng, cần chọn tên cổng chính tường minh và xác nhận kết quả. Cổng quản lý hoặc metrics không nên trở thành đích mặc định cho yêu cầu nghiệp vụ.
+If the Service has multiple ports, explicitly configure the primary port name and verify the result. Management or metrics ports should not become the default target for business requests.
 
-## 6. Cấp quyền discovery cho caller
+## 6. Granting discovery permissions to the caller
 
-Vì ví dụ dùng Fabric8 DiscoveryClient truy cập Kubernetes API trực tiếp, ServiceAccount của orders-api cần quyền đọc nguồn discovery.
+Because the example uses Fabric8 DiscoveryClient to access the Kubernetes API directly, the orders-api ServiceAccount needs read permissions on discovery sources.
 
 ~~~yaml
 apiVersion: v1
@@ -282,17 +282,17 @@ roleRef:
   name: orders-discovery-reader
 ~~~
 
-Role là bộ quyền trong shop-demo; RoleBinding gắn bộ quyền đó cho ServiceAccount. Không cần ClusterRoleBinding để đọc một namespace. Nếu tài khoản đang được cấp quyền từ nhiều binding, các quyền được cộng lại, không bị Role mới tự thu hẹp. [RBAC của Kubernetes](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Role defines the permission set within shop-demo; RoleBinding attaches that permission set to the ServiceAccount. A ClusterRoleBinding is not needed to read a single namespace. If the account receives permissions from multiple bindings, permissions are additive and are not narrowed by a new Role. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Đối chiếu resource và API group với implementation thực tế. Nếu phiên bản hoặc cấu hình sử dụng Endpoints thay cho EndpointSlice, cần quyền endpoints trong core API group tương ứng. Không cấp tất cả API và mọi verb để tránh phải xác định chế độ đang chạy.
+Cross-check resources and API groups with the actual implementation. If your version or configuration uses Endpoints instead of EndpointSlice, grant permissions on endpoints in the corresponding core API group. Do not grant all APIs and all verbs just to avoid determining which mode is active.
 
-Ví dụ không cấp quyền đọc ConfigMap, Secret hoặc ghi workload. Nếu ứng dụng có chức năng khác cần các quyền đó, phân tích nhu cầu riêng.
+The example does not grant permission to read ConfigMap, Secret, or write workloads. If the application has other features needing those permissions, analyze those requirements separately.
 
-Với kiến trúc dùng HTTP DiscoveryClient và Discovery Server, nơi đọc Kubernetes API chuyển sang server. Caller vẫn cần quyền và đường mạng để gọi server, nhưng không mặc định cần quyền đọc Kubernetes API cho riêng luồng HTTP discovery này.
+In an architecture using HTTP DiscoveryClient and Discovery Server, reading the Kubernetes API moves to the server. The caller still needs permissions and network reachability to call the server, but does not by default need Kubernetes API read permissions for this HTTP discovery flow alone.
 
-## 7. Cấu hình phạm vi discovery tại orders-api
+## 7. Configuring discovery scope on orders-api
 
-Phần cấu hình sau được đóng gói trong ứng dụng caller hoặc cung cấp theo cơ chế cấu hình của môi trường:
+The following configuration is packaged in the caller application or supplied through the environment's configuration mechanism:
 
 ~~~yaml
 server:
@@ -316,28 +316,28 @@ spring:
         enabled: false
 ~~~
 
-Ý nghĩa của các lựa chọn:
+Meaning of the options:
 
-| Lựa chọn | Mục đích |
+| Option | Purpose |
 | --- | --- |
-| namespaces: [shop-demo] | Đặt phạm vi cần khám phá tường minh |
-| all-namespaces: false | Giữ phạm vi theo danh sách được chọn |
-| use-endpoint-slices: true | Chọn chế độ phù hợp với RBAC của bài |
-| primary-port-name: http | Chỉ rõ cổng cần dùng khi phải chọn cổng |
-| include-not-ready-addresses: false | Giữ các địa chỉ chưa ready ngoài danh sách thông thường |
-| loadbalancer.cache.enabled: false | Tắt lớp cache bổ sung của LoadBalancer trong ví dụ quan sát |
+| namespaces: [shop-demo] | Explicitly sets the discovery scope |
+| all-namespaces: false | Keeps scope restricted to the selected list |
+| use-endpoint-slices: true | Selects the mode matching the lesson's RBAC |
+| primary-port-name: http | Specifies the port to use when a port must be chosen |
+| include-not-ready-addresses: false | Excludes unready addresses from the normal list |
+| loadbalancer.cache.enabled: false | Disables LoadBalancer's extra cache layer in the observation example |
 
-Các thuộc tính discovery cần đối chiếu với tài liệu đúng phiên bản. Đặc biệt, primary-port-name thuộc cấu hình discovery ở đường tích hợp này, không phải thuộc tính portName dành cho chế độ SERVICE của Kubernetes LoadBalancer chuyên biệt. [Thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+Discovery properties should be verified against documentation for the exact version. In particular, primary-port-name belongs to discovery configuration in this integration path, not the portName property meant for SERVICE mode of the dedicated Kubernetes LoadBalancer. [Spring Cloud Kubernetes properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Bài thực hành tắt cache bổ sung để giảm một lớp giữ danh sách khi quan sát thay đổi. Điều đó không tắt cache hoặc cơ chế đồng bộ trong DiscoveryClient, và không làm mỗi yêu cầu HTTP tự đọc toàn bộ Kubernetes API. Khi vận hành, cần quyết định cache dựa trên implementation discovery, độ trễ cập nhật và tải thực tế; tránh thêm nhiều lớp giữ cùng dữ liệu mà không hiểu thời hạn của chúng. [Cache của Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+The lab disables the extra cache to remove one layer holding the list while observing changes. That does not disable caches or synchronization mechanisms inside DiscoveryClient, and does not make every HTTP request read the entire Kubernetes API itself. In production, base cache decisions on the discovery implementation, update latency, and actual load; avoid stacking multiple layers holding the same data without understanding their TTLs. [Spring Cloud LoadBalancer cache](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Không dùng include-not-ready-addresses: true để làm danh sách “có dữ liệu” khi backend chưa sẵn sàng. Hãy xử lý nguyên nhân readiness trước khi cho phép lưu lượng nghiệp vụ đi tới các địa chỉ đó.
+Do not use include-not-ready-addresses: true just to make the list “non-empty” when the backend is not ready. Fix the readiness root cause before allowing business traffic to reach those addresses.
 
-## 8. Tạo WebClient được LoadBalancer xử lý
+## 8. Creating a LoadBalancer-handled WebClient
 
-### 8.1. Đăng ký builder
+### 8.1. Registering the builder
 
-Các lớp sau thuộc dự án orders-api và nằm trong phạm vi component scan của ứng dụng Spring Boot.
+The following classes belong to the orders-api project and lie within the Spring Boot application's component scan scope.
 
 ~~~java
 package com.example.orders;
@@ -358,11 +358,11 @@ public class HttpClientConfiguration {
 }
 ~~~
 
-@LoadBalanced đánh dấu builder để tích hợp chọn instance khi gọi bằng tên dịch vụ. LoadBalancer implementation phải có trên classpath. Annotation này không có nghĩa “tạo thêm một Kubernetes Service”. [WebClient với Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#webclinet-loadbalancer-client).
+@LoadBalanced marks the builder for integration so instances are selected when calling by service name. A LoadBalancer implementation must be on the classpath. This annotation does not mean “create another Kubernetes Service.” [WebClient with Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#webclinet-loadbalancer-client).
 
-Đây là cấu hình tối thiểu cho bài học. Trong ứng dụng cần observability hoặc các tùy chỉnh WebClient của Spring Boot, áp dụng các customizer tương ứng theo phiên bản; không mặc định rằng mọi tùy chỉnh của builder do Boot tạo sẽ tự xuất hiện trên một builder được tạo bằng lệnh static.
+This is the minimal configuration for the lesson. In applications requiring observability or Spring Boot WebClient customizations, apply the appropriate customizers for your version; do not assume every customization of Boot's auto-configured builder automatically appears on a builder created via the static method.
 
-### 8.2. Gọi service ID
+### 8.2. Calling a service ID
 
 ~~~java
 package com.example.orders;
@@ -394,15 +394,15 @@ public class InventoryGateway {
 }
 ~~~
 
-Host logic là inventory-api. LoadBalancer dùng service ID đó để lấy danh sách ứng viên và thay bằng đích được chọn. Mã nghiệp vụ không tự lấy phần tử đầu tiên từ DiscoveryClient.
+The logical host is inventory-api. LoadBalancer uses that service ID to obtain the candidate list and substitute the selected target. Business code does not manually pick the first element from DiscoveryClient.
 
-Gateway giữ một WebClient đã xây dựng, thay vì tạo một HTTP client mới cho từng yêu cầu. Builder được clone trước khi dùng để tránh thay đổi cấu hình dùng chung nếu sau này gateway cần bổ sung tùy chọn.
+The gateway holds a built WebClient instead of constructing a new HTTP client per request. The builder is cloned before use to avoid mutating shared configuration if the gateway later needs additional options.
 
-timeout ba giây là giới hạn minh họa cho chuỗi phản ứng được đặt phía trên nó. Nó không thay thế việc cấu hình connect timeout, response timeout và ngân sách thời gian toàn hệ thống. [WebClient và HTTP connector](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-builder.html), [API Mono](https://docs.spring.io/projectreactor/reactor-core/docs/current/api/reactor/core/publisher/Mono.html).
+The three-second timeout is an illustrative limit for the reactive chain placed above it. It does not replace configuring connect timeout, response timeout, and the overall system time budget. [WebClient and HTTP connector](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-builder.html), [Mono API](https://docs.spring.io/projectreactor/reactor-core/docs/current/api/reactor/core/publisher/Mono.html).
 
-Không gọi block() trong controller WebFlux để chờ kết quả. Giữ kiểu trả về Mono để framework quản lý việc đăng ký và xử lý chuỗi bất đồng bộ.
+Do not call block() inside a WebFlux controller to wait for the result. Keep the Mono return type so the framework manages subscription and asynchronous chain execution.
 
-### 8.3. Endpoint kiểm tra ở caller
+### 8.3. Test endpoint on the caller
 
 ~~~java
 package com.example.orders;
@@ -428,33 +428,33 @@ public class InventoryDemoController {
 }
 ~~~
 
-Endpoint này giúp bài thực hành có một đường gọi hoàn chỉnh:
+This endpoint gives the lab an end-to-end call path:
 
 ~~~text
-Người kiểm tra
+Tester
   -> orders-api /demo/inventory-instance
-  -> WebClient có LoadBalancer
+  -> LoadBalancer-enabled WebClient
   -> inventory-api /internal/identity
-  -> tên Pod xử lý
+  -> handling Pod name
 ~~~
 
-Trong ứng dụng thật, gateway sẽ gọi API nghiệp vụ và trả DTO phù hợp. Endpoint minh họa không phải một chức năng mặc định của Spring Cloud Kubernetes.
+In a real application, the gateway calls business APIs and returns appropriate DTOs. The illustrative endpoint is not a default feature of Spring Cloud Kubernetes.
 
-### 8.4. Tránh nhầm HTTP client thường với client có LoadBalancer
+### 8.4. Avoiding confusion between a regular HTTP client and a LoadBalancer-enabled client
 
-Lệnh sau tạo một client thường:
+The following statement creates a regular client:
 
 ~~~java
 WebClient directClient = WebClient.create();
 ~~~
 
-Nếu dùng client này để gọi tên ngắn inventory-api trong cluster, yêu cầu có thể vẫn thành công nhờ DNS Kubernetes. Kết quả đó không kiểm chứng được @LoadBalanced đang hoạt động.
+If this client is used to call the short name inventory-api inside the cluster, the request may still succeed via Kubernetes DNS. That result does not verify that @LoadBalanced is working.
 
-Ngược lại, dùng một client có LoadBalancer để gọi tên máy ngoài như api.partner.example có thể khiến tên đó bị hiểu thành service ID cần khám phá. Khi ứng dụng có cả gọi dịch vụ nội bộ và gọi URL ngoài, tạo và inject các client theo mục đích rõ ràng.
+Conversely, using a LoadBalancer-enabled client to call an external hostname such as api.partner.example may cause that name to be interpreted as a service ID to discover. When an application makes both internal service calls and external URL calls, create and inject clients with explicit purposes.
 
-## 9. Gắn đúng ServiceAccount khi triển khai caller
+## 9. Attaching the right ServiceAccount when deploying the caller
 
-Một Deployment tối thiểu cho orders-api:
+A minimal Deployment for orders-api:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -482,22 +482,22 @@ spec:
               containerPort: 8080
 ~~~
 
-Thay image placeholder bằng image đã chứa mã và cấu hình của caller. Deployment này tập trung vào danh tính và cổng; cấu hình probe, tài nguyên và các yêu cầu vận hành khác cần được bổ sung theo ứng dụng triển khai.
+Replace the placeholder image with an image containing the caller's code and configuration. This Deployment focuses on identity and ports; probes, resources, and other operational requirements should be added according to the deployed application.
 
-Nếu chỉ tạo RoleBinding nhưng Pod vẫn dùng ServiceAccount mặc định, quyền của orders-discovery-reader không tự được chuyển cho Pod.
+If you only create the RoleBinding while the Pod still uses the default ServiceAccount, orders-discovery-reader's permissions are not transferred to the Pod automatically.
 
-Cần đồng thời có đường mạng:
+Network paths must exist simultaneously:
 
-- Từ caller tới Kubernetes API để discovery đồng bộ dữ liệu.
-- Từ caller tới địa chỉ endpoint của inventory-api để gửi yêu cầu nghiệp vụ.
+- From the caller to the Kubernetes API so discovery can synchronize data.
+- From the caller to inventory-api endpoint addresses to send business requests.
 
-Được đọc Kubernetes API không có nghĩa NetworkPolicy sẽ cho phép gọi mọi Pod. Một lỗi Forbidden và một lỗi connection timeout cần được chẩn đoán ở hai lớp khác nhau.
+Being able to read the Kubernetes API does not mean NetworkPolicy allows calling every Pod. A Forbidden error and a connection timeout must be diagnosed at two different layers.
 
-## 10. Kiểm chứng từ dữ liệu nguồn đến yêu cầu thực
+## 10. Verifying from source data to live requests
 
-Các lệnh dưới đây dành cho người học chạy trong cluster thực hành được phép sử dụng. Chúng không phải kết quả đã được thực thi sẵn.
+The commands below are for learners to run in an authorized lab cluster. They are not pre-executed outputs.
 
-### 10.1. Kiểm tra backend và Service
+### 10.1. Checking the backend and Service
 
 ~~~powershell
 kubectl -n shop-demo rollout status deployment/inventory-api
@@ -506,11 +506,11 @@ kubectl -n shop-demo get service inventory-api
 kubectl -n shop-demo get endpointslices -l kubernetes.io/service-name=inventory-api -o yaml
 ~~~
 
-Đối chiếu địa chỉ endpoint, cổng 8080 và trạng thái ready. Đừng chỉ đếm replicas mong muốn trong Deployment: số Pod mong muốn không bảo đảm số endpoint sẵn sàng bằng nhau.
+Cross-check endpoint addresses, port 8080, and ready status. Do not just count desired replicas in the Deployment: desired Pod count does not guarantee an equal number of ready endpoints.
 
-Nếu không có endpoint, kiểm tra selector của Service và label của Pod trước khi sửa thuật toán LoadBalancer.
+If there are no endpoints, check the Service selector and Pod labels before changing the LoadBalancer algorithm.
 
-### 10.2. Kiểm tra quyền theo danh tính caller
+### 10.2. Checking permissions under the caller's identity
 
 ~~~powershell
 $callerIdentity = "system:serviceaccount:shop-demo:orders-discovery-reader"
@@ -522,11 +522,11 @@ kubectl auth can-i watch endpointslices.discovery.k8s.io -n shop-demo --as=$call
 kubectl auth can-i list secrets -n shop-demo --as=$callerIdentity
 ~~~
 
-Các phép đọc đã cấp cần được phép; phép đọc Secret dự kiến bị từ chối nếu danh tính không nhận quyền bổ sung từ nơi khác. Người chạy --as phải có quyền impersonation tương ứng. Kiểm tra bằng tài khoản quản trị mà không chỉ định danh tính caller không chứng minh Pod có đủ quyền.
+The granted read permissions should be allowed; reading Secrets is expected to be denied unless the identity receives additional permissions elsewhere. The person running --as must have appropriate impersonation rights. Checking with an admin account without specifying the caller identity does not prove the Pod has sufficient permissions.
 
-### 10.3. Quan sát ServiceInstance từ trong ứng dụng
+### 10.3. Observing ServiceInstance from inside the application
 
-Khi cần chẩn đoán, có thể dùng một đoạn kiểm tra nội bộ như sau ở ngữ cảnh được phép gọi DiscoveryClient:
+When diagnosing, an internal check like the following can be used in a context permitted to call DiscoveryClient:
 
 ~~~java
 List<ServiceInstance> instances =
@@ -541,21 +541,21 @@ for (ServiceInstance instance : instances) {
 }
 ~~~
 
-Đoạn mã cần các kiểu org.springframework.cloud.client.ServiceInstance, org.springframework.cloud.client.discovery.DiscoveryClient và java.util.List, với DiscoveryClient được inject vào thành phần kiểm tra.
+The snippet requires org.springframework.cloud.client.ServiceInstance, org.springframework.cloud.client.discovery.DiscoveryClient, and java.util.List, with DiscoveryClient injected into the diagnostic component.
 
-Đây là phép kiểm tra blocking mang tính chẩn đoán; không chèn nó vào mỗi request trên event loop của WebFlux. Chỉ dùng trong phạm vi vận hành phù hợp, không mở một API công khai trả toàn bộ discovery metadata.
+This is a blocking diagnostic check; do not insert it into every request on the WebFlux event loop. Only use it within an appropriate operational scope, and do not expose a public API returning all discovery metadata.
 
-Kỳ vọng của ví dụ là có các địa chỉ instance của inventory-api và cổng endpoint phù hợp. Nếu danh sách trống hoặc cổng sai, sửa nguồn discovery trước khi quy lỗi cho lựa chọn round-robin.
+The expectation for the example is to see the instance addresses of inventory-api and the matching endpoint port. If the list is empty or the port is wrong, fix the discovery source before blaming round-robin selection.
 
-### 10.4. Gửi nhiều yêu cầu qua caller
+### 10.4. Sending multiple requests through the caller
 
-Mở cổng tạm tới Deployment caller:
+Open a temporary port forward to the caller Deployment:
 
 ~~~powershell
 kubectl -n shop-demo port-forward deployment/orders-api 18080:8080
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~powershell
 $observedPods = 1..12 | ForEach-Object {
@@ -565,89 +565,89 @@ $observedPods
 $observedPods | Group-Object | Select-Object Name, Count
 ~~~
 
-Khi ba backend đều ổn định và cùng nằm trong danh sách ứng viên, kết quả có thể xuất hiện tên của cả ba Pod. Không dùng một vài yêu cầu để khẳng định tỷ lệ luôn chính xác một phần ba.
+When all three backends are healthy and present in the candidate list, the output can show the names of all three Pods. Do not use a handful of requests to claim the ratio is always strictly one-third.
 
-Kết quả cần phân tích cùng các yếu tố:
+Results should be analyzed alongside these factors:
 
-- Có bao nhiêu instance đủ điều kiện tại thời điểm gọi?
-- Các yêu cầu có đi qua cùng một caller không?
-- Có retry, bộ lọc, tùy biến thuật toán hoặc thay đổi danh sách không?
-- Backend có trả định danh thật của Pod xử lý không?
-- HTTP client trong gateway có đúng là client đã được tích hợp không?
+- How many eligible instances existed at the time of the call?
+- Did the requests pass through the same caller?
+- Were there retries, filters, algorithm customizations, or list changes?
+- Does the backend return the actual identifier of the handling Pod?
+- Is the HTTP client in the gateway truly the integrated client?
 
-Ở bài này, port-forward ghim việc kiểm tra vào một Pod caller. Nó giúp quan sát một luồng lựa chọn phía client; không dùng kết quả để suy ra toàn bộ hành vi của nhiều replica caller trong production.
+In this lesson, port-forward pins testing to one caller Pod. It helps observe a single client-side selection flow; do not use its results to extrapolate the full behavior of multiple caller replicas in production.
 
-## 11. Pod thay đổi, readiness và cache
+## 11. Pod changes, readiness, and cache
 
-Giả sử một Pod inventory-api không còn sẵn sàng. Chuỗi cập nhật có thể đi qua:
+Suppose an inventory-api Pod stops being ready. The update chain may pass through:
 
 ~~~text
-Trạng thái ứng dụng / readiness
-  -> trạng thái Pod và endpoint trong Kubernetes
-  -> DiscoveryClient nhận hoặc đồng bộ thay đổi
-  -> supplier / cache đang dùng
-  -> danh sách ứng viên của lần chọn tiếp theo
+Application state / readiness
+  -> Pod and endpoint state in Kubernetes
+  -> DiscoveryClient receives or syncs the change
+  -> active supplier / cache
+  -> candidate list for the next selection
 ~~~
 
-Không coi cập nhật này là tức thời. Trong khoảng chuyển tiếp, caller có thể còn giữ một địa chỉ cũ hoặc một yêu cầu đang bay có thể thất bại.
+Do not treat this update as instantaneous. During the transition window, the caller may still hold an old address or an in-flight request may fail.
 
-Ở môi trường thực hành, có thể thay số replica có kiểm soát, rồi quan sát đồng thời EndpointSlice, dữ liệu discovery và kết quả HTTP. Ghi lại thời điểm từng lớp thay đổi thay vì chỉ nhìn lần gọi cuối cùng đã thành công.
+In a lab environment, you can adjust the replica count in a controlled manner while simultaneously observing EndpointSlice, discovery data, and HTTP results. Record the timestamp when each layer changes instead of looking only at the last successful call.
 
-Readiness giúp xác định endpoint phù hợp cho lưu lượng, nhưng không bảo đảm mọi nghiệp vụ đều thành công. Một Pod ready vẫn có thể trả lỗi do dữ liệu, phụ thuộc hoặc tải. Muốn xử lý các tình huống đó cần chính sách timeout, giới hạn tải và phục hồi phù hợp, không chỉ một bộ chọn instance.
+Readiness helps determine suitable endpoints for traffic, but does not guarantee every business operation will succeed. A ready Pod can still return errors due to data, dependencies, or load. Handling those scenarios requires proper timeouts, load limits, and recovery policies, not just an instance selector.
 
-Nếu dùng health-check supplier hoặc các lớp cache tùy biến, phải hiểu thứ tự áp dụng và khả năng giữ danh sách của từng lớp trước khi bổ sung. Với tích hợp cơ bản đã chạy đúng, không cần thêm cơ chế kiểm tra sức khỏe chủ động chỉ để làm ví dụ phức tạp hơn.
+If using a health-check supplier or custom cache layers, understand the order of application and list-retention behavior of each layer before adding them. When the basic integration already works properly, there is no need to add active health-check mechanisms just to complicate the example.
 
-## 12. LoadBalancer không tự giải quyết timeout và retry
+## 12. LoadBalancer does not solve timeouts and retries by itself
 
-LoadBalancer trả lời câu hỏi “gửi lần gọi này tới ứng viên nào”. Nó không tự biết khi nào lặp lại một thao tác nghiệp vụ là an toàn.
+LoadBalancer answers the question “which candidate should receive this call.” It does not know on its own when repeating a business operation is safe.
 
-Ví dụ:
+Examples:
 
-- GET lấy thông tin kho có thể có chính sách retry giới hạn khi gặp lỗi tạm thời.
-- POST trừ tồn kho có thể đã được backend thực hiện dù caller chưa nhận response.
-- Gửi lại POST sang Pod khác có thể thực hiện thao tác lần hai nếu không có cơ chế idempotency.
+- A GET retrieving inventory info can have a bounded retry policy on transient errors.
+- A POST deducting stock may already have been executed by the backend even if the caller did not receive a response.
+- Resending the POST to another Pod can execute the operation a second time without an idempotency mechanism.
 
-Không thêm retry không giới hạn để che một danh sách instance sai. Khi bật retry ở một hoặc nhiều tầng, cần xác định số lần thử, điều kiện thử lại, đích của lần thử và ngân sách thời gian tổng. Không mặc định mọi lần retry đều chọn một Pod khác.
+Do not add unbounded retries to mask an incorrect instance list. When enabling retries at one or more layers, define the retry count, retry conditions, retry target, and total time budget. Do not assume every retry automatically picks a different Pod.
 
-Với chuỗi phản ứng, vị trí timeout và retry trong pipeline ảnh hưởng thời gian chờ. Timeout cho từng lần thử và giới hạn cho toàn thao tác là hai quyết định khác nhau. Cần đối chiếu hành vi của thư viện và cấu hình thực tế.
+In reactive chains, the placement of timeout and retry in the pipeline affects total wait time. Per-attempt timeout and overall operation limit are two distinct decisions. Check actual library behavior and configuration.
 
-Tương tự, circuit breaker, giới hạn đồng thời và xử lý lỗi là các khả năng riêng. Sự có mặt của Spring Cloud LoadBalancer không có nghĩa chúng đã được bật cho mọi yêu cầu.
+Similarly, circuit breakers, concurrency limits, and error handling are separate capabilities. The presence of Spring Cloud LoadBalancer does not mean they are enabled for every request.
 
-## 13. Chẩn đoán theo lớp
+## 13. Layer-by-layer diagnosis
 
-| Triệu chứng | Lớp cần kiểm tra trước | Dữ liệu cần đối chiếu |
+| Symptom | Layer to inspect first | Data to cross-check |
 | --- | --- | --- |
-| Không có ứng viên cho inventory-api | Discovery | Service tồn tại, namespace, quyền, endpoint sẵn sàng |
-| Forbidden từ Kubernetes API | Danh tính và RBAC | ServiceAccount thực tế, verb, resource, API group |
-| Danh sách có instance nhưng connection refused | Cổng hoặc ứng dụng đích | Endpoint port, cổng lắng nghe, trạng thái tiến trình |
-| Connection timeout tới IP Pod | Mạng | Định tuyến, NetworkPolicy, địa chỉ caller có thể truy cập |
-| Lỗi TLS sau khi chọn instance | Giao thức và xác thực TLS | secure, scheme, chứng chỉ và tên máy được kiểm tra |
-| Tên ngắn gọi được nhưng chưa chứng minh cân bằng phía ứng dụng | Tích hợp HTTP client | Bean được inject, bộ lọc LoadBalancer, instance đã chọn |
-| Chỉ thấy một Pod xử lý | Danh sách và chính sách chọn | Số endpoint ready, thuật toán, nhiều tầng định tuyến |
-| Còn gọi endpoint cũ sau rollout | Đồng bộ và cache | Thời điểm thay đổi nguồn, cache discovery và LoadBalancer |
-| Service trùng tên ở nhiều namespace | Phạm vi discovery | Danh sách namespace và quy ước service ID |
-| Đã đổi ConfigMap nhưng hành vi chưa đổi | Cấu hình hiệu lực | Cách ứng dụng nạp lại cấu hình và vòng đời bean |
+| No candidates for inventory-api | Discovery | Service existence, namespace, permissions, ready endpoints |
+| Forbidden from Kubernetes API | Identity and RBAC | Actual ServiceAccount, verb, resource, API group |
+| List has instances but connection refused | Port or target app | Endpoint port, listening port, process status |
+| Connection timeout to Pod IP | Network | Routing, NetworkPolicy, addresses reachable by caller |
+| TLS error after selecting instance | Protocol and TLS verification | secure, scheme, certificate, and verified hostname |
+| Short name works but app-side balancing unproven | HTTP client integration | Injected bean, LoadBalancer filter, selected instance |
+| Only one Pod handles requests | List and selection policy | Number of ready endpoints, algorithm, multiple routing layers |
+| Still calling old endpoint after rollout | Sync and cache | Source change timing, discovery and LoadBalancer caches |
+| Same Service name across namespaces | Discovery scope | Namespace list and service ID conventions |
+| ConfigMap changed but behavior unchanged | Effective configuration | How app reloads config and bean lifecycle |
 
-Với lỗi phân giải tên, cần quan sát hostname thực sự đang được phân giải và instance đã chọn. Thiếu bộ lọc LoadBalancer là một khả năng, nhưng không phải nguyên nhân duy nhất của mọi lỗi DNS.
+For name resolution errors, observe the actual hostname being resolved and the selected instance. Missing the LoadBalancer filter is one possibility, though not the sole cause of every DNS error.
 
-Không bật all-namespaces để chữa tên dịch vụ sai. Cấu hình rộng hơn có thể đưa thêm các Service trùng tên hoặc không thuộc phạm vi nghiệp vụ vào danh sách tìm kiếm.
+Do not enable all-namespaces to fix a wrong service name. A broader scope can pull identically named Services or out-of-scope Services into the lookup list.
 
-Không ghi toàn bộ metadata vào log để chẩn đoán một cổng sai. Thông tin tối thiểu thường là service ID, host, port, trạng thái yêu cầu và định danh đối chiếu trong phạm vi vận hành được phép.
+Do not dump all metadata into logs to diagnose a wrong port. Minimal useful info typically includes service ID, host, port, request status, and a correlation ID within permitted operational boundaries.
 
-## 14. Khi nào tích hợp này hoàn thành?
+## 14. When is this integration complete?
 
-Tích hợp đạt mục tiêu khi bạn có thể lần theo một yêu cầu từ đầu đến cuối:
+Integration meets its goal when you can trace a request from start to finish:
 
-1. Mã nghiệp vụ gọi inventory-api bằng service ID.
-2. WebClient thực sự có hỗ trợ Spring Cloud LoadBalancer.
-3. Supplier lấy dữ liệu từ Kubernetes DiscoveryClient đã chọn.
-4. Discovery chỉ đọc namespace và tài nguyên được cấp quyền.
-5. ServiceInstance trỏ tới endpoint và cổng nghiệp vụ đúng.
-6. Caller kết nối được tới endpoint đó.
-7. Kết quả kiểm tra cho thấy các instance đủ điều kiện có thể nhận yêu cầu.
-8. Thay đổi Pod được phản ánh theo quá trình đồng bộ đã quan sát.
-9. Timeout và xử lý lỗi phù hợp với loại thao tác được gọi.
+1. Business code calls inventory-api using a service ID.
+2. WebClient actually has Spring Cloud LoadBalancer support.
+3. Supplier retrieves data from the chosen Kubernetes DiscoveryClient.
+4. Discovery reads only authorized namespaces and resources.
+5. ServiceInstance points to the correct endpoint and business port.
+6. The caller can connect to that endpoint.
+7. Verification results show eligible instances can receive requests.
+8. Pod changes are reflected through the observed synchronization process.
+9. Timeouts and error handling match the type of operation being called.
 
-ConfigMap và Secret có thể cung cấp một phần cấu hình của ứng dụng, còn Configuration Watcher có thể tham gia luồng cập nhật cấu hình được thiết kế riêng. Chúng không tự thay thế discovery, chọn instance hay chính sách an toàn khi thử lại yêu cầu.
+ConfigMap and Secret can supply part of the application configuration, and Configuration Watcher can participate in a separately designed configuration update flow. They do not replace discovery, instance selection, or safe retry policies.
 
-Giá trị của tích hợp nằm ở một luồng có thể giải thích và kiểm chứng: service ID đi vào HTTP client, danh sách instance đi vào LoadBalancer và một địa chỉ hợp lệ được chọn cho lần gọi. Chỉ giữ các tính năng bổ sung khi chúng phục vụ một nhu cầu cụ thể của ứng dụng triển khai.
+The value of the integration lies in an explainable, verifiable flow: a service ID enters the HTTP client, an instance list enters LoadBalancer, and a valid address is chosen for the call. Keep additional features only when they serve a specific requirement of the deployed application.

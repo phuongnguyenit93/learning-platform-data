@@ -1,103 +1,103 @@
-# Quan sát mô hình: Tương tác giữa span mô hình và span HTTP phía dưới
+# Model Observability: Interaction Between the Model Span and Underlying HTTP Spans
 
-## 1. Vì sao cần quan sát cả hai tầng?
+## 1. Why Observe Both Layers?
 
-Khi ứng dụng Spring AI gọi một nhà cung cấp mô hình, request có thể đi qua nhiều lớp: HTTP endpoint của ứng dụng, `ChatClient`, advisor/RAG, `ChatModel`, SDK và HTTP client của provider. Một span tổng cho biết thao tác mất bao lâu, nhưng chưa đủ để xác định thời gian nằm ở tầng model, SDK, mạng, gateway hay các bước khác trong pipeline.
+When a Spring AI application calls a model provider, a request may traverse multiple layers: the application's HTTP endpoint, `ChatClient`, advisors/RAG, `ChatModel`, the SDK, and the provider's HTTP client. A single overall span tells you how long the operation took, yet it is insufficient to pinpoint whether time was spent in the model layer, SDK, network, gateway, or other pipeline steps.
 
-Spring AI 2.1.0 cung cấp hai lớp quan sát quan trọng cho tích hợp OpenAI và Anthropic:
+Spring AI 2.1.0 provides two key observation layers for OpenAI and Anthropic integrations:
 
-- **Span mô hình:** `gen_ai.client.operation`, bao quanh lời gọi `ChatModel.call(...)` hoặc `ChatModel.stream(...)`, mang request parameters, response metadata và token usage.
-- **Span HTTP:** `okhttp.requests`, bao quanh từng HTTP attempt tới API provider, ghi nhận HTTP method, URI, status code và exception tags.
+- **Model span:** `gen_ai.client.operation`, wrapping `ChatModel.call(...)` or `ChatModel.stream(...)`, carrying request parameters, response metadata, and token usage.
+- **HTTP span:** `okhttp.requests`, wrapping each HTTP attempt to the provider API, recording HTTP method, URI, status code, and exception tags.
 
-Với lời gọi đồng bộ, span HTTP được lồng dưới span model. Anthropic streaming cũng giữ quan hệ này khi dùng client mặc định do Spring AI tạo. OpenAI streaming có một giới hạn riêng: HTTP span vẫn được ghi nhưng không được parent trực tiếp dưới model span, vì đường async của SDK làm mất observation context khi chuyển thread.
+For synchronous calls, the HTTP span is nested underneath the model span. Anthropic streaming also preserves this relationship when using the default client created by Spring AI. OpenAI streaming has a notable caveat: the HTTP span is still recorded, yet it is not parented directly under the model span because the SDK's async path loses the observation context when switching threads.
 
-Bài học thuộc chương **Quan sát mô hình** của module `SPRING_AI_EVALUATION_OBSERVABILITY`. Module kết hợp dataset, relevance, fact checking và kiểm thử RAG/tool calling với metrics, traces, chi phí và độ trễ. Hiểu quan hệ model/HTTP spans giúp xác định tầng gây chậm hoặc lỗi trước khi kết luận model hay prompt đã suy giảm chất lượng.
+This lesson belongs to the **Model Observability** chapter of the `SPRING_AI_EVALUATION_OBSERVABILITY` module. The module combines datasets, relevance, fact checking, and RAG/tool-calling testing with metrics, traces, cost, and latency. Understanding the relationship between model and HTTP spans helps identify which layer caused slowness or failure before concluding that a model or prompt degraded in quality.
 
-Sau bài học, bạn có thể:
+**After this lesson, you will be able to:**
 
-1. Phân biệt `gen_ai.client.operation` với `okhttp.requests`.
-2. Đọc quan hệ parent-child và ý nghĩa duration ở từng tầng.
-3. Giải thích khác biệt giữa OpenAI sync, OpenAI streaming, Anthropic sync/streaming và custom async client.
-4. Hiểu `traceparent` được truyền tới gateway/proxy như thế nào.
-5. Phân tích retry, HTTP status, exception và model metadata trong cùng request.
-6. Bật tracing bằng Spring Boot hoặc truyền `ObservationRegistry` khi cấu hình thủ công.
-7. Điều tra trường hợp HTTP span không nằm dưới model span mà không kết luận sai rằng instrumentation đã hỏng.
-8. Liên kết trace vận hành với chất lượng RAG, tool calling và bộ đánh giá.
+1. Distinguish `gen_ai.client.operation` from `okhttp.requests`.
+2. Read parent-child relationships and the meaning of duration at each layer.
+3. Explain the differences among OpenAI sync, OpenAI streaming, Anthropic sync/streaming, and custom async clients.
+4. Understand how `traceparent` is propagated to gateways and proxies.
+5. Analyze retries, HTTP statuses, exceptions, and model metadata within the same request.
+6. Enable tracing with Spring Boot or pass `ObservationRegistry` during manual configuration.
+7. Investigate cases where the HTTP span does not appear under the model span without wrongly concluding instrumentation is broken.
+8. Correlate operational traces with RAG quality, tool calling, and evaluation suites.
 
-## 2. Hai lớp quan sát nằm ở đâu trong luồng xử lý?
+## 2. Where Do the Two Observation Layers Sit in the Processing Flow?
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~mermaid
 flowchart TD
-    API["HTTP request của ứng dụng"] --> CLIENT["spring.ai.chat.client"]
+    API["Application HTTP request"] --> CLIENT["spring.ai.chat.client"]
     CLIENT --> ADV["Advisor / RAG / memory"]
     ADV --> MODEL["gen_ai.client.operation"]
     MODEL --> HTTP["okhttp.requests"]
     HTTP --> SDK["Provider API / gateway"]
-    SDK --> RESP["Response từ provider"]
-    MODEL --> METRICS["Model metrics và token usage"]
+    SDK --> RESP["Provider response"]
+    MODEL --> METRICS["Model metrics and token usage"]
     HTTP --> HTTPMETRICS["HTTP metrics / status / exception"]
-    CLIENT --> RESULT["Kết quả trả về ứng dụng"]
+    CLIENT --> RESULT["Result returned to application"]
 ~~~
 
-Sơ đồ là cấu trúc khái niệm. Trong trace thật, span chỉ xuất hiện khi lớp tương ứng được instrument; vector store, tool và HTTP server có thể tạo nhánh riêng. Không phải mọi implementation `ChatModel` đều dùng OkHttp hoặc xuất `okhttp.requests`.
+This diagram shows a conceptual structure. In a real trace, spans appear only when the corresponding layer is instrumented; vector stores, tools, and HTTP servers may create separate branches. Not all `ChatModel` implementations use OkHttp or emit `okhttp.requests`.
 
-| Tầng | Observation/span | Phạm vi đo |
+| Layer | Observation/Span | Scope Measured |
 | --- | --- | --- |
-| HTTP server ứng dụng | Server request observation | Thời gian end-to-end của endpoint |
-| `ChatClient` | `spring.ai.chat.client` | Thời gian thao tác client/framework |
-| Advisor | `spring.ai.advisor` | Thời gian advisor và các bước lồng bên trong |
-| `ChatModel` | `gen_ai.client.operation` | Thao tác model ở tầng Spring AI |
-| HTTP client OpenAI/Anthropic | `okhttp.requests` | Từng HTTP attempt tới provider hoặc endpoint tương thích |
-| Tool | `spring.ai.tool` | Thời gian thực thi tool callback |
+| Application HTTP server | Server request observation | End-to-end endpoint duration |
+| `ChatClient` | `spring.ai.chat.client` | Client/framework operation duration |
+| Advisor | `spring.ai.advisor` | Advisor duration and nested steps |
+| `ChatModel` | `gen_ai.client.operation` | Model operation at the Spring AI layer |
+| OpenAI/Anthropic HTTP client | `okhttp.requests` | Each HTTP attempt to the provider or compatible endpoint |
+| Tool | `spring.ai.tool` | Tool callback execution duration |
 
-Model span và HTTP span không phải hai tên cho cùng một phép đo. Model span phản ánh **một lần gọi model ở tầng Spring AI**; HTTP span phản ánh **một lần thử giao tiếp mạng**.
+The model span and HTTP span are not two names for the same measurement. The model span reflects **one model call at the Spring AI layer**; the HTTP span reflects **one network communication attempt**.
 
-## 3. Model span `gen_ai.client.operation` ghi nhận gì?
+## 3. What Does the Model Span `gen_ai.client.operation` Record?
 
-Spring AI tạo observation này khi gọi `ChatModel.call(...)` hoặc `ChatModel.stream(...)` ở implementation được hỗ trợ. Span có thể chứa:
+Spring AI creates this observation when calling `ChatModel.call(...)` or `ChatModel.stream(...)` on supported implementations. The span may contain:
 
 - Provider: `gen_ai.system`.
-- Model được yêu cầu: `gen_ai.request.model`.
-- Model được phản hồi báo về: `gen_ai.response.model`, nếu có.
+- Requested model: `gen_ai.request.model`.
+- Response-reported model: `gen_ai.response.model`, if available.
 - Operation name: `gen_ai.operation.name`.
-- Request parameters như temperature, top-p hoặc giới hạn token.
-- Response ID và finish reason khi provider cung cấp.
-- Token usage đầu vào, đầu ra, tổng và cache khi có.
-- Exception/error của thao tác model nếu lời gọi thất bại.
+- Request parameters such as temperature, top-p, or token limits.
+- Response ID and finish reason when provided.
+- Input, output, total, and cache token usage when available.
+- Model operation exception/error if the call failed.
 
-Model span trả lời câu hỏi: **“Lượt gọi model ở tầng Spring AI diễn ra thế nào?”**
+The model span answers: **"How did the model call at the Spring AI layer proceed?"**
 
-Nó hữu ích để so sánh latency và token usage giữa model/provider. Tuy nhiên, model span không nhất thiết cho biết từng HTTP attempt mất bao lâu hoặc nhận status code nào. Đó là lý do cần quan sát thêm tầng HTTP.
+It is useful for comparing latency and token usage across models/providers. However, the model span does not necessarily show how long each individual HTTP attempt took or which status code it received. That is why observing the HTTP layer is also necessary.
 
-## 4. HTTP span `okhttp.requests` ghi nhận gì?
+## 4. What Does the HTTP Span `okhttp.requests` Record?
 
-Trong tích hợp OpenAI và Anthropic được Spring AI 2.1.0 mô tả, HTTP span bao quanh **mỗi HTTP attempt** của SDK. Nó có thể cung cấp:
+In the OpenAI and Anthropic integrations described by Spring AI 2.1.0, the HTTP span wraps **each HTTP attempt** made by the SDK. It can provide:
 
-| Thuộc tính | Ý nghĩa điều tra |
+| Attribute | Diagnostic Meaning |
 | --- | --- |
-| HTTP method | Request dùng POST, GET hay method khác |
-| URI/host | Endpoint provider, gateway hoặc proxy |
-| HTTP status code | Kết quả HTTP của attempt |
-| Exception tags | Lỗi transport/client phát sinh trong attempt |
-| Trace context | Header `traceparent` được truyền trên request outbound |
+| HTTP method | Whether the request used POST, GET, or another method |
+| URI/host | Provider endpoint, gateway, or proxy |
+| HTTP status code | HTTP outcome of the attempt |
+| Exception tags | Transport/client error raised during the attempt |
+| Trace context | Outbound `traceparent` header propagated on the request |
 
-HTTP span trả lời câu hỏi: **“Lần giao tiếp mạng cụ thể này diễn ra thế nào?”**
+The HTTP span answers: **"How did this specific network exchange proceed?"**
 
-Ví dụ một model operation mất 2,4 giây, trong đó HTTP attempt mất 2,1 giây. Phần còn lại có thể gồm xử lý trước/sau HTTP, mapping request/response, SDK overhead, backoff hoặc công việc khác. Đây chỉ là cách đọc khái niệm; không được tự đặt tên hiệu số là “Spring AI overhead” nếu chưa instrument các thành phần đó.
+For instance, suppose a model operation takes 2.4 seconds, of which the HTTP attempt takes 2.1 seconds. The remainder may include pre/post-HTTP processing, request/response mapping, SDK overhead, backoff, or other work. This is only a conceptual way to read the numbers; do not label the difference "Spring AI overhead" without instrumenting those components.
 
-### 4.1. Không dùng một tầng thay cho tầng còn lại
+### 4.1. Do Not Substitute One Layer for the Other
 
-Nếu chỉ có HTTP span, bạn có thể xác định endpoint, status và exception nhưng khó biết lượt gọi thuộc model nào, vai trò answer hay judge, hoặc generation kết thúc ra sao.
+With only HTTP spans, you can see the endpoint, status, and exceptions, yet struggle to tell which model was used, whether the role was answer or judge, or how generation stopped.
 
-Nếu chỉ có model span, bạn có thể biết provider/model và tổng thời lượng model operation nhưng khó phân tích chi tiết từng HTTP attempt.
+With only model spans, you know the provider/model and overall model operation duration, yet struggle to inspect individual HTTP attempts.
 
-Không suy ra HTTP status từ finish reason; cũng không suy ra chất lượng câu trả lời từ HTTP 200.
+Do not infer HTTP status from finish reasons; likewise, do not infer answer quality from HTTP 200.
 
-## 5. Quan hệ parent-child trong lời gọi đồng bộ
+## 5. Parent-Child Relationship in Synchronous Calls
 
-Với lời gọi đồng bộ OpenAI hoặc Anthropic, trace thường có dạng:
+For synchronous OpenAI or Anthropic calls, a trace typically looks like:
 
 ~~~text
 POST /api/ask                         2.80 s
@@ -106,49 +106,49 @@ POST /api/ask                         2.80 s
       okhttp.requests                 2.08 s
 ~~~
 
-Các duration chỉ là số liệu giả định. Trong cấu trúc này:
+These durations are hypothetical figures. In this structure:
 
-- `gen_ai.client.operation` là parent của `okhttp.requests`.
-- HTTP span bắt đầu và kết thúc trong phạm vi model operation.
-- Trace UI có thể mở rộng model span để xem HTTP attempt bên dưới.
-- `traceparent` được truyền qua HTTP để hệ thống downstream có thể tiếp tục trace.
+- `gen_ai.client.operation` is the parent of `okhttp.requests`.
+- The HTTP span starts and finishes within the model operation's lifespan.
+- Trace UIs can expand the model span to inspect the underlying HTTP attempt.
+- `traceparent` is propagated over HTTP so downstream systems can continue the trace.
 
-**Không cộng duration parent và child.** Nếu model span là 2,20 giây và HTTP child là 2,08 giây, tổng không phải 4,28 giây. Thời gian child đã nằm trong khoảng thời gian của parent.
+**Do not sum parent and child durations.** If the model span is 2.20 seconds and the HTTP child is 2.08 seconds, the total is not 4.28 seconds. The child's duration is already contained inside the parent's duration.
 
-Chọn đúng span theo câu hỏi:
+Choose the right span for your question:
 
-- End-to-end latency: span server/API.
+- End-to-end latency: server/API span.
 - Client workflow latency: `spring.ai.chat.client`.
 - Model operation latency: `gen_ai.client.operation`.
 - HTTP attempt latency: `okhttp.requests`.
 
-## 6. OpenAI và Anthropic: điểm chung và khác biệt
+## 6. OpenAI and Anthropic: Similarities and Differences
 
-Spring AI 2.1.0 dùng SDK chính thức của từng provider và cấu hình OkHttp transport có instrumentation cho HTTP.
+Spring AI 2.1.0 uses each provider's official SDK and configures an instrumented OkHttp transport for HTTP.
 
-| Provider / chế độ | Model span | HTTP span | Quan hệ mặc định |
+| Provider / Mode | Model Span | HTTP Span | Default Relationship |
 | --- | --- | --- | --- |
-| OpenAI `call(...)` | Có | Có | HTTP span nằm dưới model span |
-| OpenAI `stream(...)` | Có | Có | HTTP span được ghi nhưng không parented dưới model span |
-| Anthropic `call(...)` | Có | Có | HTTP span nằm dưới model span |
-| Anthropic `stream(...)` với async client mặc định | Có | Có | HTTP span nằm dưới model span |
-| Anthropic streaming với custom async client | Có | Phụ thuộc client được cấu hình | Không nên giả định HTTP span nằm dưới model span |
+| OpenAI `call(...)` | Yes | Yes | HTTP span nested under model span |
+| OpenAI `stream(...)` | Yes | Yes | HTTP span recorded, not parented under model span |
+| Anthropic `call(...)` | Yes | Yes | HTTP span nested under model span |
+| Anthropic `stream(...)` with default async client | Yes | Yes | HTTP span nested under model span |
+| Anthropic streaming with custom async client | Yes | Depends on configured client | Do not assume HTTP span sits under model span |
 
-Một cây span khác nhau không nhất thiết có nghĩa một provider thiếu telemetry. Có thể đó là giới hạn của đường async/SDK.
+A differing span tree does not necessarily mean a provider lacks telemetry. It may simply reflect a limitation of the async/SDK execution path.
 
-## 7. OpenAI streaming: HTTP span được ghi nhưng không là child của model span
+## 7. OpenAI Streaming: HTTP Span Recorded Without Model Span as Parent
 
-Đây là ngoại lệ quan trọng trong Spring AI 2.1.0.
+This is an important exception in Spring AI 2.1.0.
 
-Với OpenAI streaming, SDK Java chuyển xử lý async sang `ForkJoinPool.commonPool()` trước khi gọi HTTP client của Spring AI. Tại ranh giới chuyển thread, observation context của thread gọi ban đầu bị mất. Vì vậy:
+With OpenAI streaming, the Java SDK offloads async processing to `ForkJoinPool.commonPool()` before invoking Spring AI's HTTP client. Across that thread switch, the calling thread's observation context is lost. Consequently:
 
-- `gen_ai.client.operation` vẫn được ghi.
-- `okhttp.requests` vẫn được ghi trong registry.
-- Timer/metrics vẫn được ghi.
-- Header `traceparent` vẫn được truyền trên request outbound.
-- Nhưng `okhttp.requests` **không được parent trực tiếp** dưới model span trong trace tree.
+- `gen_ai.client.operation` is still recorded.
+- `okhttp.requests` is still recorded in the registry.
+- Timers/metrics are still recorded.
+- The `traceparent` header is still propagated on outbound requests.
+- However, `okhttp.requests` is **not directly parented** under the model span in the trace tree.
 
-Sơ đồ minh họa:
+Illustrative diagram:
 
 ~~~text
 POST /api/stream
@@ -157,44 +157,44 @@ POST /api/stream
       (model stream lifecycle)
 
 okhttp.requests
-  HTTP attempt tới api.openai.com
-  (được ghi nhưng không parented dưới model span)
+  HTTP attempt to api.openai.com
+  (recorded but not parented under the model span)
 ~~~
 
-Vị trí hiển thị thực tế phụ thuộc trace backend. Tài liệu OpenAI của Spring AI khuyến nghị tìm span `okhttp.requests` theo host `api.openai.com`, sau đó đối chiếu với `gen_ai.client.operation` tương ứng bằng **trace ID hoặc khoảng thời gian**.
+Where it actually displays depends on the trace backend. Spring AI's OpenAI documentation recommends searching for `okhttp.requests` spans by host `api.openai.com`, then correlating with the corresponding `gen_ai.client.operation` using **trace ID or time window**.
 
-### 7.1. Quy trình tìm HTTP span của OpenAI streaming
+### 7.1. Workflow to Locate the HTTP Span for OpenAI Streaming
 
-1. Tìm `gen_ai.client.operation` theo provider, model, operation và thời điểm.
-2. Ghi lại trace ID, timestamp bắt đầu/kết thúc và model request.
-3. Tìm `okhttp.requests` trên toàn trace backend theo host `api.openai.com`.
-4. Đối chiếu trace ID nếu backend hiển thị cùng trace; nếu không, dùng timestamp và khoảng thời gian request.
-5. Xem status code, exception tags và số HTTP attempts.
-6. Đối chiếu token usage/finish reason ở model span hoặc response metadata.
-7. Ghi rõ rằng HTTP span đã được ghi nhưng quan hệ parent không được thể hiện.
+1. Find `gen_ai.client.operation` by provider, model, operation, and timestamp.
+2. Note the trace ID, start/end timestamps, and requested model.
+3. Search `okhttp.requests` across the entire trace backend for host `api.openai.com`.
+4. Correlate by trace ID if the backend displays them in the same trace; otherwise use timestamps and request time windows.
+5. Inspect status codes, exception tags, and HTTP attempt counts.
+6. Cross-check token usage and finish reason on the model span or response metadata.
+7. Explicitly note that the HTTP span was recorded even though the parent link was not preserved.
 
-Không dùng truy vấn chỉ tìm child spans của `gen_ai.client.operation` để kết luận OpenAI streaming không phát HTTP observations. Cách lọc đó có thể bỏ qua chính HTTP spans cần điều tra.
+Do not run a query filtering solely for child spans of `gen_ai.client.operation` and conclude that OpenAI streaming emits no HTTP observations. That filter will miss the exact HTTP spans you need to inspect.
 
-## 8. Anthropic streaming và custom async client
+## 8. Anthropic Streaming and Custom Async Clients
 
-Với client mặc định do Spring AI xây dựng, Anthropic streaming giữ HTTP span bên dưới `gen_ai.client.operation`. Tài liệu nêu một ngoại lệ: nếu tự truyền client async qua `AnthropicChatModel.builder().anthropicClientAsync(...)`, Spring AI tiếp tục sử dụng client đó, nhưng HTTP observations không được lồng dưới model observation theo cùng cách mặc định.
+With the default client built by Spring AI, Anthropic streaming keeps the HTTP span underneath `gen_ai.client.operation`. The documentation notes an exception: if you supply your own async client via `AnthropicChatModel.builder().anthropicClientAsync(...)`, Spring AI continues to use that client, yet HTTP observations are not nested under the model observation in the same default way.
 
-Khi tự cung cấp client, cần kiểm tra:
+When providing a custom client, verify:
 
-- Client có dùng HTTP transport được instrument bởi Spring AI không?
-- Có `ObservationRegistry` hoặc interceptor tương ứng không?
-- Có propagation `traceparent` trên request outbound không?
-- SDK tracing có đang bật song song với Spring AI instrumentation không?
-- Có tạo hai span cho cùng một HTTP attempt không?
+- Does the client use an HTTP transport instrumented by Spring AI?
+- Is an `ObservationRegistry` or corresponding interceptor wired?
+- Is `traceparent` propagated on outbound requests?
+- Is SDK tracing enabled in parallel with Spring AI instrumentation?
+- Are two spans being created for the same HTTP attempt?
 
-Spring AI tắt OpenTelemetry spans của Anthropic SDK trong các client **do Spring AI tự tạo**, vì observations model và HTTP đã bao phủ các request. Nếu bạn tự tạo client và truyền vào builder, cấu hình tracing SDK của client đó được giữ nguyên. Nếu bật cả hai cơ chế, hãy kiểm tra trace tree để tránh spans trùng lặp hoặc hai hệ quy chiếu khó ghép.
+Spring AI disables the Anthropic SDK's built-in OpenTelemetry spans in clients **created by Spring AI itself**, because the model and HTTP observations already cover those requests. If you construct a client yourself and pass it into the builder, that client's SDK tracing configuration stays intact. If both mechanisms are active, inspect the trace tree to avoid duplicate spans or conflicting hierarchies that are hard to correlate.
 
-## 9. `traceparent`: nối trace từ ứng dụng tới gateway/provider
+## 9. `traceparent`: Connecting Traces from Application to Gateway/Provider
 
-W3C Trace Context dùng header `traceparent` để truyền ngữ cảnh trace giữa các dịch vụ. HTTP client instrumentation của Spring AI gửi header này trên request tới provider, AI gateway, proxy hoặc inference server tương thích.
+W3C Trace Context uses the `traceparent` header to propagate trace context across services. Spring AI's HTTP client instrumentation sends this header on requests to compatible providers, AI gateways, proxies, or inference servers.
 
 ~~~text
-Ứng dụng Spring Boot
+Spring Boot application
   |
   | traceparent: 00-<trace-id>-<parent-id>-<flags>
   v
@@ -205,31 +205,31 @@ OkHttp client (Spring AI)
 AI Gateway / Proxy / Inference server
   |
   v
-Downstream service spans (nếu hệ thống nhận và xuất trace)
+Downstream service spans (if the system receives and exports traces)
 ~~~
 
-Việc gửi header **không đảm bảo** provider sẽ xuất span server-side hoặc hiển thị chúng trong cùng backend. Hệ thống đích cần hỗ trợ W3C propagation, xuất spans và gửi chúng về trace backend có thể liên kết.
+Sending the header **does not guarantee** the provider will emit server-side spans or display them in the same backend. The destination system must support W3C propagation, emit spans, and export them to a trace backend that can join them.
 
-### 9.1. Anthropic server-side spans
+### 9.1. Anthropic Server-Side Spans
 
-Claude API có thể xuất span phía server, ví dụ `anthropic.messages.create`. Theo tài liệu Spring AI, vì request có `traceparent`, các spans này có thể xuất hiện dưới `okhttp.requests` trong cùng trace nếu telemetry phía Anthropic và ứng dụng cùng gửi về một observability platform.
+The Claude API can emit server-side spans, such as `anthropic.messages.create`. According to Spring AI docs, because requests carry `traceparent`, these spans can appear beneath `okhttp.requests` in the same trace if both Anthropic's telemetry and your application export to the same observability platform.
 
-Một số điều kiện:
+Key prerequisites:
 
-- Tổ chức cấu hình telemetry destination ở Claude Console.
-- Ứng dụng và Anthropic xuất traces về cùng nền tảng.
-- Tài liệu hướng dẫn lọc `service.name=claude-platform`.
-- Claude API tuân theo sampled flag trong `traceparent`; request không được sample ở ứng dụng thì server-side span cũng không được xuất.
-- Nếu dùng B3 propagation, cần bật thêm W3C propagation để Anthropic nhận `traceparent`.
-- Claude Platform trên AWS chưa đọc `traceparent` theo tài liệu hiện hành được tham chiếu; spans của các request này có thể bắt đầu trace riêng.
+- The organization configures a telemetry destination in the Claude Console.
+- The application and Anthropic export traces to the same platform.
+- Documentation suggests filtering by `service.name=claude-platform`.
+- The Claude API honors the sampled flag in `traceparent`; requests unsampled by the application will not emit server-side spans either.
+- If using B3 propagation, also enable W3C propagation so Anthropic receives `traceparent`.
+- Claude Platform on AWS does not yet read `traceparent` per the referenced current documentation; spans for those requests may start a separate trace.
 
-Đây là telemetry phía provider, **không phải** HTTP span `okhttp.requests` do Spring AI tạo. Hai phía bổ sung cho nhau: một bên mô tả request rời ứng dụng, bên kia mô tả xử lý tại provider.
+This is provider-side telemetry, **not** the `okhttp.requests` HTTP span created by Spring AI. The two sides complement each other: one describes the request leaving the application, while the other describes processing at the provider.
 
-## 10. Retry: một model operation có thể có nhiều HTTP attempts
+## 10. Retries: One Model Operation Can Have Multiple HTTP Attempts
 
-Một lời gọi model có thể phải thử HTTP nhiều lần do rate limit, lỗi tạm thời hoặc retry policy của SDK. HTTP observation được tạo cho **mỗi HTTP attempt**; model observation bao quanh thao tác model ở tầng Spring AI.
+A single model call may make multiple HTTP attempts due to rate limits, transient errors, or SDK retry policies. An HTTP observation is created for **each HTTP attempt**; the model observation wraps the model operation at the Spring AI layer.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
 gen_ai.client.operation                3.4 s
@@ -240,24 +240,24 @@ gen_ai.client.operation                3.4 s
   okhttp.requests                      0.8 s  HTTP 200
 ~~~
 
-Cấu trúc thực tế phụ thuộc SDK, retry policy và provider adapter. Ví dụ minh họa rằng một model operation có thể liên quan nhiều HTTP attempts, còn thời gian chờ backoff không nhất thiết nằm trong HTTP span của một attempt.
+Actual structure depends on the SDK, retry policy, and provider adapter. The example illustrates that one model operation can involve multiple HTTP attempts, while backoff waiting time is not necessarily enclosed inside a single attempt's HTTP span.
 
-Khi phân tích:
+When analyzing:
 
-- Đếm `gen_ai.client.operation` để biết số thao tác model ở tầng Spring AI.
-- Đếm `okhttp.requests` để biết số HTTP attempts được instrument.
-- Đọc status/exception trên từng HTTP span.
-- Kiểm tra retry policy ở cả Spring AI và SDK, tránh hai lớp retry nhân số attempt.
-- Không xem HTTP 429/503 của attempt đầu là kết quả cuối nếu lần retry sau thành công.
-- Không cộng thời lượng model và HTTP để ra latency tổng.
+- Count `gen_ai.client.operation` for model operations at the Spring AI layer.
+- Count `okhttp.requests` for instrumented HTTP attempts.
+- Inspect status/exception tags on each HTTP span.
+- Review retry policies in both Spring AI and the SDK to prevent two retry layers from multiplying attempts.
+- Do not treat an HTTP 429/503 on the first attempt as the final outcome if a later retry succeeded.
+- Do not sum model duration and HTTP duration to get total latency.
 
-Nếu retry nằm bên trong SDK, một model observation có thể chứa nhiều HTTP attempts. Nếu ứng dụng gọi lại `ChatModel` ở tầng ngoài, có thể xuất hiện nhiều model observations. Cần xác định **retry ở tầng nào** trước khi tính error rate.
+If retries happen inside the SDK, one model observation may contain multiple HTTP attempts. If the application re-invokes `ChatModel` at an outer layer, multiple model observations may appear. Determine **at which layer retries occur** before computing error rates.
 
-## 11. Cấu hình observability trong Spring Boot
+## 11. Configuring Observability in Spring Boot
 
-Theo tài liệu Spring AI 2.1.0, trong Spring Boot, khi có `spring-boot-starter-actuator` và tracing bridge như `micrometer-tracing-bridge-otel` hoặc `micrometer-tracing-bridge-brave`, hai lớp observations của OpenAI/Anthropic được wiring tự động.
+According to Spring AI 2.1.0 docs, in Spring Boot, when `spring-boot-starter-actuator` and a tracing bridge such as `micrometer-tracing-bridge-otel` or `micrometer-tracing-bridge-brave` are present, both observation layers for OpenAI/Anthropic are wired automatically.
 
-Ví dụ cấu hình ứng dụng:
+Example application configuration:
 
 ~~~yaml
 management:
@@ -270,13 +270,13 @@ management:
       probability: 1.0
 ~~~
 
-`probability: 1.0` chỉ phù hợp cho demo hoặc tải thử có kiểm soát để quan sát toàn bộ traces. Production cần chọn sampling policy theo lưu lượng, chi phí lưu trữ và yêu cầu điều tra. Cấu hình này không tự tạo Prometheus server hoặc trace backend; exporter/collector phải được cấu hình theo nền tảng đang dùng.
+`probability: 1.0` is suitable only for demos or controlled load tests to inspect every trace. Production needs a sampling policy tailored to traffic volume, storage cost, and diagnostic needs. This configuration does not automatically provision a Prometheus server or trace backend; configure exporters/collectors according to your platform.
 
-Dependencies cụ thể phụ thuộc Spring Boot version và tracing bridge được quản lý qua BOM. Không trộn artifact names giữa các major version của Spring Boot.
+Exact dependencies depend on your Spring Boot version and tracing bridge managed through a BOM. Do not mix artifact names across Spring Boot major versions.
 
-### 11.1. Ứng dụng không dùng Spring Boot
+### 11.1. Non-Spring Boot Applications
 
-Khi tự tạo model ngoài auto-configuration, truyền `ObservationRegistry` vào builder.
+When constructing models manually outside auto-configuration, pass `ObservationRegistry` into the builder.
 
 OpenAI:
 
@@ -296,11 +296,11 @@ AnthropicChatModel chatModel = AnthropicChatModel.builder()
         .build();
 ~~~
 
-`observationRegistry` phải được cấu hình cùng observation handlers/tracing bridge phù hợp. Chỉ truyền một registry không có tracing handler thì chưa chắc có trace spans được xuất đến backend. Cần phân biệt **observation được tạo** với **trace exporter nhận dữ liệu**.
+`observationRegistry` must be configured with the appropriate observation handlers and tracing bridge. Passing a registry with no tracing handler does not guarantee trace spans reach a backend. Distinguish **observations being created** from **the trace exporter receiving data**.
 
-### 11.2. Connection-pool metrics là phần bổ sung
+### 11.2. Connection-Pool Metrics Are Complementary
 
-Spring AI có thể bind OkHttp connection-pool gauges, ví dụ:
+Spring AI can bind OkHttp connection-pool gauges, for example:
 
 ~~~text
 okhttp.pool.connection.count
@@ -308,11 +308,11 @@ okhttp.pool.connection.count
   client.kind=sync | async
 ~~~
 
-Các gauges này hỗ trợ điều tra pool saturation, concurrency và tái sử dụng kết nối. Chúng không thay thế HTTP spans theo từng request và không bắt buộc để tạo parent-child tracing. Tài liệu OpenAI/Anthropic mô tả tùy chọn bật connection-pool metrics qua cấu hình model tương ứng; mặc định chúng tắt.
+These gauges help investigate pool saturation, concurrency, and connection reuse. They do not replace per-request HTTP spans and are not required for parent-child tracing. OpenAI/Anthropic docs describe enabling connection-pool metrics through the corresponding model configuration; they are off by default.
 
-## 12. Đọc trace để xác định tầng chậm
+## 12. Reading Traces to Identify Slow Layers
 
-Giả sử trace đồng bộ minh họa:
+Suppose an illustrative synchronous trace looks like:
 
 ~~~text
 POST /api/ask                                      2.90 s
@@ -324,36 +324,36 @@ POST /api/ask                                      2.90 s
     spring.ai.tool (lookupPolicy)                  0.12 s
 ~~~
 
-Đây là số liệu giả định. Hãy đọc theo thứ tự:
+These numbers are hypothetical. Read them in order:
 
-1. **Endpoint:** tổng thời gian người dùng chờ.
-2. **ChatClient:** thời gian ở tầng điều phối.
-3. **Advisor/vector store:** thời gian lấy context.
-4. **Model span:** thời gian thao tác model.
-5. **HTTP child:** thời gian attempt tới provider.
-6. **Tool span:** thời gian công cụ thực thi.
+1. **Endpoint:** total time the user waited.
+2. **ChatClient:** time at the orchestration layer.
+3. **Advisor/vector store:** time spent fetching context.
+4. **Model span:** time of the model operation.
+5. **HTTP child:** time of the attempt to the provider.
+6. **Tool span:** time spent executing the tool.
 
-Nếu model span chậm và HTTP span chiếm phần lớn thời gian, điều tra network/provider, gateway, server latency và retry. Nếu model span chậm nhưng HTTP span ngắn, kiểm tra phần xử lý SDK, mapping, backoff hoặc các bước chưa được instrument. Nếu ChatClient chậm nhưng model span ngắn, kiểm tra advisor, retrieval, tool và post-processing.
+If the model span is slow and the HTTP span accounts for most of it, investigate network/provider, gateway, server latency, and retries. If the model span is slow yet the HTTP span is short, inspect SDK processing, mapping, backoff, or uninstrumented steps. If `ChatClient` is slow while the model span is short, inspect advisors, retrieval, tools, and post-processing.
 
-**Không lấy model duration trừ HTTP duration rồi đặt tên “Spring AI overhead”** nếu có nhiều HTTP attempts, asynchronous work hoặc span chưa đầy đủ. Đó chỉ là phần thời gian chưa được giải thích bằng HTTP span đang xem.
+**Do not subtract HTTP duration from model duration and call it "Spring AI overhead"** when multiple HTTP attempts, asynchronous work, or incomplete spans may exist. It is merely the portion of time not explained by the HTTP span currently under view.
 
-## 13. Đọc lỗi ở hai tầng
+## 13. Reading Errors at Both Layers
 
-| Tình huống | HTTP span | Model span | Diễn giải |
+| Scenario | HTTP Span | Model Span | Interpretation |
 | --- | --- | --- | --- |
-| HTTP 200 và model trả response | Có status 200 | Thường hoàn tất bình thường | API call thành công; nội dung vẫn cần đánh giá |
-| HTTP 429 rồi retry thành công | Nhiều attempts, status khác nhau | Có thể kết thúc thành công | Điều tra quota/retry, không coi attempt đầu là kết quả cuối |
-| Timeout/network error | Có thể có exception tag, không có status | Có thể kết thúc bằng exception | Lỗi transport hoặc deadline |
-| Provider trả HTTP 400 | Có status 400 | Có thể có exception | Request/model options không hợp lệ hoặc bị từ chối |
-| HTTP 200 nhưng response mapping lỗi | HTTP request thành công | Model layer có thể lỗi khi xử lý response | Kiểm tra SDK/adapter/deserialization |
-| HTTP 200 và relevance fail | HTTP thành công | Model call có thể thành công | Vấn đề chất lượng nội dung/context/rubric |
-| Model yêu cầu tool call | HTTP model call thành công | Có finish reason tool call | Tool execution được quan sát ở span khác |
+| HTTP 200 and model returns response | Status 200 | Usually finishes normally | API call succeeded; content still needs evaluation |
+| HTTP 429 followed by successful retry | Multiple attempts, differing statuses | May finish successfully | Investigate quota/retries; do not treat the first attempt as final |
+| Timeout/network error | May have exception tag, no status | May end with exception | Transport or deadline error |
+| Provider returns HTTP 400 | Status 400 | May have exception | Invalid or rejected request/model options |
+| HTTP 200 yet response mapping fails | HTTP request succeeded | Model layer may error processing response | Inspect SDK/adapter/deserialization |
+| HTTP 200 and relevance fails | HTTP succeeded | Model call may succeed | Content/context/rubric quality issue |
+| Model requests a tool call | HTTP model call succeeded | Has tool-call finish reason | Tool execution observed in another span |
 
-HTTP status thành công không chứng minh câu trả lời đúng. Model exception cũng không phải lúc nào cung cấp đủ thông tin để biết HTTP attempt nào thất bại; hãy xem cả hai lớp spans và logs đã được bảo vệ.
+A successful HTTP status does not prove the answer is accurate. A model exception also does not always tell you which HTTP attempt failed; inspect both span layers and protected logs.
 
-## 14. Không nhầm latency HTTP với latency người dùng
+## 14. Do Not Confuse HTTP Latency with User Latency
 
-Một request có thể có nhiều model calls do tool calling, evaluator hoặc retry:
+A single request can perform multiple model calls due to tool calling, evaluators, or retries:
 
 ~~~text
 ChatClient request
@@ -367,133 +367,133 @@ ChatClient request
       okhttp.requests #3
 ~~~
 
-Một user request không tương đương một HTTP request hay một model call. Khi tính latency:
+One user request does not equal one HTTP request or one model call. When measuring latency:
 
-- **End-to-end:** span server/API.
+- **End-to-end:** server/API span.
 - **ChatClient workflow:** `spring.ai.chat.client`.
-- **Mỗi model call:** `gen_ai.client.operation`.
-- **Mỗi HTTP attempt:** `okhttp.requests`.
+- **Per model call:** `gen_ai.client.operation`.
+- **Per HTTP attempt:** `okhttp.requests`.
 - **Tool execution:** `spring.ai.tool`.
 
-Các span lồng nhau đo các phạm vi thời gian khác nhau. Không cộng duration parent-child; không lấy HTTP attempts làm mẫu số của user request rate.
+Nested spans measure different time scopes. Never sum parent-child durations; never use HTTP attempts as the denominator for user request rate.
 
-### 14.1. Streaming và time to first token
+### 14.1. Streaming and Time to First Token
 
-Một stream có thể trả chunk đầu sớm nhưng tiếp tục chạy lâu. HTTP span không nhất thiết đo riêng **time to first token (TTFT)**; nó đo HTTP request/response theo vòng đời client. Model stream observation cũng không thay thế mốc thời gian chunk đầu được instrument riêng.
+A stream may emit its first chunk early yet continue running for a long time. The HTTP span does not specifically measure **time to first token (TTFT)**; it measures the HTTP request/response over the client lifecycle. Nor does the model stream observation replace a separately instrumented first-chunk timestamp.
 
-Nếu sản phẩm cần TTFT:
+If the product needs TTFT:
 
-1. Ghi thời điểm bắt đầu subscribe.
-2. Ghi thời điểm chunk đầu tiên chứa text hiển thị.
-3. Ghi thời điểm stream hoàn tất hoặc bị hủy.
-4. Tách `onComplete`, `onError` và `cancel`.
-5. Không lấy timestamp HTTP response headers làm TTFT nếu text đầu tiên đến sau đó.
+1. Record the subscription start timestamp.
+2. Record the timestamp of the first chunk containing displayable text.
+3. Record the timestamp when the stream completes or is canceled.
+4. Separate `onComplete`, `onError`, and `cancel`.
+5. Do not treat the HTTP response headers timestamp as TTFT if the first text token arrives later.
 
-## 15. Tùy chỉnh HTTP client: giữ instrumentation khi thay đổi transport
+## 15. Customizing the HTTP Client: Preserving Instrumentation When Changing Transport
 
-Spring AI cho phép tùy chỉnh HTTP client builder của provider. OpenAI có `OpenAiHttpClientBuilderCustomizer`; Anthropic có `AnthropicHttpClientBuilderCustomizer`. Các hook này dùng để thêm interceptor, cấu hình proxy/SSL, pool hoặc dispatcher executor.
+Spring AI allows customizing provider HTTP client builders. OpenAI has `OpenAiHttpClientBuilderCustomizer`; Anthropic has `AnthropicHttpClientBuilderCustomizer`. These hooks let you add interceptors, configure proxies/SSL, connection pools, or dispatcher executors.
 
-Khi tùy chỉnh:
+When customizing:
 
-- Bắt đầu từ builder do Spring AI cung cấp để giữ defaults và observation interceptor.
-- Nếu thay transport/client hoàn toàn, xác minh lại HTTP observation và `traceparent` propagation.
-- Không tạo interceptor ghi raw prompt hoặc authorization headers.
-- Với Anthropic customizer, tài liệu nêu customizer được gọi hai lần cho mỗi model — một lần cho sync client và một lần cho async client. Code customizer cần idempotent.
-- Nếu truyền custom Anthropic async client qua `anthropicClientAsync(...)`, kiểm tra riêng quan hệ span cho streaming.
-- Nếu bật SDK OpenTelemetry spans song song với Spring AI observations, kiểm tra duplicate spans trước khi triển khai.
+- Start from the builder provided by Spring AI to preserve defaults and observation interceptors.
+- If replacing the transport/client entirely, re-verify HTTP observations and `traceparent` propagation.
+- Never add an interceptor that logs raw prompts or authorization headers.
+- For the Anthropic customizer, the documentation notes it is invoked twice per model — once for the sync client and once for the async client. Customizer code must be idempotent.
+- If passing a custom Anthropic async client via `anthropicClientAsync(...)`, separately verify span relationships for streaming.
+- If enabling SDK OpenTelemetry spans alongside Spring AI observations, check for duplicate spans before deploying.
 
-Không bỏ instrumentation mặc định chỉ để đổi timeout hoặc proxy nếu builder customizer đã hỗ trợ các cấu hình đó.
+Do not discard default instrumentation merely to change a timeout or proxy if the builder customizer already supports those settings.
 
-## 16. Bảo vệ dữ liệu trong HTTP spans và traces
+## 16. Protecting Data in HTTP Spans and Traces
 
-HTTP span cần host, method, status và exception để điều tra. Nhưng URI, headers hoặc exception message có thể chứa dữ liệu nhạy cảm tùy cấu hình gateway.
+HTTP spans need host, method, status, and exceptions for diagnostics. However, URIs, headers, or exception messages can contain sensitive data depending on gateway configuration.
 
-Nguyên tắc:
+Principles:
 
-- Không ghi API key, bearer token hoặc authorization headers.
-- Không ghi raw prompt, response, tài liệu RAG hay tool arguments chỉ để nối spans.
-- Kiểm tra URI và custom headers trước khi xuất telemetry.
-- Dùng trace ID để nối logs đã redaction; không dùng user ID làm metric label.
-- Giới hạn quyền truy cập trace backend và thời hạn lưu.
-- Giữ prompt/completion logging tắt nếu không có nhu cầu debug được phê duyệt.
+- Never log API keys, bearer tokens, or authorization headers.
+- Never record raw prompts, responses, RAG documents, or tool arguments just to link spans.
+- Inspect URIs and custom headers before exporting telemetry.
+- Use trace IDs to correlate redacted logs; never use user IDs as metric labels.
+- Restrict trace backend access permissions and retention periods.
+- Keep prompt/completion logging disabled unless there is an approved debugging need.
 
-Spring AI không xuất prompt/completion mặc định vì chúng có thể lớn và nhạy cảm. Bật nội dung chỉ khi có mục đích cụ thể, redaction, phân quyền và chính sách lưu giữ.
+Spring AI does not emit prompt/completion content by default because they can be large and sensitive. Enable content logging only with a specific purpose, redaction, access controls, and retention policies.
 
-## 17. Quy trình điều tra khi không thấy HTTP span dưới model span
+## 17. Investigation Workflow When No HTTP Span Appears Under the Model Span
 
-1. Xác định provider và phiên bản Spring AI/SDK.
-2. Kiểm tra model span `gen_ai.client.operation` có được ghi không.
-3. Tìm `okhttp.requests` trên toàn trace backend, không chỉ lọc child spans.
-4. Kiểm tra request là sync hay streaming.
-5. Với OpenAI streaming, tìm host `api.openai.com` và tương quan bằng trace ID/timestamp.
-6. Với Anthropic, kiểm tra có truyền custom async client qua builder hay không.
-7. Kiểm tra custom HTTP client có giữ Spring AI instrumentation không.
-8. Kiểm tra tracing bridge, `ObservationRegistry`, sampling và exporter.
-9. Kiểm tra downstream `traceparent` propagation và backend có gộp spans không.
-10. Kết luận riêng: span không được tạo, span không được export, hay span được ghi nhưng parent relation bị mất.
+1. Identify the provider and Spring AI/SDK versions.
+2. Check whether the model span `gen_ai.client.operation` was recorded.
+3. Search `okhttp.requests` across the entire trace backend, not only child spans.
+4. Check whether the request was synchronous or streaming.
+5. For OpenAI streaming, search by host `api.openai.com` and correlate using trace ID/timestamp.
+6. For Anthropic, check whether a custom async client was passed via the builder.
+7. Check whether any custom HTTP client preserved Spring AI instrumentation.
+8. Check the tracing bridge, `ObservationRegistry`, sampling, and exporter.
+9. Check downstream `traceparent` propagation and whether the backend joins spans.
+10. Conclude distinctly: span not created, span not exported, or span recorded without a parent link.
 
-Ba trường hợp này cần cách xử lý khác nhau. **Không thấy child span trong UI chưa chứng minh HTTP request không diễn ra.**
+These three cases require different fixes. **Not seeing a child span in the UI does not prove the HTTP request never occurred.**
 
-### 17.1. Ma trận triệu chứng
+### 17.1. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xác minh |
+| Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| Có model span, không thấy HTTP span | Provider/transport không được instrument hoặc trace bị filter | Tìm `okhttp.requests` toàn backend, kiểm tra custom client |
-| OpenAI sync có child, streaming không có | Giới hạn async context propagation | Tương quan HTTP span bằng host, trace ID hoặc timestamp |
-| Anthropic streaming custom async bị tách | Client async do ứng dụng cung cấp | Kiểm tra `anthropicClientAsync(...)` và instrumentation |
-| Có HTTP span nhưng không có model span | HTTP client được gọi ngoài ChatModel hoặc model span bị filter | Kiểm tra trace context và code path |
-| Có hai HTTP spans giống nhau cho một request | Retry, duplicate instrumentation hoặc SDK spans | So timestamp, attributes và cấu hình tracing |
-| Model span lâu hơn HTTP span nhiều | Backoff, xử lý SDK/response, async work hoặc span chưa đầy đủ | Xem retries và các span liên quan |
-| Không có server-side spans | Provider không hỗ trợ hoặc chưa cấu hình telemetry | Kiểm tra provider console và W3C propagation |
-| HTTP 200 nhưng evaluation fail | API thành công nhưng nội dung không đạt | Xem answer, context, relevance và fact-check verdict |
-| Span không cùng trace ID | Context propagation, sampling hoặc backend khác nhau | Kiểm tra `traceparent`, W3C/B3 và collector |
+| Model span exists, no HTTP span visible | Provider/transport uninstrumented or trace filtered | Search `okhttp.requests` globally, check custom clients |
+| OpenAI sync has child, streaming does not | Async context propagation limitation | Correlate HTTP span by host, trace ID, or timestamp |
+| Anthropic streaming custom async is detached | Application-provided async client | Inspect `anthropicClientAsync(...)` and instrumentation |
+| HTTP span exists without model span | HTTP client called outside ChatModel or model span filtered | Check trace context and code path |
+| Two identical HTTP spans for one request | Retries, duplicate instrumentation, or SDK spans | Compare timestamps, attributes, and tracing config |
+| Model span much longer than HTTP span | Backoff, SDK/response processing, async work, or missing spans | Check retries and related spans |
+| No server-side spans | Provider unsupported or telemetry unconfigured | Check provider console and W3C propagation |
+| HTTP 200 yet evaluation fails | API succeeded but content fell short | Inspect answer, context, relevance, and fact-check verdict |
+| Spans lack matching trace ID | Different context propagation, sampling, or backends | Check `traceparent`, W3C/B3, and collector |
 
-## 18. Bài tập thực hành
+## 18. Hands-On Exercises
 
-### Bài 1. Quan sát lời gọi đồng bộ
+### Exercise 1. Observing a Synchronous Call
 
-Bật Actuator và tracing bridge trong Spring Boot. Gọi OpenAI `ChatModel.call(...)`, tìm `gen_ai.client.operation` và `okhttp.requests`. Ghi provider, model, HTTP status và duration của từng span. Xác nhận HTTP span là child của model span.
+Enable Actuator and a tracing bridge in Spring Boot. Call OpenAI `ChatModel.call(...)`, then locate `gen_ai.client.operation` and `okhttp.requests`. Record provider, model, HTTP status, and duration of each span. Confirm the HTTP span is a child of the model span.
 
-### Bài 2. So sánh OpenAI streaming
+### Exercise 2. Comparing OpenAI Streaming
 
-Thực hiện cùng prompt qua `ChatModel.stream(...)`. Tìm HTTP spans trên toàn backend, kể cả spans không nằm dưới model span. So sánh sync và streaming; giải thích vai trò của `ForkJoinPool.commonPool()` trong việc mất observation context.
+Run the same prompt through `ChatModel.stream(...)`. Search HTTP spans across the entire backend, including spans not nested under the model span. Compare sync and streaming; explain the role of `ForkJoinPool.commonPool()` in losing observation context.
 
-### Bài 3. Anthropic streaming
+### Exercise 3. Anthropic Streaming
 
-Thực hiện Anthropic streaming với client mặc định Spring AI. Xác nhận HTTP span nằm dưới model span. Nếu thử custom async client trong môi trường riêng, ghi lại sự khác nhau và không giả định parent relation mặc định còn nguyên.
+Run Anthropic streaming with Spring AI's default client. Confirm the HTTP span sits under the model span. If testing a custom async client in a separate environment, note the difference and do not assume the default parent relationship remains intact.
 
-### Bài 4. Kiểm tra traceparent
+### Exercise 4. Inspecting traceparent
 
-Gọi một AI gateway do bạn kiểm soát. Xác nhận request mang W3C `traceparent`, sau đó cấu hình gateway xuất server-side span vào cùng trace backend. So sánh trace trước và sau khi gateway hỗ trợ propagation.
+Call an AI gateway under your control. Confirm the request carries W3C `traceparent`, then configure the gateway to export server-side spans to the same trace backend. Compare traces before and after the gateway supports propagation.
 
-### Bài 5. Mô phỏng retry
+### Exercise 5. Simulating Retries
 
-Tạo một test endpoint trả lỗi tạm thời rồi thành công. Quan sát số HTTP attempts và số model operations. Xác định retry nằm trong SDK, Spring AI hay application layer. Không kết luận số HTTP spans luôn bằng số model spans.
+Create a test endpoint that returns transient errors before succeeding. Observe the count of HTTP attempts and model operations. Determine whether retries live in the SDK, Spring AI, or application layer. Never assume HTTP span count always equals model span count.
 
-### Bài 6. Phân tích một request RAG
+### Exercise 6. Analyzing a RAG Request
 
-Tạo một request gồm retrieval, model call và tool callback. Đọc span API, ChatClient, advisor, vector store, model, HTTP và tool. Xác định tầng chiếm nhiều thời gian nhất mà không cộng trùng parent/child durations.
+Build a request involving retrieval, a model call, and a tool callback. Read the API, ChatClient, advisor, vector store, model, HTTP, and tool spans. Identify which layer took the most time without double-counting parent/child durations.
 
-### Bài 7. Điều tra trace thiếu child span
+### Exercise 7. Investigating a Trace Missing a Child Span
 
-Cho một trace có `gen_ai.client.operation` nhưng không thấy `okhttp.requests` bên dưới. Thực hiện quy trình chẩn đoán phần 17: kiểm tra provider, streaming, custom client, sampling, registry và trace backend. Viết kết luận phân biệt “không có span” với “không có parent link”.
+Given a trace containing `gen_ai.client.operation` without `okhttp.requests` underneath, follow the diagnostic workflow in Section 17: inspect provider, streaming, custom client, sampling, registry, and trace backend. Write a conclusion distinguishing "no span" from "no parent link."
 
-## 19. Tổng kết
+## 19. Summary
 
-Trong Spring AI 2.1.0, `gen_ai.client.operation` và `okhttp.requests` quan sát hai tầng khác nhau:
+In Spring AI 2.1.0, `gen_ai.client.operation` and `okhttp.requests` observe two distinct layers:
 
-- **Model span** đo thao tác `ChatModel` ở tầng Spring AI và mang model metadata/token usage.
-- **HTTP span** đo từng HTTP attempt tới OpenAI/Anthropic, gồm method, URI, status và exception tags.
-- Với sync calls, HTTP span được lồng dưới model span. Anthropic streaming mặc định cũng giữ quan hệ này.
-- OpenAI streaming ghi HTTP span nhưng không parented dưới model span do async SDK chuyển thread và làm mất observation context. Anthropic streaming dùng custom async client cũng có ngoại lệ.
-- `traceparent` cho phép downstream gateway/provider tiếp tục trace nếu họ hỗ trợ W3C propagation và xuất dữ liệu vào backend tương thích.
+- **The model span** measures the `ChatModel` operation at the Spring AI layer and carries model metadata and token usage.
+- **The HTTP span** measures each HTTP attempt to OpenAI/Anthropic, including method, URI, status, and exception tags.
+- For sync calls, the HTTP span is nested under the model span. Default Anthropic streaming preserves this relationship as well.
+- OpenAI streaming records the HTTP span without parenting it under the model span because the async SDK switches threads and loses the observation context. Anthropic streaming with a custom async client also has an exception.
+- `traceparent` allows downstream gateways/providers to continue the trace if they support W3C propagation and export to a compatible backend.
 
-Chọn đúng tầng span để đọc latency, retry và lỗi; giữ nguyên khác biệt giữa model operation, HTTP attempt và request người dùng. Khi ghép traces với retrieval, tool execution, dataset và kết quả relevance/fact checking, bạn có thể xác định sự cố nằm ở hạ tầng HTTP, SDK/provider, orchestration hay chất lượng nội dung.
+Pick the right span layer to read latency, retries, and errors; preserve the distinction between a model operation, an HTTP attempt, and a user request. When you combine traces with retrieval, tool execution, datasets, and relevance/fact-checking results, you can determine whether an issue lies in HTTP infrastructure, the SDK/provider, orchestration, or content quality.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `gen_ai.client.operation`, HTTP observations, parent-child limitation của OpenAI streaming, trace attributes.
-- [Spring AI 2.1.0 Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `okhttp.requests`, `traceparent`, OpenAI streaming async context, connection pool metrics và HTTP client customizer.
-- [Spring AI 2.1.0 Reference — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): sync/streaming parent-child, custom async client, server-side spans, W3C propagation và HTTP client customizer.
-- [Spring Boot Reference — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, propagation và sampling.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng header `traceparent` và quy tắc truyền trace context.
+- [Spring AI 2.1.0 Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): `gen_ai.client.operation`, HTTP observations, OpenAI streaming parent-child limitation, trace attributes.
+- [Spring AI 2.1.0 Reference — OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html): `okhttp.requests`, `traceparent`, OpenAI streaming async context, connection pool metrics, and HTTP client customizers.
+- [Spring AI 2.1.0 Reference — Anthropic Chat](https://docs.spring.io/spring-ai/reference/api/chat/anthropic-chat.html): sync/streaming parent-child, custom async client, server-side spans, W3C propagation, and HTTP client customizers.
+- [Spring Boot Reference — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, propagation, and sampling.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` header format and trace context propagation rules.

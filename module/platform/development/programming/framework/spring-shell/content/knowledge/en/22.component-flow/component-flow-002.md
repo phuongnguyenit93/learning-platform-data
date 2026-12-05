@@ -1,52 +1,52 @@
-# ComponentFlow.Builder và tạo cấu hình cho từng lần chạy
+# ComponentFlow.Builder and Per-Run Configuration
 
-Khi một command cần hỏi người dùng nhiều thông tin liên tiếp, việc gọi từng component riêng lẻ có thể làm code khó theo dõi. `ComponentFlow` của Spring Shell 3.x gom các bước nhập liệu thành một luồng: khai báo các component bằng builder, tạo flow, chạy flow rồi đọc kết quả tổng hợp.
+When a command needs to ask the user for multiple pieces of information in sequence, calling each component individually can make the code hard to follow. Spring Shell 3.x's `ComponentFlow` groups input steps into a single flow: declare components using a builder, build the flow, run the flow, and then read the aggregated result.
 
-Điểm cần chú ý là `ComponentFlow.Builder` có trạng thái. Mỗi lần chạy có thể cần danh sách lựa chọn, giá trị mặc định hoặc nhánh xử lý khác nhau. Vì vậy, hãy tạo cấu hình flow riêng cho từng lần gọi bằng cách clone builder đã được Spring cấu hình, reset phần định nghĩa component, sau đó thêm các bước cần thiết cho lần chạy hiện tại.
+A key point is that `ComponentFlow.Builder` is stateful. Each run may require a different list of choices, default values, or processing branches. Therefore, create a separate flow configuration for each invocation by cloning the Spring-configured builder, resetting the component definitions, and then adding the steps needed for the current run.
 
-## 1. ComponentFlow là gì?
+## 1. What is ComponentFlow?
 
-`ComponentFlow` kết nối nhiều interactive component thành một wizard. Mỗi component thu thập một loại dữ liệu, ví dụ:
+`ComponentFlow` connects multiple interactive components into a wizard. Each component collects a type of data, for example:
 
-- `withStringInput(...)`: nhập văn bản.
-- `withPathInput(...)`: nhập hoặc chọn đường dẫn.
-- `withConfirmationInput(...)`: xác nhận có/không.
-- `withSingleItemSelector(...)`: chọn một mục.
-- `withMultiItemSelector(...)`: chọn nhiều mục.
+- `withStringInput(...)`: text input.
+- `withPathInput(...)`: path input or selection.
+- `withConfirmationInput(...)`: yes/no confirmation.
+- `withSingleItemSelector(...)`: single-item selection.
+- `withMultiItemSelector(...)`: multi-item selection.
 
-Thứ tự mặc định của các component giống thứ tự khai báo trong builder. Có thể dùng hàm `next(...)` để chuyển tới component theo điều kiện. Nếu hàm trả về `null` hoặc một ID không tồn tại, flow dừng tại đó.
+The default order of components matches their declaration order in the builder. You can use `next(...)` to transition to a component conditionally. If the function returns `null` or a non-existent ID, the flow stops there.
 
-Flow hữu ích khi tạo project, cấu hình kết nối, triển khai ứng dụng, import dữ liệu hoặc thực hiện một thao tác cần xác nhận trước khi ghi thay đổi. <Link url="https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html" title="Flow — Spring Shell 3.4.3"/>.
+A flow is useful when creating projects, configuring connections, deploying applications, importing data, or performing an operation that requires confirmation before writing changes. <Link url="https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html" title="Flow — Spring Shell 3.4.3"/>.
 
-## 2. Vòng đời từ Builder đến kết quả
+## 2. Lifecycle from Builder to Result
 
-Một lần chạy thường có năm bước:
+A single run typically has five steps:
 
-1. Lấy builder đã được cấu hình với terminal và các dịch vụ render.
-2. Clone builder và reset danh sách component cũ.
-3. Khai báo component cùng ID, tên, giá trị mặc định, lựa chọn và nhánh tiếp theo.
-4. Gọi `build()` để tạo `ComponentFlow`, sau đó gọi `run()` để bắt đầu tương tác.
-5. Đọc `ComponentFlowResult.getContext()` để lấy dữ liệu người dùng đã nhập hoặc chọn.
+1. Obtain a builder configured with the terminal and rendering services.
+2. Clone the builder and reset the previous component list.
+3. Declare components with IDs, names, default values, choices, and next branches.
+4. Call `build()` to create `ComponentFlow`, then call `run()` to start interaction.
+5. Read `ComponentFlowResult.getContext()` to retrieve the data the user entered or selected.
 
 ```mermaid
 flowchart TD
-    A[ComponentFlow.Builder] --> B[clone và reset]
-    B --> C[Khai báo các component]
+    A[ComponentFlow.Builder] --> B[clone and reset]
+    B --> C[Declare components]
     C --> D[build]
     D --> E[ComponentFlow.run]
     E --> F[ComponentFlowResult]
     F --> G[ComponentContext]
-    G --> H[Command xử lý kết quả]
+    G --> H[Command processes result]
 ```
 
-`build()` chỉ tạo flow; `run()` mới mở giao diện terminal và chờ người dùng tương tác. Tách hai bước giúp có thể tạo cấu hình xong rồi quyết định thời điểm chạy.
+`build()` only creates the flow; `run()` opens the terminal UI and waits for user interaction. Separating the two steps allows you to finish building the configuration and then decide when to execute it.
 
-## 3. Inject ComponentFlow.Builder trong Spring Shell 3.x
+## 3. Injecting ComponentFlow.Builder in Spring Shell 3.x
 
-Trong ứng dụng Spring Shell 3.x, có thể inject `ComponentFlow.Builder` vào command component. Builder được Spring cấu hình để sử dụng terminal, `ResourceLoader` và `TemplateExecutor` của ứng dụng.
+In a Spring Shell 3.x application, you can inject `ComponentFlow.Builder` into a command component. Spring configures the builder to use the application's terminal, `ResourceLoader`, and `TemplateExecutor`.
 
 ```java
-// Đoạn mã chạy trong một command đã inject componentFlowBuilder.
+// This code runs inside a command that has componentFlowBuilder injected.
 import org.springframework.shell.component.flow.ComponentFlow;
 import org.springframework.shell.standard.ShellComponent;
 import org.springframework.shell.standard.ShellMethod;
@@ -60,35 +60,35 @@ public class ProjectCommands {
         this.componentFlowBuilder = componentFlowBuilder;
     }
 
-    @ShellMethod(key = "project setup", value = "Thiết lập một dự án mới")
+    @ShellMethod(key = "project setup", value = "Set up a new project")
     public String setup() {
-        // Tạo và chạy flow ở đây.
-        return "Đã hoàn tất thiết lập.";
+        // Create and run the flow here.
+        return "Setup completed.";
     }
 }
 ```
 
-Tài liệu Flow của Spring Shell minh họa việc inject builder qua Spring và gọi `clone().reset()` trước khi thêm component. Cách này giữ cấu hình hạ tầng của builder, đồng thời tạo một bản làm việc mới cho lần chạy hiện tại.
+The Spring Shell Flow documentation illustrates injecting the builder via Spring and calling `clone().reset()` before adding components. This approach preserves the builder's infrastructure configuration while creating a fresh working copy for the current run.
 
-## 4. Vì sao cần clone và reset cho từng lần chạy?
+## 4. Why clone and reset for each run?
 
-Builder là đối tượng có trạng thái: mỗi lời gọi `withStringInput`, `withPathInput` hoặc `withSingleItemSelector` thêm một định nghĩa component vào cấu hình. Nếu dùng chung builder và tiếp tục thêm component sau mỗi lần gọi command, định nghĩa từ lần trước có thể còn trong builder và làm flow sau chứa bước thừa hoặc ID trùng.
+The builder is a stateful object: each call to `withStringInput`, `withPathInput`, or `withSingleItemSelector` adds a component definition to the configuration. If you share a single builder and keep adding components on every command invocation, definitions from previous runs may remain in the builder and cause subsequent flows to contain extra steps or duplicate IDs.
 
-Mẫu được tài liệu Spring Shell sử dụng:
+The pattern used in the Spring Shell documentation:
 
 ```java
 ComponentFlow.Builder runBuilder = componentFlowBuilder.clone().reset();
 ```
 
-- `clone()` tạo một bản sao builder để thao tác.
-- `reset()` xóa cấu hình component trên bản sao, chuẩn bị danh sách bước mới.
-- Builder gốc tiếp tục giữ cấu hình hạ tầng do Spring cung cấp.
+- `clone()` creates a copy of the builder to work with.
+- `reset()` clears component configurations on the copy, preparing a fresh step list.
+- The original builder continues to hold the infrastructure configuration provided by Spring.
 
-Hãy tạo `runBuilder` bên trong mỗi lần gọi command. Không lưu builder đã thêm các bước của một người dùng vào field dùng chung để tái sử dụng cho người dùng khác. Nếu ứng dụng tự tạo builder bằng `ComponentFlow.builder()`, cần cung cấp `Terminal`, `ResourceLoader` và `TemplateExecutor` phù hợp trước khi build.
+Create `runBuilder` inside each command invocation. Do not store a builder with one user's added steps in a shared field to reuse for another user. If the application creates a builder manually with `ComponentFlow.builder()`, you must provide the appropriate `Terminal`, `ResourceLoader`, and `TemplateExecutor` before building.
 
-## 5. Tạo flow đơn giản bằng StringInput và ConfirmationInput
+## 5. Creating a simple flow with StringInput and ConfirmationInput
 
-Ví dụ sau hỏi tên workspace rồi hỏi người dùng có xác nhận tạo workspace hay không:
+The following example asks for a workspace name and then asks the user to confirm creating the workspace:
 
 ```java
 import org.springframework.shell.component.flow.ComponentFlow;
@@ -97,11 +97,11 @@ import org.springframework.shell.component.context.ComponentContext;
 
 ComponentFlow flow = componentFlowBuilder.clone().reset()
         .withStringInput("workspaceName")
-            .name("Tên workspace")
+            .name("Workspace name")
             .defaultValue("my-workspace")
             .and()
         .withConfirmationInput("confirmCreate")
-            .name("Tạo workspace này?")
+            .name("Create this workspace?")
             .and()
         .build();
 
@@ -112,13 +112,13 @@ String workspaceName = context.get("workspaceName", String.class);
 Boolean confirmed = context.get("confirmCreate", Boolean.class);
 ```
 
-Mỗi component có một ID duy nhất. Khi `storeResult` được bật (mặc định là `true`), giá trị sau khi người dùng hoàn tất component được lưu trong context dưới key là ID đó. Sau `run()`, command đọc kết quả bằng `getContext()`.
+Each component has a unique ID. When `storeResult` is enabled (the default is `true`), the value after the user completes the component is saved in the context under that ID as the key. After `run()`, the command reads the results via `getContext()`.
 
-Ví dụ trên chỉ thu thập dữ liệu. Trước khi gọi service tạo workspace, cần kiểm tra người dùng đã xác nhận và tên workspace đáp ứng quy tắc nghiệp vụ.
+The example above only collects data. Before calling the service to create the workspace, verify that the user confirmed and that the workspace name satisfies business rules.
 
-## 6. Tạo cấu hình động cho từng lần chạy
+## 6. Creating dynamic configuration for each run
 
-Các lựa chọn thường phụ thuộc vào dữ liệu hiện tại: danh sách project mà người dùng được phép truy cập, môi trường đang hoạt động hoặc region có sẵn. Hãy truy vấn dữ liệu trong command trước khi xây dựng flow, rồi tạo danh sách `SelectItem` mới cho lần chạy đó.
+Choices often depend on current data: the list of projects the user is allowed to access, active environments, or available regions. Query the data in the command before building the flow, then build a new `SelectItem` list for that run.
 
 ```java
 import java.util.List;
@@ -131,36 +131,36 @@ List<SelectItem> environmentItems = environmentService.findAvailableForCurrentUs
         .toList();
 
 if (environmentItems.isEmpty()) {
-    return "Bạn chưa có môi trường nào khả dụng.";
+    return "You do not have any available environments.";
 }
 
 ComponentFlow.Builder runBuilder = componentFlowBuilder.clone().reset();
 ComponentFlow flow = runBuilder
         .withSingleItemSelector("environment")
-            .name("Chọn môi trường triển khai")
+            .name("Select deployment environment")
             .selectItems(environmentItems)
             .and()
         .build();
 ```
 
-Trong `SelectItem.of(name, item)`, `name` là nhãn hiển thị cho người dùng, còn `item` là giá trị được lưu làm kết quả. Nên lưu ID ổn định vào `item`, không lưu nguyên object domain hoặc chỉ dựa vào tên hiển thị có thể thay đổi.
+In `SelectItem.of(name, item)`, `name` is the label displayed to the user, while `item` is the value stored as the result. Store a stable ID in `item` rather than storing the whole domain object or relying solely on a display name that may change.
 
-Tạo lại danh sách ở mỗi lần chạy giúp lựa chọn phản ánh trạng thái hiện tại. Service vẫn cần kiểm tra lại quyền và trạng thái môi trường khi command thực hiện thao tác, vì dữ liệu có thể thay đổi sau khi flow kết thúc.
+Recreating the list on each run ensures choices reflect the current state. The service still needs to re-check permissions and environment state when the command executes the operation, because data may change after the flow finishes.
 
-## 7. Đọc kết quả từ ComponentFlowResult và ComponentContext
+## 7. Reading results from ComponentFlowResult and ComponentContext
 
-`ComponentFlow.run()` trả về `ComponentFlowResult`. Gọi `getContext()` để lấy context tổng hợp của flow. `ComponentContext` cung cấp các thao tác key/value:
+`ComponentFlow.run()` returns `ComponentFlowResult`. Call `getContext()` to obtain the flow's aggregated context. `ComponentContext` provides key/value operations:
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `get(key)` | Lấy giá trị theo ID component |
-| `get(key, Type.class)` | Lấy giá trị và yêu cầu kiểu mong muốn |
-| `containsKey(key)` | Kiểm tra giá trị có tồn tại không |
-| `put(key, value)` | Ghi thêm dữ liệu vào context |
-| `stream()` | Duyệt các cặp key/value |
-| `toTemplateModel()` | Chuyển context thành model cho template |
+| `get(key)` | Retrieve value by component ID |
+| `get(key, Type.class)` | Retrieve value and require the expected type |
+| `containsKey(key)` | Check whether a value exists |
+| `put(key, value)` | Write additional data into the context |
+| `stream()` | Iterate over key/value pairs |
+| `toTemplateModel()` | Convert context into a model for templates |
 
-Ví dụ đọc nhiều giá trị:
+Example reading multiple values:
 
 ```java
 ComponentFlow.ComponentFlowResult result = flow.run();
@@ -171,68 +171,68 @@ String environmentId = context.get("environment", String.class);
 Boolean confirmed = context.get("confirm", Boolean.class);
 
 if (!Boolean.TRUE.equals(confirmed)) {
-    return "Đã hủy thao tác.";
+    return "Operation cancelled.";
 }
 
 deploymentService.deploy(projectName, environmentId);
 ```
 
-`get(key, type)` giúp code thể hiện rõ kiểu kết quả mong đợi. Nếu component có thể bị bỏ qua do nhánh điều kiện, key tương ứng có thể không tồn tại; hãy kiểm tra trước khi sử dụng hoặc xử lý giá trị `null`.
+`get(key, type)` makes the code express the expected result type clearly. If a component can be skipped due to a conditional branch, the corresponding key may not exist; check before using it or handle `null` values.
 
-## 8. storeResult và ID của component
+## 8. storeResult and component IDs
 
-`storeResult(boolean)` quyết định component có tự lưu kết quả vào `ComponentContext` hay không. Mặc định là `true`.
+`storeResult(boolean)` determines whether a component automatically stores its result into `ComponentContext`. The default is `true`.
 
 ```java
 runBuilder.withStringInput("projectName")
-        .name("Tên dự án")
+        .name("Project name")
         .storeResult(true)
         .and();
 ```
 
-Khi cần xử lý kết quả riêng trong `postHandler` hoặc không muốn đưa giá trị vào context chung, có thể đặt `storeResult(false)`. Nếu tắt lưu tự động, command không nên giả định `context.get("projectName")` có giá trị; hãy tự lưu giá trị ở nơi phù hợp trong handler hoặc dùng kết quả component theo API tương ứng.
+When you need to handle the result separately in `postHandler` or do not want to put the value into the shared context, you can set `storeResult(false)`. If automatic storage is disabled, the command should not assume `context.get("projectName")` has a value; store the value explicitly in an appropriate place in the handler or use the component result through the corresponding API.
 
-ID là khóa của kết quả, vì vậy cần duy nhất trong một flow. Dùng tên dễ hiểu như `projectName`, `environment`, `confirmDeploy`; tránh ID chung chung như `input1` hoặc tái sử dụng một ID cho hai component khác nhau.
+The ID is the result key, so it must be unique within a flow. Use descriptive names such as `projectName`, `environment`, `confirmDeploy`; avoid generic IDs like `input1` or reusing one ID for two different components.
 
-## 9. Điều hướng có điều kiện bằng next
+## 9. Conditional navigation with next
 
-Thông thường, flow chạy theo thứ tự component được khai báo. `next(...)` cho phép quyết định component tiếp theo dựa trên kết quả hiện tại. Hàm phải trả về ID của component đích; trả về `null` hoặc ID không tồn tại sẽ dừng flow.
+Normally, a flow runs in the order components are declared. `next(...)` lets you decide the next component based on the current result. The function must return the target component's ID; returning `null` or a non-existent ID stops the flow.
 
-Ví dụ người dùng chọn tạo mới hoặc dùng một project có sẵn:
+Example where the user chooses to create a new project or use an existing project:
 
 ```java
 import java.util.Map;
 
 ComponentFlow flow = componentFlowBuilder.clone().reset()
         .withSingleItemSelector("mode")
-            .name("Bạn muốn làm gì?")
+            .name("What would you like to do?")
             .selectItems(Map.of(
-                    "Tạo project mới", "newProject",
-                    "Chọn project có sẵn", "existingProject"))
+                    "Create a new project", "newProject",
+                    "Select an existing project", "existingProject"))
             .next(context -> context.getResultItem().get().getItem())
             .and()
         .withStringInput("newProject")
-            .name("Tên project mới")
+            .name("New project name")
             .next(context -> "confirm")
             .and()
         .withSingleItemSelector("existingProject")
-            .name("Project có sẵn")
+            .name("Existing project")
             .selectItems(existingProjectItems)
             .next(context -> "confirm")
             .and()
         .withConfirmationInput("confirm")
-            .name("Xác nhận tiếp tục?")
+            .name("Confirm continue?")
             .and()
         .build();
 ```
 
-Ở đây, giá trị `item` của lựa chọn đầu tiên trùng với ID component đích. Nếu người dùng chọn `newProject`, flow đi tới bước nhập tên; nếu chọn `existingProject`, flow đi tới selector dự án có sẵn. Cả hai nhánh sau đó đi tới bước `confirm`.
+Here, the `item` value of the first choice matches the target component ID. If the user selects `newProject`, the flow goes to the name input step; if the user selects `existingProject`, the flow goes to the existing project selector. Both branches then proceed to the `confirm` step.
 
-Đảm bảo mọi ID được trả về bởi `next(...)` đã được khai báo trong builder. Nếu dùng `getResultItem().get()`, chỉ gọi khi component chắc chắn có kết quả lựa chọn; với luồng có thể hủy hoặc không có lựa chọn, cần kiểm tra `Optional` trước khi lấy item.
+Ensure every ID returned by `next(...)` has been declared in the builder. When using `getResultItem().get()`, call it only when the component is guaranteed to have a selection result; for flows that can be cancelled or may have no selection, check `Optional` before extracting the item.
 
-## 10. Tạo nhánh dựa trên dữ liệu nghiệp vụ
+## 10. Branching based on business data
 
-Không bắt buộc giá trị `item` phải trùng ID component. Có thể viết hàm ánh xạ rõ ràng:
+It is not mandatory for the `item` value to match the component ID. You can write an explicit mapping function:
 
 ```java
 .next(context -> {
@@ -250,23 +250,23 @@ Không bắt buộc giá trị `item` phải trùng ID component. Có thể vi�
 })
 ```
 
-Cách này phù hợp khi giá trị nghiệp vụ và ID component có quy ước khác nhau hoặc cần thêm điều kiện. Giữ hàm `next` ngắn và xác định; nếu quyết định điều hướng cần truy vấn dữ liệu phức tạp, hãy chuẩn bị dữ liệu trước khi xây flow thay vì gọi hệ thống bên ngoài trong callback.
+This approach works well when business values and component IDs follow different conventions or require extra conditions. Keep the `next` function short and deterministic; if navigation decisions require complex data queries, prepare the data before building the flow instead of calling external systems inside the callback.
 
-## 11. Dùng preHandler và postHandler
+## 11. Using preHandler and postHandler
 
-Mỗi spec hỗ trợ `preHandler(...)` và `postHandler(...)` để chạy logic quanh một component:
+Each spec supports `preHandler(...)` and `postHandler(...)` to run logic around a component:
 
-- `preHandler`: chạy trước khi component bắt đầu nhận input; phù hợp để thiết lập message hoặc giá trị mặc định dựa trên context.
-- `postHandler`: chạy sau khi component hoàn tất; phù hợp để ghi nhận kết quả hoặc chuẩn bị dữ liệu cho bước tiếp theo.
+- `preHandler`: runs before the component starts accepting input; useful for setting a message or default value based on context.
+- `postHandler`: runs after the component completes; useful for recording results or preparing data for the next step.
 
-Ví dụ:
+Example:
 
 ```java
 runBuilder.withStringInput("projectName")
-        .name("Tên project")
+        .name("Project name")
         .preHandler(context -> {
             if (context.getInput() == null) {
-                context.setMessage("Nhập tên project mới.");
+                context.setMessage("Enter a new project name.");
             }
         })
         .postHandler(context -> auditService.recordInputCompleted(
@@ -274,13 +274,13 @@ runBuilder.withStringInput("projectName")
         .and();
 ```
 
-`preHandler` và `postHandler` nhận context riêng của component, chẳng hạn `StringInputContext` hoặc `SingleItemSelectorContext`. Chỉ dùng API phù hợp với loại context đó. Không đặt thao tác ghi dữ liệu nghiệp vụ cuối cùng trong handler nếu người dùng còn có thể hủy flow ở bước sau.
+`preHandler` and `postHandler` receive the component's specific context, such as `StringInputContext` or `SingleItemSelectorContext`. Use only APIs appropriate for that context type. Do not place final business write operations in a handler if the user can still cancel the flow in a later step.
 
-## 12. Tùy chỉnh component và thứ tự
+## 12. Customizing components and order
 
-Mỗi spec cung cấp các thuộc tính phù hợp với loại input:
+Each spec provides properties suited to its input type:
 
-| Spec | Cấu hình thường dùng |
+| Spec | Common configuration |
 | --- | --- |
 | `StringInputSpec` | `name`, `defaultValue`, `maskCharacter`, `renderer`, `template` |
 | `PathInputSpec` | `name`, `defaultValue`, `renderer`, `template` |
@@ -288,13 +288,13 @@ Mỗi spec cung cấp các thuộc tính phù hợp với loại input:
 | `SingleItemSelectorSpec` | `selectItems`, `defaultSelect`, `max`, `sort`, `renderer` |
 | `MultiItemSelectorSpec` | `selectItems`, `max`, `sort`, `renderer` |
 
-Các spec cũng hỗ trợ `order(...)` thông qua `BaseInputSpec` nếu cần điều chỉnh thứ tự. Trong trường hợp thông thường, nên khai báo đúng thứ tự tự nhiên rồi chỉ dùng `next(...)` cho nhánh điều kiện.
+Specs also support `order(...)` via `BaseInputSpec` if you need to adjust ordering. In typical cases, declare steps in their natural order and use `next(...)` only for conditional branches.
 
-`renderer(...)` nhận function tạo danh sách `AttributedString`; `template(...)` chọn template hiển thị. Hãy ưu tiên cấu hình mặc định trước, chỉ tùy chỉnh renderer/template khi trải nghiệm mặc định không đáp ứng nhu cầu của ứng dụng.
+`renderer(...)` takes a function that produces a list of `AttributedString`; `template(...)` selects a display template. Prefer default configurations first, and customize renderer/template only when the default experience does not meet your application's needs.
 
-## 13. Cấu hình hạ tầng của builder
+## 13. Builder infrastructure configuration
 
-`ComponentFlow.Builder` có các phương thức cấu hình hạ tầng:
+`ComponentFlow.Builder` has infrastructure configuration methods:
 
 ```java
 builder.terminal(terminal)
@@ -302,17 +302,17 @@ builder.terminal(terminal)
         .templateExecutor(templateExecutor);
 ```
 
-- `terminal(...)` cung cấp terminal để component đọc input và render.
-- `resourceLoader(...)` cung cấp khả năng tải template/resource.
-- `templateExecutor(...)` thực thi template dùng cho giao diện component.
+- `terminal(...)` provides the terminal for components to read input and render.
+- `resourceLoader(...)` provides template/resource loading capability.
+- `templateExecutor(...)` executes templates used for component UI.
 
-Khi inject builder do Spring Shell cấu hình, các dịch vụ này thường đã được gắn. Không cần tạo terminal hoặc template executor mới cho mỗi lần chạy. Khi tự gọi `ComponentFlow.builder()`, phải tự cung cấp các dependency phù hợp trước khi build.
+When injecting a builder configured by Spring Shell, these services are usually already attached. There is no need to create a new terminal or template executor for every run. When calling `ComponentFlow.builder()` manually, you must supply the appropriate dependencies before building.
 
-`clone().reset()` giữ lại cấu hình nền của builder được clone và xóa định nghĩa flow đang có trên bản sao. Đây là lý do nên clone builder đã được Spring cấu hình thay vì tạo một builder trống rồi quên gắn các dịch vụ render.
+`clone().reset()` retains the underlying configuration of the cloned builder and clears existing flow definitions on the copy. This is why you should clone the Spring-configured builder instead of creating an empty builder and forgetting to attach rendering services.
 
-## 14. Xử lý hủy và xác thực kết quả
+## 14. Handling cancellation and validating results
 
-Flow là giao diện thu thập input, không phải nơi quyết định toàn bộ quy tắc nghiệp vụ. Sau `run()`, command nên kiểm tra các giá trị có thể vắng mặt:
+A flow is an input collection UI, not the place to enforce all business rules. After `run()`, the command should check values that may be absent:
 
 ```java
 ComponentContext<?> context = flow.run().getContext();
@@ -321,100 +321,100 @@ String projectName = context.get("projectName", String.class);
 Boolean confirmed = context.get("confirm", Boolean.class);
 
 if (projectName == null || projectName.isBlank()) {
-    return "Chưa có tên project hợp lệ.";
+    return "No valid project name provided.";
 }
 if (!Boolean.TRUE.equals(confirmed)) {
-    return "Thao tác chưa được xác nhận.";
+    return "Operation was not confirmed.";
 }
 
 projectService.create(projectName);
 ```
 
-Giá trị mặc định không bảo đảm người dùng đã nhập một giá trị hợp lệ. Hãy kiểm tra chuỗi rỗng và quy tắc định dạng sau khi đọc context, rồi để service xác nhận tên có trùng không, người dùng có quyền tạo project không và trạng thái hệ thống còn phù hợp không.
+Default values do not guarantee the user entered a valid value. Check for empty strings and format rules after reading the context, and let the service verify whether the name already exists, whether the user has permission to create the project, and whether the system state is still valid.
 
-Không thực hiện thao tác ghi hoặc triển khai trước khi toàn bộ flow kết thúc và người dùng xác nhận. Điều này tránh để lại dữ liệu dở dang khi người dùng thoát ở giữa wizard.
+Do not perform write or deployment operations before the entire flow completes and the user confirms. This avoids leaving partial data if the user exits mid-wizard.
 
-## 15. Tạo flow riêng cho script và non-interactive mode
+## 15. Creating a separate path for scripts and non-interactive mode
 
-`ComponentFlow` cần terminal tương tác để hỏi người dùng và chờ lựa chọn. Không nên gọi flow trong script/CI rồi chờ input từ bàn phím.
+`ComponentFlow` requires an interactive terminal to prompt the user and wait for choices. Do not invoke a flow in scripts/CI and wait for keyboard input.
 
-Với command cần chạy tự động, cung cấp các option/argument tương ứng:
+For commands that need automated execution, provide corresponding options/arguments:
 
 ```text
 project create --name order-service --environment staging --confirm
 ```
 
-Command có thể dùng chung service nghiệp vụ với command tương tác. Một command tương tác thu thập input qua ComponentFlow; command non-interactive nhận dữ liệu trực tiếp từ tham số. Cả hai cùng gọi service validation và authorization trước khi ghi dữ liệu.
+This command can share the same business service with the interactive command. One interactive command collects input via ComponentFlow; the non-interactive command receives data directly from parameters. Both invoke validation and authorization services before writing data.
 
-## 16. Kiểm thử cấu hình và kết quả flow
+## 16. Testing flow configuration and results
 
-Nên tách kiểm thử dữ liệu cấu hình khỏi kiểm thử trải nghiệm terminal:
+Separate testing of configuration data from testing the terminal experience:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Flow đơn giản | Component chạy theo thứ tự builder |
-| Clone/reset nhiều lần | Flow sau không chứa component của flow trước |
-| ID trùng | Cấu hình bị phát hiện trong quá trình xây dựng hoặc test |
-| String input | Giá trị được lưu theo component ID |
-| Selector | Context nhận đúng `item`, không nhầm với nhãn hiển thị |
-| Multi selector | Kết quả chứa đúng các item được chọn |
-| Branching | `next` đi đúng component ID |
-| Nhánh dừng | `next` trả `null` hoặc ID không tồn tại làm flow dừng |
-| Confirmation | Service chỉ chạy khi kết quả xác nhận là `true` |
-| Dynamic options | Danh sách phản ánh dữ liệu hiện tại mỗi lần gọi |
-| Cancellation | Command xử lý context thiếu hoặc kết quả chưa hoàn tất |
-| Non-interactive | Script dùng tham số trực tiếp, không gọi flow tương tác |
+| Simple flow | Components run in builder order |
+| Multiple clone/reset calls | Later flows do not contain components from earlier flows |
+| Duplicate ID | Configuration issue detected during build or test |
+| String input | Value is saved under the component ID |
+| Selector | Context receives the right `item`, not confused with display label |
+| Multi selector | Result contains the exact selected items |
+| Branching | `next` goes to the right component ID |
+| Stop branch | `next` returning `null` or non-existent ID stops the flow |
+| Confirmation | Service runs only when confirmation result is `true` |
+| Dynamic options | List reflects current data on each invocation |
+| Cancellation | Command handles missing context or incomplete results |
+| Non-interactive | Script uses parameters directly, does not invoke interactive flow |
 
-Unit test có thể kiểm tra cách tạo danh sách lựa chọn, hàm `next` và logic xử lý context. Integration test nên chạy flow với terminal giả lập hoặc terminal tương tác để xác nhận phím điều hướng, chọn mục và kết quả được lưu đúng.
+Unit tests can verify selection list generation, the `next` function, and context processing logic. Integration tests should run the flow with a simulated or interactive terminal to verify navigation keys, item selection, and properly stored results.
 
-## 17. Lỗi thường gặp
+## 17. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Flow lần hai có thêm bước của lần đầu | Dùng chung builder đã bị mutate | Tạo bản sao mới bằng `clone().reset()` |
-| Không đọc được kết quả | `storeResult(false)` hoặc dùng sai component ID | Kiểm tra `storeResult` và key trong context |
-| Lấy nhầm nhãn thay cho ID | Nhầm `SelectItem.name()` với `item()` | Dùng `item` làm giá trị nghiệp vụ ổn định |
-| Flow đi sai nhánh | `next` trả về ID không tồn tại hoặc ID sai chính tả | Đối chiếu target với ID khai báo trong builder |
-| Component phía sau không chạy | `next` trả `null` hoặc ID không tồn tại | Kiểm tra điều kiện điều hướng |
-| Danh sách lựa chọn cũ | Tạo options một lần lúc khởi tạo bean | Truy vấn dữ liệu và tạo `SelectItem` ở mỗi lần chạy |
-| Service được gọi dù người dùng chưa xác nhận | Không kiểm tra kết quả confirmation sau `run()` | Chỉ gọi service khi `Boolean.TRUE.equals(...)` |
-| Flow treo trong CI | Gọi interactive flow ở non-interactive mode | Nhận giá trị qua option/argument |
-| Template không hiển thị | Builder tự tạo thiếu ResourceLoader hoặc TemplateExecutor | Inject builder được Spring cấu hình hoặc gắn dependency tương ứng |
+| Second flow run includes steps from first run | Shared builder was mutated | Create a new copy using `clone().reset()` |
+| Cannot read result | `storeResult(false)` or wrong component ID | Check `storeResult` and context key |
+| Got label instead of ID | Confused `SelectItem.name()` with `item()` | Use `item` as the stable business value |
+| Flow takes wrong branch | `next` returns a non-existent or misspelled ID | Match target against IDs declared in builder |
+| Subsequent component does not run | `next` returns `null` or non-existent ID | Check navigation conditions |
+| Stale selection list | Options created once at bean initialization | Query data and build `SelectItem` on every run |
+| Service called even though user did not confirm | Confirmation result not checked after `run()` | Call service only when `Boolean.TRUE.equals(...)` |
+| Flow hangs in CI | Interactive flow invoked in non-interactive mode | Accept values via options/arguments |
+| Template does not render | Manually created builder lacks ResourceLoader or TemplateExecutor | Inject Spring-configured builder or attach required dependencies |
 
-## 18. Bài thực hành tổng hợp
+## 18. Capstone exercise
 
-Tạo wizard triển khai project với lựa chọn động và nhánh có điều kiện:
+Build a project deployment wizard with dynamic selections and conditional branching:
 
-1. Inject `ComponentFlow.Builder` vào một `@ShellComponent`.
-2. Mỗi lần gọi command, truy vấn danh sách project và environment mà người dùng hiện tại được phép sử dụng.
-3. Tạo `SelectItem` mới từ dữ liệu truy vấn.
-4. Tạo flow bằng `componentFlowBuilder.clone().reset()`.
-5. Cho người dùng chọn tạo project mới hoặc chọn project có sẵn.
-6. Dùng `next(...)` để chuyển tới đúng component nhập tên hoặc selector project.
-7. Hỏi environment và xác nhận trước khi triển khai.
-8. Đọc kết quả qua `ComponentFlowResult.getContext()` và các ID component.
-9. Nếu người dùng không xác nhận, kết thúc mà không gọi service triển khai.
-10. Viết unit test cho branching và integration test cho flow; thêm command nhận option để chạy cùng service trong CI.
+1. Inject `ComponentFlow.Builder` into a `@ShellComponent`.
+2. On each command call, query the list of projects and environments the current user is allowed to use.
+3. Build fresh `SelectItem` instances from the queried data.
+4. Create a flow using `componentFlowBuilder.clone().reset()`.
+5. Let the user choose to create a new project or select an existing project.
+6. Use `next(...)` to transition to the appropriate name input or project selector component.
+7. Ask for the environment and confirmation before deploying.
+8. Read results via `ComponentFlowResult.getContext()` and component IDs.
+9. If the user does not confirm, exit without calling the deployment service.
+10. Write unit tests for branching and integration tests for the flow; add an option-based command to run the same service in CI.
 
-Sau bài thực hành, bạn cần giải thích được vì sao builder cần clone/reset, dữ liệu động được tạo ở đâu, cách `storeResult` lưu kết quả và vì sao command chỉ thực hiện nghiệp vụ sau khi flow hoàn tất.
+After completing the exercise, you should be able to explain why the builder needs clone/reset, where dynamic data is created, how `storeResult` saves results, and why the command executes business logic only after the flow finishes.
 
-## 19. Tiêu chí hoàn thành
+## 19. Completion criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Builder lifecycle | Tạo builder mới cho mỗi lần chạy bằng `clone().reset()` |
-| Component specs | Khai báo string, path, confirmation và selector |
-| Dynamic config | Tạo danh sách lựa chọn theo dữ liệu hiện tại |
-| Flow execution | Phân biệt `build()` và `run()` |
-| Result context | Đọc kết quả qua `ComponentFlowResult` và `ComponentContext` |
-| Result storage | Hiểu `storeResult` và ID component |
-| Branching | Điều hướng bằng `next` tới đúng component ID |
-| Handlers | Dùng pre/post handler đúng phạm vi component |
-| Validation | Kiểm tra kết quả và xác nhận trước nghiệp vụ |
-| Automation | Cung cấp cách gọi non-interactive bằng option/argument |
-| Testing | Kiểm thử clone/reset, kết quả, nhánh và cancellation |
+| Builder lifecycle | Create a fresh builder for each run with `clone().reset()` |
+| Component specs | Declare string, path, confirmation, and selector steps |
+| Dynamic config | Build selection lists based on current data |
+| Flow execution | Distinguish `build()` and `run()` |
+| Result context | Read results via `ComponentFlowResult` and `ComponentContext` |
+| Result storage | Understand `storeResult` and component IDs |
+| Branching | Navigate with `next` to the right component ID |
+| Handlers | Use pre/post handlers within component scope |
+| Validation | Validate results and confirmation before business logic |
+| Automation | Provide non-interactive invocation via options/arguments |
+| Testing | Test clone/reset, results, branches, and cancellation |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — Flow](https://docs.spring.io/spring-shell/reference/3.4/components/flow/index.html)
 - [Spring Shell 3.4.3 — `ComponentFlow.Builder` API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/flow/ComponentFlow.Builder.html)

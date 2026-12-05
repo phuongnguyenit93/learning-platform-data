@@ -1,8 +1,8 @@
-# LWT, batch và phạm vi nguyên tử trong chuỗi phản ứng với Spring Data Cassandra
+# LWT, Batches, and Atomicity Scope in Reactive Chains with Spring Data Cassandra
 
-## 1. Một chuỗi Mono có phải là một giao dịch không?
+## 1. Is a Mono chain a transaction?
 
-Một dịch vụ Spring Boot dùng **Spring Data Cassandra** nhận lệnh thanh toán đơn hàng. Lập trình viên viết một chuỗi phản ứng:
+A Spring Boot service using **Spring Data Cassandra** receives an order payment command. A developer writes a reactive chain:
 
 ~~~java
 return orderService.markPaid(orderId)
@@ -10,70 +10,70 @@ return orderService.markPaid(orderId)
     .then(notificationService.notifyCustomer(orderId));
 ~~~
 
-Ba thao tác được **xếp theo thứ tự trong một reactive chain**, nhưng điều đó **không** khiến Cassandra bảo đảm rằng cả ba bước cùng commit hoặc cùng rollback. Nếu bước đầu đã ghi thành công rồi bước hai thất bại, trạng thái đơn hàng có thể là `PAID` nhưng bảng sự kiện chưa có `OrderPaid`. Nếu người dùng đóng trình duyệt giữa chừng và subscription bị hủy, thao tác đã gửi trước đó cũng **không được tự động hoàn tác**.
+The three operations are **sequenced in a reactive chain**, yet that **does not** cause Cassandra to commit or roll back all three together. If the first step writes successfully and the second fails, the order status may be `PAID` while the events table has no `OrderPaid` row. If the user closes their browser mid-flight and the subscription cancels, previously sent operations **are not automatically undone** either.
 
-Đây là ngộ nhận cần giải quyết ở chương **Truy cập phản ứng** của module **SPRING_DATA_CASSANDRA**: **Reactor điều phối luồng bất đồng bộ; CQL/LWT/batch quy định phạm vi bảo đảm dữ liệu tại Cassandra.** Một fluent chain không tự mở rộng bảo đảm nguyên tử của database.
+This is the misconception addressed in the **Reactive Access** chapter of the **SPRING_DATA_CASSANDRA** module: **Reactor orchestrates asynchronous flows; CQL/LWT/batches define data guarantees inside Cassandra.** A fluent chain never expands the database's atomicity boundary.
 
-Trong bài này, ta phân biệt:
+In this lesson, we distinguish:
 
-- **`Mono`/`Flux` và subscription:** khi nào query được gửi, các bước được nối và xử lý lỗi ra sao.
-- **Lightweight transaction (LWT):** một mutation có điều kiện theo trạng thái hiện tại, với kết quả `[applied]`.
-- **CQL batch:** gộp nhiều mutation theo một ngữ nghĩa batch cụ thể; **không đồng nghĩa transaction ACID đa partition**.
-- **Workflow nhiều bước:** nhiều câu CQL, nhiều bảng, event/notification — cần idempotency, retry và đối soát.
-- **Atomicity, isolation, ordering, durability, consistency:** những thuộc tính riêng biệt không thể suy ra chỉ từ tên API reactive.
+- **`Mono`/`Flux` and subscriptions:** when queries execute, how steps chain, and how errors flow.
+- **Lightweight transactions (LWT):** conditional mutations evaluated against current state, returning `[applied]`.
+- **CQL batches:** grouping mutations under specific batch semantics; **not equivalent to multi-partition ACID transactions**.
+- **Multi-step workflows:** multiple CQL statements, tables, events, and notifications—requiring idempotency, retries, and reconciliation.
+- **Atomicity, isolation, ordering, durability, consistency:** distinct properties that cannot be inferred merely from reactive API names.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Viết reactive gateway kết nối Java driver Cassandra 4.x và Reactor mà không block thread xử lý I/O.
-2. Đọc được `AsyncResultSet.wasApplied()` của LWT thay vì chỉ coi việc `Mono` complete là mutation thành công.
-3. So sánh batch `LOGGED`, `UNLOGGED` và conditional batch về partition, atomicity, isolation và chi phí.
-4. Biết vì sao `flatMap`, `then`, `concatMap`, `zip` hoặc `@Transactional` không tự biến nhiều request CQL thành một transaction Cassandra.
-5. Xử lý đúng timeout, cancel, resubscribe, retry, command ID, bảng denormalized và tính nhất quán cuối cùng của projection.
-6. Kiểm thử đồng thời hai writer, lỗi ở giữa chuỗi và hành vi cancellation trên môi trường Cassandra thật.
+1. Build a reactive gateway bridging Cassandra Java Driver 4.x and Reactor without blocking I/O threads.
+2. Read LWT's `AsyncResultSet.wasApplied()` rather than treating `Mono` completion alone as mutation success.
+3. Compare `LOGGED`, `UNLOGGED`, and conditional batches across partitions, atomicity, isolation, and cost.
+4. Understand why `flatMap`, `then`, `concatMap`, `zip`, or `@Transactional` do not turn multiple CQL requests into a Cassandra transaction.
+5. Properly handle timeouts, cancellation, resubscription, retries, command IDs, denormalized tables, and projection eventual consistency.
+6. Test concurrent writers, mid-chain failures, and cancellation behavior on real Cassandra environments.
 
-## 2. Trước hết: “nguyên tử” đang nói tới điều gì?
+## 2. First: what does "atomic" mean here?
 
-Các khái niệm sau thường bị dùng lẫn:
+The following concepts are often conflated:
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 | --- | --- | --- |
-| **Atomicity** | Tập mutation được xem như một đơn vị thành công/thất bại theo phạm vi nào? | Một batch đủ điều kiện được bảo đảm nguyên tử trong phạm vi Cassandra hỗ trợ |
-| **Isolation** | Request khác có thể quan sát một phần quá trình không? | Batch đa partition không tự cung cấp isolation như transaction SQL |
-| **Conditional atomicity/CAS** | Chỉ ghi nếu dữ liệu hiện tại thỏa điều kiện? | `UPDATE ... IF version = ?` |
-| **Ordering** | Những bước nào được bắt đầu sau bước nào? | `then(...)` bắt đầu bước sau khi publisher trước hoàn tất |
-| **Durability/acknowledgement** | Có bao nhiêu replica đã phản hồi theo mức yêu cầu? | Write `LOCAL_QUORUM` |
-| **Eventual consistency** | Các bản sao hoặc bảng projection hội tụ dần sau khi ghi? | Bảng danh sách có thể cập nhật sau bảng trạng thái chính |
+| **Atomicity** | Within what scope does a set of mutations succeed/fail as one unit? | An eligible batch guarantees atomicity within the scope Cassandra supports |
+| **Isolation** | Can another request observe partial intermediate state? | Multi-partition batches do not provide SQL-style read isolation |
+| **Conditional atomicity / CAS** | Write only if current data matches a precondition? | `UPDATE ... IF version = ?` |
+| **Ordering** | Which step starts after which? | `then(...)` starts the next step after the prior publisher finishes |
+| **Durability / acknowledgment** | How many replicas acknowledged per the requested threshold? | `LOCAL_QUORUM` write |
+| **Eventual consistency** | Do replicas or projection tables converge asynchronously after writing? | A list table may lag behind the primary state table |
 
-Một câu như “tôi dùng `concatMap` nên tất cả bước ghi là nguyên tử” nhầm **ordering ở Java** với **atomicity của database**. Tương tự, `LOGGED BATCH` giúp xử lý các mutation trong một batch theo quy tắc Cassandra, **không tự tạo khóa cô lập mọi truy vấn đọc của ứng dụng**.
+Saying "I used `concatMap` so all writes are atomic" confuses **Java-side ordering** with **database atomicity**. Similarly, a `LOGGED BATCH` applies mutations per Cassandra's batchlog rules; it **does not lock out concurrent application reads**.
 
-### 2.1. Bốn phạm vi khác nhau
+### 2.1. Four distinct boundaries
 
 ~~~mermaid
 flowchart TB
-    A[HTTP request / Reactive subscription] --> B[Mono hoặc Flux chain]
+    A[HTTP request / Reactive subscription] --> B[Mono or Flux chain]
     B --> C[CQL statement 1]
     B --> D[CQL statement 2]
-    C --> E[Partition / replicas tương ứng]
-    D --> F[Partition / replicas tương ứng]
-    G[LWT hoặc BATCH] -. Bảo đảm theo phạm vi CQL hợp lệ .-> E
-    G -. Không tự mở rộng sang mọi side effect .-> F
+    C --> E[Target partition / replicas]
+    D --> F[Target partition / replicas]
+    G[LWT or BATCH] -. Guarantees within valid CQL scope .-> E
+    G -. Does not auto-extend across all side effects .-> F
 ~~~
 
-Có thể có bốn ranh giới:
+Four boundaries exist:
 
-1. **Một CQL statement** được Cassandra thực hiện theo các bảo đảm của statement đó.
-2. **Một conditional mutation/LWT** được quyết định với điều kiện trên khóa phù hợp.
-3. **Một CQL batch** chứa một nhóm mutation mà Cassandra xử lý theo quy tắc logged/unlogged/conditional.
-4. **Một reactive workflow** gồm nhiều statement, nhiều database hoặc API bên ngoài; không có transaction bao trùm chỉ nhờ Reactor.
+1. **A single CQL statement** executed by Cassandra under that statement's guarantees.
+2. **A conditional mutation / LWT** decided against a condition on an eligible key.
+3. **A CQL batch** grouping mutations processed under logged, unlogged, or conditional rules.
+4. **A reactive workflow** spanning multiple statements, databases, or external APIs; Reactor creates no overarching transaction.
 
-Khi thiết kế, hãy viết rõ **bất biến nghiệp vụ nằm ở phạm vi nào** trước khi chọn LWT hay batch.
+During design, explicitly document **where each business invariant lives** before picking LWT or batches.
 
-## 3. Schema: hai bảng và hai đường truy vấn
+## 3. Schema: two tables and two query paths
 
-Giả sử dịch vụ có hai access pattern: tìm trạng thái đơn bằng ID và đọc lịch sử sự kiện của đơn:
+Suppose a service has two access patterns: look up order state by ID and read an order's event history:
 
 ~~~sql
--- Keyspace app_ks phải được tạo trước với replication phù hợp topology.
+-- Keyspace app_ks must be pre-created with topology-appropriate replication.
 CREATE TABLE app_ks.orders_by_id (
     order_id uuid PRIMARY KEY,
     customer_id uuid,
@@ -94,14 +94,14 @@ CREATE TABLE app_ks.order_events_by_order (
 ) WITH CLUSTERING ORDER BY (event_no ASC);
 ~~~
 
-| Bảng | Partition key | Clustering key | Đường đọc |
+| Table | Partition key | Clustering key | Read path |
 | --- | --- | --- | --- |
-| `orders_by_id` | `order_id` | Không có | `SELECT ... WHERE order_id = ?` |
+| `orders_by_id` | `order_id` | None | `SELECT ... WHERE order_id = ?` |
 | `order_events_by_order` | `order_id` | `event_no` | `WHERE order_id = ? AND event_no >= ?` |
 
-Hai bảng có thể cùng dùng giá trị `order_id` nhưng vẫn là **hai bảng với dữ liệu/partition và mutation riêng**. Đừng hiểu rằng chúng được tự động cập nhật cùng nhau chỉ vì partition key có cùng kiểu và giá trị.
+Both tables share `order_id`, yet they remain **two separate tables with independent data, partitions, and mutations**. Never assume they update together automatically just because their partition keys share the same type and value.
 
-Một query timeline đúng đường clustering:
+A timeline query following clustering order:
 
 ~~~sql
 SELECT event_no, event_id, event_type, occurred_at
@@ -110,11 +110,11 @@ WHERE order_id = ? AND event_no >= ?
 LIMIT 100;
 ~~~
 
-**Query-first design vẫn là nền tảng:** LWT, batch và Reactor không thể biến truy vấn thiếu partition key thành truy vấn hiệu quả hoặc cho phép `ORDER BY` tùy ý trên cột thường.
+**Query-first design remains foundational:** LWTs, batches, and Reactor cannot turn a missing-partition-key query into an efficient read or allow arbitrary `ORDER BY` on regular columns.
 
-## 4. ReactiveCassandraRepository cho đường CRUD thông thường
+## 4. ReactiveCassandraRepository for standard CRUD
 
-Spring Data Cassandra có reactive repository cho những thao tác đọc/ghi phù hợp entity mapping. Ví dụ:
+Spring Data Cassandra provides reactive repositories for entity-mapped reads and writes. Example:
 
 ~~~java
 import java.time.Instant;
@@ -159,22 +159,22 @@ public interface ReactiveOrderRepository
 }
 ~~~
 
-Với phiên bản phù hợp, repository có thể cung cấp `Mono<OrderRow> findById(UUID)`, `Mono<OrderRow> save(OrderRow)` và các thao tác reactive khác.
+In compatible versions, the repository provides `Mono<OrderRow> findById(UUID)`, `Mono<OrderRow> save(OrderRow)`, and other reactive methods.
 
-Nhưng cần phân biệt:
+Keep distinct:
 
-- `Mono<OrderRow>` **không có nghĩa** Cassandra đã kiểm tra điều kiện trên version.
-- Một lệnh `save(...)` thông thường có thể là **upsert**.
-- Một field có tên `version` **không mặc nhiên** bật LWT. Spring Data Cassandra ở một số phiên bản có hỗ trợ optimistic locking qua `@Version`, nhưng phải kiểm tra chính xác hợp đồng với entity mới/cũ, kiểu trả về và exception của phiên bản đang dùng.
-- Repository reactive không tự ghép mọi lệnh `save`, `delete` và `findById` trong cùng một transaction phân tán.
+- `Mono<OrderRow>` **does not mean** Cassandra checked a version condition.
+- Standard `save(...)` typically acts as an **upsert**.
+- A field named `version` **does not automatically** enable LWT. Some Spring Data Cassandra versions support optimistic locking via `@Version`, but you must verify exact contracts for new vs. existing entities, return types, and exceptions in your version.
+- Reactive repositories do not combine multiple `save`, `delete`, and `findById` calls into one distributed transaction.
 
-Nếu nhu cầu chính là **kết quả CAS chính xác** hoặc **batch CQL có ngữ nghĩa rõ ràng**, có thể bổ sung gateway dựa trên Java driver bất đồng bộ, rồi bọc bằng Reactor.
+When the core requirement is **exact CAS outcomes** or **explicit CQL batch semantics**, add a gateway built on the async Java Driver wrapped in Reactor.
 
-## 5. Java driver 4.x + Reactor: dựng Mono thực sự thực thi theo subscription
+## 5. Java Driver 4.x + Reactor: building a subscription-driven Mono
 
-Java driver Cassandra 4.x cung cấp `CqlSession.executeAsync(...)`, thường trả `CompletionStage<AsyncResultSet>`. Reactor có thể chuyển kết quả này thành `Mono` mà không cần gọi `get()` hoặc `join()`.
+Cassandra Java Driver 4.x provides `CqlSession.executeAsync(...)`, returning `CompletionStage<AsyncResultSet>`. Reactor adapts it into a `Mono` without calling `get()` or `join()`.
 
-Ví dụ LWT tạo đơn nếu chưa có:
+Example LWT creating an order if absent:
 
 ~~~sql
 INSERT INTO app_ks.orders_by_id
@@ -259,46 +259,46 @@ public final class ReactiveOrderCasGateway {
 }
 ~~~
 
-**Giải thích chính xác:**
+**Accurate breakdown:**
 
-1. `CqlSession` và `PreparedStatement` có **vòng đời dài**, thường là bean Spring; không tạo/đóng session mỗi request.
-2. `Mono.defer(...)` trì hoãn việc **tạo bound statement và gửi request** đến lúc có subscription.
-3. `Mono.fromCompletionStage(...)` nhận kết quả bất đồng bộ mà không chặn thread bằng `Future.get()`.
-4. `AsyncResultSet.wasApplied()` phân biệt **LWT được áp dụng** với **điều kiện không thỏa**.
-5. `setConsistencyLevel(...)` và `setSerialConsistencyLevel(...)` thiết lập regular/serial CL cho statement; giá trị minh họa **phải được đánh giá theo topology**, đặc biệt multi-DC.
-6. Nếu `executeAsync(...)` lỗi hoặc timeout, publisher phát **onError**, không tự trả `false`.
+1. `CqlSession` and `PreparedStatement` are **long-lived**, typically Spring beans; never create/close sessions per request.
+2. `Mono.defer(...)` postpones **binding the statement and sending the request** until subscription.
+3. `Mono.fromCompletionStage(...)` receives async results without blocking threads via `Future.get()`.
+4. `AsyncResultSet.wasApplied()` separates **LWT applied** from **condition unmet**.
+5. `setConsistencyLevel(...)` and `setSerialConsistencyLevel(...)` configure regular and serial CL for the statement; illustrative defaults **must be evaluated against your topology**, especially multi-DC.
+6. If `executeAsync(...)` fails or times out, the publisher emits **`onError`**, never returning `false`.
 
-**Giả định:** mã dùng Reactor hỗ trợ `Mono.fromCompletionStage(Supplier)`, Java driver 4.x, schema đã có và cấu hình session/driver đúng. Khả năng API cụ thể cần đối chiếu đúng phiên bản Spring Boot, Spring Data Cassandra và Reactor của dự án.
+**Assumptions:** code uses Reactor supporting `Mono.fromCompletionStage(Supplier)`, Java Driver 4.x, pre-created schema, and properly configured session/driver. Verify exact APIs against your project's Spring Boot, Spring Data Cassandra, and Reactor versions.
 
-### 5.1. Một subscription là một lần thực thi
+### 5.1. One subscription equals one execution
 
 ~~~java
 Mono<Boolean> operation =
     gateway.createIfAbsent(orderId, customerId, commandId, now);
 
-// Mỗi subscribe mới có thể gửi một conditional write mới.
-// Đây là ví dụ ý tưởng, không nên tự subscribe trong service:
+// Each new subscribe can send a new conditional write.
+// Conceptual example; avoid manual subscribe() inside services:
 ~~~
 
-`Mono` trong ví dụ là **cold publisher** do `defer`. Khi **retry**, **repeat**, hoặc có **hai subscriber độc lập**, logic có thể thực thi nhiều lần. Việc LWT thứ hai trả `false` không chứng minh lần thứ nhất đã thất bại; có thể lần đầu đã tạo hàng rồi response bị mất.
+`Mono` above is a **cold publisher** because of `defer`. On **retry**, **repeat**, or **two independent subscribers**, the logic can run multiple times. A second LWT returning `false` does not prove the first failed; the first attempt may have created the row while its response was lost.
 
-Không tự gọi `subscribe()` bên trong service để “chạy nền” rồi trả ngay một `Mono.just(success)`: điều đó làm mất đường truyền lỗi/cancellation và làm HTTP response không còn phản ánh kết quả Cassandra.
+Never call `subscribe()` inside a service for "background execution" and immediately return `Mono.just(success)`: that drops error/cancellation propagation and detaches HTTP responses from Cassandra outcomes.
 
-## 6. Kết quả LWT: true, false và onError là ba nhánh khác nhau
+## 6. LWT outcomes: true, false, and onError are three distinct branches
 
-Với câu `INSERT ... IF NOT EXISTS`:
+For `INSERT ... IF NOT EXISTS`:
 
-| Tín hiệu của publisher | Kết quả CQL | Ý nghĩa nghiệp vụ có thể dùng |
+| Publisher signal | CQL result | Usable business meaning |
 | --- | --- | --- |
-| `onNext(true)` rồi `onComplete` | `[applied] = true` | Hàng được tạo mới |
-| `onNext(false)` rồi `onComplete` | `[applied] = false` | Hàng đã tồn tại; có thể cần phân biệt conflict và idempotent replay |
-| `onError(timeout)` | Không có cờ kết quả hợp lệ | Trạng thái ghi có thể chưa rõ |
-| `onError(invalid query)` | Lỗi schema/CQL | Lỗi lập trình/triển khai, không phải tranh chấp |
-| Subscription bị cancel | Consumer không còn đợi kết quả | Không chứng minh request chưa commit |
+| `onNext(true)` then `onComplete` | `[applied] = true` | Row created |
+| `onNext(false)` then `onComplete` | `[applied] = false` | Row already existed; may need to separate conflict from idempotent replay |
+| `onError(timeout)` | No valid outcome flag | Write state may be unknown |
+| `onError(invalid query)` | Schema/CQL error | Code/deployment bug, not contention |
+| Subscription cancelled | Consumer stopped waiting | Does not prove request did not commit |
 
-Nếu trả `Mono<Boolean>`, **`false` vẫn là một giá trị được emit**. Nó **không phải `Mono.empty()`**.
+When returning `Mono<Boolean>`, **`false` is still an emitted value**—it **is not `Mono.empty()`**.
 
-**Sai:**
+**Wrong:**
 
 ~~~java
 return gateway.createIfAbsent(orderId, customerId, commandId, now)
@@ -307,9 +307,9 @@ return gateway.createIfAbsent(orderId, customerId, commandId, now)
         new IllegalStateException("Database returned no result")));
 ~~~
 
-Đoạn này làm mất thông tin “điều kiện không thỏa” bằng cách biến `false` thành empty rồi đổi thành lỗi kỹ thuật giả.
+This erases the "condition unmet" meaning by turning `false` into empty and then into a bogus technical error.
 
-**Đúng hướng hơn:**
+**Better direction:**
 
 ~~~java
 return gateway.createIfAbsent(orderId, customerId, commandId, now)
@@ -318,17 +318,17 @@ return gateway.createIfAbsent(orderId, customerId, commandId, now)
         : CreateOrderOutcome.ALREADY_EXISTS);
 ~~~
 
-`CreateOrderOutcome` là enum nghiệp vụ do service định nghĩa. Nếu cần xử lý timeout, phải dùng một nhánh lỗi riêng và có chính sách đối soát; không dùng `onErrorReturn(false)`.
+`CreateOrderOutcome` is a service-defined business enum. For timeouts, use a dedicated error branch and reconciliation policy—never `onErrorReturn(false)`.
 
-### 6.1. Không phụ thuộc vào số hàng/Row như một SELECT
+### 6.1. Do not rely on row counts/columns like a SELECT
 
-Kết quả conditional mutation có cờ `[applied]`. Với Java driver 4.x, `AsyncResultSet.wasApplied()` là API trực tiếp thể hiện ngữ nghĩa này. Những cột bổ trợ khi điều kiện thất bại có thể khác nhau theo CQL/phiên bản; đừng dùng `currentPage().iterator().next()` như một entity luôn có đủ cột `version`, `state`, `customer_id`.
+Conditional mutations carry an `[applied]` flag. In Java Driver 4.x, `AsyncResultSet.wasApplied()` directly exposes this semantic. Extra columns returned when a condition fails can vary by CQL/version; never assume `currentPage().iterator().next()` always acts like a full entity containing `version`, `state`, and `customer_id`.
 
-Khi muốn giải thích conflict cho client, có thể **đọc lại** hàng hiện tại bằng query theo partition key; lưu ý readback là một thao tác riêng có thể thấy trạng thái mới hơn do writer khác.
+To explain a conflict to a client, **re-read** the current row by partition key; remember the readback is a separate operation and might see a newer state written by another writer.
 
-## 7. LWT không cần một chuỗi đọc–ghi ở client
+## 7. LWT does not rely on a client-side read-then-write chain
 
-Anti-pattern reactive:
+Reactive anti-pattern:
 
 ~~~java
 return repository.findById(orderId)
@@ -336,15 +336,15 @@ return repository.findById(orderId)
         if (!"CREATED".equals(order.getState())) {
             return Mono.error(new IllegalStateException("Not creatable"));
         }
-        // Dù có điều kiện ở Java, save này vẫn có thể ghi đè
-        // cập nhật vừa được một instance khác thực hiện.
+        // Despite the Java check, this save can still overwrite
+        // an update just committed by another instance.
         return repository.save(order);
     });
 ~~~
 
-Vấn đề không nằm ở `flatMap`, mà ở **khoảng trống giữa lần đọc và lần ghi**. Request khác có thể thay đổi state sau khi service kiểm tra.
+The flaw is not `flatMap`, it is the **gap between the read and the write**. Another request can mutate state right after the service checks it.
 
-Một câu CQL thực hiện điều kiện tại Cassandra:
+A CQL statement enforcing the condition inside Cassandra:
 
 ~~~sql
 UPDATE app_ks.orders_by_id
@@ -353,13 +353,13 @@ WHERE order_id = ?
 IF version = ? AND state = 'CREATED';
 ~~~
 
-Đây là **CAS/optimistic concurrency**. LWT có thêm chi phí Paxos nhưng bảo vệ quy tắc “chỉ trả tiền nếu trạng thái/phiên bản còn khớp” trên dữ liệu mục tiêu.
+This is **CAS / optimistic concurrency**. LWT incurs extra Paxos overhead, yet enforces "pay only if status and version still match" on the target row.
 
-**Chú ý:** một số phiên bản Spring Data Cassandra hỗ trợ `@Version`/optimistic locking trên entity. Khi sử dụng, cần xác minh write path có thực hiện conditional write đúng, phát loại exception nào và reactive repository có hành vi gì. Không mặc định một field tên `version` hoặc một `Mono<OrderRow>` đã mang lại CAS.
+**Note:** some Spring Data Cassandra versions support `@Version` optimistic locking on entities. When using it, verify that the write path executes conditional writes properly, which exception it emits, and how reactive repositories behave. Never assume a field named `version` or a `Mono<OrderRow>` automatically grants CAS.
 
-## 8. Batch CQL là gì và khác LWT ở đâu?
+## 8. What is a CQL batch and how does it differ from LWT?
 
-CQL `BATCH` gom nhiều mutation vào một câu lệnh batch. Ví dụ hai sự kiện trong **cùng partition `order_id`**:
+CQL `BATCH` groups multiple mutations into one batch statement. Example inserting two events in **the same `order_id` partition**:
 
 ~~~sql
 BEGIN BATCH
@@ -373,24 +373,24 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-Batch không tự có điều kiện “chỉ chèn nếu event chưa tồn tại”; các `INSERT` thường vẫn mang ngữ nghĩa **upsert** đối với khóa trùng. **LWT** đưa thêm một quyết định `IF` dựa trên dữ liệu hiện tại.
+A batch does not automatically check "insert only if event does not exist"; regular `INSERT`s inside still have **upsert** semantics on matching keys. **LWT** adds an `IF` decision evaluated against existing data.
 
-| Thuộc tính | Ghi thường | Batch không điều kiện | Conditional write/LWT |
+| Property | Regular write | Unconditional batch | Conditional write / LWT |
 | --- | --- | --- | --- |
-| Kiểm tra `IF version = ?` tại commit | Không | Không tự có | **Có** |
-| Gộp nhiều mutation một cách tường minh | Không | **Có** | Có thể dùng conditional batch theo giới hạn CQL |
-| Dùng thêm Paxos vì CAS | Không | Không chỉ vì có batch | **Có** |
-| Isolation ACID đa bảng/partition như RDBMS | Không | **Không** | **Không** |
-| Có thể gặp timeout với outcome chưa rõ | Có | Có | Có |
-| Tự đảm bảo side effect HTTP/email | Không | Không | Không |
+| Checks `IF version = ?` at commit | No | Not inherently | **Yes** |
+| Explicitly groups multiple mutations | No | **Yes** | Conditional batches allowed within CQL rules |
+| Uses extra Paxos for CAS | No | Not merely by being a batch | **Yes** |
+| RDBMS-style multi-table/partition ACID isolation | No | **No** | **No** |
+| Can hit timeouts with unknown outcomes | Yes | Yes | Yes |
+| Guarantees HTTP/email side effects | No | No | No |
 
-**Không nên** dùng batch như công cụ tối ưu throughput tổng quát cho hàng nghìn mutation trên nhiều partition. Với Cassandra, các write không điều kiện phân tán thường xử lý tốt khi gửi riêng với concurrency có kiểm soát; batch nên xuất phát từ **một yêu cầu atomicity cụ thể**, đặc biệt trong một partition.
+**Do not** use batches as a general throughput trick for thousands of mutations across many partitions. In Cassandra, distributed unconditional writes perform well when sent individually with bounded concurrency; batches should stem from a **specific atomicity requirement**, especially within a single partition.
 
-## 9. LOGGED, UNLOGGED và COUNTER batch
+## 9. LOGGED, UNLOGGED, and COUNTER batches
 
 ### 9.1. LOGGED batch
 
-`BEGIN LOGGED BATCH` (hoặc batch logged theo cú pháp/default của phiên bản) dùng cơ chế **batchlog** khi cần đảm bảo các mutation của batch đa partition được áp dụng theo khả năng/điều kiện mà Cassandra hỗ trợ. Khi coordinator gặp sự cố giữa quá trình, batchlog có thể giúp các mutation còn lại được **replay**.
+`BEGIN LOGGED BATCH` (or default logged batch depending on syntax/version) uses a **batchlog** to ensure multi-partition batch mutations are eventually applied within Cassandra's supported guarantees. If the coordinator fails mid-batch, the batchlog **replays** the remaining mutations.
 
 ~~~sql
 BEGIN LOGGED BATCH
@@ -404,18 +404,18 @@ BEGIN LOGGED BATCH
 APPLY BATCH;
 ~~~
 
-Ví dụ trên đụng **hai bảng/partition**. Logged batch cung cấp semantics atomicity theo Cassandra, nhưng **không bảo đảm isolation**: một reader khác có thể quan sát mutation ở bảng này trước khi mutation ở bảng kia trở nên thấy được. Không có một transaction snapshot ngăn các request khác xen vào ở mọi bảng.
+This example touches **two tables/partitions**. A logged batch provides Cassandra batch atomicity, yet **does not provide isolation**: another reader can observe the mutation in one table before the mutation in the other becomes visible. No transactional snapshot blocks concurrent reads across tables.
 
-Điều phải hiểu:
+Essential points:
 
-- Batchlog là cơ chế **phục hồi các mutation của batch**, không phải một khóa transaction phân tán bao trùm tất cả bảng.
-- “Atomic” không nên được diễn giải thành “mọi đọc ở mọi CL, mọi DC đều thấy tất cả mutation cùng đúng một thời điểm”.
-- Khi client timeout, batch có thể vẫn đang được áp dụng hoặc sẽ được replay. **Không biết chắc đã commit hay chưa** chỉ từ timeout.
-- Batch nhiều partition và batchlog có thể tốn chi phí network/CPU/latency; không nên dùng cho mọi bulk import.
+- The batchlog is a **batch mutation recovery mechanism**, not a distributed transaction lock spanning all tables.
+- "Atomic" must not be interpreted as "every read at every CL and DC sees all mutations simultaneously."
+- On client timeout, the batch may still be applying or scheduled for replay. **Never assume it did not commit** solely from a timeout.
+- Multi-partition batches and batchlogs add network, CPU, and latency overhead; never use them for general bulk imports.
 
 ### 9.2. UNLOGGED batch
 
-`BEGIN UNLOGGED BATCH` không dùng batchlog cho khả năng khôi phục đa partition theo cách logged batch.
+`BEGIN UNLOGGED BATCH` skips the batchlog for multi-partition recovery.
 
 ~~~sql
 BEGIN UNLOGGED BATCH
@@ -429,13 +429,13 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ~~~
 
-Hai mutation trên có cùng `order_id`, tức cùng **partition logic của cùng bảng**; đây là trường hợp batch một partition thích hợp để xem xét. Ngược lại, **UNLOGGED batch trên nhiều partition không có bảo đảm khôi phục all-or-none của logged batch**.
+Both mutations share the same `order_id`—the same **logical partition of the same table**; this is an appropriate case for a single-partition batch. Conversely, **multi-partition UNLOGGED batches lack the all-or-none recovery guarantee of logged batches**.
 
-Trong một partition, Cassandra có quy tắc atomicity/visibility mạnh hơn đối với batch, nhưng vẫn không nên suy ra một transaction nhiều lần đọc và nhiều lần ghi với isolation/rollback như trong RDBMS.
+Within a single partition, Cassandra provides stronger atomicity/visibility rules for batches, yet you still must not infer multi-read/multi-write RDBMS transactions with full isolation and rollback.
 
 ### 9.3. COUNTER batch
 
-Counter có cú pháp/batch type riêng:
+Counters have a dedicated batch type and syntax:
 
 ~~~sql
 BEGIN COUNTER BATCH
@@ -445,32 +445,32 @@ BEGIN COUNTER BATCH
 APPLY BATCH;
 ~~~
 
-Đây là **mẫu CQL khái niệm**; `counter_table` phải được định nghĩa phù hợp với CQL counter (không trộn các cột thường tùy ý). Không dùng counter batch để thay thế logged/unlogged batch của những cột không phải counter. Counter còn có đặc tính riêng về retry/idempotency và không thích hợp để suy ra “exactly once” khi client timeout.
+This is a **conceptual CQL template**; `counter_table` must follow CQL counter table rules (no mixing arbitrary regular columns). Never use counter batches to substitute for logged/unlogged batches of non-counter columns. Counters also have strict retry/idempotency limitations and cannot imply "exactly once" when clients time out.
 
-## 10. Phạm vi partition là ranh giới thiết kế quan trọng
+## 10. Partition scope is a critical design boundary
 
-Một khái niệm rất dễ bị nhầm:
+A common misconception:
 
 ~~~text
 orders_by_id:            partition key = order_id X
 order_events_by_order:   partition key = order_id X
 ~~~
 
-Hai giá trị khóa **bằng nhau** nhưng **hai bảng khác nhau**. Không nên dùng câu “cùng order ID nên mọi conditional batch trên hai bảng chắc chắn là single-partition LWT”. Conditional CQL có những giới hạn cụ thể theo **partition và statement** mà Cassandra kiểm tra.
+The two key values are **equal**, yet they belong to **two different tables**. Never claim "same order ID so any conditional batch across both tables must be a single-partition LWT." Conditional CQL enforces strict **partition and statement** constraints verified by Cassandra.
 
-Các nguyên tắc:
+Core principles:
 
-1. Một batch **tất cả mutation trong cùng partition của một bảng** thường là dạng dễ kiểm soát nhất.
-2. Logged batch **nhiều partition** có atomicity phục hồi theo batchlog nhưng **không có isolation SQL** và có chi phí bổ sung.
-3. Unlogged batch **nhiều partition** không cho atomicity phục hồi như logged batch.
-4. **Conditional batch** phải tuân thủ các hạn chế CQL/LWT, đặc biệt yêu cầu điều kiện/mutation liên quan đến **cùng partition theo quy tắc của phiên bản Cassandra**; không dùng nó như transaction CAS tùy ý xuyên nhiều partition.
-5. Những hiệu ứng **ngoài Cassandra** như HTTP request, message broker và email không thể đưa vào một CQL batch.
+1. A batch with **all mutations in one partition of one table** is the easiest to reason about.
+2. Multi-partition **LOGGED** batches offer batchlog recovery atomicity, yet **no SQL isolation** and carry extra overhead.
+3. Multi-partition **UNLOGGED** batches lack logged-batch recovery atomicity.
+4. **Conditional batches** must obey CQL/LWT restrictions, specifically requiring conditions/mutations to target **the same partition per your Cassandra version's rules**; never treat them as arbitrary multi-partition CAS transactions.
+5. **External effects** like HTTP requests, message brokers, and emails cannot live inside a CQL batch.
 
-**Quy tắc học tập:** nếu thiết kế yêu cầu `IF` trên một hàng ở bảng A, đồng thời buộc bảng B, queue C và email D phải cùng atomic, hãy coi đó là **workflow phân tán**, không phải điều đã được giải quyết bằng batch.
+**Design rule:** if your requirements demand an `IF` on a row in table A while keeping table B, queue C, and email D atomic together, treat it as a **distributed workflow**, not something solvable with a batch.
 
-## 11. Conditional batch: điều kiện quyết định nhóm mutation
+## 11. Conditional batches: preconditions governing a group of mutations
 
-Trong trường hợp hỗ trợ, conditional batch có thể dùng một hoặc nhiều điều kiện `IF` trên các mutation **cùng partition phù hợp**. Ví dụ minh họa hai bước của một workflow nằm trong **cùng bảng `order_steps_by_order`**, để thấy cách kiểm tra trạng thái trước khi thay đổi một nhóm row:
+Where supported, a conditional batch can apply one or more `IF` conditions across mutations in **an eligible single partition**. This example models two steps of a workflow inside the **same `order_steps_by_order` table**, illustrating state validation before mutating a group of rows:
 
 ~~~sql
 CREATE TABLE app_ks.order_steps_by_order (
@@ -482,7 +482,7 @@ CREATE TABLE app_ks.order_steps_by_order (
 );
 ~~~
 
-Một mẫu biểu đạt ý định:
+Template expressing intent:
 
 ~~~sql
 BEGIN BATCH
@@ -498,31 +498,31 @@ BEGIN BATCH
 APPLY BATCH;
 ~~~
 
-**Đây là ví dụ để thử trong môi trường Cassandra phù hợp.** Phải đảm bảo cả hai `order_id` được bind **cùng một giá trị** và hai hàng đã có `version = 1`. Kiểm tra cú pháp/hỗ trợ conditional statements trong batch theo **phiên bản Cassandra thực tế**; nếu server từ chối một tổ hợp CQL, không cố sửa bằng cách rải mutation sang nhiều partition hoặc bỏ điều kiện.
+**Test this in a compatible Cassandra environment.** Both `order_id` markers must bind **the exact same value**, and both rows must already have `version = 1`. Verify conditional-batch syntax and support in your **target Cassandra version**; if the server rejects a CQL combination, never "fix" it by scattering mutations across partitions or dropping conditions.
 
-Mục tiêu của conditional batch hợp lệ là **đưa điều kiện và nhóm mutation vào cùng quyết định CQL**, không phải viết:
+The point of a valid conditional batch is **putting the preconditions and mutation group into one CQL decision**, rather than writing:
 
 ~~~java
-// Không tương đương với atomic CAS:
+// Not equivalent to atomic CAS:
 return checkVersion(orderId)
     .flatMap(valid -> valid
         ? updateFirstStep(orderId).then(updateSecondStep(orderId))
         : Mono.empty());
 ~~~
 
-Trong đoạn reactive trên, hai bước vẫn là **hai request độc lập**. Một writer khác có thể thay đổi state sau `checkVersion` hoặc giữa hai update.
+In that reactive snippet, the steps remain **two independent requests**. Another writer can change state right after `checkVersion` or between the two updates.
 
-### 11.1. [applied] của conditional batch
+### 11.1. [applied] on a conditional batch
 
-Với conditional batch hợp lệ, client cần kiểm tra **kết quả điều kiện của cả batch**; nếu một điều kiện không thỏa, conditional mutation group theo ngữ nghĩa Cassandra không được áp dụng như trường hợp thành công.
+With a valid conditional batch, the client must inspect **the batch's conditional outcome**; if any condition fails, the conditional mutation group does not apply per Cassandra semantics.
 
-Sử dụng API `wasApplied()` khi driver trả kết quả LWT. Không lấy việc `Mono<Void>` hoàn tất hoặc không ném exception làm bằng chứng rằng điều kiện đã thỏa. Ngược lại, false là **conflict/kết quả điều kiện**, không phải timeout.
+Use `wasApplied()` when the driver returns an LWT result. Never treat `Mono<Void>` completing without throwing an exception as proof the conditions succeeded. Conversely, `false` is a **conflict/conditional result**, not a timeout.
 
-Phải xác minh cấu hình CQL, giới hạn partition, khả năng combine conditional/regular statements và metadata trả về đúng **phiên bản Cassandra**. Không trộn một ví dụ conditional batch của một version với giả định mọi version hỗ trợ giống nhau.
+Verify CQL configuration, partition constraints, mixing conditional/regular statements, and returned metadata on your **exact Cassandra version**. Never assume conditional-batch examples behave identically across every version.
 
-## 12. Batch qua Java driver rồi bọc thành Mono
+## 12. Building batches via Java Driver and wrapping in Mono
 
-Java driver 4.x hỗ trợ `BatchStatement` và các `BoundStatement` đã chuẩn bị. Ví dụ batch ghi **hai event trong một partition**:
+Java Driver 4.x supports `BatchStatement` with prepared `BoundStatement`s. Example batching **two events in one partition**:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -569,49 +569,49 @@ public final class ReactiveEventBatchGateway {
 }
 ~~~
 
-Trong trường hợp này, **hai mutation thuộc cùng bảng và cùng partition `order_id`**. Batch không chứa `IF`, vì vậy ví dụ **không tự chống ghi lại event_no=1/2** nếu request bị retry hoặc một writer khác dùng cùng khóa.
+Here, **both mutations belong to the same table and same `order_id` partition**. The batch has no `IF`, so this snippet **does not prevent overwriting `event_no=1/2`** on retry or when another writer uses the same keys.
 
-**Điểm kỹ thuật:**
+**Technical notes:**
 
-- `BatchStatement.builder(DefaultBatchType.UNLOGGED)` là API Java driver 4.x; đối chiếu phiên bản chính xác.
-- `Mono.defer(...)` bảo đảm mỗi subscription xây batch riêng, không chia sẻ đối tượng bind chứa dữ liệu của request khác.
-- `Mono.fromCompletionStage(() -> session.executeAsync(batch))` thực thi bất đồng bộ.
-- `then()` bỏ payload kết quả và trả `Mono<Void>`, **phù hợp chỉ khi không cần một cờ `[applied]` nghiệp vụ**.
-- Batch không điều kiện không có cờ CAS false cần phân nhánh; nếu đang dùng **conditional batch**, không được bỏ kết quả bằng `then()` mà không kiểm tra `wasApplied()`.
-- Các event ID phải **ổn định cho một command** nếu cần retry idempotent; UUID sinh lại mỗi subscription có thể gây duplicate theo khóa khác.
+- `BatchStatement.builder(DefaultBatchType.UNLOGGED)` is a Java Driver 4.x API; verify against your version.
+- `Mono.defer(...)` ensures each subscription builds a fresh batch without sharing bound statements across requests.
+- `Mono.fromCompletionStage(() -> session.executeAsync(batch))` executes asynchronously.
+- `then()` discards the result payload and returns `Mono<Void>`, **appropriate only when no business `[applied]` flag is needed**.
+- Unconditional batches have no false CAS flag to branch on; for **conditional batches**, never discard the result with `then()` without checking `wasApplied()`.
+- Event IDs must be **deterministic per command** if idempotent retries are required; generating fresh UUIDs per subscription causes duplicates under different keys.
 
-**Lưu ý:** batch chỉ gửi một lệnh tổng hợp nhưng **không có nghĩa chạy nhanh hơn một nhóm async writes riêng** trong mọi workload. Đo latency và contention trước khi tối ưu.
+**Note:** batches send one combined statement, yet **are not faster than individual async writes** across all workloads. Measure latency and contention before optimizing.
 
-## 13. Một Mono chứa hai bước không tương đương một CQL batch
+## 13. A two-step Mono is not equivalent to a CQL batch
 
-So sánh ba cách:
+Compare three patterns:
 
 ~~~java
-// A: Hai request độc lập, thực hiện theo thứ tự.
+// A: Two independent requests executed sequentially.
 return gateway.updateOrder(orderId)
     .then(gateway.insertEvent(orderId));
 
-// B: Hai request độc lập, có thể được khởi tạo cạnh nhau.
+// B: Two independent requests that may start side by side.
 return Mono.when(
     gateway.updateOrder(orderId),
     gateway.insertEvent(orderId)
 );
 
-// C: Một request CQL batch đã được chuẩn bị/xây dựng.
+// C: One pre-built CQL batch request.
 return gateway.executeCqlBatch(orderId);
 ~~~
 
-Đây là pseudocode diễn đạt cấu trúc; các method gateway giả định đã có. Sự khác biệt:
+This is structural pseudocode assuming gateway methods exist. The differences:
 
-| Cách | Điều phối ở client | Bảo đảm dữ liệu |
+| Approach | Client orchestration | Data guarantees |
 | --- | --- | --- |
-| A: `then` | Bước B được subscribe sau khi A hoàn tất | Không rollback A nếu B lỗi |
-| B: `Mono.when` | Các nguồn có thể chạy đồng thời | Không atomic, nếu một nguồn lỗi nguồn kia có thể đã ghi |
-| C: một CQL batch | Một batch được gửi đến Cassandra | Có semantics batch theo loại và phạm vi; không tự isolation đa partition |
+| A: `then` | Step B subscribes after A completes | Does not roll back A if B fails |
+| B: `Mono.when` | Sources may run concurrently | Not atomic; if one fails, the other may already have written |
+| C: single CQL batch | One batch sent to Cassandra | Batch semantics by type and scope; no multi-partition isolation |
 
-**Nếu A trả onComplete:** thao tác đầu đã hoàn tất theo publisher, không phải một “giao dịch còn mở” cho bước B dùng chung. **Nếu B lỗi:** không có một reactive rollback tự động cho A.
+**When A emits `onComplete`:** the first operation already finished per publisher semantics—it is not an "open transaction" shared with step B. **When B fails:** there is no automatic reactive rollback for A.
 
-### 13.1. zip không phải khóa giao dịch
+### 13.1. zip is not a transactional lock
 
 ~~~java
 Mono.zip(
@@ -620,9 +620,9 @@ Mono.zip(
 ).flatMap(tuple -> validateAndWrite(tuple));
 ~~~
 
-`Mono.zip` kết hợp hai kết quả bất đồng bộ, **không cung cấp snapshot isolation** giữa hai lần đọc. Hai record có thể bị writer khác thay đổi ngay sau đó. Nếu phải bảo vệ việc đặt hàng theo tồn kho, cần thiết kế bất biến theo khóa thích hợp, LWT ở nguồn sự thật hoặc workflow reservation, không dựa vào `zip`.
+`Mono.zip` joins two async results **without providing snapshot isolation** between the two reads. Either record can be modified by another writer immediately afterward. To protect order placement against inventory, enforce invariants on the proper key, LWT on the source of truth, or a reservation workflow—never rely on `zip`.
 
-### 13.2. concatMap chỉ sắp thứ tự trong một subscription
+### 13.2. concatMap only orders within one subscription
 
 ~~~java
 return Flux.fromIterable(commands)
@@ -630,15 +630,15 @@ return Flux.fromIterable(commands)
     .then();
 ~~~
 
-`concatMap` giữ thứ tự xử lý trong **Flux subscription này**, hữu ích để tránh chạy các command của cùng nguồn song song. Nhưng hai instance ứng dụng hoặc hai subscription khác **vẫn có thể ghi cạnh tranh** trên cùng partition.
+`concatMap` preserves processing order within **this single `Flux` subscription**, avoiding parallel commands from one source. However, two application instances or two separate subscriptions **can still race** on the same partition.
 
-Nếu cần thứ tự quyết định toàn cục theo từng order, phải dùng **một cơ chế phân phối single-writer theo aggregate** hoặc **CAS/version**, không xem `concatMap` là khóa toàn cluster.
+If global ordering per order is required, use a **single-writer aggregate routing mechanism** or **CAS/versioning**, never treating `concatMap` as a cluster-wide lock.
 
-## 14. Reactive transaction abstraction không tự tạo transaction Cassandra
+## 14. Reactive transaction abstractions do not create Cassandra transactions
 
-Trong hệ sinh thái Spring, `@Transactional` và `TransactionalOperator` có ý nghĩa khi tồn tại **transaction manager phù hợp** và resource manager hỗ trợ transaction tương ứng. Cassandra không cung cấp giao dịch relational ACID đa bảng/partition thông thường.
+In the Spring ecosystem, `@Transactional` and `TransactionalOperator` only apply when a **compatible transaction manager** and transactional resource manager exist. Cassandra does not offer standard relational multi-table/multi-partition ACID transactions.
 
-Không được suy:
+Never assume:
 
 ~~~java
 @Transactional
@@ -649,35 +649,35 @@ public Mono<Void> pay(UUID orderId) {
 }
 ~~~
 
-thì cả ba bước tự động rollback cùng nhau. Không có transaction manager nào biến email thành thao tác nằm trong Cassandra commit, và không phải Spring Data Cassandra reactive operation nào cũng tham gia một transaction Cassandra tổng quát.
+automatically rolls back all three steps together. No transaction manager puts an email inside a Cassandra commit, and Spring Data Cassandra reactive operations do not participate in a general Cassandra transaction.
 
-**Cách đánh giá đúng:**
+**Sound assessment checklist:**
 
-1. Thao tác nào có thể diễn đạt bằng **một conditional CQL statement** trên khóa thích hợp?
-2. Những mutation nào thực sự thuộc **một batch CQL hợp lệ**, cần semantics nào?
-3. Những bước nào nằm **ngoài ranh giới nguyên tử**? Thiết kế retry/idempotency và đối soát.
-4. Tầng Spring có hỗ trợ rõ một cơ chế transaction phù hợp không? Nếu không, **đừng tuyên bố rollback đa bước** chỉ vì annotation.
+1. Which step can be expressed as **one conditional CQL statement** on an appropriate key?
+2. Which mutations truly belong in **one valid CQL batch**, and with which semantics?
+3. Which steps fall **outside the atomic boundary**? Design retries, idempotency, and reconciliation.
+4. Does your Spring stack explicitly support an applicable transaction mechanism? If not, **never claim multi-step rollback** just because of an annotation.
 
-## 15. Phân biệt “có kết quả lỗi” và “đã ghi một phần”
+## 15. Distinguishing "error result" from "partial write"
 
-Reactive chain có thể phát lỗi từ nhiều điểm:
+A reactive chain can fail at multiple points:
 
 ~~~text
 payWithCas(...)
     |
-    +-- applied = false  -> conflict nghiệp vụ
+    +-- applied = false  -> business conflict
     |
-    +-- applied = true   -> tiếp tục appendEvent(...)
+    +-- applied = true   -> continue to appendEvent(...)
                                  |
-                                 +-- success -> hoàn thành workflow
+                                 +-- success -> workflow complete
                                  |
-                                 +-- timeout/error -> trạng thái event chưa rõ,
-                                                     CAS trước đã áp dụng
+                                 +-- timeout/error -> event state unknown,
+                                                     prior CAS already applied
 ~~~
 
-Đoạn này minh họa một workflow gồm **hai statement riêng**, không phải conditional batch.
+This illustrates a workflow of **two separate statements**, not a conditional batch.
 
-Một implementation đơn giản:
+Simple implementation:
 
 ~~~java
 public Mono<PaymentOutcome> pay(
@@ -696,127 +696,127 @@ public Mono<PaymentOutcome> pay(
 }
 ~~~
 
-Ví dụ giả định `PaymentOutcome`, `casGateway` và `eventGateway` đã được định nghĩa; event ID/command ID phải ổn định. **Nếu bước append event lỗi**, method phát onError nhưng **state có thể đã là `PAID`**. Không nên đặt toàn bộ lỗi vào một enum `FAILED_NO_CHANGES`, vì không đúng sự thật.
+This assumes `PaymentOutcome`, `casGateway`, and `eventGateway` exist, with a stable event/command ID. **If `appendPaidEvent` fails**, the method emits `onError` while **the order state may already be `PAID`**. Never collapse all failures into `FAILED_NO_CHANGES`, because that misrepresents reality.
 
-**Đây chính là lý do cần phân biệt:**
+**This is why you must separate:**
 
-- **Committed source-of-truth:** nơi quyết định nghiệp vụ thực sự xảy ra.
-- **Downstream projection/event:** các bước cập nhật sau, có thể trễ hoặc lỗi.
-- **Outcome trả về client:** không báo “chưa làm gì” chỉ vì bước cuối thất bại.
+- **Committed source of truth:** where the real business decision happens.
+- **Downstream projections/events:** follow-up updates that may lag or fail.
+- **Client-facing outcome:** never report "nothing happened" just because the final step failed.
 
-## 16. Thiết kế nguồn sự thật và quy trình phục hồi
+## 16. Designing the source of truth and recovery workflows
 
-### 16.1. Snapshot là nguồn sự thật
+### 16.1. Snapshot as source of truth
 
-Nếu `orders_by_id` là nguồn sự thật:
+If `orders_by_id` is the source of truth:
 
-1. LWT cập nhật version/state ở bảng chính.
-2. Sau `[applied] = true`, tạo một **yêu cầu đồng bộ bền vững** cho bảng timeline hoặc hệ thống khác.
-3. Nếu ghi bảng phụ thất bại, có **reconciliation worker** hoặc outbox/handoff được thiết kế để thử lại.
-4. Mọi bước sau phải idempotent theo `commandId`/`eventId`.
+1. LWT updates version/state in the primary table.
+2. After `[applied] = true`, emit a **durable sync handoff** for timeline tables or external systems.
+3. If secondary table writes fail, a **reconciliation worker** or outbox/handoff retries them.
+4. Every downstream step must be idempotent by `commandId`/`eventId`.
 
-Một `flatMap` nối hai lệnh không tự tạo **handoff bền vững**. Nếu process chết ngay sau LWT, code reactive chưa kịp phát lệnh thứ hai; cần một thiết kế có khả năng phát hiện và phục hồi trường hợp này.
+A `flatMap` chaining two commands does not create a **durable handoff**. If the process dies right after the LWT, reactive code never dispatches the second command; your design must detect and recover from this.
 
-### 16.2. Event stream là nguồn sự thật
+### 16.2. Event stream as source of truth
 
-Nếu theo event sourcing, có thể dùng một **event log có thứ tự và cơ chế append an toàn** làm nơi commit command. Snapshot và bảng tra cứu là projection được xây lại từ event.
+Under event sourcing, an **ordered event log with safe append mechanics** serves as the command commit point. Snapshots and lookup tables are projections rebuilt from events.
 
 ~~~mermaid
 flowchart LR
-    A[Command có id ổn định] --> B[Validate state/version]
-    B --> C[Commit event theo cơ chế CAS/sequence an toàn]
-    C --> D[Event stream: nguồn sự thật]
+    A[Command with stable ID] --> B[Validate state/version]
+    B --> C[Commit event via safe CAS/sequence]
+    C --> D[Event stream: source of truth]
     D --> E[Projector orders_by_id]
     D --> F[Projector timeline/search]
-    E --> G[API đọc snapshot có thể trễ]
+    E --> G[Snapshot read API may lag]
 ~~~
 
-Tuy nhiên:
+However:
 
-- Chỉ `INSERT` vào event table không tự bảo đảm **sequence** hay validation nghiệp vụ.
-- Đọc `MAX(event_no) + 1` rồi ghi không điều kiện có race condition.
-- `IF NOT EXISTS` trên `(order_id, event_no)` chỉ bảo vệ **vị trí khóa đó**, không đảm bảo event ID duy nhất ở mọi sequence.
-- Một projector phải xử lý duplicate/replay và checkpoint đúng.
-- Read-after-write vào projection có thể trễ, dù Cassandra read CL của bảng snapshot là `LOCAL_QUORUM`.
+- Plain `INSERT` into an event table does not enforce **sequence ordering** or business validation.
+- Reading `MAX(event_no) + 1` then writing unconditionally has race conditions.
+- `IF NOT EXISTS` on `(order_id, event_no)` protects **that sequence slot**, not global event ID uniqueness across all slots.
+- Projectors must handle duplicates, replays, and accurate checkpointing.
+- Read-after-write on projections can still lag even if snapshot reads use `LOCAL_QUORUM`.
 
-**Kết luận:** event sourcing là một kiến trúc với nguồn sự thật và giao thức commit, không phải cách đổi tên một bảng batch.
+**Takeaway:** event sourcing is an architecture with a defined source of truth and commit protocol, not just renaming a batch table.
 
-## 17. Timeout và retry: trạng thái có thể chưa xác định
+## 17. Timeouts and retries: state may be indeterminate
 
-Khi gọi:
+When calling:
 
 ~~~java
 return Mono.fromCompletionStage(
     () -> session.executeAsync(conditionalStatement));
 ~~~
 
-một timeout có thể xảy ra **sau khi request đã gửi đến Cassandra**, thậm chí sau khi một số bước đồng thuận/ghi đã xảy ra. Vì vậy:
+a timeout can occur **after the request reached Cassandra**, or even after consensus/writes partially ran. Thus:
 
 ~~~java
-// SAI: mọi lỗi đều biến thành applied=false.
+// WRONG: converts every error into applied=false.
 return gateway.payIfUnchanged(...)
     .onErrorReturn(false);
 ~~~
 
-Đây là lỗi phân loại kết quả. `false` nghĩa là Cassandra **đã trả kết quả điều kiện không thỏa**, còn timeout không cho client bằng chứng tương ứng.
+This corrupts outcome classification. `false` means Cassandra **evaluated the condition and reported it unmet**, whereas a timeout gives no such proof.
 
-### 17.1. RetryWhen có thể thực thi mutation nhiều lần
+### 17.1. retryWhen can execute mutations multiple times
 
 ~~~java
-// Chỉ minh họa vấn đề; không sao chép nguyên xi để retry mọi ghi.
+// Illustrates the pitfall only; do not copy verbatim for all writes.
 return gateway.createIfAbsent(orderId, customerId, commandId, now)
     .retryWhen(Retry.backoff(3, Duration.ofMillis(100)));
 ~~~
 
-Vì source là cold publisher, `retryWhen` **resubscribe** và có thể gửi lại cùng mutation. Nếu lần đầu `INSERT IF NOT EXISTS` đã thành công nhưng response mất, lần sau có thể trả `[applied] = false`. Điều đó không có nghĩa command thất bại.
+Because the source is a cold publisher, `retryWhen` **re-subscribes** and may re-send the same mutation. If the first `INSERT IF NOT EXISTS` succeeded while the response was lost, the retry returns `[applied] = false`—which does not mean the command failed.
 
-Đối với batch không điều kiện, retry có thể **lặp mutation** hoặc tương tác với timestamp/TTL/counter theo ngữ nghĩa phức tạp. Đối với event append, retry với event ID hoặc sequence mới có thể tạo **duplicate nghiệp vụ**.
+For unconditional batches, retries can **replay mutations** or interact subtly with timestamps, TTLs, and counters. For event appends, retrying with a new event ID or sequence creates **business duplicates**.
 
-**Policy an toàn hơn** phải xét:
+A **safer policy** checks:
 
-1. Loại lỗi nào đáng retry (timeout, unavailable hay lỗi cấu hình)?
-2. Mutation có **idempotent** khi thực thi nhiều lần không?
-3. Một lần trước có thể đã áp dụng nhưng mất response không?
-4. Có `commandId` và record bền vững để **đối chiếu** không?
-5. Retry tối đa bao nhiêu lần, backoff và jitter ra sao, có làm hot partition tệ hơn không?
+1. Which errors merit retry (timeouts, unavailable, or config bugs)?
+2. Is the mutation **idempotent** across multiple executions?
+3. Could a prior attempt have applied despite a lost response?
+4. Do you have a `commandId` and durable record for **reconciliation**?
+5. What are max attempts, backoff, and jitter, and will retries worsen hot partitions?
 
-Không viết `retryWhen` vô hạn cho LWT hoặc batch quan trọng chỉ để “thấy thao tác thành công”.
+Never attach unbounded `retryWhen` to critical LWTs or batches just "to see it succeed."
 
-## 18. Cancellation: hủy subscriber không phải rollback
+## 18. Cancellation: cancelling a subscriber is not a rollback
 
-Giả sử HTTP client ngắt kết nối, Reactor nhận `cancel`:
+Suppose an HTTP client disconnects and Reactor receives `cancel`:
 
 ~~~text
-T0: client subscribe /pay
-T1: driver gửi UPDATE ... IF version = 7 đến Cassandra
-T2: client đóng kết nối, subscription bị cancel
-T3: Cassandra có thể vẫn đang thực hiện/đã commit LWT
-T4: ứng dụng không còn consumer để nhận applied=true
+T0: client subscribes to /pay
+T1: driver sends UPDATE ... IF version = 7 to Cassandra
+T2: client closes connection, subscription cancels
+T3: Cassandra may still process or already commit the LWT
+T4: application no longer has a consumer to receive applied=true
 ~~~
 
-Cancellation làm consumer ngừng yêu cầu kết quả, và một số API có thể cố hủy future/luồng xử lý. Nó **không bảo đảm Cassandra hủy được request đã đến coordinator** và **không tự rollback mutation đã commit**.
+Cancellation stops consumer demand, and some APIs may attempt to cancel local futures. It **does not guarantee Cassandra cancels a request already at the coordinator** and **never rolls back a committed mutation**.
 
-### 18.1. Hậu quả của doOnCancel sai
+### 18.1. Consequence of wrong doOnCancel
 
 ~~~java
-// SAI nếu session là bean dùng chung của toàn ứng dụng.
+// WRONG if session is the application-wide shared bean.
 return gateway.payIfUnchanged(...)
     .doOnCancel(() -> sharedCqlSession.close());
 ~~~
 
-Một request bị hủy không được đóng tài nguyên dùng chung cho hàng nghìn request khác. `CqlSession` do Spring quản lý theo vòng đời ứng dụng, không theo vòng đời từng subscription.
+One cancelled request must never close a resource shared by thousands of other requests. `CqlSession` is managed by Spring at the application lifecycle level, not per subscription.
 
-Nếu workflow quan trọng phải **tiếp tục dù HTTP request đã mất**, cần chuyển nó sang **command/job có trạng thái bền vững** thay vì đơn thuần gọi `subscribe()` và hy vọng nó hoàn tất trong process hiện tại.
+If a critical workflow must **finish even if the HTTP client disappears**, move it to a **durably persisted command/job** rather than calling bare `subscribe()` and hoping the current process finishes it.
 
-### 18.2. Cancellation giữa hai bước
+### 18.2. Cancellation between two steps
 
-Nếu LWT đã commit rồi subscription bị hủy **trước bước ghi event**, Reactor không tự bù trừ LWT. Một workflow có thể thiếu bước phụ ngay cả khi không có exception nào tới HTTP handler.
+If an LWT commits and the subscription cancels **before the event-append step**, Reactor does not compensate the LWT. Workflows can miss secondary steps without any exception reaching an HTTP handler.
 
-Do đó, với bất biến quan trọng, cần persist **ý định công việc tiếp theo** theo cơ chế phù hợp và có worker phục hồi; không để tính đúng đắn phụ thuộc vào việc HTTP client giữ kết nối đến hết mọi thao tác.
+For critical invariants, persist **intent for follow-up work** appropriately with recovery workers; never depend on HTTP clients staying connected until every step completes.
 
-## 19. flatMap concurrency, backpressure và tranh chấp LWT
+## 19. flatMap concurrency, backpressure, and LWT contention
 
-Một `Flux` xử lý nhiều command:
+A `Flux` processing multiple commands:
 
 ~~~java
 return Flux.fromIterable(commands)
@@ -824,21 +824,21 @@ return Flux.fromIterable(commands)
     .then();
 ~~~
 
-`flatMap` có thể cho phép **nhiều thao tác đang chạy đồng thời**. Nếu `commands` chứa nhiều cập nhật **cùng orderId**, các LWT có thể tranh chấp cùng partition và tạo nhiều `[applied] = false`, latency tăng hoặc timeout.
+`flatMap` allows **multiple operations in flight simultaneously**. If `commands` contains multiple updates for **the same `orderId`**, LWTs contend on the same partition, driving up `[applied] = false`, latency, and timeouts.
 
-Một số lựa chọn:
+Options:
 
 ~~~java
-// Giữ thứ tự trong một Flux subscription.
+// Preserves order within one Flux subscription.
 return Flux.fromIterable(commands)
     .concatMap(command -> gateway.process(command))
     .then();
 ~~~
 
-hoặc:
+or:
 
 ~~~java
-// Giới hạn mức song song cho các command độc lập.
+// Caps parallelism for independent commands.
 int maxConcurrency = 8;
 return Flux.fromIterable(commands)
     .flatMap(command -> gateway.process(command),
@@ -846,13 +846,13 @@ return Flux.fromIterable(commands)
     .then();
 ~~~
 
-**Giới hạn quan trọng:** `concatMap` chỉ tuần tự hóa **một luồng**; nó không ngăn những instance/consumer khác sửa cùng partition. Nếu cần giữ thứ tự theo aggregate xuyên các instance, phải thiết kế key routing/single-writer, queue partitioning hoặc CAS/version.
+**Important limit:** `concatMap` serializes **only one stream**; it does not prevent other instances or consumers from mutating the same partition. To enforce per-aggregate ordering across instances, use key-based routing/single-writer partitioning or CAS/versioning.
 
-Reactive **backpressure** giúp giới hạn demand và bộ nhớ ở phía consumer, nhưng không thay thế giới hạn số CQL request đang bay, mức tải cluster và chính sách retry. Đo p95/p99 latency, in-flight requests, CAS conflicts và tải partition để điều chỉnh concurrency.
+Reactive **backpressure** bounds consumer demand and memory, yet does not replace capping in-flight CQL requests, cluster load, and retry policies. Measure p95/p99 latency, in-flight requests, CAS conflicts, and partition load to tune concurrency.
 
-## 20. Paging và LWT không thay thế nhau
+## 20. Paging and LWT do not replace each other
 
-Trong Cassandra, **LWT** là thao tác ghi có điều kiện; **paging** là kỹ thuật đọc dần nhiều hàng. Hai nhu cầu khác nhau:
+In Cassandra, **LWT** is conditional writing; **paging** is incremental multi-row reading. Two distinct concerns:
 
 ~~~sql
 SELECT event_no, event_id, event_type
@@ -861,19 +861,19 @@ WHERE order_id = ? AND event_no >= ?
 LIMIT 100;
 ~~~
 
-Một nguồn `Flux<OrderEvent>` được tạo từ reactive repository/driver có thể phát nhiều row, nhưng:
+A `Flux<OrderEvent>` from a reactive repository/driver can emit many rows, yet:
 
-- `take(10)` dừng consumer sau 10 phần tử **không tự sửa** CQL thành `LIMIT 10`.
-- Cassandra/driver có thể đã fetch trang đầu hoặc prefetch trước khi cancel.
-- `page size` quy định kích thước từng lần fetch, **không phải tổng `LIMIT`**.
-- `Paging state` phải gắn với cùng query shape, bind values và ngữ cảnh xác thực.
-- Không đọc toàn bộ lịch sử vào `List` rồi cắt trang ở JVM.
+- `take(10)` stops the consumer after 10 items **without rewriting** CQL to `LIMIT 10`.
+- Cassandra/the driver may already have fetched or prefetched the first page before cancel.
+- `page size` governs each fetch batch, **not total `LIMIT`**.
+- `Paging state` must match the exact query shape, bind values, and auth context.
+- Never load full history into a `List` just to slice pages in the JVM.
 
-Khi API biết trước số hàng cần trả, ưu tiên **projection và LIMIT trên server**, đọc đúng partition/clustering range. Khi xử lý stream lâu dài, kiểm soát demand, page fetch, cancellation và giới hạn số row scan.
+When the API knows the row cap upfront, prefer **narrow projections and server-side `LIMIT`** on valid partition/clustering ranges. For long-lived streams, bound demand, page fetches, cancellation, and scanned rows.
 
-## 21. Một reactive workflow có đối chiếu trạng thái
+## 21. A reactive workflow with state reconciliation
 
-Xét một yêu cầu thanh toán có command ID cố định:
+Consider a payment request with a fixed command ID:
 
 ~~~text
 requestId / commandId = C
@@ -881,7 +881,7 @@ orderId = X
 expectedVersion = 7
 ~~~
 
-Một thiết kế có thể dùng kiểu kết quả rõ ràng:
+A design can expose explicit outcomes:
 
 ~~~java
 public enum PaymentOutcome {
@@ -892,34 +892,34 @@ public enum PaymentOutcome {
 }
 ~~~
 
-**Ý định**:
+**Intent**:
 
 ~~~mermaid
 flowchart TD
-    A[Nhận command C cho order X] --> B[LWT IF version=7 AND state=CREATED]
-    B --> C{Kết quả?}
-    C -->|true| D[Đã commit quyết định ở nguồn sự thật]
-    C -->|false| E[Đọc/đối chiếu command ID]
-    C -->|timeout| F[Không khẳng định chưa commit]
-    D --> G[Persist/đảm bảo handoff cho projection/event]
-    E --> H{Cùng command đã xử lý?}
-    H -->|Có| I[REPLAYED]
-    H -->|Không| J[CONFLICT]
-    F --> K[Đối soát bằng command ID/version]
-    G --> L[Hoàn tất hoặc PENDING theo workflow]
+    A[Receive command C for order X] --> B[LWT IF version=7 AND state=CREATED]
+    B --> C{Result?}
+    C -->|true| D[Decision committed at source of truth]
+    C -->|false| E[Read and check command ID]
+    C -->|timeout| F[Do not claim uncommitted]
+    D --> G[Persist/guarantee handoff for projections/events]
+    E --> H{Same command already processed?}
+    H -->|Yes| I[REPLAYED]
+    H -->|No| J[CONFLICT]
+    F --> K[Reconcile via command ID/version]
+    G --> L[Complete or PENDING per workflow]
 ~~~
 
-**Không nên** cài đặt sơ đồ bằng cách “CAS true → gọi message broker” rồi tuyên bố nguyên tử. Handoff phải có cơ chế bền vững; nếu không có, báo cáo rõ eventual inconsistency/rủi ro mất sự kiện và thiết kế phục hồi.
+**Never** implement that diagram as "CAS true -> call message broker" and claim atomicity. The handoff needs durable guarantees; without them, explicitly document eventual inconsistency and event-loss risks and design recovery.
 
-### 21.1. last_command_id là một ví dụ hạn chế
+### 21.1. last_command_id has clear limits
 
-Một cột `last_command_id` trên snapshot giúp đối chiếu một lệnh gần nhất, nhưng sau vài mutation khác nó có thể bị thay thế. Nếu cần deduplicate nhiều command trong thời gian dài, phải có **idempotency ledger/event log** lưu kết quả theo command ID cùng quy trình giữ/đọc dữ liệu.
+A `last_command_id` column on a snapshot verifies only the single latest command; a few subsequent mutations overwrite it. To deduplicate commands over longer windows, maintain an **idempotency ledger / event log** storing outcomes by command ID with explicit retention and read rules.
 
-Khi dùng nhiều bảng cho ledger và snapshot, lại xuất hiện bài toán nguyên tử/handoff. Đừng mặc định thêm một bảng ID là có transaction nhiều partition; phải xác định nguồn sự thật của việc chấp nhận command.
+When splitting ledger and snapshot across multiple tables, the atomicity/handoff problem returns. Never assume adding an ID table gives multi-partition transactions; designate which table is the authoritative commit point for accepting commands.
 
-## 22. Kiểm thử bằng StepVerifier: đúng tín hiệu reactive
+## 22. Testing with StepVerifier: verifying reactive signals
 
-Ở tầng unit test, có thể kiểm tra service phân biệt kết quả:
+At the unit-test level, verify how the service maps outcomes:
 
 ~~~java
 import static org.mockito.Mockito.*;
@@ -946,9 +946,9 @@ void createReturnsConflictWhenConditionNotApplied() {
 }
 ~~~
 
-Ví dụ giả định JUnit 5, Mockito, `service` và `casGateway` được tạo trong test fixture. Nó chứng minh **ánh xạ false → conflict ở tầng service**, không chứng minh Paxos và CQL query được Cassandra chấp nhận.
+This assumes JUnit 5, Mockito, `service`, and `casGateway` are configured in the test fixture. It proves **service-level `false` -> conflict mapping**, not that Paxos and CQL queries work in Cassandra.
 
-Test lỗi khác:
+Another failure test:
 
 ~~~java
 @Test
@@ -963,9 +963,9 @@ void timeoutIsNotRewrittenAsConditionFalse() {
 }
 ~~~
 
-Ở test thật, cần dùng một loại exception đại diện driver hoặc mock chuyên biệt; đừng bắt mọi RuntimeException rồi áp dụng chính sách “chưa ghi”.
+In real tests, use representative driver exceptions or dedicated mocks; never catch every `RuntimeException` and treat it as "not written."
 
-### 22.1. Test cold publisher: subscribe mới thực thi
+### 22.1. Testing cold publishers: subscribe triggers execution
 
 ~~~java
 @Test
@@ -987,148 +987,148 @@ void deferDoesNotExecuteUntilSubscription() {
 }
 ~~~
 
-Ví dụ cần import JUnit assertions, `AtomicInteger`, Reactor `Mono`/`StepVerifier`. Với driver thật, việc khởi tạo `PreparedStatement` trong constructor có thể thực hiện trước subscription, nhưng **request `executeAsync` trong `Mono.defer`** chỉ bắt đầu khi subscription diễn ra.
+This requires JUnit assertions, `AtomicInteger`, and Reactor `Mono`/`StepVerifier` imports. With a real driver, creating `PreparedStatement`s in constructors happens before subscription, while **`executeAsync` inside `Mono.defer`** starts only on subscription.
 
-## 23. Integration test với Cassandra: chứng minh ranh giới thật
+## 23. Integration testing with Cassandra: proving real boundaries
 
-Một test tích hợp nên chạy trên Cassandra thử nghiệm với topology/schema phù hợp, chẳng hạn qua **Testcontainers** hoặc một cluster test được quản lý. Những trường hợp cần có:
+Integration tests must run against a test Cassandra instance with matching topology/schema, e.g., via **Testcontainers** or a managed test cluster. Scenarios to cover:
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to prove |
 | --- | --- |
-| Hai reactive subscriber tạo cùng `order_id` bằng `IF NOT EXISTS` | Chỉ một nhận `wasApplied() = true` khi không có tác động ngoài |
-| Hai writer cùng expected version | Chỉ conditional write được chấp nhận theo trạng thái được bảo vệ |
-| Một `Mono.just(false)` | Service không biến false thành empty/timeout |
-| LWT timeout | Không tự trả conflict; có chính sách trạng thái chưa xác định |
-| Hai mutation trong cùng partition qua batch | Kết quả/bảo đảm theo loại batch được kiểm thử |
-| Logged batch hai partition | Không mặc định có isolation; quan sát trạng thái và đo chi phí |
-| Unlogged batch nhiều partition | Không được tuyên bố bảo đảm atomicity phục hồi như logged batch |
-| Conditional batch cùng partition | Xác minh CQL hợp lệ, điều kiện và `wasApplied()` |
-| Reactive chain hai câu độc lập | Có thể còn bước đầu sau khi bước hai lỗi |
-| Cancel trước response | Không suy từ cancel rằng Cassandra đã rollback |
-| Retry sau timeout | Command ID ổn định; không tạo duplicate nghiệp vụ |
-| `flatMap` với nhiều command cùng key | Đo contention/latency và mức conflict |
-| Hai DC với LOCAL_SERIAL | Kiểm tra phạm vi đồng thuận và read CL theo topology |
-| Paging timeline | Đủ partition key, giới hạn số row và xử lý page đúng |
+| Two reactive subscribers creating the same `order_id` with `IF NOT EXISTS` | Exactly one receives `wasApplied() = true` absent external interference |
+| Two writers with the same expected version | Only one conditional write succeeds against the guarded state |
+| `Mono.just(false)` | Service never turns `false` into empty or timeout |
+| LWT timeout | Never reports conflict automatically; enters indeterminate-state policy |
+| Two mutations in the same partition via batch | Batch outcome/guarantees verified per batch type |
+| Two-partition logged batch | Never assume isolation; observe intermediate state and measure overhead |
+| Multi-partition unlogged batch | Never claim logged-batch recovery atomicity |
+| Same-partition conditional batch | Verify valid CQL, conditions, and `wasApplied()` |
+| Reactive chain of two independent statements | Step 1 remains committed after step 2 fails |
+| Cancel before response | Never infer Cassandra rolled back from cancel |
+| Retry after timeout | Stable command ID; no business duplicates |
+| `flatMap` with multiple commands on same key | Measure contention, latency, and conflict rate |
+| Two DCs with `LOCAL_SERIAL` | Verify consensus scope and read CL against topology |
+| Timeline paging | Full partition key, bounded rows, and valid page handling |
 
-### 23.1. Cách kiểm thử lỗi giữa hai bước
+### 23.1. Testing failure between two steps
 
-1. Tạo hàng `orders_by_id` trạng thái `CREATED`, version 7.
-2. Dùng LWT để chuyển thành `PAID`, version 8, nhận `[applied] = true`.
-3. Trong test gateway, cố ý làm bước `appendPaidEvent` trả `Mono.error(...)` **trước khi gửi CQL**.
-4. Xác nhận reactive workflow phát onError, **nhưng hàng orders_by_id vẫn `PAID`**.
-5. Thử subscription lại với **command ID cố định**. Nếu CAS trả false, đối chiếu command ID và trạng thái thay vì tuyên bố payment thất bại.
-6. Kích hoạt cơ chế reconciliation giả lập để ghi event nếu thiếu, tránh phát hai event nghiệp vụ.
+1. Insert `orders_by_id` row in state `CREATED`, version 7.
+2. Run LWT transitioning to `PAID`, version 8, receiving `[applied] = true`.
+3. In the test gateway, force `appendPaidEvent` to return `Mono.error(...)` **before sending CQL**.
+4. Verify the reactive workflow emits `onError`, **yet `orders_by_id` remains `PAID`**.
+5. Re-subscribe with the **same fixed command ID**. When CAS returns `false`, reconcile command ID and state instead of claiming payment failed.
+6. Trigger a simulated reconciliation step to write the missing event without emitting duplicate business events.
 
-Test này chứng minh rõ rằng **`then`/`flatMap` không cung cấp rollback toàn workflow**.
+This test clearly proves **`then`/`flatMap` provide no workflow-wide rollback**.
 
-### 23.2. Cách kiểm thử conditional batch
+### 23.2. Testing conditional batches
 
-1. Tạo hai hàng step 1 và 2 **trong cùng partition `order_id`** với version 1.
-2. Thực thi conditional batch hợp lệ của phiên bản Cassandra trong lab.
-3. Xác nhận `wasApplied() == true` khi mọi điều kiện thỏa.
-4. Thay version của một hàng rồi thực thi lại; xác nhận `false` và trạng thái không bị thay như một lần conditional batch thành công.
-5. Thử cố ý chia mutation sang partition khác trong môi trường test và ghi nhận lỗi/giới hạn CQL thực tế; **không “sửa” bằng cách bỏ IF**.
+1. Create step 1 and step 2 rows **in the same `order_id` partition** with version 1.
+2. Execute a conditional batch valid for the lab's Cassandra version.
+3. Verify `wasApplied() == true` when all conditions hold.
+4. Bump one row's version and re-run; verify `false` and that state did not change as in a successful conditional batch.
+5. Intentionally split mutations across partitions in test and record the actual CQL error/constraint—**never "fix" it by removing `IF`**.
 
-Test cần được viết theo **phiên bản Cassandra và protocol đang chạy**, bởi cú pháp/giới hạn của conditional batch có thể khác; không dựa vào mock để chứng minh atomicity.
+Tests must align with your **running Cassandra version and protocol**, since conditional batch syntax and constraints vary; never rely on mocks to prove atomicity.
 
-### 23.3. Test retry và cancellation có giới hạn
+### 23.3. Testing bounded retries and cancellation
 
-- Dùng `StepVerifier.withVirtualTime(...)` cho logic delay/backoff khi phù hợp; nó không mô phỏng chính xác Paxos hoặc replica.
-- Khi inject lỗi sau khi request đã gửi, chỉ làm trên cluster test và ghi rõ giai đoạn lỗi.
-- Đừng dùng một test pass duy nhất để kết luận “không thể ghi một phần” trong mọi topology.
-- Không chạy network partition/fault injection/stress trên production.
-- Thu thập thông tin CL, serial CL, RF, số node, Cassandra/driver version và thời gian lỗi để diễn giải kết quả.
+- Use `StepVerifier.withVirtualTime(...)` for delay/backoff logic where appropriate; it does not simulate Paxos or replicas.
+- When injecting post-dispatch failures, run strictly on test clusters and document the failure stage.
+- Never rely on one passing test to claim "partial writes are impossible" in all topologies.
+- Never run network-partition, fault-injection, or stress tests against production.
+- Capture CL, serial CL, RF, node count, Cassandra/driver versions, and failure timings when interpreting results.
 
-## 24. Vận hành: các chỉ số cần theo dõi
+## 24. Operations: metrics to monitor
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| P50/P95/P99 latency của LWT | CAS có nằm trong SLA API không? |
-| Tỷ lệ `[applied] = false` | Có nhiều command tranh chấp hoặc retry sai không? |
-| Timeout/Unavailable | Replica/topology có đáp ứng CL và serial CL không? |
-| Batch size (statements/bytes/partitions) | Có batch đa partition quá lớn không? |
-| Batchlog/replay signals | Có lỗi node hoặc áp lực phục hồi logged batch không? |
-| Concurrent requests / in-flight statements | Reactor có gửi quá nhiều mutation cùng lúc không? |
-| Retry rate và command dedup | Một lỗi đang tạo thành bão retry/duplicate không? |
-| Projection lag | Bảng phụ đã bắt kịp source-of-truth chưa? |
-| Cancellation và disconnect | Client rời đi khi tác vụ nào còn đang chạy? |
-| Hot partitions/tombstones | Dữ liệu có gây read/write amplification không? |
-| Cross-DC latency/failover | LWT local có còn đúng với yêu cầu quan sát của business không? |
+| LWT p50/p95/p99 latency | Does CAS fit API SLAs? |
+| `[applied] = false` ratio | Are commands contending heavily or retrying wrongly? |
+| Timeouts / Unavailable | Can replicas/topology satisfy CL and serial CL? |
+| Batch size (statements/bytes/partitions) | Are multi-partition batches growing too large? |
+| Batchlog / replay signals | Are node failures or logged-batch recovery piling up? |
+| Concurrent requests / in-flight statements | Is Reactor firing too many simultaneous mutations? |
+| Retry rate and command dedup | Is an error causing a retry or duplicate storm? |
+| Projection lag | Are secondary tables keeping up with the source of truth? |
+| Cancellations and disconnects | Which operations were active when clients disconnected? |
+| Hot partitions / tombstones | Is data layout causing read/write amplification? |
+| Cross-DC latency / failover | Does local LWT still match business visibility requirements? |
 
-Những chỉ số này hữu ích hơn một khẳng định chung chung “Reactor nhanh nên batch cũng nhanh”. Với Cassandra, **mô hình partition và đường truy cập dữ liệu** vẫn là yếu tố quyết định phần lớn chi phí.
+These metrics beat a generic claim that "Reactor is fast so batches are fast." In Cassandra, **partition modeling and data access paths** still drive most of the cost.
 
-## 25. Những hiểu nhầm phổ biến
+## 25. Common misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Nối ba `Mono` bằng `then` tạo một transaction.” | Chỉ tạo thứ tự subscription, **không rollback** bước trước |
-| “`zip` đọc hai record trong một snapshot.” | Hai request riêng có thể quan sát trạng thái không đồng thời |
-| “`concatMap` khóa mọi writer của cluster.” | Nó chỉ tuần tự trong một subscription; không khóa instance khác |
-| “`@Transactional` tự rollback email và Cassandra.” | Phải có transaction manager/resource semantics phù hợp; không có ACID toàn workflow |
-| “Logged batch giống SQL transaction đa bảng có isolation.” | Có batchlog/atomicity theo Cassandra, **không có isolation đa partition kiểu SQL** |
-| “Unlogged batch đa partition cũng được batchlog bảo vệ.” | **Không** |
-| “Batch luôn tăng throughput.” | Batch đa partition thường có overhead, không phải công cụ bulk-write chung |
-| “Dùng `IF` trong batch là có thể kiểm tra hai partition tùy ý.” | Conditional batch chịu giới hạn partition/CQL/phiên bản |
-| “`Mono<Void>` hoàn thành nghĩa CAS `[applied] = true`.” | Nếu đã bỏ result, mất cờ CAS; phải đọc `wasApplied()` |
-| “`false` của LWT là exception.” | Đây là kết quả điều kiện hợp lệ |
-| “Timeout nghĩa là chưa ghi.” | Mutation/batch có thể đã xảy ra hoặc đang được phục hồi |
-| “`retryWhen` không có side effect vì reactive là lazy.” | Resubscribe có thể thực thi mutation lại |
-| “Cancel HTTP request rollback lệnh đã gửi.” | Cancellation không phải rollback Cassandra |
-| “Một order ID giống nhau ở hai bảng là cùng một partition atomic.” | Hai bảng vẫn có data/partition/mutation riêng |
-| “LWT ở bảng chính tự đồng bộ bảng denormalized.” | Cần workflow/outbox/reconciliation |
-| “Page size 100 đồng nghĩa LIMIT 100.” | Page size là kích thước đợt fetch; LIMIT giới hạn tổng hàng |
+| "Chaining three `Mono`s with `then` forms a transaction." | Only orders subscriptions; **never rolls back** earlier steps |
+| "`zip` reads two records in one snapshot." | Two separate requests can observe non-simultaneous states |
+| "`concatMap` locks every writer in the cluster." | Serializes only one subscription; never locks other instances |
+| "`@Transactional` rolls back emails and Cassandra." | Requires compatible transaction managers/resources; no workflow-wide ACID |
+| "Logged batch equals a multi-table SQL transaction with isolation." | Has Cassandra batchlog atomicity, **no SQL multi-partition isolation** |
+| "Multi-partition unlogged batches are also protected by batchlog." | **No** |
+| "Batches always increase throughput." | Multi-partition batches add overhead; not a general bulk-write tool |
+| "Using `IF` in a batch lets you check two arbitrary partitions." | Conditional batches obey partition, CQL, and version restrictions |
+| "`Mono<Void>` completing means CAS `[applied] = true`." | Discarding the result drops the CAS flag; read `wasApplied()` |
+| "LWT returning `false` is an exception." | It is a valid conditional result |
+| "Timeout means nothing was written." | Mutations or batches may already have applied or be replaying |
+| "`retryWhen` has no side effects because reactive is lazy." | Re-subscribing can re-execute mutations |
+| "Cancelling an HTTP request rolls back sent statements." | Cancellation is not a Cassandra rollback |
+| "Matching order IDs in two tables form one atomic partition." | Two tables still have separate data, partitions, and mutations |
+| "LWT on the primary table auto-syncs denormalized tables." | Requires workflows, outboxes, or reconciliation |
+| "Page size 100 equals `LIMIT 100`." | Page size sizes each fetch; `LIMIT` caps total rows |
 
-## 26. Bài thực hành tổng hợp
+## 26. Capstone exercise
 
-**Đề bài:** xây endpoint reactive `POST /orders/{orderId}/pay`. Hệ thống có nhiều instance Spring Boot, bảng `orders_by_id` là nguồn sự thật; bảng `order_events_by_order` phục vụ timeline.
+**Prompt:** build a reactive `POST /orders/{orderId}/pay` endpoint. The system runs multiple Spring Boot instances; `orders_by_id` is the source of truth, and `order_events_by_order` serves the timeline.
 
-**Yêu cầu triển khai:**
+**Implementation requirements:**
 
-1. Tạo schema hai bảng theo partition key/query-first như phần 3.
-2. Khởi tạo state `CREATED`, version 1; chọn command ID cố định của request.
-3. Tạo `ReactiveOrderCasGateway` dùng `CqlSession.executeAsync(...)`, `Mono.defer(...)` và `AsyncResultSet.wasApplied()`.
-4. Viết `payIfUnchanged` bằng `IF version = ? AND state = 'CREATED'`.
-5. Phân biệt kết quả CAS true/false/onError ở tầng service.
-6. Viết một `ReactiveEventBatchGateway` dùng batch trong **cùng partition** cho hai sự kiện thử nghiệm.
-7. So sánh batch cùng partition với hai statement độc lập nối bằng `then`; giải thích khác biệt atomicity và thứ tự.
-8. Thử một logged batch **đa partition** trong lab; diễn giải giới hạn isolation và chi phí batchlog, không gọi nó là transaction SQL.
-9. Với các bước ở **hai bảng khác nhau**, thiết kế một nguồn sự thật và reconciliation worker khi bước phụ thất bại.
-10. Tạo hai writer cạnh tranh cùng expected version; kiểm tra chỉ một CAS được áp dụng theo trạng thái ban đầu.
-11. Giả lập timeout sau khi gửi lệnh; retry cùng command ID và đối chiếu kết quả, không tự biến `false` thành thất bại của command đầu.
-12. Test cancellation từ HTTP; mô tả vì sao không tự rollback và khi nào phải persist background job.
-13. Dùng `flatMap(..., concurrency)` để kiểm soát số statement đang chạy; so sánh với `concatMap` và sự cạnh tranh xuyên instance.
-14. Kiểm tra các truy vấn đọc event có đủ partition key, clustering restriction, `LIMIT` và paging đúng.
-15. Dùng `StepVerifier` cho service signals và integration test trên Cassandra thật cho LWT/batch.
-16. Ghi lại latency, conflict rate, timeout, batch size, số partition và projection lag.
+1. Create the two-table schema using query-first partition keys as in Section 3.
+2. Initialize state `CREATED`, version 1; assign a fixed command ID per request.
+3. Build `ReactiveOrderCasGateway` using `CqlSession.executeAsync(...)`, `Mono.defer(...)`, and `AsyncResultSet.wasApplied()`.
+4. Implement `payIfUnchanged` with `IF version = ? AND state = 'CREATED'`.
+5. Separate CAS `true`, `false`, and `onError` at the service layer.
+6. Build `ReactiveEventBatchGateway` batching two sample events within **the same partition**.
+7. Compare a single-partition batch against two independent statements chained with `then`; explain atomicity and ordering differences.
+8. Experiment with a **multi-partition** logged batch in the lab; analyze isolation limits and batchlog cost without calling it an SQL transaction.
+9. Across **two different tables**, designate one source of truth and design a reconciliation worker for secondary-step failures.
+10. Race two concurrent writers with the same expected version; verify only one CAS applies against initial state.
+11. Simulate a post-dispatch timeout; retry with the same command ID and reconcile state without mistaking `false` for initial command failure.
+12. Test HTTP cancellation; explain why it does not roll back and when background jobs must persist state.
+13. Use `flatMap(..., concurrency)` to cap in-flight statements; compare against `concatMap` and cross-instance contention.
+14. Verify event reads carry full partition keys, clustering restrictions, `LIMIT`, and valid paging.
+15. Use `StepVerifier` for service signals and real Cassandra integration tests for LWTs/batches.
+16. Record latency, conflict rate, timeouts, batch size, partition counts, and projection lag.
 
-**Tiêu chí đạt:** người học mô tả được ranh giới chính xác giữa **Reactor chain**, **conditional CQL/LWT**, **CQL batch** và **workflow nhiều hệ thống**; không tuyên bố nguyên tử khi thiếu cơ sở, không che dấu onError, không retry mù và có đường phục hồi khi các bảng phụ bị trễ.
+**Pass criteria:** you can articulate the exact boundary between a **Reactor chain**, **conditional CQL/LWT**, **CQL batches**, and **multi-system workflows**—never claiming atomicity without basis, never hiding `onError`, never retrying blindly, and providing recovery when secondary tables lag.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. Vì sao `Mono.then(...)` không rollback bước trước khi bước sau lỗi?
-2. Trong Java driver 4.x, phương thức nào cho biết LWT có được áp dụng khi dùng async result?
-3. `onNext(false)` khác `Mono.empty()` và `onError(timeout)` thế nào?
-4. Vì sao `Mono.defer(...)` hữu ích khi tạo request CQL cho mỗi subscription?
-5. Điều gì có thể xảy ra khi cùng cold `Mono` được subscribe hai lần?
-6. Khi nào `IF version = ?` cần thiết dù read/write dùng quorum?
-7. Batch `LOGGED` khác `UNLOGGED` về cơ chế batchlog và phục hồi đa partition ra sao?
-8. Logged batch đa partition có isolation như SQL transaction không?
-9. Vì sao batch một partition thường phù hợp hơn batch hàng nghìn partition để tăng throughput?
-10. Conditional batch phải tuân thủ những giới hạn nào về partition và cú pháp?
-11. Hai bảng dùng cùng giá trị `order_id` có mặc nhiên được coi là một partition cho CAS xuyên bảng không?
-12. `Mono.when(...)` có tự bảo vệ hai mutation chạy đồng thời khỏi ghi một phần không?
-13. `Mono.zip(...)` có tạo snapshot nhất quán của hai lần đọc không?
-14. `concatMap` có ngăn một service instance khác cập nhật cùng order không?
-15. Tại sao không nên dùng `onErrorReturn(false)` cho LWT?
-16. Nếu request đầu đã commit nhưng mất response, `retryWhen` có thể cho kết quả gì?
-17. Idempotency key cần được cấp và giữ ổn định qua bao nhiêu lần thử?
-18. Vì sao cancellation HTTP không phải rollback của Cassandra?
-19. Nếu trạng thái chính đã `PAID` nhưng append event thất bại, hệ thống cần cơ chế gì?
-20. Event sourcing khác snapshot làm nguồn sự thật ở đâu?
-21. Tại sao `take(10)` trên Flux không đồng nghĩa Cassandra chỉ đọc đúng 10 row?
-22. Khi nào nên dùng `@Transactional`, và vì sao không được giả định Cassandra reactive có transaction relational đa partition?
-23. Unit test với `StepVerifier` chứng minh được gì và không chứng minh được gì về Paxos/batch?
-24. Những metrics nào giúp phát hiện batch quá lớn hoặc LWT contention trên hot partition?
-25. Một reactive workflow cần làm gì để vẫn hoàn thành được khi client rời đi ngay sau khi bước commit chính thành công?
+1. Why does `Mono.then(...)` not roll back an earlier step when a later step fails?
+2. In Java Driver 4.x, which method indicates whether an LWT applied on an async result?
+3. How does `onNext(false)` differ from `Mono.empty()` and `onError(timeout)`?
+4. Why is `Mono.defer(...)` helpful when creating CQL requests per subscription?
+5. What can happen when the same cold `Mono` is subscribed to twice?
+6. When is `IF version = ?` necessary even when reads and writes use quorum?
+7. How does a `LOGGED` batch differ from an `UNLOGGED` batch regarding the batchlog and multi-partition recovery?
+8. Does a multi-partition logged batch provide SQL-style transaction isolation?
+9. Why is a single-partition batch generally better suited than a thousand-partition batch for throughput?
+10. What partition and syntax restrictions govern conditional batches?
+11. Do two tables sharing the same `order_id` automatically count as one partition for cross-table CAS?
+12. Does `Mono.when(...)` protect two concurrent mutations from partial writes?
+13. Does `Mono.zip(...)` create a consistent snapshot across two reads?
+14. Does `concatMap` stop another service instance from updating the same order?
+15. Why shouldn't you use `onErrorReturn(false)` for LWTs?
+16. If an initial request committed but its response was lost, what can `retryWhen` return?
+17. Across how many attempts must an idempotency key be issued and kept stable?
+18. Why is HTTP cancellation not a Cassandra rollback?
+19. If primary state is `PAID` while appending the event failed, what mechanism does the system need?
+20. How does event sourcing differ from using a snapshot table as the source of truth?
+21. Why does `take(10)` on a `Flux` not mean Cassandra read strictly 10 rows?
+22. When does `@Transactional` apply, and why must you never assume reactive Cassandra offers multi-partition relational transactions?
+23. What can `StepVerifier` unit tests prove, and what can they not prove about Paxos/batches?
+24. Which metrics expose oversized batches or LWT contention on hot partitions?
+25. What must a reactive workflow do so it still finishes when a client disconnects right after the primary commit succeeds?
 
-**Ghi nhớ:** **Reactive chain quy định cách tổ chức bất đồng bộ và thứ tự tiêu thụ; nó không tự tạo giao dịch.** **LWT** giải quyết quyết định có điều kiện bằng CAS/Paxos và phải đọc rõ `[applied]`. **CQL batch** có ngữ nghĩa atomicity theo loại batch, partition và phiên bản Cassandra; logged batch nhiều partition **không cung cấp isolation SQL**, còn conditional batch bị giới hạn về khóa/partition. Khi workflow gồm nhiều statement, bảng hoặc hệ thống, hãy chọn **nguồn sự thật**, dùng **command ID/idempotency**, xác định **các outcome chưa rõ sau timeout/cancel**, và thiết kế **hệ thống phục hồi/đối soát**. Với Spring Data Cassandra, mọi lựa chọn vẫn phải dựa trên partition key, consistency, paging và giám sát hiệu năng phân tán.
+**Remember:** **Reactive chains govern async orchestration and consumption order; they never create transactions.** **LWTs** enforce conditional decisions via CAS/Paxos and require reading `[applied]`. **CQL batches** carry atomicity semantics bounded by batch type, partition, and Cassandra version; multi-partition logged batches **offer no SQL isolation**, and conditional batches are constrained by key/partition rules. Whenever workflows span multiple statements, tables, or systems, designate a **source of truth**, enforce **command IDs/idempotency**, account for **indeterminate outcomes after timeouts/cancellations**, and build **recovery/reconciliation**. In Spring Data Cassandra, sound engineering still rests on partition keys, consistency, paging, and distributed performance monitoring.

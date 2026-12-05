@@ -1,39 +1,39 @@
-# Client cũ và link mới
+# Legacy Clients and New Links
 
-Một REST API thường phải phục vụ nhiều thế hệ client cùng lúc. Client cũ có thể đang tìm relation acme:approve-order, trong khi client mới đã chuyển sang relation acme:approve; hoặc client vẫn gọi đường dẫn /api/v1/orders/42 trong khi server đã giới thiệu endpoint /api/v2/orders/42. Nếu thay đổi link thiếu kế hoạch, client cũ có thể không tìm thấy hành động, gọi nhầm endpoint hoặc không đọc được representation mới.
+A REST API often has to serve multiple generations of clients at the same time. An older client may be looking for the relation acme:approve-order while a newer client has moved to the relation acme:approve; or a client may still call /api/v1/orders/42 while the server has introduced /api/v2/orders/42. If links change without a plan, legacy clients may fail to find an action, call the wrong endpoint, or be unable to read the new representation.
 
-Hypermedia giúp giảm sự phụ thuộc vào cấu trúc URI vì client có thể khám phá target qua link relation. Khi server thay đổi href nhưng giữ nguyên ngữ nghĩa relation, client tuân theo link mới mà không cần biết đường dẫn đã đổi. Khi relation hoặc representation thay đổi không tương thích, server cần một giai đoạn chuyển tiếp: công bố link mới, giữ alias cũ cho client cũ, đánh dấu link cũ deprecated và chỉ loại bỏ sau khi có kế hoạch ngừng hỗ trợ.
+Hypermedia reduces coupling to URI structure because clients discover targets via link relations. When the server changes href while preserving relation semantics, clients follow the new link without needing to know the path changed. When a relation or representation changes incompatibly, the server needs a transition period: publishing the new link, keeping the old alias for legacy clients, marking the old link as deprecated, and removing it only after a planned end-of-support schedule.
 
-Bài học này trình bày cách thiết kế thay đổi tương thích trong Spring HATEOAS, phân biệt thay đổi URI với thay đổi hợp đồng, duy trì relation cũ và mới, dùng metadata deprecation, lựa chọn chiến lược versioning, và kiểm thử nhiều thế hệ client.
+This lesson covers how to design compatible changes in Spring HATEOAS, distinguish URI changes from contract changes, maintain old and new relations, use deprecation metadata, choose a versioning strategy, and test multiple client generations.
 
-## 1. Điều gì làm client cũ bị hỏng?
+## 1. What Breaks Legacy Clients?
 
-Một client hypermedia thường tìm link bằng relation rồi theo href:
+A hypermedia client typically looks up a link by relation and follows its href:
 
 ~~~java
 Link approve = order.getRequiredLink(OrderRelations.LEGACY_APPROVE_ORDER);
-// Client gửi request đến approve.getHref().
+// Client sends the request to approve.getHref().
 ~~~
 
-Client có thể tiếp tục hoạt động khi server đổi target URI nhưng vẫn giữ relation acme:approve-order và giữ nguyên cách tương tác. Ví dụ:
+Clients can continue working when the server changes the target URI while keeping the acme:approve-order relation and the same interaction model. For example:
 
-| Thay đổi | Tác động tới client cũ |
+| Change | Impact on legacy clients |
 | --- | --- |
-| href đổi từ /api/orders/42/approve sang /api/v2/orders/42/approval | Thường tương thích nếu client theo link và method/payload vẫn được hỗ trợ |
-| Thêm một link relation mới | Thường tương thích nếu client bỏ qua relation chưa biết |
-| Thêm field JSON mới | Thường tương thích nếu client bỏ qua field chưa biết |
-| Xóa hoặc đổi tên relation mà client đang dùng | Không tương thích |
-| Đổi HTTP method hoặc request body của action | Có thể không tương thích |
-| Đổi ý nghĩa nghiệp vụ của relation | Không tương thích về ngữ nghĩa |
-| Xóa field bắt buộc hoặc đổi kiểu dữ liệu | Không tương thích với client phụ thuộc field đó |
+| href changes from /api/orders/42/approve to /api/v2/orders/42/approval | Usually compatible if the client follows links and method/payload remain supported |
+| Adding a new link relation | Usually compatible if clients ignore unknown relations |
+| Adding a new JSON field | Usually compatible if clients ignore unknown fields |
+| Removing or renaming a relation used by clients | Incompatible |
+| Changing the HTTP method or request body of an action | Potentially incompatible |
+| Changing the business meaning of a relation | Semantically incompatible |
+| Removing a required field or changing a data type | Incompatible for clients depending on that field |
 
-Hypermedia không tự động làm mọi thay đổi trở nên tương thích. Nó tạo cơ chế để server điều khiển liên kết và giúp client khám phá hành động, nhưng hai phía vẫn phải thống nhất ngữ nghĩa relation, media type và cấu trúc dữ liệu.
+Hypermedia does not automatically make every change compatible. It gives the server control over links and helps clients discover actions, but both sides must still agree on relation semantics, media types, and data structures.
 
-## 2. Giữ relation ổn định khi chỉ thay đổi URI
+## 2. Keeping Relations Stable When Only URIs Change
 
-Relation biểu diễn ý nghĩa của link; href biểu diễn địa chỉ hiện tại. Nếu hành động vẫn là duyệt đơn hàng, relation nên giữ nguyên dù endpoint thay đổi. Các ví dụ HAL bên dưới giả định ứng dụng đã cấu hình CurieProvider với prefix acme:
+A relation expresses the meaning of a link; href expresses the current address. If the action is still approving an order, the relation should stay the same even if the endpoint changes. The HAL examples below assume the application has configured a CurieProvider with the acme prefix:
 
-API cũ:
+Old API:
 
 ~~~json
 {
@@ -50,7 +50,7 @@ API cũ:
 }
 ~~~
 
-API mới:
+New API:
 
 ~~~json
 {
@@ -67,9 +67,9 @@ API mới:
 }
 ~~~
 
-Client tìm acme:approve-order ở cả hai representation và theo target do server công bố. Client không cần tự nối /approve hoặc /approval vào URI đơn hàng.
+Clients look up acme:approve-order in both representations and follow the target published by the server. Clients do not need to manually append /approve or /approval to the order URI.
 
-Trong Spring HATEOAS, tạo link từ mapping controller giúp server giữ href đồng bộ với endpoint:
+In Spring HATEOAS, generating links from controller mappings helps the server keep href aligned with endpoints:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -82,37 +82,37 @@ Link approve = linkTo(methodOn(OrderV2Controller.class)
         .withRel(OrderRelations.LEGACY_APPROVE_ORDER);
 ~~~
 
-Ví dụ giả định OrderV2Controller.approve(...) ánh xạ tới endpoint mới. methodOn(...) đọc mapping để dựng URI; nó không gọi nghiệp vụ duyệt đơn.
+The example assumes OrderV2Controller.approve(...) maps to the new endpoint. methodOn(...) reads the mapping to build the URI; it does not invoke the order approval business logic.
 
-Giữ relation ổn định là cách chuyển đổi đơn giản nhất khi chỉ thay đổi cấu trúc URL, gateway, host hoặc controller mapping. Nếu semantics của hành động thay đổi, cần relation mới thay vì tái sử dụng relation cũ cho một ý nghĩa khác.
+Keeping relations stable is the simplest transition path when only URL structure, gateways, hosts, or controller mappings change. If the semantics of the action change, introduce a new relation rather than reusing the old relation for a different meaning.
 
-## 3. Client cũ cần bỏ qua link và field chưa biết
+## 3. Legacy Clients Must Ignore Unknown Links and Fields
 
-Một client có khả năng tiến hóa nên:
+An evolvable client should:
 
-- Tìm những relation mà nó hiểu, không yêu cầu danh sách link phải khớp chính xác.
-- Bỏ qua relation mới mà nó chưa biết.
-- Bỏ qua field JSON bổ sung nếu field đó không thuộc hợp đồng bắt buộc.
-- Không suy luận endpoint từ tên entity hoặc cấu trúc URI.
-- Không giả định một action luôn tồn tại trong mọi trạng thái.
+- Look up only the relations it understands, without requiring an exact match on the full link list.
+- Ignore new relations it does not recognize.
+- Ignore extra JSON fields when those fields are not part of the required contract.
+- Never infer endpoints from entity names or URI structure.
+- Never assume an action is always present in every state.
 
-Ví dụ client cũ chỉ cần relation self và acme:approve-order. Server có thể bổ sung acme:cancel-order, acme:refund-order hoặc acme:audit-history; client cũ không cần lỗi chỉ vì response có thêm link.
+For example, a legacy client may only need the self and acme:approve-order relations. The server can add acme:cancel-order, acme:refund-order, or acme:audit-history; the legacy client should not fail merely because the response contains additional links.
 
-Tương tự, representation mới có thể thêm field priority hoặc lastModifiedAt. Client cũ dùng mapper linh hoạt và bỏ qua field không biết sẽ dễ tương thích hơn client yêu cầu JSON schema khớp tuyệt đối.
+Similarly, a new representation may add priority or lastModifiedAt fields. A legacy client using a flexible mapper that ignores unknown fields will stay compatible much more easily than a client requiring strict JSON schema equality.
 
-Điều này không có nghĩa server được tự do thay đổi mọi field. Nếu client cũ cần status là chuỗi với các giá trị đã biết, đổi field thành object hoặc đổi semantics của enum vẫn có thể làm client hỏng.
+This does not mean the server is free to change any field arbitrarily. If a legacy client expects status as a string with known values, changing that field to an object or altering enum semantics can still break the client.
 
-## 4. Khi nào cần relation mới?
+## 4. When Is a New Relation Needed?
 
-Hãy tạo relation mới khi hành động mới có ngữ nghĩa khác hoặc cách tương tác không còn tương thích. Ví dụ:
+Create a new relation when the new action has different semantics or an incompatible interaction model. For example:
 
-| Relation cũ | Relation mới | Lý do |
+| Old relation | New relation | Reason |
 | --- | --- | --- |
-| acme:approve-order | acme:approve-order-with-review | Hành động mới yêu cầu bước xác nhận hoặc review |
-| acme:refund-order | acme:request-refund | Client gửi yêu cầu hoàn tiền thay vì thực hiện hoàn tiền ngay |
-| acme:publish | acme:schedule-publication | Hành động mới đặt lịch xuất bản, không xuất bản ngay |
+| acme:approve-order | acme:approve-order-with-review | The new action requires a confirmation or review step |
+| acme:refund-order | acme:request-refund | Clients submit a refund request instead of issuing a refund immediately |
+| acme:publish | acme:schedule-publication | The new action schedules publication rather than publishing immediately |
 
-Custom relation nên dùng URI tuyệt đối ổn định:
+Custom relations should use stable absolute URIs:
 
 ~~~java
 import org.springframework.hateoas.LinkRelation;
@@ -133,11 +133,11 @@ public final class OrderRelations {
 }
 ~~~
 
-Relation URI là định danh ngữ nghĩa công khai, không phải endpoint. URI target có thể thay đổi mà relation vẫn ổn định. Không gắn version của URL endpoint vào relation chỉ vì API đổi path từ v1 sang v2.
+A relation URI is a public semantic identifier, not an endpoint. The target URI can change while the relation stays stable. Do not attach the endpoint URL version to a relation solely because the API changed its path from v1 to v2.
 
-## 5. Duy trì relation cũ và mới trong giai đoạn chuyển tiếp
+## 5. Maintaining Old and New Relations During Transition
 
-Nếu relation cũ được đổi tên nhưng ngữ nghĩa hành động vẫn tương đương, server có thể công bố cả hai relation trong một thời gian:
+If an old relation is renamed while the action semantics remain equivalent, the server can advertise both relations for a period of time:
 
 ~~~json
 {
@@ -158,15 +158,15 @@ Nếu relation cũ được đổi tên nhưng ngữ nghĩa hành động vẫn 
 }
 ~~~
 
-Client cũ tiếp tục tìm acme:approve-order; client mới ưu tiên acme:approve. Cả hai link có thể trỏ đến cùng target nếu method, payload và kết quả vẫn tương thích.
+Legacy clients continue looking for acme:approve-order; newer clients prefer acme:approve. Both links can point to the same target if the HTTP method, payload, and outcome remain compatible.
 
-Khi hai hành động khác nhau về semantics hoặc input, không nên trỏ cả hai relation đến cùng endpoint chỉ để giữ client cũ. Hãy duy trì endpoint adapter hoặc handler tương thích cho relation cũ, chuyển đổi request cũ sang mô hình nội bộ mới và trả response theo hợp đồng cũ.
+When two actions differ in semantics or inputs, do not point both relations to the same endpoint just to preserve legacy clients. Maintain a compatibility endpoint adapter or handler for the legacy relation, translate the legacy request to the new internal model, and return a response adhering to the legacy contract.
 
-Không xóa relation cũ ngay khi thêm relation mới. Giai đoạn chuyển tiếp cần đủ thời gian để client được cập nhật và triển khai. Lịch ngừng hỗ trợ cần được công bố qua tài liệu, header hoặc tài nguyên deprecation phù hợp.
+Do not remove the old relation immediately when adding the new relation. The transition window needs enough time for clients to be updated and deployed. The end-of-support schedule must be communicated via documentation, headers, or an appropriate deprecation resource.
 
-## 6. Đánh dấu link cũ deprecated trong Spring HATEOAS
+## 6. Marking Old Links Deprecated in Spring HATEOAS
 
-Spring HATEOAS Link hỗ trợ metadata deprecation. URI deprecation nên dẫn đến tài liệu giải thích link nào bị deprecated, lý do, phương án thay thế và mốc ngừng hỗ trợ:
+Spring HATEOAS Link supports deprecation metadata. The deprecation URI should point to documentation explaining which link is deprecated, why, the replacement option, and the end-of-support milestone:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -186,20 +186,20 @@ Link currentApprove = linkTo(methodOn(OrderV2Controller.class)
         .withRel(OrderRelations.APPROVE_ORDER);
 ~~~
 
-withDeprecation(...) gắn URI mô tả việc deprecated vào link. Với HAL, metadata này được serialize thành thuộc tính deprecation trong link object. Metadata cảnh báo client và công cụ developer; nó không tự chặn request hoặc tự xóa endpoint.
+withDeprecation(...) attaches the deprecation documentation URI to the link. With HAL, this metadata is serialized as the deprecation property on the link object. This metadata warns clients and developer tooling; it does not block requests or remove endpoints on its own.
 
-Trang deprecation nên mô tả:
+A deprecation page should describe:
 
-- Relation cũ và target đang được hỗ trợ.
-- Relation mới được khuyến nghị.
-- Khác biệt về method, payload hoặc semantics nếu có.
-- Phiên bản client cần nâng cấp.
-- Ngày bắt đầu deprecation và ngày dự kiến ngừng hỗ trợ.
-- Hướng dẫn chuyển đổi và cách nhận hỗ trợ.
+- The legacy relation and currently supported target.
+- The recommended new relation.
+- Differences in method, payload, or semantics, if any.
+- Client versions that need to upgrade.
+- Deprecation start date and planned end-of-support date.
+- Migration instructions and how to get support.
 
-## 7. Client mới ưu tiên relation mới, nhưng vẫn có fallback
+## 7. New Clients Prefer New Relations, with a Fallback
 
-Trong giai đoạn chuyển tiếp, client mới có thể tìm relation hiện hành trước rồi fallback về relation cũ:
+During transition, new clients can look for the current relation first and fall back to the legacy relation:
 
 ~~~java
 import java.util.Optional;
@@ -215,37 +215,37 @@ Link selected = approveLink.orElseThrow(
 );
 ~~~
 
-Ví dụ trên giả định order là RepresentationModel đã deserialize và OrderRelations.APPROVE_ORDER là custom LinkRelation. Client ưu tiên relation mới, chỉ dùng relation cũ khi server chưa công bố relation mới.
+The example above assumes order is a deserialized RepresentationModel and OrderRelations.APPROVE_ORDER is a custom LinkRelation. The client prefers the new relation and falls back to the legacy relation only when the server does not yet advertise the new relation.
 
-Fallback cần có thời hạn. Nếu client giữ logic fallback vô thời hạn, server không thể kết thúc quá trình migration. Sau khi phiên bản client mới đã được triển khai rộng rãi, hãy loại bỏ fallback trong một phiên bản client sau và theo dõi việc sử dụng relation cũ trước khi server xóa alias.
+Fallbacks must be time-bounded. If clients keep fallback logic indefinitely, the server can never finish the migration. Once the new client version is widely deployed, remove the fallback in a subsequent client release and monitor legacy relation usage before the server removes the alias.
 
-Nếu client cũ không thể được nâng cấp, server cần duy trì relation cũ hoặc endpoint adapter trong thời gian hỗ trợ đã cam kết. Không thể buộc một client cũ tự hiểu relation mới mà nó chưa được lập trình để nhận diện.
+If legacy clients cannot be upgraded, the server must maintain the legacy relation or adapter endpoint for the committed support duration. You cannot expect a legacy client to understand a new relation it was never programmed to recognize.
 
-## 8. Chọn chiến lược versioning cho API
+## 8. Choosing a Versioning Strategy for the API
 
-Spring HATEOAS cung cấp mô hình link và serializer hypermedia; nó không áp đặt một chiến lược versioning duy nhất. Ứng dụng cần chọn cách phân biệt hợp đồng API dựa trên client, gateway, media type và yêu cầu vận hành.
+Spring HATEOAS provides the link model and hypermedia serializers; it does not enforce a single versioning strategy. Applications must choose how to differentiate API contracts based on clients, gateways, media types, and operational requirements.
 
-| Chiến lược | Ví dụ | Ưu điểm | Chi phí |
+| Strategy | Example | Advantages | Costs |
 | --- | --- | --- | --- |
-| URI path | /api/v1/orders/42 và /api/v2/orders/42 | Dễ quan sát, định tuyến và vận hành song song | Có thể nhân đôi controller hoặc adapter |
-| Media type | Accept: application/vnd.acme.order-v2+json | Version gắn với representation và content negotiation | Khó debug hơn; phải cấu hình negotiation và tài liệu |
-| Profile | application/hal+json;profile="https://api.example.com/profiles/order-v2" | Mô tả semantics/constraints của representation | Client và server cần hiểu profile; profile không tự tạo endpoint version |
-| Query parameter | ?api-version=2 | Dễ thêm vào một số gateway | Dễ bị bỏ quên trong cache key, link và log |
+| URI path | /api/v1/orders/42 and /api/v2/orders/42 | Easy to observe, route, and run in parallel | Can duplicate controllers or adapters |
+| Media type | Accept: application/vnd.acme.order-v2+json | Version is tied to representation and content negotiation | Harder to debug; requires configuring negotiation and docs |
+| Profile | application/hal+json;profile="https://api.example.com/profiles/order-v2" | Describes representation semantics/constraints | Both client and server must understand profiles; profiles do not create versioned endpoints themselves |
+| Query parameter | ?api-version=2 | Easy to add at some gateways | Easily forgotten in cache keys, links, and logs |
 
-Không có lựa chọn nào tự động bảo đảm tương thích. Với URI versioning, link trong representation v1 nên trỏ tới resource/action thuộc hợp đồng v1; representation v2 có thể trỏ đến v2. Với media type versioning, cùng một URI có thể trả representation khác nhau theo Accept, vì vậy cache phải phân biệt biến thể theo Vary: Accept.
+No option guarantees compatibility automatically. With URI versioning, links in v1 representations should point to resources/actions belonging to the v1 contract; v2 representations can point to v2. With media type versioning, the same URI can return different representations per Accept, so caches must distinguish variants using Vary: Accept.
 
-Profile mô tả một tập semantics hoặc quy ước của representation. Nó không phải công cụ thay thế hoàn toàn versioning khi cấu trúc payload hoặc hành vi HTTP thay đổi không tương thích.
+A profile describes a set of semantics or conventions for a representation. It is not a complete substitute for versioning when payload structures or HTTP behaviors change incompatibly.
 
-## 9. Duy trì entry point riêng cho các phiên bản URI
+## 9. Maintaining Separate Entry Points for URI Versions
 
-Với URI versioning, có thể duy trì hai entry point trong thời gian chuyển đổi:
+With URI versioning, two entry points can be maintained during the transition period:
 
 ~~~text
 https://api.example.com/api/v1
 https://api.example.com/api/v2
 ~~~
 
-Mỗi entry point công bố các relation phù hợp với hợp đồng phiên bản đó. Ví dụ:
+Each entry point publishes the relations matching that version's contract. For example:
 
 ~~~json
 {
@@ -257,7 +257,7 @@ Mỗi entry point công bố các relation phù hợp với hợp đồng phiên
 }
 ~~~
 
-Entry point v2:
+V2 entry point:
 
 ~~~json
 {
@@ -269,13 +269,13 @@ Entry point v2:
 }
 ~~~
 
-Client v1 bắt đầu từ root v1 và chỉ nhận link thuộc hợp đồng v1. Client v2 bắt đầu từ root v2. Cách này tránh trường hợp client cũ gọi một root không versioned nhưng bất ngờ nhận link target v2 có payload hoặc method mới.
+V1 clients start at the v1 root and only receive links belonging to the v1 contract. V2 clients start at the v2 root. This prevents an older client from calling an unversioned root and unexpectedly receiving v2 target links with new payloads or methods.
 
-Nếu ứng dụng có một root không versioned, cần xác định rõ root đó đại diện cho phiên bản nào. Không âm thầm chuyển root mặc định sang phiên bản mới khi vẫn có client cũ phụ thuộc vào semantics cũ.
+If the application has an unversioned root, clearly define which version that root represents. Do not silently switch the default root to a new version while legacy clients still depend on the old semantics.
 
-## 10. Dùng cùng relation cho các phiên bản nếu ngữ nghĩa không đổi
+## 10. Using the Same Relation Across Versions When Semantics Are Unchanged
 
-Relation orders có thể được dùng ở cả API v1 và v2 nếu trong cả hai phiên bản nó vẫn có nghĩa là collection đơn hàng. Target khác nhau theo phiên bản:
+The orders relation can be used in both API v1 and v2 if in both versions it still means the orders collection. Targets differ by version:
 
 ~~~java
 Link ordersV1 = linkTo(methodOn(OrderV1Controller.class)
@@ -287,42 +287,42 @@ Link ordersV2 = linkTo(methodOn(OrderV2Controller.class)
         .withRel("orders");
 ~~~
 
-Đây là hai representation được tạo trong hai context version khác nhau; mỗi context phát link phù hợp với phiên bản client đang sử dụng. Không nên trả đồng thời hai link có cùng relation orders trong cùng một representation nếu client không có quy tắc phân biệt rõ ràng.
+These are two representations built in two different version contexts; each context emits links appropriate for the version the client is using. Do not return two links with the same orders relation in the same representation unless clients have explicit rules to distinguish them.
 
-Nếu relation cùng tên nhưng semantics đã thay đổi, cần relation mới. Ví dụ orders trong v1 trả tất cả đơn của tài khoản, nhưng orders trong v2 chỉ trả đơn đang hoạt động, thì client có thể hiểu sai kết quả. Hãy làm rõ semantics qua relation/profile mới hoặc giữ hành vi cũ cho phiên bản cũ.
+If a relation keeps the same name while its semantics have changed, a new relation is needed. For example, if orders in v1 returns all orders on an account, whereas orders in v2 returns only active orders, clients may misinterpret results. Clarify semantics through a new relation/profile or preserve the old behavior for the older version.
 
-## 11. Versioning representation bằng media type
+## 11. Representation Versioning via Media Types
 
-Media type versioning cho phép client yêu cầu một representation cụ thể qua Accept:
+Media type versioning lets clients request a specific representation via Accept:
 
 ~~~http
 GET /api/orders/42
 Accept: application/vnd.acme.order-v1+json
 ~~~
 
-Client mới:
+New client:
 
 ~~~http
 GET /api/orders/42
 Accept: application/vnd.acme.order-v2+json
 ~~~
 
-Ứng dụng phải cấu hình content negotiation và chọn representation tương ứng. Chỉ khai báo chuỗi media type trong annotation không tự chuyển đổi domain model hoặc tạo adapter cho field khác nhau.
+The application must configure content negotiation and select the corresponding representation. Simply declaring a media type string in an annotation does not automatically convert domain models or adapt differing fields.
 
-Nếu dùng HAL và profile để phân biệt semantics, request có thể dùng:
+If using HAL and profiles to distinguish semantics, requests can use:
 
 ~~~http
 GET /api/orders/42
 Accept: application/hal+json;profile="https://api.example.com/profiles/order-v2"
 ~~~
 
-Server phải công bố Content-Type phù hợp với representation đã chọn và xử lý trường hợp không hỗ trợ media type, thường bằng 406 Not Acceptable. Client nên gửi media type cụ thể thay vì giả định server luôn trả phiên bản mới nhất.
+The server must return a Content-Type matching the selected representation and handle unsupported media types, typically with 406 Not Acceptable. Clients should send a specific media type rather than assuming the server always returns the latest version.
 
-Với response có thể thay đổi theo Accept, thêm Vary: Accept để cache phân biệt representation. Không dùng cache key chỉ dựa vào URI khi cùng URI trả các hợp đồng khác nhau.
+For responses that vary by Accept, add Vary: Accept so caches distinguish representations. Do not use a URI-only cache key when the same URI serves different contracts.
 
-## 12. Tách domain model khỏi các phiên bản representation
+## 12. Separating the Domain Model from Representation Versions
 
-Không nên để một entity persistence phải thay đổi theo mọi phiên bản API. Dùng DTO hoặc assembler riêng cho từng representation:
+Do not force a persistence entity to change with every API version. Use separate DTOs or assemblers for each representation:
 
 ~~~java
 public record OrderV1Dto(
@@ -341,7 +341,7 @@ public record OrderV2Dto(
 }
 ~~~
 
-Assembler v1 và v2 chuyển cùng domain model sang representation phù hợp:
+The v1 and v2 assemblers map the same domain model to the appropriate representation:
 
 ~~~java
 public EntityModel<OrderV1Dto> toV1Model(Order order) {
@@ -377,11 +377,11 @@ public EntityModel<OrderV2Dto> toV2Model(Order order) {
 }
 ~~~
 
-DTO/assembler riêng giúp giữ hợp đồng cũ ổn định trong khi representation mới có thể tổ chức field khác. Cả hai vẫn có thể dùng chung domain service và policy nghiệp vụ. Hãy bảo đảm action link trong từng representation trỏ tới endpoint tương ứng với phiên bản đó.
+Separate DTOs/assemblers keep the legacy contract stable while new representations organize fields differently. Both can still share domain services and business policies. Ensure action links in each representation point to endpoints corresponding to that version.
 
-## 13. Dùng link relation deprecation và HTTP deprecation
+## 13. Using Link Deprecation and HTTP Deprecation
 
-Metadata deprecation trong link cho biết một quan hệ cụ thể không còn được khuyến nghị. Ngoài ra, server có thể dùng các header deprecation/sunset theo chính sách công bố vòng đời API:
+Deprecation metadata on a link indicates that a specific relationship is no longer recommended. In addition, the server can emit deprecation/sunset headers per the published API lifecycle policy:
 
 ~~~http
 Deprecation: @1798761600
@@ -389,33 +389,33 @@ Sunset: Thu, 31 Dec 2026 23:59:59 GMT
 Link: <https://api.example.com/deprecations/order-v1>; rel="deprecation"
 ~~~
 
-Ví dụ header ở trên chỉ minh họa định dạng; timestamp và ngày cần được thay bằng lịch thực tế của API. Header Deprecation thông báo một tài nguyên/API đã hoặc sẽ bị deprecated theo RFC 9745; Sunset thông báo thời điểm dự kiến resource không còn khả dụng theo RFC 8594. Link relation deprecation có thể dẫn tới tài liệu giải thích.
+The header example above only illustrates formatting; timestamps and dates must be replaced with the API's actual schedule. The Deprecation header announces that a resource/API is or will be deprecated per RFC 9745; Sunset announces when the resource is expected to become unavailable per RFC 8594. The deprecation link relation can point to explanatory documentation.
 
-Metadata deprecation ở link và header deprecation có phạm vi khác nhau:
+Link-level deprecation metadata and HTTP deprecation headers have different scopes:
 
-- Link.withDeprecation: cảnh báo một link relation cụ thể.
-- Deprecation header: thông báo trạng thái deprecated của resource/API.
-- Sunset header: thông báo thời điểm dự kiến resource ngừng hoạt động.
-- Tài liệu deprecation: giải thích thay đổi, tác động và hướng migration.
+- Link.withDeprecation: warns about a specific link relation.
+- Deprecation header: communicates the deprecated status of the resource/API.
+- Sunset header: communicates when the resource is expected to stop operating.
+- Deprecation documentation: explains changes, impacts, and migration guidance.
 
-Không dùng header deprecation như một cách tự động thay thế endpoint. Server vẫn cần duy trì hành vi tương thích trong thời gian đã công bố.
+Do not treat deprecation headers as an automatic replacement for endpoints. The server must still maintain compatible behavior during the announced transition period.
 
-## 14. Quy trình migration không làm hỏng client cũ
+## 14. Migration Workflow Without Breaking Legacy Clients
 
-Một quy trình thực tế có thể gồm các giai đoạn:
+A practical workflow can include these stages:
 
-1. Khảo sát hợp đồng hiện tại: liệt kê relation, target URI, method, payload, status code và media type mà client cũ đang sử dụng.
-2. Xác định thay đổi tương thích: tách thay đổi chỉ ảnh hưởng href khỏi thay đổi relation, semantics, method hoặc representation.
-3. Công bố link mới: giữ relation cũ nếu semantics không đổi; nếu relation đổi tên, công bố relation mới cùng alias cũ.
-4. Đánh dấu deprecation: gắn metadata deprecation vào link cũ, cung cấp tài liệu và thời gian chuyển đổi.
-5. Nâng cấp client: client mới ưu tiên relation mới và có fallback có thời hạn khi cần hỗ trợ server cũ.
-6. Theo dõi và ngừng hỗ trợ: đo việc sử dụng endpoint/relation cũ, thông báo trước khi xóa và giữ khả năng rollback trong thời gian phù hợp.
+1. Audit the current contract: list the relations, target URIs, HTTP methods, payloads, status codes, and media types used by legacy clients.
+2. Identify compatible changes: separate changes affecting only href from changes to relations, semantics, methods, or representations.
+3. Publish new links: keep the old relation if semantics have not changed; if a relation is renamed, publish the new relation alongside the old alias.
+4. Mark deprecations: attach deprecation metadata to old links, and provide documentation and a transition window.
+5. Upgrade clients: new clients prefer new relations and use time-bounded fallbacks when older servers must be supported.
+6. Monitor and retire support: measure usage of legacy endpoints/relations, notify consumers before removal, and keep rollback capability for an appropriate period.
 
-Khi đo việc sử dụng link cũ, hãy dùng telemetry an toàn như route name, relation identifier và client version. Không ghi token, query nhạy cảm hoặc payload chứa dữ liệu cá nhân vào log.
+When measuring legacy link usage, log safe telemetry such as route names, relation identifiers, and client versions. Do not log tokens, sensitive query strings, or payloads containing personal data.
 
-## 15. Kiểm thử representation chứa link cũ và mới
+## 15. Testing Representations Containing Old and New Links
 
-MockMvc có thể xác nhận server giữ relation cũ trong thời gian chuyển tiếp, đồng thời công bố relation mới:
+MockMvc can verify that the server retains the legacy relation during transition while also publishing the new relation:
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -449,11 +449,11 @@ class OrderVersionCompatibilityTest {
 }
 ~~~
 
-Test cần cấu hình fixture để đơn hàng 42 có thể duyệt, policy cho phép công bố cả hai link trong giai đoạn migration và mock các dependency của OrderV2Controller. Nếu endpoint chỉ công bố một relation theo phiên bản client, hãy kiểm thử riêng representation v1 và v2 thay vì mong đợi cả hai relation trong cùng response.
+The test must set up a fixture where order 42 is approvable, policy permits publishing both links during migration, and OrderV2Controller dependencies are mocked. If the endpoint only emits one relation depending on client version, test v1 and v2 representations separately instead of expecting both relations in the same response.
 
-## 16. Kiểm thử client cũ vẫn theo được relation cũ
+## 16. Testing That Legacy Clients Can Still Follow Legacy Relations
 
-Một kiểm thử hợp đồng client có thể dùng Traverson để xác nhận entry point cũ vẫn dẫn tới link mà client cũ hiểu:
+A client contract test can use Traverson to verify that the legacy entry point still resolves to a link understood by legacy clients:
 
 ~~~java
 import java.net.URI;
@@ -483,11 +483,11 @@ class LegacyClientTraversalTest {
 }
 ~~~
 
-Đây là kiểm thử minh họa với API test server đang chạy tại entry point v1. Trong integration test thực tế, dùng RANDOM_PORT, MockWebServer hoặc HTTP stub để tránh gọi hệ thống bên ngoài. Assertion nên kiểm tra relation và semantics quan trọng; tránh khóa cứng toàn bộ hostname nếu môi trường test có port động.
+This is an illustrative test against an API test server running at the v1 entry point. In real integration tests, use RANDOM_PORT, MockWebServer, or an HTTP stub to avoid calling external systems. Assertions should check important relations and semantics; avoid hard-coding full hostnames if the test environment uses dynamic ports.
 
-## 17. Kiểm thử content negotiation và cache variation
+## 17. Testing Content Negotiation and Cache Variation
 
-Nếu API versioning bằng media type, hãy kiểm tra response tương ứng với từng Accept:
+If the API versions via media types, test the response corresponding to each Accept header:
 
 ~~~java
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -509,41 +509,41 @@ mockMvc.perform(get("/api/orders/42")
             "application/vnd.acme.order-v2+json"));
 ~~~
 
-Các matcher content() cần được import từ MockMvcResultMatchers. Ví dụ giả định ứng dụng đã đăng ký converter và cấu hình negotiation cho hai media type. Bổ sung test 406 Not Acceptable khi client yêu cầu một phiên bản không được hỗ trợ.
+The content() matchers must be imported from MockMvcResultMatchers. The example assumes the application has registered converters and configured negotiation for both media types. Add a 406 Not Acceptable test for when a client requests an unsupported version.
 
-Nếu cùng URI trả nhiều representation theo Accept, kiểm tra header Vary: Accept và cache policy. Với representation cá nhân hóa theo người dùng, còn phải áp dụng cache policy riêng như private hoặc no-store.
+If the same URI returns multiple representations based on Accept, check the Vary: Accept header and cache policy. For user-personalized representations, also apply appropriate cache policies such as private or no-store.
 
-## 18. Những lỗi thường gặp
+## 18. Common Pitfalls
 
-**Đổi href và relation cùng lúc dù semantics không đổi.** Giữ relation cũ, chỉ cập nhật target URI để client hypermedia tiếp tục hoạt động.
+**Changing href and relation at the same time when semantics did not change.** Keep the old relation and update only the target URI so hypermedia clients continue functioning.
 
-**Xóa relation cũ ngay khi phát hành relation mới.** Duy trì alias trong giai đoạn migration và đánh dấu deprecation.
+**Removing the old relation immediately when releasing a new relation.** Maintain the alias during migration and mark it as deprecated.
 
-**Tái sử dụng relation cũ cho hành động có semantics khác.** Tạo relation mới để client không thực hiện nhầm nghiệp vụ.
+**Reusing an old relation for an action with different semantics.** Create a new relation so clients do not trigger the wrong business behavior.
 
-**Cho rằng client cũ tự hiểu relation mới.** Client chỉ biết vocabulary được lập trình hoặc cấu hình. Giữ alias hoặc nâng cấp client.
+**Assuming legacy clients automatically understand new relations.** Clients only recognize the vocabulary they were programmed or configured with. Keep aliases or upgrade clients.
 
-**Để client tự dựng URI từ phiên bản.** Theo link do server công bố; tránh nối /v2 hoặc tên endpoint ở phía client.
+**Letting clients construct URIs from versions.** Follow links published by the server; avoid concatenating /v2 or endpoint names on the client side.
 
-**Trả v2 representation từ entry point v1.** Giữ hợp đồng của entry point/version cũ hoặc có content negotiation rõ ràng.
+**Returning a v2 representation from a v1 entry point.** Preserve the old entry point/version contract or use explicit content negotiation.
 
-**Coi profile là versioning tự động.** Profile mô tả semantics/constraints; ứng dụng vẫn phải cấu hình cách chọn và xử lý representation.
+**Treating profiles as automatic versioning.** Profiles describe semantics/constraints; the application must still configure representation selection and handling.
 
-**Không phân biệt deprecation và sunset.** Deprecated nghĩa là không còn được khuyến nghị; sunset là thời điểm dự kiến resource ngừng hoạt động.
+**Confusing deprecation with sunset.** Deprecated means no longer recommended; sunset is when the resource is expected to stop operating.
 
-**Không kiểm thử client cũ.** Test server response mới thôi chưa đủ. Cần kiểm thử traversal và parser của client cũ với representation mới.
+**Failing to test legacy clients.** Testing only the new server response is insufficient. Test legacy client traversal and parsing against new representations.
 
-**Cache các phiên bản theo URI đơn thuần.** Khi response phụ thuộc Accept, cache phải phân biệt biến thể và xử lý Vary đúng.
+**Caching versions solely by URI.** When responses depend on Accept, caches must differentiate variants and honor Vary properly.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Client hypermedia có thể chịu được thay đổi URI khi server giữ nguyên relation và semantics của hành động. Khi cần đổi relation, server nên công bố relation mới cùng alias cũ trong giai đoạn chuyển tiếp, gắn metadata deprecation và duy trì endpoint tương thích đến mốc ngừng hỗ trợ đã công bố.
+Hypermedia clients can tolerate URI changes when the server preserves relation names and action semantics. When a relation must change, the server should advertise the new relation alongside the old alias during a transition period, attach deprecation metadata, and maintain compatible endpoints until the announced end-of-support date.
 
-Spring HATEOAS hỗ trợ tạo link từ controller mapping và gắn deprecation metadata bằng Link.withDeprecation(...). Ứng dụng vẫn phải tự thiết kế versioning qua URI, media type hoặc profile, tách DTO/assembler theo hợp đồng và chọn representation tương ứng. Client mới nên ưu tiên relation mới, dùng fallback có thời hạn; client cũ tiếp tục dùng relation cũ cho đến khi được nâng cấp.
+Spring HATEOAS helps generate links from controller mappings and attach deprecation metadata with Link.withDeprecation(...). Applications must still design versioning via URIs, media types, or profiles, separate DTOs/assemblers per contract, and select the matching representation. New clients should prefer new relations with time-bounded fallbacks; legacy clients continue using legacy relations until upgraded.
 
-Kiểm thử nhiều thế hệ client, link cũ/mới, media type, deprecation và cache variation trước khi loại bỏ hợp đồng cũ. Hypermedia giúp server điều khiển quá trình khám phá API, còn tương thích thực tế vẫn phụ thuộc vào việc giữ ổn định ngữ nghĩa và giao thức đã công bố.
+Test multiple client generations, old/new links, media types, deprecation, and cache variations before retiring old contracts. Hypermedia lets the server guide API discovery, while real-world compatibility still relies on keeping published semantics and protocols stable.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)
 - [RFC 6906 – The profile Link Relation Type](https://www.rfc-editor.org/rfc/rfc6906.html)

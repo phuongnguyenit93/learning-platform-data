@@ -1,65 +1,65 @@
-# Kiểm tra thay đổi artifact Insight starter
+# Checking Insight Starter Artifact Changes
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-**Spring Modulith Insight starter** là điểm tích hợp thuận tiện để quan sát cấu trúc và hoạt động của các application module trong ứng dụng Spring Boot. Starter kết hợp hỗ trợ **Actuator** để công bố cấu trúc module với **observability** để ghi nhận tương tác giữa các module thông qua Micrometer. Khi nâng phiên bản Spring Modulith, tên starter có thể vẫn giữ nguyên nhưng **những artifact mà starter kéo theo, scope và API có sẵn lúc biên dịch** có thể thay đổi.
+The **Spring Modulith Insight starter** is a convenient integration point for observing the structure and runtime behavior of application modules in a Spring Boot application. The starter combines **Actuator** support for exposing module structure with **observability** support for recording inter-module interactions via Micrometer. When upgrading Spring Modulith, the starter name may remain the same, while **its transitive artifacts, scopes, and compile-time APIs** can change.
 
-Bài này thuộc chương **Phiên bản** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**: sử dụng Spring Modulith để sinh tài liệu ranh giới application module, xem module graph qua Actuator, kiểm tra event metrics, tracing và context propagation khi hệ thống vận hành.
+This lesson belongs to the **Versions** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module: using Spring Modulith to generate documentation of application module boundaries, inspect the module graph via Actuator, and check event metrics, tracing, and context propagation at runtime.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định đúng Maven coordinates của Insight starter theo phiên bản, phân biệt tên starter với artifact phụ thuộc bắc cầu.
-2. So sánh cấu trúc dependency của Insight starter giữa nhánh Spring Modulith **1.4.x** và **2.x**, đặc biệt phần observability.
-3. Khóa và đồng bộ phiên bản bằng Spring Modulith BOM trên Maven hoặc Gradle.
-4. Kiểm tra dependency tree ở **compile classpath** và **runtime classpath**, phát hiện bản cũ, bản trùng và conflict.
-5. Xác minh trên ứng dụng chạy thực tế rằng module Actuator, event metrics và module spans còn hoạt động sau nâng cấp.
-6. Soạn checklist migration và rollback để tránh ngộ nhận rằng build xanh nghĩa là observability tương thích.
+1. Identify the exact Maven coordinates of the Insight starter by version, distinguishing the starter name from its transitive dependencies.
+2. Compare the Insight starter's dependency structure between Spring Modulith **1.4.x** and **2.x**, especially the observability artifacts.
+3. Pin and align versions using the Spring Modulith BOM in Maven or Gradle.
+4. Inspect dependency trees on both the **compile classpath** and **runtime classpath**, detecting legacy, duplicate, and conflicting versions.
+5. Verify on a running application that the Modulith Actuator, event metrics, and module spans continue working after an upgrade.
+6. Build a migration and rollback checklist to avoid mistaking a green build for observability compatibility.
 
-> **Mốc tài liệu:** các ví dụ so sánh Spring Modulith **1.4.x** và **2.2.0**. Theo thông báo phát hành ngày **19/11/2026**, Spring Modulith 2.2.0 là bản GA và được build cùng Spring Boot 4.2/Spring Framework 7.1. Nếu dự án đang ở nhánh khác, hãy xem lại BOM, compatibility matrix và POM của đúng phiên bản đó. Các cấu hình triển khai chỉ là ví dụ minh họa, chưa có thông tin về phiên bản đang dùng trong dự án của người học.
+> **Documentation baseline:** examples compare Spring Modulith **1.4.x** and **2.2.0**. Per the **2026-11-19** release announcement, Spring Modulith 2.2.0 is GA and built against Spring Boot 4.2 / Spring Framework 7.1. If your project targets another line, review the BOM, compatibility matrix, and POM for that exact version. Deployment configurations shown are illustrative examples; no assumption is made about the learner's active project version.
 
-## 1. Insight starter giải quyết việc gì?
+## 1. What Problem Does the Insight Starter Solve?
 
-Một ứng dụng bán hàng có các application module **orders**, **payments** và **shipping**. Công cụ phân tích tĩnh có thể sinh tài liệu module graph để mô tả quan hệ giữa các package, API công khai và listener. Khi ứng dụng chạy, đội vận hành còn muốn biết:
+An e-commerce application contains the **orders**, **payments**, and **shipping** application modules. Static analysis tools can generate module graph documentation describing relationships between packages, public APIs, and listeners. At runtime, operations teams also need to know:
 
-- Những module nào đang được Spring Modulith nhận diện?
-- Orders có gọi API module payments trong một giao dịch thực tế không?
-- Các application event xuất hiện với tần suất nào?
-- Đường xử lý đồng bộ hay bất đồng bộ có xuất hiện trong distributed trace không?
-- Sau khi cập nhật Spring Modulith, ranh giới module hiển thị ở Actuator và các số liệu runtime có còn như trước?
+- Which modules does Spring Modulith recognize?
+- Does `orders` invoke the `payments` module API during an actual transaction?
+- How frequently are application events emitted?
+- Do synchronous and asynchronous execution paths show up in distributed traces?
+- After updating Spring Modulith, do the module boundaries exposed by Actuator and runtime metrics match prior baselines?
 
-**Insight starter** tập hợp phần cần thiết để đưa thông tin đó vào môi trường vận hành. Tuy nhiên, nó không tự cung cấp toàn bộ hệ thống observability: để xem trace trong Zipkin, Grafana hoặc backend OTLP, ứng dụng vẫn cần tracing bridge, exporter/collector tương ứng và cấu hình phù hợp.
+The **Insight starter** bundles the pieces needed to surface that information in a runtime environment. However, it does not provide a complete observability stack by itself: viewing traces in Zipkin, Grafana, or an OTLP backend still requires an appropriate tracing bridge, exporter/collector, and configuration.
 
-Các thành phần có vai trò khác nhau:
+Different components carry distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **spring-modulith-starter-insight** | Starter tổng hợp các dependency để dùng Actuator và observability |
-| **spring-modulith-actuator** | Đăng ký endpoint Modulith cung cấp mô hình module tại runtime |
-| **spring-modulith-observability** trong nhánh 1.4 | Hạ tầng quan sát tương tác module ở cấu trúc artifact cũ |
-| **spring-modulith-observability-api** trong nhánh 2.x | Các API mở rộng/tuỳ biến observability được tách ra riêng |
-| **spring-modulith-observability-core** trong nhánh 2.x | Triển khai instrumentation và các thành phần observability runtime |
-| **spring-boot-starter-actuator** | Hạ tầng Actuator và Micrometer chung của Spring Boot |
-| **Micrometer Tracing bridge + exporter** | Chuyển observation/span thành dữ liệu tracing gửi tới backend |
+| **spring-modulith-starter-insight** | Convenience starter bundling Actuator and observability dependencies |
+| **spring-modulith-actuator** | Registers the Modulith endpoint exposing the module model at runtime |
+| **spring-modulith-observability** in 1.4 | Module interaction observation infrastructure in the older artifact layout |
+| **spring-modulith-observability-api** in 2.x | Separated observability extension/customization APIs |
+| **spring-modulith-observability-core** in 2.x | Instrumentation implementation and runtime observability components |
+| **spring-boot-starter-actuator** | Spring Boot's shared Actuator and Micrometer infrastructure |
+| **Micrometer Tracing bridge + exporter** | Converts observations/spans into trace data sent to a backend |
 
-**Không nhầm:** dependency **spring-modulith-docs** phục vụ sinh tài liệu kiến trúc bằng Documenter, thường ở test scope. Insight starter hướng tới Actuator và observability runtime; nó không thay thế hoàn toàn dependency tạo tài liệu hoặc các bài test kiểm chứng module boundary.
+**Do not confuse:** the **spring-modulith-docs** dependency generates architecture documentation via `Documenter`, typically in test scope. The Insight starter targets runtime Actuator and observability; it does not replace the documentation artifact or module-boundary verification tests.
 
-## 2. Thay đổi quan trọng: tên starter giữ nguyên, artifact observability đổi
+## 2. Key Change: Starter Name Preserved, Observability Artifacts Changed
 
-Theo danh sách starter POM trong tài liệu chính thức:
+According to the starter POM listings in the official documentation:
 
-| Tiêu chí | Spring Modulith 1.4.x | Spring Modulith 2.2.0 |
+| Criterion | Spring Modulith 1.4.x | Spring Modulith 2.2.0 |
 |---|---|---|
 | Maven group | `org.springframework.modulith` | `org.springframework.modulith` |
-| Starter artifact | `spring-modulith-starter-insight` | **Vẫn là** `spring-modulith-starter-insight` |
-| Scope thường dùng của starter | `runtime` | `runtime` |
+| Starter artifact | `spring-modulith-starter-insight` | **Still** `spring-modulith-starter-insight` |
+| Typical starter scope | `runtime` | `runtime` |
 | Module Actuator | `spring-modulith-actuator` | `spring-modulith-actuator` |
 | Observability implementation | `spring-modulith-observability` | **`spring-modulith-observability-core`** |
-| API quan sát tách riêng | Chưa là artifact độc lập tương ứng | **`spring-modulith-observability-api`** |
+| Separate observation API | No corresponding standalone artifact | **`spring-modulith-observability-api`** |
 | Spring Boot Actuator | `spring-boot-starter-actuator` | `spring-boot-starter-actuator` |
 
-Nguồn đối chiếu là bảng **Spring Modulith modules / starter POMs** trong tài liệu [1.4](https://docs.spring.io/spring-modulith/reference/1.4/appendix.html) và [2.2](https://docs.spring.io/spring-modulith/reference/2.2/appendix.html). Các tên dependency ở bảng là những tên được công bố trong tài liệu; muốn khẳng định chính xác **phiên bản đã resolve**, phải xem POM hoặc dependency tree của build thực tế.
+Reference sources are the **Spring Modulith modules / starter POMs** tables in the [1.4](https://docs.spring.io/spring-modulith/reference/1.4/appendix.html) and [2.2](https://docs.spring.io/spring-modulith/reference/2.2/appendix.html) documentation. Dependency names in the table reflect what is published in the docs; to confirm the exact **resolved versions**, inspect the POM or dependency tree of an actual build.
 
-Sơ đồ thay đổi:
+Change diagram:
 
 ~~~mermaid
 flowchart TB
@@ -78,52 +78,52 @@ flowchart TB
     end
 ~~~
 
-Điều cần học ở đây là sự khác nhau giữa **địa chỉ phụ thuộc khai báo trực tiếp** và **đồ thị phụ thuộc bắc cầu**:
+The key lesson here is the distinction between **direct dependency coordinates** and the **transitive dependency graph**:
 
-- Nếu ứng dụng chỉ khai báo `spring-modulith-starter-insight`, tên dependency trực tiếp có thể vẫn dùng được trong phiên bản mới; cấu trúc transitive dependency đã thay đổi.
-- Nếu ứng dụng có khai báo riêng artifact cũ `spring-modulith-observability`, cần kiểm tra và chuyển sang artifact mới tương ứng khi đi từ 1.4 sang 2.x.
-- Nếu mã nguồn tự sử dụng các API tuỳ biến observability, hãy kiểm tra package, Java API, signature và **compile classpath**; artifact chỉ có ở runtime không nhất thiết sẵn sàng cho import lúc compile.
+- If the application only declares `spring-modulith-starter-insight`, the direct dependency name remains valid in the newer version, while the transitive dependency layout has changed.
+- If the application explicitly declared the legacy `spring-modulith-observability` artifact, review and migrate it to the corresponding new artifact when moving from 1.4 to 2.x.
+- If your source code uses observability customization APIs directly, inspect package names, Java APIs, signatures, and the **compile classpath**; a runtime-only artifact is not necessarily available for compile-time imports.
 
-**Không được kết luận starter đã bị xóa hoặc đổi tên** chỉ vì không còn thấy `spring-modulith-observability` trong dependency tree của bản mới.
+**Do not conclude the starter was removed or renamed** simply because `spring-modulith-observability` no longer appears in the newer version's dependency tree.
 
-## 3. Tại sao thay đổi artifact ảnh hưởng đến dự án?
+## 3. Why Do Artifact Changes Affect a Project?
 
-Hãy xét ba ứng dụng đều có Insight starter, nhưng dùng theo cách khác nhau.
+Consider three applications that all include the Insight starter, used in different ways.
 
-### Trường hợp A: chỉ dùng Actuator và module spans
+### Case A: Using Only Actuator and Module Spans
 
-Ứng dụng chỉ khai báo starter, không import các class observability trong Java. Khi nâng cấp, công việc chủ yếu là cập nhật **BOM**, đảm bảo các artifact tương ứng được resolve và kiểm chứng chức năng runtime. Thay đổi transitive artifact có thể hoàn toàn không yêu cầu sửa mã nghiệp vụ.
+The application declares only the starter and does not import observability classes in Java. When upgrading, the main work is updating the **BOM**, verifying that the corresponding artifacts resolve, and testing runtime behavior. Transitive artifact changes may require zero business code edits.
 
-### Trường hợp B: import API tuỳ biến metrics/observations
+### Case B: Importing Metrics/Observation Customization APIs
 
-Ứng dụng tạo bean tuỳ biến convention hoặc event metrics bằng API do Spring Modulith cung cấp. Nếu starter được khai báo `runtimeOnly`, compile classpath **không tự nhận** các class này. Ở nhánh 2.x, khai báo `spring-modulith-observability-api` ở compile scope là lựa chọn rõ ràng khi mã nguồn cần import API tương ứng.
+The application defines beans customizing conventions or event metrics using APIs provided by Spring Modulith. If the starter is declared `runtimeOnly`, the compile classpath **does not automatically expose** those classes. In 2.x, declaring `spring-modulith-observability-api` at compile scope is the explicit choice when source code imports those APIs.
 
-Ví dụ Gradle về nguyên tắc:
+Conceptual Gradle example:
 
 ~~~groovy
 dependencies {
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Chỉ bổ sung nếu code ứng dụng dùng API observability.
+    // Add only if application code uses observability APIs.
     implementation 'org.springframework.modulith:spring-modulith-observability-api'
 }
 ~~~
 
-Việc cần khai báo artifact nào ở compile scope phải dựa vào class thực tế được import và API của phiên bản đang dùng. Nếu một ví dụ trong tài liệu cũ nhập class không còn tồn tại hoặc chuyển package, chỉ thêm dependency không nhất thiết khắc phục; phải chỉnh code theo API mới.
+Which artifact to declare at compile scope must match the actual imported classes and the API of the version in use. If an old tutorial imports a class that was removed or moved to another package, adding a dependency alone may not fix it; update the code to the new API.
 
-### Trường hợp C: thêm riêng observability, không dùng Insight starter
+### Case C: Adding Observability Standalone Without the Insight Starter
 
-Một ứng dụng muốn chỉ có module spans, không cần `/actuator/modulith`, có thể khai báo **`spring-modulith-observability-core`** trực tiếp trong nhánh 2.x. Trong nhánh 1.4.x tên tương ứng là **`spring-modulith-observability`**. Nếu dùng starter tổng hợp rồi thêm lại tất cả artifact runtime tương đương một cách vô điều kiện, sẽ làm cấu hình khó hiểu và tăng khả năng version conflict.
+An application that only wants module spans—without `/actuator/modulith`—can declare **`spring-modulith-observability-core`** directly in 2.x. In 1.4.x, the corresponding artifact name is **`spring-modulith-observability`**. Declaring the umbrella starter and then unconditionally re-declaring all equivalent runtime artifacts makes configuration confusing and increases version conflict risk.
 
-## 4. Đồng bộ phiên bản với Spring Modulith BOM
+## 4. Synchronizing Versions with the Spring Modulith BOM
 
-**BOM (Bill of Materials)** quản lý phiên bản của một tập artifact liên quan. Nó giúp tránh trường hợp starter được resolve ở phiên bản mới nhưng observability/actuator khác nhánh vì dependency trực tiếp, plugin hoặc transitive override.
+A **BOM (Bill of Materials)** manages the versions of a related artifact set. It prevents scenarios where the starter resolves to the new version while observability/actuator resolves to a different branch due to direct declarations, plugins, or transitive overrides.
 
-Ví dụ dùng **Spring Modulith 2.2.0** như một mốc minh họa. Trước khi áp dụng, xác nhận Spring Boot version hiện tại tương thích với nhánh Modulith đích và các thư viện đi kèm, đặc biệt khi nâng từ Boot 3 sang Boot 4.
+Examples use **Spring Modulith 2.2.0** as an illustrative baseline. Before applying, confirm that your current Spring Boot version is compatible with the target Modulith line and companion libraries, especially when moving from Boot 3 to Boot 4.
 
 ### 4.1. Maven
 
-Thêm BOM vào `dependencyManagement`:
+Add the BOM inside `dependencyManagement`:
 
 ~~~xml
 <dependencyManagement>
@@ -139,7 +139,7 @@ Thêm BOM vào `dependencyManagement`:
 </dependencyManagement>
 ~~~
 
-Thêm starter mà không cần ghi lại phiên bản ở từng dependency:
+Add the starter without repeating the version on each dependency:
 
 ~~~xml
 <dependencies>
@@ -151,7 +151,7 @@ Thêm starter mà không cần ghi lại phiên bản ở từng dependency:
 </dependencies>
 ~~~
 
-Nếu code thực sự import observability customization API trong nhánh 2.x, khai báo thêm:
+If your code explicitly imports observability customization APIs in 2.x, additionally declare:
 
 ~~~xml
 <dependency>
@@ -160,81 +160,81 @@ Nếu code thực sự import observability customization API trong nhánh 2.x, 
 </dependency>
 ~~~
 
-Maven scope mặc định là compile. Không thay `spring-modulith-observability-api` bằng `spring-modulith-observability-core` ở compile một cách tùy tiện; vai trò của hai artifact khác nhau.
+Maven's default scope is `compile`. Do not arbitrarily replace `spring-modulith-observability-api` with `spring-modulith-observability-core` at compile scope; the two artifacts serve different roles.
 
 ### 4.2. Gradle
 
-Ví dụ **Gradle Groovy DSL** dùng BOM như một `platform`:
+**Gradle Groovy DSL** example using the BOM as a `platform`:
 
 ~~~groovy
 dependencies {
     implementation platform('org.springframework.modulith:spring-modulith-bom:2.2.0')
     runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight'
 
-    // Dùng khi mã nguồn gọi trực tiếp API tuỳ biến:
+    // Use when source code calls customization APIs directly:
     implementation 'org.springframework.modulith:spring-modulith-observability-api'
 }
 ~~~
 
-Các dự án sử dụng plugin `io.spring.dependency-management` cũng có thể import BOM qua khối `dependencyManagement`. Chọn **một chiến lược dependency management được dự án dùng nhất quán**, đồng thời xem effective dependencies vì Spring Boot plugin, các platform và ràng buộc phiên bản khác có thể tác động đến việc resolve.
+Projects using the `io.spring.dependency-management` plugin can also import the BOM via a `dependencyManagement` block. Choose **one dependency management strategy used consistently by the project**, and inspect effective dependencies since the Spring Boot plugin, other platforms, and version constraints can influence resolution.
 
-**Đừng trộn kiểu cố định:**
+**Do not mix pinned versions:**
 
 ~~~groovy
-// Ví dụ dễ gây lệch nhánh, cần tránh khi nâng cấp:
+// Example prone to branch skew; avoid during upgrades:
 runtimeOnly 'org.springframework.modulith:spring-modulith-starter-insight:2.2.0'
 runtimeOnly 'org.springframework.modulith:spring-modulith-observability:1.4.14'
 ~~~
 
-Khi một artifact cũ vẫn ở runtime classpath, build có thể báo lỗi resolve hoặc xuất hiện hành vi không tương thích. Cần xác định nguyên nhân từ dependency tree và loại bỏ khai báo cũ sau khi cập nhật theo BOM; không dùng exclusion bừa bãi để che conflict.
+When an old artifact remains on the runtime classpath, the build may fail resolution or exhibit incompatible runtime behavior. Identify the source from the dependency tree and remove legacy declarations after updating to the BOM; do not apply blind exclusions to mask conflicts.
 
-### 4.3. Kiểm tra tương thích Spring Boot
+### 4.3. Checking Spring Boot Compatibility
 
-Spring Modulith 1.4.x được tài liệu hóa trong hệ Spring Boot 3.x; đợt phát hành 2.2.0 công bố nâng nền build sang Spring Boot 4.2/Spring Framework 7.1. Điều này liên quan đến nhiều thay đổi khác ngoài starter, ví dụ Java baseline, Micrometer, Spring Framework và dependency Jakarta/Jackson trong ứng dụng.
+Spring Modulith 1.4.x is documented for the Spring Boot 3.x ecosystem; the 2.2.0 release moves its build baseline to Spring Boot 4.2 / Spring Framework 7.1. This entails changes beyond the starter itself, such as Java baseline, Micrometer, Spring Framework, and Jakarta/Jackson dependencies in your application.
 
-Vì vậy:
+Therefore:
 
-1. Xác định Spring Boot version đang dùng và nhánh Modulith đang dùng.
-2. Xác định đích nâng cấp hỗ trợ Boot version tương ứng theo **compatibility matrix chính thức**.
-3. Đổi BOM và dependency cùng nhau, kiểm tra classpath.
-4. Chạy kiểm thử kiến trúc, Actuator và tracing trước khi coi việc nâng cấp hoàn thành.
+1. Identify the active Spring Boot version and Modulith line.
+2. Identify an upgrade target supporting the corresponding Boot version via the **official compatibility matrix**.
+3. Update the BOM and dependencies together, then inspect the classpath.
+4. Run architecture, Actuator, and tracing verification tests before considering the upgrade complete.
 
-Một câu lệnh `mvn package` thành công chỉ chứng minh các phần đã được biên dịch/đóng gói theo cấu hình build đó; nó không chứng minh các auto-configuration quan sát được kích hoạt hoặc các span thực sự đi tới tracing backend.
+A successful `mvn package` only proves the modules compiled and packaged under that build configuration; it does not prove observability auto-configurations are active or spans actually reach the tracing backend.
 
-## 5. Xem chính xác artifact nào đang được resolve
+## 5. Inspecting Exactly Which Artifacts Are Resolved
 
-Trước khi thay dependency, lưu kết quả dependency tree làm **baseline**. Chạy lại các lệnh sau khi đổi BOM và so sánh. Các lệnh dưới đây dành cho người học chạy tại root của dự án dùng Maven hoặc Gradle, không phải kết quả đã chạy trong bài.
+Before changing dependencies, save the dependency tree output as a **baseline**. Re-run the following commands after updating the BOM and compare. The commands below are for learners to execute at the root of a Maven or Gradle project, not outputs captured in this lesson.
 
-### 5.1. Maven dependency tree
+### 5.1. Maven Dependency Tree
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.modulith
 ~~~
 
-Để lưu toàn bộ dữ liệu kiểm tra:
+To save the full inspection report:
 
 ~~~bash
 mvn dependency:tree -DoutputFile=target/modulith-dependency-tree.txt
 ~~~
 
-Lệnh thứ hai ghi báo cáo của ứng dụng vào thư mục `target` khi được thực thi. Nếu chỉ thấy một phần dependency mong đợi, bỏ filter để nhìn cả Spring Boot Actuator, Micrometer và exporter tương ứng.
+The second command writes the application report into the `target` directory when executed. If you only see part of the expected dependencies, remove the filter to inspect Spring Boot Actuator, Micrometer, and your exporter as well.
 
-Khi có class được import không tìm thấy, ngoài dependency tree còn có thể dùng:
+When an imported class cannot be found, in addition to the dependency tree you can run:
 
 ~~~bash
 mvn help:effective-pom
 ~~~
 
-Để kiểm tra BOM và phiên bản thực sự được áp dụng bởi parent hoặc `dependencyManagement`, thay vì chỉ đọc POM con.
+This checks the BOM and effective versions inherited from the parent or `dependencyManagement`, rather than reading only the child POM.
 
-### 5.2. Gradle: runtimeClasspath và compileClasspath
+### 5.2. Gradle: runtimeClasspath and compileClasspath
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencies --configuration compileClasspath
 ~~~
 
-Tra cứu một artifact cụ thể:
+Look up a specific artifact:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -246,13 +246,13 @@ Tra cứu một artifact cụ thể:
   --dependency spring-modulith-observability-core
 ~~~
 
-Trên Windows PowerShell, có thể viết lệnh trên một dòng và dùng `.\gradlew.bat` thay cho `./gradlew`.
+On Windows PowerShell, put the command on a single line and use `.\gradlew.bat` instead of `./gradlew`.
 
-**Tại sao xem cả hai classpath?** Vì `runtimeOnly` starter thường xuất hiện ở runtime classpath, không nhất thiết ở compile classpath. Nếu source code trực tiếp dùng một API trong observability, cần thấy API đó trong compile classpath qua dependency có scope phù hợp.
+**Why inspect both classpaths?** Because a `runtimeOnly` starter normally appears on the runtime classpath, not the compile classpath. If source code directly uses an observability API, that API must appear on the compile classpath via a dependency in an appropriate scope.
 
-### 5.3. Kỳ vọng ở hai nhánh
+### 5.3. Expectations Across Both Lines
 
-Một bản dependency tree **rút gọn theo ý nghĩa**, không phải output nguyên văn, nên có dạng:
+A **conceptually simplified** dependency tree (not literal verbatim output) looks like:
 
 ~~~text
 Spring Modulith 1.4.x
@@ -269,28 +269,28 @@ Spring Modulith 2.2.0
     spring-boot-starter-actuator
 ~~~
 
-Sơ đồ trên chỉ minh họa thành phần; số phiên bản, nhánh transitives và cách Maven/Gradle hiển thị cây có thể khác. Khi đọc output thực, kiểm tra các mục:
+The outline above illustrates components only; version numbers, transitive branches, and how Maven/Gradle render the tree may vary. When reading actual output, verify these items:
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 |---|---|
-| Starter nào đang được dùng? | Group, artifact, resolved version của `spring-modulith-starter-insight` |
-| BOM đã được áp dụng? | Effective POM hoặc Gradle dependency constraints |
-| Actuator có mặt? | `spring-modulith-actuator` và `spring-boot-starter-actuator` trong runtime |
-| Observability dùng artifact cũ hay mới? | `spring-modulith-observability` so với `-observability-api`/`-core` |
-| Có trộn 1.4.x và 2.x? | Các version thực tế của toàn bộ `org.springframework.modulith` |
-| Source dùng customization API có compile? | API xuất hiện trong compileClasspath, import biên dịch được |
-| Tracer/exporter có đủ? | Micrometer tracing bridge, backend exporter và cấu hình |
-| Version bị ép bởi ai? | Phần “selection reason” của Gradle dependencyInsight, Maven effective POM/tree |
+| Which starter is in use? | Group, artifact, resolved version of `spring-modulith-starter-insight` |
+| Was the BOM applied? | Effective POM or Gradle dependency constraints |
+| Is Actuator present? | `spring-modulith-actuator` and `spring-boot-starter-actuator` at runtime |
+| Does observability use old or new artifacts? | `spring-modulith-observability` vs. `-observability-api`/`-core` |
+| Are 1.4.x and 2.x mixed? | Actual resolved versions across all `org.springframework.modulith` artifacts |
+| Does code using customization APIs compile? | API present on `compileClasspath`, imports compile |
+| Are tracer/exporter present? | Micrometer tracing bridge, backend exporter, and configuration |
+| What forced a version? | "Selection reason" in Gradle `dependencyInsight`, Maven effective POM/tree |
 
-**Một dấu hiệu cần điều tra:** starter là 2.2.0 nhưng `spring-modulith-observability:1.4.x` vẫn tồn tại. Dù classpath có thể không xung đột tức thì, đây là cấu trúc chưa được thiết kế theo BOM đích; phải xác định dependency nào còn kéo artifact cũ trước khi triển khai.
+**A red flag to investigate:** the starter is 2.2.0, yet `spring-modulith-observability:1.4.x` is still present. Even if the classpath does not fail immediately, this layout is not aligned with the target BOM; locate whatever dependency is still pulling the old artifact before deploying.
 
-## 6. Kiểm chứng chức năng runtime sau khi sửa artifact
+## 6. Verifying Runtime Functionality After Updating Artifacts
 
-Dependency tree là bước cần thiết nhưng chưa đủ. Insight starter liên quan trực tiếp đến **những gì ứng dụng expose và quan sát được lúc chạy**, vì vậy phải có kiểm thử chức năng tối thiểu.
+The dependency tree is necessary but insufficient. The Insight starter directly governs **what the application exposes and observes at runtime**, so minimal functional verification is required.
 
-### 6.1. Kiểm tra Actuator Modulith
+### 6.1. Verifying Modulith Actuator
 
-Khi đã có support và HTTP exposure được cấp phép phù hợp, có thể thử:
+Once support is present and HTTP exposure is properly permitted, you can test:
 
 ~~~yaml
 management:
@@ -300,14 +300,14 @@ management:
         include: health,info,metrics,modulith
 ~~~
 
-Trên môi trường kiểm thử có quyền truy cập:
+In an authorized test environment:
 
 ~~~bash
 curl -i http://localhost:8080/actuator
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-Endpoint `/actuator/modulith` phản ánh mô hình application module mà ứng dụng nhận diện ở runtime, trong đó có display name, base package và các dependency. Ví dụ rút gọn:
+The `/actuator/modulith` endpoint reflects the application module model detected at runtime, including display name, base package, and dependencies. Condensed example:
 
 ~~~json
 {
@@ -326,60 +326,60 @@ Endpoint `/actuator/modulith` phản ánh mô hình application module mà ứng
 }
 ~~~
 
-Đây là **JSON minh họa**, không phải dữ liệu lấy từ một ứng dụng đã chạy. Nếu một module thiếu hoặc dependency không khớp baseline, kiểm tra lại cách nhận diện application module, package structure và các customization được đặt trong source runtime.
+This is **illustrative JSON**, not output captured from a live application. If a module is missing or dependencies diverge from your baseline, check application module detection, package structure, and customizations in runtime source code.
 
-Nếu endpoint trả **404**, hãy xem việc đăng ký Actuator, dependency/auto-configuration, exposure và management base path. Nếu trả **401/403**, có thể đang bị Spring Security chặn; đây chưa phải bằng chứng thiếu starter. Trong production, không expose endpoint thông tin kiến trúc chỉ để thử nhanh mà chưa có chính sách bảo vệ.
+If the endpoint returns **404**, check Actuator registration, dependencies/auto-configuration, exposure settings, and management base path. If it returns **401/403**, Spring Security may be blocking access; this alone does not indicate a missing starter. In production, do not expose architectural metadata endpoints merely for quick checks without proper security controls.
 
-### 6.2. Kiểm tra event metrics
+### 6.2. Verifying Event Metrics
 
-Spring Modulith observability hỗ trợ các metric về application event publications, ví dụ:
+Spring Modulith observability provides metrics for application event publications, such as:
 
-- **module.events.published**: tổng số lần event được phát.
-- **module.events.published.<moduleIdentifier>.<simpleEventTypeName>**: metric theo loại event/module tùy cách naming registry.
+- **module.events.published**: total count of published events.
+- **module.events.published.<moduleIdentifier>.<simpleEventTypeName>**: per-event-type/module metric depending on registry naming.
   
-Thực hiện một hành động nghiệp vụ (ví dụ hoàn tất đơn hàng) để phát event và xem:
+Trigger a business action (such as completing an order) to emit an event and inspect:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/metrics/module.events.published
 ~~~
 
-Nếu metric chưa xuất hiện, hãy chắc chắn event đã thực sự được phát, Micrometer/Actuator có mặt, registry đã được cấu hình và tên metric được tra đúng theo phiên bản. Các metric này cho biết **event được publish trong ứng dụng**, không tự chứng minh một event externalized đã tới Kafka hoặc consumer đã hoàn thành.
+If the metric has not appeared, confirm the event was actually published, Micrometer/Actuator are present, the registry is configured, and the metric name matches your version. These metrics report **events published inside the application**; they do not by themselves prove an externalized event reached Kafka or finished processing in a consumer.
 
-Khi tùy biến event metrics qua API phiên bản mới, kiểm tra import và method signatures của `ModulithEventMetricsCustomizer` theo API version tương ứng. Tag có cardinality thấp như module/type phù hợp với metric; tránh dùng `orderId`, `eventId` hoặc `traceId` làm tag do số lượng time series rất lớn.
+When customizing event metrics via the newer version's API, verify the imports and method signatures of `ModulithEventMetricsCustomizer` for that API version. Low-cardinality tags like module/type suit metrics; avoid `orderId`, `eventId`, or `traceId` as metric tags due to extreme time-series cardinality.
 
-### 6.3. Kiểm tra trace/span của module
+### 6.3. Verifying Module Traces/Spans
 
-Với observability infrastructure hoạt động, Spring Modulith có thể ghi nhận **module entry spans** khi đi vào thành phần public API của application module. Một span có thể mang các thuộc tính:
+With observability infrastructure active, Spring Modulith can record **module entry spans** when entering an application module's public API component. A span can carry attributes such as:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `module.identifier` | Định danh kỹ thuật của module |
-| `module.name` | Tên module |
-| `module.method` | Phương thức được quan sát |
-| `module.invocation-type` | Kiểu gọi, chẳng hạn lời gọi bean hoặc event listener |
+| `module.identifier` | Technical identifier of the module |
+| `module.name` | Module name |
+| `module.method` | Observed method |
+| `module.invocation-type` | Invocation type, such as bean call or event listener |
 
-Hãy tạo một request đi từ orders qua API của billing. Trong tracing backend, so sánh trước/sau nâng cấp:
+Send a request flowing from `orders` into `billing`'s API. In your tracing backend, compare before and after the upgrade:
 
-1. Có module span/observation tương ứng với luồng được instrument?
-2. Các thuộc tính module vẫn có ý nghĩa đúng?
-3. Parent/child hoặc span links có phản ánh quan hệ theo instrumentation không?
-4. Span có được gửi tới backend không, hay chỉ có trong process vì chưa cấu hình exporter?
+1. Is there a module span/observation matching the instrumented flow?
+2. Do module attributes retain accurate values?
+3. Do parent/child relationships or span links reflect the instrumented call flow?
+4. Are spans actually exported to the backend, or only created in-process because an exporter is unconfigured?
 
-Insight starter cung cấp thành phần quan sát module; **không tự cấu hình tracing backend**. Với Spring Boot, cần tracing bridge (OpenTelemetry hoặc Brave), exporter phù hợp, sampling và đường gửi telemetry. Nếu trace không xuất hiện, phân biệt lỗi dependency, sampling, exporter, network và cơ chế propagation.
+The Insight starter supplies module instrumentation; **it does not configure a tracing backend automatically**. In Spring Boot, you need a tracing bridge (OpenTelemetry or Brave), an appropriate exporter, sampling, and a telemetry export path. If traces are missing, distinguish dependency issues from sampling, exporter, network, and propagation issues.
 
-### 6.4. Context propagation qua asynchronous event
+### 6.4. Context Propagation Across Asynchronous Events
 
-Nếu orders phát `OrderCompleted` và billing xử lý qua `@ApplicationModuleListener`, lời gọi có thể chuyển sang thread khác và transaction khác. Khi đó, một số thread-local observation context không tự di chuyển sang executor mới.
+If `orders` publishes `OrderCompleted` and `billing` handles it via `@ApplicationModuleListener`, execution may switch to a different thread and transaction. In that case, thread-local observation context does not automatically cross into a new executor.
 
-Sau nâng artifact, phải kiểm tra riêng executor/context propagation và tracing instrumentation; việc starter xuất hiện trong dependency tree **không bảo đảm** trace context được giữ qua thread, broker hoặc một lần retry sau restart. Khi event đi tới Kafka/AMQP, consumer cần instrument phù hợp để inject/extract trace headers. Dùng `eventId`/`correlationId` để đối chiếu nghiệp vụ qua các lần giao lại; không thay chúng bằng traceId.
+After upgrading artifacts, separately verify executor/context propagation and tracing instrumentation; seeing the starter in the dependency tree **does not guarantee** trace context survives across threads, brokers, or a retry after restart. When events go to Kafka/AMQP, consumers need appropriate instrumentation to inject/extract trace headers. Use `eventId`/`correlationId` for business correlation across redeliveries; do not substitute `traceId` for them.
 
-## 7. Test và bằng chứng migration
+## 7. Tests and Migration Evidence
 
-Một thay đổi dependency thường ảnh hưởng trên ba cấp độ: **resolve**, **bootstrap** và **quan sát thật**. Vì thế thiết kế tối thiểu ba nhóm kiểm thử.
+A dependency change typically impacts three levels: **resolution**, **bootstrap**, and **live observation**. Design at least three test groups accordingly.
 
-### 7.1. Kiểm thử graph và ranh giới module
+### 7.1. Testing the Graph and Module Boundaries
 
-Giữ một test kiểm tra kiến trúc:
+Keep an architecture verification test:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -394,65 +394,65 @@ class ModuleStructureTest {
 }
 ~~~
 
-Đây là ví dụ cần điều chỉnh package và main application class của dự án. Test này kiểm tra cấu trúc module, **không chứng minh Insight starter đang phát metrics hoặc spans**.
+This example must be adapted to your project's package and main application class. This test verifies module structure; **it does not prove the Insight starter is emitting metrics or spans**.
 
-### 7.2. Kiểm thử Actuator
+### 7.2. Testing Actuator
 
-Với integration test có Actuator dependency trong runtime classpath, khởi động ứng dụng ở random port, bật endpoint `modulith` trong test profile và gọi HTTP tới endpoint. Kiểm tra:
+In an integration test with Actuator on the runtime classpath, boot the application on a random port, enable the `modulith` endpoint in the test profile, and send an HTTP request to the endpoint. Check:
 
-- HTTP response hợp lệ.
-- JSON có các module kỳ vọng và các dependency đã biết.
-- Security policy test phản ánh cấu hình thử nghiệm, không làm lộ endpoint trong production.
+- Valid HTTP response.
+- JSON contains the expected modules and known dependencies.
+- Test security policy reflects test configuration without leaking endpoints in production.
 
-Nếu ứng dụng chỉ chạy test bằng classpath thiếu các `runtimeOnly` dependencies hoặc loại trừ auto-configuration, kết quả test phải được diễn giải tương ứng. Trong Gradle, test runtime classpath thông thường chứa runtime dependencies của source set main, nhưng vẫn nên kiểm tra cấu hình build tùy chỉnh.
+If tests run with a classpath missing `runtimeOnly` dependencies or excluding auto-configurations, interpret test results accordingly. In Gradle, the test runtime classpath normally includes `main` runtime dependencies, though custom build configurations should still be verified.
 
-### 7.3. Kiểm thử metric và trace
+### 7.3. Testing Metrics and Traces
 
-Chạy một workload cố định gồm request hoặc event phát từ module orders sang billing, rồi thu:
+Run a deterministic workload consisting of requests or events emitted from `orders` to `billing`, then collect:
 
-- `/actuator/metrics/module.events.published` hoặc dữ liệu tương đương từ MeterRegistry.
-- Một module entry span có thuộc tính module phù hợp.
-- Log và trace backend thể hiện chuỗi xử lý.
-- Nếu bất đồng bộ, xác nhận context propagation hoặc liên kết span hợp lệ.
-- Nếu có externalization, kiểm chứng publication/broker riêng với module event metric.
+- `/actuator/metrics/module.events.published` or equivalent data from `MeterRegistry`.
+- A module entry span carrying appropriate module attributes.
+- Logs and trace backend entries showing the execution flow.
+- If asynchronous, confirm valid context propagation or span links.
+- If externalization is used, verify publication/broker behavior separately from the module event metric.
 
-**Đừng dùng một bộ assertions đếm chính xác số span nội bộ** nếu implementation instrumentation thay đổi giữa hai phiên bản; test cần xác nhận điều kiện nghiệp vụ và tính quan sát cốt lõi, tránh lệ thuộc hình dạng một trace không được cam kết.
+**Avoid rigid assertions counting the exact number of internal spans** if instrumentation internals change between two versions; tests should verify business conditions and core observability without coupling to unguaranteed trace shapes.
 
-### 7.4. Ma trận nghiệm thu
+### 7.4. Acceptance Matrix
 
-| Mã | Kiểm tra | Tiêu chí đạt |
+| ID | Check | Acceptance criterion |
 |---|---|---|
-| A1 | Starter được resolve | Đúng group/artifact và đúng version theo BOM |
-| A2 | Artifact observability của nhánh đích | Có `-api` và `-core` đối với 2.x; không còn phụ thuộc 1.4.x không chủ đích |
-| A3 | Compile classpath với custom API | Mã import API có dependency compile thích hợp và biên dịch |
-| A4 | Runtime classpath | Có actuator, observability core, Boot actuator; không có version conflict |
-| A5 | Boot compatibility | Phiên bản Spring Boot/Framework phù hợp với nhánh Modulith |
-| A6 | Endpoint `/actuator/modulith` | Trả cấu trúc module hợp lệ trong môi trường kiểm thử được phép truy cập |
-| A7 | Application event metric | Metric tăng khi event test được phát |
-| A8 | Tracing instrumentation | Có module span với thuộc tính đúng khi tracer/exporter hoạt động |
-| A9 | Context propagation | Không mất liên kết ngoài dự kiến khi qua executor/broker |
-| A10 | Rollback | Có thể quay lại BOM/artifact trước với cấu hình triển khai đã lưu |
+| A1 | Starter resolved | Correct group/artifact and BOM-aligned version |
+| A2 | Target branch observability artifacts | `-api` and `-core` present for 2.x; no unintended 1.4.x dependencies |
+| A3 | Compile classpath for custom API | Code importing API has appropriate compile dependency and compiles |
+| A4 | Runtime classpath | Actuator, observability core, Boot Actuator present; no version conflicts |
+| A5 | Boot compatibility | Spring Boot/Framework version matches Modulith line |
+| A6 | `/actuator/modulith` endpoint | Returns valid module structure in authorized test environment |
+| A7 | Application event metric | Metric increments when test event is published |
+| A8 | Tracing instrumentation | Module span with accurate attributes appears when tracer/exporter are active |
+| A9 | Context propagation | No unexpected context loss across executors/brokers |
+| A10 | Rollback | Can revert to previous BOM/artifacts with saved deployment config |
 
-Nếu một hàng chưa được kiểm chứng, ghi trạng thái **chưa kiểm tra** cùng lý do. Tránh đánh dấu toàn bộ migration thành công chỉ vì dependency tree đã có đúng tên starter.
+If a row has not been verified, mark its status **untested** with a reason. Avoid declaring an entire migration successful merely because the dependency tree shows the right starter name.
 
-## 8. Chẩn đoán lỗi thường gặp
+## 8. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách điều tra |
+| Symptom | Possible cause | How to investigate |
 |---|---|---|
-| Gradle/Maven không tìm thấy `spring-modulith-observability` ở 2.x | Dùng tên artifact từ nhánh 1.4 | Đổi sang `-observability-core` hoặc starter; đối chiếu POM đúng phiên bản |
-| Build thiếu class customization | Starter ở runtimeOnly, API không có ở compile | Thêm `spring-modulith-observability-api` ở compile scope nếu code dùng |
-| Class/method không tồn tại sau update | API đã thay đổi hoặc import từ JAR cũ | Tra API docs và chỉnh code; không ép version cũ |
-| `/actuator/modulith` trả 404 | Actuator module chưa được đăng ký, chưa expose hoặc base path thay đổi | Kiểm tra dependency, auto-config, expose và path |
-| `/actuator/modulith` trả 401/403 | Security hoặc network hạn chế | Kiểm tra quyền truy cập trong môi trường test |
-| Có endpoint nhưng không có spans | Thiếu observability core, tracer, exporter hoặc workload không đi qua module API instrumented | Kiểm tra runtime tree, instrumentation và backend |
-| Metric `module.events.published` không xuất hiện | Chưa phát event, chưa đủ metrics integration hoặc meter chưa tạo | Phát event test và xem MeterRegistry/Actuator |
-| Trace bị tách sau `@ApplicationModuleListener` | Thiếu context propagation qua executor | Kiểm tra executor thực tế và tracing context |
-| Dependency tree có 1.4.x và 2.x | BOM hoặc dependency trực tiếp xung đột | Dùng dependencyInsight/effective POM để tìm nguồn ép version |
-| Test module graph đạt nhưng runtime instrumentation lỗi | Test tĩnh chưa kiểm tra Actuator/Micrometer | Thêm runtime integration test và trace verification |
+| Gradle/Maven cannot find `spring-modulith-observability` in 2.x | Using artifact name from 1.4 branch | Switch to `-observability-core` or starter; verify target version POM |
+| Build missing customization classes | Starter is `runtimeOnly`, API not on compile classpath | Add `spring-modulith-observability-api` at compile scope if code uses it |
+| Class/method missing after update | API changed or imported from legacy JAR | Check API docs and update code; do not pin old version |
+| `/actuator/modulith` returns 404 | Module Actuator not registered, not exposed, or base path changed | Check dependencies, auto-config, exposure, and path |
+| `/actuator/modulith` returns 401/403 | Security or network restrictions | Check access permissions in test environment |
+| Endpoint exists but no spans appear | Missing observability core, tracer, exporter, or traffic bypasses instrumented module API | Check runtime tree, instrumentation, and backend |
+| Metric `module.events.published` missing | No events emitted, incomplete metrics integration, or meter not created yet | Publish a test event and inspect `MeterRegistry`/Actuator |
+| Trace splits after `@ApplicationModuleListener` | Missing context propagation across executor | Inspect actual executor and tracing context |
+| Dependency tree has both 1.4.x and 2.x | Conflicting BOM or direct dependency | Use `dependencyInsight`/effective POM to locate the version-forcing source |
+| Module graph tests pass but runtime instrumentation fails | Static tests do not exercise Actuator/Micrometer | Add runtime integration tests and trace verification |
 
-### 8.1. Vì sao không nên áp dụng exclusion mù quáng?
+### 8.1. Why Blind Exclusions Are Discouraged
 
-Khi thấy hai artifact phiên bản khác nhau, nhiều người thêm:
+When seeing two artifacts with different versions, many developers add:
 
 ~~~groovy
 configurations.all {
@@ -461,25 +461,25 @@ configurations.all {
 }
 ~~~
 
-Đây chỉ là ví dụ về **cách làm cần tránh như giải pháp đầu tiên**. Exclusion không chứng minh rằng starter đã kéo đủ artifact thay thế và có thể che mất nguyên nhân: dependency trực tiếp chưa được đổi, BOM sai hoặc starter khác kéo lại thư viện cũ. Hãy xác định nguồn trước, sau đó sửa dependency declaration/constraint tương ứng và chạy lại dependency tree lẫn integration tests.
+This is an example of **what to avoid as a first resort**. An exclusion does not prove the starter pulled all replacement artifacts and can mask the root cause: an un-updated direct dependency, a wrong BOM, or another starter pulling in the old library. Find the source first, fix the corresponding dependency declaration/constraint, and re-run both the dependency tree and integration tests.
 
-## 9. Quy trình nâng phiên bản có thể kiểm toán
+## 9. An Auditable Version Upgrade Process
 
-Áp dụng quy trình sau để thay đổi artifact Insight starter trong một hệ thống đang vận hành:
+Follow this process when changing Insight starter artifacts in a live system:
 
-1. **Ghi baseline:** lưu Spring Boot/Modulith versions, Maven/Gradle dependency tree (compile/runtime), output `/actuator/modulith`, tên metrics, một vài trace mẫu và kết quả module boundary tests.
-2. **Đọc release notes và BOM:** chọn phiên bản đích dựa trên compatibility matrix. Khi đi từ 1.4 sang 2.x, ghi rõ việc tách `spring-modulith-observability` thành `-api` và `-core`.
-3. **Sửa khai báo dependency:** cập nhật BOM, giữ đúng tên `spring-modulith-starter-insight`; xóa các khai báo artifact cũ không còn phù hợp; chỉ thêm API compile khi mã thực sự sử dụng.
-4. **Kiểm tra resolve:** lưu dependency tree mới, đảm bảo mọi artifact Spring Modulith thuộc cùng nhánh và các dependency framework không bị ép phiên bản ngoài dự kiến.
-5. **Chạy kiểm thử:** unit/architecture test, Actuator endpoint, event metrics, module spans và event flow có context propagation.
-6. **Đối chiếu staging:** kiểm tra tracing exporter, management endpoint exposure, Spring Security và chi phí/khối lượng metric. Xem sự khác biệt thật so với baseline.
-7. **Quản lý rollback:** lưu nhánh BOM/config cũ và artifact triển khai cũ; xác định điều kiện quay về nếu endpoint/tracing/metrics không được bảo toàn.
+1. **Record baseline:** save Spring Boot/Modulith versions, Maven/Gradle dependency trees (compile/runtime), `/actuator/modulith` output, metric names, sample traces, and module boundary test results.
+2. **Review release notes and BOM:** select the target version from the compatibility matrix. When moving from 1.4 to 2.x, note the split of `spring-modulith-observability` into `-api` and `-core`.
+3. **Update dependency declarations:** update the BOM, keep `spring-modulith-starter-insight`, remove obsolete legacy artifact declarations, and add compile-scope API only if code actually imports it.
+4. **Verify resolution:** save the new dependency tree, ensuring all Spring Modulith artifacts belong to the same line and framework dependencies are not unexpectedly overridden.
+5. **Run tests:** unit/architecture tests, Actuator endpoint, event metrics, module spans, and event flows with context propagation.
+6. **Compare in staging:** verify tracing exporter, management endpoint exposure, Spring Security, and metric volume/cost. Inspect real differences against the baseline.
+7. **Manage rollback:** retain the previous BOM/config branch and deployment artifacts; define rollback triggers if endpoints/tracing/metrics are not preserved.
 
-Một thay đổi có thể được coi là đạt khi cả **dependency resolution** và **hành vi quan sát runtime** đều đáp ứng tiêu chí đã thống nhất. Bảng so sánh POM là bằng chứng về cấu trúc artifact, còn Actuator/metrics/traces là bằng chứng chức năng.
+A change passes only when both **dependency resolution** and **runtime observability behavior** satisfy agreed criteria. POM comparisons prove artifact structure, while Actuator/metrics/traces prove functional behavior.
 
-## 10. Bài tập vận dụng
+## 10. Hands-On Exercise
 
-Bạn tiếp nhận ứng dụng Spring Boot dùng Spring Modulith 1.4.x, có dependencies:
+You inherit a Spring Boot application on Spring Modulith 1.4.x with these dependencies:
 
 ~~~groovy
 dependencies {
@@ -488,24 +488,24 @@ dependencies {
 }
 ~~~
 
-Yêu cầu là đánh giá nâng lên Spring Modulith 2.2.0 và kiểm chứng module observability. Hãy thực hiện lần lượt:
+The task is to evaluate upgrading to Spring Modulith 2.2.0 and verify module observability. Perform these steps in order:
 
-1. Ghi **dependency tree cũ**, chỉ ra artifact nào được kéo theo từ starter và artifact nào được khai báo trùng trực tiếp.
-2. Import BOM cho 2.2.0 trong một nhánh thử nghiệm phù hợp Spring Boot đích.
-3. Bỏ khai báo `spring-modulith-observability` của nhánh 1.4; giữ `spring-modulith-starter-insight`; nếu code dùng customization API thì thêm `spring-modulith-observability-api` ở compile.
-4. Dùng Maven/Gradle xác nhận runtime có `spring-modulith-observability-core`, `spring-modulith-observability-api`, `spring-modulith-actuator` và Boot Actuator theo POM đích.
-5. Khởi động ứng dụng thử nghiệm; so sánh `/actuator/modulith`, `module.events.published` và module spans với baseline.
-6. Gửi event qua một listener bất đồng bộ. Chỉ ra nơi trace context có thể mất và cách xác nhận propagation độc lập với cấu trúc starter.
-7. Hoàn thành ma trận A1–A10, ghi ảnh/log đã lược bỏ dữ liệu nhạy cảm và quyết định tiếp tục hay rollback dựa trên bằng chứng.
+1. Capture the **old dependency tree**, identifying which artifacts were pulled transitively by the starter and which were redundantly declared directly.
+2. Import the 2.2.0 BOM on an experimental branch matching the target Spring Boot version.
+3. Remove the 1.4 `spring-modulith-observability` declaration; keep `spring-modulith-starter-insight`; if code uses customization APIs, add `spring-modulith-observability-api` at compile scope.
+4. Use Maven/Gradle to confirm runtime contains `spring-modulith-observability-core`, `spring-modulith-observability-api`, `spring-modulith-actuator`, and Boot Actuator per the target POM.
+5. Start the test application; compare `/actuator/modulith`, `module.events.published`, and module spans against the baseline.
+6. Emit an event through an asynchronous listener. Identify where trace context could be lost and how to verify propagation independently of starter layout.
+7. Complete acceptance matrix A1–A10, capture redacted logs/screenshots, and decide whether to proceed or roll back based on evidence.
 
-**Kết quả cần nộp:** bảng trước/sau theo artifact và scope, resolved versions, một bản module graph, snapshot Actuator và một trace mẫu có thuộc tính module. Trình bày rõ ba kết luận khác nhau: *artifact có trên classpath*, *tính năng đã được khởi tạo* và *tính năng có tạo dữ liệu quan sát chính xác*.
+**Deliverables:** before/after table by artifact and scope, resolved versions, a module graph, an Actuator snapshot, and a sample trace with module attributes. Clearly separate three conclusions: *artifact is on the classpath*, *feature is initialized*, and *feature emits accurate observability data*.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Modulith 1.4 — Appendix: Spring Modulith modules](https://docs.spring.io/spring-modulith/reference/1.4/appendix.html): danh sách starter và artifact observability ở nhánh 1.4.
-- [Spring Modulith 2.2 — Appendix: Spring Modulith modules](https://docs.spring.io/spring-modulith/reference/2.2/appendix.html): thành phần `spring-modulith-starter-insight` và `observability-api`/`observability-core`.
-- [Spring Modulith 2.2 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): cách dùng starter, module Actuator, spans và event metrics.
-- [Spring Modulith — Main reference](https://docs.spring.io/spring-modulith/reference/): Spring Modulith BOM và các nhánh phiên bản.
-- [Spring — Release 2.2 GA (19/11/2026)](https://spring.io/blog/2026/11/19/spring-modulith-2-2-ga-2-1-3-and-2-0-10-released/): bối cảnh bản GA và nền Spring Boot/Framework.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint exposure và security.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): cách tích hợp metrics, tracing bridge, exporter và context propagation.
+- [Spring Modulith 1.4 — Appendix: Spring Modulith modules](https://docs.spring.io/spring-modulith/reference/1.4/appendix.html): starter and observability artifact list for the 1.4 line.
+- [Spring Modulith 2.2 — Appendix: Spring Modulith modules](https://docs.spring.io/spring-modulith/reference/2.2/appendix.html): `spring-modulith-starter-insight` and `observability-api`/`observability-core` breakdown.
+- [Spring Modulith 2.2 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): using the starter, module Actuator, spans, and event metrics.
+- [Spring Modulith — Main reference](https://docs.spring.io/spring-modulith/reference/): Spring Modulith BOM and release lines.
+- [Spring — Release 2.2 GA (2026-11-19)](https://spring.io/blog/2026/11/19/spring-modulith-2-2-ga-2-1-3-and-2-0-10-released/): GA release context and Spring Boot/Framework baseline.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): endpoint exposure and security.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): integrating metrics, tracing bridges, exporters, and context propagation.

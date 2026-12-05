@@ -1,27 +1,27 @@
-# Audience theo validator mà ứng dụng thực sự cấu hình
+# Audience Validation According to the Application's Actual Configuration
 
-## 1. Tình huống: chữ ký đúng vẫn có thể là token dành cho API khác
+## 1. Scenario: A Valid Signature Can Still Belong to a Token Meant for Another API
 
-Giả sử một hệ thống có hai resource server:
+Suppose a system has two resource servers:
 
-- **Orders API** chỉ nhận access token dành cho audience `api://orders`.
-- **Reports API** chỉ nhận access token dành cho audience `api://reports`.
+- **Orders API** accepts only access tokens targeting the audience `api://orders`.
+- **Reports API** accepts only access tokens targeting the audience `api://reports`.
 
-Hai API tin cậy cùng một authorization server, ví dụ `https://issuer.example.test`. Token của Orders API có chữ ký hợp lệ, `iss` đúng và chưa hết hạn, nhưng không vì thế mà nó được phép gọi Reports API. Claim `aud` (audience) cho biết token hướng tới resource nào. Để bảo vệ Reports API, ứng dụng **phải thực sự cấu hình một validator kiểm tra audience được yêu cầu** và kiểm thử bằng token đi qua bộ giải mã đó.
+Both APIs trust the same authorization server, for example `https://issuer.example.test`. A token issued for Orders API has a valid signature, a matching `iss`, and is unexpired, yet that does not grant it permission to call Reports API. The `aud` (audience) claim specifies which resource the token is intended for. To protect Reports API, the application **must actually configure a validator that enforces the required audience** and test it with tokens flowing through that decoder.
 
-Trong module **SPRING_SECURITY_TESTING**, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên Servlet và Reactive. Bài này tập trung vào ranh giới giữa kiểm thử JWT giả lập và kiểm thử access token thật: **`mockJwt()` hoặc `jwt()` có thể đặt claim `aud`, nhưng bản thân chúng không chứng minh `JwtDecoder` của ứng dụng đã kiểm tra `aud`.**
+In the **SPRING_SECURITY_TESTING** module, learners verify authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive stacks. This lesson focuses on the boundary between mocked JWT tests and real access token tests: **`mockJwt()` or `jwt()` can set an `aud` claim, but by themselves they do not prove that the application's `JwtDecoder` checks `aud`.**
 
-Sau bài học, người học cần:
+After this lesson, you should be able to:
 
-1. Giải thích ý nghĩa `aud` và phân biệt nó với `iss`, `sub`, `scope`, `azp` và chữ ký JWT.
-2. Nhận diện validator thực sự chạy trong luồng `Authorization: Bearer ...` của Spring Security Resource Server.
-3. Cấu hình `JwtDecoder`/`ReactiveJwtDecoder` để yêu cầu một audience cụ thể mà vẫn giữ kiểm tra issuer và thời gian.
-4. Dùng **JWT ký thật trong test** qua MockMvc hoặc WebTestClient để chứng minh token đúng audience được chấp nhận, token sai hoặc thiếu audience bị từ chối.
-5. Diễn giải đúng HTTP 401 và 403, tránh kết luận sai từ `@WithMockUser`, `jwt()` hoặc `mockJwt()`.
+1. Explain the meaning of `aud` and distinguish it from `iss`, `sub`, `scope`, `azp`, and the JWT signature.
+2. Identify the validator that actually executes inside the `Authorization: Bearer ...` flow of a Spring Security Resource Server.
+3. Configure `JwtDecoder`/`ReactiveJwtDecoder` to require a specific audience while retaining issuer and timestamp validation.
+4. Use **real test-signed JWTs** via MockMvc or WebTestClient to prove that tokens with the right audience are accepted and tokens with a wrong or missing audience are rejected.
+5. Interpret HTTP 401 and 403 accurately and avoid false conclusions from `@WithMockUser`, `jwt()`, or `mockJwt()`.
 
-## 2. Đọc `aud` theo hợp đồng của Resource Server
+## 2. Interpreting `aud` Under the Resource Server Contract
 
-Ví dụ một JWT access token sau khi đã giải mã phần payload (chỉ là minh họa cấu trúc; chưa phải token có chữ ký):
+Example of a JWT access token after decoding the payload (structural illustration only; not a signed token):
 
 ```json
 {
@@ -35,70 +35,70 @@ Ví dụ một JWT access token sau khi đã giải mã phần payload (chỉ l�
 }
 ```
 
-| Claim hoặc đặc tính | Ý nghĩa | Vì sao riêng nó chưa đủ? |
+| Claim or Property | Meaning | Why It Is Not Enough on Its Own |
 | --- | --- | --- |
-| Chữ ký JWS hợp lệ | Token được ký bằng khóa mà decoder tin cậy | Một issuer có thể cấp token cho nhiều tài nguyên |
-| `iss` | Định danh issuer | Cùng issuer có thể phát hành token cho Orders và Reports |
-| `aud` | Một hoặc nhiều đối tượng nhận token | Phải so khớp với audience mà API hiện tại chấp nhận |
-| `sub` | Định danh chủ thể | Danh tính đúng không cho biết token dành cho API nào |
-| `exp`/`nbf` | Hạn sử dụng và thời điểm bắt đầu có hiệu lực | Token còn hạn vẫn có thể dành cho dịch vụ khác |
-| `scope` hoặc `scp` | Quyền được cấp theo quy ước của authorization server | Có scope mong muốn nhưng sai audience vẫn không nên được nhận |
-| `azp` hoặc `client_id` | Bên được ủy quyền/client, tùy loại token và provider | Không được tự động dùng thay `aud` |
+| Valid JWS signature | Token was signed with a key trusted by the decoder | One issuer can issue tokens for multiple resources |
+| `iss` | Issuer identifier | The same issuer can issue tokens for both Orders and Reports |
+| `aud` | One or more intended token recipients | Must match the audience accepted by the current API |
+| `sub` | Subject identifier | A valid identity does not tell which API the token is meant for |
+| `exp`/`nbf` | Expiration time and not-before timestamp | An unexpired token can still be intended for another service |
+| `scope` or `scp` | Permissions granted per authorization server conventions | Having the expected scope with the wrong audience should still be rejected |
+| `azp` or `client_id` | Authorized party/client, depending on token type and provider | Must not automatically substitute for `aud` |
 
-Theo định dạng JWT, `aud` có thể là một chuỗi hoặc mảng chuỗi; ứng dụng nên sử dụng API đã chuẩn hóa của Spring Security như `Jwt#getAudience()`, thay vì tự ép kiểu bằng `getClaimAsString("aud")`. Một token có `aud` chứa nhiều mục tiêu chỉ nên được chấp nhận nếu **chính sách ứng dụng cho phép** và một trong các giá trị khớp chính xác với audience yêu cầu.
+Per the JWT specification, `aud` can be a single string or an array of strings; the application should use Spring Security's normalized API such as `Jwt#getAudience()`, rather than manually casting with `getClaimAsString("aud")`. A token whose `aud` contains multiple targets should be accepted only if **application policy allows it** and one of the values matches the required audience exactly.
 
-Ví dụ, khi Reports API yêu cầu `api://reports`:
+For example, when Reports API requires `api://reports`:
 
-| `aud` trong token | Quyết định của validator kiểm tra phần tử bằng `contains` |
+| `aud` in Token | Decision of an Element-Matching `contains` Validator |
 | --- | --- |
-| `["api://reports"]` | Hợp lệ |
-| `["api://orders", "api://reports"]` | Hợp lệ, nếu ứng dụng cho phép token đa audience |
-| `["api://orders"]` | Không hợp lệ |
-| `[]` hoặc không có `aud` | Không hợp lệ |
-| `["api://reports-admin"]` | Không hợp lệ |
-| `["API://REPORTS"]` | Không hợp lệ với phép so khớp chính xác có phân biệt hoa/thường |
+| `["api://reports"]` | Valid |
+| `["api://orders", "api://reports"]` | Valid, if the application allows multi-audience tokens |
+| `["api://orders"]` | Invalid |
+| `[]` or missing `aud` | Invalid |
+| `["api://reports-admin"]` | Invalid |
+| `["API://REPORTS"]` | Invalid under exact case-sensitive matching |
 
-**Cảnh báo:** Audience không phải một cơ chế cấp quyền thay thế scope/authority. Reports API vẫn phải kiểm tra `SCOPE_reports.read` (hoặc chính sách tương đương) **sau khi** token vượt qua xác thực chữ ký, issuer, thời gian và audience.
+**Warning:** Audience is not an authorization mechanism replacing scopes/authorities. Reports API must still verify `SCOPE_reports.read` (or an equivalent policy) **after** the token passes signature, issuer, timestamp, and audience validation.
 
-### Luồng kiểm chứng khi dùng bearer token thật
+### Verification Flow When Using a Real Bearer Token
 
 ```mermaid
 flowchart TD
     A["GET /api/reports<br/>Authorization: Bearer JWT"] --> B["BearerTokenAuthenticationFilter"]
     B --> C["JwtAuthenticationProvider"]
-    C --> D["JwtDecoder giải mã và xác minh JWS"]
-    D --> E{"Chữ ký và định dạng hợp lệ?"}
-    E -->|Không| U["401 Unauthorized"]
-    E -->|Có| F["OAuth2TokenValidator: thời gian, issuer, audience..."]
-    F --> G{"Tất cả validator hợp lệ?"}
-    G -->|Không| U
-    G -->|Có| H["JwtAuthenticationToken và authorities"]
-    H --> I{"Có quyền truy cập endpoint?"}
-    I -->|Không| X["403 Forbidden"]
-    I -->|Có| Y["200 OK"]
+    C --> D["JwtDecoder parses and verifies JWS"]
+    D --> E{"Signature and format valid?"}
+    E -->|No| U["401 Unauthorized"]
+    E -->|Yes| F["OAuth2TokenValidator: timestamp, issuer, audience..."]
+    F --> G{"All validators succeed?"}
+    G -->|No| U
+    G -->|Yes| H["JwtAuthenticationToken and authorities"]
+    H --> I{"Has endpoint permission?"}
+    I -->|No| X["403 Forbidden"]
+    I -->|Yes| Y["200 OK"]
 ```
 
-Luồng trên mô tả cấu hình Servlet phổ biến. Ở Reactive, các lớp filter/provider tương ứng khác nhau nhưng nguyên tắc quan trọng vẫn giữ nguyên: **đầu vào là bearer token thật đi qua decoder thực tế và sau đó mới tới authorization**.
+The flow above depicts a common Servlet setup. In Reactive, the corresponding filter/provider classes differ, but the core principle holds: **the input is a real bearer token passing through the real decoder before reaching authorization**.
 
-## 3. Không tự giả định Spring Security đã bật audience validation
+## 3. Never Assume Spring Security Enables Audience Validation Automatically
 
-Spring Security Resource Server có các cơ chế xác minh JWT chuẩn như chữ ký, thời hạn và issuer tùy cách khởi tạo decoder. **Không nên mặc định rằng chỉ khai báo `issuer-uri` hoặc xây `NimbusJwtDecoder` là đã bật kiểm tra audience theo yêu cầu của API.** Audience có thể được kiểm tra nhờ cấu hình framework/Boot ở một phiên bản cụ thể, một custom validator, một decoder tùy chỉnh hoặc chính sách ở tầng khác; cần xác định **cấu hình có hiệu lực tại runtime**.
+Spring Security Resource Server provides standard JWT verification mechanisms such as signature, timestamp, and issuer validation depending on how the decoder is initialized. **Do not assume that merely setting `issuer-uri` or building a `NimbusJwtDecoder` enables the audience checks required by your API.** Audience enforcement may come from framework/Boot configuration in a particular version, a custom validator, a custom decoder, or policy at another layer; determine **the configuration that is actually active at runtime**.
 
-Đặc biệt:
+Specifically:
 
-- `JwtValidators.createDefaultWithIssuer(issuer)` cung cấp các kiểm tra JWT mặc định và kiểm tra issuer, **không phải lời đảm bảo rằng audience ứng dụng yêu cầu đã được thêm vào**.
-- Khi khai báo `@Bean JwtDecoder` riêng, auto-configuration có thể lùi lại; cần tự phối hợp các validator quan trọng.
-- `JwtDecoder#setJwtValidator(...)` thay danh sách validator của decoder bằng validator được truyền vào. Nếu chỉ truyền `AudienceValidator`, ta có nguy cơ bỏ các kiểm tra mặc định về thời gian và issuer.
-- `@WithMockUser`, `SecurityMockMvcRequestPostProcessors.jwt()` và `SecurityMockServerConfigurers.mockJwt()` thiết lập Authentication cho test; chúng không có nhiệm vụ xác minh một JWS bằng decoder cấu hình của ứng dụng.
-- Các property cấu hình JWT/audience thay đổi theo phiên bản Spring Boot. Nếu dùng property thay cho bean, phải xác nhận rằng property ấy thực sự được binder và decoder của phiên bản đang chạy áp dụng.
+- `JwtValidators.createDefaultWithIssuer(issuer)` provides default JWT checks and issuer validation, **not a guarantee that your application's required audience was added**.
+- When declaring a custom `@Bean JwtDecoder`, auto-configuration may back off; you must compose the required validators yourself.
+- `JwtDecoder#setJwtValidator(...)` replaces the decoder's validator with the one passed in. If you pass only `AudienceValidator`, you risk dropping the default timestamp and issuer checks.
+- `@WithMockUser`, `SecurityMockMvcRequestPostProcessors.jwt()`, and `SecurityMockServerConfigurers.mockJwt()` establish an Authentication for tests; they do not verify a JWS with the application's configured decoder.
+- JWT/audience configuration properties vary across Spring Boot versions. If using properties instead of a bean, verify that the property is actually bound and applied by the decoder in the running version.
 
-Để đưa ra cam kết “Reports API luôn từ chối JWT sai audience”, cần **một integration test gửi bearer token đã ký đúng nhưng có `aud` sai** và yêu cầu phản hồi 401. Đây là test bảo vệ cấu hình trước những lần refactor decoder.
+To make the guarantee "Reports API always rejects JWTs with the wrong audience," you need **an integration test sending a properly signed bearer token with the wrong `aud`** and asserting a 401 response. This test protects the configuration against future decoder refactors.
 
-## 4. Cấu hình Servlet: kiểm tra audience cùng issuer và thời hạn
+## 4. Servlet Configuration: Validating Audience Alongside Issuer and Timestamps
 
-Ví dụ dùng Spring Security 6.x, Spring Boot 3.x, resource server JWT trên Servlet stack. Cấu hình dưới đây minh họa decoder đọc JWK Set của issuer, xác minh chữ ký và áp dụng các validator.
+The example uses Spring Security 6.x, Spring Boot 3.x, and a JWT resource server on the Servlet stack. The configuration below illustrates a decoder reading the issuer's JWK Set, verifying signatures, and applying validators.
 
-Dependency thông thường:
+Typical dependencies:
 
 ```groovy
 dependencies {
@@ -110,7 +110,7 @@ dependencies {
 }
 ```
 
-Tạo validator riêng cho audience, xử lý cả claim không có `aud`:
+Create a dedicated audience validator that also handles tokens missing the `aud` claim:
 
 ```java
 import java.util.List;
@@ -141,9 +141,9 @@ public final class RequiredAudienceValidator
 }
 ```
 
-Kiểm tra `audiences != null` giúp token thiếu claim bị từ chối bằng `OAuth2TokenValidatorResult.failure(...)` thay vì phát sinh `NullPointerException` và có thể thành HTTP 500. So sánh nên theo đúng chuỗi audience đã đăng ký trong hệ thống, tránh `contains` trên **một String**, `startsWith` hoặc phép so khớp đại khái.
+Checking `audiences != null` ensures a token missing the claim is rejected with `OAuth2TokenValidatorResult.failure(...)` instead of throwing a `NullPointerException` that might turn into an HTTP 500. Comparisons should match the exact registered audience string in the system, avoiding `contains` on **a single String**, `startsWith`, or fuzzy matching.
 
-Đưa validator vào decoder đang được HTTP security sử dụng:
+Attach the validator to the decoder used by HTTP security:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -195,19 +195,19 @@ class ReportsApiSecurity {
 }
 ```
 
-Với `JwtDecoder` này, `NimbusJwtDecoder` xác minh JWS dựa trên khóa từ JWK Set. `DelegatingOAuth2TokenValidator` yêu cầu **tất cả validator** thành công: kiểm tra mặc định/issuer và kiểm tra audience. Scope được chuyển thành authority theo cấu hình mặc định của JWT Resource Server. Nếu provider dùng claim khác hoặc quy ước scope riêng, cấu hình `JwtAuthenticationConverter` tương ứng; đừng đánh đồng lỗi authority với lỗi audience.
+With this `JwtDecoder`, `NimbusJwtDecoder` verifies the JWS using keys from the JWK Set. `DelegatingOAuth2TokenValidator` requires **all validators** to succeed: default/issuer checks and the audience check. Scopes are converted into authorities according to the JWT Resource Server defaults. If the provider uses a different claim or custom scope conventions, configure `JwtAuthenticationConverter` accordingly; do not confuse authority failures with audience failures.
 
-Ví dụ sử dụng URL `https://issuer.example.test` để minh họa, không phải endpoint phát token thực. Trong sản phẩm, issuer/JWK URI phải khớp với nhà phát hành đang được tin cậy; việc fetch JWKS có thể phụ thuộc mạng và cache. Khi một API chấp nhận nhiều issuer hoặc nhiều nhóm audience, cần một chính sách tin cậy rõ ràng cho từng issuer/decoder; không tự nới audience thành chấp nhận mọi giá trị.
+The example uses `https://issuer.example.test` for illustration, not a real token-issuing endpoint. In production, the issuer/JWK URI must match the trusted issuer; fetching JWKS may depend on networking and caching. When an API accepts multiple issuers or multiple audience groups, define a clear trust policy per issuer/decoder; never relax audience matching to accept arbitrary values.
 
-## 5. Mẫu kiểm thử có ý nghĩa: JWT được ký thật và HTTP header thật
+## 5. Meaningful Test Pattern: Real Signed JWTs and Real HTTP Headers
 
-Để kiểm tra audience validation, test cần tạo **JWT có chữ ký thật**, đi vào ứng dụng qua `Authorization: Bearer <token>` và được `JwtDecoder` xác minh. Có thể dùng một issuer/JWKS mock chạy nội bộ hoặc cấu hình decoder test bằng cặp khóa RSA test. Ví dụ bên dưới dùng RSA keypair trong context test, không phụ thuộc issuer ngoài mạng.
+To test audience validation, the test must generate a **real signed JWT**, send it into the application via `Authorization: Bearer <token>`, and have `JwtDecoder` verify it. You can use a locally mocked issuer/JWKS server or configure a test decoder with a test RSA key pair. The example below uses an RSA key pair in the test context, independent of any external network issuer.
 
-Đây là **test fixture tối giản** để thấy rõ cơ chế. Trong ứng dụng thật, phải chạy cùng `SecurityFilterChain` và decoder bean của ứng dụng (hoặc inject test key vào cấu hình thật) để kết quả chứng minh đúng cấu hình production. Nếu tự thay toàn bộ cấu hình security bằng fixture, test chỉ xác minh fixture.
+This is a **minimal test fixture** to clearly show the mechanism. In a real application, you must run against the application's actual `SecurityFilterChain` and decoder bean (or inject the test key into the real configuration) so the results verify the production setup. If you replace the entire security configuration with a test fixture, the test only verifies the fixture.
 
-### 5.1 Test integration sử dụng MockMvc
+### 5.1 Integration Test Using MockMvc
 
-Test sử dụng Spring Boot 3.x và Spring Security 6.x, giả định `RequiredAudienceValidator` ở mục 4 có thể import trong test package. Các import sau đây cho thấy rõ thành phần cần thiết; IDE có thể tự tổ chức lại.
+The test uses Spring Boot 3.x and Spring Security 6.x, assuming `RequiredAudienceValidator` from section 4 is importable in the test package. The imports below explicitly show the required types; your IDE can organize them as needed.
 
 ```java
 import java.security.KeyPair;
@@ -351,8 +351,8 @@ class AudienceJwtIntegrationTest {
             .andExpect(status().isUnauthorized());
     }
 
-    // Fixture chỉ minh họa cơ chế. Dùng security config thực
-    // trong các integration test bảo vệ ứng dụng production.
+    // Fixture only illustrates the mechanism. Use the real security config
+    // in integration tests protecting the production application.
     @SpringBootConfiguration
     @EnableAutoConfiguration
     @Import(ReportProbe.class)
@@ -411,31 +411,31 @@ class AudienceJwtIntegrationTest {
 }
 ```
 
-Các kiểm thử trên khác với mock JWT ở chỗ **token được ký bằng private key test, xác thực bằng public key trong `NimbusJwtDecoder` và gửi qua bearer header**. Chuỗi xác thực chạy qua security filter của MockMvc. Decoder kiểm tra chữ ký; validator kiểm tra issuer, thời gian và audience. Cuối cùng, authorization kiểm tra `SCOPE_reports.read`.
+These tests differ from mock JWTs in that **the token is signed with a test private key, verified with the public key in `NimbusJwtDecoder`, and sent via the bearer header**. The authentication chain executes through MockMvc's security filters. The decoder verifies the signature; the validators verify issuer, timestamps, and audience. Finally, authorization checks `SCOPE_reports.read`.
 
-Giải thích các kết quả:
+Interpreting the outcomes:
 
-- **200**: token được xác thực hợp lệ **và** có đủ authority cho endpoint.
-- **401**: không có bearer token, token không thể xác minh hoặc bị một validator JWT từ chối. Sai/mất `aud` thuộc nhóm này.
-- **403**: token đã vượt qua bước xác thực nhưng thiếu quyền truy cập (ví dụ `scope=orders.read` thay vì `reports.read`).
+- **200**: the token was validly authenticated **and** has sufficient authority for the endpoint.
+- **401**: missing bearer token, unverifiable token, or rejected by a JWT validator. Wrong/missing `aud` falls into this category.
+- **403**: the token passed authentication but lacks access permission (e.g., `scope=orders.read` instead of `reports.read`).
 
-Không hardcode private key hoặc bỏ qua kiểm tra chữ ký để tiết kiệm công tạo fixture. Cặp khóa sinh trong test ở đây được giữ trong context của test, không nên ghi ra log hoặc đưa vào môi trường production. Với hệ thống dùng asymmetric JWK Set, cũng có thể cung cấp JWKS từ local mock HTTP server rồi giữ nguyên `NimbusJwtDecoder.withJwkSetUri(...)` của ứng dụng.
+Do not hardcode private keys or skip signature checks to save fixture setup effort. The key pair generated in the test stays inside the test context and should never be logged or placed in production environments. For systems using an asymmetric JWK Set, you can also serve a JWKS from a local mock HTTP server and keep the application's `NimbusJwtDecoder.withJwkSetUri(...)` untouched.
 
-### 5.2 Chuyển từ fixture sang kiểm thử cấu hình thật của ứng dụng
+### 5.2 Moving from Fixture to Testing the Application's Real Configuration
 
-Một test chỉ có ý nghĩa bảo vệ production nếu hệ thống **thật sự dùng** decoder/validator mà test gọi. Với dự án thực tế:
+A test protects production only if the system **actually uses** the decoder/validator exercised by the test. In a real project:
 
-1. Dùng `@SpringBootTest` tải cấu hình security thực của ứng dụng; nếu có nhiều `SecurityFilterChain`, gửi request tới đúng route đang được bảo vệ.
-2. Đặt issuer/JWK Set của môi trường test ở đầu mối kiểm soát được, hoặc inject key pair test qua cấu hình đã được ứng dụng hỗ trợ.
-3. Phát hành JWT có chữ ký đúng, issuer đúng và scope đủ nhưng **audience sai**, rồi gọi API thật qua `MockMvc` với header `Authorization: Bearer`.
-4. Assert **401**. Sau đó gửi token chỉ đổi `aud` thành audience hợp lệ và assert kết quả phù hợp (thường là **200**).
-5. Loại bỏ bất kỳ `@MockBean JwtDecoder` (hoặc cơ chế thay bean tương tự), `@WithMockUser`, `with(jwt())` và `mockJwt()` khỏi test xác minh validator; các kỹ thuật đó phục vụ mục tiêu khác.
+1. Use `@SpringBootTest` to load the application's real security configuration; if multiple `SecurityFilterChain` beans exist, send requests to the exact protected route.
+2. Point the test environment's issuer/JWK Set at a controllable local endpoint, or inject the test key pair through configuration supported by the application.
+3. Issue a JWT with a valid signature, valid issuer, and sufficient scope, but **wrong audience**, and call the real API through `MockMvc` with the `Authorization: Bearer` header.
+4. Assert **401**. Then send a token changing only `aud` to the valid audience and assert the appropriate success response (typically **200**).
+5. Remove any `@MockBean JwtDecoder` (or similar bean-replacement mechanism), `@WithMockUser`, `with(jwt())`, and `mockJwt()` from validator verification tests; those techniques serve different purposes.
 
-Khi test chạy qua mạng, có thể dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` với HTTP client thực. MockMvc đủ để xác minh Spring Security filter và decoder trong Servlet context, còn HTTP test giúp kiểm tra cả cách server/proxy truyền bearer header.
+When running tests over the network, you can use `@SpringBootTest(webEnvironment = RANDOM_PORT)` with a real HTTP client. MockMvc suffices to verify Spring Security filters and decoders in the Servlet context, while live HTTP tests also verify how servers/proxies forward the bearer header.
 
-## 6. Vì sao `jwt()` có thể làm test sai audience vẫn xanh?
+## 6. Why Can `jwt()` Let a Wrong-Audience Test Stay Green?
 
-`spring-security-test` cung cấp helper rất hữu ích:
+`spring-security-test` provides a very convenient helper:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -452,23 +452,23 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Đây có thể là test hợp lệ cho **quyết định authorization sau khi có Authentication**, nhưng nếu gọi nó là test audience validation thì kết luận sai. `jwt()` đã đặt `JwtAuthenticationToken` vào security context của request; decoder không nhận token được ký để xác minh. Kết quả 200 không chứng minh rằng bearer token cho `api://orders` sẽ qua được validator của Reports API.
+This can be a valid test for **the authorization decision after Authentication exists**, but calling it an audience validation test leads to the wrong conclusion. `jwt()` places a `JwtAuthenticationToken` directly into the request's security context; the decoder never receives a signed token to verify. The 200 result does not prove that a bearer token for `api://orders` would pass Reports API's validator.
 
-Tương tự:
+Similarly:
 
-| Helper hoặc cách gọi | Kiểm thử được gì? | Có kiểm chứng audience validator của decoder? |
+| Helper or Call Style | What It Tests | Does It Verify the Decoder's Audience Validator? |
 | --- | --- | --- |
-| `@WithMockUser` | Quyền theo username/roles ở test | **Không**: không có JWT |
-| `MockMvc.with(jwt())` | Quy tắc dựa trên `JwtAuthenticationToken`/authorities | **Không**: bỏ qua giải mã JWS |
-| `WebTestClient.mutateWith(mockJwt())` | Authorization trên WebFlux với Authentication giả lập | **Không**: bypass reactive decoder |
-| `@MockBean JwtDecoder` trả `Jwt` có sẵn | Chuyển token/authority từ một decoder giả | **Không**: validator thật không chạy |
-| Header `Authorization: Bearer <JWS ký thật>` với decoder thật | Chữ ký, issuer, thời gian, audience, ánh xạ quyền và bảo vệ HTTP | **Có**, nếu decoder thật được nối vào đúng filter chain |
+| `@WithMockUser` | Permissions by username/roles in tests | **No**: no JWT involved |
+| `MockMvc.with(jwt())` | Rules based on `JwtAuthenticationToken`/authorities | **No**: bypasses JWS decoding |
+| `WebTestClient.mutateWith(mockJwt())` | WebFlux authorization with a mocked Authentication | **No**: bypasses reactive decoder |
+| `@MockBean JwtDecoder` returning a canned `Jwt` | Token/authority conversion from a fake decoder | **No**: real validators do not run |
+| `Authorization: Bearer <real signed JWS>` with real decoder | Signature, issuer, timestamps, audience, authority mapping, and HTTP protection | **Yes**, if the real decoder is wired into the active filter chain |
 
-Vì vậy có thể sử dụng **cả hai lớp test** mà không lẫn mục tiêu: unit/authorization test với `jwt()` rất nhanh để kiểm tra rule; integration test bằng bearer token ký thật để kiểm tra ranh giới tin cậy và cấu hình decoder.
+Therefore, you can use **both test layers** without mixing their goals: fast unit/authorization tests with `jwt()` to check permission rules, and integration tests with real signed bearer tokens to verify trust boundaries and decoder configuration.
 
-## 7. Reactive/WebFlux: cùng chính sách, đường kiểm thử khác
+## 7. Reactive/WebFlux: Same Policy, Different Test Path
 
-Nếu ứng dụng chạy trên WebFlux thì dùng `SecurityWebFilterChain` và `ReactiveJwtDecoder`. Ví dụ:
+If the application runs on WebFlux, use `SecurityWebFilterChain` and `ReactiveJwtDecoder`. Example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -514,10 +514,10 @@ class ReactiveReportsSecurity {
 }
 ```
 
-`WebTestClient` có thể kiểm tra endpoint WebFlux qua application context hoặc kết nối server:
+`WebTestClient` can test WebFlux endpoints against the application context or a live server connection:
 
 ```java
-String tokenForOtherApi = "..."; // JWT đã ký bằng test issuer
+String tokenForOtherApi = "..."; // JWT signed with the test issuer
 
 webTestClient.get()
     .uri("/api/reports")
@@ -527,9 +527,9 @@ webTestClient.get()
     .expectStatus().isUnauthorized();
 ```
 
-Để test trên thực sự chứng minh audience validator, WebTestClient phải kết nối tới handler và filter chain **có ReactiveJwtDecoder thật**; token phải là JWS hợp lệ theo public key/JWK Set test. Token “...” trong snippet chỉ biểu thị đầu ra từ helper phát hành JWT ký thật ở fixture, không phải giá trị có thể gửi nguyên văn. Có thể dùng `@SpringBootTest(webEnvironment = RANDOM_PORT)` và `WebTestClient` kết nối server để xác minh toàn đường HTTP.
+For the test above to truly verify the audience validator, WebTestClient must connect to a handler and filter chain **with a real ReactiveJwtDecoder**; the token must be a valid JWS matching the test public key/JWK Set. The `"..."` placeholder in the snippet simply represents output from the fixture's real JWT-signing helper, not a literal string you can send as-is. You can use `@SpringBootTest(webEnvironment = RANDOM_PORT)` and a server-bound `WebTestClient` to verify the full HTTP path.
 
-Ngược lại, đoạn sau chỉ dùng cho unit test authorization:
+Conversely, the snippet below is only for authorization unit tests:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -542,108 +542,108 @@ webTestClient
     .exchange();
 ```
 
-`mockJwt()` tự chuẩn bị SecurityContext cho bài test; nó **không** kiểm chứng `ReactiveJwtDecoder#setJwtValidator(...)`. Hơn nữa, test thiếu quyền có thể bị 403 dù audience hoàn toàn chưa được kiểm tra; phải xem nội dung Authentication và cấu hình authorities khi diễn giải kết quả.
+`mockJwt()` prepares the SecurityContext for the test itself; it **does not** verify `ReactiveJwtDecoder#setJwtValidator(...)`. Moreover, a test missing permissions could return 403 even if audience was never checked; always inspect the Authentication contents and authority rules when interpreting results.
 
-## 8. Bảng test cần có để chống lỗi cấu hình
+## 8. Test Matrix Needed to Prevent Configuration Regressions
 
-| Kịch bản | Chữ ký / issuer / hạn | `aud` | Scope | Kỳ vọng với Reports API |
+| Scenario | Signature / Issuer / Expiry | `aud` | Scope | Expected for Reports API |
 | --- | --- | --- | --- | --- |
-| Hợp lệ cơ bản | Đúng | `api://reports` | `reports.read` | 200 |
-| Audience của API khác | Đúng | `api://orders` | `reports.read` | 401 |
-| Thiếu `aud` | Đúng | Không có | `reports.read` | 401 |
-| Audience rỗng | Đúng | `[]` | `reports.read` | 401 |
-| Audience chứa giá trị gần giống | Đúng | `api://reports-admin` | `reports.read` | 401 |
-| Token đa audience | Đúng | `[api://reports, api://orders]` | `reports.read` | 200 nếu chính sách chấp nhận token đa audience |
-| Audience đúng, sai issuer | Chữ ký đúng, issuer sai | `api://reports` | `reports.read` | 401 |
-| Audience đúng, chữ ký hỏng | Chữ ký sai | `api://reports` | `reports.read` | 401 |
-| Audience đúng, hết hạn | `exp` đã qua quá mức lệch giờ cho phép | `api://reports` | `reports.read` | 401 |
-| Audience đúng, scope thiếu | Đúng | `api://reports` | `orders.read` | 403 |
-| Không có bearer header | Không có token | Không có | Không có | 401 |
+| Baseline valid | Valid | `api://reports` | `reports.read` | 200 |
+| Another API's audience | Valid | `api://orders` | `reports.read` | 401 |
+| Missing `aud` | Valid | Absent | `reports.read` | 401 |
+| Empty audience | Valid | `[]` | `reports.read` | 401 |
+| Near-match audience | Valid | `api://reports-admin` | `reports.read` | 401 |
+| Multi-audience token | Valid | `[api://reports, api://orders]` | `reports.read` | 200 if policy permits multi-audience tokens |
+| Valid audience, wrong issuer | Valid signature, wrong issuer | `api://reports` | `reports.read` | 401 |
+| Valid audience, broken signature | Invalid signature | `api://reports` | `reports.read` | 401 |
+| Valid audience, expired | `exp` past allowed clock skew | `api://reports` | `reports.read` | 401 |
+| Valid audience, missing scope | Valid | `api://reports` | `orders.read` | 403 |
+| Missing bearer header | No token | Absent | Absent | 401 |
 
-Cần gắn expected status với **hợp đồng endpoint thực tế**: bảng giả định Reports API là resource server chỉ nhận Bearer và trả HTTP 401 cho lỗi xác thực, 403 cho thiếu quyền. Nếu ứng dụng có entry point/access denied handler tùy biến, test cần phản ánh chính sách đó và vẫn phân biệt lỗi xác thực với lỗi phân quyền.
+Tie expected statuses to the **actual endpoint contract**: the table assumes Reports API is a Bearer-only resource server returning HTTP 401 for authentication errors and 403 for insufficient permissions. If the application has a custom entry point or access denied handler, tests must reflect that policy while still distinguishing authentication errors from authorization errors.
 
-Các ca **sai audience nhưng mọi điều kiện khác đều đúng** là quan trọng nhất. Nếu tạo token sai audience đồng thời sai chữ ký, test 401 có thể vẫn xanh sau khi ai đó xóa audience validator: chữ ký sai đã đủ làm token bị từ chối. Hãy giữ các biến còn lại hợp lệ để mỗi test chứng minh đúng điều kiện cần kiểm tra.
+Cases with **wrong audience while everything else is valid** are the most important. If you construct a token that has both the wrong audience and a bad signature, a 401 test will stay green even after someone deletes the audience validator: the bad signature alone is enough to reject the token. Keep all other variables valid so each test proves the exact condition under scrutiny.
 
-## 9. Làm thế nào xác định validator nào thực sự chạy?
+## 9. How to Determine Which Validator Actually Runs?
 
-Trong một ứng dụng có nhiều cấu hình security, hãy lần theo request thay vì chỉ nhìn tên property:
+In an application with multiple security configurations, trace the request rather than only reading property names:
 
-1. Xác định endpoint và `SecurityFilterChain`/`SecurityWebFilterChain` thực sự match endpoint.
-2. Xác định decoder bean hoặc decoder được cấu hình trực tiếp trong Resource Server DSL. Đối với Servlet, kiểm tra `JwtDecoder`; đối với Reactive là `ReactiveJwtDecoder`.
-3. Xác định code thiết lập `OAuth2TokenValidator<Jwt>`, nhất là `setJwtValidator(...)`. Kiểm tra validator này có giữ mặc định về issuer/thời gian và thêm audience hay không.
-4. Xác nhận giá trị audience yêu cầu lấy từ cấu hình nào, đúng cho môi trường nào và đúng với access token được issuer cấp.
-5. Gửi một JWS hợp lệ, audience sai vào endpoint. Đảm bảo test không dùng helper giả Authentication hoặc mock decoder.
-6. Tách kiểm tra authentication (401) với authorization (403), tránh sửa sai bằng cách cấp thêm scope cho token sai audience.
+1. Identify the endpoint and the `SecurityFilterChain`/`SecurityWebFilterChain` that actually matches it.
+2. Identify the decoder bean or inline decoder configured in the Resource Server DSL. For Servlet, inspect `JwtDecoder`; for Reactive, `ReactiveJwtDecoder`.
+3. Identify the code configuring `OAuth2TokenValidator<Jwt>`, especially `setJwtValidator(...)`. Check whether it preserves default issuer/timestamp checks alongside the audience check.
+4. Confirm where the required audience value comes from, which environment it applies to, and that it matches access tokens issued by the issuer.
+5. Send a validly signed JWS with the wrong audience to the endpoint. Ensure the test does not use an Authentication-mocking helper or mock decoder.
+6. Separate authentication tests (401) from authorization tests (403); avoid "fixing" a test by granting extra scopes to a wrong-audience token.
 
-Nếu ứng dụng chỉ khởi tạo `NimbusJwtDecoder.withJwkSetUri(...)` rồi kết nối Resource Server mà **không có bất kỳ validator audience nào**, điều có thể xảy ra là token khác audience vẫn được xác thực nếu chữ ký/claims khác hợp lệ; nó chỉ có thể bị chặn bởi một rule phụ khác. Khi thiết kế yêu cầu audience cụ thể, đây là chỗ cần bổ sung validator, sau đó khóa hành vi bằng integration test.
+If an application simply instantiates `NimbusJwtDecoder.withJwkSetUri(...)` and wires up Resource Server **without any audience validator**, a token for another audience will still authenticate if its signature and other claims are valid; it could only be stopped incidentally by some secondary rule. When designing a specific audience requirement, that is where you add the validator and lock down the behavior with an integration test.
 
-### Tham số kiểm thử quan trọng
+### Key Test Parameters
 
-- **Token issuer đúng** nhưng audience sai: chỉ kiểm tra audience.
-- **Chữ ký đúng** bằng private key test tương ứng public key decoder tin cậy: tránh 401 do signature.
-- **Chưa hết hạn** và `nbf` hợp lệ: tránh 401 do timestamp.
-- **Scope đủ**: tránh 403 che lỗi xác thực hoặc làm sai kỳ vọng.
-- **Không mock decoder/SecurityContext**: bảo đảm filter và validator thật chạy.
-- **Đúng route/chain**: hệ thống có nhiều filter chain rất dễ kiểm thử nhầm endpoint.
-- **Không phụ thuộc JWKS Internet** trong test lặp lại: dùng test key hoặc local JWKS mock để tránh flaky test.
+- **Token with valid issuer** but wrong audience: isolates the audience check.
+- **Valid signature** using the test private key matching the decoder's trusted public key: avoids 401 from signature failure.
+- **Unexpired** with valid `nbf`: avoids 401 from timestamp failure.
+- **Sufficient scope**: prevents 403 from masking authentication checks or skewing expectations.
+- **No mocked decoder/SecurityContext**: ensures real filters and validators run.
+- **Correct route/chain**: applications with multiple filter chains make it easy to test the wrong endpoint.
+- **No dependency on public Internet JWKS** in repeatable tests: use test keys or a local JWKS mock to avoid flaky tests.
 
-## 10. Lỗi thường gặp và hướng khắc phục
+## 10. Common Pitfalls and Remedies
 
-### “Tôi thêm `aud` vào `jwt()` nhưng token sai audience vẫn được chấp nhận”
+### "I added `aud` to `jwt()`, yet wrong-audience tokens are still accepted"
 
-`jwt()` chủ yếu giả Authentication; nó không gọi `JwtDecoder`. Hãy tạo bearer token ký thật, gửi header cho endpoint đi qua Resource Server và kiểm tra validator. Dùng `jwt()` riêng để kiểm tra quy tắc scope/role.
+`jwt()` essentially mocks Authentication; it does not call `JwtDecoder`. Generate a real signed bearer token, send the header to an endpoint routed through Resource Server, and test the validator. Keep `jwt()` separate for testing scope/role rules.
 
-### “Tôi có `issuer-uri`, vậy audience chắc chắn được kiểm tra”
+### "I configured `issuer-uri`, so audience must already be checked"
 
-Issuer và audience là hai ràng buộc khác nhau. Kiểm tra validator hiệu lực, property đúng phiên bản và bean decoder được dùng. Không suy ra audience validation từ việc token có chữ ký đúng hay issuer đúng.
+Issuer and audience are two separate constraints. Verify the active validator, the properties for your exact Boot version, and the decoder bean in use. Never infer audience validation from a valid signature or valid issuer.
 
-### “Sau khi thêm audience validator, token hết hạn vẫn được nhận”
+### "After adding an audience validator, expired tokens are being accepted"
 
-Có thể đã gọi `setJwtValidator(new RequiredAudienceValidator(...))` và thay thế bộ validator mặc định. Kết hợp `JwtValidators.createDefaultWithIssuer(...)` hoặc bộ validator tương đương cùng audience bằng `DelegatingOAuth2TokenValidator`.
+You likely called `setJwtValidator(new RequiredAudienceValidator(...))` and replaced the default validator suite. Combine `JwtValidators.createDefaultWithIssuer(...)` or an equivalent validator with the audience validator using `DelegatingOAuth2TokenValidator`.
 
-### “Token thiếu `aud` gây HTTP 500”
+### "A token missing `aud` causes HTTP 500"
 
-Không viết `jwt.getAudience().contains(expected)` khi có thể nhận `null`. Validator phải trả `OAuth2TokenValidatorResult.failure(...)` cho claim thiếu hoặc không hợp lệ; test thiếu `aud` là một hồi quy quan trọng.
+Never write `jwt.getAudience().contains(expected)` when the list might be `null`. The validator must return `OAuth2TokenValidatorResult.failure(...)` for missing or invalid claims; a missing-`aud` test is an essential regression test.
 
-### “Audience gần đúng cũng qua được”
+### "A near-match audience slips through"
 
-Tránh `audience.startsWith("api://reports")` hoặc `audience.contains("reports")` trên chuỗi; chúng có thể chấp nhận token cho `api://reports-admin`. So khớp **phần tử đầy đủ** của tập audience theo chuỗi cấu hình.
+Avoid `audience.startsWith("api://reports")` or `audience.contains("reports")` on strings; those can accept a token for `api://reports-admin`. Match the **full element** of the audience set against the configured string.
 
-### “Token đúng audience trả 403”
+### "A token with the right audience returns 403"
 
-Audience hợp lệ chỉ đưa token qua tầng authentication. Kiểm tra `scope`/`scp`, `JwtAuthenticationConverter`, mapping `SCOPE_...` và rule authorization. Thiếu scope là lỗi quyền truy cập, không chứng minh audience validator sai.
+A valid audience only gets the token past the authentication layer. Check `scope`/`scp`, `JwtAuthenticationConverter`, `SCOPE_...` mappings, and authorization rules. A missing scope is an access-permission error, not proof that the audience validator failed.
 
-### “Token của OIDC client có `aud` trùng client ID”
+### "An OIDC client token has `aud` equal to the client ID"
 
-Đây thường là **ID token**, nhằm thông báo kết quả xác thực cho client, không tự động là access token được phép gọi API. Resource Server cần xác minh đúng loại token, issuer, audience của **API**, và các ràng buộc đặc thù của provider. Không lấy `aud=client_id` làm tiêu chuẩn chấp nhận API nếu hợp đồng resource server không quy định vậy.
+That is usually an **ID token**, meant to convey authentication results to the client, not automatically an access token authorized to call an API. The Resource Server must verify the right token type, issuer, **API** audience, and provider-specific constraints. Never treat `aud=client_id` as an API acceptance standard unless your resource server contract specifies it.
 
-### “Một validator chung chấp nhận nhiều API”
+### "One shared validator accepts multiple APIs"
 
-Chỉ làm vậy nếu có chính sách rõ ràng: ví dụ một gateway được thiết kế phục vụ nhiều resource và từng endpoint vẫn kiểm soát scope/role đúng. Tránh cấu hình global kiểu “một trong tất cả audience của tổ chức” rồi vô tình mở quyền gọi chéo API. Nhiều `SecurityFilterChain` có thể cần decoder/validator riêng cho từng vùng URL.
+Do this only when there is an explicit policy: for instance, a gateway designed to front multiple resources where each endpoint still enforces scopes/roles properly. Avoid a global "any audience in the organization" configuration that accidentally opens cross-API access. Multiple `SecurityFilterChain` beans may need separate decoders/validators per URL region.
 
-### “JWT giả lập có cùng claims, vì sao kết quả khác token thật?”
+### "My mocked JWT has the exact same claims—why does it behave differently from a real token?"
 
-Claims không nói lên toàn bộ kết quả xác thực: chữ ký, key ID, thuật toán JWS, issuer, clock skew, decoder wiring và ánh xạ authority đều tác động đến kết quả. Test phải ghi rõ đang kiểm tra lớp nào. Không suy ra hành vi decoder từ kết quả mock.
+Claims alone do not determine authentication outcomes: signature, key ID, JWS algorithm, issuer, clock skew, decoder wiring, and authority mapping all affect the result. Tests must state clearly which layer they verify. Never infer decoder behavior from mock results.
 
-## 11. Bài thực hành
+## 11. Hands-On Exercises
 
-**Bài 1 — Chứng minh thiếu audience validator.** Dựng resource server thử nghiệm chỉ có validator mặc định/issuer. Phát hành hai token ký cùng key và cùng issuer: token A có `aud=api://reports`, token B có `aud=api://orders`; cả hai có scope `reports.read`. Gửi bearer token trực tiếp, quan sát hiện tượng trước khi thêm audience validator. Chỉ dùng trong môi trường test.
+**Exercise 1 — Prove a missing audience validator.** Stand up a test resource server with only the default/issuer validator. Issue two tokens signed with the same key and same issuer: token A has `aud=api://reports`, token B has `aud=api://orders`; both carry scope `reports.read`. Send the bearer tokens directly and observe the behavior before adding the audience validator. Use only in a test environment.
 
-**Bài 2 — Khóa cấu hình bằng integration test.** Thêm `RequiredAudienceValidator("api://reports")` cùng validator mặc định, yêu cầu token A được phép và token B trả 401. Thêm test thiếu `aud` và token có `aud=["api://orders", "api://reports"]` để xác định chính sách đa audience.
+**Exercise 2 — Lock down the configuration with integration tests.** Add `RequiredAudienceValidator("api://reports")` alongside the default validators, asserting token A is allowed and token B returns 401. Add tests for missing `aud` and `aud=["api://orders", "api://reports"]` to establish your multi-audience policy.
 
-**Bài 3 — Phân biệt 401 và 403.** Tạo token audience đúng, scope sai; chứng minh xác thực thành công nhưng endpoint trả 403. Viết một test `MockMvc.with(jwt())` cho rule authority và giải thích vì sao nó không thay thế test của Bài 2.
+**Exercise 3 — Distinguish 401 and 403.** Create a token with the right audience and wrong scope; prove authentication succeeds while the endpoint returns 403. Write a `MockMvc.with(jwt())` test for the authority rule and explain why it cannot replace Exercise 2's test.
 
-**Bài 4 — Kiểm tra cấu hình thật.** Chuyển integration test từ fixture `TestApp` sang security configuration thực của ứng dụng và test issuer/JWKS cục bộ. Nếu hệ thống dùng Servlet, dùng `MockMvc`; nếu WebFlux, dùng `WebTestClient` với bearer token thật.
+**Exercise 4 — Test the real application configuration.** Migrate the integration test from the `TestApp` fixture to the application's real security configuration and a local test issuer/JWKS. If the system uses Servlet, use `MockMvc`; if WebFlux, use `WebTestClient` with real bearer tokens.
 
-**Bài 5 — Chống cấu hình lùi.** Cố ý bỏ `RequiredAudienceValidator` khỏi decoder của môi trường thử nghiệm và chạy lại test token sai audience. Test phải thất bại theo cách chỉ ra audience không được kiểm tra. Khôi phục validator và xác nhận suite xanh.
+**Exercise 5 — Guard against configuration regressions.** Deliberately remove `RequiredAudienceValidator` from the test environment's decoder and re-run the wrong-audience test. The test must fail in a way that shows audience is no longer checked. Restore the validator and verify the suite passes.
 
-Tiêu chí đạt: người học chỉ ra được **điểm cấu hình và validator thực sự áp dụng**, tạo được ít nhất một JWS ký thật có audience sai nhưng các điều kiện khác hợp lệ, nhận 401 từ resource server, đồng thời có ca 200 với audience đúng và ca 403 do thiếu quyền. Điều này bảo vệ đúng ranh giới giữa “token được xác thực cho API nào” và “token được quyền làm gì”.
+Success criteria: you can pinpoint **the exact configuration and validator in effect**, generate at least one real signed JWS with a wrong audience and otherwise valid claims, receive 401 from the resource server, and also have a 200 case with the right audience and a 403 case for missing permissions. This enforces the proper boundary between "which API the token is authenticated for" and "what the token is permitted to do."
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-- [RFC 7519 — JSON Web Token (JWT), `4.1.3 Audience Claim](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3): ngữ nghĩa `aud` và dạng chuỗi/mảng.
-- [Spring Security — OAuth 2.0 Resource Server JWT (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): decoder, xác minh JWT, custom validator.
-- [Spring Security — OAuth 2.0 Resource Server JWT (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): `ReactiveJwtDecoder` và cấu hình WebFlux.
-- [Spring Security — MockMvc OAuth 2.0 Resource Server Tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): phạm vi của `jwt()` trong test.
-- [Spring Security — WebTestClient OAuth 2.0 Tests](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): phạm vi của `mockJwt()` trong reactive test.
-- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): hồ sơ JWT access token và validation ở resource server.
+- [RFC 7519 — JSON Web Token (JWT), `4.1.3 Audience Claim](https://www.rfc-editor.org/rfc/rfc7519#section-4.1.3): `aud` semantics and string/array representation.
+- [Spring Security — OAuth 2.0 Resource Server JWT (Servlet)](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): decoders, JWT verification, and custom validators.
+- [Spring Security — OAuth 2.0 Resource Server JWT (Reactive)](https://docs.spring.io/spring-security/reference/reactive/oauth2/resource-server/jwt.html): `ReactiveJwtDecoder` and WebFlux configuration.
+- [Spring Security — MockMvc OAuth 2.0 Resource Server Tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html): scope of `jwt()` in tests.
+- [Spring Security — WebTestClient OAuth 2.0 Tests](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html): scope of `mockJwt()` in reactive tests.
+- [RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens](https://www.rfc-editor.org/rfc/rfc9068): JWT access token profile and resource server validation.

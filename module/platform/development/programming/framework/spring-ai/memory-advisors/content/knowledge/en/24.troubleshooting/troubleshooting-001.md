@@ -1,101 +1,101 @@
-# Mô hình quên thông tin dù ứng dụng đã gắn Memory Advisor
+# Model Forgets Information Even Though the Application Has a Memory Advisor Attached
 
-## 1. Triệu chứng và mục tiêu
+## 1. Symptoms and Objectives
 
-Trợ lý học Java dùng `ChatClient` và `MessageChatMemoryAdvisor`. Người học gửi hai lượt:
+A Java learning assistant uses `ChatClient` and `MessageChatMemoryAdvisor`. The learner sends two turns:
 
 ~~~text
-Lượt 1: "Tôi chỉ có 35 phút mỗi tối để học Java."
-Lượt 2: "Ngày mai tôi nên dành bao nhiêu phút học?"
-Assistant: "Bạn có thể học khoảng một giờ mỗi tối."
+Turn 1: "I only have 35 minutes each evening to study Java."
+Turn 2: "How many minutes should I spend studying tomorrow?"
+Assistant: "You can study for about an hour each evening."
 ~~~
 
-Người dùng nói mô hình “quên” dù code đã gắn Memory Advisor. Tuy nhiên, có ít nhất bốn nguyên nhân hoàn toàn khác nhau: **không ghi**, **không đọc**, **không đưa lịch sử vào prompt**, hoặc **model có lịch sử nhưng vẫn trả sai**.
+The user says the model “forgets” even though the code has a Memory Advisor attached. However, there are at least four completely different root causes: **not writing**, **not reading**, **not injecting history into the prompt**, or **the model has the history but still answers incorrectly**.
 
-Bài thuộc chương **Chẩn đoán lỗi** của module **SPRING_AI_MEMORY_ADVISORS**. Phạm vi bao gồm `ChatMemory`, `ChatMemoryRepository`, các Advisor của `ChatClient`, cửa sổ ngữ cảnh, semantic memory qua Vector Store, quyền riêng tư, chi phí và tính nhất quán.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. Its scope covers `ChatMemory`, `ChatMemoryRepository`, `ChatClient` Advisors, context windows, semantic memory via Vector Store, privacy, cost, and consistency.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác minh Memory Advisor nằm trong **đúng ChatClient đang phục vụ request**.
-2. Truy tìm `conversationId` từ API đến Advisor và repository.
-3. Phân biệt message bị eviction với không được lưu, cũng như không có dữ liệu với backend bị lỗi.
-4. Kiểm tra dữ liệu model thật sự nhận thay vì chỉ nhìn UI hoặc repository.
-5. Hiểu các trường hợp streaming cancel, tool loop, context budget, semantic retrieval và nhiều instance.
-6. Triển khai diagnostic probe không làm lộ raw prompt, PII hay secret.
-7. Viết bài kiểm thử có marker giả và runbook giúp khoanh vùng lỗi ổn định.
+1. Verify that the Memory Advisor is on the **exact ChatClient serving the request**.
+2. Trace `conversationId` from the API to the Advisor and repository.
+3. Distinguish evicted messages from unsaved ones, as well as missing data from backend failures.
+4. Inspect what the model actually receives instead of only looking at the UI or repository.
+5. Understand streaming cancellation, tool loops, context budgets, semantic retrieval, and multi-instance cases.
+6. Implement diagnostic probes without exposing raw prompts, PII, or secrets.
+7. Write tests with synthetic markers and runbooks to isolate bugs reliably.
 
-> **Phiên bản:** Ví dụ chính dùng Spring AI 1.x/2.1.x với `ChatMemory` và `MessageChatMemoryAdvisor`. Từ **2.1.0**, ChatMemory API, repositories và MessageChatMemoryAdvisor được đánh dấu *deprecated*, hướng chuyển sang **Session Memory**. `VectorStoreChatMemoryAdvisor` không bị deprecated. Cần đối chiếu đúng phiên bản khi xác minh hành vi của Advisor hoặc kho lưu trữ.
+> **Version note:** The main examples use Spring AI 1.x/2.1.x with `ChatMemory` and `MessageChatMemoryAdvisor`. Starting in **2.1.0**, the ChatMemory API, repositories, and MessageChatMemoryAdvisor are marked *deprecated*, with migration guidance toward **Session Memory**. `VectorStoreChatMemoryAdvisor` is not deprecated. Always verify the exact version when checking Advisor or repository behavior.
 
-## 2. Chat Memory khác Chat History
+## 2. Chat Memory vs. Chat History
 
-LLM về cơ bản **không tự nhớ các model calls trước đó**. Ứng dụng phải gửi ngữ cảnh cần thiết lại vào lần gọi mới.
+Fundamentally, LLMs **do not automatically remember previous model calls**. The application must send the required context again on each new call.
 
-| Khái niệm | Chức năng | Hệ quả khi chẩn đoán |
+| Concept | Function | Diagnostic implication |
 |---|---|---|
-| `ChatMemory` | Chọn message còn hữu ích cho prompt hiện tại | Có thể loại dữ kiện cũ có chủ đích |
-| `ChatMemoryRepository` | Lưu/đọc message theo conversation ID | Có thể dùng RAM, JDBC hay backend khác |
-| Chat history/transcript | Lịch sử giao diện hoặc log hội thoại đầy đủ | UI còn message **không có nghĩa** LLM nhìn thấy |
-| `MessageChatMemoryAdvisor` | Nạp memory và đưa typed messages vào `ChatClient`; cập nhật memory | Chỉ có tác dụng trên request đi qua Advisor |
-| `VectorStoreChatMemoryAdvisor` | Truy xuất memory theo độ tương đồng và đưa vào system context | Không bảo đảm luôn truy xuất mọi dữ kiện |
-| RAG tri thức | Truy xuất tài liệu từ `VectorStore` | Không phải lịch sử hội thoại của user |
-| Session Memory 2.1+ | Event log và context view | Có thể có event cũ trong log nhưng **không ở active view** |
+| `ChatMemory` | Selects messages still useful for the current prompt | May intentionally evict old facts |
+| `ChatMemoryRepository` | Saves/reads messages by conversation ID | May use RAM, JDBC, or another backend |
+| Chat history/transcript | UI history or full conversation log | Messages visible in the UI **do not mean** the LLM sees them |
+| `MessageChatMemoryAdvisor` | Loads memory and adds typed messages to `ChatClient`; updates memory | Only applies to requests going through the Advisor |
+| `VectorStoreChatMemoryAdvisor` | Retrieves memory by similarity and injects it into system context | Does not guarantee every fact is always retrieved |
+| Knowledge RAG | Retrieves documents from a `VectorStore` | Not the user's conversation history |
+| Session Memory 2.1+ | Event log and context view | Old events may exist in the log but **not in the active view** |
 
-**Nguyên tắc:** không kết luận “memory hỏng” chỉ vì mô hình không nhắc lại một chi tiết xuất hiện trên giao diện.
+**Rule:** do not conclude “memory is broken” just because the model fails to repeat a detail shown in the UI.
 
-## 3. Bốn tầng gây hiện tượng quên
+## 3. Four Layers That Cause Forgetting
 
 ~~~mermaid
 flowchart TD
     U["User request"] --> API["API + authorization"]
-    API --> CLIENT["ChatClient có Advisor?"]
+    API --> CLIENT["ChatClient has Advisor?"]
     CLIENT --> MEMORY["ChatMemory.get(conversationId)"]
     MEMORY --> REPO[("ChatMemoryRepository")]
     REPO --> WINDOW["Window / turn boundary"]
-    WINDOW --> PROMPT["Prompt sau Advisor"]
+    WINDOW --> PROMPT["Prompt after Advisor"]
     PROMPT --> MODEL["ChatModel"]
     MODEL --> RESPONSE["Assistant response"]
     RESPONSE --> SAVE["Memory update/commit"]
     SAVE --> REPO
 ~~~
 
-| Tầng | Dấu hiệu | Cần xác minh |
+| Layer | Symptom | What to verify |
 |---|---|---|
-| **Write** | Lượt A không tồn tại trong memory sau phản hồi | Advisor có ghi chưa, có lỗi/timeout/cancel không? |
-| **Read** | Lượt A có trong kho, lượt B lấy lịch sử trống | ID khác, repository khác hoặc phân vùng khác? |
-| **Prompt assembly** | Memory đọc đúng nhưng prompt model không có A | Advisor order, Client khác, transformer loại message? |
-| **Model inference** | Prompt có A mà model vẫn trả sai | Chỉ dẫn mâu thuẫn, dữ liệu lỗi thời, prompt quá dài, mô hình? |
+| **Write** | Turn A does not exist in memory after the response | Did the Advisor write it, or was there an error/timeout/cancel? |
+| **Read** | Turn A is in the store, turn B gets an empty history | Different ID, different repository, or different partition? |
+| **Prompt assembly** | Memory reads correctly, but the model prompt lacks A | Advisor order, different Client, transformer dropping messages? |
+| **Model inference** | Prompt contains A, yet the model still answers wrong | Conflicting instructions, stale data, overly long prompt, model? |
 
-Cách khoanh vùng hiệu quả nhất là dùng **marker không nhạy cảm** trong môi trường test:
+The most effective isolation technique is using a **non-sensitive marker** in a test environment:
 
 ~~~text
-Lượt A: "Mã bài học giả là COURSE_LIMIT_35_MIN."
-Lượt B: "Hãy lặp lại chính xác mã bài học tôi vừa cung cấp."
+Turn A: "The synthetic lesson code is COURSE_LIMIT_35_MIN."
+Turn B: "Repeat the exact lesson code I just provided."
 ~~~
 
-Sau lượt A, kiểm tra memory; trước lượt B, kiểm tra dữ liệu model nhận. Đừng dùng email thật, số định danh hoặc credential để debug.
+After turn A, inspect memory; before turn B, inspect the payload the model receives. Never use real emails, identification numbers, or credentials for debugging.
 
-## 4. Cây quyết định ngắn trước khi sửa code
+## 4. Short Decision Tree Before Changing Code
 
 ~~~mermaid
 flowchart TD
-    START["Model trả lời sai dữ kiện cũ"] --> A{"memory.get(id) chứa dữ kiện?"}
-    A -->|Không| B{"ID, repository, write status đúng?"}
-    B -->|Không| FIX1["Sửa scope/commit/backend"]
-    B -->|Có| EVICT["Kiểm tra eviction, clear, TTL, cancel"]
-    A -->|Có| C{"Request B đi qua Advisor?"}
-    C -->|Không| FIX2["Sửa ChatClient/Advisor wiring"]
-    C -->|Có| D{"Prompt model có dữ kiện?"}
-    D -->|Không| FIX3["Kiểm tra order và prompt mutation"]
-    D -->|Có| F{"Dữ kiện đúng và còn hiệu lực?"}
-    F -->|Không| FIX4["Xử lý summary/nguồn mâu thuẫn"]
-    F -->|Có| FIX5["Đánh giá model và instruction"]
+    START["Model answers old fact incorrectly"] --> A{"Does memory.get(id) contain the fact?"}
+    A -->|No| B{"Are ID, repository, write status correct?"}
+    B -->|No| FIX1["Fix scope/commit/backend"]
+    B -->|Yes| EVICT["Check eviction, clear, TTL, cancel"]
+    A -->|Yes| C{"Does request B go through the Advisor?"}
+    C -->|No| FIX2["Fix ChatClient/Advisor wiring"]
+    C -->|Yes| D{"Does model prompt contain the fact?"}
+    D -->|No| FIX3["Check order and prompt mutation"]
+    D -->|Yes| F{"Is the fact accurate and still valid?"}
+    F -->|No| FIX4["Handle summary/conflicting sources"]
+    F -->|Yes| FIX5["Evaluate model and instructions"]
 ~~~
 
-Nếu gặp lỗi đọc/ghi repository, **không chuyển exception thành “history rỗng”**; đó là outage, không phải chưa từng trò chuyện.
+If a repository read/write error occurs, **never turn the exception into an “empty history”**; that is an outage, not a fresh conversation.
 
-## 5. Xác minh đúng ChatClient đã gắn Advisor
+## 5. Verifying the Right ChatClient Has the Advisor Attached
 
-### 5.1. Cấu hình cơ bản
+### 5.1. Basic Configuration
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -129,7 +129,7 @@ class MemoryChatConfig {
 }
 ~~~
 
-Ví dụ này tạo client có memory; **không chứng minh** controller đang inject đúng bean. Nếu có nhiều ChatClient, dùng `@Qualifier`:
+This example creates a client with memory; it **does not prove** the controller is injecting the right bean. If there are multiple ChatClients, use `@Qualifier`:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -147,12 +147,12 @@ class LessonChatService {
 }
 ~~~
 
-Cần kiểm tra mọi endpoint: có nơi dùng `chatClient.prompt()`, có nơi lại gọi `chatModel.call(...)` trực tiếp. **ChatModel không tự chạy Advisors đã được gắn trên một ChatClient khác**.
+Check every endpoint: some places use `chatClient.prompt()`, while others call `chatModel.call(...)` directly. **ChatModel does not automatically run Advisors attached to another ChatClient**.
 
-### 5.2. Sai lầm: tạo Memory mới mỗi request
+### 5.2. Mistake: Creating a New Memory per Request
 
 ~~~java
-// SAI nếu thực thi lại bên trong mỗi HTTP handler:
+// WRONG if executed again inside each HTTP handler:
 ChatMemory temporary = MessageWindowChatMemory.builder().build();
 ChatClient perRequest = ChatClient.builder(model)
     .defaultAdvisors(
@@ -161,13 +161,13 @@ ChatClient perRequest = ChatClient.builder(model)
     .build();
 ~~~
 
-Hai HTTP requests tạo hai repository RAM riêng. Cùng `conversationId` nhưng không có cùng dữ liệu. Chọn một bean memory/repository dùng chung hoặc backend bền vững.
+Two HTTP requests create two separate in-memory repositories. They share the same `conversationId` but do not share the same data. Choose a shared memory/repository bean or a persistent backend.
 
-Nếu sử dụng Spring Boot auto-config, xác nhận bean thực sự được chọn thay vì dựa vào tên starter. `ChatClient.Builder` có thể được auto-configure nhưng **không có nghĩa mọi ChatClient được build đều đã gắn Memory Advisor**.
+If using Spring Boot auto-configuration, verify which bean is actually selected rather than relying on the starter name. `ChatClient.Builder` may be auto-configured, but that **does not mean every built ChatClient has a Memory Advisor attached**.
 
-## 6. Xác minh conversation ID — lỗi phổ biến nhất
+## 6. Verifying Conversation ID — The Most Common Mistake
 
-Spring AI yêu cầu tham số ID tường minh cho Memory Advisors; từ **1.0.8** không còn default conversation ID. Thiếu giá trị có thể ném `IllegalArgumentException`, nhưng ID **khác nhau ở từng lượt** vẫn hợp lệ và làm mỗi lượt bắt đầu một memory scope mới.
+Spring AI requires an explicit ID parameter for Memory Advisors; starting in **1.0.8** there is no default conversation ID. A missing value may throw `IllegalArgumentException`, whereas a **different ID on each turn** is still valid and starts a new memory scope on every turn.
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemory;
@@ -175,74 +175,74 @@ import org.springframework.ai.chat.memory.ChatMemory;
 String conversationId = "student-17:java-lesson-003";
 
 String answerA = chatClient.prompt()
-    .user("Mã bài học giả của tôi là COURSE_LIMIT_35_MIN.")
+    .user("My synthetic lesson code is COURSE_LIMIT_35_MIN.")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 
 String answerB = chatClient.prompt()
-    .user("Nhắc lại mã bài học tôi vừa nói.")
+    .user("Repeat the lesson code I just mentioned.")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-Trong Spring AI 2.1 có thể dùng `MemoryAdvisor.CONVERSATION_ID` cho cùng context key.
+In Spring AI 2.1, `MemoryAdvisor.CONVERSATION_ID` can be used for the same context key.
 
-**Không nhầm Advisor context và prompt template variables:**
+**Do not confuse Advisor context with prompt template variables:**
 
 ~~~java
-// SAI: "id" chỉ được thay vào chuỗi user, không chọn memory scope.
+// WRONG: "id" is only substituted into the user string, not used to select memory scope.
 chatClient.prompt()
-    .user(u -> u.text("Hội thoại: {id}")
+    .user(u -> u.text("Conversation: {id}")
         .param("id", conversationId))
     .call()
     .content();
 ~~~
 
-Nếu chỉ truyền biến template `id`, Memory Advisor vẫn thiếu `ChatMemory.CONVERSATION_ID`.
+If you only pass the template variable `id`, the Memory Advisor still lacks `ChatMemory.CONVERSATION_ID`.
 
-| Nguyên nhân | Kết quả | Cách khắc phục |
+| Cause | Result | Fix |
 |---|---|---|
-| `UUID.randomUUID()` cho mỗi request | Hai lượt ghi vào hai ID | Tạo ID khi mở conversation, tái dùng |
-| Dùng `requestId` thay `conversationId` | Mỗi request thành conversation riêng | Phân biệt attempt/request và conversation |
-| Mỗi lần refresh trang tạo ID mới | Không đọc được lịch sử cũ | Quản lý ID trong state ứng dụng hợp lệ |
-| Canonical ID khác giữa pod | Partition/namespace khác | Chuẩn hóa nhất quán theo server |
-| Đổi tenant/user khi xây key | ID trỏ sang kho khác | ID gắn đúng owner, kiểm tra scope |
-| Một ID chung `default` cho tất cả | Trộn hội thoại, nguy cơ rò dữ liệu | Phân vùng theo user và conversation |
-| Không có quyền mà vẫn dùng ID người khác | Rò lịch sử | Chặn trước Memory Advisor |
+| `UUID.randomUUID()` per request | Two turns write to two IDs | Create ID when opening conversation, reuse it |
+| Using `requestId` instead of `conversationId` | Each request becomes a separate conversation | Distinguish attempt/request from conversation |
+| Generating a new ID on every page refresh | Cannot read prior history | Manage ID in valid application state |
+| Different canonical IDs across pods | Different partition/namespace | Normalize consistently on the server |
+| Changing tenant/user when building key | ID points to a different store | Bind ID to owner, verify scope |
+| One shared `default` ID for everyone | Mixes conversations, data leak risk | Partition by user and conversation |
+| Using someone else's ID without authorization | History leakage | Block before the Memory Advisor |
 
-Conversation ID là **khóa tra cứu**, không phải bằng chứng quyền truy cập. Tầng API phải xác thực actor và kiểm tra owner/tenant trước khi cho phép đọc history.
+Conversation ID is a **lookup key**, not proof of access permission. The API layer must authenticate the actor and check owner/tenant before allowing history reads.
 
-## 7. Xác minh repository và cấu hình môi trường
+## 7. Verifying the Repository and Environment Configuration
 
-`MessageWindowChatMemory` dùng `ChatMemoryRepository` để lưu dữ liệu. Spring AI có thể auto-configure `InMemoryChatMemoryRepository` khi chưa có repository khác, nên việc “chạy tốt trên local rồi quên sau deploy” là tín hiệu cần kiểm tra backend.
+`MessageWindowChatMemory` uses `ChatMemoryRepository` to store data. Spring AI can auto-configure `InMemoryChatMemoryRepository` when no other repository exists, so “works fine locally then forgets after deploy” is a signal to check the backend.
 
-| Repository | Sau restart | Khi nhiều JVM/pod | Điểm cần xem |
+| Repository | After restart | Across multiple JVMs/pods | Things to check |
 |---|---|---|---|
-| In-memory | Mất dữ liệu | Không tự chia sẻ | Tạo bean RAM mới? Pod khác? |
-| JDBC | Có nếu dữ liệu được commit | Có thể dùng chung DB | Datasource, schema, transaction |
-| Redis/NoSQL | Tùy TTL và cấu hình | Tùy cluster/namespace | Key prefix, TTL, serialization |
-| Session Memory | Theo repository/session store | Theo implementation | Session ID, event log, active view |
-| Vector Store semantic memory | Theo index và chính sách | Tùy collection | Embedding, filter, similarity, consistency |
+| In-memory | Data lost | Not automatically shared | Creating new RAM beans? Different pod? |
+| JDBC | Preserved if committed | Can share a DB | Datasource, schema, transaction |
+| Redis/NoSQL | Depends on TTL and config | Depends on cluster/namespace | Key prefix, TTL, serialization |
+| Session Memory | Follows repository/session store | Depends on implementation | Session ID, event log, active view |
+| Vector Store semantic memory | Follows index and policy | Depends on collection | Embedding, filter, similarity, consistency |
 
-Những câu hỏi nhanh:
+Quick questions:
 
-1. `ChatClient` và đoạn diagnostics có thực sự dùng **cùng bean ChatMemory/repository** không?
-2. Profile `test/dev/prod` dùng các kết nối khác nhau không?
-3. Có nhiều `DataSource` hoặc schema khác nhau không?
-4. Khởi động lại instance có làm mất dữ liệu không?
-5. Load balancer có chuyển request B sang pod khác dùng RAM riêng không?
-6. Có TTL, scheduler dọn lịch sử, lệnh `clear(id)` hoặc DELETE chạy song song không?
-7. Có chuyển từ ChatMemory truyền thống sang Session Memory nhưng chưa migrate dữ liệu không?
+1. Do `ChatClient` and the diagnostics code actually use **the same ChatMemory/repository bean**?
+2. Do `test/dev/prod` profiles use different connections?
+3. Are there multiple `DataSource`s or different schemas?
+4. Does restarting an instance wipe the data?
+5. Does the load balancer route request B to another pod with its own RAM?
+6. Is there a TTL, a history cleanup scheduler, a `clear(id)` call, or a DELETE running concurrently?
+7. Did you switch from traditional ChatMemory to Session Memory without migrating existing data?
 
-**Spring AI 2.1 lưu ChatMemory và Session Memory ở các bảng riêng**: chỉ thay Advisor sang Session Memory không tự làm lịch sử trong bảng ChatMemory cũ xuất hiện trong active session.
+**Spring AI 2.1 stores ChatMemory and Session Memory in separate tables**: simply switching the Advisor to Session Memory does not automatically make history from the old ChatMemory table appear in an active session.
 
-## 8. So sánh memory view với repository — đừng nhìn UI
+## 8. Comparing Memory View vs. Repository — Don't Look at the UI
 
-Trong test hoặc một cổng diagnostics **đã phân quyền**, đọc dữ liệu bằng `ChatMemory` đang gắn với Advisor và repository tương ứng:
+In tests or an **authorized** diagnostics endpoint, read data through the `ChatMemory` attached to the Advisor and its corresponding repository:
 
 ~~~java
 import java.util.List;
@@ -252,24 +252,24 @@ List<Message> contextView = chatMemory.get(conversationId);
 List<Message> stored =
     repository.findByConversationId(conversationId);
 
-// Chỉ dùng count và role cho telemetry ở production.
+// Only use counts and roles for production telemetry.
 int viewCount = contextView.size();
 int storedCount = stored.size();
 ~~~
 
-Không để endpoint diagnostics công khai gọi `findConversationIds()` hoặc đọc memory tùy ID client cung cấp.
+Do not expose public diagnostic endpoints that call `findConversationIds()` or read memory for arbitrary client-supplied IDs.
 
-| View | Repository | Hướng điều tra |
+| View | Repository | Investigation direction |
 |---|---|---|
-| Có marker A | Có marker A | Đường lưu hoạt động; kiểm tra request B |
-| Không có A | Không có A | Write failure, sai ID, eviction, clear, TTL |
-| Không có A | Có A | View/filter/cửa sổ, backend/instance, cache khác |
-| Có A | Không có A | Đọc nhầm repository, snapshot, timing |
-| Ném exception | Không rõ | Outage, schema, auth, serialization; không coi là EMPTY |
+| Has marker A | Has marker A | Save path works; inspect request B |
+| Missing A | Missing A | Write failure, wrong ID, eviction, clear, TTL |
+| Missing A | Has marker A | View/filter/window, different backend/instance, cache |
+| Has marker A | Missing A | Reading wrong repository, snapshot, timing |
+| Throws exception | Unknown | Outage, schema, auth, serialization; do not treat as EMPTY |
 
-**ChatMemory không phải transcript đầy đủ.** Với `MessageWindowChatMemory`, việc loại message cũ có thể ghi thay trạng thái lưu trong repository. Đừng cho rằng tăng `maxMessages` về sau khôi phục được dữ liệu đã bị eviction.
+**ChatMemory is not a full transcript.** With `MessageWindowChatMemory`, evicting old messages can overwrite the stored state in the repository. Do not assume increasing `maxMessages` later will recover already evicted data.
 
-### 8.1. Công cụ chỉ đo role và số lượng
+### 8.1. Utility Measuring Only Roles and Counts
 
 ~~~java
 import java.util.List;
@@ -299,13 +299,13 @@ public final class MemoryStatsProbe {
 }
 ~~~
 
-`authorizedId` chỉ có ý nghĩa khi **caller đã được server kiểm tra quyền**. Utility không tự authorize; nó không nên in message text hay dùng ID thật làm metric label.
+`authorizedId` is only meaningful when **the caller has already been authorized by the server**. The utility does not authorize on its own; it should not print message text or use raw IDs as metric labels.
 
-## 9. MessageWindowChatMemory và eviction theo ranh giới lượt
+## 9. MessageWindowChatMemory and Turn-Boundary Eviction
 
-`MessageWindowChatMemory` mặc định giữ tối đa **20 message**, có thể đổi bằng `maxMessages(int)`. **Message** không đồng nghĩa **turn**; một lượt có tool calling có thể gồm nhiều message.
+`MessageWindowChatMemory` keeps up to **20 messages** by default, configurable via `maxMessages(int)`. A **message** is not the same as a **turn**; a turn with tool calling can consist of multiple messages.
 
-Trong Spring AI 2.1, khi cần eviction, window giữ `SystemMessage` và cắt **trọn lượt** để không để tool response tách khỏi tool call. Vì vậy `maxMessages=5` có thể chỉ còn **4 message**.
+In Spring AI 2.1, when eviction is needed, the window retains `SystemMessage` and trims **whole turns** so a tool response is never separated from its tool call. Because of this, `maxMessages=5` may end up keeping only **4 messages**.
 
 ~~~text
 maxMessages = 5
@@ -314,49 +314,49 @@ Turn 1: User Q1, Assistant A1
 Turn 2: User Q2, Assistant A2
 Turn 3: User Q3, Assistant A3
 
-Nếu lấy đúng 5 message cuối: A1, Q2, A2, Q3, A3
--> Bắt đầu bằng Assistant A1 thiếu câu hỏi.
+If taking literally the last 5 messages: A1, Q2, A2, Q3, A3
+-> Starts with Assistant A1 missing its question.
 
 Turn-boundary eviction:
--> Giữ Q2, A2, Q3, A3 (4 message).
+-> Keeps Q2, A2, Q3, A3 (4 messages).
 ~~~
 
-Khi cửa sổ nhỏ hơn một turn nhiều tool messages, toàn bộ non-system messages có thể bị loại để giữ ranh giới. Vì vậy một giá trị `maxMessages` có vẻ “đủ 8 message” chưa chắc giữ 4 lượt nguyên vẹn.
+When the window is smaller than a turn with many tool messages, all non-system messages can be dropped to preserve boundaries. Therefore, a `maxMessages` setting that seems “enough for 8 messages” does not guarantee keeping 4 intact turns.
 
-**Chẩn đoán:** thêm lượt với dữ liệu giả và kiểm tra `chatMemory.get(id)` sau từng lượt. Nếu marker của lượt cũ bị loại đúng chính sách, đây là **giới hạn được cấu hình**, không phải DB hỏng.
+**Diagnosis:** add turns with synthetic data and inspect `chatMemory.get(id)` after each turn. If the older turn's marker is dropped according to policy, this is a **configured limit**, not DB corruption.
 
-### 9.1. Điều chỉnh để không quên dữ kiện quan trọng
+### 9.1. Adjusting to Avoid Forgetting Key Facts
 
-- Tăng `maxMessages` có kiểm soát nếu token budget cho phép.
-- Tóm tắt các mục tiêu, quyết định, ràng buộc và ngoại lệ; giữ provenance/version.
-- Dùng Vector Store để tìm lại dữ kiện cũ theo ngữ nghĩa, với filter đúng scope.
-- Với Spring AI 2.1+, xem xét Session Memory có event log và context view riêng.
+- Increase `maxMessages` selectively if the token budget allows.
+- Summarize goals, decisions, constraints, and exceptions; preserve provenance/version.
+- Use a Vector Store to retrieve older facts semantically, with proper scope filters.
+- With Spring AI 2.1+, consider Session Memory with separate event log and context view.
 
-Không giữ toàn bộ lịch sử vô hạn trong prompt: tăng chi phí, tạo thông tin mâu thuẫn và nguy cơ vượt giới hạn context.
+Do not keep unbounded history in the prompt: it raises cost, introduces conflicting information, and risks exceeding the context limit.
 
-## 10. Memory đã có dữ liệu nhưng model vẫn không thấy
+## 10. Memory Has the Data, Yet the Model Still Doesn't See It
 
-Nếu `chatMemory.get(id)` có marker mà câu trả lời vẫn sai, kiểm tra prompt assembly:
+If `chatMemory.get(id)` contains the marker but the answer is still wrong, check prompt assembly:
 
-1. Request có đi qua **đúng `ChatClient`** đã gắn Memory Advisor không?
-2. Có custom Advisor nào tạo `Prompt` mới nhưng quên copy history không?
-3. `getOrder()` có khiến Advisor truy xuất/chỉnh prompt chạy khác dự kiến không?
-4. Có RAG hoặc tool output quá lớn làm lấn át dữ kiện cũ không?
-5. Model/provider có hỗ trợ kiểu message do Advisor gửi không?
-6. Có logic thủ công dựng prompt chỉ từ user message hiện tại không?
-7. Có giới hạn token/compaction cắt đi dữ kiện trước khi gọi model không?
+1. Did the request go through the **right `ChatClient`** with the Memory Advisor attached?
+2. Did any custom Advisor build a new `Prompt` and forget to copy history?
+3. Did `getOrder()` cause Advisors that retrieve or modify the prompt to run in an unexpected order?
+4. Did oversized RAG or tool outputs drown out older facts?
+5. Does the model/provider support the message types sent by the Advisor?
+6. Is manual logic constructing a prompt solely from the current user message?
+7. Is a token limit or compaction trimming facts before calling the model?
 
-### 10.1. Advisor order
+### 10.1. Advisor Order
 
-Spring AI chạy request theo `getOrder()` tăng dần; số nhỏ hơn xử lý **sớm hơn ở chiều request**, nhưng muộn hơn ở chiều response. Hai Advisor có cùng order không có thứ tự tương đối được bảo đảm. Một custom Advisor có thể vô ý xóa lịch sử do Memory Advisor đã chèn.
+Spring AI executes requests in ascending `getOrder()` order; lower numbers run **earlier on the request path**, and later on the response path. Two Advisors with the same order have no guaranteed relative ordering. A custom Advisor might unintentionally strip the history inserted by the Memory Advisor.
 
-Nên kiểm tra dữ liệu ngay **tại fake ChatModel boundary** trong test, thay vì bật log raw prompt của user thật.
+Inspect the actual payload **at a fake ChatModel boundary** in tests rather than turning on raw prompt logging for real users.
 
-### 10.2. Hai namespace param khác nhau
+### 10.2. Two Different Param Namespaces
 
 ~~~java
 chatClient.prompt()
-    .user(u -> u.text("Giải thích {topic}")
+    .user(u -> u.text("Explain {topic}")
         .param("topic", "ChatMemory"))
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
@@ -364,48 +364,48 @@ chatClient.prompt()
     .content();
 ~~~
 
-`.user(...param("topic"))` xử lý **prompt template**. `.advisors(a -> a.param(...))` là **Advisor context**. Nhầm hai loại này sẽ không tạo ra conversation ID đúng cho memory.
+`.user(...param("topic"))` populates the **prompt template**. `.advisors(a -> a.param(...))` is the **Advisor context**. Confusing the two fails to provide the right conversation ID to memory.
 
-### 10.3. Token budget
+### 10.3. Token Budget
 
 ~~~text
 input request =
     system instructions
   + current UserMessage
-  + history từ ChatMemory
+  + history from ChatMemory
   + RAG documents
   + tool definitions / tool outputs
   + provider overhead
 ~~~
 
-Model còn cần phần dung lượng cho output. `maxMessages` giới hạn số message, **không giới hạn số token**; `topK` của RAG giới hạn số Document, **không giới hạn số token**. Khi prompt quá dài, phân tích kích thước thực và thứ tự trimming; không tự bỏ các chỉ dẫn bảo mật để lấy thêm chỗ.
+The model also needs room for output. `maxMessages` caps message count, **not token count**; RAG `topK` caps Document count, **not token count**. When prompts grow too large, analyze actual sizes and trimming order; never drop safety instructions just to make room.
 
-## 11. Streaming: đã thấy chunk không có nghĩa đã ghi memory
+## 11. Streaming: Seeing Chunks Does Not Mean Memory Was Written
 
-Với streaming, `ChatClient.stream().content()` trả một `Flux<String>`. Publisher chỉ thực thi khi được subscribe; một stream bị hủy giữa chừng có thể không đi qua đường cập nhật assistant final như khi `call()` hoàn tất.
+With streaming, `ChatClient.stream().content()` returns a `Flux<String>`. A publisher executes only when subscribed; a stream cancelled mid-flight may not go through the same final assistant update path as a completed `call()`.
 
 ~~~java
 import reactor.core.publisher.Flux;
 
 Flux<String> chunks = chatClient.prompt()
-    .user("Nhớ mã bài học giả COURSE_LIMIT_35_MIN.")
+    .user("Remember synthetic lesson code COURSE_LIMIT_35_MIN.")
     .advisors(a -> a.param(
         ChatMemory.CONVERSATION_ID, conversationId))
     .stream()
     .content();
 ~~~
 
-Bản thân việc tạo biến `chunks` **không chứng minh** model đã xử lý hoặc Advisor đã lưu. Khi dùng WebFlux, framework subscribe khi gửi HTTP response; nếu client đóng tab hoặc hủy kết nối, upstream có thể nhận `cancel`.
+Creating the `chunks` variable itself **proves neither** that the model processed the request nor that the Advisor saved it. In WebFlux, the framework subscribes when writing the HTTP response; if the client closes the tab or drops the connection, upstream may receive `cancel`.
 
-### 11.1. Ba kết thúc khác nhau
+### 11.1. Three Different Outcomes
 
-| Trường hợp | Reactor | Tác động có thể lên memory |
+| Case | Reactor | Possible impact on memory |
 |---|---|---|
-| Stream hoàn tất | `onComplete` | Advisor có thể hoàn tất ghi user/assistant theo implementation |
-| Provider lỗi sau vài chunk | `onError` | User có thể đã ghi nhưng assistant final chưa được ghi |
-| Người dùng bấm Stop / mất mạng | `cancel` hoặc I/O error tùy tầng | Không bảo đảm assistant hoàn chỉnh đã được commit |
+| Stream completes | `onComplete` | Advisor can finish saving user/assistant per implementation |
+| Provider errors after a few chunks | `onError` | User may be saved while final assistant is not |
+| User clicks Stop / network drops | `cancel` or I/O error depending on layer | No guarantee complete assistant was committed |
 
-Các hành vi này **phụ thuộc phiên bản và vị trí Advisor**, do đó phải đọc repository sau từng kịch bản trong test. Đừng chỉ thấy UI đã hiển thị chữ rồi kết luận history đã cập nhật.
+These behaviors **depend on version and Advisor placement**, so read the repository after each scenario in tests. Never assume history was updated just because text appeared in the UI.
 
 ~~~java
 Flux<String> observed = chatClient.prompt()
@@ -419,103 +419,103 @@ Flux<String> observed = chatClient.prompt()
     .doFinally(signal -> recordTerminalSignal(signal));
 ~~~
 
-`countModelStreamError`, `countUserCancellation` và `recordTerminalSignal` là hàm metrics của ứng dụng. Không log raw chunk, prompt hoặc exception message; không block trong callback.
+`countModelStreamError`, `countUserCancellation`, and `recordTerminalSignal` are application metrics functions. Do not log raw chunks, prompts, or exception messages; do not block inside callbacks.
 
-### 11.2. Những anti-pattern làm “quên”
+### 11.2. Anti-Patterns That Cause “Forgetting”
 
 ~~~java
-// SAI: trả Flux nhưng chưa ai subscribe, sau đó tưởng đã ghi memory.
+// WRONG: returning Flux without anyone subscribing, then assuming memory was written.
 Flux<String> flux = chatClient.prompt().user(question)
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, id))
     .stream().content();
 
-// SAI: subscribe để log, rồi trả cùng Flux cho WebFlux subscribe lần nữa.
+// WRONG: subscribing to log, then returning the same Flux for WebFlux to subscribe again.
 flux.subscribe(System.out::println);
 return flux;
 ~~~
 
-Nếu subscribe hai lần, model/Advisor có thể xử lý hai lượt độc lập, làm dữ liệu trùng hoặc không nhất quán. Với streaming HTTP, chỉ **return publisher**, để framework quản lý subscription. Khi cần log, dùng hook không ghi nội dung.
+Subscribing twice can cause the model/Advisor to run two independent turns, duplicating or corrupting data. For HTTP streaming, simply **return the publisher** and let the framework manage subscription. When logging is needed, use hooks that do not record content.
 
-**Mẹo chẩn đoán:** chạy lại cùng hai lượt bằng `.call().content()` trong test. Nếu non-streaming nhớ đúng còn streaming quên, điều tra cancellation/finish reason, adapter HTTP và thời điểm ghi của Advisor, không vội thay repository.
+**Diagnostic tip:** replay the same two turns using `.call().content()` in a test. If non-streaming remembers properly while streaming forgets, investigate cancellation/finish reason, the HTTP adapter, and Advisor commit timing before rushing to replace the repository.
 
-## 12. Tool calling: Memory Advisor không lưu mọi bước trung gian
+## 12. Tool Calling: Memory Advisor Does Not Save Every Intermediate Step
 
-Một lỗi dễ gây hiểu lầm:
-
-~~~text
-User: "Hãy chạy công cụ kiểm tra trạng thái build."
-Tool trả: "BUILD_STATUS=SUCCESS".
-Assistant cuối: "Build đã thành công."
-
-Lượt sau User: "Công cụ đã in mã lỗi chi tiết nào?"
-Assistant: "Tôi không có thông tin đó."
-~~~
-
-Trong Spring AI 2.1, `ToolCallingAdvisor` mặc định có order `HIGHEST_PRECEDENCE + 300`; `MessageChatMemoryAdvisor` mặc định `HIGHEST_PRECEDENCE + 200`, tức nằm **bên ngoài tool loop**. Memory Advisor chỉ ghi user message đầu và assistant message cuối; nó **không lưu tool call/response trung gian**.
-
-Do đó câu hỏi về raw tool JSON/log ở lượt sau có thể không trả lời được, dù memory đang hoạt động đúng. Đây là **ranh giới thiết kế**, không phải bằng chứng repository đánh mất mọi thứ.
-
-### 12.1. Khi cần giữ tool transcript
-
-Các lựa chọn:
-
-1. Thiết kế final assistant response chứa **tóm tắt các dữ kiện công cụ thực sự cần giữ**, có nguồn và trạng thái rõ.
-2. Lưu tool transcript ở kho sự kiện/audit riêng, sau đó truy xuất theo quyền khi cần.
-3. Dùng **Session Memory** cho event log và active context view hỗ trợ tool messages.
-4. Nếu đặt Memory Advisor **inside tool loop** trong Spring AI 2.x, phải hiểu các loại message được repository hỗ trợ, thứ tự Advisor và lịch sử nội bộ của ToolCallingAdvisor.
-
-**Lưu ý JDBC:** Tài liệu Spring AI 2.1 cho biết `JdbcChatMemoryRepository` không hỗ trợ tool-call messages; `AssistantMessage` có tool calls và `ToolResponseMessage` được lọc khi save, nên không xuất hiện khi đọc. Những message trung gian loại này **không thể được cứu chỉ bằng tăng `maxMessages`**.
-
-Đặt memory vào tool loop sai chỗ có thể tạo lịch sử trùng hoặc làm hỏng prompt. Trong Spring AI 2.1, auto-registered ToolCallingAdvisor xử lý internal history khi phát hiện Memory Advisor inside loop; nếu tự cấu hình tool Advisor, cần kiểm tra `disableInternalConversationHistory()` đúng API đang dùng.
-
-## 13. Semantic memory: VectorStoreChatMemoryAdvisor không tương đương lịch sử tuần tự
-
-`MessageChatMemoryAdvisor` dựa trên message window theo ID và thứ tự. Ngược lại, `VectorStoreChatMemoryAdvisor` truy xuất thông điệp **theo độ tương đồng ngữ nghĩa** rồi đưa kết quả vào system context. Nó không có nghĩa model luôn nhìn thấy tất cả chi tiết từng nói.
-
-Ví dụ người học từng nói:
+A commonly misunderstood bug:
 
 ~~~text
-Lượt cũ: "Tối thứ Sáu tôi chỉ có 10 phút; các tối khác 35 phút."
-Lượt mới: "Lập kế hoạch tối mai."
+User: "Run the build status check tool."
+Tool returns: "BUILD_STATUS=SUCCESS".
+Final assistant: "The build succeeded."
+
+Next turn User: "What detailed error code did the tool print?"
+Assistant: "I do not have that information."
 ~~~
 
-Nếu similarity search không chọn đoạn chứa ngoại lệ thứ Sáu, model có thể trả kế hoạch 35 phút. Trường hợp này khác với lỗi viết `MessageChatMemoryAdvisor`.
+In Spring AI 2.1, `ToolCallingAdvisor` defaults to order `HIGHEST_PRECEDENCE + 300`; `MessageChatMemoryAdvisor` defaults to `HIGHEST_PRECEDENCE + 200`, meaning it sits **outside the tool loop**. The Memory Advisor saves only the initial user message and final assistant message; it **does not store intermediate tool calls/responses**.
 
-### 13.1. Quy trình chẩn đoán vector memory
+Consequently, follow-up questions about raw tool JSON/logs may go unanswered even when memory works as designed. This is a **design boundary**, not evidence that the repository is dropping everything.
 
-| Câu hỏi | Cách kiểm tra |
+### 12.1. When You Need to Keep the Tool Transcript
+
+Options:
+
+1. Design the final assistant response to include a **summary of tool facts that actually need to be retained**, with clear source and status.
+2. Persist the tool transcript in a separate event/audit store, then retrieve it with authorization when needed.
+3. Use **Session Memory** for an event log and an active context view that supports tool messages.
+4. If placing a Memory Advisor **inside the tool loop** in Spring AI 2.x, understand which message types the repository supports, Advisor ordering, and ToolCallingAdvisor's internal history.
+
+**JDBC note:** Spring AI 2.1 documentation notes that `JdbcChatMemoryRepository` does not support tool-call messages; `AssistantMessage`s with tool calls and `ToolResponseMessage`s are filtered out on save, so they will not appear on read. These intermediate messages **cannot be salvaged merely by increasing `maxMessages`**.
+
+Placing memory inside the tool loop at the wrong position can duplicate history or corrupt the prompt. In Spring AI 2.1, the auto-registered ToolCallingAdvisor handles internal history when it detects a Memory Advisor inside the loop; if configuring the tool Advisor manually, check `disableInternalConversationHistory()` for your exact API.
+
+## 13. Semantic Memory: VectorStoreChatMemoryAdvisor Is Not Equivalent to Sequential History
+
+`MessageChatMemoryAdvisor` relies on a sequential message window by ID and order. By contrast, `VectorStoreChatMemoryAdvisor` retrieves messages **by semantic similarity** and inserts results into system context. It does not guarantee the model always sees every detail previously spoken.
+
+For example, suppose a learner previously said:
+
+~~~text
+Old turn: "On Friday evenings I only have 10 minutes; other evenings 35 minutes."
+New turn: "Plan tomorrow evening."
+~~~
+
+If similarity search does not select the chunk containing the Friday exception, the model may output a 35-minute plan. This differs from a write failure in `MessageChatMemoryAdvisor`.
+
+### 13.1. Vector Memory Diagnostic Checklist
+
+| Question | How to check |
 |---|---|
-| Lượt cũ có được **index** chưa? | Đối chiếu ingestion/write status và source ID trong môi trường test |
-| EmbeddingModel có chạy đúng không? | Kiểm tra lỗi/quota, model embedding và dimension |
-| Search dùng đúng conversation/tenant filter không? | Quan sát metadata filter được server tạo |
-| Giá trị `topK` có quá nhỏ không? | Thử với K khác trong test, so sánh precision/recall |
-| Nội dung mới được index chưa? | Đánh giá index lag/eventual consistency |
-| Có nhiều đoạn trùng/ngữ nghĩa gần nhưng không liên quan không? | Dedupe, rerank, gắn provenance |
-| Nội dung cũ có bị xóa/TTL không? | Kiểm tra retention và delete |
-| Có dùng Vector Store khác khi deploy không? | So sánh collection/index, profile, embedding configuration |
+| Was the old turn **indexed**? | Check ingestion/write status and source ID in a test environment |
+| Is the EmbeddingModel working properly? | Check errors/quota, embedding model, and dimension |
+| Does the search use the right conversation/tenant filter? | Inspect the server-generated metadata filter |
+| Is `topK` too small? | Test different K values, compare precision/recall |
+| Has the recent content finished indexing? | Evaluate index lag / eventual consistency |
+| Are there many duplicate or semantically close but irrelevant chunks? | Dedupe, rerank, attach provenance |
+| Was old content deleted or expired by TTL? | Check retention and delete paths |
+| Is a different Vector Store used upon deploy? | Compare collection/index, profile, embedding configuration |
 
-Trong những bản Spring AI dùng `VectorStoreChatMemoryAdvisor.TOP_K`, có thể cấu hình giới hạn kết quả theo request. Nhưng **K lớn hơn** không bảo đảm chọn đúng dữ kiện, còn có thể làm prompt tăng token. Đối với dữ kiện bắt buộc, kiểm tra độ chính xác truy xuất rồi quyết định có cần recent memory hoặc summary đi kèm.
+In Spring AI versions supporting `VectorStoreChatMemoryAdvisor.TOP_K`, you can configure the result limit per request. However, a **larger K** does not guarantee selecting the right fact and can bloat prompt tokens. For mandatory facts, evaluate retrieval accuracy and decide whether recent memory or summaries should accompany it.
 
-### 13.2. Không nhầm với QuestionAnswerAdvisor
+### 13.2. Do Not Confuse with QuestionAnswerAdvisor
 
-`QuestionAnswerAdvisor` và `RetrievalAugmentationAdvisor` là RAG để tìm **tài liệu kiến thức**. Nếu câu hỏi “Nhớ lịch học tôi đã nói tuần trước” không có trong tài liệu RAG, tăng `topK` của RAG **không** giúp tìm chat history. Phải xác định bạn muốn đọc message memory hay tài liệu tri thức.
+`QuestionAnswerAdvisor` and `RetrievalAugmentationAdvisor` are RAG mechanisms for searching **knowledge documents**. If “Remember the study schedule I told you last week” is not in RAG documents, raising RAG's `topK` **will not** find chat history. Determine whether you intend to read message memory or knowledge documents.
 
-**Vector Store có dữ liệu không đồng nghĩa một request đã truy xuất được dữ liệu đó.** Kiểm tra pipeline retrieval, context augmentation và bộ lọc quyền trước khi quy lỗi cho model.
+**Data existing in the Vector Store does not mean a request retrieved it.** Inspect the retrieval pipeline, context augmentation, and authorization filters before blaming the model.
 
-## 14. Session Memory 2.1+: event log có thể đầy đủ nhưng view vẫn thiếu
+## 14. Session Memory 2.1+: Event Log May Be Complete While View Still Misses Details
 
-Spring AI 2.1+ đưa ra `SessionAdvisors` gồm hai Advisor:
+Spring AI 2.1+ introduces `SessionAdvisors`, consisting of two Advisors:
 
-- `SessionTurnAdvisor` hoạt động theo **một ChatClient turn**, nằm ngoài tool loop; phụ trách vòng đời turn và compaction.
-- `SessionMemoryAdvisor` hoạt động theo **mỗi model round**, bên trong tool loop; lấy active view và lưu các sự kiện thích hợp.
+- `SessionTurnAdvisor` operates per **ChatClient turn**, outside the tool loop; responsible for turn lifecycle and compaction.
+- `SessionMemoryAdvisor` operates per **model round**, inside the tool loop; fetches the active view and saves relevant events.
 
-Cấu hình kiểu tài liệu chính thức:
+Official-style configuration:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.session.advisor.SessionAdvisors;
 
-// sessionService là bean được cấu hình cho Session Memory 2.1+.
+// sessionService is a bean configured for Session Memory 2.1+.
 ChatClient client = ChatClient.builder(chatModel)
     .defaultAdvisors(
         SessionAdvisors.builder(sessionService).build()
@@ -523,122 +523,122 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 
 String answer = client.prompt()
-    .user("Giải thích Session Memory.")
+    .user("Explain Session Memory.")
     .advisors(SessionAdvisors.session(sessionId))
     .call()
     .content();
 ~~~
 
-**Chú ý:** `SessionAdvisors` thuộc module `spring-ai-session-advisor` với package `org.springframework.ai.session.advisor` trong Spring AI 2.1.0. Không tự lấy `ChatMemory.get(id)` để chẩn đoán một Session Memory repository.
+**Note:** `SessionAdvisors` belongs to the `spring-ai-session-advisor` module in package `org.springframework.ai.session.advisor` in Spring AI 2.1.0. Do not assume `ChatMemory.get(id)` can inspect a Session Memory repository.
 
-### 14.1. Cần kiểm tra gì khi nâng cấp?
+### 14.1. What to Check When Upgrading
 
-1. Đã đổi từ `MessageChatMemoryAdvisor` sang **đủ cặp Session Advisors** chưa?
-2. Mọi request đã gắn **`SessionAdvisors.session(sessionId)`** hoặc context key tương ứng chưa?
-3. `SessionRepository` dùng đúng datasource/schema không?
-4. Event cũ còn trong event log nhưng đã bị `EventFilter.lastN`/compaction loại khỏi **active view** chưa?
-5. Có custom filter chỉ cho một số role/message type vào active view không?
-6. Có compaction/summary bỏ sót ngoại lệ hoặc số liệu quan trọng không?
-7. Có dữ liệu cũ còn nằm ở `SPRING_AI_CHAT_MEMORY` mà chưa migrate sang Session Memory không?
+1. Did you migrate from `MessageChatMemoryAdvisor` to the **complete Session Advisors pair**?
+2. Does every request attach **`SessionAdvisors.session(sessionId)`** or the corresponding context key?
+3. Does `SessionRepository` use the right datasource/schema?
+4. Are older events still in the event log but excluded from the **active view** by `EventFilter.lastN`/compaction?
+5. Is there a custom filter admitting only certain roles/message types into the active view?
+6. Did compaction/summarization omit important exceptions or figures?
+7. Is old data still sitting in `SPRING_AI_CHAT_MEMORY` without being migrated to Session Memory?
 
-### 14.2. Phân biệt event và active view
+### 14.2. Distinguishing Events from Active View
 
 ~~~text
-Session Event Log (đầy đủ hơn):
-  Turn 1: học mỗi tối 35 phút
-  Turn 2: chỉ thứ Sáu 10 phút
-  Turn 3: hỏi Java generics
+Session Event Log (more complete):
+  Turn 1: study 35 minutes every evening
+  Turn 2: Friday only 10 minutes
+  Turn 3: ask about Java generics
   ...
-  Turn 25: hỏi lịch học
+  Turn 25: ask about study schedule
 
-Active Prompt View (sau window/compaction):
-  Summary: "Học mỗi tối 35 phút"
+Active Prompt View (after window/compaction):
+  Summary: "Study 35 minutes every evening"
   Turn 23...
   Turn 24...
   Turn 25...
 ~~~
 
-Nếu summary làm mất ngoại lệ **thứ Sáu 10 phút**, model có thể trả lời sai dù log còn đúng. Đây là **lỗi chất lượng compaction/view**, khác với lỗi repository không lưu.
+If the summary drops the **Friday 10 minutes** exception, the model can answer wrongly even though the log is intact. This is a **compaction/view quality issue**, distinct from a repository failing to save.
 
-**Không khẳng định Session Memory tự bảo đảm mô hình nhớ chính xác mọi chi tiết**. Event log và view là hai lớp khác nhau; cần đánh giá summary, provenance, version và token budget.
+**Do not claim Session Memory automatically guarantees the model remembers every detail accurately.** Event log and view are two separate layers; evaluate summaries, provenance, versioning, and token budgets.
 
-## 15. Concurrent requests và lost update
+## 15. Concurrent Requests and Lost Updates
 
-Hai HTTP requests với cùng conversation ID có thể chạy song song:
+Two HTTP requests with the same conversation ID can run concurrently:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Request A
     participant R as Repository
     participant B as Request B
-    A->>R: Đọc history H0
+    A->>R: Read history H0
     R-->>A: H0
-    B->>R: Đọc history H0
+    B->>R: Read history H0
     R-->>B: H0
-    A->>A: Gọi model, tạo A1
-    B->>B: Gọi model, tạo B1
+    A->>A: Call model, produce A1
+    B->>B: Call model, produce B1
     A->>R: saveAll(H0+A1)
     B->>R: saveAll(H0+B1)
-    Note over R: Writer sau có thể làm mất A1
+    Note over R: Later writer can overwrite A1
 ~~~
 
-Trong API truyền thống, `ChatMemoryRepository.saveAll(id, messages)` **thay thế danh sách message**, không phải phép append có expectedVersion. Việc một repository có transaction hoặc map thread-safe không tự giải quyết chu kỳ **đọc → model → ghi** của hai request.
+In the traditional API, `ChatMemoryRepository.saveAll(id, messages)` **replaces the message list**, rather than performing an append with an expectedVersion. Having a transactional repository or thread-safe map does not by itself solve the **read → model → write** cycle across two requests.
 
-### 15.1. Chẩn đoán
+### 15.1. Diagnosis
 
-- Dữ kiện A **có ngay sau lượt A**, nhưng biến mất sau khi B kết thúc?
-- Có hai request cùng ID đang active trong log attempt?
-- Hai pod có cùng write/read history snapshot?
-- Có retry vô điều kiện toàn bộ `ChatClient.call()`?
-- Có request DELETE hoặc `clear(id)` chạy lúc generation đang diễn ra?
+- Fact A **was present right after turn A**, then vanished after B finished?
+- Are two requests with the same ID active in attempt logs?
+- Did two pods read/write the same history snapshot?
+- Is there an unconditional retry around the entire `ChatClient.call()`?
+- Did a DELETE or `clear(id)` request run while generation was in progress?
 
-### 15.2. Hướng xử lý
+### 15.2. Remediation
 
-- Tuần tự hóa **toàn bộ turn theo conversation ID**.
-- Với một JVM, có thể dùng lock theo ID; với nhiều instance, dùng queue/durable ownership/lease và fencing phù hợp.
-- Không dùng `ReentrantLock` rồi `unlock` trên một thread Reactor khác; streaming cần async permit/queue giữ quyền tới complete/error/cancel.
-- Dùng attempt ID, idempotency key và backend version/CAS nếu có.
-- Với Session Memory, `SessionRepository.appendEvents(..., expectedVersion)` phát hiện tranh chấp event version, nhưng vẫn cần serialize nếu lượt B phải **thấy** A trước khi model trả lời.
+- Serialize **the entire turn per conversation ID**.
+- On a single JVM, a per-ID lock may suffice; across multiple instances, use queues, durable ownership/leases, and appropriate fencing.
+- Do not acquire a `ReentrantLock` and `unlock` on a different Reactor thread; streaming needs an async permit/queue held until complete/error/cancel.
+- Use attempt IDs, idempotency keys, and backend versioning/CAS where available.
+- With Session Memory, `SessionRepository.appendEvents(..., expectedVersion)` detects event version conflicts, though serialization is still needed if turn B must **see** A before the model answers.
 
-**Không tự retry cả turn khi commit conflict:** model và tool có thể đã tạo side effects, chi phí và câu trả lời khác. Phải xác minh trạng thái rồi quyết định có sinh lại hay từ chối.
+**Do not blindly retry the whole turn on commit conflict:** the model and tools may already have caused side effects, cost, and a different answer. Inspect state first before deciding to regenerate or reject.
 
-## 16. Người dùng xóa, TTL hoặc retention khiến memory “quên”
+## 16. User Deletion, TTL, or Retention Causing Memory to “Forget”
 
-Những trường hợp không liên quan đến lỗi của Advisor:
+Cases unrelated to an Advisor bug:
 
-- Backend cấu hình TTL (ví dụ Redis/Cassandra) và message đã hết hạn.
-- Scheduler dọn conversation cũ.
-- User đổi tài khoản/tenant nên không còn được truy cập conversation.
-- API `chatMemory.clear(id)` được gọi khi đóng phiên, dù sản phẩm định tiếp tục hôm sau.
-- UI tạo cuộc trò chuyện mới nhưng vẫn hiển thị transcript cũ từ frontend cache.
-- Thao tác DELETE hoàn tất, nhưng client vẫn gửi conversation ID cũ.
-- Outbox/Vector Store bị dọn bởi retention riêng, không đồng bộ với ChatMemory.
+- The backend configures a TTL (e.g., Redis/Cassandra) and messages expired.
+- A scheduler purged old conversations.
+- The user switched accounts/tenants and no longer has access to the conversation.
+- `chatMemory.clear(id)` was called on session close, even though the product expected continuation the next day.
+- The UI created a new conversation while still displaying old transcripts from frontend cache.
+- A DELETE operation completed, yet the client kept sending the old conversation ID.
+- Outbox/Vector Store was purged by a separate retention policy out of sync with ChatMemory.
 
-**Không tắt kiểm soát quyền hay khôi phục dữ liệu đã xóa để “sửa lỗi quên”.** Nếu dữ liệu đã hết thời hạn hoặc bị xóa hợp lệ, trợ lý phải phản ánh không còn ngữ cảnh; tạo conversation mới khi được phép.
+**Never disable authorization checks or restore deleted data to “fix forgetting”.** Once data has expired or been legitimately deleted, the assistant must reflect that context is gone; start a new conversation when permitted.
 
-### 16.1. Race giữa DELETE và streaming
+### 16.1. Race Between DELETE and Streaming
 
 ~~~text
-T1: Assistant đang stream.
-T2: User xóa conversation.
-T3: Repository đã xóa dữ liệu.
-T4: Stream cũ hoàn tất, Advisor lại saveAll vào conversation ID.
+T1: Assistant is streaming.
+T2: User deletes the conversation.
+T3: Repository deletes the data.
+T4: Old stream completes, Advisor calls saveAll on the conversation ID again.
 ~~~
 
-Kết quả có thể khiến lịch sử **tái xuất hiện**. Cần trạng thái `DELETING/DELETED` và chặn stale writers; API DELETE phải phối hợp cùng cơ chế điều phối theo conversation ID. Không để `doFinally` tự xóa memory sau mỗi request thành công.
+This can cause deleted history to **reappear**. Track `DELETING/DELETED` states and fence stale writers; the DELETE API must coordinate with per-conversation-ID serialization. Never put memory deletion into `doFinally` after every successful request.
 
-## 17. Quyền riêng tư và giới hạn khi quan sát
+## 17. Privacy and Observability Boundaries
 
-Để chẩn đoán “quên” cần số liệu nhưng không nhất thiết phải xem nội dung chat thật. Các log sau rất nguy hiểm:
+Diagnosing “forgetting” requires metrics, not necessarily viewing real chat content. The following logs are dangerous:
 
 ~~~java
-// KHÔNG NÊN trong production:
+// DO NOT DO THIS in production:
 log.info("chat history={}", chatMemory.get(id));
 log.info("prompt={}", request);
 log.debug("assistant response={}", response);
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~text
 operation=memory.read
@@ -651,9 +651,9 @@ instance_group=chat-service
 trace_id=<opaque id>
 ~~~
 
-Không dùng `conversationId` raw làm metric label; có thể tạo high cardinality và rò định danh. Không log exception message/stack trace chứa payload trước khi áp dụng redaction.
+Do not use raw `conversationId` as a metric label; it creates high cardinality and leaks identifiers. Do not log exception messages or stack traces containing payloads before redaction.
 
-Theo tài liệu Spring AI Observability, logging **nội dung prompt/completion mặc định tắt**. Một vài property cần kiểm tra:
+Per Spring AI Observability documentation, logging **prompt/completion content is off by default**. A few properties to verify:
 
 ~~~yaml
 spring:
@@ -668,47 +668,47 @@ spring:
         log-completion: false
 ~~~
 
-Việc đặt các giá trị false không tự tắt HTTP access logs, gateway/APM, custom Advisor logging hoặc tool result logs. Nếu cần kiểm tra nội dung thực, dùng **dữ liệu canary giả trong môi trường test cô lập**, không bật raw production prompt.
+Setting these to false does not automatically disable HTTP access logs, gateway/APM capture, custom Advisor logging, or tool result logs. When you must inspect actual content, use **synthetic canary data in an isolated test environment** rather than enabling raw production prompts.
 
-### 17.1. Diagnostics cũng phải kiểm tra quyền
+### 17.1. Diagnostics Must Enforce Authorization Too
 
-Một endpoint debug cho phép `GET /conversation/{id}/memory` sẽ tạo lỗ hổng nếu không kiểm tra owner/tenant. Với sản phẩm đa người dùng, chỉ cho kỹ sư được phép xem metadata cần thiết, có audit, giới hạn thời gian và không cung cấp một cổng đọc mọi conversation ID.
+A debug endpoint exposing `GET /conversation/{id}/memory` creates a vulnerability if it skips owner/tenant verification. In multi-user products, grant authorized engineers only the metadata they need, with auditing, time limits, and no open endpoint to read arbitrary conversation IDs.
 
-## 18. Runbook 10 phút theo thứ tự xác minh
+## 18. 10-Minute Verification Runbook in Order
 
-Dùng thứ tự này cho một sự cố không liên quan tới quyền xóa/retention:
+Follow this order for an incident unrelated to deletion/retention permissions:
 
-| Bước | Phép kiểm tra | Nếu thất bại |
+| Step | Check | If it fails |
 |---:|---|---|
-| 1 | Xác minh actor có quyền trên ID; ID trùng giữa A và B | Sửa lifecycle ID/permission |
-| 2 | Xác nhận endpoint B dùng đúng bean ChatClient | Sửa `@Qualifier`, wiring, bỏ ChatModel path nhầm |
-| 3 | Xác nhận ChatClient có `MessageChatMemoryAdvisor` | Thêm đúng Advisor trong builder |
-| 4 | Kiểm tra backend repository thực tế | Sửa RAM vs JDBC/profile/schema/pod |
-| 5 | Sau lượt A, đọc `ChatMemory.get(id)` an toàn | Điều tra write, cancel, eviction, clear |
-| 6 | Trước lượt B, đọc cùng ID tại cùng backend | Điều tra ID change, TTL, persistence, wrong instance |
-| 7 | So `maxMessages` và vị trí turn chứa dữ kiện | Tăng window hoặc dùng summary/semantic retrieval |
-| 8 | Dùng fake model/trace test để thấy prompt thực | Kiểm tra Advisor order, prompt mutation, token |
-| 9 | Nếu có tool/vector/session, kiểm tra cơ chế tương ứng | Tool transcript, similarity, active view/compaction |
-| 10 | Test hai lượt cùng ID và các lượt concurrent | Thêm regression test, metric và ownership |
+| 1 | Verify actor owns ID; ID matches between A and B | Fix ID lifecycle/permissions |
+| 2 | Confirm endpoint B uses the right ChatClient bean | Fix `@Qualifier`, wiring, remove stray ChatModel path |
+| 3 | Confirm ChatClient has `MessageChatMemoryAdvisor` | Add the right Advisor in the builder |
+| 4 | Inspect the actual repository backend | Fix RAM vs. JDBC/profile/schema/pod |
+| 5 | After turn A, safely read `ChatMemory.get(id)` | Investigate write, cancel, eviction, clear |
+| 6 | Before turn B, read the same ID from the same backend | Investigate ID change, TTL, persistence, wrong instance |
+| 7 | Compare `maxMessages` and the turn position of the fact | Widen window or add summary/semantic retrieval |
+| 8 | Use a fake model/trace test to inspect the real prompt | Check Advisor order, prompt mutation, tokens |
+| 9 | If using tools/vector/session, check that mechanism | Tool transcript, similarity, active view/compaction |
+| 10 | Test two turns on one ID and concurrent turns | Add regression tests, metrics, ownership |
 
-**Khi repository không sẵn sàng**, trước hết báo rõ đây là lỗi truy xuất, không “sửa” bằng cách trả history rỗng. **Khi dữ liệu bị xóa theo yêu cầu**, không tự khôi phục để thử.
+**When the repository is unavailable**, report the retrieval failure clearly rather than “fixing” it by returning an empty history. **When data was deleted on request**, do not restore it just to test.
 
-### 18.1. Dấu hiệu giúp khoanh vùng ngay
+### 18.1. Symptoms That Isolate the Layer Immediately
 
-- “Mất sau restart” → in-memory/default repository hoặc migration.
-- “Chỉ mất trên một pod” → instance-local store/cấu hình khác.
-- “Mất sau 10–20 message” → maxMessages/turn-boundary eviction.
-- “Chỉ mất khi stream bị Stop” → cancellation/commit path.
-- “Chỉ mất dữ liệu tool JSON” → mặc định memory outside tool loop hoặc repository filter.
-- “Kho có dữ liệu nhưng model không thấy” → wrong ChatClient, order hoặc prompt view.
-- “Chỉ hỏi gián tiếp mới quên” → vector similarity/topK/filter.
-- “Mất khi 2 request đồng thời” → lost update/sequence.
-- “Mất sau nâng cấp 2.1” → chưa migrate chat memory sang session memory.
-- “UI có lịch sử nhưng model không biết” → transcript khác active memory.
+- “Lost after restart” → in-memory/default repository or migration.
+- “Lost only on one pod” → instance-local store / mismatched config.
+- “Lost after 10–20 messages” → `maxMessages`/turn-boundary eviction.
+- “Lost only when stream is Stopped” → cancellation/commit path.
+- “Lost only tool JSON data” → default memory outside tool loop or repository filter.
+- “Data is in store but model doesn't see it” → wrong ChatClient, order, or prompt view.
+- “Forgotten only on indirect questions” → vector similarity/topK/filter.
+- “Lost on 2 concurrent requests” → lost update / sequencing.
+- “Empty memory right after 2.1 upgrade” → ChatMemory not migrated to Session Memory.
+- “UI shows history but model doesn't know it” → transcript differs from active memory.
 
-## 19. JUnit: xác minh window và conversation isolation không cần model thật
+## 19. JUnit: Verifying Window and Conversation Isolation Without a Real Model
 
-Bắt đầu từ `ChatMemory` để tách lỗi storage/window khỏi model:
+Start at `ChatMemory` to separate storage/window bugs from the model:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -736,7 +736,7 @@ class ChatMemoryRegressionTest {
 
         memory.add(id, List.of(
             new UserMessage("COURSE_LIMIT_35_MIN"),
-            new AssistantMessage("Đã nhận mã.")
+            new AssistantMessage("Code received.")
         ));
 
         List<Message> messages = memory.get(id);
@@ -778,196 +778,196 @@ class ChatMemoryRegressionTest {
 
         List<Message> kept = memory.get(id);
 
-        // Với hành vi turn-boundary của Spring AI 2.1:
+        // With Spring AI 2.1 turn-boundary behavior:
         assertEquals(4, kept.size());
         assertEquals("Q2", kept.get(0).getText());
     }
 }
 ~~~
 
-**Test cuối phụ thuộc phiên bản:** nếu dùng Spring AI cũ có chính sách eviction khác, cần kiểm chứng implementation. Dù vậy, nó là regression test hữu ích để tránh nhầm `maxMessages` với số lượt.
+**The last test depends on version:** if using an older Spring AI with a different eviction policy, verify the implementation. Still, it is a useful regression test to avoid confusing `maxMessages` with turn count.
 
-### 19.1. Kiểm thử ChatClient + Advisor ở tầng integration
+### 19.1. Integration Testing ChatClient + Advisor
 
-Thêm một **fake ChatModel** hỗ trợ `call()` trong môi trường test (không cần API key), cấu hình ChatClient có Memory Advisor và cùng repository:
+Add a **fake ChatModel** supporting `call()` in the test environment (no API key needed), configure ChatClient with the Memory Advisor and the same repository:
 
-1. Lượt 1 gửi `COURSE_LIMIT_35_MIN`, fake model trả lời bất kỳ.
-2. Kiểm tra `chatMemory.get(id)` có message mới.
-3. Lượt 2 dùng **cùng ID**.
-4. Fake model lưu **chỉ số, role và marker giả** trong `Prompt` được nhận để test assert lịch sử có mặt.
-5. Thử đổi ID: marker không được xuất hiện.
-6. Thử bỏ Advisor: marker không được tự gửi tới model.
-7. Thử `maxMessages` nhỏ: marker cũ bị loại theo đúng chính sách.
-8. Thử provider lỗi/stream cancel: đọc lại repository theo lifecycle thực.
+1. Turn 1 sends `COURSE_LIMIT_35_MIN`, fake model returns any reply.
+2. Verify `chatMemory.get(id)` contains the new messages.
+3. Turn 2 uses the **same ID**.
+4. Fake model records **indices, roles, and synthetic markers** in the received `Prompt` so the test asserts history is present.
+5. Try changing the ID: the marker must not appear.
+6. Try removing the Advisor: the marker must not be sent to the model automatically.
+7. Try a small `maxMessages`: old markers are evicted according to policy.
+8. Try provider error/stream cancel: inspect the repository according to the real lifecycle.
 
-**Đừng chỉ assert model trả đúng marker**, vì mô hình thật có tính ngẫu nhiên. Cần assert dữ liệu thực tới model rồi mới kiểm tra chất lượng diễn giải.
+**Do not only assert that the model echoes the marker**, because real models are stochastic. Assert the actual payload reaching the model first, then evaluate phrasing quality.
 
-## 20. JUnit: chứng minh lost update và sai ID trong ứng dụng
+## 20. JUnit: Proving Lost Updates and Wrong IDs in the Application
 
-Một lỗi race có thể tái hiện mà không cần model thật bằng repository giả lưu snapshot:
+A race bug can be reproduced without a real model using a fake repository that stores snapshots:
 
 ~~~text
 1. Stored history = H0.
-2. Worker A đọc H0; Worker B cũng đọc H0.
-3. A chuẩn bị H0 + A.
-4. B chuẩn bị H0 + B.
+2. Worker A reads H0; Worker B also reads H0.
+3. A prepares H0 + A.
+4. B prepares H0 + B.
 5. A saveAll(H0 + A).
 6. B saveAll(H0 + B).
-7. Repository cuối chỉ còn H0 + B.
+7. Final repository only has H0 + B.
 ~~~
 
-Để sửa, phải serialize **chu kỳ đọc → xử lý → ghi** theo conversation ID, không chỉ lock quanh `saveAll`. Với nhiều JVM, `synchronized` hay `ReentrantLock` cục bộ không đủ.
+To fix this, serialize the **read → process → write** cycle per conversation ID, not just the lock around `saveAll`. Across multiple JVMs, local `synchronized` or `ReentrantLock` is insufficient.
 
-Các regression tests nên có:
+Recommended regression tests:
 
-| Test | Bằng chứng cần kiểm |
+| Test | Evidence to verify |
 |---|---|
-| Same ID, same repository | Lượt B đọc được dữ liệu A sau commit |
-| Different ID | Không có rò memory chéo scope |
-| Same ID, different JVM | Backend bền vững thật sự chia sẻ dữ liệu |
-| Parallel turns | Không lost update hoặc đảo thứ tự ngoài chính sách |
-| Retry sau timeout | Không gọi model/tool hai lần không chủ ý |
-| DELETE trong khi stream | Không có message bị ghi lại sau delete |
-| Raw tool output lớn | Default Advisor không nhân bản tool JSON vào memory |
-| Session compaction | Ngoại lệ/số liệu quan trọng còn trong active view |
-| Vector recall | Đúng tenant, đúng nguồn, đúng similarity và topK |
-| Memory storage failure | Báo lỗi, không coi là “new conversation” |
+| Same ID, same repository | Turn B reads A's data after commit |
+| Different ID | No cross-scope memory leakage |
+| Same ID, different JVM | Persistent backend truly shares data |
+| Parallel turns | No lost updates or unexpected reordering |
+| Retry after timeout | Model/tools not unintentionally called twice |
+| DELETE during stream | No messages written back after delete |
+| Large raw tool output | Default Advisor does not duplicate tool JSON into memory |
+| Session compaction | Key exceptions/figures remain in active view |
+| Vector recall | Right tenant, source, similarity, and topK |
+| Memory storage failure | Reports error, does not treat as “new conversation” |
 
-## 21. Bộ nhớ vẫn đầy đủ nhưng mô hình suy luận sai
+## 21. Memory Is Complete, Yet the Model Reasons Incorrectly
 
-Khi chứng minh dữ liệu **đã có trong model prompt**, mới tập trung vào model behavior:
+Only once you prove the data **is already in the model prompt** should you focus on model behavior:
 
-### 21.1. Dữ liệu cũ mâu thuẫn bản mới
+### 21.1. Old Data Contradicts Newer Facts
 
 ~~~text
-Lượt 1: "Tôi học 30 phút mỗi tối."
-Lượt 5: "Bắt đầu từ tuần sau, tôi học 45 phút."
-Lượt 6: "Tôi học bao lâu?"
+Turn 1: "I study 30 minutes each evening."
+Turn 5: "Starting next week, I'll study 45 minutes."
+Turn 6: "How long do I study?"
 ~~~
 
-Nếu prompt chứa cả hai giá trị mà không có thông tin “tuần nào là hiện tại”, model có thể chọn sai. Xử lý bằng summary/metadata có **thời điểm hiệu lực** và quy tắc khi user sửa dữ kiện.
+If the prompt contains both values without indicating “which week is current”, the model may pick the wrong one. Handle this with summaries/metadata carrying **effective timestamps** and rules when the user updates facts.
 
-### 21.2. Câu hỏi không chỉ rõ tham chiếu
+### 21.2. Ambiguous Reference in Question
 
-“Cái đó vẫn như cũ chứ?” có thể tham chiếu nhiều thực thể. Không nên coi mọi trường hợp model hỏi lại là quên. Nếu chi tiết quan trọng chưa rõ, hỏi lại người dùng có thể tốt hơn đoán.
+“Is that still the same?” can refer to multiple entities. Do not treat every clarifying question from the model as forgetting. When an important detail is ambiguous, asking the user may be better than guessing.
 
-### 21.3. Lịch sử có nhiều tài liệu gây nhiễu
+### 21.3. History Has Too Much Noisy Content
 
-Nếu RAG hoặc tool trả 100 KB log và nhiều tài liệu tương tự, thông tin ngắn ở lịch sử dễ bị chìm. Dùng giới hạn token, lọc nguồn, loại trùng và tóm tắt ngắn có kiểm chứng thay vì cứ tăng `maxMessages`.
+If RAG or a tool returns 100 KB of logs and many similar documents, short facts in history are easily buried. Use token limits, source filtering, deduplication, and short verified summaries rather than just raising `maxMessages`.
 
-### 21.4. Model/provider không nhận đủ role hoặc context
+### 21.4. Model/Provider Does Not Support All Roles or Context
 
-`MessageChatMemoryAdvisor` đưa lịch sử thành typed messages. Một số model/provider có yêu cầu riêng cho role/tool messages hoặc độ dài. Với một model không hỗ trợ định dạng, kiểm tra adapter và lỗi request; không tự chuyển dữ liệu nhạy cảm thành system prompt text hoặc bỏ ranh giới role.
+`MessageChatMemoryAdvisor` passes history as typed messages. Some models/providers have specific constraints on roles, tool messages, or length. If a model does not support a format, check the adapter and request errors; do not convert sensitive data into system prompt text or strip role boundaries.
 
-**Không có bảo đảm rằng LLM sẽ luôn trích xuất đúng mọi chi tiết đã thấy**. Thiết kế production nên có nguồn sự thật có cấu trúc cho các quyết định quan trọng, thay vì buộc model phải nhớ chính xác từ history dài.
+**There is no guarantee an LLM will always extract every detail it saw.** Production designs should keep a structured source of truth for critical decisions instead of forcing the model to recall accurately from long history.
 
-## 22. Ma trận nguyên nhân → bằng chứng → sửa
+## 22. Cause → Evidence → Fix Matrix
 
-| Triệu chứng | Bằng chứng xác nhận | Hướng sửa |
+| Symptom | Confirming evidence | Fix direction |
 |---|---|---|
-| Mỗi câu hỏi như chat mới | ID khác hoặc repo mới mỗi request | Giữ ID ổn định, sửa bean lifecycle |
-| Mất sau restart | Repo RAM, không có bản ghi bền vững | Chọn JDBC/session store, kiểm tra config |
-| Mất sau deploy nhiều pod | Pod dùng map riêng | Dùng backend chia sẻ theo đúng tenant |
-| Có data trong repo nhưng không trong prompt | Client khác, order hoặc prompt mutation | Kiểm tra đúng đường ChatClient/fake model |
-| Mất dữ kiện cũ sau nhiều lượt | `maxMessages` nhỏ hoặc compaction | Window/summarization/semantic memory |
-| Lượt mới nhớ sai sau tool calling | Tool result không được lưu trong default memory | Summary tool final hoặc session events |
-| Chỉ mất trong stream | Cancel, error, thiếu finish/commit | Test streaming lifecycle |
-| Chỉ quên khi 2 lượt gửi cùng lúc | `saveAll` lost update | Serialize per conversation, version control |
-| Vector Store chứa dữ liệu nhưng không recall | filter/topK/similarity/index lag | Test retrieval và quyền |
-| Nâng cấp 2.1 xong memory rỗng | ChatMemory và Session dùng kho khác | Migrate dữ liệu, đổi API đúng cách |
-| Memory có marker nhưng LLM không nhắc lại | Model reasoning hoặc context overload | Prompt/evaluation và dữ liệu có cấu trúc |
-| Một user “nhớ” dữ kiện user khác | ID chung hoặc thiếu permission | Cách ly tenant và chặn truy cập |
-| Câu trả lời còn trên UI nhưng storage rỗng | UI transcript không đồng bộ với memory | Phân biệt store và commit status |
-| Backend timeout nhưng lịch sử “trống” | Catch lỗi và trả `List.of()` | Phân loại UNAVAILABLE, fail safely |
+| Every question acts like a new chat | Different ID or new repo per request | Keep stable ID, fix bean lifecycle |
+| Lost after restart | In-memory repo, no persistent records | Pick JDBC/session store, check config |
+| Lost after multi-pod deploy | Pods use separate maps | Use shared backend with proper tenant isolation |
+| Data in repo but missing from prompt | Different Client, order, or prompt mutation | Trace exact ChatClient path / fake model |
+| Old facts lost after several turns | Small `maxMessages` or compaction | Window/summarization/semantic memory |
+| New turn misremembers after tool calling | Tool results not saved in default memory | Summarize tools in final reply or session events |
+| Lost only when streaming | Cancel, error, missing finish/commit | Test streaming lifecycle |
+| Forgotten only on concurrent turns | `saveAll` lost update | Serialize per conversation, version control |
+| Vector Store has data but no recall | filter/topK/similarity/index lag | Test retrieval and permissions |
+| Empty memory after 2.1 upgrade | ChatMemory and Session use different stores | Migrate data, update API properly |
+| Memory has marker but LLM doesn't mention it | Model reasoning or context overload | Prompt/evaluation and structured data |
+| One user “remembers” another user's facts | Shared ID or missing authorization | Isolate tenants and enforce access control |
+| Answer visible in UI but storage is empty | UI transcript out of sync with memory | Distinguish UI store from commit status |
+| Backend timeout makes history look “empty” | Exception caught and `List.of()` returned | Classify UNAVAILABLE, fail safely |
 
-## 23. Bài tập thực hành
+## 23. Hands-On Exercises
 
-### Bài A — Tìm lỗi conversation ID
+### Exercise A — Find the Conversation ID Bug
 
-Tạo endpoint demo dùng `UUID.randomUUID()` mỗi request, sau đó thay bằng ID tạo một lần cho conversation. Gửi hai lượt với marker giả, so sánh memory view.
+Create a demo endpoint using `UUID.randomUUID()` per request, then replace it with an ID created once per conversation. Send two turns with a synthetic marker and compare memory views.
 
-**Tiêu chí đạt:** chỉ ra đúng chỗ tạo ID mới và giải thích vì sao cả hai lượt đều trả HTTP thành công nhưng không cùng history.
+**Pass criteria:** pinpoint where the new ID was generated and explain why both turns returned HTTP success without sharing history.
 
-### Bài B — Cắt cửa sổ
+### Exercise B — Window Eviction
 
-Tạo `MessageWindowChatMemory` với `maxMessages(5)`, thêm ba lượt `Q1/A1, Q2/A2, Q3/A3`. Đọc `get(id)`, ghi lại số message và dữ kiện bị loại.
+Create `MessageWindowChatMemory` with `maxMessages(5)`, add three turns `Q1/A1, Q2/A2, Q3/A3`. Read `get(id)`, and record the message count and evicted facts.
 
-**Tiêu chí đạt:** không nhầm maxMessages với maxTurns; giải thích được ranh giới lượt.
+**Pass criteria:** do not confuse `maxMessages` with `maxTurns`; explain turn boundaries.
 
-### Bài C — RAM so với persistent
+### Exercise C — RAM vs. Persistent
 
-Chạy một bài test với `InMemoryChatMemoryRepository`, tạo memory mới để mô phỏng restart. So sánh với một JDBC repository test được cấu hình bền vững ở môi trường riêng.
+Run a test with `InMemoryChatMemoryRepository` and instantiate a new memory to simulate a restart. Compare with a persistent JDBC repository test configured in an isolated environment.
 
-**Tiêu chí đạt:** hiểu phạm vi lưu và không suy rằng persist được giữa hai JVM chỉ vì cùng conversation ID.
+**Pass criteria:** understand storage scope and never assume persistence across two JVMs just because they share a conversation ID.
 
-### Bài D — Tool calling
+### Exercise D — Tool Calling
 
-Cho tool giả trả `BUILD_STATUS=SUCCESS` kèm một log dài. Sau tool loop, đọc message memory và xác định liệu raw tool response có được lưu hay không. Sau đó thử Session Memory trong môi trường hỗ trợ.
+Have a mock tool return `BUILD_STATUS=SUCCESS` along with a long log. After the tool loop, read message memory and verify whether the raw tool response was stored. Then try Session Memory in a supported environment.
 
-**Tiêu chí đạt:** phân biệt “assistant trả summary” với “lưu toàn bộ tool transcript”, không ghi JSON khổng lồ vào memory vô điều kiện.
+**Pass criteria:** distinguish “assistant returns summary” from “storing the full tool transcript”, avoiding dumping huge JSON unconditionally into memory.
 
-### Bài E — Streaming cancel
+### Exercise E — Streaming Cancel
 
-Dùng fake streaming model phát hai chunk rồi cancel/error. Kiểm tra memory sau khi luồng dừng và so với `call()` thành công.
+Use a fake streaming model to emit two chunks and then cancel/error. Inspect memory after the stream stops and compare against a successful `call()`.
 
-**Tiêu chí đạt:** không hứa message assistant đã commit khi stream chỉ phát vài chunk.
+**Pass criteria:** never assume the assistant message committed just because a stream emitted a few chunks.
 
-### Bài F — Vector semantic recall
+### Exercise F — Vector Semantic Recall
 
-Index message giả có ngoại lệ “thứ Sáu 10 phút”, hỏi lại bằng hai dạng câu hỏi khác nhau. Quan sát filter, topK và provenance của kết quả; không đưa dữ liệu tenant khác vào kết quả.
+Index synthetic messages containing the exception “Friday 10 minutes”, then query using two different phrasings. Observe filters, `topK`, and result provenance; ensure no other tenant's data enters results.
 
-**Tiêu chí đạt:** chứng minh similarity retrieval có thể bỏ sót dù document vẫn tồn tại.
+**Pass criteria:** demonstrate that similarity retrieval can miss a document even when it exists.
 
-### Bài G — Chẩn đoán không lộ PII
+### Exercise G — PII-Free Diagnostics
 
-Thiết kế dashboard chỉ có request trace ID an toàn, message counts, role counts, store type, latency, errors, eviction và last commit status. Sử dụng canary giả trong môi trường test để kiểm tra prompt.
+Design a dashboard containing only safe request trace IDs, message counts, role counts, store type, latency, errors, eviction, and last commit status. Use a synthetic canary in a test environment to inspect prompts.
 
-**Tiêu chí đạt:** từ dashboard xác định được tầng lỗi mà không xuất raw prompt/response ở production.
+**Pass criteria:** isolate the failing layer from the dashboard without exposing raw prompts/responses in production.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao LLM không nhớ các model calls trước nếu ứng dụng không đưa lại ngữ cảnh?
-2. Khác nhau giữa ChatMemory, ChatMemoryRepository và transcript là gì?
-3. Vì sao chỉ có `ChatMemory` bean không chứng minh endpoint đã chạy Memory Advisor?
-4. `ChatMemory.CONVERSATION_ID` phải được truyền ở đâu?
-5. Tại sao biến mẫu `{id}` không thay thế Advisor context param?
-6. Lý do nào khiến in-memory repository quên sau restart hoặc đổi pod?
-7. `maxMessages(20)` nghĩa là 20 messages hay 20 turns?
-8. Vì sao cắt theo turn boundary có thể để ít message hơn max?
-9. Khi nào nên dùng summary/semantic memory thay vì chỉ tăng window?
-10. Memory Advisor mặc định lưu tool-call response chi tiết không?
-11. Repository JDBC truyền thống có hỗ trợ mọi tool messages không?
-12. Vì sao tạo `Flux` chưa chứng minh memory đã được ghi?
-13. Làm gì khi source error xuất hiện sau vài chunk?
-14. `VectorStoreChatMemoryAdvisor` khác RAG Advisor như thế nào?
-15. Vì sao một Document đã được index chưa chắc xuất hiện trong recall?
-16. Session event log có thể chứa dữ kiện nhưng active view không chứa không?
-17. Khi hai requests cùng ID chạy song song, lỗi lost update hình thành ra sao?
-18. Vì sao không bật raw prompt logging trong production để debug?
-19. Nếu model đã nhận marker nhưng trả sai, bước kiểm tra tiếp theo là gì?
-20. Những nguồn dữ liệu nào cần rà soát khi user xóa conversation?
+1. Why don't LLMs remember previous model calls if the application doesn't resend context?
+2. What is the difference between ChatMemory, ChatMemoryRepository, and a transcript?
+3. Why does having a `ChatMemory` bean not prove an endpoint ran the Memory Advisor?
+4. Where must `ChatMemory.CONVERSATION_ID` be passed?
+5. Why doesn't a `{id}` template variable replace the Advisor context param?
+6. Why does an in-memory repository forget after a restart or pod change?
+7. Does `maxMessages(20)` mean 20 messages or 20 turns?
+8. Why can turn-boundary eviction leave fewer messages than max?
+9. When should you use summaries/semantic memory instead of only increasing the window?
+10. Does the default Memory Advisor save detailed tool-call responses?
+11. Does the traditional JDBC repository support all tool messages?
+12. Why does creating a `Flux` not prove memory was written?
+13. What happens if a source error occurs after a few chunks?
+14. How does `VectorStoreChatMemoryAdvisor` differ from a RAG Advisor?
+15. Why might an indexed Document fail to appear in recall?
+16. Can a session event log contain a fact that is absent from the active view?
+17. When two requests with the same ID run concurrently, how does a lost update happen?
+18. Why shouldn't raw prompt logging be enabled in production for debugging?
+19. If the model received the marker yet answered wrong, what is the next check?
+20. Which data stores must be reviewed when a user deletes a conversation?
 
-## 24. Tổng kết
+## 24. Summary
 
-Khi mô hình **quên thông tin dù đã gắn Memory Advisor**, hãy truy dấu theo chuỗi:
+When a model **forgets information despite having a Memory Advisor attached**, trace the chain in order:
 
-**ChatClient được gọi → Advisor được thực thi → conversation ID đúng → repository/active view có dữ liệu → prompt thực sự chứa lịch sử → model suy luận đúng.**
+**ChatClient called → Advisor executed → correct conversation ID → repository/active view has data → prompt actually contains history → model reasons accurately.**
 
-Sửa theo bằng chứng, không theo phỏng đoán. Lỗi thường gặp là dùng sai ID, tạo memory RAM mới cho mỗi request, deploy nhiều pod không có shared repository, giới hạn `maxMessages` khiến dữ kiện cũ bị eviction, stream bị cancel trước commit, hoặc nhầm rằng tool results/RAG documents tự được lưu vào chat memory.
+Fix based on evidence, not guesswork. Common bugs include using the wrong ID, creating a fresh RAM memory per request, deploying multiple pods without a shared repository, `maxMessages` evicting older facts, streams cancelling before commit, or assuming tool results and RAG documents are automatically saved into chat memory.
 
-Trong Spring AI 2.1, `MessageChatMemoryAdvisor` mặc định chỉ lưu user và assistant cuối ở ngoài tool loop; `VectorStoreChatMemoryAdvisor` tìm ký ức theo tương đồng; Session Memory tách event log khỏi active context view. **Mỗi cơ chế có một lý do riêng khiến dữ kiện không xuất hiện ở lượt sau**, nên phải quan sát đúng tầng.
+In Spring AI 2.1, `MessageChatMemoryAdvisor` defaults to saving only the user and final assistant messages outside the tool loop; `VectorStoreChatMemoryAdvisor` recalls memories by similarity; Session Memory separates the event log from the active context view. **Each mechanism has its own distinct reason why a fact might not appear on the next turn**, so you must inspect the right layer.
 
-Nếu history vào prompt nhưng model vẫn trả sai, hãy đánh giá mâu thuẫn dữ kiện, context budget, compaction và chất lượng model. Đồng thời duy trì phân quyền theo user/tenant, bảo vệ dữ liệu log, đảm bảo commit/đồng thời và không phục hồi trái phép những dữ liệu đã được xóa.
+If history enters the prompt yet the model still answers wrongly, evaluate conflicting facts, context budget, compaction, and model quality. Also maintain user/tenant authorization, protect log data, ensure commit/concurrency safety, and never unlawfully restore deleted data.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, conversation IDs, repository, turn-boundary eviction và lộ trình Session Memory.
-- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient`, prompt template, Advisor context và streaming.
-- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): order, `MessageChatMemoryAdvisor` và `VectorStoreChatMemoryAdvisor`.
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vị trí Memory Advisor so với ToolCallingAdvisor và lưu intermediate tool messages.
-- [Spring AI 2.1 — Session Memory Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, session ID, active view, compaction và tool loop.
-- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, repository và context view.
-- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics, tracing, logging prompt/completion mặc định tắt.
-- [Spring AI 2.1 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): query, metadata filter và indexing.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): yêu cầu conversation ID tường minh và API thay đổi qua phiên bản.
-- [Project Reactor — Flux](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): subscription, error, cancel và lifecycle khi streaming.
+- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, conversation IDs, repositories, turn-boundary eviction, and the Session Memory roadmap.
+- [Spring AI 2.1 — ChatClient API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): `ChatClient`, prompt templates, Advisor context, and streaming.
+- [Spring AI 2.1 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): order, `MessageChatMemoryAdvisor`, and `VectorStoreChatMemoryAdvisor`.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): Memory Advisor placement relative to ToolCallingAdvisor and storing intermediate tool messages.
+- [Spring AI 2.1 — Session Memory Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, session ID, active view, compaction, and the tool loop.
+- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): event log, repository, and context view.
+- [Spring AI 2.1 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics, tracing, prompt/completion logging off by default.
+- [Spring AI 2.1 — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): queries, metadata filters, and indexing.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): explicit conversation ID requirement and API changes across versions.
+- [Project Reactor — Flux](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): subscription, error, cancel, and streaming lifecycle.

@@ -1,30 +1,30 @@
-# Credentials đã luân chuyển nhưng ứng dụng vẫn dùng thông tin cũ
+# Credentials Rotated but Application Still Uses Old Information
 
-Sau khi quản trị viên xoay vòng mật khẩu hoặc tạo credential mới cho một service, ứng dụng có thể tiếp tục kết nối bằng thông tin cũ. Tình huống này thường xuất hiện khi broker đã cập nhật credential ở provider nhưng platform chưa phân phối lại binding data, Kubernetes Secret chưa được đồng bộ vào Pod, ứng dụng chỉ đọc cấu hình lúc khởi động hoặc connection pool vẫn giữ các kết nối cũ.
+After an administrator rotates a password or creates a new credential for a service, an application may continue connecting with old information. This commonly occurs when the broker updated the credential at the provider, yet the platform has not redistributed binding data, a Kubernetes Secret has not synced to the Pod, the application only reads configuration at startup, or a connection pool still holds older connections.
 
-Với Spring Cloud Service Broker theo Open Service Broker API (OSB API), cần xác định credential thuộc lớp nào trước khi xử lý. Credential platform dùng để gọi broker, credential broker dùng để gọi provider và credential ứng dụng nhận qua service binding có vòng đời khác nhau. Nếu nhầm ba lớp này, người vận hành có thể đổi sai secret, restart sai thành phần hoặc thu hồi credential đang được workload sử dụng.
+With a Spring Cloud Service Broker following the Open Service Broker API (OSB API), determine which credential layer is involved before acting. Platform credentials used to call the broker, broker credentials used to call the provider, and credentials received by an application via a service binding have separate lifecycles. Confusing these three layers can lead operators to rotate the wrong secret, restart the wrong component, or revoke credentials actively used by workloads.
 
-## 1. Phân biệt ba loại credential
+## 1. Distinguishing Three Types of Credentials
 
-Một hệ thống service broker thường có ít nhất ba nhóm thông tin xác thực:
+A service broker system typically has at least three groups of authentication information:
 
-| Loại credential | Luồng sử dụng | Ví dụ | Thành phần cần cập nhật khi xoay vòng |
+| Credential Type | Usage Flow | Examples | Component to Update on Rotation |
 |---|---|---|---|
-| Broker API credentials | Platform gọi broker | HTTP Basic username/password | Cấu hình broker registration của platform |
-| Provider credentials | Broker gọi provider | Cloud API token, database admin account, Kubernetes service account | Secret/configuration của broker và provider adapter |
-| Service binding credentials | Ứng dụng gọi service được cấp phát | Database username/password, Redis password, endpoint token | Binding data, platform environment hoặc Kubernetes Secret và ứng dụng |
+| Broker API credentials | Platform calls broker | HTTP Basic username/password | Platform's broker registration configuration |
+| Provider credentials | Broker calls provider | Cloud API token, database admin account, Kubernetes service account | Broker and provider adapter secrets/configuration |
+| Service binding credentials | Application calls provisioned service | Database username/password, Redis password, endpoint token | Binding data, platform environment or Kubernetes Secret, and application |
 
-Bài này tập trung vào tình huống service binding credentials đã được thay đổi nhưng ứng dụng vẫn gửi credential cũ. Tuy nhiên, bước đầu tiên luôn là xác nhận đúng loại credential:
+This lesson focuses on the scenario where service binding credentials have changed yet the application still sends old credentials. Nevertheless, the first step is always confirming the exact credential type:
 
-- Nếu Cloud Controller không gọi được broker và nhận 401, kiểm tra broker API credentials.
-- Nếu broker gọi provider thất bại, kiểm tra provider credentials.
-- Nếu broker và binding đều báo thành công nhưng ứng dụng không kết nối được database hoặc queue, kiểm tra service binding credentials và cách ứng dụng nạp chúng.
+- If Cloud Controller cannot call the broker and gets 401, inspect broker API credentials.
+- If the broker fails when calling the provider, inspect provider credentials.
+- If both the broker and binding report success yet the application cannot connect to the database or queue, inspect service binding credentials and how the application loads them.
 
-Không dùng password của database làm Basic password cho broker. Không xoay provider token chỉ vì một ứng dụng consumer nhận lỗi authentication. Không thay broker registration credentials để sửa lỗi đăng nhập của ứng dụng vào database.
+Do not use a database password as the Basic Auth password for the broker. Do not rotate a provider token just because one consumer app gets an authentication error. Do not change broker registration credentials to fix an app's database login failure.
 
-## 2. Hiểu đường đi của service binding credentials
+## 2. Understanding the Service Binding Credentials Path
 
-Khi platform tạo service binding, broker trả về thông tin kết nối trong response OSB. Với application binding, response thường chứa object credentials:
+When the platform creates a service binding, the broker returns connection details in the OSB response. For an application binding, the response typically includes a `credentials` object:
 
 ```json
 {
@@ -38,9 +38,9 @@ Khi platform tạo service binding, broker trả về thông tin kết nối tro
 }
 ```
 
-Platform lưu hoặc phân phối những giá trị này cho ứng dụng theo cách riêng của nền tảng. Cloud Foundry thường đưa thông tin binding vào biến môi trường VCAP_SERVICES. Kubernetes operator/controller có thể ghi credentials vào Kubernetes Secret rồi mount vào Pod hoặc inject thành environment variables.
+The platform stores or distributes these values to the application via its own mechanism. Cloud Foundry typically places binding details in the `VCAP_SERVICES` environment variable. A Kubernetes operator/controller may write credentials into a Kubernetes Secret and mount it into Pods or inject it as environment variables.
 
-Luồng tổng quát:
+Overview of the flow:
 
 ```mermaid
 flowchart LR
@@ -51,141 +51,141 @@ flowchart LR
     PLATFORM -->|VCAP_SERVICES or Secret| APP
 ```
 
-Khi credential thay đổi ở provider hoặc broker, việc thay đổi đó không tự động làm tiến trình ứng dụng đang chạy đọc lại giá trị mới. Cần kiểm tra từng bước:
+When credentials change at the provider or broker, that change does not automatically cause a running application process to reload the new values. Check each step:
 
-1. Provider đã chấp nhận credential mới chưa?
-2. Broker đã cập nhật hoặc có thể truy xuất binding credentials mới chưa?
-3. Platform đã nhận dữ liệu binding mới chưa?
-4. Environment variable hoặc Secret của workload đã thay đổi chưa?
-5. Process ứng dụng đã nạp lại cấu hình chưa?
-6. Connection pool đã tạo kết nối mới bằng credential mới chưa?
+1. Has the provider accepted the new credential?
+2. Has the broker updated or can it retrieve the new binding credentials?
+3. Has the platform received the new binding data?
+4. Have the workload's environment variables or Secrets changed?
+5. Has the application process reloaded its configuration?
+6. Has the connection pool opened new connections using the new credential?
 
-Một bước chưa hoàn tất có thể khiến ứng dụng tiếp tục dùng thông tin cũ dù bước trước đó đã thành công.
+Any incomplete step can cause the application to keep using old information even though earlier steps succeeded.
 
-## 3. OSB API và giới hạn của thao tác xoay binding
+## 3. OSB API and Limitations of Binding Rotation
 
-OSB API định nghĩa các thao tác chính để tạo và thu hồi binding:
+The OSB API defines primary operations for creating and revoking bindings:
 
-- PUT service binding để tạo binding và nhận credentials.
-- DELETE service binding để thu hồi binding.
-- GET service binding nếu broker công bố capability bindings_retrievable.
+- `PUT` service binding to create a binding and obtain credentials.
+- `DELETE` service binding to revoke a binding.
+- `GET` service binding if the broker declares the `bindings_retrievable` capability.
 
-OSB API không định nghĩa một endpoint update binding chung tương đương PATCH service instance. Vì vậy, không thể giả định rằng thay đổi password tại provider hoặc gọi cf update-service sẽ tự động thay credential của mọi binding hiện có.
+The OSB API does not define a generic update-binding endpoint equivalent to `PATCH` service instance. Therefore, you cannot assume that changing a password at the provider or calling `cf update-service` will automatically rotate credentials for every existing binding.
 
-Nếu broker hỗ trợ binding retrieval, controller/platform có thể gọi GET service binding để lấy dữ liệu binding theo capability và contract tương ứng. Điều này không đồng nghĩa mọi platform tự động gọi lại endpoint hoặc tự cập nhật environment của ứng dụng. Phải xác minh hành vi của platform đang dùng.
+If the broker supports binding retrieval, a controller/platform can call `GET` service binding to fetch binding data per the corresponding capability and contract. That does not mean every platform automatically re-fetches the endpoint or updates the application environment. Verify the behavior of your platform.
 
-Một số broker cung cấp quy trình rotation riêng, ví dụ tạo credential version mới, phát hành service key mới, tạo binding thay thế hoặc cho phép người vận hành kích hoạt rotation. Đây là behavior phụ thuộc implementation. Cần đọc hợp đồng broker và tài liệu platform trước khi dùng.
+Some brokers offer custom rotation workflows, such as issuing a new credential version, issuing a new service key, creating a replacement binding, or letting operators trigger rotation. This is implementation-dependent behavior. Read the broker contract and platform documentation before using it.
 
-Không gọi lại PUT bind với cùng binding ID chỉ với kỳ vọng broker sẽ sinh password mới. OSB yêu cầu xử lý request lặp theo semantics idempotency; broker có thể trả lại binding hiện có. Nếu cần credential mới, dùng cơ chế rotation được broker hỗ trợ hoặc một binding identity mới theo quy trình cutover.
+Do not re-call `PUT` bind with the same binding ID expecting the broker to generate a new password. OSB requires duplicate requests to follow idempotency semantics; the broker may return the existing binding. If you need a new credential, use a broker-supported rotation mechanism or a new binding identity via a cutover workflow.
 
-## 4. Dấu hiệu nhận biết ứng dụng vẫn dùng credential cũ
+## 4. Signs That the Application Is Still Using Old Credentials
 
-Các biểu hiện thường gặp:
+Common indicators include:
 
-- Ứng dụng báo authentication failed, password authentication failed hoặc invalid credentials sau một đợt rotation.
-- Một số replica hoạt động, replica khác liên tục lỗi.
-- Pod mới kết nối được nhưng Pod cũ không kết nối được.
-- Restart ứng dụng tạm thời khắc phục nhưng lỗi quay lại sau khi autoscaling.
-- Secret trong Kubernetes đã đổi nhưng environment variable trong container vẫn là giá trị cũ.
-- Cloud Foundry service binding đã được cập nhật ở broker nhưng VCAP_SERVICES của app chưa phản ánh thay đổi.
-- Kết nối hiện tại vẫn chạy, nhưng connection pool báo lỗi khi mở connection mới.
-- Worker hoặc batch process chạy lâu vẫn dùng cấu hình cũ trong memory.
+- The application reports `authentication failed`, `password authentication failed`, or `invalid credentials` after a rotation.
+- Some replicas work while other replicas consistently fail.
+- Newly started Pods connect while older Pods fail to connect.
+- Restarting the application temporarily fixes it, yet errors return after autoscaling.
+- The Kubernetes Secret changed, yet container environment variables still hold old values.
+- The Cloud Foundry service binding was updated at the broker, yet the app's `VCAP_SERVICES` does not reflect the change.
+- Existing connections keep working, yet the connection pool fails when opening new connections.
+- Long-running workers or batch processes still hold old configuration in memory.
 
-Phân biệt lỗi xác thực với lỗi mạng hoặc cấu hình:
+Distinguish authentication errors from network or configuration errors:
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibility to Check |
 |---|---|
 | Connection refused | Host, port, network policy, service availability |
-| DNS resolution failed | DNS, endpoint hoặc search domain |
+| DNS resolution failed | DNS, endpoint, or search domain |
 | TLS certificate error | CA, hostname, certificate rotation |
 | Authentication failed | Username/password, credential version, secret injection |
-| Permission denied sau khi login | Role, grant, database/schema permission |
-| Chỉ một số replica lỗi | Rollout không đồng đều, secret mount hoặc config cache |
-| Kết nối cũ hoạt động, kết nối mới lỗi | Credential mới chưa được nạp hoặc provider chỉ cho phép credential khác |
+| Permission denied after login | Roles, grants, database/schema permissions |
+| Only some replicas fail | Uneven rollout, secret mount, or config cache |
+| Old connections work, new connections fail | New credential not yet loaded or provider only allows a different credential |
 
-Không kết luận credential cũ chỉ từ HTTP 401 của broker. Cần xác định response đến từ broker, provider hay service mà ứng dụng đang gọi.
+Do not infer a stale credential solely from an HTTP 401 from the broker. Determine whether the response came from the broker, the provider, or the service the application is calling.
 
-## 5. Quy trình chẩn đoán theo từng lớp
+## 5. Layer-by-Layer Troubleshooting Workflow
 
-### Bước 1: Xác nhận credential nào đã được xoay
+### Step 1: Confirm Which Credential Was Rotated
 
-Ghi nhận thay đổi thuộc loại nào:
+Identify what changed:
 
-- Broker API credential được cập nhật trong Cloud Foundry service broker registration hoặc controller configuration.
-- Provider credential được cập nhật trong secret store của broker.
-- Binding credential được provider hoặc broker thay mới cho một service instance/binding cụ thể.
+- Broker API credentials updated in Cloud Foundry service broker registration or controller configuration.
+- Provider credentials updated in the broker's secret store.
+- Binding credentials replaced by the provider or broker for a specific service instance/binding.
 
-Ghi lại thời điểm rotation, hệ thống thực hiện, service instance, binding identity và credential version. Không ghi password, token hoặc giá trị secret vào ticket hay log.
+Record the rotation timestamp, executing system, service instance, binding identity, and credential version. Never log passwords, tokens, or secret values into tickets or logs.
 
-### Bước 2: Kiểm tra provider đã chấp nhận credential mới
+### Step 2: Verify the Provider Accepted the New Credential
 
-Thử xác thực bằng cơ chế an toàn từ một client kiểm soát được, dùng secret manager hoặc secret injection. Không đặt password trực tiếp trong command line, shell history hoặc log CI.
+Test authentication via a secure mechanism from a controlled client using a secret manager or secret injection. Do not put passwords directly on the command line, in shell history, or in CI logs.
 
-Xác nhận:
+Confirm:
 
-- Username/principal mới tồn tại.
-- Credential mới được cấp đúng provider, database, schema hoặc tenant.
-- Role/grant cần thiết đã được gán.
-- Credential cũ còn hiệu lực trong thời gian chuyển đổi nếu quy trình yêu cầu overlap.
-- Provider không giới hạn một kết nối hoặc một credential version theo policy ngoài dự kiến.
+- The new username/principal exists.
+- The new credential was issued for the right provider, database, schema, or tenant.
+- Required roles/grants are assigned.
+- The old credential remains valid during transition if the workflow requires overlap.
+- The provider is not enforcing an unexpected limit on concurrent connections or credential versions.
 
-Nếu provider chưa chấp nhận credential mới, dừng việc rollout ứng dụng và sửa rotation ở provider trước. Không buộc ứng dụng đổi sang một credential chưa hoạt động.
+If the provider has not accepted the new credential, halt application rollout and fix rotation at the provider first. Do not force applications to switch to a non-working credential.
 
-### Bước 3: Kiểm tra broker đã lưu hoặc truy xuất binding mới
+### Step 3: Verify the Broker Stored or Can Retrieve the New Binding
 
-Xác định broker đang lưu credentials theo mô hình nào:
+Determine which model the broker uses to store credentials:
 
-- Lưu binding record trong database broker.
-- Lưu secret reference đến secret manager.
-- Truy xuất credentials từ provider khi gọi binding retrieval.
-- Sinh credential riêng cho từng binding.
+- Storing binding records in the broker database.
+- Storing secret references pointing to a secret manager.
+- Retrieving credentials from the provider during binding retrieval.
+- Generating dedicated credentials per binding.
 
-Kiểm tra binding record bằng metadata không nhạy cảm: binding ID, instance ID, credential version, trạng thái rotation và thời điểm cập nhật. Không SELECT hoặc in password rõ ra terminal để so sánh.
+Inspect the binding record via non-sensitive metadata: binding ID, instance ID, credential version, rotation status, and update timestamp. Never `SELECT` or print plaintext passwords to a terminal to compare.
 
-Nếu broker chỉ lưu credentials tại thời điểm bind, thay đổi ở provider không tự sửa bản ghi binding. Cần chạy quy trình rotation của broker để cập nhật binding metadata hoặc tạo binding thay thế.
+If the broker only stores credentials at bind time, a change at the provider will not automatically update the binding record. Run the broker's rotation workflow to update binding metadata or create a replacement binding.
 
-### Bước 4: Kiểm tra platform đã nhận dữ liệu binding mới
+### Step 4: Verify the Platform Received the New Binding Data
 
-Platform có thể giữ bản sao credentials sau khi nhận response bind. Việc broker đã có giá trị mới không bảo đảm platform đã refresh bản sao đó.
+Platforms may retain a copy of credentials after receiving the bind response. The broker having the new value does not guarantee the platform refreshed its copy.
 
-Kiểm tra theo cơ chế platform:
+Verify per platform mechanism:
 
-- Cloud Foundry: kiểm tra service binding và VCAP_SERVICES của một process được khởi động mới theo quy trình phù hợp.
-- Kubernetes: kiểm tra Secret resourceVersion hoặc metadata version, sau đó xác định Pod có đang mount/inject phiên bản mới không.
-- Operator riêng: kiểm tra trạng thái reconcile, event và thời điểm Secret sync gần nhất.
+- Cloud Foundry: inspect the service binding and `VCAP_SERVICES` of a freshly started process following the appropriate workflow.
+- Kubernetes: check the Secret's `resourceVersion` or metadata version, then verify whether Pods mount/inject the new version.
+- Custom operators: inspect reconcile status, events, and the timestamp of the latest Secret sync.
 
-Không in toàn bộ VCAP_SERVICES hoặc Kubernetes Secret ra log. Nếu cần xác minh, chỉ kiểm tra tên binding, tên Secret, key hiện diện, version/timestamp và kết quả authentication từ ứng dụng thử nghiệm.
+Do not print the entire `VCAP_SERVICES` or Kubernetes Secret to logs. When verification is needed, check only binding names, Secret names, key presence, version/timestamp, and authentication test results from a test application.
 
-### Bước 5: Kiểm tra ứng dụng đã nạp lại cấu hình
+### Step 5: Verify the Application Reloaded Configuration
 
-Ứng dụng có thể đọc credentials một lần khi khởi động:
+Applications may read credentials once at startup:
 
-- Spring Boot binding qua environment variables hoặc application properties thường được nạp vào configuration objects khi ApplicationContext khởi tạo.
-- Kubernetes Secret dùng làm environment variable chỉ được đưa vào container khi container được tạo.
-- Secret mount dạng volume có thể được cập nhật sau đó, nhưng ứng dụng phải đọc lại file; file được mount qua subPath có hành vi cập nhật khác và thường không nhận thay đổi tự động.
-- Config client hoặc secret manager SDK có thể cache credentials cho đến khi refresh/lease hết hạn.
+- Spring Boot bindings via environment variables or application properties are typically loaded into configuration objects when the `ApplicationContext` initializes.
+- A Kubernetes Secret injected as environment variables is populated only when the container is created.
+- A Secret mounted as a volume can update later, yet the application must re-read the file; files mounted via `subPath` behave differently and typically do not receive automatic updates.
+- Config clients or secret manager SDKs may cache credentials until refresh/lease expiration.
 
-Kiểm tra thời điểm process khởi động, pod creation timestamp, config reload event và credential version mà ứng dụng đã nạp. Không log giá trị secret để xác nhận.
+Check process start time, pod creation timestamp, config reload events, and the credential version loaded by the application. Do not log secret values to confirm.
 
-### Bước 6: Kiểm tra connection pool và client cache
+### Step 6: Inspect Connection Pools and Client Caches
 
-Ngay cả khi ứng dụng đã nạp credential mới, connection pool có thể giữ các connection được tạo bằng credential cũ. Một số provider không kiểm tra lại password trên connection đã xác thực; lỗi chỉ xuất hiện khi pool mở connection mới.
+Even when an application has loaded the new credential, its connection pool may still hold connections opened with the old credential. Some providers do not re-check passwords on already-authenticated connections; errors appear only when the pool opens a new connection.
 
-Kiểm tra:
+Check:
 
-- Pool có đang tái sử dụng connection cũ không?
-- Có connection creation failure sau rotation không?
-- Pool có được recycle hoặc drain không?
-- Client SDK có cache authentication token không?
-- Worker/background thread có giữ singleton client tạo từ credential cũ không?
+- Is the pool reusing old connections?
+- Are connection creation failures occurring after rotation?
+- Has the pool been recycled or drained?
+- Does the client SDK cache an authentication token?
+- Do workers/background threads hold a singleton client created with the old credential?
 
-Sau khi nạp credential mới, cần tạo connection mới và xác nhận truy vấn kiểm tra thành công. Với hệ thống có traffic, dùng rolling restart hoặc pool rotation có kiểm soát để tránh đóng đồng loạt mọi connection.
+After loading the new credential, open a new connection and confirm a test query succeeds. For systems serving live traffic, use a rolling restart or controlled pool rotation to avoid dropping all connections at once.
 
-## 6. Cloud Foundry: VCAP_SERVICES và restart/restage
+## 6. Cloud Foundry: VCAP_SERVICES and Restart/Restage
 
-Cloud Foundry cung cấp service binding credentials cho ứng dụng qua biến môi trường VCAP_SERVICES. Nội dung được platform đưa vào environment của application instance khi instance được khởi chạy.
+Cloud Foundry delivers service binding credentials to applications through the `VCAP_SERVICES` environment variable. The platform injects this payload into the application instance environment when the instance starts.
 
-Ví dụ cấu trúc rút gọn:
+Abbreviated structure example:
 
 ```json
 {
@@ -205,17 +205,17 @@ Ví dụ cấu trúc rút gọn:
 }
 ```
 
-Nếu binding credentials được cập nhật sau khi ứng dụng đã chạy, process hiện tại không tự thay đổi environment variable. Cần làm mới application instance theo behavior của platform:
+If binding credentials are updated while the application is already running, existing processes do not automatically change their environment variables. Refresh application instances per platform behavior:
 
-- Kiểm tra service binding đã được platform cập nhật.
-- Khởi động lại hoặc restage ứng dụng theo yêu cầu của quy trình và cách platform phân phối environment.
-- Với ứng dụng cần staging/buildpack đọc service data, dùng restage khi cần tái staging.
-- Xác minh các instance mới đều nhận cùng binding version.
-- Theo dõi health và kết nối database trước khi thu hồi credential cũ.
+- Verify the service binding was updated by the platform.
+- Restart or restage the application as required by your process and how the platform distributes environments.
+- For apps needing staging/buildpacks to read service data, use restage when re-staging is required.
+- Confirm all new instances receive the same binding version.
+- Monitor health and database connectivity before revoking the old credential.
 
-Restart thường tạo process mới và nạp environment hiện tại; restage còn thực hiện lại giai đoạn staging. Không chạy restage hàng loạt một cách mù quáng nếu ứng dụng có build hoặc staging dài. Chọn thao tác phù hợp với thay đổi và kiểm tra hành vi Cloud Foundry CLI/platform version đang dùng.
+Restart typically spawns new processes and loads the current environment; restage also re-runs the staging phase. Do not blindly run bulk restages if apps have long builds or staging steps. Choose the operation fitting the change and verify behavior for your Cloud Foundry CLI/platform version.
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```bash
 cf services
@@ -224,13 +224,13 @@ cf env orders-api
 cf restart orders-api
 ```
 
-Lệnh cf env có thể hiển thị dữ liệu nhạy cảm trong VCAP_SERVICES. Chỉ người có quyền phù hợp mới được chạy; không copy output vào ticket, chat hoặc log. Nếu cần kiểm tra, chỉ xác nhận service name, binding presence và metadata không nhạy cảm, hoặc dùng một công cụ nội bộ đã mask secret.
+`cf env` can display sensitive data inside `VCAP_SERVICES`. Only authorized personnel should run it; never copy output into tickets, chat, or logs. When verification is needed, confirm only service names, binding presence, and non-sensitive metadata, or use an internal tool that masks secrets.
 
-Nếu broker đã đổi credentials nhưng Cloud Foundry binding chưa được cập nhật, restart ứng dụng chỉ nạp lại dữ liệu cũ. Hãy xử lý binding/rotation ở broker và platform trước, sau đó mới restart/restage.
+If the broker changed credentials yet the Cloud Foundry binding was not updated, restarting the application will only reload the old data. Fix the binding/rotation at the broker and platform first, then restart/restage.
 
-## 7. Kubernetes: Secret, environment variable và volume mount
+## 7. Kubernetes: Secrets, Environment Variables, and Volume Mounts
 
-Kubernetes controller có thể lấy credentials từ OSB binding response rồi tạo Secret:
+A Kubernetes controller can take credentials from an OSB binding response and create a Secret:
 
 ```yaml
 apiVersion: v1
@@ -244,11 +244,11 @@ stringData:
   password: managed-outside-git
 ```
 
-Manifest trên chỉ minh họa cấu trúc. Không commit secret thật vào Git hoặc GitOps repository. Dùng external secret manager, sealed/encrypted secret workflow hoặc cơ chế bảo vệ phù hợp. Kubernetes Secret được encode Base64 trong API representation; Base64 không phải encryption.
+This manifest illustrates structure only. Never commit real secrets to Git or a GitOps repository. Use an external secret manager, sealed/encrypted secret workflows, or appropriate protection mechanisms. Kubernetes Secrets are Base64-encoded in the API representation; Base64 is not encryption.
 
-### 7.1. Secret được inject qua environment variable
+### 7.1. Secret Injected via Environment Variables
 
-Ví dụ Deployment:
+Deployment example:
 
 ```yaml
 env:
@@ -264,27 +264,27 @@ env:
         key: password
 ```
 
-Environment variable được gắn vào container khi container được tạo. Khi Secret thay đổi, environment của container đang chạy không tự cập nhật. Cần tạo Pod mới để nạp giá trị mới, thường bằng rollout restart hoặc controller tự động restart khi Secret version thay đổi.
+Environment variables are attached to the container when it is created. When the Secret changes, a running container's environment does not auto-update. New Pods must be created to load the new values, typically via a rollout restart or a controller that restarts Pods when the Secret version changes.
 
-Lệnh vận hành:
+Operational commands:
 
 ```bash
 kubectl rollout restart deployment/orders-api -n production
 kubectl rollout status deployment/orders-api -n production
 ```
 
-Chỉ restart sau khi xác nhận Secret mới đã được đồng bộ và provider chấp nhận credential mới. Theo dõi rollout status và readiness trước khi thu hồi credential cũ.
+Restart only after confirming the new Secret is synced and the provider accepts the new credential. Monitor rollout status and readiness before revoking the old credential.
 
-### 7.2. Secret được mount dưới dạng volume
+### 7.2. Secret Mounted as a Volume
 
-Khi Secret được mount thành volume thông thường, kubelet có thể cập nhật projected files sau một khoảng trễ. Tuy nhiên:
+When a Secret is mounted as a regular volume, kubelet can update projected files after a delay. However:
 
-- Ứng dụng phải đọc lại file để nhận giá trị mới.
-- Nếu ứng dụng chỉ đọc file lúc startup, cần restart hoặc reload config.
-- Mount qua subPath không nhận cập nhật Secret theo cách volume projection thông thường.
-- Thời gian cập nhật phụ thuộc kubelet sync và cache strategy.
+- The application must re-read the file to pick up new values.
+- If the application only reads the file at startup, a restart or config reload is required.
+- Mounts using `subPath` do not receive Secret updates via normal volume projection.
+- Propagation timing depends on kubelet sync and caching strategy.
 
-Ví dụ:
+Example:
 
 ```yaml
 volumes:
@@ -299,23 +299,23 @@ containers:
         readOnly: true
 ```
 
-Ứng dụng có thể đọc username/password từ các file trong /var/run/secrets/orders-db. Nếu có cơ chế reload, cần xác nhận nó theo dõi file projection và thay thế connection pool/client đúng cách. Không giả định file thay đổi nghĩa là client đã dùng credential mới.
+The application can read username/password from files under `/var/run/secrets/orders-db`. If a reload mechanism exists, verify it watches the file projection and replaces the connection pool/client properly. Do not assume a file update means the client already uses the new credential.
 
-### 7.3. External Secrets Operator hoặc secret sync controller
+### 7.3. External Secrets Operator or Secret Sync Controller
 
-Nếu dùng External Secrets Operator hoặc controller tương tự, có thêm một bước đồng bộ từ secret manager vào Kubernetes Secret. Kiểm tra:
+If using External Secrets Operator or a similar controller, there is an additional sync step from the secret manager into the Kubernetes Secret. Check:
 
-- External secret resource đã reconcile thành công chưa.
-- Refresh interval đã đến chưa.
-- Secret store provider có trả version mới không.
-- Kubernetes Secret resourceVersion đã thay đổi chưa.
-- Pod được restart/reload theo policy nào.
+- Did the external secret resource reconcile successfully?
+- Has the refresh interval elapsed?
+- Is the secret store provider returning the new version?
+- Did the Kubernetes Secret `resourceVersion` change?
+- Which policy triggers Pod restart/reload?
 
-Nếu secret manager đã có version mới nhưng Kubernetes Secret chưa đổi, lỗi nằm ở secret sync layer. Nếu Secret đã đổi nhưng Pod environment cũ, lỗi nằm ở Pod lifecycle. Nếu Pod đã nhận giá trị mới nhưng kết nối vẫn lỗi, kiểm tra ứng dụng và provider.
+If the secret manager has the new version while the Kubernetes Secret has not changed, the fault lies in the secret sync layer. If the Secret changed while the Pod environment is stale, the fault lies in the Pod lifecycle. If the Pod received the new values yet connections still fail, inspect the application and provider.
 
-## 8. Ứng dụng Spring Boot và cấu hình được cache
+## 8. Spring Boot Applications and Cached Configuration
 
-Ứng dụng Spring Boot thường nạp cấu hình lúc ApplicationContext khởi tạo. Ví dụ:
+Spring Boot applications typically load configuration when the `ApplicationContext` initializes. Example:
 
 ```yaml
 spring:
@@ -325,231 +325,231 @@ spring:
     password: "${DB_PASSWORD}"
 ```
 
-Trong ví dụ, DB_USERNAME và DB_PASSWORD đại diện cho giá trị được inject từ environment hoặc secret source. Nếu nguồn secret thay đổi, giá trị trong process đang chạy không tự thay đổi. Các bean như DataSource, HikariDataSource hoặc client SDK đã được tạo có thể giữ cấu hình cũ.
+In this example, `DB_USERNAME` and `DB_PASSWORD` represent values injected from the environment or a secret source. If the secret source changes, values inside the running process do not update automatically. Already-instantiated beans like `DataSource`, `HikariDataSource`, or client SDKs may retain old configuration.
 
-Có ba cách phổ biến:
+There are three common approaches:
 
-1. **Restart process:** cách đơn giản và dễ kiểm chứng nhất khi cấu hình chỉ đọc lúc startup.
-2. **Refresh có kiểm soát:** dùng configuration refresh mechanism nếu ứng dụng đã thiết kế để refresh datasource/client và đóng connection cũ an toàn.
-3. **Credential provider động:** dùng SDK hoặc secret manager client hỗ trợ refresh/lease, có callback cập nhật connection pool.
+1. **Process restart:** the simplest and easiest to verify when configuration is read only at startup.
+2. **Controlled refresh:** use a configuration refresh mechanism if the application is designed to refresh the datasource/client and close old connections safely.
+3. **Dynamic credential provider:** use an SDK or secret manager client supporting refresh/leases with callbacks to update the connection pool.
 
-Không bật một endpoint refresh công khai để giải quyết rotation. Nếu dùng Spring Cloud refresh, phải bảo vệ endpoint quản trị, xác định bean nào refresh được và kiểm thử việc thay thế DataSource/connection pool. Refresh một Environment property không tự bảo đảm connection pool đã đổi credential.
+Do not expose a public refresh endpoint to handle rotation. If using Spring Cloud refresh, secure the management endpoint, identify which beans are refreshable, and test replacing the `DataSource`/connection pool. Refreshing an `Environment` property alone does not guarantee the connection pool switched credentials.
 
-Với HikariCP hoặc pool tương tự, cần xem xét:
+With HikariCP or similar pools, consider:
 
-- Tạo pool/client mới với credential mới.
-- Chuyển traffic sang pool mới.
-- Drain pool cũ và đóng connection cũ.
-- Theo dõi lỗi connection creation.
-- Chỉ thu hồi credential cũ sau khi không còn consumer sử dụng.
+- Creating a new pool/client with the new credential.
+- Shifting traffic to the new pool.
+- Draining the old pool and closing old connections.
+- Monitoring connection creation failures.
+- Revoking the old credential only when no consumers remain.
 
-Không đặt maxLifetime quá thấp như biện pháp duy nhất. Pool lifetime có thể giúp recycle connection, nhưng không bảo đảm configuration object được nạp lại. Credential cũ trong datasource vẫn được dùng khi pool tạo connection mới.
+Do not set `maxLifetime` ultra-low as the sole measure. Pool lifetime recycles connections, yet it does not guarantee configuration objects are reloaded. The old credential inside the datasource will still be used when the pool opens new connections.
 
-## 9. Quy trình rotation an toàn có thời gian overlap
+## 9. Safe Rotation Workflow with an Overlap Window
 
-Với hệ thống production, nên thiết kế rotation để credential cũ và mới cùng hoạt động trong một khoảng chuyển đổi nếu provider hỗ trợ nhiều principal hoặc nhiều password đồng thời.
+For production systems, design rotation so old and new credentials both work during a transition window if the provider supports multiple principals or simultaneous passwords.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. **Chuẩn bị:** xác định tất cả service instance, binding, application, batch job và consumer đang dùng credential.
-2. **Tạo mới:** tạo principal/credential version mới tại provider với quyền tối thiểu cần thiết.
-3. **Kiểm chứng:** xác thực bằng credential mới từ một client kiểm soát được.
-4. **Cập nhật broker:** ghi version mới vào binding store hoặc kích hoạt quy trình rotation của broker.
-5. **Phân phối:** cập nhật platform binding data, Kubernetes Secret hoặc secret manager.
-6. **Rollout:** restart/reload từng application instance hoặc Pod theo rolling strategy.
-7. **Xác minh:** kiểm tra các instance mới mở được connection bằng credential mới và health/traffic ổn định.
-8. **Drain:** chờ connection pool cũ và background workers chuyển sang credential mới.
-9. **Thu hồi:** revoke credential cũ sau khi hết overlap window và không còn consumer hợp lệ dùng nó.
-10. **Audit:** lưu credential version, thời điểm, operator, scope và kết quả; không lưu secret value.
+1. **Prepare:** identify every service instance, binding, application, batch job, and consumer using the credential.
+2. **Create new:** create the new principal/credential version at the provider with least privilege required.
+3. **Verify:** authenticate with the new credential from a controlled client.
+4. **Update broker:** persist the new version in the binding store or trigger the broker's rotation workflow.
+5. **Distribute:** update platform binding data, Kubernetes Secrets, or the secret manager.
+6. **Roll out:** restart/reload each application instance or Pod using a rolling strategy.
+7. **Verify:** confirm new instances open connections with the new credential and health/traffic remain stable.
+8. **Drain:** wait for old connection pools and background workers to switch to the new credential.
+9. **Revoke:** revoke the old credential once the overlap window ends and no legitimate consumer still uses it.
+10. **Audit:** record credential version, timestamps, operator, scope, and outcome; never store secret values.
 
-Nếu provider chỉ cho phép một password trên một user, cân nhắc tạo user thứ hai có cùng quyền tối thiểu, chuyển ứng dụng sang user mới, rồi disable user cũ. Đây thường an toàn hơn đổi password ngay trên một user đang có nhiều consumer.
+If the provider allows only one password per user, consider creating a second user with equivalent least-privilege permissions, migrating applications to the new user, and then disabling the old user. This is usually safer than changing the password in place on a user shared by multiple consumers.
 
-Overlap window cần có thời hạn rõ ràng. Không để credential cũ tồn tại vô thời hạn vì sẽ làm mất ý nghĩa rotation.
+The overlap window must have a clear expiration. Never leave old credentials active indefinitely, as doing so defeats the purpose of rotation.
 
-## 10. Cutover khi OSB broker không hỗ trợ thay binding trực tiếp
+## 10. Cutover When an OSB Broker Does Not Support Direct Binding Updates
 
-Khi broker không có rotation extension và platform không tự refresh binding credentials, có thể cần tạo binding thay thế. Quy trình cụ thể phụ thuộc khả năng platform:
+When a broker lacks a rotation extension and the platform does not automatically refresh binding credentials, creating a replacement binding may be necessary. The exact procedure depends on platform capabilities:
 
-**Mô hình binding song song:**
+**Parallel binding model:**
 
-1. Tạo credential mới hoặc binding mới với binding ID riêng nếu platform và broker cho phép.
-2. Phân phối credentials mới đến ứng dụng qua Secret/configuration mới.
-3. Ứng dụng mở connection mới và chuyển traffic.
-4. Xác nhận không còn request dùng binding cũ.
-5. Unbind binding cũ và thu hồi credential cũ.
+1. Create a new credential or a new binding with a separate binding ID if platform and broker permit.
+2. Deliver the new credentials to the application via a new Secret/configuration.
+3. Have the application open new connections and shift traffic.
+4. Confirm no requests still use the old binding.
+5. Unbind the old binding and revoke the old credential.
 
-Nếu platform không cho phép hai binding tương đương trên cùng consumer, có thể dùng service key, service instance thay thế hoặc quy trình maintenance/cutover theo khả năng platform. Không tự giả định một lệnh CLI hoặc endpoint OSB có thể tạo binding song song.
+If the platform does not allow two equivalent bindings for the same consumer, you can use a service key, a replacement service instance, or a maintenance/cutover workflow supported by the platform. Do not assume a CLI command or OSB endpoint can create parallel bindings.
 
-Service key thường dành cho client bên ngoài ứng dụng được platform quản lý; nó không tự thay thế VCAP_SERVICES hoặc Kubernetes Secret đang được workload sử dụng. Phải xác định credential mới sẽ được đưa đến đúng consumer bằng cách nào.
+Service keys are usually intended for clients outside platform-managed applications; they do not automatically replace `VCAP_SERVICES` or Kubernetes Secrets used by workloads. Determine explicitly how the new credential will reach the right consumer.
 
-Đối với database, một chiến lược khác là tạo user mới trên cùng database, cấp quyền tương đương, chuyển ứng dụng sang user mới, rồi thu hồi user cũ. Điều này tránh phải tạo database mới và giảm gián đoạn.
+For databases, another strategy is creating a new user on the same database, granting equivalent privileges, switching the application to the new user, and revoking the old user. This avoids provisioning a new database and minimizes disruption.
 
-## 11. Các tình huống cụ thể và cách khắc phục
+## 11. Specific Scenarios and Resolutions
 
-| Tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Scenario | Common Cause | Resolution |
 |---|---|---|
-| Provider đã đổi password, broker vẫn trả credentials cũ | Binding record chưa được cập nhật | Chạy rotation flow hoặc cập nhật binding store theo thiết kế broker |
-| Broker trả credentials mới, Cloud Foundry app vẫn lỗi | Process còn VCAP_SERVICES cũ | Xác minh binding state rồi restart/restage theo platform |
-| Kubernetes Secret mới nhưng Pod vẫn dùng password cũ | Credentials inject qua environment variable | Rollout restart workload |
-| Secret volume đã cập nhật nhưng app lỗi | Ứng dụng không đọc lại file | Bật reload an toàn hoặc restart |
-| Một số Pod mới, một số Pod cũ | Rollout chưa hoàn tất hoặc replica ngoài Deployment | Kiểm tra toàn bộ workload, Job, CronJob và worker |
-| Pod dùng Secret mới nhưng connection vẫn lỗi | DataSource/client cache hoặc pool chưa đổi | Recreate client/pool và kiểm tra connection mới |
-| Credential mới login được nhưng query bị từ chối | Thiếu grant/role hoặc sai database/schema | Cấp quyền đúng và xác minh scope |
-| Rotation làm tất cả ứng dụng lỗi cùng lúc | Thu hồi credential cũ trước khi rollout | Khôi phục/credential mới, dùng overlap và rolling cutover |
-| Restart xong vẫn dùng giá trị cũ | Secret source chưa cập nhật hoặc config precedence ghi đè | Truy vết secret source, env, config file và mounted path |
-| Chỉ batch job lỗi | Job chạy dài hoặc Pod không được rollout | Cập nhật CronJob template và xử lý Job đang chạy |
+| Provider password changed, broker still returns old credentials | Binding record not updated | Run rotation flow or update binding store per broker design |
+| Broker returns new credentials, Cloud Foundry app still fails | Process still holds old `VCAP_SERVICES` | Verify binding state then restart/restage per platform |
+| New Kubernetes Secret yet Pod still uses old password | Credentials injected via environment variables | Run rollout restart on workload |
+| Secret volume updated yet app fails | Application does not re-read file | Enable safe reload or restart |
+| Some Pods updated, some Pods old | Incomplete rollout or replicas outside Deployment | Check all workloads, Jobs, CronJobs, and workers |
+| Pod uses new Secret yet connections still fail | `DataSource`/client cache or pool unchanged | Recreate client/pool and test new connections |
+| New credential logs in yet queries fail | Missing grants/roles or wrong database/schema | Grant proper permissions and verify scope |
+| Rotation breaks all apps simultaneously | Old credential revoked before rollout | Restore/issue new credential, use overlap and rolling cutover |
+| Restart completed yet old value still used | Secret source un-updated or config precedence override | Trace secret source, env, config files, and mounted paths |
+| Only batch jobs fail | Long-running Job or Pod not rolled out | Update CronJob template and handle running Jobs |
 
-## 12. Kiểm tra nguồn cấu hình bị ghi đè
+## 12. Checking Overridden Configuration Sources
 
-Spring Boot có thể nhận cùng một property từ nhiều nguồn: command line, environment variable, system property, config file, Config Server hoặc secret manager. Nguồn có precedence cao hơn có thể ghi đè giá trị vừa cập nhật ở nơi khác.
+Spring Boot can receive the same property from multiple sources: command line, environment variables, system properties, config files, Config Server, or a secret manager. A higher-precedence source can override a value updated elsewhere.
 
-Khi ứng dụng vẫn dùng credential cũ sau restart, kiểm tra:
+When an application still uses old credentials after restarting, check:
 
-- Environment variable có được set từ Secret khác không?
-- Deployment có khai báo env trực tiếp ghi đè envFrom không?
-- ConfigMap hoặc application.yml có chứa giá trị cũ không?
-- Helm values hoặc GitOps manifest có reconcile lại secret reference cũ không?
-- Config Server có trả version cũ không?
-- Có nhiều profile như dev/staging/prod và profile đang chạy có trỏ sai secret không?
-- Container image có vô tình chứa file cấu hình với credential cũ không?
+- Is an environment variable set from a different Secret?
+- Does the Deployment declare an explicit `env` overriding `envFrom`?
+- Does a ConfigMap or `application.yml` contain the old value?
+- Are Helm values or GitOps manifests reconciling back to the old secret reference?
+- Is Config Server serving an older version?
+- Are there multiple profiles such as `dev`/`staging`/`prod` and is the active profile pointing to the wrong secret?
+- Does the container image accidentally bake in a config file with old credentials?
 
-Không in toàn bộ environment hoặc Actuator env endpoint ra log. Dùng metadata không nhạy cảm như tên nguồn, key reference, secret version và thời điểm load để xác định precedence.
+Do not print the entire environment or Actuator `env` endpoint to logs. Use non-sensitive metadata such as source name, key reference, secret version, and load timestamp to determine precedence.
 
-## 13. Xác minh toàn bộ replica đã dùng credential mới
+## 13. Verifying All Replicas Use the New Credential
 
-Một ứng dụng có nhiều Pod/instance có thể rollout không đồng đều. Chỉ kiểm tra một Pod là chưa đủ.
+An application with multiple Pods/instances can roll out unevenly. Checking only one Pod is insufficient.
 
 Checklist:
 
-- Desired replicas và available replicas đã bằng nhau.
-- Không còn Pod cũ hoặc ReplicaSet cũ nhận traffic.
-- CronJob template đã tham chiếu Secret mới.
-- Các Job đang chạy dài đã được xử lý theo kế hoạch.
-- Worker deployments và consumer deployments đã được rollout.
-- Secret version được mount/inject giống nhau ở mọi replica.
-- Mỗi replica đã mở ít nhất một connection mới thành công.
-- Metric authentication failure trở về baseline.
+- Desired replicas equal available replicas.
+- No old Pods or old ReplicaSets are still receiving traffic.
+- CronJob templates reference the new Secret.
+- Long-running Jobs have been handled according to plan.
+- Worker deployments and consumer deployments have been rolled out.
+- The same Secret version is mounted/injected across every replica.
+- Each replica has successfully opened at least one new connection.
+- Authentication failure metrics have returned to baseline.
 
-Có thể ghi credential version dạng metadata không bí mật vào application startup log, ví dụ credential_version=v7. Không ghi hash của password yếu hoặc password rõ để đối chiếu. Nếu cần fingerprint, dùng version ID do secret manager cấp thay vì tự băm giá trị secret.
+You can log a non-secret credential version metadata at startup, e.g., `credential_version=v7`. Never log weak password hashes or plaintext passwords for comparison. If a fingerprint is needed, use a version ID provided by the secret manager rather than hashing the secret value yourself.
 
-## 14. Rollback và xử lý khi credential cũ đã bị thu hồi
+## 14. Rollback and Recovery When the Old Credential Was Already Revoked
 
-Nếu credential cũ đã bị revoke trước khi ứng dụng chuyển đổi, rollback không đơn giản là khôi phục environment cũ. Provider sẽ tiếp tục từ chối credential đó.
+If the old credential was revoked before applications switched over, rolling back is not as simple as restoring the old environment. The provider will continue rejecting that credential.
 
-Quy trình phục hồi:
+Recovery workflow:
 
-1. Tạo credential mới khác hoặc khôi phục principal cũ theo policy provider.
-2. Cấp quyền tối thiểu cần thiết.
-3. Kiểm tra credential mới bằng một client thử nghiệm.
-4. Cập nhật broker/platform secret source.
-5. Rollout/reload ứng dụng và connection pool.
-6. Theo dõi authentication errors và service availability.
-7. Sau khi hệ thống ổn định, phân tích thứ tự rotation để tránh lặp lại.
+1. Create another new credential or restore the old principal per provider policy.
+2. Grant the minimum required permissions.
+3. Test the new credential with a test client.
+4. Update the broker/platform secret source.
+5. Roll out/reload applications and connection pools.
+6. Monitor authentication errors and service availability.
+7. Once stable, analyze rotation ordering to prevent recurrence.
 
-Không bật lại credential cũ đã bị compromise chỉ để giảm thời gian khắc phục nếu chưa đánh giá rủi ro. Nếu rotation là phản ứng với sự cố bảo mật, ưu tiên credential mới và kiểm tra audit logs.
+Do not re-enable a compromised old credential just to speed up recovery without a risk assessment. If rotation was in response to a security incident, prioritize issuing a new credential and reviewing audit logs.
 
-## 15. Logging, audit và bảo mật
+## 15. Logging, Auditing, and Security
 
-Credential rotation cần có khả năng truy vết nhưng không được lưu secret value.
+Credential rotation requires traceability without storing secret values.
 
-Thông tin audit nên gồm:
+Audit records should include:
 
-- Service instance ID và binding ID.
+- Service instance ID and binding ID.
 - Platform/namespace/consumer identity.
-- Credential version cũ và mới (chỉ version ID).
-- Người hoặc automation khởi tạo rotation.
-- Thời điểm bắt đầu, cutover và revoke.
-- Trạng thái từng bước: provider updated, broker updated, platform synced, app rolled out, old credential revoked.
-- Kết quả kiểm tra kết nối và số consumer còn dùng version cũ.
+- Old and new credential versions (version IDs only).
+- Actor or automation initiating rotation.
+- Start, cutover, and revocation timestamps.
+- Step statuses: provider updated, broker updated, platform synced, app rolled out, old credential revoked.
+- Connection test results and count of consumers still on the old version.
 
-Không log:
+Do not log:
 
-- Password, API token hoặc private key.
-- Authorization header.
-- Toàn bộ VCAP_SERVICES.
+- Passwords, API tokens, or private keys.
+- `Authorization` headers.
+- Full `VCAP_SERVICES`.
 - Kubernetes Secret data.
-- Raw bind response hoặc provider response có credentials.
-- Environment dump hoặc connection string đầy đủ.
+- Raw bind responses or provider responses containing credentials.
+- Environment dumps or full connection strings.
 
-Nếu phát hiện credential cũ bị sử dụng sau thời điểm revoke, xem đó là tín hiệu cần điều tra: có thể còn replica, worker, cron job hoặc consumer ngoài hệ thống chưa được cập nhật.
+If usage of the old credential is detected after revocation, treat it as an investigation signal: there may still be an un-updated replica, worker, cron job, or external consumer.
 
-## 16. Metric và cảnh báo cho credential rotation
+## 16. Metrics and Alerts for Credential Rotation
 
-Có thể theo dõi trạng thái rotation bằng metric có label giới hạn:
+Rotation progress can be tracked using bounded-label metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| broker.binding.rotation.started | Số lần bắt đầu rotation |
-| broker.binding.rotation.completed | Số lần rotation hoàn tất |
-| broker.binding.rotation.failed | Số lần rotation thất bại |
-| broker.binding.rotation.pending | Số rotation chưa terminal |
-| broker.binding.credential_version_active | Số binding theo version đã chuẩn hóa nếu cardinality được kiểm soát |
-| application.auth.failures | Lỗi xác thực từ consumer |
-| provider.auth.failures | Lỗi xác thực từ broker đến provider |
+| `broker.binding.rotation.started` | Number of rotations started |
+| `broker.binding.rotation.completed` | Number of rotations completed |
+| `broker.binding.rotation.failed` | Number of failed rotations |
+| `broker.binding.rotation.pending` | Number of non-terminal rotations |
+| `broker.binding.credential_version_active` | Bindings per normalized version if cardinality is controlled |
+| `application.auth.failures` | Consumer authentication errors |
+| `provider.auth.failures` | Broker-to-provider authentication errors |
 
-Không đưa binding ID, application ID, username hoặc secret value vào metric labels. Dùng log/trace có kiểm soát để truy vấn từng rotation.
+Do not include binding ID, application ID, username, or secret values in metric labels. Use controlled logs/traces to query individual rotations.
 
-Alert hữu ích:
+Useful alerts:
 
-- Rotation chưa hoàn tất sau thời hạn dự kiến.
-- Authentication failure tăng sau cutover.
-- Vẫn còn consumer dùng credential version cũ gần thời điểm revoke.
-- Provider từ chối credential mới.
-- Một nhóm Pod không hoàn tất rollout.
-- Secret sync controller báo lỗi hoặc version không thay đổi.
+- Rotation has not completed past the expected deadline.
+- Authentication failures spike after cutover.
+- Consumers still use the old credential version near revocation time.
+- Provider rejects the new credential.
+- A group of Pods fails to complete rollout.
+- Secret sync controller reports errors or version does not advance.
 
-## 17. Checklist xử lý sự cố
+## 17. Incident Resolution Checklist
 
-Khi ứng dụng vẫn dùng credential cũ, thực hiện theo thứ tự:
+When an application still uses old credentials, follow these steps in order:
 
-1. Xác nhận đây là service binding credential, không phải broker API hoặc provider credential.
-2. Xác nhận provider đã chấp nhận credential mới.
-3. Xác nhận broker binding store hoặc retrieval flow trả đúng credential version mới.
-4. Xác nhận platform đã nhận binding update hoặc Secret sync thành công.
-5. Xác nhận Pod/process mới được tạo sau thời điểm cập nhật.
-6. Xác nhận ứng dụng đọc đúng secret source, key và profile.
-7. Xác nhận mọi replica, worker, Job và CronJob đã được cập nhật.
-8. Recreate connection pool/client và kiểm tra connection mới.
-9. Theo dõi authentication errors và traffic trong overlap window.
-10. Chỉ revoke credential cũ khi không còn consumer hợp lệ sử dụng.
-11. Ghi audit kết quả và đóng rotation.
+1. Confirm this is a service binding credential, not a broker API or provider credential.
+2. Confirm the provider accepts the new credential.
+3. Confirm the broker binding store or retrieval flow returns the new credential version.
+4. Confirm the platform received the binding update or Secret sync succeeded.
+5. Confirm new Pods/processes were created after the update timestamp.
+6. Confirm the application reads the right secret source, keys, and profile.
+7. Confirm all replicas, workers, Jobs, and CronJobs were updated.
+8. Recreate connection pools/clients and test new connections.
+9. Monitor authentication errors and traffic during the overlap window.
+10. Revoke the old credential only when no legitimate consumer still uses it.
+11. Record the audit outcome and close the rotation.
 
-## 18. Kiểm thử trước khi áp dụng rotation production
+## 18. Testing Before Production Rotation
 
-Nên có kiểm thử tích hợp cho toàn bộ luồng:
+Have integration tests covering the full flow:
 
-1. Tạo service instance và binding ban đầu.
-2. Xác minh broker trả binding credentials version đầu.
-3. Thay provider credential và kích hoạt broker rotation flow.
-4. Xác minh binding retrieval hoặc binding replacement trả version mới theo contract.
-5. Xác minh platform/controller cập nhật VCAP_SERVICES hoặc Kubernetes Secret.
-6. Xác minh environment variables chỉ đổi sau khi tạo process mới.
-7. Xác minh Secret volume cập nhật và ứng dụng có thể reload nếu dùng file mount.
-8. Xác minh connection pool mở kết nối mới bằng credential mới.
-9. Giữ credential cũ trong overlap và xác nhận consumer đang rollout không bị gián đoạn.
-10. Revoke credential cũ và xác nhận không còn consumer cần nó.
-11. Kiểm tra Pod/worker cũ bị bỏ sót sẽ phát hiện qua metric hoặc audit.
-12. Kiểm tra rollback khi provider không chấp nhận credential mới.
-13. Kiểm tra response/log/event không chứa secret.
-14. Kiểm tra rotation lặp lại không tạo binding hoặc credential resource trùng.
+1. Create a service instance and initial binding.
+2. Verify the broker returns the initial binding credential version.
+3. Rotate the provider credential and trigger the broker rotation flow.
+4. Verify binding retrieval or replacement returns the new version per contract.
+5. Verify the platform/controller updates `VCAP_SERVICES` or the Kubernetes Secret.
+6. Verify environment variables change only after creating a new process.
+7. Verify Secret volume updates and application reloads when using file mounts.
+8. Verify connection pools open new connections with the new credential.
+9. Keep the old credential during overlap and verify rolling consumers experience no disruption.
+10. Revoke the old credential and verify no consumer still needs it.
+11. Verify missed old Pods/workers are detected via metrics or audits.
+12. Test rollback when the provider rejects the new credential.
+13. Verify responses/logs/events contain no secrets.
+14. Verify repeated rotations do not create duplicate bindings or credential resources.
 
-Kiểm thử nên có cả một consumer đang chạy lâu, một Pod được tạo mới, một worker nền và một Job theo lịch. Các nhóm này thường có vòng đời khác nhau và dễ bị bỏ sót khi rotation.
+Tests should cover a long-running consumer, a newly created Pod, a background worker, and a scheduled Job. These groups have different lifecycles and are easily missed during rotation.
 
-## 19. Lỗi thiết kế cần tránh
+## 19. Design Mistakes to Avoid
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đổi password provider nhưng không cập nhật binding record | Broker tiếp tục trả credential cũ | Có rotation workflow đồng bộ provider và binding store |
-| Giả định OSB có endpoint update binding chung | Dùng sai API hoặc thao tác không được hỗ trợ | Dùng retrieval/rotation extension hoặc binding replacement |
-| PUT bind lại cùng binding ID để lấy password mới | Broker có thể trả lại binding idempotent cũ | Dùng cơ chế rotation hoặc binding ID mới theo contract |
-| Revoke credential cũ ngay sau khi tạo mới | Pod/process cũ mất kết nối | Dùng overlap và rolling cutover |
-| Chỉ cập nhật Kubernetes Secret | Environment variables trong Pod vẫn cũ | Rollout Pod hoặc dùng volume reload đúng cách |
-| Chỉ restart một replica | Các replica khác vẫn dùng secret cũ | Theo dõi toàn bộ Deployment, Job và worker |
-| Refresh Spring Environment nhưng giữ DataSource cũ | Connection pool tiếp tục dùng credential cũ | Recreate pool/client và drain connection cũ |
-| Kiểm tra bằng cách in password | Rò rỉ secret qua log và terminal | Kiểm tra version metadata và authentication result |
-| Chỉ kiểm tra login, không kiểm tra quyền | Ứng dụng đăng nhập được nhưng query bị từ chối | Kiểm tra role/grant/database scope |
-| Không có audit credential version | Khó tìm consumer chưa cutover | Theo dõi version và trạng thái rotation |
+| Changing provider password without updating binding record | Broker keeps returning old credentials | Implement a rotation workflow synchronizing provider and binding store |
+| Assuming OSB has a generic update-binding endpoint | Calling wrong API or unsupported operation | Use retrieval/rotation extensions or binding replacement |
+| Calling `PUT` bind on the same binding ID for a new password | Broker may idempotently return the old binding | Use a rotation mechanism or new binding ID per contract |
+| Revoking old credential immediately after creating the new one | Old Pods/processes lose connectivity | Use an overlap window and rolling cutover |
+| Only updating the Kubernetes Secret | Pod environment variables stay stale | Roll out Pods or use proper volume reload |
+| Restarting only one replica | Other replicas still use old secret | Track all Deployments, Jobs, and workers |
+| Refreshing Spring Environment while keeping old `DataSource` | Connection pool keeps using old credential | Recreate pool/client and drain old connections |
+| Verifying by printing passwords | Secrets leaked via logs and terminals | Check version metadata and authentication outcomes |
+| Checking only login without checking permissions | Application logs in yet queries are denied | Check roles/grants/database scope |
+| Lacking credential version audits | Hard to find consumers that have not cut over | Track versions and rotation status |
 
-## 20. Kết luận
+## 20. Conclusion
 
-Khi credentials đã được luân chuyển nhưng ứng dụng vẫn dùng thông tin cũ, hãy truy vết từ provider đến broker, platform binding, secret injection, process configuration và connection pool. OSB API cung cấp bind, unbind và khả năng retrieve binding khi broker công bố; không có thao tác update binding chung để mọi platform tự động thay credential. Cloud Foundry có thể cần khởi động lại hoặc restage ứng dụng để nạp lại VCAP_SERVICES. Kubernetes cần tạo Pod mới nếu Secret được inject qua environment variable; Secret volume cần ứng dụng đọc lại file, và connection pool vẫn phải được thay thế hoặc drain. Quy trình rotation an toàn tạo credential mới, xác minh, phân phối, rollout, kiểm tra mọi consumer rồi mới revoke credential cũ. Cách làm này giảm nguy cơ gián đoạn và giúp xác định chính xác lớp nào chưa nhận credential mới.
+When credentials have rotated yet an application still uses old information, trace from the provider to the broker, platform binding, secret injection, process configuration, and connection pool. The OSB API provides bind, unbind, and binding retrieval when advertised by the broker; there is no universal update-binding operation across all platforms to swap credentials automatically. Cloud Foundry may require restarting or restaging applications to reload `VCAP_SERVICES`. Kubernetes requires creating new Pods if Secrets are injected via environment variables; Secret volumes require applications to re-read files, and connection pools still must be replaced or drained. A safe rotation workflow creates the new credential, verifies it, distributes it, rolls out workloads, verifies every consumer, and only then revokes the old credential. This approach lowers disruption risk and pinpoints exactly which layer has not picked up the new credential.

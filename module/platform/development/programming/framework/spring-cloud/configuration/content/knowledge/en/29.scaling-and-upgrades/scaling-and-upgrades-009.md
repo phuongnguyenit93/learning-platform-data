@@ -1,43 +1,43 @@
-# Đánh giá nâng cấp, kiểm thử hồi quy và phương án quay lại
+# Evaluating Upgrades, Regression Testing, and Rollback Strategies
 
-Nâng cấp Spring Cloud Config không chỉ là đổi version trong Maven hoặc Gradle. Một hệ thống cấu hình tập trung gồm Config Server, nhiều Config Client, Git hoặc backend khác, message broker, cơ chế xác thực, secrets và quy trình refresh. Một thay đổi dependency có thể làm ứng dụng không khởi động, đọc sai profile, không xác thực được với Config Server, mất thông báo refresh hoặc không còn giải mã được secret cũ.
+Upgrading Spring Cloud Config is not simply bumping a version in Maven or Gradle. A centralized configuration system spans Config Server, multiple Config Clients, Git or other backends, a message broker, authentication mechanisms, secrets, and refresh workflows. One dependency change can prevent applications from starting, read the wrong profile, fail authentication against Config Server, drop refresh notifications, or fail to decrypt legacy secrets.
 
-Một lần nâng cấp an toàn cần trả lời ba câu hỏi: phiên bản đích có tương thích với Java, Spring Boot và Spring Cloud release train hiện tại không; các luồng cấu hình có giữ nguyên hành vi sau nâng cấp không; và hệ thống có thể quay lại trạng thái ổn định nếu rollout gặp lỗi không.
+A safe upgrade must answer three questions: is the target version compatible with the current Java, Spring Boot, and Spring Cloud release train; do configuration flows preserve their behavior after the upgrade; and can the system return to a stable state if the rollout hits errors.
 
-Bài học này trình bày quy trình đánh giá trước nâng cấp, lập ma trận tương thích, kiểm thử hồi quy cho Config Server/Client/Git/Bus/secrets, triển khai theo từng giai đoạn và chuẩn bị rollback. Mục tiêu là kiểm soát thay đổi trên toàn hệ thống thay vì chỉ xác nhận ứng dụng biên dịch thành công.
+This lesson presents a pre-upgrade evaluation workflow, compatibility matrix planning, regression testing for Config Server/Client/Git/Bus/secrets, phased rollouts, and rollback preparation. The goal is to control change across the entire system rather than merely confirming the application compiles.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lập inventory các thành phần và phiên bản trong hệ thống Spring Cloud Config.
-- Chọn Spring Cloud release train tương thích với Spring Boot và Java.
-- Đọc release notes, migration guide và security advisories theo từng bước nâng cấp.
-- Phát hiện dependency bị override hoặc xung đột giữa các BOM.
-- Xây regression suite cho Config Server, Config Client, Git, refresh, Bus và secrets.
-- So sánh hành vi trước/sau nâng cấp bằng baseline và kết quả đo được.
-- Triển khai canary hoặc blue-green và đặt điều kiện dừng rollout.
-- Chuẩn bị rollback cho ứng dụng, Config Server, Git revision, broker và khóa mã hóa.
-- Phân biệt rollback với roll-forward khi đã có thay đổi không thể đảo ngược.
+- Inventory components and versions across a Spring Cloud Config system.
+- Select a Spring Cloud release train compatible with Spring Boot and Java.
+- Review release notes, migration guides, and security advisories per upgrade step.
+- Detect overridden dependencies or conflicts across BOMs.
+- Build a regression suite for Config Server, Config Client, Git, refresh, Bus, and secrets.
+- Compare pre- and post-upgrade behavior using baselines and measurable metrics.
+- Execute canary or blue-green deployments and define rollout stop conditions.
+- Prepare rollbacks for applications, Config Server, Git revisions, brokers, and encryption keys.
+- Distinguish rollback from roll-forward when irreversible changes have already occurred.
 
-## 1. Vì sao phải đánh giá toàn bộ hệ thống?
+## 1. Why Evaluate the Entire System?
 
-Một hệ thống có thể bao gồm các thành phần sau:
+A system may comprise the following components:
 
-| Thành phần | Điều cần đánh giá |
+| Component | What to Evaluate |
 |---|---|
-| Java runtime | Phiên bản Java tối thiểu, TLS provider, truststore và container base image |
-| Spring Boot | API bị deprecated/removed, property rename, Actuator và Config Data |
-| Spring Cloud release train | Tương thích với Spring Boot và các module Cloud được quản lý |
-| Config Server | REST API, Git/JDBC/Vault/S3 backend, encryption, security và health |
-| Config Client | spring.config.import, bootstrap legacy, retry, profile và property precedence |
-| Spring Cloud Bus / Stream | Artifact, binder, message format, broker credentials và destination |
-| Git provider | HTTPS/SSH, deploy key, host key, branch/label và webhook |
-| Secret backend | Vault auth, lease, encryption key, secret rotation và quyền truy cập |
-| Deployment platform | Image, readiness/liveness, rolling update, environment variable và secret mount |
-| Observability | Metrics, trace, log format, alert và dashboard |
+| Java runtime | Minimum Java version, TLS provider, truststore, and container base image |
+| Spring Boot | Deprecated/removed APIs, renamed properties, Actuator, and Config Data |
+| Spring Cloud release train | Compatibility with Spring Boot and managed Cloud modules |
+| Config Server | REST API, Git/JDBC/Vault/S3 backends, encryption, security, and health |
+| Config Client | `spring.config.import`, legacy bootstrap, retries, profiles, and property precedence |
+| Spring Cloud Bus / Stream | Artifacts, binders, message formats, broker credentials, and destinations |
+| Git provider | HTTPS/SSH, deploy keys, host keys, branches/labels, and webhooks |
+| Secret backend | Vault auth, leases, encryption keys, secret rotation, and access permissions |
+| Deployment platform | Images, readiness/liveness, rolling updates, environment variables, and secret mounts |
+| Observability | Metrics, traces, log formats, alerts, and dashboards |
 
-Nâng cấp riêng Config Client có thể khiến client không còn lấy được cấu hình từ Config Server cũ. Nâng cấp Config Server trước có thể làm client cũ không hiểu một cơ chế xác thực mới. Nâng cấp Spring Cloud Stream hoặc broker có thể làm Bus event không được consumer nhận. Vì vậy, phải kiểm thử cả cặp Server/Client và mọi tích hợp nằm trên đường đi của cấu hình.
+Upgrading Config Client alone may prevent the client from fetching configuration from an older Config Server. Upgrading Config Server first may prevent older clients from understanding a new authentication mechanism. Upgrading Spring Cloud Stream or the broker may prevent Bus events from reaching consumers. Therefore, you must test both Server/Client pairs and every integration along the configuration path.
 
-Hãy vẽ dependency map trước khi thay đổi:
+Draw a dependency map before making changes:
 
 ~~~mermaid
 flowchart TD
@@ -55,37 +55,37 @@ flowchart TD
     Platform --> Client
 ~~~
 
-Một dependency map tốt phải thể hiện cả phiên bản lẫn hướng kết nối. Ghi lại client nào dùng Config Server nào, server nào đọc repository nào, workload nào dùng broker destination nào và khóa nào cần để giải mã cấu hình.
+A good dependency map must show both versions and connection directions. Record which clients talk to which Config Servers, which servers read which repositories, which workloads use which broker destinations, and which keys are needed to decrypt configuration.
 
-## 2. Chọn đúng Spring Cloud release train
+## 2. Selecting the Right Spring Cloud Release Train
 
-Spring Cloud phát hành theo release train. Một train quản lý nhiều module như Config, Commons, Stream, Vault, Zookeeper và Gateway. Hãy chọn train tương thích với phiên bản Spring Boot đang dùng, sau đó dùng Spring Cloud BOM để quản lý version của các module.
+Spring Cloud is released in release trains. One train manages multiple modules such as Config, Commons, Stream, Vault, Zookeeper, and Gateway. Select the train compatible with your Spring Boot version, then use the Spring Cloud BOM to manage module versions.
 
-Ảnh chụp tương thích dưới đây phản ánh tài liệu phát hành tại ngày 27-11-2026. Bảng tương thích và trạng thái hỗ trợ có thể thay đổi; trước khi chọn version production, hãy kiểm tra lại trang Spring Cloud và release notes mới nhất.
+The compatibility snapshot below reflects release documentation as of November 27, 2026. Compatibility tables and support status can change; before choosing a production version, re-check the Spring Cloud project page and latest release notes.
 
-| Spring Cloud release train | Spring Boot tương thích được công bố | Ghi chú |
+| Spring Cloud Release Train | Announced Compatible Spring Boot | Notes |
 |---|---|---|
-| 2026.0.0 (Paddington) | 4.2.0 | GA ngày 20-11-2026 |
-| 2025.1.x (Oakwood) | 4.0.x; từ 2025.1.2 hỗ trợ 4.1.x | Dùng patch mới nhất phù hợp |
-| 2025.0.x (Northfields) | 3.5.x | Kiểm tra trạng thái hỗ trợ hiện tại |
-| 2024.0.x (Moorgate) | 3.4.x | Kiểm tra trạng thái hỗ trợ hiện tại |
-| 2023.0.x (Leyton) | 3.2.x, 3.3.x từ service release tương ứng | Train cũ |
+| 2026.0.0 (Paddington) | 4.2.0 | GA on November 20, 2026 |
+| 2025.1.x (Oakwood) | 4.0.x; supports 4.1.x starting in 2025.1.2 | Use the latest suitable patch |
+| 2025.0.x (Northfields) | 3.5.x | Check current support status |
+| 2024.0.x (Moorgate) | 3.4.x | Check current support status |
+| 2023.0.x (Leyton) | 3.2.x, 3.3.x from corresponding service releases | Older train |
 
-Spring Cloud 2026.0.0 được xây dựng trên Spring Boot 4.2.0. Với train này, các module Spring Cloud chính được phát hành ở version 5.1.0. Spring Cloud Bus đã được tích hợp vào Spring Cloud Stream; tọa độ artifact Bus được giữ nguyên, nhưng vị trí dự án và cách tổ chức release đã thay đổi. Đây là một điểm cần xác minh khi nâng cấp build và dependency management.
+Spring Cloud 2026.0.0 is built on Spring Boot 4.2.0. In this train, core Spring Cloud modules are released at version 5.1.0. Spring Cloud Bus has been integrated into Spring Cloud Stream; Bus artifact coordinates remain unchanged, though project location and release organization changed. This is a point to verify when upgrading builds and dependency management.
 
-Tương thích không đồng nghĩa với còn được hỗ trợ. Một train có thể chạy được với Spring Boot nhưng đã hết vòng đời hỗ trợ. Kiểm tra cả:
+Compatibility does not equal ongoing support. A train may run with Spring Boot yet have reached end of support. Verify all of:
 
-- Bảng Spring Boot compatibility.
-- Trang Supported Versions của Spring Cloud.
-- Release notes của train đích.
-- Ngày kết thúc hỗ trợ của Spring Boot, Spring Cloud và Java runtime.
-- Security advisories của Config, Stream, Vault và các backend liên quan.
+- The Spring Boot compatibility table.
+- The Spring Cloud Supported Versions page.
+- Release notes for the target train.
+- End-of-support dates for Spring Boot, Spring Cloud, and the Java runtime.
+- Security advisories for Config, Stream, Vault, and related backends.
 
-Không ghép tùy ý Spring Boot 4.2 với một Spring Cloud train cũ chỉ vì các dependency riêng lẻ tải được từ Maven Central. Việc build thành công không chứng minh tổ hợp version được hỗ trợ.
+Do not arbitrarily pair Spring Boot 4.2 with an older Spring Cloud train just because individual dependencies resolve from Maven Central. A successful build does not prove the version combination is supported.
 
-## 3. Dùng BOM để giữ dependency nhất quán
+## 3. Using the BOM to Keep Dependencies Consistent
 
-Maven nên import Spring Cloud BOM và để BOM quản lý version của các module Cloud:
+Maven should import the Spring Cloud BOM and let the BOM manage Cloud module versions:
 
 ~~~xml
 <parent>
@@ -124,7 +124,7 @@ Maven nên import Spring Cloud BOM và để BOM quản lý version của các m
 </dependencies>
 ~~~
 
-Ví dụ Gradle dùng Spring Boot plugin và Spring Cloud BOM:
+Gradle example using the Spring Boot plugin and Spring Cloud BOM:
 
 ~~~groovy
 plugins {
@@ -158,9 +158,9 @@ dependencyManagement {
 }
 ~~~
 
-Các tọa độ starter trong ví dụ cần được xác minh theo module và release train đang dùng. Không tự thêm version riêng cho từng dependency Spring Cloud nếu BOM đã quản lý.
+Starter coordinates in examples must be verified for the modules and release train in use. Do not manually pin versions on individual Spring Cloud dependencies when managed by the BOM.
 
-### Kiểm tra dependency thực tế
+### Inspecting Resolved Dependencies
 
 Maven:
 
@@ -178,124 +178,124 @@ Gradle:
 ./gradlew dependencyInsight --dependency spring-cloud-stream --configuration runtimeClasspath
 ~~~
 
-Tìm các dấu hiệu:
+Watch for signs such as:
 
-- Hai version khác nhau của cùng module Spring Cloud.
-- Module Spring Framework bị override ngoài Boot BOM.
-- Một starter kéo theo module cũ qua dependency bắc cầu.
-- Dependency bị khai báo thủ công trong khi BOM đã quản lý.
-- Hai BOM quản lý cùng artifact nhưng thứ tự import không rõ ràng.
-- Dependency cũ còn sót lại sau khi chuyển từ bootstrap sang Config Data.
+- Two different versions of the same Spring Cloud module.
+- Spring Framework modules overridden outside the Boot BOM.
+- A starter pulling in an older module via transitive dependencies.
+- Dependencies manually declared with versions despite being BOM-managed.
+- Two BOMs managing the same artifact with unclear import precedence.
+- Leftover legacy dependencies after migrating from bootstrap to Config Data.
 
-Không dùng dependency override để né compatibility verifier mà chưa hiểu nguyên nhân. Hãy sửa release train hoặc dependency conflict ở đúng tầng.
+Do not use dependency overrides to bypass the compatibility verifier without understanding the root cause. Fix the release train or dependency conflict at the proper layer.
 
-## 4. Đánh giá yêu cầu runtime khi nâng Spring Boot
+## 4. Assessing Runtime Requirements When Upgrading Spring Boot
 
-Khi nâng major Spring Boot, kiểm tra Java, Spring Framework, Jakarta API và embedded server. Ví dụ, Spring Boot 4.0 yêu cầu Java 17 trở lên, Spring Framework 7.x, Jakarta EE 11 và Servlet 6.1. Các API hoặc property đã deprecated trong Boot 3 có thể đã bị loại bỏ ở Boot 4.
+When upgrading major Spring Boot versions, check Java, Spring Framework, Jakarta APIs, and the embedded server. For example, Spring Boot 4.0 requires Java 17 or newer, Spring Framework 7.x, Jakarta EE 11, and Servlet 6.1. APIs or properties deprecated in Boot 3 may have been removed in Boot 4.
 
-Đối với một hệ thống Config Server/Client, các thay đổi này có thể ảnh hưởng:
+For a Config Server/Client system, these changes can affect:
 
-- Security filter chain và OAuth2 resource/client.
-- Servlet container, HTTP client và TLS provider.
-- Actuator endpoint, health group và security.
+- Security filter chains and OAuth2 resource/client setup.
+- Servlet containers, HTTP clients, and TLS providers.
+- Actuator endpoints, health groups, and security.
 - Configuration property binding.
-- Jackson serialization của Environment response.
-- Spring Cloud Stream binder và message conversion.
-- Custom EnvironmentRepository, PropertySourceLocator hoặc EnvironmentPostProcessor.
-- Test framework, MockMvc/WebTestClient và test slice.
+- Jackson serialization of `Environment` responses.
+- Spring Cloud Stream binders and message conversion.
+- Custom `EnvironmentRepository`, `PropertySourceLocator`, or `EnvironmentPostProcessor` implementations.
+- Test frameworks, `MockMvc`/`WebTestClient`, and test slices.
 
-Nếu dự án nâng từ nhiều major release phía sau, hãy đọc release notes của từng phiên bản trung gian. Không chỉ đọc migration guide của phiên bản đích; thay đổi có thể đã xuất hiện ở một bản minor hoặc patch trước đó.
+If the project is upgrading across multiple major releases, read the release notes for every intermediate version. Do not read only the target version's migration guide; changes may have been introduced in an earlier minor or patch release.
 
-## 5. Lập inventory và baseline trước khi nâng cấp
+## 5. Building an Inventory and Baseline Before Upgrading
 
-Trước khi thay version, lưu trạng thái hiện tại để có thể so sánh và khôi phục.
+Before changing versions, capture the current state for comparison and restoration.
 
-Một inventory tối thiểu nên có:
+A minimum inventory should include:
 
-| Dữ liệu | Ví dụ |
+| Item | Example |
 |---|---|
 | Java runtime | Java 17 |
 | Spring Boot | 3.5.x |
 | Spring Cloud train | 2025.0.x |
 | Config Server artifact/image | Version, image digest |
-| Config Client artifact/image | Version theo từng service |
-| Git backend | Git provider, branch, search path, refresh-rate |
-| Config Data | configserver: hoặc legacy bootstrap |
-| Security | Basic/JWT, TLS certificate, Git credential |
+| Config Client artifact/image | Per-service versions |
+| Git backend | Git provider, branch, search paths, refresh-rate |
+| Config Data | `configserver:` or legacy bootstrap |
+| Security | Basic/JWT, TLS certificates, Git credentials |
 | Encryption | Key version, keystore reference, cipher format |
 | Bus | Binder, broker version, topic/queue, consumer group |
 | Deployment | Namespace, replica count, rollout strategy |
-| Config revision | Commit SHA/label đang được phục vụ |
+| Config revision | Currently served commit SHA/label |
 
-Chụp baseline từ môi trường đang chạy:
+Capture baselines from the running environment:
 
-- Thời gian startup và thời gian lấy cấu hình.
-- HTTP status và latency của Config Server.
-- Revision Git mà mỗi replica đang phục vụ.
-- Thứ tự và tên property sources trong Environment.
-- Profile/label thực tế của từng client.
-- Kết quả refresh đơn lẻ và refresh qua Bus.
-- Số lượng Bus event, acknowledgement và lỗi consumer.
-- Tình trạng giải mã secrets và quyền truy cập.
-- Health, readiness, CPU, heap, GC và error rate.
+- Startup duration and configuration fetch duration.
+- Config Server HTTP statuses and latency.
+- Git revision served by each replica.
+- Order and names of property sources in `Environment`.
+- Actual profiles/labels of each client.
+- Results of individual refreshes and Bus refreshes.
+- Bus event counts, acknowledgements, and consumer errors.
+- Secret decryption status and access permissions.
+- Health, readiness, CPU, heap, GC, and error rates.
 
-Không lưu giá trị secret vào baseline. Có thể lưu tên property, trạng thái có/không, nguồn property và fingerprint đã được phê duyệt để so sánh mà không tiết lộ nội dung.
+Do not store secret values in the baseline. You can store property names, presence status, property sources, and approved fingerprints to compare without exposing contents.
 
-### Tạo bộ dữ liệu cấu hình kiểm thử
+### Creating a Test Configuration Dataset
 
-Chọn một tập application/profile/label đại diện:
+Choose a representative set of application/profile/label combinations:
 
-- application/default cho cấu hình chung.
-- order-service/dev và order-service/prod.
-- payment-service/prod.
-- Một branch hoặc tag phát hành cụ thể.
-- Một repository composite nếu production đang dùng nhiều backend.
-- Một cấu hình có cipher hoặc secret manager để kiểm tra giải mã.
+- `application/default` for shared configuration.
+- `order-service/dev` and `order-service/prod`.
+- `payment-service/prod`.
+- A specific release branch or tag.
+- A composite repository if production uses multiple backends.
+- Configuration with cipher values or a secret manager to test decryption.
 
-Ghi lại giá trị mong đợi của các property không nhạy cảm và nguồn property tương ứng. Bộ dữ liệu này là golden baseline để so sánh trước và sau nâng cấp.
+Record expected values for non-sensitive properties and their corresponding property sources. This dataset acts as the golden baseline for pre- and post-upgrade comparisons.
 
-## 6. Đọc release notes và phân loại rủi ro
+## 6. Reading Release Notes and Classifying Risks
 
-Đừng đọc release notes theo kiểu chỉ tìm API mới. Với mỗi thay đổi, phân loại tác động:
+Do not read release notes solely looking for new APIs. For each change, classify its impact:
 
-| Loại thay đổi | Câu hỏi cần trả lời |
+| Change Category | Question to Answer |
 |---|---|
-| Breaking change | API, property hoặc hành vi nào bị đổi/xóa? |
-| Deprecation | Có thể thay trước khi nâng major không? |
-| Security fix | Có cấu hình mặc định hoặc validation mới cần bật? |
-| Dependency upgrade | Git, broker, Vault, servlet, HTTP client có thay đổi không? |
-| Behavior change | Retry, timeout, refresh, label hoặc property precedence có đổi không? |
-| Operational change | Endpoint, metric, log hoặc health indicator có đổi không? |
-| New feature | Có ảnh hưởng format, API response hoặc dependency bắc cầu không? |
+| Breaking change | Which APIs, properties, or behaviors changed/were removed? |
+| Deprecation | Can it be replaced before a major upgrade? |
+| Security fix | Are there new default settings or validations to enable? |
+| Dependency upgrade | Did Git, broker, Vault, servlet, or HTTP clients change? |
+| Behavior change | Did retries, timeouts, refresh, labels, or property precedence change? |
+| Operational change | Did endpoints, metrics, logs, or health indicators change? |
+| New feature | Does it affect formats, API responses, or transitive dependencies? |
 
-Đặc biệt kiểm tra các mục:
+Specifically inspect:
 
-- Config Server API và Environment response.
-- Git HTTPS/SSH, host key verification, credential masking và repository patterns.
-- Client OAuth2/JWT, Config Data import và retry.
-- Encryption/decryption và key management.
-- Bus event, binder, serialization và broker compatibility.
-- Vault lease/session lifecycle.
-- Kubernetes ConfigMap/Secret watcher.
-- Actuator endpoint exposure và security.
-- Micrometer metrics, Observation và tracing.
+- Config Server APIs and `Environment` responses.
+- Git HTTPS/SSH, host key verification, credential masking, and repository patterns.
+- Client OAuth2/JWT, Config Data imports, and retries.
+- Encryption/decryption and key management.
+- Bus events, binders, serialization, and broker compatibility.
+- Vault lease/session lifecycles.
+- Kubernetes ConfigMap/Secret watchers.
+- Actuator endpoint exposure and security.
+- Micrometer metrics, Observation, and tracing.
 
-### Ví dụ thay đổi đáng chú ý ở Spring Cloud 2026.0.0
+### Example Notable Changes in Spring Cloud 2026.0.0
 
-Spring Cloud 2026.0.0 có một số thay đổi quan trọng cho module cấu hình:
+Spring Cloud 2026.0.0 includes several important changes for configuration modules:
 
-- Config Server sửa các lỗi bảo mật liên quan đến việc rò rỉ Git/SVN credential trong property source name, xác minh SSH host key và nguy cơ man-in-the-middle khi dùng Git SSH.
-- Config Client bổ sung hỗ trợ OAuth2 để xác thực với Config Server.
-- Spring Cloud Bus được tích hợp vào Spring Cloud Stream; artifact coordinates của Bus vẫn giữ nguyên.
-- Spring Cloud Config module thuộc train này có version 5.1.0.
+- Config Server fixes security vulnerabilities involving Git/SVN credential leakage in property source names, SSH host key verification, and man-in-the-middle risk with Git SSH.
+- Config Client adds OAuth2 support for authenticating to Config Server.
+- Spring Cloud Bus is integrated into Spring Cloud Stream; Bus artifact coordinates remain unchanged.
+- The Spring Cloud Config module in this train is version 5.1.0.
 
-Đây là lý do regression suite phải có kiểm thử credential masking, SSH host verification, OAuth2 client authorization và Bus event delivery. Một bản nâng cấp có thể sửa lỗ hổng nhưng cũng làm lộ ra cấu hình cũ đang dựa trên hành vi không an toàn.
+This is why the regression suite must test credential masking, SSH host verification, OAuth2 client authorization, and Bus event delivery. An upgrade may patch a vulnerability while exposing legacy configuration that relied on insecure behavior.
 
-## 7. Di chuyển property và cấu hình Boot
+## 7. Migrating Properties and Boot Configuration
 
-Spring Boot có thể đổi tên hoặc loại bỏ application properties giữa các feature release. Công cụ spring-boot-properties-migrator giúp phân tích Environment khi startup, ghi diagnostics và tạm thời chuyển một số property sang tên mới.
+Spring Boot may rename or remove application properties across feature releases. `spring-boot-properties-migrator` analyzes the Environment at startup, logs diagnostics, and temporarily maps certain properties to new names.
 
-Thêm dependency trong giai đoạn migration:
+Add the dependency during migration:
 
 ~~~xml
 <dependency>
@@ -305,115 +305,115 @@ Thêm dependency trong giai đoạn migration:
 </dependency>
 ~~~
 
-Sau khi sửa các property theo tên mới và xác nhận không còn cảnh báo, gỡ dependency migrator khỏi dự án. Đây là công cụ chuyển tiếp, không phải dependency production lâu dài.
+After updating properties to their new names and confirming no warnings remain, remove the migrator dependency from the project. It is a transition tool, not a long-term production dependency.
 
-Công cụ này không thay thế kiểm tra property riêng của Spring Cloud hoặc custom property do ứng dụng định nghĩa. Các property được thêm muộn vào Environment, chẳng hạn qua một số PropertySource, cũng có thể không được migrator phân tích.
+This tool does not replace auditing Spring Cloud-specific properties or application-defined custom properties. Properties added late to the Environment, such as via certain `PropertySource`s, may also not be analyzed by the migrator.
 
-Ngoài property, hãy rà soát:
+Beyond properties, review:
 
-- spring.config.import=configserver:... so với legacy bootstrap.
-- spring.application.name, active profiles và config label.
-- spring.cloud.config.* ở cả server và client.
-- spring.cloud.config.server.git.* và các repository-specific settings.
-- Security filter chain và actuator exposure.
-- Bus binder, destination, consumer group và credential.
-- Property source override và thứ tự precedence.
-- Tên bean, package và API đã deprecated trong code custom.
+- `spring.config.import=configserver:...` versus legacy bootstrap.
+- `spring.application.name`, active profiles, and config label.
+- `spring.cloud.config.*` on both server and client.
+- `spring.cloud.config.server.git.*` and repository-specific settings.
+- Security filter chains and Actuator exposure.
+- Bus binders, destinations, consumer groups, and credentials.
+- Property source overrides and precedence order.
+- Deprecated bean names, packages, and APIs in custom code.
 
-Không sửa đồng loạt tên property chỉ dựa trên tìm kiếm chuỗi. Một property có thể xuất hiện trong test, tài liệu, Git config repository và environment variable của deployment; phải cập nhật từng nguồn và kiểm tra kết quả runtime.
+Do not bulk-rename properties solely by string search. A property may appear in tests, documentation, Git config repositories, and deployment environment variables; update every source and verify runtime results.
 
-## 8. Regression test cho Config Server
+## 8. Regression Tests for Config Server
 
-Config Server là nguồn cấu hình cho nhiều client, vì vậy cần kiểm tra cả API và backend.
+Config Server serves configuration to many clients, so test both its API and backends.
 
-| Nhóm kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test Group | Scenario | Expected Result |
 |---|---|---|
-| API | GET application/profile/label hợp lệ | Environment có đúng name, profile, label |
-| API | Application hoặc label không tồn tại | Status/error theo contract được xác định |
-| Property source | Có file chung và file riêng | Thứ tự và giá trị cuối đúng baseline |
-| Git | Đọc branch, tag và commit SHA | Đúng revision |
-| Git | Repository private qua HTTPS/SSH | Xác thực thành công, credential không lộ |
-| Git | SSH host key không khớp | Kết nối bị từ chối |
-| Git cache | Refresh-rate, clone-on-start và basedir | Hành vi cache đúng thiết kế |
-| Search path | File nằm trong thư mục con | Property được tìm thấy |
-| Composite | Nhiều backend cùng trả property | Thứ tự precedence đúng |
-| Secrets | Giá trị cipher | Giải mã đúng, key cũ được giữ trong giai đoạn overlap |
-| Security | Client không có quyền đọc app khác | Bị từ chối |
-| Health | Repository production probe | Health phản ánh backend theo policy |
-| Resource | Tải file cấu hình dạng resource | Content type và nội dung đúng nếu ứng dụng dùng API này |
+| API | Valid `GET` application/profile/label | `Environment` has exact name, profile, label |
+| API | Non-existent application or label | Status/error matches defined contract |
+| Property source | Shared and specific files present | Ordering and final values match baseline |
+| Git | Read branch, tag, and commit SHA | Exact revision |
+| Git | Private repository over HTTPS/SSH | Authentication succeeds, credentials do not leak |
+| Git | Mismatched SSH host key | Connection is rejected |
+| Git cache | `refresh-rate`, `clone-on-start`, and `basedir` | Cache behaves as designed |
+| Search path | Files inside subdirectories | Properties are found |
+| Composite | Multiple backends return properties | Precedence order is accurate |
+| Secrets | Cipher values | Decryption succeeds, old keys retained during overlap window |
+| Security | Client lacks permission to read another app | Access is denied |
+| Health | Production repository probe | Health reflects backend per policy |
+| Resource | Fetch configuration file as resource | Content type and body match if applications use this API |
 
-### Ma trận kiểm thử theo backend
+### Per-Backend Regression Matrix
 
-Ngoài contract chung của Config Server, chạy fixture và negative test theo backend thực tế. Mỗi test phải xác nhận cả kết quả đọc lẫn hành vi khi identity, network hoặc dữ liệu không hợp lệ.
+In addition to Config Server's common contract, run fixtures and negative tests tailored to the actual backend. Every test must verify both read outputs and behavior under invalid identity, network, or data conditions.
 
-| Backend | Kiểm thử hồi quy đặc thù |
+| Backend | Backend-Specific Regression Checks |
 |---|---|
-| Git | HTTPS/SSH credential, host key, branch/tag/commit, fetch/cache, refresh policy, webhook và revision metadata. |
-| Native | Search locations, quyền đọc filesystem, path resolution, file encoding, mounted volume và thay đổi file khi runtime. |
-| Vault | Auth method, policy allow/deny, KV v1/v2 path, namespace, token TTL/renewal, lease, TLS và secret rotation. |
-| Consul | ACL token, prefix/context, format KEY_VALUE/YAML/PROPERTIES, watch/reload, session reconnect và quyền truy cập bị từ chối. |
-| ZooKeeper | Connect string, authentication/ACL trên parent và child znode, session expiration, reconnect và watcher re-registration. |
-| Kubernetes ConfigMap/Secret | Service account/RBAC, namespace, API hoặc volume/configtree access, update propagation, rotation và quyền bị từ chối. |
-| Custom repository | Repository contract, version/snapshot, precedence, concurrency, cache invalidation, timeout và failure mapping. |
+| Git | HTTPS/SSH credentials, host keys, branch/tag/commit, fetch/cache, refresh policy, webhooks, and revision metadata. |
+| Native | Search locations, filesystem read permissions, path resolution, file encoding, mounted volumes, and runtime file changes. |
+| Vault | Auth methods, allow/deny policies, KV v1/v2 paths, namespaces, token TTL/renewal, leases, TLS, and secret rotation. |
+| Consul | ACL tokens, prefix/context, KEY_VALUE/YAML/PROPERTIES formats, watch/reload, session reconnect, and denied access. |
+| ZooKeeper | Connect strings, parent/child znode authentication/ACLs, session expiration, reconnect, and watcher re-registration. |
+| Kubernetes ConfigMap/Secret | Service account/RBAC, namespaces, API or volume/configtree access, update propagation, rotation, and denied access. |
+| Custom repository | Repository contract, version/snapshot, precedence, concurrency, cache invalidation, timeouts, and failure mapping. |
 
-Với Kubernetes, phân biệt rõ Config Server backend tùy biến với Config Client đọc ConfigMap/Secret qua volume hoặc `configtree:`. Kiểm thử đúng đường nạp mà ứng dụng đang dùng. Chạy các bài test trong môi trường có network policy, service identity, TLS trust và filesystem permission gần production.
+For Kubernetes, clearly distinguish custom Config Server backends from Config Clients reading ConfigMaps/Secrets via volumes or `configtree:`. Test the exact loading path your application uses. Run tests in environments with network policies, service identities, TLS trust, and filesystem permissions close to production.
 
-### Kiểm tra Environment response
+### Inspecting Environment Responses
 
-Với từng application/profile/label, so sánh:
+For each application/profile/label, compare:
 
-- name
-- profiles
-- label
-- version
-- Tên và thứ tự propertySources
-- Các property không nhạy cảm đã chọn
-- Status code và response time
+- `name`
+- `profiles`
+- `label`
+- `version`
+- Names and ordering of `propertySources`
+- Selected non-sensitive properties
+- Status code and response time
 
-Không snapshot toàn bộ response nếu chứa password, token hoặc private endpoint. Viết assertion cho các property đại diện và xác minh secret chỉ tồn tại trong nơi được phép.
+Do not snapshot full responses if they contain passwords, tokens, or private endpoints. Write assertions for representative properties and verify secrets exist only where permitted.
 
-## 9. Regression test cho Config Client
+## 9. Regression Tests for Config Client
 
-Config Client có thể khởi động thành công nhưng vẫn đọc sai cấu hình. Cần kiểm tra hành vi ở thời điểm startup và sau khi refresh.
+Config Client can boot successfully yet read the wrong configuration. Verify behavior both at startup and after refresh.
 
-| Nhóm | Kịch bản | Kết quả mong đợi |
+| Group | Scenario | Expected Result |
 |---|---|---|
-| Config Data | Import Config Server khi startup | Property được nạp trước khi bean cần chúng khởi tạo |
-| Profile | Default profile rồi active profile | Đúng nguồn property và precedence |
-| Label | Branch/tag/commit cụ thể | Client đọc đúng revision |
-| Fail-fast | Config Server không khả dụng | Startup fail theo policy |
-| Retry | Server phục hồi trong retry window | Client khởi động sau lần thử thành công |
-| Timeout | Server phản hồi chậm | Client xử lý đúng connect/read timeout |
-| Local override | Environment variable ghi đè remote | Giá trị cuối đúng precedence |
-| Refresh | /actuator/refresh | Environment được tải lại |
-| RefreshScope | Bean được đánh dấu refresh | Bean nhận giá trị mới |
-| Validation | Property mới thiếu hoặc sai format | Lỗi được phát hiện trước khi phục vụ traffic |
-| Security | Token hết hạn hoặc scope sai | Request bị từ chối rõ ràng |
-| Health | Config Server tạm thời down | Health và readiness phản ánh policy |
+| Config Data | Import Config Server at startup | Properties loaded before dependent beans initialize |
+| Profile | Default profile then active profiles | Exact property sources and precedence |
+| Label | Specific branch/tag/commit | Client reads exact revision |
+| Fail-fast | Config Server unavailable | Startup fails per policy |
+| Retry | Server recovers within retry window | Client starts after successful retry |
+| Timeout | Server responds slowly | Client respects connect/read timeouts |
+| Local override | Environment variable overrides remote | Final value matches precedence |
+| Refresh | `/actuator/refresh` | Environment is reloaded |
+| RefreshScope | Beans marked for refresh | Beans receive updated values |
+| Validation | Missing or malformed new property | Failure caught before serving traffic |
+| Security | Expired token or wrong scope | Request rejected explicitly |
+| Health | Config Server temporarily down | Health and readiness reflect policy |
 
-Cần kiểm tra cả client dùng spring.config.import và client còn dùng legacy bootstrap nếu hệ thống đang duy trì cả hai. Không mặc định hai cơ chế có cùng thứ tự nạp cấu hình hoặc cùng thời điểm khởi tạo.
+Test both clients using `spring.config.import` and clients still using legacy bootstrap if the system maintains both. Never assume the two mechanisms share identical loading order or initialization timing.
 
-## 10. Regression test cho Spring Cloud Bus và broker
+## 10. Regression Tests for Spring Cloud Bus and Broker
 
-Nếu hệ thống dùng Bus, nâng cấp phải kiểm tra message path từ publisher đến consumer.
+If the system uses Bus, upgrades must test the message path from publisher to consumers.
 
-Các bài test cần có:
+Tests should cover:
 
-- Client publish hoặc nhận event trên broker.
-- busrefresh gửi event tới đúng service hoặc instance.
-- Event được các client nhận và không bị gửi đến destination ngoài phạm vi.
-- Refresh event lặp không gây side effect nguy hiểm.
-- Broker reconnect, redelivery và consumer restart.
-- Message format và serialization giữa producer/consumer version cũ/mới.
-- ACL/credential của từng broker principal.
-- TLS certificate và hostname verification.
-- Queue/topic retention, consumer group và DLQ behavior.
+- Clients publishing or receiving events on the broker.
+- `busrefresh` delivering events to the target service or instances.
+- Events received by intended clients without reaching out-of-scope destinations.
+- Duplicate refresh events causing no dangerous side effects.
+- Broker reconnects, redeliveries, and consumer restarts.
+- Message formats and serialization between old/new producer/consumer versions.
+- Per-principal broker ACLs/credentials.
+- TLS certificates and hostname verification.
+- Queue/topic retention, consumer groups, and DLQ behavior.
 
-### Chờ kết quả refresh bất đồng bộ
+### Waiting for Asynchronous Refresh Outcomes
 
-Bus chỉ chuyển thông điệp refresh; việc consumer nhận event, gọi Config Server và rebind bean diễn ra bất đồng bộ. Không dùng `Thread.sleep` cố định vì test sẽ chậm khi hệ thống nhanh và chập chờn khi hệ thống chậm. Dùng Awaitility hoặc polling có timeout để chờ trạng thái cuối:
+Bus only transports refresh notifications; consumers receiving the event, calling Config Server, and rebinding beans happen asynchronously. Do not use fixed `Thread.sleep` calls, which slow down fast environments and flake in slower ones. Use Awaitility or bounded polling to wait for final state:
 
-Trước khi publish event, chụp danh sách `expectedInstanceIds` của toàn bộ instance thuộc cohort mục tiêu từ test fixture hoặc orchestrator. Giữ danh sách này cố định trong suốt lần polling để một instance biến mất khỏi cohort không bị bỏ sót. Trong ví dụ, `targetCohort.instanceIds()` đại diện thao tác chụp danh sách này.
+Before publishing the event, capture `expectedInstanceIds` of all instances in the target cohort from the test fixture or orchestrator. Keep this list fixed throughout polling so an instance disappearing from the cohort is not overlooked. In the example, `targetCohort.instanceIds()` represents capturing that snapshot.
 
 ~~~java
 import java.time.Duration;
@@ -434,313 +434,313 @@ await()
     });
 ~~~
 
-`configProbe` là test helper tổng hợp kết quả của toàn bộ instance trong cohort đích: `appliedRevisions` truy vấn từng instance và trả về map `instanceId -> revision`. `expectedInstanceIds` là danh sách instance dự kiến của cohort; assertion kiểm tra không thiếu instance nào và tất cả đều áp dụng đúng revision. Helper có thể đọc revision hoặc một property marker từ endpoint kiểm thử trên từng client; endpoint này chỉ nên được expose trong môi trường test. Đặt timeout theo SLO refresh, đồng thời ghi nhận thời gian thực tế từ lúc publish event đến lúc mọi instance mục tiêu áp dụng cấu hình.
+`configProbe` is a test helper aggregating results across every instance in the target cohort: `appliedRevisions` queries each instance and returns an `instanceId -> revision` map. `expectedInstanceIds` is the expected cohort instance list; assertions verify no instance is missing and every instance applied the expected revision. The helper can read the revision or a marker property from a test endpoint on each client; this endpoint should only be exposed in test environments. Set timeouts per the refresh SLO while recording actual elapsed time from publishing the event until all target instances apply the configuration.
 
-Với thuộc tính startup-only hoặc không hỗ trợ rebind, test phải xác nhận rolling restart thay vì chờ Bus thay đổi bean.
+For startup-only properties or properties that do not support rebinding, tests must verify rolling restarts instead of expecting Bus to alter beans.
 
-Với Spring Cloud 2026.0.0, Bus đã được tích hợp vào Spring Cloud Stream. Tọa độ artifact được giữ nguyên, nhưng cần kiểm tra dependency tree, binder và cấu hình Stream sau nâng cấp. Nếu dự án dùng custom binder hoặc message converter, hãy kiểm tra compatibility độc lập.
+With Spring Cloud 2026.0.0, Bus is integrated into Spring Cloud Stream. Artifact coordinates remain unchanged, but inspect the dependency tree, binders, and Stream configuration after upgrading. If the project uses custom binders or message converters, test compatibility independently.
 
-Không chỉ kiểm tra một event busrefresh thành công. Hãy xác minh từng client đã tải đúng revision mới từ Config Server và bean cần refresh đã áp dụng cấu hình.
+Do not verify only that a `busrefresh` event succeeded. Verify each client fetched the new revision from Config Server and refresh-eligible beans applied the updated configuration.
 
-## 11. Regression test cho security và secrets
+## 11. Regression Tests for Security and Secrets
 
-Nâng cấp có thể thay đổi thư viện TLS, OAuth2, SSH hoặc cách xử lý property source. Bộ test bảo mật cần bao gồm:
+Upgrades may alter TLS, OAuth2, SSH libraries, or property source handling. Security tests must include:
 
-| Khu vực | Kiểm thử |
+| Area | Checks |
 |---|---|
-| Config Server authentication | Basic/JWT/OAuth2 đúng issuer, audience, expiry và scope |
-| Authorization | Client chỉ đọc application/profile được cấp |
-| Git HTTPS | Certificate validation và credential masking |
-| Git SSH | Host key validation, known_hosts và từ chối host giả |
-| Secrets | Giải mã cipher, Vault authentication và lease lifecycle |
-| Actuator | Chỉ expose endpoint được phép |
-| Bus | Broker ACL và TLS |
-| Logs | Không lộ token, password, private key hoặc decrypted property |
-| Audit | Ghi nhận ai phát refresh và thay đổi cấu hình |
+| Config Server authentication | Basic/JWT/OAuth2 validates issuer, audience, expiry, and scopes |
+| Authorization | Clients can read only granted applications/profiles |
+| Git HTTPS | Certificate validation and credential masking |
+| Git SSH | Host key validation, `known_hosts`, and rejection of spoofed hosts |
+| Secrets | Cipher decryption, Vault authentication, and lease lifecycles |
+| Actuator | Only permitted endpoints are exposed |
+| Bus | Broker ACLs and TLS |
+| Logs | No leaked tokens, passwords, private keys, or decrypted properties |
+| Audit | Records who triggered refreshes and configuration changes |
 
-Khi thay encryption key, giữ khả năng giải mã cấu hình cũ trong thời gian chuyển đổi. Có thể triển khai key mới để mã hóa secret mới trong khi vẫn giữ key cũ ở trạng thái read-only để giải mã các ciphertext chưa được re-encrypt. Chỉ thu hồi key cũ sau khi đã kiểm kê và chuyển toàn bộ ciphertext.
+When rotating encryption keys, preserve decryption capability for legacy configuration during the transition window. You can deploy the new key to encrypt new secrets while keeping the old key read-only to decrypt un-re-encrypted ciphertexts. Revoke the old key only after inventorying and migrating all ciphertexts.
 
-Nếu nâng cấp có thay đổi bảo mật SSH, hãy kiểm tra trường hợp host key bị đổi hoặc không khớp. Không tắt host key verification để làm pipeline xanh trở lại.
+If an upgrade touches SSH security, test changed or mismatched host keys. Never disable host key verification just to turn pipelines green again.
 
-## 12. So sánh kết quả trước và sau nâng cấp
+## 12. Comparing Pre- and Post-Upgrade Results
 
-Một regression suite có giá trị khi so sánh được kết quả với baseline. Có thể dùng bảng sau:
+A regression suite is valuable when results can be compared against a baseline. You can use the following table:
 
-| Chỉ số | Baseline | Candidate | Điều kiện chấp nhận |
+| Metric | Baseline | Candidate | Acceptance Criterion |
 |---|---:|---:|---|
-| Config Server startup | Đo trước | Đo lại | Không vượt startup budget |
-| Config fetch p95 | Đo trước | Đo lại | Không vượt SLO đã thống nhất |
-| Config Client startup | Đo trước | Đo lại | Không tăng ngoài ngưỡng |
-| Retry attempts | Đo trước | Đo lại | Không tăng bất thường |
-| Git fetch failures | Đo trước | Đo lại | Không có lỗi mới không giải thích được |
-| Bus delivery | Đo trước | Đo lại | Tất cả client trong scope nhận event |
-| Config revision | SHA/label | SHA/label | Đúng revision dự kiến |
-| Secret resolution | PASS/FAIL | PASS/FAIL | 100% property bắt buộc hoạt động |
-| Security tests | PASS/FAIL | PASS/FAIL | Không có regression bảo mật |
-| Error rate/readiness | Đo trước | Đo lại | Trong ngưỡng SLO |
+| Config Server startup | Measured prior | Re-measured | Within startup budget |
+| Config fetch p95 | Measured prior | Re-measured | Within agreed SLO |
+| Config Client startup | Measured prior | Re-measured | Does not increase beyond threshold |
+| Retry attempts | Measured prior | Re-measured | No abnormal increase |
+| Git fetch failures | Measured prior | Re-measured | No unexplained new errors |
+| Bus delivery | Measured prior | Re-measured | All in-scope clients receive events |
+| Config revision | SHA/label | SHA/label | Matches expected revision |
+| Secret resolution | PASS/FAIL | PASS/FAIL | 100% of required properties work |
+| Security tests | PASS/FAIL | PASS/FAIL | Zero security regressions |
+| Error rate/readiness | Measured prior | Re-measured | Within SLO threshold |
 
-Đặt ngưỡng số cụ thể theo hệ thống. Ví dụ, nếu baseline Config Client startup p95 là 2,5 giây và SLO là 4 giây, candidate có p95 3,0 giây có thể chấp nhận; nếu tăng lên 8 giây thì cần tìm nguyên nhân trước khi rollout tiếp.
+Set concrete numeric thresholds tailored to your system. For example, if baseline Config Client startup p95 is 2.5 seconds and the SLO is 4 seconds, a candidate at 3.0 seconds may be acceptable; if it jumps to 8 seconds, investigate root cause before continuing the rollout.
 
-Không đánh giá chỉ bằng thời gian trung bình. Dùng p95/p99, tỷ lệ lỗi, thời gian retry và kết quả từng replica để phát hiện tail latency.
+Do not judge solely by average latency. Use p95/p99, error rates, retry durations, and per-replica results to catch tail latency.
 
-### Kiểm thử burst và thundering herd
+### Burst and Thundering Herd Testing
 
-Mô phỏng nhiều Config Client restart cùng lúc sau một đợt deploy hoặc node recovery. Chạy cả cold start và warm start, vì cold start có thể làm Config Server đồng thời clone/fetch Git hoặc mở nhiều kết nối tới Vault/Consul. Ghi nhận request rate, p95/p99, backend fetch count, connection pool, retry, CPU/heap và thời gian startup của từng cohort.
+Simulate many Config Clients restarting simultaneously after a deploy or node recovery. Run both cold starts and warm starts, as cold starts can cause Config Server to concurrently clone/fetch Git or open many connections to Vault/Consul. Record request rates, p95/p99, backend fetch counts, connection pools, retries, CPU/heap, and startup times per cohort.
 
-Để kết quả tái lập được, phân biệt ba trạng thái:
+To keep results reproducible, distinguish three states:
 
-- **Cold Config Server repository cache:** dùng một `basedir` rỗng hoặc mới, không có working copy đã clone; request đầu tiên phải clone repository (và fetch revision cần thiết).
-- **Warm Config Server repository cache:** dùng `basedir` đã có working copy và cache được làm nóng trước phép đo; ghi rõ cache đã được fetch ở thời điểm nào và server đang phân giải ref nào.
-- **Client-only cold restart:** restart các Config Client trong khi Config Server tiếp tục chạy với repository cache đã warm. Trạng thái này đo startup/fetch của client mà không tính chi phí clone ban đầu của Config Server.
+- **Cold Config Server repository cache:** use an empty or fresh `basedir` with no pre-cloned working copy; the first request must clone the repository (and fetch the required revision).
+- **Warm Config Server repository cache:** use a `basedir` already containing a working copy with a pre-warmed cache before measurement; record when the cache was fetched and which ref the server resolves.
+- **Client-only cold restart:** restart Config Clients while Config Server remains running with a warmed repository cache. This state measures client startup/fetch without Config Server's initial clone cost.
 
-Với mỗi lần chạy, ghi lại trạng thái rỗng/đã populate của Config Server `basedir`, backend/cache được dùng, application/profile/label, remote ref (branch/tag), commit SHA thực tế hoặc `Environment.version`, thời điểm fetch/refresh gần nhất và cohort/instance IDs được đo. Nếu backend không phải Git, ghi cache hoặc trạng thái tương đương mà backend đó cung cấp. Không gộp kết quả cold server cache với client-only restart trong cùng một baseline.
+For every run, record whether Config Server `basedir` was empty or populated, the backend/cache used, application/profile/label, remote ref (branch/tag), actual commit SHA or `Environment.version`, last fetch/refresh timestamp, and measured cohort/instance IDs. If the backend is not Git, record the equivalent cache or state exposed by that backend. Never mix cold server cache runs with client-only restarts in the same baseline.
 
-Nếu burst vượt SLO:
+If bursts exceed the SLO:
 
-- Chia rollout thành batch; đặt `maxUnavailable`/`maxSurge` hoặc giới hạn số client được restart đồng thời.
-- Giới hạn concurrency ở pipeline/orchestrator và dùng backoff có jitter để client không retry cùng thời điểm.
-- Pre-warm repository/cache cần thiết trước khi mở traffic nếu kiến trúc cho phép.
-- Theo dõi rate limit và connection quota của Git provider, Vault, Consul hoặc broker.
-- Đảm bảo retry budget và timeout không khiến toàn bộ cohort dồn request kéo dài vào backend đang lỗi.
+- Split rollouts into batches; configure `maxUnavailable`/`maxSurge` or limit concurrent client restarts.
+- Limit pipeline/orchestrator concurrency and apply jittered backoff so clients do not retry simultaneously.
+- Pre-warm required repositories/caches before opening traffic if architecture allows.
+- Monitor rate limits and connection quotas on Git providers, Vault, Consul, or brokers.
+- Ensure retry budgets and timeouts do not drive sustained request floods from the whole cohort into a degraded backend.
 
-So sánh với baseline bằng cùng số replica, dữ liệu, profile, network path và trạng thái cache. Không chỉ nhìn latency trung bình; một số ít client có startup p99 rất cao cũng có thể làm rollout bị treo.
+Compare against the baseline using identical replica counts, data, profiles, network paths, and cache states. Do not look only at average latency; a handful of clients with very high p99 startup times can stall an entire rollout.
 
-## 13. Triển khai theo từng giai đoạn
+## 13. Phased Rollout
 
-Một rollout nên có các cổng kiểm soát:
+A rollout should have control gates:
 
-1. **Build gate:** dependency tree sạch, compatibility verifier không báo mismatch, compile và unit tests pass.
-2. **Integration gate:** Config Server/Client, Git, broker, Vault và TLS hoạt động trong staging.
-3. **Regression gate:** golden Environment, profile/label, property precedence, refresh và security tests pass.
-4. **Canary gate:** triển khai một Config Server replica hoặc một nhóm client nhỏ.
-5. **Observation gate:** theo dõi latency, error rate, revision, health và Bus delivery trong cửa sổ quan sát.
-6. **Expansion gate:** mở rộng rollout theo nhóm service/environment.
-7. **Completion gate:** tất cả instance đã chạy version đích, lấy đúng config revision và không còn lỗi vượt ngưỡng.
+1. **Build gate:** clean dependency tree, compatibility verifier reports no mismatches, compilation and unit tests pass.
+2. **Integration gate:** Config Server/Client, Git, broker, Vault, and TLS work in staging.
+3. **Regression gate:** golden `Environment`, profile/label, property precedence, refresh, and security tests pass.
+4. **Canary gate:** deploy a single Config Server replica or a small client group.
+5. **Observation gate:** monitor latency, error rates, revisions, health, and Bus delivery during an observation window.
+6. **Expansion gate:** expand rollout by service/environment waves.
+7. **Completion gate:** all instances run the target version, pull the right config revision, and show no errors above thresholds.
 
-### Cổng quyết định go/no-go
+### Go/No-Go Decision Gates
 
-Đặt ngưỡng theo SLO và baseline của hệ thống trước khi mở rollout. Nếu một tiêu chí bắt buộc không đạt, giữ nguyên cohort hiện tại, dừng mở rộng và điều tra; chỉ rollback khi rollback đã được kiểm chứng an toàn.
+Set thresholds from system SLOs and baselines before starting the rollout. If any mandatory criterion fails, hold the current cohort, pause expansion, and investigate; roll back only once rollback itself is verified safe.
 
-| Nhóm | GO – được chuyển giai đoạn | NO-GO – dừng rollout |
+| Category | GO – Proceed to Next Phase | NO-GO – Stop Rollout |
 |---|---|---|
-| Config API | Status, schema, application/profile/label, property source và revision đúng fixture. | `5xx` tăng, thiếu property bắt buộc hoặc revision sai. |
-| Client startup | Startup p95 trong budget, không có crash loop hoặc fail-fast ngoài dự kiến. | Startup vượt budget, crash loop hoặc nhiều client không nạp được config. |
-| Precedence/binding | Giá trị thắng, kiểu dữ liệu và validation khớp golden baseline. | Property bị override sai, bind/validation fail. |
-| Refresh/Bus | Mọi client trong cohort nhận đúng revision trong timeout; client ngoài scope không bị refresh ngoài ý muốn. | Event không đến, refresh timeout hoặc sai cohort nhận event. |
-| Backend/security | Git/Vault/Consul/ZooKeeper/Kubernetes health, auth, TLS và ACL đạt; không lộ secret. | Credential/ACL/TLS lỗi, unauthorized access hoặc secret xuất hiện trong log. |
-| Performance | p95/p99, error rate, CPU, memory và backend request rate trong ngưỡng. | Regression vượt ngưỡng, connection pool bão hòa hoặc backend rate limit. |
-| Rollback readiness | Artifact cũ, config revision, key/credential và quy trình phục hồi đã được xác minh. | Không thể khôi phục binary hoặc giải mã cấu hình cũ an toàn. |
+| Config API | Status, schema, application/profile/label, property sources, and revision match fixtures. | `5xx` spikes, missing required properties, or wrong revision. |
+| Client startup | Startup p95 within budget, no crash loops or unexpected fail-fast failures. | Startup exceeds budget, crash loops, or many clients fail to load config. |
+| Precedence/binding | Winning values, data types, and validation match golden baseline. | Properties overridden wrongly, binding/validation failures. |
+| Refresh/Bus | All cohort clients receive the right revision within timeout; out-of-scope clients are unaffected. | Events fail to arrive, refresh timeouts, or wrong cohort receives events. |
+| Backend/security | Git/Vault/Consul/ZooKeeper/Kubernetes health, auth, TLS, and ACLs pass; no leaked secrets. | Credential/ACL/TLS errors, unauthorized access, or secrets appear in logs. |
+| Performance | p95/p99, error rate, CPU, memory, and backend request rate within thresholds. | Regressions exceed thresholds, connection pool saturation, or backend rate limits. |
+| Rollback readiness | Old artifacts, config revisions, keys/credentials, and recovery procedures verified. | Cannot restore old binaries or decrypt legacy configuration safely. |
 
-Ghi lại quyết định GO/NO-GO, metric snapshot, revision, cohort và người phê duyệt cho mỗi bước. Không dùng trạng thái pod `Healthy` đơn lẻ làm tiêu chí hoàn tất.
+Record GO/NO-GO decisions, metric snapshots, revisions, cohorts, and approvers at each step. Never treat a lone `Healthy` pod status as completion criteria.
 
-### Thứ tự nâng cấp Server và Client
+### Server and Client Upgrade Order
 
-Không có một thứ tự áp dụng an toàn cho mọi kiến trúc. Hãy thử compatibility matrix trong staging:
+No single order is universally safe across all architectures. Test the compatibility matrix in staging:
 
-| Config Server | Config Client | Mục tiêu |
+| Config Server | Config Client | Purpose |
 |---|---|---|
-| Cũ | Cũ | Baseline |
-| Mới | Cũ | Xác minh server mới còn phục vụ client cũ |
-| Mới | Mới | Candidate target |
-| Cũ | Mới | Chỉ thử nếu rollback yêu cầu client mới nói chuyện với server cũ |
+| Old | Old | Baseline |
+| New | Old | Verify new server still serves old clients |
+| New | New | Target candidate |
+| Old | New | Test only if rollback requires new clients to talk to old servers |
 
-Nếu client mới phụ thuộc API hoặc cơ chế xác thực mới, không thể mặc định client đó tương thích với server cũ. Nếu server mới đổi security defaults, client cũ có thể cần token hoặc trust configuration mới. Hãy chọn thứ tự rollout dựa trên ma trận đã kiểm chứng.
+If new clients rely on new APIs or authentication mechanisms, do not assume compatibility with old servers. If new servers alter security defaults, old clients may need updated tokens or trust configuration. Choose rollout order based on the tested compatibility matrix.
 
-Một cách triển khai thường dùng là nâng Config Server trong môi trường staging, kiểm tra client cũ, rồi nâng một nhóm client canary. Nhưng chỉ áp dụng khi test pair cũ/mới chứng minh được compatibility.
+A common rollout pattern upgrades Config Server in staging, tests old clients, then upgrades a canary client group. Apply this only after old/new pair tests prove compatibility.
 
-## 14. Canary và blue-green cho Config Server
+## 14. Canary and Blue-Green for Config Server
 
-Với Config Server, blue-green có thể tạo hai nhóm server:
+For Config Server, blue-green can stand up two server groups:
 
-- Blue: version hiện tại, đang phục vụ client production.
-- Green: version candidate, dùng image và cấu hình mới, trỏ tới Git/backend test hoặc revision đã khóa.
+- Blue: current version serving production clients.
+- Green: candidate version with new image and configuration, pointing to a test Git/backend or pinned revision.
 
-Trước khi chuyển traffic, xác minh Green trả đúng Environment cho tập application/profile/label đại diện. Khi chuyển một nhóm client sang Green, ghi nhận server instance, revision và lỗi fetch.
+Before shifting traffic, verify Green returns the expected `Environment` for representative application/profile/label sets. When shifting a client group to Green, record server instances, revisions, and fetch errors.
 
-Không để Blue và Green cùng sửa một local working directory mutable. Mỗi nhóm nên có working copy riêng hoặc một cách quản lý repository an toàn. Nếu hai nhóm cùng đọc Git remote, theo dõi rate limit và credentials.
+Do not let Blue and Green share and mutate the same mutable local working directory. Each group should have its own working copy or safe repository management. If both groups read from the same Git remote, monitor rate limits and credentials.
 
-Với Config Client, canary theo service hoặc theo một tỷ lệ replica. Đừng chuyển toàn bộ client trong một lần nếu chưa xác nhận Bus event, refresh và readiness trên candidate.
+For Config Clients, run canary per service or per replica percentage. Do not flip all clients at once before verifying Bus events, refreshes, and readiness on the candidate.
 
-## 15. Phương án rollback phải chuẩn bị trước rollout
+## 15. Preparing Rollback Before Rollout
 
-Rollback không phải là quyết định có thể đưa ra lần đầu sau khi production gặp lỗi. Trước khi nâng cấp, lưu:
+Rollback is not a decision to invent for the first time during a production outage. Before upgrading, archive:
 
-- Image digest và artifact version hiện tại.
-- Spring Boot và Spring Cloud BOM hiện tại.
-- Dependency lockfile/effective POM.
-- Config Server và Client deployment manifests.
-- Git commit SHA hoặc tag cấu hình ổn định.
-- Config Server Git repository settings và basedir strategy.
-- Broker destination, binder và credentials reference.
-- Secret key reference, truststore và certificate version.
-- Database/schema version nếu có migration.
-- Kết quả baseline và regression suite.
+- Current image digests and artifact versions.
+- Current Spring Boot and Spring Cloud BOMs.
+- Dependency lockfiles/effective POMs.
+- Config Server and Client deployment manifests.
+- Stable Git commit SHAs or configuration tags.
+- Config Server Git repository settings and `basedir` strategy.
+- Broker destinations, binders, and credential references.
+- Secret key references, truststores, and certificate versions.
+- Database/schema versions if migrations apply.
+- Baseline and regression suite results.
 
-Giữ artifact cũ trong registry và đảm bảo pipeline có thể deploy lại. Kiểm thử rollback ở staging ít nhất một lần; một file YAML rollback chưa chứng minh container, dependency và secrets cũ còn chạy được.
+Keep old artifacts in the registry and verify pipelines can redeploy them. Test rollback in staging at least once; a rollback YAML file alone does not prove old containers, dependencies, and secrets still work.
 
-### Rollback ứng dụng
+### Application Rollback
 
-1. Dừng mở rộng rollout.
-2. Đưa traffic hoặc deployment về image digest cũ.
-3. Khôi phục Spring Boot/Spring Cloud BOM cũ cùng dependency set đã kiểm thử.
-4. Xác nhận client kết nối được Config Server tương ứng.
-5. Kiểm tra readiness, config revision và error rate.
-6. Giữ candidate ở trạng thái cô lập để thu thập log và trace.
+1. Halt rollout expansion.
+2. Point traffic or deployments back to the old image digest.
+3. Restore the old Spring Boot/Spring Cloud BOM along with the tested dependency set.
+4. Confirm clients connect to the corresponding Config Server.
+5. Verify readiness, config revision, and error rates.
+6. Keep the candidate isolated to collect logs and traces.
 
-### Rollback cấu hình Git
+### Git Configuration Rollback
 
-Không force-push để viết lại lịch sử cấu hình production. Tạo một commit revert mới hoặc trỏ Config Server về một tag/commit đã được kiểm chứng. Xác minh application/profile/label và revision trước khi phát refresh.
+Never force-push to rewrite production configuration history. Create a new revert commit or point Config Server to a verified tag/commit. Verify application/profile/label and revision before triggering refreshes.
 
-Nếu cấu hình mới đã xóa property cũ mà client version cũ vẫn cần, khôi phục property đó trước khi rollback client. Trong giai đoạn chuyển đổi, giữ các key cũ và mới song song nếu chúng không xung đột và không làm lộ secrets.
+If new configuration deleted a legacy property still needed by older client versions, restore that property before rolling back clients. During transitions, keep old and new keys side-by-side if they do not conflict and do not expose secrets.
 
-### Rollback Bus và broker
+### Bus and Broker Rollback
 
-Nếu thay binder, broker hoặc message schema, kiểm tra consumer version cũ có thể đọc event được phát từ producer mới không. Nếu không, cần đưa cả producer và consumer về phiên bản tương thích hoặc triển khai bridge/dual publishing đã được kiểm thử. Không chỉ rollback ứng dụng mà bỏ qua message đang nằm trong queue/topic.
+If binders, brokers, or message schemas changed, check whether older consumer versions can read events emitted by newer producers. If not, return both producers and consumers to compatible versions or deploy a tested bridge/dual-publishing setup. Do not merely roll back applications while ignoring messages sitting in queues/topics.
 
-### Rollback secrets và encryption keys
+### Secrets and Encryption Key Rollback
 
-Không xóa key cũ ngay sau khi rollout candidate. Nếu candidate đã mã hóa secret bằng key mới, server cũ có thể không giải mã được. Giữ overlap giữa key cũ và mới cho đến khi rollback window đóng và toàn bộ ciphertext được xử lý.
+Never delete old keys immediately after rolling out a candidate. If the candidate encrypted secrets using a new key, older servers may fail to decrypt them. Maintain overlap between old and new keys until the rollback window closes and all ciphertexts are handled.
 
-### Trình tự rollback vận hành
+### Operational Rollback Sequence
 
-Khi một cổng NO-GO được kích hoạt và quyết định rollback đã được xác nhận, thực hiện theo thứ tự:
+Once a NO-GO gate triggers and rollback is confirmed, execute in order:
 
-1. Đóng băng rollout, ngừng mở rộng cohort và ghi lại thời điểm/revision đang chạy.
-2. Phân loại lỗi thuộc Config Server, Config Client, Git/backend, Bus/broker, secret/key hay thay đổi schema cấu hình.
-3. Chuyển traffic Config Server về fleet/image cũ hoặc rollback server canary; giữ candidate cô lập để thu thập log/trace.
-4. Rollback các client cohort bị ảnh hưởng về image và dependency set đã biết là tốt.
-5. Nếu Git config là nguyên nhân, pin server về commit/tag đã kiểm chứng hoặc tạo commit revert; khôi phục key/property/schema cũ mà client cũ cần.
-6. Khôi phục broker destination, credential, truststore và key overlap cần thiết; không thu hồi key cũ khi còn ciphertext cần giải mã.
-7. Phát refresh cho property có thể reload; restart cohort đối với property startup-only hoặc bean không hỗ trợ refresh.
-8. Xác minh Environment response, label/version, property source, giá trị trong bean, readiness, business metrics và Bus delivery trước khi mở traffic.
-9. Ghi nhận artifact, revision, cohort và kết quả rollback vào change record.
+1. Freeze the rollout, stop cohort expansion, and record the timestamp/running revision.
+2. Classify the failure across Config Server, Config Client, Git/backend, Bus/broker, secret/key, or configuration schema changes.
+3. Shift Config Server traffic back to the old fleet/image or roll back the server canary; keep the candidate isolated to collect logs/traces.
+4. Roll back affected client cohorts to known-good images and dependency sets.
+5. If Git configuration is the cause, pin the server to a verified commit/tag or create a revert commit; restore legacy keys/properties/schemas needed by old clients.
+6. Restore required broker destinations, credentials, truststores, and key overlaps; never revoke old keys while ciphertexts still require decryption.
+7. Trigger refreshes for reloadable properties; restart cohorts for startup-only properties or non-refreshable beans.
+8. Verify `Environment` responses, labels/versions, property sources, bean values, readiness, business metrics, and Bus delivery before reopening traffic.
+9. Record artifacts, revisions, cohorts, and rollback outcomes in the change record.
 
-Không force-push để viết lại lịch sử Git production. Ưu tiên commit revert hoặc label bất biến đã được kiểm tra; rollback phải phục hồi cả binary lẫn cấu hình tương thích.
+Never force-push to rewrite production Git history. Prefer revert commits or tested immutable labels; rollback must restore both binaries and compatible configuration.
 
-## 16. Khi nào rollback, khi nào roll-forward?
+## 16. When to Roll Back vs. When to Roll Forward?
 
-Rollback phù hợp khi:
+Rollback is appropriate when:
 
-- Candidate không khởi động hoặc liên tục crash.
-- Config Client không thể tải cấu hình bắt buộc.
-- Config Server trả sai Environment hoặc revision.
-- Bus refresh không đến client trong phạm vi.
-- Security regression làm lộ hoặc từ chối sai quyền.
-- Latency/error rate vượt ngưỡng và rollback đã được chứng minh an toàn.
+- The candidate fails to start or crash-loops.
+- Config Client cannot load mandatory configuration.
+- Config Server returns the wrong `Environment` or revision.
+- Bus refreshes fail to reach in-scope clients.
+- Security regressions expose data or wrongly deny permissions.
+- Latency/error rates exceed thresholds and rollback has been proven safe.
 
-Roll-forward thường phù hợp khi:
+Roll-forward is typically appropriate when:
 
-- Có migration dữ liệu không thể đảo ngược.
-- Config mới đã được client version mới tiêu thụ và old version không hiểu.
-- Secret/key đã được rotate theo cách không còn key cũ.
-- Broker message hoặc schema đã chuyển sang format mới mà consumer cũ không đọc được.
-- Rollback sẽ làm mất dữ liệu hoặc tạo trạng thái không nhất quán.
+- An irreversible data migration has occurred.
+- New configuration is already consumed by newer client versions that old versions cannot interpret.
+- Secrets/keys have been rotated such that old keys no longer exist.
+- Broker messages or schemas switched to a new format unreadable by old consumers.
+- Rolling back would cause data loss or leave inconsistent state.
 
-Nếu cần roll-forward, giảm phạm vi ảnh hưởng, phát bản sửa nhỏ nhất và tiếp tục giữ cổng kiểm soát. Không cố rollback chỉ vì quy trình rollback đã được viết sẵn; hãy xem xét trạng thái thực tế của dữ liệu, key và message.
+If rolling forward is required, limit blast radius, ship the smallest possible fix, and keep control gates active. Do not force a rollback merely because a rollback playbook exists; assess the actual state of data, keys, and messages.
 
 ~~~mermaid
 flowchart TD
-    A["Canary candidate"] --> B{"SLO và regression gates pass?"}
-    B -->|Có| C["Mở rộng rollout"]
-    B -->|Không| D{"Rollback đã được kiểm chứng và an toàn?"}
-    D -->|Có| E["Dừng rollout, deploy artifact cũ"]
-    D -->|Không| F["Cô lập candidate, chuẩn bị roll-forward"]
-    E --> G["Xác minh health, config revision và traffic"]
-    F --> H["Sửa lỗi tối thiểu và chạy lại regression"]
-    C --> I["Xác minh toàn bộ instance"]
+    A["Canary candidate"] --> B{"SLO and regression gates pass?"}
+    B -->|Yes| C["Expand rollout"]
+    B -->|No| D{"Rollback verified and safe?"}
+    D -->|Yes| E["Stop rollout, deploy old artifact"]
+    D -->|No| F["Isolate candidate, prepare roll-forward"]
+    E --> G["Verify health, config revision, and traffic"]
+    F --> H["Apply minimal fix and re-run regression"]
+    C --> I["Verify all instances"]
 ~~~
 
-## 17. Giữ tương thích cấu hình trong giai đoạn chuyển đổi
+## 17. Maintaining Configuration Compatibility During Transitions
 
-Ứng dụng và Config Server có thể được nâng cấp ở các thời điểm khác nhau. Trong giai đoạn overlap, thiết kế Git configuration theo hướng tương thích ngược:
+Applications and Config Server may be upgraded at different times. During overlap windows, design Git configuration to be backward-compatible:
 
-- Thêm property mới với default an toàn trước khi client mới yêu cầu nó.
-- Giữ property cũ trong thời gian client cũ còn chạy.
-- Không đổi kiểu dữ liệu của key đang được nhiều version tiêu thụ nếu chưa kiểm tra.
-- Không đổi tên key và xóa key cũ trong cùng một rollout.
-- Không chuyển profile hoặc label mặc định cùng lúc với thay đổi dependency lớn.
-- Dùng tag/commit bất biến cho rollout cần tái lập.
-- Kiểm tra property precedence khi cả key cũ và mới cùng tồn tại.
+- Add new properties with safe defaults before new clients require them.
+- Retain old properties while old clients remain running.
+- Do not change the data type of a key consumed by multiple versions without testing.
+- Do not rename a key and delete the old key in the same rollout.
+- Do not switch default profiles or labels simultaneously with major dependency changes.
+- Use immutable tags/commits for reproducible rollouts.
+- Check property precedence when both old and new keys coexist.
 
-Với secret, có thể triển khai key mới và property mới trước, xác nhận candidate đọc được, rồi mới chuyển client. Không xóa ciphertext cũ hoặc key giải mã cũ cho đến khi rollback window kết thúc.
+For secrets, deploy new keys and new properties first, confirm candidates read them, and only then switch clients. Never delete old ciphertexts or old decryption keys until the rollback window closes.
 
-Với Bus, nếu thay event schema tùy chỉnh, dùng version field hoặc chiến lược tương thích producer/consumer. Default refresh event của Spring Cloud không đồng nghĩa custom event của ứng dụng cũng tự tương thích.
+For Bus, if changing custom event schemas, use a version field or producer/consumer compatibility strategy. Spring Cloud's default refresh event compatibility does not automatically make application custom events compatible.
 
-## 18. Runbook nâng cấp mẫu
+## 18. Sample Upgrade Runbook
 
-Một runbook có thể dùng cho mỗi lần nâng cấp:
+A runbook can be used for each upgrade:
 
-| Giai đoạn | Việc cần làm | Bằng chứng hoàn thành |
+| Phase | Actions | Completion Evidence |
 |---|---|---|
-| Prepare | Inventory, baseline, target matrix, release notes | Upgrade record được duyệt |
-| Build | Cập nhật BOM, dependency tree, Java/toolchain | Build sạch, không version conflict |
-| Migrate | Sửa API/property/config import/deprecation | Migration diagnostics được xử lý |
-| Test | Unit, integration, regression, security, failure tests | Báo cáo test pass |
-| Stage | Deploy staging, chạy load và outage simulation | Metrics trong ngưỡng |
-| Canary | Một server/nhóm client nhỏ | Health và config revision đúng |
-| Expand | Mở rộng từng nhóm | Error rate và latency ổn định |
-| Complete | Toàn bộ instance ở target version | Inventory sau rollout khớp kế hoạch |
-| Close rollback | Đóng rollback window, thu hồi artifact/key cũ theo policy | Change record và audit đầy đủ |
+| Prepare | Inventory, baseline, target matrix, release notes | Approved upgrade record |
+| Build | Update BOM, dependency tree, Java/toolchain | Clean build, zero version conflicts |
+| Migrate | Fix APIs/properties/config imports/deprecations | Migration diagnostics resolved |
+| Test | Unit, integration, regression, security, failure tests | Passing test reports |
+| Stage | Deploy staging, run load and outage simulations | Metrics within thresholds |
+| Canary | One server/small client group | Health and config revisions accurate |
+| Expand | Expand in waves | Error rate and latency stable |
+| Complete | All instances on target version | Post-rollout inventory matches plan |
+| Close rollback | Close rollback window, retire old artifacts/keys per policy | Complete change record and audit trail |
 
-Upgrade record nên có owner, thời gian, version nguồn/đích, commit cấu hình, artifact digest, test result, rollback trigger và người có quyền dừng rollout.
+The upgrade record should include owner, timestamps, source/target versions, configuration commits, artifact digests, test results, rollback triggers, and who holds authority to halt the rollout.
 
-## 19. Lỗi thường gặp
+## 19. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Build pass nhưng startup fail | Runtime/API hoặc property đã bị loại bỏ | Đọc migration guide, kiểm tra log và compatibility verifier |
-| Boot mới nhưng Spring Cloud cũ | Release train không tương thích | Chọn BOM đúng với Boot version |
-| Nhiều version spring-cloud trong dependency tree | Override hoặc BOM conflict | Bỏ version thủ công, kiểm tra effective POM |
-| Client mới không lấy được config | Config Server/API/auth chưa tương thích | Kiểm tra cặp Server/Client và OAuth2/TLS |
-| Client khởi động nhưng đọc giá trị khác | Property precedence hoặc profile thay đổi | So sánh Environment và golden baseline |
-| Bus event không đến | Binder, broker ACL hoặc destination thay đổi | Kiểm tra producer/consumer, queue và event trace |
-| Config Server trả Environment nhưng secret lỗi | Encryption key hoặc Vault auth không tương thích | Kiểm tra key overlap và secret lifecycle |
-| Rollback app nhưng vẫn lỗi config | Git config đã xóa key cũ hoặc đổi label | Revert cấu hình bằng commit mới và kiểm tra revision |
-| Rollback không giải mã được secret | Key cũ đã bị thu hồi | Duy trì key overlap và kiểm thử rollback trước |
-| Một số replica dùng version khác | Rollout không đồng bộ hoặc load balancer còn candidate | Đối chiếu image digest và instance inventory |
-| Canary ổn nhưng rollout rộng lỗi | Tải Git/broker hoặc số client lớn làm lộ bottleneck | Thử tải gần production và rollout theo batch nhỏ |
+| Build passes but startup fails | Runtime/API or property removed | Read migration guide, inspect logs and compatibility verifier |
+| Newer Boot with older Spring Cloud | Incompatible release train | Pick BOM matching the Boot version |
+| Multiple `spring-cloud` versions in dependency tree | Overrides or BOM conflicts | Remove manual versions, inspect effective POM |
+| New client cannot fetch config | Config Server/API/auth incompatible | Check Server/Client pair and OAuth2/TLS |
+| Client starts but reads different values | Property precedence or profiles changed | Compare `Environment` and golden baseline |
+| Bus events do not arrive | Binder, broker ACLs, or destinations changed | Check producer/consumer, queues, and event traces |
+| Config Server returns `Environment` but secrets fail | Encryption keys or Vault auth incompatible | Check key overlap and secret lifecycle |
+| App rolled back but config still fails | Git config removed old keys or changed labels | Revert config via new commit and check revisions |
+| Rollback cannot decrypt secrets | Old key already revoked | Maintain key overlap and test rollback beforehand |
+| Some replicas run different versions | Incomplete rollout or load balancer still hitting candidate | Reconcile image digests and instance inventory |
+| Canary stable but broad rollout fails | Git/broker load or client scale exposes bottleneck | Load-test near production scale and roll out in small batches |
 
-## 20. Checklist trước khi phê duyệt nâng cấp
+## 20. Pre-Approval Upgrade Checklist
 
-- [ ] Đã xác định Java, Spring Boot và Spring Cloud release train tương thích.
-- [ ] Đã kiểm tra trạng thái hỗ trợ và service release mới nhất.
-- [ ] Đã đọc release notes của mọi phiên bản trung gian.
-- [ ] Đã rà soát breaking changes, deprecations và security advisories.
-- [ ] Đã lưu inventory, BOM, dependency tree và artifact digest hiện tại.
-- [ ] Đã tạo golden baseline cho Environment response và property precedence.
-- [ ] Đã kiểm tra Config Server với các Config Client version cần hỗ trợ.
-- [ ] Đã kiểm tra Git backend, label, branch, SSH/TLS và refresh-rate.
-- [ ] Đã kiểm tra Config Data import, bootstrap legacy, retry và timeout.
-- [ ] Đã kiểm tra Bus, binder, broker, message delivery và ACL.
-- [ ] Đã kiểm tra encryption key, Vault auth, secret lease và rotation.
-- [ ] Đã chạy regression, integration, security và failure tests.
-- [ ] Đã có canary/blue-green plan và điều kiện dừng rollout.
-- [ ] Đã lưu image, BOM, Git revision và key reference để rollback.
-- [ ] Đã thực hiện thử rollback trong staging.
-- [ ] Đã có người chịu trách nhiệm ra quyết định stop/rollback.
+- [ ] Compatible Java, Spring Boot, and Spring Cloud release train identified.
+- [ ] Support status and latest service releases verified.
+- [ ] Release notes read for every intermediate version.
+- [ ] Breaking changes, deprecations, and security advisories reviewed.
+- [ ] Current inventory, BOM, dependency tree, and artifact digests archived.
+- [ ] Golden baseline created for `Environment` responses and property precedence.
+- [ ] Config Server tested against all Config Client versions requiring support.
+- [ ] Git backend, labels, branches, SSH/TLS, and `refresh-rate` tested.
+- [ ] Config Data imports, legacy bootstrap, retries, and timeouts tested.
+- [ ] Bus, binders, brokers, message delivery, and ACLs tested.
+- [ ] Encryption keys, Vault auth, secret leases, and rotation tested.
+- [ ] Regression, integration, security, and failure tests executed.
+- [ ] Canary/blue-green plan and rollout stop conditions defined.
+- [ ] Images, BOMs, Git revisions, and key references saved for rollback.
+- [ ] Rollback rehearsed in staging.
+- [ ] Designated owner authorized to make stop/rollback decisions.
 
-## 21. Tự kiểm tra
+## 21. Self-Check
 
-1. Vì sao phải chọn Spring Cloud release train theo Spring Boot version thay vì nâng từng module độc lập?
-2. BOM giúp ngăn loại dependency conflict nào?
-3. Vì sao build thành công chưa chứng minh Config Client tương thích với Config Server?
-4. spring-boot-properties-migrator giúp gì và vì sao cần gỡ sau migration?
-5. Những property và hành vi nào cần đưa vào golden baseline?
-6. Vì sao phải kiểm tra cả startup fetch và runtime refresh?
-7. Spring Cloud Bus được tích hợp vào Spring Cloud Stream ở release train 2026.0.0 có ý nghĩa gì đối với dependency và regression test?
-8. Vì sao phải kiểm thử SSH host key, credential masking và OAuth2 sau nâng cấp Config Server?
-9. Khi nào nên nâng Config Server trước client và khi nào cần nâng theo cặp?
-10. Vì sao giữ property cũ và mới song song có thể giúp rollback?
-11. Những dữ liệu nào cần lưu trước khi rollout để có thể khôi phục?
-12. Khi nào roll-forward an toàn hơn rollback?
+1. Why must you choose the Spring Cloud release train based on Spring Boot version instead of upgrading modules independently?
+2. What types of dependency conflicts does a BOM help prevent?
+3. Why does a successful build not prove Config Client is compatible with Config Server?
+4. What does `spring-boot-properties-migrator` help with, and why must it be removed after migration?
+5. Which properties and behaviors belong in a golden baseline?
+6. Why must you test both startup fetches and runtime refreshes?
+7. What does integrating Spring Cloud Bus into Spring Cloud Stream in release train 2026.0.0 mean for dependencies and regression tests?
+8. Why must you test SSH host keys, credential masking, and OAuth2 after upgrading Config Server?
+9. When should Config Server be upgraded before clients, and when must they upgrade as a pair?
+10. Why does keeping old and new properties side-by-side help rollback?
+11. Which artifacts and metadata must be saved before rollout to enable recovery?
+12. When is roll-forward safer than rollback?
 
-Hãy chọn một hệ thống staging có Config Server, ít nhất hai Config Client, Git backend và một broker nếu dùng Bus. Ghi lại baseline version, dependency tree, Environment response, startup time, refresh result và security tests. Tạo candidate bằng release train tương thích; chạy migration diagnostics, regression matrix và fault injection. Sau đó triển khai canary, theo dõi revision/latency/error rate và thực hiện một lần rollback có kiểm soát. Cuối cùng xác minh image, BOM, Git revision, secrets và broker state đều quay về một tổ hợp tương thích. Ghi rõ điều kiện nào sẽ khiến nhóm chọn roll-forward thay vì rollback trong lần phát hành production.
+Choose a staging system with Config Server, at least two Config Clients, a Git backend, and a broker if using Bus. Record baseline versions, dependency trees, `Environment` responses, startup times, refresh results, and security tests. Build a candidate using a compatible release train; run migration diagnostics, the regression matrix, and fault injection. Then deploy a canary, monitor revision/latency/error rates, and execute a controlled rollback. Finally, verify images, BOMs, Git revisions, secrets, and broker state all return to a compatible combination. Document which conditions would lead the team to choose roll-forward instead of rollback during the production release.
 
-## Kết luận
+## Conclusion
 
-Một lần nâng cấp Spring Cloud Config chỉ hoàn tất khi phiên bản, cấu hình, backend, security và luồng refresh cùng đạt các contract đã kiểm thử. Hãy giữ baseline và revision có thể tái lập, kiểm tra từng backend theo đặc thù, rollout theo cohort với cổng go/no-go rõ ràng, rồi chỉ đóng rollback window sau khi mọi client đã nhận đúng cấu hình và các artifact/key cũ không còn cần thiết.
+A Spring Cloud Config upgrade is complete only when versions, configuration, backends, security, and refresh flows all pass tested contracts. Maintain reproducible baselines and revisions, test each backend according to its specifics, roll out by cohort with clear go/no-go gates, and close the rollback window only once every client has received the right configuration and old artifacts/keys are no longer needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud — Project and Boot Compatibility Matrix](https://spring.io/projects/spring-cloud/)
 - [Spring Cloud 2026.0.0 (Paddington) Release Announcement](https://spring.io/blog/2026/11/20/spring-cloud-2026-0-0-has-been-released/)

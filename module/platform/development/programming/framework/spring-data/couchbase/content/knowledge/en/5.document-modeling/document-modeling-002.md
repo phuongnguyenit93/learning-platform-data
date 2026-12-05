@@ -1,50 +1,50 @@
-# Ánh xạ lớp Java bằng @Document và @Id trong Spring Data Couchbase
+# Mapping Java Classes with @Document and @Id in Spring Data Couchbase
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `@Document`, `@Id` và `@Field` khi ánh xạ Java object sang Couchbase document.
-2. Phân biệt **document key** ở metadata Couchbase với các thuộc tính trong **JSON body**.
-3. Tạo một entity có khóa ổn định, ánh xạ tên field, đối tượng lồng nhau và cấu hình scope/collection.
-4. Lưu, đọc và sửa entity qua Spring Data Couchbase repository; hiểu trường hợp dùng Key-Value (KV) và SQL++.
-5. Nhận biết các sai sót thường gặp liên quan đến ID, vòng đời entity, `@Version` (CAS), TTL và index.
+1. Explain the roles of `@Document`, `@Id`, and `@Field` when mapping a Java object to a Couchbase document.
+2. Distinguish the **document key** in Couchbase metadata from attributes in the **JSON body**.
+3. Create an entity with a stable key, field name mappings, nested objects, and scope/collection configuration.
+4. Save, read, and update an entity via a Spring Data Couchbase repository; understand when Key-Value (KV) and SQL++ are used.
+5. Recognize common pitfalls related to IDs, entity lifecycle, `@Version` (CAS), TTL, and indexes.
 
-Trong module **SPRING_DATA_COUCHBASE**, mục đích của document mapping là biến lớp Java thành cấu trúc JSON để làm việc với repository, `CouchbaseTemplate` và truy vấn SQL++. Đây là nền tảng trước khi tối ưu bucket/scope/collection, index, nhất quán hay lựa chọn API reactive.
+In the **SPRING_DATA_COUCHBASE** module, the purpose of document mapping is to convert Java classes into JSON structures for working with repositories, `CouchbaseTemplate`, and SQL++ queries. This is the foundation before optimizing buckets/scopes/collections, indexes, consistency, or choosing reactive APIs.
 
-## 1. Từ lớp Java đến document Couchbase
+## 1. From Java Class to Couchbase Document
 
-Trong Couchbase, một document có hai phần cần tách bạch:
+In Couchbase, a document has two parts that must be kept distinct:
 
-- **Document key (ID):** định danh document trong một collection; dùng cho thao tác KV như get, upsert, replace và remove.
-- **JSON body:** các trường dữ liệu ứng dụng như tên, giá, trạng thái và danh sách thuộc tính. Couchbase còn quản lý metadata như CAS và expiry.
+- **Document key (ID):** identifies a document within a collection; used for KV operations such as get, upsert, replace, and remove.
+- **JSON body:** application data fields such as name, price, status, and attribute lists. Couchbase also manages metadata such as CAS and expiry.
 
-Spring Data Couchbase cung cấp cơ chế mapping giữa entity Java và JSON body; `@Id` ánh xạ thuộc tính Java sang **document key**. Các trường trong entity được ghi vào JSON theo quy tắc mapping, trừ những trường đặc biệt như ID, CAS version hoặc field bị đánh dấu `@Transient`.
+Spring Data Couchbase provides the mapping mechanism between a Java entity and the JSON body; `@Id` maps a Java property to the **document key**. Fields in the entity are written to JSON according to mapping rules, except for special fields such as the ID, CAS version, or fields marked with `@Transient`.
 
 ~~~mermaid
 flowchart LR
     A["Java Product\n@Id id\n@Field displayName\npriceVnd"] -->|"Spring Data mapping"| B["Couchbase collection"]
     B --> K["Metadata\nKey: product::coffee250\nCAS, expiry"]
     B --> J["JSON body\ndisplay_name\npriceVnd\n_class"]
-    B -->|"đọc theo key"| A
+    B -->|"read by key"| A
 ~~~
 
-Một annotation không thay thế chức năng của annotation khác:
+One annotation does not replace the function of another:
 
-| Annotation | Import | Ý nghĩa |
+| Annotation | Import | Meaning |
 | --- | --- | --- |
-| `@Document` | `org.springframework.data.couchbase.core.mapping.Document` | Đánh dấu lớp được ánh xạ như entity Couchbase; nên khai báo tường minh dù framework có thể nhận diện một số entity không có annotation này |
-| `@Id` | `org.springframework.data.annotation.Id` | Chọn một thuộc tính làm **document key**; cần thiết với entity Couchbase |
-| `@Field` | `org.springframework.data.couchbase.core.mapping.Field` | Khai báo field dữ liệu và có thể đổi tên field trong JSON; annotation này không bắt buộc với mọi thuộc tính |
-| `@Scope`, `@Collection` | `org.springframework.data.couchbase.core.mapping` | Chỉ định scope/collection mặc định cho entity, có thể bị cấu hình hoặc lời gọi cụ thể ghi đè |
-| `@Version` | `org.springframework.data.annotation.Version` | Ánh xạ CAS metadata để hỗ trợ optimistic locking |
-| `@Transient` | `org.springframework.data.annotation.Transient` | Không lưu thuộc tính đó vào document |
+| `@Document` | `org.springframework.data.couchbase.core.mapping.Document` | Marks a class as a mapped Couchbase entity; should be declared explicitly even though the framework may recognize some entities without it |
+| `@Id` | `org.springframework.data.annotation.Id` | Designates a property as the **document key**; required for Couchbase entities |
+| `@Field` | `org.springframework.data.couchbase.core.mapping.Field` | Declares a data field and optionally renames the field in JSON; not mandatory on every property |
+| `@Scope`, `@Collection` | `org.springframework.data.couchbase.core.mapping` | Specifies the default scope/collection for the entity, which can be overridden by configuration or specific calls |
+| `@Version` | `org.springframework.data.annotation.Version` | Maps CAS metadata to support optimistic locking |
+| `@Transient` | `org.springframework.data.annotation.Transient` | Excludes that property from being persisted to the document |
 
-**Điểm dễ nhầm:** `@Document` của Couchbase khác với `@Document` của Spring Data MongoDB; `@Id` của Spring Data khác với `jakarta.persistence.Id` dùng trong JPA. Đọc đúng package import quan trọng hơn tên annotation trùng nhau.
+**Common point of confusion:** Couchbase's `@Document` is different from Spring Data MongoDB's `@Document`; Spring Data's `@Id` is different from `jakarta.persistence.Id` used in JPA. Reading the exact package import matters more than matching annotation names.
 
-## 2. Ví dụ hoàn chỉnh: entity Product
+## 2. Complete Example: Product Entity
 
-Giả sử một cửa hàng lưu sản phẩm trong bucket **shop**, scope **catalog**, collection **products**. Bucket được cấu hình ở tầng kết nối; scope và collection được chọn trên entity.
+Suppose a store persists products in bucket **shop**, scope **catalog**, collection **products**. The bucket is configured at the connection layer; the scope and collection are chosen on the entity.
 
 ~~~java
 package com.example.shop.catalog;
@@ -83,15 +83,15 @@ public class Product {
     private Long version;
 
     protected Product() {
-        // Constructor cho Spring Data khi materialize entity.
+        // Constructor for Spring Data when materializing the entity.
     }
 
     public Product(String sku, String displayName, long priceVnd) {
         if (sku == null || !sku.matches("[a-z0-9-]+")) {
-            throw new IllegalArgumentException("SKU không hợp lệ");
+            throw new IllegalArgumentException("Invalid SKU");
         }
         if (displayName == null || displayName.isBlank() || priceVnd < 0) {
-            throw new IllegalArgumentException("Thông tin sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product information");
         }
         this.id = "product::" + sku;
         this.sku = sku;
@@ -107,32 +107,32 @@ public class Product {
 
     public void rename(String newName) {
         if (newName == null || newName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         this.displayName = newName;
     }
 
     public void changePrice(long newPriceVnd) {
         if (newPriceVnd < 0) {
-            throw new IllegalArgumentException("Giá không thể âm");
+            throw new IllegalArgumentException("Price cannot be negative");
         }
         this.priceVnd = newPriceVnd;
     }
 }
 ~~~
 
-Đây là ví dụ tối giản dành cho học tập: SKU được chuẩn hóa thành chữ thường/số/dấu gạch ngang trước khi tạo `Product`; ứng dụng thật cần quy ước khóa và kiểm tra hợp lệ ở biên API. Việc dùng số nguyên `long` là một lựa chọn minh họa cho đơn vị VND, tránh vấn đề làm tròn số thực; hệ thống đa tiền tệ cần kiểu tiền và quy tắc tính toán riêng.
+This is a minimal learning example: the SKU is normalized to lowercase letters/digits/hyphens before creating `Product`; real applications need key conventions and validation at API boundaries. Using integer `long` is an illustrative choice for the VND unit to avoid floating-point rounding issues; multi-currency systems require dedicated money types and calculation rules.
 
-### Giải mã các annotation trong ví dụ
+### Decoding the Annotations in the Example
 
-- `@Document` báo rõ đây là root entity được lưu thành document.
-- `@Id private String id` giữ Couchbase key, ví dụ `product::coffee250`; trường `id` này **không phải** một field JSON thông thường.
-- `@Field("display_name")` ánh xạ thuộc tính `displayName` sang tên `display_name` trong JSON.
-- `sku`, `priceVnd`, `tags` là dữ liệu nghiệp vụ trong body. `List<String>` được ánh xạ thành mảng JSON.
-- `@Version Long version` được Spring Data dùng với CAS để phát hiện bản ghi đã bị thay đổi bởi tiến trình khác; không tự set hay tự tăng version.
-- `@Scope("catalog")` và `@Collection("products")` chọn nơi lưu theo định nghĩa của entity. Chúng **không tạo** scope/collection và không thiết lập bucket `shop`.
+- `@Document` explicitly marks this as the root entity persisted as a document.
+- `@Id private String id` holds the Couchbase key, e.g., `product::coffee250`; this `id` field is **not** a regular JSON field.
+- `@Field("display_name")` maps the `displayName` property to the name `display_name` in JSON.
+- `sku`, `priceVnd`, and `tags` are business data in the body. `List<String>` maps to a JSON array.
+- `@Version Long version` is used by Spring Data with CAS to detect whether the record was modified by another process; do not set or increment `version` manually.
+- `@Scope("catalog")` and `@Collection("products")` select the storage target on the entity definition. They **do not create** the scope/collection and do not configure the `shop` bucket.
 
-Với `new Product("coffee250", "Cà phê hạt 250 g", 120000)`, bạn có thể hình dung document sau khi lưu như sau:
+With `new Product("coffee250", "Coffee Beans 250 g", 120000)`, you can visualize the saved document as follows:
 
 ~~~text
 Bucket: shop
@@ -145,50 +145,50 @@ Document key: product::coffee250
 {
   "_class": "com.example.shop.catalog.Product",
   "sku": "coffee250",
-  "display_name": "Cà phê hạt 250 g",
+  "display_name": "Coffee Beans 250 g",
   "priceVnd": 120000,
   "tags": []
 }
 ~~~
 
-Phần JSON trên là **minh họa mapping mặc định**: `_class` là thông tin loại entity do Spring Data dùng trong một số hoạt động mapping/query; không nên giả định nó luôn tồn tại nếu hệ thống đã tùy biến type mapper. Trường `id` và `version` được quản lý tương ứng qua document key và CAS metadata nên không cần xuất hiện như hai field JSON trong ví dụ.
+The JSON above **illustrates default mapping**: `_class` is entity type information used by Spring Data in certain mapping/query operations; you should not assume it is always present if the system customizes the type mapper. The `id` and `version` fields are managed via the document key and CAS metadata respectively, so they do not need to appear as two JSON fields in the example.
 
-## 3. Thiết kế @Id: khóa bền vững và duy nhất
+## 3. Designing @Id: Durable and Unique Keys
 
-`@Id` xác định khóa truy cập KV. Hai document trong **cùng collection** không thể cùng tồn tại dưới cùng một document key; cùng chuỗi key ở collection khác là định danh thuộc không gian khác. Khóa Couchbase là chuỗi, tối đa **250 byte**.
+`@Id` defines the KV access key. Two documents in the **same collection** cannot coexist under the same document key; the same key string in a different collection belongs to a different identifier namespace. Couchbase keys are strings up to **250 bytes**.
 
-Ví dụ cách đặt key có chủ ý:
+Examples of intentional key design:
 
-| Đối tượng | Ví dụ key | Đánh giá |
+| Object | Key Example | Assessment |
 | --- | --- | --- |
-| Product | `product::coffee250` | Dễ xây dựng lại từ SKU bất biến |
-| Order | `order::01JXZ8...` | Tiền tố loại dữ liệu cộng ID đơn ổn định |
-| Cart tạm | `cart::session-7a29` | Phải gắn với quy tắc TTL và bảo mật |
-| Product lấy tên làm ID | `product::ca-phe-hat` | Dễ đổi tên gây đổi key; nên tránh nếu tên hay thay đổi |
+| Product | `product::coffee250` | Easy to reconstruct from an immutable SKU |
+| Order | `order::01JXZ8...` | Data type prefix plus stable order ID |
+| Temporary Cart | `cart::session-7a29` | Must be paired with TTL and security rules |
+| Product using name as ID | `product::coffee-beans` | Renaming easily forces key changes; avoid if names change often |
 
-Nguyên tắc:
+Principles:
 
-1. **Ổn định:** key của entity không nên đổi trong vòng đời; cập nhật thuộc tính nghiệp vụ mà không thay `@Id`.
-2. **Nhất quán:** quyết định dùng key có tiền tố, ID ngẫu nhiên hay ID miền và áp dụng đồng bộ ở nơi tạo/đọc.
-3. **An toàn:** không ghép trực tiếp PII, token, mật khẩu hoặc chuỗi do client nhập mà chưa xác thực/chuẩn hóa.
-4. **Tránh collision:** khi có nhiều tenant, cân nhắc collection tách riêng hoặc cơ chế phân vùng khóa rõ ràng.
-5. **Lựa chọn thao tác:** nếu biết key chính xác, truy cập bằng KV nhanh và không cần secondary index cho thuộc tính đó.
+1. **Stability:** an entity's key should not change during its lifecycle; update business attributes without changing `@Id`.
+2. **Consistency:** decide whether to use prefixed keys, random IDs, or domain IDs and apply the convention uniformly at creation and read sites.
+3. **Safety:** do not directly concatenate PII, tokens, passwords, or unvalidated/unnormalized client-supplied strings.
+4. **Collision avoidance:** in multi-tenant systems, consider separate collections or explicit key partitioning schemes.
+5. **Operation choice:** if the exact key is known, KV access is fast and requires no secondary index for that attribute.
 
-### Gán key bằng ứng dụng
+### Application-Assigned Keys
 
-Ở ví dụ `Product`, constructor tạo `id = "product::" + sku`. Cách này có lợi khi SKU là định danh miền không đổi: muốn xem sản phẩm theo SKU, chỉ cần dựng key và gọi `findById`.
+In the `Product` example, the constructor builds `id = "product::" + sku`. This works well when SKU is an immutable domain identifier: to view a product by SKU, simply construct the key and call `findById`.
 
-Nếu ID là ngẫu nhiên, có thể tạo tại service lúc sinh entity:
+If the ID is random, it can be generated in the service when creating the entity:
 
 ~~~java
 String id = "order::" + java.util.UUID.randomUUID();
 ~~~
 
-Trong thiết kế này, entity Order cần nhận `id` qua constructor, và service nên lưu/idempotency theo yêu cầu nghiệp vụ; tuyệt đối không tạo ID mới mỗi lần cập nhật một document cũ.
+In this design, the `Order` entity should accept `id` via its constructor, and the service should handle persistence/idempotency per business requirements; never generate a new ID when updating an existing document.
 
-### Sinh key bằng annotation khi cần
+### Generating Keys with Annotations When Needed
 
-Spring Data Couchbase có cơ chế `@GeneratedValue` trong package `org.springframework.data.couchbase.core.mapping.id`. Một ví dụ tối giản dùng thuộc tính:
+Spring Data Couchbase provides `@GeneratedValue` in package `org.springframework.data.couchbase.core.mapping.id`. A minimal example using attributes:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -206,15 +206,15 @@ class Customer {
     @IdAttribute
     private String customerCode;
 
-    // Constructor và các field khác...
+    // Constructor and other fields...
 }
 ~~~
 
-Khi `id` chưa có giá trị, Spring Data có thể tạo key từ thuộc tính có `@IdAttribute`. Có thêm `@IdPrefix`, `@IdSuffix` và tùy chọn delimiter nếu cần key ghép; việc tạo sẽ bị bỏ qua khi `id` đã được gán. **Đánh giá tính ổn định và collision trước khi dùng trên dữ liệu thật**. Cơ chế `GenerationStrategy.UNIQUE` cũng tồn tại nhưng tài liệu chính thức khuyến nghị chủ yếu cho test/scaffolding. Không nhầm `@GeneratedValue` này với chiến lược ID của JPA hoặc auto-increment trong SQL.
+When `id` has no value yet, Spring Data can generate the key from properties annotated with `@IdAttribute`. `@IdPrefix`, `@IdSuffix`, and delimiter options are also available if composite keys are needed; generation is skipped when `id` is already assigned. **Evaluate stability and collisions before using on real data**. `GenerationStrategy.UNIQUE` also exists, but official documentation recommends it mainly for testing/scaffolding. Do not confuse this `@GeneratedValue` with JPA's ID strategies or SQL auto-increment.
 
-## 4. Đọc, lưu và cập nhật entity qua Repository
+## 4. Reading, Saving, and Updating Entities via Repository
 
-Khai báo repository theo đúng loại entity và key:
+Declare a repository matching the entity and key types:
 
 ~~~java
 package com.example.shop.catalog;
@@ -222,11 +222,11 @@ package com.example.shop.catalog;
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
 
 public interface ProductRepository extends CouchbaseRepository<Product, String> {
-    // CRUD theo document key có sẵn từ interface.
+    // CRUD by document key inherited from the interface.
 }
 ~~~
 
-Sử dụng ở service (đã cấu hình kết nối Couchbase và nơi lưu):
+Using it in a service (assuming Couchbase connection and storage target are configured):
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -246,7 +246,7 @@ public class ProductService {
 
     public Product getBySku(String sku) {
         return products.findById("product::" + sku)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy sản phẩm"));
+            .orElseThrow(() -> new IllegalArgumentException("Product not found"));
     }
 
     public Product rename(String sku, String newName) {
@@ -257,22 +257,22 @@ public class ProductService {
 }
 ~~~
 
-Đây là ví dụ service rút gọn, chưa thêm cơ chế phân biệt *create nếu chưa tồn tại* với *update nếu đã tồn tại*. **`save` không tự bảo đảm nghiệp vụ tạo mới duy nhất** trong mọi trường hợp: nếu hệ thống cần chống việc tạo trùng SKU một cách chặt chẽ, hãy dùng phép insert có ngữ nghĩa chỉ tạo mới và xử lý lỗi key đã tồn tại; nếu thao tác ghi có thể lặp do retry, thiết kế idempotency phù hợp.
+This is a simplified service example without logic distinguishing *create if absent* from *update if present*. **`save` does not automatically enforce unique creation semantics** in all cases: if the system must strictly prevent duplicate SKU creation, use an insert operation with create-only semantics and handle key-already-exists errors; if write operations may repeat due to retries, design appropriate idempotency.
 
-Cần phân biệt đường đi dữ liệu:
+Distinguish data paths:
 
-| Thao tác | Đường đi thường dùng | Có cần secondary index không? |
+| Operation | Typical Path | Secondary Index Needed? |
 | --- | --- | --- |
-| `findById("product::coffee250")` | KV theo document key | Không |
-| `save(product)` / `deleteById(id)` | KV cho một document có key | Không |
-| `findByDisplayName("...")` (nếu tự khai báo) | SQL++ theo thuộc tính JSON | Có, cần index phù hợp |
-| Trả danh sách sản phẩm lọc giá/sắp xếp | SQL++ | Có, cần index và truy vấn phù hợp |
+| `findById("product::coffee250")` | KV by document key | No |
+| `save(product)` / `deleteById(id)` | KV for a single keyed document | No |
+| `findByDisplayName("...")` (if declared) | SQL++ by JSON attribute | Yes, requires a matching index |
+| Return product list filtered by price/sorted | SQL++ | Yes, requires suitable index and query |
 
-Với nhu cầu đọc theo SKU, key tiền tố giúp tránh tìm `sku` bằng query. Nếu có nhiều người tìm theo `display_name`, cần chỉ mục trên đúng JSON field `display_name` và kiểm tra truy vấn Spring Data phát sinh. `@Document` và `@Field` tự chúng **không tạo chỉ mục truy vấn SQL++**.
+For reads by SKU, prefixed keys avoid querying `sku`. If many users search by `display_name`, you need an index on the exact JSON field `display_name` and should inspect the queries Spring Data generates. `@Document` and `@Field` alone **do not create SQL++ query indexes**.
 
-### Tìm bằng CouchbaseTemplate
+### Finding with CouchbaseTemplate
 
-Ngoài repository, `CouchbaseTemplate` hỗ trợ CRUD entity và truy vấn linh hoạt. Ví dụ đọc trực tiếp theo ID:
+Besides repositories, `CouchbaseTemplate` supports entity CRUD and flexible queries. Example direct read by ID:
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -282,25 +282,25 @@ public Product loadProduct(CouchbaseTemplate template, String id) {
 }
 ~~~
 
-API template có thể chỉ định scope/collection động khi cần theo hệ thống cấu hình; thao tác nên được kiểm chứng với phiên bản Spring Data Couchbase đang dùng. Repository và template sử dụng cùng khái niệm entity/key/mapping; chuyển sang reactive repository/template thay đổi kiểu xử lý I/O, **không thay đổi** ý nghĩa của `@Document` hay `@Id`.
+The template API can dynamically specify scope/collection when needed depending on configuration; verify exact usage against your Spring Data Couchbase version. Repositories and templates share the same entity/key/mapping concepts; switching to reactive repositories/templates changes the I/O processing model, **not** the meaning of `@Document` or `@Id`.
 
-## 5. Constructor, field lồng nhau và mapping JSON
+## 5. Constructors, Nested Fields, and JSON Mapping
 
-### Cách Spring Data khởi tạo lại entity
+### How Spring Data Reconstructs Entities
 
-Spring Data phải tạo lại đối tượng khi đọc document. Với POJO mutable, cách dễ hiểu là có constructor không tham số (có thể `protected`) và field được framework ánh xạ. Nếu cần constructor duy nhất chứa mọi field, Spring Data có thể chọn constructor đó; khi có nhiều constructor phức tạp, dùng `@PersistenceCreator` và cấu hình thông tin tên tham số thích hợp.
+Spring Data must re-instantiate objects when reading documents. For mutable POJOs, the clearest approach is a no-arg constructor (which can be `protected`) with fields mapped by the framework. If a single constructor taking all fields is needed, Spring Data can select it; when multiple complex constructors exist, use `@PersistenceCreator` and configure parameter name metadata appropriately.
 
-**Đừng đặt logic làm đổi ID hoặc gọi dịch vụ bên ngoài trong constructor dùng để materialize.** Constructor trong ví dụ Product chỉ khởi tạo entity mới qua nghiệp vụ; constructor rỗng để framework đọc dữ liệu có sẵn.
+**Do not put logic that changes IDs or calls external services inside constructors used for materialization.** The constructor in the `Product` example initializes a new entity through business logic; the empty constructor is for the framework to load existing data.
 
-### Đối tượng con có thể nằm trong cùng JSON
+### Child Objects Inside the Same JSON
 
-Ví dụ thông tin kích thước sản phẩm có thể là value object:
+For example, product dimensions can be a value object:
 
 ~~~java
 public record Dimensions(int widthCm, int heightCm, int depthCm) {}
 ~~~
 
-Nếu thêm field `@Field private Dimensions dimensions;` trong Product và được mapping phù hợp, JSON có thể chứa:
+If you add `@Field private Dimensions dimensions;` to `Product` with appropriate mapping, the JSON can contain:
 
 ~~~json
 {
@@ -312,50 +312,50 @@ Nếu thêm field `@Field private Dimensions dimensions;` trong Product và đư
 }
 ~~~
 
-Đối tượng con không cần có `@Document` và `@Id` riêng nếu nó là **giá trị nằm trong cùng một document**. Với quan hệ có vòng đời/ghi độc lập, lưu tham chiếu document key đến entity khác thay vì tự động nhúng toàn bộ object graph. Các kiểu `Map`, `List`, `String`, số và boolean có mapping tự nhiên; các kiểu đặc biệt như tiền tệ hay thời gian cần xác nhận biểu diễn JSON và converter tương ứng trước khi triển khai.
+Child objects do not need their own `@Document` and `@Id` if they are **values living inside the same document**. For relationships with independent lifecycles or writes, store a document key reference to the other entity instead of automatically embedding the entire object graph. `Map`, `List`, `String`, numbers, and booleans map naturally; special types such as money or timestamps require verifying their JSON representation and corresponding converters before deployment.
 
-### Khác biệt tên Java và tên JSON
+### Differences Between Java Names and JSON Names
 
 ~~~java
 @Field("display_name")
 private String displayName;
 ~~~
 
-Trong SQL++ phải tham chiếu `display_name`, còn khi viết Java sử dụng `displayName`. Thay đổi annotation này trên dữ liệu đang chạy là một **thay đổi schema logic**: những document cũ có field `displayName` sẽ không tự chuyển thành `display_name`. Lập kế hoạch migration hoặc đọc tương thích khi đổi tên field.
+In SQL++ you must reference `display_name`, whereas in Java code you use `displayName`. Changing this annotation on live data is a **logical schema change**: existing documents with field `displayName` will not automatically transform into `display_name`. Plan a migration or backward-compatible reading when renaming fields.
 
-## 6. Metadata: CAS, TTL, durability và collection
+## 6. Metadata: CAS, TTL, Durability, and Collections
 
-Dù bài tập trọng tâm là `@Document` và `@Id`, cần biết những giới hạn kết nối tới vận hành.
+Although the core focus is `@Document` and `@Id`, you need to know the boundaries connecting to operations.
 
-**CAS với `@Version`:** Couchbase gán CAS cho document và thay đổi khi document được mutation. Khi load Product, Spring Data điền CAS vào field `version`; khi lưu, framework dùng nó để hỗ trợ optimistic locking. Hai request đồng thời đọc rồi sửa cùng document: request đến sau có thể nhận `OptimisticLockingFailureException` thay vì ghi đè âm thầm. Cần đọc lại, kiểm tra nghiệp vụ và thử lại toàn bộ chu trình có giới hạn, hoặc trả lỗi xung đột cho client; không chỉnh `version` bằng tay.
+**CAS with `@Version`:** Couchbase assigns a CAS value to a document and updates it whenever the document mutates. When loading `Product`, Spring Data populates CAS into the `version` field; when saving, the framework uses it to support optimistic locking. If two concurrent requests read and modify the same document, the later one can receive `OptimisticLockingFailureException` instead of silently overwriting. Re-read, re-check business rules, and retry the entire cycle with a bounded limit, or return a conflict error to the client; do not modify `version` manually.
 
-**TTL qua `@Document`:** document tạm có thể dùng `@Document(expiry = 3600)` để đặt thời hạn hết hạn sau mutation theo đơn vị giây, hoặc `expiryExpression` từ cấu hình. Không nên dùng TTL cho Product hay Order cần giữ lâu nếu chưa có chính sách lưu trữ rõ ràng.
+**TTL via `@Document`:** temporary documents can use `@Document(expiry = 3600)` to set an expiration duration in seconds after a mutation, or `expiryExpression` from configuration. Do not apply TTL to `Product` or `Order` documents meant to be retained long-term without a clear retention policy.
 
-**Durability:** có thể yêu cầu mức độ bền vững khi ghi thông qua cấu hình/`@Document` tùy phiên bản, ví dụ `durabilityLevel = DurabilityLevel.MAJORITY`. Đây là tiêu chí đảm bảo ghi được xác nhận theo số replica, **khác** với optimistic locking, TTL và tính nhất quán khi truy vấn bằng index.
+**Durability:** write durability levels can be requested via configuration/`@Document` depending on version, e.g., `durabilityLevel = DurabilityLevel.MAJORITY`. This criterion ensures writes are acknowledged across a number of replicas, which is **distinct** from optimistic locking, TTL, and index query consistency.
 
-**Bucket/scope/collection:** giả sử bucket `shop` đã cấu hình, entity `@Scope("catalog") @Collection("products")` trỏ vào `shop.catalog.products`. Các annotation có thể đặt ở repository, và template có thể chọn scope/collection khi gọi; mức ưu tiên phụ thuộc cơ chế override. Vì vậy, khi dữ liệu “đi nhầm collection”, kiểm tra configuration, repository và template trước khi kết luận do `@Document`.
+**Bucket/scope/collection:** assuming bucket `shop` is configured, an entity with `@Scope("catalog") @Collection("products")` points to `shop.catalog.products`. Annotations can also be placed on repositories, and templates can specify scope/collection per call; precedence depends on the override mechanism. Therefore, when data "goes to the wrong collection," inspect configuration, repositories, and templates before blaming `@Document`.
 
-## 7. Những lỗi thường gặp và cách chẩn đoán
+## 7. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `findById` trả rỗng dù thấy JSON trong UI | Khóa khác, scope/collection khác hoặc cấu hình bucket khác | Kiểm tra đầy đủ bucket.scope.collection và chính xác document key |
-| Entity mới không có ID hợp lệ | Quên `@Id` hoặc chưa gán/generate ID | Dùng một field `@Id`, thống nhất chiến lược tạo key trước khi lưu |
-| Đọc entity bị thiếu thuộc tính | Tên field JSON không trùng mapping, rename thiếu migration | So sánh JSON body và `@Field("...")`, rà soát dữ liệu cũ |
-| Tìm theo thuộc tính bị lỗi/timeout | Truy vấn SQL++ thiếu index hoặc index không phù hợp | Tạo index đúng với điều kiện WHERE/ORDER BY và chạy EXPLAIN |
-| Ghi đồng thời báo `OptimisticLockingFailureException` | CAS thay đổi sau khi đọc | Đọc lại và kiểm tra lại nghiệp vụ; retry có giới hạn hoặc báo xung đột |
-| Lấy JSON thủ công thấy `_class` | Type metadata do Spring Data lưu theo mapping | Hiểu ý nghĩa của metadata; không tự xóa nếu còn phụ thuộc mapping/query |
-| Document tự biến mất sau một thời gian | TTL, expiry expression hoặc bucket/collection policy | Kiểm tra expiry và chính sách lưu trữ |
-| Dùng `@Id` JPA nhưng mapping không như mong đợi | Sai package import | Dùng `org.springframework.data.annotation.Id` |
-| Đổi SKU dẫn đến mất liên kết | Key được xây dựng từ SKU nhưng nghiệp vụ cho đổi SKU | Giữ SKU bất biến hoặc dùng ID độc lập làm key, SKU là thuộc tính có ràng buộc riêng |
+| `findById` returns empty even though JSON is visible in UI | Different key, different scope/collection, or different bucket config | Verify full `bucket.scope.collection` and exact document key |
+| New entity lacks a valid ID | Forgot `@Id` or failed to assign/generate ID | Use a single `@Id` field and standardize key generation before saving |
+| Entity read is missing attributes | JSON field name mismatches mapping, rename without migration | Compare JSON body and `@Field("...")`, audit legacy data |
+| Search by attribute errors/times out | SQL++ query missing index or mismatched index | Create an index matching WHERE/ORDER BY predicates and run EXPLAIN |
+| Concurrent writes throw `OptimisticLockingFailureException` | CAS changed after read | Re-read and re-validate business rules; bounded retry or report conflict |
+| Manual JSON inspection shows `_class` | Type metadata stored by Spring Data per mapping | Understand its purpose; do not delete manually if mapping/queries depend on it |
+| Document disappears after some time | TTL, expiry expression, or bucket/collection policy | Inspect expiry settings and retention policies |
+| Used JPA `@Id` but mapping behaves unexpectedly | Wrong package import | Use `org.springframework.data.annotation.Id` |
+| Changing SKU breaks links | Key was built from SKU while business allows changing SKU | Keep SKU immutable or use an independent ID as key with SKU as a constrained attribute |
 
-Lưu ý khác: ID của Couchbase không phải *foreign key* như cơ sở dữ liệu quan hệ; annotation mapping không tự đảm bảo các document tham chiếu vẫn tồn tại. Cần giải quyết ở dịch vụ nghiệp vụ hoặc quy trình dữ liệu.
+Another note: a Couchbase ID is not a *foreign key* like in a relational database; mapping annotations do not automatically guarantee referenced documents still exist. Handle that in business services or data workflows.
 
-## 8. Thực hành: tự ánh xạ một Customer
+## 8. Practice: Map a Customer Yourself
 
-**Yêu cầu:** thiết kế entity Customer lưu ở bucket `shop`, scope `crm`, collection `customers`; khóa `customer::u100`; body gồm `email`, `full_name`, `active`. Muốn đọc theo ID mà không cần secondary index, và khi hai request sửa đồng thời thì một bên nhận tín hiệu xung đột.
+**Requirement:** design a `Customer` entity stored in bucket `shop`, scope `crm`, collection `customers`; key `customer::u100`; body containing `email`, `full_name`, `active`. Reads by ID must require no secondary index, and when two requests modify concurrently, one receives a conflict signal.
 
-**Đáp án tham khảo:**
+**Reference solution:**
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -399,37 +399,37 @@ public class Customer {
 
     public void updateName(String name) {
         if (name == null || name.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         this.fullName = name;
     }
 }
 ~~~
 
-Truy cập `CustomerRepository extends CouchbaseRepository<Customer, String>` và gọi `findById("customer::u100")`. Khi thiết kế thao tác *tạo mới* cần bảo vệ ID trùng; khi sửa, đọc entity cùng CAS trước khi save.
+Access via `CustomerRepository extends CouchbaseRepository<Customer, String>` and call `findById("customer::u100")`. When designing a *create* operation, guard against duplicate IDs; when updating, read the entity with its CAS before saving.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Nếu JSON của Customer không có field `id`, repository có đọc được bằng `findById` không? **Có**, vì key nằm ngoài body JSON.
-2. Đổi `@Field("full_name")` sang `@Field("name")` có tự chuyển dữ liệu cũ không? **Không**, cần migration/chiến lược tương thích.
-3. `@Document` có tự tạo index trên `email` không? **Không**. Query theo email phải có index được thiết kế phù hợp.
-4. Có nên gán `version = version + 1` khi sửa? **Không**, CAS do Couchbase và Spring Data quản lý.
-5. Khi chuyển qua reactive repository, ID và cấu trúc JSON có thay đổi không? **Không**; sự khác biệt là API truy cập bất đồng bộ và xử lý I/O.
+1. If Customer JSON has no `id` field, can the repository read it with `findById`? **Yes**, because the key lives outside the JSON body.
+2. Does changing `@Field("full_name")` to `@Field("name")` automatically migrate existing data? **No**, a migration or compatibility strategy is required.
+3. Does `@Document` automatically create an index on `email`? **No**. Querying by email requires an appropriately designed index.
+4. Should you assign `version = version + 1` when modifying? **No**, CAS is managed by Couchbase and Spring Data.
+5. When switching to a reactive repository, do the ID and JSON structure change? **No**; the difference is the asynchronous access API and I/O handling.
 
-## 9. Checklist trước khi đưa entity vào ứng dụng
+## 9. Checklist Before Putting an Entity into Production
 
-- [ ] Xác định entity root và collection thực sự cần lưu; chỉ annotate root `@Document`.
-- [ ] Import đúng `@Id` của Spring Data, kiểm tra key được tạo ổn định và không vượt giới hạn.
-- [ ] Thiết kế tên field JSON bền vững; dùng `@Field` khi cần khác tên Java.
-- [ ] Cấu hình đúng bucket, scope, collection và repository/template.
-- [ ] Cấu hình mapping kiểu dữ liệu/constructor, `@Version` nếu có ghi đồng thời.
-- [ ] Tách thao tác KV theo key và query SQL++ theo thuộc tính; tạo chỉ mục khi có query.
-- [ ] Kiểm chứng lưu/đọc một document, update đồng thời, trường dữ liệu cũ và chính sách TTL.
+- [ ] Identify root entities and actual collections to persist; annotate only roots with `@Document`.
+- [ ] Import the correct Spring Data `@Id`, verify keys are stable and within byte limits.
+- [ ] Design durable JSON field names; use `@Field` when differing from Java names.
+- [ ] Configure the correct bucket, scope, collection, and repository/template.
+- [ ] Configure data type/constructor mapping, and `@Version` if concurrent writes occur.
+- [ ] Separate KV operations by key from SQL++ queries by attributes; create indexes for queries.
+- [ ] Verify saving/reading a single document, concurrent updates, legacy field compatibility, and TTL policies.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, object mapping và optimistic locking.
-- [Spring Data Couchbase — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): chiến lược sinh document key và các annotation liên quan.
-- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): `@Scope`, `@Collection` và thứ tự ưu tiên cấu hình.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): thao tác theo ID và truy vấn SQL++.
-- [Couchbase — Key-Value Operations](https://docs.couchbase.com/server/current/guides/kv-operations.html): truy cập document bằng key.
+- [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, object mapping, and optimistic locking.
+- [Spring Data Couchbase — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): document key generation strategies and related annotations.
+- [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html): `@Scope`, `@Collection`, and configuration precedence.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): ID-based operations and SQL++ queries.
+- [Couchbase — Key-Value Operations](https://docs.couchbase.com/server/current/guides/kv-operations.html): accessing documents by key.

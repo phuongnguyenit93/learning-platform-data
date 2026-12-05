@@ -1,76 +1,76 @@
-# Nạp dữ liệu mẫu và kiểm tra bằng giao diện quản trị
+# Loading Sample Data and Inspecting via the Admin Console
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau khi đã dựng **Couchbase Server**, tạo bucket/scope/collection và bật các dịch vụ **Data, Query, Index**, chúng ta cần một bộ dữ liệu nhỏ, biết chính xác kết quả mong đợi, để kiểm tra môi trường trước khi viết mã **Spring Data Couchbase**. Việc này quan trọng vì lỗi khi gọi repository, `CouchbaseTemplate` hay truy vấn SQL++ đôi khi bắt nguồn từ **dữ liệu không có**, **nhầm collection**, **thiếu chỉ mục** hoặc **thiếu quyền** chứ không phải sai phiên bản thư viện.
+After setting up **Couchbase Server**, creating the bucket/scope/collection, and enabling the **Data, Query, and Index** services, we need a small dataset with exact expected outcomes to validate the environment before writing **Spring Data Couchbase** code. This matters because errors when calling repositories, `CouchbaseTemplate`, or SQL++ queries sometimes stem from **missing data**, **wrong collection**, **missing indexes**, or **missing permissions** rather than a wrong library version.
 
-Bài thuộc chương **Môi trường** này hướng dẫn nạp dữ liệu đơn hàng giả lập rồi xác minh bằng **Couchbase Web Console**. Trên nền dữ liệu đó, người học có thể tiếp tục thực hành document mapping, repository, SQL++, chỉ mục, TTL, CAS, giao dịch và reactive API.
+This lesson in the **Environment** chapter walks through loading mock order data and verifying it via the **Couchbase Web Console**. On top of that dataset, learners can proceed to practice document mapping, repositories, SQL++, indexes, TTL, CAS, transactions, and reactive APIs.
 
-Học xong bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo dữ liệu JSON có **document ID ổn định**, schema nhất quán và giá trị đủ để đối chiếu.
-- Nạp một document qua **Documents Workbench**, nhiều document qua **Documents → Import**, hoặc qua **SQL++ UPSERT**.
-- Chọn chính xác keyspace `training.commerce.orders`, phân biệt key document với trường `id` trong JSON.
-- Kiểm tra dữ liệu và metadata (CAS, expiry) trong giao diện quản trị.
-- Tạo và quan sát **secondary index**, chạy `SELECT`, `COUNT` và `EXPLAIN` trong Query Workbench.
-- Phân biệt quyền **KV** với quyền **SQL++**, kết quả truy vấn chậm đồng bộ và sai sót dữ liệu.
-- Ghi bằng chứng một môi trường đã sẵn sàng để kết nối từ Spring Data Couchbase.
+- Create JSON data with **stable document IDs**, a consistent schema, and verifiable values.
+- Load one document via **Documents Workbench**, multiple documents via **Documents → Import**, or via **SQL++ UPSERT**.
+- Select the exact `training.commerce.orders` keyspace and distinguish the document key from the `id` field inside JSON.
+- Inspect data and metadata (CAS, expiry) in the admin console.
+- Create and observe a **secondary index**, and run `SELECT`, `COUNT`, and `EXPLAIN` in Query Workbench.
+- Distinguish **KV** permissions from **SQL++** permissions, asynchronous query results, and data issues.
+- Record evidence that an environment is ready to connect from Spring Data Couchbase.
 
-> **Phạm vi an toàn:** Mọi ví dụ dùng dữ liệu **giả lập** và các key có tiền tố `order::demo-` trong bucket dành cho học tập. Câu `UPSERT` hoặc import lặp lại có thể **ghi đè** document trùng ID. Chỉ chạy trong lab/staging được phép; không thử trong collection đang chứa dữ liệu người dùng thật.
+> **Safety scope:** All examples use **mock** data and keys prefixed with `order::demo-` in a learning bucket. Repeated `UPSERT` statements or imports can **overwrite** documents with matching IDs. Run only in an authorized lab/staging environment; never test in a collection holding real user data.
 
-## 1. Chuẩn bị cluster và xác định đúng keyspace
+## 1. Preparing the Cluster and Identifying the Exact Keyspace
 
-Môi trường dùng xuyên suốt bài:
+Environment used throughout this lesson:
 
-| Thành phần | Cấu hình ví dụ | Mục đích |
+| Component | Example Configuration | Purpose |
 | --- | --- | --- |
-| Couchbase Server | Server hỗ trợ scope/collection (7.0+), cluster đã khởi tạo | Chứa document JSON. |
-| Data Service | Bật | Documents Workbench và SDK truy cập theo key. |
-| Query Service | Bật | Chạy SQL++, import nhiều document từ giao diện. |
-| Index Service | Bật | Tạo và sử dụng secondary index. |
-| Bucket | `training` | Nơi đặt dữ liệu học tập. |
-| Scope | `commerce` | Nhóm các collection cho nghiệp vụ. |
-| Collection chính | `orders` | Nơi import và query bốn đơn hàng mẫu. |
-| Collection tùy chọn | `sessions` | Dành cho những bài TTL sau này. |
-| Web Console | Ví dụ `http://127.0.0.1:8091` | Chỉ dùng khi Couchbase chạy cục bộ; môi trường từ xa có URL khác. |
-| Tài khoản | Tài khoản quản trị **riêng cho lab** | Có quyền tạo document, chạy SQL++ và tạo index. |
+| Couchbase Server | Server supporting scopes/collections (7.0+), initialized cluster | Stores JSON documents. |
+| Data Service | Enabled | Documents Workbench and key-based SDK access. |
+| Query Service | Enabled | Runs SQL++ and UI multi-document import. |
+| Index Service | Enabled | Creates and serves secondary indexes. |
+| Bucket | `training` | Holds learning data. |
+| Scope | `commerce` | Groups collections for the domain. |
+| Primary collection | `orders` | Where the four sample orders are imported and queried. |
+| Optional collection | `sessions` | Reserved for upcoming TTL lessons. |
+| Web Console | e.g., `http://127.0.0.1:8091` | Applies when Couchbase runs locally; remote environments use different URLs. |
+| Account | **Lab-only** admin account | Permitted to create documents, run SQL++, and create indexes. |
 
-Trước khi nạp:
+Before loading data:
 
-1. Đăng nhập Web Console, mở **Buckets** và tìm bucket `training`.
-2. Trong cây **Scopes & Collections**, xác nhận scope `commerce` và collection `orders` đã tồn tại.
-3. Mở **Servers** để xác nhận Data, Query, Index đang hoạt động; nếu mới khởi tạo, chờ các service ổn định.
-4. Ghi lại Server version, edition và keyspace đích. Couchbase Capella có giao diện và mô hình quyền riêng; thao tác dưới đây mô tả chủ yếu **Web Console của Couchbase Server tự quản lý**.
-5. Xác minh collection `orders` chưa có các key `order::demo-1001` đến `order::demo-1004`. Nếu có, dùng prefix khác hoặc backup dữ liệu lab trước khi import.
+1. Log into the Web Console, open **Buckets**, and locate the `training` bucket.
+2. In the **Scopes & Collections** tree, confirm that scope `commerce` and collection `orders` already exist.
+3. Open **Servers** to confirm Data, Query, and Index are active; if newly initialized, wait for services to stabilize.
+4. Record the Server version, edition, and target keyspace. Couchbase Capella has its own UI and permission model; the steps below primarily describe the **self-managed Couchbase Server Web Console**.
+5. Verify that `orders` does not already contain keys `order::demo-1001` through `order::demo-1004`. If they exist, use a different prefix or back up lab data before importing.
 
 ```mermaid
 flowchart TD
-  U["Người học / Web Console"]
+  U["Learner / Web Console"]
   D["Documents Workbench + Import"]
   Q["Query Workbench (SQL++)"]
   I["Indexes"]
   C["training.commerce.orders"]
-  U --> D -->|"thêm & xem JSON theo key"| C
+  U --> D -->|"add & view JSON by key"| C
   U --> Q -->|"UPSERT, SELECT, COUNT, EXPLAIN"| C
-  U --> I -->|"quản lý index"| C
+  U --> I -->|"manage indexes"| C
   Q -->|"index scan"| I
 ```
 
-**Ba màn hình có nhiệm vụ khác nhau:** **Documents** để xem/chỉnh từng document và import file; **Query** để thực thi SQL++; **Indexes** để kiểm tra những index đã định nghĩa và tình trạng của chúng. Mở được một màn hình không chứng minh những dịch vụ còn lại đã hoạt động.
+**Three screens have distinct roles:** **Documents** is for viewing/editing individual documents and importing files; **Query** is for executing SQL++; **Indexes** is for checking defined indexes and their states. Opening one screen does not prove the remaining services are healthy.
 
-## 2. Thiết kế bộ dữ liệu mẫu có kết quả dự kiến
+## 2. Designing a Sample Dataset with Expected Results
 
-Ta dùng bốn đơn hàng có trạng thái khác nhau và không dùng dữ liệu nhận dạng cá nhân thật. Trong mỗi document:
+We use four orders across different statuses without any real personal identifiable data. In each document:
 
-- **Document ID** là key của Couchbase, ví dụ `order::demo-1001`.
-- Trường JSON `id` trong ví dụ **trùng giá trị key** để tiện nạp bằng tùy chọn **Value of Field**; bản thân Couchbase vẫn quản lý document key ở metadata, không tự suy key từ trường JSON này.
-- `type` mô tả nghiệp vụ; `status` phục vụ lọc và index; `total` là **số**, đơn vị VND; `items` là một mảng lồng nhau.
-- `createdAt` được ghi thành chuỗi ISO 8601 có hậu tố `Z`; ứng dụng cần chuyển đổi/kiểm tra kiểu dữ liệu khi ánh xạ thành `Instant` hoặc tương đương.
-- Không đặt một trường JSON tên `cas` để giả làm CAS. **CAS là metadata** do Couchbase Server tạo và thay đổi sau mutation.
+- **Document ID** is the Couchbase key, such as `order::demo-1001`.
+- The JSON field `id` in the example **matches the key value** for convenience when importing with **Value of Field**; Couchbase itself still tracks the document key in metadata rather than inferring the key from this JSON field automatically.
+- `type` describes the domain entity; `status` supports filtering and indexing; `total` is a **number** in VND; `items` is a nested array.
+- `createdAt` is stored as an ISO 8601 string with a `Z` suffix; the application must convert/verify types when mapping to `Instant` or equivalent.
+- Do not add a JSON field named `cas` to mimic CAS. **CAS is metadata** generated by Couchbase Server and updated on mutations.
 
-### 2.1. File JSON cần import
+### 2.1. JSON File to Import
 
-Trên **máy học của bạn**, tạo file có tên `orders-sample.json`, mã hóa **UTF-8**, rồi dán nguyên văn nội dung:
+On your **learning machine**, create a **UTF-8** file named `orders-sample.json` and paste the exact content below:
 
 ```json
 [
@@ -125,29 +125,29 @@ Trên **máy học của bạn**, tạo file có tên `orders-sample.json`, mã 
 ]
 ```
 
-Các ngày trên là **dữ liệu cố định để kiểm thử**, không phải ngày hệ thống. Không thay chúng bằng ngày hiện tại khi chạy lại bài; như vậy kết quả sắp xếp có thể khác giữa các lần học.
+These dates are **fixed test fixtures**, not system timestamps. Do not replace them with the current date when re-running the lesson, as sorting results could then vary across runs.
 
-### 2.2. Bảng kỳ vọng trước khi import
+### 2.2. Pre-Import Expectations Table
 
-| ID | `status` | `total` (VND) | Số mặt hàng (`items` entries) |
+| ID | `status` | `total` (VND) | Item Count (`items` entries) |
 | --- | --- | ---: | ---: |
-| `order::demo-1001` | `NEW` | 125.000 | 1 |
-| `order::demo-1002` | `PAID` | 250.000 | 1 |
-| `order::demo-1003` | `NEW` | 99.000 | 1 |
-| `order::demo-1004` | `CANCELLED` | 45.000 | 1 |
+| `order::demo-1001` | `NEW` | 125,000 | 1 |
+| `order::demo-1002` | `PAID` | 250,000 | 1 |
+| `order::demo-1003` | `NEW` | 99,000 | 1 |
+| `order::demo-1004` | `CANCELLED` | 45,000 | 1 |
 
-Tổng cộng có **4 document**, **2 đơn NEW**, **1 PAID**, **1 CANCELLED**. Tổng `total` của bốn đơn là **519.000 VND**; riêng hai đơn NEW là **224.000 VND**. Hãy dùng các số này để phát hiện import thiếu bản ghi, trùng key, sai kiểu dữ liệu hoặc câu query lọc nhầm collection.
+In total there are **4 documents**, **2 NEW orders**, **1 PAID**, and **1 CANCELLED**. The sum of `total` across all four orders is **519,000 VND**; for the two NEW orders alone it is **224,000 VND**. Use these numbers to catch missing records during import, duplicate keys, wrong data types, or queries filtering the wrong collection.
 
-**Chú ý:** `quantity` là số lượng sản phẩm trong một dòng `items`, không phải số document. Trong bộ mẫu, có bốn dòng item nhưng tổng `quantity` là 7 (1 + 2 + 3 + 1). Phân biệt số document, số dòng item và tổng quantity sẽ giúp kiểm tra các truy vấn aggregate về sau.
+**Note:** `quantity` is the product quantity inside one `items` line, not the document count. In the sample set, there are four item lines, yet total `quantity` is 7 (1 + 2 + 3 + 1). Distinguishing document count, line-item count, and total quantity helps validate aggregate queries later.
 
-## 3. Cách A — Tạo một document bằng Documents Workbench
+## 3. Approach A — Creating One Document in Documents Workbench
 
-Đây là cách tốt để kiểm tra **Data Service** trước khi import cả file.
+This is a good way to verify the **Data Service** before importing a whole file.
 
-1. Từ Web Console, mở **Documents → Workbench**. Cũng có thể vào **Buckets**, chọn liên kết **Documents** của bucket/scope/collection tương ứng.
-2. Ở vùng **Keyspace**, chọn đúng ba dropdown: **Bucket = training**, **Scope = commerce**, **Collection = orders**. Đừng để mặc định `_default._default`.
-3. Chọn **Add Document**. Nhập **Document ID**: `order::demo-1001`.
-4. Trong JSON editor, dán **một object** ở dưới (không có dấu `[ ... ]` của JSON array):
+1. In the Web Console, open **Documents → Workbench**. You can also open **Buckets** and click the **Documents** link for the corresponding bucket/scope/collection.
+2. In the **Keyspace** area, select all three dropdowns accurately: **Bucket = training**, **Scope = commerce**, **Collection = orders**. Do not leave the default `_default._default`.
+3. Click **Add Document**. Enter **Document ID**: `order::demo-1001`.
+4. In the JSON editor, paste the **single object** below (without the `[ ... ]` of a JSON array):
 
 ```json
 {
@@ -164,55 +164,55 @@ Tổng cộng có **4 document**, **2 đơn NEW**, **1 PAID**, **1 CANCELLED**. 
 }
 ```
 
-5. Nhấn **Save**. Quay lại Documents Workbench, nhập **Document ID** vừa tạo và chọn **Retrieve Docs** nếu cần làm mới. Nhấp key để mở document; quan sát vùng **Data** và **Metadata**.
-6. Xác nhận `status = NEW`, `total` là number và `items` là array. Kiểm tra metadata có **CAS** do Couchbase sinh ra và thông tin expiry theo giao diện phiên bản đang dùng.
+5. Click **Save**. Return to Documents Workbench, enter the created **Document ID**, and click **Retrieve Docs** if needed to refresh. Click the key to open the document and examine both **Data** and **Metadata**.
+6. Confirm `status = NEW`, `total` is a number, and `items` is an array. Verify metadata shows a Couchbase-generated **CAS** and expiry details per your version's UI.
 
-**Metadata khác body JSON.** Khi lưu một document, bạn không cần thêm trường `cas` vào JSON để Couchbase tạo CAS. CAS giúp phát hiện xung đột khi hai người cùng chỉnh sửa một document; mỗi mutation thành công sẽ tạo CAS mới. Trường `createdAt` trong JSON là giá trị nghiệp vụ do bạn cung cấp, không phải timestamp hệ thống tự động bảo đảm độ chính xác.
+**Metadata differs from the JSON body.** When saving a document, you do not need to add a `cas` field to JSON for Couchbase to generate CAS. CAS detects conflicts when two writers edit the same document; every successful mutation produces a new CAS. The `createdAt` field in JSON is a business value you supply, not an automatically accuracy-guaranteed system timestamp.
 
-> Nếu đã tạo `order::demo-1001` theo cách này, đừng import lại bản ghi có cùng ID khi bạn muốn giữ những chỉnh sửa vừa thực hiện. Chọn **một** phương án nạp hoặc chấp nhận rằng import/UPSERT có thể cập nhật document có key trùng.
+> If you already created `order::demo-1001` this way, do not re-import a record with the same ID if you want to keep your edits. Pick **one** loading method or accept that import/UPSERT may update documents with matching keys.
 
-Nguồn: [Couchbase — Manage Documents in the Web Console](https://docs.couchbase.com/server/current/manage/manage-documents/manage-documents.html).
+Source: [Couchbase — Manage Documents in the Web Console](https://docs.couchbase.com/server/current/manage/manage-documents/manage-documents.html).
 
-## 4. Cách B — Import bốn document JSON qua giao diện
+## 4. Approach B — Importing Four JSON Documents via the UI
 
-Đây là **phương án chính** của bài khi bắt đầu với collection trống. Giao diện Import của Couchbase hỗ trợ **JSON List**, **JSON Lines**, **CSV** và **TSV**; với tài liệu học này, dùng JSON List để giữ kiểu số và mảng `items`.
+This is the **primary approach** for this lesson when starting with an empty collection. Couchbase's Import UI supports **JSON List**, **JSON Lines**, **CSV**, and **TSV**; for this lesson, use JSON List to preserve numeric types and the `items` array.
 
-### 4.1. Thao tác import
+### 4.1. Import Steps
 
-1. Mở **Documents → Import** trong Web Console.
-2. Chọn **Select File to Import**, mở file `orders-sample.json` đã lưu ở mục 2.
-3. Đảm bảo **Parse File As = JSON List**. Giao diện nên nhận ra **4 records**; dùng phần **File Contents / Parsed JSON / Parsed Table** để kiểm tra cấu trúc.
-4. Trong mục **Keyspace**, chọn **training → commerce → orders**. Đây là bước bắt buộc: import vào `_default._default` sẽ khiến bài kiểm tra sau không thấy dữ liệu ở `commerce.orders`.
-5. Trong **Import With Document ID**, chọn **Value of Field** rồi chọn trường `id`. Nếu chọn **UUID**, Couchbase sẽ tạo key ngẫu nhiên và bạn sẽ **không thể dùng** `get("order::demo-1001")` để kiểm tra.
-6. Xem trước số records, tên collection đích và tùy chọn ID thêm một lần. Chỉ khi mọi thứ đúng mới nhấn **Import Data**.
-7. Khi giao diện báo nhập thành công, mở **Documents → Workbench**, chọn đúng `training.commerce.orders`, tìm một key mẫu và đối chiếu JSON.
+1. Open **Documents → Import** in the Web Console.
+2. Click **Select File to Import** and open the `orders-sample.json` file saved in Section 2.
+3. Ensure **Parse File As = JSON List**. The UI should detect **4 records**; use **File Contents / Parsed JSON / Parsed Table** to inspect the structure.
+4. Under **Keyspace**, choose **training → commerce → orders**. This step is mandatory: importing into `_default._default` will cause subsequent checks not to find data in `commerce.orders`.
+5. Under **Import With Document ID**, choose **Value of Field** and select the `id` field. If you pick **UUID**, Couchbase generates random keys and you will **not be able to use** `get("order::demo-1001")` to verify.
+6. Double-check the record count, target collection name, and ID option one more time. Only when everything matches should you click **Import Data**.
+7. Once the UI reports success, open **Documents → Workbench**, select `training.commerce.orders`, look up a sample key, and verify the JSON.
 
-**Lưu ý:** tài liệu chính thức cho biết **import bằng Web Console cần Query Service**. Nếu Documents Workbench cho bạn đọc document theo key nhưng tab Import không hoạt động, hãy kiểm tra Query Service, quyền tài khoản và cổng Query trước khi nghi ngờ Data Service. Khi dữ liệu rất lớn, Couchbase khuyến nghị dùng công cụ `cbimport` thay cho import trực tiếp trên Web Console, đặc biệt với dữ liệu **lớn hơn 100 MB**.
+**Note:** official documentation notes that **importing via the Web Console requires the Query Service**. If Documents Workbench lets you read documents by key while the Import tab does not work, check the Query Service, account permissions, and Query port before suspecting the Data Service. For very large datasets, Couchbase recommends the `cbimport` tool instead of Web Console import, especially for data **larger than 100 MB**.
 
-Nguồn: [Couchbase — Import Documents with the Web Console](https://docs.couchbase.com/server/current/manage/import-documents/import-documents.html).
+Source: [Couchbase — Import Documents with the Web Console](https://docs.couchbase.com/server/current/manage/import-documents/import-documents.html).
 
-### 4.2. Điều gì xảy ra nếu import trùng ID?
+### 4.2. What Happens If You Import Duplicate IDs?
 
-Với lựa chọn **Value of Field = id**, giá trị trong trường `id` được sử dụng làm **document key**. Import một bộ dữ liệu mới có key đã tồn tại có thể **cập nhật/ghi đè** document đang lưu. Đây không phải cơ chế migration an toàn cho production.
+With **Value of Field = id**, the value in `id` becomes the **document key**. Importing a new dataset containing an already-existing key can **update/overwrite** the stored document. This is not a safe production migration mechanism.
 
-Để làm bài có thể kiểm tra:
+To keep the exercise verifiable:
 
-- Chạy import **một lần** trên collection `orders` dành riêng cho lab.
-- Nếu muốn thử lại không ảnh hưởng dữ liệu khác, tạo collection thử riêng bằng tài khoản quản trị hoặc đổi tiền tố key của bộ sample.
-- Không gắn ID mặc định là UUID nếu các ví dụ và expected results đều dùng key cố định.
-- Đừng làm lại toàn bộ import chỉ vì màn hình Documents chưa refresh; hãy bấm **Retrieve Docs**, chọn đúng keyspace và đọc theo một key cụ thể.
+- Run the import **once** on the dedicated lab `orders` collection.
+- To retry without affecting other data, create a separate test collection as an admin or change the sample key prefix.
+- Do not default IDs to UUID when examples and expected results rely on fixed keys.
+- Do not re-run the entire import just because the Documents screen has not refreshed; click **Retrieve Docs**, select the right keyspace, and fetch a specific key.
 
-### 4.3. Tùy chọn CSV/JSON Lines
+### 4.3. CSV/JSON Lines Options
 
-Nếu nguồn dữ liệu của bài thực tế là CSV, tab Import có thể phân tích header và tạo document JSON. Tuy nhiên cần kiểm tra **kiểu dữ liệu** của cột `total` (number hay string), ký tự tiếng Việt, ký tự phân tách và cách lấy document ID. Với JSON Lines, mỗi dòng là **một object JSON**, khác với JSON List là một array. Cả hai cách đều phải kiểm tra số records và collection đích.
+If a real dataset comes from CSV, the Import tab can parse headers and build JSON documents. However, you must check the **data type** of columns like `total` (number vs. string), Vietnamese/Unicode characters, delimiters, and document ID extraction. With JSON Lines, each line is **one JSON object**, unlike JSON List which is an array. Either way, verify both the record count and target collection.
 
-Đối với dữ liệu có cấu trúc lồng nhau như `items`, **JSON List** dễ bảo toàn hình dạng hơn CSV. Không coi việc có bốn hàng trên màn hình preview là bằng chứng đầy đủ nếu ID và kiểu field đã bị chuyển sai.
+For nested structures such as `items`, **JSON List** preserves shape far more reliably than CSV. Do not treat seeing four rows in the preview as sufficient proof if IDs or field types were converted incorrectly.
 
-## 5. Cách C — Nạp bằng SQL++ trong Query Workbench
+## 5. Approach C — Loading via SQL++ in Query Workbench
 
-Khi cần bài tập có thể chạy lại bằng **một đoạn truy vấn**, thay import file bằng `UPSERT` trên Query Workbench. Đây là **phương án thay thế** cho cách B; nếu đã import đủ bốn document, không cần chạy lại đoạn dưới.
+When you need a repeatable exercise via **a single query snippet**, replace file import with `UPSERT` in Query Workbench. This is an **alternative** to Approach B; if you already imported all four documents, do not run the snippet below again.
 
-Mở **Query → Query Workbench**; dùng tài khoản lab có quyền thực hiện SQL++ mutation trên collection. Câu `UPSERT` có thể yêu cầu **Query Insert + Query Update**; chỉ có **Data Writer** cho KV không mặc nhiên đủ quyền thực thi SQL++ UPSERT.
+Open **Query → Query Workbench** using a lab account permitted to execute SQL++ mutations on the collection. `UPSERT` may require **Query Insert + Query Update**; having only KV **Data Writer** does not automatically grant permission to run SQL++ UPSERT.
 
 ```sql
 UPSERT INTO `training`.`commerce`.`orders` (KEY, VALUE)
@@ -239,62 +239,62 @@ VALUES
     "items":[{"sku":"NOTE-01","quantity":1,"unitPrice":45000}]});
 ```
 
-**Quan sát màn hình:** Query Workbench hiển thị trạng thái câu lệnh và **Mutation Count**. Kết quả thành công chỉ nói rằng câu lệnh đã thực thi; vẫn cần đọc lại document key thực tế và xác minh các trường sau khi ghi.
+**Watch the screen:** Query Workbench displays the statement status and **Mutation Count**. A successful status only means the statement ran; still read back the actual document keys and verify fields after writing.
 
-`UPSERT` là thao tác thêm **hoặc** cập nhật. Trong ví dụ này, dữ liệu lặp lại dùng key giống nhau để dễ kiểm tra, nhưng không dùng `UPSERT` như một công cụ kiểm tra không phá hủy trên dữ liệu bất kỳ. Nguồn: [SQL++ UPSERT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/upsert.html).
+`UPSERT` is an insert-**or**-update operation. Here, repeated sample data uses the same keys for easy verification, yet you should never use `UPSERT` as a non-destructive check on arbitrary data. Source: [SQL++ UPSERT](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/upsert.html).
 
-## 6. Đọc lại từng document trong Documents Workbench
+## 6. Reading Back Each Document in Documents Workbench
 
-Sau **một** trong ba cách nạp ở trên:
+After **one** of the three loading approaches above:
 
-1. Mở **Documents → Workbench**.
-2. Chọn **training**, **commerce**, **orders** trong ba dropdown Keyspace.
-3. Đặt **Document ID** = `order::demo-1001`, chọn **Retrieve Docs**.
-4. Mở document và kiểm tra **Data**: `id`, `status`, `total`, `createdAt`, `items[0].sku`.
-5. Chuyển sang **Metadata** để xem key/CAS và các thông tin expiry nếu UI hiển thị.
-6. Lặp lại với `order::demo-1002`, `order::demo-1003`, `order::demo-1004`.
+1. Open **Documents → Workbench**.
+2. Select **training**, **commerce**, **orders** in the three Keyspace dropdowns.
+3. Set **Document ID** = `order::demo-1001` and click **Retrieve Docs**.
+4. Open the document and inspect **Data**: `id`, `status`, `total`, `createdAt`, `items[0].sku`.
+5. Switch to **Metadata** to view the key/CAS and expiry info if displayed by the UI.
+6. Repeat for `order::demo-1002`, `order::demo-1003`, and `order::demo-1004`.
 
-| Kiểm tra | Kỳ vọng | Ý nghĩa |
+| Check | Expected | Meaning |
 | --- | --- | --- |
-| `order::demo-1001` | `NEW`, `total = 125000` | Key và kiểu dữ liệu đúng. |
-| `order::demo-1002` | `PAID`, `total = 250000` | Bộ mẫu có trạng thái khác NEW. |
-| `order::demo-1003` | `NEW`, `total = 99000` | Có nhiều hơn một đơn NEW để thử WHERE/COUNT. |
-| `order::demo-1004` | `CANCELLED`, `total = 45000` | Đủ ba nhóm trạng thái để thử GROUP BY. |
-| Metadata | CAS được Server cung cấp | Có thể dùng để thử optimistic locking ở bài CAS. |
-| Expiration | Không gắn TTL trong bộ mẫu | Không suy TTL từ trường `createdAt` hoặc `status`. |
+| `order::demo-1001` | `NEW`, `total = 125000` | Key and data types are correct. |
+| `order::demo-1002` | `PAID`, `total = 250000` | Sample includes a status other than NEW. |
+| `order::demo-1003` | `NEW`, `total = 99000` | More than one NEW order exists to test WHERE/COUNT. |
+| `order::demo-1004` | `CANCELLED`, `total = 45000` | All three status groups exist to test GROUP BY. |
+| Metadata | Server-provided CAS | Ready to test optimistic locking in the CAS lesson. |
+| Expiration | No TTL attached in the sample set | Do not infer TTL from `createdAt` or `status`. |
 
-**Đọc theo ID** phù hợp để xác nhận dữ liệu và địa chỉ keyspace trước khi tạo index. Documents Workbench còn có `Limit`/`Offset` và bộ lọc **N1QL WHERE**; với bộ lọc theo thuộc tính, bạn có thể cần Query Service, quyền SQL++ và index tùy cách thực thi. Khi mới bắt đầu, ưu tiên nhập ID cụ thể để tách lỗi dữ liệu khỏi lỗi query.
+**Reading by ID** is ideal for verifying data and the keyspace address before creating indexes. Documents Workbench also offers `Limit`/`Offset` and **N1QL WHERE** filters; attribute filters may require Query Service, SQL++ permissions, and indexes depending on how they execute. When starting out, prefer entering a specific ID to separate data issues from query issues.
 
-### 6.1. Thử sửa document bằng giao diện
+### 6.1. Trying a Document Edit in the UI
 
-Trong lab riêng, mở `order::demo-1001`, đổi `status` từ `NEW` thành `PROCESSING`, nhấn **Save**, rồi mở lại document.
+In your isolated lab, open `order::demo-1001`, change `status` from `NEW` to `PROCESSING`, click **Save**, then reopen the document.
 
-Bạn cần thấy:
+You should observe:
 
-- Body JSON phản ánh `PROCESSING`.
-- Metadata **CAS** thay đổi sau mutation thành công.
-- Truy vấn thống kê nhóm ở mục sau thay đổi theo trạng thái mới.
+- The JSON body reflects `PROCESSING`.
+- Metadata **CAS** changes after a successful mutation.
+- The grouped aggregation query in the next section reflects the updated status.
 
-Sau thử nghiệm, **đổi status trở lại `NEW` và Save** để các kết quả kỳ vọng của phần còn lại giữ nguyên. Nếu người khác cũng đang chỉnh cùng document, tránh coi bài sửa thủ công là phép thử concurrency hoàn chỉnh; chỉ sử dụng document thử riêng.
+After testing, **change status back to `NEW` and Save** so expected results for the rest of the lesson stay intact. If someone else is also editing the same document, do not treat manual UI editing as a complete concurrency test; use dedicated test documents only.
 
-**Không nhầm TTL:** thêm field JSON như `"expiry": 60` **không đặt TTL của Couchbase**. Expiry thực phải được thiết lập qua option khi mutation/collection/bucket theo API phù hợp, và được phản ánh trong metadata, không phải giá trị JSON tự đặt.
+**Do not confuse TTL:** adding a JSON field like `"expiry": 60` **does not set Couchbase TTL**. Real expiration must be configured via the mutation/collection/bucket option in the appropriate API and is reflected in metadata, not a custom JSON property.
 
-## 7. Tạo secondary index và kiểm tra trong Indexes
+## 7. Creating a Secondary Index and Inspecting in Indexes
 
-Để truy vấn `WHERE status = "NEW"`, tạo một secondary index rõ mục đích thay vì mở primary index cho mọi câu query.
+To query `WHERE status = "NEW"`, create a purposeful secondary index rather than opening a primary index for all queries.
 
-### 7.1. Tạo index từ Query Workbench
+### 7.1. Creating the Index from Query Workbench
 
-Trước hết mở **Indexes**, chọn bucket/scope phù hợp, tìm xem `idx_orders_status` đã tồn tại chưa. Nếu chưa, chạy **một lần** bằng tài khoản có quyền quản lý index:
+First open **Indexes**, select the matching bucket/scope, and check whether `idx_orders_status` already exists. If not, run **once** with an account holding index management permissions:
 
 ```sql
 CREATE INDEX idx_orders_status
 ON `training`.`commerce`.`orders`(status);
 ```
 
-Chờ xây dựng index hoàn tất. Ở màn hình **Indexes**, chọn bucket `training` và scope `commerce`, tìm `idx_orders_status`. Tùy phiên bản, giao diện có thể hiển thị trạng thái **ready/warmup/n mutations remaining**, còn metadata SQL++ có field `state` và giá trị `online`.
+Wait for index building to finish. On the **Indexes** screen, select bucket `training` and scope `commerce` and locate `idx_orders_status`. Depending on the version, the UI may display **ready/warmup/n mutations remaining**, while SQL++ metadata has a `state` field with value `online`.
 
-Kiểm tra thêm trong Query Workbench:
+Verify further in Query Workbench:
 
 ```sql
 SELECT name, state, bucket_id, scope_id, keyspace_id
@@ -305,23 +305,23 @@ WHERE name = "idx_orders_status"
   AND keyspace_id = "orders";
 ```
 
-**Kỳ vọng:** một dòng với `state = "online"`. Nếu index đang building/deferred/offline, chưa thể đánh dấu môi trường đã sẵn sàng cho bài query. Tên index có thể trùng ở keyspace khác; việc lọc bằng bucket/scope/collection hạn chế nhầm.
+**Expected:** one row with `state = "online"`. If the index is building/deferred/offline, the environment cannot yet be marked ready for query lessons. Index names can repeat in other keyspaces; filtering by bucket/scope/collection avoids ambiguity.
 
-### 7.2. Tại sao cần xem Indexes thay vì chỉ chạy SELECT?
+### 7.2. Why Inspect Indexes Instead of Just Running SELECT?
 
-Một query nhỏ có thể chạy bằng kế hoạch không tối ưu hoặc, trên một số bản Server mới, bằng **sequential scan** mà không sử dụng secondary index. Việc đó không chứng minh rằng hệ thống đã sẵn sàng cho derived repository query hiệu năng cao. Hãy:
+A small query might run with a suboptimal plan or, on some newer Server releases, via a **sequential scan** without using the secondary index. That does not prove the system is ready for high-performance derived repository queries. Make sure to:
 
-1. Kiểm tra index hiện diện và **online**.
-2. Chạy `EXPLAIN` để xem operator/index thực được Query Service chọn.
-3. Theo dõi thống kê index và kích thước dữ liệu khi mở rộng bài tập.
+1. Verify the index exists and is **online**.
+2. Run `EXPLAIN` to inspect the actual operator/index chosen by the Query Service.
+3. Monitor index statistics and data size as exercises scale up.
 
-Nguồn: [Manage Indexes](https://docs.couchbase.com/server/current/manage/manage-indexes/manage-indexes.html), [CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html).
+Sources: [Manage Indexes](https://docs.couchbase.com/server/current/manage/manage-indexes/manage-indexes.html), [CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html).
 
-## 8. Kiểm chứng bằng SQL++ trong Query Workbench
+## 8. Verifying with SQL++ in Query Workbench
 
-Chọn **Query → Query Workbench**, chạy các câu truy vấn dưới đây từng câu, xem **Results** (JSON/Table), số kết quả và **Plan/Explain**. Để tránh phụ thuộc vào Query Context của phiên làm việc, tất cả ví dụ đều ghi **đầy đủ ba cấp** `bucket.scope.collection`.
+Open **Query → Query Workbench**, execute the queries below one by one, and inspect **Results** (JSON/Table), result count, and **Plan/Explain**. To avoid relying on session Query Context, all examples use the **fully qualified three-part name** `bucket.scope.collection`.
 
-### 8.1. Tìm đúng các đơn NEW
+### 8.1. Finding Exactly the NEW Orders
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -335,13 +335,13 @@ ORDER BY o.createdAt
 LIMIT 10;
 ```
 
-**Kết quả mong đợi:** có hai ID `order::demo-1001` và `order::demo-1003`, theo thứ tự `createdAt` tăng dần. Nếu collection còn dữ liệu khác, điều kiện prefix `order::demo-%` giúp chỉ lấy bộ mẫu, nhưng nếu có thêm key cùng prefix ngoài bốn key đã nêu thì kết quả có thể nhiều hơn.
+**Expected result:** two IDs, `order::demo-1001` and `order::demo-1003`, in ascending `createdAt` order. If the collection holds other data, the `order::demo-%` prefix filter isolates the sample set, though if extra keys share that prefix beyond the four listed, more rows may appear.
 
-Trong Results, xem **status = success**, số bản ghi trả về; chọn **Explain** hoặc **Plan** để quan sát index scan. Nếu kế hoạch không dùng `idx_orders_status` như mong muốn, kiểm tra index online, predicate và thông tin thống kê/index hiện tại. Một kết quả đúng **không đủ** để khẳng định kế hoạch tối ưu.
+In Results, verify **status = success** and the returned row count; select **Explain** or **Plan** to observe the index scan. If the plan does not use `idx_orders_status` as expected, check that the index is online, check the predicate, and inspect current index/statistics info. Getting the right rows **is not enough** to prove an optimal plan.
 
-### 8.2. Đếm chính xác bốn document theo ID
+### 8.2. Counting Exactly the Four Sample Documents by ID
 
-Để loại trừ dữ liệu khác trong collection, dùng `USE KEYS` với danh sách chính xác:
+To exclude any other documents in the collection, use `USE KEYS` with the exact list:
 
 ```sql
 SELECT COUNT(1) AS sampleCount,
@@ -355,9 +355,9 @@ USE KEYS [
 ];
 ```
 
-**Kết quả mong đợi:** `sampleCount = 4`, `totalVnd = 519000`. Truy vấn theo key giúp tách lỗi mất document khỏi lỗi secondary index. Nếu số đếm nhỏ hơn bốn, quay về Documents Workbench kiểm tra từng ID.
+**Expected result:** `sampleCount = 4`, `totalVnd = 519000`. Key-based querying isolates missing-document issues from secondary-index issues. If the count is less than four, return to Documents Workbench to check each ID.
 
-### 8.3. Đếm và cộng tiền theo trạng thái
+### 8.3. Counting and Summing Totals by Status
 
 ```sql
 SELECT o.status,
@@ -380,9 +380,9 @@ ORDER BY o.status;
 | `NEW` | 2 | 224000 |
 | `PAID` | 1 | 250000 |
 
-Đây là đối chiếu định lượng mạnh hơn việc xem bốn document bằng mắt. Nếu `total` đã bị import thành **string** hoặc một document thiếu trường, kết quả `SUM` có thể không như kỳ vọng. Kiểm tra kiểu JSON trong Documents Workbench trước khi sửa query.
+This is a stronger quantitative verification than visually inspecting four documents. If `total` was imported as a **string** or a document is missing a field, `SUM` may not produce the expected numbers. Check JSON types in Documents Workbench before changing the query.
 
-### 8.4. Truy vấn nested array
+### 8.4. Querying a Nested Array
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -394,19 +394,19 @@ UNNEST o.items AS i
 WHERE META(o).id = "order::demo-1002";
 ```
 
-**Kỳ vọng:** một dòng với `sku = BOOK-02`, `quantity = 2`, `unitPrice = 125000`. Câu này minh họa truy vấn một field lồng nhau bằng `UNNEST`, giúp người học hiểu vì sao document mapping thường có object/array chứ không chỉ cột phẳng.
+**Expected:** one row with `sku = BOOK-02`, `quantity = 2`, `unitPrice = 125000`. This demonstrates querying a nested field with `UNNEST`, helping learners see why document mapping commonly includes nested objects/arrays rather than flat columns alone.
 
-### 8.5. Đồng bộ sau mutation: tại sao có thể thấy kết quả cũ?
+### 8.5. Post-Mutation Synchronization: Why Might You See Stale Results?
 
-Mutation KV/SQL++ đã trả thành công **không phải lúc nào** cũng đồng nghĩa secondary index đã phản ánh dữ liệu ngay khi truy vấn tiếp theo bắt đầu. Với bài nhỏ, đợi index/cluster ổn định rồi query lại. Nếu nghiệp vụ cần "read your own write", xem tùy chọn **scan consistency**, ví dụ `REQUEST_PLUS` (đợi chỉ mục bắt kịp các mutation có trước query) hoặc cơ chế `AT_PLUS` dùng mutation tokens từ SDK; mỗi lựa chọn có chi phí latency.
+A KV/SQL++ mutation returning success **does not always** mean the secondary index reflects the change by the time the next query begins. For small exercises, wait for the index/cluster to settle and re-query. If business logic requires "read your own write," inspect **scan consistency** options such as `REQUEST_PLUS` (waits for the index to catch up to mutations prior to the query) or `AT_PLUS` using mutation tokens from the SDK; each option carries latency cost.
 
-**Không dùng `Thread.sleep` cố định như giải pháp tính nhất quán của ứng dụng production.** Thiết kế semantics về consistency dựa trên API Spring Data/Java SDK và yêu cầu nghiệp vụ. Các bài sau sẽ đi sâu vào trade-off giữa consistency, hiệu năng và chỉ mục.
+**Do not use fixed `Thread.sleep` calls as a consistency solution in production applications.** Design consistency semantics using Spring Data/Java SDK APIs and business requirements. Later lessons explore trade-offs among consistency, performance, and indexing.
 
-Nguồn: [Query Workbench](https://docs.couchbase.com/server/current/tools/query-workbench.html), [Java SDK — Query](https://docs.couchbase.com/java-sdk/current/concept-docs/n1ql-query.html).
+Sources: [Query Workbench](https://docs.couchbase.com/server/current/tools/query-workbench.html), [Java SDK — Query](https://docs.couchbase.com/java-sdk/current/concept-docs/n1ql-query.html).
 
-## 9. Liên hệ dữ liệu mẫu với Spring Data Couchbase
+## 9. Connecting Sample Data to Spring Data Couchbase
 
-Sau khi xác nhận dữ liệu trong UI, bạn có thể cấu hình Spring Boot (phiên bản starter do BOM quản lý) trỏ tới:
+Once the data is verified in the UI, you can configure Spring Boot (with BOM-managed starter versions) to point to:
 
 ```yaml
 spring:
@@ -419,27 +419,27 @@ spring:
       bucket-name: training
 ```
 
-Ở đây `CB_USERNAME`/`CB_PASSWORD` là biến môi trường, **không** điền mật khẩu thật vào Git. Dùng `couchbase://` chỉ cho lab loopback không TLS; Couchbase Capella và môi trường từ xa thường cần `couchbases://`, chứng chỉ và cấu hình mạng tương ứng.
+Here `CB_USERNAME`/`CB_PASSWORD` are environment variables; **never** put real passwords into Git. Use `couchbase://` only for the non-TLS loopback lab; Couchbase Capella and remote environments typically need `couchbases://`, certificates, and matching network settings.
 
-Entity/repository có thể dùng `@Scope("commerce")` và `@Collection("orders")` (theo đúng phiên bản Spring Data Couchbase) để chọn collection. Nhưng cần phân biệt:
+Entities/repositories can use `@Scope("commerce")` and `@Collection("orders")` (matching your Spring Data Couchbase version) to select the collection. Keep these distinctions in mind:
 
-| Lệnh phía Spring Data/Java SDK | Đường xử lý | Điều kiện |
+| Spring Data / Java SDK Call | Execution Path | Prerequisites |
 | --- | --- | --- |
-| `collection.get("order::demo-1001")` | KV theo key | Data Service, tài khoản có quyền đọc. |
-| `repository.findById(id)` | Thường là KV theo ID | Đúng mapping ID/collection, quyền KV. |
-| `repository.save(entity)` | Ghi document theo ID | Quyền ghi; Spring Data có thể bổ sung metadata/type. |
-| `repository.findByStatus("NEW")` | Derived SQL++ query | Query Service, Query Select, index và metadata mapping phù hợp. |
-| `CouchbaseTemplate` / `ReactiveCouchbaseTemplate` | Tùy phương thức KV hoặc SQL++ | Kiểm tra API thực và các service tương ứng. |
+| `collection.get("order::demo-1001")` | KV by key | Data Service, account with read permission. |
+| `repository.findById(id)` | Typically KV by ID | Proper ID/collection mapping, KV permissions. |
+| `repository.save(entity)` | Writes document by ID | Write permission; Spring Data may add type metadata. |
+| `repository.findByStatus("NEW")` | Derived SQL++ query | Query Service, Query Select, suitable index, and mapping metadata. |
+| `CouchbaseTemplate` / `ReactiveCouchbaseTemplate` | KV or SQL++ depending on method | Check the exact API and corresponding services. |
 
-**Document tạo thủ công không nhất thiết tương đương document do Spring Data ghi.** Spring Data Couchbase có thể thêm metadata loại như `_class` để repository query lọc đúng loại entity. JSON mẫu của bài **không tự thêm `_class`** vì tên Java class của từng dự án khác nhau. Nếu `findById` đọc được một key nhưng `findByStatus` trả rỗng, hãy tạo một document thử **bằng chính repository**, xem JSON được lưu và câu SQL++ mà repository sinh ra, rồi kiểm tra index/consistency; không vội sửa dữ liệu mẫu thành một tên class giả định.
+**Manually created documents are not automatically identical to documents written by Spring Data.** Spring Data Couchbase may add type metadata such as `_class` so repository queries filter for the right entity class. This lesson's sample JSON **does not add `_class` automatically** because Java class names vary across projects. If `findById` reads a key while `findByStatus` returns empty, save one test document **through the repository itself**, inspect the stored JSON and generated SQL++, and check indexes/consistency; do not rush to hardcode an assumed class name into the sample JSON.
 
-Đặc biệt, **Community Edition** có thể giới hạn bộ role có thể gán; quyền KV không mặc nhiên là quyền Query Select. Với môi trường cần RBAC theo collection và derived query bằng user riêng, dùng edition/tier phù hợp; không đưa `Administrator` vào cấu hình runtime chỉ để query thành công.
+In particular, **Community Edition** can restrict assignable roles; KV permissions do not imply Query Select permission. In environments requiring collection-level RBAC and derived queries run by a dedicated user, use an edition/tier that supports it; do not put `Administrator` in runtime config just to make queries succeed.
 
-## 10. Hai phương án mẫu khác và khi nào dùng
+## 10. Two Other Sample Options and When to Use Them
 
-### 10.1. Dùng bucket mẫu chính thức `travel-sample`
+### 10.1. Using the Official `travel-sample` Sample Bucket
 
-Trong Web Console, vào **Settings → Sample Buckets**, chọn `travel-sample` rồi **Load Sample Data**. Bộ sample chính thức có nhiều scope/collection, ví dụ `inventory.airline` và `inventory.airport`, cùng index theo định nghĩa sample. Dùng khi muốn học JOIN/query đa dạng mà không tự tạo dữ liệu.
+In the Web Console, open **Settings → Sample Buckets**, select `travel-sample`, and click **Load Sample Data**. The official sample contains multiple scopes/collections such as `inventory.airline` and `inventory.airport`, along with pre-defined sample indexes. Use it when learning varied JOINs/queries without authoring data yourself.
 
 ```sql
 SELECT META(a).id AS documentId, a.name
@@ -447,84 +447,84 @@ FROM `travel-sample`.`inventory`.`airline` AS a
 LIMIT 5;
 ```
 
-**Không import `travel-sample` vào `training.commerce.orders`.** Cài sample tạo một **bucket riêng**, tốn RAM/disk và có bộ index của riêng nó. Nếu quota của lab một node không đủ, giữ bộ bốn đơn hàng ở mục 2; không ép thêm sample làm cluster mất ổn định.
+**Do not import `travel-sample` into `training.commerce.orders`.** Installing the sample creates a **separate bucket**, consumes RAM/disk, and creates its own indexes. If a single-node lab lacks quota, stick with the four-order dataset in Section 2; do not overload the cluster and make it unstable.
 
-Nguồn: [Couchbase — Install Sample Buckets](https://docs.couchbase.com/server/current/manage/manage-settings/install-sample-buckets.html).
+Source: [Couchbase — Install Sample Buckets](https://docs.couchbase.com/server/current/manage/manage-settings/install-sample-buckets.html).
 
-### 10.2. Dùng `cbimport` cho dữ liệu lớn hoặc pipeline
+### 10.2. Using `cbimport` for Large Datasets or Pipelines
 
-Web Console phù hợp để nhìn trước và import vài document; dữ liệu lớn, quy trình CI/CD hoặc import có yêu cầu retry/throughput nên dùng `cbimport`/SDK với secret và cấu hình mạng phù hợp. Công cụ import có thể ghi đè key đã tồn tại theo chế độ hoạt động, vì vậy cần thiết kế idempotency, backup và log.
+The Web Console works well for previewing and importing a few documents; large datasets, CI/CD pipelines, or imports requiring controlled retries/throughput should use `cbimport` or the SDK with proper secrets and network configuration. Import tools can overwrite existing keys depending on mode, so plan for idempotency, backups, and logging.
 
-Bài học này tập trung **xác minh bằng giao diện quản trị**; không cần thiết lập pipeline import tự động hoặc tài khoản production. Khi học chuyển đổi schema, migration và tối ưu hiệu năng, hãy đánh giá kích thước batch, chỉ mục, consistency và khả năng quan sát đầy đủ.
+This lesson focuses on **verifying via the admin UI**; there is no need to build automated import pipelines or production accounts here. When studying schema evolution, migrations, and performance tuning, evaluate batch size, indexing, consistency, and full observability.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Kiểm tra trước | Cách giải quyết |
+| Symptom | Check First | How to Resolve |
 | --- | --- | --- |
-| Documents Workbench trống sau import | Đang chọn `_default._default` hay `commerce.orders`? Limit/ID filter còn giá trị cũ? | Chọn lại đúng ba cấp keyspace, xóa filter, nhập một key mẫu và **Retrieve Docs**. |
-| Import nhận 4 records nhưng key không như kỳ vọng | Chọn **UUID** thay vì **Value of Field = id**. | Kiểm tra document key thực; với lab riêng có thể import lại vào collection trống và chọn ID đúng. |
-| Import không chạy, trong khi đọc document bằng ID vẫn được | Query Service chưa chạy, RBAC không đủ, lỗi parser/file hoặc mạng. | Xem Query Service, quyền và **Parsed JSON**, kiểm tra log import. |
-| JSON parser báo lỗi | File có dấu phẩy thừa, dùng JSON Lines nhưng chọn JSON List, mã hóa sai. | Xác minh file UTF-8 là JSON array hợp lệ hoặc đổi Parse File As đúng định dạng. |
-| `total` có giá trị nhưng `SUM` sai | Import CSV biến number thành string; field thiếu hoặc dữ liệu bị chỉnh sửa. | Mở document ở **Data**, sửa kiểu/schema tại nguồn rồi import có kiểm soát. |
-| Query `WHERE status = "NEW"` lỗi index | Chưa tạo `idx_orders_status`, index chưa online, Index Service không sẵn sàng. | Xem **Indexes**, `system:indexes`, `EXPLAIN`. |
-| Câu `SELECT` theo key trả dữ liệu nhưng truy vấn thuộc tính không có row | Index chưa kịp cập nhật, predicate sai, filter prefix ID hoặc thiếu quyền Query. | Kiểm tra key thực, type field, scan consistency, index và RBAC. |
-| `UPSERT` lỗi 403 dù SDK KV write được | Thiếu role SQL++ Query Insert/Update; KV Data Writer không tương đương SQL++ mutation. | Dùng tài khoản lab/provisioning đúng quyền; tách quyền runtime. |
-| JSON mẫu không hiện trong `findByStatus` của Spring Data | Metadata loại entity `_class` có thể không khớp; SQL++ repository sinh ra có điều kiện bổ sung. | Ghi thử entity bằng repository và xem câu query/mapping thực. |
-| Không thấy `CAS` trong body JSON | CAS thuộc metadata, không phải trường JSON do ứng dụng tự thêm. | Mở tab **Metadata** của document. |
-| `createdAt` có giá trị nhưng document tự hết hạn hoặc không hết hạn | Expiry không quyết định bởi `createdAt`; bucket/collection/document TTL là cấu hình riêng. | Kiểm tra metadata expiry, Max TTL, tùy chọn ghi. |
-| Một document bị mất sau thao tác làm sạch | Đã xóa key hoặc collection/bucket, hay import lại với key trùng. | Chỉ xóa các key `order::demo-*` của lab và có bản sao nguồn trước khi thử. |
+| Documents Workbench is empty after import | Is `_default._default` selected instead of `commerce.orders`? Do Limit/ID filters still hold old values? | Re-select the three-part keyspace, clear filters, enter a sample key, and click **Retrieve Docs**. |
+| Import shows 4 records, but keys are unexpected | Selected **UUID** instead of **Value of Field = id**. | Check actual document keys; in an isolated lab, re-import into an empty collection with the proper ID setting. |
+| Import fails to run while reading by ID works | Query Service not running, insufficient RBAC, parser/file error, or network. | Check Query Service, permissions, **Parsed JSON**, and import logs. |
+| JSON parser reports syntax error | Trailing comma, JSON Lines file parsed as JSON List, or wrong encoding. | Verify the UTF-8 file is a valid JSON array or switch Parse File As to the matching format. |
+| `total` has values, yet `SUM` is wrong | CSV import turned numbers into strings; missing fields or edited data. | Open the document in **Data**, fix types/schema at the source, and re-import cleanly. |
+| Query `WHERE status = "NEW"` gives index error | `idx_orders_status` not created, not online, or Index Service unavailable. | Check **Indexes**, `system:indexes`, and `EXPLAIN`. |
+| Key-based `SELECT` returns data, but attribute query returns zero rows | Index has not caught up, wrong predicate, ID prefix filter, or missing Query permission. | Check actual keys, type field, scan consistency, index, and RBAC. |
+| `UPSERT` fails with 403 even though SDK KV write works | Missing SQL++ Query Insert/Update roles; KV Data Writer is not SQL++ mutation permission. | Use a properly authorized lab/provisioning account; keep runtime roles separate. |
+| Sample JSON missing in Spring Data `findByStatus` | Entity `_class` metadata may not match; repository SQL++ includes an extra condition. | Save a test entity via the repository and inspect the actual query/mapping. |
+| `CAS` not visible inside JSON body | CAS is metadata, not a user-added JSON field. | Open the document's **Metadata** tab. |
+| `createdAt` is set, yet document expires unexpectedly or never expires | Expiration is not driven by `createdAt`; bucket/collection/document TTL is configured separately. | Inspect metadata expiry, Max TTL, and write options. |
+| A document disappears after cleanup | Deleted key or collection/bucket, or re-imported with overlapping keys. | Only delete lab `order::demo-*` keys and keep a source copy before testing. |
 
-**Thứ tự điều tra:** kiểm tra đúng bucket/scope/collection → đọc từng document ID → kiểm tra JSON và metadata → kiểm tra Query/Index Service và RBAC → đọc index/`EXPLAIN` → kiểm tra consistency và Spring Data mapping. Cách này giúp phân biệt lỗi dữ liệu với lỗi cấu hình hoặc API.
+**Diagnostic order:** verify exact bucket/scope/collection → read individual document IDs → inspect JSON and metadata → check Query/Index Services and RBAC → inspect index/`EXPLAIN` → check consistency and Spring Data mapping. This separates data issues from configuration or API issues.
 
-## 12. Bài tập tự luyện
+## 12. Self-Practice Exercises
 
-### Bài 1 — Xác minh import
+### Exercise 1 — Verifying Import
 
-Bạn đã import `orders-sample.json` và thấy bốn records trong preview. Nhưng `GET` theo `order::demo-1001` thất bại. Hãy liệt kê ba điều cần kiểm tra.
+You imported `orders-sample.json` and saw four records in the preview, yet `GET` for `order::demo-1001` fails. List three things to check.
 
-**Đáp án gợi ý:** (1) đã chọn `Value of Field = id` hay UUID; (2) keyspace đích có đúng `training.commerce.orders` không; (3) import thật sự hoàn tất hay chỉ mới preview file. Sau đó xem quyền đọc và trạng thái Data Service.
+**Suggested answer:** (1) whether `Value of Field = id` or UUID was selected; (2) whether the target keyspace is actually `training.commerce.orders`; (3) whether the import actually completed rather than only previewing the file. Then verify read permissions and Data Service health.
 
-### Bài 2 — Kiểm tra tổng tiền
+### Exercise 2 — Checking Totals
 
-Đọc chính xác bốn ID mẫu bằng `USE KEYS` rồi tính `COUNT` và `SUM(total)`. Kết quả nào cho thấy dữ liệu đúng? Có thể dùng `COUNT` của toàn collection để thay thế không?
+Read the exact four sample IDs with `USE KEYS` and compute `COUNT` and `SUM(total)`. Which numbers confirm valid data? Can a collection-wide `COUNT` safely replace this?
 
-**Đáp án gợi ý:** `4 document` và `519000 VND`. Không nên chỉ đếm toàn collection nếu các bài tập trước đã thêm document khác; dùng danh sách ID mẫu hoặc collection riêng.
+**Suggested answer:** `4 documents` and `519000 VND`. Do not rely solely on a collection-wide count if earlier exercises added other documents; use the sample ID list or a dedicated collection.
 
-### Bài 3 — Dữ liệu trước và sau thay đổi
+### Exercise 3 — Data Before and After Editing
 
-Đổi `order::demo-1001.status` từ `NEW` thành `PROCESSING` trong Documents Workbench. Dự đoán số đơn NEW trước khi chạy query lại và điều gì thay đổi trong metadata.
+Change `order::demo-1001.status` from `NEW` to `PROCESSING` in Documents Workbench. Predict the NEW order count before re-running the query and what changes in metadata.
 
-**Đáp án gợi ý:** nhóm NEW giảm từ **2 xuống 1**, CAS của document đổi. Sau thử nghiệm cần trả trạng thái về NEW để tiếp tục các câu query kỳ vọng.
+**Suggested answer:** the NEW count drops from **2 to 1**, and the document's CAS changes. After testing, restore status to `NEW` so subsequent expected query outputs remain valid.
 
-### Bài 4 — Truy vấn theo trạng thái
+### Exercise 4 — Querying by Status
 
-`SELECT` đúng hai đơn NEW nhưng `EXPLAIN` cho thấy không dùng `idx_orders_status`. Có thể đánh dấu hoàn tất kiểm tra chỉ mục chưa?
+`SELECT` returns the exact two NEW orders, yet `EXPLAIN` shows it did not use `idx_orders_status`. Can you mark index verification complete?
 
-**Đáp án gợi ý:** Chưa. Kiểm tra index đã tồn tại/online và kế hoạch query. Kết quả đúng trên bốn document không chứng minh hiệu năng khi dữ liệu lớn.
+**Suggested answer:** Not yet. Verify the index exists/is online and inspect the query plan. Correct output on four documents does not prove performance at larger data volumes.
 
-### Bài 5 — Từ SQL++ sang Spring Data
+### Exercise 5 — From SQL++ to Spring Data
 
-SQL++ trong Query Workbench tìm được `order::demo-1001`, SDK `get(id)` đọc được, nhưng `CouchbaseRepository.findByStatus("NEW")` trả rỗng. Nêu những kiểm tra quan trọng.
+SQL++ in Query Workbench finds `order::demo-1001` and SDK `get(id)` reads it, yet `CouchbaseRepository.findByStatus("NEW")` returns empty. List the key checks.
 
-**Đáp án gợi ý:** xem entity `@Scope`/`@Collection`, câu SQL++ được Spring Data sinh, metadata `_class`, trạng thái index, query consistency và quyền Query Select. Nên tạo một document thử bằng repository để đối chiếu.
+**Suggested answer:** check `@Scope`/`@Collection` on the entity, the SQL++ generated by Spring Data, `_class` metadata, index status, query consistency, and Query Select permission. Save a test document through the repository to compare.
 
-## 13. Checklist xác nhận môi trường dữ liệu mẫu
+## 13. Sample Data Environment Sign-Off Checklist
 
-- [ ] Bucket `training`, scope `commerce`, collection `orders` tồn tại.
-- [ ] Data/Query/Index Service hoạt động; tài khoản thao tác có quyền phù hợp.
-- [ ] Đã tạo file `orders-sample.json` hợp lệ với bốn document giả lập.
-- [ ] Đã **chọn một** cách nạp và xác minh đúng keyspace đích.
-- [ ] Nếu dùng Import, đã chọn **JSON List** và **Value of Field = id**; preview cho thấy 4 records.
-- [ ] Documents Workbench tìm thấy đủ bốn key mẫu, dữ liệu JSON đúng kiểu.
-- [ ] Đã xem metadata CAS/expiry và phân biệt chúng với field JSON.
-- [ ] Secondary index `idx_orders_status` đã được tạo, trạng thái online.
-- [ ] `SELECT` theo `status = "NEW"` ra hai document mẫu; đã xem `EXPLAIN`.
-- [ ] Query `USE KEYS` cho `COUNT = 4` và `SUM(total) = 519000`.
-- [ ] Nếu đã thử sửa `status`, đã đưa dữ liệu về trạng thái ban đầu.
-- [ ] Đã ghi nhận hạn chế giữa dữ liệu JSON thủ công và mapping/metadata của Spring Data.
-- [ ] Không dùng tài khoản quản trị làm credentials runtime và không nhập dữ liệu thật vào lab.
+- [ ] Bucket `training`, scope `commerce`, and collection `orders` exist.
+- [ ] Data/Query/Index Services are running; operating account has matching permissions.
+- [ ] Created a valid `orders-sample.json` file with four mock documents.
+- [ ] **Chose one** loading method and verified the exact target keyspace.
+- [ ] If using Import, selected **JSON List** and **Value of Field = id**; preview showed 4 records.
+- [ ] Documents Workbench finds all four sample keys with properly typed JSON data.
+- [ ] Inspected CAS/expiry metadata and distinguished them from JSON fields.
+- [ ] Secondary index `idx_orders_status` created and online.
+- [ ] `SELECT` with `status = "NEW"` returns the two sample documents; `EXPLAIN` reviewed.
+- [ ] `USE KEYS` query returns `COUNT = 4` and `SUM(total) = 519000`.
+- [ ] If `status` was edited for testing, restored the data to its initial state.
+- [ ] Noted the gap between manual JSON fixtures and Spring Data entity mapping/metadata.
+- [ ] Admin accounts are not used as runtime credentials, and no real data was loaded into the lab.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 1. [Couchbase Server — Manage Documents in the Web Console](https://docs.couchbase.com/server/current/manage/manage-documents/manage-documents.html).
 2. [Couchbase Server — Import Documents with the Web Console](https://docs.couchbase.com/server/current/manage/import-documents/import-documents.html).
@@ -537,4 +537,4 @@ SQL++ trong Query Workbench tìm được `order::demo-1001`, SDK `get(id)` đ�
 9. [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 10. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
 
-**Kết quả cần đạt:** một bộ document có **key ổn định và dữ liệu dự kiến rõ ràng** đã được nạp vào đúng collection; người học xác nhận chúng qua Documents Workbench, kiểm tra secondary index trong Indexes và giải thích được kết quả `SELECT`/`COUNT`/`EXPLAIN` trên Query Workbench. Đây là dữ liệu nền để kiểm thử document mapping, repository, `CouchbaseTemplate`, SQL++, CAS/TTL và reactive API ở các bài tiếp theo.
+**Target outcome:** a set of documents with **stable keys and clear expected data** loaded into the right collection; learners verify them via Documents Workbench, inspect the secondary index in Indexes, and explain `SELECT`/`COUNT`/`EXPLAIN` results in Query Workbench. This provides the baseline dataset for testing document mapping, repositories, `CouchbaseTemplate`, SQL++, CAS/TTL, and reactive APIs in upcoming lessons.

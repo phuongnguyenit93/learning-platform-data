@@ -1,48 +1,48 @@
-# Kiểu nguyên thủy, kiểu bao và giá trị null hoặc 0
+# Primitive Types, Wrapper Types, and Null or Zero Values
 
-Khi gọi `save`, một repository thường phải quyết định đối tượng đang được xem là mới hay đã tồn tại. Quyết định này có thể dựa trên identifier, version hoặc một chiến lược do ứng dụng cung cấp. Vì vậy, lựa chọn giữa `long` và `Long` không chỉ là chi tiết cú pháp Java: nó ảnh hưởng đến những trạng thái mà metadata có thể biểu diễn.
+When calling `save`, a repository often has to decide whether an object is being treated as new or already existing. This decision can be based on the identifier, version, or a strategy supplied by the application. Therefore, choosing between `long` and `Long` is not merely a Java syntax detail: it affects which states metadata can represent.
 
-Một field `long` luôn có giá trị số và mặc định là `0`. Một field `Long` có thể là `null`, `0L` hoặc một giá trị khác. Trong các chiến lược nhận diện trạng thái của Spring Data, ba trường hợp này không nhất thiết có cùng ý nghĩa.
+A `long` field always holds a numeric value and defaults to `0`. A `Long` field can be `null`, `0L`, or another value. In Spring Data's state detection strategies, these three cases do not necessarily share the same meaning.
 
-Bài học tập trung vào cách phân biệt chúng, thứ tự xem xét ID và version, cùng ranh giới giữa chiến lược dùng chung của Commons với cách một module cụ thể như Spring Data JPA áp dụng việc nhận diện entity mới.
+This lesson focuses on how to distinguish them, the order in which ID and version are evaluated, and the boundary between Commons' shared strategy and how a specific module such as Spring Data JPA applies new-entity detection.
 
-## 1. “Được xem là mới” không phải kết quả kiểm tra cơ sở dữ liệu
+## 1. "Treated as New" Is Not a Database Check Result
 
-Nhận diện trạng thái thường là phép đánh giá metadata và giá trị đang nằm trong đối tượng:
-
-```text
-Kiểu entity + metadata + giá trị hiện tại
-                  ↓
-           Quyết định isNew
-                  ↓
-      Module chọn đường persistence
-```
-
-Nó không mặc nhiên tương đương với:
+State detection is typically an evaluation of metadata and the values currently held in the object:
 
 ```text
-SELECT ... để kiểm tra bản ghi có tồn tại hay không
+Entity type + metadata + current values
+                  ↓
+            isNew decision
+                  ↓
+     Module selects persistence path
 ```
 
-Ví dụ:
+It is not automatically equivalent to:
 
-- Một đối tượng có ID được ứng dụng gán trước vẫn có thể chưa từng được lưu.
-- Một đối tượng có ID bằng `0` có thể đại diện cho một bản ghi hợp lệ nếu miền dữ liệu cho phép.
-- Một đối tượng có version `null` có thể được chiến lược nhận diện xem là mới, dù cơ sở dữ liệu đã có một bản ghi trùng ID.
-- Một đối tượng vừa được tạo bằng `new` không nhất thiết được repository nhận diện là mới.
+```text
+SELECT ... to check whether the record exists
+```
 
-Vì vậy, cần tách hai câu hỏi:
+For example:
 
-| Câu hỏi | Nguồn trả lời |
+- An object with an application-pre-assigned ID may still have never been saved.
+- An object with an ID equal to `0` can represent a valid record if the data domain allows it.
+- An object with a `null` version may be treated as new by the detection strategy, even if the database already has a record with that ID.
+- An object just created with `new` is not necessarily detected as new by the repository.
+
+Therefore, two questions must be kept separate:
+
+| Question | Source of Answer |
 | --- | --- |
-| Chiến lược của repository đang xem đối tượng này là mới không? | Metadata, kiểu Java và giá trị property |
-| Bản ghi có thực sự tồn tại trong store không? | Trạng thái dữ liệu thực tế và kết quả thao tác với store |
+| Does the repository's strategy currently treat this object as new? | Metadata, Java types, and property values |
+| Does the record actually exist in the store? | Actual data state and store operation outcome |
 
-Một kết quả `isNew = true` không bảo đảm insert thành công. Ràng buộc duy nhất, cạnh tranh đồng thời hoặc dữ liệu trùng vẫn có thể khiến thao tác bị từ chối.
+An `isNew = true` result does not guarantee that an insert will succeed. Unique constraints, concurrent contention, or duplicate data can still cause the operation to be rejected.
 
-## 2. Java biểu diễn những trạng thái nào?
+## 2. Which States Does Java Represent?
 
-### 2.1. Primitive không có trạng thái null
+### 2.1. Primitives Have No Null State
 
 ```java
 public class PrimitiveState {
@@ -52,14 +52,14 @@ public class PrimitiveState {
 }
 ```
 
-Nếu không được gán giá trị khác, các instance field này là `0`. Không thể dùng chúng để phân biệt:
+If not assigned another value, these instance fields are `0`. They cannot be used to distinguish:
 
-- Chưa từng được cấp một giá trị.
-- Được cấp có chủ đích giá trị `0`.
+- Never having been assigned a value.
+- Deliberately being assigned the value `0`.
 
-Lưu ý đây là quy tắc với field. Biến cục bộ Java phải được gán trước khi sử dụng; nó không tự có giá trị mặc định để ứng dụng đọc.
+Note that this is the rule for fields. A Java local variable must be assigned before use; it does not automatically get a default value for the application to read.
 
-### 2.2. Wrapper có thêm trạng thái vắng giá trị
+### 2.2. Wrappers Add an Absent-Value State
 
 ```java
 public class BoxedState {
@@ -69,9 +69,9 @@ public class BoxedState {
 }
 ```
 
-Nếu không được gán, các field này là `null`.
+If unassigned, these fields are `null`.
 
-Với `Long`, các trạng thái sau khác nhau:
+With `Long`, the following states are distinct:
 
 ```java
 Long absent = null;
@@ -79,44 +79,44 @@ Long explicitZero = 0L;
 Long assigned = 42L;
 ```
 
-`null` biểu diễn chưa có giá trị tham chiếu. `0L` biểu diễn một giá trị số cụ thể đã hiện diện.
+`null` represents having no reference value yet. `0L` represents a specific numeric value that is present.
 
-Autoboxing không làm `0L` trở thành `null`. Ngược lại, unboxing `null` sang `long` gây lỗi:
+Autoboxing does not turn `0L` into `null`. Conversely, unboxing `null` into `long` throws an error:
 
 ```java
 Long absent = null;
 
-// Nếu thực thi, dòng này ném NullPointerException:
+// If executed, this line throws NullPointerException:
 long value = absent;
 ```
 
-### 2.3. Đừng nhầm quy tắc Java với quy tắc nghiệp vụ
+### 2.3. Do Not Confuse Java Rules with Business Rules
 
-Java cho phép `Long` mang giá trị `0L` hoặc số âm. Miền nghiệp vụ có chấp nhận các giá trị đó làm ID không là câu hỏi riêng.
+Java allows `Long` to hold `0L` or negative numbers. Whether the business domain accepts those values as IDs is a separate question.
 
-Tương tự, việc repository dùng `0` làm dấu hiệu chưa được cấp ID cho một primitive không có nghĩa mọi cơ sở dữ liệu đều cấm ID bằng `0`.
+Similarly, a repository using `0` as the "no ID assigned yet" signal for a primitive does not mean every database forbids an ID equal to `0`.
 
-## 3. Nhận diện bằng ID: long và Long không tương đương
+## 3. Detection by ID: long and Long Are Not Equivalent
 
-Trong chiến lược nhận diện theo identifier thường gặp của Spring Data, identifier kiểu tham chiếu được xem là chưa có giá trị khi nó là `null`. Với identifier primitive dạng số được hỗ trợ, giá trị `0` được dùng như dấu hiệu mới.
+In Spring Data's common identifier-based detection strategy, a reference-type identifier is considered absent when it is `null`. For supported numeric primitive identifiers, the value `0` is used as the newness signal.
 
-Bảng sau áp dụng khi quyết định thực sự dựa trên ID, không bị version hoặc một chiến lược khác thay thế:
+The table below applies when the decision is genuinely based on ID, not overridden by version or another strategy:
 
-| Kiểu khai báo ID | Giá trị ID | Được xem là mới theo nhận diện ID |
+| Declared ID Type | ID Value | Treated as New by ID Detection |
 | --- | --- | --- |
-| `long` | `0L` | Có |
-| `long` | `42L` | Không |
-| `long` | `-1L` | Không chỉ vì là số âm |
-| `Long` | `null` | Có |
-| `Long` | `0L` | Không |
-| `Long` | `42L` | Không |
-| `String` | `null` | Có |
-| `String` | `"0"` | Không |
-| `String` | `""` | Không chỉ vì là chuỗi rỗng |
+| `long` | `0L` | Yes |
+| `long` | `42L` | No |
+| `long` | `-1L` | No, not merely for being negative |
+| `Long` | `null` | Yes |
+| `Long` | `0L` | No |
+| `Long` | `42L` | No |
+| `String` | `null` | Yes |
+| `String` | `"0"` | No |
+| `String` | `""` | No, not merely for being an empty string |
 
-Chuỗi rỗng có thể bị validation hoặc store từ chối. Nhưng “không phải ID hợp lệ theo domain” và “được nhận diện là entity mới” là hai phép đánh giá khác nhau.
+An empty string may be rejected by validation or the store. However, "not a valid domain ID" and "detected as a new entity" are two different evaluations.
 
-### Ví dụ đối chiếu
+### Comparison Example
 
 ```java
 package com.example.state;
@@ -164,7 +164,7 @@ public class BoxedIdItem {
 }
 ```
 
-Với một module nhận diện annotation Commons và sử dụng chiến lược ID này:
+With a module that recognizes Commons annotations and uses this ID strategy:
 
 ```java
 PrimitiveIdItem first = new PrimitiveIdItem(0L, "First");
@@ -172,87 +172,87 @@ BoxedIdItem second = new BoxedIdItem(null, "Second");
 BoxedIdItem third = new BoxedIdItem(0L, "Third");
 ```
 
-`first` và `second` mang dấu hiệu mới theo ID; `third` không có dấu hiệu mới theo cùng quy tắc.
+`first` and `second` carry the newness signal by ID; `third` does not carry the newness signal under the same rule.
 
-Việc đổi kiểu từ `long` sang `Long` nhưng giữ initializer `0L` không bảo toàn ngữ nghĩa “chưa có ID”. Nếu mục tiêu là biểu diễn chưa được cấp ID, wrapper nên giữ `null` cho trạng thái đó.
+Changing the type from `long` to `Long` while keeping a `0L` initializer does not preserve the "no ID yet" semantics. If the goal is to represent not having an ID assigned yet, the wrapper should remain `null` for that state.
 
-## 4. Khi version được ưu tiên, không còn chỉ nhìn ID
+## 4. When Version Takes Precedence, You Cannot Look Only at ID
 
-Hạ tầng metadata của Commons có chiến lược nhận diện dựa trên version trước, rồi mới dùng identifier khi không có version phù hợp theo chiến lược đó. Entity triển khai `Persistable` là một trường hợp khác và được thảo luận riêng ở phần sau.
+Commons metadata infrastructure has a detection strategy that checks version first, and only falls back to the identifier when no suitable version exists under that strategy. An entity implementing `Persistable` is another case and is discussed separately later.
 
-Đối với chiến lược mặc định của persistent entity trong Commons:
+For Commons' default persistent-entity strategy:
 
-- Nếu có version property được nhận diện, giá trị version được dùng để quyết định.
-- Nếu không có version property, chiến lược dùng ID.
-- Giá trị `null` thể hiện trạng thái mới.
-- Với property kiểu số primitive được hỗ trợ, giá trị `0` thể hiện trạng thái mới.
-- Một giá trị không null của kiểu tham chiếu, kể cả wrapper số bằng `0`, không có cùng ý nghĩa với null.
+- If a recognized version property is present, the version value is used to decide.
+- If no version property is present, the strategy uses the ID.
+- A `null` value represents new state.
+- For supported numeric primitive properties, the value `0` represents new state.
+- A non-null value of a reference type, including a numeric wrapper equal to `0`, does not have the same meaning as `null`.
 
-Điểm dễ nhầm là: “version trước, ID sau” không có nghĩa cứ thấy version `null` thì bỏ qua nó để nhìn tiếp ID. Version `null` có thể đã đủ để kết luận mới.
+A common confusion is: "version first, ID second" does not mean that upon seeing a `null` version you skip it and look at the ID next. A `null` version can already be enough to conclude it is new.
 
-### Bảng cho chiến lược metadata Commons
+### Table for the Commons Metadata Strategy
 
-Giả định entity không tự điều khiển `isNew`, và version trong bảng là version property được chiến lược Commons nhận diện:
+Assuming the entity does not self-manage `isNew`, and the version in the table is a version property recognized by the Commons strategy:
 
-| ID | Kiểu version | Giá trị version | Kết luận theo chiến lược này |
+| ID | Version Type | Version Value | Conclusion Under This Strategy |
 | --- | --- | --- | --- |
-| `42L` | `Long` | `null` | Mới |
-| `42L` | `Long` | `0L` | Không mới |
-| `42L` | `Long` | `3L` | Không mới |
-| `42L` | `long` | `0L` | Mới |
-| `42L` | `long` | `3L` | Không mới |
-| `null` | `Long` | `0L` | Không mới theo version; ID null vẫn có thể gây lỗi ở bước khác |
+| `42L` | `Long` | `null` | New |
+| `42L` | `Long` | `0L` | Not new |
+| `42L` | `Long` | `3L` | Not new |
+| `42L` | `long` | `0L` | New |
+| `42L` | `long` | `3L` | Not new |
+| `null` | `Long` | `0L` | Not new by version; a null ID may still cause an error in another step |
 
-Hàng cuối không phải một trạng thái nên tạo ra. Nó cho thấy chiến lược tin vào property được chọn, không tự sửa một đối tượng có các dấu hiệu mâu thuẫn.
+The last row is not a state you should intentionally create. It shows that the strategy trusts the selected property and does not automatically repair an object with contradictory signals.
 
-### Không tự khởi tạo wrapper version thành 0
+### Do Not Initialize Wrapper Version to 0 Yourself
 
 ```java
 @org.springframework.data.annotation.Version
 private Long version = 0L;
 ```
 
-Với chiến lược xem version wrapper null là mới, initializer này đã làm mất dấu hiệu chưa được cấp version.
+Under a strategy that treats a null wrapper version as new, this initializer eliminates the "no version assigned yet" signal.
 
-Nếu module chịu trách nhiệm khởi tạo version khi insert, hãy để nó thực hiện công việc đó. Không tự gán version chỉ để “đỡ bị null” mà chưa xét hợp đồng của module.
+If the module is responsible for initializing the version on insert, let it do that job. Do not manually assign a version just to "avoid null" without considering the module's contract.
 
-## 5. Spring Data JPA có quy tắc riêng với primitive version
+## 5. Spring Data JPA Has Its Own Rule for Primitive Versions
 
-Không được áp dụng nguyên bảng Commons phía trên cho mọi repository JPA.
+Do not apply the Commons table above verbatim to every JPA repository.
 
-Spring Data JPA dùng thông tin entity theo tích hợp JPA. Trong chiến lược mặc định thường dùng:
+Spring Data JPA uses entity information according to its JPA integration. In the commonly used default strategy:
 
-1. Nếu entity có version property kiểu không primitive thích hợp, xem xét giá trị version: `null` biểu thị entity mới.
-2. Nếu không có version như vậy, nhận diện dựa trên identifier.
-3. Primitive version không được dùng làm dấu hiệu mới theo cách “version bằng 0”, vì `0` có thể là phiên bản ban đầu hợp lệ của một entity JPA đã được lưu.
+1. If the entity has a suitable non-primitive version property, examine the version value: `null` indicates a new entity.
+2. If no such version exists, detection is based on the identifier.
+3. Primitive versions are not used as a newness signal via "version equals 0," because `0` can be a valid initial version of an already-persisted JPA entity.
 
-Nếu entity triển khai `Persistable`, việc nhận diện có thể được giao cho `isNew()` thay vì thuật toán mặc định đó.
+If the entity implements `Persistable`, detection can be delegated to `isNew()` instead of that default algorithm.
 
-### Đối chiếu trong JPA
+### Comparison in JPA
 
-| ID | Khai báo version JPA | Giá trị version | Cơ sở nhận diện mặc định |
+| ID | JPA Version Declaration | Version Value | Default Detection Basis |
 | --- | --- | --- | --- |
-| `"SKU-100"` | `Long version` | `null` | Version cho biết mới |
-| `"SKU-100"` | `Long version` | `0L` | Version cho biết không mới |
-| `"SKU-100"` | `long version` | `0L` | Bỏ qua primitive version cho mục đích này; ID đã có giá trị |
-| `null` | `long version` | `0L` | Dựa vào ID null để nhận diện mới |
+| `"SKU-100"` | `Long version` | `null` | Version indicates new |
+| `"SKU-100"` | `Long version` | `0L` | Version indicates not new |
+| `"SKU-100"` | `long version` | `0L` | Primitive version ignored for this purpose; ID already has a value |
+| `null` | `long version` | `0L` | Relies on null ID to detect new |
 
-Điểm khác biệt quan trọng:
+Important difference:
 
 ```text
 Primitive version = 0
-    ├── Chiến lược PersistentEntity mặc định của Commons:
-    │       có thể là dấu hiệu mới khi version property được dùng
-    └── Nhận diện mặc định của Spring Data JPA:
-            không lấy primitive version 0 làm dấu hiệu mới;
-            chuyển sang xem xét ID
+    ├── Commons default PersistentEntity strategy:
+    │       can serve as a newness signal when the version property is used
+    └── Spring Data JPA default detection:
+            does not treat primitive version 0 as a newness signal;
+            falls back to checking the ID
 ```
 
-Không có một quy tắc “mọi `@Version long` bằng 0 đều mới” áp dụng cho toàn hệ sinh thái.
+There is no ecosystem-wide rule that "every `@Version long` equal to 0 is new."
 
-## 6. Ví dụ JPA với ID được ứng dụng gán và version nullable
+## 6. JPA Example with Application-Assigned ID and Nullable Version
 
-Giả định ứng dụng đã cấu hình Spring Data JPA, provider, datasource và transaction manager. Các ví dụ JPA dùng namespace `jakarta.persistence`; mỗi kiểu public nằm trong file cùng tên.
+Assumes the application has configured Spring Data JPA, a provider, a datasource, and a transaction manager. The JPA examples use the `jakarta.persistence` namespace; each public type resides in a file of the same name.
 
 ```java
 package com.example.catalog;
@@ -309,57 +309,57 @@ public interface CatalogItemRepository
 }
 ```
 
-Khi tạo:
+When creating:
 
 ```java
 CatalogItem item = new CatalogItem("SKU-100", "Notebook");
 CatalogItem saved = repository.save(item);
 ```
 
-Trước khi lưu:
+Before saving:
 
-- ID đã có giá trị do ứng dụng gán.
-- Version vẫn là `null`.
-- Chiến lược JPA mặc định có thể nhận diện entity là mới dựa trên nullable version.
+- The ID already has an application-assigned value.
+- Version is still `null`.
+- The default JPA strategy can detect the entity as new based on the nullable version.
 
-Nếu đổi `Long version` thành `long version`, giá trị mặc định trở thành `0`. Spring Data JPA không dùng primitive version làm dấu hiệu mới như trên; ID đã có giá trị sẽ ảnh hưởng đến việc chọn nhánh persistence.
+If you change `Long version` to `long version`, the default value becomes `0`. Spring Data JPA does not use a primitive version as a newness signal as above; the already-populated ID will affect persistence branch selection.
 
-Không cần tự gán `version = 1L` trước lần lưu đầu tiên. Giá trị ban đầu và cơ chế tăng version thuộc hợp đồng của provider/store.
+There is no need to manually assign `version = 1L` before the first save. The initial value and version-increment mechanism belong to the provider/store contract.
 
-### Version có trách nhiệm nghiệp vụ persistence riêng
+### Version Has Its Own Persistence Business Responsibility
 
-`@Version` trước hết phục vụ optimistic locking. Khả năng hỗ trợ nhận diện entity mới là một phần của tích hợp, không phải lý do để thêm một field version giả mà không hiểu tác động của nó.
+`@Version` primarily serves optimistic locking. Its ability to assist with new-entity detection is part of the integration, not a reason to add a dummy version field without understanding its impact.
 
-Nếu mô hình cần version để chống ghi đè đồng thời, nullable wrapper là một lựa chọn hữu ích trong nhiều trường hợp. Nếu không dùng version và ID luôn được gán trước, có thể cần một chiến lược nhận diện khác thay vì lạm dụng giá trị `0`.
+If the model needs a version to prevent concurrent overwrites, a nullable wrapper is a useful choice in many cases. If you do not use a version and the ID is always pre-assigned, you may need a different detection strategy rather than misusing the value `0`.
 
-## 7. Nhận diện trạng thái ảnh hưởng đường save, không bảo đảm một câu SQL
+## 7. State Detection Affects the Save Path, Not Guaranteeing a Single SQL Statement
 
-Ở Spring Data JPA, nhận diện entity mới thường quyết định chọn `EntityManager.persist(...)` hay `EntityManager.merge(...)`.
+In Spring Data JPA, new-entity detection typically determines whether `EntityManager.persist(...)` or `EntityManager.merge(...)` is chosen.
 
-| Quyết định | Nhánh JPA thường được chọn | Điều chưa thể kết luận |
+| Decision | JPA Branch Usually Chosen | What Cannot Yet Be Concluded |
 | --- | --- | --- |
-| Mới | `persist` | Insert chắc chắn thành công hoặc SQL đã chạy ngay |
-| Không mới | `merge` | Chắc chắn chỉ có một câu UPDATE |
-| Chiến lược tùy chỉnh | Theo kết quả chiến lược và implementation repository | Mọi store có cùng thuật toán |
+| New | `persist` | Insert definitely succeeds or SQL already ran immediately |
+| Not new | `merge` | Guaranteed to emit only one UPDATE statement |
+| Custom strategy | Follows strategy result and repository implementation | Every store has the same algorithm |
 
-`merge` không đồng nghĩa với một lệnh SQL UPDATE trực tiếp và không phải một cơ chế upsert có ngữ nghĩa đồng nhất cho mọi tình huống. Kết quả phụ thuộc trạng thái entity, ID, version, dữ liệu thực tế và provider.
+`merge` is not synonymous with a direct SQL UPDATE command and is not an upsert mechanism with uniform semantics in every situation. The outcome depends on entity state, ID, version, actual data, and the provider.
 
-Thời điểm SQL thực thi còn liên quan đến flush và transaction. Một lỗi có thể xuất hiện khi flush hoặc commit thay vì ngay tại dòng `save`.
+When SQL executes also depends on flushing and transactions. An error may appear at flush or commit instead of right on the `save` line.
 
-Ngoài ra, instance trả về từ `save` có thể khác instance đầu vào. Hãy dùng giá trị trả về khi cần tiếp tục làm việc với trạng thái đã được persistence xử lý.
+In addition, the instance returned from `save` may differ from the input instance. Use the returned value when you need to keep working with the persistence-processed state.
 
-Với MongoDB, JDBC hoặc module khác, đường insert/update và cơ chế version có thể khác. Cần kiểm tra hợp đồng của đúng module, không suy ra từ tên `CrudRepository.save`.
+With MongoDB, JDBC, or other modules, the insert/update path and version mechanism may differ. You must check the exact module's contract, rather than inferring from the name `CrudRepository.save`.
 
-## 8. Khi ID được gán trước: Persistable diễn đạt ý định rõ hơn sentinel
+## 8. When ID Is Pre-Assigned: Persistable Expresses Intent Better Than a Sentinel
 
-Một ID như UUID hoặc mã nghiệp vụ thường có giá trị ngay khi tạo đối tượng. Nếu không có nullable version thích hợp, nhận diện chỉ theo ID có thể xem đối tượng là không mới.
+An ID such as a UUID or business code often has a value right when the object is created. Without a suitable nullable version, ID-only detection may treat the object as not new.
 
-`Persistable<ID>` cho phép entity cung cấp:
+`Persistable<ID>` allows the entity to provide:
 
-- `getId()`: identifier.
-- `isNew()`: trạng thái mới theo hợp đồng do ứng dụng duy trì.
+- `getId()`: the identifier.
+- `isNew()`: new state under a contract maintained by the application.
 
-Ví dụ riêng cho JPA:
+JPA-specific example:
 
 ```java
 package com.example.catalog;
@@ -416,16 +416,16 @@ public class AssignedIdItem implements Persistable<String> {
 }
 ```
 
-Đây là mẫu dành cho entity được JPA quản lý:
+This is a pattern for JPA-managed entities:
 
-- Đối tượng mới tạo có cờ `true`, dù ID đã được gán.
-- Entity được tải qua JPA được chuyển về cờ `false`.
-- Sau sự kiện persist tương ứng, cờ được chuyển về `false`.
-- Cờ không được ánh xạ thành cột nhờ annotation JPA phù hợp.
+- Newly created objects have the flag `true`, even though the ID is already assigned.
+- Entities loaded via JPA have the flag switched to `false`.
+- After the corresponding persist event, the flag is switched to `false`.
+- The flag is not mapped to a column thanks to the appropriate JPA annotation.
 
-Không sao chép `@PostLoad` và `@PostPersist` sang module không có lifecycle JPA rồi mong cờ được cập nhật. Module khác cần cơ chế callback tương ứng hoặc một thiết kế khác.
+Do not copy `@PostLoad` and `@PostPersist` to a module without a JPA lifecycle and expect the flag to be updated. Another module needs its own callback mechanism or a different design.
 
-### Không trả về true mãi mãi
+### Do Not Return true Forever
 
 ```java
 @Override
@@ -434,23 +434,23 @@ public boolean isNew() {
 }
 ```
 
-Cách này không phải một giải pháp tổng quát cho ID gán trước. Nó có thể khiến những lần lưu sau tiếp tục đi theo đường dành cho entity mới và gây lỗi trùng định danh hoặc hành vi không phù hợp.
+This approach is not a general solution for pre-assigned IDs. It can cause subsequent saves to keep taking the path intended for new entities and produce duplicate-identifier errors or improper behavior.
 
-Ngược lại, trả về `false` ngay khi ID khác null tái tạo chính vấn đề của ID gán trước.
+Conversely, returning `false` whenever the ID is non-null reproduces the exact pre-assigned ID problem.
 
-### Callback không đồng nghĩa với commit thành công
+### Callbacks Do Not Mean a Successful Commit
 
-`@PostPersist` có thể xảy ra trước khi transaction commit. Nếu transaction rollback, object trong bộ nhớ vẫn có thể đã đổi cờ hoặc được gán thông tin persistence, dù bản ghi không được lưu bền vững.
+`@PostPersist` can fire before the transaction commits. If the transaction rolls back, the object in memory may still have changed its flag or been populated with persistence details, even though the record was not durably saved.
 
-Không tái sử dụng máy móc một instance sau lỗi persistence rồi giả định cờ của nó phản ánh chính xác cơ sở dữ liệu. Luồng retry cần quyết định rõ việc tạo lại đối tượng, tải lại trạng thái hoặc quản lý lại lifecycle.
+Do not mechanically reuse an instance after a persistence error and assume its flag accurately reflects the database. The retry flow must explicitly decide whether to reconstruct the object, reload state, or re-manage the lifecycle.
 
-`Persistable` cũng không tự cung cấp optimistic locking. Nếu cần chống cập nhật đồng thời, vẫn phải thiết kế cơ chế version hoặc cơ chế tương ứng của store.
+`Persistable` also does not provide optimistic locking on its own. If concurrent update protection is needed, you still must design a version mechanism or the store's equivalent mechanism.
 
-## 9. Null bị biến thành 0 ở biên ứng dụng
+## 9. Null Turned into 0 at Application Boundaries
 
-Một chiến lược nhận diện đúng vẫn có thể nhận đầu vào sai nếu DTO hoặc mapper làm mất thông tin.
+A correct detection strategy can still receive wrong input if DTOs or mappers lose information.
 
-### Primitive trong DTO không phân biệt được thiếu giá trị với 0
+### Primitives in DTOs Cannot Distinguish Missing Value from 0
 
 ```java
 public class ItemRequest {
@@ -467,26 +467,26 @@ public class ItemRequest {
 }
 ```
 
-Ở cấp object Java, khi field chưa được gán, `id` là `0`. Không còn một trạng thái null để biết giá trị đã được cung cấp hay chưa.
+At the Java object level, when the field is unassigned, `id` is `0`. There is no longer a null state to tell whether a value was supplied or not.
 
-Quy tắc binding còn tùy cấu hình serializer/deserializer. Nhưng một primitive field tự nó không thể giữ thêm trạng thái “vắng giá trị”.
+Binding rules also depend on serializer/deserializer configuration. However, a primitive field by itself cannot hold an extra "absent value" state.
 
-### Mapper có thể làm mất dấu hiệu mới
+### Mappers Can Lose the Newness Signal
 
 ```java
 Long incomingId = null;
 
-// Đây là thay đổi ngữ nghĩa, không chỉ là đổi biểu diễn.
+// This is a semantic change, not just a representation change.
 Long mappedId = incomingId == null ? 0L : incomingId;
 ```
 
-Nếu entity đích dùng `Long`, `mappedId = 0L` không còn là trạng thái ID null. Theo chiến lược ID wrapper, entity không được nhận diện là mới chỉ dựa trên ID này.
+If the target entity uses `Long`, `mappedId = 0L` is no longer a null ID state. Under the wrapper ID strategy, the entity is not detected as new based on this ID alone.
 
-Một default trong builder, giá trị mặc định của schema trao đổi dữ liệu hoặc thao tác copy property cũng có thể gây vấn đề tương tự.
+A default in a builder, a default value in a data-exchange schema, or a property-copying step can cause the same problem.
 
-### Tách ý định create và update
+### Separating Create and Update Intent
 
-Một thiết kế API có thể tách dữ liệu tạo mới khỏi dữ liệu cập nhật:
+An API design can separate creation data from update data:
 
 ```java
 public record CreateItemRequest(String name) {
@@ -504,121 +504,121 @@ public record UpdateItemRequest(Long id, String name) {
 }
 ```
 
-Ví dụ này chưa áp đặt ID phải dương. Nếu domain cấm `0` hoặc số âm, hãy thêm validation theo quy tắc domain.
+This example does not enforce that the ID must be positive. If the domain forbids `0` or negative numbers, add validation according to domain rules.
 
-Với create dùng ID do store sinh, mapper không cần tự tạo ID `0L`. Với create dùng ID do ứng dụng gán, hãy chọn chiến lược nhận diện phù hợp với loại ID đó.
+For create with a store-generated ID, the mapper does not need to invent an ID of `0L`. For create with an application-assigned ID, choose a detection strategy suited to that type of ID.
 
-Đối với update, việc có ID không chứng minh bản ghi tồn tại. Luồng nghiệp vụ cần xác định rõ nếu bản ghi không tồn tại thì báo lỗi, tạo mới hay thực hiện hành vi khác.
+For update, having an ID does not prove the record exists. The business flow must clearly define whether to raise an error, create a new record, or perform another action if the record does not exist.
 
-## 10. Những trường hợp biên dễ gây kết luận sai
+## 10. Edge Cases That Easily Cause Wrong Conclusions
 
-### 10.1. Zero là ID hợp lệ trong hệ thống nguồn
+### 10.1. Zero Is a Valid ID in a Source System
 
-Giả sử dữ liệu nhập từ hệ thống ngoài có một bản ghi mang ID số `0`.
+Suppose data imported from an external system has a record with numeric ID `0`.
 
-- Nếu Java dùng `long` và chiến lược ID coi zero là mới, trạng thái này bị nhập nhằng với chưa được cấp ID.
-- Nếu Java dùng `Long`, giá trị `0L` khác null và có thể biểu diễn ID đã hiện diện.
-- Nếu muốn insert một đối tượng có ID gán trước bằng zero, chỉ đổi sang wrapper chưa đủ: cần giải quyết cả nhận diện trạng thái mới.
+- If Java uses `long` and the ID strategy treats zero as new, this state becomes ambiguous with not having an ID assigned yet.
+- If Java uses `Long`, the value `0L` is non-null and can represent an already-present ID.
+- If you want to insert an object with a pre-assigned ID equal to zero, switching to a wrapper alone is not enough: you must also resolve new-state detection.
 
-Không sửa dữ liệu nguồn từ `0` thành `1` chỉ để phù hợp một sentinel chưa được thiết kế rõ.
+Do not change source data from `0` to `1` just to fit an ill-designed sentinel.
 
-### 10.2. Wrapper version bằng 0 sau lần lưu đầu tiên
+### 10.2. Wrapper Version Equals 0 After the First Save
 
-Một version wrapper có thể mang giá trị `0` sau khi được persistence khởi tạo. Điều quan trọng với chiến lược nullable-version là nó đã khác null.
+A version wrapper can hold the value `0` after being initialized by persistence. What matters for the nullable-version strategy is that it is already non-null.
 
-Không kiểm tra:
+Do not check:
 
 ```java
-// Không dùng như quy tắc tổng quát:
+// Do not use as a general rule:
 boolean fresh = version == null || version == 0L;
 ```
 
-Cách này có thể đánh đồng phiên bản ban đầu hợp lệ của entity đã lưu với entity chưa lưu.
+This check can equate a valid initial version of a persisted entity with an unsaved entity.
 
-### 10.3. Bản sao giữ ID nhưng làm mất version
+### 10.3. A Copy Keeps ID but Drops Version
 
-Một mapper tạo bản sao từ entity đã có ID nhưng bỏ version có thể tạo ra tổ hợp:
+A mapper creating a copy from an entity that already has an ID while dropping the version can produce the combination:
 
 ```text
-ID: có giá trị
-Version wrapper: null
+ID: has a value
+Wrapper version: null
 ```
 
-Với chiến lược ưu tiên nullable version, đối tượng có thể bị nhận diện là mới. Nếu mục đích là cập nhật entity hiện có, đây có thể là một lỗi nghiêm trọng trong mapping đầu vào.
+With a strategy that prioritizes nullable version, the object may be detected as new. If the intent is to update an existing entity, this can be a serious input-mapping bug.
 
-Đối với luồng update JPA, tải entity rồi áp dụng thay đổi được cho phép thường giúp giữ rõ identity và trạng thái quản lý. Nếu dùng detached entity hoặc DTO chứa version, cần thiết kế và kiểm tra riêng hợp đồng đó.
+For JPA update flows, loading the entity and applying allowed changes usually keeps identity and managed state clear. If using detached entities or DTOs containing versions, design and test that contract separately.
 
-### 10.4. ID và version được gán trước rollback
+### 10.4. ID and Version Assigned Before Rollback
 
-Một đối tượng đã đi qua một phần quá trình lưu có thể giữ ID hoặc version dù transaction cuối cùng thất bại. Nhận diện trạng thái ở lần gọi tiếp theo vẫn đọc giá trị trong bộ nhớ, không tự biết lịch sử rollback.
+An object that went partway through a save process may retain an ID or version even though the transaction ultimately failed. State detection on the next call still reads values in memory and does not automatically know rollback history.
 
-Đây là lý do cần kiểm tra cả luồng lỗi và retry, thay vì chỉ kiểm tra lần insert thành công.
+This is why you need to test error and retry flows as well, instead of testing only successful inserts.
 
-### 10.5. EXISTS trước SAVE vẫn có race condition
+### 10.5. EXISTS Before SAVE Still Has a Race Condition
 
-Đọc `existsById` để quyết định tạo hay cập nhật không biến hai thao tác thành một phép quyết định nguyên tử. Một transaction khác có thể thay đổi dữ liệu giữa hai bước.
+Reading `existsById` to decide between create and update does not turn two operations into an atomic decision. Another transaction can change data between the two steps.
 
-Ràng buộc duy nhất, optimistic locking và các thao tác nguyên tử của store vẫn cần được sử dụng theo yêu cầu nghiệp vụ.
+Unique constraints, optimistic locking, and atomic store operations still need to be used according to business requirements.
 
-## 11. Cách phân tích một entity cụ thể
+## 11. How to Analyze a Specific Entity
 
-Có thể làm theo trình tự:
+You can follow this sequence:
 
-1. **Xác định module.** Đây là JPA, JDBC, MongoDB hay repository tùy chỉnh?
-2. **Xác định chiến lược.** Có triển khai `Persistable` hoặc cấu hình nhận diện khác không?
-3. **Kiểm tra metadata được nhận diện.** ID và version là property nào? Annotation thuộc package nào?
-4. **Kiểm tra kiểu khai báo.** `long` khác `Long`; kiểu version có thể quan trọng hơn kiểu ID.
-5. **Đọc giá trị ngay trước save.** Đừng chỉ xem giá trị sau constructor nếu mapper hoặc callback còn thay đổi nó.
-6. **Áp dụng đúng thứ tự của module.** Có ưu tiên version không? Primitive version có bị bỏ qua cho mục đích nhận diện không?
-7. **Phân biệt quyết định với kết quả.** Nhánh persistence được chọn chưa phải bằng chứng dữ liệu đã commit.
+1. **Identify the module.** Is this JPA, JDBC, MongoDB, or a custom repository?
+2. **Identify the strategy.** Does it implement `Persistable` or have another detection configuration?
+3. **Inspect recognized metadata.** Which properties are ID and version? Which package do the annotations belong to?
+4. **Check declared types.** `long` differs from `Long`; the version type can matter more than the ID type.
+5. **Read values right before save.** Do not look only at values after the constructor if mappers or callbacks still mutate them.
+6. **Apply the module's exact order.** Does version take precedence? Are primitive versions ignored for detection purposes?
+7. **Distinguish decision from outcome.** The chosen persistence branch is not yet proof that data committed.
 
-Ví dụ ghi chép phục vụ phân tích:
+Example analysis notes:
 
 ```text
 Module: Spring Data JPA
-Persistable: không
+Persistable: no
 ID: String, "SKU-100"
 Version: Long, null
-Chiến lược: nullable version trước ID
-Kết luận nhận diện: mới
-Nhánh thường chọn: persist
-Kết quả insert/commit: phải quan sát riêng
+Strategy: nullable version before ID
+Detection conclusion: new
+Branch usually selected: persist
+Insert/commit result: must be observed separately
 ```
 
-Cách ghi này hữu ích hơn một kết luận “ID đã có nên chắc chắn update”.
+This kind of note is more useful than concluding "it already has an ID so it's definitely an update."
 
-## 12. Ma trận kiểm chứng khi phát triển ứng dụng
+## 12. Verification Matrix During Application Development
 
-Các trường hợp dưới đây là gợi ý kiểm chứng trong ứng dụng, không phải một quy tắc persistence chung cho mọi store:
+The cases below are verification suggestions within an application, not a universal persistence rule for every store:
 
-| Trường hợp | Điều cần kiểm chứng |
+| Case | What to Verify |
 | --- | --- |
-| ID `Long = null`, không có version | Được nhận diện mới theo ID |
-| ID `Long = 0L`, không có version | Khác null; không bị tự đánh đồng với primitive zero |
-| ID `long = 0L`, không có version | Sentinel zero được chiến lược ID áp dụng như dự kiến |
-| ID gán trước, version `Long = null` | Chiến lược ưu tiên version nhận diện mới |
-| ID gán trước, version `Long = 0L` | Wrapper zero không bị coi là null |
-| JPA với version `long = 0L` | Nhận diện chuyển sang xem xét ID theo quy tắc JPA |
-| Entity triển khai `Persistable` | Kết quả `isNew()` thực sự điều khiển nhận diện |
-| Entity được tải lại | ID, version hoặc cờ lifecycle thể hiện trạng thái sau load đúng |
-| Lưu thất bại rồi retry | Không dùng nhầm trạng thái trong bộ nhớ sau rollback |
-| Mapper nhận ID/version thiếu | Không tự thay null bằng zero làm đổi ý nghĩa |
+| ID `Long = null`, no version | Detected as new by ID |
+| ID `Long = 0L`, no version | Non-null; not automatically equated with primitive zero |
+| ID `long = 0L`, no version | Zero sentinel applied by the ID strategy as expected |
+| Pre-assigned ID, version `Long = null` | Version-first strategy detects as new |
+| Pre-assigned ID, version `Long = 0L` | Wrapper zero is not treated as null |
+| JPA with version `long = 0L` | Detection falls back to checking ID per JPA rules |
+| Entity implementing `Persistable` | `isNew()` result actually drives detection |
+| Reloaded entity | ID, version, or lifecycle flag accurately reflects post-load state |
+| Save fails then retry | In-memory state is not misused after rollback |
+| Mapper receives missing ID/version | Does not silently replace null with zero and alter meaning |
 
-Nếu kiểm chứng tích hợp, nên quan sát cả đường persistence, kết quả store và thời điểm lỗi xuất hiện. Một kiểm tra chỉ so sánh giá trị `id == 0` không xác nhận repository đang dùng đúng chiến lược.
+In integration verification, observe the persistence path, store outcome, and when errors surface. A check that merely compares `id == 0` does not verify that the repository is using the right strategy.
 
-Không buộc mọi phép kiểm chứng vào số lượng chính xác câu SQL nếu đó không phải yêu cầu cần bảo đảm. Provider có thể có thêm truy vấn hoặc tối ưu khác mà vẫn giữ đúng hành vi.
+Do not tie every verification to an exact SQL statement count if that is not a required guarantee. The provider may issue extra queries or other optimizations while preserving correct behavior.
 
-## 13. Lựa chọn kiểu dữ liệu có chủ đích
+## 13. Intentional Data Type Selection
 
-| Nhu cầu | Lựa chọn thường phù hợp | Điều phải giữ |
+| Need | Usually Suitable Choice | What Must Be Preserved |
 | --- | --- | --- |
-| ID do store sinh, cần biểu diễn chưa có ID | Wrapper như `Long` | Giữ null trước khi được cấp ID |
-| Primitive ID theo quy ước zero là chưa gán | `long` | Chấp nhận rằng zero không còn là giá trị ID có thể phân biệt độc lập theo chiến lược đó |
-| ID do ứng dụng gán từ đầu | Kiểu ID theo domain | Dùng version hoặc chiến lược new-state phù hợp |
-| Version cần trạng thái chưa được persistence khởi tạo | Wrapper version | Không tự thay null bằng zero |
-| Entity JPA dùng primitive version | Theo nhu cầu mapping JPA | Không dùng primitive version zero để suy ra entity mới |
-| API cần phân biệt thiếu dữ liệu với zero | Wrapper hoặc cấu trúc biểu diễn ý định rõ | Giữ thông tin qua DTO, validation và mapper |
+| Store-generated ID, need to represent no ID yet | Wrapper such as `Long` | Keep `null` before ID is assigned |
+| Primitive ID where zero means unassigned | `long` | Accept that zero can no longer be distinguished as an independent ID value under that strategy |
+| Application-assigned ID from the start | Domain-appropriate ID type | Use version or a suitable new-state strategy |
+| Version needing an uninitialized-by-persistence state | Wrapper version | Do not manually replace `null` with zero |
+| JPA entity using primitive version | Per JPA mapping needs | Do not use primitive version zero to infer a new entity |
+| API needing to distinguish missing data from zero | Wrapper or explicit intent structure | Preserve information across DTO, validation, and mapper |
 
-Lựa chọn primitive hay wrapper cần đi cùng hợp đồng nhận diện trạng thái. Một kiểu bao không tự giải quyết mọi trường hợp nếu ứng dụng vẫn khởi tạo nó bằng zero; một primitive không sai nếu sentinel zero là quy ước phù hợp và đã được kiểm chứng.
+Choosing a primitive or wrapper must go hand in hand with the state detection contract. A wrapper does not solve every case if the application still initializes it to zero; a primitive is not wrong if the zero sentinel is a fitting convention and has been verified.
 
-Điều cần nhớ khi đọc metadata hoặc gọi repository là: `null`, `0` và “bản ghi chưa tồn tại” là ba khái niệm khác nhau. Chiến lược của module quyết định cách liên hệ chúng, còn ứng dụng phải giữ nhất quán ý nghĩa đó từ dữ liệu đầu vào đến transaction lưu trữ.
+What to remember when reading metadata or calling repositories is that `null`, `0`, and "record does not exist yet" are three different concepts. The module's strategy determines how they relate, while the application must keep that meaning consistent from input data through the persistence transaction.

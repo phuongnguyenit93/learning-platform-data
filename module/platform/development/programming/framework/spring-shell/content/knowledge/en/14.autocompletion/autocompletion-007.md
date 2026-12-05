@@ -1,14 +1,14 @@
-# CompletionProvider ở phạm vi command trong 4.x
+# Command-Scoped CompletionProvider in 4.x
 
-Spring Shell 4 chuyển cơ chế tự hoàn thành từ cách khai báo riêng cho từng option sang một `CompletionProvider` ở phạm vi command. Provider nhận toàn bộ ngữ cảnh của dòng lệnh hiện tại và trả về danh sách gợi ý. Nhờ đó, cùng một provider có thể gợi ý tên option, giá trị option, argument hoặc đề xuất phụ thuộc vào những option người dùng đã nhập trước đó.
+Spring Shell 4 moves autocompletion from per-option declarations to a command-scoped `CompletionProvider`. The provider receives the entire context of the current command line and returns a list of suggestions. As a result, a single provider can suggest option names, option values, arguments, or proposals dependent on options the user entered earlier.
 
-Ví dụ, khi người vận hành chạy `stock show`, danh sách SKU cần gợi ý có thể phụ thuộc vào kho đã chọn. Nếu người dùng đã nhập `--warehouse HCM`, nhấn Tab tại `--sku` nên chỉ gợi ý những SKU thuộc kho HCM. Đây là trường hợp mà completion ở phạm vi command giải quyết tự nhiên hơn các provider tách rời theo từng option.
+For example, when an operator runs `stock show`, the list of SKUs to suggest can depend on the selected warehouse. If the user has already typed `--warehouse HCM`, pressing Tab at `--sku` should only suggest SKUs belonging to warehouse HCM. This is a case that command-scoped completion solves more naturally than isolated per-option providers.
 
-Bài học sử dụng API Spring Shell 4.0.4 trong package `org.springframework.shell.core.command.completion`. Các ví dụ dùng annotation model mới `@Command`/`@Option`; phần cuối so sánh với cách hoàn thành theo từng option trong Spring Shell 3.x.
+This lesson uses the Spring Shell 4.0.4 API in package `org.springframework.shell.core.command.completion`. Examples use the new `@Command`/`@Option` annotation model; the final section compares it with per-option completion in Spring Shell 3.x.
 
-## 1. CompletionProvider ở phạm vi command là gì?
+## 1. What Is Command-Scoped CompletionProvider?
 
-`CompletionProvider` là một functional interface nhận `CompletionContext` và trả về `List<CompletionProposal>`:
+`CompletionProvider` is a functional interface taking `CompletionContext` and returning `List<CompletionProposal>`:
 
 ```java
 @FunctionalInterface
@@ -17,63 +17,63 @@ public interface CompletionProvider
 }
 ```
 
-Khi người dùng nhấn Tab trong shell tương tác dựa trên JLine, Spring Shell gọi provider gắn với command hiện tại. Provider đọc ngữ cảnh và quyết định những đề xuất phù hợp.
+When a user presses Tab in a JLine-based interactive shell, Spring Shell invokes the provider attached to the current command. The provider reads the context and decides on matching proposals.
 
-Trong Spring Shell 4, khai báo provider ở thuộc tính `completionProvider` của `@Command`. Giá trị thuộc tính là tên bean trong Spring ApplicationContext. Nếu dùng mô hình đăng ký command bằng Java, có thể đặt provider trực tiếp bằng `Command.Builder.completionProvider(...)`.
+In Spring Shell 4, declare the provider via the `completionProvider` attribute of `@Command`. The attribute value is a bean name in the Spring `ApplicationContext`. If using the Java command registration model, you can set the provider directly via `Command.Builder.completionProvider(...)`.
 
-Khác biệt quan trọng so với cách cũ là provider nhận ngữ cảnh ở cấp command, không chỉ ngữ cảnh của một option riêng lẻ. Vì thế, nó có thể xét những option đã nhập để đưa ra gợi ý phụ thuộc lẫn nhau.
+The key difference from the old approach is that the provider receives context at the command level rather than just a single option's context. Consequently, it can inspect previously entered options to produce interdependent suggestions.
 
-## 2. Những thành phần chính của API
+## 2. Main API Components
 
 ### 2.1. CompletionContext
 
-`CompletionContext` mô tả vị trí và nội dung dòng lệnh tại thời điểm completion được yêu cầu. Trong Spring Shell 4.0.4, các thông tin hữu ích gồm:
+`CompletionContext` describes the position and contents of the command line when completion is requested. In Spring Shell 4.0.4, useful members include:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getCommand()` | Command hiện tại đang được hoàn thành |
-| `getCommandOption()` | Option hiện tại liên quan đến vị trí completion, có thể là `null` |
-| `getWords()` | Các token trong buffer, không bao gồm tên command |
-| `getWordIndex()` | Chỉ số token đang đặt con trỏ |
-| `getPosition()` | Vị trí con trỏ bên trong token hiện tại |
-| `currentWord()` | Toàn bộ token tại vị trí con trỏ; `null` nếu con trỏ ở sau token cuối |
-| `currentWordUpToCursor()` | Phần token từ đầu đến vị trí con trỏ |
-| `upToCursor()` | Nội dung buffer tính đến vị trí con trỏ |
-| `drop(n)` | Tạo ngữ cảnh mới sau khi bỏ `n` token đầu tiên |
+| `getCommand()` | Current command being completed |
+| `getCommandOption()` | Current option associated with the completion position; may be `null` |
+| `getWords()` | Tokens in the buffer, excluding the command name |
+| `getWordIndex()` | Index of the token containing the cursor |
+| `getPosition()` | Cursor position inside the current token |
+| `currentWord()` | Entire token at the cursor position; `null` if the cursor is after the last token |
+| `currentWordUpToCursor()` | Portion of the token from the start up to the cursor position |
+| `upToCursor()` | Buffer content up to the cursor position |
+| `drop(n)` | Creates a new context after skipping the first `n` tokens |
 
-`getWords()` đặc biệt hữu ích khi gợi ý phụ thuộc vào option khác. Ví dụ, provider có thể tìm `--warehouse HCM` hoặc `--warehouse=HCM` trong các token trước đó rồi dùng mã kho để truy vấn SKU phù hợp.
+`getWords()` is especially useful when suggestions depend on another option. For example, the provider can look for `--warehouse HCM` or `--warehouse=HCM` among preceding tokens and use that warehouse code to query matching SKUs.
 
 ### 2.2. CompletionProposal
 
-Mỗi `CompletionProposal` mô tả một đề xuất cho thao tác Tab. Constructor nhận chuỗi sẽ được chèn vào dòng lệnh:
+Each `CompletionProposal` describes a proposal for a Tab completion. The constructor accepts the string to be inserted into the command line:
 
 ```java
 new CompletionProposal("--sku=SKU-123")
 ```
 
-Có thể bổ sung metadata để người dùng hiểu lựa chọn:
+You can add metadata to help users understand the choice:
 
 ```java
 new CompletionProposal("--sku=SKU-123")
         .displayText("SKU-123")
-        .description("Sản phẩm thuộc kho HCM")
-        .category("Sản phẩm");
+        .description("Product in warehouse HCM")
+        .category("Product");
 ```
 
-| Thuộc tính | Công dụng |
+| Property | Purpose |
 |---|---|
-| `value` | Nội dung được chèn khi chọn đề xuất |
-| `displayText` | Nhãn hiển thị trong danh sách gợi ý |
-| `description` | Mô tả bổ sung cho đề xuất |
-| `category` | Nhóm hiển thị của đề xuất |
-| `complete` | Cho biết đề xuất có hoàn tất phần nhập hiện tại hay không |
-| `dontQuote` | Điều khiển việc parser có cần quote giá trị đề xuất hay không |
+| `value` | Text inserted when the proposal is selected |
+| `displayText` | Label displayed in the suggestion list |
+| `description` | Additional description for the proposal |
+| `category` | Display group for the proposal |
+| `complete` | Indicates whether the proposal completes the current input |
+| `dontQuote` | Controls whether the parser should quote the proposal value |
 
-Nếu giá trị có khoảng trắng hoặc ký tự đặc biệt, hãy để parser xử lý quy tắc quote phù hợp. Chỉ bật `dontQuote(true)` khi chắc chắn chuỗi đề xuất cần được chèn nguyên trạng.
+If a value contains spaces or special characters, let the parser handle appropriate quoting rules. Enable `dontQuote(true)` only when you are sure the proposal string must be inserted verbatim.
 
-## 3. Gắn provider vào command bằng annotation
+## 3. Attaching a Provider to a Command via Annotations
 
-Một command 4.x phải là phương thức trong bean do Spring quản lý, chẳng hạn lớp có `@Component`. `@Command` khai báo tên command và tên bean provider:
+A 4.x command must be a method on a Spring-managed bean, such as a `@Component` class. `@Command` declares the command name and provider bean name:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -91,7 +91,7 @@ public class StockCommands {
 
     @Command(
         name = "stock show",
-        description = "Tra cứu tồn kho theo mã sản phẩm.",
+        description = "Look up inventory by product code.",
         completionProvider = "stockCompletionProvider"
     )
     public String show(
@@ -102,17 +102,17 @@ public class StockCommands {
 }
 ```
 
-Provider được khai báo thành bean có tên `stockCompletionProvider`. Tên này phải khớp với giá trị `completionProvider` trong `@Command`.
+The provider is declared as a bean named `stockCompletionProvider`. This name must match the `completionProvider` value in `@Command`.
 
-## 4. Ví dụ thực tế: gợi ý SKU theo kho đã chọn
+## 4. Practical Example: Suggesting SKUs by Selected Warehouse
 
-Giả sử ứng dụng có `InventoryCatalog` với phương thức `findSkuCodes(warehouse, prefix)`, trả về các mã SKU phù hợp với kho và phần đầu mã người dùng đang nhập.
+Suppose the application has an `InventoryCatalog` with a method `findSkuCodes(warehouse, prefix)` returning SKU codes matching the warehouse and the code prefix the user is typing.
 
-Provider cần thực hiện ba việc:
+The provider needs to perform three tasks:
 
-1. Xác định option hiện đang được hoàn thành qua `CompletionContext.getCommandOption()`.
-2. Nếu option hiện tại là `sku`, đọc giá trị `warehouse` đã nhập trước đó.
-3. Truy vấn các SKU phù hợp và trả về `CompletionProposal`.
+1. Determine the option currently being completed via `CompletionContext.getCommandOption()`.
+2. If the current option is `sku`, read the previously entered `warehouse` value.
+3. Query matching SKUs and return `CompletionProposal` instances.
 
 ```java
 import java.util.List;
@@ -147,7 +147,7 @@ public class StockCompletionConfiguration {
             return inventoryCatalog.findSkuCodes(warehouse, prefix).stream()
                     .map(sku -> new CompletionProposal("--sku=" + sku)
                             .displayText(sku)
-                            .description("Sản phẩm thuộc kho " + warehouse)
+                            .description("Product in warehouse " + warehouse)
                             .category("SKU"))
                     .toList();
         };
@@ -189,39 +189,39 @@ public class StockCompletionConfiguration {
 }
 ```
 
-Giả sử dữ liệu kho như sau:
+Suppose warehouse data is as follows:
 
-| Kho | SKU có sẵn |
+| Warehouse | Available SKUs |
 |---|---|
 | `HN` | `SKU-100`, `SKU-101`, `SKU-120` |
 | `HCM` | `SKU-200`, `SKU-201`, `SKU-220` |
 | `DN` | `SKU-300`, `SKU-310` |
 
-Khi nhập:
+When typing:
 
 ```text
 shell:>stock show --warehouse HCM --sku <Tab>
 ```
 
-Provider đọc được `--warehouse HCM` từ `getWords()` và chỉ yêu cầu catalog trả SKU thuộc kho HCM. Các gợi ý có thể là:
+the provider reads `--warehouse HCM` from `getWords()` and asks the catalog only for SKUs in warehouse HCM. Suggestions might be:
 
 ```text
-SKU-200    Sản phẩm thuộc kho HCM
-SKU-201    Sản phẩm thuộc kho HCM
-SKU-220    Sản phẩm thuộc kho HCM
+SKU-200    Product in warehouse HCM
+SKU-201    Product in warehouse HCM
+SKU-220    Product in warehouse HCM
 ```
 
-Nếu người dùng bỏ qua `--warehouse`, ví dụ dùng giá trị mặc định `HN`, provider cũng dùng kho HN. Vì provider được gắn ở cấp command, cùng một hàm có thể xử lý completion cho nhiều option nếu cần.
+If the user omits `--warehouse`, relying on the default value `HN`, the provider also uses warehouse HN. Because the provider is attached at the command level, the same function can handle completion for multiple options if needed.
 
-`optionValue(...)` minh họa cách đọc cả hai dạng `--warehouse HCM` và `--warehouse=HCM`. Trong ứng dụng thực tế, cần tính đến alias của option, giá trị được quote và quy ước parser mà ứng dụng đang dùng. Nếu option có short name, hãy bổ sung nhận diện tên ngắn tương ứng.
+`optionValue(...)` illustrates reading both `--warehouse HCM` and `--warehouse=HCM` forms. In a real application, account for option aliases, quoted values, and the parser conventions used by your app. If an option has a short name, also add recognition for that short name.
 
-## 5. Dùng CompletionProvider với enum và file
+## 5. Using CompletionProvider with Enums and Files
 
-Spring Shell 4 cung cấp các provider dựng sẵn để tránh viết lại logic phổ biến.
+Spring Shell 4 provides built-in providers to avoid rewriting common logic.
 
 ### 5.1. EnumCompletionProvider
 
-`EnumCompletionProvider` gợi ý các hằng enum. Có thể truyền prefix để tạo đề xuất theo dạng option `key=value`:
+`EnumCompletionProvider` suggests enum constants. You can pass a prefix to generate proposals in `key=value` option format:
 
 ```java
 public enum StockStatus {
@@ -236,30 +236,30 @@ CompletionProvider statusProvider =
 
 ### 5.2. FileNameCompletionProvider
 
-`FileNameCompletionProvider` gợi ý tên file và thư mục cục bộ, có thể dùng đường dẫn tuyệt đối hoặc tương đối với working directory hiện tại:
+`FileNameCompletionProvider` suggests local file and directory names, using either absolute paths or paths relative to the current working directory:
 
 ```java
 CompletionProvider fileProvider = new FileNameCompletionProvider();
 ```
 
-Provider này phù hợp cho command nhận đường dẫn như `--file` hoặc `--output`.
+This provider is suitable for commands accepting paths such as `--file` or `--output`.
 
 ### 5.3. DefaultCompletionProvider
 
-`DefaultCompletionProvider` có từ Spring Shell 4.0.1. Nó hỗ trợ completion cho option kiểu enum và tạo prefix cho tên option dựa trên ngữ cảnh đầu vào hiện tại.
+`DefaultCompletionProvider` has been available since Spring Shell 4.0.1. It supports completion for enum-typed options and builds prefixes for option names based on the current input context.
 
-Nếu command có custom provider, có thể kết hợp provider mặc định với provider riêng để giữ các gợi ý enum và option tiêu chuẩn.
+If a command has a custom provider, you can combine the default provider with your custom provider to retain standard enum and option suggestions.
 
 ### 5.4. CompositeCompletionProvider
 
-`CompositeCompletionProvider` kết hợp nhiều provider và gom các đề xuất từ chúng. Ví dụ:
+`CompositeCompletionProvider` combines multiple providers and collects proposals from all of them. For example:
 
 ```java
 @Bean
 CompletionProvider stockCompletionProvider(InventoryCatalog catalog) {
     CompletionProvider defaults = new DefaultCompletionProvider();
     CompletionProvider skuProvider = context -> {
-        // Sinh gợi ý SKU theo kho và option hiện tại.
+        // Generate SKU suggestions based on the warehouse and current option.
         return List.of(new CompletionProposal("--sku=SKU-100"));
     };
 
@@ -267,11 +267,11 @@ CompletionProvider stockCompletionProvider(InventoryCatalog catalog) {
 }
 ```
 
-Trong ví dụ rút gọn này, provider mặc định xử lý gợi ý option và enum, còn provider riêng xử lý SKU. Với danh sách động, thay phần `List.of(...)` bằng kết quả truy vấn service như ví dụ ở phần trước.
+In this condensed example, the default provider handles option and enum suggestions, while the custom provider handles SKUs. For a dynamic list, replace `List.of(...)` with the service query result as shown in the previous section.
 
-## 6. CompletionProvider trong mô hình đăng ký bằng Java
+## 6. CompletionProvider in the Java Registration Model
 
-Spring Shell 4 cho phép định nghĩa command bằng `Command.Builder`. Có thể gắn provider trực tiếp vào command bằng `.completionProvider(...)`:
+Spring Shell 4 allows defining commands via `Command.Builder`. You can attach a provider directly to a command with `.completionProvider(...)`:
 
 ```java
 import org.springframework.shell.core.command.Command;
@@ -281,7 +281,7 @@ import org.springframework.shell.core.command.CommandOption;
 Command stockShowCommand(CompletionProvider stockCompletionProvider) {
     return Command.builder()
             .name("stock show")
-            .description("Tra cứu tồn kho theo mã sản phẩm.")
+            .description("Look up inventory by product code.")
             .options(
                     CommandOption.with()
                             .longName("warehouse")
@@ -293,34 +293,34 @@ Command stockShowCommand(CompletionProvider stockCompletionProvider) {
                             .type(String.class)
                             .build())
             .completionProvider(stockCompletionProvider)
-            .execute(context -> "Đã tra cứu tồn kho.");
+            .execute(context -> "Looked up inventory.");
 }
 ```
 
-Trong ví dụ này, `CommandOption.with()` tạo metadata cho từng option, còn `.options(...)` gắn chúng vào command. Điểm đáng chú ý là completion provider được gắn trực tiếp vào đối tượng `Command`; không cần tra tên bean từ thuộc tính annotation.
+In this example, `CommandOption.with()` creates metadata for each option, and `.options(...)` attaches them to the command. Notably, the completion provider is attached directly to the `Command` object; no bean name lookup from an annotation attribute is needed.
 
-## 7. Vì sao Spring Shell 4 chuyển completion lên cấp command?
+## 7. Why Did Spring Shell 4 Move Completion to the Command Level?
 
-Trong Spring Shell 3, completion giá trị option được định nghĩa riêng cho từng option. Legacy annotation model sử dụng `ValueProvider` trên `@ShellOption`; mô hình đăng ký bằng builder có thể khai báo completion trên từng `OptionSpec`.
+In Spring Shell 3, option value completion was defined separately per option. The legacy annotation model used `ValueProvider` on `@ShellOption`; the builder registration model could declare completion on each `OptionSpec`.
 
-Cách cũ hoạt động tốt với gợi ý độc lập, ví dụ `--status` gợi ý `AVAILABLE` hoặc `OUT_OF_STOCK`. Tuy nhiên, provider của option này không dễ dùng thông tin option khác để quyết định danh sách gợi ý. Nếu có nhiều option phụ thuộc nhau, ứng dụng có thể phải tạo nhiều provider và lặp logic.
+The old approach worked well for independent suggestions, such as `--status` suggesting `AVAILABLE` or `OUT_OF_STOCK`. However, a provider for one option could not easily use information from another option to decide its suggestion list. When multiple options depended on one another, applications often ended up creating multiple providers with duplicated logic.
 
-Spring Shell 4 tập trung completion vào command:
+Spring Shell 4 centralizes completion at the command level:
 
-| Nội dung | Spring Shell 3.x | Spring Shell 4.x |
+| Item | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|---|
-| Phạm vi provider | Thường gắn với từng option | Gắn ở cấp command |
-| Ngữ cảnh | Ngữ cảnh completion của option | Ngữ cảnh command, option và các token hiện có |
-| Gợi ý phụ thuộc option khác | Khó thực hiện do provider tách riêng | Có thể đọc `getWords()` và xét option khác |
-| Annotation | `ValueProvider` và `@ShellOption(valueProvider = ...)` trong legacy model | `@Command(completionProvider = "...")` |
-| Programmatic | Completion có thể gắn lên option registration | `.completionProvider(...)` trên `Command.Builder` |
-| `@OptionValues` | Có thể xuất hiện trong API cũ/new model tùy phiên bản | Đã bị loại bỏ trong 4.x |
+| Provider scope | Usually bound per option | Bound at the command level |
+| Context | Option completion context | Command, option, and current tokens context |
+| Cross-option suggestions | Difficult because providers are isolated | Can read `getWords()` and inspect other options |
+| Annotations | `ValueProvider` and `@ShellOption(valueProvider = ...)` in legacy model | `@Command(completionProvider = "...")` |
+| Programmatic | Completion attachable per option registration | `.completionProvider(...)` on `Command.Builder` |
+| `@OptionValues` | Could appear in old/new models depending on version | Removed in 4.x |
 
-Thay đổi này cũng có nghĩa provider phải tự phân nhánh theo `context.getCommandOption()` khi một command có nhiều loại giá trị cần hoàn thành.
+This change also means a provider must branch on `context.getCommandOption()` when a command has multiple kinds of values to complete.
 
-## 8. Dùng context để tạo gợi ý phụ thuộc lẫn nhau
+## 8. Using Context for Interdependent Suggestions
 
-Một provider ở cấp command có thể xử lý nhiều trường hợp trong cùng một hàm:
+A command-level provider can handle multiple cases inside one function:
 
 ```java
 @Bean
@@ -347,39 +347,39 @@ CompletionProvider orderCompletionProvider(OrderCatalog catalog) {
 }
 ```
 
-Khi đang hoàn thành `--customer`, provider gợi ý khách hàng. Khi đang hoàn thành `--order`, provider đọc `--customer` đã nhập và chỉ gợi ý đơn hàng của khách hàng đó. Đây là ví dụ điển hình cho lợi ích của command-level completion.
+When completing `--customer`, the provider suggests customers. When completing `--order`, the provider reads the entered `--customer` and suggests only orders for that customer. This is a classic illustration of the benefit of command-level completion.
 
-Trong ứng dụng thực tế, cần xử lý trường hợp `customer` chưa được nhập, bị bỏ qua hoặc không hợp lệ. Provider nên trả danh sách rỗng hoặc danh sách gợi ý chung khi chưa đủ ngữ cảnh, thay vì ném exception làm gián đoạn thao tác Tab.
+In a real application, handle cases where `customer` has not been entered, was omitted, or is invalid. The provider should return an empty list or general suggestion list when context is insufficient, instead of throwing an exception that interrupts Tab completion.
 
-## 9. Những lưu ý khi triển khai
+## 9. Implementation Considerations
 
-**Chỉ chạy completion ở ngữ cảnh tương tác phù hợp.** Tài liệu Spring Shell mô tả thao tác Tab trong shell dựa trên JLine. `SystemShellRunner` sử dụng Java Console tiêu chuẩn và không có các tính năng nâng cao như history, Tab completion và rich text. Nếu cần trải nghiệm completion đầy đủ trong Spring Shell 4, hãy sử dụng JLine shell runner và dependency `spring-shell-jline`.
+**Run completion only in an appropriate interactive context.** Spring Shell documentation describes Tab handling in a JLine-based shell. `SystemShellRunner` uses standard Java Console and lacks advanced features such as history, Tab completion, and rich text. If you need a full completion experience in Spring Shell 4, use the JLine shell runner and the `spring-shell-jline` dependency.
 
-**Giữ provider nhanh.** Completion được gọi trong lúc người dùng gõ. Tránh truy vấn hàng nghìn bản ghi, gọi dịch vụ mạng chậm hoặc thực hiện tác vụ đồng bộ dài. Nên lọc theo prefix, giới hạn số kết quả và dùng truy vấn chỉ lấy các trường cần hiển thị.
+**Keep providers fast.** Completion is called while the user is typing. Avoid querying thousands of records, calling slow network services, or running long synchronous tasks. Filter by prefix, limit results, and query only the fields needed for display.
 
-**Không coi completion là validation.** Một giá trị xuất hiện trong danh sách gợi ý vẫn có thể đã hết hiệu lực khi command chạy. Parser và service phải xác minh lại đầu vào; completion chỉ giúp người dùng khám phá giá trị.
+**Do not treat completion as validation.** A value appearing in the suggestion list may already be invalid by the time the command runs. The parser and service must still re-validate input; completion only helps users discover values.
 
-**Không lộ dữ liệu nhạy cảm.** Provider chỉ nên gợi ý dữ liệu mà người dùng hiện tại được phép nhìn thấy. Nếu danh sách SKU, khách hàng hoặc tài nguyên phụ thuộc quyền, hãy áp dụng cùng phạm vi phân quyền trong truy vấn completion.
+**Do not expose sensitive data.** A provider should only suggest data the current user is permitted to view. If SKU, customer, or resource lists depend on permissions, enforce the same authorization scope in completion queries.
 
-**Trả về giá trị có thể được parser chèn đúng.** Dùng `CompletionProposal.value(...)` cho nội dung cần chèn, `displayText(...)` cho nhãn thân thiện và `description(...)` cho giải thích. Với chuỗi có khoảng trắng, hãy kiểm tra quote/escape trên parser đang dùng.
+**Return values the parser can insert cleanly.** Use `CompletionProposal.value(...)` for inserted text, `displayText(...)` for friendly labels, and `description(...)` for explanations. For strings with spaces, verify quoting/escaping against the parser in use.
 
-**Xử lý ngữ cảnh chưa hoàn chỉnh.** Người dùng có thể nhấn Tab sau một option chưa có giá trị, ở giữa token hoặc sau khi nhập một phần tên option. Kiểm tra `getCommandOption()`, `currentWord()` và `currentWordUpToCursor()` trước khi truy cập dữ liệu.
+**Handle incomplete contexts.** Users may press Tab after an option with no value yet, in the middle of a token, or after typing part of an option name. Check `getCommandOption()`, `currentWord()`, and `currentWordUpToCursor()` before reading data.
 
-**Tránh trả đề xuất trùng.** Khi ghép nhiều provider bằng `CompositeCompletionProvider`, bảo đảm các nguồn không tạo quá nhiều đề xuất trùng hoặc gây nhiễu.
+**Avoid returning duplicate proposals.** When combining multiple providers with `CompositeCompletionProvider`, ensure sources do not emit excessive duplicate or noisy proposals.
 
-## 10. Kiểm thử CompletionProvider
+## 10. Testing CompletionProvider
 
-Provider có thể được kiểm thử như một hàm Java thông thường: tạo `CompletionContext`, gọi `apply(context)` và xác minh danh sách `CompletionProposal`. Các trường hợp nên kiểm tra gồm:
+A provider can be tested like a regular Java function: build a `CompletionContext`, call `apply(context)`, and assert the `CompletionProposal` list. Cases to test include:
 
-1. Đang hoàn thành option `sku` với kho HN: chỉ có SKU của HN.
-2. Đang hoàn thành option `sku` với kho HCM: chỉ có SKU của HCM.
-3. Không có `--warehouse`: dùng giá trị mặc định hoặc gợi ý chung theo thiết kế.
-4. Đang hoàn thành option khác `sku`: provider SKU không trả đề xuất.
-5. Prefix không khớp SKU nào: trả danh sách rỗng.
-6. Ngữ cảnh chưa hoàn chỉnh hoặc `getCommandOption()` là `null`: không phát sinh exception.
-7. Người dùng không có quyền xem một số SKU: provider không đưa các mã đó vào danh sách.
+1. Completing `sku` with warehouse HN: only HN SKUs appear.
+2. Completing `sku` with warehouse HCM: only HCM SKUs appear.
+3. Without `--warehouse`: falls back to default or general suggestions per design.
+4. Completing an option other than `sku`: the SKU provider returns no proposals.
+5. Prefix matching no SKUs: returns an empty list.
+6. Incomplete context or `getCommandOption()` is `null`: throws no exception.
+7. User lacks permission to view certain SKUs: the provider excludes those codes from the list.
 
-Ví dụ kiểm thử logic đọc option:
+Example testing option-reading logic:
 
 ```java
 @Test
@@ -401,52 +401,52 @@ void readsWarehouseInEqualsForm() {
 }
 ```
 
-Ngoài unit test, nên kiểm tra trực tiếp bằng JLine shell: nhập command, nhấn Tab ở từng vị trí, quan sát giá trị được chèn và thử cả option đã nhập trước đó. Unit test provider không chứng minh parser và terminal đang hiển thị completion đúng như mong muốn.
+Besides unit tests, test directly in the JLine shell: type a command, press Tab at each position, observe inserted values, and test previously entered options. Provider unit tests alone do not prove the parser and terminal display completion as intended.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không có gợi ý khi nhấn Tab | Đang dùng runner không hỗ trợ completion nâng cao hoặc chưa bật JLine | Dùng JLine-based shell runner và dependency phù hợp |
-| Provider không được gọi | Tên bean trong `completionProvider` không khớp hoặc bean chưa được đăng ký | Kiểm tra bean name và Spring component/configuration scan |
-| Chỉ có gợi ý cho một option | Provider chưa kiểm tra `context.getCommandOption()` hoặc trả rỗng cho option khác | Phân nhánh theo option hiện tại trong provider cấp command |
-| Không lọc theo kho đã chọn | Provider chỉ đọc option hiện tại, không xem `getWords()` | Đọc option đã nhập trước đó và truyền ngữ cảnh vào truy vấn |
-| Gợi ý bị chèn sai định dạng | `CompletionProposal.value()` không khớp cú pháp option của command | Trả về dạng proposal theo cú pháp `--option=value` hoặc dạng mà parser đang yêu cầu |
-| Tab làm shell chậm | Provider gọi truy vấn hoặc dịch vụ tốn thời gian | Lọc theo prefix, giới hạn kết quả, tối ưu truy vấn và cache có kiểm soát |
-| Gợi ý chứa dữ liệu người dùng không được xem | Provider không áp dụng quyền truy cập | Lọc dữ liệu theo cùng security context với command |
-| Gợi ý từ enum biến mất sau khi thêm custom provider | Custom provider không kết hợp provider mặc định | Dùng `CompositeCompletionProvider` với `DefaultCompletionProvider` hoặc `EnumCompletionProvider` |
-| Code cũ dùng `@OptionValues` không biên dịch | Annotation đã bị loại bỏ trong Spring Shell 4 | Chuyển logic sang command-level `CompletionProvider` |
+| No suggestions when pressing Tab | Using a runner without advanced completion or JLine not enabled | Use the JLine-based shell runner and appropriate dependency |
+| Provider is not invoked | Bean name in `completionProvider` mismatches or bean is not registered | Check bean name and Spring component/configuration scan |
+| Suggestions appear for only one option | Provider does not check `context.getCommandOption()` or returns empty for other options | Branch on the current option inside the command-level provider |
+| Not filtered by selected warehouse | Provider reads only the current option and ignores `getWords()` | Read previously entered options and pass context into the query |
+| Suggestions inserted with wrong format | `CompletionProposal.value()` mismatches the command's option syntax | Return proposals in `--option=value` format or whichever format the parser expects |
+| Tab slows down the shell | Provider runs expensive queries or service calls | Filter by prefix, cap results, optimize queries, and cache safely |
+| Suggestions include data user may not view | Provider does not enforce access permissions | Filter data using the same security context as the command |
+| Enum suggestions disappear after adding custom provider | Custom provider does not include the default provider | Use `CompositeCompletionProvider` with `DefaultCompletionProvider` or `EnumCompletionProvider` |
+| Old code using `@OptionValues` does not compile | Annotation was removed in Spring Shell 4 | Move logic to a command-level `CompletionProvider` |
 
-## 12. Quy trình chuyển từ 3.x sang 4.x
+## 12. Migration Workflow from 3.x to 4.x
 
-Khi nâng cấp ứng dụng, hãy rà soát từng command có completion tùy chỉnh:
+When upgrading an application, review each command with custom completion:
 
-1. Tìm `ValueProvider`, `valueProvider` trong `@ShellOption`, `@OptionValues` và completion gắn trực tiếp vào option builder.
-2. Gom logic liên quan đến cùng một command vào một `CompletionProvider`.
-3. Dùng `CompletionContext.getCommandOption()` để xác định option đang được hoàn thành.
-4. Dùng `getWords()` và các phương thức về cursor để đọc những option đã nhập và phần văn bản hiện tại.
-5. Trả về `CompletionProposal` với nội dung chèn đúng cú pháp command 4.x.
-6. Đăng ký provider thành Spring bean và đặt tên bean trong `@Command(completionProvider = "...")`.
-7. Nếu command khai báo bằng Java, gắn provider qua `Command.Builder.completionProvider(...)`.
-8. Kết hợp provider dựng sẵn nếu vẫn cần completion cho enum, option và file.
-9. Chạy unit test provider và thử thao tác Tab trong JLine shell.
+1. Locate `ValueProvider`, `valueProvider` in `@ShellOption`, `@OptionValues`, and completions attached directly to option builders.
+2. Consolidate logic belonging to the same command into a single `CompletionProvider`.
+3. Use `CompletionContext.getCommandOption()` to identify the option being completed.
+4. Use `getWords()` and cursor methods to read previously entered options and current text.
+5. Return `CompletionProposal` instances with insertion text matching 4.x command syntax.
+6. Register the provider as a Spring bean and specify its bean name in `@Command(completionProvider = "...")`.
+7. If the command is declared in Java, attach the provider via `Command.Builder.completionProvider(...)`.
+8. Compose built-in providers if you still need completion for enums, options, and files.
+9. Run provider unit tests and test Tab behavior in the JLine shell.
 
-Không chuyển nguyên `ValueProvider` của 3.x sang 4.x bằng cách đổi package. Mô hình 4.x dùng interface, context và phạm vi provider khác; cần thiết kế lại cách phân nhánh và tạo đề xuất.
+Do not port a 3.x `ValueProvider` to 4.x merely by changing its package. The 4.x model uses different interfaces, contexts, and provider scope; redesign the branching and proposal generation accordingly.
 
-## 13. Tổng kết
+## 13. Summary
 
-Spring Shell 4 đưa completion về phạm vi command thông qua `CompletionProvider`. Provider nhận `CompletionContext`, xác định command/option hiện tại, đọc các token đã nhập và trả về `CompletionProposal`. Thiết kế này cho phép gợi ý phụ thuộc lẫn nhau giữa các option, chẳng hạn SKU được lọc theo kho đã chọn.
+Spring Shell 4 brings completion to the command level via `CompletionProvider`. The provider receives a `CompletionContext`, identifies the current command/option, inspects entered tokens, and returns `CompletionProposal` items. This design enables interdependent suggestions between options, such as filtering SKUs by the selected warehouse.
 
-Gắn provider vào `@Command` bằng tên bean hoặc vào `Command.Builder` bằng `.completionProvider(...)`. Dùng `DefaultCompletionProvider`, `EnumCompletionProvider`, `FileNameCompletionProvider` và `CompositeCompletionProvider` khi phù hợp. Giữ provider nhanh, tôn trọng quyền truy cập và luôn kiểm tra lại đầu vào khi command thực thi. Để sử dụng Tab completion, cần chạy shell tương tác dựa trên JLine.
+Attach a provider to `@Command` by bean name or to `Command.Builder` via `.completionProvider(...)`. Use `DefaultCompletionProvider`, `EnumCompletionProvider`, `FileNameCompletionProvider`, and `CompositeCompletionProvider` as appropriate. Keep providers fast, respect access controls, and always re-validate inputs when the command executes. To use Tab completion, run the JLine-based interactive shell.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) — cách đăng ký provider bằng bean, annotation và `Command.Builder`.
-- [CompletionProvider API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html) — hợp đồng `Function<CompletionContext, List<CompletionProposal>>`.
-- [CompletionContext API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html) — command, option, words và vị trí con trỏ.
-- [CompletionProposal API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProposal.html) — giá trị, nhãn hiển thị, mô tả, category và quote behavior.
-- [EnumCompletionProvider API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/EnumCompletionProvider.html) — completion cho enum và prefix option.
-- [Command.Builder API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html) — gắn provider và option vào command programmatic.
-- [CommandOption.Builder API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.Builder.html) — mô tả tên, kiểu, default và tính bắt buộc của option.
-- [CompositeCompletionProvider API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompositeCompletionProvider.html) — kết hợp nhiều provider.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — lý do chuyển từ completion riêng từng option sang command-level completion và việc loại bỏ `@OptionValues`.
+- [Spring Shell 4.0.4 — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html) — registering providers via beans, annotations, and `Command.Builder`.
+- [CompletionProvider API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html) — `Function<CompletionContext, List<CompletionProposal>>` contract.
+- [CompletionContext API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html) — command, option, words, and cursor position.
+- [CompletionProposal API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProposal.html) — value, display text, description, category, and quote behavior.
+- [EnumCompletionProvider API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/EnumCompletionProvider.html) — completion for enums and option prefixes.
+- [Command.Builder API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html) — attaching providers and options to programmatic commands.
+- [CommandOption.Builder API 4.0.4](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.Builder.html) — describing option name, type, default, and requiredness.
+- [CompositeCompletionProvider API](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompositeCompletionProvider.html) — combining multiple providers.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — rationale for moving from per-option completion to command-level completion and removal of `@OptionValues`.

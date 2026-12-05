@@ -1,35 +1,35 @@
-# Xác định nghẽn ở thread pool, kết nối mạng và dịch vụ phụ thuộc
+# Pinpointing Bottlenecks in Thread Pools, Network Connections, and Dependent Services
 
-Trong chương **Quan sát hệ thống và tối ưu hiệu năng** của module **SPRING_AI_MCP**, bài này hướng dẫn chẩn đoán **vì sao một lời gọi công cụ MCP chậm hoặc bị timeout** khi ứng dụng Spring AI dùng `ChatClient` kết nối **MCP Client/Server**, truy cập **tools, resources và prompts** qua Model Context Protocol (MCP). Ba nguồn nghẽn thường gặp là **thread pool/hàng đợi**, **kết nối mạng/transport** và **dịch vụ phụ thuộc** (database, HTTP API, dịch vụ xác thực, model provider...). Chúng có triệu chứng giống nhau ở người dùng — “trợ lý trả lời chậm” — nhưng nguyên nhân và biện pháp khắc phục khác nhau.
+In the **Observability and Performance Optimization** chapter of the **SPRING_AI_MCP** module, this lesson teaches how to diagnose **why an MCP tool call is slow or times out** when a Spring AI application uses `ChatClient` to connect **MCP Clients/Servers** and access **tools, resources, and prompts** over the Model Context Protocol (MCP). Three common bottleneck sources are **thread pools/queues**, **network connections/transport**, and **dependent services** (databases, HTTP APIs, auth services, model providers, etc.). They share identical user-facing symptoms—“the assistant responds slowly”—yet have completely different root causes and fixes.
 
-Ví dụ xuyên suốt: người dùng hỏi “Đơn DH-1001 đang ở trạng thái nào?”; `ChatClient` gọi model, model đề xuất tool `lookup_order`, Spring AI gọi MCP Client, MCP Client gửi `tools/call` qua Streamable HTTP hoặc `stdio`, MCP Server tra cứu Orders API và database, rồi trả kết quả cho model. Thời gian chờ có thể đến từ **worker bị xếp hàng**, **chờ connection trong pool**, **DNS/TLS/HTTP**, **database connection**, **query chậm**, **API downstream quota** hoặc **model inference**. Không đo đạc từng chặng, việc “tăng `maxPoolSize`” hay “retry mọi timeout” có thể khiến tình hình xấu hơn.
+Running example: a user asks “What is the status of order DH-1001?”; `ChatClient` calls the model, the model proposes `lookup_order`, Spring AI invokes the MCP Client, the MCP Client sends `tools/call` over Streamable HTTP or `stdio`, the MCP Server queries the Orders API and database, and returns the result to the model. Wait time may stem from **queued workers**, **waiting for pooled connections**, **DNS/TLS/HTTP**, **database connections**, **slow queries**, **downstream API quotas**, or **model inference**. Without per-stage measurements, blindly “raising `maxPoolSize`” or “retrying every timeout” can make things worse.
 
-Mục tiêu thực hành là xây dựng **bằng chứng quan sát được**: latency histogram, p95/p99, queue depth, active threads, pending connection acquisitions, in-flight requests, error/timeout categories và distributed traces với correlation ID. Sau đó dùng kiểm thử tải/fault injection để phân biệt **nghẽn cục bộ**, **nghẽn transport** và **nghẽn downstream**, xác minh biện pháp sửa thật sự cải thiện SLO mà không làm rò dữ liệu hoặc thực thi công cụ có tác dụng phụ hai lần.
+Our practical objective is building **observable evidence**: latency histograms, p95/p99, queue depth, active threads, pending connection acquisitions, in-flight requests, error/timeout categories, and distributed traces with correlation IDs. Then use load testing and fault injection to separate **local saturation**, **transport saturation**, and **downstream saturation**, verifying that changes genuinely improve SLOs without leaking data or executing side-effecting tools twice.
 
-> **Lưu ý phiên bản:** Spring AI, Spring Boot, Micrometer, Reactor Netty và MCP Java SDK thay đổi cách đặt tên metrics, cấu hình transport, tính năng auto-observation và lifecycle qua các release. Ví dụ bên dưới minh họa **mẫu kiến trúc và mã ứng dụng** trên các dòng Spring Boot 3.x/Spring AI tương thích; cần kiểm tra **BOM, API công khai, metric names và transport thực tế** của dự án trước khi áp dụng. Các metric bắt đầu bằng `app.mcp.` do ví dụ tự định nghĩa, **không phải metric mặc định của MCP**. Mọi số liệu benchmark đều là **tình huống giả định để học cách suy luận**, không phải kết quả chạy trên hệ thống của bạn.
+> **Version note:** Spring AI, Spring Boot, Micrometer, Reactor Netty, and the MCP Java SDK evolve metric names, transport configuration, auto-observation features, and lifecycles across releases. Examples below illustrate **architectural patterns and application code** for compatible Spring Boot 3.x / Spring AI lines; verify your project's **BOM, public APIs, metric names, and actual transports** before applying them. Metrics prefixed with `app.mcp.` are defined by these examples, **not default MCP metrics**. All benchmark numbers are **hypothetical scenarios for reasoning**, not measurements from your system.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Vẽ đường đi `ChatClient → model → ToolCallback → MCP Client → MCP Server → downstream` và nhận diện vị trí có thể chờ.
-2. Phân biệt **latency tăng do xếp hàng**, **chờ kết nối**, **thời gian thực thi dịch vụ phụ thuộc** và **thời gian model sinh tokens**.
-3. Đọc và giải thích p50/p95/p99, throughput, concurrency, error rate, timeout rate, queue size, active threads, pending connections, CPU và GC.
-4. Dùng **Little's Law** để kiểm tra tính hợp lý của lượng request đồng thời, nhưng không nhầm concurrency với số thread trong mô hình non-blocking.
-5. Phân biệt `ThreadPoolTaskExecutor`, Servlet/Tomcat request threads, Reactor Netty event loops, virtual threads và worker của MCP Java SDK.
-6. Xác định dấu hiệu thread pool starvation, bounded/unbounded queue, blocking trong event-loop và thread contention.
-7. Tách độ trễ mạng thành **pool acquisition, DNS, TCP connect, TLS handshake, request send, time-to-first-byte và body/stream consumption**.
-8. Chẩn đoán `stdio` pipe backpressure và Streamable HTTP session/connection problems mà không nhầm với lỗi backend.
-9. Đo riêng latency của Orders API, database/HikariCP, OAuth/JWKS và model provider.
-10. Tạo **Micrometer timers/gauges/counters** và traces có cardinality an toàn, không đưa token hoặc dữ liệu khách hàng vào metrics.
-11. Xây timeout budgets, concurrency limits, bulkheads, circuit breaker và retry policy **không tạo duplicate side effects**.
-12. Thiết kế load tests, stress tests, fault injection và runbook điều tra nghẽn có kết quả xác minh.
+1. Map the `ChatClient → model → ToolCallback → MCP Client → MCP Server → downstream` path and spot every potential wait point.
+2. Distinguish **latency caused by queuing**, **connection waits**, **dependent service execution**, and **model token generation**.
+3. Read and explain p50/p95/p99, throughput, concurrency, error rate, timeout rate, queue size, active threads, pending connections, CPU, and GC.
+4. Apply **Little's Law** to sanity-check concurrent request counts without confusing concurrency with thread counts in non-blocking models.
+5. Distinguish `ThreadPoolTaskExecutor`, Servlet/Tomcat request threads, Reactor Netty event loops, virtual threads, and MCP Java SDK workers.
+6. Recognize signs of thread pool starvation, bounded/unbounded queues, blocking on an event loop, and thread contention.
+7. Break network latency into **pool acquisition, DNS, TCP connect, TLS handshake, request send, time-to-first-byte, and body/stream consumption**.
+8. Diagnose `stdio` pipe backpressure and Streamable HTTP session/connection issues without blaming the backend wrongly.
+9. Measure latency separately for the Orders API, database/HikariCP, OAuth/JWKS, and model provider.
+10. Create **Micrometer timers/gauges/counters** and traces with safe cardinality, keeping tokens and customer data out of metrics.
+11. Design timeout budgets, concurrency limits, bulkheads, circuit breakers, and retry policies **that never create duplicate side effects**.
+12. Design load tests, stress tests, fault-injection experiments, and bottleneck investigation runbooks with verified outcomes.
 
-## 2. Đường đi của một MCP tool call: chậm ở đâu?
+## 2. Path of an MCP Tool Call: Where Is It Slow?
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> H[Spring AI Host]
+    U[User] --> H[Spring AI Host]
     H --> M[ChatModel provider]
     M -->|Tool call| C[ToolCallback]
     C --> CL[MCP Client]
@@ -53,11 +53,11 @@ flowchart LR
     H --> U
 ```
 
-Một cuộc hội thoại có gọi tool thường có **ít nhất hai lượt model**: model chọn tool, rồi model diễn giải kết quả. Nếu model chọn nhiều tools, số kết nối/chặng downstream có thể tăng. Vì vậy phải phân biệt **thời gian toàn cuộc hội thoại** với **thời gian chỉ gọi tool**.
+A tool-using conversation usually involves **at least two model turns**: the model selects tools, then interprets results. When the model picks multiple tools, downstream hops multiply. Always separate **total conversation time** from **tool-only time**.
 
-### 2.1. Phân rã latency
+### 2.1. Decomposing Latency
 
-Một mô hình gần đúng cho một tool call đồng bộ:
+An approximate model for a synchronous tool call:
 
 \[
 T_{\text{tool}} =
@@ -71,19 +71,19 @@ T_{\text{networkResponse}} +
 T_{\text{decode}}
 \]
 
-Trong đó:
-- `T_hostQueue`: chờ executor/bulkhead được phép chạy callback.
-- `T_transportAcquire`: chờ HTTP connection từ pool hoặc khởi tạo process/session.
-- `T_networkRequest`: DNS/TCP/TLS/gửi request khi chưa có kết nối sẵn.
-- `T_serverQueue`: chờ request worker, event loop, application executor hoặc limiter.
-- `T_auth`: kiểm JWT, scope, object-level policy, đôi khi gọi JWKS/introspection.
-- `T_backend`: gọi Orders API, lấy DB connection, chạy query/transaction.
-- `T_networkResponse`: nhận HTTP/SSE response hoặc đọc stdout.
-- `T_decode`: parse JSON-RPC, ánh xạ kết quả vào tool response.
+Where:
+- `T_hostQueue`: waiting for an executor or bulkhead permit to run the callback.
+- `T_transportAcquire`: waiting for a pooled HTTP connection or spawning a process/session.
+- `T_networkRequest`: DNS/TCP/TLS/request transmission when no reusable connection is warm.
+- `T_serverQueue`: waiting for a request worker, event loop, application executor, or rate limiter.
+- `T_auth`: verifying JWT, scopes, object-level policy, and sometimes calling JWKS/introspection.
+- `T_backend`: calling the Orders API, acquiring a DB connection, executing queries/transactions.
+- `T_networkResponse`: receiving HTTP/SSE response bytes or reading stdout.
+- `T_decode`: parsing JSON-RPC and mapping the result into a tool response.
 
-Công thức trên chỉ là **khung thời gian cộng dồn**, không phải mọi chặng đều đo được tách biệt hoặc tuần tự trong hệ thống bất đồng bộ. Khi có concurrent work, một số bước có thể chồng lấn; traces giúp tìm **critical path**, không nên cộng bừa mọi span con vào thời gian cha.
+This formula is an **additive timing framework**, not a claim that every stage is independently measurable or sequential in async systems. Under concurrency, steps overlap; traces reveal the **critical path**, rather than summing every child span onto the parent duration.
 
-Thời gian toàn request:
+Total request time:
 
 \[
 T_{\text{chat}} \approx
@@ -93,171 +93,171 @@ T_{\text{model-final}} +
 T_{\text{host-overhead}}
 \]
 
-Nếu có nhiều tool calls song song, `T_tool-critical-path` gần thời gian đường chậm nhất **cộng các phụ thuộc tuần tự**, chứ không nhất thiết bằng tổng tất cả tools.
+When multiple tools run in parallel, `T_tool-critical-path` approximates the slowest branch **plus sequential dependencies**, not the sum of all tools.
 
-### 2.2. Đặt câu hỏi đúng trước khi tối ưu
+### 2.2. Asking the Right Diagnostic Questions Before Optimizing
 
-| Triệu chứng | Giả thuyết cần kiểm | Dữ liệu cần có |
+| Symptom | Hypothesis to Test | Evidence Needed |
 |---|---|---|
-| p99 cao, p50 ổn | Tail latency, queueing, contention, GC, retry | Histograms + thread/connection queue |
-| Throughput tăng rồi đứng yên | Pool/CPU/quota/downstream saturation | Arrival rate, completed rate, utilization |
-| CPU thấp nhưng latency rất cao | Nhiều threads chờ IO/locks/connections | Thread dump, pending pool, downstream spans |
-| Chỉ một MCP Server chậm | Network/server backend riêng hoặc tool catalog/version | Per-connection metrics + traces |
-| Chỉ HTTP MCP chậm | HTTP pool/TLS/proxy/session | HTTP client phases, connection metrics |
-| Chỉ stdio MCP chậm | Process CPU/pipe/logging/framing | Child CPU, pipe backlog, stderr |
-| Một tool đọc chậm, tool khác nhanh | Query/index/remote API/business hot spot | Per-tool spans, DB plans, dependency timers |
-| Trả lời cuối chậm dù tool nhanh | Model inference sau tool | Model spans, tokens/second, provider latency |
-| Tỷ lệ timeout tăng sau thêm retry | Retry amplification | Attempts per request, retry budgets, dependency load |
+| High p99, steady p50 | Tail latency, queuing, contention, GC, retries | Histograms + thread/connection queues |
+| Throughput plateaus early | Pool, CPU, quota, or downstream saturation | Arrival rate, completion rate, utilization |
+| Low CPU yet very high latency | Threads blocked on I/O, locks, or connections | Thread dumps, pending pools, downstream spans |
+| Only one MCP Server is slow | Server-specific network/backend or catalog/version issue | Per-connection metrics + traces |
+| Only HTTP MCP is slow | HTTP pool, TLS, proxy, or session issue | HTTP client phases, connection metrics |
+| Only stdio MCP is slow | Child process CPU, pipes, logging, or framing | Child CPU, pipe backlog, stderr |
+| One read tool slow, others fast | Query, index, remote API, or business hot spot | Per-tool spans, DB plans, dependency timers |
+| Final answer slow despite fast tools | Post-tool model inference | Model spans, tokens/sec, provider latency |
+| Timeout rate rises after adding retries | Retry amplification | Attempts per request, retry budgets, dependency load |
 
-**Đừng kết luận từ một biểu đồ duy nhất.** p99 tăng có thể do thread starvation, nhưng cũng do JVM GC, external API latency hoặc model provider. Cần ít nhất một phép đo **định vị chặng chờ** và một kiểm chứng nguyên nhân.
+**Never jump to conclusions from a single chart.** Rising p99 can stem from thread starvation, JVM GC, external API latency, or the model provider. Gather at least one measurement **pinpointing the wait stage** and one experiment confirming root cause.
 
-## 3. Ba nhóm nghẽn và ranh giới trách nhiệm
+## 3. Three Bottleneck Categories and Responsibility Boundaries
 
-### 3.1. Thread pool / scheduler saturation
+### 3.1. Thread Pool / Scheduler Saturation
 
-Dấu hiệu:
-- `activeThreads` sát giới hạn.
-- `queueDepth` tăng liên tục.
-- Thời gian từ **submit → bắt đầu** tăng.
-- `RejectedExecutionException` hoặc queue timeout.
-- CPU có thể **thấp** nếu threads bị block trên IO.
-- Thread dump có nhiều `WAITING/TIMED_WAITING` ở HTTP client, DB pool hoặc lock.
+Signs:
+- `activeThreads` near its cap.
+- `queueDepth` climbing steadily.
+- **Submit → start** wait time rising.
+- `RejectedExecutionException` or queue timeouts.
+- CPU may stay **low** if threads block on I/O.
+- Thread dumps show many `WAITING`/`TIMED_WAITING` frames on HTTP clients, DB pools, or locks.
 
-Biện pháp phải dựa trên câu hỏi: thread đang **bận tính toán**, đang **đợi IO** hay bị **khóa**? Tăng số thread khi database pool đã cạn có thể chỉ tạo thêm người đứng chờ.
+Fixes depend on whether threads are **computing**, **waiting on I/O**, or **locked**. Adding threads when the database pool is exhausted merely creates a longer line of waiting workers.
 
-### 3.2. Network / transport saturation
+### 3.2. Network / Transport Saturation
 
-Dấu hiệu:
-- Chờ acquire HTTP connection kéo dài.
-- Connect timeout, TLS handshake delay, connection reset, pool pending.
-- Gateway `502/503/504`, HTTP `429`, stream bị cắt.
-- DNS hoặc proxy latency tăng.
-- Với stdio: child process bận, pipe bị nghẽn hoặc log tràn stdout.
+Signs:
+- Long HTTP connection acquisition waits.
+- Connect timeouts, TLS handshake delays, connection resets, pending pool counts.
+- Gateway `502/503/504`, HTTP `429`, dropped streams.
+- Elevated DNS or proxy latency.
+- Over stdio: busy child process, blocked pipes, or logs flooding stdout.
 
-Biện pháp: kiểm pool đúng instance, keep-alive/HTTP2 semantics, timeout budgets, proxy/gateway, DNS/TLS và stream lifecycle. **Không tự tăng HTTP connections** nếu downstream đã quá tải hoặc rate limit.
+Fixes: verify pool settings on the right client instance, keep-alive/HTTP/2 semantics, timeout budgets, proxies/gateways, DNS/TLS, and stream lifecycles. **Never blindly raise HTTP connection limits** when downstream is already overloaded or rate-limited.
 
-### 3.3. Downstream dependency saturation
+### 3.3. Downstream Dependency Saturation
 
-Dấu hiệu:
-- Orders API span chiếm phần lớn tool latency.
-- DB query p95 tăng, lock wait cao.
-- HikariCP `pending connections` tăng, pool active sát max.
-- Downstream trả `429/503` hoặc giới hạn concurrency.
-- OAuth token introspection/JWKS refresh gây chậm theo đợt.
-- Model provider queueing/TTFT/tokens per second giảm.
+Signs:
+- Orders API spans dominate tool latency.
+- DB query p95 rises alongside high lock waits.
+- HikariCP `pending connections` climbs with active connections pinned at max.
+- Downstream returns `429/503` or hits concurrency caps.
+- Periodic slowdowns during OAuth introspection or JWKS refreshes.
+- Model provider queuing, rising TTFT, or falling tokens/sec.
 
-Biện pháp: tối ưu query/index, rút ngắn transaction, giới hạn fanout, cache hợp lệ, cải thiện downstream capacity, tránh retries gây bão. Không dùng service-admin credential để “giải quyết” lỗi quyền/quota.
+Fixes: tune queries/indexes, shorten transactions, cap fan-out, cache legitimately, scale downstream capacity, and prevent retry storms. Never bypass permissions or quotas with service-admin credentials as a “workaround.”
 
-### 3.4. Một dấu hiệu có thể che nguồn gốc khác
+### 3.4. One Symptom Can Mask Another Root Cause
 
-Nếu DB pool hết connection, thread của MCP Server sẽ chờ DB. Kết quả:
-- Thread pool MCP Server đầy.
-- HTTP response chậm.
-- Client timeout.
-- Host retry khiến số lời gọi tăng.
+If the DB pool runs out of connections, MCP Server threads block waiting on the DB. Consequently:
+- The MCP Server thread pool fills up.
+- HTTP responses stall.
+- Clients time out.
+- Host retries multiply incoming calls.
 
-**Nguyên nhân gốc có thể là DB pool/transaction**, dù tầng ngoài báo lỗi network và thread pool. Điều tra từ **trace chậm nhất tới dependency sâu nhất**, đừng sửa triệu chứng đầu tiên được nhìn thấy.
+**The true root cause is the DB pool or long transactions**, even though outer layers report network and thread-pool errors. Trace from **the slowest span down to the deepest dependency** instead of patching the first symptom visible.
 
-## 4. Định nghĩa SLO và baseline trước khi thay đổi cấu hình
+## 4. Defining SLOs and Baselines Before Tuning Configuration
 
-### 4.1. SLI gợi ý
+### 4.1. Suggested SLIs
 
-Một số chỉ số ở góc nhìn người dùng:
+User-centric indicators:
 
-- `chat_answer_latency`: thời gian tới câu trả lời cuối hợp lệ.
-- `mcp_tool_call_latency`: thời gian từ host dispatch đến có kết quả tool/protocol error.
-- `mcp_tool_success_rate`: tỷ lệ thành công **nghiệp vụ** (không gộp `isError=true` vào thành công chỉ vì HTTP 200).
-- `mcp_tool_timeout_rate`: tỷ lệ request không có kết quả trong deadline.
-- `dependency_availability`: tỷ lệ downstream đáp ứng đúng contract.
-- `side_effect_uncertain_rate`: số thao tác có side effect ở trạng thái `UNKNOWN`.
-- `queue_wait_latency`: thời gian chờ trước khi worker bắt đầu.
-- `connection_acquire_latency`: thời gian chờ connection nếu client hỗ trợ đo.
+- `chat_answer_latency`: elapsed time until a valid final answer arrives.
+- `mcp_tool_call_latency`: time from host dispatch until a tool result or protocol error returns.
+- `mcp_tool_success_rate`: **business** success rate (never count `isError=true` as success just because HTTP returned 200).
+- `mcp_tool_timeout_rate`: fraction of requests missing their deadline.
+- `dependency_availability`: fraction of downstream calls honoring contract.
+- `side_effect_uncertain_rate`: side-effecting actions ending in `UNKNOWN`.
+- `queue_wait_latency`: wait time before a worker begins execution.
+- `connection_acquire_latency`: time waiting for a pooled connection when measurable.
 
-Đặt SLO theo **use case**: `lookup_order` đọc có thể có mục tiêu khác `generate_report`/`cancel_order`. Mọi ngưỡng phải do nhóm vận hành thống nhất, không coi một con số mẫu là chuẩn MCP.
+Set SLOs **per use case**: read-only `lookup_order` has different targets than `generate_report` or `cancel_order`. Thresholds must be agreed upon by operations, never copied from sample numbers as MCP standards.
 
-### 4.2. Ví dụ baseline giả định
+### 4.2. Hypothetical Baseline Example
 
-| Tín hiệu (giả định) | Trước tải | Khi tăng tải | Gợi ý |
+| Signal (Hypothetical) | Normal Load | Under Higher Load | Clue |
 |---|---:|---:|---|
-| Tool p50 | 110 ms | 130 ms | Đa số request vẫn nhanh |
-| Tool p95 | 260 ms | 980 ms | Hàng đợi/tail bắt đầu tăng |
-| Tool p99 | 430 ms | 2.800 ms | Tail rất xấu |
-| Queue wait p95 | 4 ms | 620 ms | Nghi executor quá tải |
-| HTTP connection acquire p95 | 2 ms | 15 ms | Chưa phải dấu hiệu chính |
-| Orders API p95 | 180 ms | 210 ms | Downstream gần như ổn |
-| Error rate | 0,2% | 5% | Có thể do queue timeouts/rejections |
+| Tool p50 | 110 ms | 130 ms | Most requests stay fast |
+| Tool p95 | 260 ms | 980 ms | Queuing/tail begins climbing |
+| Tool p99 | 430 ms | 2,800 ms | Severe tail degradation |
+| Queue wait p95 | 4 ms | 620 ms | Suspect executor saturation |
+| HTTP connection acquire p95 | 2 ms | 15 ms | Not the primary bottleneck yet |
+| Orders API p95 | 180 ms | 210 ms | Downstream largely steady |
+| Error rate | 0.2% | 5% | Likely queue timeouts/rejections |
 
-**Cách suy luận:** trong ví dụ này, `queue wait` tăng cùng p95/p99, còn Orders API và HTTP connection acquire không tăng tương xứng. Hãy ưu tiên **đo executor saturation và lý do workers bị giữ lâu**. Nhưng cần xác minh bằng thread dumps/traces/load test có đối chứng; không phải kết luận chắc chắn chỉ từ một bảng.
+**Reasoning:** here, `queue wait` climbed sharply alongside p95/p99 while Orders API and HTTP acquire stayed flat. Prioritize **measuring executor saturation and why workers stay occupied**. Still confirm with thread dumps, traces, and controlled load tests—never conclude with certainty from a single table.
 
-### 4.3. Không chỉ nhìn average
+### 4.3. Never Look Only at Averages
 
-Với 99 request 100 ms và 1 request 5.000 ms, average có thể còn trông chấp nhận được trong khi một người dùng chờ rất lâu. Cần histogram đủ phân giải và phân vị p95/p99 trên window có số mẫu phù hợp.
+With 99 requests at 100 ms and 1 request at 5,000 ms, the mean looks benign while one user waited 5 seconds. You need well-resolved histograms and p95/p99 over windows with sufficient samples.
 
-**Không lấy trung bình p95 của nhiều instances để tính p95 toàn hệ thống.** Nếu dùng histogram metrics, hợp nhất buckets/observations theo cách backend monitoring hỗ trợ, rồi tính quantile tổng hợp; không dùng phép trung bình đơn giản giữa quantiles.
+**Never average per-instance p95s to compute system-wide p95.** Aggregate histogram buckets/observations as supported by your monitoring backend, then compute the combined quantile rather than averaging quantiles.
 
-## 5. Little's Law và queueing: ước lượng tải hợp lý
+## 5. Little's Law and Queuing: Estimating Reasonable Concurrency
 
-Little's Law trong điều kiện hệ thống ổn định:
+In a stable system, Little's Law states:
 
 \[
 L=\lambda W
 \]
 
-Với:
-- `L`: số công việc trung bình trong hệ thống (đang xử lý **và** đang chờ).
-- `\lambda`: throughput/arrival rate trung bình ở trạng thái ổn định (jobs/s).
-- `W`: thời gian một công việc nằm trong hệ thống (s).
+Where:
+- `L`: average number of jobs in the system (both executing **and** waiting).
+- `\lambda`: steady-state arrival/completion throughput (jobs/s).
+- `W`: average time a job spends in the system (s).
 
-Ví dụ giả định: 25 tool calls mỗi giây, thời gian trung bình 0,4 giây:
+Hypothetical example: 25 tool calls/sec with 0.4 s average duration:
 
 \[
-L = 25 \times 0.4 = 10 \text{ tool calls đồng thời trung bình}
+L = 25 \times 0.4 = 10 \text{ average concurrent tool calls}
 \]
 
-**Không kết luận phải có chính xác 10 Java threads.** Nếu callback blocking và mỗi request giữ một worker trong toàn bộ 0,4 s, cần năng lực đồng thời thích hợp với lượng việc đó, có headroom. Nếu callback non-blocking, 10 in-flight operations có thể dùng ít thread hơn. Nếu `W` đã bao gồm queue wait, `L` là queued + executing, không chỉ active workers.
+**Do not conclude you need exactly 10 Java threads.** If callbacks are blocking and hold a worker for the full 0.4 s, you need enough concurrency capacity plus headroom. If callbacks are non-blocking, 10 in-flight operations can run on fewer threads. If `W` includes queue wait, `L` covers queued + executing jobs, not active workers alone.
 
-### 5.1. Khi throughput vượt năng lực
+### 5.1. When Throughput Exceeds Capacity
 
-Giả sử một nhóm worker blocking có 8 threads, mỗi job chiếm thread trung bình 0,4 s. Năng lực lý tưởng gần:
+Suppose a blocking worker pool has 8 threads and each job holds a thread for 0.4 s on average. Ideal peak capacity is near:
 
 \[
 \mu_{\max} \approx 8 / 0.4 = 20 \text{ jobs/s}
 \]
 
-Nếu arrival rate 25 jobs/s được duy trì, hàng đợi có xu hướng tăng nếu không có backpressure/limits và không cải thiện service time. Thực tế còn CPU, lock, IO variability và overhead nên 20 jobs/s **không phải throughput cam kết**.
+Sustaining 25 jobs/s causes queues to grow without bound unless backpressure/limits reject excess load or service time improves. Real systems also pay CPU, locking, I/O variance, and framework overhead, so 20 jobs/s is **not a guaranteed ceiling**.
 
-### 5.2. Tail latency tăng trước khi đạt 100% sử dụng
+### 5.2. Tail Latency Spikes Before 100% Utilization
 
-Khi utilization sát giới hạn, biến thiên arrival/service time làm queue wait và p99 tăng mạnh. Không nên cấu hình pool chỉ vừa đủ tải trung bình. Cần:
-- Đo peak/burst arrivals.
-- Đo p95/p99 service time và queue wait.
-- Đặt bounded queue và backpressure.
-- Thử với load profile thực (không chỉ fixed RPS).
-- Giới hạn concurrency theo backend capacity.
-- Tính CPU/memory và number of instances.
-- Kiểm failure mode khi traffic vượt dự kiến.
+Near saturation, variance in arrivals and service times drives sharp spikes in queue waits and p99. Never size pools tightly to average load. Always:
+- Measure peak and burst arrival rates.
+- Track p95/p99 service time and queue wait.
+- Enforce bounded queues and backpressure.
+- Test realistic load profiles (not just constant RPS).
+- Bound concurrency to downstream backend capacity.
+- Account for CPU, memory, and replica counts.
+- Verify failure behavior when traffic exceeds projections.
 
-### 5.3. Đừng suy luận từ một tỷ lệ CPU thấp
+### 5.3. Never Infer Health from Low CPU Alone
 
-CPU 25% + thread queue dài có thể là **IO-bound**. CPU 95% + queue dài thường cho thấy CPU-bound hoặc serialization/GC contention. Nhưng nếu VM/container cgroup quota, process có thể bị CPU throttling dù host báo CPU thấp. Cần nhìn `process CPU`, `system CPU`, cgroup throttled time, GC pauses và thread states.
+25% CPU + long thread queues often signals **I/O-bound** blocking. 95% CPU + long queues usually points to CPU-bound work, serialization, or GC contention. Yet inside containers with cgroup quotas, a process can suffer CPU throttling even when host CPU looks low. Inspect `process CPU`, `system CPU`, cgroup throttled time, GC pauses, and thread states together.
 
-## 6. ThreadPoolTaskExecutor trong Spring Boot: đúng nơi, đúng mục đích
+## 6. `ThreadPoolTaskExecutor` in Spring Boot: Right Place, Right Purpose
 
-### 6.1. Một executor không điều khiển mọi thread
+### 6.1. One Executor Does Not Govern Every Thread
 
-Trong Spring AI/MCP có thể có:
-- Tomcat/Jetty request threads cho Spring MVC.
-- Reactor Netty event-loop threads cho WebFlux/HTTP client.
-- `ThreadPoolTaskExecutor` do ứng dụng tạo cho blocking tool work.
-- Worker/scheduler của MCP Java SDK theo transport.
-- Database pool của HikariCP: **pool connections**, không phải Java thread pool.
-- Threads trong HTTP client.
-- Virtual threads khi bật theo JDK/framework thích hợp.
-- Threads của model provider SDK hoặc async task executors.
+A Spring AI/MCP app can contain:
+- Tomcat/Jetty request threads for Spring MVC.
+- Reactor Netty event-loop threads for WebFlux and reactive HTTP clients.
+- Application `ThreadPoolTaskExecutor` beans for blocking tool work.
+- MCP Java SDK transport workers/schedulers.
+- HikariCP database pool: **a connection pool**, not a Java thread pool.
+- HTTP client worker threads.
+- Virtual threads where enabled by JDK/framework config.
+- Model provider SDK or async task executors.
 
-**Một bean `ThreadPoolTaskExecutor` mới không tự gắn vào mọi MCP tool handler**. Nó chỉ có tác dụng khi ứng dụng/framework **thực sự submit công việc qua executor đó**. Test phải xác nhận đường đi thực tế trước khi cho rằng đổi `corePoolSize` sẽ cải thiện tool latency.
+**Declaring a new `ThreadPoolTaskExecutor` bean does not automatically attach it to every MCP tool handler.** It only takes effect where the app or framework **actually submits work to that executor**. Verify execution paths in tests before assuming changing `corePoolSize` will affect tool latency.
 
-### 6.2. Bounded executor minh họa
+### 6.2. Bounded Executor Example
 
 ```java
 package example.observability;
@@ -291,20 +291,20 @@ public class ToolExecutorConfiguration {
 }
 ```
 
-**Các số 8/16/32 là minh họa**, không phải khuyến nghị sizing. Với `ThreadPoolExecutor` dùng queue có capacity dương, khi các core threads đã bận, executor thường **xếp hàng trước khi mở đến `maxPoolSize`**. Nếu queue quá lớn hoặc unbounded, pool có thể không bao giờ dùng đến max size như kỳ vọng; thay đổi queue policy có tác động lớn hơn tăng max size.
+**Numbers 8/16/32 are illustrative**, not sizing recommendations. With a positive-capacity queue, `ThreadPoolExecutor` typically **queues tasks once core threads are busy before scaling up to `maxPoolSize`**. With an oversized or unbounded queue, the pool may never grow to max size as expected; queue sizing often impacts behavior more than `maxPoolSize`.
 
-`AbortPolicy` trả rejection thay vì xếp vô hạn. Cần handler biến rejection thành **lỗi backpressure có kiểm soát**, không gửi stack trace hoặc retry mutation mù. `CallerRunsPolicy` có thể chạy task ngay trên **event-loop/request thread**: nguy hiểm nếu task blocking vì có thể làm nghẽn chính luồng tiếp nhận request. Không chọn chính sách rejection chỉ theo “không muốn exception”.
+`AbortPolicy` fails fast rather than queuing unboundedly. Pair it with a handler that turns rejections into **controlled backpressure errors**, without dumping stack traces or blindly retrying mutations. `CallerRunsPolicy` executes rejected tasks on the **caller thread (potentially an event loop or servlet request thread)**—dangerous for blocking tasks because it stalls request ingress. Never pick a rejection policy merely “to avoid exceptions.”
 
-### 6.3. Đo thời gian chờ queue riêng thời gian thực thi
+### 6.3. Measuring Queue Wait Separately from Execution Time
 
-Nếu đo timer chỉ bao quanh method handler, bạn có thể bỏ qua thời gian task **đang nằm trong queue trước khi method bắt đầu**. Cần:
-- Ghi `submittedAt` lúc enqueue.
-- Ghi `startedAt` ngay khi worker bắt đầu.
+Putting a timer solely around the handler method misses how long the task **sat in the queue before starting**. Instead:
+- Capture `submittedAt` on enqueue.
+- Capture `startedAt` when the worker starts.
 - `queueWait = startedAt - submittedAt`.
 - `executionTime = finishedAt - startedAt`.
 - `endToEnd = finishedAt - submittedAt`.
 
-Một wrapper đơn giản:
+A simple wrapper:
 
 ```java
 package example.observability;
@@ -365,66 +365,66 @@ public final class TimedExecutor {
 }
 ```
 
-Đây là **wrapper ứng dụng minh họa**. `submittedButNotFinished` đếm cả queued + executing, **không phải queue depth**. Nếu executor bị shutdown/cancel và bỏ tasks chưa chạy, counter có thể cần cleanup riêng; production nên dùng `ThreadPoolExecutor`/task instrumentation phù hợp để tránh lệch số liệu. Dùng `System.nanoTime()` cho elapsed time; không dùng đồng hồ wall-clock dễ nhảy do NTP.
+This is an **illustrative application wrapper**. `submittedButNotFinished` tracks queued + executing tasks, **not queue depth alone**. If the executor shuts down or cancels unstarted tasks, counters need dedicated cleanup; production code should use proper `ThreadPoolExecutor`/task instrumentation to avoid drift. Always use `System.nanoTime()` for elapsed durations, never wall-clock time subject to NTP jumps.
 
-### 6.4. Khi nào không nên tăng thread pool?
+### 6.4. When Should You NOT Grow the Thread Pool?
 
-- Thread dump cho thấy phần lớn workers **đang chờ Hikari connection**.
-- Downstream `429` hoặc `503` cho biết đã quá quota.
-- CPU đã bị throttled và tăng threads chỉ thêm context switching.
-- Một synchronized block/lock khiến mọi tasks xếp hàng.
-- Event-loop bị blocking bởi một tool callback đồng bộ.
-- Memory/stack và connection count sẽ vượt giới hạn container.
-- Business API không idempotent, tăng parallelism tạo race/duplicate writes.
+- Thread dumps show most workers **blocked waiting on Hikari connections**.
+- Downstream `429` or `503` responses signal quota exhaustion.
+- CPU is already throttled, so extra threads add context-switching overhead.
+- A `synchronized` block or lock serializes all tasks anyway.
+- A synchronous tool callback is blocking the event loop.
+- Memory/stack footprints or open connections would exceed container limits.
+- A business API lacks idempotency, so higher parallelism causes races or duplicate writes.
 
-Trong các trường hợp này, **giới hạn concurrency** hoặc tối ưu thời gian giữ connection/lock có thể hiệu quả hơn tăng threads.
+In all these cases, **bounding concurrency** or shortening connection/lock hold times beats adding threads.
 
-## 7. Spring MVC, WebFlux và virtual threads: quan sát khác nhau
+## 7. Spring MVC, WebFlux, and Virtual Threads: Different Observation Signals
 
 ### 7.1. Servlet / Spring MVC
 
-Một HTTP request xử lý đồng bộ thường giữ một servlet worker. Nếu endpoint gọi `ChatClient.call()` rồi chờ model/tool qua network:
-- Servlet thread có thể bị giữ trong thời gian IO.
-- Request threads đạt max làm request mới chờ ở container.
-- Thread dump thấy các calls blocking ở HTTP client.
-- Có thể cần async handling/virtual threads/bounded concurrency tùy kiến trúc.
+Synchronous HTTP handling holds a servlet worker thread. When an endpoint calls `ChatClient.call()` and waits on the model/tools over the network:
+- Servlet threads remain occupied throughout I/O.
+- Once request threads hit max, new requests queue at the servlet container.
+- Thread dumps show threads blocked in HTTP client calls.
+- Depending on architecture, async handling, virtual threads, or bounded concurrency may help.
 
-**Đừng quy mọi `http.server.requests` chậm cho MCP tool**; model inference trước/sau tool và HTTP server request queue cũng đóng góp latency.
+**Do not blame every slow `http.server.requests` metric on MCP tools**; pre-tool/post-tool model inference and container request queues also contribute latency.
 
 ### 7.2. WebFlux / Reactor Netty
 
-Event-loop phù hợp tác vụ non-blocking, **không phù hợp chạy lâu một handler blocking**. Nếu code reactive gọi:
+Event loops excel at non-blocking work and **must never run slow blocking handlers**. Calling:
 - `Thread.sleep(...)`;
-- `JdbcTemplate` synchronous query;
-- HTTP client blocking;
-- local filesystem blocking;
-- công cụ Java có tính toán nặng;
+- synchronous `JdbcTemplate` queries;
+- blocking HTTP clients;
+- blocking local filesystem I/O;
+- heavy CPU-bound Java computations;
 
-ngay trên event-loop, nhiều connections có thể cùng bị nghẽn.
+directly on an event loop stalls many concurrent connections at once.
 
-Biện pháp:
-- Dùng non-blocking downstream client khi phù hợp.
-- Nếu phải gọi blocking API, chuyển sang scheduler/executor dành cho blocking với giới hạn concurrency.
-- Theo dõi Reactor Netty event-loop delay, active tasks, thread dumps và blocking detection trong môi trường test.
-- Đảm bảo **security/tracing context propagation** đúng qua reactor/scheduler; không tự chuyển role hoặc access token vào `ToolContext` để khắc phục mất context.
+Mitigations:
+- Use non-blocking downstream clients where appropriate.
+- When blocking APIs are unavoidable, offload onto a bounded blocking scheduler/executor.
+- Monitor Reactor Netty event-loop delay, active tasks, thread dumps, and blocking detection (e.g., BlockHound) in tests.
+- Ensure **security and tracing context propagation** across Reactor schedulers; never stuff roles or access tokens into `ToolContext` as a quick workaround.
 
-Không tự viết `subscribe()` trong HTTP handler để “trả nhanh” rồi làm mất lifetime/authorization/outcome của tool.
+Never call `subscribe()` inside an HTTP handler just to “return fast,” losing tool lifetime tracking, authorization, and outcome reporting.
 
-### 7.3. Virtual threads
+### 7.3. Virtual Threads
 
-JDK 21+ và Spring Boot có thể hỗ trợ virtual threads cho một số đường execution, nhưng:
-- Virtual threads giúp giảm chi phí blocking platform threads, **không tăng capacity của database/API downstream**.
-- Semaphore/bulkhead vẫn cần để ngăn hàng nghìn requests đồng thời đổ vào DB pool 20 connections.
-- Một số synchronized/pinning behavior hoặc native blocking cần đo theo JFR/JDK cụ thể.
-- Một application sử dụng virtual threads vẫn có thể bị **connection pool starvation**, quota hoặc lock contention.
+JDK 21+ and Spring Boot can enable virtual threads on certain execution paths, yet:
+- Virtual threads lower the cost of blocking platform threads, **without increasing database or downstream API capacity**.
+- Semaphores and bulkheads are still needed to prevent thousands of virtual threads from slamming a 20-connection DB pool.
+- `synchronized` pinning or native blocking must be measured via JFR on your exact JDK version.
+- Virtual-thread apps still suffer **connection pool starvation**, rate limits, and lock contention.
 
-Test phải xác minh executor/framework đang dùng virtual threads thật; không giả định chỉ bật cấu hình chung là mọi tool callback đã chuyển.
+Tests must confirm the executor/framework is actually using virtual threads rather than assuming global flags migrated every tool callback.
 
-## 8. Micrometer và Actuator: thêm số đo có nguồn gốc
+## 8. Micrometer and Actuator: Adding Grounded Measurements
 
-### 8.1. Dependency thông thường
+### 8.1. Common Dependencies
 
-Với Spring Boot sử dụng Micrometer/Actuator, ví dụ Maven:
+For Spring Boot with Micrometer/Actuator (Maven example):
 
 ```xml
 <dependency>
@@ -437,9 +437,9 @@ Với Spring Boot sử dụng Micrometer/Actuator, ví dụ Maven:
 </dependency>
 ```
 
-Phiên bản thường do Spring Boot dependency management/BOM quản lý. Tracing có thể cần thêm Micrometer tracing bridge và exporter phù hợp với OpenTelemetry/Zipkin, tùy kiến trúc.
+Versions are normally managed by Spring Boot's BOM. Distributed tracing also requires a Micrometer tracing bridge and exporter matching OpenTelemetry/Zipkin per architecture.
 
-Một cấu hình thử nghiệm:
+Example test configuration:
 
 ```yaml
 management:
@@ -452,30 +452,30 @@ management:
       probability: 0.1
 ```
 
-**Đừng phơi `/actuator/prometheus`, `/actuator/env`, `/actuator/heapdump` hoặc thread dump endpoint công khai**. Giới hạn mạng, RBAC và authentication cho observability endpoints; loại bỏ endpoints chứa secrets. Sampling probability `0.1` là ví dụ, cần cân bằng độ chính xác và chi phí.
+**Never expose `/actuator/prometheus`, `/actuator/env`, `/actuator/heapdump`, or thread-dump endpoints publicly.** Lock down observability endpoints with network rules, RBAC, and authentication, and disable secret-bearing endpoints. `0.1` sampling is illustrative; balance diagnostic detail against overhead.
 
-### 8.2. Bộ chỉ số gợi ý
+### 8.2. Suggested Metric Set
 
-| Nhóm | Metric ứng dụng hoặc hệ thống | Dùng để xác định |
+| Group | App or System Metric | Used to Identify |
 |---|---|---|
-| Host | `app.mcp.chat.duration` | Tổng thời gian ChatClient |
-| Model | `app.mcp.model.duration` | Chậm do model/provider |
-| Tool callback | `app.mcp.tool.duration` | Thời gian tool-level |
-| Executor | `app.mcp.executor.queue.wait` | Chậm do chờ worker |
-| Executor | `app.mcp.executor.work` | Thời gian xử lý sau khi bắt đầu |
-| Executor | `app.mcp.executor.active` | Số workers đang chạy |
+| Host | `app.mcp.chat.duration` | Total `ChatClient` turn duration |
+| Model | `app.mcp.model.duration` | Model/provider slowness |
+| Tool callback | `app.mcp.tool.duration` | Tool-level execution time |
+| Executor | `app.mcp.executor.queue.wait` | Worker queue wait |
+| Executor | `app.mcp.executor.work` | Processing time after worker starts |
+| Executor | `app.mcp.executor.active` | Busy workers |
 | Executor | `app.mcp.executor.queue.depth` | Queue backlog |
-| HTTP client | `app.mcp.http.acquire.duration` | Chờ connection từ pool |
-| HTTP client | `app.mcp.http.response.duration` | Thời gian network/response |
-| DB | `hikaricp.connections.active` / `pending` | Cạn DB connections |
+| HTTP client | `app.mcp.http.acquire.duration` | Pooled connection acquisition wait |
+| HTTP client | `app.mcp.http.response.duration` | Network/response latency |
+| DB | `hikaricp.connections.active` / `pending` | DB connection exhaustion |
 | JVM | `jvm.threads.live` / `jvm.gc.pause` | Thread/GC health |
-| Dependency | `app.mcp.orders_api.duration` | Orders API chậm |
-| Reliability | `app.mcp.tool.failures` | Phân loại lỗi |
-| Reliability | `app.mcp.tool.unknown_outcomes` | Side effect không rõ kết quả |
+| Dependency | `app.mcp.orders_api.duration` | Slow Orders API |
+| Reliability | `app.mcp.tool.failures` | Classified error counts |
+| Reliability | `app.mcp.tool.unknown_outcomes` | Side effects with unknown outcome |
 
-Tên có tiền tố `app.mcp.` là **đề xuất tự tạo**; tên `hikaricp.*`/`jvm.*` là **ví dụ thường gặp**, chỉ xuất hiện khi dependency/metric binding phù hợp được kích hoạt. Spring AI và Micrometer có metric/tracing conventions riêng theo version. **Phải kiểm `/actuator/metrics` hoặc registry thực**, không phát minh một metric như thể nó tự có.
+`app.mcp.` names are **custom proposals**; `hikaricp.*` and `jvm.*` are **common defaults** that appear only when their binders are active. Spring AI and Micrometer conventions vary by release. **Verify `/actuator/metrics` or your live registry** instead of assuming a metric exists automatically.
 
-### 8.3. Instrument một tool bằng Timer.Sample
+### 8.3. Instrumenting a Tool with `Timer.Sample`
 
 ```java
 package example.observability;
@@ -501,17 +501,17 @@ public class ObservedOrderTools {
 
     @Tool(
         name = "lookup_order",
-        description = "Tra cứu đơn mà người dùng được phép xem"
+        description = "Look up an order the user is permitted to view"
     )
     public OrderSummary lookup(
-            @ToolParam(description = "Mã đơn như DH-1001")
+            @ToolParam(description = "Order ID such as DH-1001")
             String orderId) {
 
         Timer.Sample sample = Timer.start(metrics);
         String outcome = "success";
 
         try {
-            // OrderService PHẢI kiểm principal, tenant và object ACL.
+            // OrderService MUST check principal, tenant, and object ACL.
             return orders.findAuthorizedOrder(orderId);
         } catch (RuntimeException error) {
             outcome = "error";
@@ -529,9 +529,9 @@ public class ObservedOrderTools {
 }
 ```
 
-`OrderService` và `OrderSummary` là **lớp ứng dụng cần tự triển khai**. `@Tool` có thể được đăng ký để dùng local tool calling hoặc công bố qua MCP Server adapter hỗ trợ; cách đăng ký theo Spring AI version. Timer này chỉ đo **method handler duration**, **không bao gồm thời gian queue trước khi handler bắt đầu**, transport latency hoặc model latency. Phải tránh **double count** khi framework đã tự observation ở cùng ranh giới.
+`OrderService` and `OrderSummary` are **application classes you implement**. `@Tool` can register local tool calling or be exposed via a supporting MCP Server adapter depending on your Spring AI version. This timer measures **only handler execution time**, **excluding pre-handler queue wait**, transport latency, and model latency. Avoid **double counting** if the framework already observes the exact same boundary.
 
-### 8.4. Gauge cho executor đang dùng thật
+### 8.4. Gauges for the Executor Actually in Use
 
 ```java
 package example.observability;
@@ -579,21 +579,21 @@ public class ExecutorMetricsConfiguration {
 }
 ```
 
-Chạy ở `ApplicationRunner` giúp executor đã được Spring container khởi tạo trước khi đọc `getThreadPoolExecutor()`. Tuy nhiên một số metric registry giữ **weak reference** đến gauge target hoặc có lifecycle binding riêng; xác minh giá trị thực trong monitoring. Quan trọng nhất: **executor này phải thực sự được dùng bởi công việc cần đo**. Một gauge luôn bằng 0 không phải bằng chứng hệ thống không bận nếu MCP callbacks thực chạy ở executor khác.
+Running inside `ApplicationRunner` ensures Spring has initialized the executor before calling `getThreadPoolExecutor()`. Note that some registries hold **weak references** to gauge targets or manage lifecycle bindings differently—verify live values in monitoring. Above all: **this executor must be the one actually executing the work**. A gauge pinned at 0 proves nothing if MCP callbacks actually run on a different pool.
 
-### 8.5. Counters khác timers và histograms
+### 8.5. Counters vs. Timers vs. Histograms
 
-- Counter: tổng số events, ví dụ `timeout_total` hoặc `rejection_total`.
-- Timer: số lần và thời gian mỗi operation.
-- Gauge: giá trị tức thời, ví dụ active threads/pending connections.
-- Distribution summary: kích thước response hoặc queue depth sampling khi phù hợp.
-- Histogram: phân phối latency và tính percentiles theo cửa sổ.
+- Counter: cumulative event counts, such as `timeout_total` or `rejection_total`.
+- Timer: invocation counts plus durations per operation.
+- Gauge: instantaneous readings, such as active threads or pending connections.
+- Distribution summary: response byte sizes or sampled queue depths.
+- Histogram: latency distributions for computing window percentiles.
 
-**Một gauge queue depth lấy mẫu chậm có thể bỏ qua burst ngắn**; cần kết hợp queue wait histograms/rejection counters và tracing. Không dùng một “average latency” để đại diện tail latency.
+**Slowly polled queue-depth gauges can miss brief bursts**; pair them with queue-wait histograms, rejection counters, and traces. Never use an “average latency” to represent tail behavior.
 
-## 9. Tracing: định vị chặng nào thực sự chậm
+## 9. Tracing: Locating Which Hop Is Actually Slow
 
-### 9.1. Cây spans mục tiêu
+### 9.1. Target Span Tree
 
 ```text
 HTTP POST /assistant/chat                 [server span]
@@ -608,63 +608,63 @@ HTTP POST /assistant/chat                 [server span]
   └─ chatclient.model.final              [client/model]
 ```
 
-Đây là **cấu trúc trace mong muốn**, không phải danh sách span names auto-generated bởi Spring AI. Spans qua mạng chỉ nối được với nhau nếu có **context propagation** và sampling/collector phù hợp. Trên `stdio`, propagation mechanism có thể khác HTTP; không giả định mọi MCP SDK tự chuyển W3C `traceparent` qua JSON-RPC `_meta`.
+This is a **target trace structure**, not auto-generated Spring AI span names. Spans only connect across the network when **context propagation** and compatible sampling/collectors exist. Over `stdio`, propagation mechanics differ from HTTP; never assume every MCP SDK forwards W3C `traceparent` inside JSON-RPC `_meta` automatically.
 
-### 9.2. Trace tốt trả lời ba câu hỏi
+### 9.2. A Good Trace Answers Three Questions
 
-1. **Chờ ở đâu?** Span host tool kéo dài nhưng server handler span ngắn có thể do pool/network/serialization. Server span dài và DB span dài → ưu tiên DB.
-2. **Có gọi bao nhiêu lần?** Một request chat có thể gọi tool nhiều lần, retry tăng fanout, hoặc model loop. Chỉ một trace ID không đủ để đếm business operation nếu có retry.
-3. **Lỗi đến từ đâu?** `CallToolResult.isError=true` là lỗi execution tool, khác JSON-RPC protocol `error` hoặc HTTP timeout mà không có result.
+1. **Where did time go?** Long host tool span with short server handler span points to pool/network/serialization. Long server span with long DB span points to DB.
+2. **How many calls happened?** One chat request can loop multiple tools, retry on faults, or fan out. One trace ID does not equal one attempt when retries occur.
+3. **Where did errors originate?** `CallToolResult.isError=true` is a tool execution error, distinct from a JSON-RPC protocol `error` or a resultless HTTP timeout.
 
-Nếu trace có gaps, cần thêm instrumentation ở boundary chưa được đo; đừng tự lấp gap bằng giả thuyết chưa kiểm.
+When traces have gaps, instrument the unmeasured boundary rather than guessing across the gap.
 
-### 9.3. Tín hiệu trong spans và nhãn an toàn
+### 9.3. Span Signals and Safe Labels
 
-Nên dùng low-cardinality:
+Safe low-cardinality tags:
 - `tool.name=lookup_order`.
-- `mcp.connection=orders-http` (connection alias do config tin cậy).
+- `mcp.connection=orders-http` (trusted registry alias).
 - `transport=streamable-http`.
 - `outcome=success|tool_error|protocol_error|timeout`.
 - `dependency=orders-api`.
-- `retry.attempt=1` hoặc một bucket nhỏ.
+- `retry.attempt=1` or a small bounded bucket.
 
-Cần thận trọng với:
+Handle with extreme caution:
 - `user.id`, `tenant.id`, `orderId`.
 - Raw arguments, prompts, results.
-- OAuth token/cookie/session credentials.
-- URL có query parameters nhạy cảm.
-- Exception message có PII, SQL, private file path.
+- OAuth tokens, cookies, session credentials.
+- URLs with sensitive query parameters.
+- Exception messages carrying PII, SQL, or private file paths.
 
-**High-cardinality tags** (trace ID, order ID, user ID) không nên đưa vào metric labels. Correlation IDs có thể được giữ ở logs/spans có quyền truy cập phù hợp, nhưng vẫn cần chính sách retention và che dữ liệu.
+**High-cardinality tags** (trace ID, order ID, user ID) must never enter metric labels. Correlation IDs can reside in access-controlled logs/spans governed by retention and redaction policies.
 
-### 9.4. Span chồng lấn và thời gian “unaccounted”
+### 9.4. Overlapping Spans and “Unaccounted” Time
 
-Khi một parent span 1.500 ms chứa hai child spans song song, mỗi span 1.000 ms, không thể nói parent phải dài 2.000 ms. Để tìm critical path:
-- Nhìn biểu đồ thời gian thực của các spans.
-- So sánh **wall-clock duration**, không chỉ tổng span durations.
-- Đo queue wait và pending connection wait tách khỏi handler time.
-- Kiểm clock skew giữa hosts khi traces không nhất quán.
-- Dùng service graph/error rates để xác định dependency chịu tác động.
+When a 1,500 ms parent span contains two parallel child spans of 1,000 ms each, the parent does not have to be 2,000 ms. To find the critical path:
+- Inspect the span Gantt timeline.
+- Compare **wall-clock duration**, not summed child durations.
+- Measure queue wait and pending connection wait apart from handler execution.
+- Check clock skew across hosts if timestamps look inconsistent.
+- Use service graphs and error rates to isolate affected dependencies.
 
-### 9.5. Sampling và tìm lỗi hiếm
+### 9.5. Sampling and Hunting Rare Failures
 
-Sampling 10% có thể bỏ sót lỗi p99 hiếm. Khi điều tra:
-- Tăng sampling **có thời hạn** ở môi trường/tuyến quan trọng khi được phép.
-- Dùng head/tail-based sampling nếu pipeline hỗ trợ.
-- Bảo đảm metrics histogram vẫn đủ để thấy tail ngay cả khi trace không được giữ.
-- Không bật log raw prompt/token chỉ để “điều tra nhanh”.
-- Có correlation ID để nối metrics/exemplars/traces khi backend hỗ trợ.
+10% sampling can miss rare p99 spikes. During investigations:
+- Temporarily raise sampling **with time bounds** on key routes/environments where permitted.
+- Use head or tail-based sampling if supported by your pipeline.
+- Keep metric histograms enabled so tails stay visible even when traces drop.
+- Never turn on raw prompt/token logging “for quick debugging.”
+- Use correlation IDs or exemplars to link metrics to traces where supported.
 
-## 10. Chẩn đoán connection pool và network latency
+## 10. Diagnosing Connection Pools and Network Latency
 
-### 10.1. Phân rã chặng HTTP
+### 10.1. Breaking Down HTTP Phases
 
-Một request tới MCP Server có thể gồm:
+An HTTP request to an MCP Server involves:
 
 ```text
 t0  submit HTTP request
-t1  acquire connection từ pool
-t2  DNS lookup (nếu connection mới)
+t1  acquire connection from pool
+t2  DNS lookup (if new connection)
 t3  TCP connection established
 t4  TLS handshake completed
 t5  request headers/body sent
@@ -673,87 +673,87 @@ t7  response body/stream complete
 t8  MCP JSON-RPC decode complete
 ```
 
-Các chặng DNS/TCP/TLS **không xuất hiện trên mọi request** khi connection reuse/HTTP2 multiplexing. Instrument theo API của HTTP client đang dùng (Reactor Netty, JDK HttpClient, Apache HC5 hoặc transport tích hợp SDK). Đừng nói “MCP có property thống nhất `connectTimeout` cho mọi client” nếu chưa đối chiếu.
+DNS/TCP/TLS **do not run on every request** under connection reuse or HTTP/2 multiplexing. Instrument using your actual HTTP client's APIs (Reactor Netty, JDK `HttpClient`, Apache HC5, or SDK transport hooks). Never assume “MCP provides one universal `connectTimeout` property for every client” without verifying.
 
-### 10.2. Các kiểu timeout cần phân biệt
+### 10.2. Timeout Types to Distinguish
 
-| Loại | Điều kiện | Có thể suy ra request chưa thực thi? |
+| Type | Condition | Can You Infer Request Never Executed? |
 |---|---|---|
-| Connection acquisition timeout | Không lấy được connection | Thường chưa gửi trên connection đó, cần bằng chứng dispatcher |
-| DNS failure | Không phân giải host | Request không tới đích qua kết nối ấy |
-| TCP connect timeout | Chưa thiết lập kết nối | Thường chưa gửi HTTP body |
-| TLS handshake failure | Chưa có kênh bảo mật | Không bỏ xác minh TLS; chưa gửi request trên kênh đó |
-| Response/read timeout | Đã gửi hoặc đang nhận | **Không**, backend có thể đã commit |
-| HTTP gateway 504 | Proxy timeout chờ upstream | **Không**, upstream có thể đã xử lý |
-| Stream idle timeout | Stream lâu không có dữ liệu | Không chứng minh Task/job đã dừng |
-| Total request deadline | Hết ngân sách end-to-end | Không tự khẳng định side effect rollback |
+| Connection acquisition timeout | Could not borrow a connection | Usually not sent on that connection; verify dispatcher evidence |
+| DNS failure | Hostname resolution failed | Request did not reach target via that connection |
+| TCP connect timeout | Socket connection never established | Usually no HTTP body sent |
+| TLS handshake failure | Secure channel failed | Never disable TLS verification; request unsent on that channel |
+| Response/read timeout | Request sent or response streaming | **No**; backend may have committed |
+| HTTP gateway 504 | Proxy timed out waiting on upstream | **No**; upstream may have processed it |
+| Stream idle timeout | Stream silent past idle limit | Does not prove background task/job stopped |
+| Total request deadline | End-to-end budget expired | Does not imply side effects rolled back |
 
-Một cấu hình timeout đúng phải đi kèm **outcome classification**. Với `cancel_order` sau khi request có thể đã đi, trạng thái đúng thường là `UNKNOWN` cho đến khi đối soát, không phải `FAILED_FINAL` chỉ vì client timeout.
+Proper timeout handling requires **outcome classification**. For `cancel_order` after the request may have left the host, the honest status is `UNKNOWN` until reconciled—not `FAILED_FINAL` just because the client timed out.
 
-### 10.3. Chờ connection pool vs mạng thật sự chậm
+### 10.3. Pool Wait vs. Truly Slow Network
 
-Giả sử connection acquisition p95 = 900 ms, TCP/TLS mới = 20 ms, TTFB = 90 ms. Khi đó **pool wait** đóng góp lớn hơn network transit. Tăng `readTimeout` không làm pool mở nhanh hơn. Điều tra:
-- Max connections vs in-use/pending.
-- HTTP keep-alive/connection reuse.
-- Number of long-lived streams.
-- Chưa đọc/đóng response body.
-- Session và timeout lifecycle.
-- Các request dùng chung pool không mong muốn.
+Suppose connection acquisition p95 = 900 ms, new TCP/TLS = 20 ms, and TTFB = 90 ms. Here, **pool wait** dominates network transit. Increasing `readTimeout` will not drain the pool backlog. Investigate:
+- Max connections vs. in-use and pending counts.
+- HTTP keep-alive and connection reuse.
+- Number of long-lived open streams.
+- Unconsumed or unclosed response bodies leaking connections.
+- Session and timeout lifecycles.
+- Unrelated requests accidentally sharing the same pool.
 - Downstream concurrency/bulkhead limits.
 
-**HTTP/2 multiplexing và long-lived streaming** làm quan hệ “một request = một connection” không còn đúng. Dựa trên active streams/pending acquisitions và implementation thực, không suy một HTTP connection phải phục vụ đúng một MCP call.
+**HTTP/2 multiplexing and long-lived streams** break the “one request = one connection” mental model. Rely on active stream counts, pending acquisitions, and actual implementation metrics rather than assuming one HTTP connection handles one MCP call at a time.
 
-### 10.4. Với Streamable HTTP
+### 10.4. Streamable HTTP Specifics
 
-MCP over Streamable HTTP có thể dùng request/response HTTP thông thường hoặc streaming responses theo protocol version. Cần quan sát:
-- URL endpoint chính xác và TLS identity.
-- Sessions/headers được SDK quản lý.
-- Proxy buffering cho streaming/SSE.
-- Connection and idle timeouts của reverse proxy/load balancer.
-- Session expiration/reinitialize.
-- Stream closure và release resources.
-- Số lời gọi `tools/call` đồng thời.
-- Lỗi authorization `401/403` được phân loại đúng, không xem như network restart.
+MCP over Streamable HTTP uses standard HTTP request/response or streaming responses depending on protocol version. Monitor:
+- Exact endpoint URLs and TLS identity.
+- SDK-managed sessions and headers.
+- Reverse-proxy buffering on streaming/SSE responses.
+- Load-balancer/reverse-proxy connection and idle timeouts.
+- Session expiration and re-initialization.
+- Stream closure and resource release.
+- Concurrent `tools/call` volume.
+- `401/403` authorization errors classified distinctly from network restarts.
 
-Không tự restart/retry side-effecting tool chỉ vì HTTP session bị mất. Session mới không chứng minh operation cũ chưa chạy.
+Never auto-restart or retry a side-effecting tool solely because an HTTP session dropped. A new session does not prove the prior operation never ran.
 
-## 11. stdio: process, stdout và backpressure
+## 11. `stdio`: Processes, stdout, and Backpressure
 
-`stdio` không dùng HTTP connection pool cho giao tiếp host↔server, nhưng vẫn có **bottleneck IO và process**.
+`stdio` avoids HTTP connection pools for host↔server traffic, yet still suffers **I/O and process bottlenecks**.
 
-### 11.1. Dấu hiệu nghẽn ở stdio
+### 11.1. Signs of `stdio` Bottlenecks
 
-- Server child process CPU cao hoặc GC pause dài.
-- `stdout` bị chặn vì host không tiêu thụ dữ liệu đủ nhanh.
-- Host ghi stdin bị block hoặc pipe closed.
-- Server ghi log debug vào stdout làm hỏng MCP framing.
-- Một tool handler blocking làm process không xử lý được requests khác.
-- Child process spawn/restart quá thường xuyên.
-- Server giữ in-memory locks/queues hoặc đợi downstream DB.
-- Tool result payload quá lớn, JSON serialization chậm.
+- High child-process CPU or long GC pauses.
+- `stdout` blocked because the host drains output too slowly.
+- Host `stdin` writes blocking or hitting broken pipes.
+- Server printing debug logs to `stdout`, corrupting MCP framing.
+- A single blocking tool handler stalling all other requests in the process.
+- Excessive child process spawns/restarts.
+- Server holding in-memory locks/queues or waiting on downstream DBs.
+- Huge tool payloads causing slow JSON serialization.
 
-### 11.2. Cách đo
+### 11.2. What to Measure
 
-| Nguồn | Tín hiệu cần thu | Phạm vi |
+| Source | Signals to Collect | Scope |
 |---|---|---|
-| Host | Thời gian gửi/nhận message, queue, parse | MCP Client |
+| Host | Message send/receive times, queue, parse times | MCP Client |
 | Child process | CPU, RSS, thread states, GC, uptime | MCP Server process |
-| stdio pipe | Bytes in/out, backlog/blocking | Giao tiếp |
-| Server handler | Per-tool duration, concurrency, outcome | Tool code |
-| Backend | Query/API latency | Dependency |
-| Lifecycle | Process exits, restart count | Khả dụng |
+| `stdio` pipe | Bytes in/out, backlog/blocking | Transport IPC |
+| Server handler | Per-tool duration, concurrency, outcomes | Tool code |
+| Backend | Query/API latency | Dependencies |
+| Lifecycle | Process exits, restart counts | Availability |
 
-Không dùng `stdout` để in metrics/log thông thường nếu transport yêu cầu luồng này dành riêng cho MCP messages. Dùng stderr, file hoặc metrics endpoint/exporter khác phù hợp. Với MCP `stdio`, **không tự tạo một /actuator endpoint nếu không được cấu hình độc lập**.
+Never print ordinary metrics/logs to `stdout` when transport reserves it for MCP messages. Use `stderr`, files, or an out-of-band metrics exporter. For `stdio` MCP, **never assume an `/actuator` HTTP endpoint exists unless configured independently**.
 
-### 11.3. Không tăng “HTTP max connections” cho stdio
+### 11.3. Never Tune “HTTP Max Connections” for `stdio`
 
-Nếu bottleneck ở `stdio` pipe hoặc child process, cấu hình HTTP pool của host có thể **không liên quan**. Ngược lại, child process vẫn có thể dùng HTTP client riêng để gọi Orders API; khi đó **downstream HTTP pool bên trong server** vẫn là nơi cần đo. Phải vẽ đúng boundary và client instance.
+If the bottleneck sits in the `stdio` pipe or child process, Host HTTP pool settings are **irrelevant**. Conversely, the child process may use its own HTTP client to call the Orders API, making the **downstream HTTP pool inside the Server** the real place to measure. Always draw the right boundary and inspect the right client instance.
 
-## 12. Dịch vụ phụ thuộc: DB, Orders API, OAuth, model provider
 
-### 12.1. HikariCP: pool connections chứ không phải thread pool
 
-Giả sử tool handler:
+### 12.1. HikariCP: Connection Pool, Not a Thread Pool
+
+Consider a tool handler:
 
 ```text
 MCP handler
@@ -763,165 +763,165 @@ MCP handler
            -> SQL query
 ```
 
-Một request có thể tốn:
-- 800 ms **chờ connection** từ Hikari.
-- 20 ms chạy query.
-- 5 ms mapping DTO.
+A single request might spend:
+- 800 ms **waiting for a connection** from Hikari.
+- 20 ms running the SQL query.
+- 5 ms mapping the DTO.
 
-Nếu chỉ đo query time, bạn sẽ bỏ qua phần nghẽn chính. Các metrics thường gặp:
+Measuring only query execution misses the primary bottleneck. Useful Hikari metrics:
 - `hikaricp.connections.active`.
 - `hikaricp.connections.idle`.
 - `hikaricp.connections.pending`.
 - `hikaricp.connections.max`.
-- `hikaricp.connections.acquire` / `usage` (tùy binder/version).
+- `hikaricp.connections.acquire` / `usage` (per binder/version).
 
-**Đừng mặc định `hikaricp.connections.max=20` cần tăng lên 200**. Database có giới hạn session/CPU/IO, tăng connections có thể làm query tranh lock lâu hơn và p99 tệ hơn. Cần đo thời gian giữ transaction, slow queries, indexes, locks và actual throughput.
+**Never assume `hikaricp.connections.max=20` should simply be bumped to 200.** Databases enforce session, CPU, and I/O limits; adding connections can increase lock contention and worsen p99. Inspect transaction hold times, slow queries, missing indexes, locks, and actual throughput first.
 
-### 12.2. Orders API: timeout/quota/lock
+### 12.2. Orders API: Timeouts, Quotas, and Locks
 
-Một Orders API có thể:
-- Trả `429` do rate limit.
-- Trả `503` khi deployment.
-- Có worker pool riêng bị đầy.
-- Gọi DB pool khác đã cạn.
-- Chờ mutex/lock trên cùng orderId.
-- Chạy đồng thời nhiều cập nhật và phát sinh optimistic lock conflicts.
+An Orders API can:
+- Return `429` under rate limits.
+- Return `503` during deployments.
+- Saturate its own internal worker pool.
+- Exhaust its own downstream DB pool.
+- Contend on row/mutex locks for a hot `orderId`.
+- Trigger optimistic lock conflicts under concurrent updates.
 
-Khi tool chậm, so sánh:
+When a tool slows down, compare:
 - `mcp.server.handler.duration`.
 - `orders_api.client.duration`.
-- `orders_api.server.duration` nếu có distributed trace.
-- DB query spans, lock metrics.
-- Retry attempts và response status by dependency.
+- `orders_api.server.duration` if distributed tracing spans it.
+- DB query spans and lock metrics.
+- Retry attempts and response status codes per dependency.
 
-Nếu server MCP span = 1.5 s và Orders API span = 1.4 s, không ưu tiên tăng thread pool host trước khi điều tra Orders API.
+If the MCP Server span is 1.5 s and the Orders API span is 1.4 s, investigate the Orders API before touching Host thread pools.
 
-### 12.3. OAuth/JWKS/introspection
+### 12.3. OAuth / JWKS / Introspection
 
-Authentication cũng có thể là dependency:
-- JWT validation cục bộ thường nhanh khi key cache đã đủ.
-- JWKS refresh khi key rotation có thể tạo network call.
-- Opaque token introspection có thể phải đi network mỗi request tùy cache/policy.
-- Một identity provider gặp sự cố làm `tools/call` bị chặn/chậm.
+Authentication itself is a dependency:
+- Local JWT verification is fast once signing keys are cached.
+- JWKS refreshes during key rotation trigger network calls.
+- Opaque token introspection can hit the network per request depending on caching/policy.
+- Identity provider outages stall or block `tools/call`.
 
-**Không giải quyết bằng cách tắt chữ ký/audience validation hoặc bỏ authz.** Đo cache TTL, timeout, retry budget và khả năng fail-closed. Khi policy không thể xác minh quyền, server không được mặc định ALLOW để giữ latency thấp.
+**Never “fix” auth latency by disabling signature/audience validation or skipping authorization.** Measure cache TTLs, timeouts, retry budgets, and fail-closed behavior. When policy cannot verify permissions, the server must never default to ALLOW just to stay fast.
 
-### 12.4. Model provider là một dependency riêng
+### 12.4. The Model Provider Is an Independent Dependency
 
-`ChatClient` có thể gọi model hai lần cho tool workflow. Model latency phụ thuộc:
-- Thời gian chờ queue ở provider.
+`ChatClient` may call the model twice in a tool workflow. Model latency depends on:
+- Provider queuing time.
 - Time to first token (TTFT).
-- Prompt/context size.
-- Number of output tokens.
-- Tool schema kích thước lớn làm tăng prompt processing.
-- Model rate limits và số lượt lặp do tool errors.
-- Streaming vs non-streaming response.
+- Prompt and context size.
+- Generated output token count.
+- Large tool schemas inflating prompt processing.
+- Model rate limits and extra turns triggered by tool errors.
+- Streaming vs. non-streaming mode.
 
-Nếu tool handler p95 chỉ 100 ms nhưng toàn chat p95 8 s, cần đo model spans **trước và sau tool**. Không nên tăng MCP Server CPU trước khi xác định model/provider là bottleneck.
+If tool handler p95 is only 100 ms while total chat p95 is 8 s, inspect model spans **before and after tools**. Never scale MCP Server CPU before checking whether the model provider is the bottleneck.
 
-### 12.5. Fanout biến một request thành nhiều dependencies
+### 12.5. Fan-Out Turns One Request into Many Dependency Calls
 
-Một lượt chat có thể tạo:
-- 1 model request để chọn tool.
+One chat turn can trigger:
+- 1 model request to pick tools.
 - 3 MCP tool calls.
-- Mỗi MCP tool gọi 2 downstream APIs.
-- 1 model request tổng hợp.
+- 2 downstream API calls per MCP tool.
+- 1 final model synthesis request.
 
-Ở 10 chat requests/s, tải downstream có thể thành **60 API requests/s** nếu mỗi chat luôn gọi 3 tools × 2 APIs. Nếu model retries tăng, fanout còn lớn hơn. Phải đo:
-- Tools per chat.
+At 10 chat requests/sec, downstream load reaches **60 API requests/sec** if each turn invokes 3 tools × 2 APIs. Model retries amplify fan-out further. Track:
+- Tools per chat turn.
 - Downstream calls per tool.
 - Retry attempts per original intent.
 - Peak concurrent connections.
-- Rate limits theo tenant/user/service.
+- Rate limits per tenant, user, and service.
 
-**Đừng chỉ capacity plan theo số HTTP request vào ChatClient endpoint.**
+**Never capacity-plan solely from inbound `ChatClient` HTTP request rates.**
 
 
-## 13. Quy trình chẩn đoán theo giả thuyết, không đoán theo triệu chứng
+## 13. Hypothesis-Driven Diagnosis Instead of Symptom Guessing
 
-### 13.1. Bước 1: xác định phạm vi và cửa sổ sự cố
+### 13.1. Step 1: Bound the Scope and Incident Window
 
-Trước khi sửa cấu hình:
-1. Chọn **một khoảng thời gian cụ thể** có p95/p99 tăng.
-2. So sánh với một khoảng bình thường có cùng kiểu traffic.
-3. Phân biệt các tuyến: `ChatClient` tổng, MCP tool `lookup_order`, `cancel_order`, resources/prompts và các servers.
-4. Xác nhận số requests đến, số hoàn tất, số từ chối, số timeout và retry attempts.
-5. Xác nhận hệ thống có deploy, JVM GC, autoscaling, DB failover hoặc thay model provider không.
-6. Chọn 3–5 traces chậm **có ý nghĩa** từ các tầng.
-7. Kiểm dữ liệu metrics có gaps, sampling hay clock skew không.
-8. Ghi rõ giả thuyết ban đầu, phép đo cần thêm và tiêu chí bác bỏ.
+Before touching config:
+1. Pick a **specific time window** showing elevated p95/p99.
+2. Compare against a normal window with matching traffic mix.
+3. Isolate routes: overall `ChatClient`, `lookup_order`, `cancel_order`, resources/prompts, and individual servers.
+4. Confirm arrival counts, completions, rejections, timeouts, and retry attempts.
+5. Check for recent deploys, JVM GC spikes, autoscaling, DB failovers, or model provider shifts.
+6. Pull 3–5 **representative slow traces** across layers.
+7. Check metrics for scrape gaps, sampling bias, or clock skew.
+8. Write down your initial hypothesis, missing measurements, and falsification criteria.
 
-**Mọi thay đổi cấu hình phải có phép đo trước/sau dưới tải tương đương**. “Đã tăng timeout và hết lỗi” không chứng minh hệ thống khỏe nếu p99 tăng gấp ba và queue vẫn tích tụ.
+**Every config change needs before/after measurements under equivalent load.** “Raised the timeout and errors vanished” proves nothing if p99 tripled and queues keep growing.
 
-### 13.2. Bước 2: quyết định chậm nằm trước hay sau MCP Server
+### 13.2. Step 2: Determine Whether Slowness Sits Before or After the MCP Server
 
-Một cách phân tích trace:
+Trace triage guide:
 
-| Quan sát | Điều nên kiểm trước |
+| Observation | What to Inspect First |
 |---|---|
-| `ChatClient` chậm nhưng `ToolCallback` nhanh | Model provider / prompt length / tool selection loop |
-| Host `ToolCallback` chậm nhưng MCP Server handler nhanh | HTTP pool, network/proxy, callback scheduling, serialization |
-| MCP Server handler chậm nhưng Orders API nhanh | Server worker queue, auth, JSON serialization, locks |
-| Orders API span dài | DB acquire, query, remote dependency, locks, quota |
-| Traces thiếu server span | Propagation/sampling/clock; không đủ bằng chứng để kết luận |
-| Tool p99 tăng nhưng server CPU thấp | Queue wait, IO/connection acquisition, downstream |
-| Tool latency tăng cùng response payload size | Serialization, streaming, transfer, model context |
-| Nhiều tool calls cho một chat | Model/tool loop, fanout, retries, missing termination |
+| `ChatClient` slow, `ToolCallback` fast | Model provider, prompt length, or tool-selection loop |
+| Host `ToolCallback` slow, MCP Server handler fast | HTTP pool, network/proxy, callback scheduling, serialization |
+| MCP Server handler slow, Orders API fast | Server worker queue, auth, JSON serialization, locks |
+| Orders API span is long | DB acquire, queries, remote dependencies, locks, quotas |
+| Traces missing server spans | Propagation, sampling, or clock skew; insufficient evidence to assume |
+| Tool p99 climbs while server CPU stays low | Queue waits, I/O/connection acquisition, downstream |
+| Tool latency scales with response payload size | Serialization, streaming, transfer, model context |
+| Many tool calls per single chat | Model/tool loop, fan-out, retries, missing termination |
 
-Khi MCP Client và MCP Server không chia sẻ trace context, bạn vẫn có thể **so log bằng request ID/operation ID được cấp từ ứng dụng**. Cần bảo đảm ID đó không được dùng làm quyền, và không ghi nhầm token/PII.
+When MCP Client and Server do not share trace context, **correlate logs via an app-assigned request ID or operation ID**. Ensure that ID never grants permissions and never leaks tokens or PII.
 
-### 13.3. Bước 3: phân biệt queue wait, connection wait và backend service time
+### 13.3. Step 3: Separate Queue Wait, Connection Wait, and Backend Service Time
 
 ```mermaid
 flowchart TD
-    A[Tool latency p95/p99 tăng] --> B{Queue wait tăng?}
-    B -- Có --> C{Active workers sát max?}
-    C -- Có --> D[Thread pool saturation / workers đang chờ IO?]
-    C -- Không --> E[Kiểm scheduler/lock/rejection/measurement]
-    B -- Không --> F{HTTP connection acquire tăng?}
-    F -- Có --> G[Pool saturation / stream leak / connection reuse]
-    F -- Không --> H{Downstream span tăng?}
-    H -- Có --> I[API/DB/quota/lock/GC ở dependency]
-    H -- Không --> J{Model/serialization/other spans tăng?}
-    J -- Có --> K[Kiểm model tokens, JSON size, context, GC]
-    J -- Không --> L[Instrumentation gap: thu thập thêm]
+    A[Tool latency p95/p99 rises] --> B{Queue wait rises?}
+    B -- Yes --> C{Active workers near max?}
+    C -- Yes --> D[Thread pool saturation / workers blocked on I/O?]
+    C -- No --> E[Check scheduler, locks, rejections, instrumentation]
+    B -- No --> F{HTTP connection acquire rises?}
+    F -- Yes --> G[Pool saturation / stream leak / connection reuse]
+    F -- No --> H{Downstream span rises?}
+    H -- Yes --> I[API/DB/quota/lock/GC in dependency]
+    H -- No --> J{Model/serialization/other spans rise?}
+    J -- Yes --> K[Check model tokens, JSON size, context, GC]
+    J -- No --> L[Instrumentation gap: collect more telemetry]
 ```
 
-Trong thực tế có thể **nhiều bottlenecks đồng thời**. Ví dụ connection pool của server bị đầy khiến handler giữ thread lâu, rồi chính thread pool cũng đầy. Giải quyết triệt để phải xem quan hệ nhân quả, không chỉ chọn một ô trong flowchart.
+In practice, **multiple bottlenecks often occur together**. For example, a full DB connection pool stalls handlers, which then exhausts the Server thread pool. Resolving the issue permanently requires tracing causality, not picking one box in isolation.
 
-### 13.4. Bước 4: thay đổi một biến rồi kiểm chứng
+### 13.4. Step 4: Change One Variable and Verify
 
-Nếu nghi queue:
-- Giảm thời gian tool giữ thread hoặc chuyển IO blocking đúng scheduler.
-- Đặt bounded queue và backpressure.
-- Điều chỉnh số workers **cùng** giới hạn downstream.
-- Đo queue wait, rejections, p99 và CPU trước/sau.
+If queuing is suspected:
+- Shorten thread hold times or move blocking I/O to the right scheduler.
+- Enforce bounded queues and backpressure.
+- Size workers **in proportion** to downstream limits.
+- Re-measure queue wait, rejections, p99, and CPU before/after.
 
-Nếu nghi HTTP connection:
-- Tìm connection leak/response body chưa đóng.
-- Xác minh max connections phù hợp thực tế và HTTP2 multiplexing.
-- Điều chỉnh pending acquisition timeout/budget.
-- Đo in-use/pending, connect/TLS latency, p99 và downstream error rate.
+If HTTP connections are suspected:
+- Hunt for connection leaks or unclosed response bodies.
+- Verify max connections and HTTP/2 multiplexing on the active client.
+- Tune pending acquisition timeouts/budgets.
+- Re-measure in-use/pending connections, connect/TLS latency, p99, and downstream error rates.
 
-Nếu nghi backend:
-- Kiểm slow query và DB locks.
-- Cải thiện index/transaction.
-- Cache dữ liệu có policy và TTL thích hợp, không cache trái tenant.
-- Giảm fanout/retry, giới hạn concurrency.
-- Đo p95 dependency và business correctness trước/sau.
+If backend is suspected:
+- Inspect slow queries and DB locks.
+- Add indexes or shorten transactions.
+- Cache safely with scoped keys and TTLs—never across tenants.
+- Cut fan-out/retries and cap concurrency.
+- Re-measure dependency p95 and verify business correctness.
 
-## 14. Chẩn đoán bằng thread dump, JFR và profiling
+## 14. Diagnosing with Thread Dumps, JFR, and Profiling
 
-### 14.1. Khi nào lấy thread dump?
+### 14.1. When to Capture a Thread Dump
 
-Khi:
-- Executor queue dài nhưng CPU thấp.
-- Servlet/request thread đang bị giữ bất thường.
-- Có nghi deadlock/monitor contention.
-- `ThreadPoolTaskExecutor.active` sát max nhưng tool handler timer không tăng.
-- Một số MCP calls treo lâu hơn dependency timeout dự kiến.
+Capture when:
+- Executor queues grow while CPU stays low.
+- Servlet/request threads stay pinned abnormally long.
+- Deadlocks or monitor contention are suspected.
+- `ThreadPoolTaskExecutor.active` hits max while the handler timer doesn't climb.
+- Certain MCP calls hang past expected dependency timeouts.
 
-Một thread dump có thể cho thấy:
+A sample thread dump frame:
 
 ```text
 "mcp-blocking-7" WAITING
@@ -931,55 +931,55 @@ Một thread dump có thể cho thấy:
   at ...OrderTools.lookup(...)
 ```
 
-Đây là **stack trace minh họa**, không phải output thực. Nếu nhiều workers bị chặn ở `HikariPool.getConnection()`, hãy đo DB pool pending/acquire và transaction usage; tăng threads của MCP Server có thể chỉ tạo thêm người chờ connection.
+This is an **illustrative stack trace**, not real output. When many workers park inside `HikariPool.getConnection(...)`, measure DB pool pending/acquire waits and transaction lifetimes; adding MCP Server threads will only pile more waiters onto the DB pool.
 
-### 14.2. Lệnh chẩn đoán trên JVM
+### 14.2. JVM Diagnostic Commands
 
-Ví dụ để operator chạy trong môi trường được phép:
+Commands for authorized operators in permitted environments:
 
 ```bash
-# Chỉ dùng với PID của dịch vụ bạn được quyền vận hành.
+# Use only with the PID of a service you are authorized to operate.
 jcmd <java-pid> Thread.print
 
-# Xem tình trạng JVM, tùy JDK/cấu hình quyền.
+# Inspect JVM status, depending on JDK and access policy.
 jcmd <java-pid> VM.info
 
-# Bật Java Flight Recorder có kiểm soát, tùy chính sách.
+# Start Java Flight Recorder under controlled policy.
 jcmd <java-pid> JFR.start name=mcp-diag settings=profile
 ```
 
-Đây là **lệnh minh họa**, không phải yêu cầu thực thi trong bài. Thu thập thread dumps/JFR có thể chứa class names, endpoints, thông tin request nhạy cảm hoặc tăng overhead. Cần quyền vận hành, thời gian thu thập ngắn và chính sách retention; không tải dumps lên kênh công khai.
+These are **illustrative commands**, not instructions to execute during this lesson. Thread dumps and JFR recordings can expose class names, endpoints, and sensitive request data while adding overhead. Require operator authorization, short capture windows, and strict retention; never upload dumps to public channels.
 
-### 14.3. Phân biệt CPU-bound với blocking IO
+### 14.3. Separating CPU-Bound Work from Blocking I/O
 
-Nếu thread ở trạng thái `RUNNABLE` liên tục và CPU profile chỉ vào JSON serialization, hash hoặc loop, ưu tiên tối ưu CPU/hot path. Nếu thread ở `WAITING/TIMED_WAITING`, cần xem nó chờ connection, lock, sleep, queue hay scheduler.
+If threads stay `RUNNABLE` and CPU profiles point to JSON serialization, hashing, or loops, optimize the CPU hot path. If threads sit in `WAITING`/`TIMED_WAITING`, see whether they wait on connections, locks, sleeps, queues, or schedulers.
 
-**Một thread ở `RUNNABLE` không mặc nhiên đang dùng CPU** trên mọi JVM/native IO implementation. Kết hợp profile CPU, wall-time/async-profiler và traces để không nhầm native socket wait với tính toán.
+**A `RUNNABLE` thread is not always burning CPU** across all JVM/native I/O implementations. Combine CPU profiles, wall-clock/async-profiler flames, and traces so native socket waits are not mistaken for computation.
 
-### 14.4. Đừng bật profiler liên tục thiếu kiểm soát
+### 14.4. Never Leave Unbounded Profilers Running
 
-JFR/async-profiler có chi phí; profiling production cần giám sát overhead. Không bật full heap dump chỉ để tìm network latency. Nếu cần heap/lock info, phạm vi và bảo vệ dữ liệu phải được duyệt. Khi có thể, dùng metrics/tracing nhẹ trước và profiler có mục tiêu sau.
+JFR and async-profiler add overhead; production profiling requires careful monitoring. Never trigger full heap dumps just to investigate network latency. When heap or lock dumps are required, approve scope and data protection controls first. Start with lightweight metrics and tracing before escalating to targeted profiling.
 
-## 15. Kết nối mạng: phân tích với client và gateway thật
+## 15. Network Connections: Testing with Real Clients and Gateways
 
-### 15.1. Một phép đo HTTP phase ở môi trường test
+### 15.1. Measuring HTTP Phases in a Test Environment
 
-Ví dụ dùng `curl` trên **endpoint HTTP test được phép** để ước lượng DNS/TCP/TLS/TTFB; không phải đo trực tiếp toàn bộ MCP workflow:
+Using `curl` against an **authorized test HTTP endpoint** to estimate DNS/TCP/TLS/TTFB (note: this does not test a full MCP workflow):
 
 ```bash
-# TARGET_URL trỏ endpoint kiểm thử có quyền truy cập.
+# TARGET_URL points to an authorized test endpoint.
 curl -sS -o /dev/null \
   -w 'dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} ttfb=%{time_starttransfer} total=%{time_total}\n' \
   "$TARGET_URL"
 ```
 
-Các trị số `time_...` được tính **từ đầu request**, không phải tất cả đều là duration độc lập có thể cộng lại. Để lấy từng khoảng, lấy **hiệu** giữa các mốc thích hợp. Kết quả không cho biết thời gian chờ connection trong pool của Java HTTP client; `curl` dùng client/pool riêng.
+`time_...` values are cumulative **from request start**, not independent durations to sum directly. Subtract adjacent milestones to get per-phase durations. This also does not reflect Java HTTP pool wait times, since `curl` uses its own client/connection.
 
-Với MCP, endpoint có thể yêu cầu headers, authentication, session và JSON-RPC đúng version. Không gửi request `GET` thiếu protocol rồi diễn giải `405` hoặc `401` như latency của `tools/call` thực.
+Real MCP endpoints may require specific headers, auth, sessions, and versioned JSON-RPC bodies. Never fire a bare `GET` without protocol framing and interpret `405` or `401` timings as real `tools/call` latency.
 
-### 15.2. Giữ một client HTTP pool đúng scope
+### 15.2. Scoping an HTTP Client Pool Properly
 
-Ví dụ WebClient cho **Orders API downstream**, không tự gắn với Spring AI MCP Client:
+Example `WebClient` for a **downstream Orders API**—note this does not automatically wire into the Spring AI MCP Client:
 
 ```java
 package example.observability;
@@ -1027,37 +1027,37 @@ public class OrdersApiClientConfig {
 }
 ```
 
-Đây là **cấu hình minh họa cho một client riêng gọi Orders API**, với các số 40/500 ms/1 s/3 s chỉ để học cách định vị. Nó **không tự thay pool của MCP Java SDK**: để chỉnh MCP HTTP transport phải dùng API/customizer hoặc HTTP client factory được **phiên bản SDK đó hỗ trợ**. Mọi cấu hình timeout cần phù hợp với total deadline và backend SLO. Đóng/dispose pool theo lifecycle để tránh leak.
+This is an **illustrative config for a dedicated Orders API client**, where 40 / 500 ms / 1 s / 3 s are tuning examples. It **does not alter the MCP Java SDK's pool**: tuning MCP HTTP transport requires the API, customizer, or HTTP client factory **supported by your SDK version**. Align all timeouts with your total deadline and backend SLO, and dispose connection providers cleanly on shutdown to prevent leaks.
 
-### 15.3. Vì sao pendingAcquireTimeout cần kiểm theo workload?
+### 15.3. Why `pendingAcquireTimeout` Must Match Workload
 
-Nếu một connection pool hết connection, client có thể chờ lâu trước khi gửi HTTP request. Khi hết `pendingAcquireTimeout`, đây là lỗi **local pool acquisition**. Chuyển nó thành “Orders API trả 504” sẽ đánh lạc hướng operator.
+When a pool exhausts connections, clients wait before even sending the HTTP request. Expiring `pendingAcquireTimeout` is a **local pool acquisition error**. Labeling it “Orders API returned 504” misleads operators.
 
-Đo:
+Track:
 - Pending acquire count.
-- Thời gian chờ acquire.
-- In-use/idle connections.
-- HTTP client active streams nếu có.
+- Acquire wait duration.
+- In-use and idle connections.
+- Active HTTP/2 streams where applicable.
 - Response body consumption/connection release.
-- Độ trễ server backend thực.
+- Actual backend server latency.
 
-Nếu pending acquire luôn tăng nhưng server latency thấp, có thể tăng pool **sau khi** kiểm tra budget/quota. Nếu server vốn chậm và pool đầy vì mỗi request giữ connection lâu, tăng pool có thể khiến backend bị dồn tải thêm.
+If pending acquires climb while server latency stays low, increasing pool size **after** checking quotas/budgets may help. If the server itself is slow and connections sit occupied waiting on responses, growing the pool simply pushes more load onto an already struggling backend.
 
-### 15.4. TLS và DNS không phải những thứ cần “tắt để tăng tốc”
+### 15.4. TLS and DNS Are Not “Overhead to Turn Off for Speed”
 
-- Không tắt certificate/hostname verification khi thấy handshake chậm hoặc lỗi.
-- Không dùng HTTP thay HTTPS cho MCP protected resource chỉ để giảm latency.
-- Không cache DNS vô hạn khi service discovery cần thay IP.
-- Không bỏ token audience validation để “tiết kiệm thời gian auth”.
-- Nếu dùng mTLS, đo handshake/resumption/connection reuse đúng contract.
+- Never disable certificate or hostname verification because handshakes look slow or fail.
+- Never downgrade protected MCP resources from HTTPS to plain HTTP for latency.
+- Never cache DNS indefinitely when service discovery rotates IPs.
+- Never skip token audience validation to “save auth time.”
+- With mTLS, measure handshake, session resumption, and connection reuse properly within contract.
 
-Tối ưu hiệu năng **không được làm mất ranh giới bảo mật**.
+Performance tuning **must never compromise security boundaries**.
 
-## 16. Bounded concurrency và backpressure: bảo vệ dependency
+## 16. Bounded Concurrency and Backpressure: Protecting Dependencies
 
-Nếu backend Orders API chỉ cho phép 20 requests đồng thời ổn định, một MCP Server có thể cần **bulkhead/concurrency limiter** để không đổ 200 calls vào cùng dependency.
+If the Orders API stably handles 20 concurrent requests, the MCP Server needs a **bulkhead/concurrency limiter** so it never blasts 200 simultaneous calls into that dependency.
 
-### 16.1. Semaphore đơn giản
+### 16.1. Simple Semaphore Limiter
 
 ```java
 package example.observability;
@@ -1089,31 +1089,31 @@ public final class BoundedOrderLookup {
 }
 ```
 
-`OrderService`, `OrderSummary` và `DependencyBusyException` là **thành phần ứng dụng tự định nghĩa**. Số 16 là **giới hạn ví dụ**, không phải cấu hình mặc định. `tryAcquire()` cho phản hồi nhanh khi đã đủ concurrency; một policy khác có thể dùng bounded wait hợp lệ nếu total deadline cho phép.
+`OrderService`, `OrderSummary`, and `DependencyBusyException` are **application-defined types**. The limit `16` is an **illustrative cap**, not a default. `tryAcquire()` fails fast when saturated; another policy might allow a short bounded wait if the total deadline permits.
 
-**Đừng coi semaphore là authorization.** Service vẫn phải kiểm principal/tenant/object scope, và thao tác có side effect vẫn cần idempotency/approval.
+**Never mistake a semaphore for authorization.** Services must still enforce principal, tenant, and object scopes, and side-effecting operations still need idempotency and approvals.
 
-### 16.2. Limit theo đúng scope
+### 16.2. Scope Limits Appropriately
 
-Có thể giới hạn:
+Limit concurrency:
 - Per MCP connection.
 - Per tool/action.
 - Per downstream backend.
-- Per tenant/user để chống một tenant chiếm hết năng lực.
-- Global across cluster nếu dependency có quota toàn cục.
+- Per tenant/user so one noisy tenant cannot starve others.
+- Globally across the cluster when dependencies enforce shared quotas.
 
-Một `Semaphore` in-memory chỉ giới hạn **một JVM instance**. Nếu 10 pods mỗi pod cho 16 calls, downstream có thể nhận 160 concurrent calls. Cần capacity plan/global rate limits khi quotas dùng chung.
+An in-memory `Semaphore` caps only **a single JVM instance**. With 10 pods each allowing 16 calls, downstream sees 160 concurrent calls. Plan cluster-wide capacity or global rate limits when quotas are shared.
 
-### 16.3. Backpressure không phải retry vô hạn
+### 16.3. Backpressure Is Not Infinite Retrying
 
-Khi limiter từ chối:
-- Trả lỗi an toàn có mã như `DEPENDENCY_BUSY`.
-- Có thể gợi ý retry sau, nhưng không mở vòng lặp không giới hạn.
-- Tôn trọng remaining deadline và `Retry-After` nếu nguồn tin cậy có.
-- Không tự retry `cancel_order` nếu trạng thái side effect chưa xác minh.
-- Đo rejected/queued/dropped counts và SLO.
+When a limiter rejects:
+- Return a safe, classified error such as `DEPENDENCY_BUSY`.
+- Optionally suggest retrying later without triggering unbounded loops.
+- Respect remaining deadlines and trusted `Retry-After` headers.
+- Never auto-retry `cancel_order` when side-effect status is unverified.
+- Track rejected, queued, and dropped counts against SLOs.
 
-Nếu mọi tầng tự retry 3 lần, một request gốc có thể bị khuếch đại rất mạnh. Giả sử 50 user requests/s, mỗi lần gọi tool trung bình hai lần retry bổ sung:
+If every layer independently retries 3 times, traffic explodes. With 50 user requests/sec averaging two extra retries per tool call:
 
 \[
 \lambda_{\text{tool attempts}}
@@ -1121,62 +1121,62 @@ Nếu mọi tầng tự retry 3 lần, một request gốc có thể bị khuế
 = 150 \text{ attempts/s}
 \]
 
-Nếu downstream đang quá tải, retry mù làm nặng thêm sự cố. Cần **một retry policy có chủ đích**, không để HTTP client, MCP SDK, service layer và worker queue cùng retry độc lập mà không đếm tổng attempts.
+When a dependency is overloaded, blind retries worsen the outage. Maintain **one intentional retry policy** instead of letting HTTP clients, MCP SDKs, services, and worker queues stack retries without tracking total attempts.
 
-## 17. Thiết lập deadline và timeout đúng theo đường đi
+## 17. Setting Deadlines and Timeouts Along the Execution Path
 
-### 17.1. Ngân sách tổng
+### 17.1. Total Budget
 
-Giả sử hệ thống có deadline user-facing 8 giây **cho một use case cụ thể** (con số giả định):
+Suppose a specific use case has an 8-second user-facing deadline (hypothetical figures):
 
-| Chặng | Ngân sách ví dụ | Ghi chú |
+| Stage | Sample Budget | Note |
 |---|---:|---|
-| Model chọn tool | 2.0 s | Giới hạn theo provider |
-| MCP tool call | 3.0 s | Gồm queue, network, handler và dependency |
-| Model tạo final answer | 2.0 s | Tùy output tokens |
-| Overhead/retry headroom | 1.0 s | Không được vượt 8 s |
-| **Tổng** | **8.0 s** | Mục tiêu workshop |
+| Model selects tool | 2.0 s | Bounded per provider |
+| MCP tool call | 3.0 s | Covers queue, network, handler, and dependency |
+| Model generates final answer | 2.0 s | Depends on output tokens |
+| Overhead / retry headroom | 1.0 s | Total must stay ≤ 8 s |
+| **Total** | **8.0 s** | Workshop target |
 
-**Đây không phải các timeouts tự cộng chính xác trong async execution**; nó là ví dụ thiết kế budget. Nếu model đầu tiên dùng 4 s, không thể dành nguyên 3 s + 2 s + 1 s nữa mà vẫn giữ 8 s. Cần truyền **remaining budget/deadline** cho các phần tiếp theo.
+**These do not magically add up cleanly in async execution**; this is a budgeting template. If the first model call consumes 4 s, downstream stages cannot still spend 3 s + 2 s + 1 s and finish inside 8 s. Propagate **remaining budget/deadlines** down the call chain.
 
-### 17.2. Timeout hierarchy
+### 17.2. Timeout Hierarchy
 
-Một thứ tự hợp lý theo mục tiêu thường là:
-- Connect timeout ngắn hơn total tool deadline.
-- Connection acquisition wait giới hạn riêng.
-- Response timeout/idle timeout phù hợp với cách streaming.
-- Downstream API timeout không vượt ngân sách tool còn lại.
-- DB connection acquisition/query timeout có cơ chế rõ.
-- Host cancellation không tự được hiểu là business rollback.
+A sensible ordering typically ensures:
+- Connect timeout is shorter than total tool deadline.
+- Connection acquisition wait has its own tight cap.
+- Response/idle timeouts suit streaming semantics.
+- Downstream API timeouts never exceed remaining tool budget.
+- DB connection acquisition and query timeouts are explicitly configured.
+- Host cancellation is never assumed to roll back business state.
 
-Không có thứ tự số học cứng áp dụng cho mọi RPC. Với SSE/streaming dài, `responseTimeout` và `idleTimeout` có semantics khác `totalDeadline`; kiểm client SDK.
+No single numeric formula fits every RPC. On long SSE streams, `responseTimeout` and `idleTimeout` behave differently from `totalDeadline`—verify your client SDK.
 
-### 17.3. Cancellation không đồng nghĩa rollback
+### 17.3. Cancellation Does Not Mean Rollback
 
-Nếu host hủy `ChatClient` call hoặc đóng MCP connection khi quá deadline:
-- MCP Server có thể vẫn chạy tool.
-- Downstream Orders API có thể đã commit.
-- Acknowledgment/response có thể bị mất.
-- Trạng thái business outcome có thể là `UNKNOWN`.
+If the Host cancels a `ChatClient` call or closes an MCP connection after deadline expiration:
+- The MCP Server may still be executing the tool.
+- The downstream Orders API may already have committed.
+- The acknowledgment/response may simply be lost in transit.
+- The business outcome may be `UNKNOWN`.
 
-Với read-only tool, retry có thể an toàn nếu contract thật sự read-only. Với mutation, cần operation ledger/idempotency/reconciliation. Không dùng `Thread.interrupt()` như bằng chứng backend hủy transaction.
+For truly read-only tools, retrying is usually safe. For mutations, rely on operation ledgers, idempotency, and reconciliation. Never treat `Thread.interrupt()` as proof the backend aborted a transaction.
 
-### 17.4. Không đặt timeout dài chỉ để che queue
+### 17.4. Never Stretch Timeouts Just to Hide Queuing
 
-Nếu queue wait p95 tăng lên 4 giây, tăng HTTP client timeout từ 5 lên 30 giây có thể giảm số timeout nhưng:
-- Giữ kết nối/threads lâu hơn.
-- Tăng in-flight calls.
-- Làm p99 tệ hơn.
-- Tạo áp lực GC/memory.
-- Khi server restart, nhiều operations có outcome chưa chắc.
+If queue wait p95 climbs to 4 seconds, raising the HTTP client timeout from 5 s to 30 s reduces timeout errors at the cost of:
+- Holding connections and threads longer.
+- Inflating in-flight call counts.
+- Making p99 much worse.
+- Increasing GC and memory pressure.
+- Leaving more uncertain outcomes if servers restart.
 
-Phải sửa nguyên nhân: giảm queue wait, capacity, backpressure, dependency latency hoặc fanout, và chỉ sau đó tinh chỉnh timeout.
+Fix the root cause first—reduce queue wait, tune capacity, apply backpressure, speed up dependencies, or trim fan-out—and adjust timeouts afterward.
 
-## 18. Micrometer histograms, Prometheus và alerts
+## 18. Micrometer Histograms, Prometheus, and Alerts
 
-### 18.1. Bật histogram cho timer ứng dụng
+### 18.1. Enabling Histograms on Application Timers
 
-Ví dụ phát triển mẫu timer theo các bucket:
+Sample timer configured with SLO buckets:
 
 ```java
 Timer timer = Timer.builder("app.mcp.tool.duration")
@@ -1192,11 +1192,11 @@ Timer timer = Timer.builder("app.mcp.tool.duration")
     .register(meterRegistry);
 ```
 
-Ví dụ giả định `meterRegistry` là instance đã inject trong method. Các API Micrometer này có ở nhiều phiên bản, nhưng cần đối chiếu bản dependency. Việc phát các bucket có chi phí lưu trữ; chọn **SLO boundaries** và cardinality hợp lý. Nếu muốn dùng Prometheus `histogram_quantile`, cần có `_bucket` metrics trong registry thật; **timer count/sum một mình không đủ**.
+This assumes an injected `meterRegistry`. These Micrometer APIs exist across multiple releases, though exact behavior depends on your dependency version. Bucket series carry storage costs; pick sensible **SLO boundaries** and tag cardinality. Prometheus `histogram_quantile` requires `_bucket` series in the registry; **timer `_count` and `_sum` alone are not enough**.
 
-### 18.2. PromQL minh họa
+### 18.2. Illustrative PromQL
 
-Nếu application timer được export với tên `app_mcp_tool_duration_seconds_bucket`, câu truy vấn tính p95 theo tool trong 5 phút:
+Assuming the timer exports as `app_mcp_tool_duration_seconds_bucket`, 5-minute per-tool p95:
 
 ```promql
 histogram_quantile(
@@ -1207,7 +1207,7 @@ histogram_quantile(
 )
 ```
 
-Tốc độ tool calls (dựa trên timer count):
+Tool call rate (from timer count):
 
 ```promql
 sum by (tool) (
@@ -1215,7 +1215,7 @@ sum by (tool) (
 )
 ```
 
-Tỷ lệ lỗi ứng dụng (nếu timer có label `outcome`):
+Application error ratio (when `outcome` tag is attached):
 
 ```promql
 sum(rate(app_mcp_tool_duration_seconds_count{outcome="error"}[5m]))
@@ -1223,76 +1223,76 @@ sum(rate(app_mcp_tool_duration_seconds_count{outcome="error"}[5m]))
 sum(rate(app_mcp_tool_duration_seconds_count[5m]))
 ```
 
-**Caveat:** tên metric có thể đổi theo naming convention của registry và cấu hình Micrometer; dùng đúng series hiện có. Biểu thức chia phải xử lý mẫu số bằng 0, cửa sổ ít sample và metric labels theo thực tế. Không dùng một query PromQL như “bằng chứng Spring AI tự xuất mọi timers”.
+**Caveat:** exported metric names depend on registry naming conventions and Micrometer config; verify actual series names. Division expressions must guard against zero denominators, sparse windows, and real label sets. Never cite a PromQL snippet as “proof Spring AI exports all timers automatically.”
 
-### 18.3. Alert conditions phải có nhiều tín hiệu
+### 18.3. Multi-Signal Alert Conditions
 
-Một alert chỉ dựa trên “p99 lớn hơn X ms” dễ nhiễu nếu quá ít request. Có thể kết hợp:
-- p95/p99 vượt SLO trong 5–15 phút.
-- Có đủ lượng samples.
-- Queue wait tăng và active pool sát max.
-- Dependency error rate/timeout rate tăng.
-- HTTP connection pending vượt mức.
-- Saturation kéo dài qua các instances.
-- Tỷ lệ business errors vs transport errors được tách riêng.
+An alert firing on “p99 > X ms” alone is noisy under low traffic. Combine signals:
+- p95/p99 breaches SLO over 5–15 minutes.
+- Minimum sample volume met.
+- Queue wait rises alongside active pool near max.
+- Dependency error rate or timeout rate climbs.
+- Pending HTTP connections exceed threshold.
+- Saturation persists across instances.
+- Business errors are separated from transport errors.
 
-Cần phân biệt **user-facing SLO** và **hệ thống nội bộ**. Nếu một tool bị từ chối do `403` theo policy, đó là outcome bảo mật đúng, không nên tự đánh dấu là server outage.
+Distinguish **user-facing SLOs** from **internal system health**. A tool blocked with `403` per security policy is a correct security outcome, not a server outage.
 
-### 18.4. Dashboard theo quan hệ nguyên nhân
+### 18.4. Cause-and-Effect Dashboards
 
-Một dashboard hữu ích có các vùng:
-1. Chat end-to-end p50/p95/p99 và thành công.
-2. Model select/final latency + token rate.
-3. MCP tool duration p95/p99 theo connection/tool.
-4. Executor active/pool/queue wait/rejections.
-5. HTTP client pending acquire/TTFB/connect errors.
-6. MCP Server handler duration/concurrency.
-7. Orders API p95/p99/error/429.
-8. Hikari active/idle/pending/acquire/query latency.
-9. JVM CPU/GC/threads/cgroup throttling.
-10. Retry attempts, timeouts, `UNKNOWN` business outcomes.
+A practical operational dashboard includes:
+1. End-to-end chat p50/p95/p99 and success rate.
+2. Model selection/synthesis latency and token rates.
+3. MCP tool duration p95/p99 by connection and tool.
+4. Executor active workers, pool size, queue wait, and rejections.
+5. HTTP client pending acquires, TTFB, and connect errors.
+6. MCP Server handler duration and concurrency.
+7. Orders API p95/p99, error rates, and 429s.
+8. Hikari active, idle, pending, acquire, and query latency.
+9. JVM CPU, GC pauses, threads, and cgroup throttling.
+10. Retry attempts, timeouts, and `UNKNOWN` business outcomes.
 
-Không cần 10 dashboard rời nếu một view tổng hợp có drill-down rõ. Mục đích là **so sánh đồng thời theo cùng time window** để tìm mối liên hệ.
+You do not need 10 separate dashboards if one unified view offers clean drill-downs. The goal is **comparing signals side by side over the exact same time window** to spot causality.
 
-## 19. Kiểm thử tải: đo saturation thay vì chỉ thử một request
+## 19. Load Testing: Measuring Saturation Instead of Single Requests
 
-### 19.1. Thiết kế workload
+### 19.1. Designing Workloads
 
-Một load test phải mô phỏng **tỷ lệ use cases** thực:
-- 70% `lookup_order` đọc nhỏ, dễ cache.
-- 20% `search_orders` trả danh sách có pagination.
-- 10% tool tính toán/báo cáo chậm.
+Load tests should mimic a realistic **use-case mix**:
+- 70% small, cache-friendly read `lookup_order`.
+- 20% paginated list `search_orders`.
+- 10% slower compute/reporting tool.
 
-Các tỷ lệ là **mẫu workshop**, không phải số liệu traffic của doanh nghiệp. Với tool mutation `cancel_order`, dùng backend giả/test và dữ liệu không thật; không tạo hủy đơn production để đo throughput.
+Percentages are **workshop examples**, not universal traffic distributions. For mutations like `cancel_order`, target test backends and synthetic fixtures—never cancel real production orders during load tests.
 
-Cần ghi:
+Record:
 - Arrival rate (requests/s).
 - Target concurrent users.
 - Completion throughput.
-- Error/timeout rate.
-- p50/p95/p99.
-- Mean and peak in-flight.
-- Queue wait, connection acquire wait.
-- Dependency saturation và resource utilization.
-- Fanout tools per chat.
-- Model simulation vs real provider.
+- Error and timeout rates.
+- p50/p95/p99 latencies.
+- Mean and peak in-flight counts.
+- Queue wait and connection acquire wait.
+- Dependency saturation and resource utilization.
+- Tool fan-out per chat turn.
+- Simulated vs. live model provider.
 
-### 19.2. Thử tải theo các bậc và giữ đủ thời gian
+### 19.2. Step Load and Hold Long Enough to Stabilize
 
-Ví dụ mức thử **giả định**, không phải lệnh chạy ngay:
+Hypothetical step schedule (not a ready-to-run command):
 
-| Giai đoạn | Mức tải ví dụ | Quan sát |
+| Phase | Sample Load | What to Observe |
 |---|---|---|
-| Baseline | 5 requests/s | Chi phí mỗi request và correctness |
-| Step 1 | 10 requests/s | Queue/connection wait |
-| Step 2 | 20 requests/s | p95/p99 và throughput |
-| Step 3 | 30 requests/s | Bắt đầu saturation ở đâu |
-| Stress | 40–50 requests/s | Rejections và recovery |
-| Cooldown | 5 requests/s | Hàng đợi có thoát không, memory leak? |
+| Baseline | 5 requests/s | Per-request cost and correctness |
+| Step 1 | 10 requests/s | Queue/connection waits |
+| Step 2 | 20 requests/s | p95/p99 and throughput |
+| Step 3 | 30 requests/s | Where saturation begins |
+| Stress | 40–50 requests/s | Rejections and recovery |
+| Cooldown | 5 requests/s | Queue drain and memory leak checks |
 
-Dùng cùng workload, tool results và model fake để tái lập. Nếu chạy với model provider thật, throughput có thể bị provider rate limit trước khi tới MCP, khiến kết quả **không phản ánh capacity của MCP Server**.
+Keep workloads, tool results, and fake models identical for repeatability. If running against a live model provider, provider rate limits may cap throughput before MCP saturates, making results **unrepresentative of MCP Server capacity**.
 
-### 19.3. k6 script minh họa cho endpoint test
+### 19.3. Illustrative k6 Script for a Test Endpoint
 
 ```javascript
 import http from 'k6/http';
@@ -1319,7 +1319,7 @@ export default function () {
   }
 
   const payload = JSON.stringify({
-    message: 'Tra cứu đơn test DH-1001'
+    message: 'Look up test order DH-1001'
   });
 
   const res = http.post(
@@ -1341,43 +1341,43 @@ export default function () {
 }
 ```
 
-**Đây là ví dụ k6 trên endpoint ứng dụng `/api/assistant/chat` giả định**, không phải MCP `/mcp` wire request. Test đòi test environment, quyền và token thử nghiệm. Các thresholds 2%/1.500 ms là ví dụ, cần thay bằng SLO. Không lưu/in token trong logs hoặc source; không chạy script lên production/đơn hàng thật nếu chưa có kế hoạch và quyền.
+**This k6 script targets a hypothetical `/api/assistant/chat` app endpoint**, not raw MCP `/mcp` wire calls. Running it requires a permitted test environment and test token. The 2% / 1,500 ms thresholds are examples—replace with real SLOs. Never log or commit tokens, and never aim load scripts at production or real customer orders without explicit authorization.
 
-**Quan trọng:** `stages.target` ở ví dụ là số virtual users theo mô hình closed workload, **không trực tiếp là requests/s**. Nếu muốn áp arrival rate xác định, dùng k6 scenarios dạng constant-/ramping-arrival-rate và capacity VUs phù hợp. Khi báo cáo phải phân biệt virtual users với actual RPS đo được.
+**Important:** `stages.target` here sets closed-workload virtual users, **not fixed requests/s**. To enforce exact arrival rates, use k6 `constant-arrival-rate` or `ramping-arrival-rate` executors with sufficient pre-allocated VUs. Reports must distinguish virtual users from actual measured RPS.
 
-### 19.4. Tách model latency khỏi MCP latency trong load test
+### 19.4. Separating Model Latency from MCP Latency in Load Tests
 
-Dùng hai lượt thử:
-- **Test A:** Scripted/Fake ChatModel chọn `lookup_order` cố định và trả final cố định. Mục tiêu đo host/tool/MCP/backend.
-- **Test B:** Provider model thật trong staging, nhỏ hơn và có giới hạn. Mục tiêu đo chất lượng tool selection, provider latency/rate limit và full end-to-end.
+Run two tiers:
+- **Test A:** Scripted/Fake `ChatModel` deterministically picking `lookup_order` and emitting a fixed response. Isolates Host, tools, MCP, and backend.
+- **Test B:** Live provider model in staging at smaller bounded volume. Evaluates tool-selection quality, provider latency/rate limits, and full E2E behavior.
 
-Không lấy capacity trong Test B để kết luận MCP transport nghẽn khi model provider đang `429`.
+Never blame MCP transport saturation when Test B hits `429` limits at the model provider.
 
-### 19.5. Test nên có positive controls
+### 19.5. Include Positive Controls in Tests
 
-Nếu mock tool trả text mà không đi qua MCP, load test có thể báo throughput rất cao nhưng không đo server. Cần assert:
-- `tools/call` thật được gửi.
-- MCP Server counter tăng theo workload.
-- Backend mock/test DB nhận đúng request count.
-- Không có các lời gọi ngoài phạm vi tenant/quyền.
-- Errors và p99 phản ánh toàn bộ tool path.
+If a mocked tool short-circuits inside the Host without crossing MCP, load tests can show blazing throughput while never touching the Server. Assert that:
+- Real `tools/call` traffic was sent.
+- MCP Server counters incremented matching the workload.
+- Mock backend/test DB received the expected request count.
+- Zero calls crossed tenant or permission boundaries.
+- Errors and p99 reflect the complete tool path.
 
-## 20. Fault injection: tạo nghẽn có chủ đích để kiểm công cụ quan sát
+## 20. Fault Injection: Deliberately Creating Bottlenecks to Verify Telemetry
 
-### 20.1. Tạo nghẽn thread pool
+### 20.1. Inducing Thread Pool Saturation
 
-Trong test environment:
-1. Tạo executor với `corePoolSize=2`, `maxPoolSize=2`, queue capacity 4.
-2. Submit tasks blocking có barrier để giữ workers.
-3. Tăng số requests đến khi queue đầy.
-4. Quan sát queue depth/queue wait tăng, rồi rejection.
-5. Xác minh tool failure được trả an toàn, không treo.
-6. Release barrier và xem hệ thống phục hồi.
-7. Đảm bảo không có mutation bị retry trùng.
+In a test environment:
+1. Configure an executor with `corePoolSize=2`, `maxPoolSize=2`, queue capacity 4.
+2. Submit barrier-blocked tasks to pin all workers.
+3. Ramp incoming requests until the queue fills.
+4. Observe queue depth and queue wait climb, followed by rejections.
+5. Verify tool failures return safely without hanging.
+6. Release the barrier and verify clean recovery.
+7. Confirm zero mutations were retried twice.
 
-Không dùng `Thread.sleep(...)` trong production endpoint để giả lập nghẽn. Fault injection phải cô lập vào test fixture, không ảnh hưởng dữ liệu thật.
+Never inject `Thread.sleep(...)` into production endpoints. Keep fault injection strictly isolated to test fixtures without touching real data.
 
-### 20.2. Test JUnit bounded executor
+### 20.2. JUnit Test for a Bounded Executor
 
 ```java
 package example.observability;
@@ -1420,10 +1420,10 @@ class ExecutorSaturationTest {
 
             assertTrue(entered.await(2, TimeUnit.SECONDS));
 
-            // Worker bận; task này chiếm ô queue duy nhất.
+            // Worker busy; this task takes the only queue slot.
             executor.execute(() -> {});
 
-            // Lượt tiếp theo phải bị từ chối.
+            // Next submission must be rejected.
             assertThrows(RuntimeException.class, () ->
                 executor.execute(() -> {})
             );
@@ -1435,295 +1435,295 @@ class ExecutorSaturationTest {
 }
 ```
 
-Ví dụ test trên là **unit/integration test executor Java**, chưa đi qua `ChatClient`/MCP. Với một Spring version, exception có thể là `TaskRejectedException` hay wrapper khác; chỉ yêu cầu một runtime rejection đã được kiểm. Dùng latch giúp xác định worker đang bận; timeout 2 s là guard cho test treo, không phải business timeout chuẩn.
+This is a **unit/integration test for a Java executor**, independent of `ChatClient`/MCP. Depending on your Spring version, the thrown exception may be `TaskRejectedException` or another `RuntimeException` wrapper; assert a verified runtime rejection. Latches confirm the worker is occupied; the 2 s await guards against hung tests, not a business timeout standard.
 
-### 20.3. Inject connection acquisition timeout
+### 20.3. Injecting Connection Acquisition Timeouts
 
-Dựng một test HTTP client pool có capacity thấp và một server chậm:
-- Giữ tất cả connections đang xử lý các requests.
-- Gửi request kế tiếp.
-- Quan sát pending acquire và timeout.
-- Xác nhận không tự phân loại thành `JSON-RPC error`.
-- Nếu request chưa được gửi và có bằng chứng transport, có thể đánh dấu `NOT_SENT_CONFIRMED`.
-- Nếu response timeout sau gửi, side-effecting operation có thể là `UNKNOWN`.
+Set up a test HTTP client pool with low capacity against a slow server:
+- Pin all pooled connections with in-flight requests.
+- Submit an additional request.
+- Observe pending acquires and acquisition timeout.
+- Confirm it is not misclassified as a `JSON-RPC error`.
+- If transport evidence confirms the request never left, classify as `NOT_SENT_CONFIRMED`.
+- If response times out after dispatch, mark side-effecting operations `UNKNOWN`.
 
-**Không dùng một tool mutation thật trong môi trường production để ép pool timeout**.
+**Never force pool timeouts in production using real mutation tools.**
 
-### 20.4. Inject downstream latency
+### 20.4. Injecting Downstream Latency
 
-Giả lập Orders API trả sau 1,5 s trong khi MCP Server CPU thấp:
-- Tool handler span phải kéo dài.
-- Orders API span chiếm phần lớn thời gian.
-- Nếu thread blocking, active threads tăng và queue hình thành.
-- Nếu callback reactive đúng, event loop không nên bị block bởi chờ non-blocking.
-- Khi trả chậm kéo dài, concurrency limiter/retry budget phải hoạt động.
+Simulate Orders API responding after 1.5 s while MCP Server CPU stays low:
+- Tool handler span elongates.
+- Orders API span dominates elapsed time.
+- With blocking threads, active threads climb and queues form.
+- With proper reactive callbacks, event loops remain unblocked during non-blocking waits.
+- Under sustained slow responses, concurrency limiters and retry budgets engage.
 
-Mục tiêu: chứng minh **dependency chậm** là nguyên nhân trước khi tăng server threads.
+Goal: prove **slow dependency** is the root cause before adding server threads.
 
-### 20.5. Inject Hikari pool saturation
+### 20.5. Injecting Hikari Pool Saturation
 
-Trong test DB:
-- Giới hạn pool connection count nhỏ.
-- Tạo transactions/test fixtures giữ connection có kiểm soát.
-- Gửi nhiều queries qua MCP tool.
-- Quan sát `hikaricp.connections.pending` và acquire latency.
-- Phân biệt queue wait của worker với DB pool wait.
-- Release transactions và xem hệ thống phục hồi.
-- Kiểm object-level authorization vẫn đúng khi load cao.
+In a test DB:
+- Set a small DB connection pool limit.
+- Use a barrier inside test transactions to hold connections deliberately.
+- Send concurrent queries through the MCP tool.
+- Observe `hikaricp.connections.pending` and acquire latency climb.
+- Separate worker queue wait from DB pool wait.
+- Release transactions and confirm clean recovery.
+- Verify object-level authorization remains intact under load.
 
-Đừng giữ transaction mở quá lâu trong một test dùng chung database của nhóm; dùng DB riêng/transaction teardown.
+Never hold long-lived transactions on a shared team database; use an isolated test DB and teardown hooks.
 
-### 20.6. Inject server restart sau business commit
+### 20.6. Injecting Server Restart After Business Commit
 
-Với `cancel_order`:
-1. Ghi operation ID/idempotency key trong store bền vững.
-2. Cho backend commit action một lần.
-3. Làm MCP Server mất kết nối trước khi gửi response.
-4. Host quan sát timeout/EOF; outcome `UNKNOWN`.
-5. Reconnect transport nếu cần, refresh catalog/session.
-6. Đối soát theo operation key với backend.
-7. Xác minh result `SUCCEEDED` và **side-effect count = 1**.
-8. Không tự retry mutation với key mới hoặc server khác.
+For `cancel_order`:
+1. Persist an operation ID / idempotency key in durable storage.
+2. Let the backend commit the action once.
+3. Kill or disconnect the MCP Server before it sends the response.
+4. Host observes timeout/EOF and records `UNKNOWN`.
+5. Reconnect transport as needed and refresh catalog/session.
+6. Reconcile status with the backend by operation key.
+7. Confirm final status `SUCCEEDED` and **side-effect count = 1**.
+8. Never auto-retry the mutation under a fresh key or against another server.
 
-**Tuning performance không được phá tính đúng nghiệp vụ.** Retry để cải thiện availability mà tạo hai lần hoàn tiền là regression nghiêm trọng.
+**Performance tuning must never break business correctness.** Retrying to boost availability while issuing duplicate refunds is a severe regression.
 
-## 21. Phân tích ba tình huống bằng bảng số liệu giả định
+## 21. Analyzing Three Incidents Using Hypothetical Metric Tables
 
-### 21.1. Ca A — nghẽn thread pool của MCP Server
+### 21.1. Case A — MCP Server Thread Pool Saturation
 
-| Signal | Bình thường | Khi lỗi |
+| Signal | Normal | During Incident |
 |---|---:|---:|
-| Tool p95 | 250 ms | 2.300 ms |
-| Queue wait p95 | 5 ms | 1.700 ms |
+| Tool p95 | 250 ms | 2,300 ms |
+| Queue wait p95 | 5 ms | 1,700 ms |
 | Active workers | 4/16 | 16/16 |
 | Queue depth | 0 | 30/32 |
 | HTTP acquire p95 | 5 ms | 7 ms |
 | Orders API p95 | 180 ms | 210 ms |
 | DB pending | 0 | 0 |
 
-**Giả thuyết ưu tiên:** workers/queue bị saturation; Orders API và network gần như bình thường.
+**Primary hypothesis:** workers and queue are saturated while Orders API and network remain healthy.
 
-**Điều cần kiểm tiếp:** vì sao workers giữ lâu? Thread dumps có chờ IO/lock, sync tool callback chạy trên pool đúng không, serialization có kéo dài không, arrival rate có vượt capacity hay không.
+**Next checks:** why are workers held so long? Inspect thread dumps for I/O or lock waits, verify sync tool callbacks use the right pool, check serialization times, and check whether arrival rates exceeded capacity.
 
-**Sửa thử nghiệm:** giảm thời gian giữ worker hoặc chuyển blocking IO đúng scheduler, giới hạn fanout, điều chỉnh pool/queue trong phạm vi backend capacity.
+**Trial fixes:** shorten worker hold times or offload blocking I/O onto the right scheduler, cap fan-out, and tune pool/queue sizes within backend capacity.
 
-**Không làm:** tăng timeout lên 30 s mà không đo queue wait.
+**Do not:** raise timeouts to 30 s without measuring queue wait.
 
-### 21.2. Ca B — nghẽn HTTP connection pool ở host
+### 21.2. Case B — Host HTTP Connection Pool Saturation
 
-| Signal | Bình thường | Khi lỗi |
+| Signal | Normal | During Incident |
 |---|---:|---:|
-| Tool p95 | 250 ms | 1.500 ms |
+| Tool p95 | 250 ms | 1,500 ms |
 | Host executor queue p95 | 3 ms | 5 ms |
 | HTTP pending acquire | 0 | 70 |
-| HTTP acquire p95 | 2 ms | 1.050 ms |
+| HTTP acquire p95 | 2 ms | 1,050 ms |
 | MCP Server handler p95 | 170 ms | 180 ms |
 | Orders API p95 | 130 ms | 140 ms |
-| HTTP request errors | 0,2% | 4,0% |
+| HTTP request errors | 0.2% | 4.0% |
 
-**Giả thuyết ưu tiên:** connection pool/acquisition là điểm nghẽn trước khi server nhận request.
+**Primary hypothesis:** connection pool acquisition is bottlenecking before requests ever reach the server.
 
-**Điều cần kiểm:** response bodies có được tiêu thụ/đóng không; có long-lived streams hay pool shared giữa các destinations; HTTP2 multiplexing; max pending/acquire timeouts; server quota và khả năng mở thêm connections.
+**Next checks:** verify response bodies are consumed/closed; check for long-lived streams or unintended pool sharing across destinations; inspect HTTP/2 multiplexing; check max pending/acquire timeouts; verify server quotas allow more connections.
 
-**Sửa thử nghiệm:** xử lý connection leak, điều chỉnh pool đúng client/connection, bounded concurrency theo server. Nếu chỉ tăng pool mà backend quá tải, lỗi có thể chuyển xuống server.
+**Trial fixes:** plug connection leaks, tune pools on the actual client/connection instance, and bound concurrency to server limits. Raising pool size against an already overloaded backend merely pushes failures downstream.
 
-### 21.3. Ca C — Orders DB pool cạn
+### 21.3. Case C — Orders DB Pool Exhaustion
 
-| Signal | Bình thường | Khi lỗi |
+| Signal | Normal | During Incident |
 |---|---:|---:|
-| Tool p95 | 250 ms | 3.100 ms |
+| Tool p95 | 250 ms | 3,100 ms |
 | Queue wait p95 | 5 ms | 400 ms |
-| MCP Server handler p95 | 220 ms | 2.500 ms |
-| Orders API p95 | 160 ms | 2.400 ms |
-| DB acquire p95 | 3 ms | 1.900 ms |
+| MCP Server handler p95 | 220 ms | 2,500 ms |
+| Orders API p95 | 160 ms | 2,400 ms |
+| DB acquire p95 | 3 ms | 1,900 ms |
 | Hikari active | 5/20 | 20/20 |
 | Hikari pending | 0 | 45 |
 | Query execution p95 | 80 ms | 95 ms |
 
-**Giả thuyết ưu tiên:** thiếu DB connections hoặc transactions giữ connection quá lâu; query runtime bản thân gần như không tăng.
+**Primary hypothesis:** DB connection starvation or transactions holding connections too long; actual SQL execution barely slowed.
 
-**Điều cần kiểm:** transaction scope, long-running locks, số application pods × pool size, database max connections, blocking calls bên trong transaction. Nếu tăng pool 20→40 trên mỗi pod, database có đủ capacity không?
+**Next checks:** inspect transaction scopes, long-held locks, `pod count × pool size` vs. DB max connections, and blocking HTTP/model calls inside DB transactions. Before raising pool size from 20 to 40 per pod, verify the database can handle it.
 
-**Sửa thử nghiệm:** rút ngắn transaction, tránh giữ DB connection trong khi chờ HTTP/model, tối ưu pool sizing giữa nhiều pods, giới hạn concurrency. Tăng MCP Server threads lúc này có thể làm DB pending lớn hơn.
+**Trial fixes:** shorten transactions, never hold DB connections across HTTP or model calls, tune pool sizing across pods, and bound concurrency. Growing MCP Server threads here only piles more waiters onto DB pending.
 
-## 22. Những sai lầm quan sát và tối ưu phổ biến
+## 22. Common Observability and Optimization Pitfalls
 
-### 22.1. “CPU thấp nên không có nghẽn”
+### 22.1. “CPU Is Low, So There Is No Bottleneck”
 
-Sai. IO-bound tool có thể giữ rất nhiều platform threads và connection dù CPU thấp. Hãy kiểm queue wait, thread states và connection pools.
+False. I/O-bound tools can occupy every platform thread and connection at low CPU. Check queue waits, thread states, and connection pools.
 
-### 22.2. “Tăng maxPoolSize luôn tăng throughput”
+### 22.2. “Raising `maxPoolSize` Always Boosts Throughput”
 
-Sai. Nếu queue unbounded, executor có thể không tạo thêm workers như mong muốn. Nếu backend đã saturation, tăng workers còn làm pressure lớn hơn.
+False. With an unbounded queue, the executor may never spawn extra workers. When the backend is saturated, adding workers increases contention and pressure.
 
-### 22.3. “Một HTTP 200 là thành công”
+### 22.3. “HTTP 200 Means Success”
 
-Sai. MCP có thể trả JSON-RPC `result` với `CallToolResult.isError=true`; nghiệp vụ thất bại. Ngược lại JSON-RPC `error` và HTTP transport errors là các lớp khác.
+False. MCP can return a JSON-RPC `result` with `CallToolResult.isError=true`—a business failure. JSON-RPC `error` and HTTP transport errors are distinct failure layers too.
 
-### 22.4. “Timeout nghĩa là request không tới server”
+### 22.4. “Timeout Means the Request Never Reached the Server”
 
-Sai. Read timeout hoặc HTTP `504` có thể xảy ra **sau khi backend commit**. Với mutation phải đối soát.
+False. Read timeouts and HTTP `504`s can happen **after the backend committed**. Mutations require reconciliation.
 
-### 22.5. “Prometheus có app_mcp_tool_duration là đã bao phủ toàn chat”
+### 22.5. “Prometheus Has `app_mcp_tool_duration`, So All Chat Is Covered”
 
-Sai. Tool timer thường chỉ đo handler; model, queue, network và final answer cần phép đo riêng.
+False. A tool timer normally wraps only the handler; model calls, queues, network, and final synthesis require separate metrics.
 
-### 22.6. “Đặt tag traceId/orderId/userId giúp lọc metrics tốt hơn”
+### 22.6. “Tagging `traceId`/`orderId`/`userId` Makes Filtering Easier”
 
-Sai về chi phí/cardinality và nguy cơ riêng tư. Dùng tags low-cardinality cho metrics; correlation IDs ở traces/logs được bảo vệ.
+Wrong for cost, cardinality, and privacy. Keep metric tags low-cardinality; put correlation IDs in protected traces and logs.
 
-### 22.7. “Chỉ cần log thời gian method”
+### 22.7. “Logging Method Execution Time Is Enough”
 
-Sai. Queue wait, connection acquisition và GC/timing ngoài method có thể chiếm p99. Đo boundary và critical path.
+False. Queue waits, connection acquisition, and GC outside the method often dominate p99. Measure boundary-to-boundary and critical paths.
 
-### 22.8. “Tăng mọi timeout sẽ làm dịch vụ đáng tin hơn”
+### 22.8. “Raising Every Timeout Makes Services More Reliable”
 
-Sai. Nó có thể giữ threads/connections lâu, làm timeout hiếm hơn nhưng tail latency và resource pressure nặng hơn.
+False. It holds threads and connections longer, hiding timeouts while worsening tail latency and resource exhaustion.
 
-### 22.9. “WebFlux luôn non-blocking”
+### 22.9. “WebFlux Is Always Non-Blocking”
 
-Sai. Một `block()`/JDBC/Thread.sleep trong event loop vẫn có thể nghẽn toàn bộ event loop. Phải kiểm path thực tế.
+False. One `.block()`, JDBC call, or `Thread.sleep` on an event loop stalls the entire loop. Verify actual runtime paths.
 
-### 22.10. “Virtual threads giải quyết giới hạn database”
+### 22.10. “Virtual Threads Fix Database Limits”
 
-Sai. Virtual threads giúp xử lý blocking thread efficiency, không tạo thêm DB connections hoặc quota downstream.
+False. Virtual threads optimize blocking-thread efficiency; they never add DB connections or raise downstream quotas.
 
-### 22.11. “MCP Client HTTP config cũng chỉnh Orders API HTTP pool”
+### 22.11. “MCP Client HTTP Config Also Tunes the Orders API HTTP Pool”
 
-Không mặc định. MCP transport và downstream Orders API có thể dùng hai client instances, pool implementations và timeouts khác nhau.
+Not by default. MCP transport and downstream Orders API often use separate client instances, pool implementations, and timeouts.
 
-### 22.12. “Connection reset là server restart”
+### 22.12. “Connection Reset Means the Server Restarted”
 
-Không đủ bằng chứng. Proxy, firewall, idle timeout, TLS, application deploy hoặc client resource leak đều có thể gây reset.
+Insufficient evidence. Proxies, firewalls, idle timeouts, TLS, deploys, and client leaks all cause resets.
 
-### 22.13. “Nhìn trung bình p95 giữa các pods là p95 toàn hệ thống”
+### 22.13. “Averaging Pod p95s Gives System-Wide p95”
 
-Sai. Phải hợp nhất histograms/buckets/observations, không trung bình quantiles của các instances.
+False. Aggregate histogram buckets/observations instead of averaging per-instance quantiles.
 
-### 22.14. “Retry để khắc phục saturation”
+### 22.14. “Retry Fixes Saturation”
 
-Không mặc định. Khi dependency đang quá tải, retry không giới hạn có thể khuếch đại traffic. Với side effects còn có rủi ro lặp nghiệp vụ.
+Not by default. Against an overloaded dependency, unbounded retries amplify traffic—and risk duplicate mutations.
 
-### 22.15. “Dùng server khác cùng tên tool khi một server chậm”
+### 22.15. “Fail Over to Another Server Sharing the Same Tool Name When Slow”
 
-Sai nếu không có failover contract. Tool name không chứng minh cùng backend, tenant, authorization hoặc idempotency store.
+Unsafe without an explicit failover contract. Matching tool names do not guarantee identical backends, tenants, authorization, or idempotency stores.
 
 
-## 23. Ma trận kiểm thử nghẽn và bằng chứng cần thu
+## 23. Bottleneck Test Matrix and Required Evidence
 
-Bảng dưới là **kế hoạch test**, không phải kết quả đã chạy. Mỗi trường hợp cần ghi phiên bản Spring AI/MCP SDK, transport, mức tải, test environment, dependency configuration và bằng chứng quan sát (metrics, traces, backend state, thread dump nếu cần).
+The table below is a **test plan**, not executed results. For every case, record Spring AI/MCP SDK versions, transport, load level, test environment, dependency settings, and observed evidence (metrics, traces, backend state, and thread dumps if needed).
 
-### 23.1. Thread pool và scheduler
+### 23.1. Thread Pools and Schedulers
 
-| Mã | Tình huống | Tín hiệu cần chứng minh |
+| Code | Scenario | Evidence Required |
 |---|---|---|
-| TP01 | Chạy tool bình thường với tải thấp | Queue wait thấp, handler đo đúng |
-| TP02 | Cố định core/max pool nhỏ rồi tăng arrival rate | Active sát max, queue tăng |
-| TP03 | Bounded queue đầy | Rejection được ghi và trả lỗi an toàn |
-| TP04 | Unbounded queue khi tải quá capacity | Queue tăng, không ảo tưởng tăng maxPool |
-| TP05 | Workers blocked ở HTTP downstream | CPU thấp nhưng active cao/queue tăng |
-| TP06 | Workers blocked ở Hikari acquisition | Thread dump + DB pending cùng tăng |
-| TP07 | CPU-bound tool với nhiều requests | CPU/GC/active threads cùng đo |
-| TP08 | `CallerRunsPolicy` gọi từ event loop | Phát hiện risk blocking, không dùng production |
-| TP09 | Reactive handler cố tình `block()` trong test | Event loop delay tăng, test phát hiện |
-| TP10 | Chuyển blocking handler sang bounded scheduler | Event loop không còn bị giữ lâu |
-| TP11 | Virtual threads được bật theo config | Không nhầm với downstream connection capacity |
-| TP12 | Executor bean không được dùng bởi tool | Gauge 0 nhưng traces xác nhận tool đi nơi khác |
-| TP13 | Task bị hủy trước khi chạy | Queue/in-flight counters không bị rò |
-| TP14 | Thread pool shutdown trong lúc xử lý | Không mất audit/outcome, cleanup đúng |
-| TP15 | Hai tenant cùng gửi công việc lớn | Per-tenant fairness/quota theo policy |
+| TP01 | Normal tool calls at low load | Low queue wait; handler measured cleanly |
+| TP02 | Small fixed core/max pool, rising arrival rate | Active hits max; queue grows |
+| TP03 | Bounded queue fills | Rejections recorded and safe error returned |
+| TP04 | Unbounded queue above capacity | Queue grows endlessly; `maxPoolSize` never reached |
+| TP05 | Workers blocked on downstream HTTP | Low CPU yet high active threads / growing queue |
+| TP06 | Workers blocked on Hikari acquisition | Thread dumps + DB pending climb together |
+| TP07 | CPU-bound tool under concurrent load | CPU, GC, and active threads measured together |
+| TP08 | `CallerRunsPolicy` triggered from event loop | Blocking risk caught; never used in prod |
+| TP09 | Reactive handler intentionally calls `block()` in test | Event-loop delay spikes; caught by test |
+| TP10 | Blocking handler offloaded to bounded scheduler | Event loop no longer stalls |
+| TP11 | Virtual threads enabled by config | Not confused with downstream connection capacity |
+| TP12 | Executor bean unused by actual tool path | Gauge reads 0 while traces prove tool ran elsewhere |
+| TP13 | Task cancelled before execution starts | Queue/in-flight gauges never leak |
+| TP14 | Pool shuts down mid-flight | No lost audits/outcomes; clean teardown |
+| TP15 | Two tenants send heavy bursts simultaneously | Per-tenant fairness/quotas enforced per policy |
 
-### 23.2. Network, transport và connection pool
+### 23.2. Network, Transport, and Connection Pools
 
-| Mã | Tình huống | Tín hiệu cần chứng minh |
+| Code | Scenario | Evidence Required |
 |---|---|---|
-| NW01 | Connection reuse ở tải thấp | DNS/TCP/TLS không lặp không cần thiết |
-| NW02 | HTTP connection pool saturated | Pending acquire và acquire p95 tăng |
-| NW03 | HTTP response body không được release trong test | Leak/pending được phát hiện |
-| NW04 | HTTP/2 multiplexing hoạt động | Không suy một request/một connection |
-| NW05 | DNS lookup chậm | DNS phase tăng, không đổ lỗi query |
-| NW06 | TCP connect timeout | Phân loại connect error, không parse thành MCP error |
-| NW07 | TLS handshake mismatch | Fail closed, không tắt certificate verify |
-| NW08 | Reverse proxy tăng TTFB | So client/server spans và gateway metrics |
-| NW09 | Streamable HTTP session hết hạn | Reinitialize đúng version, không retry mutation mù |
-| NW10 | Stream/SSE bị cắt sau khi tool xử lý | Kết quả chưa xác minh, đối soát nếu side effect |
-| NW11 | HTTP 401/403 khi gọi MCP | Phân loại auth khác network saturation |
-| NW12 | HTTP 429 từ MCP Server | Tôn trọng policy/quota và deadline |
-| NW13 | stdio child process CPU cao | Child metrics tăng, HTTP host pool không liên quan |
-| NW14 | stdio stdout bị trộn log thường | Framing lỗi và log chuyển stderr |
-| NW15 | stdio process crash giữa tool call | Không coi restart là rollback |
+| NW01 | Connection reuse at steady load | DNS/TCP/TLS do not repeat unnecessarily |
+| NW02 | HTTP connection pool saturated | Pending acquires and acquire p95 climb |
+| NW03 | HTTP response body left unclosed in test | Leak/pending count caught cleanly |
+| NW04 | HTTP/2 multiplexing active | One-request-per-connection assumption avoided |
+| NW05 | Slow DNS lookups | DNS phase climbs; not misattributed to queries |
+| NW06 | TCP connect timeout | Classified as connect error, not MCP error |
+| NW07 | TLS handshake mismatch | Fails closed; certificate verification stays enabled |
+| NW08 | Reverse proxy inflates TTFB | Client vs. server spans and gateway metrics compared |
+| NW09 | Streamable HTTP session expires | Re-initializes cleanly per version; no blind mutation retry |
+| NW10 | Stream/SSE drops after tool processing | Marked unverified; reconciled if side effects exist |
+| NW11 | HTTP 401/403 calling MCP | Classified as auth failure, not network saturation |
+| NW12 | HTTP 429 from MCP Server | Policy, quota, and deadlines respected |
+| NW13 | `stdio` child process CPU high | Child metrics spike; Host HTTP pool unaffected |
+| NW14 | `stdio` stdout corrupted by plain logs | Framing error caught; logs moved to stderr |
+| NW15 | `stdio` process crashes mid-tool-call | Restart never treated as rollback |
 
-### 23.3. Dịch vụ phụ thuộc và data layer
+### 23.3. Dependent Services and Data Layer
 
-| Mã | Tình huống | Tín hiệu cần chứng minh |
+| Code | Scenario | Evidence Required |
 |---|---|---|
-| DP01 | Orders API nhanh, MCP handler chậm | Phân biệt server queue/auth/serialization |
-| DP02 | Orders API cố tình delay | Downstream span chiếm phần lớn critical path |
-| DP03 | Downstream trả 429 | Không retry khuếch đại vượt quota |
-| DP04 | Downstream trả 503 | Circuit breaker/backoff theo ranh giới |
-| DP05 | Hikari connection pool cạn | Active=max, pending/acquire latency tăng |
-| DP06 | SQL query chậm do thiếu index (test DB) | Query execution span tăng |
-| DP07 | DB lock contention | Lock wait/transaction timing tăng |
-| DP08 | Transaction giữ connection khi chờ HTTP | Tìm giữ connection không cần thiết |
-| DP09 | Nhiều app pods × Hikari max pool | Tổng DB connections không vượt capacity |
-| DP10 | JWKS refresh/network introspection chậm | Auth dependency được đo riêng |
-| DP11 | JWT sai audience/issuer | Bị từ chối, không giảm security để tăng tốc |
-| DP12 | Model inference lượt đầu chậm | Model select span tăng, tool span ổn |
-| DP13 | Model final inference chậm | Model final span tăng, không nhầm MCP |
-| DP14 | Context/tool schema quá lớn | Model latency, token usage và payload đo được |
+| DP01 | Orders API fast, MCP handler slow | Isolates server queue, auth, or serialization |
+| DP02 | Orders API intentionally delayed | Downstream span dominates critical path |
+| DP03 | Downstream returns 429 | Retries do not amplify past quota |
+| DP04 | Downstream returns 503 | Circuit breaker/backoff acts at right boundary |
+| DP05 | Hikari connection pool exhausted | Active=max; pending/acquire latency climbs |
+| DP06 | Slow SQL query from missing index (test DB) | Query execution span climbs |
+| DP07 | DB lock contention | Lock wait and transaction durations climb |
+| DP08 | Transaction holds DB connection while awaiting HTTP | Unnecessary connection pinning surfaced |
+| DP09 | Multiple pods × Hikari max pool | Total DB connections stay within DB capacity |
+| DP10 | Slow JWKS refresh / network introspection | Auth dependency timed separately |
+| DP11 | JWT has wrong audience/issuer | Rejected without weakening security for speed |
+| DP12 | First model inference slow | Model selection span rises while tool span stays steady |
+| DP13 | Final model inference slow | Model final span rises; not blamed on MCP |
+| DP14 | Oversized context / tool schema | Model latency, token usage, and payload measured |
 
-### 23.4. Observability và thống kê
+### 23.4. Observability and Statistics
 
-| Mã | Tình huống | Tín hiệu cần chứng minh |
+| Code | Scenario | Evidence Required |
 |---|---|---|
-| OB01 | Một tool handler có Timer.Sample | Timer count/duration tăng đúng |
-| OB02 | Queue trước handler tăng nhưng handler nhanh | Có queue wait metric độc lập |
-| OB03 | Một callback chạy hai lần | Count và trace cho thấy duplicate |
-| OB04 | `isError=true` với HTTP 200 | Không tính thành business success |
-| OB05 | JSON-RPC error khác HTTP timeout | Error categories độc lập |
-| OB06 | Metric chứa userId/orderId làm label | Cardinality policy chặn |
-| OB07 | Raw prompt/token xuất hiện trong trace | Security check FAIL; sanitize |
-| OB08 | Distributed trace thiếu MCP Server span | Ghi rõ propagation gap |
-| OB09 | Trace spans song song | Critical path không tính bằng tổng child durations |
-| OB10 | Sampling thấp bỏ sót sự cố p99 | Histogram/sampling plan đủ bằng chứng |
-| OB11 | Mỗi pod có p95 khác nhau | Tính quantile tổng từ histogram, không trung bình p95 |
-| OB12 | Agent/tool metrics tự instrumentation trùng | Không double-count cùng một boundary |
+| OB01 | Tool handler wrapped in `Timer.Sample` | Timer count/duration increments accurately |
+| OB02 | Pre-handler queue grows while handler stays fast | Independent queue-wait metric reflects it |
+| OB03 | One callback executes twice | Counts and traces reveal duplication |
+| OB04 | `isError=true` with HTTP 200 | Never counted as business success |
+| OB05 | JSON-RPC error vs. HTTP timeout | Error categories remain distinct |
+| OB06 | Metric uses `userId`/`orderId` as label | Blocked by cardinality policy |
+| OB07 | Raw prompt/token appears in trace | Security check FAILS; sanitize |
+| OB08 | Distributed trace lacks MCP Server span | Propagation gap documented explicitly |
+| OB09 | Parallel trace spans | Critical path never summed from child durations |
+| OB10 | Low sampling misses a p99 spike | Histograms/sampling plan still provide evidence |
+| OB11 | Pods report different p95 values | Cluster quantile computed from histograms, never averaged |
+| OB12 | Agent and custom tool metrics overlap | No double counting on the same boundary |
 
-### 23.5. Resilience, tải và tính đúng nghiệp vụ
+### 23.5. Resilience, Load, and Business Correctness
 
-| Mã | Tình huống | Tín hiệu cần chứng minh |
+| Code | Scenario | Evidence Required |
 |---|---|---|
-| RL01 | Ramp load từ thấp đến cao | Saturation point có bằng chứng |
-| RL02 | Tải cao kéo dài | Queue không tăng vô hạn khi đã bounded |
-| RL03 | Giảm tải sau stress | Queue/latency phục hồi, không leak |
-| RL04 | Retry 2 lần ở 50 req/s | Metrics thấy traffic amplification |
-| RL05 | Timeout connect trước khi gửi | Phân loại đúng request dispatch evidence |
-| RL06 | Timeout sau `cancel_order` commit | Outcome `UNKNOWN` rồi reconcile |
-| RL07 | Retry mutation với idempotency key cũ | Backend chỉ có một side effect |
-| RL08 | Retry cùng key nhưng payload khác | Backend từ chối fingerprint mismatch |
-| RL09 | Downstream policy từ chối | Không dùng token/admin fallback |
-| RL10 | Quyền requester bị thu hồi trước dispatch | Chặn action dù callback còn được đăng ký |
-| RL11 | Load test bằng fake model | Chứng minh đã thật sự đi qua MCP Server |
-| RL12 | Load test dùng model thật và bị 429 | Phân biệt provider quota với MCP capacity |
-| RL13 | Hai MCP Servers cùng tool name | Không failover nhầm server khi nghẽn |
-| RL14 | Thay executor max size trong test | So sánh p99, queue, DB pending, errors trước/sau |
-| RL15 | Reconnect storm sau server restart | Backoff/jitter + single-flight reconnect |
-| RL16 | MCP SDK upgrade | Metric names và callback execution được kiểm lại |
+| RL01 | Ramp load from low to high | Saturation point empirically established |
+| RL02 | Sustained high load | Bounded queues stabilize without unbounded growth |
+| RL03 | Load drops after stress | Queues and latency recover; no leaks |
+| RL04 | 2 retries at 50 req/s | Metrics reflect traffic amplification |
+| RL05 | Connect timeout before dispatch | Classified accurately using dispatch evidence |
+| RL06 | Timeout after `cancel_order` commits | Marked `UNKNOWN`, then reconciled |
+| RL07 | Mutation retried with existing idempotency key | Backend records exactly one side effect |
+| RL08 | Same key retried with different payload | Backend rejects fingerprint mismatch |
+| RL09 | Downstream policy denies | No admin-token fallback |
+| RL10 | Requester permission revoked before dispatch | Blocked even if callback stays registered |
+| RL11 | Load test using fake model | Verified traffic actually crossed MCP Server |
+| RL12 | Load test using real model hits 429 | Provider quota separated from MCP capacity |
+| RL13 | Two MCP Servers share tool name | Never fails over to wrong server under saturation |
+| RL14 | Executor max size changed in test | Before/after p99, queue, DB pending, and errors compared |
+| RL15 | Reconnect storm after server restart | Backoff/jitter + single-flight reconnects |
+| RL16 | MCP SDK upgrade | Metric names and callback execution re-verified |
 
-### 23.6. Chấm kết quả test
+### 23.6. Grading Test Outcomes
 
-Không chỉ ghi “PASS vì API trả 200”. Mỗi test nên ghi:
-- **Điều kiện ban đầu**: concurrency, RPS, pool sizes, protocol/SDK version.
-- **Fault injection point**: trước enqueue, lúc acquire connection, trước/ sau DB commit.
-- **Observations**: timer, counter, gauge, traces và CPU/GC.
-- **Expected behavior**: queue bounded, HTTP response shape, denial, retry behavior.
-- **Business outcome**: side effect count, idempotency key, authorization.
-- **Exit criteria**: đúng SLO, không mất quyền, không duplicate side effects.
-- **Status**: PASS, FAIL, NOT_RUN hoặc SKIPPED_WITH_REASON.
+Never write “PASS because API returned 200.” Every test record should capture:
+- **Initial conditions**: concurrency, RPS, pool sizes, protocol/SDK versions.
+- **Fault injection point**: pre-enqueue, connection acquire, pre/post DB commit.
+- **Observations**: timers, counters, gauges, traces, and CPU/GC.
+- **Expected behavior**: bounded queues, HTTP response shape, denials, retry behavior.
+- **Business outcome**: side-effect count, idempotency key, authorization.
+- **Exit criteria**: meets SLOs, preserves permissions, zero duplicate side effects.
+- **Status**: `PASS`, `FAIL`, `NOT_RUN`, or `SKIPPED_WITH_REASON`.
 
-## 24. Thực hành: xác định nút nghẽn của lookup_order
+## 24. Hands-On Lab: Pinpointing the Bottleneck in `lookup_order`
 
-### 24.1. Kiến trúc bài lab
+### 24.1. Lab Architecture
 
 ```mermaid
 flowchart LR
@@ -1739,224 +1739,224 @@ flowchart LR
     OBS --> DASH[Grafana / Trace Backend]
 ```
 
-Dùng **fake ChatModel** để kiểm soát số lần gọi tool và không để model provider chiếm latency. MCP Server/Client vẫn phải chạy trên **transport được kiểm thử**; test không được chỉ mock toàn bộ `ToolCallback` rồi tuyên bố đã đo MCP performance.
+Use a **fake `ChatModel`** to control tool-call counts and stop model provider latency from masking MCP. The MCP Server and Client must still communicate over a **real tested transport**; never mock out `ToolCallback` entirely and claim you measured MCP performance.
 
-### 24.2. Chuẩn bị
+### 24.2. Setup
 
-1. Khóa Spring Boot/Spring AI BOM, MCP Java SDK, JDK và protocol version.
-2. Chọn một transport `stdio` hoặc Streamable HTTP; nếu ứng dụng dùng cả hai, lặp lại test cho cả hai.
-3. Dựng backend `lookup_order` trong môi trường test có dữ liệu fixture, không dùng production orders.
-4. Cấu hình `ChatClient` với scripted/fake model luôn gọi `lookup_order("DH-1001")` một lần rồi trả final.
-5. Xác nhận MCP Server có `lookup_order` trong `tools/list` và inputSchema đúng.
-6. Thêm timer ở host callback, server handler, Orders API, DB query.
-7. Thêm gauges executor active/queue và HTTP pending/DB pending theo client/pool thực.
-8. Kích hoạt tracing phù hợp; không gửi token hoặc raw order data vào spans.
-9. Chạy smoke request và assert **MCP Server backend counter = 1**.
-10. Chạy các mức tải thấp, trung bình và cao; thu kết quả ít nhất một window đủ sample cho p95/p99.
+1. Pin Spring Boot/Spring AI BOM, MCP Java SDK, JDK, and protocol versions.
+2. Pick `stdio` or Streamable HTTP; if your app uses both, repeat tests for both.
+3. Stand up a test `lookup_order` backend with synthetic fixtures—never production orders.
+4. Configure `ChatClient` with a scripted/fake model that always calls `lookup_order("DH-1001")` once and returns a final answer.
+5. Verify the MCP Server exposes `lookup_order` in `tools/list` with the right `inputSchema`.
+6. Add timers at Host callback, Server handler, Orders API, and DB queries.
+7. Add gauges for active/queued executor work and pending HTTP/DB connections on the real clients/pools.
+8. Enable tracing safely; keep tokens and raw order data out of spans.
+9. Run a smoke request and assert **MCP Server backend counter = 1**.
+10. Run low, medium, and high load levels with windows holding enough samples for p95/p99.
 
-### 24.3. Bài A — giả lập worker pool nghẽn
+### 24.3. Exercise A — Simulating Worker Pool Saturation
 
-1. Chọn một blocking tool executor **thực sự được dùng**, giới hạn core/max nhỏ ở test.
-2. Đặt backend delay có kiểm soát.
-3. Tăng arrival rate để queue dần đầy.
-4. Đo `queueWait` và `workTime` riêng.
-5. Tìm rejection threshold.
-6. Chứng minh khi giảm delay backend hoặc tăng concurrency hợp lý thì queue wait thay đổi.
-7. Nếu tăng threads làm DB pending tăng, ghi nhận đó là bottleneck dịch chuyển, không coi là tối ưu thành công.
+1. Pick the blocking tool executor **actually in use** and cap core/max low for the test.
+2. Configure a controlled backend delay.
+3. Increase arrival rate so the queue gradually fills.
+4. Measure `queueWait` and `workTime` separately.
+5. Locate the rejection threshold.
+6. Show how reducing backend delay or raising concurrency shifts queue wait.
+7. If adding threads pushes DB pending up, note that the bottleneck shifted rather than declaring optimization success.
 
-**Kết quả mong đợi:** thấy rõ queue wait trước handler tăng, có bounded rejection, và không mất audit/authorization.
+**Expected outcome:** pre-handler queue wait climbs visibly, bounded rejections trigger cleanly, and audit/authorization remain intact.
 
-### 24.4. Bài B — giả lập HTTP pool nghẽn
+### 24.4. Exercise B — Simulating HTTP Pool Saturation
 
-1. Dùng HTTP transport test đã được khóa với pool size nhỏ.
-2. Tạo nhiều read-only tool calls song song.
-3. Đo pending acquire, acquire timeout và HTTP response latency.
-4. Xem MCP Server handler vẫn nhanh nhưng host tool timer kéo dài.
-5. Kiểm response bodies được consume/release.
-6. Thay pool size hoặc concurrency, so sánh queue wait.
-7. Không cho test dùng sai server/endpoint hoặc tắt TLS verification để dễ PASS.
+1. Use the pinned HTTP test transport with a small pool size.
+2. Fire parallel read-only tool calls.
+3. Measure pending acquires, acquire timeouts, and HTTP response latency.
+4. Observe the MCP Server handler staying fast while the Host tool timer climbs.
+5. Verify response bodies are consumed and released.
+6. Vary pool size or concurrency and compare queue waits.
+7. Never let tests point at the wrong server/endpoint or disable TLS verification to pass.
 
-**Kết quả mong đợi:** có bằng chứng rằng nghẽn nằm **trước server** trong connection acquisition, không phải backend query.
+**Expected outcome:** evidence proves the bottleneck sits **upstream of the server** in connection acquisition, not backend queries.
 
-### 24.5. Bài C — giả lập DB pool nghẽn
+### 24.5. Exercise C — Simulating DB Pool Saturation
 
-1. MCP Server gọi Orders API test.
-2. Backend dùng một Hikari pool nhỏ; giới hạn DB concurrency trong môi trường cô lập.
-3. Có barrier để một số transactions giữ connection.
-4. Tăng số `lookup_order` requests.
-5. Đo Hikari pending/acquire và query execution riêng.
-6. Chứng minh acquire tăng mạnh trong khi query time gần như không tăng.
-7. Giảm thời gian giữ transaction hoặc giới hạn callers rồi đo lại.
-8. So sánh total latency, tool p99 và kết quả business.
+1. Have the MCP Server call the test Orders API.
+2. Give the backend a small Hikari pool and cap DB concurrency in an isolated test environment.
+3. Use a barrier so a few transactions deliberately hold connections.
+4. Ramp `lookup_order` requests.
+5. Measure Hikari pending/acquire and query execution separately.
+6. Show acquire wait spiking while query execution time stays nearly flat.
+7. Shorten transaction hold times or cap callers, then re-measure.
+8. Compare total latency, tool p99, and business outcomes.
 
-**Kết quả mong đợi:** chứng minh nguyên nhân nằm ở database connection wait; tăng MCP threads không giải quyết tận gốc.
+**Expected outcome:** proves root cause sits in database connection waits; raising MCP threads fails to fix it.
 
-### 24.6. Bài D — kiểm chống thực thi trùng dưới tải
+### 24.6. Exercise D — Verifying Duplicate-Execution Protection Under Load
 
-1. Thêm tool `cancel_order` trong backend test với authorization và approval.
-2. Mỗi operation có idempotency key bền vững.
-3. Tiêm fault **sau backend commit nhưng trước MCP response**.
-4. Host không tự retry operation với key mới.
-5. Backend status lookup xác nhận outcome.
-6. Assert side-effect count = 1 dù có reconnect/retry cho cùng operation.
-7. Test quyền bị thu hồi trong khi chờ → không thực thi action mới.
-8. Metrics/traces phải báo rõ `UNKNOWN` rồi `SUCCEEDED` sau đối soát.
+1. Add `cancel_order` in the test backend with authorization and approval checks.
+2. Assign a durable idempotency key per operation.
+3. Inject a fault **after backend commit but before MCP response delivery**.
+4. Ensure the Host does not auto-retry with a new key.
+5. Reconcile outcome via backend status lookup.
+6. Assert side-effect count = 1 despite reconnects/retries for the same operation.
+7. Test permission revocation mid-wait → no new execution allowed.
+8. Verify metrics/traces clearly show `UNKNOWN` followed by `SUCCEEDED` after reconciliation.
 
-**Kết quả mong đợi:** biện pháp resilience không đánh đổi **business correctness**.
+**Expected outcome:** resilience measures never compromise **business correctness**.
 
-### 24.7. Báo cáo lab
+### 24.7. Lab Report
 
-Một mẫu ngắn:
+Short template:
 
 ```text
 Use case: lookup_order
 Tool: lookup_order
 Model: scripted fake
 Transport: streamable-http
-Concurrency profile: [điền]
-Arrival rate / actual throughput: [điền]
-Client p95/p99: [điền]
-Server handler p95/p99: [điền]
-Executor queue-wait p95: [điền]
-HTTP acquire p95: [điền]
-Orders API p95: [điền]
-DB acquire/query p95: [điền]
-Error categories: [điền]
-Root cause hypothesis: [điền]
-Evidence confirming/rejecting hypothesis: [điền]
-Change applied: [điền]
-Before/after comparison: [điền]
+Concurrency profile: [fill in]
+Arrival rate / actual throughput: [fill in]
+Client p95/p99: [fill in]
+Server handler p95/p99: [fill in]
+Executor queue-wait p95: [fill in]
+HTTP acquire p95: [fill in]
+Orders API p95: [fill in]
+DB acquire/query p95: [fill in]
+Error categories: [fill in]
+Root cause hypothesis: [fill in]
+Evidence confirming/rejecting hypothesis: [fill in]
+Change applied: [fill in]
+Before/after comparison: [fill in]
 Security/business correctness: PASS/FAIL/NOT_RUN
 ```
 
-Đừng điền số liệu giả thành kết quả production. Khi chưa chạy test thì ghi `NOT_RUN`; bài học này cung cấp phương pháp, không tự tạo evidence.
+Never fill in fake numbers as production results. Mark unexecuted runs `NOT_RUN`; this lesson teaches the method rather than fabricating evidence.
 
-## 25. Runbook: điều tra một đợt p99 đột ngột tăng
+## 25. Runbook: Investigating a Sudden p99 Spike
 
-### 25.1. Thu thập tối thiểu trong cửa sổ sự cố
+### 25.1. Minimum Data to Collect During the Incident Window
 
-1. **Triage:** xác định endpoint/tool/tenant impact, time window và mức độ user-facing.
-2. **SLO:** p95/p99/throughput/errors trước và trong sự cố.
-3. **Trace:** chọn một số request chậm, kiểm timeline model/tool/network/downstream.
-4. **Thread:** executor queue wait/active/rejections; thread dump nếu cần.
-5. **Network:** pending connection acquisition, connect/TLS/TTFB/timeouts.
-6. **Dependency:** Orders API p95, DB/Hikari, locks, quota/rate limit.
+1. **Triage:** impacted endpoints/tools/tenants, time window, and user-facing severity.
+2. **SLOs:** p95/p99, throughput, and errors before vs. during the spike.
+3. **Traces:** sample slow requests across model, tool, network, and downstream timelines.
+4. **Threads:** executor queue wait/active/rejections; thread dumps if needed.
+5. **Network:** pending connection acquisitions, connect/TLS/TTFB/timeouts.
+6. **Dependencies:** Orders API p95, DB/Hikari, locks, quotas/rate limits.
 7. **JVM:** CPU, GC pauses, memory, cgroup throttling.
-8. **Fanout:** calls/chat, retries, backoff, concurrent streams.
-9. **Change events:** deployment, SDK upgrade, policy/OAuth rotation, autoscaling.
-10. **Correctness:** có operation `UNKNOWN`/duplicate side effects nào không?
+8. **Fan-out:** calls per chat, retries, backoff, concurrent streams.
+9. **Change events:** deploys, SDK upgrades, policy/OAuth rotations, autoscaling.
+10. **Correctness:** any `UNKNOWN` operations or duplicate side effects?
 
-### 25.2. Mitigation tạm thời đúng ranh giới
+### 25.2. Safe Temporary Mitigations Within Boundaries
 
-Nếu hệ thống đang quá tải:
-- Giới hạn concurrency ở ingress/tool/downstream.
-- Chặn retries gây khuếch đại.
-- Giảm số tools mỗi request nếu có thể mà không làm sai chức năng.
-- Ưu tiên read-only paths nếu business policy cho phép.
-- Mở circuit breaker tại dependency không sẵn sàng.
-- Tạm ngừng tool mutation rủi ro nếu không xác minh được outcome.
-- Chạy đối soát operations `UNKNOWN`.
-- Kiểm authz không bị bypass khi bật fallback/cache.
+When overloaded:
+- Cap concurrency at ingress, tools, and downstream edges.
+- Stop amplifying retries.
+- Trim tools per request where possible without breaking functionality.
+- Prioritize read-only paths if business policy allows.
+- Trip circuit breakers on failing dependencies.
+- Pause risky mutation tools if outcomes cannot be verified.
+- Reconcile `UNKNOWN` operations.
+- Verify authorization is never bypassed when enabling fallbacks or caches.
 
-**Không dùng cách “khắc phục” như tắt xác thực, tắt TLS, gửi token admin, xóa idempotency ledger hoặc retry giao dịch với key mới.**
+**Never “mitigate” by disabling auth, disabling TLS, sending admin tokens, deleting idempotency ledgers, or retrying transactions with fresh keys.**
 
-### 25.3. Xác nhận phục hồi
+### 25.3. Verifying Recovery
 
-Sau mitigation:
-1. Tool p95/p99 giảm về SLO đã định.
-2. Queue wait không tăng liên tục.
-3. Connection pending giảm, không còn leak.
-4. Downstream p95/429/503 cải thiện.
-5. Error/timeout rate giảm ở **đúng tầng**.
-6. Throughput đáp ứng nhu cầu và không tạo retry storm.
-7. Hệ thống không rò identity/PII/trace data.
-8. Side-effecting operations được đối soát; không còn unknown outcomes không kiểm soát.
-9. Có regression tests cho trigger của sự cố.
-10. Có kế hoạch revert nếu thay đổi capacity gây tác dụng phụ.
+After mitigating:
+1. Tool p95/p99 returns within defined SLOs.
+2. Queue waits stabilize instead of growing continuously.
+3. Pending connections drop with zero leaks.
+4. Downstream p95 and 429/503 rates improve.
+5. Error/timeout rates fall at the **right layer**.
+6. Throughput meets demand without retry storms.
+7. Zero identity, PII, or trace data leaks occur.
+8. Side-effecting operations are reconciled with no dangling unknown outcomes.
+9. Regression tests cover the incident trigger.
+10. A revert plan exists if capacity changes cause side effects.
 
-## 26. Checklist triển khai production
+## 26. Production Readiness Checklist
 
-### 26.1. Ranh giới đo lường
+### 26.1. Measurement Boundaries
 
-- [ ] Đã phân biệt chat end-to-end, model, callback, MCP transport, server handler, dependency.
-- [ ] Có p50/p95/p99 theo tool và connection, không chỉ average.
-- [ ] Có queue wait độc lập với handler execution time.
-- [ ] Có HTTP connection acquisition/timing nếu client hỗ trợ.
-- [ ] Có DB pool acquisition và query duration riêng.
-- [ ] Có model select/final latency và tool calls per chat.
-- [ ] Không tính `isError=true` thành business success.
-- [ ] Trace spans/metrics có identity nguồn, không tự ghép bằng tool name mơ hồ.
-- [ ] Ghi rõ version và metric/Observation conventions đang dùng.
+- [ ] End-to-end chat, model, callback, MCP transport, server handler, and dependencies measured distinctly.
+- [ ] Per-tool and per-connection p50/p95/p99 tracked, not averages alone.
+- [ ] Queue wait measured independently of handler execution time.
+- [ ] HTTP connection acquisition/timing measured where client supports it.
+- [ ] DB pool acquisition and query duration separated.
+- [ ] Model selection/synthesis latencies and tools per chat tracked.
+- [ ] `isError=true` never counted as business success.
+- [ ] Trace spans/metrics include source identity rather than merging by ambiguous tool names.
+- [ ] Versions and metric/Observation conventions documented clearly.
 
-### 26.2. Executor, network và dependencies
+### 26.2. Executors, Network, and Dependencies
 
-- [ ] Biết executor thực sự xử lý từng MCP tool/callback.
-- [ ] Queue được giới hạn và rejection được xử lý an toàn.
-- [ ] Không block Reactor event loop bởi IO/JDBC/`Thread.sleep`.
-- [ ] Không tăng threads nếu downstream/DB pool đang cạn.
-- [ ] HTTP pool/connection reuse/stream lifecycle được đo.
-- [ ] TLS và OAuth vẫn được xác minh khi có performance issue.
-- [ ] Hikari pool sizing tính theo tổng pods và DB capacity.
-- [ ] Có per-connection/per-tool concurrency limits theo capacity.
-- [ ] Timeout budgets phù hợp total request deadline.
-- [ ] Không dùng retry vô hạn hoặc fallback sang server khác sai quyền.
-- [ ] Với `stdio`, stdout chỉ chứa protocol messages theo transport, logging được tách.
+- [ ] Actual executor running each MCP tool/callback is known.
+- [ ] Queues are bounded and rejections handled safely.
+- [ ] Reactor event loops never blocked by I/O, JDBC, or `Thread.sleep`.
+- [ ] Threads are never scaled up while downstream or DB pools are exhausted.
+- [ ] HTTP pools, connection reuse, and stream lifecycles are monitored.
+- [ ] TLS and OAuth verification stay intact during performance incidents.
+- [ ] Hikari pool sizes account for total pod count vs. DB capacity.
+- [ ] Per-connection and per-tool concurrency limits match downstream capacity.
+- [ ] Timeout budgets fit inside total request deadlines.
+- [ ] No infinite retries or unauthorized cross-server failovers.
+- [ ] For `stdio`, `stdout` carries only protocol messages per transport while logging goes elsewhere.
 
-### 26.3. Tính đúng và bảo mật
+### 26.3. Correctness and Security
 
-- [ ] Model/ToolContext/`_meta` không cung cấp quyền truy cập đáng tin.
-- [ ] MCP Server kiểm principal, tenant, object-level access trước thao tác.
-- [ ] Logs/traces/metrics không chứa token, raw prompts hoặc PII không cần thiết.
-- [ ] Metrics không dùng high-cardinality userId/orderId/traceId labels.
-- [ ] Backpressure không làm host retry side effects thiếu idempotency.
-- [ ] Timeout sau khi gửi mutation dẫn tới `UNKNOWN` và đối soát.
-- [ ] Có idempotency key/ledger thực sự ở backend.
-- [ ] Server restart/reconnect không tự thực thi lại nghiệp vụ.
-- [ ] Có fault-injection tests cho commit-before-response và quyền bị thu hồi.
+- [ ] Model, `ToolContext`, and `_meta` are never trusted for access grants.
+- [ ] MCP Server checks principal, tenant, and object-level access before executing.
+- [ ] Logs, traces, and metrics exclude tokens, raw prompts, and unnecessary PII.
+- [ ] Metrics never use high-cardinality `userId`/`orderId`/`traceId` labels.
+- [ ] Backpressure never triggers un-idempotent mutation retries.
+- [ ] Timeouts after sending mutations record `UNKNOWN` and trigger reconciliation.
+- [ ] Real idempotency keys/ledgers enforced in the backend.
+- [ ] Server restarts/reconnects never blindly re-execute business actions.
+- [ ] Fault-injection tests cover commit-before-response and revoked permissions.
 
-### 26.4. Vận hành và kiểm thử
+### 26.4. Operations and Testing
 
-- [ ] Có dashboards đồng bộ time window cho host, MCP Server và dependencies.
-- [ ] Có alert trên latency **và** saturation/error rate với lượng mẫu phù hợp.
-- [ ] Có playbook lấy thread dumps/JFR có quyền và retention an toàn.
-- [ ] Có load tests với fake model để tách MCP capacity khỏi model provider.
-- [ ] Có provider smoke tests riêng, không nhầm với benchmark MCP.
-- [ ] Có kiểm thử hàng đợi đầy, connection pending, Hikari pending và downstream delay.
-- [ ] Có đo trước/sau khi điều chỉnh pool, concurrency hoặc timeout.
-- [ ] Không tuyên bố một optimization thành công nếu p99/correctness xấu đi.
-- [ ] Có review lại sau nâng Spring AI, MCP Java SDK, Netty, Boot và Micrometer.
+- [ ] Synchronized time-window dashboards cover Host, MCP Server, and dependencies.
+- [ ] Alerts combine latency **and** saturation/error rates with minimum sample guards.
+- [ ] Authorized playbook covers thread dump/JFR capture and safe retention.
+- [ ] Fake-model load tests isolate MCP capacity from model providers.
+- [ ] Provider smoke tests kept separate from MCP benchmarks.
+- [ ] Tests cover full queues, pending connections, Hikari pending, and downstream delays.
+- [ ] Before/after measurements follow every pool, concurrency, or timeout change.
+- [ ] Optimizations never declared successful if p99 or correctness regresses.
+- [ ] Re-verified after upgrading Spring AI, MCP Java SDK, Netty, Boot, and Micrometer.
 
-## 27. Tổng kết
+## 27. Summary
 
-- **Một câu trả lời chậm không đủ để biết nghẽn ở đâu.** Cần phân rã `ChatClient → ToolCallback → MCP Client → MCP Server → downstream` và quan sát critical path.
-- **Thread pool nghẽn** thường thể hiện qua active workers cao, queue wait tăng, rejection; nhưng nguyên nhân sâu có thể là workers đang chờ IO/DB.
-- **Connection pool/mạng nghẽn** thể hiện qua pending acquire, DNS/TCP/TLS/TTFB, proxy/stream timeout; không đồng nhất với server xử lý chậm.
-- **Dịch vụ phụ thuộc nghẽn** thể hiện qua Orders API latency, Hikari pending, SQL locks/queries, OAuth introspection hoặc model provider.
-- **Little's Law** giúp kiểm tra concurrency trung bình trong hệ thống ổn định, không được diễn giải thành công thức bắt buộc cho số Java threads.
-- **Micrometer timers + gauges + histograms + tracing** giúp đưa ra giả thuyết dựa trên bằng chứng; metric names và instrumentation phụ thuộc dependency/version.
-- **Không đặt traceId/userId/orderId làm metric labels** vì cardinality, privacy và storage cost; dùng correlation an toàn ở logs/traces.
-- **Bounded queues, bulkheads, backpressure và deadline budgets** thường hữu ích hơn việc chỉ tăng threads/connections/timeouts.
-- **Retry có thể làm tình hình tệ hơn** khi dependency saturation và có thể gây double execution với mutation.
-- **Timeout sau dispatch không chứng minh side effect thất bại**. Với tool có side effect, phải dùng idempotency/reconciliation và chỉ báo outcome đúng khi có bằng chứng.
-- **Test performance phải kiểm business correctness**: load test có p99 đẹp nhưng sai tenant hoặc hoàn tiền hai lần là không đạt.
+- **A slow answer alone never reveals the bottleneck.** Decompose `ChatClient → ToolCallback → MCP Client → MCP Server → downstream` and inspect the critical path.
+- **Thread-pool saturation** shows up as high active workers, rising queue wait, and rejections—though the deeper cause may be workers waiting on I/O or DB connections.
+- **Connection pool/network saturation** shows up as pending acquires, DNS/TCP/TLS/TTFB delays, and proxy/stream timeouts—distinct from slow server processing.
+- **Dependent-service saturation** shows up in Orders API latency, Hikari pending counts, SQL locks/queries, OAuth introspection, or model providers.
+- **Little's Law** checks steady-state concurrency; never misread it as a rigid Java thread-count formula.
+- **Micrometer timers + gauges + histograms + tracing** support evidence-based hypotheses; exact metric names and instrumentation depend on your dependency versions.
+- **Never put `traceId`, `userId`, or `orderId` into metric labels** due to cardinality, privacy, and storage costs; keep correlation safe in logs and traces.
+- **Bounded queues, bulkheads, backpressure, and deadline budgets** usually outperform blindly raising threads, connections, or timeouts.
+- **Retries worsen overload** during dependency saturation and risk double execution on mutations.
+- **Timeouts after dispatch never prove a side effect failed.** Side-effecting tools require idempotency, reconciliation, and evidence-backed outcomes.
+- **Performance tests must verify business correctness**: a load test with great p99 that leaks across tenants or issues double refunds fails.
 
-**Câu hỏi tự kiểm tra:** `lookup_order` p99 tăng từ 400 ms lên 3 s. MCP Server CPU chỉ 20%, các thread xử lý đều bận, `hikaricp.connections.pending` tăng từ 0 lên 45, thời gian lấy DB connection p95 lên 1,9 s, còn query execution p95 chỉ tăng từ 80 lên 95 ms. Có nên tăng ngay `ThreadPoolTaskExecutor.maxPoolSize`? **Không.** Bằng chứng cho thấy điểm nghẽn lớn nằm ở **DB connection acquisition** hoặc transaction đang giữ connection quá lâu. Cần kiểm pool/transaction/DB capacity và giới hạn concurrency trước; tăng số worker có thể làm nhiều request cùng chờ DB hơn.
+**Self-check question:** `lookup_order` p99 jumped from 400 ms to 3 s. MCP Server CPU is only 20%, all worker threads are busy, `hikaricp.connections.pending` climbed from 0 to 45, DB connection acquisition p95 hit 1.9 s, while query execution p95 only moved from 80 ms to 95 ms. Should you immediately raise `ThreadPoolTaskExecutor.maxPoolSize`? **No.** Evidence shows the primary bottleneck is **DB connection acquisition** or transactions holding connections too long. Inspect pools, transactions, DB capacity, and concurrency limits first; adding more workers will only push more requests to stall on the DB.
 
-## 28. Nguồn đối chiếu phiên bản và công cụ
+## 28. Version and Tool Reference Sources
 
-Tài liệu nên tra cứu khi xây instrumentation/test theo bộ dependency đang chạy (các đường dẫn chỉ để đối chiếu, **không phải xác nhận rằng một metric tự xuất hiện trong mọi phiên bản**):
+Consult these references when building instrumentation and tests for your dependency stack (links are for reference only, **not confirmation that every metric appears automatically in every version**):
 
-- **Spring AI Reference:** `ChatClient`, tool calling, MCP Client/Server và các tính năng observability tùy version. https://docs.spring.io/spring-ai/reference/
-- **MCP Specification:** `tools/call`, results/errors, `stdio`/Streamable HTTP, session/authorization theo protocol version. https://modelcontextprotocol.io/specification
-- **MCP Java SDK:** transport, lifecycle, tool callbacks và request/response API theo release. https://github.com/modelcontextprotocol/java-sdk
-- **Spring Boot Actuator & Observability:** quản lý metrics, tracing, health và exposure policies. https://docs.spring.io/spring-boot/reference/actuator/observability.html
-- **Micrometer Reference:** Timer, Gauge, Distribution Statistics, Percentile Histograms, Observation API và meter filtering. https://docs.micrometer.io/micrometer/reference/
-- **Reactor Netty Reference:** HTTP client, connection providers, metrics, timeouts và event loop behavior. https://projectreactor.io/docs/netty/release/reference/
-- **Spring Framework Task Execution/Scheduling:** `ThreadPoolTaskExecutor` và executor configuration. https://docs.spring.io/spring-framework/reference/integration/scheduling.html
-- **HikariCP Project:** pool properties và connection metrics theo version. https://github.com/brettwooldridge/HikariCP
-- **OpenTelemetry:** distributed tracing, context propagation, cardinality và spans. https://opentelemetry.io/docs/
-- **Prometheus:** histograms, rates, `histogram_quantile` và alerting. https://prometheus.io/docs/
-- **Grafana k6:** load testing, arrival-rate scenarios, thresholds và scripting. https://grafana.com/docs/k6/latest/
-- **Java Flight Recorder (JFR):** JVM profiling/diagnostics theo JDK version. https://docs.oracle.com/en/java/
+- **Spring AI Reference:** `ChatClient`, tool calling, MCP Client/Server, and version-specific observability features. https://docs.spring.io/spring-ai/reference/
+- **MCP Specification:** `tools/call`, results/errors, `stdio`/Streamable HTTP, sessions/authorization by protocol version. https://modelcontextprotocol.io/specification
+- **MCP Java SDK:** transport, lifecycle, tool callbacks, and request/response APIs by release. https://github.com/modelcontextprotocol/java-sdk
+- **Spring Boot Actuator & Observability:** metrics, tracing, health, and exposure policies. https://docs.spring.io/spring-boot/reference/actuator/observability.html
+- **Micrometer Reference:** Timers, Gauges, Distribution Statistics, Percentile Histograms, Observation API, and meter filters. https://docs.micrometer.io/micrometer/reference/
+- **Reactor Netty Reference:** HTTP clients, connection providers, metrics, timeouts, and event-loop behavior. https://projectreactor.io/docs/netty/release/reference/
+- **Spring Framework Task Execution/Scheduling:** `ThreadPoolTaskExecutor` and executor configuration. https://docs.spring.io/spring-framework/reference/integration/scheduling.html
+- **HikariCP Project:** pool properties and connection metrics per release. https://github.com/brettwooldridge/HikariCP
+- **OpenTelemetry:** distributed tracing, context propagation, cardinality, and spans. https://opentelemetry.io/docs/
+- **Prometheus:** histograms, rates, `histogram_quantile`, and alerting. https://prometheus.io/docs/
+- **Grafana k6:** load testing, arrival-rate scenarios, thresholds, and scripting. https://grafana.com/docs/k6/latest/
+- **Java Flight Recorder (JFR):** JVM profiling and diagnostics per JDK version. https://docs.oracle.com/en/java/
 
-**Nguyên tắc cuối:** muốn tối ưu Spring AI MCP đúng, trước hết phải biết **“request đang chờ worker, chờ connection hay chờ dependency nào?”**. Trả lời bằng **queue wait, connection acquisition, dependency spans và backend evidence**, rồi thử sửa trong môi trường kiểm soát và xác nhận **latency, throughput, bảo mật lẫn tính đúng nghiệp vụ** đều đạt.
+**Final principle:** to optimize Spring AI MCP properly, first answer **“is the request waiting on a worker, a connection, or which dependency?”** Answer with **queue waits, connection acquisition metrics, dependency spans, and backend evidence**, test fixes under controlled conditions, and verify **latency, throughput, security, and business correctness** all hold.

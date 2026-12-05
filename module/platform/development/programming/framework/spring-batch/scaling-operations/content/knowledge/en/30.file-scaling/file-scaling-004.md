@@ -1,43 +1,43 @@
-# Lock file khi nhiều process
+# File Locking Across Multiple Processes
 
-Khi một Spring Batch job đọc hàng nghìn tệp lớn, cách mở rộng tự nhiên là chạy **nhiều worker/process** cùng quét một thư mục hoặc xử lý các file được manager phân phối. Nếu hai process cùng chọn một file, cả hai có thể đọc và ghi kết quả cho cùng những record. Hệ quả không chỉ là lãng phí CPU/I/O: output có thể bị **ghi trùng, cộng dồn hai lần, ghi dở hoặc bị đánh dấu hoàn tất khi một worker thực tế thất bại**. Vì thế, cần cơ chế xác định **process nào được quyền xử lý file nào, quyền đó tồn tại bao lâu, và điều gì xảy ra khi process chết giữa chừng**.
+When a Spring Batch job reads thousands of large files, a natural scaling approach is running **multiple workers/processes** that scan a shared directory or process files dispatched by a manager. If two processes pick up the same file, both can read and write results for the exact same records. The consequence is not merely wasted CPU/I/O: outputs can be **written twice, double-counted, partially written, or falsely marked completed when one worker actually failed**. Therefore, you need a mechanism defining **which process is authorized to process which file, how long that authority lasts, and what happens if the process dies mid-flight**.
 
-Bài học thuộc chương **File scaling** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán phù hợp; học cách đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và chọn kiến trúc theo tài nguyên thực tế. Chủ đề **“Lock file khi nhiều process”** đi sâu vào khóa file ở mức hệ điều hành, lựa chọn claim/lease bằng cơ sở dữ liệu, cách giữ input snapshot ổn định và các biện pháp chống xử lý trùng trong Spring Batch.
+This lesson belongs to the **File scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, and appropriate distributed patterns; learning how to measure bottlenecks, ensure thread safety, handle retry/restart, operate jobs, and select architectures based on real-world resources. The **"File Locking Across Multiple Processes"** topic dives into OS-level file locking, database claim/lease alternatives, keeping input snapshots stable, and duplicate-prevention measures in Spring Batch.
 
-**Nguyên tắc cốt lõi:** **file lock là cơ chế phối hợp quyền truy cập**, không phải cơ chế exactly-once processing. Một lock có thể ngăn hai process hợp tác cùng đọc một file tại một thời điểm, nhưng **không tự rollback output đã commit, không thay JobRepository, không bảo vệ side effect ngoài file và không đảm bảo đúng trên mọi network filesystem**.
+**Core principle:** **a file lock is an access coordination mechanism**, not an exactly-once processing guarantee. A lock can stop two cooperative processes from reading the same file at the same time, but it **does not roll back committed outputs, replace `JobRepository`, protect external side effects, or guarantee correctness across every network filesystem**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện race condition khi nhiều JVM, worker hoặc container cùng quét thư mục.
-2. Phân biệt **advisory OS file lock**, **sidecar lock file**, **atomic rename**, **manifest/DB claim** và **lease + fencing token**.
-3. Sử dụng Java NIO `FileChannel.tryLock()` / `FileLock` đúng vòng đời, hiểu `OverlappingFileLockException`, process crash và sự khác biệt giữa các hệ điều hành.
-4. Giải thích vì sao kiểm tra `Files.exists(path)` rồi tạo file hoặc thấy file `.lock` tồn tại **không đủ làm lock an toàn**.
-5. Thiết kế bàn giao file bất biến từ producer sang Spring Batch để worker không đọc khi file đang được ghi.
-6. Kết hợp phân chia theo file với `Partitioner`, `ExecutionContext`, `@StepScope`, JobRepository và snapshot đầu vào bất biến.
-7. Thực hiện claim/lease bằng database với thao tác nguyên tử và biết khi nào cần **fencing** để ngăn worker cũ.
-8. Thiết kế writer idempotent và manifest trạng thái `READY → PROCESSING → COMPLETED` để restart không xử lý sai.
-9. Kiểm thử **hai process thật**, crash, mạng lỗi, lock hết hạn, stale worker và hai worker giành cùng file.
-10. Đánh giá throughput, file skew, I/O contention, khóa và overhead để lựa chọn mô hình scale phù hợp.
+1. Identify race conditions when multiple JVMs, workers, or containers scan the same directory.
+2. Distinguish **advisory OS file locks**, **sidecar lock files**, **atomic rename**, **manifest/DB claims**, and **lease + fencing tokens**.
+3. Use Java NIO `FileChannel.tryLock()` / `FileLock` with proper lifecycle management, understanding `OverlappingFileLockException`, process crashes, and OS differences.
+4. Explain why checking `Files.exists(path)` before creating a file, or seeing a `.lock` file exist, **is insufficient for safe locking**.
+5. Design immutable file handoffs from producer to Spring Batch so workers never read files still being written.
+6. Combine file-level splitting with `Partitioner`, `ExecutionContext`, `@StepScope`, `JobRepository`, and immutable input snapshots.
+7. Implement database-backed claims/leases with atomic operations and know when **fencing** is needed to block stale workers.
+8. Design idempotent writers and `READY → PROCESSING → COMPLETED` state manifests so restarts never misprocess work.
+9. Test with **two real processes**, crashes, network failures, lock expirations, stale workers, and two workers racing for the same file.
+10. Evaluate throughput, file skew, I/O contention, locking overhead, and scalability trade-offs to choose the right scaling model.
 
-**Tình huống xuyên suốt:** thư mục inbox chứa 8.000 file CSV được gửi theo từng giờ; mỗi file có mã phiên bản và hàng nghìn giao dịch. Hai manager Spring Batch cùng chạy ở hai pod do rolling deployment; mỗi manager có nhiều worker. Nếu cả hai cùng quét inbox và lấy `transactions-042.csv`, record của file này có thể được nhập hai lần. Ta cần một hợp đồng phối hợp rõ: file phải **được công bố hoàn chỉnh**, một worker được nhận ownership, dữ liệu được xử lý có checkpoint/replay an toàn, và file chỉ được đánh dấu hoàn tất khi kết quả nghiệp vụ đã bền vững.
+**Running scenario:** an inbox directory receives 8,000 CSV files per hour; each file carries a version ID and thousands of transactions. Two Spring Batch managers run simultaneously on two pods during a rolling deployment; each manager has multiple workers. If both scan the inbox and grab `transactions-042.csv`, that file's records can be ingested twice. We need an explicit coordination contract: files must be **published completely**, one worker must claim ownership, data must be processed with safe checkpoints/replays, and files must be marked completed only once business outcomes are durable.
 
-## 2. Vì sao nhiều process cùng đụng một file?
+## 2. Why Do Multiple Processes Collide on One File?
 
-Một tình huống điển hình khi mọi worker đều quét cùng thư mục:
+A typical scenario when every worker scans the same directory:
 
 ~~~text
-12:00:00.000 Worker A: liệt kê inbox/*.csv
-12:00:00.001 Worker B: liệt kê inbox/*.csv
-12:00:00.002 Worker A: thấy file-042.csv là READY
-12:00:00.003 Worker B: thấy file-042.csv là READY
-12:00:00.004 Worker A: mở file-042.csv
-12:00:00.005 Worker B: mở file-042.csv
-12:00:00.100 Cả A và B cùng ghi giao dịch của file-042.csv
+12:00:00.000 Worker A: list inbox/*.csv
+12:00:00.001 Worker B: list inbox/*.csv
+12:00:00.002 Worker A: sees file-042.csv is READY
+12:00:00.003 Worker B: sees file-042.csv is READY
+12:00:00.004 Worker A: opens file-042.csv
+12:00:00.005 Worker B: opens file-042.csv
+12:00:00.100 Both A and B write transactions from file-042.csv
 ~~~
 
-Đây là lỗi **check-then-act/TOCTOU**: quan sát file đang rảnh ở thời điểm kiểm tra **không bảo đảm** nó còn rảnh khi bắt đầu xử lý.
+This is a **check-then-act / TOCTOU** bug: observing that a file is free at check time **does not guarantee** it remains free when processing starts.
 
 ~~~mermaid
 sequenceDiagram
@@ -46,68 +46,68 @@ sequenceDiagram
     participant B as Worker B
     A->>F: exists / status = READY?
     B->>F: exists / status = READY?
-    F-->>A: Có
-    F-->>B: Có
-    A->>F: Đọc và xử lý
-    B->>F: Đọc và xử lý
-    Note over A,B: Cả hai tưởng mình là owner
+    F-->>A: Yes
+    F-->>B: Yes
+    A->>F: Read and process
+    B->>F: Read and process
+    Note over A,B: Both believe they are the owner
 ~~~
 
-**Các kiểu cạnh tranh khác:**
+**Other forms of contention:**
 
-- **Hai reader** cùng đọc một file bất biến: về mặt đọc vật lý có thể không gây lỗi, nhưng **cùng thực hiện business effect** sẽ gây xử lý trùng.
-- **Reader và producer** cùng mở file đang được ghi: reader có thể thấy dữ liệu chưa hoàn chỉnh, cuối file tạm thời hoặc bản ghi bị cắt.
-- **Hai writer** cùng ghi một output file: có thể trộn bytes, ghi đè, lỗi rename hoặc tạo file không hợp lệ.
-- **Worker mới và worker cũ** cùng xử lý sau timeout/lease expiry: hai process đều có thể tiếp tục chạy nếu không có fencing.
-- **Hai JobExecution** cùng dùng chung inbox và business DB: lock ở cấp Java thread không đủ.
+- **Two readers** reading the same immutable file: physically reading may succeed without error, but **executing business effects twice** causes duplicate processing.
+- **Reader and producer** opening a file still being written: the reader may see incomplete data, a premature EOF, or truncated records.
+- **Two writers** writing to the same output file: bytes can interleave, overwrite, break renames, or corrupt the file.
+- **New worker and old worker** processing concurrently after timeout/lease expiry: both processes can keep running without fencing.
+- **Two `JobExecution` runs** sharing the same inbox and business DB: Java thread-level locking is insufficient.
 
-## 3. File lock, job ownership và idempotency là ba vấn đề khác nhau
+## 3. File Locking, Job Ownership, and Idempotency Are Three Separate Problems
 
-| Cơ chế | Nó trả lời câu hỏi | Phạm vi thường có | Điều không bảo đảm |
+| Mechanism | Question it answers | Typical scope | What it does NOT guarantee |
 | --- | --- | --- | --- |
-| **OS FileLock** | Ai đang giữ quyền khóa vùng file? | Process/JVM trên hệ điều hành và filesystem hỗ trợ | Business effect exactly-once, fencing qua network partition |
-| **Sidecar lock file** | Có một đối tượng điều phối tương ứng file không? | Đường dẫn tệp `.lck`; chỉ đúng khi có atomic operation/protocol | Chỉ tồn tại file không chứng minh owner còn sống |
-| **Atomic rename/claim** | Ai đã chuyển file sang trạng thái xử lý trước? | Một filesystem có semantics rename phù hợp | Restart, lease expiry, external DB side effect |
-| **DB manifest claim** | Worker nào sở hữu logical file entry trong catalog? | Mọi process dùng DB chung | Worker cũ ngừng ghi nếu sink không có fencing |
-| **Lease** | Quyền xử lý có còn hạn? | Trạng thái có expiry được kiểm soát | Worker cũ chắc chắn đã dừng khi hết hạn |
-| **Fencing token** | Lần sở hữu nào được phép ghi mới nhất? | Sink phải kiểm tra token | Không có tác dụng nếu writer bỏ qua token |
-| **Idempotent writer** | Cùng logical record được replay có tạo hiệu ứng trùng? | Business DB/API có khóa operation | Tự phân bổ ownership hoặc bảo toàn snapshot |
-| **JobRepository** | Step/JobExecution đã chạy đến đâu? | Metadata Spring Batch | Thay được business dedup/OS lock |
+| **OS FileLock** | Who holds the lock on a file byte range? | Processes/JVMs on supported OS and filesystems | Exactly-once business effects, fencing across network partitions |
+| **Sidecar lock file** | Is there a coordination object tied to the file? | `.lck` file path; valid only with an atomic operation/protocol | File existence alone does not prove the owner is alive |
+| **Atomic rename/claim** | Who moved the file into processing state first? | A single filesystem with suitable rename semantics | Crash restart, lease expiry, external DB side effects |
+| **DB manifest claim** | Which worker owns the logical file entry in the catalog? | All processes sharing the DB | Stopping an old worker from writing if the sink lacks fencing |
+| **Lease** | Is processing authority still valid? | State with controlled expiration | That the old worker has actually stopped on expiration |
+| **Fencing token** | Which ownership generation is currently permitted to write? | Sink must verify the token | Has no effect if the writer ignores the token |
+| **Idempotent writer** | Does replaying the same logical record create duplicate effects? | Business DB/API with operation keys | Assigning ownership or preserving snapshots |
+| **JobRepository** | How far did the Step/JobExecution progress? | Spring Batch metadata | Replacing business dedup or OS locks |
 
-Đối với file scaling, cần kết hợp nhiều lớp: **producer handoff → file identity/manifest → worker ownership → transactional processing + checkpoint → idempotent sink → completion/reconciliation**. Chỉ thêm `synchronized` ở một service Java không giải quyết cạnh tranh giữa các JVM.
+For file scaling, combine multiple layers: **producer handoff → file identity/manifest → worker ownership → transactional processing + checkpoints → idempotent sink → completion/reconciliation**. Simply adding `synchronized` in a Java service does not resolve contention across JVMs.
 
-## 4. OS file lock thực sự hoạt động thế nào?
+## 4. How Do OS File Locks Actually Work?
 
-Java NIO cung cấp `FileChannel.lock()` và `FileChannel.tryLock()` trả về `java.nio.channels.FileLock`. Lock gắn với vùng byte của một file được mở và chịu ảnh hưởng của **hệ điều hành/file provider**.
+Java NIO provides `FileChannel.lock()` and `FileChannel.tryLock()`, returning `java.nio.channels.FileLock`. The lock attaches to a byte range of an open file and is governed by the **operating system / file provider**.
 
 ~~~text
 Process A                       File system                       Process B
    | FileChannel.tryLock()           |                                |
    |-------------------------------->|                                |
-   |  nhận lock                      |                                |
+   |  lock acquired                  |                                |
    |<--------------------------------|                                |
    |                                 |<-------------------------------|
    |                                 |           tryLock()
    |                                 |------------------------------->|
    |                                 |          lock unavailable      |
-   | process kết thúc/close lock     |                                |
+   | process exits/closes lock       |                                |
    |-------------------------------->|                                |
-   |                                 |          Process B có thể thử lại
+   |                                 |          Process B can retry
 ~~~
 
-### Các thuộc tính quan trọng
+### Important Properties
 
-- `tryLock()` cố gắng lấy lock **ngay**, có thể trả `null` nếu vùng lock bị process khác giữ; `lock()` chờ (blocking) theo semantics API.
-- Trong cùng JVM, yêu cầu lock vùng đang chồng lấn có thể ném `OverlappingFileLockException` thay vì trả `null`. Java file locks mang phạm vi **JVM**, không phải mutex per-thread.
-- `FileLock` cần được **release/close**; đóng channel liên quan cũng giải phóng lock. Khi process chết, OS thường giải phóng khóa nội bộ; **một sidecar `.lck` vẫn có thể còn trên đĩa**.
-- Trên nhiều hệ POSIX, file locks có tính **advisory**: process không tham gia protocol vẫn có thể đọc/ghi file. Một số nền tảng/kiểu filesystem có hành vi mandatory hoặc lỗi access khác; phải kiểm thử.
-- API không tự bảo đảm lock xuyên mọi network filesystem, object storage, container mount hoặc trạng thái failover. NFS/SMB có semantics, cache và timeout riêng.
+- `tryLock()` attempts to acquire the lock **immediately**, returning `null` if another process holds it; `lock()` blocks according to API semantics.
+- Within the same JVM, requesting an overlapping lock throws `OverlappingFileLockException` rather than returning `null`. Java file locks are **JVM-scoped**, not per-thread mutexes.
+- `FileLock` must be **released/closed**; closing the underlying channel also releases the lock. When a process dies, the OS normally releases its internal lock, **though a sidecar `.lck` file may remain on disk**.
+- On many POSIX systems, file locks are **advisory**: a process that does not participate in the protocol can still read/write the file. Some platforms/filesystems exhibit mandatory locking or different access errors—always test.
+- The API does not inherently guarantee locks across all network filesystems, object storage, container mounts, or failover states. NFS/SMB each have their own semantics, caches, and timeouts.
 
-**Lock thành công chỉ chứng minh OS/filesystem báo đã cấp khóa tại thời điểm đó.** Nó không chứng minh input đã được ghi xong, không chứng minh doanh nghiệp chỉ nhập một lần, và không tự thay thế checkpoint/restart.
+**Acquiring a lock only proves the OS/filesystem granted the lock at that instant.** It does not prove the input file is completely written, does not prove business data is ingested only once, and does not replace checkpoints/restarts.
 
-## 5. Đoạn mã Java NIO dùng sidecar lock đúng vòng đời
+## 5. Java NIO Sidecar Lock Snippet with Proper Lifecycle
 
-Một pattern thực dụng cho **các process trên cùng host hoặc shared filesystem đã kiểm chứng lock semantics** là khóa một **file sidecar có đường dẫn cố định** tương ứng với input. Ưu điểm: không cần mở input ở chế độ ghi, tất cả worker dùng chung đối tượng lock.
+A pragmatic pattern for **processes on the same host or a shared filesystem with verified lock semantics** is locking a **fixed-path sidecar file** paired with the input file. Advantage: you never open the input file for writing, and every worker shares the same lock target.
 
 ~~~java
 import java.io.IOException;
@@ -120,8 +120,8 @@ import java.util.concurrent.Callable;
 
 final class LocalFileLockCoordinator {
     /**
-     * Trả false nếu có owner khác đang giữ OS lock.
-     * Action được chạy đồng bộ hoàn toàn trước khi release.
+     * Returns false if another owner holds the OS lock.
+     * The action runs synchronously to completion before releasing.
      */
     boolean tryProcess(Path inputFile, Callable<Void> action)
             throws Exception {
@@ -151,40 +151,40 @@ final class LocalFileLockCoordinator {
 }
 ~~~
 
-Ví dụ gọi:
+Invocation example:
 
 ~~~java
 Path input = Path.of("/data/inbox/transactions-042.csv");
 boolean owner = new LocalFileLockCoordinator().tryProcess(
         input,
         () -> {
-            // Đọc file snapshot, xử lý đồng bộ và kiểm tra outcome.
-            // JobRepository/business DB xác định liệu work đã COMPLETED.
+            // Read snapshot file, process synchronously, and verify outcome.
+            // JobRepository/business DB determines whether work is COMPLETED.
             runFileImportSynchronously(input);
             return null;
         });
 
 if (!owner) {
-    // Không coi là lỗi dữ liệu; bỏ qua file đang có owner khác
-    // hoặc đưa vào lịch retry/backoff theo chính sách.
+    // Do not treat as a data error; skip the file held by another owner
+    // or schedule retry/backoff according to policy.
 }
 ~~~
 
-**Phạm vi minh họa:** `runFileImportSynchronously` là hàm nghiệp vụ cần triển khai riêng. Không chỉ gọi một phương thức **launch async job** rồi return: khi `action.call()` kết thúc, `FileLock` sẽ được thả, và worker khác có thể nhận lock trong khi job thực tế vẫn chạy. Lock phải bao phủ **toàn bộ khoảng thời gian yêu cầu exclusivity**.
+**Scope note:** `runFileImportSynchronously` is a domain method you must implement yourself. Do not merely call an **async job launch** method and return: once `action.call()` returns, the `FileLock` is released, and another worker can acquire the lock while the job is still running. The lock must span **the entire duration requiring exclusivity**.
 
-### Những quy tắc thiết yếu cho sidecar lock
+### Essential Rules for Sidecar Locks
 
-1. **Tất cả** process phải tính **cùng một lock path** cho cùng logical input. Chuẩn hóa nguồn, version, đường dẫn và namespace tenant trước khi chọn khóa.
-2. **Không tự xóa file `.lck` khi release lock**. Đối với filesystem có inode semantics, process A có thể giữ lock trên inode cũ, xóa file rồi process B tạo inode mới ở cùng tên và cũng giữ lock thành công: **split-brain**.
-3. Đừng dựa vào `Files.exists(lockPath)` để kết luận có lock; **file có thể tồn tại nhưng không có OS lock**. File sidecar có thể giữ vĩnh viễn, còn quyền xử lý được xác định bằng lock đang nắm giữ.
-4. Không dùng `CREATE_NEW` đơn lẻ rồi quên stale cleanup: nếu process chết, file sẽ ở lại và chặn mọi người mãi. Stale removal cũng là một race nếu không có protocol.
-5. Không dùng lock file ở directory world-writable hoặc cho phép symlink tùy ý. Xác nhận root/canonical identity, quyền truy cập và threat model, nhất là trên Windows/Linux khác nhau.
-6. Đóng `FileChannel` khác trỏ cùng file lock tùy tiện có thể ảnh hưởng semantics khóa ở một số OS. Giữ lifecycle lock và channel rõ, tránh chia sẻ/chồng lấn không cần thiết.
-7. `tryLock()` có thể ném `IOException` do lỗi I/O/permission. **Không phân loại lỗi hạ tầng thành “file đang bận”**; fail/alert hoặc retry có giới hạn theo policy.
+1. **Every** process must compute **the exact same lock path** for the same logical input. Normalize source, version, path, and tenant namespace before deriving the key.
+2. **Never delete the `.lck` file on lock release**. On inode-based filesystems, Process A may hold a lock on the old inode, unlink the file, and Process B creates a new inode at the same name and also acquires a lock: **split-brain**.
+3. Never rely on `Files.exists(lockPath)` to infer lock state; **the file can exist without any active OS lock**. Keep the sidecar file persistent while processing authority is determined by holding the lock itself.
+4. Never use `CREATE_NEW` alone without stale cleanup: if a process dies, the file stays behind and blocks everyone forever. Stale removal is itself a race without a proper protocol.
+5. Never place lock files in world-writable directories or allow arbitrary symlinks. Validate canonical roots, permissions, and threat models—especially across Windows/Linux differences.
+6. Closing another `FileChannel` pointing to the same lock file can affect lock semantics on some OSes. Keep lock and channel lifecycles clean and avoid unnecessary sharing/overlap.
+7. `tryLock()` can throw `IOException` due to I/O or permission errors. **Never classify infrastructure errors as "file busy"**; fail/alert or apply bounded retries per policy.
 
-## 6. File lock không phải khóa nghiệp vụ
+## 6. A File Lock Is Not a Business Lock
 
-Giả sử cả worker A và B đều tuân theo sidecar lock. A lấy lock, nhập 99% record và commit DB theo nhiều chunk, rồi crash. OS giải phóng lock. B lấy lock và nhập lại file từ đầu:
+Suppose both workers A and B obey the sidecar lock. A acquires the lock, imports 99% of records across multiple DB-committed chunks, then crashes. The OS releases the lock. B acquires the lock and restarts the file from the beginning:
 
 ~~~text
 Worker A: lock acquired
@@ -198,34 +198,34 @@ Worker B: lock acquired
   chunks 1..20 replay
 ~~~
 
-Nếu writer thực hiện `UPDATE balance SET amount = amount + :delta`, cùng giao dịch có thể cộng hai lần. **FileLock không rollback 20 chunk đã commit**. Giải pháp là checkpoint cùng JobInstance khi phù hợp, nguồn file bất biến, và writer **idempotent theo business key**.
+If the writer executes `UPDATE balance SET amount = amount + :delta`, the same transaction can be added twice. **`FileLock` does not roll back 20 committed chunks**. The solution is `JobInstance` checkpoints where appropriate, immutable input files, and a writer **idempotent by business key**.
 
-### Phân biệt ba thời điểm
+### Distinguishing Three Milestones
 
-| Mốc | Ý nghĩa | Không chứng minh |
+| Milestone | What it means | What it does NOT prove |
 | --- | --- | --- |
-| Có file lock | Process được cấp quyền tương tác với file theo protocol | File đã xử lý chưa, DB đã commit chưa |
-| Chunk DB commit | Một số business effects đã bền vững | Toàn file hoàn tất, manifest được mark COMPLETED |
-| File COMPLETED trong manifest | Hợp đồng xử lý file đã hoàn tất theo logic ứng dụng | Các API/event ngoài DB đúng một lần nếu không có dedup |
+| Holding a file lock | Process holds protocol authority to interact with the file | Whether the file was processed or DB committed |
+| Chunk DB commit | Some business effects are durable | Whole file completed, or manifest marked COMPLETED |
+| File COMPLETED in manifest | Application contract for the file is complete | External APIs/events ran once without dedup |
 
-Kết quả tin cậy đòi hỏi **ownership, checkpoint, business idempotency và manifest trạng thái** được thiết kế nhất quán, chứ không chỉ khóa được file.
+Reliable results require **ownership, checkpoints, business idempotency, and state manifests** designed consistently together—not merely locking a file.
 
-## 7. Đừng đọc file khi producer còn ghi
+## 7. Never Read a File While the Producer Is Still Writing
 
-Ngay cả **chỉ một reader** cũng có thể đọc dữ liệu chưa đủ nếu producer đang append vào file và **không tuân theo cùng lock**. Hợp đồng đưa file vào inbox quan trọng không kém lock.
+Even a **single reader** can read incomplete data if the producer is appending to the file and **does not participate in the same lock**. The inbox handoff contract is just as important as locking.
 
-**Mẫu producer handoff trong cùng filesystem:**
+**Producer handoff pattern within the same filesystem:**
 
 ~~~text
 Producer writes:
   incoming/transactions-042.csv.part
-  -> flush/close, xác nhận checksum và record count khi cần
+  -> flush/close, verify checksum and record count as needed
   -> Files.move(.part, ready/transactions-042.csv, ATOMIC_MOVE)
 
 Consumer sees:
-  chỉ quét ready/*.csv
-  -> xác thực manifest/snapshot
-  -> claim file, đọc immutable content
+  scan only ready/*.csv
+  -> validate manifest/snapshot
+  -> claim file, read immutable content
 ~~~
 
 ~~~java
@@ -233,13 +233,13 @@ Files.move(tempFile, readyFile,
            StandardCopyOption.ATOMIC_MOVE);
 ~~~
 
-**Điều kiện/giới hạn:** `ATOMIC_MOVE` chỉ được hỗ trợ trong phạm vi mà filesystem/file provider cho phép (thường cùng filesystem); nếu không, có thể ném `AtomicMoveNotSupportedException`. Nó giúp thay đổi tên xuất hiện nguyên tử theo semantics FS, **không bảo đảm tự động fsync dữ liệu và directory metadata khi mất điện**, và cũng không thay thế file ownership cho nhiều consumer. Việc target đã tồn tại khi dùng `ATOMIC_MOVE` có hành vi phụ thuộc provider; hãy chọn tên/version không xung đột và policy rõ.
+**Conditions/limits:** `ATOMIC_MOVE` is supported only where the filesystem/file provider allows it (typically same filesystem); otherwise it throws `AtomicMoveNotSupportedException`. It makes the name transition atomic per FS semantics, **does not automatically guarantee fsync of file data and directory metadata across power loss**, and does not replace multi-consumer file ownership. Overwrite behavior when the target already exists with `ATOMIC_MOVE` is provider-dependent; choose non-colliding names/versions and an explicit policy.
 
-**Không** coi `Thread.sleep(500)` sau khi thấy file là cách xác định file đã ghi xong. File có thể bị tạm ngừng ghi lâu hơn hoặc được producer mở lại. Với object storage, dùng **object version/ETag/manifest/ready marker** và hợp đồng publish phù hợp; không giả định POSIX rename/lock tồn tại.
+**Never** rely on `Thread.sleep(500)` after seeing a file to decide writing is finished. Writing may pause longer or the producer may reopen the file. For object storage, use **object versions/ETags/manifests/ready markers** and an appropriate publish contract; never assume POSIX rename/lock exists.
 
-## 8. Vì sao một file .lock hiện hữu chưa đủ?
+## 8. Why Is an Existing `.lock` File Not Enough?
 
-Một implementation sai phổ biến:
+A common broken implementation:
 
 ~~~java
 if (!Files.exists(lockPath)) {
@@ -248,72 +248,72 @@ if (!Files.exists(lockPath)) {
 }
 ~~~
 
-Hai process có thể đều thấy “không tồn tại” rồi cạnh tranh tạo file. `createFile` (tương tự `CREATE_NEW`) giúp **một process thắng tạo file** ở filesystem hỗ trợ atomic create, nhưng **chỉ tạo file** chưa có cơ chế phục hồi ownership. Khi process thắng chết, file còn mãi.
+Two processes can both see "does not exist" and race to create the file. `createFile` (similar to `CREATE_NEW`) lets **one process win creation** on filesystems supporting atomic create, yet **merely creating a file** provides no ownership recovery. When the winner dies, the file remains forever.
 
-Một implementation sai khác:
+Another broken implementation:
 
 ~~~text
-Nếu .lock tồn tại hơn 10 phút:
-  Process B xóa .lock rồi tạo lại.
+If .lock has existed for over 10 minutes:
+  Process B deletes .lock and recreates it.
 
-Nhưng Process A có thể vẫn đang xử lý chậm hoặc bị network pause.
-Process A và B có thể cùng nghĩ mình sở hữu file.
+But Process A might still be processing slowly or hit a network pause.
+Process A and B may both think they own the file.
 ~~~
 
-**Xóa stale lock bằng tuổi file** chỉ hợp lệ trong một protocol đã giải quyết **liveness, fencing, atomic owner change và sink behavior**. Chỉ so timestamp rồi xóa file không ngăn worker cũ tiếp tục commit.
+**Deleting stale locks by file age** is valid only within a protocol that already solves **liveness, fencing, atomic owner transfer, and sink behavior**. Checking timestamps and deleting a file does not stop the old worker from continuing to commit.
 
-## 9. Atomic rename để claim file: điểm mạnh và giới hạn
+## 9. Atomic Rename to Claim Files: Strengths and Limits
 
-Một pattern khác là chuyển file từ thư mục `ready` sang `processing/<worker-id>/`. Nếu rename được thực hiện **nguyên tử** trên đúng filesystem, một file không thể đồng thời được hai worker chuyển khỏi cùng nguồn thành công theo cùng protocol.
+Another pattern moves a file from `ready/` to `processing/<worker-id>/`. If the rename executes **atomically** on a suitable filesystem, two workers cannot both successfully move the same file out of the source directory under the same protocol.
 
 ~~~text
 ready/file-042.csv
    -> Worker A atomic rename ->
 processing/worker-A/file-042.csv
 
-Worker B cố rename source cũ -> không còn source, claim thất bại.
+Worker B tries to rename old source -> source no longer exists, claim fails.
 ~~~
 
-**Ưu điểm:** đơn giản, hữu ích trong local filesystem/same mount và có thể giảm số worker phải đọc cùng file. **Giới hạn:**
+**Strengths:** simple, effective on local filesystems/same mounts, and reduces the number of workers opening the same file. **Limits:**
 
-- Rename **không giải quyết crash recovery**: file nằm trong `processing` sau khi worker chết; cần quyết định khi nào chuyển lại `ready`, ai được quyền và ngăn worker cũ còn chạy.
-- `Files.move` qua **filesystem khác** không thể giả định atomic; copy+delete không phải atomic claim.
-- Không được mặc định `ATOMIC_MOVE` cung cấp no-overwrite semantics giống một lệnh “compare-and-swap”; hãy tránh target collision và kiểm tra provider.
-- Trên NFS/SMB cần test chính xác rename visibility và failover semantics; với S3/object storage không có POSIX rename thực sự.
-- Nếu input được downstream trỏ tới bằng path cố định, move có thể phá đường dẫn/snapshot. Manifest + read-only immutable object có thể phù hợp hơn.
+- Rename **does not solve crash recovery**: the file stays in `processing` after a worker dies; you must decide when to move it back to `ready`, who is allowed to do so, and how to stop a lingering old worker.
+- `Files.move` across **different filesystems** cannot be assumed atomic; copy+delete is not an atomic claim.
+- Never assume `ATOMIC_MOVE` provides no-overwrite compare-and-swap semantics; prevent target collisions and test the provider.
+- On NFS/SMB, test exact rename visibility and failover semantics; on S3/object storage there is no true POSIX rename.
+- If downstream references inputs by fixed paths, moving breaks paths/snapshots. A manifest + read-only immutable objects may fit better.
 
-**Khi một job restart**, file trong `processing` chưa chứng minh đã được xử lý thành công; phải kiểm tra output/checkpoint/JobRepository và ownership trước khi quyết định requeue.
+**When a job restarts**, a file sitting in `processing` does not prove it failed or succeeded; inspect outputs/checkpoints/`JobRepository` and ownership before deciding to requeue.
 
-## 10. Tại sao NFS, SMB và object storage cần thiết kế riêng?
+## 10. Why Do NFS, SMB, and Object Storage Need Dedicated Designs?
 
-Không phải mọi môi trường chia sẻ file đều có semantics khóa giống local disk.
+Not every shared storage environment offers local-disk locking semantics.
 
-| Môi trường | Điều kiện cần kiểm tra | Rủi ro |
+| Environment | Conditions to verify | Risks |
 | --- | --- | --- |
-| Local ext4/XFS/NTFS | OS lock behavior, quyền, path canonicalization, process crash | Advisory access, overlap trong cùng JVM, stale sidecar |
-| NFS | Server-side lock manager/protocol version, session, reconnect và node failover | Lock mất hiệu lực hoặc recovery delay, client cache, split brain khi mạng lỗi |
-| SMB | Share modes, lease/oplock, reconnect, server failover | Hành vi lock/rename khác giữa client/server và hệ điều hành |
-| Kubernetes shared volume | CSI driver, mount options, network FS semantics, pod reschedule | Các pod có thể thấy file khác thời điểm, lock có thể không đúng như local |
-| S3/Blob/Object storage | Versioning, ETag, conditional requests, consistency của provider | Không có `FileChannel` POSIX lock, rename thường là copy/delete |
+| Local ext4/XFS/NTFS | OS lock behavior, permissions, path canonicalization, process crash | Advisory access, same-JVM overlap, stale sidecars |
+| NFS | Server-side lock manager/protocol version, sessions, reconnect, node failover | Lock loss or recovery delays, client caching, split-brain on network faults |
+| SMB | Share modes, leases/oplocks, reconnect, server failover | Lock/rename differences across clients, servers, and OSes |
+| Kubernetes shared volume | CSI driver, mount options, network FS semantics, pod rescheduling | Pods may see files at different times; locks may not behave like local disk |
+| S3/Blob/Object storage | Versioning, ETags, conditional requests, provider consistency | No `FileChannel` POSIX locks; rename is usually copy/delete |
 
-**Không khẳng định “NFS luôn không hỗ trợ lock” hoặc “NFS lock luôn an toàn”**: cần xác nhận phiên bản NFS, server, mount options, failover và library. Nếu mất kết nối kéo dài, một client cũ có thể **tưởng vẫn sở hữu quyền**, trong khi coordinator cấp quyền cho worker khác. Khi business effect quan trọng, nên đưa ownership về database/coordination service và dùng **fencing token được sink kiểm tra**.
+**Never claim "NFS never supports locks" or "NFS locks are always safe"**: verify the exact NFS version, server, mount options, failover behavior, and libraries. During prolonged disconnects, an old client may **believe it still holds authority** while the coordinator grants authority to another worker. When business effects matter, move ownership into a database/coordination service and enforce **fencing tokens checked by the sink**.
 
-Với object storage, có thể dùng **conditional PUT/If-Match/If-None-Match** khi provider hỗ trợ và hợp đồng đã được thử nghiệm, hoặc đơn giản hơn là manifest ở database. Không mô phỏng khóa POSIX bằng cách kiểm tra object `.lock` tồn tại rồi ghi đè tùy ý.
+With object storage, you can use **conditional PUT / `If-Match` / `If-None-Match`** when supported and tested against provider semantics, or more simply a database manifest. Never emulate POSIX locks by checking whether a `.lock` object exists and overwriting it arbitrarily.
 
-## 11. File identity phải ổn định trước khi chọn lock
+## 11. File Identity Must Be Stable Before Choosing a Lock
 
-Một file có thể có nhiều đường dẫn khác nhau (symlink, mount alias, đường dẫn tương đối), hoặc cùng tên nhưng nội dung/phiên bản thay đổi. Nếu lock path được xây từ tên tùy ý, hai worker có thể khóa **hai sidecar khác nhau** nhưng đọc **cùng dữ liệu**.
+One file can appear under multiple paths (symlinks, mount aliases, relative paths), or keep the same name while contents/versions change. If lock paths are constructed from arbitrary names, two workers can lock **two different sidecars** while reading **the same underlying data**.
 
-**Một manifest entry lý tưởng** gồm:
+**An ideal manifest entry** includes:
 
-- `fileId`: ID bất biến của logical source artifact hoặc một immutable version.
-- `sourceUri`: đường dẫn/URI canonical theo namespace hợp lệ.
-- `sourceVersion`: object version, generation hoặc checksum/manifest version.
-- `sizeBytes`, `expectedRecords`, `checksum` nếu cần kiểm chứng integrity.
-- `batchKey`, `tenantId`, `partitionKey`: phạm vi job và ownership.
-- `status`, `claimedBy`, `leaseEpoch`, `leaseUntil`, timestamps và error reason.
+- `fileId`: immutable ID of a logical source artifact or an immutable version.
+- `sourceUri`: canonical path/URI within an allowed namespace.
+- `sourceVersion`: object version, generation, or checksum/manifest version.
+- `sizeBytes`, `expectedRecords`, `checksum` when integrity verification is needed.
+- `batchKey`, `tenantId`, `partitionKey`: job scope and ownership.
+- `status`, `claimedBy`, `leaseEpoch`, `leaseUntil`, timestamps, and error reason.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -327,15 +327,15 @@ Ví dụ:
 }
 ~~~
 
-Đây là **envelope minh họa**, không phải kiểu dữ liệu do Spring Batch tự sinh. Khi file thay đổi nội dung, không được vô tình tái sử dụng `fileId` như thể input cũ còn nguyên. Với object storage, version ID thường mạnh hơn so sánh tên file; ETag có thể không phải checksum toàn file trong mọi chế độ upload, vì vậy cần hiểu contract của provider.
+This is an **illustrative envelope**, not a Spring Batch built-in type. When a file's contents change, never accidentally reuse `fileId` as if the old input were intact. On object storage, a version ID is usually stronger than filename comparisons; ETags may not be whole-file checksums under all upload modes, so understand your provider's contract.
 
-### Input bất biến là điều kiện để restart
+### Immutable Inputs Are a Prerequisite for Restart
 
-Reader Spring Batch lưu checkpoint vào `ExecutionContext` nhưng checkpoint chỉ đúng khi file **giữ cùng nội dung và thứ tự record**. Nếu producer append hoặc thay file trong khi job chạy, “đọc lại từ record 20.001” có thể dẫn tới bỏ sót/trùng do nội dung đã dịch chuyển. Chốt snapshot/version trước khi claim, và **fail/reconcile** nếu nhận thấy checksum/size/metadata thay đổi trái hợp đồng.
+Spring Batch readers persist checkpoints in `ExecutionContext`, but checkpoints are valid only when the file **keeps the exact same contents and record order**. If a producer appends to or replaces a file mid-job, "resuming from record 20,001" can skip or duplicate records because offsets have shifted. Freeze the snapshot/version before claiming, and **fail/reconcile** if checksum/size/metadata changes violate the contract.
 
-## 12. Manifest trong database: cách phối hợp nhiều máy
+## 12. Database Manifest: Coordinating Across Multiple Machines
 
-Khi worker chạy trên nhiều node và filesystem không bảo đảm lock đủ mạnh, database có thể làm **điểm phân xử ownership**. Mỗi file là một dòng manifest; claim được thực hiện bằng một thao tác transaction nguyên tử, không dùng “SELECT READY rồi UPDATE” không khóa.
+When workers run across multiple nodes and the filesystem cannot provide strong enough locking, a database can act as the **ownership arbiter**. Each file is one manifest row; claiming uses a single atomic transactional operation—never an unlocked "SELECT READY then UPDATE."
 
 ~~~sql
 CREATE TABLE file_manifest (
@@ -361,9 +361,9 @@ CREATE INDEX idx_file_claim
     ON file_manifest (state, lease_until, file_id);
 ~~~
 
-**Quan trọng:** một file **không phải** một lock per Java object; nó là một work item được cấp quyền theo `file_id`/`source_version`. Các worker chia sẻ cùng database có thể giành claim qua unique constraints và transactional update. Tuy nhiên, manifest chỉ ghi nhận **ai đang được cho là owner**; nó **chưa tự chặn** một worker cũ tiếp tục ghi vào sink khi lease đã hết.
+**Important:** a file is **not** a per-Java-object lock; it is a work item authorized by `file_id`/`source_version`. Workers sharing the database compete for claims via unique constraints and transactional updates. However, the manifest only records **who is currently supposed to be the owner**; it **does not automatically stop** an old worker from writing to the sink after its lease expires.
 
-### Một trạng thái hợp lệ cho file
+### A Valid File Lifecycle State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -377,11 +377,11 @@ stateDiagram-v2
     FAILED --> QUARANTINED: manual review
 ~~~
 
-Đây là state machine **ứng dụng minh họa**. Không tự tái sử dụng `COMPLETED` thành `READY` trong cùng snapshot khi downstream đã tiêu thụ output; replay cần business idempotency hoặc correction job có version riêng.
+This is an **illustrative application state machine**. Never reset `COMPLETED` back to `READY` within the same snapshot once downstream has consumed the output; replays require business idempotency or a separately versioned correction job.
 
-## 13. Claim file bằng PostgreSQL: một câu UPDATE nguyên tử
+## 13. Claiming a File in PostgreSQL: One Atomic UPDATE
 
-Worker muốn nhận `file-0042` có thể chạy trong **transaction ngắn**:
+A worker claiming `file-0042` can run inside a **short transaction**:
 
 ~~~sql
 UPDATE file_manifest
@@ -400,24 +400,24 @@ WHERE file_id = :fileId
 RETURNING file_id, source_uri, source_version, lease_epoch, lease_until;
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-- PostgreSQL lấy row lock khi UPDATE; nếu hai worker cùng claim, chỉ một người có thể chuyển state phù hợp tại một thời điểm theo cơ chế kiểm tra điều kiện cập nhật.
-- Không trả dòng nào: file **không claim được theo điều kiện hiện tại**, không được tự xử lý.
-- Trả một dòng: worker có `lease_epoch` mới và metadata nguồn để bắt đầu.
-- Mọi lần claim lại sau lease expiry đều tăng epoch; token mới thể hiện **thế hệ owner mới**.
+- PostgreSQL acquires a row lock during `UPDATE`; if two workers race to claim, only one can satisfy the predicate and transition state at a time.
+- Zero rows returned: the file is **not claimable under current conditions**; do not process it.
+- One row returned: the worker receives the new `lease_epoch` and source metadata to begin.
+- Every re-claim after lease expiry increments the epoch; the new token represents a **new owner generation**.
 
-Đặt lease TTL theo workload và có **heartbeat renewal**. Không mặc định “file này chắc chắn xử lý xong dưới 90 giây” nếu job có bước processor chậm hoặc bị GC pause. Dùng thời gian do **DB** quyết định để tránh chênh lệch đồng hồ giữa các pod.
+Size the lease TTL for your workload and implement **heartbeat renewal**. Never assume "this file will definitely finish within 90 seconds" if processors can be slow or hit GC pauses. Use **DB clock time** to avoid clock skew across pods.
 
-### Đừng giữ DB row lock cho cả thời gian xử lý file
+### Do Not Hold a DB Row Lock for the Entire File Processing Duration
 
-**Sai về vận hành:** mở transaction, `SELECT FOR UPDATE` file manifest rồi giữ DB lock hàng giờ trong khi đọc/ghi file. Điều đó giữ connection/lock quá lâu, làm contention và tăng rủi ro timeout.
+**Operationally wrong:** opening a transaction, running `SELECT FOR UPDATE` on the manifest row, and holding that DB lock for hours while reading/writing the file. That pins connections and locks far too long, causing contention and timeout failures.
 
-**Đúng:** claim bằng transaction ngắn, **commit claim**, xử lý file, gia hạn lease theo nhịp, rồi update trạng thái hoàn tất bằng CAS khi đã xác minh outcome. Với yêu cầu strong fencing, business sink cần kiểm tra quyền thế hệ owner **trong từng transaction ghi** hoặc một cơ chế fencing tương đương.
+**Right:** claim in a short transaction, **commit the claim**, process the file, renew the lease periodically, and CAS-update completion once the outcome is verified. When strong fencing is required, the business sink must verify owner generation **inside each write transaction** or use an equivalent fencing mechanism.
 
-## 14. Heartbeat và completion theo owner/epoch
+## 14. Heartbeat and Completion Keyed by Owner/Epoch
 
-Một worker đang xử lý có thể gia hạn lease:
+An active worker can renew its lease:
 
 ~~~sql
 UPDATE file_manifest
@@ -429,9 +429,9 @@ WHERE file_id = :fileId
   AND lease_until >= CURRENT_TIMESTAMP;
 ~~~
 
-**Số dòng bị cập nhật phải bằng 1.** Nếu là 0, worker đã mất quyền theo protocol; nó phải **ngừng ghi/từ chối commit** hoặc chuyển sang chế độ đối soát, không tiếp tục âm thầm xử lý hàng triệu bản ghi.
+**Rows updated must equal 1.** If 0, the worker has lost ownership per protocol; it must **stop writing/refuse to commit** or switch to reconciliation rather than silently processing millions more records.
 
-Khi đã hoàn thành và đối soát:
+Upon completion and reconciliation:
 
 ~~~sql
 UPDATE file_manifest
@@ -445,21 +445,21 @@ WHERE file_id = :fileId
   AND lease_until >= CURRENT_TIMESTAMP;
 ~~~
 
-Nếu update completion trả 0, **không được kết luận đã hoàn thành ownership hợp lệ**. Có thể lease đã hết, một worker khác đã nhận việc, hoặc state đã thay đổi. Cần kiểm tra output, stale worker và recovery policy.
+If the completion update returns 0, **never assume valid ownership completion**. The lease may have expired, another worker may have taken over, or state may have changed. Inspect outputs, stale workers, and recovery policies.
 
-**Lỗi hay gặp:** heartbeat chạy ở thread riêng nhưng business writer không kiểm tra lease/token. Worker A mất quyền trong lúc network pause, B nhận claim mới, A vẫn tiếp tục commit trên DB vì thread writer không biết. Heartbeat giúp phát hiện mất quyền sớm hơn nhưng **không phải fencing tuyệt đối**.
+**Common bug:** heartbeats run on a background thread while the business writer never checks the lease/token. Worker A loses ownership during a network pause, B claims a new epoch, and A keeps committing to the DB because its writer thread is unaware. Heartbeats detect ownership loss sooner, but **are not absolute fencing**.
 
-## 15. Lease expiry không đồng nghĩa worker cũ đã chết
+## 15. Lease Expiry Does Not Mean the Old Worker Is Dead
 
-Một kịch bản split-brain:
+A split-brain scenario:
 
 ~~~text
-T0 Worker A claim file-042, epoch=7, TTL 90s.
-T1 Worker A dừng lâu do GC pause/network partition.
-T2 Lease hết hạn; Worker B claim epoch=8.
-T3 Worker B bắt đầu ghi output.
-T4 Worker A sống lại, vẫn cầm dữ liệu đã đọc.
-T5 Nếu sink không kiểm epoch, A cũng ghi output.
+T0 Worker A claims file-042, epoch=7, TTL 90s.
+T1 Worker A stalls due to GC pause/network partition.
+T2 Lease expires; Worker B claims epoch=8.
+T3 Worker B begins writing output.
+T4 Worker A wakes up, still holding buffered records.
+T5 If the sink does not check epoch, A also writes output.
 ~~~
 
 ~~~mermaid
@@ -469,28 +469,28 @@ sequenceDiagram
     participant B as Worker B (epoch 8)
     participant S as Business Sink
     A->>DB: claim(epoch 7)
-    Note over A: GC pause / mất mạng
+    Note over A: GC pause / network loss
     B->>DB: claim(expired) -> epoch 8
     B->>S: write(epoch 8)
     A->>S: write(epoch 7, stale)
-    Note over S: Phải reject epoch 7 theo fencing protocol
+    Note over S: Must reject epoch 7 per fencing protocol
 ~~~
 
-Một **fencing token** là số thế hệ tăng đơn điệu (ví dụ `lease_epoch`). Sink được thiết kế phải **từ chối tác động của epoch cũ** khi owner mới đã được cấp token mới.
+A **fencing token** is a monotonically increasing generation number (such as `lease_epoch`). The sink must be designed to **reject effects from an older epoch** once a newer owner has been issued a higher token.
 
-### Điều kiện để fencing có giá trị
+### Conditions for Meaningful Fencing
 
-- Mỗi lần grant ownership của cùng file **tăng epoch**.
-- Mọi business write chịu rủi ro từ worker cũ đều **mang epoch** hoặc được kiểm quyền trong một transaction có coordination rõ.
-- Sink **thực sự từ chối epoch stale**; chỉ thêm trường `epoch` vào log là chưa đủ.
-- Nếu sink là DB khác, API ngoài hoặc file output, cần một cách thực thi fencing tại **chính sink ấy**, hoặc thiết kế operation idempotent/chỉ publish sau validation với giới hạn phù hợp.
-- **Fencing và idempotency giải quyết hai thứ khác nhau**: fencing ngăn owner cũ ghi; idempotency ngăn cùng logical effect bị áp dụng lặp.
+- Every ownership grant for the same file **increments the epoch**.
+- Every business write exposed to stale-worker risk **carries the epoch** or is authorized inside a properly coordinated transaction.
+- The sink **actually rejects stale epochs**; merely logging `epoch` is not enough.
+- If the sink is another DB, external API, or output file, enforce fencing at **that sink itself**, or make operations idempotent / publish only after bounded validation.
+- **Fencing and idempotency solve different problems**: fencing blocks an old owner from writing; idempotency stops the same logical effect from being applied twice.
 
-Một DB row lưu epoch trong manifest **không đủ** nếu output writer hoàn toàn bỏ qua nó. Đối với các hiệu ứng quan trọng, cân nhắc cùng database transaction kiểm tra lock/epoch của manifest trước khi ghi, hoặc sink sở hữu last-accepted-epoch theo key và từ chối request cũ.
+A manifest DB row storing an epoch is **useless** if the output writer ignores it. For critical effects, consider checking the manifest lock/epoch in the same database transaction before writing, or having the sink track `last_accepted_epoch` per key and reject older requests.
 
-## 16. Minh họa fencing khi manifest và sink ở cùng database
+## 16. Fencing Illustration When Manifest and Sink Share the Same Database
 
-Một cách dễ suy luận hơn cho PostgreSQL là buộc mỗi transaction ghi **xác thực ownership dưới row lock của manifest**, rồi ghi business effect ngay trong **cùng transaction**:
+An easier-to-reason-about approach in PostgreSQL is forcing every write transaction to **verify ownership under the manifest row lock**, then apply business effects in **the same transaction**:
 
 ~~~text
 BEGIN business transaction
@@ -508,11 +508,11 @@ BEGIN business transaction
 COMMIT
 ~~~
 
-**Cơ chế vì sao hữu ích:** một claim mới cũng phải UPDATE cùng manifest row; nếu write transaction đang giữ row lock, claim mới không thể đổi epoch cho tới khi write transaction kết thúc. Sau đó worker cũ ở transaction tiếp theo nhìn thấy epoch mới và bị từ chối. Cần xử lý transaction isolation, timeouts, lock ordering và giữ mỗi chunk **ngắn** để tránh serialize mọi thứ quá lâu.
+**Why this works:** a new claim must also `UPDATE` that same manifest row; while a write transaction holds the row lock, a new claim cannot bump the epoch until the write commits. On its next transaction, the old worker sees the higher epoch and is rejected. Manage transaction isolation, timeouts, lock ordering, and keep chunks **short** to avoid over-serializing throughput.
 
-**Đừng dùng một `SELECT` không khóa trước khi ghi rồi tin rằng quyền còn nguyên suốt transaction**: ownership có thể đổi giữa check và business write. Với output nằm ngoài database manifest, không có giao dịch nguyên tử như trên, vì vậy yêu cầu **fencing tại sink** hoặc protocol mạnh hơn.
+**Never perform an unlocked `SELECT` before writing and assume ownership holds throughout the transaction**: ownership can change between the check and the business write. For outputs outside the manifest database, no shared atomic transaction exists—so enforce **fencing at the sink** or a stronger protocol.
 
-### Ví dụ cập nhật kết quả có khóa nghiệp vụ
+### Example Result Update with a Business Key
 
 ~~~sql
 CREATE TABLE imported_sale (
@@ -531,16 +531,16 @@ VALUES (
 ON CONFLICT (batch_key, transaction_id) DO NOTHING;
 ~~~
 
-`DO NOTHING` ngăn hai **dòng** trùng khóa nhưng phải **kiểm tra giá trị và file owner/source version khi conflict** để không che giấu trường hợp cùng transactionId xuất hiện với số tiền khác hoặc trong file sai. Với hiệu ứng cộng/trừ tiền, cần ledger operation id và update cùng transaction; khóa file không đủ.
+`DO NOTHING` prevents two **rows** with the same key, yet you must **verify value and file owner/source version on conflict** so you do not silently hide cases where the same `transactionId` appears with a different amount or in the wrong file. For balance increments/decrements, you need a ledger operation ID updated in the same transaction; file locking alone is not enough.
 
-## 17. Mô hình có thể đơn giản hơn: chia file sẵn cho PartitionStep
+## 17. A Simpler Model: Pre-Splitting Files for PartitionStep
 
-Nếu một **manager** đã tạo danh sách file immutable và partition chúng **không trùng nhau**, từng worker StepExecution có thể nhận **một hoặc nhiều file khác nhau** qua `ExecutionContext`. Khi chỉ **một manager** sở hữu job, không phải file nào cũng cần một OS lock riêng.
+If a single **manager** builds an immutable file list and partitions them **without overlap**, each worker `StepExecution` can receive **one or more distinct files** via `ExecutionContext`. When only **one manager** owns the job, not every file needs its own OS lock.
 
 ~~~mermaid
 flowchart TD
     M["Spring Batch Manager Step"]
-    P["Partitioner tạo tập file bất biến"]
+    P["Partitioner builds immutable file set"]
     M --> P
     P --> W0["worker:partition0 → file-A.csv"]
     P --> W1["worker:partition1 → file-B.csv"]
@@ -550,22 +550,22 @@ flowchart TD
     W2 --> DB
 ~~~
 
-**Điều kiện:** manager không tạo cùng file vào nhiều partitions, danh sách/ownership không bị hai manager khác độc lập chạy trùng, JobRepository/restart contract rõ, và sink idempotent. Nếu hai JobExecution khác nhau (do scheduler trùng trigger, deploy đồng thời hoặc rolling update) vẫn quét cùng inbox, partitioning **không** ngăn chúng xử lý cùng file; cần thêm **global manifest claim** hoặc cơ chế điều phối cấp job.
+**Conditions:** the manager never assigns the same file to multiple partitions, two independent managers cannot run concurrently over the same list, the `JobRepository`/restart contract is clear, and the sink is idempotent. If two separate `JobExecution` runs (from duplicate scheduler triggers, concurrent deploys, or rolling updates) scan the same inbox, partitioning alone **does not** stop them from processing the same file; you need a **global manifest claim** or job-level coordination.
 
-### Bảng so sánh nơi nên khóa
+### Comparison Table of Where to Lock
 
-| Mô hình | Cơ chế phối hợp chính | Khi nào FileLock có ích? |
+| Model | Primary coordination mechanism | When is `FileLock` useful? |
 | --- | --- | --- |
-| Một JVM, reader tuần tự | Spring Batch checkpoint + JobRepository | Ít cần, trừ producer/consumer cùng file |
-| Local partitioning, manifest tĩnh | Partition map không giao nhau | Phòng thủ nếu có process khác ngoài manager |
-| Multi-process cùng host và lock semantics đã test | Sidecar `FileLock` | Đơn giản để chặn xử lý đồng thời một file |
-| Remote partitioning trên nhiều pod | DB claim/lease/fencing + JobRepository | Chỉ bổ sung nếu shared FS hỗ trợ và cần |
-| NFS/SMB với failover nghiêm ngặt | DB/coordination service + sink fencing | Không dùng OS lock như hàng rào duy nhất |
-| Object storage versioned files | Immutable object manifest + DB ownership | `FileChannel` không áp dụng trực tiếp |
+| Single JVM, sequential reader | Spring Batch checkpoints + `JobRepository` | Rarely needed, unless producer/consumer share a file |
+| Local partitioning, static manifest | Non-overlapping partition map | Defensive guard if external processes exist outside the manager |
+| Multi-process on one host, tested lock semantics | Sidecar `FileLock` | Simple way to prevent concurrent processing of one file |
+| Remote partitioning across pods | DB claim/lease/fencing + `JobRepository` | Only supplemental if shared FS supports and needs it |
+| NFS/SMB with strict failover | Durable DB/coordination service + sink fencing | Never use OS locks as the sole barrier |
+| Versioned files on object storage | Immutable object manifest + DB ownership | `FileChannel` does not apply directly |
 
-## 18. `Partitioner` không nên phân phối file dựa vào lịch quét biến động
+## 18. A `Partitioner` Must Not Distribute Files from a Mutable Scan
 
-Khi tạo partitions cho Spring Batch, một cách đơn giản là lấy **manifest snapshot đã đóng**, sắp xếp theo file ID và gán một tập file cho mỗi worker:
+When creating Spring Batch partitions, a clean approach is taking a **closed manifest snapshot**, sorting by file ID, and assigning a set of files per worker:
 
 ~~~text
 batchKey = settlement-2026-11-26
@@ -576,9 +576,9 @@ partition1 -> file-0003, file-0004
 partition2 -> file-0005, file-0006
 ~~~
 
-Không được tạo `partition0` từ “hai file đầu tiên của `Files.list()` hiện tại” mà không snapshot/sort/persist, vì sau restart thư mục có thể chứa file mới, file biến mất hoặc thứ tự directory listing khác. `ExecutionContext` phải tham chiếu cùng **file identity + source version**, không chỉ tên `partition0`.
+Never construct `partition0` from "the first two files returned by `Files.list()` right now" without snapshotting, sorting, and persisting, because on restart the directory may contain new files, missing files, or a different listing order. `ExecutionContext` must reference the **file identity + source version**, not just the name `partition0`.
 
-### Ví dụ Java Partitioner minh họa cho một file mỗi partition
+### Illustrative Java Partitioner for One File per Partition
 
 ~~~java
 record ImmutableFileRef(
@@ -610,13 +610,13 @@ final class SnapshotFilePartitioner implements Partitioner {
 }
 ~~~
 
-**Chú ý:** đây là mẫu **một StepExecution cho mỗi file**, không phải chunked `gridSize` partitions. Với 8.000 file, tạo 8.000 StepExecutions có overhead JobRepository; có thể gom nhiều file vào mỗi partition hoặc dùng manifest claim loop để workers tự lấy file. `gridSize` trong API **không tự bắt buộc** số partition bằng giá trị ấy, nhưng implementation nên thiết kế theo ngân sách metadata và concurrency thực tế.
+**Note:** this is a **one `StepExecution` per file** pattern, not chunked `gridSize` partitions. With 8,000 files, creating 8,000 `StepExecution` rows adds `JobRepository` overhead; you can bundle multiple files per partition or use a manifest claim loop where workers pull files. `gridSize` in the API **does not force** the partition count to equal that value, yet your implementation should stay within your metadata budget and actual concurrency.
 
-**Không đưa danh sách file tùy biến quá lớn vào một `ExecutionContext`**. Nếu danh sách rất lớn, lưu manifest bền vững bên ngoài và truyền một ID/phạm vi key ổn định qua context.
+**Never stuff an oversized custom file list into a single `ExecutionContext`**. For very large lists, persist the manifest externally and pass an ID or stable key range through the context.
 
-## 19. `@StepScope` và reader theo file đã được giao
+## 19. `@StepScope` and Readers Bound to Assigned Files
 
-Trong một worker step, reader phải nhận **file của partition đó**, không dùng chung mutable reader giữa các worker:
+In a worker step, the reader must receive **that partition's file**, never sharing a mutable reader across workers:
 
 ~~~java
 @Bean
@@ -627,60 +627,60 @@ FlatFileItemReader<SaleInput> saleFileReader(
         @Value("#{stepExecutionContext['sourceVersion']}") String version) {
 
     Path file = Path.of(URI.create(sourceUri));
-    // Bổ sung logic xác minh fileId/version/checksum theo manifest.
+    // Add logic to verify fileId/version/checksum against the manifest.
 
     return new FlatFileItemReaderBuilder<SaleInput>()
             .name("saleFileReader-" + fileId)
             .resource(new FileSystemResource(file))
             .linesToSkip(1)
-            .lineMapper(saleLineMapper()) // Bean do bài thực hành cung cấp.
+            .lineMapper(saleLineMapper()) // Bean provided by the exercise.
             .saveState(true)
             .build();
 }
 ~~~
 
-Ví dụ là **bộ khung Spring Batch 5.x/Java 17+**, cần `SaleInput`, `saleLineMapper()`, imports, mã validate và factory bean phù hợp. `@StepScope` tạo instance per StepExecution; reader state được checkpoint vào ExecutionContext theo hợp đồng JobRepository.
+This snippet is a **Spring Batch 5.x / Java 17+ skeleton** requiring `SaleInput`, `saleLineMapper()`, imports, validation logic, and appropriate bean wiring. `@StepScope` creates one instance per `StepExecution`; reader state checkpoints into `ExecutionContext` per the `JobRepository` contract.
 
-**Điểm cần chú ý:**
+**Key points:**
 
-- Một `FlatFileItemReader` thường không an toàn để nhiều thread cùng đọc nếu dùng chung state.
-- Đừng dùng `@StepScope` như một lock phân tán; nó chỉ điều chỉnh scope bean trong Spring.
-- Nếu file không đổi nhưng JobExecution restart, checkpoint có thể giúp tiếp tục; **nếu file đã sửa hoặc reader mapping đổi**, checkpoint không bảo đảm đúng.
-- Nếu mỗi file có ID khác nhau, tên `ItemStream` và state phải được quản lý tránh collision phù hợp với cấu trúc worker StepExecution.
-- Khi worker bị fail trước commit, reader có thể đọc lại một phần item; business writer vẫn phải idempotent.
+- A single `FlatFileItemReader` is generally unsafe for concurrent threads sharing state.
+- Do not treat `@StepScope` as a distributed lock; it only controls Spring bean scoping.
+- If the file is unchanged and the `JobExecution` restarts, checkpoints help resume; **if the file was edited or reader mapping changed**, checkpoints are not guaranteed valid.
+- When each file has a distinct ID, `ItemStream` names and state keys must be managed without collisions inside the worker `StepExecution` structure.
+- If a worker fails before commit, the reader may re-read some items; the business writer must still be idempotent.
 
-## 20. Lock và JobRepository phải đi với nhau khi restart
+## 20. Locks and JobRepository Must Align on Restart
 
-Spring Batch quản lý `JobInstance`, `JobExecution`, `StepExecution` và `ExecutionContext`. File lock/manifest lại quản lý **ownership tài nguyên**. Hai lớp có thể khác thời điểm:
+Spring Batch manages `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext`. File locks/manifests manage **resource ownership**. The two layers can diverge in time:
 
 ~~~text
-T0 worker A claim file-042.
-T1 worker A commit chunks 1..5.
-T2 worker A crash trước khi cập nhật COMPLETED.
-T3 OS lock được giải phóng, DB lease hết hạn.
-T4 worker B claim file-042.
-T5 JobRepository cho biết đã checkpoint tới chunk 5,
-   hoặc metadata chưa được ghi đầy đủ tùy failure boundary.
+T0 worker A claims file-042.
+T1 worker A commits chunks 1..5.
+T2 worker A crashes before updating COMPLETED.
+T3 OS lock is released, DB lease expires.
+T4 worker B claims file-042.
+T5 JobRepository indicates checkpoint reached chunk 5,
+   or metadata was partially persisted depending on failure boundary.
 ~~~
 
-**Không xử lý dựa chỉ trên một dấu hiệu:**
+**Never act on a single signal alone:**
 
-- Có thể **file đã commit output** nhưng manifest vẫn PROCESSING.
-- Có thể JobRepository ghi checkpoint nhưng business DB không tham gia cùng transaction (misconfigured datasource).
-- Có thể process cũ chưa thực sự chết sau timeout, chỉ mất kết nối với manager.
-- Có thể cùng file được một JobInstance khác claim trùng do scheduler/launcher thiếu kiểm soát.
+- **Outputs may already be committed** while the manifest still says `PROCESSING`.
+- `JobRepository` may record a checkpoint while the business DB was not in the same transaction (misconfigured datasource).
+- The old process may not actually be dead after a timeout—just disconnected from the manager.
+- The same file may be claimed by another `JobInstance` due to an unguarded scheduler/launcher.
 
-Thiết kế recovery cần **xác định owner, dữ liệu đã commit, checkpoint, snapshot và business idempotency** trước khi phát lại file.
+Recovery design must **verify owner, committed data, checkpoints, snapshots, and business idempotency** before replaying a file.
 
-### Không giữ file lock cho toàn JobExecution nếu không cần
+### Do Not Hold a File Lock Across an Entire JobExecution Unnecessarily
 
-Nếu một job dài hàng giờ xử lý nhiều file độc lập, khóa toàn inbox từ đầu đến cuối khiến worker khác không làm được việc. Nên chọn **độ hạt khóa theo file hoặc file group** khi hợp đồng cho phép, và chỉ giữ lock trong quá trình đọc/ghi phần việc tương ứng. Ngược lại, một file có thể gồm nhiều chunk nhưng cần lock **xuyên các commit** nếu mỗi file chỉ được một owner active; giải phóng lock sau mỗi chunk sẽ cho worker khác chen vào xử lý.
+If a multi-hour job processes many independent files, locking the entire inbox end-to-end starves other workers. Choose **per-file or per-file-group lock granularity** when the contract allows, holding locks only while reading/writing the corresponding unit. Conversely, a single file spans multiple chunks and must remain locked **across commits** if only one owner may actively process it; releasing the lock after each chunk lets another worker cut in.
 
-## 21. Idempotent writer: khóa file không chống được duplicate business effect
+## 21. Idempotent Writer: File Locks Cannot Prevent Duplicate Business Effects
 
-Xét hai lần xử lý cùng file do worker A crash và worker B restart. Nếu transaction chỉ `INSERT` không có unique constraint, hai lượt có thể tạo duplicate rows. Nếu transaction `balance = balance + amount`, cùng record có thể cộng hai lần. Cần **khóa operation theo nghiệp vụ** độc lập với `fileId`/broker message ID.
+Consider two runs over the same file after Worker A crashes and Worker B restarts. If the transaction runs a plain `INSERT` without a unique constraint, two passes create duplicate rows. If it runs `balance = balance + amount`, the same record adds twice. You need **business-level operation keys** independent of `fileId`/broker message IDs.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE normalized_transaction (
@@ -701,9 +701,9 @@ VALUES (
 ON CONFLICT (batch_key, transaction_id) DO NOTHING;
 ~~~
 
-Khóa chính bảo đảm tối đa một **dòng dữ liệu** cho mỗi `(batchKey,transactionId)`. Nhưng `DO NOTHING` **chưa đủ** cho chất lượng dữ liệu: nếu cùng key có số tiền khác hoặc thuộc file/version khác, phải **báo conflict** thay vì âm thầm bỏ qua. Cần kiểm tra row hiện hữu theo rule version/hash và thiết kế transaction an toàn trước concurrent conflict.
+The primary key guarantees at most one **row** per `(batchKey,transactionId)`. Yet `DO NOTHING` is **not enough** for data quality: if the same key arrives with a different amount or from a different file/version, you must **flag a conflict** rather than silently ignoring it. Inspect existing rows against version/hash rules and design transactions safely for concurrent conflicts.
 
-### Với tác động tăng/giảm số dư
+### For Balance Credit/Debit Effects
 
 ~~~sql
 CREATE TABLE applied_file_operation (
@@ -714,30 +714,30 @@ CREATE TABLE applied_file_operation (
 );
 ~~~
 
-Trong **cùng transaction**:
+Inside **the same transaction**:
 
 ~~~text
-INSERT operationId bằng unique constraint
-Nếu operation mới: ghi tác động business vào sink
-Nếu đã tồn tại: verify payload_hash và không áp dụng lại
+INSERT operationId with unique constraint
+If operation is new: write business effect to sink
+If already exists: verify payload_hash and do not reapply
 COMMIT
 ~~~
 
-Một operation ID nên gắn với **logical business effect**, ví dụ `batchKey/transactionId/capture`, chứ không chỉ `workerId` hoặc `lease_epoch`. Worker epoch có thể khác trong lần retry hợp lệ, nhưng business effect **vẫn phải được áp dụng một lần**. Nếu gửi event hoặc gọi API, cần idempotency key tại downstream hoặc transactional outbox.
+An operation ID should map to a **logical business effect**, such as `batchKey/transactionId/capture`, not merely `workerId` or `lease_epoch`. Worker epochs can change across valid retries, while the business effect must still apply **once**. When emitting events or calling APIs, use downstream idempotency keys or a transactional outbox.
 
-### Fencing không thay thế idempotency
+### Fencing Does Not Replace Idempotency
 
-- **Fencing**: từ chối worker cũ epoch 7 sau khi owner epoch 8 được cấp quyền.
-- **Idempotency**: worker epoch 8 có thể xử lý lại record worker 7 đã commit, nhưng **không tạo side effect trùng**.
-- **Reconciliation**: xác nhận mọi expected business key đều có đúng một kết quả với giá trị chuẩn.
+- **Fencing**: rejects stale worker epoch 7 once epoch 8 is granted ownership.
+- **Idempotency**: worker epoch 8 can reprocess records already committed by epoch 7 **without producing duplicate side effects**.
+- **Reconciliation**: confirms every expected business key has exactly one outcome with the expected value.
 
-Trong hệ thống tin cậy, thường cần cả ba.
+In reliable systems, you usually need all three.
 
-## 22. Khi nhiều process cùng tạo output file
+## 22. When Multiple Processes Create Output Files
 
-Nếu công việc là **ghép/chuyển đổi file**, không chỉ ghi DB, phải quyết định output ownership. Hai worker cùng ghi `output/result.csv` bằng append có thể trộn dòng hoặc tạo bản ghi cắt nửa, kể cả input files khác nhau.
+If the job **merges/transforms files** rather than only writing to a DB, you must establish output ownership. Two workers appending to `output/result.csv` simultaneously can interleave lines or produce truncated records, even when reading distinct input files.
 
-**Mô hình an toàn hơn:** mỗi partition/worker ghi vào **file tạm riêng**, xác nhận dữ liệu hoàn chỉnh, rồi một bước merge/publish có kiểm soát:
+**Safer pattern:** each partition/worker writes to an **isolated temporary file**, verifies completeness, and a controlled merge/publish step promotes the output:
 
 ~~~text
 input:
@@ -747,21 +747,21 @@ worker 1 -> staging/run-845/p0/part-0001.csv.tmp
 worker 2 -> staging/run-845/p1/part-0002.csv.tmp
 worker 3 -> staging/run-845/p2/part-0003.csv.tmp
 
-Sau khi mỗi output đã hoàn chỉnh và verified:
-  staging manifest xác nhận checksum/count của từng part
-  publish step tạo versioned result manifest
-  downstream chỉ đọc các parts có trong manifest PUBLISHED
+After each output is complete and verified:
+  staging manifest verifies checksum/count of each part
+  publish step creates a versioned result manifest
+  downstream reads only parts listed in the PUBLISHED manifest
 ~~~
 
-**Tránh nhiều worker append chung một file** trừ khi đã có một protocol ghi đồng thời thật sự (bao gồm file system semantics, record atomicity, ordering và recovery). `synchronized` của một JVM không giải quyết hai pod; `FileLock` chỉ giúp process hợp tác và không tự làm output đúng sau crash.
+**Avoid having multiple workers append to the same file** unless you have a true concurrent-write protocol (covering filesystem semantics, record atomicity, ordering, and recovery). `synchronized` in one JVM does not coordinate two pods; `FileLock` only coordinates cooperative processes and does not repair partial outputs after a crash.
 
-### Dùng tệp tạm, checksum và atomic publish khi phù hợp
+### Using Temp Files, Checksums, and Atomic Publishing When Appropriate
 
 ~~~java
 Path temporary = outputRoot.resolve("run-845-p0.csv.part");
 Path finalName = outputRoot.resolve("run-845-p0.csv");
 
-// Ghi hoàn chỉnh temporary; flush/close, kiểm tra size/hash.
+// Write temporary completely; flush/close, verify size/hash.
 writeResultToTemporaryFile(temporary);
 verifyChecksumAndCount(temporary);
 
@@ -769,13 +769,13 @@ Files.move(temporary, finalName,
            StandardCopyOption.ATOMIC_MOVE);
 ~~~
 
-Ví dụ minh họa workflow, cần implementation `writeResultToTemporaryFile` và `verifyChecksumAndCount`. Hành vi rename/failover tùy filesystem, và `ATOMIC_MOVE` không tự giải quyết trường hợp process crash **sau move nhưng trước manifest completion**. Khi restart, phải phát hiện final output của cùng logical operation đã tồn tại, kiểm tra checksum, không ghi đè bất kỳ phiên bản khác mà không có CAS/protocol.
+This snippet illustrates the workflow; you must provide `writeResultToTemporaryFile` and `verifyChecksumAndCount`. Rename/failover behavior depends on the filesystem, and `ATOMIC_MOVE` does not handle crashes **after the move but before manifest completion**. On restart, detect whether final output for the same logical operation already exists, verify its checksum, and never overwrite a different version without a CAS/protocol check.
 
-**Không dùng một tên tạm chung** như `output.tmp` cho mọi worker; nếu hai worker cùng dùng sẽ va chạm ngay ở bước ghi.
+**Never share a generic temp name** like `output.tmp` across workers; two workers will collide immediately during writing.
 
-## 23. Không có một transaction bao trùm file, DB và JobRepository
+## 23. No Single Transaction Spans Files, DB, and JobRepository
 
-Với file input và PostgreSQL output, những mốc sau không phải một ACID transaction duy nhất:
+With file inputs and PostgreSQL outputs, the following steps are not a single ACID transaction:
 
 ~~~mermaid
 sequenceDiagram
@@ -791,120 +791,120 @@ sequenceDiagram
     W->>B: write chunk 2 / COMMIT
     W->>J: checkpoint/StepExecution state
     W->>M: mark COMPLETED
-    Note over W,M: Mất kết nối có thể xảy ra giữa mọi mốc
+    Note over W,M: Disconnection can happen between any steps
 ~~~
 
-Đây là sơ đồ logic; metadata transaction thực tế phụ thuộc datasource và cấu hình Spring Batch. Nếu JobRepository dùng DB khác business sink, không được tự suy ra checkpoint và output commit nguyên tử.
+This is a logical diagram; actual metadata transactions depend on datasource and Spring Batch configuration. If `JobRepository` uses a different database than the business sink, never assume checkpoints and output commits are atomic.
 
-### Bốn tình huống crash điển hình
+### Four Typical Crash Scenarios
 
-| Mốc crash | Trạng thái có thể | Nguyên tắc recovery |
+| Crash point | Possible state | Recovery principle |
 | --- | --- | --- |
-| Trước claim | File còn READY | Worker khác claim |
-| Sau claim, trước ghi output | PROCESSING, chưa có output | Lease/owner recovery an toàn |
-| Sau vài chunk commit | Output một phần, StepExecution có thể chưa phản ánh hết | Restart checkpoint + idempotent writer |
-| Sau toàn output, trước mark COMPLETED | DB đủ nhưng manifest vẫn PROCESSING | Reconcile và CAS completion/replay an toàn |
+| Before claim | File still READY | Another worker claims it |
+| After claim, before output write | PROCESSING, no output yet | Safe lease/owner recovery |
+| After committing several chunks | Partial output; `StepExecution` may lag behind | Checkpoint restart + idempotent writer |
+| After all output, before marking COMPLETED | DB complete, manifest still PROCESSING | Reconcile and safe CAS completion/replay |
 
-**Một `FileLock` được thả khi process chết không chứng minh file chưa xử lý**. Ngược lại, trạng thái `PROCESSING` trong manifest không chắc worker còn sống, vì worker có thể chết trước khi update. Do đó cần một **recovery state machine** và đối soát, không chỉ nhìn trạng thái lock.
+**A `FileLock` released when a process dies does not prove the file is unprocessed**. Conversely, `PROCESSING` in the manifest does not prove the worker is still alive, because it may have died before updating state. You therefore need a **recovery state machine** and reconciliation—not just lock inspection.
 
-## 24. Chọn cơ chế locking theo môi trường
+## 24. Choosing a Locking Mechanism by Environment
 
-| Bối cảnh | Phương án nên cân nhắc | Điều cần xác minh |
+| Context | Option to consider | What to verify |
 | --- | --- | --- |
-| Hai JVM trên cùng host, shared local filesystem | Sidecar `FileChannel.tryLock` + idempotent sink | OS lock, crash/release, path consistency |
-| Producer và consumer trong cùng FS | `.part` → ready atomic handoff | Producer đã close/flush, reader chỉ đọc immutable ready |
-| Nhiều worker trong một Spring Batch Job | Stable file manifest + partitioning/StepScope | Không overlap partitions, restart metadata |
-| Nhiều manager/pod cùng lấy từ inbox | DB claim + lease/epoch/fencing | Race, stale workers, shared DB availability |
-| NFS/SMB và mạng có thể partition | Coordination durable + sink fencing | Server lock/failover semantics thực tế |
-| S3/Object storage | Versioned object manifest + conditional claim hoặc DB | Version identity, provider conditional semantics |
-| Nhiều writer cùng ghi một output | Per-worker parts + publish/merge | Không có concurrent append, atomic manifest publish |
+| Two JVMs on same host, shared local filesystem | Sidecar `FileChannel.tryLock` + idempotent sink | OS lock, crash/release, path consistency |
+| Producer and consumer on same FS | `.part` → ready atomic handoff | Producer closed/flushed; reader reads only immutable ready files |
+| Multiple workers in one Spring Batch Job | Stable file manifest + partitioning/`StepScope` | No partition overlap, restart metadata |
+| Multiple managers/pods pulling from inbox | DB claim + lease/epoch/fencing | Races, stale workers, shared DB availability |
+| NFS/SMB with possible network partitions | Durable coordination + sink fencing | Actual server lock/failover semantics |
+| S3/Object storage | Versioned object manifest + conditional claim or DB | Version identity, provider conditional semantics |
+| Multiple writers producing one output | Per-worker parts + publish/merge | No concurrent append, atomic manifest publish |
 
-**Không dùng một thiết kế cho tất cả**. Khi input file chỉ đọc và có thể phân phối không trùng từ một manager, thêm OS lock phức tạp đôi khi không tăng tính đúng đắn. Khi nhiều manager cùng quét inbox, **chỉ partitioning trong từng manager** lại không ngăn duplicate giữa hai job. Mô hình ownership phải khớp với **ranh giới cạnh tranh thực tế**.
+**Never use one design for every scenario**. When input files are read-only and distributed without overlap by a single manager, adding complex OS locks may add zero correctness. When multiple managers scan the inbox, **partitioning inside each manager alone** will not prevent duplicates across two jobs. The ownership model must match the **actual contention boundary**.
 
-## 25. Lock contention và thiết kế backpressure
+## 25. Lock Contention and Backpressure Design
 
-Khi hàng nghìn worker liên tục thử lấy lock cùng file hot, có thể xảy ra “thundering herd”:
+When thousands of workers repeatedly try to lock the same hot file, a "thundering herd" can occur:
 
 ~~~text
-100 workers poll ready/file-042.csv mỗi 100 ms.
-Chỉ 1 worker thực sự cần xử lý file đó.
-99 workers tiêu tốn metadata I/O và CPU vô ích.
+100 workers poll ready/file-042.csv every 100 ms.
+Only 1 worker actually needs to process that file.
+99 workers waste metadata I/O and CPU.
 ~~~
 
-Nên:
+Instead:
 
-1. Chia công việc thành **nhiều immutable file IDs**, không để mọi worker quét toàn directory với cùng thứ tự.
-2. Khi `tryLock()` trả busy, dùng **bounded backoff có jitter**, thay vì vòng lặp spin liên tục.
-3. Dùng manifest/queue làm **nguồn assignment**, để worker nhận file khác khi một file đang bận.
-4. Giới hạn active workers theo **disk throughput, network FS IOPS, DB pool và downstream capacity**.
-5. Theo dõi file size skew: một file 100 GiB và 1.000 file 1 MiB có hành vi điều phối rất khác nhau.
+1. Split work into **many immutable file IDs** rather than having all workers scan the entire directory in the exact same order.
+2. When `tryLock()` returns busy, use **bounded backoff with jitter** instead of tight spin loops.
+3. Use a manifest/queue as the **assignment source** so workers pick up other files when one is busy.
+4. Bound active workers to match **disk throughput, network FS IOPS, DB pools, and downstream capacity**.
+5. Monitor file size skew: one 100 GiB file behaves completely differently from 1,000 1 MiB files.
 
-### File skew
+### File Skew
 
-Nếu mỗi worker xử lý một file và có file lớn gấp 100 lần file khác, tail latency có thể bị file lớn chi phối dù phần lớn worker rảnh. Lựa chọn:
+If each worker processes one file and one file is 100× larger than the others, tail latency is dominated by that huge file while most workers sit idle. Options:
 
-- Chia file trước thành **nhiều immutable shards** bằng quy trình có record-boundary index.
-- Dùng **byte-range partitioning** chỉ khi định dạng, parser và seek/record boundary cho phép; CSV có quoted newline không thể chỉ chia byte offset tùy ý.
-- Chia theo **logical record index** đã stage, thay vì cắt file thô.
-- Cân nhắc local/remote partitioning để workers đọc những vùng dữ liệu ổn định, hoặc remote chunking nếu manager reader nhanh nhưng xử lý/ghi mới là nút thắt.
+- Pre-split files into **multiple immutable shards** using a record-boundary-indexed pipeline.
+- Use **byte-range partitioning** only when format, parser, and seek/record boundaries allow; CSVs with quoted newlines cannot be split at arbitrary byte offsets.
+- Partition by **staged logical record index** instead of slicing raw files.
+- Consider local/remote partitioning so workers read stable regions, or remote chunking if the manager reads fast and processing/writing is the bottleneck.
 
-**Không dùng lock để bù cho partitioning kém**. Một lock cho cả file 100 GiB chỉ đảm bảo một owner, không tự tận dụng được nhiều worker để xử lý file ấy.
+**Do not use locks to compensate for poor partitioning**. Locking an entire 100 GiB file ensures a single owner, but cannot leverage multiple workers on that file.
 
-## 26. Bảo mật: khóa file cũng là một bề mặt tấn công
+## 26. Security: File Locking Is Also an Attack Surface
 
-File names và directory entries từ nguồn không đáng tin có thể chứa `..`, symlink, hardlink hoặc tên trùng nhau sau chuẩn hóa. Nếu worker có quyền write rộng và tạo `.lck` bằng path ghép chuỗi tùy ý, nó có thể khóa/chạm file ngoài inbox hoặc làm theo policy sai.
+Filenames and directory entries from untrusted sources can contain `..`, symlinks, hardlinks, or collisions after normalization. If a worker has broad write permissions and constructs `.lck` paths via unchecked string concatenation, it could lock/touch files outside the inbox or violate policy.
 
-**Các biện pháp tối thiểu:**
+**Minimum safeguards:**
 
-- Chỉ nhận `fileId`/path từ **manifest đã xác thực**, không trực tiếp từ tên do client gửi mà chưa sanitize.
-- Giới hạn input root; chuẩn hóa và kiểm tra path nằm dưới **đúng root thực**. Với directory có thể bị thay symlink giữa check và open, cần bảo vệ TOCTOU thêm bằng quyền filesystem, no-follow semantics hoặc API mở file theo descriptor phù hợp.
-- Tách thư mục **ready**, **processing**, **locks**, **output staging** với quyền least privilege; worker không thể sửa manifest nguồn tùy ý.
-- Không đặt tenant secret, token, signed URL hoặc PII trực tiếp trong lock file name/log.
-- Lock path cần có namespace **tenant + file identity** an toàn khi hai tenant có file cùng tên, và tránh xung đột/hash collision của cách đặt tên.
-- Đừng cho worker xóa `.lck` của process khác; với file-sidecar OS lock, file thường nên **tồn tại bền vững**.
-- Kiểm soát ai có quyền đổi trạng thái `FAILED → READY`, sửa checksum/snapshot hoặc hoàn tất manifest.
-- Với DB claim, sử dụng parameterized SQL, transaction, DB roles và audit owner transitions.
+- Accept `fileId`/paths only from a **validated manifest**, never directly from unsanitized client-supplied filenames.
+- Restrict the input root; normalize and verify paths reside under **the true canonical root**. For directories vulnerable to symlink swaps between check and open, guard against TOCTOU with filesystem permissions, no-follow semantics, or descriptor-based open APIs.
+- Separate **ready**, **processing**, **locks**, and **output staging** directories with least-privilege permissions; workers must not arbitrarily alter source manifests.
+- Never embed tenant secrets, tokens, signed URLs, or PII directly in lock filenames or logs.
+- Namespace lock paths safely by **tenant + file identity** when two tenants share filenames, avoiding naming collisions or hash collisions.
+- Never let one worker delete another process's `.lck` file; with sidecar OS locks, files should normally **persist**.
+- Restrict who can transition `FAILED → READY`, alter checksums/snapshots, or finalize manifests.
+- For DB claims, use parameterized SQL, transactions, DB roles, and audit logs of owner transitions.
 
-**Không coi “đang giữ file lock” là chứng minh người dùng có quyền đọc tenant ấy**. Authorization và locking là hai lớp khác nhau.
+**Never treat "holding a file lock" as proof that a user is authorized to read that tenant's data**. Authorization and locking are separate layers.
 
-## 27. Monitoring: đừng đo chỉ bằng số file còn trong inbox
+## 27. Monitoring: Do Not Measure Only Inbox File Counts
 
-| Metric/tín hiệu | Nó giúp trả lời điều gì? | Khi bất thường |
+| Metric/signal | Question it helps answer | When abnormal |
 | --- | --- | --- |
-| `ready_file_count` | Còn bao nhiêu file chưa claim? | Backlog tăng kéo dài |
-| `ready_oldest_age` | File lâu nhất đợi xử lý bao lâu? | Vượt SLA ingestion |
-| `file_claim_success_total` | Worker nhận file thành công? | Thấp bất thường dù còn READY |
-| `file_claim_conflict_total` | Nhiều workers cùng tranh file? | Race, polling quá dày |
-| `lease_renew_failure_total` | Worker mất quyền khi đang xử lý? | Network/DB issue, stale owner |
-| `stale_worker_write_rejected_total` | Sink có từ chối epoch cũ? | Split brain đang xảy ra |
-| `file_processing_duration` | File nào bị chậm? | Tail latency/file size skew |
-| `file_bytes_processed_total` | Throughput đọc thực? | I/O bottleneck |
-| `worker_db_commit_latency` | Sink đã bão hòa? | Pool wait, lock contention |
-| `file_completed_count` | Bao nhiêu logical files verified? | Không khớp với output |
-| `duplicate_business_key_total` | Replay/overlap có xảy ra? | Duplicate khác value phải alert |
-| `manifest_snapshot_mismatch` | File nguồn có bị sửa? | Bất kỳ mismatch |
-| `restart_recovery_lag` | Sau lỗi bao lâu batch hội tụ? | Vượt recovery SLA |
+| `ready_file_count` | How many files remain unclaimed? | Backlog grows continuously |
+| `ready_oldest_age` | How long has the oldest file been waiting? | Exceeds ingestion SLA |
+| `file_claim_success_total` | Are workers claiming files successfully? | Abnormally low despite READY files |
+| `file_claim_conflict_total` | Are multiple workers fighting over files? | Races, overly aggressive polling |
+| `lease_renew_failure_total` | Are workers losing ownership mid-run? | Network/DB issue, stale owner |
+| `stale_worker_write_rejected_total` | Is the sink rejecting old epochs? | Split-brain occurring |
+| `file_processing_duration` | Which files are slow? | Tail latency / file size skew |
+| `file_bytes_processed_total` | What is actual read throughput? | I/O bottleneck |
+| `worker_db_commit_latency` | Is the sink saturated? | Pool waits, lock contention |
+| `file_completed_count` | How many logical files are verified? | Mismatch with output |
+| `duplicate_business_key_total` | Are replays/overlaps happening? | Duplicates with differing values must alert |
+| `manifest_snapshot_mismatch` | Was a source file modified? | Any mismatch |
+| `restart_recovery_lag` | How long does batch convergence take after failure? | Exceeds recovery SLA |
 
-**Không dùng `fileId`/source path của mỗi file làm time-series tag** khi có hàng triệu files: cardinality sẽ bùng nổ. Ghi file identity vào log/tracing và manifest; metrics tổng hợp theo batch, worker, loại lỗi, file size bucket và source class.
+**Never use per-file `fileId`/source path as a time-series metric tag** when handling millions of files: cardinality will explode. Emit file identities in logs/traces and the manifest; aggregate metrics by batch, worker, error type, file size bucket, and source class.
 
-### Phân biệt trạng thái có thật
+### Distinguishing Real States
 
 ~~~text
-FILE LOCK HELD     = một process đang giữ OS lock (nếu FS bảo đảm)
-FILE CLAIMED       = DB manifest cấp quyền theo epoch
-FILE PROCESSED     = worker đã đi qua dữ liệu (có thể rollback)
-FILE DB COMMITTED  = business data được commit
-FILE COMPLETED     = manifest xác nhận outcome theo policy
-FILE PUBLISHED     = downstream được phép đọc version kết quả
+FILE LOCK HELD     = a process holds the OS lock (if FS guarantees it)
+FILE CLAIMED       = DB manifest grants ownership by epoch
+FILE PROCESSED     = worker finished reading data (may still roll back)
+FILE DB COMMITTED  = business data committed
+FILE COMPLETED     = manifest confirms outcome per policy
+FILE PUBLISHED     = downstream is allowed to read the result version
 ~~~
 
-Các trạng thái này **không đồng nghĩa**. Một process cầm lock có thể chưa ghi item nào; một file đã DB COMMITTED vẫn có thể chưa COMPLETED vì manager mất reply; một file COMPLETED chưa chắc được downstream phép đọc nếu có publication barrier toàn batch.
+These states **are not synonymous**. A process holding a lock may not have written any items yet; a `DB COMMITTED` file may not yet be `COMPLETED` if the manager missed the reply; a `COMPLETED` file may not yet be readable downstream if a batch-wide publication barrier is active.
 
-## 28. Kiểm thử FileLock bắt buộc dùng hai process thật
+## 28. Testing `FileLock` Requires Two Real Processes
 
-Một unit test với hai thread cùng JVM có thể gặp `OverlappingFileLockException` nhưng **không chứng minh** khóa hoạt động đúng giữa hai JVM. Để kiểm tra file lock, cần tạo **hai process riêng biệt** cùng truy cập một sidecar path thực tế.
+A unit test with two threads in the same JVM may trigger `OverlappingFileLockException`, yet **does not prove** locking works across two JVMs. To test file locks, launch **two separate OS processes** targeting the exact same sidecar path.
 
-### Một chương trình probe tối giản
+### A Minimal Probe Program
 
 ~~~java
 import java.io.BufferedReader;
@@ -934,8 +934,8 @@ public final class FileLockProbe {
             try (FileLock ignored = lock) {
                 System.out.println("ACQUIRED");
                 System.out.flush();
-                // Giữ lock tới khi test runner gửi newline
-                // hoặc giết process nhằm mô phỏng crash.
+                // Hold the lock until the test runner sends a newline
+                // or kills the process to simulate a crash.
                 new BufferedReader(new InputStreamReader(System.in))
                         .readLine();
             }
@@ -944,65 +944,65 @@ public final class FileLockProbe {
 }
 ~~~
 
-Với **hai process riêng** và cùng sidecar path:
+With **two separate processes** and the same sidecar path:
 
 ~~~text
-Process A khởi động, in ACQUIRED, vẫn giữ stdin mở.
-Process B khởi động, kỳ vọng BUSY, exit code 10.
-Test runner kill process A.
-Process C khởi động, kỳ vọng ACQUIRED.
+Process A starts, prints ACQUIRED, keeps stdin open.
+Process B starts, expects BUSY, exit code 10.
+Test runner kills Process A.
+Process C starts, expects ACQUIRED.
 
-Sau khi A chết, file .lck có thể vẫn tồn tại,
-nhưng OS lock đã được giải phóng.
+After A dies, the .lck file may still remain,
+but the OS lock has been released.
 ~~~
 
-**Chi tiết test runner:** khi dùng `ProcessBuilder`, phải giữ input stream của A mở nếu muốn `readLine()` tiếp tục chờ; nếu đóng stdin, A có thể thoát sớm và test tạo false positive. Dùng cơ chế barrier/handshake để đợi chuỗi `ACQUIRED` thay vì `Thread.sleep` đoán thời gian; kill/terminate thật khi cần test crash. Chạy B trên **cùng máy** trước, sau đó trên **hai host/pod khác nhau** nếu production dùng shared NFS/SMB/CSI mount.
+**Test runner details:** when using `ProcessBuilder`, keep A's stdin stream open so `readLine()` stays blocked; closing stdin makes A exit early and yields false positives. Synchronize on the `ACQUIRED` line rather than guessing delays with `Thread.sleep`; genuinely kill/terminate the process when testing crashes. Run B on the **same machine** first, then across **two different hosts/pods** if production uses shared NFS/SMB/CSI mounts.
 
-**Lưu ý:** `System.exit(10)` trong code probe làm kết thúc process thử nghiệm, không nên đặt trong thư viện quản lý lock của ứng dụng Spring Batch. Trong production, trả trạng thái hoặc ném exception theo chính sách.
+**Note:** `System.exit(10)` in the probe terminates the test process and must never appear inside a Spring Batch application's lock library. In production, return a status or throw an exception per policy.
 
-## 29. Kiểm thử Spring Batch với hai JobExecution hoặc hai manager
+## 29. Testing Spring Batch with Two JobExecutions or Two Managers
 
-Một bài kiểm thử chỉ chạy **một JobInstance trên một JVM** là chưa đủ nếu môi trường thật có hai manager cùng quét inbox. Dùng DB/JobRepository và shared storage giống production:
+A test running **a single `JobInstance` on one JVM** is insufficient when production runs two managers scanning the inbox concurrently. Use a production-like DB/`JobRepository` and shared storage:
 
-1. Tạo manifest với file ID/version bất biến và business records có source key duy nhất.
-2. Chạy **hai manager JVM** hoặc hai JobExecution theo cấu hình được phép cùng lúc, cố để cả hai nhìn thấy một file READY.
-3. Với DB claim, xác minh **chỉ một UPDATE claim trả row** tại một thời điểm.
-4. Với sidecar `FileLock`, xác minh **chỉ một process có ACQUIRED** và worker còn lại không ghi dữ liệu.
-5. Kiểm tra claim loser **không đánh dấu file COMPLETED** và có thể xử lý file khác hoặc retry theo policy.
-6. Tạo lỗi sau một số chunk DB đã commit nhưng trước manifest COMPLETED.
-7. Khởi động lại bằng JobInstance và input snapshot phù hợp; kiểm tra writer không nhân đôi effect.
-8. Đối soát input keys, output keys, giá trị, StepExecution status và manifest state sau recovery.
+1. Create a manifest with immutable file IDs/versions and business records carrying unique source keys.
+2. Start **two manager JVMs** or two concurrent `JobExecution` runs as configured, letting both observe a `READY` file.
+3. For DB claims, verify **only one claim `UPDATE` returns a row** at a time.
+4. For sidecar `FileLock`, verify **only one process prints `ACQUIRED`** and the losing worker writes no data.
+5. Verify the claim loser **does not mark the file `COMPLETED`** and moves to another file or retries per policy.
+6. Inject a failure after several DB chunks commit but before manifest `COMPLETED`.
+7. Restart with the matching `JobInstance` and input snapshot; verify the writer does not duplicate effects.
+8. Reconcile input keys, output keys, values, `StepExecution` status, and manifest state after recovery.
 
-### Không tự coi lock-busy là “đã xong”
+### Never Treat Lock-Busy as "Done"
 
-Nếu worker nhận file trong `ExecutionContext` rồi `tryLock()` trả busy, không nên **trả COMPLETED** một cách im lặng cho StepExecution như thể nó đã xử lý file. Cần fail/đặt trạng thái chờ, requeue hoặc giao công việc khác theo **scheduling contract**, và chỉ đánh dấu completed sau khi đã có bằng chứng output. Quyết định retry/busy phải được phân biệt với **bad file** hay exception dữ liệu nghiệp vụ.
+If a worker receives a file in `ExecutionContext` and `tryLock()` returns busy, never silently **return `COMPLETED`** for the `StepExecution` as if it had processed the file. Fail, park in a waiting state, requeue, or dispatch another task per your **scheduling contract**, and mark completed only with verified output evidence. Retry/busy outcomes must stay distinct from **bad files** or business data exceptions.
 
-### Spring Batch partition name và restart
+### Spring Batch Partition Names and Restart
 
-Trong local/remote partitioning, danh tính partition cần ổn định qua restart, ví dụ `file-0042` gắn đúng source version. **Một StepExecution COMPLETED có thể được framework bỏ qua khi restart** tùy job/step contract. Do đó không thay đổi tùy tiện danh sách file/partition mapping trong cùng JobInstance, và không dùng JobParameters mới để “chạy lại” file đã có output nếu không có idempotency/recovery rõ ràng.
+In local/remote partitioning, partition identities must remain stable across restarts—for example, `file-0042` pinned to the exact source version. **A `COMPLETED` `StepExecution` may be skipped by the framework on restart** depending on the job/step contract. Never arbitrarily alter the file list or partition mapping within the same `JobInstance`, and never launch new `JobParameters` to "re-run" already-output files without clear idempotency/recovery rules.
 
-## 30. Test crash, lease expiry và stale worker
+## 30. Testing Crashes, Lease Expiry, and Stale Workers
 
-| Kịch bản | Failure injection | Điều phải chứng minh |
+| Scenario | Failure injection | What must be proven |
 | --- | --- | --- |
-| A. Hai process cùng lock | Cho A giữ lock, B tryLock cùng sidecar | Chỉ một ACQUIRED, B không xử lý |
-| B. Process chết khi giữ OS lock | Kill -9/TerminateProcess A | B có thể nhận lock sau khi OS phục hồi, `.lck` không cần xóa |
-| C. Input producer ghi dở | Giữ producer còn mở `.part` | Worker không đọc file chưa vào ready manifest |
-| D. Chuyển file sang processing rồi crash | Kill sau rename, trước DB write | Có recovery cho processing orphan, không mất file |
-| E. Crash sau vài chunk commit | Kill worker trước file completion | Restart/replay không nhân đôi business effects |
-| F. Lease hết khi worker A pause | Dừng heartbeat A, B claim epoch mới | A không được ghi sau khi trở lại |
-| G. Hai writers có epoch khác nhau | Cố ghi từ A(epoch 7), B(epoch 8) | Sink từ chối epoch cũ theo fencing contract |
-| H. Mất network DB manifest | Worker không renew được lease | Worker không tiếp tục commit vô hạn khi quyền chưa rõ |
-| I. File bị thay nội dung | Sửa source sau khi claim | Checksum/version mismatch khiến job fail/reconcile |
-| J. Hai managers + shared reply queue | Chạy concurrent remote partitioning | Không ghép nhầm completion hoặc dispatch trùng file |
-| K. Mất reply sau business commit | Chặn broker reply, cho replay | Business output vẫn idempotent |
-| L. Output file tạm còn dở | Kill giữa write/rename | Downstream không đọc partial result |
+| A. Two processes lock simultaneously | Have A hold lock, B calls `tryLock` on same sidecar | Only one `ACQUIRED`; B does not process |
+| B. Process dies while holding OS lock | `kill -9` / `TerminateProcess` A | B acquires lock after OS cleanup without deleting `.lck` |
+| C. Producer leaves partial input | Keep `.part` open in producer | Worker never reads files not in ready manifest |
+| D. Move file to processing then crash | Kill after rename, before DB write | Orphan processing recovery recovers without losing file |
+| E. Crash after several committed chunks | Kill worker before file completion | Restart/replay does not duplicate business effects |
+| F. Lease expires while worker A pauses | Stop A's heartbeat; B claims new epoch | A cannot write once it resumes |
+| G. Two writers with different epochs | Attempt writes from A(epoch 7) and B(epoch 8) | Sink rejects old epoch per fencing contract |
+| H. Manifest DB network loss | Worker cannot renew lease | Worker does not commit indefinitely without clear ownership |
+| I. Input file content mutated | Modify source after claim | Checksum/version mismatch triggers failure/reconciliation |
+| J. Two managers + shared reply queue | Run concurrent remote partitioning | No misattributed completions or duplicate file dispatch |
+| K. Lost reply after business commit | Drop broker reply and replay | Business output remains idempotent |
+| L. Partial temp output file | Kill mid-write/rename | Downstream never sees partial results |
 
-**Điểm khó nhất:** kiểm thử stale worker không chỉ cần giả lập **worker A bị tạm dừng**, mà còn phải chứng minh A **bị sink từ chối ghi** sau khi B đã nhận epoch mới. Một flag `stale` trong log không ngăn A áp dụng business effect.
+**Hardest part:** testing stale workers requires not just pausing **worker A**, but proving A **is rejected by the sink** after B acquires a new epoch. Logging a `stale` flag does not prevent A from applying business effects.
 
-### Sử dụng latch cho các test cùng JVM
+### Using Latches for Same-JVM Race Tests
 
-Trong kiểm thử business writer/claim code, có thể dùng `CountDownLatch` để tạo một race:
+In tests of business writer/claim code, use `CountDownLatch` to force a deterministic race:
 
 ~~~java
 final class OwnerRaceProbe {
@@ -1020,103 +1020,103 @@ final class OwnerRaceProbe {
 }
 ~~~
 
-Một test **âm** cố ý kiểm lease trước write bằng SELECT không khóa, dừng A ở khoảng giữa, cho B claim epoch mới, rồi mở A. Nếu code sai, A vẫn có thể commit. Một test **dương** sử dụng fencing atomic (ví dụ locking manifest row trong cùng transaction ghi DB) phải từ chối A. **Không dùng `Thread.sleep` làm bằng chứng race chắc chắn xảy ra**; mọi latch cần timeout và giải phóng trong `finally` để tránh treo CI.
+A **negative** test intentionally checks the lease via an unlocked `SELECT` before writing, pauses A in between, lets B claim a new epoch, and unblocks A—buggy code lets A commit. A **positive** test using atomic fencing (such as locking the manifest row inside the DB write transaction) must reject A. **Never use `Thread.sleep` to prove a race happened**; always bound latches with timeouts and release them in `finally` to avoid CI hangs.
 
-### Đừng nhầm crash test với “delete volume”
+### Do Not Confuse a Crash Test with "Delete Volume"
 
-Restart broker/process/container **trên cùng storage** khác hoàn toàn việc xóa volume rồi tạo lại một môi trường sạch. Nếu bạn xóa luôn input/lock/manifest data, kết quả không còn phản ánh semantics crash/restart đã đặt ra.
+Restarting a broker/process/container **against the same storage** is completely different from wiping the volume and starting clean. If you delete input/lock/manifest data, the test no longer reflects real crash/restart semantics.
 
-## 31. Kiểm thử I/O, checksum và filesystem thực tế
+## 31. Testing I/O, Checksums, and Real Filesystems
 
-Trong bài học file scaling, một phần quan trọng là **môi trường storage**, không chỉ Spring Batch code. Bảng kiểm chứng nên bao gồm:
+In file scaling, a major factor is the **storage layer**, not just Spring Batch code. Your verification matrix should cover:
 
-| Nền tảng | Thử nghiệm | Kết quả cần ghi lại |
+| Platform | Test | Results to record |
 | --- | --- | --- |
-| Local Linux | Hai process `tryLock` cùng path, kill owner | Busy/lock release, inode và quyền |
-| Windows | Hai Java processes cùng sidecar, đóng channel | Lock conflicts, permission/access behavior |
-| NFS | Hai hosts/pods, network disconnect, reconnect/failover | Semantics lock lease/recovery thực tế |
-| SMB | Hai hosts/containers, server reconnect | Share mode/oplock behavior, visibility |
-| Kubernetes CSI | Hai pods mount cùng volume | Lock/path consistency, pod reschedule |
-| Object storage | Concurrent conditional claim/ETag, version read | CAS semantics, version mismatch và retry |
+| Local Linux | Two processes `tryLock` same path, kill owner | Busy/lock release, inode and permissions |
+| Windows | Two Java processes same sidecar, close channel | Lock conflicts, permission/access behavior |
+| NFS | Two hosts/pods, network disconnect, reconnect/failover | Actual lock lease/recovery semantics |
+| SMB | Two hosts/containers, server reconnect | Share mode/oplock behavior, visibility |
+| Kubernetes CSI | Two pods mount same volume | Lock/path consistency, pod rescheduling |
+| Object storage | Concurrent conditional claim/ETag, versioned reads | CAS semantics, version mismatches, and retries |
 
-**Không đưa một kết quả từ local temp directory lên production NFS rồi giả định tương đương.** Với các quyết định ảnh hưởng tiền hoặc dữ liệu khách hàng, cần test trên **đúng loại FS, mount options và topology** đang dùng.
+**Never extrapolate a test from a local temp directory to production NFS and assume equivalence.** For decisions affecting money or customer data, test on the **exact FS type, mount options, and topology** used in production.
 
-### Kiểm tra integrity trước và sau xử lý
+### Pre- and Post-Processing Integrity Checks
 
-Nếu có manifest checksum, xác minh **cùng phiên bản input** sau khi producer bàn giao và khi worker đọc xong. Không phát hành `COMPLETED` khi checksum/record count không khớp. Tuy nhiên, việc hash lại file rất lớn cũng tạo I/O overhead: có thể dùng checksum do producer cung cấp trong protocol trusted và sample/full verification theo SLA, nhưng **không bỏ qua source-version consistency**.
+When a manifest checksum exists, verify **the exact input version** after producer handoff and when the worker finishes reading. Never emit `COMPLETED` if checksums or record counts mismatch. However, re-hashing massive files creates I/O overhead: you can rely on producer-supplied checksums under a trusted protocol plus sampled or full verification per SLA, yet **never skip source-version consistency**.
 
-## 32. Runbook: file bị kẹt PROCESSING hoặc nhiều worker xử lý trùng
+## 32. Runbook: File Stuck in PROCESSING or Multiple Workers Duplicating Work
 
-Khi dashboard cho thấy một file PROCESSING quá lâu hoặc duplicate output:
+When dashboards show a file stuck in `PROCESSING` too long or duplicate outputs:
 
-1. **Khoanh vùng:** batchKey, fileId, sourceVersion, partitionKey, worker owner, claim epoch và thời điểm claim.
-2. **Xác minh input:** producer đã bàn giao immutable file chưa, checksum/size/manifest có khớp không?
-3. **Tìm worker active:** container/JVM nào còn xử lý, JobExecution/StepExecution tương ứng đang ở trạng thái nào, có worker cũ mất heartbeat nhưng chưa chết không?
-4. **Kiểm tra lock:** nếu dùng sidecar OS lock, file `.lck` **tồn tại không có nghĩa đang bị lock**; kiểm tra qua protocol/process thực. Không xóa sidecar để “giải phóng”.
-5. **Kiểm tra manifest/lease:** `claimed_by`, `lease_epoch`, `lease_until` và lần heartbeat cuối; có epoch mới hay stale worker writes bị từ chối không?
-6. **Kiểm tra business sink:** output đã commit bao nhiêu record/key, có conflict khác payload/rule version, checkpoint có tương thích không?
-7. **Kiểm tra broker/manager:** với remote partitioning, request/reply có thiếu, duplicate hoặc đến muộn không? Timeout không chứng minh worker đã chết.
-8. **Ngăn hai owner tiếp tục ghi:** dừng/quiesce owner cũ hoặc dùng sink fencing đã được kiểm chứng, hạn chế claim mới nếu outcome chưa rõ.
-9. **Chọn recovery:** retry/restart cùng JobInstance/snapshot nếu hợp lệ, hoặc correction batch theo policy; không tự đổi file version.
-10. **Đối soát:** source keys, output values, manifest state, StepExecution và side effects. Chỉ mark COMPLETED sau khi đúng.
-11. **Đóng incident:** ghi nguyên nhân, storage semantics, lock contention, lost ownership, thời gian recovery và bài kiểm thử cần bổ sung.
+1. **Scope it:** collect `batchKey`, `fileId`, `sourceVersion`, `partitionKey`, worker owner, claim epoch, and claim timestamp.
+2. **Verify input:** did the producer hand off an immutable file, and do checksum/size/manifest match?
+3. **Locate active workers:** which containers/JVMs are still running, what state are the corresponding `JobExecution`/`StepExecution` records in, and is an old worker alive despite missing heartbeats?
+4. **Inspect locks:** if using sidecar OS locks, `.lck` **existing does not mean it is locked**; verify via the actual protocol/process. Never delete the sidecar to "unlock."
+5. **Inspect manifest/lease:** check `claimed_by`, `lease_epoch`, `lease_until`, and last heartbeat; is there a newer epoch, and are stale worker writes rejected?
+6. **Inspect business sink:** how many records/keys are committed, are there conflicts with differing payloads/rule versions, and are checkpoints compatible?
+7. **Inspect broker/manager:** in remote partitioning, are requests/replies missing, duplicated, or delayed? A timeout does not prove the worker is dead.
+8. **Stop dual writes:** stop/quiesce the old owner or rely on verified sink fencing, and pause new claims while outcomes are unclear.
+9. **Choose recovery:** retry/restart the same `JobInstance`/snapshot if valid, or run a policy-approved correction batch; never silently mutate file versions.
+10. **Reconcile:** verify source keys, output values, manifest state, `StepExecution`, and side effects. Mark `COMPLETED` only after verification passes.
+11. **Close the incident:** document root cause, storage semantics, lock contention, lost ownership, recovery duration, and missing tests to add.
 
-**Không tự xóa toàn bộ `.lck`, không di chuyển mọi file PROCESSING về READY, không DELETE business output và không sửa trực tiếp JobRepository thành COMPLETED** khi chưa xác định tác động đã commit. Những thao tác đó có thể làm tăng duplicate hoặc che giấu mất dữ liệu.
+**Never bulk-delete `.lck` files, reset all `PROCESSING` files to `READY`, `DELETE` business outputs, or manually force `JobRepository` rows to `COMPLETED`** before determining committed side effects. Those shortcuts amplify duplicates or hide data loss.
 
-## 33. Những lỗi thiết kế thường gặp
+## 33. Common Design Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Root cause | Fix |
 | --- | --- | --- |
-| Hai JVM xử lý cùng file | Chỉ dùng `synchronized`/check exists | Dùng OS lock hoặc DB claim chung giữa processes |
-| Process chết, file mãi không được nhận | Dùng `CREATE_NEW` rồi giữ `.lock` vĩnh viễn | OS lock với sidecar bền hoặc lease/claim có recovery |
-| Hai process cùng giữ “lock” | Xóa sidecar khi process khác vẫn giữ inode cũ | Không unlink sidecar; dùng cùng path và OS lock đúng |
-| Khi scan inbox, reader thấy file dở | Producer viết thẳng vào ready path | Immutable publish handoff `.part` → ready |
-| Restart đọc khác nội dung | File bị sửa/append sau checkpoint | Snapshot/version/checksum và manifest ổn định |
-| Job COMPLETED nhưng DB duplicate | FileLock không ngăn replay sau crash | Business-key idempotency và reconciliation |
-| Lease vừa hết mà worker cũ còn ghi | Không có fencing tại sink | Epoch-based fencing hoặc ownership check atomic với write |
-| NFS test khác local | Tin vào POSIX lock semantics chung | Test đúng FS/protocol/mount/failover |
-| Nhiều workers cùng append output | Output path shared, chỉ khóa input | Per-worker outputs + merge/publish manifest |
-| Lock-busy bị coi là file đã xử lý | Worker bỏ qua file và trả COMPLETED | Requeue/retry, chỉ mark done khi có outcome |
-| JobRepository trạng thái lệch DB | Hai resource không cùng transaction | Idempotency, checkpoint and reconciliation |
-| Claim contention cực cao | Mọi worker scan cùng thứ tự mỗi 100ms | DB assignment/partition map, bounded backoff |
-| Một file rất lớn làm chậm cả job | Không chia file skew | Pre-shard logical records hoặc partition theo index |
-| File cùng tên từ hai tenant bị gộp | Lock/manifest key thiếu namespace | Stable tenant-scoped identity |
-| Object storage “rename” bị mất dữ liệu | Dùng copy+delete như POSIX atomic move | Versioned manifest + conditional publish |
+| Two JVMs process the same file | Using only `synchronized` or `exists` check | Use OS locks or shared DB claims across processes |
+| Process dies, file stays stuck forever | Using `CREATE_NEW` and leaving `.lock` behind | OS lock on persistent sidecar or recoverable lease/claim |
+| Two processes hold the "lock" simultaneously | Deleting sidecar while another process holds old inode | Never unlink sidecars; use canonical path and proper OS locks |
+| Reader sees partial file during inbox scan | Producer writes directly to ready path | Immutable publish handoff `.part` → ready |
+| Restart reads different contents | File modified/appended after checkpoint | Immutable snapshots/versions/checksums and stable manifest |
+| Job `COMPLETED` but DB has duplicates | `FileLock` does not stop replay after crash | Business-key idempotency and reconciliation |
+| Stale worker writes after lease expiry | No fencing at the sink | Epoch-based fencing or ownership check atomic with writes |
+| NFS behaves differently from local tests | Assumed generic POSIX lock semantics | Test exact FS/protocol/mount/failover |
+| Multiple workers append to one output | Shared output path; only input was locked | Per-worker parts + merge/publish manifest |
+| Lock-busy treated as file processed | Worker skips file and returns `COMPLETED` | Requeue/retry; mark done only on verified outcome |
+| `JobRepository` out of sync with DB | Two resources not in same transaction | Idempotency, checkpoints, and reconciliation |
+| Extreme claim contention | Every worker scans in same order every 100ms | DB assignment/partition map, bounded backoff |
+| One huge file slows the whole job | Skewed file not split | Pre-shard logical records or partition by index |
+| Same-named files from two tenants collide | Lock/manifest key lacks namespace | Stable tenant-scoped identity |
+| Object storage "rename" loses data | Treated copy+delete as POSIX atomic move | Versioned manifest + conditional publish |
 
-## 34. Bài thực hành tổng hợp
+## 34. Capstone Hands-On Exercise
 
-**Bài thực hành:** nhập 1 triệu giao dịch từ 100 immutable CSV files, mỗi file có `fileId` và `sourceVersion`. Chạy bốn worker JVM trên cùng host để thử `FileLock`, sau đó hai manager ở hai node/pod để thử **DB claim + lease/epoch**. Output là PostgreSQL có unique business key, downstream chỉ tiêu thụ batch đã đối soát.
+**Exercise:** ingest 1 million transactions from 100 immutable CSV files, each carrying `fileId` and `sourceVersion`. Run four worker JVMs on the same host to test `FileLock`, then two managers across two nodes/pods to test **DB claims + lease/epoch**. Target PostgreSQL with a unique business key; downstream consumes only reconciled batches.
 
-Các lượt thực hành:
+Exercise runs:
 
-1. **Baseline:** chạy một worker, đo thời gian import và xác nhận output đúng từng business key.
-2. **Hai JVM giành lock:** cùng trỏ vào một sidecar; một process `ACQUIRED`, process kia `BUSY`.
-3. **Crash khi giữ lock:** kill owner; worker khác tiếp nhận sau khi lock được giải phóng, không xóa file `.lck`.
-4. **Handoff:** cho producer giữ `.part` chưa đóng; worker không được đọc. Sau ready publish, worker mới nhận immutable file.
-5. **DB claim cạnh tranh:** hai worker chạy UPDATE cùng `file_id`; một claim thắng, loser không tạo output.
-6. **Lease timeout:** pause owner epoch 7, cho owner mới lấy epoch 8; epoch 7 bị từ chối ở sink khi tiếp tục.
-7. **Crash giữa các chunk:** worker đã commit một phần rồi chết; restart/checkpoint và idempotency không tạo duplicate.
-8. **Output publication:** worker ghi part riêng; file/result cuối chỉ được công bố khi checksum/record coverage đạt.
-9. **NFS/CSI negative test:** chạy hai pods với shared FS; ghi rõ lock semantics hoặc chuyển sang DB ownership nếu không đáng tin.
-10. **Load test:** so sánh worker count 1/2/4/8, chunk size, IOPS, lock contention, DB pool, file skew và recovery duration.
+1. **Baseline:** run one worker, measure import time, and verify output accuracy per business key.
+2. **Two JVMs racing for a lock:** point both at one sidecar; one prints `ACQUIRED`, the other `BUSY`.
+3. **Crash while holding lock:** kill the owner; another worker takes over once the OS releases the lock, without deleting `.lck`.
+4. **Handoff:** keep an unclosed `.part` file in the producer; workers must ignore it. After publishing to ready, workers claim the immutable file.
+5. **Contending DB claims:** two workers `UPDATE` the same `file_id`; one wins, the loser produces zero output.
+6. **Lease timeout:** pause the epoch-7 owner, let a new owner claim epoch 8; verify epoch 7 is rejected at the sink when it resumes.
+7. **Mid-chunk crash:** kill a worker after partial commits; verify restart/checkpoint and idempotency create no duplicates.
+8. **Output publication:** workers write isolated parts; final files/results are published only after checksums and record coverage pass.
+9. **NFS/CSI negative test:** run two pods over shared FS; document actual lock semantics or switch to DB ownership if unreliable.
+10. **Load test:** compare 1/2/4/8 workers across chunk sizes, IOPS, lock contention, DB pools, file skew, and recovery duration.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Đã xác định thực sự có cạnh tranh **giữa threads, JVMs, pods hay managers**.
-- [ ] Input file được producer bàn giao **bất biến**; có manifest ID/version/checksum.
-- [ ] Không dùng `Files.exists` rồi xử lý như một khóa nguyên tử.
-- [ ] Nếu dùng Java `FileLock`, tất cả process cùng sidecar path, thử `tryLock` và release đúng lifecycle.
-- [ ] Không xóa `.lck` để release; file tồn tại không đồng nghĩa OS lock đang bị giữ.
-- [ ] Có quy tắc khi lock busy, không đánh dấu StepExecution/file hoàn tất giả.
-- [ ] NFS/SMB/CSI hoặc object storage đã được test **đúng topology** về lock, rename, failover.
-- [ ] Nếu có nhiều manager/node, sử dụng manifest claim/lease và **fencing thực thi tại sink** khi cần.
-- [ ] Không coi lease expired là bằng chứng worker cũ đã chết; có protocol ngăn stale writes.
-- [ ] Worker `@StepScope` dùng đúng file identity; `ExecutionContext`/partition map ổn định khi restart.
-- [ ] Writer idempotent theo business key, phát hiện duplicate **khác nội dung**.
-- [ ] File output được ghi vào part tạm/riêng, có verify và publication barrier.
-- [ ] Có đối soát input/output/manifest/JobRepository, không chỉ kiểm queue/file count.
-- [ ] Có test hai **process thật**, crash, lease expiry, stale worker, concurrent claim và source mutation.
-- [ ] Có metric lock contention, claim conflicts, lease failures, output duplicates và recovery latency.
-- [ ] Có runbook giữ nguyên bằng chứng trước khi replay, xóa file hay sửa metadata.
+- [ ] Identified whether actual contention is **across threads, JVMs, pods, or managers**.
+- [ ] Input files are handed off **immutably** by producers with manifest ID/version/checksum.
+- [ ] Never using `Files.exists` plus processing as an atomic lock.
+- [ ] If using Java `FileLock`, all processes compute the exact same sidecar path, use `tryLock`, and follow proper release lifecycle.
+- [ ] Never deleting `.lck` to release; file existence does not mean an OS lock is held.
+- [ ] Explicit policy for lock-busy; never falsely mark `StepExecution`/file completed.
+- [ ] NFS/SMB/CSI or object storage tested on **the exact production topology** for locks, renames, and failover.
+- [ ] With multiple managers/nodes, manifest claim/lease and **sink-enforced fencing** are used where needed.
+- [ ] Never treating an expired lease as proof the old worker is dead; protocol blocks stale writes.
+- [ ] `@StepScope` workers bind exact file identity; `ExecutionContext`/partition map stays stable across restarts.
+- [ ] Writer is idempotent by business key and detects duplicates with **conflicting payloads**.
+- [ ] Output files write to isolated temp parts with verification and a publication barrier.
+- [ ] Reconciliation covers inputs/outputs/manifest/`JobRepository`, not just queue/file counts.
+- [ ] Tested with **two real processes**, crashes, lease expiry, stale workers, concurrent claims, and source mutation.
+- [ ] Metrics cover lock contention, claim conflicts, lease failures, output duplicates, and recovery latency.
+- [ ] Runbook preserves evidence before replaying, deleting files, or editing metadata.
 
-**Ghi nhớ:** khi nhiều process cùng xử lý file, **khóa chỉ là một lớp điều phối**. `FileChannel.tryLock()` hữu ích với filesystem hỗ trợ và mọi process đều hợp tác; **atomic rename** giúp bàn giao/claim đơn giản trong một phạm vi được bảo đảm; **manifest claim + lease/fencing** phù hợp hơn cho nhiều node, network partitions và failover nghiêm ngặt. Để Spring Batch xử lý đúng sau crash hoặc restart, luôn kết hợp **input snapshot bất biến, JobRepository/ExecutionContext, idempotent writer, đối soát và publication có kiểm soát**, thay vì giả định giữ được file lock là đã đạt exactly-once.
+**Key takeaway:** when multiple processes handle files, **locking is only one coordination layer**. `FileChannel.tryLock()` helps on filesystems that support it when every process cooperates; **atomic rename** provides simple handoff/claiming within a guaranteed scope; **manifest claims + leases/fencing** fit multi-node setups, network partitions, and strict failover. For Spring Batch to recover cleanly after crashes or restarts, always combine **immutable input snapshots, `JobRepository`/`ExecutionContext`, idempotent writers, reconciliation, and controlled publishing**—never assume holding a file lock gives you exactly-once processing.

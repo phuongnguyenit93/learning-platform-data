@@ -1,48 +1,48 @@
-# Thương lượng StartTLS qua chiến lược xác thực của Spring LDAP
+# Negotiating StartTLS via Spring LDAP Authentication Strategies
 
-Khi ứng dụng Java dùng **Spring Data LDAP** để tra cứu người dùng, nhóm, đọc thuộc tính hoặc thực hiện CRUD qua `LdapRepository` và `LdapTemplate`, dữ liệu được truyền qua một kết nối tới LDAP server. Nếu kết nối không được bảo vệ, thông tin truy vấn, kết quả thư mục và đặc biệt là thông tin đăng nhập bằng **SIMPLE bind** có thể bị lộ trên đường truyền. **StartTLS** cho phép bắt đầu bằng kết nối `ldap://` rồi nâng cấp chính kết nối đó thành một kênh TLS **trước khi** gửi thông tin xác thực cần bảo vệ.
+When a Java application uses **Spring Data LDAP** to look up users, groups, read attributes, or perform CRUD operations through `LdapRepository` and `LdapTemplate`, data travels over a connection to an LDAP server. If the connection is unprotected, query details, directory results, and especially credentials sent via **SIMPLE bind** can be exposed on the wire. **StartTLS** allows opening an `ldap://` connection and upgrading that same connection to a TLS channel **before** sending credentials that require protection.
 
-Bài thuộc chương **TLS và xác thực** này đi sâu vào cách Spring LDAP thương lượng StartTLS thông qua `DirContextAuthenticationStrategy`, lựa chọn `DefaultTlsDirContextAuthenticationStrategy` hoặc `ExternalTlsDirContextAuthenticationStrategy`, thiết lập `LdapContextSource`, kiểm tra chứng chỉ, xử lý lỗi và kiểm thử kết nối. Cần hiểu đúng điểm này trước khi tối ưu repository, chọn base DN, tìm theo LDAP filter, dùng ODM để ánh xạ entry sang Java object hoặc ghi dữ liệu vào directory.
+This lesson in the **TLS and Authentication** chapter delves into how Spring LDAP negotiates StartTLS through `DirContextAuthenticationStrategy`, choosing `DefaultTlsDirContextAuthenticationStrategy` or `ExternalTlsDirContextAuthenticationStrategy`, configuring `LdapContextSource`, verifying certificates, handling errors, and testing the connection. Understanding this accurately comes before optimizing repositories, selecting base DNs, querying with LDAP filters, using ODM to map entries to Java objects, or writing data to the directory.
 
-## 1. Trước tiên, phân biệt LDAP, LDAPS và StartTLS
+## 1. First, Distinguish LDAP, LDAPS, and StartTLS
 
-| Cơ chế | URL thường dùng | Kênh TLS hình thành khi nào? | Điểm cần nhớ |
+| Mechanism | Common URL | When Is the TLS Channel Formed? | Key Takeaway |
 |---|---|---|---|
-| LDAP không TLS | `ldap://host:389` | Không có nếu client không nâng cấp | Không được gửi SIMPLE bind với mật khẩu qua kênh không bảo vệ |
-| **StartTLS** | `ldap://host:389` | Sau yêu cầu mở rộng StartTLS trên kết nối LDAP ban đầu | Client phải yêu cầu nâng cấp và xác minh TLS **trước** khi bind bằng mật khẩu |
-| **LDAPS** (LDAP over TLS) | `ldaps://host:636` | TLS được thiết lập ngay từ đầu kết nối | Không cần gửi thao tác StartTLS riêng |
+| Plain LDAP (no TLS) | `ldap://host:389` | Never, unless the client upgrades | Never send SIMPLE bind with a password over an unprotected channel |
+| **StartTLS** | `ldap://host:389` | After the StartTLS extended request on the initial LDAP connection | Client must request upgrade and verify TLS **before** password bind |
+| **LDAPS** (LDAP over TLS) | `ldaps://host:636` | TLS is established from the start of the connection | No separate StartTLS operation needed |
 
-Cổng **389** và **636** là các cổng thường gặp, không phải yêu cầu bất biến: môi trường thật có thể cấu hình các cổng khác. Điều quan trọng là **scheme và cơ chế TLS phải khớp**, ví dụ không đặt `ldaps://` rồi vẫn mong chiến lược StartTLS nâng cấp thêm một lần.
+Ports **389** and **636** are common conventions, not immutable requirements: real environments may configure different ports. What matters is that **the URL scheme and TLS mechanism match**—for example, do not set `ldaps://` while still expecting a StartTLS strategy to upgrade the connection a second time.
 
-StartTLS là một **LDAP extended operation** (OID `1.3.6.1.4.1.1466.20037`). Đây không phải câu lệnh LDAP search, một thuộc tính của user hay phương thức xác thực. Sau khi server chấp nhận yêu cầu, client/server tiến hành TLS handshake; **chỉ khi handshake và xác minh chứng chỉ thành công** thì các bước xác thực LDAP và truy vấn mới được tiếp tục.
+StartTLS is an **LDAP extended operation** (OID `1.3.6.1.4.1.1466.20037`). It is not an LDAP search command, a user attribute, or an authentication method. After the server accepts the request, client and server perform the TLS handshake; **only when the handshake and certificate verification succeed** should LDAP authentication and queries proceed.
 
 ```text
-Ứng dụng Java                   LDAP server
+Java Application                LDAP server
       |                               |
-      |---- TCP tới ldap://:389 ----->|
+      |---- TCP to ldap://:389 ------>|
       |                               |
       |---- StartTLS request -------->|
       |<--- StartTLS success ---------|
-      |<==== TLS handshake ==========>|  kiểm tra CA, hostname, hạn chứng chỉ
+      |<==== TLS handshake ==========>|  verify CA, hostname, cert validity
       |                               |
-      |---- SIMPLE bind (trong TLS) ->|  hoặc SASL EXTERNAL qua TLS
-      |<--- bind result (trong TLS) --|
-      |---- search/lookup/modify ---->|  các thao tác đều trên kênh TLS
+      |---- SIMPLE bind (in TLS) ---->|  or SASL EXTERNAL over TLS
+      |<--- bind result (in TLS) -----|
+      |---- search/lookup/modify ---->|  all operations over TLS channel
       |<--- LDAP result -------------|
 ```
 
-Sơ đồ thể hiện đường đi **thành công**. Nếu server không hỗ trợ StartTLS, từ chối nâng cấp, chứng chỉ không hợp lệ hoặc handshake thất bại, client **phải dừng** thao tác cần bảo vệ. Không được âm thầm tiếp tục bằng SIMPLE bind trên kết nối cleartext (*fail open*).
+The diagram shows the **happy path**. If the server does not support StartTLS, rejects the upgrade, presents an invalid certificate, or fails the handshake, the client **must halt** protected operations. Never silently continue with a SIMPLE bind over a cleartext connection (*fail open*).
 
-## 2. StartTLS không phải phương thức chứng minh danh tính LDAP
+## 2. StartTLS Is Not an LDAP Identity Authentication Method
 
-Trong thiết kế, phải tách hai khái niệm:
+In system design, two concepts must be kept separate:
 
-- **TLS (bảo mật kênh truyền):** mã hóa và kiểm tra danh tính máy chủ qua chứng chỉ; có thể xác thực chứng chỉ phía client khi được cấu hình.
-- **LDAP authentication (xác thực bind):** quyết định danh tính/đặc quyền mà directory gắn với kết nối, chẳng hạn SIMPLE bind bằng DN + mật khẩu hoặc SASL EXTERNAL dựa trên chứng chỉ client.
+- **TLS (transport security):** encrypts traffic and verifies server identity via certificates; can also authenticate a client certificate when configured.
+- **LDAP authentication (bind):** determines the identity/privileges that the directory associates with the connection, such as SIMPLE bind with DN + password or SASL EXTERNAL based on a client certificate.
 
-Vì vậy, **“đã dùng TLS” không có nghĩa “đã bind thành công”**. Một kênh TLS có thể an toàn nhưng server vẫn từ chối mật khẩu, tài khoản không có ACL đọc nhánh `ou=people`, hoặc schema không cho phép thao tác `modify`.
+Therefore, **"using TLS" does not mean "bind succeeded"**. A TLS channel can be secure while the server still rejects the password, the account lacks ACL permissions to read `ou=people`, or the schema forbids a `modify` operation.
 
-Ví dụ:
+For example:
 
 ```text
 dn: uid=u1001,ou=people,dc=example,dc=org
@@ -52,31 +52,31 @@ cn: An Nguyen
 sn: Nguyen
 ```
 
-DN xác định vị trí entry trong directory; `objectClass` liên quan tới schema; `uid`, `cn`, `sn` là thuộc tính LDAP. Chúng **không phải tham số của TLS handshake**. TLS bảo vệ việc truy cập các entry này trên đường truyền, nhưng **DN, schema, LDAP filter, ACL** vẫn quyết định thao tác tra cứu/CRUD có hợp lệ và được phép hay không.
+The DN identifies the entry's position in the directory; `objectClass` relates to the schema; `uid`, `cn`, and `sn` are LDAP attributes. They are **not parameters of the TLS handshake**. TLS protects access to these entries in transit, while **DN, schema, LDAP filters, and ACLs** still govern whether lookup/CRUD operations are valid and permitted.
 
-## 3. Vai trò của `DirContextAuthenticationStrategy`
+## 3. Role of `DirContextAuthenticationStrategy`
 
-Trong Spring LDAP, `LdapContextSource` tạo và quản lý vòng đời các `DirContext` dùng bởi `LdapTemplate` và repository. Theo cấu hình mặc định, Spring LDAP thường dùng **SIMPLE authentication**. Nếu cần StartTLS, ta thay đổi cách tạo/xác thực context bằng một `DirContextAuthenticationStrategy` dành cho TLS.
+In Spring LDAP, `LdapContextSource` creates and manages the lifecycle of `DirContext` instances used by `LdapTemplate` and repositories. By default, Spring LDAP typically uses **SIMPLE authentication**. When StartTLS is needed, you customize how contexts are created and authenticated using a TLS-capable `DirContextAuthenticationStrategy`.
 
-Về mặt khái niệm, chiến lược được gọi ở hai giai đoạn:
+Conceptually, the strategy is invoked in two phases:
 
-1. **Chuẩn bị môi trường JNDI** trước khi tạo context, tránh áp dụng SIMPLE credentials quá sớm trên kết nối chưa được nâng cấp.
-2. **Xử lý context sau khi tạo:** thực hiện thao tác StartTLS, TLS handshake, rồi áp dụng cơ chế xác thực đã chọn trên kênh bảo mật. Khi đóng context, chiến lược còn quản lý cách đóng TLS tương ứng.
+1. **Prepare the JNDI environment** before creating the context, preventing SIMPLE credentials from being applied prematurely on an un-upgraded connection.
+2. **Process the context after creation:** execute the StartTLS operation, perform the TLS handshake, and then apply the chosen authentication mechanism over the protected channel. When closing the context, the strategy also manages closing TLS accordingly.
 
-Đây là lý do **chỉ đặt `spring.ldap.urls=ldap://...` không tự bật StartTLS**. URL `ldap://` không yêu cầu nâng cấp; cần cấu hình chiến lược, sau đó kiểm chứng server thực sự nhận StartTLS trước bind.
+This is why **merely setting `spring.ldap.urls=ldap://...` does not enable StartTLS**. An `ldap://` URL does not request an upgrade; you must configure the strategy and verify that the server accepts StartTLS before bind.
 
-Spring LDAP cung cấp hai chiến lược TLS quan trọng:
+Spring LDAP provides two key TLS strategies:
 
-| Chiến lược | Cách xác thực LDAP sau khi thương lượng TLS | Điều kiện sử dụng |
+| Strategy | LDAP Authentication After TLS Negotiation | Conditions for Use |
 |---|---|---|
-| `DefaultTlsDirContextAuthenticationStrategy` | **SIMPLE bind** bằng principal và mật khẩu trên kênh TLS | Directory có tài khoản bind, hỗ trợ StartTLS và chính sách cho phép SIMPLE trên kênh bảo mật |
-| `ExternalTlsDirContextAuthenticationStrategy` | **SASL EXTERNAL** dựa trên chứng chỉ client/TLS peer identity | Directory hỗ trợ SASL EXTERNAL, xác minh chứng chỉ client và ánh xạ chứng chỉ sang identity/ACL |
+| `DefaultTlsDirContextAuthenticationStrategy` | **SIMPLE bind** with principal and password over the TLS channel | Directory has a bind account, supports StartTLS, and policy allows SIMPLE bind over a secure channel |
+| `ExternalTlsDirContextAuthenticationStrategy` | **SASL EXTERNAL** based on client certificate / TLS peer identity | Directory supports SASL EXTERNAL, verifies client certificates, and maps the certificate to an identity/ACL |
 
-Đừng nhầm **EXTERNAL SASL** với “bật SSL verification”: cả hai chiến lược đều cần xác minh chứng chỉ **máy chủ**. Chiến lược EXTERNAL còn cần khả năng xác thực client theo chứng chỉ, **không chỉ một truststore** chứa CA của server.
+Do not confuse **EXTERNAL SASL** with "enabling SSL verification": both strategies require verifying the **server** certificate. The EXTERNAL strategy additionally requires client certificate authentication, **not just a truststore** containing the server's CA.
 
-## 4. Cấu hình StartTLS với SIMPLE bind bằng `DefaultTlsDirContextAuthenticationStrategy`
+## 4. Configuring StartTLS with SIMPLE Bind via `DefaultTlsDirContextAuthenticationStrategy`
 
-Một ví dụ Spring Boot dùng các thuộc tính **riêng của ứng dụng** để tránh nhầm với auto-configuration. Directory giả định là `ldap.example.org`, suffix `dc=example,dc=org` và service account được cấp quyền đọc hẹp.
+Here is a Spring Boot example using **application-specific properties** to avoid confusion with auto-configuration. Assume the directory is `ldap.example.org`, suffix `dc=example,dc=org`, and a service account granted narrow read permissions.
 
 ```yaml
 app:
@@ -87,9 +87,9 @@ app:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Không đưa mật khẩu thật vào YAML hay source code; biến môi trường ở đây chỉ biểu diễn cách cấp secret từ môi trường vận hành. Quyền file, log cấu hình và nền tảng quản lý secret vẫn cần được bảo vệ.
+Never place real passwords in YAML or source code; the environment variable here simply represents injecting secrets from the runtime environment. File permissions, config logs, and secret management platforms still need protection.
 
-Ví dụ cấu hình Java đầy đủ, với các API Spring LDAP thông dụng:
+Complete Java configuration example using standard Spring LDAP APIs:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -112,15 +112,15 @@ public class LdapStartTlsConfiguration {
 
         DefaultTlsDirContextAuthenticationStrategy tls =
                 new DefaultTlsDirContextAuthenticationStrategy();
-        tls.setShutdownTlsGracefully(false); // Giá trị mặc định; xem phần vòng đời.
+        tls.setShutdownTlsGracefully(false); // Default value; see lifecycle section.
 
         LdapContextSource source = new LdapContextSource();
-        source.setUrl(url);            // ldap://, KHÔNG phải ldaps://
+        source.setUrl(url);            // ldap://, NOT ldaps://
         source.setBase(base);
         source.setUserDn(bindDn);
         source.setPassword(password);
         source.setAuthenticationStrategy(tls);
-        source.setPooled(false);       // Tắt native JNDI LDAP pooling.
+        source.setPooled(false);       // Disable native JNDI LDAP pooling.
         return source;
     }
 
@@ -131,13 +131,13 @@ public class LdapStartTlsConfiguration {
 }
 ```
 
-Khi chạy trong Spring container, `LdapContextSource` được gọi lifecycle initialization sau khi bean được tạo. Nếu tự khởi tạo source **ngoài Spring container**, cần hoàn tất cấu hình rồi gọi `afterPropertiesSet()` theo contract của `AbstractContextSource`.
+When running inside a Spring container, `LdapContextSource` receives lifecycle initialization after the bean is created. If instantiating the source **outside a Spring container**, finish configuration and call `afterPropertiesSet()` per the `AbstractContextSource` contract.
 
-**Điểm thiết kế cần xác minh theo phiên bản Spring Boot:** khi bạn tự khai báo `LdapContextSource` và `LdapTemplate`, các cấu hình auto-configuration có thể nhường chỗ cho bean tùy chỉnh. Không đồng thời khai báo thêm context source mặc định trùng chức năng rồi không biết repository đang dùng cái nào. Spring Data LDAP repository và `LdapTemplate` cần sử dụng đúng context source có chiến lược StartTLS.
+**Design point to verify against your Spring Boot version:** when you declare `LdapContextSource` and `LdapTemplate` manually, Boot auto-configuration may back off in favor of your custom beans. Do not simultaneously declare duplicate default context sources without knowing which one repositories use. Spring Data LDAP repositories and `LdapTemplate` must use the context source configured with the StartTLS strategy.
 
-### Biến thể: để Spring Boot auto-configure context source
+### Variant: Letting Spring Boot Auto-Configure the Context Source
 
-Với những phiên bản Spring Boot hỗ trợ tự gắn bean `DirContextAuthenticationStrategy` vào `LdapContextSource` do Boot tạo, có thể dùng:
+With Spring Boot versions that automatically wire a `DirContextAuthenticationStrategy` bean into the Boot-created `LdapContextSource`, you can use:
 
 ```yaml
 spring:
@@ -163,13 +163,13 @@ public class LdapTlsStrategyBean {
 }
 ```
 
-**Không áp dụng cả hai biến thể đồng thời** nếu chúng tạo ra nhiều bean cạnh tranh. Phải đối chiếu tài liệu **đúng phiên bản Boot** đang dùng. Đặc biệt, cấu hình `spring.ldap.ssl.bundle` hoặc `spring.ldap.ssl.enabled` dành cho **LDAPS** ở các phiên bản Boot tương ứng **không thay thế cấu hình StartTLS trên `ldap://`**. Nếu cần socket factory tùy chỉnh cho StartTLS, cấu hình nó tại chiến lược TLS.
+**Do not apply both variants simultaneously** if they produce competing beans. Always verify against the documentation for the **exact Boot version** you are using. Specifically, properties like `spring.ldap.ssl.bundle` or `spring.ldap.ssl.enabled` meant for **LDAPS** in supporting Boot versions **do not replace StartTLS configuration on `ldap://`**. If a custom socket factory is needed for StartTLS, configure it on the TLS strategy.
 
-## 5. Đọc một entry qua kênh StartTLS đã cấu hình
+## 5. Reading an Entry Over a Configured StartTLS Channel
 
-Khi `LdapContextSource` được thiết lập đúng, code `LdapTemplate` hoặc `LdapRepository` thực hiện truy vấn **không phải tự gửi lệnh StartTLS mỗi lần**. Chiến lược xác thực xử lý điều đó tại bước tạo context/kết nối.
+Once `LdapContextSource` is properly configured, `LdapTemplate` or `LdapRepository` query code **does not have to send StartTLS commands manually on every call**. The authentication strategy handles that during context/connection creation.
 
-Ví dụ đọc người dùng theo `uid` dưới `ou=people`:
+Example reading a user by `uid` under `ou=people`:
 
 ```java
 import java.util.List;
@@ -200,68 +200,68 @@ public final class SecureDirectoryReader {
 }
 ```
 
-Đoạn code giả định context base `dc=example,dc=org`, vì vậy `ou=people` là **search base tương đối**. Filter builder escape giá trị `uid` đúng cú pháp LDAP filter; không viết `"(uid=" + uid + ")"` với input bên ngoài. `objectClass` và schema của directory quyết định entry nào hợp lệ; tài khoản bind phải có ACL đọc `cn`.
+This code assumes a context base of `dc=example,dc=org`, so `ou=people` is a **relative search base**. The filter builder properly escapes `uid` according to LDAP filter syntax; never write `"(uid=" + uid + ")"` with external input. Directory `objectClass` and schema determine which entries are valid; the bind account must have ACL permission to read `cn`.
 
-Nếu ứng dụng có entity ODM `@Entry`, `@Id` dạng `javax.naming.Name`, `@Attribute` và `LdapRepository`, chúng **đều dùng kết nối LDAP qua context source** được cấu hình, chứ không có cách thương lượng TLS riêng ở mỗi annotation. `save`, `delete`, `rename` hay `LdapTemplate.modifyAttributes` vẫn chịu ACL và schema, dù kênh truyền đã được bảo vệ.
+If the application has ODM `@Entry` entities, `javax.naming.Name` `@Id` fields, `@Attribute` mappings, and `LdapRepository` interfaces, they **all use the LDAP connection through the configured context source** rather than negotiating TLS separately per annotation. `save`, `delete`, `rename`, or `LdapTemplate.modifyAttributes` remain subject to ACLs and schema, even though the transport channel is protected.
 
-## 6. Tại sao SIMPLE bind phải xảy ra sau TLS?
+## 6. Why Must SIMPLE Bind Occur After TLS?
 
-Trong SIMPLE bind, client gửi thông tin principal và credential theo cơ chế LDAP. **SIMPLE không tự mã hóa mật khẩu**: tính bảo mật trên đường truyền phụ thuộc vào lớp TLS bên dưới.
+In SIMPLE bind, the client sends the principal and credentials using the LDAP mechanism. **SIMPLE does not encrypt passwords on its own**: transport confidentiality depends entirely on the underlying TLS layer.
 
-Một quy trình đúng yêu cầu:
+A proper flow requires:
 
-1. Tạo kết nối `ldap://` tới server tin cậy.
-2. Gửi **StartTLS extended request** trước khi truyền credential cần bảo vệ.
-3. Nhận chấp nhận nâng cấp; thực hiện TLS handshake.
-4. Xác minh **chuỗi chứng chỉ, hostname, hiệu lực và chính sách tin cậy**.
-5. Thực hiện SIMPLE bind **bên trong TLS** bằng tài khoản đã cấu hình.
-6. Thực hiện LDAP search/lookup/modify trên cùng kênh bảo mật.
+1. Open an `ldap://` connection to a trusted server.
+2. Send the **StartTLS extended request** before transmitting protected credentials.
+3. Receive upgrade acceptance; perform the TLS handshake.
+4. Verify the **certificate chain, hostname, validity period, and trust policy**.
+5. Execute SIMPLE bind **inside TLS** using the configured account.
+6. Perform LDAP search/lookup/modify operations over the same secure channel.
 
-Nếu server từ chối StartTLS, việc “thử lại với SIMPLE không TLS” là **downgrade nguy hiểm**. Cơ chế tự động failover cũng phải **thương lượng và xác minh TLS trên từng kết nối mới**. Có nhiều URL dự phòng không có nghĩa chứng chỉ của server thứ hai được bỏ qua.
+If the server rejects StartTLS, "retrying with SIMPLE without TLS" is a **dangerous downgrade**. Automatic failover mechanisms must also **negotiate and verify TLS on every new connection**. Having multiple fallback URLs does not mean the secondary server's certificate can be skipped.
 
-> **Quan trọng:** StartTLS bảo vệ kết nối sau khi được thương lượng. Bước trao đổi LDAP ban đầu để yêu cầu StartTLS diễn ra khi chưa có TLS, nên ứng dụng **không gửi password hoặc dữ liệu nhạy cảm trước thời điểm đó**.
+> **Important:** StartTLS protects the connection after negotiation. The initial LDAP exchange requesting StartTLS occurs before TLS exists, so the application **must never send passwords or sensitive data prior to that point**.
 
-## 7. Xác minh chứng chỉ TLS của LDAP server
+## 7. Verifying the LDAP Server's TLS Certificate
 
-Có hai loại kiểm tra thường gặp:
+Two checks are commonly performed:
 
-- **Chain trust:** chứng chỉ server được ký bởi CA hoặc chuỗi CA mà ứng dụng tin cậy (hoặc được tin cậy theo cấu hình tương đương).
-- **Hostname verification:** tên host trong URL `ldap://ldap.example.org:389` phải phù hợp với định danh trong chứng chỉ (thường là Subject Alternative Name).
+- **Chain trust:** the server certificate is signed by a CA or CA chain trusted by the application (or trusted under equivalent policy).
+- **Hostname verification:** the hostname in the `ldap://ldap.example.org:389` URL must match an identity in the certificate (typically Subject Alternative Name).
 
-**Truststore** chứa chứng chỉ CA/điểm tin cậy dùng để xác thực server; **keystore** có thể chứa certificate + private key của **client** nếu triển khai mutual TLS/SASL EXTERNAL. Đưa chứng chỉ server vào truststore không tự biến ứng dụng thành client có danh tính EXTERNAL.
+The **truststore** holds CA certificates/trust anchors used to verify the server; a **keystore** may hold the **client's** certificate + private key if implementing mutual TLS/SASL EXTERNAL. Placing a server certificate in the truststore does not make the application a client with an EXTERNAL identity.
 
-Trong Java, có thể cung cấp trust material cho JSSE bằng cấu hình runtime được bảo vệ, chẳng hạn `javax.net.ssl.trustStore` và `javax.net.ssl.trustStorePassword`, hoặc tạo `SSLSocketFactory` từ `SSLContext` ứng dụng quản lý rồi truyền cho TLS strategy qua `setSslSocketFactory(...)`. Không đưa mật khẩu truststore/keystore trực tiếp vào source hoặc log; tránh cấu hình JVM-wide khi cần phân biệt trust material của nhiều dịch vụ trong cùng ứng dụng.
+In Java, trust material can be supplied to JSSE via protected runtime settings such as `javax.net.ssl.trustStore` and `javax.net.ssl.trustStorePassword`, or by constructing an `SSLSocketFactory` from an application-managed `SSLContext` and passing it to the TLS strategy via `setSslSocketFactory(...)`. Never embed truststore/keystore passwords directly in source code or logs; avoid JVM-wide configuration when multiple services inside the same application require distinct trust material.
 
-`AbstractTlsDirContextAuthenticationStrategy` còn có `setHostnameVerifier(...)`; để mặc định sẽ sử dụng cơ chế xác minh hostname mặc định theo triển khai. **Không cấu hình verifier luôn trả `true`**, không dùng trust manager chấp nhận mọi chứng chỉ và không đặt chế độ tin tưởng tất cả để “vượt lỗi chứng chỉ” trong production.
+`AbstractTlsDirContextAuthenticationStrategy` also provides `setHostnameVerifier(...)`; leaving the default uses the implementation's default hostname verification mechanism. **Never configure a verifier that always returns `true`**, never use a trust manager that accepts all certificates, and never enable trust-all modes to "bypass certificate errors" in production.
 
-Một số lỗi thường gặp:
+Common errors:
 
-| Biểu hiện | Khả năng cần kiểm tra | Cách xử lý |
+| Symptom | What to Check | Resolution |
 |---|---|---|
-| `PKIX path building failed` | JVM không tin CA/chain của server | Cài đúng trust anchor vào truststore, kiểm tra full chain |
-| Hostname verification thất bại | URL dùng alias/IP khác SAN của chứng chỉ | Dùng hostname đúng hoặc cấp lại chứng chỉ phù hợp |
-| Chứng chỉ hết hạn | Không còn trong khoảng hiệu lực | Gia hạn/thay đúng chứng chỉ |
-| Handshake lỗi phiên bản/cipher | Chính sách TLS client/server không tương thích | Xác minh phiên bản TLS/cipher được phép, cập nhật cấu hình hợp lệ |
-| TLS handshake thành công, bind bị từ chối | Credential sai, tài khoản bị khóa hoặc policy directory | Kiểm tra bind DN, phương thức xác thực và ACL riêng |
-| TLS thành công nhưng search rỗng | Sai DN, search base, filter, schema hoặc ACL | Kiểm tra phạm vi truy vấn; không đổ lỗi cho TLS |
+| `PKIX path building failed` | JVM does not trust the server's CA/chain | Install the proper trust anchor into the truststore and check the full chain |
+| Hostname verification failure | URL uses an alias/IP differing from the certificate SAN | Use the matching hostname or reissue an appropriate certificate |
+| Expired certificate | Outside the certificate's validity window | Renew/replace with a valid certificate |
+| Protocol/cipher handshake error | Incompatible client/server TLS policies | Verify allowed TLS versions/ciphers and update to a valid configuration |
+| TLS handshake succeeds, bind rejected | Wrong credentials, locked account, or directory policy | Check bind DN, authentication method, and ACLs separately |
+| TLS succeeds, but search returns empty | Wrong DN, search base, filter, schema, or ACL | Inspect query scope; do not blame TLS |
 
-## 8. SASL EXTERNAL qua `ExternalTlsDirContextAuthenticationStrategy`
+## 8. SASL EXTERNAL via `ExternalTlsDirContextAuthenticationStrategy`
 
-Không phải môi trường nào cũng muốn ứng dụng dùng DN + password. Một số tổ chức cấu hình LDAP server **xác thực client bằng chứng chỉ** và ánh xạ certificate identity sang danh tính LDAP, sau đó sử dụng SASL EXTERNAL.
+Not every environment wants applications using a DN + password. Some organizations configure the LDAP server to **authenticate clients via certificates**, map the certificate identity to an LDAP identity, and then use SASL EXTERNAL.
 
 ```text
-StartTLS thành công
+StartTLS succeeds
       ↓
-Server xác minh chứng chỉ của client trong TLS handshake
+Server verifies client certificate during TLS handshake
       ↓
-Client yêu cầu SASL EXTERNAL bind
+Client requests SASL EXTERNAL bind
       ↓
-Server ánh xạ cert identity → LDAP authorization identity
+Server maps cert identity → LDAP authorization identity
       ↓
-Directory kiểm tra ACL cho các thao tác LDAP
+Directory enforces ACLs for LDAP operations
 ```
 
-Spring LDAP có `ExternalTlsDirContextAuthenticationStrategy` để phục vụ cơ chế này:
+Spring LDAP provides `ExternalTlsDirContextAuthenticationStrategy` for this mechanism:
 
 ```java
 import org.springframework.ldap.core.support.ExternalTlsDirContextAuthenticationStrategy;
@@ -269,45 +269,45 @@ import org.springframework.ldap.core.support.ExternalTlsDirContextAuthentication
 ExternalTlsDirContextAuthenticationStrategy strategy =
         new ExternalTlsDirContextAuthenticationStrategy();
 
-// Context source dùng chiến lược này thay vì DefaultTls...
-// Phải cấu hình TLS client key material và mapping SASL EXTERNAL ở server.
+// Context source uses this strategy instead of DefaultTls...
+// TLS client key material and server-side SASL EXTERNAL mapping must be configured.
 ```
 
-Khác biệt quan trọng:
+Key differences:
 
-| Câu hỏi | SIMPLE trên StartTLS | SASL EXTERNAL trên StartTLS |
+| Question | SIMPLE over StartTLS | SASL EXTERNAL over StartTLS |
 |---|---|---|
-| Cần mật khẩu LDAP để bind? | Có, theo chính sách tài khoản | Không theo cơ chế EXTERNAL; server xác thực từ danh tính TLS |
-| Cần chứng chỉ client? | Không nhất thiết | Thường cần và server phải xác minh/ánh xạ |
-| Có phải xác minh chứng chỉ server? | **Có** | **Có** |
-| LDAP server có cần hỗ trợ cơ chế tương ứng? | SIMPLE bind qua TLS | SASL EXTERNAL và quy tắc ánh xạ chứng chỉ |
-| Có tự cấp quyền quản trị? | Không | Không; cả hai đều chịu ACL |
+| Need an LDAP password to bind? | Yes, per account policy | Not under EXTERNAL; server authenticates from TLS identity |
+| Need a client certificate? | Not necessarily | Typically required, and server must verify/map it |
+| Must verify the server certificate? | **Yes** | **Yes** |
+| Must the LDAP server support the mechanism? | SIMPLE bind over TLS | SASL EXTERNAL and certificate mapping rules |
+| Automatically grants admin rights? | No | No; both remain subject to ACLs |
 
-Với EXTERNAL, chỉ thay class strategy **chưa đủ**: cần TLS key material, khả năng client gửi chứng chỉ, server chấp nhận certificate auth và ánh xạ danh tính đúng. Nếu chưa cấu hình hoàn chỉnh, đừng tự chuyển qua SIMPLE không TLS để “dự phòng”.
+With EXTERNAL, changing the strategy class alone **is not enough**: you need TLS key material, client certificate presentation, server-side certificate auth acceptance, and proper identity mapping. If setup is incomplete, never fall back to unencrypted SIMPLE bind as a "backup".
 
-## 9. Native pooling, vòng đời context và `shutdownTlsGracefully`
+## 9. Native Pooling, Context Lifecycle, and `shutdownTlsGracefully`
 
-Thương lượng TLS có chi phí handshake. Việc tạo kết nối mới liên tục có thể gây độ trễ và tăng CPU, nhưng cách pooling phải tương thích với TLS strategy.
+TLS negotiation incurs handshake overhead. Constantly creating new connections can add latency and CPU load, but pooling must be compatible with the TLS strategy.
 
-**Spring LDAP khuyến nghị tắt native JNDI LDAP pooling khi sử dụng StartTLS** (`source.setPooled(false)`). Cơ chế pool nội bộ JNDI có thể tái sử dụng kết nối theo cách không phù hợp với vòng đời TLS/credential, đặc biệt khi TLS session không được đóng tường minh.
+**Spring LDAP recommends disabling native JNDI LDAP pooling when using StartTLS** (`source.setPooled(false)`). JNDI's built-in pooling may reuse connections in ways incompatible with the TLS/credential lifecycle, especially when the TLS session is not closed explicitly.
 
-Nếu cần pooling, đánh giá **pooling của Spring LDAP** (ví dụ `PoolingContextSource` và thư viện pool tương ứng theo phiên bản). Pool cần có kiểm tra kết nối hợp lệ, xử lý kết nối chết, giới hạn idle/active và bảo đảm context đã được StartTLS/bind theo đúng danh tính trước khi đưa ra cho nghiệp vụ.
+If pooling is needed, evaluate **Spring LDAP pooling** (such as `PoolingContextSource` and the corresponding pool library for your version). A pool should validate connections, handle dead connections, bound idle/active counts, and guarantee contexts have completed StartTLS/bind under the right identity before handing them to business logic.
 
-**Cẩn trọng với AuthenticationSource theo từng người dùng:** một pool vốn mặc định tái sử dụng những context có cùng cấu hình không thích hợp khi credential thay đổi theo request, vì có nguy cơ lấy nhầm context đã xác thực bằng người dùng khác. Hãy thiết kế tách luồng tài khoản dịch vụ với xác thực từng người và đối chiếu tài liệu pooling của phiên bản đang dùng.
+**Be cautious with per-user `AuthenticationSource`:** a pool that by default reuses contexts sharing configuration is unsuitable when credentials vary per request, because it risks handing out a context authenticated as another user. Separate service-account flows from per-user authentication and consult the pooling documentation for your version.
 
 `shutdownTlsGracefully`:
 
-- `false` là mặc định của chiến lược TLS Spring LDAP: không yêu cầu đóng TLS tường minh trước khi context bị đóng.
-- `true`: thử đóng TLS một cách tường minh trước khi đóng context.
-- Hành vi tương thích khác nhau theo LDAP server/provider, vì vậy **chỉ đổi giá trị sau khi kiểm thử với directory thật** và theo dõi lỗi khi đóng/trả kết nối về pool.
+- `false` is the default for Spring LDAP TLS strategies: does not require explicitly closing TLS before the context closes.
+- `true`: attempts to gracefully shut down TLS before closing the context.
+- Compatibility varies by LDAP server/provider, so **only change this value after testing against the real directory** and monitoring errors on close/return to pool.
 
-Không suy luận `shutdownTlsGracefully=false` làm yếu TLS đang hoạt động: đây là **quy tắc kết thúc phiên TLS**, không phải công tắc bỏ qua chứng chỉ hay cho phép gửi mật khẩu không mã hóa.
+Do not infer that `shutdownTlsGracefully=false` weakens active TLS: it is a **TLS session teardown rule**, not a switch that disables certificate checks or allows cleartext passwords.
 
-## 10. Kiểm chứng kết nối StartTLS từ ngoài Java
+## 10. Verifying StartTLS Connectivity Outside Java
 
-Trước khi kết luận lỗi thuộc Spring Data LDAP, hãy xác nhận server, chứng chỉ và quyền bind bằng một client LDAP độc lập ở **môi trường kiểm thử được phép**.
+Before concluding an issue lies in Spring Data LDAP, verify the server, certificate, and bind permissions using an independent LDAP client in an **authorized test environment**.
 
-Ví dụ CLI OpenLDAP:
+OpenLDAP CLI example:
 
 ```bash
 ldapwhoami -x \
@@ -317,14 +317,14 @@ ldapwhoami -x \
   -W
 ```
 
-Với công cụ OpenLDAP:
+With OpenLDAP tools:
 
-- `-ZZ` **yêu cầu** StartTLS thành công; khác với chế độ chỉ thử nâng cấp nhưng có thể tiếp tục khi nâng cấp thất bại.
-- `-D` chỉ định principal; `-W` yêu cầu nhập password tương tác.
-- Client phải được cấu hình **tin cậy CA** theo cơ chế OpenLDAP, không đặt chính sách không xác minh chứng chỉ để vượt lỗi.
-- Nếu thành công, kết quả xác nhận danh tính bind; nó **chưa xác nhận** tài khoản đó có quyền đọc mọi entry của directory.
+- `-ZZ` **requires** StartTLS to succeed; unlike modes that merely attempt an upgrade and continue on failure.
+- `-D` specifies the principal; `-W` prompts interactively for the password.
+- The client must be configured to **trust the CA** via OpenLDAP settings rather than bypassing certificate verification to work around errors.
+- If successful, the output confirms the bind identity; it **does not confirm** that the account has permission to read every directory entry.
 
-Thử truy vấn hẹp sau khi bind qua StartTLS:
+Test a narrow query after binding over StartTLS:
 
 ```bash
 ldapsearch -LLL -x -ZZ \
@@ -334,23 +334,23 @@ ldapsearch -LLL -x -ZZ \
   -s base '(objectClass=*)' cn sn
 ```
 
-Kết quả mong đợi là đúng entry, nếu nó tồn tại và ACL cho phép. Nếu `ldapwhoami` thành công nhưng `ldapsearch` trả rỗng, hãy kiểm tra base DN, `uid`, `objectClass`, ACL, search scope và tài khoản bind trước khi thay đổi TLS strategy.
+The expected result is the matching entry, if it exists and ACLs permit access. If `ldapwhoami` succeeds but `ldapsearch` returns empty, check base DN, `uid`, `objectClass`, ACLs, search scope, and the bind account before modifying the TLS strategy.
 
-Có thể dùng `openssl s_client -starttls ldap -connect ldap.example.org:389` để quan sát chứng chỉ/TLS nếu phiên bản OpenSSL hỗ trợ giao thức này; đây chỉ là công cụ chẩn đoán transport, **không thay thế phép thử LDAP bind/search**.
+You can use `openssl s_client -starttls ldap -connect ldap.example.org:389` to inspect certificates/TLS if your OpenSSL version supports the protocol; this is only a transport diagnostic tool and **does not replace LDAP bind/search tests**.
 
-## 11. Gắn lỗi với đúng giai đoạn, tránh che lỗi bảo mật
+## 11. Mapping Errors to the Right Stage Without Masking Security Failures
 
-| Giai đoạn | Dấu hiệu lỗi | Nguyên nhân thường gặp | Hướng xử lý |
+| Stage | Error Symptom | Common Cause | Resolution |
 |---|---|---|---|
-| TCP connect | Connection refused, timeout | Sai host/port, firewall, server down | Kiểm tra DNS, mạng, cổng và timeout |
-| StartTLS extended operation | Server không hỗ trợ/từ chối | Chưa bật StartTLS, policy server hoặc proxy không chuyển đúng operation | Xác nhận server capability, không fallback cleartext |
-| TLS handshake | PKIX, SAN mismatch, phiên bản/cipher | CA/chứng chỉ/hostname sai | Sửa trust material, hostname hoặc chính sách TLS |
-| SIMPLE/SASL bind | Invalid credentials, cơ chế không hỗ trợ | Sai DN/password, cert mapping, account policy | Kiểm tra chiến lược và cấu hình xác thực |
-| LDAP search/lookup | No such object, empty result, ACL | Base DN, DN, filter, scope, ACL | Kiểm tra directory model, không gộp vào TLS error |
-| CRUD | Insufficient access, schema violation | ACL ghi, objectClass/MUST attribute | Kiểm chứng quyền và schema, không dùng admin vượt kiểm soát |
-| Close/pool reuse | Connection reset/closed context | Vòng đời TLS/context/pool không tương thích | Kiểm tra shutdown strategy, native pooling và validation |
+| TCP connect | Connection refused, timeout | Wrong host/port, firewall, server down | Check DNS, network, port, and timeouts |
+| StartTLS extended operation | Server unsupported/rejected | StartTLS not enabled, server policy, or proxy interfering with operation | Verify server capability; never fall back to cleartext |
+| TLS handshake | PKIX, SAN mismatch, version/cipher | Wrong CA/certificate/hostname | Fix trust material, hostname, or TLS policy |
+| SIMPLE/SASL bind | Invalid credentials, unsupported mechanism | Wrong DN/password, cert mapping, account policy | Verify authentication strategy and configuration |
+| LDAP search/lookup | No such object, empty result, ACL | Base DN, DN, filter, scope, ACL | Check directory model; do not lump under TLS errors |
+| CRUD | Insufficient access, schema violation | Write ACL, objectClass/MUST attribute | Verify permissions and schema; do not bypass controls with admin |
+| Close/pool reuse | Connection reset/closed context | Incompatible TLS/context/pool lifecycle | Check shutdown strategy, native pooling, and pool validation |
 
-Một anti-pattern nguy hiểm là:
+A dangerous anti-pattern is:
 
 ```text
 try StartTLS
@@ -358,87 +358,87 @@ if error:
     continue with plain LDAP and SIMPLE bind
 ```
 
-Thiết kế đúng phải **fail closed**: kết nối hoặc xác thực không bảo đảm điều kiện bảo mật thì dừng; ghi log đã che giá trị nhạy cảm; trả lỗi hạ tầng phù hợp. Không log password, private key, secret store token hoặc toàn bộ DN/thuộc tính cá nhân khi không cần.
+Proper design must **fail closed**: if a connection or authentication does not meet security conditions, stop; log with sensitive values masked; and return an appropriate infrastructure error. Never log passwords, private keys, secret store tokens, or full DNs/personal attributes unnecessarily.
 
-### Metric cần quan sát
+### Metrics to Observe
 
-Nên phân biệt các chỉ số sau:
+Track these metrics separately:
 
-- Số lần mở connection/context mới và **số lần thương lượng StartTLS thành công/thất bại**.
-- Thời gian TLS handshake, thời gian SIMPLE/SASL bind, thời gian LDAP search/modify.
-- Số lần context bị tái sử dụng từ pool, lỗi validate pool và timeout chờ kết nối.
-- Tỷ lệ lỗi chứng chỉ/hostname, lỗi xác thực, lỗi ACL/schema — mỗi loại cần nhãn lỗi khác nhau.
+- Count of new connections/contexts opened and **StartTLS negotiation successes/failures**.
+- TLS handshake latency, SIMPLE/SASL bind latency, and LDAP search/modify latency.
+- Count of contexts reused from the pool, pool validation failures, and wait timeouts.
+- Rates of certificate/hostname errors, authentication errors, and ACL/schema errors—each category needs distinct error tags.
 
-Một lời gọi `repository.findByUid(...)` **không nhất thiết tương đương một lần StartTLS** nếu hệ thống tái sử dụng context; ngược lại một HTTP request có thể kích hoạt nhiều LDAP operations. Đừng dùng mỗi latency toàn API để kết luận TLS handshake là nút thắt khi chưa đối chiếu log/metric ở đúng tầng.
+A call to `repository.findByUid(...)` **does not necessarily equal one StartTLS handshake** if the system reuses contexts; conversely, a single HTTP request may trigger multiple LDAP operations. Never rely solely on overall API latency to blame TLS handshakes without cross-checking layer-specific logs/metrics.
 
-## 12. Kiểm thử với directory: không chỉ kiểm thử happy path
+## 12. Testing Against a Directory: Not Just the Happy Path
 
-Đối với StartTLS, mock `LdapTemplate` chỉ chứng minh logic Java, **không chứng minh kênh TLS có thực sự được thương lượng**. Cần kiểm thử tích hợp với LDAP server có TLS và schema tương thích, tài khoản bind/ACL như dự kiến.
+For StartTLS, mocking `LdapTemplate` only tests Java logic; it **does not prove a TLS channel is actually negotiated**. You need integration tests against an LDAP server with TLS, compatible schema, and expected bind accounts/ACLs.
 
-| Ca kiểm thử | Thiết lập | Kết quả kỳ vọng |
+| Test Case | Setup | Expected Outcome |
 |---|---|---|
-| StartTLS + SIMPLE thành công | Server có chứng chỉ hợp lệ, account đúng | TLS thành công rồi mới bind; lookup trả entry hợp lệ |
-| Server không hỗ trợ StartTLS | Endpoint thử nghiệm từ chối extended operation | Không SIMPLE bind bằng cleartext; request lỗi |
-| Chứng chỉ CA chưa tin cậy | Không có CA đúng trong truststore | Handshake thất bại, không fallback |
-| Chứng chỉ hostname sai | URL host không khớp SAN | Kết nối bị từ chối |
-| SIMPLE bind mật khẩu sai | TLS đúng, password sai | Lỗi authentication, không chẩn đoán nhầm TLS |
-| DN/base sai | TLS + bind thành công, search sai OU | Trả không tìm thấy hoặc lỗi tìm kiếm phù hợp |
-| Account thiếu quyền | TLS + bind thành công, ACL giới hạn | Từ chối hoặc che kết quả theo server policy |
-| EXTERNAL client certificate | Cert client hợp lệ, server map đúng | SASL EXTERNAL bind và ACL đúng |
-| EXTERNAL thiếu mapping | TLS có thể được thiết lập, server không map được client | Bind bị từ chối; không chuyển sang SIMPLE không bảo vệ |
-| Tắt native pool | `setPooled(false)` và chạy nhiều lookup | Không tái sử dụng kết nối JNDI không an toàn |
-| Vòng đời context | Đóng/reopen nhiều lần, thử shutdown gracefully nếu cần | Không rò connection, không lỗi khi tái sử dụng |
-| Lỗi giữa chừng | Server đóng kết nối sau TLS | Lỗi được phân loại, retry có giới hạn và thương lượng lại trên kết nối mới |
+| StartTLS + SIMPLE success | Server has valid certificate, valid account | TLS succeeds before bind; lookup returns valid entry |
+| Server lacks StartTLS support | Test endpoint rejects extended operation | No cleartext SIMPLE bind; request fails |
+| Untrusted CA certificate | Matching CA absent from truststore | Handshake fails, no fallback |
+| Wrong certificate hostname | URL host does not match SAN | Connection rejected |
+| SIMPLE bind wrong password | Valid TLS, wrong password | Authentication error, not misdiagnosed as TLS failure |
+| Wrong DN/base | TLS + bind succeed, wrong OU in search | Returns not found or appropriate search error |
+| Insufficient account rights | TLS + bind succeed, restricted ACL | Denied or results filtered per server policy |
+| EXTERNAL client certificate | Valid client cert, server maps properly | SASL EXTERNAL bind and ACLs work properly |
+| EXTERNAL missing mapping | TLS may establish, server fails to map client | Bind rejected; does not fall back to unprotected SIMPLE |
+| Native pool disabled | `setPooled(false)` with multiple lookups | Does not reuse unsafe JNDI connections |
+| Context lifecycle | Close/reopen repeatedly, test graceful shutdown if needed | No connection leaks, no errors on reuse |
+| Mid-session disconnect | Server closes connection after TLS | Error categorized, bounded retry renegotiates TLS on a new connection |
 
-**Kiểm tra có thể xác minh:** dùng server access/audit log hoặc packet capture **trong môi trường được cấp phép** để quan sát có StartTLS request trước bind; sau TLS handshake, dữ liệu LDAP được mã hóa trên đường truyền. Packet capture không giải mã được payload LDAP trong TLS chỉ bằng cách đọc gói tin; không cần tắt TLS để chụp dữ liệu nhạy cảm.
+**Verifiable check:** use server access/audit logs or packet capture **in an authorized environment** to observe the StartTLS request before bind; after the TLS handshake, LDAP traffic is encrypted on the wire. Packet capture cannot decrypt LDAP payloads inside TLS just by reading packets; never disable TLS to capture sensitive payloads.
 
-Với Active Directory hoặc sản phẩm LDAP cụ thể, phải xác nhận policy **signing/channel binding**, TLS trust và yêu cầu xác thực riêng của directory. Không mặc định mọi server hỗ trợ cùng phiên bản TLS, cùng cơ chế SASL EXTERNAL hay cùng xử lý đóng phiên.
+With Active Directory or specific LDAP products, confirm **signing/channel binding** policies, TLS trust, and directory-specific authentication requirements. Never assume every server supports the same TLS versions, SASL EXTERNAL mechanism, or session close behavior.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why It Is Wrong | Correct Approach |
 |---|---|---|
-| Chỉ đặt `ldap://` rồi nghĩ đã có StartTLS | URL không tự gửi StartTLS extended operation | Cấu hình TLS authentication strategy và kiểm chứng |
-| Dùng `ldaps://` với strategy StartTLS | Hai cơ chế bảo vệ khác nhau | Chọn một cơ chế tương ứng scheme và endpoint |
-| SIMPLE bind trước khi nâng cấp | Mật khẩu không được TLS bảo vệ | Chỉ bind sau handshake đã xác thực |
-| Dùng trust-all SSL để chạy test | Che lỗi MITM/certificate, tạo cấu hình nguy hiểm | Cấp CA/cert test hợp lệ vào truststore test |
-| Chỉ import CA là đã có SASL EXTERNAL | Trust server cert khác việc có client cert và mapping | Cấu hình key material và server mapping |
-| Bật native JNDI pooling | Không phù hợp vòng đời StartTLS/credential | Tắt native pool; nếu cần dùng pooling của Spring LDAP đã kiểm thử |
-| Đặt `shutdownTlsGracefully=true` ở mọi môi trường | Server xử lý đóng TLS khác nhau | Kiểm thử với server đích; mặc định false |
-| Bỏ qua lỗi TLS và thử LDAP thường | Cho phép downgrade bảo mật | Fail closed; không bao giờ gửi password trên cleartext |
-| Kết luận lỗi search là lỗi TLS | Search còn phụ thuộc DN/filter/schema/ACL | Phân lớp TCP, TLS, bind và search |
-| Cho rằng `spring.ldap.ssl.bundle` là StartTLS | Cấu hình này áp dụng LDAPS ở các Boot version hỗ trợ | Dùng `DirContextAuthenticationStrategy` cho StartTLS |
+| Setting only `ldap://` and assuming StartTLS is active | URL alone does not send the StartTLS extended operation | Configure a TLS authentication strategy and verify |
+| Using `ldaps://` with a StartTLS strategy | Two different protection mechanisms | Pick one mechanism matching both scheme and endpoint |
+| SIMPLE bind before upgrading | Password is not protected by TLS | Bind only after a verified handshake |
+| Using trust-all SSL for tests | Masks MITM/certificate errors, creates dangerous config | Provision valid test CA/certs into a test truststore |
+| Assuming importing a CA enables SASL EXTERNAL | Trusting server cert differs from having a client cert and mapping | Configure key material and server-side mapping |
+| Enabling native JNDI pooling | Incompatible with StartTLS/credential lifecycle | Disable native pooling; if needed, use tested Spring LDAP pooling |
+| Setting `shutdownTlsGracefully=true` everywhere | Servers handle TLS teardown differently | Test against target server; default is false |
+| Ignoring TLS errors and retrying plain LDAP | Permits security downgrade | Fail closed; never send passwords in cleartext |
+| Concluding a search error is a TLS error | Search also depends on DN/filter/schema/ACL | Separate TCP, TLS, bind, and search layers |
+| Assuming `spring.ldap.ssl.bundle` configures StartTLS | That applies to LDAPS in supporting Boot versions | Use `DirContextAuthenticationStrategy` for StartTLS |
 
-## 14. Bài tập thiết kế
+## 14. Design Exercise
 
-Ứng dụng Spring Boot cần đọc LDAP directory `ldap://ldap.internal.example:389`, suffix `dc=example,dc=org`. Server yêu cầu **StartTLS trước khi chấp nhận SIMPLE bind**; service account `cn=svc-reader,ou=service-accounts,dc=example,dc=org` chỉ có quyền đọc `ou=people`. Ứng dụng dùng `LdapRepository` và `LdapTemplate` để tra cứu `inetOrgPerson`.
+A Spring Boot application needs to read an LDAP directory at `ldap://ldap.internal.example:389` with suffix `dc=example,dc=org`. The server requires **StartTLS before accepting SIMPLE bind**; the service account `cn=svc-reader,ou=service-accounts,dc=example,dc=org` only has read access to `ou=people`. The application uses `LdapRepository` and `LdapTemplate` to look up `inetOrgPerson`.
 
-Hãy trả lời:
+Answer the following:
 
-1. Chiến lược `DirContextAuthenticationStrategy` nào phù hợp nếu đã có service account + password, nhưng **không** có client certificate?
-2. Chọn URL `ldap://` hay `ldaps://` và vì sao?
-3. Ở bước nào phải xác minh chứng chỉ và hostname để tránh lộ SIMPLE bind password?
-4. Nên cấu hình native pooling như thế nào? Nếu cần tái sử dụng kết nối, giải pháp nào cần đánh giá?
-5. Khi RootDSE/search thành công nhưng `ldapTemplate.search(...)` không thấy user, cần kiểm tra những vấn đề gì ngoài TLS?
-6. Nếu một server dự phòng từ chối StartTLS, ứng dụng có được phép tự thử SIMPLE bind không TLS không?
-7. Đổi sang SASL EXTERNAL cần thêm những cấu hình phía client/server nào?
+1. Which `DirContextAuthenticationStrategy` is suitable if you have a service account + password, but **no** client certificate?
+2. Should you choose `ldap://` or `ldaps://`, and why?
+3. At which step must certificate and hostname verification occur to avoid exposing the SIMPLE bind password?
+4. How should native pooling be configured? If connection reuse is needed, what solution should be evaluated?
+5. When RootDSE/search succeeds at the connection level, but `ldapTemplate.search(...)` finds no user, what non-TLS issues should you check?
+6. If a standby server rejects StartTLS, is the application allowed to automatically retry with unencrypted SIMPLE bind?
+7. What additional client/server configurations are needed to switch to SASL EXTERNAL?
 
-**Định hướng đáp án:** dùng `DefaultTlsDirContextAuthenticationStrategy`, `ldap://`, handshake + xác minh server cert **trước** SIMPLE bind; tắt native JNDI pooling. Nếu cần pooling, lựa chọn của Spring LDAP phải được kiểm thử với danh tính kết nối phù hợp. Tìm kiếm còn phụ thuộc base DN, schema, `objectClass`, filter và ACL; không fallback sang cleartext. SASL EXTERNAL cần client certificate/private key, server trust/mapping và chính sách tương ứng.
+**Answer guidance:** use `DefaultTlsDirContextAuthenticationStrategy`, `ldap://`, and handshake + server cert verification **before** SIMPLE bind; disable native JNDI pooling. If pooling is required, Spring LDAP's pooling options must be tested with appropriate connection identity handling. Searches also depend on base DN, schema, `objectClass`, filters, and ACLs; never fall back to cleartext. SASL EXTERNAL requires a client certificate/private key, server trust/mapping, and matching policy.
 
-## 15. Tổng kết
+## 15. Summary
 
-- **StartTLS** nâng cấp kết nối `ldap://` thành kênh TLS; **LDAPS** thiết lập TLS ngay từ lúc connect. Chúng không phải một cơ chế đồng nhất chỉ khác cổng.
-- `DefaultTlsDirContextAuthenticationStrategy` thương lượng TLS rồi dùng **SIMPLE bind** trên kết nối được bảo vệ; `ExternalTlsDirContextAuthenticationStrategy` dùng **SASL EXTERNAL** với danh tính chứng chỉ client khi directory hỗ trợ.
-- Cấu hình `LdapContextSource.setAuthenticationStrategy(...)` hoặc một `DirContextAuthenticationStrategy` bean được Boot auto-configure hỗ trợ. `LdapRepository` và `LdapTemplate` sử dụng context này để thao tác DN, objectClass, LDAP filter và CRUD.
-- Luôn **xác minh certificate chain và hostname**, bảo vệ secret, áp dụng ACL tối thiểu và **không hạ cấp** sang SIMPLE bind không TLS khi handshake lỗi.
-- **Tắt native LDAP pooling** với StartTLS; xử lý `shutdownTlsGracefully` và pooling của Spring LDAP theo đặc tính server, kiểm thử vòng đời.
-- Kiểm thử trực tiếp trên directory với cả đường đi thành công và lỗi: TCP, StartTLS, TLS certificate, LDAP bind, schema/ACL và context pooling.
+- **StartTLS** upgrades an `ldap://` connection to a TLS channel; **LDAPS** establishes TLS from connect time. They are not the same mechanism differing only by port.
+- `DefaultTlsDirContextAuthenticationStrategy` negotiates TLS and then performs **SIMPLE bind** over the protected connection; `ExternalTlsDirContextAuthenticationStrategy` uses **SASL EXTERNAL** with a client certificate identity when supported by the directory.
+- Configure `LdapContextSource.setAuthenticationStrategy(...)` or a `DirContextAuthenticationStrategy` bean supported by Boot auto-configuration. `LdapRepository` and `LdapTemplate` use this context for DN, `objectClass`, LDAP filter, and CRUD operations.
+- Always **verify the certificate chain and hostname**, protect secrets, apply least-privilege ACLs, and **never downgrade** to unencrypted SIMPLE bind when the handshake fails.
+- **Disable native LDAP pooling** with StartTLS; configure `shutdownTlsGracefully` and Spring LDAP pooling according to server behavior, and test the lifecycle.
+- Test directly against a directory covering both happy and failure paths: TCP, StartTLS, TLS certificates, LDAP bind, schema/ACLs, and context pooling.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring LDAP — Configuration: Custom DirContext Authentication Processing / TLS](https://docs.spring.io/spring-ldap/reference/configuration.html).
 - [Spring LDAP API — DefaultTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/DefaultTlsDirContextAuthenticationStrategy.html).
 - [Spring LDAP API — AbstractTlsDirContextAuthenticationStrategy](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractTlsDirContextAuthenticationStrategy.html).
 - [Spring Boot — Working with NoSQL Technologies: LDAP/SSL](https://docs.spring.io/spring-boot/reference/data/nosql.html).
 
-**Ghi nhớ:** StartTLS thành công là điều kiện **bảo vệ kênh truyền**, không thay thế việc kiểm tra DN, `objectClass`, schema, quyền LDAP hay tính an toàn của filter. Trong Spring Data LDAP, hãy cấu hình đúng chiến lược xác thực ở tầng `ContextSource`, xác minh server trước bind, fail closed khi TLS lỗi và kiểm thử với directory thật trước khi xử lý dữ liệu danh tính.
+**Remember:** A successful StartTLS negotiation only **secures the transport channel**; it does not replace checking DNs, `objectClass`, schema, LDAP permissions, or filter safety. In Spring Data LDAP, configure the right authentication strategy at the `ContextSource` layer, verify the server before bind, fail closed on TLS errors, and test against a real directory before handling identity data.

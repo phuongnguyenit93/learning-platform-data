@@ -1,62 +1,62 @@
-# HealthIndicator liên quan tới Kubernetes và khám phá dịch vụ
+# HealthIndicators Related to Kubernetes and Service Discovery
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Trong chương **Actuator và sức khỏe** của module **SPRING_CLOUD_KUBERNETES**, bài này giúp bạn đọc đúng tín hiệu health khi ứng dụng Spring chạy trên Kubernetes: đâu là thông tin về Pod, đâu là kết quả kiểm tra DiscoveryClient và đâu mới là bằng chứng dịch vụ đích phục vụ được yêu cầu.
+In the **Actuator and Health** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson helps you accurately interpret health signals when a Spring application runs on Kubernetes: what represents Pod information, what represents the DiscoveryClient check result, and what actually proves that a target service can handle requests.
 
-Giả sử `order-service` gọi `catalog` qua Spring Cloud LoadBalancer. Kubernetes vẫn thấy container chạy, nhưng người dùng không xem được sản phẩm. Một phản hồi `UP` chỉ có ý nghĩa khi biết phép kiểm tra đứng sau nó. Bạn cần lần theo ba câu hỏi:
+Suppose `order-service` calls `catalog` via Spring Cloud LoadBalancer. Kubernetes still sees the container running, yet users cannot view products. An `UP` response is only meaningful when you know which check backs it. You need to trace three questions:
 
-1. Tiến trình của `order-service` có hoạt động và sẵn sàng nhận lưu lượng không?
-2. Cơ chế khám phá dịch vụ có trả về thông tin phù hợp không?
-3. Đường gọi thật tới `catalog` có thành công không?
+1. Is the `order-service` process alive and ready to accept traffic?
+2. Is service discovery returning appropriate information?
+3. Does an actual call path to `catalog` succeed?
 
-Bài học dùng ví dụ Spring Boot 3.5, Spring Cloud Commons 4.3 và Spring Cloud Kubernetes 3.3; các dependency Spring Cloud được quản lý bởi BOM tương thích. Khi dùng dòng khác, đối chiếu lại tên contributor, điều kiện tự cấu hình và package Java theo phiên bản đó. Các đoạn cấu hình dưới đây là ví dụ để đưa vào ứng dụng thực hành, không phải một dự án triển khai hoàn chỉnh.
+This lesson uses examples with Spring Boot 3.5, Spring Cloud Commons 4.3, and Spring Cloud Kubernetes 3.3; Spring Cloud dependencies are managed by a compatible BOM. When using a different release train, cross-check contributor names, auto-configuration conditions, and Java packages against that version. The configuration snippets below are examples for a practice application, not a complete production deployment project.
 
-## 1. Tách các lớp sức khỏe trước khi đọc Actuator
+## 1. Separate Health Layers Before Reading Actuator
 
-| Tín hiệu | Câu hỏi được trả lời | Điều chưa chứng minh |
+| Signal | Question Answered | What It Does Not Prove |
 | --- | --- | --- |
-| Container đang chạy, Pod có phase `Running` | Kubernetes đã khởi chạy workload đến đâu? | Ứng dụng đã sẵn sàng phục vụ |
-| `livenessState` | Trạng thái sống nội bộ của ứng dụng là gì? | API Kubernetes và các dịch vụ phụ thuộc đều tốt |
-| `readinessState` | Ứng dụng đang chấp nhận lưu lượng theo trạng thái availability hay không? | Mọi nghiệp vụ và dependency đều đã được kiểm tra |
-| Contributor `kubernetes` | Ứng dụng nhận biết bối cảnh Kubernetes/Pod như thế nào? | Toàn bộ cluster, node hoặc control plane đang khỏe |
-| `discoveryComposite` / `discoveryClient` | Các phép kiểm tra discovery đã cấu hình cho kết quả gì? | Dịch vụ `catalog` có instance dùng được và gọi HTTP thành công |
-| Kiểm tra một yêu cầu nghiệp vụ | Đường gọi cụ thể có thành công trong điều kiện kiểm tra không? | Mọi đường gọi khác đều thành công |
+| Container running, Pod phase `Running` | How far has Kubernetes progressed in launching the workload? | That the application is ready to serve |
+| `livenessState` | What is the internal liveness state of the application? | That the Kubernetes API and dependent services are healthy |
+| `readinessState` | Is the application accepting traffic according to availability state? | That every business flow and dependency has been verified |
+| `kubernetes` contributor | How does the application perceive its Kubernetes/Pod context? | That the entire cluster, node, or control plane is healthy |
+| `discoveryComposite` / `discoveryClient` | What did the configured discovery checks return? | That `catalog` has usable instances and HTTP calls succeed |
+| Checking a business request | Does a specific call path succeed under test conditions? | That all other call paths succeed |
 
-Spring Boot cung cấp hai nhóm probe `liveness` và `readiness` dựa trên application availability. Khi định nghĩa thêm health group, chỉ đưa vào các contributor phục vụ đúng quyết định của nhóm đó. Xem [Spring Boot: Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot provides two probe groups, `liveness` and `readiness`, based on application availability. When defining additional health groups, include only the contributors relevant to that group's decision. See [Spring Boot: Kubernetes Probes](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-Luồng quan sát có thể hình dung như sau:
+The observation flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
     K[Kubelet] --> L["GET /actuator/health/liveness"]
     K --> R["GET /actuator/health/readiness"]
-    O[Người vận hành] --> P["GET /actuator/health/platform"]
-    P --> M["kubernetes: bối cảnh Pod"]
-    P --> D["discoveryComposite: tín hiệu discovery"]
-    C[Luồng nghiệp vụ] --> LB[Spring Cloud LoadBalancer]
-    LB --> I[Danh sách instance từ discovery]
-    I --> T[Gọi thực tế tới catalog]
+    O[Operator] --> P["GET /actuator/health/platform"]
+    P --> M["kubernetes: Pod context"]
+    P --> D["discoveryComposite: discovery signal"]
+    C[Business flow] --> LB[Spring Cloud LoadBalancer]
+    LB --> I[Instance list from discovery]
+    I --> T[Actual call to catalog]
 ~~~
 
-Sơ đồ tách đường probe và đường nghiệp vụ để bạn kiểm tra từng giả thuyết. Nó không hàm ý rằng health endpoint tự thực hiện toàn bộ đường gọi qua LoadBalancer.
+The diagram separates the probe path from the business path so you can test each hypothesis. It does not imply that the health endpoint executes the full call path through LoadBalancer.
 
-## 2. Contributor Kubernetes phản ánh điều gì?
+## 2. What Does the Kubernetes Contributor Reflect?
 
-Pod Health Indicator của Spring Cloud Kubernetes có thể cung cấp tên/IP Pod, namespace, service account, tên/IP node và dấu hiệu ứng dụng đang chạy bên trong hay bên ngoài Kubernetes. Contributor này phụ thuộc vào các module, bean và điều kiện môi trường thực tế. Không nên kỳ vọng thêm Actuator là luôn có mọi trường metadata. Xem [Pod Health Indicator, dòng 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
+Spring Cloud Kubernetes' Pod Health Indicator can report the Pod name/IP, namespace, service account, node name/IP, and whether the application is running inside or outside Kubernetes. This contributor depends on the actual modules, beans, and environment conditions present. Do not expect that merely adding Actuator guarantees all metadata fields will appear. See [Pod Health Indicator, 3.3 line](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/pod-health-indicator.html).
 
-Thông tin này hữu ích khi đối chiếu một lỗi discovery với danh tính workload:
+This information is useful when correlating a discovery error with workload identity:
 
-- Ứng dụng tưởng rằng nó ở namespace nào?
-- Pod sử dụng service account nào?
-- Bản ghi log và health có thuộc cùng một replica không?
-- Bạn có đang kiểm tra nhầm tiến trình chạy local thay vì Pod trong cluster không?
+- Which namespace does the application think it is in?
+- Which service account is the Pod using?
+- Do the log entries and health output come from the same replica?
+- Are you accidentally inspecting a local process instead of the Pod in the cluster?
 
-**Giới hạn diễn giải:** metadata về Pod không phải bản xác nhận sức khỏe cluster. Chẳng hạn, nhận biết được namespace `health-lab` không chứng minh service account có quyền liệt kê Service trong namespace đó. Tên node xuất hiện cũng không thay cho kiểm tra condition của Node.
+**Interpretation limits:** Pod metadata is not a cluster health certification. For example, knowing the `health-lab` namespace does not prove the service account has permission to list Services in that namespace. Seeing a node name does not replace checking Node conditions either.
 
-Các giá trị đã được đọc hoặc giữ trong bộ nhớ còn có thể tồn tại khi kết nối API gặp lỗi. Vì vậy, cần xác định implementation thực hiện thao tác nào trước khi diễn giải `UP` thành “API server vừa được gọi thành công”.
+Previously read or in-memory cached values can also persist when API connectivity fails. Therefore, determine what operation the implementation actually performs before interpreting `UP` as "the API server was just called successfully".
 
-Bạn có thể tắt riêng contributor này:
+You can disable this contributor independently:
 
 ~~~yaml
 management:
@@ -65,15 +65,15 @@ management:
       enabled: false
 ~~~
 
-Tắt health contributor không đồng nghĩa tắt chức năng DiscoveryClient, đọc ConfigMap hoặc đọc Secret. Nếu một health group đang `include: kubernetes`, hãy sửa membership của nhóm cho khớp trước khi khởi động lại.
+Disabling the health contributor does not disable DiscoveryClient functionality, ConfigMap reading, or Secret reading. If a health group has `include: kubernetes`, update the group's membership to match before restarting.
 
-## 3. DiscoveryClientHealthIndicator và contributor tổng hợp
+## 3. DiscoveryClientHealthIndicator and the Composite Contributor
 
-### 3.1 Phép kiểm tra mặc định
+### 3.1 Default Check
 
-Spring Cloud Commons cung cấp `DiscoveryClientHealthIndicator` và `DiscoveryCompositeHealthContributor`. Trong bố cục thường gặp, Actuator hiển thị một contributor `discoveryComposite` chứa thành phần con `discoveryClient`; contributor tổng hợp cũng có thể chứa các discovery indicator khác.
+Spring Cloud Commons provides `DiscoveryClientHealthIndicator` and `DiscoveryCompositeHealthContributor`. In a typical setup, Actuator displays a `discoveryComposite` contributor containing a `discoveryClient` child component; the composite contributor may also contain other discovery indicators.
 
-Cấu hình điều khiển indicator mặc định:
+Configuration controlling the default indicator:
 
 ~~~yaml
 spring:
@@ -88,62 +88,62 @@ spring:
           enabled: true
 ~~~
 
-Với `use-services-query: true`, indicator dùng `DiscoveryClient.getServices()`. Khi đổi thành `false`, nó gọi `DiscoveryClient.probe()`. Cờ `include-description` điều khiển mô tả của kết quả health, không phải cơ chế phân quyền truy cập endpoint. Xem [Spring Cloud Commons: Health Indicators](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/common-abstractions.html#_health_indicators).
+With `use-services-query: true`, the indicator calls `DiscoveryClient.getServices()`. When changed to `false`, it calls `DiscoveryClient.probe()`. The `include-description` flag controls the description field of the health result, not endpoint authorization. See [Spring Cloud Commons: Health Indicators](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/common-abstractions.html#_health_indicators).
 
-Hai phép gọi cần được phân biệt:
+Two distinct calls must be differentiated:
 
-| Phép gọi | Loại dữ liệu mong đợi | Ví dụ câu hỏi |
+| Call | Expected Data Type | Example Question |
 | --- | --- | --- |
-| `getServices()` | Các service ID mà client biết | Có những tên dịch vụ nào trong phạm vi discovery? |
-| `getInstances("catalog")` | Các instance ứng với service ID | Client hiện biết địa chỉ nào của `catalog`? |
+| `getServices()` | Service IDs known to the client | What service names exist within the discovery scope? |
+| `getInstances("catalog")` | Instances matching a service ID | Which addresses of `catalog` does the client currently know? |
 
-Một danh sách có tên `catalog` không cho biết `catalog` còn endpoint sẵn sàng. Một danh sách instance không rỗng cũng chưa xác nhận đường mạng, TLS, xác thực hoặc nghiệp vụ của instance đó.
+A list containing the name `catalog` does not mean `catalog` has ready endpoints. A non-empty instance list does not confirm network connectivity, TLS, authentication, or business behavior on those instances either.
 
-### 3.2 Khi nào UP, DOWN hoặc UNKNOWN?
+### 3.2 When Is It UP, DOWN, or UNKNOWN?
 
-Trong implementation Commons 4.3.0 được tham chiếu:
+In the referenced Commons 4.3.0 implementation:
 
-- Chưa nhận tín hiệu khởi tạo discovery: indicator trả `UNKNOWN`.
-- Đã khởi tạo, phép gọi kiểm tra thành công: trả `UP`.
-- Phép gọi phát sinh exception: trả `DOWN`.
+- Discovery initialization signal not yet received: the indicator returns `UNKNOWN`.
+- Initialized, and the check call succeeds: returns `UP`.
+- Check call throws an exception: returns `DOWN`.
 
-Nhánh gọi `getServices()` không đòi danh sách phải có phần tử mới trả `UP`. Đây là lý do `"services": []` có thể đi cùng `"status": "UP"`. Xem [mã nguồn DiscoveryClientHealthIndicator 4.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-commons/src/main/java/org/springframework/cloud/client/discovery/health/DiscoveryClientHealthIndicator.java).
+The `getServices()` branch does not require the returned list to be non-empty to report `UP`. This is why `"services": []` can appear alongside `"status": "UP"`. See [DiscoveryClientHealthIndicator 4.3.0 source](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-commons/src/main/java/org/springframework/cloud/client/discovery/health/DiscoveryClientHealthIndicator.java).
 
-Diễn giải cho tình huống `order-service`:
+Interpretation for the `order-service` scenario:
 
-| Kết quả quan sát | Kết luận có thể rút ra | Việc cần kiểm tra tiếp |
+| Observed Result | Valid Conclusion | Next Thing to Check |
 | --- | --- | --- |
-| Discovery `UP`, không có service ID | Phép kiểm tra hoàn tất mà không ném exception | Namespace, bộ lọc và danh sách Service thật |
-| Discovery `UP`, có `catalog` | Client thấy tên dịch vụ | Instance, trạng thái ready và port |
-| Discovery `DOWN`, có lỗi `Forbidden` trong log | Một thao tác đã bị từ chối quyền | Service account, resource, verb, namespace |
-| Discovery `UNKNOWN` lúc khởi động | Indicator chưa xác nhận đã khởi tạo | Tiến trình khởi tạo, sự kiện và implementation |
-| Discovery `UP` trong lúc API gián đoạn | Phép kiểm tra hiện chưa phát hiện lỗi | Client có đọc cache/informer hoặc trạng thái cũ không? |
+| Discovery `UP`, no service IDs | Check completed without throwing an exception | Namespace, filters, and actual Service list |
+| Discovery `UP`, contains `catalog` | Client sees the service name | Instances, ready status, and ports |
+| Discovery `DOWN`, `Forbidden` error in logs | An operation was denied permissions | Service account, resource, verb, namespace |
+| Discovery `UNKNOWN` at startup | Indicator has not yet confirmed initialization | Startup progress, events, and implementation |
+| Discovery `UP` during an API outage | Current check has not detected an error | Is the client reading a cache/informer or stale state? |
 
-Bảng là hướng chẩn đoán, không phải bảo đảm mọi client phản ứng giống nhau. Fabric8, Kubernetes Java Client và HTTP DiscoveryClient có đường lấy dữ liệu khác nhau. Với HTTP DiscoveryClient, cần phân biệt lỗi ứng dụng tới DiscoveryServer và lỗi DiscoveryServer tới Kubernetes API.
+This table is a diagnostic guide, not a guarantee that every client reacts identically. Fabric8, Kubernetes Java Client, and HTTP DiscoveryClient fetch data through different paths. With HTTP DiscoveryClient, distinguish errors between the application and DiscoveryServer from errors between DiscoveryServer and the Kubernetes API.
 
-### 3.3 probe() không mặc nhiên rẻ hơn
+### 3.3 probe() Is Not Automatically Cheaper
 
-`use-services-query: false` có thể hữu ích khi liệt kê catalog quá tốn kém. Tuy nhiên, implementation mặc định của `DiscoveryClient.probe()` vẫn gọi `getServices()`. Chỉ implementation ghi đè nó bằng thao tác nhẹ hơn mới tạo ra khác biệt tương ứng. Xem [hợp đồng DiscoveryClient 4.3.0](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-commons/src/main/java/org/springframework/cloud/client/discovery/DiscoveryClient.java).
+`use-services-query: false` can be helpful when listing the catalog is expensive. However, the default implementation of `DiscoveryClient.probe()` still calls `getServices()`. Only implementations that override it with a lighter operation make a corresponding difference. See [DiscoveryClient 4.3.0 contract](https://raw.githubusercontent.com/spring-cloud/spring-cloud-commons/v4.3.0/spring-cloud-commons/src/main/java/org/springframework/cloud/client/discovery/DiscoveryClient.java).
 
-Do đó, trước khi đổi cờ, hãy xác định client được inject và đo thời gian kiểm tra. Không suy rằng cờ này tạo một lệnh ping TCP, gọi endpoint nghiệp vụ, hoặc chứng minh dữ liệu discovery mới được đồng bộ.
+Therefore, before toggling the flag, identify which client is injected and measure check latency. Do not assume this flag issues a TCP ping, calls a business endpoint, or proves that discovery data was freshly synchronized.
 
-Nếu muốn ngừng riêng phép kiểm tra mặc định:
+To stop only the default check:
 
 ~~~properties
 spring.cloud.discovery.client.health-indicator.enabled=false
 ~~~
 
-Nếu muốn ngừng contributor tổng hợp:
+To stop the composite contributor:
 
 ~~~properties
 spring.cloud.discovery.client.composite-indicator.enabled=false
 ~~~
 
-Hai cờ trên khác với việc tắt toàn bộ service discovery. Khi tắt, đối chiếu lại các health group có tham chiếu tới contributor vừa bỏ.
+These two flags are different from disabling service discovery altogether. When disabling them, reconcile any health groups that reference the removed contributor.
 
-## 4. Đọc cây health thay vì chỉ nhìn trạng thái gốc
+## 4. Reading the Health Tree Instead of Just the Root Status
 
-Ví dụ dưới đây đã rút gọn, giả định người gọi được xem chi tiết và các contributor tương ứng tồn tại:
+The abbreviated example below assumes the caller is authorized to view details and the corresponding contributors exist:
 
 ~~~json
 {
@@ -173,9 +173,9 @@ Ví dụ dưới đây đã rút gọn, giả định người gọi được xe
 }
 ~~~
 
-`status` ở cấp gốc là kết quả tổng hợp, còn `components` thể hiện các thành phần và composite lồng nhau. Chi tiết có thể bị ẩn tùy chính sách hiển thị. API cũng hỗ trợ đường dẫn xuống thành phần con. Xem [Actuator Health API](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/health.html).
+`status` at the root level is the aggregated result, while `components` shows nested components and composites. Details may be hidden depending on visibility policy. The API also supports paths down to child components. See [Actuator Health API](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/health.html).
 
-Với cây minh họa này, các đường cần phân biệt là:
+In this illustrative tree, the paths to distinguish are:
 
 ~~~text
 /actuator/health
@@ -186,15 +186,15 @@ Với cây minh họa này, các đường cần phân biệt là:
 /actuator/health/readiness
 ~~~
 
-`liveness` và `readiness` ở đây là health group; `livenessState` và `readinessState` là ID contributor. `discoveryComposite/discoveryClient` là đường đi qua một composite. Đọc cây của ứng dụng thực tế trước khi dùng các tên này trong giám sát hoặc cấu hình nhóm.
+Here, `liveness` and `readiness` are health groups; `livenessState` and `readinessState` are contributor IDs. `discoveryComposite/discoveryClient` is the path through a composite. Inspect the actual application's tree before using these names in monitoring or group configuration.
 
-Nếu endpoint gốc chỉ trả `{"status":"UP"}`, chưa thể kết luận các contributor Kubernetes hoặc discovery không tồn tại. Trước tiên kiểm tra quyền xem component/detail và dependency của ứng dụng.
+If the root endpoint only returns `{"status":"UP"}`, you cannot conclude that Kubernetes or discovery contributors do not exist. First check permissions to view components/details and the application's dependencies.
 
-## 5. Cấu hình nhóm phục vụ từng quyết định
+## 5. Configuring Groups to Serve Specific Decisions
 
-### 5.1 Dependency cho ứng dụng thực hành
+### 5.1 Dependencies for the Practice Application
 
-Giả định dự án đã có web starter và BOM Spring Cloud tương thích, thêm Actuator và chọn **một** implementation Kubernetes client. Ví dụ sử dụng Fabric8:
+Assuming the project already has the web starter and a compatible Spring Cloud BOM, add Actuator and choose **one** Kubernetes client implementation. Example using Fabric8:
 
 ~~~xml
 <dependency>
@@ -207,11 +207,11 @@ Giả định dự án đã có web starter và BOM Spring Cloud tương thích,
 </dependency>
 ~~~
 
-Không thêm đồng thời các starter Fabric8, Kubernetes Java Client và HTTP DiscoveryClient chỉ để tạo nhiều dòng health. Mỗi lựa chọn phải khớp kiến trúc của ứng dụng.
+Do not add Fabric8, Kubernetes Java Client, and HTTP DiscoveryClient starters simultaneously just to generate more health entries. Each choice must match the application's architecture.
 
-### 5.2 Cấu hình nền
+### 5.2 Baseline Configuration
 
-Ví dụ `application.yml` cho Pod có cả contributor `kubernetes` và `discoveryComposite`:
+Example `application.yml` for a Pod with both `kubernetes` and `discoveryComposite` contributors:
 
 ~~~yaml
 server:
@@ -257,23 +257,23 @@ management:
           roles: OPS
 ~~~
 
-Các đường sử dụng là:
+The paths in use are:
 
-| Đường dẫn | Người dùng chính | Vai trò trong ví dụ |
+| Path | Primary Consumer | Role in Example |
 | --- | --- | --- |
-| `/actuator/health/liveness` | Kubelet | Kiểm tra sống nội bộ |
-| `/actuator/health/readiness` | Kubelet | Quyết định tiếp nhận lưu lượng |
-| `/actuator/health/platform` | Người vận hành được phép | Chẩn đoán tích hợp nền tảng |
+| `/actuator/health/liveness` | Kubelet | Internal liveness check |
+| `/actuator/health/readiness` | Kubelet | Decision to accept traffic |
+| `/actuator/health/platform` | Authorized operator | Platform integration diagnostics |
 
-Nếu contributor trong `include` không tồn tại, Spring Boot mặc định kiểm tra membership và có thể làm ứng dụng không khởi động. Hãy sửa dependency hoặc danh sách thành viên phù hợp môi trường; đừng tắt validation để che tên sai. Tài liệu [Health Groups](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.groups) mô tả việc tổ chức nhóm.
+If a contributor listed in `include` does not exist, Spring Boot validates membership by default and may fail to start the application. Fix the dependencies or the member list for the environment; do not disable validation to mask a wrong name. The [Health Groups](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.health.groups) documentation describes how groups are structured.
 
-`roles: OPS` điều khiển quyền xem chi tiết health theo cơ chế của Actuator. Nó không tạo người dùng, gán role hay thay thế quy tắc truy cập HTTP. Nếu dự án dùng Spring Security, phải cấu hình cho kubelet gọi được hai URL probe và bảo vệ đường chẩn đoán phù hợp. Không đưa tài khoản quản trị hoặc token API Kubernetes vào probe manifest.
+`roles: OPS` controls permission to view health details via Actuator's mechanism. It does not create users, assign roles, or replace HTTP access rules. If the project uses Spring Security, you must allow kubelet to reach the two probe URLs and protect the diagnostic path appropriately. Do not place administrative credentials or Kubernetes API tokens into probe manifests.
 
-Khi cần xem cây trong môi trường lab cô lập, có thể tạm đặt `show-details` và `show-components` của nhóm `platform` thành `always`. Chỉ thực hiện khi đường endpoint đã được giới hạn truy cập. Port-forward tạo đường truy cập tới Pod nhưng không tự xác thực người gọi với Spring Security.
+When you need to inspect the tree in an isolated lab environment, you can temporarily set `show-details` and `show-components` on the `platform` group to `always`. Only do this when the endpoint path is access-restricted. Port-forwarding opens a network path to the Pod, but it does not automatically authenticate callers against Spring Security.
 
-### 5.3 HTTP status là một phần hợp đồng probe
+### 5.3 HTTP Status Is Part of the Probe Contract
 
-Với ánh xạ mặc định của Spring Boot:
+With Spring Boot's default mapping:
 
 | Health status | HTTP status |
 | --- | --- |
@@ -282,11 +282,11 @@ Với ánh xạ mặc định của Spring Boot:
 | `OUT_OF_SERVICE` | `503` |
 | `UNKNOWN` | `200` |
 
-Nếu dùng `UNKNOWN` để biểu diễn điều kiện phải chặn lưu lượng, bạn phải xác định ánh xạ thích hợp cho nhóm đó. Kubelet không đọc JSON rồi tự hiểu `UNKNOWN` là lỗi. Tránh quy tắc đổi mọi trạng thái của endpoint chẩn đoán thành lý do restart ứng dụng.
+If you use `UNKNOWN` to represent a condition that must block traffic, you must define an appropriate mapping for that group. Kubelet does not parse JSON and automatically interpret `UNKNOWN` as an error. Avoid rules that turn every status from a diagnostic endpoint into a reason to restart the application.
 
-## 6. Nối probe với container đúng cổng
+## 6. Wiring Probes to the Container on the Right Port
 
-Đây là fragment của `spec.template.spec` trong Deployment; image chỉ là tên minh họa và namespace `health-lab` cần được chuẩn bị:
+This is a fragment of `spec.template.spec` in a Deployment; the image is only illustrative and the `health-lab` namespace must be prepared:
 
 ~~~yaml
 serviceAccountName: order-service
@@ -328,19 +328,19 @@ containers:
       failureThreshold: 3
 ~~~
 
-Startup probe dành ngân sách khởi động xấp xỉ `30 × 5 = 150` giây trong ví dụ; chọn lại theo dữ liệu khởi động thực tế. Khi startup probe chưa thành công, Kubernetes chưa thực hiện liveness/readiness probe. Readiness thất bại làm Pod không ready; liveness thất bại đủ ngưỡng có thể làm container bị khởi động lại. Xem [khái niệm probes của Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
+The startup probe allocates an initialization budget of roughly `30 × 5 = 150` seconds in this example; adjust according to real startup measurements. While the startup probe has not yet succeeded, Kubernetes does not run the liveness/readiness probes. Readiness failures mark the Pod not ready; enough liveness failures can cause the container to restart. See [Kubernetes Probe Concepts](https://kubernetes.io/docs/concepts/workloads/pods/probes/).
 
-HTTP probe coi mã `200–399` là thành công, vì vậy cần tránh redirect tới trang đăng nhập. Đo cả độ trễ và HTTP status; một request bị timeout không trở thành thành công chỉ vì kết quả health cuối cùng có thể là `UP`. Xem [cấu hình HTTP probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+HTTP probes treat status codes `200–399` as success, so avoid redirects to a login page. Measure both latency and HTTP status; a timed-out request does not become a success just because the eventual health state might be `UP`. See [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Trong ví dụ, probe dùng cùng cổng `8080` với ứng dụng. Nếu tách `management.server.port`, cân nhắc bật `management.endpoint.health.probes.add-additional-paths=true` và probe qua `/livez`, `/readyz` trên cổng chính. Điều này giúp tránh tình huống cổng quản trị vẫn phản hồi trong khi hạ tầng HTTP phục vụ nghiệp vụ gặp vấn đề.
+In the example, probes share port `8080` with the application. If you separate `management.server.port`, consider enabling `management.endpoint.health.probes.add-additional-paths=true` and probing `/livez`, `/readyz` on the main port. This avoids situations where the management port keeps responding while the business HTTP server infrastructure is impaired.
 
-Không dùng `/actuator/health` gốc làm liveness chỉ vì đường này dễ nhớ: về sau thêm một indicator kiểm tra bên ngoài có thể khiến API Kubernetes hoặc dịch vụ phụ thuộc gián đoạn kéo theo restart hàng loạt.
+Do not use the root `/actuator/health` as liveness just because the path is easy to remember: later adding an external check indicator could cause a Kubernetes API or dependency outage to trigger cascading restarts.
 
-## 7. Khi cần kiểm tra riêng một dịch vụ bắt buộc
+## 7. When You Need to Check a Required Service Specifically
 
-`order-service` có thể thấy catalog discovery hoạt động, nhưng không tìm được instance của `catalog`. Nếu điều kiện này quan trọng, hãy viết một indicator có hợp đồng hẹp và đặt tên thể hiện đúng điều nó đo.
+`order-service` might see catalog discovery working yet fail to find any instances of `catalog`. If this condition matters, write an indicator with a narrow contract and name it accurately for what it measures.
 
-Ví dụ dưới đây dành cho ứng dụng Spring MVC dùng blocking `DiscoveryClient`. Đặt lớp trong package được component scan:
+The example below targets a Spring MVC application using the blocking `DiscoveryClient`. Place the class in a component-scanned package:
 
 ~~~java
 package com.example.orders.health;
@@ -396,9 +396,9 @@ public class CatalogInstancesHealthIndicator implements HealthIndicator {
 }
 ~~~
 
-Hợp đồng của indicator này là **“DiscoveryClient hiện trả về ít nhất một instance của dịch vụ đã chọn”**. Nó không mở kết nối HTTP tới các instance và không sử dụng LoadBalancer để thực thi một yêu cầu. Thông tin có thể vẫn phản ánh cache hoặc bộ lọc của client.
+This indicator's contract is **"DiscoveryClient currently returns at least one instance of the selected service"**. It does not open an HTTP connection to those instances and does not use LoadBalancer to execute a request. The information may still reflect client caches or filters.
 
-Ban đầu, thêm `catalogInstances` vào nhóm chẩn đoán:
+Initially, add `catalogInstances` to the diagnostic group:
 
 ~~~yaml
 management:
@@ -409,9 +409,9 @@ management:
           include: kubernetes,discoveryComposite,catalogInstances
 ~~~
 
-Đây là đoạn thay thế giá trị `platform.include` trong cấu hình nền, không phải thêm một khóa `management` trùng lặp vào cùng YAML document. Bean health tự viết cũng có thể tham gia health tổng thể; hai nhóm probe vẫn giữ danh sách thành viên riêng.
+This snippet replaces the `platform.include` value in the baseline configuration, rather than adding a duplicate `management` key to the same YAML document. Custom health beans also participate in overall health; the two probe groups retain their separate member lists.
 
-Nếu `catalog` là điều kiện bắt buộc để nhận **mọi** lưu lượng, có thể cân nhắc cấu hình:
+If `catalog` is mandatory to serve **all** traffic, you may consider configuring:
 
 ~~~yaml
 management:
@@ -422,40 +422,40 @@ management:
           include: readinessState,catalogInstances
 ~~~
 
-Trước khi áp dụng, xác định hành vi khi `catalog` mất toàn bộ replica:
+Before applying this, decide the intended behavior when `catalog` loses all replicas:
 
-- Nếu `order-service` vẫn nhận đơn vào hàng đợi hoặc trả dữ liệu dự phòng, rút tất cả replica khỏi Service có thể làm mất một khả năng vẫn hữu ích.
-- Nếu mọi endpoint đều cần catalog ngay lập tức, loại instance khỏi lưu lượng có thể đúng, nhưng phải hiểu rằng sự cố dùng chung có thể làm toàn bộ `order-service` không ready.
-- Nếu một số API cần catalog, một số không cần, một health group readiness cho cả Pod không diễn tả hết khác biệt đó. Cần xử lý ở luồng gọi, hoặc thiết kế ranh giới triển khai phù hợp.
+- If `order-service` can still queue orders or return fallback data, pulling all replicas out of the Service removes a capability that is still useful.
+- If every endpoint needs catalog immediately, removing instances from traffic may be right, provided you understand that a shared outage can make all of `order-service` unready.
+- If some APIs require catalog and others do not, a Pod-wide readiness health group cannot express that distinction. Handle it in the call flow, or design appropriate deployment boundaries.
 
-**Không thêm `catalogInstances` vào liveness.** Restart `order-service` không tạo ra instance `catalog`.
+**Do not add `catalogInstances` to liveness.** Restarting `order-service` does not create `catalog` instances.
 
-Không kiểm tra chính `order-service` như dependency bắt buộc dựa trên danh sách endpoint ready của nó: Pod cần ready mới xuất hiện trong danh sách, nhưng lại cần xuất hiện trong danh sách mới ready. Vòng phụ thuộc này có thể chặn bootstrap, nhất là replica đầu tiên.
+Do not check `order-service` itself as a required dependency based on its ready endpoint list: a Pod must be ready to appear in that list, yet would need to appear in the list to become ready. This dependency cycle can block bootstrap, especially for the first replica.
 
-### Chi phí và giới hạn thời gian
+### Cost and Time Limits
 
-Đoạn Java trên gọi client đồng bộ ngay trong request health và không tự áp một timeout mới. Thời hạn kết nối/đọc phải được cấu hình theo client thực tế. Với client reactive, cần thiết kế `ReactiveHealthIndicator` phù hợp, tránh gọi thao tác blocking trực tiếp trên event loop.
+The Java snippet above calls the synchronous client directly during the health request and does not apply a new timeout of its own. Connection/read timeouts must be configured on the actual client. For a reactive client, design an appropriate `ReactiveHealthIndicator` and avoid blocking calls directly on the event loop.
 
-Ví dụ 120 replica, mỗi replica có một request health gọi discovery mỗi 5 giây:
+For example, with 120 replicas, each having a health request calling discovery every 5 seconds:
 
 ~~~text
-120 / 5 = 24 lần gọi logic mỗi giây
+120 / 5 = 24 logical calls per second
 ~~~
 
-Đó là số lần gọi logic vào discovery; không nhất thiết là 24 request API Kubernetes vì implementation có thể đọc dữ liệu trong bộ nhớ. Nếu giám sát, readiness và endpoint health gốc cùng kích hoạt indicator, tổng số lần gọi còn tăng.
+That is the number of logical calls to discovery; it is not necessarily 24 Kubernetes API requests because the implementation may read in-memory data. If monitoring, readiness, and the root health endpoint all trigger the indicator, total calls increase further.
 
-Khi phép kiểm tra cần gọi qua mạng, nên có timeout hữu hạn, giới hạn đồng thời và cơ chế lưu snapshot có thời điểm lấy mẫu. Nếu dùng snapshot, phải định nghĩa tuổi dữ liệu được chấp nhận; đừng giữ `UP` vô thời hạn sau khi luồng cập nhật đã dừng. Giá trị `timeoutSeconds` của kubelet không thay thế timeout phía Java client.
+When a check must make network calls, use finite timeouts, concurrency limits, and a snapshot mechanism storing a capture timestamp. If using a snapshot, define the acceptable data staleness age; do not stay `UP` indefinitely after the refresh loop has stopped. Kubelet's `timeoutSeconds` does not replace Java client timeouts.
 
-## 8. RBAC: phân biệt quyền của ứng dụng và quyền đọc health
+## 8. RBAC: Distinguishing Application Permissions from Health Read Access
 
-Có hai đường phân quyền độc lập:
+There are two independent authorization paths:
 
-1. Người vận hành hoặc kubelet gọi HTTP vào ứng dụng: do bảo mật HTTP của ứng dụng và mạng quyết định.
-2. Kubernetes client của ứng dụng gọi API server: dùng danh tính Kubernetes, thông thường là service account của Pod, và bị RBAC kiểm soát.
+1. Operators or kubelet calling the application over HTTP: governed by the application's HTTP security and network policy.
+2. The application's Kubernetes client calling the API server: uses a Kubernetes identity, typically the Pod's service account, and is controlled by RBAC.
 
-Người dùng được phép xem Actuator không tự có quyền `list services`. Ngược lại, service account được đọc Service không làm URL Actuator trở thành công khai.
+A user permitted to view Actuator does not automatically get `list services` permission. Conversely, a service account allowed to read Services does not make Actuator URLs public.
 
-Ví dụ sau cấp quyền đọc trong **một namespace**, dành cho bài lab discovery dùng Service và Endpoints. Namespace `health-lab` phải tồn tại:
+The following example grants read permissions in **one namespace**, intended for a discovery lab using Services and Endpoints. The `health-lab` namespace must exist:
 
 ~~~yaml
 apiVersion: v1
@@ -489,11 +489,11 @@ roleRef:
   name: order-discovery-reader
 ~~~
 
-Role và RoleBinding có phạm vi namespace như trên; chúng không cấp quyền cluster-wide. Xem [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+The Role and RoleBinding are namespace-scoped as shown; they do not grant cluster-wide permissions. See [Kubernetes: RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Đây là mẫu khởi đầu để đối chiếu nhu cầu thực tế. Các quyền đọc Pod phụ thuộc đường discovery/metadata được bật; thu hẹp nếu client không dùng. Không cấp quyền đọc Secret hoặc ConfigMap chỉ để làm health discovery chuyển sang `UP`. Tính năng cấu hình có yêu cầu quyền riêng và cần được đánh giá độc lập.
+This is a starter template to check against real needs. Pod read permissions depend on which discovery/metadata paths are enabled; narrow them if the client does not use them. Do not grant Secret or ConfigMap read permissions just to make discovery health turn `UP`. Configuration features have separate permission requirements and must be evaluated independently.
 
-Nếu chọn discovery qua EndpointSlice, quyền tương ứng nằm ở API group `discovery.k8s.io`:
+If you choose discovery via EndpointSlice, the corresponding permission lives in the `discovery.k8s.io` API group:
 
 ~~~yaml
 - apiGroups: ["discovery.k8s.io"]
@@ -501,11 +501,11 @@ Nếu chọn discovery qua EndpointSlice, quyền tương ứng nằm ở API gr
   verbs: ["get", "list", "watch"]
 ~~~
 
-Đây là phần tử cần ghép vào `rules` của Role khi sử dụng tính năng đó. Đồng thời phải bật chế độ EndpointSlice tương ứng và dùng client/cluster hỗ trợ. Không coi quyền đọc `endpoints` của core API là quyền đọc `endpointslices`.
+This is the entry to merge into the Role's `rules` when using that feature. You must also enable the corresponding EndpointSlice mode and use a supporting client/cluster. Do not treat core API `endpoints` read access as permission to read `endpointslices`.
 
-Spring Cloud Kubernetes có tùy chọn `spring.cloud.kubernetes.discovery.use-endpoint-slices=true` và mặc định không bao gồm địa chỉ chưa ready. Xem [DiscoveryClient for Kubernetes, dòng 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+Spring Cloud Kubernetes provides `spring.cloud.kubernetes.discovery.use-endpoint-slices=true` and excludes non-ready addresses by default. See [DiscoveryClient for Kubernetes, 3.3 line](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Để đối chiếu quyền bằng danh tính của Pod:
+To verify permissions using the Pod's identity:
 
 ~~~powershell
 kubectl auth can-i list services -n health-lab --as=system:serviceaccount:health-lab:order-service
@@ -513,39 +513,39 @@ kubectl auth can-i watch endpoints -n health-lab --as=system:serviceaccount:heal
 kubectl auth can-i list endpointslices.discovery.k8s.io -n health-lab --as=system:serviceaccount:health-lab:order-service
 ~~~
 
-Các lệnh `--as` cần quyền impersonation của tài khoản đang chạy `kubectl`. Nếu bị từ chối impersonation, đó chưa phải bằng chứng service account thiếu quyền đọc resource; cần người có quyền thực hiện phép đối chiếu thích hợp.
+The `--as` commands require impersonation permission for the account running `kubectl`. If impersonation is denied, that is not proof that the service account lacks resource read permissions; ask someone with appropriate privileges to run the check.
 
-## 9. Thực hành đọc health theo từng giả thuyết
+## 9. Practicing Hypothesis-Driven Health Inspection
 
-Các lệnh dưới đây dành cho môi trường lab đã triển khai ứng dụng và `catalog`. Thay tên Pod bằng tên thực tế, không gửi chuỗi `<ten-pod-order>` nguyên văn vào terminal.
+The commands below are for a lab environment where both the application and `catalog` are deployed. Replace the Pod name with the actual name; do not send the literal `<order-pod-name>` string into the terminal.
 
-### Bước 1: Xác định đúng replica và danh tính
+### Step 1: Identify the Exact Replica and Identity
 
 ~~~powershell
 kubectl -n health-lab get pods -l app=order-service -o wide
-kubectl -n health-lab get pod <ten-pod-order> -o jsonpath='{.spec.serviceAccountName}'
-kubectl -n health-lab describe pod <ten-pod-order>
+kubectl -n health-lab get pod <order-pod-name> -o jsonpath='{.spec.serviceAccountName}'
+kubectl -n health-lab describe pod <order-pod-name>
 ~~~
 
-Đối chiếu tên Pod, IP, namespace, service account, restart count và sự kiện probe. `Running` cùng restart count bằng 0 vẫn có thể đi kèm `Ready=False`.
+Cross-check Pod name, IP, namespace, service account, restart count, and probe events. `Running` with a restart count of 0 can still coincide with `Ready=False`.
 
-Đọc log cùng khoảng thời gian quan sát:
+Read logs from the same observation window:
 
 ~~~powershell
-kubectl -n health-lab logs <ten-pod-order> --since=10m
+kubectl -n health-lab logs <order-pod-name> --since=10m
 ~~~
 
-Tìm thông tin khởi tạo client, namespace, đồng bộ informer, lỗi `401`, `403` hoặc timeout. Không chỉ dựa vào dòng exception cuối cùng nếu log có nguyên nhân gốc trước đó.
+Look for client initialization, namespace, informer sync, `401`, `403`, or timeout errors. Do not rely solely on the final exception line if earlier log lines contain the root cause.
 
-### Bước 2: Gọi đúng nhóm health
+### Step 2: Call the Right Health Groups
 
-Mở một terminal giữ port-forward:
+Open a terminal to keep port-forward running:
 
 ~~~powershell
-kubectl -n health-lab port-forward pod/<ten-pod-order> 18080:8080
+kubectl -n health-lab port-forward pod/<order-pod-name> 18080:8080
 ~~~
 
-Tại terminal khác:
+In another terminal:
 
 ~~~powershell
 curl.exe -i http://127.0.0.1:18080/actuator/health/liveness
@@ -553,11 +553,11 @@ curl.exe -i http://127.0.0.1:18080/actuator/health/readiness
 curl.exe -i http://127.0.0.1:18080/actuator/health/platform
 ~~~
 
-Nếu `platform` cần xác thực, dùng cơ chế xác thực đã cấu hình cho lab; port-forward không bỏ qua quy tắc ứng dụng. Chỉ đọc tiếp cây contributor khi có quyền xem.
+If `platform` requires authentication, use the authentication mechanism configured for the lab; port-forwarding does not bypass application rules. Inspect the contributor tree only when authorized to view it.
 
-Ghi nhận riêng HTTP status, body và thời gian phản hồi. Nếu liveness `200`, readiness `200` và platform `503`, đây có thể là kết quả đúng với cấu hình tách nhóm: ứng dụng còn phục vụ được trong khi tích hợp nền tảng đang có lỗi.
+Record HTTP status, body, and response time separately. If liveness is `200`, readiness is `200`, and platform is `503`, this can be the exact expected outcome of separating groups: the application can still serve traffic while platform integration is experiencing an error.
 
-### Bước 3: Đối chiếu tên Service và endpoint
+### Step 3: Cross-Check Service Name and Endpoints
 
 ~~~powershell
 kubectl -n health-lab get service catalog -o yaml
@@ -565,59 +565,59 @@ kubectl -n health-lab get endpoints catalog -o yaml
 kubectl -n health-lab get endpointslices -l kubernetes.io/service-name=catalog -o yaml
 ~~~
 
-Đọc loại resource mà client thực tế sử dụng. Đối chiếu selector của Service với label Pod, port/targetPort, địa chỉ và trạng thái ready. Một Service tồn tại mà không có endpoint phù hợp vẫn có thể xuất hiện trong `getServices()`.
+Inspect the resource type your client actually uses. Cross-check the Service selector against Pod labels, port/targetPort, addresses, and ready status. A Service that exists without matching endpoints can still appear in `getServices()`.
 
-Nếu ứng dụng chỉ discovery một namespace, đừng so kết quả của nó với `kubectl get services -A` rồi kết luận client làm mất dữ liệu. Với nhiều namespace, tên dịch vụ còn có thể trùng nhau; bài lab nên giữ phạm vi rõ ràng.
+If the application discovers only one namespace, do not compare its results against `kubectl get services -A` and conclude the client dropped data. Across multiple namespaces, service names can also collide; keep the lab scope clear.
 
-### Bước 4: Kiểm tra đường gọi nghiệp vụ
+### Step 4: Test the Business Call Path
 
-Từ đường mạng tương đương ứng dụng, gọi một endpoint đọc an toàn của `catalog`, chẳng hạn API tra cứu sản phẩm của môi trường lab. So sánh kết quả với `catalogInstances`.
+From a network path equivalent to the application's, call a safe read endpoint on `catalog`, such as the lab's product lookup API. Compare the result with `catalogInstances`.
 
-Nếu chỉ port-forward thẳng tới catalog từ máy cá nhân, bạn mới kiểm tra đường máy cá nhân tới Pod; chưa chứng minh `order-service` truy cập được catalog qua mạng cluster, Service DNS hoặc LoadBalancer.
+If you only port-forward directly to `catalog` from your workstation, you have only tested the workstation-to-Pod path; you have not proved `order-service` can reach `catalog` over the cluster network, Service DNS, or LoadBalancer.
 
-Với ứng dụng dùng Spring Cloud LoadBalancer, cần kiểm tra thêm service ID, port được chọn, khả năng cache danh sách instance, timeout, TLS và xác thực phía đích. `DiscoveryClientHealthIndicator` không tự xác nhận các phần này.
+For applications using Spring Cloud LoadBalancer, also verify service ID, selected port, instance list caching, timeouts, TLS, and target-side authentication. `DiscoveryClientHealthIndicator` does not validate these aspects on its own.
 
-## 10. Ma trận tình huống để thực hành chẩn đoán
+## 10. Scenario Matrix for Diagnostic Practice
 
-Chỉ gây lỗi trong lab cô lập. Với thay đổi RBAC, replica hoặc bộ lọc, lưu cấu hình ban đầu để khôi phục sau thí nghiệm; chờ thời gian đồng bộ của client trước khi đánh giá.
+Inject faults only in an isolated lab. For RBAC, replica, or filter changes, save the initial configuration to restore after the experiment; wait for client synchronization time before evaluating.
 
-| Tình huống | Tín hiệu có thể quan sát | Kết luận và hành động |
+| Scenario | Observable Signal | Conclusion and Action |
 | --- | --- | --- |
-| `catalog` không có replica ready | Tên Service vẫn tồn tại; `getInstances("catalog")` có thể rỗng | Discovery tổng quát `UP` chưa đủ; kiểm tra endpoint và indicator chuyên biệt |
-| Cấu hình sai namespace | Discovery có thể `UP` nhưng thiếu dịch vụ mong đợi | So namespace thực tế của client với nơi triển khai catalog |
-| Service account thiếu quyền | Log có `403 Forbidden`; health có thể `DOWN` hoặc khởi tạo bị lỗi | Đọc đúng resource/verb/namespace trong lỗi rồi sửa Role |
-| Lỗi kết nối tới API server | Client có thể lỗi, khởi tạo chậm hoặc vẫn trả cache | Đối chiếu log đồng bộ và tuổi dữ liệu, không đòi mọi client lập tức `DOWN` |
-| `catalog` từ chối xác thực | Có instance, discovery vẫn `UP`, request nghiệp vụ `401/403` | Kiểm tra credential phía catalog, không sửa RBAC Kubernetes tùy tiện |
-| NetworkPolicy chặn đường ứng dụng tới catalog | Danh sách instance tồn tại nhưng request timeout | Kiểm tra tuyến mạng và policy của luồng dữ liệu |
-| Probe đi sai cổng hoặc bị bảo mật chặn | Kubelet báo thất bại trong khi curl ở cổng khác thành công | Đối chiếu URL, port, context path, HTTP status và security |
-| ConfigMap đã đổi nhưng Pod còn dùng giá trị cũ | Kubernetes/discovery health vẫn có thể `UP` | Đối chiếu cấu hình hiệu lực và cơ chế cập nhật, không suy từ health |
+| `catalog` has no ready replicas | Service name still exists; `getInstances("catalog")` may be empty | General discovery `UP` is insufficient; inspect endpoints and the dedicated indicator |
+| Wrong namespace configured | Discovery may be `UP` but missing the expected service | Compare client's actual namespace with where `catalog` is deployed |
+| Service account lacks permissions | Logs show `403 Forbidden`; health may be `DOWN` or fail initialization | Read the exact resource/verb/namespace in the error and fix the Role |
+| Connection error to API server | Client may error, initialize slowly, or still return cache | Check sync logs and data age; do not expect every client to turn `DOWN` immediately |
+| `catalog` rejects authentication | Instances exist, discovery stays `UP`, business requests get `401/403` | Check credentials toward `catalog`; do not arbitrarily modify Kubernetes RBAC |
+| NetworkPolicy blocks app-to-catalog path | Instance list exists, yet requests time out | Inspect network routes and policies on the data flow |
+| Probe hits wrong port or is blocked by security | Kubelet reports failure while curl on another port succeeds | Cross-check URL, port, context path, HTTP status, and security |
+| ConfigMap changed but Pod still uses old value | Kubernetes/discovery health may remain `UP` | Verify effective configuration and refresh mechanism; do not infer from health |
 
-Trường hợp cuối gắn với phạm vi rộng hơn của module: ConfigMap, Secret và Configuration Watcher giải quyết việc nạp hoặc chuyển thay đổi cấu hình. Các contributor trong bài này không chứng minh refresh đã tới mọi replica, bean đã nhận giá trị mới hay credential mới đã được dùng thành công.
+The last case ties into the broader scope of the module: ConfigMap, Secret, and Configuration Watcher handle loading or propagating configuration changes. The contributors in this lesson do not prove that a refresh reached all replicas, that beans received new values, or that new credentials worked.
 
-Nếu cần quan sát việc áp dụng cấu hình, có thể bổ sung số phiên bản cấu hình không nhạy cảm hoặc thời điểm cập nhật vào telemetry phù hợp. Không đưa nội dung Secret, bearer token hay toàn bộ biến môi trường vào health detail.
+If you need to observe configuration rollout, consider adding a non-sensitive configuration version number or update timestamp to appropriate telemetry. Do not place Secret contents, bearer tokens, or full environment variables into health details.
 
-## 11. Chọn tính năng thực sự cần
+## 11. Choosing the Features You Actually Need
 
-Hãy bắt đầu từ cách ứng dụng tìm và gọi dịch vụ:
+Start from how the application locates and calls services:
 
-| Kiến trúc | Hướng quan sát hợp lý |
+| Architecture | Sensible Observation Strategy |
 | --- | --- |
-| Gọi Kubernetes Service qua DNS, không dùng DiscoveryClient | Dùng probe Spring Boot; theo dõi Service, endpoint và lỗi request thật |
-| Dùng DiscoveryClient để lấy instance cho LoadBalancer | Bổ sung discovery health và chỉ báo instance cho dependency quan trọng |
-| Dùng HTTP DiscoveryClient qua DiscoveryServer | Quan sát riêng client tới server và server tới Kubernetes |
-| Chỉ dùng ConfigMap/Secret, không cần khám phá instance | Tập trung vào cấu hình hiệu lực; không thêm discovery chỉ để có contributor |
-| Có fallback khi dịch vụ phụ thuộc lỗi | Đặt kiểm tra dependency ở nhóm chẩn đoán, cân nhắc kỹ tác động lên readiness |
+| Calls Kubernetes Service via DNS, no DiscoveryClient | Use Spring Boot probes; monitor Services, endpoints, and real request errors |
+| Uses DiscoveryClient to fetch instances for LoadBalancer | Add discovery health and an instance indicator for critical dependencies |
+| Uses HTTP DiscoveryClient via DiscoveryServer | Observe client-to-server and server-to-Kubernetes separately |
+| Only uses ConfigMap/Secret, no instance discovery needed | Focus on effective configuration; do not add discovery just for a contributor |
+| Has fallbacks when a dependency fails | Put dependency checks in a diagnostic group; carefully weigh readiness impact |
 
-`include-not-ready-addresses=true` có thể phục vụ công cụ quan sát cần nhìn thấy endpoint chưa ready. Với luồng nghiệp vụ thông thường, bật nó chỉ để làm danh sách instance không rỗng có thể khiến caller chọn một Pod chưa sẵn sàng. Tương tự, tắt một indicator chỉ làm thay đổi tín hiệu health, không sửa được namespace, quyền hoặc đường mạng sai.
+`include-not-ready-addresses=true` may serve observation tools that need visibility into unready endpoints. For normal business flows, enabling it just to keep the instance list non-empty can cause callers to pick an unready Pod. Similarly, disabling an indicator only changes the health signal; it does not fix a wrong namespace, missing permissions, or broken network path.
 
-## 12. Kết quả cần đạt sau bài thực hành
+## 12. Expected Outcomes After Practice
 
-Sau khi hoàn thành lab, bạn cần có các bằng chứng sau:
+After completing the lab, you should have the following evidence:
 
-- Một cây health đã xác định được ID contributor thật và client đang sử dụng.
-- Hai probe chỉ phục vụ quyết định sống và sẵn sàng của ứng dụng; nhóm chẩn đoán có quyền truy cập phù hợp.
-- Một lần đối chiếu `services` với instance và endpoint của `catalog` để thấy rõ giới hạn của `UP`.
-- Một lỗi namespace hoặc RBAC được giải thích bằng danh tính, resource và phạm vi cụ thể.
-- Một quyết định có lý do về việc kiểm tra catalog có tham gia readiness hay chỉ phục vụ quan sát.
+- A health tree identifying the real contributor IDs and the client in use.
+- Two probes dedicated solely to application liveness and readiness decisions, with appropriately restricted access on the diagnostic group.
+- A comparison of `services` against `catalog` instances and endpoints demonstrating the limits of `UP`.
+- A namespace or RBAC error explained with a specific identity, resource, and scope.
+- A reasoned decision on whether checking `catalog` participates in readiness or serves observation only.
 
-Một thiết kế health hữu ích phải trả lời được: **đang kiểm tra điều gì, dữ liệu đến từ đâu, kết quả còn mới đến mức nào và ai sẽ hành động khi phép kiểm tra thất bại**.
+A useful health design must answer: **what is being checked, where the data comes from, how fresh the result is, and who acts when the check fails**.

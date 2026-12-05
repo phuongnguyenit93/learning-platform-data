@@ -1,52 +1,52 @@
-# Cảnh báo telemetry không được export
+# Alerting When Telemetry Fails to Export
 
-## 1. Vì sao phải cảnh báo khi telemetry không tới nơi?
+## 1. Why Alert When Telemetry Fails to Reach Its Destination?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, telemetry giúp đội phát triển quan sát ranh giới và tương tác giữa các application module. Ví dụ, module `ordering` nhận yêu cầu đặt hàng, gọi `payment`, phát `OrderPlaced` và module `notification` xử lý event. Module graph cho biết cấu trúc phụ thuộc; event metrics cho biết publication; module-entry spans, traces và logs giúp hiểu một lần thực thi.
+In a Spring Boot application using **Spring Modulith**, telemetry helps the development team observe boundaries and interactions across application modules. For example, the `ordering` module receives an order request, calls `payment`, publishes `OrderPlaced`, and the `notification` module handles the event. The module graph shows structural dependencies; event metrics show publications; module-entry spans, traces, and logs help inspect individual executions.
 
-Các tín hiệu này chỉ có giá trị khi chúng đi hết pipeline. Nếu ứng dụng ngừng export span, Prometheus không scrape được metrics, log agent ngừng gửi log hoặc collector không chuyển dữ liệu tới backend, dashboard có thể trống dù nghiệp vụ vẫn chạy bình thường. Khi đó đội vận hành mất khả năng phát hiện lỗi, latency bất thường và sự cố giữa các module.
+These signals are only valuable when they make it all the way through the pipeline. If the application stops exporting spans, Prometheus fails to scrape metrics, the log agent stops shipping logs, or the collector stops forwarding data to the backend, dashboards may go blank even while business operations continue running normally. When that happens, the operations team loses visibility into errors, latency anomalies, and cross-module incidents.
 
-**Telemetry không được export** có thể xảy ra ở nhiều tầng:
+**Telemetry export failures** can happen at multiple layers:
 
-1. Ứng dụng không tạo tín hiệu do instrumentation hoặc cấu hình bị thiếu.
-2. Ứng dụng tạo tín hiệu nhưng exporter không gửi được.
-3. Collector không nhận, từ chối hoặc drop dữ liệu.
-4. Collector nhận dữ liệu nhưng queue, processor hoặc exporter downstream bị lỗi.
-5. Backend nhận dữ liệu nhưng ingest, index hoặc truy vấn không hoạt động.
-6. Dashboard truy vấn sai datasource, label hoặc time range.
+1. The application does not generate signals because instrumentation or configuration is missing.
+2. The application generates signals, but the exporter fails to send them.
+3. The collector fails to receive, refuses, or drops data.
+4. The collector receives data, but a downstream queue, processor, or exporter fails.
+5. The backend receives data, but ingestion, indexing, or querying fails.
+6. The dashboard queries the wrong datasource, labels, or time range.
 
-Vì vậy, không nên chỉ cảnh báo “dashboard không có dữ liệu”. Cần theo dõi từng chặng và có một phép kiểm tra end-to-end để biết dữ liệu thực sự đến backend hay chưa.
+Therefore, do not only alert on "dashboard has no data." Monitor each stage and maintain an end-to-end check to verify whether data actually reaches the backend.
 
-Bài học thuộc chương **Alerting** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith để tài liệu hóa ranh giới application module và quan sát tương tác khi ứng dụng Spring Boot vận hành, gồm module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Alerting** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This module covers using Spring Modulith to document application module boundaries and observe interactions in a running Spring Boot application, including the module graph, Actuator, event metrics, tracing, and context propagation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đường export của metrics, traces và logs.
-- Xác định tín hiệu health ở ứng dụng, exporter, collector và backend.
-- Viết PromQL cảnh báo collector down, receiver từ chối dữ liệu, exporter lỗi và queue đầy.
-- Phân biệt telemetry không có dữ liệu do không có traffic với telemetry pipeline bị hỏng.
-- Dùng synthetic canary để kiểm tra dữ liệu đi hết pipeline.
-- Kết nối cảnh báo telemetry với Spring Modulith module-entry spans và event metrics.
-- Thiết kế severity, thời gian chờ, no-data handling và runbook.
-- Tránh tạo alert giả do sampling, cardinality hoặc endpoint quản trị bị bảo vệ.
+- Distinguish the export paths of metrics, traces, and logs.
+- Identify health signals across the application, exporter, collector, and backend.
+- Write PromQL to alert on collector downtime, receiver rejections, exporter failures, and full queues.
+- Distinguish missing telemetry due to zero traffic from a broken telemetry pipeline.
+- Use synthetic canaries to verify that data traverses the entire pipeline.
+- Connect telemetry alerts with Spring Modulith module-entry spans and event metrics.
+- Design severity, hold durations, no-data handling, and runbooks.
+- Avoid false alerts caused by sampling, cardinality, or secured management endpoints.
 
-## 2. Trước tiên, phân biệt ba đường telemetry
+## 2. First, Distinguish the Three Telemetry Paths
 
-Metrics, traces và logs thường không dùng chung một đường export. Cần theo dõi riêng từng tín hiệu.
+Metrics, traces, and logs typically do not share a single export path. Monitor each signal separately.
 
-| Tín hiệu | Nguồn trong ứng dụng | Đường truyền thường gặp | Điểm kiểm tra |
+| Signal | Source in Application | Typical Transport Path | Checkpoints |
 | --- | --- | --- | --- |
-| **Metrics** | Micrometer meters, Spring Boot Actuator. | Prometheus scrape `/actuator/prometheus`, hoặc metrics exporter/collector theo cấu hình. | Scrape target, `up`, sample freshness, scrape errors. |
-| **Traces** | Micrometer Observation + Micrometer Tracing bridge. | OTLP exporter gửi span tới OpenTelemetry Collector, sau đó tới tracing backend. | Exporter errors, collector accepted/refused spans, queue và backend ingestion. |
-| **Logs** | SLF4J/Logback hoặc logging implementation khác. | stdout/file → agent/collector → log backend. | Agent health, read errors, dropped records, backend ingestion và log freshness. |
+| **Metrics** | Micrometer meters, Spring Boot Actuator. | Prometheus scrapes `/actuator/prometheus`, or configured metrics exporter/collector. | Scrape target, `up`, sample freshness, scrape errors. |
+| **Traces** | Micrometer Observation + Micrometer Tracing bridge. | OTLP exporter sends spans to OpenTelemetry Collector, then to tracing backend. | Exporter errors, collector accepted/refused spans, queue, and backend ingestion. |
+| **Logs** | SLF4J/Logback or other logging implementation. | stdout/file → agent/collector → log backend. | Agent health, read errors, dropped records, backend ingestion, and log freshness. |
 
-Một ứng dụng có thể vẫn export metrics bình thường trong khi traces mất do OTLP exporter lỗi. Logs có thể tiếp tục được ghi ra stdout dù log shipper không chạy. Ngược lại, tracing backend có dữ liệu nhưng Prometheus scrape endpoint bị lỗi.
+An application may still export metrics normally while traces are lost due to an OTLP exporter failure. Logs may keep writing to stdout even when the log shipper is down. Conversely, the tracing backend may have data while the Prometheus scrape endpoint is failing.
 
-**Đừng gộp ba tín hiệu thành một alert chung.** Mỗi pipeline cần health indicator và runbook riêng; dashboard tổng quan có thể ghép chúng lại để người trực thấy tình trạng toàn hệ thống.
+**Do not collapse all three signals into one generic alert.** Each pipeline needs its own health indicators and runbook; an overview dashboard can combine them so on-call sees overall system health.
 
-### 2.1. Pipeline minh họa
+### 2.1. Illustrative Pipeline
 
 ~~~mermaid
 flowchart TB
@@ -69,35 +69,35 @@ flowchart TB
     LOG --> LOGAGENT --> LOGBACK
 ~~~
 
-Sơ đồ mô tả một cách triển khai phổ biến. Có thể thay datasource/backend theo hạ tầng thực tế; điều quan trọng là xác định rõ điểm bắt đầu, giao thức và điểm nhận cuối của từng pipeline.
+This diagram illustrates one common deployment pattern. You can swap datasources/backends to match your infrastructure; what matters is clearly identifying the origin, protocol, and final destination of each pipeline.
 
-### 2.2. Module graph không phải health check của telemetry
+### 2.2. The Module Graph Is Not a Telemetry Health Check
 
-Endpoint `/actuator/modulith` cho biết cấu trúc application module được nhận diện. Nó không chứng minh span đã được export, event listener đã hoàn tất hay collector đang hoạt động.
+The `/actuator/modulith` endpoint shows the recognized application module structure. It does not prove spans were exported, event listeners completed, or the collector is healthy.
 
-Tương tự, event counter `module.events.published` tăng cho biết publication được instrument; nó không chứng minh consumer span đã đến tracing backend. Cần có tín hiệu kiểm tra export độc lập.
+Similarly, a rising `module.events.published` counter shows publications are instrumented; it does not prove consumer spans reached the tracing backend. You need independent export verification signals.
 
-## 3. Xác định telemetry bị mất ở tầng nào
+## 3. Identifying Which Layer Lost Telemetry
 
-Một cách điều tra hữu ích là chia pipeline thành các chặng và đặt câu hỏi cho từng chặng.
+A practical investigation technique is splitting the pipeline into stages and asking targeted questions at each stage.
 
-| Chặng | Câu hỏi | Dấu hiệu lỗi |
+| Stage | Question | Failure Signs |
 | --- | --- | --- |
-| Instrumentation | Ứng dụng có tạo meter/span/log không? | Không có observation, meter hoặc log record ngay tại nguồn. |
-| Exporter / scrape | Dữ liệu có rời ứng dụng không? | Export exception, scrape timeout, HTTP 401/403/5xx, DNS/TLS error. |
-| Collector receiver | Collector có nhận được dữ liệu không? | Receiver refused tăng, accepted không tăng dù nguồn có traffic. |
-| Processor / queue | Collector có xử lý và giữ dữ liệu được không? | Processor drop, memory pressure, queue gần đầy. |
-| Collector exporter | Collector có gửi tới backend không? | Send failures, enqueue failures, queue không giảm. |
-| Backend ingest | Backend có nhận và lưu dữ liệu không? | Ingestion error, write rejection, rate limit, storage failure. |
-| Dashboard/query | Dữ liệu có được truy vấn đúng không? | Datasource lỗi, label selector sai, time range sai hoặc query timeout. |
+| Instrumentation | Is the application producing meters/spans/logs? | No observations, meters, or log records at the source. |
+| Exporter / scrape | Is data leaving the application? | Export exceptions, scrape timeouts, HTTP 401/403/5xx, DNS/TLS errors. |
+| Collector receiver | Is the collector receiving data? | Receiver refused rises; accepted stays flat despite traffic at source. |
+| Processor / queue | Can the collector process and buffer data? | Processor drops, memory pressure, queue nearly full. |
+| Collector exporter | Is the collector sending data to the backend? | Send failures, enqueue failures, queue not draining. |
+| Backend ingest | Is the backend accepting and storing data? | Ingestion errors, write rejections, rate limits, storage failures. |
+| Dashboard/query | Is data being queried correctly? | Broken datasource, wrong label selector, wrong time range, or query timeout. |
 
-Không phải metric nào cũng có sẵn ở mọi phiên bản. Tên internal metric của OpenTelemetry Collector, label và cách bật telemetry có thể thay đổi theo distribution/version. Hãy kiểm tra endpoint metrics của collector và tài liệu đúng phiên bản trước khi đưa query vào production.
+Not every metric is available in every version. OpenTelemetry Collector internal metric names, labels, and how telemetry is enabled vary by distribution and version. Check the collector's metrics endpoint and version-specific documentation before deploying queries to production.
 
-## 4. Bật và bảo vệ các điểm kiểm tra trong Spring Boot
+## 4. Enabling and Securing Checkpoints in Spring Boot
 
-### 4.1. Actuator và Prometheus scrape
+### 4.1. Actuator and Prometheus Scraping
 
-Ví dụ cấu hình cho môi trường nội bộ:
+Example configuration for an internal environment:
 
 ~~~yaml
 management:
@@ -110,7 +110,7 @@ management:
       show-details: when_authorized
 ~~~
 
-Dependency Prometheus registry trong Gradle (nếu dự án chưa có):
+Prometheus registry dependencies in Gradle (if not already present in the project):
 
 ~~~kotlin
 dependencies {
@@ -120,7 +120,7 @@ dependencies {
 }
 ~~~
 
-Sau khi khởi động, kiểm tra endpoint trong môi trường được phép:
+After startup, verify the endpoints in an authorized environment:
 
 ~~~bash
 curl -i http://localhost:8080/actuator/health
@@ -128,11 +128,11 @@ curl -i http://localhost:8080/actuator/prometheus
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-Không expose tất cả Actuator endpoints ra Internet. Hãy đặt management port/network policy riêng khi phù hợp, bảo vệ endpoint bằng authentication/authorization và chỉ cho Prometheus hoặc hệ thống quản trị được phép truy cập.
+Do not expose all Actuator endpoints to the public internet. Use a dedicated management port/network policy when appropriate, protect endpoints with authentication/authorization, and allow access only to Prometheus or authorized management systems.
 
-### 4.2. Prometheus scrape config
+### 4.2. Prometheus Scrape Config
 
-Ví dụ scrape endpoint của ứng dụng:
+Example scraping the application endpoint:
 
 ~~~yaml
 scrape_configs:
@@ -144,11 +144,11 @@ scrape_configs:
           - shop-service:8080
 ~~~
 
-Đây là cấu hình minh họa. Với Kubernetes, thường dùng service discovery/ServiceMonitor/PodMonitor thay cho static target. Nếu endpoint có TLS hoặc xác thực, cấu hình scrape credentials và certificate theo chính sách hạ tầng; không đặt password trực tiếp trong file dashboard hoặc repository.
+This is an illustrative configuration. On Kubernetes, service discovery / `ServiceMonitor` / `PodMonitor` is typically used instead of static targets. If the endpoint uses TLS or authentication, configure scrape credentials and certificates per infrastructure policy; never hardcode passwords in dashboard files or repositories.
 
-### 4.3. Tracing qua OTLP
+### 4.3. Tracing via OTLP
 
-Ví dụ Spring Boot dùng Micrometer Tracing bridge OpenTelemetry và OTLP exporter:
+Example Spring Boot setup using the Micrometer Tracing OpenTelemetry bridge and OTLP exporter:
 
 ~~~kotlin
 dependencies {
@@ -157,7 +157,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ endpoint OTLP/HTTP:
+Example OTLP/HTTP endpoint:
 
 ~~~yaml
 management:
@@ -166,27 +166,27 @@ management:
       endpoint: http://otel-collector:4318/v1/traces
 ~~~
 
-Property và auto-configuration phụ thuộc phiên bản Spring Boot. Hãy xác nhận ứng dụng thật sự tạo được bean tracer/exporter và endpoint đúng giao thức. Nếu dùng Brave/Zipkin, đường export khác; không áp dụng cấu hình OTLP này mà không có bridge/exporter tương ứng.
+Properties and auto-configuration depend on the Spring Boot version. Confirm the application actually creates the tracer/exporter beans and uses the right protocol endpoint. If using Brave/Zipkin, the export path differs; do not apply this OTLP configuration without the matching bridge/exporter.
 
 ### 4.4. Logs
 
-Trong container, ứng dụng thường ghi logs ra stdout/stderr để agent hoặc runtime thu thập. Kiểm tra riêng:
+In containers, applications typically write logs to stdout/stderr for collection by an agent or runtime. Check separately:
 
-- Ứng dụng có phát log ở mức cấu hình mong đợi không?
-- Container runtime có giữ log stream không?
-- Agent có đọc đúng path/stream và parse timestamp không?
-- Agent có báo dropped records hoặc backpressure không?
-- Log backend có nhận, index và truy vấn được log mới không?
+- Is the application emitting logs at the expected configured levels?
+- Is the container runtime retaining the log stream?
+- Is the agent reading the right path/stream and parsing timestamps?
+- Is the agent reporting dropped records or backpressure?
+- Is the log backend receiving, indexing, and making new logs queryable?
 
-Không suy luận “không có log trên backend” nghĩa là ứng dụng không chạy. Có thể log agent hoặc backend đang lỗi.
+Do not infer that "no logs in the backend" means the application is not running. The log agent or backend may be failing.
 
-## 5. Giám sát OpenTelemetry Collector
+## 5. Monitoring the OpenTelemetry Collector
 
-Collector là một mắt xích quan trọng của trace pipeline. Cần scrape internal metrics của collector bằng Prometheus hoặc hệ thống monitoring tương đương. Bản phân phối Collector và phiên bản có thể dùng cấu hình telemetry metrics khác nhau; hãy bật endpoint metrics theo tài liệu phiên bản đang triển khai và giới hạn truy cập ở mạng quản trị.
+The collector is a critical link in the trace pipeline. Scrape the collector's internal metrics using Prometheus or an equivalent monitoring system. Collector distributions and versions may configure telemetry metrics differently; enable the metrics endpoint per your deployed version's docs and restrict access to the management network.
 
-### 5.1. Scrape internal metrics
+### 5.1. Scraping Internal Metrics
 
-Ví dụ Prometheus scrape endpoint collector đã được cấu hình để lắng nghe tại cổng 8888:
+Example Prometheus scrape config for a collector configured to listen on port 8888:
 
 ~~~yaml
 scrape_configs:
@@ -197,43 +197,43 @@ scrape_configs:
           - otel-collector:8888
 ~~~
 
-Địa chỉ 8888 chỉ là ví dụ. Kiểm tra cấu hình `service.telemetry.metrics` của Collector đang chạy và thử endpoint `/metrics` từ mạng Prometheus có thể truy cập.
+Port 8888 is just an example. Check `service.telemetry.metrics` in your running Collector configuration and test the `/metrics` endpoint from a network reachable by Prometheus.
 
-### 5.2. Các nhóm internal metrics cần quan sát
+### 5.2. Internal Metric Groups to Observe
 
-Tên metric dưới đây là các tên thường gặp ở OpenTelemetry Collector Contrib. Chúng có thể khác theo phiên bản, distribution, feature gate hoặc cấu hình telemetry. Trước khi tạo alert, hãy xem `/metrics` thực tế để xác nhận tên, loại metric và label:
+The metric names below are common in OpenTelemetry Collector Contrib. They can differ by version, distribution, feature gates, or telemetry configuration. Before creating alerts, inspect `/metrics` directly to confirm exact names, metric types, and labels:
 
-| Nhóm | Metric thường gặp | Ý nghĩa |
+| Group | Common Metric | Meaning |
 | --- | --- | --- |
-| Receiver | `otelcol_receiver_accepted_spans` | Số span receiver đã nhận. |
-| Receiver | `otelcol_receiver_refused_spans` | Số span receiver từ chối. |
-| Processor | `otelcol_processor_dropped_spans` | Số span bị processor drop, nếu metric được phát. |
-| Exporter | `otelcol_exporter_sent_spans` | Số span exporter gửi thành công. |
-| Exporter | `otelcol_exporter_send_failed_spans` | Số span exporter gửi thất bại. |
-| Exporter queue | `otelcol_exporter_queue_size` | Số phần tử hiện có trong queue nếu queue được bật và metric được export. |
-| Exporter queue | `otelcol_exporter_queue_capacity` | Sức chứa queue nếu metric được export. |
+| Receiver | `otelcol_receiver_accepted_spans` | Number of spans accepted by the receiver. |
+| Receiver | `otelcol_receiver_refused_spans` | Number of spans refused by the receiver. |
+| Processor | `otelcol_processor_dropped_spans` | Number of spans dropped by a processor, if emitted. |
+| Exporter | `otelcol_exporter_sent_spans` | Number of spans successfully sent by the exporter. |
+| Exporter | `otelcol_exporter_send_failed_spans` | Number of spans that failed to send by the exporter. |
+| Exporter queue | `otelcol_exporter_queue_size` | Current items in queue if queuing is enabled and metric exported. |
+| Exporter queue | `otelcol_exporter_queue_capacity` | Queue capacity if metric is exported. |
 
-Một số metric có thể được đặt tên theo tín hiệu cụ thể như spans, metrics hoặc logs. Hãy kiểm tra cả label `receiver`, `exporter`, `pipeline`, `service_name` hoặc label tương đương để khoanh vùng pipeline. Không copy nguyên query từ môi trường khác khi chưa xác nhận schema.
+Some metrics may be named per signal such as spans, metrics, or logs. Also inspect labels like `receiver`, `exporter`, `pipeline`, `service_name`, or equivalents to isolate pipelines. Do not copy queries verbatim from another environment without confirming the schema.
 
-### 5.3. Alert collector không được scrape
+### 5.3. Alerting When the Collector Cannot Be Scraped
 
-Nếu Prometheus vẫn scrape được job nhưng target down:
+If Prometheus still targets the job, but the target is down:
 
 ~~~promql
 up{job="otel-collector"} == 0
 ~~~
 
-Nếu target biến mất hoàn toàn khỏi service discovery:
+If the target disappears entirely from service discovery:
 
 ~~~promql
 absent(up{job="otel-collector"})
 ~~~
 
-Alert đầu tiên phát hiện scrape target tồn tại nhưng không scrape thành công; alert thứ hai phát hiện series không xuất hiện. Có thể dùng cả hai hoặc xử lý absent trong rule tùy cách quản lý target. Nếu collector chạy nhiều replica, group theo cluster/namespace/instance để xác định phạm vi lỗi.
+The first alert detects an existing scrape target that fails to scrape; the second detects a missing series. You can use both or handle `absent` in rules depending on target management. If the collector runs multiple replicas, group by cluster/namespace/instance to scope the outage.
 
-### 5.4. Alert receiver từ chối span
+### 5.4. Alerting When Receivers Refuse Spans
 
-Ví dụ:
+Example:
 
 ~~~promql
 sum by (receiver) (
@@ -241,9 +241,9 @@ sum by (receiver) (
 ) > 0
 ~~~
 
-Receiver refused tăng có thể do overload, request không hợp lệ, giới hạn kích thước hoặc lỗi tại receiver. Cần đối chiếu log collector và các metric accepted/refused khác. Không phải mọi receiver đều expose label `receiver`; chỉnh theo metric thực tế.
+Rising receiver refusals can result from overload, invalid requests, size limits, or receiver errors. Cross-check collector logs and other accepted/refused metrics. Not all receivers expose a `receiver` label; adjust to actual metrics.
 
-### 5.5. Alert exporter gửi span thất bại
+### 5.5. Alerting on Exporter Span Send Failures
 
 ~~~promql
 sum by (exporter) (
@@ -251,11 +251,11 @@ sum by (exporter) (
 ) > 0
 ~~~
 
-Alert này phát hiện có lần gửi thất bại trong cửa sổ 5 phút. Nó không khẳng định toàn bộ trace bị mất: exporter có thể retry thành công sau đó. Hãy kiểm tra thêm queue, sent spans, retry và log exporter để xác định mức độ ảnh hưởng.
+This alert detects send failures within a 5-minute window. It does not confirm all traces were lost: the exporter might succeed on retry. Inspect the queue, sent spans, retries, and exporter logs to gauge actual impact.
 
-### 5.6. So sánh accepted và sent
+### 5.6. Comparing Accepted vs. Sent
 
-Một dấu hiệu cần điều tra là collector nhận span nhưng không gửi thành công trong khi traffic vẫn hiện diện:
+A strong signal worth investigating is when the collector accepts spans without successfully sending any while traffic is active:
 
 ~~~promql
 sum(rate(otelcol_receiver_accepted_spans[5m])) > 0
@@ -263,11 +263,11 @@ and
 sum(rate(otelcol_exporter_sent_spans[5m])) == 0
 ~~~
 
-Query này chỉ là tín hiệu gợi ý. Nó cần điều chỉnh theo pipeline/receiver/exporter tương ứng; collector có thể có nhiều receiver, nhiều exporter hoặc processor intentionally drop spans. Không so sánh tổng accepted của mọi pipeline với một exporter đơn lẻ nếu kiến trúc có fan-out hoặc routing.
+This query is a heuristic signal only. Tune it for the matching pipeline/receiver/exporter; a collector may have multiple receivers, multiple exporters, or processors that intentionally drop spans. Do not compare total accepted across all pipelines against a single exporter if your topology fans out or routes selectively.
 
-### 5.7. Queue exporter gần đầy
+### 5.7. Exporter Queue Nearly Full
 
-Nếu exporter dùng sending queue và expose cả size/capacity:
+If the exporter uses a sending queue and exposes both size and capacity:
 
 ~~~promql
 otelcol_exporter_queue_size
@@ -276,11 +276,11 @@ otelcol_exporter_queue_capacity
 > 0.8
 ~~~
 
-Ngưỡng 80% là ví dụ để bắt đầu cảnh báo sớm. Có thể cần thời gian duy trì (`for`) để tránh alert do spike ngắn. Nếu queue metrics không có, kiểm tra cấu hình exporter queue và các metric thay thế. Queue gần đầy thường báo hiệu backend chậm, mạng lỗi hoặc exporter không drain kịp.
+The 80% threshold is an example for early warning. You may need a `for` duration to avoid alerts on brief spikes. If queue metrics are absent, check exporter queue configuration and alternative metrics. A nearly full queue typically signals a slow backend, network errors, or an exporter unable to drain fast enough.
 
-### 5.8. Processor drop spans
+### 5.8. Processor Span Drops
 
-Nếu Collector version phát metric dropped spans:
+If your Collector version emits dropped-span metrics:
 
 ~~~promql
 sum by (processor) (
@@ -288,27 +288,27 @@ sum by (processor) (
 ) > 0
 ~~~
 
-Không phải mọi span bị drop đều là sự cố. Tail-sampling processor chủ động loại trace không match policy; filter processor có thể loại telemetry theo thiết kế. Phân biệt intentional drop với drop do lỗi hoặc quá tải trước khi đặt severity. Có thể cần dashboard theo processor/pipeline và log để giải thích.
+Not every dropped span is an incident. Tail-sampling processors intentionally drop traces not matching policies; filter processors may drop telemetry by design. Distinguish intentional drops from error/overload drops before assigning severity. Per-processor/pipeline dashboards and logs help clarify this.
 
-## 6. Cảnh báo Prometheus scrape và metrics không cập nhật
+## 6. Alerting on Prometheus Scrapes and Stale Metrics
 
-### 6.1. Ứng dụng không scrape được
+### 6.1. Application Cannot Be Scraped
 
 ~~~promql
 up{job="shop-service"} == 0
 ~~~
 
-Nếu target mất khỏi service discovery:
+If the target disappears from service discovery:
 
 ~~~promql
 absent(up{job="shop-service"})
 ~~~
 
-Đây là cảnh báo scrape, không phải bằng chứng ứng dụng đã dừng hoàn toàn. Endpoint có thể bị chặn bởi network policy, authentication, management port hoặc TLS configuration.
+This is a scrape alert, not proof the application has completely stopped. The endpoint might be blocked by network policies, authentication, management ports, or TLS configuration.
 
-### 6.2. Metric không có sample mới
+### 6.2. Metric Has No New Samples
 
-Ví dụ kiểm tra metric HTTP request không xuất hiện trong khoảng thời gian:
+Example checking whether HTTP request metrics are absent over a period:
 
 ~~~promql
 absent_over_time(
@@ -316,65 +316,65 @@ absent_over_time(
 )
 ~~~
 
-Không dùng rule này một cách máy móc cho service ít traffic. Không có request thì HTTP request counter không tăng là bình thường. Với metric chỉ xuất hiện sau khi meter được khởi tạo, series có thể chưa tồn tại trước request đầu tiên.
+Do not apply this rule blindly to low-traffic services. Without requests, an HTTP request counter remaining flat is normal. For meters created lazily upon first use, the series may not even exist before the first request.
 
-### 6.3. Phân biệt scrape failure với no traffic
+### 6.3. Distinguishing Scrape Failures from No Traffic
 
-| Quan sát | Khả năng | Hành động |
+| Observation | Likelihood | Action |
 | --- | --- | --- |
-| `up=0` | Prometheus không scrape được target. | Kiểm tra mạng, endpoint, auth/TLS và app availability. |
-| `up=1`, request rate bằng 0 | Scrape hoạt động nhưng chưa có request. | Xác minh traffic kỳ vọng; không alert lỗi telemetry chỉ vì traffic bằng 0. |
-| `up=1`, nhiều meter khác vẫn tăng nhưng một meter biến mất | Instrumentation hoặc meter registration thay đổi. | Kiểm tra deploy, dependency, filter và naming. |
-| `up` series biến mất | Target discovery hoặc scrape config không còn target. | Kiểm tra service discovery, labels và Prometheus config. |
-| `up=1`, sample timestamp cũ | Scrape có thể đang nhận stale/không cập nhật đúng dữ liệu, hoặc query sai. | Kiểm tra scrape logs, target page và freshness của sample. |
+| `up=0` | Prometheus cannot scrape the target. | Check network, endpoint, auth/TLS, and app availability. |
+| `up=1`, request rate is 0 | Scraping works, no requests yet. | Verify expected traffic; do not alert on telemetry failure just because traffic is 0. |
+| `up=1`, other meters rise while one meter disappears | Instrumentation or meter registration changed. | Check recent deploys, dependencies, filters, and naming. |
+| `up` series disappears | Target discovery or scrape config dropped the target. | Check service discovery, labels, and Prometheus config. |
+| `up=1`, stale sample timestamps | Scrape may be receiving stale/unupdated data, or query is wrong. | Check scrape logs, targets page, and sample freshness. |
 
-Prometheus `up` xác nhận scrape endpoint trả lời thành công; nó không chứng minh mọi meter trong ứng dụng được đăng ký đúng. Cần một canary metric hoặc expected metric set cho các tín hiệu quan trọng.
+Prometheus `up` confirms the scrape endpoint responded successfully; it does not prove every meter in the application is registered properly. Maintain a canary metric or expected metric set for critical signals.
 
-## 7. Cảnh báo trace export và log shipping
+## 7. Alerting on Trace Export and Log Shipping
 
-### 7.1. Trace không xuất hiện không nhất thiết là exporter hỏng
+### 7.1. Missing Traces Do Not Always Mean a Broken Exporter
 
-Một trace có thể không xuất hiện trong backend vì nhiều lý do:
+A trace may be absent from the backend for many reasons:
 
-- Sampling chủ động loại trace.
-- Request không đi qua instrumentation tạo span.
-- Parent-based sampling kế thừa quyết định không sampled.
-- Span được tạo nhưng context bị mất ở async/message boundary.
-- Ứng dụng exporter không gửi được.
-- Collector drop hoặc chưa quyết định tail-sampling.
-- Backend ingestion/index/query gặp lỗi.
+- Sampling intentionally dropped the trace.
+- The request did not pass through span-creating instrumentation.
+- Parent-based sampling inherited a non-sampled decision.
+- A span was created, but context was lost across an async/message boundary.
+- The application exporter failed to send it.
+- The collector dropped it or has not finished tail-sampling decisions.
+- Backend ingestion/indexing/querying encountered errors.
 
-Do đó, alert kiểu `absent(trace)` ở backend rất dễ báo giả. Cần biết traffic kỳ vọng, sampling policy và có synthetic trace riêng để xác minh pipeline.
+Consequently, `absent(trace)` style alerts at the backend are prone to false positives. You must understand expected traffic, sampling policies, and use a dedicated synthetic trace to verify the pipeline.
 
-### 7.2. Theo dõi exporter tại ứng dụng
+### 7.2. Monitoring the Exporter Inside the Application
 
-Spring Boot/Micrometer Tracing exporter có thể ghi lỗi export vào log ứng dụng hoặc logger của thư viện. Hãy thu thập các log này và theo dõi:
+Spring Boot / Micrometer Tracing exporters may log export errors to application logs or library loggers. Collect those logs and watch for:
 
-- Lỗi kết nối, DNS, TLS hoặc xác thực tới OTLP endpoint.
-- Deadline/timeout khi gửi batch.
-- Retry tăng hoặc batch bị drop sau khi retry hết.
-- Queue/worker không xử lý kịp nếu exporter có cơ chế buffering.
+- Connection, DNS, TLS, or authentication errors to the OTLP endpoint.
+- Deadlines/timeouts when sending batches.
+- Rising retries or dropped batches after retry exhaustion.
+- Queue/worker backlogs if the exporter buffers spans.
 
-Không giả định mọi bridge/exporter phát ra một metric Micrometer chung cho export failure. Tùy implementation, dấu hiệu đáng tin cậy có thể nằm trong exporter logs, OpenTelemetry SDK metrics hoặc collector receiver metrics.
+Do not assume every bridge/exporter emits a unified Micrometer metric for export failures. Depending on the implementation, reliable indicators may live in exporter logs, OpenTelemetry SDK metrics, or collector receiver metrics.
 
-### 7.3. Log agent và log backend
+### 7.3. Log Agents and Log Backends
 
-Tên metric của Fluent Bit, Vector, Filebeat, OpenTelemetry Collector hoặc agent khác không giống nhau. Khi cấu hình alert, xác định metric tương ứng với:
+Metric names differ across Fluent Bit, Vector, Filebeat, OpenTelemetry Collector, and other agents. When configuring alerts, map metrics corresponding to:
 
-| Chỉ số | Điều cần phát hiện |
+| Indicator | What to Detect |
 | --- | --- |
-| Agent process/target health | Agent bị dừng hoặc không scrape được. |
-| Records read/processed | Agent còn đọc được log nguồn không. |
-| Records dropped/rejected | Log bị loại do parse error, buffer hoặc policy. |
-| Retry/failed requests | Không gửi được tới log backend. |
-| Buffer/queue utilization | Agent bị backpressure hoặc gần hết disk/memory. |
-| Backend ingest/freshness | Log mới có xuất hiện và truy vấn được không. |
+| Agent process/target health | Agent stopped or cannot be scraped. |
+| Records read/processed | Whether the agent is still reading source logs. |
+| Records dropped/rejected | Logs dropped due to parse errors, buffers, or policies. |
+| Retry/failed requests | Failures sending to the log backend. |
+| Buffer/queue utilization | Agent experiencing backpressure or running low on disk/memory. |
+| Backend ingest/freshness | Whether new logs arrive and are queryable. |
 
-Các tên metric cụ thể phụ thuộc agent. Không tự đặt query theo tên giả định; xem endpoint metrics, exporter docs và dashboard mẫu của agent đang dùng.
+Specific metric names depend on the agent. Never invent queries from guessed names; check the agent's metrics endpoint, exporter docs, and reference dashboards.
 
-### 7.4. Phát hiện log pipeline ngừng gửi
+### 7.4. Detecting When the Log Pipeline Stops Shipping
 
-Không có log mới từ một module có thể là bình thường nếu module không chạy. Để xác minh pipeline, tạo một **log canary** định kỳ từ một thành phần kiểm tra, với field cố định như `telemetry.canary=true`, service và environment. Một checker truy vấn log backend và cập nhật timestamp lần thành công gần nhất:
+Having no new logs from a module can be normal if the module is idle. To verify the pipeline, emit a periodic **log canary** from a test component with fixed fields such as `telemetry.canary=true`, service, and environment. A checker queries the log backend and updates the timestamp of the latest successful find:
 
 ~~~text
 telemetry.canary=true
@@ -382,25 +382,25 @@ service.name=shop-service
 environment=staging
 ~~~
 
-Checker có thể expose metric:
+The checker can expose a metric:
 
 ~~~text
 telemetry_canary_last_success_timestamp_seconds
 ~~~
 
-Đây là metric custom của checker, không phải metric có sẵn của Spring Boot. Alert khi timestamp thành công cuối quá cũ:
+This is a custom checker metric, not a built-in Spring Boot metric. Alert when the last success timestamp grows too old:
 
 ~~~promql
 time() - telemetry_canary_last_success_timestamp_seconds > 180
 ~~~
 
-Chỉ dùng phép kiểm tra này khi checker thực sự query được backend và xác nhận record mới, không phải chỉ khi ứng dụng ghi log ra stdout.
+Use this check only when the checker actually queries the backend and confirms new records—not merely when the application writes logs to stdout.
 
-## 8. Synthetic canary: xác minh end-to-end
+## 8. Synthetic Canaries: End-to-End Verification
 
-Internal metrics của collector cho biết collector đang hoạt động, nhưng chưa chứng minh một span cụ thể đi được từ ứng dụng tới backend và có thể truy vấn. **Synthetic canary** bổ sung phép kiểm tra từ đầu tới cuối.
+Collector internal metrics show that the collector is running, but do not prove a specific span traveled from the application to the backend and became queryable. A **synthetic canary** adds end-to-end verification.
 
-### 8.1. Luồng canary
+### 8.1. Canary Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -410,31 +410,31 @@ sequenceDiagram
     participant B as Backend
     participant V as Canary verifier
     participant P as Prometheus
-    C->>A: tạo span/log/metric canary
+    C->>A: emit canary span/log/metric
     A->>O: export telemetry
-    O->>B: collector/agent chuyển tiếp
-    V->>B: truy vấn record mới theo canary ID
-    B-->>V: record tìm thấy
-    V->>P: cập nhật last_success_timestamp
+    O->>B: collector/agent forwards
+    V->>B: query new record by canary ID
+    B-->>V: record found
+    V->>P: update last_success_timestamp
 ~~~
 
-Mỗi tín hiệu cần kiểm tra riêng:
+Verify each signal separately:
 
-- **Metrics canary:** Prometheus scrape được một gauge/counter heartbeat mới từ target.
-- **Trace canary:** ứng dụng tạo một span có tên/attribute cố định; verifier tìm thấy trace mới trong tracing backend.
-- **Log canary:** ứng dụng ghi một log marker; verifier tìm thấy record mới trong log backend.
+- **Metrics canary:** Prometheus scrapes an updated heartbeat gauge/counter from the target.
+- **Trace canary:** the application creates a span with a fixed name/attribute; the verifier finds the new trace in the tracing backend.
+- **Log canary:** the application writes a log marker; the verifier finds the new record in the log backend.
 
-Canary phải có chi phí thấp, không gọi nghiệp vụ gây side effect và không chứa dữ liệu cá nhân. Dùng ID ngẫu nhiên ở trace/log nếu cần đối chiếu từng lần chạy, nhưng không đưa ID đó thành metric label.
+Canaries must be lightweight, trigger no business side effects, and contain no personal data. Use a random ID in traces/logs if you need to correlate individual runs, but never promote that ID into a metric label.
 
-### 8.2. Không để sampling làm canary trace biến mất
+### 8.2. Do Not Let Sampling Drop Canary Traces
 
-Nếu trace canary đi qua cùng head sampler 5% với request thông thường, có thể có 95% lần chạy không được export. Khi đó checker báo lỗi giả. Cần thiết kế một canary trace được lấy mẫu chắc chắn theo cấu hình riêng, hoặc dùng một synthetic service/pipeline có sampling 100% và chỉ tạo lưu lượng kiểm tra nhỏ.
+If canary traces pass through the same 5% head sampler as regular requests, 95% of runs may not be exported. The checker would then fire false alerts. Design canary traces to be deterministically sampled via dedicated configuration, or use a synthetic service/pipeline with 100% sampling generating tiny test volume.
 
-Nếu không thể bảo đảm sampling của canary, hãy tính xác suất và dùng kiểm tra phù hợp; không coi một lần canary bị sampling loại là exporter failure.
+If deterministic canary sampling cannot be guaranteed, account for probability and design checks accordingly; do not treat a sampled-out canary run as an exporter failure.
 
-### 8.3. Metric heartbeat và alert freshness
+### 8.3. Heartbeat Metrics and Freshness Alerts
 
-Verifier có thể phát metric:
+The verifier can emit metrics:
 
 ~~~text
 telemetry_canary_last_success_timestamp_seconds{signal="traces"}
@@ -442,82 +442,82 @@ telemetry_canary_last_success_timestamp_seconds{signal="logs"}
 telemetry_canary_last_success_timestamp_seconds{signal="metrics"}
 ~~~
 
-Các series trên là metric custom do checker phát. Alert tổng quát:
+These series are custom metrics emitted by the verifier. General alert:
 
 ~~~promql
 time() - telemetry_canary_last_success_timestamp_seconds > 180
 ~~~
 
-Có thể group theo `signal`, `service` và `environment`. Chỉ dùng các label có miền giá trị hữu hạn; không thêm canary ID, trace ID hoặc timestamp làm label.
+You can group by `signal`, `service`, and `environment`. Use only bounded-domain labels; never add canary IDs, trace IDs, or timestamps as labels.
 
-### 8.4. Đặt chu kỳ canary và ngưỡng
+### 8.4. Setting Canary Interval and Thresholds
 
-Ví dụ canary chạy mỗi phút, alert khi không thấy record mới trong ba phút. Cửa sổ cần tính đến:
+For example, the canary runs every minute and alerts when no new record appears within three minutes. The window must account for:
 
-- Chu kỳ chạy và jitter của scheduler.
-- Scrape interval của Prometheus.
-- `decision_wait` nếu trace đi qua tail-sampling processor.
-- Batch/export delay và thời gian index của backend.
-- Mức độ trễ chấp nhận được theo SLO telemetry.
+- Scheduler cadence and jitter.
+- Prometheus scrape interval.
+- `decision_wait` if traces pass through a tail-sampling processor.
+- Batch/export delays and backend indexing time.
+- Acceptable delay per telemetry SLO.
 
-Không đặt ngưỡng đúng bằng một chu kỳ. Nếu backend thường index sau 30 giây, một canary mỗi phút với ngưỡng 60 giây có thể gây cảnh báo chập chờn.
+Do not set the threshold equal to a single interval. If the backend normally takes 30 seconds to index, a 1-minute canary with a 60-second threshold will flap.
 
-### 8.5. Canary không thay thế monitoring nội bộ
+### 8.5. Canaries Do Not Replace Internal Monitoring
 
-Nếu canary thất bại, checker chỉ cho biết pipeline end-to-end không đạt. Nó không chỉ ra ngay tầng nào hỏng. Cần kết hợp với collector internal metrics, Prometheus target health, agent health và backend ingestion metrics để khoanh vùng.
+If a canary fails, the checker only tells you the end-to-end pipeline failed. It does not immediately pinpoint which layer broke. Combine it with collector internal metrics, Prometheus target health, agent health, and backend ingestion metrics to isolate the fault.
 
-## 9. Liên hệ cảnh báo với Spring Modulith
+## 9. Connecting Alerts to Spring Modulith
 
-### 9.1. Module-entry spans
+### 9.1. Module-Entry Spans
 
-Khi Spring Modulith observability được bật, module-entry observations có thể trở thành spans thông qua Micrometer Tracing. Tag module như:
+When Spring Modulith observability is enabled, module-entry observations can become spans via Micrometer Tracing. Module tags such as:
 
 - `module.identifier`
 - `module.name`
 - `module.method`
 - `module.invocation-type`
 
-giúp lọc trace theo module. Nếu trace không xuất hiện, kiểm tra lần lượt:
+allow filtering traces by module. If traces do not appear, check in sequence:
 
-1. Lời gọi có đi qua Spring-managed module API được instrument không?
-2. ObservationRegistry có tracing handler không?
-3. Micrometer Tracing bridge/exporter có được cấu hình không?
-4. Sampling có loại trace không?
-5. OTLP receiver/collector/backend có nhận và lưu trace không?
+1. Did the call cross an instrumented Spring-managed module API?
+2. Does `ObservationRegistry` have a tracing handler?
+3. Is the Micrometer Tracing bridge/exporter configured?
+4. Did sampling drop the trace?
+5. Are the OTLP receiver/collector/backend receiving and storing traces?
 
-Không tạo alert “module không có span” chỉ vì module không có traffic. Nếu module quan trọng phải được gọi định kỳ, dùng expected traffic hoặc synthetic request có chủ đích.
+Do not create a "module has no spans" alert simply because a module has no traffic. If a critical module must run periodically, rely on expected traffic or intentional synthetic requests.
 
-### 9.2. Event metrics
+### 9.2. Event Metrics
 
-Spring Modulith có event publication metrics như `module.events.published` và counter riêng theo module/event type. Có thể dùng chúng để xác nhận event publication còn hoạt động, nhưng counter này không chứng minh event đã được xử lý hoặc telemetry đã tới backend.
+Spring Modulith provides event publication metrics such as `module.events.published` and per-module/event-type counters. You can use them to verify event publication stays active, but these counters do not prove events were processed or telemetry reached the backend.
 
-Ví dụ, nếu metric đã được xác nhận trên `/actuator/prometheus`, có thể theo dõi rate publication theo module/event type. Nếu Prometheus scrape thành công nhưng event meter biến mất sau deploy, kiểm tra Insight Starter, event instrumentation, meter filters và thay đổi tên/label.
+For example, once verified on `/actuator/prometheus`, you can track publication rates by module/event type. If Prometheus scrapes succeed yet event meters vanish after a deploy, check the Insight Starter, event instrumentation, meter filters, and name/label changes.
 
-### 9.3. Event Publication Registry và telemetry export là hai pipeline
+### 9.3. Event Publication Registry and Telemetry Export Are Separate Pipelines
 
-Event Publication Registry theo dõi publication tới transactional listener và trạng thái hoàn tất theo cơ chế được cấu hình. Nó giúp kiểm tra event processing/recovery. Collector exporter queue theo dõi việc chuyển telemetry tới backend. Hai cơ chế giải quyết hai vấn đề khác nhau.
+The Event Publication Registry tracks publications to transactional listeners and completion state per configured mechanism. It verifies event processing/recovery. The collector exporter queue tracks forwarding telemetry to backends. These mechanisms solve different problems.
 
-Nếu listener thất bại, registry có thể cho biết publication chưa hoàn tất; nếu span export thất bại, collector/exporter metrics cho biết telemetry bị tắc. Đừng dùng một loại counter thay cho loại còn lại.
+If a listener fails, the registry shows incomplete publications; if span export fails, collector/exporter metrics show telemetry backpressure. Never substitute one counter type for the other.
 
-### 9.4. Context propagation và trace bị đứt
+### 9.4. Context Propagation and Broken Traces
 
-Listener bất đồng bộ có thể chạy trên executor thread khác. Nếu context propagation không được cấu hình, listener span có thể không liên kết với trace gốc. Đây là lỗi trace continuity, không nhất thiết là exporter failure.
+Asynchronous listeners can run on different executor threads. If context propagation is not configured, listener spans may fail to link back to the parent trace. That is a trace-continuity bug, not necessarily an exporter failure.
 
-Với executor nội bộ, kiểm tra `ContextPropagatingTaskDecorator` hoặc cơ chế context propagation phù hợp. Với Kafka/RabbitMQ hoặc process boundary, kiểm tra inject/extract trace context qua message headers và instrumentation của framework. Alert pipeline cần phân biệt “span không có parent” với “span không được export”.
+For internal executors, check `ContextPropagatingTaskDecorator` or the appropriate context propagation mechanism. Across Kafka/RabbitMQ or process boundaries, verify trace context injection/extraction via message headers and framework instrumentation. Pipeline alerts must distinguish "span missing parent" from "span not exported."
 
-## 10. Viết alert rules và phân cấp severity
+## 10. Writing Alert Rules and Tiering Severity
 
-Alert nên giúp người trực biết mức độ ảnh hưởng và hành động tiếp theo. Không đặt mọi lỗi exporter thành critical ngay lập tức nếu exporter đang retry thành công và không có dữ liệu bị mất.
+Alerts should tell on-call the impact level and next action. Do not mark every exporter error critical immediately if the exporter is retrying successfully with zero data loss.
 
-| Severity | Ví dụ điều kiện | Phản ứng |
+| Severity | Example Condition | Response |
 | --- | --- | --- |
-| **Critical** | Collector toàn bộ target down; canary end-to-end mất kéo dài; exporter send failures liên tục kèm queue đầy. | On-call xử lý ngay, kiểm tra mất telemetry và phục hồi pipeline. |
-| **Warning** | Queue vượt 80% trong một khoảng thời gian; receiver refused tăng ngắn; exporter có retry nhưng vẫn gửi được. | Kiểm tra capacity, backend latency và network. |
-| **Info** | Intentional tail-sampling drop hoặc module ít traffic. | Ghi nhận để phân tích, không đánh thức on-call. |
+| **Critical** | Entire collector target down; sustained end-to-end canary failure; continuous exporter send failures with full queue. | On-call responds immediately, assesses telemetry loss, and restores pipeline. |
+| **Warning** | Queue above 80% for a period; brief receiver refusal increase; exporter retrying but still delivering. | Check capacity, backend latency, and network. |
+| **Info** | Intentional tail-sampling drops or low-traffic module. | Record for analysis; do not wake on-call. |
 
-### 10.1. Ví dụ Prometheus alert rules
+### 10.1. Example Prometheus Alert Rules
 
-Các metric Collector trong ví dụ phải được xác minh trên endpoint thực tế. Metric canary là custom metric do verifier phát:
+Collector metrics in this example must be verified on your actual endpoint. Canary metrics are custom metrics emitted by the verifier:
 
 ~~~yaml
 groups:
@@ -560,20 +560,20 @@ groups:
           description: "End-to-end trace delivery or backend query may be failing."
 ~~~
 
-Đây là mẫu rule cần điều chỉnh theo metric name, label, queue config và SLO của môi trường. Nếu một metric không được Collector phát, rule sẽ không hoạt động như mong đợi; xác minh bằng cách chạy query trực tiếp trong Prometheus trước khi deploy.
+These rule templates must be adapted to your environment's metric names, labels, queue configuration, and SLOs. If a metric is not emitted by your Collector, the rule will not behave as expected; verify by running queries directly in Prometheus before deploying.
 
-### 10.2. Tránh alert quá nhạy
+### 10.2. Avoiding Overly Sensitive Alerts
 
-- Dùng `for` duration để lọc spike ngắn hoặc scrape jitter.
-- Dùng threshold theo baseline và SLO thay vì chọn tùy ý.
-- Tách warning/critical theo thời gian và mức ảnh hưởng.
-- Không alert lỗi trace chỉ vì số span giảm khi sampling policy được thay đổi có chủ đích.
-- Xử lý no-data rõ ràng; phân biệt series vắng mặt với giá trị bằng 0.
-- Dùng grouping để một sự cố collector không tạo hàng trăm notification theo từng span/module.
+- Use `for` durations to filter brief spikes or scrape jitter.
+- Base thresholds on baselines and SLOs rather than arbitrary guesses.
+- Separate warning/critical by duration and impact.
+- Do not alert on trace errors merely because span counts drop when sampling policy is intentionally changed.
+- Handle no-data explicitly; distinguish absent series from zero values.
+- Use grouping so a single collector outage does not spawn hundreds of alerts per span/module.
 
-### 10.3. Gom nhóm và route bằng Alertmanager
+### 10.3. Grouping and Routing with Alertmanager
 
-Khi nhiều replica hoặc pipeline cùng lỗi, Alertmanager nên gom các alert cùng nguyên nhân thành một notification. Ví dụ cấu hình route khái niệm:
+When multiple replicas or pipelines fail together, Alertmanager should group alerts sharing a root cause into one notification. Conceptual routing configuration example:
 
 ~~~yaml
 route:
@@ -591,221 +591,221 @@ route:
       receiver: platform-warning
 ~~~
 
-Các receiver cần được khai báo theo hệ thống notification của tổ chức; địa chỉ webhook, token và thông tin xác thực nên được quản lý bằng secret/config riêng. Không commit credential vào file rule hoặc dashboard.
+Receivers must be declared for your organization's notification systems; webhook URLs, tokens, and credentials should be managed via separate secrets/configs. Never commit credentials into rule files or dashboards.
 
-Có thể thêm inhibition rule để critical alert che warning tương ứng khi cùng một pipeline đang down, tránh gửi hai thông báo cho cùng một sự cố. Hãy thử nghiệm route/grouping bằng alert mẫu trước khi bật notification production.
+You can add inhibition rules so critical alerts suppress matching warnings when the same pipeline is down, avoiding duplicate notifications for one incident. Test routing/grouping with sample alerts before enabling production notifications.
 
-## 11. Runbook: điều tra khi telemetry không được export
+## 11. Runbook: Investigating Telemetry Export Failures
 
-Một alert tốt phải dẫn tới bước điều tra cụ thể. Dưới đây là thứ tự kiểm tra giúp xác định tầng bị lỗi mà không thay đổi nhiều cấu hình cùng lúc.
+A good alert should point to concrete investigation steps. Below is a check sequence that isolates the failing layer without changing multiple configs at once.
 
-### Bước 1 — Xác nhận phạm vi và thời điểm
+### Step 1 — Confirm Scope and Start Time
 
-- Chỉ một service/module hay toàn bộ cluster?
-- Chỉ traces, metrics, logs hay cả ba?
-- Sự cố bắt đầu sau deploy, thay đổi sampling, rotate certificate hay thay đổi network?
-- Có traffic nghiệp vụ trong khoảng thời gian đó không?
-- Canary nào bị stale và lần thành công cuối là khi nào?
+- Only one service/module or the entire cluster?
+- Only traces, metrics, logs, or all three?
+- Did the issue start after a deploy, sampling change, certificate rotation, or network change?
+- Was there business traffic during that window?
+- Which canary is stale and when did it last succeed?
 
-Nếu chỉ một module không có span, trước tiên xác minh module có traffic và đường gọi có đi qua Spring-managed boundary được instrument.
+If only one module lacks spans, first verify the module receives traffic and calls cross instrumented Spring-managed boundaries.
 
-### Bước 2 — Kiểm tra nguồn ứng dụng
+### Step 2 — Check the Application Source
 
-Với metrics:
+For metrics:
 
 ~~~bash
 curl -i http://shop-service:8080/actuator/health
 curl -s http://shop-service:8080/actuator/prometheus
 ~~~
 
-Với traces, kiểm tra log ứng dụng/exporter để tìm lỗi OTLP, timeout, DNS, TLS, authentication hoặc retry exhaustion. Xác minh sampling probability và bridge/exporter đã được cấu hình.
+For traces, inspect application/exporter logs for OTLP errors, timeouts, DNS, TLS, authentication, or retry exhaustion. Verify sampling probability and bridge/exporter configuration.
 
-Với logs, xem stdout/stderr của container và log agent. Xác nhận ứng dụng thực sự phát record và agent còn đọc được nguồn.
+For logs, inspect container stdout/stderr and the log agent. Confirm the application emits records and the agent can still read the source.
 
-### Bước 3 — Kiểm tra scrape và collector
+### Step 3 — Check Scrapes and Collector
 
-- Prometheus target page cho biết scrape target nào down và lỗi HTTP/network cụ thể.
-- Collector `/metrics` cho biết receiver accepted/refused, processor drops, exporter sent/failed và queue nếu được expose.
-- Collector logs cho biết lỗi cấu hình, component không khởi tạo, authentication/TLS hoặc backend unavailable.
-- Kiểm tra receiver/exporter có đúng pipeline và signal không; traces, metrics và logs có thể dùng receiver/exporter khác nhau.
+- The Prometheus targets page shows which scrape target is down and the exact HTTP/network error.
+- Collector `/metrics` shows receiver accepted/refused, processor drops, exporter sent/failed, and queues if exposed.
+- Collector logs reveal config errors, failed component initialization, authentication/TLS, or backend unavailability.
+- Verify receivers/exporters belong to the right pipeline and signal; traces, metrics, and logs may use separate receivers/exporters.
 
-### Bước 4 — Kiểm tra backend
+### Step 4 — Check the Backend
 
-- Backend có health/ingestion metrics hoặc API status không?
-- Có write rejection, rate limit, storage full hoặc index failure không?
-- Query có đúng service, environment, time range và datasource không?
-- Canary verifier có query được record mới không?
+- Does the backend expose health/ingestion metrics or an API status?
+- Are there write rejections, rate limits, full storage, or index failures?
+- Are queries targeting the right service, environment, time range, and datasource?
+- Can the canary verifier query new records?
 
-Nếu collector exporter báo sent thành công nhưng backend query không thấy dữ liệu, kiểm tra tenant, namespace, retention, indexing delay và query filter.
+If the collector exporter reports successful sends while backend queries return nothing, check tenant, namespace, retention, indexing delay, and query filters.
 
-### Bước 5 — Xác định có phải sampling có chủ đích
+### Step 5 — Check Whether Intentional Sampling Applies
 
-Với traces, kiểm tra head sampling và tail sampling policy. Trace không được sample có thể không xuất hiện dù exporter hoạt động bình thường. Nếu dùng tail sampling, bảo đảm span ứng viên tới đúng collector và các span của cùng trace được route nhất quán.
+For traces, inspect head sampling and tail sampling policies. Unsampled traces will not appear even when the exporter works fine. If using tail sampling, ensure candidate spans reach the collector and spans of the same trace route consistently.
 
-Với metrics, Prometheus scrape không phụ thuộc tracing sampling. Không giải thích việc thiếu HTTP metrics bằng sampling của traces.
+For metrics, Prometheus scrapes do not depend on trace sampling. Never explain missing HTTP metrics by pointing to trace sampling.
 
-### Bước 6 — Phục hồi và xác nhận
+### Step 6 — Recover and Verify
 
-Sau khi khắc phục:
+After remediation:
 
-1. Kiểm tra collector receiver accepted tăng.
-2. Xác nhận exporter sent tăng và send failures/queue giảm.
-3. Chạy canary mới và chờ verifier tìm thấy record ở backend.
-4. Kiểm tra dashboard và truy vấn trace/log theo service/environment.
-5. Xác nhận alert tự resolve sau khoảng thời gian ổn định.
-6. Ghi nhận nguyên nhân gốc, thời gian mất dữ liệu và các trace/log bị ảnh hưởng nếu biết.
+1. Confirm collector receiver accepted increases.
+2. Confirm exporter sent increases and send failures/queue decrease.
+3. Run a fresh canary and wait for the verifier to find the record in the backend.
+4. Check dashboards and query traces/logs by service/environment.
+5. Confirm alerts auto-resolve after a stability period.
+6. Document the root cause, telemetry outage window, and any known affected traces/logs.
 
-Không chỉ restart collector rồi kết luận đã phục hồi. Cần xác nhận telemetry mới đã đi hết pipeline.
+Do not merely restart the collector and declare recovery. Confirm fresh telemetry traverses the entire pipeline.
 
-## 12. Các lỗi thường gặp và cách xử lý
+## 12. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Troubleshooting Direction |
 | --- | --- | --- |
-| Dashboard trống nhưng ứng dụng vẫn phục vụ request | Prometheus scrape, collector hoặc backend bị lỗi. | Kiểm tra từng chặng; dùng canary để xác nhận end-to-end. |
-| `up=0` cho service | Sai target/port/path, auth/TLS hoặc app management endpoint không truy cập được. | Kiểm tra Prometheus target error và Actuator endpoint từ mạng scrape. |
-| Collector target down | Collector dừng, endpoint metrics chưa bật hoặc port bị chặn. | Kiểm tra process/pod, telemetry metrics config và network policy. |
-| Receiver refused tăng | Collector quá tải, request không hợp lệ hoặc giới hạn payload. | Đọc collector logs, kiểm tra memory/CPU và sender batch size. |
-| Exporter send failures tăng | Backend down, DNS/TLS/auth lỗi, timeout hoặc rate limit. | Kiểm tra endpoint, certificate, credential và backend ingestion. |
-| Queue tăng liên tục | Exporter không drain kịp hoặc backend/network chậm. | Kiểm tra downstream, tăng capacity có kiểm soát và điều chỉnh batch/queue. |
-| Processor dropped spans tăng | Filter/tail-sampling policy hoặc processor quá tải. | Phân biệt intentional drop với overload; xem processor/pipeline labels. |
-| Traces biến mất nhưng metrics vẫn có | Tracing bridge/exporter/collector trace pipeline hoặc sampling lỗi. | Kiểm tra OTLP exporter, sampling và tracing backend riêng. |
-| Metrics biến mất nhưng traces vẫn có | Prometheus scrape/registry endpoint hoặc metrics pipeline lỗi. | Kiểm tra `/actuator/prometheus`, registry và Prometheus target. |
-| Logs không có trong backend nhưng stdout còn | Log agent, parsing, buffer hoặc backend ingest lỗi. | Kiểm tra agent metrics/logs và backend freshness. |
-| Không có span module sau deploy | Insight Starter/instrumentation thay đổi, module boundary không được đi qua hoặc sampling. | Kiểm tra dependency, module-entry observations, tracer handler và trace path. |
-| Event publication tăng nhưng listener chưa hoàn tất | Publication counter không đo listener outcome. | Kiểm tra Event Publication Registry và outcome metric riêng. |
-| Canary trace stale nhưng collector khỏe | Sampling loại canary, backend query sai hoặc trace chưa index. | Bảo đảm canary được sample, kiểm tra query/tenant và backend delay. |
-| Alert queue đầy liên tục | Tải vượt capacity hoặc backend bị nghẽn kéo dài. | Scale đúng cách, kiểm tra persistent queue/storage và giới hạn ingest. |
+| Blank dashboard while app still serves requests | Prometheus scrape, collector, or backend failed. | Check each stage; use canaries to verify end-to-end. |
+| `up=0` for service | Wrong target/port/path, auth/TLS, or app management endpoint unreachable. | Check Prometheus target error and Actuator endpoint from scrape network. |
+| Collector target down | Collector stopped, metrics endpoint not enabled, or port blocked. | Check process/pod, telemetry metrics config, and network policy. |
+| Receiver refused rising | Collector overloaded, invalid requests, or payload limits. | Read collector logs, check memory/CPU and sender batch size. |
+| Exporter send failures rising | Backend down, DNS/TLS/auth errors, timeouts, or rate limits. | Check endpoint, certificates, credentials, and backend ingestion. |
+| Queue growing continuously | Exporter cannot drain fast enough or backend/network is slow. | Check downstream, scale capacity carefully, and tune batch/queue settings. |
+| Processor dropped spans rising | Filter/tail-sampling policy or processor overload. | Separate intentional drops from overload; inspect processor/pipeline labels. |
+| Traces vanish while metrics remain | Tracing bridge/exporter/collector trace pipeline or sampling issue. | Check OTLP exporter, sampling, and tracing backend independently. |
+| Metrics vanish while traces remain | Prometheus scrape/registry endpoint or metrics pipeline issue. | Check `/actuator/prometheus`, registry, and Prometheus target. |
+| Logs missing in backend while stdout works | Log agent, parsing, buffering, or backend ingest failure. | Check agent metrics/logs and backend freshness. |
+| No module spans after deploy | Insight Starter/instrumentation changed, module boundary bypassed, or sampling. | Check dependencies, module-entry observations, tracer handler, and trace path. |
+| Event publications rise while listeners do not finish | Publication counter does not measure listener outcome. | Check Event Publication Registry and dedicated outcome metrics. |
+| Canary trace stale while collector is healthy | Sampling dropped canary, wrong backend query, or trace not yet indexed. | Guarantee canary sampling, verify query/tenant, and check backend delay. |
+| Queue-full alerts firing continuously | Load exceeds capacity or sustained backend bottleneck. | Scale appropriately, check persistent queue/storage and ingest limits. |
 
-## 13. Kiểm thử alert trước khi đưa vào production
+## 13. Testing Alerts Before Going to Production
 
-Không nên chỉ viết PromQL rồi chờ sự cố thật mới biết alert có hoạt động.
+Do not just write PromQL and wait for a real outage to learn whether alerts work.
 
-### 13.1. Kiểm tra rule syntax
+### 13.1. Checking Rule Syntax
 
-Với Prometheus:
+For Prometheus:
 
 ~~~bash
 promtool check rules telemetry-alerts.yml
 ~~~
 
-Với Alertmanager:
+For Alertmanager:
 
 ~~~bash
 amtool check-config alertmanager.yml
 ~~~
 
-Các lệnh kiểm tra cú pháp/cấu trúc; chúng không chứng minh metric name có tồn tại hoặc query trả kết quả đúng. Chạy query trên Prometheus và xem trạng thái alert trong môi trường test.
+These commands check syntax/structure; they do not prove metric names exist or queries return expected data. Run queries on Prometheus and inspect alert states in a test environment.
 
-### 13.2. Diễn tập lỗi có kiểm soát
+### 13.2. Controlled Failure Drills
 
-Trong môi trường staging hoặc lab:
+In staging or a lab environment:
 
-1. Tạm thời chặn collector scrape endpoint để kiểm tra alert target down.
-2. Gửi OTLP tới một endpoint test không tồn tại để quan sát exporter retry/failure.
-3. Tạo tải canary đủ nhỏ để kiểm tra receiver accepted và exporter sent.
-4. Làm backend chậm có kiểm soát để xem queue tăng và alert warning.
-5. Tạm dừng log agent để kiểm tra log canary stale.
-6. Khôi phục pipeline và xác nhận alert resolve.
+1. Temporarily block the collector scrape endpoint to test the target-down alert.
+2. Send OTLP to a nonexistent test endpoint to observe exporter retries/failures.
+3. Generate light canary load to verify receiver accepted and exporter sent.
+4. Intentionally slow the backend to observe queue growth and warning alerts.
+5. Temporarily stop the log agent to verify the stale log canary alert.
+6. Restore pipelines and confirm alerts resolve.
 
-Không thực hiện fault injection trên production nếu chưa có kế hoạch, phạm vi và cơ chế rollback được phê duyệt.
+Do not perform fault injection in production without an approved plan, blast-radius scope, and rollback mechanism.
 
-### 13.3. Kiểm tra no-data và sampling
+### 13.3. Testing No-Data and Sampling
 
-- Tạo khoảng thời gian không có traffic và xác nhận alert không coi đó là export failure.
-- Thay đổi sampling trong staging và xác nhận trace count giảm theo chủ đích nhưng metrics vẫn tiếp tục.
-- Bảo đảm canary trace được sample hoặc alert có tính đến sampling.
-- Kiểm tra module không hoạt động theo lịch không tạo alert “missing span” sai.
-- Kiểm tra datasource/query failure có alert riêng, không bị hiểu thành zero telemetry.
+- Create a zero-traffic period and confirm alerts do not treat it as an export failure.
+- Adjust sampling in staging and verify trace counts change as intended while metrics continue unaffected.
+- Ensure canary traces are sampled or alerts account for sampling.
+- Verify modules scheduled to be idle do not fire false "missing span" alerts.
+- Verify datasource/query failures have dedicated alerts rather than being mistaken for zero telemetry.
 
-### 13.4. Kiểm tra notification
+### 13.4. Testing Notifications
 
-Gửi alert mẫu cho từng severity, xác nhận:
+Send sample alerts for each severity and confirm:
 
-- Notification đến đúng nhóm trực.
-- Nội dung có service, environment, signal, thời điểm và link dashboard/runbook.
-- Alert cùng nguyên nhân được group đúng.
-- Inhibition không che mất critical alert.
-- Recovery/resolved notification hoạt động theo chính sách.
+- Notifications reach the right on-call group.
+- Content includes service, environment, signal, timestamp, and dashboard/runbook links.
+- Alerts sharing a root cause group properly.
+- Inhibition does not suppress critical alerts.
+- Recovery/resolved notifications behave according to policy.
 
-## 14. Checklist production
+## 14. Production Checklist
 
-1. **Tách signal:** có health/alert riêng cho metrics, traces và logs.
-2. **Giám sát source:** ứng dụng còn tạo observation, meter và log record.
-3. **Giám sát scrape:** Prometheus target health và freshness được kiểm tra.
-4. **Giám sát collector:** receiver accepted/refused, processor drop, exporter sent/failed và queue.
-5. **Giám sát backend:** ingestion, rejection, storage, query và indexing delay.
-6. **Có end-to-end canary:** xác nhận record mới truy vấn được ở backend.
-7. **Hiểu sampling:** không coi intentional sampling là export failure; canary trace phải được sample chắc chắn.
-8. **Theo dõi module:** module-entry spans và event metrics có schema/tag ổn định.
-9. **Phân biệt event reliability:** Event Publication Registry không thay collector export health.
-10. **Đặt severity và `for`:** theo SLO, thời gian chịu đựng và mức ảnh hưởng.
-11. **Giảm alert noise:** grouping, inhibition, no-data handling và traffic floor.
-12. **Bảo vệ endpoint:** Actuator, collector metrics, Grafana và backend chỉ mở cho đối tượng cần thiết.
-13. **Kiểm thử:** validate rule, query thật, diễn tập exporter/collector/backend failure trong staging.
-14. **Runbook:** mỗi alert có owner, bước kiểm tra, cách xác nhận phục hồi và escalation path.
+1. **Separate signals:** maintain distinct health/alerts for metrics, traces, and logs.
+2. **Monitor the source:** verify applications still generate observations, meters, and log records.
+3. **Monitor scraping:** track Prometheus target health and freshness.
+4. **Monitor the collector:** track receiver accepted/refused, processor drops, exporter sent/failed, and queues.
+5. **Monitor the backend:** track ingestion, rejections, storage, queries, and indexing delay.
+6. **Maintain end-to-end canaries:** confirm new records are queryable in the backend.
+7. **Account for sampling:** do not treat intentional sampling as export failure; deterministically sample canary traces.
+8. **Track modules:** ensure module-entry spans and event metrics have stable schemas/tags.
+9. **Separate event reliability:** Event Publication Registry does not replace collector export health.
+10. **Set severity and `for`:** base on SLOs, tolerance windows, and impact.
+11. **Reduce alert noise:** apply grouping, inhibition, no-data handling, and traffic floors.
+12. **Secure endpoints:** restrict Actuator, collector metrics, Grafana, and backends to authorized consumers.
+13. **Test thoroughly:** validate rules, run real queries, and rehearse exporter/collector/backend failures in staging.
+14. **Maintain runbooks:** every alert has an owner, verification steps, recovery confirmation, and escalation path.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài 1 — Phát hiện Prometheus scrape failure
+### Exercise 1 — Detecting Prometheus Scrape Failures
 
-Cấu hình Prometheus scrape `/actuator/prometheus`. Tạo alert khi `up` bằng 0 trong hai phút. Trong môi trường test, đổi target port sai và quan sát trạng thái alert, sau đó khôi phục.
+Configure Prometheus to scrape `/actuator/prometheus`. Create an alert when `up` equals 0 for two minutes. In a test environment, point to an invalid target port, observe alert state transitions, and then restore it.
 
-### Bài 2 — Theo dõi Collector exporter
+### Exercise 2 — Monitoring Collector Exporters
 
-Bật internal metrics cho OpenTelemetry Collector. Xác nhận metric sent/failed spans thực tế. Tạo truy vấn phát hiện send failure và queue utilization; ghi lại label/version cụ thể của môi trường.
+Enable internal metrics for OpenTelemetry Collector. Confirm actual sent/failed span metrics. Write queries to detect send failures and queue utilization; document exact environment-specific labels and versions.
 
-### Bài 3 — Synthetic trace canary
+### Exercise 3 — Synthetic Trace Canary
 
-Tạo span canary mỗi phút, bảo đảm span được sample và export. Viết verifier tìm trace mới ở backend, sau đó cập nhật `telemetry_canary_last_success_timestamp_seconds`. Tạm dừng collector trong staging và xác nhận alert stale.
+Emit a canary span every minute, ensuring it is sampled and exported. Write a verifier that searches the tracing backend for new traces and updates `telemetry_canary_last_success_timestamp_seconds`. Pause the collector in staging and confirm the stale alert fires.
 
-### Bài 4 — Phân biệt ba signal
+### Exercise 4 — Distinguishing the Three Signals
 
-Tạo ba tình huống độc lập: Prometheus không scrape được metrics, OTLP trace exporter không gửi được và log agent dừng. Xác nhận chỉ alert tương ứng phát ra và runbook chỉ đúng tầng.
+Create three independent failure scenarios: Prometheus cannot scrape metrics, OTLP trace exporter fails to send, and the log agent stops. Confirm only the matching alert fires and the runbook points to the right layer.
 
-### Bài 5 — Event metrics và listener
+### Exercise 5 — Event Metrics and Listeners
 
-Phát `OrderPlaced`, quan sát `module.events.published`, sau đó làm listener thất bại trong môi trường test. Đối chiếu counter publication với Event Publication Registry và outcome metric. Giải thích vì sao chúng không thể thay thế nhau.
+Publish `OrderPlaced`, observe `module.events.published`, then make the listener fail in a test environment. Compare the publication counter with Event Publication Registry state and outcome metrics. Explain why they cannot substitute for each other.
 
-### Bài 6 — Alert noise và no traffic
+### Exercise 6 — Alert Noise and No Traffic
 
-Tạo khoảng thời gian không có request nhưng scrape vẫn thành công. Kiểm tra rule missing HTTP metric không báo lỗi giả. Sau đó tắt canary pipeline để xác nhận alert freshness vẫn phát hiện mất telemetry.
+Create a period with zero requests while scrapes still succeed. Verify missing HTTP metric rules do not fire false errors. Then shut down the canary pipeline to confirm freshness alerts still catch telemetry loss.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Vì sao không thể dùng một alert chung cho metrics, traces và logs?
+**Q1.** Why can't a single generic alert cover metrics, traces, and logs?
 
-**Đáp án:** Ba tín hiệu có nguồn, giao thức và pipeline export khác nhau. Một pipeline có thể lỗi trong khi hai pipeline còn lại hoạt động.
+**A:** The three signals have different sources, protocols, and export pipelines. One pipeline can fail while the other two keep working.
 
-**Câu 2.** `up=0` có nghĩa ứng dụng đã dừng không?
+**Q2.** Does `up=0` mean the application has stopped?
 
-**Đáp án:** Không nhất thiết. Prometheus không scrape được target; nguyên nhân có thể là mạng, endpoint, authentication, TLS hoặc ứng dụng.
+**A:** Not necessarily. Prometheus failed to scrape the target; causes can include network, endpoint, authentication, TLS, or the application itself.
 
-**Câu 3.** Vì sao cần synthetic canary?
+**Q3.** Why are synthetic canaries needed?
 
-**Đáp án:** Internal metrics cho biết collector đang chạy, nhưng canary xác nhận một record thực sự đi từ nguồn tới backend và có thể truy vấn.
+**A:** Internal metrics show the collector is running, while a canary confirms an actual record travels from source to backend and becomes queryable.
 
-**Câu 4.** Không thấy trace có luôn là exporter failure không?
+**Q4.** Are missing traces always an exporter failure?
 
-**Đáp án:** Không. Trace có thể bị sampling loại, instrumentation không tạo span, context bị mất hoặc backend query sai.
+**A:** No. Traces may be dropped by sampling, instrumentation may not create spans, context may be lost, or backend queries may be wrong.
 
-**Câu 5.** `module.events.published` có chứng minh listener xử lý thành công không?
+**Q5.** Does `module.events.published` prove listeners processed events successfully?
 
-**Đáp án:** Không. Counter phản ánh publication; cần trạng thái Event Publication Registry hoặc outcome metric để đánh giá listener.
+**A:** No. That counter reflects publication; evaluating listeners requires Event Publication Registry status or outcome metrics.
 
-**Câu 6.** Khi exporter queue tăng liên tục, nên kiểm tra gì?
+**Q6.** When the exporter queue grows continuously, what should you inspect?
 
-**Đáp án:** Backend latency/availability, network, retry, exporter capacity và tốc độ ingest so với tốc độ nhận telemetry.
+**A:** Backend latency/availability, network, retries, exporter capacity, and ingestion throughput versus incoming telemetry rate.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): expose và bảo vệ management endpoints.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics và Prometheus integration.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, bridge, sampling và exporter.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight Starter, module-entry spans và event metrics.
-- [OpenTelemetry Collector — Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/): cấu hình và quan sát metrics/logs nội bộ Collector.
-- [OpenTelemetry Collector — Troubleshooting](https://opentelemetry.io/docs/collector/troubleshooting/): chẩn đoán receiver, processor, exporter và pipeline.
-- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): định nghĩa alert rules, labels và annotations.
-- [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/): grouping, routing, inhibition và notification.
-- [Grafana — Alerting](https://grafana.com/docs/grafana/latest/alerting/): quản lý alert rules, contact points và notification policies.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing management endpoints.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer metrics and Prometheus integration.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, bridges, sampling, and exporters.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Insight Starter, module-entry spans, and event metrics.
+- [OpenTelemetry Collector — Internal Telemetry](https://opentelemetry.io/docs/collector/internal-telemetry/): configuring and observing internal Collector metrics and logs.
+- [OpenTelemetry Collector — Troubleshooting](https://opentelemetry.io/docs/collector/troubleshooting/): diagnosing receivers, processors, exporters, and pipelines.
+- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): defining alert rules, labels, and annotations.
+- [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/): grouping, routing, inhibition, and notifications.
+- [Grafana — Alerting](https://grafana.com/docs/grafana/latest/alerting/): managing alert rules, contact points, and notification policies.
 
-**Ghi nhớ:** muốn biết telemetry có được export hay không, hãy kiểm tra từng chặng của từng signal: ứng dụng tạo dữ liệu, exporter/scrape gửi đi, collector nhận và xử lý, backend ingest và truy vấn. Dùng internal metrics để khoanh vùng, synthetic canary để xác nhận end-to-end, và runbook để phân biệt lỗi pipeline với sampling hoặc no traffic. Module graph, event publication metrics và Event Publication Registry cung cấp ngữ cảnh Spring Modulith; chúng không thay thế health monitoring của telemetry pipeline.
+**Key Takeaway:** To know whether telemetry is being exported, inspect each stage of each signal: the application creates data, the exporter/scrape sends it, the collector receives and processes it, and the backend ingests and queries it. Use internal metrics to isolate issues, synthetic canaries to confirm end-to-end delivery, and runbooks to distinguish pipeline failures from sampling or zero traffic. The module graph, event publication metrics, and Event Publication Registry provide Spring Modulith context; they do not replace telemetry pipeline health monitoring.

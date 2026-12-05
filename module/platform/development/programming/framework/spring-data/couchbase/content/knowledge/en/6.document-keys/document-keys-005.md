@@ -1,25 +1,25 @@
-# @GeneratedValue và lựa chọn chiến lược sinh khóa trong Spring Data Couchbase
+# `@GeneratedValue` and Choosing a Key Generation Strategy in Spring Data Couchbase
 
-## 1. Vì sao việc sinh khóa cần được thiết kế ngay từ đầu?
+## 1. Why Should Key Generation Be Designed Upfront?
 
-Couchbase dùng **document ID (document key)** để xác định một document trong **collection**. Spring Data Couchbase ánh xạ ID này thông qua thuộc tính gắn `@Id`, cho phép đọc một document đã biết khóa bằng `CouchbaseRepository.findById(id)` hoặc các thao tác KV tương ứng của `CouchbaseTemplate` và Couchbase Java SDK.
+Couchbase uses a **document ID (document key)** to identify a document within a **collection**. Spring Data Couchbase maps this ID via the `@Id` property, enabling reads of a document with a known key using `CouchbaseRepository.findById(id)` or the corresponding KV operations on `CouchbaseTemplate` and the Couchbase Java SDK.
 
-Khi tạo document mới, ứng dụng phải giải quyết câu hỏi: **Ai cấp ID, cấp vào lúc nào, và làm thế nào để lần xử lý lại cùng một yêu cầu tiếp tục dùng đúng ID?**
+When creating a new document, the application must answer: **Who issues the ID, when is it issued, and how does reprocessing the same request reuse the exact same ID?**
 
-Spring Data Couchbase có annotation **`@GeneratedValue`** để sinh document ID trong quá trình ánh xạ/lưu entity. Tuy nhiên, ứng dụng cũng có thể **tự tạo ID** từ UUID hoặc thuộc tính nghiệp vụ rồi gán cho `@Id`. Việc chọn cách nào phụ thuộc vào khả năng biết trước khóa, độ ổn định của định danh, dữ liệu đa tenant, quy tắc chống trùng và idempotency.
+Spring Data Couchbase provides the **`@GeneratedValue`** annotation to generate document IDs during entity mapping/saving. However, the application can also **construct IDs itself** from UUIDs or business attributes and assign them to `@Id`. Choosing between these depends on key predictability, identifier stability, multi-tenant data, duplicate prevention rules, and idempotency.
 
-Ví dụ nền tảng học tập có hai thực thể:
+For example, a learning platform has two entities:
 
-- **CourseProgress:** mỗi tenant có đúng một tiến độ tổng hợp cho một cặp `learnerId + courseId`. Khóa có thể xác định trực tiếp từ các thuộc tính cố định.
-- **Enrollment:** một học viên có thể đăng ký cùng khóa học nhiều lần. Mỗi lần đăng ký là một thực thể mới, cần định danh riêng và thường nên được cấp UUID một lần khi tiếp nhận yêu cầu.
+- **CourseProgress:** each tenant has exactly one aggregate progress record per `learnerId + courseId` pair. The key can be derived directly from immutable attributes.
+- **Enrollment:** a learner can enroll in the same course multiple times. Each enrollment is a new entity, needs its own identifier, and should generally receive a UUID once when the request is accepted.
 
-Hai tình huống này đòi hỏi hai cách tạo khóa khác nhau dù đều được lưu bằng Spring Data Couchbase.
+These two scenarios call for different key generation strategies even though both are persisted with Spring Data Couchbase.
 
-## 2. Hiểu đúng `@GeneratedValue` của Couchbase
+## 2. Understanding Couchbase's `@GeneratedValue`
 
-### 2.1. Annotation và hai chiến lược có sẵn
+### 2.1. Annotations and the Two Built-in Strategies
 
-Với Spring Data Couchbase, các import liên quan là:
+In Spring Data Couchbase, the relevant imports are:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -31,16 +31,16 @@ import org.springframework.data.couchbase.core.mapping.id.IdPrefix;
 import org.springframework.data.couchbase.core.mapping.id.IdSuffix;
 ```
 
-Lưu ý: `@GeneratedValue` ở đây thuộc package **`org.springframework.data.couchbase.core.mapping.id`**, không phải `jakarta.persistence.GeneratedValue` của JPA. Hai annotation này có hợp đồng khác nhau.
+Note: `@GeneratedValue` here belongs to package **`org.springframework.data.couchbase.core.mapping.id`**, not JPA's `jakarta.persistence.GeneratedValue`. Those two annotations have different contracts.
 
-Trong API Spring Data Couchbase, enum `GenerationStrategy` có hai giá trị:
+In the Spring Data Couchbase API, the `GenerationStrategy` enum has two values:
 
-| Chiến lược | Cách hoạt động | Trường hợp phù hợp |
+| Strategy | How it works | Suitable use cases |
 | --- | --- | --- |
-| `USE_ATTRIBUTES` | Ghép các giá trị được chú thích `@IdAttribute` cùng prefix/suffix được khai báo trên entity | Khóa nghiệp vụ hoặc khóa ghép có các thành phần ổn định |
-| `UNIQUE` | Dùng bộ sinh UUID của framework | Minh họa và dựng dữ liệu thử nghiệm; với nghiệp vụ sản xuất nên cân nhắc cấp ID rõ ràng |
+| `USE_ATTRIBUTES` | Concatenates values annotated with `@IdAttribute` along with prefix/suffix declared on the entity | Business keys or composite keys with stable components |
+| `UNIQUE` | Uses the framework's UUID generator | Examples and test data scaffolding; for production logic, consider explicit ID issuance |
 
-**Mặc định của `@GeneratedValue` là `USE_ATTRIBUTES`** và **dấu phân cách mặc định là dấu chấm `.`**. Có thể đổi qua tham số `delimiter`, ví dụ:
+**The default for `@GeneratedValue` is `USE_ATTRIBUTES`** and **the default delimiter is a period `.`**. You can change it via the `delimiter` attribute, for example:
 
 ```java
 @Id
@@ -49,44 +49,44 @@ Trong API Spring Data Couchbase, enum `GenerationStrategy` có hai giá trị:
 private String id;
 ```
 
-Tài liệu chính thức nêu rõ: **nếu giá trị ID đã có, framework bỏ qua việc sinh ID tự động**. Quy tắc này rất quan trọng khi cập nhật entity đã tồn tại hoặc khi caller chủ động cung cấp khóa.
+The official documentation makes clear: **if an ID value is already present, the framework skips automatic ID generation**. This rule is critical when updating an existing entity or when the caller explicitly supplies a key.
 
-### 2.2. Ba annotation tạo thành phần khóa
+### 2.2. Three Annotations That Build Key Components
 
-- `@IdPrefix(order = n)`: đánh dấu giá trị tham gia phần **tiền tố**.
-- `@IdAttribute(order = n)`: đánh dấu thuộc tính tham gia phần **định danh chính**.
-- `@IdSuffix(order = n)`: đánh dấu giá trị tham gia phần **hậu tố**.
+- `@IdPrefix(order = n)`: marks a value contributing to the **prefix** segment.
+- `@IdAttribute(order = n)`: marks an attribute contributing to the **primary identifier** segment.
+- `@IdSuffix(order = n)`: marks a value contributing to the **suffix** segment.
 
-Tham số `order` chỉ thứ tự kết hợp các thành phần. Mặc định mỗi annotation có `order = 0`. Khi dùng nhiều prefix hoặc nhiều thành phần cùng nhóm, cần chỉ định thứ tự **không trùng nhau**. Theo tài liệu Spring Data Couchbase, nhiều prefix không khai báo thứ tự riêng có nguy cơ **ghi đè giá trị trước đó** khi xây dựng khóa.
+The `order` parameter defines the assembly order of components. By default each annotation has `order = 0`. When using multiple prefixes or multiple components in the same group, specify **distinct** order values. According to the Spring Data Couchbase documentation, multiple prefixes without explicit distinct order values risk **overwriting earlier values** when building the key.
 
-Các giá trị prefix và suffix dùng để tạo key **không được persist như trường dữ liệu JSON** chỉ nhờ vai trò prefix/suffix. Nếu nghiệp vụ cần truy vấn theo `tenantId`, `docType` hoặc nguồn dữ liệu, hãy giữ các trường đó trong body document bằng thuộc tính được ánh xạ phù hợp, thay vì coi ID có chứa chuỗi ấy là đủ.
+Prefix and suffix values used to construct the key are **not persisted as JSON data fields** merely because of their prefix/suffix role. If business logic needs to query by `tenantId`, `docType`, or data source, keep those fields in the document body using properly mapped properties rather than assuming having them in the ID string is enough.
 
-### 2.3. Quy trình sinh khóa
+### 2.3. Key Generation Flow
 
 ```mermaid
 flowchart TD
-    A["Service gọi thao tác lưu entity"] --> B{"Trường @Id đã có giá trị?"}
-    B -->|Có| C["Dùng ID hiện có; bỏ qua sinh tự động"]
-    B -->|Không| D{"@GeneratedValue chọn chiến lược nào?"}
-    D -->|USE_ATTRIBUTES| E["Ghép prefix, IdAttribute, suffix theo thứ tự và delimiter"]
-    D -->|UNIQUE| F["Sinh khóa bằng UUID"]
-    E --> G["Nhận document ID"]
+    A["Service invokes entity save operation"] --> B{"Does @Id field already have a value?"}
+    B -->|Yes| C["Use existing ID; skip auto-generation"]
+    B -->|No| D{"Which strategy does @GeneratedValue select?"}
+    D -->|USE_ATTRIBUTES| E["Assemble prefix, IdAttribute, and suffix by order and delimiter"]
+    D -->|UNIQUE| F["Generate key with UUID"]
+    E --> G["Obtain document ID"]
     F --> G
     C --> G
-    G --> H["Tiếp tục thao tác lưu vào collection"]
+    G --> H["Proceed to save operation in collection"]
 ```
 
-`@GeneratedValue` là cơ chế xác định **khóa document**, không tự quyết định collection, chỉ mục, TTL, CAS, transaction hay phân quyền. Nó cũng không thay thế quy tắc xử lý trùng khóa trong các lệnh tạo mới chạy đồng thời.
+`@GeneratedValue` is a mechanism for determining the **document key**; it does not determine the collection, indexes, TTL, CAS, transactions, or authorization. Nor does it replace duplicate-key handling rules for concurrent create commands.
 
-## 3. `USE_ATTRIBUTES`: tạo khóa từ thuộc tính entity
+## 3. `USE_ATTRIBUTES`: Building Keys from Entity Attributes
 
-Giả sử hệ thống quy định một tiến độ tổng hợp cho mỗi bộ ba `tenantId + learnerId + courseId`. Một khóa có thể là:
+Suppose the system defines one aggregate progress document per `tenantId + learnerId + courseId` triple. A key might look like:
 
 ```text
 progress::acme::learner-17::course-42
 ```
 
-Với `USE_ATTRIBUTES`, có thể mô tả các thành phần này ngay trên entity:
+With `USE_ATTRIBUTES`, you can declare these components directly on the entity:
 
 ```java
 import java.time.Instant;
@@ -139,15 +139,15 @@ public class CourseProgressDocument {
 }
 ```
 
-Trong ví dụ, khi `id` chưa có giá trị, framework xây dựng khóa từ prefix `progress` và ba thuộc tính theo thứ tự đã khai báo. Trường `docType` tách biệt với prefix để truy vấn, phân loại và lập chỉ mục. Kết quả dự kiến theo quy ước `delimiter = "::"` là:
+In this example, when `id` is unset, the framework constructs the key from prefix `progress` and the three attributes in the declared order. The `docType` field is kept separate from the prefix for querying, classification, and indexing. The expected key under `delimiter = "::"` is:
 
 ```text
 progress::acme::learner-17::course-42
 ```
 
-**Giả định bắt buộc:** các giá trị `tenantId`, `learnerId`, `courseId` đã chuẩn hóa, không chứa `::` và không thay đổi trong vòng đời định danh của tiến độ. `@GeneratedValue` không tự kiểm tra các điều kiện nghiệp vụ đó.
+**Required assumption:** `tenantId`, `learnerId`, and `courseId` are already normalized, do not contain `::`, and do not change over the identity lifecycle of the progress record. `@GeneratedValue` does not validate those business constraints on its own.
 
-### 3.1. Repository và lần lưu đầu tiên
+### 3.1. Repository and First Save
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -164,15 +164,15 @@ CourseProgressDocument progress =
 CourseProgressDocument saved = progressRepository.save(progress);
 String generatedKey = saved.getId();
 
-// Đường đọc về sau sử dụng ID chính xác đã được tạo.
+// Subsequent reads use the exact generated ID.
 var sameProgress = progressRepository.findById(generatedKey);
 ```
 
-Ví dụ giả định `progressRepository` là repository đã được cấu hình đúng collection. `save` minh họa quá trình ánh xạ và lưu, **không nên xem là cam kết insert-if-absent cho mọi trường hợp**. Nếu use case đòi hỏi chỉ một lời gọi tạo mới được phép thành công, hãy chọn thao tác ghi có điều kiện tồn tại và xử lý cạnh tranh (phần 7).
+This example assumes `progressRepository` is configured for the right collection. `save` illustrates mapping and persistence, and **should not be treated as an insert-if-absent guarantee in all cases**. If a use case requires only one creation call to succeed, choose an existence-checked write operation and handle contention (Section 7).
 
-### 3.2. Dùng `@IdSuffix` có hợp lý không?
+### 3.2. When Does `@IdSuffix` Make Sense?
 
-Có thể bổ sung hậu tố nếu nó thực sự thuộc **định danh bất biến**. Ví dụ một loại document có hai biến thể được quản lý độc lập, và biến thể được biết ngay lúc đọc:
+You can add a suffix if it genuinely belongs to the **immutable identity**. For instance, a document type has two independently managed variants, and the variant is known immediately at read time:
 
 ```java
 @Id
@@ -193,29 +193,29 @@ private String reportId;
 private String stableVariant;
 ```
 
-Hãy xác nhận biến thể có được phép đổi sau khi tạo không. Nếu `stableVariant` là `draft`/`published` hoặc `status` có thể thay đổi, dùng nó trong document key sẽ gây việc đổi ID khi chuyển trạng thái. Với dữ liệu đổi thường xuyên, lưu trong body thay vì ghép vào key.
+Confirm whether the variant can ever change after creation. If `stableVariant` is `draft`/`published` or a mutable `status`, putting it in the document key will force an ID change on state transitions. For frequently changing data, store it in the body rather than the key.
 
-### 3.3. Phân cách và va chạm
+### 3.3. Delimiters and Collisions
 
-Dấu phân cách chỉ có ích khi không nhập nhằng. Ví dụ với `::`:
+A delimiter only helps when it is unambiguous. For example, with `::`:
 
 ```text
 ["progress", "a::b", "c"] -> progress::a::b::c
 ["progress", "a", "b::c"] -> progress::a::b::c
 ```
 
-Hai bộ thành phần khác nhau có thể cho cùng chuỗi. Cách phòng tránh gồm:
+Two different component tuples can yield the same string. Mitigations include:
 
-1. Chỉ cho phép bộ ký tự định danh nội bộ cố định (ví dụ chữ, số, dấu gạch nối) và từ chối `:` khi dùng `::`.
-2. Hoặc encode từng thành phần bằng quy ước không nhập nhằng và được áp dụng thống nhất bởi mọi service.
-3. Kiểm tra độ dài **toàn bộ ID theo byte UTF-8**; Couchbase có giới hạn **250 byte**.
-4. Không cắt bớt key hoặc tự lower-case mã có phân biệt chữ hoa/chữ thường để “sửa” input không hợp lệ.
+1. Restricting internal identifiers to a fixed safe character set (for example, letters, digits, hyphens) and rejecting `:` when using `::`.
+2. Or encoding each component with an unambiguous convention applied uniformly across every service.
+3. Checking the **full ID length in UTF-8 bytes**; Couchbase has a **250-byte** limit.
+4. Never truncating keys or automatically lowercasing case-sensitive codes to "fix" invalid input.
 
-`USE_ATTRIBUTES` phù hợp nhất khi các thành phần có sẵn lúc đọc, ổn định, có thể chuẩn hóa và xác định duy nhất một document.
+`USE_ATTRIBUTES` works best when components are available at read time, stable, normalizable, and uniquely identify a single document.
 
-## 4. `UNIQUE`: framework tự sinh khóa bằng UUID
+## 4. `UNIQUE`: Framework-Generated UUID Keys
 
-Chiến lược thứ hai là:
+The second strategy is:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -248,34 +248,34 @@ public class DemoEnrollmentDocument {
 }
 ```
 
-Khi tạo entity mới với `id == null` và lưu qua cơ chế Spring Data, framework có thể sinh một key dựa trên UUID. Đây là cách ít cấu hình cho tình huống **không có khóa tự nhiên**.
+When creating a new entity with `id == null` and saving via Spring Data, the framework can generate a UUID-based key. This is a low-configuration way to handle scenarios **with no natural key**.
 
-**Điểm cần chú ý:** tài liệu tham khảo Spring Data Couchbase mô tả `UNIQUE` và ghi rõ cơ chế này **chỉ được khuyến nghị cho việc dựng dữ liệu kiểm thử (test scaffolding)**. Với nghiệp vụ sản xuất có retry, giao dịch hoặc quan hệ giữa document, nên cân nhắc chủ động cấp và giữ ID trước khi thực hiện ghi, để caller và các service khác biết định danh ngay từ đầu.
+**Important note:** the Spring Data Couchbase reference documentation describes `UNIQUE` and explicitly states that this mechanism is **only recommended for test scaffolding**. For production workflows involving retries, transactions, or cross-document references, consider issuing and persisting the ID explicitly before writing so callers and other services know the identifier from the start.
 
-Đừng suy diễn rằng `UNIQUE` tương đương:
+Do not assume `UNIQUE` is equivalent to:
 
-- Cơ chế cấp dãy số tự tăng của JPA hoặc một `SEQUENCE` trên Couchbase.
-- Ràng buộc unique theo email, mã đơn hay mã người dùng.
-- Giao thức idempotency: mỗi lần tạo entity mới với `id` rỗng có thể dẫn đến một ID khác.
-- Việc tạo chỉ mục SQL++ cho tìm kiếm theo nội dung.
+- JPA's auto-increment sequence allocation or a `SEQUENCE` in Couchbase.
+- A unique constraint on email, order code, or user code.
+- An idempotency protocol: creating a new entity with a blank `id` each time can yield a different ID.
+- Creating a SQL++ index for content searches.
 
-UUID giảm khả năng trùng ngẫu nhiên nhưng không thay thế thao tác ghi chống ghi đè hay kiểm tra yêu cầu trùng lặp.
+A UUID reduces random collision probability, but does not replace overwrite-preventing writes or duplicate-request checks.
 
-## 5. So sánh hai chiến lược với ID do ứng dụng tự cấp
+## 5. Comparing Both Strategies with Application-Issued IDs
 
-Ngoài hai lựa chọn của `@GeneratedValue`, ứng dụng hoàn toàn có thể không dùng annotation này và **gán trực tiếp chuỗi ID** lên trường `@Id`.
+Beyond the two `@GeneratedValue` options, an application can omit the annotation entirely and **assign the ID string directly** to the `@Id` field.
 
-| Phương án | Nguồn document ID | Ưu điểm | Rủi ro/đánh đổi |
+| Option | Document ID source | Advantages | Risks / trade-offs |
 | --- | --- | --- | --- |
-| `@GeneratedValue(USE_ATTRIBUTES)` | Thuộc tính và prefix/suffix từ entity | Không phải ghép key thủ công ở từng service | Phải chuẩn hóa và đảm bảo tính ổn định của các thành phần |
-| `@GeneratedValue(UNIQUE)` | UUID do framework tạo | Tiện cho ví dụ và dữ liệu thử nghiệm | Cần kiểm soát ID và retry; tài liệu chỉ khuyến nghị cho test scaffolding |
-| `@Id` gán thủ công từ UUID | UUID cấp một lần ở tầng use case | Có thể trả ID trước khi ghi, tái sử dụng qua retry | Phải quản lý vòng đời ID/idempotency rõ ràng |
-| `@Id` gán thủ công từ mã nghiệp vụ | Mã bất biến đã chuẩn hóa | API có mã có thể tạo key để KV lookup | Mã đổi hoặc tái sử dụng sẽ làm yếu hợp đồng định danh |
-| `@Id` gán thủ công từ key ghép | Nhiều thành phần cố định | Linh hoạt với namespace tenant và prefix | Cần codec/escape và kiểm thử tránh va chạm |
+| `@GeneratedValue(USE_ATTRIBUTES)` | Entity attributes and prefix/suffix | No manual key concatenation in every service | Must normalize and ensure component stability |
+| `@GeneratedValue(UNIQUE)` | Framework-generated UUID | Convenient for demos and test data | Harder to control IDs and retries; docs recommend for test scaffolding only |
+| Manually assigned `@Id` from UUID | UUID issued once at use-case layer | Can return ID before writing, reuse across retries | Must explicitly manage ID lifecycle and idempotency |
+| Manually assigned `@Id` from business code | Normalized immutable code | APIs with the code can compute key for KV lookup | Code changes or reuse weaken the identity contract |
+| Manually assigned `@Id` from composite key | Multiple fixed components | Flexible with tenant namespaces and prefixes | Requires codec/escaping and collision tests |
 
-**Lựa chọn dựa trên đường truy cập:** một giỏ hàng hiện tại của khách có thể dùng khóa xác định `cart::<tenantId>::<customerId>`; mỗi lần thanh toán hoặc mỗi lần đăng ký mới cần ID riêng. Không nên dùng `UNIQUE` chỉ vì “tự động” nếu ứng dụng cần tái tạo key từ `tenantId + customerId` khi đọc.
+**Choose based on access path:** a customer's current cart can use the deterministic key `cart::<tenantId>::<customerId>`; each payment or new enrollment needs its own ID. Do not pick `UNIQUE` just because it is "automatic" if the application needs to reconstruct the key from `tenantId + customerId` on reads.
 
-### 5.1. Cấp UUID tường minh trong use case
+### 5.1. Issuing UUIDs Explicitly in the Use Case
 
 ```java
 import java.util.Objects;
@@ -288,14 +288,14 @@ public final class EnrollmentKeys {
         Objects.requireNonNull(enrollmentId, "enrollmentId");
         if (tenantId == null ||
             !tenantId.matches("[a-z0-9][a-z0-9-]{0,39}")) {
-            throw new IllegalArgumentException("tenantId không hợp lệ");
+            throw new IllegalArgumentException("Invalid tenantId");
         }
         return "enrollment::" + tenantId + "::" + enrollmentId;
     }
 }
 ```
 
-Entity khi ứng dụng tự cấp ID:
+Entity when the application supplies the ID:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -304,7 +304,7 @@ import org.springframework.data.couchbase.core.mapping.Document;
 @Document
 public class EnrollmentDocument {
     @Id
-    private String id; // Không cần @GeneratedValue.
+    private String id; // @GeneratedValue not needed.
 
     private String tenantId;
     private String learnerId;
@@ -324,7 +324,7 @@ public class EnrollmentDocument {
 }
 ```
 
-Service nhận UUID đã cấp trong một ngữ cảnh yêu cầu:
+The service receives the UUID issued within a request context:
 
 ```java
 public EnrollmentDocument newEnrollment(
@@ -340,45 +340,45 @@ public EnrollmentDocument newEnrollment(
 }
 ```
 
-Ưu điểm của cách này: khi request được gửi lại sau timeout, tầng điều phối có thể **truyền lại đúng `enrollmentId`**. Nếu cần tự sinh UUID ở server, server phải gắn ID ấy với một idempotency key ổn định trước khi chạy các bước có thể bị lặp, chứ không sinh UUID mới trên mỗi lần retry.
+Advantage of this approach: when a request is retried after a timeout, the orchestration layer can **pass the exact same `enrollmentId` again**. If the server must generate the UUID itself, the server should bind that ID to a stable idempotency key before executing repeatable steps, rather than generating a fresh UUID on each retry.
 
-### 5.2. Tránh hiểu nhầm về JPA
+### 5.2. Avoiding JPA Confusion
 
-Không dùng các thuộc tính JPA như:
+Do not use JPA annotations such as:
 
 ```java
-// Ví dụ KHÔNG áp dụng để sinh Couchbase document ID.
+// Example NOT applicable to generating Couchbase document IDs.
 @jakarta.persistence.GeneratedValue(
         strategy = jakarta.persistence.GenerationType.IDENTITY)
 ```
 
-Couchbase không có bảng quan hệ với cột tự tăng theo cách trên. Với Spring Data Couchbase, `GenerationStrategy` cho `@GeneratedValue` là enum của **chính Spring Data Couchbase**, gồm `USE_ATTRIBUTES` và `UNIQUE`. Nếu một dự án dùng cả JPA và Couchbase, hãy kiểm tra đúng import tại nơi khai báo entity.
+Couchbase does not have relational tables with auto-incrementing columns like that. With Spring Data Couchbase, `GenerationStrategy` for `@GeneratedValue` is **Spring Data Couchbase's own enum**, consisting of `USE_ATTRIBUTES` and `UNIQUE`. If a project uses both JPA and Couchbase, verify the exact imports on every entity declaration.
 
-## 6. Tạo ID tự động và cập nhật entity đã tồn tại
+## 6. Auto-Generated IDs and Updating Existing Entities
 
-Giả sử một document được tải từ repository:
+Suppose a document is loaded from a repository:
 
 ```java
 CourseProgressDocument progress =
         progressRepository.findById(existingId).orElseThrow();
 
-// Thay đổi nội dung tiến độ...
+// Modify progress fields...
 progressRepository.save(progress);
 ```
 
-Trong trường hợp bình thường, entity đã có `@Id`; cơ chế sinh tự động không cần tạo key mới. Đó là lý do **không nên chủ động đặt `id = null` khi cập nhật**. Một lần lưu lại entity thiếu ID có thể bị xem là tạo entity khác hoặc dẫn đến lỗi ánh xạ, tùy chiến lược và tình huống.
+Under normal circumstances, the entity already has `@Id`; auto-generation does not need to create a new key. That is why **you must not set `id = null` when updating**. Saving an entity with a missing ID can be treated as creating another entity or cause mapping errors, depending on the strategy and situation.
 
-Khi dùng `USE_ATTRIBUTES`, tránh thay `tenantId`, `learnerId` hoặc `courseId` trong một entity đã tồn tại mà vẫn giữ key cũ: ID ở metadata và các trường trong body sẽ không còn phản ánh cùng một quy tắc. Nếu nghiệp vụ cần thay thành phần định danh, phải xem đó là **di chuyển sang ID khác** và xử lý tham chiếu, cache, sự kiện và các thao tác ghi liên quan.
+When using `USE_ATTRIBUTES`, avoid mutating `tenantId`, `learnerId`, or `courseId` on an existing entity while keeping the old key: the metadata ID and body fields would no longer reflect the same rule. If business logic requires changing an identifying component, treat it as **migrating to a different ID** and handle references, caches, events, and related writes.
 
-Tương tự, trường `@Version` phục vụ **kiểm soát cập nhật đồng thời bằng CAS**. CAS là giá trị phiên bản thay đổi theo lần ghi; không đưa vào document ID. TTL quy định thời hạn tồn tại của document, cũng không nên ghép vào key trừ khi chính thời điểm ấy được quy định là thành phần định danh bất biến.
+Similarly, `@Version` serves **CAS-based concurrent update control**. CAS is a version value that changes per write; never include it in the document ID. TTL governs document lifetime and should not be embedded in the key either unless that timestamp itself is defined as an immutable identity component.
 
-## 7. Chống trùng khóa và tạo mới trong môi trường đồng thời
+## 7. Preventing Key Collisions and Creating Under Concurrency
 
-Tạo key đúng là một phần của tính nhất quán; **thao tác ghi** mới quyết định có cho ghi đè document đã tồn tại hay không.
+Generating the right key is only part of consistency; **the write operation** determines whether an existing document can be overwritten.
 
-Ví dụ hai request cùng tạo tiến độ cho `acme + learner-17 + course-42`. Chiến lược `USE_ATTRIBUTES` làm cho cả hai request sinh **cùng một ID**. Đây là điều tốt vì chúng đang nhắm cùng một thực thể, nhưng để chỉ một request tạo được document mới, cần thao tác **insert-if-absent**.
+Suppose two requests concurrently create progress for `acme + learner-17 + course-42`. `USE_ATTRIBUTES` makes both requests produce **the same ID**. That is desirable because they target the same entity, yet to let only one request create the new document, you need an **insert-if-absent** operation.
 
-Couchbase Java SDK hỗ trợ `Collection.insert(key, value)`. Nếu key đã tồn tại, SDK báo `DocumentExistsException`:
+The Couchbase Java SDK provides `Collection.insert(key, value)`. If the key already exists, the SDK throws `DocumentExistsException`:
 
 ```java
 import com.couchbase.client.core.error.DocumentExistsException;
@@ -401,33 +401,33 @@ public void insertProgressIfAbsent(Collection collection,
         collection.insert(key, body);
     } catch (DocumentExistsException ex) {
         throw new IllegalStateException(
-                "Tiến độ đã tồn tại cho bộ khóa này", ex);
+                "Progress already exists for this key", ex);
     }
 }
 ```
 
-Đây là **ví dụ SDK độc lập** minh họa ngữ nghĩa insert. Khi kết hợp thao tác SDK trực tiếp với Spring Data, cần đảm bảo định dạng JSON, metadata kiểu entity và cách ánh xạ phù hợp. Không giả định body tối giản do SDK ghi luôn được mọi repository đọc được.
+This is a **standalone SDK example** illustrating insert semantics. When mixing direct SDK calls with Spring Data, keep JSON format, entity type metadata, and mapping consistent. Do not assume minimal bodies written via the SDK can be read by every repository.
 
-**Không dùng `existsById(key)` rồi `save(document)` như một ràng buộc duy nhất.** Hai request song song có thể cùng thấy “chưa tồn tại” trước khi một trong hai ghi. Cũng không nên coi `save` hoặc `upsert` là lựa chọn mặc định khi nghiệp vụ yêu cầu **chỉ tạo mới, không ghi đè**.
+**Do not use `existsById(key)` followed by `save(document)` as a uniqueness guarantee.** Two parallel requests can both observe "does not exist" before either writes. Nor should you treat `save` or `upsert` as the default when business logic requires **create-only, never overwrite**.
 
-Nếu API có idempotency, `DocumentExistsException` không đủ để kết luận đây là retry hợp lệ. Cần so sánh requestId hoặc hồ sơ kết quả đã lưu để phân biệt:
+If the API supports idempotency, `DocumentExistsException` alone is not enough to conclude this is a valid retry. Compare `requestId` or the saved outcome record to distinguish:
 
-- Cùng một yêu cầu chạy lại sau timeout: trả lại kết quả thích hợp.
-- Hai yêu cầu khác nhau tranh chấp cùng định danh: trả lỗi nghiệp vụ hoặc xử lý xung đột.
-- Hai entity khác nhau vô tình được ghép thành cùng key: xem lại chuẩn hóa, namespace và cấu trúc key.
+- Same request retried after a timeout: return the appropriate stored result.
+- Two distinct requests contending on the same identifier: return a business error or handle the conflict.
+- Two different entities accidentally collapsing to the same key: revisit normalization, namespaces, and key structure.
 
-Nếu document có TTL và đã hết hạn, cùng key có thể được tạo lại; unique theo key tại thời điểm ghi **không** có nghĩa ID chưa từng tồn tại trong lịch sử.
+If a document has a TTL and has expired, the same key can be created again; key uniqueness at write time does **not** mean the ID never existed in history.
 
-## 8. Tra cứu theo thuộc tính khi key không chứa dữ liệu tìm kiếm
+## 8. Looking Up by Attributes When the Key Lacks Search Fields
 
-Chiến lược `UNIQUE` hoặc ID UUID tự cấp tạo ra key mà client chưa chắc biết trước. Ví dụ document `Enrollment` có ID UUID nhưng màn hình cần liệt kê mọi lần đăng ký của một người học. Khi đó:
+The `UNIQUE` strategy or manually issued UUIDs produce keys that clients do not necessarily know beforehand. For example, an `Enrollment` document has a UUID ID, yet a screen needs to list all enrollments for a learner. In that case:
 
-- Lưu `tenantId`, `learnerId`, `courseId`, `createdAt` trong body.
-- Tạo chỉ mục SQL++ theo điều kiện tìm kiếm và sắp xếp thường dùng.
-- Dùng query có tham số để lấy danh sách và document ID.
+- Store `tenantId`, `learnerId`, `courseId`, and `createdAt` in the body.
+- Create a SQL++ index matching common filter and sort predicates.
+- Use a parameterized query to fetch the list and document IDs.
 
 ```sql
--- Các tên bucket/scope/collection chỉ mang tính minh họa.
+-- Bucket/scope/collection names are illustrative only.
 CREATE INDEX ix_enrollment_tenant_learner_created
 ON `learning`.`academy`.`enrollments`(
     tenantId, learnerId, createdAt DESC
@@ -446,105 +446,105 @@ ORDER BY e.createdAt DESC
 LIMIT 20;
 ```
 
-Trong hai câu SQL++ trên, các dấu ` quanh tên keyspace là dấu backtick hợp lệ của SQL++. Phải bind `$tenantId` và `$learnerId` qua API query thay vì nối trực tiếp chuỗi do client cung cấp. Document thực tế phải có `createdAt`, và index cần được kiểm tra bằng `EXPLAIN` cùng dữ liệu và tải thật.
+In both SQL++ statements above, the ` around keyspace names are valid SQL++ backticks. Bind `$tenantId` and `$learnerId` through the query API rather than concatenating client-supplied strings directly. Real documents must contain `createdAt`, and the index should be verified with `EXPLAIN` against realistic data and load.
 
-**Không có truy vấn KV theo wildcard prefix** chỉ nhờ key `enrollment::acme::*`. Trong Couchbase, KV lookup tối ưu cho **một ID chính xác**; SQL++ và chỉ mục xử lý danh sách, bộ lọc và sắp xếp.
+**There is no KV wildcard prefix query** just because keys look like `enrollment::acme::*`. In Couchbase, KV lookup is optimized for **one exact ID**; SQL++ and indexes handle lists, filters, and sorting.
 
-Với một document vừa được ghi, truy vấn qua chỉ mục và đọc KV theo ID có thể khác nhau về đặc tính nhất quán; chọn mức scan consistency phù hợp nếu cần đọc ngay bằng SQL++. Khi đã biết ID, truy cập KV thường là con đường đơn giản hơn.
+For a newly written document, indexed queries and KV reads by ID can differ in consistency behavior; choose an appropriate scan consistency level if immediate SQL++ reads are needed. When the ID is already known, KV access is usually the simpler path.
 
-## 9. Repository, `CouchbaseTemplate` và reactive: chọn nơi sinh key
+## 9. Repository, `CouchbaseTemplate`, and Reactive: Choosing Where to Generate Keys
 
-Trong Spring Data Couchbase, có nhiều lớp API thao tác document:
+In Spring Data Couchbase, multiple API layers operate on documents:
 
-| Lớp API | Vai trò chính | Điều cần nhớ về key |
+| API layer | Primary role | What to remember about keys |
 | --- | --- | --- |
-| `CouchbaseRepository` | CRUD, tìm kiếm theo ID và query method | `@Id` và `@GeneratedValue` thuộc cơ chế mapping entity |
-| `CouchbaseTemplate` | Thao tác dữ liệu và truy vấn linh hoạt hơn | Chọn đúng bucket/scope/collection và đúng hợp đồng sinh ID |
-| `ReactiveCouchbaseRepository` | CRUD và luồng bất đồng bộ dựa trên reactive | Cần giữ ID ổn định qua retry/resubscription |
-| Couchbase Java SDK KV | Truy cập trực tiếp collection và ngữ nghĩa `insert`, `replace`, `upsert` | SDK thao tác trực tiếp bằng key được truyền vào, không tự thực hiện annotation mapping của Spring Data |
+| `CouchbaseRepository` | CRUD, lookup by ID, and query methods | `@Id` and `@GeneratedValue` belong to entity mapping |
+| `CouchbaseTemplate` | More flexible data operations and queries | Ensure correct bucket/scope/collection and consistent ID generation contract |
+| `ReactiveCouchbaseRepository` | CRUD and reactive asynchronous streams | Must keep IDs stable across retries/resubscriptions |
+| Couchbase Java SDK KV | Direct collection access and `insert`, `replace`, `upsert` semantics | SDK operates directly on the supplied key without Spring Data annotation mapping |
 
-**Không sinh UUID mới bên trong nhánh xử lý được thực thi lại bởi retry reactive.** Ví dụ `Mono.defer(() -> createWithRandomUuid())` có thể tạo ID mới mỗi lần subscription; nếu cơ chế retry đăng ký lại luồng sau timeout, nghiệp vụ có nguy cơ tạo trùng thực thể. Hãy xác định idempotency và vòng đời ID ở tầng use case, rồi truyền cùng ID xuống mọi đường ghi.
+**Do not generate a new UUID inside a branch re-executed by reactive retries.** For example, `Mono.defer(() -> createWithRandomUuid())` can generate a new ID on every subscription; if retry logic resubscribes after a timeout, the business flow risks creating duplicate entities. Establish idempotency and ID lifecycle at the use-case layer, then pass the same ID down every write path.
 
-Nếu dùng `USE_ATTRIBUTES`, cả repository blocking và reactive đều cần một quy ước chung về cách chuẩn hóa các thành phần tạo khóa. Thay đổi delimiter trong một nơi mà các đường đọc ở nơi khác vẫn ghép khóa kiểu cũ sẽ làm `findById` không tìm thấy document dù dữ liệu còn tồn tại.
+If using `USE_ATTRIBUTES`, both blocking and reactive repositories need one shared rule for normalizing key-building components. Changing the delimiter in one place while read paths elsewhere still assemble keys the old way will cause `findById` to miss existing documents.
 
-Với hệ thống có nhiều bucket/scope/collection, ID chỉ duy nhất **trong một collection**. Hai collection khác nhau có thể cùng chứa key `progress::acme::learner-17::course-42` mà không xung đột. Repository/Template cần được cấu hình đúng collection thật; prefix trong ID không tự chọn collection.
+In systems with multiple buckets/scopes/collections, IDs are only unique **within a single collection**. Two separate collections can both hold key `progress::acme::learner-17::course-42` without colliding. Repositories/Templates must be configured for the actual target collection; a prefix in the ID does not choose the collection automatically.
 
-## 10. Lỗi thường gặp và cách tránh
+## 10. Common Mistakes and How to Avoid Them
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `@GeneratedValue` không tạo khóa mới | `@Id` đã có giá trị | Đây là hành vi bỏ qua sinh tự động theo hợp đồng; kiểm tra ai gán ID |
-| Key tạo ra không theo quy ước | Quên `strategy`, dùng mặc định `USE_ATTRIBUTES` hoặc sai delimiter `.` | Chỉ rõ chiến lược và delimiter trong entity |
-| Key thiếu prefix mong muốn | Nhiều `@IdPrefix` cùng `order=0`, prefix chưa khởi tạo | Gán order rõ ràng, xác minh dữ liệu trước khi lưu |
-| Các key bị nhập nhằng | Thành phần chứa delimiter hoặc chuẩn hóa không nhất quán | Kiểm tra đầu vào hoặc encoding không nhập nhằng |
-| Lưu hai enrollment cho một request | UUID mới được sinh ở mỗi retry | Cấp/giữ UUID hoặc idempotency record ổn định |
-| Trùng email dù đã dùng `UNIQUE` | UUID chỉ giúp tạo ID khác nhau, không ràng buộc email | Cơ chế giữ chỗ email duy nhất hoặc giao dịch phù hợp |
-| Cập nhật bị mất | Nhiều writer dùng cùng ID nhưng không kiểm soát phiên bản | CAS/`@Version` và xử lý xung đột |
-| Không tìm được bằng `findById` | Sai collection hoặc key factory khác quy tắc lưu | Kiểm tra cấu hình collection và cách tạo key |
-| Tìm kiếm theo tên/email chậm | Không có index cho thuộc tính tìm kiếm | Thiết kế SQL++ và chỉ mục phù hợp |
-| Dùng `GenerationType.IDENTITY` | Nhầm annotation và enum của JPA | Import `org.springframework.data.couchbase.core.mapping.id.*` |
+| `@GeneratedValue` does not generate a new key | `@Id` already has a value | Auto-generation is skipped by contract; check what set the ID |
+| Generated key breaks convention | Forgot `strategy`, defaulted to `USE_ATTRIBUTES`, or wrong `.` delimiter | Explicitly specify strategy and delimiter on the entity |
+| Key missing expected prefix | Multiple `@IdPrefix` with `order=0`, or uninitialized prefix | Assign distinct orders, verify data before saving |
+| Ambiguous keys | Components contain delimiter or inconsistent normalization | Validate inputs or apply unambiguous encoding |
+| Two enrollments saved for one request | New UUID generated on every retry | Issue/retain UUID or stable idempotency record |
+| Duplicate emails despite `UNIQUE` | UUID only creates distinct IDs, not email constraints | Dedicated email reservation mechanism or proper transaction |
+| Lost updates | Multiple writers share the same ID without version control | CAS/`@Version` and conflict handling |
+| Not found via `findById` | Wrong collection or key factory differs from write convention | Verify collection config and key construction |
+| Slow searches by name/email | Missing index for search attributes | Design SQL++ queries and appropriate indexes |
+| Used `GenerationType.IDENTITY` | Confused JPA annotation and enum | Import `org.springframework.data.couchbase.core.mapping.id.*` |
 
-## 11. Tình huống lựa chọn chiến lược
+## 11. Strategy Selection Scenarios
 
-Giả sử nền tảng đào tạo đa tenant có:
+Assume a multi-tenant learning platform has:
 
-**A. Tiến độ học tập hiện tại:** mỗi cặp học viên–khóa học chỉ có một document tiến độ tổng hợp.
+**A. Current learning progress:** each learner–course pair has only one aggregate progress document.
 
-- Có thể dùng `USE_ATTRIBUTES` với `@IdPrefix` trên field có giá trị `"progress"`, cùng `@IdAttribute` cho tenant, learner và course.
-- Chọn delimiter và chuẩn hóa rõ ràng để các service tính cùng một key.
-- Khi tạo lần đầu, cần ghi có kiểm tra tồn tại nếu không cho phép ghi đè.
-- Khi cập nhật, dùng `@Version`/CAS nếu nhiều worker có thể sửa cùng tiến độ.
+- `USE_ATTRIBUTES` can be used with `@IdPrefix` on a field valued `"progress"`, plus `@IdAttribute` for tenant, learner, and course.
+- Choose an explicit delimiter and normalization so all services compute the exact same key.
+- On initial creation, perform an existence-checked write if overwrites are disallowed.
+- On updates, use `@Version`/CAS if multiple workers can modify the same progress record.
 
-**B. Lịch sử các lần đăng ký:** mỗi lần học viên đăng ký lại tạo một bản ghi mới.
+**B. Enrollment history:** each time a learner re-enrolls, a new record is created.
 
-- Dùng UUID riêng cho mỗi enrollment.
-- `@GeneratedValue(strategy = UNIQUE)` thuận tiện khi minh họa; với use case sản xuất có retry, nên cân nhắc cấp UUID tường minh, lưu quan hệ requestId → enrollmentId và giữ ID xuyên suốt vòng đời yêu cầu.
-- Để liệt kê mọi enrollment theo học viên, lưu thuộc tính trong body và tạo index tương ứng.
+- Use a dedicated UUID per enrollment.
+- `@GeneratedValue(strategy = UNIQUE)` is convenient for illustrations; for production use cases with retries, consider issuing the UUID explicitly, persisting `requestId -> enrollmentId`, and keeping the ID across the request lifecycle.
+- To list all enrollments by learner, store attributes in the body and create the corresponding index.
 
-**C. Danh mục ngôn ngữ giao diện:** mỗi ngôn ngữ có mã chuẩn, ví dụ `vi`, `en`.
+**C. UI language catalog:** each language has a standard code, such as `vi`, `en`.
 
-- Có thể dùng khóa nghiệp vụ `language::vi`, `language::en`.
-- Nếu ID quá đơn giản, cấp tường minh thường dễ kiểm soát hơn `@GeneratedValue`.
-- Không cần UUID chỉ vì repository có tính năng sinh key.
+- You can use business keys `language::vi`, `language::en`.
+- When IDs are this simple, explicit assignment is often easier to control than `@GeneratedValue`.
+- Do not add UUIDs just because the repository supports key generation.
 
-**D. Lượt thi (ExamAttempt):** một học viên được thi cùng bài nhiều lần.
+**D. Exam attempts (`ExamAttempt`):** a learner can take the same exam multiple times.
 
-- Không dùng key chỉ gồm `learnerId + examId`, vì sẽ ghi đè/đụng ID giữa các lần thi.
-- Mỗi attempt phải có `attemptId` riêng, có thể là UUID; retry cùng lần thi phải giữ `attemptId`.
-- Các báo cáo theo bài thi hoặc ngày thi cần query và index; ID chỉ phục vụ truy xuất chính xác attempt.
+- Do not use a key containing only `learnerId + examId`, as attempts would overwrite or collide on ID.
+- Each attempt must have its own `attemptId`, such as a UUID; retries for the same attempt must retain `attemptId`.
+- Reports by exam or exam date require queries and indexes; the ID only serves direct lookup of an attempt.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercise
 
-Một service xử lý webhook từ đối tác thanh toán. Mỗi webhook có `partnerId` và `externalEventId`. Đối tác có thể gửi lại cùng sự kiện nhiều lần; hai đối tác khác nhau có thể dùng chung `externalEventId`.
+A service handles webhooks from a payment partner. Each webhook carries `partnerId` and `externalEventId`. The partner may resend the same event multiple times; two different partners may share the same `externalEventId`.
 
-1. Nên dùng `UNIQUE` để mỗi lần nhận webhook tự tạo một ID mới không?
-2. Nếu dùng `USE_ATTRIBUTES`, các trường nào phải được đưa vào ID?
-3. Vì sao chỉ gọi `findById` rồi `save` chưa đủ để đảm bảo xử lý đúng một lần?
-4. Nếu cần tra cứu sự kiện theo thời gian, cần bổ sung những gì?
+1. Should you use `UNIQUE` so each webhook arrival generates a new ID?
+2. If using `USE_ATTRIBUTES`, which fields must go into the ID?
+3. Why is calling `findById` followed by `save` insufficient to guarantee exactly-once processing?
+4. If you need to look up events by time, what else must you add?
 
-**Gợi ý:** chọn ID ổn định dạng `payment-event::<partnerId>::<externalEventId>` khi mã ngoài thật sự duy nhất theo đối tác và không tái sử dụng; có thể tự ghép hoặc dùng `USE_ATTRIBUTES`. Ghi ban đầu với ngữ nghĩa insert-if-absent; nếu key đã tồn tại, kiểm tra kết quả đã xử lý và quyết định cách hồi đáp. Lưu `createdAt`, `partnerId`, `status` trong body, tạo chỉ mục SQL++ cho các báo cáo. Nếu event và tác động thanh toán phải nhất quán qua nhiều document, cần giao dịch hoặc cơ chế xử lý idempotent/bù trừ phù hợp.
+**Hint:** choose a deterministic ID such as `payment-event::<partnerId>::<externalEventId>` when external IDs are truly unique per partner and never reused; you can assemble it manually or use `USE_ATTRIBUTES`. Perform the initial write with insert-if-absent semantics; if the key already exists, check the processed outcome and decide how to respond. Store `createdAt`, `partnerId`, and `status` in the body, and create SQL++ indexes for reports. If the event and payment effects must remain consistent across multiple documents, use a transaction or an appropriate idempotent/compensation mechanism.
 
-## 12. Checklist trước khi chốt thiết kế
+## 12. Checklist Before Finalizing the Design
 
-1. Đã chọn **ai sinh ID**: framework hay service?
-2. `@GeneratedValue` được import từ **Spring Data Couchbase** chứ không nhầm JPA?
-3. Nếu dùng `USE_ATTRIBUTES`: đã chỉ rõ `@IdAttribute`, thứ tự, prefix/suffix, delimiter, chuẩn hóa và giới hạn byte?
-4. Nếu dùng `UNIQUE`: đã cân nhắc khuyến nghị sử dụng cho test scaffolding, nhu cầu giữ ID xuyên retry và các tham chiếu chưa?
-5. Khi ID đã tồn tại, đã hiểu sinh tự động bị bỏ qua và không chủ động đặt ID về null lúc update?
-6. Đã định nghĩa **phạm vi duy nhất theo collection** và tenant, loại document?
-7. Đã bảo đảm không có hai bộ giá trị khác nhau sinh **cùng chuỗi key**?
-8. Với create đồng thời, đã chọn ngữ nghĩa `insert` thích hợp thay vì suy diễn từ `save`?
-9. Đã thiết kế idempotency, xử lý trùng, CAS và TTL tương ứng với nhu cầu nghiệp vụ?
-10. Khi tìm theo thuộc tính khác ID, đã lưu trường trong body, tạo SQL++ index và kiểm tra tính nhất quán?
-11. Đã kiểm thử luồng retry, trường hợp key dài, sai delimiter, prefix trùng order và đổi thuộc tính định danh?
-12. Đã kiểm tra cấu hình bucket/scope/collection khi chuyển từ repository sang `CouchbaseTemplate` hoặc SDK KV?
+1. Have you decided **who generates the ID**: the framework or the service?
+2. Is `@GeneratedValue` imported from **Spring Data Couchbase** rather than confused with JPA?
+3. If using `USE_ATTRIBUTES`: have you specified `@IdAttribute`, ordering, prefix/suffix, delimiter, normalization, and byte limits?
+4. If using `UNIQUE`: have you accounted for the test-scaffolding recommendation, retaining IDs across retries, and external references?
+5. When an ID already exists, do you understand that auto-generation is skipped and never intentionally set ID to null on updates?
+6. Have you defined **collection-scoped uniqueness** along with tenant and document type?
+7. Have you ensured no two distinct tuples can produce **the same key string**?
+8. For concurrent creates, did you choose explicit `insert` semantics rather than inferring behavior from `save`?
+9. Have you designed idempotency, duplicate handling, CAS, and TTL for your business requirements?
+10. When searching by non-ID attributes, are fields stored in the body with SQL++ indexes and verified consistency levels?
+11. Have you tested retry flows, long keys, bad delimiters, duplicate prefix orders, and changes to identifying attributes?
+12. Have you verified bucket/scope/collection configuration when switching from repositories to `CouchbaseTemplate` or the KV SDK?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): mô tả `USE_ATTRIBUTES`, `UNIQUE`, `delimiter`, `@IdPrefix`, `@IdAttribute`, `@IdSuffix` và hành vi khi đã có ID.
-- [Javadoc `GeneratedValue`](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/id/GeneratedValue.html): thuộc tính `strategy` và `delimiter`.
-- [Javadoc `GenerationStrategy`](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/id/GenerationStrategy.html): hai giá trị enum `USE_ATTRIBUTES`, `UNIQUE`.
+- [Spring Data Couchbase — Auto generating keys](https://docs.spring.io/spring-data/couchbase/reference/couchbase/autokeygeneration.html): describes `USE_ATTRIBUTES`, `UNIQUE`, `delimiter`, `@IdPrefix`, `@IdAttribute`, `@IdSuffix`, and behavior when an ID is already present.
+- [Javadoc `GeneratedValue`](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/id/GeneratedValue.html): `strategy` and `delimiter` attributes.
+- [Javadoc `GenerationStrategy`](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/id/GenerationStrategy.html): the two enum values `USE_ATTRIBUTES` and `UNIQUE`.
 
-## Kết luận
+## Conclusion
 
-Trong Spring Data Couchbase, **`@GeneratedValue` là cơ chế sinh document ID của framework**. `USE_ATTRIBUTES` phù hợp khi ID có thể được xây dựng từ các thuộc tính bất biến và được chuẩn hóa; `UNIQUE` dùng UUID và được tài liệu khuyến nghị chủ yếu cho dựng dữ liệu thử nghiệm. Với nghiệp vụ cần retry an toàn, tham chiếu chéo service hoặc kiểm soát idempotency, **cấp ID tường minh và giữ ID theo vòng đời yêu cầu** thường giúp luồng ghi dễ kiểm soát hơn. Dù chọn cách nào, `@Id` vẫn xác định document trong collection, còn ngữ nghĩa ghi có điều kiện, CAS, TTL, SQL++ index, giao dịch và quyền truy cập phải được thiết kế riêng.
+In Spring Data Couchbase, **`@GeneratedValue` is the framework's document ID generation mechanism**. `USE_ATTRIBUTES` fits when IDs can be built from immutable, normalized attributes; `UNIQUE` uses UUIDs and is recommended by the documentation primarily for test scaffolding. For business workflows needing safe retries, cross-service references, or idempotency control, **issuing IDs explicitly and retaining them across the request lifecycle** usually keeps the write path easier to reason about. Either way, `@Id` identifies the document within its collection, while conditional write semantics, CAS, TTL, SQL++ indexes, transactions, and access control must be designed separately.

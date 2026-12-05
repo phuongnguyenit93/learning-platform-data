@@ -1,74 +1,74 @@
-# Giới hạn từng store, từng loại query và từng phiên bản
+# Limits by Store, Query Type, and Version
 
-## 1. Phạm vi của abstraction scrolling
+## 1. Scope of the scrolling abstraction
 
-Trong module Spring Data Commons, scrolling là một phần của cách đọc dữ liệu theo từng lô. Bài này giúp xác định **tổ hợp nào thực sự chạy được** khi kết hợp repository, loại truy vấn, projection và phiên bản thư viện.
+In the Spring Data Commons module, scrolling is part of batch-by-batch data reading. This lesson helps determine **which combinations actually work** when combining repositories, query types, projections, and library versions.
 
-Commons định nghĩa hợp đồng dùng chung như `Window<T>` và `ScrollPosition`; việc chuyển hợp đồng đó thành truy vấn thuộc về module store. Vì vậy, import được một kiểu Java chưa đủ để kết luận repository của mọi store đều thực thi được kiểu trả về đó.
+Commons defines shared contracts such as `Window<T>` and `ScrollPosition`; translating those contracts into queries belongs to the store module. Therefore, being able to import a Java type is not enough to conclude that every store's repository can execute that return type.
 
-Một quyết định triển khai cần ghi rõ:
+An implementation decision needs to explicitly record:
 
 ```text
-Phiên bản thư viện thực tế
-+ module store và đường thực thi
-+ loại query
-+ offset hoặc keyset
-+ sort và dữ liệu trả về
-+ khả năng của database/driver
-= phạm vi scrolling cần xác minh
+Actual library version
++ store module and execution path
++ query type
++ offset or keyset
++ sort and returned data
++ database/driver capabilities
+= scrolling scope to verify
 ```
 
-Ví dụ, hai phương thức cùng trả về `Window<Account>` vẫn có thể khác khả năng hỗ trợ nếu một phương thức được suy diễn từ tên, còn phương thức kia khai báo JPQL bằng `@Query`. Bài học này không coi một ví dụ chạy trên JPA là cam kết tương thích với MongoDB, JDBC, R2DBC hoặc Elasticsearch.
+For example, two methods both returning `Window<Account>` can still differ in support if one is derived from the method name while the other declares JPQL via `@Query`. This lesson does not treat an example running on JPA as a compatibility guarantee for MongoDB, JDBC, R2DBC, or Elasticsearch.
 
-## 2. Phân biệt ba câu hỏi thường bị gộp lại
+## 2. Distinguishing three questions that are often conflated
 
-| Câu hỏi | Bằng chứng cần có | Điều chưa thể kết luận |
+| Question | Required evidence | What cannot yet be concluded |
 |---|---|---|
-| API có tồn tại không? | Javadoc của đúng phiên bản có lớp và phương thức cần dùng | Store đã triển khai đường thực thi đó |
-| Tổ hợp query có được hỗ trợ không? | Tài liệu store hoặc kiểm chứng tích hợp với đúng chữ ký repository | Kết quả đúng khi có null, trùng khóa sort hoặc cập nhật đồng thời |
-| Cách đọc có phù hợp với nghiệp vụ không? | Kiểm tra thứ tự, tính nhất quán, bộ nhớ và cơ chế tiếp tục công việc | Tự có snapshot hoặc bảo đảm xử lý đúng một lần |
+| Does the API exist? | Javadoc of the exact version has the needed classes and methods | The store implemented that execution path |
+| Is the query combination supported? | Store documentation or integration verification with the exact repository signature | Correct results when nulls, colliding sort keys, or concurrent updates occur |
+| Does the read approach fit business needs? | Verify ordering, consistency, memory, and job-continuation mechanism | Built-in snapshot or exactly-once processing guarantee |
 
-Có thể biên dịch thành công nhưng repository khởi tạo thất bại. Cũng có thể ứng dụng khởi động được nhưng chỉ gặp lỗi khi gọi truy vấn hoặc khi lấy vị trí cho cửa sổ tiếp theo.
+Code can compile cleanly yet fail at repository initialization. An application can also start up and only fail when invoking the query or obtaining the position for the next window.
 
-Một lô đầu trả về đúng dữ liệu chỉ chứng minh được một phần rất nhỏ: điều kiện tiếp tục thường chỉ xuất hiện từ lô thứ hai.
+A first batch returning accurate data proves only a tiny fraction: continuation conditions typically only appear from the second batch onward.
 
-## 3. Giới hạn theo store và đường thực thi
+## 3. Limits by store and execution path
 
-Các mốc dưới đây dùng tài liệu có phiên bản để minh họa. Chúng không xác nhận phiên bản đang được dùng trong một dự án cụ thể.
+The milestones below use versioned documentation for illustration. They do not confirm the version currently used in a specific project.
 
-| Store/đường đọc | Mốc tham chiếu | Điều có thể sử dụng làm căn cứ |
+| Store/read path | Reference milestone | What can be used as a basis |
 |---|---|---|
-| Spring Data JPA | Nhánh 3.5 | Tài liệu nêu Scroll API cho query methods, Query by Example và Querydsl; đồng thời loại trừ string-based query methods và `@Procedure` |
-| Spring Data MongoDB, template | API 4.1.0 | `MongoOperations.scroll(Query, Class)` trả về `Window<T>`; đây là API có từ MongoDB module 4.1 |
-| Spring Data JDBC, string-based query | Nhánh 3.5 | Tài liệu nêu giới hạn của pagination và các tham số đặc biệt trên SQL khai báo bằng chuỗi; không suy từ khả năng của derived query sang `@Query` |
-| Spring Data R2DBC | Phải đối chiếu đường đọc của phiên bản đích | Việc một API trả `Flux<T>` không tự chứng minh hỗ trợ repository `Window<T>` hoặc khả năng lưu vị trí tiếp tục |
-| Spring Data Elasticsearch, query API | API 5.0.3 | Có cấu hình `searchAfter` và point in time; cần sử dụng theo hợp đồng của Elasticsearch |
+| Spring Data JPA | Branch 3.5 | Documentation states Scroll API for query methods, Query by Example, and Querydsl; while excluding string-based query methods and `@Procedure` |
+| Spring Data MongoDB, template | API 4.1.0 | `MongoOperations.scroll(Query, Class)` returns `Window<T>`; this API has existed since MongoDB module 4.1 |
+| Spring Data JDBC, string-based query | Branch 3.5 | Documentation states limitations of pagination and special parameters on string-declared SQL; do not infer from derived query capability to `@Query` |
+| Spring Data R2DBC | Must check target version's read path | An API returning `Flux<T>` does not inherently prove repository `Window<T>` support or ability to store continuation positions |
+| Spring Data Elasticsearch, query API | API 5.0.3 | Has `searchAfter` and point-in-time configuration; must be used per Elasticsearch's contract |
 
-Các giới hạn JPA trong bảng được mô tả tại [JPA 3.5 — Scrolling Large Query Results](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.query-methods.scrolling). Không áp dụng kết luận này cho mọi bản phát hành tương lai.
+The JPA limitations in the table are described at [JPA 3.5 — Scrolling Large Query Results](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/query-methods.html#jpa.query-methods.scrolling). Do not apply this conclusion blindly to every future release.
 
-### 3.1. MongoDB: document thiếu field cũng là vấn đề
+### 3.1. MongoDB: documents missing a field are also an issue
 
-Đối với template MongoDB, phải giới hạn số phần tử và cấu hình vị trí phù hợp. Với keyset, các field sort phải có giá trị khác null; document thiếu field cũng không đáp ứng điều kiện này. Javadoc giải thích việc dựng điều kiện tiếp tục bằng các phép so sánh `$gt`/`$lt` không xử lý được trường hợp đó theo yêu cầu keyset. Xem [MongoOperations 4.1.0 — scroll](https://docs.spring.io/spring-data/mongodb/docs/4.1.0/api/org/springframework/data/mongodb/core/MongoOperations.html#scroll(org.springframework.data.mongodb.core.query.Query,java.lang.Class)).
+For the MongoDB template, you must limit element counts and configure an appropriate position. With keyset, sort fields must have non-null values; documents missing the field do not satisfy this requirement either. The Javadoc explains that building continuation conditions with `$gt`/`$lt` comparisons does not handle that case as required by keyset. See [MongoOperations 4.1.0 — scroll](https://docs.spring.io/spring-data/mongodb/docs/4.1.0/api/org/springframework/data/mongodb/core/MongoOperations.html#scroll(org.springframework.data.mongodb.core.query.Query,java.lang.Class)).
 
-Ứng dụng không nên chỉ dựa vào kiểu Java `Instant` để cho rằng mọi document đều có `createdAt`. Dữ liệu cũ có thể chưa được backfill. Với một luồng xuất dữ liệu cần keyset, hãy chuẩn hóa dữ liệu trước hoặc chọn khóa sắp xếp đã được bảo đảm tồn tại.
+Applications should not rely solely on the Java `Instant` type to assume every document has `createdAt`. Legacy data may not have been backfilled yet. For a data-export stream requiring keyset, normalize data beforehand or pick a sort key guaranteed to exist.
 
-### 3.2. JDBC: SQL khai báo có giới hạn riêng
+### 3.2. JDBC: declared SQL has its own limits
 
-Tài liệu JDBC 3.5 nêu rằng string-based queries không hỗ trợ pagination và không nhận `Sort`, `PageRequest`, `Limit` theo cách tự viết lại truy vấn. Khi cần giới hạn, phải thể hiện trong SQL và bind tham số phù hợp. Điều này minh họa vì sao không thể chỉ thêm tham số đặc biệt vào một câu SQL bất kỳ rồi kỳ vọng framework tự biến đổi nó. Xem [JDBC 3.5 — Query Methods](https://docs.spring.io/spring-data/relational/reference/3.5/jdbc/query-methods.html).
+JDBC 3.5 documentation states that string-based queries do not support pagination and do not accept `Sort`, `PageRequest`, or `Limit` by rewriting queries automatically. When limits are needed, they must be expressed in SQL and bound with appropriate parameters. This illustrates why you cannot simply add special parameters to an arbitrary SQL string and expect the framework to transform it. See [JDBC 3.5 — Query Methods](https://docs.spring.io/spring-data/relational/reference/3.5/jdbc/query-methods.html).
 
-Đây là giới hạn của đường query được nêu, không phải kết luận rằng mọi cách đọc theo lô bằng JDBC đều bị cấm.
+This is a limitation of the stated query path, not a conclusion that all batched reading with JDBC is forbidden.
 
-### 3.3. Cơ chế của store không đồng nghĩa với hợp đồng Commons
+### 3.3. A store's mechanism is not synonymous with the Commons contract
 
-Elasticsearch có `searchAfter` và point in time trong query API của phiên bản 5.0.3. Sự tồn tại của chúng cho thấy store có cơ chế tiếp tục truy vấn riêng; nó không tự biến chữ ký `Window<T>` ở một repository bất kỳ thành hợp lệ. Xem [BaseQuery 5.0.3](https://docs.spring.io/spring-data/elasticsearch/docs/5.0.3/api/org/springframework/data/elasticsearch/core/query/BaseQuery.html).
+Elasticsearch has `searchAfter` and point in time in the query API of version 5.0.3. Their existence shows the store has its own query continuation mechanism; it does not automatically make a `Window<T>` signature valid on an arbitrary repository. See [BaseQuery 5.0.3](https://docs.spring.io/spring-data/elasticsearch/docs/5.0.3/api/org/springframework/data/elasticsearch/core/query/BaseQuery.html).
 
-Tương tự, nếu dùng Redis, Cassandra hoặc store khác, phải xác định API repository/template thực tế được tài liệu hỗ trợ. Đừng đưa store vào nhóm “có keyset” hoặc “không có keyset” chỉ vì thấy một trang tài liệu chung được nhúng trong reference của store.
+Similarly, if using Redis, Cassandra, or another store, identify the actual repository/template APIs supported by documentation. Do not classify a store as "has keyset" or "no keyset" simply because a shared documentation page is included in the store's reference.
 
-## 4. Giới hạn theo loại query
+## 4. Limits by query type
 
-### 4.1. Derived query là một đường thực thi cụ thể
+### 4.1. Derived query is a specific execution path
 
-Ví dụ sau dành cho repository JPA trong phạm vi đã được tài liệu hỗ trợ:
+The following example is for a JPA repository within documented supported scope:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -84,42 +84,42 @@ interface AccountRepository extends Repository<Account, Long> {
 }
 ```
 
-Giả sử entity `Account` đã ánh xạ các thuộc tính `id`, `tenantId`, `enabled`, `createdAt`; `id` là khóa chính, `createdAt` khác null. Tên phương thức thể hiện bộ lọc tenant, trạng thái, giới hạn 200 và thứ tự tăng dần.
+Assume the `Account` entity maps properties `id`, `tenantId`, `enabled`, `createdAt`; `id` is the primary key, and `createdAt` is non-null. The method name expresses tenant filter, status filter, limit 200, and ascending order.
 
-Khi chuyển ví dụ sang store khác, phải kiểm tra lại cả derived-query parser, toán tử của store và kiểu trả về. Cùng một tên phương thức không thay thế được bước đó.
+When porting the example to another store, re-verify the derived-query parser, store operators, and return type. The same method name does not replace that step.
 
-### 4.2. Query by Example và Querydsl cần đúng API
+### 4.2. Query by Example and Querydsl require the right API
 
-“Có hỗ trợ Query by Example” chưa cho biết mọi phương thức của executor đều trả về cửa sổ. Cần chọn đúng fluent query hoặc đường thực thi có thao tác scroll trong phiên bản đích.
+"Supports Query by Example" does not tell you every executor method returns a window. Choose the right fluent query or execution path that has scroll operations in the target version.
 
-Đặc biệt:
+Specifically:
 
-- `ExampleMatcher` mô tả cách khớp thuộc tính, không thay cho giới hạn và thứ tự.
-- Predicate Querydsl mô tả điều kiện; vẫn cần một API thực thi hỗ trợ scrolling.
-- Khả năng biểu đạt điều kiện của từng store có thể khác nhau.
-- Projection và sort vẫn phải giữ được các khóa cần dùng để tiếp tục.
+- `ExampleMatcher` describes how to match properties, not limits and ordering.
+- Querydsl Predicate describes conditions; you still need an execution API supporting scrolling.
+- Condition-expression capabilities of different stores can vary.
+- Projections and sorts still must retain keys needed to continue.
 
-### 4.3. Chuỗi JPQL, native SQL và stored procedure
+### 4.3. JPQL strings, native SQL, and stored procedures
 
-Trong phạm vi JPA 3.5 ở trên, không dùng khai báo sau làm mẫu được hỗ trợ:
+Within the JPA 3.5 scope above, do not use the following declaration as a supported template:
 
 ```java
-// Ví dụ minh họa tổ hợp không được hỗ trợ trong JPA 3.5.
+// Example illustrating an unsupported combination in JPA 3.5.
 @Query("select a from Account a where a.tenantId = :tenantId")
 Window<Account> loadDeclaredQuery(
         @Param("tenantId") String tenantId,
         ScrollPosition position);
 ```
 
-Native SQL cũng là một đường khai báo bằng chuỗi; không lấy việc một truy vấn native trả `Page<T>` chạy được để suy ra tổ hợp trả `Window<T>` chạy được.
+Native SQL is also a string-declared path; do not infer from a native query returning `Page<T>` working that the combination returning `Window<T>` works.
 
-Nếu nghiệp vụ bắt buộc dùng SQL riêng, có thể viết repository fragment tự thực thi điều kiện tiếp tục, sort và giới hạn bằng API phù hợp. Khi đó, trách nhiệm nằm ở phần triển khai custom: đổi kiểu trả về thành `Window<T>` hoặc tự bọc một danh sách không làm phát sinh hỗ trợ keyset ở tầng dưới.
+If business logic requires custom SQL, you can write a repository fragment implementing continuation conditions, sorting, and limits yourself using an appropriate API. In that case, responsibility lies with the custom implementation: changing the return type to `Window<T>` or wrapping a list yourself does not generate lower-level keyset support.
 
-### 4.4. Projection, join và aggregation thay đổi bài toán
+### 4.4. Projections, joins, and aggregations change the problem
 
-Với keyset, projection phải cung cấp các thuộc tính sort cần thiết để lấy vị trí tiếp tục. Commons mô tả cơ chế bổ sung khóa chính để phân biệt kết quả; khi thiết kế projection, cần giữ các khóa mà đường thực thi store sử dụng. Xem [Commons — Scrolling](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html).
+With keyset, the projection must supply the sort properties needed to obtain the continuation position. Commons describes a mechanism that appends primary keys to disambiguate results; when designing projections, retain the keys used by the store's execution path. See [Commons — Scrolling](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html).
 
-Ví dụ một projection dành cho thứ tự `createdAt, id`:
+Example of a projection for ordering `createdAt, id`:
 
 ```java
 import java.time.Instant;
@@ -131,31 +131,31 @@ interface AccountRow {
 }
 ```
 
-Nếu DTO chỉ còn `username`, ứng dụng đã bỏ dữ liệu dùng làm mốc. Việc lô đầu hiển thị đúng username không chứng minh lô sau có thể tiếp tục.
+If the DTO retains only `username`, the application has dropped the data used as a marker. Having the first batch display username properly does not prove the next batch can continue.
 
-Với join một-nhiều, cần xác định đơn vị được giới hạn là hàng join hay entity gốc. Một tài khoản có năm địa chỉ có thể tạo năm hàng SQL. Nếu giới hạn tại mức hàng rồi gom thành tài khoản, số tài khoản trong một lô có thể khác dự kiến.
+With one-to-many joins, determine whether the limited unit is a joined row or the root entity. One account with five addresses can produce five SQL rows. If limiting at the row level and then aggregating into accounts, the number of accounts in a batch may differ from expectations.
 
-Với `GROUP BY`, `DISTINCT` hoặc aggregation, một phần tử đầu ra có thể không còn tương ứng với một entity và khóa chính ban đầu. Khi đó cần thiết kế thứ tự cùng khóa của chính kết quả tổng hợp, thay vì gắn một cursor entity vào kết quả mới.
+With `GROUP BY`, `DISTINCT`, or aggregation, an output element may no longer correspond to an original entity and its primary key. In that case, design ordering and keys for the aggregated result itself, rather than attaching an entity cursor to a new result.
 
-Đây là các vấn đề mô hình hóa cần đánh giá riêng; không phải tuyên bố rằng mọi query có join hoặc aggregation đều bị từ chối.
+These are modeling issues to evaluate individually; this is not a statement that every query with joins or aggregations is rejected.
 
-## 5. Offset và keyset có giới hạn khác nhau
+## 5. Offset and keyset have different limits
 
-| Khía cạnh | Offset | Keyset |
+| Aspect | Offset | Keyset |
 |---|---|---|
-| Mốc tiếp tục | Vị trí trong kết quả | Bộ giá trị khóa đã đọc |
-| Khi đi sâu | Có thể phải bỏ qua nhiều hàng | Có thể tận dụng điều kiện tìm tiếp và index phù hợp |
-| Khóa sort null | Phụ thuộc query và cách store sắp xếp null | Không phù hợp với điều kiện keyset Commons mô tả |
-| Chèn/xóa trước mốc | Có thể làm dịch vị trí | Không dịch theo số lượng hàng, nhưng vẫn chịu ảnh hưởng khi dữ liệu hoặc khóa sort thay đổi |
-| Nhảy đến trang bất kỳ | Phù hợp hơn với nhu cầu đánh số trang | Thường cần có mốc tương ứng trước đó |
+| Continuation marker | Position in the result | Already-read key value set |
+| Going deep | May have to skip many rows | Can leverage seek-forward conditions and suitable indexes |
+| Null sort keys | Depends on query and how the store sorts nulls | Does not fit the keyset condition Commons describes |
+| Insertions/deletions before marker | Can shift positions | Does not shift by row count, yet still affected when data or sort keys change |
+| Jumping to an arbitrary page | Better suited for numbered page navigation | Usually requires having the corresponding prior marker |
 
-Đây là so sánh về cách hoạt động, không phải lời hứa hiệu năng cho mọi database. Cần xem kế hoạch thực thi và index của truy vấn thực tế.
+This is a comparison of how they operate, not a performance promise for every database. Examine actual query execution plans and indexes.
 
-Khởi tạo offset cần phân biệt `ScrollPosition.offset()` với `ScrollPosition.offset(0)`: dạng đầu bắt đầu trước phần tử đầu tiên; dạng có số 0 chỉ vị trí phần tử đầu tiên và việc tiếp tục sẽ bỏ qua nó. Các factory được định nghĩa trong [ScrollPosition 3.1.0](https://docs.spring.io/spring-data/commons/docs/3.1.0/api/org/springframework/data/domain/ScrollPosition.html).
+Offset initialization must distinguish `ScrollPosition.offset()` from `ScrollPosition.offset(0)`: the former starts before the first element; the one with 0 points to the first element's position and continuing will skip it. The factories are defined in [ScrollPosition 3.1.0](https://docs.spring.io/spring-data/commons/docs/3.1.0/api/org/springframework/data/domain/ScrollPosition.html).
 
-### 5.1. Thứ tự phải xác định được mốc
+### 5.1. Ordering must identify a unique marker
 
-Giả sử có dữ liệu:
+Suppose the data is:
 
 | id | createdAt | username |
 |---|---|---|
@@ -163,7 +163,7 @@ Giả sử có dữ liệu:
 | 42 | 2026-01-10T08:00:00Z | binh |
 | 43 | 2026-01-10T08:01:00Z | chi |
 
-Nếu chỉ lưu `createdAt` làm mốc sau bản ghi 41, điều kiện `createdAt > :lastCreatedAt` sẽ bỏ sót bản ghi 42. Với thứ tự tăng dần `createdAt, id`, điều kiện tiếp tục tương đương về mặt logic là:
+If only `createdAt` is saved as the marker after record 41, the condition `createdAt > :lastCreatedAt` skips record 42. With ascending order `createdAt, id`, the logically equivalent continuation condition is:
 
 ```sql
 WHERE tenant_id = :tenantId
@@ -176,23 +176,23 @@ ORDER BY created_at ASC, id ASC
 LIMIT :batchSize
 ```
 
-Đây là SQL minh họa cho dialect có `LIMIT` và cách bind named parameter phù hợp; không phải chuỗi JPQL hay cam kết SQL mà Spring Data luôn sinh ra.
+This SQL illustrates a dialect with `LIMIT` and suitable named parameter binding; it is not a JPQL string or a promise of the exact SQL Spring Data always generates.
 
-Nếu đổi thành `createdAt DESC, id ASC`, hướng so sánh cũng phải thay đổi theo từng thành phần. Không tái sử dụng nguyên điều kiện tăng dần.
+If changing to `createdAt DESC, id ASC`, comparison directions must also change per component. Do not reuse the ascending condition verbatim.
 
-Một index ứng viên cho tình huống này là `(tenant_id, enabled, created_at, id)`. Đây là điểm bắt đầu để đánh giá trên database đích, không phải bảo đảm rằng optimizer sẽ chọn index đó trong mọi dữ liệu.
+A candidate index for this scenario is `(tenant_id, enabled, created_at, id)`. This is a starting point to evaluate on the target database, not a guarantee that the optimizer will pick that index for all data distributions.
 
-### 5.2. Khóa mutable làm mất ổn định hành trình
+### 5.2. Mutable keys destabilize the traversal
 
-Nếu một tài khoản đã đọc được đổi `createdAt` sang phía sau mốc, nó có thể xuất hiện lại. Nếu một tài khoản chưa đọc bị đổi sang phía trước mốc, nó có thể bị bỏ sót.
+If an already-read account has its `createdAt` changed past the marker, it may appear again. If an unread account is moved ahead of the marker, it may be skipped.
 
-Điều này đặc biệt đáng chú ý với field auditing như `lastModifiedDate`: field được cập nhật tự động không có nghĩa nó thích hợp làm khóa duyệt ổn định.
+This is especially notable with auditing fields such as `lastModifiedDate`: a field updated automatically does not mean it is suitable as a stable traversal key.
 
-Với xuất dữ liệu, có thể chọn khóa ít thay đổi và cố định điều kiện nghiệp vụ ngay từ đầu. Nếu cần dữ liệu đúng tại một thời điểm, phải thiết kế snapshot hoặc cơ chế nhất quán tương ứng của store. Chỉ thêm điều kiện `createdAt <= :cutoff` vẫn không đóng băng các cập nhật lên bản ghi cũ.
+For data exports, pick keys that rarely change and fix business conditions from the start. If point-in-time data is required, design a snapshot or corresponding store consistency mechanism. Simply adding `createdAt <= :cutoff` still does not freeze updates to old records.
 
-## 6. Ví dụ đọc nhiều cửa sổ mà không tự tính mốc
+## 6. Example reading multiple windows without calculating markers manually
 
-Với `AccountRepository` ở phần 4, có thể viết phần điều phối đồng bộ như sau. `handler` xử lý từng tài khoản; việc đọc và xử lý nằm trong ranh giới transaction phù hợp do ứng dụng thiết kế.
+With `AccountRepository` from section 4, synchronous orchestration can be written as follows. `handler` processes each account; reading and processing sit inside appropriate transaction boundaries designed by the application.
 
 ```java
 import java.util.function.Consumer;
@@ -230,89 +230,89 @@ static void consumeAccounts(
 }
 ```
 
-Ví dụ cố ý dùng giới hạn tĩnh để không phụ thuộc thêm vào API `Limit`. Vị trí được lấy từ cửa sổ thực tế; không tự tăng số offset trong một luồng keyset.
+The example intentionally uses a static limit to avoid adding a dependency on the `Limit` API. Positions are taken from actual windows; do not manually increment an offset number in a keyset flow.
 
-Đoạn mã chưa triển khai checkpoint bền vững. Nếu chương trình dừng giữa lô, lần chạy sau cần biết bắt đầu lại từ đâu. Nếu lưu checkpoint trước khi xử lý xong, có thể mất dữ liệu; nếu lưu sau khi xử lý xong nhưng tiến trình chết trước khi lưu, có thể xử lý lặp.
+The snippet does not yet implement durable checkpointing. If the program stops mid-batch, the next run needs to know where to restart. If saving the checkpoint before processing finishes, data may be lost; if saving after processing finishes yet the process crashes before saving, duplicate processing may occur.
 
-Một thiết kế xuất dữ liệu thường cần thao tác đích idempotent hoặc cơ chế phối hợp checkpoint với kết quả xử lý. Đây là trách nhiệm của luồng nghiệp vụ, ngoài hợp đồng `Window<T>`.
+An export design usually needs idempotent target operations or a mechanism coordinating checkpoints with processing outcomes. That is the responsibility of the business flow, outside the `Window<T>` contract.
 
-## 7. Giới hạn theo phiên bản
+## 7. Limits by version
 
-### 7.1. Các mốc API độc lập
+### 7.1. Independent API milestones
 
-| Mốc | Ý nghĩa | Điều cần tránh suy diễn |
+| Milestone | Meaning | Inference to avoid |
 |---|---|---|
-| Commons 3.1 | `ScrollPosition` xuất hiện từ phiên bản này | Mọi store cùng thời điểm đều hỗ trợ mọi dạng query |
-| Commons 3.2 | `Limit` xuất hiện từ phiên bản này | Mã dùng `Limit` có thể biên dịch trên Commons 3.1 |
-| MongoDB module 4.1 | `MongoOperations.scroll` được ghi nhận từ mốc này | Mốc 4.1 là phiên bản MongoDB server hoặc Commons |
-| JPA nhánh 3.5 | Có giới hạn theo loại query đã nêu | Giới hạn đó chắc chắn giữ nguyên ở nhánh khác |
+| Commons 3.1 | `ScrollPosition` appeared in this version | Every store at that time supports every query form |
+| Commons 3.2 | `Limit` appeared in this version | Code using `Limit` can compile on Commons 3.1 |
+| MongoDB module 4.1 | `MongoOperations.scroll` is documented from this milestone | Milestone 4.1 is the MongoDB server or Commons version |
+| JPA branch 3.5 | Has the query-type limits stated above | Those limits definitely remain unchanged in other branches |
 
-Nguồn cho hai mốc Commons là [ScrollPosition 3.1.0](https://docs.spring.io/spring-data/commons/docs/3.1.0/api/org/springframework/data/domain/ScrollPosition.html) và [Limit 3.2.3](https://docs.spring.io/spring-data/commons/docs/3.2.3/api/org/springframework/data/domain/Limit.html). Mốc API cần tách khỏi số phiên bản của database server.
+Sources for the two Commons milestones are [ScrollPosition 3.1.0](https://docs.spring.io/spring-data/commons/docs/3.1.0/api/org/springframework/data/domain/ScrollPosition.html) and [Limit 3.2.3](https://docs.spring.io/spring-data/commons/docs/3.2.3/api/org/springframework/data/domain/Limit.html). API milestones must be kept separate from database server version numbers.
 
-Khi học từ ví dụ mới hơn dự án, có thể phải dùng `First`/`Top` thay cho tham số `Limit`, hoặc dùng API khác được hỗ trợ. Đổi chữ ký chỉ là một phần; vẫn cần xác nhận store xử lý chữ ký mới đó.
+When learning from examples newer than your project, you may have to use `First`/`Top` instead of a `Limit` parameter, or use another supported API. Changing the signature is only one part; you still need to confirm the store handles that new signature.
 
-### 7.2. Dùng phiên bản được resolve thực tế
+### 7.2. Use the actually resolved versions
 
-Trong dự án dùng Spring Boot, dependency management thường quyết định bộ phiên bản. Tên phiên bản Boot không phải số phiên bản của từng module Spring Data.
+In projects using Spring Boot, dependency management usually dictates the version set. The Boot version number is not the version number of individual Spring Data modules.
 
-Quy trình áp dụng vào dự án:
+Workflow for applying to a project:
 
-1. Xác định phiên bản thực tế của Commons và module store sau khi dependency được resolve.
-2. Đọc reference/Javadoc tương ứng, gồm giới hạn của đúng loại query.
-3. Đối chiếu release notes khi nâng cấp qua các nhánh.
-4. Kiểm chứng lại đường thực thi có dữ liệu, thay vì chỉ biên dịch.
-5. Giữ sự tương thích của toàn bộ bộ thư viện do BOM quản lý hoặc tự xác nhận đầy đủ khi override.
+1. Determine the actual resolved versions of Commons and the store module after dependency resolution.
+2. Read the corresponding reference/Javadoc, including limits of the exact query type.
+3. Check release notes when upgrading across branches.
+4. Re-verify the execution path with data, rather than compiling alone.
+5. Keep the compatibility of the entire library suite managed by the BOM, or verify fully yourself when overriding.
 
-Chỉ nâng Commons để import được một lớp mới có thể làm lệch bộ thư viện với store module. Những lỗi như `NoSuchMethodError` cần được điều tra ở dependency runtime trước khi quy về lỗi truy vấn.
+Upgrading only Commons to import a new class can misalign the library suite with the store module. Errors like `NoSuchMethodError` must be investigated in runtime dependencies before blaming query bugs.
 
-Đường dẫn tài liệu `current`, `latest` hoặc snapshot có thể thay đổi. Khi ghi nhận quyết định kỹ thuật, nên lưu phiên bản đã đối chiếu, đường API và giả định dữ liệu. Một cursor được lưu lâu dài cũng nên có schema version riêng; không mặc định object nội bộ của thư viện là định dạng giao tiếp bền vững.
+Documentation paths like `current`, `latest`, or snapshots can change. When recording technical decisions, store the verified version, API path, and data assumptions. Long-lived stored cursors should also have their own schema version; do not assume internal library objects are a durable communication format.
 
-## 8. Cách thiết kế phương án thay thế
+## 8. How to design alternative approaches
 
-| Vướng mắc | Hướng xử lý hợp lý | Chi phí cần đánh giá |
+| Obstacle | Reasonable handling approach | Cost to evaluate |
 |---|---|---|
-| Chưa có bằng chứng store hỗ trợ chữ ký `Window<T>` cần dùng | Chọn API template hoặc cơ chế tiếp tục được store công bố | Phải quản lý token, giới hạn và vòng đời tài nguyên tương ứng |
-| Query khai báo bằng chuỗi không được Scroll API hỗ trợ | Chuyển sang đường query được hỗ trợ hoặc viết repository fragment | Tự chịu trách nhiệm về điều kiện tìm tiếp và mapping |
-| Khóa sort null/thiếu field | Chuẩn hóa dữ liệu, đổi khóa hoặc dùng cách đọc khác | Công việc migration và thay đổi ngữ nghĩa thứ tự |
-| Projection thiếu khóa | Bổ sung field trong projection nội bộ, rồi ánh xạ sang DTO xuất ra | Tăng một ít dữ liệu đọc và mapping |
-| Nghiệp vụ cần tổng số và nhảy đến trang | Cân nhắc `Page<T>` | Chi phí đếm và offset sâu nếu có |
-| Nghiệp vụ chỉ cần lô tiếp theo, không cần keyset | Cân nhắc `Slice<T>` nếu store/query hỗ trợ | Vẫn phải đánh giá chi phí và biến động dữ liệu |
-| Nghiệp vụ cần snapshot xuất dữ liệu | Chọn cơ chế nhất quán của store hoặc tập dữ liệu xuất riêng | Tài nguyên, thời gian giữ snapshot và vận hành |
+| No evidence the store supports the needed `Window<T>` signature | Choose a template API or continuation mechanism published by the store | Must manage tokens, limits, and resource lifecycle accordingly |
+| String-declared query not supported by Scroll API | Switch to a supported query path or write a repository fragment | Bear responsibility for seek-forward conditions and mapping |
+| Null sort key / missing field | Normalize data, change keys, or use a different read approach | Migration work and changing ordering semantics |
+| Projection missing keys | Add fields in internal projection, then map to output DTO | Slight increase in read data and mapping |
+| Business requires total count and page jumping | Consider `Page<T>` | Counting cost and deep offsets if any |
+| Business only needs next batch, does not need keyset | Consider `Slice<T>` if supported by store/query | Still must evaluate cost and data mutations |
+| Business requires export snapshot | Choose store consistency mechanism or dedicated export dataset | Resources, snapshot retention time, and operations |
 
-`Stream<T>` hoặc `Flux<T>` có thể phù hợp cho một đường đọc khác, nhưng cần kiểm tra riêng cách lấy dữ liệu và giải phóng tài nguyên. Backpressure phía ứng dụng không tự trở thành checkpoint để tiếp tục sau khi tiến trình khởi động lại.
+`Stream<T>` or `Flux<T>` may fit another read path, yet data retrieval and resource release must be checked separately. Application-side backpressure does not automatically become a checkpoint for resuming after a process restart.
 
-## 9. Các tình huống nên kiểm chứng khi áp dụng
+## 9. Scenarios to verify when applying
 
-Đây là các tình huống thực hành cho dự án đích, không phải khẳng định rằng chỉ cần chạy một unit test là xác nhận được khả năng của store.
+These are practical scenarios for the target project, not a claim that running a single unit test confirms store capabilities.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Không có dữ liệu | Kết thúc ngay, không lấy vị trí ở index âm |
-| Có ít hơn một lô | Xử lý đủ dữ liệu và dừng |
-| Dữ liệu đúng bằng kích thước một lô | Không suy đoán có lô tiếp chỉ từ số phần tử |
-| Có nhiều hơn hai lô | Mỗi ID xuất hiện đúng như mong đợi trong tập dữ liệu tĩnh |
-| Nhiều bản ghi có cùng `createdAt` | Đi qua được ranh giới giữa các bản ghi trùng khóa thời gian |
-| Sort field null hoặc document thiếu field | Xác định và xử lý điều kiện không hợp lệ trước khi dùng keyset |
-| Projection bỏ `id` hoặc field sort | Phát hiện tổ hợp không giữ được dữ liệu mốc |
-| Đổi tenant, bộ lọc hoặc sort giữa hành trình | Không tái dùng cursor cũ cho một ngữ cảnh truy vấn khác |
-| Chèn, xóa, cập nhật giữa hai lô | Ghi rõ kết quả theo mức nhất quán đã chọn |
-| Nâng phiên bản thư viện | Xác nhận lại repository, lô thứ hai và việc tiếp tục từ checkpoint nếu có |
+| No data | Terminates immediately, does not take position at a negative index |
+| Fewer than one batch | Processes all data and stops |
+| Data equals exactly one batch size | Does not infer another batch from element count alone |
+| More than two batches | Every ID appears as expected on a static dataset |
+| Multiple records sharing `createdAt` | Crosses boundaries cleanly across timestamp-colliding records |
+| Null sort field or document missing field | Detect and handle invalid conditions before using keyset |
+| Projection drops `id` or sort field | Catch combinations that fail to retain marker data |
+| Changing tenant, filter, or sort mid-journey | Does not reuse old cursor for a different query context |
+| Insert, delete, update between two batches | Document results under the chosen consistency level |
+| Library version upgrade | Re-verify repository, second batch, and checkpoint resumption if any |
 
-Với dữ liệu tĩnh nhỏ, có thể đối chiếu danh sách ID đã duyệt với danh sách kỳ vọng theo cùng sort. Với dữ liệu thay đổi đồng thời, cần định nghĩa kết quả mong đợi trước; không dùng kỳ vọng snapshot cho một luồng không được thiết kế có snapshot.
+With small static data, you can compare the traversed ID list against the expected list under the same sort. With concurrently changing data, define expected outcomes beforehand; do not apply snapshot expectations to a flow not designed with snapshots.
 
-## 10. Tình huống áp dụng: xuất tài khoản theo tenant
+## 10. Applied scenario: exporting accounts by tenant
 
-Giả sử cần xuất một triệu tài khoản đang hoạt động. Mỗi tenant có nhiều tài khoản, `createdAt` khác null và ít thay đổi; một số tài khoản có cùng thời điểm tạo.
+Suppose you need to export one million active accounts. Each tenant has many accounts, `createdAt` is non-null and rarely changes; some accounts share the same creation timestamp.
 
-Một lựa chọn có căn cứ là:
+A well-grounded choice is:
 
-1. Dùng đường derived query JPA đã xác nhận hỗ trợ trên bộ phiên bản của ứng dụng.
-2. Cố định tenant và điều kiện `enabled` trong suốt hành trình.
-3. Sắp xếp theo `createdAt, id`; giữ đủ hai khóa trong dữ liệu đọc.
-4. Đọc mỗi lô 200 phần tử và lấy vị trí từ cửa sổ.
-5. Thiết kế checkpoint và ghi dữ liệu đích sao cho chịu được xử lý lại.
-6. Nếu báo cáo yêu cầu “đúng tại thời điểm bắt đầu”, bổ sung cơ chế nhất quán thay vì chỉ dựa vào cursor.
+1. Use the JPA derived query path verified to be supported on the application's version set.
+2. Fix tenant and `enabled` condition throughout the journey.
+3. Sort by `createdAt, id`; retain both keys in the read data.
+4. Read batches of 200 elements and take positions from the window.
+5. Design checkpoints and target writes to tolerate reprocessing.
+6. If reports require "accurate as of start time", add a consistency mechanism rather than relying solely on cursors.
 
-Nếu chuyển sang MongoDB, phải kiểm tra dữ liệu cũ có thiếu `createdAt` không và chọn đường repository/template được phiên bản MongoDB module hỗ trợ. Nếu chuyển sang query tổng hợp số tài khoản theo ngày, phải thiết kế khóa cho kết quả theo ngày; cursor của entity tài khoản không còn là mô hình phù hợp.
+If switching to MongoDB, check whether legacy data is missing `createdAt` and pick a repository/template path supported by the MongoDB module version. If switching to an aggregate query counting accounts per day, design keys for the per-day results; the account entity cursor is no longer a suitable model.
 
-Tiêu chí hoàn thành về mặt thiết kế là nêu được **store nào, phiên bản nào, query nào, khóa nào và mức nhất quán nào**. Những thông tin đó biến lựa chọn scrolling thành một quyết định có thể kiểm chứng và bảo trì.
+The design completion criterion is being able to state **which store, which version, which query, which keys, and which consistency level**. That information turns choosing scrolling into a verifiable and maintainable decision.

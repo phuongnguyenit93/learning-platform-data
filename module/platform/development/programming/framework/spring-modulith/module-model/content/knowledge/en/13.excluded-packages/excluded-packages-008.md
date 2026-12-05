@@ -1,12 +1,12 @@
-# Kiểm tra model trước và sau exclusion
+# Inspecting the Model Before and After Exclusion
 
-Khi Spring Modulith phân tích một ứng dụng, `ApplicationModules` tạo ra mô hình trong bộ nhớ từ các package và type mà nó đọc được. Trong một số dự án, có những lớp hoặc package kỹ thuật không nên tham gia vào lần kiểm tra kiến trúc đó, chẳng hạn mã sinh tự động, adapter legacy hoặc phần tích hợp nằm ngoài phạm vi module đang muốn kiểm tra.
+When Spring Modulith analyzes an application, `ApplicationModules` builds an in-memory model from the packages and types it can read. In some projects, there are technical classes or packages that should not participate in that architectural verification, such as auto-generated code, legacy adapters, or integration code outside the module scope being checked.
 
-Spring Modulith cho phép truyền một predicate vào `ApplicationModules.of(...)` để loại các type hoặc package phù hợp khỏi quá trình kiểm tra. Để hiểu tác động của exclusion, hãy tạo hai mô hình từ cùng một application root: mô hình đầy đủ trước exclusion và mô hình đã áp dụng predicate. Sau đó so sánh module, type và kết quả verification.
+Spring Modulith lets you pass a predicate to `ApplicationModules.of(...)` to exclude matching types or packages from verification. To understand the impact of exclusion, build two models from the same application root: the complete model before exclusion and the model with the predicate applied. Then compare the modules, types, and verification results.
 
-## 1. Mô hình ban đầu khi chưa exclusion
+## 1. Initial Model Before Exclusion
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has the following structure:
 
 ```text
 com.example.shop
@@ -24,9 +24,9 @@ com.example.shop
         └── GeneratedOrderMapperImpl.java
 ```
 
-Trong ví dụ này, `catalog` và `orders` là application module. Package `orders.generated` chứa mã được sinh tự động. Các lớp này có thể được tạo bởi công cụ mapping hoặc một quy trình build, nên nhóm có thể không muốn chúng tham gia vào kiểm tra dependency của kiến trúc nghiệp vụ.
+In this example, `catalog` and `orders` are application modules. The `orders.generated` package contains auto-generated code. These classes may be created by a mapping tool or a build process, so the team may not want them participating in business architecture dependency checks.
 
-Tạo mô hình thông thường:
+Create the standard model:
 
 ```java
 package com.example.shop;
@@ -39,13 +39,13 @@ ApplicationModules completeModel =
 completeModel.forEach(System.out::println);
 ```
 
-`ApplicationModules.of(ShopApplication.class)` dùng package của `ShopApplication` làm điểm bắt đầu phân tích. Mô hình được tạo phản ánh package arrangement và các type được đưa vào phân tích trên classpath.
+`ApplicationModules.of(ShopApplication.class)` uses the package of `ShopApplication` as the starting point for analysis. The built model reflects the package arrangement and the types included for analysis on the classpath.
 
-Lệnh `forEach(System.out::println)` in từng application module cùng thông tin như logical name, base package và các Spring bean được nhận diện. Đây là ảnh chụp hữu ích để hiểu trạng thái ban đầu trước khi thêm bất kỳ quy tắc loại trừ nào.
+`forEach(System.out::println)` prints each application module along with details such as its logical name, base package, and recognized Spring beans. This is a useful snapshot for understanding the baseline state before adding any exclusion rules.
 
-## 2. Truyền predicate để loại package
+## 2. Passing a Predicate to Exclude a Package
 
-Overload của `ApplicationModules.of(...)` nhận hai tham số:
+The `ApplicationModules.of(...)` overload accepts two parameters:
 
 ```java
 ApplicationModules.of(
@@ -53,9 +53,9 @@ ApplicationModules.of(
         DescribedPredicate<? super JavaClass> ignored)
 ```
 
-Tham số thứ hai là predicate mô tả những `JavaClass` cần bỏ qua trong quá trình application module inspection. ArchUnit cung cấp các predicate dựng sẵn trong `JavaClass.Predicates`.
+The second parameter is a predicate describing which `JavaClass` instances to ignore during application module inspection. ArchUnit provides built-in predicates in `JavaClass.Predicates`.
 
-Ví dụ, loại package `com.example.shop.orders.generated` cùng toàn bộ package con của nó:
+For example, exclude the `com.example.shop.orders.generated` package and all of its subpackages:
 
 ```java
 package com.example.shop;
@@ -71,11 +71,11 @@ ApplicationModules filteredModel = ApplicationModules.of(
 filteredModel.forEach(System.out::println);
 ```
 
-Predicate `resideInAPackage(...)` chọn các lớp nằm trong package khớp với mẫu đã cung cấp. Hậu tố `..` giúp bao gồm cả package được nêu và các sub-package của nó.
+The `resideInAPackage(...)` predicate selects classes residing in packages matching the provided pattern. The `..` suffix includes both the stated package and its subpackages.
 
-## 3. So sánh model trước và sau exclusion
+## 3. Comparing the Model Before and After Exclusion
 
-Ta nên giữ cả hai mô hình để quan sát tác động của predicate. Ví dụ:
+We should keep both models to observe the predicate's effect. For example:
 
 ```java
 package com.example.shop;
@@ -116,43 +116,43 @@ class ExcludedPackagesTests {
 }
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- Mô hình `before` có `GeneratedOrderMapper` vì chưa áp dụng predicate loại trừ.
-- Mô hình `after` không chứa type đó trong phạm vi phân tích.
-- `OrderManagement` vẫn nằm trong mô hình sau exclusion vì nó không khớp predicate.
-- `after.verify()` kiểm tra các quy tắc kiến trúc trên mô hình đã lọc.
+- The `before` model contains `GeneratedOrderMapper` because no exclusion predicate has been applied yet.
+- The `after` model does not contain that type in its analysis scope.
+- `OrderManagement` remains in the model after exclusion because it does not match the predicate.
+- `after.verify()` checks architectural rules against the filtered model.
 
-`ApplicationModules.contains(Class<?>)` là cách trực tiếp để xác nhận một type có được đưa vào mô hình hay không. Nó hữu ích hơn việc chỉ nhìn output console khi muốn viết assertion ổn định trong test.
+`ApplicationModules.contains(Class<?>)` is the direct way to confirm whether a type is included in the model. It is more reliable than just reading console output when you want stable test assertions.
 
-## 4. Exclusion ảnh hưởng đến inspection, không sửa package tree
+## 4. Exclusion Affects Inspection, Not the Package Tree
 
-Predicate được truyền vào `ApplicationModules.of(...)` chỉ áp dụng cho mô hình phân tích được tạo bởi lời gọi đó. Nó không xóa file Java, không di chuyển package, không sửa import trong mã nguồn và không loại bean khỏi Spring `ApplicationContext` khi ứng dụng chạy.
+The predicate passed to `ApplicationModules.of(...)` applies only to the analysis model built by that call. It does not delete Java files, move packages, alter imports in source code, or remove beans from the Spring `ApplicationContext` when the application runs.
 
-Ví dụ, nếu `GeneratedOrderMapper` vẫn được Spring đăng ký bằng `@Component` hoặc được tạo qua cấu hình `@Bean`, việc loại nó khỏi application module inspection không làm Spring ngừng tạo bean đó. Exclusion cũng không thay thế cấu hình component scan, dependency injection hoặc cơ chế đóng gói của Gradle/Maven.
+For example, if `GeneratedOrderMapper` is still registered by Spring via `@Component` or created through a `@Bean` configuration, excluding it from application module inspection does not stop Spring from creating that bean. Exclusion also does not replace component scan configuration, dependency injection, or Gradle/Maven packaging mechanisms.
 
-Do đó, hãy diễn giải kết quả đúng phạm vi:
+Therefore, interpret results within their proper scope:
 
-| Thao tác | Tác động |
+| Action | Impact |
 |---|---|
-| `ApplicationModules.of(ShopApplication.class)` | Phân tích application module model với các type phù hợp trên classpath |
-| `ApplicationModules.of(ShopApplication.class, ignored)` | Tạo model với những type khớp predicate bị bỏ qua trong inspection |
-| Xóa hoặc di chuyển file Java | Thay đổi mã nguồn và có thể thay đổi package arrangement thực tế |
-| Thay đổi component scan hoặc bean configuration | Thay đổi những bean Spring đăng ký lúc runtime |
+| `ApplicationModules.of(ShopApplication.class)` | Analyzes the application module model with eligible types on the classpath |
+| `ApplicationModules.of(ShopApplication.class, ignored)` | Builds a model with types matching the predicate skipped during inspection |
+| Deleting or moving Java files | Changes source code and may change the actual package arrangement |
+| Changing component scan or bean configuration | Changes which beans Spring registers at runtime |
 
-Đây là lý do exclusion thích hợp cho mã kỹ thuật hoặc legacy nằm ngoài phạm vi kiểm tra cụ thể, nhưng không phải giải pháp thay thế cho việc tổ chức lại module khi ranh giới nghiệp vụ đang sai.
+This is why exclusion is appropriate for technical or legacy code outside a specific verification scope, but is not a substitute for reorganizing modules when business boundaries are wrong.
 
-## 5. Chọn đúng phạm vi PackageMatcher
+## 5. Choosing the Right PackageMatcher Scope
 
-Chuỗi truyền cho `resideInAPackage(...)` sử dụng cú pháp matcher của ArchUnit. Hai mẫu sau có phạm vi khác nhau:
+The string passed to `resideInAPackage(...)` uses ArchUnit's matcher syntax. The following patterns have different scopes:
 
-| Mẫu | Phạm vi khớp |
+| Pattern | Matching scope |
 |---|---|
-| `com.example.shop.orders.generated` | Các lớp nằm trực tiếp trong package `generated` |
-| `com.example.shop.orders.generated..` | Các lớp trong `generated` và mọi sub-package của nó |
-| `..generated..` | Các package có segment `generated` ở những vị trí phù hợp trong tên package |
+| `com.example.shop.orders.generated` | Classes residing directly in the `generated` package |
+| `com.example.shop.orders.generated..` | Classes in `generated` and all of its subpackages |
+| `..generated..` | Packages with a `generated` segment at matching positions in the package name |
 
-Ví dụ, với cấu trúc:
+For example, with the structure:
 
 ```text
 com.example.shop.orders.generated
@@ -161,13 +161,13 @@ com.example.shop.orders.internal
 com.example.shop.catalog.generated
 ```
 
-Mẫu `com.example.shop.orders.generated` chỉ khớp package `orders.generated`. Mẫu `com.example.shop.orders.generated..` khớp cả package `orders.generated` và `orders.generated.mapper`; nó không khớp `orders.internal` hay `catalog.generated`.
+The pattern `com.example.shop.orders.generated` matches only the `orders.generated` package. The pattern `com.example.shop.orders.generated..` matches both `orders.generated` and `orders.generated.mapper`; it does not match `orders.internal` or `catalog.generated`.
 
-Nếu mục tiêu là loại toàn bộ mã sinh tự động trong nhiều module, một matcher rộng như `..generated..` có thể phù hợp. Tuy nhiên, hãy kiểm tra kỹ phạm vi để tránh loại nhầm các lớp có ý nghĩa nghiệp vụ nhưng tình cờ nằm trong package cùng tên.
+If the goal is to exclude all auto-generated code across multiple modules, a broad matcher like `..generated..` may fit. However, check the scope carefully to avoid accidentally excluding business-meaningful classes that happen to sit in a package with the same name.
 
-## 6. Loại một package dùng chung hoặc adapter ngoài phạm vi
+## 6. Excluding a Shared Package or Out-of-Scope Adapter
 
-Một trường hợp khác là ứng dụng có package kỹ thuật dùng chung mà nhóm chưa muốn đưa vào module verification:
+Another scenario is an application with a shared technical package that the team does not yet want to include in module verification:
 
 ```text
 com.example.shop
@@ -179,7 +179,7 @@ com.example.shop
     └── messaging
 ```
 
-Nếu muốn loại toàn bộ `infrastructure` khỏi lần kiểm tra này, có thể dùng:
+If you want to exclude all of `infrastructure` from this check, you can use:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(
@@ -190,15 +190,15 @@ ApplicationModules modules = ApplicationModules.of(
 modules.verify();
 ```
 
-Hãy cân nhắc kỹ trước khi loại một package có nhiều dependency. Nếu `orders` đang phụ thuộc vào adapter hoặc type thuộc `infrastructure`, việc loại chúng khỏi inspection có thể làm các quan hệ đó không còn xuất hiện trong kết quả verification. Điều này có thể phù hợp khi package nằm ngoài phạm vi kiểm tra được xác định rõ, nhưng sẽ che khuất vấn đề nếu mục tiêu là bảo vệ toàn bộ kiến trúc ứng dụng.
+Think carefully before excluding a package that has many dependencies. If `orders` depends on adapters or types inside `infrastructure`, removing them from inspection can prevent those relationships from appearing in verification results. This may be fine when the package lies outside a clearly defined verification scope, but it will mask issues if the goal is to guard the entire application architecture.
 
-Trong nhiều trường hợp, giải pháp bền vững hơn là xác định module sở hữu adapter, đưa hợp đồng cần thiết vào API phù hợp hoặc tạo module riêng cho phần hạ tầng. Chỉ dùng exclusion khi nhóm hiểu rõ lý do và chấp nhận phạm vi không được kiểm tra.
+In many cases, a more sustainable solution is to identify the module owning the adapter, expose necessary contracts via an appropriate API, or create a dedicated module for infrastructure. Only use exclusion when the team clearly understands the rationale and accepts the unverified scope.
 
-## 7. So sánh kết quả verification
+## 7. Comparing Verification Results
 
-Sau khi xem model trước và sau exclusion, hãy chạy verification trên mô hình phù hợp với mục tiêu.
+After inspecting the model before and after exclusion, run verification on the model that matches your goal.
 
-Nếu muốn biết trạng thái đầy đủ của ứng dụng, hãy kiểm tra mô hình không exclusion:
+If you want to know the complete state of the application, verify the model without exclusion:
 
 ```java
 ApplicationModules completeModel =
@@ -207,7 +207,7 @@ ApplicationModules completeModel =
 completeModel.verify();
 ```
 
-Nếu package đã chọn thực sự nằm ngoài phạm vi kiến trúc cần kiểm tra, có thể kiểm tra mô hình đã loại trừ:
+If the selected package truly lies outside the architectural scope to verify, you can verify the excluded model:
 
 ```java
 ApplicationModules focusedModel = ApplicationModules.of(
@@ -218,32 +218,32 @@ ApplicationModules focusedModel = ApplicationModules.of(
 focusedModel.verify();
 ```
 
-Hai lần verification trả lời hai câu hỏi khác nhau. Mô hình đầy đủ cho biết toàn bộ các type được phân tích có tuân thủ quy tắc module hay không. Mô hình đã lọc cho biết phần còn lại sau khi bỏ qua những type được chỉ định có tuân thủ quy tắc hay không.
+The two verifications answer two different questions. The complete model shows whether all analyzed types comply with module rules. The filtered model shows whether the remaining code after ignoring the specified types complies with the rules.
 
-Nếu verification chỉ thành công sau exclusion, hãy ghi lại package đã loại và lý do. Không nên xem kết quả đó là bằng chứng toàn bộ ứng dụng đã sạch vi phạm, vì các type bị bỏ qua không còn được kiểm tra trong lần chạy đó.
+If verification only succeeds after exclusion, record the excluded packages and the rationale. Do not treat that result as proof that the entire application is free of violations, because the ignored types were not checked in that run.
 
-## 8. Những lỗi thường gặp khi exclusion
+## 8. Common Errors When Using Exclusions
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Solution |
 |---|---|---|
-| Type vẫn xuất hiện sau exclusion | Matcher chỉ khớp package cha hoặc con khác với dự kiến | Kiểm tra tên package đầy đủ và thêm `..` nếu cần bao gồm sub-package |
-| Exclusion loại quá nhiều type | Dùng matcher rộng như `..generated..` hoặc `..infra..` | Thu hẹp matcher theo package đầy đủ của module |
-| Module vẫn xuất hiện sau khi loại một sub-package | Module còn những type khác không bị loại | Đây có thể là kết quả mong đợi; kiểm tra `contains()` với type cụ thể |
-| Verification thành công sau exclusion nhưng ứng dụng vẫn có dependency đáng ngờ | Type bị loại không còn tham gia kiểm tra | Xem lại model đầy đủ và xác định dependency cần refactor |
-| Nghĩ rằng bean đã bị loại khỏi Spring context | Nhầm exclusion của ArchUnit/Spring Modulith với cấu hình runtime | Kiểm tra riêng component scan và bean configuration |
+| Type still appears after exclusion | Matcher matches a different parent or child package than expected | Check the full package name and append `..` if subpackages must be included |
+| Exclusion removes too many types | Used a broad matcher like `..generated..` or `..infra..` | Narrow the matcher to the module's full package name |
+| Module still appears after excluding a subpackage | The module has other types that were not excluded | This may be expected; check `contains()` with specific types |
+| Verification passes after exclusion, yet the app still has suspicious dependencies | Excluded types no longer participate in checks | Review the full model and identify dependencies that need refactoring |
+| Assuming beans have been removed from the Spring context | Confused ArchUnit/Spring Modulith exclusion with runtime configuration | Inspect component scan and bean configuration separately |
 
-## 9. Quy trình thực hành
+## 9. Practical Workflow
 
-Khi cần loại một package khỏi application module inspection, hãy làm theo trình tự:
+When you need to exclude a package from application module inspection, follow this sequence:
 
-1. Tạo `ApplicationModules` không exclusion và in toàn bộ model để có baseline.
-2. Xác định chính xác package hoặc type không nên tham gia lần kiểm tra này.
-3. Tạo mô hình thứ hai bằng overload `ApplicationModules.of(Class, ignoredPredicate)`.
-4. In mô hình sau exclusion và dùng `contains(Class<?>)` để xác nhận type được chọn đã bị loại.
-5. Kiểm tra một type quan trọng khác vẫn nằm trong model để tránh matcher quá rộng.
-6. Gọi `verify()` trên mô hình đã lọc và diễn giải kết quả theo đúng phạm vi exclusion.
-7. Ghi lại lý do loại trừ; định kỳ xem lại để có thể đưa package trở lại kiểm tra khi phần legacy hoặc mã sinh tự động đã được xử lý.
+1. Build `ApplicationModules` without exclusions and print the full model as a baseline.
+2. Identify the exact package or type that should not participate in this verification.
+3. Build a second model using the `ApplicationModules.of(Class, ignoredPredicate)` overload.
+4. Print the model after exclusion and use `contains(Class<?>)` to confirm the target type was excluded.
+5. Check another critical type to ensure it remains in the model and the matcher is not overly broad.
+6. Call `verify()` on the filtered model and interpret the result strictly within the exclusion scope.
+7. Document the reason for exclusion; review periodically so the package can be brought back into verification once legacy or auto-generated code is handled.
 
-Exclusion là một công cụ tinh chỉnh phạm vi phân tích, không phải cách thay đổi cấu trúc ứng dụng. Khi luôn so sánh model trước và sau, nhóm có thể thấy rõ những type nào không còn được kiểm tra, xác nhận phần còn lại vẫn đúng ranh giới và tránh nhầm một lần verification có phạm vi hẹp với kết quả kiểm tra toàn bộ modular monolith.
+Exclusion is a tool for refining analysis scope, not a way to alter application structure. By always comparing the model before and after, the team can clearly see which types are no longer checked, confirm the remaining code still respects boundaries, and avoid mistaking a narrowly scoped verification for a full modular monolith check.
 
-Tài liệu tham khảo: [Spring Modulith – Excluding Packages](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.excluding-packages), [ApplicationModules Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html), [ArchUnit PackageMatcher](https://www.archunit.org/userguide/html/000_Index.html#_package_matcher).
+References: [Spring Modulith – Excluding Packages](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.excluding-packages), [ApplicationModules Javadoc](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html), [ArchUnit PackageMatcher](https://www.archunit.org/userguide/html/000_Index.html#_package_matcher).

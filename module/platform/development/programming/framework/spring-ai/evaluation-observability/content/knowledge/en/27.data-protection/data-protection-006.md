@@ -1,94 +1,94 @@
-# Quản lý quyền truy cập hệ thống giám sát và bộ dữ liệu
+# Managing Access Permissions for Monitoring Systems and Datasets
 
-Một ứng dụng Spring AI có thể tạo ra logs, metrics, traces, evaluation cases, prompt versions, kết quả judge và các báo cáo chất lượng. Những dữ liệu này thường được tập trung vào observability platform và evaluation store để đội vận hành, kỹ sư AI, reviewer và quản trị viên cùng sử dụng. Nếu mọi người dùng chung một tài khoản datasource, dashboard chỉ lọc bằng biến giao diện hoặc API export không kiểm tra quyền, người xem có thể đọc prompt, tài liệu RAG, dữ liệu khách hàng hoặc kết quả đánh giá ngoài phạm vi công việc.
+A Spring AI application can produce logs, metrics, traces, evaluation cases, prompt versions, judge results, and quality reports. This data is often centralized into an observability platform and evaluation store shared across operations, AI engineers, reviewers, and administrators. If everyone shares a single datasource account, dashboards filter only by UI variables, or export APIs skip permission checks, viewers can read prompts, RAG documents, customer data, or evaluation results outside their scope of work.
 
-**Quyền xem phải được thực thi tại backend dựa trên danh tính, tenant scope, vai trò, mục đích và loại dữ liệu.** Dashboard, trace ID, link chia sẻ hay bộ lọc trong truy vấn chỉ là cách điều hướng; chúng không phải ranh giới bảo mật. Cần quản lý cả người dùng, service account, collector, exporter, evaluator và reviewer, đồng thời ghi audit cho các thao tác đọc, tìm kiếm, tải xuống và thay đổi quyền.
+**Viewing permissions must be enforced at the backend based on identity, tenant scope, role, purpose, and data type.** Dashboards, Trace IDs, share links, or query filters are merely navigation aids; they are not security boundaries. You must manage humans, service accounts, collectors, exporters, evaluators, and reviewers, while auditing reads, searches, downloads, and permission changes.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline. Bài tập trung vào quản lý quyền truy cập observability systems và evaluation datasets sao cho người đúng xem đúng dữ liệu, đúng mục đích và trong đúng thời hạn.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance criteria, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to detect causes of regressions across prompt, model, and pipeline versions. This lesson focuses on managing access permissions for observability systems and evaluation datasets so the right people see the right data, for the right purpose, within the right timeframe.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt authentication, authorization, tenant scope và data classification.
-2. Xây dựng RBAC/ABAC cho logs, metrics, traces, evaluation datasets và reports.
-3. Thiết kế quyền tối thiểu cho on-call, AI engineer, evaluator, reviewer, data steward và platform admin.
-4. Bảo vệ truy vấn, API, dashboard, trace links, alerts, exports và shared links ở backend.
-5. Quản lý danh tính service-to-service của application, collector, exporter và evaluation workers.
-6. Phân tách quyền đọc telemetry vận hành với quyền đọc raw evaluation content.
-7. Áp dụng tenant-aware authorization và purpose-bound access.
-8. Quản lý break-glass access, audit trail, access review và thu hồi quyền.
-9. Viết Spring Security examples và kiểm thử truy cập hợp lệ/không hợp lệ.
-10. Điều tra sự cố lộ dữ liệu mà không mở rộng thêm phạm vi truy cập.
+1. Distinguish authentication, authorization, tenant scope, and data classification.
+2. Build RBAC/ABAC for logs, metrics, traces, evaluation datasets, and reports.
+3. Design least-privilege permissions for on-call, AI engineers, evaluators, reviewers, data stewards, and platform admins.
+4. Protect queries, APIs, dashboards, trace links, alerts, exports, and shared links at the backend.
+5. Manage service-to-service identities for applications, collectors, exporters, and evaluation workers.
+6. Separate permissions for reading operational telemetry from permissions for reading raw evaluation content.
+7. Apply tenant-aware authorization and purpose-bound access.
+8. Manage break-glass access, audit trails, access reviews, and permission revocation.
+9. Write Spring Security examples and test valid/invalid access paths.
+10. Investigate data exposure incidents without further expanding access scope.
 
-## 2. Vì sao hệ thống giám sát và bộ dữ liệu cần phân quyền?
+## 2. Why Do Monitoring Systems and Datasets Need Authorization?
 
-Observability không chỉ chứa số liệu kỹ thuật. Một trace có thể có prompt, retrieved chunks, tool arguments hoặc exception details. Một evaluation case có thể chứa câu hỏi thật, câu trả lời chuẩn, evidence, customer references và nhận xét của reviewer. Một dashboard chi phí có thể tiết lộ tenant nào sử dụng nhiều model hoặc đang gặp lỗi.
+Observability contains more than technical figures. A trace can contain prompts, retrieved chunks, tool arguments, or exception details. An evaluation case can contain real user questions, gold answers, evidence, customer references, and reviewer comments. A cost dashboard can reveal which tenant uses models heavily or is experiencing errors.
 
-| Tài sản | Nội dung | Rủi ro nếu quyền quá rộng |
+| Asset | Contents | Risk if permissions are too broad |
 |---|---|---|
-| **Metrics** | Request count, latency, token usage, cost, error rate. | Suy ra hoạt động, quy mô hoặc hành vi của tenant. |
-| **Traces** | Span attributes/events, provider calls, retrieval/tool flow. | Lộ prompt, document references, arguments hoặc PII. |
-| **Logs** | Structured fields, exception, audit và application messages. | Lộ secrets, raw payload hoặc dữ liệu nghiệp vụ. |
-| **Evaluation datasets** | Inputs, expected answers, gold facts, evidence, labels. | Đọc dữ liệu sản xuất hoặc benchmark thuộc tenant khác. |
-| **Evaluation results** | Judge rationale, scores, human annotations, failure examples. | Lộ nội dung case hoặc nhận xét nội bộ. |
-| **Prompt/model registry** | Prompt templates, model configuration, release metadata. | Lộ system instructions, endpoint và cấu hình nhạy cảm. |
-| **Reports/exports** | CSV, JSON, attachments, screenshots. | Tạo bản sao khó thu hồi và chia sẻ ngoài phạm vi. |
-| **Alerts/notifications** | Error snippets, trace links, tenant/service context. | Gửi nội dung nhạy cảm tới người nhận không đúng. |
+| **Metrics** | Request count, latency, token usage, cost, error rate. | Inferring tenant activity, scale, or behavior. |
+| **Traces** | Span attributes/events, provider calls, retrieval/tool flow. | Exposing prompts, document references, arguments, or PII. |
+| **Logs** | Structured fields, exceptions, audit and application messages. | Exposing secrets, raw payloads, or business data. |
+| **Evaluation datasets** | Inputs, expected answers, gold facts, evidence, labels. | Reading production data or benchmarks belonging to another tenant. |
+| **Evaluation results** | Judge rationales, scores, human annotations, failure examples. | Exposing case content or internal commentary. |
+| **Prompt/model registry** | Prompt templates, model configurations, release metadata. | Exposing system instructions, endpoints, and sensitive configuration. |
+| **Reports/exports** | CSV, JSON, attachments, screenshots. | Creating hard-to-revoke copies shared out of scope. |
+| **Alerts/notifications** | Error snippets, trace links, tenant/service context. | Sending sensitive content to unintended recipients. |
 
-### 2.1. Quyền truy cập là một phần của data lifecycle
+### 2.1. Access Control Is Part of the Data Lifecycle
 
-Phân quyền không chỉ diễn ra khi mở dashboard. Nó áp dụng lúc ingest, query, search, drill-down, export, share, annotate, delete và restore. Một user có thể được phép xem metric tổng hợp nhưng không được mở trace chi tiết; evaluator có thể đọc một dataset đã giao nhưng không có quyền sửa prompt production; platform admin có thể quản lý backend nhưng không mặc nhiên cần đọc raw conversation.
+Authorization does not happen only when opening a dashboard. It applies at ingest, query, search, drill-down, export, share, annotate, delete, and restore. A user may be allowed to view aggregate metrics without opening detailed traces; an evaluator can read an assigned dataset without permission to edit production prompts; a platform admin can manage backends without automatically needing to read raw conversations.
 
-### 2.2. Không dùng một vai trò quản trị cho mọi công việc
+### 2.2. Do Not Use One Admin Role for Every Job
 
-Tài khoản admin dùng chung tạo phạm vi quyền lớn và làm audit khó quy trách nhiệm. Nên tách vai trò quản trị hạ tầng, quản trị dữ liệu, đánh giá chất lượng và vận hành dịch vụ. Quyền đặc biệt chỉ được cấp khi có nhiệm vụ, thời hạn và audit tương ứng.
+Shared admin accounts create excessive privilege scopes and make audit accountability difficult. Separate infrastructure administration, data stewardship, quality evaluation, and service operations roles. Special privileges should be granted only when tied to a specific task, time limit, and corresponding audit.
 
-## 3. Authentication và authorization
+## 3. Authentication and Authorization
 
-Hai bước này giải quyết hai câu hỏi khác nhau:
+These two steps answer two distinct questions:
 
-- **Authentication (AuthN):** xác minh người hoặc service đang gọi là ai.
-- **Authorization (AuthZ):** quyết định danh tính đó được làm gì trên tài nguyên nào, trong tenant và mục đích nào.
+- **Authentication (AuthN):** verifies who the calling person or service is.
+- **Authorization (AuthZ):** decides what that identity may do on which resource, within which tenant, and for which purpose.
 
-Ví dụ: một người đăng nhập thành công vào observability platform (AuthN) nhưng chỉ được đọc traces của service support-ai trong tenant đã được cấp (AuthZ). Đăng nhập hợp lệ không đồng nghĩa được xem tất cả dữ liệu.
+Example: someone logs into the observability platform successfully (AuthN) but is only permitted to read traces for the `support-ai` service in an assigned tenant (AuthZ). Valid login does not equate to viewing all data.
 
-### 3.1. Danh tính người dùng
+### 3.1. Human User Identities
 
-Ứng dụng thường xác thực người dùng qua OIDC/OAuth2 identity provider hoặc SSO. Backend cần xác minh issuer, audience, signature, expiry và các claim theo cấu hình. Không tự decode JWT rồi tin payload; decode không xác minh chữ ký.
+Applications typically authenticate users via an OIDC/OAuth2 identity provider or SSO. The backend must verify issuer, audience, signature, expiration, and claims per configuration. Never manually decode a JWT and trust the payload; decoding does not verify signatures.
 
-### 3.2. Danh tính máy và service account
+### 3.2. Machine Identities and Service Accounts
 
-Application, collector, exporter, evaluation worker và scheduled job cần danh tính riêng. Ưu tiên workload identity hoặc credential ngắn hạn nếu nền tảng hỗ trợ. Không dùng access token của developer làm credential cho service chạy production.
+Applications, collectors, exporters, evaluation workers, and scheduled jobs need dedicated identities. Prefer workload identities or short-lived credentials when supported by the platform. Never use a developer's access token as a credential for production services.
 
-### 3.3. Authorization ở mỗi ranh giới
+### 3.3. Authorization at Every Boundary
 
-Một request có thể đi qua gateway, observability backend, datasource, query API và object store. Mỗi backend cần biết identity hoặc nhận assertion được xác thực từ gateway tin cậy. Không coi header do browser tự gửi hoặc span attribute là bằng chứng quyền.
+A request may cross gateways, observability backends, datasources, query APIs, and object stores. Each backend must know the identity or receive a verified assertion from a trusted gateway. Never treat browser-sent headers or span attributes as authorization proof.
 
-## 4. Xác định tài nguyên và phạm vi quyền
+## 4. Defining Resources and Permission Scopes
 
-Trước khi thiết kế role, cần liệt kê tài nguyên có thể được đọc hoặc thay đổi.
+Before designing roles, list the resources that can be read or modified.
 
-| Resource | Ví dụ operation |
+| Resource | Example operations |
 |---|---|
-| **Service** | View telemetry của service cụ thể; xem service metadata. |
-| **Environment** | Đọc staging; đọc production; xem deployment comparison. |
-| **Signal** | Query metrics, logs hoặc traces. |
-| **Trace** | Mở trace, xem span detail, tải trace JSON. |
-| **Dataset** | List dataset, read case, add annotation, create version. |
-| **Evaluation run** | Start run, read result, compare versions, cancel run. |
+| **Service** | View telemetry for a specific service; view service metadata. |
+| **Environment** | Read staging; read production; view deployment comparisons. |
+| **Signal** | Query metrics, logs, or traces. |
+| **Trace** | Open trace, inspect span details, download trace JSON. |
+| **Dataset** | List datasets, read cases, add annotations, create versions. |
+| **Evaluation run** | Start run, read results, compare versions, cancel run. |
 | **Prompt/model version** | View, propose change, approve, publish. |
 | **Report** | View, export, share, delete. |
-| **Access policy** | Grant/revoke membership, assign role, change retention. |
+| **Access policy** | Grant/revoke membership, assign roles, change retention. |
 | **Audit record** | Search access events, export audit evidence. |
 
-Phạm vi có thể gồm tenant, project, service, environment, dataset, classification, region và time range. Một quyền như TRACE_READ nên được hiểu cùng scope; không có scope rõ thì dễ biến thành quyền đọc toàn hệ thống.
+Scopes can include tenant, project, service, environment, dataset, classification, region, and time range. A permission like `TRACE_READ` should be understood alongside its scope; without explicit scope, it easily turns into system-wide read permission.
 
-## 5. RBAC và ABAC
+## 5. RBAC and ABAC
 
 ### 5.1. Role-Based Access Control (RBAC)
 
-RBAC gán permissions cho role, sau đó gán role cho user hoặc service identity. Ví dụ:
+RBAC assigns permissions to roles, then assigns roles to users or service identities. Example:
 
 ```text
 ROLE_ONCALL:
@@ -111,11 +111,11 @@ ROLE_DATA_STEWARD:
   - DELETION_REQUEST_REVIEW
 ```
 
-Đây là tên role/permission minh họa, không phải role mặc định của Spring hay một observability vendor. Role phải được ánh xạ tới phạm vi tenant/project/service và phân loại dữ liệu.
+These are illustrative role/permission names, not default Spring or observability vendor roles. Roles must be mapped to tenant/project/service scopes and data classifications.
 
 ### 5.2. Attribute-Based Access Control (ABAC)
 
-ABAC quyết định dựa trên thuộc tính của principal, resource, action và context. Ví dụ một policy có thể cho phép nếu:
+ABAC decides based on attributes of the principal, resource, action, and context. For example, a policy might allow access if:
 
 ```text
 principal.role contains EVALUATOR
@@ -125,137 +125,137 @@ AND action == DATASET_CASE_READ
 AND request.purpose == APPROVED_EVALUATION
 ```
 
-ABAC hữu ích khi một role có thể truy cập nhiều tenant/project khác nhau hoặc dữ liệu có classification khác nhau. Các thuộc tính phải đến từ nguồn đáng tin: principal đã xác thực, resource metadata được quản lý và context được backend tạo/kiểm chứng.
+ABAC is useful when a role can access multiple tenants/projects or data has varying classifications. Attributes must come from trusted sources: authenticated principals, managed resource metadata, and backend-generated/verified context.
 
-### 5.3. Kết hợp RBAC và ABAC
+### 5.3. Combining RBAC and ABAC
 
-RBAC xác định nhóm quyền cơ bản; ABAC giới hạn tài nguyên và bối cảnh. Ví dụ, role EVALUATOR cho phép đọc evaluation cases, nhưng ABAC chỉ cho phép đọc dataset được giao, thuộc tenant đã xác minh và đang trong thời gian assignment.
+RBAC defines baseline permission groups; ABAC constrains resources and context. For example, the `EVALUATOR` role permits reading evaluation cases, while ABAC restricts access to assigned datasets, belonging to a verified tenant, and within the active assignment window.
 
-### 5.4. Deny by default
+### 5.4. Deny by Default
 
-Nếu không có policy cho phép rõ ràng, từ chối truy cập. Nếu policy service không khả dụng, không fallback sang quyền rộng. Backend có thể trả lỗi 403/404 theo chính sách không tiết lộ sự tồn tại của tài nguyên.
+If no explicit policy allows access, deny it. If the policy service is unavailable, never fall back to broad permissions. The backend may return 403/404 per policy without disclosing resource existence.
 
-## 6. Least privilege và ma trận vai trò
+## 6. Least Privilege and Role Matrix
 
-Người dùng chỉ nên có quyền tối thiểu cần thiết cho công việc hiện tại. Bảng sau là điểm khởi đầu; mỗi quyền vẫn phải được giới hạn theo tenant, service, environment và classification.
+Users should hold only the minimum permissions needed for their current work. The following table is a starting point; each permission must still be constrained by tenant, service, environment, and classification.
 
-| Vai trò | Metrics | Logs/traces | Evaluation content | Quản lý policy |
+| Role | Metrics | Logs/traces | Evaluation content | Policy management |
 |---|---|---|---|---|
-| **On-call engineer** | Đọc scope được giao. | Đọc bản đã redacted; raw chỉ qua incident approval. | Không mặc định đọc. | Không. |
-| **AI engineer** | Đọc metrics và traces kỹ thuật. | Đọc bản đã giảm thiểu. | Đọc dataset synthetic/được giao. | Đề xuất thay đổi. |
-| **Evaluator service** | Ghi evaluation metrics được phép. | Không cần đọc toàn bộ logs. | Đọc case trong run/tenant scope. | Không. |
-| **Human reviewer** | Không cần truy cập trực tiếp. | Không mặc định đọc. | Đọc sample được giao; ghi label. | Không. |
-| **Data steward** | Xem aggregate phục vụ governance. | Chỉ khi cần điều tra. | Quản lý purpose, retention, access. | Có trong phạm vi dữ liệu. |
-| **Platform admin** | Quản lý hạ tầng. | Quản lý pipeline/backend. | Raw content cần elevated access riêng. | Quản trị platform, có audit. |
-| **Security auditor** | Đọc bằng chứng được cấp. | Đọc audit/security events. | Chỉ khi scope audit yêu cầu. | Đọc policy và access history. |
+| **On-call engineer** | Read assigned scope. | Read redacted copies; raw only via incident approval. | No default read. | No. |
+| **AI engineer** | Read technical metrics and traces. | Read minimized copies. | Read synthetic/assigned datasets. | Propose changes. |
+| **Evaluator service** | Write permitted evaluation metrics. | No need to read full logs. | Read cases within run/tenant scope. | No. |
+| **Human reviewer** | No direct access needed. | No default read. | Read assigned samples; write labels. | No. |
+| **Data steward** | View aggregates for governance. | Only when needed for investigation. | Manage purpose, retention, access. | Yes within data scope. |
+| **Platform admin** | Manage infrastructure. | Manage pipelines/backends. | Raw content requires separate elevated access. | Platform administration, audited. |
+| **Security auditor** | Read granted evidence. | Read audit/security events. | Only when audit scope requires. | Read policies and access history. |
 
-### 6.1. Tách quyền đọc và quyền ghi
+### 6.1. Separate Read and Write Permissions
 
-DATASET_READ không nên tự động bao gồm DATASET_EDIT, DATASET_DELETE hoặc DATASET_EXPORT. PROMPT_VIEW khác PROMPT_PUBLISH. TRACE_READ khác TRACE_SHARE. Dùng permissions riêng để giảm tác động của tài khoản bị chiếm.
+`DATASET_READ` should not automatically include `DATASET_EDIT`, `DATASET_DELETE`, or `DATASET_EXPORT`. `PROMPT_VIEW` differs from `PROMPT_PUBLISH`. `TRACE_READ` differs from `TRACE_SHARE`. Use distinct permissions to limit the blast radius of a compromised account.
 
-### 6.2. Quyền có thời hạn
+### 6.2. Time-Bounded Permissions
 
-Role nhạy cảm nên có expiry hoặc periodic review. Temporary assignment cho evaluator/reviewer cần ngày bắt đầu, kết thúc, dataset scope và owner. Thu hồi assignment khi run hoàn tất hoặc người dùng rời nhóm.
+Sensitive roles should have expirations or periodic reviews. Temporary assignments for evaluators/reviewers need start dates, end dates, dataset scopes, and owners. Revoke assignments when runs finish or users leave the team.
 
-### 6.3. Không chia sẻ tài khoản
+### 6.3. Do Not Share Accounts
 
-Mỗi người dùng cần identity riêng để audit biết ai đã đọc/export. Service account cũng phải riêng theo workload và môi trường, không dùng chung giữa staging và production.
+Every user needs a distinct identity so audits show who read/exported data. Service accounts must also be separate per workload and environment, never shared between staging and production.
 
-## 7. Phân loại dữ liệu và mức truy cập
+## 7. Data Classification and Access Levels
 
-Một policy truy cập nên xét classification của dữ liệu:
+An access policy should account for data classification:
 
-| Mức | Ví dụ | Cách truy cập gợi ý |
+| Level | Examples | Recommended access approach |
 |---|---|---|
-| **Public/low risk** | Aggregate latency không có định danh. | Có thể chia sẻ rộng trong tổ chức. |
-| **Internal** | Service topology, model family, release metadata. | Nhân viên nội bộ có nhu cầu công việc. |
-| **Confidential** | Tenant-level metrics, redacted traces, evaluation scores. | Role và tenant/project scope cụ thể. |
-| **Restricted** | Raw prompt, PII, retrieved private documents, tool payload. | Purpose-bound, assignment/elevated access, audit và retention ngắn. |
-| **Secret** | API keys, passwords, bearer tokens, private keys. | Secret manager/identity system; không hiển thị trong observability UI. |
+| **Public/low risk** | Aggregate latency without identifiers. | Can be shared broadly within the organization. |
+| **Internal** | Service topology, model family, release metadata. | Internal staff with a business need. |
+| **Confidential** | Tenant-level metrics, redacted traces, evaluation scores. | Specific roles and tenant/project scope. |
+| **Restricted** | Raw prompts, PII, retrieved private documents, tool payloads. | Purpose-bound, assignment/elevated access, audited, and short retention. |
+| **Secret** | API keys, passwords, bearer tokens, private keys. | Secret manager/identity system; never displayed in observability UI. |
 
-Classification cần được áp dụng nhất quán từ ingestion tới query/export. Nếu một trace có một span chứa Restricted content, cả trace view hoặc export có thể cần được xử lý theo mức nhạy cảm cao nhất hoặc theo field-level policy.
+Classification must be applied consistently from ingestion to query/export. If a trace contains one span with Restricted content, the entire trace view or export may need handling at the highest sensitivity level or under a field-level policy.
 
-## 8. Bảo vệ query và API ở backend
+## 8. Protecting Queries and APIs at the Backend
 
-Đây là ranh giới quan trọng nhất: authorization phải được kiểm tra tại nơi thực sự trả dữ liệu.
+This is the most critical boundary: authorization must be checked where data is actually returned.
 
-### 8.1. Không chỉ lọc ở dashboard
+### 8.1. Do Not Filter Only at the Dashboard
 
-Dashboard variable tenant=A có thể bị đổi thành tenant=B. Người dùng cũng có thể gọi query API trực tiếp hoặc sửa request từ browser. Nếu datasource credential đọc được tất cả tenants, filter trong giao diện không ngăn được truy cập chéo tenant.
+A dashboard variable `tenant=A` can be changed to `tenant=B`. Users can also call query APIs directly or alter requests from the browser. If the datasource credential can read all tenants, UI filters cannot prevent cross-tenant access.
 
-Backend/gateway phải:
+The backend/gateway must:
 
-1. Xác thực người gọi.
-2. Resolve tenant membership và role.
-3. Xác định resource/signal đang được truy vấn.
-4. Áp dụng tenant/service/environment/classification scope ở query layer.
-5. Kiểm tra quyền với drill-down, export và linked resources.
-6. Ghi audit event cho hành động nhạy cảm.
+1. Authenticate the caller.
+2. Resolve tenant membership and roles.
+3. Identify the resource/signal being queried.
+4. Enforce tenant/service/environment/classification scope at the query layer.
+5. Check permissions on drill-downs, exports, and linked resources.
+6. Record audit events for sensitive actions.
 
-### 8.2. Query rewriting và policy enforcement
+### 8.2. Query Rewriting and Policy Enforcement
 
-Một gateway có thể thêm predicate theo principal đã xác thực trước khi query tới backend. Cần bảo đảm user không thể ghi đè predicate bằng raw query, subquery, alternate API hoặc datasource route khác. Nếu backend hỗ trợ native tenant authorization, ưu tiên enforcement ở backend và dùng gateway như lớp bổ sung.
+A gateway can inject predicates based on the authenticated principal before querying the backend. Ensure users cannot override predicates via raw queries, subqueries, alternate APIs, or other datasource routes. If the backend supports native tenant authorization, prefer enforcement at the backend and use the gateway as an additional layer.
 
-### 8.3. Không tin resource ID hoặc trace ID là quyền
+### 8.3. Do Not Treat Resource IDs or Trace IDs as Permissions
 
-Trace ID, dataset ID và case reference chỉ là identifiers. Backend vẫn phải kiểm tra caller có quyền đọc resource thuộc tenant/project đó. ID khó đoán không phải authorization.
+Trace IDs, dataset IDs, and case references are merely identifiers. The backend must still check whether the caller is authorized to read resources belonging to that tenant/project. Hard-to-guess IDs are not authorization.
 
-### 8.4. API phải bảo vệ mọi operation
+### 8.4. APIs Must Protect Every Operation
 
-Kiểm tra riêng list, get-by-ID, search, query, export, share, delete, annotate và bulk operations. Một endpoint list có filter đúng nhưng endpoint get-by-ID không kiểm tra tenant vẫn có thể lộ dữ liệu.
+Check `list`, `get-by-ID`, `search`, `query`, `export`, `share`, `delete`, `annotate`, and bulk operations individually. A `list` endpoint with proper filtering does not prevent data leaks if a `get-by-ID` endpoint skips tenant checks.
 
-## 9. Phân quyền logs, metrics và traces
+## 9. Authorizing Logs, Metrics, and Traces
 
-Ba tín hiệu có cấu trúc và rủi ro khác nhau; quyền đọc nên tách theo mức cần thiết.
+The three signals have different structures and risks; read permissions should be separated according to need.
 
 ### 9.1. Metrics
 
-Metrics thường được dùng cho dashboard và alert. Có thể cấp quyền đọc aggregate rộng hơn, nhưng tenant-level labels, exemplars hoặc dimensions hiếm có thể tiết lộ hành vi của khách hàng. Kiểm soát query, cardinality, export và khả năng drill-down từ metric sang trace.
+Metrics are typically used for dashboards and alerts. Broader read access for aggregates can be granted, though tenant-level labels, exemplars, or rare dimensions can reveal customer behavior. Control queries, cardinality, exports, and drill-downs from metrics to traces.
 
 ### 9.2. Logs
 
-Logs có thể chứa exception, user content, request context và secrets do logging sai. Ưu tiên chỉ cho on-call đọc structured logs đã giảm thiểu; raw logs cần quyền hẹp, thời gian giới hạn và audit. Không dùng một log index chung với quyền đọc toàn bộ nếu có dữ liệu Restricted.
+Logs can contain exceptions, user content, request context, and secrets from improper logging. Prefer giving on-call engineers read access only to minimized structured logs; raw logs require narrow permissions, time limits, and auditing. Never use a shared log index with broad read access if it contains Restricted data.
 
 ### 9.3. Traces
 
-Traces có thể kết nối model call, retriever và tools. Quyền đọc trace metadata có thể rộng hơn quyền đọc span events hoặc content attributes. Nếu backend hỗ trợ field-level filtering, dùng policy để ẩn raw prompt/response khỏi role thông thường. Nếu không, tách raw evaluation content ra store riêng.
+Traces can link model calls, retrievers, and tools. Read permissions for trace metadata can be broader than permissions for span events or content attributes. If the backend supports field-level filtering, use policies to hide raw prompts/responses from regular roles. Otherwise, separate raw evaluation content into a dedicated store.
 
-### 9.4. Linked signals
+### 9.4. Linked Signals
 
-Một metric exemplar có thể mở trace; log record có thể có trace ID; alert có thể chứa deep link. Quyền phải được kiểm tra lại khi người dùng đi theo link. Không để quyền đọc metrics tự động cấp quyền đọc trace content.
+A metric exemplar can open a trace; a log record can carry a Trace ID; an alert can contain a deep link. Permissions must be re-checked when a user follows the link. Never let metric read permissions automatically grant trace content read permissions.
 
-## 10. Dashboard, export, share link và notification
+## 10. Dashboards, Exports, Share Links, and Notifications
 
-Một dashboard có thể an toàn trong giao diện nhưng không an toàn ở các đường phụ.
+A dashboard can appear safe in its UI yet remain unsafe along secondary paths.
 
-### 10.1. Dashboard
+### 10.1. Dashboards
 
-- Datasource credential phải có scope phù hợp với người dùng hoặc gateway policy.
-- Dashboard variables chỉ là tiện ích, không phải security control.
-- Không nhúng static admin token vào browser.
-- Hạn chế query editor/raw query cho role không cần.
-- Ẩn panel không thay authorization ở API.
-- Test dashboard bằng cách sửa variable, query và resource ID.
+- Datasource credentials must be scoped to the user or gateway policy.
+- Dashboard variables are conveniences, not security controls.
+- Never embed static admin tokens in the browser.
+- Restrict query editors/raw queries for roles that do not need them.
+- Hiding panels does not replace API authorization.
+- Test dashboards by modifying variables, queries, and resource IDs.
 
-### 10.2. Export
+### 10.2. Exports
 
-CSV, JSON, PDF và screenshots tạo bản sao ngoài retention/backend ban đầu. Kiểm tra quyền export riêng, giới hạn field/row/time range, watermark hoặc audit nếu cần, và áp dụng policy lưu trữ cho file xuất. Không gửi raw evaluation content vào email/chat chỉ vì người nhận có quyền xem dashboard.
+CSVs, JSONs, PDFs, and screenshots create copies outside the original retention/backend. Enforce separate export permissions, limit fields/rows/time ranges, watermark or audit when needed, and apply storage policies to exported files. Never send raw evaluation content via email/chat just because the recipient has dashboard viewing access.
 
-### 10.3. Shared links
+### 10.3. Shared Links
 
-Link chia sẻ phải có expiry, scope, recipient/access policy và khả năng revoke. Nếu dùng bearer link, coi link là credential; không đưa vào logs hoặc ticket công khai. Ưu tiên link yêu cầu đăng nhập và kiểm tra authorization mỗi lần mở.
+Shared links must have expirations, scopes, recipient/access policies, and revocation support. If using bearer links, treat the link as a credential; do not put it into logs or public tickets. Prefer links requiring login and re-checking authorization on every open.
 
-### 10.4. Alerts và notifications
+### 10.4. Alerts and Notifications
 
-Alert payload nên chứa error category, service, time window và link được bảo vệ. Tránh đính kèm prompt, document chunk hoặc raw exception. Kiểm tra recipient groups và quyền mở link trước khi gửi.
+Alert payloads should contain error category, service, time window, and a protected link. Avoid attaching prompts, document chunks, or raw exceptions. Verify recipient groups and link-opening permissions before sending.
 
-## 11. Quản lý quyền truy cập evaluation datasets
+## 11. Managing Access to Evaluation Datasets
 
-Evaluation store cần policy riêng vì case có thể chứa nội dung chi tiết hơn operational telemetry.
+Evaluation stores require separate policies because cases can contain more detailed content than operational telemetry.
 
-### 11.1. Quyền theo dataset và operation
+### 11.1. Permissions by Dataset and Operation
 
-Phân tách các quyền:
+Separate permissions:
 
 ```text
 DATASET_LIST
@@ -270,78 +270,78 @@ EVALUATION_RUN_CREATE
 EVALUATION_RESULT_READ
 ```
 
-Không gộp tất cả thành DATASET_ADMIN. Ví dụ reviewer chỉ cần DATASET_CASE_READ cho cases được giao và DATASET_CASE_ANNOTATE; họ không cần export toàn bộ dataset hoặc xóa version.
+Do not lump everything into `DATASET_ADMIN`. For instance, reviewers need only `DATASET_CASE_READ` for assigned cases and `DATASET_CASE_ANNOTATE`; they do not need to export the entire dataset or delete versions.
 
-### 11.2. Dataset scope
+### 11.2. Dataset Scope
 
-Dataset access có thể giới hạn theo tenant/workspace, project/product feature, dataset classification, dataset version và evaluation run, case assignment hoặc reviewer group, environment/source kind (synthetic, curated, production-derived), purpose và thời hạn.
+Dataset access can be scoped by tenant/workspace, project/product feature, dataset classification, dataset version and evaluation run, case assignment or reviewer group, environment/source kind (synthetic, curated, production-derived), purpose, and expiration.
 
-### 11.3. Case-level authorization
+### 11.3. Case-Level Authorization
 
-Một user có thể được đọc metadata của dataset nhưng không được đọc mọi case. Backend cần kiểm tra assignment, tenant scope và classification khi lấy từng case, kể cả endpoint bulk read. Không trả cả dataset rồi dựa vào UI để ẩn những case không được phép.
+A user may be permitted to read dataset metadata without reading every case. The backend must check assignment, tenant scope, and classification when fetching each case, including bulk read endpoints. Never return the whole dataset and rely on the UI to hide unauthorized cases.
 
-### 11.4. Raw content và redacted content
+### 11.4. Raw Content vs. Redacted Content
 
-Có thể có hai quyền riêng: đọc redacted case và đọc raw case. Raw access nên yêu cầu purpose cụ thể, elevated role, thời hạn ngắn và audit. Nếu một case đã được redacted đủ để review, không cấp raw access chỉ vì tiện.
+Maintain two separate permissions: reading redacted cases and reading raw cases. Raw access should require a specific purpose, elevated role, short duration, and auditing. If a redacted case suffices for review, do not grant raw access out of convenience.
 
-### 11.5. Evaluation result không đồng nghĩa với quyền xem evidence
+### 11.5. Evaluation Results Do Not Imply Evidence Viewing Rights
 
-Một user có thể được xem aggregate score nhưng không được mở gold answer, source documents hoặc judge rationale. Tách EVALUATION_RESULT_READ khỏi EVALUATION_EVIDENCE_READ.
+A user may be allowed to view aggregate scores without opening gold answers, source documents, or judge rationales. Separate `EVALUATION_RESULT_READ` from `EVALUATION_EVIDENCE_READ`.
 
-## 12. Quyền truy cập trong online và offline evaluation
+## 12. Access Control in Online and Offline Evaluation
 
-### 12.1. Online evaluator
+### 12.1. Online Evaluators
 
-Evaluator chạy trong request path chỉ nên nhận input đã được policy cho phép. Service identity của evaluator có quyền đọc đúng case/context cần thiết, không có quyền query toàn bộ tenant. Output thường là verdict, score, criterion và references đã chuẩn hóa.
+Evaluators running in the request path should receive only policy-permitted inputs. The evaluator's service identity has permission to read only the required cases/context, not to query across an entire tenant. Outputs are typically standardized verdicts, scores, criteria, and references.
 
-### 12.2. Offline evaluation worker
+### 12.2. Offline Evaluation Workers
 
-Worker xử lý batch cần workload identity riêng, dataset assignment, tenant scope và run-specific permission. Job message phải được xác thực; worker không tin dataset ID hoặc tenant ID tùy ý từ message. Kết quả ghi về store phải giữ provenance và access scope tương ứng.
+Batch workers need dedicated workload identities, dataset assignments, tenant scopes, and run-specific permissions. Job messages must be authenticated; workers must not trust arbitrary dataset IDs or tenant IDs from messages. Results written back to stores must preserve corresponding provenance and access scopes.
 
-### 12.3. LLM-as-judge provider
+### 12.3. LLM-as-Judge Providers
 
-Khi gửi case tới model judge bên ngoài, đây là một lần chia sẻ dữ liệu sang processor khác. Quyền đọc dataset nội bộ không tự động cho phép export content tới provider. Cần policy riêng về data minimization, approved provider, region, purpose, retention và audit.
+Sending cases to an external judge model constitutes data sharing with another processor. Internal dataset read permissions do not automatically permit exporting content to a provider. Separate policies are needed for data minimization, approved providers, regions, purpose, retention, and auditing.
 
-### 12.4. Human review
+### 12.4. Human Review
 
-Reviewer chỉ thấy case được giao, nội dung đã redacted nếu đủ dùng và rubric version tương ứng. Reviewer không nên tải hàng loạt raw dataset hoặc xem tenant khác qua URL thay đổi. Ghi audit khi mở raw content, thay label hoặc export.
+Reviewers see only assigned cases, redacted content when sufficient, and the corresponding rubric version. Reviewers should not bulk-download raw datasets or view other tenants by altering URLs. Audit events whenever raw content is opened, labels change, or data is exported.
 
-## 13. Service identities, collector và exporter
+## 13. Service Identities, Collectors, and Exporters
 
-Không chỉ người dùng cần phân quyền. Hạ tầng observability cũng là một nhóm principal có quyền đọc/ghi dữ liệu.
+Users are not the only principals needing authorization. Observability infrastructure is also a set of principals with data read/write permissions.
 
-### 13.1. Tách identity theo workload
+### 13.1. Separate Identities by Workload
 
-| Workload | Quyền tối thiểu gợi ý |
+| Workload | Suggested least-privilege permissions |
 |---|---|
-| **Spring AI application** | Gửi telemetry tới collector; không query backend nếu không cần. |
-| **OTel Collector** | Nhận telemetry từ workload được phép và export tới đích đã cấu hình. |
-| **Metrics scraper** | Scrape endpoint/target được cấp. |
-| **Evaluation worker** | Đọc dataset/run được giao và ghi kết quả vào đúng scope. |
-| **Report generator** | Đọc aggregate/result được phép, ghi report vào namespace riêng. |
-| **Dashboard datasource** | Query scope được backend/gateway giới hạn; tránh admin-wide credential. |
+| **Spring AI application** | Send telemetry to collector; do not query backend unless needed. |
+| **OTel Collector** | Receive telemetry from authorized workloads and export to configured destinations. |
+| **Metrics scraper** | Scrape assigned endpoints/targets. |
+| **Evaluation worker** | Read assigned datasets/runs and write results to the right scope. |
+| **Report generator** | Read permitted aggregates/results, write reports to dedicated namespace. |
+| **Dashboard datasource** | Query scope constrained by backend/gateway; avoid admin-wide credentials. |
 
-### 13.2. Collector không phải người dùng có toàn quyền
+### 13.2. Collectors Are Not All-Powerful Users
 
-Collector cần nhận/export telemetry nhưng không nhất thiết cần quyền đọc mọi dataset hoặc query backend. Nếu collector có processor cần field để transform, cấp quyền và network path đúng mức. Bảo vệ config/secret của exporter; không log token, endpoint có signed query hoặc credential.
+Collectors need to receive/export telemetry, not read every dataset or query backends. If a collector has processors that inspect fields to transform, grant permissions and network paths accordingly. Protect exporter configs/secrets; never log tokens, endpoints with signed queries, or credentials.
 
-### 13.3. Xác thực workload-to-workload
+### 13.3. Workload-to-Workload Authentication
 
-Ưu tiên mTLS, workload identity hoặc short-lived tokens. Kiểm tra peer identity ở receiver/gateway. Không mở OTLP receiver công khai không authentication nếu nó có thể nhận telemetry giả mạo hoặc bị lợi dụng để làm đầy backend.
+Prefer mTLS, workload identity, or short-lived tokens. Verify peer identity at receivers/gateways. Never leave unauthenticated OTLP receivers publicly open where they could accept spoofed telemetry or be abused to flood the backend.
 
-### 13.4. Tách write và read credentials
+### 13.4. Separate Write and Read Credentials
 
-Credential ghi telemetry không nên tự động có quyền đọc, query hoặc delete. Credential của dashboard không nên có quyền thay đổi collector config. Tách write-only ingestion, query read-only, admin và export roles.
+Credentials for writing telemetry should not automatically grant read, query, or delete permissions. Dashboard credentials should not be able to modify collector configs. Separate write-only ingestion, read-only query, admin, and export roles.
 
-### 13.5. Quản lý rotation và revocation
+### 13.5. Managing Rotation and Revocation
 
-Service credentials cần owner, expiry/rotation plan, scope và audit. Khi workload bị thu hồi, disable identity ở issuer/backend, cập nhật deployment và kiểm tra các token/cache còn hiệu lực. Không chỉ xóa secret khỏi file cấu hình.
+Service credentials need owners, expiry/rotation plans, scopes, and audits. When a workload is decommissioned, disable its identity at the issuer/backend, update deployments, and check remaining active tokens/caches. Never merely delete the secret from config files.
 
-## 14. Tenant-aware authorization và purpose limitation
+## 14. Tenant-Aware Authorization and Purpose Limitation
 
-Một người có thể thuộc nhiều tenant nhưng không có quyền đọc mọi dữ liệu ở mọi tenant. Backend phải kết hợp role với tenant scope và resource attributes.
+A person may belong to multiple tenants without having permission to read all data in every tenant. The backend must combine roles with tenant scope and resource attributes.
 
-### 14.1. Ví dụ policy logic
+### 14.1. Policy Logic Example
 
 ```text
 ALLOW when:
@@ -354,28 +354,28 @@ ALLOW when:
   AND assignment.expiresAt > now
 ```
 
-Đây là logic minh họa. activeTenant, assignment và purpose phải được backend resolve/validate từ identity, workflow và policy registry. Không tin các giá trị do browser hoặc model gửi nếu chưa kiểm tra.
+This is illustrative logic. `activeTenant`, `assignment`, and `purpose` must be resolved/validated by the backend from identity, workflow, and policy registries. Do not trust browser- or model-sent values without verification.
 
-### 14.2. Purpose-bound access
+### 14.2. Purpose-Bound Access
 
-Quyền đọc raw case để adjudicate một lỗi cụ thể không nên tự động cho phép dùng case đó làm training data, benchmark chia sẻ hoặc demo. Purpose là thuộc tính của request truy cập và phải được kiểm tra ở policy layer.
+Permission to read a raw case to adjudicate a specific bug should not automatically permit using that case as training data, a shared benchmark, or a demo. Purpose is an attribute of the access request and must be checked at the policy layer.
 
-### 14.3. Break-glass access
+### 14.3. Break-Glass Access
 
-Break-glass là quyền khẩn cấp, không phải role admin thường trực:
+Break-glass is emergency privilege, not a standing admin role:
 
-1. Người dùng nêu incident/ticket và lý do.
-2. Hệ thống cấp quyền tạm thời với scope cụ thể.
-3. Nếu quy trình yêu cầu, người thứ hai phê duyệt.
-4. Quyền có expiry ngắn và tự động thu hồi.
-5. Mọi lần đọc/export được audit.
-6. Sau incident, review việc sử dụng và thu hồi quyền còn lại.
+1. The user cites an incident/ticket and justification.
+2. The system grants temporary permission with a specific scope.
+3. If process requires, a second person approves.
+4. Access has a short expiration and revokes automatically.
+5. Every read/export is audited.
+6. After the incident, review usage and revoke remaining privileges.
 
-Không dùng break-glass để bỏ qua mọi tenant boundary hoặc tắt audit.
+Never use break-glass to bypass all tenant boundaries or disable auditing.
 
-## 15. Ví dụ Spring Security: bảo vệ endpoint observability
+## 15. Spring Security Example: Protecting Observability Endpoints
 
-Ví dụ dưới đây dùng Spring Security Resource Server và method security. Các role/permission là authority do hệ thống identity/policy mapping cung cấp; đây không phải cấu hình đầy đủ cho mọi ứng dụng.
+The example below uses Spring Security Resource Server and method security. Roles/permissions are authorities supplied by an identity/policy mapping system; this is not a complete configuration for every application.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -404,9 +404,9 @@ public class ObservabilitySecurityConfiguration {
 }
 ```
 
-Health endpoint chỉ nên public nếu response không tiết lộ chi tiết nhạy cảm và deployment policy cho phép. JWT decoder phải được cấu hình issuer/audience và authorities mapping phù hợp. Method-level authorization bên dưới vẫn cần kiểm tra tenant/resource scope.
+The health endpoint should be public only if its response discloses no sensitive details and deployment policy permits. The JWT decoder must be configured with appropriate issuer/audience and authorities mapping. Method-level authorization below still needs to verify tenant/resource scope.
 
-### 15.1. Bảo vệ operation theo permission
+### 15.1. Protecting Operations by Permission
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -431,11 +431,11 @@ public class EvaluationDatasetController {
 }
 ```
 
-Annotation kiểm tra permission tổng quát. Service vẫn phải xác minh tenant, dataset assignment, classification và purpose; không được tìm dataset chỉ bằng ID rồi trả dữ liệu. Nếu method được gọi từ một internal path không đi qua proxy security, cần bảo đảm authorization được đặt ở service boundary hoặc mọi call path được kiểm soát.
+The annotation checks broad permission. The service must still verify tenant, dataset assignment, classification, and purpose; never look up a dataset by ID alone and return it. If the method can be invoked via an internal path bypassing security proxies, ensure authorization sits at the service boundary or all call paths are controlled.
 
-## 16. Ví dụ Java: authorization ở service layer
+## 16. Java Example: Authorization at the Service Layer
 
-Ví dụ minh họa một policy service kiểm tra cả principal và dataset resource:
+Example illustrating a policy service checking both principal and dataset resource:
 
 ```java
 public DatasetMetadata getMetadataForCurrentPrincipal(String datasetId) {
@@ -455,9 +455,9 @@ public DatasetMetadata getMetadataForCurrentPrincipal(String datasetId) {
 }
 ```
 
-Các class PrincipalContext, DatasetAction, AccessPurpose và accessPolicy là abstraction nội bộ. Repository query và policy cần tránh lộ metadata tenant khác; có thể lọc tenant ngay trong repository thay vì load metadata trước nếu ID có thể bị dò. Backend nên trả response nhất quán theo policy khi resource không tồn tại hoặc caller không được phép biết sự tồn tại.
+`PrincipalContext`, `DatasetAction`, `AccessPurpose`, and `accessPolicy` are internal abstractions. Repository queries and policies should avoid exposing metadata of other tenants; filter by tenant directly in the repository rather than loading metadata first if IDs can be enumerated. The backend should return consistent responses per policy when a resource does not exist or the caller is not permitted to know it exists.
 
-### 16.1. Case-level authorization
+### 16.1. Case-Level Authorization
 
 ```java
 public EvaluationCase readAssignedCase(String caseRef) {
@@ -478,24 +478,24 @@ public EvaluationCase readAssignedCase(String caseRef) {
 }
 ```
 
-Đây là pseudocode minh họa. Restricted content store cũng phải enforce authorization, encryption và audit; không được coi việc metadata repository đã kiểm tra quyền là đủ nếu object storage có URL công khai hoặc bucket credential rộng.
+This is illustrative pseudocode. The restricted content store must also enforce authorization, encryption, and auditing; do not treat authorization at the metadata repository as sufficient if object storage has public URLs or broad bucket credentials.
 
-## 17. Audit access và quản lý vòng đời quyền
+## 17. Auditing Access and Managing Permission Lifecycles
 
-Audit record cần trả lời ai đã làm gì, với tài nguyên nào, vào lúc nào, theo purpose nào và kết quả ra sao. Audit không nên chứa raw content mà người dùng vừa xem.
+Audit records must answer who did what, on which resource, when, under what purpose, and with what outcome. Audits must not contain the raw content the user just viewed.
 
-### 17.1. Audit events cần có
+### 17.1. Essential Audit Events
 
-- Login/SSO outcome và service identity authentication.
-- Role/permission grant, change, expiry và revoke.
-- Dataset/case/trace/log query với resource scope.
-- Raw content access và break-glass use.
-- Export, download, share link create/open/revoke.
-- Evaluation run create/cancel và reviewer annotation.
-- Retention/deletion policy change và deletion outcome.
-- Denied access và policy evaluation failure.
+- Login/SSO outcomes and service identity authentication.
+- Role/permission grants, changes, expirations, and revocations.
+- Dataset/case/trace/log queries with resource scope.
+- Raw content access and break-glass usage.
+- Exports, downloads, share link creation/opening/revocation.
+- Evaluation run creation/cancellation and reviewer annotations.
+- Retention/deletion policy changes and deletion outcomes.
+- Denied access and policy evaluation failures.
 
-### 17.2. Audit event schema minh họa
+### 17.2. Illustrative Audit Event Schema
 
 ```json
 {
@@ -512,66 +512,66 @@ Audit record cần trả lời ai đã làm gì, với tài nguyên nào, vào l
 }
 ```
 
-Schema trên là ví dụ nội bộ. Dùng opaque references đã được phân loại; không ghi email, prompt, retrieved text, secret hoặc raw query. Audit store cần write protection, access control, retention và khả năng phát hiện sửa/xóa trái phép.
+The schema above is an internal example. Use classified opaque references; never record emails, prompts, retrieved text, secrets, or raw queries. Audit stores require write protection, access control, retention, and tamper/deletion detection.
 
-### 17.3. Access review
+### 17.3. Access Reviews
 
-Theo chu kỳ hoặc khi có thay đổi nhân sự:
+Periodically or upon personnel changes:
 
-1. Liệt kê user/service identities và role assignments.
-2. Xác định owner và mục đích của từng quyền.
-3. Tìm quyền không dùng, quá rộng hoặc hết hạn chưa thu hồi.
-4. Xác nhận reviewer/evaluator còn assignment.
-5. Thu hồi quyền thừa và kiểm tra token/session còn hiệu lực.
-6. Lưu kết quả review và người phê duyệt.
+1. List user/service identities and role assignments.
+2. Identify the owner and purpose of each permission.
+3. Find unused, overly broad, or expired-yet-unrevoked permissions.
+4. Confirm reviewers/evaluators still hold valid assignments.
+5. Revoke excess permissions and check remaining active tokens/sessions.
+6. Record review results and approvers.
 
-### 17.4. Break-glass phải có hậu kiểm
+### 17.4. Break-Glass Must Have Post-Incident Review
 
-Sau khi quyền khẩn cấp hết hạn, kiểm tra truy vấn, export, tài nguyên đã xem và mọi file được tạo. Hậu kiểm giúp phát hiện quyền được sử dụng ngoài purpose hoặc dữ liệu đã được sao chép ra nơi khác.
+After emergency access expires, inspect queries, exports, viewed resources, and any generated files. Post-incident reviews catch out-of-purpose access or data copied elsewhere.
 
-## 18. Retention, deletion và quyền của bản export
+## 18. Retention, Deletion, and Exported Copy Permissions
 
-Quyền truy cập cần theo dữ liệu trong suốt vòng đời:
+Access controls must follow data throughout its lifecycle:
 
-- Dataset bị archive không có nghĩa quyền đọc được mở rộng.
-- Export phải có owner, classification, expiry và access policy.
-- Shared link cần revoke khi người nhận đổi vai trò hoặc hết purpose.
-- Backup và object versioning cần được tính trong deletion lifecycle.
-- Report tổng hợp có thể vẫn tiết lộ tenant nhỏ nếu cohort quá ít.
-- Audit record giữ bằng chứng truy cập nhưng không nên giữ lại raw content.
+- An archived dataset does not mean read permissions broaden.
+- Exports need owners, classifications, expirations, and access policies.
+- Share links must be revoked when recipients change roles or purposes end.
+- Backups and object versioning must be factored into the deletion lifecycle.
+- Aggregate reports can still disclose small tenants if cohort counts are too low.
+- Audit records retain proof of access without retaining raw content.
 
-Nếu dữ liệu gốc bị xóa, kiểm tra derived datasets, caches, reports, attachments, reviewer exports và search indexes theo policy. Một bản CSV tải về không tự biến mất khi quyền ở dashboard bị thu hồi.
+When source data is deleted, check derived datasets, caches, reports, attachments, reviewer exports, and search indexes per policy. A downloaded CSV does not vanish when dashboard permissions are revoked.
 
-## 19. Kiểm thử authorization
+## 19. Testing Authorization
 
-Authorization test phải bao gồm positive và negative paths, API lẫn giao diện và mọi đường truy cập phụ.
+Authorization tests must cover positive and negative paths, APIs as well as UIs, and every secondary access path.
 
-### 19.1. Test matrix
+### 19.1. Test Matrix
 
-| Test | Kịch bản | Kỳ vọng |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| **ACL01 — Unauthenticated** | Gọi query API không token. | 401 hoặc response theo gateway policy. |
-| **ACL02 — Missing role** | User đăng nhập nhưng không có TRACE_READ. | Bị từ chối. |
-| **ACL03 — Wrong tenant** | User A đọc dataset/trace tenant B. | Backend không trả dữ liệu B. |
-| **ACL04 — Wrong classification** | Role chỉ xem Confidential nhưng resource Restricted. | Bị từ chối hoặc chỉ trả view đã giảm thiểu theo policy. |
-| **ACL05 — Dashboard bypass** | Đổi tenant variable/raw query trong dashboard. | Backend vẫn enforce scope của principal. |
-| **ACL06 — Direct API** | Gọi get-by-ID/export API ngoài UI. | Authorization được kiểm tra tương tự. |
-| **ACL07 — Trace link** | User có metrics access mở trace detail. | Chỉ được xem nếu có TRACE_READ trong scope. |
-| **ACL08 — Dataset assignment** | Reviewer đọc case không được giao. | Bị từ chối. |
-| **ACL09 — Raw content** | On-call đọc raw prompt không có elevated permission. | Chỉ redacted view hoặc từ chối. |
-| **ACL10 — Export** | User có read nhưng không có export permission. | Export bị từ chối. |
-| **ACL11 — Shared link** | Link hết hạn hoặc đã revoke. | Không mở được, kể cả khi còn URL. |
-| **ACL12 — Service identity** | Collector dùng credential dashboard để query backend. | Bị từ chối theo tách quyền. |
-| **ACL13 — Token expiry** | Dùng token hết hạn hoặc sai audience. | Authentication thất bại. |
-| **ACL14 — Break-glass** | Quyền khẩn cấp hết hạn. | Truy cập bị thu hồi và audit còn nguyên. |
-| **ACL15 — Audit integrity** | Principal thông thường thử sửa/xóa audit. | Không có quyền. |
-| **ACL16 — Bulk endpoint** | Gửi nhiều case IDs, trong đó có case ngoài scope. | Không có dữ liệu ngoài scope trong response. |
-| **ACL17 — Secondary path** | Truy cập object storage/report URL trực tiếp. | Store tự kiểm tra quyền hoặc URL hết hạn/đúng scope. |
-| **ACL18 — Access revocation** | Role bị revoke khi session/token cũ còn tồn tại. | Policy có hiệu lực trong thời gian thu hồi được quy định. |
+| **ACL01 — Unauthenticated** | Call query API without token. | 401 or response per gateway policy. |
+| **ACL02 — Missing role** | Logged-in user lacks `TRACE_READ`. | Access denied. |
+| **ACL03 — Wrong tenant** | User A reads tenant B's dataset/trace. | Backend does not return B's data. |
+| **ACL04 — Wrong classification** | Role limited to Confidential accesses Restricted resource. | Denied or returns minimized view per policy. |
+| **ACL05 — Dashboard bypass** | Modify tenant variable/raw query in dashboard. | Backend still enforces principal's scope. |
+| **ACL06 — Direct API** | Call get-by-ID/export API outside UI. | Authorization checked identically. |
+| **ACL07 — Trace link** | User with metrics access opens trace detail. | Allowed only with `TRACE_READ` in scope. |
+| **ACL08 — Dataset assignment** | Reviewer reads unassigned case. | Denied. |
+| **ACL09 — Raw content** | On-call reads raw prompt without elevated permission. | Redacted view only or denied. |
+| **ACL10 — Export** | User has read but lacks export permission. | Export denied. |
+| **ACL11 — Shared link** | Expired or revoked link. | Cannot be opened, even with the URL. |
+| **ACL12 — Service identity** | Collector uses dashboard credential to query backend. | Denied per privilege separation. |
+| **ACL13 — Token expiry** | Expired token or wrong audience used. | Authentication fails. |
+| **ACL14 — Break-glass** | Emergency privilege expires. | Access revoked and audit intact. |
+| **ACL15 — Audit integrity** | Regular principal attempts to edit/delete audit. | No permission. |
+| **ACL16 — Bulk endpoint** | Send multiple case IDs including out-of-scope cases. | No out-of-scope data in response. |
+| **ACL17 — Secondary path** | Access object storage/report URL directly. | Store checks permissions or URL is expired/properly scoped. |
+| **ACL18 — Access revocation** | Role revoked while old session/token exists. | Policy takes effect within defined revocation window. |
 
-### 19.2. Synthetic access markers
+### 19.2. Synthetic Access Markers
 
-Dùng dữ liệu giả:
+Use fake data:
 
 ```text
 TENANT_A_TRACE_PRIVATE_71A
@@ -580,71 +580,71 @@ DATASET_A_CASE_SECRET_31C
 DATASET_B_CASE_SECRET_42D
 ```
 
-Tạo trace/case riêng cho hai tenant. Thử query, drill-down, export, share link, dashboard variable và direct API bằng từng identity. Kiểm tra response body, logs, downloaded files và audit trail để xác nhận marker chỉ được trả cho principal đúng scope.
+Create separate traces/cases for both tenants. Test queries, drill-downs, exports, share links, dashboard variables, and direct APIs with each identity. Inspect response bodies, logs, downloaded files, and audit trails to confirm markers are returned only to principals in the right scope.
 
-### 19.3. Test permission matrix tự động
+### 19.3. Automated Permission Matrix Testing
 
-Có thể biểu diễn test fixtures theo cặp principal/resource/action/expected decision. Khi role hoặc policy thay đổi, chạy lại toàn bộ matrix để phát hiện quyền vô tình mở rộng. Test phải kiểm tra cả deny reason category và không rò rỉ metadata của resource ngoài quyền.
+Test fixtures can express `(principal, resource, action, expected decision)` tuples. Whenever roles or policies change, rerun the entire matrix to catch unintended privilege expansion. Tests must also verify denial reason categories and ensure no unauthorized resource metadata leaks.
 
-## 20. Bài tập thực hành
+## 20. Practical Exercise
 
-Một nhóm vận hành Spring AI có các thành phần:
+A Spring AI operations team has the following setup:
 
-- Grafana dashboard dùng một datasource credential có quyền query mọi tenant.
-- On-call engineer được cấp quyền xem metrics.
-- Evaluation reviewer chỉ được giao dataset của tenant A.
-- Tempo trace chứa prompt và retrieved chunks.
-- Evaluation API có endpoint get-by-ID và export CSV.
-- Một scheduled evaluator worker dùng chung service token với dashboard.
+- Grafana dashboard uses a single datasource credential with permission to query all tenants.
+- On-call engineers are granted permission to view metrics.
+- Evaluation reviewers are assigned only tenant A's dataset.
+- Tempo traces contain prompts and retrieved chunks.
+- Evaluation API has `get-by-ID` and `CSV export` endpoints.
+- A scheduled evaluator worker shares a service token with the dashboard.
 
-### Câu hỏi
+### Questions
 
-1. Liệt kê các quyền đang bị cấp quá rộng hoặc thiếu tách biệt.
-2. Vì sao dashboard filter theo tenant không đủ bảo vệ?
-3. Thiết kế permission matrix cho on-call, evaluator, reviewer và platform admin.
-4. Nên xử lý prompt/retrieved chunks trong trace thế nào?
-5. Endpoint get-by-ID và export cần kiểm tra những thuộc tính nào?
-6. Vì sao scheduled worker không nên dùng dashboard token?
-7. Thiết kế break-glass cho on-call cần xem raw trace trong incident.
-8. Đề xuất sáu audit events quan trọng.
-9. Nêu tám access-control tests cần có trước release.
-10. Nếu CSV đã được tải trước khi quyền bị revoke, cần xử lý gì?
+1. List all permissions granted too broadly or lacking separation.
+2. Why is filtering dashboards by tenant insufficient protection?
+3. Design a permission matrix for on-call, evaluator, reviewer, and platform admin.
+4. How should prompts/retrieved chunks in traces be handled?
+5. Which attributes must `get-by-ID` and `export` endpoints verify?
+6. Why should the scheduled worker not use the dashboard token?
+7. Design break-glass access for on-call engineers needing raw traces during an incident.
+8. Propose six critical audit events.
+9. Name eight access-control tests required before release.
+10. If a CSV was downloaded before permissions were revoked, what must be done?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** Datasource credential có quyền mọi tenant, on-call chỉ cần metrics nhưng có thể query sâu, trace chứa raw content, export endpoint cần permission riêng và evaluator worker dùng chung identity với dashboard.
+**1.** The datasource credential spans all tenants, on-call needs only metrics yet could query deeply, traces contain raw content, the export endpoint needs separate permission, and the evaluator worker shares an identity with the dashboard.
 
-**2.** User có thể đổi dashboard variable hoặc gọi datasource API trực tiếp. Backend/gateway phải xác thực principal và enforce tenant scope cho query/export.
+**2.** Users can alter dashboard variables or call the datasource API directly. The backend/gateway must authenticate the principal and enforce tenant scope on queries/exports.
 
-**3.** On-call đọc aggregate metrics và redacted telemetry trong scope; evaluator đọc dataset/run được giao; reviewer đọc assigned redacted cases và ghi labels; platform admin quản lý hạ tầng với raw access riêng theo break-glass.
+**3.** On-call reads aggregate metrics and redacted telemetry in scope; evaluator reads assigned datasets/runs; reviewer reads assigned redacted cases and writes labels; platform admin manages infrastructure with separate break-glass raw access.
 
-**4.** Không lưu raw prompt/chunk trong trace vận hành. Dùng metadata và opaque case reference; content đã redacted lưu trong restricted evaluation store khi policy cho phép.
+**4.** Do not store raw prompts/chunks in operational traces. Use metadata and opaque case references; store redacted content in a restricted evaluation store when policy permits.
 
-**5.** Principal identity, tenant membership, dataset assignment, classification, action permission, purpose, expiry và export scope.
+**5.** Principal identity, tenant membership, dataset assignment, classification, action permission, purpose, expiration, and export scope.
 
-**6.** Worker cần quyền đọc dataset/run và ghi result; dashboard cần query read-only. Tách identity giúp giảm quyền và xác định chính xác actor trong audit.
+**6.** Workers need permission to read datasets/runs and write results; dashboards need read-only queries. Separating identities reduces privileges and pinpoints the exact actor in audits.
 
-**7.** Yêu cầu incident/ticket, approval nếu policy yêu cầu, scope service/tenant/time range, expiry ngắn, audit từng read/export và hậu kiểm.
+**7.** Require incident/ticket, approval if policy demands, service/tenant/time-range scope, short expiration, auditing of every read/export, and post-incident review.
 
-**8.** Login, role grant/revoke, trace query, raw content access, dataset case read, CSV export, break-glass grant/use và policy change.
+**8.** Login, role grant/revoke, trace query, raw content access, dataset case read, CSV export, break-glass grant/use, and policy change.
 
-**9.** Unauthenticated request, missing role, wrong tenant, dashboard bypass, direct API, case assignment, export permission và service identity separation.
+**9.** Unauthenticated request, missing role, wrong tenant, dashboard bypass, direct API, case assignment, export permission, and service identity separation.
 
-**10.** Xác định nơi lưu, người nhận và bản sao; revoke link/credential nếu có; yêu cầu xử lý/xóa theo policy và quy trình tổ chức; ghi audit và đánh giá phạm vi đã chia sẻ. Revoke dashboard permission không xóa file CSV đã tải.
+**10.** Identify storage locations, recipients, and copies; revoke links/credentials if any; request handling/deletion per policy and organizational procedure; record audits and assess sharing scope. Revoking dashboard permissions does not delete downloaded CSV files.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-Quản lý quyền truy cập observability và evaluation data bắt đầu từ authentication đáng tin cậy, sau đó authorization phải xét role, tenant, resource classification, purpose và thời hạn. RBAC tạo quyền nền; ABAC giới hạn tài nguyên và bối cảnh; deny by default và least privilege giảm phạm vi sự cố. Backend phải enforce query, get-by-ID, drill-down, export, share link và object access; dashboard filter hoặc trace ID không phải security boundary. Tách danh tính người dùng, application, collector, exporter, evaluator và dashboard datasource; tách quyền ingest khỏi query, read khỏi export và redacted content khỏi raw content. Audit access, review role định kỳ, quản lý break-glass và kiểm thử positive/negative paths trên cả API lẫn đường phụ. Nhờ vậy, nhóm vẫn điều tra được latency, cost và chất lượng Spring AI trong khi bảo vệ prompt, RAG documents, tool data và evaluation cases.
+Managing access to observability and evaluation data starts with reliable authentication, followed by authorization checking role, tenant, resource classification, purpose, and duration. RBAC establishes baseline rights; ABAC constrains resources and context; deny by default and least privilege shrink incident impact. Backends must enforce queries, get-by-ID, drill-downs, exports, share links, and object access; dashboard filters or Trace IDs are not security boundaries. Separate identities across human users, applications, collectors, exporters, evaluators, and dashboard datasources; separate ingest from query, read from export, and redacted content from raw content. Audit access, review roles periodically, manage break-glass access, and test positive/negative paths across both APIs and secondary paths. That way, the team can still investigate latency, cost, and Spring AI quality while protecting prompts, RAG documents, tool data, and evaluation cases.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html): authorization rules trong ứng dụng Spring.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): bảo vệ service methods bằng annotations và authorization managers.
-- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): xác thực JWT access tokens.
-- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): bảo mật instrumentation, transport và collector.
-- [OpenTelemetry — Collector Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters và pipelines.
-- [Grafana — Authentication and Authorization](https://grafana.com/docs/grafana/latest/administration/authentication/): xác thực và quản lý quyền; áp dụng theo phiên bản/deployment.
-- [Grafana — Role-Based Access Control](https://grafana.com/docs/grafana/latest/administration/roles-and-permissions/): roles, permissions và access scopes.
+- [Spring Security — Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html): authorization rules in Spring applications.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): protecting service methods with annotations and authorization managers.
+- [Spring Security — OAuth2 Resource Server JWT](https://docs.spring.io/spring-security/reference/servlet/oauth2/resource-server/jwt.html): validating JWT access tokens.
+- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): securing instrumentation, transport, and collectors.
+- [OpenTelemetry — Collector Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters, and pipelines.
+- [Grafana — Authentication and Authorization](https://grafana.com/docs/grafana/latest/administration/authentication/): authentication and permission management; apply per version/deployment.
+- [Grafana — Role-Based Access Control](https://grafana.com/docs/grafana/latest/administration/roles-and-permissions/): roles, permissions, and access scopes.
 - [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html): database-level row access policies.
-- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): nguyên tắc kiểm tra quyền.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): kiểm soát dữ liệu và quyền truy cập logs.
+- [OWASP — Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html): authorization verification principles.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): controlling data and access permissions for logs.

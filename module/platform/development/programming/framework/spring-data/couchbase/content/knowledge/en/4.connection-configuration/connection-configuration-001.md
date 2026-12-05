@@ -1,74 +1,74 @@
-# Cấu hình tự động với các starter Couchbase của Spring Boot
+# Auto-configuration with Spring Boot Couchbase Starters
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Trong **Spring Data Couchbase**, ứng dụng Java cần kết nối tới Couchbase Cluster, chọn bucket chứa dữ liệu, ánh xạ document thành đối tượng và cung cấp API truy cập qua repository hoặc `CouchbaseTemplate`. Spring Boot tự động cấu hình phần lớn hạ tầng này khi phát hiện đúng starter và các thuộc tính kết nối.
+In **Spring Data Couchbase**, a Java application needs to connect to a Couchbase Cluster, select a bucket containing data, map documents to objects, and provide access APIs via repositories or `CouchbaseTemplate`. Spring Boot automatically configures most of this infrastructure when it detects the appropriate starter and connection properties.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Chọn starter Couchbase cho ứng dụng đồng bộ hoặc reactive.
-- Cấu hình cluster, tài khoản và bucket bằng `application.yml` và biến môi trường.
-- Hiểu những thành phần Spring Boot tạo tự động, điều kiện để tự động cấu hình hoạt động.
-- Truy cập scope/collection qua entity và repository, biết khi nào cần chỉ mục SQL++.
-- Phân biệt lỗi bootstrap, phân quyền, định tuyến dữ liệu và truy vấn để xử lý sự cố triển khai.
+- Choose a Couchbase starter for synchronous or reactive applications.
+- Configure the cluster, credentials, and bucket using `application.yml` and environment variables.
+- Understand which components Spring Boot creates automatically and the conditions required for auto-configuration to work.
+- Access a scope/collection through entities and repositories, and know when SQL++ indexes are required.
+- Distinguish between bootstrap, authorization, data routing, and query errors to troubleshoot deployment issues.
 
-**Phạm vi:** bài này tập trung vào cơ chế cấu hình kết nối và kiểm chứng một ứng dụng đã truy cập được Couchbase. Thiết kế chỉ mục nâng cao, TTL, CAS, giao dịch và tối ưu reactive là những chủ đề tiếp nối. Các ví dụ dùng cách cấu hình phổ biến của **Spring Boot 3.x** và phiên bản Spring Data Couchbase do Spring Boot quản lý; khi sử dụng phiên bản khác, kiểm tra lại tên thuộc tính trong tài liệu của đúng phiên bản.
+**Scope:** This lesson focuses on the connection configuration mechanism and verifying that an application can access Couchbase. Advanced index design, TTL, CAS, transactions, and reactive tuning are follow-up topics. The examples use the common configuration style of **Spring Boot 3.x** and the Spring Data Couchbase version managed by Spring Boot; when using another version, verify the property names in the documentation for that exact version.
 
-## 2. Starter và các thành phần được tạo tự động
+## 2. Starters and Auto-Configured Components
 
-| Nhu cầu | Starter | API ứng dụng thường sử dụng |
+| Need | Starter | Typical Application API |
 | --- | --- | --- |
-| Xử lý đồng bộ, Spring MVC hoặc tác vụ nền | `spring-boot-starter-data-couchbase` | `CouchbaseRepository`, `CouchbaseTemplate` |
-| Luồng dữ liệu bất đồng bộ với Reactor/WebFlux | `spring-boot-starter-data-couchbase-reactive` | `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` |
-| Quan sát trạng thái ứng dụng (tùy chọn) | `spring-boot-starter-actuator` | Health indicator và endpoint `/actuator/health` |
+| Synchronous processing, Spring MVC, or background tasks | `spring-boot-starter-data-couchbase` | `CouchbaseRepository`, `CouchbaseTemplate` |
+| Asynchronous data streams with Reactor/WebFlux | `spring-boot-starter-data-couchbase-reactive` | `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` |
+| Observing application status (optional) | `spring-boot-starter-actuator` | Health indicator and `/actuator/health` endpoint |
 
-Một starter kéo theo Spring Data Couchbase và Couchbase Java SDK tương thích trong hệ sinh thái dependency của Spring Boot. Nên dùng BOM/dependency management của Spring Boot thay vì tự gán phiên bản SDK và Spring Data khác nhau nếu không có lý do rõ ràng.
+A starter pulls in Spring Data Couchbase and a compatible Couchbase Java SDK within Spring Boot's dependency ecosystem. You should use Spring Boot's BOM/dependency management instead of manually overriding SDK and Spring Data versions unless there is a clear reason to do so.
 
-Sơ đồ khởi tạo tổng quát:
+High-level initialization flow:
 
 ~~~mermaid
 flowchart TD
-    A["Thêm Couchbase starter"] --> B["Spring Boot phát hiện các class trên classpath"]
-    C["spring.couchbase.* và spring.data.couchbase.*"] --> D["Auto-configuration"]
+    A["Add Couchbase starter"] --> B["Spring Boot detects classes on classpath"]
+    C["spring.couchbase.* and spring.data.couchbase.*"] --> D["Auto-configuration"]
     B --> D
-    D --> E["Couchbase SDK: Cluster và môi trường kết nối"]
+    D --> E["Couchbase SDK: Cluster and connection environment"]
     D --> F["Couchbase client factory / converter / mapping"]
-    F --> G["CouchbaseTemplate và repository"]
+    F --> G["CouchbaseTemplate and repositories"]
     E --> F
-    G --> H["Service của ứng dụng"]
+    G --> H["Application services"]
     H --> I["Bucket → Scope → Collection"]
 ~~~
 
-Spring Boot dựa vào **classpath**, **thuộc tính cấu hình**, **component/repository scanning** và các bean mà ứng dụng đã tự định nghĩa. Khi có cấu hình phù hợp, Boot tạo các bean phục vụ kết nối, mapping, template và repository; bạn thường **không phải tự viết `@Configuration` để tạo `Cluster` hay `CouchbaseTemplate`**.
+Spring Boot relies on the **classpath**, **configuration properties**, **component/repository scanning**, and beans already defined by the application. When proper configuration is present, Boot creates beans for connections, mapping, templates, and repositories; you usually **do not have to write `@Configuration` yourself to create a `Cluster` or `CouchbaseTemplate`**.
 
-Tự động cấu hình **không** có nghĩa là Boot tạo cluster, bucket, scope, collection, user hay index bên phía máy chủ. Các tài nguyên đó phải có sẵn và tài khoản kết nối phải được cấp quyền cần thiết.
+Auto-configuration **does not** mean Boot creates the cluster, bucket, scope, collection, user, or indexes on the server side. Those resources must already exist, and the connection account must be granted the required permissions.
 
-## 3. Chuẩn bị Couchbase trước khi chạy ứng dụng
+## 3. Preparing Couchbase Before Running the Application
 
-Giả sử một hệ thống bán hàng có:
+Suppose a retail system has:
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example Value | Role |
 | --- | --- | --- |
-| Cluster | `couchbase://127.0.0.1` | Địa chỉ bootstrap đến máy chủ Couchbase nội bộ |
-| Bucket | `catalog` | Vùng chứa dữ liệu ứng dụng |
-| Scope | `commerce` | Nhóm nghiệp vụ trong bucket |
-| Collection | `products` | Tập document sản phẩm |
-| User | `app_catalog` | Tài khoản ứng dụng với quyền phù hợp |
+| Cluster | `couchbase://127.0.0.1` | Bootstrap address to the local Couchbase server |
+| Bucket | `catalog` | Container for application data |
+| Scope | `commerce` | Business grouping within the bucket |
+| Collection | `products` | Set of product documents |
+| User | `app_catalog` | Application account with appropriate permissions |
 
-Trước tiên, cần khởi tạo cluster, bucket, scope và collection trong Couchbase Server/Capella. Cấp quyền đọc/ghi trên đúng dữ liệu và quyền truy vấn nếu ứng dụng chạy SQL++. Với cluster ở mạng khác, kiểm tra DNS, mạng, TLS và các dịch vụ/port Couchbase mà SDK cần; truy cập được giao diện quản trị qua HTTP **không đảm bảo** SDK đã kết nối được các dịch vụ dữ liệu.
+First, you need to create the cluster, bucket, scope, and collection in Couchbase Server/Capella. Grant read/write permissions on the target data, plus query permissions if the application runs SQL++. For clusters on another network, verify DNS, networking, TLS, and the Couchbase services/ports required by the SDK; being able to access the admin UI over HTTP **does not guarantee** the SDK can connect to the data services.
 
-**Phân biệt hai nhóm cấu hình:**
+**Distinguishing the two configuration groups:**
 
-- `spring.couchbase.*`: cách client kết nối tới **cluster** (connection string, xác thực và các tùy chọn môi trường).
-- `spring.data.couchbase.*`: lựa chọn và cấu hình tầng **Spring Data**, trước hết là bucket mặc định.
+- `spring.couchbase.*`: how the client connects to the **cluster** (connection string, authentication, and environment options).
+- `spring.data.couchbase.*`: selection and configuration of the **Spring Data** layer, primarily the default bucket.
 
-Bucket được chọn ở cấp Spring Data; scope và collection có thể khai báo theo từng entity. Một kết nối cluster có thể phục vụ nhiều collection; không cần tạo một kết nối mạng riêng cho mỗi collection.
+The bucket is selected at the Spring Data level; the scope and collection can be declared per entity. One cluster connection can serve multiple collections; there is no need to create a separate network connection for each collection.
 
-## 4. Thêm dependency
+## 4. Adding Dependencies
 
-### Maven — truy cập đồng bộ
+### Maven — Synchronous Access
 
-Thêm vào `pom.xml` của dự án Spring Boot:
+Add to your Spring Boot project's `pom.xml`:
 
 ~~~xml
 <dependency>
@@ -77,7 +77,7 @@ Thêm vào `pom.xml` của dự án Spring Boot:
 </dependency>
 ~~~
 
-### Gradle Kotlin DSL — truy cập đồng bộ
+### Gradle Kotlin DSL — Synchronous Access
 
 ~~~kotlin
 dependencies {
@@ -85,7 +85,7 @@ dependencies {
 }
 ~~~
 
-Với ứng dụng reactive, chọn starter tương ứng:
+For reactive applications, choose the corresponding starter:
 
 ~~~kotlin
 dependencies {
@@ -94,11 +94,11 @@ dependencies {
 }
 ~~~
 
-`spring-boot-starter-webflux` chỉ cần khi bạn xây dựng tầng HTTP reactive bằng WebFlux; bản thân mục tiêu truy cập Couchbase reactive là do starter Couchbase reactive đáp ứng. Hạn chế thêm cả hai loại starter nếu ứng dụng không thực sự cần cả hai mô hình.
+`spring-boot-starter-webflux` is only needed when you are building a reactive HTTP layer with WebFlux; reactive Couchbase access itself is provided by the reactive Couchbase starter. Avoid adding both starters unless the application genuinely requires both models.
 
-## 5. Cấu hình kết nối bằng `application.yml`
+## 5. Configuring the Connection with `application.yml`
 
-Ví dụ cho môi trường local, sử dụng biến môi trường để giữ thông tin đăng nhập ngoài mã nguồn:
+Example for a local environment, using environment variables to keep credentials out of source code:
 
 ~~~yaml
 spring:
@@ -113,22 +113,22 @@ spring:
       bucket-name: ${COUCHBASE_BUCKET:catalog}
 ~~~
 
-Các thuộc tính chính:
+Key properties:
 
-| Thuộc tính | Ý nghĩa | Lỗi thường gặp |
+| Property | Meaning | Common Errors |
 | --- | --- | --- |
-| `spring.couchbase.connection-string` | Danh sách seed node hoặc địa chỉ bootstrap; dùng `couchbase://` trong mạng nội bộ, `couchbases://` khi kết nối TLS | Sai hostname, DNS, giao thức hoặc chính sách mạng |
-| `spring.couchbase.username` | Username xác thực với cluster | User không tồn tại hoặc không được phép truy cập |
-| `spring.couchbase.password` | Mật khẩu tài khoản cluster | Sai mật khẩu hoặc biến môi trường chưa được truyền |
-| `spring.data.couchbase.bucket-name` | Bucket mặc định cho Spring Data mapping/repository | Tên bucket sai hoặc tài khoản thiếu quyền |
+| `spring.couchbase.connection-string` | List of seed nodes or bootstrap address; use `couchbase://` on internal networks and `couchbases://` for TLS connections | Wrong hostname, DNS, protocol, or network policy |
+| `spring.couchbase.username` | Username for cluster authentication | User does not exist or lacks access permission |
+| `spring.couchbase.password` | Cluster account password | Incorrect password or environment variable not passed |
+| `spring.data.couchbase.bucket-name` | Default bucket for Spring Data mapping/repositories | Wrong bucket name or account lacks permissions |
 
-Không hardcode mật khẩu thật trong `application.yml`, ví dụ minh họa hay lịch sử Git. Trong môi trường triển khai, truyền giá trị từ cơ chế quản lý secret của nền tảng hoặc hệ thống cấu hình bảo mật.
+Do not hardcode real passwords in `application.yml`, illustrative examples, or Git history. In deployment environments, pass values from the platform's secret management mechanism or secure configuration system.
 
-Một file cấu hình tối giản thường đủ để Boot kết nối. **Không cần** viết `@EnableCouchbaseRepositories` khi repository nằm trong phạm vi package được `@SpringBootApplication` quét mặc định. Nếu repository đặt ngoài phạm vi đó, điều chỉnh cấu trúc package hoặc khai báo phạm vi quét một cách có chủ đích.
+A minimal configuration file is usually enough for Boot to connect. You **do not need** to write `@EnableCouchbaseRepositories` when repositories are within the package scope scanned by default by `@SpringBootApplication`. If repositories are placed outside that scope, adjust the package structure or declare the scan scope deliberately.
 
-### Cấu hình riêng theo môi trường
+### Environment-Specific Configuration
 
-Có thể đặt địa chỉ và bucket khác nhau trong `application-local.yml`, `application-prod.yml`, rồi chọn profile khi chạy. Mật khẩu vẫn nên lấy từ secret/biến môi trường. Với môi trường dùng TLS, connection string sẽ có dạng như:
+You can put different addresses and buckets in `application-local.yml` and `application-prod.yml`, then select the profile at runtime. Passwords should still come from secrets/environment variables. For environments using TLS, the connection string looks like:
 
 ~~~yaml
 spring:
@@ -136,11 +136,11 @@ spring:
     connection-string: ${COUCHBASE_CONNECTION_STRING:couchbases://cb.example.internal}
 ~~~
 
-Hostname chỉ là ví dụ. Với cluster quản lý/Capella, cấu hình DNS, danh sách IP được phép và chuỗi chứng chỉ tin cậy theo hướng dẫn của môi trường đó; không tắt kiểm tra chứng chỉ để xử lý lỗi TLS.
+The hostname is only an example. For managed/Capella clusters, configure DNS, allowed IP lists, and the trusted certificate chain according to that environment's documentation; do not disable certificate verification to work around TLS errors.
 
-### Điều chỉnh timeout có mục đích
+### Purposeful Timeout Tuning
 
-Khi có số liệu cho thấy một môi trường cần ngưỡng khác mặc định, có thể cấu hình một số timeout ở cấp Couchbase SDK:
+When metrics show that an environment needs thresholds other than the defaults, you can configure certain timeouts at the Couchbase SDK level:
 
 ~~~yaml
 spring:
@@ -151,11 +151,11 @@ spring:
         query: 20s
 ~~~
 
-Giá trị trên chỉ minh họa cách khai báo `Duration`, không phải ngưỡng tối ưu cho mọi hệ thống. Phân biệt timeout lúc kết nối với timeout của lệnh KV hoặc SQL++; tăng timeout không khắc phục được thiếu index, DNS lỗi hoặc pool kết nối bị nghẽn. Tên nhóm timeout có thể thay đổi giữa các thế hệ Spring Boot, nên đối chiếu metadata cấu hình của đúng bản đang dùng.
+The values above only illustrate how to declare a `Duration`, not optimal thresholds for every system. Distinguish connection timeouts from KV or SQL++ command timeouts; increasing timeouts will not fix missing indexes, broken DNS, or congested connection pools. Timeout group names can change across Spring Boot generations, so check the configuration metadata of the exact version in use.
 
-## 6. Kết nối từ entity đến scope/collection
+## 6. Connecting from an Entity to a Scope/Collection
 
-Spring Data ánh xạ document JSON vào một Java class. Với bucket `catalog`, scope `commerce` và collection `products`, ta có thể khai báo:
+Spring Data maps a JSON document to a Java class. With bucket `catalog`, scope `commerce`, and collection `products`, you can declare:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -185,18 +185,18 @@ public class Product {
         this.name = name;
     }
 
-    // Bổ sung getters/setters hoặc quy ước mapping phù hợp của dự án.
+    // Add getters/setters or mapping conventions appropriate for the project.
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `@Document` đánh dấu kiểu được Spring Data Couchbase ánh xạ sang document.
-- `@Id` là **document key**, dùng cho các thao tác KV theo ID.
-- `@Scope` và `@Collection` đặt nơi lưu entity bên trong bucket đã cấu hình.
-- `@Version` hỗ trợ optimistic locking bằng CAS, hữu ích khi nhiều yêu cầu cùng sửa một document.
+- `@Document` marks the type as mapped to a document by Spring Data Couchbase.
+- `@Id` is the **document key**, used for KV operations by ID.
+- `@Scope` and `@Collection` specify where to store the entity inside the configured bucket.
+- `@Version` supports optimistic locking via CAS, which is useful when multiple requests modify the same document concurrently.
 
-Nếu không chỉ định scope/collection riêng, Couchbase có vùng mặc định `_default`. Tránh vô tình ghi document vào `_default._default` khi dữ liệu nghiệp vụ đã được thiết kế cho collection cụ thể.
+If a specific scope/collection is not specified, Couchbase has a default area `_default`. Avoid accidentally writing documents into `_default._default` when business data has been designed for a specific collection.
 
 Repository:
 
@@ -211,7 +211,7 @@ public interface ProductRepository
 }
 ~~~
 
-Spring Boot tạo bean repository để inject vào service:
+Spring Boot creates the repository bean to inject into the service:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -236,24 +236,24 @@ public class ProductService {
 }
 ~~~
 
-Các đoạn Java minh họa trọng tâm cấu hình và API; lớp entity cần thêm accessor phù hợp nếu sử dụng trực tiếp. Key như `product::SKU-001` là một quy ước ứng dụng, không phải định dạng bắt buộc của Couchbase.
+The Java snippets illustrate the configuration and API essentials; the entity class needs appropriate accessors if used directly. A key like `product::SKU-001` is an application convention, not a format required by Couchbase.
 
-### Vì sao `findById` hoạt động nhưng `findBySku` có thể lỗi?
+### Why Does `findById` Work While `findBySku` Might Fail?
 
-`findById` sử dụng thao tác **key-value** theo document ID; `findBySku` là truy vấn theo thuộc tính, thường được Spring Data chuyển thành **SQL++**, nên cần dịch vụ Query và index phù hợp. Ví dụ index trên collection đã tạo:
+`findById` uses a **key-value** operation by document ID; `findBySku` is a property-based query, typically translated by Spring Data into **SQL++**, so it requires the Query service and a suitable index. Example index on the created collection:
 
 ~~~sql
 CREATE INDEX ix_products_sku
 ON `catalog`.`commerce`.`products`(`sku`);
 ~~~
 
-Chỉ mục phải được tạo và ở trạng thái phục vụ truy vấn trước khi gọi `findBySku`. Index trên collection khác hoặc bucket mặc định không thay thế được index trên `catalog.commerce.products`. Trong môi trường production nên thiết kế index theo truy vấn thực tế, predicate, sort và chính sách vận hành; primary index chỉ nên dùng cho thử nghiệm có kiểm soát.
+The index must be created and ready to serve queries before calling `findBySku`. An index on another collection or the default bucket does not substitute for an index on `catalog.commerce.products`. In production environments, design indexes based on actual queries, predicates, sorting, and operational policies; a primary index should only be used for controlled testing.
 
-Truy vấn SQL++ dựa trên index có thể quan sát cập nhật trễ hơn thao tác KV; các yêu cầu nhất quán ngay sau ghi cần chọn cách đọc và mức scan consistency phù hợp, thay vì mặc định coi mọi truy vấn đều đọc được dữ liệu mới tức thì.
+Index-based SQL++ queries may observe updates later than KV operations; requirements for read-your-own-writes consistency must choose an appropriate read mechanism and scan consistency level, rather than assuming every query immediately sees newly written data.
 
-## 7. Khi nào dùng `CouchbaseTemplate`?
+## 7. When to Use `CouchbaseTemplate`?
 
-Repository phù hợp với CRUD, tìm kiếm theo phương thức và một số truy vấn khai báo. Khi cần thao tác mapping linh hoạt hoặc truy vấn phức tạp hơn, inject `CouchbaseTemplate` do Spring Boot cấu hình tự động. Không cần xây dựng template bằng tay cho nhu cầu thông thường.
+Repositories fit CRUD operations, derived query methods, and certain declarative queries. When you need more flexible mapping operations or complex queries, inject the `CouchbaseTemplate` auto-configured by Spring Boot. There is no need to build the template manually for typical needs.
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -273,11 +273,11 @@ public class ProductDocumentService {
 }
 ~~~
 
-Template vẫn dùng cấu hình cluster, bucket và mapping đã thiết lập. Nếu ứng dụng cần nhiều bucket hoặc tùy chỉnh kết nối khác nhau, hãy thiết kế bean/config riêng có kiểm soát; việc tự khai báo một bean lõi có thể làm thay đổi điều kiện auto-configuration và hành vi của bean mặc định.
+The template still uses the established cluster, bucket, and mapping configuration. If an application needs multiple buckets or different connection customizations, design separate beans/configurations in a controlled way; manually declaring a core bean can alter auto-configuration conditions and the behavior of default beans.
 
-## 8. Biến thể reactive
+## 8. Reactive Variant
 
-Ứng dụng dùng Reactor chọn `spring-boot-starter-data-couchbase-reactive`, giữ nguyên các thuộc tính kết nối cơ bản, và khai báo repository phản ứng:
+Applications using Reactor choose `spring-boot-starter-data-couchbase-reactive`, keep the basic connection properties unchanged, and declare a reactive repository:
 
 ~~~java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -290,7 +290,7 @@ public interface ReactiveProductRepository
 }
 ~~~
 
-Trong tầng service:
+In the service layer:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -310,20 +310,20 @@ public class ReactiveProductService {
 }
 ~~~
 
-Thay vì nhận ngay đối tượng `Product`, lời gọi trả về `Mono<Product>` để được subscribe trong chuỗi reactive. Tránh gọi `block()` trên luồng xử lý HTTP của WebFlux. Starter reactive thay đổi cách ứng dụng **tiêu thụ API**, nhưng không thay thế yêu cầu cấp quyền bucket, chuẩn bị collection hay tạo index cho truy vấn SQL++.
+Instead of immediately receiving a `Product` object, the call returns a `Mono<Product>` to be subscribed to within a reactive chain. Avoid calling `block()` on WebFlux HTTP request-handling threads. The reactive starter changes how the application **consumes the API**, but does not replace the requirements to grant bucket permissions, prepare collections, or create indexes for SQL++ queries.
 
-## 9. Kiểm chứng cấu hình chạy được
+## 9. Verifying That the Configuration Works
 
-Thực hiện lần lượt từ hạ tầng đến tầng ứng dụng:
+Proceed step by step from infrastructure to the application layer:
 
-1. **Cluster:** địa chỉ bootstrap phân giải được; dịch vụ cần thiết của Couchbase sẵn sàng; cấu hình TLS/mạng hợp lệ.
-2. **Credentials:** username/password thực sự được truyền vào tiến trình; tài khoản có quyền trên `catalog` và collection liên quan.
-3. **Metadata:** bucket `catalog`, scope `commerce` và collection `products` tồn tại trước khi ứng dụng truy cập.
-4. **Application startup:** log không có lỗi auto-configuration, xác thực hoặc khởi tạo SDK. Nếu bean repository không xuất hiện, kiểm tra starter và package scan.
-5. **KV smoke test:** `save` và `findById` với một document thử nghiệm có ID riêng, sau đó xóa dữ liệu thử nếu môi trường yêu cầu.
-6. **Query smoke test:** chạy `findBySku` sau khi tạo index trên đúng collection; kiểm tra quyền Query và tình trạng index.
+1. **Cluster:** the bootstrap address resolves; the required Couchbase services are ready; TLS/network configuration is valid.
+2. **Credentials:** username/password are actually passed into the process; the account has permissions on `catalog` and the relevant collections.
+3. **Metadata:** bucket `catalog`, scope `commerce`, and collection `products` exist before the application accesses them.
+4. **Application startup:** logs show no auto-configuration, authentication, or SDK initialization errors. If repository beans do not appear, check the starter and package scanning.
+5. **KV smoke test:** run `save` and `findById` with a test document using a dedicated ID, then delete the test data if required by the environment.
+6. **Query smoke test:** run `findBySku` after creating the index on the right collection; verify Query permissions and index status.
 
-Nếu có Actuator, thêm dependency:
+If using Actuator, add the dependency:
 
 ~~~kotlin
 dependencies {
@@ -331,39 +331,38 @@ dependencies {
 }
 ~~~
 
-Kiểm tra `/actuator/health` để có tín hiệu về khả năng hoạt động. Mức chi tiết health phụ thuộc cấu hình Actuator và quyền truy cập; trạng thái “UP” **không thay thế** một smoke test trên collection và câu truy vấn thực tế.
+Check `/actuator/health` for a signal of operational readiness. The level of health detail depends on Actuator configuration and access permissions; an "UP" status **does not replace** a smoke test against the actual collection and queries.
 
-## 10. Sự cố thường gặp và cách khoanh vùng
+## 10. Common Issues and How to Isolate Them
 
-| Biểu hiện | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không khởi động được kết nối hoặc bootstrap timeout | Sai connection string, DNS, routing, TLS hoặc port bị chặn | Kiểm tra địa chỉ bootstrap, khả năng truy cập dịch vụ và chứng chỉ |
-| Lỗi authentication | Biến môi trường trống, sai username/password | Kiểm tra cách cấp secret và user trên cluster |
-| Thấy cluster nhưng không truy cập được bucket | Bucket sai tên hoặc quyền thiếu | So khớp `bucket-name` và quyền cấp trên bucket/scope/collection |
-| `save/findById` chạy, `findBySku` lỗi | Thiếu Query service hoặc secondary index trên keyspace | Kiểm tra Query service, index tương ứng với field và collection |
-| Không tìm thấy bean repository | Thiếu starter, cấu hình loại repository không phù hợp hoặc package không được scan | Kiểm tra dependency, package của `@SpringBootApplication` và interface repository |
-| Document vào nhầm collection | Thiếu hoặc sai `@Scope` / `@Collection` | Kiểm tra annotation và tên keyspace thực tế |
-| Lỗi cập nhật đồng thời | CAS thay đổi khi dùng `@Version` | Xử lý optimistic locking, đọc lại bản mới trước khi quyết định retry |
-| Timeout khi tải tăng cao | Độ trễ truy vấn, index chưa tối ưu hoặc giới hạn tài nguyên | Quan sát latency theo dịch vụ, query plan và capacity trước khi tăng timeout |
+| Cannot start connection or bootstrap timeout | Wrong connection string, DNS, routing, TLS, or blocked port | Check bootstrap address, service reachability, and certificates |
+| Authentication error | Empty environment variable, wrong username/password | Check how secrets are provided and the user on the cluster |
+| Sees cluster but cannot access bucket | Wrong bucket name or missing permissions | Match `bucket-name` against permissions granted on bucket/scope/collection |
+| `save/findById` work, `findBySku` fails | Missing Query service or secondary index on keyspace | Check the Query service and the index matching the field and collection |
+| Repository bean not found | Missing starter, mismatched repository type configuration, or package not scanned | Check dependencies, package of `@SpringBootApplication`, and repository interface |
+| Document lands in wrong collection | Missing or wrong `@Scope` / `@Collection` | Check annotations and the actual keyspace name |
+| Concurrent update error | CAS changed when using `@Version` | Handle optimistic locking, re-read the latest version before deciding to retry |
+| Timeout under increased load | Query latency, unoptimized index, or resource limits | Observe per-service latency, query plan, and capacity before increasing timeouts |
 
-**Phân biệt lỗi kết nối với lỗi truy vấn:** cluster connect thành công mới chỉ chứng minh client có thể bootstrap; các lệnh KV/Query còn phụ thuộc quyền, dịch vụ tương ứng, keyspace và index. Chẩn đoán theo thao tác đang thất bại sẽ chính xác hơn việc thay đổi hàng loạt tham số kết nối.
+**Distinguishing connection errors from query errors:** a successful cluster connect only proves the client can bootstrap; KV/Query commands also depend on permissions, the corresponding services, keyspace, and indexes. Diagnosing based on the failing operation is more accurate than changing connection parameters wholesale.
 
-## 11. Thực hành ngắn: thêm Couchbase cho catalog service
+## 11. Short Practice: Adding Couchbase to a Catalog Service
 
-Giả sử một nhóm chuyển chức năng quản lý sản phẩm sang document store:
+Suppose a team is moving product management functionality to a document store:
 
-1. Tạo bucket `catalog`, scope `commerce`, collection `products` và user ứng dụng với quyền tối thiểu.
-2. Thêm `spring-boot-starter-data-couchbase` vào dự án Boot, khai báo connection string, thông tin đăng nhập và bucket bằng `application.yml`.
-3. Ánh xạ `Product` vào `commerce.products` với `@Document`, `@Scope`, `@Collection`.
-4. Tạo `ProductRepository`, thử `save` và `findById` với key `product::SKU-001`.
-5. Tạo index `ix_products_sku`, rồi thử `findBySku("SKU-001")`.
-6. Xác nhận cấu hình tương ứng trên môi trường triển khai: credentials bằng secret, connection string/TLS đúng và quyền chỉ trên tài nguyên cần dùng.
+1. Create bucket `catalog`, scope `commerce`, collection `products`, and an application user with least-privilege permissions.
+2. Add `spring-boot-starter-data-couchbase` to the Boot project, and declare the connection string, credentials, and bucket in `application.yml`.
+3. Map `Product` to `commerce.products` using `@Document`, `@Scope`, and `@Collection`.
+4. Create `ProductRepository`, then test `save` and `findById` with key `product::SKU-001`.
+5. Create index `ix_products_sku`, then test `findBySku("SKU-001")`.
+6. Verify the corresponding configuration in the deployment environment: credentials via secrets, proper connection string/TLS, and permissions scoped only to needed resources.
 
-**Tiêu chí hoàn thành:** ứng dụng khởi động mà không tự tạo bean kết nối thủ công; đọc/ghi bằng ID đúng bucket/scope/collection; truy vấn theo SKU hoạt động sau khi index sẵn sàng; secret không nằm trong repository Git.
+**Completion criteria:** the application starts without manually creating connection beans; reads/writes by ID target the right bucket/scope/collection; querying by SKU works once the index is ready; secrets are not stored in the Git repository.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Spring Boot tự cấu hình SDK, Spring Data mapping, template và repository dựa trên starter cùng properties. Hai nhóm thông tin thường được thiết lập riêng là **cluster** (`spring.couchbase.*`) và **bucket mặc định** (`spring.data.couchbase.bucket-name`); **scope/collection** được chọn qua mapping entity hoặc cấu hình truy cập chuyên biệt.
+Spring Boot auto-configures the SDK, Spring Data mapping, templates, and repositories based on the starter and properties. The two groups of settings typically configured separately are the **cluster** (`spring.couchbase.*`) and the **default bucket** (`spring.data.couchbase.bucket-name`); the **scope/collection** is selected via entity mapping or specialized access configuration.
 
-Sau khi kết nối thành công, hiệu năng và tính đúng đắn còn phụ thuộc ID, index SQL++, nhất quán truy vấn, TTL, CAS, giao dịch và lựa chọn đồng bộ/reactive. Vì vậy, kiểm chứng đủ cả thao tác KV và truy vấn thực tế là bước cần thiết trước khi coi cấu hình đã sẵn sàng vận hành.
-
+Once connected successfully, performance and correctness also depend on IDs, SQL++ indexes, query consistency, TTL, CAS, transactions, and the synchronous/reactive choice. Therefore, verifying both KV operations and real queries is a necessary step before considering the configuration production-ready.

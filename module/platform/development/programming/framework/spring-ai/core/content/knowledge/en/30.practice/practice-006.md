@@ -1,42 +1,42 @@
-# Trả kết quả theo Server-Sent Events và xử lý hủy yêu cầu
+# Streaming Results with Server-Sent Events and Handling Request Cancellation
 
-Khi tích hợp Spring AI, một câu trả lời dài có thể mất vài giây hoặc lâu hơn để hoàn tất. Nếu ứng dụng chỉ trả nội dung sau khi model sinh xong, người dùng phải chờ toàn bộ request. Server-Sent Events (SSE) cho phép server gửi từng phần dữ liệu qua một HTTP response đang mở để giao diện hiển thị dần nội dung. Người dùng cũng cần có cách dừng một yêu cầu khi không còn cần kết quả.
+When integrating Spring AI, a long answer can take several seconds or longer to complete. If the application returns content only after the model finishes generating, the user has to wait for the entire request. Server-Sent Events (SSE) allow the server to push data incrementally over an open HTTP response so the UI can display content progressively. Users also need a way to stop a request when they no longer need the result.
 
-Bài thực hành này xây dựng luồng từ Spring AI đến trình duyệt: ChatClient stream nội dung thành Flux, controller chuyển từng phần thành SSE event, trình duyệt đọc event và có thể hủy bằng AbortController. Khi client đóng kết nối, server cần nhận cancellation, dừng subscription, giải phóng tài nguyên và cập nhật trạng thái phù hợp. Việc hủy ở ứng dụng không bảo đảm provider luôn dừng tính toán hoặc ngừng tính phí ngay lập tức; điều đó còn phụ thuộc HTTP client, provider và thời điểm request được xử lý.
+This exercise builds a flow from Spring AI to the browser: `ChatClient` streams content as a `Flux`, the controller wraps each chunk into an SSE event, and the browser reads events and can cancel using `AbortController`. When the client closes the connection, the server must detect cancellation, stop the subscription, release resources, and update status appropriately. Cancelling in the application does not guarantee the provider immediately stops computing or stops billing; that also depends on the HTTP client, provider, and when the request is processed.
 
-## 1. SSE hoạt động như thế nào?
+## 1. How Does SSE Work?
 
-SSE là cách truyền dữ liệu một chiều từ server đến client qua HTTP. Response thường có content type text/event-stream. Server ghi các event nối tiếp nhau; mỗi event được phân tách bằng một dòng trống.
+SSE is a one-way mechanism for streaming data from server to client over HTTP. The response typically uses the `text/event-stream` content type. The server writes events sequentially; each event is separated by a blank line.
 
-Một event có thể gồm:
+An event may contain:
 
 ```text
 id: request-123-1
 event: token
-data: Xin chào
+data: Hello
 
 id: request-123-2
 event: token
-data: bạn!
+data: there!
 
 event: complete
 data: done
 
 ```
 
-Các field thường dùng:
+Commonly used fields:
 
-- data: payload của event. Nếu có nhiều dòng data, client ghép chúng bằng ký tự xuống dòng.
-- event: tên event để client phân biệt token, complete hoặc error.
-- id: định danh event, có thể dùng cho cơ chế replay/resume nếu server triển khai.
-- retry: gợi ý thời gian chờ trước khi EventSource kết nối lại.
-- comment: dòng bắt đầu bằng dấu hai chấm, thường dùng làm heartbeat.
+- data: payload of the event. If there are multiple data lines, the client joins them with newlines.
+- event: event name so the client can distinguish `token`, `complete`, or `error`.
+- id: event identifier, which can be used for replay/resume if implemented by the server.
+- retry: suggested wait time before `EventSource` reconnects.
+- comment: a line starting with a colon, commonly used as a heartbeat.
 
-SSE không phải WebSocket. Kết nối SSE truyền dữ liệu từ server xuống client; client gửi yêu cầu mới hoặc lệnh hủy qua HTTP request riêng hoặc đóng kết nối hiện tại.
+SSE is not WebSocket. An SSE connection streams data from server to client; the client sends new requests or cancel commands via separate HTTP requests or by closing the current connection.
 
-## 2. Luồng xử lý tổng thể
+## 2. Overall Processing Flow
 
-Một luồng streaming có thể được tổ chức như sau:
+A streaming flow can be organized as follows:
 
 ```mermaid
 sequenceDiagram
@@ -51,37 +51,37 @@ sequenceDiagram
     M-->>S: Flux token
     S-->>C: Flux<String>
     C-->>B: SSE event: token
-    M-->>S: token tiếp theo
+    M-->>S: next token
     S-->>C: Flux<String>
     C-->>B: SSE event: token
     B--xC: AbortController.abort()
     C--xS: Subscription cancel
-    S--xM: Cancellation truyền lên upstream nếu được hỗ trợ
-    C->>C: Cleanup và ghi nhận CANCELLED
+    S--xM: Cancellation propagated upstream if supported
+    C->>C: Cleanup and record CANCELLED
 ```
 
-Các bước chính:
+Main steps:
 
-1. Client gửi request chứa nội dung cần xử lý.
-2. Controller xác thực request và tạo request ID.
-3. AI service gọi ChatClient ở chế độ stream.
-4. Mỗi phần nội dung được chuyển thành một SSE event.
-5. Browser đọc event và cập nhật giao diện.
-6. Nếu người dùng hủy, browser abort HTTP request.
-7. Server nhận tín hiệu disconnect/cancel và kết thúc subscription.
-8. Ứng dụng ghi nhận trạng thái hoàn tất, lỗi hoặc bị hủy.
+1. The client sends a request containing the content to process.
+2. The controller validates the request and generates a request ID.
+3. The AI service calls `ChatClient` in stream mode.
+4. Each content chunk is wrapped into an SSE event.
+5. The browser reads events and updates the UI.
+6. If the user cancels, the browser aborts the HTTP request.
+7. The server receives the disconnect/cancel signal and terminates the subscription.
+8. The application records completed, failed, or cancelled status.
 
-## 3. Chọn stack WebFlux hay Spring MVC
+## 3. Choose WebFlux or Spring MVC Stack
 
-Spring AI streaming API thường trả về Reactor Flux. Nếu ứng dụng dùng Spring WebFlux, controller có thể trả Flux trực tiếp và để runtime quản lý subscription cùng response lifecycle.
+Spring AI's streaming API typically returns a Reactor `Flux`. If the application uses Spring WebFlux, the controller can return `Flux` directly and let the runtime manage the subscription and response lifecycle.
 
-Nếu ứng dụng hiện dùng Spring MVC, có thể dùng SseEmitter hoặc reactive return type mà Spring MVC hỗ trợ. SseEmitter cho phép điều khiển việc gửi event và nối callback completion/timeout/error với thao tác dispose subscription. Cần quản lý race condition giữa lúc stream kết thúc rất nhanh và lúc đăng ký callback.
+If the application currently uses Spring MVC, you can use `SseEmitter` or a reactive return type supported by Spring MVC. `SseEmitter` lets you control emitting events and wire completion/timeout/error callbacks to subscription disposal. You must handle race conditions between a stream finishing very quickly and callback registration.
 
-Không thêm WebFlux starter một cách máy móc vào ứng dụng MVC mà chưa hiểu Spring Boot chọn web application type nào. Chọn một mô hình web rõ ràng theo kiến trúc hiện tại. Ví dụ chính trong bài dùng WebFlux controller với Flux<ServerSentEvent<String>>.
+Do not blindly add the WebFlux starter to an MVC application without understanding which web application type Spring Boot selects. Choose one explicit web model matching your current architecture. The main example in this exercise uses a WebFlux controller returning `Flux<ServerSentEvent<String>>`.
 
-## 4. Khai báo request và AI streaming service
+## 4. Declare the Request and AI Streaming Service
 
-Request nên có giới hạn kích thước và được xác thực trước khi gọi model:
+The request should have size limits and be validated before calling the model:
 
 ```java
 public record ChatRequest(
@@ -91,7 +91,7 @@ public record ChatRequest(
 }
 ```
 
-Service dùng ChatClient để stream nội dung:
+The service uses `ChatClient` to stream content:
 
 ```java
 @Service
@@ -106,8 +106,8 @@ public class AssistantStreamingService {
     public Flux<String> stream(String question) {
         return chatClient.prompt()
                 .system("""
-                        Trả lời trực tiếp bằng tiếng Việt.
-                        Nếu thiếu dữ liệu, hãy nêu rõ điều chưa biết.
+                        Answer directly in English.
+                        If data is missing, clearly state what is unknown.
                         """)
                 .user(question)
                 .stream()
@@ -116,13 +116,13 @@ public class AssistantStreamingService {
 }
 ```
 
-Phương thức stream().content() trả về Flux<String> trong API ChatClient streaming của Spring AI. Hãy xác minh kiểu trả về và dependency của đúng phiên bản Spring AI trong dự án. Một số tác vụ cần ChatResponse thay vì chỉ content để đọc metadata hoặc finish reason; khi đó chọn phương thức streaming tương ứng.
+The `stream().content()` method returns `Flux<String>` in Spring AI's `ChatClient` streaming API. Verify the return type and dependencies for the exact Spring AI version in your project. Some tasks need `ChatResponse` instead of just content to read metadata or finish reason; in that case, choose the corresponding streaming method.
 
-Service không tự subscribe vào Flux. Controller hoặc tầng gọi phía trên sở hữu subscription. Nếu service tự subscribe rồi trả về một đối tượng khác, cancellation từ HTTP client có thể không truyền đến publisher đã bị tách khỏi response lifecycle.
+The service must not subscribe to the `Flux` itself. The controller or caller above owns the subscription. If the service subscribes itself and returns a different object, cancellation from the HTTP client may not propagate to a publisher detached from the response lifecycle.
 
-## 5. Đóng gói Flux thành SSE event
+## 5. Wrap Flux into SSE Events
 
-Controller chuyển từng token thành ServerSentEvent:
+The controller converts each token into a `ServerSentEvent`:
 
 ```java
 @RestController
@@ -209,38 +209,38 @@ public class AssistantStreamController {
 }
 ```
 
-Các import chính gồm Flux, Mono, SignalType, ServerSentEvent, MediaType, ResponseEntity, CacheControl, AtomicLong, AtomicBoolean, UUID, Logger và các annotation validation/Spring MVC hoặc WebFlux tương ứng.
+Key imports include `Flux`, `Mono`, `SignalType`, `ServerSentEvent`, `MediaType`, `ResponseEntity`, `CacheControl`, `AtomicLong`, `AtomicBoolean`, `UUID`, `Logger`, and the corresponding validation/Spring MVC or WebFlux annotations.
 
-Ví dụ minh họa các event start, token, complete và error. Trong production, có thể dùng DTO JSON thay vì String để gửi metadata như requestId, token index hoặc finish reason. Không gửi exception message, stack trace, API key hay nội dung nhạy cảm trong event error.
+The example illustrates `start`, `token`, `complete`, and `error` events. In production, you can use JSON DTOs instead of `String` to send metadata like `requestId`, token index, or finish reason. Never send exception messages, stack traces, API keys, or sensitive content in `error` events.
 
-Flux.defer tạo publisher theo từng subscription và khởi tạo sequence/failure state riêng. concatWith chỉ phát event complete khi stream token kết thúc bình thường. Nếu upstream lỗi, event complete không được phát; onErrorResume gửi một event error an toàn. Nếu client hủy, chuỗi bị cancel và không cố gửi event complete.
+`Flux.defer` creates a publisher per subscription and initializes per-request sequence/failure state. `concatWith` emits the `complete` event only when the token stream finishes normally. If upstream errors, the `complete` event is not emitted; `onErrorResume` sends a safe `error` event. If the client cancels, the sequence is cancelled and does not attempt to emit `complete`.
 
-## 6. Vì sao phải để HTTP response sở hữu subscription?
+## 6. Why Must the HTTP Response Own the Subscription?
 
-Reactor truyền tín hiệu cancellation từ subscriber xuống upstream. Khi browser đóng kết nối, WebFlux có thể cancel publisher đang ghi response. Nếu publisher đó chính là Flux do ChatClient trả về, cancellation có cơ hội truyền tiếp đến HTTP client gọi provider.
+Reactor propagates cancellation signals from downstream subscribers upstream. When the browser closes the connection, WebFlux can cancel the publisher writing the response. If that publisher is the `Flux` returned by `ChatClient`, cancellation has a chance to propagate to the HTTP client calling the provider.
 
-Tránh mẫu xử lý sau:
+Avoid the following anti-pattern:
 
 ```java
-// Không nên: subscription bị tách khỏi vòng đời HTTP response.
+// Anti-pattern: the subscription is detached from the HTTP response lifecycle.
 chatClient.prompt()
         .user(question)
         .stream()
         .content()
         .subscribe(System.out::println);
 
-return Flux.just("Request đã bắt đầu");
+return Flux.just("Request started");
 ```
 
-Ở ví dụ sai, server tự subscribe để đọc token nhưng response HTTP trả về một Flux khác. Khi client ngắt kết nối, subscription của model vẫn có thể tiếp tục chạy.
+In this wrong example, the server subscribes itself to read tokens, while the HTTP response returns a different `Flux`. When the client disconnects, the model subscription can keep running.
 
-Hãy trả publisher cho framework và tránh gọi subscribe() thủ công trong controller/service của request stream. Chỉ tầng sở hữu lifecycle mới quyết định subscribe, cancel và dispose.
+Return the publisher to the framework and avoid calling `subscribe()` manually in streaming request controllers or services. Only the layer owning the lifecycle should decide when to subscribe, cancel, and dispose.
 
-## 7. Hủy request từ trình duyệt bằng AbortController
+## 7. Cancel Requests from the Browser with AbortController
 
-Native EventSource phù hợp với GET stream và tự reconnect khi kết nối bị ngắt. Tuy nhiên, EventSource không hỗ trợ POST body tùy ý hoặc cấu hình Authorization header tùy ý. Với API cần gửi câu hỏi qua POST, dùng fetch kết hợp AbortController.
+Native `EventSource` works well for GET streams and auto-reconnects when disconnected. However, `EventSource` does not support arbitrary POST bodies or custom `Authorization` headers. For APIs that send questions via POST, use `fetch` combined with `AbortController`.
 
-Ví dụ client đọc SSE từ response stream:
+Example client reading SSE from a response stream:
 
 ```javascript
 function startAssistantStream(message, onToken, onStatus) {
@@ -258,7 +258,7 @@ function startAssistantStream(message, onToken, onStatus) {
         });
 
         if (!response.ok || !response.body) {
-            throw new Error("Không thể mở luồng trả lời");
+            throw new Error("Could not open answer stream");
         }
 
         const reader = response.body.getReader();
@@ -314,7 +314,7 @@ function startAssistantStream(message, onToken, onStatus) {
 }
 ```
 
-Gắn hàm cancel vào nút Dừng:
+Wire the `cancel` function to a Stop button:
 
 ```javascript
 let activeStream;
@@ -340,47 +340,47 @@ function stopAnswer() {
 }
 ```
 
-Đây là parser minh họa cho event đơn giản trong bài. Client production cần xử lý thêm comment/heartbeat, field retry, event frame cuối, UTF-8 chunk bị chia giữa byte, CRLF, reconnect và payload JSON theo đúng SSE specification. Không giả định mỗi lần reader.read() tương ứng một event; một chunk có thể chứa một phần event hoặc nhiều event.
+This is an illustrative parser for the simple events in this exercise. A production client must also handle comments/heartbeats, `retry` fields, the trailing event frame, multi-byte UTF-8 chunks split across reads, CRLF, reconnection, and JSON payloads according to the full SSE specification. Do not assume each `reader.read()` corresponds to a single event; a chunk may contain part of an event or multiple events.
 
-Nếu dùng EventSource với endpoint GET, gọi source.close() để đóng kết nối. EventSource tự reconnect mặc định; nếu không triển khai replay, reconnect có thể tạo request generation mới hoặc nhận nội dung lặp. Với thao tác tốn phí, cần thiết kế rõ cơ chế reconnect/idempotency.
+If using `EventSource` with a GET endpoint, call `source.close()` to close the connection. `EventSource` reconnects automatically by default; if replay is not implemented, reconnecting can trigger a new generation request or produce duplicate content. For costly operations, explicitly design reconnection/idempotency handling.
 
-## 8. Cancellation ở server và giới hạn thực tế
+## 8. Server-Side Cancellation and Practical Limitations
 
-Khi client abort:
+When the client aborts:
 
-1. Browser dừng đọc và đóng request/response stream.
-2. Network stack phát hiện disconnect.
-3. WebFlux cancel subscription đang ghi response.
-4. Reactor truyền cancellation xuống publisher upstream.
-5. HTTP client/provider adapter có thể hủy request đang chạy nếu hỗ trợ.
+1. The browser stops reading and closes the request/response stream.
+2. The network stack detects the disconnect.
+3. WebFlux cancels the subscription writing the response.
+4. Reactor propagates cancellation upstream to source publishers.
+5. The HTTP client/provider adapter may cancel the in-flight request if supported.
 
-Các bước 1–4 là lifecycle phía client/framework/reactive. Bước 5 phụ thuộc implementation. Provider có thể đã nhận request và tiếp tục xử lý dù kết nối client bị đóng. Vì vậy:
+Steps 1–4 are client/framework/reactive lifecycle mechanics. Step 5 is implementation-dependent. The provider may already have accepted the request and continue processing even though the client connection closed. Therefore:
 
-- Không hứa rằng cancel sẽ hoàn lại token hoặc chi phí.
-- Ghi nhận cancel ở ứng dụng như trạng thái request.
-- Nếu provider hỗ trợ cancellation API riêng, tích hợp theo tài liệu provider.
-- Đặt deadline và output limit để giới hạn công việc.
-- Không cho phép một request đã cancel tiếp tục ghi kết quả vào conversation như thể đã hoàn tất.
+- Do not promise that cancelling refunds tokens or cost.
+- Record cancellation in the application as a request status.
+- If the provider supports a dedicated cancellation API, integrate it according to provider docs.
+- Set deadlines and output limits to bound work.
+- Do not let a cancelled request continue writing results into the conversation as if it completed.
 
-Cancellation là tín hiệu điều khiển, không phải cơ chế rollback một request đã được provider tiếp nhận.
+Cancellation is a control signal, not a rollback mechanism for a request already accepted by the provider.
 
-## 9. Phân biệt complete, error, cancel và timeout
+## 9. Distinguish Complete, Error, Cancel, and Timeout
 
-Các trạng thái kết thúc có ý nghĩa khác nhau:
+Terminal states carry different meanings:
 
-| Trạng thái | Nguyên nhân | Hành vi ứng dụng |
+| Status | Cause | Application Behavior |
 |---|---|---|
-| COMPLETED | Model stream kết thúc bình thường | Phát event complete, lưu kết quả đầy đủ |
-| FAILED | Provider, parser hoặc ứng dụng gặp lỗi | Phát event error an toàn, lưu mã lỗi |
-| CANCELLED | Client hoặc tầng gọi hủy subscription | Dừng stream, đánh dấu kết quả partial/cancelled theo policy |
-| TIMED_OUT | Deadline ứng dụng hoặc network timeout hết hạn | Hủy upstream, báo lỗi timeout |
-| DISCONNECTED | Kết nối mất ngoài ý muốn | Cleanup và quyết định trạng thái theo khả năng quan sát |
+| COMPLETED | Model stream ends normally | Emit `complete` event, save full result |
+| FAILED | Provider, parser, or application encounters an error | Emit safe `error` event, record error code |
+| CANCELLED | Client or caller cancels subscription | Stop stream, mark partial/cancelled result per policy |
+| TIMED_OUT | Application deadline or network timeout expires | Cancel upstream, report timeout error |
+| DISCONNECTED | Connection drops unexpectedly | Cleanup and determine status based on observability |
 
-Không gộp timeout vào cancel nếu cần phân tích vận hành. Timeout do server đặt khác với người dùng chủ động bấm Dừng. Network disconnect cũng không chứng minh người dùng đã bấm nút hủy.
+Do not lump timeouts into cancellations if you need operational analytics. A server-enforced timeout is different from a user actively clicking Stop. Nor does a network disconnect prove the user clicked cancel.
 
-## 10. Dùng doFinally và cleanup đúng cách
+## 10. Use doFinally and Cleanup Properly
 
-Reactor có thể dùng doFinally để quan sát tín hiệu kết thúc:
+Reactor can use `doFinally` to observe terminal signals:
 
 ```java
 publisher.doFinally(signal -> {
@@ -392,110 +392,110 @@ publisher.doFinally(signal -> {
 });
 ```
 
-Trong ví dụ controller ở trên, lỗi được chuyển thành event error bằng onErrorResume, vì vậy doFinally có thể nhận ON_COMPLETE sau khi event error được gửi. Cờ failed được dùng để phân biệt kết thúc do lỗi đã được xử lý với hoàn tất bình thường. Nếu muốn giữ tín hiệu lỗi nguyên bản cho metric, có thể ghi nhận trong doOnError trước khi phục hồi.
+In the controller example above, errors are converted into an `error` event by `onErrorResume`, so `doFinally` may receive `ON_COMPLETE` after the `error` event is sent. The `failed` flag is used to distinguish an error-handled termination from normal completion. If you want to preserve the raw error signal for metrics, record it in `doOnError` before recovering.
 
-doFinally phù hợp cho metric, log và cleanup đồng bộ, nhẹ, không blocking. Không gọi thao tác database blocking trong callback này. Nếu cần cập nhật trạng thái lưu trữ theo reactive API, thiết kế lifecycle chain rõ ràng hoặc phát domain event qua cơ chế phù hợp. Cleanup phải idempotent vì completion, timeout và disconnect có thể cạnh tranh trong các tình huống thực tế.
+`doFinally` is suitable for metrics, logging, and lightweight, synchronous, non-blocking cleanup. Do not perform blocking database operations inside this callback. If persistent status updates need to use reactive APIs, design an explicit lifecycle chain or emit a domain event via an appropriate mechanism. Cleanup must be idempotent because completion, timeout, and disconnect can race in real-world scenarios.
 
-Với tài nguyên được tạo riêng cho mỗi subscription, cân nhắc using/usingWhen để gắn acquire và cleanup với lifecycle publisher. Không giữ connection, lock hoặc file handle lâu hơn thời gian stream cần.
+For resources allocated per subscription, consider `using`/`usingWhen` to bind acquisition and cleanup to the publisher lifecycle. Do not hold connections, locks, or file handles longer than the stream needs.
 
-## 11. Lưu kết quả partial khi người dùng hủy
+## 11. Saving Partial Results When the User Cancels
 
-Có ứng dụng muốn giữ phần nội dung đã sinh trước khi người dùng hủy; ứng dụng khác chỉ lưu kết quả hoàn chỉnh. Đây là quyết định nghiệp vụ cần được định nghĩa rõ.
+Some applications want to keep content generated before the user cancelled; others save only complete results. This is a business decision that must be clearly defined.
 
-Nếu lưu partial:
+If saving partial results:
 
-- Ghi trạng thái PARTIAL hoặc CANCELLED, không đánh dấu COMPLETED.
-- Lưu số token/chunk đã nhận và thời điểm dừng.
-- Đánh dấu rõ nội dung chưa được model hoàn tất.
-- Không đưa partial vào conversation memory như câu trả lời hoàn chỉnh.
-- Không kích hoạt side effect dựa trên kết quả chưa hoàn tất.
-- Áp dụng retention và quyền truy cập giống dữ liệu hội thoại.
+- Record status as `PARTIAL` or `CANCELLED`; do not mark as `COMPLETED`.
+- Record the number of tokens/chunks received and the stop timestamp.
+- Clearly mark that the content was not finished by the model.
+- Do not insert partial output into conversation memory as a complete answer.
+- Do not trigger side effects based on incomplete results.
+- Apply the same retention and access policies as conversation data.
 
-Nếu không lưu partial, xóa buffer tạm và chỉ lưu trạng thái hủy/metadata cần thiết. Không ghi toàn bộ nội dung stream vào log để tiện debug.
+If not saving partial results, discard temporary buffers and store only the cancellation status and required metadata. Do not log the entire stream content for debugging convenience.
 
-## 12. Giới hạn bộ nhớ và backpressure
+## 12. Memory Limits and Backpressure
 
-Không tích lũy toàn bộ output vào một String nếu tác vụ có thể sinh nội dung dài. Khi cần lưu, dùng buffer có giới hạn hoặc ghi từng phần theo cơ chế phù hợp. Cần đặt:
+Do not accumulate the entire output into a single `String` if the task can generate long content. When persistence is required, use a bounded buffer or write incrementally through an appropriate mechanism. Configure:
 
-- Giới hạn input size.
-- Giới hạn output token hoặc độ dài tối đa.
-- Giới hạn thời gian stream.
-- Giới hạn số stream đồng thời theo user/tenant.
-- Giới hạn buffer và queue giữa provider, server và browser.
-- Chính sách khi client đọc chậm.
+- Input size limits.
+- Output token or maximum length limits.
+- Stream duration limits.
+- Concurrent stream limits per user/tenant.
+- Buffer and queue limits across provider, server, and browser.
+- A policy for slow-reading clients.
 
-Reactor hỗ trợ backpressure giữa các publisher/subscriber reactive, nhưng khả năng điều tiết thực tế còn phụ thuộc provider HTTP client, adapter và cách framework ghi response. Nếu một tầng buffer không giới hạn, backpressure ở tầng khác không bảo vệ được bộ nhớ.
+Reactor supports backpressure between reactive publishers and subscribers, but actual throttling depends on the provider HTTP client, adapter, and how the framework writes responses. If any layer buffers unboundedly, backpressure in other layers cannot protect memory.
 
-Không dùng publish().autoConnect(), cache() hoặc share() một cách tùy tiện cho stream riêng của user. Những operator này có thể thay đổi số subscription, replay dữ liệu hoặc làm lifecycle cancellation khó dự đoán.
+Do not arbitrarily use `publish().autoConnect()`, `cache()`, or `share()` on per-user streams. Those operators can alter subscription counts, replay data, or make cancellation lifecycles unpredictable.
 
-## 13. Giữ kết nối qua reverse proxy và load balancer
+## 13. Maintain Connections Through Reverse Proxies and Load Balancers
 
-Proxy hoặc load balancer có thể buffer response, khiến token không đến browser ngay lập tức. Một số lớp còn đóng kết nối nếu không có dữ liệu trong thời gian idle timeout.
+Proxies or load balancers can buffer responses, preventing tokens from reaching the browser immediately. Some layers also close connections if no data is sent within an idle timeout.
 
-Kiểm tra:
+Check:
 
-- Response có content type text/event-stream.
-- Proxy buffering được tắt hoặc cấu hình phù hợp cho route SSE.
-- Compression không gom nhiều chunk trước khi gửi.
-- Read/idle timeout đủ dài cho tác vụ.
-- Load balancer và service mesh hỗ trợ response streaming.
-- Heartbeat được gửi nếu môi trường cần giữ kết nối nhàn rỗi.
-- Cache được tắt cho response stream.
+- Response has content type `text/event-stream`.
+- Proxy buffering is disabled or configured properly for SSE routes.
+- Compression does not batch multiple chunks before sending.
+- Read/idle timeouts are long enough for the task.
+- Load balancers and service meshes support response streaming.
+- Heartbeats are sent if the environment requires keeping idle connections alive.
+- Caching is disabled for streaming responses.
 
-Với Nginx, có thể cần cấu hình proxy_buffering off cho location SSE hoặc gửi header X-Accel-Buffering: no nếu hạ tầng cho phép. Đây là cấu hình phụ thuộc reverse proxy; không phải header phổ quát bắt buộc cho mọi nền tảng.
+With Nginx, you may need `proxy_buffering off` for the SSE location or to send the `X-Accel-Buffering: no` header if infrastructure allows. This is a reverse-proxy-specific configuration, not a universal header required across all platforms.
 
-Heartbeat có thể dùng SSE comment, ví dụ một dòng bắt đầu bằng dấu hai chấm. Heartbeat không phải token model và không nên hiển thị thành nội dung trả lời.
+Heartbeats can use SSE comments, such as a line starting with a colon. A heartbeat is not a model token and must not be rendered as answer content.
 
-## 14. Bảo mật endpoint streaming
+## 14. Secure the Streaming Endpoint
 
-SSE giữ HTTP connection mở lâu, nên cần bảo vệ như API thông thường và thêm kiểm soát tài nguyên:
+SSE holds HTTP connections open for a long time, so protect it like any regular API plus add resource controls:
 
-- Xác thực người dùng trước khi mở stream.
-- Kiểm tra quyền truy cập conversation/tenant ở backend.
-- Giới hạn input, output, thời gian và số stream đồng thời.
-- Áp dụng rate limit theo user/tenant và IP theo policy.
-- Không tin conversation ID hoặc tenant ID do client gửi nếu chưa kiểm tra quyền.
-- Không gửi API key, prompt nội bộ hoặc exception detail trong event.
-- Chống CSRF nếu dùng cookie authentication với POST endpoint.
-- Đặt CORS origin cụ thể; không bật wildcard tùy tiện khi dùng credential.
-- Giới hạn thời gian giữ kết nối và dọn session khi disconnect.
+- Authenticate the user before opening the stream.
+- Check conversation/tenant access permissions on the backend.
+- Limit input, output, duration, and concurrent streams.
+- Apply rate limiting per user/tenant and IP according to policy.
+- Do not trust client-supplied conversation IDs or tenant IDs without permission checks.
+- Do not send API keys, internal prompts, or exception details in events.
+- Protect against CSRF if using cookie authentication with POST endpoints.
+- Set explicit CORS origins; do not arbitrarily enable wildcards when using credentials.
+- Bound connection lifetime and clean up sessions on disconnect.
 
-Không để model tự quyết định người dùng có quyền hủy, tiếp tục hoặc đọc stream của conversation khác. Quyền được xác định ở server.
+Do not let the model decide whether a user has permission to cancel, resume, or read another conversation's stream. Permissions are enforced on the server.
 
-## 15. Event contract và versioning
+## 15. Event Contract and Versioning
 
-Định nghĩa event contract rõ để frontend và backend không phụ thuộc vào chuỗi ngẫu nhiên:
+Define an explicit event contract so frontend and backend do not rely on arbitrary strings:
 
-| Event | Data | Ý nghĩa |
+| Event | Data | Meaning |
 |---|---|---|
-| start | requestId | Stream đã được chấp nhận |
-| token | text chunk | Một phần nội dung |
-| complete | finish metadata | Model stream kết thúc bình thường |
-| error | error code an toàn | Stream kết thúc do lỗi |
-| heartbeat | comment | Giữ kết nối, không phải nội dung |
+| start | requestId | Stream has been accepted |
+| token | text chunk | A piece of content |
+| complete | finish metadata | Model stream finished normally |
+| error | safe error code | Stream ended due to an error |
+| heartbeat | comment | Keep-alive, not content |
 
-Nếu event payload phức tạp, dùng JSON DTO và version schema. Giữ tên event và kiểu dữ liệu ổn định; khi thay đổi contract, cập nhật client và server tương thích.
+If event payloads are complex, use JSON DTOs and version the schema. Keep event names and data types stable; when changing the contract, update client and server compatibly.
 
-Event id giúp định danh event. Nó không tự động lưu output hoặc khôi phục stream. Nếu cần resume, server phải lưu/replay event theo request ID và Last-Event-ID, xác minh quyền của client và đặt thời hạn dữ liệu. Nếu không hỗ trợ resume, hãy mô tả rõ client phải tạo yêu cầu mới sau disconnect.
+Event `id` identifies an event. It does not automatically save output or resume a stream. If resume is needed, the server must store/replay events by request ID and `Last-Event-ID`, verify client permissions, and expire stored data. If resume is not supported, clearly specify that the client must issue a new request after disconnect.
 
-## 16. Tránh tạo generation trùng khi reconnect
+## 16. Avoid Duplicate Generations on Reconnect
 
-EventSource tự reconnect khi kết nối mất. Nếu endpoint khởi tạo generation mới mỗi lần GET, browser có thể vô tình tạo nhiều lần gọi model. Với endpoint POST dùng fetch, reconnect thường do client code tự triển khai nhưng vẫn có nguy cơ retry request.
+`EventSource` automatically reconnects when the connection drops. If a GET endpoint starts a new generation on every request, the browser may accidentally trigger multiple model calls. With a POST endpoint using `fetch`, reconnection is usually implemented in client code, yet request retries still pose a risk.
 
-Giải pháp:
+Solutions:
 
-- Tạo operation ID hoặc idempotency key do client/backend quản lý.
-- Lưu trạng thái operation: ACCEPTED, RUNNING, COMPLETED, FAILED, CANCELLED.
-- Nếu request cùng idempotency key đến lại, trả trạng thái hiện tại hoặc replay event đã lưu.
-- Không tự động gọi model lần nữa chỉ vì browser reconnect.
-- Đặt thời hạn lưu operation và event buffer.
-- Kiểm tra user/tenant ownership trước khi đọc hoặc resume.
+- Generate an operation ID or idempotency key managed by client/backend.
+- Persist operation state: `ACCEPTED`, `RUNNING`, `COMPLETED`, `FAILED`, `CANCELLED`.
+- If a request arrives with the same idempotency key, return current state or replay stored events.
+- Do not automatically invoke the model again merely because the browser reconnected.
+- Set expiration on stored operations and event buffers.
+- Verify user/tenant ownership before reading or resuming.
 
-Không dùng event ID đơn lẻ thay cho idempotency. Event ID đánh dấu vị trí event; operation ID nhận diện một công việc generation.
+Do not use an event ID alone as a substitute for idempotency. An event ID marks event position; an operation ID identifies a generation job.
 
-## 17. Kiểm thử cancellation bằng StepVerifier
+## 17. Test Cancellation with StepVerifier
 
-Unit test nên xác minh cancellation được truyền đến publisher upstream và cleanup được gọi:
+Unit tests should verify that cancellation propagates to upstream publishers and cleanup runs:
 
 ```java
 class StreamLifecycleTest {
@@ -520,21 +520,21 @@ class StreamLifecycleTest {
 }
 ```
 
-Test này kiểm tra Reactor cancellation với publisher giả lập. Nó không chứng minh provider thật đã dừng tính toán. Cần kiểm tra riêng adapter/HTTP client nếu muốn xác minh request network bị cancel.
+This test verifies Reactor cancellation with a simulated publisher. It does not prove a real provider stopped computing. Test the adapter/HTTP client separately if you need to verify network request cancellation.
 
-Các case cần có:
+Cases to include:
 
-- Client nhận token và hoàn tất bình thường.
-- Client cancel sau một vài token.
-- Provider trả lỗi giữa stream.
-- Timeout kích hoạt cancellation.
-- Browser disconnect khi server đang ghi event.
-- Cleanup chỉ chạy một lần hoặc an toàn khi gọi lặp.
-- Không phát event complete sau cancellation/error.
+- Client receives tokens and completes normally.
+- Client cancels after a few tokens.
+- Provider returns an error mid-stream.
+- Timeout triggers cancellation.
+- Browser disconnects while server is writing events.
+- Cleanup runs only once or is safe when called repeatedly.
+- No `complete` event is emitted after cancellation/error.
 
-## 18. Integration test endpoint SSE
+## 18. Integration Test the SSE Endpoint
 
-Dùng WebTestClient để kiểm tra endpoint ở mức HTTP:
+Use `WebTestClient` to test the endpoint at the HTTP level:
 
 ```java
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -550,7 +550,7 @@ class AssistantStreamControllerTest {
                 .uri("/api/assistant/stream")
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .bodyValue(new ChatRequest("Xin chào"))
+                .bodyValue(new ChatRequest("Hello"))
                 .exchange()
                 .expectStatus().isOk()
                 .expectHeader()
@@ -559,75 +559,75 @@ class AssistantStreamControllerTest {
 }
 ```
 
-Test minh họa xác minh status và content type. Để kiểm tra nội dung event, cấu hình fake streaming service trả Flux token xác định và đọc response body theo ServerSentEvent hoặc FluxExchangeResult tương ứng với phiên bản Spring Framework. Không gọi provider thật trong test này.
+This illustrative test checks status and content type. To inspect event contents, configure a fake streaming service returning a deterministic token `Flux` and read the response body as `ServerSentEvent` or `FluxExchangeResult` matching your Spring Framework version. Do not call a real provider in this test.
 
-Để test disconnect/cancel ở mức HTTP, dùng client subscription có thể dispose hoặc cancel body consumer, sau đó xác minh service fake nhận cancellation. Kiểm tra behavior trên web server đang dùng vì timing disconnect có thể khác giữa Netty, Tomcat và proxy.
+To test disconnect/cancel at the HTTP level, use a client subscription whose body consumer can be disposed or cancelled, then verify the fake service receives cancellation. Verify behavior on your target web server because disconnect timing can differ across Netty, Tomcat, and proxies.
 
-## 19. Kiểm tra thủ công bằng curl
+## 19. Manual Testing with curl
 
-Có thể xem event stream bằng curl:
+You can observe the event stream using `curl`:
 
 ```bash
 curl -N \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
-  -d '{"message":"Hãy giới thiệu Spring AI trong 3 ý."}' \
+  -d '{"message":"Introduce Spring AI in 3 bullet points."}' \
   http://localhost:8080/api/assistant/stream
 ```
 
-Tùy chọn -N tắt buffering phía curl để hiển thị dữ liệu ngay khi nhận. Để thử hủy, nhấn Ctrl+C và quan sát log cancellation ở server. Kết quả này chỉ xác minh hành vi trong môi trường local; proxy/load balancer production cần được kiểm tra riêng.
+The `-N` option disables buffering in `curl` to display data as soon as it arrives. To test cancellation, press `Ctrl+C` and observe the cancellation log on the server. This only verifies local behavior; production proxies/load balancers must be tested separately.
 
-Không đặt API key thật trong command line hoặc shell history. Nếu endpoint yêu cầu authentication, dùng cơ chế cấp credential an toàn của môi trường test.
+Do not place real API keys on the command line or in shell history. If the endpoint requires authentication, use your test environment's secure credential mechanism.
 
-## 20. Quan sát stream trong production
+## 20. Observe Streams in Production
 
-Ghi metric và log theo request ID, không ghi raw prompt/token:
+Record metrics and logs by request ID without logging raw prompts/tokens:
 
-- Số stream bắt đầu, hoàn tất, lỗi, timeout và bị hủy.
+- Counts of streams started, completed, failed, timed out, and cancelled.
 - Time to first token.
-- Tổng thời gian stream và số token/chunk.
-- Số stream đồng thời và thời gian giữ connection.
-- Tỷ lệ disconnect/cancel theo client hoặc route ở mức tổng hợp.
-- Provider request ID nếu có.
-- Số lần retry và lỗi theo provider/model.
+- Total stream duration and token/chunk count.
+- Concurrent stream count and connection hold duration.
+- Aggregate disconnect/cancel rate by client or route.
+- Provider request ID if available.
+- Retry counts and errors by provider/model.
 
-Không dùng request ID hoặc user ID làm metric label có cardinality cao. Không ghi token content vào log chỉ để đo tốc độ. Nếu cần lưu nội dung, áp dụng consent/policy, redaction, retention và quyền truy cập.
+Do not use request ID or user ID as high-cardinality metric labels. Do not log token content merely to measure speed. If content storage is needed, enforce consent/policy, redaction, retention, and access control.
 
-## 21. Bài thực hành hoàn chỉnh
+## 21. Complete Practice Exercise
 
-Xây dựng endpoint SSE cho trợ lý Spring AI:
+Build an SSE endpoint for the Spring AI assistant:
 
-1. Tạo ChatRequest có validation và giới hạn input.
-2. Tạo AssistantStreamingService trả Flux<String> từ ChatClient stream.
-3. Tạo POST endpoint trả Flux<ServerSentEvent<String>>.
-4. Định nghĩa event start, token, complete và error.
-5. Dùng request ID và sequence để quan sát thứ tự event.
-6. Tạo browser client dùng fetch, ReadableStream và AbortController.
-7. Thêm nút Dừng để abort request.
-8. Ghi nhận cancellation bằng doFinally và cleanup tài nguyên.
-9. Xác định chính sách lưu partial output và trạng thái operation.
-10. Kiểm tra proxy buffering, idle timeout và heartbeat nếu môi trường cần.
-11. Viết unit test bằng StepVerifier và integration test bằng WebTestClient với fake stream.
-12. Kiểm tra lỗi provider, timeout, client disconnect và reconnect để tránh generation trùng.
+1. Create `ChatRequest` with validation and input limits.
+2. Create `AssistantStreamingService` returning `Flux<String>` from `ChatClient` streaming.
+3. Create a POST endpoint returning `Flux<ServerSentEvent<String>>`.
+4. Define `start`, `token`, `complete`, and `error` events.
+5. Use request ID and sequence to track event order.
+6. Build a browser client using `fetch`, `ReadableStream`, and `AbortController`.
+7. Add a Stop button to abort the request.
+8. Record cancellation with `doFinally` and clean up resources.
+9. Define policies for storing partial output and operation status.
+10. Check proxy buffering, idle timeouts, and heartbeats if required by your environment.
+11. Write unit tests with `StepVerifier` and integration tests with `WebTestClient` using a fake stream.
+12. Test provider errors, timeouts, client disconnects, and reconnections to prevent duplicate generations.
 
-Bài thực hành hoàn thành khi người dùng nhận được token theo thời gian thực, có thể dừng stream, server kết thúc subscription và cleanup đúng, event error không lộ thông tin nội bộ, còn trạng thái partial/cancelled được xử lý theo quy tắc nghiệp vụ.
+The exercise is complete when the user receives tokens in real time, can stop the stream, the server terminates the subscription and cleans up properly, error events do not leak internal details, and partial/cancelled states are handled according to business rules.
 
-## 22. Checklist tự đánh giá
+## 22. Self-Assessment Checklist
 
-- [ ] Tôi hiểu SSE là HTTP stream một chiều và phân biệt với WebSocket.
-- [ ] Tôi biết cấu trúc event data, event, id, retry và comment.
-- [ ] Tôi dùng ChatClient stream API để nhận Flux nội dung.
-- [ ] Tôi để HTTP response sở hữu subscription thay vì tự subscribe rời rạc.
-- [ ] Tôi đóng gói token thành SSE event và phát complete chỉ khi thành công.
-- [ ] Tôi dùng AbortController hoặc EventSource.close() để hủy ở browser.
-- [ ] Tôi hiểu cancellation có thể truyền upstream nhưng không bảo đảm provider ngừng tính phí.
-- [ ] Tôi phân biệt COMPLETED, FAILED, CANCELLED, TIMED_OUT và DISCONNECTED.
-- [ ] Tôi cleanup tài nguyên an toàn và không blocking trong doFinally.
-- [ ] Tôi giới hạn input, output, thời gian, concurrency và buffer.
-- [ ] Tôi kiểm tra proxy buffering, idle timeout và heartbeat.
-- [ ] Tôi bảo vệ authentication, tenant ownership, CORS và CSRF.
-- [ ] Tôi thiết kế event contract, idempotency và reconnect rõ ràng.
-- [ ] Tôi kiểm thử bằng StepVerifier, WebTestClient và curl.
-- [ ] Tôi theo dõi stream lifecycle mà không log nội dung nhạy cảm.
+- [ ] I understand SSE is a one-way HTTP stream and how it differs from WebSocket.
+- [ ] I know the structure of `data`, `event`, `id`, `retry`, and `comment` fields.
+- [ ] I use the `ChatClient` streaming API to receive a content `Flux`.
+- [ ] I let the HTTP response own the subscription rather than subscribing separately.
+- [ ] I wrap tokens into SSE events and emit `complete` only on success.
+- [ ] I use `AbortController` or `EventSource.close()` to cancel in the browser.
+- [ ] I understand cancellation can propagate upstream but does not guarantee the provider stops billing.
+- [ ] I distinguish `COMPLETED`, `FAILED`, `CANCELLED`, `TIMED_OUT`, and `DISCONNECTED`.
+- [ ] I clean up resources safely and non-blockingly in `doFinally`.
+- [ ] I bound input, output, duration, concurrency, and buffers.
+- [ ] I check proxy buffering, idle timeouts, and heartbeats.
+- [ ] I enforce authentication, tenant ownership, CORS, and CSRF protection.
+- [ ] I design explicit event contracts, idempotency, and reconnection handling.
+- [ ] I test with `StepVerifier`, `WebTestClient`, and `curl`.
+- [ ] I monitor stream lifecycles without logging sensitive content.
 
-Khi hoàn thành checklist, người học có thể triển khai endpoint SSE cho Spring AI, truyền nội dung theo từng phần đến trình duyệt, xử lý thao tác hủy đúng vòng đời reactive và kiểm thử các trạng thái hoàn tất, lỗi, timeout và disconnect.
+Once this checklist is complete, you can implement an SSE endpoint for Spring AI, stream incremental content to the browser, handle cancellation cleanly within the reactive lifecycle, and test completion, error, timeout, and disconnect states.

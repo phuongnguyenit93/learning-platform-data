@@ -1,134 +1,134 @@
-# Quay lại cấu hình trước khi thay đổi gây lỗi
+# Rolling Back to Previous Configuration When a Change Causes Errors
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một thay đổi timeout, số lần thử lại hoặc cờ tính năng có thể làm dịch vụ suy giảm dù image ứng dụng không đổi. Khi đó, khôi phục cấu hình cần xử lý cả nguồn dữ liệu lẫn trạng thái đang được sử dụng trong từng tiến trình.
+A change to a timeout, retry count, or feature flag can degrade a service even when the application image has not changed. When that happens, configuration recovery must handle both the data source and the state actively used inside each process.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bài học này thuộc chương **Vận hành cấu hình**. Mục tiêu là quay về một cấu hình đã được chứng minh hoạt động tốt khi ứng dụng Spring nhận cấu hình từ ConfigMap hoặc Secret, qua file được mount hoặc Kubernetes API, và có thể dùng Configuration Watcher để cập nhật.
+In the **SPRING_CLOUD_KUBERNETES** module, this lesson belongs to the **Configuration Operations** chapter. The goal is to return to a configuration proven to work well when a Spring application receives configuration from a ConfigMap or Secret, via mounted files or the Kubernetes API, potentially using Configuration Watcher for updates.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định đúng phiên bản cấu hình cần khôi phục và phạm vi ảnh hưởng.
-- Phân biệt khôi phục ConfigMap, khôi phục Deployment và khôi phục trạng thái client.
-- Chọn refresh tại chỗ hoặc rollout dựa trên cách ứng dụng dùng cấu hình.
-- Xác minh từng replica đã dùng cấu hình tốt, thay vì chỉ dựa vào lệnh thành công.
-- Xử lý trường hợp cấu hình cũ không còn tương thích hoặc không còn an toàn.
+- Identify the exact configuration version to restore and its blast radius.
+- Distinguish among restoring a ConfigMap, restoring a Deployment, and restoring client state.
+- Choose in-place refresh or rollout based on how the application consumes configuration.
+- Verify every replica is using the good configuration, rather than relying solely on a command returning success.
+- Handle cases where old configuration is no longer compatible or no longer safe.
 
-Bài sử dụng một thay đổi cấu hình không chứa bí mật để minh họa. Khi có Secret, cần kiểm tra thêm hiệu lực thông tin truy cập và quyền đọc dữ liệu.
+This lesson uses a non-secret configuration change as an illustration. When Secrets are involved, you must also verify access credential validity and read permissions.
 
-## 2. Khôi phục thành công ở lớp nào?
+## 2. At Which Layer Does Recovery Succeed?
 
-Có thể chia trạng thái cấu hình thành bốn lớp:
+Configuration state can be divided into four layers:
 
 ~~~text
-Nguồn cấu hình được quản lý
+Managed configuration source
     |
     v
-ConfigMap/Secret và tham chiếu trong Pod template
+ConfigMap/Secret and references in Pod template
     |
     v
-File hoặc property source mà tiến trình đã nhận
+File or property source received by the process
     |
     v
-Cấu hình và client thực sự đang xử lý request
+Configuration and client actually handling requests
 ~~~
 
-Ví dụ, ConfigMap đã về timeout 800 ms nhưng HTTP client vẫn giữ timeout 50 ms thì sự cố chưa được khắc phục.
+For example, if the ConfigMap has returned to an 800 ms timeout while the HTTP client still keeps a 50 ms timeout, the incident is not yet resolved.
 
-| Bằng chứng | Cho biết điều gì? | Chưa cho biết điều gì? |
+| Evidence | What does it tell you? | What does it not tell you? |
 | --- | --- | --- |
-| Thay đổi nguồn cấu hình đã được ghi nhận | Ý định khôi phục đã được lưu | Cụm hoặc ứng dụng đã áp dụng |
-| Kubernetes chấp nhận ConfigMap | Đối tượng API đã được cập nhật | File trong mọi Pod đã đổi |
-| Pod template trỏ về bản cấu hình tốt | Pod mới sẽ dùng tham chiếu đó | Mọi Pod đang phục vụ đã được thay |
-| Environment hiển thị giá trị tốt | Nguồn thuộc tính có hiệu lực đã đổi | SDK, pool hoặc bean giữ bản sao đã đổi |
-| Client thực hiện đúng hành vi | Một luồng sử dụng cấu hình đã được phục hồi | Tất cả replica và tác vụ đã hội tụ |
-| Lỗi và độ trễ trở về mức mong muốn | Chất lượng phục vụ được cải thiện | Thay đổi lỗi sẽ không bị hệ thống điều phối áp dụng lại |
+| Config source change recorded | Recovery intent has been saved | Cluster or application has applied it |
+| Kubernetes accepts the ConfigMap | API object has been updated | Files inside every Pod have changed |
+| Pod template points to good config version | New Pods will use that reference | Every serving Pod has been replaced |
+| Environment displays good values | Effective property source changed | SDKs, pools, or beans holding copies have changed |
+| Client exhibits proper behavior | One configuration consumption path recovered | All replicas and tasks have converged |
+| Errors and latency return to expected levels | Service quality improved | Orchestration system will not reapply the faulty change |
 
-Mục tiêu của rollback là khôi phục hành vi phục vụ phù hợp. Khôi phục một file là một bước trong quá trình đó.
+The goal of a rollback is to restore proper serving behavior. Restoring a file is one step in that process.
 
-## 3. Chuẩn bị một điểm khôi phục đáng tin cậy
+## 3. Preparing a Reliable Recovery Point
 
-### 3.1. “Bản trước” cần được xác định cụ thể
+### 3.1. "Previous Version" Must Be Specifically Defined
 
-Bản ngay trước một thay đổi chưa chắc là bản tốt. Có thể đã có nhiều lần thử cấu hình trong thời gian ngắn hoặc một canary chưa được đánh giá.
+The version immediately before a change is not necessarily a good version. There may have been multiple quick configuration attempts or an unevaluated canary.
 
-Một điểm khôi phục nên mô tả:
+A recovery point should describe:
 
-| Thành phần | Thông tin cần giữ |
+| Component | Information to retain |
 | --- | --- |
-| Ứng dụng | Image hoặc digest đã kiểm chứng |
-| Cấu hình | Tên artifact, nội dung và định danh phiên bản |
-| Môi trường | Namespace, profile và nguồn ghi đè |
-| Secret liên quan | Tham chiếu phiên bản và trạng thái còn hợp lệ |
-| Cách áp dụng | Rollout, refresh hoặc cơ chế client tự quản lý |
-| Bằng chứng | Kết quả kiểm thử và chỉ số ở điều kiện tải tương ứng |
-| Phụ thuộc | Schema, dịch vụ bên ngoài hoặc hợp đồng dữ liệu cần tương thích |
+| Application | Verified image or digest |
+| Configuration | Artifact name, content, and version identifier |
+| Environment | Namespace, profiles, and override sources |
+| Related Secrets | Version reference and whether still valid |
+| Application method | Rollout, refresh, or client self-managed mechanism |
+| Evidence | Test results and metrics under comparable load |
+| Dependencies | Schemas, external services, or data contracts requiring compatibility |
 
-Không đưa nội dung Secret vào bản ghi sự cố hoặc log chỉ để chứng minh cấu hình cũ là gì. Dùng tham chiếu được quản lý và metadata phù hợp.
+Do not place Secret contents into incident records or logs merely to prove what the old configuration was. Use managed references and appropriate metadata.
 
-### 3.2. resourceVersion không phải kho lịch sử cấu hình
+### 3.2. `resourceVersion` Is Not a Configuration History Store
 
-Kubernetes sử dụng resourceVersion để biểu diễn phiên bản phục vụ các cơ chế đọc, cập nhật và theo dõi thay đổi. Client phải coi nó là giá trị opaque. [Resource versions trong Kubernetes API](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+Kubernetes uses `resourceVersion` to represent object versions for read, update, and watch mechanisms. Clients must treat it as an opaque value. [Resource versions in the Kubernetes API](https://kubernetes.io/docs/reference/using-api/api-concepts/).
 
-Đừng dùng resourceVersion làm số thứ tự phát hành, timestamp hoặc giả định có thể lấy lại tùy ý nội dung ConfigMap cũ từ nó. Muốn khôi phục đáng tin cậy phải giữ nội dung đã duyệt trong hệ thống quản lý cấu hình, artifact theo phiên bản hoặc bản lưu được kiểm soát.
+Do not use `resourceVersion` as a release sequence number, timestamp, or assume you can arbitrarily retrieve old ConfigMap contents from it. Reliable recovery requires preserving approved contents in a configuration management system, versioned artifacts, or controlled backups.
 
-Các sự kiện WATCH, audit và metadata có thể hỗ trợ dựng timeline. Chúng không thay thế bản cấu hình hoàn chỉnh sẵn sàng để khôi phục.
+WATCH events, audits, and metadata can assist in building a timeline. They do not replace a complete configuration ready to be restored.
 
-### 3.3. Cấu hình đang có hiệu lực có thể đến từ nhiều nguồn
+### 3.3. Effective Configuration May Come from Multiple Sources
 
-Spring Boot có thứ tự ưu tiên giữa file cấu hình, biến môi trường, system property, tham số dòng lệnh và các nguồn khác. [Thứ tự nguồn cấu hình](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Spring Boot defines a precedence order among configuration files, environment variables, system properties, command-line arguments, and other sources. [Configuration source precedence](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Nếu một biến môi trường vẫn ghi đè timeout thành 50 ms, khôi phục file về 800 ms chưa đủ. Cũng cần kiểm tra profile, cấu hình theo namespace, thứ tự nhập nguồn và các tham chiếu đang dùng.
+If an environment variable still overrides timeout to 50 ms, restoring the file to 800 ms is not enough. You must also check profiles, namespace-specific configs, import order, and active references.
 
-Một marker như ops.config-revision giúp quan sát nhưng không chứng minh mọi thuộc tính cùng đến từ marker đó. Phải liên hệ marker với nguồn cấu hình và hành vi client thực tế.
+A marker such as `ops.config-revision` helps observation, but does not prove every property came from that marker. You must link the marker to configuration sources and actual client behavior.
 
-## 4. Chọn cách khôi phục theo cách nạp cấu hình
+## 4. Choosing a Recovery Path Based on Loading Method
 
-| Cách ứng dụng nhận cấu hình | Hướng khôi phục cần đánh giá |
+| How the application receives config | Recovery direction to evaluate |
 | --- | --- |
-| ConfigMap/Secret theo phiên bản, tham chiếu trong Pod template | Trỏ template về artifact tốt và rollout |
-| Biến môi trường từ ConfigMap/Secret | Khôi phục nguồn hoặc tham chiếu, rồi tạo Pod mới |
-| File từ volume thông thường | Khôi phục nguồn, chờ file cập nhật, rồi áp dụng lại vào ứng dụng |
-| File được mount bằng subPath | Không trông chờ cập nhật tự động; thường cần tạo lại Pod |
-| Property source đọc qua API | Khôi phục nguồn và kiểm chứng cơ chế lấy lại/refresh |
-| Client hoặc pool không hỗ trợ làm mới an toàn | Ưu tiên ranh giới thay thế phù hợp, thường là tiến trình mới |
-| Cấu hình đã kích hoạt thay đổi dữ liệu | Khôi phục cấu hình và xử lý hậu quả dữ liệu riêng |
+| Versioned ConfigMap/Secret referenced in Pod template | Point template back to good artifact and roll out |
+| Environment variables from ConfigMap/Secret | Restore source or reference, then create new Pods |
+| Files from standard volume | Restore source, wait for file update, then reapply in application |
+| Files mounted via `subPath` | Do not expect automatic updates; usually requires recreating Pods |
+| Property source read via API | Restore source and verify reload/refresh mechanism |
+| Client or pool lacking safe reload | Prefer a clean replacement boundary, usually a new process |
+| Configuration that triggered data mutations | Restore config and handle data consequences separately |
 
-ConfigMap dùng làm biến môi trường không tự cập nhật tiến trình; volume có thời gian lan truyền và subPath không nhận cập nhật tự động. [Cách Pod tiêu thụ ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+ConfigMaps used as environment variables do not automatically update running processes; volumes have propagation latency and `subPath` does not receive automatic updates. [How Pods consume ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Quyết định refresh hay restart phải dựa trên đối tượng sử dụng cấu hình. Một bean singleton đã sao chép giá trị vào HTTP client có thể không thay đổi khi property source đổi.
+Deciding between refresh and restart must be based on the object consuming the configuration. A singleton bean that copied values into an HTTP client may not change when the property source changes.
 
-Đối với những cấu hình liên quan nhau, xác định tập cần khôi phục cùng nhau. Không chỉ đổi timeout mà bỏ lại số lần thử lại, backoff hoặc chế độ tính năng của bản lỗi.
+For interrelated settings, identify the full set to restore together. Do not revert only the timeout while leaving the faulty version's retry count, backoff, or feature mode behind.
 
-## 5. Tình huống: timeout ngắn tạo nhiều lỗi và retry
+## 5. Scenario: Short Timeout Causes Cascading Errors and Retries
 
-Giả sử orders gọi một API đọc tồn kho. Trong môi trường thử nghiệm, inventory thường mất 200–300 ms để trả lời. Cấu hình runtime-r17 đã được kiểm chứng dùng timeout 800 ms và tối đa hai lần thử.
+Suppose `orders` calls an inventory read API. In the test environment, `inventory` typically takes 200–300 ms to respond. Verified configuration `runtime-r17` uses an 800 ms timeout and a maximum of two attempts.
 
-Bản runtime-r18 đổi timeout xuống 50 ms và tăng tối đa sáu lần thử. Các giá trị vẫn đúng kiểu dữ liệu nhưng nhiều request bị timeout, gây thêm tải thử lại.
+Version `runtime-r18` lowers the timeout to 50 ms and raises max attempts to six. Values remain valid data types, yet many requests time out, generating extra retry load.
 
 ~~~text
 runtime-r17
   timeout: 800 ms
   max-attempts: 2
         |
-        | thay cấu hình, không đổi image
+        | change config, keep image unchanged
         v
 runtime-r18
   timeout: 50 ms
   max-attempts: 6
         |
-        | lỗi xác nhận gắn với thay đổi
+        | confirmed error tied to change
         v
-khôi phục tập cấu hình runtime-r17
+restore runtime-r17 configuration set
 ~~~
 
-Đây là giả định minh họa, không phải benchmark hoặc cấu hình khuyến nghị cho mọi dịch vụ. Retry chỉ phù hợp với thao tác đã được đánh giá về idempotency và ngân sách thời gian.
+This is an illustrative assumption, not a benchmark or recommended configuration for every service. Retries are appropriate only for operations evaluated for idempotency and time budgets.
 
-Trong ví dụ, các khóa orders.remote.* và ops.config-revision là hợp đồng do ứng dụng tự định nghĩa. Chúng không phải thuộc tính tự động cấu hình HTTP client có sẵn của Spring Cloud Kubernetes.
+In this example, `orders.remote.*` and `ops.config-revision` are contracts defined by the application itself. They are not built-in HTTP client auto-configuration properties of Spring Cloud Kubernetes.
 
-## 6. Phương án A: ConfigMap theo phiên bản và rollout
+## 6. Approach A: Versioned ConfigMaps and Rollout
 
-### 6.1. Giữ bản tốt với tên riêng
+### 6.1. Keep the Good Version Under Its Own Name
 
 ~~~yaml
 apiVersion: v1
@@ -151,7 +151,7 @@ data:
         backoff: 100ms
 ~~~
 
-Bản lỗi có tên khác:
+The faulty version has a different name:
 
 ~~~yaml
 apiVersion: v1
@@ -174,13 +174,13 @@ data:
         backoff: 100ms
 ~~~
 
-ConfigMap immutable ngăn sửa phần dữ liệu của artifact đã đánh dấu. Mỗi lần thay đổi dùng tên mới; cần giữ những bản còn nằm trong cửa sổ khôi phục. [Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Immutable ConfigMaps prevent editing the data of a marked artifact. Each change uses a new name; keep versions still within the recovery window. [Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Bất biến không có nghĩa tự được sao lưu hoặc tự không bị xóa. Quyền quản lý và chính sách dọn artifact vẫn cần phù hợp.
+Immutability does not mean automatic backups or protection from deletion. Management permissions and artifact cleanup policies must still be appropriate.
 
-### 6.2. Pod template đang trỏ tới bản lỗi
+### 6.2. Pod Template Currently Pointing to the Faulty Version
 
-Giả sử ứng dụng và Service đã tồn tại trong namespace config-ops-lab. Deployment dưới đây minh họa trạng thái r18; thay image bằng image ứng dụng thực tế có hỗ trợ các thuộc tính ở trên:
+Assume the application and Service already exist in the `config-ops-lab` namespace. The Deployment below illustrates the `r18` state; replace the image with an actual application image supporting the properties above:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -237,13 +237,13 @@ spec:
             name: orders-runtime-r18
 ~~~
 
-Ứng dụng cần cấu hình Actuator/probe phù hợp. Readiness thể hiện khả năng nhận traffic theo thiết kế; health UP tự nó chưa chứng minh timeout và retry đang đúng.
+The application needs appropriate Actuator/probe configuration. Readiness reflects ability to receive traffic per design; health `UP` alone does not prove timeout and retry settings are right.
 
-Trong ví dụ, image không đổi giữa r17 và r18. Trước khi áp dụng vào hệ thống khác, kiểm tra image hiện tại vẫn hiểu đúng cấu hình r17.
+In this example, the image does not change between `r17` and `r18`. Before applying to another system, verify the current image still understands `r17` configuration properly.
 
-### 6.3. Kiểm tra điểm khôi phục trước khi sửa tham chiếu
+### 6.3. Verify the Recovery Point Before Changing References
 
-Các lệnh dưới đây là hướng dẫn trên môi trường thử nghiệm:
+The commands below are guides for a test environment:
 
 ~~~bash
 kubectl get configmap orders-runtime-r17 -n config-ops-lab -o 'custom-columns=NAME:.metadata.name,IMMUTABLE:.immutable'
@@ -251,70 +251,70 @@ kubectl get deployment orders -n config-ops-lab -o yaml
 kubectl get pods -n config-ops-lab -l app=orders -o 'custom-columns=POD:.metadata.name,CONFIG:.spec.volumes[*].configMap.name,READY:.status.containerStatuses[*].ready'
 ~~~
 
-Đối chiếu nội dung r17 với artifact đã duyệt, thay vì chỉ dựa vào tên. Kiểm tra volume runtime-config đúng là ConfigMap cần thay và xác định có tác nhân triển khai nào đang tiếp tục ghi r18 hay không.
+Compare `r17` contents against the approved artifact, rather than relying solely on the name. Check that the `runtime-config` volume is indeed the ConfigMap to swap and determine whether any deployment actor is still continuously writing `r18`.
 
-### 6.4. Chỉ đổi tham chiếu cấu hình và marker liên quan
+### 6.4. Update Only the Configuration Reference and Related Marker
 
-Trong ví dụ dùng kubectl trực tiếp, có thể patch theo tên volume:
+In an example using `kubectl` directly, you can patch by volume name:
 
 ~~~bash
 kubectl patch deployment orders -n config-ops-lab --type=strategic -p '{"spec":{"template":{"metadata":{"annotations":{"training.example.com/config-revision":"runtime-r17"}},"spec":{"volumes":[{"name":"runtime-config","configMap":{"name":"orders-runtime-r17"}}]}}}}'
 kubectl rollout status deployment/orders -n config-ops-lab --timeout=300s
 ~~~
 
-Strategic merge dùng tên volume để ghép phần tử trong trường hợp Deployment này. Kiểm tra lại template sau patch. Nếu cấu trúc thực tế có tham chiếu khác, phải chuẩn bị thay đổi đúng cấu trúc; không sao chép lệnh mà bỏ qua hiện trạng.
+Strategic merge uses the volume name to merge the array element in this Deployment case. Inspect the template again after patching. If the real structure has different references, prepare the change matching that exact structure; never copy a command blindly while ignoring current state.
 
-Thay đổi Pod template tạo rollout: Pod mới nạp file của r17 khi khởi động, Pod cũ r18 được thay dần. Annotation được đổi cùng tham chiếu để tránh để lại marker r18 trên template đã khôi phục.
+Changing the Pod template triggers a rollout: new Pods load the `r17` file at startup, and old `r18` Pods are gradually replaced. The annotation is updated alongside the reference to avoid leaving an `r18` marker on a restored template.
 
-Trong hệ thống quản lý khai báo hoặc GitOps, ghi thay đổi vào đúng nguồn điều phối theo quy trình. Một patch khẩn cấp có thể bị controller ghi đè nếu nguồn mong muốn vẫn là r18.
+In a declarative or GitOps-managed system, write the change to the right orchestration source per workflow. An emergency patch can be overwritten by the controller if desired state still points to `r18`.
 
-Các giá trị maxUnavailable và maxSurge giúp điều khiển cập nhật, không bảo đảm chất lượng phục vụ trong mọi sự cố. Cần đủ tài nguyên, readiness phù hợp và hành vi drain của ứng dụng.
+`maxUnavailable` and `maxSurge` pace the update; they do not guarantee service quality across all incidents. Sufficient cluster resources, proper readiness, and application draining behavior are still required.
 
-## 7. Khi nào dùng kubectl rollout undo?
+## 7. When Should You Use `kubectl rollout undo`?
 
-Deployment chỉ tạo revision khi Pod template thay đổi, và rollback quay lại phần template đó. Nó không lưu hoặc tự phục hồi nội dung ConfigMap bị sửa dưới cùng tên. [Phạm vi rollback Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+A Deployment creates a revision only when the Pod template changes, and rollback reverts that template portion. It does not store or automatically restore ConfigMap contents modified under the same name. [Deployment rollback scope](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Ví dụ không có bản sao cấu hình:
+Example without a configuration copy:
 
 ~~~text
-Revision Deployment 7 -> ConfigMap tên orders-runtime
-Revision Deployment 8 -> ConfigMap tên orders-runtime
+Deployment Revision 7 -> ConfigMap named orders-runtime
+Deployment Revision 8 -> ConfigMap named orders-runtime
 
-Nội dung orders-runtime đã bị sửa thành cấu hình lỗi.
+orders-runtime content was edited to faulty configuration.
 
-Quay về revision 7:
-    Pod mới vẫn đọc orders-runtime đang chứa nội dung lỗi.
+Roll back to revision 7:
+    New Pods still read orders-runtime containing the faulty content.
 ~~~
 
-Nếu dùng ConfigMap theo phiên bản, template cũ có thể giữ tham chiếu tới artifact tốt. Khi đó, rollback Deployment có thể phù hợp, nhưng còn phải kiểm tra image, biến môi trường và các phần khác trong template cũ.
+If using versioned ConfigMaps, an older template can preserve a reference to the good artifact. In that case, a Deployment rollback may fit, though you must still check the image, environment variables, and other fields in the old template.
 
 ~~~bash
 kubectl rollout history deployment/orders -n config-ops-lab
 kubectl rollout history deployment/orders -n config-ops-lab --revision=7
 ~~~
 
-Trong một môi trường đã xác minh rằng revision Deployment 7 chứa đúng tập cần khôi phục, lệnh có thể là:
+In an environment verified that Deployment revision 7 contains the exact set to restore, the command can be:
 
 ~~~bash
 kubectl rollout undo deployment/orders -n config-ops-lab --to-revision=7
 kubectl rollout status deployment/orders -n config-ops-lab --timeout=300s
 ~~~
 
-Số 7 là giả định của ví dụ, phải lấy từ lịch sử thực tế. Nó không có quan hệ tự động với tên cấu hình runtime-r17.
+Number `7` is an illustrative example and must be taken from actual history. It has no automatic relationship to the configuration name `runtime-r17`.
 
-Nếu chỉ cần đổi cấu hình nhưng revision cũ còn đổi image hoặc biến môi trường không mong muốn, dùng thay đổi đã chuẩn bị cho đúng tập cần phục hồi thay vì hoàn tác toàn bộ template.
+If only configuration needs changing while the old revision would also revert an image or unwanted environment variables, apply a prepared change targeting only the fields needing recovery instead of reverting the whole template.
 
-Deployment đang paused không thể rollback bằng cơ chế này cho tới khi được resume. Nếu đã dùng pause trong xử lý sự cố, phải đưa trạng thái đó vào kế hoạch khôi phục; “dừng phát hành tiếp theo” không đồng nghĩa cứ pause mọi Deployment. [Paused Deployment và rollback](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+A paused Deployment cannot be rolled back with this mechanism until resumed. If `pause` was used during incident response, factor that state into the recovery plan; "stop further releases" does not mean reflexively pausing every Deployment. [Paused Deployments and rollback](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-## 8. Phương án B: khôi phục ConfigMap sửa tại chỗ và refresh
+## 8. Approach B: Restoring an In-Place-Modified ConfigMap and Refreshing
 
-### 8.1. Giả định của phương án này
+### 8.1. Assumptions of This Approach
 
-Giả sử ứng dụng dùng ConfigMap tên cố định orders-runtime, mount cả thư mục và nhập file application.yaml. Configuration Watcher đã được triển khai để thông báo khi nguồn đó đổi.
+Suppose the application uses a fixed-name ConfigMap `orders-runtime`, mounts the whole directory, and imports `application.yaml`. Configuration Watcher is deployed to notify when that source changes.
 
-Đây là phương án khác với ConfigMap immutable theo phiên bản. Không áp dụng bằng cách sửa data của orders-runtime-r17 đã được đánh dấu immutable.
+This is a different approach from immutable versioned ConfigMaps. Do not apply it by trying to edit the data of `orders-runtime-r17` marked immutable.
 
-Một bản mong muốn sau khôi phục có dạng:
+A desired restored version looks like:
 
 ~~~yaml
 apiVersion: v1
@@ -337,42 +337,42 @@ data:
         backoff: 100ms
 ~~~
 
-Nội dung phải lấy từ bản đã được duyệt, với tập khóa và giá trị đầy đủ. Khi khôi phục, kiểm tra cả các khóa mới xuất hiện trong bản lỗi; việc ghép thêm vài giá trị cũ có thể để lại những trường không mong muốn.
+Content must come from the approved version with the complete set of keys and values. When restoring, also check new keys introduced in the faulty version; patching in just a few old values may leave unwanted fields behind.
 
-Không sao chép nguyên một phản hồi API cũ rồi ghi đè mù quáng metadata vận hành. Khôi phục nội dung và metadata thuộc phạm vi quản lý, đồng thời giữ cơ chế kiểm soát xung đột của hệ thống triển khai.
+Never copy an entire old API response and blindly overwrite operational metadata. Restore managed content and metadata while preserving the deployment system's conflict controls.
 
-### 8.2. Chuỗi khôi phục cần đi hết
+### 8.2. Complete Recovery Chain to Traverse
 
 ~~~text
-Khôi phục nguồn quản lý về nội dung đã duyệt
+Restore managed source to approved content
     |
     v
-Cập nhật orders-runtime
+Update orders-runtime
     |
     v
-File hoặc API property source nhận dữ liệu tốt
+File or API property source receives good data
     |
     v
-Watcher hoặc cơ chế điều phối kích hoạt áp dụng
+Watcher or orchestrator triggers application
     |
     v
-Bean/client phù hợp được cập nhật
+Appropriate beans/clients are updated
     |
     v
-Kiểm chứng từng replica và luồng nghiệp vụ
+Verify each replica and business flow
 ~~~
 
-Configuration Watcher hỗ trợ theo dõi ConfigMap có nhãn phù hợp, xác định ứng dụng đích và gửi refresh. Annotation apps hữu ích khi tên ConfigMap khác tên ứng dụng. [Configuration Watcher và đích cập nhật](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher supports monitoring ConfigMaps with matching labels, resolving target applications, and sending refreshes. The `apps` annotation helps when the ConfigMap name differs from the application name. [Configuration Watcher and refresh targets](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Watcher không phải kho lịch sử và không tự chọn bản cấu hình tốt. Nó chỉ tham gia truyền thay đổi tới ứng dụng theo cơ chế được cấu hình.
+Watcher is not a history store and does not choose the good configuration version on its own. It only participates in propagating changes to the application per its configured mechanism.
 
-Nếu nguồn được nạp qua API, kiểm tra client nhận phiên bản mới và property source được áp dụng. Nếu nguồn là volume, phải kiểm tra file trước khi kết luận refresh đã đọc đúng dữ liệu.
+If the source is loaded via API, verify the client receives the new version and the property source is applied. If the source is a volume, inspect the file before concluding the refresh read the right data.
 
-### 8.3. Thông báo có thể tới trước file
+### 8.3. Notifications Can Arrive Before Files
 
-Việc API chấp nhận ConfigMap và việc kubelet cập nhật file là những mốc khác nhau. Một thông báo refresh quá sớm có thể khiến ứng dụng đọc lại file vẫn còn dữ liệu lỗi.
+API acceptance of a ConfigMap and kubelet updating the mounted file happen at different times. An overly early refresh notification can cause the application to re-read a file still containing faulty data.
 
-Watcher có cấu hình khoảng chờ trước thông báo, chẳng hạn trích đoạn trong Deployment của chính Watcher:
+Watcher provides a configurable delay before notifying, such as this snippet in Watcher's own Deployment:
 
 ~~~yaml
 env:
@@ -382,42 +382,42 @@ env:
     value: "10000"
 ~~~
 
-Giá trị 10000 là ví dụ cần đo theo môi trường. Không dùng một khoảng chờ cố định làm bằng chứng mọi volume đã hội tụ. [Khoảng chờ refresh của Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+The value `10000` is an example to tune per environment. Never treat a fixed wait duration as proof that every volume has converged. [Watcher refresh delay](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu lần refresh đầu chưa áp dụng đúng bản tốt, cần cách chờ hoặc thử lại có giới hạn và quan sát được. Tránh gửi refresh liên tục mà không biết property source đang chứa gì.
+If the first refresh fails to apply the good version, you need bounded, observable waiting or retries. Avoid firing refreshes continuously without knowing what the property source currently holds.
 
-### 8.4. Refresh không phải giao dịch nguyên tử cho mọi bean
+### 8.4. Refresh Is Not an Atomic Transaction for Every Bean
 
-Một lần refresh được chấp nhận chưa chứng minh tất cả client đã được dựng lại thành công. Bean lazy có thể chỉ bộc lộ lỗi ở lần sử dụng sau.
+An accepted refresh call does not prove every client was rebuilt successfully. Lazy beans may only reveal errors on subsequent invocation.
 
-Nếu ứng dụng có nhiều đối tượng phụ thuộc cùng một tập cấu hình, cần thiết kế cách áp dụng nhất quán. Không để request thấy timeout r17 nhưng endpoint hoặc chính sách retry vẫn thuộc r18.
+If the application has multiple objects depending on the same configuration set, design consistent application. Never allow requests to see `r17` timeout while the endpoint or retry policy still belongs to `r18`.
 
-Có thể dùng quy trình candidate trong ứng dụng tự quản lý:
+You can use a self-managed candidate workflow inside the application:
 
 ~~~text
-Đọc snapshot cấu hình cần khôi phục
-    -> kiểm tra kiểu, ràng buộc và quan hệ giữa các trường
-    -> dựng candidate client
-    -> chạy phép thử an toàn
-    -> công bố candidate theo cơ chế đồng bộ phù hợp
-    -> xử lý request còn giữ client trước đó
+Read configuration snapshot to restore
+    -> validate types, constraints, and cross-field relationships
+    -> build candidate client
+    -> run safe health/smoke check
+    -> publish candidate via appropriate synchronization
+    -> handle in-flight requests still holding the previous client
 ~~~
 
-Đây là thiết kế cần được triển khai và kiểm thử, không phải hành vi tự có của mọi annotation refresh. Nếu đối tượng không hỗ trợ cập nhật an toàn, dùng rollout để có tiến trình mới là phương án cần đánh giá.
+This is a design that must be implemented and tested, not automatic behavior of every refresh annotation. If an object does not support safe runtime replacement, evaluate using a rollout for a fresh process.
 
-Endpoint refresh phải được bảo vệ và giới hạn đường truy cập. Khi dùng HTTP qua Service, một lần gọi có thể chỉ tới một replica; không dùng nó thay cho cơ chế xác nhận trên từng Pod.
+Refresh endpoints must be secured and access-restricted. When calling HTTP through a Service, one call may reach only one replica; never use it as a substitute for per-Pod verification.
 
-## 9. Xác minh đã khôi phục hành vi phục vụ
+## 9. Verifying Serving Behavior Has Recovered
 
-### 9.1. Quan sát ba lớp bằng chứng
+### 9.1. Observing Three Layers of Evidence
 
-Một quy trình xác minh nên có:
+A verification workflow should cover:
 
-1. **Tham chiếu:** workload hoặc nguồn mutable đã về đúng artifact/nội dung.
-2. **Trạng thái sử dụng:** từng tiến trình và client đã nhận bản tốt.
-3. **Hành vi:** request đi qua đường bị ảnh hưởng đã hoạt động đúng.
+1. **References:** workload or mutable source has returned to the right artifact/content.
+2. **Active state:** each process and client has received the good version.
+3. **Behavior:** requests traversing the affected path work properly.
 
-Các lệnh kiểm kê cho ví dụ rollout:
+Inventory commands for the rollout example:
 
 ~~~bash
 kubectl get deployment orders -n config-ops-lab -o yaml
@@ -426,19 +426,19 @@ kubectl get endpointslices -n config-ops-lab -l kubernetes.io/service-name=order
 kubectl rollout status deployment/orders -n config-ops-lab --timeout=300s
 ~~~
 
-Đối với file không chứa bí mật của bài, có thể kiểm tra trên một Pod cụ thể:
+For this lesson's non-secret file, you can inspect a specific Pod:
 
 ~~~bash
 kubectl exec -n config-ops-lab orders-example -c app -- cat /etc/orders/application.yaml
 ~~~
 
-Thay orders-example bằng tên Pod thực tế; lệnh giả định image có cat. Không áp dụng cách in file này cho cấu hình có Secret hoặc dữ liệu nhạy cảm.
+Replace `orders-example` with an actual Pod name; the command assumes the image has `cat`. Never apply this file-printing technique to configurations containing Secrets or sensitive data.
 
-File đúng vẫn chưa đủ. HTTP client có thể giữ cấu hình đã sao chép lúc khởi tạo hoặc một nguồn khác có thể ghi đè giá trị.
+Having the right file is still not enough. An HTTP client may retain configuration copied at startup, or another source may override values.
 
-### 9.2. Thiết kế trạng thái quan sát không lộ dữ liệu
+### 9.2. Designing Non-Leaking Observability State
 
-Ứng dụng có thể cung cấp một endpoint nội bộ tự xây dựng, ví dụ:
+The application can provide a custom internal endpoint, for example:
 
 ~~~json
 {
@@ -449,78 +449,78 @@ File đúng vẫn chưa đủ. HTTP client có thể giữ cấu hình đã sao 
 }
 ~~~
 
-Đây không phải endpoint có sẵn của Spring Cloud Kubernetes. activeClientConfig cần phản ánh client thật sự xử lý request; không chỉ đọc marker từ Environment rồi gắn nhãn cho toàn bộ trạng thái.
+This is not a built-in endpoint of Spring Cloud Kubernetes. `activeClientConfig` must reflect the client actually handling requests, not merely read a marker from Environment and label the entire state.
 
-Nếu dùng actuator env hoặc configprops để chẩn đoán, chỉ expose và cấp quyền theo nhu cầu. Không bật hiển thị toàn bộ giá trị như một bước rollback mặc định. [Quản lý và bảo vệ Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+If using Actuator `env` or `configprops` for diagnostics, expose and authorize strictly as needed. Never turn on full value display as a default rollback step. [Managing and securing Actuator endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-### 9.3. Không chỉ thử qua Service một lần
+### 9.3. Do Not Test Only Once Through a Service
 
-Một request thành công có thể liên tục được định tuyến tới một Pod tốt trong khi replica khác vẫn dùng cấu hình lỗi.
+A successful request can repeatedly route to one healthy Pod while another replica still runs faulty configuration.
 
-Cần kiểm tra các Pod đang phục vụ và những consumer liên quan:
+Check serving Pods and related consumers:
 
-- Replica chính, canary và Pod đang drain.
-- Worker xử lý nền hoặc Job cũng dùng nguồn cấu hình.
-- Template của tác vụ có thể tạo Pod mới sau đó.
-- Instance ở namespace khác nếu cùng nhận thông báo cập nhật.
+- Primary replicas, canaries, and draining Pods.
+- Background workers or Jobs sharing the configuration source.
+- Task templates that could spawn new Pods later.
+- Instances in other namespaces if they receive the same update notifications.
 
-DiscoveryClient hoặc danh sách endpoint giúp xác định một phần instance, nhưng không thay thế danh mục đầy đủ các consumer. Cũng cần xem cache của Spring Cloud LoadBalancer hoặc proxy còn giữ đích cũ hay không.
+DiscoveryClient or endpoint lists help identify some instances, but do not replace a complete consumer inventory. Also verify whether Spring Cloud LoadBalancer caches or proxies still hold stale targets.
 
-### 9.4. Dùng tải và thao tác phù hợp
+### 9.4. Using Appropriate Load and Operations
 
-Với lỗi timeout/retry của bài, đo lại:
+For this lesson's timeout/retry fault, re-measure:
 
-| Tín hiệu | Điều cần chứng minh |
+| Signal | What must be proven |
 | --- | --- |
-| Lỗi timeout ở orders | Giảm theo mức mong đợi sau khi dùng r17 |
-| Số lần gọi inventory trên một request | Trở lại chính sách thử lại đúng |
-| Độ trễ request | Phù hợp ngân sách của luồng |
-| Tải và lỗi ở inventory | Không còn bị khuếch đại bởi r18 |
-| Cấu hình client theo replica | Không còn Pod phục vụ bằng r18 |
-| Readiness và số replica available | Đủ năng lực phục vụ |
-| Tác vụ chạy lâu hoặc theo lịch | Không tiếp tục tạo tải bằng cấu hình lỗi |
+| Timeout errors in `orders` | Dropped to expected level after using `r17` |
+| `inventory` calls per request | Returned to proper retry policy |
+| Request latency | Fits the flow's budget |
+| Load and errors on `inventory` | No longer amplified by `r18` |
+| Client configuration per replica | No Pod still serving with `r18` |
+| Readiness and available replica count | Sufficient serving capacity |
+| Long-running or scheduled tasks | No longer generating load with faulty config |
 
-So sánh ở điều kiện tải tương ứng và trong cửa sổ quan sát đủ cho luồng bị ảnh hưởng. Không chọn số request hoặc thời gian chung cho mọi ứng dụng.
+Compare under comparable load conditions and within an observation window sufficient for the affected flow. Do not pick one universal request count or duration for every application.
 
-Một thao tác kiểm tra nên đi qua cùng client và cùng chính sách bị thay đổi. Health endpoint chỉ xác nhận tiến trình còn sống không thể thay thế phép thử đó.
+A verification operation should traverse the exact client and policy that changed. A health endpoint confirming the process is alive cannot replace that test.
 
-## 10. Những giới hạn dễ làm rollback thất bại
+## 10. Pitfalls That Easily Cause Rollback Failures
 
-### 10.1. Xóa khóa cấu hình không nhất thiết khôi phục mặc định đang chạy
+### 10.1. Deleting a Key Does Not Necessarily Restore Running Defaults
 
-Nếu r18 thêm một khóa mà r17 không có, việc bỏ khóa khỏi nguồn rồi refresh không bảo đảm đối tượng đang chạy quay về trạng thái mặc định mong muốn. Spring Cloud nêu hạn chế của việc xóa giá trị trong quá trình refresh. [Refresh và khóa cấu hình bị xóa](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
+If `r18` added a key absent from `r17`, removing the key from the source and refreshing does not guarantee the running object reverts to the intended default state. Spring Cloud notes limitations around removing values during refresh. [Refresh and removed configuration keys](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
 
-Với trường hợp này, xác định rõ giá trị mong muốn, kiểm tra khả năng bind lại hoặc dùng một tiến trình mới. Không tự thêm giá trị “trung tính” nếu chưa biết đúng ngữ nghĩa của thuộc tính.
+In this case, state the desired value explicitly, verify rebinding capability, or use a fresh process. Do not invent a "neutral" placeholder value without knowing the exact property semantics.
 
-### 10.2. Một số cấu hình hoặc đối tượng cần khởi động lại
+### 10.2. Some Configurations or Objects Require a Restart
 
-Thay đổi cổng, vòng đời bean, một số thiết lập khởi tạo hoặc client có state có thể không phù hợp refresh tại chỗ. HikariDataSource là trường hợp được tài liệu Spring Cloud nêu là không thể refresh theo cơ chế thông thường. [Giới hạn Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
+Changing ports, bean lifecycles, certain startup settings, or stateful clients may not suit in-place refresh. `HikariDataSource` is explicitly noted in Spring Cloud documentation as unable to refresh via the standard mechanism. [Refresh Scope limitations](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
 
-Không thêm @RefreshScope vào mọi bean để xử lý sự cố. Chọn lại ranh giới áp dụng, thường là rollout hoặc cơ chế thay client được hỗ trợ.
+Do not add `@RefreshScope` to every bean to resolve incidents. Pick the right application boundary, typically a rollout or a supported client-replacement mechanism.
 
-### 10.3. Cấu hình cũ có thể không còn tương thích
+### 10.3. Old Configuration May No Longer Be Compatible
 
-Bản r17 từng hoạt động tốt với image cũ chưa chắc hoạt động với image hiện tại. Có thể đã thay tên thuộc tính, kiểu dữ liệu, profile hoặc hợp đồng dịch vụ.
+`r17`, which worked well with an old image, may not work with the current image. Property names, data types, profiles, or service contracts may have changed.
 
-Nếu cần khôi phục cả image, phải kiểm tra tương thích với dữ liệu và phụ thuộc đang tồn tại. Điều kiện quan trọng là “bộ thành phần tương thích đã được kiểm chứng”, không chỉ “cấu hình có số nhỏ hơn”.
+If rolling back the image as well, verify compatibility with existing data and dependencies. The key criterion is a "verified compatible component set," not merely "a lower-numbered configuration."
 
-### 10.4. Secret cũ có thể đã bị thu hồi
+### 10.4. Old Secrets May Already Be Revoked
 
-Quay về tham chiếu Secret cũ không làm token hoặc mật khẩu tự có hiệu lực trở lại ở phía nhận. Không khôi phục credential đã bị thu hồi hoặc nghi lộ chỉ để làm trạng thái deployment giống trước.
+Reverting to an old Secret reference does not automatically make a token or password valid again at the receiver. Never restore revoked or suspected-compromised credentials merely to make deployment state look like before.
 
-Có thể cần giữ cấu hình tốt nhưng tham chiếu credential mới còn hợp lệ, rồi kiểm chứng bộ kết hợp đó. Ghi rõ đây là một cấu hình khôi phục được chuẩn bị, không phải sao chép nguyên xi mọi dữ liệu cũ.
+You may need to keep good configuration while referencing a still-valid new credential, then verify that combination. Document clearly that this is a prepared recovery configuration, not a verbatim copy of all old data.
 
-### 10.5. Tác dụng phụ không tự bị hoàn tác
+### 10.5. Side Effects Are Not Automatically Undone
 
-Nếu cấu hình lỗi đã tạo giao dịch, phát sự kiện hoặc ghi dữ liệu sai, rollback chỉ ngăn hoặc thay đổi hành vi từ thời điểm áp dụng. Nó không tự đảo ngược các tác dụng phụ đã xảy ra.
+If faulty configuration already created transactions, emitted events, or wrote bad data, rollback only stops or alters behavior from the moment it takes effect. It does not automatically reverse side effects that already occurred.
 
-Tách việc khôi phục phục vụ khỏi xử lý dữ liệu: xác định phạm vi ảnh hưởng, cơ chế bù trừ và quyền thực hiện. Với retry, không thử lại thao tác có tác dụng phụ chỉ vì cấu hình đã được sửa mà chưa đánh giá tính trùng lặp.
+Separate service recovery from data remediation: determine impact scope, compensation mechanisms, and authorization. For retries, never retry side-effecting operations merely because configuration was fixed without assessing idempotency/duplicates.
 
-### 10.6. Phân biệt thứ tự điều phối và phiên bản nội dung
+### 10.6. Distinguishing Orchestration Order from Content Version
 
-Rollback đưa nội dung r17 trở lại là một quyết định vận hành mới. Nếu mã ứng dụng chỉ chấp nhận tên cấu hình có số lớn hơn r18, nó có thể từ chối chính bản cần khôi phục.
+Rolling back to restore `r17` content is a new operational decision. If application code only accepts configuration names numerically higher than `r18`, it may reject the very version needing restoration.
 
-Có thể quản lý hai định danh:
+You can manage two separate identifiers:
 
 ~~~json
 {
@@ -529,38 +529,38 @@ Có thể quản lý hai định danh:
 }
 ~~~
 
-changeId biểu diễn lần điều phối mới; targetConfig biểu diễn nội dung muốn dùng. Đây là thiết kế metadata của hệ thống, không phải field chuẩn bắt buộc của Kubernetes.
+`changeId` represents the new orchestration attempt; `targetConfig` represents the desired content. This is a system metadata design, not a required Kubernetes standard field.
 
-Khi xử lý thông báo chậm, không để một thông báo cũ tự đưa r18 trở lại sau khi đã quyết định r17. Cơ chế áp dụng cần đọc đúng trạng thái mong muốn hiện hành, có kiểm soát tính lặp lại và xung đột.
+When handling delayed notifications, prevent a stale notification from reintroducing `r18` after `r17` was already decided. The application mechanism must read the current desired state accurately, with idempotency and conflict controls.
 
-## 11. Runbook xử lý một thay đổi cấu hình gây lỗi
+## 11. Runbook for Handling a Faulty Configuration Change
 
-### 11.1. Xác nhận và giới hạn thay đổi đang diễn ra
+### 11.1. Confirm and Contain the Ongoing Change
 
-Ghi nhận thời điểm lỗi bắt đầu, lần thay đổi gần nhất, namespace, workload và luồng bị ảnh hưởng. Kiểm tra mối liên hệ bằng log, metric và hành vi; không mặc định mọi lỗi xuất hiện gần thời điểm triển khai đều do cấu hình.
+Record when errors began, the latest change, namespace, workload, and affected flows. Verify correlation via logs, metrics, and behavior; never assume every error appearing near a deployment was caused by configuration.
 
-Ngăn hệ thống phát hành tiếp tục mở rộng thay đổi lỗi theo quy trình của tổ chức. Với GitOps hoặc controller khác, làm rõ nguồn nào đang giữ trạng thái mong muốn để tránh hai tác nhân liên tục ghi đè nhau.
+Prevent the release system from expanding the faulty change further per organizational policy. With GitOps or other controllers, clarify which source holds desired state to avoid two actors continuously overwriting each other.
 
-Giữ bằng chứng tối thiểu cần thiết của r18 phục vụ điều tra, đồng thời bảo vệ dữ liệu nhạy cảm.
+Preserve the minimum `r18` evidence needed for investigation while protecting sensitive data.
 
-### 11.2. Chọn điểm khôi phục và cơ chế áp dụng
+### 11.2. Select the Recovery Point and Application Mechanism
 
-Trả lời rõ:
+Answer explicitly:
 
-- Bản tốt nào đã được xác minh, còn tồn tại và còn tương thích?
-- Nguồn cần sửa là file triển khai, ConfigMap, Secret hay tham chiếu template?
-- Cần refresh hay tạo tiến trình mới?
-- Có thay đổi nào chưa thể hoàn tác, như credential đã thu hồi hoặc schema đã đổi?
-- Cần khôi phục những workload và consumer nào?
-- Ai hoặc thành phần nào chịu trách nhiệm xác minh?
+- Which good version is verified, still exists, and remains compatible?
+- Is the source to fix a deployment file, ConfigMap, Secret, or template reference?
+- Is a refresh or a new process required?
+- Are there irreversible changes, such as revoked credentials or changed schemas?
+- Which workloads and consumers must be restored?
+- Who or which component is responsible for verification?
 
-Nếu không có bản cũ đáng tin cậy, phải chuẩn bị một cấu hình sửa lỗi có kiểm chứng. Không tự đoán “giá trị mặc định trước đây” trong lúc sự cố.
+If no reliable old version exists, prepare a verified hotfix configuration. Never guess "previous default values" mid-incident.
 
-### 11.3. Áp dụng, theo dõi và xác nhận
+### 11.3. Apply, Monitor, and Verify
 
-Thực hiện đúng tập thay đổi đã chuẩn bị, với xung đột và quyền ghi được kiểm soát. Quan sát tiến độ phân phối, tạo Pod hoặc refresh.
+Execute the exact prepared change set with controlled conflicts and write permissions. Monitor distribution progress, Pod creation, or refreshes.
 
-Một mô hình thời gian phục hồi có thể phân rã:
+A recovery time model can be broken down as:
 
 ~~~text
 T_recovery = T_detect
@@ -570,69 +570,69 @@ T_recovery = T_detect
            + T_verify
 ~~~
 
-Giữ artifact tốt, metadata rõ và runbook đã diễn tập giúp giảm những giai đoạn này. Không chỉ đo thời gian lệnh kubectl chạy xong.
+Preserving good artifacts, clear metadata, and rehearsed runbooks reduces these phases. Do not measure solely how long `kubectl` takes to return.
 
-Nếu quá trình không tiến triển, xác định lớp bị chặn: artifact không còn, mount lỗi, API/RBAC, mạng, bean không refresh được, Pod không ready hoặc nguồn điều phối ghi đè. Tránh restart hàng loạt trước khi biết restart có đưa tiến trình về nguồn đúng hay không.
+If progress stalls, identify the blocked layer: missing artifact, mount failure, API/RBAC, networking, unrefreshable bean, Pod not Ready, or orchestration source overwrite. Avoid mass restarts before knowing whether restarting actually moves processes to the right source.
 
-### 11.4. Hoàn tất trạng thái nguồn và lưu giữ
+### 11.4. Finalize Source State and Retention
 
-Sau khi phục vụ ổn định:
+Once service stabilizes:
 
-1. Đồng bộ nguồn cấu hình được quản lý với trạng thái khôi phục.
-2. Ghi lại bản gây lỗi, bản được chọn, cơ chế áp dụng và kết quả xác minh.
-3. Giữ artifact và revision còn cần cho cửa sổ khôi phục.
-4. Dọn bản cũ theo chính sách sau khi kiểm tra mọi tham chiếu.
-5. Chuẩn bị thay đổi sửa lỗi tiếp theo qua kiểm thử và phạm vi phù hợp.
+1. Sync the managed configuration source with the restored state.
+2. Record the faulty version, selected recovery version, application mechanism, and verification results.
+3. Retain artifacts and revisions still needed for the rollback window.
+4. Clean up old versions per policy after checking all references.
+5. Prepare the next fix change through proper testing and scoped rollout.
 
-Không xóa ConfigMap tốt ngay khi rollout báo thành công nếu Job, canary hoặc revision còn cần nó. Ngược lại, giữ lịch sử Deployment không thay thế việc giữ ConfigMap và image mà revision tham chiếu.
+Do not delete a good ConfigMap as soon as a rollout reports success if Jobs, canaries, or revisions still need it. Conversely, retaining Deployment history does not substitute for retaining the ConfigMaps and images referenced by those revisions.
 
-### 11.5. Quyền và đường truy cập
+### 11.5. Permissions and Access Paths
 
-Ứng dụng chỉ đọc file không tự cần quyền sửa ConfigMap. Configuration Watcher cần quyền và mạng theo phạm vi theo dõi; công cụ rollback cần quyền thay đổi đúng tài nguyên được giao.
+An application that only reads files does not itself need permission to edit ConfigMaps. Configuration Watcher needs permissions and network access matching its watch scope; rollback tooling needs permission to modify only its assigned resources.
 
-Lỗi 403 từ API, timeout tới actuator hoặc thiếu quyền patch là những lỗi cần xử lý ở đúng lớp. Không cấp cluster-admin hoặc mở mọi cổng để biến rollback thành công bằng mọi giá.
+API 403 errors, actuator timeouts, or missing patch permissions are issues to resolve at the proper layer. Never grant `cluster-admin` or open all ports to force a rollback through at any cost.
 
-Việc ghi Secret, gọi refresh và sửa Deployment nên có dấu vết kiểm toán phù hợp. Không dùng log chứa toàn bộ cấu hình như cơ chế audit mặc định.
+Writing Secrets, calling refresh, and editing Deployments should leave appropriate audit trails. Never log entire configurations as a default audit mechanism.
 
-## 12. Bài thực hành và điều kiện hoàn thành
+## 12. Hands-On Practice and Completion Criteria
 
-### 12.1. Kịch bản chính
+### 12.1. Primary Scenario
 
-Trong môi trường thử nghiệm có workload theo ví dụ:
+In a test environment with a workload matching the example:
 
-1. Duy trì tải đọc inventory bằng cấu hình r17, ghi lại lỗi và độ trễ nền.
-2. Triển khai r18 trên phạm vi kiểm soát để quan sát timeout và retry.
-3. Xác định r17 là điểm khôi phục và kiểm tra artifact vẫn còn.
-4. Đổi tham chiếu về r17 hoặc dùng revision Deployment đã xác minh phù hợp.
-5. Theo dõi rollout và kiểm tra từng client đang phục vụ.
-6. Xác nhận hành vi đọc inventory cùng các chỉ số đã phục hồi.
-7. Kiểm tra nguồn điều phối không tự áp dụng lại r18.
+1. Sustain inventory read load using `r17` configuration, recording baseline errors and latency.
+2. Deploy `r18` in a controlled scope to observe timeouts and retries.
+3. Identify `r17` as the recovery point and verify the artifact still exists.
+4. Switch references back to `r17` or use a Deployment revision verified to match.
+5. Monitor the rollout and inspect every serving client.
+6. Confirm inventory read behavior and metrics have recovered.
+7. Verify the orchestration source does not automatically reapply `r18`.
 
-Các lệnh, giá trị và manifest trong bài là hướng dẫn thực hành. Chúng không phải kết quả đo đã chạy trên một cụm cụ thể.
+Commands, values, and manifests in this lesson are practice guides. They are not measurements executed on a specific cluster.
 
-### 12.2. Các tình huống bổ sung
+### 12.2. Additional Scenarios
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to demonstrate |
 | --- | --- |
-| ConfigMap cùng tên bị sửa, chỉ rollout undo | Nhận ra template cũ vẫn đọc nội dung hiện tại |
-| Biến môi trường ghi đè file đã khôi phục | Tìm đúng nguồn có ưu tiên cao hơn |
-| File đã là r17 nhưng client giữ r18 | Phát hiện ở lớp sử dụng và chọn cơ chế áp dụng lại |
-| Một replica không nhận thông báo refresh | Không kết luận từ một request thành công qua Service |
-| Artifact r17 đã bị dọn | Runbook phát hiện trước khi làm Pod mới lỗi mount |
-| Khóa của r18 không có trong r17 | Kiểm chứng xóa/bind lại hoặc dùng tiến trình mới |
-| Source controller tiếp tục ghi r18 | Giải quyết trạng thái mong muốn và quyền sở hữu thay đổi |
-| Secret cũ đã mất hiệu lực | Không dùng rollback cấu hình để khôi phục credential không hợp lệ |
+| Same-named ConfigMap edited, `rollout undo` only | Recognize the old template still reads current faulty content |
+| Environment variable overrides restored file | Locate the higher-priority source |
+| File is `r17` while client keeps `r18` | Detect at consumption layer and pick proper re-apply mechanism |
+| One replica misses refresh notification | Do not conclude from a single successful request via Service |
+| Artifact `r17` was pruned | Runbook catches it before causing new Pod mount failures |
+| Key from `r18` absent in `r17` | Verify deletion/rebinding or use a fresh process |
+| Source controller keeps writing `r18` | Resolve desired state and change ownership |
+| Old Secret expired/revoked | Do not use config rollback to restore invalid credentials |
 
-### 12.3. Bằng chứng hoàn thành
+### 12.3. Completion Evidence
 
-Bài thực hành đạt mục tiêu khi:
+The practice meets objectives when:
 
-- Có điểm khôi phục rõ ràng và còn tương thích.
-- Nguồn cấu hình và tham chiếu đã đúng.
-- Từng consumer cần thiết dùng cấu hình tốt trong đối tượng thực thi.
-- Luồng bị ảnh hưởng và chất lượng phục vụ đã được kiểm chứng.
-- Những tác dụng phụ còn lại được nhận diện và xử lý riêng.
-- Hệ thống điều phối không đưa thay đổi lỗi trở lại.
-- Lịch sử và artifact cần thiết được giữ theo chính sách.
+- A clear and compatible recovery point exists.
+- Configuration sources and references are accurate.
+- Every required consumer uses the good configuration in live runtime objects.
+- Affected flows and service quality have been verified.
+- Remaining side effects are identified and handled separately.
+- The orchestration system does not reintroduce the faulty change.
+- Required history and artifacts are retained per policy.
 
-Một quy trình rollback đáng tin cậy phải nối được bản cấu hình đã duyệt với hành vi đang phục vụ. Mỗi bước chuyển cần có bằng chứng ở đúng lớp thay vì chỉ dựa vào một thông báo cập nhật thành công.
+A reliable rollback workflow connects an approved configuration snapshot to live serving behavior. Every transition step requires evidence at the right layer rather than relying solely on a successful update notification.

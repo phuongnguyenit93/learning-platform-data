@@ -1,141 +1,141 @@
-# Load balancing qua eager consumers trong Spring Batch Remote Chunking
+# Load Balancing via Eager Consumers in Spring Batch Remote Chunking
 
-## 1. Eager consumers là gì và vì sao chúng giúp cân bằng tải?
+## 1. What Are Eager Consumers and Why Do They Help Balance Load?
 
-Trong **remote chunking**, manager đọc dữ liệu, nhóm item thành các chunk rồi đưa yêu cầu xử lý lên middleware. Nhiều worker chạy ở các tiến trình khác nhau cùng lắng nghe một hàng đợi công việc. Khi các listener **sẵn sàng nhận và xử lý công việc mới ngay khi có thể** (*eager consumers*), các chunk được chia động cho các worker, nên worker nhanh có cơ hội nhận thêm nhiều công việc hơn worker chậm.
+In **remote chunking**, the manager reads data, groups items into chunks, and dispatches processing requests to middleware. Multiple workers running in separate processes listen to the same work queue. When listeners are **ready to pull and process new work as soon as they can** (*eager consumers*), chunks are dynamically shared across workers, giving faster workers the opportunity to process more work than slower ones.
 
-Spring Batch mô tả lợi thế này trong phần *Scaling and Parallel Processing*: item được chia động, còn middleware phân phối công việc; nếu các listener đều là eager consumers, việc cân bằng tải có thể diễn ra tự động. Điều kiện quan trọng là middleware phải cung cấp cơ chế gửi nhận bền vững phù hợp, và mỗi **lần giao một message** chỉ đến một consumer.
+Spring Batch describes this advantage in *Scaling and Parallel Processing*: items are split dynamically and middleware distributes the work; if listeners are eager consumers, load balancing happens naturally. A critical prerequisite is that the middleware provides appropriate durable send/receive semantics and that each **delivery of a message** reaches only one consumer.
 
-**Eager consumer không có nghĩa là bật prefetch càng lớn càng tốt.** Trong ngữ cảnh bài này, *eager* mô tả worker chủ động sẵn sàng tiêu thụ công việc khi rảnh. *Prefetch* lại mô tả broker/client giao trước bao nhiêu message cho consumer. Nếu worker chậm giữ nhiều message trong bộ đệm do prefetch, worker nhanh khác có thể hết việc, khiến cân bằng tải kém đi.
+**Eager consumer does not mean turning prefetch up as high as possible.** In this lesson, *eager* describes a worker actively ready to consume work whenever idle. *Prefetch*, by contrast, describes how many messages the broker/client pre-dispatches to a consumer. If a slow worker buffers many messages due to prefetch, faster workers can starve for work, degrading load balance.
 
-Bài thuộc chương **Remote Chunking** của module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu là học cách mở rộng Spring Batch cho dữ liệu lớn qua các hình thức song song và phân tán, nhưng vẫn đo đúng bottleneck, bảo vệ thread safety, retry/restart và lựa chọn cấu hình theo tài nguyên thật.
+This lesson belongs to the **Remote Chunking** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. The goal is to learn how to scale Spring Batch for large data volumes through parallel and distributed patterns while still measuring bottlenecks accurately, preserving thread safety, handling retry/restart, and sizing configurations to real resources.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **eager consumer**, **competing consumer**, **prefetch** và **concurrency**.
-- Giải thích vì sao một hàng đợi chung giúp worker nhanh nhận thêm chunk.
-- Cấu hình manager/worker Spring Batch 5.2 và Spring Integration JMS theo mô hình phân phối động.
-- Điều chỉnh chunk size, in-flight limit, prefetch và số consumer từ số liệu thực tế.
-- Thiết kế xử lý khi worker crash, request được giao lại, phản hồi bị mất và job phải restart.
+- Distinguish **eager consumer**, **competing consumer**, **prefetch**, and **concurrency**.
+- Explain why a shared queue enables faster workers to pick up more chunks.
+- Configure a Spring Batch 5.2 and Spring Integration JMS manager/worker setup for dynamic distribution.
+- Tune chunk size, in-flight limits, prefetch, and consumer counts from real measurements.
+- Design for worker crashes, request redelivery, lost replies, and job restarts.
 
-> **Phiên bản:** các ví dụ Java dùng Spring Batch **5.2.x**, Spring Integration **6.x**, Java 17 và JMS với `jakarta.jms`. API của những phiên bản mới hơn có thể thay đổi; đối chiếu Javadoc đúng phiên bản trước khi áp dụng.
+> **Version scope:** Java examples use Spring Batch **5.2.x**, Spring Integration **6.x**, Java 17, and JMS with `jakarta.jms`. APIs in newer versions may change; consult the Javadoc for your exact version before applying.
 
-## 2. Vì sao queue chung giúp worker tự cân bằng tải?
+## 2. Why Does a Shared Queue Let Workers Self-Balance Load?
 
-Giả sử hệ thống có 4 worker xử lý một triệu bản ghi. Nếu chia tĩnh thành bốn tập, mỗi tập 250.000 bản ghi, worker chậm có thể giữ cả job chờ dù các worker nhanh đã hoàn tất.
+Suppose a system has 4 workers processing one million records. If partitioned statically into four sets of 250,000 records each, one slow worker can hold up the entire job even after fast workers finish.
 
-Trong remote chunking, manager chia dữ liệu thành nhiều chunk nhỏ, ví dụ 100 item/chunk, và gửi vào **một logical work queue**. Mỗi worker là một consumer cạnh tranh nhận request. Khi xử lý xong và quay lại trạng thái sẵn sàng, worker tiếp tục nhận request từ queue. Manager không cần quyết định trước “chunk 1–1000 thuộc worker A, chunk 1001–2000 thuộc B”.
+In remote chunking, the manager breaks data into many small chunks—say 100 items/chunk—and sends them into **one logical work queue**. Each worker is a competing consumer pulling requests. Once done and ready again, a worker pulls another request from the queue. The manager never needs to pre-assign "items 1–1000 belong to Worker A, 1001–2000 to B."
 
 ```mermaid
 flowchart LR
-    R["Manager: ItemReader"] --> C["Tạo ChunkRequest C01, C02, C03..."]
-    C --> Q[("Request queue chung")]
-    Q -->|"consumer đang sẵn sàng"| A["Worker A · xử lý nhanh"]
-    Q -->|"consumer đang sẵn sàng"| B["Worker B · xử lý vừa"]
-    Q -->|"consumer đang sẵn sàng"| D["Worker C · xử lý chậm"]
+    R["Manager: ItemReader"] --> C["Build ChunkRequest C01, C02, C03..."]
+    C --> Q[("Shared request queue")]
+    Q -->|"available consumer"| A["Worker A · fast"]
+    Q -->|"available consumer"| B["Worker B · medium"]
+    Q -->|"available consumer"| D["Worker C · slow"]
     A --> QR[("Reply queue")]
     B --> QR
     D --> QR
-    QR --> M["Manager: nhận ChunkResponse"]
-    M --> DONE["Cập nhật trạng thái StepExecution"]
+    QR --> M["Manager: receive ChunkResponse"]
+    M --> DONE["Update StepExecution state"]
 ```
 
-Mỗi `ChunkRequest` thường chứa danh sách item đã đọc, thông tin sequence/step cần thiết để worker xử lý và trả `ChunkResponse`. Một lần nhận message từ queue không nên được phát broadcast đến toàn bộ worker, vì điều đó khiến cùng chunk có thể bị ghi nhiều lần.
+Each `ChunkRequest` typically carries the read items plus sequence/step metadata required for workers to process and return a `ChunkResponse`. A single queue delivery must never be broadcast to every worker, because that would risk writing the same chunk multiple times.
 
-### Ví dụ một lịch xử lý có thể xảy ra
+### Example of a Possible Processing Schedule
 
-Giả sử có 14 chunk độc lập. A xử lý nhanh, B vừa, C chậm; một lịch tương đối hợp lý là:
+Suppose there are 14 independent chunks. A is fast, B is medium, and C is slow; a plausible schedule is:
 
-| Worker | Chunk đã hoàn thành | Tổng |
+| Worker | Completed Chunks | Total |
 | --- | --- | ---: |
 | A | C01, C04, C06, C08, C10, C12, C13, C14 | 8 |
 | B | C02, C05, C09, C11 | 4 |
 | C | C03, C07 | 2 |
-| **Tổng** | **14 chunk** | **14** |
+| **Total** | **14 chunks** | **14** |
 
-Đây chỉ là **lịch minh họa**, không phải thuật toán chia cố định của Spring Batch hoặc bảo đảm của JMS. Thứ tự thực tế phụ thuộc lúc listener bắt đầu nhận, tốc độ từng worker, prefetch/credit, network, broker dispatch policy, message priority và redelivery. Không nên viết test bắt buộc worker A phải nhận đúng tám chunk.
+This is only an **illustrative schedule**, not a fixed partitioning algorithm in Spring Batch or a JMS guarantee. Actual ordering depends on when listeners start pulling, per-worker speed, prefetch/credit, network conditions, broker dispatch policies, message priority, and redelivery. Never write a test asserting that Worker A must receive exactly eight chunks.
 
-### Các khái niệm gần nhau nhưng khác nhau
+### Related but Distinct Concepts
 
-| Khái niệm | Ý nghĩa | Hệ quả |
+| Concept | Meaning | Consequence |
 | --- | --- | --- |
-| **Eager consumer** | Worker/listener sẵn sàng lấy thêm việc khi có khả năng | Worker rảnh không đứng chờ phân công thủ công |
-| **Competing consumers** | Nhiều consumer lắng nghe cùng một queue, cạnh tranh nhận request | Một lần delivery của request thuộc về một consumer |
-| **Prefetch / consumer credit** | Số lượng hoặc số byte message broker có thể giao trước | Prefetch quá cao có thể khiến worker chậm giữ nhiều request |
-| **Concurrency** | Số consumer/session/thread đang xử lý đồng thời | Giới hạn bởi CPU, DB pool, memory và downstream |
-| **Chunk size** | Số item thường được gửi trong một request | Chi phối độ mịn phân chia công việc |
-| **In-flight / pending limit** | Số request manager cho phép chưa có phản hồi | Tạo backpressure và giới hạn backlog |
+| **Eager consumer** | Worker/listener ready to pull more work whenever capable | Idle workers do not sit waiting for manual assignment |
+| **Competing consumers** | Multiple consumers listening to the same queue, competing for requests | Each delivery of a request goes to one consumer |
+| **Prefetch / consumer credit** | Number or byte volume of messages a broker can pre-dispatch | Excessive prefetch lets slow workers hoard requests |
+| **Concurrency** | Number of consumers/sessions/threads processing simultaneously | Bounded by CPU, DB pool, memory, and downstream systems |
+| **Chunk size** | Number of items typically sent per request | Governs granularity of work distribution |
+| **In-flight / pending limit** | Number of unresolved requests the manager allows | Creates backpressure and bounds backlog |
 
-“Tự động cân bằng” ở đây là **cân bằng công việc theo mức sẵn sàng tiêu thụ**, không phải cam kết cùng số chunk, cùng số bản ghi hay cùng thời gian CPU ở từng worker.
+"Automatic load balancing" here means **balancing work according to consumption readiness**, not guaranteeing equal chunk counts, equal record counts, or equal CPU time per worker.
 
-## 3. Vòng đời request/reply và ranh giới trách nhiệm
+## 3. Request/Reply Lifecycle and Responsibility Boundaries
 
-1. Manager thực thi một Spring Batch `Step` với `ItemReader` và một writer chuyên dụng `ChunkMessageChannelItemWriter`. Reader tạo một dòng item tuần tự ổn định.
-2. Writer đóng một chunk thành `ChunkRequest`, gắn thông tin nhận diện cần thiết rồi gửi qua Spring Integration output channel.
-3. Adapter của middleware xuất request lên broker queue. Broker giao request cho consumer theo chính sách dispatch.
-4. Worker xử lý item bằng `ItemProcessor` (nếu có), `ItemWriter` và transaction phù hợp, sau đó gửi `ChunkResponse` trở về reply queue/channel.
-5. Manager thu thập phản hồi và thống kê để quyết định trạng thái step, theo dõi những request chưa hoàn thành và thời gian đợi.
+1. The manager executes a Spring Batch `Step` with an `ItemReader` and a specialized `ChunkMessageChannelItemWriter`. The reader produces a deterministic sequential stream of items.
+2. The writer packages a chunk into a `ChunkRequest`, attaches identifying metadata, and sends it through the Spring Integration output channel.
+3. The middleware adapter publishes the request onto the broker queue. The broker delivers the request to a consumer per its dispatch policy.
+4. The worker processes items using `ItemProcessor` (if present), `ItemWriter`, and appropriate transactions, then sends `ChunkResponse` back to the reply queue/channel.
+5. The manager collects replies and statistics to determine step status, tracking outstanding requests and wait times.
 
-| Thành phần | Điều nó quyết định | Điều nó không quyết định |
+| Component | What It Controls | What It Does Not Control |
 | --- | --- | --- |
-| Manager | Đọc input, chunk size, số request đang chờ | Không chọn trước worker cụ thể cho từng chunk |
-| Spring Batch Integration | Giao thức `ChunkRequest`/`ChunkResponse`, tổng hợp kết quả | Không tự biến DB và JMS thành một transaction chung |
-| Broker/adapter | Queue, delivery, ACK, prefetch, redelivery | Không biết side effect nghiệp vụ đã commit hay chưa |
-| Worker | Process/write item và phản hồi, giới hạn xử lý theo năng lực node | Không tự dịch chuyển một chunk đang xử lý sang node khác |
-| Database/downstream | Transaction, khóa và kết quả nghiệp vụ | Không tự chứng minh mỗi message JMS chỉ được deliver một lần |
+| Manager | Input reading, chunk size, pending request limit | Does not pre-select a specific worker for each chunk |
+| Spring Batch Integration | `ChunkRequest`/`ChunkResponse` protocol, result aggregation | Does not automatically merge DB and JMS into a shared transaction |
+| Broker/adapter | Queues, delivery, ACK, prefetch, redelivery | Does not know whether business side effects committed |
+| Worker | Processing/writing items and replying, bounded by node capacity | Cannot migrate an in-progress chunk to another node on its own |
+| Database/downstream | Transactions, locks, and business outcomes | Does not prove each JMS message was delivered only once |
 
-Trong remote partitioning, manager chia **vùng dữ liệu** và worker thường tự đọc vùng của mình. Remote chunking lại gửi **các item đã đọc** qua middleware. Nếu reader là nút thắt lớn, tăng eager consumers cũng không làm nguồn item nhanh hơn.
+In remote partitioning, the manager splits **data ranges** and workers typically read their own slices. Remote chunking instead ships **already-read items** over middleware. If the reader is the major bottleneck, adding eager consumers will not speed up the item stream.
 
-## 4. Vì sao eager consumers đôi khi vẫn cân bằng kém?
+## 4. Why Do Eager Consumers Still Balance Unevenly Sometimes?
 
-### 4.1. Worker không thực sự rảnh để nhận thêm
+### 4.1. The Worker Is Not Actually Free to Pull More
 
-Một worker có thể đang chờ connection pool, đợi I/O hoặc đang xử lý một chunk lớn. Nó không thể nhận chunk tiếp theo ngay lập tức nếu listener có một luồng và xử lý đồng bộ. Mở thêm consumer trong cùng JVM có thể tăng concurrency nhưng cũng tăng contention nếu DB đã bão hòa.
+A worker may be blocked on a connection pool, waiting on I/O, or chewing through a heavy chunk. It cannot take the next chunk immediately if its listener is single-threaded and synchronous. Opening more consumers inside the same JVM increases concurrency but also increases contention if the DB is already saturated.
 
-### 4.2. Prefetch quá cao: “giữ việc” tại consumer chậm
+### 4.2. Excessive Prefetch: "Work Hoarding" on a Slow Consumer
 
-Với một số broker, request được gửi vào buffer của consumer trước khi worker bắt đầu xử lý. Ví dụ queue có 20 request; broker dispatch trước 8 message sang worker C (chậm) và 8 sang worker A (nhanh). A hoàn thành tám request trước nhưng không thể lấy những message đã được buffer tại C. Đây là hiện tượng **prefetch hoarding**, không có nghĩa C cố ý chiếm công việc.
+With some brokers, requests are pushed into a consumer's client buffer before the worker begins processing. Suppose a queue has 20 requests; the broker pre-dispatches 8 messages to Worker C (slow) and 8 to Worker A (fast). Worker A finishes its 8 requests first yet cannot touch the messages already buffered at C. This is **prefetch hoarding**, not Worker C intentionally hogging work.
 
 ```text
 Broker queue:  [C17] [C18] [C19] [C20]
-Worker A:     (đã xử lý xong C01..C08)     -> đang rảnh
-Worker C:     [C09..C16 đã prefetched]    -> đang xử lý C09 rất chậm
+Worker A:     (finished C01..C08)            -> idle
+Worker C:     [C09..C16 prefetched]          -> processing C09 very slowly
 
-Kết quả: A không thể lấy C10..C16 nếu các message đó đã được
-giao/buffer tại C và broker chưa thu hồi hoặc redeliver.
+Result: A cannot take C10..C16 if those messages were already
+dispatched/buffered at C and the broker has not reclaimed or redelivered them.
 ```
 
-Vì thế cần đo **ready messages** và **dispatched/unacknowledged messages** riêng. Queue depth bằng 0 **không** chứng minh không còn công việc; các message có thể đã rời queue server vào in-flight buffer của consumer.
+That is why you must measure **ready messages** separately from **dispatched/unacknowledged messages**. A queue depth of 0 **does not** prove no work remains; messages may have left the broker queue into consumer in-flight buffers.
 
-### 4.3. Prefetch là cấu hình phụ thuộc broker
+### 4.3. Prefetch Is Broker-Specific Configuration
 
-- Với **ActiveMQ Classic**, *prefetch limit* thường biểu thị **số message** broker có thể đẩy trước cho consumer.
-- Với **ActiveMQ Artemis**, `consumerWindowSize` kiểm soát **số byte** buffer phía client; giá trị `0` ngăn client giữ trước message để cải thiện công bằng cho consumer chậm, còn `-1` cho phép buffer không giới hạn và có rủi ro bộ nhớ. Cấu hình cụ thể phụ thuộc client/protocol đang dùng.
-- Với các middleware khác, cơ chế tương tự có thể gọi là consumer credit, link credit, QoS/prefetch count.
+- In **ActiveMQ Classic**, *prefetch limit* typically expresses the **message count** the broker may push ahead to a consumer.
+- In **ActiveMQ Artemis**, `consumerWindowSize` controls client-side buffer **bytes**; `0` disables client buffering to improve fairness around slow consumers, while `-1` allows unbounded buffering with memory risk. Exact settings depend on the client/protocol used.
+- In other middleware, similar controls are called consumer credit, link credit, or QoS/prefetch count.
 
-Giới hạn prefetch về mức nhỏ giúp queue giữ công việc sẵn cho các worker nhanh, nhưng cũng làm tăng số lần trao đổi giữa client và broker. Vì vậy **không có con số tối ưu chung**: benchmark cả mức cân bằng và throughput.
+Keeping prefetch small keeps work available in the queue for fast workers, though it increases client-broker round-trips. Consequently, **there is no single universal optimum**: benchmark both fairness and overall throughput.
 
-**Đừng hiểu “eager” = “prefetch vô hạn”.** Eager là sẵn sàng *nhận* công việc; prefetch lớn là *nhận sớm nhiều message*, có thể gây mất cân bằng.
+**Do not equate "eager" with "infinite prefetch."** Eager means ready to *pull* work; high prefetch means *pre-receiving many messages early*, which can cause imbalance.
 
-### 4.4. Tải không đều và chunk quá lớn
+### 4.4. Uneven Load and Oversized Chunks
 
-Hai chunk đều 100 item nhưng có thể khác nhau đáng kể về độ nặng: một chunk chỉ ghi một bảng, chunk khác gọi dịch vụ ngoài nhiều lần. Broker không thể tự chia nửa một chunk đã giao. Chunk quá lớn làm worker chậm giữ một khối công việc kéo dài; chunk quá nhỏ lại tăng overhead serialize, round-trip, transaction và metadata.
+Two chunks of 100 items each can differ drastically in cost: one writes to a single table, while another makes numerous external service calls. The broker cannot split an already-delivered chunk in half. Oversized chunks keep a slow worker tied up on a huge block of work; tiny chunks inflate serialization, round-trip, transaction, and metadata overhead.
 
-### 4.5. Manager không tạo đủ request
+### 4.5. Manager Does Not Supply Enough Requests
 
-Nếu manager phát request chậm hoặc giữ pending limit quá thấp, nhiều worker luôn rảnh dù queue hoạt động chính xác. Spring Batch 5.2 có `RemoteChunkingManagerStepBuilder.throttleLimit(long)` để giới hạn số request chunk còn đang đợi xử lý; một giá trị `2` có thể khiến 16 worker không có đủ việc cùng lúc. Đây là **backpressure**, không phải số consumer.
+If the manager dispatches slowly or sets too low a pending limit, workers sit idle even when the queue works properly. Spring Batch 5.2 provides `RemoteChunkingManagerStepBuilder.throttleLimit(long)` to cap unresolved chunk requests; a value of `2` prevents 16 workers from having enough concurrent work. This is **backpressure**, not consumer count.
 
-## 5. Ước lượng giới hạn cân bằng tải
+## 5. Estimating Load-Balancing Bounds
 
-Gọi:
+Let:
 
-- `c`: kích thước chunk (item/chunk);
-- `r`: tốc độ đọc manager (item/s);
-- `\mu_i`: tốc độ thực thi của worker `i` (chunk/s);
-- `b`: năng lực vận chuyển middleware (item/s);
-- `d`: năng lực ghi cuối cùng của DB/downstream (item/s).
+- `c`: chunk size (items/chunk);
+- `r`: manager read rate (items/s);
+- `\mu_i`: execution rate of worker `i` (chunks/s);
+- `b`: middleware transfer capacity (items/s);
+- `d`: final DB/downstream write capacity (items/s).
 
-Một ước lượng giới hạn trên khi hệ thống chạy ổn định:
+A steady-state upper bound estimate:
 
 \[
 R_{\mathrm{job}}
@@ -143,36 +143,36 @@ R_{\mathrm{job}}
 \min\left(r,\;c\sum_{i=1}^{n}\mu_i,\;b,\;d\right)
 \]
 
-Ví dụ: chunk có 100 item, ba worker đạt lần lượt 4, 2 và 1 chunk/s; manager đọc 1.200 item/s, broker đủ 1.500 item/s, DB ghi tối đa 600 item/s. Tổng năng lực worker lý thuyết là `(4 + 2 + 1) × 100 = 700 item/s`, nhưng throughput toàn job vẫn bị DB giới hạn khoảng **600 item/s** (thực tế có thể thấp hơn do contention).
+For example: 100 items per chunk, three workers achieving 4, 2, and 1 chunks/s respectively; manager reads 1,200 items/s, broker handles 1,500 items/s, and DB writes at most 600 items/s. Theoretical worker capacity is `(4 + 2 + 1) × 100 = 700 items/s`, yet overall job throughput remains DB-capped at roughly **600 items/s** (likely lower in practice due to contention).
 
-Một bài toán khác: manager đưa vào queue 10 request/s, worker cộng lại chỉ xử lý được 7 request/s. Nếu không có backpressure và tốc độ duy trì trong 60 giây, **backlog tăng khoảng 180 request**. Đó là dấu hiệu cần điều chỉnh năng lực xử lý, tốc độ phát hoặc giới hạn pending; thêm prefetch không làm mất chênh lệch `10 − 7 = 3 request/s`.
+Another example: the manager pushes 10 requests/s into the queue while workers combined process only 7 requests/s. Without backpressure, sustaining that mismatch for 60 seconds builds a **backlog of roughly 180 requests**. That signals a need to adjust processing capacity, dispatch rate, or pending limits; raising prefetch does not eliminate the `10 − 7 = 3 requests/s` gap.
 
-### Quan sát phân phối trên từng worker
+### Observing Per-Worker Distribution
 
-Nếu worker A được giao tám chunk, B bốn, C hai trong cùng khoảng đo, hãy xem thêm **thời gian bận**, **độ trễ mỗi chunk** và **số message unacked**. Một worker xử lý ít chunk nhưng luôn bận 100% có thể đã được sử dụng hết công suất. Phân phối mỗi worker bằng nhau theo **số message** thường không phải mục tiêu tốt nhất.
+If Worker A handles 8 chunks, B handles 4, and C handles 2 in the same interval, also inspect **busy time**, **per-chunk latency**, and **unacked message counts**. A worker completing fewer chunks while 100% busy may already be running at full capacity. Equalizing **message counts** across every worker is rarely the right goal.
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Điều cần hiểu |
+| Metric | What to Understand |
 | --- | --- |
-| `chunk/s` và `item/s` theo worker | Năng lực tiêu thụ thực tế; chú ý chunk cuối nhỏ hơn |
-| `busy ratio`, CPU, GC, memory | Worker có thực sự sử dụng tài nguyên hiệu quả không |
-| `p50/p95/p99 chunk latency` | Phân tán thời gian, straggler và tail latency |
-| `ready / dispatched / unacked` | Công việc đang đợi broker và đã giao vào consumer |
-| `redelivery count`, `DLQ size` | Retry storm, poison message và lỗi idempotency |
-| `pending requests` phía manager | Backpressure, nguy cơ manager phải đợi reply |
-| `DB connection wait` và lock wait | Nút thắt ghi khi tăng số worker |
-| `reply latency`/timeout | Manager có nhận đủ và đúng phản hồi không |
+| `chunk/s` and `item/s` per worker | Actual consumption capacity; watch smaller final chunks |
+| `busy ratio`, CPU, GC, memory | Whether workers are utilizing resources effectively |
+| `p50/p95/p99 chunk latency` | Time dispersion, stragglers, and tail latency |
+| `ready / dispatched / unacked` | Work queued on broker vs. pre-delivered to consumers |
+| `redelivery count`, `DLQ size` | Retry storms, poison messages, and idempotency risk |
+| `pending requests` on manager | Backpressure and risk of manager waiting on replies |
+| `DB connection wait` and lock wait | Write bottlenecks as worker count rises |
+| `reply latency`/timeouts | Whether the manager receives complete, accurate replies |
 
-## 6. Cấu hình Spring Batch 5.2 với eager consumers và JMS
+## 6. Spring Batch 5.2 Configuration with Eager Consumers and JMS
 
-Ví dụ dùng Spring Integration JMS với hai queue: `orders.chunk.requests` và `orders.chunk.replies`. Manager và worker là **hai ứng dụng khác nhau** cùng kết nối broker. Để tăng tải, có thể khởi động thêm instance của ứng dụng worker mà không sửa danh sách “worker A, B, C” trong manager.
+This example uses Spring Integration JMS with two queues: `orders.chunk.requests` and `orders.chunk.replies`. Manager and worker are **two separate applications** connecting to the same broker. To scale load, start additional instances of the worker application without editing any "worker A, B, C" list in the manager.
 
-Giả sử nguồn là bảng `orders(id BIGINT PRIMARY KEY, processed BOOLEAN)`. Manager lấy các ID trong miền `[1, maxIdExclusive)`; worker đánh dấu `processed = TRUE`. Mục tiêu ví dụ là giải thích kết nối và việc chia chunk động, không xây một ứng dụng production hoàn chỉnh.
+Assume the source is `orders(id BIGINT PRIMARY KEY, processed BOOLEAN)`. The manager reads IDs in `[1, maxIdExclusive)`; workers mark `processed = TRUE`. The goal of the example is to illustrate wiring and dynamic chunk distribution rather than building a full production app.
 
-### 6.1. Manager: tạo chunk và gửi request
+### 6.1. Manager: Build Chunks and Dispatch Requests
 
-Các import chính:
+Key imports:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -211,7 +211,7 @@ public class EagerManagerConfig {
 
     @Bean
     public QueueChannel chunkReplies() {
-        return new QueueChannel(128); // Chỉ để demo: in-memory
+        return new QueueChannel(128); // Demo only: in-memory
     }
 
     @Bean
@@ -279,19 +279,19 @@ public class EagerManagerConfig {
 }
 ```
 
-Các điểm cần đọc đúng:
+How to read this configuration accurately:
 
-1. `factory.<Long, Long>get("remoteStep")` tạo builder của **manager step**; `.chunk(100)` nhóm item, `.outputChannel(...)` gửi request, `.inputChannel(...)` nhận kết quả. Builder tạo `ChunkMessageChannelItemWriter` ở manager.
-2. `.throttleLimit(8)` giới hạn **số chunk request chưa có phản hồi**, giúp tránh đẩy quá nhiều công việc vào middleware. Con số 8 **không phải** tám worker hay tám JMS consumer.
-3. `.maxWaitTimeouts(40)` là số lần chờ khi đợi kết quả ở cuối step, **không tự tương đương 40 giây**. Mỗi lần chờ phụ thuộc receive timeout của messaging template/gateway.
-4. `orderIdReader` sử dụng `@StepScope` và job parameter chốt miền đầu vào. Reader của manager cần thứ tự, checkpoint và ranh giới ổn định khi restart. Không để worker cập nhật một điều kiện lọc khiến tập đang đọc dịch chuyển không kiểm soát.
-5. `QueueChannel(128)` là **hàng đợi RAM phía manager**, không phải JMS queue trên broker. Nếu inbound JMS adapter ACK một reply rồi manager JVM crash trước khi poll reply, phản hồi có thể bị mất. Production cần thiết kế reply recovery/durability phù hợp.
+1. `factory.<Long, Long>get("remoteStep")` creates the **manager step** builder; `.chunk(100)` groups items, `.outputChannel(...)` sends requests, and `.inputChannel(...)` receives results. The builder wires `ChunkMessageChannelItemWriter` on the manager.
+2. `.throttleLimit(8)` limits the **number of unresolved chunk requests**, preventing flooding middleware with work. The number 8 is **not** eight workers or eight JMS consumers.
+3. `.maxWaitTimeouts(40)` is the retry count for polling results at step completion, **not automatically equal to 40 seconds**. Each wait depends on the messaging template/gateway's receive timeout.
+4. `orderIdReader` uses `@StepScope` and a job parameter fixing the input range. The manager reader needs deterministic ordering, checkpoints, and stable boundaries across restarts. Never let workers mutate a filter predicate that causes the active read set to shift unpredictably.
+5. `QueueChannel(128)` is an **in-memory queue inside the manager**, not a broker JMS queue. If the inbound JMS adapter ACKs a reply and the manager JVM crashes before polling it, that reply can be lost. Production needs proper reply recovery/durability design.
 
-Ở Spring Batch 5.2, `@EnableBatchIntegration` cung cấp `RemoteChunkingManagerStepBuilderFactory`. Ứng dụng vẫn phải cấu hình `JobRepository`, `PlatformTransactionManager`, `DataSource`, JMS `ConnectionFactory`, broker và codec message phù hợp.
+In Spring Batch 5.2, `@EnableBatchIntegration` provides `RemoteChunkingManagerStepBuilderFactory`. The application must still configure `JobRepository`, `PlatformTransactionManager`, `DataSource`, JMS `ConnectionFactory`, broker settings, and an appropriate message codec.
 
-### 6.2. Worker: một flow, nhiều instance cạnh tranh nhận
+### 6.2. Worker: One Flow, Multiple Competing Instances
 
-Mọi worker dùng **cùng một request destination**, không phải mỗi worker một queue riêng. Worker chạy cùng một cấu hình, nhưng có thể khác hostname, instance ID và số listener consumer. Ví dụ bên worker:
+All workers target **the same request destination**, not one dedicated queue per worker. Workers run the same configuration while differing in hostname, instance ID, and listener consumer count. Worker example:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -376,111 +376,111 @@ public class EagerWorkerConfig {
 }
 ```
 
-`RemoteChunkingWorkerBuilder` tạo flow nhận `ChunkRequest`, gọi `ChunkProcessor` với processor/writer và gửi `ChunkResponse`. Nếu không cấu hình processor, worker dùng pass-through. Logic writer ví dụ là một DB transaction cho các ID trong chunk; **DB transaction này không bao trùm JMS ACK/reply**.
+`RemoteChunkingWorkerBuilder` constructs a flow that receives `ChunkRequest`, invokes `ChunkProcessor` with the processor/writer, and emits `ChunkResponse`. Omitting a processor acts as a pass-through. The writer logic here runs one DB transaction for the IDs in the chunk; **this DB transaction does not cover the JMS ACK or reply**.
 
-Đối với tác vụ đặt cờ `processed = TRUE`, điều kiện `AND processed = FALSE` giúp giảm ảnh hưởng nếu cùng request bị giao lại. Với nghiệp vụ cộng tiền, tạo hóa đơn hoặc gửi thông báo, phải dùng khóa idempotency/ledger/outbox cụ thể hơn.
+For setting `processed = TRUE`, the `AND processed = FALSE` predicate limits impact if the same request is redelivered. For crediting balances, generating invoices, or sending notifications, enforce explicit idempotency keys, ledgers, or outboxes.
 
-### 6.3. Làm listener thật sự “eager”
+### 6.3. Making Listeners Truly "Eager"
 
-Khi deploy, đảm bảo:
+When deploying, ensure:
 
-- Instance worker khởi động thành công và **đăng ký consumer** trên request queue; listener không bị pause/stop hoặc liên tục reconnect.
-- Listener sẵn sàng nhận thêm khi xử lý xong; không có sleep/poll interval không cần thiết khiến worker rảnh mà vẫn không nhận việc.
-- Số concurrent consumers/threads đủ khai thác năng lực CPU và DB pool, nhưng không vượt năng lực downstream.
-- Prefetch/consumer credit được chỉnh để worker chậm không giữ nhiều request hơn khả năng xử lý, sau khi đã đo throughput.
-- Không có một lock, synchronized block hoặc singleton state làm mọi worker/consumer phải nối đuôi nhau.
+- Worker instances start cleanly and **register consumers** on the request queue; listeners are not paused/stopped or continuously reconnecting.
+- Listeners immediately accept the next delivery upon completion; no unnecessary sleep or polling intervals leave workers idle while work waits.
+- Concurrent consumers/threads utilize CPU and DB pools well without exceeding downstream capacity.
+- Prefetch/consumer credit is tuned so slow workers do not hoard more requests than they can handle, validated by throughput measurements.
+- No lock, synchronized block, or singleton state forces all workers/consumers into a single-file queue.
 
-`Jms.messageDrivenChannelAdapter(...)` sử dụng listener container của Spring Integration/JMS. Với Spring Integration 6.x, message-driven adapter mặc định có thể tạo `DefaultMessageListenerContainer` và dùng chế độ transacted theo cấu hình; production nên xác nhận/điều chỉnh số consumer, ACK, redelivery, error channel và exception propagation. Nếu tự cấp container, trách nhiệm cấu hình session/transaction thuộc về ứng dụng.
+`Jms.messageDrivenChannelAdapter(...)` uses the Spring Integration/JMS listener container. In Spring Integration 6.x, the message-driven adapter may create a `DefaultMessageListenerContainer` with transacted behavior per configuration; production setups should verify and tune consumer concurrency, ACK mode, redelivery, error channels, and exception propagation. If supplying your own container, session/transaction configuration rests with the application.
 
-**Không đồng nhất “mở nhiều consumer” với “tăng băng thông”**: mười listener dùng chung connection pool bốn connection có thể làm tăng thời gian chờ hơn là tăng số item xử lý. Với broker có consumer prefetch, số consumer quá nhiều còn có thể khiến công việc phân tán vào buffer khó quan sát.
+**Do not equate "opening more consumers" with "increasing bandwidth"**: ten listeners sharing a four-connection DB pool can increase wait time rather than items processed. On brokers with consumer prefetch, too many consumers can also scatter work into opaque client buffers.
 
-### 6.4. Reply phải về đúng manager
+### 6.4. Replies Must Reach the Right Manager
 
-Nếu hai manager độc lập đồng thời nhận từ **một reply queue chung** theo competing-consumer, manager A có thể lấy response thuộc job B. Header `correlationId` không khiến broker tự gửi message đến đúng process trừ khi có **routing hoặc selector** tương ứng.
+If two independent managers concurrently consume from **one shared reply queue** via competing consumers, Manager A can pull a response belonging to Job B. Having a `correlationId` header does not make the broker route messages to the right process unless **routing or selectors** are configured.
 
-Với sản xuất, thiết kế reply destination phân tách theo manager/run hoặc một router/selector đủ chặt. Kiểm tra mapping các header `correlationId`, `sequenceNumber`, `sequenceSize` qua adapter. Ở Spring Integration 7.0.6+, inbound JMS header mapping cần allowlist rõ ràng cho các header này; nếu bị mất, bộ tổng hợp phản hồi có thể chờ mãi hoặc báo `Null correlation not allowed`. API map header phải dựa trên phiên bản đang dùng.
+In production, isolate reply destinations per manager/run or enforce strict routers/selectors. Verify `correlationId`, `sequenceNumber`, and `sequenceSize` header mapping across adapters. In Spring Integration 7.0.6+, inbound JMS header mapping requires explicit allowlisting for these headers; if stripped, the reply aggregator may hang indefinitely or throw `Null correlation not allowed`. Always match header-mapper API usage to your dependency version.
 
-## 7. Ba núm điều chỉnh hiệu năng quan trọng
+## 7. Three Crucial Performance Tuning Knobs
 
-### 7.1. Chunk size: độ mịn của công việc
+### 7.1. Chunk Size: Granularity of Work
 
-Giả sử 1.000.000 item và mỗi request chứa tối đa `c` item:
+Suppose 1,000,000 items with up to `c` items per request:
 
-| `chunkSize` | Số request xấp xỉ | Đánh đổi |
+| `chunkSize` | Approximate Requests | Trade-Off |
 | --- | ---: | --- |
-| 10 | 100.000 | Chia việc mịn, nhưng overhead message/transaction lớn |
-| 100 | 10.000 | Thường đáng thử làm baseline |
-| 1.000 | 1.000 | Ít request, khó cân tải nếu độ nặng item khác nhau |
-| 10.000 | 100 | Nhiều nguy cơ long-tail, message quá lớn, retry đắt |
+| 10 | 100,000 | Fine distribution, but heavy message/transaction overhead |
+| 100 | 10,000 | Often a solid baseline to test |
+| 1,000 | 1,000 | Fewer requests, poor load balance when item weights vary |
+| 10,000 | 100 | High risk of long tails, oversized messages, expensive retries |
 
-Số request bằng `ceil(totalItems / chunkSize)` nếu toàn bộ input có thể gom đều. Phân phối động cân tải tốt hơn khi còn đủ **nhiều chunk so với số worker**, nhưng chunk quá nhỏ làm network và broker bão hòa.
+Request count equals `ceil(totalItems / chunkSize)` when input splits evenly. Dynamic distribution balances better when there are **plenty of chunks relative to workers**, yet tiny chunks saturate the network and broker.
 
-### 7.2. In-flight limit: áp lực từ manager
+### 7.2. In-Flight Limit: Manager-Side Pressure
 
-Với `throttleLimit(8)` và 16 worker, manager không cung cấp vô hạn chunk pending. Có thể chỉ tối đa tám request đang chờ kết quả, nên hệ thống khó giữ 16 worker bận đồng thời. Cần tăng giới hạn từng bước theo đo đạc, đồng thời giới hạn queue backlog, memory và số request cần khôi phục sau crash.
+With `throttleLimit(8)` and 16 workers, the manager does not supply unlimited pending chunks. At most eight requests can await replies simultaneously, making it impossible to keep 16 workers busy concurrently. Raise the limit stepwise using measurements while bounding queue backlog, heap usage, and crash-recovery scope.
 
-Hãy chọn giới hạn vừa đủ để:
+Choose a limit sufficient to:
 
-- Có công việc chờ khi worker hoàn tất chunk;
-- Không giữ quá nhiều item serialized trong heap/broker;
-- Không khiến thời gian chờ reply và số request chưa xác nhận tăng mất kiểm soát;
-- Không đẩy thêm tải vào DB khi tất cả consumer đã dùng hết connection pool.
+- Keep queued work ready when a worker finishes a chunk;
+- Avoid retaining excessive serialized items in heap or broker storage;
+- Keep reply wait times and unacknowledged request counts under control;
+- Avoid piling extra DB pressure once consumers have already saturated the connection pool.
 
-### 7.3. Consumer concurrency và prefetch
+### 7.3. Consumer Concurrency and Prefetch
 
-Tăng số worker instance/consumer giúp xử lý song song khi bottleneck nằm ở CPU/processing. Nhưng khi DB là bottleneck, tăng concurrency có thể tăng lock wait, deadlock, context switching và retry.
+Adding worker instances/consumers boosts parallel processing when CPU/processing is the bottleneck. However, when the DB is the bottleneck, higher concurrency amplifies lock waits, deadlocks, context switching, and retries.
 
-Giảm prefetch có thể cải thiện fairness khi nhiều worker có tốc độ khác nhau; tăng prefetch có thể cải thiện throughput khi processing rất nhanh và network round-trip chiếm phần lớn thời gian. Để chọn mức phù hợp, benchmark **cùng dữ liệu, cùng chunk size**, so sánh throughput toàn job, tỉ lệ worker rảnh và số unacked.
+Lowering prefetch improves fairness when workers run at different speeds; raising prefetch can boost throughput when processing is very fast and network round-trips dominate. To choose the right level, benchmark **the same dataset and chunk size**, comparing overall job throughput, worker idle ratios, and unacked counts.
 
-### Trình tự tuning tránh kết luận nhầm
+### Tuning Sequence to Avoid Wrong Conclusions
 
-1. Chạy baseline một worker, đo reader rate, worker CPU, DB wait và broker latency.
-2. Giữ `chunkSize` cố định, tăng worker count từng mức 1 → 2 → 4 → 8; xem throughput có tăng hay DB đã chạm trần.
-3. Khi worker nhanh vẫn rảnh còn worker chậm giữ nhiều request, đo dispatched/unacked và thử giảm prefetch/credit.
-4. Giữ số worker đã chọn, thử một số chunk size; theo dõi p95 completion time, message size và lỗi retry.
-5. Chỉnh `throttleLimit` để đủ pending request nhưng không tích backlog lớn; kiểm thử mất worker/manager ở cấu hình cuối.
+1. Run a single-worker baseline, measuring reader rate, worker CPU, DB wait, and broker latency.
+2. Hold `chunkSize` fixed and step worker count 1 → 2 → 4 → 8; observe whether throughput scales or the DB hits a ceiling.
+3. If fast workers sit idle while slow workers hold many requests, inspect dispatched/unacked metrics and try reducing prefetch/credit.
+4. Hold the chosen worker count fixed and test candidate chunk sizes; monitor p95 completion time, message size, and retry overhead.
+5. Tune `throttleLimit` to supply enough pending requests without accumulating large backlogs; test worker/manager loss at the final settings.
 
-Chỉ cần một nút thắt ở manager reader, broker disk/network hoặc DB là đủ giới hạn toàn job. Load balancing theo eager consumers cải thiện **cách chia công việc**, không xóa được các giới hạn tài nguyên này.
+A single bottleneck in the manager reader, broker disk/network, or DB caps the entire job. Load balancing via eager consumers improves **how work is shared**, not those underlying resource limits.
 
-## 8. Đúng dữ liệu khi worker không còn sẵn sàng
+## 8. Data Correctness When Workers Become Unavailable
 
-### 8.1. Message có thể được giao lại
+### 8.1. Messages Can Be Redelivered
 
-Broker thường cung cấp cơ chế **at-least-once delivery** khi cấu hình persistence, transaction và redelivery phù hợp. Một request đã giao cho worker A có thể quay lại queue và được worker B nhận nếu A crash hoặc session rollback. Vì vậy, cần phân biệt:
+Brokers typically provide **at-least-once delivery** when configured with persistence, transactions, and redelivery. A request handed to Worker A can return to the queue and be picked up by Worker B if A crashes or rolls back its session. Thus, distinguish:
 
-- **Một consumer cho mỗi lần delivery:** thông thường chỉ một consumer nhận một instance message ở một lượt giao.
-- **Một chunk được xử lý đúng một lần về nghiệp vụ:** đây là mục tiêu *end-to-end* cần idempotency và xử lý transaction, không được JMS tự bảo đảm.
+- **One consumer per delivery attempt:** normally only one consumer receives a message instance on a given delivery.
+- **One business execution per chunk:** this is an *end-to-end* goal requiring idempotency and transactional design—not guaranteed automatically by JMS.
 
-Ví dụ failure window:
+Example failure window:
 
 ```text
-T0: Manager gửi ChunkRequest(C17)
-T1: Broker giao C17 cho worker A
-T2: A cập nhật DB và commit
-T3: A crash trước khi gửi reply / xác nhận JMS
-T4: Broker redeliver C17 cho worker B
-T5: B chạy lại C17, nhưng DB phải tránh hiệu ứng lặp
+T0: Manager sends ChunkRequest(C17)
+T1: Broker delivers C17 to Worker A
+T2: A updates DB and commits
+T3: A crashes before sending reply / JMS ack
+T4: Broker redelivers C17 to Worker B
+T5: B reruns C17, so the DB must prevent duplicate effects
 ```
 
-Trong trường hợp này, load balancing tự động đưa việc sang một worker còn sống. Tuy nhiên, nó cũng có thể **chuyển một request đã tạo side effect**. Với thao tác không idempotent như `balance = balance + amount`, hai lần xử lý có thể làm sai tiền. Phải dùng operation key bền vững, unique constraint hoặc bảng ledger/inbox để bảo vệ transaction nghiệp vụ.
+Here, load balancing automatically shifts work to a healthy worker. Yet it can also **re-route a request that already produced side effects**. With non-idempotent logic like `balance = balance + amount`, running twice corrupts balances. Use durable operation keys, unique constraints, or ledger/inbox tables to protect business transactions.
 
-### 8.2. Những ranh giới transaction cần phân biệt
+### 8.2. Transaction Boundaries to Keep Distinct
 
-| Ranh giới | Điều được bảo đảm nếu cấu hình đúng | Khoảng trống còn lại |
+| Boundary | Guaranteed When Configured Properly | Remaining Gap |
 | --- | --- | --- |
-| DB transaction của worker | Các SQL trong cùng transaction commit/rollback cùng nhau | Không tự gộp với JMS ACK hoặc JMS reply |
-| JMS listener transaction/ACK | Khi handler lỗi và exception được truyền đúng, broker có thể rollback/redeliver | Không chứng minh DB chưa commit |
-| Manager `JobRepository` | Lưu trạng thái job/step và checkpoint reader | Không phản ánh tuyệt đối side effect ngoài DB |
-| Reply correlation | Manager nhận biết request/response tương ứng | Không tự bảo vệ reply bị ACK trước khi lưu bền |
+| Worker DB transaction | SQL statements in the same transaction commit/roll back together | Does not automatically include JMS ACK or JMS reply |
+| JMS listener transaction/ACK | When handler fails and exception propagates, broker can roll back/redeliver | Does not prove the DB did not commit |
+| Manager `JobRepository` | Persists job/step state and reader checkpoints | Does not strictly reflect external non-DB side effects |
+| Reply correlation | Manager matches requests and responses | Does not protect a reply ACKed before durable persistence |
 
-Với Spring Integration message-driven adapter, nếu lỗi bị error flow “nuốt” rồi kết thúc thành công, JMS container có thể coi xử lý đã xong và ACK/commit delivery. Cần kiểm tra cách exception propagation, transaction và error channel được nối trong ứng dụng thực tế.
+With a Spring Integration message-driven adapter, if an error flow "swallows" an exception and finishes normally, the JMS container may treat processing as successful and ACK/commit the delivery. Verify exception propagation, transactions, and error-channel wiring in your actual application.
 
-### 8.3. Idempotency theo **công việc logic**
+### 8.3. Idempotency by **Logical Work Unit**
 
-Giả sử item là `(orderId, action)` và worker thu phí. Một cách thiết kế an toàn là xác định operation key cố định, chẳng hạn `(batchRunId, orderId, action)`:
+Suppose each item is `(orderId, action)` and workers assess a fee. A safe design defines a deterministic operation key such as `(batchRunId, orderId, action)`:
 
 ```sql
--- Ví dụ dữ liệu đối soát nghiệp vụ, không phụ thuộc ID JMS.
+-- Example business reconciliation table, independent of JMS message IDs.
 CREATE TABLE processed_operation (
     batch_run_id VARCHAR(100) NOT NULL,
     order_id BIGINT NOT NULL,
@@ -489,80 +489,80 @@ CREATE TABLE processed_operation (
 );
 ```
 
-Trong cùng một DB transaction, worker thử ghi operation key và áp dụng nghiệp vụ khi key chưa tồn tại. Nếu key đã được commit, bản replay nhận diện công việc đã hoàn thành, không thực hiện tác dụng lần hai. Cần lựa chọn cú pháp insert-if-absent theo loại database, xử lý cạnh tranh ghi cùng key và đảm bảo lưu marker **cùng transaction với thay đổi nghiệp vụ**.
+Inside a single DB transaction, the worker attempts to insert the operation key and applies the business change only if the key did not exist. If the key is already committed, a replay recognizes the work as done and skips duplicate side effects. Choose database-appropriate insert-if-absent syntax, handle concurrent insert races on the same key, and ensure the marker is persisted **in the same transaction as the business mutation**.
 
-**Không dùng `JMSMessageID` làm operation key duy nhất**: manager có thể dựng lại request sau restart, khiến một việc logic có ID vận chuyển khác. Với hệ thống gọi API bên ngoài, dùng thêm idempotency key tại API và reconciliation; transaction DB không tự rollback hệ thống ngoài.
+**Never use `JMSMessageID` as the sole operation key**: the manager can reconstruct requests after a restart, giving the same logical work a new transport ID. When calling external APIs, also use API idempotency keys and reconciliation; DB transactions do not roll back external systems.
 
-### 8.4. Reply đến muộn, mất hoặc bị nhận nhầm
+### 8.4. Late, Lost, or Misrouted Replies
 
-Manager có thể đã gửi chunk và đang chờ reply. Nếu worker commit DB rồi reply bị mất, manager không biết chắc xử lý đã hoàn thành; việc gửi lại request có thể làm lặp side effect. Các vấn đề cần giải quyết:
+The manager may have dispatched a chunk and be awaiting its reply. If the worker commits to the DB and the reply is lost, the manager cannot know for sure the work succeeded; re-sending the request risks repeating side effects. Issues to address:
 
-- **Durable reply path:** một `QueueChannel` RAM có thể mất reply khi JVM crash sau khi adapter đã ACK JMS message. Cân nhắc channel có store bền hoặc thiết kế ACK/recovery đã được thử nghiệm.
-- **Correlation:** bảo toàn header và identity của `ChunkRequest`/`ChunkResponse` qua adapter. Nếu có nhiều manager đồng thời, reply queue phải được route/selector đến đúng job/run.
-- **Timeout:** thời gian chờ đủ dài cho chunk chậm nhưng hữu hạn để job phát hiện lỗi. Timeout **không chứng minh** worker chưa commit.
-- **Stale reply/request:** sau restart cùng `JobInstance`, cần xử lý các message cũ còn trong broker, tránh trộn với job mới.
+- **Durable reply path:** an in-memory `QueueChannel` can lose replies if the JVM crashes after the adapter ACKs the JMS message. Consider persistently backed channels or tested ACK/recovery designs.
+- **Correlation:** preserve `ChunkRequest`/`ChunkResponse` headers and identities across adapters. With multiple concurrent managers, route/select replies strictly to the owning job/run.
+- **Timeout:** wait long enough for slow chunks yet stay bounded so jobs detect failures. Timeouts **do not prove** the worker never committed.
+- **Stale replies/requests:** after restarting the same `JobInstance`, handle leftover messages in the broker so they do not mix with the new run.
 
-### 8.5. Restart khi nguồn dữ liệu biến động
+### 8.5. Restarting When Source Data Mutates
 
-Manager vẫn là nơi đọc đầu vào. Khi restart cùng `JobInstance`, phải giữ thứ tự reader và tập input theo một quy ước ổn định, ví dụ snapshot/watermark hoặc batch manifest. Nếu query nguồn là `WHERE status = 'NEW'`, trong khi các worker đổi status, kết quả reader có thể thay đổi giữa các lần đọc và restart.
+The manager still owns input reading. When restarting the same `JobInstance`, preserve reader ordering and input boundaries using a stable convention such as a snapshot, watermark, or batch manifest. If the source query uses `WHERE status = 'NEW'` while workers mutate `status`, reader results can shift between reads and restarts.
 
-Hãy sử dụng checkpoint qua `ItemStream`/`ExecutionContext` phù hợp, lưu identifying job parameters, và đối soát bản ghi đích. Khả năng tự phân phối lại chunk cho eager consumers không thay thế hợp đồng restart của manager.
+Use proper checkpointing via `ItemStream`/`ExecutionContext`, keep identifying job parameters consistent, and reconcile target records. Dynamic chunk redistribution to eager consumers does not replace the manager's restart contract.
 
-## 9. Kiểm thử load balancing bằng bằng chứng
+## 9. Testing Load Balancing with Evidence
 
-### 9.1. Kịch bản happy path có chênh lệch tốc độ
+### 9.1. Happy-Path Scenario with Speed Skew
 
-Chuẩn bị 1.200 item nguồn với `chunkSize = 100`, tức khoảng 12 request. Chạy ba worker cùng request queue. Trong môi trường thử nghiệm, giả lập độ trễ theo worker:
+Prepare 1,200 source items with `chunkSize = 100` (roughly 12 requests). Run three workers on the same request queue. In a test environment, inject simulated per-worker latency:
 
-| Worker | Độ trễ giả lập / chunk | Vai trò bài thử |
+| Worker | Simulated Delay / Chunk | Test Role |
 | --- | --- | --- |
-| A | 100 ms | Consumer nhanh |
-| B | 250 ms | Consumer trung bình |
-| C | 600 ms | Consumer chậm |
+| A | 100 ms | Fast consumer |
+| B | 250 ms | Medium consumer |
+| C | 600 ms | Slow consumer |
 
-Kỳ vọng:
+Expectations:
 
-1. Mọi worker đã đăng ký consumer và request được gửi lên **một work queue**, không phải ba queue riêng.
-2. Tổng số ID hợp lệ được xử lý đúng; không bỏ sót, không nhân đôi hiệu ứng nghiệp vụ.
-3. A **có xu hướng** nhận nhiều chunk hơn C khi broker không giữ request quá nhiều ở consumer chậm.
-4. Thứ tự hoàn thành reply có thể khác thứ tự manager gửi; manager vẫn phải tổng hợp đúng kết quả.
-5. Nếu chạy nhiều lần, phân phối chính xác giữa A/B/C có thể khác; **không assert một lịch cố định**.
+1. Every worker registers a consumer and requests go through **one work queue**, not three separate queues.
+2. All valid input IDs are processed accurately; none dropped, no duplicate business effects.
+3. Worker A **tends** to process more chunks than C when the broker does not buffer too many requests on slow consumers.
+4. Reply completion order may differ from dispatch order; the manager must still aggregate results accurately.
+5. Across repeated runs, exact A/B/C counts may vary; **do not assert a fixed ratio**.
 
-Đo `workerId`, `chunkSequence`, `requestAcceptedAt`, `processingStartedAt`, `committedAt` và `replyPublishedAt`. Khi ghi audit, phân biệt thời gian broker giao message với thời gian worker thật sự bắt đầu xử lý.
+Record `workerId`, `chunkSequence`, `requestAcceptedAt`, `processingStartedAt`, `committedAt`, and `replyPublishedAt`. In audit logs, distinguish broker delivery time from when the worker actually begins processing.
 
-### 9.2. So sánh tác động của prefetch
+### 9.2. Comparing the Impact of Prefetch
 
-Giữ nguyên 1.200 item, ba worker và chunk size. Thử hai cấu hình broker phù hợp công nghệ đang dùng: prefetch/consumer credit thấp và mức mặc định. Nếu dùng Artemis, `consumerWindowSize` là theo **byte**, nên cần kiểm tra dung lượng message thực, không suy một request = một đơn vị window.
+Keep the same 1,200 items, three workers, and chunk size. Test two broker settings suited to your middleware: low prefetch/consumer credit vs. default. On Artemis, `consumerWindowSize` is in **bytes**, so check actual message sizes rather than assuming one request equals one window unit.
 
-So sánh:
+Compare:
 
-- Số request do từng worker **hoàn tất**;
-- Số message **dispatched nhưng chưa ACK** tại mỗi worker;
-- Tỉ lệ worker A rảnh trong khi C đang giữ nhiều request;
-- Tổng thời gian hoàn thành job và p95 chunk latency.
+- Requests **completed** by each worker;
+- Messages **dispatched but unacked** per worker;
+- Fraction of time Worker A sits idle while Worker C holds buffered requests;
+- Total job runtime and p95 chunk latency.
 
-Cấu hình ít buffer thường giúp phân phối linh hoạt hơn khi worker có tốc độ lệch lớn, nhưng có thể giảm throughput nếu chunk quá nhỏ và round-trip broker cao. Chọn theo kết quả đo, không theo lý thuyết đơn lẻ.
+Low-buffering settings typically improve flexibility when worker speeds diverge sharply, though they can lower throughput when chunks are tiny and broker round-trips are expensive. Decide from measured results rather than theory alone.
 
-### 9.3. Thêm và bớt worker lúc đang chạy
+### 9.3. Adding and Removing Workers Live
 
-Khởi động manager cùng một worker, cho queue tích lũy backlog. Sau đó khởi động worker thứ hai **cùng request queue**. Kiểm tra worker mới nhận việc đang chờ và throughput thay đổi ra sao.
+Start the manager with one worker and let the queue build a backlog. Then start a second worker on **the same request queue**. Verify the new worker picks up queued work and observe how throughput changes.
 
-Dừng có kiểm soát worker A khi nó đang rảnh; worker B tiếp tục nhận các request mới. Trong một thử nghiệm riêng, làm A crash **khi request chưa ACK**, xác nhận broker redelivery hoặc DLQ đúng chính sách và không tạo side effect trùng. Không “xóa message thủ công” để tạo hiệu ứng cân bằng tải vì có thể làm mất công việc.
+Gracefully stop Worker A while idle; Worker B continues picking up new requests. In a separate test, crash Worker A **with unacknowledged requests**, verifying broker redelivery or DLQ behavior follows policy with zero duplicate side effects. Never "manually delete messages" to fake load balancing, as that loses work.
 
-### 9.4. Gây nghẽn downstream
+### 9.4. Inducing Downstream Congestion
 
-Giới hạn DB connection pool hoặc tăng latency truy vấn trong môi trường thử nghiệm. Quan sát nếu:
+Constrain the DB connection pool or inject query latency in test. Observe whether:
 
-- Có nhiều consumer nhưng `item/s` không tăng, `connection wait` tăng mạnh.
-- Manager `pending requests` chạm `throttleLimit` và phát chậm lại.
-- Broker queue depth hoặc số message unacked tăng.
-- Một số chunk vượt timeout/retry; DLQ phải được xử lý rõ ràng.
+- Adding consumers fails to raise `item/s` while `connection wait` climbs sharply.
+- Manager `pending requests` hits `throttleLimit` and slows dispatch.
+- Broker queue depth or unacked counts rise.
+- Some chunks hit timeouts/retries; DLQ handling operates cleanly.
 
-Từ đó có thể xác định nghẽn ở DB/downstream thay vì nghĩ rằng eager consumers không hoạt động.
+This confirms the bottleneck lies in the DB/downstream rather than assuming eager consumers stopped working.
 
-### 9.5. Kiểm tra metadata và đối soát
+### 9.5. Checking Metadata and Reconciling
 
-Với schema metadata Spring Batch tiêu chuẩn:
+With the standard Spring Batch metadata schema:
 
 ```sql
 SELECT STEP_NAME, STATUS, READ_COUNT, WRITE_COUNT,
@@ -572,46 +572,46 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME;
 ```
 
-Metadata cho biết tổng quan manager step, nhưng thông thường **không có một worker `StepExecution` độc lập cho mỗi chunk** như remote partitioning. `WRITE_COUNT` của manager có thể được tổng hợp từ contribution của worker. Do đó, cần kết hợp log/metrics theo worker và đối soát số bản ghi đích duy nhất, operation ledger, số lần redelivery và DLQ.
+Metadata summarizes the manager step, yet there is typically **no independent worker `StepExecution` per chunk** as in remote partitioning. The manager's `WRITE_COUNT` can be aggregated from worker contributions. Therefore, combine per-worker logs/metrics with reconciliation against distinct target records, operation ledgers, redelivery counts, and DLQ counts.
 
-## 10. Lỗi vận hành thường gặp
+## 10. Common Operational Failures
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Investigation and Fix |
 | --- | --- | --- |
-| Worker nhanh rảnh, worker chậm giữ nhiều request | Prefetch/credit hoặc dispatch buffer quá cao | Đo dispatched/unacked, thử giảm prefetch và so throughput |
-| Queue có message nhưng một worker không nhận | Listener đã stop, lỗi kết nối/auth, không subscribe đúng destination | Kiểm tra consumer registration, container health, ACL, log |
-| Có nhiều worker nhưng job vẫn chậm | Manager reader, `throttleLimit`, broker hoặc DB là bottleneck | Đo từng chặng, tăng đúng thành phần bị giới hạn |
-| Tăng số consumer khiến DB lỗi | Pool thiếu connection, lock wait/deadlock tăng | Giảm concurrency, kiểm tra transaction và tối ưu SQL |
-| Chunk xử lý lặp sau worker crash | JMS redelivery sau DB commit, writer không idempotent | Operation key, unique constraint, ledger và reconciliation |
-| Queue không cạn vì một message lặp | Poison payload, retry không giới hạn | Redelivery/backoff có trần và DLQ có cảnh báo |
-| Manager chờ mãi dù worker báo thành công | Reply sai queue, bị ACK trước khi manager poll, correlation mất hoặc trễ | Kiểm tra reply routing/durability, header mapper, timeout |
-| Mỗi worker nhận cùng một chunk | Dùng topic/pub-sub hoặc fan-out thay work queue | Dùng queue có competing consumers cho request |
-| Chạy lại job gây thiếu/trùng dữ liệu | Input/thứ tự reader thay đổi, request cũ còn trong broker, side effect không idempotent | Snapshot nguồn, identifying parameters, restart/replay và audit |
-| Message deserialize thất bại | Item class/schema/serializer lệch giữa manager và worker | Dùng codec/schema có version, allowlist kiểu dữ liệu và kiểm thử deploy |
+| Fast worker idle, slow worker holds requests | Prefetch/credit or dispatch buffer too high | Check dispatched/unacked counts, test lower prefetch, compare throughput |
+| Queue has messages yet one worker receives none | Stopped listener, auth/network error, wrong destination subscription | Check consumer registration, container health, ACLs, logs |
+| Many workers yet job stays slow | Manager reader, `throttleLimit`, broker, or DB is the bottleneck | Measure stage by stage, scale the constrained component |
+| Adding consumers causes DB errors | Pool out of connections, lock waits/deadlocks climbing | Lower concurrency, inspect transactions, optimize SQL |
+| Chunk processed twice after worker crash | JMS redelivery after DB commit with non-idempotent writer | Enforce operation keys, unique constraints, ledger, reconciliation |
+| Queue never drains due to one looping message | Poison payload, unbounded retries | Cap redelivery/backoff and route to alerted DLQ |
+| Manager waits forever though workers report success | Reply sent to wrong queue, ACKed before poll, lost/delayed correlation | Inspect reply routing/durability, header mapper, timeouts |
+| Every worker receives the same chunk | Using topic/pub-sub or fan-out instead of a work queue | Use a queue with competing consumers for requests |
+| Rerunning job misses or duplicates data | Changing reader input/order, stale broker messages, non-idempotent effects | Snapshot input, stabilize identifying parameters, test restart/replay and audit |
+| Message deserialization failure | Item class/schema/serializer mismatch between manager and worker | Use versioned codecs/schemas, type allowlists, and test deployments |
 
-## 11. Checklist production
+## 11. Production Checklist
 
-- [ ] Worker listener luôn sẵn sàng nhận công việc khi có khả năng; không dùng cơ chế phân công cứng cho từng worker.
-- [ ] Request đi qua **một logical queue có competing consumers**; mỗi delivery chỉ giao một consumer.
-- [ ] Đã phân biệt eager consumption với prefetch; broker/client buffer được đo và cấu hình theo workload.
-- [ ] Manager reader có tốc độ phù hợp, thứ tự ổn định và checkpoint cho restart.
-- [ ] `chunkSize` đủ nhỏ để phân tải nhưng không gây overhead message/transaction quá lớn.
-- [ ] `throttleLimit` và số consumer không tạo backlog hay tài nguyên chờ không kiểm soát.
-- [ ] Worker processor/writer an toàn khi chạy đồng thời, DB pool phù hợp concurrency.
-- [ ] JMS message/destination có persistence, redelivery/backoff, DLQ, TTL và hạn mức dung lượng phù hợp.
-- [ ] ACK, DB commit và reply có failure-window được kiểm tra khi worker/manager crash.
-- [ ] Side effect được bảo vệ bằng idempotency và đối soát; không coi “một consumer mỗi delivery” là exactly-once.
-- [ ] Reply được định tuyến đúng manager/run; channel và header correlation có recovery phù hợp.
-- [ ] Dashboard quan sát queue ready/unacked, consumer busy, throughput, p95 latency, redelivery, DB wait và `WRITE_COUNT`.
-- [ ] Đã thử thêm/bớt worker lúc chạy, prefetch thấp/cao, broker restart và replay.
+- [ ] Worker listeners stay ready to pull work whenever capable; no hardcoded per-worker static assignments.
+- [ ] Requests flow through **one logical queue with competing consumers**; each delivery goes to one consumer.
+- [ ] Eager consumption is distinguished from prefetch; broker/client buffers are measured and tuned to the workload.
+- [ ] Manager reader has adequate speed, deterministic order, and restart checkpointing.
+- [ ] `chunkSize` is small enough for load sharing without causing excessive message/transaction overhead.
+- [ ] `throttleLimit` and consumer count avoid unbounded backlogs or resource contention.
+- [ ] Worker processor/writer are concurrency-safe, and DB pool fits total concurrency.
+- [ ] JMS messages/destinations have proper persistence, redelivery/backoff, DLQ, TTL, and capacity quotas.
+- [ ] ACK, DB commit, and reply failure windows tested for both worker and manager crashes.
+- [ ] Side effects are guarded by idempotency and reconciliation; "one consumer per delivery" is never mistaken for exactly-once.
+- [ ] Replies route strictly to the owning manager/run; channels and correlation headers support recovery.
+- [ ] Dashboards monitor ready/unacked queues, busy consumers, throughput, p95 latency, redeliveries, DB wait, and `WRITE_COUNT`.
+- [ ] Live worker scale-out/in, low/high prefetch, broker restarts, and replays have been tested.
 
-## 12. Kết luận
+## 12. Conclusion
 
-**Load balancing qua eager consumers** là lợi ích quan trọng của Spring Batch Remote Chunking: manager chia item thành các chunk vừa phải, middleware giữ một hàng đợi công việc chung, và worker có khả năng xử lý nhận thêm chunk mà không cần phân công tĩnh. Eager consumers giúp tải dịch chuyển dần về phía worker xử lý nhanh, nhưng mức cân bằng thực tế còn phụ thuộc prefetch, consumer concurrency, kích thước chunk và tốc độ của manager/DB.
+**Load balancing via eager consumers** is a major benefit of Spring Batch Remote Chunking: the manager splits items into moderate chunks, middleware maintains a shared work queue, and available workers pull chunks without static pre-assignment. Eager consumers gradually shift load toward faster workers, yet actual balance still depends on prefetch, consumer concurrency, chunk size, and manager/DB speeds.
 
-Để mở rộng an toàn, hãy đo **throughput toàn job cùng độ trễ và các message unacked**, kiểm thử crash/redelivery và bảo vệ side effect bằng idempotency. Mục tiêu là xử lý đúng, phục hồi được và khai thác tài nguyên hiệu quả, chứ không phải bảo đảm mọi worker nhận đúng số chunk bằng nhau.
+To scale safely, measure **overall job throughput alongside latency and unacked messages**, test crashes/redeliveries, and protect side effects with idempotency. The goal is correctness, recoverability, and efficient resource utilization—not forcing every worker to process an identical chunk count.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring Batch 5.2 Reference — Scaling and Parallel Processing / Remote Chunking](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch 5.2 Reference — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/externalizing-execution.html).

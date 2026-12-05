@@ -1,44 +1,44 @@
-# Reader không an toàn khi dùng nhiều thread
+# Unsafe Readers Under Multiple Threads
 
-> **Chương:** An toàn luồng
+> **Chapter:** Thread Safety
 >
-> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán. Bài này tập trung vào việc bảo vệ luồng đọc, đo điểm nghẽn và giữ tính đúng đắn khi retry/restart.
+> **Module:** SPRING_BATCH_SCALING_OPERATIONS — Scaling Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing. This lesson focuses on protecting the read path, measuring bottlenecks, and preserving correctness across retries and restarts.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một `ItemReader` hoạt động đúng trong step tuần tự vẫn có thể đọc trùng, bỏ sót hoặc làm hỏng trạng thái khi nhiều thread cùng gọi `read()`.
-2. Phân biệt **an toàn luồng của reader**, **tính đúng đắn của checkpoint/restart** và **tính an toàn của toàn bộ pipeline**.
-3. Chọn giữa đọc tuần tự, khóa `read()` bằng `SynchronizedItemStreamReader`, tạo reader độc lập theo partition hoặc thay đổi kiến trúc xử lý.
-4. Thiết kế cách kiểm thử dữ liệu và đo throughput trước khi tăng số thread trong production.
+1. Explain why an `ItemReader` that works properly in a sequential step can duplicate, skip items, or corrupt state when multiple threads call `read()` concurrently.
+2. Distinguish between **reader thread safety**, **checkpoint/restart correctness**, and **end-to-end pipeline safety**.
+3. Choose among keeping reading sequential, locking `read()` with `SynchronizedItemStreamReader`, creating independent readers per partition, or redesigning the processing architecture.
+4. Design data verification tests and throughput measurements before increasing thread counts in production.
 
-## 1. Vấn đề xuất hiện khi nào?
+## 1. When Does the Problem Appear?
 
-Một chunk-oriented step thường thực hiện chu kỳ **read → process → write → commit**. Trong cấu hình tuần tự, chỉ một thread gọi `reader.read()` để lấy từng item. Khi gắn `TaskExecutor` vào cùng step, nhiều chunk có thể chạy đồng thời và nhiều thread có thể gọi **cùng một instance reader**.
+A chunk-oriented step typically executes the cycle **read → process → write → commit**. In a sequential configuration, only one thread calls `reader.read()` to fetch each item. When a `TaskExecutor` is attached to the same step, multiple chunks can run concurrently and multiple threads can call **the same reader instance**.
 
 ~~~mermaid
 flowchart TD
-    R["Một ItemReader dùng chung<br/>cursor / vị trí file / bộ đệm"]
+    R["Single shared ItemReader<br/>cursor / file position / buffer"]
     T1["Thread A<br/>read → process → write"]
     T2["Thread B<br/>read → process → write"]
     T3["Thread C<br/>read → process → write"]
     R --> T1
     R --> T2
     R --> T3
-    T1 --> DB[("Đích dữ liệu")]
+    T1 --> DB[("Target store")]
     T2 --> DB
     T3 --> DB
 ~~~
 
-Mũi tên từ reader sang ba thread biểu diễn việc **chia sẻ trạng thái**, không có nghĩa mỗi thread sở hữu một bản sao reader. Một số trạng thái có thể thay đổi trong lúc gọi `read()`: số dòng hiện tại, con trỏ JDBC, chỉ số trang, iterator, bộ đệm nội bộ, cờ kết thúc dữ liệu và trạng thái lưu vào `ExecutionContext`.
+The arrows from the reader to the three threads depict **state sharing**, not each thread owning a separate reader copy. Several pieces of state can mutate during `read()`: current line number, JDBC cursor, page index, iterator, internal buffer, end-of-data flag, and state stored in `ExecutionContext`.
 
-**Thread-safe** nghĩa là các lời gọi đồng thời không phá vỡ các bất biến của reader. Điều này phải được xác nhận từ tài liệu hoặc cơ chế đồng bộ hóa cụ thể của implementation; giao diện `ItemReader<T>` tự nó không đưa ra bảo đảm như vậy. Gắn `@StepScope` cũng **không** tạo một reader riêng cho từng thread của cùng `StepExecution`: scope này gắn với step, không phải thread.
+**Thread-safe** means concurrent calls do not break the reader's invariants. This must be confirmed from the documentation or the specific synchronization mechanism of the implementation; the `ItemReader<T>` interface itself provides no such guarantee. Adding `@StepScope` also **does not** create a separate reader per thread within the same `StepExecution`: that scope is bound to the step, not the thread.
 
-### Ví dụ race condition nhỏ
+### Small Race Condition Example
 
 ~~~java
-// Minh họa lỗi, không sử dụng trong production.
+// Bug illustration; do not use in production.
 final class UnsafeSequenceReader implements ItemReader<Long> {
     private long nextId = 1;
     private final long maxId = 1_000;
@@ -48,51 +48,51 @@ final class UnsafeSequenceReader implements ItemReader<Long> {
         if (nextId > maxId) {
             return null;
         }
-        return nextId++; // Đọc và tăng gồm nhiều thao tác, không nguyên tử.
+        return nextId++; // Read and increment is multi-step, not atomic.
     }
 }
 ~~~
 
-Nếu hai thread cùng thấy `nextId == 42` trước khi một bên ghi giá trị mới, cả hai có thể trả về `42`; một giá trị khác có thể bị bỏ qua. Việc đọc/ghi không được đồng bộ còn có vấn đề về khả năng nhìn thấy giá trị giữa các thread. Sửa `nextId` thành `AtomicLong` chỉ giải quyết một phần của ví dụ này; với reader có **nhiều biến trạng thái phụ thuộc nhau** (cursor, bộ đệm, trạng thái checkpoint), một biến atomic không bảo vệ được toàn bộ thao tác đọc.
+If two threads both observe `nextId == 42` before either writes the new value, both can return `42`; another value may be skipped. Unsynchronized reads and writes also suffer from cross-thread visibility issues. Changing `nextId` to `AtomicLong` only fixes part of this example; in a reader with **multiple interdependent state variables** (cursor, buffer, checkpoint state), a single atomic variable does not protect the full read operation.
 
-| Hiện tượng | Nguyên nhân thường gặp | Hậu quả |
+| Symptom | Common cause | Consequence |
 | --- | --- | --- |
-| Item được trả về hai lần | Hai lời gọi `read()` cùng quan sát/chỉnh sửa vị trí | Ghi trùng; đếm sai; vi phạm unique key |
-| Bỏ sót item | Vị trí đọc bị tăng hoặc cập nhật sai | Mất dữ liệu âm thầm |
-| Exception ngẫu nhiên | Cursor, stream hoặc iterator bị sử dụng chồng chéo | Job thất bại không ổn định |
-| Dữ liệu ghi ra khác thứ tự đầu vào | Chunk chạy và commit đồng thời | Không phù hợp nếu nghiệp vụ yêu cầu thứ tự |
-| Restart không khớp dữ liệu đã commit | Checkpoint biểu diễn vị trí đọc chung nhưng các chunk hoàn thành khác thứ tự | Đọc lại hoặc bỏ sót item sau sự cố |
+| Same item returned twice | Two `read()` calls observe/modify the position concurrently | Duplicate writes; wrong counts; unique key violations |
+| Skipped items | Read position incremented or updated inconsistently | Silent data loss |
+| Random exceptions | Cursor, stream, or iterator used concurrently | Intermittent job failures |
+| Written output differs from input order | Chunks run and commit concurrently | Unsuitable if business logic requires ordering |
+| Restart mismatches committed data | Checkpoint reflects shared read position while chunks finish out of order | Re-reading or skipping items after a failure |
 
-Các reader dạng cursor/stream như `FlatFileItemReader` và `JdbcCursorItemReader` có trạng thái nội bộ và không nên mặc nhiên coi là an toàn khi dùng chung giữa nhiều thread. Reader dạng paging hoặc reader tự viết cũng cần kiểm tra **đúng implementation và phiên bản Spring Batch đang dùng**; chữ “paging” không tự động đồng nghĩa với thread-safe.
+Cursor/stream-based readers such as `FlatFileItemReader` and `JdbcCursorItemReader` hold internal state and should not be assumed safe for sharing across multiple threads. Paging readers or custom readers also need to be checked against **the exact implementation and Spring Batch version in use**; the word "paging" does not automatically mean thread-safe.
 
-## 2. Vì sao chỉ khóa reader đôi khi vẫn chưa đủ?
+## 2. Why Locking the Reader Alone Is Sometimes Not Enough
 
-Để xem một step chạy song song có đúng hay không, phải xét ba lớp riêng biệt:
+To evaluate whether a parallelized step is correct, examine three separate layers:
 
-- **Đọc:** Hai lời gọi `read()` có đồng thời làm hỏng vị trí đọc, trả trùng hoặc mất item không?
-- **Xử lý/ghi:** `ItemProcessor`, `ItemWriter`, cache, collection và kết nối được chia sẻ có chịu được các lời gọi đồng thời không? Output có cần đúng thứ tự không?
-- **Transaction và restart:** Sau khi một chunk rollback hoặc tiến trình dừng đột ngột, lần chạy tiếp có thể tái xử lý item nào? Cách ghi có chống trùng và bảo toàn tính nhất quán không?
+- **Reading:** Can two concurrent `read()` calls corrupt the read position, return duplicates, or drop items?
+- **Processing/writing:** Can `ItemProcessor`, `ItemWriter`, caches, collections, and shared connections withstand concurrent calls? Must the output preserve order?
+- **Transactions and restarts:** After a chunk rolls back or a process stops abruptly, which items can be reprocessed on the next run? Does writing prevent duplicates and preserve consistency?
 
-Ví dụ, khóa `read()` có thể làm cho thread A đọc item 101 trước thread B đọc item 102, nhưng thread B có thể **commit 102 trước khi A commit 101**. Nếu A thất bại và checkpoint của reader đã tiến quá xa, chỉ nhìn vào vị trí đọc sẽ không thể kết luận an toàn rằng 101 đã ghi thành công. Đồng bộ lời gọi đọc không tự tạo ra thứ tự commit hay bảo đảm exactly-once đầu cuối.
+For example, locking `read()` ensures thread A reads item 101 before thread B reads item 102, yet thread B can **commit 102 before A commits 101**. If A fails and the reader checkpoint has already moved past it, looking solely at the read position cannot safely tell whether 101 was successfully written. Synchronizing read calls does not automatically establish commit order or end-to-end exactly-once guarantees.
 
-Trong Spring Batch, `ItemStream` có các hook `open`, `update` và `close`, còn `ExecutionContext` lưu trạng thái hỗ trợ restart. Với một reader chung, cả vòng đời reader lẫn việc cập nhật checkpoint phải được xem xét. Đặc biệt, **đừng bật lưu state rồi giả định checkpoint của một cursor chia sẻ có thể đại diện chính xác cho các chunk commit không theo thứ tự**.
+In Spring Batch, `ItemStream` provides `open`, `update`, and `close` hooks, while `ExecutionContext` stores state for restarts. With a shared reader, both reader lifecycle and checkpoint updates must be scrutinized. Specifically, **do not enable state saving and assume a shared cursor's checkpoint accurately represents chunks committing out of order**.
 
-## 3. Các phương án xử lý và giới hạn
+## 3. Options and Limitations
 
-| Phương án | Cách hoạt động | Khi nên chọn | Giới hạn chính |
+| Option | How it works | When to choose | Main limitation |
 | --- | --- | --- | --- |
-| **Giữ step tuần tự** | Một thread đọc, xử lý và ghi | Đọc là phần khó chia, workload chưa cần song song | Throughput bị giới hạn bởi một luồng |
-| **Khóa lời gọi đọc** | `SynchronizedItemStreamReader` tuần tự hóa `read()` trên một delegate | Reader khó thay thế, xử lý/ghi tốn thời gian hơn đọc | Đọc vẫn là điểm nghẽn; restart cần thiết kế riêng |
-| **Reader riêng theo partition** | Chia input thành các phần **không chồng lấn**; mỗi `StepExecution` mở reader riêng | Tệp độc lập, khoảng ID, tenant hoặc key-range rõ ràng | Cần partitioner, ranh giới dữ liệu ổn định và kiểm soát phân phối tải |
-| **Xử lý phân tán** | Remote partitioning hoặc remote chunking tùy bài toán | Một máy đã bão hòa CPU/I/O hoặc cần nhiều worker | Phức tạp hơn về truyền nhận, lỗi, retry, thứ tự và idempotency |
+| **Keep step sequential** | One thread reads, processes, and writes | Reading is hard to split, workload does not yet require parallelism | Throughput is bounded by a single thread |
+| **Lock read calls** | `SynchronizedItemStreamReader` serializes `read()` on a delegate | Reader is hard to replace, processing/writing takes much longer than reading | Reading remains a bottleneck; restarts require dedicated design |
+| **Separate reader per partition** | Split input into **non-overlapping** parts; each `StepExecution` opens its own reader | Independent files, clear ID ranges, tenants, or key ranges | Requires a partitioner, stable data boundaries, and load distribution control |
+| **Distributed processing** | Remote partitioning or remote chunking depending on the problem | One machine is CPU/I/O saturated or multiple workers are needed | Higher complexity for messaging, failures, retries, ordering, and idempotency |
 
-Không có phương án nào tối ưu cho mọi workload. Nếu phần lớn thời gian nằm trong truy vấn đọc tuần tự, thêm thread sau một reader có khóa thường không tăng nhiều throughput. Nếu thời gian nằm trong biến đổi CPU hoặc ghi I/O độc lập, nhiều chunk chạy song song có thể giúp ích ngay cả khi thao tác đọc được tuần tự hóa.
+No single option is optimal for every workload. If most time is spent in a sequential read query, adding threads behind a locked reader rarely increases throughput much. If time is spent in CPU transformation or independent I/O writes, running multiple chunks in parallel can still help even when reads are serialized.
 
-## 4. Cách bảo vệ một reader bằng SynchronizedItemStreamReader
+## 4. Protecting a Reader with `SynchronizedItemStreamReader`
 
-Spring Batch cung cấp `SynchronizedItemStreamReader` để đồng bộ các lời gọi `read()` tới một `ItemStreamReader` bên dưới. Nó hữu ích khi cần nhiều thread xử lý cùng một step nhưng reader gốc không an toàn.
+Spring Batch provides `SynchronizedItemStreamReader` to synchronize `read()` calls to an underlying `ItemStreamReader`. It is useful when multiple threads are needed in the same step but the underlying reader is not thread-safe.
 
-Ví dụ sau minh họa kiểu cấu hình của **Spring Batch 5.x**. File input có một bản ghi văn bản trên mỗi dòng; `processor` và `writer` là các bean riêng **đã được kiểm chứng thread-safe**. Đường dẫn và cấu hình transaction phải điều chỉnh theo ứng dụng thực tế.
+The example below illustrates a **Spring Batch 5.x** configuration style. The input file contains one text record per line; `processor` and `writer` are separate beans **already verified as thread-safe**. File paths and transaction settings must be adapted to the actual application.
 
 ~~~java
 @Configuration
@@ -105,7 +105,7 @@ class OrdersImportStepConfig {
                 .name("ordersFileReader")
                 .resource(resource)
                 .lineMapper((line, lineNumber) -> line)
-                // Không dùng checkpoint vị trí đọc chung cho các chunk song song.
+                // Do not share a read-position checkpoint across parallel chunks.
                 .saveState(false)
                 .build();
     }
@@ -148,23 +148,23 @@ class OrdersImportStepConfig {
 }
 ~~~
 
-Ở ví dụ này, `SynchronizedItemStreamReaderBuilder` tạo decorator chỉ để tuần tự hóa thao tác **read**. Việc `ThreadPoolTaskExecutor` có tối đa 4 thread không có nghĩa 4 thread được đọc file đồng thời. Các thread có thể xử lý và ghi các chunk khác nhau cùng lúc, tùy trạng thái executor và khả năng của writer.
+In this example, `SynchronizedItemStreamReaderBuilder` creates a decorator solely to serialize **read** operations. Having up to 4 threads in `ThreadPoolTaskExecutor` does not mean 4 threads read the file concurrently. Threads can process and write different chunks at the same time, depending on executor state and writer capabilities.
 
-**Cảnh báo restart quan trọng:** `saveState(false)` ngăn reader lưu checkpoint vị trí đọc trong `ExecutionContext`. Đây là lựa chọn có chủ đích cho ví dụ reader chung, **đổi lấy việc không thể dựa vào checkpoint của reader để tiếp tục chính xác từ dòng cuối cùng khi restart**. Chạy lại có thể đọc từ đầu; do đó đầu ra phải idempotent, có cơ chế loại trùng theo khóa nghiệp vụ, hoặc có kế hoạch làm sạch/khôi phục. Tài liệu của `SynchronizedItemStreamReader` cũng lưu ý tính restart có thể không phù hợp nếu việc xử lý lại một item gây vấn đề.
+**Important restart warning:** `saveState(false)` prevents the reader from saving its read-position checkpoint in `ExecutionContext`. This is a deliberate choice for the shared-reader example, **trading away the ability to rely on the reader checkpoint to resume from the exact last line on restart**. Re-running may read from the beginning; therefore, outputs must be idempotent, have business-key deduplication, or have a cleanup/recovery plan. The `SynchronizedItemStreamReader` documentation also notes that restartability may be unsuitable if reprocessing an item causes issues.
 
-Những điều decorator **không** giải quyết:
+What the decorator does **not** solve:
 
-- Không tự đồng bộ `ItemProcessor`, `ItemWriter`, shared cache hoặc logic ghi vào file chung.
-- Không đảm bảo thứ tự kết quả theo thứ tự dòng đầu vào.
-- Không tăng tốc khâu đọc vì các lời gọi `read()` vẫn đi qua một khóa.
-- Không biến checkpoint/transaction của nhiều chunk song song thành một giao dịch tổng thể.
-- Không thay thế retry, giới hạn số kết nối, giám sát lỗi hay chiến lược restart.
+- Does not automatically synchronize `ItemProcessor`, `ItemWriter`, shared caches, or shared file writing logic.
+- Does not guarantee output order matches input line order.
+- Does not speed up reading because `read()` calls still pass through a single lock.
+- Does not turn checkpoints/transactions across multiple parallel chunks into a single global transaction.
+- Does not replace retries, connection limits, error monitoring, or restart strategies.
 
-Nếu chỉ muốn an toàn với cách ghi hiện tại mà chưa có yêu cầu tăng throughput, **giữ step tuần tự** có thể là phương án chính xác và ít rủi ro nhất.
+If you simply need safety with your current writing flow without an immediate throughput requirement, **keeping the step sequential** may be the most accurate and lowest-risk option.
 
-## 5. Cách tốt hơn khi cần đọc song song: partitioning
+## 5. A Better Approach for Parallel Reading: Partitioning
 
-Khi nguồn dữ liệu có thể chia thành các phần độc lập, partitioning thường rõ ràng hơn việc chia sẻ một cursor. Một **manager step** tạo các `ExecutionContext` cho các partition. Mỗi **worker step** có `StepExecution` riêng, reader riêng và trạng thái checkpoint riêng.
+When the data source can be split into independent subsets, partitioning is usually cleaner than sharing a single cursor. A **manager step** creates `ExecutionContext` entries for the partitions. Each **worker step** gets its own `StepExecution`, its own reader, and its own checkpoint state.
 
 ~~~mermaid
 flowchart TB
@@ -172,12 +172,12 @@ flowchart TB
     P --> A["Partition A<br/>file-01.csv<br/>Reader A"]
     P --> B["Partition B<br/>file-02.csv<br/>Reader B"]
     P --> C["Partition C<br/>file-03.csv<br/>Reader C"]
-    A --> O[("Kho đích")]
+    A --> O[("Target store")]
     B --> O
     C --> O
 ~~~
 
-Giả sử partitioner gán đường dẫn từng file vào key `fileName` trong `stepExecutionContext`. Reader của worker có thể tạo theo ngữ cảnh partition như sau:
+Suppose the partitioner assigns each file path to the `fileName` key in `stepExecutionContext`. The worker reader can be built from the partition context as follows:
 
 ~~~java
 @Bean
@@ -189,84 +189,84 @@ FlatFileItemReader<String> partitionFileReader(
             .name("partitionFileReader")
             .resource(file)
             .lineMapper((line, lineNumber) -> line)
-            // Mỗi partition có ExecutionContext riêng để checkpoint.
+            // Each partition has its own ExecutionContext for checkpointing.
             .saveState(true)
             .build();
 }
 ~~~
 
-**Đây là ví dụ dùng trong worker step có partitioner**, không phải cách làm cho reader an toàn khi nhiều thread dùng chung một `StepExecution`. Mỗi partition phải nhận đúng một phần input và được thực thi một lần tại một thời điểm; số partition có thể lớn hơn số thread. Với input theo database, partitioner có thể chia theo ID range hoặc shard key, còn reader của mỗi partition lọc bằng điều kiện riêng như `WHERE id >= :minId AND id < :maxId`.
+**This example is for use in a worker step with a partitioner**, not a way to make a reader safe when multiple threads share one `StepExecution`. Each partition must receive a distinct input slice and execute once at a time; the number of partitions can exceed the number of threads. For database inputs, a partitioner can split by ID ranges or shard keys, and each partition's reader filters with its own predicate such as `WHERE id >= :minId AND id < :maxId`.
 
-Để partitioning thực sự đúng:
+For partitioning to be truly correct:
 
-1. **Không giao thoa:** Các khoảng hoặc tệp không chồng lấn, không bỏ vùng dữ liệu, và partition ID ổn định qua restart.
-2. **Nguồn nhất quán:** Nếu dữ liệu nguồn thay đổi trong lúc chạy, cân nhắc watermark, snapshot hoặc quy tắc chọn dữ liệu cố định; chỉ chia range không bảo vệ trước bản ghi mới/cập nhật.
-3. **Checkpoint độc lập:** Mỗi partition lưu vị trí theo `StepExecution` của chính nó; phải cấu hình tên reader/state và giới hạn số worker phù hợp.
-4. **Ghi an toàn:** Nếu nhiều partition ghi chung bảng, cần unique key, giao dịch, upsert/idempotency hợp lý; tránh khóa hàng/bảng gây nghẽn.
-5. **Retry/restart có chủ đích:** Lỗi ở partition nào cần được chạy lại theo trạng thái của partition đó. Thao tác ghi ra hệ thống ngoài transaction vẫn cần cơ chế chống ghi trùng.
+1. **Non-overlapping:** Ranges or files must not overlap, must not omit data regions, and partition IDs must remain stable across restarts.
+2. **Consistent source:** If source data changes while running, consider watermarks, snapshots, or fixed selection rules; range splits alone do not protect against new/updated records.
+3. **Independent checkpoints:** Each partition persists its position in its own `StepExecution`; configure reader/state names and worker concurrency limits appropriately.
+4. **Safe writes:** If multiple partitions write to the same table, proper unique keys, transactions, and upserts/idempotency are required; avoid row/table locks causing contention.
+5. **Intentional retry/restart:** Failures in a partition should retry using that partition's state. Writes to external systems outside transactions still require duplicate-prevention mechanisms.
 
-So với khóa reader dùng chung, partitioning có thể tăng song song **ngay ở khâu đọc**, đồng thời tạo ranh giới để quan sát và restart dễ kiểm soát hơn. Đổi lại, chi phí thiết kế partitioner và bảo đảm cân bằng tải cao hơn.
+Compared to locking a shared reader, partitioning can parallelize **the read phase itself**, while establishing clearer boundaries for observability and restarts. The trade-off is higher design cost for the partitioner and load balancing.
 
-## 6. Retry, restart và nguy cơ xử lý trùng
+## 6. Retry, Restart, and the Risk of Duplicate Processing
 
-Chỉ tiêu “không có exception khi tăng thread” chưa đủ để kết luận job đúng. Hãy phân biệt:
+"No exceptions when adding threads" is not enough to conclude a job is correct. Distinguish these cases:
 
-| Tình huống | Điều cần hiểu | Biện pháp |
+| Situation | What to understand | Mitigation |
 | --- | --- | --- |
-| Một chunk rollback | Một số item đã đọc nhưng chưa commit có thể được thử lại | Processor chịu được gọi lại; writer tương thích transaction |
-| Job dừng giữa chừng | Checkpoint reader và các chunk đã commit có thể lệch nhau trong step đa luồng | Ưu tiên partition + checkpoint riêng; với reader chia sẻ dùng chính sách replay/idempotency |
-| Gọi API ngoài hoặc gửi sự kiện | Tác dụng phụ có thể đã xảy ra dù transaction DB rollback | Idempotency key, outbox hoặc cơ chế xác nhận/dedup |
-| Job chạy lại sau khi `saveState(false)` | Reader có thể đi qua dữ liệu đã xử lý | Upsert, unique constraint, bảng staging hoặc cơ chế loại trùng |
-| Input thay đổi giữa hai lần chạy | Tập item trên lần restart khác với lần trước | Đóng băng tập dữ liệu theo batch ID, snapshot hoặc watermark |
+| A chunk rolls back | Some read but uncommitted items may be retried | Processor tolerates re-invocation; writer is transaction-compatible |
+| Job stops mid-run | Reader checkpoint and committed chunks can diverge in a multi-threaded step | Prefer partitioning + isolated checkpoints; for shared readers use replay/idempotency policies |
+| Calling external APIs or emitting events | Side effects may have occurred even if the DB transaction rolled back | Idempotency keys, outbox, or confirmation/dedup mechanisms |
+| Job restarts after `saveState(false)` | Reader may pass over already-processed data | Upsert, unique constraints, staging tables, or deduplication logic |
+| Input changes between runs | Item set on restart differs from the previous run | Freeze dataset by batch ID, snapshot, or watermark |
 
-Ví dụ, nếu khóa nghiệp vụ là `order_id`, đích có thể đặt unique constraint trên `(batch_id, order_id)` và thực hiện upsert hoặc ghi idempotent theo yêu cầu. Một unique constraint chỉ *phát hiện/chặn* trùng; phải xác định rõ khi nào coi trùng là thành công và khi nào là lỗi dữ liệu. Không nên hứa “exactly once” chỉ từ `synchronized`, `retry()` hoặc checkpoint.
+For example, if the business key is `order_id`, the destination can enforce a unique constraint on `(batch_id, order_id)` and perform upserts or idempotent writes as required. A unique constraint only *detects/blocks* duplicates; you must define when a duplicate counts as success versus a data error. Never promise "exactly once" solely from `synchronized`, `retry()`, or checkpoints.
 
-## 7. Kiểm thử và đo trước khi triển khai
+## 7. Testing and Measuring Before Deployment
 
-### 7.1. Kiểm tra tính đúng đắn
+### 7.1. Verifying Correctness
 
-Dùng tập input cố định có **ID duy nhất**, ví dụ 100.000 bản ghi; lưu số lượng và checksum kỳ vọng. Chạy baseline một thread, sau đó lặp lại với 2, 4, 8 thread trong cùng điều kiện và kiểm tra:
+Use a fixed input dataset with **unique IDs**, such as 100,000 records; record the expected count and checksum. Run a single-threaded baseline, then repeat with 2, 4, and 8 threads under identical conditions and check:
 
-- **Đủ:** Số ID nguồn hợp lệ bằng số ID đích kỳ vọng sau khi trừ các mục được lọc/skip có chủ đích.
-- **Không trùng:** Đếm theo khóa nghiệp vụ; so sánh số lượng bản ghi với số lượng ID distinct.
-- **Không sai nội dung:** So sánh checksum hoặc aggregate của các trường quan trọng, không chỉ `readCount`/`writeCount`.
-- **Đúng khi có lỗi:** Cố ý gây exception trong process/write, timeout nguồn, rollback chunk, rồi restart; kiểm tra không mất và không nhân đôi tác dụng phụ.
-- **Ổn định qua nhiều lần chạy:** Race condition có thể chỉ lộ dưới tải và lịch thread khác nhau. Lặp lại đủ nhiều vòng với dữ liệu và thời điểm lỗi khác nhau.
+- **Completeness:** Valid source IDs match expected target IDs after subtracting intentionally filtered/skipped items.
+- **No duplicates:** Group/count by business key; compare total records against distinct IDs.
+- **No content corruption:** Compare checksums or aggregates of critical fields, not just `readCount`/`writeCount`.
+- **Correctness on failure:** Deliberately inject exceptions in process/write, source timeouts, and chunk rollbacks, then restart; verify no lost items and no duplicated side effects.
+- **Stability across multiple runs:** Race conditions may appear only under specific loads and thread schedules. Repeat enough iterations with varied data and failure timing.
 
-Các chỉ số Spring Batch như `readCount`, `writeCount`, `filterCount`, `readSkipCount`, `processSkipCount`, `writeSkipCount`, `commitCount` và `rollbackCount` hỗ trợ chẩn đoán, nhưng **không thay thế** đối soát đầu vào–đầu ra. `readCount` và `writeCount` có thể khác nhau hợp lệ khi có filter/skip.
+Spring Batch metrics such as `readCount`, `writeCount`, `filterCount`, `readSkipCount`, `processSkipCount`, `writeSkipCount`, `commitCount`, and `rollbackCount` aid diagnostics, but **do not replace** input–output reconciliation. `readCount` and `writeCount` can legitimately differ when filters or skips occur.
 
-### 7.2. Tìm điểm nghẽn thay vì tăng thread theo cảm giác
+### 7.2. Finding Bottlenecks Instead of Guessing Thread Counts
 
-Quan sát tổng thời gian job, items/giây, p95 thời gian đọc/ghi, CPU, thời gian chờ DB, mức sử dụng connection pool, I/O disk/network, độ dài hàng đợi executor, lock contention và GC. Thử tăng concurrency từng nấc nhỏ.
+Observe total job time, items/sec, p95 read/write time, CPU, DB wait time, connection pool utilization, disk/network I/O, executor queue depth, lock contention, and GC. Increase concurrency in small increments.
 
-| Kết quả đo | Khả năng xảy ra | Hướng điều chỉnh |
+| Measurement result | Likely cause | Adjustment direction |
 | --- | --- | --- |
-| Throughput gần như đứng yên, thread đợi quanh `read()` | Reader có khóa là điểm nghẽn | Cân nhắc partitioning hoặc tối ưu nguồn đọc |
-| CPU bão hòa và throughput tăng chậm | Processor dùng nhiều CPU | Giới hạn thread theo số lõi và chi phí GC |
-| Connection pool cạn, query đợi lâu | Writer/reader đồng thời vượt khả năng DB | Chỉnh pool, batch size, index và concurrency có kiểm soát |
-| Rollback/lock timeout tăng | Các chunk tranh chấp tài nguyên ghi | Giảm vùng dữ liệu giao thoa, sắp xếp khóa, phân vùng đích |
-| Bộ nhớ tăng mạnh | Nhiều chunk lớn, queue lớn hoặc processor giữ dữ liệu | Giảm chunk size, queue capacity, dữ liệu giữ trong RAM |
+| Throughput nearly flat, threads waiting around `read()` | Locked reader is the bottleneck | Consider partitioning or optimizing the read source |
+| CPU saturated and throughput grows slowly | CPU-heavy processor | Cap threads based on core count and GC cost |
+| Connection pool exhausted, queries wait long | Concurrent writers/readers exceed DB capacity | Tune pool, batch size, indexes, and controlled concurrency |
+| Rollbacks/lock timeouts increase | Chunks contend on write targets | Reduce overlapping data ranges, order keys, partition target |
+| Memory rises sharply | Too many large chunks, large queues, or processor retaining data | Reduce chunk size, queue capacity, and in-memory data |
 
-Một phép thử đơn giản là cố định dataset, database, chunk size và hạ tầng; chỉ thay đổi số thread `1 → 2 → 4 → 8`, ghi lại thông lượng và lỗi. Khi thay đổi nhiều tham số cùng lúc, rất khó biết yếu tố nào tạo ra cải thiện hoặc suy giảm.
+A simple experiment is holding dataset, database, chunk size, and infrastructure fixed, changing only thread count `1 → 2 → 4 → 8`, and recording throughput and errors. Changing multiple parameters at once makes it very hard to tell which factor caused an improvement or regression.
 
-## 8. Quy trình ra quyết định cho một hệ thống thực tế
+## 8. Decision Workflow for a Real System
 
-**Bài toán:** Import nhiều triệu đơn hàng từ file, làm giàu dữ liệu qua CPU, ghi vào database. Người vận hành muốn rút ngắn thời gian chạy hằng đêm nhưng vẫn restart được sau sự cố.
+**Problem:** Import millions of orders from files, enrich them with CPU-intensive work, and write to a database. Operations wants to shorten the nightly runtime while remaining restartable after failures.
 
-1. **Đo baseline tuần tự.** Tách thời gian read, process và write; kiểm tra dữ liệu đầu ra và khả năng chạy lại. Nếu phần đọc chỉ chiếm tỷ lệ nhỏ, còn CPU process chiếm đa số, khóa `read()` có thể là bước thử ngắn hạn hợp lý.
-2. **Kiểm tra implementation từng component.** Reader file đang chia sẻ cursor; processor cần tránh mutable shared state; writer phải hỗ trợ ghi đồng thời và transaction. `@StepScope` trong một multi-threaded step không tự cấp reader riêng theo thread.
-3. **Thử đồng bộ reader ở môi trường kiểm thử.** Bọc bằng `SynchronizedItemStreamReader`, cấu hình thread pool hữu hạn và viết rõ chính sách replay khi reader không lưu state. Kiểm tra độ đúng và hiệu năng.
-4. **Nếu cần đọc song song hoặc restart chính xác hơn, chia file/ID range.** Mỗi partition tạo reader và checkpoint riêng; ràng buộc unique key cho đầu ra và thử restart từng partition.
-5. **Vận hành theo số đo.** Theo dõi tiến độ theo partition, thời gian chờ DB, số rollback và tính đầy đủ dữ liệu; giới hạn concurrency theo tài nguyên thực chứ không theo số thread tối đa có thể tạo.
+1. **Measure a sequential baseline.** Separate read, process, and write times; verify output data and restartability. If reading takes a small fraction while CPU processing dominates, locking `read()` can be a reasonable short-term experiment.
+2. **Audit each component's implementation.** The file reader shares a cursor; the processor must avoid mutable shared state; the writer must support concurrent writes and transactions. `@StepScope` in a multi-threaded step does not grant a separate reader per thread.
+3. **Test reader synchronization in a staging/test environment.** Wrap with `SynchronizedItemStreamReader`, configure a bounded thread pool, and document the replay policy when the reader does not save state. Verify correctness and performance.
+4. **If parallel reading or precise restartability is needed, split by file/ID range.** Each partition creates its own reader and checkpoint; enforce unique keys on output and test restarting individual partitions.
+5. **Operate by measurements.** Monitor per-partition progress, DB wait times, rollback counts, and data completeness; cap concurrency according to real resources rather than maximum creatable threads.
 
-**Câu hỏi tự kiểm tra:** Một `FlatFileItemReader` có `@StepScope` đang được dùng trong step gắn `TaskExecutor` 8 thread. Kết quả ghi đôi khi bị trùng; sau restart có dòng bị thiếu. Vì sao `@StepScope` không giải quyết vấn đề? Nếu bắt buộc xử lý đúng và restart được theo vị trí đọc, bạn sẽ ưu tiên reader có khóa hay partitioning theo file, và những điều kiện nào cần đảm bảo?
+**Self-check question:** A `FlatFileItemReader` annotated with `@StepScope` is used in a step attached to an 8-thread `TaskExecutor`. Output writes occasionally contain duplicates; after restart, some lines are missing. Why did `@StepScope` not solve the problem? If you must process accurately and remain restartable from the read position, would you prefer a locked reader or file-based partitioning, and what conditions must be guaranteed?
 
-**Đáp án định hướng:** Tám thread của **cùng** `StepExecution` vẫn dùng chung reader step-scoped. Reader có khóa có thể xử lý race trong `read()` nhưng không tự giải quyết thứ tự commit/checkpoint. Với tệp tách được, partitioning dùng reader và `ExecutionContext` riêng theo file thường phù hợp hơn, miễn là không chồng lấn input và ghi idempotent.
+**Guidance answer:** All eight threads in the **same** `StepExecution` still share the step-scoped reader. A locked reader can prevent races inside `read()` but does not automatically resolve commit/checkpoint ordering. When files can be split, partitioning with separate per-file readers and `ExecutionContext`s is usually better, provided inputs do not overlap and writes are idempotent.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): các mô hình multi-threaded step, parallel steps và partitioning.
-- [Spring Batch API — SynchronizedItemStreamReader](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/support/SynchronizedItemStreamReader.html): phạm vi đồng bộ hóa và lưu ý về restart.
-- [Spring Batch Reference — ItemReader and ItemWriter](https://docs.spring.io/spring-batch/reference/readers-and-writers/item-reader-writer-implementations.html): reader implementation, cấu hình state và hành vi đọc.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, parallel steps, and partitioning models.
+- [Spring Batch API — SynchronizedItemStreamReader](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/support/SynchronizedItemStreamReader.html): synchronization scope and restartability caveats.
+- [Spring Batch Reference — ItemReader and ItemWriter](https://docs.spring.io/spring-batch/reference/readers-and-writers/item-reader-writer-implementations.html): reader implementations, state configuration, and read behavior.
 
-> **Ghi nhớ:** “Đọc được đồng thời” và “khôi phục đúng sau lỗi” là hai bài toán khác nhau. Khi mở rộng Spring Batch, hãy đo bottleneck, bảo vệ shared state, tách checkpoint theo partition nếu có thể và đối soát dữ liệu cả sau khi retry/restart.
+> **Takeaway:** "Reading concurrently" and "recovering accurately after failure" are two distinct problems. When scaling Spring Batch, measure bottlenecks, protect shared state, isolate checkpoints per partition when possible, and reconcile data even after retries and restarts.

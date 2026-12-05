@@ -1,14 +1,14 @@
-# Serialize resource model
+# Serializing resource models
 
-Trong Spring HATEOAS, các lớp RepresentationModel, EntityModel, CollectionModel và PagedModel là những đối tượng Java dùng để xây dựng representation có hypermedia. Khi controller trả một model, Spring không đơn giản chuyển mọi thuộc tính Java thành JSON theo hình dạng mặc định. Kết quả tuần tự hóa còn phụ thuộc vào media type mà client yêu cầu và Jackson module tương ứng được đăng ký trong ứng dụng.
+In Spring HATEOAS, `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel` are Java objects used to build representations with hypermedia. When a controller returns a model, Spring does not simply convert every Java property into JSON in a default shape. The serialization result also depends on the media type requested by the client and the corresponding Jackson module registered in the application.
 
-Với HAL JSON, các Link được biểu diễn trong thuộc tính _links, nội dung collection có thể xuất hiện dưới _embedded, còn metadata phân trang được chuyển thành cấu trúc HAL tương ứng. Spring HATEOAS cung cấp serializer, deserializer và cấu hình tích hợp để thực hiện việc chuyển đổi đó. Nhờ vậy, controller có thể trả representation model mà không cần tự tạo JSON hoặc tự viết serializer cho Link.
+With HAL JSON, Links are represented in the `_links` property, collection contents can appear under `_embedded`, and pagination metadata is converted into the corresponding HAL structure. Spring HATEOAS provides serializers, deserializers, and built-in configuration to perform this conversion. As a result, controllers can return representation models without manually building JSON or writing custom serializers for `Link`.
 
-Bài học này giải thích luồng serialize resource model, vai trò của Jackson module và HTTP message converter, cách cấu hình HAL, cách Jackson xử lý các trường dữ liệu của model, cách kiểm thử response và cách xử lý khi cần ObjectMapper tùy chỉnh hoặc media type riêng.
+This lesson explains the resource model serialization flow, the role of the Jackson module and HTTP message converter, how to configure HAL, how Jackson handles model data fields, how to test responses, and how to handle cases requiring a custom `ObjectMapper` or a custom media type.
 
-## 1. Resource model là đối tượng Java, representation là dữ liệu gửi cho client
+## 1. Resource models are Java objects, representations are data sent to clients
 
-Một resource model là cấu trúc Java chứa dữ liệu và các liên kết hypermedia. Ví dụ:
+A resource model is a Java structure containing data and hypermedia links. For example:
 
 ~~~java
 import java.util.UUID;
@@ -41,12 +41,12 @@ public class EmployeeModel extends RepresentationModel<EmployeeModel> {
 }
 ~~~
 
-Model có hai nhóm thông tin:
+A model has two groups of information:
 
-- Dữ liệu nghiệp vụ mà client cần đọc, ví dụ id, name và department.
-- Link mà Spring HATEOAS quản lý qua RepresentationModel, ví dụ self, manager hoặc projects.
+- Business data that the client needs to read, such as id, name, and department.
+- Links managed by Spring HATEOAS via `RepresentationModel`, such as self, manager, or projects.
 
-Khi ứng dụng dùng HAL JSON, client có thể nhận response:
+When the application uses HAL JSON, the client may receive the response:
 
 ~~~json
 {
@@ -64,15 +64,15 @@ Khi ứng dụng dùng HAL JSON, client có thể nhận response:
 }
 ~~~
 
-Đây là representation HAL của model Java. Tên trường dữ liệu vẫn theo cấu hình Jackson, còn link được chuyển thành cấu trúc HAL do module hypermedia đảm nhiệm.
+This is the HAL representation of the Java model. Data field names still follow the Jackson configuration, while links are transformed into the HAL structure handled by the hypermedia module.
 
-Không nên nhầm resource model với entity của database. Model là hợp đồng representation mà API công bố. Nó có thể chứa DTO, dữ liệu tổng hợp và link, trong khi entity persistence có cấu trúc và quan hệ riêng.
+A resource model should not be confused with a database entity. The model is the representation contract published by the API. It can contain DTOs, aggregated data, and links, whereas a persistence entity has its own structure and relationships.
 
-## 2. Luồng serialize trong Spring MVC
+## 2. Serialization flow in Spring MVC
 
-Khi một controller trả representation model, Spring MVC chọn HttpMessageConverter phù hợp với kiểu dữ liệu và media type của response. Converter dùng Jackson để serialize object thành byte JSON. Với Spring WebFlux, vai trò tương ứng thuộc về encoder và HttpMessageWriter trong hệ thống codec reactive.
+When a controller returns a representation model, Spring MVC selects an `HttpMessageConverter` matching the data type and response media type. The converter uses Jackson to serialize the object into JSON bytes. With Spring WebFlux, the corresponding role belongs to the encoder and `HttpMessageWriter` in the reactive codec system.
 
-Luồng xử lý tổng quát:
+General processing flow:
 
 ~~~text
 Controller
@@ -84,46 +84,46 @@ RepresentationModel / EntityModel / CollectionModel
 Spring MVC return-value handling
     |
     v
-HttpMessageConverter phù hợp
+Matching HttpMessageConverter
     |
     v
 Jackson mapper + hypermedia module
     |
     v
-HAL JSON hoặc media type được chọn
+HAL JSON or selected media type
     |
     v
 HTTP response
 ~~~
 
-Có ba yếu tố quan trọng:
+There are three key factors:
 
-1. **Kiểu model:** Spring HATEOAS nhận diện RepresentationModel và các kiểu con như EntityModel, CollectionModel, PagedModel.
-2. **Media type:** header Accept của client và cấu hình produces của endpoint tham gia quyết định định dạng response.
-3. **Jackson configuration:** module hypermedia cung cấp serializer và mixin để chuyển model và Link sang cấu trúc của media type.
+1. **Model type:** Spring HATEOAS recognizes `RepresentationModel` and its subtypes such as `EntityModel`, `CollectionModel`, and `PagedModel`.
+2. **Media type:** the client's `Accept` header and the endpoint's `produces` configuration participate in determining the response format.
+3. **Jackson configuration:** the hypermedia module provides serializers and mixins to convert models and `Link` into the media type's structure.
 
-Nếu client gửi Accept: application/hal+json, ứng dụng có cấu hình HAL phù hợp có thể trả Content-Type: application/hal+json. Nếu client yêu cầu application/json thông thường, response có thể dùng cách serialize JSON mặc định tùy cấu hình và converter được đăng ký.
+If a client sends `Accept: application/hal+json`, an application with appropriate HAL configuration can return `Content-Type: application/hal+json`. If a client requests standard `application/json`, the response may use default JSON serialization depending on configuration and registered converters.
 
-## 3. Jackson module của Spring HATEOAS
+## 3. Spring HATEOAS Jackson module
 
-Jackson module là nơi đăng ký serializer, deserializer, mixin và các quy tắc chuyển đổi cho kiểu dữ liệu cụ thể. Spring HATEOAS cung cấp module dành cho hypermedia media type.
+A Jackson module is where serializers, deserializers, mixins, and conversion rules for specific data types are registered. Spring HATEOAS provides modules dedicated to hypermedia media types.
 
-Với HAL, module đảm nhiệm những việc như:
+For HAL, the module handles responsibilities such as:
 
-- Serialize Link thành object có href và các metadata liên quan.
-- Chuyển links của RepresentationModel thành thuộc tính _links.
-- Serialize nội dung EntityModel cùng các link của nó.
-- Chuyển nội dung CollectionModel thành collection representation và relation phù hợp dưới _embedded.
-- Xử lý các trường hợp nhiều link cùng relation, URI template và CURIE.
-- Hỗ trợ deserialize representation hypermedia khi client đọc response.
+- Serializing `Link` into an object with `href` and related metadata.
+- Converting `RepresentationModel` links into the `_links` property.
+- Serializing `EntityModel` content along with its links.
+- Converting `CollectionModel` content into a collection representation and appropriate relation under `_embedded`.
+- Handling cases with multiple links sharing a relation, URI templates, and CURIEs.
+- Supporting deserialization of hypermedia representations when a client reads a response.
 
-Trong API Spring HATEOAS hiện hành, lớp HAL module là HalJacksonModule trong package org.springframework.hateoas.mediatype.hal. Các phiên bản cũ hơn có thể dùng tên Jackson2HalModule. Package Jackson cũng thay đổi theo thế hệ Jackson: dòng Jackson 2 dùng com.fasterxml.jackson, trong khi dòng Jackson 3 dùng tools.jackson. Hãy đối chiếu phiên bản Spring HATEOAS và Jackson của dự án trước khi sao chép import hoặc tự đăng ký module.
+In the current Spring HATEOAS API, the HAL module class is `HalJacksonModule` in package `org.springframework.hateoas.mediatype.hal`. Older versions may use the name `Jackson2HalModule`. Jackson packages also changed across Jackson generations: the Jackson 2 line uses `com.fasterxml.jackson`, while the Jackson 3 line uses `tools.jackson`. Check the project's Spring HATEOAS and Jackson versions before copying imports or registering modules manually.
 
-Trong ứng dụng thông thường, không cần tự khởi tạo HAL module. Cấu hình hypermedia của Spring HATEOAS sẽ đăng ký các thành phần cần thiết cho media type được bật.
+In a typical application, there is no need to instantiate the HAL module manually. Spring HATEOAS hypermedia configuration registers the required components for the enabled media type.
 
-## 4. Bật hỗ trợ hypermedia để serialize model
+## 4. Enabling hypermedia support to serialize models
 
-Có thể bật HAL bằng EnableHypermediaSupport:
+HAL can be enabled using `EnableHypermediaSupport`:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -137,24 +137,24 @@ public class HypermediaConfiguration {
 }
 ~~~
 
-Cấu hình này yêu cầu Spring HATEOAS kích hoạt hạ tầng cho HAL, bao gồm các Jackson module cần thiết để serialize EntityModel và CollectionModel theo cấu trúc hypermedia.
+This configuration instructs Spring HATEOAS to activate the infrastructure for HAL, including the Jackson modules needed to serialize `EntityModel` and `CollectionModel` according to the hypermedia structure.
 
-Khi dùng Spring Boot và starter Spring HATEOAS, auto-configuration có thể đã thiết lập hỗ trợ hypermedia. Hãy kiểm tra cấu hình thực tế của ứng dụng trước khi thêm EnableHypermediaSupport thủ công. Tránh đăng ký lặp các converter hoặc module vì có thể khiến content negotiation và serializer trở nên khó dự đoán.
+When using Spring Boot and the Spring HATEOAS starter, auto-configuration may already set up hypermedia support. Check the application's actual configuration before adding `EnableHypermediaSupport` manually. Avoid registering duplicate converters or modules, as this can make content negotiation and serializer behavior unpredictable.
 
-Có thể giới hạn web stack nếu ứng dụng kết hợp nhiều stack nhưng chỉ muốn kích hoạt hypermedia cho một stack cụ thể. Ví dụ, một ứng dụng MVC có thể dùng WebClient cho outbound request nhưng không muốn áp dụng cấu hình hypermedia cho mọi thành phần client.
+The web stack can be scoped if the application combines multiple stacks but only wants to activate hypermedia for a specific one. For example, an MVC application may use `WebClient` for outbound requests without wanting to apply hypermedia configuration to all client components.
 
-## 5. Content negotiation quyết định cách model được serialize
+## 5. Content negotiation determines how models are serialized
 
-Cùng một kiểu Java có thể được biểu diễn bằng nhiều media type. Client thể hiện định dạng mong muốn qua Accept.
+The same Java type can be represented in multiple media types. The client indicates its desired format via `Accept`.
 
-Ví dụ request HAL:
+Example HAL request:
 
 ~~~http
 GET /employees/EMP-42 HTTP/1.1
 Accept: application/hal+json
 ~~~
 
-Controller có thể công bố rõ media type:
+The controller can explicitly declare the media type:
 
 ~~~java
 import java.util.UUID;
@@ -190,18 +190,18 @@ public EntityModel<EmployeeRepresentation> one(@PathVariable UUID id) {
 }
 ~~~
 
-Nếu controller trả EntityModel và converter HAL được cấu hình, Spring có thể serialize response theo HAL. Header response tương ứng:
+If the controller returns `EntityModel` and the HAL converter is configured, Spring can serialize the response as HAL. The corresponding response header:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: application/hal+json
 ~~~
 
-Nếu client không gửi Accept phù hợp hoặc endpoint không công bố media type đó, Spring có thể chọn converter khác hoặc trả lỗi content negotiation. Vì vậy, kiểm thử cần xác nhận cả body và Content-Type, không chỉ kiểm tra status 200.
+If the client does not send an appropriate `Accept` header or the endpoint does not advertise that media type, Spring may choose another converter or return a content negotiation error. Therefore, tests need to verify both the body and `Content-Type`, not just status 200.
 
-## 6. EntityModel được serialize như thế nào?
+## 6. How is EntityModel serialized?
 
-EntityModel<T> bọc một nội dung và một tập hợp link. Ví dụ:
+`EntityModel<T>` wraps content and a set of links. For example:
 
 ~~~java
 import java.util.UUID;
@@ -228,7 +228,7 @@ EntityModel<EmployeeRepresentation> model = EntityModel.of(
 );
 ~~~
 
-Với HAL JSON, nội dung được biểu diễn như các thuộc tính của resource và link được đưa vào _links:
+With HAL JSON, the content is represented as resource properties and links are placed in `_links`:
 
 ~~~json
 {
@@ -246,15 +246,15 @@ Với HAL JSON, nội dung được biểu diễn như các thuộc tính của 
 }
 ~~~
 
-EntityModel không tạo một trường JSON có tên content để bọc toàn bộ DTO trong HAL. Serializer HAL trình bày nội dung như một resource và đặt link trong _links theo quy ước media type.
+`EntityModel` does not create a JSON field named `content` wrapping the entire DTO in HAL. The HAL serializer renders the content as a resource and places links inside `_links` according to the media type convention.
 
-Nếu chỉ serialize DTO EmployeeRepresentation mà không bọc trong EntityModel hoặc model kế thừa RepresentationModel, response không tự có link hypermedia. Việc tạo link và lựa chọn model là trách nhiệm của ứng dụng.
+If you serialize only the `EmployeeRepresentation` DTO without wrapping it in `EntityModel` or a model extending `RepresentationModel`, the response will not automatically have hypermedia links. Creating links and choosing the model are the application's responsibility.
 
-## 7. CollectionModel và _embedded
+## 7. CollectionModel and _embedded
 
-CollectionModel<T> biểu diễn một tập hợp tài nguyên. Với HAL, các phần tử thường được đặt dưới _embedded theo collection relation.
+`CollectionModel<T>` represents a collection of resources. With HAL, items are typically placed under `_embedded` according to the collection relation.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.util.List;
@@ -278,7 +278,7 @@ CollectionModel<EntityModel<EmployeeListItem>> model =
     );
 ~~~
 
-Response HAL minh họa:
+Illustrative HAL response:
 
 ~~~json
 {
@@ -312,7 +312,7 @@ Response HAL minh họa:
 }
 ~~~
 
-Tên relation collection có thể được xác định qua LinkRelationProvider hoặc annotation Relation:
+The collection relation name can be determined via `LinkRelationProvider` or the `Relation` annotation:
 
 ~~~java
 import java.util.UUID;
@@ -330,13 +330,13 @@ public record EmployeeListItem(
 ) {}
 ~~~
 
-Nếu không khai báo relation tường minh, provider mặc định có thể suy ra tên từ kiểu representation. Khi tên class Java thay đổi nhưng relation công khai cần giữ ổn định, hãy khai báo relation rõ ràng và kiểm thử JSON sau serialize.
+If no relation is explicitly declared, the default provider may derive the name from the representation type. When Java class names change but public relations must remain stable, declare the relation explicitly and test the serialized JSON.
 
-## 8. Serialize PagedModel và metadata phân trang
+## 8. Serializing PagedModel and pagination metadata
 
-PagedModel<T> biểu diễn một collection có metadata phân trang. Khi serialize theo HAL, response có thể chứa _embedded, _links và page metadata.
+`PagedModel<T>` represents a collection with pagination metadata. When serialized as HAL, the response can contain `_embedded`, `_links`, and page metadata.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -370,15 +370,15 @@ Ví dụ response:
 }
 ~~~
 
-Hình dạng cụ thể phụ thuộc cấu hình media type và relation provider. Điểm quan trọng là PagedModel giữ cả collection content lẫn metadata điều hướng. Không nên tự tạo object JSON page bên trong DTO nếu Spring HATEOAS đã cung cấp PagedModel phù hợp với hợp đồng.
+The exact shape depends on the media type configuration and relation provider. The key point is that `PagedModel` holds both the collection content and navigation metadata. Do not manually create a page JSON object inside a DTO if Spring HATEOAS already provides `PagedModel` matching the contract.
 
-Khi collection rỗng, cần giữ thông tin kiểu phần tử bằng fallback type nếu hạ tầng cần nhận diện generic payload. Việc này đặc biệt quan trọng với các RepresentationModelProcessor nhắm đến collection.
+When a collection is empty, preserve element type information using a fallback type if the infrastructure needs to recognize the generic payload. This is especially important for `RepresentationModelProcessor` implementations targeting collections.
 
-## 9. Jackson annotation áp dụng cho dữ liệu của model
+## 9. Jackson annotations applied to model data
 
-Các trường dữ liệu thông thường của representation model vẫn tuân theo Jackson property model. Có thể dùng annotation để kiểm soát tên trường, quyền đọc/ghi và việc bỏ qua thuộc tính.
+Regular data fields of a representation model still follow the Jackson property model. Annotations can be used to control field names, read/write access, and ignoring properties.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -400,28 +400,28 @@ public class EmployeeModel extends RepresentationModel<EmployeeModel> {
 }
 ~~~
 
-Kết quả có thể công bố displayName thay vì name và bỏ internalNote khỏi JSON. Link hypermedia vẫn được serializer HAL xử lý theo cấu trúc _links.
+The result can expose `displayName` instead of `name` and omit `internalNote` from JSON. Hypermedia links are still handled by the HAL serializer under the `_links` structure.
 
-Các annotation hữu ích:
+Useful annotations:
 
-| Annotation | Tác dụng thường dùng |
+| Annotation | Common effect |
 |---|---|
-| JsonProperty | Đặt tên property hoặc điều chỉnh quyền truy cập |
-| JsonIgnore | Bỏ property khỏi serialization/deserialization |
-| JsonInclude | Điều khiển điều kiện đưa property vào JSON, ví dụ bỏ null |
-| JsonPropertyOrder | Điều khiển thứ tự property dữ liệu trong JSON |
-| JsonFormat | Định dạng ngày giờ hoặc kiểu dữ liệu được hỗ trợ |
-| JsonAlias | Khai báo tên thay thế khi deserialize |
+| JsonProperty | Sets property name or adjusts access permissions |
+| JsonIgnore | Excludes property from serialization/deserialization |
+| JsonInclude | Controls conditions for including property in JSON, e.g., omitting nulls |
+| JsonPropertyOrder | Controls order of data properties in JSON |
+| JsonFormat | Formats dates/times or supported data types |
+| JsonAlias | Declares alternative names during deserialization |
 
-Các annotation ở trên thuộc package com.fasterxml.jackson.annotation và vẫn được giữ nguyên khi chuyển từ Jackson 2 sang Jackson 3. Phần databind của Jackson 3 chuyển sang package tools.jackson; vì vậy, hãy phân biệt package annotation với package mapper, serializer và deserializer.
+The annotations above belong to the `com.fasterxml.jackson.annotation` package and remain unchanged when moving from Jackson 2 to Jackson 3. The databind part of Jackson 3 moves to the `tools.jackson` package; therefore, distinguish the annotation package from the mapper, serializer, and deserializer packages.
 
-Hãy áp dụng annotation cho dữ liệu representation mà ứng dụng sở hữu. Tránh gắn annotation tùy tiện lên cấu trúc nội bộ của Link hoặc RepresentationModel để cố thay đổi hình dạng hypermedia; phần đó thuộc serializer và module của media type.
+Apply annotations to representation data owned by the application. Avoid placing annotations arbitrarily on the internal structure of `Link` or `RepresentationModel` to try to alter the hypermedia shape; that responsibility belongs to the serializer and media type module.
 
-## 10. Kiểm soát null và trường dữ liệu không cần công bố
+## 10. Controlling nulls and fields that should not be exposed
 
-Một model có thể có thuộc tính null. Jackson có thể serialize null hoặc bỏ qua tùy cấu hình và annotation.
+A model may have null properties. Jackson can serialize nulls or omit them depending on configuration and annotations.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.UUID;
@@ -436,9 +436,9 @@ public record EmployeeSummary(
 ) {}
 ~~~
 
-Nếu middleName null, property đó có thể không xuất hiện trong JSON. Đây là quyết định ở tầng dữ liệu của representation; nó không có nghĩa relation tương ứng trong _links cũng tự động bị bỏ.
+If `middleName` is null, that property may not appear in JSON. This is a decision at the representation data layer; it does not mean corresponding relations in `_links` are automatically omitted as well.
 
-Đối với link tùy chọn, hãy quyết định thêm hoặc không thêm link ngay khi xây model:
+For optional links, decide whether or not to add the link when building the model:
 
 ~~~java
 import java.util.UUID;
@@ -464,19 +464,19 @@ if (employee.hasManager()) {
 }
 ~~~
 
-Không nên dùng null để biểu diễn link không khả dụng. Một relation không được công bố nên được bỏ khỏi tập hợp link, giúp client phân biệt rõ giữa link hiện có và link không có trong response.
+Do not use `null` to represent an unavailable link. An unpublished relation should be omitted from the link collection, helping clients clearly distinguish between present links and absent links in the response.
 
-## 11. Không serialize trực tiếp JPA entity thay cho representation model
+## 11. Do not serialize JPA entities directly instead of representation models
 
-JPA entity có thể chứa lazy association, quan hệ hai chiều, proxy persistence và trường nội bộ. Serialize trực tiếp entity có thể gây:
+JPA entities may contain lazy associations, bidirectional relationships, persistence proxies, and internal fields. Serializing an entity directly can cause:
 
-- Vòng lặp giữa quan hệ hai chiều.
-- Lazy loading và truy vấn N+1 trong lúc serialize.
-- Lộ trường nội bộ không thuộc hợp đồng API.
-- Response phụ thuộc vào cấu trúc persistence.
-- Lỗi khi session hoặc persistence context đã đóng.
+- Circular references between bidirectional relationships.
+- Lazy loading and N+1 queries during serialization.
+- Exposure of internal fields not belonging to the API contract.
+- Responses coupled to the persistence structure.
+- Errors when the session or persistence context is closed.
 
-Nên ánh xạ entity sang DTO hoặc representation model trước khi serialize:
+Map entities to DTOs or representation models before serializing:
 
 ~~~java
 import java.util.UUID;
@@ -507,20 +507,20 @@ public EntityModel<EmployeeDetail> toModel(Employee employee) {
 }
 ~~~
 
-Ví dụ giả định department đã được tải hoặc query đã chọn sẵn department name. DTO giúp kiểm soát trường dữ liệu, nhưng chiến lược fetch vẫn phải được thiết kế ở service/repository.
+The example assumes `department` is already loaded or the query already selected the department name. DTOs help control data fields, while fetch strategies still need to be designed in the service/repository layer.
 
-## 12. Jackson mapper tùy chỉnh và rủi ro mất hypermedia module
+## 12. Custom Jackson mappers and the risk of losing hypermedia modules
 
-Trong ứng dụng Spring, mapper được quản lý bởi cấu hình Jackson và các message converter. Với Jackson 2, kiểu mapper thường dùng là ObjectMapper; với Jackson 3, JsonMapper là mapper dành cho JSON và kế thừa ObjectMapper trong namespace tools.jackson. Nếu tự tạo mapper bằng constructor hoặc builder mặc định rồi gọi writeValueAsString(model), mapper đó có thể không có các module hypermedia cần thiết.
+In a Spring application, the mapper is managed by the Jackson configuration and message converters. With Jackson 2, the commonly used mapper type is `ObjectMapper`; with Jackson 3, `JsonMapper` is the JSON-specific mapper and extends `ObjectMapper` in the `tools.jackson` namespace. If you create a mapper manually using a default constructor or builder and then call `writeValueAsString(model)`, that mapper may lack the necessary hypermedia modules.
 
-Kết quả có thể là:
+The result can be:
 
-- Link bị serialize như object Java thông thường.
-- RepresentationModel xuất hiện với hình dạng không phải HAL.
-- _links hoặc _embedded không được tạo đúng.
-- Deserialization của EntityModel hoặc CollectionModel không hoạt động.
+- `Link` gets serialized like an ordinary Java object.
+- `RepresentationModel` appears in a non-HAL shape.
+- `_links` or `_embedded` are not generated properly.
+- Deserialization of `EntityModel` or `CollectionModel` does not work.
 
-Ví dụ cách dễ gây lỗi:
+Example of an error-prone approach:
 
 ~~~java
 // Jackson 2
@@ -532,15 +532,15 @@ tools.jackson.databind.json.JsonMapper mapper3 =
     tools.jackson.databind.json.JsonMapper.builder().build();
 ~~~
 
-Hai đoạn trên tạo mapper độc lập, không kế thừa cấu hình từ Spring ApplicationContext. Không nên dùng chúng để kiểm tra hoặc tạo HAL response trong ứng dụng nếu chưa đăng ký đúng module và cấu hình hypermedia.
+These two snippets create standalone mappers that do not inherit configuration from the Spring `ApplicationContext`. Do not use them to test or produce HAL responses in an application without registering the proper modules and hypermedia configuration.
 
-Trong controller, hãy để Spring MVC/WebFlux sử dụng converter hoặc codec đã được cấu hình. Nếu cần serialize thủ công, hãy dùng mapper đã được cấu hình đầy đủ cho media type tương ứng hoặc đăng ký Jackson module hypermedia thích hợp theo phiên bản Spring HATEOAS đang dùng.
+In controllers, let Spring MVC/WebFlux use the configured converter or codec. If manual serialization is needed, use a mapper fully configured for the corresponding media type or register the appropriate hypermedia Jackson module for the Spring HATEOAS version in use.
 
-## 13. Tùy chỉnh JsonMapper hoặc ObjectMapper trong Spring Boot
+## 13. Customizing JsonMapper or ObjectMapper in Spring Boot
 
-Nếu cần tùy chỉnh Jackson cho trường dữ liệu riêng, ưu tiên bổ sung cấu hình vào mapper do Spring Boot quản lý thay vì thay thế mapper bằng một instance mới.
+If Jackson needs to be customized for specific data fields, prefer adding configuration to the mapper managed by Spring Boot rather than replacing the mapper with a new instance.
 
-Với Spring Boot 4 và Jackson 3, có thể dùng JsonMapperBuilderCustomizer để bổ sung cấu hình cho builder mà Boot đang quản lý:
+With Spring Boot 4 and Jackson 3, `JsonMapperBuilderCustomizer` can be used to add configuration to the builder managed by Boot:
 
 ~~~java
 import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
@@ -560,21 +560,21 @@ public class JacksonConfiguration {
 }
 ~~~
 
-Nếu chỉ cần bật pretty print, có thể cấu hình bằng property thay vì viết customizer:
+If you only need to enable pretty printing, you can configure it via a property instead of writing a customizer:
 
 ~~~properties
 spring.jackson.serialization.indent-output=true
 ~~~
 
-Với Spring Boot 3 và Jackson 2, API tương ứng là Jackson2ObjectMapperBuilderCustomizer cùng ObjectMapper của package com.fasterxml.jackson. Hãy giữ ví dụ cấu hình theo đúng thế hệ đang dùng; không trộn builder Jackson 2 với JsonMapper của Jackson 3.
+With Spring Boot 3 and Jackson 2, the corresponding API is `Jackson2ObjectMapperBuilderCustomizer` alongside `ObjectMapper` from the `com.fasterxml.jackson` package. Keep configuration examples aligned with the generation in use; do not mix Jackson 2 builders with Jackson 3's `JsonMapper`.
 
-Không đăng ký lại HAL module chỉ vì muốn đổi định dạng ngày hoặc tên một property. Cấu hình hypermedia của Spring HATEOAS và cấu hình Jackson chung cần được phối hợp; việc thay toàn bộ mapper có thể làm mất module đã được auto-configuration đăng ký.
+Do not re-register the HAL module just to change a date format or a property name. Spring HATEOAS hypermedia configuration and general Jackson configuration need to work together; replacing the entire mapper can drop modules already registered by auto-configuration.
 
-## 14. Khi nào cần custom serializer?
+## 14. When is a custom serializer needed?
 
-Custom serializer phù hợp khi một kiểu dữ liệu nghiệp vụ cần một representation JSON đặc biệt mà annotation hoặc cấu hình chuẩn không đủ diễn đạt.
+A custom serializer is appropriate when a business data type needs a special JSON representation that standard annotations or configuration cannot adequately express.
 
-Ví dụ, kiểu Money có thể cần biểu diễn thành object gồm amount và currency:
+For example, a `Money` type might need to be represented as an object with `amount` and `currency`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -585,7 +585,7 @@ public record Money(
 ) {}
 ~~~
 
-Một custom serializer có thể chuyển Money thành:
+A custom serializer can convert `Money` into:
 
 ~~~json
 {
@@ -594,20 +594,20 @@ Một custom serializer có thể chuyển Money thành:
 }
 ~~~
 
-Nên đăng ký serializer cho kiểu Money thay vì viết serializer thay thế toàn bộ RepresentationModel. Khi đó, serializer hypermedia vẫn xử lý Link và cấu trúc model; custom serializer chỉ phụ trách property nghiệp vụ.
+Register the serializer for the `Money` type rather than writing a serializer that replaces the entire `RepresentationModel`. That way, the hypermedia serializer still handles `Link` and the model structure; the custom serializer only handles the business property.
 
-Nếu custom serializer thay thế serializer của RepresentationModel, EntityModel hoặc CollectionModel, ứng dụng phải chịu trách nhiệm tái tạo đúng cấu trúc media type. Đây là phạm vi phức tạp hơn nhiều và thường chỉ cần khi phát triển một media type riêng.
+If a custom serializer replaces the serializer for `RepresentationModel`, `EntityModel`, or `CollectionModel`, the application becomes responsible for reproducing the exact media type structure. That is a much larger scope and is usually only necessary when developing a custom media type.
 
-## 15. Tích hợp custom media type qua HypermediaMappingInformation
+## 15. Integrating a custom media type via HypermediaMappingInformation
 
-Spring HATEOAS cung cấp SPI HypermediaMappingInformation để đăng ký một media type hypermedia riêng. Một cấu hình custom thường cung cấp:
+Spring HATEOAS provides the `HypermediaMappingInformation` SPI to register a custom hypermedia media type. A custom configuration typically provides:
 
-- Danh sách media type được hỗ trợ.
-- Jackson module cho serializer/deserializer của representation model.
-- LinkDiscoverer để client tìm link theo relation.
-- Cấu hình JsonMapper nâng cao nếu cần handler instantiator hoặc thành phần khác.
+- The list of supported media types.
+- A Jackson module for serializers/deserializers of representation models.
+- A `LinkDiscoverer` for clients to find links by relation.
+- Advanced `JsonMapper` configuration if a handler instantiator or other component is needed.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ~~~java
 import java.util.List;
@@ -642,34 +642,34 @@ public class VendorMediaTypeConfiguration
 }
 ~~~
 
-Tên JacksonModule và package cụ thể phải khớp với thế hệ Jackson mà Spring HATEOAS đang dùng. Trong API hiện hành của Spring HATEOAS 3.x, Jackson 3 sử dụng package tools.jackson; các phiên bản cũ hơn dùng Jackson 2 với com.fasterxml.jackson.
+The specific `JacksonModule` name and package must match the Jackson generation used by Spring HATEOAS. In the current Spring HATEOAS 3.x API, Jackson 3 uses the `tools.jackson` package; older versions use Jackson 2 with `com.fasterxml.jackson`.
 
-Custom module thường cần xử lý các kiểu RepresentationModel, EntityModel, CollectionModel và PagedModel. Serializer chuyển các model Java sang kiểu dữ liệu đặc thù của media type; deserializer thực hiện chiều ngược lại nếu client cần đọc representation đó.
+A custom module typically needs to handle `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel`. Serializers convert Java models to the media type's specific format; deserializers perform the reverse if clients need to read that representation.
 
-Spring HATEOAS quét ApplicationContext để tìm bean triển khai HypermediaMappingInformation. Không cần tự đăng ký SPI cũ qua spring.factories nếu phiên bản hiện hành đã dùng cơ chế bean này.
+Spring HATEOAS scans the `ApplicationContext` for beans implementing `HypermediaMappingInformation`. There is no need to register the legacy SPI via `spring.factories` if the current version uses this bean mechanism.
 
-## 16. Phân biệt serializer của media type và serializer của domain
+## 16. Distinguishing media type serializers from domain serializers
 
-Có hai phạm vi tùy chỉnh khác nhau:
+There are two different customization scopes:
 
-| Loại serializer | Đối tượng xử lý | Mục tiêu |
+| Serializer type | Target handled | Goal |
 |---|---|---|
-| Serializer domain | Kiểu nghiệp vụ như Money, Address, Identifier | Quy định cách serialize một property |
-| Serializer hypermedia | RepresentationModel, EntityModel, CollectionModel, PagedModel, Link | Tạo cấu trúc của media type |
-| Deserializer domain | Kiểu nghiệp vụ nhận từ JSON | Chuyển JSON thành kiểu Java |
-| Deserializer hypermedia | Resource model và link | Đọc representation hypermedia thành model Java |
+| Domain serializer | Business types such as Money, Address, Identifier | Defines how a single property is serialized |
+| Hypermedia serializer | RepresentationModel, EntityModel, CollectionModel, PagedModel, Link | Produces the structure of the media type |
+| Domain deserializer | Business types received from JSON | Converts JSON into Java types |
+| Hypermedia deserializer | Resource models and links | Reads hypermedia representations into Java models |
 
-Nếu chỉ cần đổi định dạng ngày, số tiền hoặc identifier, hãy dùng serializer domain. Nếu cần thay cấu trúc _links, _embedded hoặc metadata media type, đó là trách nhiệm của serializer hypermedia.
+If you only need to change the format of dates, monetary amounts, or identifiers, use a domain serializer. If you need to change the structure of `_links`, `_embedded`, or media type metadata, that is the responsibility of a hypermedia serializer.
 
-Trộn hai phạm vi này có thể khiến thay đổi nhỏ ở một trường nghiệp vụ làm hỏng toàn bộ response hypermedia.
+Mixing these two scopes can cause a small change in a business field to break the entire hypermedia response.
 
-## 17. Deserialize resource model ở phía client
+## 17. Deserializing resource models on the client side
 
-Jackson module không chỉ phục vụ serialize response phía server. Khi client muốn đọc HAL thành EntityModel hoặc CollectionModel, nó cũng cần cấu hình hypermedia decoder phù hợp.
+The Jackson module is not only for serializing responses on the server side. When a client wants to read HAL into `EntityModel` or `CollectionModel`, it also needs the appropriate hypermedia decoder configuration.
 
-Với WebTestClient, có thể áp dụng HypermediaWebTestClientConfigurer. Khi dùng WebClient, có HypermediaWebClientConfigurer để đăng ký encoder và decoder cho media type hypermedia. Với RestTemplate, có HypermediaRestTemplateConfigurer để đăng ký message converter tương ứng.
+With `WebTestClient`, `HypermediaWebTestClientConfigurer` can be applied. When using `WebClient`, there is `HypermediaWebClientConfigurer` to register encoders and decoders for hypermedia media types. With `RestTemplate`, there is `HypermediaRestTemplateConfigurer` to register the corresponding message converters.
 
-Ví dụ giải mã response thành EntityModel:
+Example decoding a response into `EntityModel`:
 
 ~~~java
 client.get()
@@ -689,11 +689,11 @@ client.get()
     });
 ~~~
 
-TypeReferences giữ thông tin generic để decoder biết kiểu content. Nếu dùng mapper không có module hypermedia hoặc không đăng ký decoder cho media type, việc deserialize có thể thất bại hoặc mất thông tin link.
+`TypeReferences` preserves generic type information so the decoder knows the content type. If a mapper without the hypermedia module is used or no decoder is registered for the media type, deserialization may fail or lose link information.
 
-## 18. Kiểm thử serialization bằng MockMvc
+## 18. Testing serialization with MockMvc
 
-Kiểm thử HTTP là cách đáng tin cậy để xác nhận controller, message converter, Jackson module và content negotiation phối hợp đúng.
+HTTP testing is a reliable way to verify that the controller, message converter, Jackson module, and content negotiation work together properly.
 
 ~~~java
 mockMvc.perform(get("/employees/{id}", employeeId)
@@ -705,7 +705,7 @@ mockMvc.perform(get("/employees/{id}", employeeId)
     .andExpect(jsonPath("$._links.projects.href").exists());
 ~~~
 
-Với collection:
+For collections:
 
 ~~~java
 mockMvc.perform(get("/employees")
@@ -716,13 +716,13 @@ mockMvc.perform(get("/employees")
     .andExpect(jsonPath("$._embedded.employees").isArray());
 ~~~
 
-Nên kiểm tra cả trường dữ liệu và hypermedia. Một response có thể serialize đúng DTO nhưng thiếu _links nếu mapper hoặc converter không có cấu hình hypermedia.
+Verify both data fields and hypermedia. A response might serialize the DTO correctly while missing `_links` if the mapper or converter lacks hypermedia configuration.
 
-## 19. Kiểm thử serializer khi dùng mapper trực tiếp
+## 19. Testing the serializer when using a mapper directly
 
-Nếu ứng dụng có lý do phải serialize thủ công, hãy lấy mapper đã được Spring cấu hình và kiểm tra kết quả thực tế. Không tạo một mapper mới trong test rồi kết luận module Spring HATEOAS bị lỗi.
+If the application has a reason to serialize manually, obtain the mapper configured by Spring and inspect the actual output. Do not instantiate a new mapper in a test and conclude that the Spring HATEOAS module is broken.
 
-Có thể viết integration test để lấy mapper bean:
+An integration test can be written to retrieve the mapper bean:
 
 ~~~java
 import java.util.UUID;
@@ -769,41 +769,41 @@ class HypermediaSerializationTest {
 }
 ~~~
 
-Ví dụ trên giả định JsonMapper được Spring HATEOAS cấu hình cho HAL trong ứng dụng Spring Boot 4/Jackson 3. Với Spring Boot 3/Jackson 2, hãy inject ObjectMapper của com.fasterxml.jackson.databind. Nếu ứng dụng bật nhiều media type hoặc dùng mapper chung cho JSON mặc định, kết quả phụ thuộc mapper và module được đăng ký. Khi cần xác nhận chính xác media type HAL, test MockMvc với Accept HAL JSON vẫn là kiểm thử quan trọng hơn vì nó đi qua converter thực tế.
+The example above assumes `JsonMapper` is configured by Spring HATEOAS for HAL in a Spring Boot 4/Jackson 3 application. With Spring Boot 3/Jackson 2, inject `ObjectMapper` from `com.fasterxml.jackson.databind`. If the application enables multiple media types or uses a shared mapper for default JSON, the outcome depends on the mapper and registered modules. When you need to verify the exact HAL media type, a MockMvc test with HAL JSON `Accept` remains the more important test because it goes through the actual converter.
 
-## 20. Những lỗi thường gặp khi serialize resource model
+## 20. Common mistakes when serializing resource models
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng ObjectMapper mới không có module hypermedia | Link bị serialize như object Java thông thường | Dùng mapper/converter đã cấu hình hoặc đăng ký module phù hợp |
-| Trả DTO thuần thay vì RepresentationModel | Response không có _links | Bọc bằng EntityModel hoặc kế thừa RepresentationModel |
-| Client gửi Accept sai media type | Converter khác được chọn hoặc content negotiation thất bại | Kiểm tra Accept và produces |
-| Thay toàn bộ ObjectMapper của Boot | Mất module và customizer đã được cấu hình | Bổ sung cấu hình vào mapper do Spring quản lý |
-| Tự viết serializer cho RepresentationModel không đầy đủ | Mất _links, _embedded hoặc metadata | Dùng module hypermedia hoặc triển khai đúng SPI |
-| Serialize trực tiếp JPA entity | Vòng tham chiếu, lazy loading hoặc lộ trường nội bộ | Ánh xạ sang DTO/representation model |
-| Không khai báo relation collection ổn định | Tên _embedded thay đổi khi kiểu Java đổi | Dùng @Relation và kiểm thử response |
-| Không kiểm thử Content-Type | Response có thể là JSON thường thay vì HAL | Assert contentTypeCompatibleWith |
-| Chỉ kiểm thử ObjectMapper đơn lẻ | Không phát hiện converter hoặc content negotiation sai | Bổ sung MockMvc/WebTestClient integration test |
-| Sao chép import Jackson từ phiên bản khác | Lỗi biên dịch hoặc xung đột module | Kiểm tra thế hệ Jackson và Spring HATEOAS của dự án |
+| Using a new ObjectMapper without hypermedia modules | Links get serialized like ordinary Java objects | Use the configured mapper/converter or register the appropriate module |
+| Returning a plain DTO instead of RepresentationModel | Response has no _links | Wrap in EntityModel or extend RepresentationModel |
+| Client sends wrong Accept media type | A different converter is chosen or content negotiation fails | Check Accept and produces |
+| Replacing Boot's entire ObjectMapper | Loses already-configured modules and customizers | Add configuration to the Spring-managed mapper |
+| Writing an incomplete RepresentationModel serializer | Loses _links, _embedded, or metadata | Use the hypermedia module or implement the SPI properly |
+| Serializing a JPA entity directly | Circular references, lazy loading, or leaking internal fields | Map to a DTO/representation model |
+| Not declaring a stable collection relation | _embedded name changes when the Java type changes | Use @Relation and test the response |
+| Not testing Content-Type | Response might be plain JSON instead of HAL | Assert contentTypeCompatibleWith |
+| Only testing a standalone ObjectMapper | Fails to catch wrong converter or content negotiation | Add MockMvc/WebTestClient integration tests |
+| Copying Jackson imports from another version | Compilation errors or module conflicts | Check the project's Jackson and Spring HATEOAS generations |
 
-## 21. Quy trình serialize resource model
+## 21. Resource model serialization workflow
 
-Khi triển khai endpoint trả representation model, hãy thực hiện theo trình tự:
+When implementing an endpoint that returns a representation model, follow this sequence:
 
-1. Chọn RepresentationModel, EntityModel, CollectionModel hoặc PagedModel theo loại tài nguyên.
-2. Ánh xạ entity sang DTO/model để kiểm soát trường dữ liệu công khai.
-3. Thêm Link bằng API Spring HATEOAS và chọn relation ổn định.
-4. Bật hypermedia support phù hợp, ví dụ HAL.
-5. Để Spring MVC hoặc WebFlux sử dụng message converter/writer đã được cấu hình.
-6. Xác định media type endpoint công bố và kiểm tra content negotiation.
-7. Chỉ tùy chỉnh ObjectMapper khi có nhu cầu thực tế, giữ nguyên module hypermedia.
-8. Dùng custom serializer cho kiểu nghiệp vụ riêng; dùng custom hypermedia module khi phát triển media type riêng.
-9. Kiểm thử dữ liệu, _links, _embedded, Content-Type và trường hợp collection rỗng.
-10. Nếu client cần deserialize, cấu hình decoder hypermedia và giữ generic type bằng TypeReferences.
+1. Choose `RepresentationModel`, `EntityModel`, `CollectionModel`, or `PagedModel` based on the resource type.
+2. Map the entity to a DTO/model to control exposed data fields.
+3. Add `Link` instances using the Spring HATEOAS API and select stable relations.
+4. Enable appropriate hypermedia support, such as HAL.
+5. Let Spring MVC or WebFlux use the configured message converter/writer.
+6. Specify the media type advertised by the endpoint and verify content negotiation.
+7. Only customize `ObjectMapper` when genuinely needed, keeping the hypermedia module intact.
+8. Use custom serializers for domain-specific types; use a custom hypermedia module when developing a custom media type.
+9. Test data, `_links`, `_embedded`, `Content-Type`, and empty collection cases.
+10. If clients need deserialization, configure hypermedia decoders and preserve generic types with `TypeReferences`.
 
-Serialize resource model là bước chuyển đổi representation Java thành định dạng mà client hiểu được. Spring HATEOAS kết hợp Jackson module và HTTP message converter để chuyển Link cùng các model tài nguyên thành cấu trúc hypermedia theo media type. Khi cấu hình đúng, ứng dụng có thể tập trung vào dữ liệu, relation và affordance; serializer đảm nhiệm cách những thành phần đó xuất hiện trong response. Việc giữ ObjectMapper nhất quán, tách DTO khỏi entity và kiểm thử qua HTTP giúp hợp đồng hypermedia ổn định khi ứng dụng phát triển.
+Serializing a resource model is the step that converts a Java representation into a format clients understand. Spring HATEOAS combines Jackson modules and HTTP message converters to transform `Link` and resource models into hypermedia structures according to the media type. When properly configured, the application can focus on data, relations, and affordances; the serializer takes care of how those elements appear in the response. Keeping `ObjectMapper` consistent, separating DTOs from entities, and testing over HTTP keeps the hypermedia contract stable as the application evolves.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation – Representation Models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [RepresentationModel API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html)
@@ -813,4 +813,3 @@ Serialize resource model là bước chuyển đổi representation Java thành 
 - [Spring Boot JSON support and Jackson 3](https://docs.spring.io/spring-boot/reference/features/json.html)
 - [Customizing the Spring Boot JsonMapper](https://docs.spring.io/spring-boot/how-to/spring-mvc.html)
 - [Spring Framework HTTP Message Conversion](https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html)
-

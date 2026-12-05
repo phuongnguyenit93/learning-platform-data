@@ -1,44 +1,44 @@
-# Đọc Record, Value, Node, Relationship và Path của driver
+# Reading Driver Record, Value, Node, Relationship, and Path
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`Neo4jClient` cho phép chạy Cypher và đọc kết quả ở mức record của Neo4j Java Driver. Đây là lựa chọn phù hợp khi truy vấn cần trả về cấu trúc linh hoạt, nhiều cột hoặc dữ liệu đồ thị không ánh xạ trực tiếp thành một entity Spring Data Neo4j (SDN).
+`Neo4jClient` lets you execute Cypher and read results at the Neo4j Java Driver record level. This is a fitting option when a query needs to return flexible structures, multiple columns, or graph data that does not map directly to a Spring Data Neo4j (SDN) entity.
 
-Để đọc kết quả chính xác, cần hiểu các kiểu dữ liệu chính của driver:
+To read results accurately, you need to understand the main driver data types:
 
-- `Record` đại diện cho một dòng kết quả của câu truy vấn.
-- `Value` đại diện cho một giá trị trong một cột của record.
-- `Node` đại diện cho một node trong graph.
-- `Relationship` đại diện cho một relationship nối hai node.
-- `Path` đại diện cho một đường đi gồm các node và relationship theo thứ tự.
+- `Record` represents one result row from a query.
+- `Value` represents one value in a column of a record.
+- `Node` represents a node in the graph.
+- `Relationship` represents a relationship connecting two nodes.
+- `Path` represents a path consisting of nodes and relationships in sequence.
 
-Bài học hướng dẫn cách lấy dữ liệu bằng `fetch()`, ánh xạ thủ công bằng `fetchAs(...).mappedBy(...)`, đọc scalar và property, duyệt node/relationship/path, xử lý null và chọn kiểu kết quả phù hợp cho tầng ứng dụng.
+This lesson shows how to fetch data with `fetch()`, map manually with `fetchAs(...).mappedBy(...)`, read scalars and properties, traverse nodes/relationships/paths, handle nulls, and choose appropriate result types for the application layer.
 
-## 1. Neo4jClient và cấu trúc kết quả của driver
+## 1. Neo4jClient and Driver Result Structure
 
-Một câu Cypher có thể trả về nhiều dòng. Mỗi dòng là một `Record`; trong mỗi record, các cột được định danh bằng tên alias trong mệnh đề `RETURN`.
+A Cypher query can return multiple rows. Each row is a `Record`; within each record, columns are identified by the alias names in the `RETURN` clause.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (p:Person)-[r:MEMBER_OF]->(g:Group)
 RETURN p AS person, r AS membership, g AS group
 ```
 
-Mỗi record chứa ba giá trị:
+Each record contains three values:
 
-| Alias | Kiểu dữ liệu trong graph | Giá trị driver |
+| Alias | Graph data type | Driver value |
 |---|---|---|
-| `person` | Node `Person` | `Value` chứa `Node` |
-| `membership` | Relationship `MEMBER_OF` | `Value` chứa `Relationship` |
-| `group` | Node `Group` | `Value` chứa `Node` |
+| `person` | `Person` node | `Value` wrapping a `Node` |
+| `membership` | `MEMBER_OF` relationship | `Value` wrapping a `Relationship` |
+| `group` | `Group` node | `Value` wrapping a `Node` |
 
-Luồng dữ liệu có thể hình dung như sau:
+The data flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
     Q[Cypher query] --> R[Result]
-    R --> REC[Record: một dòng]
+    R --> REC[Record: one row]
     REC --> V1[Value: person]
     REC --> V2[Value: membership]
     REC --> V3[Value: group]
@@ -48,11 +48,11 @@ flowchart TD
     V1 --> MAP[Scalar / Map / List]
 ```
 
-`Record` không phải entity Java và `Value` cũng không phải property Java. Chúng là kiểu dữ liệu của Neo4j Java Driver. Khi dùng `Neo4jClient`, ứng dụng có thể đọc trực tiếp những kiểu này rồi chuyển chúng thành DTO, projection hoặc mô hình dữ liệu riêng.
+`Record` is not a Java entity and `Value` is not a Java property. They are Neo4j Java Driver data types. With `Neo4jClient`, the application can read these types directly and convert them into DTOs, projections, or custom data models.
 
-## 2. Lấy kết quả dạng Map bằng fetch()
+## 2. Fetching Results as Maps with fetch()
 
-Với truy vấn trả về các scalar đơn giản, có thể dùng `fetch()` để lấy kết quả dưới dạng collection các map:
+For queries returning simple scalars, you can use `fetch()` to retrieve results as a collection of maps:
 
 ```java
 Collection<Map<String, Object>> rows = neo4jClient
@@ -62,9 +62,9 @@ Collection<Map<String, Object>> rows = neo4jClient
         .all();
 ```
 
-Mỗi map tương ứng với một record. Key của map là alias trong `RETURN`; value là dữ liệu Java được chuyển đổi từ giá trị của driver.
+Each map corresponds to one record. Map keys are the aliases in `RETURN`; values are Java data converted from driver values.
 
-Ví dụ đọc các cột:
+Example reading columns:
 
 ```java
 for (Map<String, Object> row : rows) {
@@ -72,21 +72,21 @@ for (Map<String, Object> row : rows) {
     Number ageValue = (Number) row.get("age");
     Integer age = ageValue == null ? null : ageValue.intValue();
 
-    // Chuyển dữ liệu sang DTO hoặc xử lý nghiệp vụ.
+    // Map data to a DTO or run business logic.
 }
 ```
 
-Kiểu Java cụ thể phụ thuộc kiểu property trong Neo4j và cơ chế chuyển đổi. Ví dụ số nguyên của driver thường được biểu diễn bằng kiểu số nguyên Java tương ứng; nếu cần an toàn với nhiều kiểu số, có thể đọc qua `Number` rồi chuyển đổi có chủ đích.
+The concrete Java type depends on the Neo4j property type and conversion rules. For instance, driver integers are typically represented by the corresponding Java integer type; if you want to handle multiple numeric types safely, read as `Number` and convert intentionally.
 
-`fetch().all()` phù hợp khi cần một tập record đã được chuyển thành map. Nếu cần truy cập trực tiếp API của driver, chẳng hạn `Value.asNode()` hoặc `Value.asPath()`, dùng `fetchAs(...).mappedBy(...)` để nhận `Record` gốc trong mapper.
+`fetch().all()` works well when you need records already converted into maps. When you need direct access to driver APIs, such as `Value.asNode()` or `Value.asPath()`, use `fetchAs(...).mappedBy(...)` to receive the raw `Record` in your mapper.
 
-Đặt alias rõ ràng cho từng biểu thức trong `RETURN`. Alias giúp code đọc kết quả ổn định và tránh phụ thuộc vào tên biểu thức do Neo4j tự tạo.
+Define clear aliases for every expression in `RETURN`. Aliases keep result-reading code stable and avoid depending on auto-generated Neo4j expression names.
 
-## 3. Đọc Record và Value bằng fetchAs(...).mappedBy(...)
+## 3. Reading Record and Value with fetchAs(...).mappedBy(...)
 
-`fetchAs(ResultType.class)` khai báo kiểu kết quả mà ứng dụng muốn nhận. `mappedBy(...)` cung cấp hàm ánh xạ nhận `TypeSystem` và `Record` của driver, sau đó trả về object có kiểu đã chọn. Các kiểu driver dùng trong những ví dụ bên dưới nằm trong các package `org.neo4j.driver`, `org.neo4j.driver.types` và `org.springframework.data.neo4j.core`.
+`fetchAs(ResultType.class)` declares the result type the application expects to receive. `mappedBy(...)` provides a mapping function that receives the driver's `TypeSystem` and `Record`, then returns an object of the chosen type. The driver types used in the examples below belong to the `org.neo4j.driver`, `org.neo4j.driver.types`, and `org.springframework.data.neo4j.core` packages.
 
-Các import thường dùng khi tự ánh xạ graph type:
+Common imports when manually mapping graph types:
 
 ```java
 import org.neo4j.driver.Value;
@@ -96,9 +96,9 @@ import org.neo4j.driver.types.Relationship;
 import org.springframework.data.neo4j.core.Neo4jClient;
 ```
 
-`Record` có kiểu `org.neo4j.driver.Record`; nếu cần khai báo biến có kiểu này, có thể import tường minh. Trong các ví dụ, tham số `record` được suy luận kiểu từ hàm `mappedBy`.
+`Record` has type `org.neo4j.driver.Record`; if you need to declare a variable of this type, import it explicitly. In the examples, the `record` parameter type is inferred from the `mappedBy` function.
 
-Ví dụ DTO:
+Example DTO:
 
 ```java
 public record PersonSummary(
@@ -108,7 +108,7 @@ public record PersonSummary(
 }
 ```
 
-Ánh xạ từ record:
+Mapping from a record:
 
 ```java
 Collection<PersonSummary> people = neo4jClient
@@ -121,56 +121,56 @@ Collection<PersonSummary> people = neo4jClient
         .all();
 ```
 
-Trong mapper:
+In the mapper:
 
-- `record.get("name")` lấy `Value` của cột `name`.
-- `asString()` chuyển giá trị sang chuỗi.
-- `record.get("age")` lấy `Value` của cột `age`.
-- `asLong()` đọc giá trị số nguyên 64-bit.
-- Kết quả mapper là một `PersonSummary`.
+- `record.get("name")` retrieves the `Value` for the `name` column.
+- `asString()` converts the value to a string.
+- `record.get("age")` retrieves the `Value` for the `age` column.
+- `asLong()` reads a 64-bit integer value.
+- The mapper returns a `PersonSummary`.
 
-Tham số `typeSystem` cung cấp thông tin kiểu của driver và hữu ích khi cần kiểm tra hoặc chuyển đổi theo kiểu Neo4j. Nếu mapper không cần dùng nó, có thể đặt tên biến theo quy ước của dự án và không tham chiếu đến biến đó.
+The `typeSystem` parameter provides driver type information and is useful when you need to inspect or convert based on Neo4j types. If the mapper does not need it, name the parameter according to project conventions and leave it unreferenced.
 
-Các hàm `asString()`, `asLong()`, `asBoolean()` và các hàm chuyển đổi có kiểu giúp code thể hiện rõ kiểu mong đợi. Nếu giá trị thực tế không thể chuyển sang kiểu yêu cầu, driver có thể ném lỗi chuyển đổi. Vì vậy, cần xác nhận kiểu dữ liệu trong Cypher phù hợp với mapper.
+Typed conversion methods like `asString()`, `asLong()`, and `asBoolean()` make the expected type explicit in code. If the actual value cannot be converted to the requested type, the driver may throw a conversion error. Therefore, confirm that the data types in Cypher match the mapper.
 
-### Record là một dòng, Value là một ô
+### Record Is a Row, Value Is a Cell
 
-Ví dụ truy vấn:
+Example query:
 
 ```cypher
 MATCH (p:Person)
 RETURN p.name AS name, p.age AS age
 ```
 
-Kết quả có thể gồm nhiều record:
+The result can contain multiple records:
 
 | Record | `name` | `age` |
 |---:|---|---:|
 | 1 | An | 25 |
-| 2 | Bình | 31 |
+| 2 | Binh | 31 |
 | 3 | Chi | 28 |
 
-`record.get("name")` trả về một `Value` cho cột `name` của dòng hiện tại. Nếu muốn duyệt các record, dùng terminal operation như `all()`; nếu muốn đọc nhiều cột của cùng một dòng, lấy nhiều `Value` từ cùng record.
+`record.get("name")` returns a `Value` for the `name` column of the current row. To iterate across records, use a terminal operation like `all()`; to read multiple columns from the same row, read multiple `Value` instances from the same record.
 
-## 4. Đọc Value an toàn: kiểu dữ liệu, null và collection
+## 4. Reading Value Safely: Data Types, Nulls, and Collections
 
-`Value` là lớp truy cập thống nhất cho các giá trị Cypher. Một số thao tác thường dùng:
+`Value` is the unified accessor for Cypher values. Some commonly used operations:
 
-| API của Value | Mục đích |
+| Value API | Purpose |
 |---|---|
-| `asString()` | Đọc chuỗi |
-| `asInt()`, `asLong()` | Đọc số nguyên |
-| `asDouble()` | Đọc số thực |
-| `asBoolean()` | Đọc boolean |
-| `asNode()` | Đọc node |
-| `asRelationship()` | Đọc relationship |
-| `asPath()` | Đọc path |
-| `asMap()` | Đọc map |
-| `asList()` | Đọc danh sách |
-| `asObject()` | Chuyển sang object Java tương ứng |
-| `isNull()` | Kiểm tra giá trị null |
+| `asString()` | Read a string |
+| `asInt()`, `asLong()` | Read an integer |
+| `asDouble()` | Read a floating-point number |
+| `asBoolean()` | Read a boolean |
+| `asNode()` | Read a node |
+| `asRelationship()` | Read a relationship |
+| `asPath()` | Read a path |
+| `asMap()` | Read a map |
+| `asList()` | Read a list |
+| `asObject()` | Convert to the corresponding Java object |
+| `isNull()` | Check for null |
 
-Nếu property có thể vắng mặt, không gọi trực tiếp `asString()` trước khi kiểm tra null:
+If a property can be absent, do not call `asString()` directly without checking for null first:
 
 ```java
 Value nicknameValue = record.get("nickname");
@@ -180,24 +180,24 @@ String nickname = nicknameValue.isNull()
         : nicknameValue.asString();
 ```
 
-Trong Cypher, truy cập property không tồn tại thường trả về `null`. Vì thế, projection như `RETURN p.nickname AS nickname` có thể đưa một Value null vào record.
+In Cypher, accessing a missing property typically returns `null`. Thus, a projection such as `RETURN p.nickname AS nickname` can place a null `Value` into the record.
 
-Với danh sách hoặc map:
+For lists or maps:
 
 ```java
 List<Object> tags = record.get("tags").asList();
 Map<String, Object> metadata = record.get("metadata").asMap();
 ```
 
-Kiểu phần tử bên trong phụ thuộc dữ liệu được trả về. Nếu danh sách chứa giá trị có kiểu đồng nhất, có thể dùng overload nhận converter để ánh xạ từng phần tử sang kiểu mong muốn. Trước khi chuyển đổi, hãy kiểm tra query có thể trả về null hay không và xử lý theo hợp đồng của DTO.
+The element types depend on the returned data. If a list holds homogeneous values, you can use the overload accepting a converter function to map each element to the desired type. Before converting, check whether the query can return null and handle it according to your DTO's contract.
 
-`asObject()` hữu ích khi cần biểu diễn giá trị tổng quát, nhưng các hàm `asXxx()` có kiểu thường dễ đọc và kiểm tra hơn. Tránh ép kiểu tùy tiện nếu query có thể trả về nhiều kiểu hoặc giá trị null.
+`asObject()` is helpful when you need a generic representation, while typed `asXxx()` methods are usually easier to read and validate. Avoid blind casting when a query can return mixed types or nulls.
 
-## 5. Đọc Node từ Value
+## 5. Reading a Node from Value
 
-Khi Cypher trả về biến node, `record.get(alias).asNode()` chuyển Value thành kiểu `org.neo4j.driver.types.Node`.
+When Cypher returns a node variable, `record.get(alias).asNode()` converts the `Value` into `org.neo4j.driver.types.Node`.
 
-Ví dụ:
+Example:
 
 ```java
 Collection<PersonSnapshot> people = neo4jClient
@@ -216,7 +216,7 @@ Collection<PersonSnapshot> people = neo4jClient
         .all();
 ```
 
-DTO minh họa:
+Sample DTO:
 
 ```java
 public record PersonSnapshot(
@@ -228,31 +228,31 @@ public record PersonSnapshot(
 }
 ```
 
-Các thao tác thường dùng trên `Node`:
+Common operations on `Node`:
 
-- `elementId()`: lấy element ID do Neo4j cấp.
-- `labels()`: đọc các label gắn với node.
-- `get("propertyName")`: lấy Value của property.
-- `asMap()`: lấy các property của node dưới dạng map.
+- `elementId()`: retrieves the element ID assigned by Neo4j.
+- `labels()`: reads the labels attached to the node.
+- `get("propertyName")`: retrieves the `Value` of a property.
+- `asMap()`: retrieves the node's properties as a map.
 
-Node driver không phải entity được SDN hydrate. Nó là cấu trúc dữ liệu của Neo4j Java Driver. Nếu ứng dụng cần một domain entity có constructor, relationship mapping và lifecycle rõ ràng, hãy dùng repository hoặc mapping của SDN; nếu cần một snapshot riêng cho một truy vấn, chuyển Node thành DTO trong mapper.
+A driver `Node` is not an SDN-hydrated entity. It is a Neo4j Java Driver data structure. If your application needs a domain entity with constructors, relationship mapping, and a managed lifecycle, use repositories or SDN mapping; if you need a custom snapshot for a specific query, convert the `Node` into a DTO inside the mapper.
 
-Không nên dùng `elementId()` làm khóa nghiệp vụ lâu dài. Đây là định danh nội bộ do database cấp; ứng dụng nên có property ID nghiệp vụ ổn định nếu cần tham chiếu node từ API hoặc hệ thống khác. Cũng không nên phụ thuộc vào internal numeric ID cũ cho logic nghiệp vụ.
+Do not use `elementId()` as a long-term business key. It is an internal database-assigned identifier; the application should maintain a stable business ID property when referencing nodes from APIs or external systems. Likewise, do not rely on legacy internal numeric IDs for business logic.
 
-## 6. Đọc Relationship và thuộc tính của cạnh
+## 6. Reading a Relationship and Edge Properties
 
-Khi query trả về relationship, đọc bằng `Value.asRelationship()`. Relationship có kiểu, hai đầu cạnh và có thể có các property riêng.
+When a query returns a relationship, read it with `Value.asRelationship()`. A relationship has a type, two endpoint nodes, and optionally its own properties.
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (p:Person)-[r:MEMBER_OF]->(g:Group)
 RETURN p AS person, r AS membership, g AS group
 ```
 
-Ánh xạ:
+Mapping:
 
-Ví dụ giả định property `joinedAt` được lưu dưới kiểu `DATE` của Neo4j; vì vậy mapper dùng `asLocalDate()`. Nếu property là `LOCAL DATETIME`, hãy dùng accessor tương ứng như `asLocalDateTime()` và đổi kiểu DTO cho phù hợp.
+This example assumes the `joinedAt` property is stored as a Neo4j `DATE`, so the mapper uses `asLocalDate()`. If the property is `LOCAL DATETIME`, use the corresponding accessor such as `asLocalDateTime()` and adjust the DTO type accordingly.
 
 ```java
 public record MembershipSnapshot(
@@ -292,31 +292,31 @@ Collection<MembershipSnapshot> memberships = neo4jClient
         .all();
 ```
 
-Các thông tin thường cần đọc từ `Relationship`:
+Information commonly read from `Relationship`:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `elementId()` | Element ID của relationship |
-| `type()` | Tên relationship type, ví dụ `MEMBER_OF` |
-| `startNodeElementId()` | Element ID node ở đầu bắt đầu |
-| `endNodeElementId()` | Element ID node ở đầu kết thúc |
-| `get("role")` | Đọc một property của relationship |
-| `asMap()` | Đọc tất cả property của relationship |
+| `elementId()` | Element ID of the relationship |
+| `type()` | Relationship type name, e.g., `MEMBER_OF` |
+| `startNodeElementId()` | Element ID of the start node |
+| `endNodeElementId()` | Element ID of the end node |
+| `get("role")` | Read a relationship property |
+| `asMap()` | Read all relationship properties |
 
-Hướng của relationship được xác định bởi start node và end node. Nếu query dùng pattern không hướng, điều đó không làm thay đổi hướng lưu trữ của cạnh. Hãy kiểm tra `startNodeElementId()` và `endNodeElementId()` nếu logic cần biết chiều thực tế của relationship.
+A relationship's direction is determined by its start node and end node. Using an undirected pattern in a query does not alter the stored direction of the edge. Inspect `startNodeElementId()` and `endNodeElementId()` if your logic needs to know the actual direction of the relationship.
 
-Một cặp node có thể được nối bằng nhiều relationship khác nhau. Vì vậy, không khử trùng relationship chỉ dựa trên node nguồn và node đích nếu mỗi cạnh có ý nghĩa hoặc thuộc tính riêng. Nếu cần danh tính cạnh trong ứng dụng, có thể đưa element ID vào DTO để phục vụ đối chiếu trong phạm vi phù hợp; không dùng nó làm khóa nghiệp vụ lâu dài.
+A pair of nodes can be connected by multiple relationships. Therefore, do not deduplicate relationships solely by source and target node when each edge carries distinct meaning or properties. If edge identity is needed within the application, you can include the element ID in a DTO for short-lived correlation; do not use it as a long-term business key.
 
-## 7. Đọc Path và các thành phần của đường đi
+## 7. Reading a Path and Path Components
 
-Cypher có thể trả về toàn bộ path thay vì từng node hoặc relationship riêng lẻ:
+Cypher can return an entire path instead of individual nodes or relationships:
 
 ```cypher
 MATCH path = (p:Person {id: $personId})-[:KNOWS*1..3]->(other:Person)
 RETURN path
 ```
 
-Trong mapper, dùng `Value.asPath()`:
+In the mapper, use `Value.asPath()`:
 
 ```java
 Collection<PathSnapshot> paths = neo4jClient
@@ -348,7 +348,7 @@ Collection<PathSnapshot> paths = neo4jClient
         .all();
 ```
 
-DTO cho kết quả:
+DTO for the result:
 
 ```java
 public record PathSnapshot(
@@ -359,22 +359,22 @@ public record PathSnapshot(
 }
 ```
 
-Các thành phần quan trọng của `Path`:
+Key components of `Path`:
 
-- `start()`: node bắt đầu của path.
-- `end()`: node kết thúc của path.
-- `length()`: số relationship trong path.
-- `nodes()`: các node theo thứ tự duyệt của path.
-- `relationships()`: các relationship theo thứ tự xuất hiện trong path.
-- `segments()`: các đoạn nối giữa node và relationship liên tiếp.
+- `start()`: start node of the path.
+- `end()`: end node of the path.
+- `length()`: number of relationships in the path.
+- `nodes()`: nodes in traversal order along the path.
+- `relationships()`: relationships in order of appearance along the path.
+- `segments()`: segments connecting consecutive nodes and relationships.
 
-Path có thể chứa cùng một node nhiều lần nếu đường đi quay lại node đó. Đừng mặc định `path.nodes()` là tập node duy nhất. Nếu cần node duy nhất, hãy khử trùng theo danh tính phù hợp sau khi đọc hoặc ngay trong Cypher tùy yêu cầu.
+A path can contain the same node more than once if the traversal revisits that node. Do not assume `path.nodes()` is a set of unique nodes. If unique nodes are needed, deduplicate by an appropriate identifier after reading or directly in Cypher depending on requirements.
 
-Thứ tự duyệt path và hướng lưu trữ của relationship là hai thông tin liên quan nhưng không giống nhau. Khi duyệt một path theo chiều ngược với chiều lưu của relationship, thứ tự các node trên path vẫn theo hướng traversal; hướng cạnh vẫn có thể được xác định qua start/end node của relationship.
+Path traversal order and stored relationship direction are related but not identical. When traversing a path in the opposite direction of a stored relationship, the order of nodes on the path still follows traversal order; edge direction can still be determined via the relationship's start/end nodes.
 
-## 8. Kết hợp Record, Node, Relationship và Path trong cùng query
+## 8. Combining Record, Node, Relationship, and Path in One Query
 
-Một record có thể chứa nhiều kiểu giá trị khác nhau. Ví dụ, truy vấn trả node gốc, relationship và path:
+A single record can contain multiple value types. For example, a query returning source nodes, a relationship, and a path:
 
 ```cypher
 MATCH path = (p:Person {id: $personId})-[:KNOWS]->(friend:Person)
@@ -386,7 +386,7 @@ RETURN p AS person,
        path AS connection
 ```
 
-Mapper có thể đọc từng cột theo kiểu tương ứng:
+The mapper can read each column according to its type:
 
 ```java
 public record ConnectionView(
@@ -428,67 +428,67 @@ Collection<ConnectionView> connections = neo4jClient
         .all();
 ```
 
-Một query có nhiều nhánh có thể tạo nhiều record cho cùng node gốc nếu có nhiều đường khớp. Nếu mục tiêu là một DTO cho mỗi node gốc, hãy xử lý cardinality bằng Cypher như `DISTINCT`, `collect()` hoặc subquery phù hợp trước khi ánh xạ. Đọc driver record không tự loại bỏ dòng trùng.
+A multi-branch query can produce multiple records for the same root node when multiple paths match. If the goal is one DTO per root node, control cardinality in Cypher using `DISTINCT`, `collect()`, or an appropriate subquery before mapping. Reading driver records does not automatically eliminate duplicate rows.
 
-## 9. Chọn fetch() hay fetchAs(...).mappedBy(...)
+## 9. Choosing fetch() vs. fetchAs(...).mappedBy(...)
 
-| Nhu cầu | Cách đọc phù hợp | Lý do |
+| Need | Appropriate read mode | Reason |
 |---|---|---|
-| Truy vấn trả scalar và map đơn giản | `fetch().all()` | Nhận danh sách `Map<String, Object>` thuận tiện |
-| Cần đọc driver `Node` | `fetchAs(Dto.class).mappedBy(...)` | Dùng `Value.asNode()` và đọc property |
-| Cần đọc `Relationship` và metadata của cạnh | `fetchAs(Dto.class).mappedBy(...)` | Dùng `Value.asRelationship()` |
-| Cần duyệt toàn bộ đường đi | `fetchAs(Dto.class).mappedBy(...)` | Dùng `Value.asPath()` |
-| Cần chuyển một record thành DTO có quy tắc riêng | `fetchAs(Dto.class).mappedBy(...)` | Mapper kiểm soát việc chuyển đổi |
-| Cần domain entity và mapping relationship của SDN | Repository hoặc `Neo4jTemplate` | Tận dụng metadata mapping của SDN |
+| Query returning simple scalars and maps | `fetch().all()` | Conveniently receives a list of `Map<String, Object>` |
+| Need to read a driver `Node` | `fetchAs(Dto.class).mappedBy(...)` | Use `Value.asNode()` and read properties |
+| Need to read a `Relationship` and edge metadata | `fetchAs(Dto.class).mappedBy(...)` | Use `Value.asRelationship()` |
+| Need to traverse an entire path | `fetchAs(Dto.class).mappedBy(...)` | Use `Value.asPath()` |
+| Need custom rules to convert a record to a DTO | `fetchAs(Dto.class).mappedBy(...)` | Mapper controls conversion logic |
+| Need SDN domain entities and relationship mapping | Repository or `Neo4jTemplate` | Leverages SDN mapping metadata |
 
-`fetch()` là lựa chọn gọn khi dữ liệu đã ở dạng scalar hoặc map và không cần truy cập API driver. `mappedBy` phù hợp khi cần kiểm soát chi tiết cách chuyển từng record, đặc biệt khi record chứa node, relationship hoặc path.
+`fetch()` is concise when data is already scalars or maps and driver APIs are unnecessary. `mappedBy` fits when you need fine-grained control over how each record is converted, especially when records contain nodes, relationships, or paths.
 
-Không nên trả trực tiếp `Record`, `Value`, `Node`, `Relationship` hoặc `Path` của driver qua API HTTP. Chuyển chúng sang DTO hoặc kiểu domain phù hợp trước khi rời tầng truy cập dữ liệu. Điều này giữ cho controller và client không phụ thuộc trực tiếp vào API của Neo4j Java Driver.
+Do not return driver types such as `Record`, `Value`, `Node`, `Relationship`, or `Path` directly from an HTTP API. Convert them into DTOs or appropriate domain types before leaving the data access layer. This keeps controllers and clients decoupled from the Neo4j Java Driver API.
 
-## 10. Kiểu dữ liệu và các lỗi chuyển đổi thường gặp
+## 10. Data Types and Common Conversion Errors
 
-Khi đọc giá trị, hãy đối chiếu kiểu Cypher trả về với accessor của driver:
+When reading values, align the Cypher return type with the driver accessor:
 
-| Giá trị Cypher | Accessor thường dùng | Lưu ý |
+| Cypher value | Common accessor | Note |
 |---|---|---|
-| Chuỗi | `asString()` | Kiểm tra null nếu property có thể vắng mặt |
-| Số nguyên | `asLong()` hoặc `asInt()` | Chọn độ rộng phù hợp với miền giá trị |
-| Số thực | `asDouble()` | Không đọc số nguyên bằng accessor số thực nếu không có chủ đích |
-| Boolean | `asBoolean()` | Không nhầm chuỗi `"true"` với boolean |
-| Date | `asLocalDate()` | Phù hợp với kiểu ngày không có thời gian |
-| LocalDateTime | `asLocalDateTime()` | Không tự gắn timezone nếu dữ liệu không có |
-| Node | `asNode()` | Cột phải trả về node |
-| Relationship | `asRelationship()` | Cột phải trả về relationship |
-| Path | `asPath()` | Cột phải trả về path |
-| Map | `asMap()` | Kiểm tra kiểu các giá trị bên trong |
-| List | `asList()` | Kiểm tra kiểu từng phần tử |
+| String | `asString()` | Check for null if the property may be absent |
+| Integer | `asLong()` or `asInt()` | Choose bit width suited to the value domain |
+| Float | `asDouble()` | Do not read integers as floats unless intentional |
+| Boolean | `asBoolean()` | Do not confuse the string `"true"` with a boolean |
+| Date | `asLocalDate()` | Fits date-only values without time |
+| LocalDateTime | `asLocalDateTime()` | Do not attach a timezone if data has none |
+| Node | `asNode()` | Column must return a node |
+| Relationship | `asRelationship()` | Column must return a relationship |
+| Path | `asPath()` | Column must return a path |
+| Map | `asMap()` | Check inner value types |
+| List | `asList()` | Check element types |
 
-Một số lỗi phổ biến:
+Common errors:
 
-- Gọi `asNode()` trên cột chỉ trả về `p.name`: giá trị là scalar, không phải node.
-- Gọi `asRelationship()` trên alias trả về node: sai kiểu dữ liệu.
-- Gọi `asString()` khi property là null: cần kiểm tra `isNull()` trước.
-- Đọc số nguyên bằng kiểu quá hẹp: có thể gây lỗi chuyển đổi hoặc tràn giá trị.
-- Dùng sai alias: `record.get("person")` không tìm được nếu query trả về alias `p`.
-- Giả định path không lặp node: một path có thể đi qua node nhiều lần.
-- Giả định node element ID là khóa nghiệp vụ ổn định: element ID thuộc quản lý nội bộ của Neo4j.
+- Calling `asNode()` on a column returning only `p.name`: the value is a scalar, not a node.
+- Calling `asRelationship()` on an alias returning a node: wrong data type.
+- Calling `asString()` when a property is null: check `isNull()` first.
+- Reading integers with a type that is too narrow: can cause conversion errors or overflow.
+- Using a mismatched alias: `record.get("person")` fails if the query returns alias `p`.
+- Assuming a path never repeats nodes: a path can visit a node multiple times.
+- Assuming a node's element ID is a stable business key: element IDs are managed internally by Neo4j.
 
-Khi lỗi chuyển đổi xuất hiện, kiểm tra câu `RETURN` trước, sau đó kiểm tra kiểu accessor và dữ liệu null. Việc đặt alias tường minh và dùng DTO có constructor rõ ràng giúp giảm lỗi ánh xạ.
+When conversion errors occur, inspect the `RETURN` clause first, then check accessor types and null handling. Explicit aliases and DTOs with clear constructors reduce mapping errors.
 
-## 11. Kiểm thử mapper của Neo4jClient
+## 11. Testing Neo4jClient Mappers
 
-Nên kiểm thử cả câu Cypher và mapper trên Neo4j thật hoặc Testcontainers/Test Harness phù hợp với dự án. Ví dụ bộ test nên bao gồm:
+Test both the Cypher query and the mapper against a real Neo4j instance or Testcontainers/Test Harness appropriate for the project. Test suites should cover:
 
-1. Record có các alias đúng như mapper mong đợi.
-2. Node có đủ label và property cần đọc.
-3. Relationship có đúng type, start/end node và property.
-4. Path có số segment, node và relationship đúng thứ tự.
-5. Property nullable được chuyển thành null mà không ném lỗi.
-6. Query trả nhiều record và mapper tạo đúng số DTO.
-7. Query không có kết quả trả collection rỗng.
-8. Giá trị sai kiểu được phát hiện trong test thay vì đến runtime production.
+1. Records contain the exact aliases expected by the mapper.
+2. Nodes have the required labels and properties.
+3. Relationships have the expected type, start/end nodes, and properties.
+4. Paths have the expected segment count, nodes, and relationships in order.
+5. Nullable properties convert to null without throwing exceptions.
+6. Queries returning multiple records produce the expected number of DTOs.
+7. Queries returning no results produce an empty collection.
+8. Type mismatches are caught in tests rather than in production runtime.
 
-Khung kiểm thử:
+Test skeleton:
 
 ```java
 @DataNeo4jTest
@@ -499,46 +499,46 @@ class Neo4jClientMappingTest {
 
     @Test
     void shouldMapNodeAndRelationshipToDto() {
-        // Tạo Person, Group và relationship MEMBER_OF.
+        // Create Person, Group, and the MEMBER_OF relationship.
         // Query RETURN p AS person, r AS membership, g AS group.
-        // Dùng fetchAs(...).mappedBy(...) để ánh xạ.
-        // Kiểm tra tên node, type và property của relationship.
+        // Use fetchAs(...).mappedBy(...) to map the result.
+        // Verify node names, relationship type, and relationship properties.
     }
 }
 ```
 
-Nếu mapper có logic chuyển đổi phức tạp, tách phần chuyển đổi thành phương thức riêng để unit test các trường hợp null, kiểu dữ liệu và path. Integration test vẫn cần thiết để xác nhận Neo4j trả đúng cấu trúc mà mapper mong đợi.
+If a mapper has complex conversion logic, extract the conversion into a separate method to unit test nulls, data types, and paths. Integration tests remain necessary to verify that Neo4j returns the exact structure expected by the mapper.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Nhầm `Record` với entity | Record là một dòng kết quả driver, không phải node entity | Chọn entity mapping hoặc tự map Record sang DTO |
-| Nhầm `Value` với Java Object trực tiếp | Value là wrapper kiểu dữ liệu driver | Dùng accessor `asXxx()` phù hợp |
-| Gọi sai `asNode()`, `asRelationship()`, `asPath()` | Cột Cypher trả về kiểu khác | Kiểm tra biểu thức và alias trong `RETURN` |
-| Không kiểm tra null | Property có thể không tồn tại | Dùng `isNull()` trước khi chuyển đổi |
-| Dùng tên alias không khớp | Mapper yêu cầu key khác với query | Đồng bộ alias và `record.get(...)` |
-| Dùng element ID như mã nghiệp vụ | Nhầm định danh nội bộ với ID ứng dụng | Dùng property ID ổn định do ứng dụng quản lý |
-| Bỏ qua hướng relationship | Không kiểm tra start/end node | Đọc `startNodeElementId()` và `endNodeElementId()` khi cần |
-| Giả định Path là tập node duy nhất | Path có thể đi qua cùng node nhiều lần | Giữ thứ tự path hoặc khử trùng theo yêu cầu |
-| Trả driver type ra ngoài tầng dữ liệu | API bị phụ thuộc vào driver | Chuyển sang DTO/domain model |
+| Confusing `Record` with an entity | `Record` is a driver result row, not a node entity | Choose entity mapping or manually map `Record` to a DTO |
+| Confusing `Value` with a direct Java Object | `Value` is a driver data type wrapper | Use the appropriate `asXxx()` accessor |
+| Calling the wrong `asNode()`, `asRelationship()`, or `asPath()` | Cypher column returns a different type | Check the expression and alias in `RETURN` |
+| Skipping null checks | Property may not exist | Call `isNull()` before converting |
+| Using mismatched alias names | Mapper requests a different key than the query | Align aliases with `record.get(...)` |
+| Using element ID as a business identifier | Confusing internal IDs with application IDs | Use a stable application-managed ID property |
+| Ignoring relationship direction | Not inspecting start/end nodes | Read `startNodeElementId()` and `endNodeElementId()` when needed |
+| Assuming `Path` is a unique set of nodes | A path can visit the same node multiple times | Preserve path order or deduplicate as required |
+| Returning driver types outside the data layer | API becomes coupled to the driver | Convert to DTOs or domain models |
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Một `Record` đại diện cho điều gì trong kết quả Cypher?
-2. `record.get("person")` trả về kiểu dữ liệu nào?
-3. Khi nào nên dùng `fetch().all()` và khi nào nên dùng `fetchAs(...).mappedBy(...)`?
-4. Accessor nào dùng để đọc node, relationship và path?
-5. Làm thế nào đọc property nullable mà không gọi accessor trên null?
-6. Có thể lấy label và property của node bằng những API nào?
-7. Relationship cung cấp những thông tin nào để xác định kiểu và hướng cạnh?
-8. `Path.nodes()` và `Path.relationships()` giữ thứ tự như thế nào?
-9. Vì sao element ID của driver không nên được dùng làm mã nghiệp vụ lâu dài?
-10. Vì sao nên chuyển driver type thành DTO trước khi trả dữ liệu qua API?
+1. What does a `Record` represent in a Cypher result?
+2. What data type does `record.get("person")` return?
+3. When should you use `fetch().all()` versus `fetchAs(...).mappedBy(...)`?
+4. Which accessors are used to read nodes, relationships, and paths?
+5. How do you read a nullable property without calling a typed accessor on null?
+6. Which APIs can retrieve a node's labels and properties?
+7. What information does `Relationship` provide to identify edge type and direction?
+8. How do `Path.nodes()` and `Path.relationships()` preserve ordering?
+9. Why should driver element IDs not be used as long-term business keys?
+10. Why should driver types be converted into DTOs before returning data from an API?
 
-Hãy tạo graph gồm một `Person`, một `Group` và relationship `MEMBER_OF` có property `role`. Viết một query trả về node, relationship và một path. Dùng `fetchAs(...).mappedBy(...)` để đọc `Record`, lấy `Value` tương ứng rồi chuyển thành DTO. Tiếp tục thử property không tồn tại, kiểm tra null, và tạo path có nhiều segment để quan sát thứ tự node cùng relationship.
+Create a graph containing a `Person`, a `Group`, and a `MEMBER_OF` relationship with a `role` property. Write a query returning the node, the relationship, and a path. Use `fetchAs(...).mappedBy(...)` to read the `Record`, extract the corresponding `Value` instances, and convert them into a DTO. Then test a missing property, verify null handling, and create a multi-segment path to observe node and relationship ordering.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Neo4jClient API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/Neo4jClient.html)
 - [Neo4j Java Driver — Values and Types](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/Value.html)

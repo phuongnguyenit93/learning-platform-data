@@ -1,83 +1,83 @@
-# Đối chiếu một ca sử dụng tương đương trên store khác
+# Comparing an Equivalent Use Case on Another Store
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Bài học thuộc chương **Thực hành tổng hợp** của module `SPRING_DATA_COMMONS`, với phạm vi tìm hiểu các abstraction dùng chung của Spring Data như Repository, CRUD, derived queries, phân trang, sắp xếp, projection và auditing.
+This lesson belongs to the **Capstone Practice** chapter of the `SPRING_DATA_COMMONS` module, focusing on Spring Data's shared abstractions such as Repository, CRUD, derived queries, pagination, sorting, projections, and auditing.
 
-Ta sẽ triển khai cùng một ca sử dụng đọc danh mục sản phẩm theo hai hướng:
+We will implement the exact same product catalog read use case in two ways:
 
-- Spring Data JPA, lưu dữ liệu trong database quan hệ.
-- Spring Data MongoDB, lưu dữ liệu trong collection document.
+- Spring Data JPA, storing data in a relational database.
+- Spring Data MongoDB, storing data in a document collection.
 
-Mục tiêu là xác định phần hợp đồng có thể giữ chung và phần phải thiết kế theo store. Việc hai repository dùng cùng `Pageable` hoặc có cùng tên derived query chưa đủ chứng minh hai ứng dụng có hành vi tương đương.
+The goal is to identify which parts of the contract can remain shared and which must be designed per store. Simply having two repositories share `Pageable` or identical derived query names is not enough to prove both applications behave equivalently.
 
-Trong bài này, **tương đương** nghĩa là cùng đầu vào hợp lệ và cùng dữ liệu nghiệp vụ cố định cho ra cùng danh sách kết quả, thứ tự, thông tin phân trang và quy tắc cách ly tenant. Không yêu cầu SQL và truy vấn MongoDB có cùng hình thức, cùng số thao tác nội bộ hoặc cùng đặc điểm transaction.
+In this lesson, **equivalent** means that given identical valid inputs and identical fixed business data, both implementations produce the exact same result list, ordering, pagination metadata, and tenant isolation guarantees. It does not require SQL and MongoDB queries to share the same syntax, internal operation count, or transaction characteristics.
 
-Các đoạn mã minh họa giả định Java hỗ trợ `record`, một tổ hợp Spring Data tương thích và các module tương ứng đã được cấu hình. Ví dụ JPA dùng namespace `jakarta.persistence`. Không ghép tùy ý các phiên bản Commons, JPA, MongoDB và provider chỉ vì mã nguồn có cùng abstraction.
+The illustrative snippets assume Java with `record` support, a compatible Spring Data release train, and configured store modules. The JPA example uses the `jakarta.persistence` namespace. Do not mix arbitrary versions of Commons, JPA, MongoDB, and providers merely because source code shares abstractions.
 
-## 2. Chốt ca sử dụng trước khi chọn repository
+## 2. Finalizing the Use Case Before Choosing a Repository
 
-### 2.1. Yêu cầu nghiệp vụ
+### 2.1. Business Requirements
 
-API danh mục cần trả các sản phẩm:
+The catalog API must return products that:
 
-1. Thuộc tenant hiện tại.
-2. Có trạng thái `ACTIVE`.
-3. Sắp xếp theo `createdAt` giảm dần; nếu thời gian bằng nhau, theo `id` giảm dần.
-4. Phân trang với chỉ số bắt đầu từ `0`.
-5. Trả ID, tên và thời điểm tạo; kèm tổng số sản phẩm phù hợp bộ lọc.
+1. Belong to the current tenant.
+2. Have status `ACTIVE`.
+3. Are sorted by `createdAt` descending; if timestamps tie, by `id` descending.
+4. Are paginated with 0-based page indexing.
+5. Return ID, name, and creation timestamp, along with the total count of products matching the filter.
 
-Giới hạn kích thước trang từ `1` đến `100`. Tenant rỗng, chỉ số trang âm hoặc kích thước không hợp lệ bị từ chối trước khi gọi repository.
+Page size is bounded from `1` to `100`. Blank tenants, negative page indexes, or invalid sizes are rejected before calling the repository.
 
-Tenant trong ứng dụng thực tế phải đến từ ngữ cảnh đã được xác thực hoặc được đối chiếu quyền truy cập. Việc method có tham số `tenantId` không tự tạo ra cơ chế phân quyền.
+In a real application, the tenant must come from an authenticated context or verified access check. Having a `tenantId` parameter on a method does not create authorization enforcement on its own.
 
-### 2.2. Những giả định để phép đối chiếu có nghĩa
+### 2.2. Assumptions Making the Comparison Meaningful
 
-- Dataset không bị thay đổi trong khi kiểm chứng.
-- ID là chuỗi do ứng dụng gán, duy nhất toàn bộ dataset và giống nhau ở hai store.
-- ID trong ví dụ chỉ dùng ký tự ASCII và có cùng độ dài; collation được chọn phải cho thứ tự phù hợp.
-- Trạng thái và tenant được lưu theo cùng quy ước, không có giá trị `null` ở các trường lọc và sort.
-- Thời điểm mẫu là UTC, ở độ chính xác giây để tránh khác biệt độ chính xác lưu trữ.
-- Không có converter tùy chỉnh thay đổi giá trị nghiệp vụ trong ví dụ cơ sở.
+- The dataset is not mutated during verification.
+- IDs are application-assigned strings, globally unique across the dataset, and identical across both stores.
+- IDs in the example use ASCII characters of equal length; the chosen collation must yield matching sort order.
+- Status and tenant are stored under matching conventions, with no `null` values in filter or sort fields.
+- Sample timestamps are UTC at second precision to avoid storage-precision differences.
+- No custom converters alter business values in the baseline example.
 
-Đây là các điều kiện của bài thực hành. Nếu ứng dụng cần null, collation ngôn ngữ, ID khác kiểu hoặc dữ liệu cập nhật liên tục, phải mở rộng hợp đồng và kiểm chứng riêng.
+These are conditions of this practice exercise. If an application requires nulls, locale collation, different ID types, or continuously mutating data, expand the contract and test separately.
 
-## 3. Dữ liệu mẫu và đáp án kỳ vọng
+## 3. Sample Dataset and Expected Answers
 
-Sử dụng cùng một tập dữ liệu nghiệp vụ cho hai store:
+Use the exact same business dataset in both stores:
 
-| ID | Tenant | Tên | Trạng thái | `createdAt` |
+| ID | Tenant | Name | Status | `createdAt` |
 | --- | --- | --- | --- | --- |
-| `p001` | `acme` | Chuột | `ACTIVE` | `2026-01-10T08:00:00Z` |
-| `p002` | `beta` | Màn hình | `ACTIVE` | `2026-01-10T12:00:00Z` |
-| `p003` | `acme` | Bàn phím | `ACTIVE` | `2026-01-10T09:00:00Z` |
-| `p004` | `acme` | Tai nghe | `INACTIVE` | `2026-01-10T11:00:00Z` |
-| `p005` | `acme` | Loa | `ACTIVE` | `2026-01-10T10:00:00Z` |
+| `p001` | `acme` | Mouse | `ACTIVE` | `2026-01-10T08:00:00Z` |
+| `p002` | `beta` | Monitor | `ACTIVE` | `2026-01-10T12:00:00Z` |
+| `p003` | `acme` | Keyboard | `ACTIVE` | `2026-01-10T09:00:00Z` |
+| `p004` | `acme` | Headset | `INACTIVE` | `2026-01-10T11:00:00Z` |
+| `p005` | `acme` | Speaker | `ACTIVE` | `2026-01-10T10:00:00Z` |
 | `p006` | `acme` | Webcam | `ACTIVE` | `2026-01-10T10:00:00Z` |
-| `p007` | `acme` | Micro | `ACTIVE` | `2026-01-10T09:00:00Z` |
+| `p007` | `acme` | Microphone | `ACTIVE` | `2026-01-10T09:00:00Z` |
 
-Với tenant `acme`, danh sách đúng sau lọc và sort là:
+For tenant `acme`, the correct list after filtering and sorting is:
 
 ```text
 p006, p005, p007, p003, p001
 ```
 
-Với kích thước trang bằng `2`:
+With page size `2`:
 
-| Trang | ID trong nội dung | Tổng phần tử | Tổng số trang |
+| Page | IDs in content | Total elements | Total pages |
 | --- | --- | --- | --- |
 | `0` | `p006`, `p005` | `5` | `3` |
 | `1` | `p007`, `p003` | `5` | `3` |
 | `2` | `p001` | `5` | `3` |
-| `3` | Rỗng | `5` | `3` |
+| `3` | Empty | `5` | `3` |
 
-Hai cặp có cùng `createdAt` giúp phát hiện lỗi thiếu tiêu chí sort phụ. `p002` giúp phát hiện rò dữ liệu giữa tenant; `p004` giúp phát hiện thiếu điều kiện trạng thái.
+Two pairs share identical `createdAt` values to catch missing secondary sort keys. `p002` catches cross-tenant data leaks; `p004` catches missing status filters.
 
-Không chỉ kiểm tra hai store có cùng kết quả. Nếu cả hai cùng quên bộ lọc tenant, chúng vẫn có thể bằng nhau nhưng cùng sai. Cần so sánh từng implementation với đáp án nghiệp vụ độc lập ở trên.
+Do not check only whether both stores return identical outputs. If both forgot the tenant filter, their outputs would still match while both being wrong. Compare each implementation against the independent business answer above.
 
-## 4. Định nghĩa hợp đồng chung bằng Commons
+## 4. Defining the Shared Contract with Commons
 
-Các kiểu sau được chia sẻ ở tầng ca sử dụng:
+The following types are shared at the use-case layer:
 
 ```java
 public enum ProductStatus {
@@ -105,9 +105,9 @@ public interface CatalogSearch {
 }
 ```
 
-`CatalogSearch` là cổng của ca sử dụng, không phải interface repository mà Spring Data tự triển khai. Mỗi adapter sẽ sử dụng repository phù hợp với store.
+`CatalogSearch` is the use-case port, not a repository interface implemented automatically by Spring Data. Each adapter will use a repository suited to its store.
 
-Dùng chung quy tắc tạo yêu cầu phân trang:
+Share the pagination-request construction rules:
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -122,13 +122,13 @@ public final class CatalogPages {
             String tenantId, int page, int size) {
 
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("tenantId không được rỗng");
+            throw new IllegalArgumentException("tenantId must not be blank");
         }
         if (page < 0) {
-            throw new IllegalArgumentException("page phải từ 0 trở lên");
+            throw new IllegalArgumentException("page must be >= 0");
         }
         if (size < 1 || size > 100) {
-            throw new IllegalArgumentException("size phải nằm trong [1, 100]");
+            throw new IllegalArgumentException("size must be in [1, 100]");
         }
 
         return PageRequest.of(
@@ -141,13 +141,13 @@ public final class CatalogPages {
 }
 ```
 
-Tên thuộc tính trong `Sort` là tên thuộc tính Java của mô hình repository. JPA có thể ánh xạ `createdAt` sang cột `created_at`; MongoDB có thể ánh xạ `id` sang `_id`. Không thay `Sort` của cả hai adapter bằng tên cột SQL.
+Property names in `Sort` are Java property names of the repository model. JPA may map `createdAt` to column `created_at`; MongoDB may map `id` to `_id`. Do not replace `Sort` across both adapters with SQL column names.
 
-Ca sử dụng cố định tập thuộc tính sort nên không nhận một tên thuộc tính bất kỳ từ request. Nếu mở rộng sort động, cần có danh sách cho phép và quy tắc tương đương giữa hai store.
+The use case fixes the sort properties rather than accepting arbitrary property names from requests. If expanding to dynamic sorting, enforce an allowlist and equivalence rules across both stores.
 
 ## 5. Implementation A: Spring Data JPA
 
-### 5.1. Mô hình persistence riêng của JPA
+### 5.1. JPA-Specific Persistence Model
 
 ```java
 import java.time.Instant;
@@ -217,13 +217,13 @@ public class ProductRow {
 }
 ```
 
-Các annotation JPA nằm trên field nên ví dụ dùng field access. Constructor không tham số phục vụ yêu cầu khởi tạo entity của JPA; constructor đầy đủ phục vụ tạo dữ liệu minh họa.
+JPA annotations are on fields, so the example uses field access. The no-arg constructor satisfies JPA entity instantiation; the full constructor serves sample fixture creation.
 
-ID được gán bởi ứng dụng, không dùng `@GeneratedValue`. Khi nạp fixture qua `save`, cần hiểu cơ chế xác định entity mới của module và provider; không mặc định `save` luôn tương đương một lệnh `INSERT`. Với ID đã gán, đường `merge` có thể được sử dụng tùy mapping và cơ chế phát hiện entity mới.
+IDs are application-assigned without `@GeneratedValue`. When seeding fixtures via `save`, understand the module and provider's new-entity detection; do not assume `save` always equals an `INSERT`. With pre-assigned IDs, `merge` paths may be used depending on mapping and newness detection.
 
-Điều quan trọng với phép đối chiếu đọc là dataset cuối cùng đúng, không phải hai store có cùng thuật toán ghi fixture.
+What matters for the read comparison is that the final seeded dataset is accurate, not that both stores share the exact same fixture-writing algorithm.
 
-### 5.2. Repository JPA
+### 5.2. JPA Repository
 
 ```java
 import org.springframework.data.domain.Page;
@@ -240,9 +240,9 @@ public interface JpaProductRepository
 }
 ```
 
-Derived query dùng tên thuộc tính của entity, không dùng `tenant_id`. Ở mức ngữ nghĩa, điều kiện tương ứng là tenant và status cùng khớp; sort và phân trang đến từ `Pageable`.
+The derived query uses entity property names, not `tenant_id`. Semantically, the predicate requires both tenant and status to match; sorting and pagination come from `Pageable`.
 
-Một biểu diễn JPQL tương đương về ý tưởng:
+A conceptually equivalent JPQL representation:
 
 ```sql
 select p
@@ -252,9 +252,9 @@ where p.tenantId = :tenantId
 order by p.createdAt desc, p.id desc
 ```
 
-Đây là mô tả ý nghĩa, không phải cam kết về SQL chính xác mà provider phát sinh. Cú pháp limit/offset, cách bind và kiểu timestamp của SQL thực tế phụ thuộc provider, dialect và database.
+This describes semantic intent, not a promise of the exact SQL generated by the provider. Actual SQL limit/offset syntax, parameter binding, and timestamp types depend on provider, dialect, and database.
 
-### 5.3. Adapter JPA
+### 5.3. JPA Adapter
 
 ```java
 import org.springframework.data.domain.Page;
@@ -284,11 +284,11 @@ public final class JpaCatalogSearch implements CatalogSearch {
 }
 ```
 
-Adapter chuyển mô hình persistence sang DTO. `Page.map` chuyển nội dung đồng thời giữ thông tin phân trang và tổng số phần tử của trang nguồn.
+The adapter converts the persistence model into DTOs. `Page.map` transforms content while preserving pagination metadata and total element counts from the source page.
 
 ## 6. Implementation B: Spring Data MongoDB
 
-### 6.1. Mô hình document riêng
+### 6.1. Dedicated Document Model
 
 ```java
 import java.time.Instant;
@@ -307,13 +307,13 @@ public record ProductDocument(
 }
 ```
 
-Ví dụ dùng record làm document immutable. Mapping của Spring Data MongoDB sử dụng constructor phù hợp của record; đây là một mô hình riêng, không yêu cầu entity JPA cũng trở thành record.
+This example uses a `record` as an immutable document. Spring Data MongoDB's mapper invokes the record's canonical constructor; this is a separate model and does not require the JPA entity to become a record as well.
 
-`@MongoId(FieldType.STRING)` biểu đạt chủ ý lưu ID dưới dạng chuỗi. Chi tiết này tránh việc suy diễn rằng mọi chuỗi ID đều có cùng biểu diễn với `ObjectId`. ID tại MongoDB được ánh xạ tới trường `_id`.
+`@MongoId(FieldType.STRING)` explicitly expresses the intent to store the ID as a string. This avoids assuming all string IDs map identically to `ObjectId`. The ID in MongoDB maps to the `_id` field.
 
-Không dùng constraint của JPA để giả định MongoDB đã có cùng ràng buộc. Ví dụ cơ sở bảo đảm dữ liệu hợp lệ khi tạo fixture; ứng dụng thật cần validation và, nếu phù hợp, quy tắc schema của MongoDB.
+Do not rely on JPA constraints to assume MongoDB enforces the same constraints. The baseline example ensures valid data during fixture creation; real applications need validation and, where appropriate, MongoDB schema validation rules.
 
-### 6.2. Repository MongoDB
+### 6.2. MongoDB Repository
 
 ```java
 import org.springframework.data.domain.Page;
@@ -330,9 +330,9 @@ public interface MongoProductRepository
 }
 ```
 
-Phương thức có cùng tên và cùng hình dạng tham số như phía JPA, nhưng domain type và repository gốc khác nhau.
+The method shares the same name and parameter shape as the JPA side, while the domain type and base repository differ.
 
-Với mapping thông thường của ví dụ, hình dung truy vấn MongoDB tương ứng là:
+Under the example's default mapping, the corresponding conceptual MongoDB query is:
 
 ```javascript
 db.catalog_products
@@ -342,9 +342,9 @@ db.catalog_products
   .limit(2)
 ```
 
-Đây là truy vấn minh họa để giải thích bộ lọc và thứ tự. Khi kiểm chứng, cần quan sát biểu diễn thực tế của enum, timestamp và ID trong cấu hình đang dùng. Converter hoặc mapping tùy chỉnh có thể làm biểu diễn khác đi.
+This is an illustrative query explaining filters and ordering. During verification, inspect actual stored representations of enums, timestamps, and IDs in your active configuration. Custom converters or mappings can change those representations.
 
-### 6.3. Adapter MongoDB
+### 6.3. MongoDB Adapter
 
 ```java
 import org.springframework.data.domain.Page;
@@ -374,42 +374,42 @@ public final class MongoCatalogSearch implements CatalogSearch {
 }
 ```
 
-Hai adapter cung cấp cùng `CatalogSearch`. Ứng dụng có thể chọn một implementation qua cấu hình hoặc qualifier.
+Both adapters implement the same `CatalogSearch`. The application can select one implementation via configuration or qualifiers.
 
-Các adapter trong ví dụ chưa được đánh dấu component. Nếu đăng ký cả hai làm bean, cần chỉ định bean nào được tiêm vào nơi sử dụng; không dựa vào Spring tự chọn ngẫu nhiên.
+The adapters in these snippets are not annotated as components. If registering both as beans, specify explicitly which bean gets injected at each call site rather than leaving resolution ambiguous.
 
-## 7. Cấu hình module và repository phải rõ ràng
+## 7. Module and Repository Configuration Must Be Explicit
 
-Để thực hành, có thể dùng hai ứng dụng hoặc hai cấu hình kiểm chứng độc lập. Cách này giúp tách datasource/provider JPA khỏi kết nối MongoDB và quan sát kết quả dễ hơn.
+For practice, you can use two separate applications or two independent verification configurations. This separates the JPA datasource/provider from the MongoDB connection and makes observations easier.
 
-Nếu đặt cả hai module trong cùng ứng dụng:
+If placing both modules inside the same application:
 
-- Tách package repository và persistence model của hai store.
-- Giới hạn phạm vi quét repository phù hợp với từng module.
-- Dùng repository gốc đặc thù như `JpaRepository` và `MongoRepository` để nhận diện rõ store.
-- Không gắn cả annotation JPA lẫn MongoDB lên một lớp chỉ nhằm tiết kiệm mô hình.
-- Xác định rõ bean adapter được sử dụng ở từng luồng.
+- Separate repository and persistence-model packages between the two stores.
+- Scope repository scanning appropriately for each module.
+- Use store-specific base repositories like `JpaRepository` and `MongoRepository` for clear store identification.
+- Never place both JPA and MongoDB annotations on a single class merely to reuse a model.
+- Explicitly specify which adapter bean each flow injects.
 
-Khi có nhiều module repository, việc phân loại repository cần đủ thông tin. Một interface chung chỉ kế thừa `Repository` hoặc `CrudRepository` không tự cung cấp mọi căn cứ để định tuyến tới đúng store trong mọi cấu hình.
+When multiple repository modules are active, repository classification needs sufficient signal. A generic interface extending only `Repository` or `CrudRepository` does not automatically supply enough information to route to the right store in all configurations.
 
-Cũng không có transaction nguyên tử liên store chỉ vì hai adapter dùng cùng một interface. Bài thực hành đối chiếu hai implementation độc lập, không triển khai ghi đồng thời để thay thế một hệ thống migration.
+Nor is there an atomic cross-store transaction simply because two adapters share an interface. This practice compares two independent implementations; it does not implement dual-writes as a substitute for a migration system.
 
-## 8. Kiểm chứng theo hợp đồng thay vì theo tên API
+## 8. Verifying by Contract Rather Than API Names
 
-### 8.1. Dùng cùng tiêu chí cho từng implementation
+### 8.1. Applying Identical Criteria to Each Implementation
 
-Sau khi nạp đúng fixture, gọi riêng từng adapter và kiểm tra:
+After loading the exact fixture, invoke each adapter separately and verify:
 
-- Trang `0`, size `2` có ID `p006`, `p005`.
-- Trang `1` có ID `p007`, `p003`.
-- Trang `2` có `p001` và là trang cuối có nội dung.
-- Trang `3` rỗng nhưng tổng phần tử vẫn là `5` trên dataset cố định.
-- Không có `p002` hoặc `p004` trong bất kỳ trang kết quả nào của tenant `acme`.
-- Nội dung DTO có tên và thời điểm đúng, không chỉ ID đúng.
-- Tenant không có dữ liệu trả trang rỗng và tổng bằng `0`.
-- Đầu vào không hợp lệ bị từ chối theo cùng quy tắc.
+- Page `0`, size `2` contains IDs `p006`, `p005`.
+- Page `1` contains IDs `p007`, `p003`.
+- Page `2` contains `p001` and is the last page with content.
+- Page `3` is empty while total elements remains `5` on the static dataset.
+- Neither `p002` nor `p004` appears on any page for tenant `acme`.
+- DTO content has exact names and timestamps, not just matching IDs.
+- A tenant with no data returns an empty page and total `0`.
+- Invalid inputs are rejected under identical rules.
 
-Một hàm assertion có thể được tái sử dụng trong các bộ kiểm chứng tích hợp riêng:
+An assertion helper can be reused across separate integration suites:
 
 ```java
 import java.util.List;
@@ -466,47 +466,47 @@ public final class CatalogContractAssertions {
 }
 ```
 
-Hàm minh họa tập trung vào bộ lọc, thứ tự và metadata. Bộ kiểm chứng hoàn chỉnh còn cần đối chiếu tên, thời điểm và các biên đầu vào khác đã nêu. Nó phải được gọi với adapter kết nối store thật của môi trường thử nghiệm, không chỉ một mock trả sẵn đáp án.
+This illustrative helper focuses on filtering, ordering, and metadata. A complete verification suite must also check names, timestamps, and the other input boundaries noted above. It must run against adapters backed by real test stores, not mocks returning canned answers.
 
-### 8.2. Đối chiếu hai kết quả bổ sung
+### 8.2. Cross-Checking Both Outputs
 
-Sau khi cả hai implementation đã đúng với đáp án độc lập, có thể so sánh:
+Once both implementations pass the independent answer key, you can compare:
 
 ```text
-nội dung DTO JPA == nội dung DTO MongoDB
-page number JPA == page number MongoDB
-page size JPA == page size MongoDB
-total elements JPA == total elements MongoDB
+JPA DTO content == MongoDB DTO content
+JPA page number == MongoDB page number
+JPA page size == MongoDB page size
+JPA total elements == MongoDB total elements
 ```
 
-Đây là bằng chứng cho phạm vi fixture và ca sử dụng đã xét. Nó không chứng minh mọi query tương lai hoặc mọi khả năng của hai store là tương đương.
+This provides evidence for the scoped fixture and use case. It does not prove every future query or every capability of both stores is equivalent.
 
-Các đoạn kiểm chứng ở bài học là hướng dẫn thực hành, không phải báo cáo rằng chúng đã được chạy trên một dự án cụ thể.
+The verification snippets in this lesson are practice guides, not reports claiming they were executed on a specific project.
 
-## 9. Quan sát truy vấn và chi phí thực thi
+## 9. Observing Queries and Execution Cost
 
-Vì trả `Page`, ứng dụng có nhu cầu tổng số phần tử. Store có thể thực hiện thêm count query hoặc áp dụng tối ưu để suy ra tổng trong một số tình huống.
+Because it returns `Page`, the application requests total element counts. Stores may execute an extra count query or apply optimizations to infer totals in certain situations.
 
-Không dùng quy tắc “mỗi lần gọi luôn đúng hai query” làm tiêu chí tương đương. Hãy kiểm tra kết quả hợp đồng và quan sát số thao tác thực tế để đánh giá chi phí.
+Do not use "every call always runs exactly two queries" as an equivalence criterion. Verify contracted outcomes and observe actual operations to evaluate cost.
 
-Những điều cần xem:
+What to inspect:
 
-| Khía cạnh | JPA | MongoDB |
+| Aspect | JPA | MongoDB |
 | --- | --- | --- |
-| Biểu diễn bộ lọc | Thuộc tính entity được provider chuyển thành SQL | Thuộc tính document được mapping thành bộ lọc |
-| Phân trang | Provider/dialect áp dụng giới hạn và offset | Thường thể hiện qua skip/limit cho kiểu truy vấn này |
-| Sort phụ | Cột ID được mapping | Trường `_id` với kiểu đã chọn |
-| Tổng số phần tử | Count hoặc tối ưu phù hợp đường thực thi | Count hoặc tối ưu phù hợp đường thực thi |
-| Tạo đối tượng | JPA provider materialize entity | Mapping converter tạo document object |
-| Trả DTO | Adapter dùng `Page.map` | Adapter dùng `Page.map` |
+| Filter representation | Entity properties translated by provider into SQL | Document properties mapped into filter predicates |
+| Pagination | Provider/dialect applies limit and offset | Typically expressed via skip/limit for this query shape |
+| Secondary sort | Mapped ID column | `_id` field with chosen type |
+| Total elements | Count or optimization suited to execution path | Count or optimization suited to execution path |
+| Object instantiation | JPA provider materializes entities | Mapping converter instantiates document objects |
+| Returning DTOs | Adapter uses `Page.map` | Adapter uses `Page.map` |
 
-Không đánh đồng “cùng kết quả” với “cùng hiệu năng”. Database, index, driver, network, kích thước document và khả năng cache đều có thể làm chi phí khác nhau.
+Do not equate "same results" with "same performance". Database engine, indexes, drivers, network, document size, and caching can all produce different costs.
 
-## 10. Index phải được thiết kế theo biểu diễn của store
+## 10. Indexes Must Be Designed for Each Store's Representation
 
-Bộ lọc cố định tenant và status, sau đó sort theo thời gian và ID. Một index ghép phù hợp là hướng cần xem xét ở cả hai store.
+The fixed filter covers tenant and status, followed by sorting on timestamp and ID. An appropriate composite index is worth evaluating in both stores.
 
-Ví dụ SQL minh họa theo PostgreSQL:
+Illustrative SQL example for PostgreSQL:
 
 ```sql
 create index idx_catalog_filter_order
@@ -518,7 +518,7 @@ on catalog_product (
 );
 ```
 
-Ví dụ MongoDB:
+MongoDB example:
 
 ```javascript
 db.catalog_products.createIndex({
@@ -529,17 +529,17 @@ db.catalog_products.createIndex({
 })
 ```
 
-Hai index thể hiện cùng ý định phục vụ truy vấn, nhưng không bảo đảm cùng execution plan hoặc cùng hiệu năng. Cần xem kế hoạch thực thi, độ chọn lọc, kích thước dữ liệu và chi phí duy trì index khi ghi.
+Both indexes express the same query-serving intent, yet do not guarantee identical execution plans or performance. Inspect execution plans, selectivity, data volume, and index maintenance overhead on writes.
 
-Count query vẫn có thể đáng kể. Offset lớn cũng có thể tốn chi phí dù có index. Nếu chuyển sang scrolling hoặc keyset pagination, đó là thay đổi hợp đồng cần đối chiếu lại; không chỉ thay một kiểu repository rồi coi đã hoàn thành.
+Count queries can still be significant. Deep offsets can also remain expensive despite indexes. Moving to scrolling or keyset pagination is a contract change requiring re-verification; do not merely swap a repository return type and consider it done.
 
-## 11. Projection: tách hình dạng đầu ra khỏi tối ưu truy vấn
+## 11. Projections: Separating Output Shape from Query Optimization
 
-Trong ví dụ cơ sở, repository tải entity/document rồi adapter dùng `Page.map` để tạo `ProductView`. Đây là chuyển đổi ở tầng ứng dụng, **không phải bằng chứng database chỉ trả ba trường**.
+In the baseline example, the repository loads entities/documents and the adapter uses `Page.map` to build `ProductView`. This is an application-layer transformation, **not proof the database returned only three fields**.
 
-Lựa chọn này giúp tập trung vào hợp đồng nghiệp vụ trước. Sau khi có kết quả đúng, có thể tối ưu bằng projection của từng module.
+This choice lets you focus on the business contract first. Once results are accurate, you can optimize using per-module projections.
 
-Một interface projection có hình dạng:
+An interface projection has the shape:
 
 ```java
 import java.time.Instant;
@@ -554,7 +554,7 @@ public interface ProductSummary {
 }
 ```
 
-Có thể khảo sát phương thức như sau trong từng repository, nếu store và release hỗ trợ phạm vi này:
+You can evaluate a method like this in each repository if the store and release support this scope:
 
 ```java
 Page<ProductSummary> findByTenantIdAndStatus(
@@ -563,138 +563,138 @@ Page<ProductSummary> findByTenantIdAndStatus(
         Pageable pageable);
 ```
 
-Đây là phương án thay thế kiểu trả về của phương thức cơ sở, không thể khai báo đồng thời hai phương thức có cùng tên và cùng danh sách tham số chỉ khác kiểu trả về trong cùng interface Java.
+This replaces the return type of the baseline method; you cannot declare two methods with identical names and parameter lists differing only in return type on the same Java interface.
 
-Sau khi thay đổi, cần đối chiếu lại:
+After making that change, re-verify:
 
-- Getter được mapping đúng và không thiếu ID.
-- Sort vẫn áp dụng trên thuộc tính được yêu cầu.
-- Count vẫn phản ánh đúng bộ lọc.
-- Truy vấn thực tế có giảm trường dữ liệu như kỳ vọng không.
-- Nếu dùng native, đường proxy hoặc khởi tạo projection có được đáp ứng không.
+- Getters map accurately and ID is present.
+- Sorting still applies on the requested properties.
+- Counts still reflect identical filters.
+- Actual queries reduce transferred fields as expected.
+- If using native queries, proxy paths or projection instantiation work as supported.
 
-Hỗ trợ interface projection, DTO projection và dynamic projection phải được đánh giá riêng. Không dùng một lần projection thành công để kết luận mọi biến thể đều có tính tương đương giữa hai store.
+Support for interface projections, DTO projections, and dynamic projections must be evaluated individually. Do not use one successful projection case to conclude all variants behave equivalently across both stores.
 
-## 12. Auditing và optimistic locking không tự được mang sang
+## 12. Auditing and Optimistic Locking Do Not Transfer Automatically
 
 ### 12.1. Auditing
 
-Nếu mở rộng ca sử dụng để ghi `createdBy`, `lastModifiedBy` hoặc thời điểm cập nhật, một số annotation auditing là abstraction dùng chung. Tuy nhiên, cơ chế kích hoạt và tích hợp với persistence vẫn khác nhau.
+If extending the use case to record `createdBy`, `lastModifiedBy`, or update timestamps, several auditing annotations are shared abstractions. However, activation and persistence integration still differ.
 
-Phía JPA cần cấu hình auditing JPA và cơ chế listener phù hợp cho entity. Phía MongoDB cần cấu hình auditing MongoDB và callback/mapping tương ứng. Cả hai cần nguồn auditor nếu ghi người thực hiện.
+JPA requires JPA auditing configuration and an appropriate entity listener. MongoDB requires MongoDB auditing configuration and corresponding callbacks/mappings. Both need an auditor provider if recording actors.
 
-Với fixture hiện tại, `createdAt` được gán cố định để so sánh. Khi thêm auditing, không để thời gian hiện tại vô tình ghi đè fixture làm hai store có dữ liệu khác nhau. Có thể dùng nguồn thời gian kiểm soát được trong kiểm chứng hoặc tách bài kiểm chứng auditing khỏi bài đối chiếu đọc.
+In the current fixture, `createdAt` is statically assigned for comparison. When adding auditing, do not let current wall-clock time accidentally overwrite fixture timestamps and cause datasets between the two stores to diverge. Use a controllable time source during verification or separate auditing tests from the read comparison.
 
-### 12.2. Optimistic locking
+### 12.2. Optimistic Locking
 
-Nếu bổ sung cập nhật đồng thời, cần chọn annotation version đúng cho từng mô hình:
+If adding concurrent updates, choose the right version annotation for each model:
 
-- Entity JPA dùng `jakarta.persistence.Version`.
-- Document MongoDB dùng `org.springframework.data.annotation.Version` theo cơ chế của module.
+- JPA entities use `jakarta.persistence.Version`.
+- MongoDB documents use `org.springframework.data.annotation.Version` per module mechanics.
 
-Không chỉ đổi import rồi mặc định mọi hành vi, giá trị version khởi tạo và lỗi đồng thời giống nhau. Cần định nghĩa kết quả nghiệp vụ khi hai người sửa cùng sản phẩm, sau đó kiểm chứng riêng từng store.
+Do not merely swap imports and assume all behavior, initial version values, and concurrency errors match. Define the business outcome when two users edit the same product, then verify each store separately.
 
-Ca sử dụng đọc trong bài chưa chứng minh tương đương về transaction, locking hoặc ghi nhiều đối tượng.
+The read use case in this lesson does not prove equivalence for transactions, locking, or multi-object writes.
 
-## 13. Những khác biệt dễ làm kết quả lệch
+## 13. Differences That Commonly Cause Divergence
 
-| Khác biệt | Dấu hiệu | Cách kiểm tra |
+| Difference | Symptom | How to check |
 | --- | --- | --- |
-| Thiếu sort phụ | Hai sản phẩm cùng thời gian đổi vị trí giữa trang | So thứ tự đầy đủ bằng ID trên dataset có giá trị trùng |
-| Kiểu ID không đồng nhất | Chuỗi ở một store, `ObjectId` ở store còn lại | Quan sát biểu diễn lưu và mapping ID |
-| Độ chính xác timestamp | DTO khác vài phần nhỏ của giây | Chốt độ chính xác chung và so giá trị sau khi đọc lại |
-| Thiếu bộ lọc tenant | Xuất hiện `p002` | Đối chiếu đáp án độc lập, không chỉ so hai implementation |
-| Enum được biểu diễn khác | Query không khớp dù đối tượng có cùng tên trạng thái | Kiểm tra converter và giá trị lưu thực tế |
-| Null hoặc thiếu field | Sort và filter khác với dự kiến | Định nghĩa rõ semantics và thêm fixture cho trường hợp đó |
-| Collation khác | Chuỗi có thứ tự hoặc so sánh khác nhau | Chốt collation và tập ký tự thuộc hợp đồng |
-| Dữ liệu bị sửa giữa hai lượt đọc | Tổng và nội dung trang lệch | Cố định fixture hoặc thiết kế phép thử đồng thời riêng |
-| Quét nhầm repository | Bean không tạo được hoặc gắn sai module | Kiểm tra package, repository gốc và cấu hình module |
-| So sánh chỉ trên mock | Mọi assertion qua nhưng query thực tế sai | Dùng kiểm chứng tích hợp với store và mapping thật |
+| Missing secondary sort | Two products with identical timestamps swap positions across pages | Compare full ID order on a dataset with duplicate values |
+| Inconsistent ID types | String in one store, `ObjectId` in the other | Inspect stored representation and ID mapping |
+| Timestamp precision | DTOs differ by fractions of a second | Standardize precision and compare values after re-reading |
+| Missing tenant filter | `p002` appears in results | Verify against independent answer key, not only cross-implementation equality |
+| Enum stored differently | Query fails to match despite matching enum names | Inspect converters and actual stored values |
+| Null or missing fields | Sorting and filtering diverge unexpectedly | Define explicit semantics and add fixtures for those cases |
+| Different collations | Strings sort or compare differently | Fix collation and character set in the contract |
+| Data mutated between reads | Totals and page contents drift | Freeze fixture or design dedicated concurrency tests |
+| Wrong repository scan | Bean fails to instantiate or binds to wrong module | Check packages, base repository types, and module configuration |
+| Comparing only via mocks | All assertions pass yet real queries fail | Run integration checks with real stores and mappings |
 
-Dữ liệu `null` và field không tồn tại cũng không nên bị coi là đồng nhất mặc định giữa database quan hệ và document database. Ví dụ cơ sở tránh chúng có chủ ý; khi nghiệp vụ cần, phải mô tả riêng hành vi mong muốn.
+`null` values and missing fields should not be assumed identical by default between relational and document databases. The baseline example avoids them intentionally; when business rules need them, document expected behavior explicitly.
 
-## 14. Tính ổn định của trang không đồng nghĩa snapshot
+## 14. Page Stability Is Not a Snapshot
 
-Sort theo `createdAt`, `id` tạo một thứ tự xác định cho dataset cố định. Nó không tự tạo snapshot xuyên suốt nhiều request.
+Sorting by `createdAt`, `id` creates a deterministic order for a static dataset. It does not automatically create a snapshot across multiple requests.
 
-Giả sử người dùng đọc trang `0`, sau đó có sản phẩm mới được chèn ở đầu danh sách trước khi họ đọc trang `1`. Offset của các phần tử thay đổi; người dùng có thể thấy trùng hoặc bỏ sót phần tử dù mỗi query đều sort đúng.
+Suppose a user reads page `0`, and then a new product is inserted at the top of the list before they read page `1`. Offsets shift; the user may see duplicate or skipped items even though every query sorted accurately.
 
-Vì vậy cần tách hai yêu cầu:
+Therefore, separate two requirements:
 
-1. **Thứ tự xác định:** cùng tập dữ liệu có cùng thứ tự.
-2. **Duyệt nhất quán khi dữ liệu thay đổi:** cần một thiết kế phù hợp, có thể liên quan cursor, mốc dữ liệu hoặc khả năng transaction/snapshot của store.
+1. **Deterministic ordering:** the same dataset yields the same order.
+2. **Consistent traversal under mutating data:** requires an intentional design, potentially involving cursors, cutoffs, or store transaction/snapshot capabilities.
 
-Không mở rộng kết luận của bài này sang yêu cầu thứ hai. Nếu cần, bổ sung một ca sử dụng và tiêu chí mới cho cả hai implementation.
+Do not extend conclusions from this lesson to the second requirement. If needed, add a dedicated use case and acceptance criteria for both implementations.
 
-## 15. Ghi nhận kết quả đối chiếu
+## 15. Recording Comparison Results
 
-Sau khi thực hành trên dự án thật, báo cáo nên tách từng chiều:
+After running the practice in a real project, organize your report across these dimensions:
 
-| Hạng mục | Cần ghi |
+| Item | What to record |
 | --- | --- |
-| Hợp đồng | Filter, sort, kiểu kết quả và quy tắc lỗi |
-| Môi trường JPA | Phiên bản module, provider, driver, database và cấu hình liên quan |
-| Môi trường MongoDB | Phiên bản module, driver, server và mapping liên quan |
-| Dataset | ID, enum, timestamp và điều kiện không có ghi đồng thời |
-| Kết quả chức năng | Các trang, tổng số phần tử và trường DTO đã đối chiếu |
-| Truy vấn | Quan sát SQL/truy vấn document và count nếu có |
-| Hiệu năng | Chỉ số đã đo, dataset và giới hạn kết luận |
-| Giới hạn | Projection khác loại, auditing, native hoặc ghi đồng thời chưa kiểm chứng |
+| Contract | Filters, sorting, result types, and error rules |
+| JPA environment | Module versions, provider, driver, database, and relevant configuration |
+| MongoDB environment | Module versions, driver, server, and relevant mapping |
+| Dataset | IDs, enums, timestamps, and no-concurrent-writes condition |
+| Functional results | Verified pages, total counts, and DTO fields |
+| Queries | Observed SQL/document queries and count queries if present |
+| Performance | Measured metrics, dataset, and scope limitations |
+| Limitations | Other projection variants, auditing, native image, or concurrent writes unverified |
 
-Có thể dùng ba trạng thái đơn giản cho kết quả thực hành: đã đạt tiêu chí, không đạt tiêu chí hoặc chưa kiểm chứng. Không dùng chữ “tương đương” cho những phần chưa có bằng chứng.
+Use three simple statuses for practice results: passed criteria, failed criteria, or unverified. Never apply the label "equivalent" to untested aspects.
 
-Ví dụ cách kết luận sau một lần chạy giả định:
+Example conclusion after a hypothetical run:
 
-> Hai implementation cho kết quả đúng với hợp đồng tìm sản phẩm ACTIVE theo tenant trên fixture cố định, bao gồm thứ tự và metadata của Page. Chưa có kết luận về ghi đồng thời, transaction liên store, dynamic projection hoặc native image.
+> Both implementations satisfy the contract for finding ACTIVE products by tenant on the fixed fixture, including ordering and Page metadata. No conclusions are made regarding concurrent writes, cross-store transactions, dynamic projections, or native images.
 
-Đây chỉ là mẫu diễn đạt báo cáo, không phải kết quả thực thi của các đoạn mã trong tài liệu này.
+This is solely a reporting template, not an execution result from running the snippets in this document.
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercises
 
-### Bài tập 1: Thêm sort do người dùng chọn
+### Exercise 1: Adding User-Selected Sorting
 
-Cho phép `name` tăng dần hoặc `createdAt` giảm dần. Xây danh sách lựa chọn hữu hạn và luôn bổ sung ID làm tie-breaker. Chọn collation phù hợp trước khi khẳng định thứ tự tên tiếng Việt tương đương.
+Allow ascending `name` or descending `createdAt`. Build a finite choice list and always append ID as the tie-breaker. Pick an appropriate collation before claiming Vietnamese name ordering is equivalent.
 
-### Bài tập 2: Chuyển sang `Slice`
+### Exercise 2: Switching to `Slice`
 
-Giả sử giao diện chỉ cần biết còn trang sau, không cần tổng số sản phẩm. Xem module đang dùng hỗ trợ kiểu trả về và query này ra sao, sửa hợp đồng đầu ra rồi đối chiếu `hasNext` trên cùng dataset.
+Suppose the UI only needs to know whether a next page exists, not total product count. Check how each active module supports this return type and query, update the output contract, and verify `hasNext` on the same dataset.
 
-Không giữ assertion tổng số phần tử của `Page` sau khi đã đổi yêu cầu sang `Slice`.
+Do not keep `Page` total-element assertions after changing the requirement to `Slice`.
 
-### Bài tập 3: Tối ưu projection
+### Exercise 3: Optimizing with Projections
 
-Thay đường tải entity/document đầy đủ bằng projection mà mỗi store hỗ trợ. Giữ hợp đồng `ProductView`, quan sát trường được tải thực tế và chạy lại các tiêu chí chức năng.
+Replace loading full entities/documents with projections supported by each store. Keep the `ProductView` contract, observe which fields are actually fetched, and re-run functional checks.
 
-### Bài tập 4: Thêm cập nhật có auditing
+### Exercise 4: Adding Audited Updates
 
-Định nghĩa thao tác đổi tên sản phẩm, nguồn auditor và kết quả khi hai cập nhật xung đột. Kiểm chứng từng store theo cùng yêu cầu nghiệp vụ, đồng thời ghi rõ những khác biệt về cơ chế persistence.
+Define a product rename operation, an auditor provider, and expected behavior when two updates conflict. Verify each store against the same business rules while documenting persistence-mechanism differences.
 
-### Bài tập 5: Đánh giá artifact AOT/native
+### Exercise 5: Evaluating AOT/Native Artifacts
 
-Cố định tổ hợp phiên bản và build artifact đích cho từng implementation. Kiểm chứng đường query, mapping và projection thực tế. Không chuyển trạng thái “đã chạy JVM” thành “đã chạy native” nếu chưa có lần thực thi tương ứng.
+Pin the version set and build target artifacts for each implementation. Verify real query, mapping, and projection paths. Do not promote "passed on JVM" to "passed on native" without executing the corresponding tests.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao tên derived query giống nhau chưa chứng minh hai repository tương đương?
-2. Vì sao fixture cần có hai sản phẩm cùng `createdAt`?
-3. Tại sao chọn ID chuỗi do ứng dụng gán cho bài đối chiếu cơ sở?
-4. `Page.map` có bảo đảm database chỉ tải các trường của DTO không?
-5. Vì sao phải kiểm tra từng implementation với đáp án độc lập trước khi so chúng với nhau?
-6. Một thứ tự có tie-breaker có giải quyết việc dữ liệu thay đổi giữa hai request phân trang không?
-7. Phần nào có thể dùng chung và phần nào cần riêng cho store?
+1. Why do identical derived query names not prove two repositories are equivalent?
+2. Why does the fixture need two products with the same `createdAt`?
+3. Why were application-assigned string IDs chosen for the baseline comparison?
+4. Does `Page.map` guarantee the database fetches only DTO fields?
+5. Why must each implementation be verified against an independent answer key before comparing them against each other?
+6. Does a tie-breaker sort order solve data changing between two paginated requests?
+7. Which parts can be shared and which must remain store-specific?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Query translation, mapping, kiểu dữ liệu và khả năng của store có thể khác nhau; cần kiểm tra hành vi quan sát được.
-2. Để phát hiện thiếu tiêu chí sort phụ và chứng minh thứ tự đúng trong trường hợp hòa.
-3. Để loại bỏ khác biệt cơ chế sinh ID khỏi phép so sánh, giúp cùng dữ liệu có cùng định danh.
-4. Không. Trong ví dụ cơ sở, nó chuyển nội dung trang ở ứng dụng sau khi repository trả entity/document.
-5. Hai implementation có thể mắc cùng một lỗi; bằng nhau chưa có nghĩa đúng nghiệp vụ.
-6. Không. Tie-breaker giải quyết thứ tự cho tập dữ liệu đã xét, không tự tạo snapshot xuyên request.
-7. Có thể dùng chung hợp đồng ca sử dụng, DTO, quy tắc input, Pageable/Sort và tiêu chí kiểm chứng; mapping, repository gốc, cấu hình, query vật lý, index và cơ chế transaction cần xét theo store.
+1. Query translation, mapping, data types, and store capabilities can differ; observable behavior must be tested.
+2. To catch missing secondary sort keys and prove correct ordering on ties.
+3. To remove differences in ID generation mechanics from the comparison so identical data shares identical identifiers.
+4. No. In the baseline example, it transforms page items in the application after the repository returns entities/documents.
+5. Both implementations could share the exact same bug; matching each other does not guarantee business correctness.
+6. No. A tie-breaker defines order for a given dataset; it does not create a cross-request snapshot.
+7. Use-case contracts, DTOs, input rules, `Pageable`/`Sort`, and verification criteria can be shared; mappings, base repositories, configuration, physical queries, indexes, and transaction mechanics must be handled per store.
 
-## 18. Kết quả học tập cần đạt
+## 18. Target Learning Outcomes
 
-Sau bài này, bạn cần chỉ ra được một ranh giới cụ thể: **abstraction chung giúp giữ ổn định cách gọi và diễn đạt yêu cầu; tính tương đương phải được xác nhận bằng hợp đồng và dữ liệu trên từng store**.
+After this lesson, you should be able to articulate one concrete boundary: **shared abstractions keep invocation and requirement expression consistent; equivalence must be confirmed by contracts and data on each store**.
 
-Một bài đối chiếu đạt yêu cầu có hai implementation đúng cùng nghiệp vụ, giải thích được phần khác nhau trong persistence và nêu rõ phạm vi đã kiểm chứng. Nó không cần làm hai hệ lưu trữ trở nên giống nhau về mọi cơ chế bên trong.
+A complete comparison has two implementations meeting identical business rules, explains differences in persistence mechanics, and clearly states the verified scope. It does not need to force two storage engines to share identical internal mechanics.

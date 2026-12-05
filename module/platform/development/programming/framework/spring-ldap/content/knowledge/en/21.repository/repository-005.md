@@ -1,23 +1,23 @@
-# Custom repository khi query method không đủ
+# Custom Repositories When Query Methods Are Not Enough
 
-Với **Spring Data LDAP**, một repository interface có thể khai báo các phương thức truy vấn dựa trên tên property của entity, chẳng hạn `findByFullName(...)`. Cách này gọn khi điều kiện cố định và đơn giản. Nhưng nghiệp vụ có thể yêu cầu **kết hợp những điều kiện tùy chọn**, chọn phạm vi tìm kiếm khác nhau, giới hạn số kết quả, chỉ đọc một số thuộc tính, dùng LDAP controls, hoặc trả về DTO không giống entity ODM.
+With **Spring Data LDAP**, a repository interface can declare query methods based on entity property names, such as `findByFullName(...)`. This approach is concise when criteria are fixed and simple. However, business requirements often demand **combining optional conditions**, selecting different search scopes, limiting result counts, reading only a subset of attributes, using LDAP controls, or returning DTOs that differ from ODM entities.
 
-Khi đó, thay vì cố viết một tên query method quá dài hoặc đưa toàn bộ truy vấn xuống tầng controller, ta có thể tạo **custom repository fragment**: một interface mô tả khả năng đặc biệt và một lớp implementation sử dụng `LdapTemplate` hoặc API Spring LDAP phù hợp. Spring Data ghép fragment này vào repository chính, để tầng nghiệp vụ vẫn gọi qua **một interface repository thống nhất**.
+In those cases, instead of trying to write an overly long query method name or pushing all queries into the controller layer, you can create a **custom repository fragment**: an interface describing the specialized capability and an implementation class using `LdapTemplate` or an appropriate Spring LDAP API. Spring Data merges this fragment into the main repository so the business layer still calls through **one unified repository interface**.
 
-Bài thuộc chương **Repository** của module **Spring LDAP**. Mục tiêu là hiểu khi nào cần custom repository, cách viết và ghép fragment, ví dụ tìm kiếm động an toàn, quản lý kết quả lớn, kiểm thử và các giới hạn thực tế của directory server.
+This lesson belongs to the **Repository** chapter of the **Spring LDAP** module. Its goal is to explain when a custom repository is needed, how to write and compose a fragment, safe dynamic search examples, managing large result sets, testing, and real-world limitations of directory servers.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt query method suy diễn, truy vấn khai báo và custom repository.
-- Thiết kế fragment interface cùng lớp implementation đúng quy ước của Spring Data.
-- Sử dụng `LdapTemplate`, `AndFilter`, `EqualsFilter` và `SearchControls` để tạo điều kiện tìm kiếm động.
-- Đưa kết quả LDAP vào DTO có số field tối thiểu, thay vì bắt buộc tải cả ODM entity.
-- Giải thích mối quan hệ giữa custom fragment, `@Entry`/`@Attribute`, `ContextSource` và LDAP filter.
-- Kiểm soát size/time limit, TLS, ACL, lỗi từng phần và khả năng kiểm thử repository.
+- Distinguish derived query methods, declared queries, and custom repositories.
+- Design a fragment interface and its implementation class following Spring Data conventions.
+- Use `LdapTemplate`, `AndFilter`, `EqualsFilter`, and `SearchControls` to build dynamic search conditions.
+- Map LDAP results into a minimal-field DTO instead of forcing a full ODM entity load.
+- Explain the relationship between a custom fragment, `@Entry`/`@Attribute`, `ContextSource`, and LDAP filters.
+- Manage size/time limits, TLS, ACLs, partial errors, and repository testability.
 
-## 1. Vì sao query method chưa đủ?
+## 1. Why Are Query Methods Not Enough?
 
-Giả sử một LDAP directory có cây:
+Suppose an LDAP directory has the following tree:
 
 ```text
 dc=example,dc=org
@@ -30,64 +30,64 @@ dc=example,dc=org
     └── cn=developers
 ```
 
-Các entry người dùng có thể chứa `uid`, `cn`, `sn`, `employeeType` và `departmentNumber`. Một màn hình quản trị cần tìm người dùng theo **một hoặc nhiều** điều kiện do người dùng chọn: phòng ban, loại nhân viên, số kết quả tối đa. Hai tiêu chí có thể được bỏ trống, nhưng **ít nhất một tiêu chí phải được cung cấp** để tránh một tìm kiếm vô tình quá rộng.
+User entries can contain `uid`, `cn`, `sn`, `employeeType`, and `departmentNumber`. An admin screen needs to search users by **one or more** user-selected criteria: department, employee type, and max results. Either criterion may be left blank, yet **at least one criterion must be provided** to avoid an accidentally broad search.
 
-Với nhu cầu đơn giản, repository có thể khai báo:
+For simple needs, the repository can declare:
 
 ```java
 List<DirectoryPerson> findByFullName(String fullName);
 ```
 
-Với điều kiện phức tạp hơn, người viết dễ bị cuốn vào nhiều biến thể:
+For more complex conditions, developers easily get pulled into many variants:
 
 ```text
 findByDepartmentNumber(...)
 findByEmployeeType(...)
 findByDepartmentNumberAndEmployeeType(...)
-... thêm nhiều tổ hợp khác khi yêu cầu thay đổi
+... and many more combinations as requirements change
 ```
 
-Tên method có thể vẫn hợp lệ, nhưng không phải cách duy trì tốt nếu các điều kiện có tính tùy chọn và chính sách tìm kiếm khác nhau.
+The method names may remain valid, but this is not a maintainable approach when conditions are optional and search policies vary.
 
-| Cách tiếp cận | Khi phù hợp | Khi bắt đầu bất tiện |
+| Approach | When Appropriate | When It Becomes Awkward |
 | --- | --- | --- |
-| **Query method** được suy diễn từ tên | Equality/điều kiện đơn giản và cố định | Nhiều điều kiện tùy chọn hoặc chính sách search đặc biệt |
-| **Truy vấn khai báo** (ví dụ `@Query` trong khả năng phiên bản hỗ trợ) | Filter tương đối cố định, có tham số | Phải xây filter động theo nhiều tổ hợp |
-| **Repository fragment tùy biến** | Search động, DTO riêng, scope/timeout/limit/controls | Cần viết implementation và tự chịu trách nhiệm kiểm thử |
-| **Service dùng `LdapTemplate` trực tiếp** | Ứng dụng nhỏ hoặc thao tác một lần, không cần contract repository | Logic LDAP bị lặp giữa nhiều service |
-| **API LDAP/JNDI thấp hơn** | Cần điều khiển chuyên biệt chưa tiện biểu diễn qua template | Nhiều mã quản lý context, enumeration và exception |
+| **Query method** derived from name | Simple, fixed equality/conditions | Many optional criteria or special search policies |
+| **Declared query** (e.g. `@Query` within version capabilities) | Relatively fixed, parameterized filter | Dynamic filter construction across many combinations |
+| **Custom repository fragment** | Dynamic searches, custom DTOs, scope/timeout/limit/controls | Requires writing an implementation and owning its tests |
+| **Service using `LdapTemplate` directly** | Small apps or one-off operations not needing a repository contract | LDAP logic duplicated across multiple services |
+| **Lower-level LDAP/JNDI APIs** | Specialized control not easily expressed via template | Boilerplate for managing contexts, enumerations, and exceptions |
 
-**Quyết định quan trọng:** Không tạo custom repository chỉ vì một query method dài hơn vài ký tự. Nó đáng dùng khi cần **một năng lực truy cập dữ liệu có chính sách riêng** mà các truy vấn suy diễn không diễn đạt rõ ràng hoặc khó duy trì.
+**Key decision:** Do not create a custom repository merely because a query method name is a few characters long. It is worth using when you need **a data access capability with its own policies** that derived queries cannot express clearly or maintain cleanly.
 
-## 2. Repository không phải chính LDAP server
+## 2. The Repository Is Not the LDAP Server Itself
 
-Một repository Spring Data là tầng truy cập dữ liệu trong **ứng dụng Java**. Khi gọi một method của repository, lệnh cuối cùng vẫn phải tuân thủ ngữ nghĩa LDAP: DN, search base, scope, filter, schema, ACL và các giới hạn trên server.
+A Spring Data repository is a data access layer inside your **Java application**. When a repository method is called, the final command must still obey LDAP semantics: DN, search base, scope, filter, schema, ACLs, and server-side limits.
 
 ```mermaid
 flowchart TD
-    A[Controller hoặc service] --> B[DirectoryPersonRepository]
-    B --> C[Query methods do Spring Data triển khai]
+    A[Controller or service] --> B[DirectoryPersonRepository]
+    B --> C[Query methods implemented by Spring Data]
     B --> D[Custom repository fragment]
     D --> E[LdapTemplate]
-    C --> F[Spring Data LDAP và mapping]
+    C --> F[Spring Data LDAP and mapping]
     E --> G[ContextSource]
     F --> G
     G --> H[LDAP server]
 ```
 
-Custom fragment **không tự tạo một loại LDAP operation mới**. Ví dụ, khi bạn xây filter từ các `EqualsFilter` và gọi `LdapTemplate.search(...)`, Spring LDAP vẫn phát một LDAP SearchRequest như bình thường.
+A custom fragment **does not invent a new kind of LDAP operation**. For example, when you build a filter out of `EqualsFilter` instances and call `LdapTemplate.search(...)`, Spring LDAP still issues a standard LDAP SearchRequest.
 
-Do đó:
+Therefore:
 
-- **Repository** quyết định giao diện gọi mà tầng nghiệp vụ nhìn thấy.
-- **Fragment implementation** quyết định cách tìm kiếm phức tạp được xây và xử lý.
-- **`LdapTemplate`** hỗ trợ search/lookup/bind/modify và quản lý tài nguyên context cho các thao tác thông thường.
-- **`ContextSource`** cung cấp kết nối, base DN và cấu hình xác thực.
-- **LDAP server** quyết định quyền, schema, filter matching, index và giới hạn kết quả.
+- **The repository** defines the calling interface seen by the business layer.
+- **The fragment implementation** decides how complex searches are built and processed.
+- **`LdapTemplate`** handles search/lookup/bind/modify and context resource management for standard operations.
+- **`ContextSource`** supplies connections, base DN, and authentication configuration.
+- **The LDAP server** governs permissions, schema, filter matching, indexes, and result limits.
 
-## 3. Entity ODM dùng cho ví dụ
+## 3. ODM Entity Used in the Example
 
-Ví dụ dùng object class `inetOrgPerson` với vài thuộc tính quen thuộc. `employeeType` và `departmentNumber` được dùng làm tiêu chí nghiệp vụ trong directory thử nghiệm; cần xác nhận schema và quyền đọc trên server thật.
+The example uses the `inetOrgPerson` object class with a few common attributes. `employeeType` and `departmentNumber` serve as business criteria in the test directory; verify schema and read permissions on a real server.
 
 ```java
 package example.directory.model;
@@ -152,9 +152,9 @@ public class DirectoryPerson {
 }
 ```
 
-**Phân biệt tên Java và tên LDAP:** Một derived query method có thể dùng **tên property Java** như `findByFullName(...)`, còn code filter trực tiếp phải dùng **tên attribute LDAP** như `cn`. `@Attribute(name = "cn")` giúp nối hai thế giới nhưng không biến `fullName` thành attribute type trên LDAP server.
+**Distinguishing Java names from LDAP names:** A derived query method can use the **Java property name** like `findByFullName(...)`, whereas direct filter code must use the **LDAP attribute name** like `cn`. `@Attribute(name = "cn")` bridges the two worlds, but does not turn `fullName` into an attribute type on the LDAP server.
 
-### Repository thông thường
+### Standard repository
 
 ```java
 package example.directory.repository;
@@ -172,17 +172,17 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Một repository như vậy đủ cho nhiều tác vụ CRUD và truy vấn ngắn theo mô hình ODM, tùy khả năng query derivation của phiên bản Spring Data LDAP. Nhưng nó chưa cung cấp search động và một kết quả tóm tắt dành riêng cho màn hình quản trị.
+Such a repository is enough for many CRUD tasks and short ODM queries, depending on the query-derivation support of your Spring Data LDAP version. However, it does not yet provide dynamic search or a summary result tailored for an admin screen.
 
-## 4. Repository fragment: chia hợp đồng và implementation
+## 4. Repository Fragments: Separating Contract and Implementation
 
-Mẫu mở rộng phổ biến của Spring Data là **repository fragment**, gồm:
+Spring Data's common extension pattern is the **repository fragment**, consisting of:
 
-1. **Interface custom**: khai báo các method cần thêm.
-2. **Implementation**: lớp Java triển khai interface custom, thường đặt tên theo **interface + `Impl`**.
-3. **Repository chính**: kế thừa cả repository nền tảng lẫn interface custom.
+1. **Custom interface**: declares the additional methods needed.
+2. **Implementation**: a Java class implementing the custom interface, typically named **interface + `Impl`**.
+3. **Main repository**: extends both the base repository and the custom interface.
 
-Tổ chức mã minh họa:
+Illustrative code layout:
 
 ```text
 example.directory
@@ -195,9 +195,9 @@ example.directory
     └── PersonSummary.java
 ```
 
-Quy ước `Impl` là hậu tố mặc định thường được Spring Data dùng để tìm implementation; nó có thể được tùy chỉnh trong cấu hình repository. Vị trí package, component scan và cách đăng ký fragment phải phù hợp **phiên bản Spring Data LDAP** của ứng dụng.
+The `Impl` suffix is the default convention Spring Data uses to locate implementations; it can be customized in repository configuration. Package placement, component scanning, and fragment registration must match your application's **Spring Data LDAP version**.
 
-### Interface custom
+### Custom interface
 
 ```java
 package example.directory.repository;
@@ -213,9 +213,9 @@ public interface DirectoryPersonRepositoryCustom {
 }
 ```
 
-Hợp đồng nói rõ: tìm người dùng theo hai điều kiện có thể tùy chọn và trả các trường tóm tắt, với số kết quả tối đa được kiểm soát. Nó **không** tiết lộ chi tiết LDAP filter, `SearchControls` hay tài khoản bind cho tầng gọi.
+The contract clearly states: search users by two optional criteria and return summary fields, with a controlled maximum result count. It **does not** leak LDAP filter details, `SearchControls`, or bind account specifics to callers.
 
-### Ghép vào repository chính
+### Composing into the main repository
 
 ```java
 package example.directory.repository;
@@ -234,17 +234,17 @@ public interface DirectoryPersonRepository
 }
 ```
 
-Bây giờ tầng nghiệp vụ có thể gọi cả `findByFullName(...)` do Spring Data xử lý và `searchSummaries(...)` do fragment cung cấp, thông qua **một bean repository**.
+Now the business layer can invoke both `findByFullName(...)` handled by Spring Data and `searchSummaries(...)` provided by the fragment through **a single repository bean**.
 
-### Không bắt buộc implementation phải kế thừa repository chính
+### The implementation does not need to extend the main repository
 
-`DirectoryPersonRepositoryCustomImpl` **implements `DirectoryPersonRepositoryCustom`**; nó không cần triển khai lại toàn bộ `LdapRepository`. Spring Data kết hợp các fragment khi khởi tạo repository proxy.
+`DirectoryPersonRepositoryCustomImpl` **implements `DirectoryPersonRepositoryCustom`**; it does not need to re-implement all of `LdapRepository`. Spring Data composes the fragments when creating the repository proxy.
 
-Điều này tránh một sai lầm hay gặp: tạo class có tên `DirectoryPersonRepositoryImpl` và cố cài lại mọi CRUD method, dù chỉ muốn thêm một phương thức tùy biến. Cách phân tách theo fragment giúp mở rộng rõ trách nhiệm hơn.
+This avoids a common mistake: creating a class named `DirectoryPersonRepositoryImpl` and trying to implement all CRUD methods manually just to add one custom method. Splitting by fragment keeps responsibilities cleaner.
 
-## 5. DTO nhỏ cho kết quả tìm kiếm
+## 5. A Small DTO for Search Results
 
-Một màn hình chỉ cần `uid`, `cn` và `departmentNumber` không nhất thiết phải tạo toàn bộ `DirectoryPerson`. Ta định nghĩa một DTO nhỏ:
+A screen that only needs `uid`, `cn`, and `departmentNumber` does not need to instantiate a full `DirectoryPerson`. We define a compact DTO:
 
 ```java
 package example.directory.repository;
@@ -277,22 +277,22 @@ public final class PersonSummary {
 }
 ```
 
-DTO này không có `@Entry`, `@Id` hay `@Attribute` vì fragment sẽ ánh xạ trực tiếp từ `Attributes` của JNDI sang DTO. Cách này hữu ích nếu không cần lưu/cập nhật entry thông qua DTO.
+This DTO has no `@Entry`, `@Id`, or `@Attribute` annotations because the fragment maps directly from JNDI `Attributes` to the DTO. This approach is helpful when you do not need to save or update entries through the DTO.
 
-**Đánh đổi:** DTO không tự chứa đầy đủ DN. Nếu ứng dụng cần thao tác tiếp trên một entry chính xác, nhất là khi `uid` không duy nhất giữa các OU, nên trả thêm **DN đầy đủ hoặc định danh phù hợp**. Không dùng riêng `username` làm khóa toàn cây nếu directory chưa bảo đảm tính duy nhất toàn cục.
+**Trade-off:** The DTO does not carry the full DN by default. If the application needs to perform follow-up operations on an exact entry—especially when `uid` is not unique across OUs—return the **full DN or an appropriate identifier** as well. Do not use `username` alone as a tree-wide key unless the directory guarantees global uniqueness.
 
-## 6. Cài đặt custom repository bằng `LdapTemplate`
+## 6. Implementing the Custom Repository with `LdapTemplate`
 
-Mục tiêu của fragment:
+Goals for the fragment:
 
-- Tìm dưới `ou=people`, tương đối với base DN cấu hình ở `ContextSource`.
-- Chỉ chấp nhận 1–200 kết quả tối đa do ứng dụng yêu cầu.
-- Ít nhất một trong hai điều kiện phải có giá trị.
-- Dùng **`EqualsFilter`** để xử lý giá trị đầu vào; không nối chuỗi LDAP filter.
-- Chỉ yêu cầu những attribute cần cho DTO.
-- Cấu hình `SUBTREE_SCOPE` và giới hạn thời gian phù hợp.
+- Search under `ou=people`, relative to the base DN configured in `ContextSource`.
+- Accept only 1–200 max results requested by the application.
+- Require at least one of the two criteria to have a value.
+- Use **`EqualsFilter`** to handle input values; never concatenate LDAP filter strings.
+- Request only the attributes needed for the DTO.
+- Configure `SUBTREE_SCOPE` and an appropriate time limit.
 
-### Implementation hoàn chỉnh
+### Complete implementation
 
 ```java
 package example.directory.repository;
@@ -330,12 +330,12 @@ public final class DirectoryPersonRepositoryCustomImpl
 
         if (maxResults < 1 || maxResults > MAX_ALLOWED_RESULTS) {
             throw new IllegalArgumentException(
-                    "maxResults phải nằm trong khoảng 1..200");
+                    "maxResults must be between 1 and 200");
         }
 
         if (!hasText(departmentNumber) && !hasText(employeeType)) {
             throw new IllegalArgumentException(
-                    "Cần ít nhất một điều kiện tìm kiếm");
+                    "At least one search criterion is required");
         }
 
         AndFilter filter = new AndFilter();
@@ -394,71 +394,71 @@ public final class DirectoryPersonRepositoryCustomImpl
 }
 ```
 
-**Đoạn mã này là một ví dụ tự chứa về cách viết fragment.** Nó giả định ứng dụng có dependency Spring Data LDAP và Spring LDAP core tương thích, cùng bean `LdapTemplate` được cấu hình. Phần triển khai dùng filter trực tiếp với `LdapTemplate.search`, không yêu cầu Spring Data phải suy diễn tên method động.
+**This code is a self-contained example of writing a fragment.** It assumes the application has compatible Spring Data LDAP and Spring LDAP core dependencies along with a configured `LdapTemplate` bean. The implementation passes filters directly to `LdapTemplate.search`, without requiring Spring Data to derive dynamic method names.
 
-### Phân tích các quyết định quan trọng
+### Analyzing key decisions
 
-| Quyết định | Tác dụng |
+| Decision | Effect |
 | --- | --- |
-| `DirectoryPersonRepositoryCustomImpl` triển khai đúng interface custom | Spring Data có thể tìm và ghép fragment theo quy ước |
-| Constructor nhận `LdapTemplate` | Tách cấu hình kết nối khỏi logic search |
-| `AndFilter` + `EqualsFilter` | Xây điều kiện động và escape giá trị theo LDAP filter |
-| Bắt buộc ít nhất một điều kiện | Tránh search toàn nhánh quá rộng do input rỗng |
-| `setCountLimit(maxResults)` | Giới hạn kết quả client yêu cầu |
-| `setTimeLimit(5_000)` | Hạn chế thời gian của một search theo API JNDI |
-| `SUBTREE_SCOPE` | Tìm cả OU con khi cấu trúc directory có nhiều tầng |
-| `setReturningAttributes(...)` | Giảm dữ liệu truyền về và ánh xạ |
-| `AttributesMapper<PersonSummary>` | Trả kết quả chuyên biệt, không tải toàn bộ entity ODM |
+| `DirectoryPersonRepositoryCustomImpl` implements the exact custom interface | Spring Data can locate and compose the fragment by convention |
+| Constructor accepts `LdapTemplate` | Decouples connection configuration from search logic |
+| `AndFilter` + `EqualsFilter` | Builds dynamic criteria and escapes values for LDAP filters |
+| Require at least one criterion | Prevents overly broad subtree searches from empty inputs |
+| `setCountLimit(maxResults)` | Caps results requested by the client |
+| `setTimeLimit(5_000)` | Limits search execution time via the JNDI API |
+| `SUBTREE_SCOPE` | Searches child OUs as well when the directory has multiple levels |
+| `setReturningAttributes(...)` | Reduces transmitted data and mapping work |
+| `AttributesMapper<PersonSummary>` | Returns a tailored projection without loading the full ODM entity |
 
-### Bộ lọc được tạo thế nào?
+### How is the filter generated?
 
-Nếu gọi:
+If you call:
 
 ```java
 repository.searchSummaries("D01", "employee", 50);
 ```
 
-thì filter logic tương đương:
+then the logical filter is equivalent to:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(departmentNumber=D01)(employeeType=employee))
 ```
 
-Nếu bỏ trống loại nhân viên:
+If employee type is omitted:
 
 ```java
 repository.searchSummaries("D01", null, 50);
 ```
 
-filter logic tương đương:
+the logical filter is equivalent to:
 
 ```ldap
 (&(objectClass=inetOrgPerson)(departmentNumber=D01))
 ```
 
-Ứng dụng **không ghép trực tiếp giá trị đầu vào vào chuỗi filter**. Các filter object chịu trách nhiệm mã hóa ký tự đặc biệt của giá trị theo ngữ cảnh LDAP filter.
+The application **never concatenates raw input values into the filter string**. The filter objects handle encoding special characters in values for the LDAP filter context.
 
-**Không nhầm escaping:** `LdapNameBuilder` hoặc `Rdn.escapeValue(...)` xử lý tên DN/RDN, còn `EqualsFilter` xử lý giá trị trong filter. Hai ngữ cảnh có cú pháp khác nhau và không nên dùng thay thế cho nhau.
+**Do not confuse escaping contexts:** `LdapNameBuilder` or `Rdn.escapeValue(...)` handles DN/RDN names, while `EqualsFilter` handles values inside filters. The two contexts have different syntax rules and must not be used interchangeably.
 
-## 7. Những giới hạn cố ý trong ví dụ
+## 7. Intentional Limitations in the Example
 
-Để tập trung vào chủ đề custom repository, implementation trên có một số giới hạn cần hiểu.
+To stay focused on custom repositories, the implementation above has several deliberate limitations to understand.
 
-**Giới hạn 200 là chính sách của ứng dụng**, không phải kết luận về khả năng của LDAP server. Directory server có thể áp size limit hoặc time limit thấp hơn, hoặc từ chối search vì ACL. Nếu số kết quả bằng đúng `maxResults`, không thể kết luận chắc rằng chỉ có bấy nhiêu entry khớp.
+**The limit of 200 is an application policy**, not a conclusion about LDAP server capacity. The directory server may enforce lower size or time limits, or reject the search due to ACLs. If the number of returned results equals `maxResults`, you cannot safely conclude that only that many entries matched.
 
-**`setCountLimit` không phải LDAP paging.** Nó không cung cấp cookie, không cho phép tự động lấy trang tiếp theo và không bảo đảm thứ tự kết quả. Nếu UI cần phân trang ổn định hoặc job phải quét hàng chục nghìn entry, cần cơ chế paging/sorting và chiến lược nhất quán theo server.
+**`setCountLimit` is not LDAP paging.** It provides no cookie, cannot fetch the next page automatically, and does not guarantee result ordering. If the UI needs stable pagination or a job must scan tens of thousands of entries, implement paging/sorting controls and a server-compatible consistency strategy.
 
-**`SearchControls.SUBTREE_SCOPE` là lựa chọn của ví dụ.** Nếu người dùng chỉ cần con trực tiếp của `ou=people`, hãy dùng `ONELEVEL_SCOPE`. Nếu tìm theo DN đã biết chính xác, lookup trực tiếp thường hiệu quả và rõ nghĩa hơn search.
+**`SearchControls.SUBTREE_SCOPE` is a choice for this example.** If callers only need direct children of `ou=people`, use `ONELEVEL_SCOPE`. If looking up an exact known DN, direct lookup is usually more efficient and clearer than searching.
 
-**`uid` có thể vắng hoặc đa trị** tùy schema/dữ liệu. Mapper ví dụ đọc giá trị đầu tiên kiểu `String`; nghiệp vụ cần đầy đủ giá trị hoặc định danh tuyệt đối phải mở rộng DTO và mapper phù hợp.
+**`uid` may be absent or multi-valued** depending on schema and data. The sample mapper reads the first `String` value; business flows needing all values or an absolute identifier must extend the DTO and mapper accordingly.
 
-**Độ chọn lọc vẫn tùy server.** Filter equality có thể được tối ưu nếu LDAP server có index phù hợp trên `departmentNumber` và `employeeType`. Lớp repository không tự tạo index cho server.
+**Selectivity still depends on the server.** Equality filters can be optimized if the LDAP server has appropriate indexes on `departmentNumber` and `employeeType`. The repository layer does not create server indexes automatically.
 
-**Thời gian và giới hạn là guardrail**, không phải bảo đảm tất cả tài nguyên hoặc kết quả đã được kiểm soát tuyệt đối. Server policy, mạng và tài khoản bind vẫn có thể ảnh hưởng.
+**Time and count limits are guardrails**, not absolute guarantees that all resources or results are bounded. Server policies, network conditions, and bind account permissions still apply.
 
-## 8. Repository chính được ứng dụng gọi như thế nào?
+## 8. How Does the Application Call the Main Repository?
 
-Tầng service không cần biết fragment tạo `AndFilter` hay dùng `SearchControls`:
+The service layer does not need to know that the fragment builds an `AndFilter` or configures `SearchControls`:
 
 ```java
 package example.directory.service;
@@ -485,11 +485,11 @@ public final class DirectorySearchService {
 }
 ```
 
-Mức độ trừu tượng được giữ hợp lý: **service** quyết định yêu cầu nghiệp vụ, còn **repository** sở hữu chi tiết truy vấn LDAP. Điều này giúp kiểm thử service bằng một mock repository mà không phải tự tạo JNDI context.
+The abstraction boundary stays clean: the **service** defines business requirements, while the **repository** owns LDAP query details. This makes it easy to unit-test the service with a mock repository without spinning up a JNDI context.
 
-### Cần cấu hình gì để Spring Data ghép fragment?
+### What configuration does Spring Data need to compose the fragment?
 
-Thông thường dự án cần repository scanning cho package chứa interface repository, một `ContextSource` và cấu hình template phù hợp. Ví dụ minh họa vị trí package:
+Typically the project needs repository scanning for the package containing the repository interface, a `ContextSource`, and appropriate template configuration. Illustrative package-location example:
 
 ```java
 package example.directory.config;
@@ -504,48 +504,48 @@ public class DirectoryRepositoryConfiguration {
 }
 ```
 
-Để dùng LDAP ở môi trường thật, ứng dụng còn cần cấu hình kết nối `LdapContextSource` và bean `LdapTemplate` như những phần nền tảng của Spring LDAP, hoặc dùng auto-configuration thích hợp trong Spring Boot. **Không phải chỉ thêm `@EnableLdapRepositories` là kết nối LDAP tự hoạt động.**
+To connect to LDAP in a real environment, the application also needs `LdapContextSource` connection settings and an `LdapTemplate` bean as part of Spring LDAP's foundation, or suitable Spring Boot auto-configuration. **Adding `@EnableLdapRepositories` alone does not make LDAP connectivity work.**
 
-Với fragment, kiểm tra:
+For fragments, verify:
 
-1. `DirectoryPersonRepository` kế thừa `DirectoryPersonRepositoryCustom`.
-2. `DirectoryPersonRepositoryCustomImpl` triển khai chính xác method trong interface custom.
-3. Class implementation nằm trong phạm vi Spring Data có thể tìm thấy theo quy ước package, postfix và cấu hình repository.
-4. `LdapTemplate` có bean hợp lệ để constructor injection.
-5. Không có nhiều implementation trùng tên hoặc bean có định danh gây mơ hồ.
+1. `DirectoryPersonRepository` extends `DirectoryPersonRepositoryCustom`.
+2. `DirectoryPersonRepositoryCustomImpl` implements the exact method signatures from the custom interface.
+3. The implementation class resides where Spring Data can discover it based on package, postfix, and repository configuration.
+4. A valid `LdapTemplate` bean is available for constructor injection.
+5. There are no duplicate implementations with conflicting names or ambiguous bean identifiers.
 
-Trong một số cấu hình hoặc phiên bản Spring Data, có thể đăng ký/đặt tên bean fragment một cách tường minh. **Quy tắc đặt tên nên được kiểm chứng theo Spring Data version của dự án**, thay vì giả định class nào có hậu tố `Impl` cũng tự động được ghép.
+In certain configurations or Spring Data versions, fragment beans can be registered or named explicitly. **Verify naming rules against your project's Spring Data version** instead of assuming any class ending in `Impl` is wired automatically.
 
-## 9. Khi nào nên dùng `@Query` thay vì custom fragment?
+## 9. When Should You Use `@Query` Instead of a Custom Fragment?
 
-Một filter tương đối cố định có thể được biểu diễn bằng truy vấn khai báo mà không cần lớp Java riêng. Tuy vậy, trước khi dùng, phải kiểm tra **khả năng `@Query` và cú pháp tham số được phiên bản Spring Data LDAP đang dùng hỗ trợ**; không sao chép cú pháp SQL/JPA sang LDAP.
+A relatively fixed filter can be expressed with a declared query without writing a separate Java class. Before using it, verify **which `@Query` capabilities and parameter syntax your Spring Data LDAP version supports**; do not copy SQL/JPA syntax over to LDAP.
 
-Dùng truy vấn khai báo nếu:
+Use a declared query if:
 
-- Điều kiện tương đối ngắn và ổn định.
-- Chỉ cần truyền vài giá trị tham số.
-- Không cần tự thiết lập `SearchControls`, trả DTO khác thường hoặc dùng controls đặc thù.
-- Team muốn cấu hình truy vấn tập trung trên interface.
+- Conditions are relatively short and stable.
+- Only a few parameter values need to be passed.
+- You do not need custom `SearchControls`, non-standard DTOs, or specialized controls.
+- The team prefers keeping query configuration centralized on the interface.
 
-Dùng fragment nếu:
+Use a fragment if:
 
-- Có nhiều điều kiện tùy chọn, cần xây filter hợp lệ theo nhánh xử lý.
-- Cần kiểm tra input và áp **chính sách giới hạn search** ở một nơi.
-- Muốn dùng mapper riêng hoặc chuyển đổi nhiều loại kết quả.
-- Cần điều khiển scope, time limit, count limit hoặc server controls.
-- Cần tách một chiến lược đọc LDAP phức tạp thành module dễ kiểm thử.
+- Multiple optional criteria require building valid filters dynamically across branches.
+- You need to validate inputs and enforce **search-limit policies** in one place.
+- You want a custom mapper or need to transform diverse result types.
+- You need control over scope, time limit, count limit, or server controls.
+- You want to isolate a complex LDAP read strategy into an easily testable module.
 
-Một custom repository **không mặc nhiên nhanh hơn** query method hay `@Query`. Hiệu năng phụ thuộc LDAP filter cuối cùng, base/scope, index, số kết quả, mạng và server. Lợi ích chính của fragment là **khả năng diễn đạt và kiểm soát logic**.
+A custom repository is **not inherently faster** than a query method or `@Query`. Performance depends on the final LDAP filter, base/scope, indexes, result count, network, and server. The primary benefit of a fragment is **expressiveness and control over logic**.
 
-## 10. Khi custom repository cần xử lý dữ liệu lớn
+## 10. When Custom Repositories Must Handle Large Datasets
 
-Tìm kiếm 100 kết quả cho UI và quét 100.000 entry để đồng bộ là hai trường hợp rất khác nhau.
+Searching for 100 results for a UI and scanning 100,000 entries for synchronization are very different problems.
 
-### Không gom mọi kết quả vào một `List`
+### Do not collect every result into a single `List`
 
-Ví dụ trước trả `List<PersonSummary>` vì có giới hạn `maxResults` nhỏ. Nếu yêu cầu quét toàn bộ nhánh, một danh sách duy nhất có thể tăng bộ nhớ theo số entry.
+The earlier example returned `List<PersonSummary>` because `maxResults` was tightly bounded. If you need to scan an entire branch, a single list grows in memory linearly with the entry count.
 
-Có thể dùng **`NameClassPairCallbackHandler`** của `LdapTemplate` để xử lý từng kết quả:
+You can use `LdapTemplate`'s **`NameClassPairCallbackHandler`** to process results one at a time:
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -557,66 +557,66 @@ SearchControls controls = new SearchControls();
 controls.setSearchScope(SearchControls.SUBTREE_SCOPE);
 controls.setReturningAttributes(new String[] { "uid" });
 
-// Fragment có thể cung cấp một Consumer hoặc giao diện sink riêng.
-// Đây là minh họa phần xử lý, giả sử ldapTemplate đã được cấu hình.
+// The fragment can accept a Consumer or a dedicated sink interface.
+// This illustrates the processing part, assuming ldapTemplate is configured.
 ldapTemplate.search(
         "ou=people",
         "(objectClass=inetOrgPerson)",
         controls,
         (NameClassPairCallbackHandler) pair -> {
             SearchResult result = (SearchResult) pair;
-            // Xử lý ngay entry này; không thêm vào danh sách vô hạn.
+            // Process this entry immediately; do not accumulate into an unbounded list.
             processOneResult(result);
         });
 ```
 
-Trong ví dụ trên, `processOneResult` là hàm nghiệp vụ giả định. Khi triển khai thật, tránh giữ `SearchResult` hoặc kết quả trong queue không giới hạn. Nếu nơi nhận chậm, dùng batch hữu hạn và cơ chế backpressure.
+In the snippet above, `processOneResult` is a placeholder business function. In real implementations, avoid buffering `SearchResult` or mapped objects in an unbounded queue. If the downstream consumer is slow, use bounded batches and backpressure.
 
-**Callback không tự giải quyết size limit của LDAP server.** Nó chỉ giảm nhu cầu tích lũy kết quả phía ứng dụng.
+**A callback does not solve the LDAP server's size limit on its own.** It only eliminates client-side accumulation of all results.
 
 ### Paged Results Control
 
-Với các server hỗ trợ Simple Paged Results (RFC 2696), fragment có thể điều phối paging qua API phù hợp của Spring LDAP, ví dụ `PagedResultsDirContextProcessor` khi phiên bản thư viện hỗ trợ. Mỗi trang được xử lý rồi giải phóng trước khi lấy trang tiếp theo.
+For servers supporting Simple Paged Results (RFC 2696), the fragment can coordinate paging through an appropriate Spring LDAP API, such as `PagedResultsDirContextProcessor` when supported by your library version. Each page is processed and released before fetching the next page.
 
-Đặc biệt:
+In particular:
 
-- **Page size** là số kết quả yêu cầu mỗi trang, không phải lời hứa server luôn trả đúng số đó.
-- **Cookie** đến từ server; không tự dựng hoặc chỉnh sửa.
-- Paging không mặc định cung cấp một snapshot nhất quán khi directory đang thay đổi.
-- Cần tránh tái sử dụng context có trạng thái paging một cách không an toàn giữa nhiều request hoặc thread.
-- Khi scan bị ngắt, phải báo **chưa hoàn tất** và có cách đối chiếu/chạy lại phù hợp.
+- **Page size** is the requested number of entries per page, not a guarantee the server always returns that exact count.
+- **The cookie** comes from the server; never fabricate or edit it.
+- Paging does not provide a consistent snapshot by default while the directory is changing.
+- Avoid unsafely sharing a stateful paging context across multiple requests or threads.
+- When a scan is interrupted, report it as **incomplete** and provide an appropriate reconciliation or rerun mechanism.
 
-Nếu chức năng chỉ là tìm kiếm có giới hạn nhỏ, đừng phức tạp hóa repository bằng paging khi chưa có yêu cầu thực tế.
+If the feature is simply a small bounded search, do not overcomplicate the repository with paging before there is a real requirement.
 
-## 11. Bảo mật trong custom repository
+## 11. Security in Custom Repositories
 
-Custom implementation nhận input từ tầng nghiệp vụ nhưng không được mặc định mọi giá trị đều đáng tin.
+A custom implementation receives inputs from the business layer, yet it must never assume every value is trustworthy.
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 | --- | --- |
-| Ghép raw input vào filter | Dùng `EqualsFilter`, `AndFilter`, `LdapQueryBuilder` hoặc filter có tham số |
-| Đầu vào bỏ trống tạo search toàn DIT | Validate và giới hạn base/scope theo nghiệp vụ |
-| Count/time limit quá lớn | Đặt ngưỡng server/client phù hợp và từ chối yêu cầu vượt chính sách |
-| Input là DN được nối chuỗi | Dùng `LdapNameBuilder`/`Rdn` và giới hạn nhánh được phép |
-| Tài khoản LDAP có quyền quá rộng | Cấp quyền đọc/ghi tối thiểu cho chức năng |
-| Kết nối bằng simple bind không có TLS | Dùng LDAPS/StartTLS và xác minh chứng chỉ/hostname |
-| Log chứa cả entry hoặc credential | Chỉ ghi metadata cần chẩn đoán, hạn chế dữ liệu cá nhân |
-| Client tin kết quả là danh sách đầy đủ | Nhận biết size/time limit, referral, ACL và paging |
-| Fragment tự gọi nhiều LDAP search trên từng entry | Giảm N+1 queries, dùng filter có index, batch phù hợp |
+| Concatenating raw input into filters | Use `EqualsFilter`, `AndFilter`, `LdapQueryBuilder`, or parameterized filters |
+| Blank inputs triggering full-DIT searches | Validate inputs and restrict base/scope per business rules |
+| Excessive count/time limits | Enforce server/client thresholds and reject requests exceeding policy |
+| Input is a concatenated DN string | Use `LdapNameBuilder`/`Rdn` and restrict allowed branches |
+| Overly broad LDAP account privileges | Grant least-privilege read/write rights for the feature |
+| Simple bind without TLS | Use LDAPS/StartTLS and verify certificates/hostnames |
+| Logs containing full entries or credentials | Log only diagnostic metadata; minimize personal data |
+| Client assumes results are complete | Account for size/time limits, referrals, ACLs, and paging |
+| Fragment issues repeated per-entry LDAP searches | Reduce N+1 queries; use indexed filters and appropriate batching |
 
-**Custom repository không thay thế ACL LDAP.** Một query method do framework cung cấp và một custom method đều truy cập server theo quyền của identity đang bind. Ứng dụng phải tự kiểm tra ai được gọi chức năng tìm kiếm/đọc dữ liệu, trong khi server vẫn áp quyền thực sự lên entry và attribute.
+**Custom repositories do not replace LDAP ACLs.** Both framework-provided query methods and custom methods access the server under the bind identity's permissions. The application must verify who is authorized to invoke the search/read operation, while the server enforces actual permissions on entries and attributes.
 
-### Lưu ý về kiểm soát dữ liệu trả về
+### Note on controlling returned data
 
-Nếu UI chỉ cần `uid` và `cn`, đừng tự động trả mọi thuộc tính như `memberOf`, `mail`, `telephoneNumber` hoặc dữ liệu nhạy cảm khác. Projection/mapper nhỏ giúp giảm băng thông, bộ nhớ và mức độ tiếp xúc với thông tin không cần thiết.
+If the UI only needs `uid` and `cn`, do not automatically return attributes like `memberOf`, `mail`, `telephoneNumber`, or other sensitive data. Compact projections and mappers reduce bandwidth, memory, and exposure of unnecessary information.
 
-## 12. Kiểm thử custom fragment
+## 12. Testing Custom Fragments
 
-Một điểm mạnh của fragment là implementation có thể được kiểm thử **tách khỏi repository proxy**, còn việc Spring Data ghép fragment có thể được xác minh bằng integration test.
+A major strength of fragments is that the implementation can be tested **independently of the repository proxy**, while Spring Data's fragment composition can be verified via integration tests.
 
-### Kiểm thử 1: filter phải escape dữ liệu đầu vào
+### Test 1: filters must escape input data
 
-`EqualsFilter` nên được dùng cho dữ liệu tìm kiếm chính xác. Có thể kiểm tra riêng việc mã hóa filter:
+`EqualsFilter` should be used for exact search values. Filter encoding can be unit-tested on its own:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -646,17 +646,17 @@ class LdapFilterConstructionTest {
 
         String encoded = filter.encode();
 
-        // Không còn chuỗi chèn filter gốc ở dạng nguyên vẹn.
+        // The raw injected filter string is no longer present verbatim.
         assertFalse(encoded.contains("a*)(uid=*)"));
     }
 }
 ```
 
-**Giới hạn test này:** Nó chỉ kiểm tra filter builder, không chứng minh server có index, kết quả tìm kiếm đúng schema hoặc tài khoản có quyền. Với filter đặc biệt và tính tương thích server, cần integration test LDAP.
+**Limitation of this test:** It only tests the filter builder; it does not prove that the server has indexes, that search results match the schema, or that the account has permissions. For specialized filters and server compatibility, LDAP integration tests are required.
 
-### Kiểm thử 2: validate trước khi gửi query
+### Test 2: validate before sending queries
 
-Có thể tạo fragment với một mock `LdapTemplate` và kiểm tra rằng những input bị từ chối không gọi LDAP:
+You can instantiate the fragment with a mock `LdapTemplate` and verify that rejected inputs never call LDAP:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -692,41 +692,41 @@ class DirectoryPersonRepositoryCustomImplTest {
 }
 ```
 
-Các test này không cần directory server, nên chạy nhanh và giúp bảo vệ chính sách giới hạn. Đối với path thành công, có thể mock lời gọi `LdapTemplate.search(...)`, capture filter và `SearchControls`, sau đó xác minh scope, thuộc tính được yêu cầu, count limit và việc ánh xạ null an toàn.
+These tests require no directory server, run fast, and protect limit policies. For the happy path, you can mock `LdapTemplate.search(...)`, capture the filter and `SearchControls`, and verify scope, requested attributes, count limit, and null-safe mapping.
 
-### Kiểm thử 3: ghép fragment vào repository proxy
+### Test 3: fragment wiring into the repository proxy
 
-Integration test nên khởi động Spring context với repository scanning, bean `LdapTemplate` và một LDAP server thử nghiệm. Sau đó inject `DirectoryPersonRepository` và gọi `searchSummaries(...)` **qua interface chính**. Kiểm tra:
+Integration tests should boot a Spring context with repository scanning, an `LdapTemplate` bean, and a test LDAP server. Then inject `DirectoryPersonRepository` and call `searchSummaries(...)` **through the main interface**. Verify:
 
-1. Spring tìm thấy và gắn `DirectoryPersonRepositoryCustomImpl`.
-2. Input có hai điều kiện chỉ trả entry khớp cả hai.
-3. Bỏ một điều kiện vẫn tạo filter hợp lệ.
-4. Search không vượt base và scope dự kiến.
-5. Kết quả DTO có giá trị `uid`, `cn`, `departmentNumber` hợp lệ.
-6. Không có kết quả được trả về khi tài khoản không có quyền xem dữ liệu tương ứng.
-7. Size/time limit và lỗi kết nối không bị diễn giải thành “không có người dùng”.
+1. Spring discovers and wires `DirectoryPersonRepositoryCustomImpl`.
+2. Inputs with two criteria return only entries matching both.
+3. Omitting one criterion still builds a valid filter.
+4. Search stays within the expected base and scope.
+5. DTO results contain valid `uid`, `cn`, and `departmentNumber` values.
+6. No results are returned when the account lacks permission to view that data.
+7. Size/time limits and connection errors are not misinterpreted as "no users found".
 
-**Không cần kết nối LDAP sản xuất để kiểm thử.** Dùng server thử nghiệm/embedded directory có schema và ACL phù hợp, dữ liệu giả và quy trình dọn dẹp an toàn.
+**You do not need to connect to production LDAP for testing.** Use a test server or embedded directory with appropriate schema and ACLs, synthetic data, and safe cleanup.
 
-## 13. Những lỗi hay gặp trong dự án
+## 13. Common Project Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Method custom bị báo chưa có implementation | Fragment không được ghép do sai tên, package hoặc cấu hình | Kiểm tra `DirectoryPersonRepositoryCustomImpl` và repository scanning |
-| Spring không khởi tạo fragment | Không có bean `LdapTemplate` hoặc dependency khác | Kiểm tra cấu hình Spring context |
-| Có hai fragment implementation giống nhau | Bean ambiguity, tên/postfix trùng | Đặt tên, package và đăng ký tường minh |
-| Tìm theo tên property Java nhưng filter LDAP không khớp | Dùng `fullName` thay vì attribute `cn` trong filter trực tiếp | Phân biệt tên Java trong entity và tên LDAP trong filter |
-| Có kết quả ngoài dự kiến | Quên điều kiện hoặc dùng scope quá rộng | Kiểm tra `AndFilter`, base, scope và input |
-| Không có kết quả dù entry tồn tại | Sai base, ACL, filter hoặc objectClass | Đối chiếu DN thật và LDAP server |
-| Search trả đúng 200 entry dù nhiều hơn | `setCountLimit(200)` | Đây là giới hạn có chủ đích; dùng paging khi nghiệp vụ cần nhiều hơn |
-| Query method đơn giản chậm | Filter không có index hoặc phạm vi rộng | Đo hiệu năng server; custom fragment không tự làm query nhanh |
-| DTO thiếu attribute | Projection không yêu cầu field, ACL hoặc entry thiếu giá trị | Kiểm tra `setReturningAttributes`, schema và quyền |
-| Đã xử lý vài kết quả rồi lỗi | Size/time limit hoặc lỗi nơi nhận | Không báo hoàn tất; phân biệt kết quả đã ghi và chưa ghi |
-| Dùng `@Transactional` nhưng LDAP không rollback | Transaction database không tự bao trùm LDAP | Thiết kế xử lý lỗi, retry/idempotency và khả năng phục hồi |
+| Custom method fails saying no implementation exists | Fragment not wired due to wrong name, package, or config | Check `DirectoryPersonRepositoryCustomImpl` and repository scanning |
+| Spring fails to instantiate fragment | Missing `LdapTemplate` bean or other dependency | Check Spring context configuration |
+| Two identical fragment implementations exist | Bean ambiguity, duplicate names/postfixes | Use distinct naming, packages, and explicit registration |
+| Searched by Java property name, but LDAP filter doesn't match | Used `fullName` instead of `cn` in direct filter | Distinguish Java names in entity from LDAP names in filters |
+| Unexpected results returned | Missed a condition or used overly broad scope | Inspect `AndFilter`, base, scope, and inputs |
+| No results even though entry exists | Wrong base, ACLs, filter, or `objectClass` | Cross-check actual DN and LDAP server |
+| Search returns exactly 200 entries even though more exist | `setCountLimit(200)` | Intentional cap; use paging when business needs more |
+| Simple query method is slow | Unindexed filter or broad scope | Profile server performance; custom fragments don't automatically speed up queries |
+| DTO is missing attributes | Projection didn't request field, ACLs, or entry lacks value | Check `setReturningAttributes`, schema, and permissions |
+| Processed several results then failed | Size/time limit or downstream consumer error | Do not report completion; distinguish written vs. unwritten results |
+| Used `@Transactional`, yet LDAP does not roll back | Database transactions do not cover LDAP automatically | Design error handling, retry/idempotency, and recovery strategies |
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Giả sử có LDAP thử nghiệm với base DN `dc=example,dc=org`, nhánh `ou=people` và các entry:
+Suppose a test LDAP server has base DN `dc=example,dc=org`, branch `ou=people`, and entries:
 
 ```ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -754,54 +754,54 @@ employeeType: employee
 departmentNumber: D02
 ```
 
-Các entry LDIF ở trên là dữ liệu rút gọn để đọc nhanh; khi nạp vào server thật, cần bảo đảm các thuộc tính và object classes đáp ứng schema của server (ví dụ chuỗi kế thừa objectClass và các thuộc tính bắt buộc).
+The LDIF entries above are abbreviated for readability; when loading into a real server, ensure attributes and object classes satisfy the server's schema (such as the `objectClass` inheritance chain and required attributes).
 
-**Bài A – Query method ban đầu.** Tạo repository `DirectoryPersonRepository` với một method tìm theo `fullName`. Thử trên dữ liệu mẫu và ghi nhận hạn chế của method này khi người quản trị cần tìm theo nhiều tiêu chí tùy chọn.
+**Exercise A – Initial query method.** Create `DirectoryPersonRepository` with a method searching by `fullName`. Test against the sample data and note the limitations when admins need to search by multiple optional criteria.
 
-**Bài B – Custom fragment.** Tạo `DirectoryPersonRepositoryCustom` và `DirectoryPersonRepositoryCustomImpl`. Dùng `AndFilter` và `EqualsFilter` để xây filter theo department và employee type; chỉ trả `PersonSummary`.
+**Exercise B – Custom fragment.** Create `DirectoryPersonRepositoryCustom` and `DirectoryPersonRepositoryCustomImpl`. Use `AndFilter` and `EqualsFilter` to build a filter on department and employee type; return only `PersonSummary`.
 
-**Bài C – Kiểm tra quy tắc tìm kiếm.** Chạy `searchSummaries("D01", "employee", 20)`, dự kiến chỉ có người dùng `an`. Chạy `searchSummaries("D01", null, 20)`, dự kiến gồm `an` và `binh` nếu ACL cho phép.
+**Exercise C – Verifying search rules.** Run `searchSummaries("D01", "employee", 20)`, expecting only user `an`. Run `searchSummaries("D01", null, 20)`, expecting `an` and `binh` if ACLs allow.
 
-**Bài D – Giới hạn.** Thử `searchSummaries(null, null, 20)` và `searchSummaries("D01", null, 5000)`; xác nhận ứng dụng từ chối trước khi gửi LDAP search.
+**Exercise D – Limits.** Try `searchSummaries(null, null, 20)` and `searchSummaries("D01", null, 5000)`; verify the application rejects them before sending an LDAP search.
 
-**Bài E – Kiểm thử.** Viết test cho filter escaping, validate input, repository proxy và dữ liệu LDAP thật. Kiểm tra search base tương đối với `ContextSource` không bị lặp `dc=example,dc=org`.
+**Exercise E – Testing.** Write tests for filter escaping, input validation, the repository proxy, and real LDAP data. Check that the search base relative to `ContextSource` does not duplicate `dc=example,dc=org`.
 
-**Bài F – Mở rộng.** Bổ sung điều kiện loại tài khoản và nhánh OU theo quyền ứng dụng, nhưng không cho phép đầu vào tùy ý quyết định base DN ngoài những nhánh đã được cấp phép. Nếu cần hàng nghìn kết quả, thiết kế pagination hoặc streaming thay vì tăng `maxResults` vô hạn.
+**Exercise F – Extension.** Add conditions for account type and OU branch based on application permissions, without letting arbitrary inputs select base DNs outside allowed branches. If thousands of results are needed, design pagination or streaming rather than raising `maxResults` indefinitely.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Khi nào nên tạo custom repository thay vì một query method?
+**Question 1.** When should you create a custom repository instead of a query method?
 
-**Đáp án:** Khi truy vấn cần logic động, nhiều điều kiện tùy chọn, scope/limit/controls đặc biệt, mapping DTO riêng hoặc khó diễn đạt/duy trì bằng các method suy diễn đơn giản.
+**Answer:** When a query requires dynamic logic, multiple optional criteria, special scope/limits/controls, custom DTO mapping, or is hard to express and maintain with simple derived methods.
 
-**Câu 2.** Nếu `DirectoryPersonRepository` kế thừa `DirectoryPersonRepositoryCustom`, implementation nên tên gì theo quy ước fragment mặc định?
+**Question 2.** If `DirectoryPersonRepository` extends `DirectoryPersonRepositoryCustom`, what should the implementation be named under the default fragment convention?
 
-**Đáp án:** `DirectoryPersonRepositoryCustomImpl` — theo tên của interface fragment cộng hậu tố `Impl`. Cần bảo đảm package và cấu hình scanning đúng.
+**Answer:** `DirectoryPersonRepositoryCustomImpl` — the fragment interface name plus the `Impl` suffix. Ensure the package and scanning configuration match.
 
-**Câu 3.** Trong query method `findByFullName` và filter `(cn=An Nguyen)`, `fullName` và `cn` khác nhau thế nào?
+**Question 3.** Between query method `findByFullName` and filter `(cn=An Nguyen)`, how do `fullName` and `cn` differ?
 
-**Đáp án:** `fullName` là tên property Java trên entity; `cn` là attribute type của LDAP server. Annotation `@Attribute(name = "cn")` ánh xạ giữa chúng.
+**Answer:** `fullName` is the Java property name on the entity; `cn` is the LDAP server attribute type. The `@Attribute(name = "cn")` annotation maps between them.
 
-**Câu 4.** `AndFilter` có tự tạo index trên LDAP server không?
+**Question 4.** Does `AndFilter` automatically create indexes on the LDAP server?
 
-**Đáp án:** Không. Nó chỉ xây một LDAP filter an toàn. Index và cách tối ưu do directory server quyết định.
+**Answer:** No. It only constructs a safe LDAP filter. Indexes and query optimization are handled by the directory server.
 
-**Câu 5.** `setCountLimit(200)` có phải cơ chế paging không?
+**Question 5.** Is `setCountLimit(200)` a paging mechanism?
 
-**Đáp án:** Không. Đây là giới hạn số kết quả phía client; không có cookie để đi tới trang kế tiếp. Paging cần protocol control và server hỗ trợ.
+**Answer:** No. It is a client-side result count limit; there is no cookie to fetch the next page. Paging requires protocol controls and server support.
 
-**Câu 6.** Khi một search có 200 kết quả đúng bằng ngưỡng, có thể khẳng định chỉ có 200 entry khớp không?
+**Question 6.** When a search returns 200 results—exactly equal to the threshold—can you conclude there are only 200 matching entries?
 
-**Đáp án:** Không. Có thể còn nhiều entry khác nhưng client đã chạm giới hạn. Cần kiểm tra theo yêu cầu nghiệp vụ và hỗ trợ paging khi cần.
+**Answer:** No. More entries may exist, but the client hit the cap. Check business requirements and support paging when needed.
 
-**Câu 7.** Repository custom có được phép đọc những thuộc tính LDAP mà tài khoản bind bị ACL chặn không?
+**Question 7.** Can a custom repository read LDAP attributes that the bind account is blocked from viewing by ACLs?
 
-**Đáp án:** Không. Spring Data LDAP và `LdapTemplate` vẫn chịu ACL của server. Custom code không vượt được quyền LDAP.
+**Answer:** No. Both Spring Data LDAP and `LdapTemplate` remain subject to server ACLs. Custom code cannot bypass LDAP permissions.
 
-**Câu 8.** Vì sao nên kiểm thử fragment tách khỏi LDAP server rồi mới kiểm thử tích hợp?
+**Question 8.** Why should you unit-test a fragment separately from the LDAP server before running integration tests?
 
-**Đáp án:** Unit test kiểm tra validate, filter và giới hạn nhanh chóng; integration test kiểm chứng việc Spring ghép fragment, schema, ACL và kết quả thật của server.
+**Answer:** Unit tests verify validation, filter construction, and limits rapidly; integration tests verify Spring fragment wiring, schema, ACLs, and real server results.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Custom repository là cách mở rộng Spring Data LDAP khi query method không còn diễn đạt đủ yêu cầu truy cập dữ liệu.** Hãy tạo một interface fragment, một implementation theo quy ước, rồi cho repository chính kế thừa fragment đó. Trong implementation, dùng `LdapTemplate` và các filter builder để xây điều kiện động an toàn, giới hạn base/scope/attributes/count/time phù hợp và trả DTO đúng nhu cầu. Custom repository giúp mã dễ bảo trì và kiểm thử, nhưng không thay thế LDAP schema, ACL, TLS, index, paging hay chính sách xử lý lỗi của directory server.
+**Custom repositories are how you extend Spring Data LDAP when query methods can no longer express data access requirements.** Create a fragment interface, a convention-compliant implementation, and have the main repository extend that fragment. Inside the implementation, use `LdapTemplate` and filter builders to construct dynamic conditions safely, apply appropriate base/scope/attributes/count/time limits, and return tailored DTOs. Custom repositories keep code maintainable and testable, yet they do not replace the directory server's LDAP schema, ACLs, TLS, indexes, paging, or error-handling policies.

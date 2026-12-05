@@ -1,131 +1,131 @@
-# Đánh giá solution bằng độ chính xác, bảo mật và overhead
+# Evaluating a Solution by Accuracy, Security, and Overhead
 
-## 1. Mục tiêu bài thực hành
+## 1. Lab Objectives
 
-Trong **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, một solution dùng Spring Modulith thường gồm nhiều phần: mô hình application module, tài liệu module graph/canvas, endpoint Actuator, metrics của sự kiện, tracing và cơ chế truyền context giữa các luồng. Ở chương **Thực hành tổng hợp**, câu hỏi không chỉ là “đã bật quan sát được chưa?” mà còn là **thông tin có đúng không, dữ liệu có an toàn không và chi phí vận hành thêm là bao nhiêu?**
+In **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, a Spring Modulith solution typically spans multiple pieces: the application module model, module graph/canvas documentation, Actuator endpoints, event metrics, tracing, and context propagation across threads. In the **Hands-on Project** chapter, the question is not just "is observability turned on?", but also **"is the information accurate, is the data secure, and how much operational overhead does it add?"**
 
-Bài học hướng dẫn đánh giá solution theo ba trục:
+This lesson guides evaluating a solution along three axes:
 
-1. **Độ chính xác (accuracy):** graph/canvas phản ánh ranh giới mã nguồn đến đâu, metrics phản ánh đúng sự kiện và listener nào, traces có giúp tái dựng hành trình nghiệp vụ không.
-2. **Bảo mật (security):** việc công khai cấu trúc module, log, metrics, traces và thông tin event có tiết lộ dữ liệu nhạy cảm hoặc mở rộng quyền truy cập ngoài dự kiến không.
-3. **Overhead:** instrumentation làm tăng latency, CPU, memory, GC, kích thước telemetry, lưu trữ và áp lực lên hạ tầng như thế nào.
+1. **Accuracy:** how well the graph/canvas reflects source boundaries, which events and listeners metrics accurately capture, and whether traces help reconstruct business journeys.
+2. **Security:** whether exposing module structure, logs, metrics, traces, and event records leaks sensitive data or widens access unexpectedly.
+3. **Overhead:** how instrumentation increases latency, CPU, memory, GC, telemetry volume, storage, and infrastructure pressure.
 
-**Đầu ra của bài thực hành** là một bảng nghiệm thu có số đo, bằng chứng và kết luận `PASS`, `CONDITIONAL PASS` hoặc `FAIL`. Các ngưỡng trong ví dụ là **giả định phục vụ bài học**, phải điều chỉnh theo SLO/SLA và nguồn lực thực tế.
+**The output of this lab** is an acceptance scorecard containing measured figures, evidence, and a verdict of `PASS`, `CONDITIONAL PASS`, or `FAIL`. Thresholds in the examples are **study assumptions** that must be tuned to your real SLOs/SLAs and resource budgets.
 
-> **Phân biệt phạm vi:** Spring Modulith hỗ trợ phân tích kiến trúc, tài liệu hóa và quan sát tương tác trong ứng dụng Spring Boot. Module graph phần lớn là **mô hình tĩnh được suy ra từ code**; event metrics và traces mới cho thấy một phần hành vi tại runtime. Không dùng riêng một nguồn để tuyên bố toàn bộ solution “đúng”.
+> **Scope distinction:** Spring Modulith supports architectural analysis, documentation, and interaction observability inside a Spring Boot application. The module graph is largely a **static model inferred from code**; event metrics and traces only reveal part of runtime behavior. Never declare an entire solution "correct" from a single evidence source alone.
 
-## 2. Kịch bản thống nhất để đánh giá
+## 2. Unified Scenario for Evaluation
 
-Giả sử ứng dụng `shop` là modular monolith với bốn module:
+Assume the `shop` application is a modular monolith with four modules:
 
-| Module | Trách nhiệm | Hợp đồng/quan hệ chính |
+| Module | Responsibility | Key contracts/relationships |
 |---|---|---|
-| `ordering` | Tạo đơn, phát `OrderPlaced` sau khi lưu | Domain event cung cấp cho các module khác |
-| `inventory` | Giữ tồn kho khi có đơn | Listener nhận `OrderPlaced` |
-| `billing` | Lập hóa đơn cho đơn hợp lệ | Listener nhận `OrderPlaced`; phát `InvoiceIssued` |
-| `notification` | Gửi thông báo khi hóa đơn sẵn sàng | Listener nhận `InvoiceIssued` |
+| `ordering` | Creates orders, publishes `OrderPlaced` after persisting | Publishes domain event for other modules |
+| `inventory` | Reserves stock when an order arrives | Listens to `OrderPlaced` |
+| `billing` | Issues invoices for valid orders | Listens to `OrderPlaced`; publishes `InvoiceIssued` |
+| `notification` | Sends notifications when an invoice is ready | Listens to `InvoiceIssued` |
 
 ```mermaid
 flowchart LR
-    subgraph Business["Luồng nghiệp vụ (runtime)"]
+    subgraph Business["Business flow (runtime)"]
       O["ordering"] -->|"OrderPlaced"| I["inventory"]
       O -->|"OrderPlaced"| B["billing"]
       B -->|"InvoiceIssued"| N["notification"]
     end
-    B -.-> Q["Event Publication Registry nếu có"]
+    B -.-> Q["Event Publication Registry if enabled"]
     O -.-> M["Module graph / Actuator"]
     I -.-> T["Metrics & traces"]
     B -.-> T
     N -.-> T
 ```
 
-**Điểm dễ nhầm về hướng cạnh:** trong module dependency graph, nếu `inventory` dùng Java type `ordering.OrderPlaced`, quan hệ kiến trúc được hiểu là **inventory phụ thuộc ordering**. Trong business event flow, hướng phát sự kiện là **ordering → inventory**. Hai sơ đồ mô tả hai sự thật khác nhau; đánh giá accuracy phải dùng đúng kỳ vọng cho từng loại.
+**Common confusion about edge direction:** in the module dependency graph, because `inventory` uses the Java type `ordering.OrderPlaced`, the architectural relationship reads **inventory depends on ordering**. In the business event flow, event emission flows **ordering → inventory**. The two diagrams state two different facts; accuracy evaluation must use the right expectation for each view.
 
-Định nghĩa hành vi nghiệp vụ mong đợi:
+Define expected business behavior:
 
-- Một đơn hợp lệ được tạo thành công có thể dẫn tới các công việc inventory, billing và notification đã được chấp nhận hoặc lên lịch theo thiết kế.
-- Hóa đơn cuối cùng phải khớp với đơn; với một `orderId` chỉ có một hóa đơn hiệu lực, kể cả khi listener được gọi lại.
-- Khi listener lỗi, hệ thống phải thể hiện lỗi/đang chờ trong nguồn dữ liệu thích hợp, có cách phục hồi và không giả báo “đã xử lý”.
-- Khi flow hoàn tất, metrics và traces phải giúp tìm đúng điểm chậm hoặc thất bại trong giới hạn sampling và context propagation đã công bố.
+- Creating a valid order successfully triggers accepted or scheduled work in inventory, billing, and notification per design.
+- The final invoice must match the order; each `orderId` receives at most one valid invoice, even if a listener is retried.
+- When a listener fails, the system must surface the failure/pending state in the right data source, offer recovery, and never falsely report "processed".
+- When flows complete, metrics and traces must pinpoint slow or failing steps within documented sampling and context-propagation limits.
 
-## 3. Chốt tiêu chí chấp nhận trước khi đo
+## 3. Locking Acceptance Criteria Before Measuring
 
-Một bộ tiêu chí đầu vào giúp tránh việc thấy biểu đồ đẹp rồi tự suy diễn rằng solution đạt chuẩn.
+Upfront criteria prevent mistaking a nice-looking chart for a production-ready solution.
 
-| Trục | Kiểm chứng bắt buộc | Ví dụ tiêu chí chấp nhận |
+| Axis | Mandatory verification | Example acceptance criterion |
 |---|---|---|
-| Accuracy kiến trúc | `ApplicationModules.verify()` và danh sách module/cạnh chủ đích | Không có vi phạm ranh giới; không thiếu module hoặc cạnh nghiệp vụ bắt buộc |
-| Accuracy event | So sánh dữ liệu nghiệp vụ, event publication và listener outcome | Không mất kết quả nghiệp vụ trong test; retry không tạo side effect trùng |
-| Accuracy quan sát | Metrics có đúng nghĩa; traces/context đủ để chẩn đoán | Phân biệt publish với complete; trace mô tả đúng hành trình trong mẫu được lấy |
-| Security endpoint | Truy cập Actuator theo vai trò, môi trường | Người ngoài không lấy được module topology/metrics chi tiết |
-| Security dữ liệu | Payload, tags, logs, spans, exporter, storage | Không lộ token, PII, secrets hoặc dữ liệu nghiệp vụ nhạy cảm |
-| Security vận hành | Quyền truy cập, TLS, retention, audit | Có kiểm soát tương ứng mức nhạy cảm và chính sách tổ chức |
-| Overhead ứng dụng | Δ p95/p99, throughput, CPU, memory/GC | Nằm trong ngân sách hiệu năng đã chốt |
-| Overhead telemetry | Số series, spans/s, bytes/s, lưu trữ | Không vượt quota và không tạo cardinality vô hạn |
-| Độ bền quan sát | Collector/exporter down, exporter chậm | Không làm hỏng flow nghiệp vụ chỉ vì hệ thống telemetry gặp sự cố |
+| Architecture accuracy | `ApplicationModules.verify()` and approved module/edge list | Zero boundary violations; no missing modules or required business edges |
+| Event accuracy | Cross-check business data, event publications, and listener outcomes | Zero lost business outcomes in tests; retries cause zero duplicate side effects |
+| Observability accuracy | Metrics carry accurate semantics; traces/context support diagnostics | Distinguishes publish from completion; traces capture full path on sampled requests |
+| Endpoint security | Actuator access by role and environment | Outsiders cannot retrieve module topology or detailed metrics |
+| Data security | Payloads, tags, logs, spans, exporters, storage | Zero leaked tokens, PII, secrets, or sensitive business fields |
+| Operational security | Access controls, TLS, retention, audit | Controls match data sensitivity and organizational policy |
+| App overhead | Δ p95/p99, throughput, CPU, memory/GC | Within agreed performance budget |
+| Telemetry overhead | Series count, spans/s, bytes/s, storage | Within quota with bounded cardinality |
+| Observability resilience | Collector/exporter down, slow exporter | Business flows never fail solely due to telemetry outages |
 
-Ví dụ ngân sách ban đầu để thực hành: p95 latency tăng **không quá 10%**, CPU trung bình tăng **không quá 5 điểm phần trăm**, RSS tăng **không quá 15%**, và không làm mất trace/metric quan trọng do cấu hình sai. Đây **không phải ngưỡng mặc định của Spring Modulith**. Với hệ thống độ trễ thấp hoặc nhiều PII, có thể cần chặt hơn.
+Example starter budget for practice: p95 latency increases **no more than 10%**, average CPU increases **no more than 5 percentage points**, RSS increases **no more than 15%**, and no critical trace/metric loss from misconfiguration. These are **not Spring Modulith default thresholds**. Latency-sensitive or PII-heavy systems may need tighter budgets.
 
-**Nguyên tắc quyết định:** lỗ hổng bảo mật nghiêm trọng hoặc sai lệch nghiệp vụ trọng yếu là điều kiện **FAIL độc lập**; không được lấy điểm accuracy hoặc overhead cao để bù trừ.
+**Decision rule:** any critical security flaw or major business correctness bug is an **independent FAIL condition**; high accuracy or low overhead scores can never compensate for it.
 
-## 4. Chuẩn bị một bộ dữ liệu và môi trường tái lập
+## 4. Preparing a Reproducible Dataset and Environment
 
-Dùng cùng commit, cấu hình nghiệp vụ, dữ liệu thử và định nghĩa workload cho các biến thể cần so sánh. Ghi vào phiếu đo:
+Use the exact same commit, business config, test data, and workload definition across variants under comparison. Record in your test sheet:
 
-| Thành phần | Giá trị cần ghi |
+| Component | Values to record |
 |---|---|
-| Mã nguồn | Git commit và artifact hash của bản đang test |
-| Nền tảng | Java/JVM, Spring Boot, Spring Modulith, Micrometer/OTel version |
-| Môi trường | CPU/RAM limit, container/VM, số instance, vùng mạng |
-| Dữ liệu | Số đơn, tỉ lệ thành công/lỗi, tính duy nhất của ID |
-| Workload | Arrival rate/RPS, concurrency, thời gian warm-up và steady state |
-| Hạ tầng | DB, event publication store, broker, collector, exporter |
-| Quan sát | Sampling probability, danh sách metric, histogram buckets, tracing exporter |
-| Chính sách | AuthN/AuthZ Actuator, data masking, TLS, retention và quyền truy vấn |
+| Source code | Git commit and artifact hash of the build under test |
+| Platform | Java/JVM, Spring Boot, Spring Modulith, Micrometer/OTel versions |
+| Environment | CPU/RAM limits, container/VM specs, replica count, network zone |
+| Data | Order count, success/failure mix, ID uniqueness |
+| Workload | Arrival rate/RPS, concurrency, warm-up and steady-state durations |
+| Infrastructure | DB, event publication store, broker, collector, exporter |
+| Observability | Sampling probability, metric list, histogram buckets, tracing exporter |
+| Policy | Actuator AuthN/AuthZ, data masking, TLS, retention, query access |
 
-Nên chuẩn bị ít nhất bốn tập tình huống độc lập:
+Prepare at least four independent test scenarios:
 
-1. **Normal:** tạo 1.000 đơn hợp lệ với tốc độ ổn định; tất cả listener dự kiến xử lý thành công.
-2. **Failure:** khoảng 5% sự kiện khiến `billing` ném exception được kiểm soát; đo khả năng phát hiện và tình trạng publication.
-3. **Slow downstream:** tăng độ trễ giả lập của `billing` và `notification`; kiểm tra queue/registry backlog và cảnh báo.
-4. **Recovery:** phục hồi listener, thử resubmit theo tính năng đang dùng; xác nhận không có hóa đơn hoặc thông báo ngoài chính sách do xử lý trùng.
+1. **Normal:** submit 1,000 valid orders at a steady rate; all listeners expected to succeed.
+2. **Failure:** ~5% of events cause `billing` to throw a controlled exception; verify fault detection and publication status.
+3. **Slow downstream:** inject artificial latency into `billing` and `notification`; inspect queue/registry backlogs and alerts.
+4. **Recovery:** restore the listener and trigger resubmission per supported feature; verify zero duplicate invoices or out-of-policy notifications.
 
-Các con số chỉ minh họa kích thước tập test; kết quả phải xuất phát từ **dữ liệu đo thật**, không lấy các tỷ lệ giả định làm kết quả.
+Numbers merely illustrate test set size; verdicts must come from **real measured data**, not assumed percentages.
 
-Sơ đồ thu thập bằng chứng:
+Evidence collection flow:
 
 ```mermaid
 flowchart TD
-    A["Build + workload + kỳ vọng được chốt"] --> B["Kiểm tra mô hình module và test nghiệp vụ"]
-    A --> C["Kiểm tra bảo mật endpoint / dữ liệu / exporter"]
+    A["Build + workload + expectations locked"] --> B["Verify module model and business tests"]
+    A --> C["Verify endpoint / data / exporter security"]
     A --> D["Benchmark baseline & instrumented"]
     B --> E["Accuracy report"]
     C --> F["Security findings"]
     D --> G["Overhead report"]
-    E --> H["Gate & quyết định"]
+    E --> H["Gates & decision"]
     F --> H
     G --> H
 ```
 
-## 5. Đánh giá accuracy của module graph
+## 5. Evaluating Module Graph Accuracy
 
-### 5.1. Tạo chuẩn đối chiếu có người duyệt
+### 5.1. Creating a Reviewed Ground Truth
 
-Trước khi so với graph sinh tự động, người phụ trách kiến trúc cần định nghĩa **bộ module** và **cạnh dependency kỳ vọng**. Không xây ground truth bằng cách sao chép nguyên kết quả Spring Modulith đang kiểm tra, vì khi đó bài đo không thể phát hiện lỗi.
+Before comparing against the auto-generated graph, architecture owners must define the **expected modules** and **expected dependency edges**. Never build ground truth by copying Spring Modulith's own output verbatim, as doing so cannot detect defects.
 
-Ví dụ:
+Example:
 
-| Cạnh kỳ vọng trong **module dependency graph** | Bằng chứng source |
+| Expected edge in **module dependency graph** | Source evidence |
 |---|---|
-| `inventory → ordering` | Listener dùng type `OrderPlaced` của `ordering` |
-| `billing → ordering` | Listener dùng type `OrderPlaced` của `ordering` |
-| `notification → billing` | Listener dùng type `InvoiceIssued` của `billing` |
+| `inventory → ordering` | Listener uses `OrderPlaced` type from `ordering` |
+| `billing → ordering` | Listener uses `OrderPlaced` type from `ordering` |
+| `notification → billing` | Listener uses `InvoiceIssued` type from `billing` |
 
-Đây là các cạnh dependency từ consumer đến module cung cấp type; luồng business event theo hướng ngược lại. Nếu tương tác giữa hai bộ phận chỉ thông qua HTTP/broker với payload không chứa Java type tham chiếu rõ ràng, không bắt module graph tĩnh phải tạo một cạnh không có trong source.
+These are dependency edges from consumers to type-providing modules; business event flows run in the opposite direction. If two components interact purely via HTTP or a broker with payloads lacking explicit Java type references, do not expect the static module graph to invent an edge absent from source.
 
-### 5.2. Kiểm tra ranh giới tự động
+### 5.2. Automated Boundary Verification
 
-Với Spring Modulith core và JUnit, test cơ bản:
+With Spring Modulith core and JUnit, baseline test:
 
 ```java
 package com.acme.shop;
@@ -142,9 +142,9 @@ class ArchitectureVerificationTests {
 }
 ```
 
-`verify()` kiểm tra vòng phụ thuộc module, truy cập internal package sai ranh giới và ràng buộc `allowedDependencies` nếu được khai báo. Đây là **điều kiện cần**, chưa đủ để chứng minh tất cả cạnh mong đợi tồn tại. Cần assertion riêng hoặc kiểm chứng graph so với bộ ground truth đã duyệt.
+`verify()` checks module dependency cycles, unauthorized internal package access, and declared `allowedDependencies` rules. It is a **necessary condition**, not sufficient to prove all expected edges exist. Add explicit assertions or compare the graph against your approved ground truth.
 
-Tạo tài liệu kiến trúc (ví dụ với dependency test `spring-modulith-docs`):
+Generate architecture documentation (e.g., with test dependency `spring-modulith-docs`):
 
 ```java
 package com.acme.shop;
@@ -167,17 +167,17 @@ class ModuleDocumentationTests {
 }
 ```
 
-Sinh tài liệu trên đúng build/version cần test và đánh giá cả file PlantUML gốc cùng hình render. Nếu ảnh chỉ khác bố cục hoặc do `DiagramOptions` lọc dependency, hãy phân biệt thay đổi **trình bày** với thay đổi **mô hình kiến trúc**.
+Generate docs on the exact build/version under test and inspect both raw PlantUML files and rendered images. If differences come purely from layout or `DiagramOptions` filtering, distinguish **presentation** changes from **architectural model** changes.
 
-### 5.3. Đo độ chính xác khi đối chiếu cạnh
+### 5.3. Measuring Edge Comparison Accuracy
 
-Có thể tính:
+You can compute:
 
-- **True positive (TP):** cạnh có trong ground truth và graph phát hiện đúng.
-- **False positive (FP):** cạnh có trong graph nhưng không thuộc tập mong đợi sau khi rà soát.
-- **False negative (FN):** cạnh mong đợi nhưng graph không thể hiện.
+- **True positive (TP):** edge exists in ground truth and is detected by the graph.
+- **False positive (FP):** edge appears in the graph yet does not belong in the expected set after review.
+- **False negative (FN):** edge is expected yet missing from the graph.
 
-Các thước đo:
+Metrics:
 
 \[
 \text{Precision}=\frac{TP}{TP+FP},\qquad
@@ -189,72 +189,72 @@ F_1=\frac{2\,\text{Precision}\,\text{Recall}}
 {\text{Precision}+\text{Recall}}
 \]
 
-Ví dụ giả định: đội kiến trúc chốt 8 cạnh; mô hình báo 7 cạnh; trong đó 6 cạnh đúng, 1 cạnh ngoài kỳ vọng và 2 cạnh kỳ vọng còn thiếu. Khi đó:
+Hypothetical example: the architecture team locks 8 edges; the model reports 7 edges, of which 6 are right, 1 is unexpected, and 2 expected edges are missing. Then:
 
-- Precision = `6/7 ≈ 85,7%`.
+- Precision = `6/7 ≈ 85.7%`.
 - Recall = `6/8 = 75%`.
 - F1 = `80%`.
 
-**Cách diễn giải:** precision/recall là công cụ kiểm tra **mức khớp với bộ kỳ vọng đã duyệt**, không phải thông số chất lượng có sẵn của Spring Modulith. Một FP có thể là dependency thực sự đang tồn tại nhưng kiến trúc không mong muốn; một FN có thể xuất phát từ ground truth sai hoặc do quan hệ runtime động không thuộc phạm vi phân tích tĩnh. Rà soát từng sai khác trước khi quyết định sửa code.
+**How to interpret:** precision/recall measures **alignment with an approved expectation set**, not a built-in Spring Modulith quality score. An FP may be a real unintended dependency existing in code; an FN may stem from flawed ground truth or dynamic runtime interactions outside static analysis scope. Review every discrepancy before editing code.
 
-Với graph nhỏ, một cạnh thiếu làm tỷ lệ thay đổi mạnh; nên báo **danh sách edge cụ thể** cùng TP/FP/FN, tránh chỉ đưa phần trăm.
+In small graphs, one missing edge shifts percentages sharply; always report the **explicit edge list** alongside TP/FP/FN rather than percentages alone.
 
-## 6. Đánh giá accuracy của event, metrics và tracing
+## 6. Evaluating Accuracy of Events, Metrics, and Tracing
 
-### 6.1. Phân biệt bốn loại bằng chứng
+### 6.1. Distinguishing Four Types of Evidence
 
-| Bằng chứng | Chứng minh được | Không tự chứng minh |
+| Evidence | What it proves | What it does not prove on its own |
 |---|---|---|
-| `module.events.published` | Domain event được publish qua cơ chế có instrumentation | Listener đã thành công |
-| Event Publication Registry | Publication gửi đến transactional listener được lưu/trạng thái hoàn tất, tùy store/phiên bản | Business state sau cùng đã đúng trong mọi trường hợp |
-| Metrics listener tự định nghĩa | Thời gian thực thi và số lần outcome được code ghi nhận | Commit của transaction phía sau luôn thành công |
-| Trace/span | Một số lời gọi đã được quan sát trên luồng có instrumentation, trong giới hạn sampling | Toàn bộ sự kiện đã xảy ra khi tracing lấy mẫu dưới 100% |
-| Dữ liệu nghiệp vụ | Hóa đơn/đơn hàng/tồn kho đã ở trạng thái mong đợi | Nguyên nhân chậm/lỗi nếu không có telemetry hỗ trợ |
+| `module.events.published` | Domain event was published through instrumented mechanism | That the listener succeeded |
+| Event Publication Registry | Publication to transactional listener was persisted / marked complete, per store/version | That final business state is right in all cases |
+| Custom listener metrics | Execution duration and outcome counts recorded by code | That the outer transaction commit always succeeded |
+| Trace/span | Certain calls were observed on instrumented paths within sampling bounds | That all events occurred when sampling < 100% |
+| Business data | Invoices/orders/inventory reached expected state | Root cause of slowdowns/failures without telemetry |
 
-Tài liệu Spring Modulith mô tả `module.events.published` và metric riêng theo loại sự kiện. Chúng là **counter phát sự kiện**; nếu muốn đo backlog, failure rate của listener hoặc business completion latency thì phải bổ sung nguồn dữ liệu phù hợp. Không đặt tên metric tự viết thành “metric mặc định Spring Modulith”.
+Spring Modulith docs describe `module.events.published` and per-event-type counters. These are **event publication counters**; to measure backlogs, listener failure rates, or business completion latency, add appropriate data sources. Never label custom-written metrics as "default Spring Modulith metrics".
 
-### 6.2. Bảng kiểm tra event theo dữ liệu nghiệp vụ
+### 6.2. Event Verification Table Against Business Data
 
-| Kịch bản | Kỳ vọng theo contract | Cần đối chiếu |
+| Scenario | Expected per contract | What to cross-check |
 |---|---|---|
-| `OrderPlaced` hợp lệ | Inventory và billing xử lý đúng; invoice duy nhất | Bảng đơn, tồn kho, hóa đơn, listener status |
-| Billing ném exception | Hóa đơn chưa được xác nhận, lỗi được phát hiện | Exception, registry outstanding/failed, error metric |
-| Notification chậm | Thời gian end-to-end tăng, publish vẫn có thể thành công | Listener latency, tuổi publication, business state |
-| Retry/resubmit | Có cơ chế phục hồi; side effect không bị nhân đôi | Attempt count, invoice uniqueness, idempotency |
-| App restart giữa xử lý | Trạng thái còn tồn đọng được phục hồi theo thiết kế | Registry store, recovery log, thực tế xử lý sau khởi động |
-| Không có sự kiện mới | Metric throughput có thể bằng 0 hợp lệ | `up`/freshness, tránh alert sai do idle |
+| Valid `OrderPlaced` | Inventory and billing handle properly; single invoice | Orders, inventory, invoices tables, listener status |
+| Billing throws exception | Invoice not confirmed, error surfaced | Exception, registry outstanding/failed, error metric |
+| Slow notification | End-to-end latency rises; publish may still succeed | Listener latency, publication age, business state |
+| Retry/resubmit | Recovery works; side effects not duplicated | Attempt counts, invoice uniqueness, idempotency |
+| App restarts mid-handling | Pending state recovers per design | Registry store, recovery logs, post-restart processing |
+| No new events | Throughput metric can validly be 0 | `up`/freshness, avoid false alerts on idle periods |
 
-Nếu sử dụng `@ApplicationModuleListener` và Event Publication Registry, một domain event có thể tạo nhiều publication cho nhiều listener. Vì vậy tổng `incomplete publications` **không đồng nghĩa** số domain event hay số đơn chưa xử lý.
+When using `@ApplicationModuleListener` and the Event Publication Registry, one domain event can spawn multiple publications for multiple listeners. Thus total `incomplete publications` is **not synonymous** with domain event count or unprocessed order count.
 
-### 6.3. Đo độ phủ và tính đúng của telemetry
+### 6.3. Measuring Telemetry Coverage and Semantic Correctness
 
-Đánh giá mỗi luồng test theo hai lớp:
+Evaluate each test flow in two layers:
 
-- **Coverage về instrumentation:** bao nhiêu loại module/event và đoạn xử lý bắt buộc có metric/span phù hợp? Ví dụ: `3/3` listener quan trọng có duration metric, `2/3` listener có failure metric là thiếu một loại.
-- **Tính đúng semantics:** counter có đếm mỗi lần handler được gọi không, timer có đo đúng ranh giới không, status `success` có đồng nghĩa phương thức trả về hay transaction đã commit, và event timestamp có được gắn đúng thời điểm không?
+- **Instrumentation coverage:** how many required modules/event types and processing segments emit the right metrics/spans? For example, `3/3` critical listeners have duration metrics, while `2/3` have failure metrics means one is missing.
+- **Semantic accuracy:** does the counter increment once per handler invocation, does the timer wrap the exact boundary, does `success` mean method return vs. committed transaction, and are event timestamps captured accurately?
 
-Với tracing có sampling dưới 100%, **không lấy số trace chia số order** rồi kết luận mất sự kiện. Đánh giá bằng những request được chọn để trace trong test kiểm soát sampling; business outcome phải được kiểm tra độc lập với hệ thống trace.
+With tracing sampled below 100%, **never divide trace count by order count** and conclude events were lost. Verify trace accuracy using explicitly sampled requests in controlled sampling tests; verify business outcomes independently of the tracing system.
 
-Nếu async listener làm mất trace context, có thể cần `spring.task.execution.propagate-context` với auto-configured executor hoặc `ContextPropagatingTaskDecorator` khi tự tạo executor, tùy phiên bản Spring Boot và cơ chế chạy thực tế. Truyền được trace context là một điều kiện kiểm chứng, không nên chỉ nhìn có span là đủ.
+If async listeners lose trace context, you may need `spring.task.execution.propagate-context` for auto-configured executors or `ContextPropagatingTaskDecorator` for custom executors, depending on Spring Boot version and runtime setup. Successful trace context propagation is an explicit verification condition, not something to infer merely because spans exist.
 
-## 7. Bảo mật: xác định bề mặt tấn công trước khi bật quan sát
+## 7. Security: Mapping the Attack Surface Before Enabling Observability
 
-Một solution quan sát module có thể làm lộ những thông tin mà API nghiệp vụ không công bố. Hãy lập threat model tối thiểu:
+A module observability solution can expose details that business APIs never reveal. Build a minimal threat model:
 
-| Bề mặt | Thông tin có thể lộ | Biện pháp kiểm soát |
+| Surface | Potentially exposed data | Controls |
 |---|---|---|
-| `/actuator/modulith` | Tên module, Java packages, các dependency nội bộ | Chỉ mở trên mạng quản trị, authentication và authorization |
-| `/actuator/metrics`, `/actuator/prometheus` | Tên nghiệp vụ, thước đo và nhãn có thể suy ra luồng giao dịch | Cấp quyền riêng cho monitoring; lọc hoặc giảm tags nhạy cảm |
-| Trace exporter/collector/UI | URLs, tham số, IDs, exception messages, đôi khi headers/payload | Mask/sanitize, TLS, RBAC, hạn chế dữ liệu thu thập |
-| Logs | Stack trace, event payload, token, dữ liệu cá nhân | Redaction, phân loại log, retention, audit truy cập |
-| Event Publication Registry | Event payload và trạng thái xử lý, có thể bao gồm PII | Quyền DB tối thiểu, mã hóa, thời hạn lưu và xóa dữ liệu |
-| Telemetry storage | Dấu vết vận hành và metadata qua nhiều ngày | Retention, phân quyền theo environment/tenant và chính sách xuất dữ liệu |
-| CI artifacts | Graph JSON, module canvas, reports mô tả hạ tầng | Artifact riêng tư; không đưa dữ liệu nội bộ lên kho công khai |
+| `/actuator/modulith` | Module names, Java packages, internal dependencies | Expose only on management network, authN and authZ |
+| `/actuator/metrics`, `/actuator/prometheus` | Business names, gauges, and tags hinting at transaction flows | Dedicated monitoring roles; filter or minimize sensitive tags |
+| Trace exporter/collector/UI | URLs, parameters, IDs, exception messages, sometimes headers/payloads | Mask/sanitize, TLS, RBAC, data minimization |
+| Logs | Stack traces, event payloads, tokens, personal data | Redaction, log classification, retention, access audit |
+| Event Publication Registry | Event payloads and processing status, potentially containing PII | Least-privilege DB grants, encryption, TTL and purging |
+| Telemetry storage | Operational trails and metadata across days | Retention, per-environment/tenant RBAC, export policies |
+| CI artifacts | Graph JSON, module canvases, infrastructure reports | Private artifacts; never push internal topology to public repos |
 
-**Security gate bắt buộc:** endpoint monitoring phải có biện pháp bảo vệ độc lập với việc chỉ “expose endpoint”. Ví dụ:
+**Mandatory security gate:** monitoring endpoints need protection independent of simply "exposing the endpoint". Example:
 
 ```yaml
-# Minh họa cho môi trường đánh giá nội bộ.
+# Illustrative configuration for an internal evaluation environment.
 management:
   server:
     port: 9001
@@ -267,25 +267,25 @@ management:
       show-details: when_authorized
 ```
 
-Port quản trị riêng giúp tách vùng mạng nhưng **không tự bật authentication**. Cần Spring Security hoặc cơ chế bảo vệ tương đương ở gateway/sidecar/network policy, giới hạn địa chỉ truy cập và tài khoản kỹ thuật. Với `/actuator/health`, đặt `show-details: when_authorized` chỉ có ý nghĩa khi chính sách `roles`/authorization được cấu hình đúng.
+A dedicated management port separates network interfaces, yet **does not enable authentication by itself**. You need Spring Security or equivalent controls at a gateway/sidecar/network policy, restricting source IPs and service accounts. For `/actuator/health`, `show-details: when_authorized` only works when `roles`/authorization rules are properly configured.
 
-Đối với production, chỉ expose những endpoint thật sự dùng. Không mở `env`, `configprops`, `heapdump`, `logfile` hoặc `threaddump` cho người dùng bên ngoài; chúng có rủi ro tiết lộ thông tin. Nếu dùng trace UI ngoài ứng dụng, kiểm tra riêng quyền truy cập của UI và exporter.
+In production, expose only endpoints actually needed. Never open `env`, `configprops`, `heapdump`, `logfile`, or `threaddump` to external users; they pose high information-disclosure risk. If using an external trace UI, audit access controls on both the UI and exporter separately.
 
-## 8. Thực hành kiểm thử bảo mật
+## 8. Hands-on Security Testing
 
-### 8.1. Kiểm tra quyền truy cập theo vai trò
+### 8.1. Role-Based Access Verification
 
-Thiết kế ba nhóm người dùng để kiểm tra:
+Test with three user classes:
 
-1. **Anonymous/Internet client:** không thể đọc graph hoặc metric chi tiết.
-2. **Người dùng nghiệp vụ có đăng nhập:** được gọi API nghiệp vụ nhưng không mặc nhiên xem telemetry nội bộ.
-3. **Monitoring service / on-call được cấp quyền:** chỉ được truy cập endpoint và tập dữ liệu cần thiết.
+1. **Anonymous/Internet client:** cannot read module graphs or detailed metrics.
+2. **Authenticated business user:** can call business APIs but has no default access to internal telemetry.
+3. **Authorized monitoring service / on-call:** can access only required endpoints and datasets.
 
-Ví dụ kiểm tra response code ở cổng quản trị trong **môi trường test**:
+Example status-code check on the management port in a **test environment**:
 
 ```bash
-# 401/403, hoặc không thể kết nối từ mạng không được phép,
-# đều có thể là kết quả phù hợp tùy cơ chế phòng vệ.
+# 401/403, or connection blocked from unauthorized networks,
+# are all valid outcomes depending on your defense layer.
 curl -sS -o /dev/null -w '%{http_code}\n' \
   http://localhost:9001/actuator/modulith
 
@@ -293,11 +293,11 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
   http://localhost:9001/actuator/prometheus
 ```
 
-Đối với kiểm thử từ đúng mạng monitoring với credentials hợp lệ, phải thu được response đúng loại dữ liệu; không được tắt bảo mật toàn bộ chỉ để làm metric exporter hoạt động. Kiểm tra thêm cross-environment: token của staging không có quyền đọc production.
+When testing from the authorized monitoring network with valid credentials, expect valid payloads; never disable security wholesale just to make a metric scraper work. Also test cross-environment isolation: staging tokens must not read production telemetry.
 
-### 8.2. Kiểm tra dữ liệu nhạy cảm
+### 8.2. Sensitive Data Canary Testing
 
-Phát một event thử có dữ liệu giả đặc trưng (không dùng PII thật) và tìm dấu vết trong log, metric, span, dashboard, registry, report CI. Chọn một bộ canary như:
+Publish a test event containing distinctive synthetic canary values (never real PII) and search for traces across logs, metrics, spans, dashboards, the registry, and CI reports. Pick a canary set like:
 
 ```text
 customerEmail = "probe@example.invalid"
@@ -305,64 +305,64 @@ accessToken = "test-secret-never-export"
 orderId = "test-order-0001"
 ```
 
-Tiêu chí đánh giá:
+Evaluation criteria:
 
-- `accessToken` **không xuất hiện** trong logs, metrics, traces hay export ngoài phạm vi cho phép.
-- Email và `orderId` không trở thành **metric label** có cardinality cao; nếu cần đối soát bằng log hoặc trace, phải theo chính sách dữ liệu và quyền truy cập.
-- Nếu event được lưu trong publication registry, vị trí lưu, quyền đọc và thời hạn retention được kiểm soát.
-- Exception message và stack trace không vô tình in toàn bộ event payload nhạy cảm.
-- Các khóa/credentials cho collector, database, tracing exporter được cấp qua secret management, không nằm trong source/config được commit.
+- `accessToken` **never appears** in logs, metrics, traces, or unauthorized exports.
+- Email and `orderId` do not become **high-cardinality metric labels**; if needed for log/trace correlation, follow data-governance and access policies.
+- If events are persisted in the publication registry, storage location, read permissions, and retention TTL are controlled.
+- Exception messages and stack traces do not accidentally print full sensitive event payloads.
+- Keys/credentials for collectors, databases, and tracing exporters come from secret management, never committed source/config.
 
-**Lưu ý:** masking ở log không đồng nghĩa masking ở trace hoặc metric. Phải kiểm tra riêng từng pipeline.
+**Note:** masking in logs does not mean masking in traces or metrics. Verify each pipeline separately.
 
-## 9. Thiết kế phép đo overhead có đối chứng
+## 9. Designing Controlled Overhead Measurements
 
-Telemetry luôn tiêu thụ tài nguyên: CPU, heap, network, storage và thời gian xử lý. Không thể lấy một con số overhead chung áp dụng cho mọi JVM/workload; tài liệu OpenTelemetry khuyến nghị đo trực tiếp trên môi trường cụ thể.
+Telemetry always consumes resources: CPU, heap, network, storage, and processing time. No single universal overhead figure applies to every JVM and workload; OpenTelemetry docs recommend measuring directly in your target environment.
 
-### 9.1. Các cấu hình cần so sánh
+### 9.1. Configurations to Compare
 
-| Biến thể | Nội dung | Mục đích |
+| Variant | Contents | Purpose |
 |---|---|---|
-| **A — baseline** | App hoạt động đúng, không bật phần instrumentation bổ sung đang đánh giá | Đường cơ sở p95/p99, throughput, CPU, RAM |
-| **B — module metadata + metrics** | Bật Spring Modulith Insight/Actuator, metrics exporter; tracing exporter tắt hoặc sampling 0 theo bản dùng | Đo overhead của metrics, metadata, exporter |
-| **C — B + tracing sampling** | Thêm tracing với xác suất ví dụ 10%, context propagation và collector | Đo chi phí tăng do traces và truyền context |
-| **D — C + sampling cao** | Sampling 100% trong test có tải kiểm soát | Xác định cận trên thực nghiệm, stress exporter |
+| **A — baseline** | Working app without the extra instrumentation being evaluated | Baseline p95/p99, throughput, CPU, RAM |
+| **B — module metadata + metrics** | Spring Modulith Insight/Actuator + metrics exporter enabled; tracing exporter off or sampling 0 per version | Measure overhead of metrics, metadata, and exporter |
+| **C — B + tracing sampling** | Add tracing at e.g. 10% probability, context propagation, and collector | Measure incremental cost of traces and context propagation |
+| **D — C + high sampling** | 100% sampling in a controlled load test | Find empirical upper bound and stress-test exporter |
 
-**Cảnh báo về đối chứng:** nếu từ A sang B còn **bật Event Publication Registry**, thay đổi không chỉ là observability; registry thêm I/O và semantics lưu/khôi phục sự kiện. Hãy thực hiện **một cặp benchmark riêng** “có registry / không registry” nếu cần đánh giá chi phí của registry. Không quy toàn bộ overhead cho tracing khi ở cùng lúc thay đổi cơ chế lưu publication.
+**Control-variable warning:** if moving from A to B also **enables the Event Publication Registry**, the change is no longer purely observability; the registry adds DB I/O and event persistence/recovery semantics. Run a **separate benchmark pair** ("with registry / without registry") to isolate registry cost. Never attribute all overhead to tracing while simultaneously changing event persistence.
 
-Trong phép thử A/B/C/D, giữ nguyên số instance, cấu hình DB, JVM heap, JIT warm-up, business code, input data, traffic và môi trường mạng. Chỉ điều chỉnh instrumentation/sampling theo thiết kế.
+Across A/B/C/D, hold replica counts, DB config, JVM heap, JIT warm-up, business code, input datasets, traffic patterns, and network topology constant. Vary only instrumentation/sampling as planned.
 
-### 9.2. Cách chạy đo có độ tin cậy
+### 9.2. Running Reliable Benchmarks
 
-Một quy trình thực hành:
+A practical procedure:
 
-1. Chạy warm-up để giảm ảnh hưởng JIT, connection pool cold-start và cache; xác định rõ khoảng warm-up trước khi chốt số.
-2. Đặt tải ổn định bằng công cụ như k6, Gatling hoặc JMeter. Đánh giá ít nhất ba mức tải: thấp, gần mức vận hành bình thường và đỉnh tải dự kiến.
-3. Đo tối thiểu 10–15 phút ở steady state cho từng mức tải; với ứng dụng có chu kỳ batch, cần thời gian đại diện chu kỳ đó.
-4. Chạy luân phiên A/B/C/D nhiều lần hoặc đảo thứ tự để giảm thiên lệch do môi trường; không so một lần A buổi sáng với một lần D giờ cao điểm.
-5. Ghi dữ liệu thô, confidence range hoặc độ biến thiên giữa các lần đo; xem latency p95/p99 cùng throughput và error rate.
-6. Lặp lại khi collector bị chậm/mất kết nối để kiểm tra backpressure, retry queue, dropped telemetry và tác động lên business flow.
-7. Giữ nguyên tệp cấu hình và metadata khi tổng hợp, tránh so sánh sai bản deploy.
+1. Warm up the JVM to eliminate JIT compilation, connection pool cold-start, and cache effects; define a fixed warm-up duration before recording numbers.
+2. Drive steady load with tools like k6, Gatling, or JMeter. Test at least three load levels: low, normal operating load, and expected peak.
+3. Measure at least 10–15 minutes of steady state per load level; for apps with batch cycles, measure long enough to cover a full cycle.
+4. Alternate A/B/C/D runs multiple times or randomize order to reduce environmental drift; never compare a morning A run against a peak-hour D run.
+5. Record raw numbers, confidence intervals, or run-to-run variance; track p95/p99 latency alongside throughput and error rate.
+6. Repeat while throttling/disconnecting the collector to test backpressure, retry queues, dropped telemetry, and impact on business flows.
+7. Pin config files and metadata per run to avoid comparing mismatched builds.
 
-Thời lượng và số lần chạy ở trên là **gợi ý thực hành**, không phải chuẩn bắt buộc cho mọi hệ thống. Nếu p99 biến động mạnh, cần kéo dài thời gian hoặc tăng mẫu đủ lớn.
+Durations and run counts above are **practical guidelines**, not rigid standards for all systems. If p99 fluctuates wildly, extend measurement windows or increase sample sizes.
 
-## 10. Các chỉ số overhead và cách tính
+## 10. Overhead Metrics and Calculations
 
-Nên đo đồng thời chi phí **trên ứng dụng** và **trên hệ thống quan sát**.
+Measure cost simultaneously **on the application** and **on the observability stack**.
 
-| Chỉ số | Nguồn | Cách diễn giải |
+| Metric | Source | How to interpret |
 |---|---|---|
-| RPS/throughput | Load generator, business counters | Giảm throughput khi giữ cùng mức concurrency là dấu hiệu chi phí tăng |
-| p50/p95/p99 latency | Load generator và business timer | Tail latency quan trọng hơn chỉ nhìn mean |
-| Error/timeout rate | Request và listener outcome | Instrumentation không được làm tăng lỗi nghiệp vụ |
-| CPU usage | Container/JVM/host metrics | Phân biệt phần trăm CPU, percentage points và relative delta |
-| Heap/RSS, GC pause | JVM, container metrics | Histogram, span buffer và high-cardinality có thể tăng RAM |
-| Span throughput | Tracer/exporter/collector | Spans/s và bytes/s giúp dự báo ingest |
-| Time-series cardinality | Prometheus/TSDB | Số series có thể tăng theo tích số lượng nhãn |
-| Export queue và dropped spans | Collector/exporter | Khả năng tiếp tục hoạt động khi backend chậm |
-| Registry I/O | DB latency, query/transaction rate | Khi bật publication store, chi phí bền vững tách khỏi metrics/tracing |
+| RPS/throughput | Load generator, business counters | Lower throughput at constant concurrency signals rising overhead |
+| p50/p95/p99 latency | Load generator and business timers | Tail latency matters more than mean alone |
+| Error/timeout rate | Request and listener outcomes | Instrumentation must not raise business error rates |
+| CPU usage | Container/JVM/host metrics | Distinguish CPU %, percentage points, and relative delta |
+| Heap/RSS, GC pause | JVM, container metrics | Histograms, span buffers, and high cardinality raise RAM usage |
+| Span throughput | Tracer/exporter/collector | Spans/s and bytes/s forecast ingestion load |
+| Time-series cardinality | Prometheus/TSDB | Series count grows multiplicatively with label combinations |
+| Export queue and dropped spans | Collector/exporter | Resilience when backends slow down |
+| Registry I/O | DB latency, query/transaction rate | With publication store enabled, separate persistence cost from metrics/tracing |
 
-Công thức tính thay đổi tương đối:
+Relative change formulas:
 
 \[
 \Delta_{\mathrm{latency}}(\%)=
@@ -382,31 +382,31 @@ Công thức tính thay đổi tương đối:
 {RSS_{\mathrm{baseline}}}\times 100
 \]
 
-Ví dụ **giả định**, ở cùng một workload:
+**Hypothetical** example under identical workload:
 
-| Chỉ số | A: baseline | C: metrics + trace 10% | Thay đổi |
+| Metric | A: baseline | C: metrics + 10% tracing | Change |
 |---|---:|---:|---:|
-| p95 latency | 180 ms | 198 ms | +10,0% |
-| p99 latency | 410 ms | 455 ms | +11,0% |
-| CPU trung bình | 70% | 75% | +5 **điểm phần trăm** (≈ +7,1% tương đối) |
-| RSS | 600 MiB | 660 MiB | +10,0% |
-| Throughput tối đa bền vững | 500 RPS | 475 RPS | -5,0% |
+| p95 latency | 180 ms | 198 ms | +10.0% |
+| p99 latency | 410 ms | 455 ms | +11.0% |
+| Average CPU | 70% | 75% | +5 **percentage points** (≈ +7.1% relative) |
+| RSS | 600 MiB | 660 MiB | +10.0% |
+| Max sustainable throughput | 500 RPS | 475 RPS | -5.0% |
 
-Không dùng bảng này như kết quả benchmark thật. Nó chỉ minh họa cách tính: nếu ngân sách đặt p95 tăng **không quá 10%** thì C chạm ngưỡng; cần kiểm tra độ biến thiên và các metric khác trước khi quyết định.
+Do not treat this table as real benchmark output. It illustrates the math: if the budget caps p95 growth at **≤ 10%**, variant C sits right on the boundary; inspect variance and other metrics before deciding.
 
-### Đừng để metric tạo chi phí không giới hạn
+### Do Not Let Metrics Create Unbounded Cost
 
-Giả sử có 8 module × 12 loại sự kiện × 3 outcome × 5 instance = **1.440 tổ hợp time series** trước khi tính thêm labels khác, histogram buckets hoặc nhãn của exporter. Khi gắn `orderId` ngẫu nhiên cho từng request, cardinality tăng theo số đơn và có thể làm quá tải TSDB. Quy ước:
+Suppose 8 modules × 12 event types × 3 outcomes × 5 replicas = **1,440 time-series combinations** before adding extra labels, histogram buckets, or exporter tags. Attaching a random `orderId` per request scales cardinality with order count and can overwhelm the TSDB. Conventions:
 
-- Metric tags chỉ dùng `module`, `event`, `outcome`, `environment` và một số nhãn hữu hạn khác.
-- Không gắn customer ID, email, request ID, event UUID vào metric labels.
-- Chỉ bật histogram cho duration cần SLO; kiểm soát số buckets và số dimension.
-- Chọn trace sampling theo nhu cầu điều tra và budget; với nhiều lỗi hiếm cần chính sách quan sát lỗi phù hợp, không chỉ giảm sampling bừa bãi.
-- Đặt giới hạn batch/queue exporter và kiểm thử ứng dụng khi collector không phản hồi.
+- Restrict metric tags to `module`, `event`, `outcome`, `environment`, and a few bounded dimensions.
+- Never put customer IDs, emails, request IDs, or event UUIDs into metric labels.
+- Enable histograms only on durations tied to SLOs; bound bucket counts and dimensions.
+- Choose trace sampling per investigative need and budget; for rare errors, use targeted error-observability strategies instead of blindly cranking sampling up/down.
+- Cap exporter batch/queue sizes and test application behavior when collectors stop responding.
 
-## 11. Ví dụ cấu hình quan sát để làm benchmark
+## 11. Example Observability Config for Benchmarking
 
-Dùng cùng BOM tương thích của Spring Boot và Spring Modulith cho mọi biến thể. Ví dụ dependencies Gradle để bật quan sát trên bản có actuator và Prometheus:
+Use the exact same compatible Spring Boot and Spring Modulith BOM across all variants. Example Gradle dependencies for enabling observability with Actuator and Prometheus:
 
 ```groovy
 dependencies {
@@ -419,9 +419,9 @@ dependencies {
 }
 ```
 
-Khi muốn export tracing tới backend, thêm tracing bridge/exporter phù hợp **dòng Spring Boot đang dùng**; `spring-modulith-starter-insight` không mặc định là đủ để xuất traces ra backend cụ thể. Tránh lắp đồng thời nhiều bridge/exporter không tương thích.
+To export traces to a backend, add the tracing bridge and exporter matching your **Spring Boot release line**; `spring-modulith-starter-insight` alone is not enough to ship traces to a specific backend. Avoid mixing incompatible bridges/exporters.
 
-Cấu hình minh họa cho môi trường benchmark có bảo vệ:
+Illustrative config for a secured benchmark environment:
 
 ```yaml
 management:
@@ -441,122 +441,122 @@ spring:
       propagate-context: true
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `management.tracing.sampling.probability` điều chỉnh tỉ lệ trace được sample trong stack tương thích; nó **không làm giảm số event nghiệp vụ**, và không được dùng để ước tính trực tiếp tỷ lệ listener thành công.
-- `spring.task.execution.propagate-context` áp dụng khi Spring Boot auto-configure executor hỗ trợ; với executor tự khai báo, có thể phải dùng `ContextPropagatingTaskDecorator`. Đặt property không bảo đảm mọi con đường async/broker đều tự động truyền context.
-- `management.server.port` tách cổng quản trị; vẫn cần security policy để bảo vệ.
-- Khi thay xác suất sampling, ghi rõ version và restart/reload theo cơ chế được hỗ trợ; xác minh qua spans thực tế vì tracing backend có thể còn sampling riêng.
+- `management.tracing.sampling.probability` adjusts trace sampling rate in compatible stacks; it **does not reduce business event counts** and must never be used directly to estimate listener success rates.
+- `spring.task.execution.propagate-context` applies when Spring Boot auto-configures a supported executor; for custom-declared executors, you may need `ContextPropagatingTaskDecorator`. Setting the property does not guarantee every async/broker path propagates context automatically.
+- `management.server.port` separates the management port; security policies are still needed to protect it.
+- When changing sampling probability, record the version and restart/reload per supported mechanism; verify via live spans since tracing backends may apply secondary sampling.
 
-## 12. Kiểm thử tác động của observability khi xảy ra sự cố
+## 12. Testing Observability Impact During Failures
 
-Overhead bình thường chỉ là một nửa bài toán. Cần xem solution có duy trì hoạt động nghiệp vụ khi telemetry trục trặc không.
+Normal-state overhead is only half the story. Verify whether the solution keeps business flows healthy when telemetry breaks.
 
-| Sự cố giả lập | Điều cần đo | Tiêu chí đánh giá |
+| Simulated failure | What to measure | Evaluation criteria |
 |---|---|---|
-| Collector tạm mất kết nối | Latency, error rate, exporter queue/drop, memory | Business flow vẫn theo SLO; telemetry không chiếm hết tài nguyên |
-| Trace backend phản hồi chậm | Thread, CPU, queue size, network timeout | Không chặn request/thread nghiệp vụ quá budget |
-| Prometheus scrape dày | CPU và thời gian expose metrics | Scrape không tạo truy vấn DB nặng theo từng request |
-| Metric tags phát sinh liên tục | Active meter count, TSDB series, RSS | Có giới hạn cardinality và cơ chế chặn nhãn động |
-| Registry datastore lỗi | Publish/commit behavior, độ bền event, retry | Ứng dụng phản hồi theo contract; không đánh dấu thành công sai |
-| App restart giữa event handling | Outstanding publications, business state | Phục hồi phù hợp store và version; không có side effect trùng |
-| Mất trace context qua `@Async` | Correlation, trace/span relationship | Khoanh vùng được bằng kiểm thử, không nhầm với event thất lạc |
+| Collector temporarily unreachable | Latency, error rate, exporter queue/drops, memory | Business flows stay within SLO; telemetry does not exhaust resources |
+| Trace backend responds slowly | Threads, CPU, queue size, network timeouts | Never blocks business requests/threads beyond budget |
+| Frequent Prometheus scraping | CPU and metrics endpoint latency | Scraping never triggers heavy per-request DB queries |
+| Continuous metric tag growth | Active meter count, TSDB series, RSS | Cardinality caps and dynamic-tag guards hold |
+| Registry datastore error | Publish/commit behavior, event durability, retries | App responds per contract; never falsely marks success |
+| App restarts mid-event handling | Outstanding publications, business state | Recovers per store/version semantics; zero duplicate side effects |
+| Lost trace context across `@Async` | Correlation, trace/span linkage | Isolated via tests, not mistaken for lost events |
 
-Phải phân biệt **failure của telemetry exporter** với **failure của event publication registry**: exporter metrics/traces thường không nên trở thành phụ thuộc đồng bộ thiết yếu cho nghiệp vụ; registry có thể là một phần transaction/bảo đảm phát event nên lỗi registry ảnh hưởng trực tiếp tới contract và cần quyết định thiết kế riêng.
+Distinguish **telemetry exporter failures** from **event publication registry failures**: metrics/trace exporters should generally never become synchronous blocking dependencies for business logic, whereas the registry can participate in transactions/delivery guarantees, meaning registry failures directly impact business contracts and require explicit design decisions.
 
-Khi test, không tạo tải phá hoại hoặc tắt hệ thống thật. Dùng môi trường sandbox, chaos proxy hoặc test double với dữ liệu giả.
+During tests, never generate destructive load against or shut down live production systems. Use sandboxes, chaos proxies, or test doubles with synthetic data.
 
-## 13. Xây ma trận đánh giá có bằng chứng
+## 13. Building an Evidence-Backed Evaluation Matrix
 
-Ví dụ phiếu chấm điểm cho một lần nghiệm thu:
+Example scorecard for an acceptance review:
 
-| ID | Trục | Tiêu chí | Bằng chứng | Kết quả |
+| ID | Axis | Criterion | Evidence | Result |
 |---|---|---|---|---|
-| A1 | Accuracy | `verify()` PASS và module/edge khớp ground truth | Test output, JSON graph, diff đã review | PASS / FAIL |
-| A2 | Accuracy | Event normal/failure/retry tạo trạng thái nghiệp vụ đúng | DB assertions, registry status | PASS / FAIL |
-| A3 | Accuracy | Metrics/trace có đúng nghĩa và correlation | Prometheus sample, trace IDs đã ẩn dữ liệu | PASS / FAIL |
-| S1 | Security | Endpoint nội bộ không public | HTTP 401/403, network policy, RBAC audit | PASS / FAIL |
-| S2 | Security | Không lộ secrets/PII; retention và quyền dữ liệu phù hợp | Canary audit, log/trace/storage review | PASS / FAIL |
-| S3 | Security | Exporter/TLS và secret management phù hợp | Config/traffic policy review | PASS / FAIL |
-| O1 | Overhead | p95/p99 và throughput trong ngân sách | Load test A/B/C theo cùng điều kiện | PASS / FAIL |
-| O2 | Overhead | CPU/RSS/GC trong ngân sách | Container và JVM metrics | PASS / FAIL |
-| O3 | Overhead | Exporter/cardinality/collector outage ổn định | Collector telemetry, fault injection | PASS / FAIL |
+| A1 | Accuracy | `verify()` PASS and modules/edges match ground truth | Test output, JSON graph, reviewed diff | PASS / FAIL |
+| A2 | Accuracy | Normal/failure/retry events produce accurate business state | DB assertions, registry status | PASS / FAIL |
+| A3 | Accuracy | Metrics/traces have accurate semantics and correlation | Prometheus samples, sanitized trace IDs | PASS / FAIL |
+| S1 | Security | Internal endpoints not public | HTTP 401/403, network policies, RBAC audit | PASS / FAIL |
+| S2 | Security | Zero secret/PII leaks; proper retention and data controls | Canary audit, log/trace/storage review | PASS / FAIL |
+| S3 | Security | Proper exporter/TLS and secret management | Config/traffic policy review | PASS / FAIL |
+| O1 | Overhead | p95/p99 and throughput within budget | A/B/C load tests under identical conditions | PASS / FAIL |
+| O2 | Overhead | CPU/RSS/GC within budget | Container and JVM metrics | PASS / FAIL |
+| O3 | Overhead | Stable under exporter/cardinality/collector outages | Collector telemetry, fault injection | PASS / FAIL |
 
-Nên ghi **giá trị thực đo** cùng pass/fail: `p95 190 ms so với baseline 180 ms, +5,6%` có giá trị kiểm chứng hơn câu “overhead thấp”. Mỗi ô nên có liên kết artifact/build ID, người thực hiện và ngày đo.
+Record **actual measured figures** alongside pass/fail: `"p95 190 ms vs. 180 ms baseline (+5.6%)"` is far more verifiable than `"low overhead"`. Link each cell to an artifact/build ID, owner, and measurement date.
 
-### Mô hình quyết định
+### Decision Model
 
-Có thể dùng hard gates trước khi đánh giá điểm tổng:
+Apply hard gates before computing any composite score:
 
-1. **Security gate:** không có lỗ hổng high/critical chưa được xử lý hoặc chấp nhận theo quy trình rủi ro; quyền truy cập và data masking được kiểm chứng.
-2. **Correctness gate:** không có sai lệch kết quả nghiệp vụ hoặc mất ranh giới module nghiêm trọng; các test bắt buộc PASS.
-3. **Overhead gate:** không vượt budget p95/p99, error rate, CPU/memory hoặc có kế hoạch kiểm soát được chấp nhận trước rollout.
+1. **Security gate:** zero unresolved high/critical findings without formal risk acceptance; access controls and data masking verified.
+2. **Correctness gate:** zero business outcome errors or severe boundary violations; mandatory tests PASS.
+3. **Overhead gate:** within p95/p99, error rate, and CPU/memory budgets, or approved mitigation plan before rollout.
 
-Chỉ sau khi qua hard gates mới tính điểm tổng (nếu tổ chức cần xếp hạng nhiều phương án). Ví dụ trọng số **Accuracy 50% – Security 30% – Overhead 20%**, với từng trục 0–100 được chấm theo rubric riêng:
+Only after clearing all hard gates should you compute a composite score (if ranking multiple options). Example weights **50% Accuracy – 30% Security – 20% Overhead**, scoring each axis 0–100 via an explicit rubric:
 
 \[
 \text{Score}=0.5A+0.3S+0.2O
 \]
 
-Nếu `A=90`, `S=100` và `O=80` thì điểm = `91`. Tuy nhiên **91 điểm không thể cứu một solution** nếu có secret bị lộ hoặc event retry tạo hóa đơn trùng. Hard gates luôn có quyền phủ quyết.
+If `A=90`, `S=100`, and `O=80`, the score is `91`. Yet **91 points cannot rescue a solution** if a secret leaks or event retries issue duplicate invoices. Hard gates always hold veto power.
 
-Phân loại quyết định đề xuất:
+Recommended verdict categories:
 
-- **PASS:** hard gates đạt; số đo và tài liệu đủ để triển khai theo kế hoạch.
-- **CONDITIONAL PASS:** không còn vấn đề mức chặn nhưng có khoản khắc phục đã được duyệt, owner và thời hạn rõ; chỉ rollout trong phạm vi kiểm soát.
-- **FAIL:** thiếu bằng chứng quan trọng, hard gate không đạt hoặc overhead vượt ngân sách mà chưa có phương án xử lý.
+- **PASS:** hard gates cleared; measurements and docs sufficient for planned rollout.
+- **CONDITIONAL PASS:** zero blocking issues, with approved remediation items, owners, and deadlines; roll out only within controlled scope.
+- **FAIL:** missing critical evidence, failed hard gate, or overhead exceeds budget with no mitigation plan.
 
-## 14. Những hiểu nhầm thường gặp khi đánh giá
+## 14. Common Evaluation Misconceptions
 
-**“`ApplicationModules.verify()` PASS, vậy graph chính xác 100%.”** `verify()` kiểm tra các dependency hiện có có hợp lệ hay không. Nó không biết tất cả cạnh đội thiết kế mong muốn phải có, và không nhận diện mọi tương tác runtime động. Phải có baseline kiến trúc được duyệt và test riêng.
+**"`ApplicationModules.verify()` passes, so the graph is 100% accurate."** `verify()` checks whether existing dependencies violate rules. It does not know every edge the architecture team expects, nor does it detect all dynamic runtime interactions. Maintain an approved architectural baseline and explicit tests.
 
-**“Counter `module.events.published` tăng, nghĩa là event đã xử lý.”** Counter này đo việc publish; listener có thể còn pending, đang chạy hoặc thất bại. Đối chiếu registry, handler outcome và business state.
+**"The `module.events.published` counter incremented, so the event was processed."** This counter measures publishing; the listener may still be pending, running, or failing. Cross-check the registry, handler outcomes, and business state.
 
-**“Có trace cho một lần chạy thì toàn bộ flow đã được theo dõi.”** Sampling, context propagation và instrumentation coverage quyết định span nào xuất hiện. Một số thao tác async có thể sinh trace riêng hoặc không có trace.
+**"A trace exists for one run, so the entire flow is observable."** Sampling, context propagation, and instrumentation coverage determine which spans appear. Some async steps may spawn separate traces or emit no spans.
 
-**“Không có PII trong log là bảo mật xong.”** Traces, metrics tags, registry database, exception messages, collector và CI artifacts là các điểm lộ dữ liệu độc lập.
+**"No PII in logs means security is done."** Traces, metric tags, the registry database, exception messages, collectors, and CI artifacts are independent leak vectors.
 
-**“Port Actuator riêng là đủ bảo mật.”** Port riêng chỉ tách bề mặt mạng. Cần authentication, authorization, network policy, TLS và giới hạn endpoint.
+**"A separate Actuator port is enough security."** A separate port only isolates the network binding. You still need authentication, authorization, network policies, TLS, and endpoint restrictions.
 
-**“Overhead chỉ là thêm vài mili giây.”** CPU, memory, GC, network, storage, cardinality, truy vấn registry và sự cố collector có thể ảnh hưởng nhiều hơn thời gian response trung bình.
+**"Overhead is just a few extra milliseconds."** CPU, memory, GC, network, storage, cardinality, registry queries, and collector stalls can impact systems far more than mean response latency.
 
-**“100% sampling sẽ cho accuracy cao nhất.”** Tăng sampling giúp có nhiều traces hơn nhưng tốn tài nguyên và có thể làm quá tải exporter/collector. Kết quả nghiệp vụ phải được kiểm tra bằng nguồn dữ liệu gốc, còn tracing là công cụ điều tra có ngân sách.
+**"100% sampling gives the highest accuracy."** Higher sampling captures more traces yet consumes resources and can overwhelm exporters/collectors. Verify business outcomes from authoritative state; treat tracing as a budgeted diagnostic tool.
 
-**“Không có metric nghĩa là không có lỗi.”** Một series có thể chưa xuất hiện vì không có traffic, exporter bị down hoặc snapshot bị stale. Cần metric freshness, `up` và test khả năng phân biệt “không có sự kiện” với “mất dữ liệu giám sát”.
+**"No metrics means no errors."** A series may be absent due to zero traffic, a dead exporter, or stale snapshots. Use freshness checks, `up`, and tests that distinguish "zero events" from "lost monitoring".
 
-## 15. Kế hoạch thực hành từ đầu đến nghiệm thu
+## 15. End-to-End Practice Plan to Acceptance
 
-### Giai đoạn 1 — Chốt expected behavior
+### Phase 1 — Lock Expected Behavior
 
-1. Liệt kê module, public APIs, event contract và các cạnh dependency kỳ vọng; phân biệt static graph với event flow.
-2. Chốt test data, success state, failure state, idempotency requirement và retry semantics.
-3. Xác định SLO nghiệp vụ (ví dụ thời gian có hóa đơn), security policy và overhead budget.
+1. List modules, public APIs, event contracts, and expected dependency edges; separate the static graph from event flows.
+2. Lock test data, success/failure states, idempotency rules, and retry semantics.
+3. Define business SLOs (e.g., time to invoice), security policies, and overhead budgets.
 
-### Giai đoạn 2 — Thu bằng chứng accuracy
+### Phase 2 — Gather Accuracy Evidence
 
-1. Chạy `ApplicationModules.of(ShopApplication.class).verify()` và sinh graph/module canvas.
-2. Đối chiếu JSON `/actuator/modulith` với source và ground truth theo phiên bản đang chạy.
-3. Chạy normal, failure, slow, recovery; đối chiếu DB, registry và listener metrics.
-4. Xác minh trace/context propagation trên các luồng được chọn; ghi rõ tỷ lệ sampling.
+1. Run `ApplicationModules.of(ShopApplication.class).verify()` and generate graphs/module canvases.
+2. Compare `/actuator/modulith` JSON against source and ground truth on the running version.
+3. Run normal, failure, slow, and recovery scenarios; cross-check DB, registry, and listener metrics.
+4. Verify trace/context propagation on selected flows; explicitly document sampling rates.
 
-### Giai đoạn 3 — Kiểm chứng security
+### Phase 3 — Verify Security
 
-1. Kiểm tra truy cập Actuator từ anonymous, tài khoản nghiệp vụ và monitoring account.
-2. Phát canary event với dữ liệu giả; kiểm tra log, metric, trace, registry và exporter.
-3. Rà soát TLS, RBAC, retention, secrets, artifact sharing và phân tách staging/production.
-4. Ghi finding với mức nghiêm trọng, owner, fix và bằng chứng retest.
+1. Test Actuator access from anonymous, business user, and monitoring accounts.
+2. Fire canary events with synthetic data; audit logs, metrics, traces, registry, and exporters.
+3. Review TLS, RBAC, retention, secrets, artifact sharing, and staging/production isolation.
+4. Log findings with severity, owner, fix, and retest evidence.
 
-### Giai đoạn 4 — Đo overhead có đối chứng
+### Phase 4 — Measure Controlled Overhead
 
-1. Chốt cấu hình benchmark A/B/C/D, ghi version/dependency và thời gian chạy.
-2. Warm-up, tạo tải ổn định, chạy nhiều lần ở cùng mức tải; đo p95/p99, RPS, CPU/RSS/GC.
-3. Đo số series, spans/s, bytes/s, queue/drop; quan sát hành vi khi collector down.
-4. Tách riêng chi phí Event Publication Registry nếu có thay đổi semantics lưu trữ.
-5. Tính delta so baseline và so với budget đã chốt, lưu raw data/đồ thị.
+1. Lock benchmark variants A/B/C/D, recording versions/dependencies and run durations.
+2. Warm up, drive steady load, and run multiple iterations per load tier; measure p95/p99, RPS, CPU/RSS/GC.
+3. Record series counts, spans/s, bytes/s, queues/drops; observe behavior when the collector goes down.
+4. Isolate Event Publication Registry cost if persistence semantics changed.
+5. Compute deltas against baseline and budget; archive raw data and charts.
 
-### Giai đoạn 5 — Ra quyết định
+### Phase 5 — Make the Decision
 
-Tạo báo cáo:
+Produce the report:
 
 ```text
 Solution: shop-modulith-observability
@@ -586,34 +586,34 @@ DECISION: PASS / CONDITIONAL PASS / FAIL
 OWNER / ACTIONS / RE-TEST: <...>
 ```
 
-Không điền các trường này bằng con số giả định. Khi chưa đủ dữ liệu để ra quyết định, ghi `NOT MEASURED` và yêu cầu phép thử tương ứng.
+Never fill these fields with guessed numbers. Whenever data is insufficient for a verdict, write `NOT MEASURED` and require the corresponding test.
 
-## 16. Checklist nghiệm thu solution
+## 16. Solution Acceptance Checklist
 
-- [ ] Có ground truth cho danh sách module và dependency, được duyệt độc lập với graph sinh tự động.
-- [ ] `verify()` PASS và các cạnh bắt buộc/vi phạm được kiểm tra riêng; không nhầm hướng dependency với event flow.
-- [ ] Event correctness được kiểm chứng bằng business state, không chỉ publication counter hoặc trace.
-- [ ] Có test failure, delay, retry, restart và idempotency theo cơ chế registry/broker thực tế.
-- [ ] Metrics có đúng semantics, nhãn thấp cardinality, đơn vị rõ và nguồn dữ liệu có độ tin cậy.
-- [ ] Tracing/context propagation được kiểm chứng với sampling đã công bố; không suy luận sai từ trace bị thiếu.
-- [ ] Endpoint Actuator và giao diện quan sát được bảo vệ bằng mạng, xác thực, phân quyền phù hợp.
-- [ ] Không có secrets/PII không được phép xuất hiện ở logs, metrics, traces, registry, dashboard, CI artifacts.
-- [ ] Có kiểm soát TLS, retention, audit, secrets và quyền truy cập collector/telemetry storage.
-- [ ] Có phép đo baseline/instrumented trên cùng workload và điều kiện môi trường; dùng p95/p99, throughput, CPU, RSS/GC.
-- [ ] Có số liệu ingest/cardinality và thử nghiệm collector/exporter lỗi.
-- [ ] Chi phí Event Publication Registry được tách khỏi chi phí instrumentation nếu cần.
-- [ ] Ngưỡng nghiệm thu được thống nhất trước phép thử; hard gates về correctness và security có quyền phủ quyết.
-- [ ] Báo cáo lưu evidence, commit/version, dữ liệu đo thật, owner, việc cần sửa và quyết định rollout.
+- [ ] Ground truth exists for modules and dependencies, reviewed independently of auto-generated graphs.
+- [ ] `verify()` passes and required/forbidden edges are explicitly checked; dependency direction is not confused with event flow.
+- [ ] Event correctness is verified against business state, not solely publication counters or traces.
+- [ ] Failure, delay, retry, restart, and idempotency tests align with real registry/broker mechanics.
+- [ ] Metrics carry accurate semantics, low-cardinality tags, clear units, and reliable data sources.
+- [ ] Tracing/context propagation is verified under documented sampling; missing traces are not misread.
+- [ ] Actuator endpoints and observability UIs are protected by network, authentication, and authorization controls.
+- [ ] Zero unauthorized secrets/PII appear in logs, metrics, traces, registry, dashboards, or CI artifacts.
+- [ ] TLS, retention, auditing, secret management, and collector/storage access controls are in place.
+- [ ] Baseline vs. instrumented benchmarks run under identical workload/environment using p95/p99, throughput, CPU, and RSS/GC.
+- [ ] Ingest/cardinality figures and collector/exporter outage tests are recorded.
+- [ ] Event Publication Registry cost is isolated from instrumentation cost where applicable.
+- [ ] Acceptance thresholds are agreed upfront; correctness and security hard gates hold veto power.
+- [ ] Report archives evidence, commit/version, real measurements, owner, remediation items, and rollout decision.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Fundamentals và application module detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals and Application Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)
 - [Spring Modulith — Production-ready Features, Actuator, Metrics, Tracing](https://docs.spring.io/spring-modulith/reference/production-ready.html)
 - [Spring Modulith — Working with Application Events, Publication Registry](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Boot — Actuator Endpoints and Security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html)
 - [Spring Boot — Observability and Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html)
-- [Micrometer — Observations, Metrics and Tracing](https://docs.micrometer.io/micrometer/reference/observation.html)
-- [OpenTelemetry — Performance overhead của Java agent](https://opentelemetry.io/docs/zero-code/java/agent/performance/)
-- [Prometheus — Instrumentation and naming best practices](https://prometheus.io/docs/practices/instrumentation/)
+- [Micrometer — Observations, Metrics, and Tracing](https://docs.micrometer.io/micrometer/reference/observation.html)
+- [OpenTelemetry — Performance Overhead of the Java Agent](https://opentelemetry.io/docs/zero-code/java/agent/performance/)
+- [Prometheus — Instrumentation and Naming Best Practices](https://prometheus.io/docs/practices/instrumentation/)

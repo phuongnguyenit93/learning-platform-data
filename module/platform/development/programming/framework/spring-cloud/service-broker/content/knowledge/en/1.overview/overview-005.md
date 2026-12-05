@@ -1,28 +1,28 @@
-# Phân biệt service broker với service discovery, API gateway và message broker
+# Distinguishing Service Broker from Service Discovery, API Gateway, and Message Broker
 
-Trong kiến trúc microservice và nền tảng cloud, bốn thuật ngữ *service broker*, *service discovery*, *API gateway* và *message broker* thường xuất hiện cùng nhau. Chúng đều đứng giữa các thành phần hoặc cung cấp một điểm truy cập chung, nhưng giải quyết bốn bài toán khác nhau: **cấp phát dịch vụ**, **tìm địa chỉ dịch vụ**, **điều phối lưu lượng API** và **truyền thông điệp**.
+In microservice architectures and cloud platforms, four terms—*service broker*, *service discovery*, *API gateway*, and *message broker*—often appear together. They all sit between components or provide a common entry point, yet they solve four different problems: **provisioning services**, **locating service addresses**, **routing API traffic**, and **transporting messages**.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, service broker được hiểu theo Open Service Broker API (OSB API). Đây là giao diện để một nền tảng như Cloud Foundry yêu cầu tạo, cập nhật, thu hồi hoặc binding một dịch vụ được quản lý. Spring Cloud Open Service Broker cung cấp nền tảng để xây dựng broker theo giao diện này bằng Spring.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, a service broker is understood in the context of the Open Service Broker API (OSB API). It is the interface through which a platform such as Cloud Foundry requests creating, updating, deprovisioning, or binding a managed service. Spring Cloud Open Service Broker provides the framework for building a broker compliant with this interface using Spring.
 
-Sau bài học, bạn cần phân biệt được vai trò của từng thành phần, nhận biết dữ liệu đầu vào và đầu ra của chúng, đồng thời giải thích được vì sao một hệ thống có thể sử dụng cả bốn mà không bị trùng trách nhiệm.
+After this lesson, you should be able to distinguish the role of each component, identify their inputs and outputs, and explain why a system can use all four without overlapping responsibilities.
 
-## 1. Service broker: quản lý vòng đời dịch vụ
+## 1. Service Broker: Managing the Service Lifecycle
 
-Service broker cung cấp một giao diện quản trị để nền tảng hoặc người vận hành yêu cầu cấp phát và quản lý dịch vụ. Dịch vụ được cấp phát có thể là cơ sở dữ liệu, cache, message broker, object storage hoặc một dịch vụ SaaS bên ngoài.
+A service broker provides a management interface for a platform or operator to request provisioning and managing services. The provisioned service can be a database, cache, message broker, object storage, or an external SaaS service.
 
-Ví dụ, một nhóm phát triển muốn có một PostgreSQL riêng cho ứng dụng. Thay vì tự tạo máy chủ, cấu hình database, tạo tài khoản và phân phối mật khẩu, nhóm phát triển chọn một dịch vụ PostgreSQL trong catalog của nền tảng. Nền tảng gửi yêu cầu đến service broker. Broker gọi API của nhà cung cấp hoặc hệ thống hạ tầng để tạo database, lưu trạng thái và trả kết quả cho nền tảng.
+For example, a development team wants a dedicated PostgreSQL database for an application. Instead of manually provisioning a server, configuring the database, creating accounts, and distributing passwords, the development team selects a PostgreSQL service in the platform's catalog. The platform sends a request to the service broker. The broker calls the provider's or infrastructure system's API to create the database, persists the state, and returns the result to the platform.
 
-Service broker tập trung vào **control plane**: mô tả dịch vụ có thể cung cấp, nhận yêu cầu thay đổi trạng thái và điều phối các thao tác lên tài nguyên. Nó không nhất thiết tự vận hành database hay lưu trữ dữ liệu ứng dụng. Nhiều broker chỉ là lớp tích hợp giữa nền tảng và API quản trị của nhà cung cấp.
+The service broker focuses on the **control plane**: describing services that can be provided, accepting state-change requests, and orchestrating operations on resources. It does not necessarily operate the database itself or store application data. Many brokers act purely as an integration layer between the platform and the provider's management API.
 
-### Catalog và service plan
+### Catalog and Service Plans
 
-Catalog cho nền tảng biết broker cung cấp những dịch vụ nào. Mỗi service có thể có nhiều plan, chẳng hạn:
+The catalog tells the platform which services the broker provides. Each service can have multiple plans, for example:
 
-- **postgresql** với các plan **small**, **standard** và **high-availability**.
-- **redis** với các plan khác nhau về dung lượng và số replica.
-- **object-storage** với các plan khác nhau về quota và chính sách lưu trữ.
+- **postgresql** with **small**, **standard**, and **high-availability** plans.
+- **redis** with plans differing in memory capacity and replica count.
+- **object-storage** with plans differing in quota and retention policy.
 
-Một mục catalog tối giản theo OSB API có dạng:
+A minimal catalog entry under the OSB API looks like:
 
 ~~~json
 {
@@ -36,7 +36,7 @@ Một mục catalog tối giản theo OSB API có dạng:
         {
           "id": "postgres-small-plan-id",
           "name": "small",
-          "description": "Một database với tài nguyên cơ bản"
+          "description": "A database with basic resources"
         }
       ]
     }
@@ -44,23 +44,23 @@ Một mục catalog tối giản theo OSB API có dạng:
 }
 ~~~
 
-**service_id** định danh dịch vụ; **plan_id** định danh gói cung cấp của dịch vụ đó. Các định danh này phải ổn định để nền tảng có thể tham chiếu nhất quán qua nhiều lần gọi API.
+**service_id** identifies the service; **plan_id** identifies the offering tier of that service. These identifiers must be stable so the platform can reference them consistently across API calls.
 
-### Các thao tác trong vòng đời
+### Lifecycle Operations
 
-OSB API chuẩn hóa các thao tác chính mà nền tảng gửi đến broker:
+The OSB API standardizes the main operations a platform sends to a broker:
 
-| Thao tác | Mục đích | Kết quả mong đợi |
+| Operation | Purpose | Expected Outcome |
 |---|---|---|
-| Catalog | Đọc danh sách service và plan | Nền tảng biết broker cung cấp gì |
-| Provision | Tạo một service instance theo service và plan | Tài nguyên được tạo hoặc yêu cầu tạo được tiếp nhận |
-| Update | Thay đổi cấu hình hoặc plan nếu dịch vụ hỗ trợ | Instance chuyển sang cấu hình mới |
-| Bind | Tạo thông tin kết nối cho một ứng dụng hoặc consumer | Trả credentials và thông tin kết nối |
-| Unbind | Hủy binding của một consumer | Credentials hoặc quyền truy cập tương ứng bị thu hồi |
-| Deprovision | Thu hồi service instance | Tài nguyên được xóa hoặc đưa vào quy trình thu hồi |
-| Last operation | Tra cứu tiến độ thao tác bất đồng bộ | Nền tảng biết thao tác đang chạy, thành công hay thất bại |
+| Catalog | Read the list of services and plans | The platform learns what the broker offers |
+| Provision | Create a service instance for a service and plan | The resource is created or the creation request is accepted |
+| Update | Change configuration or plan if supported by the service | The instance transitions to the new configuration |
+| Bind | Create connection details for an application or consumer | Returns credentials and connection details |
+| Unbind | Remove a consumer's binding | Corresponding credentials or access permissions are revoked |
+| Deprovision | Release a service instance | The resource is deleted or enters a deprovisioning workflow |
+| Last operation | Query progress of an asynchronous operation | The platform learns whether the operation is in progress, succeeded, or failed |
 
-Một yêu cầu provision điển hình được gửi đến:
+A typical provision request is sent to:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}?accepts_incomplete=true
@@ -79,16 +79,16 @@ Content-Type: application/json
 }
 ~~~
 
-**instance_id** xác định một lần cấp phát cụ thể. Broker dùng định danh này để theo dõi trạng thái và xử lý các lần retry. Nếu thao tác hoàn thành ngay, broker có thể trả kết quả thành công đồng bộ. Nếu cần thời gian để gọi cloud API, tạo tài nguyên hoặc chờ hệ thống bên ngoài, broker có thể chấp nhận thao tác bất đồng bộ và cung cấp mã operation để nền tảng truy vấn tiến độ qua **last_operation**.
+**instance_id** identifies a specific provisioned allocation. The broker uses this identifier to track state and handle retries. If the operation finishes immediately, the broker can return a synchronous success result. If it needs time to call a cloud API, create resources, or wait on an external system, the broker can accept an asynchronous operation and provide an operation identifier for the platform to poll progress via **last_operation**.
 
-Khi ứng dụng cần sử dụng dịch vụ, nền tảng gửi yêu cầu bind đến endpoint có dạng:
+When an application needs to use the service, the platform sends a bind request to an endpoint of the form:
 
 ~~~http
 PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}
 Content-Type: application/json
 ~~~
 
-Broker trả thông tin kết nối theo hợp đồng OSB API, thường nằm trong trường **credentials**:
+The broker returns connection details per the OSB API contract, typically inside the **credentials** field:
 
 ~~~json
 {
@@ -100,169 +100,168 @@ Broker trả thông tin kết nối theo hợp đồng OSB API, thường nằm 
 }
 ~~~
 
-Ứng dụng sử dụng thông tin binding để kết nối trực tiếp đến database. Trong môi trường thực tế, credentials phải được truyền qua kênh bảo mật, lưu trong kho bí mật phù hợp và không ghi vào log.
+The application uses the binding details to connect directly to the database. In production environments, credentials must be transmitted over secure channels, stored in an appropriate secret store, and never written to logs.
 
-### Spring Cloud Open Service Broker đảm nhiệm phần nào?
+### What Part Does Spring Cloud Open Service Broker Handle?
 
-Spring Cloud Open Service Broker là framework phía server giúp xây dựng ứng dụng broker tương thích OSB API trên nền Spring. Ứng dụng broker vẫn cần phần triển khai nghiệp vụ của mình, thường gồm:
+Spring Cloud Open Service Broker is a server-side framework for building an OSB API–compatible broker application on Spring. The broker application still needs its own business implementation, typically including:
 
-1. **Catalog**: khai báo service, plan, khả năng bind và metadata cần công bố.
-2. **Xử lý service instance**: thực hiện provision, update và deprovision theo yêu cầu.
-3. **Xử lý binding**: tạo và thu hồi credentials hoặc quyền truy cập.
-4. **Quản lý trạng thái**: lưu instance, binding, operation và kết quả xử lý để có thể phục hồi sau khi ứng dụng khởi động lại.
-5. **Tích hợp nhà cung cấp**: gọi API quản trị của cloud, database, cache hoặc message broker thực tế.
-6. **Bảo mật và vận hành**: xác thực lời gọi từ nền tảng, bảo vệ secrets, ghi nhận lỗi và hỗ trợ retry an toàn.
+1. **Catalog**: declaring services, plans, bindability, and metadata to publish.
+2. **Service instance handling**: executing provision, update, and deprovision upon request.
+3. **Binding handling**: creating and revoking credentials or access permissions.
+4. **State management**: persisting instances, bindings, operations, and execution results to recover after application restarts.
+5. **Provider integration**: calling the management APIs of the actual cloud, database, cache, or message broker.
+6. **Security and operations**: authenticating calls from the platform, protecting secrets, recording errors, and supporting safe retries.
 
-Framework giúp triển khai giao thức và cấu trúc xử lý theo OSB API; nó không tự biết cách tạo database hoặc tài nguyên cloud cụ thể của doanh nghiệp. Phần tích hợp nhà cung cấp và chính sách vòng đời vẫn thuộc về ứng dụng broker.
+The framework handles implementing the protocol and request-handling structure under the OSB API; it does not inherently know how to create a company's specific database or cloud resource. Provider integration and lifecycle policies still belong to the broker application.
 
-## 2. Service discovery: tìm vị trí của dịch vụ đang chạy
+## 2. Service Discovery: Finding the Location of a Running Service
 
-Service discovery giải quyết câu hỏi: **“Một service đang chạy ở đâu và tôi gọi nó bằng địa chỉ nào?”**
+Service discovery answers the question: **"Where is a service currently running, and at what address do I call it?"**
 
-Trong hệ thống phân tán, địa chỉ IP hoặc cổng của một instance có thể thay đổi khi container được khởi động lại, pod được lập lịch sang node khác hoặc hệ thống tự động mở rộng. Nếu mỗi ứng dụng tự cấu hình địa chỉ của tất cả service, cấu hình sẽ nhanh chóng lỗi thời.
+In distributed systems, an instance's IP address or port can change when containers restart, pods are rescheduled to another node, or the system autoscales. If every application manually hardcodes addresses of all services, configurations quickly become stale.
 
-Service discovery cung cấp cơ chế đăng ký và tra cứu vị trí service. Tùy nền tảng, nó có thể dựa trên service registry, DNS, health check hoặc cơ chế khám phá tích hợp của hạ tầng.
+Service discovery provides a mechanism to register and look up service locations. Depending on the platform, it may rely on a service registry, DNS, health checks, or built-in infrastructure discovery mechanisms.
 
-Ví dụ:
+For example:
 
-- Service **order-service** cần gọi **inventory-service**.
-- **inventory-service** có nhiều instance và địa chỉ có thể thay đổi.
-- Cơ chế discovery cung cấp địa chỉ hoặc danh sách instance đang khả dụng.
-- Client hoặc lớp cân bằng tải chọn một instance để gửi request.
+- **order-service** needs to call **inventory-service**.
+- **inventory-service** has multiple instances and its addresses can change.
+- The discovery mechanism provides the address or list of currently available instances.
+- The client or load-balancing layer picks an instance to send the request to.
 
-Các công nghệ thường gặp gồm Kubernetes Service và DNS, Consul, Eureka và các cơ chế discovery tích hợp trong nền tảng cloud.
+Common technologies include Kubernetes Service and DNS, Consul, Eureka, and cloud platforms' built-in discovery mechanisms.
 
-Điểm khác biệt quan trọng: service discovery tìm **địa chỉ của service đã tồn tại**. Nó không có trách nhiệm tạo một database mới, chọn service plan, cấp credentials hay thu hồi tài nguyên. Những công việc đó thuộc vòng đời của service broker.
+Key distinction: service discovery finds **the address of an already-existing service**. It is not responsible for creating a new database, selecting a service plan, issuing credentials, or decommissioning resources. Those tasks belong to the service broker lifecycle.
 
-Hai thành phần có thể phối hợp. Service broker có thể dùng service discovery để tìm endpoint của API quản trị nhà cung cấp. Ngược lại, broker cũng có thể cấp phát một dịch vụ discovery như một sản phẩm được quản lý. Việc phối hợp không làm hai vai trò trở thành một.
+The two components can work together. A service broker might use service discovery to locate a provider's management API endpoint. Conversely, a broker might also provision a discovery service as a managed product. Working together does not merge the two roles into one.
 
-## 3. API gateway: tiếp nhận và điều phối lưu lượng API
+## 3. API Gateway: Receiving and Routing API Traffic
 
-API gateway là điểm vào tập trung cho các request API, thường nằm giữa client bên ngoài và các service phía sau. Nó giải quyết câu hỏi: **“Request đi vào hệ thống qua đâu, được định tuyến thế nào và phải áp dụng chính sách gì?”**
+An API gateway is a centralized entry point for API requests, typically sitting between external clients and backend services. It answers the question: **"Where do requests enter the system, how are they routed, and what policies must be applied?"**
 
-Một gateway có thể đảm nhiệm:
+A gateway can handle:
 
-- Định tuyến request đến service phù hợp dựa trên path, host hoặc header.
-- Xác thực, kiểm tra token và áp dụng chính sách phân quyền ở biên.
-- Giới hạn tốc độ, quota và kích thước request.
-- Kết thúc TLS, ghi nhận access log và thu thập metric.
-- Biến đổi header hoặc request/response khi có yêu cầu tích hợp.
+- Routing requests to the appropriate service based on path, host, or headers.
+- Authentication, token verification, and enforcing authorization policies at the edge.
+- Rate limiting, quotas, and request size limits.
+- TLS termination, access logging, and metrics collection.
+- Header or request/response transformations when integration requires them.
 
-Ví dụ, client gọi **https://api.example.com/orders**. API gateway nhận request, kiểm tra token, áp dụng rate limit rồi chuyển tiếp đến **order-service**. Client không cần biết địa chỉ nội bộ hoặc số lượng instance của service.
+For example, a client calls **https://api.example.com/orders**. The API gateway receives the request, verifies the token, applies rate limits, and forwards the request to **order-service**. The client does not need to know the internal address or number of instances of the service.
 
-Spring Cloud Gateway là một lựa chọn để xây dựng gateway trong hệ sinh thái Spring. Gateway có thể sử dụng service discovery để tìm instance đích, nhưng hai thành phần vẫn có trách nhiệm riêng: discovery tìm vị trí; gateway xử lý request và chính sách lưu lượng.
+Spring Cloud Gateway is one option for building a gateway in the Spring ecosystem. A gateway can use service discovery to locate target instances, yet the two components keep separate responsibilities: discovery finds locations; the gateway handles requests and traffic policies.
 
-Service broker cũng có thể được đặt sau gateway để giới hạn truy cập đến API quản trị. Tuy nhiên, gateway chỉ chuyển tiếp và áp dụng chính sách cho request. Broker mới hiểu ý nghĩa của các thao tác OSB như provision, bind hay deprovision và chịu trách nhiệm điều phối vòng đời tài nguyên.
+A service broker can also be placed behind a gateway to restrict access to its management API. However, the gateway only forwards requests and applies policies. Only the broker understands the semantics of OSB operations like provision, bind, or deprovision and is responsible for orchestrating the resource lifecycle.
 
-## 4. Message broker: truyền thông điệp giữa các thành phần
+## 4. Message Broker: Delivering Messages Between Components
 
-Message broker giải quyết câu hỏi: **“Làm thế nào để các thành phần trao đổi dữ liệu bất đồng bộ mà không cần gọi trực tiếp nhau tại cùng một thời điểm?”**
+A message broker answers the question: **"How do components exchange data asynchronously without calling each other directly at the same moment?"**
 
-Producer gửi message đến queue, topic hoặc một cơ chế định tuyến. Consumer nhận và xử lý message theo mô hình mà hệ thống hỗ trợ. Message broker thường cung cấp một số khả năng như:
+Producers send messages to a queue, topic, or routing mechanism. Consumers receive and process messages according to the model supported by the system. A message broker typically provides capabilities such as:
 
-- Lưu message tạm thời hoặc bền vững.
-- Định tuyến message đến queue hoặc subscriber phù hợp.
-- Xác nhận xử lý (acknowledgement), retry và dead-letter.
-- Tách thời điểm gửi khỏi thời điểm xử lý.
-- Hỗ trợ các mô hình queue, publish/subscribe hoặc streaming.
+- Temporary or durable message persistence.
+- Routing messages to appropriate queues or subscribers.
+- Acknowledgements, retries, and dead-lettering.
+- Decoupling send time from processing time.
+- Supporting queue, publish/subscribe, or streaming models.
 
-Ví dụ, khi **order-service** tạo đơn hàng, nó phát sự kiện **OrderCreated**. Các consumer như **notification-service** và **analytics-service** có thể nhận sự kiện để gửi email hoặc cập nhật báo cáo. **order-service** không cần gọi trực tiếp từng consumer và không phải chờ tất cả consumer hoàn tất mới trả kết quả cho người dùng.
+For example, when **order-service** creates an order, it emits an **OrderCreated** event. Consumers such as **notification-service** and **analytics-service** can receive the event to send emails or update reports. **order-service** does not need to call each consumer directly and does not have to wait for all consumers to finish before returning a response to the user.
 
-RabbitMQ và Apache Kafka là những công nghệ thường gặp trong nhóm này, dù mô hình lưu trữ, định tuyến và tiêu thụ message của chúng khác nhau.
+RabbitMQ and Apache Kafka are common technologies in this category, although their message storage, routing, and consumption models differ.
 
-Message broker xử lý **data plane của thông điệp**. Nó không mặc nhiên cung cấp catalog và plan theo OSB API, cũng không chịu trách nhiệm quản lý toàn bộ vòng đời dịch vụ cho nền tảng. Tuy nhiên, message broker hoàn toàn có thể là tài nguyên mà một service broker cấp phát. Chẳng hạn, service broker tạo một RabbitMQ instance, tạo user/vhost hoặc thông tin truy cập rồi trả credentials qua thao tác bind. Ứng dụng sau đó dùng credentials để gửi và nhận message.
+A message broker handles the **messaging data plane**. It does not inherently expose a catalog and plans under the OSB API, nor is it responsible for managing the full service lifecycle for a platform. However, a message broker can absolutely be a resource provisioned by a service broker. For instance, a service broker creates a RabbitMQ instance, creates a user/vhost or access details, and returns credentials via the bind operation. Applications then use those credentials to publish and consume messages.
 
-## 5. So sánh trực tiếp bốn thành phần
+## 5. Direct Comparison of the Four Components
 
-| Tiêu chí | Service broker | Service discovery | API gateway | Message broker |
+| Criterion | Service Broker | Service Discovery | API Gateway | Message Broker |
 |---|---|---|---|---|
-| Bài toán chính | Cấp phát và quản lý vòng đời dịch vụ | Tìm vị trí service đang chạy | Tiếp nhận và định tuyến request API | Truyền message giữa producer và consumer |
-| Câu hỏi cần trả lời | Có thể tạo dịch vụ nào, theo plan nào và trạng thái ra sao? | Service cần gọi hiện ở địa chỉ nào? | Request đi vào đâu và áp dụng chính sách nào? | Message được gửi, lưu và chuyển đến consumer nào? |
-| Đối tượng quản lý | Service instance, plan, binding, operation | Service registry, endpoint, instance khả dụng | Route, request, policy và lưu lượng | Queue, topic, message, consumer |
-| Đầu vào thường gặp | Lệnh catalog, provision, update, bind, deprovision | Tên service hoặc truy vấn registry/DNS | HTTP request từ client | Message từ producer |
-| Đầu ra thường gặp | Trạng thái thao tác, credentials, thông tin binding | Địa chỉ hoặc danh sách instance | HTTP response hoặc request đã được chuyển tiếp | Message được giao hoặc trạng thái xác nhận |
-| Ví dụ công nghệ | Spring Cloud Open Service Broker, broker tương thích OSB API | Kubernetes DNS, Consul, Eureka | Spring Cloud Gateway | RabbitMQ, Apache Kafka |
+| Primary problem | Provisioning and managing service lifecycles | Finding locations of running services | Receiving and routing API requests | Delivering messages between producers and consumers |
+| Question to answer | Which services and plans can be created, and what is their status? | At what address is the target service currently reachable? | Where does a request enter and which policies apply? | How are messages sent, stored, and delivered to consumers? |
+| Managed objects | Service instances, plans, bindings, operations | Service registry, endpoints, available instances | Routes, requests, policies, and traffic | Queues, topics, messages, consumers |
+| Typical inputs | Catalog, provision, update, bind, deprovision commands | Service name or registry/DNS query | HTTP requests from clients | Messages from producers |
+| Typical outputs | Operation status, credentials, binding details | Address or list of instances | HTTP responses or forwarded requests | Delivered messages or acknowledgement status |
+| Technology examples | Spring Cloud Open Service Broker, OSB API–compatible brokers | Kubernetes DNS, Consul, Eureka | Spring Cloud Gateway | RabbitMQ, Apache Kafka |
 
-Có thể ghi nhớ bằng bốn động từ:
+You can remember them by four verbs:
 
-- **Service broker: cấp phát** tài nguyên và quản lý vòng đời của nó.
-- **Service discovery: tìm** địa chỉ của service đang hoạt động.
-- **API gateway: định tuyến** request API và áp dụng chính sách lưu lượng.
-- **Message broker: chuyển** message giữa các thành phần.
+- **Service broker: provisions** resources and manages their lifecycle.
+- **Service discovery: locates** addresses of active services.
+- **API gateway: routes** API requests and enforces traffic policies.
+- **Message broker: delivers** messages between components.
 
-## 6. Một kịch bản sử dụng cả bốn thành phần
+## 6. A Scenario Using All Four Components
 
-Giả sử một nền tảng cung cấp dịch vụ cho ứng dụng đặt hàng. Đội phát triển muốn có một RabbitMQ riêng để xử lý sự kiện, đồng thời ứng dụng cần gọi các microservice khác và tiếp nhận request từ client.
+Suppose a platform provides services for an ordering application. The development team wants a dedicated RabbitMQ instance for event processing, while the application also needs to call other microservices and accept requests from clients.
 
-Quy trình có thể diễn ra như sau:
+The workflow can unfold as follows:
 
-1. Nền tảng đọc catalog của service broker và hiển thị dịch vụ RabbitMQ cùng các plan.
-2. Người dùng chọn một plan. Nền tảng gửi yêu cầu provision đến service broker.
-3. Service broker gọi API quản trị hạ tầng để tạo RabbitMQ instance. Nếu tạo mất thời gian, broker xử lý bất đồng bộ và cập nhật tiến độ để nền tảng truy vấn.
-4. Nền tảng yêu cầu bind. Service broker tạo thông tin truy cập và trả credentials cho ứng dụng.
-5. Ứng dụng dùng credentials để kết nối RabbitMQ và gửi hoặc nhận message.
-6. Khi **order-service** cần gọi **inventory-service**, service discovery giúp tìm instance phù hợp.
-7. Khi client bên ngoài gọi API đặt hàng, API gateway tiếp nhận request, áp dụng chính sách rồi định tuyến đến **order-service**.
+1. The platform reads the service broker's catalog and displays the RabbitMQ service along with its plans.
+2. A user chooses a plan. The platform sends a provision request to the service broker.
+3. The service broker calls the infrastructure management API to create a RabbitMQ instance. If creation takes time, the broker processes asynchronously and updates progress for the platform to poll.
+4. The platform requests a bind. The service broker creates access details and returns credentials for the application.
+5. The application uses the credentials to connect to RabbitMQ and send or receive messages.
+6. When **order-service** needs to call **inventory-service**, service discovery helps locate a suitable instance.
+7. When external clients call the ordering API, the API gateway receives the request, applies policies, and routes it to **order-service**.
 
 ~~~mermaid
 flowchart LR
-    Platform["Nền tảng cloud"] -->|"Catalog / Provision / Bind"| SB["Service broker"]
-    SB -->|"API quản trị"| Provider["Nhà cung cấp hạ tầng"]
+    Platform["Cloud platform"] -->|"Catalog / Provision / Bind"| SB["Service broker"]
+    SB -->|"Management API"| Provider["Infrastructure provider"]
     Provider --> Resource["RabbitMQ instance"]
-    SB -->|"Credentials của binding"| App["Ứng dụng"]
+    SB -->|"Binding credentials"| App["Application"]
     App -->|"Publish / Consume"| Resource
-    App -->|"Tra cứu instance"| SD["Service discovery"]
-    SD -->|"Địa chỉ service"| App
-    Client["Client bên ngoài"] -->|"HTTP request"| GW["API gateway"]
+    App -->|"Look up instance"| SD["Service discovery"]
+    SD -->|"Service address"| App
+    Client["External client"] -->|"HTTP request"| GW["API gateway"]
     GW -->|"Route"| App
 ~~~
 
-Trong sơ đồ, service broker chỉ tham gia vào giai đoạn cung cấp và quản lý tài nguyên. Sau khi được binding, ứng dụng giao tiếp trực tiếp với RabbitMQ theo giao thức của dịch vụ đó. Discovery hỗ trợ tìm các service nội bộ; gateway xử lý lưu lượng API đi từ bên ngoài vào hệ thống.
+In the diagram, the service broker participates only in the resource provisioning and management phase. Once bound, the application communicates directly with RabbitMQ using that service's protocol. Discovery helps locate internal services; the gateway handles API traffic entering the system from outside.
 
-Một service broker có thể cấp phát RabbitMQ, nhưng không vì vậy mà nó trở thành nơi vận chuyển message. Tương tự, gateway có thể chuyển tiếp request đến broker, nhưng không thay broker xử lý quy tắc provision của OSB API.
+A service broker can provision RabbitMQ, but that does not turn it into a message transport layer. Similarly, a gateway can forward requests to a broker, but it does not replace the broker in handling OSB API provisioning rules.
 
-## 7. Cách chọn đúng thành phần theo nhu cầu
+## 7. How to Choose the Right Component for Your Needs
 
-Hãy bắt đầu từ vấn đề cần giải quyết:
+Start from the problem you need to solve:
 
-| Nhu cầu | Thành phần phù hợp | Ví dụ |
+| Need | Suitable Component | Example |
 |---|---|---|
-| Cho phép nhóm phát triển tự chọn database, cache hoặc queue theo plan | Service broker | Người dùng yêu cầu database PostgreSQL riêng |
-| Tìm một instance đang chạy khi địa chỉ thay đổi | Service discovery | **order-service** tìm **inventory-service** |
-| Cung cấp một địa chỉ API chung và kiểm soát request từ bên ngoài | API gateway | Client gọi **api.example.com** |
-| Gửi công việc hoặc sự kiện để consumer xử lý độc lập | Message broker | Phát sự kiện **OrderCreated** đến nhiều consumer |
+| Allow development teams to self-select databases, caches, or queues by plan | Service broker | A user requests a dedicated PostgreSQL database |
+| Find a running instance when addresses change | Service discovery | **order-service** looks up **inventory-service** |
+| Provide a unified API entry point and control external requests | API gateway | Clients call **api.example.com** |
+| Send tasks or events for consumers to process independently | Message broker | Publishing **OrderCreated** events to multiple consumers |
 
-Nếu hệ thống chỉ cần tra cứu địa chỉ một service đã được triển khai, service discovery là đủ. Nếu cần kiểm soát request HTTP đi vào hệ thống, hãy xem xét API gateway. Nếu cần giao tiếp bất đồng bộ và giảm phụ thuộc trực tiếp giữa producer với consumer, hãy dùng message broker. Nếu cần cung cấp dịch vụ theo catalog và plan, đồng thời tự động hóa provision, binding và deprovision trên nền tảng, service broker mới là thành phần phù hợp.
+If the system only needs to look up the address of an already-deployed service, service discovery is sufficient. If you need to control incoming HTTP requests into the system, consider an API gateway. If you need asynchronous communication and loose coupling between producers and consumers, use a message broker. If you need to offer services by catalog and plan while automating provision, binding, and deprovision on a platform, a service broker is the right component.
 
-Một sản phẩm thực tế thường kết hợp các thành phần này. Ví dụ, nền tảng có thể dùng service broker để cấp phát một cụm Kafka; ứng dụng dùng cụm Kafka để truyền sự kiện; service discovery tìm các endpoint nội bộ; API gateway tiếp nhận request từ client. Mỗi thành phần có một hợp đồng và vòng đời riêng.
+A real-world product typically combines these components. For example, a platform may use a service broker to provision a Kafka cluster; applications use the Kafka cluster to stream events; service discovery locates internal endpoints; and an API gateway accepts requests from clients. Each component has its own contract and lifecycle.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-**Nhầm catalog với service registry.** Catalog của service broker mô tả những sản phẩm và plan có thể yêu cầu cấp phát. Service registry của discovery ghi nhận những instance đang chạy và vị trí của chúng. Một bên mô tả khả năng cung cấp; bên kia mô tả trạng thái khám phá tại thời điểm chạy.
+**Confusing a catalog with a service registry.** A service broker's catalog describes products and plans available to be provisioned. A discovery service registry records running instances and their locations. One describes provisioning capabilities; the other describes runtime discovery state.
 
-**Cho rằng service broker phải trực tiếp chạy tài nguyên.** Broker có thể gọi API của nhà cung cấp để tạo tài nguyên ở một hệ thống khác. Trách nhiệm cốt lõi của broker là thực hiện hợp đồng vòng đời và phản ánh trạng thái nhất quán cho nền tảng.
+**Assuming a service broker must run the resources directly.** A broker can call a provider's API to create resources in another system. The broker's core responsibility is executing the lifecycle contract and reflecting consistent state back to the platform.
 
-**Cho rằng API gateway và service broker đều chỉ là REST proxy.** Cả hai có thể nhận HTTP request, nhưng gateway xử lý định tuyến và chính sách lưu lượng; service broker hiểu ngữ nghĩa của các thao tác OSB và thay đổi trạng thái tài nguyên.
+**Assuming an API gateway and a service broker are both just REST proxies.** Both can accept HTTP requests, but a gateway handles routing and traffic policies; a service broker understands the semantics of OSB operations and changes resource state.
 
-**Cho rằng message broker và service broker là một.** Từ “broker” trong hai tên gọi không nói lên cùng một vai trò. Message broker vận chuyển message; service broker cấp phát và quản lý dịch vụ. Một message broker có thể là sản phẩm do service broker cung cấp.
+**Assuming a message broker and a service broker are the same thing.** The word "broker" in the two names does not indicate the same role. A message broker transports messages; a service broker provisions and manages services. A message broker can be a product provisioned by a service broker.
 
-**Cho rằng bind chỉ là trả về một URL.** Binding có thể bao gồm credentials, quyền truy cập và metadata kết nối. Khi unbind, broker cần thu hồi hoặc vô hiệu hóa quyền tương ứng theo chính sách của dịch vụ.
+**Assuming bind just means returning a URL.** A binding can include credentials, access permissions, and connection metadata. On unbind, the broker must revoke or disable the corresponding permissions according to the service's policy.
 
-**Cho rằng mọi thao tác provision đều hoàn tất ngay.** Việc tạo tài nguyên cloud có thể kéo dài hoặc phụ thuộc hệ thống ngoài. Broker cần hỗ trợ trạng thái bất đồng bộ, cho phép nền tảng truy vấn tiến độ và xử lý retry mà không tạo trùng tài nguyên.
+**Assuming every provision operation finishes immediately.** Creating cloud resources can take time or depend on external systems. A broker must support asynchronous states, allow the platform to poll progress, and handle retries without creating duplicate resources.
 
-## 9. Những điểm cần chú ý khi triển khai bằng Spring Cloud Open Service Broker
+## 9. Key Considerations When Implementing with Spring Cloud Open Service Broker
 
-Khi xây dựng broker, việc phân biệt bốn thành phần giúp xác định đúng ranh giới trách nhiệm. Một số nguyên tắc triển khai quan trọng gồm:
+When building a broker, distinguishing the four components helps establish clean responsibility boundaries. Important implementation principles include:
 
-- **Duy trì trạng thái bền vững:** lưu quan hệ giữa **instance_id**, **binding_id**, service, plan và operation. Sau khi broker khởi động lại, nó vẫn phải biết tài nguyên nào đã được tạo và thao tác nào còn dang dở.
-- **Thiết kế idempotency:** nền tảng có thể retry khi timeout hoặc mất kết nối. Cùng một định danh và cùng một yêu cầu phải được xử lý an toàn, tránh tạo nhiều tài nguyên ngoài ý muốn.
-- **Xử lý bất đồng bộ có thể quan sát:** lưu operation ID, trạng thái, lỗi và thời điểm cập nhật. Endpoint tra cứu tiến độ phải phản ánh trạng thái thực tế của thao tác ở nhà cung cấp.
-- **Quản lý lỗi từ hệ thống bên ngoài:** phân biệt lỗi tạm thời có thể retry với lỗi cấu hình hoặc yêu cầu không hợp lệ. Không đánh dấu thành công chỉ vì đã gửi request đến nhà cung cấp.
-- **Bảo vệ credentials:** xác thực nền tảng gọi broker, phân quyền theo thao tác, hạn chế quyền của tài khoản được tạo, tránh ghi secrets vào log và hỗ trợ thu hồi khi unbind hoặc deprovision.
-- **Kiểm soát vòng đời tài nguyên:** xử lý trường hợp tạo tài nguyên thành công ở nhà cung cấp nhưng broker bị lỗi trước khi lưu kết quả. Cần có chiến lược đối soát để phát hiện và xử lý tài nguyên mồ côi.
-- **Tách adapter nhà cung cấp:** giữ logic OSB API độc lập với API cụ thể của AWS, Azure, database hoặc hệ thống nội bộ. Cách tổ chức này giúp thay đổi nhà cung cấp mà không làm thay đổi hợp đồng với nền tảng.
+- **Maintain durable state:** persist relationships among **instance_id**, **binding_id**, service, plan, and operation. After the broker restarts, it must still know which resources were created and which operations remain in flight.
+- **Design for idempotency:** platforms may retry on timeouts or dropped connections. The same identifier and same request must be handled safely to avoid creating unintended duplicate resources.
+- **Make asynchronous processing observable:** store operation ID, state, error details, and update timestamps. The progress-polling endpoint must reflect the actual status of the operation at the provider.
+- **Handle external system errors:** distinguish transient retryable errors from configuration errors or invalid requests. Do not mark an operation as succeeded merely because a request was sent to the provider.
+- **Protect credentials:** authenticate the platform calling the broker, authorize per operation, restrict permissions of created accounts, avoid writing secrets to logs, and support revocation on unbind or deprovision.
+- **Control resource lifecycles:** handle the case where resource creation succeeds at the provider but the broker fails before persisting the result. A reconciliation strategy is needed to detect and clean up orphaned resources.
+- **Separate provider adapters:** keep OSB API logic independent of specific APIs for AWS, Azure, databases, or internal systems. This structure lets you swap providers without changing the contract with the platform.
 
-Với Cloud Foundry, service broker tương thích OSB API có thể tích hợp vào quy trình cung cấp dịch vụ của nền tảng. Trong Kubernetes, cách tích hợp phụ thuộc hệ sinh thái và phiên bản nền tảng: các hệ thống cũ từng dùng Service Catalog để kết nối broker OSB, trong khi các triển khai hiện đại có thể dùng operator hoặc cơ chế service binding riêng. Vì vậy, cần kiểm tra cơ chế tích hợp thực tế của nền tảng thay vì giả định mọi cụm Kubernetes đều hỗ trợ OSB API trực tiếp.
+With Cloud Foundry, an OSB API–compatible service broker can integrate into the platform's service provisioning workflow. In Kubernetes, the integration mechanism depends on the ecosystem and platform version: older setups used Service Catalog to connect OSB brokers, while modern deployments may use operators or dedicated service binding mechanisms. Therefore, check the platform's actual integration mechanism rather than assuming every Kubernetes cluster supports the OSB API directly.
 
-Khi thiết kế hệ thống, hãy xác định rõ ai yêu cầu cấp phát, ai quản lý trạng thái tài nguyên, ai tìm endpoint, ai xử lý request và ai vận chuyển message. Ranh giới rõ ràng giúp service broker trong Spring tập trung vào hợp đồng OSB, đồng thời phối hợp tốt với discovery, gateway và message broker trong toàn bộ nền tảng cloud.
-
+When designing a system, clearly define who requests provisioning, who manages resource state, who resolves endpoints, who handles API requests, and who transports messages. Clear boundaries allow a Spring service broker to focus on the OSB contract while working seamlessly with discovery, gateways, and message brokers across the cloud platform.

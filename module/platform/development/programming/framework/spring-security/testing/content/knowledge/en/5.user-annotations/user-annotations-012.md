@@ -1,27 +1,27 @@
-# Annotation tổng hợp để dùng lại một danh tính kiểm thử
+# Composed Annotations to Reuse a Test Identity
 
-## 1. Vì sao nên tạo annotation tổng hợp?
+## 1. Why Create Composed Annotations?
 
-Trong một module có nhiều bài kiểm thử bảo mật, cùng một số danh tính thường xuất hiện lặp đi lặp lại: người đọc báo cáo, quản trị viên, nhân viên hỗ trợ hoặc khách chưa đăng nhập. Nếu mỗi phương thức đều khai báo lại `@WithMockUser(username = "...", roles = "...")`, test sẽ dài và dễ lệch nhau khi tên quyền hoặc quy ước dữ liệu thay đổi.
+In a module with many security tests, the same identities appear over and over again: a report reader, an administrator, a support agent, or an unauthenticated guest. If every test method repeats `@WithMockUser(username = "...", roles = "...")`, tests become verbose and easily drift out of sync when permission names or data conventions change.
 
-Spring Security Test cho phép **tổng hợp annotation** bằng cách đặt `@WithMockUser` trên một annotation do dự án định nghĩa. Annotation mới trở thành một cách đặt tên cho persona kiểm thử, ví dụ `@WithReportReader` hoặc `@WithReportAdmin`. Khi cần, có thể dùng `@AliasFor` để mở một vài thuộc tính như username cho người viết test thay đổi.
+Spring Security Test supports **composed annotations** by placing `@WithMockUser` on a project-defined annotation. The new annotation becomes a named test persona, such as `@WithReportReader` or `@WithReportAdmin`. When needed, `@AliasFor` can expose specific attributes like `username` for test authors to customize.
 
-Bài học thuộc chương **Annotation người dùng** của module **SPRING_SECURITY_TESTING**. Module tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive; người học sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, JWT/OAuth2/OIDC giả lập và các ca được phép hoặc bị từ chối.
+This lesson belongs to the **User Annotations** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive applications; learners use `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, mocked JWT/OAuth2/OIDC, and allowed or denied test cases.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Tạo annotation tổng hợp từ `@WithMockUser` để dùng lại một danh tính kiểm thử.
-- Dùng `@AliasFor` để cho phép tùy chỉnh username mà vẫn giữ role mặc định.
-- Đặt annotation tổng hợp ở cấp lớp hoặc phương thức và hiểu quy tắc ghi đè.
-- Kết hợp persona dùng chung với `@WithAnonymousUser` hoặc persona khác.
-- Phân biệt annotation tổng hợp với `@WithUserDetails`, request post-processor và `@WithSecurityContext`.
-- Dùng cùng một persona trong các test Servlet và Reactive khi context test được cấu hình phù hợp.
+- Create a composed annotation from `@WithMockUser` to reuse a test identity.
+- Use `@AliasFor` to allow customizing `username` while keeping default roles.
+- Place composed annotations at class or method level and understand override rules.
+- Combine shared personas with `@WithAnonymousUser` or other personas.
+- Distinguish composed annotations from `@WithUserDetails`, request post-processors, and `@WithSecurityContext`.
+- Reuse the same persona in Servlet and Reactive tests when the test context is properly configured.
 
-## 2. Annotation tổng hợp là gì?
+## 2. What Is a Composed Annotation?
 
-Trong Spring, một annotation có thể được đặt trên một annotation khác để tạo thành **meta-annotation**. Spring Test tìm annotation bảo mật thông qua cơ chế hợp nhất annotation, vì vậy annotation tự định nghĩa có thể mang theo `@WithMockUser` và được xử lý như một nguồn cấu hình security context.
+In Spring, one annotation can be placed on another annotation to form a **meta-annotation**. Spring Test discovers security annotations through merged-annotation support, so a custom annotation can carry `@WithMockUser` and be processed as a security context configuration source.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -31,33 +31,33 @@ public @interface WithReportReader {
 }
 ```
 
-Sau khi tạo annotation, test có thể viết:
+Once the annotation is defined, tests can write:
 
 ```java
 @Test
 @WithReportReader
 void readerCanOpenReport() {
-    // Có danh tính report-reader và authority ROLE_READER.
+    // Has identity report-reader and authority ROLE_READER.
 }
 ```
 
-So với việc khai báo lặp lại `@WithMockUser`, tên `@WithReportReader` diễn đạt trực tiếp vai trò nghiệp vụ của test. Nếu quy ước username hoặc role của persona thay đổi, có thể cập nhật ở một nơi.
+Compared to repeating `@WithMockUser`, the name `@WithReportReader` expresses the test's business role directly. If the persona's username or role convention changes, you update it in one place.
 
-### Những metadata cần có
+### Required and Optional Metadata
 
-| Annotation | Vai trò |
+| Annotation | Role |
 | --- | --- |
-| `@Retention(RetentionPolicy.RUNTIME)` | Giữ annotation ở runtime để Spring Test có thể đọc |
-| `@Target({METHOD, TYPE})` | Cho phép đặt ở phương thức và lớp kiểm thử |
-| `@WithMockUser(...)` | Cấu hình danh tính và authorities được tổng hợp |
-| `@Documented` | Cho annotation xuất hiện trong tài liệu API |
-| `@Inherited` | Có thể cho phép annotation cấp lớp được kế thừa theo cơ chế Java annotation |
+| `@Retention(RetentionPolicy.RUNTIME)` | Retains the annotation at runtime so Spring Test can read it |
+| `@Target({METHOD, TYPE})` | Allows placement on test methods and test classes |
+| `@WithMockUser(...)` | Configures the composed identity and authorities |
+| `@Documented` | Includes the annotation in generated API documentation |
+| `@Inherited` | Allows class-level annotations to be inherited via Java annotation mechanics |
 
-`@Documented` và `@Inherited` không phải điều kiện bắt buộc để meta-annotation hoạt động. Thêm `@Inherited` khi dự án muốn biểu đạt rõ việc annotation trên lớp cha có thể được kế thừa; vẫn cần kiểm tra cách Spring Test tìm annotation trên hệ thống lớp test thực tế.
+`@Documented` and `@Inherited` are not required for meta-annotations to work. Add `@Inherited` when a project wants to state clearly that a superclass annotation may be inherited; still verify how Spring Test looks up annotations across your actual test class hierarchy.
 
-## 3. Tạo persona dùng chung cho người đọc báo cáo
+## 3. Creating a Shared Persona for Report Readers
 
-Một annotation tổng hợp có thể cố định username và role:
+A composed annotation can fix both username and role:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -76,7 +76,7 @@ public @interface WithReportReader {
 }
 ```
 
-Với annotation này:
+With this annotation:
 
 ```java
 @Test
@@ -92,9 +92,9 @@ void readerHasExpectedAuthority() {
 }
 ```
 
-`roles = "READER"` tạo authority `ROLE_READER` theo quy ước mặc định của `@WithMockUser`. Annotation tổng hợp không tạo một kiểu principal mới; principal vẫn là `org.springframework.security.core.userdetails.User` của Spring Security.
+`roles = "READER"` generates authority `ROLE_READER` following `@WithMockUser`'s default convention. A composed annotation does not create a new principal type; the principal remains Spring Security's `org.springframework.security.core.userdetails.User`.
 
-Có thể định nghĩa persona quản trị tương tự:
+An administrator persona can be defined similarly:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -107,11 +107,11 @@ public @interface WithReportAdmin {
 }
 ```
 
-Như vậy, các test dùng `@WithReportReader` hoặc `@WithReportAdmin` thể hiện rõ danh tính nghiệp vụ và không phải lặp lại tên người dùng hay role.
+Thus, tests using `@WithReportReader` or `@WithReportAdmin` clearly express the business identity without repeating usernames or roles.
 
-## 4. Mở thuộc tính username bằng @AliasFor
+## 4. Exposing the `username` Attribute with `@AliasFor`
 
-Đôi khi muốn dùng chung role nhưng mỗi test cần một username khác. `@AliasFor` cho phép một thuộc tính của annotation tổng hợp ánh xạ tới thuộc tính của meta-annotation.
+Sometimes you want to share a role while letting each test specify a different username. `@AliasFor` maps an attribute on the composed annotation to an attribute on the meta-annotation.
 
 ```java
 import org.springframework.core.annotation.AliasFor;
@@ -126,7 +126,7 @@ public @interface WithReportReader {
 }
 ```
 
-Ở đây `username` của annotation tổng hợp là alias cho `username` của `@WithMockUser`. Giá trị mặc định rỗng khớp với mặc định của thuộc tính meta-annotation; nếu không truyền username, `@WithMockUser` vẫn áp dụng cơ chế mặc định của nó. Khi cần tên riêng:
+Here `username` on the composed annotation aliases `username` on `@WithMockUser`. The empty default matches the meta-annotation attribute's default; if no username is passed, `@WithMockUser` applies its default behavior. When a specific name is needed:
 
 ```java
 @Test
@@ -136,17 +136,17 @@ void maiCanReadReport() {
 }
 ```
 
-Một lưu ý quan trọng: `@AliasFor` cần khai báo đúng annotation đích và tên thuộc tính; các alias và giá trị mặc định phải nhất quán với meta-annotation. Nếu không cần tùy chỉnh thuộc tính, hãy dùng annotation cố định đơn giản ở phần trước để giảm độ phức tạp.
+An important note: `@AliasFor` must specify the exact target annotation and attribute name; aliases and default values must remain consistent with the meta-annotation. If no attribute customization is needed, stick to the simpler fixed annotation from the previous section to reduce complexity.
 
-### Không tự tạo alias cho mọi thuộc tính
+### Do Not Expose Aliases for Every Attribute
 
-Chỉ mở các thuộc tính có ý nghĩa với người viết test. Ví dụ, một persona `WithReportReader` nên giữ role `READER` cố định để không biến nó thành một annotation tổng quát khó hiểu. Nếu cần role khác, tạo persona riêng hoặc dùng annotation tổng hợp khác.
+Expose only attributes that are meaningful to test authors. For instance, a `WithReportReader` persona should keep the `READER` role fixed so it does not turn into a confusing general-purpose annotation. If another role is needed, create a separate persona or use another composed annotation.
 
-Nếu annotation tổng hợp đặt `roles = "READER"` trên `@WithMockUser`, không nên đồng thời mở `authorities` tùy ý mà không quy định rõ quan hệ giữa chúng. Khi `authorities` không rỗng, thuộc tính này được ưu tiên thay cho `roles`; người đọc có thể tưởng annotation vẫn mang `ROLE_READER` trong khi test đã thay bằng authority khác.
+If a composed annotation places `roles = "READER"` on `@WithMockUser`, do not simultaneously expose arbitrary `authorities` without clearly defining how they interact. When `authorities` is non-empty, it takes precedence over `roles`; readers might think the annotation still carries `ROLE_READER` while the test actually replaced it with another authority.
 
-## 5. Đặt annotation tổng hợp ở cấp lớp và phương thức
+## 5. Placing Composed Annotations on Classes and Methods
 
-Annotation tổng hợp có thể đặt trên lớp để làm persona mặc định cho cả nhóm test:
+A composed annotation can be placed on a class to serve as the default persona for the entire test suite:
 
 ```java
 @WebMvcTest(ReportController.class)
@@ -179,29 +179,29 @@ class ReportControllerSecurityTest {
 }
 ```
 
-Quy tắc giống annotation bảo mật thông thường:
+The rules match standard security annotations:
 
-- Phương thức không có annotation bảo mật riêng sử dụng persona ở cấp lớp.
-- Annotation ở phương thức ghi đè persona ở cấp lớp.
-- `@WithReportAdmin` tạo người dùng admin cho đúng phương thức.
-- `@WithAnonymousUser` thay thế người đọc mặc định bằng anonymous authentication.
-- Các danh tính không cộng dồn. Phương thức admin không tự mang `ROLE_READER` từ lớp.
+- Methods without their own security annotation use the class-level persona.
+- A method-level annotation overrides the class-level persona.
+- `@WithReportAdmin` creates an admin user for that specific method.
+- `@WithAnonymousUser` replaces the default reader with anonymous authentication.
+- Identities do not accumulate. The admin method does not automatically retain `ROLE_READER` from the class.
 
-| Annotation trên lớp | Annotation trên phương thức | Danh tính có hiệu lực |
+| Class Annotation | Method Annotation | Effective Identity |
 | --- | --- | --- |
-| `@WithReportReader` | Không có | Người đọc báo cáo |
-| `@WithReportReader` | `@WithReportAdmin` | Quản trị viên |
-| `@WithReportReader` | `@WithAnonymousUser` | Khách ẩn danh |
-| `@WithReportReader` | `@WithReportReader(username = "mai")` | Người đọc có username `mai` |
+| `@WithReportReader` | None | Report reader |
+| `@WithReportReader` | `@WithReportAdmin` | Administrator |
+| `@WithReportReader` | `@WithAnonymousUser` | Anonymous guest |
+| `@WithReportReader` | `@WithReportReader(username = "mai")` | Reader with username `mai` |
 
-Nếu một phương thức có nhiều annotation tổng hợp cùng thiết lập security context, không nên giả định Spring sẽ kết hợp chúng theo cách mong muốn. Hãy chọn một persona rõ ràng cho mỗi test method.
+If a single method carries multiple composed annotations that both configure the security context, do not assume Spring will merge them as desired. Pick one clear persona per test method.
 
-## 6. Ví dụ hoàn chỉnh với MockMvc
+## 6. Complete Example with `MockMvc`
 
-Ta kiểm tra hai endpoint:
+Let's test two endpoints:
 
-- `GET /reports`: yêu cầu `ROLE_READER`.
-- `POST /reports/approve`: yêu cầu `ROLE_ADMIN` và CSRF hợp lệ.
+- `GET /reports`: requires `ROLE_READER`.
+- `POST /reports/approve`: requires `ROLE_ADMIN` and valid CSRF.
 
 ### 6.1. Controller
 
@@ -232,7 +232,7 @@ class ReportController {
 }
 ```
 
-### 6.2. SecurityFilterChain
+### 6.2. `SecurityFilterChain`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -262,9 +262,9 @@ class ReportSecurityConfig {
 }
 ```
 
-CSRF vẫn được bật mặc định; request POST cần token hợp lệ.
+CSRF remains enabled by default; POST requests need a valid token.
 
-### 6.3. Persona tổng hợp
+### 6.3. Composed Personas
 
 ```java
 import java.lang.annotation.ElementType;
@@ -292,7 +292,7 @@ public @interface WithReportAdmin {
 }
 ```
 
-### 6.4. Test
+### 6.4. Tests
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -308,7 +308,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.security.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -357,22 +357,22 @@ class ReportControllerSecurityTest {
 }
 ```
 
-Trong test trên, `@WithReportReader(username = "mai")` trên lớp tạo danh tính mặc định. Test `methodPersonaOverridesClassReader` sử dụng `@WithReportAdmin` nên nhận `ROLE_ADMIN`, còn test anonymous sử dụng `AnonymousAuthenticationToken`. Request POST có `.with(csrf())` để kết quả thành công hoặc bị từ chối phản ánh chính sách role thay vì thiếu CSRF.
+In the test above, `@WithReportReader(username = "mai")` on the class establishes the default identity. `methodPersonaOverridesClassReader` uses `@WithReportAdmin` so it receives `ROLE_ADMIN`, while the anonymous test uses `AnonymousAuthenticationToken`. The POST request includes `.with(csrf())` so success or denial reflects the role policy rather than a missing CSRF token.
 
-### 6.5. Kết quả mong đợi
+### 6.5. Expected Results
 
-| Test | Persona hiệu lực | Request | Kết quả |
+| Test | Effective Persona | Request | Result |
 | --- | --- | --- | --- |
 | `classPersonaCanReadReport` | `mai / ROLE_READER` | `GET /reports` | `200 OK` |
 | `aliasCanSupplyDifferentUsername` | `mai / ROLE_READER` | `GET /reports/me` | `200 OK` |
 | `methodPersonaOverridesClassReader` | `report-admin / ROLE_ADMIN` | `POST /reports/approve` + CSRF | `204 No Content` |
-| `anonymousPersonaOverridesClassReader` | Anonymous | `GET /reports` | `401 Unauthorized` với HTTP Basic |
+| `anonymousPersonaOverridesClassReader` | Anonymous | `GET /reports` | `401 Unauthorized` with HTTP Basic |
 
-Nếu ứng dụng dùng form login thay cho HTTP Basic, khách chưa xác thực có thể nhận `302` chuyển hướng. Hãy đặt kỳ vọng theo entry point của cấu hình thực tế.
+If the application uses form login instead of HTTP Basic, unauthenticated guests may receive a `302` redirect. Set expectations according to the entry point of the actual configuration.
 
-## 7. Tạo persona dựa trên UserDetailsService
+## 7. Creating Personas Based on `UserDetailsService`
 
-Annotation tổng hợp không bắt buộc phải dùng `@WithMockUser`. Có thể meta-annotate `@WithUserDetails` để dùng lại một người dùng do service tải:
+A composed annotation does not have to use `@WithMockUser`. You can meta-annotate `@WithUserDetails` to reuse a service-loaded user:
 
 ```java
 @Retention(RetentionPolicy.RUNTIME)
@@ -385,34 +385,34 @@ public @interface WithStoredReportReader {
 }
 ```
 
-Khi dùng `@WithStoredReportReader`, Spring Test vẫn gọi `UserDetailsService.loadUserByUsername("report-reader")`. Do đó:
+When using `@WithStoredReportReader`, Spring Test still calls `UserDetailsService.loadUserByUsername("report-reader")`. Therefore:
 
-- Bean `accountDetailsService` phải có trong ApplicationContext.
-- Username phải tồn tại trước thời điểm annotation được xử lý.
-- Principal và authorities là những gì service trả về.
-- Nếu fixture được tạo trong `@BeforeEach`, cân nhắc `setupBefore = TestExecutionEvent.TEST_EXECUTION` trên `@WithUserDetails` được tổng hợp.
+- The `accountDetailsService` bean must exist in the `ApplicationContext`.
+- The username must exist before the annotation is processed.
+- The principal and authorities are whatever the service returns.
+- If fixtures are created in `@BeforeEach`, consider `setupBefore = TestExecutionEvent.TEST_EXECUTION` on the composed `@WithUserDetails`.
 
-Đây là cách tạo persona dùng chung khi cần principal tùy chỉnh hoặc dữ liệu người dùng được quản lý bởi ứng dụng. Nó không kiểm tra mật khẩu qua `AuthenticationManager`.
+This creates a shared persona when you need a custom principal or application-managed user data. It does not check passwords through `AuthenticationManager`.
 
-## 8. Khi nào cần @WithSecurityContext thay vì meta-annotation?
+## 8. When Do You Need `@WithSecurityContext` Instead of a Meta-Annotation?
 
-Meta-annotate `@WithMockUser` hoặc `@WithUserDetails` là đủ cho phần lớn persona kiểm thử. Nếu danh tính cần dữ liệu hoặc cách tạo phức tạp hơn, dùng `@WithSecurityContext`:
+Meta-annotating `@WithMockUser` or `@WithUserDetails` covers most test personas. If an identity requires more complex data or construction, use `@WithSecurityContext`:
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 | --- | --- |
-| Persona cố định, chỉ có username và role | Annotation tổng hợp từ `@WithMockUser` |
-| Persona cùng role nhưng username có thể đổi | Meta-annotation + `@AliasFor` |
-| Principal do service của ứng dụng tải | Annotation tổng hợp từ `@WithUserDetails` |
-| Principal chứa `tenantId`, `accountId` và dữ liệu tùy biến | `@WithSecurityContext` và factory riêng, hoặc `UserDetails` tùy chỉnh |
-| Principal JWT | `jwt()`/`mockJwt()` hoặc context factory thích hợp |
-| OAuth2/OIDC user | `oauth2Login()`/`oidcLogin()` hoặc factory phù hợp |
-| Danh tính khác nhau trên từng request trong cùng test | Request post-processor như `user(...)` hoặc configurer của `WebTestClient` |
+| Fixed persona with only username and roles | Composed annotation from `@WithMockUser` |
+| Persona with shared role yet customizable username | Meta-annotation + `@AliasFor` |
+| Principal loaded by an application service | Composed annotation from `@WithUserDetails` |
+| Principal carrying `tenantId`, `accountId`, and custom fields | `@WithSecurityContext` with a custom factory, or custom `UserDetails` |
+| JWT principal | `jwt()`/`mockJwt()` or appropriate context factory |
+| OAuth2/OIDC user | `oauth2Login()`/`oidcLogin()` or appropriate factory |
+| Different identities per request in the same test | Request post-processor such as `user(...)` or `WebTestClient` configurer |
 
-Không nên viết factory riêng nếu một meta-annotation đơn giản đã mô tả đủ persona. Factory có ích khi phải tạo nhiều trường, authentication token đặc biệt, hoặc kết hợp dữ liệu từ nhiều thuộc tính.
+Do not write a custom factory if a simple meta-annotation already expresses the persona cleanly. A factory helps when you need to populate many fields, build a specialized authentication token, or combine data from multiple attributes.
 
-## 9. Tái sử dụng persona trong WebTestClient
+## 9. Reusing Personas with `WebTestClient`
 
-Trong WebFlux, các annotation tổng hợp dựa trên `@WithMockUser` vẫn có thể được sử dụng trong test khi Spring Security Test và Reactor context được tích hợp đúng. Ví dụ:
+In WebFlux, composed annotations built on `@WithMockUser` can still be used in tests when Spring Security Test and the Reactor context are properly integrated. Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -453,13 +453,13 @@ class ReactiveReportSecurityTest {
 }
 ```
 
-Đây là khung minh họa: `ReactiveReportController` và `ReactiveReportSecurityConfig` phải do ứng dụng cung cấp, và client cần tích hợp Spring Security. Request POST thêm CSRF hợp lệ để kết quả thành công phản ánh quyền ADMIN thay vì chỉ phản ánh việc vượt qua bộ lọc CSRF. Hàm `csrf()` được cung cấp bởi `SecurityMockServerConfigurers`.
+This is an illustrative skeleton: `ReactiveReportController` and `ReactiveReportSecurityConfig` must be supplied by the application, and the client needs Spring Security integration. The POST request adds valid CSRF so success reflects the `ADMIN` role rather than merely passing the CSRF filter. `csrf()` is provided by `SecurityMockServerConfigurers`.
 
-Persona tổng hợp chỉ thiết lập security context; nó không tự cấu hình `SecurityWebFilterChain` hoặc biến ứng dụng Servlet thành Reactive. Khi endpoint cần JWT, dùng `mockJwt()`; khi cần OAuth2/OIDC, chọn configurer tương ứng.
+A composed persona only sets up the security context; it does not configure `SecurityWebFilterChain` or turn a Servlet application into a Reactive one. When an endpoint needs a JWT, use `mockJwt()`; when OAuth2/OIDC is needed, choose the corresponding configurer.
 
-## 10. Tổ chức annotation tổng hợp trong dự án
+## 10. Organizing Composed Annotations in a Project
 
-Khi số lượng persona tăng, nên đặt chúng trong package test dùng chung, ví dụ:
+As the number of personas grows, place them in a shared test package, for example:
 
 ```text
 src/test/java/com/example/security/testsupport/
@@ -469,60 +469,60 @@ src/test/java/com/example/security/testsupport/
     WithStoredReportReader.java
 ```
 
-Quy ước tổ chức:
+Organization conventions:
 
-- Tên annotation bắt đầu bằng `With` để thể hiện đây là danh tính/context cho test.
-- Tên mô tả nghiệp vụ, ví dụ `WithReportReader`, không dùng tên chung chung như `WithUser1`.
-- Role và authority của persona phải ổn định, dễ nhận biết.
-- Chỉ expose thuộc tính qua `@AliasFor` khi test thực sự cần tùy chỉnh.
-- Dùng package test support chung nếu nhiều module test cần tái sử dụng; tránh đưa annotation chỉ dành cho test vào mã production.
-- Nếu persona phụ thuộc service hoặc fixture, ghi rõ yêu cầu về ApplicationContext và dữ liệu.
+- Start annotation names with `With` to indicate they establish a test identity/context.
+- Name them after business roles, e.g., `WithReportReader`, rather than generic names like `WithUser1`.
+- Keep the persona's roles and authorities stable and easy to recognize.
+- Expose attributes via `@AliasFor` only when tests genuinely need customization.
+- Use a shared test-support package if multiple test modules reuse them; avoid placing test-only annotations in production code.
+- If a persona depends on a service or fixture, document the `ApplicationContext` and data requirements clearly.
 
-Annotation tổng hợp không phải nơi để giấu chính sách phức tạp. Khi tên persona không còn phản ánh rõ quyền thực tế, hãy tách persona hoặc viết test diễn đạt trực tiếp điều kiện.
+Composed annotations are not a place to hide complex policies. When a persona name no longer clearly conveys its actual permissions, split the persona or write tests that express the conditions directly.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to Fix |
 | --- | --- | --- |
-| Spring Test không nhận annotation tổng hợp | Thiếu `@Retention(RUNTIME)` hoặc meta-annotation không được đặt đúng | Kiểm tra retention, target và `@WithMockUser` |
-| `@AliasFor` báo lỗi khi tạo merged annotation | Sai annotation đích, tên thuộc tính hoặc default không nhất quán | Kiểm tra alias với thuộc tính meta-annotation tương ứng |
-| Persona có username mặc định ngoài dự kiến | Không cấu hình username hoặc alias không được ánh xạ | Kiểm tra `value`/`username` của `@WithMockUser` |
-| Authority không đúng | Meta-annotation đặt role khác hoặc khai báo `authorities` ghi đè `roles` | Assert danh sách `GrantedAuthority` |
-| Method test vẫn dùng persona cấp lớp | Annotation phương thức chưa được nhận diện hoặc không phải annotation security | Kiểm tra meta-annotation và target |
-| Phương thức admin vẫn bị từ chối | Persona admin thiếu role/authority cần thiết hoặc thiếu CSRF | Kiểm tra context và request token |
-| Test anonymous vẫn nhận quyền người đọc | Không đặt `@WithAnonymousUser` trên phương thức | Thêm annotation ghi đè |
-| Annotation tổng hợp không có principal tùy chỉnh | `@WithMockUser` vẫn tạo principal `User` mặc định | Dùng `@WithUserDetails` hoặc `@WithSecurityContext` |
-| Test WebFlux không thấy context | Thiếu tích hợp Reactive Security Test | Cấu hình `WebTestClient` và Reactor Context |
+| Spring Test ignores composed annotation | Missing `@Retention(RUNTIME)` or misplaced meta-annotation | Check retention, target, and `@WithMockUser` |
+| `@AliasFor` throws error when building merged annotation | Wrong target annotation, attribute name, or inconsistent default | Check alias against the target meta-annotation attribute |
+| Persona has unexpected default username | Username not configured or alias not mapped | Check `value`/`username` on `@WithMockUser` |
+| Wrong authorities | Meta-annotation sets different role or `authorities` overrides `roles` | Assert on the `GrantedAuthority` list |
+| Test method still uses class-level persona | Method annotation not recognized or not a security annotation | Check meta-annotation and `@Target` |
+| Admin method still denied | Admin persona missing needed role/authority or missing CSRF | Inspect context and request tokens |
+| Anonymous test still receives reader permissions | Missing `@WithAnonymousUser` on the method | Add the overriding annotation |
+| Composed annotation lacks custom principal | `@WithMockUser` still creates default `User` principal | Use `@WithUserDetails` or `@WithSecurityContext` |
+| WebFlux test does not see context | Missing Reactive Security Test integration | Configure `WebTestClient` and Reactor Context |
 
-Khi test thất bại, kiểm tra theo thứ tự: annotation tổng hợp có được phát hiện không, thuộc tính alias đã hợp nhất đúng chưa, danh sách authority thực tế là gì, và request có đi qua security chain/CSRF cần thiết không.
+When a test fails, check in order: whether the composed annotation was detected, whether alias attributes merged properly, what the actual authority list is, and whether the request traversed the necessary security chain/CSRF protection.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Ứng dụng báo cáo có ba persona:
+A reporting application has three personas:
 
-- Người đọc: `ROLE_READER`.
-- Người phê duyệt: `ROLE_APPROVER`.
-- Quản trị viên: `ROLE_ADMIN`.
+- Reader: `ROLE_READER`.
+- Approver: `ROLE_APPROVER`.
+- Administrator: `ROLE_ADMIN`.
 
-Các endpoint:
+Endpoints:
 
-- `GET /reports` yêu cầu `ROLE_READER`.
-- `POST /reports/approve` yêu cầu `ROLE_APPROVER` và CSRF.
-- `GET /admin/reports` yêu cầu `ROLE_ADMIN`.
+- `GET /reports` requires `ROLE_READER`.
+- `POST /reports/approve` requires `ROLE_APPROVER` and CSRF.
+- `GET /admin/reports` requires `ROLE_ADMIN`.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Tạo ba annotation tổng hợp `@WithReportReader`, `@WithReportApprover`, `@WithReportAdmin`.
-2. Tạo `@WithReportReader(username = "mai")` bằng `@AliasFor); xác nhận username đổi nhưng role vẫn là `READER`.
-3. Đặt `@WithReportReader` ở cấp lớp, sau đó ghi đè một phương thức bằng `@WithReportApprover`.
-4. Thêm `@WithAnonymousUser` cho một phương thức và xác nhận danh tính ẩn danh thay thế persona cấp lớp.
-5. Kiểm tra authorities trong `SecurityContext` trước khi gửi request.
-6. Cung cấp CSRF hợp lệ cho POST để phân biệt lỗi CSRF với lỗi thiếu role.
-7. Tạo annotation tổng hợp từ `@WithUserDetails` nếu ứng dụng cần principal do service tải.
-8. Giải thích khi nào cần chuyển sang `@WithSecurityContext` thay vì tiếp tục thêm thuộc tính vào annotation tổng hợp.
+1. Create three composed annotations: `@WithReportReader`, `@WithReportApprover`, and `@WithReportAdmin`.
+2. Support `@WithReportReader(username = "mai")` using `@AliasFor`; confirm the username changes while the role stays `READER`.
+3. Place `@WithReportReader` on the class, then override one method with `@WithReportApprover`.
+4. Add `@WithAnonymousUser` to a method and verify the anonymous identity replaces the class-level persona.
+5. Inspect authorities in `SecurityContext` before sending requests.
+6. Provide valid CSRF for POST requests to distinguish CSRF errors from missing-role errors.
+7. Create a composed annotation from `@WithUserDetails` if the application requires a service-loaded principal.
+8. Explain when to move to `@WithSecurityContext` instead of adding more attributes to a composed annotation.
 
-**Câu hỏi tự kiểm tra:** Nếu lớp có `@WithReportReader` và phương thức có `@WithReportAdmin`, phương thức đó có cả `ROLE_READER` lẫn `ROLE_ADMIN` không? **Không.** Annotation bảo mật ở phương thức ghi đè danh tính ở lớp; nếu cần cả hai authority, hãy khai báo rõ cả hai trong một persona hoặc một annotation tổng hợp thích hợp.
+**Self-check question:** If a class has `@WithReportReader` and a method has `@WithReportAdmin`, does that method have both `ROLE_READER` and `ROLE_ADMIN`? **No.** Method-level security annotations override the class-level identity; if both authorities are needed, declare both explicitly in one persona or an appropriate composed annotation.
 
-## 13. Ghi nhớ
+## 13. Takeaway
 
-Annotation tổng hợp giúp đặt tên và tái sử dụng persona kiểm thử bằng cách meta-annotate `@WithMockUser` hoặc `@WithUserDetails`. Dùng `@AliasFor` khi cần mở một thuộc tính như username; giữ các giá trị mặc định nhất quán với meta-annotation. Có thể đặt persona ở cấp lớp và ghi đè bằng persona khác hoặc `@WithAnonymousUser` ở cấp phương thức. Khi cần principal hoặc authentication phức tạp, dùng `@WithSecurityContext` và factory riêng. Dù dùng annotation tổng hợp nào, hãy kiểm tra authority thực tế và bảo đảm request đi qua security chain phù hợp trên `MockMvc` hoặc `WebTestClient`.
+Composed annotations let you name and reuse test personas by meta-annotating `@WithMockUser` or `@WithUserDetails`. Use `@AliasFor` when you need to expose an attribute such as `username`; keep defaults consistent with the meta-annotation. You can place a persona on a class and override it with another persona or `@WithAnonymousUser` at the method level. When complex principals or authentications are required, use `@WithSecurityContext` with a custom factory. Regardless of which composed annotation you use, inspect actual authorities and ensure requests pass through the right security chain on `MockMvc` or `WebTestClient`.

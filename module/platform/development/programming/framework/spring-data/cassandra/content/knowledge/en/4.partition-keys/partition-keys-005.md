@@ -1,67 +1,67 @@
-# Static column và dữ liệu dùng chung trong một partition
+# Static columns and shared data within a partition
 
-Trong **Apache Cassandra**, một bảng có thể lưu nhiều hàng (row) cùng **partition key** nhưng khác **clustering key**. Đôi khi những hàng đó cần đọc chung một thông tin, chẳng hạn **tên khóa học** cho toàn bộ danh sách học viên đăng ký khóa học. Nếu cột này được lưu như cột thông thường ở từng hàng, mỗi thay đổi tên khóa học sẽ phải cập nhật nhiều hàng trong cùng partition.
+In **Apache Cassandra**, a table can store multiple rows sharing the same **partition key** but having different **clustering keys**. Sometimes those rows need to read a shared piece of information, such as the **course title** for an entire list of students enrolled in a course. If this column is stored as a regular column in every row, each course title change would require updating many rows in the same partition.
 
-**Static column** (cột `STATIC`) là cơ chế của CQL cho phép lưu một giá trị **dùng chung ở cấp partition**, đồng thời vẫn giữ các cột thông thường ở cấp hàng. Đây là một lựa chọn thiết kế bảng hữu ích khi dữ liệu chung thực sự có cùng phạm vi với partition key.
+A **static column** (`STATIC` column) is a CQL mechanism that stores one value **shared at the partition level**, while keeping regular columns at the row level. It is a useful table-design option when shared data truly has the same scope as the partition key.
 
-Trong module **Spring Data Cassandra**, cần hiểu sự khác nhau giữa khóa phân vùng, cột clustering và cột static trước khi viết entity, repository hoặc câu truy vấn với `CassandraTemplate`. Các API Java hỗ trợ ánh xạ và thực thi CQL; phạm vi chia sẻ của static column vẫn do **Cassandra schema** quyết định.
+In the **Spring Data Cassandra** module, you need to understand the difference between partition keys, clustering columns, and static columns before writing entities, repositories, or queries with `CassandraTemplate`. Java APIs assist with mapping and executing CQL; the sharing scope of a static column is still governed by the **Cassandra schema**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác nơi lưu trữ và phạm vi tác động của một static column.
-- Thiết kế bảng có partition key ghép, clustering columns và static columns phù hợp với đường truy cập CQL.
-- Phân biệt cập nhật cột static với cập nhật cột thông thường và đọc static bằng `SELECT DISTINCT`.
-- Ánh xạ static column trong Spring Data Cassandra và tránh lỗi ghi đè giá trị chung khi lưu entity.
-- Nhận diện giới hạn về partition lớn, thay đổi khóa, TTL, xóa dữ liệu, consistency và mô hình bảng theo truy vấn.
+- Explain precisely where a static column is stored and its scope of effect.
+- Design a table with a composite partition key, clustering columns, and static columns matching CQL access paths.
+- Distinguish updating static columns from updating regular columns and read static values with `SELECT DISTINCT`.
+- Map static columns in Spring Data Cassandra and avoid overwriting shared values when saving entities.
+- Identify limitations around large partitions, key changes, TTL, deletions, consistency, and query-driven table modeling.
 
-## 1. Từ partition key đến static column
+## 1. From partition key to static column
 
-Giả sử cần hiển thị học viên đã đăng ký của một khóa học. Một API nhận `tenantId` và `courseId`, sau đó trả về các đăng ký theo thời gian giảm dần:
+Suppose we need to display students enrolled in a course. An API accepts `tenantId` and `courseId`, then returns enrollments in descending chronological order:
 
 ```text
 GET /tenants/{tenantId}/courses/{courseId}/enrollments
 ```
 
-Thiết kế có thể dùng partition key `(tenant_id, course_id)` để đọc đúng các đăng ký của một khóa học trong một tenant. Mỗi đăng ký được phân biệt bởi `enrolled_at` và `student_id`.
+The design can use partition key `(tenant_id, course_id)` to read the exact enrollments of one course in one tenant. Each enrollment is distinguished by `enrolled_at` and `student_id`.
 
-Giả sử khóa học có hai học viên:
+Suppose the course has two students:
 
 | tenant_id | course_id | enrolled_at | student_id | student_name | course_title |
 | --- | --- | --- | --- | --- | --- |
-| T1 | C1 | 2026-11-20 09:00 | S1 | An | Cassandra thực hành |
-| T1 | C1 | 2026-11-19 14:00 | S2 | Bình | Cassandra thực hành |
+| T1 | C1 | 2026-11-20 09:00 | S1 | Alice | Hands-on Cassandra |
+| T1 | C1 | 2026-11-19 14:00 | S2 | Bob | Hands-on Cassandra |
 
-Hai hàng có chung `course_title` vì cùng khóa học C1. Nếu tên khóa học đổi, việc lưu `course_title` như một cột thông thường buộc ứng dụng cập nhật cả S1 lẫn S2, và tiếp tục cập nhật mọi hàng đăng ký khác.
+Both rows share `course_title` because they belong to the same course C1. If the course title changes, storing `course_title` as a regular column forces the application to update both S1 and S2, as well as every other enrollment row.
 
-Khi `course_title` là **static**, Cassandra duy trì giá trị dùng chung cho **partition T1/C1**, còn mỗi hàng đăng ký chỉ giữ dữ liệu riêng:
+When `course_title` is **static**, Cassandra maintains a shared value for **partition T1/C1**, while each enrollment row only holds its own data:
 
 ```mermaid
 flowchart TD
     P["Partition: (tenant_id=T1, course_id=C1)"]
-    P --> S["Static: course_title = Cassandra thực hành<br/>instructor_name = Minh"]
-    P --> R1["Row 1: enrolled_at, student_id=S1,<br/>student_name=An, status=ACTIVE"]
-    P --> R2["Row 2: enrolled_at, student_id=S2,<br/>student_name=Bình, status=ACTIVE"]
+    P --> S["Static: course_title = Hands-on Cassandra<br/>instructor_name = Minh"]
+    P --> R1["Row 1: enrolled_at, student_id=S1,<br/>student_name=Alice, status=ACTIVE"]
+    P --> R2["Row 2: enrolled_at, student_id=S2,<br/>student_name=Bob, status=ACTIVE"]
     Q["Partition: (tenant_id=T1, course_id=C2)"]
-    Q --> SQ["Static: course_title = Lập trình Java"]
-    Q --> RQ["Rows đăng ký của C2"]
+    Q --> SQ["Static: course_title = Java Programming"]
+    Q --> RQ["Enrollment rows for C2"]
 ```
 
-**Một giá trị static dùng chung trong một partition**. Cùng tên cột ở partition khác có giá trị độc lập. Nó không phải biến toàn cục của bảng, keyspace, tenant hay toàn cụm Cassandra.
+**A static value is shared within one partition.** The same column name in another partition has an independent value. It is not a global variable for the table, keyspace, tenant, or entire Cassandra cluster.
 
-### Phân biệt ba loại cột
+### Distinguishing the column types
 
-| Loại cột | Đặc điểm | Trong ví dụ |
+| Column type | Characteristic | In the example |
 | --- | --- | --- |
-| **Partition key** | Xác định partition logic và cách định tuyến dữ liệu | `tenant_id`, `course_id` |
-| **Clustering column** | Xác định hàng bên trong partition và thứ tự lưu/đọc | `enrolled_at`, `student_id` |
-| **Regular column** | Giá trị riêng theo từng hàng được xác định bởi toàn bộ primary key | `student_name`, `enrollment_status` |
-| **Static column** | Giá trị chung của mọi hàng trong cùng partition, không phụ thuộc clustering key | `course_title`, `instructor_name` |
+| **Partition key** | Identifies the logical partition and data routing | `tenant_id`, `course_id` |
+| **Clustering column** | Identifies rows inside a partition and storage/read order | `enrolled_at`, `student_id` |
+| **Regular column** | Per-row value identified by the entire primary key | `student_name`, `enrollment_status` |
+| **Static column** | Shared value across all rows in the same partition, independent of clustering key | `course_title`, `instructor_name` |
 
-Điều này khác với **replication factor**. Cassandra vẫn sao chép dữ liệu của partition sang các replica theo cấu hình keyspace. `STATIC` mô tả **phạm vi logic của cột trong một bảng**, không mô tả số bản sao trên các node.
+This is distinct from **replication factor**. Cassandra still replicates the partition's data across replicas according to keyspace configuration. `STATIC` describes **the logical scope of a column in a table**, not the number of copies across nodes.
 
-## 2. Định nghĩa static column bằng CQL
+## 2. Defining a static column in CQL
 
-Giả sử keyspace `learning` đã tồn tại. Bảng phục vụ truy vấn học viên theo khóa học:
+Assume the `learning` keyspace already exists. A table serving student-by-course queries:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_course (
@@ -80,36 +80,36 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_course (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, student_id ASC);
 ```
 
-Đọc từng phần của schema:
+Reading each part of the schema:
 
-1. **`(tenant_id, course_id)`** là partition key ghép. Mỗi cặp tenant/khóa học tạo thành một partition logic riêng.
-2. **`enrolled_at`** là clustering column đầu tiên. Cassandra sắp xếp các hàng trong partition theo thời điểm giảm dần do `CLUSTERING ORDER BY`.
-3. **`student_id`** là clustering column tiếp theo để phân biệt hai hàng có cùng `enrolled_at`.
-4. **`course_title`** và **`instructor_name`** có từ khóa `STATIC`: mỗi cột có một giá trị logic cho cả partition.
-5. **`student_name`** và **`enrollment_status`** là regular columns; từng đăng ký có thể có giá trị khác nhau.
+1. **`(tenant_id, course_id)`** is the composite partition key. Each tenant/course pair forms a separate logical partition.
+2. **`enrolled_at`** is the first clustering column. Cassandra orders rows in the partition in descending chronological order via `CLUSTERING ORDER BY`.
+3. **`student_id`** is the second clustering column to distinguish two rows with the same `enrolled_at`.
+4. **`course_title`** and **`instructor_name`** have the `STATIC` keyword: each column holds one logical value for the entire partition.
+5. **`student_name`** and **`enrollment_status`** are regular columns; each enrollment can have a different value.
 
-Các cột static **không nằm trong primary key**. Chúng không giúp định tuyến truy vấn hay tạo thêm thứ tự sắp xếp; chúng chỉ thay đổi cách dữ liệu được tổ chức **trong partition đã xác định**.
+Static columns **are not part of the primary key**. They do not assist query routing or create additional sort orders; they only change how data is organized **within an identified partition**.
 
-### Điều kiện để khai báo `STATIC`
+### Conditions for declaring `STATIC`
 
-Theo mô hình CQL:
+Under the CQL model:
 
-- Bảng **phải có ít nhất một clustering column**. Bảng chỉ có partition key vốn đã có tối đa một hàng logic cho mỗi partition; việc khai báo `STATIC` khi đó không hợp lệ.
-- Chỉ cột **không thuộc primary key** mới được khai báo `STATIC`.
-- Việc khai báo `STATIC` không thay thế yêu cầu thiết kế partition key phù hợp với truy vấn.
-- Kiểu dữ liệu và cách lưu của cột vẫn tuân theo quy tắc CQL; từ khóa `STATIC` không làm cột trở thành chỉ mục hay ràng buộc duy nhất.
+- The table **must have at least one clustering column**. A table with only a partition key already has at most one logical row per partition; declaring `STATIC` there is invalid.
+- Only columns **not in the primary key** can be declared `STATIC`.
+- Declaring `STATIC` does not remove the need to design a partition key suited to queries.
+- Column data types and storage still follow CQL rules; the `STATIC` keyword does not make a column an index or a unique constraint.
 
-Ví dụ **không hợp lệ** vì thiếu clustering column:
+An **invalid** example because a clustering column is missing:
 
 ```sql
--- Sai: PRIMARY KEY chỉ có partition key.
+-- Invalid: PRIMARY KEY has only a partition key.
 CREATE TABLE learning.course_metadata_invalid (
     course_id uuid PRIMARY KEY,
     title text STATIC
 );
 ```
 
-Nếu chỉ cần **một bản ghi metadata cho mỗi khóa học**, thay vì ép dùng `STATIC`, hãy dùng bảng riêng:
+If you only need **one metadata record per course**, instead of forcing `STATIC`, use a separate table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.course_metadata_by_id (
@@ -121,13 +121,13 @@ CREATE TABLE IF NOT EXISTS learning.course_metadata_by_id (
 );
 ```
 
-Ở bảng metadata này, một partition chỉ có một hàng logic. Các cột `title` và `instructor_name` là regular columns nhưng về mặt sử dụng đã nằm trong hàng duy nhất của partition.
+In this metadata table, a partition has only one logical row. `title` and `instructor_name` are regular columns, yet in practice they already reside in the partition's single row.
 
-## 3. Ghi và đọc dữ liệu static
+## 3. Writing and reading static data
 
-### 3.1. Ghi các hàng thuộc cùng partition
+### 3.1. Writing rows in the same partition
 
-Ví dụ sau dùng các tham số `?` được bind từ ứng dụng bằng prepared statement; chúng không phải dữ liệu nhập trực tiếp vào `cqlsh`:
+The following examples use `?` parameters bound from an application via prepared statements; they are not literals typed directly into `cqlsh`:
 
 ```sql
 INSERT INTO learning.enrollments_by_course (
@@ -141,9 +141,9 @@ INSERT INTO learning.enrollments_by_course (
 ) VALUES (?, ?, ?, ?, ?, ?);
 ```
 
-Giả sử cả hai lệnh ghi vào partition `(T1, C1)` với hai `student_id` khác nhau. Lệnh đầu gán `course_title = 'Cassandra thực hành'` và `instructor_name = 'Minh'`. Lệnh sau không truyền các cột này, vì thế **không tạo ra một bản sao riêng cho học viên thứ hai**.
+Suppose both statements write to partition `(T1, C1)` with two different `student_id` values. The first sets `course_title = 'Hands-on Cassandra'` and `instructor_name = 'Minh'`. The second omits those columns, so it **does not create a separate copy for the second student**.
 
-Khi đọc tất cả đăng ký:
+When reading all enrollments:
 
 ```sql
 SELECT enrolled_at, student_id, student_name,
@@ -152,19 +152,19 @@ FROM learning.enrollments_by_course
 WHERE tenant_id = ? AND course_id = ?;
 ```
 
-Kết quả logic của hai hàng có thể hiển thị như sau:
+The logical result of the two rows might look like this:
 
 ```text
 enrolled_at       student_id  student_name  status  course_title
-2026-11-20 09:00  S1          An            ACTIVE  Cassandra thực hành
-2026-11-19 14:00  S2          Bình          ACTIVE  Cassandra thực hành
+2026-11-20 09:00  S1          Alice         ACTIVE  Hands-on Cassandra
+2026-11-19 14:00  S2          Bob           ACTIVE  Hands-on Cassandra
 ```
 
-**Cột static xuất hiện trong từng hàng kết quả được trả về**, nhưng trong mô hình lưu trữ của Cassandra, nó là giá trị dùng chung trong partition. Đừng nhầm “giá trị lặp trong `ResultSet`” với “ghi một bản sao static cho mỗi hàng”.
+**Static columns appear in every returned result row**, yet in Cassandra's storage model, they represent a shared value within the partition. Do not confuse "repeated value in a `ResultSet`" with "writing a static copy per row".
 
-### 3.2. Thay đổi static chỉ cần partition key
+### 3.2. Updating a static column only needs the partition key
 
-Khi đổi tên khóa học C1, ứng dụng có thể cập nhật một lần bằng **đầy đủ partition key**, không cần liệt kê `enrolled_at` hay `student_id`:
+When course C1 is renamed, the application can update it once using **the full partition key**, without listing `enrolled_at` or `student_id`:
 
 ```sql
 UPDATE learning.enrollments_by_course
@@ -172,9 +172,9 @@ SET course_title = ?
 WHERE tenant_id = ? AND course_id = ?;
 ```
 
-Sau cập nhật, các hàng của partition đó hiển thị tên mới. Các partition của C2 hoặc tenant khác không bị ảnh hưởng.
+After the update, the rows in that partition reflect the new title. Partitions for C2 or other tenants remain unaffected.
 
-So sánh với việc sửa trạng thái một đăng ký:
+Compare this with updating an enrollment's status:
 
 ```sql
 UPDATE learning.enrollments_by_course
@@ -183,13 +183,13 @@ WHERE tenant_id = ? AND course_id = ?
   AND enrolled_at = ? AND student_id = ?;
 ```
 
-Vì `enrollment_status` là **regular column**, lệnh phải xác định **đầy đủ primary key**, gồm partition key và clustering columns. Nếu ứng dụng chỉ biết `tenant_id` và `course_id`, nó không thể cập nhật hàng riêng của một học viên theo cách này.
+Because `enrollment_status` is a **regular column**, the statement must specify the **full primary key**, including both the partition key and clustering columns. If the application only knows `tenant_id` and `course_id`, it cannot update an individual student's row this way.
 
-> **Lưu ý:** `UPDATE` thông thường của Cassandra có ngữ nghĩa ghi kiểu upsert. Một lệnh cập nhật static với partition key hợp lệ có thể tạo dữ liệu static cho partition ngay cả khi chưa có hàng đăng ký nào. Đừng dùng sự thành công của `UPDATE` để suy ra rằng một enrollment đã tồn tại.
+> **Note:** A regular Cassandra `UPDATE` has upsert write semantics. Updating a static column with a valid partition key can create static data for that partition even when no enrollment rows exist yet. Do not treat `UPDATE` success as proof that an enrollment already existed.
 
-### 3.3. Chỉ đọc thông tin chung bằng `SELECT DISTINCT`
+### 3.3. Reading only shared info with `SELECT DISTINCT`
 
-Nếu chỉ cần metadata của một khóa học, không cần trả về từng học viên, dùng `SELECT DISTINCT` với **partition key và các static columns**:
+If you only need a course's metadata without returning every student, use `SELECT DISTINCT` with the **partition key and static columns**:
 
 ```sql
 SELECT DISTINCT tenant_id, course_id, course_title, instructor_name
@@ -197,54 +197,54 @@ FROM learning.enrollments_by_course
 WHERE tenant_id = ? AND course_id = ?;
 ```
 
-Truy vấn này tìm đúng partition và lấy dữ liệu chung mà không buộc ứng dụng nhận một hàng kết quả cho mỗi học viên.
+This query locates the partition and retrieves the shared data without forcing the application to receive one result row per student.
 
-`SELECT DISTINCT` ở đây có quy tắc khác với việc khử trùng lặp tùy ý trong SQL quan hệ: tập cột được chọn chỉ được gồm **partition key và static columns**. Ví dụ sau không hợp lệ vì cố đưa clustering/regular columns vào `DISTINCT`:
+`SELECT DISTINCT` here follows different rules from arbitrary deduplication in relational SQL: the selected column list may only include the **partition key and static columns**. The following example is invalid because it tries to include clustering/regular columns in `DISTINCT`:
 
 ```sql
--- Sai: student_id là clustering column,
--- student_name là regular column.
+-- Invalid: student_id is a clustering column,
+-- student_name is a regular column.
 SELECT DISTINCT tenant_id, course_id, student_id, student_name
 FROM learning.enrollments_by_course
 WHERE tenant_id = ? AND course_id = ?;
 ```
 
-Chọn `DISTINCT` vì thực sự cần một hàng thông tin chung của partition. Nếu API cần danh sách học viên, truy vấn đầy đủ hàng vẫn là lựa chọn đúng.
+Choose `DISTINCT` when you genuinely need a single shared-info row for the partition. If an API needs the student list, querying full rows remains the right choice.
 
-### 3.4. Partition chỉ còn dữ liệu static
+### 3.4. Partitions containing only static data
 
-Một điểm dễ gây lỗi nghiệp vụ là **static data có vòng đời riêng với từng hàng clustering**:
+A common source of business-logic bugs is that **static data has an independent lifecycle from individual clustering rows**:
 
-- Cập nhật static có thể thực hiện ngay cả khi chưa có hàng clustering.
-- Sau khi xóa mọi hàng đăng ký riêng lẻ, giá trị static vẫn có thể tồn tại.
-- Một truy vấn theo partition có thể cho thấy biểu diễn **static-only** với các giá trị clustering/regular rỗng khi không có hàng clustering sống.
+- Static updates can happen even before any clustering rows exist.
+- After deleting every individual enrollment row, static values can still remain.
+- A partition query may return a **static-only** representation with empty clustering/regular values when no live clustering rows remain.
 
-Vì vậy, **không được coi một kết quả mang static column là bằng chứng luôn có học viên đăng ký**. API kiểm tra danh sách hoặc đếm học viên phải có logic phù hợp với hàng clustering thực sự. Khi khóa học bị xóa hoàn toàn, cần quyết định có xóa cả dữ liệu static của partition không.
+Therefore, **never treat a result carrying static columns as proof that enrolled students exist**. APIs checking enrollment presence or counting students must rely on actual clustering rows. When a course is deleted completely, decide whether to also delete the partition's static data.
 
-## 4. Cách dữ liệu chung tương tác với khóa phân vùng
+## 4. How shared data interacts with the partition key
 
-`STATIC` chỉ có ý nghĩa khi thông tin thực sự **đồng nhất theo partition key**. Hãy hỏi:
+`STATIC` only makes sense when the data is truly **uniform by partition key**. Ask:
 
-> Với mọi hàng có cùng partition key, trường này có bắt buộc mang cùng một ý nghĩa và giá trị không?
+> For every row sharing the same partition key, must this field carry the exact same meaning and value?
 
-Ví dụ:
+Examples:
 
-| Partition key | Static field đề xuất | Phù hợp? | Lý do |
+| Partition key | Proposed static field | Suitable? | Reason |
 | --- | --- | --- | --- |
-| `(tenant_id, course_id)` | Tên hiện tại của khóa học | Thường phù hợp | Tên được xác định bởi tenant và khóa học |
-| `(tenant_id, course_id)` | Tên giảng viên phụ trách duy nhất | Có điều kiện | Chỉ đúng nếu mỗi khóa học có một thông tin giảng viên chung |
-| `(tenant_id, course_id)` | Trạng thái đăng ký của học viên | Không | Mỗi học viên có thể có trạng thái khác nhau |
-| `(tenant_id, course_id)` | Điểm bài kiểm tra của học viên | Không | Giá trị thuộc về từng học viên/bài kiểm tra |
-| `(tenant_id, student_id)` | Tên khóa học | Không | Một học viên có thể đăng ký nhiều khóa học |
-| `(tenant_id, course_id, month_bucket)` | Tên hiện tại của khóa học | Có điều kiện | Chỉ dùng chung **trong một bucket**, không tự chia sẻ qua các bucket khác |
+| `(tenant_id, course_id)` | Current course title | Usually yes | Title is determined by tenant and course |
+| `(tenant_id, course_id)` | Sole instructor name | Conditional | Only true if each course has a single shared instructor |
+| `(tenant_id, course_id)` | Student enrollment status | No | Each student can have a different status |
+| `(tenant_id, course_id)` | Student quiz score | No | Value belongs to each student/quiz |
+| `(tenant_id, student_id)` | Course title | No | One student can enroll in multiple courses |
+| `(tenant_id, course_id, month_bucket)` | Current course title | Conditional | Shared **only within one bucket**, not automatically across buckets |
 
-Bài học quan trọng: `STATIC` không thể “nhìn xuyên” các partition. Nếu cùng một `course_id` xuất hiện ở nhiều partition do chia tháng, chia shard hoặc phân tenant, mỗi partition có **bản static độc lập**.
+Important lesson: `STATIC` cannot "see across" partitions. If the same `course_id` appears in multiple partitions due to monthly bucketing, sharding, or tenant splitting, each partition has an **independent static copy**.
 
-### Trường hợp một partition quá lớn
+### When one partition grows too large
 
-Bảng `enrollments_by_course` có thể tạo partition rất lớn đối với khóa học có hàng triệu học viên. Trong Cassandra, partition quá lớn hoặc quá nóng có thể làm tăng độ trễ, chi phí đọc, compaction và tải trên replica.
+The `enrollments_by_course` table can create a huge partition for a course with millions of students. In Cassandra, oversized or hot partitions can increase latency, read cost, compaction work, and replica load.
 
-Một phương án là chia bucket:
+One option is bucketing:
 
 ```sql
 CREATE TABLE IF NOT EXISTS learning.enrollments_by_course_month (
@@ -263,20 +263,20 @@ CREATE TABLE IF NOT EXISTS learning.enrollments_by_course_month (
 ) WITH CLUSTERING ORDER BY (enrolled_at DESC, student_id ASC);
 ```
 
-Nhưng bây giờ `course_title` là static **theo từng partition tháng**. Khóa học C1 có đăng ký trong các tháng 202611 và 202612 thì mỗi tháng có giá trị static riêng. Đổi tên khóa học chỉ cập nhật một bucket sẽ làm API theo tháng khác hiển thị tên cũ.
+Now `course_title` is static **per monthly partition**. If course C1 has enrollments in months 202611 and 202612, each month has its own static value. Renaming a course while updating only one bucket causes APIs for other months to display the old title.
 
-Có hai hướng thiết kế:
+There are two design directions:
 
-1. Cập nhật mọi bucket liên quan, kèm cơ chế theo dõi và đối soát. Phải biết những bucket nào đã tồn tại.
-2. Bỏ `course_title STATIC` khỏi bảng danh sách, chỉ lưu `course_id` ở hàng và lấy tên hiện hành từ bảng `course_metadata_by_id` khi cần.
+1. Update every relevant bucket, with tracking and reconciliation mechanisms. You must know which buckets already exist.
+2. Remove `course_title STATIC` from the enrollment list table, store only `course_id` in rows, and fetch the current title from `course_metadata_by_id` when needed.
 
-Phương án thứ hai thường dễ kiểm soát hơn khi thông tin chung thay đổi thường xuyên hoặc một khóa học được trải trên rất nhiều partition. Chi phí đổi lại là thêm một lần đọc hoặc lớp cache, tùy mô hình API.
+The second option is usually easier to control when shared info changes frequently or when a course spans many partitions. The trade-off is an extra read or cache layer, depending on the API model.
 
-## 5. Ánh xạ static column trong Spring Data Cassandra
+## 5. Mapping static columns in Spring Data Cassandra
 
-Spring Data Cassandra sử dụng mapping metadata để chuyển kết quả CQL thành entity. Với các phiên bản Spring Data Cassandra hỗ trợ thuộc tính này, có thể dùng **`@Column(value = "...", isStatic = true)`** để mô tả cột static ở phía Java.
+Spring Data Cassandra uses mapping metadata to convert CQL results into entities. In Spring Data Cassandra versions supporting this attribute, you can use **`@Column(value = "...", isStatic = true)`** to describe a static column on the Java side.
 
-Ví dụ dưới đây minh họa cấu trúc entity. Các lớp thực tế nên được đặt vào tệp Java riêng và bổ sung constructor, getter/setter, `equals` và `hashCode` cho khóa ghép theo quy ước dự án.
+The example below illustrates the entity structure. Real classes should be placed in separate Java files with constructors, getters/setters, `equals`, and `hashCode` for the composite key per project conventions.
 
 ```java
 import java.io.Serializable;
@@ -306,7 +306,7 @@ public class EnrollmentKey implements Serializable {
                       type = PrimaryKeyType.CLUSTERED)
     private UUID studentId;
 
-    // Constructors, getters/setters, equals và hashCode.
+    // Constructors, getters/setters, equals, and hashCode.
 }
 ```
 
@@ -342,26 +342,26 @@ public class EnrollmentByCourse {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@PrimaryKeyClass` và `@PrimaryKeyColumn` biểu diễn khóa ghép, phân biệt phần partition và phần clustering.
-- `@Column(isStatic = true)` mô tả tính chất static trong metadata mapping, đặc biệt hữu ích khi Spring Data tham gia tạo schema.
-- **Cassandra schema là nguồn xác định hành vi lưu trữ**. Chỉ thêm annotation trong Java không tự làm biến đổi cột regular đã tồn tại trên cluster thành static.
-- `@ReadOnlyProperty` được dùng **có chủ đích trong ví dụ này** để các thao tác lưu entity đăng ký không tự mang theo giá trị metadata chung. Dữ liệu static được ghi qua một luồng cập nhật riêng. Không bắt buộc mọi entity dùng static đều phải có annotation này; hãy thiết kế theo chiến lược ghi của ứng dụng.
+- `@PrimaryKeyClass` and `@PrimaryKeyColumn` represent the composite key, distinguishing the partition part from the clustering part.
+- `@Column(isStatic = true)` describes the static nature in mapping metadata, especially useful when Spring Data participates in schema generation.
+- **The Cassandra schema is the source of truth for storage behavior.** Adding an annotation in Java alone does not convert an existing regular column on the cluster into a static column.
+- `@ReadOnlyProperty` is used **intentionally in this example** so saving an enrollment entity does not carry along shared metadata values. Static data is written through a dedicated update flow. Not every entity using static columns must have this annotation; design according to your application's write strategy.
 
-### Vì sao cần thận trọng với `repository.save(...)`?
+### Why be cautious with `repository.save(...)`?
 
-Giả sử một request tạo đăng ký mới đã giữ bản `course_title` cũ trong entity. Nếu code ghi đồng thời mọi field của entity, giá trị static cũ có thể bị ghi lại vào partition và ảnh hưởng đến **mọi hàng khác**. Khi nhiều luồng cùng ghi một static column, giá trị quan sát được phụ thuộc các quy tắc ghi/hòa giải của Cassandra, không phụ thuộc việc entity nào được tải đầu tiên trong ứng dụng.
+Suppose a request creating a new enrollment still holds a stale `course_title` in the entity. If the code writes all fields of the entity simultaneously, the stale static value can be written back to the partition and affect **every other row**. When multiple threads write the same static column concurrently, the observed value depends on Cassandra's write/conflict-resolution rules, not on which entity was loaded first in the application.
 
-Để tránh tình trạng này, có thể:
+To prevent this situation, you can:
 
-- Dùng entity đọc có `@ReadOnlyProperty` cho static columns, ghi riêng metadata bằng CQL.
-- Dùng DTO cho thao tác tạo đăng ký chỉ chứa các regular fields cần ghi.
-- Quy định một dịch vụ/luồng sở hữu cập nhật metadata static, kèm quy tắc xử lý cập nhật đồng thời.
+- Use a read entity with `@ReadOnlyProperty` for static columns, and write metadata separately via CQL.
+- Use a DTO for enrollment creation containing only the regular fields to write.
+- Designate a single service/flow owning static metadata updates, with rules for handling concurrent updates.
 
-### Ghi static qua Java Driver
+### Writing static columns via the Java Driver
 
-Spring Boot thường tạo và quản lý `CqlSession` khi ứng dụng cấu hình Spring Data Cassandra. Có thể inject session và thực thi câu CQL cập nhật static:
+Spring Boot typically creates and manages `CqlSession` when an application configures Spring Data Cassandra. You can inject the session and execute CQL statements updating static columns:
 
 ```java
 import java.util.UUID;
@@ -390,13 +390,13 @@ public class CourseStaticMetadataWriter {
 }
 ```
 
-Ví dụ giả định keyspace mặc định của `CqlSession` là `learning`. Nếu không, dùng tên bảng đầy đủ `learning.enrollments_by_course`. Prepared statement phù hợp khi câu CQL được thực thi lặp lại; nên tái sử dụng session do ứng dụng quản lý.
+This example assumes the default keyspace of `CqlSession` is `learning`. Otherwise, use the qualified table name `learning.enrollments_by_course`. Prepared statements are appropriate when CQL is executed repeatedly; reuse the application-managed session.
 
-Dùng `CassandraTemplate` cũng cần tôn trọng quy tắc đó: các phương thức ghi entity có thể mang theo những field được mapping là persistent. Khi chỉ muốn cập nhật một static column, cách dễ kiểm soát là **thao tác chỉ định đúng cột và đầy đủ partition key**, không lưu lại toàn bộ entity đã đọc từ một hàng clustering.
+Using `CassandraTemplate` must obey the same rule: entity save methods may include all fields mapped as persistent. When you only want to update a static column, the most controllable approach is **an operation targeting the exact column and full partition key**, rather than saving back a whole entity read from a clustering row.
 
-### Đọc qua repository hoặc template
+### Reading via repository or template
 
-Repository đọc danh sách đăng ký theo partition:
+Repository reading enrollments by partition:
 
 ```java
 import java.util.List;
@@ -414,32 +414,32 @@ public interface EnrollmentRepository
 }
 ```
 
-Mỗi entity được trả về có thể mang cùng `courseTitle` và `instructorName`. Đó là hành vi đúng khi ánh xạ từng hàng kết quả.
+Each returned entity can carry the same `courseTitle` and `instructorName`. That is the expected behavior when mapping each result row.
 
-Nếu API chỉ cần metadata, truy vấn `SELECT DISTINCT` bằng `CqlSession` hoặc một projection/DTO phù hợp sẽ tránh truyền cả danh sách học viên. Không cần đọc 50 entity chỉ để lấy `getCourseTitle()` của entity đầu tiên.
+If an API only needs metadata, querying `SELECT DISTINCT` via `CqlSession` or using a suitable projection/DTO avoids transferring the entire student list. There is no need to read 50 entities just to call `getCourseTitle()` on the first one.
 
-## 6. Vòng đời của static: cập nhật, xóa và TTL
+## 6. Lifecycle of static columns: updates, deletes, and TTL
 
-### Cập nhật và xung đột ghi
+### Updates and write conflicts
 
-Các lần ghi đến một static column tại cùng partition có thể cạnh tranh. Cassandra hòa giải theo quy tắc timestamp và xử lý xung đột ở cấp cell; nên một request mang dữ liệu cũ vẫn có thể ghi đè thay đổi mới nếu quy trình không quản lý phiên bản/thứ tự thích hợp.
+Writes to a static column in the same partition can race. Cassandra resolves conflicts by timestamp at the cell level; therefore, a request carrying stale data can still overwrite a newer change if the workflow does not manage versioning/ordering appropriately.
 
-Ví dụ:
+Example:
 
 ```text
-T1: course_title = "Cassandra cơ bản"
-T2: course_title = "Cassandra thực hành"
+T1: course_title = "Cassandra Basics"
+T2: course_title = "Hands-on Cassandra"
 
-Writer A giữ tên cũ từ một bản đọc trước.
-Writer B cập nhật tên mới.
-Writer A ghi lại tên cũ muộn hơn.
+Writer A holds the old title from an earlier read.
+Writer B updates the title to the new one.
+Writer A writes the old title later.
 ```
 
-`STATIC` không cung cấp optimistic locking tự động. Nếu trường này cần ràng buộc thứ tự cập nhật, cần thiết kế cơ chế kiểm soát phiên bản, đầu mối ghi hoặc điều kiện cập nhật phù hợp; chỉ đổi tên field hoặc tăng consistency level không giải quyết được mọi xung đột nghiệp vụ.
+`STATIC` does not provide automatic optimistic locking. If this field requires update ordering guarantees, design an appropriate versioning mechanism, single writer, or conditional update; renaming a field or raising consistency level alone will not resolve all business conflicts.
 
-### Xóa một hàng khác xóa toàn partition
+### Deleting one row vs. deleting the entire partition
 
-Xóa một đăng ký bằng đầy đủ primary key:
+Deleting one enrollment by full primary key:
 
 ```sql
 DELETE FROM learning.enrollments_by_course
@@ -447,118 +447,118 @@ WHERE tenant_id = ? AND course_id = ?
   AND enrolled_at = ? AND student_id = ?;
 ```
 
-Lệnh này nhắm tới hàng clustering cụ thể; dữ liệu static của partition vẫn có thể tồn tại.
+This statement targets a specific clustering row; the partition's static data can still remain.
 
-Xóa toàn bộ partition:
+Deleting the entire partition:
 
 ```sql
 DELETE FROM learning.enrollments_by_course
 WHERE tenant_id = ? AND course_id = ?;
 ```
 
-Lệnh thứ hai nhắm tới cả partition, bao gồm các hàng clustering và dữ liệu static. Chỉ nên dùng khi nghiệp vụ thực sự yêu cầu xóa toàn bộ dữ liệu của khóa học trong bảng này.
+The second statement targets the whole partition, including clustering rows and static data. Use it only when business logic genuinely requires removing all data for that course in this table.
 
-Nếu chỉ cần bỏ một static field, có thể xóa riêng cột bằng partition key:
+If you only need to remove one static field, you can delete that specific column by partition key:
 
 ```sql
 DELETE course_title FROM learning.enrollments_by_course
 WHERE tenant_id = ? AND course_id = ?;
 ```
 
-Cần phân biệt: **xóa tên dùng chung** không đồng nghĩa với **xóa các đăng ký**.
+Distinguish clearly: **deleting a shared title** does not mean **deleting enrollments**.
 
-### TTL và tombstone
+### TTL and tombstones
 
-Static column có thể có chính sách hết hạn khác các regular columns tùy statement và schema. Đối với metadata cần tồn tại lâu hơn đăng ký, đừng vô tình áp dụng TTL ngắn khiến tên khóa học biến mất trong khi hàng đăng ký vẫn còn sống.
+Static columns can have different expiration policies from regular columns depending on the statement and schema. For metadata that must outlive enrollments, do not accidentally apply a short TTL that makes the course title vanish while enrollment rows are still live.
 
-Ngược lại, nếu các đăng ký đã hết hạn nhưng static data vẫn tồn tại, có thể còn một biểu diễn chỉ chứa metadata. Các thao tác xóa và TTL tạo tombstone, cần quan sát tải đọc và compaction khi có nhiều cập nhật/xóa. Hãy xác định rõ **tuổi thọ dữ liệu chung** có đi theo vòng đời của partition hay theo vòng đời của từng đăng ký.
+Conversely, if enrollments expire while static data remains, a metadata-only representation may persist. Deletes and TTLs generate tombstones, requiring attention to read load and compaction when updates/deletes are frequent. Define clearly whether **shared data lifetime** follows the partition's lifecycle or each individual enrollment's lifecycle.
 
-## 7. Nhất quán và hiệu năng thực tế
+## 7. Consistency and practical performance
 
-### Static không thay thế cơ chế consistency
+### Static does not replace consistency mechanisms
 
-Static column vẫn là dữ liệu Cassandra được ghi/đọc qua các replica. Chọn `LOCAL_ONE` hay `LOCAL_QUORUM` thay đổi yêu cầu về replica và cân bằng độ trễ/tính nhất quán cho thao tác; nó không tự cung cấp transaction liên bảng.
+Static columns are still Cassandra data written/read across replicas. Choosing `LOCAL_ONE` or `LOCAL_QUORUM` changes replica requirements and balances latency/consistency for the operation; it does not provide cross-table transactions.
 
-Đặc biệt, `course_title STATIC` trong `enrollments_by_course` và `title` trong `course_metadata_by_id` **là hai giá trị ở hai bảng khác nhau**. Đổi một bên không tự đồng bộ bên còn lại, ngay cả khi chọn consistency level cao hơn. Nếu cùng giữ tên hiện hành ở nhiều bảng, ứng dụng cần nguồn sự thật và quy trình cập nhật/đối soát rõ ràng.
+In particular, `course_title STATIC` in `enrollments_by_course` and `title` in `course_metadata_by_id` **are two values in two different tables**. Changing one does not automatically synchronize the other, even at a higher consistency level. If current titles are kept in multiple tables, the application needs a clear source of truth and update/reconciliation workflow.
 
-### Một giá trị lưu chung không có nghĩa mọi truy vấn đều rẻ
+### One shared value does not mean every query is cheap
 
-`STATIC` có thể giảm số mutation cần thực hiện khi cập nhật một giá trị dùng chung **trong một partition**. Nhưng:
+`STATIC` can reduce the number of mutations needed when updating a shared value **within one partition**. However:
 
-- Truy vấn trả về hàng nghìn đăng ký vẫn phải truyền static columns lặp lại trong **mỗi hàng kết quả được chọn** nếu câu `SELECT` yêu cầu chúng.
-- `STATIC` không tạo index để tìm các partition theo tên khóa học hay giảng viên.
-- `WHERE course_title = ?` không phải truy vấn truy cập ngẫu nhiên hiệu quả chỉ vì `course_title` được đánh dấu `STATIC`.
-- Một partition quá lớn hoặc hot không được chữa khỏi nhờ đặt vài cột thành static.
-- Khi tăng partition bằng bucket, dữ liệu static bị tách theo từng bucket; chi phí cập nhật một giá trị dùng chung có thể tăng trở lại.
+- A query returning thousands of enrollments still transmits static columns repeatedly in **every selected result row** if the `SELECT` requests them.
+- `STATIC` does not create an index to find partitions by course title or instructor.
+- `WHERE course_title = ?` is not an efficient random-access query just because `course_title` is marked `STATIC`.
+- An oversized or hot partition is not cured by marking a few columns static.
+- When splitting partitions by buckets, static data is duplicated per bucket; updating a shared value can become expensive again.
 
-Chọn số cột được trả về, page size, giới hạn truy vấn và đường truy cập phù hợp với API. Nếu cần duyệt hàng trăm nghìn đăng ký, dùng paging state/khả năng paging của driver hoặc Spring Data thay vì tải toàn bộ hàng vào một `List`. Cassandra không cung cấp phân trang offset tùy ý giống một số hệ SQL.
+Choose projected columns, page size, query bounds, and access paths suited to the API. If scanning hundreds of thousands of enrollments is needed, use paging state/paging capabilities of the driver or Spring Data instead of loading every row into a `List`. Cassandra does not offer arbitrary offset pagination like some SQL engines.
 
-### Theo dõi điều gì?
+### What to monitor?
 
-| Tình huống | Quan sát hữu ích | Hướng xử lý |
+| Situation | Useful observation | Action |
 | --- | --- | --- |
-| Đổi tên khóa học chậm | Latency của `UPDATE` static, tải trên partition/replica | Kiểm tra hot partition, consistency, timeout và ghi đồng thời |
-| API danh sách trả dữ liệu quá lớn | Số hàng/trang, dung lượng trả về, p95/p99 latency | Chỉ chọn cột cần thiết, phân trang theo CQL/driver |
-| Khóa học có quá nhiều học viên | Kích thước partition, độ trễ đọc, compaction | Đánh giá bucket hoặc bảng phân chia khác |
-| Tên khóa học khác nhau giữa các màn hình | Dữ liệu ở các bảng/bucket, độ trễ đồng bộ | Quy định nguồn sự thật, cập nhật projection và đối soát |
-| Danh sách trống nhưng vẫn thấy metadata | Có static-only data hay không | Phân biệt dữ liệu static với hàng clustering thực sự |
-| Kết quả đọc tên vừa cập nhật chưa mới | Mức consistency, trạng thái replica, ghi cạnh tranh | Kiểm tra policy đọc/ghi và thứ tự cập nhật |
+| Course rename is slow | `UPDATE` static latency, load on partition/replicas | Check hot partitions, consistency, timeouts, and concurrent writes |
+| List API returns overly large payloads | Rows/page, response payload size, p95/p99 latency | Select only needed columns, paginate via CQL/driver |
+| Course has too many students | Partition size, read latency, compaction | Evaluate bucketing or another partitioning table |
+| Course title differs across screens | Data across tables/buckets, sync lag | Define source of truth, update projections, and reconcile |
+| List is empty yet metadata still appears | Presence of static-only data | Separate static data from actual clustering rows |
+| Newly updated title read back is stale | Consistency level, replica state, racing writes | Check read/write policies and update ordering |
 
-Không suy diễn hiệu năng chỉ từ số lượng static fields. Quy mô partition, phân phối traffic, số mutation và cách dùng API quyết định phần lớn chi phí vận hành.
+Do not infer performance solely from the number of static fields. Partition scale, traffic distribution, mutation counts, and API usage determine most operational costs.
 
-## 8. Khi nào nên dùng, khi nào nên tách bảng?
+## 8. When to use it vs. when to split tables?
 
-| Bối cảnh | Lựa chọn nên cân nhắc | Giải thích |
+| Context | Option to consider | Explanation |
 | --- | --- | --- |
-| Nhiều hàng trong cùng partition đều cần một thông tin chung, thay đổi ít | `STATIC` cùng bảng | Cùng phạm vi với partition key, cập nhật theo partition |
-| Cần đọc metadata độc lập thường xuyên | Bảng metadata riêng, hoặc `SELECT DISTINCT` nếu phù hợp | Không cần tải toàn bộ hàng clustering |
-| Một khóa học được chia thành rất nhiều partition/bucket | Bảng metadata riêng thường rõ ràng hơn | Static ở mỗi bucket là một bản riêng |
-| Thông tin chung thay đổi liên tục hoặc có nhiều bên cùng ghi | Cân nhắc bảng nguồn chuẩn + cache/tra cứu | Tránh xung đột ghi và fan-out |
-| Mỗi học viên có trạng thái, điểm hoặc tiến độ riêng | Regular column | Giá trị phụ thuộc clustering key của từng hàng |
-| Cần tìm tất cả partition theo một thuộc tính chung | Thiết kế bảng/query/index chuyên biệt | `STATIC` không tạo đường truy cập theo cột |
-| Bảng không có clustering column | Regular columns trong hàng duy nhất của partition | `STATIC` không hợp lệ trong schema đó |
+| Many rows in the same partition share rarely changing info | `STATIC` in same table | Same scope as partition key, updated per partition |
+| Frequent independent metadata reads | Separate metadata table, or `SELECT DISTINCT` if suitable | Avoids loading all clustering rows |
+| A course is split into many partitions/buckets | Separate metadata table is usually clearer | Static in each bucket is a separate copy |
+| Shared info changes constantly or has many concurrent writers | Consider canonical source table + cache/lookup | Avoids write conflicts and fan-out |
+| Each student has their own status, score, or progress | Regular column | Value depends on each row's clustering key |
+| Need to find all partitions by a shared attribute | Dedicated table/query/index design | `STATIC` creates no access path by column |
+| Table has no clustering column | Regular columns in the partition's single row | `STATIC` is invalid in that schema |
 
-Một quy trình thiết kế ngắn:
+A short design workflow:
 
-1. Viết truy vấn chính xác mà API cần: đầu vào, thứ tự, giới hạn kết quả và paging.
-2. Xác định partition key cùng clustering columns.
-3. Hỏi từng trường: **giá trị này có luôn giống nhau trong một partition không?**
-4. Nếu có, so sánh `STATIC` với bảng metadata riêng theo nhu cầu đọc độc lập, số partition và tần suất thay đổi.
-5. Quy định ai được ghi static, làm gì khi retry, sửa tên, xóa và hết hạn.
-6. Đối chiếu entity mapping với **CQL schema hiện có**, chạy truy vấn với dữ liệu đại diện và đo hiệu năng.
+1. Write the exact queries the API needs: inputs, ordering, result limits, and paging.
+2. Identify the partition key and clustering columns.
+3. Ask for each field: **must this value always be identical within a partition?**
+4. If yes, compare `STATIC` against a separate metadata table considering independent reads, partition count, and change frequency.
+5. Define who owns writing static data, retry handling, renaming, deletion, and expiration.
+6. Verify entity mapping against the **existing CQL schema**, run queries with representative data, and measure performance.
 
-## 9. Bài tập thực hành
+## 9. Practice exercise
 
-Giả sử ứng dụng lưu các buổi học (`sessions`) theo `(tenant_id, course_id)`, mỗi hàng có khóa clustering `session_start` và `session_id`. API cần hiển thị lịch học cùng tên khóa học hiện tại; khóa học có thể có hàng nghìn buổi học. Hệ thống còn lưu tiến độ của từng học viên ở các bảng khác.
+Suppose an application stores class `sessions` by `(tenant_id, course_id)`, with each row having clustering keys `session_start` and `session_id`. An API needs to display the schedule along with the current course title; a course may have thousands of sessions. The system also stores each student's progress in other tables.
 
-Hãy thiết kế và giải thích:
+Design and explain:
 
-1. Nếu `course_title` giống nhau ở mọi buổi học của một khóa, có thể dùng `STATIC` không? Khóa chính tối thiểu cần có các phần gì?
-2. `room_name` có nên là static nếu mỗi buổi học có thể diễn ra ở phòng khác nhau?
-3. CQL nào đổi tên khóa học mà không cần biết `session_start` hay `session_id`?
-4. CQL nào chỉ trả về `tenant_id`, `course_id` và `course_title` một lần, không trả các buổi học?
-5. Nếu chia lịch học theo tháng bằng `month_bucket` trong partition key, tên khóa học còn dùng chung toàn khóa học không?
-6. Nếu xóa tất cả buổi học riêng lẻ, có thể còn lại dữ liệu static không? API “khóa học có buổi học nào?” cần kiểm tra gì?
-7. Với Spring Data Cassandra, vì sao lưu một entity buổi học chứa tên khóa học đã cũ có thể nguy hiểm?
+1. If `course_title` is identical across all sessions of a course, can `STATIC` be used? What components must the primary key minimally include?
+2. Should `room_name` be static if each session can take place in a different room?
+3. What CQL renames the course without needing `session_start` or `session_id`?
+4. What CQL returns only `tenant_id`, `course_id`, and `course_title` once, without returning sessions?
+5. If schedules are bucketed by month using `month_bucket` in the partition key, is the course title still shared across the whole course?
+6. If all individual sessions are deleted, can static data remain? What must an API answering "does the course have any sessions?" check?
+7. With Spring Data Cassandra, why can saving a session entity containing a stale course title be dangerous?
 
-**Gợi ý lời giải:**
+**Suggested solution:**
 
-- Bảng có thể dùng `PRIMARY KEY ((tenant_id, course_id), session_start, session_id)`, với `course_title text STATIC` và `room_name text` thông thường.
-- Thay đổi tên khóa học bằng `UPDATE ... SET course_title = ? WHERE tenant_id = ? AND course_id = ?`.
-- Đọc metadata bằng `SELECT DISTINCT tenant_id, course_id, course_title FROM ... WHERE tenant_id = ? AND course_id = ?`.
-- Nếu partition key thêm `month_bucket`, static được chia theo tháng; thay đổi tên phải xử lý từng bucket hoặc đọc metadata từ bảng riêng.
-- Dữ liệu static có thể tồn tại mà không còn hàng buổi học nào; không dùng static-only row như bằng chứng đã có lịch học.
-- Với Spring Data, tránh vô tình ghi static từ nhiều entity hàng khác nhau; ưu tiên một luồng cập nhật metadata có chủ đích.
+- The table can use `PRIMARY KEY ((tenant_id, course_id), session_start, session_id)`, with `course_title text STATIC` and regular `room_name text`.
+- Rename the course with `UPDATE ... SET course_title = ? WHERE tenant_id = ? AND course_id = ?`.
+- Read metadata with `SELECT DISTINCT tenant_id, course_id, course_title FROM ... WHERE tenant_id = ? AND course_id = ?`.
+- If the partition key adds `month_bucket`, static data is scoped per month; renaming must update every bucket or read metadata from a separate table.
+- Static data can exist without any remaining session rows; do not treat a static-only row as proof of scheduled sessions.
+- With Spring Data, avoid accidentally writing static columns from multiple row entities; prefer a dedicated metadata update flow.
 
-## 10. Những điểm cần ghi nhớ
+## 10. Key takeaways
 
-**Static column là dữ liệu dùng chung theo partition key, không theo toàn bảng.** Nó phù hợp khi nhiều hàng clustering trong cùng partition cùng cần một thuộc tính giống nhau. CQL cho phép sửa static chỉ với partition key và đọc các cột chung bằng `SELECT DISTINCT`.
+**A static column is data shared by partition key, not across the whole table.** It fits when multiple clustering rows in the same partition need the exact same shared attribute. CQL allows updating static columns using only the partition key and reading shared columns with `SELECT DISTINCT`.
 
-Khi dùng **Spring Data Cassandra**, mapping như `@Column(isStatic = true)` giúp biểu diễn schema, còn hành vi thực tế vẫn nằm ở Cassandra. Repository, `CassandraTemplate` và Java Driver không biến static thành index, không tự đồng bộ dữ liệu qua nhiều bảng hay bucket, và không thay thế quyết định thiết kế partition.
+When using **Spring Data Cassandra**, mappings like `@Column(isStatic = true)` express the schema, while actual behavior remains in Cassandra. Repositories, `CassandraTemplate`, and the Java Driver do not turn static columns into indexes, do not automatically synchronize data across tables or buckets, and do not replace partition design decisions.
 
-Trước khi chọn `STATIC`, luôn kiểm tra ba điều: **phạm vi của giá trị có thật sự trùng partition key, ai chịu trách nhiệm cập nhật giá trị đó, và phân vùng sẽ thay đổi thế nào khi dữ liệu tăng**.
+Before choosing `STATIC`, always verify three things: **does the value's scope truly match the partition key, who owns updating that value, and how will partitioning behave as data grows**.
 
-### Tài liệu tham khảo
+### References
 
 - [Apache Cassandra — Static columns](https://cassandra.apache.org/doc/stable/cassandra/reference/static.html).
 - [Apache Cassandra — Data Definition / Static columns](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html).

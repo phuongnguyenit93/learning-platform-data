@@ -1,28 +1,28 @@
-# findById, Optional và kết quả không tồn tại
+# findById, Optional, and Missing Results
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi tìm một đối tượng theo định danh, ứng dụng không thể mặc định rằng đối tượng luôn tồn tại. Một ID đúng kiểu có thể chưa từng được sử dụng, đối tượng có thể đã bị xóa, hoặc thao tác đọc có thể thất bại vì một nguyên nhân hạ tầng.
+When looking up an object by identifier, an application cannot assume the object always exists. A properly typed ID might never have been used, the object might have been deleted, or the read operation might fail due to an infrastructure issue.
 
-Spring Data Commons diễn đạt trường hợp có hoặc không có đối tượng bằng hợp đồng `findById` trả về `Optional`. Hiểu đúng hợp đồng này giúp ứng dụng phân biệt một kết quả vắng mặt bình thường với lỗi truy cập dữ liệu, đồng thời chọn cách xử lý phù hợp cho từng nghiệp vụ.
+Spring Data Commons expresses the presence or absence of an object through the `findById` contract returning `Optional`. Understanding this contract helps the application distinguish a normal absent result from a data-access error, and choose the right handling strategy for each business case.
 
-Bài học thuộc chương **Hợp đồng CRUD** của module SPRING_DATA_COMMONS. Sau bài học, bạn có thể:
+This lesson belongs to the **CRUD Contract** chapter of the SPRING_DATA_COMMONS module. After this lesson, you will be able to:
 
-- Đọc đúng chữ ký và điều kiện đầu vào của `findById`.
-- Xử lý `Optional` mà không dựa vào một giá trị `null` hoặc gọi `get()` tùy tiện.
-- Chọn giữa giữ kết quả tùy chọn, chuyển đổi dữ liệu, cung cấp giá trị mặc định và ném exception nghiệp vụ.
-- Tránh biến lỗi kết nối hoặc lỗi truy vấn thành thông báo “không tìm thấy”.
-- Nhận diện những giới hạn về thời điểm đọc, transaction và cơ chế JPA.
+- Read the signature and input preconditions of `findById` accurately.
+- Handle `Optional` without relying on a `null` value or arbitrarily calling `get()`.
+- Choose among preserving the optional result, transforming data, providing a default value, and throwing a business exception.
+- Avoid turning connection errors or query failures into "not found" messages.
+- Recognize limitations around read timing, transactions, and JPA mechanisms.
 
-## 1. Hợp đồng findById trong Commons
+## 1. The findById Contract in Commons
 
-Một phần hợp đồng của `CrudRepository<T, ID>` có dạng:
+Part of the `CrudRepository<T, ID>` contract has the form:
 
 ~~~java
 Optional<T> findById(ID id);
 ~~~
 
-Với repository:
+With a repository:
 
 ~~~java
 public interface BookRepository
@@ -30,118 +30,118 @@ public interface BookRepository
 }
 ~~~
 
-method có thể được hiểu ở phía bên gọi là:
+the method can be understood from the caller's side as:
 
 ~~~java
 Optional<Book> findById(Long id);
 ~~~
 
-Hai tham số kiểu của repository xác định kiểu dữ liệu cần tìm và kiểu định danh được chấp nhận.
+The two type parameters of the repository specify the domain type to look up and the accepted identifier type.
 
-Hợp đồng quan trọng gồm:
+Key parts of the contract include:
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| Đầu vào `id` | Định danh của đối tượng, không được là null. |
-| Có đối tượng | Trả về một Optional chứa đối tượng tương ứng. |
-| Không có đối tượng | Trả về Optional.empty(). |
-| Đầu vào null | Vi phạm hợp đồng; method có thể ném IllegalArgumentException theo hợp đồng CRUD. |
-| Lỗi khi truy cập hoặc xử lý dữ liệu | Có thể phát sinh exception, không được biểu diễn bằng Optional.empty() một cách mặc định. |
+| Input `id` | Identifier of the object; must not be null. |
+| Object exists | Returns an `Optional` containing the matching object. |
+| Object does not exist | Returns `Optional.empty()`. |
+| Null input | Contract violation; the method may throw `IllegalArgumentException` under the CRUD contract. |
+| Error accessing or processing data | May throw an exception; must not be represented as `Optional.empty()` by default. |
 
-Với implementation tuân thủ hợp đồng, chính đối tượng `Optional` trả về không được là `null`.
+For a contract-compliant implementation, the returned `Optional` object itself must never be `null`.
 
-`ListCrudRepository` kế thừa hợp đồng tìm theo ID này; chữ “List” không làm `findById` trả về một danh sách. Kết quả vẫn là `Optional<T>`.
+`ListCrudRepository` inherits this lookup-by-ID contract; the word "List" does not make `findById` return a list. The result is still `Optional<T>`.
 
-`Optional` ở đây là kiểu của Java, được Commons dùng trong hợp đồng repository đồng bộ. Nó không phải một loại entity và không phải một trạng thái được lưu vào kho dữ liệu.
+Here `Optional` is the Java type used by Commons in synchronous repository contracts. It is not an entity type and not a state stored in the data store.
 
-## 2. Ba kết quả cần phân biệt
+## 2. Three Outcomes to Distinguish
 
 ~~~mermaid
 flowchart TD
-    A["Gọi findById với ID hợp lệ"] --> B{"Thao tác đọc có hoàn tất bình thường?"}
-    B -->|"Không"| C["Exception: xử lý lỗi theo nguyên nhân"]
-    B -->|"Có"| D{"Có đối tượng phù hợp?"}
-    D -->|"Có"| E["Optional chứa entity"]
-    D -->|"Không"| F["Optional.empty"]
+    A["Call findById with a valid ID"] --> B{"Did the read operation complete normally?"}
+    B -->|"No"| C["Exception: handle the error by cause"]
+    B -->|"Yes"| D{"Is there a matching object?"}
+    D -->|"Yes"| E["Optional containing entity"]
+    D -->|"No"| F["Optional.empty"]
 ~~~
 
-### 2.1. Tìm thấy
+### 2.1. Found
 
 ~~~java
 Optional<Book> result = repository.findById(bookId);
 ~~~
 
-Nếu có đối tượng, `result.isPresent()` là `true`. Bên gọi có thể lấy hoặc chuyển đổi đối tượng theo mục tiêu sử dụng.
+If an object is present, `result.isPresent()` is `true`. The caller can extract or transform the object according to its goal.
 
-Có entity trong Optional không có nghĩa mọi quan hệ liên quan đã được tải, dữ liệu là bất biến hoặc entity sẽ tiếp tục tồn tại mãi sau thời điểm đọc.
+Having an entity in `Optional` does not mean all related associations have been loaded, that the data is immutable, or that the entity will continue to exist forever after the read.
 
-### 2.2. Không tìm thấy
+### 2.2. Not Found
 
-Nếu không có đối tượng tương ứng trong ngữ cảnh đọc, repository trả `Optional.empty()`.
+If there is no corresponding object in the read context, the repository returns `Optional.empty()`.
 
-Đây có thể là một kết quả nghiệp vụ bình thường:
+This can be a normal business outcome:
 
-- Người dùng mở một đường dẫn tới đối tượng đã bị xóa.
-- Một tác vụ đồng bộ tìm một đối tượng chưa tồn tại ở hệ thống đích.
-- Một bước xử lý chỉ thực hiện khi dữ liệu đã có sẵn.
+- A user opens a link to an object that has been deleted.
+- A synchronization job looks up an object that does not yet exist in the target system.
+- A processing step runs only when data is already present.
 
-Không có đối tượng không tự động là exception ở cấp repository. Bên gọi quyết định sự vắng mặt đó có vi phạm yêu cầu của nghiệp vụ hay không.
+Absence of an object is not automatically an exception at the repository level. The caller decides whether that absence violates a business requirement.
 
-### 2.3. Thao tác đọc thất bại
+### 2.3. Read Operation Failed
 
-Nếu không kết nối được kho dữ liệu, mapping có vấn đề hoặc truy vấn thất bại, không thể kết luận rằng đối tượng không tồn tại.
+If the data store cannot be reached, mapping has an issue, or the query fails, you cannot conclude that the object does not exist.
 
-Những lỗi này có thể được module biểu diễn qua hệ exception truy cập dữ liệu của Spring hoặc các exception liên quan. Loại exception cụ thể phụ thuộc nguyên nhân, cấu hình và công nghệ lưu trữ.
+These errors can be represented by the module through Spring's data-access exception hierarchy or related exceptions. The specific exception type depends on the cause, configuration, and storage technology.
 
-> Optional.empty() diễn đạt một lần đọc hoàn tất nhưng không tìm thấy đối tượng theo hợp đồng. Nó không phải mã chung cho mọi thất bại trong quá trình đọc.
+> `Optional.empty()` expresses a completed read that found no object under the contract. It is not a generic code for every failure during a read.
 
-## 3. Đầu vào hợp lệ chưa bảo đảm có dữ liệu
+## 3. Valid Input Does Not Guarantee Data Exists
 
-### 3.1. ID không được null
+### 3.1. ID Must Not Be Null
 
-Không dùng:
+Do not use:
 
 ~~~java
 repository.findById(null);
 ~~~
 
-để biểu diễn yêu cầu “không có ID”. Đây là đầu vào không hợp lệ, khác với việc truyền một ID không tồn tại.
+to express the request "no ID." That is an invalid input, different from passing a nonexistent ID.
 
-Tầng service có thể chủ động kiểm tra:
+The service layer can proactively check:
 
 ~~~java
 private static void requireId(Long id) {
     if (id == null) {
-        throw new IllegalArgumentException("ID không được null");
+        throw new IllegalArgumentException("ID must not be null");
     }
 }
 ~~~
 
-Kiểm tra này làm điều kiện đầu vào rõ ràng tại biên service. Nó không thay thế toàn bộ kiểm tra hoặc ràng buộc của repository.
+This check makes the input precondition explicit at the service boundary. It does not replace all repository checks or constraints.
 
-Không tự áp dụng quy tắc “mọi ID phải lớn hơn 0” cho mọi repository. Kiểu và miền giá trị của ID do domain, mapping và cơ chế lưu trữ quyết định; một module khác có thể sử dụng UUID, chuỗi hoặc kiểu định danh tổng hợp.
+Do not blindly apply the rule "every ID must be greater than 0" to every repository. The type and value domain of an ID are determined by the domain, mapping, and storage mechanism; another module may use a UUID, a string, or a composite identifier type.
 
-### 3.2. Sai định dạng khác với không tồn tại
+### 3.2. Invalid Format Differs from Nonexistence
 
-Với repository nhận `Long`, chuỗi đầu vào chưa chuyển được thành `Long` là lỗi chuyển đổi hoặc kiểm tra đầu vào ở một tầng trước đó.
+For a repository accepting `Long`, an input string that cannot be parsed into `Long` is a conversion or input-validation error at an earlier layer.
 
-Ngược lại, một giá trị `Long` đúng kiểu nhưng không có đối tượng tương ứng dẫn tới kết quả không tìm thấy khi thao tác đọc hoàn tất bình thường.
+Conversely, a properly typed `Long` value with no matching object leads to a not-found result when the read operation completes normally.
 
-Hai tình huống này cần được phân loại riêng trong ứng dụng. Không chuyển mọi lỗi phân tích ID thành một Optional rỗng rồi coi như đã truy vấn dữ liệu.
+These two situations must be classified separately in the application. Do not convert every ID parsing error into an empty `Optional` and pretend the data store was queried.
 
-### 3.3. Không cần tự tạo một entity để tìm theo ID
+### 3.3. No Need to Construct an Entity to Look Up by ID
 
-Một đối tượng ID là đủ:
+An ID object is sufficient:
 
 ~~~java
 Optional<Book> result = repository.findById(bookId);
 ~~~
 
-Không cần tạo một entity rỗng, gán ID rồi gọi `save` để xem dữ liệu có tồn tại hay không. `save` là thao tác ghi và có hành vi khác với thao tác tìm.
+There is no need to create an empty entity, set its ID, and call `save` just to see whether data exists. `save` is a write operation and behaves differently from a lookup.
 
-## 4. Ví dụ repository và mô hình dữ liệu
+## 4. Repository and Data Model Example
 
-Phần thực hành dùng Spring Data JPA để minh họa hợp đồng Commons. Giả định ứng dụng đã có datasource, mapping và cấu hình repository phù hợp. Ví dụ DTO dùng Java có hỗ trợ record.
+The practical section uses Spring Data JPA to illustrate the Commons contract. It assumes the application already has a datasource, mapping, and appropriate repository configuration. The DTO example uses a Java version that supports `record`.
 
 ### 4.1. Domain Book
 
@@ -193,7 +193,7 @@ public class Book {
 }
 ~~~
 
-Các annotation ở đây thuộc JPA, không phải yêu cầu mapping chung của Commons. Thuộc tính `active` được dùng ở ví dụ lọc kết quả bên dưới; nó không tự tạo một cơ chế soft delete.
+The annotations here belong to JPA, not to any shared mapping requirement of Commons. The `active` property is used in the result-filtering example below; it does not create a soft-delete mechanism by itself.
 
 ### 4.2. Repository
 
@@ -210,11 +210,11 @@ public interface BookRepository
 }
 ~~~
 
-Không cần khai báo lại `findById` vì repository đã kế thừa method đó.
+There is no need to redeclare `findById` because the repository already inherits that method.
 
-Trong ứng dụng này, Commons cung cấp hợp đồng, còn Spring Data JPA cung cấp cơ chế thực thi trên JPA. Việc chỉ thêm Commons mà không có module lưu trữ và cấu hình tương ứng chưa đủ để tạo repository truy cập cơ sở dữ liệu.
+In this application, Commons provides the contract while Spring Data JPA provides the JPA execution mechanism. Adding Commons alone without a storage module and matching configuration is not enough to create a repository that accesses a database.
 
-### 4.3. DTO cho kết quả đọc
+### 4.3. DTO for Read Results
 
 File `BookView.java`:
 
@@ -231,17 +231,17 @@ public record BookView(Long id, String title) {
 }
 ~~~
 
-DTO chỉ lấy những thuộc tính đơn giản dùng trong ví dụ. Optional có thể chuyển đổi entity sang DTO mà vẫn giữ ý nghĩa có hoặc không có kết quả.
+The DTO takes only the simple properties used in the example. `Optional` can transform an entity into a DTO while preserving the meaning of presence or absence of a result.
 
-## 5. Ba cách xử lý hợp lý ở tầng service
+## 5. Three Reasonable Ways to Handle Results in the Service Layer
 
-### 5.1. Giữ kết quả tùy chọn cho bên gọi
+### 5.1. Keep the Optional Result for the Caller
 
-Nếu bên gọi có quyền quyết định cách xử lý khi không có sách, service có thể tiếp tục trả Optional.
+If the caller is entitled to decide how to handle a missing book, the service can keep returning `Optional`.
 
-### 5.2. Yêu cầu phải có đối tượng
+### 5.2. Require the Object to Exist
 
-Nếu nghiệp vụ chỉ có thể tiếp tục khi sách tồn tại, service có thể chuyển Optional rỗng thành exception có ý nghĩa.
+If business logic can proceed only when the book exists, the service can turn an empty `Optional` into a meaningful exception.
 
 File `BookNotFoundException.java`:
 
@@ -251,14 +251,14 @@ package com.example.library;
 public class BookNotFoundException extends RuntimeException {
 
     public BookNotFoundException(Long id) {
-        super("Không tìm thấy sách: " + id);
+        super("Book not found: " + id);
     }
 }
 ~~~
 
-Exception này không tự quyết định giao thức trả lời cho HTTP, dòng lệnh hoặc một tác vụ nền. Tầng tiếp nhận exception sẽ ánh xạ theo ngữ cảnh ứng dụng.
+This exception does not decide the response protocol for HTTP, CLI, or a background job. The layer receiving the exception maps it according to the application context.
 
-### 5.3. Service minh họa
+### 5.3. Illustrative Service
 
 File `BookLookupService.java`:
 
@@ -306,80 +306,80 @@ public class BookLookupService {
     private static void requireId(Long id) {
         if (id == null) {
             throw new IllegalArgumentException(
-                "ID không được null"
+                "ID must not be null"
             );
         }
     }
 }
 ~~~
 
-Ba method thể hiện ba hợp đồng nghiệp vụ khác nhau:
+The three methods express three different business contracts:
 
-| Method | Khi có sách phù hợp | Khi không có kết quả phù hợp |
+| Method | When a matching book exists | When no matching result exists |
 | --- | --- | --- |
-| `findView` | Trả Optional chứa DTO. | Trả Optional rỗng. |
-| `requireView` | Trả DTO trực tiếp. | Ném BookNotFoundException. |
-| `findActiveView` | Trả DTO nếu sách đang active. | Trả Optional rỗng nếu không có sách hoặc sách không active. |
+| `findView` | Returns an `Optional` containing the DTO. | Returns an empty `Optional`. |
+| `requireView` | Returns the DTO directly. | Throws `BookNotFoundException`. |
+| `findActiveView` | Returns the DTO if the book is active. | Returns an empty `Optional` if the book is missing or inactive. |
 
-Trong cả ba trường hợp, lỗi truy cập dữ liệu không bị service này chuyển thành “không tìm thấy”.
+In all three cases, data-access failures are not turned into "not found" by this service.
 
-### Optional rỗng có thể do một bước xử lý sau truy vấn
+### An Empty Optional Can Come from a Post-Query Step
 
-Ở `findActiveView`, Optional rỗng không còn mang duy nhất ý nghĩa “repository không tìm thấy ID”. Nó cũng có thể do `filter` loại một sách tồn tại nhưng không active.
+In `findActiveView`, an empty `Optional` no longer carries only the meaning "the repository did not find the ID." It can also happen because `filter` excluded a book that exists but is inactive.
 
-Vì vậy, cần đọc hợp đồng của chính method service, không áp nghĩa của `findById` trực tiếp lên mọi chuỗi xử lý Optional.
+Therefore, read the contract of the service method itself rather than applying the meaning of `findById` directly to every `Optional` processing chain.
 
-Nếu nghiệp vụ cần phân biệt “không tồn tại” với “đã ngừng hoạt động”, hãy đọc đối tượng rồi phân loại rõ hai tình huống. Nếu muốn gộp chúng, việc trả kết quả rỗng phải là quyết định có chủ đích.
+If business logic needs to distinguish "does not exist" from "deactivated," read the object and classify the two situations explicitly. If you want to combine them, returning an empty result should be an intentional decision.
 
-## 6. Dùng các thao tác Optional đúng mục đích
+## 6. Using Optional Operations for Their Intended Purpose
 
-### 6.1. map để chuyển đổi kết quả có mặt
+### 6.1. `map` to Transform a Present Result
 
 ~~~java
 Optional<BookView> view = repository.findById(bookId)
     .map(BookView::from);
 ~~~
 
-Nếu có entity, hàm chuyển đổi được gọi. Nếu Optional ban đầu rỗng, kết quả vẫn rỗng và hàm chuyển đổi không được gọi.
+If an entity is present, the mapper function is called. If the initial `Optional` is empty, the result stays empty and the mapper function is not called.
 
-Không cần viết một nhánh `if` rồi tự tạo `Optional.of(...)` chỉ để chuyển đổi kiểu kết quả.
+There is no need to write an `if` branch and manually construct `Optional.of(...)` just to convert the result type.
 
-Một chi tiết cần nhớ: nếu hàm được truyền vào `map` trả `null`, Optional kết quả sẽ rỗng. Nếu việc chuyển đổi bắt buộc phải thành công khi có entity, tránh để hàm chuyển đổi âm thầm trả null làm mất dấu nguyên nhân.
+One detail to remember: if the function passed to `map` returns `null`, the resulting `Optional` becomes empty. If conversion must succeed whenever an entity is present, avoid letting the mapper silently return `null` and hide the cause.
 
-### 6.2. orElseThrow khi nghiệp vụ yêu cầu tồn tại
+### 6.2. `orElseThrow` When Business Logic Requires Existence
 
 ~~~java
 Book book = repository.findById(bookId)
     .orElseThrow(() -> new BookNotFoundException(bookId));
 ~~~
 
-Supplier tạo exception được gọi khi Optional rỗng. Dùng exception theo ý nghĩa nghiệp vụ giúp bên gọi hiểu tình huống rõ hơn một lỗi `NoSuchElementException` chung chung.
+The exception supplier is called when the `Optional` is empty. Using a domain-meaningful exception helps the caller understand the situation better than a generic `NoSuchElementException`.
 
-Việc ném exception ở đây là quyết định của service, không phải bằng chứng rằng repository đã gặp lỗi truy vấn.
+Throwing an exception here is a service decision, not evidence that the repository encountered a query error.
 
-### 6.3. orElse và orElseGet có thời điểm tính fallback khác nhau
+### 6.3. `orElse` and `orElseGet` Evaluate the Fallback at Different Times
 
-So sánh:
+Compare:
 
 ~~~java
 Book value = result.orElse(loadFallbackBook());
 ~~~
 
-với:
+with:
 
 ~~~java
 Book value = result.orElseGet(() -> loadFallbackBook());
 ~~~
 
-`result` là Optional đã có, còn `loadFallbackBook` đại diện cho hàm cung cấp giá trị dự phòng trong ứng dụng.
+`result` is an existing `Optional`, and `loadFallbackBook` represents an application function providing a fallback value.
 
-Ở cách thứ nhất, biểu thức đối số được tính trước khi gọi `orElse`, kể cả khi Optional đang có entity. Ở cách thứ hai, supplier chỉ được gọi khi Optional rỗng.
+In the first form, the argument expression is evaluated before calling `orElse`, even when `Optional` already contains an entity. In the second form, the supplier is invoked only when `Optional` is empty.
 
-Nếu fallback chỉ là một giá trị đơn giản đã có sẵn, khác biệt thường không đáng kể. Nếu fallback truy vấn dữ liệu, ghi log nghiệp vụ hoặc tạo đối tượng có tác động phụ, sự khác biệt có thể quan sát được.
+If the fallback is just a simple pre-existing value, the difference is usually negligible. If the fallback queries data, writes business logs, or constructs objects with side effects, the difference is observable.
 
-Không tự dùng fallback để tạo rồi lưu một entity mới nếu nghiệp vụ chỉ yêu cầu đọc. Việc “không tìm thấy thì tạo” là một nghiệp vụ ghi riêng, cần quyết định về định danh, ràng buộc duy nhất và cạnh tranh đồng thời.
+Do not use a fallback to automatically create and save a new entity when the business operation only calls for a read. "Create if not found" is a separate write operation that requires decisions on identity, uniqueness constraints, and concurrent races.
 
-### 6.4. ifPresent khi chỉ cần thực hiện nhánh có dữ liệu
+### 6.4. `ifPresent` When You Only Need to Act on Present Data
 
 ~~~java
 repository.findById(bookId)
@@ -388,23 +388,23 @@ repository.findById(bookId)
     );
 ~~~
 
-Cách này phù hợp khi không có dữ liệu thì không cần thực hiện hành động. Nó không phù hợp nếu bên gọi bắt buộc phải nhận được một kết quả hoặc một thông báo vắng mặt rõ ràng.
+This works well when no action is needed if data is absent. It is not suitable if the caller must receive a result or an explicit absence notification.
 
-### 6.5. Tránh get không có chính sách xử lý vắng mặt
+### 6.5. Avoid `get()` Without an Absence-Handling Policy
 
 ~~~java
 Book book = repository.findById(bookId).get();
 ~~~
 
-Nếu không tìm thấy, lời gọi này ném `NoSuchElementException`. Lỗi đó không giải thích rõ yêu cầu nghiệp vụ nào đã bị vi phạm.
+If not found, this call throws `NoSuchElementException`. That error does not clearly explain which business requirement was violated.
 
-Thường có thể dùng `map`, `orElseThrow` hoặc xử lý nhánh rỗng rõ ràng. Không cần gọi `isPresent()` rồi `get()` ở mọi nơi chỉ vì đó là cách làm quen thuộc đầu tiên.
+You can usually use `map`, `orElseThrow`, or handle the empty branch explicitly. Do not call `isPresent()` followed by `get()` everywhere just because it is the first pattern you learned.
 
-## 7. Những mẫu xử lý làm sai ý nghĩa hợp đồng
+## 7. Handling Patterns That Distort the Contract Meaning
 
-### 7.1. Bắt mọi exception rồi trả Optional rỗng
+### 7.1. Catching Every Exception and Returning an Empty Optional
 
-Đây là một mẫu không phù hợp:
+This is an inappropriate pattern:
 
 ~~~java
 public Optional<Book> find(Long id) {
@@ -416,54 +416,54 @@ public Optional<Book> find(Long id) {
 }
 ~~~
 
-Mẫu này làm các tình huống khác nhau trở nên không thể phân biệt:
+This pattern makes very different situations indistinguishable:
 
-- Không có sách.
-- Cơ sở dữ liệu không truy cập được.
-- ID null.
-- Mapping hoặc cấu hình có vấn đề.
+- No book exists.
+- The database is unreachable.
+- The ID is null.
+- Mapping or configuration has an error.
 
-Nếu tầng API dựa vào Optional rỗng để trả thông báo “không tìm thấy”, một lần mất kết nối có thể bị báo sai thành dữ liệu không tồn tại.
+If the API layer relies on an empty `Optional` to return a "not found" message, a lost connection can be misreported as nonexistent data.
 
-Chỉ chuyển đổi exception khi ứng dụng có lý do và quy tắc rõ ràng. Nếu cần đóng gói lỗi hạ tầng thành một exception khác, vẫn phải giữ ý nghĩa lỗi và nguyên nhân liên quan.
+Only translate exceptions when the application has a clear reason and rule. If an infrastructure error must be wrapped into another exception, preserve the error semantics and underlying cause.
 
-### 7.2. Trả null thay cho Optional
+### 7.2. Returning `null` Instead of `Optional`
 
-Không viết một wrapper trả `null` trong nhánh vắng mặt khi chữ ký đã là `Optional<Book>`. Bên gọi sẽ phải kiểm tra cả null lẫn Optional rỗng, làm mất lợi ích của hợp đồng.
+Do not write a wrapper that returns `null` in the absent branch when the signature is already `Optional<Book>`. Callers would have to check both `null` and an empty `Optional`, defeating the purpose of the contract.
 
-Tương tự, khi tự viết implementation hoặc stub:
+Similarly, when writing your own implementation or stub:
 
-- `Optional.of(value)` yêu cầu value không-null.
-- `Optional.ofNullable(value)` chuyển một giá trị có thể null sang Optional.
-- `Optional.empty()` biểu diễn vắng mặt trực tiếp.
+- `Optional.of(value)` requires a non-null `value`.
+- `Optional.ofNullable(value)` converts a possibly null value into an `Optional`.
+- `Optional.empty()` represents absence directly.
 
-Không cần bọc kết quả `repository.findById(id)` bằng `Optional.ofNullable`. Repository đã trả một Optional; bọc thêm sẽ tạo cấu trúc lồng không cần thiết và có thể che một implementation vi phạm hợp đồng.
+There is no need to wrap the result of `repository.findById(id)` with `Optional.ofNullable`. The repository already returns an `Optional`; wrapping it again creates unnecessary nesting and can mask a contract-violating implementation.
 
-### 7.3. Chuyển về null quá sớm
+### 7.3. Converting Back to `null` Too Early
 
 ~~~java
 Book book = repository.findById(bookId).orElse(null);
 ~~~
 
-Cách này có thể cần khi tích hợp một API cũ yêu cầu null, nhưng nếu dùng khắp service thì ứng dụng lại phải quản lý các nhánh null mà hợp đồng Optional đã diễn đạt rõ.
+This may be needed when integrating with a legacy API that requires `null`, but using it throughout a service forces the application back into managing null branches that the `Optional` contract already expressed clearly.
 
-Nên giữ ý nghĩa có/không có kết quả đến đúng tầng quyết định hành vi.
+Keep the presence/absence semantics intact up to the layer that decides behavior.
 
-### 7.4. So sánh Optional bằng danh tính đối tượng
+### 7.4. Comparing `Optional` by Object Identity
 
-Không dùng:
+Do not use:
 
 ~~~java
 result == Optional.empty()
 ~~~
 
-để kiểm tra vắng mặt. Hãy dùng `isEmpty()` hoặc `isPresent()`.
+to check absence. Use `isEmpty()` or `isPresent()`.
 
-Mục tiêu là kiểm tra trạng thái kết quả, không phải danh tính của một đối tượng Optional cụ thể.
+The goal is to check the state of the result, not the identity of a specific `Optional` object.
 
-## 8. Có cần gọi existsById trước findById không?
+## 8. Should You Call `existsById` Before `findById`?
 
-Một mẫu thường gặp:
+A common pattern:
 
 ~~~java
 if (!repository.existsById(bookId)) {
@@ -473,32 +473,32 @@ if (!repository.existsById(bookId)) {
 return repository.findById(bookId);
 ~~~
 
-Nếu mục tiêu cuối cùng là lấy entity, `findById` đã biểu diễn được cả hai kết quả có và không có. Kiểm tra tồn tại trước thường tạo thêm một lời gọi repository mà không loại bỏ nhu cầu xử lý Optional.
+If the ultimate goal is to retrieve the entity, `findById` already expresses both presence and absence. Checking existence beforehand usually adds an extra repository call without removing the need to handle `Optional`.
 
-Hơn nữa, kết quả tồn tại có thể thay đổi giữa hai lời gọi:
+Furthermore, existence can change between the two calls:
 
 ~~~text
-T1: existsById trả true
-T2: một thao tác khác xóa đối tượng
-T3: findById trả Optional.empty
+T1: existsById returns true
+T2: another operation deletes the object
+T3: findById returns Optional.empty
 ~~~
 
-Kiểm tra trước không phải một cơ chế khóa hay một bảo đảm entity vẫn còn tồn tại lúc đọc.
+Checking beforehand is neither a locking mechanism nor a guarantee that the entity still exists at read time.
 
-Phân biệt hai nhu cầu:
+Distinguish two needs:
 
-| Nhu cầu | Hợp đồng trực tiếp |
+| Need | Direct contract |
 | --- | --- |
-| Chỉ cần biết có tồn tại hay không. | `existsById`. |
-| Cần nội dung entity nếu tồn tại. | `findById` và xử lý Optional. |
+| Only need to know whether it exists. | `existsById`. |
+| Need the entity contents if it exists. | `findById` and handle `Optional`. |
 
-Cách truy cập dữ liệu và số câu lệnh thực tế phụ thuộc module, cache và transaction. Không cần khẳng định mỗi lời gọi luôn tương ứng đúng một câu SQL để nhận ra mẫu kiểm tra trước có thể thừa.
+Actual data access and statement count depend on the module, caching, and transactions. You do not have to claim every call always maps to exactly one SQL statement to recognize that the pre-check pattern can be redundant.
 
-## 9. findById là method tìm theo định danh, không chỉ là một tên query bất kỳ
+## 9. `findById` Is an Identifier Lookup Method, Not Just Any Query Name
 
-Trong Spring Data, các method CRUD được dành sẵn như `findById` hướng tới thuộc tính định danh của domain.
+In Spring Data, reserved CRUD methods such as `findById` target the domain's identifier property.
 
-Giả sử một domain JPA có cấu trúc minh họa:
+Suppose a JPA domain has the illustrative structure:
 
 ~~~java
 @Entity
@@ -511,125 +511,125 @@ class Customer {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `pk` là định danh JPA.
-- `id` chỉ là một thuộc tính thông thường có tên id.
+- `pk` is the JPA identifier.
+- `id` is merely a regular property named `id`.
 
-Với repository CRUD quản lý `Customer` có ID kiểu `Long`, method kế thừa `findById` hướng tới định danh `pk`, không tự chuyển sang trường thông thường `id` chỉ vì trùng tên.
+With a CRUD repository managing `Customer` with ID type `Long`, the inherited `findById` method targets the identifier `pk`; it does not automatically switch to the regular field `id` just because of the name match.
 
-Nếu muốn derived query tìm theo thuộc tính thông thường tên `id`, có thể dùng một tên có phần mô tả để tránh đụng method dành sẵn, chẳng hạn:
+If you want a derived query searching by the regular property named `id`, you can use a descriptive name to avoid colliding with the reserved method, such as:
 
 ~~~java
 Optional<Customer> findCustomerById(Long id);
 ~~~
 
-Ví dụ này cần domain và module hỗ trợ truy vấn tương ứng. Nếu thuộc tính thông thường không duy nhất nhưng method trả một kết quả tùy chọn duy nhất, nhiều kết quả khớp có thể dẫn đến lỗi kích thước kết quả, không phải Optional rỗng.
+This example requires domain and module support for the corresponding query. If the regular property is not unique while the method returns a single optional result, multiple matching rows can cause a result-size error rather than an empty `Optional`.
 
-Điểm cần nhớ là phải phân biệt **định danh của domain** với **tên thuộc tính trong một derived query**. Điều này giúp tránh đọc nhầm dữ liệu khi domain có cách đặt tên đặc biệt.
+The key takeaway is to distinguish **the domain identifier** from **a property name in a derived query**. This prevents reading the wrong data when a domain uses special naming.
 
-## 10. Giới hạn của kết luận “đã tìm thấy” hoặc “không tìm thấy”
+## 10. Limits of a "Found" or "Not Found" Conclusion
 
-### 10.1. Kết quả gắn với ngữ cảnh đọc
+### 10.1. Results Are Tied to the Read Context
 
-Kết quả tìm theo ID phụ thuộc nguồn dữ liệu, transaction và các quy tắc truy cập mà ứng dụng thực sự sử dụng.
+Lookup-by-ID results depend on the data source, transaction, and access rules the application actually uses.
 
-Một số ứng dụng có tenant, filter hoặc cơ chế loại trừ dữ liệu đã xóa mềm. Khi những cơ chế đó được áp dụng, một ID có thể không có kết quả trong ngữ cảnh hiện tại dù dữ liệu vật lý vẫn còn ở nơi khác hoặc ở một phạm vi khác.
+Some applications use multi-tenancy, filters, or soft-delete exclusion mechanisms. When those mechanisms are active, an ID may return no result in the current context even though physical data still exists elsewhere or in another scope.
 
-Commons không tự kích hoạt những cơ chế này. Điều cần tránh là nâng kết quả một lần đọc thành khẳng định tuyệt đối về toàn bộ dữ liệu ở mọi ngữ cảnh.
+Commons does not automatically enable these mechanisms. What to avoid is elevating a single read result into an absolute claim about all data in every context.
 
-### 10.2. Tìm thấy rồi không có nghĩa thao tác tiếp theo luôn thành công
+### 10.2. Being Found Does Not Mean the Next Operation Will Always Succeed
 
-Sau khi `findById` trả entity, một tiến trình khác có thể cập nhật hoặc xóa dữ liệu trước thao tác tiếp theo.
+After `findById` returns an entity, another process can update or delete the data before the next operation.
 
-Nếu nghiệp vụ cần phát hiện xung đột cập nhật hoặc bảo vệ một chuỗi thao tác, cần đánh giá transaction, optimistic locking hoặc cơ chế khóa phù hợp với module. Optional không mang vai trò khóa dữ liệu.
+If business logic needs to detect update conflicts or protect a sequence of operations, evaluate transactions, optimistic locking, or locking mechanisms suited to the module. `Optional` does not play the role of a data lock.
 
-Chỉ thêm một annotation transaction cũng không tạo cùng một bảo đảm nhất quán cho mọi mức isolation, mọi module và mọi kho dữ liệu.
+Merely adding a transaction annotation also does not provide the same consistency guarantee across all isolation levels, modules, and data stores.
 
-### 10.3. JPA có thể trả entity từ persistence context
+### 10.3. JPA May Return an Entity from the Persistence Context
 
-Với JPA, tìm theo ID có thể trả một entity đã được quản lý trong persistence context. Không nên mặc định mọi lời gọi `findById` đều phát sinh một câu SELECT mới.
+With JPA, looking up by ID may return an entity already managed in the persistence context. Do not assume every `findById` call issues a fresh SELECT statement.
 
-Nếu đang kiểm chứng tác động từ bên ngoài hoặc hành vi đọc lại, phải hiểu ranh giới persistence context và transaction đang có. Nhìn thấy cùng một giá trị trong hai lần gọi chưa đủ để kết luận đã thực hiện hai vòng đọc độc lập từ cơ sở dữ liệu.
+If you are verifying external effects or re-read behavior, you must understand the active persistence context and transaction boundaries. Seeing the same value across two calls is not enough to conclude two independent database reads occurred.
 
-### 10.4. Có entity không có nghĩa mọi quan hệ đã được tải
+### 10.4. Having an Entity Does Not Mean Every Association Is Loaded
 
-Optional chứa một entity không làm toàn bộ đồ thị quan hệ của entity trở thành dữ liệu đã khởi tạo.
+An `Optional` containing an entity does not make the entity's entire relationship graph initialized data.
 
-Trong ví dụ, DTO chỉ dùng ID và tiêu đề đơn giản. Nếu mapping DTO cần truy cập quan hệ lazy trong JPA, cần thiết kế nơi chuyển đổi và chiến lược tải dữ liệu phù hợp. Optional không tự giải quyết vấn đề tải quan hệ ngoài persistence context.
+In the example, the DTO uses only the simple ID and title. If DTO mapping needs to access lazy associations in JPA, design the conversion point and data-loading strategy appropriately. `Optional` does not solve loading associations outside a persistence context.
 
-## 11. Phân biệt với getReferenceById và truy vấn nhiều ID
+## 11. Distinguishing from `getReferenceById` and Multi-ID Queries
 
-### 11.1. getReferenceById là API chuyên biệt của JPA
+### 11.1. `getReferenceById` Is a JPA-Specific API
 
-`JpaRepository.getReferenceById` có thể trả một reference và trì hoãn việc kiểm tra hay tải dữ liệu đến lúc reference được sử dụng. Chi tiết có thể phụ thuộc provider và ngữ cảnh.
+`JpaRepository.getReferenceById` can return a reference and defer existence checking or data loading until the reference is used. Details can depend on the provider and context.
 
-API này không trả Optional và không thay thế `findById` khi mục tiêu là nhận ngay một kết quả có/không có theo hợp đồng đang học. Việc có một reference chưa tự chứng minh entity thực sự tồn tại; lỗi liên quan đến entity không tồn tại có thể xuất hiện khi reference được truy cập.
+This API does not return `Optional` and does not replace `findById` when the goal is to immediately receive a presence/absence result under the contract studied here. Having a reference does not prove the entity actually exists; errors related to a nonexistent entity can appear when the reference is accessed.
 
-Đây là khác biệt ở cấp module JPA. Không áp tên hoặc hành vi này lên mọi repository của Commons.
+This is a JPA-module-level difference. Do not project this name or behavior onto every Commons repository.
 
-### 11.2. findAllById không trả một Optional cho mỗi ID
+### 11.2. `findAllById` Does Not Return One `Optional` per ID
 
-Nếu cần đọc nhiều đối tượng, `findAllById` là một hợp đồng khác. Các ID không tìm thấy có thể không tạo phần tử trong tập kết quả; không nên kỳ vọng một danh sách Optional có cùng số lượng và vị trí như đầu vào.
+If you need to read multiple objects, `findAllById` is a different contract. Missing IDs may produce no elements in the result collection; do not expect a list of `Optional` values with the same count and positions as the input.
 
-Thứ tự kết quả cũng không được mặc định trùng thứ tự danh sách ID đầu vào. Nếu nghiệp vụ cần chỉ rõ ID nào bị thiếu, phải đối chiếu kết quả theo định danh.
+Result ordering is also not guaranteed to match the input ID list order. If business logic needs to identify which IDs are missing, match the results by identifier.
 
-Việc `findById` biểu diễn rõ một kết quả tùy chọn không có nghĩa mọi API tìm kiếm khác đều có cùng hình dạng trả về.
+The fact that `findById` explicitly represents an optional result does not mean every other lookup API has the same return shape.
 
-## 12. Chọn chính sách vắng mặt theo nghiệp vụ
+## 12. Choosing an Absence Policy by Business Case
 
-| Ngữ cảnh | Cách xử lý có thể phù hợp |
+| Context | Potentially suitable handling |
 | --- | --- |
-| Tra cứu tùy chọn trong một bước xử lý. | Giữ Optional để bên gọi quyết định. |
-| Mở một tài nguyên bắt buộc tồn tại theo ID. | Service dùng exception rõ nghĩa; tầng HTTP có thể ánh xạ thành 404 nếu đó là hợp đồng API. |
-| Chỉ thực hiện hành động khi có dữ liệu. | Dùng ifPresent hoặc nhánh xử lý tương đương. |
-| Hiển thị một giá trị đơn giản khi thiếu dữ liệu. | map rồi cung cấp fallback có ý nghĩa. |
-| Phân biệt không tồn tại với không đủ điều kiện nghiệp vụ. | Đọc và phân loại rõ, tránh gộp bằng filter nếu cần hai trạng thái riêng. |
-| Lỗi kết nối hoặc mapping. | Giữ và phân loại lỗi hệ thống theo nguyên nhân; không chuyển thành vắng mặt. |
+| Optional lookup within a processing step. | Keep `Optional` so the caller decides. |
+| Opening a resource required to exist by ID. | Service throws a clear exception; HTTP layer can map to 404 if that is the API contract. |
+| Perform an action only when data exists. | Use `ifPresent` or an equivalent branch. |
+| Display a simple value when data is missing. | `map` then provide a meaningful fallback. |
+| Distinguish nonexistence from failing business eligibility. | Read and classify explicitly; avoid collapsing with `filter` if two distinct states are needed. |
+| Connection or mapping error. | Preserve and classify system errors by cause; do not convert into absence. |
 
-Commons không tự trả mã HTTP, tạo thông báo giao diện hoặc quyết định tiếp tục hay dừng một tác vụ nền. Những quyết định đó thuộc hợp đồng ứng dụng xây dựng trên kết quả repository.
+Commons does not automatically return HTTP status codes, generate UI messages, or decide whether to continue or stop a background job. Those decisions belong to the application contract built on top of repository results.
 
-Nếu chọn hành vi mặc định khi thiếu dữ liệu, hãy xác định đó là một giá trị trình bày hay một hành động tạo dữ liệu mới. Hai việc có tác động rất khác nhau.
+If choosing a default behavior when data is missing, clarify whether it is a presentation value or an action that creates new data. Those two have very different impacts.
 
-## 13. Các tình huống tự kiểm chứng
+## 13. Self-Verification Scenarios
 
-Khi thực hành trong một ứng dụng đã cấu hình, có thể đối chiếu các trường hợp sau:
+When practicing in a configured application, you can verify the following cases:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| ID của một sách đã lưu và đang tồn tại. | Repository trả Optional chứa đúng định danh. |
-| ID hợp lệ nhưng không có sách trong ngữ cảnh đọc. | Repository trả Optional rỗng, không phải null. |
-| ID null. | Bị từ chối do vi phạm điều kiện đầu vào, không được xem như “không có sách”. |
-| requireView nhận ID không tồn tại. | Service ném BookNotFoundException do chính sách nghiệp vụ. |
-| findActiveView nhận ID của sách không active. | Optional rỗng do filter dù repository có thể đã tìm thấy entity. |
-| Kho dữ liệu không truy cập được. | Lỗi được giữ lại hoặc chuyển đổi thành lỗi hệ thống có ý nghĩa, không thành Optional rỗng. |
-| Optional đã có giá trị nhưng dùng orElse với một hàm fallback. | Biểu thức fallback vẫn được tính trước lời gọi. |
-| Optional đã có giá trị và dùng orElseGet. | Supplier fallback không được gọi. |
-| Một đối tượng bị xóa giữa existsById và findById. | Lần kiểm tra trước không bảo đảm lần đọc sau còn kết quả. |
+| ID of a book that was saved and currently exists. | Repository returns an `Optional` containing the matching identifier. |
+| Valid ID with no book in the read context. | Repository returns an empty `Optional`, not `null`. |
+| Null ID. | Rejected as an input precondition violation, not treated as "no book found." |
+| `requireView` receives a nonexistent ID. | Service throws `BookNotFoundException` due to business policy. |
+| `findActiveView` receives the ID of an inactive book. | Empty `Optional` due to `filter`, even though the repository may have found the entity. |
+| Data store unreachable. | Error is preserved or translated into a meaningful system error, not an empty `Optional`. |
+| `Optional` already has a value, but `orElse` is used with a fallback function. | The fallback expression is still evaluated before the call. |
+| `Optional` already has a value and `orElseGet` is used. | The fallback supplier is not invoked. |
+| An object is deleted between `existsById` and `findById`. | The prior check does not guarantee the subsequent read still yields a result. |
 
-Bảng này mô tả những hành vi cần kiểm chứng, không thay thế việc xác định module, transaction và dữ liệu đầu vào của một lần thực hành cụ thể.
+This table describes behaviors to verify; it does not replace specifying the module, transactions, and input data for a concrete practice session.
 
-## 14. Bài tập vận dụng
+## 14. Applied Exercises
 
-### Bài tập 1: Thiết kế hai hợp đồng service
+### Exercise 1: Designing Two Service Contracts
 
-Với cùng một `BookRepository`, viết:
+Using the same `BookRepository`, write:
 
-- Một method trả `Optional<BookView>` để bên gọi tự quyết định khi thiếu sách.
-- Một method trả `BookView` và ném exception nghiệp vụ khi thiếu sách.
+- A method returning `Optional<BookView>` so the caller decides when a book is missing.
+- A method returning `BookView` and throwing a business exception when the book is missing.
 
-Giải thích vì sao hai method có thể dùng cùng một `findById` nhưng mang chính sách vắng mặt khác nhau.
+Explain why both methods can use the same `findById` while carrying different absence policies.
 
-### Bài tập 2: Phân loại lỗi
+### Exercise 2: Classifying Errors
 
-Một ứng dụng đang trả thông báo “không tìm thấy sách” trong cả ba trường hợp: ID không tồn tại, ID null và kho dữ liệu mất kết nối.
+An application is returning the message "book not found" in all three cases: nonexistent ID, null ID, and lost data-store connection.
 
-Hãy chỉ ra tầng đang gộp sai các trạng thái, rồi thiết kế cách phân biệt lỗi đầu vào, kết quả vắng mặt và lỗi hệ thống. Không sửa bằng cách chỉ đổi nội dung một exception chung.
+Identify the layer that is conflating states incorrectly, then design a way to distinguish input errors, absent results, and system errors. Do not fix it merely by changing the text of one generic exception.
 
-### Bài tập 3: Đọc đúng định danh
+### Exercise 3: Reading the Right Identifier
 
-Một entity có `@Id Long pk` và một thuộc tính khác tên `id`. Giải thích sự khác nhau giữa method CRUD `findById` và derived query `findCustomerById`.
+An entity has `@Id Long pk` and another property named `id`. Explain the difference between the CRUD method `findById` and the derived query `findCustomerById`.
 
-Xác định thêm điều kiện cần có nếu derived query trả Optional: dữ liệu phù hợp phải có tối đa một kết quả theo hợp đồng query đó.
+Also identify the extra condition needed if the derived query returns `Optional`: matching data must have at most one result under that query contract.
 
-Một cách sử dụng findById đúng luôn làm rõ ba điều: ID có hợp lệ không, lần đọc có hoàn tất bình thường không và sự vắng mặt có ý nghĩa gì trong nghiệp vụ. Optional giúp biểu diễn câu hỏi cuối, còn việc giữ đúng ranh giới giữa đầu vào, kết quả và lỗi là trách nhiệm của mã ứng dụng.
+Proper use of `findById` always clarifies three things: whether the ID is valid, whether the read completed normally, and what absence means in the business domain. `Optional` helps express the last question, while maintaining clean boundaries among inputs, results, and errors is the responsibility of application code.

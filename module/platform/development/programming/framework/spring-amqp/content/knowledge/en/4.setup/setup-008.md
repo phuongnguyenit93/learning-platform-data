@@ -1,45 +1,45 @@
-# Tách cấu hình môi trường và kiểm chứng kết nối ban đầu
+# Separating Environment Configurations and Verifying Initial Connectivity
 
-Một ứng dụng sử dụng **Spring AMQP** có thể chạy ở máy cá nhân, môi trường kiểm thử, staging và production. Các môi trường thường khác nhau về địa chỉ RabbitMQ, cổng, virtual host, thông tin đăng nhập, TLS, quyền truy cập và cách vận hành. Nếu chép một bộ cấu hình cố định vào mã nguồn, ứng dụng có thể kết nối nhầm broker, lộ thông tin bí mật hoặc chỉ phát hiện cấu hình sai sau khi bắt đầu xử lý message thật.
+An application using **Spring AMQP** may run on a personal machine, in testing environments, staging, and production. Environments typically differ in RabbitMQ addresses, ports, virtual hosts, credentials, TLS, access permissions, and operational settings. Copying a single hardcoded configuration into source code can cause an application to connect to the wrong broker, leak secrets, or only fail after real messages start flowing.
 
-Bài học thuộc phần **Khởi tạo** của module **SPRING_AMQP**. Ta sẽ thiết kế cấu hình Spring Boot theo môi trường, khởi chạy RabbitMQ cục bộ và xác minh từng mức kết nối trước khi phát triển các luồng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, acknowledgement, retry, dead-letter, transaction và quan sát hệ thống.
+This lesson belongs to the **Setup** section of the **SPRING_AMQP** module. We will design environment-specific Spring Boot configuration, run RabbitMQ locally, and verify each layer of connectivity before developing flows with `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, acknowledgements, retries, dead-lettering, transactions, and system observability.
 
-## 1. Mục tiêu và nguyên tắc tách cấu hình
+## 1. Objectives and Configuration Separation Principles
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt cấu hình chung, cấu hình theo môi trường và **bí mật** như mật khẩu hoặc tài liệu khóa TLS.
-2. Dùng `application.yml`, `application-local.yml` và `application-prod.yml` theo cơ chế **Spring Profiles**, không hard-code thông tin production.
-3. Kiểm tra kết nối AMQP thật, sau đó xác minh đúng virtual host, quyền, queue và đường định tuyến khi cần.
-4. Phân biệt lỗi kết nối, lỗi xác thực, lỗi phân quyền, lỗi TLS và lỗi route để xử lý đúng nguyên nhân.
+1. Distinguish shared configuration, environment-specific configuration, and **secrets** such as passwords or TLS key material.
+2. Use `application.yml`, `application-local.yml`, and `application-prod.yml` via **Spring Profiles**, without hardcoding production details.
+3. Verify an actual AMQP connection, then verify the proper virtual host, permissions, queues, and routing paths as needed.
+4. Distinguish connection errors, authentication errors, authorization errors, TLS errors, and routing errors to address the right root cause.
 
-Một mô hình phân chia hợp lý:
+A sensible separation model:
 
-| Loại cấu hình | Ví dụ | Nơi đặt phù hợp |
+| Configuration type | Examples | Appropriate location |
 | --- | --- | --- |
-| **Chung cho ứng dụng** | Tên ứng dụng, timeout kết nối, heartbeat mong muốn | `application.yml` |
-| **Phụ thuộc môi trường** | Host, port, virtual host, tên queue riêng cho môi trường | `application-{profile}.yml` hoặc biến môi trường |
-| **Bí mật** | Mật khẩu AMQP, khóa TLS, mật khẩu key store | Secret manager hoặc secret được inject lúc chạy |
-| **Cấu hình vận hành** | TLS, mức concurrency, prefetch, publisher confirms, chính sách retry | Mỗi môi trường, sau khi đánh giá tải và độ tin cậy |
+| **Application-wide** | Application name, connection timeout, requested heartbeat | `application.yml` |
+| **Environment-dependent** | Host, port, virtual host, environment-specific queue names | `application-{profile}.yml` or environment variables |
+| **Secrets** | AMQP password, TLS keys, keystore passwords | Secret manager or secrets injected at runtime |
+| **Operational settings** | TLS, concurrency levels, prefetch, publisher confirms, retry policies | Per environment, after evaluating load and reliability requirements |
 
-**Nguyên tắc quan trọng:** Profile cho biết ứng dụng đang chạy ở môi trường nào; **profile không phải cơ chế bảo vệ mật khẩu**. Bí mật vẫn phải được cấp qua cơ chế quản lý secret phù hợp, kiểm soát quyền truy cập và tránh xuất hiện trong log, Git hoặc container image.
+**Key principle:** Profiles indicate which environment the application is running in; **profiles are not a password-protection mechanism**. Secrets must still be supplied via an appropriate secret management mechanism with controlled access, avoiding exposure in logs, Git, or container images.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Spring Boot"] --> B["application.yml: cấu hình chung"]
-    A --> C{"Profile đang kích hoạt?"}
+    A["Spring Boot Application"] --> B["application.yml: shared configuration"]
+    A --> C{"Active profile?"}
     C -->|local| D["application-local.yml"]
-    C -->|test| E["application-test.yml + broker test"]
+    C -->|test| E["application-test.yml + test broker"]
     C -->|prod| F["application-prod.yml"]
-    D --> G["RabbitMQ local"]
-    E --> H["RabbitMQ test / Testcontainers"]
-    F --> I["Biến môi trường / Secret manager"]
-    I --> J["RabbitMQ production qua TLS"]
+    D --> G["Local RabbitMQ"]
+    E --> H["Test RabbitMQ / Testcontainers"]
+    F --> I["Environment variables / Secret manager"]
+    I --> J["Production RabbitMQ over TLS"]
 ```
 
-## 2. Điều kiện ban đầu của dự án
+## 2. Initial Project Prerequisites
 
-Ví dụ giả định ứng dụng Spring Boot đã có dependency cho Spring AMQP:
+This example assumes the Spring Boot application already includes the Spring AMQP dependency:
 
 ```xml
 <dependency>
@@ -48,7 +48,7 @@ Ví dụ giả định ứng dụng Spring Boot đã có dependency cho Spring A
 </dependency>
 ```
 
-Để sử dụng endpoint kiểm tra sức khỏe RabbitMQ, thêm **Spring Boot Actuator**:
+To use the RabbitMQ health check endpoint, add **Spring Boot Actuator**:
 
 ```xml
 <dependency>
@@ -57,13 +57,13 @@ Ví dụ giả định ứng dụng Spring Boot đã có dependency cho Spring A
 </dependency>
 ```
 
-Nếu dùng Gradle, khai báo các starter tương đương trong `dependencies`. Với dự án Spring Boot, nên để Spring Boot parent/BOM quản lý phiên bản Spring AMQP và RabbitMQ Java client, không tự trộn các phiên bản `spring-rabbit` hay `com.rabbitmq:amqp-client` khi chưa kiểm tra tương thích.
+If using Gradle, declare the equivalent starters in `dependencies`. For Spring Boot projects, let the Spring Boot parent/BOM manage Spring AMQP and RabbitMQ Java client versions rather than mixing `spring-rabbit` or `com.rabbitmq:amqp-client` versions without verifying compatibility.
 
-Spring Boot thường tự cấu hình `ConnectionFactory`, `RabbitTemplate` và hạ tầng listener khi starter, cấu hình và các điều kiện cần thiết có mặt. **Việc ứng dụng khởi động không chứng minh rằng RabbitMQ đã kết nối thành công**: nhiều đường kết nối chỉ được mở khi có listener, khi gửi message hoặc khi health check thực sự truy cập broker.
+Spring Boot typically auto-configures `ConnectionFactory`, `RabbitTemplate`, and listener infrastructure when the starter, configuration, and required conditions are present. **An application starting up does not prove RabbitMQ connected successfully**: many connection paths are only opened when a listener starts, a message is sent, or a health check actually contacts the broker.
 
-## 3. Chuẩn bị RabbitMQ cục bộ để thực hành
+## 3. Preparing Local RabbitMQ for Practice
 
-Nếu có Docker, bạn có thể tạo một broker phục vụ riêng cho bài học bằng một lệnh:
+If you have Docker, you can spin up a dedicated broker for this lesson with a single command:
 
 ```bash
 docker run -d --name spring-amqp-local \
@@ -75,32 +75,32 @@ docker run -d --name spring-amqp-local \
   rabbitmq:management
 ```
 
-Lệnh nhiều dòng dùng dấu `\` dành cho shell kiểu Bash; trên Windows PowerShell, viết các tham số trên **một dòng** hoặc dùng ký tự nối dòng PowerShell. Image `rabbitmq:management` là nhãn tiện thử nghiệm; với CI hoặc production, hãy **pin tag/digest được xác minh** để có thể tái lập môi trường.
+Multi-line commands using `\` are for Bash-style shells; on Windows PowerShell, put the flags on **one line** or use PowerShell's line-continuation character. The `rabbitmq:management` image is a convenient tag for trying things out; for CI or production, **pin a verified tag/digest** so environments are reproducible.
 
-Các cổng thường gặp:
+Commonly used ports:
 
-| Cổng | Vai trò | Dùng trong ví dụ |
+| Port | Role | Used in this example |
 | --- | --- | --- |
-| `5672` | AMQP không TLS; client Spring AMQP kết nối | `localhost:5672` |
-| `5671` | AMQP qua TLS, nếu broker được cấu hình SSL listener | Cấu hình production mẫu |
-| `15672` | Giao diện RabbitMQ Management (HTTP) nếu plugin được bật | `http://localhost:15672` |
+| `5672` | Plain AMQP without TLS; Spring AMQP client connects here | `localhost:5672` |
+| `5671` | AMQP over TLS, if the broker has an SSL listener configured | Sample production config |
+| `15672` | RabbitMQ Management UI (HTTP) if the plugin is enabled | `http://localhost:15672` |
 
-Do ánh xạ cổng chỉ lên `127.0.0.1`, broker mẫu được truy cập từ máy đang chạy Docker. Đây là tài khoản và mật khẩu **dùng thử có thể công khai**, tuyệt đối không tái sử dụng cho staging hoặc production. Nếu ứng dụng chạy **trong container khác**, `localhost` bên trong container đó trỏ tới **chính container ứng dụng**, không phải container RabbitMQ; khi ấy nên đặt chúng trên cùng Docker network và dùng hostname của service RabbitMQ.
+Because ports are bound only to `127.0.0.1`, the sample broker is reachable from the machine running Docker. This username and password are **publicly safe demo credentials**—never reuse them for staging or production. If the application runs **inside another container**, `localhost` inside that container refers to **the application container itself**, not the RabbitMQ container; in that scenario, place both on the same Docker network and use the RabbitMQ service hostname.
 
-Để kiểm tra container:
+To inspect the container:
 
 ```bash
 docker ps --filter name=spring-amqp-local
 docker logs spring-amqp-local
 ```
 
-Sau khi RabbitMQ khởi động và sẵn sàng, truy cập `http://localhost:15672` bằng `app_local` / `local-demo-only`. Xác nhận virtual host `orders_local` đã tồn tại. Giao diện Management giúp quan sát connection, channel, exchange, queue, message `ready` và `unacked` ở những bài sau.
+Once RabbitMQ has started and is ready, visit `http://localhost:15672` with `app_local` / `local-demo-only`. Confirm that the `orders_local` virtual host exists. The Management UI helps inspect connections, channels, exchanges, queues, `ready`, and `unacked` messages in later lessons.
 
-## 4. Tách các file cấu hình Spring Boot
+## 4. Splitting Spring Boot Configuration Files
 
-### 4.1. `application.yml`: phần dùng chung
+### 4.1. `application.yml`: shared baseline
 
-Trong `src/main/resources/application.yml`:
+In `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -116,15 +116,15 @@ management:
       enabled: true
 ```
 
-- `spring.rabbitmq.connection-timeout`: thời gian tối đa chờ kết nối ban đầu đến broker (ở đây là 5 giây), hữu ích khi host sai hoặc mạng không đáp ứng.
-- `spring.rabbitmq.requested-heartbeat`: chu kỳ heartbeat mà client yêu cầu; giá trị cuối cùng được thương lượng theo cơ chế của RabbitMQ. Heartbeat dùng để phát hiện kết nối mất, không bảo đảm message đã xử lý thành công.
-- `management.health.rabbit.enabled`: cho phép contributor kiểm tra RabbitMQ khi Spring Boot Actuator hiện diện và điều kiện auto-configuration phù hợp.
+- `spring.rabbitmq.connection-timeout`: maximum wait time for initial broker connection (here, 5 seconds), helpful when the host is wrong or the network is unresponsive.
+- `spring.rabbitmq.requested-heartbeat`: heartbeat interval requested by the client; the final value is negotiated per RabbitMQ's protocol rules. Heartbeats detect dropped connections and do not guarantee a message was processed successfully.
+- `management.health.rabbit.enabled`: enables the RabbitMQ health contributor when Spring Boot Actuator is present and auto-configuration conditions match.
 
-Đây là **giá trị khởi đầu để thực hành**, không phải một bộ tham số tối ưu cho mọi hệ thống. Điều chỉnh timeout và heartbeat theo mạng, broker và yêu cầu vận hành. Không đặt mật khẩu production vào file chung.
+These are **starting values for practice**, not an optimal parameter set for every system. Tune timeouts and heartbeats according to your network, broker, and operational requirements. Do not place production passwords in the shared file.
 
-### 4.2. `application-local.yml`: broker phát triển
+### 4.2. `application-local.yml`: development broker
 
-Trong `src/main/resources/application-local.yml`:
+In `src/main/resources/application-local.yml`:
 
 ```yaml
 spring:
@@ -142,19 +142,19 @@ management:
       show-details: always
 ```
 
-Giá trị trong file **chỉ khớp broker Docker demo ở mục 3**. Không sao chép mật khẩu mẫu vào hệ thống thật. `show-details: always` giúp xem các contributor health khi học cục bộ; trong production phải kiểm soát quyền truy cập và hạn chế thông tin health được công khai.
+Values in this file **only match the demo Docker broker in section 3**. Never copy sample passwords into real systems. `show-details: always` helps inspect health contributors while learning locally; in production, restrict access and limit exposed health details.
 
-Để chạy ứng dụng với profile local:
+To run the application with the local profile:
 
 ```bash
 java -jar app.jar --spring.profiles.active=local
 ```
 
-Hoặc đặt biến môi trường `SPRING_PROFILES_ACTIVE=local` trong môi trường chạy của ứng dụng. Nếu dùng IDE, cấu hình profile trong Run Configuration. Khi kích hoạt `local`, Spring Boot nạp giá trị chung và các giá trị ghi đè của `application-local.yml`.
+Or set the `SPRING_PROFILES_ACTIVE=local` environment variable in the application's runtime environment. If using an IDE, configure the profile in your Run Configuration. When `local` is active, Spring Boot loads the shared values along with overrides from `application-local.yml`.
 
-### 4.3. `application-prod.yml`: lấy thông tin kết nối từ môi trường
+### 4.3. `application-prod.yml`: reading connection info from the environment
 
-Trong `src/main/resources/application-prod.yml`:
+In `src/main/resources/application-prod.yml`:
 
 ```yaml
 spring:
@@ -172,25 +172,25 @@ management:
       show-details: when-authorized
 ```
 
-Ví dụ các giá trị **minh họa dạng tên**, không phải endpoint hoặc credential thực:
+Illustrative **placeholder-style** environment values, not real endpoints or credentials:
 
 ```text
 SPRING_PROFILES_ACTIVE=prod
 RABBITMQ_ADDRESSES=rmq-1.example.internal:5671,rmq-2.example.internal:5671
-RABBITMQ_USERNAME=<tài khoản production được cấp>
-RABBITMQ_PASSWORD=<secret được inject lúc chạy>
+RABBITMQ_USERNAME=<provisioned production account>
+RABBITMQ_PASSWORD=<secret injected at runtime>
 RABBITMQ_VHOST=orders_prod
 ```
 
-Khi chọn `addresses`, tránh khai báo mâu thuẫn thêm `host`/`port`. Hãy cấu hình đúng hostname, cổng AMQPS và cơ chế trust certificate của môi trường đích; **bật `ssl.enabled` thôi chưa chứng minh mọi chứng thư và hostname đều được xác minh đúng**. Nếu RabbitMQ dùng CA nội bộ hoặc mutual TLS, cần cấu hình trust store/key store và chính sách xác minh phù hợp với phiên bản Spring Boot/RabbitMQ Java client đang chạy.
+When using `addresses`, avoid conflicting `host`/`port` declarations. Configure the proper hostname, AMQPS port, and target environment's certificate trust mechanism; **enabling `ssl.enabled` alone does not prove every certificate and hostname is verified properly**. If RabbitMQ uses an internal CA or mutual TLS, configure the truststore/keystore and verification policy appropriate for your Spring Boot/RabbitMQ Java client version.
 
-Lưu ý: `RABBITMQ_ADDRESSES` chỉ chứa `host:port` trong ví dụ; không nhét `user:password@...` vào URL để tránh rò rỉ thông tin đăng nhập qua log hoặc màn hình quản lý cấu hình. Cơ chế đọc địa chỉ AMQP dạng URI và thứ tự ưu tiên giữa các thuộc tính có thể khác theo phiên bản Boot; kiểm tra tài liệu phiên bản dự án khi sử dụng URI có scheme hoặc credentials.
+Note: `RABBITMQ_ADDRESSES` contains only `host:port` in this example; do not embed `user:password@...` in URLs to avoid leaking credentials in logs or configuration management screens. URI-based AMQP address parsing and property precedence can differ across Boot versions; consult your project version's documentation when using URIs with schemes or credentials.
 
-Không nên gán giá trị mặc định có thể dùng được cho các placeholder production bắt buộc: thiếu `RABBITMQ_PASSWORD`, chẳng hạn, phải được phát hiện rõ ràng thay vì âm thầm dùng mật khẩu local. Khi chạy nhiều instance, các instance thuộc cùng môi trường cần kết nối đúng virtual host và topology đã quy hoạch.
+Do not assign usable default fallbacks to required production placeholders: missing `RABBITMQ_PASSWORD`, for example, should fail visibly rather than silently falling back to a local password. When running multiple instances, all instances in the same environment must connect to the planned virtual host and topology.
 
-### 4.4. `application-test.yml`: kiểm thử tách biệt
+### 4.4. `application-test.yml`: isolated testing
 
-Mục tiêu của profile `test` là **không gửi message sang môi trường local của lập trình viên hoặc production**. Có thể dùng một RabbitMQ test riêng hay RabbitMQ Testcontainers trong integration test:
+The goal of the `test` profile is to **never send messages to a developer's local environment or production**. You can use a dedicated test RabbitMQ instance or RabbitMQ Testcontainers in integration tests:
 
 ```yaml
 # src/test/resources/application-test.yml
@@ -203,77 +203,77 @@ spring:
     virtual-host: ${TEST_RABBIT_VHOST:orders_test}
 ```
 
-Các giá trị mặc định trên là **minh họa một broker test đã được chuẩn bị**, không tự động tạo broker, user hoặc virtual host. Với Testcontainers, host và cổng có thể được gán động bằng `@DynamicPropertySource` hoặc `@ServiceConnection` (nếu phiên bản Spring Boot và dependency test tương ứng hỗ trợ); khi đó tránh hard-code `localhost:5672` vì cổng Docker có thể thay đổi. Cấu hình test nên có vòng đời và dữ liệu riêng, có thể reset an toàn giữa các lần chạy.
+These defaults **illustrate an already-prepared test broker**; they do not automatically create a broker, user, or virtual host. With Testcontainers, host and port can be wired dynamically via `@DynamicPropertySource` or `@ServiceConnection` (if supported by your Spring Boot and test dependency versions); in that case avoid hardcoding `localhost:5672` since Docker ports can change. Test configurations should maintain an isolated lifecycle and data that can be safely reset between runs.
 
-### 4.5. Quy tắc ưu tiên cấu hình
+### 4.5. Configuration precedence rules
 
-Spring Boot gộp thuộc tính từ nhiều property source; biến môi trường, tham số dòng lệnh, file cấu hình và các nguồn khác có **độ ưu tiên khác nhau**. Theo cách sử dụng thông thường, cấu hình profile được kích hoạt có thể ghi đè phần chung, còn biến môi trường hoặc tham số dòng lệnh có thể ghi đè giá trị trong YAML.
+Spring Boot merges properties from multiple property sources; environment variables, command-line arguments, configuration files, and other sources have **different precedence levels**. Under standard behavior, active profile configurations override shared defaults, while environment variables or command-line arguments can override values in YAML files.
 
-Ví dụ: `application-local.yml` đặt `port: 5672`, nhưng biến môi trường `SPRING_RABBITMQ_PORT=5673` được cấp khi chạy có thể khiến ứng dụng kết nối cổng 5673. Vì vậy, khi chẩn đoán, đừng chỉ nhìn nội dung file YAML; hãy xem **effective configuration** từ môi trường chạy thực tế và tìm nguồn ghi đè, nhưng tuyệt đối không in ra mật khẩu hay toàn bộ secret.
+For example, `application-local.yml` sets `port: 5672`, yet an environment variable `SPRING_RABBITMQ_PORT=5673` supplied at runtime can make the application connect to port 5673. Therefore, when diagnosing issues, do not look solely at YAML files; check the **effective configuration** in the actual runtime environment and trace what overrides what, while never printing passwords or full secrets.
 
-## 5. Hiểu các tham số kết nối trước khi kiểm tra
+## 5. Understanding Connection Parameters Before Testing
 
-| Thuộc tính Spring Boot | Câu hỏi cần trả lời | Lỗi điển hình khi sai |
+| Spring Boot property | Question to answer | Typical error when wrong |
 | --- | --- | --- |
-| `spring.rabbitmq.host` / `port` | Ứng dụng có nhìn thấy đúng host và cổng AMQP không? | Connection refused, timeout, DNS failure |
-| `spring.rabbitmq.addresses` | Có cấu hình nhiều địa chỉ broker, và các địa chỉ đều hợp lệ không? | Kết nối thất bại hoặc đi nhầm node |
-| `spring.rabbitmq.username` / `password` | Broker có nhận credentials của ứng dụng không? | `ACCESS_REFUSED`/authentication failure |
-| `spring.rabbitmq.virtual-host` | User có quyền truy cập đúng vhost không? | Vhost không tồn tại hoặc không được phép |
-| `spring.rabbitmq.ssl.enabled` | Broker có TLS listener và client đã cấu hình trust đúng không? | TLS handshake failure hoặc lỗi giao thức |
-| `spring.rabbitmq.connection-timeout` | Khi mất mạng, ứng dụng chờ kết nối bao lâu? | Khởi động/chạy tác vụ bị treo lâu trước khi lỗi |
-| `spring.rabbitmq.requested-heartbeat` | Hai phía phát hiện kết nối chết theo cơ chế nào? | Kết nối rớt mà ứng dụng phát hiện chậm hoặc điều chỉnh không phù hợp |
+| `spring.rabbitmq.host` / `port` | Can the app reach the right AMQP host and port? | Connection refused, timeout, DNS failure |
+| `spring.rabbitmq.addresses` | Are multiple broker addresses configured, and are all valid? | Connection failure or connecting to wrong node |
+| `spring.rabbitmq.username` / `password` | Does the broker accept the app's credentials? | `ACCESS_REFUSED`/authentication failure |
+| `spring.rabbitmq.virtual-host` | Does the user have access to the right vhost? | Vhost does not exist or permission denied |
+| `spring.rabbitmq.ssl.enabled` | Does the broker have a TLS listener and does the client trust it properly? | TLS handshake failure or protocol error |
+| `spring.rabbitmq.connection-timeout` | During network loss, how long does the app wait to connect? | Startup/tasks hang for a long time before failing |
+| `spring.rabbitmq.requested-heartbeat` | How do both sides detect dead connections? | Dropped connections go unnoticed or are tuned poorly |
 
-**Virtual host không phải hostname.** Cùng một RabbitMQ broker có thể có nhiều vhost; chúng chứa các exchange, queue, binding và phân quyền độc lập theo vhost. Kết nối tới host/port thành công nhưng chọn sai vhost vẫn không cho ứng dụng sử dụng topology mong muốn.
+**A virtual host is not a hostname.** A single RabbitMQ broker can host multiple vhosts, each containing independent exchanges, queues, bindings, and permissions. Successfully connecting to a host/port with the wrong vhost still prevents the application from accessing the intended topology.
 
-Đặc biệt, mặc định RabbitMQ thường giới hạn tài khoản `guest` ở kết nối loopback. Một ứng dụng chạy từ container khác hoặc máy khác không nên dựa vào `guest`/`guest`; hãy tạo tài khoản riêng, cấp quyền cần thiết trên đúng virtual host và kiểm tra chính sách truy cập từ vị trí ứng dụng thật.
+Notably, RabbitMQ by default restricts the `guest` account to loopback connections. An application running from another container or host should not rely on `guest`/`guest`; create a dedicated account, grant the required permissions on the right virtual host, and verify access policies from where the application actually runs.
 
-## 6. Kiểm chứng kết nối theo từng tầng
+## 6. Verifying Connectivity Layer by Layer
 
-Kiểm tra một tầng thành công **không đồng nghĩa** tầng tiếp theo đã hoạt động:
+Passing one layer **does not automatically mean** the next layer works:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng resolve được hostname?"] --> B["Kết nối TCP đến đúng cổng?"]
-    B --> C["TLS handshake hợp lệ (nếu dùng TLS)?"]
-    C --> D["AMQP authentication + virtual host thành công?"]
-    D --> E["Mở được connection/channel?"]
-    E --> F["Có quyền thao tác exchange/queue cần thiết?"]
-    F --> G["Publish route tới đúng queue?"]
-    G --> H["Consumer xử lý và ack đúng?"]
+    A["Can the app resolve the hostname?"] --> B["TCP connection to the right port?"]
+    B --> C["Valid TLS handshake (if TLS is used)?"]
+    C --> D["AMQP authentication + virtual host succeeded?"]
+    D --> E["Can open connection/channel?"]
+    E --> F["Has permissions on required exchanges/queues?"]
+    F --> G["Publish routes to the right queue?"]
+    G --> H["Consumer processes and acks properly?"]
 ```
 
-### 6.1. Xác nhận broker đang chạy và đúng cổng
+### 6.1. Confirm the broker is running on the right port
 
-Với broker demo ở mục 3, chạy:
+For the demo broker from section 3, run:
 
 ```bash
 docker ps --filter name=spring-amqp-local
 docker logs spring-amqp-local
 ```
 
-Trên máy chạy Spring Boot, có thể kiểm tra TCP bằng công cụ của hệ điều hành, ví dụ PowerShell:
+On the machine running Spring Boot, you can test TCP connectivity with OS tools, such as PowerShell:
 
 ```powershell
 Test-NetConnection -ComputerName localhost -Port 5672
 ```
 
-Hoặc trên Linux/macOS có `nc`:
+Or on Linux/macOS with `nc`:
 
 ```bash
 nc -vz localhost 5672
 ```
 
-**TCP thành công chỉ nói rằng cổng đang mở**, chưa kiểm tra được protocol AMQP, username, password, vhost, TLS, quyền publish hoặc queue.
+**TCP success only means the port is open**; it does not test the AMQP protocol, username, password, vhost, TLS, publish permissions, or queues.
 
-### 6.2. Dùng Actuator kiểm tra RabbitMQ ở mức ứng dụng
+### 6.2. Using Actuator to check RabbitMQ at the application level
 
-Khi đã thêm `spring-boot-starter-actuator`, chạy profile local rồi truy cập:
+Once `spring-boot-starter-actuator` is added, run with the local profile and query:
 
 ```bash
 curl -i http://localhost:8080/actuator/health
 ```
 
-Nếu ứng dụng chạy cổng HTTP khác, điều chỉnh URL. Spring Boot thường tự cấu hình Rabbit health contributor khi các điều kiện liên quan RabbitMQ được đáp ứng. Với profile local ở trên (`show-details: always`), phản hồi có thể có dạng:
+Adjust the URL if the application runs on a different HTTP port. Spring Boot normally auto-configures the Rabbit health contributor when RabbitMQ conditions are met. With the `local` profile above (`show-details: always`), the response may look like:
 
 ```json
 {
@@ -284,13 +284,13 @@ Nếu ứng dụng chạy cổng HTTP khác, điều chỉnh URL. Spring Boot th
 }
 ```
 
-Đây là **ví dụ rút gọn**; phản hồi thật có thể chứa các contributor khác và metadata khác. Khi RabbitMQ không thể kết nối, contributor tương ứng có thể báo `DOWN` và kéo trạng thái tổng thể xuống, tùy cấu hình. Nếu không thấy thành phần `rabbit`, kiểm tra Actuator có trên classpath, health contributor có được bật, điều kiện auto-configuration và quyền hiển thị chi tiết. Một trường `"status":"UP"` ở cấp root mà không quan sát được contributor `rabbit` không đủ để khẳng định đã kiểm tra RabbitMQ.
+This is a **shortened example**; real responses may include other contributors and metadata. When RabbitMQ cannot connect, the corresponding contributor can report `DOWN` and bring down the overall status, depending on configuration. If the `rabbit` component does not appear, check that Actuator is on the classpath, the health contributor is enabled, auto-configuration conditions are met, and detail visibility is permitted. A root-level `"status":"UP"` without observing the `rabbit` contributor is not enough to confirm RabbitMQ was checked.
 
-Không mở `show-details: always` không hạn chế truy cập trên production. Tùy chính sách vận hành, có thể tách liveness và readiness: lỗi broker tạm thời có thể ảnh hưởng **readiness** nhận traffic, nhưng không nên mặc định khiến tiến trình bị khởi động lại vô hạn. Thiết kế probe phải phù hợp khả năng phục hồi của ứng dụng và hệ điều phối.
+Do not expose `show-details: always` without access restrictions in production. Depending on operational policy, separate liveness and readiness: temporary broker outages may affect **readiness** to receive traffic, but should not by default trigger endless process restarts. Design probes to match the resilience of the application and orchestrator.
 
-### 6.3. Smoke test bằng `RabbitTemplate` để mở channel thật
+### 6.3. Smoke testing with `RabbitTemplate` to open a real channel
 
-Để chứng minh ứng dụng có thể tạo AMQP connection/channel với bộ credentials hiện tại, có thể dùng một đoạn kiểm tra **chỉ trong profile local**:
+To prove the application can establish an AMQP connection/channel with the active credentials, you can add a check scoped **only to the local profile**:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -320,66 +320,66 @@ public class RabbitConnectionSmokeCheck implements ApplicationRunner {
 }
 ```
 
-`RabbitTemplate.execute(...)` mượn channel từ connection factory; nếu broker không truy cập được, authentication hoặc virtual host sai, lời gọi thường ném exception liên quan thay vì trả `true`. Không in password hoặc URI có credentials vào log. Lớp này **fail fast khi chạy local** để giúp phát hiện sai cấu hình; đừng sao chép nguyên xi thành kiểm tra bắt buộc ở production khi broker có thể tạm thời không sẵn sàng và ứng dụng cần cơ chế tự phục hồi.
+`RabbitTemplate.execute(...)` borrows a channel from the connection factory; if the broker is unreachable, or authentication or the virtual host is wrong, the call typically throws an exception rather than returning `true`. Never log passwords or URIs containing credentials. This class **fails fast locally** to catch misconfiguration early; do not copy it verbatim as a mandatory production startup check when the broker might be temporarily unavailable and the application needs self-recovery.
 
-Thử đổi tạm `spring.rabbitmq.port` sang cổng không lắng nghe, username hoặc vhost sang một giá trị sai trong profile local và chạy lại. Quan sát exception và health state; trả về giá trị đúng trước khi làm bài tiếp.
+Try temporarily changing `spring.rabbitmq.port` to an unused port, or setting an invalid username or vhost in the local profile and re-running. Observe the exception and health state, then restore the valid values before moving on.
 
-### 6.4. Xác minh quyền và đường định tuyến bằng message thử nghiệm
+### 6.4. Verifying permissions and routing paths with a test message
 
-Mở được AMQP channel **chưa chứng minh** ứng dụng có quyền khai báo queue, publish vào exchange hoặc consume từ queue. Sau bước kết nối, thực hiện một phép thử trên topology **chỉ dành cho local/test**:
+Opening an AMQP channel **does not yet prove** the application has permission to declare queues, publish to exchanges, or consume from queues. After verifying connectivity, run a topology test **reserved strictly for local/test**:
 
-1. Khai báo một exchange, queue và binding test, chẳng hạn `demo.setup.events`, `demo.setup.queue` và binding key `setup.ping`; làm qua Spring AMQP hoặc RabbitMQ Management trên **vhost `orders_local`**.
-2. Dùng `RabbitTemplate.convertAndSend("demo.setup.events", "setup.ping", "ping-<unique-id>")` để gửi message. Trong code thật, tạo giá trị `unique-id` bằng UUID hoặc định danh duy nhất; không gửi thông tin nhạy cảm.
-3. Dùng một `@RabbitListener` test đọc từ `demo.setup.queue`, ghi log định danh message và xác minh consumer nhận đúng payload.
-4. Quan sát queue depth và `ready`/`unacked` trên Management UI; đảm bảo message được ack khi xử lý thành công theo chế độ listener đã chọn.
-5. Thử một routing key **không** khớp binding để xác nhận khác biệt giữa *đã publish* và *đã route*. Nếu cần quan sát message không route được, cấu hình `mandatory`, publisher returns/callback và publisher confirms phù hợp; `convertAndSend` trả về bình thường **không tự chứng minh** message đã đến queue.
+1. Declare a test exchange, queue, and binding—for example `demo.setup.events`, `demo.setup.queue`, and binding key `setup.ping`—via Spring AMQP or RabbitMQ Management on **vhost `orders_local`**.
+2. Use `RabbitTemplate.convertAndSend("demo.setup.events", "setup.ping", "ping-<unique-id>")` to send a message. In real code, generate `unique-id` via UUID or a unique identifier; never send sensitive data.
+3. Use a test `@RabbitListener` reading from `demo.setup.queue`, log the message identifier, and confirm the consumer receives the exact payload.
+4. Observe queue depth and `ready`/`unacked` on the Management UI; verify the message is acknowledged upon successful processing per the chosen listener mode.
+5. Try a routing key that **does not** match the binding to verify the difference between *published* and *routed*. If you need to detect unroutable messages, configure `mandatory`, publisher returns/callbacks, and publisher confirms appropriately; `convertAndSend` returning normally **does not prove** the message reached a queue.
 
-Để kiểm tra quyền mà không thay đổi topology, có thể xem cấu hình user/vhost trên Management UI hoặc dùng lệnh khai báo *passive* đối với queue đã tồn tại. Tuy nhiên, thao tác passive vẫn cần quyền theo chính sách RabbitMQ và sẽ lỗi nếu queue không tồn tại. Không thực hiện phép thử bằng cách tạo queue hoặc gửi message giả vào exchange/queue nghiệp vụ production nếu chưa có kế hoạch rõ ràng.
+To verify permissions without altering topology, inspect user/vhost settings in the Management UI or use a *passive* declaration for an existing queue. However, passive operations still require permissions per RabbitMQ policy and will error if the queue does not exist. Never run tests by creating queues or injecting fake messages into production business exchanges/queues without an explicit plan.
 
-## 7. Những lỗi thường gặp và cách khoanh vùng
+## 7. Common Errors and How to Isolate Them
 
-| Triệu chứng | Nguyên nhân cần xác minh | Cách xử lý |
+| Symptom | Cause to verify | Resolution |
 | --- | --- | --- |
-| `Connection refused` | Broker chưa chạy, host/port sai hoặc cổng chưa được publish | Kiểm tra `docker ps`, listener AMQP, port mapping và endpoint thực tế |
-| Timeout hoặc `UnknownHostException` | DNS/network, firewall, địa chỉ sai hoặc môi trường container dùng nhầm `localhost` | Kiểm tra hostname từ **nơi chạy ứng dụng**, route mạng và security rules |
-| `ACCESS_REFUSED` khi mở connection | Sai username/password, thiếu quyền trên vhost hoặc vhost không tồn tại | Xem broker log, xác thực lại credentials/vhost và quyền user |
-| TLS handshake/hostname verification lỗi | Dùng `5672` với TLS, `5671` không TLS, CA không tin cậy hoặc certificate không khớp hostname | Kiểm tra TLS listener, trust store, hostname/SAN và cấu hình SSL của client |
-| Actuator chỉ hiển thị `UP` tổng thể | Chưa thấy Rabbit contributor hoặc chi tiết bị ẩn | Kiểm tra Actuator, điều kiện health indicator và cấu hình hiển thị có kiểm soát |
-| Channel mở được, nhưng queue/exchange lỗi `NOT_FOUND` | Resource chưa tồn tại hoặc đang ở vhost khác | Kiểm tra topology và đúng vhost, tạo/binding bằng IaC/RabbitAdmin đã quy hoạch |
-| `PRECONDITION_FAILED` khi khai báo queue | Cùng tên queue nhưng thuộc tính khác (durable/arguments/queue type...) | So sánh cấu hình queue hiện có; xử lý thay đổi topology có kế hoạch |
-| Publish không thấy message trong queue | Routing key không khớp, exchange sai, không có binding hoặc message bị consumer lấy ngay | Kiểm tra binding, confirms/returns và consumer/metrics |
-| Consumer không nhận dù queue có message | Listener chưa khởi động, tên queue sai, consumer bị lỗi, connection rớt hoặc thiếu quyền đọc | Kiểm tra `@RabbitListener`, container logs, active consumer và permission |
+| `Connection refused` | Broker not running, wrong host/port, or port not published | Check `docker ps`, AMQP listeners, port mappings, and actual endpoint |
+| Timeout or `UnknownHostException` | DNS/network, firewall, wrong address, or container mistakenly using `localhost` | Check hostname from **where the app runs**, network routes, and security rules |
+| `ACCESS_REFUSED` when opening connection | Wrong username/password, missing permissions on vhost, or vhost does not exist | Check broker logs, re-verify credentials/vhost and user permissions |
+| TLS handshake / hostname verification error | Using `5672` with TLS, `5671` without TLS, untrusted CA, or certificate hostname mismatch | Check TLS listener, truststore, hostname/SAN, and client SSL settings |
+| Actuator only shows overall `UP` | Rabbit contributor missing or details hidden | Check Actuator, health indicator conditions, and controlled detail exposure settings |
+| Channel opens, yet queue/exchange throws `NOT_FOUND` | Resource does not exist or lives in another vhost | Check topology and exact vhost; provision via planned IaC/RabbitAdmin |
+| `PRECONDITION_FAILED` when declaring queue | Same queue name with different properties (durable/arguments/queue type...) | Compare existing queue configuration; handle topology changes cleanly |
+| Publish leaves no message in queue | Unmatched routing key, wrong exchange, missing binding, or consumer drained it immediately | Check bindings, confirms/returns, and consumers/metrics |
+| Consumer does not receive despite messages in queue | Listener not started, wrong queue name, consumer throwing errors, dropped connection, or missing read permission | Check `@RabbitListener`, container logs, active consumers, and permissions |
 
-Để phân tích, luôn đọc **exception đầu tiên và nguyên nhân gốc (root cause)** cùng broker log. Chẳng hạn, `AmqpConnectException` là lỗi Spring bọc lại; phần `Caused by` thường chứa thông tin cụ thể hơn về lỗi mạng, xác thực hoặc TLS. Không gửi toàn bộ cấu hình hoặc stack trace chứa secret vào công cụ chia sẻ công khai.
+When analyzing, always read **the first exception and root cause** alongside broker logs. For instance, `AmqpConnectException` is a Spring wrapper exception; the `Caused by` chain typically contains more specific details about networking, authentication, or TLS failures. Never paste full configurations or stack traces containing secrets into public channels.
 
-## 8. Những giới hạn của phép kiểm tra kết nối
+## 8. Limitations of Initial Connectivity Checks
 
-Việc kết nối ban đầu thành công là điều kiện cần, **chưa phải** sự bảo đảm giao nhận bất đồng bộ đáng tin cậy.
+Passing initial connectivity checks is a necessary condition, **not** a guarantee of reliable asynchronous messaging.
 
-| Kiểm chứng được | Chưa kiểm chứng được |
+| What is verified | What is NOT yet verified |
 | --- | --- |
-| TCP/TLS tới broker đúng endpoint | Broker sẽ luôn sẵn sàng khi mạng biến động |
-| AMQP login và virtual host hợp lệ | Ứng dụng được quyền với mọi exchange/queue |
-| Mở connection/channel qua `RabbitTemplate` | Message đã được route đến queue |
-| `RabbitHealthIndicator` báo kết nối hoạt động | Consumer đã xử lý và commit dữ liệu nghiệp vụ |
-| Một message test được listener nhận | Ứng dụng có retry, DLQ, idempotency và transaction boundary đúng khi lỗi |
+| TCP/TLS reaches the right broker endpoint | Broker will remain available during network disruptions |
+| AMQP login and virtual host are valid | Application has permissions on every exchange/queue |
+| Connection/channel opens via `RabbitTemplate` | Messages are routed to the target queue |
+| `RabbitHealthIndicator` reports connection active | Consumer processed and committed business data |
+| A test message is received by a listener | Application has proper retries, DLQs, idempotency, and transaction boundaries under failure |
 
-Trong các bài sau, cần kiểm tra riêng **publisher confirms/returns**, **consumer acknowledgement** (`AUTO`/`MANUAL`), **retry và dead-letter exchange/queue**, xử lý lặp message, transaction và metrics. Ví dụ, publisher confirm chỉ xác nhận một mốc broker nhận publish; consumer ack là phản hồi của consumer về delivery; cả hai không thay thế transaction database.
+In subsequent lessons, you must separately verify **publisher confirms/returns**, **consumer acknowledgements** (`AUTO`/`MANUAL`), **retries and dead-letter exchanges/queues**, duplicate message handling, transactions, and metrics. For example, publisher confirms only verify that the broker accepted a publish; consumer acks report delivery completion from the consumer; neither replaces database transactions.
 
-Trên production, cần xây dựng monitoring liên tục cho connection/channel, số consumer, độ sâu queue, message `ready`/`unacked`, số lần redelivery và DLQ. Chỉ kiểm tra kết nối lúc khởi động không phát hiện tất cả lỗi xảy ra sau đó.
+In production, establish continuous monitoring for connections/channels, consumer counts, queue depth, `ready`/`unacked` messages, redelivery rates, and DLQs. Checking connectivity solely at startup does not catch failures that arise later.
 
-## 9. Checklist thực hành và kết quả mong đợi
+## 9. Practice Checklist and Expected Outcomes
 
-Trước khi viết flow RabbitMQ đầu tiên, kiểm tra các mục sau:
+Before building your first RabbitMQ flow, check the following items:
 
-- [ ] Project có `spring-boot-starter-amqp`; nếu dùng `/actuator/health` thì có thêm starter Actuator.
-- [ ] `application.yml` chỉ chứa cấu hình chung; profile `local`, `test` và `prod` được chọn rõ ràng.
-- [ ] Mật khẩu/secret thật được inject qua môi trường hoặc secret manager; không commit vào Git và không ghi vào log.
-- [ ] Broker local chạy ở `localhost:5672`, UI ở `localhost:15672` (hoặc địa chỉ thực tế tương ứng khi chạy trong container).
-- [ ] User có quyền trên đúng virtual host; host, port, vhost và TLS tương ứng môi trường chạy.
-- [ ] `RabbitTemplate.execute(...)` hoặc Rabbit health contributor xác minh được kết nối AMQP thật.
-- [ ] Nếu cần chứng minh publish/consume, đã thử exchange/queue/binding riêng cho local/test, xác nhận routing và ack.
-- [ ] Trong trường hợp cố ý sai port, credentials hoặc vhost, quan sát được lỗi rõ ràng và sau đó khôi phục cấu hình đúng.
-- [ ] Đã định nghĩa health/readiness, logging và monitoring production với mức tiết lộ thông tin phù hợp.
+- [ ] Project includes `spring-boot-starter-amqp`; if using `/actuator/health`, it also includes the Actuator starter.
+- [ ] `application.yml` contains only shared settings; `local`, `test`, and `prod` profiles are clearly separated.
+- [ ] Real passwords/secrets are injected via environment variables or a secret manager; never committed to Git or logged.
+- [ ] Local broker runs on `localhost:5672`, UI on `localhost:15672` (or the corresponding container network address).
+- [ ] User has permissions on the right virtual host; host, port, vhost, and TLS match the runtime environment.
+- [ ] `RabbitTemplate.execute(...)` or the Rabbit health contributor confirms an actual AMQP connection.
+- [ ] If testing publish/consume, a dedicated local/test exchange/queue/binding verified routing and acks.
+- [ ] When intentionally breaking port, credentials, or vhost, clear errors were observed and valid settings were then restored.
+- [ ] Health/readiness, logging, and production monitoring are defined with appropriate information exposure levels.
 
-**Ghi nhớ:** Tách cấu hình theo môi trường để ứng dụng không kết nối nhầm broker; giữ bí mật ngoài mã nguồn; kiểm chứng theo từng tầng **TCP → TLS → AMQP authentication/vhost → channel → quyền → routing → consumer**. Đây là nền móng để tiếp tục triển khai `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding và cơ chế retry, dead-letter, giao dịch, quan sát đáng tin cậy trong Spring AMQP.
+**Key takeaway:** Separate configuration by environment so applications never connect to the wrong broker; keep secrets out of source code; and verify layer by layer: **TCP → TLS → AMQP authentication/vhost → channel → permissions → routing → consumer**. This is the foundation for implementing `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, and reliable retry, dead-letter, transaction, and observability mechanisms in Spring AMQP.

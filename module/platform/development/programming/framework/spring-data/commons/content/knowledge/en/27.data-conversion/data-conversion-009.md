@@ -1,10 +1,10 @@
-# PropertyValueConverter và ngữ cảnh chuyển đổi theo phiên bản
+# PropertyValueConverter and Versioned Conversion Context
 
-## 1. Khi cùng một kiểu Java cần nhiều cách lưu khác nhau
+## 1. When the Same Java Type Needs Multiple Storage Formats
 
-Trong chương **Chuyển đổi dữ liệu** của **SPRING_DATA_COMMONS**, chuyển đổi theo thuộc tính giải quyết một nhu cầu khác với converter theo cặp kiểu: cùng là `String`, nhưng mỗi thuộc tính có thể có hợp đồng lưu trữ riêng.
+In the **Data Conversion** chapter of **SPRING_DATA_COMMONS**, property-level conversion solves a different requirement from type-pair converters: two properties can both be `String`, yet each property can have its own storage contract.
 
-Ví dụ, một đơn hàng có hai thuộc tính:
+For example, an order has two properties:
 
 ```java
 class Order {
@@ -13,201 +13,201 @@ class Order {
 }
 ```
 
-Ứng dụng muốn `deliveryNote` được lưu bằng định dạng có phiên bản để thay đổi cách mã hóa về sau, còn `customerComment` vẫn được lưu như chuỗi thông thường. Nếu đăng ký một converter `String -> String` trên phạm vi quá rộng, cả hai thuộc tính có thể bị ảnh hưởng ngoài ý định.
+The application wants `deliveryNote` stored in a versioned format so the encoding can evolve later, while `customerComment` remains stored as an ordinary string. Registering a `String -> String` converter over too broad a scope could affect both properties unintentionally.
 
-`PropertyValueConverter` cung cấp abstraction cho việc chuyển đổi giá trị gắn với một thuộc tính. Converter nhận thêm context, nhờ đó có thể sử dụng metadata hoặc những khả năng mà module store cung cấp cho lần chuyển đổi đó.
+`PropertyValueConverter` provides an abstraction for value conversion attached to a single property. The converter also receives a context, enabling it to use metadata or capabilities supplied by the store module for that conversion.
 
-Bài học tập trung vào bốn câu hỏi:
+This lesson focuses on four questions:
 
-- Converter theo thuộc tính khác converter theo kiểu ở điểm nào?
-- Context cung cấp điều gì, và giới hạn của nó nằm ở đâu?
-- Phải kiểm tra gì khi API và module Spring Data có phiên bản khác nhau?
-- Làm thế nào đọc dữ liệu cũ, ghi dữ liệu mới mà không nhầm với cơ chế `@Version`?
+- How does a property-level converter differ from a type-level converter?
+- What does the context provide, and where are its limits?
+- What must be checked when Spring Data APIs and modules have different versions?
+- How to read legacy data and write new data without confusing this with `@Version`?
 
-## 2. Phân biệt ba nghĩa của “phiên bản”
+## 2. Distinguishing Three Meanings of "Version"
 
-Trước khi thiết kế converter, cần tách rõ ba khái niệm độc lập.
+Before designing the converter, clearly separate three independent concepts.
 
-| Loại phiên bản | Ví dụ | Tác động đến conversion |
+| Version kind | Example | Impact on conversion |
 | --- | --- | --- |
-| Phiên bản thư viện | Phiên bản Spring Data Commons và module store trong dependency graph | Quyết định API, điểm đăng ký và khả năng tích hợp có sẵn |
-| Phiên bản định dạng dữ liệu | Chuỗi có tiền tố `v1:` hoặc `v2:` | Quyết định cách giải mã giá trị đã lưu |
-| Phiên bản phục vụ optimistic locking | Thuộc tính dùng annotation `@Version` trong module hỗ trợ | Phát hiện xung đột cập nhật theo cơ chế của module |
+| Library version | Spring Data Commons and store module versions in the dependency graph | Determines available APIs, registration points, and integration capabilities |
+| Data format version | Strings prefixed with `v1:` or `v2:` | Determines how a persisted value is decoded |
+| Optimistic locking version | A property annotated with `@Version` in a supporting module | Detects update conflicts according to the module's mechanism |
 
-Context của `PropertyValueConverter` không tự đồng nhất ba loại phiên bản này. Đổi phiên bản thư viện không tự nâng phiên bản dữ liệu. Có một field `@Version` cũng không tự cung cấp giao thức giải mã cho các field khác.
+The context of `PropertyValueConverter` does not equate these three kinds of versions. Upgrading the library version does not automatically upgrade stored data. Having a `@Version` field does not automatically provide a decoding protocol for other fields either.
 
-Một kế hoạch conversion đúng cần xác định riêng: API nào đang chạy, định dạng nào đang tồn tại trong store, và cơ chế kiểm soát cập nhật nào được sử dụng.
+A proper conversion plan must separately identify: which API is running, which data formats exist in the store, and which update control mechanism is used.
 
-## 3. Hợp đồng của `PropertyValueConverter`
+## 3. The `PropertyValueConverter` Contract
 
-Abstraction nằm trong package:
+The abstraction resides in the package:
 
 ```java
 import org.springframework.data.convert.PropertyValueConverter;
 ```
 
-Có thể đọc ý nghĩa ba tham số generic như sau:
+The meaning of the three generic parameters can be read as follows:
 
 ```text
 PropertyValueConverter<D, S, C>
 
-D: kiểu giá trị trong domain
-S: kiểu biểu diễn mà converter trao đổi với tầng mapping của store
-C: kiểu context hợp lệ cho converter
+D: value type in the domain
+S: representation type that the converter exchanges with the store's mapping layer
+C: valid context type for the converter
 ```
 
-Hai thao tác cốt lõi có hướng ngược nhau:
+The two core operations have opposite directions:
 
 ```text
 read  : S -> D
 write : D -> S
 ```
 
-Ví dụ:
+Examples:
 
-| Kiểu domain D | Kiểu lưu trữ S | Ý định |
+| Domain type D | Storage type S | Intent |
 | --- | --- | --- |
-| `String` | `String` | Một thuộc tính dùng định dạng chuỗi riêng |
-| Value object | `String` | Lưu một giá trị nghiệp vụ thành chuỗi |
-| Kiểu domain | Kiểu giá trị đặc thù của store | Tận dụng biểu diễn mà module/driver hỗ trợ |
+| `String` | `String` | One property uses a custom string format |
+| Value object | `String` | Persist a business value as a string |
+| Domain type | Store-specific value type | Leverage a representation supported by the module/driver |
 
-Kiểu `S` không nhất thiết là byte cuối cùng nằm trên đĩa. Sau converter, module store hoặc driver vẫn có thể thực hiện bước binding, serialization hay xử lý biểu diễn riêng.
+Type `S` is not necessarily the final bytes on disk. After the converter, the store module or driver may still perform binding, serialization, or specialized representation handling.
 
-### 3.1. Cùng cặp kiểu nhưng khác phạm vi
+### 3.1. Same Type Pair, Different Scope
 
-Converter theo kiểu thường được tìm dựa vào kiểu nguồn, kiểu đích và hướng chuyển đổi trong cấu hình liên quan. Converter theo thuộc tính được chọn cho một persistent property cụ thể theo cơ chế mà module hỗ trợ.
+A type-level converter is typically matched based on source type, target type, and conversion direction in the relevant configuration. A property-level converter is selected for a specific persistent property via the mechanism supported by the module.
 
-Điểm khác biệt thể hiện rõ khi cả `D` và `S` đều là `String`: phương thức `read` và `write` vẫn có hai vai trò riêng, còn việc thuộc tính nào sử dụng converter là một quyết định cấu hình khác.
+The difference is clear when both `D` and `S` are `String`: the `read` and `write` methods still have two distinct roles, while which property uses the converter is a separate configuration decision.
 
-Không cần biến mọi `String` trong ứng dụng thành một kiểu khác chỉ để một field có biểu diễn đặc biệt.
+You do not need to turn every `String` in the application into a distinct type just so one field can have a special representation.
 
-### 3.2. Converter xử lý giá trị, không thay thế repository
+### 3.2. Converters Process Values, Not Replace Repositories
 
-`PropertyValueConverter` không phải hook mặc định cho toàn bộ nghiệp vụ lưu aggregate. Nó không tự phân trang, không tự tạo index, không tự mở transaction và không thay đổi hợp đồng CRUD của repository.
+`PropertyValueConverter` is not a default hook for all aggregate saving logic. It does not handle pagination, create indexes, open transactions, or alter the repository CRUD contract.
 
-Các abstraction dùng chung của Spring Data giúp tổ chức repository và metadata, nhưng khả năng chuyển đổi thực tế vẫn phụ thuộc module store đang thực hiện mapping.
+Spring Data's shared abstractions help organize repositories and metadata, but actual conversion capabilities still depend on the store module performing the mapping.
 
-## 4. `ValueConversionContext` là gì?
+## 4. What Is `ValueConversionContext`?
 
-Context dùng chung được biểu diễn qua `ValueConversionContext`:
+The shared context is represented through `ValueConversionContext`:
 
 ```java
 import org.springframework.data.convert.ValueConversionContext;
 ```
 
-Một converter không cần API riêng của store có thể dùng dạng:
+A converter that does not require store-specific APIs can use the form:
 
 ```java
 PropertyValueConverter<String, String, ValueConversionContext<?>>
 ```
 
-Context cho phép converter nhận thông tin gắn với lần chuyển đổi. Metadata thuộc tính là điểm quan trọng: converter có thể biết đang xử lý property nào thay vì suy luận từ tên lớp hoặc từ một biến toàn cục.
+The context lets the converter receive information tied to the conversion call. Property metadata is a key point: the converter can know which property it is processing instead of inferring from class names or a global variable.
 
-Ví dụ truy cập tên thuộc tính:
+Example of accessing the property name:
 
 ```java
 String propertyName = context.getProperty().getName();
 ```
 
-Giá trị này hữu ích khi tạo thông báo lỗi có vị trí rõ ràng. Nếu nhiều thuộc tính cùng dùng một converter, lỗi có thể chỉ ra đúng thuộc tính gây vấn đề.
+This value is useful when creating error messages with a clear location. If multiple properties share one converter, the error can point to the exact property causing the issue.
 
-### 4.1. Những khả năng cần kiểm tra theo API và module
+### 4.1. Capabilities to Check by API and Module
 
-Tùy API và implementation, context có thể cung cấp cơ chế ủy quyền đọc/ghi một giá trị khác hoặc truy cập thêm dữ liệu liên quan. Không nên suy ra rằng mọi context đều hỗ trợ đầy đủ cùng một tập thao tác.
+Depending on the API and implementation, the context may provide mechanisms to delegate reading/writing another value or access additional related data. Do not infer that every context supports the exact same set of operations.
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Đọc metadata property | Sử dụng hợp đồng metadata của context |
-| Ủy quyền một conversion khác | Kiểm tra phương thức và implementation mà phiên bản đang dùng hỗ trợ |
-| Đọc giá trị thuộc tính khác | Xác định có được hỗ trợ không, giá trị thuộc tầng nào và khả dụng ở hướng nào |
-| Lấy tenant, người dùng hoặc request hiện tại | Thiết kế nguồn ngữ cảnh rõ ràng; không mặc định context conversion có sẵn thông tin đó |
-| Thay đổi aggregate hoặc transaction | Dùng cơ chế phù hợp ở tầng ứng dụng/mapping; không coi đây là trách nhiệm mặc định của context |
+| Read property metadata | Use the context's metadata contract |
+| Delegate another conversion | Check methods and implementations supported by the active version |
+| Read another property's value | Determine if supported, which layer the value belongs to, and which direction it is available in |
+| Obtain current tenant, user, or request | Design an explicit context source; do not assume conversion context carries this by default |
+| Mutate aggregate or transaction | Use appropriate mechanisms at the application/mapping layer; do not treat this as a default context responsibility |
 
-Một phương thức tồn tại trên interface không đủ để chứng minh implementation của module thực hiện đầy đủ thao tác đó. Cần kiểm tra cả hợp đồng và khả năng thực tế.
+A method existing on an interface is not enough to prove the module's implementation fully performs that operation. Check both the contract and actual capabilities.
 
-### 4.2. Context không phải toàn bộ object graph
+### 4.2. The Context Is Not the Entire Object Graph
 
-Nếu định dạng của `deliveryNote` phụ thuộc vào `schemaVersion` ở field bên cạnh, phải trả lời được các câu hỏi:
+If `deliveryNote`'s format depends on a `schemaVersion` in an adjacent field, you must answer these questions:
 
-- Context có đọc được field đó trên đường ghi và đường đọc không?
-- Giá trị nhận được là giá trị domain hay biểu diễn đang nằm trong store?
-- Property chưa có hoặc bị bỏ khỏi projection thì xử lý thế nào?
-- Có phụ thuộc vào thứ tự materialize các thuộc tính không?
-- Native query hoặc aggregation có đi qua cùng context không?
+- Can the context read that field on both the write path and the read path?
+- Is the retrieved value the domain value or the representation currently sitting in the store?
+- How is it handled if the property is absent or omitted from a projection?
+- Does it depend on property materialization order?
+- Do native queries or aggregations pass through the same context?
 
-Không nên giả định converter được chạy sau khi toàn bộ entity đã hoàn chỉnh. Một lựa chọn đơn giản hơn cho một số bài toán là đặt dấu hiệu phiên bản ngay trong chính giá trị cần giải mã.
+Do not assume the converter runs after the entire entity is fully assembled. A simpler option for some problems is embedding the version marker directly inside the value being decoded.
 
-### 4.3. Tránh ủy quyền trở lại đúng đường chuyển đổi đang chạy
+### 4.3. Avoid Delegating Back into the Currently Executing Conversion Path
 
-Nếu context cho phép delegate, không gọi lại cùng property và cùng phép chuyển đổi một cách vô điều kiện. Điều đó có thể quay lại converter hiện tại và gây đệ quy.
+If the context allows delegation, do not unconditionally call back into the same property and the same conversion. That can route back to the current converter and cause recursion.
 
-Chỉ delegate khi đã hiểu cặp kiểu, đường xử lý và điều kiện dừng. Nếu logic chỉ cần một phép biến đổi chuỗi thuần túy, thực hiện trực tiếp thường dễ kiểm chứng hơn.
+Only delegate when you clearly understand the type pair, processing path, and termination condition. If the logic only requires a pure string transformation, executing it directly is usually easier to verify.
 
-## 5. Kiểm tra tương thích theo phiên bản trước khi cấu hình
+## 5. Checking Version Compatibility Before Configuring
 
-Việc thấy `PropertyValueConverter` trong dependency không chứng minh module store đang sử dụng tính năng đó ở mọi đường đọc/ghi.
+Seeing `PropertyValueConverter` in dependencies does not prove the store module uses that feature on every read/write path.
 
-Cần kiểm tra các lớp tương thích sau:
+Check the following compatibility layers:
 
-| Lớp cần kiểm tra | Câu hỏi cụ thể |
+| Layer to check | Specific question |
 | --- | --- |
-| Dependency graph | Commons và module store có thuộc tập phiên bản tương thích không? |
-| API Commons | Generic, annotation, factory và cơ chế null nào có trong phiên bản đang dùng? |
-| Tích hợp store | Mapper của module có hỗ trợ property conversion không? |
-| Điểm đăng ký | Module dùng annotation, registry, factory hay cấu hình riêng nào? |
-| Context thực tế | Loại context nào được truyền vào, thao tác nào được hỗ trợ? |
-| Đường truy cập dữ liệu | Save, load, query, projection, update và aggregation có hành vi gì? |
+| Dependency graph | Do Commons and the store module belong to a compatible version set? |
+| Commons API | Which generics, annotations, factories, and null mechanisms exist in the active version? |
+| Store integration | Does the module's mapper support property conversion? |
+| Registration point | Which annotation, registry, factory, or custom configuration does the module use? |
+| Runtime context | What context type is passed in, and which operations are supported? |
+| Data access paths | How do save, load, query, projection, update, and aggregation behave? |
 
-Trong một ứng dụng được quản lý dependency bằng Spring Boot hoặc BOM, cần đánh giá tập phiên bản do cơ chế quản lý đó cung cấp. Chỉ nâng riêng Commons để có một API mới có thể dẫn đến lệch API với module còn lại.
+In an application whose dependencies are managed by Spring Boot or a BOM, evaluate the version set provided by that management mechanism. Upgrading Commons alone to get a newer API can cause API mismatches with the remaining modules.
 
-Bài này không gán một mốc phiên bản số cho tất cả store. Khi triển khai, hãy đối chiếu đúng tài liệu/API của tập dependency mà project sử dụng, rồi xác nhận bằng kiểm tra tích hợp trên module đó.
+This lesson does not assign a single numeric version milestone across all stores. When implementing, check the documentation/API of the exact dependency set used by the project, then confirm with integration tests on that module.
 
-### Phân biệt Commons với cơ chế của JPA provider
+### Distinguishing Commons from JPA Provider Mechanisms
 
-Không nên mặc định một annotation conversion của Commons điều khiển việc ghi cột của Spring Data JPA. JPA provider có cơ chế mapping và conversion riêng, chẳng hạn attribute converter của JPA khi phù hợp.
+Do not assume a Commons conversion annotation controls Spring Data JPA column writes. JPA providers have their own mapping and conversion mechanisms, such as JPA attribute converters when appropriate.
 
-Cùng có repository abstraction không có nghĩa các module chia sẻ toàn bộ pipeline persistence. Một ví dụ hoạt động với module tài liệu không tự trở thành công thức cấu hình cho JPA, JDBC hay Redis.
+Sharing repository abstractions does not mean modules share the entire persistence pipeline. An example working with a document module does not automatically become a configuration recipe for JPA, JDBC, or Redis.
 
-## 6. Thiết kế định dạng dữ liệu có phiên bản
+## 6. Designing a Versioned Data Format
 
-Giả sử `deliveryNote` trong domain vẫn là một chuỗi. Ứng dụng có hai định dạng lưu trữ:
+Suppose `deliveryNote` in the domain remains a string. The application has two storage formats:
 
-| Định dạng | Dữ liệu được lưu | Quy tắc đọc |
+| Format | Stored data | Read rule |
 | --- | --- | --- |
-| `v1` | `v1:` cộng nội dung nguyên văn | Bỏ tiền tố để nhận chuỗi domain |
-| `v2` | `v2:` cộng nội dung UTF-8 được Base64 URL encode | Decode phần payload thành chuỗi domain |
+| `v1` | `v1:` plus literal content | Strip prefix to obtain domain string |
+| `v2` | `v2:` plus Base64 URL-encoded UTF-8 content | Decode payload into domain string |
 
-Chính sách chuyển tiếp:
+Transition policy:
 
-- Đọc được cả `v1` và `v2`.
-- Mọi lần ghi mới đều tạo `v2`.
-- Tiền tố không được hỗ trợ phải gây lỗi rõ ràng.
-- Payload `v2` sai định dạng phải bị từ chối.
-- Không tự coi chuỗi không có tiền tố là một định dạng đã biết.
+- Read both `v1` and `v2`.
+- Every new write produces `v2`.
+- Unsupported prefixes must produce a clear error.
+- Malformed `v2` payloads must be rejected.
+- Do not treat unprefixed strings as a known format automatically.
 
-Base64 trong ví dụ là phép biểu diễn dữ liệu để minh họa chuyển đổi, không phải mã hóa bảo mật.
+Base64 in this example is a data representation to illustrate conversion, not security encryption.
 
-### 6.1. Vì sao đặt phiên bản trong chính giá trị?
+### 6.1. Why Embed the Version in the Value Itself?
 
-Converter chỉ cần giá trị đang được đọc để xác định cách giải mã. Nó không phụ thuộc việc context có thể đọc một field `schemaVersion` khác hay không.
+The converter only needs the value being read to determine how to decode it. It does not depend on whether the context can read another `schemaVersion` field.
 
-Đây không phải lựa chọn bắt buộc cho mọi hệ thống. Với cấu trúc tài liệu hoặc schema có metadata riêng, có thể cần một thiết kế khác. Điều quan trọng là nguồn xác định phiên bản phải rõ ràng và khả dụng ở đúng đường đọc.
+This is not mandatory for every system. With document structures or schemas that have dedicated metadata, a different design may be needed. What matters is that the version source is unambiguous and available on the exact read path.
 
-### 6.2. Ví dụ biểu diễn cụ thể
+### 6.2. Concrete Representation Example
 
-Với domain value `hello`:
+For the domain value `hello`:
 
 ```text
-Dữ liệu cũ: v1:hello
-Dữ liệu mới: v2:aGVsbG8
-Domain sau khi đọc: hello
+Legacy data: v1:hello
+New data:    v2:aGVsbG8
+Domain after reading: hello
 ```
 
-Một chuỗi domain bắt đầu bằng `v1:` hoặc `v2:` vẫn chỉ là nội dung của người dùng ở hướng ghi. Converter luôn encode toàn bộ nội dung và thêm tiền tố lưu trữ ở ngoài. Vì vậy nó không nhầm nội dung domain với metadata định dạng khi ghi.
+A domain string starting with `v1:` or `v2:` is still just user content on the write direction. The converter always encodes the full content and prepends the storage prefix on the outside. Thus it does not confuse domain content with format metadata when writing.
 
-## 7. Triển khai converter không phụ thuộc context riêng của store
+## 7. Implementing a Converter Independent of Store-Specific Context
 
-Ví dụ sau dùng `PropertyValueConverter`, metadata từ context và các API JDK. Nó minh họa logic chuyển đổi; việc đăng ký và khả năng gọi converter còn phải được module store hỗ trợ.
+The example below uses `PropertyValueConverter`, metadata from the context, and JDK APIs. It illustrates conversion logic; registration and converter invocation must still be supported by the store module.
 
 ```java
 import java.nio.ByteBuffer;
@@ -280,27 +280,27 @@ public final class VersionedNoteConverter
 }
 ```
 
-### 7.1. Những quyết định trong đoạn code
+### 7.1. Decisions in the Code
 
-**Hướng đọc chấp nhận nhiều phiên bản.** Converter chọn thuật toán theo tiền tố của biểu diễn đã lưu. Nó không chọn theo phiên bản hiện tại của thư viện hoặc theo `@Version`.
+**The read direction accepts multiple versions.** The converter picks the algorithm based on the stored representation's prefix. It does not pick based on the current library version or `@Version`.
 
-**Hướng ghi chỉ tạo một định dạng chuẩn.** Mỗi lần ghi đều sinh `v2`, giúp dữ liệu mới nhất quán. Điều đó không tự backfill các bản ghi chưa được ghi lại.
+**The write direction only produces one canonical format.** Every write generates `v2`, keeping new data consistent. That does not automatically backfill records that have not been rewritten.
 
-**UTF-8 được xác định rõ.** Converter không dùng charset mặc định của hệ điều hành. Decoder được cấu hình để từ chối byte UTF-8 không hợp lệ thay vì âm thầm thay thế ký tự.
+**UTF-8 is specified explicitly.** The converter does not rely on the operating system's default charset. The decoder is configured to reject invalid UTF-8 bytes rather than silently replacing characters.
 
-**Context phục vụ thông tin thuộc tính.** Khi có lỗi, thông báo nêu tên persistent property. Ví dụ không cần truy cập field bên cạnh hoặc ép kiểu context sang một implementation riêng.
+**The context serves property information.** When an error occurs, the message states the persistent property name. The example does not need to access adjacent fields or cast the context to a store-specific implementation.
 
-**Converter không giữ trạng thái theo bản ghi.** Không có field `lastVersion`, `currentEntity` hoặc payload dùng chung. Mỗi lần gọi tự xác định định dạng từ tham số đầu vào.
+**The converter holds no per-record state.** There are no `lastVersion`, `currentEntity`, or shared payload fields. Each invocation determines the format solely from the input parameter.
 
-### 7.2. Giới hạn được chủ động chọn
+### 7.2. Intentionally Chosen Limits
 
-Converter không tự đoán chuỗi không có tiền tố, không bỏ qua payload hỏng và không biến định dạng chưa biết thành chuỗi rỗng. Các quyết định đó giúp lỗi dữ liệu không bị che bằng một giá trị có vẻ hợp lệ.
+The converter does not guess unprefixed strings, does not ignore corrupt payloads, and does not turn unknown formats into empty strings. These decisions prevent data errors from being masked by an apparently valid value.
 
-Nếu hệ thống thực sự có định dạng legacy không có tiền tố, hãy thêm một nhánh có quy tắc nhận diện rõ, cùng thời hạn hỗ trợ và kế hoạch chuyển đổi. Không dùng một nhánh fallback rộng để nuốt mọi lỗi decode.
+If the system genuinely has an unprefixed legacy format, add a branch with clear recognition rules, a support sunset timeline, and a migration plan. Do not use a broad fallback branch to swallow all decoding errors.
 
-## 8. Gắn converter vào đúng thuộc tính
+## 8. Attaching the Converter to the Right Property
 
-Trong module và phiên bản hỗ trợ cơ chế annotation này, ý định gắn converter có thể được biểu diễn bằng `@ValueConverter`:
+In modules and versions supporting this annotation mechanism, the intent to attach a converter can be expressed with `@ValueConverter`:
 
 ```java
 import org.springframework.data.convert.ValueConverter;
@@ -314,228 +314,228 @@ class Order {
 }
 ```
 
-Chỉ `deliveryNote` được chỉ định sử dụng converter. `customerComment` không có chỉ định đó trong ví dụ.
+Only `deliveryNote` is designated to use the converter. `customerComment` has no such designation in the example.
 
-Đoạn code chỉ thể hiện phần mapping liên quan, chưa phải entity hay repository hoàn chỉnh cho một store cụ thể. Cần bổ sung định danh, cách tạo object và cấu hình module theo project thực tế.
+This snippet only shows the relevant mapping part, not a complete entity or repository for a specific store. Identifiers, object instantiation, and module configuration must be added according to the real project.
 
-### 8.1. Annotation không tự tạo hỗ trợ trong module
+### 8.1. Annotations Do Not Create Support in the Module Automatically
 
-Để cấu hình có tác dụng, mapper phải hỗ trợ phát hiện annotation và sử dụng cơ chế property conversions tương ứng. Nếu phiên bản/module không có tích hợp đó, việc code biên dịch không bảo đảm giá trị được chuyển đổi khi lưu.
+For the configuration to take effect, the mapper must support detecting the annotation and using the corresponding property conversions mechanism. If the version/module lacks that integration, compiling code does not guarantee values are converted when saved.
 
-Các thành phần như `PropertyValueConversions` và factory của property converter thuộc phần hạ tầng liên quan. API tạo, kết hợp và đăng ký các thành phần này cần được đối chiếu theo phiên bản/module; không nên áp dụng một đoạn cấu hình bean của store khác chỉ vì tên lớp giống nhau.
+Components such as `PropertyValueConversions` and property converter factories belong to the related infrastructure. APIs to create, compose, and register these components must be verified per version/module; do not apply a bean configuration snippet from another store just because class names match.
 
-### 8.2. Khởi tạo converter và dependency injection
+### 8.2. Converter Instantiation and Dependency Injection
 
-Converter ở ví dụ không có dependency và có thể được tạo bằng constructor không tham số. Điều đó làm giảm yêu cầu đối với cơ chế khởi tạo.
+The converter in the example has no dependencies and can be instantiated via a no-arg constructor. That lowers requirements on the instantiation mechanism.
 
-Nếu converter cần một service, phải kiểm tra factory hoặc điểm cấu hình của module có lấy converter từ container hay không. Chỉ gắn một annotation component lên lớp không đủ để khẳng định mapper sẽ sử dụng đúng instance đã được inject.
+If a converter needs a service, check whether the module's factory or configuration point retrieves converters from the container. Merely placing a component annotation on the class is not enough to assert that the mapper will use the injected instance.
 
-Cũng không nên giả định mỗi lần chuyển đổi có một converter mới. Thiết kế converter dùng chung an toàn: cấu hình bất biến, biến tạm nằm trong phương thức, và không lưu context của lần gọi vào field.
+Do not assume each conversion creates a new converter either. Design converters to be safely shared: immutable configuration, temporary variables scoped to methods, and no per-call context stored in fields.
 
-### 8.3. Không thay thế conversions của module một cách tùy tiện
+### 8.3. Do Not Arbitrarily Replace the Module's Conversions
 
-Nếu module đã cung cấp custom conversions hoặc cấu hình mặc định, việc bổ sung property conversion cần giữ các phần đó theo điểm mở rộng phù hợp. Thay toàn bộ cấu hình có thể làm mất converters hoặc nhận diện kiểu mà store cần.
+If the module already provides custom conversions or default configuration, adding property conversions must preserve those parts via the appropriate extension point. Replacing the entire configuration can lose converters or type recognition needed by the store.
 
-`SimpleTypeHolder`, custom conversions theo kiểu và property conversions có quan hệ trong hạ tầng mapping, nhưng không phải ba tên gọi cho cùng một registry. Thêm một kiểu vào holder không tự gắn converter cho một property. Gắn converter cho một property cũng không có nghĩa phải thay đổi cách xử lý toàn cục của kiểu Java đó.
+`SimpleTypeHolder`, type-level custom conversions, and property conversions are related in the mapping infrastructure, but are not three names for the same registry. Adding a type to the holder does not attach a converter to a property. Attaching a converter to a property does not mean changing global handling of that Java type either.
 
-## 9. `null`, chuỗi rỗng và property không tồn tại
+## 9. `null`, Empty Strings, and Absent Properties
 
-API `PropertyValueConverter` có các hook `readNull` và `writeNull` để biểu diễn xử lý giá trị null. Khi không ghi đè, hợp đồng mặc định của các hook này giữ kết quả null.
+The `PropertyValueConverter` API has `readNull` and `writeNull` hooks to express null handling. When not overridden, the default contract of these hooks preserves null results.
 
-Các phương thức `read` và `write` trong ví dụ được viết cho đầu vào khác null. Không nên gọi trực tiếp chúng với null rồi kết luận đó là hành vi null của toàn bộ hạ tầng mapping.
+The `read` and `write` methods in the example are written for non-null inputs. Do not call them directly with null and conclude that is the null behavior of the entire mapping infrastructure.
 
-### 9.1. Chính sách ví dụ
+### 9.1. Example Policy
 
-| Trạng thái | Ý nghĩa | Chính sách |
+| State | Meaning | Policy |
 | --- | --- | --- |
-| Domain `null` | Không có ghi chú | Giữ null theo null hook và quy tắc của module |
-| Domain `""` | Có chuỗi rỗng | Ghi thành `v2:` |
-| Stored `v1:` | Phiên bản 1 với nội dung rỗng | Đọc thành `""` |
-| Stored `v2:` | Phiên bản 2 với payload rỗng | Đọc thành `""` |
-| Stored chuỗi rỗng không tiền tố | Không theo hợp đồng định dạng | Từ chối |
-| Property không xuất hiện trong dữ liệu | Không có giá trị tại cấu trúc đó | Phụ thuộc quy tắc đọc của module |
+| Domain `null` | No note present | Keep null per null hooks and module rules |
+| Domain `""` | Empty string present | Write as `v2:` |
+| Stored `v1:` | Version 1 with empty content | Read as `""` |
+| Stored `v2:` | Version 2 with empty payload | Read as `""` |
+| Stored unprefixed empty string | Violates format contract | Reject |
+| Property absent from data | No value at that structure | Depends on the module's read rules |
 
-Null và chuỗi rỗng là hai trạng thái khác nhau. Việc store bỏ field null, lưu null tường minh hay áp dụng default value không được quyết định chỉ bởi code converter này.
+Null and empty string are two different states. Whether the store omits null fields, stores explicit nulls, or applies a default value is not decided solely by this converter code.
 
-### 9.2. Missing không mặc định tương đương gọi `readNull`
+### 9.2. Missing Does Not Default to Calling `readNull`
 
-Một projection có thể không lấy thuộc tính. Một document có thể thiếu field. Một row có thể có cột null. Các trường hợp đó không nhất thiết đi qua cùng một nhánh của mapper.
+A projection may omit the property. A document may lack the field. A row may have a null column. Those cases do not necessarily travel through the same mapper branch.
 
-Nếu ứng dụng cần phân biệt missing, null và empty, phải kiểm tra cách module biểu diễn chúng và kiểm tra đúng loại truy vấn/projection đang sử dụng. Không mặc định mọi property thiếu đều làm converter được gọi.
+If the application needs to distinguish missing, null, and empty, check how the module represents them and test the exact query/projection type in use. Do not assume every missing property causes the converter to be invoked.
 
-### 9.3. Sentinel cần được cân nhắc riêng
+### 9.3. Sentinels Require Separate Consideration
 
-Có thể thiết kế `writeNull` thành một giá trị sentinel khi API/module cho phép, nhưng khi đó sentinel trở thành một phần của schema dữ liệu. Cần ngăn xung đột với giá trị hợp lệ và kiểm tra cách query diễn đạt null.
+You can design `writeNull` to return a sentinel value when allowed by the API/module, but then that sentinel becomes part of the data schema. Collisions with valid values must be prevented and how queries express null must be checked.
 
-Ví dụ hiện tại giữ null để tránh thêm một trạng thái dữ liệu không cần thiết.
+The current example preserves null to avoid introducing an unnecessary data state.
 
-## 10. Đọc tương thích không đồng nghĩa truy vấn tương thích
+## 10. Read Compatibility Does Not Mean Query Compatibility
 
-Đây là điểm dễ bỏ sót nhất trong quá trình chuyển phiên bản dữ liệu.
+This is the easiest point to overlook during data version transitions.
 
-Giả sử store có cả hai bản ghi:
+Suppose the store contains both records:
 
 ```text
-Bản ghi A: deliveryNote = v1:hello
-Bản ghi B: deliveryNote = v2:aGVsbG8
+Record A: deliveryNote = v1:hello
+Record B: deliveryNote = v2:aGVsbG8
 ```
 
-Đọc cả hai qua converter đều tạo domain value `hello`. Tuy nhiên, query equality thường so sánh với biểu diễn đang được lưu, chứ không đọc từng bản ghi rồi gọi converter để so sánh ở Java.
+Reading both through the converter yields the domain value `hello`. However, equality queries typically compare against the persisted representation, rather than reading every record and calling the converter in Java to compare.
 
-Nếu đường query của module sử dụng conversion theo hướng ghi, tham số `hello` sẽ thành `v2:aGVsbG8`. Khi đó, bản ghi A có thể không được tìm thấy bằng một phép equality duy nhất.
+If the module's query path uses write-direction conversion, the parameter `hello` becomes `v2:aGVsbG8`. In that case, Record A may not be found by a single equality predicate.
 
-| Khả năng | Có được bảo đảm chỉ nhờ converter đọc cả hai phiên bản? |
+| Capability | Guaranteed solely by a converter that reads both versions? |
 | --- | --- |
-| Đọc bản ghi `v1` thành domain | Có, nếu đường đọc gọi converter và dữ liệu hợp lệ |
-| Đọc bản ghi `v2` thành domain | Có, với cùng điều kiện |
-| Equality query tìm cả `v1` và `v2` | Không |
-| Sort theo thứ tự chuỗi domain | Không |
-| Query theo tiền tố nội dung domain | Không |
-| Index cũ tự chuyển sang định dạng mới | Không |
+| Reading `v1` records to domain | Yes, if the read path calls the converter and data is valid |
+| Reading `v2` records to domain | Yes, under the same condition |
+| Equality query finding both `v1` and `v2` | No |
+| Sorting by domain string order | No |
+| Querying by domain content prefix | No |
+| Old indexes updating automatically to new format | No |
 
-### 10.1. Kiểm tra từng đường truy vấn
+### 10.1. Check Each Query Path
 
-Một phương thức derived query, một query viết tay, một aggregation và một projection có thể có cách mapping giá trị khác nhau. Không suy ra hành vi của tất cả chúng chỉ từ việc `save` và `findById` đã hoạt động.
+A derived query method, a hand-written query, an aggregation, and a projection may each map values differently. Do not infer the behavior of all of them just because `save` and `findById` work.
 
-Với mỗi đường ứng dụng sử dụng, cần biết:
+For each path the application uses, know:
 
-- Tham số query có đi qua property conversion không?
-- Converter được chọn dựa vào property nào?
-- Kết quả trả về có được materialize thành property domain không?
-- Update từng field hoặc thao tác trực tiếp của driver có bỏ qua converter không?
+- Do query parameters go through property conversion?
+- Which property is used to select the converter?
+- Are returned results materialized into domain properties?
+- Do field-level updates or direct driver operations bypass the converter?
 
-### 10.2. Chiến lược chuyển tiếp cho query
+### 10.2. Transition Strategies for Queries
 
-Tùy khả năng của store và yêu cầu ứng dụng, có thể chọn:
+Depending on store capabilities and application requirements, you can choose:
 
-- Backfill dữ liệu cũ để query dùng một biểu diễn thống nhất.
-- Dùng điều kiện truy vấn rõ ràng cho cả biểu diễn cũ và mới trong thời gian chuyển tiếp.
-- Bổ sung trường tìm kiếm có định dạng ổn định nếu hợp đồng ứng dụng cần điều đó.
+- Backfill old data so queries operate on a single uniform representation.
+- Use explicit query conditions for both old and new representations during the transition period.
+- Add a search field with a stable format if the application contract requires it.
 
-Mỗi lựa chọn có tác động đến index và tính tương thích. Việc xây query nhiều biểu diễn phải tính đến cách module xử lý tham số để tránh converter biến đổi lại một chuỗi vốn đã được định dạng sẵn.
+Each option impacts indexes and compatibility. Building multi-representation queries must account for how the module processes parameters to avoid the converter re-transforming an already formatted string.
 
-Với sort và range query, Base64 không bảo toàn thứ tự từ điển của chuỗi domain. Nếu cần các thao tác đó, phải chọn biểu diễn lưu trữ phục vụ được nhu cầu hoặc thiết kế một trường dữ liệu thích hợp.
+For sorting and range queries, Base64 does not preserve the lexicographical order of domain strings. If those operations are needed, choose a storage representation that supports them or design an appropriate field.
 
-## 11. Kế hoạch chuyển dữ liệu từ `v1` sang `v2`
+## 11. Data Migration Plan from `v1` to `v2`
 
-Một lộ trình chuyển tiếp có thể gồm:
+A transition roadmap may include:
 
-1. Triển khai reader hiểu cả `v1` và `v2`.
-2. Bảo đảm các phiên bản ứng dụng còn đang phục vụ có thể đọc định dạng sẽ được ghi.
-3. Chuyển writer sang `v2` tại thời điểm đã bảo đảm tương thích.
-4. Xử lý yêu cầu query trong giai đoạn dữ liệu còn nhiều phiên bản.
-5. Backfill các giá trị `v1` còn tồn tại theo cách an toàn với cập nhật đồng thời.
-6. Xác nhận dữ liệu cũ đã được xử lý trước khi cân nhắc bỏ hỗ trợ đọc `v1`.
+1. Deploy a reader that understands both `v1` and `v2`.
+2. Ensure still-active application versions can read the format that will be written.
+3. Switch the writer to `v2` once compatibility is guaranteed.
+4. Handle query requirements during the period when data has multiple versions.
+5. Backfill remaining `v1` values in a way that is safe under concurrent updates.
+6. Confirm old data has been processed before considering dropping `v1` read support.
 
-Đây là các giai đoạn logic; số lần phát hành phụ thuộc hệ thống. Ví dụ converter trong bài là trạng thái reader đã hỗ trợ cả hai và writer đã chọn `v2`. Nó chưa đủ để tự giải quyết triển khai cuốn chiếu với ứng dụng cũ chỉ hiểu `v1`.
+These are logical phases; the number of releases depends on the system. The converter example in this lesson represents the state where the reader already supports both and the writer chooses `v2`. It is not sufficient on its own for a rolling deployment with an old application version that only understands `v1`.
 
-### 11.1. Đừng ghi đè cập nhật nghiệp vụ trong lúc backfill
+### 11.1. Do Not Overwrite Business Updates During Backfill
 
-Tác vụ chuyển dữ liệu có thể đọc một giá trị cũ, sau đó ghi lại trong lúc người dùng đã sửa ghi chú. Nếu không có điều kiện bảo vệ phù hợp, nó có thể khôi phục nội dung cũ lên bản ghi mới.
+A migration job might read an old value, then write it back while a user has already edited the note. Without proper guard conditions, it can overwrite the newer record with old content.
 
-Cần sử dụng điều kiện cập nhật hoặc cơ chế concurrency của store theo thiết kế. Nếu dùng `@Version`, phải hiểu đường cập nhật đang chạy có thực thi kiểm tra version của module hay không; thao tác driver trực tiếp có thể có hợp đồng khác với repository save.
+Use conditional updates or the store's concurrency mechanism by design. If using `@Version`, understand whether the active update path enforces the module's version check; direct driver operations may have a different contract from repository save.
 
-### 11.2. Đọc không tự làm dữ liệu được nâng cấp
+### 11.2. Reading Does Not Automatically Upgrade Data
 
-Converter `read` trả về domain value; nó không tự ghi lại bản ghi thành `v2`. Chỉ đọc một entity không phải một tác vụ migration.
+The converter's `read` returns a domain value; it does not automatically rewrite the record as `v2`. Merely reading an entity is not a migration job.
 
-Ngay cả việc gọi save sau đó có ghi lại field này hay không cũng phụ thuộc module, kiểu thao tác và chiến lược cập nhật. Không lấy hiệu ứng ngẫu nhiên của một luồng nghiệp vụ làm kế hoạch backfill duy nhất.
+Whether a subsequent save call rewrites this field also depends on the module, operation type, and update strategy. Do not rely on incidental side effects of a business flow as the sole backfill plan.
 
-### 11.3. Rollback cần khả năng đọc định dạng mới
+### 11.3. Rollback Requires Ability to Read the New Format
 
-Nếu bản cũ chỉ đọc `v1`, rollback sau khi bản mới ghi `v2` có thể khiến ứng dụng không đọc được dữ liệu. Kế hoạch phát hành cần xác định cửa sổ tương thích và khả năng phục hồi trước khi đổi writer.
+If the old version only reads `v1`, rolling back after the new version has written `v2` can leave the application unable to read data. The release plan must establish the compatibility window and recovery capability before switching the writer.
 
-## 12. Kiểm chứng ở ba tầng
+## 12. Verification Across Three Layers
 
-Các tình huống sau là hướng dẫn khi triển khai trên project thực tế; bài học không báo cáo kết quả đã chạy trên một store cụ thể.
+The scenarios below serve as a guide when implementing in a real project; this lesson does not report test results run against a specific store.
 
-### 12.1. Tầng logic chuyển đổi
+### 12.1. Conversion Logic Layer
 
-| Đầu vào hoặc thao tác | Kết quả mong đợi |
+| Input or operation | Expected result |
 | --- | --- |
 | `read("v1:hello", context)` | `hello` |
 | `read("v2:aGVsbG8", context)` | `hello` |
 | `write("hello", context)` | `v2:aGVsbG8` |
-| `read(write(text, context), context)` | Bằng `text` với chuỗi Unicode hợp lệ |
-| `read("v3:hello", context)` | Lỗi định dạng chưa được hỗ trợ |
-| `read("hello", context)` | Lỗi thiếu phiên bản |
-| `read("v2:%%%", context)` | Lỗi payload |
-| `read("v2:_w", context)` | Lỗi do byte không tạo thành UTF-8 hợp lệ |
-| `readNull(context)` theo mặc định | Null |
-| `writeNull(context)` theo mặc định | Null |
+| `read(write(text, context), context)` | Equals `text` for valid Unicode strings |
+| `read("v3:hello", context)` | Error: unsupported format version |
+| `read("hello", context)` | Error: missing version |
+| `read("v2:%%%", context)` | Payload error |
+| `read("v2:_w", context)` | Error due to bytes not forming valid UTF-8 |
+| `readNull(context)` by default | Null |
+| `writeNull(context)` by default | Null |
 
-Khi kiểm tra nhánh lỗi của converter, context phải cung cấp metadata property vì code dùng tên property để xây thông báo. Test không nên bỏ context rồi bỏ qua luôn đường xử lý lỗi.
+When testing the converter's error branches, the context must supply property metadata because the code uses the property name to build the message. Tests should not pass a null context and skip the error path.
 
-### 12.2. Tầng tích hợp mapping
+### 12.2. Mapping Integration Layer
 
-Một kịch bản hữu ích cần xác nhận:
+A useful scenario should confirm:
 
-- Lưu `deliveryNote` làm thay đổi biểu diễn đúng như hợp đồng.
-- `customerComment` không có chỉ định converter vẫn được xử lý theo mapping thông thường.
-- Đọc bản ghi `v1` và `v2` tạo đúng giá trị domain.
-- Null, chuỗi rỗng và property thiếu được xử lý theo quy tắc đã chọn.
-- Converter thực sự được lấy từ factory/cấu hình mong muốn.
+- Saving `deliveryNote` changes the representation exactly per contract.
+- `customerComment`, without a converter designation, still undergoes normal mapping.
+- Reading `v1` and `v2` records produces the right domain values.
+- Null, empty string, and absent properties are handled according to the chosen rules.
+- The converter is genuinely obtained from the intended factory/configuration.
 
-Chỉ kiểm tra instance converter trực tiếp không phát hiện được lỗi annotation không được module hỗ trợ hoặc lỗi mapper dùng một cấu hình khác.
+Testing the converter instance directly cannot detect that the module ignores the annotation or that the mapper uses a different configuration.
 
-### 12.3. Tầng truy vấn và triển khai
+### 12.3. Query and Deployment Layer
 
-Kiểm tra trên dữ liệu có cả hai phiên bản:
+Test against data containing both versions:
 
-- Derived query hoặc query mà ứng dụng thực sự sử dụng.
-- Projection có và không có `deliveryNote`.
-- Cập nhật từng field, bulk update hoặc đường driver trực tiếp nếu có.
-- Query cần dùng index và hành vi sort/range.
-- Kịch bản bản ứng dụng cũ đọc dữ liệu do bản mới ghi trong thời gian phát hành.
+- Derived queries or queries actually used by the application.
+- Projections with and without `deliveryNote`.
+- Field-level updates, bulk updates, or direct driver paths if present.
+- Queries requiring index usage and sort/range behavior.
+- Scenarios where an older application version reads data written by the newer version during rollout.
 
-Mục đích là kiểm chứng hợp đồng ứng dụng, không chỉ xác nhận một phương thức converter trả về đúng chuỗi.
+The purpose is to verify the application contract, not merely confirm a converter method returns the expected string.
 
-## 13. Các lỗi thường gặp
+## 13. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân cần xem xét | Cách khoanh vùng |
+| Symptom | Cause to inspect | How to isolate |
 | --- | --- | --- |
-| Annotation có trong code nhưng dữ liệu vẫn giữ nguyên | Module/phiên bản không tích hợp property conversion, hoặc đường ghi bỏ qua mapper | Xác định mapper và điểm đăng ký thực tế |
-| Nhiều field chuỗi bị đổi định dạng | Dùng conversion theo kiểu trên phạm vi quá rộng | Kiểm tra phạm vi đăng ký và property được chỉ định |
-| Converter không có dependency cần thiết | Factory tạo instance khác với instance trong container | Kiểm tra cách khởi tạo và khả năng bean lookup |
-| Converter cần field bên cạnh nhưng không lấy được | Context không hỗ trợ hoặc đường đọc không có field đó | Đánh giá hợp đồng context và thiết kế nguồn phiên bản |
-| Đọc được dữ liệu cũ nhưng query không tìm thấy | Dữ liệu có nhiều biểu diễn lưu trữ | Kiểm tra tham số sau mapping và kế hoạch migration |
-| Null gây lỗi khi gọi trực tiếp converter | Đã bỏ qua null hook trong cách kiểm tra | Kiểm tra riêng hợp đồng null và cách mapper gọi |
-| Lỗi đệ quy hoặc stack overflow | Delegate trở lại cùng đường conversion | Xác định đường gọi và điều kiện dừng |
-| Kết quả phụ thuộc bản ghi trước đó | Converter lưu trạng thái theo request/entity trong field dùng chung | Chuyển trạng thái tạm về phạm vi lần gọi |
-| Nâng dependency xong phát sinh lỗi liên kết API | Lệch phiên bản Commons và module store | Khôi phục tập dependency tương thích |
+| Annotation is in code but data stays unchanged | Module/version lacks property conversion integration, or write path bypasses mapper | Identify actual mapper and registration point |
+| Multiple string fields change format | Type-level conversion used over too broad a scope | Inspect registration scope and targeted properties |
+| Converter lacks required dependencies | Factory creates a different instance from the container's | Check instantiation mechanism and bean lookup capability |
+| Converter needs an adjacent field but cannot get it | Context lacks support or read path omits that field | Evaluate context contract and version source design |
+| Legacy data reads fine but queries find nothing | Data has multiple storage representations | Check post-mapping parameters and migration plan |
+| Null throws errors when calling converter directly | Bypassed null hooks in test approach | Separately verify null contract and mapper invocation |
+| Recursion or stack overflow error | Delegated back into the same conversion path | Trace call path and termination conditions |
+| Result depends on previous record | Converter stores per-request/entity state in shared fields | Move temporary state to invocation scope |
+| API linkage errors after dependency upgrade | Version mismatch between Commons and store module | Restore compatible dependency set |
 
-Không nên chữa lỗi bằng cách âm thầm trả lại dữ liệu gốc trong mọi trường hợp. Với định dạng có phiên bản, fallback không kiểm soát có thể biến dữ liệu sai thành một giá trị domain tưởng như hợp lệ.
+Do not fix errors by silently returning the original data in every case. With versioned formats, an uncontrolled fallback can turn corrupt data into an apparently valid domain value.
 
-## 14. Tự kiểm tra mức hiểu
+## 14. Comprehension Self-Check
 
-**Vì sao `Converter<String, String>` dùng chung có thể không phù hợp với ví dụ?**
+**Why might a shared `Converter<String, String>` be unsuitable for the example?**
 
-Vì nhu cầu chỉ thuộc về `deliveryNote`. Một cặp kiểu quá rộng không tự thể hiện field nào cần định dạng riêng. Property conversion biểu diễn phạm vi đó rõ hơn trong module có hỗ trợ.
+Because the requirement belongs only to `deliveryNote`. An overly broad type pair cannot express which field needs a custom format. Property conversion expresses that scope more clearly in a supporting module.
 
-**Context có tự cho biết phiên bản schema của toàn bộ bản ghi không?**
+**Does the context automatically tell you the schema version of the entire record?**
 
-Không có bảo đảm chung như vậy. Cần một nguồn phiên bản cụ thể và khả năng truy cập được module hỗ trợ. Trong ví dụ, phiên bản nằm ngay trong giá trị lưu trữ.
+There is no such general guarantee. A specific version source and module-supported access capability are required. In the example, the version resides right inside the stored value.
 
-**Có thể dùng `@Version` để chọn thuật toán decode thay cho tiền tố không?**
+**Can `@Version` be used to choose the decoding algorithm instead of a prefix?**
 
-Không nên đồng nhất hai cơ chế. `@Version` phục vụ concurrency theo hợp đồng của module, còn phiên bản định dạng là hợp đồng đọc dữ liệu do ứng dụng thiết kế.
+Do not equate the two mechanisms. `@Version` serves concurrency control under the module's contract, whereas format versioning is an application-designed data reading contract.
 
-**Chỉ có annotation `@ValueConverter` là đã đủ để kết luận tính năng hoạt động chưa?**
+**Is having `@ValueConverter` alone enough to conclude the feature works?**
 
-Chưa. Phải có module/phiên bản hỗ trợ, cấu hình khởi tạo và đường mapping thực sự sử dụng converter.
+No. You need module/version support, instantiation configuration, and a mapping path that actually invokes the converter.
 
-**Tại sao đọc được `v1` và `v2` vẫn chưa đủ cho equality query?**
+**Why is being able to read `v1` and `v2` still not enough for equality queries?**
 
-Vì query thường so sánh biểu diễn lưu trữ. Hai biểu diễn khác nhau có thể tạo cùng giá trị domain sau khi đọc nhưng vẫn khác nhau khi store so sánh.
+Because queries usually compare stored representations. Two different representations can yield the same domain value after reading while still differing when compared by the store.
 
-**Đổi writer sang `v2` có tự chuyển toàn bộ dữ liệu cũ không?**
+**Does switching the writer to `v2` automatically migrate all legacy data?**
 
-Không. Dữ liệu cũ cần được xử lý bằng kế hoạch cập nhật/backfill phù hợp, có tính đến query và cập nhật đồng thời.
+No. Legacy data must be handled by an appropriate update/backfill plan that accounts for queries and concurrent updates.
 
-## 15. Nguyên tắc áp dụng
+## 15. Application Principles
 
-Dùng `PropertyValueConverter` khi một persistent property cần hợp đồng chuyển đổi riêng và module hiện tại có hỗ trợ phù hợp. Xác định rõ kiểu domain, kiểu biểu diễn, hướng đọc/ghi và cách xử lý null trước khi cấu hình.
+Use `PropertyValueConverter` when a persistent property needs its own conversion contract and the active module provides appropriate support. Clarify the domain type, representation type, read/write directions, and null handling before configuring.
 
-Sử dụng context theo đúng khả năng đã được xác nhận của phiên bản/module; không mặc định nó chứa toàn bộ entity hoặc trạng thái ứng dụng. Khi biểu diễn dữ liệu có phiên bản, thiết kế riêng khả năng đọc dữ liệu cũ, chính sách ghi mới, query và migration.
+Use the context strictly within the confirmed capabilities of the version/module; do not assume it contains the entire entity or application state. When a data representation is versioned, separately design legacy data reading, new write policies, queries, and migration.
 
-Một triển khai đầy đủ cần thống nhất **phạm vi thuộc tính, logic chuyển đổi, tích hợp store và khả năng tương thích dữ liệu**. Việc một converter biên dịch hoặc chuyển đổi đúng khi gọi trực tiếp mới chỉ xác nhận một phần của hợp đồng đó.
+A complete implementation must align **property scope, conversion logic, store integration, and data compatibility**. The fact that a converter compiles or converts properly when called directly only verifies one part of that contract.

@@ -1,35 +1,35 @@
-# Kiểm thử fragment, xung đột phương thức và repository đa store
+# Testing Fragments, Method Conflicts, and Multi-Store Repositories
 
-## 1. Một repository proxy có thể ghép từ nhiều thành phần
+## 1. A Repository Proxy Can Be Composed of Multiple Parts
 
-Một repository không nhất thiết chỉ gồm CRUD và derived queries. Nó có thể kết hợp implementation cơ sở của module, các khả năng bổ sung và một hoặc nhiều fragment do ứng dụng cung cấp. Khi có nhiều datastore, còn phải xác định repository đó được factory nào tạo và sử dụng hạ tầng của store nào.
+A repository does not necessarily consist only of CRUD and derived queries. It can combine a module's base implementation, additional capabilities, and one or more application-provided fragments. When multiple datastores are present, you must also establish which factory created that repository and which store's infrastructure it uses.
 
-Vì vậy, kiểm thử cần trả lời riêng các câu hỏi:
+Therefore, testing needs to answer distinct questions separately:
 
-1. Logic bên trong fragment có đúng không?
-2. Spring Data có phát hiện và ghép đúng fragment vào repository proxy không?
-3. Nếu nhiều thành phần cung cấp cùng một chữ ký, lời gọi được chuyển tới đâu?
-4. Khi nhiều store cùng xuất hiện, repository có gắn đúng module, mapping và tài nguyên không?
+1. Is the logic inside the fragment right?
+2. Does Spring Data detect and compose the right fragment into the repository proxy?
+3. If multiple components provide the same signature, where is the call routed?
+4. When multiple stores coexist, does each repository bind to the right module, mapping, and resources?
 
-Spring Data Commons cung cấp mô hình repository composition và các abstraction dùng chung. Entity mapping, truy vấn, transaction và cách thực thi thao tác vẫn phụ thuộc module như JPA, MongoDB, JDBC hoặc R2DBC. Một test vượt qua ở JPA không tự chứng minh cùng thiết kế sẽ chạy đúng ở MongoDB.
+Spring Data Commons provides the repository composition model and shared abstractions. Entity mapping, queries, transactions, and operation execution still depend on modules such as JPA, MongoDB, JDBC, or R2DBC. A test passing on JPA does not automatically prove the same design will run properly on MongoDB.
 
-## 2. Phân biệt các mức kiểm thử
+## 2. Distinguish Testing Levels
 
-| Mức kiểm thử | Bằng chứng cung cấp | Điều chưa chứng minh |
+| Testing level | Evidence provided | What it does not yet prove |
 | --- | --- | --- |
-| Unit test implementation fragment | Kiểm tra đầu vào, xử lý nghiệp vụ và tương tác với dependency | Fragment đã được repository factory phát hiện |
-| Test composition với repository thật | Proxy chuyển lời gọi tới đúng implementation | Mọi truy vấn trong fragment đúng trên datastore |
-| Integration test cho từng store | Mapping, truy vấn và thao tác ghi/đọc của store hoạt động | Cấu hình đồng thời nhiều store không nhập nhằng |
-| Test context đa store | Các repository cùng khởi tạo và được nối đúng hạ tầng | Có transaction nguyên tử xuyên mọi store |
-| Test luồng nghiệp vụ đa store | Tác dụng và lỗi giữa các bước được xử lý theo thiết kế | Mọi đường lỗi bên ngoài phạm vi test đều đã được bao phủ |
+| Fragment implementation unit test | Input validation, business processing, and interaction with dependencies | That the repository factory discovered the fragment |
+| Composition test with real repository | Proxy routes calls to the right implementation | That every query in the fragment is right against the datastore |
+| Per-store integration test | Store mapping, queries, and write/read operations work | That simultaneous multi-store configuration is unambiguous |
+| Multi-store context test | Repositories initialize together and wire to the right infrastructure | That atomic transactions span all stores |
+| Multi-store business flow test | Side effects and failures between steps are handled per design | That every error path outside test scope is covered |
 
-Mock repository ở tầng service hữu ích để kiểm tra service gọi đúng API. Nó không kiểm tra cơ chế ghép fragment, thứ tự ưu tiên hoặc việc chọn repository factory. Nếu mục tiêu là kiểm thử các cơ chế đó, phải gọi bean repository thật trong cấu hình phù hợp.
+Mocking the repository at the service layer is useful to check that the service calls the right API. It does not test fragment composition, precedence order, or repository factory selection. When testing those mechanisms is the goal, invoke the real repository bean in an appropriate configuration.
 
-## 3. Kiểm thử logic của một fragment độc lập
+## 3. Testing an Isolated Fragment's Logic
 
-### 3.1. Hợp đồng fragment và dependency
+### 3.1. Fragment Contract and Dependencies
 
-Ví dụ ứng dụng cho phép tìm khách hàng trong phạm vi tenant. Fragment kiểm tra tenant, chuẩn hóa khoảng trắng của tiền tố và bỏ qua truy vấn nếu không có nội dung tìm kiếm:
+Suppose an application allows searching customers within a tenant scope. The fragment checks the tenant, trims prefix whitespace, and skips querying if there is no search term:
 
 ```java
 record CustomerSummary(Long id, String name) {
@@ -59,7 +59,7 @@ class CustomerSearchImpl implements CustomerSearch {
     public List<CustomerSummary> searchVisible(
             String tenantId, String prefix) {
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenant");
+            throw new IllegalArgumentException("Missing tenant");
         }
 
         String normalized = prefix == null ? "" : prefix.strip();
@@ -72,13 +72,13 @@ class CustomerSearchImpl implements CustomerSearch {
 }
 ```
 
-`CustomerSearchOperations` là dependency do ứng dụng định nghĩa, không phải API của Spring Data Commons. Implementation của dependency này cần dùng truy vấn phù hợp với store thực tế và áp dụng điều kiện tenant đúng cách.
+`CustomerSearchOperations` is an application-defined dependency, not a Spring Data Commons API. Its implementation must use a query suited to the real store and apply the tenant condition properly.
 
-Việc truyền tenant vào fragment chưa thay thế kiểm tra quyền truy cập. Service hoặc cơ chế bảo mật vẫn phải xác nhận người gọi được phép truy cập tenant đó.
+Passing `tenantId` into the fragment does not replace access-control checks. Services or security mechanisms must still verify that the caller is permitted to access that tenant.
 
-### 3.2. Unit test những điều kiện quan trọng
+### 3.2. Unit Tests for Key Conditions
 
-Ví dụ dùng JUnit Jupiter, Mockito và AssertJ; các import thông dụng được lược bỏ:
+Example using JUnit Jupiter, Mockito, and AssertJ; common imports are omitted:
 
 ```java
 class CustomerSearchImplTest {
@@ -121,13 +121,13 @@ class CustomerSearchImplTest {
 }
 ```
 
-Những test này bảo vệ chính sách không truy vấn khi thiếu dữ liệu và cách truyền điều kiện xuống dependency. Chúng chưa chứng minh truy vấn thật có lọc tenant. Integration test cần thêm hai khách hàng giống tên nhưng khác tenant để phát hiện việc dependency bỏ quên điều kiện đó.
+These tests protect the policy of not querying when input is missing and verify how conditions are passed down to the dependency. They do not prove the real query filters by tenant. Integration tests need two customers with the same name in different tenants to catch a dependency that omits that filter condition.
 
-Không cần dựng toàn bộ ứng dụng để kiểm tra các quy tắc thuần Java này. Đồng thời, không nên coi việc gọi trực tiếp `new CustomerSearchImpl(...)` là bằng chứng Spring Data đã ghép fragment thành công.
+You do not need to boot the entire application to test these pure Java rules. At the same time, calling `new CustomerSearchImpl(...)` directly must not be taken as proof that Spring Data composed the fragment successfully.
 
-## 4. Kiểm thử phát hiện implementation và repository composition
+## 4. Testing Implementation Discovery and Repository Composition
 
-Một repository có thể khai báo fragment cùng CRUD:
+A repository can declare a fragment alongside CRUD:
 
 ```java
 interface CustomerRepository
@@ -135,41 +135,41 @@ interface CustomerRepository
 }
 ```
 
-Theo quy ước fragment thông thường, interface `CustomerSearch` đi cùng implementation `CustomerSearchImpl` khi dùng hậu tố mặc định `Impl`. Hậu tố có thể được cấu hình khác; package, tên bean và cấu hình scan cũng ảnh hưởng việc tìm implementation.
+Under normal fragment conventions, interface `CustomerSearch` pairs with implementation `CustomerSearchImpl` when using the default `Impl` suffix. The suffix can be configured differently; package, bean names, and scan configuration also affect implementation lookup.
 
-Test composition nên:
+Composition tests should:
 
-1. Nạp repository factory của module cần kiểm tra.
-2. Đăng ký domain mapping, hạ tầng và dependency của fragment.
-3. Để cơ chế phát hiện fragment mà ứng dụng thực sự sử dụng tham gia.
-4. Inject `CustomerRepository`, rồi gọi `searchVisible()` qua proxy đó.
-5. Xác nhận hành vi của fragment và kết quả truy vấn cần thiết.
+1. Load the repository factory of the module under test.
+2. Register domain mapping, infrastructure, and the fragment's dependencies.
+3. Let the actual fragment-discovery mechanism used by the application participate.
+4. Inject `CustomerRepository`, then call `searchVisible()` through that proxy.
+5. Verify fragment behavior and the required query results.
 
-Nếu test tự tạo một proxy bằng factory rồi truyền implementation trực tiếp, nó có thể kiểm tra composition nhưng chưa kiểm tra được quy ước tìm implementation qua package scanning. Cần ghi rõ mục tiêu để tránh bỏ sót phần cấu hình mà production dựa vào.
+If a test builds a proxy directly with a factory and passes the implementation manually, it can verify composition without verifying package-scanning lookup conventions. State the goal explicitly so you do not overlook configuration that production relies on.
 
-Với Spring Boot và JPA, test slice như `@DataJpaTest` có thể dùng cho repository JPA nếu scan, entity mapping và các dependency tùy chỉnh được cấu hình đầy đủ. Không giả định test slice tự tìm mọi service ngoài phạm vi của nó; có thể cần import cấu hình hoặc cung cấp dependency test một cách tường minh.
+With Spring Boot and JPA, a test slice such as `@DataJpaTest` can be used for JPA repositories when scanning, entity mapping, and custom dependencies are configured completely. Do not assume a test slice automatically discovers every service outside its slice scope; you may need to explicitly import configuration or supply test dependencies.
 
-Mô hình fragment là giao diện mở rộng được triển khai rồi ghép vào repository. Không nên nhầm nó với việc chỉ đặt một lớp có tên giống repository cộng hậu tố và mặc định rằng mọi phương thức tùy chỉnh đều được nối đúng. Test cần bám vào kiểu composition mà ứng dụng đã chọn.
+The fragment model consists of an extension interface implemented and composed into the repository. Do not confuse it with simply creating a class named after the repository plus a suffix and assuming custom methods are automatically wired. Tests must align with the composition model the application chose.
 
-## 5. Xung đột phương thức: trước hết phân loại đúng
+## 5. Method Conflicts: Classify Them First
 
-| Trường hợp | Bản chất | Nơi kiểm tra phù hợp |
+| Scenario | Nature | Appropriate place to test |
 | --- | --- | --- |
-| Hai fragment có cùng tên và cùng chữ ký tương thích | Có nhiều implementation ứng viên trong composition | Test lời gọi qua repository proxy |
-| Fragment có chữ ký trùng phương thức cơ sở như `save` | Có chủ đích hoặc vô tình override hành vi cơ sở | Test fragment được gọi và kiểm tra semantics lưu |
-| Hai phương thức cùng tên nhưng khác tham số hợp lệ | Overload, chưa chắc là xung đột | Test đúng chữ ký được gọi |
-| Cùng chữ ký nhưng kiểu trả về không tương thích | Lỗi hệ thống kiểu Java | Compiler phát hiện trước khi chạy Spring |
-| Các generic method có cùng erasure nhưng không override hợp lệ | Xung đột khai báo Java | Compiler và thiết kế interface |
-| Hai bean cùng vai trò dependency | Nhập nhằng dependency injection | Test context và qualifier/cấu hình bean |
-| Hai store cùng nhận một repository không rõ phạm vi | Nhập nhằng chọn factory hoặc scan | Test cấu hình đa store |
+| Two fragments share the same name and compatible signature | Multiple candidate implementations in composition | Test calling through the repository proxy |
+| Fragment has a signature matching a base method like `save` | Intentional or accidental override of base behavior | Test that fragment is invoked and verify save semantics |
+| Two methods share a name but differ in valid parameters | Overloading, not necessarily a conflict | Test that the right signature is invoked |
+| Same signature with incompatible return types | Java type-system error | Compiler catches before Spring runs |
+| Generic methods sharing erasure without valid override | Java declaration conflict | Compiler and interface design |
+| Two beans qualify for the same dependency role | Dependency injection ambiguity | Context test and bean qualifier/configuration |
+| Two stores both pick up an ambiguously scoped repository | Factory selection or scan ambiguity | Multi-store configuration test |
 
-Không gom tất cả vào một lỗi “Spring chọn nhầm method”. Một xung đột không thể biên dịch không được giải quyết bằng thứ tự fragment. Tương tự, `@Qualifier` có thể chọn dependency nhưng không thay thế quy tắc dispatch bên trong repository proxy.
+Do not lump everything into one “Spring picked the wrong method” bug. A conflict that fails to compile is not resolved by fragment order. Similarly, `@Qualifier` can select a dependency but does not replace dispatch rules inside a repository proxy.
 
-## 6. Kiểm thử thứ tự ưu tiên giữa hai fragment
+## 6. Testing Precedence Between Two Fragments
 
-### 6.1. Dùng kết quả phân biệt để quan sát dispatch
+### 6.1. Use Distinguishable Outcomes to Observe Dispatch
 
-Có thể tạo fixture tối thiểu trong source set test:
+You can build a minimal fixture in the test source set:
 
 ```java
 interface PrimaryRoute {
@@ -203,7 +203,7 @@ interface CustomerRepository
 }
 ```
 
-Trong mô hình repository fragments của Spring Data, các fragment tùy chỉnh được ghép theo thứ tự khai báo; thứ tự này được dùng để phân giải trường hợp nhiều fragment cùng đóng góp một chữ ký. Với khai báo trên, test cần xác nhận `PrimaryRoute` là đường được chọn.
+In Spring Data's repository fragments model, custom fragments are composed in declaration order; that order resolves cases where multiple fragments contribute the same signature. With the declaration above, tests should verify `PrimaryRoute` is selected.
 
 ```java
 @Test
@@ -213,21 +213,21 @@ void usesFirstDeclaredMatchingFragment() {
 }
 ```
 
-Test giả định `customerRepository` được inject từ context thật, hai implementation được phát hiện theo cấu hình test và `Customer` có mapping hợp lệ cho module. Nếu gọi trực tiếp `PrimaryRouteImpl`, assertion không kiểm tra được dispatch.
+The test assumes `customerRepository` is injected from a real context, both implementations are discovered under test configuration, and `Customer` has valid mapping for the module. Calling `PrimaryRouteImpl` directly will not test dispatch.
 
-Có thể tạo repository fixture thứ hai với thứ tự `SecondaryRoute, PrimaryRoute` để xác nhận kết quả đổi thành `secondary`. Hai fixture nên nằm trong phạm vi scan test riêng, tránh để repository phụ và implementation thử nghiệm đi vào cấu hình ứng dụng.
+You can create a second repository fixture ordered `SecondaryRoute, PrimaryRoute` to confirm the result switches to `secondary`. Place both fixtures in isolated test scan scopes so test-only repositories and implementations never leak into application configuration.
 
-### 6.2. Không biến thứ tự thành quy tắc nghiệp vụ ngầm
+### 6.2. Do Not Turn Interface Order into an Implicit Business Rule
 
-Khi thay đổi thứ tự interface có thể đổi hành vi, cần có test mô tả rõ implementation mong muốn. Tuy vậy, nếu hai phương thức thực chất là hai nghiệp vụ khác nhau, đặt tên khác hoặc tách API thường giúp giảm phụ thuộc vào quy tắc ưu tiên.
+When changing interface order alters behavior, add tests stating the desired implementation clearly. Still, if two methods are genuinely distinct business operations, giving them different names or separating APIs usually reduces reliance on precedence rules.
 
-Một marker như `routingSource()` chỉ chứng minh đường dispatch trong fixture. Nó không chứng minh truy vấn thật được gửi đến database hoặc collection đúng. Để kiểm tra điều đó, cần thao tác dữ liệu có thể đối chiếu ở store thực tế.
+A marker like `routingSource()` only proves the dispatch path inside the fixture. It does not prove real queries are sent to the right database or collection. To verify that, perform verifiable data operations against the real store.
 
-## 7. Fragment override CRUD cần kiểm thử rộng hơn một lời gọi
+## 7. Fragments Overriding CRUD Need Broader Tests Than a Single Call
 
-Fragment tùy chỉnh có ưu tiên cao hơn implementation cơ sở và các repository aspect khi giải quyết phương thức phù hợp. Vì vậy, một fragment khai báo `save` có thể thay đổi đường thực thi của CRUD.
+Custom fragments have higher precedence than the base implementation and repository aspects when resolving matching methods. Thus, a fragment declaring `save` can alter the CRUD execution path.
 
-Ví dụ hợp đồng generic cần khớp với phương thức định override:
+Example generic contract matching the method to override:
 
 ```java
 interface ValidatedSave<T> {
@@ -241,28 +241,28 @@ interface CustomerRepository
 }
 ```
 
-Một `save(Customer)` không nên bị mặc định là đã thay thế hoàn toàn mọi lời gọi generic `<S extends T> S save(S entity)`. Cần hiểu chữ ký, generic erasure và composition thực tế, rồi kiểm thử qua repository interface.
+A `save(Customer)` method must not be assumed to replace every generic call `<S extends T> S save(S entity)`. Understand signatures, generic erasure, and actual composition, then test through the repository interface.
 
-Những hành vi quan trọng cần xác nhận:
+Key behaviors to verify:
 
-- Quy tắc validation chạy khi gọi `repository.save()`.
-- Dữ liệu hợp lệ vẫn được ghi đúng một lần theo thiết kế.
-- Kết quả trả về, ID và version mới được sử dụng đúng.
-- Mapping, callback và auditing cần thiết vẫn tham gia đường ghi được chọn.
-- Lỗi được truyền ra đúng và transaction hoàn tất theo yêu cầu.
-- Các phương thức khác như `saveAll()` có hành vi được xác định riêng.
+- Validation rules run when calling `repository.save()`.
+- Valid data is still persisted exactly once as designed.
+- Returned result, ID, and new version are handled properly.
+- Required mapping, callbacks, and auditing still participate in the chosen write path.
+- Errors propagate properly and transactions complete as required.
+- Other methods such as `saveAll()` have their behavior defined explicitly.
 
-Không tự suy ra rằng override `save()` sẽ bắt được mọi thao tác bên trong implementation cơ sở của `saveAll()`. Lời gọi nội bộ và cách provider triển khai có thể không đi qua repository proxy theo cách người viết kỳ vọng.
+Do not assume overriding `save()` intercepts every internal operation inside the base implementation of `saveAll()`. Internal self-calls and provider implementations may not pass back through the repository proxy the way authors expect.
 
-Tránh inject chính repository cuối cùng vào fragment rồi gọi lại `repository.save()` để “ủy quyền” xuống base implementation. Lời gọi có thể quay lại fragment, gây đệ quy hoặc phụ thuộc vòng. Đường ủy quyền nên được thiết kế rõ bằng thành phần truy cập store phù hợp hoặc cơ chế mở rộng repository được module hỗ trợ.
+Avoid injecting the final repository itself into its fragment and calling `repository.save()` back to “delegate” to the base implementation. That call can loop back into the fragment, causing recursion or circular dependencies. Design delegation explicitly via an appropriate store-access component or a module-supported repository extension mechanism.
 
-Nếu cần áp dụng một thay đổi cho toàn bộ repository, custom base repository có thể là cơ chế khác với fragment. Test của cơ chế đó cần xác nhận factory thực sự dùng base class đã cấu hình; test một fragment riêng không thay thế được bước này.
+When a change must apply across all repositories, a custom base repository may be a different mechanism from a fragment. Tests for that mechanism must verify the factory actually uses the configured base class; testing a single fragment does not replace this step.
 
-## 8. Repository đa store và chế độ cấu hình nghiêm ngặt
+## 8. Multi-Store Repositories and Strict Configuration Mode
 
-Khi nhiều repository factory của các module cùng có mặt, Spring Data có thể đi vào chế độ cấu hình repository nghiêm ngặt để xác định repository thuộc store nào. Những tín hiệu quan trọng gồm interface đặc thù module và annotation trên domain type.
+When repository factories for multiple modules are present simultaneously, Spring Data can enter strict repository configuration mode to decide which store owns each repository. Key signals include module-specific interfaces and annotations on domain types.
 
-Ví dụ tổ chức rõ store:
+Example of store-explicit organization:
 
 ```java
 interface JpaCustomerRepository
@@ -275,9 +275,9 @@ interface MongoCustomerRepository
 }
 ```
 
-Ở đây, `JpaCustomerLookup` và `MongoCustomerLookup` là hai fragment khác nhau, có implementation và dependency theo từng store. Cùng một hợp đồng nghiệp vụ ở tầng service vẫn có thể được giữ thông qua adapter hoặc application port, mà không bắt một fragment tùy ý truy cập cả hai hạ tầng.
+Here, `JpaCustomerLookup` and `MongoCustomerLookup` are two distinct fragments with per-store implementations and dependencies. A shared business contract at the service layer can still be maintained through adapters or application ports without forcing a fragment to touch both infrastructures arbitrarily.
 
-Mô hình lưu trữ cũng nên rõ ràng:
+Storage models should also be unambiguous:
 
 ```java
 @jakarta.persistence.Entity
@@ -301,11 +301,11 @@ class MongoCustomerDocument {
 }
 ```
 
-Các lớp trên chỉ minh họa cách nhận diện store; phần constructor, accessor và cấu hình mapping chi tiết được lược bỏ. Kiểu ID trong ví dụ cũng là lựa chọn của mô hình, không phải yêu cầu mọi entity JPA phải dùng `Long` hay mọi document phải dùng `String`.
+These classes only illustrate store identification; constructors, accessors, and detailed mapping configuration are omitted. ID types in the examples are model choices as well, not a requirement that every JPA entity use `Long` or every document use `String`.
 
-Một repository chỉ kế thừa `CrudRepository` dùng chung có thể chưa đủ tín hiệu để xác định store nếu domain metadata cũng nhập nhằng. Gắn cả annotation JPA và MongoDB lên cùng domain type có thể khiến việc phân loại dựa vào annotation không rõ ràng. Không nên dùng các annotation chồng lấn rồi dựa vào thứ tự scan như một cơ chế routing.
+A repository extending only the generic `CrudRepository` may lack enough signal to identify its store if domain metadata is also ambiguous. Placing both JPA and MongoDB annotations on the same domain type can make annotation-based classification ambiguous. Avoid overlapping annotations and relying on scan order as a routing mechanism.
 
-### Interface cơ sở dùng chung cần `@NoRepositoryBean`
+### Shared Base Interfaces Need `@NoRepositoryBean`
 
 ```java
 @NoRepositoryBean
@@ -313,11 +313,11 @@ interface SharedRepository<T, ID> extends CrudRepository<T, ID> {
 }
 ```
 
-Annotation này cho biết interface cơ sở không phải repository cụ thể cần được tạo bean. Nó không tự chọn JPA, MongoDB hay transaction manager cho các interface con. Các repository cụ thể vẫn cần được gắn store một cách rõ ràng.
+This annotation indicates the base interface is not a concrete repository to instantiate as a bean. It does not automatically choose JPA, MongoDB, or a transaction manager for child interfaces. Concrete repositories still need explicit store binding.
 
-## 9. Kiểm thử package scan và hạ tầng được tham chiếu
+## 9. Testing Package Scanning and Referenced Infrastructure
 
-Cấu trúc package tách store giúp giới hạn phạm vi factory:
+Separating packages by store helps bound factory scopes:
 
 ```text
 customer
@@ -329,7 +329,7 @@ customer
         model
 ```
 
-Ví dụ cấu hình tường minh:
+Explicit configuration example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -352,131 +352,131 @@ class MongoRepositoryConfiguration {
 }
 ```
 
-`JpaRepositoryPackage` và `MongoRepositoryPackage` là marker đặt trong đúng package repository tương ứng. Các bean hạ tầng có tên được tham chiếu phải được cấu hình trong ứng dụng hoặc test. Cấu hình repository scan không tự tạo đầy đủ entity manager factory, mapping context, client hay datastore.
+`JpaRepositoryPackage` and `MongoRepositoryPackage` are marker types placed in the respective repository packages. The referenced named infrastructure beans must be configured in the application or test. Repository scan configuration does not by itself create the full entity manager factory, mapping context, client, or datastore.
 
-Test context đa store cần xác nhận:
+Multi-store context tests should verify:
 
-1. Cả hai repository cụ thể tồn tại với kiểu mong muốn.
-2. Interface cơ sở không bị tạo thành repository độc lập.
-3. Mỗi repository có thể thực hiện thao tác thật trên hạ tầng đúng.
-4. Fragment của JPA không vô tình nhận dependency dành cho MongoDB và ngược lại.
-5. Các package test fixture không bị scan ngoài phạm vi chủ định.
+1. Both concrete repositories exist with their expected types.
+2. The base interface is not instantiated as a standalone repository bean.
+3. Each repository can perform real operations against the right infrastructure.
+4. The JPA fragment does not accidentally receive MongoDB dependencies and vice versa.
+5. Test fixture packages are not scanned outside intended scopes.
 
-Nếu cả hai store có implementation cùng tên đơn giản như `CustomerSearchImpl`, cần xét quy tắc đặt tên bean và phát hiện implementation. Tách interface fragment theo store hoặc cấu hình bean tường minh có thể làm ý định rõ hơn. Thứ tự component scan không phải một hợp đồng đáng tin cậy để chọn store.
+If both stores have implementations with the same simple name such as `CustomerSearchImpl`, check bean-naming and implementation-discovery rules. Separating fragment interfaces by store or declaring beans explicitly makes intent clearer. Component scan order is not a reliable contract for store selection.
 
-Ở tầng service, ưu tiên inject kiểu repository cụ thể. Nếu inject một interface nghiệp vụ chung có nhiều implementation, cần lựa chọn rõ bằng qualifier hoặc cấu hình tương ứng. Việc chọn được bean vẫn phải được kiểm chứng bằng hành vi, không chỉ bằng tên bean.
+At the service layer, prefer injecting concrete repository types. If injecting a shared business interface with multiple implementations, disambiguate explicitly via qualifiers or configuration. Bean selection must still be verified by behavior, not just bean names.
 
-## 10. Dữ liệu đối chứng cho integration test đa store
+## 10. Counter-Example Data for Multi-Store Integration Tests
 
-### 10.1. Mỗi store cần có dữ liệu riêng có thể phân biệt
+### 10.1. Each Store Needs Distinguishable Data
 
-Ví dụ chuẩn bị dữ liệu với cùng tenant nhưng email khác nhau:
+Example preparing data with the same tenant but distinct emails:
 
-| Store | Dữ liệu dành cho test |
+| Store | Test data |
 | --- | --- |
-| JPA | Khách hàng `only-jpa@example.test` |
-| MongoDB | Khách hàng `only-mongo@example.test` |
+| JPA | Customer `only-jpa@example.test` |
+| MongoDB | Customer `only-mongo@example.test` |
 
-Luồng kiểm thử nên:
+The test flow should:
 
-1. Tạo namespace, database hoặc tập dữ liệu test được cách ly phù hợp.
-2. Ghi bản ghi JPA qua repository JPA và bảo đảm đạt mốc lưu cần kiểm tra.
-3. Ghi document MongoDB qua repository MongoDB.
-4. Đọc lại bằng repository tương ứng, tốt nhất từ phạm vi truy cập mới khi mục tiêu là kiểm tra dữ liệu lưu thực tế.
-5. Xác nhận mỗi kết quả đúng model và đúng dữ liệu của store đó.
-6. Dọn dữ liệu theo định danh thuộc test ở cả hai store.
+1. Provision appropriately isolated test namespaces, databases, or datasets.
+2. Write the JPA record via the JPA repository and ensure the required persistence checkpoint is reached.
+3. Write the MongoDB document via the MongoDB repository.
+4. Read back via the respective repository, preferably from a fresh access scope when verifying actual stored data.
+5. Assert each result matches that store's model and data.
+6. Clean up test-scoped records by identifier in both stores.
 
-Chỉ kiểm tra hai biến repository khác null chưa chứng minh kết nối đúng database. Cũng không nên lấy toàn bộ nội dung store rồi kỳ vọng không có bản ghi khác nếu test đang dùng hạ tầng chia sẻ.
+Merely checking that two repository variables are non-null does not prove they connect to the right databases. Nor should you fetch the entire store and expect no other records if tests run on shared infrastructure.
 
-Với JPA, persistence context có thể giữ đối tượng đã lưu; flush/clear hoặc một transaction đọc mới có thể cần thiết để tránh chỉ quan sát trạng thái trong bộ nhớ. Với MongoDB, cần cấu hình ghi/đọc phù hợp để kết quả phản ánh mức xác nhận mà test yêu cầu. Không áp dụng nguyên mô hình flush của JPA sang document store.
+With JPA, the persistence context may hold saved objects; flushing/clearing or reading in a new transaction may be needed to avoid observing only in-memory state. With MongoDB, configure write/read concerns appropriately so results reflect the confirmation level the test requires. Do not apply JPA's flush model verbatim to a document store.
 
-### 10.2. Dữ liệu tenant giúp phát hiện fragment bỏ điều kiện
+### 10.2. Tenant Data Exposes Fragments Dropping Filter Conditions
 
-Để kiểm tra fragment tìm kiếm, thêm hai bản ghi có cùng tiền tố tên ở `tenant-a` và `tenant-b`. Gọi repository với `tenant-a` rồi kiểm tra chính xác các ID trả về, thay vì chỉ kiểm tra có một kết quả chứa chữ “Lan”.
+To test the search fragment, insert two records sharing the same name prefix in `tenant-a` and `tenant-b`. Query the repository for `tenant-a` and assert the exact returned IDs, rather than merely checking that a result containing `"Lan"` exists.
 
-Test unit với mock chỉ thấy fragment đã truyền tenant. Test này mới chứng minh dependency truy cập store thực sự dùng điều kiện đó. Nếu có lọc trạng thái hiển thị, cần thêm bản ghi cùng tenant nhưng không được phép hiển thị.
+Unit tests with mocks only show the fragment passed the tenant argument. This test proves the store-accessing dependency actually enforces that condition. If visibility status filtering exists, also add a record in the same tenant that must not be visible.
 
-### 10.3. Derived query, projection và fragment cần bằng chứng riêng
+### 10.3. Derived Queries, Projections, and Fragments Need Separate Evidence
 
-Một fragment hoạt động không chứng minh các method derived query của cùng repository đều đúng. Ngược lại, CRUD chạy thành công không chứng minh projection của fragment có mapping đúng.
+A working fragment does not prove derived query methods on the same repository are all right. Conversely, passing CRUD does not prove a fragment's projection maps properly.
 
-Nếu fragment trả projection, cần kiểm tra từng giá trị nghiệp vụ quan trọng, đặc biệt khi hai store dùng tên field hoặc kiểu ID khác nhau. Với query by example, phân trang hoặc sắp xếp được fragment sử dụng, chỉ kiểm thử các khả năng module thực sự hỗ trợ và thêm thứ tự ổn định khi assertion phụ thuộc vị trí.
+If a fragment returns projections, verify each important business field, especially when two stores use different field names or ID types. For Query by Example, pagination, or sorting used by a fragment, test only capabilities the module actually supports and include a stable sort order when assertions depend on position.
 
-## 11. Không suy ra transaction xuyên store từ một annotation
+## 11. Do Not Infer Cross-Store Transactions from One Annotation
 
-Giả sử service được gắn:
+Suppose a service is annotated with:
 
 ```java
 @Transactional("jpaTransactionManager")
 public void createCustomerAndReadModel() {
-    // Ghi bằng JpaCustomerRepository.
-    // Ghi bằng MongoCustomerRepository.
-    // Một lỗi nghiệp vụ xảy ra sau đó.
+    // Write using JpaCustomerRepository.
+    // Write using MongoCustomerRepository.
+    // A business error occurs afterward.
 }
 ```
 
-Annotation này chọn transaction manager JPA. Nó không tự làm thao tác MongoDB tham gia cùng một transaction nguyên tử với cơ sở dữ liệu quan hệ.
+This annotation selects the JPA transaction manager. It does not automatically make MongoDB operations participate in an atomic transaction with the relational database.
 
-Một kịch bản kiểm thử có chủ đích có thể dùng cấu hình không có transaction MongoDB, ghi MongoDB thành công với xác nhận phù hợp, rồi phát sinh lỗi khiến transaction JPA rollback. Sau khi service kết thúc, đọc lại từ các phạm vi độc lập để quan sát: thay đổi JPA có thể đã rollback trong khi document MongoDB vẫn tồn tại.
+A deliberate test scenario can run without MongoDB transactions, write to MongoDB successfully with appropriate acknowledgment, and then trigger an error causing the JPA transaction to roll back. After the service exits, read back from independent scopes to observe: the JPA change may have rolled back while the MongoDB document still exists.
 
-Mục tiêu là chứng minh phạm vi bảo đảm thực tế của cấu hình đó, không phải đặt một kỳ vọng rollback xuyên store mà hệ thống chưa cung cấp. Nếu nghiệp vụ cần đồng bộ, cần thiết kế rõ cơ chế như outbox, cập nhật read model bất đồng bộ, retry có idempotency hoặc xử lý bù phù hợp.
+The goal is to verify the real guarantee boundary of that configuration, rather than imposing a cross-store rollback expectation the system does not provide. If business logic needs synchronization, explicitly design mechanisms such as an outbox, asynchronous read-model updates, idempotent retries, or appropriate compensation.
 
-Test đa store cũng cần dọn dữ liệu đúng phạm vi. Rollback của một test transaction JPA không tự dọn document MongoDB, message hoặc tác dụng phụ ở dịch vụ ngoài.
+Multi-store tests must also clean up data at the right scope. Rolling back a JPA test transaction does not automatically delete MongoDB documents, messages, or side effects in external services.
 
-## 12. Kiểm thử cấu hình sai và nguyên nhân thất bại
+## 12. Testing Misconfigurations and Failure Causes
 
-Các cấu hình đáng tạo fixture kiểm thử âm gồm:
+Misconfigurations worth creating negative test fixtures for include:
 
-| Cấu hình sai | Điều cần xác nhận |
+| Misconfiguration | What to confirm |
 | --- | --- |
-| Fragment không được phát hiện | Method không có implementation mong muốn; lỗi hoặc hành vi thay thế được nhận biết |
-| Hai dependency cùng phù hợp nhưng không chọn bean | Context báo nhập nhằng tại dependency liên quan |
-| Repository dùng chung không đủ tín hiệu chọn store | Repository bị bỏ qua hoặc không được tạo như mong muốn theo cơ chế của module |
-| Scan package chồng lấn | Không tạo repository bằng factory sai hoặc tạo bean xung đột ngoài ý muốn |
-| Tham chiếu sai entity manager factory hoặc template | Context hoặc thao tác thực tế thất bại đúng tại cấu hình cần kiểm tra |
-| Model hoặc fragment dùng nhầm store | Mapping, query hoặc hành vi bộc lộ sai phạm vi |
+| Fragment not discovered | Method lacks the expected implementation; error or fallback behavior is observed |
+| Two matching dependencies without bean selection | Context reports ambiguity at the relevant dependency |
+| Shared repository lacks enough store-selection signal | Repository is skipped or fails to materialize as expected per module rules |
+| Overlapping scan packages | Repository is not created by the wrong factory or causes unexpected bean conflicts |
+| Wrong entity manager factory or template reference | Context or real operation fails right at the configuration under test |
+| Model or fragment targets the wrong store | Mapping, query, or behavior exposes the scope mismatch |
 
-Không phải mọi cấu hình nhập nhằng đều luôn làm context thất bại ngay. Một factory có thể bỏ qua repository mà nó không nhận diện được; hậu quả có thể chỉ xuất hiện khi inject hoặc khi gọi method. Vì vậy, test cần kiểm tra cả sự hiện diện của repository và hành vi mong muốn.
+Not every ambiguous configuration fails context startup immediately. A factory may skip a repository it does not recognize; consequences may surface only on injection or method invocation. Therefore, tests should verify both repository presence and intended behavior.
 
-Nếu test kỳ vọng startup failure, phải xác định nguyên nhân thuộc cấu hình đang kiểm tra. Một lỗi kết nối database không sẵn sàng có thể làm test “thất bại như mong đợi” nhưng không chứng minh có xung đột fragment. Có thể dùng công cụ chạy context kiểm thử để thu lỗi và kiểm tra chuỗi nguyên nhân; tránh phụ thuộc toàn bộ message nếu không cần thiết.
+If a test expects startup failure, verify the cause belongs to the configuration under test. An unavailable database connection error could make a test “fail as expected” without proving a fragment conflict exists. Use context-testing utilities to capture failures and inspect cause chains; avoid brittle assertions against full error messages when unnecessary.
 
-Fixture sai nên nằm trong cấu hình test riêng, được import có chủ đích. Không để repository hoặc implementation cố ý sai bị quét vào những test không liên quan.
+Negative fixtures should live in isolated test configurations imported intentionally. Never let intentionally broken repositories or implementations get scanned by unrelated tests.
 
-## 13. Ma trận kiểm thử cho một thiết kế hoàn chỉnh
+## 13. Test Matrix for a Complete Design
 
-| Mục tiêu | Ví dụ assertion có giá trị |
+| Goal | Example valuable assertion |
 | --- | --- |
-| Validation fragment | Tenant thiếu gây lỗi trước truy vấn |
-| Composition | Gọi method trên repository proxy thực sự đi vào fragment |
-| Ưu tiên chữ ký trùng | Kết quả nhận diện đúng fragment theo thứ tự đã chọn |
-| Override CRUD | Quy tắc mới chạy, dữ liệu vẫn lưu đúng, lỗi và metadata đúng hợp đồng |
-| Mapping từng store | Đọc lại giá trị từ store tương ứng, không chỉ dùng đối tượng còn trong bộ nhớ |
-| Routing đa store | Dữ liệu chỉ có ở store JPA/MongoDB được đọc bằng đúng repository |
-| Cách ly tenant | Không trả bản ghi cùng tiền tố thuộc tenant khác |
-| Transaction | Kết quả khi một bước lỗi khớp phạm vi manager thực sự quản lý |
-| Cấu hình sai | Nguyên nhân lỗi hoặc repository bị thiếu đúng với mục tiêu kiểm thử |
+| Fragment validation | Missing tenant throws before querying |
+| Composition | Calling the method on the real repository proxy enters the fragment |
+| Duplicate signature precedence | Result identifies the right fragment per chosen order |
+| CRUD override | New rules execute, data still saves properly, errors and metadata match contract |
+| Per-store mapping | Read values back from the respective store, not just in-memory objects |
+| Multi-store routing | Data present only in JPA/MongoDB is read by the matching repository |
+| Tenant isolation | Never returns records with the same prefix belonging to another tenant |
+| Transactions | Outcome when a step fails matches the scope of the manager actually managing it |
+| Misconfiguration | Failure cause or missing repository matches the test objective |
 
-Không cần nhân mọi test unit thành test toàn ứng dụng. Chọn mức nhỏ nhất có thể quan sát cơ chế cần chứng minh, rồi bổ sung integration test cho wiring và semantics mà mock không thể xác nhận.
+There is no need to inflate every unit test into a full-application test. Pick the smallest level that can observe the mechanism to prove, then add integration tests for wiring and semantics that mocks cannot confirm.
 
-Đối với module reactive, test cần đăng ký vào publisher và chờ kết quả/lỗi bằng công cụ phù hợp. Inject được reactive repository hoặc tạo được `Mono`/`Flux` chưa chứng minh fragment đã thực hiện truy vấn. Callback đồng bộ và reactive, cũng như transaction manager tương ứng, cần được chọn đúng với đường truy cập.
+For reactive modules, tests must subscribe to the publisher and await results/errors with appropriate tooling. Being able to inject a reactive repository or build a `Mono`/`Flux` does not prove the fragment executed a query. Synchronous and reactive callbacks, as well as corresponding transaction managers, must match the access path.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một ứng dụng có repository JPA và MongoDB, cùng kế thừa một interface `CrudRepository` tổng quát. Domain type được gắn cả annotation JPA lẫn MongoDB. Hai fragment cùng có `save`, một fragment inject chính repository để gọi lại `save`. Test hiện tại chỉ mock repository và xác nhận service gọi phương thức một lần.
+An application has JPA and MongoDB repositories, both extending a generic `CrudRepository` interface. Domain types carry both JPA and MongoDB annotations. Two fragments both declare `save`, and one fragment injects the repository itself to call `save` again. Current tests only mock the repositories and verify the service calls the method once.
 
-Hãy đề xuất bộ kiểm thử và thay đổi thiết kế để làm rõ:
+Propose a test suite and design changes to clarify:
 
-1. Repository nào thuộc store nào và package nào do từng factory quản lý.
-2. Fragment nào được ghép, chữ ký nào trùng và implementation nào có ưu tiên.
-3. Vì sao lời gọi ủy quyền qua chính repository có nguy cơ đệ quy.
-4. Cách chứng minh truy vấn thật cách ly tenant và dùng đúng store.
-5. Điều gì xảy ra khi JPA rollback sau khi MongoDB đã ghi thành công.
-6. Những cấu hình sai nào cần fixture test riêng và nguyên nhân nào phải quan sát.
+1. Which repository belongs to which store and which packages each factory manages.
+2. Which fragments are composed, which signatures collide, and which implementation takes precedence.
+3. Why delegating back through the repository itself risks recursion.
+4. How to prove real queries isolate tenants and target the right store.
+5. What happens when JPA rolls back after MongoDB has already written successfully.
+6. Which misconfigurations need isolated negative test fixtures and which failure causes must be observed.
 
-Một lời giải tốt phải có cả test hành vi fragment, test composition qua proxy và test dữ liệu trên từng store. Chỉ thêm qualifier hoặc chỉ thấy context khởi tạo thành công chưa đủ để xác nhận toàn bộ thiết kế.
+A strong solution must include fragment behavior tests, proxy composition tests, and data tests on each store. Adding qualifiers alone or merely seeing the context start is not enough to validate the entire design.
 
-## 15. Điểm cần nhớ
+## 15. Key Takeaways
 
-Kiểm thử fragment cần tách logic implementation khỏi cơ chế ghép repository. Khi có chữ ký trùng, phải quan sát lời gọi qua proxy và bảo vệ thứ tự ưu tiên đã chọn. Với repository đa store, cần xác định rõ factory, mapping, dependency và tài nguyên mà mỗi repository sử dụng.
+Testing fragments requires separating implementation logic from repository composition mechanics. When signatures collide, observe calls through the proxy and guard the chosen precedence order. For multi-store repositories, clearly verify the factory, mapping, dependencies, and resources each repository uses.
 
-Các abstraction của Spring Data Commons giúp tổ chức API chung; bảo đảm truy vấn, CRUD, projection, auditing và transaction vẫn phải được kiểm chứng trên đường truy cập của module cụ thể. Bộ test có dữ liệu đối chứng và ranh giới cấu hình rõ sẽ phát hiện những lỗi mà mock repository hoặc assertion khác null không thể thấy.
+Spring Data Commons abstractions organize the shared API; guarantees around queries, CRUD, projections, auditing, and transactions must still be verified on the execution path of each concrete module. A test suite with counter-example data and clear configuration boundaries catches bugs that mock repositories and simple non-null assertions cannot see.

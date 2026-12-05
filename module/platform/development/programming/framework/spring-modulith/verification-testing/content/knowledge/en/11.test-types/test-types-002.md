@@ -1,33 +1,33 @@
-# Slice test cho lớp adapter trong module
+# Slice Testing Adapter Layers Inside a Module
 
-> **Chương:** Test types  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Chủ đề:** Kiểm thử một lát cắt hạ tầng của application module Spring Modulith bằng Spring Boot test slice.
+> **Chapter:** Test types  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
+> **Topic:** Testing an infrastructure slice of a Spring Modulith application module using Spring Boot test slices.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định adapter nào nên kiểm thử bằng slice test và chọn annotation phù hợp như `@WebMvcTest`, `@DataJpaTest`, `@JsonTest` hoặc `@RestClientTest`.
-- Viết test cho web adapter với `MockMvc`, kiểm tra status, JSON và mapping dữ liệu mà không khởi động toàn bộ ứng dụng.
-- Viết test cho persistence adapter bằng JPA slice, kiểm tra truy vấn, mapping từ entity sang đối tượng nghiệp vụ và hành vi với dữ liệu không tồn tại.
-- Kiểm soát dependency của từng slice bằng mock, stub hoặc `@Import` một cách có chủ đích.
-- Phân biệt slice test với unit test thuần Java, `@ApplicationModuleTest` và kiểm chứng kiến trúc bằng `ApplicationModules.verify()`.
-- Đưa các test phù hợp vào quality gate CI nhằm phát hiện hồi quy của adapter, đồng thời giữ quy tắc phụ thuộc giữa các module.
+- Identify which adapters should be tested with slice tests and choose the right annotation such as `@WebMvcTest`, `@DataJpaTest`, `@JsonTest`, or `@RestClientTest`.
+- Write tests for a web adapter with `MockMvc`, checking status codes, JSON payloads, and data mapping without starting the full application.
+- Write tests for a persistence adapter using the JPA slice, checking queries, entity-to-domain mapping, and behavior when data does not exist.
+- Control each slice's dependencies intentionally using mocks, stubs, or `@Import`.
+- Distinguish slice tests from pure Java unit tests, `@ApplicationModuleTest`, and architecture verification via `ApplicationModules.verify()`.
+- Place appropriate tests into a CI quality gate to catch adapter regressions while enforcing cross-module dependency rules.
 
-**Ý chính:** Trong Spring Modulith, adapter đưa module tiếp xúc với HTTP, database, JSON hoặc hệ thống bên ngoài. Một **slice test** khởi tạo phần Spring cần thiết cho công nghệ của adapter, từ đó kiểm tra chính xác cách adapter chuyển đổi dữ liệu và giao tiếp với các thành phần liên quan. Slice test *không* tự kiểm chứng toàn bộ hành vi và ranh giới kiến trúc của application module.
+**Key point:** In Spring Modulith, adapters expose a module to HTTP, databases, JSON, or external systems. A **slice test** initializes only the Spring infrastructure required for the adapter's technology, enabling precise verification of how the adapter transforms data and interacts with related components. A slice test does *not* by itself verify the full behavior or architectural boundaries of an application module.
 
-## 2. Slice test là gì và nằm ở đâu trong kiến trúc module?
+## 2. What Is a Slice Test and Where Does It Fit in Module Architecture?
 
-Một application module thường có logic nghiệp vụ và các lớp adapter làm nhiệm vụ giao tiếp với thế giới bên ngoài. Ví dụ module `ordering` nhận HTTP request, gọi một application port rồi truy vấn dữ liệu qua JPA:
+An application module typically contains business logic and adapter layers responsible for communicating with the outside world. For example, the `ordering` module receives HTTP requests, invokes an application port, and queries data through JPA:
 
 ~~~text
 com.acme.shop
 ├── ShopApplication.java                    # @SpringBootApplication
 └── ordering                               # application module
-    ├── OrderQuery.java                    # API/port của module
-    ├── OrderSummary.java                  # DTO nghiệp vụ
-    └── internal                           # implementation nội bộ
+    ├── OrderQuery.java                    # module API/port
+    ├── OrderSummary.java                  # business DTO
+    └── internal                           # internal implementation
         ├── web
         │   └── OrderController.java       # inbound HTTP adapter
         └── persistence
@@ -36,7 +36,7 @@ com.acme.shop
             └── JpaOrderQuery.java         # outbound JPA adapter
 ~~~
 
-Sơ đồ các lời gọi ở runtime:
+Runtime call diagram:
 
 ~~~mermaid
 flowchart LR
@@ -47,25 +47,25 @@ flowchart LR
     R --> DB[("Database")]
 ~~~
 
-Trong Spring Modulith, root package `com.acme.shop.ordering` là API công khai mặc định của module; các package con như `internal.web` và `internal.persistence` là implementation nội bộ. Các class nội bộ của **cùng** module có thể cộng tác với nhau, nhưng module khác không được tùy ý truy cập những package nội bộ đó. Nếu cần công bố các package khác, phải thiết kế named interface rõ ràng và xác minh quy tắc phụ thuộc.
+In Spring Modulith, the root package `com.acme.shop.ordering` is the module's default public API; subpackages such as `internal.web` and `internal.persistence` are internal implementation. Internal classes within the **same** module may collaborate with one another, but other modules must not arbitrarily access those internal packages. If other packages need to be exposed, explicit named interfaces must be designed and dependency rules verified.
 
-**Các lát cắt thường gặp:**
+**Common test slices:**
 
-| Adapter cần kiểm tra | Slice test | Thành phần được tập trung kiểm tra | Không được mặc nhiên kiểm tra |
+| Adapter under test | Slice test | Components focused on | Not tested by default |
 | --- | --- | --- | --- |
-| HTTP MVC controller | `@WebMvcTest` | Routing, validation, HTTP status, request/response body, MVC advice/filter được nạp | Service nghiệp vụ thật, JPA, toàn bộ module |
-| JPA repository/adapter | `@DataJpaTest` | Entity mapping, Spring Data repository, query và giao dịch ở lớp JPA | HTTP, luồng ứng dụng đầy đủ, production DB mặc định |
-| JSON serialization | `@JsonTest` | JSON mapper, serializer/deserializer | HTTP routing và xử lý nghiệp vụ |
-| HTTP client adapter | `@RestClientTest` | HTTP client, request/response mapping với mock server phù hợp | Kết nối thật tới dịch vụ ngoài |
-| JDBC adapter | `@JdbcTest` hoặc slice tương ứng | JDBC, SQL, database configuration nằm trong slice | MVC, các bean ngoài slice |
+| HTTP MVC controller | `@WebMvcTest` | Routing, validation, HTTP status, request/response body, loaded MVC advice/filters | Real business services, JPA, entire module |
+| JPA repository/adapter | `@DataJpaTest` | Entity mapping, Spring Data repositories, queries, and JPA-layer transactions | HTTP, full application flow, default production DB |
+| JSON serialization | `@JsonTest` | JSON mapper, serializers/deserializers | HTTP routing and business processing |
+| HTTP client adapter | `@RestClientTest` | HTTP client, request/response mapping with an appropriate mock server | Real connection to external services |
+| JDBC adapter | `@JdbcTest` or equivalent slice | JDBC, SQL, database configuration included in the slice | MVC, beans outside the slice |
 
-Slice test thường có khởi tạo Spring context, nhưng **context nhỏ hơn** `@SpringBootTest`. Mỗi annotation chỉ nạp những phần phù hợp với lát cắt, nên một dependency của adapter có thể chưa tồn tại trong test context dù vẫn tồn tại khi chạy ứng dụng thật. Đây là hành vi có chủ đích, và ta phải cung cấp dependency bằng mock, fake hoặc import đúng thành phần cần thiết.
+Slice tests still initialize a Spring context, but a **smaller context** than `@SpringBootTest`. Each annotation loads only the pieces relevant to the slice, so a dependency of the adapter may not exist in the test context even though it exists in the running application. This is intentional behavior, and we supply those dependencies using mocks, fakes, or by importing only the specific required components.
 
-## 3. Ví dụ 1: Kiểm thử web adapter với @WebMvcTest
+## 3. Example 1: Testing a Web Adapter with @WebMvcTest
 
-Giả sử endpoint `GET /api/orders/{id}` phải trả về thông tin đơn hàng dạng JSON. Nếu không tìm thấy ID, controller trả `404 Not Found`. Controller chỉ làm nhiệm vụ chuyển dữ liệu HTTP sang lời gọi của port; chính sách nghiệp vụ thuộc phần khác của module.
+Suppose the `GET /api/orders/{id}` endpoint must return order details as JSON. If the ID is not found, the controller returns `404 Not Found`. The controller only translates HTTP data into a port call; business policy belongs elsewhere in the module.
 
-### 3.1. Hợp đồng đầu vào của adapter
+### 3.1. Adapter Input Contract
 
 **`src/main/java/com/acme/shop/ordering/OrderSummary.java`**
 
@@ -87,9 +87,9 @@ public interface OrderQuery {
 }
 ~~~
 
-Đây là ví dụ port đọc dữ liệu đơn hàng trong cùng module `ordering`. Đặt interface này trong package API là một lựa chọn thiết kế cho tình huống minh họa; ở hệ thống thật, phạm vi public API cần dựa vào hợp đồng giữa các module.
+This is an example read port for order data inside the `ordering` module. Placing this interface in the API package is a design choice for this illustrative scenario; in a real system, public API visibility should be based on cross-module contracts.
 
-### 3.2. Web adapter
+### 3.2. Web Adapter
 
 **`src/main/java/com/acme/shop/ordering/internal/web/OrderController.java`**
 
@@ -126,9 +126,9 @@ class OrderController {
 }
 ~~~
 
-Controller nằm trong `internal.web`; test của controller cũng đặt trong package đó để có thể truy cập class và constructor không public. DTO trả về được khai báo bằng `record`. Với Spring MVC hiện đại, Jackson có thể serialize các record có thuộc tính công khai.
+The controller resides in `internal.web`; its test is placed in the same package so it can access the package-private class and constructor. The response DTO is declared as a `record`. With modern Spring MVC, Jackson can serialize records with public components.
 
-### 3.3. Viết test chỉ nạp web slice
+### 3.3. Writing a Test That Loads Only the Web Slice
 
 **`src/test/java/com/acme/shop/ordering/internal/web/OrderControllerWebTest.java`**
 
@@ -185,36 +185,36 @@ class OrderControllerWebTest {
 }
 ~~~
 
-**Cơ chế:**
+**Mechanism:**
 
-1. `@WebMvcTest(OrderController.class)` giới hạn phạm vi kiểm thử vào Spring MVC, gồm controller đã chỉ định cùng các thành phần web áp dụng cho slice.
-2. `MockMvc` mô phỏng HTTP request và xử lý request qua Spring MVC mà không cần mở HTTP server thật.
-3. `@MockitoBean` tạo/thay bean của `OrderQuery` trong test context, để tránh kéo adapter JPA và database vào web slice.
-4. `when(...).thenReturn(...)` chuẩn bị dữ liệu cho ca test; `jsonPath` và `status` xác nhận hợp đồng HTTP. `verify(...)` chỉ dùng khi cần bảo đảm controller đã truyền đúng ID cho port.
+1. `@WebMvcTest(OrderController.class)` restricts the test scope to Spring MVC, including the specified controller and web components applicable to the slice.
+2. `MockMvc` simulates HTTP requests and dispatches them through Spring MVC without starting a real HTTP server.
+3. `@MockitoBean` creates/replaces the `OrderQuery` bean in the test context, avoiding pulling the JPA adapter and database into the web slice.
+4. `when(...).thenReturn(...)` sets up test data; `jsonPath` and `status` verify the HTTP contract. Use `verify(...)` only when you need to ensure the controller passed the exact ID to the port.
 
-**Lưu ý phiên bản:** `@MockitoBean` nằm trong Spring Framework 6.2+ (phổ biến với Spring Boot 3.4+). Với Spring Boot 3.2/3.3, ví dụ tương đương có thể dùng `@MockBean` từ `org.springframework.boot.test.mock.mockito.MockBean`. Không dùng đồng thời hai annotation. Hãy chọn theo phiên bản thực tế và theo API mà dự án đang hỗ trợ.
+**Version note:** `@MockitoBean` is part of Spring Framework 6.2+ (commonly used with Spring Boot 3.4+). On Spring Boot 3.2/3.3, an equivalent example may use `@MockBean` from `org.springframework.boot.test.mock.mockito.MockBean`. Do not use both annotations together. Choose based on your actual version and supported project API.
 
-**Nếu ứng dụng có Spring Security:** web slice có thể nạp security filter và trả `401` hoặc `403` nếu request không được xác thực/ủy quyền. Khi đó, cần cấu hình ngữ cảnh bảo mật đúng cho test (ví dụ `@WithMockUser` khi có `spring-security-test`), hoặc cố ý kiểm tra response bảo mật. Chỉ vô hiệu hóa filter nếu **bảo mật thực sự không thuộc mục tiêu** của test và quyết định đó đã được ghi rõ. Endpoint GET trong ví dụ giả định người gọi có quyền truy cập.
+**If the application uses Spring Security:** the web slice may load security filters and return `401` or `403` if requests are not authenticated/authorized. In that case, configure the proper security context for the test (e.g., `@WithMockUser` when `spring-security-test` is present), or intentionally test the security response. Only disable filters if **security is genuinely out of scope** for the test and that decision is clearly documented. The GET endpoint in this example assumes the caller has access.
 
-### 3.4. Tăng chất lượng web slice
+### 3.4. Improving Web Slice Quality
 
-Bổ sung các test theo hợp đồng endpoint thực tế:
+Add tests covering the actual endpoint contract:
 
-| Tình huống | Assertion nên có |
+| Scenario | Recommended assertions |
 | --- | --- |
-| Tài nguyên tồn tại | `200`, cấu trúc JSON, trường và giá trị |
-| Tài nguyên không tồn tại | `404`, body theo hợp đồng |
-| Input không hợp lệ | `400` khi có validation/controller advice xử lý |
-| Người dùng không đủ quyền | `401`/`403` tùy security policy |
-| API đổi field hoặc kiểu dữ liệu | Test JSON thất bại và báo lỗi hợp đồng |
+| Resource exists | `200`, JSON structure, fields, and values |
+| Resource does not exist | `404`, body matching contract |
+| Invalid input | `400` when validation or controller advice handles it |
+| Unauthorized/unauthenticated user | `401`/`403` depending on security policy |
+| API changes a field or data type | JSON test fails and reports contract mismatch |
 
-Với endpoint nhận body, bổ sung test serialization/deserialization, `Content-Type` và validation `@Valid`. Đừng chỉ assert `200`: một controller có thể trả `200` nhưng JSON thiếu field, sai ID hoặc sai hình dạng dữ liệu.
+For endpoints that accept a request body, add serialization/deserialization, `Content-Type`, and `@Valid` validation tests. Do not assert only `200`: a controller can return `200` while emitting JSON with missing fields, wrong IDs, or the wrong shape.
 
-## 4. Ví dụ 2: Kiểm thử persistence adapter với @DataJpaTest
+## 4. Example 2: Testing a Persistence Adapter with @DataJpaTest
 
-Web test phía trên chứng minh phép chuyển đổi từ HTTP request sang `OrderQuery`. Nó **không** chứng minh `JpaOrderQuery` tìm đúng dữ liệu. Để kiểm tra adapter JPA, dùng một slice khác với entity, repository và database của test.
+The web test above proves the translation from HTTP request to `OrderQuery`. It does **not** prove that `JpaOrderQuery` finds the right data. To test the JPA adapter, use another slice with entities, repositories, and a test database.
 
-### 4.1. Entity và Spring Data repository
+### 4.1. Entity and Spring Data Repository
 
 **`src/main/java/com/acme/shop/ordering/internal/persistence/OrderJpaEntity.java`**
 
@@ -275,9 +275,9 @@ interface OrderJpaRepository extends JpaRepository<OrderJpaEntity, Long> {
 }
 ~~~
 
-Đối với Spring Boot 3+, JPA dùng package `jakarta.persistence`. Nếu dự án dùng phiên bản cũ hơn, phải điều chỉnh import và dependency tương ứng.
+For Spring Boot 3+, JPA uses the `jakarta.persistence` package. If a project uses an older version, imports and dependencies must be adjusted accordingly.
 
-### 4.2. Adapter thực hiện port
+### 4.2. Adapter Implementing the Port
 
 **`src/main/java/com/acme/shop/ordering/internal/persistence/JpaOrderQuery.java`**
 
@@ -310,9 +310,9 @@ class JpaOrderQuery implements OrderQuery {
 }
 ~~~
 
-Ở đây có hai trách nhiệm cần kiểm tra: truy vấn theo `externalId` và mapping từ `OrderJpaEntity` sang `OrderSummary`. Vì `@DataJpaTest` chỉ tự động nạp các thành phần JPA phù hợp, ta chủ động dùng `@Import` để đưa riêng adapter `JpaOrderQuery` vào context test.
+There are two responsibilities to verify here: querying by `externalId` and mapping from `OrderJpaEntity` to `OrderSummary`. Because `@DataJpaTest` only auto-loads eligible JPA components, we explicitly use `@Import` to bring the `JpaOrderQuery` adapter into the test context.
 
-### 4.3. Test JPA slice
+### 4.3. JPA Slice Test
 
 **`src/test/java/com/acme/shop/ordering/internal/persistence/JpaOrderQueryTest.java`**
 
@@ -354,34 +354,34 @@ class JpaOrderQueryTest {
 }
 ~~~
 
-**Cơ chế:**
+**Mechanism:**
 
-- `@DataJpaTest` khởi tạo JPA slice với entity, repository và các thành phần liên quan; không nạp MVC controller và phần lớn service thường của ứng dụng.
-- `@Import(JpaOrderQuery.class)` bổ sung đúng adapter cần kiểm thử. Không dùng `@SpringBootTest` chỉ để có bean này.
-- `saveAndFlush(...)` làm dữ liệu test được đẩy tới persistence context/database trước khi truy vấn; trong một số bài kiểm tra về constraint, flush đặc biệt cần thiết để lỗi xuất hiện đúng điểm quan sát.
-- Theo cấu hình thông thường, `@DataJpaTest` chạy mỗi test trong transaction rồi rollback, giúp hạn chế rò rỉ dữ liệu giữa các ca. Nó cũng thường dùng embedded test database nếu cấu hình và dependency cho phép.
-- Assertions kiểm tra cả tình huống tìm thấy dữ liệu và không tìm thấy dữ liệu. Nếu adapter map sai field, test đầu tiên sẽ thất bại.
+- `@DataJpaTest` initializes the JPA slice with entities, repositories, and related components; it does not load MVC controllers or most general application services.
+- `@Import(JpaOrderQuery.class)` adds the exact adapter under test. Do not use `@SpringBootTest` just to obtain this bean.
+- `saveAndFlush(...)` flushes test data to the persistence context/database before querying; in certain constraint tests, flushing is especially necessary so errors surface at the expected observation point.
+- Under default configuration, `@DataJpaTest` runs each test inside a transaction and rolls it back, helping prevent data leakage between cases. It also typically uses an embedded test database when configuration and dependencies allow.
+- Assertions check both found and not-found scenarios. If the adapter maps a field incorrectly, the first test fails.
 
-**Không suy rộng từ embedded database sang production database.** SQL dialect, index, constraint, native query và khả năng transaction có thể khác giữa H2 và PostgreSQL/MySQL/... Nếu hợp đồng adapter phụ thuộc vào đặc tính của database thật, cân nhắc dùng Testcontainers với đúng loại database. Với cấu hình test database phù hợp, có thể dùng `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)` để không tự thay datasource đã cấu hình; sau đó cung cấp datasource bằng Testcontainers/`@ServiceConnection` hoặc cơ chế phù hợp với phiên bản Spring Boot. Cấu hình ấy thuộc kiểm thử tích hợp hạ tầng và cần cân bằng tốc độ CI.
+**Do not extrapolate from an embedded database to a production database.** SQL dialects, indexes, constraints, native queries, and transaction behavior can differ between H2 and PostgreSQL/MySQL/etc. If the adapter contract relies on real database characteristics, consider using Testcontainers with the matching database engine. With suitable test database configuration, you can use `@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)` to avoid replacing the configured datasource, then provide it via Testcontainers/`@ServiceConnection` or the mechanism appropriate for your Spring Boot version. That setup belongs to infrastructure integration testing and must be balanced against CI speed.
 
-### 4.4. Tránh hiểu sai về phạm vi của JPA slice
+### 4.4. Avoiding Misconceptions About the JPA Slice Scope
 
-Test vừa viết xác nhận repository và adapter ánh xạ kết quả trong một môi trường database kiểm thử. Nó **chưa xác nhận** controller và JPA adapter có cùng tồn tại, được nối bean đúng, giao dịch qua application service vận hành đúng, hay các event được xuất bản và tiếp nhận như mong muốn. Những câu hỏi này cần `@ApplicationModuleTest` hoặc integration test phù hợp.
+The test above verifies that the repository and adapter map results within a test database environment. It **does not verify** that the controller and JPA adapter coexist, have their beans wired properly, execute transactions through an application service, or publish and receive events as intended. Those questions require `@ApplicationModuleTest` or an appropriate integration test.
 
-## 5. Ranh giới giữa slice test và kiểm thử Spring Modulith
+## 5. Boundaries Between Slice Tests and Spring Modulith Testing
 
-Spring Modulith giúp tổ chức một ứng dụng Spring Boot thành các application module có API và giới hạn phụ thuộc rõ ràng. Các test cần phân chia theo **câu hỏi muốn xác minh**:
+Spring Modulith helps structure a Spring Boot application into application modules with clear APIs and dependency boundaries. Tests should be partitioned according to **the question you want to verify**:
 
-| Loại test | Câu hỏi chính | Khởi tạo Spring? | Ví dụ |
+| Test type | Primary question | Starts Spring? | Example |
 | --- | --- | --- | --- |
-| Unit test thuần Java | Quy tắc nghiệp vụ có cho kết quả đúng? | Không | Tính tổng tiền/chiết khấu |
-| Web slice | Endpoint map request/response đúng? | Có, MVC slice | `@WebMvcTest(OrderController.class)` |
-| JPA slice | Entity/query/adapter JPA đúng? | Có, JPA slice | `@DataJpaTest` + `@Import` |
-| Architecture verification | Module có phụ thuộc đúng hướng và tuân thủ API không? | Không cần khởi tạo toàn ứng dụng | `ApplicationModules.of(ShopApplication.class).verify()` |
-| Module integration test | Các bean và tương tác trong module hoạt động đúng khi ghép Spring? | Có, module context | `@ApplicationModuleTest` |
-| End-to-end/integration | Request đi từ đầu vào qua database/event ngoài đời thực có đúng? | Có, có thể cần hạ tầng | `@SpringBootTest` và các test chuyên biệt |
+| Pure Java unit test | Do business rules produce the right result? | No | Subtotal/discount calculation |
+| Web slice | Does the endpoint map request/response properly? | Yes, MVC slice | `@WebMvcTest(OrderController.class)` |
+| JPA slice | Are JPA entities/queries/adapters right? | Yes, JPA slice | `@DataJpaTest` + `@Import` |
+| Architecture verification | Do modules depend in the right direction and respect APIs? | No full application startup needed | `ApplicationModules.of(ShopApplication.class).verify()` |
+| Module integration test | Do beans and interactions inside the module work when Spring is wired? | Yes, module context | `@ApplicationModuleTest` |
+| End-to-end/integration | Does a request flow end-to-end through real database/events? | Yes, may require infrastructure | `@SpringBootTest` and dedicated tests |
 
-Ví dụ kiểm tra kiến trúc riêng biệt:
+Separate architecture verification example:
 
 ~~~java
 package com.acme.shop;
@@ -398,104 +398,104 @@ class ArchitectureTest {
 }
 ~~~
 
-Bài kiểm tra trên xác minh cấu trúc và phụ thuộc module theo các quy tắc Spring Modulith áp dụng, nhưng **không** kiểm tra JSON của endpoint hoặc SQL mapping. Hai slice test ở trên cũng có thể xanh dù một module khác lỡ tham chiếu trực tiếp đến `ordering.internal.persistence.OrderJpaEntity`. Vì vậy architecture verification phải là bài kiểm tra độc lập trong quality gate.
+This test verifies module structure and dependencies against Spring Modulith's rules, but **does not** test endpoint JSON or SQL mapping. Both slice tests above can also pass even if another module accidentally references `ordering.internal.persistence.OrderJpaEntity` directly. Therefore, architecture verification must be an independent check in the quality gate.
 
-`@ApplicationModuleTest` thường dùng khi cần khởi tạo phạm vi Spring của một application module để kiểm chứng wiring, tác vụ ứng dụng, transaction, tương tác qua sự kiện và integration với thành phần thật/được thay thế theo cấu hình. Đây không phải bản thay thế mặc định cho slice test: khi chỉ cần assert HTTP mapping hoặc repository query, slice test cho lỗi dễ xác định hơn và ít thành phần chuyển động hơn.
+`@ApplicationModuleTest` is typically used when you need to initialize the Spring scope of an application module to verify wiring, application use cases, transactions, event-driven interactions, and integration with real or configured replacement components. It is not a default replacement for slice tests: when you only need to assert HTTP mapping or repository queries, slice tests pinpoint errors more clearly with fewer moving parts.
 
-### Khi nào cần nâng cấp từ slice test?
+### When Should You Escalate from a Slice Test?
 
-- Controller hoạt động trong `@WebMvcTest` nhưng lỗi ở bean mapping, security filter, transaction hoặc dependency khi lắp ứng dụng thật.
-- JPA query hoạt động với database kiểm thử nhưng sai SQL dialect hoặc schema production.
-- Sự kiện domain được publish nhưng listener nằm ở module khác, cần kiểm chứng việc giao nhận, transaction boundary hoặc event publication registry.
-- Một adapter được cấu hình conditionally qua profile/bean factory và chỉ xuất hiện trong runtime integration context.
-- Cần kiểm chứng một đường đi ứng dụng kết hợp **nhiều adapter** với nhau.
+- The controller passes in `@WebMvcTest` but fails on bean mapping, security filters, transactions, or dependencies when assembled in the real application.
+- A JPA query passes against the test database but fails on production SQL dialect or schema.
+- A domain event is published and a listener resides in another module, requiring verification of delivery, transaction boundaries, or the event publication registry.
+- An adapter is conditionally configured via profiles/bean factories and only appears in the runtime integration context.
+- You need to verify an application path combining **multiple adapters** together.
 
-Khi đó, dùng `@ApplicationModuleTest` hoặc bài integration test có phạm vi và dependency phù hợp; đừng mở rộng bừa một slice thành toàn bộ ứng dụng.
+In those cases, use `@ApplicationModuleTest` or an integration test with appropriate scope and dependencies; do not blindly expand a slice into the entire application.
 
-## 6. Thiết kế slice test chất lượng
+## 6. Designing High-Quality Slice Tests
 
-### 6.1. Xác định hợp đồng quan sát được
+### 6.1. Define the Observable Contract
 
-Với **web adapter**, kiểm tra method/path, status, body JSON, validation, authentication/authorization và định dạng lỗi theo hợp đồng API.
+For **web adapters**, verify HTTP method/path, status, JSON body, validation, authentication/authorization, and error format per the API contract.
 
-Với **persistence adapter**, kiểm tra tiêu chí truy vấn, map entity↔domain, xử lý null/không có dữ liệu, unique constraint, sắp xếp/phân trang và các tình huống transaction khi thuộc phạm vi test.
+For **persistence adapters**, verify query criteria, entity↔domain mapping, null/empty-result handling, unique constraints, sorting/pagination, and transaction cases when within test scope.
 
-Với **outbound HTTP adapter**, kiểm tra URL, HTTP verb, header, request body, timeout/error mapping và phản hồi của dịch vụ qua mock server. Tránh gọi network thật ở slice test nếu không có lý do rõ ràng.
+For **outbound HTTP adapters**, verify URL, HTTP verb, headers, request body, timeout/error mapping, and service responses using a mock server. Avoid making real network calls in slice tests unless there is a clear reason.
 
-### 6.2. Cô lập dependency ở đúng biên
+### 6.2. Isolate Dependencies at the Right Boundary
 
-Ở web slice, `OrderQuery` được mock vì mục tiêu là kiểm tra cách controller gọi port và xây response. Nếu mock cả `OrderController`, test sẽ không còn kiểm tra adapter.
+In the web slice, `OrderQuery` is mocked because the goal is to check how the controller invokes the port and builds the response. If you mock `OrderController` itself, the test no longer tests the adapter.
 
-Ở JPA slice, repository và JPA thực sự được nạp để kiểm tra query. Nếu mock `OrderJpaRepository`, ta chỉ còn test một phép chuyển đổi đơn giản của `JpaOrderQuery` và bỏ qua hành vi quan trọng của persistence adapter.
+In the JPA slice, the real repository and JPA are loaded to verify queries. If you mock `OrderJpaRepository`, you only test a trivial pass-through in `JpaOrderQuery` and miss the critical behavior of the persistence adapter.
 
-Quy tắc chọn dependency:
+Dependency selection rules:
 
-- **Giữ thật** thành phần quyết định giá trị của slice: Spring MVC trong web slice; entity mapping và repository trong JPA slice.
-- **Thay thế** dependency ngoài slice: application service/port của web test, HTTP server bên ngoài của client test.
-- **Import có chọn lọc** class không tự động được nạp nhưng trực tiếp cần cho hợp đồng adapter; tránh import cả cây cấu hình.
+- **Keep real** the component that determines the slice's value: Spring MVC in a web slice; entity mapping and repositories in a JPA slice.
+- **Replace** dependencies outside the slice: application services/ports in a web test, external HTTP servers in a client test.
+- **Selectively import** classes not auto-loaded that are directly needed for the adapter contract; avoid importing entire configuration trees.
 
-### 6.3. Viết test độc lập và dễ xác định lỗi
+### 6.3. Write Independent, Easily Diagnosable Tests
 
-- Dữ liệu đầu vào, ID, URL và expected values nên rõ ràng trong từng test.
-- Không phụ thuộc thứ tự chạy, dữ liệu được tạo từ test khác hoặc đồng hồ hệ thống.
-- Chọn tên test theo hành vi: `returns_404_when_order_does_not_exist` giúp người sửa hiểu hợp đồng bị phá vỡ.
-- Với constraint JPA, chủ động flush trước assertion về exception để không đợi lỗi xuất hiện lúc transaction kết thúc.
-- Khi có bất đồng giữa fake/mock và hệ thống thật, bổ sung module/integration test ở điểm nối tương ứng.
+- Keep input data, IDs, URLs, and expected values explicit inside each test.
+- Do not depend on execution order, data left behind by another test, or the system clock.
+- Name tests after behavior: `returns_404_when_order_does_not_exist` helps maintainers understand which contract broke.
+- For JPA constraints, explicitly flush before asserting exceptions so failures do not wait until transaction completion.
+- When discrepancies arise between fakes/mocks and the real system, add a module/integration test at the corresponding seam.
 
-## 7. Trục trặc phổ biến và cách chẩn đoán
+## 7. Common Issues and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `NoSuchBeanDefinitionException` ở `@WebMvcTest` | Controller phụ thuộc service/port không nằm trong MVC slice | Cung cấp `@MockitoBean`, test configuration hoặc import bean thật khi có chủ đích |
-| `401`/`403` thay vì `200` | Security filter đang hoạt động | Cấu hình authentication/roles/CSRF theo contract |
-| `NoSuchBeanDefinitionException` với adapter ở `@DataJpaTest` | Class `@Repository` implementation không được scan trong JPA slice | Dùng `@Import(Adapter.class)` |
-| Test JPA chạy H2 xanh nhưng production lỗi | Khác dialect, schema, native SQL, constraints | Kiểm thử thêm bằng database tương ứng, có thể qua Testcontainers |
-| `LazyInitializationException` ngoài slice | Truy cập lazy relation ngoài transaction thực tế | Kiểm tra transaction design và nâng lên integration test |
-| Test web xanh nhưng module vi phạm quy tắc phụ thuộc | Slice test không xác minh module graph | Chạy `ApplicationModules.verify()` riêng |
-| Test chậm do khởi động quá nhiều context | Dùng `@SpringBootTest` không cần thiết hoặc tạo context khác nhau không kiểm soát | Chọn slice nhỏ nhất đáp ứng mục tiêu; hạn chế cấu hình test khác nhau vô cớ |
+| `NoSuchBeanDefinitionException` in `@WebMvcTest` | Controller depends on a service/port outside the MVC slice | Provide `@MockitoBean`, test configuration, or intentionally import the real bean |
+| `401`/`403` instead of `200` | Security filters are active | Configure authentication/roles/CSRF according to the contract |
+| `NoSuchBeanDefinitionException` for adapter in `@DataJpaTest` | `@Repository` implementation class is not scanned in the JPA slice | Use `@Import(Adapter.class)` |
+| JPA test passes on H2 but fails in production | Differences in dialect, schema, native SQL, or constraints | Add tests against the matching database, e.g., via Testcontainers |
+| `LazyInitializationException` outside the slice | Accessing a lazy relation outside a real transaction | Review transaction design and promote to an integration test |
+| Web test passes while module violates dependency rules | Slice tests do not verify the module graph | Run `ApplicationModules.verify()` separately |
+| Slow tests due to starting too many contexts | Unnecessary `@SpringBootTest` or uncontrolled proliferation of distinct test contexts | Choose the smallest slice that fits the goal; avoid gratuitously differing test configs |
 
-Các lỗi trên là gợi ý chẩn đoán, không phải kết luận tự động. Hãy đọc exception và test configuration thực tế trước khi sửa code ứng dụng.
+The errors above are diagnostic hints, not automatic conclusions. Read the actual exception and test configuration before modifying application code.
 
-## 8. CI và quality gate
+## 8. CI and Quality Gates
 
-Với mục tiêu **ngăn phụ thuộc sai và hồi quy**, một pipeline hữu ích nên có nhiều lớp kiểm tra. Có thể tổ chức theo mức độ nhanh và mức độ cần hạ tầng:
+To **prevent invalid dependencies and regressions**, an effective pipeline should layer multiple checks. You can organize them by speed and infrastructure requirements:
 
-1. **Unit tests:** chạy logic Java thuần, cực nhanh, không cần Spring.
-2. **Slice tests:** chạy MVC, JPA, JSON và outbound-client adapter trong context hẹp.
-3. **Architecture verification:** bắt vi phạm ranh giới module, phụ thuộc không được phép hoặc vòng phụ thuộc.
-4. **Module/integration tests:** xác minh wiring của module, transaction, database thật và luồng sự kiện quan trọng.
+1. **Unit tests:** run plain Java logic, extremely fast, no Spring needed.
+2. **Slice tests:** run MVC, JPA, JSON, and outbound-client adapters in narrow contexts.
+3. **Architecture verification:** catch module boundary violations, disallowed dependencies, or dependency cycles.
+4. **Module/integration tests:** verify module wiring, transactions, real databases, and critical event flows.
 
-Trong Gradle/Maven, các lớp test thông thường dưới `src/test/java` có thể cùng chạy bằng task `test`/goal `test`; nếu phân chia test suite hoặc CI job, phải cấu hình các bước bắt buộc sao cho không bỏ sót kiểm tra kiến trúc và test adapter. Kết quả test xanh là điều kiện của quality gate, còn độ bao phủ phụ thuộc vào các hợp đồng được thể hiện trong test.
+In Gradle/Maven, standard test classes under `src/test/java` can run together under the `test` task/goal; if splitting test suites or CI jobs, configure required steps so neither architecture verification nor adapter tests are skipped. Passing tests are a quality gate requirement, while coverage depends on the contracts expressed in the tests.
 
-Không nên tối ưu bằng cách tắt hàng loạt integration test; hãy dùng slice test để tăng tốc vòng phản hồi của adapter, rồi giữ số lượng module/integration test **đủ để xác minh những tương tác không xuất hiện trong slice**.
+Do not optimize by turning off integration tests wholesale; use slice tests to speed up adapter feedback loops, and retain **enough** module/integration tests to verify interactions that do not appear in slices.
 
-## 9. Bài tập thực hành
+## 9. Hands-On Exercises
 
-### Bài 1 — Web adapter
+### Exercise 1 — Web Adapter
 
-Mở rộng `OrderController` với endpoint `GET /api/orders?customerId=...`. Định nghĩa port tương ứng và viết `@WebMvcTest` kiểm tra:
+Extend `OrderController` with `GET /api/orders?customerId=...`. Define the corresponding port and write a `@WebMvcTest` verifying:
 
-- Request có `customerId` hợp lệ trả danh sách theo JSON contract.
-- Request thiếu `customerId` được xử lý đúng theo quy định API.
-- Controller truyền đúng tham số tới port và phản hồi không vô tình lộ field của JPA entity.
+- A request with a valid `customerId` returns a list matching the JSON contract.
+- A request missing `customerId` is handled per the API specification.
+- The controller passes the right parameter to the port and the response does not accidentally leak JPA entity fields.
 
-### Bài 2 — Persistence adapter
+### Exercise 2 — Persistence Adapter
 
-Bổ sung một truy vấn repository tìm đơn theo `customerId`, sắp xếp theo ID bên ngoài. Viết `@DataJpaTest` với ít nhất ba bản ghi để xác minh thứ tự, tính đầy đủ dữ liệu và tình huống không tìm thấy. Nếu dùng native SQL hoặc constraint phụ thuộc database, chạy thêm một biến thể với database cùng loại production.
+Add a repository query finding orders by `customerId`, sorted by external ID. Write a `@DataJpaTest` with at least three records to verify ordering, data completeness, and the not-found case. If you use native SQL or database-specific constraints, run an additional variant against the production database type.
 
-### Bài 3 — Chọn loại test
+### Exercise 3 — Choosing the Test Type
 
-Với mỗi yêu cầu sau, chỉ rõ test nhỏ nhất đủ phát hiện lỗi:
+For each requirement below, specify the smallest test sufficient to catch a failure:
 
-1. Controller trả `200` thay vì `404` khi không có đơn hàng.
-2. Adapter map nhầm `customerId` sang `id`.
-3. Module `payment` import class `ordering.internal.persistence.OrderJpaEntity`.
-4. Khi lưu đơn, một sự kiện được xuất bản và module khác tiếp nhận sau transaction commit.
+1. The controller returns `200` instead of `404` when an order does not exist.
+2. The adapter accidentally maps `customerId` into `id`.
+3. The `payment` module imports `ordering.internal.persistence.OrderJpaEntity`.
+4. When saving an order, an event is published and another module receives it after transaction commit.
 
-**Đáp án gợi ý:** (1) web slice; (2) JPA slice cho adapter dữ liệu, hoặc web slice nếu lỗi nằm trong response mapper; (3) architecture verification; (4) module/integration test cho event và transaction.
+**Suggested answers:** (1) web slice; (2) JPA slice for the data adapter, or web slice if the bug is in the response mapper; (3) architecture verification; (4) module/integration test for events and transactions.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-**Slice test kiểm chứng hợp đồng của một adapter trong môi trường Spring được thu hẹp.** `@WebMvcTest` phù hợp để kiểm tra HTTP mapping, còn `@DataJpaTest` phù hợp để kiểm tra JPA mapping/truy vấn cùng phần adapter được import. Hãy giữ thật thành phần tạo ra hành vi cần kiểm chứng, thay thế những dependency nằm ngoài lát cắt và viết assertions về hợp đồng quan sát được.
+**Slice tests verify an adapter's contract inside a narrowed Spring environment.** `@WebMvcTest` fits HTTP mapping checks, while `@DataJpaTest` fits JPA mapping/query checks together with the imported adapter. Keep real the component that produces the behavior under verification, replace dependencies outside the slice, and write assertions against the observable contract.
 
-Trong Spring Modulith, chất lượng module còn phụ thuộc vào **quy tắc ranh giới**, **wiring**, **database**, **event** và giao tiếp giữa module. Vì vậy, kết hợp slice test với `ApplicationModules.verify()`, `@ApplicationModuleTest` và các integration test cần thiết trong CI để chặn cả lỗi adapter lẫn vi phạm kiến trúc.
+In Spring Modulith, module quality also depends on **boundary rules**, **wiring**, **databases**, **events**, and cross-module communication. Therefore, combine slice tests with `ApplicationModules.verify()`, `@ApplicationModuleTest`, and necessary integration tests in CI to block both adapter bugs and architectural violations.

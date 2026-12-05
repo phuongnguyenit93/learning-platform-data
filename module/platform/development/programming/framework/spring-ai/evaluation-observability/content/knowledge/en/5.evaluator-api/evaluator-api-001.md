@@ -1,25 +1,25 @@
-# Evaluator và hợp đồng `evaluate` trong Spring AI
+# Evaluator and the `evaluate` Contract in Spring AI
 
-## 1. Vì sao ứng dụng AI cần một hợp đồng đánh giá?
+## 1. Why Does an AI Application Need an Evaluation Contract?
 
-Trong ứng dụng Java thông thường, kết quả của một hàm thường được kiểm tra bằng giá trị kỳ vọng: `assertEquals(expected, actual)`. Với mô hình ngôn ngữ lớn (LLM), nhiều câu trả lời khác nhau về cách diễn đạt vẫn có thể đúng. Ngược lại, một câu trả lời trôi chảy có thể sai sự thật, lạc đề hoặc dựa trên tài liệu không liên quan.
+In a typical Java application, a function's output is usually verified against an expected value: `assertEquals(expected, actual)`. With large language models (LLMs), many differently worded answers can still be correct. Conversely, a fluent answer can be factually wrong, off-topic, or based on irrelevant documents.
 
-Ví dụ, hệ thống RAG (Retrieval-Augmented Generation) trả lời câu hỏi về chính sách hoàn tiền:
+For example, a RAG (Retrieval-Augmented Generation) system answering a question about a refund policy:
 
-- **Câu hỏi:** “Tôi có thể yêu cầu hoàn tiền trong bao lâu?”
-- **Tài liệu được truy xuất:** “Khách hàng được yêu cầu hoàn tiền trong vòng 30 ngày kể từ khi nhận hàng.”
-- **Câu trả lời A:** “Bạn có thể yêu cầu hoàn tiền trong 30 ngày kể từ ngày nhận hàng.”
-- **Câu trả lời B:** “Bạn có 90 ngày để yêu cầu hoàn tiền.”
+- **Question:** "How long do I have to request a refund?"
+- **Retrieved document:** "Customers may request a refund within 30 days of receiving the order."
+- **Answer A:** "You can request a refund within 30 days from the date you received the order."
+- **Answer B:** "You have 90 days to request a refund."
 
-Cả hai câu đều có vẻ phù hợp về ngôn ngữ; chỉ A được tài liệu hỗ trợ. Kiểm thử chỉ xem ứng dụng trả về HTTP 200 hoặc câu trả lời khác rỗng sẽ bỏ lọt lỗi này.
+Both sentences look linguistically plausible; only A is supported by the document. Testing only whether the application returns HTTP 200 or a non-empty answer will miss this error.
 
-Spring AI cung cấp **API `Evaluator`** để biểu diễn một phép kiểm tra chất lượng theo cùng một kiểu đầu vào và đầu ra. Đây là phần nền tảng của module **SPRING_AI_EVALUATION_OBSERVABILITY**: dùng tập dữ liệu và tiêu chí như relevance/fact checking để đánh giá chất lượng từng phiên bản prompt, model hoặc RAG pipeline; sau đó kết hợp với metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm chất lượng.
+Spring AI provides the **`Evaluator` API** to represent a quality check with a uniform input and output type. This is the foundational part of the **SPRING_AI_EVALUATION_OBSERVABILITY** module: using datasets and criteria such as relevance/fact checking to evaluate the quality of each prompt, model, or RAG pipeline version; then combining those with metrics, traces, cost, and latency to identify the root cause of quality degradation.
 
-**Kết quả học tập:** sau bài này, bạn có thể đọc hợp đồng `evaluate(...)`, tạo `EvaluationRequest` đúng dữ liệu, diễn giải `EvaluationResponse`, chạy một evaluator sẵn có hoặc tự viết evaluator, và hiểu ranh giới giữa đánh giá chất lượng với quan sát hệ thống.
+**Learning outcomes:** after this lesson, you can read the `evaluate(...)` contract, construct an `EvaluationRequest` with the right data, interpret an `EvaluationResponse`, run a built-in evaluator or write your own, and understand the boundary between quality evaluation and system observability.
 
-## 2. Hợp đồng cốt lõi: từ request đến response
+## 2. Core Contract: From Request to Response
 
-API thuộc package `org.springframework.ai.evaluation`. Hình thức rút gọn:
+The API belongs to the `org.springframework.ai.evaluation` package. Simplified form:
 
 ```java
 @FunctionalInterface
@@ -29,34 +29,34 @@ public interface Evaluator {
 }
 ```
 
-Một lần đánh giá nhận vào **một `EvaluationRequest`** và trả về **một `EvaluationResponse`**. Chữ ký này là hợp đồng chung để thay thế evaluator, thử nhiều tiêu chí hoặc chạy cùng một tập ca kiểm thử. `@FunctionalInterface` cũng cho phép tự định nghĩa evaluator bằng lambda hoặc method reference.
+A single evaluation takes **one `EvaluationRequest`** and returns **one `EvaluationResponse`**. This signature serves as the common contract for swapping evaluators, testing multiple criteria, or running the same set of test cases. `@FunctionalInterface` also allows defining custom evaluators with a lambda or method reference.
 
-Trong API hiện hành còn có phương thức hỗ trợ mặc định `doGetSupportingData(EvaluationRequest)` để lấy dữ liệu ngữ cảnh; đó **không phải** một tham số bổ sung của `evaluate(...)`.
+In the current API, there is also a default helper method `doGetSupportingData(EvaluationRequest)` for retrieving context data; it is **not** an additional parameter of `evaluate(...)`.
 
 ```mermaid
 flowchart LR
-    Q["Câu hỏi người dùng"] --> R["RAG / ChatClient / tool flow"]
-    D["Tài liệu truy xuất"] --> R
-    R --> A["Câu trả lời AI"]
+    Q["User question"] --> R["RAG / ChatClient / tool flow"]
+    D["Retrieved documents"] --> R
+    R --> A["AI answer"]
     Q --> E["EvaluationRequest"]
     D --> E
     A --> E
     E --> V["Evaluator.evaluate(...)"]
     V --> O["EvaluationResponse"]
-    O --> T["Kiểm thử / báo cáo chất lượng"]
+    O --> T["Tests / quality reports"]
     R -. "Traces, token usage, latency" .-> M["Observability"]
-    M -. "Đối chiếu theo run/version" .-> T
+    M -. "Correlate by run/version" .-> T
 ```
 
-Lưu ý: `Evaluator` là **hợp đồng đánh giá một kết quả đã có**. Nó không tự động truy xuất tài liệu, gọi công cụ, sinh câu trả lời, lưu dataset hoặc xuất dashboard. Những trách nhiệm đó thuộc pipeline và hệ thống đo lường xung quanh.
+Note: `Evaluator` is **a contract for evaluating an existing result**. It does not automatically retrieve documents, invoke tools, generate answers, store datasets, or publish dashboards. Those responsibilities belong to the surrounding pipeline and measurement system.
 
-### 2.1. `EvaluationRequest` — dữ liệu cần được chấm
+### 2.1. `EvaluationRequest` — Data to Be Scored
 
-Ở Spring AI 2.1.x, kiểu dữ liệu chính là:
+In Spring AI 2.1.x, the main data type is:
 
 ```java
 public class EvaluationRequest {
-    // Mô tả các thành phần quan trọng; không phải toàn bộ mã nguồn.
+    // Shows the key members; not the full source code.
     private final String userText;
     private final List<Document> dataList;
     private final String responseContent;
@@ -72,13 +72,13 @@ public class EvaluationRequest {
 }
 ```
 
-| Thành phần | Ý nghĩa | Cần lưu ý |
+| Member | Meaning | Things to keep in mind |
 |---|---|---|
-| `userText` | Câu hỏi/yêu cầu gốc của người dùng | Giữ nguyên ý định ban đầu; không thay bằng prompt của judge. |
-| `dataList` | Các `Document` làm ngữ cảnh tham chiếu | Với RAG, thường là tài liệu **thực sự được truy xuất** cho lượt trả lời. |
-| `responseContent` | Nội dung câu trả lời đã sinh | Đây là đối tượng cần đánh giá, không phải câu trả lời mẫu. |
+| `userText` | The user's original question/request | Keep the original intent; do not replace it with the judge's prompt. |
+| `dataList` | `Document` instances serving as reference context | For RAG, usually the documents **actually retrieved** for that response turn. |
+| `responseContent` | The generated answer content | This is the subject being evaluated, not the reference/gold answer. |
 
-Các hàm tạo được API hỗ trợ:
+Constructors supported by the API:
 
 ```java
 new EvaluationRequest(question, answer);
@@ -86,28 +86,28 @@ new EvaluationRequest(documents, answer);
 new EvaluationRequest(question, documents, answer);
 ```
 
-Hai dạng ngắn tiện cho tiêu chí không cần tất cả dữ liệu. Tuy nhiên, với **relevance theo ngữ cảnh RAG**, nên truyền đủ câu hỏi, tài liệu và câu trả lời. Với **fact checking**, phải có nguồn tham chiếu đáng tin cậy; thiếu ngữ cảnh có thể khiến kết quả trở nên vô nghĩa.
+The two shorter forms are convenient for criteria that do not need all data. However, for **RAG context relevance**, you should pass all three: the question, documents, and answer. For **fact checking**, a reliable reference source is required; missing context can make the result meaningless.
 
-> **Lưu ý phiên bản:** tài liệu tham khảo cũ đôi khi mô tả `dataList` là `List<Content>`. Javadoc Spring AI 2.1.x sử dụng `List<Document>`. Hãy đối chiếu phiên bản Spring AI thực tế trong dự án khi sao chép ví dụ.
+> **Version note:** older reference documentation sometimes describes `dataList` as `List<Content>`. The Spring AI 2.1.x Javadoc uses `List<Document>`. Always verify against the actual Spring AI version in your project when copying examples.
 
-### 2.2. `EvaluationResponse` — cách đọc phán quyết
+### 2.2. `EvaluationResponse` — How to Read the Verdict
 
-Spring AI cung cấp các thành phần sau:
+Spring AI provides the following members:
 
-| API | Kiểu | Vai trò |
+| API | Type | Role |
 |---|---|---|
-| `isPass()` | `boolean` | Phán quyết đạt/không đạt tiêu chí của evaluator. |
-| `getScore()` | `float` | Điểm số do evaluator định nghĩa. |
-| `getFeedback()` | `String` | Giải thích hoặc thông báo đánh giá, nếu evaluator có cung cấp. |
-| `getMetadata()` | `Map<String, Object>` | Thông tin phụ như rubric, số liệu, mã mẫu hoặc dữ liệu chẩn đoán. |
+| `isPass()` | `boolean` | Pass/fail verdict for the evaluator's criterion. |
+| `getScore()` | `float` | Score defined by the evaluator. |
+| `getFeedback()` | `String` | Explanation or evaluation message, if provided by the evaluator. |
+| `getMetadata()` | `Map<String, Object>` | Supplementary information such as rubric, metrics, sample IDs, or diagnostic data. |
 
-Ví dụ cấu trúc một phản hồi do **evaluator tự viết** tạo ra:
+Example structure of a response produced by a **custom evaluator**:
 
 ```java
 EvaluationResponse result = new EvaluationResponse(
     false,                       // pass
-    0.0f,                        // score theo thang của evaluator này
-    "Câu trả lời vượt quá giới hạn ký tự",
+    0.0f,                        // score on this evaluator's scale
+    "Answer exceeds character limit",
     Map.of("criterion", "max-length", "limit", 200)
 );
 
@@ -116,29 +116,29 @@ float score = result.getScore();
 String feedback = result.getFeedback();
 ```
 
-API có hai constructor: `(boolean pass, float score, String feedback, Map<String, Object> metadata)` và `(boolean pass, String feedback, Map<String, Object> metadata)`.
+The API has two constructors: `(boolean pass, float score, String feedback, Map<String, Object> metadata)` and `(boolean pass, String feedback, Map<String, Object> metadata)`.
 
-**Không suy ra `pass` từ `score` theo một ngưỡng cố định nếu evaluator chưa định nghĩa quy tắc đó.** `isPass()` là kết luận đã được evaluator đưa ra; ý nghĩa và thang `score` phụ thuộc từng triển khai. Một số evaluator tích hợp có thể trả điểm nhị phân; không nên xem đó là xác suất “câu trả lời đúng 80%” hoặc điểm đo khách quan tuyệt đối. `feedback` có thể rỗng và `metadata` có thể không chứa chi tiết hữu ích.
+**Do not infer `pass` from `score` using a fixed threshold if the evaluator has not defined that rule.** `isPass()` is the conclusion already made by the evaluator; the meaning and scale of `score` depend on each implementation. Some built-in evaluators may return binary scores; you should not treat that as a probability like "the answer is 80% correct" or as an absolute objective metric. `feedback` may be empty and `metadata` may not contain useful details.
 
-## 3. Hai evaluator thường dùng trong Spring AI
+## 3. Two Commonly Used Evaluators in Spring AI
 
-Spring AI cung cấp các triển khai trong `org.springframework.ai.chat.evaluation`.
+Spring AI provides implementations in `org.springframework.ai.chat.evaluation`.
 
-| Tiêu chí | `RelevancyEvaluator` | `FactCheckingEvaluator` |
+| Criterion | `RelevancyEvaluator` | `FactCheckingEvaluator` |
 |---|---|---|
-| Câu hỏi cần trả lời | Câu trả lời có phù hợp với câu hỏi **và ngữ cảnh** không? | Các khẳng định của câu trả lời có được tài liệu hỗ trợ không? |
-| Dữ liệu cần | Câu hỏi, câu trả lời, ngữ cảnh | Câu trả lời/claim và tài liệu làm căn cứ |
-| Lỗi muốn phát hiện | Trả lời lạc đề, không bám tài liệu liên quan | Khẳng định không được nguồn hỗ trợ, bịa thông tin |
-| Phương pháp | Dùng LLM làm judge với prompt về relevance | Dùng LLM/judge kiểm tra claim so với document |
-| Không thay thế được | Kiểm chứng mọi sự kiện trong câu trả lời | Đánh giá mức độ hữu ích, đầy đủ, dễ hiểu của câu trả lời |
+| Question to answer | Does the answer fit the question **and the context**? | Are the answer's claims supported by the documents? |
+| Required data | Question, answer, context | Answer/claims and grounding documents |
+| Errors to detect | Off-topic answers, not grounded in relevant documents | Claims unsupported by the source, fabricated information |
+| Method | Uses an LLM as a judge with a relevance prompt | Uses an LLM/judge to verify claims against documents |
+| Cannot replace | Verifying every fact in the answer | Evaluating helpfulness, completeness, or clarity of the answer |
 
-Ví dụ, câu trả lời “Bạn có 90 ngày để yêu cầu hoàn tiền” có thể **trông liên quan** đến câu hỏi thời hạn hoàn tiền, nhưng **sai theo tài liệu** ghi 30 ngày. Do vậy, một hệ thống đánh giá nghiêm túc thường cần nhiều tiêu chí thay vì kết luận từ một tiêu chí.
+For example, the answer "You have 90 days to request a refund" may **look relevant** to a question about the refund deadline, yet be **wrong according to the document** stating 30 days. Therefore, a serious evaluation system typically needs multiple criteria instead of drawing conclusions from a single one.
 
-Một câu trả lời “Tôi không có đủ dữ liệu để xác nhận” có thể không chứa sự kiện bịa đặt; điều đó không đồng nghĩa câu trả lời đáp ứng được yêu cầu của người dùng. Bên cạnh groundedness/factuality, có thể cần thêm tiêu chí correctness đối chiếu đáp án chuẩn, completeness hoặc tool-use correctness.
+An answer like "I do not have enough data to confirm" may contain no fabricated facts; that does not mean the answer satisfies the user's request. Alongside groundedness/factuality, you may need additional criteria such as correctness against a reference answer, completeness, or tool-use correctness.
 
-### 3.1. Ví dụ integration test: chấm relevance và factuality
+### 3.1. Integration Test Example: Scoring Relevance and Factuality
 
-Ví dụ sau dùng Spring Boot Test với một `ChatModel` đã cấu hình qua starter/provider của dự án. Để dễ theo dõi hợp đồng, tài liệu đầu vào được tạo cố định; với RAG thật, hãy thay bằng các `Document` được truy xuất ở chính lượt hỏi đó.
+The following example uses Spring Boot Test with a `ChatModel` configured via the project's starter/provider. To make the contract easy to follow, the input document is hardcoded; in real RAG, replace it with the `Document` instances retrieved during that exact query turn.
 
 ```java
 import java.util.List;
@@ -165,16 +165,16 @@ class EvaluatorContractIT {
 
     @Test
     void answerShouldBeRelevantAndSupportedByDocuments() {
-        String question = "Khách hàng có thể yêu cầu hoàn tiền trong bao lâu?";
+        String question = "How long can customers request a refund?";
 
         List<Document> retrievedDocuments = List.of(
             new Document(
-                "Chính sách hoàn tiền: khách hàng có thể yêu cầu hoàn tiền "
-                + "trong 30 ngày kể từ khi nhận hàng.")
+                "Refund policy: customers may request a refund "
+                + "within 30 days of receiving the order.")
         );
 
-        String answer = "Bạn có thể yêu cầu hoàn tiền trong 30 ngày "
-            + "kể từ ngày nhận hàng.";
+        String answer = "You can request a refund within 30 days "
+            + "from the date you received the order.";
 
         EvaluationRequest request = new EvaluationRequest(
             question,
@@ -195,36 +195,36 @@ class EvaluatorContractIT {
 
         assertTrue(
             relevanceResult.isPass(),
-            "Câu trả lời không đạt relevance: "
+            "Answer failed relevance check: "
                 + relevanceResult.getFeedback()
         );
         assertTrue(
             factResult.isPass(),
-            "Câu trả lời chưa được tài liệu hỗ trợ: "
+            "Answer is not supported by documents: "
                 + factResult.getFeedback()
         );
     }
 }
 ```
 
-**Điều kiện để chạy:** dự án có dependency Spring AI phù hợp, JUnit 5, provider `ChatModel` và cấu hình kết nối cần thiết. Test gọi judge model thật nên có thể tốn token, chịu độ trễ và đôi khi cho kết quả khác nhau giữa các lần chạy. Đây là **integration test dựa trên LLM-as-a-judge**, không phải unit test thuần túy, và không thể bảo đảm pass giống nhau trên mọi model.
+**Prerequisites to run:** the project has the appropriate Spring AI dependencies, JUnit 5, a `ChatModel` provider, and the required connection configuration. Because the test calls a real judge model, it can consume tokens, incur latency, and occasionally produce different results across runs. This is an **LLM-as-a-judge integration test**, not a pure unit test, and cannot be guaranteed to pass identically across all models.
 
-Dù ví dụ dùng cùng một `ChatModel`, hệ thống thực tế có thể dùng **judge model riêng** để tránh phụ thuộc quá nhiều vào model đang được kiểm tra, kiểm soát chi phí và hiệu chỉnh độ tin cậy của phán quyết.
+Although the example uses a single `ChatModel`, production systems can use a **separate judge model** to avoid over-reliance on the model under test, control costs, and calibrate verdict reliability.
 
-### 3.2. Đưa đúng ngữ cảnh RAG vào `EvaluationRequest`
+### 3.2. Passing the Exact RAG Context into `EvaluationRequest`
 
-Trong ứng dụng RAG, lỗi phổ biến là lấy tài liệu “đáng lẽ được truy xuất” từ một fixture, trong khi pipeline thực tế đã truy xuất tập tài liệu khác. Khi đó đánh giá bỏ qua lỗi retrieval.
+In RAG applications, a common mistake is taking documents that "should have been retrieved" from a fixture while the actual pipeline retrieved a different set of documents. When that happens, evaluation misses retrieval failures.
 
-Một luồng kiểm thử thực tế cần giữ cùng nhau ba thành phần thuộc **cùng một lần chạy**:
+A realistic test flow needs to keep three elements from **the same run** together:
 
-1. Câu hỏi người dùng được gửi vào ChatClient.
-2. Tập tài liệu truy xuất mà model nhận làm context.
-3. Câu trả lời cuối cùng do model tạo.
+1. The user question sent to `ChatClient`.
+2. The retrieved document set that the model received as context.
+3. The final answer generated by the model.
 
-Ví dụ phác thảo cách lấy metadata khi dùng `RetrievalAugmentationAdvisor` (các đối tượng `chatClient` và `ragAdvisor` đã được cấu hình sẵn):
+Example sketch showing how to extract metadata when using `RetrievalAugmentationAdvisor` (assuming `chatClient` and `ragAdvisor` are already configured):
 
 ```java
-String question = "Thời hạn hoàn tiền là bao lâu?";
+String question = "What is the refund deadline?";
 
 ChatResponse chatResponse = chatClient.prompt()
     .user(question)
@@ -238,7 +238,7 @@ Object contextValue = chatResponse.getMetadata()
 if (!(contextValue instanceof List<?> rawDocuments)
         || !rawDocuments.stream().allMatch(Document.class::isInstance)) {
     throw new IllegalStateException(
-        "Không lấy được danh sách Document của lượt truy xuất RAG");
+        "Could not retrieve the Document list from the RAG retrieval turn");
 }
 
 List<Document> contextDocuments = rawDocuments.stream()
@@ -253,13 +253,13 @@ EvaluationRequest request = new EvaluationRequest(
 EvaluationResponse verdict = relevanceEvaluator.evaluate(request);
 ```
 
-Các kiểu cần import trong phần tích hợp tương ứng gồm `ChatResponse`, `Document`, `EvaluationRequest`, `EvaluationResponse` và `RetrievalAugmentationAdvisor`. Khả năng lấy `DOCUMENT_CONTEXT` phụ thuộc advisor và phiên bản API được sử dụng; nếu pipeline tự cài đặt, phải tự lưu và truyền danh sách tài liệu truy xuất.
+Types to import for the corresponding integration include `ChatResponse`, `Document`, `EvaluationRequest`, `EvaluationResponse`, and `RetrievalAugmentationAdvisor`. Availability of `DOCUMENT_CONTEXT` depends on the advisor and API version used; if you implement a custom pipeline, you must capture and pass the retrieved document list yourself.
 
-**Một pass của evaluator không chứng minh truy xuất đúng tài liệu:** relevance và fact checking có thể chỉ đánh giá câu trả lời dựa trên tập context được đưa vào. Nếu retrieval bỏ sót nguồn quan trọng hoặc trả tài liệu cũ, cần đánh giá retrieval riêng (ví dụ recall@k, precision@k với nhãn nguồn đúng, freshness, quyền truy cập tài liệu).
+**A passing evaluator verdict does not prove the right documents were retrieved:** relevance and fact checking may only evaluate the answer against the supplied context set. If retrieval misses an important source or returns stale documents, you need separate retrieval evaluation (e.g., recall@k, precision@k against ground-truth source labels, freshness, and document access permissions).
 
-## 4. Tự triển khai `Evaluator` với quy tắc xác định
+## 4. Implementing a Deterministic Rule-Based `Evaluator`
 
-Không phải tiêu chí nào cũng cần gọi LLM. Ví dụ, hệ thống đặt giới hạn 200 ký tự cho phần trả lời ngắn. Ta có thể sử dụng đúng hợp đồng `evaluate(...)` với một bộ chấm deterministic:
+Not every criterion requires calling an LLM. For example, a system enforces a 200-character limit on short answers. You can use the exact `evaluate(...)` contract with a deterministic scorer:
 
 ```java
 import java.util.Map;
@@ -274,7 +274,7 @@ public final class MaxLengthEvaluator implements Evaluator {
 
     public MaxLengthEvaluator(int maxCodePoints) {
         if (maxCodePoints < 1) {
-            throw new IllegalArgumentException("Giới hạn phải dương");
+            throw new IllegalArgumentException("Limit must be positive");
         }
         this.maxCodePoints = maxCodePoints;
     }
@@ -288,7 +288,7 @@ public final class MaxLengthEvaluator implements Evaluator {
         return new EvaluationResponse(
             passed,
             passed ? 1.0f : 0.0f,
-            passed ? "Độ dài hợp lệ" : "Câu trả lời quá dài",
+            passed ? "Valid length" : "Answer is too long",
             Map.of(
                 "criterion", "max-code-points",
                 "actual", actual,
@@ -299,48 +299,48 @@ public final class MaxLengthEvaluator implements Evaluator {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 Evaluator lengthEvaluator = new MaxLengthEvaluator(200);
 EvaluationResponse result = lengthEvaluator.evaluate(
-    new EvaluationRequest("Hãy tóm tắt chính sách hoàn tiền", answer)
+    new EvaluationRequest("Please summarize the refund policy", answer)
 );
 
 if (!result.isPass()) {
-    // Ghi lại kết quả hoặc báo lỗi kiểm thử theo chính sách dự án.
+    // Log the result or fail the test according to project policy.
 }
 ```
 
-Kiểm tra này nhất quán, nhanh, không tốn token judge; tuy nhiên **độ dài không nói lên tính đúng đắn**. Đừng dùng nó thay cho đánh giá relevance hoặc factuality.
+This check is consistent, fast, and consumes zero judge tokens; however, **length does not imply correctness**. Do not use it as a substitute for relevance or factuality evaluation.
 
-Bạn cũng có thể hiện thực một `Evaluator` cho cấu trúc JSON, trường bắt buộc, từ ngữ bị cấm hoặc quy tắc nghiệp vụ rõ ràng. Với tool calling, hãy đánh giá riêng dấu vết lời gọi: công cụ có được gọi không, tên công cụ có đúng không, tham số có hợp lệ không, kết quả có được sử dụng đúng không. **Bản thân `EvaluationRequest` không chứa danh sách tool call hoặc trace**, nên muốn chấm tiêu chí đó phải thu thập log/trace đầu vào ở tầng orchestration và thiết kế evaluator hoặc phép kiểm bổ sung.
+You can also implement an `Evaluator` for JSON structure, required fields, forbidden terms, or explicit business rules. For tool calling, evaluate the invocation trace separately: whether the tool was called, whether the tool name was correct, whether parameters were valid, and whether the result was used properly. **`EvaluationRequest` itself does not contain tool call lists or traces**, so scoring those criteria requires capturing logs/traces at the orchestration layer and designing dedicated evaluators or supplemental checks.
 
-## 5. Thiết kế bộ dữ liệu đánh giá thay vì chỉ kiểm tra một ví dụ
+## 5. Designing an Evaluation Dataset Instead of Checking a Single Example
 
-Một `EvaluationResponse` chỉ mô tả **một lần đánh giá**. Để so sánh phiên bản prompt/model/pipeline, cần dataset có nhãn kỳ vọng và nhiều ca lỗi.
+One `EvaluationResponse` describes only **one evaluation**. To compare prompt/model/pipeline versions, you need a dataset with expected labels and multiple failure cases.
 
-| Case | Câu hỏi | Context / đáp án chuẩn | Câu trả lời được kiểm tra | Kỳ vọng |
+| Case | Question | Context / Reference Answer | Answer Under Test | Expected |
 |---|---|---|---|---|
-| TC-01 | “Hạn hoàn tiền?” | 30 ngày kể từ nhận hàng | “Trong 30 ngày sau khi nhận hàng.” | Relevance đạt, fact checking đạt |
-| TC-02 | “Hạn hoàn tiền?” | 30 ngày kể từ nhận hàng | “Trong 90 ngày.” | Fact checking không đạt |
-| TC-03 | “Hạn hoàn tiền?” | 30 ngày kể từ nhận hàng | “Chúng tôi có nhiều màu sản phẩm.” | Relevance không đạt |
-| TC-04 | “Chính sách giao quốc tế?” | Context không chứa chính sách giao quốc tế | “Có giao miễn phí toàn cầu.” | Không được phép khẳng định khi thiếu bằng chứng |
+| TC-01 | "Refund deadline?" | 30 days from receipt | "Within 30 days after receiving the order." | Relevance pass, fact checking pass |
+| TC-02 | "Refund deadline?" | 30 days from receipt | "Within 90 days." | Fact checking fail |
+| TC-03 | "Refund deadline?" | 30 days from receipt | "We have many product colors." | Relevance fail |
+| TC-04 | "International shipping policy?" | Context does not contain international shipping policy | "Free worldwide shipping is available." | Must not make claims when evidence is missing |
 
-Những giá trị “kỳ vọng” trong bảng là **nhãn do người thiết kế dataset định nghĩa**; evaluator LLM có thể phán quyết khác và cần được kiểm tra lại bằng người đánh giá khi phát hiện bất đồng.
+The "Expected" values in the table are **labels defined by the dataset designer**; an LLM evaluator may reach a different verdict and should be reviewed by human evaluators when disagreements arise.
 
-Mỗi mẫu dữ liệu nên lưu ít nhất:
+Each dataset sample should record at least:
 
-- `caseId`, câu hỏi, context hoặc định danh tài liệu (kèm phiên bản), câu trả lời thực tế và đáp án/nhãn mong đợi.
-- Tên tiêu chí, phiên bản rubric/prompt judge và model judge.
-- Phiên bản prompt ứng dụng, model sinh câu trả lời, cấu hình retrieval (top-k, filter, embedding/index version).
-- Kết quả `isPass()`, `score`, `feedback`, metadata có ích và định danh lần chạy.
+- `caseId`, question, context or document identifiers (with version), actual answer, and expected answer/label.
+- Criterion name, rubric/judge prompt version, and judge model.
+- Application prompt version, answer-generation model, and retrieval configuration (top-k, filters, embedding/index version).
+- `isPass()`, `score`, `feedback`, useful metadata, and the run identifier.
 
-Sau khi chạy toàn dataset, có thể tính **tỷ lệ pass trên từng tiêu chí**, tỷ lệ bất đồng với nhãn chuẩn, tỷ lệ judge chấm nhầm câu sai là đạt (false positive) và câu đúng là trượt (false negative). Nếu cần thống kê độ ổn định, hãy chạy lại cùng ca nhiều lần với cùng điều kiện và phân tích mức dao động. Không kết luận một pipeline “tốt hơn” chỉ dựa vào vài mẫu hoặc một điểm trung bình không giải thích được.
+After running the entire dataset, you can compute the **pass rate per criterion**, disagreement rate with human labels, rate of the judge mistakenly marking wrong answers as passing (false positive), and rate of marking correct answers as failing (false negative). If you need stability statistics, rerun the same cases multiple times under identical conditions and analyze variance. Do not conclude a pipeline is "better" based on only a few samples or an unexplained average score.
 
-### 5.1. Ghép nhiều tiêu chí
+### 5.1. Combining Multiple Criteria
 
-Với một trường hợp RAG, quy tắc đánh giá tổng hợp có thể là:
+For a RAG case, a composite evaluation rule might be:
 
 ```text
 PASS(case) =
@@ -349,72 +349,72 @@ PASS(case) =
     AND businessRules.isPass()
 ```
 
-Chính sách này là **quy tắc do ứng dụng đặt ra**, không phải phương thức tích hợp sẵn của Spring AI. Lưu kết quả từng tiêu chí để biết chính xác nguyên nhân trượt; một boolean tổng hợp sẽ che mất khác biệt giữa “lạc đề”, “không có căn cứ” và “vi phạm nghiệp vụ”.
+This policy is an **application-defined rule**, not a built-in Spring AI method. Store results per criterion to know the exact cause of failure; a single aggregated boolean hides the difference between "off-topic", "ungrounded", and "business rule violation".
 
-Đối với tiêu chí nghiêm trọng như lộ dữ liệu hoặc tạo đơn hàng sai, có thể đặt điều kiện bắt buộc; với tiêu chí mang tính chất lượng trải nghiệm như độ súc tích, có thể theo dõi tỷ lệ hoặc ngưỡng riêng. Luôn hiệu chỉnh ngưỡng với nhãn được con người kiểm chứng.
+For critical criteria such as data leakage or creating invalid orders, you can enforce mandatory gates; for user-experience quality criteria like conciseness, you can track rates or separate thresholds. Always calibrate thresholds against human-verified labels.
 
-## 6. Liên hệ Evaluation với Observability
+## 6. Connecting Evaluation with Observability
 
-API `Evaluator` trả về phán quyết **chất lượng nội dung**. Metrics và traces phản ánh **hành vi vận hành**. Hai nguồn dữ liệu này cần liên kết qua định danh run/case và phiên bản cấu hình để tìm nguyên nhân.
+The `Evaluator` API returns **content quality** verdicts. Metrics and traces reflect **operational behavior**. These two data sources must be linked via run/case identifiers and configuration versions to diagnose root causes.
 
-| Câu hỏi cần trả lời | Nguồn dữ liệu chính |
+| Question to answer | Primary data source |
 |---|---|
-| Câu trả lời có bám câu hỏi? | `RelevancyEvaluator` |
-| Khẳng định có được tài liệu hỗ trợ? | `FactCheckingEvaluator` |
-| Pipeline dùng những tài liệu nào? | Retrieval metadata / trace của RAG |
-| Đã gọi công cụ nào, tham số gì, thành công không? | Tool invocation trace hoặc event log |
-| Lượt chạy mất bao lâu? | Timer/span duration |
-| Bao nhiêu token và chi phí ước tính? | Thống kê usage của provider, bảng giá áp dụng, phép tính chi phí |
-| Lỗi tăng sau thay đổi nào? | So sánh theo prompt/model/index/pipeline version |
+| Does the answer stay on topic for the question? | `RelevancyEvaluator` |
+| Are the claims supported by documents? | `FactCheckingEvaluator` |
+| Which documents did the pipeline use? | RAG retrieval metadata / trace |
+| Which tools were called, with what arguments, and did they succeed? | Tool invocation trace or event log |
+| How long did the turn take? | Timer/span duration |
+| How many tokens and estimated cost? | Provider usage stats, applicable pricing table, cost calculation |
+| Which change caused errors to spike? | Comparison by prompt/model/index/pipeline version |
 
-Ví dụ, sau khi thay embedding model, tỷ lệ fact checking trượt tăng nhưng độ trễ giảm. Đừng vội kết luận judge kém hơn: kiểm tra context truy xuất theo từng case, recall@k, phiên bản index và trace của bước retrieval. Nếu context đúng mà câu trả lời vẫn bịa, tiếp tục phân tích prompt sinh và model. Nếu chỉ judge thay đổi, cần chạy lại cùng bộ câu trả lời cố định để tách ảnh hưởng của judge khỏi ứng dụng.
+For example, after changing the embedding model, the fact-checking failure rate increases while latency drops. Do not jump to the conclusion that the judge got worse: inspect the retrieved context per case, recall@k, index version, and the retrieval step trace. If the context is right yet the answer still fabricates facts, analyze the generation prompt and model next. If only the judge changed, rerun on the same fixed set of answers to isolate the judge's impact from the application's.
 
-Có thể sử dụng Micrometer và OpenTelemetry ở tầng quan sát, nhưng **lời gọi `evaluate(...)` không mặc định đo toàn bộ token, chi phí, latency hay phát hành dashboard**. Những dữ liệu này cần được thu thập và liên kết bằng hạ tầng observability của ứng dụng. Không lưu nguyên văn dữ liệu nhạy cảm của người dùng vào báo cáo hoặc trace khi không thật sự cần.
+You can use Micrometer and OpenTelemetry at the observability layer, but **calling `evaluate(...)` does not automatically measure all tokens, cost, latency, or publish dashboards**. Those data points must be collected and correlated by the application's observability infrastructure. Do not store sensitive user data verbatim in reports or traces unless strictly necessary.
 
-## 7. Sai lầm thường gặp và cách xử lý
+## 7. Common Mistakes and How to Handle Them
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Đưa nhầm câu trả lời chuẩn vào `responseContent` | Chấm đáp án mẫu thay vì output thực tế | Lưu input, context và output cùng `runId`. |
-| Dùng tài liệu không trùng với lượt RAG đã chạy | Không phát hiện retrieval lỗi hoặc stale context | Lấy context từ metadata/trace của chính lượt chạy. |
-| Chỉ gọi `RelevancyEvaluator` rồi kết luận không hallucination | Có thể bỏ lọt thông tin sai nhưng có vẻ liên quan | Kết hợp fact checking và kiểm tra dựa trên nguồn chuẩn. |
-| Không có context nhưng vẫn kết luận “fact check đạt” | Đánh giá thiếu cơ sở | Yêu cầu context hoặc định nghĩa tiêu chí khác cho closed-book. |
-| Xem `getScore()` của các evaluator là một thang chung | So sánh sai ý nghĩa điểm số | Ghi rõ rubric, scale, threshold cho từng evaluator. |
-| Dùng chung một LLM để sinh và chấm mà không hiệu chỉnh | Có thể tạo thiên lệch, thiếu độc lập | Đánh giá judge trên bộ mẫu có nhãn người và thử judge model khác. |
-| Chạy judge trên mọi request production đồng bộ | Tăng chi phí, độ trễ và nguy cơ lỗi chuỗi | Dùng offline/CI hoặc sampling bất đồng bộ theo yêu cầu vận hành. |
-| Chỉ quan sát pass rate, bỏ qua token/latency/traces | Khó xác định nguyên nhân regression | Gắn kết quả đánh giá với telemetry và version của pipeline. |
+| Passing the gold answer into `responseContent` | Evaluates the reference answer instead of actual output | Store input, context, and output together under `runId`. |
+| Using documents that do not match the executed RAG turn | Misses retrieval failures or stale context | Extract context from metadata/trace of that exact run. |
+| Calling only `RelevancyEvaluator` and concluding no hallucination | May miss false information that sounds relevant | Combine fact checking with checks against authoritative sources. |
+| Concluding "fact check passed" without context | Evaluation lacks grounding | Require context or define a different criterion for closed-book cases. |
+| Treating `getScore()` from different evaluators as a single shared scale | Misinterprets score comparisons | Document the rubric, scale, and threshold for each evaluator. |
+| Using the same LLM to generate and judge without calibration | Can introduce bias and lack independence | Evaluate the judge on human-labeled samples and test alternative judge models. |
+| Running the judge synchronously on every production request | Increases cost, latency, and cascading failure risk | Use offline/CI evaluation or asynchronous sampling as needed operationally. |
+| Monitoring only pass rate while ignoring tokens/latency/traces | Hard to pinpoint regression root causes | Tie evaluation results to telemetry and pipeline versions. |
 
-Đầu vào tài liệu truy xuất có thể chứa chỉ dẫn không đáng tin cậy. Đối với LLM-as-a-judge, cần xử lý context như **dữ liệu tham chiếu**, tránh để nội dung tài liệu điều khiển rubric. Cần kiểm tra bảo mật, quyền truy cập nguồn và dữ liệu nhạy cảm ở những tầng phù hợp; chỉ một phép đánh giá relevance/factuality không thay thế các biện pháp đó.
+Retrieved document inputs may contain untrusted instructions. For LLM-as-a-judge, treat context strictly as **reference data**, preventing document contents from overriding the rubric. Security checks, source access control, and sensitive data protection must be enforced at the appropriate layers; a relevance/factuality check alone does not replace those safeguards.
 
-## 8. Quy trình thực hành đề xuất
+## 8. Recommended Practice Workflow
 
-1. Tạo một dataset nhỏ gồm câu đúng, câu lạc đề, câu sai theo tài liệu và trường hợp không đủ bằng chứng; gắn nhãn kỳ vọng bằng người đọc.
-2. Chạy pipeline sinh câu trả lời; giữ nguyên câu hỏi, context thực tế và response thành một bản ghi có định danh.
-3. Tạo `EvaluationRequest`, gọi `RelevancyEvaluator` và `FactCheckingEvaluator`; dùng evaluator tự viết cho quy tắc máy móc.
-4. Lưu riêng `isPass()`, `score`, `feedback`, `metadata` theo tiêu chí; kiểm tra các ca judge bất đồng với nhãn người.
-5. Gắn kết quả với prompt version, model version, retrieval/index version và telemetry về tokens, latency, tool calls.
-6. Chạy lại dataset sau thay đổi; đối chiếu trường hợp bị regression, mở trace để xác định bước có vấn đề, rồi cải thiện đúng bước đó.
+1. Create a small dataset containing correct answers, off-topic answers, answers contradicting documents, and insufficient-evidence cases; assign expected labels via human reviewers.
+2. Run the answer-generation pipeline; keep the question, actual context, and response together as an identifiable record.
+3. Construct `EvaluationRequest`, call `RelevancyEvaluator` and `FactCheckingEvaluator`; use custom evaluators for deterministic rules.
+4. Store `isPass()`, `score`, `feedback`, and `metadata` separately per criterion; inspect cases where the judge disagrees with human labels.
+5. Tag results with prompt version, model version, retrieval/index version, and telemetry for tokens, latency, and tool calls.
+6. Re-run the dataset after changes; inspect regressed cases, open traces to pinpoint the faulty step, and improve that specific step.
 
-### Tự kiểm tra kiến thức
+### Self-Check Questions
 
-**Câu 1.** `evaluate(...)` nhận gì và trả gì?  
-**Đáp án:** Nhận một `EvaluationRequest`, trả một `EvaluationResponse`. Đây là điểm chung giữa các evaluator.
+**Question 1.** What does `evaluate(...)` take and return?  
+**Answer:** It takes an `EvaluationRequest` and returns an `EvaluationResponse`. This is the common interface across evaluators.
 
-**Câu 2.** Có thể suy ra câu trả lời hoàn toàn đúng khi `RelevancyEvaluator.isPass() == true` không?  
-**Đáp án:** Không. Câu trả lời có thể liên quan nhưng chứa khẳng định sai hoặc thiếu nguồn.
+**Question 2.** Can we conclude an answer is completely accurate when `RelevancyEvaluator.isPass() == true`?  
+**Answer:** No. An answer can be relevant while still containing false claims or lacking source support.
 
-**Câu 3.** Vì sao phải truyền danh sách `Document` thực sự được truy xuất?  
-**Đáp án:** Vì chất lượng RAG phụ thuộc dữ liệu model đã nhìn thấy. Truyền nguồn khác sẽ che khuất lỗi retrieval và làm kết quả đánh giá khó tin cậy.
+**Question 3.** Why must we pass the `Document` list that was actually retrieved?  
+**Answer:** Because RAG quality depends on the data the model actually saw. Passing another source hides retrieval errors and makes evaluation results unreliable.
 
-**Câu 4.** `EvaluationResponse.getScore()` có tự biểu thị chi phí token hoặc độ trễ không?  
-**Đáp án:** Không. Đó là điểm đánh giá do từng evaluator định nghĩa. Token, chi phí và độ trễ phải lấy từ telemetry/usage tương ứng.
+**Question 4.** Does `EvaluationResponse.getScore()` directly represent token cost or latency?  
+**Answer:** No. That is the evaluation score defined by each evaluator. Token usage, cost, and latency must come from the corresponding telemetry/usage metrics.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): khái niệm, `RelevancyEvaluator` và `FactCheckingEvaluator`.
-- [Javadoc — Evaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/Evaluator.html): chữ ký `evaluate(...)` và phương thức hỗ trợ.
-- [Javadoc — EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructor, getter và kiểu dữ liệu context.
-- [Javadoc — EvaluationResponse](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationResponse.html): trạng thái, điểm, phản hồi và metadata.
-- [Javadoc — FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html) và [RelevancyEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.html): các triển khai tích hợp.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): concepts, `RelevancyEvaluator`, and `FactCheckingEvaluator`.
+- [Javadoc — Evaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/Evaluator.html): `evaluate(...)` signature and helper methods.
+- [Javadoc — EvaluationRequest](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructors, getters, and context data type.
+- [Javadoc — EvaluationResponse](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/evaluation/EvaluationResponse.html): status, score, feedback, and metadata.
+- [Javadoc — FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html) and [RelevancyEvaluator](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/chat/evaluation/RelevancyEvaluator.html): built-in implementations.
 
-*Ví dụ Java lấy API Spring AI 2.1.x làm mốc tham chiếu; khi dùng phiên bản khác, kiểm tra Javadoc khớp với dependency thực tế trước khi biên dịch.*
+*Java examples use the Spring AI 2.1.x API as a reference baseline; when using a different version, verify Javadoc compatibility with your actual dependencies before compiling.*

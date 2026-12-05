@@ -1,12 +1,12 @@
-# Nguy cơ mất liên kết khi save entity chỉ được tải một phần
+# Risk of Losing Relationships When Saving a Partially Loaded Entity
 
-Trong Spring Data Neo4j (SDN), entity thường biểu diễn một node cùng các relationship được khai báo bằng annotation @Relationship. Khi gọi save(entity), SDN đồng bộ trạng thái của entity với graph theo mapping đã khai báo. Vì vậy, một entity chỉ được tải một phần có thể không chứa đầy đủ các liên kết đang tồn tại trong Neo4j. Nếu ứng dụng sửa một thuộc tính rồi lưu chính object đó, những relationship bị bỏ sót trong object có nguy cơ bị xem như không còn thuộc trạng thái cần giữ và bị loại bỏ khỏi graph.
+In Spring Data Neo4j (SDN), an entity typically represents a node along with relationships declared via the `@Relationship` annotation. When calling `save(entity)`, SDN synchronizes the entity's state with the graph according to the declared mapping. Consequently, a partially loaded entity may lack all the relationships currently existing in Neo4j. If the application modifies a property and saves that object, relationships missing from the object risk being treated as no longer part of the desired state and removed from the graph.
 
-Đây là một lỗi khó nhận ra vì thao tác save có thể chạy thành công, node vẫn tồn tại và thuộc tính vừa sửa vẫn đúng. Chỉ khi truy vấn các node liên quan, ứng dụng mới phát hiện những cạnh cũ đã biến mất. Bài học này giải thích vì sao hiện tượng xảy ra, cách nhận biết entity được tải đủ hay chưa và cách cập nhật an toàn khi chỉ muốn thay đổi một phần graph.
+This is a subtle bug because the save operation can succeed, the node still exists, and the modified property is updated properly. Only when querying related nodes does the application discover that previous edges have disappeared. This lesson explains why this occurs, how to tell whether an entity is sufficiently loaded, and how to update safely when you only want to change part of the graph.
 
-## Entity là mô hình trạng thái, không phải bản vá từng trường
+## Entities Are State Models, Not Field-Level Patches
 
-Giả sử một tác giả có thể viết nhiều cuốn sách. Graph đang lưu:
+Suppose an author can write multiple books. The stored graph contains:
 
 ~~~cypher
 CREATE (a:Author {id: "A-01", name: "Lan Nguyen"})
@@ -16,7 +16,7 @@ CREATE (a)-[:WROTE]->(b1)
 CREATE (a)-[:WROTE]->(b2);
 ~~~
 
-Mô hình Java có thể khai báo quan hệ như sau:
+The Java model can declare the relationship as follows:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -63,7 +63,7 @@ public class Author {
 }
 ~~~
 
-Entity **Book** được tham chiếu trong collection có thể khai báo tối thiểu như sau:
+The **Book** entity referenced in the collection can be minimally declared as:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -82,11 +82,11 @@ public class Book {
 }
 ~~~
 
-Giả sử một truy vấn chỉ lấy node Author, không lấy các relationship WROTE. Object Java được tạo ra có thể có tên tác giả nhưng collection books rỗng vì trường được khởi tạo bằng LinkedHashSet. Trạng thái này chỉ phản ánh phạm vi dữ liệu đã đọc; nó không chứng minh tác giả không có sách.
+Suppose a query fetches only the `Author` node without fetching `WROTE` relationships. The resulting Java object may have the author's name while the `books` collection is empty because the field is initialized with a `LinkedHashSet`. This state only reflects the scope of data read; it does not prove the author has no books.
 
-Nếu ứng dụng đổi tên rồi gọi save(author), SDN có thể đồng bộ collection books rỗng thành trạng thái quan hệ mong muốn. Tùy mapping và phiên bản SDN, các relationship WROTE hiện có nhưng không xuất hiện trong collection có thể bị xóa. Kết quả có thể giống như sau:
+If the application changes the name and calls `save(author)`, SDN may synchronize the empty `books` collection as the desired relationship state. Depending on the mapping and SDN version, existing `WROTE` relationships not present in the collection may be deleted. The outcome can look like this:
 
-**Trước khi save**
+**Before save**
 
 ~~~text
 (Author A-01)
@@ -94,7 +94,7 @@ Nếu ứng dụng đổi tên rồi gọi save(author), SDN có thể đồng b
    └──[:WROTE]──> (Book B-02)
 ~~~
 
-**Object tải một phần trong Java**
+**Partially loaded object in Java**
 
 ~~~text
 Author {
@@ -104,28 +104,28 @@ Author {
 }
 ~~~
 
-**Sau khi save và đồng bộ relationship rỗng**
+**After save and synchronizing an empty relationship collection**
 
 ~~~text
 (Author A-01)
   name = "Lan N."
-  // Không còn cạnh WROTE trong phạm vi relationship đã đồng bộ
+  // No WROTE edges remain within the synchronized relationship scope
 ~~~
 
-Điểm quan trọng là save(entity) không nên được hiểu như câu lệnh PATCH chỉ cập nhật đúng field đã thay đổi. Với các relationship được SDN quản lý qua entity, object graph được đưa vào save có thể được dùng làm trạng thái cần đồng bộ. Khi object graph thiếu dữ liệu, trạng thái lưu có thể không còn phản ánh toàn bộ graph ban đầu.
+The key takeaway is that `save(entity)` should not be understood as a `PATCH` statement updating only the changed fields. For relationships managed by SDN through the entity, the object graph passed to `save` can be treated as the state to synchronize. When the object graph is missing data, the saved state may no longer reflect the full original graph.
 
-## Vì sao entity có thể chỉ được tải một phần?
+## Why Can an Entity Be Partially Loaded?
 
-Một entity có thể thiếu relationship vì nhiều nguyên nhân:
+An entity can be missing relationships for several reasons:
 
-- Repository method hoặc cấu hình độ sâu chỉ tải một số cấp quan hệ.
-- Custom Cypher query chỉ trả về node gốc mà không trả các relationship hoặc node liên quan.
-- Projection hoặc truy vấn đọc chỉ lấy các trường cần hiển thị.
-- Ứng dụng tự tạo entity từ request DTO, chỉ điền ID và một vài thuộc tính.
-- Một tiến trình đọc graph bằng Neo4jClient rồi chuyển thành entity thủ công nhưng không nạp các relationship.
-- Graph có cấu trúc sâu hoặc rộng, nên ứng dụng chủ động giới hạn dữ liệu để giảm chi phí truy vấn.
+- A repository method or depth configuration only loads a certain number of relationship levels.
+- A custom Cypher query returns only the root node without returning relationships or related nodes.
+- A projection or read query retrieves only the fields needed for display.
+- The application constructs an entity from a request DTO, filling only the ID and a few properties.
+- A process reads the graph via `Neo4jClient` and manually maps it into an entity without populating relationships.
+- The graph is deep or wide, so the application intentionally limits loaded data to reduce query cost.
 
-Ví dụ custom query sau chỉ trả node Author:
+For example, the following custom query returns only the `Author` node:
 
 ~~~java
 import java.util.Optional;
@@ -140,9 +140,9 @@ public interface AuthorRepository extends Neo4jRepository<Author, String> {
 }
 ~~~
 
-Query trả về node a, không trả các cạnh WROTE hoặc các node Book đi cùng. Không nên giả định SDN sẽ tự tải mọi relationship ngoài kết quả mà custom query cung cấp. Hãy xem query trả về node, path và relationship nào, cũng như cách phiên bản SDN của dự án ánh xạ kết quả đó.
+The query returns node `a` without the accompanying `WROTE` edges or `Book` nodes. Do not assume SDN will automatically load additional relationships beyond what the custom query returns. Inspect which nodes, paths, and relationships the query returns, and how your project's SDN version maps that result.
 
-Một nguồn khác là giới hạn độ sâu đọc. SDN hỗ trợ kiểm soát độ sâu quan hệ trong các phương thức repository phù hợp thông qua **@Depth**. Thêm derived query sau vào interface **AuthorRepository** ở trên để yêu cầu độ sâu rõ ràng:
+Another source is read depth limits. SDN supports controlling relationship depth in eligible repository methods via **@Depth**. Add the following derived query to the **AuthorRepository** interface above to specify depth explicitly:
 
 ~~~java
 import org.springframework.data.neo4j.repository.query.Depth;
@@ -150,40 +150,40 @@ import org.springframework.data.neo4j.repository.query.Depth;
 Optional<Author> findOneById(String id, @Depth int depth);
 ~~~
 
-Hãy chọn độ sâu theo thao tác nghiệp vụ. Nếu thao tác sắp lưu cần thay đổi quan hệ WROTE, phải nạp đủ các quan hệ thuộc phạm vi sẽ được đồng bộ. Việc tải sâu hơn cũng có chi phí: graph lớn có thể tạo nhiều node và relationship trong bộ nhớ. Không nên dùng một độ sâu lớn cho mọi màn hình hoặc mọi thao tác.
+Choose the depth based on the business operation. If the upcoming save operation needs to modify `WROTE` relationships, load all relationships within the scope that will be synchronized. Deeper loading also has a cost: large graphs can instantiate many nodes and relationships in memory. Do not apply a large depth to every screen or every operation.
 
-## Phân biệt ba trạng thái: đầy đủ, rỗng và chưa tải
+## Distinguishing Three States: Populated, Empty, and Unloaded
 
-Với một thuộc tính relationship dạng collection, cần hiểu ý nghĩa của trạng thái Java:
+For a collection-typed relationship field, understand what the Java state means:
 
-| Trạng thái trong object | Có thể mang ý nghĩa | Rủi ro khi save |
+| State in Object | Possible Meanings | Risk on Save |
 |---|---|---|
-| Collection có các phần tử đã tải | Những relationship đã được đọc và ánh xạ | Phù hợp hơn cho thao tác đồng bộ nếu phạm vi tải đầy đủ |
-| Collection rỗng | Không có liên kết trong phạm vi đã tải hoặc ứng dụng muốn xóa hết liên kết | Có thể khiến các liên kết cũ thuộc field được quản lý bị xóa |
-| Field null hoặc không được gán | Chưa có dữ liệu, không được khởi tạo hoặc mang ý nghĩa tùy mapping | Không nên dựa vào null như một hợp đồng partial update |
+| Collection with loaded elements | Relationships that have been read and mapped | Safer for synchronization if the load scope is complete |
+| Empty collection | No links exist within the loaded scope, or the application wants to remove all links | May cause existing links belonging to the managed field to be deleted |
+| Field is null or unassigned | No data yet, uninitialized, or mapping-dependent meaning | Do not rely on null as a partial-update contract |
 
-Một collection rỗng không thể tự cho biết nó rỗng vì database không có quan hệ hay vì query đã không tải quan hệ. Java entity thông thường cũng không tự lưu metadata đáng tin cậy cho biết field nào đã được đọc đầy đủ.
+An empty collection cannot tell on its own whether it is empty because the database has no relationships or because the query did not load them. A plain Java entity also does not carry reliable metadata indicating which fields were completely loaded.
 
-Đặc biệt, khởi tạo collection bằng Set rỗng giúp tránh NullPointerException nhưng không giải quyết được vấn đề dữ liệu chưa tải. Nếu dùng một object được tạo từ request rồi gán ID và name, collection mặc định rỗng vẫn có thể bị hiểu là trạng thái quan hệ cần đồng bộ khi save.
+In particular, initializing a collection with an empty `Set` prevents `NullPointerException` but does not solve the unloaded-data issue. If you use an object constructed from a request and populate only ID and name, the default empty collection can still be interpreted as the relationship state to synchronize on save.
 
-Không dùng mẹo đặt field thành null để né cập nhật quan hệ trừ khi semantics đó được tài liệu phiên bản SDN xác nhận và đã có test. Null, collection rỗng và field không được load có thể được xử lý khác nhau tùy cơ chế mapping; chúng không phải một giao thức patch ổn định.
+Do not use tricks like setting a field to `null` to skip relationship updates unless that semantics is confirmed by your SDN version's documentation and covered by tests. `Null`, an empty collection, and an unloaded field may be handled differently depending on the mapping mechanism; they do not constitute a stable patch protocol.
 
-## Cách an toàn khi cần cập nhật một phần dữ liệu
+## Safe Approaches When Updating Partial Data
 
-Trước khi chọn cách ghi, hãy xác định thao tác đang thực hiện thuộc loại nào:
+Before choosing a write approach, identify which category your operation falls into:
 
-1. Chỉ cập nhật một property của node, ví dụ đổi tên tác giả.
-2. Thêm hoặc xóa một relationship cụ thể.
-3. Thay thế toàn bộ tập relationship do entity quản lý.
-4. Thay đổi một aggregate gồm node gốc và các node liên quan đã được tải đầy đủ.
+1. Updating only a node property, such as renaming an author.
+2. Adding or removing a specific relationship.
+3. Replacing the entire set of relationships managed by an entity.
+4. Modifying an aggregate consisting of the root node and related nodes that have been fully loaded.
 
-Mỗi loại nên dùng cơ chế ghi phù hợp.
+Each category should use the appropriate write mechanism.
 
-### Cách 1: Tải đủ aggregate rồi mới gọi save
+### Approach 1: Load the Full Aggregate Before Calling save
 
-Nếu nghiệp vụ yêu cầu cập nhật object graph, hãy đọc entity cùng các relationship cần quản lý trước khi sửa. Sau đó mới thay đổi object và save trong cùng một transaction.
+If the business operation requires updating the object graph, read the entity together with the relationships to be managed before making edits. Only then modify the object and save within the same transaction.
 
-Với derived query đã bổ sung **findOneById(String id, @Depth int depth)** trong **AuthorRepository**, service có thể đọc với độ sâu phù hợp rồi đổi tên:
+With **findOneById(String id, @Depth int depth)** added to **AuthorRepository**, the service can read at the appropriate depth and then rename:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -209,13 +209,13 @@ public class AuthorService {
 }
 ~~~
 
-Ví dụ giả định relationship WROTE được ánh xạ ở độ sâu đã chọn và toàn bộ các liên kết cần giữ nằm trong phạm vi tải. Hãy kiểm tra query thực tế và kết quả mapping bằng integration test trước khi sử dụng cách này trong nghiệp vụ quan trọng. Nếu graph có nhiều nhánh hoặc độ sâu không giới hạn, không nên tải toàn bộ chỉ để đổi một thuộc tính đơn giản.
+This example assumes the `WROTE` relationship is mapped at the chosen depth and all links to be preserved fall within the loaded scope. Verify the actual query and mapping behavior with an integration test before using this approach in critical business logic. If the graph has many branches or unbounded depth, avoid loading the whole graph just to change a simple property.
 
-### Cách 2: Cập nhật property bằng Cypher có mục tiêu
+### Approach 2: Update Properties with Targeted Cypher
 
-Nếu chỉ cần đổi một thuộc tính, hãy cập nhật đúng property bằng Cypher. Cách này không cần tạo entity Author có collection books rỗng rồi gọi save.
+If you only need to change a property, update that exact property with Cypher. This avoids creating an `Author` entity with an empty `books` collection and calling `save`.
 
-Có thể dùng Neo4jClient:
+You can use `Neo4jClient`:
 
 ~~~java
 import org.springframework.data.neo4j.core.Neo4jClient;
@@ -242,13 +242,13 @@ public class AuthorWriter {
 }
 ~~~
 
-Truy vấn chỉ thay đổi property name trên node Author có ID tương ứng. Các cạnh WROTE không nằm trong câu lệnh cập nhật nên được giữ nguyên. Tham số được bind riêng giúp tránh nối chuỗi Cypher và giảm nguy cơ injection.
+The query modifies only the `name` property on the `Author` node with the matching ID. `WROTE` edges are outside the update statement and remain intact. Binding parameters separately avoids Cypher string concatenation and reduces injection risk.
 
-Nếu cần xác nhận node có tồn tại, hãy trả về một giá trị đếm hoặc dùng kết quả summary phù hợp để service phân biệt trường hợp không tìm thấy node. Đặt thao tác trong transaction cùng các cập nhật nghiệp vụ liên quan nếu cần tính nguyên tử.
+If you need to confirm that the node exists, return a count or use the appropriate execution summary so the service can distinguish missing-node cases. Place the operation in a transaction with related business updates if atomicity is required.
 
-### Cách 3: Thêm hoặc xóa một relationship cụ thể bằng Cypher
+### Approach 3: Add or Delete a Specific Relationship with Cypher
 
-Khi chỉ muốn thêm một liên kết WROTE, dùng MATCH hai đầu mối rồi MERGE relationship:
+When you only want to add a `WROTE` link, `MATCH` both endpoints and `MERGE` the relationship:
 
 ~~~cypher
 MATCH (a:Author {id: $authorId})
@@ -256,29 +256,29 @@ MATCH (b:Book {id: $bookId})
 MERGE (a)-[:WROTE]->(b);
 ~~~
 
-MERGE giúp thao tác thêm liên kết có tính lặp an toàn theo mẫu relationship này: nếu cạnh phù hợp đã tồn tại thì không tạo thêm một cạnh tương tự.
+`MERGE` makes adding the link idempotent for this relationship pattern: if a matching edge already exists, no duplicate edge is created.
 
-Để xóa đúng một liên kết giữa tác giả và sách:
+To delete a specific link between an author and a book:
 
 ~~~cypher
 MATCH (a:Author {id: $authorId})-[r:WROTE]->(b:Book {id: $bookId})
 DELETE r;
 ~~~
 
-Câu lệnh chỉ xóa relationship được MATCH giữa hai node đã chỉ định; node Author, Book và các relationship khác không bị xóa. Nếu mô hình cho phép nhiều relationship WROTE có ý nghĩa khác nhau giữa cùng hai node, hãy thêm điều kiện theo property hoặc khóa của relationship để chỉ xóa đúng cạnh nghiệp vụ cần chọn.
+This statement deletes only the matched relationship between the two specified nodes; the `Author` node, `Book` node, and other relationships are untouched. If the model allows multiple `WROTE` relationships with different meanings between the same two nodes, add conditions on relationship properties or keys to delete only the intended business edge.
 
-Nếu relationship có property như vai trò, ngày bắt đầu hoặc nguồn tạo, hãy xác định rõ mẫu MERGE và điều kiện nhận diện cạnh. Không gộp các quan hệ khác nhau thành cùng một cạnh chỉ vì hai node có cùng đầu mối.
+If the relationship carries properties such as role, start date, or origin, define the `MERGE` pattern and edge-identification conditions clearly. Do not collapse distinct relationships into a single edge merely because both nodes share endpoints.
 
-### Cách 4: Dùng DTO hoặc projection cho luồng chỉ đọc
+### Approach 4: Use DTOs or Projections for Read-Only Flows
 
-Nếu một màn hình chỉ cần ID và tên tác giả, không cần tải entity đầy đủ. Hãy trả DTO hoặc projection để thể hiện rõ đây là dữ liệu đọc:
+If a screen only needs an author's ID and name, there is no need to load the full entity. Return a DTO or projection to make clear this is read-only data:
 
 ~~~java
 public record AuthorSummary(String id, String name) {
 }
 ~~~
 
-Một repository query có thể trả các trường cần thiết:
+A repository query can return the needed fields:
 
 ~~~java
 import java.util.List;
@@ -298,20 +298,20 @@ public interface AuthorReadRepository extends Neo4jRepository<Author, String> {
 }
 ~~~
 
-Projection giúp giới hạn dữ liệu đọc và giảm nguy cơ vô tình dùng một entity thiếu relationship làm đầu vào cho save. DTO đọc không nên được chuyển ngược thành entity chỉ bằng cách chép ID và các field đã nhận. Nếu người dùng gửi yêu cầu cập nhật, service cần đọc lại trạng thái phù hợp hoặc dùng lệnh cập nhật có mục tiêu.
+Projections limit the read data and reduce the risk of accidentally passing an entity missing relationships into `save`. Read DTOs should not be converted back into entities simply by copying the ID and received fields. If the user submits an update request, the service should reload the appropriate state or execute a targeted update command.
 
-## Quy trình làm việc an toàn với entity graph
+## Safe Workflow for Entity Graphs
 
-Một quy trình đơn giản giúp tránh mất liên kết:
+A simple workflow helps prevent lost links:
 
-1. **Xác định phạm vi thay đổi.** Chỉ đổi property, thay một cạnh hay cập nhật toàn bộ aggregate?
-2. **Kiểm tra nguồn dữ liệu.** Entity được đọc từ repository nào, query nào, độ sâu bao nhiêu? Có relationship field nào chưa được tải?
-3. **Chọn cơ chế ghi.** Dùng save khi object graph đại diện đầy đủ cho phần trạng thái được quản lý; dùng Cypher có mục tiêu khi chỉ cập nhật một phần.
-4. **Đặt ranh giới transaction.** Gom các thay đổi cần thành công hoặc rollback cùng nhau vào một transaction.
-5. **Xác minh quan hệ sau ghi.** Truy vấn lại số cạnh hoặc danh sách node liên quan cần được giữ.
-6. **Kiểm thử trường hợp thiếu dữ liệu.** Cố tình đọc entity với độ sâu thấp, cập nhật property rồi xác nhận các relationship ngoài phạm vi tải vẫn còn.
+1. **Determine the scope of change.** Are you changing only a property, modifying one edge, or updating the entire aggregate?
+2. **Check the data source.** Which repository, which query, and what depth loaded the entity? Are any relationship fields unloaded?
+3. **Choose the write mechanism.** Use `save` when the object graph fully represents the managed state; use targeted Cypher when updating only a part.
+4. **Set transaction boundaries.** Group changes that must succeed or roll back together into one transaction.
+5. **Verify relationships after writing.** Re-query the edge count or list of related nodes that should remain intact.
+6. **Test partial-loading scenarios.** Deliberately load an entity at low depth, update a property, and verify that relationships outside the loaded scope remain intact.
 
-Một truy vấn xác minh các sách của tác giả:
+A verification query for an author's books:
 
 ~~~cypher
 MATCH (a:Author {id: $authorId})-[:WROTE]->(b:Book)
@@ -319,40 +319,40 @@ RETURN b.id AS bookId, b.title AS title
 ORDER BY b.title;
 ~~~
 
-Nếu thao tác chỉ đổi tên tác giả, tập bookId trước và sau phải giống nhau. Nếu thao tác thêm hoặc xóa một sách, chỉ thay đổi đúng liên kết tương ứng.
+If the operation only changed the author's name, the set of `bookId` values before and after must match. If the operation added or removed a book, only the corresponding link should change.
 
-## Transaction không tự khôi phục relationship đã bị bỏ sót
+## Transactions Do Not Automatically Restore Omitted Relationships
 
-@Transactional bảo đảm các câu lệnh thuộc transaction cùng commit hoặc rollback theo kết quả xử lý. Nó không biết ứng dụng muốn giữ một relationship mà object Java không chứa. Nếu save đồng bộ một collection rỗng và transaction commit thành công, việc xóa relationship có thể là kết quả hợp lệ theo trạng thái object được gửi xuống.
+`@Transactional` guarantees that statements within the transaction commit or roll back together based on execution outcome. It does not know that the application wanted to keep a relationship missing from the Java object. If `save` synchronizes an empty collection and the transaction commits successfully, deleting those relationships is a valid outcome according to the object state submitted.
 
-Do đó, transaction giải quyết tính nguyên tử, còn tính đầy đủ của dữ liệu đọc là trách nhiệm của luồng ứng dụng. Với nhiều request cùng sửa một graph, cần cân nhắc cả xung đột cập nhật. Một request tải danh sách relationship, request khác thêm cạnh mới, rồi request đầu save lại collection cũ có thể ghi đè thay đổi vừa được thêm. Dùng transaction không tự giải quyết mọi lost update.
+Thus, transactions solve atomicity, while completeness of read data is the responsibility of the application flow. When multiple requests modify a graph concurrently, update conflicts must also be considered. One request loads the relationship list, another adds a new edge, and then the first request saves the stale collection—overwriting the newly added change. Using a transaction does not automatically prevent every lost update.
 
-Các biện pháp có thể cân nhắc:
+Measures to consider:
 
-- Thực hiện thay đổi relationship qua Cypher có mục tiêu để không ghi đè những cạnh không liên quan.
-- Giới hạn nơi được phép thay đổi một loại relationship và gom quy tắc vào service.
-- Dùng optimistic locking hoặc cơ chế đồng bộ phù hợp với mô hình và phiên bản SDN/Neo4j khi cần phát hiện cập nhật cạnh tranh.
-- Thiết kế thao tác idempotent và kiểm tra trạng thái sau ghi.
-- Tránh giữ entity graph trong bộ nhớ quá lâu rồi save sau khi dữ liệu có thể đã thay đổi.
+- Perform relationship changes via targeted Cypher so unrelated edges are not overwritten.
+- Restrict where a relationship type may be modified and centralize rules in the service layer.
+- Use optimistic locking or concurrency mechanisms appropriate to your model and SDN/Neo4j version when concurrent updates must be detected.
+- Design idempotent operations and verify state after writing.
+- Avoid holding entity graphs in memory for long periods and saving them after underlying data may have changed.
 
-## Kiểm thử nguy cơ mất liên kết
+## Testing the Risk of Lost Relationships
 
-Một integration test nên mô phỏng chính xác lỗi: database có hai relationship, ứng dụng chỉ tải node gốc, sửa một property rồi save. Sau đó kiểm tra số relationship còn lại. Cần chạy test với đúng phiên bản SDN, Neo4j và mapping của dự án, vì chi tiết đồng bộ phụ thuộc cách query và relationship field được ánh xạ.
+An integration test should simulate the exact failure mode: the database has two relationships, the application loads only the root node, modifies a property, and saves. Then assert the remaining relationship count. Tests must run against your project's actual SDN version, Neo4j version, and mappings, because synchronization details depend on how queries and relationship fields are mapped.
 
-Một test cho thao tác cập nhật property bằng Cypher có thể kiểm tra rằng các liên kết vẫn còn:
+A test for a Cypher property update can verify that existing links remain intact:
 
 ~~~java
 @Test
 void renamingAuthorKeepsExistingBooks() {
-    // Arrange: lưu Author A-01 và hai Book, tạo hai cạnh WROTE.
-    // Act: gọi authorWriter.rename("A-01", "Lan N.").
-    // Assert: name đã đổi và vẫn có đúng hai Book nối với Author.
+    // Arrange: save Author A-01 and two Books, creating two WROTE edges.
+    // Act: call authorWriter.rename("A-01", "Lan N.").
+    // Assert: name has changed and exactly two Books remain connected to Author.
 }
 ~~~
 
-Đây là khung mô tả test; phần setup và assertion cần dùng repository, fixture hoặc Testcontainers của dự án. Không chỉ kiểm tra tên đã đổi, vì điều đó bỏ sót lỗi quan trọng nhất. Hãy kiểm tra cả số lượng và ID của các node liên quan.
+This is a test outline; setup and assertions should use your project's repositories, fixtures, or Testcontainers. Do not assert only that the name changed, because that misses the most critical failure. Assert both the count and the IDs of the related nodes.
 
-Có thể kiểm tra bằng Cypher trong test:
+You can verify with Cypher in the test:
 
 ~~~cypher
 MATCH (a:Author {id: "A-01"})
@@ -361,33 +361,32 @@ RETURN a.name AS authorName,
        collect(b.id) AS bookIds;
 ~~~
 
-Kết quả mong đợi là tên mới và cả hai ID sách ban đầu. Với trường hợp xóa một relationship cụ thể, test cần xác nhận cạnh đó đã mất trong khi các cạnh khác vẫn còn.
+The expected result is the new name and both original book IDs. When deleting a specific relationship, the test should confirm that edge is gone while all other edges remain.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng entity chỉ tải node gốc rồi gọi save | Relationship không có trong object có thể bị xóa khi đồng bộ | Tải đủ phạm vi quan hệ hoặc dùng cập nhật Cypher có mục tiêu |
-| Tạo entity mới chỉ có ID và một vài property rồi save | Collection mặc định rỗng có thể được hiểu là không còn liên kết | Không dùng entity partial như request patch |
-| Cho rằng collection rỗng có nghĩa database không có relationship | Có thể xóa các cạnh chưa từng được đọc | Phân biệt empty với not loaded |
-| Chỉ trả node trong custom query nhưng vẫn kỳ vọng có đủ relationship | Entity nhận về thiếu dữ liệu liên quan | Trả graph cần thiết hoặc dùng DTO cho read-only |
-| Tải toàn bộ graph chỉ để đổi một property | Tốn truy vấn, bộ nhớ và tăng nguy cơ ghi đè trạng thái khác | Cập nhật property bằng Cypher có mục tiêu |
-| Dùng save để thêm một cạnh duy nhất | Có thể đồng bộ cả collection và ảnh hưởng cạnh khác | Dùng MERGE cho cạnh cần thêm |
-| Dùng transaction như cơ chế chống lost update | Thay đổi đồng thời vẫn có thể bị ghi đè theo trạng thái cũ | Dùng cập nhật có mục tiêu và chiến lược đồng bộ |
-| Không xác minh relationship sau ghi | Lỗi mất liên kết khó phát hiện | Kiểm tra ID và số lượng cạnh trong integration test |
+| Using an entity with only the root node loaded and calling save | Relationships absent from the object may be deleted during synchronization | Load the full required relationship scope or use targeted Cypher updates |
+| Creating a new entity with only ID and a few properties and calling save | Default empty collections may be interpreted as having no remaining links | Do not use partial entities as patch payloads |
+| Assuming an empty collection means the database has no relationships | May delete edges that were never read | Distinguish empty from not loaded |
+| Returning only the root node in a custom query while expecting full relationships | Returned entity lacks related data | Return the needed graph or use a DTO for read-only flows |
+| Loading the entire graph just to change one property | Wastes queries and memory and increases risk of overwriting other state | Update the property via targeted Cypher |
+| Using save to add a single edge | May synchronize the whole collection and affect other edges | Use MERGE for the edge being added |
+| Treating transactions as a lost-update prevention mechanism | Concurrent changes can still be overwritten by stale state | Use targeted updates and a concurrency strategy |
+| Not verifying relationships after writing | Lost-link bugs are hard to spot | Check related node IDs and edge counts in integration tests |
 
-## Bài tập thực hành
+## Practice Exercises
 
-Xây dựng mô hình Author và Book với relationship WROTE:
+Build an `Author` and `Book` model with a `WROTE` relationship:
 
-1. Tạo một tác giả có ID A-01 và hai sách B-01, B-02.
-2. Tạo hai relationship WROTE từ tác giả tới hai sách.
-3. Viết một custom query chỉ trả node Author và quan sát trạng thái collection books trong entity được ánh xạ.
-4. Thử đổi name rồi save entity chỉ tải một phần trên database kiểm thử; quan sát các relationship có bị thay đổi theo mapping của phiên bản SDN đang dùng hay không.
-5. Viết một thao tác rename bằng Neo4jClient chỉ cập nhật property name.
-6. Viết thao tác thêm một sách bằng MERGE và xóa một cạnh bằng DELETE relationship cụ thể.
-7. Viết integration test xác nhận rename không làm mất B-01 và B-02.
-8. Viết thêm test cho trường hợp entity được tải đủ relationship trước khi save và giải thích vì sao phạm vi tải cần phù hợp với phạm vi đồng bộ.
+1. Create an author with ID `A-01` and two books `B-01`, `B-02`.
+2. Create two `WROTE` relationships from the author to the two books.
+3. Write a custom query returning only the `Author` node and observe the state of the `books` collection in the mapped entity.
+4. Try renaming and saving the partially loaded entity against a test database; observe whether relationships are affected under your SDN version's mapping.
+5. Write a rename operation using `Neo4jClient` that updates only the `name` property.
+6. Write an operation to add a book using `MERGE` and remove an edge using a targeted `DELETE` on that specific relationship.
+7. Write an integration test verifying that renaming preserves `B-01` and `B-02`.
+8. Write another test where the entity is loaded with full relationships before saving, and explain why the load scope must match the synchronization scope.
 
-Khi dùng Spring Data Neo4j, hãy xem entity được save là trạng thái graph mà ứng dụng muốn đồng bộ trong phạm vi mapping. Trước khi save, xác nhận relationship cần giữ đã được tải đầy đủ. Nếu chỉ muốn sửa một phần dữ liệu, dùng DTO cho đọc và Cypher có mục tiêu cho ghi để tránh làm mất những liên kết mà object Java chưa từng nhận được.
-
+When using Spring Data Neo4j, treat the saved entity as the graph state the application intends to synchronize within the mapping scope. Before calling `save`, confirm that relationships to be preserved are completely loaded. If you only want to modify part of the data, use DTOs for reading and targeted Cypher for writing to avoid losing links that the Java object never received.

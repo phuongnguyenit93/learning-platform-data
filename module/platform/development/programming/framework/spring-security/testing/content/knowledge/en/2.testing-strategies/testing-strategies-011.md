@@ -1,96 +1,96 @@
-# Giới hạn của kiểm thử ứng dụng so với đánh giá bảo mật tổng thể
+# Limits of Application Testing vs. Holistic Security Assessment
 
-> **Chương:** Chiến lược kiểm thử  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài phân định bằng chứng mà `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các helper JWT/OAuth2/OIDC có thể tạo ra với những nội dung cần đánh giá bảo mật ở phạm vi hệ thống.
+> **Chapter:** Testing Strategies  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson separates the evidence that `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and JWT/OAuth2/OIDC helpers can produce from what requires system-wide security assessment.
 
-## 1. Một bộ test ứng dụng tốt không đồng nghĩa hệ thống đã an toàn
+## 1. A Strong Application Test Suite Does Not Mean the System Is Secure
 
-Kiểm thử Spring Security có thể chứng minh một số hành vi rất cụ thể:
+Spring Security tests can prove very specific behaviors:
 
-- Anonymous request vào `GET /api/reports` bị yêu cầu xác thực.
-- User đã xác thực nhưng thiếu `REPORT_READ` nhận `403`.
-- User có quyền đọc chỉ xem được dữ liệu thuộc tenant của mình.
-- POST thiếu CSRF token bị chặn.
-- JWT hết hạn bị decoder từ chối khi test đi qua decoder thật.
-- Request bị từ chối không ghi dữ liệu hoặc gọi payment gateway.
+- Anonymous requests to `GET /api/reports` are challenged for authentication.
+- Authenticated users missing `REPORT_READ` receive `403`.
+- Users with read permission can view only data belonging to their own tenant.
+- POST requests missing a CSRF token are blocked.
+- Expired JWTs are rejected by the decoder when tests go through a real decoder.
+- Denied requests neither write data nor call the payment gateway.
 
-Đó là bằng chứng quan trọng về **hành vi của ứng dụng trong những điều kiện đã kiểm thử**. Nhưng chúng không tự chứng minh:
+That is important evidence of **application behavior under the tested conditions**. Yet it does not by itself prove:
 
-- Mọi endpoint, HTTP method, phiên bản API và đường dẫn quản trị đều được bảo vệ.
-- Cấu hình triển khai thực tế giống cấu hình test.
-- Reverse proxy, TLS, DNS, firewall, cloud IAM, container và Kubernetes được cấu hình an toàn.
-- Không có lỗ hổng XSS, SSRF, injection, deserialization hoặc lỗi logic ngoài các ca đã viết.
-- Dependency không có CVE chưa được phát hiện.
-- Secrets không bị lộ trong image, log, CI/CD, backup hoặc hệ thống quan sát.
-- Hệ thống chịu được tấn công thực tế, lưu lượng bất thường hoặc chuỗi khai thác kết hợp nhiều thành phần.
-- Quy trình phát hiện, phản ứng và khôi phục sự cố hoạt động hiệu quả.
+- Every endpoint, HTTP method, API version, and admin route is protected.
+- Real deployment configuration matches test configuration.
+- Reverse proxies, TLS, DNS, firewalls, cloud IAM, containers, and Kubernetes are securely configured.
+- There are no XSS, SSRF, injection, deserialization, or logic vulnerabilities outside written cases.
+- Dependencies have no unaddressed CVEs.
+- Secrets are not leaked in images, logs, CI/CD, backups, or observability systems.
+- The system withstands real attacks, anomalous traffic, or multi-component exploit chains.
+- Incident detection, response, and recovery processes work effectively.
 
-**Application security testing là một nguồn bằng chứng, không phải giấy chứng nhận an toàn cho toàn bộ hệ thống.** Một bài test xanh chỉ nói rằng các assertion đã đặt ra được thỏa mãn trong môi trường, dữ liệu và phạm vi chạy của bài test đó.
+**Application security testing is one source of evidence, not a security certificate for the entire system.** A passing test states only that its assertions were satisfied within that test's environment, data, and execution scope.
 
-Mục tiêu bài học là giúp người học:
+The goal of this lesson is to help you:
 
-1. Xác định chính xác phạm vi và giới hạn của unit, slice, integration và end-to-end security tests.
-2. Phân biệt kiểm thử chính sách ứng dụng với đánh giá bảo mật tổng thể.
-3. Biết khi nào cần threat modeling, code/config review, SAST, SCA, DAST, penetration testing và kiểm tra hạ tầng.
-4. Kết hợp các loại bằng chứng theo rủi ro mà không suy diễn quá mức từ test coverage.
-5. Lập kế hoạch đánh giá, xử lý phát hiện và kiểm tra lại sau khắc phục.
+1. Precisely define the scope and limits of unit, slice, integration, and end-to-end security tests.
+2. Distinguish application policy testing from holistic security assessment.
+3. Know when threat modeling, code/config review, SAST, SCA, DAST, penetration testing, and infrastructure review are needed.
+4. Combine evidence types by risk without over-extrapolating from test coverage.
+5. Plan assessments, handle findings, and verify fixes with appropriate retesting.
 
-## 2. Phạm vi mà Spring Security tests thực sự quan sát
+## 2. What Spring Security Tests Actually Observe
 
-Một bài test chỉ quan sát những thành phần mà nó đưa vào đường chạy. Tên annotation không quyết định toàn bộ phạm vi.
+A test observes only the components it places on its execution path. Annotation names do not determine the entire scope.
 
-| Cách kiểm thử | Bằng chứng có thể thu được | Những gì chưa tự chứng minh |
+| Test Approach | Evidence Obtainable | What Is Not Proved by Itself |
 |---|---|---|
-| Unit test policy/service | Nhánh logic role, owner, tenant, trạng thái | Filter chain, HTTP mapping, cấu hình triển khai |
-| `@WebMvcTest` + `MockMvc` | MVC slice và Servlet security filters nếu được nạp đúng | Mạng thật, TLS, reverse proxy, browser |
-| `@WebFluxTest` + `WebTestClient` bind context | WebFlux handler và security web filters được tích hợp vào client test | Hạ tầng mạng/proxy và browser thật |
-| `@SpringBootTest` + `@AutoConfigureMockMvc` | Nhiều bean và filter chain trong application context | HTTP socket, TLS termination, load balancer |
-| `WebTestClient.bindToServer()` hoặc HTTP client đến server thật | Request qua HTTP stack đang chạy | Toàn bộ môi trường production nếu server test không giống production |
-| E2E qua browser | Hành trình người dùng, cookie, redirect, UI và API trong môi trường test | Tất cả cấu hình cloud/network và mọi đường khai thác |
+| Policy/service unit test | Role, owner, tenant, and state logic branches | Filter chain, HTTP mapping, deployment configuration |
+| `@WebMvcTest` + `MockMvc` | MVC slice and Servlet security filters if properly loaded | Real network, TLS, reverse proxy, browser |
+| `@WebFluxTest` + context-bound `WebTestClient` | WebFlux handlers and security web filters integrated into test client | Network/proxy infrastructure and real browser |
+| `@SpringBootTest` + `@AutoConfigureMockMvc` | Multiple beans and filter chain inside application context | HTTP socket, TLS termination, load balancer |
+| `WebTestClient.bindToServer()` or HTTP client to live server | Requests through a running HTTP stack | Full production environment if test server differs from production |
+| Browser E2E | User journeys, cookies, redirects, UI, and API in test environment | All cloud/network configurations and every exploit path |
 
-### Một số ví dụ về ranh giới
+### Examples of Boundaries
 
-- `@WithMockUser` tạo authentication giả lập. Nó có thể kiểm tra authorization theo authority, nhưng không xác minh password, account lock, session fixation hoặc login flow.
-- `jwt()`/`mockJwt()` có thể kiểm tra authorization theo claims/authorities đã dựng. Chúng không kiểm tra chữ ký, issuer, audience hay expiration qua decoder thật.
-- `with(csrf())` cung cấp token hợp lệ cho request test. Nó không tự chứng minh browser lấy token, lưu cookie và gửi token đúng trong toàn bộ UI flow.
-- `MockMvc` chạy request mô phỏng trong tiến trình. Nó không tự kiểm tra TLS handshake, header do ingress thêm, proxy trust, CDN, WAF hoặc cấu hình cookie của browser.
-- Một repository mock có thể giúp cô lập authorization, nhưng không chứng minh query thực tế giới hạn tenant đúng trong database.
+- `@WithMockUser` creates mock authentication. It can test authority-based authorization, yet does not verify passwords, account locking, session fixation, or login flows.
+- `jwt()`/`mockJwt()` can test authorization against constructed claims/authorities. They do not verify signature, issuer, audience, or expiration through a real decoder.
+- `with(csrf())` supplies a valid token on a test request. It does not by itself prove the browser fetches tokens, stores cookies, and submits tokens properly across the full UI flow.
+- `MockMvc` runs simulated requests in-process. It does not check TLS handshakes, ingress-injected headers, proxy trust, CDN, WAF, or browser cookie behavior.
+- A mocked repository can isolate authorization, yet does not prove the real database query restricts tenants properly.
 
-Hãy ghi rõ trong test report: **thành phần nào thật, thành phần nào giả lập, profile nào được nạp, request đi qua loại client nào và kết luận chỉ áp dụng cho phạm vi nào.**
+Record clearly in test reports: **which components are real, which are mocked, which profile is loaded, which client type executes requests, and the exact scope to which conclusions apply.**
 
-## 3. Bản đồ các loại đánh giá bảo mật
+## 3. Map of Security Assessment Types
 
-Các kỹ thuật đánh giá trả lời những câu hỏi khác nhau. Không có một công cụ duy nhất thay thế toàn bộ phần còn lại.
+Assessment techniques answer different questions. No single tool replaces all the others.
 
-| Hoạt động | Thời điểm / góc nhìn | Câu hỏi chính | Ví dụ phát hiện |
+| Activity | Timing / Perspective | Core Question | Example Findings |
 |---|---|---|---|
-| Threat modeling | Thiết kế, kiến trúc | Tài sản, trust boundary, attacker và đường tấn công là gì? | Luồng tenant isolation không có kiểm soát; token có quyền quá rộng |
-| Code review bảo mật | Đọc mã và thay đổi | Logic, API và cách dùng framework có sai không? | IDOR, kiểm tra quyền sau mutation, xử lý exception làm lộ dữ liệu |
-| SAST | Phân tích source/bytecode | Có pattern code nguy hiểm hoặc luồng dữ liệu đáng ngờ không? | SQL injection, command injection, unsafe deserialization |
-| SCA | Dependency và package | Thành phần bên thứ ba có lỗ hổng hoặc giấy phép/rủi ro nào? | Dependency có CVE, thư viện cũ không còn hỗ trợ |
-| Secret scanning | Source, history, artifact, CI | Có credential hoặc private key bị commit/lưu sai không? | API key, cloud token, private signing key |
-| IaC/container scanning | Terraform, manifest, image, build | Hạ tầng và artifact có cấu hình nguy hiểm không? | Container chạy root, image có package lỗi thời, storage công khai |
-| DAST | Ứng dụng đang chạy, góc nhìn bên ngoài | Endpoint phản ứng ra sao với request bất thường? | Header/cookie thiếu, input xử lý nguy hiểm, route lộ |
-| API security testing | Contract và API đang chạy | Authentication, authorization, object access, rate limit có đúng không? | BOLA, mass assignment, excessive data exposure |
-| Penetration testing | Đánh giá có chủ đích theo scope | Có thể khai thác chuỗi điểm yếu để đạt tác động thực tế không? | Chiếm quyền, vượt tenant, lộ dữ liệu, leo thang quyền |
-| Infrastructure/cloud review | Network, cloud, identity, runtime | Hệ thống được triển khai và vận hành an toàn không? | Security group mở rộng, IAM quá quyền, metadata endpoint lộ |
-| Operational readiness | Monitoring, response, recovery | Có phát hiện và xử lý sự cố được không? | Alert thiếu, log không đủ, backup không khôi phục được |
+| Threat modeling | Design, architecture | What are the assets, trust boundaries, attackers, and attack paths? | Missing tenant-isolation control; overly broad token permissions |
+| Security code review | Reading code and changes | Are logic, APIs, and framework usage flawed? | IDOR, permission check after mutation, exception handling leaking data |
+| SAST | Source/bytecode analysis | Are there dangerous code patterns or suspicious data flows? | SQL injection, command injection, unsafe deserialization |
+| SCA | Dependencies and packages | Do third-party components carry vulnerabilities or license/supply risks? | Dependencies with CVEs, unsupported legacy libraries |
+| Secret scanning | Source, history, artifacts, CI | Were credentials or private keys committed or stored insecurely? | API keys, cloud tokens, private signing keys |
+| IaC/container scanning | Terraform, manifests, images, builds | Do infrastructure and artifacts contain dangerous configs? | Containers running as root, outdated image packages, public storage |
+| DAST | Running application, external view | How do endpoints react to anomalous requests? | Missing headers/cookies, unsafe input handling, exposed routes |
+| API security testing | Contract and live API | Are authentication, authorization, object access, and rate limits right? | BOLA, mass assignment, excessive data exposure |
+| Penetration testing | Purposeful assessment within scope | Can weakness chains be exploited for real impact? | Account takeover, cross-tenant breach, data leak, privilege escalation |
+| Infrastructure/cloud review | Network, cloud, identity, runtime | Is the system deployed and operated securely? | Open security groups, over-privileged IAM, exposed metadata endpoint |
+| Operational readiness | Monitoring, response, recovery | Can incidents be detected and handled? | Missing alerts, insufficient logs, unrecoverable backups |
 
-Các hoạt động có thể chồng lấn. Ví dụ API DAST có thể phát hiện BOLA; penetration test có thể kết hợp BOLA với lỗi business workflow; code review có thể tìm nguyên nhân trong service. Giá trị nằm ở góc nhìn và loại bằng chứng, không chỉ tên công cụ.
+Activities can overlap. For instance, API DAST may catch BOLA; penetration tests may combine BOLA with business-workflow bugs; code review may locate the root cause inside a service. Value comes from each perspective and evidence type, not merely tool names.
 
-## 4. Threat modeling: phát hiện điều chưa được nghĩ đến trong test case
+## 4. Threat Modeling: Finding What Test Cases Have Not Considered Yet
 
-Threat modeling bắt đầu từ tài sản và luồng dữ liệu, không bắt đầu từ danh sách test hiện có.
+Threat modeling starts from assets and data flows, not from an existing test list.
 
-Với ứng dụng quản lý đơn hàng:
+For an order management application:
 
-- **Tài sản:** thông tin khách hàng, địa chỉ giao hàng, payment reference, báo cáo doanh thu, access token.
-- **Chủ thể:** khách hàng, support, admin tenant, platform admin, đối tác API, anonymous.
-- **Trust boundary:** browser → ingress → application, application → identity provider, application → database, application → payment gateway.
-- **Threat:** giả mạo danh tính, sửa ID, vượt tenant, chiếm token, replay request, lạm dụng quyền support, lộ dữ liệu qua log.
-- **Control:** authentication, authorization, tenant isolation, CSRF, validation, rate limit, audit, secret management.
+- **Assets:** customer information, shipping addresses, payment references, revenue reports, access tokens.
+- **Actors:** customers, support, tenant admins, platform admins, API partners, anonymous callers.
+- **Trust boundaries:** browser → ingress → application, application → identity provider, application → database, application → payment gateway.
+- **Threats:** identity spoofing, ID tampering, cross-tenant access, token theft, request replay, support privilege abuse, data leakage via logs.
+- **Controls:** authentication, authorization, tenant isolation, CSRF, validation, rate limiting, auditing, secret management.
 
-Một sơ đồ luồng dữ liệu giúp thấy các boundary:
+A data-flow diagram makes boundaries visible:
 
 ```mermaid
 flowchart LR
@@ -104,22 +104,22 @@ flowchart LR
     A --> O["Logs / Metrics / Audit"]
 ```
 
-Security test của ứng dụng có thể kiểm tra một phần các rule ở Spring Security và domain service. Threat modeling còn hỏi:
+Application security tests can verify part of the rules in Spring Security and domain services. Threat modeling also asks:
 
-- Ingress có xác minh TLS và chuyển tiếp header an toàn không?
-- App có tin `X-Forwarded-For` hoặc tenant header từ client không?
-- Token có audience đúng service không?
-- Payment provider callback có xác minh chữ ký và chống replay không?
-- Log có vô tình ghi token, password hoặc dữ liệu cá nhân không?
-- Nếu database bị đọc, dữ liệu nhạy cảm có được bảo vệ ở mức phù hợp không?
+- Does ingress verify TLS and forward headers safely?
+- Does the app trust `X-Forwarded-For` or tenant headers supplied by clients?
+- Do tokens carry an audience matching the exact service?
+- Do payment provider callbacks verify signatures and prevent replay?
+- Do logs accidentally record tokens, passwords, or personal data?
+- If the database is read, is sensitive data protected at an appropriate level?
 
-Threat model là nguồn tạo test case mới. Nếu threat model chỉ ra “khách hàng có thể đổi order ID để xem đơn người khác”, hãy tạo cặp fixture khác owner và test IDOR. Nếu chỉ ra “partner token có thể dùng nhầm API”, hãy kiểm tra audience và scope. Nhưng threat model không tự chứng minh control đã được triển khai; cần test, review hoặc kiểm tra runtime tương ứng.
+Threat models generate new test cases. If a threat model identifies “a customer can change an order ID to view someone else's order”, create different-owner fixtures and test IDOR. If it identifies “a partner token can be replayed against the wrong API”, verify audience and scope. Yet a threat model does not by itself prove controls are implemented; corresponding tests, reviews, or runtime checks are still required.
 
-## 5. SAST và code review: nhìn vào đường đi trong mã nguồn
+## 5. SAST and Code Review: Examining Execution Paths in Source Code
 
-SAST phân tích source/bytecode để tìm pattern có khả năng gây lỗ hổng. Code review bảo mật xem xét ý nghĩa của logic và cách các thành phần được nối với nhau.
+SAST analyzes source or bytecode for potentially vulnerable patterns. Security code review examines the intent of logic and how components connect.
 
-Ví dụ service:
+Example service:
 
 ```java
 public Order readOrder(Long id, Authentication authentication) {
@@ -128,9 +128,9 @@ public Order readOrder(Long id, Authentication authentication) {
 }
 ```
 
-Một unit test cho `hasAuthority("ORDER_READ")` ở URL có thể xanh, nhưng đoạn service trên không kiểm tra owner/tenant. SAST có thể không tự kết luận đây là BOLA vì cần hiểu domain; code review và test theo object ownership có thể phát hiện.
+A URL test for `hasAuthority("ORDER_READ")` may stay green, yet the service above checks neither owner nor tenant. SAST may not flag this as BOLA on its own because domain semantics are required; code review and object-ownership tests catch it.
 
-Một ví dụ khác:
+Another example:
 
 ```java
 public void refund(Long paymentId) {
@@ -139,222 +139,222 @@ public void refund(Long paymentId) {
 }
 ```
 
-Nếu quyền được kiểm tra sau khi gọi gateway, đây là lỗi thứ tự thực thi. Test side effect có thể phát hiện nếu xác minh gateway không được gọi khi quyền bị từ chối. Code review có thể phát hiện ngay cả khi test chưa có case tương ứng.
+Checking permissions after calling the gateway is an execution-order bug. Side-effect tests catch this if they verify the gateway is never called when permission is denied. Code review can catch it even before a matching test exists.
 
-SAST hữu ích với injection, path traversal, unsafe API, hardcoded secret pattern và một số luồng dữ liệu. Nhưng công cụ có thể có false positive/false negative, và thường không hiểu đầy đủ:
+SAST is effective for injection, path traversal, unsafe APIs, hardcoded secret patterns, and certain data flows. However, tools can have false positives and false negatives, and usually do not understand:
 
-- Ai là owner của record?
-- Tenant nào được phép truy cập?
-- Một workflow có hợp lệ theo trạng thái nghiệp vụ không?
-- Một endpoint mới có cần quyền đặc biệt theo policy của tổ chức không?
+- Who owns a record?
+- Which tenant is allowed access?
+- Is a workflow valid under business state?
+- Does a new endpoint require special privileges under organizational policy?
 
-Vì vậy, kết quả SAST cần được triage bởi người hiểu code và domain. Không coi “không có finding” là bằng chứng không có lỗi logic hoặc lỗ hổng kiến trúc.
+Therefore, SAST results must be triaged by people who understand the code and domain. Never treat “no findings” as proof that no logic bugs or architectural flaws exist.
 
-## 6. SCA và secret scanning: những gì application tests thường không thấy
+## 6. SCA and Secret Scanning: What Application Tests Usually Miss
 
-Ứng dụng có thể vượt qua mọi test Spring Security nhưng vẫn dùng dependency có lỗ hổng đã công bố. SCA kiểm tra dependency trực tiếp và gián tiếp, phiên bản, license và thông tin vulnerability theo nguồn dữ liệu của công cụ.
+An application can pass every Spring Security test while still using a dependency with a known vulnerability. SCA inspects direct and transitive dependencies, versions, licenses, and vulnerability advisories from the tool's database.
 
-Các câu hỏi cần xem xét:
+Questions to review:
 
-- Dependency có CVE phù hợp với phiên bản đang dùng không?
-- Lỗ hổng có ảnh hưởng đến cấu hình và code path thực tế không?
-- Có phiên bản vá hoặc biện pháp giảm thiểu không?
-- Dependency đã hết vòng đời hỗ trợ chưa?
-- Có package không cần thiết hoặc không rõ nguồn gốc không?
+- Does a dependency have a CVE affecting the version in use?
+- Does the vulnerability impact the actual configuration and code paths?
+- Is a patched version or mitigation available?
+- Has a dependency reached end-of-life support?
+- Are there unnecessary or untrusted packages?
 
-Secret scanning tìm credential trong source, commit history, config, image và artifact. Test không thể chứng minh secret không từng bị commit hoặc không bị lộ ở CI log.
+Secret scanning searches for credentials in source, commit history, configs, images, and build artifacts. Tests cannot prove a secret was never committed or never leaked in CI logs.
 
-Khi phát hiện secret:
+When a secret is detected:
 
-1. Xem secret có còn hiệu lực không.
-2. Revoke/rotate theo quy trình của nhà cung cấp.
-3. Kiểm tra log, history và nơi artifact được phân phối.
-4. Xóa khỏi nguồn đang quản lý và xử lý history theo quy trình phù hợp.
-5. Tìm nguyên nhân đưa secret vào source để ngăn tái diễn.
+1. Check whether the secret is still active.
+2. Revoke/rotate it per the provider's procedure.
+3. Inspect logs, history, and where artifacts were distributed.
+4. Remove it from active source and handle history according to policy.
+5. Identify why the secret entered source to prevent recurrence.
 
-Xóa chuỗi khỏi commit mới không làm credential cũ tự hết hiệu lực. Cần thu hồi/rotate nếu secret đã bị lộ.
+Deleting a string in a new commit does not automatically invalidate old credentials. Exposed secrets must be revoked and rotated.
 
-## 7. DAST và API security assessment: nhìn ứng dụng đang chạy
+## 7. DAST and API Security Assessment: Observing the Running Application
 
-DAST gửi request đến ứng dụng đã triển khai để quan sát phản hồi. Nó có thể phát hiện một số vấn đề mà unit test hoặc slice test không thấy:
+DAST sends requests to a deployed application to observe responses. It can uncover issues unit or slice tests miss:
 
-- Route không được bảo vệ trong deployment profile.
-- Security header hoặc cookie attribute thiếu ở response thực.
-- Redirect, CORS, cache behavior khác cấu hình dự kiến.
-- Input bất thường làm lộ exception hoặc dữ liệu.
-- Endpoint cũ/phiên bản API khác vẫn truy cập được.
-- Rate limit hoặc request size policy không hoạt động như mong đợi.
+- Unprotected routes under a deployment profile.
+- Missing security headers or cookie attributes in live responses.
+- Redirect, CORS, or caching behavior differing from expectations.
+- Anomalous inputs exposing stack traces or internal data.
+- Legacy endpoints or older API versions still reachable.
+- Rate limits or request size policies not functioning as intended.
 
-API security assessment tập trung vào contract và logic API:
+API security assessment focuses on API contracts and logic:
 
-- Anonymous, token thiếu scope, token hết hạn.
-- Thay ID và tenant để tìm BOLA.
-- Mass assignment hoặc over-posting.
+- Anonymous access, tokens missing scope, expired tokens.
+- Modifying IDs and tenants to probe for BOLA.
+- Mass assignment or over-posting.
 - Excessive data exposure.
-- Chuyển trạng thái sai trình tự.
-- Replay, duplicate request và idempotency.
-- Rate limit và abuse control.
+- Out-of-order state transitions.
+- Replay, duplicate requests, and idempotency.
+- Rate limiting and abuse controls.
 
-DAST không nhìn thấy mọi logic nội bộ và có thể không khám phá được các route yêu cầu workflow phức tạp. Nó cũng có thể bỏ qua lỗi nếu tài khoản test không có đủ role hoặc dữ liệu mẫu. Kết quả cần kết hợp với route inventory, API specification, test accounts có phạm vi quyền rõ ràng và kiểm thử thủ công.
+DAST cannot see all internal logic and may fail to discover routes requiring complex workflows. It can also miss bugs if test accounts lack needed roles or sample data. Combine results with route inventories, API specifications, clearly scoped test accounts, and manual testing.
 
-**Chỉ chạy DAST/active scan trên hệ thống được phép đánh giá**, trong scope và cửa sổ đã thống nhất. Scan có thể tạo tải, thay đổi dữ liệu hoặc kích hoạt email/payment/job; dùng môi trường test có dữ liệu giả và giới hạn an toàn.
+**Run DAST/active scans only against authorized systems**, within agreed scope and time windows. Scans can generate load, mutate data, or trigger emails/payments/jobs; use test environments with synthetic data and safety limits.
 
-## 8. Penetration testing: kiểm tra khả năng khai thác trong phạm vi xác định
+## 8. Penetration Testing: Testing Exploitability Within Defined Scope
 
-Penetration test là hoạt động đánh giá có chủ đích, mô phỏng góc nhìn attacker để xác định điểm yếu có thể khai thác và tác động. Nó có thể kết hợp:
+Penetration testing is a purposeful assessment simulating an attacker's perspective to determine exploitable weaknesses and impact. It may combine:
 
-- Reconnaissance và kiểm tra bề mặt tấn công.
+- Reconnaissance and attack-surface mapping.
 - Authentication/session weaknesses.
-- Authorization bypass, IDOR/BOLA và privilege escalation.
-- Input validation, injection và lỗi business logic.
-- Misconfiguration của deployment.
-- Chuỗi khai thác nhiều lỗ hổng để đạt tác động lớn hơn.
+- Authorization bypass, IDOR/BOLA, and privilege escalation.
+- Input validation, injection, and business-logic flaws.
+- Deployment misconfigurations.
+- Chaining multiple vulnerabilities for higher impact.
 
-Một bài test tự động có thể chứng minh `binh` không đọc được order `42` trong fixture. Pentest có thể thử nhiều cách để lấy ID, đổi tenant, khai thác endpoint export, dùng token từ một luồng khác hoặc kết hợp lỗi ở gateway để tìm đường vượt policy.
+An automated test can prove `binh` cannot read order `42` in a fixture. A pentest may try multiple ways to harvest IDs, switch tenants, abuse an export endpoint, reuse tokens from another flow, or combine gateway quirks to bypass policy.
 
-Nhưng penetration test cũng có giới hạn:
+Yet penetration testing also has limits:
 
-- Chỉ bao phủ hệ thống, tài khoản, thời gian và kỹ thuật trong scope.
-- Không thể thử mọi input, trạng thái và tổ hợp.
-- Một lần không tìm thấy lỗ hổng không chứng minh không tồn tại lỗ hổng.
-- Kết quả có thể lỗi thời khi code, dependency, cloud configuration hoặc kiến trúc thay đổi.
-- Không thay thế kiểm thử liên tục trong CI/CD.
+- Covers only the systems, accounts, timeframe, and techniques in scope.
+- Cannot try every input, state, and combination.
+- Finding no vulnerabilities once does not prove none exist.
+- Results age as code, dependencies, cloud configuration, or architecture change.
+- Does not replace continuous testing in CI/CD.
 
-Báo cáo pentest nên ghi rõ scope, thời điểm, môi trường, phương pháp, hạn chế, finding, mức độ ảnh hưởng, bằng chứng, khuyến nghị và kết quả retest. Không chỉ ghi “passed” mà thiếu phạm vi và điều kiện đánh giá.
+Pentest reports should document scope, dates, environment, methodology, limitations, findings, severity/impact, evidence, recommendations, and retest results. Never simply state “passed” without scope and assessment conditions.
 
-## 9. Infrastructure, cloud và deployment review
+## 9. Infrastructure, Cloud, and Deployment Review
 
-Spring Security tests chủ yếu quan sát hành vi ứng dụng. Các lớp bên ngoài có thể tạo hoặc phá vỡ bảo vệ:
+Spring Security tests primarily observe application behavior. Outer layers can make or break protection:
 
-| Thành phần | Rủi ro cần đánh giá | Bằng chứng phù hợp |
+| Component | Risk to Assess | Appropriate Evidence |
 |---|---|---|
-| TLS / certificate | Kết nối không được mã hóa hoặc certificate sai | TLS configuration scan, certificate inventory, HTTPS test |
-| Reverse proxy / ingress | Header trust sai, route mở, TLS termination sai | Config review, deployment test, external scan |
-| Firewall / security group | Port quản trị hoặc DB mở công khai | Network rule review, external exposure scan |
-| Cloud IAM | Service identity quá quyền | IAM policy review, cloud posture assessment |
-| Container / image | Chạy root, package lỗi thời, capability thừa | Image scan, runtime configuration review |
-| Kubernetes | RBAC rộng, secret/config mount sai, service public | Manifest/IaC scan, cluster review |
-| Database | Network access, privilege, backup, encryption | DB configuration review, restore test |
-| Object storage | Bucket public, policy quá rộng | Storage policy review, access test |
-| CI/CD | Pipeline có thể sửa artifact hoặc đọc secret quá mức | Pipeline permission review, provenance/signing checks |
-| Observability | Token/PII bị ghi vào log, alert thiếu | Log review, data masking test, incident exercise |
+| TLS / certificates | Unencrypted connections or invalid certificates | TLS config scan, certificate inventory, HTTPS tests |
+| Reverse proxy / ingress | Wrong header trust, exposed routes, flawed TLS termination | Config review, deployment tests, external scans |
+| Firewall / security groups | Admin or DB ports exposed publicly | Network rule review, external exposure scan |
+| Cloud IAM | Over-privileged service identities | IAM policy review, cloud posture assessment |
+| Containers / images | Running as root, outdated packages, excess capabilities | Image scan, runtime configuration review |
+| Kubernetes | Broad RBAC, improper secret/config mounts, public services | Manifest/IaC scan, cluster review |
+| Database | Network access, privileges, backups, encryption | DB config review, restore tests |
+| Object storage | Public buckets, overly broad policies | Storage policy review, access tests |
+| CI/CD | Pipelines able to tamper with artifacts or over-read secrets | Pipeline permission review, provenance/signing checks |
+| Observability | Tokens/PII written to logs, missing alerts | Log review, data masking tests, incident drills |
 
-Một test chạy local không thể xác minh security group của production. Một `MockMvc` assertion về `Strict-Transport-Security` không tự chứng minh TLS termination tại ingress đúng. Ngược lại, network scan không chứng minh business policy owner/tenant trong service đúng.
+A local test cannot verify production security groups. A `MockMvc` assertion on `Strict-Transport-Security` does not by itself prove TLS termination at ingress is right. Conversely, a network scan does not prove owner/tenant business policies inside a service are right.
 
-Cần kiểm tra cấu hình triển khai ở nơi nó thực sự có hiệu lực, đồng thời ghi rõ environment và version/configuration được đánh giá.
+Verify deployment configuration where it actually takes effect, and document the evaluated environment and version/configuration.
 
-## 10. Browser, session và giao thức: nơi mock test thường có giới hạn
+## 10. Browsers, Sessions, and Protocols: Where Mock Tests Commonly Have Limits
 
-Một số bảo vệ chỉ thể hiện đầy đủ trong browser hoặc qua giao thức thật:
+Some protections materialize fully only in a browser or over real protocols:
 
-- Cookie `Secure`, `HttpOnly`, `SameSite` và domain/path.
-- Redirect login/logout và việc giữ session giữa nhiều request.
-- CSRF token acquisition và gửi lại token qua form/header.
-- CORS enforcement của browser.
-- CSP, framing, mixed content và hành vi JavaScript.
-- OAuth2 authorization code flow, state, PKCE và OIDC nonce.
-- Token refresh, revoke, logout và session expiry.
+- Cookie `Secure`, `HttpOnly`, `SameSite`, and domain/path attributes.
+- Login/logout redirects and retaining sessions across multiple requests.
+- CSRF token acquisition and resubmission via forms/headers.
+- Browser CORS enforcement.
+- CSP, framing, mixed content, and JavaScript behavior.
+- OAuth2 authorization code flow, `state`, PKCE, and OIDC `nonce`.
+- Token refresh, revocation, logout, and session expiration.
 
-`MockMvc` có thể kiểm tra response header/cookie và filter behavior trong tiến trình. `WebTestClient` bind context có thể kiểm tra WebFlux pipeline. Nhưng browser thật mới quan sát cách trình duyệt xử lý cookie, redirect, CORS, CSP và UI flow; HTTP integration test với server thật giúp kiểm tra network stack nhưng vẫn không thay thế toàn bộ browser behavior.
+`MockMvc` can inspect response headers/cookies and in-process filter behavior. Context-bound `WebTestClient` can test the WebFlux pipeline. Yet only a real browser observes how browsers handle cookies, redirects, CORS, CSP, and UI flows; HTTP integration tests against a live server exercise the network stack but still do not replace full browser behavior.
 
-Với OAuth2/OIDC:
+For OAuth2/OIDC:
 
-- `oauth2Login()`/`oidcLogin()` và helper Reactive tạo principal đã đăng nhập để kiểm tra authorization theo attributes/claims.
-- Chúng không tự kiểm tra IdP redirect, authorization code exchange, state/nonce validation, issuer, token signature hoặc logout ở provider.
-- Nếu các bước đó nằm trong scope, dùng IdP test hoặc sandbox có hành vi giao thức thực và chạy integration/E2E tương ứng.
+- `oauth2Login()`/`oidcLogin()` and Reactive helpers create a logged-in principal to test authorization against attributes/claims.
+- They do not by themselves test IdP redirects, authorization code exchange, `state`/`nonce` validation, issuer, token signatures, or provider-side logout.
+- When those steps are in scope, use a test IdP or sandbox with realistic protocol behavior and run matching integration/E2E tests.
 
-## 11. Dùng OWASP ASVS và tiêu chuẩn làm khung yêu cầu
+## 11. Using OWASP ASVS and Standards as a Requirements Framework
 
-Một danh sách test tự phát thường bỏ sót nhóm kiểm soát. Có thể dùng khung yêu cầu như OWASP Application Security Verification Standard (ASVS) để tổ chức các nhóm kiểm tra, điều chỉnh theo kiến trúc và rủi ro.
+An ad-hoc test list easily misses entire control categories. Use a requirements standard such as the OWASP Application Security Verification Standard (ASVS) to organize verification groups, tailored to architecture and risk.
 
-Các nhóm thường cần xem xét:
+Categories commonly reviewed:
 
-- Authentication và credential lifecycle.
+- Authentication and credential lifecycle.
 - Session management.
-- Access control và tenant/object authorization.
-- Input validation và output encoding.
-- Cryptography và key management.
-- Error handling và logging.
-- Data protection và privacy.
+- Access control and tenant/object authorization.
+- Input validation and output encoding.
+- Cryptography and key management.
+- Error handling and logging.
+- Data protection and privacy.
 - Communication security.
 - Secure configuration.
-- API và business logic.
-- File upload, export và resource handling.
+- API and business logic.
+- File upload, export, and resource handling.
 
-ASVS là **khung yêu cầu và xác minh**, không phải một công cụ quét duy nhất. Chọn phiên bản, level và yêu cầu áp dụng phù hợp với hệ thống; ghi rõ những mục không áp dụng và lý do. Không tuyên bố đạt một level chỉ dựa trên một vài bài test Spring Security.
+ASVS is a **requirements and verification framework**, not a single scanning tool. Choose the version, level, and applicable requirements fitting your system; document non-applicable items and rationale. Never claim compliance with a level based solely on a handful of Spring Security tests.
 
-Có thể liên kết từng yêu cầu với bằng chứng:
+Link each requirement to evidence:
 
-| Yêu cầu | Automated application test | Bằng chứng bổ sung |
+| Requirement | Automated Application Test | Supporting Evidence |
 |---|---|---|
-| Chỉ user có quyền đọc báo cáo | MockMvc/WebTestClient allow/deny | Code review matcher và route inventory |
-| User không vượt tenant | Integration test với fixture khác tenant | DAST/API assessment, review query và data model |
-| JWT phải đúng issuer/audience | Decoder integration test | Identity provider/config review |
-| Session cookie có thuộc tính an toàn | HTTP integration/browser test | Deployment/proxy review |
-| Dependency không có vulnerability chưa xử lý | — | SCA và vulnerability triage |
-| Database không public | — | Cloud/network configuration assessment |
-| Không có secret trong source/artifact | — | Secret scanning và rotation evidence |
+| Only authorized users read reports | `MockMvc`/`WebTestClient` allow/deny | Code review of matchers and route inventory |
+| Users cannot cross tenants | Integration test with cross-tenant fixtures | DAST/API assessment, query and data-model review |
+| JWT must match issuer/audience | Decoder integration test | Identity provider/config review |
+| Session cookies carry secure flags | HTTP integration / browser test | Deployment/proxy review |
+| Dependencies have no unaddressed vulnerabilities | — | SCA and vulnerability triage |
+| Database is not publicly reachable | — | Cloud/network configuration assessment |
+| No secrets in source/artifacts | — | Secret scanning and rotation evidence |
 
-## 12. Kết hợp bằng chứng theo rủi ro
+## 12. Combining Evidence According to Risk
 
-Không phải mọi endpoint cần cùng mức đánh giá. Ưu tiên theo:
+Not every endpoint warrants the same depth of assessment. Prioritize by:
 
-- Mức nhạy cảm của dữ liệu.
-- Tác động của hành động (đọc, sửa, xóa, chuyển tiền, xuất dữ liệu).
-- Bề mặt public và mức độ phơi lộ.
-- Quyền cần thiết và khả năng leo thang.
-- Số lượng tenant/đối tác và độ phức tạp của trust boundary.
-- Mức độ thay đổi code, dependency và deployment.
-- Yêu cầu pháp lý, hợp đồng hoặc chính sách nội bộ.
+- Data sensitivity.
+- Impact of the action (read, edit, delete, transfer funds, export data).
+- Public exposure surface.
+- Required privileges and escalation potential.
+- Number of tenants/partners and trust-boundary complexity.
+- Rate of change in code, dependencies, and deployment.
+- Regulatory, contractual, or internal policy mandates.
 
-Ví dụ ma trận kế hoạch:
+Example planning matrix:
 
-| Khu vực | Application tests | Review/scan | Đánh giá sâu hơn |
+| Area | Application Tests | Review / Scan | Deeper Assessment |
 |---|---|---|---|
-| API đọc dữ liệu cá nhân | Anonymous/role/owner/tenant tests | SAST, code review, API inventory | DAST/BOLA testing |
-| Refund/payment | Authorization, state, idempotency, side-effect tests | Threat model, code review, SCA | Pentest workflow, gateway integration review |
+| Personal-data read API | Anonymous/role/owner/tenant tests | SAST, code review, API inventory | DAST / BOLA testing |
+| Refund / payment | Authorization, state, idempotency, side-effect tests | Threat model, code review, SCA | Workflow pentest, gateway integration review |
 | JWT resource server | Scope tests, decoder integration tests | Config review, secret/key review | IdP/OIDC integration assessment |
 | Admin console | Session/role/CSRF tests | SAST, dependency scan | Browser E2E, penetration test |
 | Cloud deployment | Health/config smoke tests | IaC/container/cloud posture review | Network and IAM assessment |
 
-Một ứng dụng xử lý thanh toán hoặc dữ liệu cá nhân cần nhiều lớp bằng chứng hơn endpoint status công khai. Nhưng việc tăng số lượng unit tests không thay thế kiểm tra network, IAM, dependency và workflow thực tế.
+An application handling payments or personal data needs more evidence layers than a public status endpoint. Yet multiplying unit tests never substitutes for checking network, IAM, dependencies, and real workflows.
 
-## 13. Quản lý phát hiện và xác minh khắc phục
+## 13. Managing Findings and Verifying Remediation
 
-Một finding chỉ có giá trị khi có thể truy vết từ rủi ro đến nguyên nhân, hành động sửa và bằng chứng retest.
+A finding is valuable only when traceable from risk to root cause, fix, and retest evidence.
 
-Quy trình đề xuất:
+Recommended workflow:
 
-1. **Ghi nhận:** mô tả tài sản, endpoint/thành phần, môi trường, điều kiện tái hiện và bằng chứng.
-2. **Đánh giá tác động:** dữ liệu nào bị ảnh hưởng, quyền nào có thể bị vượt, khả năng khai thác và phạm vi tenant.
-3. **Xác định nguyên nhân:** matcher sai, policy thiếu, code path không kiểm tra owner, dependency lỗi, secret lộ hay deployment config.
-4. **Khắc phục:** sửa code/config, rotate secret, cập nhật dependency hoặc thay đổi kiến trúc.
-5. **Thêm regression test:** tạo test tự động cho hành vi có thể kiểm tra lặp lại, ví dụ user khác owner nhận `403` và không có side effect.
-6. **Retest phù hợp:** chạy lại scanner, integration test, DAST hoặc pentest cho đúng lớp đã sửa.
-7. **Đóng finding:** lưu phiên bản, môi trường, người xác minh, bằng chứng retest và rủi ro còn lại.
+1. **Record:** describe the asset, endpoint/component, environment, reproduction steps, and evidence.
+2. **Assess impact:** which data is affected, which permissions can be bypassed, exploitability, and tenant blast radius.
+3. **Identify root cause:** wrong matcher, missing policy, code path skipping owner checks, vulnerable dependency, leaked secret, or deployment config.
+4. **Remediate:** fix code/config, rotate secrets, update dependencies, or adjust architecture.
+5. **Add regression test:** write an automated test for repeatable behavior, e.g., non-owner gets `403` with no side effects.
+6. **Retest appropriately:** rerun the scanner, integration test, DAST, or pentest targeting the fixed layer.
+7. **Close finding:** record version, environment, verifier, retest evidence, and residual risk.
 
-Không phải finding nào cũng có thể biến thành unit test. Ví dụ public bucket cần kiểm tra cloud policy; CVE cần SCA; TLS cipher cần kiểm tra endpoint thực. Hãy thêm regression test ở nơi phù hợp nhưng vẫn giữ hoạt động đánh giá chuyên biệt.
+Not every finding turns into a unit test. For example, a public bucket requires checking cloud policy; a CVE requires SCA; TLS ciphers require testing the live endpoint. Add regression tests where suitable while keeping specialized assessment activities in place.
 
-### Severity và ưu tiên
+### Severity and Prioritization
 
-Dùng phương pháp đánh giá rủi ro nhất quán với tổ chức. Không chỉ dựa vào điểm CVSS nếu finding là lỗi business logic; cần xét tác động dữ liệu, khả năng khai thác, exposure, privilege required và blast radius. Một lỗi IDOR có thể rất nghiêm trọng dù không có injection hoặc memory corruption.
+Use a risk rating methodology consistent with your organization. Do not rely solely on CVSS scores for business-logic flaws; weigh data impact, exploitability, exposure, privilege required, and blast radius. An IDOR flaw can be critical even without injection or memory corruption.
 
-## 14. Một quy trình đánh giá bảo mật tổng thể cho ứng dụng Spring
+## 14. A Holistic Security Assessment Workflow for Spring Applications
 
-Một chu trình có thể tổ chức theo các bước:
+A cycle can be organized in these steps:
 
-1. **Xác định scope:** ứng dụng, API version, browser, identity provider, cloud account, environment và thành phần bên thứ ba.
-2. **Lập inventory:** endpoint, role, service identity, data store, secrets, trust boundary và luồng dữ liệu.
-3. **Threat model:** xác định attacker, tài sản, đường tấn công và control cần có.
-4. **Application tests:** unit/slice/integration/E2E cho authentication, authorization, CSRF, owner/tenant, state transition và side effect.
-5. **Code và supply-chain review:** SAST, SCA, secret scan, code review.
+1. **Define scope:** applications, API versions, browsers, identity providers, cloud accounts, environments, and third-party components.
+2. **Build inventory:** endpoints, roles, service identities, data stores, secrets, trust boundaries, and data flows.
+3. **Threat model:** identify attackers, assets, attack paths, and required controls.
+4. **Application tests:** unit/slice/integration/E2E tests for authentication, authorization, CSRF, owner/tenant, state transitions, and side effects.
+5. **Code and supply-chain review:** SAST, SCA, secret scans, code review.
 6. **Runtime/API assessment:** DAST, API security tests, manual workflow testing.
-7. **Infrastructure review:** TLS, ingress, network, cloud IAM, container, Kubernetes, DB, storage và CI/CD.
-8. **Penetration testing theo scope:** thử khai thác có chủ đích và đánh giá chuỗi tấn công.
-9. **Remediation và retest:** sửa, thêm regression evidence và đánh giá lại lớp bị ảnh hưởng.
-10. **Ghi nhận residual risk:** những gì chưa kiểm tra, giả định, ngoại lệ và ngày cần đánh giá lại.
+7. **Infrastructure review:** TLS, ingress, network, cloud IAM, containers, Kubernetes, DBs, storage, and CI/CD.
+8. **Scoped penetration testing:** purposeful exploitation attempts and attack-chain evaluation.
+9. **Remediation and retest:** fix issues, add regression evidence, and re-assess affected layers.
+10. **Document residual risk:** what was not tested, assumptions, exceptions, and next review date.
 
-Sơ đồ tổng quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
@@ -372,53 +372,53 @@ flowchart TD
     I --> J["Residual risk / release decision"]
 ```
 
-Các bước có thể lặp lại khi kiến trúc, code, dependency hoặc môi trường thay đổi. Đánh giá bảo mật không phải hoạt động chỉ làm một lần trước release.
+Steps repeat whenever architecture, code, dependencies, or environments change. Security assessment is not a one-off pre-release gate.
 
-## 15. Cách viết kết luận để không phóng đại bằng chứng
+## 15. Writing Conclusions Without Overstating Evidence
 
-Kết luận chính xác nên nói rõ **đã kiểm tra gì**, **ở đâu**, **bằng cách nào**, **không kiểm tra gì** và **rủi ro còn lại**.
+An accurate conclusion states clearly **what was tested**, **where**, **how**, **what was not tested**, and **residual risks**.
 
-Ví dụ kết luận có căn cứ:
+Example well-grounded conclusion:
 
-> Trong build và test profile đã ghi nhận, các ca MockMvc xác minh request anonymous và user thiếu `REPORT_READ` bị từ chối, user đủ quyền được phép. Integration test xác minh JWT hết hạn bị decoder từ chối. Các test owner/tenant dùng fixture khác nhau và xác nhận request bị từ chối không ghi dữ liệu. Các kết quả này chứng minh những policy đã mô tả hoạt động trong phạm vi application context và cấu hình test được nạp.
+> Under the recorded build and test profile, `MockMvc` tests verified that anonymous requests and users missing `REPORT_READ` are denied, while authorized users are permitted. Integration tests verified expired JWTs are rejected by the decoder. Owner/tenant tests used distinct fixtures and confirmed denied requests write no data. These results prove the documented policies hold within the loaded application context and test configuration.
 
-Kết luận **không nên** là:
+A conclusion **should not** state:
 
-> Ứng dụng hoàn toàn an toàn vì tất cả Spring Security tests đều xanh.
+> The application is completely secure because all Spring Security tests pass.
 
-Một báo cáo tốt cần có:
+A good report includes:
 
-- Commit/build hoặc version được kiểm tra.
-- Test profile, properties, security chain và môi trường.
-- Thành phần thật và thành phần giả lập.
-- Endpoint, role, tenant, token/credential type và các case đã chạy.
-- Kết quả, finding và mức độ ảnh hưởng.
-- Công cụ/hoạt động bổ sung đã thực hiện.
-- Những phần nằm ngoài scope hoặc chưa có bằng chứng.
-- Residual risk, owner khắc phục và thời điểm retest.
+- Commit/build or version tested.
+- Test profile, properties, security chains, and environment.
+- Real components vs. mocked components.
+- Endpoints, roles, tenants, token/credential types, and executed cases.
+- Results, findings, and impact ratings.
+- Complementary tools/activities performed.
+- Items out of scope or lacking evidence.
+- Residual risks, remediation owners, and retest dates.
 
-Nếu chưa có DAST, pentest hoặc cloud review, ghi rõ chúng chưa nằm trong scope. Không tự suy ra “không có lỗ hổng” từ việc không có finding trong một loại test.
+If DAST, pentesting, or cloud review was not conducted, explicitly mark them out of scope. Never infer “no vulnerabilities” from zero findings in a single test type.
 
-## 16. Bài tập: lập kế hoạch đánh giá cho hệ thống thanh toán nhiều tenant
+## 16. Exercise: Planning an Assessment for a Multi-Tenant Payment System
 
-Một hệ thống Spring Boot có:
+A Spring Boot system has:
 
-- Web admin dùng session/form login.
-- API đối tác dùng OAuth2 Resource Server với JWT.
-- `GET /api/payments/{id}` yêu cầu `PAYMENT_READ` và đúng tenant.
-- `POST /api/payments/{id}/refund` yêu cầu `PAYMENT_REFUND`, cùng tenant, payment `SETTLED` và CSRF trên web session.
-- Payment gateway bên ngoài, database quan hệ, object storage lưu biên nhận và triển khai trên Kubernetes.
+- Web admin using session/form login.
+- Partner API using an OAuth2 Resource Server with JWT.
+- `GET /api/payments/{id}` requiring `PAYMENT_READ` and matching tenant.
+- `POST /api/payments/{id}/refund` requiring `PAYMENT_REFUND`, same tenant, `SETTLED` payment, and CSRF on web sessions.
+- External payment gateway, relational database, object storage for receipts, and Kubernetes deployment.
 
-Hãy lập một kế hoạch đánh giá gồm:
+Draft an assessment plan covering:
 
-1. **Application tests:** anonymous, authenticated thiếu quyền, đủ quyền, sai tenant, state transition, CSRF, JWT scope và decoder validation, không có side effect khi refund bị từ chối.
-2. **Threat model:** xác định tài sản, trust boundary, attacker, IDOR/BOLA, token misuse, replay và abuse workflow.
-3. **Code/SCA/secret:** nêu nhóm lỗi cần SAST, dependency scan và secret scan tìm kiếm.
-4. **DAST/API assessment:** chọn endpoint và luồng cần thử ở môi trường được phép, có dữ liệu giả và giới hạn tác động.
-5. **Infrastructure review:** TLS/ingress, Kubernetes RBAC, cloud IAM, DB network, storage policy, secrets và CI/CD.
-6. **Penetration test:** xác định scope, tài khoản/role được cấp, dữ liệu, cửa sổ thực hiện và cách xử lý finding.
-7. **Remediation:** gắn finding với regression test hoặc loại retest phù hợp; không ép mọi phát hiện thành unit test.
+1. **Application tests:** anonymous, authenticated lacking permission, authorized, wrong tenant, state transitions, CSRF, JWT scope and decoder validation, and zero side effects when a refund is denied.
+2. **Threat model:** identify assets, trust boundaries, attackers, IDOR/BOLA, token misuse, replay, and workflow abuse.
+3. **Code/SCA/secrets:** specify flaw classes for SAST, dependency scanning, and secret scanning to target.
+4. **DAST/API assessment:** select endpoints and flows to probe in an authorized environment with synthetic data and impact limits.
+5. **Infrastructure review:** TLS/ingress, Kubernetes RBAC, cloud IAM, DB network, storage policy, secrets, and CI/CD.
+6. **Penetration test:** define scope, provided accounts/roles, data, testing window, and finding triage.
+7. **Remediation:** tie each finding to a regression test or appropriate retest type; do not force every finding into a unit test.
 
-Với mỗi hoạt động, ghi rõ câu hỏi nó trả lời và bằng chứng mà nó không thể thay thế.
+For each activity, state the question it answers and the evidence it cannot substitute for.
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích vì sao MockMvc/WebTestClient test xanh là bằng chứng cần thiết nhưng có giới hạn; xác định phần nào cần code review, SAST/SCA, DAST, pentest hoặc infrastructure review; và viết kết luận đúng với scope đã đánh giá. Mục tiêu là xây dựng nhiều lớp bằng chứng bổ sung cho nhau, thay vì gán cho một bộ test ứng dụng khả năng bảo đảm toàn bộ hệ thống.
+**Completion criteria:** You can explain why green `MockMvc`/`WebTestClient` tests are necessary yet bounded evidence; identify which concerns require code review, SAST/SCA, DAST, pentesting, or infrastructure review; and write conclusions true to the assessed scope. The goal is to build complementary layers of evidence rather than crediting one application test suite with guaranteeing whole-system security.

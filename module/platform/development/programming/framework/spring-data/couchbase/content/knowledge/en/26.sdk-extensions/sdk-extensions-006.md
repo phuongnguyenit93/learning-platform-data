@@ -1,33 +1,33 @@
-# Analytics: phân tích dữ liệu và phân biệt với truy vấn phục vụ giao dịch
+# Analytics: Data Analysis vs. Transactional Queries
 
-Trong một ứng dụng **Spring Data Couchbase**, Repository và `CouchbaseTemplate` thường phục vụ những thao tác gần giao dịch: đọc document theo key, ghi entity, cập nhật bằng CAS, truy vấn SQL++ theo điều kiện nghiệp vụ và trả kết quả đủ nhanh cho màn hình hoặc API. Khi bài toán chuyển thành **phân tích hàng triệu đơn hàng, JOIN nhiều tập dữ liệu, nhóm theo thời gian, so sánh doanh thu giữa các phân khúc** hoặc chạy báo cáo ad hoc, tải xử lý có thể rất khác.
+In a **Spring Data Couchbase** application, Repository and `CouchbaseTemplate` typically handle near-transactional operations: reading a document by key, saving entities, updating with CAS, running business-filtered SQL++ queries, and returning responses quickly enough for UI screens or APIs. When the problem shifts to **analyzing millions of orders, joining large datasets, grouping over time, comparing revenue across segments**, or running ad hoc reports, the processing profile looks very different.
 
-**Couchbase Analytics Service (CBAS)** là tầng phân tích được thiết kế cho các workload truy vấn lớn như vậy. Nó có bộ máy xử lý song song, có thể giữ **bản dữ liệu phân tích được đồng bộ** từ Data Service, rồi thực thi **SQL++ for Analytics** qua API riêng như `Cluster.analyticsQuery(...)` trong Couchbase Java SDK.
+**Couchbase Analytics Service (CBAS)** is an analytical engine built for heavy query workloads like these. It features a parallel execution engine, maintains **synchronized analytical datasets** ingested from the Data Service, and executes **SQL++ for Analytics** through dedicated APIs such as `Cluster.analyticsQuery(...)` in the Couchbase Java SDK.
 
-Sự khác biệt quan trọng nhất không phải tên method:
+The most important distinction is not the method name:
 
-> **Analytics tối ưu cho đọc, nhóm, JOIN và tổng hợp dữ liệu quy mô lớn; đường KV/Query phục vụ giao dịch cần độ trễ và mức nhất quán phù hợp với thao tác hiện hành. Bản phân tích được đồng bộ gần thời gian thực, không mặc nhiên mới tuyệt đối ở từng thời điểm.**
+> **Analytics is optimized for large-scale scanning, grouping, joining, and aggregating; the transactional KV/Query path needs latency and consistency tailored to current state operations. Analytical copies are synchronized in near real time—they are not guaranteed to be strictly up-to-the-instant at every moment.**
 
-Bài thuộc chương **Mở rộng bằng SDK** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase qua document mapping, Repository, `CouchbaseTemplate` và SQL++; hiểu bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để đạt hiệu năng, tính nhất quán và khả năng vận hành.
+This lesson belongs to the **Extending with the SDK** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase data access layer via document mapping, Repository, `CouchbaseTemplate`, and SQL++; and understanding buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs for performance, consistency, and operability.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **OLTP** (xử lý nghiệp vụ/giao dịch) và **OLAP** (phân tích dữ liệu).
-2. Giải thích vai trò của Data Service, Query Service/GSI và Analytics Service.
-3. Hiểu cách Analytics tạo/mapping **Analytics collections (datasets/shadow copies)** từ Data Service và duy trì thông qua ingestion.
-4. Dùng SQL++ for Analytics cho `JOIN`, `GROUP BY`, `HAVING`, tổng hợp và kết quả không phải entity.
-5. Gọi `Cluster.analyticsQuery(...)` hoặc `Scope.analyticsQuery(...)` bằng Java SDK, ánh xạ `AnalyticsResult` thành DTO.
-6. Cấu hình named parameters, `readonly`, client context ID và `AnalyticsScanConsistency`.
-7. Phân biệt `AnalyticsScanConsistency.NOT_BOUNDED` với `REQUEST_PLUS`; không suy ra có snapshot xuyên nhiều truy vấn.
-8. Dùng `cluster.reactive().analyticsQuery(...)` để stream row, nhưng không cho rằng reactive biến một query nặng thành rẻ.
-9. Chọn đúng công cụ cho dashboard, báo cáo xuất file, kiểm tra quota, tồn kho, thanh toán và API có SLA thấp.
-10. Kiểm thử ingestion lag, dữ liệu thay đổi, quyền tenant, hiệu năng, lỗi và môi trường không có Analytics Service.
+1. Distinguish **OLTP** (transactional/operational processing) from **OLAP** (analytical processing).
+2. Explain the roles of the Data Service, Query Service/GSI, and Analytics Service.
+3. Understand how Analytics creates/maps **Analytics collections (datasets/shadow copies)** from the Data Service and keeps them updated via ingestion.
+4. Use SQL++ for Analytics for `JOIN`, `GROUP BY`, `HAVING`, aggregations, and non-entity results.
+5. Call `Cluster.analyticsQuery(...)` or `Scope.analyticsQuery(...)` via the Java SDK and map `AnalyticsResult` to DTOs.
+6. Configure named parameters, `readonly`, client context IDs, and `AnalyticsScanConsistency`.
+7. Distinguish `AnalyticsScanConsistency.NOT_BOUNDED` from `REQUEST_PLUS`, without assuming a snapshot across multiple queries.
+8. Use `cluster.reactive().analyticsQuery(...)` to stream rows without assuming reactive makes a heavy query cheap.
+9. Choose the right tool for dashboards, report exports, quota/inventory checks, payments, and strict-SLA APIs.
+10. Test ingestion lag, mutating data, tenant authorization, performance, failures, and environments without the Analytics Service.
 
-## 2. Ví dụ xuyên suốt: báo cáo doanh thu bán hàng
+## 2. Running Example: Sales Revenue Reporting
 
-Giả sử dữ liệu vận hành nằm ở Couchbase:
+Suppose operational data resides in Couchbase:
 
 ~~~text
 Bucket: shop
@@ -40,7 +40,7 @@ Bucket: shop
         +-- Collection: customers
 ~~~
 
-Document `orders`:
+An `orders` document:
 
 ~~~json
 {
@@ -54,7 +54,7 @@ Document `orders`:
 }
 ~~~
 
-Document `customers`:
+A `customers` document:
 
 ~~~json
 {
@@ -65,31 +65,31 @@ Document `customers`:
 }
 ~~~
 
-Khách hàng có hai loại màn hình:
+The product has two kinds of screens:
 
-- **Màn hình thanh toán:** cần xem đơn hiện tại có `PAID` chưa, sau đó kiểm tra điều kiện và cập nhật theo CAS/transaction nếu cần.
-- **Bảng phân tích:** cần tính doanh thu theo ngày, kênh và nhóm khách hàng của 12 tháng, so sánh quý và xuất hàng trăm nghìn dòng.
+- **Checkout screen:** checks whether the current order is already `PAID`, verifies conditions, and updates via CAS/transactions if needed.
+- **Analytics dashboard:** computes daily revenue by channel and customer segment over 12 months, compares quarters, and exports hundreds of thousands of rows.
 
-Hai màn hình có thể đọc từ **cùng nguồn nghiệp vụ**, nhưng cần **đường thực thi khác nhau**. Không chuyển toàn bộ thao tác sang Analytics chỉ vì có câu `SELECT` hoặc `COUNT`.
+Both screens read from **the same operational source**, yet require **different execution paths**. Never route every operation through Analytics simply because a query uses `SELECT` or `COUNT`.
 
-## 3. OLTP và OLAP không chỉ khác số lượng row
+## 3. OLTP and OLAP Differ by More Than Row Count
 
-| Tiêu chí | OLTP: nghiệp vụ/giao dịch | OLAP: phân tích |
+| Criterion | OLTP: Operational / Transactional | OLAP: Analytical |
 | --- | --- | --- |
-| Mục tiêu | Đọc, ghi, xác minh trạng thái, xử lý đơn | Tổng hợp xu hướng, số liệu, phân khúc |
-| Đơn vị | Thường một/vài document, hoặc kết quả lọc nhỏ | Có thể hàng triệu document/nhóm |
-| Tần suất | Nhiều request nhỏ, lặp thường xuyên | Ít query hơn nhưng mỗi query nặng hơn |
-| Độ trễ | Thường cần thấp, ổn định | Có thể chấp nhận lâu hơn theo SLA báo cáo |
-| Độ mới | Quan trọng với quyết định ghi/quyền/tiền | Có thể chấp nhận lag có công bố `asOf` |
-| Chỉ mục | KV theo key; GSI cho predicate/ORDER BY | Analytics datasets/indexes riêng cho workload |
-| Phép toán | CRUD, lookup, filtering, limited aggregation | Join/set/group/window/ad hoc analysis |
-| Kết quả | Entity, projection hoặc DTO nhỏ | Aggregate DTO, số, bảng thống kê, stream lớn |
-| Lỗi cần xử lý | CAS conflict, timeout, durability, transaction | Query dài, ingestion lag, memory/disk, timeout |
-| Mô hình đồng thời | Nhiều request nhanh | Cần kiểm soát concurrency của query nặng |
+| Goal | Read, write, verify state, process orders | Aggregate trends, metrics, segments |
+| Unit | Usually one/a few documents or a small filtered result | Potentially millions of documents/groups |
+| Frequency | Many small, frequent requests | Fewer queries, each much heavier |
+| Latency | Typically requires low, predictable latency | Can tolerate longer execution per reporting SLAs |
+| Freshness | Critical for writes, permissions, money | Can tolerate bounded lag with published `asOf` |
+| Indexes | KV by key; GSI for predicates/`ORDER BY` | Dedicated Analytics datasets/indexes for workloads |
+| Operations | CRUD, lookup, filtering, bounded aggregation | Joins/sets/grouping/windowing/ad hoc analysis |
+| Result | Entity, projection, or small DTO | Aggregate DTO, scalars, summary tables, large streams |
+| Failures to handle | CAS conflicts, timeouts, durability, transactions | Long-running queries, ingestion lag, memory/disk, timeouts |
+| Concurrency model | Many fast requests | Must bound concurrency of heavy queries |
 
-**Không có ngưỡng thần kỳ** “trên 100.000 document thì phải dùng Analytics”. Query Service vẫn thực hiện aggregation/join trong một số tình huống tốt; Analytics phù hợp hơn khi **mức độ xử lý lớn, phức tạp hoặc tranh chấp tài nguyên với OLTP** có bằng chứng.
+**There is no magic threshold** such as "above 100,000 documents you must use Analytics." The Query Service still handles aggregations and joins well in many scenarios; Analytics is a better fit when **evidence shows heavy, complex processing or resource contention with OLTP**.
 
-## 4. Ba đường đọc không được đánh đồng
+## 4. Three Read Paths That Must Not Be Conflated
 
 ~~~text
                   Application service
@@ -107,122 +107,122 @@ Hai màn hình có thể đọc từ **cùng nguồn nghiệp vụ**, nhưng c�
              Source operational data  -- ingestion -->
 ~~~
 
-Đường vận hành:
+Operational paths:
 
-- `collection.get(id)`: KV theo document key trên Data Service, không cần secondary index.
-- `cluster.query(sql)`: **SQL++ Query Service**, thường dựa trên GSI/Index Service cho predicate, sort, JOIN, aggregate.
-- `cluster.analyticsQuery(sql)`: **SQL++ for Analytics**, sử dụng Analytics collections/datasets trên Analytics Service.
+- `collection.get(id)`: KV by document key on the Data Service; no secondary index needed.
+- `cluster.query(sql)`: **SQL++ Query Service**, typically relying on GSI/Index Service for predicates, sorting, JOINs, and aggregations.
+- `cluster.analyticsQuery(sql)`: **SQL++ for Analytics**, executing against Analytics collections/datasets on the Analytics Service.
 
-Tên `SQL++` xuất hiện ở cả Query và Analytics không làm hai ngữ pháp, kế hoạch hay chính sách consistency trở thành giống hệt nhau. Đừng chỉ đổi `query(...)` thành `analyticsQuery(...)` rồi coi toàn bộ SQL++ cũ tương thích.
+Seeing `SQL++` in both Query and Analytics does not make their syntax, query plans, or consistency semantics identical. Never just swap `query(...)` for `analyticsQuery(...)` assuming all existing SQL++ works unchanged.
 
-## 5. Couchbase Analytics Service là gì?
+## 5. What Is the Couchbase Analytics Service?
 
-Analytics Service là một bộ máy **massively parallel processing (MPP)** phục vụ phân tích dữ liệu, hỗ trợ đọc nhiều bản ghi, aggregation, JOIN và truy vấn ad hoc. Với Couchbase Server truyền thống, Analytics Service tạo các **shadow copies** của dữ liệu được lựa chọn để phân tích.
+The Analytics Service is a **massively parallel processing (MPP)** engine for data analysis, supporting large scans, aggregations, JOINs, and ad hoc queries. In traditional Couchbase Server, the Analytics Service maintains **shadow copies** of selected operational data for analysis.
 
-Điểm đáng chú ý:
+Notable points:
 
-1. Ứng dụng vẫn ghi document vận hành qua Data Service/Repository/KV.
-2. Analytics collection được ánh xạ tới nguồn dữ liệu, và một **ingestion link** kết nối luồng dữ liệu.
-3. Dữ liệu mới/sửa/xóa dần xuất hiện trong Analytics theo cơ chế ingestion.
-4. Analytics chạy truy vấn trên dữ liệu phân tích đã tiếp nhận, nhằm tách tải đọc nặng khỏi đường vận hành.
-5. Shadow copy **không nhất thiết phản ánh tức thời mọi mutation**.
-6. Analytics nodes nên được triển khai và cấp tài nguyên phù hợp với workload riêng; không dùng chung một giả định về RAM/CPU như API KV nhỏ.
+1. The application continues writing operational documents via the Data Service/Repository/KV.
+2. An Analytics collection is mapped to the data source, and an **ingestion link** connects the data stream.
+3. Inserts, updates, and deletes appear progressively in Analytics via ingestion.
+4. Analytics runs queries over ingested analytical data to isolate heavy read workloads from operational traffic.
+5. Shadow copies **do not necessarily reflect every mutation instantaneously**.
+6. Analytics nodes should be deployed and sized for their own workload; do not apply small-KV-API RAM/CPU assumptions.
 
-Cụm “near real-time” nghĩa là **độ trễ cập nhật thấp theo thiết kế**, không phải một cam kết mọi query thấy ngay mutation cuối cùng trong mọi điều kiện.
+"Near real-time" means **low update latency by design**, not a guarantee that every query sees the latest mutation immediately under all conditions.
 
-### Analytics Service khác Capella Analytics/Enterprise Analytics mới
+### Analytics Service vs. Standalone Capella Analytics / Enterprise Analytics
 
-Trong hệ sinh thái Couchbase, tên sản phẩm thay đổi theo thế hệ:
+In the Couchbase ecosystem, product names evolve across generations:
 
-- **Couchbase Analytics Service (CBAS)** trong self-managed Couchbase Server/Capella Operational: được truy vấn bằng **operational Java SDK** thông qua `Cluster.analyticsQuery(...)`.
-- **Capella Analytics** (trước đây gắn tên **Columnar**) và các sản phẩm Analytics độc lập/thế hệ mới: có **SDK/cách kết nối riêng** theo tài liệu sản phẩm.
+- **Couchbase Analytics Service (CBAS)** inside self-managed Couchbase Server / Capella Operational: queried using the **operational Java SDK** via `Cluster.analyticsQuery(...)`.
+- **Capella Analytics** (formerly branded **Columnar**) and standalone/next-generation Analytics offerings: have **their own SDKs and connection models** per product documentation.
 
-Bài này **chủ yếu nói về CBAS của operational cluster**. Không tự áp dụng `cluster.analyticsQuery(...)` cho một endpoint Capella Analytics độc lập nếu sản phẩm đó yêu cầu Analytics SDK khác. Phải xác nhận edition, deployment và phiên bản trước khi chọn API. 
+This lesson **focuses primarily on CBAS within an operational cluster**. Do not blindly apply `cluster.analyticsQuery(...)` to a standalone Capella Analytics endpoint if that product requires a separate Analytics SDK. Always verify edition, deployment model, and version before choosing an API.
 
-## 6. Analytics collection không phải KV Collection handle
+## 6. An Analytics Collection Is Not a KV Collection Handle
 
-Có thể có tên giống nhau:
+They may share the same name:
 
 ~~~text
 Data Service source:
   shop.sales.orders
 
 Analytics shadow collection:
-  shop.sales.orders  (trong cách mapping cùng tên)
+  shop.sales.orders  (under same-name mapping)
 ~~~
 
-Nhưng đây là **hai vai trò lưu trữ khác nhau**:
+Yet they serve **two distinct storage roles**:
 
-| Khái niệm | Tầng nào sở hữu? | Mục đích |
+| Concept | Owning Layer | Purpose |
 | --- | --- | --- |
-| `com.couchbase.client.java.Collection` | Java SDK Data/KV | `get`, `insert`, `replace`, `mutateIn` theo key |
-| Spring Data `@Collection("orders")` | Entity mapping | Chọn KV/SQL++ collection vận hành |
-| Analytics collection/dataset | Analytics Service | Tập dữ liệu cho truy vấn phân tích |
-| Analytics ingestion link | Analytics Service | Liên kết dữ liệu nguồn và tiến độ sao chép |
-| SQL++ GSI index | Index Service | Phục vụ Query Service |
-| Analytics index/structure | Analytics Service | Phục vụ query analytical theo khả năng phiên bản |
+| `com.couchbase.client.java.Collection` | Java SDK Data/KV | `get`, `insert`, `replace`, `mutateIn` by key |
+| Spring Data `@Collection("orders")` | Entity mapping | Selects operational KV/SQL++ collection |
+| Analytics collection/dataset | Analytics Service | Dataset for analytical queries |
+| Analytics ingestion link | Analytics Service | Connects source data and replication progress |
+| SQL++ GSI index | Index Service | Serves the Query Service |
+| Analytics index/structure | Analytics Service | Serves analytical queries per version capabilities |
 
-Gắn `@Collection("orders")` trên entity Spring Data **không tự bật Analytics ingestion**. Ngược lại, việc tạo Analytics collection không khiến `repository.save(...)` ghi trực tiếp vào bản shadow analytical.
+Annotating a Spring Data entity with `@Collection("orders")` **does not automatically enable Analytics ingestion**. Conversely, creating an Analytics collection does not cause `repository.save(...)` to write directly into the analytical shadow copy.
 
-## 7. Chuẩn bị Analytics Service và liên kết dữ liệu
+## 7. Preparing the Analytics Service and Data Link
 
-Trước khi chạy ví dụ:
+Before running examples:
 
-1. Kiểm tra deployment **có Analytics Service** và edition hỗ trợ.
-2. Data collection `shop.sales.orders` đã tồn tại, có dữ liệu mẫu.
-3. Tạo hoặc ánh xạ **Analytics collection** tương ứng.
-4. Kết nối ingestion link từ Analytics tới Data Service.
-5. Đợi initial ingestion đạt trạng thái chấp nhận được.
-6. Cấp RBAC thích hợp cho user chạy Analytics query.
-7. Xác minh query đơn giản có thể thấy các row mẫu.
+1. Verify the deployment **includes the Analytics Service** and a supporting edition.
+2. Ensure source collection `shop.sales.orders` exists with sample data.
+3. Create or map the corresponding **Analytics collection**.
+4. Connect the ingestion link from Analytics to the Data Service.
+5. Wait for initial ingestion to reach an acceptable state.
+6. Grant appropriate RBAC privileges to the user running Analytics queries.
+7. Verify a simple query sees sample rows.
 
-Trong các phiên bản Couchbase Server hỗ trợ mapping theo cùng keyspace, một lệnh theo tài liệu là:
+In Couchbase Server versions supporting same-keyspace mapping, a documented command is:
 
 ~~~sql
--- Chạy bằng Analytics Workbench/Analytics DDL,
--- không phải câu SQL++ dùng để cập nhật entity trong Repository.
+-- Run via Analytics Workbench/Analytics DDL,
+-- not a SQL++ statement to update an entity in Repository.
 ALTER COLLECTION `shop`.sales.orders ENABLE ANALYTICS;
 ~~~
 
-Tương đương về mặt ý tưởng với việc tạo Analytics scope/collection từ nguồn tương ứng. Tùy phiên bản, cách quản trị có thể dùng **Map From Data Service**, `CREATE ANALYTICS COLLECTION`/`CREATE DATASET` và thao tác **CONNECT** link.
+Conceptually equivalent to creating an Analytics scope/collection from its source. Depending on version, administration may use **Map From Data Service**, `CREATE ANALYTICS COLLECTION`/`CREATE DATASET`, and **CONNECT** link operations.
 
-Không phải mọi hệ thống đều có thể chạy `ALTER COLLECTION ... ENABLE ANALYTICS` nếu metadata/link/edition chưa được chuẩn bị. Với ứng dụng production, quản lý DDL qua migration/operations riêng, không để controller tự tạo Analytics datasets khi HTTP request đầu tiên tới.
+Not every cluster can run `ALTER COLLECTION ... ENABLE ANALYTICS` if metadata, links, or edition prerequisites are unmet. In production apps, manage DDL through dedicated migrations/ops workflows—never have a controller create Analytics datasets on the first HTTP request.
 
-### DDL thay đổi theo phiên bản
+### DDL Varies Across Versions
 
-Các tài liệu cũ có thể dùng thuật ngữ **Dataverse/Dataset**, trong khi tài liệu mới dùng **Analytics Scope/Collection**; tên `CREATE DATAVERSE`, `CREATE DATASET` có thể xuất hiện như cú pháp cũ/tương đương tùy Server.
+Older documentation may use **Dataverse/Dataset**, while newer documentation uses **Analytics Scope/Collection**; statements like `CREATE DATAVERSE` and `CREATE DATASET` may appear as legacy or equivalent syntax depending on Server version.
 
-Điều cần kiểm chứng là **dataset nào đang được query** và nó shadow **Data collection nào**, chứ không phải cố áp đặt một tên cú pháp cho mọi cluster.
+What must be verified is **which dataset is being queried** and **which Data collection it shadows**, rather than forcing one DDL syntax across every cluster.
 
-## 8. Mô hình ingestion và độ mới dữ liệu
+## 8. Ingestion Model and Data Freshness
 
 ~~~text
-T0  Data Service có 10.000 Order PAID.
-T1  Analytics collection đã ingest 10.000 Order.
-T2  Order mới chuyển sang PAID; KV mutation thành công.
-T3  Analytics ingestion chưa bắt kịp.
-T4  Analytics COUNT(PAID) có thể vẫn là 10.000.
-T5  Ingestion bắt kịp.
-T6  Analytics COUNT(PAID) trở thành 10.001.
+T0  Data Service has 10,000 PAID Orders.
+T1  Analytics collection has ingested 10,000 Orders.
+T2  A new Order transitions to PAID; KV mutation succeeds.
+T3  Analytics ingestion has not caught up yet.
+T4  Analytics COUNT(PAID) may still be 10,000.
+T5  Ingestion catches up.
+T6  Analytics COUNT(PAID) becomes 10,001.
 ~~~
 
-Đây là mô hình khái niệm, không dự đoán độ trễ theo mili-giây.
+This is a conceptual timeline, not a millisecond latency prediction.
 
-Có nhiều nguyên nhân khiến báo cáo không “tức thời”:
+Many factors can prevent reports from being "instant":
 
-- Ingestion backlog do mutation rate tăng.
-- Rebalance/failover hoặc Analytics nodes quá tải.
-- Link bị ngắt hoặc lỗi truy cập nguồn.
-- Initial ingestion chưa hoàn tất.
-- Query chạy trước khi dữ liệu liên quan được ingest.
-- Filter/mapping của dataset cố ý loại một số document.
-- Writer vừa sửa document khi query đang xử lý.
+- Ingestion backlog from spikes in mutation rate.
+- Rebalances, failovers, or overloaded Analytics nodes.
+- Disconnected links or source access errors.
+- Incomplete initial ingestion.
+- Queries running before relevant data is ingested.
+- Dataset filters/mappings intentionally excluding some documents.
+- Writers modifying documents while a query runs.
 
-Không kết luận `COUNT` thấp hơn source là bug converter của Spring Data khi chưa kiểm tra ingestion status và dataset filter.
+Never blame a lower `COUNT` than source on a Spring Data converter bug without checking ingestion status and dataset filters first.
 
-## 9. Query đầu tiên bằng `Cluster.analyticsQuery(...)`
+## 9. Your First Query with `Cluster.analyticsQuery(...)`
 
-Couchbase Java SDK 3.x hỗ trợ API:
+Couchbase Java SDK 3.x supports:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -242,15 +242,15 @@ public void runAnalyticsHello(Cluster cluster) {
 }
 ~~~
 
-Ví dụ không phụ thuộc dataset nên phù hợp để kiểm tra SDK và Analytics Service đã hoạt động.
+This dataset-free query is ideal for verifying that the SDK and Analytics Service are reachable and active.
 
-`AnalyticsResult` gồm **rows và metadata**; nó không phải một `QueryResult` của SQL++ Query Service. Code không dùng `repository.findAll()` rồi tổng hợp trong JVM để “giả” Analytics.
+`AnalyticsResult` contains **rows and metadata**; it is not a Query Service `QueryResult`. Never call `repository.findAll()` and aggregate in JVM memory to "emulate" Analytics.
 
-**Đừng khởi tạo `Cluster.connect(...)` mỗi lần chạy báo cáo.** Tận dụng Spring-managed `Cluster` mà Repository/Template đã sử dụng, với environment/TLS/credentials và lifecycle thống nhất.
+**Never call `Cluster.connect(...)` for every report run.** Reuse the Spring-managed `Cluster` already used by Repository/Template with unified environment, TLS, credentials, and lifecycle.
 
-## 10. SQL++ for Analytics: truy vấn tổng hợp
+## 10. SQL++ for Analytics: Aggregation Queries
 
-Giả sử Analytics collection `shop.sales.orders` được mapping và đã connected. Báo cáo số lượng/doanh thu theo kênh:
+Assume the `shop.sales.orders` Analytics collection is mapped and connected. Revenue and order counts by channel:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -263,7 +263,7 @@ GROUP BY o.channel
 ORDER BY revenueCents DESC, channel ASC;
 ~~~
 
-Kết quả ví dụ:
+Example output:
 
 ~~~json
 [
@@ -280,11 +280,11 @@ Kết quả ví dụ:
 ]
 ~~~
 
-Các con số chỉ minh họa.
+Numbers are illustrative only.
 
-**Một row của Analytics GROUP BY đại diện một nhóm**. Nó không phải entity `Order` của Spring Data, không có một document ID/CAS chung cho mọi Order đóng góp vào nhóm.
+**Each row of an Analytics `GROUP BY` represents a group.** It is not a Spring Data `Order` entity and has no single document ID or CAS covering all contributing Orders.
 
-Nên ánh xạ sang DTO/read model:
+Map results to a DTO/read model:
 
 ~~~java
 public record ChannelRevenue(
@@ -293,9 +293,9 @@ public record ChannelRevenue(
         long revenueCents) {}
 ~~~
 
-Không gọi `repository.save(new ChannelRevenue(...))`. Nếu muốn ghi thống kê vật hóa, phải thiết kế **document báo cáo riêng** và write pipeline có nguồn sự thật/độ nhất quán rõ.
+Never call `repository.save(new ChannelRevenue(...))`. If you need to persist materialized summaries, design a **dedicated report document** and write pipeline with an explicit source of truth and consistency model.
 
-## 11. Java SDK Analytics với named parameters
+## 11. Java SDK Analytics with Named Parameters
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -342,35 +342,35 @@ public List<ChannelRevenue> revenueByChannel(
 }
 ~~~
 
-Điểm cần hiểu:
+Key details:
 
-1. `analyticsOptions()` đến từ package `com.couchbase.client.java.analytics`.
-2. `$tenantId` là **named parameter cho giá trị**; không nối input vào SQL++ thô.
-3. `readonly(true)` làm rõ rằng đây là query đọc, giúp SDK/Server xử lý theo policy read-only.
-4. `rowsAsObject()` hợp lý vì `SELECT ... AS ...` trả JSON object mỗi row.
-5. Alias SQL++ và tên field DTO phải khớp.
-6. `getLong(...)` giả định `COUNT/SUM` trả số trong miền Java `long` theo schema; tiền tệ/phép tính phân số cần kiểm tra kiểu và overflow.
-7. Tên keyspace `shop.sales.orders` trong query là **Analytics collection**, đã map sẵn từ Data source.
-8. Query có thể xử lý rất nhiều row nguồn dù chỉ trả hai nhóm kết quả.
+1. `analyticsOptions()` comes from `com.couchbase.client.java.analytics`.
+2. `$tenantId` is a **named parameter for a value**; never concatenate input into raw SQL++.
+3. `readonly(true)` marks the query as read-only, helping the SDK/Server apply read-only policies.
+4. `rowsAsObject()` fits because `SELECT ... AS ...` produces a JSON object per row.
+5. SQL++ aliases and DTO field names must match.
+6. `getLong(...)` assumes `COUNT/SUM` fit in Java `long` per schema; monetary or fractional calculations require checking types and overflow bounds.
+7. `shop.sales.orders` in the query refers to the **Analytics collection** mapped from the Data source.
+8. A query may scan huge numbers of source rows even when returning only two summary groups.
 
-**Hạn chế minh họa:** Service này chưa có giới hạn thời gian riêng, RBAC, metrics, kiểm tra warnings và memory-budget cho số nhóm lớn. Với production, cần bổ sung theo hợp đồng ứng dụng.
+**Illustrative limitation:** this service method lacks custom timeouts, RBAC checks, metrics, warning inspection, and memory budgets for high-cardinality groups. Add them in production per application contracts.
 
-## 12. SQL++ for Analytics và SQL++ for Query không giống hệt
+## 12. SQL++ for Analytics and SQL++ for Query Are Not Identical
 
-Hai ngôn ngữ có nền tảng SQL++ và nhiều cấu trúc chung: `SELECT`, `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `JOIN` và subqueries.
+Both dialects share a SQL++ foundation and many common constructs: `SELECT`, `FROM`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `JOIN`, and subqueries.
 
-Tuy nhiên, có khác biệt về:
+However, they differ in:
 
-- Tên và phạm vi dataset/collection.
-- Cách diễn đạt một số phép JOIN, `META()`/key functions và tập functions.
-- Quản lý data source/link và Analytics DDL.
-- Indexes, optimizer, runtime và query plan.
-- Request options, consistency, kết quả/metadata.
-- Các khả năng mở rộng theo phiên bản.
+- Dataset/collection naming and scoping.
+- Expressing certain JOINs, `META()`/key functions, and built-in function sets.
+- Data source/link management and Analytics DDL.
+- Indexes, optimizers, runtime engines, and query plans.
+- Request options, consistency, and result/metadata details.
+- Version-specific extensions.
 
-Ví dụ `USE KEYS` của SQL++ Query có thể cần viết lại thành predicate trên document metadata trong Analytics theo bảng tương thích của Couchbase. **Không copy/paste một statement sản xuất từ `Cluster.query` sang `analyticsQuery` và coi là được bảo đảm chạy**.
+For instance, Query Service `USE KEYS` may need rewriting as a predicate on document metadata in Analytics per Couchbase compatibility tables. **Never copy-paste a production statement from `Cluster.query` to `analyticsQuery` assuming it is guaranteed to run.**
 
-### So sánh ví dụ
+### Side-by-Side Comparison
 
 Query Service:
 
@@ -386,18 +386,18 @@ cluster.analyticsQuery(
         "SELECT COUNT(*) AS n FROM `shop`.sales.orders");
 ~~~
 
-Hai đoạn có thể trông gần giống nhau, nhưng:
+They look nearly identical, yet:
 
-- Đường thứ nhất đọc qua Query/Index Service trên operational collection.
-- Đường thứ hai đọc Analytics collection đã shadow.
-- Data freshness, optimizer và SLA khác nhau.
-- Không nên so hai kết quả bằng nhau tuyệt đối ngay sau mutation rồi kết luận một bên hỏng.
+- The first reads via the Query/Index Service over the operational collection.
+- The second reads the shadowed Analytics collection.
+- Data freshness, optimizers, and SLAs differ.
+- Never assert both must return identical numbers right after a mutation and blame one engine if they differ.
 
-## 13. JOIN lớn là một lý do cân nhắc Analytics
+## 13. Large JOINs Are a Strong Case for Analytics
 
-Bài toán: doanh thu theo phân khúc khách hàng.
+Problem: revenue by customer segment.
 
-Ở Data Service, `orders.customerId` lưu document key của Customer, còn `customers` có field `segment`. Sau khi **cả hai source collections đã được mapping sang Analytics**, có thể thực hiện:
+In the Data Service, `orders.customerId` holds the Customer's document key, while `customers` stores `segment`. Once **both source collections are mapped into Analytics**, you can run:
 
 ~~~sql
 SELECT c.segment AS segment,
@@ -413,26 +413,26 @@ GROUP BY c.segment
 ORDER BY revenueCents DESC, segment ASC;
 ~~~
 
-Đây là **ví dụ minh họa ngôn ngữ Analytics**: cách tham chiếu metadata document ID và khả năng JOIN cần được kiểm tra trên phiên bản Server/dataset mapping thực tế. Trong một số dataset, bạn có thể chủ đích lưu `customerId` trong body JSON của cả hai phía để JOIN trên field bình thường thay vì dựa vào metadata key.
+This is an **illustrative Analytics query**: verify document ID metadata syntax and JOIN support against your actual Server version and dataset mappings. In some datasets, storing `customerId` inside both JSON bodies lets you join on regular fields rather than metadata keys.
 
-Với bài toán lớn, Analytics có kiến trúc phù hợp để xử lý JOIN/aggregation theo kiểu song song. Nhưng SQL++ Query Service cũng có JOIN và aggregate; trước khi chuyển, phải đo:
+For large workloads, Analytics's parallel architecture suits heavy JOINs and aggregations well. Yet the SQL++ Query Service also supports JOINs and aggregations; before switching, measure:
 
-- Quy mô dữ liệu nguồn và độ chọn lọc predicate.
-- Tổng số document phải scan.
-- Cardinality của join key và nguy cơ nổ row.
-- RAM, CPU và spill/temp disk.
-- Latency/tài nguyên Query Service trong giờ cao điểm.
-- SLA của báo cáo và độ trễ ingestion được phép.
+- Source dataset size and predicate selectivity.
+- Total documents scanned.
+- Join-key cardinality and row-explosion risk.
+- RAM, CPU, and temp-disk spill.
+- Query Service latency/resource contention during peak hours.
+- Report SLA and tolerable ingestion lag.
 
-### Cẩn thận với nhân bản hàng
+### Beware of Row Multiplication
 
-Nếu một Order có nhiều line items và query `UNNEST o.items`, `COUNT(*)` sau UNNEST sẽ đếm **số dòng item**, không còn đếm đơn hàng. Tương tự, `SUM(o.totalCents)` sau UNNEST có thể cộng lại cùng giá trị đơn nhiều lần.
+If an Order contains multiple line items and a query runs `UNNEST o.items`, `COUNT(*)` after `UNNEST` counts **line items**, no longer Orders. Likewise, `SUM(o.totalCents)` after `UNNEST` can sum the same order total multiple times.
 
-Analytics giúp xử lý dữ liệu nhiều, **không tự sửa sai đơn vị thống kê**.
+Analytics handles big data—**it does not automatically fix faulty aggregation granularity**.
 
-## 14. `WHERE`, `GROUP BY`, `HAVING` trên dữ liệu phân tích
+## 14. `WHERE`, `GROUP BY`, `HAVING` on Analytical Data
 
-Ví dụ chỉ giữ các channel có ít nhất 100 đơn PAID:
+Example keeping only channels with at least 100 `PAID` orders:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -446,34 +446,34 @@ HAVING COUNT(*) >= 100
 ORDER BY revenueCents DESC, channel ASC;
 ~~~
 
-- `WHERE` lọc record **trước tổng hợp**.
-- `GROUP BY` hình thành nhóm.
-- `HAVING` lọc **nhóm đã tổng hợp**.
-- `ORDER BY` sắp các row nhóm.
-- `LIMIT/OFFSET` nếu có chỉ cắt **result rows**; không khiến server chỉ quét vài document nguồn.
+- `WHERE` filters records **before aggregation**.
+- `GROUP BY` forms groups.
+- `HAVING` filters **aggregated groups**.
+- `ORDER BY` sorts the grouped result rows.
+- `LIMIT/OFFSET` (if used) truncates **output rows**; it does not make the server scan only a handful of source documents.
 
-Báo cáo tổng hợp có thể tốn CPU/RAM dù response JSON nhỏ. Vì vậy áp dụng `LIMIT 20` ở cuối không có nghĩa Analytics chỉ phải xử lý 20 orders.
+An aggregation report can consume substantial CPU/RAM even if the final JSON response is tiny. Adding `LIMIT 20` at the end does not mean Analytics only processes 20 orders.
 
-## 15. `NULL`, `MISSING` và schema không đồng nhất
+## 15. `NULL`, `MISSING`, and Heterogeneous Schemas
 
-Couchbase lưu JSON nên `totalCents` hoặc `channel` có thể:
+Because Couchbase stores JSON, `totalCents` or `channel` can be:
 
-- Bị thiếu (`MISSING`).
-- Có mặt với `null`.
-- Có kiểu khác, ví dụ chuỗi `"145000"` thay vì number.
-- Có định dạng tiền tệ khác.
-- Được ghi theo một schema cũ.
+- Absent (`MISSING`).
+- Present as `null`.
+- Typed differently—such as `"145000"` as a string instead of a number.
+- Recorded in another currency.
+- Written under a legacy schema version.
 
-Cần xác định trước:
+Decide upfront:
 
-- `COUNT(*)` đếm những row nào?
-- `COUNT(o.totalCents)` bỏ qua những giá trị thiếu/null ra sao?
-- `SUM` trên field sai kiểu nên coi là lỗi dữ liệu hay bị bỏ qua?
-- `AVG` có mẫu số là số bản ghi hay số giá trị hợp lệ?
-- Có gộp missing channel vào nhóm `UNKNOWN` không?
-- Có phân biệt đơn khác currency hay chưa?
+- Which rows does `COUNT(*)` count?
+- How does `COUNT(o.totalCents)` skip missing/null values?
+- Should `SUM` on mistyped fields be treated as a data error or skipped?
+- Does `AVG` divide by total records or only valid numeric values?
+- Should missing `channel` values roll into an `UNKNOWN` bucket?
+- Are orders with differing currencies separated?
 
-Ví dụ chỉ chấp nhận document có tổng tiền hợp lệ theo schema đã chuẩn hóa:
+Example accepting only documents with a valid numeric total under the normalized schema:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -486,13 +486,13 @@ WHERE o.tenantId = $tenantId
 GROUP BY o.channel;
 ~~~
 
-Ví dụ này **loại** những document có `totalCents` sai kiểu. Nếu sản phẩm cần thống kê “bao nhiêu đơn có dữ liệu lỗi”, viết báo cáo riêng cho ngoại lệ, không im lặng bỏ row rồi coi doanh thu đầy đủ.
+This query **excludes** documents with mistyped `totalCents`. If the product needs to know "how many orders have malformed data," build a separate exception report rather than silently dropping rows and claiming revenue is complete.
 
-Tiền tệ nên dùng đơn vị nhỏ nhất (cents/đồng theo chuẩn hệ thống), với kiểm tra phạm vi số và currency. Không trộn các loại tiền rồi `SUM` như thể cùng đơn vị.
+Store money in the smallest unit (cents/smallest currency unit per system standard) with numeric-range and currency checks. Never sum mixed currencies as if they shared one unit.
 
-## 16. AnalyticsScanConsistency: độ mới là một lựa chọn
+## 16. `AnalyticsScanConsistency`: Freshness Is an Explicit Choice
 
-Couchbase Java SDK cung cấp lựa chọn:
+The Couchbase Java SDK exposes:
 
 ~~~java
 import com.couchbase.client.java.analytics.AnalyticsScanConsistency;
@@ -505,14 +505,14 @@ var fresherOptions = analyticsOptions()
         .scanConsistency(AnalyticsScanConsistency.REQUEST_PLUS);
 ~~~
 
-Theo tài liệu:
+Per documentation:
 
-- `NOT_BOUNDED` (thường là mặc định): chạy trên trạng thái Analytics đang sẵn có, không chờ ingestion bắt kịp tất cả mutation mới.
-- `REQUEST_PLUS`: yêu cầu Analytics cập nhật các dataset cần thiết với dữ liệu khả dụng từ Data Service tới mốc request theo semantics của dịch vụ trước khi query; có thể chờ và tăng latency.
+- `NOT_BOUNDED` (typically the default): executes against currently available Analytics state without waiting for ingestion to catch up on all recent mutations.
+- `REQUEST_PLUS`: tells Analytics to catch up the required datasets with available Data Service mutations up to the request point per service semantics before executing; may wait and add latency.
 
-**Không suy ra** `REQUEST_PLUS` là cơ chế “mọi báo cáo trong phiên làm việc có một snapshot chung”. Nó ràng buộc freshness cho **một query**, không biến hai query chạy cách nhau vài giây thành một transaction.
+**Never assume** `REQUEST_PLUS` means "every report in a user session shares one snapshot." It constrains freshness for **a single query**, not across two queries executed seconds apart as a transaction.
 
-### Ví dụ yêu cầu kết quả mới hơn
+### Example Requiring Fresher Results
 
 ~~~java
 AnalyticsResult result = cluster.analyticsQuery(
@@ -530,11 +530,11 @@ AnalyticsResult result = cluster.analyticsQuery(
                 .readonly(true));
 ~~~
 
-Có thể chấp nhận latency cao hơn ở trang “Báo cáo vừa kết sổ”; trong khi dashboard tổng quan 5 phút một lần có thể chọn `NOT_BOUNDED` và hiển thị thời điểm tính.
+Higher latency may be acceptable on a "Just-Closed Period Report" page, whereas a 5-minute overview dashboard can use `NOT_BOUNDED` and display its calculation timestamp.
 
-## 17. Đừng nhầm Analytics consistency với Query consistency
+## 17. Do Not Confuse Analytics Consistency with Query Consistency
 
-Tên enum khác nhau:
+The enum names differ:
 
 ~~~java
 // SQL++ Query Service:
@@ -544,57 +544,57 @@ QueryScanConsistency.REQUEST_PLUS
 AnalyticsScanConsistency.REQUEST_PLUS
 ~~~
 
-Và đường gọi khác nhau:
+And the invocation paths differ:
 
 ~~~java
-// Truy vấn operational:
+// Operational query:
 cluster.query(sql, queryOptions()
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS));
 
-// Truy vấn analytical:
+// Analytical query:
 cluster.analyticsQuery(sql, analyticsOptions()
         .scanConsistency(AnalyticsScanConsistency.REQUEST_PLUS));
 ~~~
 
-Mỗi option thuộc **một query engine/index pipeline khác**. Đặt `REQUEST_PLUS` cho SQL++ Query Service không làm Analytics ingestion tự bắt kịp; đặt `REQUEST_PLUS` cho Analytics cũng không đổi hành vi của Repository `findById(...)` hoặc KV get.
+Each option belongs to **a separate query engine and index pipeline**. Setting `REQUEST_PLUS` on SQL++ Query Service does not force Analytics ingestion to catch up; setting `REQUEST_PLUS` on Analytics does not change Repository `findById(...)` or KV get behavior.
 
-Không đánh đồng với:
+Do not conflate these with:
 
-- CAS/`@Version`: kiểm soát cạnh tranh trên một document.
-- Durability: xác nhận mutation theo chính sách ghi.
-- TTL: vòng đời của document nguồn.
-- Search consistency: dữ liệu của Search index/FTS.
-- Snapshot xuyên nhiều request: cần thiết kế phiên bản báo cáo hoặc xuất snapshot riêng.
+- CAS/`@Version`: single-document concurrency control.
+- Durability: write acknowledgment per durability policy.
+- TTL: source document lifetime.
+- Search consistency: Search index/FTS freshness.
+- Cross-request snapshots: require dedicated report versioning or snapshot exports.
 
-## 18. Hai lần đọc Analytics không mặc nhiên là cùng snapshot
+## 18. Two Analytics Reads Do Not Automatically Share a Snapshot
 
-Giả sử dashboard gọi:
+Suppose a dashboard executes:
 
-1. Query A tính tổng đơn `PAID` theo ngày.
-2. Query B tính top khách hàng theo doanh thu.
-3. Query C tính tổng số kênh bán.
+1. Query A computes total `PAID` orders by day.
+2. Query B computes top customers by revenue.
+3. Query C computes channel totals.
 
-Trong lúc đó, nhiều orders được tạo, cancel, refund hoặc TTL. Ba query có thể phản ánh các trạng thái khác nhau vì ingestion và thời điểm đọc.
+Meanwhile, orders are being created, canceled, refunded, or expiring via TTL. The three queries can observe slightly different states due to ongoing ingestion and read timing.
 
-Ngay cả khi cả ba dùng `REQUEST_PLUS`, **không có bảo đảm mặc định** các query cùng thấy dataset ở một mốc chung.
+Even if all three specify `REQUEST_PLUS`, **there is no default guarantee** that separate queries observe the exact same point-in-time dataset.
 
-Nếu sản phẩm yêu cầu:
+If the product states:
 
-> Doanh thu tháng 10 sau khi đóng sổ phải không thay đổi, và mọi bảng trong báo cáo phải đối soát cùng một dataset.
+> October revenue after period close must never change, and every table in the report must reconcile to the exact same dataset.
 
-thì cần thiết kế:
+then you must design:
 
-- Chốt kỳ và nguồn dữ liệu.
-- Materialized report/snapshot với ID/version xác định.
-- Lưu `asOf`, trạng thái job, provenance và checksum/đối soát.
-- API đọc cùng một `reportVersion` cho mọi trang/tất cả bảng.
-- Chính sách điều chỉnh số liệu sau chốt kỳ (restate) có lịch sử.
+- Period cutoff and source data boundaries.
+- Materialized reports/snapshots with an explicit ID and version.
+- Stored `asOf`, job status, provenance, and checksums/reconciliation.
+- APIs reading the same `reportVersion` across all pages and widgets.
+- An audited post-close adjustment (restatement) policy.
 
-Analytics là công cụ xử lý query; nó không thay thế định nghĩa **độ đúng số liệu theo thời điểm**.
+Analytics is a query processing engine; it does not replace defining **point-in-time metric correctness**.
 
-## 19. Kết quả Analytics thường là DTO, không phải entity
+## 19. Analytics Results Are Usually DTOs, Not Entities
 
-Một row:
+A row like:
 
 ~~~json
 {
@@ -604,20 +604,20 @@ Một row:
 }
 ~~~
 
-không đại diện một `Order`. Nó không có:
+does not represent an `Order`. It has no:
 
-- Một document ID nguồn duy nhất.
-- CAS duy nhất cho tất cả documents đóng góp.
-- Đầy đủ fields của entity.
-- Ý nghĩa `save(...)` để sửa hàng nghìn Order.
+- Single source document ID.
+- Single CAS covering thousands of contributing documents.
+- Full entity fields.
+- Meaningful `save(...)` semantics to mutate thousands of Orders.
 
-Do đó, `ChannelRevenue` là **read model**. Đừng gắn `@Document`/`@Id` vào nó chỉ để phù hợp một API Repository.
+Therefore, `ChannelRevenue` is a **read model**. Never slap `@Document`/`@Id` onto it just to satisfy a Repository API.
 
-Nếu cần lưu bảng tổng hợp cho truy vấn tiếp theo, thiết kế **report aggregate document** riêng với key theo tenant/kỳ/version và cơ chế writer nhất quán. Document tổng hợp vật hóa khác một row trả tạm thời từ SQL++ Analytics.
+If you need to store aggregated summaries for downstream reads, design a dedicated **report aggregate document** keyed by tenant/period/version with a consistent writer pipeline. A persisted materialized aggregate document is very different from a transient SQL++ Analytics row.
 
-## 20. `AnalyticsResult` và metadata phục vụ quan sát
+## 20. `AnalyticsResult` and Metadata for Observability
 
-SDK cho phép:
+The SDK provides:
 
 ~~~java
 AnalyticsResult result =
@@ -625,7 +625,7 @@ AnalyticsResult result =
                 .readonly(true));
 
 for (JsonObject row : result.rowsAsObject()) {
-    // Ánh xạ DTO hoặc xử lý stream/batch có kiểm soát.
+    // Map DTO or handle bounded stream/batch processing.
     System.out.println(row);
 }
 
@@ -639,19 +639,19 @@ System.out.println("executionTime=" +
 System.out.println("warnings=" + metadata.warnings());
 ~~~
 
-`AnalyticsMetaData` có thể chứa `requestId`, `clientContextId`, `status`, metrics, signature và warnings. Không chỉ kiểm tra “Java không ném exception” rồi bỏ qua mọi cảnh báo nếu báo cáo cần dữ liệu đầy đủ.
+`AnalyticsMetaData` can contain `requestId`, `clientContextId`, `status`, metrics, signature, and warnings. Do not check merely "Java threw no exception" and ignore warnings when a report requires complete data.
 
-Khi ghi log:
+When logging:
 
-- Ghi query class/name, clientContextId và elapsed/execution time.
-- Không log PII/tenant secret/SQL++ parameters nhạy cảm tùy tiện.
-- Thêm correlation ID chung với HTTP request/job.
-- Có giới hạn kích thước log kết quả; không in cả triệu rows.
-- Gửi metrics đến dashboard cho latency, errors, lag và resource.
+- Log query class/name, `clientContextId`, and elapsed/execution time.
+- Never log PII, tenant secrets, or sensitive SQL++ parameters carelessly.
+- Include a shared correlation ID with the HTTP request or background job.
+- Bound log size; never dump millions of result rows.
+- Emit metrics to dashboards for latency, errors, lag, and resource consumption.
 
-## 21. Named parameters và query security
+## 21. Named Parameters and Query Security
 
-SDK hỗ trợ:
+The SDK supports:
 
 ~~~java
 AnalyticsResult result = cluster.analyticsQuery(
@@ -668,36 +668,36 @@ AnalyticsResult result = cluster.analyticsQuery(
                         .put("fromDate", fromDateIso)));
 ~~~
 
-Giả định `authenticatedTenant` được lấy từ **security context** đã xác thực; `fromDateIso` là chuỗi ngày định dạng nhất quán và đã validate.
+This assumes `authenticatedTenant` comes from an authenticated **security context** and `fromDateIso` is consistently formatted and validated.
 
-Named parameters dùng cho **giá trị**, không phải cách hợp lệ để truyền tên collection, field sort hay một đoạn SQL++ tùy ý.
+Named parameters are for **values**, not a valid way to pass collection names, sort fields, or arbitrary SQL++ fragments.
 
-Không làm:
+Never do this:
 
 ~~~java
 String sql = "SELECT * FROM " + userSuppliedDataset;
 ~~~
 
-trừ khi dataset được chọn từ allowlist nội bộ chặt chẽ và câu SQL++ được xây có kiểm soát.
+unless the dataset comes from a strict internal allowlist and the SQL++ statement is constructed safely.
 
-Các report SQL++ đa tenant phải có predicate quyền ở **mọi nguồn** (đặc biệt hai phía JOIN), không chỉ dựa vào việc user SDK có quyền đọc dataset chung.
+Multi-tenant SQL++ reports must enforce authorization predicates on **every source** (especially both sides of a JOIN), rather than relying on the SDK user having permission to read the shared dataset.
 
-## 22. Định tuyến scope và dataset qua SDK
+## 22. Scope and Dataset Routing via the SDK
 
-Nếu Analytics collection map cùng convention với Data Service:
+If the Analytics collection mirrors Data Service naming:
 
 ~~~text
 shop.sales.orders
 ~~~
 
-có thể query từ cấp `Cluster`:
+you can query from `Cluster`:
 
 ~~~java
 AnalyticsResult result = cluster.analyticsQuery(
         "SELECT COUNT(*) AS n FROM `shop`.sales.orders");
 ~~~
 
-Hoặc từ `Scope` có query context phù hợp:
+or from a `Scope` with the matching query context:
 
 ~~~java
 import com.couchbase.client.java.Scope;
@@ -708,13 +708,13 @@ AnalyticsResult result = analyticsScope.analyticsQuery(
         "SELECT COUNT(*) AS n FROM `orders`");
 ~~~
 
-**Điều kiện:** Analytics dataset/scope phải được map/đặt tên tương ứng và đã được kết nối. `Scope.analyticsQuery` không tự tạo Analytics collection từ `shop.sales.orders`.
+**Prerequisite:** the Analytics dataset/scope must be mapped/named accordingly and connected. `Scope.analyticsQuery` does not auto-create an Analytics collection from `shop.sales.orders`.
 
-Khi tổ chức một Analytics dataset có tên khác với source, cần sử dụng **đúng tên Analytics dataset**, không lấy annotation Spring Data `@Collection` làm nguồn mặc định.
+When an Analytics dataset has a different name from the operational source, use the **exact Analytics dataset name**—do not default to Spring Data's `@Collection` annotation.
 
-## 23. Reactive Analytics cho báo cáo có nhiều row
+## 23. Reactive Analytics for Multi-Row Reports
 
-SDK có đường reactive:
+The SDK offers a reactive path:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -753,30 +753,30 @@ public Flux<ChannelRevenue> streamRevenue(
 }
 ~~~
 
-Đây là ví dụ trong **custom SDK adapter**. `Cluster` được Spring inject, không tạo lại kết nối cho mỗi báo cáo.
+This example lives inside a **custom SDK adapter**. `Cluster` is Spring-injected—never create a new connection per report.
 
-Reactive giúp:
+Reactive execution helps:
 
-- Trả `Flux<ChannelRevenue>` theo các row nhận được.
-- Đưa backpressure từ downstream tới đường streaming kết quả theo semantics SDK/Reactor.
-- Kết hợp cancellation, timeout và error handling trong pipeline.
-- Không cần giữ toàn bộ hàng kết quả trong một `List` nếu consumer có thể xử lý từng row.
+- Emit `Flux<ChannelRevenue>` incrementally as rows arrive.
+- Propagate downstream backpressure along the streaming pipeline per SDK/Reactor semantics.
+- Compose cancellation, timeouts, and error handling in the pipeline.
+- Avoid holding all result rows in a `List` when consumers process row by row.
 
-**Reactive không làm phép JOIN/aggregation server rẻ hơn**. Một query nặng vẫn phải xử lý dữ liệu lớn ở Analytics Service. Không để người dùng mở hàng nghìn subscriptions phân tích không giới hạn chỉ vì ứng dụng dùng WebFlux.
+**Reactive does not make server-side JOINs or aggregations cheaper.** Heavy queries still process large datasets on the Analytics Service. Never allow users to open thousands of unbounded analytical subscriptions just because the app runs on WebFlux.
 
-### Không dùng blocking trong event-loop
+### Never Block on the Event Loop
 
 ~~~java
-// Sai hướng trong WebFlux:
+// Wrong approach in WebFlux:
 AnalyticsResult blocking = cluster.analyticsQuery(statement);
 return Mono.just(blocking);
 ~~~
 
-Lời gọi `cluster.analyticsQuery` đã block trước khi `Mono.just` được tạo. Dùng `cluster.reactive().analyticsQuery(...)` hoặc đường async phù hợp.
+`cluster.analyticsQuery` already blocked before `Mono.just` was created. Use `cluster.reactive().analyticsQuery(...)` or an appropriate async path.
 
-## 24. Cẩn thận với `collectList()` và result lớn
+## 24. Be Careful with `collectList()` and Large Results
 
-Một API nhỏ có thể gom dữ liệu:
+A small endpoint might collect rows:
 
 ~~~java
 Mono<List<ChannelRevenue>> smallReport =
@@ -785,22 +785,22 @@ Mono<List<ChannelRevenue>> smallReport =
                 .collectList();
 ~~~
 
-Nhưng `take(100)` ở Reactor **không bảo đảm** Analytics Service chỉ xử lý 100 nhóm/row nguồn. Nếu giới hạn kết quả là chính sách endpoint, nên thêm `LIMIT 100` vào SQL++ Analytics query và tối ưu dataset/query plan.
+However, Reactor's `take(100)` **does not guarantee** the Analytics Service processes only 100 groups or source rows. If capping output is an endpoint policy, put `LIMIT 100` in the SQL++ Analytics query and tune datasets/query plans.
 
-Một báo cáo xuất 10 triệu rows không nên `collectList()` rồi chuyển toàn bộ sang JSON response. Các hướng:
+A report exporting 10 million rows should never call `collectList()` and serialize everything into a single HTTP JSON response. Better approaches:
 
-1. Trả stream có phân trang/batch và giới hạn concurrent requests.
-2. Xuất ra file/job artifact ngoài đường HTTP đồng bộ nếu cần.
-3. Ghi checkpoint/progress và dùng idempotent job semantics.
-4. Quản lý cancellation và timeout phù hợp.
-5. Không giữ quá nhiều row/đối tượng trong heap.
-6. Phân biệt số rows output với lượng dữ liệu nguồn Analytics phải xử lý.
+1. Return paged/batched streams and bound concurrent requests.
+2. Export to a file/job artifact outside synchronous HTTP when needed.
+3. Track checkpoints/progress with idempotent job semantics.
+4. Handle cancellation and timeouts cleanly.
+5. Keep heap usage bounded rather than buffering millions of row objects.
+6. Distinguish output row count from source data scanned by Analytics.
 
-Chỉ dùng `collectList()` sau khi bạn biết row stream **đã được giới hạn tại query hoặc theo một batch có kiểm soát**.
+Only call `collectList()` when you know the row stream **is already bounded in the query or in controlled batches**.
 
-## 25. Phân trang báo cáo Analytics
+## 25. Paginating Analytics Reports
 
-Đối với bảng top doanh thu theo kênh, có thể phân trang **row nhóm**:
+For a top revenue-by-channel table, you can paginate **grouped rows**:
 
 ~~~sql
 SELECT o.channel AS channel,
@@ -814,89 +814,89 @@ ORDER BY revenueCents DESC, channel ASC
 LIMIT $limit OFFSET $offset;
 ~~~
 
-Cần nhớ:
+Remember:
 
-- `LIMIT 20` trả tối đa 20 **nhóm** chứ không chỉ tổng hợp 20 Order.
-- `OFFSET` trang sâu vẫn có thể tốn công.
-- `ORDER BY` phải có khóa phụ đủ phân xử nếu cần thứ tự xác định trong một dataset tĩnh.
-- `revenueCents` thay đổi khi dữ liệu mới được ingest, khiến vị trí nhóm đổi giữa request.
-- Tổng nhóm để dựng `Page` phải đếm **số nhóm** sau `GROUP BY/HAVING`, không đếm số orders nguồn.
-- Data query và group-count query riêng không tự có snapshot chung.
+- `LIMIT 20` returns at most 20 **groups**, rather than aggregating only 20 Orders.
+- Deep `OFFSET` pages can still be expensive.
+- `ORDER BY` needs a deterministic tie-breaker key for repeatable ordering over a static dataset.
+- `revenueCents` changes as new data ingests, shifting group positions between requests.
+- Total group count for building a `Page` must count **groups** after `GROUP BY`/`HAVING`, not source orders.
+- Separate data and group-count queries do not automatically share a snapshot.
 
-Nếu UI chỉ cần “Tải thêm”, query `LIMIT size+1` và tính `hasNext` từ row dư, nhưng **không tăng `PageRequest` size vô tội vạ khiến OFFSET đổi**.
+If the UI only needs "Load more," request `LIMIT size + 1` and compute `hasNext` from the extra row, without letting `PageRequest` size grow unboundedly or pretending `OFFSET` stays consistent across live ingestion.
 
-Với xuất báo cáo cần kết quả cố định, chọn `reportVersion`/snapshot materialization thay vì trông chờ offset/keyset qua một dataset đang ingestion liên tục.
+For exports needing fixed results, choose `reportVersion`/snapshot materialization rather than expecting offset/keyset pagination across a continuously ingesting dataset.
 
-## 26. Analytics không dùng để xác nhận thanh toán
+## 26. Analytics Must Not Be Used to Confirm Payments
 
-Đặt một tình huống:
+Consider this scenario:
 
 ~~~text
-T0    Order chưa PAID.
-T1    Payment callback xác nhận thanh toán, Order chuyển PAID.
-T2    Analytics ingestion chưa nhận mutation mới.
-T3    Checkout service dùng analyticsQuery để kiểm tra Order.
-T4    Analytics báo chưa PAID -> dịch vụ quyết định sai.
+T0    Order is not PAID yet.
+T1    Payment callback confirms payment, Order transitions to PAID.
+T2    Analytics ingestion has not received the new mutation yet.
+T3    Checkout service calls analyticsQuery to inspect Order.
+T4    Analytics reports not PAID -> service makes the wrong decision.
 ~~~
 
-Không dùng Analytics như nguồn duy nhất cho:
+Never use Analytics as the sole source for:
 
-- Kiểm tra trạng thái thanh toán vừa cập nhật.
-- Phê duyệt hạn mức, trừ tồn kho, xác minh quota.
-- Kiểm tra thu hồi quyền, khóa tài khoản hoặc xóa token.
-- Đọc để thực hiện compare-and-swap.
-- Ghi transaction trên operational entities.
-- Cấp ID/sequence cần nguyên tử theo key.
-- Xử lý command yêu cầu read-your-writes mạnh và latency thấp.
+- Checking recently updated payment state.
+- Approving credit limits, deducting inventory, or verifying quotas.
+- Checking permission revocations, account locks, or deleted tokens.
+- Reading state for compare-and-swap writes.
+- Writing transactions on operational entities.
+- Allocating key-scoped atomic IDs/sequences.
+- Handling commands requiring strong read-your-own-writes and low latency.
 
-Các luồng này thường cần **KV active read, Repository/Template, CAS, hoặc transaction** với invariants rõ.
+Those flows require **active KV reads, Repository/Template, CAS, or transactions** with explicit invariants.
 
-Analytics có thể phục vụ **báo cáo lịch sử thanh toán**, xu hướng theo nhóm, phát hiện bất thường ở mức dashboard sau khi data pipeline hội tụ—không thay cơ chế thanh toán hay sổ cái.
+Analytics works well for **historical payment reports**, cohort trends, and dashboard anomaly detection once the pipeline converges—never as a substitute for payment state checks or ledgers.
 
-## 27. Ingestion lag: một chỉ số phải đo, không đoán
+## 27. Ingestion Lag: A Metric to Measure, Not Guess
 
-Một báo cáo có thể chậm vì:
+A report may lag or slow down because:
 
-- Analytics input chưa tiếp nhận hết mutation.
-- Query server xử lý nhóm/join lớn.
-- Network hoặc payload của result rows.
-- Concurrency của nhiều báo cáo.
-- Không đủ CPU/RAM/disk hoặc temporary space.
-- Link disconnected, lỗi RBAC hoặc tiến trình ingest bị gián đoạn.
+- Analytics ingestion has not caught up with source mutations.
+- Query nodes are computing large groups or JOINs.
+- Network transfer or large result payloads slow delivery.
+- Multiple concurrent reports compete for resources.
+- CPU, RAM, or temp-disk space is exhausted.
+- A link disconnected, RBAC broke, or ingestion stalled.
 
-Để tìm nguyên nhân, theo dõi riêng:
+To pinpoint causes, monitor separately:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Ingestion backlog/pending mutations | Analytics shadow còn chậm so với nguồn bao nhiêu |
-| Lag quan sát qua sample revision/timestamp | Bản phân tích có mới đến mức nào |
-| Analytics query p50/p95/p99 | Độ trễ truy vấn ở client |
-| Execution time của `AnalyticsMetaData` | Thời gian server xử lý do Analytics báo |
-| Query errors/warnings/timeouts | Độ tin cậy của kết quả |
-| Processed objects/rows output | Query có quét quá nhiều không |
-| CPU, memory, disk temp | Nút thắt resource |
-| Active request count/concurrency | Có quá nhiều query nặng chạy song song không |
-| Tenant query volume | Có user/report gây tải bất thường không |
-| Data freshness SLA breaches | Bao nhiêu report vượt mức lag cho phép |
+| Ingestion backlog / pending mutations | How far the Analytics shadow lags behind source |
+| Observed lag via sample revision/timestamp | Effective data freshness |
+| Analytics query p50/p95/p99 | Client-observed query latency |
+| `AnalyticsMetaData` execution time | Server-reported execution duration |
+| Query errors/warnings/timeouts | Result reliability |
+| Processed objects / output rows | Whether queries scan too much data |
+| CPU, memory, temp disk | Resource bottlenecks |
+| Active request count / concurrency | Too many heavy queries running simultaneously |
+| Per-tenant query volume | Specific users/reports causing spikes |
+| Data freshness SLA breaches | How often reports exceed allowed lag |
 
-Couchbase Server có API/trang giám sát ingestion status. Khi deploy Analytics Service, cần quan sát cả ingestion và query runtime chứ không chỉ latency HTTP.
+Couchbase Server provides APIs and UI views for ingestion status. When deploying the Analytics Service, monitor both ingestion and query runtime—not merely HTTP latency.
 
-## 28. Timeout và giới hạn concurrency
+## 28. Timeouts and Concurrency Limits
 
-Vì Analytics query có thể chạy lâu, đặt ngân sách tài nguyên rõ:
+Because Analytics queries can run long, set explicit resource budgets:
 
-1. Giới hạn số báo cáo được chạy song song theo tenant/user.
-2. Cấu hình timeout SDK/server phù hợp loại query.
-3. Không sử dụng một timeout duy nhất cho KV get nhỏ và phân tích nhiều triệu documents.
-4. Khi query dài, ưu tiên **job bất đồng bộ** hơn giữ HTTP connection vô hạn.
-5. Tránh retry vô hạn nếu Analytics node đang quá tải.
-6. Dùng `clientContextId` để truy dấu/đối chiếu query.
-7. Không chạy DDL hoặc thay đổi Analytics links từ request nghiệp vụ.
-8. Thiết lập RBAC tách quyền query và quyền quản trị.
-9. Có cơ chế cancellation/cleanup khi người dùng hủy report.
-10. Với trường hợp kết quả lớn, stream hoặc batch thay vì gom toàn bộ heap.
+1. Limit concurrent reports per tenant/user.
+2. Configure SDK/server timeouts tailored to analytical workloads.
+3. Never share a single timeout budget between tiny KV gets and multi-million-document analytics.
+4. For long queries, prefer **asynchronous jobs** over holding HTTP connections open indefinitely.
+5. Avoid aggressive retries when Analytics nodes are already overloaded.
+6. Set `clientContextId` for tracing and correlation.
+7. Never run DDL or alter Analytics links inside business requests.
+8. Enforce RBAC separating query privileges from DDL/link admin privileges.
+9. Provide cancellation/cleanup when users abort reports.
+10. For large outputs, stream or batch instead of loading everything onto the heap.
 
-### Một ví dụ đặt client context ID
+### Example: Setting a Client Context ID
 
 ~~~java
 import java.util.UUID;
@@ -908,11 +908,11 @@ AnalyticsResult result = cluster.analyticsQuery(
                 .clientContextId("channel-report-" + UUID.randomUUID()));
 ~~~
 
-Đừng đưa số tài khoản, mật khẩu hoặc PII vào ID giám sát; dùng mã định danh ngẫu nhiên/correlation ID đã được chuẩn hóa.
+Never put account numbers, passwords, or PII into monitoring IDs; use normalized random identifiers or correlation IDs.
 
-## 29. Priority và readonly không phải giải pháp thần kỳ
+## 29. `priority` and `readonly` Are Not Silver Bullets
 
-SDK có lựa chọn:
+The SDK offers:
 
 ~~~java
 var options = analyticsOptions()
@@ -920,40 +920,40 @@ var options = analyticsOptions()
         .priority(false);
 ~~~
 
-- `readonly(true)` cho phép đánh dấu câu query không thay đổi dữ liệu; phù hợp báo cáo đọc và giúp retry policy của SDK an toàn hơn trong một số trường hợp.
-- `priority(true)` có thể yêu cầu ưu tiên dispatch của Analytics Service; không tự tăng CPU/RAM của cluster.
-- Đặt mọi query là high priority có thể làm mất ý nghĩa ưu tiên và tăng tranh chấp.
-- Không dùng `readonly(true)` để thay thế **RBAC** và kiểm tra câu query; vẫn cần quyền phù hợp và code review.
-- Tùy chọn `raw(...)` là escape hatch của SDK; chỉ dùng khi biết tham số Server hỗ trợ và đã kiểm thử phiên bản.
+- `readonly(true)` marks the query as non-mutating, fitting read reports and enabling safer SDK retry handling in certain situations.
+- `priority(true)` requests dispatch priority from the Analytics Service; it does not magically add CPU or RAM to the cluster.
+- Marking every query high-priority defeats prioritization and worsens contention.
+- Never treat `readonly(true)` as a substitute for **RBAC** and query validation; proper permissions and code review remain essential.
+- `raw(...)` is an SDK escape hatch; use it only when you know the Server supports that parameter and have tested the pinned version.
 
-Một query đọc dài cần throttling/admission control chứ không chỉ set priority.
+Heavy analytical queries need throttling and admission control, not just priority flags.
 
-## 30. Tại sao không dùng Analytics cho tất cả report?
+## 30. Why Not Use Analytics for Every Report?
 
-SQL++ Query Service vẫn có thể phù hợp khi:
+The SQL++ Query Service may still be the better fit when:
 
-- Dữ liệu ít, query chọn lọc cao nhờ GSI.
-- API cần đồng bộ gần hơn với một mutation vừa hoàn tất.
-- Số lượng row thấp và SLA nghiêm ngặt.
-- Report chỉ đọc vài document theo key/predicate đơn giản.
-- Cluster chưa triển khai Analytics Service hoặc chi phí vận hành chưa xứng đáng.
-- Query ít dùng và chi phí duy trì Analytics dataset/index cao hơn lợi ích.
+- Data volume is small and queries are highly selective via GSI.
+- APIs need tighter synchronization with a just-completed mutation.
+- Row counts are low and SLAs are strict.
+- Reports read just a few documents by key or simple predicates.
+- The cluster has no Analytics Service deployed or operational cost outweighs benefit.
+- Queries run rarely while maintaining Analytics datasets/indexes costs more than it saves.
 
-Ngược lại, Analytics phù hợp hơn khi có:
+Conversely, Analytics fits better when you have:
 
-- JOIN lớn và nhiều nguồn.
-- Tổng hợp lịch sử nhiều tháng/năm.
-- Ad hoc phân tích, bảng quản trị với nhiều chiều/nhóm.
-- Dữ liệu operational không muốn bị cạnh tranh Query Service trong giờ cao điểm.
-- Khả năng chấp nhận gần thời gian thực thay vì quyết định tức thời.
-- Đội vận hành có thể cấp tài nguyên Analytics và theo dõi ingestion riêng.
+- Large JOINs across multiple sources.
+- Multi-month or multi-year historical aggregations.
+- Ad hoc analytics and multi-dimensional executive tables.
+- Operational workloads you want shielded from peak-hour Query Service contention.
+- Tolerance for near-real-time freshness instead of instant transactional state.
+- Operations capacity to provision Analytics resources and monitor ingestion.
 
-**Tăng số lượng document chưa đủ để kết luận.** Phải so hiệu năng, index, chi phí vận hành, correctness và freshness trên workload đại diện.
+**Growing document count alone proves nothing.** Compare performance, indexes, operational overhead, correctness, and freshness on representative workloads.
 
-## 31. Chiến lược kiến trúc: tách command, query và analytics
+## 31. Architectural Strategy: Separating Commands, Queries, and Analytics
 
 ~~~text
-Client command (thanh toán / đặt hàng)
+Client command (payment / order placement)
          |
     Application service
          |
@@ -970,7 +970,7 @@ Client command (thanh toán / đặt hàng)
     Dashboard / Export job
 ~~~
 
-Ví dụ domain ports:
+Example domain ports:
 
 ~~~java
 public interface OrderCommandPort {
@@ -985,20 +985,20 @@ public interface SalesAnalyticsPort {
 }
 ~~~
 
-SDK adapter chỉ triển khai phần phân tích. Controller/command service không trực tiếp gọi `analyticsQuery(...)` để kiểm tra điều kiện thay đổi entity.
+The SDK adapter implements only the analytical side. Controllers and command services never call `analyticsQuery(...)` to guard entity state transitions.
 
-Ưu điểm:
+Benefits:
 
-- Hợp đồng consistency rõ cho từng use case.
-- Tách timeout và giới hạn concurrency.
-- Có thể chuyển đổi Analytics backend độc lập với entity CRUD.
-- Dễ mock `SalesAnalyticsPort` trong unit test.
-- Integration tests tập trung vào Analytics ingestion/query.
-- Không truyền raw `Cluster`/`AnalyticsResult` khắp domain.
+- Explicit consistency contracts per use case.
+- Separate timeout and concurrency budgets.
+- Ability to swap the Analytics backend independently of entity CRUD.
+- Easy mocking of `SalesAnalyticsPort` in unit tests.
+- Integration tests focused cleanly on Analytics ingestion and queries.
+- No raw `Cluster`/`AnalyticsResult` leaking across the domain.
 
-## 32. Spring-managed Cluster và vòng đời
+## 32. Spring-Managed `Cluster` and Lifecycle
 
-Một adapter Spring dùng chung `Cluster`:
+A Spring adapter sharing `Cluster`:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -1013,264 +1013,264 @@ public final class CouchbaseSalesAnalyticsAdapter {
         this.cluster = cluster;
     }
 
-    // Có thể gọi cluster.analyticsQuery(...) tại đây.
+    // cluster.analyticsQuery(...) can be called here.
 }
 ~~~
 
-Quy tắc:
+Rules:
 
-- `Cluster` do Spring Boot/Spring Data hoặc custom configuration tập trung quản lý.
-- Không `Cluster.connect(...)` cho từng report.
-- Không gọi `cluster.disconnect()` trong adapter; Spring sở hữu lifecycle.
-- Spring-managed Cluster có thể phục vụ KV, SQL++ và Analytics qua các API tương ứng nếu deployment hỗ trợ.
-- Cùng Cluster không đồng nghĩa mọi thao tác cùng consistency hay cùng snapshot.
-- Nếu có nhiều clusters, định tuyến qua bean `@Qualifier` và hợp đồng dữ liệu rõ.
-- Không tự giả định Analytics có trên mọi edition/môi trường chỉ vì KV/Repository kết nối thành công.
+- `Cluster` is centrally managed by Spring Boot/Spring Data or custom configuration.
+- Never call `Cluster.connect(...)` per report.
+- Never call `cluster.disconnect()` in the adapter; Spring owns the lifecycle.
+- A Spring-managed `Cluster` can serve KV, SQL++, and Analytics through their respective APIs if the deployment supports them.
+- Sharing `Cluster` does not mean every operation shares the same consistency or snapshot.
+- With multiple clusters, route explicitly via `@Qualifier` beans and clear data contracts.
+- Never assume Analytics exists in every edition or environment just because KV/Repository connected.
 
-## 33. Multi-tenancy, RBAC và dữ liệu nhạy cảm
+## 33. Multi-Tenancy, RBAC, and Sensitive Data
 
-Analytics datasets có thể tập trung dữ liệu của nhiều tenant và nhiều năm lịch sử. Một câu query aggregation có thể **làm lộ số liệu** ngay cả khi không trả từng document.
+Analytics datasets can centralize data across many tenants and years of history. Even an aggregation query can **leak sensitive figures** without returning individual documents.
 
-Các nguyên tắc:
+Principles:
 
-1. Tenant lấy từ principal/context đã xác thực.
-2. Lọc `tenantId` trong mọi dataset tham gia JOIN.
-3. Không cho user tự chọn dataset/link/schema/field ngoài allowlist.
-4. Giới hạn những metric và dimensions được công khai.
-5. Query theo đúng RBAC Analytics service và dataset; tách quyền **query** khỏi quyền **quản trị DDL/links**.
-6. Giảm thiểu PII được sao chép vào Analytics nếu không cần thiết.
-7. Quản lý lifecycle/xóa dữ liệu đáp ứng chính sách retention và quyền yêu cầu xóa.
-8. Không tin tên report “total” đồng nghĩa được phép trả tổng toàn hệ thống.
-9. Bảo vệ tài liệu export chứa dữ liệu nhạy cảm, có TTL và quyền download.
-10. Không đưa SQL++ params hoặc toàn bộ result rows vào logs/traces.
+1. Extract the tenant from the authenticated principal/context.
+2. Filter `tenantId` on every dataset participating in a JOIN.
+3. Never let users choose datasets, links, schemas, or fields outside an allowlist.
+4. Restrict which metrics and dimensions are exposed publicly.
+5. Query using dedicated Analytics RBAC privileges, separating **query** roles from **DDL/link admin** roles.
+6. Minimize PII replicated into Analytics when unnecessary.
+7. Manage data lifecycle and deletion to satisfy retention policies and erasure requests.
+8. Never assume a report named "total" is allowed to return cross-tenant system totals.
+9. Protect exported files containing sensitive data with TTLs and download authorization.
+10. Never dump raw SQL++ parameters or full result rows into logs or traces.
 
-**Quan trọng:** SQL++ named parameters giảm rủi ro query injection cho **giá trị**, nhưng **không thay thế authorization**.
+**Important:** SQL++ named parameters mitigate query injection on **values**, but they **do not replace authorization**.
 
-## 34. Schema evolution, TTL và dữ liệu thiếu
+## 34. Schema Evolution, TTL, and Missing Data
 
-Dữ liệu Analytics là bản phản chiếu được duy trì từ nguồn, nhưng:
+Analytics data mirrors the operational source, yet:
 
-- Một field có thể đổi tên do migration Spring Data `@Field`.
-- JSON docs cũ có thể thiếu `channel` hoặc `totalCents`.
-- TTL/xóa document nguồn được phản ánh theo ingestion, có thể chậm.
-- Dataset filter có thể chỉ ingest một tập con nguồn.
-- Link disconnected có thể khiến dữ liệu phân tích không mới.
-- DDL/index/reindex có thể làm báo cáo tạm thời gián đoạn.
-- Một version của report có thể dùng schema khác version sau.
+- A field may have been renamed via Spring Data `@Field` migrations.
+- Legacy JSON documents may lack `channel` or `totalCents`.
+- Source TTL/deletes propagate via ingestion and may lag.
+- Dataset filters may ingest only a subset of source documents.
+- Disconnected links leave analytical data stale.
+- DDL/index/reindexing changes can temporarily disrupt reports.
+- One report version may follow a different schema than the next.
 
-Ví dụ nếu entity dùng `@Field("total_cents")`, Analytics query phải tham chiếu **field JSON thực tế** `o.total_cents` chứ không tự áp dụng converter của Spring Data cho property `totalCents`.
+For example, if an entity uses `@Field("total_cents")`, the Analytics query must reference the **actual JSON field** `o.total_cents` rather than expecting Spring Data converters to remap `totalCents`.
 
-Không dùng DTO kết quả Analytics để `repository.save(...)` làm partial entity. Nếu cần cập nhật entity, đọc đường KV/Repository hiện hành và giữ CAS/`@Version` đúng.
+Never pass Analytics DTOs to `repository.save(...)` as partial entities. When an entity needs updating, read through the live KV/Repository path with proper CAS/`@Version`.
 
-## 35. Kiểm thử tích hợp: mapping và ingestion
+## 35. Integration Testing: Mapping and Ingestion
 
-Test cần chạy trên môi trường có **Analytics Service thật**, không chỉ mock `Cluster`.
+Tests should run against an environment with a **real Analytics Service**, not merely a mocked `Cluster`.
 
 ### A. Setup
 
-1. Tạo bucket/scope/collection nguồn test ở môi trường cô lập.
-2. Seed 10 orders với tenant/status/channel khác nhau.
-3. Map hoặc enable Analytics collection cho source.
-4. Connect ingestion link.
-5. Chờ initial ingestion đủ để test.
-6. Chạy `analyticsQuery("SELECT COUNT(*) ...")` và xác minh các row.
-7. Đừng test bằng cách ngủ cố định 100 ms rồi khẳng định ingestion hoàn tất; dùng polling có deadline hoặc consistency phù hợp.
+1. Create an isolated test bucket/scope/collection.
+2. Seed 10 orders spanning different tenants, statuses, and channels.
+3. Map or enable the Analytics collection for the source.
+4. Connect the ingestion link.
+5. Wait for initial ingestion sufficient for testing.
+6. Run `analyticsQuery("SELECT COUNT(*) ...")` and verify rows.
+7. Never sleep a fixed 100 ms assuming ingestion finished; poll with a deadline or use appropriate consistency.
 
 ### B. Freshness
 
 ~~~text
-Given Analytics đã ingest 10 orders
-When  KV insert order thứ 11
-And   gọi Analytics NOT_BOUNDED
-Then  kết quả có thể chưa phản ánh order mới
+Given Analytics has ingested 10 orders
+When  KV inserts the 11th order
+And   Analytics NOT_BOUNDED is called
+Then  the result may not yet reflect the new order
 
-When  Analytics REQUEST_PLUS được thực hiện thành công
-Then  kết quả query được đánh giá theo semantics consistency
-      tại mốc request (không phải snapshot vĩnh viễn)
+When  Analytics REQUEST_PLUS completes successfully
+Then  the query result is evaluated under consistency semantics
+      at request time (not a permanent snapshot)
 ~~~
 
-Không assert `NOT_BOUNDED` **luôn** stale; ingestion có thể rất nhanh. Test nên quan sát khả năng stale và kiểm tra hợp đồng, không ép timing xác suất.
+Do not assert `NOT_BOUNDED` is **always** stale; ingestion can be very fast. Tests should allow for staleness and verify the contract rather than forcing probabilistic timing.
 
-### C. Delete/TTL và schema
+### C. Deletes/TTL and Schema
 
-- Xóa một order; kiểm tra kết quả phân tích cuối cùng phản ánh việc xóa sau ingestion.
-- Nếu TTL được bật, theo dõi thay đổi của count sau khi source hết hạn.
-- Ghi order thiếu `channel`, `totalCents` hoặc sai kiểu; xác minh query không lặng lẽ đếm sai.
-- Thử dữ liệu nhiều currency và các format createdAt khác nhau.
-- Thử dataset filter để biết số row Analytics không nhất thiết bằng toàn source.
+- Delete an order and verify the analytical count eventually reflects the deletion after ingestion.
+- If TTL is enabled, observe count changes after source documents expire.
+- Write orders missing `channel`, `totalCents`, or with wrong types; verify the query does not silently miscount.
+- Test multi-currency data and varied `createdAt` formats.
+- Test dataset filters to confirm Analytics row counts need not equal the entire source collection.
 
-## 36. Kiểm thử đúng số liệu và tính nhất quán
+## 36. Testing Metric Correctness and Consistency
 
-Ví dụ dữ liệu đứng yên:
+Static sample dataset:
 
-| Channel | Số Order PAID | Tổng cents |
+| Channel | PAID Orders | Total Cents |
 | --- | ---: | ---: |
 | WEB | 5 | 5000 |
 | APP | 3 | 3600 |
 | STORE | 1 | 700 |
 
-Kỳ vọng Analytics `GROUP BY channel` trả 3 nhóm, `COUNT(*)` toàn bộ PAID là **9**, `SUM(totalCents)` là **9300**.
+Expected Analytics `GROUP BY channel`: 3 groups, overall `PAID` `COUNT(*)` is **9**, and `SUM(totalCents)` is **9300**.
 
-Test:
+Tests:
 
-1. `GROUP BY` trả đúng 3 groups.
-2. `WHERE tenantId` không tính tenant khác.
-3. `HAVING COUNT(*) >= 3` chỉ giữ WEB/APP.
-4. `COUNT(*)` sau UNNEST không được nhầm với số Order.
-5. Tổng tiền không trộn currency/sai kiểu.
-6. Query `totalGroups` phải đếm nhóm, không count source documents.
-7. Thứ tự kết quả có `ORDER BY` và khóa phụ phù hợp.
-8. Query khác nhau trong lúc mutation có thể trả số khác; không gắn nhãn “snapshot” sai.
-9. Một report version đã chốt phải giữ nhất quán qua mọi trang/bảng bằng cơ chế ngoài Analytics query.
+1. `GROUP BY` returns 3 groups.
+2. `WHERE tenantId` excludes other tenants.
+3. `HAVING COUNT(*) >= 3` keeps only WEB and APP.
+4. `COUNT(*)` after `UNNEST` is not confused with Order count.
+5. Revenue totals never mix currencies or invalid types.
+6. `totalGroups` queries count groups, not source documents.
+7. Ordering uses `ORDER BY` with an appropriate tie-breaker.
+8. Queries executed during mutations may return differing numbers; do not mislabel them as a "snapshot."
+9. A finalized report version remains identical across all pages/tables via a mechanism outside raw Analytics queries.
 
-## 37. Kiểm thử tải, lỗi và vận hành
+## 37. Testing Load, Failures, and Operations
 
-Các ca cần có:
+Essential test cases:
 
-- Analytics Service không được deploy → SDK query lỗi rõ, API báo dependency unavailable hoặc cơ chế fallback **đã thiết kế**, không tự chạy query nặng trên Query Service.
-- Ingestion link disconnected → report báo trạng thái dữ liệu cũ/lag; không coi giá trị cũ là chính xác tức thời.
-- Analytics query timeout → map lỗi, không trả report rỗng hợp lệ.
-- Thiếu RBAC Analytics → từ chối; không tự fallback sang credential quyền cao.
-- Query có JOIN lớn / nhiều group → đo CPU/RAM/temp disk.
-- Truy vấn `NOT_BOUNDED` vs `REQUEST_PLUS` → đo latency và mức dữ liệu hội tụ.
-- Reactive streaming triệu row → kiểm tra memory, backpressure và cancellation.
-- Giới hạn số query đồng thời theo user/tenant.
-- Query với tên field/data source sai → parsing/planning error rõ.
-- Cleanup test data không xóa nhầm production.
+- Analytics Service not deployed → SDK query fails clearly; API reports dependency unavailable or executes a **designed** fallback rather than dumping heavy queries onto the Query Service.
+- Ingestion link disconnected → report flags stale/lagging data instead of presenting old numbers as live truth.
+- Analytics query timeout → mapped cleanly to an error, never returned as a valid empty report.
+- Missing Analytics RBAC → rejected cleanly without falling back to privileged credentials.
+- Queries with large JOINs / many groups → measure CPU, RAM, and temp disk.
+- `NOT_BOUNDED` vs. `REQUEST_PLUS` → measure latency and data convergence.
+- Reactive streaming of millions of rows → check memory, backpressure, and cancellation.
+- Per-user/tenant concurrent query limits.
+- Wrong field or dataset names → clear planning/parsing errors.
+- Test cleanup never touches production data.
 
-### Benchmark tối thiểu
+### Minimal Benchmark
 
-So cùng workload với `Cluster.query(...)` (Query Service) và `Cluster.analyticsQuery(...)` sau khi Analytics đã ingest:
+Compare identical workloads on `Cluster.query(...)` (Query Service) vs. `Cluster.analyticsQuery(...)` once Analytics has ingested:
 
-| Tiêu chí | Cần đo |
+| Criterion | What to Measure |
 | --- | --- |
-| p50/p95 latency | Trải nghiệm thực tế |
-| Total execution time | Metadata engine |
-| Số documents/rows xử lý | Khối lượng công việc |
-| CPU/RAM/temp disk | Chi phí máy chủ |
-| Index/ingestion cost | Công việc duy trì dữ liệu |
-| Freshness lag | Sai lệch so với nguồn khi mutation |
-| Data correctness | Nhóm/tổng/kiểu số đúng |
-| Concurrency | Ảnh hưởng lên OLTP |
-| Network/payload | Tải client và kết quả |
-| Operational effort | Cấu hình link, RBAC, backup/restore và deploy |
+| p50/p95 latency | Actual user experience |
+| Total execution time | Engine metadata |
+| Documents/rows processed | Actual workload size |
+| CPU/RAM/temp disk | Server cost |
+| Index/ingestion cost | Data maintenance overhead |
+| Freshness lag | Divergence from source under writes |
+| Data correctness | Accurate groups, sums, numeric types |
+| Concurrency | Impact on OLTP traffic |
+| Network/payload | Client and result transfer load |
+| Operational effort | Link config, RBAC, backup/restore, deployment |
 
-Không kết luận Analytics “nhanh hơn Query” cho mọi câu SQL++: một truy vấn chọn lọc 10 documents có GSI tốt có thể rất nhanh ở Query Service.
+Never conclude Analytics is "faster than Query" for every SQL++ query: a selective lookup returning 10 documents with a well-designed GSI can be very fast on the Query Service.
 
-## 38. Những hiểu nhầm cần tránh
+## 38. Misconceptions to Avoid
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Analytics chỉ là `Cluster.query` với tên mới” | Là engine, dataset và SDK API khác |
-| “Có @Document là tự có Analytics dataset” | Phải map/create/connect Analytics collection |
-| “Analytics luôn thấy mutation mới nhất” | Ingestion có thể lag |
-| “`REQUEST_PLUS` làm mọi request cùng snapshot” | Giới hạn cho một query theo semantics Server |
-| “Dùng Analytics để xác minh thanh toán” | Không phù hợp nếu nghiệp vụ đòi trạng thái hiện hành |
-| “SQL++ Query statement nào cũng chạy nguyên trong Analytics” | Có khác biệt cú pháp/khả năng và metadata |
-| “Analytics GROUP BY 20 nhóm chỉ đọc 20 documents” | Phải xử lý nguồn phù hợp để tính group |
-| “Kết quả Analytics là entity Order” | Thường là row tổng hợp/DTO |
-| “Dùng `getLong` luôn an toàn cho SUM tiền” | Cần kiểm tra schema, range, currency |
-| “Reactive sẽ giảm chi phí query server” | Chỉ thay mô hình client/streaming |
-| “Cùng Cluster = cùng transaction” | Transaction context và phạm vi riêng |
-| “Đã có report total, không cần bảo mật tenant” | Aggregate có thể rò rỉ số liệu |
-| “DDL dataset có thể chạy mỗi request” | Phải quản trị qua deployment/migration |
-| “Bật REQUEST_PLUS không thêm latency” | Có thể chờ ingestion, timeout |
-| “Báo cáo cuối tháng tự bất biến” | Cần report snapshot/version và chính sách restatement |
+| "Analytics is just `Cluster.query` with another name" | Different engine, datasets, and SDK API |
+| "Having `@Document` gives you an Analytics dataset" | Must map/create/connect the Analytics collection |
+| "Analytics always sees the latest mutation" | Ingestion can lag |
+| "`REQUEST_PLUS` gives all requests one snapshot" | Scoped to a single query per Server semantics |
+| "Use Analytics to verify payment status" | Unsuitable when business logic needs current state |
+| "Every Query SQL++ statement runs unchanged in Analytics" | Syntax, capabilities, and metadata differ |
+| "Analytics `GROUP BY` 20 groups reads only 20 documents" | Must process relevant source records to form groups |
+| "Analytics results are `Order` entities" | Usually aggregated rows / DTOs |
+| "`getLong` is always safe for money `SUM`" | Verify schema, range, and currency |
+| "Reactive reduces server-side query cost" | Only changes client execution and streaming |
+| "Same `Cluster` = same transaction" | Separate transaction contexts and scope |
+| "Report only returns totals, so tenant security is optional" | Aggregates can leak sensitive metrics |
+| "Dataset DDL can run per request" | Must be managed via deployment/migrations |
+| "Enabling `REQUEST_PLUS` adds zero latency" | Can wait for ingestion or time out |
+| "Month-end reports are immutable automatically" | Require report snapshots/versioning and restatement policy |
 
-## 39. Ma trận lựa chọn cho ứng dụng Spring Data Couchbase
+## 39. Selection Matrix for Spring Data Couchbase Applications
 
-| Nhu cầu | Đường truy cập ưu tiên | Lý do |
+| Need | Preferred Access Path | Reason |
 | --- | --- | --- |
-| Đọc một Customer bằng ID | Repository/Template/KV | Tìm theo key, dữ liệu hiện hành |
-| Cập nhật Order theo CAS | Repository `@Version` hoặc SDK conditional KV | Cần optimistic locking |
-| Kiểm tra quota/tồn kho | CAS/transaction/conditional model | Invariant không phụ thuộc stale analysis |
-| Lấy 20 Order mới nhất của tenant | SQL++ Query/GSI | Query chọn lọc, giới hạn thấp |
-| Search tên sản phẩm tiếng Việt | Search Service/FTS | Analyzer, relevance, highlight |
-| Báo cáo doanh thu 12 tháng | Analytics ứng viên tốt | Aggregation lớn, tách tải OLTP |
-| JOIN Order + Customer hàng triệu row | Analytics ứng viên tốt | MPP/analytical JOIN |
-| Dashboard tổng hợp mỗi 5 phút | Analytics/materialized aggregate | Chấp nhận lag có `asOf` |
-| Đếm số đơn PAID chính xác tức thì trước quyết định | Nguồn vận hành/Query/KV theo invariant | Không dựa vào ingest lag |
-| Xuất báo cáo đóng sổ | Analytics + snapshot/version workflow | Giữ một phiên bản báo cáo cố định |
-| Analytics Service không có trong môi trường | Query Service hoặc pipeline khác sau benchmark | Không tự giả định có CBAS |
-| Báo cáo realtime nhiều nguồn bên ngoài | Kiểm tra Capella Analytics/giải pháp khác | Có thể cần SDK và kiến trúc riêng |
+| Read one `Customer` by ID | Repository / Template / KV | Key lookup, live state |
+| Update `Order` with CAS | Repository `@Version` or conditional SDK KV | Requires optimistic locking |
+| Enforce quota or inventory | CAS / transaction / conditional model | Invariants cannot rely on stale analytics |
+| Fetch 20 newest Orders for a tenant | SQL++ Query / GSI | Selective query, low limit |
+| Search Vietnamese product names | Search Service / FTS | Analyzers, relevance, highlights |
+| 12-month revenue report | Strong Analytics candidate | Heavy aggregation, offloads OLTP |
+| Multi-million-row Order + Customer JOIN | Strong Analytics candidate | MPP / analytical JOIN |
+| Summary dashboard refreshed every 5 minutes | Analytics / materialized aggregate | Tolerates lag with `asOf` |
+| Exact live `PAID` order count before a decision | Operational source / Query / KV per invariant | Cannot tolerate ingestion lag |
+| Closed-period financial export | Analytics + snapshot/version workflow | Preserves an immutable report version |
+| Analytics Service absent in environment | Query Service or another pipeline after benchmarking | Never assume CBAS is always present |
+| Real-time multi-source external analytics | Check Capella Analytics / other solutions | May require dedicated SDK and architecture |
 
-## 40. Bài tập thực hành
+## 40. Hands-On Exercise
 
-**A. Dựng nguồn và Analytics dataset**
+**A. Set Up Source Data and Analytics Dataset**
 
-1. Tạo `shop.sales.orders` trong môi trường phát triển.
-2. Seed ít nhất 30 Order với các tenant/channel/status.
-3. Bật Analytics Service trên deployment phù hợp.
-4. Map Analytics collection từ Data Service và connect link.
-5. Dùng Analytics Workbench chạy `SELECT COUNT(*)` trên dataset.
-6. Ghi lại thời gian initial ingest và thông tin status.
+1. Create `shop.sales.orders` in a development environment.
+2. Seed at least 30 Orders across multiple tenants, channels, and statuses.
+3. Enable the Analytics Service on an appropriate deployment.
+4. Map the Analytics collection from the Data Service and connect the link.
+5. Run `SELECT COUNT(*)` in the Analytics Workbench on the dataset.
+6. Record initial ingestion duration and link status.
 
-**B. Viết Spring SDK adapter**
+**B. Write a Spring SDK Adapter**
 
-1. Inject Spring-managed `Cluster`.
-2. Dùng `cluster.analyticsQuery(...)` với named parameters.
-3. Trả `List<ChannelRevenue>` hoặc `Flux<ChannelRevenue>`.
-4. Đặt `readonly(true)` và clientContextId phù hợp.
-5. Chỉ trả dữ liệu tenant từ context xác thực.
-6. Đọc metadata execution time và warnings.
-7. Không đóng Cluster trong method.
-8. Không map row GROUP BY thành entity `Order`.
+1. Inject the Spring-managed `Cluster`.
+2. Call `cluster.analyticsQuery(...)` with named parameters.
+3. Return `List<ChannelRevenue>` or `Flux<ChannelRevenue>`.
+4. Set `readonly(true)` and an appropriate `clientContextId`.
+5. Filter strictly by the tenant from the authenticated context.
+6. Inspect metadata execution time and warnings.
+7. Never close `Cluster` inside the method.
+8. Never map `GROUP BY` rows into `Order` entities.
 
-**C. So sánh với Query Service**
+**C. Compare with the Query Service**
 
-1. Viết query tương đương bằng `Cluster.query(...)` với index GSI phù hợp.
-2. Đo latency, CPU và result correctness.
-3. Chèn thêm Order PAID rồi gọi cả hai query ngay.
-4. Thử `NOT_BOUNDED`/`REQUEST_PLUS` ở đúng API từng service.
-5. Ghi nhận ingestion lag khác gì GSI index lag.
-6. Phân tích khi nào Query Service phù hợp hơn Analytics.
+1. Write an equivalent query using `Cluster.query(...)` backed by a suitable GSI index.
+2. Measure latency, CPU, and result correctness.
+3. Insert another `PAID` Order and call both queries immediately.
+4. Test `NOT_BOUNDED` vs. `REQUEST_PLUS` on each service's respective API.
+5. Document how ingestion lag differs from GSI index lag.
+6. Analyze when the Query Service is preferable to Analytics.
 
-**D. Mở rộng**
+**D. Extension**
 
-1. Map `shop.crm.customers` vào Analytics.
-2. JOIN Order với Customer, nhóm theo `segment`.
-3. Thử schema thiếu field, nhiều currency và UNNEST item lines.
-4. Chạy query analytical nhiều row bằng Reactive SDK và stream có kiểm soát.
-5. Mô phỏng link disconnected, timeout và RBAC error.
-6. Đề xuất `reportVersion`/`asOf` và chiến lược snapshot cho báo cáo đã đóng sổ.
+1. Map `shop.crm.customers` into Analytics.
+2. JOIN Orders with Customers and group by `segment`.
+3. Test missing fields, mixed currencies, and `UNNEST` on line items.
+4. Run a multi-row analytical query via the Reactive SDK with bounded streaming.
+5. Simulate link disconnection, timeouts, and RBAC errors.
+6. Propose a `reportVersion`/`asOf` and snapshot strategy for closed-period reports.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. OLTP và OLAP khác nhau ở mục tiêu, độ trễ và độ mới thế nào?
-2. `Cluster.query` và `Cluster.analyticsQuery` đi qua dịch vụ nào?
-3. Analytics collection/shadow copy có phải cùng document KV active không?
-4. Có `@Collection` của Spring Data thì Analytics tự ingest không?
-5. Vì sao “near real-time” chưa phải “latest state”?
-6. `AnalyticsScanConsistency.REQUEST_PLUS` giúp gì, và giới hạn của nó là gì?
-7. Vì sao data query và count query Analytics không tự cùng snapshot?
-8. `rowsAsObject()` ánh xạ alias SQL++ vào DTO thế nào?
-9. `GROUP BY` trả một row cho mỗi document hay mỗi nhóm?
-10. Vì sao một `JOIN`/`UNNEST` có thể làm tổng doanh thu sai?
-11. Reactive `Flux` thay đổi điều gì ở client, có làm query MPP ít công việc hơn không?
-12. Khi nào dùng Query Service với GSI lại tốt hơn Analytics?
-13. Một báo cáo theo tenant có thể rò rỉ gì dù chỉ trả tổng?
-14. Vì sao không dùng Analytics để quyết định trừ tồn kho?
-15. Nếu môi trường dùng Capella Analytics độc lập, vì sao cần xem lại SDK?
-16. Làm thế nào kiểm chứng ingestion link đang bắt kịp?
-17. Cần thiết kế gì để báo cáo tháng đã đóng sổ không thay đổi giữa các lần đọc?
-18. Khi nào nên dùng Analytics như một SDK adapter riêng sau domain port?
+1. How do OLTP and OLAP differ in goals, latency, and freshness?
+2. Which services handle `Cluster.query` vs. `Cluster.analyticsQuery`?
+3. Is an Analytics collection/shadow copy the same as an active KV document?
+4. Does Spring Data's `@Collection` trigger Analytics ingestion automatically?
+5. Why is "near real-time" not the same as "latest state"?
+6. What does `AnalyticsScanConsistency.REQUEST_PLUS` do, and what are its limits?
+7. Why do an Analytics data query and count query not automatically share a snapshot?
+8. How does `rowsAsObject()` map SQL++ aliases into a DTO?
+9. Does `GROUP BY` return one row per document or one row per group?
+10. Why can a `JOIN` or `UNNEST` distort revenue sums?
+11. What does reactive `Flux` change on the client, and does it reduce server-side MPP work?
+12. When is the Query Service with GSI better than Analytics?
+13. What can a per-tenant report leak even if it returns only totals?
+14. Why must Analytics never drive inventory-deduction decisions?
+15. If an environment uses standalone Capella Analytics, why must you re-check the SDK?
+16. How do you verify that an ingestion link is catching up?
+17. What design keeps a closed monthly report unchanged across subsequent reads?
+18. When should Analytics be wrapped in a dedicated SDK adapter behind a domain port?
 
-## 41. Tài liệu chính thức và lưu ý theo phiên bản
+## 41. Official Documentation and Version Notes
 
-- [Couchbase Java SDK — Analytics](https://docs.couchbase.com/java-sdk/current/howtos/analytics-using-sdk.html): `Cluster.analyticsQuery`, named parameters, `AnalyticsResult`/metadata, consistency, reactive và scoped queries.
-- [Couchbase Server — Analytics Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/analytics-service.html): MPP architecture, shadow copies và workload analytical.
-- [Couchbase Server — Managing Analytics Collections](https://docs.couchbase.com/server/current/analytics/manage-datasets.html): mapping collections, local/remote links và ingestion.
-- [Couchbase Server — Analytics DDL](https://docs.couchbase.com/server/current/analytics/5_ddl.html): CREATE/ALTER, Analytics scopes/collections, links.
-- [Couchbase Server — SQL++ for Analytics Queries](https://docs.couchbase.com/server/current/analytics/3_query.html): SELECT, GROUP BY, JOIN và cấu trúc SQL++.
-- [Couchbase Server — SQL++ Analytics vs Query](https://docs.couchbase.com/server/current/analytics/6_n1ql.html): bảng khác biệt cú pháp/capabilities.
-- [Couchbase Server — Analytics Query Parameters](https://docs.couchbase.com/server/current/analytics/query-params.html): `scan_consistency`, request settings và query context.
-- [Couchbase Server — Analytics Query Responses](https://docs.couchbase.com/server/current/analytics/query-responses.html): metrics/status/warnings và kết quả.
-- [Couchbase Server — Analytics REST API](https://docs.couchbase.com/server/current/analytics-rest-service/index.html): query, quản trị và monitoring.
-- [Couchbase Server — Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html): vai trò của Query Service và Index Service.
-- [Couchbase Java SDK — SQL++ Query](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `Cluster.query`, GSI và `QueryScanConsistency`.
-- [Couchbase — Analytics SDK Overview](https://docs.couchbase.com/home/analytics-sdk.html): phân biệt operational CBAS và các sản phẩm Analytics/Columnar khác.
-- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html) và [Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): mapping entity/CRUD/SQL++ phục vụ ứng dụng.
+- [Couchbase Java SDK — Analytics](https://docs.couchbase.com/java-sdk/current/howtos/analytics-using-sdk.html): `Cluster.analyticsQuery`, named parameters, `AnalyticsResult`/metadata, consistency, reactive, and scoped queries.
+- [Couchbase Server — Analytics Service](https://docs.couchbase.com/server/current/learn/services-and-indexes/services/analytics-service.html): MPP architecture, shadow copies, and analytical workloads.
+- [Couchbase Server — Managing Analytics Collections](https://docs.couchbase.com/server/current/analytics/manage-datasets.html): mapping collections, local/remote links, and ingestion.
+- [Couchbase Server — Analytics DDL](https://docs.couchbase.com/server/current/analytics/5_ddl.html): CREATE/ALTER, Analytics scopes/collections, and links.
+- [Couchbase Server — SQL++ for Analytics Queries](https://docs.couchbase.com/server/current/analytics/3_query.html): SELECT, GROUP BY, JOIN, and SQL++ structure.
+- [Couchbase Server — SQL++ Analytics vs Query](https://docs.couchbase.com/server/current/analytics/6_n1ql.html): syntax and capability differences table.
+- [Couchbase Server — Analytics Query Parameters](https://docs.couchbase.com/server/current/analytics/query-params.html): `scan_consistency`, request settings, and query context.
+- [Couchbase Server — Analytics Query Responses](https://docs.couchbase.com/server/current/analytics/query-responses.html): metrics/status/warnings and results.
+- [Couchbase Server — Analytics REST API](https://docs.couchbase.com/server/current/analytics-rest-service/index.html): querying, administration, and monitoring.
+- [Couchbase Server — Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html): roles of the Query Service and Index Service.
+- [Couchbase Java SDK — SQL++ Query](https://docs.couchbase.com/java-sdk/current/howtos/sqlpp-queries-with-sdk.html): `Cluster.query`, GSI, and `QueryScanConsistency`.
+- [Couchbase — Analytics SDK Overview](https://docs.couchbase.com/home/analytics-sdk.html): distinguishing operational CBAS from other Analytics/Columnar products.
+- [Spring Data Couchbase — Template](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html) and [Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): entity mapping, CRUD, and SQL++ for application access.
 
-**Đối chiếu phiên bản và triển khai:** API Java SDK, quyền Analytics, DDL collection/dataset, đường scoped query, sản phẩm Capella Analytics/Enterprise Analytics và cú pháp SQL++ for Analytics thay đổi theo **Couchbase Server/edition, Capella và SDK versions**. Phải xác minh trên deployment thực tế; không suy rằng chỉ vì Repository chạy được thì Analytics Service đã tồn tại. Phần viết này tập trung vào kiến trúc và ví dụ, không thay thế Content QA hoặc integration tests ở bước sau.
+**Version and deployment cross-check:** Java SDK APIs, Analytics permissions, collection/dataset DDL, scoped query paths, Capella Analytics/Enterprise Analytics offerings, and SQL++ for Analytics syntax vary by **Couchbase Server/edition, Capella, and SDK versions**. Verify against your actual deployment; never assume the Analytics Service exists merely because Repository connects successfully. This writing focuses on architecture and examples, and does not replace Content QA or later-stage integration testing.
 
-> **Ghi nhớ:** **Analytics là đường đọc phân tích gần thời gian thực, không phải đường ghi giao dịch.** Chọn Repository/KV/Query Service khi cần trạng thái hiện hành và invariants; chọn Analytics Service khi cần JOIN/aggregation lớn, chấp nhận ingestion lag có kiểm soát và có tài nguyên vận hành tương ứng. Sử dụng `analyticsQuery`/`AnalyticsResult` đúng API, ánh xạ DTO, chọn `AnalyticsScanConsistency` theo độ mới yêu cầu, và vật hóa phiên bản báo cáo khi cần snapshot bất biến.
+> **Key Takeaway:** **Analytics is a near-real-time analytical read path, not a transactional write path.** Choose Repository/KV/Query Service when you need current state and strict invariants; choose the Analytics Service when you need heavy JOINs/aggregations, can tolerate bounded ingestion lag, and provision matching operational resources. Use `analyticsQuery`/`AnalyticsResult` with proper APIs, map to DTOs, pick `AnalyticsScanConsistency` for required freshness, and materialize report versions when immutable snapshots are required.

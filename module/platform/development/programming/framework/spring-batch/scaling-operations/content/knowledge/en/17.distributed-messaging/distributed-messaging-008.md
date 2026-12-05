@@ -1,95 +1,95 @@
-# Serialization ExecutionContext trong Spring Batch phân tán
+# `ExecutionContext` Serialization in Distributed Spring Batch
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `ExecutionContext` của Spring Batch phải được **serialize** để lưu bền vững và **deserialize** khi restart, đặc biệt ở kiến trúc nhiều worker.
-- Phân biệt **serialization của metadata `JobRepository`** với **serialization thông điệp** qua RabbitMQ, Kafka hoặc các message channel khác.
-- Nhận diện các giá trị phù hợp cho `ExecutionContext`: String, số, boolean, định danh snapshot, khoảng dữ liệu, offset hoặc đường dẫn manifest; tránh object đồ thị lớn và kiểu khó tương thích.
-- Mô tả vai trò của `ExecutionContextSerializer`, `DefaultExecutionContextSerializer` và các lựa chọn JSON ở dòng Spring Batch 5.x.
-- Thiết kế contract state ổn định qua restart và rolling deployment, có kiểm thử đọc dữ liệu từ phiên bản cũ.
-- Áp dụng các yêu cầu về bảo mật deserialization, giới hạn kích thước metadata, idempotency và xử lý khi một worker commit xong nhưng phản hồi bị mất.
-- Kiểm tra sự tương thích giữa manager, worker, schema `JobRepository`, transaction manager và broker trước khi scale-out workload lớn.
+- Explain why Spring Batch's `ExecutionContext` must be **serialized** for durable persistence and **deserialized** on restart, especially in multi-worker architectures.
+- Distinguish **`JobRepository` metadata serialization** from **message serialization** over RabbitMQ, Kafka, or other message channels.
+- Identify suitable values for `ExecutionContext`: Strings, numbers, booleans, snapshot identifiers, data ranges, offsets, or manifest paths; avoid large object graphs and fragile types.
+- Describe the role of `ExecutionContextSerializer`, `DefaultExecutionContextSerializer`, and JSON options in the Spring Batch 5.x line.
+- Design a state contract stable across restarts and rolling deployments, verified by reading data written by older versions.
+- Apply deserialization security requirements, metadata size limits, idempotency, and handling when a worker commits yet its reply is lost.
+- Verify compatibility across manager, workers, `JobRepository` schema, transaction managers, and the broker before scaling out large workloads.
 
-## 1. Đặt vấn đề: checkpoint phải sống lâu hơn JVM
+## 1. Problem Statement: Checkpoints Must Outlive the JVM
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, job dữ liệu lớn có thể chạy bằng local partitioning, remote partitioning hoặc remote chunking. Những mô hình này tận dụng nhiều thread hoặc nhiều process để tăng thông lượng, nhưng cũng làm tăng xác suất gặp các tình huống:
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, large data jobs may run with local partitioning, remote partitioning, or remote chunking. These models leverage multiple threads or processes to boost throughput, yet also raise the odds of encountering scenarios such as:
 
-- Worker chết sau khi đã commit một số chunk.
-- Manager khởi động lại trong lúc một số partition đang xử lý.
-- Worker mới ở phiên bản ứng dụng khác cần đọc lại metadata do phiên bản cũ ghi.
-- Database chứa metadata được chuyển server hoặc khôi phục từ backup.
-- Message giữa manager và worker bị timeout, giao lại hoặc đến sau khi worker cũ đã hoàn thành.
+- A worker crashes after committing several chunks.
+- The manager restarts while several partitions are still processing.
+- A new worker running a different application version needs to read metadata written by an older version.
+- The metadata database is migrated to another server or restored from backup.
+- Messages between manager and workers time out, redeliver, or arrive after the old worker already finished.
 
-Nếu `ExecutionContext` chỉ tồn tại trong RAM, worker thay thế không biết nó được giao khoảng dữ liệu nào hoặc reader đã đọc đến đâu. Spring Batch có khả năng lưu state trong `JobRepository`; để đưa map state từ object Java vào lưu trữ, framework cần **serialization**.
+If `ExecutionContext` lived only in RAM, a replacement worker would not know which data range it was assigned or how far the reader had progressed. Spring Batch persists state inside `JobRepository`; to convert an in-memory Java map into durable storage, the framework needs **serialization**.
 
 ~~~mermaid
 flowchart LR
-    P["Partitioner / Reader / Writer"] --> C["ExecutionContext trong JVM"]
+    P["Partitioner / Reader / Writer"] --> C["ExecutionContext in JVM"]
     C --> S["ExecutionContextSerializer"]
-    S --> R["JobRepository: metadata bền vững"]
-    R --> D["Deserializer khi restart"]
-    D --> N["Worker StepExecution mới"]
+    S --> R["JobRepository: durable metadata"]
+    R --> D["Deserializer on restart"]
+    D --> N["New Worker StepExecution"]
     N --> P
 ~~~
 
-**Thông điệp chính:** serialization là một mắt xích của khả năng restart, **không phải** cơ chế tạo exactly-once, không tự bảo đảm phân vùng đúng và cũng không phải lời giải cho giao tiếp phân tán.
+**Core message:** serialization is one link in restartability—it is **not** an exactly-once mechanism, does not guarantee proper partitioning on its own, and does not solve distributed communication.
 
-### Khái niệm nền tảng
+### Foundational Concepts
 
-| Thuật ngữ | Ý nghĩa trong bài |
+| Term | Meaning in This Lesson |
 | --- | --- |
-| `ExecutionContext` | Bản đồ key–value dùng lưu state gắn với một `JobExecution` hoặc `StepExecution` |
-| **Serialization** | Chuyển state thành biểu diễn có thể lưu/truyền theo một định dạng xác định |
-| **Deserialization** | Khôi phục các giá trị từ biểu diễn đã lưu |
-| **Codec/serializer** | Thành phần quyết định encoding, kiểu dữ liệu và cách tái tạo object |
-| **Checkpoint** | State đủ để tiếp tục phần việc sau một điểm commit hợp lệ |
-| **Wire format** | Định dạng thông điệp thực sự đi qua broker hoặc kết nối mạng |
-| **Compatibility** | Khả năng phiên bản mới đọc và hiểu state cũ với cùng ngữ nghĩa |
+| `ExecutionContext` | Key–value map storing state tied to a `JobExecution` or `StepExecution` |
+| **Serialization** | Converting state into a representation suitable for storage/transmission in a defined format |
+| **Deserialization** | Restoring values from a persisted representation |
+| **Codec/serializer** | Component governing encoding, data types, and object reconstruction |
+| **Checkpoint** | State sufficient to resume work after a valid commit point |
+| **Wire format** | Actual message format crossing a broker or network connection |
+| **Compatibility** | Ability of a newer version to read and interpret older state with the same semantics |
 
-Không phải mọi object Java đều có thể hoặc nên đưa vào `ExecutionContext`. Việc gọi `put("key", object)` thành công trong RAM chưa chứng minh object đó có thể được lưu và đọc lại bởi serializer được cấu hình.
+Not every Java object can or should go into `ExecutionContext`. Calling `put("key", object)` successfully in RAM does not prove the configured serializer can persist and restore that object.
 
-## 2. Có hai lớp serialization khác nhau
+## 2. There Are Two Separate Serialization Layers
 
-Điểm dễ nhầm nhất ở hệ thống phân tán là tưởng rằng `ExecutionContextSerializer` chính là message serializer của broker.
+The easiest mistake in distributed systems is assuming `ExecutionContextSerializer` is the broker's message serializer.
 
 ~~~mermaid
 flowchart TD
-    M["Manager JVM"] --> P["Partitioner tạo StepExecutionContext"]
-    P --> A["Lớp A: serialize metadata cho JobRepository"]
+    M["Manager JVM"] --> P["Partitioner creates StepExecutionContext"]
+    P --> A["Layer A: serialize metadata for JobRepository"]
     A --> JR["BATCH_STEP_EXECUTION_CONTEXT"]
-    M --> B["Lớp B: serialize request/reply cho broker"]
+    M --> B["Layer B: serialize request/reply for broker"]
     B --> Q["RabbitMQ / Kafka / Middleware"]
     Q --> W["Remote Worker JVM"]
-    W --> F["Tra metadata StepExecution theo protocol"]
+    W --> F["Look up StepExecution metadata per protocol"]
     F --> JR
     W --> A
 ~~~
 
-**Lớp A – metadata serialization:** `JobRepository` chuyển nội dung `ExecutionContext` thành định dạng lưu bền vững. Khi `JobExplorer`, repository hoặc worker đọc lại, nội dung phải được deserialize bằng cấu hình tương thích.
+**Layer A – metadata serialization:** `JobRepository` converts `ExecutionContext` contents into a durable storage format. When `JobExplorer`, the repository, or a worker reads it back, contents must deserialize under a compatible configuration.
 
-**Lớp B – message serialization:** Spring Integration, broker adapter hoặc application serializer chuyển **request/reply message** sang bytes. Định dạng này phụ thuộc transport và giao thức. Với một cách triển khai remote partitioning, request chỉ mang các định danh như `jobExecutionId`, `stepExecutionId` và tên step, sau đó worker lấy `ExecutionContext` từ shared repository. Nghĩa là **toàn bộ `ExecutionContext` không nhất thiết xuất hiện trong broker payload**.
+**Layer B – message serialization:** Spring Integration, broker adapters, or application serializers convert **request/reply messages** to bytes. This format depends on the transport and protocol. In a common remote partitioning setup, the request carries only identifiers such as `jobExecutionId`, `stepExecutionId`, and step name, and the worker fetches `ExecutionContext` from the shared repository. That means **the full `ExecutionContext` does not necessarily appear inside the broker payload**.
 
-| Câu hỏi | Metadata codec | Broker/message codec |
+| Question | Metadata Codec | Broker/Message Codec |
 | --- | --- | --- |
-| Dữ liệu chính | Map checkpoint, partition state | Work request, result, header và correlation |
-| Được lưu ở đâu? | `JobRepository`, thường JDBC DB | Queue/log/topic hoặc buffer của transport |
-| Ai đọc? | Repository, explorer, worker dùng metadata | Consumer/message handler của manager và worker |
-| Khi lỗi tương thích | Không mở được checkpoint, restart thất bại | Không nhận/parse được message, retry hoặc DLQ |
-| Tác động của version | Thay cấu trúc state đã lưu từ trước | Thay schema request/reply trong rolling deploy |
-| Cách bảo vệ | Codec nhất quán, state nhỏ, thử restart | Schema/version contract, consumer compatibility, retry, idempotency |
+| Primary data | Checkpoint maps, partition state | Work requests, results, headers, and correlation |
+| Where is it stored? | `JobRepository`, typically a JDBC DB | Queue/log/topic or transport buffers |
+| Who reads it? | Repository, explorer, metadata-reading workers | Manager and worker consumers/message handlers |
+| Compatibility failure | Cannot open checkpoints, restarts fail | Cannot receive/parse messages, retries or DLQ |
+| Impact of version change | Alters structure of previously stored state | Alters request/reply schema during rolling deploys |
+| Safeguards | Consistent codec, small state, restart testing | Schema/version contracts, consumer compatibility, retries, idempotency |
 
-**Quy tắc:** trước khi thay codec, phải biết mình đang thay **lớp nào**. Thay message converter của broker không tự chuyển đổi metadata đã ghi trong bảng `BATCH_STEP_EXECUTION_CONTEXT`; đổi serializer metadata cũng không tự đổi wire format của các message cũ còn trong queue.
+**Rule:** before changing a codec, know **which layer** you are changing. Swapping the broker's message converter does not convert metadata already written in `BATCH_STEP_EXECUTION_CONTEXT`; changing the metadata serializer does not change the wire format of older messages still queued in the broker.
 
-## 3. ExecutionContext nào được lưu?
+## 3. Which `ExecutionContext` Gets Persisted?
 
-Spring Batch quản lý ít nhất hai phạm vi:
+Spring Batch manages at least two scopes:
 
-- **`JobExecutionContext`** gắn với `JobExecution`, phù hợp với state cấp job và dữ liệu trao đổi qua các bước có thứ tự rõ.
-- **`StepExecutionContext`** gắn với từng `StepExecution`, phù hợp với input key của partition và checkpoint reader/writer.
+- **`JobExecutionContext`** tied to `JobExecution`, suited for job-level state and data passed across clearly ordered steps.
+- **`StepExecutionContext`** tied to each `StepExecution`, suited for partition input keys and reader/writer checkpoints.
 
-Trong partitioning, mỗi worker partition có `StepExecution` riêng, do đó có context riêng. Tên key như `startId` hoặc `inputKey` có thể giống nhau giữa các partition, nhưng giá trị khác nhau theo miền công việc.
+In partitioning, every worker partition has its own `StepExecution`, and therefore its own context. Key names such as `startId` or `inputKey` may be identical across partitions, while their values differ per work slice.
 
 ~~~text
 JobInstance: importOrders(snapshotId=orders-2026-11-25)
@@ -100,49 +100,49 @@ JobInstance: importOrders(snapshotId=orders-2026-11-25)
     workerStep:partition0000
       StepExecutionContext:
         inputKey = orders/2026-11-25/shard-0000
-        workerReader.read.count = checkpoint của partition 0
+        workerReader.read.count = checkpoint for partition 0
 
     workerStep:partition0001
       StepExecutionContext:
         inputKey = orders/2026-11-25/shard-0001
-        workerReader.read.count = checkpoint của partition 1
+        workerReader.read.count = checkpoint for partition 1
 ~~~
 
-Khi worker commit chunk, các component có `ItemStream` có thể cập nhật `StepExecutionContext` theo lifecycle `open/update/close`, và repository lưu state ở thời điểm được framework quản lý. `JobExecutionContext` không mặc định được persist theo **mỗi chunk** như state của step.
+When a worker commits a chunk, components implementing `ItemStream` update `StepExecutionContext` through the `open/update/close` lifecycle, and the repository persists state at framework-managed boundaries. `JobExecutionContext` is not persisted **every chunk** by default the way step state is.
 
-| State | Nơi nên đặt | Vì sao |
+| State | Where to Store | Why |
 | --- | --- | --- |
-| `snapshotId` / business date chung | Identifying `JobParameters` hoặc manifest được tham chiếu | Xác định công việc logic để restart đúng instance |
-| `inputKey`, `startId`, `endExclusive` | Worker `StepExecutionContext` | Mỗi partition có assignment riêng |
-| Offset/cursor của reader | State `ItemStream` trong worker context | Gắn với tiến độ từng partition |
-| ID file/manifest group | Worker `StepExecutionContext` | Chỉ giữ tham chiếu nhỏ, tái lập được |
-| Hàng triệu record đã xử lý | Business DB hoặc object storage | Không dùng metadata context để chứa payload |
-| Event đã phát sang broker | Outbox/ledger/reconciliation | Context không thay thế delivery semantics |
+| `snapshotId` / shared business date | Identifying `JobParameters` or referenced manifest | Identifies logical work to restart the right instance |
+| `inputKey`, `startId`, `endExclusive` | Worker `StepExecutionContext` | Each partition has its own assignment |
+| Reader offset/cursor | `ItemStream` state in worker context | Tied to per-partition progress |
+| File ID / manifest group | Worker `StepExecutionContext` | Keeps only small, reproducible references |
+| Millions of processed records | Business DB or object storage | Never use metadata context as a data payload store |
+| Events published to broker | Outbox/ledger/reconciliation | Context does not replace delivery semantics |
 
-`ExecutionContext` không phải một channel shared-memory để các worker gửi tín hiệu realtime cho nhau. Nó cũng không phải distributed lock hay nơi lưu danh sách toàn bộ object đang xử lý.
+`ExecutionContext` is not a shared-memory channel for workers to send real-time signals to one another. Neither is it a distributed lock nor a dumping ground for lists of every object in flight.
 
-## 4. Định dạng và serializer trong Spring Batch 5.x
+## 4. Formats and Serializers in Spring Batch 5.x
 
-Spring Batch cung cấp giao diện `ExecutionContextSerializer` dùng cho metadata repository. Ở dòng **Spring Batch 5.x**, các implementation thường được biết đến gồm:
+Spring Batch provides the `ExecutionContextSerializer` interface for metadata repositories. In **Spring Batch 5.x**, well-known implementations include:
 
-- `DefaultExecutionContextSerializer`: serializer mặc định dựa vào cơ chế Java serialization và biểu diễn lưu trữ phù hợp cho metadata. Các giá trị custom cần tương thích với Java serialization và môi trường đọc lại.
-- `Jackson2ExecutionContextStringSerializer`: một lựa chọn dùng Jackson JSON, với cấu hình kiểu dữ liệu được phép deserialize. Cần kiểm tra dependency, trusted classes và API chính xác của release đang dùng.
+- `DefaultExecutionContextSerializer`: default serializer based on Java serialization and a repository-appropriate storage representation. Custom values must remain compatible with Java serialization and the reading environment.
+- `Jackson2ExecutionContextStringSerializer`: a Jackson JSON option with configurable allowed classes for deserialization. Verify exact dependencies, trusted classes, and APIs for your release.
 
-**Điều phải kiểm tra trước khi cấu hình:** phiên bản Spring Batch, Spring Boot auto-configuration, serializer mặc định thực tế, repository factory, explorer factory, schema JDBC và dữ liệu đã tồn tại. Không giả định tất cả release có cùng implementation/default hoặc tự động sử dụng một `@Bean ExecutionContextSerializer` nếu repository đã được auto-configure theo cách khác.
+**What to verify before configuring:** Spring Batch version, Spring Boot auto-configuration, actual active default serializer, repository factory, explorer factory, JDBC schema, and pre-existing stored data. Never assume every release shares identical defaults or automatically picks up an `@Bean ExecutionContextSerializer` if the repository is already auto-configured differently.
 
-### Phân biệt representation trong DB
+### DB Representation Distinction
 
-Schema JDBC metadata phổ biến có các bảng:
+The standard JDBC metadata schema includes:
 
-- `BATCH_JOB_EXECUTION_CONTEXT` cho context cấp job execution.
-- `BATCH_STEP_EXECUTION_CONTEXT` cho context cấp step execution.
+- `BATCH_JOB_EXECUTION_CONTEXT` for job-execution-level context.
+- `BATCH_STEP_EXECUTION_CONTEXT` for step-execution-level context.
 
-Trong các schema Spring Batch thông dụng, có cột `SHORT_CONTEXT` và `SERIALIZED_CONTEXT` để lưu biểu diễn context. `SHORT_CONTEXT` có thể chỉ chứa phần rút gọn, còn nội dung đầy đủ có thể ở cột lớn tương ứng; cách chọn, độ dài cột và encoding phụ thuộc serializer/schema/DB cụ thể.
+In typical Spring Batch schemas, columns `SHORT_CONTEXT` and `SERIALIZED_CONTEXT` store context representations. `SHORT_CONTEXT` may contain only a truncated summary while full contents live in the large column; selection rules, column lengths, and encodings depend on the specific serializer/schema/DB.
 
-Không suy luận `SHORT_CONTEXT` là JSON ứng dụng có thể parse ổn định. Khi cần làm việc với state, ưu tiên `JobExplorer` hoặc API repository và serializer tương ứng.
+Never assume `SHORT_CONTEXT` is stable application JSON you can parse directly. To inspect or work with state, prefer `JobExplorer` or repository APIs and the matching serializer.
 
 ~~~sql
--- Cú pháp tham số :jobExecutionId tùy SQL client.
+-- Parameter syntax :jobExecutionId depends on your SQL client.
 SELECT s.STEP_EXECUTION_ID,
        s.STEP_NAME,
        s.STATUS,
@@ -155,11 +155,11 @@ WHERE s.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY s.STEP_NAME;
 ~~~
 
-Truy vấn này giúp quan sát partition nào có metadata, **không** phải giao diện được hỗ trợ để sửa checkpoint. Không cập nhật trực tiếp chuỗi đã serialize trong DB để “tua cursor”, vì còn encoding, kiểu dữ liệu, transaction và tính nhất quán của `StepExecution`.
+This query helps inspect which partitions hold metadata—it is **not** a supported interface for editing checkpoints. Never directly mutate serialized strings in the DB to "rewind a cursor," because encoding, types, transactions, and `StepExecution` consistency are involved.
 
-## 5. Thí nghiệm Java: serialize rồi deserialize một context nhỏ
+## 5. Java Experiment: Serializing and Deserializing a Small Context
 
-Ví dụ sau dùng `DefaultExecutionContextSerializer` của Spring Batch 5.x, đặt các giá trị đơn giản có kiểu rõ ràng, sau đó thực hiện round-trip **trong bộ nhớ**. Mục đích là minh họa hợp đồng serialization, không thay thế job thật.
+The example below uses Spring Batch 5.x's `DefaultExecutionContextSerializer`, puts simple explicitly typed values, and runs an **in-memory** round-trip. Its goal is illustrating the serialization contract, not replacing a real job.
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -207,40 +207,40 @@ public final class ExecutionContextRoundTrip {
 }
 ~~~
 
-Với những input ở trên, chương trình kỳ vọng có thông báo `Round-trip OK` và input key được khôi phục chính xác. **Kích thước byte phải đo thực tế** theo serializer/phiên bản đang dùng; không gán một giá trị kích thước cố định.
+With those inputs, the program should print `Round-trip OK` and restore `inputKey` accurately. **Byte size must be measured empirically** for your active serializer/version; never hardcode a fixed size expectation.
 
-Đây là phép thử **đọc–ghi cùng codec trong một lần chạy**. Nó **chưa** kiểm tra tương thích khi:
+This tests **read–write with the same codec in one run**. It does **not** test compatibility when:
 
-- Phiên bản ứng dụng ghi state khác phiên bản đang đọc.
-- Tên package/class của object custom đã thay đổi.
-- Serializer chuyển từ Java serialization sang JSON.
-- Trusted types hoặc dependency Jackson khác nhau.
-- DB metadata đã tồn tại từ release trước.
+- The app version that wrote the state differs from the one reading it.
+- Custom object package/class names changed.
+- The serializer switched from Java serialization to JSON.
+- Trusted types or Jackson dependencies differ.
+- Metadata DB rows already exist from a prior release.
 
-Do đó cần thêm bộ test **golden fixtures**: lưu một vài payload metadata thật từ bản đang chạy, sau đó dùng bản ứng dụng mới deserialize và kiểm tra **kiểu lẫn ngữ nghĩa** của key.
+Hence you should add **golden fixture** tests: capture real metadata payloads from the currently running release, then deserialize them with the new release and verify both **types and semantics** of every key.
 
-## 6. Các kiểu dữ liệu nên và không nên lưu vào ExecutionContext
+## 6. Types That Should and Should Not Be Stored in `ExecutionContext`
 
-Một rule hữu ích cho batch phân tán là **đưa vào context các định danh bất biến và checkpoint nhỏ, không đưa vào object graph sống**.
+A practical rule for distributed batch is **store immutable identifiers and small checkpoints in context, never live object graphs**.
 
-| Loại giá trị | Ví dụ | Đánh giá |
+| Value Type | Examples | Assessment |
 | --- | --- | --- |
-| String | `inputKey`, `snapshotId`, `fileVersion` | Phù hợp khi ý nghĩa ổn định |
-| Số nguyên/long | `startId`, `endExclusive`, `fileIndex` | Phù hợp, cần giữ type qua round-trip |
-| Boolean | `headerSkipped` | Phù hợp cho state đơn giản, có default rõ |
-| Danh sách ít String | Một số object key của manifest | Có thể dùng, nhưng cân nhắc lưu ID manifest thay vì list |
-| Custom Java record/class | `MyCheckpoint` | Có thể phát sinh phụ thuộc class/package/serializer; nên tránh nếu không cần |
-| `InputStream`, `Connection`, `EntityManager` | Handle tài nguyên đang mở | **Không lưu**; không thể tái sử dụng đúng trên worker/JVM mới |
-| Spring bean, lambda, `TaskExecutor` | Object runtime | **Không lưu**; không có contract restart |
-| Toàn bộ chunk hoặc hàng triệu item | Payload dữ liệu lớn | **Không lưu**; dùng DB/object storage |
-| Access token/password | Secret runtime | **Không lưu**; sử dụng secret manager/identity của worker |
-| Exception graph hoặc HTTP client | Object có nhiều reference | **Không lưu**; log lỗi được kiểm soát riêng |
+| String | `inputKey`, `snapshotId`, `fileVersion` | Ideal when semantics are stable |
+| Integer/Long | `startId`, `endExclusive`, `fileIndex` | Good; verify type preservation across round-trips |
+| Boolean | `headerSkipped` | Good for simple state with explicit defaults |
+| Small list of Strings | A few manifest object keys | Usable, though consider storing a manifest ID instead of a list |
+| Custom Java record/class | `MyCheckpoint` | Creates class/package/serializer coupling; avoid unless necessary |
+| `InputStream`, `Connection`, `EntityManager` | Open resource handles | **Never store**; unusable on a new worker/JVM |
+| Spring bean, lambda, `TaskExecutor` | Runtime objects | **Never store**; no restart contract |
+| Whole chunks or millions of items | Large data payloads | **Never store**; use DB/object storage |
+| Access tokens/passwords | Runtime secrets | **Never store**; use secret managers/worker identity |
+| Exception graphs or HTTP clients | Heavily referenced objects | **Never store**; manage error logs separately |
 
-### Chú ý kiểu số và kiểu thời gian
+### Watch Numeric Types and Timestamps
 
-Một `Long` ở context không giống `Integer`, và một String chứa timestamp không tự mang timezone. Nếu đặt `startId` bằng `putLong` rồi phiên bản mới đọc bằng `getInt`, có thể phát sinh lỗi kiểu hoặc cắt giá trị.
+A `Long` in context is not an `Integer`, and a timestamp String does not carry a timezone automatically. If `startId` is written with `putLong` and a new version reads it with `getInt`, type errors or truncation can occur.
 
-Nên thống nhất contract:
+Standardize the contract:
 
 ~~~java
 ExecutionContext context = new ExecutionContext();
@@ -250,7 +250,7 @@ context.putLong("endExclusive", 6_000_001L);
 context.putInt("stateSchemaVersion", 1);
 ~~~
 
-Ở worker, kiểm tra key tồn tại và đọc bằng đúng kiểu:
+On the worker, verify keys exist and read with exact types:
 
 ~~~java
 String inputKey = context.getString("inputKey");
@@ -263,11 +263,11 @@ if (inputKey == null || inputKey.isBlank()
 }
 ~~~
 
-Với ngày/giờ, dùng format xác định (ISO-8601 và múi giờ thống nhất) hoặc epoch với đơn vị rõ, thay vì serializer phụ thuộc vào object `ZoneId`/`LocalDateTime` và ngầm định timezone của host.
+For dates/times, use explicit formats (ISO-8601 with explicit timezone) or epochs with clear units, rather than relying on serializing `ZoneId`/`LocalDateTime` objects and implicit host timezones.
 
-## 7. Java: partitioner chỉ giao state nhỏ, worker giải quyết nguồn
+## 7. Java: Partitioner Passes Tiny State, Worker Resolves the Source
 
-Trong remote partitioning, manager nên truyền **định danh miền dữ liệu**, không chuyển cả reader hay nội dung hàng triệu item vào context.
+In remote partitioning, the manager should pass **data slice identifiers**, not serialize an entire reader or millions of items into context.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -296,7 +296,7 @@ public final class StablePartitioner implements Partitioner {
         Map<String, ExecutionContext> partitions =
                 new LinkedHashMap<>();
 
-        // Ví dụ 4 shard của manifest đã đóng băng:
+        // Example: 4 shards of a frozen manifest:
         for (int i = 0; i < 4; i++) {
             ExecutionContext context = new ExecutionContext();
             context.putString("snapshotId", snapshotId);
@@ -313,9 +313,9 @@ public final class StablePartitioner implements Partitioner {
 }
 ~~~
 
-Ví dụ dùng bốn shard cố định cho mục đích học tập. Trong production, tên và assignment nên lấy từ **manifest bất biến**, có checksum/version, được quản lý theo `JobInstance`. `gridSize` không trực tiếp đồng nghĩa số worker JVM chạy đồng thời.
+The example uses four fixed shards for learning purposes. In production, names and assignments should come from an **immutable manifest**, checksummed/versioned and managed per `JobInstance`. `gridSize` does not directly equal the number of concurrent worker JVMs.
 
-Worker có thể bind input key qua `@StepScope`:
+Workers can bind `inputKey` using `@StepScope`:
 
 ~~~java
 import javax.sql.DataSource;
@@ -357,24 +357,24 @@ JdbcCursorItemReader<OrderRow> partitionReader(
 }
 ~~~
 
-Đoạn bean nằm trong một class `@Configuration`. Mỗi partition `StepExecution` có reader riêng khi framework quản lý step scope đúng; `.saveState(true)` cho phép reader lưu tiến độ qua `ItemStream`.
+The bean snippet sits inside a `@Configuration` class. Each partition `StepExecution` receives its own reader when step scope is managed properly; `.saveState(true)` lets the reader persist progress via `ItemStream`.
 
-**Điều không đổi khi chuyển từ local sang remote:** worker mới phải được cung cấp đúng input key sau khi metadata deserialize; không truyền `JdbcCursorItemReader`, `Connection`, ThreadLocal transaction hoặc bean singleton từ manager sang worker qua message.
+**What remains invariant from local to remote:** a new worker must receive the exact `inputKey` once metadata deserializes; never pass `JdbcCursorItemReader`, `Connection`, `ThreadLocal` transactions, or singleton beans from manager to worker inside messages.
 
-### Hai đường lấy context trong remote partitioning
+### Two Ways to Obtain Context in Remote Partitioning
 
-Tùy handler/protocol:
+Depending on the handler/protocol:
 
-1. Manager tạo `StepExecution`, lưu context trong repository, message mang **ID/metadata đủ để worker tra cứu**, worker dùng repository lấy state.
-2. Giao thức tùy biến có thể gửi một DTO chứa **assignment được thiết kế riêng**; trường hợp đó còn có message serializer độc lập.
+1. Manager creates `StepExecution`, persists context in the repository, the message carries **ID/metadata sufficient for lookup**, and the worker fetches state from the repository.
+2. A custom protocol sends a DTO containing a **dedicated assignment**; in that case, an independent message serializer is also involved.
 
-Đường thứ nhất thường gặp trong Spring Batch Integration, vì `StepExecutionRequest` có vai trò định danh step execution. Không tự khẳng định mọi transport đều gửi full map context qua broker.
+The first approach is standard in Spring Batch Integration, where `StepExecutionRequest` identifies the step execution. Never assume every transport ships the full context map over the broker.
 
-## 8. Metadata serializer được cấu hình ở đâu?
+## 8. Where Is the Metadata Serializer Configured?
 
-Với JDBC-based batch metadata trong Spring Batch 5.x, serializer là một phần cấu hình của repository DAO/factory. `JobRepositoryFactoryBean` có thể nhận serializer thông qua API cấu hình, và những thành phần **đọc metadata** như `JobExplorerFactoryBean` cũng cần tương thích.
+For JDBC-based batch metadata in Spring Batch 5.x, the serializer is configured on the repository DAO/factory. `JobRepositoryFactoryBean` accepts a serializer through its configuration API, and **metadata-reading components** like `JobExplorerFactoryBean` must match compatibly.
 
-Ví dụ *phác họa cấu hình có chủ đích*, chỉ để nhấn mạnh chỗ cấu hình serializer:
+An *intentional configuration sketch* solely highlighting where the serializer plugs in:
 
 ~~~java
 import javax.sql.DataSource;
@@ -401,33 +401,33 @@ static JobRepository createRepository(
 }
 ~~~
 
-Đây là ví dụ **tạo repository thủ công**, không phải đoạn code được khuyến khích chèn song song với `JobRepository` do Spring Boot đã auto-configure. Trong một ứng dụng thực tế, cần thống nhất **một** cấu hình quản lý repository, explorer, schema, transaction manager và table prefix. Không tạo thêm repository thứ hai vô tình trỏ vào cùng metadata rồi có hành vi khác.
+This demonstrates **manual repository creation**, not code to inject alongside Spring Boot's auto-configured `JobRepository`. In a real application, unify **one** configuration governing repository, explorer, schema, transaction manager, and table prefix. Never accidentally instantiate a second repository pointing at the same metadata with diverging behavior.
 
-Nếu dùng `Jackson2ExecutionContextStringSerializer`, **không** chỉ thay `new DefaultExecutionContextSerializer()` trong production đang có dữ liệu cũ rồi restart lập tức. Hai định dạng có thể không đọc được lẫn nhau; việc chuyển codec đòi hỏi chiến lược migration hoặc bảo đảm đọc được cả state cũ và mới.
+If using `Jackson2ExecutionContextStringSerializer`, **do not** simply replace `new DefaultExecutionContextSerializer()` in production with existing old data and restart immediately. The two formats cannot read each other; switching codecs requires a migration strategy or supporting reading both old and new state.
 
-### Kiểm tra cùng serializer ở mọi thành phần đọc state
+### Verify Matching Serializers Across Every State Reader
 
-| Thành phần | Hành động | Rủi ro nếu mismatch |
+| Component | Action | Risk on Mismatch |
 | --- | --- | --- |
-| Manager `JobRepository` | Lưu context sau phân chia, checkpoint | Ghi định dạng worker không hiểu |
-| Remote worker metadata access | Tra worker `StepExecution` / context | Không deserialize được hoặc sai kiểu |
-| `JobExplorer` / JobOperator | Xem/restart execution | Không đọc lại được context lịch sử |
-| Công cụ vận hành | Tra cứu state | Đọc lỗi hoặc giải thích sai dữ liệu |
-| Database migration process | Backup/chuyển format | Có thể phá khả năng restart nếu bỏ state cũ |
+| Manager `JobRepository` | Persists context after splitting, checkpoints | Writes format workers cannot decode |
+| Remote worker metadata access | Looks up worker `StepExecution` / context | Fails deserialization or misreads types |
+| `JobExplorer` / `JobOperator` | Inspects/restarts executions | Cannot read historical contexts |
+| Operational tooling | Queries state | Read failures or misinterpretation |
+| Database migration process | Backs up/converts format | Can break restartability if old state is dropped |
 
-Không tùy tiện parse `SHORT_CONTEXT` bằng regex/SQL rồi tự “sửa” serialized payload. Trong môi trường có nhiều phiên bản framework cùng chạy, cần test **cross-version, cross-process** trước khi rolling upgrade.
+Never parse `SHORT_CONTEXT` with regex/SQL and hand-edit serialized payloads. In environments running multiple framework versions concurrently, run **cross-version, cross-process** tests before rolling upgrades.
 
-## 9. Versioning: state của hôm qua phải đọc được hôm nay
+## 9. Versioning: Yesterday's State Must Be Readable Today
 
-Một job có thể chạy 8 giờ và thất bại sau khi đã commit 7 giờ dữ liệu. Việc deploy phiên bản mới giữa hai lần chạy làm thay đổi class/package, tên key hoặc default của serializer có thể khiến state hôm qua không khôi phục được.
+A job may run for 8 hours and fail after committing 7 hours of data. Deploying a new version between runs that renames classes/packages, context keys, or serializer defaults can render yesterday's state unreadable.
 
-Có ba cấp tương thích riêng:
+There are three separate compatibility levels:
 
-1. **Codec-level:** bytes cũ có deserialize bằng codec mới không?
-2. **Type-level:** kiểu dữ liệu cũ có còn class, tên field và cách khởi tạo tương ứng không?
-3. **Semantic-level:** một key như `lastProcessedId` hoặc `inputKey` còn có cùng ý nghĩa không?
+1. **Codec-level:** can old bytes be deserialized by the new codec?
+2. **Type-level:** do old data types still have matching classes, field names, and instantiation rules?
+3. **Semantic-level:** does a key like `lastProcessedId` or `inputKey` still carry the same meaning?
 
-Ví dụ, phiên bản 1 lưu:
+For example, version 1 stores:
 
 ~~~text
 inputKey = "orders-2026-11-25/shard-1"
@@ -435,7 +435,7 @@ nextOffset = 1800  (Integer)
 stateSchemaVersion = 1
 ~~~
 
-Phiên bản 2 dự kiến dùng:
+Version 2 plans to use:
 
 ~~~text
 inputKey = "orders-2026-11-25/shard-1"
@@ -443,42 +443,42 @@ lastCommittedOrderId = 875000L  (Long)
 stateSchemaVersion = 2
 ~~~
 
-Hai giá trị `nextOffset` và `lastCommittedOrderId` **không tương đương**: offset có thể thay đổi khi nguồn thêm/xóa record, trong khi ID cần thứ tự/độ duy nhất và quy tắc resume khác. Ngay cả khi cả hai deserialize được, phiên bản mới cũng **không được tự suy luận** chúng là cùng checkpoint.
+`nextOffset` and `lastCommittedOrderId` are **not equivalent**: offsets shift when rows are inserted/deleted in the source, whereas IDs follow distinct ordering/uniqueness and resume rules. Even if both deserialize cleanly, the new version must **never assume** they represent the same checkpoint.
 
-### Chiến lược thay đổi an toàn
+### Safe Evolution Strategies
 
-- **Giữ schema cũ trong khi còn JobInstance cần restart.** Đây thường là lựa chọn ít rủi ro nhất.
-- Khi cần thay đổi, thêm `stateSchemaVersion` hoặc marker tương đương vào **state do ứng dụng sở hữu**, không ghi đè key của framework reader.
-- Hỗ trợ đọc cả key cũ và key mới **khi chuyển đổi ngữ nghĩa được chứng minh đúng**; không tạo fallback ngẫu nhiên làm bỏ sót item.
-- Di chuyển dữ liệu metadata trên **bản sao repository đã backup**, kiểm chứng restore và restart trước khi production.
-- Đảm bảo các serializer/worker phiên bản cũ và mới có **rolling-compatibility window** rõ ràng.
-- Nếu không có phép migration an toàn, để job cũ hoàn tất theo phiên bản cũ hoặc tạo một **reprocess instance mới có chủ đích** cùng writer idempotent và đối soát, không gọi reprocess đó là restart.
+- **Keep the old schema while restartable `JobInstance`s remain.** Usually the lowest-risk option.
+- When changes are needed, include `stateSchemaVersion` or an equivalent marker in **application-owned state**, without overwriting framework reader keys.
+- Support reading both old and new keys **when semantic translation is proven sound**; never invent arbitrary fallbacks that skip items.
+- Migrate metadata on a **backed-up repository copy**, verifying restore and restart before production.
+- Maintain an explicit **rolling-compatibility window** across old and new serializers/workers.
+- When no safe migration exists, let the old job finish on the old version or launch an **explicit new reprocess instance** backed by idempotent writers and reconciliation—do not call that reprocessing a restart.
 
-Thay `run.id` hoặc timestamp identifying để tạo instance mới chỉ tránh phải đọc checkpoint cũ; nó **không** làm dữ liệu đã commit tự biến mất. Đó là một thao tác nghiệp vụ khác, phải có kế hoạch chống duplicate và xử lý side effect.
+Changing `run.id` or an identifying timestamp to mint a new instance merely skips reading the old checkpoint; it **does not** erase already-committed data. That is a distinct business operation requiring duplicate protection and side-effect handling.
 
-## 10. An toàn deserialization và dữ liệu nhạy cảm
+## 10. Deserialization Security and Sensitive Data
 
-Serialization và deserialization thường chạy bằng quyền của ứng dụng. Đặc biệt với Java object serialization hoặc cơ chế JSON đa hình, đọc object có kiểu không đáng tin cậy có thể có rủi ro **code execution, gadget chain, denial-of-service hoặc dựng object sai ngữ nghĩa** nếu data/codec/trusted types không được kiểm soát.
+Serialization and deserialization usually execute with the application's privileges. Especially with Java object serialization or polymorphic JSON mechanisms, decoding untrusted object types risks **code execution, gadget chains, denial-of-service, or semantically corrupted objects** if data/codecs/trusted types go unguarded.
 
-Nguyên tắc:
+Principles:
 
-- `JobRepository` phải được bảo vệ bằng **quyền DB tối thiểu**, xác thực, network policy và backup controls. Không xem metadata là nguồn input công khai không được tin cậy.
-- Ưu tiên **primitive/String/số/ID** thay vì graph của class nghiệp vụ phức tạp; giảm surface của deserialization.
-- Nếu dùng Jackson-based serializer, cấu hình **trusted classes/package tối thiểu** theo đúng API phiên bản; tránh mở rộng trust không có kiểm soát.
-- Không tùy tiện bật kiểu polymorphic deserialization toàn cục với danh sách class không giới hạn để “sửa lỗi class not allowed”.
-- Không deserialize bytes từ broker/HTTP bằng Java object serialization mặc định mà không xác thực/kiểm soát nguồn, schema và class được phép.
-- Giới hạn kích thước context; không đưa hàng triệu item, exception graph, binary payload hoặc token vào state.
-- Không ghi secret (`password`, API token, private key) vào `ExecutionContext`. Metadata có thể được persist và backup lâu hơn execution.
-- Validate `inputKey`/path/URL trước khi dùng: chống path traversal, SQL injection (dùng prepared statement), truy cập URL ngoài allowlist.
-- Thử với object không hợp lệ, payload lớn bất thường và class không được phép; lỗi phải được báo rõ, không fallback sang context rỗng.
+- Protect `JobRepository` with **least-privilege DB permissions**, authentication, network policies, and backup controls. Never treat metadata as untrusted public input.
+- Prefer **primitives/Strings/numbers/IDs** over graphs of complex business classes; shrink the deserialization attack surface.
+- When using Jackson-based serializers, configure **minimal trusted classes/packages** per your version's API; avoid overly broad trust lists.
+- Never blindly enable global polymorphic deserialization with unrestricted classes just to "silence class-not-allowed errors."
+- Never deserialize bytes from a broker/HTTP via default Java object serialization without authenticating/restricting source, schema, and allowed classes.
+- Cap context size; never stuff millions of items, exception graphs, binary payloads, or tokens into state.
+- Never write secrets (`password`, API tokens, private keys) into `ExecutionContext`. Metadata may persist and remain in backups far longer than the execution.
+- Validate `inputKey`/paths/URLs before use: guard against path traversal, SQL injection (use prepared statements), and out-of-allowlist URLs.
+- Test with invalid objects, abnormally large payloads, and disallowed classes; errors must fail loudly rather than falling back to an empty context.
 
-**Phân biệt lỗi do dữ liệu không tương thích với lỗi transient:** một class cũ bị đổi package hoặc một định dạng JSON khác không tự trở nên đúng sau 1.000 lần retry. Cần sửa/migration có chủ đích, không tạo retry storm làm đầy broker và DB.
+**Distinguish incompatible data errors from transient errors:** a renamed package or altered JSON schema will not heal after 1,000 retries. Apply deliberate fixes/migrations rather than triggering a retry storm that floods the broker and DB.
 
-## 11. Transaction, checkpoint và lỗi giữa hai lần commit
+## 11. Transactions, Checkpoints, and Failures Between Two Commits
 
-Ngay cả khi serializer round-trip đúng, trạng thái khôi phục vẫn có thể không đồng nhất với dữ liệu nghiệp vụ nếu metadata và business output không thuộc cùng transaction.
+Even when a serializer round-trips perfectly, recovered state can diverge from business data if metadata and business output live in separate transactions.
 
-Xem chuỗi lỗi:
+Consider this failure sequence:
 
 ~~~mermaid
 sequenceDiagram
@@ -486,21 +486,21 @@ sequenceDiagram
     participant B as Business DB
     participant R as JobRepository
     participant M as Manager
-    W->>B: Ghi item/chunk
-    B-->>W: COMMIT thành công
-    Note over W,R: Worker chết / lỗi metadata trước checkpoint
-    M->>R: Đọc trạng thái cũ
-    R-->>M: Chưa xác nhận chunk đã hoàn tất
-    M->>W: Restart / xử lý lại phần chưa chắc chắn
-    W->>B: Ghi lại business key
-    B-->>W: UPSERT / dedup giữ kết quả đúng
+    W->>B: Write items/chunk
+    B-->>W: COMMIT succeeds
+    Note over W,R: Worker crashes / metadata error before checkpoint
+    M->>R: Read stale status
+    R-->>M: Chunk completion unconfirmed
+    M->>W: Restart / reprocess uncertain slice
+    W->>B: Rewrite business key
+    B-->>W: UPSERT / dedup keeps output accurate
 ~~~
 
-Nếu metadata và business DB có transaction manager khác nhau, không thể giả định một transaction vật lý bao phủ cả hai. Bản thân serializer **không** tạo atomicity giữa hai DB, cũng không tạo transaction phân tán giữa broker và DB.
+When metadata and business DBs use separate transaction managers, never assume a single physical transaction covers both. The serializer itself **creates zero atomicity** across two DBs, nor distributed transactions between broker and DB.
 
-### Ghi lại cho an toàn
+### Writing Safely on Replay
 
-Một ví dụ writer PostgreSQL có business key:
+A PostgreSQL writer example using a business key:
 
 ~~~sql
 CREATE TABLE imported_order (
@@ -521,26 +521,26 @@ SET source_version = EXCLUDED.source_version,
 WHERE imported_order.source_version < EXCLUDED.source_version;
 ~~~
 
-Với quy tắc version ổn định, replay bản cũ không ghi đè bản mới. Nhưng còn phải xét trigger/audit/API side effect. Nếu writer có thao tác `UPDATE total = total + :delta`, việc chạy lại có thể cộng hai lần; cần ledger theo operation key, partial aggregate hoặc cách ghi idempotent khác.
+With a monotonic version rule, replaying an older record never overwrites a newer one. Still, account for triggers, audits, and external API side effects. If the writer runs `UPDATE total = total + :delta`, replaying adds twice; use an operation-key ledger, partial aggregates, or other idempotent write designs.
 
-### Ranh giới StepExecutionContext
+### `StepExecutionContext` Boundaries
 
-`ItemStream` reader nên lưu checkpoint qua lifecycle của Spring Batch, thay vì ứng dụng tự ý gọi `context.put(...)` bất kỳ rồi giả định đã persist. Nếu dùng một `JdbcCursorItemReader`, giữ input bất biến và thứ tự đọc deterministic để state offset được khôi phục đúng.
+`ItemStream` readers should save checkpoints through Spring Batch's lifecycle rather than calling `context.put(...)` arbitrarily and assuming durability. With `JdbcCursorItemReader`, keep input immutable and read ordering deterministic so offset state restores reliably.
 
-Không dùng giá trị trong `ExecutionContext` như “sổ cái đã thanh toán” hoặc nguồn sự thật duy nhất cho side effect ngoài transaction.
+Never use `ExecutionContext` values as a "payments completed ledger" or sole source of truth for out-of-transaction side effects.
 
-## 12. Serialization request/reply khi xử lý phân tán
+## 12. Request/Reply Serialization in Distributed Processing
 
-Trong **remote partitioning**, message thường mô tả một worker `StepExecution` phải chạy. Trong **remote chunking**, request thường mang các item đã đọc ở manager; payload có thể lớn hơn nhiều và cần serialize item, header, correlation hoặc thông tin retry.
+In **remote partitioning**, messages typically describe a worker `StepExecution` to execute. In **remote chunking**, requests carry items read on the manager; payloads can be far larger and must serialize items, headers, correlation, or retry details.
 
-| Mô hình | Nơi đọc input | Nội dung message điển hình | Điều phải kiểm tra |
+| Model | Where Input Is Read | Typical Message Content | What to Verify |
 | --- | --- | --- | --- |
-| Local partitioning | Worker thread cùng JVM | Không cần broker để giao partition | Context/checkpoint trong repository |
-| Remote partitioning | Worker JVM | StepExecution ID/partition request theo protocol | Metadata codec và message converter **riêng** |
-| Remote chunking | Manager | Chunk item gửi qua broker, reply kết quả worker | Item serializer, schema, request/reply, backlog |
-| Tự xây coordinator | Theo thiết kế | DTO inputKey/range hoặc work ID | Tự chịu trách nhiệm version, ack, ownership, restart |
+| Local partitioning | Worker threads in same JVM | No broker needed to dispatch partitions | Context/checkpoint in repository |
+| Remote partitioning | Worker JVM | `StepExecution` ID/partition request per protocol | Metadata codec and message converter **separately** |
+| Remote chunking | Manager | Item chunks sent via broker, worker result replies | Item serializer, schema, request/reply, backlog |
+| Custom coordinator | Per design | DTO with `inputKey`/range or work ID | Self-managed versioning, ACKs, ownership, restarts |
 
-Một message minh họa *mang ý nghĩa* của remote partitioning:
+An illustrative message *representing the intent* of remote partitioning:
 
 ~~~json
 {
@@ -551,139 +551,139 @@ Một message minh họa *mang ý nghĩa* của remote partitioning:
 }
 ~~~
 
-**Đây không phải format JSON mặc định được bảo đảm** của Spring Batch Integration. Cấu trúc thực tế của `StepExecutionRequest` và serializer transport phải theo thư viện đang dùng.
+**This is not a guaranteed default JSON format** of Spring Batch Integration. Actual `StepExecutionRequest` structure and transport serialization follow your active library.
 
-### Mất reply không có nghĩa worker chưa commit
+### Losing a Reply Does Not Mean the Worker Never Committed
 
-1. Manager gửi request K.
-2. Worker K ghi output và commit.
-3. Worker gửi reply, nhưng mạng/broker làm mất acknowledgement hoặc manager chưa xử lý được.
-4. Manager có thể retry/recover K.
-5. Worker mới có thể đọc lại cùng `StepExecutionContext` và thực hiện lại một phần công việc.
+1. Manager sends request K.
+2. Worker K writes output and commits.
+3. Worker sends reply, yet network/broker drops the acknowledgement or manager fails to process it.
+4. Manager may retry/recover K.
+5. A new worker may reread the same `StepExecutionContext` and rerun part of the work.
 
-Mọi thành phần phải phân biệt **message id**, **step execution id**, **partition name** và **business key**. `StepExecutionId` rất hữu ích cho correlation, nhưng nếu restart tạo execution ID mới, nó không được dùng làm khóa idempotency nghiệp vụ duy nhất. Cần dùng khóa ổn định như `(snapshotId, orderId, sourceVersion)`.
+Every component must separate **message ID**, **step execution ID**, **partition name**, and **business key**. `StepExecutionId` is great for correlation, yet if a restart mints a new execution ID, it must never serve as the sole business idempotency key. Use a stable key like `(snapshotId, orderId, sourceVersion)`.
 
-Khi ứng dụng thay codec message mà broker còn message cũ, consumer mới có thể không deserialize được request/reply. Hãy dùng schema version và rollout tương thích, drain/migrate backlog an toàn, tránh xóa message chưa xử lý.
+When swapping message codecs while older messages remain in the broker, new consumers can fail to deserialize old requests/replies. Use schema versioning, compatible rollouts, and safe backlog draining/migration rather than deleting unprocessed messages.
 
-## 13. Tài nguyên và thông lượng: context lớn không vô hại
+## 13. Resources and Throughput: Oversized Contexts Are Not Harmless
 
-Mỗi worker/partition có `StepExecution` và context. Với job 50.000 partition, nếu context chứa object lớn hoặc serializer tạo payload phình to, metadata IO và CPU có thể trở thành bottleneck.
+Every worker/partition has a `StepExecution` and context. In a job with 50,000 partitions, storing big objects or bloated serialized payloads turns metadata I/O and CPU into a bottleneck.
 
-Giả sử mỗi context sau serialize có kích thước trung bình `2 KiB`:
-
-~~~text
-50.000 partitions × 2 KiB ≈ 97,7 MiB serialized context data
-~~~
-
-Nếu mỗi context là `200 KiB`:
+Suppose each serialized context averages `2 KiB`:
 
 ~~~text
-50.000 partitions × 200 KiB ≈ 9,54 GiB serialized context data
+50,000 partitions × 2 KiB ≈ 97.7 MiB serialized context data
 ~~~
 
-Đây là phép tính *dung lượng nội dung*, chưa tính index, hàng/cột DB, transaction log, các bản ghi execution nhiều lần khi restart, replication và backup. Context lớn còn làm tăng thời gian serialize/deserialize và cập nhật checkpoint, ngay cả khi payload không thay đổi nhiều.
+If each context is `200 KiB`:
 
-### Quy tắc sizing thực tế
+~~~text
+50,000 partitions × 200 KiB ≈ 9.54 GiB serialized context data
+~~~
 
-- Ưu tiên lưu **snapshotId / objectKey / manifestVersion** thay vì nhét manifest khổng lồ vào context.
-- Chọn số partition dựa trên thời gian xử lý, skew, worker concurrency và overhead metadata, không chỉ dựa vào `gridSize` cao nhất.
-- Đo serializer latency, `JobRepository` query/update latency, row size và transaction log khi tăng partition.
-- Đo `readCount`, `writeCount`, rollback/retry, duration theo partition và throughput nghiệp vụ hữu ích.
-- Kiểm tra CPU/heap/GC của manager và worker, JDBC pool, DB lock/IO và broker backlog.
-- Nếu metadata DB dùng chung business DB, checkpoint quá dày có thể cạnh tranh tài nguyên với writer.
-- Không tắt `saveState` chỉ để giảm IO nếu job còn yêu cầu resume đúng checkpoint; phải đánh giá chi phí restart.
+That counts only *raw content bytes*, excluding indexes, DB row/column overhead, transaction logs, multiple execution rows across restarts, replication, and backups. Large contexts also slow down serialization/deserialization and checkpoint updates even when payloads barely change.
 
-### Bảng phân tích nhanh
+### Practical Sizing Rules
 
-| Hiện tượng | Giả thuyết | Phép đo xác minh |
+- Store **`snapshotId` / `objectKey` / `manifestVersion`** instead of embedding huge manifests inside context.
+- Pick partition counts from processing duration, skew, worker concurrency, and metadata overhead—not simply maxing out `gridSize`.
+- Measure serializer latency, `JobRepository` query/update latency, row sizes, and transaction logs as partition counts grow.
+- Measure `readCount`, `writeCount`, rollbacks/retries, per-partition duration, and useful business throughput.
+- Monitor manager/worker CPU/heap/GC, JDBC pools, DB locks/I/O, and broker backlogs.
+- If metadata shares the business DB, overly frequent checkpoints compete for resources with writers.
+- Never disable `saveState` just to cut I/O if the job still needs accurate checkpoint resume; weigh restart cost honestly.
+
+### Quick Diagnostic Table
+
+| Symptom | Hypothesis | Verification Metric |
 | --- | --- | --- |
-| Job chạy được lần đầu nhưng restart lỗi | Codec/class/format cũ không đọc được | Deserialization error, golden fixture |
-| Worker mới lỗi khi mở context | Repository khác version hoặc trusted type không hợp lệ | Serializer config của manager/worker |
-| Broker DLQ tăng nhưng DB metadata vẫn đọc được | Message codec/schema không tương thích | Consumer error, payload version |
-| Repository CPU tăng theo số partition | Context lớn, checkpoint dày, metadata writes | Byte size, latency, DB profiling |
-| Worker đọc lại dữ liệu trùng sau crash | Checkpoint/DB commit lệch hoặc input drift | Step state và business key reconciliation |
-| Tăng worker nhưng throughput không tăng | DB/API/broker trở thành bottleneck | Connection wait, lock, in-flight, broker lag |
+| First run succeeds, restart fails | Old codec/class/format unreadable | Deserialization errors, golden fixtures |
+| New worker fails opening context | Repository version mismatch or invalid trusted types | Manager/worker serializer config |
+| Broker DLQ grows while DB metadata stays readable | Incompatible message codec/schema | Consumer errors, payload version |
+| Repository CPU climbs with partition count | Large context, frequent checkpoints, metadata writes | Byte sizes, latency, DB profiling |
+| Worker re-reads duplicates after crash | Checkpoint/DB commit mismatch or input drift | Step state and business key reconciliation |
+| Adding workers yields no throughput gain | DB/API/broker became the bottleneck | Connection waits, locks, in-flight, broker lag |
 
-## 14. Kiểm thử compatibility trước khi rolling deploy
+## 14. Compatibility Testing Before Rolling Deployments
 
-Một bộ test đáng tin cậy cho state phân tán cần kiểm tra cả **round-trip**, **restart** và **cross-version**:
+A trustworthy test suite for distributed state covers **round-trip**, **restart**, and **cross-version** behavior:
 
-1. **Serializer round-trip:** ghi/đọc state chứa String, Long, Integer, Boolean; xác minh cả giá trị và kiểu.
-2. **Empty/default state:** context thiếu key bắt buộc phải fail rõ; không tự đọc toàn bộ nguồn nếu `inputKey` mất.
-3. **Custom type:** nếu thực sự dùng class nghiệp vụ, kiểm tra `Serializable`/trusted package/class compatibility; ưu tiên đổi sang ID typed.
-4. **Metadata fixture cũ:** dùng serializer của bản mới đọc bytes từ DB của bản cũ trên **bản sao dữ liệu**.
-5. **Message fixture cũ:** dùng consumer mới deserialize request/reply đang có trong broker theo contract.
-6. **Rolling upgrade:** manager cũ–worker mới và manager mới–worker cũ trong giai đoạn hỗ trợ, không trộn protocol ngoài chính sách.
-7. **Checkpoint sau commit:** worker commit 120 chunk rồi crash; restart tiếp tục đúng phần và không duplicate.
-8. **DB metadata khác business DB:** mô phỏng lỗi giữa commit dữ liệu và checkpoint, xác minh writer replay-safe.
-9. **Schema/version change:** đổi tên key hoặc type trong staging; kiểm tra bị chặn hoặc migration có test rõ ràng.
-10. **Serializer security:** payload có class không được phép/không hợp lệ phải bị từ chối, không tạo object không tin cậy.
-11. **Size limit:** state có nhiều key hoặc String bất thường; xác minh ngưỡng từ chối và giới hạn column/memory.
-12. **Remote partitioning:** worker JVM mới tra được `StepExecutionContext` sau manager JVM restart.
-13. **Remote chunking:** item codec và reply correlation tương thích; mất ack không gây side effect lặp.
-14. **Reconciliation:** so sánh tập business key, payload/version, output thừa/thiếu sau các tình huống lỗi.
-15. **Backup/restore:** repository metadata khôi phục cùng snapshot business data; worker đọc được checkpoint sau restore.
+1. **Serializer round-trip:** write/read state holding String, Long, Integer, Boolean; verify both values and types.
+2. **Empty/default state:** context missing required keys must fail explicitly; never fall back to reading the entire source if `inputKey` is missing.
+3. **Custom types:** if business classes are genuinely used, verify `Serializable`/trusted package/class compatibility; prefer switching to typed IDs.
+4. **Old metadata fixtures:** use the new release's serializer to decode DB bytes from the old release on a **copied dataset**.
+5. **Old message fixtures:** have new consumers deserialize queued broker requests/replies per contract.
+6. **Rolling upgrade:** old manager–new worker and new manager–old worker within the support window without violating protocol boundaries.
+7. **Post-commit checkpoint:** worker commits 120 chunks then crashes; restart resumes cleanly with zero duplicates.
+8. **Separate metadata and business DBs:** inject failure between data commit and checkpoint; verify replay-safe writer.
+9. **Schema/version changes:** rename keys or change types in staging; verify rejections or tested migrations.
+10. **Serializer security:** payloads containing disallowed/invalid classes must be rejected rather than instantiating untrusted objects.
+11. **Size limits:** contexts with abnormally many keys or oversized Strings; verify rejection thresholds and column/memory limits.
+12. **Remote partitioning:** new worker JVM looks up `StepExecutionContext` after manager JVM restarts.
+13. **Remote chunking:** item codecs and reply correlation stay compatible; lost ACKs cause zero duplicate side effects.
+14. **Reconciliation:** compare business key sets, payloads/versions, and missing/extra outputs after fault runs.
+15. **Backup/restore:** restore metadata repository alongside business data snapshot; verify workers read checkpoints post-restore.
 
-Nên có phép thử với **một partition hoàn thành** và **một partition thất bại**. Khi restart cùng `JobInstance`, partition đã hoàn thành thường được bỏ qua theo policy mặc định, partition lỗi tiếp tục từ context/checkpoint tương ứng. Nếu context bị lỗi deserialize, không được lặng lẽ tạo context rỗng rồi chạy lại từ đầu mà không có chính sách idempotency/reprocess.
+Include tests with **one completed partition** and **one failed partition**. Upon restarting the same `JobInstance`, completed partitions are normally skipped under default policy while failed partitions resume from their context/checkpoint. If a context fails deserialization, never silently fabricate an empty context and rerun from scratch without idempotency/reprocessing policies.
 
-## 15. Runbook khi deserialization lỗi ở production
+## 15. Runbook When Deserialization Fails in Production
 
-Nếu worker mới liên tục báo lỗi mở `ExecutionContext` hoặc broker không giải mã được message, xử lý theo trình tự:
+If new workers repeatedly fail opening `ExecutionContext` or the broker cannot decode messages, proceed step by step:
 
-1. **Xác định lớp lỗi:** metadata repository hay broker message? Kiểm tra stack trace, class của serializer, mã exception, thời điểm thay version.
-2. **Khoanh vùng:** job instance, step/partition, `JobExecutionId`/`StepExecutionId`, worker pod và phiên bản phần mềm.
-3. **Ngừng retry vô hạn:** hạn chế admission/concurrency để tránh retry storm và làm đầy DLQ/DB.
-4. **Bảo toàn bằng chứng:** backup metadata và tham chiếu message có kiểm soát; không sửa trực tiếp serialized column.
-5. **Kiểm tra codec:** cấu hình ghi trước đây, cấu hình đọc hiện tại, Jackson trusted types/classpath hoặc Java class compatibility.
-6. **Đánh giá worker đang hoạt động:** bảo đảm worker cũ không còn ghi cùng business key trước khi tiếp tục hoặc rollback rollout.
-7. **Thử rollback/migration trên bản sao:** chứng minh đọc được checkpoint cũ và output đã commit giữ nguyên.
-8. **Khôi phục có chủ đích:** quay lại phiên bản tương thích hoặc áp dụng migration đã kiểm thử; không tự đổi identifying `JobParameters` để bỏ qua metadata.
-9. **Đối soát nghiệp vụ:** record đã commit, outbox/event, các side effect ở API; không chỉ nhìn trạng thái `COMPLETED`.
-10. **Bổ sung regression test:** lưu fixture lỗi, thêm hợp đồng version và phép thử rolling deploy.
+1. **Identify the failing layer:** repository metadata or broker messages? Inspect stack traces, serializer classes, exception codes, and version rollout timing.
+2. **Isolate scope:** `JobInstance`, step/partition, `JobExecutionId`/`StepExecutionId`, worker pod, and software version.
+3. **Stop infinite retries:** throttle admission/concurrency to prevent retry storms from filling DLQs and DBs.
+4. **Preserve evidence:** back up metadata and capture message references safely; never directly edit serialized DB columns.
+5. **Inspect codecs:** writer configuration used previously, active reader configuration, Jackson trusted types/classpath, or Java class compatibility.
+6. **Check running workers:** ensure older workers are no longer writing the same business keys before proceeding or rolling back.
+7. **Test rollback/migration on a copy:** prove old checkpoints deserialize cleanly and already-committed output stays intact.
+8. **Recover deliberately:** roll back to a compatible version or apply a tested migration; never tweak identifying `JobParameters` just to bypass metadata.
+9. **Business reconciliation:** committed records, outbox/events, and external API side effects—never judge solely by `COMPLETED` status.
+10. **Add regression tests:** save failing fixtures, enforce version contracts, and add rolling-deploy tests.
 
-Không dùng giải pháp kiểu “bắt mọi deserialization exception rồi trả map rỗng”. Nếu reader được phục hồi từ đầu trong khi nghiệp vụ đã ghi một phần, cách đó có thể tạo duplicate hoặc làm hỏng thứ tự cập nhật.
+Never adopt a workaround like "catch all deserialization exceptions and return an empty map." If a reader restarts from the beginning while business writes partially committed, duplicates or out-of-order updates will follow.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercise
 
-Một job remote partitioning chạy qua ba JVM worker, mỗi worker xử lý các shard từ snapshot `orders-2026-11-25`. Manager sử dụng `DefaultExecutionContextSerializer` và lưu trong repository chung. Sau 70 phút:
+A remote partitioning job runs across three worker JVMs, each processing shards from snapshot `orders-2026-11-25`. The manager uses `DefaultExecutionContextSerializer` backed by a shared repository. After 70 minutes:
 
-- `partition0000` đã `COMPLETED`.
-- `partition0001` đã commit 100 chunk, sau đó `FAILED`.
-- `partition0002` đã commit 80 chunk, nhưng worker chết trước khi manager nhận kết quả.
-- Nhóm triển khai phiên bản worker mới. Phiên bản mới đổi class custom `com.acme.batch.CheckpointV1` thành `com.acme.batch.state.CheckpointV2`, đồng thời đổi message converter từ định dạng A sang B.
-- Broker vẫn giữ một số request cũ ở định dạng A.
+- `partition0000` is `COMPLETED`.
+- `partition0001` committed 100 chunks, then `FAILED`.
+- `partition0002` committed 80 chunks, yet the worker died before the manager received the result.
+- The team deploys a new worker version. The new version renames custom class `com.acme.batch.CheckpointV1` to `com.acme.batch.state.CheckpointV2`, and simultaneously switches the broker message converter from format A to format B.
+- The broker still holds several older requests in format A.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao việc đổi tên class checkpoint có thể khiến worker mới không đọc được state từ repository?
-2. Vì sao đổi message converter có thể gây lỗi **khác** với lỗi đọc `ExecutionContext`?
-3. Nếu không thay codec metadata nhưng worker thiếu class cũ, có thể round-trip bằng cùng serializer vẫn thất bại không?
-4. Có nên sửa trực tiếp `SHORT_CONTEXT` hoặc reset context thành rỗng để job chạy tiếp không?
-5. Nếu `partition0002` đã commit nhưng reply mất, dùng `stepExecutionId` mới làm business idempotency key có đủ an toàn không?
-6. Một cách thiết kế state ngay từ đầu để giảm rủi ro là gì?
-7. Cần kiểm thử gì trước khi deploy phiên bản mới tiếp theo?
+1. Why can renaming the checkpoint class stop new workers from reading state from the repository?
+2. Why does changing the message converter cause a **different** failure from failing to read `ExecutionContext`?
+3. Even without changing the metadata codec, if the worker lacks the old class, can round-tripping with the same serializer still fail?
+4. Should you edit `SHORT_CONTEXT` directly or reset the context to empty so the job keeps running?
+5. If `partition0002` already committed yet the reply was lost, is using the new `stepExecutionId` as the sole business idempotency key safe enough?
+6. What state design choice from day one prevents this risk?
+7. What should be tested before deploying the next release?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-- (1) Java serialization có thể cần tên class/`serialVersionUID` và graph tương thích; đổi package/class làm dữ liệu cũ khó tái tạo.
-- (2) Broker message converter xử lý request/reply trên wire, còn repository serializer xử lý checkpoint lưu DB; hai lớp có định dạng/consumer khác nhau.
-- (3) Có. Codec được chọn giống nhau nhưng thiếu class hoặc kiểu không tương thích vẫn gây lỗi.
-- (4) Không. Phải sao lưu, dùng API/framework/migration được kiểm thử và bảo toàn tiến độ nghiệp vụ.
-- (5) Không. ID thực thi có thể đổi giữa các attempt; cần business key ổn định theo snapshot/record/operation.
-- (6) Chỉ lưu String/Long/ID manifest/offset có contract rõ, không lưu object runtime hoặc class phức tạp.
-- (7) Golden fixtures DB và message, thử rollback/forward compatibility, worker crash sau commit, restore, security và reconciliation.
+- (1) Java serialization often depends on class names/`serialVersionUID` and compatible graphs; renaming packages/classes breaks restoring older persisted objects.
+- (2) Broker message converters handle requests/replies on the wire, whereas the repository serializer handles checkpoints persisted in the DB; the two layers serve distinct formats and consumers.
+- (3) Yes. Even with the exact same codec configured, missing classes or incompatible types still fail deserialization.
+- (4) No. Back up first, use tested APIs/framework mechanisms/migrations, and preserve committed business progress.
+- (5) No. Execution IDs can change across attempts; you need a stable business key tied to snapshot/record/operation.
+- (6) Persist only Strings/Longs/manifest IDs/offsets with explicit contracts—avoid storing runtime objects or complex custom classes.
+- (7) DB and message golden fixtures, rollback/forward compatibility, post-commit worker crashes, restores, security checks, and reconciliation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference – ExecutionContext](https://docs.spring.io/spring-batch/reference/domain.html): `JobExecution`, `StepExecution` và state dùng khi restart.
-- [Spring Batch Reference – Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): repository, transaction và các tùy chọn persistence.
-- [Spring Batch Reference – Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): bảng metadata và các cột execution context.
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, remote workers và `ExecutionContext`.
-- [Spring Batch Reference – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): request/reply, remote chunking và partitioning.
-- [Spring Batch 5.2 Reference](https://docs.spring.io/spring-batch/reference/5.2/index.html): đối chiếu API serializer và cấu hình đúng release 5.x đang sử dụng.
-- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): serialization, message channels và middleware adapters.
-- [Oracle Java Serialization Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/index.html): đặc điểm và ràng buộc Java object serialization.
+- [Spring Batch Reference – ExecutionContext](https://docs.spring.io/spring-batch/reference/domain.html): `JobExecution`, `StepExecution`, and restart state.
+- [Spring Batch Reference – Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): repository, transactions, and persistence options.
+- [Spring Batch Reference – Metadata Schema](https://docs.spring.io/spring-batch/reference/schema-appendix.html): metadata tables and execution context columns.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning, remote workers, and `ExecutionContext`.
+- [Spring Batch Reference – Spring Batch Integration](https://docs.spring.io/spring-batch/reference/spring-batch-integration.html): request/reply, remote chunking, and partitioning.
+- [Spring Batch 5.2 Reference](https://docs.spring.io/spring-batch/reference/5.2/index.html): checking serializer APIs and exact 5.x release settings.
+- [Spring Integration Reference](https://docs.spring.io/spring-integration/reference/): serialization, message channels, and middleware adapters.
+- [Oracle Java Serialization Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/serialization/index.html): properties and constraints of Java object serialization.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Serialization của `ExecutionContext` là điều kiện để Spring Batch lưu và khôi phục state phục vụ restart; nó khác với serialization message giữa manager và worker.** Trong một workload dữ liệu lớn chạy phân tán, hãy giữ context nhỏ và có kiểu ổn định, lưu input key/snapshot/checkpoint theo `StepExecution`, cấu hình codec tương thích với `JobRepository` và mọi thành phần đọc metadata, kiểm soát deserialization và thử đọc state từ phiên bản cũ. Mất reply hoặc thay codec không làm dữ liệu đã commit biến mất: worker phải replay an toàn bằng business key/idempotency và đối soát kết quả. Chỉ khi metadata, message protocol, transaction và cơ chế restart đều được kiểm chứng mới nên tăng số worker để mở rộng Spring Batch.
+**`ExecutionContext` serialization enables Spring Batch to persist and restore state for restarts; it is distinct from message serialization between manager and workers.** In large distributed workloads, keep contexts small and stably typed, store input keys/snapshots/checkpoints per `StepExecution`, configure matching codecs across `JobRepository` and every metadata reader, lock down deserialization security, and test reading state from prior releases. Lost replies or codec changes do not erase committed data: workers must replay safely via business keys/idempotency and reconcile outputs. Only after metadata, message protocols, transactions, and restart behavior are verified should you add more workers to scale Spring Batch.

@@ -1,69 +1,69 @@
-# Worker health và readiness trong Spring Batch
+# Worker Health and Readiness in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một worker Spring Batch có thể **vẫn chạy JVM**, **vẫn trả HTTP 200 ở health endpoint**, nhưng không thể xử lý partition nào vì consumer chưa kết nối broker, JDBC pool cạn connection hoặc JobRepository không truy cập được. Ngược lại, một worker đang chạy chunk dài có thể tạm thời không nhận việc mới nhưng **không nên bị kill**: nó có thể đang giữ transaction và checkpoint chưa hoàn tất.
+A Spring Batch worker may have **a live JVM** and **return HTTP 200 on its health endpoint**, yet remain unable to process any partition because its consumer has not connected to the broker, its JDBC pool is exhausted, or `JobRepository` is unreachable. Conversely, a worker executing a long chunk might temporarily reject new work yet **should never be killed**: it may be holding an uncommitted transaction and checkpoint.
 
-**Worker health và readiness** là thiết kế trả lời các câu hỏi: *process còn sống?*, *worker có thể nhận phần việc mới?*, *phần việc đã nhận có tiến triển?* và *dữ liệu được commit có đúng không?* Các câu hỏi này cần bằng chứng và hành động khác nhau.
+**Worker health and readiness** answers four distinct questions: *is the process alive?*, *can the worker accept new work?*, *is accepted work making progress?*, and *is committed data accurate?* Each question requires different evidence and different actions.
 
-Bài thuộc chương **Thiết kế worker**, module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đồng thời đo bottleneck, bảo đảm thread safety, retry/restart và khả năng vận hành theo tài nguyên thực tế.
+This lesson belongs to the **Worker Design** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling Spring Batch for large workloads via multi-threaded steps, parallel steps, partitioning, and distributed models—while measuring bottlenecks, ensuring thread safety, handling retry/restart, and operating within real resource constraints.
 
-Học xong, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt liveness, startup, readiness, draining, progress và business correctness.
-- Thiết kế trạng thái sẵn sàng của worker remote chunking và remote partitioning.
-- Sử dụng Spring Boot Actuator health groups, Kubernetes probes và custom HealthIndicator.
-- Hiểu vì sao HTTP readiness **không tự pause RabbitMQ/Kafka consumers**.
-- Gắn worker admission với consumer lifecycle, DB/HTTP pools và JobRepository.
-- Triển khai graceful drain, rolling deploy, retry/restart và phát hiện stuck partitions.
-- Viết unit/integration/fault-injection tests và runbook vận hành.
+- Distinguish liveness, startup, readiness, draining, progress, and business correctness.
+- Design readiness states for remote chunking and remote partitioning workers.
+- Use Spring Boot Actuator health groups, Kubernetes probes, and custom `HealthIndicator`s.
+- Explain why HTTP readiness **does not automatically pause RabbitMQ/Kafka consumers**.
+- Bind worker admission to consumer lifecycles, DB/HTTP pools, and `JobRepository`.
+- Implement graceful draining, rolling deploys, retry/restart handling, and stuck-partition detection.
+- Write unit, integration, and fault-injection tests plus an operational runbook.
 
-## 1. Health endpoint UP chưa chứng minh worker xử lý được việc
+## 1. A Health Endpoint Returning UP Does Not Prove a Worker Can Process Work
 
-Một cluster có bốn worker JVM:
+A cluster has four worker JVMs:
 
 ~~~text
 worker-01  process=UP  HTTP /health=200  consumer=READY
 worker-02  process=UP  HTTP /health=200  broker=DISCONNECTED
 worker-03  process=UP  HTTP /health=200  jdbcPoolPending=25
-worker-04  process=UP  HTTP /health=200  partition 20 phút không progress
+worker-04  process=UP  HTTP /health=200  partition 20 minutes without progress
 ~~~
 
-Các process đều còn sống, nhưng trạng thái vận hành khác nhau. Worker 02 cần reconnect hoặc ngừng intake; worker 03 cần điều tra DB bottleneck hoặc điều chỉnh concurrency; worker 04 cần đối chiếu StepExecution, checkpoint, lock và thread dump.
+All four processes are alive, yet their operational health differs completely. Worker 02 needs to reconnect or pause intake; worker 03 needs DB bottleneck investigation or concurrency tuning; worker 04 needs inspection of `StepExecution`, checkpoints, locks, and thread dumps.
 
-Nếu cùng cấu hình liveness dựa vào broker connection, một outage chung có thể khiến **toàn bộ worker bị restart liên tục** đúng lúc broker/DB đang phục hồi. Vì vậy health signal phải gắn với **hành động cụ thể** của orchestrator và ứng dụng.
+If liveness depends on broker connectivity, a shared outage can trigger **continuous fleet-wide worker restarts** right as the broker or DB is recovering. Health signals must therefore map to **specific actions** by both the orchestrator and the application.
 
-Một boolean healthy không thay thế được tiến độ từng partition, ACK/offset commit hay đối soát dữ liệu nghiệp vụ.
+A single healthy boolean never replaces per-partition progress, ACK/offset commits, or business data reconciliation.
 
-## 2. Phân biệt các trạng thái
+## 2. Distinguishing the States
 
-| Khái niệm | Câu hỏi | Hành động |
+| Concept | Question | Action |
 | --- | --- | --- |
-| **Liveness** | Process hỏng nội bộ đến mức phải restart? | Kubelet/supervisor restart khi lỗi thực sự không phục hồi |
-| **Startup** | Đã hoàn tất bootstrap cần thiết chưa? | Cho đủ thời gian start trước khi áp probes thường |
-| **Readiness** | Worker có an toàn để nhận **work mới**? | Cho phép hoặc ngừng admission |
-| **Draining** | Có chủ động dừng nhận việc mới để shutdown? | Ngừng intake, giải quyết work đang chạy |
-| **Progress** | Work đã nhận có thực sự tiến triển? | Metric, watchdog, cảnh báo và điều tra |
-| **Correctness** | Business output đã commit đúng, đủ, không trùng? | JobRepository và business reconciliation |
+| **Liveness** | Is the process internally broken beyond self-recovery? | Kubelet/supervisor restarts on genuinely unrecoverable failures |
+| **Startup** | Has required bootstrapping finished? | Grant startup time before enforcing normal probes |
+| **Readiness** | Is the worker safe to accept **new work**? | Allow or halt admission |
+| **Draining** | Are we intentionally halting intake ahead of shutdown? | Stop intake and finish in-flight work |
+| **Progress** | Is accepted work actually moving forward? | Metrics, watchdogs, alerts, and investigation |
+| **Correctness** | Did business outputs commit accurately without gaps or duplicates? | `JobRepository` and business reconciliation |
 
-**Liveness ≠ readiness**: worker có thể sống nhưng broker tạm unavailable; restart process không giúp broker khôi phục.
+**Liveness ≠ readiness:** a worker can be alive while the broker is temporarily unavailable; restarting the process will not restore the broker.
 
-**Readiness ≠ progress**: worker đang drain có thể NOT_READY nhưng vẫn chạy một chunk.
+**Readiness ≠ progress:** a draining worker can report `NOT_READY` while actively finishing an in-flight chunk.
 
-**Progress ≠ correctness**: readCount tăng không chứng minh writer đã commit hoặc side effect không bị trùng.
+**Progress ≠ correctness:** rising `readCount` does not prove the writer committed or side effects were not duplicated.
 
-## 3. Vòng đời worker có trạng thái rõ
+## 3. Worker Lifecycle with Explicit States
 
-Một state machine **do ứng dụng đề xuất**:
+An **application-proposed** state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> STARTING
     STARTING --> READY: Init, handler, consumer OK
-    STARTING --> BLOCKED: Chưa đủ điều kiện
-    BLOCKED --> READY: Phục hồi
-    READY --> DEGRADED: Capacity giảm
-    DEGRADED --> READY: Tài nguyên ổn định
+    STARTING --> BLOCKED: Prerequisites unmet
+    BLOCKED --> READY: Recovered
+    READY --> DEGRADED: Capacity reduced
+    DEGRADED --> READY: Resources stabilized
     READY --> DRAINING: Scale-down/shutdown
     DEGRADED --> DRAINING: Scale-down/shutdown
     BLOCKED --> DRAINING: Scale-down/shutdown
@@ -71,16 +71,16 @@ stateDiagram-v2
     STOPPED --> [*]
 ~~~
 
-- **STARTING:** context, listener hoặc dependencies đang bootstrap.
-- **READY:** đã thỏa contract nhận thêm work.
-- **DEGRADED:** vẫn có capacity hạn chế hoặc gần saturation.
-- **BLOCKED:** tạm không được tiếp nhận work mới.
-- **DRAINING:** ngừng intake nhưng cho phần việc đã nhận cơ hội hoàn thành.
-- **STOPPED:** đóng process.
+- **STARTING:** context, listeners, or dependencies are bootstrapping.
+- **READY:** all contracts for accepting additional work are satisfied.
+- **DEGRADED:** still has constrained capacity or approaching saturation.
+- **BLOCKED:** temporarily barred from accepting new work.
+- **DRAINING:** intake halted while giving in-flight work a chance to finish.
+- **STOPPED:** process shut down.
 
-Đây không phải enum sẵn của Spring Batch/Kubernetes. Có thể ánh xạ READY sang readiness UP; trạng thái còn lại sang OUT_OF_SERVICE. Liveness vẫn UP khi BLOCKED do outage có thể hồi phục hoặc khi DRAINING.
+This is not a built-in Spring Batch or Kubernetes enum. Map `READY` to readiness `UP`, and the rest to `OUT_OF_SERVICE`. Liveness stays `UP` during `BLOCKED` on recoverable outages and during `DRAINING`.
 
-### Một trạng thái hợp lệ
+### A Valid State Combination
 
 ~~~text
 admission = NOT_READY
@@ -88,73 +88,73 @@ activeStepExecutions = 1
 currentStep = RUNNING
 ~~~
 
-Worker đang drain: không nhận partition mới nhưng vẫn hoàn tất chunk/StepExecution hiện tại. Không được xem NOT_READY đồng nghĩa FAILED.
+The worker is draining: accepting no new partitions while completing its active chunk/`StepExecution`. Never equate `NOT_READY` with `FAILED`.
 
-## 4. Liveness: chỉ dùng cho lỗi cục bộ khó phục hồi
+## 4. Liveness: Reserve for Unrecoverable Local Failures
 
-Liveness nên trả lời: **restart chính process này có giúp nó quay lại trạng thái an toàn không?**
+Liveness should answer: **will restarting this specific process restore it to a safe state?**
 
-Không nên biến các điều sau thành điều kiện liveness mặc định:
+Do not turn these into default liveness conditions:
 
-- DB/broker/API ngoài có trả lời ngay thời điểm probe?
-- JDBC pool có đang active bằng maximum?
-- Queue age có vượt SLA?
-- Worker CPU đang 100% trong lúc xử lý CPU-bound?
-- Một partition có bị chậm do hot row/DB lock?
+- Does the external DB, broker, or API respond at the exact instant of the probe?
+- Is the JDBC pool currently at max active connections?
+- Has queue age exceeded SLA?
+- Is worker CPU at 100% during CPU-bound work?
+- Is one partition slow due to a hot row or DB lock?
 
-Nếu DB outage và mọi worker restart liên tục, khi DB phục hồi nó phải chịu cả reconnect storm lẫn request retry storm.
+If a DB outage causes every worker to restart repeatedly, when the DB recovers it gets slammed by both a reconnect storm and a request retry storm.
 
-Liveness có thể thất bại khi phát hiện fatal local state corruption, core runtime chết vĩnh viễn hoặc deadlock cục bộ đã chứng minh không có đường recovery. Một probe khỏe mạnh phải **rẻ, nhanh và không có side effect**: không tạo test JobExecution, không scan bảng, không gọi API đắt tiền.
+Liveness should fail on fatal local state corruption, permanently dead core runtimes, or proven unrecoverable local deadlocks. A healthy probe must be **cheap, fast, and side-effect-free**: never create test `JobExecution`s, scan tables, or call expensive APIs.
 
-## 5. Readiness nghĩa là có thể nhận work mới
+## 5. Readiness Means Safe to Accept New Work
 
-Một worker sẵn sàng có thể đang bận, miễn là có admission/backpressure đảm bảo không nhận vượt budget.
+A ready worker may already be busy, provided admission/backpressure ensures it never exceeds its resource budget.
 
-Các điều kiện thường cần:
+Typical readiness prerequisites:
 
-1. Cấu hình, secrets và schema quan trọng hợp lệ.
-2. Handler/StepLocator cần thiết đã đăng ký.
-3. Broker consumer hoặc listener có thể tiếp nhận request theo protocol.
-4. JobRepository và resource bắt buộc khả dụng theo policy.
-5. DB/HTTP pools có cơ chế giới hạn tải, không nhận work vượt capacity an toàn.
-6. Reply path hoạt động nếu worker phải gửi response để manager xác nhận completion.
-7. Worker không đang drain/shutdown.
+1. Critical config, secrets, and schemas are valid.
+2. Required handlers and `StepLocator`s are registered.
+3. Broker consumers or listeners can receive requests per protocol.
+4. `JobRepository` and mandatory resources are available per policy.
+5. DB/HTTP pools enforce load caps so work never exceeds safe capacity.
+6. Reply paths work when workers must send completion responses to the manager.
+7. The worker is not draining or shutting down.
 
-**Readiness không nên chạy một transaction DB nặng mỗi vài giây.** Dùng thông tin listener lifecycle, connection events, circuit breaker, pool metrics và lightweight cached checks.
+**Readiness must never run heavy DB transactions every few seconds.** Rely on listener lifecycle state, connection events, circuit breakers, pool metrics, and lightweight cached checks.
 
-### Tránh oscillation
+### Avoiding Oscillation
 
-Hikari pool có thể chuyển active từ 9/10 sang 10/10 connections trong milliseconds. Nếu mỗi lần đó readiness đổi UP/DOWN, worker sẽ bị flap. Sử dụng thresholds, hysteresis và khoảng thời gian ổn định; giữ readiness UP khi một pending request ngắn vẫn nằm trong capacity policy.
+A Hikari pool can jump from 9/10 to 10/10 active connections within milliseconds. Flipping readiness `UP`/`DOWN` on every flicker causes flapping. Use thresholds, hysteresis, and stabilization windows; keep readiness `UP` when brief pending waits remain within capacity policy.
 
-## 6. Startup khác sự cố vận hành
+## 6. Startup Differs from Operational Outages
 
-Worker có thể phải đọc config, init DataSource, load serializer, đăng ký StepLocator, kết nối broker và kiểm tra metadata schema trước khi nhận job.
+A worker may need time to load configs, initialize `DataSource`s, load serializers, register `StepLocator`s, connect to the broker, and validate metadata schemas before taking jobs.
 
-Trong Kubernetes, **startupProbe** cho phép một ngân sách bootstrap dài hơn. Nếu startup chưa hoàn tất, liveness/readiness probes được trì hoãn theo cơ chế Kubernetes.
+In Kubernetes, **`startupProbe`** grants a longer bootstrap budget. Until startup succeeds, liveness and readiness probes are deferred by Kubernetes mechanics.
 
-`ApplicationReadyEvent` chỉ cho biết Boot đã đi qua một mốc lifecycle, **không tự chứng minh** Kafka consumer đã được gán topic partitions, RabbitMQ listener đã subscribe hoặc JobRepository usable. Controller chỉ nên bật READY khi các điều kiện của worker thực sự thỏa.
+`ApplicationReadyEvent` merely signals Boot reached a lifecycle milestone—it **does not prove** Kafka consumers received topic assignments, RabbitMQ listeners subscribed, or `JobRepository` is usable. The controller should switch to `READY` only when all worker prerequisites actually hold.
 
-Startup cần một deadline hợp lý: nếu schema không tương thích hoặc cấu hình step name sai, fail rõ thay vì kẹt vô hạn.
+Give startup a finite deadline: if schemas are incompatible or step names are misconfigured, fail visibly instead of hanging forever.
 
-## 7. Kubernetes readiness không tự pause broker consumer
+## 7. Kubernetes Readiness Does Not Automatically Pause Broker Consumers
 
-Đây là bẫy quan trọng nhất với message-driven worker. Kubernetes readiness thường dùng để quyết định pod có được đưa vào **Service endpoints** cho HTTP/gRPC traffic không. Nhưng Kafka/RabbitMQ consumers là các client chủ động kết nối ra broker.
+This is the single biggest trap for message-driven workers. Kubernetes readiness primarily governs whether a pod sits in **Service endpoints** for inbound HTTP/gRPC traffic. Kafka and RabbitMQ consumers, however, are outbound clients actively pulling from the broker.
 
 ~~~mermaid
 flowchart TB
     K["Kubelet readinessProbe"] --> S["Pod Ready/Service endpoints"]
-    S -. "Không tự điều khiển" .-> C["Kafka/RabbitMQ consumer"]
-    A["Worker admission controller"] -->|pause/stop/start theo contract| C
+    S -. "Does not control" .-> C["Kafka/RabbitMQ consumer"]
+    A["Worker admission controller"] -->|pause/stop/start per contract| C
     C --> W["Handler / StepExecution"]
 ~~~
 
-Nếu `/readyz` trả 503 nhưng listener vẫn hoạt động, worker **vẫn có thể nhận partition mới**. Muốn thực sự dừng cấp việc phải điều khiển listener/consumer qua API của adapter hoặc có admission boundary phù hợp.
+If `/readyz` returns 503 while the listener remains running, the worker **can still pull new partitions**. To truly halt intake, control the listener/consumer through its adapter API or enforce an admission gate.
 
-Readiness cũng không hủy message đã prefetched/unacked hay StepExecution đang RUNNING. Cần **drain/recovery policy** cho work đã nhận.
+Readiness also does not cancel already-prefetched/unacked messages or `RUNNING` `StepExecution`s. You still need a **drain/recovery policy** for work already accepted.
 
-## 8. Remote chunking: cần kiểm tra cả reply path
+## 8. Remote Chunking: Check the Reply Path Too
 
-Ở remote chunking, manager thường đọc/chia chunk; worker nhận chunk, process/write và trả reply.
+In remote chunking, the manager typically reads and batches chunks; workers receive chunks, process/write, and send replies.
 
 ~~~mermaid
 flowchart LR
@@ -166,15 +166,15 @@ flowchart LR
     R --> M
 ~~~
 
-Readiness của worker remote chunking cần xem:
+Readiness for a remote chunking worker must check:
 
-- Consumer có thể nhận chunk và deserialize đúng version.
-- Processor/writer/SDK đã init, tài nguyên DB/API thiết yếu phù hợp.
-- Có đường publish reply và correlation hợp lệ.
-- Có giới hạn số chunk inflight.
-- Không trong trạng thái drain.
+- Consumer can receive chunks and deserialize compatible schema versions.
+- Processor/writer/SDKs are initialized and essential DB/API resources are healthy.
+- Reply publishing path and correlation work properly.
+- In-flight chunk limits are respected.
+- Not in draining state.
 
-### Worker commit nhưng reply bị mất
+### Worker Commits, Yet Reply Is Lost
 
 ~~~text
 Manager: request C42 SENT
@@ -183,13 +183,13 @@ Reply:   LOST / UNKNOWN
 Manager: TIMEOUT
 ~~~
 
-Manager timeout **không** chứng minh DB chưa commit. Broker redelivery có thể đưa chunk C42 tới worker lần nữa. Writer cần idempotency theo business key, request/reply correlation và reconciliation, không retry blind.
+A manager timeout **does not** prove the DB didn't commit. Broker redelivery may deliver chunk C42 to a worker again. Writers need business-key idempotency, request/reply correlation, and reconciliation—never blind retries.
 
-**Remote chunking không mặc nhiên có worker StepExecution riêng cho mỗi chunk**, khác với remote partitioning.
+**Remote chunking does not automatically allocate a worker `StepExecution` per chunk**, unlike remote partitioning.
 
-## 9. Remote partitioning: JobRepository và StepExecution ownership
+## 9. Remote Partitioning: JobRepository and StepExecution Ownership
 
-Trong remote partitioning, manager tạo worker StepExecutions/ExecutionContexts rồi dispatch yêu cầu; worker đọc metadata và tự chạy worker step.
+In remote partitioning, the manager creates worker `StepExecution`s/`ExecutionContext`s and dispatches requests; workers read metadata and run the worker step themselves.
 
 ~~~mermaid
 sequenceDiagram
@@ -199,25 +199,25 @@ sequenceDiagram
     participant W as Worker
     participant D as Business DB
 
-    M->>J: Tạo worker StepExecution
+    M->>J: Create worker StepExecution
     M->>B: Dispatch StepExecutionRequest
-    B->>W: Yêu cầu
+    B->>W: Request
     W->>J: Load StepExecution/context
     W->>W: Run worker step
     W->>D: Commit chunks
     W->>J: Update checkpoint/status
-    W-->>M: Reply/status theo protocol
+    W-->>M: Reply/status per protocol
 ~~~
 
-Readiness cần xét handler/StepLocator đã đăng ký, JobRepository/metadata schema đúng, resource pools đủ, consumer intake và chính sách drain. Nhưng readiness **không phải lease**: nếu manager timeout, worker cũ có thể vẫn đang xử lý StepExecution. Không tự dispatch cùng StepExecution tới worker mới khi chưa reconcile ownership/metadata và recovery policy.
+Readiness must verify registered handlers/`StepLocator`s, compatible `JobRepository`/metadata schemas, adequate resource pools, consumer intake, and drain policy. Yet readiness **is not a lease**: if the manager times out, the old worker may still be executing that `StepExecution`. Never re-dispatch the same `StepExecution` to another worker without reconciling ownership/metadata and recovery policy.
 
-### Readiness không phải status của StepExecution
+### Readiness Is Not StepExecution Status
 
-Worker có thể NOT_READY vì đang drain trong khi một StepExecution vẫn RUNNING. Cũng có thể READY khi không có partition active. JobRepository giữ metadata từng execution, health state chỉ nói về khả năng worker nhận work mới.
+A worker may report `NOT_READY` because it is draining while a `StepExecution` remains `RUNNING`. Conversely, it may report `READY` with zero active partitions. `JobRepository` stores per-execution metadata; health state reflects only whether the worker can accept new work.
 
-## 10. Spring Boot Actuator health groups
+## 10. Spring Boot Actuator Health Groups
 
-Với worker Spring Boot có web server và `spring-boot-starter-actuator`, có thể bật các health groups cho kubelet:
+For Spring Boot workers running a web server and `spring-boot-starter-actuator`, enable probe health groups for kubelet:
 
 ~~~yaml
 management:
@@ -235,19 +235,19 @@ management:
         include: health,info
 ~~~
 
-Ở cấu hình Boot 3.x tương ứng, các paths thường có:
+In corresponding Boot 3.x setups, typical paths are:
 
 - `/actuator/health/liveness`
 - `/actuator/health/readiness`
-- `/livez` và `/readyz` trên main server port khi additional paths được hỗ trợ/bật.
+- `/livez` and `/readyz` on the main server port when additional paths are supported/enabled.
 
-Giả định có custom indicator ID `workerAdmission` ở phần tiếp theo. Spring Boot availability state **không tự kiểm tra toàn bộ broker consumer lifecycle**. Cũng cần kiểm tra health status mapping; DOWN/OUT_OF_SERVICE thường trả HTTP 503 theo cấu hình mặc định.
+This assumes a custom indicator ID `workerAdmission`, implemented next. Spring Boot availability states **do not automatically inspect full broker consumer lifecycles**. Also verify health status mappings; `DOWN`/`OUT_OF_SERVICE` typically return HTTP 503 by default.
 
-Nếu management port khác main application port, endpoint trên management port UP chưa chứng minh main server hoạt động. Cần kiểm thử paths và ports thực trong image đã triển khai.
+If the management port differs from the main application port, an `UP` endpoint on the management port does not prove the main server is healthy. Test actual paths and ports inside the built image.
 
-## 11. Java: custom HealthIndicator cho worker admission
+## 11. Java: Custom HealthIndicator for Worker Admission
 
-Một HealthIndicator phản ánh trạng thái **đã được lifecycle controller cập nhật** thay vì tự query DB/broker mỗi lần kubelet poll.
+A `HealthIndicator` that reflects state **updated by a lifecycle controller**, instead of polling the DB or broker on every kubelet check:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -299,25 +299,25 @@ public final class WorkerAdmissionHealthIndicator
 }
 ~~~
 
-Spring Boot thường rút suffix `HealthIndicator` từ bean name `workerAdmissionHealthIndicator` để tạo contributor ID `workerAdmission`. Cần test endpoint ở version thật nếu có custom registry.
+Spring Boot normally strips the `HealthIndicator` suffix from bean name `workerAdmissionHealthIndicator`, yielding contributor ID `workerAdmission`. Verify the endpoint in your target version if using a custom registry.
 
-### Điều ví dụ cố ý không làm
+### What This Example Intentionally Omits
 
-- Không truy vấn JobRepository hoặc broker trong `health()`.
-- Không tự biết listener đã subscribe hay executor còn capacity.
-- Không tự pause/start consumer.
-- Không thay đổi StepExecution status hoặc transaction.
-- Không tự bảo đảm idempotency.
+- Does not query `JobRepository` or the broker inside `health()`.
+- Does not know on its own whether listeners subscribed or executors have capacity.
+- Does not pause/start consumers itself.
+- Does not mutate `StepExecution` statuses or transactions.
+- Does not guarantee idempotency.
 
-**Indicator chỉ hiển thị trạng thái.** Một component điều phối vòng đời phải gọi `markReady()` **sau khi** kiểm tra đầy đủ điều kiện nhận work, `markBlocked()` khi intake không còn an toàn, và `markDraining()` trước khi dừng nhận việc mới.
+**The indicator only exposes state.** A lifecycle coordinator must call `markReady()` **after** confirming all intake preconditions, `markBlocked()` when intake becomes unsafe, and `markDraining()` before halting new work.
 
-### Tránh controller rời rạc
+### Avoid Fragmented Controllers
 
-Nếu listener reconnect gọi `markReady()` nhưng database vẫn down, readiness sẽ sai. Cần một controller hợp nhất **nhiều nguồn sự kiện** thay vì để callback cuối ghi đè một boolean.
+If a listener reconnect calls `markReady()` while the database is still down, readiness lies. Use a single controller aggregating **all state inputs** rather than letting the last callback overwrite a bare boolean.
 
-## 12. Admission controller: một nguồn tính trạng thái đáng tin
+## 12. Admission Controller: One Trustworthy State Aggregator
 
-Những sự kiện đầu vào:
+Input events:
 
 ~~~text
 onBootstrapComplete
@@ -343,25 +343,25 @@ readyToAccept =
     AND NOT draining
 ~~~
 
-Đây là hợp đồng ứng dụng, không phải cấu hình tự động của Spring Integration.
+This is an application contract, not automatic Spring Integration behavior.
 
-### Hai hướng triển khai
+### Two Implementation Approaches
 
-**Hướng A — Event-driven:** cập nhật trạng thái dựa trên listener lifecycle events, error/recovery callbacks và scheduled lightweight checks. Ưu điểm ít tạo tải mới cho downstream.
+**Approach A — Event-driven:** update state from listener lifecycle events, error/recovery callbacks, and lightweight scheduled checks. Minimal extra load on downstream dependencies.
 
-**Hướng B — Cached health state:** định kỳ kiểm tra thành phần thực sự cần thiết với deadline ngắn rồi cache trạng thái. Probe HTTP đọc cache, không tự thực hiện network call tốn thời gian.
+**Approach B — Cached health state:** periodically probe genuinely required dependencies with short deadlines and cache the outcome. HTTP probes read the cache without performing slow network calls.
 
-Dù chọn hướng nào, phải xử lý concurrency của các callbacks, stale state, timeout và transitions. Một reducer thread-safe hoặc snapshot trạng thái immutable giúp tránh race.
+Either way, handle concurrent callbacks, stale states, timeouts, and transitions cleanly. A thread-safe reducer or immutable state snapshot prevents races.
 
-### Điều quan trọng: health signal và actual intake phải nhất quán
+### Crucial Rule: Health Signal and Actual Intake Must Match
 
-Khi controller đánh dấu BLOCKED, cần điều khiển listener theo API được hỗ trợ hoặc chặn admission trước lúc nhận phần việc. Nếu `/readyz` trả 503 nhưng consumer vẫn đọc và ACK request sai, chính sách chưa được thực thi.
+When the controller marks `BLOCKED`, control the listener via supported APIs or block admission before accepting work. If `/readyz` returns 503 while consumers keep pulling and ACKing requests improperly, the policy is unenforced.
 
-Đừng để health controller tạo thêm một hệ thống JobRepository/partition ownership song song; nó chỉ điều phối intake theo metadata và protocol của framework.
+Never let the health controller create a parallel `JobRepository`/partition-ownership system; it strictly gates intake alongside framework metadata and protocols.
 
-## 13. Kubernetes: startup, liveness và readiness probes
+## 13. Kubernetes: Startup, Liveness, and Readiness Probes
 
-Ví dụ worker có main HTTP server port 8080, cấu hình Actuator additional paths như phần 10:
+Example worker listening on main HTTP port 8080 with Actuator additional paths enabled as in Section 10:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -407,226 +407,226 @@ spec:
             timeoutSeconds: 2
 ~~~
 
-**Cách đọc:**
+**How to read this:**
 
-- `startupProbe` cho khoảng 30 lần × 5 giây, tức **xấp xỉ 150 giây** startup budget; scheduling/timeout thực tế còn phụ thuộc kubelet.
-- Khi startup chưa thành công, liveness/readiness probes được trì hoãn.
-- Liveness failure đủ ngưỡng có thể khiến container restart.
-- Readiness failure chủ yếu tác động Service endpoint membership, **không tự dừng consumer broker**.
-- `terminationGracePeriodSeconds` là ngân sách xử lý termination, không phải bảo đảm mọi chunk được commit.
+- `startupProbe` grants 30 × 5 seconds—**roughly 150 seconds**—of startup budget; actual scheduling/timeouts depend on kubelet.
+- Until startup passes, liveness and readiness probes are held off.
+- Exceeding liveness `failureThreshold` restarts the container.
+- Readiness failures primarily remove the pod from Service endpoints; **they do not automatically stop broker consumers**.
+- `terminationGracePeriodSeconds` budgets shutdown cleanup, not a guarantee that every chunk commits.
 
-Các giá trị chỉ minh họa; phải điều chỉnh theo JVM startup, time-to-ready của listener, GC pauses, p99 chunk duration và SLA thực tế.
+Values are illustrative; tune them to JVM startup time, listener time-to-ready, GC pauses, p99 chunk duration, and real SLAs.
 
-### Cảnh báo về management port
+### Warning on Separate Management Ports
 
-Nếu health endpoint chạy trên management port riêng, main application server có thể hỏng trong khi management port vẫn trả 200. Additional health paths trên main port giúp nhận biết một số lỗi đó. Tuy nhiên trong worker chỉ có broker consumer, **main HTTP port vẫn không chứng minh consumer hoạt động**; custom admission indicator mới là tín hiệu bổ sung.
+If health endpoints run on a separate management port, the main application server can break while the management port still returns 200. Exposing additional health paths on the main port catches some of those failures. Still, in a worker driven purely by broker consumers, **even the main HTTP port does not prove consumers are alive**; a custom admission indicator fills that gap.
 
-## 14. Worker headless: readiness không nhất thiết phải là HTTP
+## 14. Headless Workers: Readiness Need Not Be HTTP
 
-Một worker có thể là Java process thuần message consumer, không bật `spring-boot-starter-web`. Khi đó không có HTTP URL health mặc định.
+A worker may be a pure message-consumer Java process without `spring-boot-starter-web`, leaving no default HTTP health URL.
 
-Các cách triển khai:
+Options:
 
-| Cách | Ưu điểm | Cần lưu ý |
+| Approach | Advantage | Caveats |
 | --- | --- | --- |
-| Bật management HTTP server nhẹ | Dùng Actuator và Kubernetes HTTP probe | Cần bảo vệ port, cấu hình web server phù hợp |
-| Sidecar/supervisor health endpoint | Tách vận hành | Sidecar phải nhận trạng thái **thật** của worker, không stale |
-| Kubernetes exec probe | Không mở HTTP | Spawn process tốn chi phí, command timeout và marker stale |
-| TCP socket probe | Đơn giản | Socket mở không đồng nghĩa worker có consumer |
-| External monitoring | Có góc nhìn cluster | Không thay admission control nội bộ |
+| Enable lightweight management HTTP server | Uses Actuator and Kubernetes HTTP probes | Must secure port and configure web server properly |
+| Sidecar/supervisor health endpoint | Decouples operations | Sidecar must read **live** worker state, never stale data |
+| Kubernetes `exec` probe | No HTTP port needed | Process spawn overhead, command timeouts, and stale markers |
+| TCP socket probe | Simple | Open socket does not prove consumers work |
+| External monitoring | Cluster-wide view | Does not replace internal admission control |
 
-Nếu dùng ready marker file, phải xóa/đặt lại đúng khi start, broker disconnect và drain. File cũ còn tồn tại sau crash **không** chứng minh worker ready.
+If using a ready marker file, delete/reset it cleanly at startup, on broker disconnect, and during drain. A leftover file from a crash **never** proves readiness.
 
-**Readiness là hợp đồng vận hành**, không bắt buộc mọi worker phải dùng HTTP. Dù chọn cách nào, process vẫn phải điều khiển intake và phục hồi phù hợp Spring Batch.
+**Readiness is an operational contract**—HTTP is not mandatory for every worker. Whichever mechanism you pick, the process must still gate intake and recover cleanly per Spring Batch rules.
 
-## 15. RabbitMQ: listener state, prefetch, ACK và drain
+## 15. RabbitMQ: Listener State, Prefetch, ACK, and Drain
 
-Với RabbitMQ, cần phân biệt các lớp:
+With RabbitMQ, distinguish these layers:
 
 ~~~text
 Connection → Channel → Consumer registration
     → Prefetched/unacked messages → Handler
-    → DB transaction → Reply publish → ACK theo container policy
+    → DB transaction → Reply publish → ACK per container policy
 ~~~
 
-Một connection khỏe không chứng minh consumer đã subscribe đúng queue. Một consumer được stop có thể vẫn còn message chưa ACK hoặc handler đang chạy.
+A healthy connection does not prove a consumer subscribed to the right queue. A stopped consumer may still hold unacked messages or running handlers.
 
-### Khi worker trở thành NOT_READY
+### When a Worker Becomes NOT_READY
 
-- Giảm/dừng intake thông qua lifecycle API **đúng loại inbound adapter/gateway/container**.
-- Quan sát số active handlers và prefetched/unacked.
-- Để work đang chạy có deadline rõ.
-- Không báo work đã hoàn thành chỉ vì health đã đổi.
-- Nếu worker chết trước ACK, broker có thể redeliver; writer phải idempotent.
+- Pause/stop intake via the lifecycle API **matching your inbound adapter/gateway/container**.
+- Monitor active handlers and prefetched/unacked counts.
+- Give in-flight work a finite completion deadline.
+- Never report work complete merely because health changed.
+- If the worker dies before ACK, the broker may redeliver; writers must be idempotent.
 
-### Lỗi sau DB commit
+### Failure After DB Commit
 
 ~~~text
-T0  RabbitMQ giao chunk C42
-T1  Worker xử lý và DB COMMIT
-T2  Worker chết trước ACK/reply
-T3  Broker có thể redeliver C42
+T0  RabbitMQ delivers chunk C42
+T1  Worker processes and DB COMMITs
+T2  Worker dies before ACK/reply
+T3  Broker may redeliver C42
 ~~~
 
-Đây là cửa sổ duplicate tự nhiên. **ACK broker không atomic với business DB commit** nếu không có thiết kế transaction chuyên biệt bao trùm cả hai. Readiness không ngăn ghi trùng; cần khóa nghiệp vụ, transaction, idempotency ledger và reconciliation.
+This is a natural duplicate window. **Broker ACKs are not atomic with business DB commits** without a specialized transaction protocol spanning both. Readiness cannot prevent duplicate writes; you need business keys, transactions, idempotency ledgers, and reconciliation.
 
-### Không dùng requeue nóng làm chiến lược health
+### Never Use Hot Requeue as a Health Strategy
 
-Nếu DB outage mà worker liên tục NACK/requeue ngay, nó có thể tiêu CPU và tăng tải DB. Dùng bounded retry, backoff/jitter, DLQ/quarantine và trạng thái BLOCKED khi cần thiết.
+During a DB outage, having workers immediately NACK/requeue in a tight loop burns CPU and hammers the DB. Use bounded retries, backoff/jitter, DLQ/quarantine, and `BLOCKED` status where needed.
 
-## 16. Kafka: pause/stop không giống readiness hay offset commit
+## 16. Kafka: Pause/Stop Differs from Readiness and Offset Commit
 
-Trong Kafka, consumer group sở hữu topic partitions theo cơ chế assignment/rebalance. Một worker NOT_READY có thể tạm pause listener để không tiếp nhận thêm records, nếu container hỗ trợ, nhưng phải hiểu:
+In Kafka, a consumer group owns topic partitions via assignment/rebalance. A `NOT_READY` worker can pause its listener to stop fetching new records where supported, yet note:
 
-- Pause không hủy record đã poll/đang xử lý.
-- Consumer có thể vẫn cần poll để duy trì group membership.
-- Stop container có thể gây rebalance và chuyển ownership partitions.
-- Offset commit không mặc nhiên atomic với writer DB transaction.
-- Kafka partition order không tự bảo đảm DB commit order khi handler async.
-- Retry topic có thể cho record sau vượt record lỗi trước.
+- Pausing does not cancel already-polled/in-flight records.
+- The consumer may still need to poll to maintain group membership.
+- Stopping the container can trigger a rebalance and reassign partitions.
+- Offset commits are not automatically atomic with writer DB transactions.
+- Kafka partition order does not automatically guarantee DB commit order under async handlers.
+- Retry topics can let newer records overtake failed earlier ones.
 
-Nếu handler block quá lâu so với `max.poll.interval.ms` hoặc không đáp ứng poll contract, Kafka có thể trigger rebalance. HTTP liveness vẫn UP không có nghĩa consumer còn quyền sở hữu partition.
+If a handler blocks beyond `max.poll.interval.ms` or violates the poll contract, Kafka triggers a rebalance. HTTP liveness staying `UP` does not mean the consumer still owns its partitions.
 
-### Readiness nên dùng tín hiệu nào?
+### Which Signals Should Drive Readiness?
 
-Listener/container running state, assignment/paused state, reconnect/rebalance activity, offset errors và downstream admission budget. Không nên lấy **số JVM** hoặc **consumer group size** làm bằng chứng duy nhất.
+Listener/container running state, assignment/paused state, reconnect/rebalance churn, offset commit failures, and downstream admission budget. Never treat **JVM count** or **consumer group size** as sole proof.
 
-**Không dùng Thread.sleep dài trong Kafka poll thread** để tạo backpressure. Dùng pause/resume và cấu hình listener theo API/version, sau đó kiểm tra behavior khi DB outage/rebalance.
+**Never call long `Thread.sleep` inside the Kafka poll thread** to apply backpressure. Use pause/resume and listener config per your API/version, then test behavior under DB outages and rebalances.
 
-## 17. Manager dispatch và worker capacity phải cùng được giới hạn
+## 17. Both Manager Dispatch and Worker Capacity Must Be Bounded
 
-Trong partitioning, manager có thể tạo 100 partitions nhưng cluster chỉ xử lý tám worker StepExecutions cùng lúc. Điều này không mặc nhiên là lỗi nếu có queue và SLA rõ.
+In partitioning, the manager might create 100 partitions while the cluster runs only eight worker `StepExecution`s concurrently. That is normal if queues and SLAs are properly sized.
 
-Nên phối hợp:
+Coordinate across:
 
-1. Manager outstanding requests/partitions limit.
-2. Broker queue depth, oldest message age hoặc consumer lag.
-3. Consumer concurrency và worker executor queue.
-4. JDBC/HTTP pool budgets trên mọi worker JVM.
-5. JobRepository metadata load và transaction capacity.
-6. Reply/correlation handling khi worker hoàn thành đảo thứ tự.
+1. Manager outstanding requests/partitions cap.
+2. Broker queue depth, oldest message age, or consumer lag.
+3. Consumer concurrency and worker executor queues.
+4. JDBC/HTTP pool budgets across all worker JVMs.
+5. `JobRepository` metadata load and transaction capacity.
+6. Reply/correlation handling when workers finish out of order.
 
 ~~~mermaid
 flowchart LR
-    M["Manager dispatch"] --> G{"Outstanding dưới ngưỡng?"}
-    G -->|Có| B[["Broker queue"]]
-    G -->|Không| WAIT["Backpressure"]
+    M["Manager dispatch"] --> G{"Outstanding below threshold?"}
+    G -->|Yes| B[["Broker queue"]]
+    G -->|No| WAIT["Backpressure"]
     B --> A["Admission boundary"]
     A --> W["Worker step/handler"]
     W --> DB[("DB/JobRepository")]
     W -. "Reply/status" .-> M
 ~~~
 
-Sơ đồ là luồng logic: broker **không tự gọi /readyz** để quyết định message delivery. Ứng dụng phải làm chủ listener/admission thực.
+This is a logical flow: the broker **does not call `/readyz`** to decide message delivery. Your application must govern actual listener/admission behavior.
 
-Nếu mọi worker BLOCKED nhưng manager tiếp tục publish, queue age tăng; cần chính sách throttle, stop/fail job có kiểm soát hoặc chờ trong deadline, tránh khiến broker retention/message TTL thành nguồn mất việc ngoài dự tính.
+If all workers turn `BLOCKED` while the manager keeps publishing, queue age climbs; enforce throttling, controlled job stop/fail, or bounded wait deadlines so broker retention/message TTL never silently drops work.
 
-## 18. Resource pool saturation không phải liveness failure
+## 18. Resource Pool Saturation Is Not a Liveness Failure
 
-Một worker có thể có 16 consumer threads nhưng chỉ bốn JDBC connections. Khi DB query chậm, JDBC pool pending tăng và các consumer chờ connection. JVM còn sống, không nên restart chỉ vì pool active bằng maximum.
+A worker may have 16 consumer threads sharing four JDBC connections. When DB queries slow down, JDBC pending waits climb and consumers block for connections. The JVM is alive—do not restart it simply because active connections hit max.
 
-| Metric | Tín hiệu cần điều tra |
+| Metric | Signal to Investigate |
 | --- | --- |
-| JDBC active, idle, pending | Pool có bị nghẽn không? |
-| Connection acquire p95/p99 | Handler chờ bao lâu trước query? |
-| DB lock wait/deadlocks | Nguồn nghẽn có phải contention? |
-| CPU/throttling | Worker có CPU-bound không? |
-| Heap/GC pauses | Prefetch/chunk buffers có quá lớn không? |
-| HTTP 429/503 và client pending | Quota hay API outage? |
-| Queue age/unacked/lag | Công việc đang chờ ở đâu? |
-| Active StepExecutions | Có work đang chạy và progress không? |
+| JDBC active, idle, pending | Is the pool congested? |
+| Connection acquire p95/p99 | How long do handlers wait before querying? |
+| DB lock waits/deadlocks | Is lock contention the real bottleneck? |
+| CPU/throttling | Is the worker CPU-bound? |
+| Heap/GC pauses | Are prefetch/chunk buffers oversized? |
+| HTTP 429/503 and client pending | Quota hit or API outage? |
+| Queue age/unacked/lag | Where is work piling up? |
+| Active `StepExecution`s | Is work running and advancing? |
 
-### Cách xử lý
+### How to Respond
 
-- Nếu DB còn capacity và pool nhỏ thật: cân nhắc tăng pool **có ngân sách**.
-- Nếu DB đã bão hòa: giảm concurrency, tối ưu query/index/lock.
-- Nếu API quota thấp: rate limit, bulkhead và Retry-After.
-- Nếu executor queue dài: giới hạn inflight, tránh queue vô hạn.
-- Nếu SDK mất thread safety: sửa object lifecycle trước khi tăng worker.
+- If the DB has headroom and the pool is genuinely small: consider raising the pool **within budget**.
+- If the DB is already saturated: lower concurrency and tune queries, indexes, and locks.
+- If API quota is low: rate-limit, bulkhead, and honor `Retry-After`.
+- If executor queues grow long: bound in-flight work and eliminate unbounded queues.
+- If an SDK lacks thread safety: fix object lifecycles before adding workers.
 
-**Không biến transient resource saturation thành NOT_READY theo kiểu bật/tắt liên tục.** Có thể giữ READY với backpressure hoặc chuyển DEGRADED; nếu không thể nhận thêm work an toàn trong thời gian đủ dài, chuyển BLOCKED có hysteresis.
+**Never turn transient resource saturation into flapping `NOT_READY` toggles.** Stay `READY` with backpressure or switch to `DEGRADED`; move to `BLOCKED` with hysteresis only when taking more work remains unsafe for a sustained window.
 
-## 19. Work progress khác process health
+## 19. Work Progress Differs from Process Health
 
-Một worker có thể READY nhưng đang có StepExecution chạy quá lâu mà không tiến triển. Cần metric/work monitoring riêng.
+A worker can be `READY` yet hold a `StepExecution` stuck for too long without progress. Dedicated work/metric monitoring is required.
 
-Gợi ý quan sát mỗi StepExecution/partition:
+Track per `StepExecution`/partition:
 
-- `lastCommittedChunkAt`: mốc commit gần nhất nếu được instrument đáng tin.
-- `readCount`, `writeCount`, `commitCount` và `rollbackCount`.
-- `lastProgressAt`: mốc có thay đổi có ý nghĩa, không phải mỗi heartbeat timer.
-- `stepExecutionId`, partition name, worker instance.
-- `queueAge`/message processing duration khi có middleware.
-- DB lock wait, connection acquire latency và thread stack trong khoảng chậm.
+- `lastCommittedChunkAt`: latest commit timestamp if reliably instrumented.
+- `readCount`, `writeCount`, `commitCount`, and `rollbackCount`.
+- `lastProgressAt`: last meaningful counter change—not heartbeat timer ticks.
+- `stepExecutionId`, partition name, and worker instance.
+- `queueAge`/message processing duration when using middleware.
+- DB lock waits, connection acquire latency, and thread stacks during stalls.
 
-**Đừng dùng mỗi HTTP heartbeat** để kết luận một partition còn đang làm việc. Timer có thể tiếp tục phát heartbeat dù handler bị treo trong DB lock.
+**Never rely solely on an HTTP heartbeat** to conclude a partition is advancing. Heartbeat timers keep firing even while handlers deadlock on the DB.
 
-### Vì sao slow partition chưa chắc bị kẹt?
+### Why a Slow Partition Is Not Always Hung
 
-Một chunk CPU nặng có thể xử lý hợp lệ 15 phút mà readCount chỉ tăng sau commit. Nếu watchdog dựa cứng vào “không có commit trong 60 giây” rồi kill worker, nó sẽ liên tục hủy những chunk lớn.
+A CPU-heavy chunk can legitimately run 15 minutes with `readCount` updating only at commit. A rigid watchdog killing workers after “no commit for 60 seconds” will repeatedly abort valid large chunks.
 
-Cần phân loại processing phases, p99 duration và business deadline. Watchdog là cơ chế **cảnh báo và đối soát**, không tự nhận quyền restart StepExecution thiếu an toàn.
+Classify processing phases, p99 durations, and business deadlines. Watchdogs exist for **alerting and reconciliation**—never to blindly restart `StepExecution`s unsafely.
 
-## 20. Stale StepExecution và worker zombie
+## 20. Stale StepExecutions and Zombie Workers
 
-Trong remote partitioning, manager giao partition A cho worker-1. Sau đó mất kết nối:
+In remote partitioning, the manager assigns partition A to worker-1, then connectivity drops:
 
 ~~~text
-Manager: chưa nhận reply từ worker-1
-Worker-1: vẫn đang chạy, DB transaction active
-Worker-2: sẵn sàng nhận việc
+Manager: has not received reply from worker-1
+Worker-1: still running, DB transaction active
+Worker-2: ready to accept work
 ~~~
 
-Nếu hệ thống tự giao A ngay cho worker-2 chỉ vì manager timeout, cả hai có thể ghi cùng dữ liệu. Đây là **duplicate execution** ở cấp StepExecution, không phải lỗi readiness đơn thuần.
+If the system immediately reassigns A to worker-2 solely on manager timeout, both workers can write the same data. That causes **duplicate execution** at the `StepExecution` level, not a simple readiness glitch.
 
-### Những bằng chứng cần kết hợp
+### Evidence to Combine
 
-1. Trạng thái StepExecution trong JobRepository.
-2. Worker instance còn sống không và có còn chạy work đó không.
-3. Heartbeat/progress có thực sự mới và gắn đúng execution không.
-4. Business DB/ledger đã commit phần nào.
+1. `StepExecution` status in `JobRepository`.
+2. Whether the worker instance is alive and still executing that work.
+3. Whether heartbeats/progress are genuinely fresh and bound to that execution.
+4. Which business DB/ledger writes already committed.
 5. Broker request/reply/ACK state.
-6. Lease/ownership/fencing nếu kiến trúc có bổ sung chúng.
+6. Leases/ownership/fencing tokens, if built into the architecture.
 
-Spring Batch JobRepository **không mặc nhiên là distributed lease/fencing token** cho mọi mô hình tự retry dispatch. Nếu cần bảo đảm một partition không bị hai worker thực thi đồng thời, phải thiết kế ownership/recovery riêng hoặc dùng cơ chế framework đã hỗ trợ đúng phạm vi.
+Spring Batch `JobRepository` **is not automatically a distributed lease/fencing token** for arbitrary retry-dispatch designs. To guarantee two workers never run the same partition concurrently, design explicit ownership/recovery or use framework-supported patterns within their guarantees.
 
-### Stuck không đồng nghĩa crash
+### Stuck Does Not Equal Crashed
 
-Một partition bị kẹt DB lock có thể cần cancel query, giảm concurrency hoặc sửa transaction chứ không cần khởi pod mới. Kill worker khi transaction đang commit có thể tạo thêm trạng thái “commit đã xảy ra nhưng manager chưa biết”.
+A partition blocked on a DB lock may need query cancellation, lower concurrency, or transaction fixes—not a pod restart. Killing a worker mid-commit can create another “committed without manager knowing” state.
 
-## 21. Graceful shutdown: draining trước, shutdown sau
+## 21. Graceful Shutdown: Drain First, Shut Down Second
 
-Một quy trình scale-down/rolling deploy an toàn:
+A safe scale-down/rolling-deploy sequence:
 
-1. **Đánh dấu DRAINING** và readiness NOT_READY để orchestrator thấy trạng thái.
+1. **Mark `DRAINING`** and set readiness to `NOT_READY` so the orchestrator sees the transition.
 
-2. **Ngừng nhận work mới** qua broker listener/admission boundary tương ứng. Không chỉ đổi HTTP status.
+2. **Halt new work intake** via the broker listener/admission gate—not just HTTP status.
 
-3. **Theo dõi active handlers/StepExecutions** và message prefetched/unacked. Không cho task queue phát sinh thêm mà không kiểm soát.
+3. **Monitor active handlers/`StepExecution`s** and prefetched/unacked messages; prevent uncontrolled queue buildup.
 
-4. **Cho work đang chạy kết thúc trong deadline hợp lý**, commit/rollback và gửi reply theo protocol.
+4. **Let active work finish within a reasonable deadline**, commit/roll back, and send replies per protocol.
 
-5. **Dọn resource**: đóng listener/consumer, executors, JDBC/HTTP clients và flush telemetry theo lifecycle.
+5. **Clean up resources:** close listeners/consumers, executors, JDBC/HTTP clients, and flush telemetry in lifecycle order.
 
-6. **Nếu hết deadline**, phần chưa hoàn tất cần được broker/JobRepository phục hồi; không giả định mọi work đã commit.
+6. **If the deadline expires**, recover incomplete work cleanly via broker/`JobRepository`; never assume everything committed.
 
-7. **Đối soát sau rollout**: StepExecution status, duplicate, lag, DLQ và business keys.
+7. **Reconcile after rollout:** inspect `StepExecution` statuses, duplicates, lag, DLQs, and business keys.
 
-Một trạng thái không hiếm:
+A common healthy state:
 
 ~~~text
 workerAdmission = DRAINING
 readiness = OUT_OF_SERVICE
 liveness = UP
 activeStepExecutions = 1
-lastCommitAt = gần đây
+lastCommitAt = recent
 ~~~
 
-Đây là healthy drain, không phải lỗi cần liveness restart.
+This is healthy draining, not a liveness failure needing restart.
 
-### Spring Boot graceful shutdown không đủ cho worker messaging
+### Spring Boot Graceful Shutdown Is Not Enough for Messaging Workers
 
-Với web server, cấu hình như sau hỗ trợ HTTP graceful shutdown:
+For web servers, settings like these enable HTTP graceful shutdown:
 
 ~~~yaml
 server:
@@ -636,102 +636,102 @@ spring:
     timeout-per-shutdown-phase: 90s
 ~~~
 
-Nhưng cấu hình đó **không tự đảm bảo** mọi Spring Integration inbound adapter, RabbitMQ/Kafka listener và worker step được drain đúng protocol. Cần lifecycle hooks đúng component, thứ tự đóng và test khi process bị kill.
+However, those properties **do not automatically guarantee** every Spring Integration inbound adapter, RabbitMQ/Kafka listener, and worker step drains cleanly per protocol. Configure component lifecycle hooks, shutdown ordering, and test under abrupt kills.
 
-## 22. Kubernetes termination, preStop và thứ tự ngắt intake
+## 22. Kubernetes Termination, preStop, and Intake Shutdown Order
 
-Khi kubelet terminate pod, tín hiệu stop và grace period có thể đến khi worker vẫn giữ partition. Cần xác định:
+When kubelet terminates a pod, `SIGTERM` and the grace period may arrive while the worker holds a partition. Define:
 
-- Ai đổi worker sang DRAINING trước?
-- Ai tắt consumer intake?
-- Ai chờ handler active?
-- Khi nào gửi reply/ACK/commit offset?
-- Bao lâu chờ trước khi force terminate?
-- Ai reconcile work chưa rõ kết quả?
+- Who flips the worker to `DRAINING` first?
+- Who stops consumer intake?
+- Who awaits active handlers?
+- When are replies/ACKs/offset commits sent?
+- How long to wait before force termination?
+- Who reconciles ambiguous outcomes?
 
-### Grace period phải có ngân sách
+### Grace Periods Need a Real Budget
 
-Giả sử chunk p99 duration 45 giây, có thể cần thêm thời gian gửi reply, rollback và đóng connection. Một grace period 10 giây thường không đủ cho load này, nhưng tăng vô hạn cũng không giải quyết hung worker. Chọn thời gian dựa trên SLO và failure test.
+If p99 chunk duration is 45 seconds, you also need time for replies, rollbacks, and connection shutdown. A 10-second grace period is too short here, while an infinite grace period solves nothing for wedged workers. Choose values from SLOs and failure tests.
 
-### preStop hook không phải transaction protocol
+### preStop Hooks Are Not a Transaction Protocol
 
-Kubernetes `preStop` có thể gọi endpoint nội bộ để bắt đầu drain, nhưng endpoint phải được xác thực và idempotent; hook cũng có deadline và có thể không chạy trong một số failure/crash. Không dựa toàn bộ tính đúng vào hook.
+A Kubernetes `preStop` hook can call an internal drain endpoint, yet that endpoint must be authenticated and idempotent; hooks also have timeouts and may not run on crashes. Never rest correctness entirely on hooks.
 
-**Thiết kế bắt buộc phải chịu kill đột ngột.** Graceful shutdown giảm xác suất redelivery, không loại bỏ cửa sổ worker commit trước khi manager nhận reply.
+**Design for sudden kills.** Graceful shutdown reduces redelivery probability, yet cannot eliminate the commit-before-reply window.
 
-### Rolling deploy khác phiên bản
+### Rolling Deploys Across Versions
 
-Manager/worker khác phiên bản có thể không tương thích message payload, StepExecutionRequest hoặc serializer. Health READY phải phản ánh khả năng dùng protocol tương ứng; nhưng cần thêm compatibility test và rollout strategy. Tăng replica không sửa protocol mismatch.
+Mismatched manager/worker versions can clash on message payloads, `StepExecutionRequest`s, or serializers. `READY` health must reflect compatible protocol support, backed by compatibility tests and rollout strategy. Adding replicas will not fix a protocol mismatch.
 
-## 23. Worker thuần scheduled job: readiness phải gắn với cách nhận việc
+## 23. Pure Scheduled-Job Workers: Tie Readiness to How Work Arrives
 
-Không phải mọi Spring Batch worker đều là message consumer. Một process có thể:
+Not every Spring Batch worker is a message consumer. A process may:
 
-- Nhận request qua RabbitMQ/Kafka.
-- Được manager điều phối qua remote partitioning.
-- Nhận lệnh qua HTTP endpoint nội bộ.
-- Tự launch Job qua scheduler hoặc command-line.
-- Chạy một worker step định kỳ bằng orchestration bên ngoài.
+- Pull requests from RabbitMQ/Kafka.
+- Be orchestrated by a manager via remote partitioning.
+- Accept commands via an internal HTTP endpoint.
+- Launch jobs itself via a scheduler or CLI.
+- Run a periodic worker step via external orchestration.
 
-Mỗi mô hình có **admission boundary** khác nhau. Với HTTP worker, readiness false giúp Service không định tuyến thêm HTTP request. Với message worker, phải điều khiển consumer. Với scheduler/CLI worker, readiness HTTP **không tự ngăn cron/scheduler launch job**.
+Each model has a distinct **admission boundary**. For HTTP workers, `readiness=false` keeps Services from routing HTTP requests. For message workers, you must control the consumer. For scheduler/CLI workers, HTTP readiness **does not stop cron/schedulers from launching jobs**.
 
-Nếu process vẫn có scheduled job triggers khi `ready=false`, scheduler phải tham chiếu admission policy hoặc được pause/disallow launch theo lifecycle. Nhưng **không tự hủy job đang RUNNING** chỉ vì readiness false: nó có transaction, checkpoint và stop/restart protocol riêng.
+If scheduled triggers can fire while `ready=false`, the scheduler must consult the admission policy or pause/disallow launches via lifecycle controls. **Never abort a `RUNNING` job** merely because readiness flipped false: it has its own transactions, checkpoints, and stop/restart protocol.
 
-### Một câu hỏi thiết kế bắt buộc
+### Mandatory Design Question
 
-**Ai có quyền cấp work cho worker khi nó NOT_READY?**
+**Who can still hand work to a worker when it is `NOT_READY`?**
 
-Nếu không trả lời bằng một component và API cụ thể, hệ thống mới có tín hiệu observability chứ chưa có kiểm soát readiness thật.
+If you cannot name a specific component and API enforcing the block, you have observability signals—not real readiness control.
 
-## 24. Retry storm: đừng dùng readiness và liveness để che nguyên nhân
+## 24. Retry Storms: Do Not Mask Root Causes with Readiness and Liveness
 
-Khi DB down, nhiều tầng có thể tự retry:
+When the DB goes down, multiple layers may retry simultaneously:
 
-- Producer publish retry.
-- Broker requeue/redelivery.
+- Producer publish retries.
+- Broker requeues/redeliveries.
 - Integration handler retry advice.
-- Spring Batch chunk/item retry.
-- Manager request timeout/retry.
-- Job restart.
+- Spring Batch chunk/item retries.
+- Manager request timeouts/retries.
+- Job restarts.
 
-Nếu worker liveness cũng fail theo DB, container restart liên tục; mỗi lần khởi động lại có thể làm mất counters trong memory và tạo thêm reconnect/publish attempts.
+If worker liveness also fails whenever the DB fails, containers crash-loop; every restart wipes in-memory counters and triggers extra reconnect and publish attempts.
 
-### Retry budget có chủ đích
+### Intentional Retry Budgets
 
-| Tầng | Giới hạn |
+| Layer | Cap |
 | --- | --- |
 | Handler/worker | Max attempts, backoff + jitter |
-| Broker | Delayed retry/DLQ, không requeue nóng vô hạn |
-| Manager | Outstanding requests limit, timeout/reconciliation |
-| Batch step | Fault-tolerant retry/skip theo business exception |
-| Job restart | Checkpoint ổn định, giới hạn số execution |
-| Database/API | Idempotency key, unique constraint, quota |
+| Broker | Delayed retry/DLQ; no tight hot requeues |
+| Manager | Outstanding requests cap, timeouts/reconciliation |
+| Batch step | Fault-tolerant retry/skip per business exception |
+| Job restart | Stable checkpoints, capped execution attempts |
+| Database/API | Idempotency keys, unique constraints, quotas |
 
-Readiness BLOCKED có thể **giảm intake khi downstream outage**, nhưng không đồng nghĩa các request đã nhận được ACK thành công. Các request đang inflight phải được drain, fail có trạng thái rõ hoặc redeliver theo policy.
+Readiness `BLOCKED` **throttles new intake during downstream outages**, yet does not mean in-flight requests were ACKed cleanly. In-flight requests must drain, fail explicitly, or redeliver per policy.
 
-### Phân loại lỗi
+### Error Classification
 
-- Lỗi mạng/DB tạm thời: reconnect/backoff, có thể giữ liveness UP.
-- Payload sai schema hoặc step name không đăng ký: thường fail fast, quarantine/DLQ.
-- Lỗi permission/secret invalid: BLOCKED hoặc fail startup theo chính sách, không retry liên tục.
-- Deadlock SQL: phân tích transaction, có thể retry bounded.
-- Business validation không thể phục hồi bằng chờ: không dùng readiness flap để “sửa”.
+- Transient network/DB errors: reconnect with backoff; keep liveness `UP`.
+- Malformed payload schemas or unregistered step names: fail fast to quarantine/DLQ.
+- Invalid credentials/permissions: `BLOCKED` or fail startup per policy—never tight-loop retry.
+- SQL deadlocks: analyze transactions; apply bounded retries.
+- Unrecoverable business validation errors: never try to “fix” via readiness flapping.
 
-## 25. Health và idempotency: hai ranh giới khác nhau
+## 25. Health and Idempotency Are Two Separate Boundaries
 
-Giả sử một worker xử lý chunk chứa event E42:
+Suppose a worker processes a chunk containing event E42:
 
 ~~~text
-T0  Broker giao request C42
-T1  Worker ghi event E42
-T2  Business DB COMMIT
-T3  JVM chết trước reply/ACK
-T4  Request C42 redeliver tới worker khác
+T0  Broker delivers request C42
+T1  Worker writes event E42
+T2  Business DB COMMITs
+T3  JVM dies before reply/ACK
+T4  Request C42 redelivers to another worker
 ~~~
 
-Cả hai worker có thể có liveness/readiness hoàn toàn hợp lệ ở thời điểm xử lý. **Không có health probe nào tự ngăn side effect bị nhân đôi**.
+Both workers can have completely valid liveness and readiness at execution time. **No health probe can prevent duplicate side effects.**
 
-Cần business idempotency. Với event identity ổn định, mẫu ledger:
+You need business idempotency. With stable event identity, a ledger pattern:
 
 ~~~sql
 CREATE TABLE applied_business_event (
@@ -741,45 +741,45 @@ CREATE TABLE applied_business_event (
 );
 ~~~
 
-Trong cùng business transaction, xác lập event theo unique constraint và thực hiện business update một lần. Nếu duplicate cùng event ID và payload hợp lệ, tránh áp dụng lại; nếu cùng ID nhưng payload khác, báo conflict.
+Inside the same business transaction, claim the event via the unique constraint and apply the business update once. On duplicate event ID with matching payload, skip reapplying; on matching ID with differing payload, raise a conflict.
 
-Không dùng `messageId`, `correlationId`, `partitionName` hoặc `jobExecutionId` mặc định làm khóa chống lặp xuyên job restart. Các ID đó có phạm vi giao nhận/execution khác business operation.
+Never rely on `messageId`, `correlationId`, `partitionName`, or `jobExecutionId` by default as cross-restart deduplication keys—their scopes belong to transport/execution, not business operations.
 
-Với HTTP side effect ngoài DB transaction, cần idempotency key ở API, outbox/inbox hoặc reconciliation riêng. Health READY chỉ nói **khả năng nhận việc**, không chứng minh exactly-once effect.
+For HTTP side effects outside the DB transaction, use API idempotency keys, outbox/inbox tables, or dedicated reconciliation. `READY` health attests only to **intake capability**, never exactly-once execution.
 
-## 26. Metrics tối thiểu cho readiness và tiến độ worker
+## 26. Minimum Metrics for Worker Readiness and Progress
 
-Một dashboard hữu ích cần tách **worker admission** khỏi **execution progress**.
+A good dashboard separates **worker admission** from **execution progress**.
 
-| Metric/log field | Câu hỏi |
+| Metric/Log Field | Question Answered |
 | --- | --- |
-| `worker_admission_state` | READY/BLOCKED/DRAINING đang ở trạng thái nào? |
-| `worker_readiness_transition_total` | Có flap nhiều lần không? |
-| `worker_listener_connected` | Consumer có kết nối/bound không? |
-| `worker_active_handlers` | Bao nhiêu request đang xử lý? |
-| `worker_active_step_executions` | Bao nhiêu partition StepExecution đang chạy? |
-| `worker_oldest_active_work_age` | Work lâu nhất đã chạy bao lâu? |
-| `worker_last_progress_age` | Đã bao lâu không có progress thực? |
-| `broker_oldest_message_age` | Công việc đang chờ trong broker bao lâu? |
-| `broker_redeliveries_total` | Có nhiều request giao lại không? |
-| `worker_reply_failures_total` | Có xử lý xong mà reply lỗi không? |
-| `job_repository_write_latency` | Metadata/checkpoint có chậm không? |
-| `jdbc_pool_pending` | Pool có cạn hoặc chờ không? |
-| `db_lock_wait` | Worker có tranh lock? |
-| `worker_retry_attempts_total` | Retry đang khuếch đại tải? |
-| `business_reconciliation_failures_total` | Kết quả cuối có sai? |
+| `worker_admission_state` | Is state currently `READY`, `BLOCKED`, or `DRAINING`? |
+| `worker_readiness_transition_total` | Is the worker flapping? |
+| `worker_listener_connected` | Is the consumer connected/bound? |
+| `worker_active_handlers` | How many requests are actively processing? |
+| `worker_active_step_executions` | How many partition `StepExecution`s are running? |
+| `worker_oldest_active_work_age` | How long has the oldest active work been running? |
+| `worker_last_progress_age` | How long since real progress occurred? |
+| `broker_oldest_message_age` | How long has work been sitting in the broker? |
+| `broker_redeliveries_total` | Are requests redelivering heavily? |
+| `worker_reply_failures_total` | Are finished chunks failing to reply? |
+| `job_repository_write_latency` | Are metadata/checkpoints slowing down? |
+| `jdbc_pool_pending` | Is the pool exhausted or queuing? |
+| `db_lock_wait` | Are workers contending on locks? |
+| `worker_retry_attempts_total` | Are retries amplifying load? |
+| `business_reconciliation_failures_total` | Are final outputs failing validation? |
 
-Tên metric chỉ là **gợi ý**, không phải metric tự sinh mặc định của Spring Batch/Actuator.
+Metric names are **suggestions**, not metrics automatically emitted by Spring Batch/Actuator.
 
-### Tránh high cardinality
+### Avoid High Cardinality
 
-Không đưa mỗi `stepExecutionId`, `partitionName`, `correlationId` hoặc business customer ID làm Prometheus label mặc định khi số giá trị có thể lên hàng chục nghìn/hàng triệu. Đặt chúng trong structured logs/traces; metric labels nên là `job`, `step`, `status`, `workerPool`, `errorCategory` có số giá trị kiểm soát.
+Never attach `stepExecutionId`, `partitionName`, `correlationId`, or customer IDs as default Prometheus labels when values can scale into tens of thousands or millions. Keep them in structured logs/traces; restrict metric labels to bounded dimensions like `job`, `step`, `status`, `workerPool`, and `errorCategory`.
 
-## 27. Log readiness transitions có lý do, không log mỗi probe
+## 27. Log Readiness Transitions with Reasons—Not Every Probe
 
-Một endpoint được kubelet gọi mỗi năm giây có thể tạo hàng triệu log vô ích nếu ghi INFO mỗi lần.
+An endpoint polled by kubelet every five seconds generates millions of useless logs if logged at `INFO` every call.
 
-Thay vào đó log **khi state thay đổi**:
+Instead, log **on state transitions**:
 
 ~~~text
 INFO  event=worker_admission_changed
@@ -805,46 +805,46 @@ INFO  event=worker_admission_changed
       workerInstance=worker-03
 ~~~
 
-Với mỗi transition nên có:
+Include on each transition:
 
-- Timestamp UTC và worker instance/version.
-- State trước/sau.
-- Mã lý do có tập giá trị hữu hạn.
-- Active handlers/StepExecutions và queue age nếu phù hợp.
-- Job/StepExecution IDs liên quan trong logs/traces chi tiết, không phải metric label.
-- Mốc drain deadline khi chuyển sang DRAINING.
+- UTC timestamp and worker instance/version.
+- Prior and new states.
+- Finite reason code enum.
+- Active handlers/`StepExecution`s and queue age where relevant.
+- Related `JobExecution`/`StepExecution` IDs in detailed logs/traces—not metric labels.
+- Drain deadline timestamp when transitioning to `DRAINING`.
 
-**Đừng log secret, password, toàn message payload hay raw exception có token** chỉ vì readiness sai. Health response cũng nên hạn chế chi tiết hiển thị cho đối tượng không có quyền.
+**Never log secrets, passwords, full message payloads, or raw exceptions carrying tokens** just because readiness dropped. Also restrict health endpoint details for unauthenticated callers.
 
-## 28. Hysteresis: tránh READY/BLOCKED flap
+## 28. Hysteresis: Preventing READY/BLOCKED Flapping
 
-Một readiness controller thay trạng thái mỗi lần connection pool hết một slot có thể khiến:
+A readiness controller flipping state whenever a connection pool hits capacity for an instant can trigger:
 
-1. Một loạt pod NOT_READY đồng thời.
-2. Controller tạm dừng consumer hàng loạt.
-3. Queue age tăng, manager timeout.
-4. Pod READY trở lại và nhận flood requests.
-5. DB chưa phục hồi bị quá tải lần nữa.
+1. Multiple pods turning `NOT_READY` simultaneously.
+2. Controllers pausing consumers en masse.
+3. Queue age spiking and managers timing out.
+4. Pods turning `READY` together and getting flooded.
+5. An unrecovered DB getting slammed again.
 
-### Chính sách minh họa
+### Illustrative Policy
 
-| Tín hiệu | Thời gian/ngưỡng giả định | Hành động |
+| Signal | Hypothetical Threshold/Window | Action |
 | --- | --- | --- |
-| Broker disconnect | Mất connection chưa phục hồi trong 5 giây | Chuyển BLOCKED, giảm intake |
-| DB pool pending | Cao trên ngưỡng liên tục 30 giây | DEGRADED, hạn chế concurrency |
-| DB không thể thực hiện thao tác thiết yếu | Lỗi xác định qua nhiều lần quan sát | BLOCKED |
-| Dependency phục hồi | 20 giây ổn định và listener bound | Chuyển READY |
-| Shutdown requested | Ngay sau khi đánh dấu drain | DRAINING, không nhận work mới |
+| Broker disconnect | Disconnected for 5 seconds without recovery | Switch `BLOCKED`, halt intake |
+| DB pool pending | Above threshold continuously for 30 seconds | `DEGRADED`, throttle concurrency |
+| DB unable to run essential ops | Confirmed across multiple observations | `BLOCKED` |
+| Dependency recovered | Stable for 20 seconds and listener bound | Switch `READY` |
+| Shutdown requested | Immediately upon drain trigger | `DRAINING`, stop new intake |
 
-Các giá trị **chỉ minh họa**. Mọi delay làm tăng reaction time; với lỗi nguy hiểm, không nên đợi 30 giây nếu nhận thêm work có thể làm mất dữ liệu. Với lỗi chập chờn, hysteresis giúp hệ thống ổn định.
+Values are **illustrative**. Every delay increases reaction time; for dangerous failures where taking more work corrupts data, do not wait 30 seconds. For transient blips, hysteresis keeps the fleet steady.
 
-Quan trọng là tách **health observations** khỏi **admission decision**. Một số lần timeout riêng lẻ có thể đưa worker DEGRADED mà không cần tuyên bố process chết.
+Crucially, separate **health observations** from **admission decisions**. Isolated timeouts may warrant `DEGRADED` without declaring process death.
 
-## 29. Unit test HealthIndicator và lifecycle state
+## 29. Unit Testing HealthIndicator and Lifecycle States
 
-Kiểm thử nhỏ nên chứng minh trạng thái ban đầu không READY, chuyển trạng thái đúng và không nhầm liveness với readiness.
+Small unit tests should prove initial state is not `READY`, transitions work accurately, and liveness is not conflated with readiness.
 
-Ví dụ JUnit 5 cho lớp ở phần 11:
+JUnit 5 example for the class in Section 11:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -876,36 +876,36 @@ class WorkerAdmissionHealthIndicatorTest {
 }
 ~~~
 
-Test này xác minh **indicator state machine đơn giản**, không chứng minh listener đã pause hay JobRepository đang chạy. Cần thêm tests ở các boundary thật.
+This verifies **the simple indicator state machine**, not whether listeners actually paused or `JobRepository` is healthy. Add tests at the real boundaries too.
 
-### Test nâng cao controller
+### Deeper Controller Tests
 
-- Consumer bound nhưng DB unavailable → vẫn BLOCKED.
-- DB recovered nhưng handler chưa đăng ký → vẫn BLOCKED.
-- Tất cả điều kiện đạt → READY đúng một lần.
-- Broker disconnect từ READY → BLOCKED và intake thực sự dừng theo policy.
-- Transition DRAINING → không được tự READY lại vì một callback reconnect muộn.
-- Event đến đồng thời từ hai threads → state nhất quán.
-- Flapping threshold/hysteresis → không toggle liên tục.
-- Indicator `health()` không gọi DB/API; thời gian đáp ứng thấp và ổn định.
+- Consumer bound while DB is unavailable → remains `BLOCKED`.
+- DB recovers while handler is unregistered → remains `BLOCKED`.
+- All preconditions met → transitions to `READY` cleanly once.
+- Broker disconnects while `READY` → switches `BLOCKED` and intake stops per policy.
+- In `DRAINING` → never reverts to `READY` on a late reconnect callback.
+- Concurrent events from two threads → consistent state.
+- Flapping thresholds/hysteresis → no rapid toggling.
+- `health()` makes zero DB/API calls; responds quickly and consistently.
 
-## 30. Integration test Actuator và consumer admission
+## 30. Integration Testing Actuator and Consumer Admission
 
-Với Spring Boot test có Actuator và messaging listener thật, phải kiểm tra cả **HTTP response** lẫn **khả năng nhận work**.
+In Spring Boot integration tests with Actuator and real messaging listeners, verify both **HTTP responses** and **actual work intake**.
 
-| Bước | HTTP readiness | Consumer behavior kỳ vọng |
+| Phase | HTTP Readiness | Expected Consumer Behavior |
 | --- | --- | --- |
-| Khởi tạo nhưng chưa bound | 503/OUT_OF_SERVICE | Không xử lý request mới |
-| Listener ready + dependencies OK | 200/UP | Nhận request theo budget |
-| Chủ động BLOCKED | 503/OUT_OF_SERVICE | Ngừng intake mới; work cũ theo drain policy |
-| Đang DRAINING | 503/OUT_OF_SERVICE | Không nhận việc mới, có thể hoàn tất work active |
-| Sau stop/restart hợp lệ | Theo bootstrap rồi READY | Consumer reconnect và khôi phục state |
+| Bootstrapped but unbound | 503/`OUT_OF_SERVICE` | Processes zero new requests |
+| Listener ready + dependencies OK | 200/`UP` | Accepts requests within budget |
+| Explicitly `BLOCKED` | 503/`OUT_OF_SERVICE` | Halts new intake; active work follows drain policy |
+| Actively `DRAINING` | 503/`OUT_OF_SERVICE` | Accepts no new work; completes active work |
+| After clean stop/restart | Follows bootstrap then `READY` | Consumer reconnects and restores state |
 
-HTTP status ở đây dựa trên default Boot mapping và group configuration đang kiểm thử; nếu app custom status mapping, assertions phải theo hợp đồng thật.
+HTTP statuses here assume default Boot mappings and the tested group config; if custom status mappings exist, assert against your real contract.
 
-### Đừng kiểm tra bằng sleep cố định
+### Avoid Fixed Sleeps in Tests
 
-Một test như:
+A test like:
 
 ~~~java
 startWorker();
@@ -913,238 +913,238 @@ Thread.sleep(3000);
 assertReady();
 ~~~
 
-dễ flaky trên CI. Dùng polling theo điều kiện với deadline hữu hạn, ví dụ Awaitility cho HTTP state và listener state, và kiểm tra business/metadata đầu ra sau khi request hoàn tất.
+flakes in CI. Poll conditions with finite deadlines—such as Awaitility for HTTP and listener states—and verify business/metadata outputs after requests complete.
 
-### Broker thật quan trọng
+### A Real Broker Matters
 
-In-memory Spring Integration `DirectChannel` không mô phỏng ACK, offset commit, redelivery, reply route hay consumer rebalance. Dùng Testcontainers/broker thật theo transport production để xác minh readiness gần với thực tế.
+In-memory Spring Integration `DirectChannel`s do not simulate ACKs, offset commits, redeliveries, reply routing, or consumer rebalances. Use Testcontainers or a real broker matching production transport to validate readiness realistically.
 
-## 31. Fault injection matrix: worker thật và các điểm lỗi
+## 31. Fault-Injection Matrix: Real Workers and Failure Points
 
-| Vị trí lỗi | Cách mô phỏng | Điều cần kiểm tra |
+| Failure Point | Simulation | What to Verify |
 | --- | --- | --- |
-| Trước listener subscribe | Block broker DNS/connect | Liveness có thể UP, readiness không được READY |
-| Sau listener subscribe | Cắt broker connection | Admission xuống và reconnect có kiểm soát |
-| JobRepository unavailable | Tạm ngắt metadata DB | Worker không nhận StepExecution mới thiếu an toàn |
-| Business DB pool cạn | Giữ connections trong test | Backpressure, không restart storm |
-| API 503/429 | Fault stub/circuit breaker | Retry budget và readiness policy hợp lý |
-| Handler kẹt DB lock | Giữ lock cố ý | Progress alert, không auto reassign thiếu ownership |
-| Worker chết trước commit | Kill process | Request/partition recovery đúng |
-| Worker chết sau commit trước ACK/reply | Kill đúng mốc | Business side effect không trùng |
-| Reply route unavailable | Chặn reply broker | Correlation/reconciliation, không blind retry |
-| DRAINING giữa chunk | Scale-down/hook | Không intake mới, work hiện tại có outcome rõ |
-| Kafka rebalance | Stop một consumer | Assignment/offset/idempotency đúng |
-| Rolling upgrade | Hai worker versions | Protocol/schema tương thích hoặc fail rõ |
+| Before listener subscribes | Block broker DNS/connect | Liveness can stay `UP`; readiness must not be `READY` |
+| After listener subscribes | Cut broker connection | Admission drops and reconnects cleanly |
+| `JobRepository` unavailable | Interrupt metadata DB | Workers do not unsafely accept new `StepExecution`s |
+| Business DB pool exhausted | Hold connections in test | Backpressure engages without restart storms |
+| API 503/429 | Fault stub/circuit breaker | Retry budgets and readiness policies behave sensibly |
+| Handler stuck on DB lock | Hold intentional lock | Progress alerts fire; no unsafe auto-reassignment |
+| Worker dies before commit | Kill process | Requests/partitions recover properly |
+| Worker dies after commit, before ACK/reply | Precision kill | Zero duplicate business side effects |
+| Reply path unavailable | Block reply broker | Correlation/reconciliation works without blind retries |
+| `DRAINING` mid-chunk | Scale-down/hook | Zero new intake; in-flight work reaches clear outcome |
+| Kafka rebalance | Stop one consumer | Assignments, offsets, and idempotency hold |
+| Rolling upgrade | Mixed worker versions | Protocols/schemas stay compatible or fail explicitly |
 
-**Phải kiểm tra cả ba mặt:** trạng thái health/admission, JobRepository/broker state và business data. Một test trả 503 đúng chưa chứng minh work không bị ACK nhầm.
+**Test all three layers:** health/admission state, `JobRepository`/broker state, and business data. Returning 503 properly does not prove requests weren't mis-ACKed.
 
-### Test tối thiểu nhiều JVM
+### Minimum Multi-JVM Test
 
-Dựng manager, hai worker processes, broker và JobRepository thật. Cho worker A đang commit chunk/partition rồi ngắt kết nối; worker B còn sống. Xác minh manager không nhận nhầm reply, StepExecution ownership/recovery đúng, không nhân đôi dữ liệu và worker readiness thể hiện đúng trạng thái intake.
+Run a manager, two worker processes, a real broker, and `JobRepository`. Have worker A begin committing chunks/partitions, then disconnect it while worker B stays alive. Verify the manager does not misroute replies, `StepExecution` ownership/recovery is sound, zero data duplicates appear, and worker readiness reflects actual intake state.
 
-## 32. Case study: 48 triệu giao dịch trong 40 phút
+## 32. Case Study: 48 Million Transactions in 40 Minutes
 
-Một hệ thống xử lý **48.000.000 giao dịch** trong **40 phút**, dùng remote partitioning với 12 worker JVM, Kafka/RabbitMQ theo transport được chọn và PostgreSQL cho JobRepository/đích.
+A system processes **48,000,000 transactions** within **40 minutes** using remote partitioning across 12 worker JVMs, Kafka/RabbitMQ depending on transport, and PostgreSQL for `JobRepository` and target storage.
 
-Throughput tối thiểu lý tưởng:
+Ideal minimum throughput:
 
 \[
 R_{\mathrm{required}}=
-\frac{48.000.000}{40 \times 60}
-=20.000\ \mathrm{items/s}
+\frac{48{,}000{,}000}{40 \times 60}
+=20{,}000\ \mathrm{items/s}
 \]
 
-Đây là cận lý tưởng, chưa tính startup, queuing, retry, commit overhead hoặc thời gian tail partition.
+This is an ideal floor before startup, queuing, retries, commit overhead, or tail-partition skew.
 
-### Thiết kế ban đầu có lỗi
+### Flawed Initial Design
 
-- Worker readiness báo UP ngay sau Spring Boot ApplicationReadyEvent.
-- Broker consumer chưa subscribe xong nhưng pod đã READY.
-- Manager gửi nhiều partition requests vào broker.
-- DB đích bị quá tải; một số handler retry liên tục.
-- Liveness kiểm tra DB ping, vì vậy nhiều JVM bị restart cùng lúc.
-- Reply mất, một số work bị gửi lại và writer chưa hoàn toàn idempotent.
+- Worker readiness reported `UP` immediately on Spring Boot `ApplicationReadyEvent`.
+- Pods turned `READY` before broker consumers finished subscribing.
+- Manager flooded the broker with partition requests.
+- Target DB overloaded; handlers retried relentlessly.
+- Liveness ran a DB ping, causing multiple JVMs to crash-loop simultaneously.
+- Replies dropped, work re-dispatched, and writers were not fully idempotent.
 
-Báo cáo chỉ nói nhiều message processed, nhưng JobExecution không hoàn thành đúng SLA và business reconciliation phát hiện duplicate.
+Dashboards reported high “messages processed,” yet `JobExecution` missed SLA and business reconciliation uncovered duplicates.
 
-### Phương án cải tiến
+### Improved Design
 
-1. Readiness chỉ READY sau khi handler, JobRepository và consumer intake thật sự hoạt động.
-2. Liveness không phụ thuộc trực tiếp DB/broker shared outage.
-3. Có worker admission controller đồng bộ trạng thái HTTP với listener pause/stop.
-4. Throttle manager outstanding partitions, giới hạn consumer concurrency.
-5. Có retry budget, exponential backoff + jitter và DLQ/quarantine.
-6. Writer upsert/ledger idempotent theo business key.
-7. Đo worker progress, DB lock wait, pool pending và broker queue age.
-8. Drain khi rolling deploy, không giao cùng StepExecution thiếu ownership policy.
+1. Readiness switches to `READY` only after handlers, `JobRepository`, and consumer intake are genuinely active.
+2. Liveness does not fail directly on shared DB/broker outages.
+3. A worker admission controller synchronizes HTTP readiness with listener pause/stop controls.
+4. Manager caps outstanding partitions; consumer concurrency is bounded.
+5. Retry budgets, exponential backoff + jitter, and DLQ/quarantine are enforced.
+6. Writers use idempotent upserts/ledgers keyed by business key.
+7. Dashboards track worker progress, DB lock waits, pool pending waits, and broker queue age.
+8. Rolling deploys drain cleanly, never reassigning the same `StepExecution` without ownership enforcement.
 
-### Ngân sách JDBC giả định
+### Hypothetical JDBC Connection Budget
 
-DB cho phép 140 connections. Nếu 12 worker JVM, mỗi pool max 8 connections thì trần worker là `12 × 8 = 96`. Dành 16 cho manager/metadata pool khác và 24 cho ứng dụng khác/headroom:
+The DB permits 140 connections. With 12 worker JVMs at max 8 connections each, worker ceiling is `12 × 8 = 96`. Reserve 16 for manager/other metadata pools and 24 for other apps/headroom:
 
 \[
 96+16+24=136 \leq 140
 \]
 
-Đây chỉ là **trần connection cấu hình**, không chứng minh DB CPU/I/O/lock chịu được tải. Nếu scale lên 16 worker mà giữ max 8, trần riêng worker là 128, cộng phần còn lại 40 thành 168, vượt ngân sách.
+This is only the **configured connection ceiling**, not proof DB CPU/I/O/locks handle the load. Scaling to 16 workers at max 8 pushes workers alone to 128 plus 40 = 168, blowing past budget.
 
-### Benchmark minh họa
+### Illustrative Benchmark
 
-| Cấu hình | Throughput hữu ích | Thời gian lý tưởng N/R | Kết quả |
+| Configuration | Useful Throughput | Ideal Time (N / R) | Outcome |
 | --- | ---: | ---: | --- |
-| 8 workers, DB contention | 17.000 item/s | 47,1 phút | Chậm SLA |
-| 12 workers, DB contention | 21.000 item/s | 38,1 phút | Rất ít headroom |
-| 12 workers, sửa contention và bounded retries | 24.000 item/s | 33,3 phút | Có headroom |
-| 16 workers, DB sát trần | 25.000 item/s | 32,0 phút | Lợi ích biên nhỏ |
-| 12 workers, retry không idempotent | 26.000 attempts/s báo cáo | Không đáng tin | FAIL correctness |
+| 8 workers, DB contention | 17,000 items/s | 47.1 min | Misses SLA |
+| 12 workers, DB contention | 21,000 items/s | 38.1 min | Minimal headroom |
+| 12 workers, contention fixed + bounded retries | 24,000 items/s | 33.3 min | Solid headroom |
+| 16 workers, DB near ceiling | 25,000 items/s | 32.0 min | Tiny marginal gain |
+| 12 workers, non-idempotent retries | 26,000 attempts/s reported | Unreliable | FAILS correctness |
 
-Tất cả con số là **giả định**. Thời gian `N/R` là ước lượng theo throughput, không phải thời gian JobExecution thực tế. Phải benchmark toàn job với retry/failover và đối soát business keys trước khi chọn.
+All numbers are **hypothetical**. `N/R` estimates throughput runtime, not true `JobExecution` wall time. Always benchmark full jobs with retries/failover and reconcile business keys before choosing a configuration.
 
-### Bài học từ sự cố
+### Incident Takeaways
 
-Readiness đúng giúp điều phối **khi nào nhận thêm phần việc**, không tự sửa DB contention hay duplicate. Liveness đúng tránh restart storm, nhưng không tự ngăn StepExecution zombie. Cần kết hợp ownership/recovery, backpressure, idempotency và observability.
+Accurate readiness governs **when to accept more work**; it does not fix DB contention or duplicates on its own. Accurate liveness prevents restart storms, yet does not stop zombie `StepExecution`s. Combine ownership/recovery, backpressure, idempotency, and observability.
 
-## 33. Runbook xử lý worker NOT_READY
+## 33. Runbook for NOT_READY Workers
 
-Khi alert cho thấy nhiều worker NOT_READY, đừng mặc định restart toàn bộ.
+When alerts report multiple `NOT_READY` workers, never blindly restart the fleet.
 
-**Bước 1 — Phân loại tín hiệu.** Kiểm tra readiness state/reason, liveness, startup status và active handlers. Nếu DRAINING trong một rollout có kế hoạch, đó có thể là trạng thái bình thường.
+**Step 1 — Classify the signal.** Inspect readiness state/reason, liveness, startup status, and active handlers. If `DRAINING` during a planned rollout, it may be expected.
 
-**Bước 2 — Kiểm tra broker.** RabbitMQ connection/channel/consumer count, ready/unacked; hoặc Kafka consumer assignments, lag, rebalance, paused state.
+**Step 2 — Inspect the broker.** Check RabbitMQ connections/channels/consumer counts and ready/unacked messages; or Kafka consumer assignments, lag, rebalances, and paused state.
 
-**Bước 3 — Kiểm tra JobRepository.** Metadata schema, connection wait, status các StepExecutions RUNNING/FAILED và số execution có dấu hiệu stale.
+**Step 3 — Inspect `JobRepository`.** Check metadata schema, connection waits, `RUNNING`/`FAILED` `StepExecution`s, and stale executions.
 
-**Bước 4 — Kiểm tra downstream.** JDBC active/pending, SQL latency, lock waits, HTTP 429/503, CPU/heap/GC.
+**Step 4 — Inspect downstream systems.** Check JDBC active/pending counts, SQL latency, lock waits, HTTP 429/503s, and CPU/heap/GC.
 
-**Bước 5 — Kiểm tra admission thực.** Worker đã pause intake chưa? Có còn active work không? Queue có đang bị flood vì manager tiếp tục publish không?
+**Step 5 — Verify actual admission.** Did workers pause intake? Is work still running? Are queues flooding because the manager keeps publishing?
 
-**Bước 6 — Kiểm tra retry.** Attempts/backoff/DLQ và mức khuếch đại tải; không bật requeue nóng chỉ để “chữa” readiness.
+**Step 6 — Inspect retries.** Check attempts/backoff/DLQs and load amplification; never enable hot requeues just to “make readiness green.”
 
-**Bước 7 — Chọn recovery.** Reconnect/tune capacity/restart từng worker theo nguyên nhân; với StepExecution chưa rõ kết quả phải reconcile trước khi dispatch lại.
+**Step 7 — Pick recovery.** Reconnect, tune capacity, or restart individual workers per root cause; reconcile ambiguous `StepExecution`s before re-dispatching.
 
-**Bước 8 — Đối soát.** Xác nhận JobExecution outcomes và dữ liệu cuối; log/health UP không tự chứng minh output đúng.
+**Step 8 — Reconcile.** Confirm `JobExecution` outcomes and final data; green logs/health `UP` never prove output correctness on their own.
 
-### Khi nào restart process?
+### When Should You Restart a Process?
 
-Chỉ khi có lỗi cục bộ không tự phục hồi, hoặc runbook đã xác định restart an toàn cho những StepExecutions đang hoạt động. Với outage chung của DB/broker, restart đồng loạt thường không giúp ích.
+Only on unrecoverable local failures, or when the runbook verifies safe restart for active `StepExecution`s. During shared DB or broker outages, mass restarts rarely help.
 
-## 34. Các ngộ nhận phổ biến
+## 34. Common Misconceptions
 
-| Ngộ nhận | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “/health trả 200 nghĩa worker xử lý được partition.” | Có thể chưa có consumer/JobRepository/reply path. |
-| “Pod readiness false làm Kafka/RabbitMQ ngừng giao message.” | Không tự động; cần listener/admission control. |
-| “Broker down thì liveness DOWN để kubelet restart.” | Restart storm có thể làm outage tệ hơn. |
-| “ApplicationReadyEvent đồng nghĩa consumer subscribed.” | Hai lifecycle khác nhau, cần xác minh. |
-| “Readiness false nghĩa mọi chunk bị rollback.” | Worker có thể đang drain và commit. |
-| “Health UP chứng minh StepExecution đang tiến triển.” | Phải theo dõi progress riêng. |
-| “Manager timeout nghĩa worker cũ đã dừng.” | Worker cũ có thể vẫn chạy/đã commit. |
-| “JobRepository RUNNING luôn chứng minh process còn sống.” | Metadata có thể stale sau crash/network issue. |
-| “Restart pod sẽ đảm bảo không ghi trùng.” | Duplicate vẫn có thể xảy ra sau commit-before-reply. |
-| “Kafka pause đồng nghĩa stop và commit offset.” | Pause/stop/offset là các contract khác nhau. |
-| “RabbitMQ ACK là DB commit exactly once.” | Không mặc nhiên atomic. |
-| “Tăng worker giải quyết được pool exhaustion.” | Thêm connections/locks có thể làm DB chậm hơn. |
-| “Probe cứ query toàn bộ dependency là chắc.” | Probe nặng có thể gây overload và false failure. |
-| “Một lần JDBC pool full nên NOT_READY ngay.” | Cần capacity policy/hysteresis. |
-| “Không có partition_finished log tức transaction rollback.” | JVM có thể chết trước log sau khi commit. |
-| “Health là cơ chế idempotency/restart.” | Health là observability/admission; correctness cần transaction/metadata. |
+| “`/health` returning 200 means the worker can process partitions.” | Consumers, `JobRepository`, or reply paths may still be broken. |
+| “Pod readiness false stops Kafka/RabbitMQ message delivery.” | Not automatically; requires listener/admission control. |
+| “Fail liveness when the broker is down so kubelet restarts.” | Restart storms make outages worse. |
+| “`ApplicationReadyEvent` means consumers are subscribed.” | Two distinct lifecycles that require explicit verification. |
+| “Readiness false means all chunks rolled back.” | The worker may be draining and committing cleanly. |
+| “Health `UP` proves `StepExecution` is advancing.” | Progress must be monitored separately. |
+| “Manager timeout means the old worker stopped.” | The old worker may still be running or already committed. |
+| “`JobRepository RUNNING` always proves the process is alive.” | Metadata can go stale after crashes or network splits. |
+| “Restarting the pod guarantees zero duplicate writes.” | Duplicates can still occur in the commit-before-reply window. |
+| “Kafka pause equals stop and offset commit.” | Pause, stop, and offset commits are distinct contracts. |
+| “RabbitMQ ACK means exactly-once DB commit.” | Not atomic by default. |
+| “Adding workers solves pool exhaustion.” | Extra connections and locks can slow the DB down further. |
+| “Query every dependency inside the probe to be safe.” | Heavy probes add load and cause false failures under stress. |
+| “Flip `NOT_READY` the instant the JDBC pool fills once.” | Requires capacity policy and hysteresis. |
+| “Missing `partition_finished` log means rollback.” | JVM may have died after commit before flushing logs. |
+| “Health is an idempotency/restart mechanism.” | Health handles observability/admission; correctness needs transactions and metadata. |
 
-## 35. Checklist production readiness cho worker
+## 35. Worker Production-Readiness Checklist
 
-- [ ] Có định nghĩa rõ liveness/startup/readiness/progress/correctness.
-- [ ] Liveness không fail theo mọi outage chung của DB/broker/API.
-- [ ] Startup probe cho phép thời gian bootstrap thực tế và có deadline.
-- [ ] Readiness không READY trước khi handler/listener/các dependency cần thiết sẵn sàng.
-- [ ] `ApplicationReadyEvent` không bị dùng làm tín hiệu duy nhất.
-- [ ] Custom HealthIndicator trả trạng thái nhanh và không tạo side effect.
-- [ ] Broker consumer intake thực sự dừng/giảm khi BLOCKED/DRAINING.
-- [ ] Kubernetes readiness false không bị nhầm với pause broker.
-- [ ] Remote chunking kiểm tra đường reply/correlation.
-- [ ] Remote partitioning kiểm tra JobRepository/StepLocator/ExecutionContext.
-- [ ] Có cơ chế giới hạn outstanding work và executor/consumer concurrency.
-- [ ] JDBC/HTTP pools có budget toàn cluster, không chỉ từng JVM.
-- [ ] Readiness thresholds có hysteresis để tránh flap.
-- [ ] Có metric progress cho active StepExecutions và queue age.
-- [ ] Có phương án xử lý stuck worker, stale metadata và ownership an toàn.
-- [ ] Không tự giao cùng StepExecution khi worker cũ có thể đang chạy.
-- [ ] Retry có giới hạn, backoff/jitter và DLQ policy.
-- [ ] Writer idempotent, checkpoint/restart có thể đối soát.
-- [ ] Worker có graceful drain trước khi scale-down/rolling deploy.
-- [ ] Termination grace period phù hợp chunk p99/rollback/reply.
-- [ ] Vẫn an toàn khi worker bị kill đột ngột, bỏ qua lifecycle hooks.
-- [ ] Health endpoints hạn chế chi tiết/được bảo vệ; không tiết lộ secrets.
-- [ ] Logs ghi readiness transition reasons, IDs động không vào metric labels quá lớn.
-- [ ] Có unit/integration test cho NOT_READY mà consumer không intake.
-- [ ] Có fault injection trước/sau commit và khi reply mất.
-- [ ] Có runbook xử lý outage mà không restart đồng loạt.
-- [ ] Chỉ công nhận phương án đạt khi throughput hữu ích, SLA **và** dữ liệu đúng.
+- [ ] Liveness, startup, readiness, progress, and correctness are clearly defined.
+- [ ] Liveness never fails on shared DB/broker/API outages.
+- [ ] Startup probe provides realistic bootstrap time with a finite deadline.
+- [ ] Readiness never turns `READY` before handlers, listeners, and essential dependencies are ready.
+- [ ] `ApplicationReadyEvent` is never treated as the sole readiness signal.
+- [ ] Custom `HealthIndicator` responds quickly with zero side effects.
+- [ ] Broker consumer intake genuinely pauses/throttles when `BLOCKED` or `DRAINING`.
+- [ ] Kubernetes readiness false is not mistaken for pausing the broker.
+- [ ] Remote chunking verifies reply paths and correlation.
+- [ ] Remote partitioning verifies `JobRepository`, `StepLocator`, and `ExecutionContext`.
+- [ ] Outstanding work, executor concurrency, and consumer concurrency are bounded.
+- [ ] JDBC/HTTP pools are budgeted cluster-wide, not merely per JVM.
+- [ ] Readiness thresholds use hysteresis to prevent flapping.
+- [ ] Metrics track progress for active `StepExecution`s and queue age.
+- [ ] Procedures handle stuck workers, stale metadata, and safe ownership transfers.
+- [ ] The same `StepExecution` is never reassigned while the old worker may still be running.
+- [ ] Bounded retries, backoff/jitter, and DLQ policies are enforced.
+- [ ] Writers are idempotent, with reconcilable checkpoints and restarts.
+- [ ] Workers drain gracefully prior to scale-down or rolling deploys.
+- [ ] Termination grace periods accommodate p99 chunks, rollbacks, and replies.
+- [ ] Architecture stays safe even when workers are killed abruptly without running lifecycle hooks.
+- [ ] Health endpoints are secured and suppress sensitive details and secrets.
+- [ ] Logs capture readiness transition reasons while dynamic IDs stay out of high-cardinality metric labels.
+- [ ] Unit/integration tests prove `NOT_READY` workers stop consuming work.
+- [ ] Fault injection covers pre/post-commit crashes and lost replies.
+- [ ] Runbooks handle outages without mass restarts.
+- [ ] Solutions pass only when useful throughput, SLA, **and** data correctness all pass.
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-Check Questions
 
-**1. Worker trả HTTP 200 nhưng Kafka listener chưa assigned partition. Có được coi READY không?**
+**1. A worker returns HTTP 200 yet its Kafka listener has zero assigned partitions. Should it be considered `READY`?**
 
-Không nếu hợp đồng readiness đòi khả năng nhận record. Cần đo listener/assignment/admission thực tế; HTTP liveness UP chỉ nói process còn sống.
+No, if the readiness contract requires the ability to receive records. Measure actual listener/assignment/admission state; HTTP liveness `UP` only proves the process is alive.
 
-**2. DB tạm ngừng 20 giây. Vì sao thường không nên fail liveness?**
+**2. The DB stalls briefly for 20 seconds. Why shouldn't liveness fail?**
 
-Vì đây là shared dependency outage, không phải lỗi process không phục hồi. Restart tất cả worker có thể tạo reconnect/retry storm.
+Because it is a shared dependency outage, not an unrecoverable process fault. Restarting every worker triggers reconnect and retry storms.
 
-**3. Pod NOT_READY có ngừng nhận RabbitMQ message không?**
+**3. Does a `NOT_READY` pod stop pulling RabbitMQ messages?**
 
-Không tự động. Worker phải điều khiển listener/container intake theo lifecycle API hoặc admission boundary tương đương.
+Not automatically. The worker must pause/stop listener intake via its lifecycle API or an admission boundary.
 
-**4. Worker đang DRAINING có thể còn StepExecution RUNNING không?**
+**4. Can a `DRAINING` worker still have a `RUNNING` `StepExecution`?**
 
-Có. Nó đang hoàn tất phần đã nhận và không nhận thêm work mới. Đây không tự động là lỗi.
+Yes. It is finishing work already accepted while refusing new work. That is normal, not an automatic error.
 
-**5. Tại sao JobRepository quan trọng với readiness remote partitioning?**
+**5. Why does `JobRepository` matter for remote partitioning readiness?**
 
-Worker cần truy xuất StepExecution/ExecutionContext và lưu checkpoint/status theo giao thức. Không truy cập metadata có thể khiến xử lý/recovery sai.
+Workers must fetch `StepExecution`/`ExecutionContext` and persist checkpoints/statuses per protocol. Inaccessible metadata breaks processing and recovery.
 
-**6. Remote chunking còn cần kiểm tra đường nào ngoài inbound và writer?**
+**6. Beyond inbound consumption and the writer, what path must remote chunking check?**
 
-Đường gửi reply/correlation để manager nhận kết quả; commit DB rồi mất reply có thể dẫn tới timeout và redelivery.
+The reply/correlation path back to the manager; committing to the DB and losing the reply causes timeouts and redeliveries.
 
-**7. HikariCP pending tăng, có nên lập tức restart worker không?**
+**7. HikariCP pending waits are rising—should you immediately restart the worker?**
 
-Không. Xem DB load/locks/query latency và pool budget; có thể cần giảm concurrency hoặc tối ưu DB.
+No. Inspect DB load, locks, query latency, and pool budgets; lowering concurrency or tuning the DB may be needed instead.
 
-**8. ApplicationReadyEvent có đảm bảo Kafka consumer đã subscribe không?**
+**8. Does `ApplicationReadyEvent` guarantee Kafka consumers are subscribed?**
 
-Không. Nó là mốc Spring Boot lifecycle, cần kiểm tra trạng thái listener/consumer thực.
+No. It is a Spring Boot lifecycle milestone; verify actual listener/consumer state.
 
-**9. Worker gửi heartbeat mỗi giây có chứng minh partition đang tiến triển không?**
+**9. A worker emits a heartbeat every second. Does that prove its partition is progressing?**
 
-Không. Timer có thể hoạt động trong khi handler kẹt DB lock. Cần progress theo work và metadata.
+No. The timer can fire while handlers sit deadlocked on the DB. Track work progress and metadata separately.
 
-**10. Manager timeout một StepExecution, có nên giao ngay cho worker khác?**
+**10. The manager times out on a `StepExecution`. Should it immediately hand it to another worker?**
 
-Không khi worker cũ có thể còn chạy. Phải reconcile ownership/metadata và side effect trước.
+No, while the old worker might still be running. Reconcile ownership, metadata, and side effects first.
 
-**11. Liveness, readiness và idempotency giải quyết ba vấn đề gì?**
+**11. What three distinct problems do liveness, readiness, and idempotency solve?**
 
-Liveness giúp quyết định restart process; readiness quyết định admission work mới; idempotency bảo vệ business effect khi work được chạy lại.
+Liveness decides whether to restart the process; readiness controls admission of new work; idempotency protects business effects when work replays.
 
-**12. HealthIndicator được gọi mỗi năm giây có nên query toàn bảng nguồn không?**
+**12. Should a `HealthIndicator` polled every five seconds scan the entire source table?**
 
-Không. Probe phải nhanh, nhẹ, tránh tạo tải phụ và deadlock/timeout khi hệ thống đang stress.
+No. Probes must be fast and lightweight, avoiding extra load, deadlocks, and timeouts under stress.
 
-**13. Kafka pause có tự commit offset những record đã xử lý không?**
+**13. Does Kafka pause automatically commit offsets for already-processed records?**
 
-Không. Pause intake và offset commit là hai hợp đồng khác nhau, phải tuân listener ack/transaction policy.
+No. Pausing intake and committing offsets are separate contracts governed by listener ACK/transaction policies.
 
-**14. Khi worker chết sau DB commit nhưng trước ACK, điều gì có thể xảy ra?**
+**14. When a worker dies after DB commit yet before ACK, what can happen?**
 
-Broker có thể redeliver; cần idempotent writer, correlation và reconciliation để không tạo duplicate side effects.
+The broker may redeliver; idempotent writers, correlation, and reconciliation prevent duplicate side effects.
 
-**15. Khi tăng số replica từ 12 lên 16, tại sao phải tính lại JDBC pool?**
+**15. When scaling replicas from 12 to 16, why must you recalculate the JDBC pool?**
 
-Tổng trần connection của cluster tăng theo số pool. Có thể vượt DB connection budget hoặc gây lock contention dù mỗi JVM vẫn dùng pool như cũ.
+The cluster-wide connection ceiling grows with pool count, risking exceeding the DB connection budget or worsening lock contention even when per-JVM settings stay unchanged.
 
-**16. Khi nào readiness DOWN lại là hành vi tốt?**
+**16. When is readiness `DOWN` actually good behavior?**
 
-Khi worker chủ động DRAINING, chưa bootstrap xong hoặc tạm không thể nhận work mới an toàn. Liveness vẫn có thể UP và work đang chạy được drain.
+When the worker is intentionally `DRAINING`, still bootstrapping, or temporarily unable to accept new work safely. Liveness can stay `UP` while active work drains.
 
 ---
 
-**Ghi nhớ:** **Liveness quyết định có cần restart process; readiness quyết định có thể nhận work mới; progress cho biết StepExecution có tiếp tục; correctness cần JobRepository và đối soát dữ liệu.** Với worker Spring Batch chạy qua RabbitMQ/Kafka, readiness HTTP **không tự điều khiển consumer**. Thiết kế tốt phải nối admission signal với listener lifecycle, backpressure và graceful drain, đồng thời chịu được crash sau commit trước reply, xử lý retry/restart an toàn và tránh restart storm khi dependency chung gặp sự cố. Mục tiêu là **worker có khả năng nhận việc rõ ràng, phục hồi được và hoàn thành đúng dữ liệu trong SLA**.
+**Remember:** **Liveness decides whether a process needs restarting; readiness decides whether it can accept new work; progress shows whether `StepExecution` is advancing; correctness requires `JobRepository` and data reconciliation.** For Spring Batch workers consuming from RabbitMQ or Kafka, HTTP readiness **does not control consumers automatically**. A sound design links admission signals to listener lifecycles, backpressure, and graceful draining—while surviving post-commit/pre-reply crashes, handling retries/restarts safely, and preventing restart storms during shared dependency outages. The goal is **workers with explicit intake control, reliable recovery, and accurate data completion within SLA**.

@@ -1,44 +1,44 @@
-# Thiết lập tài nguyên JVM theo giới hạn container
+# Configuring JVM resources to match container limits
 
-Một ứng dụng Spring chạy tốt trên máy phát triển vẫn có thể bị Kubernetes khởi động lại khi đưa vào Pod: Java heap còn trống nhưng container đã hết bộ nhớ, hoặc CPU bị giới hạn khiến quá trình khởi động và thu gom rác kéo dài. Thiết lập tài nguyên JVM cần bắt đầu từ giới hạn của container và đặc điểm tải thực tế.
+A Spring application that runs fine on a developer machine can still be restarted by Kubernetes when placed in a Pod: Java heap still has free space while the container has run out of memory, or CPU is throttled so startup and garbage collection drag out. Configuring JVM resources must start from container limits and actual load characteristics.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, ứng dụng còn có thể sử dụng DiscoveryClient, nguồn cấu hình ConfigMap/Secret và Spring Cloud LoadBalancer. Các thành phần này cùng chia sẻ tài nguyên với nghiệp vụ. Configuration Watcher nếu chạy thành Deployment riêng cần ngân sách riêng; không cộng toàn bộ bộ nhớ của nó vào JVM ứng dụng.
+In the **SPRING_CLOUD_KUBERNETES** module, the application may also use DiscoveryClient, ConfigMap/Secret config sources, and Spring Cloud LoadBalancer. These components share resources with business logic. Configuration Watcher, if run as a separate Deployment, needs its own budget; do not add all of its memory into the application JVM.
 
-Bài học thuộc chương **Đóng gói ứng dụng**, tập trung vào cách thiết lập và kiểm chứng ngân sách JVM. Sau bài này, bạn có thể:
+This lesson belongs to the **Application Packaging** chapter, focusing on setting up and verifying the JVM budget. After this lesson, you can:
 
-- Phân biệt Kubernetes requests/limits với kích thước Java heap.
-- Chọn cách đặt heap cố định hoặc theo phần trăm bộ nhớ container.
-- Dự trù bộ nhớ ngoài heap và mức đồng thời phù hợp với CPU.
-- Cấu hình một Deployment có JVM options và health probes nhất quán.
-- Thu thập bằng chứng để phân biệt Java OOM, container OOM và CPU throttling.
+- Distinguish Kubernetes requests/limits from Java heap size.
+- Choose between fixed heap sizing or sizing as a percentage of container memory.
+- Budget for off-heap memory and concurrency suited to CPU limits.
+- Configure a Deployment with consistent JVM options and health probes.
+- Collect evidence to distinguish Java OOM, container OOM, and CPU throttling.
 
-## 1. Phạm vi ví dụ và các giả định
+## 1. Example scope and assumptions
 
-Các ví dụ JVM bên dưới hướng tới **HotSpot/OpenJDK 21 chạy trong Linux container**. Với JDK khác, bản cập nhật khác hoặc JVM của nhà cung cấp khác, hãy kiểm tra các tùy chọn được hỗ trợ và giá trị thực tế. Không áp dụng các cờ HotSpot này cho ứng dụng biên dịch thành native executable.
+The JVM examples below target **HotSpot/OpenJDK 21 running in a Linux container**. For other JDKs, other updates, or JVMs from other vendors, check supported options and actual values. Do not apply these HotSpot flags to applications compiled into native executables.
 
-Ví dụ sử dụng dịch vụ `catalog`:
+The example uses the `catalog` service:
 
-- Chạy ứng dụng Spring Boot dưới dạng executable JAR, phục vụ HTTP tại cổng `8080`.
-- Đã có Actuator; security cho phép kubelet truy cập các đường dẫn probe được minh họa.
-- Đã chọn cặp phiên bản Spring Boot/Spring Cloud tương thích; bài này không thay đổi dependency.
-- Có image ứng dụng tại registry mà cluster truy cập được.
-- Các lệnh thực hành dùng namespace thử nghiệm `spring-cloud-lab`.
+- Runs a Spring Boot application as an executable JAR, serving HTTP on port `8080`.
+- Has Actuator; security allows kubelet to access the illustrated probe paths.
+- Has a compatible Spring Boot/Spring Cloud version pair selected; this lesson does not change dependencies.
+- Has the application image in a registry accessible to the cluster.
+- Practice commands use the test namespace `spring-cloud-lab`.
 
-Các con số bộ nhớ và thời gian probe trong bài là **đầu vào minh họa để đo đạc**, không phải cấu hình mặc định cho mọi ứng dụng Spring.
+Memory numbers and probe timings in this lesson are **illustrative inputs for measurement**, not default configurations for every Spring application.
 
-## 2. Requests, limits và heap là ba khái niệm khác nhau
+## 2. Requests, limits, and heap are three different concepts
 
-| Thiết lập | Vai trò | Không thể suy ra trực tiếp |
+| Setting | Role | Cannot be directly inferred |
 | --- | --- | --- |
-| `requests.memory` | Đầu vào cho scheduler khi bố trí Pod | JVM sẽ đặt `-Xmx` bằng request |
-| `limits.memory` | Giới hạn bộ nhớ áp dụng cho container | Toàn bộ dung lượng này dành cho heap |
-| `requests.cpu` | Đầu vào lập lịch và phân chia CPU khi tranh chấp | Số thread Java nên bằng giá trị request |
-| `limits.cpu` | Giới hạn lượng CPU time container được sử dụng | Container được cấp riêng từng ấy lõi vật lý |
-| `-Xmx` | Trần Java heap | Trần bộ nhớ của cả tiến trình |
+| `requests.memory` | Input to the scheduler when placing the Pod | JVM will set `-Xmx` equal to request |
+| `limits.memory` | Memory limit enforced on the container | All of this capacity goes to heap |
+| `requests.cpu` | Scheduling input and CPU share under contention | Java thread count should equal the request value |
+| `limits.cpu` | Cap on CPU time the container can consume | Container receives that many dedicated physical cores |
+| `-Xmx` | Java heap ceiling | Memory ceiling for the entire process |
 
-Trên Linux, runtime dùng cgroups để thực thi giới hạn. CPU vượt quota có thể bị throttling; bộ nhớ vượt giới hạn có thể dẫn tới OOM kill. Request không thay thế limit. Việc dùng quá memory request cũng không tự động làm container bị kill ngay tại request. Xem [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+On Linux, the runtime uses cgroups to enforce limits. Exceeding CPU quota can cause throttling; exceeding the memory limit can lead to an OOM kill. A request does not replace a limit. Exceeding a memory request also does not automatically kill the container right at the request threshold. See [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -50,157 +50,157 @@ resources:
     memory: "1Gi"
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `250m` tương ứng `0,25` CPU; `1000m` tương ứng `1` CPU.
-- Bộ nhớ request là `768 MiB`, còn limit là `1024 MiB`.
-- `-Xmx768m`, nếu được đặt, là một quyết định riêng của người cấu hình.
-- Nếu Pod có sidecar, đọc resources của từng container. Không lấy tổng ngân sách của Pod làm heap cho một JVM.
+- `250m` corresponds to `0.25` CPU; `1000m` corresponds to `1` CPU.
+- Requested memory is `768 MiB`, while the limit is `1024 MiB`.
+- `-Xmx768m`, if set, is a separate choice made by the operator.
+- If the Pod has sidecars, inspect the resources of each container. Do not take the Pod's total budget as heap for one JVM.
 
-Chú ý đơn vị: Kubernetes `Mi` và `Gi` là đơn vị nhị phân. Hậu tố `m` trong `cpu: 250m` là millicpu; hậu tố `m` trong `-Xmx512m` là đơn vị dung lượng của tùy chọn JVM. Không viết `memory: 512m` để biểu diễn 512 MiB.
+Watch the units: Kubernetes `Mi` and `Gi` are binary units. The `m` suffix in `cpu: 250m` means millicpu; the `m` suffix in `-Xmx512m` is a JVM option capacity unit. Do not write `memory: 512m` to represent 512 MiB.
 
-## 3. Container tiêu thụ nhiều hơn Java heap
+## 3. Containers consume more than Java heap
 
-Một mô hình dự toán hữu ích là:
+A useful estimation model is:
 
 ```text
-Bộ nhớ container cần dự trù
+Container memory to budget
   ≈ Java heap
-  + metaspace và dữ liệu lớp
+  + metaspace and class data
   + code cache
   + thread stacks
   + direct/native buffers
-  + cấu trúc JVM, GC, agent và thư viện native
-  + phần sử dụng khác được tính vào cgroup
+  + JVM, GC, agent, and native library structures
+  + other usage charged to the cgroup
 ```
 
-Dấu `≈` nhắc rằng đây là mô hình lập ngân sách. Số liệu RSS, JVM committed và container working set có phạm vi khác nhau; không cộng chúng với nhau như các vùng độc lập.
+The `≈` symbol reminds us this is a budgeting model. RSS, JVM committed, and container working set metrics have different scopes; do not sum them as independent regions.
 
-| Nhóm bộ nhớ | Ví dụ liên quan đến dịch vụ Spring |
+| Memory area | Examples related to a Spring service |
 | --- | --- |
-| Heap | Đối tượng nghiệp vụ, cache, JSON, hàng đợi, dữ liệu discovery giữ trong bộ nhớ |
-| Metaspace | Metadata của lớp ứng dụng, Spring, proxy và thư viện |
-| Code cache | Mã máy do JIT tạo |
-| Thread stacks | Thread HTTP, executor, scheduler, client và thread nội bộ JVM |
-| Direct/native buffers | NIO, HTTP client, TLS, thư viện mạng |
-| Phần khác | GC bookkeeping, native allocation, monitoring agent và tài nguyên khác của container |
+| Heap | Business objects, caches, JSON, queues, discovery data kept in memory |
+| Metaspace | Metadata for application classes, Spring, proxies, and libraries |
+| Code cache | Machine code generated by JIT |
+| Thread stacks | HTTP, executor, scheduler, client, and internal JVM threads |
+| Direct/native buffers | NIO, HTTP clients, TLS, networking libraries |
+| Other | GC bookkeeping, native allocations, monitoring agents, and other container resources |
 
-Với platform threads, số thread và kích thước stack cùng ảnh hưởng dự toán. Chẳng hạn, `160` thread với mức stack cấu hình `1 MiB` tạo ra quy mô dự trù khoảng `160 MiB` cho stack. Đây không phải khẳng định mọi stack luôn resident đủ 1 MiB; stack còn có guard pages và dữ liệu phụ trợ. Với virtual threads, không áp dụng phép nhân này cho từng virtual thread.
+With platform threads, both thread count and stack size affect the budget. For instance, `160` threads with a `1 MiB` configured stack size yields an estimated scale of about `160 MiB` for stacks. This does not mean every stack is always fully resident at 1 MiB; stacks also have guard pages and auxiliary data. With virtual threads, do not apply this multiplication per virtual thread.
 
-Cần phân biệt:
+Distinguish:
 
-- **Reserved**: không gian địa chỉ đã dành trước.
-- **Committed**: phần đã được commit theo góc nhìn JVM.
-- **Resident/working set**: số liệu ở tầng hệ điều hành hoặc container, tùy công cụ.
+- **Reserved**: pre-reserved address space.
+- **Committed**: committed memory from the JVM's perspective.
+- **Resident/working set**: OS- or container-level metrics, depending on the tool.
 
-Native Memory Tracking giúp phân tích các vùng do HotSpot theo dõi, nhưng không bao phủ mọi cấp phát của thư viện native bên ngoài. Vì vậy, NMT không phải phép đo thay thế cho bộ nhớ container. Xem [Diagnostic Tools — Native Memory Tracking](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html).
+Native Memory Tracking helps break down areas tracked by HotSpot, but does not cover all allocations from external native libraries. Therefore, NMT is not a replacement measurement for container memory. See [Diagnostic Tools — Native Memory Tracking](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html).
 
-## 4. Lập ngân sách trước khi chọn phần trăm heap
+## 4. Budget before picking a heap percentage
 
-Giả sử lần đo thử ban đầu của `catalog` cho phép lập ngân sách sau trong container `1Gi`:
+Suppose initial profiling of `catalog` allows the following budget in a `1Gi` container:
 
-| Khoản dự trù | MiB |
+| Budget item | MiB |
 | --- | ---: |
-| Heap tối đa | 512 |
-| Metaspace và dữ liệu lớp | 112 |
+| Max heap | 512 |
+| Metaspace and class data | 112 |
 | Code cache | 64 |
 | Thread stacks | 80 |
 | Direct/native buffers | 80 |
-| JVM, GC, agent và phần khác | 64 |
-| Biên dự phòng | 112 |
-| **Tổng** | **1024** |
+| JVM, GC, agents, and other | 64 |
+| Safety headroom | 112 |
+| **Total** | **1024** |
 
-Đây là bảng giả định của bài học, không phải thống kê về mọi ứng dụng Spring. Các dòng ngoài heap cũng **không tự trở thành giới hạn JVM** chỉ vì đã được ghi trong bảng.
+This is a hypothetical table for the lesson, not statistics for every Spring application. Non-heap rows also **do not automatically become JVM limits** just by being written in the table.
 
-Cách suy ra trần heap:
+How to derive the heap ceiling:
 
 ```text
-L = giới hạn bộ nhớ container = 1024 MiB
-N = dự trù ngoài heap        = 400 MiB
-S = biên dự phòng            = 112 MiB
+L = container memory limit = 1024 MiB
+N = off-heap estimate      = 400 MiB
+S = safety headroom        = 112 MiB
 
 H_max <= L - N - S
       <= 512 MiB
 ```
 
-Tỷ lệ khởi điểm tương ứng là `512 / 1024 = 50%`.
+The corresponding starting ratio is `512 / 1024 = 50%`.
 
-Nếu đặt heap thành `75%`, heap có thể đạt khoảng `768 MiB`, chỉ còn `256 MiB` cho các khoản ngoài heap và biên dự phòng. Với chính giả định trên, ngân sách này không còn phù hợp. Tăng `-Xmx` có thể làm container dễ bị kill hơn dù lỗi ban đầu trông giống thiếu heap.
+If heap is set to `75%`, heap can reach about `768 MiB`, leaving only `256 MiB` for off-heap items and safety headroom. Under the same assumptions above, this budget no longer fits. Increasing `-Xmx` can make the container more likely to be killed even though the initial error looked like insufficient heap.
 
-Khi giảm limit từ `1Gi` xuống `768Mi`, không được giả định mọi khoản ngoài heap cũng giảm `25%`. Số lớp, agent và số thread có thể gần như giữ nguyên. Nếu vẫn giữ `N = 400 MiB` và `S = 112 MiB`, phần còn lại cho heap chỉ là `256 MiB`. Khi đó cần đo lại workload, giảm mức đồng thời hoặc tăng limit.
+When reducing the limit from `1Gi` to `768Mi`, do not assume every off-heap item shrinks by `25%` too. Class counts, agents, and thread counts may stay almost constant. Keeping `N = 400 MiB` and `S = 112 MiB` leaves only `256 MiB` for heap. In that case, re-measure the workload, reduce concurrency, or raise the limit.
 
-## 5. Chọn một cơ chế chính để điều khiển heap
+## 5. Choose one primary mechanism to control heap
 
-### 5.1. Heap cố định
+### 5.1. Fixed heap
 
 ```text
 -Xms128m -Xmx512m
 ```
 
-Cách này thể hiện rõ ngân sách của một cấu hình triển khai. Đổi limit container phải đi kèm việc xem xét lại heap và phần ngoài heap.
+This makes a deployment configuration's budget explicit. Changing the container limit must go hand in hand with reviewing heap and off-heap allocations.
 
-`-Xms` không cần luôn bằng `-Xmx`. Đặt hai giá trị bằng nhau có thể phù hợp với một số yêu cầu hiệu năng, nhưng làm tăng mức commit ban đầu và giảm khoảng linh hoạt. Quyết định này cần dựa vào thời gian khởi động và hành vi dưới tải.
+`-Xms` does not always need to equal `-Xmx`. Setting them equal can suit certain performance requirements, but raises initial committed memory and reduces flexibility. Base this decision on startup time and behavior under load.
 
-### 5.2. Heap theo tỷ lệ
+### 5.2. Percentage-based heap
 
 ```text
 -Xms128m -XX:MaxRAMPercentage=50.0
 ```
 
-HotSpot có container support trên Linux và dùng thông tin môi trường để tính toán tài nguyên. `MaxRAMPercentage` điều khiển phép tính heap tối đa, không giới hạn tổng bộ nhớ JVM. Kích thước cuối cùng còn chịu các quy tắc ergonomics và làm tròn; phải đọc giá trị hiệu lực. Xem [The java Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
+HotSpot has container support on Linux and uses environment info to compute resources. `MaxRAMPercentage` controls the max heap calculation, not total JVM memory. The final size is also subject to ergonomics and rounding rules; always inspect effective values. See [The java Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html).
 
-Tỷ lệ giúp dùng lại image trong nhiều mức limit, nhưng không thay thế dự toán ngoài heap. Ví dụ `50%` trong bài được chọn từ bảng ngân sách, không phải vì đây là tỷ lệ tối ưu chung.
+Percentages help reuse an image across multiple limit tiers, but do not replace off-heap budgeting. The `50%` example in this lesson comes from the budget table, not because it is a universally optimal ratio.
 
-Không kết hợp tùy tiện `-Xmx` với `MaxRAMPercentage` rồi cho rằng cả hai cùng điều khiển heap. Khi đã cung cấp `-Xmx`, không kỳ vọng thay đổi phần trăm sẽ làm heap tối đa đổi theo limit.
+Do not arbitrarily combine `-Xmx` with `MaxRAMPercentage` expecting both to govern heap. Once `-Xmx` is supplied, do not expect changing the percentage to scale max heap with the limit.
 
-### 5.3. Những tùy chọn cần hiểu trước khi thêm
+### 5.3. Options to understand before adding
 
-| Tùy chọn | Ý nghĩa thực hành |
+| Option | Practical meaning |
 | --- | --- |
-| `-Xms`, `-Xmx` | Kích thước heap ban đầu và tối đa |
-| `-XX:MaxRAMPercentage` | Tỷ lệ dùng trong tính toán heap tối đa |
-| `-Xss` | Kích thước stack của platform thread; giảm quá mức có thể gây `StackOverflowError` |
-| `-XX:MaxMetaspaceSize` | Giới hạn metaspace; đặt thiếu có thể gây OOM khi nạp lớp |
-| `-XX:MaxDirectMemorySize` | Giới hạn direct buffer thuộc phạm vi JVM quản lý; không bao phủ mọi native allocation |
-| `-XX:ActiveProcessorCount` | Ghi đè số CPU mà JVM dùng cho một số quyết định ergonomics |
+| `-Xms`, `-Xmx` | Initial and maximum heap size |
+| `-XX:MaxRAMPercentage` | Percentage used in max heap calculation |
+| `-Xss` | Platform thread stack size; lowering too far can cause `StackOverflowError` |
+| `-XX:MaxMetaspaceSize` | Metaspace limit; setting too low can cause OOM during class loading |
+| `-XX:MaxDirectMemorySize` | Limit on JVM-managed direct buffers; does not cover all native allocations |
+| `-XX:ActiveProcessorCount` | Overrides CPU count the JVM uses for certain ergonomics decisions |
 
-Không cần đặt tất cả các cờ trong bảng ở lần triển khai đầu. Đặc biệt, không ép metaspace, direct memory và stack xuống rất thấp chỉ để bảng tổng vừa limit. Làm như vậy có thể chuyển lỗi từ OOMKilled sang lỗi nạp lớp, thiếu direct buffer hoặc tràn stack.
+You do not need to set every flag in this table on the first deployment. In particular, do not squeeze metaspace, direct memory, and stacks very low just to make a spreadsheet sum fit the limit. Doing so can turn an OOMKilled into class-loading errors, direct buffer exhaustion, or stack overflows.
 
-## 6. CPU ảnh hưởng đến GC, startup và số request đang giữ trong bộ nhớ
+## 6. CPU affects GC, startup, and in-flight requests held in memory
 
-CPU limit là ngân sách thời gian CPU. `limits.cpu: 500m` không có nghĩa Java chỉ được tạo nửa thread. Nhiều thread runnable vẫn có thể tranh nhau ngân sách nhỏ đó.
+A CPU limit is a CPU time budget. `limits.cpu: 500m` does not mean Java can only spawn half a thread. Many runnable threads can still contend for that small budget.
 
-Một chuỗi diễn biến cần theo dõi trong thực nghiệm:
+A chain of events to watch in experiments:
 
 ```text
-CPU quota thấp
-  -> xử lý request và GC chậm hơn
-  -> request hoặc hàng đợi tồn tại lâu hơn
-  -> nhiều đối tượng còn sống đồng thời hơn
-  -> bộ nhớ và độ trễ có thể cùng tăng
+Low CPU quota
+  -> slower request processing and GC
+  -> requests or queues live longer
+  -> more objects stay alive concurrently
+  -> memory and latency may rise together
 ```
 
-Đây là một giả thuyết chẩn đoán, không phải mọi lần tăng memory đều do CPU. Hãy đối chiếu CPU usage, throttling, queue depth, GC và độ trễ trong cùng khoảng thời gian.
+This is a diagnostic hypothesis; not every memory increase is caused by CPU. Correlate CPU usage, throttling, queue depth, GC, and latency over the same time window.
 
-Các quyết định cần gắn với số liệu:
+Decisions should be tied to metrics:
 
-- Giới hạn executor và số request đồng thời thay vì tạo thread không giới hạn.
-- Chặn hàng đợi tăng vô hạn bằng cơ chế từ chối, timeout hoặc backpressure thích hợp.
-- Kiểm tra startup trong đúng quota CPU dự kiến, kể cả khi nhiều replica khởi động cùng lúc.
-- Đọc số CPU JVM nhận diện thay vì suy từ số lõi của node.
-- Chỉ dùng `ActiveProcessorCount` khi có lý do cụ thể; đặt `2` không cấp thêm CPU cho container có limit `500m`.
+- Bound executors and concurrent requests instead of creating unbounded threads.
+- Prevent unbounded queue growth via rejection policies, timeouts, or suitable backpressure.
+- Test startup under the exact expected CPU quota, including when multiple replicas start simultaneously.
+- Read the CPU count detected by the JVM rather than inferring from node core counts.
+- Use `ActiveProcessorCount` only with a concrete reason; setting `2` does not grant more CPU to a container limited to `500m`.
 
-Không thay collector, số GC thread và số worker của mọi pool cùng lúc. Nếu một lần thử thay nhiều biến, rất khó xác định nguyên nhân cải thiện hay suy giảm.
+Do not change the collector, GC thread counts, and every pool's worker counts at once. If a single experiment changes multiple variables, identifying what caused improvement or regression becomes very difficult.
 
-## 7. Deployment mẫu cho image chạy JAR trực tiếp
+## 7. Sample Deployment for an image running the JAR directly
 
-Ví dụ này dành cho image có entrypoint dạng exec:
+This example is for an image with an exec-form entrypoint:
 
 ```dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-`/app/app.jar` phải tồn tại trong image. Đoạn trên chỉ minh họa cách khởi chạy, không phải một Dockerfile đầy đủ. JVM đọc `JAVA_TOOL_OPTIONS` khi khởi tạo; không cần ghép chuỗi biến này qua shell.
+`/app/app.jar` must exist in the image. The snippet above only illustrates launch style, not a full Dockerfile. The JVM reads `JAVA_TOOL_OPTIONS` at initialization; there is no need to interpolate this variable through a shell.
 
 ```yaml
 apiVersion: apps/v1
@@ -269,28 +269,28 @@ spec:
             failureThreshold: 3
 ```
 
-Thay image bằng image thực tế và tạo namespace thử nghiệm trước khi áp dụng. Những yêu cầu ServiceAccount/RBAC cho discovery hoặc đọc cấu hình vẫn phải được thiết lập theo các tính năng ứng dụng đã bật; manifest này chỉ minh họa resources, JVM và probes.
+Replace the image with an actual image and create the test namespace before applying. ServiceAccount/RBAC requirements for discovery or reading configuration must still be set according to enabled application features; this manifest illustrates only resources, JVM, and probes.
 
-Các điểm cần đọc đúng:
+Key points to read accurately:
 
-- YAML folded scalar `>-` ghép JVM options thành chuỗi cách nhau bằng khoảng trắng.
-- `ExitOnOutOfMemoryError` hỗ trợ kết thúc JVM khi gặp OOM thuộc phạm vi xử lý của HotSpot. Không coi cờ này là bảo đảm xử lý mọi lỗi tài nguyên hoặc kernel OOM kill. Cờ được giới thiệu trong [Java — New JVM Options](https://www.oracle.com/java/technologies/javase/9-new-features.html).
-- GC log mức `info` là tín hiệu ban đầu; cần đánh giá lượng log trước khi tăng mức chi tiết.
-- Startup probe cho phép chờ khoảng `36 × 5 = 180` giây theo cấu hình minh họa. Đây không phải cam kết JVM sẽ khởi động trong 180 giây; cần đo phân bố thời gian startup.
-- Readiness thất bại làm Pod không sẵn sàng nhận lưu lượng qua các cơ chế chọn endpoint tương ứng; thất bại readiness không tự khởi động lại container.
-- Liveness/startup thất bại tới ngưỡng có thể dẫn tới restart. Không dùng restart để che việc thiếu CPU hoặc thiếu memory.
+- YAML folded scalar `>-` joins JVM options into a space-separated string.
+- `ExitOnOutOfMemoryError` helps terminate the JVM when encountering an OOM handled by HotSpot. Do not treat this flag as a guarantee for all resource errors or kernel OOM kills. The flag is introduced in [Java — New JVM Options](https://www.oracle.com/java/technologies/javase/9-new-features.html).
+- GC logging at `info` level is a baseline signal; evaluate log volume before increasing verbosity.
+- The startup probe allows waiting roughly `36 × 5 = 180` seconds per the illustrative configuration. This is not a promise that the JVM will start in 180 seconds; measure the startup time distribution.
+- Failing readiness marks the Pod unready to receive traffic through corresponding endpoint selection mechanisms; failing readiness does not restart the container.
+- Failing liveness/startup past the threshold can lead to restarts. Do not use restarts to mask insufficient CPU or insufficient memory.
 
-Spring Boot cung cấp các health group liveness/readiness qua Actuator. Không gắn lỗi tạm thời của dịch vụ bên ngoài vào liveness một cách máy móc, vì có thể gây khởi động lại hàng loạt. Xem [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
+Spring Boot provides liveness/readiness health groups via Actuator. Do not mechanically couple transient external service errors into liveness, as this can cause cascading restarts. See [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes).
 
-`JAVA_OPTS` không phải biến mà mọi JVM tự đọc. Nó chỉ có tác dụng nếu entrypoint cụ thể của image xử lý biến đó. Tương tự, exec form không tự mở rộng `"$JAVA_OPTS"` thành nhiều đối số. Luôn kiểm tra hợp đồng khởi chạy của image.
+`JAVA_OPTS` is not a variable automatically read by every JVM. It only works if the image's specific entrypoint processes that variable. Likewise, exec form does not automatically expand `"$JAVA_OPTS"` into multiple arguments. Always inspect the image's launch contract.
 
-## 8. Với Paketo Buildpacks, giữ nhất quán cơ chế tính bộ nhớ
+## 8. With Paketo Buildpacks, keep memory calculation consistent
 
-Image được tạo bằng Spring Boot build-image hoặc bootBuildImage có thể dùng Paketo. Khi đó launcher và memory calculator có thể đã sinh các JVM options.
+Images created with Spring Boot build-image or bootBuildImage may use Paketo. In that case, the launcher and memory calculator may already generate JVM options.
 
-Paketo tính heap từ tổng bộ nhớ container trừ phần ngoài heap và headroom; kết quả được đưa vào `JAVA_TOOL_OPTIONS`. Không sao chép nguyên bộ cờ heap của ví dụ JAR trực tiếp vào image này mà bỏ qua phép tính sẵn có. Xem [Paketo Java Buildpack Reference](https://paketo.io/docs/reference/java-reference/).
+Paketo computes heap from total container memory minus non-heap portions and headroom; the result is placed into `JAVA_TOOL_OPTIONS`. Do not copy the direct-JAR example's entire heap flags onto this image while ignoring the built-in calculation. See [Paketo Java Buildpack Reference](https://paketo.io/docs/reference/java-reference/).
 
-Ví dụ phần biến môi trường dành riêng cho image Paketo:
+Example environment variables specific to a Paketo image:
 
 ```yaml
 env:
@@ -300,48 +300,48 @@ env:
     value: "80"
 ```
 
-Hai giá trị trên là ví dụ, cần thay bằng số liệu của ứng dụng:
+The two values above are examples and should be replaced with your application's metrics:
 
-- `BPL_JVM_HEAD_ROOM` cung cấp phần trăm bộ nhớ để chừa lại.
-- `BPL_JVM_THREAD_COUNT` là giả định cho bộ tính bộ nhớ. **Nó không đặt số HTTP worker và không giới hạn số thread thực tế.**
-- Nếu ứng dụng thực sự tạo 180 platform threads nhưng calculator được khai báo 80, phép tính có thể thiếu ngân sách.
-- Không giả định một biến `BPL_*` có tác dụng trên image JAR thông thường.
+- `BPL_JVM_HEAD_ROOM` specifies the percentage of memory to reserve as headroom.
+- `BPL_JVM_THREAD_COUNT` is an assumption for the memory calculator. **It does not set HTTP worker counts and does not cap actual thread counts.**
+- If the application actually creates 180 platform threads while the calculator is told 80, the calculation may under-budget.
+- Do not assume a `BPL_*` variable has any effect on a regular JAR image.
 
-Các biến và quy tắc ghép JVM flags phụ thuộc buildpack đang dùng. Đọc startup log để biết options cuối cùng; hướng dẫn cấu hình nằm ở [Paketo — Configure the JVM at Runtime](https://paketo.io/docs/howto/java/#configure-the-jvm-at-runtime).
+Available variables and JVM flag merging rules depend on the buildpack in use. Read startup logs to see final options; configuration guidance is in [Paketo — Configure the JVM at Runtime](https://paketo.io/docs/howto/java/#configure-the-jvm-at-runtime).
 
-Đối với bài thực hành, chọn **một** nhánh image để triển khai: tự đặt ngân sách JVM cho image JAR trực tiếp, hoặc dùng calculator của Paketo và kiểm chứng đầu vào. Không chồng hai chiến lược mà không biết giá trị hiệu lực.
+For this exercise, choose **one** image branch to deploy: manually set the JVM budget for a direct-JAR image, or use Paketo's calculator and verify inputs. Do not stack two strategies without knowing the effective values.
 
-## 9. JVM options khác cấu hình ứng dụng Spring
+## 9. JVM options differ from Spring application configuration
 
-Cần xác định tầng tiêu thụ cấu hình:
+Identify the layer consuming each configuration:
 
-| Loại cấu hình | Thành phần đọc | Cách áp dụng trong bài |
+| Configuration type | Consumer component | How applied in this lesson |
 | --- | --- | --- |
-| `-Xmx`, `MaxRAMPercentage`, `-Xss` | JVM lúc khởi tạo | Đổi cấu hình khởi chạy và tạo tiến trình JVM mới |
-| URL dịch vụ, timeout, tính năng nghiệp vụ | Spring và bean ứng dụng | Có thể hỗ trợ refresh nếu được thiết kế phù hợp |
-| `resources.requests/limits` | Kubernetes/runtime | Quản lý qua cấu hình triển khai, đồng bộ với ngân sách JVM |
-| Quyền list/watch tài nguyên | Kubernetes API/RBAC | Cấp đúng quyền cho thành phần thật sự cần |
+| `-Xmx`, `MaxRAMPercentage`, `-Xss` | JVM at initialization | Change launch configuration and start a new JVM process |
+| Service URLs, timeouts, business features | Spring and application beans | May support refresh if appropriately designed |
+| `resources.requests/limits` | Kubernetes/runtime | Managed via deployment config, synchronized with JVM budget |
+| Resource list/watch permissions | Kubernetes API/RBAC | Grant exact permissions to components that truly need them |
 
-Đặt một key `jvm.max-heap` trong ConfigMap mà Spring đọc không làm JVM hiểu đó là `-Xmx`. Configuration Watcher kích hoạt refresh ứng dụng cũng không khởi tạo lại JVM để đọc lại `JAVA_TOOL_OPTIONS`. Xem cơ chế refresh trong [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Putting a `jvm.max-heap` key into a ConfigMap read by Spring does not make the JVM interpret it as `-Xmx`. Configuration Watcher triggering an application refresh also does not re-initialize the JVM to re-read `JAVA_TOOL_OPTIONS`. See the refresh mechanism in [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Nếu Deployment lấy `JAVA_TOOL_OPTIONS` qua `configMapKeyRef`, giá trị environment được gán khi container khởi chạy. Sửa ConfigMap không cập nhật environment của tiến trình đang chạy; cần tạo container mới. Với cấu hình này, có thể dùng quy trình rollout có kiểm soát sau khi cập nhật ConfigMap. Xem [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
+If the Deployment gets `JAVA_TOOL_OPTIONS` via `configMapKeyRef`, the environment value is assigned when the container starts. Editing the ConfigMap does not update the running process's environment; a new container is needed. With this setup, a controlled rollout process can be used after updating the ConfigMap. See [Configure a Pod to Use a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/).
 
-Ví dụ lệnh vận hành trong môi trường thực hành:
+Example operational commands in the practice environment:
 
 ```powershell
 kubectl rollout restart deployment/catalog -n spring-cloud-lab
 kubectl rollout status deployment/catalog -n spring-cloud-lab
 ```
 
-Nếu sửa trực tiếp env trong Pod template của Deployment thì thay đổi đó đã kích hoạt rollout; không cần gọi restart thêm chỉ để áp dụng cùng thay đổi.
+If editing env directly in the Deployment's Pod template, that change already triggers a rollout; no extra restart is needed just to apply the same change.
 
-Trong phạm vi bài này, mỗi lần đổi limit hoặc heap đều được kiểm chứng bằng Pod mới. Không giả định một JVM đang chạy sẽ tự tính lại heap tối đa khi giới hạn môi trường thay đổi.
+Within this lesson's scope, every limit or heap change is verified on a new Pod. Do not assume a running JVM automatically recalculates max heap when environment limits change.
 
-## 10. Đọc giá trị hiệu lực trong container
+## 10. Reading effective values inside the container
 
-### 10.1. Thu thập trạng thái Kubernetes trước
+### 10.1. Collect Kubernetes state first
 
-Các lệnh dưới đây dùng PowerShell. Trong bài thực hành một replica, lấy tên Pod như sau:
+The commands below use PowerShell. In a single-replica exercise, retrieve the Pod name like this:
 
 ```powershell
 kubectl get pods -n spring-cloud-lab -l app=catalog
@@ -353,22 +353,22 @@ kubectl logs $podName -n spring-cloud-lab -c app
 kubectl top pod $podName -n spring-cloud-lab --containers
 ```
 
-Nếu đang rollout hoặc có nhiều replica, chọn đúng Pod và đối chiếu thời điểm tạo, image, resources. Không mặc định phần tử đầu tiên là Pod mới nhất.
+If rolling out or running multiple replicas, select the right Pod and cross-check creation time, image, and resources. Do not assume the first item is the newest Pod.
 
-`kubectl top` cần Metrics Server hoặc hệ thống cung cấp Resource Metrics API. Nó cho ảnh chụp usage ở tầng container, không cho biết heap, metaspace hay native buffer đang chiếm bao nhiêu.
+`kubectl top` requires Metrics Server or a system providing the Resource Metrics API. It gives a container-level usage snapshot, not how much heap, metaspace, or native buffers occupy.
 
-Khi container đã restart:
+When a container has restarted:
 
 ```powershell
 kubectl logs $podName -n spring-cloud-lab -c app --previous
 kubectl get pod $podName -n spring-cloud-lab -o jsonpath='{.status.containerStatuses[?(@.name=="app")].lastState.terminated}'
 ```
 
-Nếu chưa có lần terminate trước đó, phần lastState hoặc previous log có thể trống. Nếu Pod cũ đã bị thay thế, cần log tập trung và lịch sử metrics để điều tra.
+If no prior termination occurred, `lastState` or previous logs may be empty. If the old Pod has already been replaced, centralized logs and metric history are needed for investigation.
 
-### 10.2. Xác minh nhận diện container
+### 10.2. Verify container detection
 
-Với image có executable `java`:
+For images with a `java` executable:
 
 ```powershell
 kubectl exec $podName -n spring-cloud-lab -c app -- java -XshowSettings:system -version
@@ -376,13 +376,13 @@ kubectl exec $podName -n spring-cloud-lab -c app -- java -XshowSettings:vm -vers
 kubectl exec $podName -n spring-cloud-lab -c app -- java -Xlog:os+container=trace -version
 ```
 
-Dùng kết quả để xem JVM nhận được thông tin cgroup, bộ nhớ và CPU thế nào. Nếu JVM nhìn thấy bộ nhớ node thay vì limit container, phải kiểm tra JDK build, khả năng hỗ trợ cgroup và cấu hình runtime trước khi tin vào phần trăm heap.
+Use the output to see how the JVM detects cgroup, memory, and CPU information. If the JVM sees node memory instead of the container limit, inspect the JDK build, cgroup support, and runtime configuration before trusting heap percentages.
 
-Các lệnh này tạo **một JVM chẩn đoán mới**, có thể đọc cùng environment nhưng không chắc có đầy đủ đối số của JVM ứng dụng. Chúng không thay thế việc đọc flags của tiến trình đang phục vụ request. Trong container đã gần cạn memory, tiến trình chẩn đoán cũng tiêu thụ thêm tài nguyên; ưu tiên tái hiện trên Pod thử nghiệm.
+These commands spawn **a new diagnostic JVM**, which may read the same environment but is not guaranteed to have all arguments of the application JVM. They do not substitute for reading flags of the process serving requests. In a container already near memory exhaustion, the diagnostic process also consumes extra resources; prefer reproducing on a test Pod.
 
-### 10.3. Đọc tiến trình ứng dụng bằng jcmd
+### 10.3. Inspect the application process with jcmd
 
-Nếu image có `jcmd` và Java là PID `1`:
+If the image includes `jcmd` and Java is PID `1`:
 
 ```powershell
 kubectl exec $podName -n spring-cloud-lab -c app -- jcmd 1 VM.flags
@@ -390,23 +390,23 @@ kubectl exec $podName -n spring-cloud-lab -c app -- jcmd 1 GC.heap_info
 kubectl exec $podName -n spring-cloud-lab -c app -- jcmd 1 Thread.print
 ```
 
-Nếu launcher không exec Java thành PID 1, xác định PID thực tế trước. Attach còn phụ thuộc user, namespace và cấu hình cho phép chẩn đoán. Image JRE hoặc distroless có thể không có `jcmd`; hãy chuẩn bị image chẩn đoán phù hợp cho staging thay vì mặc định mọi image đều hỗ trợ.
+If the launcher does not exec Java as PID 1, find the actual PID first. Attaching also depends on user, namespace, and diagnostic permissions. JRE or distroless images may lack `jcmd`; prepare a suitable diagnostic image for staging rather than assuming every image supports it.
 
-`Thread.print` giúp xem thread và trạng thái chờ; không dùng riêng số lượng thread để kết luận CPU thiếu. `GC.heap_info` cũng không phản ánh toàn bộ memory container. Xem [The jcmd Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html).
+`Thread.print` helps inspect threads and wait states; do not use thread count alone to conclude CPU starvation. `GC.heap_info` also does not reflect total container memory. See [The jcmd Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html).
 
-Đối với cấu hình 1 GiB/50% trong bài, cần xác nhận heap tối đa thực tế ở gần ngân sách 512 MiB, có xét làm tròn. Nếu khác nhiều, tìm flags bị ghi đè từ entrypoint, environment hoặc buildpack.
+For the 1 GiB/50% configuration in this lesson, confirm effective max heap is near the 512 MiB budget, accounting for rounding. If it differs significantly, look for overridden flags from the entrypoint, environment, or buildpack.
 
-## 11. Quan sát heap, native memory và latency cùng lúc
+## 11. Observing heap, native memory, and latency together
 
-### 11.1. Metrics ứng dụng
+### 11.1. Application metrics
 
-Khi endpoint metrics được bật và truy cập theo chính sách của môi trường, có thể kiểm tra qua port-forward:
+When the metrics endpoint is enabled and accessible per environment policy, you can inspect it via port-forward:
 
 ```powershell
 kubectl port-forward deployment/catalog -n spring-cloud-lab 18080:8080
 ```
 
-Trong cửa sổ PowerShell khác:
+In another PowerShell window:
 
 ```powershell
 curl.exe "http://localhost:18080/actuator/metrics/jvm.memory.used?tag=area:heap"
@@ -414,87 +414,87 @@ curl.exe "http://localhost:18080/actuator/metrics/jvm.memory.max?tag=area:heap"
 curl.exe "http://localhost:18080/actuator/metrics/jvm.threads.live"
 ```
 
-Các meter có sẵn phụ thuộc registry và cấu hình. Theo dõi thêm GC pause, allocation, thread, buffer pool, CPU và độ trễ HTTP. Tên meter trong endpoint Actuator có thể khác tên chuẩn hóa khi xuất sang Prometheus. Xem [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
+Available meters depend on the registry and configuration. Also monitor GC pauses, allocation rate, threads, buffer pools, CPU, and HTTP latency. Meter names in Actuator endpoints may differ from normalized names exported to Prometheus. See [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
 
-Không so sánh trực tiếp heap used với `limits.memory` rồi kết luận container còn an toàn. Heap chỉ là một phần ngân sách.
+Do not directly compare heap used with `limits.memory` and conclude the container still has ample safety margin. Heap is only part of the budget.
 
-### 11.2. Native Memory Tracking trong phiên chẩn đoán
+### 11.2. Native Memory Tracking in a diagnostic session
 
-Khởi tạo JVM của Pod thử nghiệm với tùy chọn bổ sung:
+Start the test Pod's JVM with the additional option:
 
 ```text
 -XX:NativeMemoryTracking=summary
 ```
 
-Giữ nguyên các JVM options khác khi thêm tùy chọn này. Sau khi rollout, có thể chạy:
+Keep other JVM options unchanged when adding this flag. After rollout, you can run:
 
 ```powershell
 kubectl exec $podName -n spring-cloud-lab -c app -- jcmd 1 VM.native_memory summary scale=MB
 kubectl exec $podName -n spring-cloud-lab -c app -- jcmd 1 VM.native_memory baseline
 ```
 
-Sau một khoảng tải ổn định:
+After a period of steady load:
 
 ```powershell
 kubectl exec $podName -n spring-cloud-lab -c app -- jcmd 1 VM.native_memory summary.diff scale=MB
 ```
 
-Lấy lại `$podName` nếu rollout đã tạo Pod mới. NMT cần được bật từ lúc JVM khởi tạo và có overhead; dùng nó có chủ đích. Đối chiếu phần tăng của Heap, Class, Thread, Code, GC với bộ nhớ container, đồng thời nhớ giới hạn phạm vi NMT đã nêu ở trên.
+Re-fetch `$podName` if the rollout created a new Pod. NMT must be enabled at JVM startup and carries overhead; use it deliberately. Compare growth in Heap, Class, Thread, Code, and GC against container memory, while keeping in mind the NMT scope limitations noted earlier.
 
-Không cộng tổng committed của NMT với container working set: hai số này mô tả các góc nhìn chồng lấn nhau.
+Do not sum NMT total committed with container working set: those two numbers represent overlapping perspectives.
 
-## 12. Phân biệt các kiểu thiếu tài nguyên
+## 12. Distinguishing types of resource exhaustion
 
-| Dấu hiệu | Giả thuyết cần kiểm tra | Bằng chứng và hành động tiếp theo |
+| Symptom | Hypothesis to check | Evidence and next action |
 | --- | --- | --- |
-| `OutOfMemoryError: Java heap space` | Heap không đáp ứng live set hoặc có giữ tham chiếu ngoài dự kiến | Xem heap sau GC, cache, queue, payload và lịch sử tăng; chỉ tăng heap khi ngân sách cho phép |
-| `OutOfMemoryError: Metaspace` | Giới hạn metaspace thiếu hoặc số class/classloader tăng | Đọc giới hạn hiệu lực, số lớp và hoạt động tạo proxy/classloader |
-| Lỗi cấp direct buffer | Buffer ngoài heap hoặc mức đồng thời vượt dự toán | Xem buffer pool, client mạng, vòng đời buffer và giới hạn direct memory |
-| `unable to create native thread` | Thiếu native memory hoặc chạm giới hạn thread/PID | Xem số thread, pool không giới hạn, stack và giới hạn PID |
-| Last termination `OOMKilled` | Tiến trình bị OOM killer kết thúc | Đối chiếu memory limit, metrics, thời điểm và bằng chứng node/cgroup |
-| Exit code `137` | Tiến trình nhận SIGKILL trong nhiều môi trường Linux | Không dùng riêng code 137 để kết luận OOM; xem termination reason và sự kiện |
-| Pod `Evicted` | Áp lực tài nguyên hoặc điều kiện eviction trên node | Đọc message, events và trạng thái node |
-| Latency tăng, CPU throttling cao | Quota CPU hoặc mức đồng thời không phù hợp | Đối chiếu usage, throttling, queue, GC và probe failures |
+| `OutOfMemoryError: Java heap space` | Heap cannot fit live set or unexpected references retained | Check post-GC heap, caches, queues, payloads, and growth history; increase heap only if budget allows |
+| `OutOfMemoryError: Metaspace` | Insufficient metaspace limit or growing class/classloader count | Inspect effective limit, class counts, and proxy/classloader generation |
+| Direct buffer allocation failure | Off-heap buffers or concurrency exceed estimate | Inspect buffer pools, network clients, buffer lifecycles, and direct memory limit |
+| `unable to create native thread` | Native memory shortage or thread/PID limit hit | Inspect thread counts, unbounded pools, stack size, and PID limit |
+| Last termination `OOMKilled` | Process terminated by OOM killer | Correlate memory limit, metrics, timestamp, and node/cgroup evidence |
+| Exit code `137` | Process received SIGKILL in many Linux environments | Do not use code 137 alone to conclude OOM; inspect termination reason and events |
+| Pod `Evicted` | Resource pressure or eviction conditions on node | Read message, events, and node status |
+| Rising latency, high CPU throttling | Unsuitable CPU quota or concurrency | Correlate usage, throttling, queues, GC, and probe failures |
 
-Java OOM và kernel OOM kill là hai đường lỗi khác nhau. Kernel có thể kill JVM trước khi JVM ghi được OOM log hoặc heap dump. Kubernetes minh họa việc vượt giới hạn bộ nhớ và termination trong [Assign Memory Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/).
+Java OOM and kernel OOM kill are two distinct failure paths. The kernel can kill the JVM before the JVM can write an OOM log or heap dump. Kubernetes illustrates exceeding memory limits and termination in [Assign Memory Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/).
 
-Nếu cần heap dump cho điều tra, chuẩn bị trước `HeapDumpOnOutOfMemoryError`, đường dẫn ghi được và dung lượng lưu trữ phù hợp. Không kỳ vọng dump xuất hiện khi tiến trình bị SIGKILL. Heap dump có thể chứa dữ liệu đã đọc từ Secret; cần kiểm soát quyền truy cập và thời gian lưu. Tránh đặt dump lớn vào `emptyDir.medium: Memory` khi đang chẩn đoán thiếu RAM.
+If a heap dump is needed for investigation, prepare `HeapDumpOnOutOfMemoryError`, a writable path, and adequate storage beforehand. Do not expect a dump when the process receives SIGKILL. Heap dumps can contain data read from Secrets; control access permissions and retention duration. Avoid placing large dumps in `emptyDir.medium: Memory` while diagnosing RAM exhaustion.
 
-## 13. Thực nghiệm để chốt cấu hình
+## 13. Experimentation to finalize configuration
 
-Thực hiện trên môi trường thử nghiệm, dùng cùng image và bộ dữ liệu đại diện:
+Perform in a test environment using the same image and representative dataset:
 
-1. **Ghi lại đầu vào.** Lưu trong kết quả thử nghiệm JDK build, image, requests/limits, JVM flags, loại image và tính năng Spring Cloud Kubernetes đang bật.
-2. **Đo cold start.** Từ Pod mới tới Ready, quan sát CPU, memory peak và startup log; thử cả khi nhiều replica bắt đầu cùng lúc.
-3. **Làm nóng ứng dụng.** Chạy đủ các đường nghiệp vụ, discovery, HTTP client và nạp cấu hình thực sự được sử dụng.
-4. **Giữ tải ổn định.** Theo dõi heap sau GC, native/container memory, latency, errors, CPU và thread count.
-5. **Tạo tải đột biến có giới hạn.** Kiểm tra timeout, queue, mức đồng thời và khả năng trở về trạng thái ổn định.
-6. **Thử thao tác cấu hình đúng phạm vi.** Nếu có Configuration Watcher, thực hiện refresh cấu hình ứng dụng; quan sát các bean/client có được giải phóng đúng vòng đời hay không.
-7. **Thay một biến.** Ví dụ thay CPU limit trong khi giữ ngân sách heap, hoặc thay heap trong khi giữ CPU. So sánh trên cùng kịch bản.
-8. **Chốt cấu hình và cách theo dõi.** Ghi lý do chọn heap, biên dự phòng, request, limit và ngưỡng cảnh báo; triển khai dần rồi theo dõi.
+1. **Record inputs.** Save in test results the JDK build, image, requests/limits, JVM flags, image type, and enabled Spring Cloud Kubernetes features.
+2. **Measure cold start.** From new Pod to Ready, observe CPU, peak memory, and startup logs; test when multiple replicas start simultaneously too.
+3. **Warm up the application.** Exercise business paths, discovery, HTTP clients, and config loading actually used.
+4. **Hold steady load.** Monitor post-GC heap, native/container memory, latency, errors, CPU, and thread count.
+5. **Apply bounded burst load.** Check timeouts, queues, concurrency, and recovery back to steady state.
+6. **Test scoped config operations.** If using Configuration Watcher, trigger an application config refresh; observe whether beans/clients release resources cleanly per lifecycle.
+7. **Change one variable at a time.** For example, change CPU limit while holding heap budget fixed, or change heap while holding CPU fixed. Compare on the same scenario.
+8. **Lock configuration and monitoring.** Document rationale for heap, safety headroom, requests, limits, and alert thresholds; roll out gradually and monitor.
 
-Đối với bài học này, một kết quả đạt yêu cầu cần có các bằng chứng:
+For this lesson, an acceptable outcome requires the following evidence:
 
-- JVM đọc đúng giới hạn container và heap tối đa hiệu lực đã được xác nhận.
-- Không có restart do thiếu tài nguyên trong kịch bản thử đã mô tả.
-- Heap sau GC và bộ nhớ ngoài heap không tăng không giới hạn qua các chu kỳ tải.
-- Container còn khoảng dự phòng đã lựa chọn tại các đỉnh quan sát được.
-- Độ trễ, tỷ lệ lỗi và thời gian startup đáp ứng mục tiêu đã đặt.
-- Không có hàng đợi hoặc thread pool tăng vô hạn để duy trì throughput.
-- Đổi JVM options được xác minh trên tiến trình mới, không chỉ bằng việc xem ConfigMap đã thay đổi.
+- JVM reads container limits accurately and effective max heap is confirmed.
+- No restarts due to resource exhaustion occur during the described test scenario.
+- Post-GC heap and off-heap memory do not grow unbounded across load cycles.
+- Container retains the chosen safety headroom at observed peaks.
+- Latency, error rate, and startup time meet defined targets.
+- No queue or thread pool grows unboundedly to sustain throughput.
+- Changes to JVM options are verified on a new process, not merely by seeing the ConfigMap changed.
 
-Bằng chứng trên chỉ có hiệu lực trong phạm vi tải và thời gian đã thử. Cần tiếp tục quan sát khi lượng dữ liệu, số service, payload hoặc tính năng tích hợp thay đổi.
+The evidence above is valid only within the tested load and duration. Continue observing whenever data volume, service count, payload size, or enabled integrations change.
 
-## 14. Áp dụng vào Spring Cloud Kubernetes
+## 14. Applying to Spring Cloud Kubernetes
 
-Khi dự toán tài nguyên, hãy giữ đúng các thành phần mà ứng dụng thật sự cần:
+When budgeting resources, keep only the components the application truly needs:
 
-- **DiscoveryClient:** số lượng tài nguyên được quan sát và phạm vi namespace có thể ảnh hưởng dữ liệu giữ trong bộ nhớ. Chọn phạm vi đáp ứng nghiệp vụ và RBAC tương ứng; không mở quyền toàn cluster chỉ để tiện cấu hình.
-- **ConfigMap/Secret:** chỉ nạp dữ liệu cần thiết. Việc dữ liệu đến từ Kubernetes không làm nó miễn phí về bộ nhớ sau khi được chuyển thành cấu hình hoặc đối tượng.
-- **Spring Cloud LoadBalancer và HTTP client:** xem cache, pool kết nối, timeout và mức đồng thời trong tổng ngân sách của ứng dụng.
-- **Configuration Watcher:** đo riêng nếu chạy như controller/Deployment độc lập. Chỉ cộng tài nguyên của client và luồng xử lý refresh nằm trong JVM ứng dụng vào ngân sách JVM đó.
-- **Sức khỏe Pod:** dùng probes để biểu diễn trạng thái ứng dụng, kết hợp metrics và termination reason để điều tra tài nguyên. Một endpoint trả `UP` không chứng minh JVM còn đủ headroom.
+- **DiscoveryClient:** the number of watched resources and namespace scope can affect memory retention. Pick a scope fitting business needs and matching RBAC; do not open cluster-wide permissions for convenience.
+- **ConfigMap/Secret:** load only necessary data. Receiving data from Kubernetes does not make it free in memory once converted into properties or objects.
+- **Spring Cloud LoadBalancer and HTTP clients:** account for caches, connection pools, timeouts, and concurrency in the application's total budget.
+- **Configuration Watcher:** size separately if run as a standalone controller/Deployment. Count only the client and refresh handling threads inside the application JVM toward that JVM's budget.
+- **Pod health:** use probes to express application state, combined with metrics and termination reasons for resource investigations. An endpoint returning `UP` does not prove the JVM still has enough headroom.
 
-Nếu dịch vụ chỉ cần gọi Kubernetes Service qua DNS và đọc cấu hình đã mount, hãy đánh giá việc có cần thêm discovery hoặc watcher vào kiến trúc hay không. Quyết định bỏ hay giữ một thành phần phải dựa trên yêu cầu chức năng và số liệu, không chỉ mong muốn giảm vài MiB.
+If a service only needs to call a Kubernetes Service via DNS and read mounted configuration, evaluate whether adding discovery or watcher to the architecture is warranted. Deciding to drop or keep a component must be based on functional requirements and metrics, not merely wanting to shave a few MiB.
 
-Kết quả của việc thiết lập tài nguyên là một cấu hình có lý do rõ ràng: container có ngân sách xác định, heap để lại đủ chỗ cho phần ngoài heap, mức đồng thời phù hợp với CPU và có cách kiểm chứng khi tải hoặc cấu hình thay đổi.
+The outcome of resource configuration is a configuration with clear reasoning: the container has a defined budget, heap leaves adequate room for off-heap areas, concurrency matches CPU, and there is a clear way to verify when load or configuration changes.

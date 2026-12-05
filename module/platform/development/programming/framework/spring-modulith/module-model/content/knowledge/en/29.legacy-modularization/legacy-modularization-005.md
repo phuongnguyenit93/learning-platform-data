@@ -1,12 +1,12 @@
-# Đặt named interface cho vùng dùng chung
+# Defining Named Interfaces for Shared Areas
 
-Khi đưa một hệ thống cũ vào Spring Modulith, thường có những package đã được nhiều module sử dụng từ trước. Chúng có thể chứa contract, kiểu dữ liệu dùng chung, SPI hoặc các abstraction được chia sẻ qua nhiều luồng nghiệp vụ. Nếu đóng tất cả package con thành internal ngay từ đầu, nhiều consumer hiện hữu sẽ vi phạm module boundary. Nếu mở toàn bộ module, mọi chi tiết triển khai lại có thể trở thành thứ mà module khác truy cập được.
+When bringing an existing system into Spring Modulith, there are often packages already used by multiple modules. They may contain contracts, shared data types, SPIs, or abstractions shared across multiple business flows. If you close every subpackage as internal right from the start, many existing consumers will violate module boundaries. If you open the entire module, all implementation details become accessible to other modules.
 
-Named Interface cho phép công bố có chọn lọc một vùng package hoặc một nhóm type của module. Nhờ đó, nhóm có thể giữ nguyên phần lớn cấu trúc legacy, xác định rõ vùng dùng chung nào là hợp đồng được hỗ trợ và dần thu hẹp những reference còn lại tới implementation nội bộ.
+A Named Interface lets you selectively expose a package area or a group of types from a module. This allows the team to keep most of the legacy structure intact, clearly define which shared area is a supported contract, and gradually narrow remaining references to internal implementations.
 
-## 1. Bài toán vùng dùng chung trong codebase legacy
+## 1. The shared-area problem in legacy codebases
 
-Giả sử ứng dụng bán hàng đã có module `order`, nhưng một số module khác đang sử dụng các type nằm trong package con `order.shared`:
+Suppose an e-commerce application already has an `order` module, while several other modules are using types in the `order.shared` subpackage:
 
 ```text
 com.acme.shop
@@ -26,31 +26,31 @@ com.acme.shop
     └── OrderReportService.java
 ```
 
-Trong code legacy, `shipping` và `reporting` có thể đã import trực tiếp các class trong `order.shared`. Một số class trong package này là hợp đồng dữ liệu ổn định, nhưng `order.internal` chứa repository và service triển khai riêng của module `order`.
+In legacy code, `shipping` and `reporting` may already import classes from `order.shared` directly. Some classes in that package are stable data contracts, whereas `order.internal` contains repositories and implementing services private to the `order` module.
 
-Với một closed application module, package gốc `order` là API mặc định. Các package con như `order.shared` và `order.internal` là internal cho đến khi được công bố. Vì vậy, reference từ `shipping` đến `order.shared.OrderReference` có thể bị `ApplicationModules.verify()` báo vi phạm dù class là `public` và code vẫn biên dịch.
+With a closed application module, the root package `order` is the default API. Subpackages such as `order.shared` and `order.internal` are internal until exposed. Therefore, a reference from `shipping` to `order.shared.OrderReference` can be flagged as a violation by `ApplicationModules.verify()` even though the class is `public` and the code compiles.
 
-Nhóm cần một cách phân biệt hai nhóm type:
+The team needs a way to distinguish two groups of types:
 
-- Các type dùng chung mà module `order` chủ động hỗ trợ như một hợp đồng.
-- Các type còn lại chỉ phục vụ implementation của `order` và không được consumer phụ thuộc.
+- Shared types that the `order` module actively supports as a contract.
+- Remaining types that only serve `order`'s implementation and must not be depended upon by consumers.
 
-Named Interface giải quyết đúng phần ranh giới công khai này.
+Named Interfaces solve this exact public boundary problem.
 
-## 2. Named Interface là hợp đồng bổ sung của một module
+## 2. A Named Interface is an additional contract of a module
 
-Mỗi application module có package gốc làm API mặc định. Khi cần công bố thêm một package con, module có thể khai báo Named Interface. Một Named Interface là một nhóm type được module chủ động cho phép module khác tham chiếu.
+Every application module has its root package as the default API. When needing to expose an additional subpackage, a module can declare a Named Interface. A Named Interface is a group of types that a module actively permits other modules to reference.
 
-Ví dụ, `order` có thể công bố package `order.shared` với tên interface `shared`. Consumer khi đó phụ thuộc vào `order :: shared`.
+For example, `order` can expose the `order.shared` package under the interface name `shared`. Consumers then depend on `order :: shared`.
 
 ```text
 order
-├── OrderManagement.java          API mặc định của module
+├── OrderManagement.java          Module default API
 ├── shared                        Named Interface: shared
 │   ├── OrderReference.java
 │   ├── OrderNumber.java
 │   └── OrderStatusView.java
-└── internal                      package nội bộ
+└── internal                      internal package
     ├── OrderRepository.java
     └── OrderService.java
 
@@ -58,22 +58,22 @@ shipping ------> order :: shared
 reporting -----> order :: shared
 ```
 
-Named Interface không tạo application module mới và cũng không đổi ownership của package. `shared` vẫn thuộc module `order`; tên `shared` chỉ định danh một phần API mà module `order` công bố.
+A Named Interface does not create a new application module and does not change package ownership. `shared` still belongs to the `order` module; the name `shared` simply identifies a portion of the API exposed by the `order` module.
 
-## 3. Công bố toàn bộ package dùng chung bằng `package-info.java`
+## 3. Exposing an entire shared package with `package-info.java`
 
-Nếu các type cần chia sẻ đã được gom trong một package riêng, cách đơn giản nhất là đặt `@NamedInterface` trong `package-info.java` của package đó.
+If the types to be shared are already grouped in a dedicated package, the simplest approach is placing `@NamedInterface` in that package's `package-info.java`.
 
-Tạo file `src/main/java/com/acme/shop/order/shared/package-info.java`:
+Create `src/main/java/com/acme/shop/order/shared/package-info.java`:
 
 ```java
 @org.springframework.modulith.NamedInterface("shared")
 package com.acme.shop.order.shared;
 ```
 
-Các type trong package `com.acme.shop.order.shared` nay thuộc Named Interface có tên `shared`. Có thể dùng tên package làm tên mặc định nếu không truyền giá trị, nhưng khai báo tên rõ ràng giúp hợp đồng ít phụ thuộc vào cách đặt tên package.
+Types in the `com.acme.shop.order.shared` package now belong to the Named Interface named `shared`. You can omit the value to default to the package name, but declaring an explicit name keeps the contract less coupled to package naming.
 
-Các consumer tiếp tục import type theo package hiện tại:
+Consumers continue importing types from the current package:
 
 ```java
 package com.acme.shop.shipping;
@@ -86,20 +86,20 @@ import org.springframework.stereotype.Service;
 class ShippingService {
 
     void prepareShipment(OrderReference order, OrderStatusView status) {
-        // Dùng contract đã được module order công bố.
+        // Use the contract exposed by the order module.
     }
 }
 ```
 
-Nếu các class đang nằm trong package này, việc thêm package annotation không cần đổi fully qualified name của chúng. Đây là một bước chuyển đổi nhỏ, phù hợp khi nhóm muốn thiết lập boundary trước rồi mới tái cấu trúc sâu hơn.
+If the classes already reside in this package, adding a package annotation requires no change to their fully qualified names. This is a small transitional step, ideal when the team wants to establish boundaries first before refactoring more deeply.
 
-Chỉ đặt trong `shared` những type mà consumer thực sự cần. Không đưa repository, JPA entity nội bộ, service triển khai hoặc helper riêng vào Named Interface chỉ vì chúng đang được nhiều nơi import.
+Keep in `shared` only the types consumers genuinely need. Do not include repositories, internal JPA entities, implementing services, or private helpers in a Named Interface just because many places currently import them.
 
-## 4. Gắn Named Interface cho từng type khi chưa thể gom package
+## 4. Attaching Named Interface per type when packages cannot be consolidated yet
 
-Trong một codebase lâu năm, các type dùng chung có thể nằm rải rác ở nhiều package. Di chuyển tất cả chúng ngay lập tức có thể gây thay đổi lớn tới import, serialization, reflection hoặc client tích hợp.
+In a long-lived codebase, shared types may be scattered across multiple packages. Moving all of them at once could cause sweeping changes to imports, serialization, reflection, or integration clients.
 
-Spring Modulith cho phép gắn `@NamedInterface` trực tiếp lên type để đưa type đó vào một Named Interface:
+Spring Modulith allows placing `@NamedInterface` directly on a type to assign it to a Named Interface:
 
 ```java
 package com.acme.shop.order.legacy;
@@ -113,7 +113,7 @@ public record OrderReference(UUID value) {
 }
 ```
 
-Một type khác có thể được đưa vào cùng interface:
+Another type can be placed into the same interface:
 
 ```java
 package com.acme.shop.order.contract;
@@ -125,15 +125,15 @@ public record OrderNumber(String value) {
 }
 ```
 
-Như vậy, `OrderReference` và `OrderNumber` thuộc cùng Named Interface `shared` dù chúng nằm ở hai package khác nhau trong module `order`. Cách này hữu ích khi muốn chọn một tập type nhỏ từ cấu trúc legacy mà chưa thể di chuyển chúng về cùng package.
+Thus, `OrderReference` and `OrderNumber` belong to the same Named Interface `shared` even though they live in two different packages inside the `order` module. This is useful when selecting a small set of types from a legacy structure before being able to move them into a single package.
 
-`@NamedInterface` hỗ trợ target `PACKAGE` và `TYPE`. Với package, annotation công bố package như một vùng API; với type, annotation gán type được chọn vào Named Interface. Có thể dùng nhiều tên interface cho một type nếu type đó thực sự thuộc nhiều hợp đồng.
+`@NamedInterface` supports both `PACKAGE` and `TYPE` targets. On a package, the annotation exposes the package as an API area; on a type, the annotation assigns the selected type to the Named Interface. Multiple interface names can be specified for a type if it genuinely belongs to multiple contracts.
 
-## 5. Hiểu `propagate` khi gắn annotation lên type
+## 5. Understanding `propagate` when annotating types
 
-Từ Spring Modulith 2.0, `@NamedInterface` có thuộc tính `propagate`. Giá trị mặc định là `true`: các type xuất hiện trong public method signature (tham số và kiểu trả về) của type được đánh dấu, nếu chúng nằm trong cùng package space, cũng được xem là thuộc Named Interface.
+Since Spring Modulith 2.0, `@NamedInterface` has a `propagate` attribute. The default value is `true`: types appearing in public method signatures (parameters and return types) of the annotated type, if they reside in the same package space, are also considered part of the Named Interface.
 
-Ví dụ:
+For example:
 
 ```java
 package com.acme.shop.order.legacy;
@@ -147,11 +147,11 @@ public interface LegacyOrderLookup {
 }
 ```
 
-Nếu `OrderStatusView` và `OrderReference` nằm trong cùng package space, cơ chế propagation mặc định có thể đưa chúng vào Named Interface `shared` vì chúng xuất hiện trong chữ ký public của `LegacyOrderLookup`.
+If `OrderStatusView` and `OrderReference` reside in the same package space, default propagation may include them in the `shared` Named Interface because they appear in the public signature of `LegacyOrderLookup`.
 
-Propagation giúp tránh phải đánh dấu từng DTO hoặc value type được dùng trực tiếp trong contract. Tuy nhiên, với code legacy, cần kiểm tra những type được kéo vào để không vô tình mở rộng API quá rộng.
+Propagation helps avoid annotating every DTO or value type directly used in a contract. However, with legacy code, inspect which types get pulled in so you do not inadvertently widen the API too broadly.
 
-Nếu muốn chỉ công bố type được đánh dấu và tự kiểm soát các type liên quan, có thể tắt propagation:
+If you want to expose only the annotated type and manually control related types, you can disable propagation:
 
 ```java
 @NamedInterface(value = "shared", propagate = false)
@@ -161,13 +161,13 @@ public interface LegacyOrderLookup {
 }
 ```
 
-Khi đó, các type liên quan cần được đưa vào Named Interface theo cách rõ ràng nếu consumer phải tham chiếu trực tiếp chúng. Hãy chọn `propagate = false` khi cần giới hạn chặt tập type được công bố và có thể duy trì danh sách contract tường minh.
+In that case, related types must be explicitly assigned to the Named Interface if consumers need to reference them directly. Choose `propagate = false` when you need to tightly constrain the exposed set of types and can maintain an explicit contract list.
 
-## 6. Giới hạn dependency ở phía consumer
+## 6. Restricting dependencies on the consumer side
 
-Sau khi module `order` công bố Named Interface `shared`, module tiêu thụ có thể khai báo chỉ được phép phụ thuộc vào interface đó.
+Once the `order` module exposes the `shared` Named Interface, consuming modules can declare that they are only allowed to depend on that interface.
 
-Trong `src/main/java/com/acme/shop/shipping/package-info.java`:
+In `src/main/java/com/acme/shop/shipping/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -176,7 +176,7 @@ Trong `src/main/java/com/acme/shop/shipping/package-info.java`:
 package com.acme.shop.shipping;
 ```
 
-Với `reporting`:
+For `reporting`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -185,9 +185,9 @@ Với `reporting`:
 package com.acme.shop.reporting;
 ```
 
-Khai báo `order :: shared` gồm logical module name `order`, dấu phân cách `::` và tên Named Interface `shared`. Nó cho phép consumer tham chiếu type trong Named Interface này. Nó không cho phép consumer tham chiếu package `order.internal` hoặc tự động cho phép API mặc định ở package gốc `order`.
+The `order :: shared` declaration consists of the logical module name `order`, the `::` separator, and the Named Interface name `shared`. It allows the consumer to reference types in this Named Interface. It does not allow the consumer to reference `order.internal`, nor does it automatically allow the default API in the `order` root package.
 
-Nếu consumer cần cả API mặc định lẫn Named Interface `shared`, hãy khai báo cả hai dependency:
+If a consumer needs both the default API and the `shared` Named Interface, declare both dependencies:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -199,20 +199,20 @@ Nếu consumer cần cả API mặc định lẫn Named Interface `shared`, hãy
 package com.acme.shop.shipping;
 ```
 
-Đừng thêm dependency rộng hơn mức consumer cần. Allowlist chính là tài liệu thể hiện module nào đang sử dụng hợp đồng nào.
+Do not add broader dependencies than the consumer needs. The allowlist serves as living documentation showing which module uses which contract.
 
-## 7. Phân biệt `*` và `**` trong allowlist
+## 7. Distinguishing `*` and `**` in the allowlist
 
-Khi một module có nhiều Named Interface, có thể dùng wildcard để khai báo phạm vi dependency:
+When a module has multiple Named Interfaces, wildcards can be used to declare dependency scope:
 
-| Khai báo | Ý nghĩa |
+| Declaration | Meaning |
 | --- | --- |
-| `order :: shared` | Chỉ Named Interface có tên `shared` |
-| `order :: *` | Tất cả Named Interface được khai báo tường minh của `order`, không bao gồm API package gốc |
-| `order :: **` | API package gốc và tất cả Named Interface được khai báo của `order` |
-| `order` | API package gốc của `order` |
+| `order :: shared` | Only the Named Interface named `shared` |
+| `order :: *` | All explicitly declared Named Interfaces of `order`, excluding the root package API |
+| `order :: **` | The root package API and all declared Named Interfaces of `order` |
+| `order` | The root package API of `order` |
 
-Ví dụ:
+For example:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -221,67 +221,67 @@ Ví dụ:
 package com.acme.shop.reporting;
 ```
 
-Khai báo này hữu ích nếu `reporting` cần tất cả Named Interface của `order`, nhưng không cần API mặc định ở package gốc. Nếu dùng `order :: **`, consumer được phép dùng cả API mặc định và mọi Named Interface đã công bố.
+This declaration is useful if `reporting` needs all Named Interfaces of `order` without needing the default root-package API. With `order :: **`, the consumer is permitted to use both the default API and every exposed Named Interface.
 
-Với mục tiêu modularization, nên bắt đầu bằng tên interface cụ thể. Wildcard làm allowlist dễ duy trì hơn khi có nhiều interface, nhưng cũng khiến consumer tự động được phép dùng những interface mới được thêm sau này.
+For modularization goals, start with specific interface names. Wildcards make allowlists easier to maintain when many interfaces exist, but they also automatically permit consumers to use any newly added interfaces later on.
 
-## 8. Nếu module chưa khai báo `allowedDependencies`
+## 8. When a module does not declare `allowedDependencies`
 
-`allowedDependencies` là cơ chế tùy chọn. Nếu module tiêu thụ không khai báo allowlist, Spring Modulith cho phép nó truy cập API package mặc định và các Named Interface được công bố của module đích, đồng thời vẫn từ chối package nội bộ của closed module.
+`allowedDependencies` is optional. If a consuming module does not declare an allowlist, Spring Modulith allows it to access the default API package and exposed Named Interfaces of target modules, while still rejecting internal packages of closed modules.
 
-Điều đó có nghĩa việc thêm `@NamedInterface` vẫn có tác dụng ngay cả khi consumer chưa khai báo `allowedDependencies`: package được công bố trở thành một vùng API hợp lệ. Allowlist bổ sung mức kiểm soát chặt hơn bằng cách chỉ định consumer được phép dùng module/interface nào.
+This means adding `@NamedInterface` still takes effect even before consumers declare `allowedDependencies`: the exposed package becomes a valid API region. Allowlists add tighter control by specifying exactly which modules/interfaces each consumer may use.
 
-Trong quá trình chuyển đổi legacy, nhóm có thể thực hiện theo hai giai đoạn:
+During legacy migration, the team can proceed in two phases:
 
-1. Đánh dấu Named Interface để làm rõ các vùng được phép truy cập và chạy verification nhằm tìm reference tới internal package.
-2. Khi đã hiểu dependency graph, thêm `allowedDependencies` ở consumer để chuyển từ kiểm tra boundary sang kiểm soát rõ từng module/interface.
+1. Mark Named Interfaces to clarify permitted access areas and run verification to find references to internal packages.
+2. Once the dependency graph is understood, add `allowedDependencies` on consumers to move from boundary checks to explicit per-module/interface control.
 
-## 9. Chọn đúng ownership cho vùng dùng chung
+## 9. Choosing the right ownership for shared areas
 
-Một package có nhiều consumer không tự động có nghĩa nó nên thuộc một module `common`. Trước khi đặt Named Interface, hãy xác định ai sở hữu ý nghĩa nghiệp vụ và ai chịu trách nhiệm duy trì hợp đồng.
+A package having multiple consumers does not automatically mean it belongs in a `common` module. Before placing a Named Interface, determine who owns the business semantics and who is responsible for maintaining the contract.
 
-| Tình huống | Cách tổ chức nên cân nhắc |
+| Scenario | Organization to consider |
 | --- | --- |
-| Type mô tả khái niệm do `order` sở hữu nhưng nhiều module cần tham chiếu | Giữ trong module `order` và công bố bằng `order :: shared` hoặc một interface tên sát nghĩa hơn |
-| Type là contract tích hợp mà `order` cung cấp cho các consumer | Đặt trong `order.spi`, `order.integration` hoặc package contract phù hợp và công bố bằng Named Interface |
-| Type kỹ thuật thật sự dùng chung, không thuộc ownership của một capability cụ thể | Cân nhắc tách application module `shared` có API và trách nhiệm riêng |
-| Package `common` chứa nhiều tiện ích không liên quan | Chia lại theo ownership hoặc capability trước khi công bố; tránh biến nó thành kho chứa mọi thứ |
+| Types describing a concept owned by `order` that multiple modules need to reference | Keep inside the `order` module and expose via `order :: shared` or a more descriptive interface name |
+| Types acting as an integration contract that `order` provides to consumers | Place in `order.spi`, `order.integration`, or an appropriate contract package and expose via Named Interface |
+| Genuinely shared technical types not owned by any specific capability | Consider extracting a `shared` application module with its own API and responsibilities |
+| A `common` package containing unrelated utilities | Re-split by ownership or capability before exposing; avoid turning it into a dumping ground |
 
-Nếu vùng dùng chung được tách thành application module riêng, bản thân module đó có package gốc là API mặc định. Named Interface chỉ cần khi module `shared` còn muốn chia API thành các hợp đồng nhỏ hơn, ví dụ `shared :: identifiers` và `shared :: money`.
+If the shared area is extracted into its own application module, that module already has its root package as the default API. A Named Interface is only needed if the `shared` module further wants to split its API into smaller contracts, such as `shared :: identifiers` and `shared :: money`.
 
-Không nên chọn module `order` làm chủ sở hữu chỉ vì package hiện tại đang nằm dưới `order`. Nếu các type không có ý nghĩa nghiệp vụ thuộc `order`, hãy quyết định ownership trước khi công bố để tránh tạo một dependency sai hướng tồn tại lâu dài.
+Do not choose the `order` module as the owner just because the package currently sits under `order`. If the types do not carry domain meaning belonging to `order`, settle ownership before exposing them to avoid locking in a backwards dependency long-term.
 
-## 10. Phân biệt Named Interface với `sharedModules`
+## 10. Distinguishing Named Interfaces from `sharedModules`
 
-Hai khái niệm có tên gần giống nhau nhưng giải quyết hai vấn đề khác nhau:
+These two concepts have similar names but solve two different problems:
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 | --- | --- |
-| `@NamedInterface("shared")` | Công bố một phần API của application module để module khác được phép tham chiếu |
-| `@Modulithic(sharedModules = "shared")` | Đánh dấu application module dùng chung để luôn được đưa vào bootstrap của `@ApplicationModuleTest` và được tính là dependency được phép |
+| `@NamedInterface("shared")` | Exposes part of an application module's API so other modules are allowed to reference it |
+| `@Modulithic(sharedModules = "shared")` | Marks a shared application module to always be included in `@ApplicationModuleTest` bootstrapping and counted as an allowed dependency |
 
-Named Interface không làm module tự động được nạp vào mọi integration test. Ngược lại, `sharedModules` không công bố mọi package nội bộ của module thành API. Một module được đánh dấu shared vẫn phải tuân thủ API package, Named Interface và internal package boundary.
+A Named Interface does not automatically load its module into every integration test. Conversely, `sharedModules` does not expose every internal package of a module as an API. A module marked as shared must still honor API package, Named Interface, and internal package boundaries.
 
-Nếu cần vừa công bố một contract nhỏ vừa luôn nạp module sở hữu nó trong test, hai cơ chế có thể cùng được dùng, nhưng mỗi cơ chế cần được cấu hình cho đúng mục đích.
+If you need both to expose a small contract and always load its owning module in tests, both mechanisms can be used together, but each must be configured for its intended purpose.
 
-## 11. Lộ trình chuyển đổi vùng dùng chung trong hệ thống cũ
+## 11. Migration roadmap for shared areas in legacy systems
 
-Để giảm rủi ro khi áp dụng Named Interface vào codebase hiện hữu, có thể chuyển đổi theo từng bước:
+To reduce risk when introducing Named Interfaces into an existing codebase, migrate step by step:
 
-1. **Lập danh sách consumer:** tìm các module đang import hoặc tham chiếu type trong package dùng chung.
-2. **Xác định ownership:** quyết định module nào chịu trách nhiệm về semantics và vòng đời của các type.
-3. **Phân loại type:** tách contract ổn định khỏi repository, entity nội bộ, helper và implementation detail.
-4. **Chọn cách công bố:** dùng package-level annotation nếu các type đã nằm trong một package; dùng type-level annotation nếu cần chọn một tập type rải rác.
-5. **Đặt tên interface:** chọn tên mô tả vai trò như `shared`, `spi`, `contracts`, `identifiers` hoặc `events`; tránh tên mơ hồ nếu module có nhiều hợp đồng.
-6. **Cập nhật consumer:** khai báo `allowedDependencies` như `order :: shared` khi module dùng allowlist và giữ import chỉ tới các type được công bố.
-7. **Chạy verification:** dùng `ApplicationModules.verify()` để tìm reference còn sót tới internal package hoặc dependency ngoài allowlist.
-8. **Thu hẹp legacy:** chuyển implementation vào `internal`, bỏ các facade tạm và xóa Named Interface không còn consumer.
+1. **List consumers:** find modules importing or referencing types in the shared package.
+2. **Determine ownership:** decide which module owns the semantics and lifecycle of those types.
+3. **Classify types:** separate stable contracts from repositories, internal entities, helpers, and implementation details.
+4. **Choose exposure mechanism:** use package-level annotations if types already sit in one package; use type-level annotations if selecting scattered types.
+5. **Name interfaces carefully:** pick role-descriptive names such as `shared`, `spi`, `contracts`, `identifiers`, or `events`; avoid vague names when a module has multiple contracts.
+6. **Update consumers:** declare `allowedDependencies` like `order :: shared` when using allowlists and keep imports restricted to exposed types.
+7. **Run verification:** use `ApplicationModules.verify()` to find remaining references to internal packages or dependencies outside the allowlist.
+8. **Narrow legacy scope:** move implementations into `internal`, drop temporary facades, and remove Named Interfaces that no longer have consumers.
 
-Nhóm có thể công bố một interface trước khi di chuyển type để giảm số thay đổi cùng lúc. Khi cần thay đổi package, hãy cân nhắc giữ facade hoặc adapter tương thích trong một giai đoạn chuyển tiếp, rồi loại bỏ khi các consumer đã cập nhật.
+The team can expose an interface before moving types to reduce simultaneous changes. When package moves are required, consider keeping a compatibility facade or adapter during a transition period, then removing it once consumers have updated.
 
-## 12. Kiểm tra Named Interface bằng `ApplicationModules.verify()`
+## 12. Verifying Named Interfaces with `ApplicationModules.verify()`
 
-Tạo architecture test để kiểm tra module arrangement:
+Create an architecture test to verify the module arrangement:
 
 ```java
 package com.acme.shop;
@@ -298,39 +298,39 @@ class ModularityTests {
 }
 ```
 
-Khi consumer sử dụng type trong `order.shared`, verification sẽ chấp nhận reference nếu package hoặc type đã được công bố bằng Named Interface và dependency được phép theo cấu hình của consumer. Nếu consumer tham chiếu `order.internal.OrderRepository`, verification vẫn báo lỗi.
+When a consumer uses types in `order.shared`, verification accepts the reference if the package or type is exposed via a Named Interface and the dependency is allowed under the consumer's configuration. If a consumer references `order.internal.OrderRepository`, verification still fails.
 
-Nếu một module khai báo `allowedDependencies = "order :: shared"` nhưng lại import `OrderManagement` từ package gốc, reference đó vượt khỏi interface được cho phép. Ngược lại, nếu module chỉ cần `order.shared`, việc thêm `order :: **` có thể làm allowlist rộng hơn mức cần thiết.
+If a module declares `allowedDependencies = "order :: shared"` yet imports `OrderManagement` from the root package, that reference exceeds the permitted interface. Conversely, if a module only needs `order.shared`, adding `order :: **` may make the allowlist broader than necessary.
 
-Hãy đọc diagnostic theo hai chiều:
+Read diagnostics along two dimensions:
 
-- Package/type đích có thuộc Named Interface đã công bố không?
-- Module nguồn có được phép sử dụng module/interface đó theo allowlist không?
+- Does the target package/type belong to an exposed Named Interface?
+- Is the source module allowed to use that module/interface according to its allowlist?
 
-Hai điều kiện này độc lập. Một package được công bố không có nghĩa mọi consumer đều được phép dùng nó nếu consumer đã khai báo allowlist hẹp.
+These two conditions are independent. An exposed package does not mean every consumer can use it if the consumer declares a narrower allowlist.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Problem | Remedy |
 | --- | --- | --- |
-| Đặt `@NamedInterface` ở package gốc của module chỉ để đặt tên API mặc định | Package gốc đã là API mặc định của module | Chỉ tạo Named Interface cho package bổ sung hoặc nhóm type riêng |
-| Đánh dấu toàn bộ `common` mà không phân loại type | Contract và implementation bị trộn thành một API rộng | Chọn package/type thực sự cần chia sẻ |
-| Chỉ thêm `allowedDependencies` mà không công bố package | Allowlist không biến internal package thành API | Thêm Named Interface ở module sở hữu |
-| Công bố package nhưng quên cập nhật allowlist | Consumer có allowlist rõ ràng vẫn không được phép dùng interface mới | Thêm đúng `module :: interface` vào consumer |
-| Dùng `order :: **` cho mọi consumer | Consumer được quyền dùng cả API gốc và mọi Named Interface | Dùng tên interface cụ thể nếu chỉ cần một vùng |
-| Gắn `@NamedInterface` lên type có propagation mặc định mà không kiểm tra type liên quan | Các type trong public signature cùng package space có thể được đưa vào interface | Kiểm tra phạm vi propagation hoặc dùng `propagate = false` khi cần kiểm soát chặt |
-| Xem Named Interface như một application module | Interface chỉ là một phần API bên trong module sở hữu | Dùng package root riêng nếu thực sự cần module mới |
-| Nhầm `sharedModules` với Named Interface | Một cấu hình bootstrap test, một cấu hình API boundary | Dùng đúng cơ chế cho mục đích tương ứng |
+| Putting `@NamedInterface` on a module's root package just to name the default API | The root package is already the module's default API | Create Named Interfaces only for additional packages or distinct type groups |
+| Annotating an entire `common` package without classifying types | Contracts and implementations are mixed into a bloated API | Select only the packages/types that genuinely need sharing |
+| Adding only `allowedDependencies` without exposing the package | An allowlist does not turn an internal package into an API | Add a Named Interface on the owning module |
+| Exposing a package but forgetting to update allowlists | Consumers with explicit allowlists are still barred from using the new interface | Add the exact `module :: interface` to consumers |
+| Using `order :: **` for every consumer | Consumers gain access to both the root API and every Named Interface | Use specific interface names if only one area is needed |
+| Placing `@NamedInterface` on a type with default propagation without checking related types | Types in public signatures within the same package space may get pulled into the interface | Check propagation scope or use `propagate = false` for tight control |
+| Treating a Named Interface as an application module | An interface is only an API slice inside an owning module | Use a separate root package if a new module is actually needed |
+| Confusing `sharedModules` with Named Interface | One configures test bootstrapping, the other configures API boundaries | Use each mechanism for its proper purpose |
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-Named Interface là cách công bố có chọn lọc một package hoặc nhóm type bổ sung của application module. Với vùng dùng chung đã được gom package, đặt `@NamedInterface("shared")` trong `package-info.java`. Với code legacy chưa thể di chuyển, gắn `@NamedInterface("shared")` trực tiếp lên các type cần công bố; chú ý `propagate` mặc định là `true` từ Spring Modulith 2.0 và có thể kéo thêm type liên quan trong public signature vào cùng interface.
+A Named Interface is a way to selectively expose an additional package or group of types of an application module. For shared areas already grouped in a package, place `@NamedInterface("shared")` in `package-info.java`. For legacy code that cannot be moved yet, attach `@NamedInterface("shared")` directly to the types to expose; note that `propagate` defaults to `true` since Spring Modulith 2.0 and may pull related types from public signatures into the same interface.
 
-Ở phía consumer, dùng `allowedDependencies = "order :: shared"` để chỉ cho phép dependency tới hợp đồng cần thiết. `*` bao phủ các Named Interface được khai báo, còn `**` bao phủ cả API package gốc và các Named Interface. Named Interface không tạo module mới, không mở package internal và không thay đổi Spring component scanning.
+On the consumer side, use `allowedDependencies = "order :: shared"` to permit dependencies only on the required contract. `*` covers declared Named Interfaces, while `**` covers both the root-package API and Named Interfaces. A Named Interface does not create a new module, does not open internal packages, and does not alter Spring component scanning.
 
-Trong quá trình modularize legacy, hãy xác định ownership trước, phân loại contract khỏi implementation, công bố vùng dùng chung bằng interface nhỏ, cập nhật consumer và chạy `ApplicationModules.verify()`. Khi cấu trúc đã ổn định, tiếp tục thu hẹp package nội bộ và loại bỏ những dependency legacy không còn cần thiết.
+During legacy modularization, determine ownership first, separate contracts from implementations, expose shared areas through small interfaces, update consumers, and run `ApplicationModules.verify()`. Once the structure stabilizes, continue narrowing internal packages and removing legacy dependencies that are no longer needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith 2.2 — Fundamentals: Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `NamedInterface` annotation](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/NamedInterface.html)

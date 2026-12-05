@@ -1,100 +1,100 @@
-# Cấu hình expiry trên @Document theo phiên bản sử dụng
+# Configuring Expiry on @Document Across Versions
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong **Spring Data Couchbase**, một document có thể tự hết hạn theo metadata expiration mà Couchbase Server lưu giữ. Một cách thuận tiện để mô tả thời hạn sống mặc định là annotation `@Document(expiry = ...)` ngay trên entity Java. Chẳng hạn, một phiên đăng nhập có thời hạn 15 phút có thể được biểu diễn bằng `@Document(expiry = 900)`.
+In **Spring Data Couchbase**, a document can expire automatically according to the expiration metadata stored by Couchbase Server. A convenient way to describe a default lifetime is the `@Document(expiry = ...)` annotation directly on the Java entity. For example, a 15-minute login session can be expressed with `@Document(expiry = 900)`.
 
-Điểm khó là **cấu hình annotation không phải toàn bộ hợp đồng expiry**. Cú pháp và khả năng của annotation phụ thuộc phiên bản Spring Data Couchbase; đường ghi có thể đi qua repository, `CouchbaseTemplate`, SDK hoặc SQL++; bucket/collection có thể áp `maxTTL`; những lần cập nhật cũng có thể giữ hoặc đặt lại thời điểm hết hạn. Nếu không kiểm tra các tầng đó, một giá trị 900 trong source code không bảo đảm mọi document thực tế sống đúng 900 giây.
+The tricky part is that **annotation configuration is not the entire expiry contract**. Annotation syntax and capabilities depend on the Spring Data Couchbase version; write paths may go through a repository, `CouchbaseTemplate`, the SDK, or SQL++; buckets/collections may enforce `maxTTL`; and updates may preserve or reset the expiration time. Without checking those layers, a value of `900` in source code does not guarantee every document actually lives for 900 seconds.
 
-Bài nằm trong chương **Thời gian hết hạn** của module **SPRING_DATA_COUCHBASE**. Các kiến thức document mapping, repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive đều liên quan đến việc xác định **ai đặt expiry và khi nào**.
+This lesson is part of the **Expiration** chapter of the **SPRING_DATA_COUCHBASE** module. Concepts such as document mapping, repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs all relate to determining **who sets expiry and when**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định đúng phiên bản Spring Boot, Spring Data Couchbase, Couchbase Java SDK và server trước khi chọn API expiry.
-2. Khai báo TTL tĩnh bằng `@Document(expiry = ...)` và giải thích đơn vị thời gian.
-3. Phân biệt TTL tĩnh với expiry động, absolute deadline và `maxTTL`.
-4. Nhận diện sự khác nhau giữa `repository.save(...)` và SDK mutation bỏ qua mapper.
-5. Kiểm chứng expiry thực tế qua metadata của Couchbase Java SDK.
-6. Thiết kế test bảo vệ TTL khi nâng cấp dependency, đổi collection hoặc chuyển API ghi.
+1. Identify the exact Spring Boot, Spring Data Couchbase, Couchbase Java SDK, and server versions before choosing an expiry API.
+2. Declare static TTL with `@Document(expiry = ...)` and explain the time unit.
+3. Distinguish static TTL from dynamic expiry, absolute deadlines, and `maxTTL`.
+4. Recognize the difference between `repository.save(...)` and SDK mutations that bypass the mapper.
+5. Verify actual expiry through Couchbase Java SDK metadata.
+6. Design tests that protect TTL across dependency upgrades, collection changes, or write-API migrations.
 
-Các ví dụ theo phong cách **Spring Boot 3.x / Spring Data Couchbase 5.x / Couchbase Java SDK 3.x**. Với một bản minor/patch cụ thể, hãy kiểm tra API trong dependency đã được resolve; không giả định toàn bộ phiên bản hỗ trợ những extension expiry giống nhau.
+The examples follow the **Spring Boot 3.x / Spring Data Couchbase 5.x / Couchbase Java SDK 3.x** style. For a specific minor/patch release, check the API in the resolved dependencies; do not assume all versions support the exact same expiry extensions.
 
-## 2. Luồng từ annotation đến dữ liệu trên server
+## 2. Flow from Annotation to Server Data
 
 ~~~mermaid
 flowchart TD
     A["Java entity: @Document(expiry)"] --> B["Spring Data Mapping Context"]
-    B --> C["Repository hoặc CouchbaseTemplate"]
+    B --> C["Repository or CouchbaseTemplate"]
     C --> D["SDK KV mutation"]
     D --> E["Couchbase Server"]
-    F["maxTTL của bucket/collection"] --> E
-    E --> G["Expiry metadata có hiệu lực"]
-    G --> H["KV get / SQL++ đọc document"]
+    F["Bucket/collection maxTTL"] --> E
+    E --> G["Effective expiry metadata"]
+    G --> H["KV get / SQL++ reads document"]
 ~~~
 
-Đặt expiry trên entity có ý nghĩa khi **pipeline ghi thật sự đi qua mapper Spring Data**. Một lời gọi SDK thuần hoặc câu lệnh SQL++ không tự đọc annotation Java.
+Setting expiry on an entity matters only when **the write pipeline actually passes through the Spring Data mapper**. A raw SDK call or SQL++ statement does not automatically read Java annotations.
 
-| Tầng | Nhiệm vụ | Không tự làm |
+| Layer | Responsibility | What It Does Not Do Automatically |
 | --- | --- | --- |
-| `@Document(expiry = ...)` | Khai báo TTL tĩnh ở metadata entity | Không tạo bucket/collection |
-| Mapping Context | Đọc metadata class theo Spring Data version | Không quy định chính sách retention của server |
-| `CouchbaseRepository` | CRUD entity qua hạ tầng Spring Data | Không áp annotation lên các mutation SDK độc lập |
-| `CouchbaseTemplate` | Thao tác entity với mapping và options | Không vượt qua giới hạn server |
-| SDK `Collection` | Gửi request KV, sử dụng operation options | Không biết annotation Spring Data trừ khi tầng gọi chuyển đổi |
-| Bucket/collection `maxTTL` | Ràng buộc expiry trên server | Không sửa giá trị annotation trong source |
-| Query service/index | Tìm document qua SQL++ | Không tự tạo TTL từ tên field JSON |
+| `@Document(expiry = ...)` | Declares static TTL on entity metadata | Does not create buckets/collections |
+| Mapping Context | Reads class metadata per Spring Data version | Does not define server retention policies |
+| `CouchbaseRepository` | Entity CRUD via Spring Data infrastructure | Does not apply annotations to standalone SDK mutations |
+| `CouchbaseTemplate` | Entity operations with mapping and options | Does not override server limits |
+| SDK `Collection` | Sends KV requests using operation options | Does not know Spring Data annotations unless converted by the caller |
+| Bucket/collection `maxTTL` | Enforces expiry bounds on the server | Does not modify annotation values in source code |
+| Query service/index | Finds documents via SQL++ | Does not automatically create TTL from JSON field names |
 
-**Ví dụ:** repository có thể ghi một `LoginSessionDocument` với TTL 15 phút, trong khi collection có maxTTL 10 phút. Thời gian có hiệu lực cuối cùng phải được kiểm chứng theo cấu hình server, không chỉ đọc dòng annotation.
+**Example:** a repository may write a `LoginSessionDocument` with a 15-minute TTL, while the collection has a 10-minute `maxTTL`. The final effective lifetime must be verified against the server configuration, not just by reading the annotation line.
 
-## 3. Kiểm tra phiên bản đang sử dụng
+## 3. Checking the Versions in Use
 
-### 3.1. Bốn phiên bản ảnh hưởng hành vi
+### 3.1. Four Versions That Affect Behavior
 
-- **Spring Boot:** quản lý dependency và auto-configuration khi dùng starter.
-- **Spring Data Couchbase:** định nghĩa `org.springframework.data.couchbase.core.mapping.Document`, mapper, repository, template và khả năng expiry động.
-- **Couchbase Java SDK:** định nghĩa `UpsertOptions`, `GetOptions`, `preserveExpiry`, `Duration`, `Instant`.
-- **Couchbase Server:** thực thi expiration, chính sách `maxTTL`, xử lý dữ liệu đã hết hạn và khả năng collection.
+- **Spring Boot:** manages dependencies and auto-configuration when using starters.
+- **Spring Data Couchbase:** defines `org.springframework.data.couchbase.core.mapping.Document`, the mapper, repositories, templates, and dynamic expiry capabilities.
+- **Couchbase Java SDK:** defines `UpsertOptions`, `GetOptions`, `preserveExpiry`, `Duration`, and `Instant`.
+- **Couchbase Server:** enforces expiration, `maxTTL` policies, expired document handling, and collection capabilities.
 
-Bộ ba Boot/Spring Data/SDK có thể bị **override** bởi dependency trực tiếp. Vì vậy không suy phiên bản Spring Data chỉ từ tên Boot starter.
+The Boot/Spring Data/SDK trio can be **overridden** by direct dependencies. Therefore, do not infer the Spring Data version solely from the Boot starter name.
 
-### 3.2. Bảng định hướng
+### 3.2. Orientation Table
 
-| Họ phiên bản thường thấy | Điều cần xác minh |
+| Common Version Family | What to Verify |
 | --- | --- |
-| Boot 2.x và Spring Data Couchbase 4.x | Hợp đồng `@Document.expiry`, khả năng expiry động, Java SDK thực tế |
-| Boot 3.x và Spring Data Couchbase 5.x | API `@Document`, các thay đổi mapping, behavior create/update |
-| Dự án override Spring Data hoặc SDK | Binary compatibility và API thật trong dependency graph |
-| Server khác phiên bản local | `maxTTL`, collection policy và cách quan sát metadata |
+| Boot 2.x and Spring Data Couchbase 4.x | `@Document.expiry` contract, dynamic expiry support, actual Java SDK |
+| Boot 3.x and Spring Data Couchbase 5.x | `@Document` API, mapping changes, create/update behavior |
+| Projects overriding Spring Data or SDK | Binary compatibility and real API in the dependency graph |
+| Server differs from local version | `maxTTL`, collection policies, and metadata inspection |
 
-Bảng chỉ mô tả các họ phiên bản phổ biến, **không phải mapping chính xác cho mọi bản vá**. Dự án phải đối chiếu dependency graph.
+This table only describes common version families, **not an exact mapping for every patch release**. Each project must inspect its dependency graph.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-data-couchbase --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency java-client --configuration runtimeClasspath
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.data:spring-data-couchbase
 mvn dependency:tree -Dincludes=com.couchbase.client:java-client
 ~~~
 
-Đây là **lệnh để bạn chạy trong dự án khi cần**, không phải kết quả kiểm thử thực thi trong bài học.
+These are **commands for you to run in your project when needed**, not executed test results inside this lesson.
 
-### 3.3. Xem API đúng artifact
+### 3.3. Inspecting the Exact Artifact API
 
-Mở class `org.springframework.data.couchbase.core.mapping.Document` bằng IDE hoặc Javadoc tương ứng artifact đã resolve. Kiểm tra:
+Open `org.springframework.data.couchbase.core.mapping.Document` in your IDE or check the Javadoc matching the resolved artifact. Verify:
 
-1. Thuộc tính `expiry` còn tồn tại không, kiểu dữ liệu và giá trị mặc định là gì?
-2. Javadoc quy định đơn vị nào: giây hay đơn vị khác?
-3. Có cơ chế như expiry expression hoặc `@Expiry` trong release đó không?
-4. Mapper xử lý expiry như thế nào khi tạo document và khi cập nhật?
-5. Có thay đổi về option preservation hoặc precedence với expiry động không?
+1. Whether the `expiry` attribute exists, its data type, and its default value.
+2. What unit the Javadoc specifies: seconds or another unit.
+3. Whether mechanisms like an expiry expression or `@Expiry` exist in that release.
+4. How the mapper handles expiry when creating vs. updating a document.
+5. Whether there are changes in option preservation or precedence with dynamic expiry.
 
-Một cách quan sát các thuộc tính annotation đang hiện diện trong classpath:
+One way to inspect the annotation attributes present on the classpath:
 
 ~~~java
 import java.lang.reflect.Method;
@@ -107,11 +107,11 @@ Arrays.stream(Document.class.getDeclaredMethods())
         .forEach(System.out::println);
 ~~~
 
-Reflection chỉ giúp phát hiện **tên thuộc tính đang có**, không thể thay thế Javadoc và integration test về ngữ nghĩa.
+Reflection only helps discover **which attribute names exist**; it cannot replace Javadoc and integration tests for semantics.
 
-## 4. `@Document(expiry = ...)` cho TTL tĩnh
+## 4. `@Document(expiry = ...)` for Static TTL
 
-Ví dụ một phiên đăng nhập trong bucket `commerce`, scope `checkout`, collection `sessions`:
+Example of a login session in bucket `commerce`, scope `checkout`, collection `sessions`:
 
 ~~~java
 package com.example.checkout.domain;
@@ -121,7 +121,7 @@ import org.springframework.data.couchbase.core.mapping.Collection;
 import org.springframework.data.couchbase.core.mapping.Document;
 import org.springframework.data.couchbase.core.mapping.Scope;
 
-@Document(expiry = 900) // 900 giây = 15 phút
+@Document(expiry = 900) // 900 seconds = 15 minutes
 @Scope("checkout")
 @Collection("sessions")
 public class LoginSessionDocument {
@@ -148,18 +148,18 @@ public class LoginSessionDocument {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `@Document(expiry = 900)` mô tả TTL mặc định trong mapping Spring Data theo hợp đồng version đã xác nhận.
-- `@Id` xác định document key; không đặt expiry.
-- `@Scope` và `@Collection` xác định keyspace con trong bucket mặc định.
-- `expiry = 900` **không phải 900 mili giây**; thông thường giá trị annotation này biểu diễn số giây.
+- `@Document(expiry = 900)` describes the default TTL in Spring Data mapping per the confirmed version contract.
+- `@Id` identifies the document key; it does not set expiry.
+- `@Scope` and `@Collection` identify the sub-keyspace inside the default bucket.
+- `expiry = 900` is **not 900 milliseconds**; typically this annotation value represents seconds.
 
-Khi TTL áp dụng đúng trên một lần tạo document lúc 10:00, thời điểm hết hạn dự kiến khoảng 10:15. Nhưng nếu một lần `save` khác xảy ra lúc 10:10, thời điểm hết hạn mới phụ thuộc behavior update của mapper và server. Không kết luận chỉ từ annotation.
+When TTL is applied properly on document creation at 10:00, the expected expiration time is around 10:15. However, if another `save` happens at 10:10, the new expiration time depends on the mapper's update behavior and the server. Do not draw conclusions from the annotation alone.
 
-### 4.1. Hằng số compile-time cho expiry
+### 4.1. Compile-Time Constants for Expiry
 
-Có thể tránh magic number bằng hằng số Java:
+You can avoid magic numbers by using Java constants:
 
 ~~~java
 public final class ExpiryPolicy {
@@ -174,44 +174,44 @@ public final class ExpiryPolicy {
 ~~~java
 @Document(expiry = ExpiryPolicy.LOGIN_SESSION_SECONDS)
 public class LoginSessionDocument {
-    // @Id và các field khác
+    // @Id and other fields
 }
 ~~~
 
-Annotation argument cần là **compile-time constant** phù hợp kiểu property. Không thể trực tiếp đưa một kết quả method call làm giá trị cho annotation numeric:
+Annotation arguments must be **compile-time constants** matching the attribute type. You cannot pass a method call result directly as a numeric annotation value:
 
 ~~~java
-// Không biên dịch nếu thuộc tính expiry cần một hằng số nguyên:
+// Does not compile if the expiry attribute requires an integer constant:
 @Document(expiry = java.time.Duration.ofMinutes(15))
 public class InvalidSession {
 }
 ~~~
 
-Nếu chính sách cần `Duration` được tính lúc runtime theo từng entity, phải chọn cơ chế expiry động được release hỗ trợ hoặc API mutation khác.
+If the policy requires a `Duration` computed at runtime per entity, you must choose a dynamic expiry mechanism supported by your release or a different mutation API.
 
-## 5. Đúng import là điều kiện đầu tiên
+## 5. Correct Import Is the First Prerequisite
 
-Dự án Spring có nhiều store dễ import nhầm `@Document`.
+Spring projects with multiple data stores make it easy to import the wrong `@Document`.
 
-Đúng:
+Correct:
 
 ~~~java
 import org.springframework.data.couchbase.core.mapping.Document;
 ~~~
 
-Không dùng annotation của data store khác rồi chờ Spring Data Couchbase hiểu metadata đó:
+Do not use an annotation from another data store and expect Spring Data Couchbase to understand that metadata:
 
 ~~~text
 org.springframework.data.mongodb.core.mapping.Document
 ~~~
 
-Spring Data Couchbase cần scanning và mapping context phù hợp. Một class có annotation đúng nhưng nằm ngoài package entity scan hoặc một repository không được đăng ký cũng khiến code không tạo ra mutation theo kỳ vọng.
+Spring Data Couchbase requires proper entity scanning and mapping context setup. A class with the right annotation located outside the entity scan package or an unregistered repository will also prevent code from issuing the expected mutations.
 
-`@Document` là metadata class, không phải Spring `@Component`; entity không trở thành singleton bean để inject chỉ vì được annotate.
+`@Document` is class metadata, not a Spring `@Component`; an entity does not become an injectable singleton bean simply by being annotated.
 
-## 6. Ví dụ end-to-end với Spring Boot và repository
+## 6. End-to-End Example with Spring Boot and Repository
 
-Dependency thường dùng:
+Common dependency:
 
 ~~~xml
 <dependency>
@@ -273,35 +273,35 @@ public class LoginSessionService {
 }
 ~~~
 
-**Điều kiện triển khai:** bucket `commerce`, scope `checkout` và collection `sessions` đã tồn tại; user có quyền KV; starter/bean/scan hoạt động; connection string và TLS phù hợp môi trường. Annotation không tạo tài nguyên trên Couchbase Server.
+**Deployment prerequisites:** bucket `commerce`, scope `checkout`, and collection `sessions` already exist; the user has KV permissions; starter/beans/scanning work; and the connection string and TLS match the environment. Annotations do not create resources on Couchbase Server.
 
-Khi repository `save` thành công, vẫn cần **đọc expiry metadata thực** để chứng minh mapping annotation đã có tác dụng. Một test chỉ kiểm tra repository bean tồn tại là chưa đủ.
+When repository `save` succeeds, you still need to **read the actual expiry metadata** to prove the mapping annotation took effect. A test that only checks whether the repository bean exists is insufficient.
 
-## 7. TTL tĩnh không đồng nghĩa deadline tuyệt đối
+## 7. Static TTL Does Not Mean an Absolute Deadline
 
-Giả sử mã OTP có hiệu lực đúng 5 phút kể từ lần phát hành:
+Suppose an OTP code is valid for exactly 5 minutes from issuance:
 
 ~~~text
-10:00 Phát hành mã, deadline = 10:05
-10:03 Ghi nhận một lần nhập sai
-10:05 Mã phải hết hiệu lực
+10:00 Issue code, deadline = 10:05
+10:03 Record a failed verification attempt
+10:05 Code must expire
 ~~~
 
-Nếu cập nhật lượt nhập sai bằng một mutation áp TTL 5 phút mới ở 10:03, deadline có thể chuyển tới 10:08. Điều đó vi phạm chính sách.
+If recording the failed attempt uses a mutation that applies a new 5-minute TTL at 10:03, the deadline may shift to 10:08. That violates the policy.
 
-Ba mô hình:
+Three models:
 
-| Mô hình | Ý nghĩa | Ví dụ |
+| Model | Meaning | Example |
 | --- | --- | --- |
-| TTL tĩnh khi tạo | Document sống N giây từ thời điểm ghi | Giỏ hàng đơn giản |
-| Preserve expiry | Giữ deadline đã có khi cập nhật | OTP không gia hạn |
-| Absolute deadline | Hết hạn tại đúng một mốc cố định | Mã xác minh/campaign có hạn cuối |
+| Static TTL on creation | Document lives N seconds from write time | Simple shopping cart |
+| Preserve expiry | Keep existing deadline when updating | Non-extending OTP |
+| Absolute deadline | Expires at an exact fixed timestamp | Verification code/campaign with hard cutoff |
 
-`@Document(expiry = 300)` chỉ diễn đạt thời lượng mặc định của loại entity. Nếu muốn **đúng 10:05 dù có update**, cần biết mutation giữ expiry hay không, và có thể phải chủ động dùng metadata preservation hoặc một mốc `Instant` cố định.
+`@Document(expiry = 300)` only expresses the entity type's default duration. If you need **exactly 10:05 even after updates**, you must know whether the mutation preserves expiry, and you may need to actively use metadata preservation or a fixed `Instant` timestamp.
 
-## 8. `expiry = 0`, không khai báo expiry và maxTTL
+## 8. `expiry = 0`, Omitting Expiry, and maxTTL
 
-Một entity sản phẩm thường không cần TTL tĩnh:
+A product entity typically does not need a static TTL:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -330,69 +330,69 @@ public class ProductDocument {
 }
 ~~~
 
-Ở nhiều phiên bản, giá trị expiry mặc định trên annotation là 0. Nó thường có nghĩa không khai báo thời hạn tại **cấp entity/document**. Nhưng cần lưu ý:
+In many versions, the default `expiry` value on the annotation is 0. It typically means no lifetime is declared at the **entity/document level**. However, keep in mind:
 
-- **maxTTL của bucket/collection:** server có thể áp giới hạn expiry dù ứng dụng không khai báo.
-- **Xóa có chủ đích:** dữ liệu vẫn có thể bị xóa thủ công hoặc qua nghiệp vụ.
-- **Mutation hiện có:** ghi lại một document từng có expiry có thể giữ hoặc reset expiry tùy operation.
-- **Retention và backup:** expiry không tự bảo đảm dữ liệu được xóa vật lý ngay khỏi tất cả bản sao/backup.
+- **Bucket/collection maxTTL:** the server may enforce an expiry cap even if the application declares none.
+- **Intentional deletion:** data can still be deleted manually or through business workflows.
+- **Existing mutations:** rewriting a document that previously had an expiry may keep or reset expiry depending on the operation.
+- **Retention and backups:** expiry does not guarantee data is physically erased immediately from all replicas/backups.
 
-Đừng coi `@Document(expiry = 0)`, SDK mutation **không truyền expiry**, và SDK `preserveExpiry(true)` là cùng một thao tác. **Không đặt expiry mới** khác với **giữ nguyên expiry đã có**.
+Do not treat `@Document(expiry = 0)`, an SDK mutation **without passing expiry**, and SDK `preserveExpiry(true)` as the same operation. **Not setting a new expiry** is different from **preserving an existing expiry**.
 
-### 8.1. maxTTL có thể thay đổi kết quả
+### 8.1. maxTTL Can Change the Outcome
 
-Giả sử:
+Suppose:
 
 ~~~text
 Bucket: commerce
 └── Scope: checkout
-    ├── sessions      (maxTTL 1 giờ)
-    ├── otp_codes     (maxTTL 5 phút)
-    └── audit_records (chính sách giữ lâu dài)
+    ├── sessions      (maxTTL 1 hour)
+    ├── otp_codes     (maxTTL 5 minutes)
+    └── audit_records (long-term retention policy)
 ~~~
 
-Nếu entity khai báo `expiry = 3600` nhưng server đặt maxTTL thấp hơn, TTL thực tế có thể bị giới hạn. Nếu entity không khai báo TTL nhưng collection vẫn có maxTTL, document vẫn có thể hết hạn.
+If an entity declares `expiry = 3600` but the server sets a lower `maxTTL`, the effective TTL may be capped. If an entity declares no TTL but the collection still has a `maxTTL`, the document can still expire.
 
-Thứ tự áp dụng và khả năng kế thừa maxTTL giữa bucket và collection cần được xác minh trên **Couchbase Server version thực**. Đây là cấu hình server, không phải một thuộc tính YAML tùy ý của Spring Data.
+The precedence and inheritance behavior of `maxTTL` between buckets and collections must be verified on your **actual Couchbase Server version**. This is a server configuration, not an arbitrary Spring Data YAML property.
 
-## 9. Expiry động theo phiên bản
+## 9. Dynamic Expiry Across Versions
 
-Nhiều nghiệp vụ cần TTL khác nhau cho từng instance hoặc deadline cố định:
+Many business cases require per-instance TTLs or fixed deadlines:
 
-- Giỏ hàng: 30 phút từ lần sửa gần nhất.
-- OTP: 5 phút kể từ lần cấp, không reset khi cập nhật.
-- Session: idle timeout 20 phút và absolute lifetime 8 giờ.
-- Campaign: hết hạn lúc một ngày/giờ UTC cụ thể.
+- Cart: 30 minutes from the latest edit.
+- OTP: 5 minutes from issuance, not reset on update.
+- Session: 20-minute idle timeout and 8-hour absolute lifetime.
+- Campaign: expires at a specific UTC date and time.
 
-`@Document(expiry = 900)` có giá trị cố định cho cả class. Một số phiên bản Spring Data Couchbase có các khả năng liên quan **expiry expression** hoặc `@Expiry` để mô tả giá trị được tính từ entity; tuy nhiên cú pháp, kiểu dữ liệu, vị trí annotation, thứ tự ưu tiên và behavior khi update phải kiểm tra ở đúng version.
+`@Document(expiry = 900)` has a fixed value for the entire class. Some Spring Data Couchbase versions offer features related to **expiry expression** or `@Expiry` to describe values computed from the entity; however, syntax, data types, annotation placement, precedence, and update behavior must be verified in your exact version.
 
-**Quy trình lựa chọn:**
+**Selection workflow:**
 
-1. Mở `Document` và các annotation expiry liên quan trong Javadoc của dependency.
-2. Xác định có thuộc tính expression hay annotation dynamic expiry thực sự được release hỗ trợ.
-3. Kiểm tra SpEL syntax, kiểu thời gian/giá trị được phép, đơn vị và thứ tự ưu tiên với TTL tĩnh.
-4. Tạo hai entity instance với thời hạn khác nhau và kiểm tra expiry metadata sau khi lưu.
-5. Kiểm tra create **và** update; không chỉ xác nhận lần insert đầu tiên.
-6. Nếu API mapping không biểu đạt đúng policy, sử dụng SDK `Duration`/`Instant` hoặc điểm mở rộng `CouchbaseTemplate` thích hợp.
+1. Open `Document` and related expiry annotations in your dependency's Javadoc.
+2. Check whether an expression attribute or dynamic expiry annotation is genuinely supported by the release.
+3. Check SpEL syntax, allowed temporal/value types, units, and precedence relative to static TTL.
+4. Create two entity instances with different lifetimes and inspect expiry metadata after saving.
+5. Test both create **and** update; do not verify only the initial insert.
+6. If the mapping API cannot express the exact policy, use SDK `Duration`/`Instant` or an appropriate `CouchbaseTemplate` extension point.
 
-Không nên sao chép một ví dụ `expiryExpression` hoặc `@Expiry` từ release khác vào production mà chưa xác minh API. Một method/annotation có tên giống nhau chưa đủ để kết luận hiệu lực của metadata.
+Do not copy an `expiryExpression` or `@Expiry` snippet from a different release into production without verifying the API. Having a similarly named method or annotation is not enough to guarantee metadata takes effect.
 
-### 9.1. Không nhầm JSON property với expiry metadata
+### 9.1. Do Not Confuse JSON Properties with Expiry Metadata
 
-Một field Java/JSON tên `expiresAt` chỉ là dữ liệu nghiệp vụ. Couchbase không tự xem nó là thời điểm hết hạn của document. Nếu ứng dụng vừa lưu `expiresAt` trong JSON vừa đặt metadata expiry, phải giữ chúng nhất quán hoặc định nghĩa cái nào là nguồn sự thật.
+A Java/JSON field named `expiresAt` is just business data. Couchbase does not automatically treat it as the document's expiration time. If an application stores `expiresAt` in JSON while also setting expiry metadata, it must keep them consistent or define which one is the source of truth.
 
-## 10. Đặt expiry trực tiếp bằng Couchbase Java SDK
+## 10. Setting Expiry Directly with the Couchbase Java SDK
 
-Nếu API của mapper không hỗ trợ policy cần thiết, Couchbase Java SDK 3.x thường cho phép đặt thời hạn trên mutation.
+If the mapper API does not support the required policy, Couchbase Java SDK 3.x generally lets you specify the lifetime on the mutation.
 
-TTL tương đối:
+Relative TTL:
 
 ~~~java
 import java.time.Duration;
 import com.couchbase.client.java.json.JsonObject;
 import com.couchbase.client.java.kv.UpsertOptions;
 
-// carts: handle Collection commerce.checkout.carts.
+// carts: Collection handle for commerce.checkout.carts.
 carts.upsert(
         "cart::u-42",
         JsonObject.create().put("itemCount", 2),
@@ -401,7 +401,7 @@ carts.upsert(
 );
 ~~~
 
-Deadline tuyệt đối:
+Absolute deadline:
 
 ~~~java
 import java.time.Instant;
@@ -415,36 +415,36 @@ campaigns.upsert(
 );
 ~~~
 
-`Duration` biểu đạt “sống thêm bao lâu”, `Instant` biểu đạt “hết hạn lúc nào”. Những kiểu này giúp tránh tự biểu diễn một số giây không rõ nó là thời lượng tương đối hay Unix epoch.
+`Duration` expresses "how much longer to live," while `Instant` expresses "when to expire." These types avoid manually encoding a raw number of seconds where it is ambiguous whether it means relative duration or Unix epoch.
 
-**Quan trọng:** SDK `upsert` không tự đọc `@Document(expiry = ...)` của class Java, cũng không mặc nhiên chạy Spring Data converter hoặc optimistic locking. Khi trộn repository và SDK, cần đồng bộ policy TTL, schema JSON, CAS và idempotency.
+**Important:** SDK `upsert` does not automatically read `@Document(expiry = ...)` from a Java class, nor does it implicitly run Spring Data converters or optimistic locking. When mixing repositories and the SDK, synchronize TTL policy, JSON schema, CAS, and idempotency.
 
-### 10.1. Quy tắc raw numeric expiry và ranh giới 30 ngày
+### 10.1. Raw Numeric Expiry Rules and the 30-Day Boundary
 
-Một số giao thức và API Couchbase lịch sử có quy tắc giá trị số expiry: thời lượng ngắn được hiểu tương đối, giá trị lớn có thể được hiểu là Unix timestamp tuyệt đối, thường được nhắc tới tại ranh giới 30 ngày.
+Some historical Couchbase protocols and APIs have a rule for numeric expiry values: short durations are interpreted relatively, while large values may be interpreted as an absolute Unix timestamp, often cited around the 30-day boundary.
 
-Vì quy tắc có thể khác giữa server versions và API, tránh truyền raw integer khi chưa xác minh semantics. Với SDK Java, ưu tiên `Duration.ofDays(45)` nếu muốn thời lượng tương đối, và `Instant` nếu muốn giờ kết thúc cụ thể.
+Because this rule can differ across server versions and APIs, avoid passing raw integers without verifying semantics. In the Java SDK, prefer `Duration.ofDays(45)` for a relative duration, and `Instant` for a specific end time.
 
-## 11. Update: reset hay giữ thời hạn đã có?
+## 11. Updates: Reset or Keep the Existing Deadline?
 
-Một document được tạo lúc 10:00 với TTL 15 phút. Lúc 10:10 ứng dụng sửa một field. Kết quả có thể thuộc một trong các mẫu:
+A document is created at 10:00 with a 15-minute TTL. At 10:10 the application modifies a field. The result can follow one of these patterns:
 
 ~~~mermaid
 sequenceDiagram
     participant App as Application
     participant DB as Couchbase
-    App->>DB: 10:00 tạo document TTL 15 phút
-    Note over DB: Hạn dự kiến 10:15
-    alt Đặt TTL mới
-      App->>DB: 10:10 mutation TTL 15 phút
-      Note over DB: Hạn dự kiến chuyển tới 10:25
-    else Bảo toàn expiry
+    App->>DB: 10:00 create document TTL 15 min
+    Note over DB: Expected deadline 10:15
+    alt Set new TTL
+      App->>DB: 10:10 mutation TTL 15 min
+      Note over DB: Expected deadline shifts to 10:25
+    else Preserve expiry
       App->>DB: 10:10 mutation preserve expiry
-      Note over DB: Giữ hạn 10:15
+      Note over DB: Keeps deadline 10:15
     end
 ~~~
 
-Đối với mutation SDK hỗ trợ, có thể bảo toàn expiry:
+For SDK mutations that support it, you can preserve expiry:
 
 ~~~java
 import com.couchbase.client.java.json.JsonObject;
@@ -457,11 +457,11 @@ products.replace(
 );
 ~~~
 
-**Cảnh báo về code trên:** `replace` ghi lại toàn bộ content document. Nếu document ban đầu có nhiều field, JSON chỉ chứa `name` có thể làm mất các field khác; code này chỉ minh họa option preserve. Trong sản phẩm thật hãy đọc/merge đủ dữ liệu, dùng subdocument hoặc cách update phù hợp.
+**Warning about the code above:** `replace` overwrites the entire document content. If the original document has multiple fields, JSON containing only `name` will drop the other fields; this snippet only illustrates the preserve option. In production, read/merge all data, use sub-document operations, or apply an appropriate update approach.
 
-Preserve expiry **không phải CAS**. Nếu hai request sửa cùng document, cần thêm CAS/`@Version` khi nghiệp vụ cần optimistic concurrency.
+Preserving expiry **is not CAS**. If two requests modify the same document concurrently, add CAS/`@Version` when business logic requires optimistic concurrency.
 
-### 11.1. Gia hạn có chủ đích bằng touch
+### 11.1. Intentional Extension with `touch`
 
 ~~~java
 import java.time.Duration;
@@ -469,11 +469,11 @@ import java.time.Duration;
 carts.touch("cart::u-42", Duration.ofMinutes(30));
 ~~~
 
-`touch` đổi metadata expiry mà không cần thay JSON content. Dùng cho session/cart chỉ khi hành vi tương tác được phép gia hạn. Không gọi `touch` vô điều kiện trong mọi lần đọc nếu còn có hạn sử dụng tuyệt đối.
+`touch` updates expiry metadata without modifying JSON content. Use it for sessions/carts only when the interaction is permitted to extend the lifetime. Do not call `touch` unconditionally on every read if an absolute lifetime limit applies.
 
-### 11.2. Hard deadline của session
+### 11.2. Session Hard Deadline
 
-Giả sử:
+Suppose:
 
 ~~~text
 issuedAt:            09:00
@@ -483,11 +483,11 @@ idleDeadline:        17:10
 effectiveDeadline:   17:00
 ~~~
 
-Nếu chỉ `@Document(expiry = 1200)` rồi cập nhật session lúc 16:50, có thể đẩy hạn tới 17:10, trái với hard deadline. Chính sách đúng cần dùng **mốc sớm hơn** giữa idle và absolute deadline, qua dynamic expiry hoặc API `Instant` và xử lý update nhất quán.
+If you only use `@Document(expiry = 1200)` and update the session at 16:50, the deadline can be pushed to 17:10, violating the hard deadline. The correct policy must take the **earlier** of the idle and absolute deadlines, using dynamic expiry or the `Instant` API and consistent update handling.
 
-## 12. Kiểm chứng metadata expiry thay vì đoán
+## 12. Verifying Expiry Metadata Instead of Guessing
 
-Sau `repository.save(...)`, đọc expiry bằng SDK trên **đúng collection**:
+After `repository.save(...)`, read the expiry using the SDK on the **exact collection**:
 
 ~~~java
 import com.couchbase.client.java.kv.GetOptions;
@@ -502,29 +502,29 @@ result.expiryTime().ifPresent(expiry ->
 );
 ~~~
 
-`withExpiry(true)` yêu cầu trả metadata expiry theo API hỗ trợ; `expiryTime()` thường trả một giá trị tùy chọn. Nếu không có expiry, phải xác minh semantics theo SDK version thay vì tự gán một mốc giả định.
+`withExpiry(true)` requests expiry metadata per supported APIs; `expiryTime()` typically returns an optional value. If no expiry is present, verify the semantics for your SDK version rather than assuming an arbitrary timestamp.
 
-Đây là **nguồn kiểm tra tốt hơn** so với chỉ đọc `@Document`, bởi nó phản ánh mutation thực tế cộng với chính sách server.
+This is a **better source of verification** than merely reading `@Document`, because it reflects the actual mutation combined with server policy.
 
-### 12.1. Quy trình kiểm chứng
+### 12.1. Verification Procedure
 
-1. Ghi một document test có key duy nhất bằng repository.
-2. Đọc ngay bằng SDK `get` với expiry metadata.
-3. So sánh mốc expiry nhận được với thời điểm ghi và TTL mong đợi, có dung sai hợp lý.
-4. Cập nhật cùng entity bằng repository rồi đọc metadata lại.
-5. Cập nhật bằng SDK với preserve expiry; so sánh.
-6. Thử trong collection có chính sách maxTTL được biết rõ.
-7. Kiểm chứng reactive pipeline bằng subscription thật thay vì chỉ tạo `Mono`.
+1. Write a test document with a unique key via the repository.
+2. Immediately read it using SDK `get` with expiry metadata.
+3. Compare the returned expiry timestamp against the write time and expected TTL, allowing reasonable tolerance.
+4. Update the same entity via the repository and read metadata again.
+5. Update via the SDK with preserve expiry; compare.
+6. Test in a collection with a known `maxTTL` policy.
+7. Verify reactive pipelines with an actual subscription rather than only constructing a `Mono`.
 
-Không nên chỉ ngủ đúng 3 giây và assert doc biến mất ở mili giây cuối: độ phân giải thời gian, scheduling và việc server thu hồi dữ liệu có thể khiến test flaky.
+Do not simply sleep for 3 seconds and assert the document disappears at the exact final millisecond: timer resolution, scheduling, and server reclamation can make the test flaky.
 
-### 12.2. Expiry logic khác với thu hồi vật lý
+### 12.2. Logical Expiry Differs from Physical Reclamation
 
-Khi hết hạn, document thường không còn được coi là hợp lệ cho KV operations. Tuy vậy, tài nguyên vật lý có thể được thu hồi theo các cơ chế nền và nhịp compaction/purge khác nhau. TTL không tự chứng minh rằng mọi bản sao, snapshot, backup đã được xóa vật lý ngay tại một thời điểm.
+Once expired, a document is generally no longer considered valid for KV operations. However, physical storage may be reclaimed on different background schedules and compaction/purge cycles. TTL does not prove all replicas, snapshots, or backups have been physically erased at a given moment.
 
-## 13. Unit test bảo vệ chính sách annotation
+## 13. Unit Testing to Guard Annotation Policy
 
-Một unit test rất nhỏ có thể phát hiện việc vô tình sửa hằng số:
+A tiny unit test can catch accidental edits to constants:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -545,11 +545,11 @@ class SessionAnnotationTest {
 }
 ~~~
 
-Test này **chỉ kiểm tra metadata annotation**, không chứng minh mapper áp TTL hay server bảo lưu thời hạn khi update. Đó là lý do phải có integration test bên cạnh.
+This test **only checks annotation metadata**; it does not prove the mapper applies TTL or that the server preserves lifetimes on update. That is why an integration test is needed alongside it.
 
-## 14. Integration test chứng minh TTL thực tế
+## 14. Integration Tests to Prove Real TTL Behavior
 
-Một phác thảo integration test dùng repository và SDK:
+An integration test outline using a repository and the SDK:
 
 ~~~java
 import java.time.Instant;
@@ -587,29 +587,29 @@ class LoginSessionExpiryIT {
 
         Instant deadline = read.expiryTime().orElseThrow();
         assertThat(deadline).isAfter(before);
-        // Assert thêm gần 15 phút với dung sai clock/server.
+        // Additional assertion near 15 minutes with clock/server tolerance.
     }
 }
 ~~~
 
-**Đây là skeleton, không phải test độc lập chạy ngay**. Nó giả định fixture đã inject đúng repository/`Collection` và Couchbase test server có bucket/scope/collection tương ứng. Phải bổ sung Spring test context, setup và cleanup để chạy thật. Một `Collection` đúng scope thường được tạo từ `CouchbaseClientFactory` hoặc test fixture; đừng mặc định Boot đăng ký sẵn bean Collection đúng keyspace.
+**This is a skeleton, not a standalone runnable test.** It assumes the test fixture injects the proper repository/`Collection` and the Couchbase test server has the corresponding bucket/scope/collection. You must add Spring test context, setup, and cleanup to run it for real. A `Collection` for the right scope is typically obtained from `CouchbaseClientFactory` or a test fixture; do not assume Boot automatically registers a `Collection` bean for your specific keyspace.
 
-Bộ regression test nên gồm:
+A regression test suite should cover:
 
-| Test | Điều xác minh |
+| Test | What It Verifies |
 | --- | --- |
-| Insert với annotation | TTL tĩnh được áp dụng |
-| Save lại entity | Deadline reset hay preserve như policy |
-| SDK update sau repository | Đường SDK có options phù hợp |
-| maxTTL thấp hơn annotation | Server áp giới hạn đúng |
-| Entity `expiry = 0` | Không TTL khi collection không ép maxTTL |
-| Expiry động nếu được hỗ trợ | Mỗi instance nhận deadline riêng |
-| Reactive save | Mutation xảy ra sau subscribe, TTL có hiệu lực |
-| Retry/ambiguous write | Không gia hạn OTP hoặc làm sai deadline |
+| Insert with annotation | Static TTL is applied |
+| Re-save entity | Deadline resets or preserves per policy |
+| SDK update after repository | SDK path includes appropriate options |
+| `maxTTL` lower than annotation | Server enforces the cap properly |
+| Entity `expiry = 0` | No TTL when collection does not enforce `maxTTL` |
+| Dynamic expiry if supported | Each instance receives its own deadline |
+| Reactive save | Mutation occurs on subscribe, TTL takes effect |
+| Retry / ambiguous write | Does not extend OTP or corrupt the deadline |
 
-## 15. Reactive không thay đổi bản chất expiry
+## 15. Reactive Does Not Change Expiry Fundamentals
 
-Với `ReactiveCouchbaseRepository`, mapping annotation vẫn thuộc tầng entity, nhưng việc lưu document diễn ra trong reactive publisher:
+With `ReactiveCouchbaseRepository`, mapping annotations remain at the entity layer, while saving the document happens inside a reactive publisher:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -621,102 +621,102 @@ public Mono<LoginSessionDocument> create(
 }
 ~~~
 
-- Chỉ tạo `Mono` **không có nghĩa document đã được ghi**.
-- `Mono.timeout(Duration.ofSeconds(2))` là timeout của pipeline, **không phải** TTL document.
-- Retry/resubscribe có thể lặp mutation; nếu mỗi mutation lại áp TTL tương đối thì deadline có thể thay đổi.
-- Cancellation không bảo đảm thao tác đã gửi tới Couchbase được rollback.
-- WebFlux không nên gọi `block()` trên event-loop chỉ để đợi expiry.
+- Simply constructing a `Mono` **does not mean the document has been written**.
+- `Mono.timeout(Duration.ofSeconds(2))` is a pipeline timeout, **not** a document TTL.
+- Retries/resubscriptions can repeat the mutation; if each mutation applies a relative TTL, the deadline can shift.
+- Cancellation does not guarantee an operation already sent to Couchbase is rolled back.
+- WebFlux applications should not call `block()` on an event-loop thread just to wait for expiry.
 
-Nếu API reactive dùng SDK trực tiếp, nó cũng không tự đọc annotation Spring Data; expiry phải đi qua đúng mapping pipeline hoặc operation options.
+If a reactive API uses the SDK directly, it also does not read Spring Data annotations automatically; expiry must flow through the proper mapping pipeline or operation options.
 
-## 16. Tương tác với CAS, transaction và SQL++
+## 16. Interactions with CAS, Transactions, and SQL++
 
 ### 16.1. CAS / `@Version`
 
-TTL là thời điểm document hết hiệu lực; CAS là cơ chế kiểm soát **xung đột cập nhật**. Một document có thể hết hạn trong lúc hai request đang tranh cập nhật. Phải phân biệt:
+TTL is when a document expires; CAS is the mechanism controlling **update conflicts**. A document can expire while two requests are competing to update it. Distinguish:
 
-- Document not found do hết hạn hoặc bị xóa.
-- CAS mismatch do phiên bản thay đổi.
-- Operation timeout khi client không nhận response trong ngân sách.
+- Document not found due to expiration or deletion.
+- CAS mismatch due to a changed version.
+- Operation timeout when the client does not receive a response within its budget.
 
-`@Document(expiry)` không tự chống lost update. Khi dùng `@Version` hoặc CAS, cần giữ cả chính sách expiry trong các mutation.
+`@Document(expiry)` does not prevent lost updates on its own. When using `@Version` or CAS, keep the expiry policy intact across mutations.
 
-### 16.2. Transaction
+### 16.2. Transactions
 
-Thời hạn sống document khác với transaction timeout và điều kiện commit/rollback. Không sử dụng `@Document(expiry = 900)` như một “lịch hẹn” để tự động commit hoặc hủy một giao dịch ở phút thứ 15.
+Document lifetime is distinct from transaction timeouts and commit/rollback conditions. Do not use `@Document(expiry = 900)` as a "timer" to automatically commit or abort a transaction at minute 15.
 
-### 16.3. SQL++ và chỉ mục
+### 16.3. SQL++ and Indexes
 
-SQL++ qua Query service không tự đọc annotation entity khi chạy lệnh `UPDATE` hoặc `UPSERT`. Nếu code đổi từ repository sang SQL++ mutation, cần xác minh semantics expiry của statement đó ở server version đang dùng.
+SQL++ via the Query service does not automatically read entity annotations when executing `UPDATE` or `UPSERT` statements. If code switches from a repository to a SQL++ mutation, verify the expiration semantics of that statement in the server version being used.
 
-Query theo thuộc tính như `findBySku(...)` có thể cần secondary index; `findById(...)` thường dùng KV. Một document không thấy qua SQL++ chưa đủ để kết luận TTL đã hết; trước hết kiểm tra keyspace và KV theo ID.
+Querying by attributes such as `findBySku(...)` may require a secondary index; `findById(...)` typically uses KV. Not seeing a document via SQL++ is insufficient to conclude its TTL has expired; check the keyspace and KV by ID first.
 
-## 17. Nâng cấp version và thay đổi đường ghi
+## 17. Version Upgrades and Write-Path Changes
 
-Khi nâng cấp Spring Boot hoặc Spring Data Couchbase:
+When upgrading Spring Boot or Spring Data Couchbase:
 
-1. Chụp dependency graph trước và sau.
-2. Đọc Javadoc của `@Document` cùng các annotation expiry nâng cao.
-3. So sánh behavior insert/update với cùng một test fixture.
-4. Xác minh default/precedence giữa mapper và operation options.
-5. Kiểm tra chính sách `maxTTL` của bucket/collection ở staging và production.
-6. Kiểm tra reactive và transaction paths nếu dự án dùng.
-7. Theo dõi số document hết hạn, p95/p99 và lỗi document-not-found theo keyspace sau rollout.
+1. Capture the dependency graph before and after.
+2. Read the Javadoc of `@Document` along with advanced expiry annotations.
+3. Compare insert/update behavior using the same test fixture.
+4. Verify defaults/precedence between the mapper and operation options.
+5. Check bucket/collection `maxTTL` policies in staging and production.
+6. Check reactive and transaction paths if the project uses them.
+7. Monitor expired document counts, p95/p99 latency, and document-not-found errors by keyspace after rollout.
 
-Ví dụ refactor làm thay đổi policy:
+Example of a refactor that changes policy:
 
 ~~~java
-// Trước: Spring Data entity mapping đọc @Document.
+// Before: Spring Data entity mapping reads @Document.
 sessionRepository.save(session);
 ~~~
 
 ~~~java
-// Sau: SDK thuần không đọc annotation Java.
+// After: raw SDK does not read Java annotations.
 sessions.upsert(
         session.getId(),
         JsonObject.create().put("userId", session.getUserId())
 );
 ~~~
 
-Nếu không cấu hình `UpsertOptions.expiry(...)`, đường ghi sau có thể có expiry khác trước. Đây là một **thay đổi hành vi dữ liệu**, không chỉ tối ưu hiệu năng.
+Without configuring `UpsertOptions.expiry(...)`, the latter write path can produce a different expiry than before. This is a **data behavior change**, not just a performance optimization.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Triệu chứng | Nguyên nhân nên xem | Hướng khắc phục |
+| Symptom | Cause to Check | Remediation |
 | --- | --- | --- |
-| `@Document(expiry = ...)` không biên dịch | Sai import hoặc version API | Kiểm tra dependency/annotation thật |
-| `900` được hiểu là 900 ms | Nhầm đơn vị số trong annotation | Kiểm tra Javadoc và test |
-| Document biến mất sớm | `maxTTL` server hoặc deadline sai | Kiểm tra collection/bucket và metadata |
-| Document sống lâu hơn mong đợi | Save/replace/touch reset TTL | Xác minh update semantics |
-| SDK update không giữ TTL | SDK không đọc annotation | Thêm operation options/preserve expiry |
-| OTP được gia hạn khi retry | Dùng relative TTL mỗi mutation | Giữ deadline tuyệt đối hoặc preserve |
-| `expiry = 0` mà vẫn hết hạn | maxTTL khác 0 hoặc thao tác xóa khác | Kiểm tra server policy |
-| Entity không được mapping đúng | Sai keyspace, entity scan, repository scan | Kiểm tra cấu hình Spring Data |
-| Query không thấy document nhưng KV còn | Query service/index/consistency | Chẩn đoán SQL++ riêng |
-| Test thỉnh thoảng thất bại | Assert quá sát thời điểm | Poll có deadline, key độc lập |
-| Nâng cấp làm TTL thay đổi | API/mapper/server config khác | Regression test metadata |
-| Reactive save không ghi | Publisher chưa được subscribe | Kiểm tra subscription và signal |
-| Document khác nội dung sau replace | Replace ghi toàn bộ content | Merge/subdocument phù hợp |
+| `@Document(expiry = ...)` does not compile | Wrong import or API version | Check resolved dependency/annotation |
+| `900` interpreted as 900 ms | Misunderstanding annotation unit | Check Javadoc and tests |
+| Document disappears early | Server `maxTTL` or wrong deadline | Check collection/bucket and metadata |
+| Document lives longer than expected | Save/replace/touch resets TTL | Verify update semantics |
+| SDK update does not preserve TTL | SDK does not read annotations | Add operation options / preserve expiry |
+| OTP extended on retry | Relative TTL applied on every mutation | Keep absolute deadline or preserve |
+| `expiry = 0` yet still expires | Non-zero `maxTTL` or another deletion | Check server policy |
+| Entity not mapped properly | Wrong keyspace, entity scan, repository scan | Check Spring Data configuration |
+| Query misses document while KV still has it | Query service / index / consistency | Diagnose SQL++ separately |
+| Test fails intermittently | Assertion too close to boundary | Poll with deadline, use isolated keys |
+| Upgrade changes TTL | API/mapper/server config differences | Run metadata regression tests |
+| Reactive save does not write | Publisher never subscribed | Check subscription and signals |
+| Document content differs after replace | Replace overwrites full content | Merge or use sub-document operations |
 
-### 18.1. Cây kiểm tra
+### 18.1. Inspection Tree
 
 ~~~mermaid
 flowchart TD
-    A["TTL thực tế không như mong đợi"] --> B{"Import đúng @Document Couchbase?"}
-    B -- "Không" --> C["Sửa import/mapping"]
-    B -- "Có" --> D{"Mutation có đi qua Spring Data?"}
-    D -- "Không" --> E["Xem SDK/SQL++ expiry options"]
-    D -- "Có" --> F["Kiểm tra version, mapper, update path"]
-    E --> G["Kiểm tra bucket/collection maxTTL"]
+    A["Actual TTL differs from expectation"] --> B{"Correct Couchbase @Document imported?"}
+    B -- "No" --> C["Fix import/mapping"]
+    B -- "Yes" --> D{"Does mutation go through Spring Data?"}
+    D -- "No" --> E["Check SDK/SQL++ expiry options"]
+    D -- "Yes" --> F["Check version, mapper, update path"]
+    E --> G["Check bucket/collection maxTTL"]
     F --> G
-    G --> H["Đọc expiry metadata"]
-    H --> I["Xác minh reset/preserve/touch"]
-    I --> J["Bổ sung integration regression test"]
+    G --> H["Read expiry metadata"]
+    H --> I["Verify reset/preserve/touch"]
+    I --> J["Add integration regression test"]
 ~~~
 
-## 19. Bài tập tình huống
+## 19. Scenario Exercise
 
-Một `checkout-service` quản lý bốn loại dữ liệu:
+A `checkout-service` manages four types of data:
 
 ~~~text
 Bucket: commerce
@@ -727,49 +727,48 @@ Scope: checkout
 └── orders
 ~~~
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- Session: idle TTL 15 phút, hard deadline tối đa 8 giờ.
-- OTP: 5 phút từ lúc phát hành, không gia hạn sau lần nhập sai.
-- Cart: 30 phút từ lần sửa giỏ gần nhất.
-- Order: không tự hết hạn theo chính sách phiên đăng nhập.
+- Session: 15-minute idle TTL, 8-hour maximum hard deadline.
+- OTP: 5 minutes from issuance, not extended after wrong attempts.
+- Cart: 30 minutes from the latest cart edit.
+- Order: does not auto-expire under login session policies.
 
-Sau khi nâng cấp Spring Boot, nhóm thay một phần repository save bằng SDK upsert. Session có thời hạn không ổn định; OTP đôi khi sống lâu hơn 5 phút; collection mới chứa order lại có `maxTTL` 24 giờ.
+After a Spring Boot upgrade, the team replaced part of repository saves with SDK upserts. Sessions now have inconsistent lifetimes; OTPs sometimes live longer than 5 minutes; and a new collection holding orders has a 24-hour `maxTTL`.
 
-**Yêu cầu thực hành:**
+**Practice Tasks:**
 
-1. Xác minh version Boot, Spring Data, SDK và server đang chạy.
-2. Phân tích `@Document(expiry = 900)` có thể làm gì và không thể làm gì.
-3. Giải thích vì sao hard deadline 8 giờ không nên chỉ dựa vào TTL 15 phút mỗi lần update.
-4. Chỉ ra cách giữ deadline OTP khi ghi thêm số lần nhập sai.
-5. Mô tả việc đặt `UpsertOptions.expiry(...)` hoặc preserve expiry cho SDK path.
-6. Kiểm tra và sửa `maxTTL` nếu order phải sống lâu.
-7. Thiết kế integration test so sánh repository save, SDK update và reactive save.
-8. Nêu cách CAS/`@Version` giúp tránh xung đột cập nhật mà không thay TTL.
+1. Verify the running Boot, Spring Data, SDK, and server versions.
+2. Analyze what `@Document(expiry = 900)` can and cannot do.
+3. Explain why an 8-hour hard deadline should not rely solely on a 15-minute TTL on every update.
+4. Show how to preserve the OTP deadline when recording failed verification attempt counts.
+5. Describe setting `UpsertOptions.expiry(...)` or preserving expiry for the SDK path.
+6. Check and fix `maxTTL` if orders must live long-term.
+7. Design an integration test comparing repository save, SDK update, and reactive save.
+8. State how CAS/`@Version` prevents update conflicts without altering TTL.
 
-**Đáp án định hướng:** annotation tĩnh phù hợp với thời lượng mặc định; các deadline/đường ghi khác cần cơ chế expiry động hoặc operation options rõ ràng. SDK không tự đọc mapper; server maxTTL luôn phải xét. Đọc metadata và viết test behavior là cách chứng minh kết quả.
+**Guided Answers:** Static annotations suit default durations; other deadlines and write paths require dynamic expiry mechanisms or explicit operation options. The SDK does not read the mapper automatically; server `maxTTL` must always be factored in. Reading metadata and writing behavioral tests is how you prove the outcome.
 
-## 20. Checklist áp dụng
+## 20. Adoption Checklist
 
-- [ ] Đã xác định phiên bản thực tế của Boot, Spring Data, SDK và Couchbase Server.
-- [ ] Import đúng `org.springframework.data.couchbase.core.mapping.Document`.
-- [ ] Đã kiểm tra đơn vị, giá trị mặc định và kiểu của `expiry` theo Javadoc release.
-- [ ] TTL tĩnh thực sự phù hợp mọi entity instance trong class.
-- [ ] Đã kiểm tra khả năng `expiryExpression`/`@Expiry` trước khi dùng expiry động.
-- [ ] Có chính sách cho create/update: reset, preserve hay dùng absolute deadline.
-- [ ] Đã xác minh `maxTTL` bucket/collection ở môi trường đích.
-- [ ] Đường SDK/SQL++ không vô tình bỏ qua TTL mapper.
-- [ ] Đã đọc metadata expiry sau khi ghi trong integration test.
-- [ ] Test có key duy nhất, dung sai clock và polling deadline hợp lý.
-- [ ] Có regression test khi nâng version hoặc đổi keyspace.
-- [ ] Retry mutation có xét idempotency và ambiguous timeout.
-- [ ] Reactive subscription được thực thi trong test.
-- [ ] Không nhầm TTL với KV timeout, Query timeout, CAS hoặc transaction deadline.
-- [ ] Không xem TTL là cam kết xóa vật lý ngay khỏi mọi bản sao/backup.
+- [ ] Verified actual versions of Boot, Spring Data, SDK, and Couchbase Server.
+- [ ] Imported `org.springframework.data.couchbase.core.mapping.Document` correctly.
+- [ ] Checked unit, default value, and type of `expiry` in the release Javadoc.
+- [ ] Confirmed static TTL truly fits every entity instance of the class.
+- [ ] Checked `expiryExpression`/`@Expiry` support before using dynamic expiry.
+- [ ] Defined policy for create/update: reset, preserve, or use an absolute deadline.
+- [ ] Verified bucket/collection `maxTTL` in target environments.
+- [ ] Ensured SDK/SQL++ paths do not accidentally bypass mapper TTL.
+- [ ] Read expiry metadata after writes in integration tests.
+- [ ] Tests use unique keys, clock tolerance, and reasonable polling deadlines.
+- [ ] Added regression tests when upgrading versions or changing keyspaces.
+- [ ] Mutation retries account for idempotency and ambiguous timeouts.
+- [ ] Reactive subscriptions are actually executed in tests.
+- [ ] Did not confuse TTL with KV timeouts, Query timeouts, CAS, or transaction deadlines.
+- [ ] Did not treat TTL as an immediate physical erasure guarantee across all replicas/backups.
 
-## 21. Tổng kết
+## 21. Summary
 
-`@Document(expiry = ...)` là cách diễn đạt súc tích một **TTL tĩnh mặc định** trong Spring Data Couchbase. Giá trị như `@Document(expiry = 900)` thường biểu thị 900 giây theo hợp đồng annotation tương ứng. Nhưng kết quả trên server còn phụ thuộc phiên bản mapper, con đường mutation, chính sách maxTTL, cách update và deadline nghiệp vụ.
+`@Document(expiry = ...)` is a concise way to express a **default static TTL** in Spring Data Couchbase. A value such as `@Document(expiry = 900)` typically denotes 900 seconds under the corresponding annotation contract. However, the outcome on the server still depends on the mapper version, mutation path, `maxTTL` policy, update behavior, and business deadlines.
 
-Để sử dụng an toàn, hãy **kiểm tra phiên bản trước, kiểm tra metadata sau**, phân biệt rõ TTL tĩnh/động và preserve/reset, cũng như chứng minh hành vi bằng integration test. Khi đó repository, `CouchbaseTemplate`, SQL++ index, CAS, giao dịch và reactive API có thể cùng vận hành mà không vô tình thay đổi vòng đời của document.
-
+To use it safely, **check versions first and verify metadata afterward**, clearly distinguish static vs. dynamic TTL and preserve vs. reset behavior, and prove behavior with integration tests. That way, repositories, `CouchbaseTemplate`, SQL++ indexes, CAS, transactions, and reactive APIs can work together without unintentionally altering document lifetimes.

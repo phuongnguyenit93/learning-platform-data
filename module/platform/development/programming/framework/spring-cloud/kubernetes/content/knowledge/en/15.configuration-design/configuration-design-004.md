@@ -1,102 +1,102 @@
-# Phân biệt cấu hình nghiệp vụ và bí mật truy cập
+# Distinguishing Business Configuration from Access Secrets
 
-## Mục tiêu và bối cảnh
+## Goals and Context
 
-Trong chương **Thiết kế cấu hình** của module **SPRING_CLOUD_KUBERNETES**, việc tách dữ liệu theo mục đích và độ nhạy cảm giúp nhóm chọn đúng nơi lưu, người được sửa và cách đưa thay đổi vào ứng dụng Spring. Một dịch vụ có thể dùng DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer hoặc Configuration Watcher, nhưng không cần bật tất cả những tính năng đó để quản lý cấu hình.
+In the **Configuration Design** chapter of the **SPRING_CLOUD_KUBERNETES** module, separating data by purpose and sensitivity helps teams choose the right storage location, edit permissions, and delivery path into a Spring application. A service may use DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, or Configuration Watcher, without needing to enable all of those features just to manage configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại tham số nghiệp vụ, tham số vận hành và thông tin xác thực dựa trên hậu quả khi lộ hoặc bị sửa.
-- Thiết kế ConfigMap và Secret với phạm vi đủ nhỏ cho từng ứng dụng, từng môi trường.
-- Đưa cấu hình vào Spring mà không đóng gói thông tin xác thực trong mã nguồn hay image.
-- Phân biệt cập nhật cấu hình, refresh ứng dụng và xoay vòng thông tin xác thực.
-- Chọn quyền RBAC, dấu hiệu quan sát và quy trình phát hành phù hợp với hai loại thay đổi.
+- Classify business parameters, operational parameters, and authentication credentials based on the impact of exposure or tampering.
+- Design ConfigMaps and Secrets with scopes small enough for each application and each environment.
+- Deliver configuration into Spring without packaging credentials inside source code or container images.
+- Distinguish configuration updates, application refreshes, and credential rotation.
+- Select RBAC permissions, observability signals, and release processes suited to both kinds of changes.
 
-Ví dụ xuyên suốt là `order-service`. Dịch vụ cần ngưỡng miễn phí vận chuyển, giới hạn số mặt hàng, địa chỉ cơ sở dữ liệu và token gọi đối tác thanh toán. Đây đều là đầu vào của ứng dụng, nhưng không có cùng chủ sở hữu hay vòng đời.
+The running example is `order-service`. The service needs a free-shipping threshold, an item-count limit, a database address, and a token for calling a payment partner. All of these are application inputs, yet they do not share the same owner or lifecycle.
 
-## 1. Hai câu hỏi phải được trả lời riêng
+## 1. Two Questions That Must Be Answered Separately
 
-**Cấu hình nghiệp vụ** điều chỉnh chính sách mà ứng dụng thực hiện: đơn hàng được mua tối đa bao nhiêu mặt hàng, đơn nào được miễn phí vận chuyển, tính năng nào áp dụng cho một nhóm khách hàng. Thay đổi loại này làm đổi hành vi sản phẩm mà thường không cần sửa thuật toán.
+**Business configuration** adjusts the policy the application enforces: how many items an order may include, which orders qualify for free shipping, or which feature applies to a customer segment. Changing this category alters product behavior, typically without modifying algorithms.
 
-**Bí mật truy cập** là dữ liệu giúp chứng minh danh tính hoặc thực hiện một quyền: mật khẩu cơ sở dữ liệu, API token, OAuth client secret, khóa riêng của chứng thư hoặc khóa ký. Ai có giá trị đó có thể thực hiện hành động trong phạm vi được cấp.
+**Access secrets** are data used to prove identity or exercise a privilege: database passwords, API tokens, OAuth client secrets, certificate private keys, or signing keys. Anyone holding that value can perform actions within the granted scope.
 
-Không nên biến hai khái niệm này thành hai nhãn đối lập tuyệt đối. Hãy hỏi riêng:
+Do not turn these two concepts into two mutually exclusive labels. Ask separately:
 
-1. **Giá trị này phục vụ điều gì?** Nghiệp vụ, vận hành, hay xác thực?
-2. **Giá trị này cần bảo vệ thế nào?** Có thể công khai, chỉ dùng nội bộ, hay phải giữ bí mật?
+1. **What does this value serve?** Business logic, operations, or authentication?
+2. **How must this value be protected?** Can it be public, internal-only, or strictly secret?
 
-Một quy tắc giá sắp công bố là cấu hình nghiệp vụ nhưng có thể cần giữ bí mật. Một URL vận hành thường không phải thông tin xác thực, nhưng URL chứa mật khẩu hoặc chữ ký truy cập lại phải được bảo vệ như bí mật. Tên trường, độ dài chuỗi và tần suất thay đổi không quyết định độ nhạy cảm.
+An upcoming pricing rule is business configuration, yet it may still need to be kept confidential. An operational URL is normally not an authentication credential, but a URL containing a password or a signed access token must be protected as a secret. Field names, string lengths, and change frequency do not determine sensitivity.
 
-| Giá trị | Mục đích | Phân loại và cách xử lý gợi ý |
+| Value | Purpose | Classification and Suggested Handling |
 | --- | --- | --- |
-| `order.checkout.max-items = 50` | Giới hạn đặt hàng | Cấu hình nghiệp vụ; có thể đặt trong ConfigMap nếu không cần bảo mật nội dung |
-| `order.checkout.free-shipping-threshold = 500000` | Chính sách miễn phí vận chuyển | Cấu hình nghiệp vụ; cần phê duyệt tác động doanh thu |
-| `partner.base-url = https://payments.example.com` | Địa chỉ kết nối | Cấu hình vận hành; đánh giá mức độ nội bộ của địa chỉ |
-| `spring.datasource.url = jdbc:postgresql://orders-db:5432/orders` | Kết nối dữ liệu | Cấu hình vận hành nếu không nhúng thông tin xác thực |
-| `spring.datasource.password` | Đăng nhập cơ sở dữ liệu | Bí mật truy cập; dùng Secret hoặc hệ thống quản lý bí mật |
-| `partner.api-token` | Gọi API đối tác | Bí mật truy cập; cần phạm vi quyền và quy trình thu hồi |
-| Khóa riêng TLS hoặc khóa ký JWT | Chứng minh danh tính hoặc ký dữ liệu | Bí mật mật mã; hạn chế nơi xuất hiện và người đọc |
-| URL tải tệp có chữ ký và thời hạn | Cấp quyền truy cập tài nguyên | Bí mật truy cập trong thời hạn còn hiệu lực, dù chỉ là một URL |
-| Bảng giá nội bộ chưa công bố | Điều chỉnh nghiệp vụ | Nội dung nghiệp vụ mật; không đưa vào ConfigMap chỉ vì không phải mật khẩu |
-| Hồ sơ hoặc giao dịch của từng khách hàng | Dữ liệu nghiệp vụ phát sinh | Đưa vào kho dữ liệu phù hợp; không biến ConfigMap hay Secret thành cơ sở dữ liệu |
+| `order.checkout.max-items = 50` | Order limit | Business configuration; can live in a ConfigMap if content confidentiality is not needed |
+| `order.checkout.free-shipping-threshold = 500000` | Free-shipping policy | Business configuration; requires approval for revenue impact |
+| `partner.base-url = https://payments.example.com` | Connection address | Operational configuration; evaluate how internal the address is |
+| `spring.datasource.url = jdbc:postgresql://orders-db:5432/orders` | Data connection | Operational configuration if no credentials are embedded |
+| `spring.datasource.password` | Database login | Access secret; use a Secret or secret management system |
+| `partner.api-token` | Partner API calls | Access secret; requires permission scoping and a revocation process |
+| TLS private key or JWT signing key | Identity proof or data signing | Cryptographic secret; restrict storage locations and readers |
+| Pre-signed, time-limited download URL | Grants resource access | Access secret while valid, even though it is just a URL |
+| Unpublished internal price list | Business adjustment | Confidential business content; do not put in a ConfigMap merely because it is not a password |
+| Individual customer profiles or transactions | Generated business data | Store in an appropriate datastore; do not turn ConfigMap or Secret into a database |
 
-Với dữ liệu không phải bí mật truy cập nhưng vẫn cần bảo mật, Secret có thể phù hợp cho lượng nhỏ cấu hình được cấp cho Pod; yêu cầu lớn hơn có thể cần kho cấu hình hoặc kho dữ liệu có kiểm soát truy cập. Việc chọn loại tài nguyên không thay thế bước phân loại.
+For data that is not an access credential yet still requires confidentiality, a Secret may suit small amounts of configuration supplied to a Pod; larger needs may require a configuration store or datastore with access controls. Choosing a resource type does not replace the classification step.
 
-## 2. Tính bí mật và tính toàn vẹn có hậu quả khác nhau
+## 2. Confidentiality and Integrity Have Different Consequences
 
-Lộ mật khẩu tạo rủi ro truy cập trái phép. Sửa ngưỡng miễn phí vận chuyển từ `500000` thành `0` có thể gây thất thoát dù không lộ bất kỳ mật khẩu nào. Vì vậy, “không bí mật” không có nghĩa là ai cũng được thay đổi.
+Leaking a password creates an unauthorized access risk. Changing the free-shipping threshold from `500000` to `0` can cause financial loss without leaking any password. Therefore, "non-secret" does not mean anyone is allowed to edit it.
 
-Trong thiết kế ví dụ này, có ba trách nhiệm:
+In this example design, there are three responsibilities:
 
-| Trách nhiệm | Cấu hình nghiệp vụ | Bí mật truy cập |
+| Responsibility | Business Configuration | Access Secrets |
 | --- | --- | --- |
-| Quyết định giá trị | Người phụ trách chính sách sản phẩm | Chủ hệ thống cấp quyền hoặc nhóm quản lý danh tính |
-| Phê duyệt thay đổi | Người chịu trách nhiệm hành vi và tác động nghiệp vụ | Người chịu trách nhiệm phạm vi quyền, thời hạn, thu hồi |
-| Triển khai và kiểm tra | Pipeline hoặc người vận hành được ủy quyền | Bộ phận hoặc controller được cấp quyền đưa bí mật vào môi trường |
+| Decide the value | Product policy owner | Issuing system owner or identity management team |
+| Approve changes | Owner accountable for behavior and business impact | Owner accountable for permission scope, lifetime, and revocation |
+| Deploy and verify | Authorized pipeline or operator | Team or controller authorized to inject secrets into the environment |
 
-Nhóm phát triển cần biết tên thuộc tính, kiểu dữ liệu và cách xử lý khi thiếu. Họ không mặc nhiên cần biết giá trị bí mật production. Người xem cấu hình khuyến mại cũng không mặc nhiên cần quyền sửa Secret của cơ sở dữ liệu.
+The development team needs to know property names, data types, and handling when values are missing. They do not by default need to know production secret values. Someone inspecting promotional configuration also does not by default need permission to edit database Secrets.
 
-Một hợp đồng cấu hình nên ghi rõ: tên khóa, đơn vị, giá trị bắt buộc hay có mặc định, người chịu trách nhiệm, nguồn cấp, điều kiện hợp lệ và cách áp dụng thay đổi. Với bí mật, bổ sung nơi cấp, phạm vi quyền, thời hạn và người thực hiện thu hồi. Không ghi giá trị bí mật vào hợp đồng này.
+A configuration contract should explicitly specify: key name, unit, required vs. defaulted, owner, source, validation constraints, and how changes take effect. For secrets, also document the issuer, permission scope, expiration, and who performs revocation. Do not record actual secret values in this contract.
 
-## 3. ConfigMap và Secret giải quyết phần nào của bài toán?
+## 3. Which Parts of the Problem Do ConfigMap and Secret Solve?
 
-ConfigMap dành cho dữ liệu không cần giữ bí mật; tài nguyên này không cung cấp cơ chế bảo mật nội dung. Vì vậy, hãy đưa vào đó những thông tin mà người được phép đọc ConfigMap thực sự có thể biết. Xem định nghĩa tại [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+ConfigMaps are meant for data that does not need confidentiality; the resource provides no content encryption/confidentiality mechanism. Therefore, put in a ConfigMap only information that anyone permitted to read that ConfigMap is genuinely allowed to know. See the definition at [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Secret có kiểu tài nguyên riêng cho dữ liệu nhạy cảm. Trường `data` dùng Base64, còn `stringData` cho phép nhập chuỗi chưa mã hóa Base64. Cả hai đều không làm cho manifest trở thành tài liệu an toàn để công khai. Base64 là biểu diễn dữ liệu, không phải mã hóa bảo mật; theo cấu hình mặc định của Kubernetes, Secret không tự được mã hóa khi lưu trong etcd. Cần kiểm tra cấu hình mã hóa khi lưu của cụm thực tế. Xem [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Secret is a dedicated resource type for sensitive data. The `data` field uses Base64, while `stringData` lets you input unencoded strings. Neither makes a manifest safe for public exposure. Base64 is a data encoding, not security encryption; under Kubernetes defaults, Secrets are not automatically encrypted at rest in etcd. You must verify encryption-at-rest configuration in your actual cluster. See [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Tách hai đối tượng mang lại khả năng áp dụng quyền và quy trình khác nhau, nhưng vẫn phải kiểm soát cả nơi xuất hiện của dữ liệu:
+Separating the two objects enables distinct permissions and workflows, while still requiring control over every place data can appear:
 
-- Mã nguồn, image, Docker build argument và cấu hình CI.
-- Manifest trước khi áp dụng, artifact của pipeline và bản sao lưu.
-- API Kubernetes, filesystem hoặc môi trường bên trong container.
-- Log, trace, thông báo lỗi, heap dump và giao diện quản trị.
+- Source code, images, Docker build arguments, and CI configuration.
+- Manifests prior to apply, pipeline artifacts, and backups.
+- Kubernetes API, container filesystem, or container environment.
+- Logs, traces, error messages, heap dumps, and admin UIs.
 
-Không commit Secret production dưới dạng `data` hoặc `stringData`. Một repository riêng tư vẫn có người đọc, bản sao và lịch sử. Nếu đã lộ bí mật có hiệu lực, thao tác ưu tiên là thu hồi hoặc xoay vòng; chỉ xóa dòng trong commit mới không xử lý được giá trị đã bị sao chép.
+Do not commit production Secrets as `data` or `stringData`. Even a private repository has readers, clones, and history. If an active secret has been exposed, the top priority is revocation or rotation; merely deleting lines in a new commit does not invalidate a value that was already copied.
 
-## 4. Thiết kế tối thiểu cho `order-service`
+## 4. Minimal Design for `order-service`
 
-Chọn thiết kế khởi đầu như sau:
+Choose the following starter design:
 
-- Chính sách đặt hàng và thông tin kết nối không mật nằm trong `order-policy-v1`.
-- Tài khoản cơ sở dữ liệu và token đối tác nằm trong `order-credentials-v1`.
-- Pod mount hai nguồn vào hai thư mục riêng.
-- Spring Boot đọc tệp YAML và cây tệp bí mật qua Config Data lúc khởi động.
-- Thay đổi được áp dụng bằng phát hành phiên bản cấu hình và rolling deployment.
+- Checkout policy and non-secret connection info live in `order-policy-v1`.
+- Database account and partner token live in `order-credentials-v1`.
+- The Pod mounts the two sources into two separate directories.
+- Spring Boot reads the YAML file and secret file tree via Config Data at startup.
+- Changes are applied by releasing new configuration versions and rolling deployments.
 
 ```mermaid
 flowchart LR
-    P[Chính sách đã được phê duyệt] --> C[ConfigMap order-policy-v1]
-    I[Nơi cấp thông tin xác thực] --> S[Secret order-credentials-v1]
-    C --> F[Tệp application.yaml được mount]
-    S --> T[Các tệp thuộc tính được mount]
+    P[Approved policy] --> C[ConfigMap order-policy-v1]
+    I[Credential issuer] --> S[Secret order-credentials-v1]
+    C --> F[Mounted application.yaml file]
+    S --> T[Mounted property files]
     F --> B[Spring Boot Config Data]
     T --> B
     B --> A[order-service]
 ```
 
-Đây là ví dụ tích hợp cấu hình, giả định ứng dụng Spring đã có chức năng đặt hàng, driver và thành phần kết nối cần thiết. Các đoạn Java dùng `jakarta.validation`, phù hợp với ứng dụng Spring Boot hiện đại có starter validation. Namespace `training-order` đã tồn tại; image trong manifest là địa chỉ minh họa và phải được thay bằng image đã xây dựng của bạn. Bài không giả định một bản Spring Cloud release train cụ thể: khi bổ sung starter của Spring Cloud Kubernetes, phải chọn bộ phiên bản tương thích với Spring Boot đang dùng.
+This is a configuration integration example assuming the Spring application already includes order functionality, drivers, and connection components. The Java snippets use `jakarta.validation`, matching modern Spring Boot applications with the validation starter. The `training-order` namespace already exists; the image in the manifest is an illustrative address and must be replaced with your built image. This lesson does not assume a specific Spring Cloud release train: when adding Spring Cloud Kubernetes starters, select versions compatible with the Spring Boot version in use.
 
-### 4.1. ConfigMap chứa chính sách và thông tin kết nối không mật
+### 4.1. ConfigMap Containing Policy and Non-Secret Connection Info
 
 ```yaml
 apiVersion: v1
@@ -119,35 +119,35 @@ data:
         url: jdbc:postgresql://orders-db:5432/orders
 ```
 
-Trong ví dụ, `free-shipping-threshold` dùng đơn vị VND và số lượng mặt hàng được hiểu là tổng số đơn vị sản phẩm trong một đơn. Hãy ghi rõ các quy ước đó trong hợp đồng cấu hình để tránh trường hợp một bên hiểu là số dòng sản phẩm.
+In the example, `free-shipping-threshold` uses VND and item count means total product units in an order. Document those conventions explicitly in the configuration contract so nobody interprets it as number of line items.
 
-`policy-version` là mã nghiệp vụ do nhóm tự quản lý; nó không phải `resourceVersion` của Kubernetes. Dùng mã này để đối chiếu phiên bản chính sách đang phục vụ. `immutable: true` ngăn sửa dữ liệu của ConfigMap này; khi thay đổi, tạo đối tượng mới thay vì kỳ vọng cập nhật trực tiếp.
+`policy-version` is a team-managed business identifier; it is not Kubernetes's `resourceVersion`. Use it to verify which policy version is actively served. `immutable: true` prevents in-place edits to this ConfigMap's data; when changing values, create a new object rather than expecting in-place updates.
 
-Không thêm `spring.datasource.password` hay `partner.api-token` vào tệp trên. Cũng không để URL chứa `user:password@host` hoặc tham số mang token.
+Do not add `spring.datasource.password` or `partner.api-token` to the file above. Also do not embed `user:password@host` or token-bearing parameters in URLs.
 
-### 4.2. Secret có hợp đồng khóa riêng
+### 4.2. Secret with an Explicit Key Contract
 
-Dịch vụ cần một Secret với ba khóa:
+The service needs a Secret with three keys:
 
-| Khóa trong Secret | Tên tệp sau khi mount | Thuộc tính Spring |
+| Key in Secret | Filename After Mount | Spring Property |
 | --- | --- | --- |
 | `db-username` | `spring.datasource.username` | `spring.datasource.username` |
 | `db-password` | `spring.datasource.password` | `spring.datasource.password` |
 | `partner-api-token` | `partner.api-token` | `partner.api-token` |
 
-Trong phòng thực hành, người được cấp quyền có thể tạo Secret từ các tệp do họ chuẩn bị trong thư mục riêng, ngoài repository. Lệnh sau chỉ nêu đường dẫn, không nhúng giá trị bí mật vào tham số:
+In a practice lab, an authorized user can create the Secret from files prepared in a private directory outside the repository. The following command only names paths and does not embed secret values in arguments:
 
 ```powershell
 kubectl -n training-order create secret generic order-credentials-v1 --from-file=db-username=./private/db-username.txt --from-file=db-password=./private/db-password.txt --from-file=partner-api-token=./private/partner-api-token.txt
 ```
 
-Thư mục `./private` ở đây là thư mục làm việc bảo mật của người thực hành, không phải đề xuất thêm thư mục bí mật vào dự án. Các tệp phải chứa đúng giá trị được cấp, không có xuống dòng hoặc ký tự thừa ngoài ý muốn. Tài khoản cơ sở dữ liệu và token cũng phải đã có hiệu lực ở hệ thống đích; tạo Kubernetes Secret không tạo ra tài khoản ở PostgreSQL hay ở đối tác.
+Here `./private` is the practitioner's secure working directory, not a suggestion to add a secrets folder to the project. The files must contain the exact supplied values without unintended trailing newlines or extra characters. The database account and token must also already be active in the target systems; creating a Kubernetes Secret does not provision accounts in PostgreSQL or at the partner.
 
-Trong production, ưu tiên đường cấp bí mật đã được tổ chức kiểm soát, chẳng hạn pipeline được giới hạn quyền hoặc hệ thống quản lý bí mật tích hợp với cụm. Cần xác định rõ một giải pháp đồng bộ có tạo bản sao Kubernetes Secret hay cấp trực tiếp qua volume, vì hai cách có phạm vi lưu trữ và quyền khác nhau.
+In production, prefer an organization-controlled secret delivery path, such as a permission-scoped pipeline or a secret management system integrated with the cluster. Clarify whether a sync solution materializes a Kubernetes Secret copy or injects secrets directly via volume, because the two approaches differ in storage scope and permissions.
 
-### 4.3. Spring đọc hai nguồn mà không có mặc định bí mật
+### 4.3. Spring Reads Both Sources Without Secret Defaults
 
-Đặt phần cấu hình khởi động sau trong `application.yaml` của ứng dụng:
+Place the following startup configuration in the application's `application.yaml`:
 
 ```yaml
 spring:
@@ -170,11 +170,11 @@ management:
       show-details: never
 ```
 
-Với `configtree:`, mỗi tệp cung cấp một thuộc tính: tệp `partner.api-token` cung cấp giá trị cho khóa cùng tên. Không có `optional:` trong mẫu vì các nguồn là bắt buộc. Tuy vậy, thư mục tồn tại không chứng minh mọi giá trị đều hợp lệ; vẫn cần kiểm tra khóa bắt buộc và giá trị rỗng. Cơ chế import, thứ tự ưu tiên và validation được mô tả trong [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+With `configtree:`, each file supplies one property: the `partner.api-token` file supplies the value for the property of the same name. There is no `optional:` in the sample because the sources are mandatory. Still, a directory's existence does not prove every value is valid; required keys and blank values still must be validated. The import mechanism, precedence, and validation are described in [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Ví dụ này chỉ cần Spring Boot Config Data để đọc volume. Không cần bật ConfigMap/Secret PropertySource qua API, DiscoveryClient hoặc Spring Cloud LoadBalancer cho riêng nhu cầu đó. Nếu ứng dụng đã có starter Spring Cloud Kubernetes, hãy kiểm tra tính năng nào đang được kích hoạt để tránh đọc cùng một nhóm khóa từ nhiều nguồn ngoài dự kiến.
+This example only needs Spring Boot Config Data to read volumes. There is no need to enable API-based ConfigMap/Secret PropertySources, DiscoveryClient, or Spring Cloud LoadBalancer solely for that requirement. If the application already includes a Spring Cloud Kubernetes starter, check which features are enabled to avoid loading the same key group from unexpected extra sources.
 
-### 4.4. Deployment chỉ mount những khóa cần dùng
+### 4.4. Deployment Mounts Only the Needed Keys
 
 ```yaml
 apiVersion: v1
@@ -253,15 +253,15 @@ spec:
                 path: partner.api-token
 ```
 
-Mẫu giả định container không cần gọi Kubernetes API; kubelet cấp volume theo Pod specification. Vì thế không cần cấp quyền đọc Secret qua API cho `order-runtime` chỉ để đọc các tệp đã mount. Tùy chọn `automountServiceAccountToken: false` phù hợp với giả định này; nếu bổ sung DiscoveryClient gọi API bằng danh tính Pod thì phải thiết kế lại token và RBAC cho chức năng đó.
+The sample assumes the container does not need to call the Kubernetes API; kubelet provisions volumes per the Pod specification. Therefore, there is no need to grant API Secret read permissions to `order-runtime` just to read mounted files. Setting `automountServiceAccountToken: false` aligns with this assumption; if you add DiscoveryClient calling the API with the Pod identity, redesign token mounting and RBAC for that capability.
 
-`items` thể hiện rõ các khóa được cấp cho container. Với các khóa bắt buộc trong mẫu, Secret hoặc khóa thiếu làm việc chuẩn bị volume thất bại; đó là lỗi triển khai, không phải lý do để ứng dụng tự dùng mật khẩu mặc định. Khi áp dụng thêm quy tắc UID/GID và quyền tệp cho container, phải kiểm tra tiến trình Java vẫn đọc được các tệp được cấp.
+`items` explicitly lists the keys supplied to the container. For mandatory keys in the sample, a missing Secret or missing key causes volume preparation to fail; that is a deployment error, not a reason for the application to fall back to a default password. When applying additional UID/GID and file-permission rules to the container, verify that the Java process can still read the provisioned files.
 
-Các probe ở đây phục vụ vòng đời ứng dụng. Readiness mặc định không khẳng định đăng nhập cơ sở dữ liệu hoặc token đối tác còn hiệu lực. Nếu muốn kiểm tra phụ thuộc, cần thiết kế kiểm tra có thời hạn, không gây tải lớn và không làm lộ thông tin. Không dùng sự cố dịch vụ ngoài làm lý do khởi động lại hàng loạt Pod qua liveness.
+The probes here serve the application lifecycle. Default readiness does not confirm that database login or the partner token is still valid. If you want dependency checks, design bounded checks that do not impose heavy load or leak information. Do not use external service outages as a reason to mass-restart Pods via liveness probes.
 
-## 5. Ràng buộc giá trị ở biên ứng dụng
+## 5. Constraining Values at the Application Boundary
 
-Tách nơi lưu vẫn chưa ngăn được cấu hình sai kiểu hoặc sai đơn vị. Dùng `@ConfigurationProperties` để gom chính sách và kiểm tra lúc khởi động.
+Separating storage locations alone does not prevent wrong types or wrong units. Use `@ConfigurationProperties` to group policy settings and validate them at startup.
 
 ```java
 import java.math.BigDecimal;
@@ -284,99 +284,99 @@ public record CheckoutProperties(
 }
 ```
 
-Đăng ký nhóm thuộc tính trong ứng dụng, chẳng hạn thêm `@ConfigurationPropertiesScan` vào lớp có `@SpringBootApplication` và đặt record trong phạm vi package được quét. Cần dependency `spring-boot-starter-validation` để chạy các ràng buộc trong ví dụ.
+Register the property group in the application—for example, by adding `@ConfigurationPropertiesScan` to the `@SpringBootApplication` class and placing the record within the scanned package scope. You need the `spring-boot-starter-validation` dependency to run the constraints in the example.
 
-Tương tự, nhóm thuộc tính chứa thông tin xác thực phải kiểm tra không thiếu hoặc rỗng. Khi báo lỗi, chỉ nêu tên khóa hoặc loại lỗi, không chèn giá trị. Tránh mặc định như `${partner.api-token:demo}` trong cấu hình production, vì ứng dụng có thể khởi động với một giá trị sai nhưng trông có vẻ hợp lệ.
+Similarly, property groups holding authentication credentials must validate that values are neither missing nor blank. When reporting errors, state only the key name or error category—never include the value. Avoid defaults like `${partner.api-token:demo}` in production configuration, as the application could start up with a wrong value that looks valid.
 
-Record có `toString()` sinh tự động, nên ví dụ chỉ chứa chính sách không mật. Đối với kiểu chứa password hoặc token, tránh in toàn bộ đối tượng; nếu dùng Lombok hoặc một kiểu dữ liệu tự sinh `toString()`, phải loại trường bí mật khỏi biểu diễn. Không log toàn bộ Spring `Environment` để “xem đã nạp đúng chưa”.
+Java records auto-generate `toString()`, so the example includes only non-secret policy fields. For types holding passwords or tokens, avoid printing the whole object; if using Lombok or a type with auto-generated `toString()`, exclude secret fields from its output. Never log the entire Spring `Environment` just to "check whether it loaded properly."
 
-### Một khóa cần một nguồn có thẩm quyền
+### One Key Needs One Authoritative Source
 
-Trong ví dụ, `spring.datasource.password` chỉ nên được cấp từ cây bí mật. Nếu đồng thời có biến môi trường `SPRING_DATASOURCE_PASSWORD`, biến môi trường có thể ghi đè giá trị Config Data theo thứ tự ưu tiên của Spring Boot. Kết quả là sửa Secret mà ứng dụng vẫn dùng giá trị khác.
+In the example, `spring.datasource.password` should come solely from the secret file tree. If an environment variable `SPRING_DATASOURCE_PASSWORD` is also present, the environment variable can override the Config Data value according to Spring Boot's precedence order. As a result, updating the Secret leaves the application still using another value.
 
-Vì vậy, hợp đồng cấu hình nên chỉ rõ nguồn có thẩm quyền cho từng khóa và cấm các bản sao không cần thiết trong ConfigMap, biến môi trường, tham số JVM hoặc tham số dòng lệnh. Không dựa vào suy đoán rằng “Secret luôn ưu tiên hơn ConfigMap”: loại tài nguyên Kubernetes không tự quyết định thứ tự các PropertySource của Spring.
+Therefore, the configuration contract should name the authoritative source for each key and forbid unnecessary duplicates across ConfigMaps, environment variables, JVM arguments, or command-line arguments. Do not rely on assuming "Secrets always outrank ConfigMaps": Kubernetes resource kind does not automatically dictate Spring's `PropertySource` order.
 
-## 6. Quyền RBAC phải đi theo cách ứng dụng nhận dữ liệu
+## 6. RBAC Permissions Must Follow How the Application Receives Data
 
-Có hai đường nhận cấu hình cần phân biệt:
+There are two delivery paths to distinguish:
 
-| Đường nhận | Thành phần đọc Kubernetes API | Quyền của ứng dụng |
+| Delivery Path | Component Calling Kubernetes API | Application Permissions |
 | --- | --- | --- |
-| Mount vào Pod, Spring đọc tệp | Thành phần Kubernetes chuẩn bị volume | Không cần quyền đọc API chỉ cho thao tác đọc tệp này |
-| Ứng dụng dùng ConfigMap/Secret PropertySource qua API | Client trong ứng dụng | Cần quyền phù hợp với thao tác thực tế của client |
-| Configuration Watcher theo dõi đối tượng | ServiceAccount của Watcher | Thiết kế quyền riêng cho Watcher; không sao chép nguyên quyền sang ứng dụng |
+| Mounted into Pod, Spring reads files | Kubernetes components preparing volumes | No API read permission needed solely for reading these files |
+| Application uses ConfigMap/Secret PropertySource via API | Client inside the application | Needs permissions matching the client's actual operations |
+| Configuration Watcher watches objects | Watcher's ServiceAccount | Design dedicated permissions for Watcher; do not copy them wholesale to the application |
 
-Spring Cloud Kubernetes có cơ chế Secrets PropertySource; đọc Secret qua API không được bật mặc định trong tài liệu tham chiếu. Nếu chọn đường API, phải kiểm tra client, tên nguồn, namespace và quyền cần dùng của phiên bản đã chọn. Không bật API chỉ vì đã tạo Secret trong namespace. Xem [Spring Cloud Kubernetes Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+Spring Cloud Kubernetes provides a Secrets PropertySource mechanism; reading Secrets via the API is not enabled by default in the reference documentation. If choosing the API path, check the client, source names, namespace, and required permissions for the chosen version. Do not enable the API path just because a Secret exists in the namespace. See [Spring Cloud Kubernetes Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-Điểm dễ bỏ sót là `list` và `watch` trên Secret có thể cung cấp nội dung, không chỉ tên. Quyền tạo Pod hoặc sửa workload cũng có thể tạo đường truy cập Secret bằng cách đưa nó vào container. Vì thế, người được quyền triển khai cần được xem xét cùng người được quyền đọc Secret trực tiếp. Hướng dẫn về mã hóa khi lưu, quyền tối thiểu và đường cấp dữ liệu có tại [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+An easily overlooked point is that `list` and `watch` on Secrets can expose contents, not just names. Permission to create Pods or modify workloads can also create an access path to a Secret by mounting it into a container. Therefore, anyone permitted to deploy workloads must be evaluated alongside anyone permitted to read Secrets directly. Guidance on encryption at rest, least privilege, and delivery paths is at [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Khi cần API, ưu tiên giới hạn theo namespace và tập tài nguyên cần dùng. `resourceNames` có thể giới hạn tên cho thao tác phù hợp, nhưng không mặc nhiên tương thích với mọi client dùng `list/watch`; selector của ứng dụng cũng không tự trở thành ranh giới RBAC. Không cấp `cluster-admin`, `edit` hoặc quyền đọc mọi Secret để xử lý nhanh một lỗi `Forbidden`.
+When API access is required, prefer scoping by namespace and only the needed resource set. `resourceNames` can restrict names for compatible operations, though it is not automatically compatible with every client using `list/watch`; an application's label selector also does not act as an RBAC boundary. Never grant `cluster-admin`, `edit`, or read access to all Secrets just to quickly silence a `Forbidden` error.
 
-## 7. Cập nhật cấu hình và xoay vòng bí mật là hai quy trình
+## 7. Configuration Updates and Secret Rotation Are Two Different Workflows
 
-### 7.1. Cập nhật chính sách nghiệp vụ
+### 7.1. Updating Business Policy
 
-Giả sử tăng ngưỡng miễn phí vận chuyển từ `500000` lên `600000` VND:
+Suppose you raise the free-shipping threshold from `500000` to `600000` VND:
 
-1. Người phụ trách nghiệp vụ phê duyệt tác động và thời điểm áp dụng.
-2. Tạo `order-policy-v2` với `policy-version` mới và giá trị đã kiểm tra.
-3. Cập nhật Pod template để tham chiếu `order-policy-v2`; giữ nguyên Secret nếu thông tin xác thực không đổi.
-4. Theo dõi rollout và xác minh hành vi tại biên: dưới ngưỡng, bằng ngưỡng, trên ngưỡng.
-5. Đối chiếu phiên bản chính sách trên các Pod trước khi kết thúc phát hành.
+1. The business owner approves the impact and rollout timing.
+2. Create `order-policy-v2` with a new `policy-version` and validated values.
+3. Update the Pod template to reference `order-policy-v2`; keep the Secret unchanged if credentials have not changed.
+4. Monitor the rollout and verify boundary behavior: below threshold, at threshold, above threshold.
+5. Verify the policy version across Pods before concluding the release.
 
-Trong rolling deployment, Pod cũ và mới có thể cùng xử lý yêu cầu với chính sách khác nhau. Nếu một quy trình mua hàng phải giữ nguyên điều kiện đã báo cho khách, hãy gắn phiên bản chính sách vào báo giá hoặc đơn hàng và giữ quy tắc xử lý tương ứng. Việc cập nhật ConfigMap không tạo ra một giao dịch đồng bộ trên mọi Pod hay mọi request.
+During a rolling deployment, old and new Pods may serve requests concurrently under different policies. If a purchase flow must preserve the terms quoted to a customer, attach the policy version to the quote or order and retain the corresponding processing rules. Updating a ConfigMap does not create an atomic transaction across all Pods or all requests.
 
-Rollback chính sách có thể là cho Deployment tham chiếu lại ConfigMap trước đó. Quyết định rollback vẫn phải xét đơn đã tạo, giá đã cam kết và những tác động nghiệp vụ đã xảy ra.
+Policy rollback may mean pointing the Deployment back to the previous ConfigMap. Even then, rollback decisions must account for already-created orders, committed prices, and business effects that have occurred.
 
-### 7.2. Xoay vòng thông tin xác thực
+### 7.2. Rotating Authentication Credentials
 
-Giả sử cần thay token gọi đối tác:
+Suppose you need to replace the token for calling the partner:
 
-1. Cấp thông tin xác thực mới tại đối tác với quyền và thời hạn phù hợp.
-2. Nếu đối tác hỗ trợ nhiều thông tin xác thực đồng thời, giữ giá trị cũ và mới cùng hợp lệ trong một khoảng chuyển tiếp.
-3. Cấp Secret mới, ví dụ `order-credentials-v2`, giữ các khóa khác nhất quán với hợp đồng.
-4. Đổi tham chiếu trong Pod template để tạo Pod mới và khởi tạo client bằng giá trị mới.
-5. Xác minh chức năng xác thực bằng lời gọi không gây tác dụng phụ hoặc phép kiểm tra đã được thỏa thuận; theo dõi lỗi `401`, `403` và lỗi đăng nhập cơ sở dữ liệu.
-6. Khi toàn bộ instance và tác vụ nền đã chuyển, thu hồi giá trị cũ ở nơi cấp và xử lý bản sao cũ theo chính sách lưu giữ.
+1. Issue new credentials at the partner with appropriate permissions and expiration.
+2. If the partner supports multiple active credentials concurrently, keep both old and new values valid during a transition window.
+3. Provision a new Secret, such as `order-credentials-v2`, keeping other keys aligned with the contract.
+4. Update the reference in the Pod template so new Pods start and initialize clients with the new value.
+5. Verify authentication using a side-effect-free call or an agreed verification check; watch for `401`, `403`, and database login errors.
+6. Once all instances and background jobs have switched over, revoke the old value at the issuer and dispose of old copies per retention policy.
 
-Nếu hệ thống đích chỉ chấp nhận một mật khẩu tại một thời điểm, không được hứa hẹn xoay vòng không gián đoạn bằng cách chỉ thay Secret. Có thể cần tài khoản thứ hai, cửa sổ bảo trì hoặc cơ chế chuyển tiếp do hệ thống đó hỗ trợ.
+If the target system accepts only one password at a time, do not promise zero-downtime rotation merely by swapping the Secret. You may need a second account, a maintenance window, or a transition mechanism supported by that system.
 
-Một connection pool hoặc HTTP client có thể giữ giá trị được nhận lúc khởi tạo. Tệp mới, Spring property mới và client thực sự dùng giá trị mới là ba trạng thái phải kiểm tra riêng. Không kết luận thành công chỉ vì API Kubernetes đã nhận bản cập nhật.
+A connection pool or HTTP client can retain values read at initialization. A new file, a new Spring property, and a client actually using the new value are three distinct states that must be verified separately. Do not declare success simply because the Kubernetes API accepted the update.
 
-Sau khi thông tin xác thực cũ bị thu hồi, rollback Deployment về Secret cũ có thể làm mất dịch vụ. Cần phương án rollback dùng thông tin xác thực vẫn còn hiệu lực, thay vì coi rollback bí mật giống rollback một ngưỡng nghiệp vụ.
+After the old credential is revoked, rolling the Deployment back to the old Secret can cause an outage. You need a rollback plan using credentials that remain valid, rather than treating secret rollback the same as rolling back a business threshold.
 
-## 8. Khi nào mới cần Configuration Watcher?
+## 8. When Is Configuration Watcher Actually Needed?
 
-Thiết kế mẫu dùng tên đối tượng theo phiên bản và rolling deployment. ConfigMap còn được đặt immutable, nên không có thay đổi nội dung tại chỗ để theo dõi. Đây là lựa chọn đủ dùng nếu chấp nhận áp dụng cấu hình qua một đợt phát hành.
+The sample design uses versioned object names and rolling deployments. The ConfigMap is also set to immutable, so there are no in-place content edits to watch. This is sufficient if applying configuration via a release rollout is acceptable.
 
-Một biến thể khác là giữ tên ổn định, dùng đối tượng mutable và triển khai cơ chế refresh. Khi chọn biến thể đó, cần phân biệt:
+Another variant keeps stable names, uses mutable objects, and implements a refresh mechanism. When choosing that variant, distinguish:
 
-| Cách cấp | Khi tài nguyên thay đổi | Điều ứng dụng còn phải làm |
+| Delivery Method | When the Resource Changes | What the Application Still Must Do |
 | --- | --- | --- |
-| Biến môi trường từ ConfigMap hoặc Secret | Giá trị trong tiến trình đang chạy không tự đổi | Tạo Pod hoặc tiến trình mới để nhận giá trị |
-| Volume thông thường | Nội dung có thể được cập nhật sau độ trễ lan truyền | Đọc lại, nạp lại hoặc khởi động lại theo thiết kế |
-| Volume mount dùng `subPath` | Không nhận cập nhật tự động của ConfigMap/Secret | Phát hành lại hoặc đổi cách mount |
-| Client đọc qua Kubernetes API | Có thể nhận sự kiện theo dõi | Xử lý sự kiện và áp dụng giá trị vào thành phần dùng cấu hình |
+| Environment variables from ConfigMap or Secret | Values in a running process do not update automatically | Create a new Pod or process to pick up values |
+| Standard volume | Contents may update after propagation latency | Re-read, reload, or restart according to design |
+| Volume mount using `subPath` | Does not receive automatic ConfigMap/Secret updates | Redeploy or change mount style |
+| Client reading via Kubernetes API | Can receive watch events | Handle events and apply values to consuming components |
 
-Đặc tính cập nhật volume và ngoại lệ `subPath` được mô tả trong [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) và [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Volume update behavior and the `subPath` exception are described in [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) and [Kubernetes Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Configuration Watcher có thể phát thông báo refresh qua HTTP hoặc Spring Cloud Bus. Với HTTP, phải kiểm soát đường đến endpoint refresh; với volume, phải xét độ trễ cập nhật tệp. Sự kiện refresh không bảo đảm mọi bean, client, pool và request đang chạy đều chuyển đổi an toàn. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can broadcast refresh notifications over HTTP or Spring Cloud Bus. With HTTP, you must control access to the refresh endpoint; with volumes, you must account for file update propagation delay. A refresh event does not guarantee that every bean, client, pool, and in-flight request transitions safely. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Chỉ chọn cơ chế này khi đã xác định được nhóm thuộc tính có thể thay đổi lúc chạy, cách các bean nhận giá trị mới, phạm vi theo dõi và điều kiện xác minh. Không mở `/actuator/refresh` ra Internet để tiện thử, và không bật theo dõi mọi Secret trong cụm chỉ để cập nhật một chính sách đặt hàng.
+Choose this mechanism only after identifying which property group can change at runtime, how beans receive new values, the watch scope, and verification conditions. Do not expose `/actuator/refresh` to the Internet for testing convenience, and do not enable watching all Secrets cluster-wide merely to update a single checkout policy.
 
-DiscoveryClient và Spring Cloud LoadBalancer phục vụ khám phá dịch vụ và chọn instance đích. Chúng không mã hóa ConfigMap, không thay thế RBAC và không tự xoay vòng token. Cần chọn tính năng theo nhu cầu thực tế của ứng dụng thay vì bật theo tên module.
+DiscoveryClient and Spring Cloud LoadBalancer serve service discovery and target instance selection. They do not encrypt ConfigMaps, replace RBAC, or rotate tokens automatically. Select features based on actual application requirements rather than enabling everything matching the module name.
 
-## 9. Quan sát và kiểm tra mà không in bí mật
+## 9. Observing and Checking Without Printing Secrets
 
-Một nhật ký khởi động hữu ích có thể ghi:
+A useful startup log line might record:
 
 ```text
 service=order-service policyVersion=checkout-2026-11-a credentialsConfigured=true
 ```
 
-Dòng này chỉ xác nhận đã có cấu hình theo kiểm tra của ứng dụng, chưa chứng minh thông tin xác thực được hệ thống đích chấp nhận. Có thể ghi mã phiên bản phát hành bí mật do nhóm tự đặt, nhưng không ghi token, password, URL có chữ ký hoặc bản dump cấu hình. Không dùng hash của bí mật như nhãn metric hay cách kiểm tra mặc định: nó tạo thêm dấu vết liên kết và có thể hỗ trợ dò giá trị có ít khả năng.
+This line only confirms configuration was present according to the application's checks; it does not prove the credentials are accepted by target systems. You may log a team-defined secret release version identifier, but never log tokens, passwords, signed URLs, or configuration dumps. Do not use a hash of a secret as a metric label or default check: it creates correlation trails and can assist guessing low-entropy values.
 
-Các lệnh dưới đây phục vụ bài thực hành trên môi trường đã được cấp quyền:
+The commands below support lab verification in an authorized environment:
 
 ```powershell
 kubectl -n training-order get configmap order-policy-v1
@@ -387,39 +387,39 @@ kubectl auth can-i get secret/order-credentials-v1 -n training-order --as=system
 kubectl auth can-i list secrets -n training-order --as=system:serviceaccount:training-order:order-runtime
 ```
 
-`get secret` ở dạng bảng mặc định chỉ phục vụ kiểm tra sự hiện diện và metadata, không thêm `-o yaml` hoặc `-o json` để đưa nội dung vào đầu ra chẩn đoán. Lệnh `--as` cần người chạy được quyền impersonate; lỗi do thiếu quyền impersonate không phải kết quả kiểm tra quyền của ứng dụng.
+Default table output of `get secret` serves only to check presence and metadata; do not add `-o yaml` or `-o json` to dump contents into diagnostic output. The `--as` flag requires impersonation permissions for the caller; an error due to missing impersonation permission is not a valid check of the application's permissions.
 
-Với thiết kế mount và không cấp quyền đọc API trong ví dụ, hai câu hỏi `can-i` nên trả lời `no`, trừ khi đã có RoleBinding khác cấp quyền. Dù vậy, kết quả `no` không chứng minh dữ liệu an toàn trước mọi người có quyền exec, sửa workload hoặc quản trị node.
+With the mount-based design and no API read grants in the example, both `can-i` checks should answer `no`, unless another RoleBinding grants permissions. Even then, a `no` result does not prove data is safe from anyone with `exec`, workload-editing, or node-administration privileges.
 
-### Dấu hiệu lỗi và hướng kiểm tra
+### Error Symptoms and Investigation Paths
 
-| Hiện tượng | Giả thuyết cần kiểm tra trước | Cách thu thập bằng chứng phù hợp |
+| Symptom | Hypothesis to Check First | Appropriate Evidence Gathering |
 | --- | --- | --- |
-| Pod không chuẩn bị được volume | Sai tên Secret, sai namespace hoặc thiếu khóa trong `items` | Xem trạng thái Pod và event theo quyền được cấp |
-| Ứng dụng báo thiếu thuộc tính | Sai import, sai tên tệp hoặc cấu hình không được bind | Đối chiếu hợp đồng khóa và cấu hình mount; không in nội dung tệp bí mật |
-| Secret đã đổi nhưng còn lỗi xác thực | Client giữ giá trị cũ, Pod chưa thay hoặc quyền ở nơi cấp chưa đúng | Đối chiếu phiên bản phát hành và kiểm tra xác thực có kiểm soát |
-| Sửa cấu hình nhưng hành vi không đổi | Biến môi trường ghi đè, Pod còn bản cũ hoặc bean chưa nhận giá trị mới | Xem nguồn thuộc tính không mật và phiên bản chính sách trên từng instance |
-| Readiness xanh nhưng đối tác trả `401` | Probe chưa kiểm tra xác thực đối tác | Kiểm tra chức năng riêng; không suy diễn từ sức khỏe tiến trình |
+| Pod fails to prepare volume | Wrong Secret name, wrong namespace, or missing key in `items` | Inspect Pod status and events within permitted access |
+| Application reports missing property | Wrong import, wrong filename, or configuration not bound | Check key contract and mount config; do not print secret file contents |
+| Secret changed but auth errors persist | Client holds old value, Pod not replaced, or issuer permissions incorrect | Check release version and run controlled authentication verification |
+| Config edited but behavior unchanged | Environment variable override, Pod still on old version, or bean not refreshed | Inspect non-secret property origins and policy version on each instance |
+| Readiness green but partner returns `401` | Probe does not verify partner authentication | Test functionality separately; do not infer from process health |
 
-## 10. Bài thực hành ngắn
+## 10. Short Practice Exercise
 
-Thực hiện trên namespace thực hành, dùng tài khoản và token dành riêng cho môi trường đó. Không đưa giá trị có hiệu lực vào bài nộp, ảnh chụp hoặc log.
+Run this in a practice namespace using accounts and tokens dedicated to that environment. Do not include active values in submissions, screenshots, or logs.
 
-1. Lập bảng phân loại tám đầu vào của `order-service`, nêu cả mục đích lẫn hậu quả nếu lộ hoặc bị sửa. Có ít nhất một giá trị nghiệp vụ cần bảo mật và một URL có khả năng mang quyền truy cập.
-2. Cấp Secret theo hợp đồng ba khóa; áp dụng ConfigMap và Deployment mẫu sau khi thay image. Xác minh Pod khởi động và ứng dụng dùng đúng phiên bản chính sách.
-3. Tạo chính sách phiên bản mới với ngưỡng `600000` VND, đổi tham chiếu và quan sát giai đoạn các Pod dùng hai phiên bản. Kiểm tra đơn có tổng tiền `599999`, `600000` và `600001` VND theo quy tắc đã thống nhất.
-4. Chuẩn bị thông tin xác thực mới tại hệ thống đích, cấp Secret phiên bản mới, phát hành rồi kiểm tra chức năng trước khi thu hồi giá trị cũ. Ghi lại điều kiện cho phép thu hồi, không ghi giá trị.
-5. Đề xuất cách xử lý khi đối tác không cho hai token cùng tồn tại. Nêu thời gian gián đoạn có thể có và phương án quay lại một trạng thái còn xác thực được.
+1. Build a classification table for eight `order-service` inputs, stating both purpose and impact if leaked or altered. Include at least one business value needing confidentiality and one URL capable of carrying access privileges.
+2. Provision a Secret matching the three-key contract; apply the sample ConfigMap and Deployment after replacing the image. Verify the Pods start and the application reports the right policy version.
+3. Create a new policy version with a `600000` VND threshold, update the reference, and observe the transition window when Pods run two versions. Test orders totaling `599999`, `600000`, and `600001` VND per the agreed rules.
+4. Prepare new credentials at the target system, provision a new Secret version, deploy it, and verify functionality before revoking the old value. Record the conditions allowing revocation without recording the values.
+5. Propose how to handle a partner that does not allow two tokens to coexist. State the possible downtime window and how to recover to a state that still authenticates.
 
-Bài thực hành đạt yêu cầu khi người đọc có thể xác định được từng khóa lấy từ đâu, ai được sửa, phiên bản nào đang chạy, bằng chứng nào cho thấy giá trị mới đã được sử dụng và cách phục hồi khi phát hành lỗi. Không cần bổ sung Watcher chỉ để đáp ứng bài tập nếu rolling deployment đã đáp ứng yêu cầu.
+The exercise succeeds when a reader can determine where each key comes from, who may edit it, which version is running, what evidence proves the new value is in use, and how to recover from a faulty release. There is no need to add Watcher solely for the exercise if rolling deployment already satisfies the requirements.
 
-## 11. Các nguyên tắc cần ghi nhớ
+## 11. Principles to Remember
 
-- Phân loại theo mục đích và độ nhạy cảm; nội dung nghiệp vụ vẫn có thể là thông tin mật.
-- ConfigMap chỉ chứa dữ liệu đã được xác định là không cần giữ bí mật; thay đổi của nó vẫn cần kiểm soát tính đúng đắn.
-- Secret tạo một ranh giới quản lý riêng, nhưng Base64 không cung cấp mã hóa bảo mật.
-- Một khóa cần một nguồn có thẩm quyền; không duy trì bản sao token trong nhiều PropertySource.
-- Quyền đọc API, quyền nhận tệp mount và quyền triển khai workload là những đường truy cập cần xem xét riêng.
-- Cập nhật tài nguyên, cập nhật tệp và áp dụng giá trị trong client là những bước khác nhau.
-- Xoay vòng bí mật kết thúc bằng xác minh sử dụng giá trị mới và thu hồi giá trị cũ tại nơi cấp.
-- Chỉ thêm tính năng Spring Cloud Kubernetes khi nó giải quyết một yêu cầu đã được xác định và có cách kiểm chứng.
+- Classify by both purpose and sensitivity; business content can still be confidential information.
+- ConfigMaps hold only data determined not to require confidentiality; changes still require correctness controls.
+- Secrets establish a separate management boundary, but Base64 does not provide security encryption.
+- Each key needs one authoritative source; do not maintain duplicate token copies across multiple PropertySources.
+- API read permissions, volume mount access, and workload deployment permissions are separate access paths that must be reviewed individually.
+- Updating a resource, updating mounted files, and applying values inside a client are distinct steps.
+- Secret rotation finishes only after verifying the new value is in use and revoking the old value at the issuer.
+- Add Spring Cloud Kubernetes features only when they solve a clearly defined requirement and have a verification method.

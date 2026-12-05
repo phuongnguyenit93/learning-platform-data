@@ -1,26 +1,26 @@
-# Tạo nhóm và cập nhật thành viên bằng thay đổi chọn lọc
+# Creating Groups and Updating Members via Selective Modification
 
-Trong LDAP, nhóm thường được lưu như một **entry** có các thuộc tính đa giá trị chứa DN của từng thành viên. Một thao tác “thêm Minh vào nhóm Engineering” chỉ cần **bổ sung đúng một giá trị của thuộc tính `member`**; thao tác “bỏ Lan khỏi nhóm” chỉ cần **xóa đúng một giá trị**. Nếu ứng dụng thay thế toàn bộ danh sách thành viên để thực hiện những việc nhỏ này, thay đổi của người khác có thể bị ghi đè và các thuộc tính không liên quan có thể bị ảnh hưởng.
+In LDAP, a group is typically stored as an **entry** with a multi-valued attribute holding the DN of each member. An operation like "add Minh to the Engineering group" only needs to **add a single value to the `member` attribute**; "remove Lan from the group" only needs to **delete that single value**. If an application replaces the entire member list for these small changes, concurrent updates by others can be overwritten and unrelated attributes can be affected.
 
-Bài thực hành thuộc chương **Thực hành** của `SPRING_DATA_LDAP`. Bạn sẽ tạo nhóm `groupOfNames`, dùng Spring Data LDAP và `LdapTemplate` quản lý entry trong cây thư mục, thực hiện **LDAP Modify với `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE`**, thiết kế API an toàn và kiểm thử trên directory có schema/ACL thật.
+This lab belongs to the **Practice** chapter of `SPRING_DATA_LDAP`. You will create a `groupOfNames` group, use Spring Data LDAP and `LdapTemplate` to manage entries in the directory tree, perform **LDAP Modify with `ADD_ATTRIBUTE`/`REMOVE_ATTRIBUTE`**, design a safe API, and test against a directory with real schemas and ACLs.
 
-## 1. Đầu ra mong muốn
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Phân biệt entry **người dùng** `inetOrgPerson` với entry **nhóm** `groupOfNames` và hiểu ý nghĩa của `member`, DN, RDN, `objectClass`.
-- Tạo một nhóm hợp lệ với `cn` và thành viên đầu tiên; không cố tạo `groupOfNames` rỗng.
-- Bổ sung, xóa **một thành viên cụ thể** bằng LDAP Modify, không gọi `REPLACE_ATTRIBUTE` cho toàn bộ danh sách.
-- Tạo DN bằng `LdapNameBuilder`; giữ **DN đầy đủ** cho giá trị `member` dù `ContextSource` dùng base DN tương đối.
-- Giải quyết thêm trùng, thành viên không tồn tại, xóa thành viên cuối, quyền ACL và yêu cầu gửi lặp.
-- Đóng gói logic trong service và API Java, sau đó dùng LDIF/`ldapsearch` xác minh thay đổi.
-- Nhận diện giới hạn của đọc-rồi-ghi trong môi trường nhiều request đồng thời và vai trò của kiểm thử tích hợp.
+- Distinguish **user** entries (`inetOrgPerson`) from **group** entries (`groupOfNames`), and understand `member`, DN, RDN, and `objectClass`.
+- Create a valid group with `cn` and an initial member; avoid trying to create an empty `groupOfNames`.
+- Add and remove **a specific member** via LDAP Modify without calling `REPLACE_ATTRIBUTE` on the entire list.
+- Construct DNs using `LdapNameBuilder`; keep **full DNs** for `member` values even when `ContextSource` uses a relative base DN.
+- Handle duplicate additions, nonexistent members, removing the last member, ACL permissions, and repeated idempotent requests.
+- Encapsulate the logic in a Java service and API, then verify changes using LDIF and `ldapsearch`.
+- Recognize the limitations of read-then-write under concurrent requests and the role of integration tests.
 
-Giả định môi trường có Java 17+, Spring Boot tương thích với Spring Data LDAP và LDAP server hỗ trợ schema `inetOrgPerson`, `groupOfNames`. Các DN và tên miền `example.org` chỉ là dữ liệu minh họa.
+The environment assumes Java 17+, a Spring Boot version compatible with Spring Data LDAP, and an LDAP server supporting the `inetOrgPerson` and `groupOfNames` schemas. DNs and the `example.org` domain are illustrative data.
 
-## 2. Bài toán và cây LDAP
+## 2. Problem Statement and LDAP Tree
 
-Một hệ thống nội bộ có hai người dùng `lan` và `minh` dưới `ou=people`. Người quản lý muốn tạo nhóm `engineering` với thành viên đầu tiên là Lan, sau đó thêm Minh rồi bỏ Lan.
+An internal system has two users, `lan` and `minh`, under `ou=people`. An administrator wants to create the `engineering` group with Lan as the initial member, then add Minh, and finally remove Lan.
 
 ~~~text
 dc=example,dc=org
@@ -31,7 +31,7 @@ dc=example,dc=org
     └── cn=engineering
 ~~~
 
-DN đầy đủ:
+Full DNs:
 
 ~~~text
 uid=lan,ou=people,dc=example,dc=org
@@ -39,29 +39,29 @@ uid=minh,ou=people,dc=example,dc=org
 cn=engineering,ou=groups,dc=example,dc=org
 ~~~
 
-Ở đây:
+Here:
 
-| Khái niệm | Trong bài lab | Vai trò |
+| Concept | In this lab | Role |
 | --- | --- | --- |
-| DN người dùng | `uid=lan,ou=people,dc=example,dc=org` | Định danh entry thành viên. |
-| DN nhóm | `cn=engineering,ou=groups,dc=example,dc=org` | Định danh entry sẽ thay đổi. |
-| RDN nhóm | `cn=engineering` | Thành phần tên nhóm trực tiếp dưới `ou=groups`. |
-| `objectClass` nhóm | `groupOfNames` | Xác định schema yêu cầu `cn` và `member`. |
-| `member` | DN đầy đủ của người dùng | Thuộc tính đa giá trị dùng để biểu diễn thành viên. |
+| User DN | `uid=lan,ou=people,dc=example,dc=org` | Identifies a member entry. |
+| Group DN | `cn=engineering,ou=groups,dc=example,dc=org` | Identifies the group entry to be modified. |
+| Group RDN | `cn=engineering` | The group's name component directly under `ou=groups`. |
+| Group `objectClass` | `groupOfNames` | Specifies the schema requiring `cn` and `member`. |
+| `member` | Full DN of the user | Multi-valued attribute representing membership. |
 
-Mục tiêu sau từng bước:
+Expected state after each step:
 
-| Thao tác | Giá trị `member` kỳ vọng |
+| Operation | Expected `member` values |
 | --- | --- |
-| Tạo nhóm với Lan | `uid=lan,ou=people,dc=example,dc=org` |
-| Thêm Minh | DN của Lan **và** DN của Minh |
-| Xóa Lan | Chỉ còn DN của Minh |
-| Gửi lại yêu cầu thêm Minh | Không tạo thêm bản ghi hoặc giá trị trùng |
-| Cố xóa Minh (thành viên cuối) | Từ chối theo quy tắc nhóm `groupOfNames` |
+| Create group with Lan | `uid=lan,ou=people,dc=example,dc=org` |
+| Add Minh | Lan's DN **and** Minh's DN |
+| Remove Lan | Only Minh's DN remains |
+| Repeat request to add Minh | No extra entry or duplicate value created |
+| Attempt to remove Minh (last member) | Rejected per `groupOfNames` group rules |
 
-## 3. Chọn đúng objectClass và thuộc tính thành viên
+## 3. Choosing the Right objectClass and Member Attribute
 
-Theo RFC 4519, `groupOfNames` là **STRUCTURAL object class** kế thừa `top` và có yêu cầu:
+According to RFC 4519, `groupOfNames` is a **STRUCTURAL object class** inheriting from `top` with the following requirements:
 
 ~~~text
 objectClass: top
@@ -71,31 +71,31 @@ MUST: cn, member
 MAY:  description, owner, ou, o, seeAlso, businessCategory, ...
 ~~~
 
-Nó yêu cầu **ít nhất một giá trị `member`**. LDAP thường không chấp nhận `groupOfNames` có `cn` nhưng không có bất kỳ `member` nào, vì điều đó vi phạm schema. Nếu nghiệp vụ thực sự cần nhóm rỗng, phải chọn mô hình/extension hỗ trợ và kiểm tra schema server; không chèn một DN giả chỉ để lách schema mà không có chính sách rõ ràng.
+It requires **at least one `member` value**. LDAP servers generally reject a `groupOfNames` entry that has `cn` without any `member`, as that violates the schema. If the business genuinely requires empty groups, choose a supporting model/extension and verify the server schema; do not insert a dummy DN just to bypass the schema without an explicit policy.
 
-Các mô hình nhóm khác:
+Other group models:
 
-| Object class | Thuộc tính thành viên | Điểm phân biệt |
+| Object class | Member attribute | Key distinction |
 | --- | --- | --- |
-| `groupOfNames` | `member` | Mỗi giá trị là DN; `cn` và `member` bắt buộc. |
-| `groupOfUniqueNames` | `uniqueMember` | Theo schema riêng, hỗ trợ cú pháp Name and Optional UID; không thể thay tên thuộc tính tùy tiện. |
-| `posixGroup` | `memberUid` (trong nhiều triển khai) | Thường là mã đăng nhập, **không phải DN**; phụ thuộc schema POSIX của server. |
+| `groupOfNames` | `member` | Each value is a DN; `cn` and `member` are required. |
+| `groupOfUniqueNames` | `uniqueMember` | Separate schema supporting Name and Optional UID syntax; attribute names cannot be swapped arbitrarily. |
+| `posixGroup` | `memberUid` (in many implementations) | Typically a login ID, **not a DN**; depends on the server's POSIX schema. |
 
-Trong bài này, dùng **`groupOfNames` + `member`** từ đầu đến cuối. `memberOf` trên entry người dùng **không được LDAP chuẩn tự động bảo đảm**; nó có thể là thuộc tính tính toán/overlay của một directory. Hãy đọc nhóm để xác định danh sách thành viên, trừ khi đã xác minh cơ chế `memberOf` của server.
+In this lab, use **`groupOfNames` + `member`** throughout. `memberOf` on user entries is **not automatically guaranteed by standard LDAP**; it may be a computed attribute or overlay provided by specific directories. Read the group entry to determine membership unless you have verified your server's `memberOf` mechanism.
 
-### Vì sao phải lưu DN đầy đủ?
+### Why store the full DN?
 
-Nếu `spring.ldap.base` là `dc=example,dc=org`, Spring có thể dùng **DN tương đối** khi truy cập entry nhóm, chẳng hạn `cn=engineering,ou=groups`. Nhưng giá trị thuộc tính `member` phải là **DN của đối tượng được tham chiếu trong directory**, ví dụ:
+If `spring.ldap.base` is `dc=example,dc=org`, Spring can use a **relative DN** when targeting the group entry, such as `cn=engineering,ou=groups`. However, the value of the `member` attribute must be the **referenced object's full DN in the directory**, for example:
 
 ~~~ldif
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Chỉ lưu `member: uid=lan` thường không tham chiếu tới người dùng mong muốn. Đừng nhầm **DN dùng tìm entry** (có thể tương đối theo context) với **giá trị của thuộc tính member** (cần DN đầy đủ).
+Storing only `member: uid=lan` usually fails to reference the intended user. Do not confuse the **DN used to locate an entry** (which can be relative to the context base) with the **value of the `member` attribute** (which requires the full DN).
 
-## 4. Chuẩn bị fixture LDIF
+## 4. Preparing the LDIF Fixture
 
-Giả sử naming context `dc=example,dc=org` đã được tạo. Nạp một fixture có người dùng và hai nhánh OU như sau:
+Assume the naming context `dc=example,dc=org` already exists. Load a fixture containing the users and two OUs as follows:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -129,13 +129,13 @@ sn: Tran
 mail: minh@example.org
 ~~~
 
-**Chưa tạo `cn=engineering` trong fixture này**; bài tập sẽ tạo nhóm qua `LdapTemplate`. Để làm lại bài từ đầu, hãy xóa đúng nhóm thử nghiệm hoặc tạo directory lab sạch. Không chạy thao tác Create/Modify/Delete với hồ sơ nhân sự thật.
+**Do not create `cn=engineering` in this fixture**; the exercise creates the group through `LdapTemplate`. To reset the lab, delete only the test group or spin up a clean lab directory. Never run Create/Modify/Delete operations against real HR profiles.
 
-Cần tài khoản service cho ứng dụng có quyền đọc người dùng, tìm nhóm, tạo nhóm và sửa `member` dưới `ou=groups`. Quyền được kiểm tra bởi ACL server; không mặc định tài khoản có quyền đọc cũng có quyền ghi.
+The application needs a service account with privileges to read users, search groups, create groups, and modify `member` under `ou=groups`. Permissions are enforced by server ACLs; never assume an account with read access also has write access.
 
-## 5. Cấu hình Spring Boot và kết nối LDAP
+## 5. Configuring Spring Boot and LDAP Connection
 
-Thêm `spring-boot-starter-data-ldap` và `spring-boot-starter-web`; thêm `spring-boot-starter-validation` nếu muốn dùng `@Valid`. Sử dụng BOM quản lý phiên bản của Spring Boot để đồng bộ Spring Data LDAP và Spring LDAP.
+Add `spring-boot-starter-data-ldap` and `spring-boot-starter-web`; add `spring-boot-starter-validation` if you want to use `@Valid`. Use Spring Boot's BOM dependency management to keep Spring Data LDAP and Spring LDAP aligned.
 
 `application.yml`:
 
@@ -148,36 +148,36 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-- `spring.ldap.base` đặt gốc để các lệnh `LdapTemplate` dùng DN tương đối.
-- `spring.ldap.username` là tài khoản **dịch vụ** thực hiện thao tác LDAP, không phải danh tính người gọi HTTP.
-- Mật khẩu lấy từ secret môi trường `LDAP_BIND_PASSWORD`, không ghi cứng vào source.
-- Dùng LDAPS hoặc StartTLS **hoàn tất trước Simple Bind**, kiểm tra chứng chỉ và hostname. Ví dụ này dùng LDAPS.
-- Nếu triển khai API, xác thực/phân quyền người gọi HTTP bằng cơ chế riêng, ví dụ Spring Security.
+- `spring.ldap.base` sets the root so `LdapTemplate` operations can use relative DNs.
+- `spring.ldap.username` is the **service account** executing LDAP operations, not the HTTP caller's identity.
+- Password comes from the `LDAP_BIND_PASSWORD` environment secret, never hardcoded in source.
+- Use LDAPS or StartTLS **completed before Simple Bind**, verifying certificates and hostname. This example uses LDAPS.
+- When deploying the API, authenticate and authorize HTTP callers separately, for example with Spring Security.
 
-### Luồng dữ liệu
+### Data Flow
 
 ~~~mermaid
 flowchart LR
     A["REST Client: groupId, uid"] --> B["DTO + Validation"]
     B --> C["GroupMembershipService"]
-    C --> D["Xây DN bằng LdapNameBuilder"]
+    C --> D["Build DN with LdapNameBuilder"]
     D --> E["LdapTemplate.bind / modifyAttributes"]
     E --> F["LDAP: cn=engineering"]
     F --> G["Schema + ACL"]
-    H["ldapsearch kiểm chứng"] --> F
+    H["Verify with ldapsearch"] --> F
 ~~~
 
-## 6. Thiết kế API và DTO theo ý định nghiệp vụ
+## 6. Designing the API and DTOs Around Business Intent
 
-Một giao diện REST đơn giản:
+A simple REST interface:
 
-| HTTP request | Ý nghĩa | Phản hồi thành công |
+| HTTP request | Meaning | Success response |
 | --- | --- | --- |
-| `POST /api/v1/groups` | Tạo nhóm với thành viên đầu tiên. | `201 Created` |
-| `PUT /api/v1/groups/{groupId}/members/{uid}` | Bảo đảm người dùng thuộc nhóm. | `204 No Content` |
-| `DELETE /api/v1/groups/{groupId}/members/{uid}` | Bảo đảm người dùng không còn thuộc nhóm. | `204 No Content`, ngoại trừ xóa thành viên cuối. |
+| `POST /api/v1/groups` | Create a group with its initial member. | `201 Created` |
+| `PUT /api/v1/groups/{groupId}/members/{uid}` | Ensure the user belongs to the group. | `204 No Content` |
+| `DELETE /api/v1/groups/{groupId}/members/{uid}` | Ensure the user is no longer in the group. | `204 No Content`, except when removing the last member. |
 
-Ví dụ tạo nhóm:
+Example group creation request:
 
 ~~~http
 POST /api/v1/groups
@@ -189,7 +189,7 @@ Content-Type: application/json
 }
 ~~~
 
-Client chỉ được gửi tên nhóm và mã người dùng, **không gửi DN, `objectClass` hay toàn bộ giá trị `member`**. Service chịu trách nhiệm chọn OU và biến UID thành DN.
+Clients may only send the group ID and user ID, **never raw DNs, `objectClass`, or the full `member` list**. The service is responsible for choosing the OU and converting UIDs to DNs.
 
 `api/CreateGroupRequest.java`:
 
@@ -210,23 +210,23 @@ public record CreateGroupRequest(
 ) {}
 ~~~
 
-Regex là **quy ước của bài lab**, không phải giới hạn chung của mọi LDAP DN. `@Valid` giúp kiểm tra HTTP request; service vẫn phải validate vì nó có thể được gọi từ scheduler, command hoặc test không đi qua controller.
+The regex is a **lab convention**, not a universal limit for all LDAP DNs. `@Valid` validates HTTP requests; the service still validates inputs because it may be invoked from schedulers, CLI commands, or tests that bypass the controller.
 
-## 7. Xây DN tương đối và DN đầy đủ
+## 7. Building Relative and Full DNs
 
-`LdapNameBuilder` hỗ trợ xây DN theo cấu trúc, tránh ghép chuỗi từ giá trị chưa tin cậy.
+`LdapNameBuilder` constructs DNs structurally, avoiding string concatenation with untrusted values.
 
 ~~~java
 import javax.naming.Name;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-// DN tương đối với base dc=example,dc=org:
+// Relative DN against base dc=example,dc=org:
 Name groupRelativeDn = LdapNameBuilder
         .newInstance("ou=groups")
         .add("cn", "engineering")
         .build();
 
-// DN đầy đủ dùng làm giá trị member:
+// Full DN used as member attribute value:
 Name memberFullDn = LdapNameBuilder
         .newInstance("dc=example,dc=org")
         .add("ou", "people")
@@ -234,20 +234,20 @@ Name memberFullDn = LdapNameBuilder
         .build();
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 groupRelativeDn = cn=engineering,ou=groups
 memberFullDn    = uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Khi thực thi `ldapTemplate.bind(groupRelativeDn, ...)`, Spring LDAP giải quyết entry tương đối với base cấu hình. Ngược lại, `memberFullDn.toString()` là một **giá trị thuộc tính** phải chứa đầy đủ các thành phần DN.
+When running `ldapTemplate.bind(groupRelativeDn, ...)`, Spring LDAP resolves the entry relative to the configured base. By contrast, `memberFullDn.toString()` is an **attribute value** that must include all DN components.
 
-**Filter escaping và DN escaping khác nhau:** dùng `LdapNameBuilder` cho DN, `LdapQueryBuilder` cho bộ lọc. Không nối chuỗi `"cn=" + groupId + ",ou=groups"` hoặc `"(uid=" + userInput + ")"` từ HTTP request.
+**Filter escaping and DN escaping differ:** use `LdapNameBuilder` for DNs and `LdapQueryBuilder` for filters. Never concatenate `"cn=" + groupId + ",ou=groups"` or `"(uid=" + userInput + ")"` from HTTP requests.
 
-## 8. Vì sao cần ModificationItem thay vì ghi đè danh sách?
+## 8. Why ModificationItem Instead of Overwriting the List?
 
-Một nhóm sau khi tạo:
+A group right after creation:
 
 ~~~ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -257,37 +257,37 @@ cn: engineering
 member: uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Khi thêm Minh, chỉ cần:
+When adding Minh, you only need:
 
 ~~~text
 ADD_ATTRIBUTE member = uid=minh,ou=people,dc=example,dc=org
 ~~~
 
-Sau khi thêm, entry có cả Lan và Minh.
+After adding, the entry contains both Lan and Minh.
 
-Khi bỏ Lan, chỉ cần:
+When removing Lan, you only need:
 
 ~~~text
 REMOVE_ATTRIBUTE member = uid=lan,ou=people,dc=example,dc=org
 ~~~
 
-Sau khi xóa, entry vẫn có Minh.
+After removal, the entry still contains Minh.
 
-### So sánh ba cách cập nhật
+### Comparing Three Update Approaches
 
-| Cách | Tác động tới `member` | Phù hợp khi nào? |
+| Approach | Effect on `member` | When appropriate? |
 | --- | --- | --- |
-| `ADD_ATTRIBUTE` với một DN | Thêm **một giá trị** vào thuộc tính đa giá trị. | Thêm một người vào nhóm. |
-| `REMOVE_ATTRIBUTE` với một DN | Xóa **đúng giá trị đó**. | Bỏ một người khỏi nhóm. |
-| `REPLACE_ATTRIBUTE` với cả danh sách | Thay toàn bộ tập giá trị bằng danh sách mới. | Chỉ khi nghiệp vụ có ý định thay cả nhóm và đã kiểm soát cạnh tranh. |
+| `ADD_ATTRIBUTE` with one DN | Adds **a single value** to the multi-valued attribute. | Adding one user to a group. |
+| `REMOVE_ATTRIBUTE` with one DN | Removes **that exact value**. | Removing one user from a group. |
+| `REPLACE_ATTRIBUTE` with full list | Replaces the entire set of values with a new list. | Only when business intent is to replace the whole group and concurrency is controlled. |
 
-Đừng dùng `REPLACE_ATTRIBUTE` khi chỉ muốn thêm hoặc xóa một thành viên. Cách đọc tất cả `member`, sửa một phần tử trong Java rồi ghi đè toàn bộ có thể **mất cập nhật** từ một request khác xen giữa.
+Never use `REPLACE_ATTRIBUTE` when you only want to add or remove a single member. Reading all `member` values, editing one element in Java, and overwriting the entire list risks **lost updates** from concurrent requests arriving in between.
 
-Các phép Modify riêng lẻ được server xử lý như **một thao tác LDAP Modify**, nhưng nhiều thao tác Search + Modify khác nhau không tự trở thành giao dịch nhiều bước có isolation.
+Individual Modify operations are processed by the server as **a single LDAP Modify operation**, though multiple separate Search + Modify calls do not automatically form an isolated multi-step transaction.
 
-## 9. Cài đặt GroupMembershipService với LdapTemplate
+## 9. Implementing GroupMembershipService with LdapTemplate
 
-Đoạn service sau chứa các bước chính: xây DN, kiểm tra entry người dùng, tạo nhóm, đọc `member`, thêm và xóa có chọn lọc. Mã được viết cho Spring Boot 3+ và Spring LDAP với `LdapTemplate` hỗ trợ `bind`, `lookup` và `modifyAttributes`.
+The service below covers the core steps: building DNs, checking the user entry, creating a group, reading `member`, and selectively adding/removing members. The code targets Spring Boot 3+ and Spring LDAP with `LdapTemplate` supporting `bind`, `lookup`, and `modifyAttributes`.
 
 `service/GroupMembershipService.java`:
 
@@ -346,8 +346,8 @@ public class GroupMembershipService {
         attrs.put("cn", groupId);
         attrs.put("member", fullUserDn(firstMemberUid).toString());
 
-        // Tạo entry: gọi bind của LdapTemplate (không phải BindRequest
-        // dùng để xác thực kết nối LDAP).
+        // Create entry: call LdapTemplate.bind (not the BindRequest
+        // used to authenticate an LDAP connection).
         ldapTemplate.bind(relativeGroupDn(groupId), null, attrs);
     }
 
@@ -358,7 +358,7 @@ public class GroupMembershipService {
         Name groupDn = relativeGroupDn(groupId);
         Name memberDn = fullUserDn(uid);
 
-        // PUT có ý nghĩa "bảo đảm tồn tại": nếu đã có thì không ghi.
+        // PUT means "ensure present": if already a member, do not write.
         if (members(groupDn).contains(memberDn)) {
             return;
         }
@@ -371,7 +371,7 @@ public class GroupMembershipService {
             ldapTemplate.modifyAttributes(
                     groupDn, new ModificationItem[] { addOne });
         } catch (AttributeInUseException duplicate) {
-            // Giải quyết cuộc đua: request khác vừa thêm cùng DN.
+            // Handle race condition: another request just added the same DN.
             if (!members(groupDn).contains(memberDn)) {
                 throw duplicate;
             }
@@ -385,12 +385,12 @@ public class GroupMembershipService {
         Name memberDn = fullUserDn(uid);
         List<Name> current = members(groupDn);
 
-        // DELETE idempotent: không có thành viên thì không cần thay đổi.
+        // Idempotent DELETE: if not a member, no change is needed.
         if (!current.contains(memberDn)) {
             return;
         }
 
-        // groupOfNames phải còn ít nhất một member.
+        // groupOfNames must keep at least one member.
         if (current.size() == 1) {
             throw new LastMemberNotAllowed();
         }
@@ -403,14 +403,14 @@ public class GroupMembershipService {
             ldapTemplate.modifyAttributes(
                     groupDn, new ModificationItem[] { removeOne });
         } catch (NoSuchAttributeException missing) {
-            // Request khác vừa xóa cùng DN: kiểm tra lại trạng thái.
+            // Another request just removed the same DN: recheck current state.
             if (members(groupDn).contains(memberDn)) {
                 throw missing;
             }
         }
     }
 
-    // Dùng DN tương đối vì ContextSource đã có baseDn.
+    // Use relative DN because ContextSource already has baseDn.
     private Name relativeGroupDn(String groupId) {
         return LdapNameBuilder.newInstance("ou=groups")
                 .add("cn", groupId)
@@ -423,7 +423,7 @@ public class GroupMembershipService {
                 .build();
     }
 
-    // Giá trị thuộc tính member PHẢI chứa DN đầy đủ.
+    // member attribute values MUST contain the full DN.
     private Name fullUserDn(String uid) {
         return LdapNameBuilder.newInstance(baseDn)
                 .add("ou", "people")
@@ -432,7 +432,7 @@ public class GroupMembershipService {
     }
 
     private void requireUser(String uid) {
-        // Schema member dạng DN thường không tự đảm bảo entry tồn tại.
+        // DN-syntax member schema usually does not verify entry existence.
         ldapTemplate.lookup(
                 relativeUserDn(uid),
                 new String[] { "uid" },
@@ -453,7 +453,7 @@ public class GroupMembershipService {
                 (AttributesMapper<List<Name>>) attrs -> {
                     Attribute member = attrs.get("member");
                     if (member == null) {
-                        // Không coi ACL che giấu member là nhóm rỗng.
+                        // Do not treat ACL-hidden members as an empty group.
                         throw new IllegalStateException(
                                 "Cannot read group members");
                     }
@@ -486,26 +486,26 @@ public class GroupMembershipService {
 }
 ~~~
 
-### Giải thích những quyết định trong code
+### Explaining the Design Decisions in Code
 
-1. **Entry nhóm và entry người dùng khác DN:** `relativeGroupDn` dùng `ou=groups`; `relativeUserDn` dùng `ou=people`. Cả hai tương đối theo `spring.ldap.base`.
-2. **`fullUserDn` dùng cho thuộc tính `member`:** DN không bị cắt mất `dc=example,dc=org`.
-3. **`requireUser` chỉ xác nhận entry được nhìn thấy:** khi thiếu entry, `LdapTemplate.lookup` phát sinh ngoại lệ tương ứng; application có thể ánh xạ thành 404. Khi ACL không cho đọc `uid`, code báo lỗi thay vì khẳng định user không tồn tại.
-4. **Create có một thành viên ngay từ đầu:** đáp ứng `MUST member` của `groupOfNames`.
-5. **Add và Remove gửi một `ModificationItem`:** không thay thế cả thuộc tính đa giá trị.
-6. **`members(...)` dùng `LdapName`:** so sánh theo cấu trúc DN thay vì so sánh nguyên chuỗi có thể khác cách biểu diễn ký tự.
-7. **Idempotency ở mức mục tiêu:** gửi lặp PUT hoặc DELETE thường không thay đổi kết quả đã đạt; nếu gặp đua ghi trùng, xử lý riêng kết quả LDAP.
-8. **Không có transaction nhiều bước tự động:** kiểm tra user tồn tại, đọc member và Modify là các request khác nhau. Người khác có thể thay đổi directory giữa các request.
+1. **Different DNs for group and user entries:** `relativeGroupDn` uses `ou=groups`; `relativeUserDn` uses `ou=people`. Both are relative to `spring.ldap.base`.
+2. **`fullUserDn` is used for the `member` attribute:** the DN does not lose `dc=example,dc=org`.
+3. **`requireUser` only confirms the entry is visible:** if missing, `LdapTemplate.lookup` throws the corresponding exception; the application can map it to 404. When ACLs hide `uid`, the code throws an error rather than claiming the user does not exist.
+4. **Creation includes an initial member right away:** satisfies `MUST member` of `groupOfNames`.
+5. **Add and Remove send a single `ModificationItem`:** does not replace the entire multi-valued attribute.
+6. **`members(...)` uses `LdapName`:** compares DNs structurally rather than by raw strings that might differ in character formatting.
+7. **Target-state idempotency:** repeating PUT or DELETE normally leaves the achieved state unchanged; if a duplicate write race occurs, handle the LDAP outcome explicitly.
+8. **No automatic multi-step transaction:** checking user existence, reading members, and Modify are separate requests. Others may modify the directory between requests.
 
-**Giới hạn quan trọng:** `members` phải được Bind DN của service account phép đọc thuộc tính `member`. Nếu ACL ẩn một phần giá trị, phép kiểm tra “thành viên cuối” có thể không chính xác; phải thực thi quyền quản lý nhóm bằng tài khoản được phép nhìn thấy toàn bộ nhóm và **để server xác minh schema** ở bước Modify.
+**Important limitation:** `members` requires a service account Bind DN permitted to read the `member` attribute. If ACLs hide some values, the "last member" check can be inaccurate; enforce group management using an account authorized to view the full group and **rely on the server schema** at the Modify step.
 
-### Trường hợp cạnh tranh khi xóa thành viên cuối
+### Race Condition When Removing the Last Member
 
-Giả sử nhóm có hai thành viên A, B. Request 1 đọc hai giá trị rồi định xóa A; request 2 cũng đọc hai giá trị rồi định xóa B. Cả hai điều kiện `size > 1` đều đúng ở thời điểm đọc. Tuy vậy, khi một request xóa thành công, request còn lại có thể bị server từ chối do xóa giá trị `member` cuối cùng vi phạm schema.
+Suppose a group has two members A and B. Request 1 reads both values and prepares to remove A; request 2 also reads both values and prepares to remove B. Both `size > 1` checks pass at read time. However, once one request succeeds, the remaining request will be rejected by the server because removing the final `member` value violates the schema.
 
-Vì thế **kiểm tra trong Java giúp phản hồi dễ hiểu, còn schema server là lớp bảo vệ cuối cùng**. Không thể dùng vòng đọc-rồi-xóa như một “khóa” đảm bảo phân tách đồng thời. Hãy bắt/ánh xạ lỗi `objectClassViolation` thành trạng thái xung đột phù hợp và kiểm thử đồng thời.
+Therefore, **Java checks provide clear feedback, while the server schema is the final safeguard**. You cannot rely on a read-then-delete sequence as a concurrency lock. Catch/map `objectClassViolation` errors to an appropriate conflict status and test under concurrency.
 
-## 10. Tạo controller và xử lý lỗi HTTP
+## 10. Creating the Controller and HTTP Error Handling
 
 `web/GroupController.java`:
 
@@ -565,30 +565,30 @@ public class GroupController {
 }
 ~~~
 
-Controller nhận **ID nghiệp vụ**, không nhận `memberDn` tùy ý. Những API thay đổi nhóm phải nằm sau lớp HTTP authentication/authorization: ví dụ chỉ người quản trị một nhóm mới được thêm/xóa thành viên của nhóm đó.
+The controller accepts **business IDs**, never an arbitrary `memberDn`. Endpoints that mutate groups must sit behind HTTP authentication and authorization: for example, only administrators of a group may add or remove its members.
 
-Chú ý `@Valid` chỉ áp dụng cho record của POST; hai path variable của PUT/DELETE đã được service kiểm tra bằng regex. Client không thể chọn trực tiếp `ou=admins` hay subtree tùy ý.
+Note that `@Valid` applies only to the POST request record; the two path variables in PUT/DELETE are validated by regex in the service. Clients cannot directly target `ou=admins` or arbitrary subtrees.
 
-### Quy ước mã lỗi gợi ý
+### Suggested Error Mapping Conventions
 
-| Lỗi | HTTP | Cách xử lý |
+| Outcome | HTTP | Handling |
 | --- | --- | --- |
-| Tạo nhóm hợp lệ | 201 | Có Location trỏ đến nhóm vừa tạo. |
-| PUT/DELETE hoàn tất hoặc đã ở trạng thái mong muốn | 204 | Không cần body. |
-| ID không đúng quy tắc | 400 | Từ chối trước khi xây DN. |
-| Người dùng hoặc nhóm không tồn tại | 404 | Ánh xạ `NameNotFoundException` theo use case. |
-| Tạo nhóm trùng DN | 409 | Ánh xạ `NameAlreadyBoundException`. |
-| Xóa thành viên cuối | 409 | Ánh xạ `LastMemberNotAllowed` hoặc lỗi schema tương ứng. |
-| Lỗi quyền LDAP | 403 hoặc mã nghiệp vụ phù hợp | Ghi log nội bộ, không tiết lộ DN/ACL nhạy cảm. |
-| Timeout, không kết nối được directory | 503 | Không trả sai thành viên là “không có”. |
+| Valid group creation | 201 | Includes `Location` header pointing to the newly created group. |
+| PUT/DELETE completed or already in desired state | 204 | Empty body. |
+| Invalid ID format | 400 | Reject before constructing a DN. |
+| User or group does not exist | 404 | Map `NameNotFoundException` per use case. |
+| Duplicate group DN on creation | 409 | Map `NameAlreadyBoundException`. |
+| Removing the last member | 409 | Map `LastMemberNotAllowed` or the corresponding schema error. |
+| LDAP permission error | 403 or appropriate domain code | Log internally without leaking sensitive DNs/ACLs. |
+| Timeout or directory unreachable | 503 | Never falsely report a member as "not present". |
 
-Lớp `@RestControllerAdvice` của dự án nên ánh xạ các exception cụ thể theo hợp đồng API. Không trả nguyên LDAP exception/message chứa DN dịch vụ, trace hoặc thông tin nhạy cảm cho client.
+Your project's `@RestControllerAdvice` should map specific exceptions according to your API contract. Never return raw LDAP exceptions/messages containing service DNs, stack traces, or sensitive details to clients.
 
-## 11. Kiểm chứng bằng ldapsearch và ldapmodify
+## 11. Verifying with ldapsearch and ldapmodify
 
-Có thể quan sát kết quả độc lập với Java bằng CLI LDAP. Các lệnh dùng **LDAPS**, yêu cầu certificate hợp lệ và tùy môi trường phải cấu hình CA tin cậy.
+You can inspect results independently of Java using LDAP CLI tools. These commands use **LDAPS**, requiring a valid certificate and trusted CA configuration depending on your environment.
 
-Đọc nhóm:
+Read the group:
 
 ~~~bash
 ldapsearch -x \
@@ -599,11 +599,11 @@ ldapsearch -x \
   dn objectClass cn member
 ~~~
 
-Sau khi tạo nhóm, chỉ có `member` của Lan. Sau khi PUT thêm Minh, có **hai giá trị `member`**.
+After creating the group, only Lan's `member` value is present. After PUT adding Minh, **two `member` values** are present.
 
-### LDIF thay đổi chọn lọc: thêm một thành viên
+### Selective Modify LDIF: Adding One Member
 
-Một file thay đổi LDAP Modify có nội dung:
+An LDAP Modify change file:
 
 ~~~ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -613,9 +613,9 @@ member: uid=minh,ou=people,dc=example,dc=org
 -
 ~~~
 
-Đây là tương đương ở mức giao thức với `DirContext.ADD_ATTRIBUTE` dành cho giá trị cụ thể. Khi dùng `ldapmodify`, bạn có thể nạp LDIF này bằng tài khoản có quyền sửa nhóm; chỉ nạp **một lần** khi entry chưa có Minh, nếu không server có thể báo giá trị đã tồn tại.
+This is the protocol-level equivalent of `DirContext.ADD_ATTRIBUTE` for a specific value. With `ldapmodify`, apply this LDIF using an account with group-write permissions; apply it **only once** while the entry does not yet include Minh, or the server will report that the value already exists.
 
-### LDIF thay đổi chọn lọc: xóa một thành viên
+### Selective Modify LDIF: Removing One Member
 
 ~~~ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -625,9 +625,9 @@ member: uid=lan,ou=people,dc=example,dc=org
 -
 ~~~
 
-Đây là tương đương `DirContext.REMOVE_ATTRIBUTE` với **một giá trị**. **Không xóa cả thuộc tính `member`** của nhóm `groupOfNames` vì thuộc tính này bắt buộc. Khi chỉ còn Lan, phải thêm một thành viên hợp lệ trước khi bỏ Lan, hoặc chuyển quy trình thành xóa cả nhóm nếu nghiệp vụ cho phép.
+This is the equivalent of `DirContext.REMOVE_ATTRIBUTE` with **a single value**. **Do not delete the entire `member` attribute** of a `groupOfNames` group, because that attribute is mandatory. When only Lan remains, add another valid member before removing Lan, or switch the workflow to deleting the entire group if business rules allow.
 
-### Lệnh đọc lại sau thay đổi
+### Command to Re-read After Changes
 
 ~~~bash
 ldapsearch -x \
@@ -638,28 +638,28 @@ ldapsearch -x \
   dn cn member
 ~~~
 
-Đừng dựa vào thứ tự in ra của các giá trị `member`: LDAP không mặc định đảm bảo thứ tự giá trị của một thuộc tính đa trị. So sánh **tập DN**, không so sánh chuỗi kết quả theo vị trí.
+Do not rely on the output ordering of `member` values: LDAP does not guarantee value ordering in multi-valued attributes by default. Compare **sets of DNs**, not positional string output.
 
-## 12. Kiểm thử tích hợp với directory thật
+## 12. Integration Testing Against a Real Directory
 
-Unit test/mock có thể kiểm tra code gọi `modifyAttributes` với đúng `ModificationItem`, nhưng chỉ server LDAP thật/nhúng có schema tương ứng mới xác minh được lỗi `objectClassViolation`, quy tắc DN matching và ACL.
+Unit tests and mocks can verify that code calls `modifyAttributes` with the right `ModificationItem`, but only a real or embedded LDAP server with the corresponding schema can verify `objectClassViolation`, DN matching rules, and ACLs.
 
-Một kế hoạch kiểm thử thực tế:
+A practical test plan:
 
-1. Khởi tạo test directory có `dc=example,dc=org`, `ou=people`, `ou=groups` và hai người dùng có DN xác định.
-2. Cấu hình `spring.ldap.base` và service account có quyền ghi nhóm trong phạm vi thử nghiệm.
-3. Gọi `createGroup("engineering","lan")`, đọc lại nhóm, xác nhận đúng một thành viên.
-4. Gọi `addMember("engineering","minh")`, xác nhận nhóm có cả Lan và Minh.
-5. Gọi lại `addMember("engineering","minh")`, xác nhận không có giá trị trùng và không lỗi.
-6. Gọi `removeMember("engineering","lan")`, xác nhận chỉ còn Minh.
-7. Gọi lại `removeMember("engineering","lan")`, xác nhận trạng thái không đổi.
-8. Gọi `removeMember("engineering","minh")`, kỳ vọng từ chối vì nhóm sẽ rỗng.
-9. Kiểm tra các thuộc tính khác (`cn`, `description`, `objectClass`) không bị biến đổi bởi thay đổi thành viên.
-10. Dọn nhóm thử nghiệm sau test; không xóa OU/dữ liệu chia sẻ.
+1. Initialize a test directory with `dc=example,dc=org`, `ou=people`, `ou=groups`, and two users with deterministic DNs.
+2. Configure `spring.ldap.base` and a service account with group write permissions in the test scope.
+3. Call `createGroup("engineering","lan")`, read back the group, and verify there is exactly one member.
+4. Call `addMember("engineering","minh")` and verify the group contains both Lan and Minh.
+5. Call `addMember("engineering","minh")` again and verify there are no duplicate values or errors.
+6. Call `removeMember("engineering","lan")` and verify only Minh remains.
+7. Call `removeMember("engineering","lan")` again and verify the state is unchanged.
+8. Call `removeMember("engineering","minh")` and expect rejection because the group would become empty.
+9. Verify that other attributes (`cn`, `description`, `objectClass`) remain untouched by membership modifications.
+10. Clean up the test group after the test; do not delete shared OUs or shared data.
 
-### Mẫu test JUnit 5
+### JUnit 5 Test Template
 
-Ví dụ bên dưới tập trung xác minh luồng tạo/thêm/bỏ và giả định mỗi test dùng directory riêng hoặc có fixture được reset:
+The example below focuses on verifying the create/add/remove flow and assumes each test uses an isolated directory or resettable fixture:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -726,45 +726,45 @@ class GroupMembershipIntegrationTest {
 }
 ~~~
 
-Trong test, `groupId` là hằng số do test kiểm soát; với code production **không nối chuỗi DN từ đầu vào request** như helper đơn giản trong test. Test nên tạo và xóa fixture qua setup/teardown, hoặc dùng tên nhóm khác nhau giữa các lần chạy để tránh `Already exists`.
+In this test, `groupId` is a test-controlled constant; in production code, **never concatenate DNs from request input** like the simple helper in this test. Tests should create and delete fixtures in setup/teardown, or use distinct group names across runs to avoid `Already exists`.
 
-### Ma trận kiểm thử mở rộng
+### Extended Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Tạo nhóm với thành viên hợp lệ | Có `cn`, chuỗi `objectClass` đúng, đúng một `member`. |
-| Tạo nhóm với `firstMemberUid` không tồn tại | API lỗi rõ ràng; không tạo DN tham chiếu ngoài ý muốn. |
-| Tạo nhóm thiếu `member` | LDAP server từ chối vì schema `groupOfNames`. |
-| Tạo nhóm có DN đã tồn tại | Không ghi đè; trả conflict. |
-| Thêm thành viên chưa có | Chỉ thêm một giá trị `member`. |
-| Thêm thành viên đã có | PUT idempotent, kết quả không đổi. |
-| Xóa một người trong nhóm nhiều thành viên | Chỉ bỏ đúng DN đã chọn. |
-| Xóa người không thuộc nhóm | DELETE idempotent, kết quả không đổi. |
-| Xóa thành viên cuối | Bị từ chối; nhóm vẫn có ít nhất một `member`. |
-| PUT/DELETE đồng thời | Không làm mất cập nhật ngoài ý muốn; ghi nhận xung đột/schema exception và trạng thái thực. |
-| Tài khoản thiếu quyền MODIFY | Bị ACL từ chối; không được tự tăng quyền. |
-| LDAP mất kết nối | Không báo thành công giả; kiểm tra trạng thái trước khi retry. |
-| Đổi DN của người dùng | Kiểm tra `member` có được cập nhật bởi referential-integrity overlay hay chưa. |
-| Spring base DN không khớp | Bị lỗi tên hoặc trỏ sai nhánh; không tự sửa thành DN client gửi. |
-| Ký tự đặc biệt trong ID | Validation chặn hoặc API DN builder escape đúng chuẩn. |
-| Các thuộc tính khác của nhóm | Vẫn giữ nguyên sau từng Modify riêng lẻ. |
+| Create group with valid member | Has `cn`, valid `objectClass` chain, and exactly one `member`. |
+| Create group with nonexistent `firstMemberUid` | Clear API error; no dangling reference DN created. |
+| Create group without `member` | Rejected by LDAP server due to `groupOfNames` schema. |
+| Create group with an existing DN | No overwrite; returns conflict. |
+| Add a member not yet in the group | Only one `member` value is added. |
+| Add a member already in the group | Idempotent PUT; state unchanged. |
+| Remove one member from a multi-member group | Only the targeted DN is removed. |
+| Remove a user not in the group | Idempotent DELETE; state unchanged. |
+| Remove the last member | Rejected; group retains at least one `member`. |
+| Concurrent PUT/DELETE | No unintended lost updates; conflicts/schema exceptions and final state handled cleanly. |
+| Account lacks MODIFY privilege | Denied by ACL; never escalates privileges. |
+| LDAP disconnected | Never reports false success; inspect state before retrying. |
+| User DN changed | Check whether `member` is updated by a referential-integrity overlay. |
+| Mismatched Spring base DN | Fails with naming error or targets wrong branch; never rewrites into client-supplied DN. |
+| Special characters in ID | Blocked by validation or properly escaped by DN builder API. |
+| Other group attributes | Preserved intact after each individual Modify. |
 
-## 13. Các vấn đề với danh tính và thay đổi DN
+## 13. Identity and DN Change Considerations
 
-Thuộc tính `member` chứa **DN**, không phải “mã tài khoản luôn bất biến”. Nếu người dùng `uid=lan` được chuyển sang OU khác hoặc đổi RDN, DN mới sẽ khác DN đã lưu trong nhóm.
+The `member` attribute stores a **DN**, not an immutable account identifier. If user `uid=lan` is moved to another OU or has their RDN renamed, the new DN will no longer match the DN stored in the group.
 
-Một số directory có cơ chế **referential integrity** để cập nhật DN tham chiếu khi Rename/Move/Delete; nhiều directory không tự làm điều đó theo mặc định. Vì vậy cần:
+Some directories support **referential integrity** overlays/plugins to update referencing DNs on Rename/Move/Delete; many directories do not enable this by default. Therefore:
 
-- Xác định chính sách đổi DN của người dùng.
-- Kiểm tra LDAP server có overlay/tính năng cập nhật `member` hay không.
-- Trước/sau Rename, xác minh nhóm trỏ tới DN hiện còn tồn tại.
-- Nếu ứng dụng tự quản lý, xây quy trình cập nhật tham chiếu có đối soát và xử lý thất bại từng phần.
+- Define a clear policy for renaming/moving user DNs.
+- Check whether your LDAP server has an overlay/feature to keep `member` attributes updated.
+- Before and after a Rename, verify that groups still point to existing DNs.
+- If managed by the application, build a reconciliation process to update references and handle partial failures.
 
-**Không giả định** kiểm tra `requireUser(...)` xong thì DN chắc chắn tồn tại tới khi Modify kết thúc. Người dùng có thể bị xóa/đổi DN giữa hai request; LDAP cơ bản không áp dụng khóa cho toàn bộ workflow Java.
+**Never assume** that once `requireUser(...)` passes, the DN is guaranteed to exist until Modify completes. A user may be deleted or renamed between two requests; standard LDAP does not lock across an entire Java workflow.
 
-## 14. Khi cần dùng repository hoặc ODM
+## 14. When to Use Repository or ODM
 
-Spring Data LDAP repository tiện để truy vấn/ánh xạ nhóm thành entity Java:
+Spring Data LDAP repositories are convenient for querying and mapping groups to Java entities:
 
 ~~~java
 import java.util.Set;
@@ -789,7 +789,7 @@ public class DirectoryGroup {
     @Attribute(name = "member")
     private Set<Name> members;
 
-    // Getter/setter trong triển khai thực tế.
+    // Getters/setters in a real implementation.
 }
 ~~~
 
@@ -801,75 +801,75 @@ public interface DirectoryGroupRepository
 }
 ~~~
 
-Kiểu `Set<Name>` giúp biểu diễn `member` là tập DN, tránh coi nó như một chuỗi duy nhất. Spring LDAP ODM có khả năng ánh xạ DN, nhưng **hành vi ghi cập nhật cả tập** phụ thuộc đường gọi và mapping. Cần kiểm thử trên phiên bản thư viện và directory thực tế.
+Using `Set<Name>` represents `member` as a set of DNs rather than treating it as a single string. Spring LDAP ODM can map DNs, but **how updates write back the entire set** depends on the call path and mapping configuration. Test this on your exact library version and directory server.
 
-Với yêu cầu **“thêm/bỏ một DN”**, `LdapTemplate.modifyAttributes(Name, ModificationItem[])` vẫn là cách trực tiếp để diễn đạt ý định **chỉ thay đổi một giá trị**, thay vì tải entity có `members`, chỉnh `Set` rồi gọi `repository.save(...)` khi chưa kiểm soát concurrent writes.
+For the requirement **"add/remove a single DN"**, `LdapTemplate.modifyAttributes(Name, ModificationItem[])` remains the direct way to express the intent to **modify only a single value**, rather than loading an entity with `members`, mutating the `Set`, and calling `repository.save(...)` without concurrency control.
 
-Không cần dùng repository cho tất cả thao tác nếu `LdapTemplate` diễn đạt đúng nghiệp vụ hơn. Bạn có thể dùng repository cho đọc/tra cứu, còn service thực hiện Modify có chọn lọc bằng template.
+You do not have to use repositories for every operation if `LdapTemplate` expresses the domain intent more accurately. You can use repositories for reads/lookups while the service performs selective updates via the template.
 
-## 15. Bảo mật, ACL và vận hành
+## 15. Security, ACLs, and Operations
 
-Quản lý nhóm thường liên quan trực tiếp đến quyền truy cập ứng dụng. Vì thế ranh giới bảo mật cần rõ ràng:
+Group management directly affects application access control. Keep security boundaries explicit:
 
-- **Xác thực và phân quyền HTTP:** service LDAP Bind thành công chỉ xác thực **service account**, không xác thực người đang gọi REST API. Chỉ người có quyền quản lý nhóm mới được PUT/DELETE thành viên.
-- **Phân quyền tại LDAP:** tài khoản dịch vụ chỉ nên có quyền đọc người dùng cần thiết và sửa `member` ở các nhóm được ủy quyền. Tránh cấp quyền quản trị toàn directory.
-- **TLS:** dùng LDAPS/StartTLS đúng cách và kiểm tra chứng chỉ/hostname, không gửi mật khẩu Simple Bind qua plaintext.
-- **Không nhận DN từ client:** app chọn base/OU và tạo DN bằng API DN builder, không cho sửa nhóm quản trị bằng cách thay `groupId` thành DN tùy ý.
-- **Giới hạn Search:** nếu cần tìm người bằng `uid`, dùng `LdapQueryBuilder.where("uid").is(value)`, escape giá trị theo RFC 4515 và giới hạn base/scope.
-- **Audit thay đổi nhóm:** log actor ứng dụng, ID yêu cầu, nhóm, UID, thao tác và kết quả; không log mật khẩu, token hoặc thuộc tính cá nhân không cần thiết.
-- **Rate limit và chống lạm dụng:** tránh cho một client gọi Modify hàng loạt không kiểm soát.
-- **Kiểm tra quyền đọc `member`:** service phải nhìn thấy đầy đủ thành viên nếu dùng logic phát hiện “thành viên cuối”. Nếu ACL không đủ, trả lỗi và dùng server schema làm lớp kiểm tra cuối.
-- **Không dùng `@Transactional` như lời hứa ACID:** Spring LDAP compensating transaction (nếu cấu hình) chỉ cố hoàn tác, không mang lại isolation hay giao dịch phân tán chắc chắn.
+- **HTTP authentication and authorization:** a successful LDAP service Bind only authenticates the **service account**, not the caller of the REST API. Only users authorized to manage a group may PUT/DELETE members.
+- **LDAP-level authorization:** the service account should only be granted read access to the necessary user entries and modify access to `member` on delegated groups. Avoid granting directory-wide admin rights.
+- **TLS:** use LDAPS/StartTLS properly and verify certificates/hostnames; never send Simple Bind passwords over plaintext.
+- **Never accept raw DNs from clients:** the app chooses the base/OU and constructs DNs with the DN builder API, preventing clients from modifying an admin group by supplying an arbitrary DN in `groupId`.
+- **Search limits:** if looking up users by `uid`, use `LdapQueryBuilder.where("uid").is(value)`, escape values per RFC 4515, and restrict base/scope.
+- **Audit group changes:** log the application actor, request ID, group, UID, operation, and outcome; never log passwords, tokens, or unnecessary personal attributes.
+- **Rate limiting and abuse prevention:** prevent a client from triggering uncontrolled bulk Modify operations.
+- **Verify `member` read visibility:** the service must be able to read all members if using "last member" detection logic. If ACLs restrict visibility, fail closed and rely on the server schema as the final check.
+- **Do not treat `@Transactional` as an ACID guarantee:** Spring LDAP compensating transactions (if configured) only attempt best-effort rollback and do not provide isolation or reliable distributed transactions.
 
-### Phân biệt ba loại “xóa”
+### Distinguishing Three Types of "Delete"
 
-| Thao tác | Hành vi |
+| Operation | Behavior |
 | --- | --- |
-| `REMOVE_ATTRIBUTE` với một giá trị `member` | Bỏ đúng một người khỏi nhóm. |
-| `REMOVE_ATTRIBUTE` không chỉ định giá trị | Có thể xóa **cả thuộc tính `member`**, vi phạm schema `groupOfNames`. |
-| `LdapTemplate.unbind(groupDn)` | Xóa **toàn entry nhóm**; chỉ làm khi nghiệp vụ cho phép và ACL phù hợp. |
+| `REMOVE_ATTRIBUTE` with a single `member` value | Removes exactly one user from the group. |
+| `REMOVE_ATTRIBUTE` without specifying a value | Can delete **the entire `member` attribute**, violating the `groupOfNames` schema. |
+| `LdapTemplate.unbind(groupDn)` | Deletes **the entire group entry**; perform only when allowed by business rules and ACLs. |
 
-**Lưu ý tên `bind`/`unbind`:** ở API `LdapTemplate`, chúng là thao tác **tạo/xóa entry**; đừng nhầm với Bind/Unbind ở mức giao thức dùng để đăng nhập và kết thúc kết nối LDAP.
+**Note on `bind`/`unbind` naming:** in the `LdapTemplate` API, these are **entry creation/deletion** operations; do not confuse them with protocol-level Bind/Unbind used to authenticate and close an LDAP connection.
 
-## 16. Bài tập mở rộng
+## 16. Extension Exercises
 
-**Bài 1 — Tạo nhóm thứ hai.** Tạo `qa-team` có thành viên đầu tiên là Minh. Kiểm tra mọi DN trong `member` đều đầy đủ và trỏ đúng entry dưới `ou=people`.
+**Exercise 1 — Create a second group.** Create `qa-team` with Minh as its initial member. Verify every DN in `member` is a full DN pointing to the right entry under `ou=people`.
 
-**Bài 2 — Xử lý HTTP 409.** Viết `@RestControllerAdvice` chuyển `LastMemberNotAllowed`, `NameAlreadyBoundException` và một số lỗi schema thành thông báo rõ ràng; bảo đảm không rò rỉ DN của tài khoản dịch vụ.
+**Exercise 2 — Handle HTTP 409.** Write a `@RestControllerAdvice` translating `LastMemberNotAllowed`, `NameAlreadyBoundException`, and schema errors into clear messages; ensure service account DNs are never leaked.
 
-**Bài 3 — Xử lý Remove đồng thời.** Tạo nhóm có hai thành viên; chạy hai request xóa đồng thời và ghi nhận request nào bị directory từ chối. Không chấp nhận kết quả nhóm `groupOfNames` rỗng sau khi hai request kết thúc.
+**Exercise 3 — Handle concurrent removals.** Create a group with two members; run two concurrent remove requests and record which request is rejected by the directory. Never accept an empty `groupOfNames` group after both requests finish.
 
-**Bài 4 — So sánh chiến lược cập nhật.** Viết một bản thử nghiệm dùng `REPLACE_ATTRIBUTE` để cập nhật toàn danh sách, một bản dùng `ADD_ATTRIBUTE`. Cho hai client cùng thêm hai người khác nhau và phân tích rủi ro mất cập nhật.
+**Exercise 4 — Compare update strategies.** Build one test version using `REPLACE_ATTRIBUTE` for the full list and another using `ADD_ATTRIBUTE`. Have two clients add two different users concurrently and analyze the lost-update risk.
 
-**Bài 5 — Tìm nhóm của một người.** Dùng `LdapQueryBuilder` xây filter chính xác `(member=<DN đầy đủ>)` theo DN được tạo từ uid, giới hạn base `ou=groups` và kiểm tra kết quả bằng service account được phép đọc.
+**Exercise 5 — Find a user's groups.** Use `LdapQueryBuilder` to construct an exact filter `(member=<full DN>)` from the DN built from `uid`, limit the base to `ou=groups`, and verify results using a read-authorized service account.
 
-**Bài 6 — Đổi DN và referential integrity.** Thử Rename user trong directory test rồi đọc lại `member`, đối chiếu với hành vi overlay/cấu hình thực của server. Đề xuất quy trình xử lý các nhóm trỏ đến DN không tồn tại.
+**Exercise 6 — DN rename and referential integrity.** Rename a user in the test directory, re-read `member`, and compare against your server's actual overlay/configuration behavior. Propose a workflow to handle groups pointing to nonexistent DNs.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. Vì sao tạo `groupOfNames` phải có `member` ngay từ lúc tạo?
-2. `groupOfNames` khác `groupOfUniqueNames` ở tên thuộc tính thành viên thế nào?
-3. Vì sao giá trị `member` phải là DN đầy đủ trong khi `LdapTemplate` có thể dùng DN tương đối?
-4. `ADD_ATTRIBUTE` và `REPLACE_ATTRIBUTE` khác nhau thế nào khi hai request thêm thành viên cùng lúc?
-5. Cần chỉ định gì cho `REMOVE_ATTRIBUTE` để chỉ bỏ một thành viên?
-6. Khi xóa người cuối cùng, schema của `groupOfNames` yêu cầu điều gì?
-7. Vì sao `memberOf` có thể không xuất hiện trên entry người dùng dù họ thuộc nhóm?
-8. Đọc danh sách hiện tại rồi mới Modify có ngăn được hoàn toàn race condition không?
-9. Vì sao PUT thêm thành viên phù hợp với thiết kế idempotent?
-10. Làm sao kiểm chứng cập nhật thành viên không làm thay đổi `cn`, `objectClass` và `description`?
-11. Nếu directory chặn Simple Bind không dùng TLS, ứng dụng phải thay đổi gì?
-12. Khi nào nên dùng repository, khi nào nên dùng `LdapTemplate.modifyAttributes(...)`?
+1. Why must `groupOfNames` have a `member` right when created?
+2. How does `groupOfNames` differ from `groupOfUniqueNames` in its member attribute name?
+3. Why must `member` values be full DNs even when `LdapTemplate` can use relative DNs?
+4. How do `ADD_ATTRIBUTE` and `REPLACE_ATTRIBUTE` differ when two requests add members concurrently?
+5. What must be specified in `REMOVE_ATTRIBUTE` to remove only a single member?
+6. When removing the last member, what does the `groupOfNames` schema enforce?
+7. Why might `memberOf` not appear on a user entry even when they belong to a group?
+8. Does reading the current list before calling Modify completely prevent race conditions?
+9. Why does PUT for adding a member fit an idempotent design?
+10. How can you verify that updating membership does not alter `cn`, `objectClass`, or `description`?
+11. If the directory blocks Simple Bind without TLS, what must the application change?
+12. When should you use a repository versus `LdapTemplate.modifyAttributes(...)`?
 
-**Ghi nhớ:** chọn `groupOfNames` khi muốn biểu diễn nhóm bằng tập DN `member`; tạo nhóm với `cn` và ít nhất một `member`; cập nhật bằng **`ADD_ATTRIBUTE` hoặc `REMOVE_ATTRIBUTE` cho một DN cụ thể**. Hãy dùng DN builder, giới hạn ACL/TLS, kiểm tra thành viên cuối và kiểm thử cạnh tranh, vì cập nhật chọn lọc giúp giảm nguy cơ ghi đè nhưng không tự tạo giao dịch nhiều bước có isolation.
+**Key takeaway:** choose `groupOfNames` when representing groups with a set of `member` DNs; create groups with `cn` and at least one `member`; update using **`ADD_ATTRIBUTE` or `REMOVE_ATTRIBUTE` for a specific DN**. Use a DN builder, enforce ACL/TLS boundaries, check for the last member, and test concurrency—because selective modification reduces overwrite risk without automatically providing isolated multi-step transactions.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `groupOfNames`, `groupOfUniqueNames`, `member` và `uniqueMember`.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search/Modify và các thao tác LDAP.
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN và escaping DN.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp/escaping filter.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `bind`, `lookup` và `modifyAttributes`.
-- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): tạo và sửa entry với LDAP.
-- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): base LDAP path và `ContextSource`.
-- [Spring LDAP — ODM](https://docs.spring.io/spring-ldap/reference/odm.html): ánh xạ entry nhóm và các giá trị DN.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và tích hợp Java object.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `groupOfNames`, `groupOfUniqueNames`, `member`, and `uniqueMember`.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Search/Modify and LDAP operations.
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DNs and DN escaping.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter syntax and escaping.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): `bind`, `lookup`, and `modifyAttributes`.
+- [Spring LDAP — Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): creating and modifying entries with LDAP.
+- [Spring LDAP — Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): base LDAP path and `ContextSource`.
+- [Spring LDAP — ODM](https://docs.spring.io/spring-ldap/reference/odm.html): mapping group entries and DN values.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and Java object integration.

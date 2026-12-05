@@ -1,46 +1,46 @@
-# Luân chuyển thông tin kết nối và khôi phục ứng dụng
+# Connection Credential Rotation and Application Recovery
 
-Khi một ứng dụng Java sử dụng **RabbitMQ qua Spring AMQP** chạy lâu dài, nó thường giữ những connection AMQP đang mở để publish và consume message. Thông tin đăng nhập hoặc chứng chỉ TLS của connection đó vẫn cần thay đổi định kỳ theo chính sách bảo mật, hoặc ngay lập tức khi có dấu hiệu bị lộ. Nếu chỉ đổi mật khẩu trên broker mà không cập nhật đúng cách phía ứng dụng, một lần reconnect có thể khiến tất cả publisher và listener ngừng hoạt động.
+When a long-running Java application using **RabbitMQ via Spring AMQP** stays active, it typically holds open AMQP connections for publishing and consuming messages. The login credentials or TLS certificates for those connections still need to be rotated periodically per security policy, or immediately upon suspected compromise. If you only change the password on the broker without properly updating the application side, a single reconnect can take down all publishers and listeners.
 
-**Credential rotation** là quy trình thay thế danh tính hoặc secret sử dụng để thiết lập kết nối. Quy trình này chỉ hoàn thành khi **kết nối mới thực sự sử dụng credential mới**, các chức năng publish/consume vẫn hoạt động, danh tính cũ được thu hồi an toàn và không có message nghiệp vụ bị mất hoặc xử lý trùng vì những lần ngắt kết nối.
+**Credential rotation** is the process of replacing an identity or secret used to establish connections. This process is only complete when **new connections genuinely use the new credential**, publish/consume functionality continues working, the old identity is safely revoked, and no business messages are lost or processed twice due to connection interruptions.
 
-Bài thuộc chương **Bảo mật** của module **SPRING_AMQP**. Ta sẽ liên hệ `RabbitTemplate`, `@RabbitListener`, `CachingConnectionFactory`, exchange, queue, binding, publisher confirms, consumer acknowledgments, retry, dead-letter, giao dịch và monitoring để xây dựng quy trình luân chuyển thông tin kết nối có thể vận hành và kiểm chứng.
+This lesson belongs to the **Security** chapter of the **SPRING_AMQP** module. We will connect `RabbitTemplate`, `@RabbitListener`, `CachingConnectionFactory`, exchanges, queues, bindings, publisher confirms, consumer acknowledgments, retries, dead-lettering, transactions, and monitoring to build an operational, verifiable credential rotation procedure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện credential cần rotate: username/password RabbitMQ, token xác thực, chứng chỉ TLS/mTLS, truststore.
-2. Giải thích tại sao cập nhật secret trong Secret Manager hoặc Kubernetes **không tự động** đổi authentication của connection đang mở.
-3. Thiết kế quy trình thay danh tính **blue/green** theo từng replica, có kiểm tra quyền và kế hoạch rollback.
-4. Cấu hình Spring Boot nạp credential từ môi trường thay vì hard-code, đồng thời kiểm tra khả năng nạp lại connection.
-5. Phân biệt lỗi authentication, authorization, TLS, connection, topology và message routing.
-6. Xác định cửa sổ **publish chưa có confirm**, **DB commit nhưng ACK chưa tới broker** và các biện pháp outbox/idempotency.
-7. Lên kế hoạch rolling deployment, drain, theo dõi backlog và đo phục hồi ứng dụng.
-8. Kiểm thử những tình huống rotation lỗi trước khi thực hiện trên môi trường production.
+1. Identify credentials requiring rotation: RabbitMQ username/password, auth tokens, TLS/mTLS certificates, truststores.
+2. Explain why updating a secret in Secret Manager or Kubernetes **does not automatically** change the authentication of already-open connections.
+3. Design a **blue/green** identity replacement workflow across replicas with permission verification and a rollback plan.
+4. Configure Spring Boot to load credentials from the environment instead of hardcoding them, while verifying connection reload behavior.
+5. Distinguish authentication, authorization, TLS, connection, topology, and message routing errors.
+6. Identify the **published-before-confirm** and **DB-committed-before-ACK** windows along with outbox/idempotency safeguards.
+7. Plan rolling deployments, draining, backlog monitoring, and application recovery measurement.
+8. Test failed rotation scenarios before executing in production.
 
-## 2. Những loại bí mật khác nhau có vòng đời khác nhau
+## 2. Different Secret Types Have Different Lifecycles
 
-| Loại bí mật | Ví dụ | Điều cần thay đổi | Rủi ro chính |
+| Secret type | Example | What needs to change | Main risk |
 | --- | --- | --- | --- |
-| Password của user RabbitMQ | `orders_worker_blue` với password phiên bản A | Danh tính hoặc password được broker chấp nhận, cấu hình client | Pod cũ không reconnect được |
-| Access token OAuth 2.0 | Token có thời hạn | Gia hạn token và cập nhật cơ chế auth theo khả năng broker/client | Hết hạn trước khi refresh |
-| Server certificate TLS | Chứng chỉ cho `rabbitmq.internal` | Cert trên broker, trust chain phía client | Kết nối mới fail TLS handshake |
-| Client certificate mTLS | Keystore có private key của ứng dụng | Cert và khóa ứng dụng, trust phía broker | Mất quyền xác thực, lộ private key |
-| Truststore/CA | CA-old, CA-new | Tập CA đáng tin cậy trong SSL context | Client không tin chứng chỉ broker mới |
-| Quyền đọc secret | Service account, IAM policy | Phân quyền runtime truy cập secret phiên bản mới | Ứng dụng khởi động nhưng không lấy được secret |
+| RabbitMQ user password | `orders_worker_blue` with password version A | Identity or password accepted by broker, client config | Old pods cannot reconnect |
+| OAuth 2.0 access token | Time-limited token | Refresh token and update auth mechanism per broker/client capability | Expires before refresh |
+| TLS server certificate | Certificate for `rabbitmq.internal` | Cert on broker, trust chain on client | New connections fail TLS handshake |
+| mTLS client certificate | Keystore with app private key | App cert and key, trust on broker | Auth failure, private key exposure |
+| Truststore/CA | CA-old, CA-new | Set of trusted CAs in SSL context | Client rejects new broker cert |
+| Secret read permissions | Service account, IAM policy | Runtime permission to access new secret version | App starts but cannot fetch secret |
 
-**Không coi các loại bí mật này là một thao tác giống nhau.** Password tĩnh thường được kiểm tra khi mở connection mới. Token có expiry và có thể có cơ chế refresh chuyên biệt. Chứng chỉ TLS liên quan SSL context và vòng đời TLS connection. Cách nạp lại phải phù hợp từng loại và phiên bản library.
+**Do not treat all of these secret types as the same operation.** Static passwords are usually checked when opening a new connection. Tokens have expiration times and may have specialized refresh flows. TLS certificates involve SSL contexts and TLS connection lifecycles. Reload strategies must fit each secret type and library version.
 
-### 2.1. Bảo mật ngay ở nguồn cấu hình
+### 2.1. Securing Configuration at the Source
 
-Không commit username/password thực, access token, private key hoặc keystore có khóa riêng vào Git. Secret nên được lưu trong cơ chế quản lý bí mật của tổ chức, trao cho workload bằng quyền tối thiểu và truy cập qua kết nối có bảo vệ.
+Never commit real usernames/passwords, access tokens, private keys, or keystores containing private keys to Git. Store secrets in your organization's secret management system, grant them to workloads under least privilege, and access them over secured channels.
 
-Không in secret vào log, stack trace tùy biến, metric labels, dashboard hay command history. Khi cần đối soát rollout, chỉ ghi **mã phiên bản secret không nhạy cảm** (chẳng hạn `green-2026-11`), không ghi giá trị thực.
+Never print secrets into logs, custom stack traces, metric labels, dashboards, or command history. When tracking a rollout, log only **non-sensitive secret version identifiers** (such as `green-2026-11`), never actual values.
 
-## 3. Credential được dùng lúc nào trong Spring AMQP?
+## 3. When Are Credentials Used in Spring AMQP?
 
-Trong tích hợp RabbitMQ AMQP 0-9-1 truyền thống, client xác thực khi thiết lập **AMQP connection**. Sau đó các channel, publisher và consumer có thể sử dụng connection đó trong thời gian dài.
+In traditional RabbitMQ AMQP 0-9-1 integrations, the client authenticates when establishing the **AMQP connection**. Channels, publishers, and consumers can then reuse that connection for a long time.
 
 ~~~mermaid
 sequenceDiagram
@@ -48,119 +48,119 @@ sequenceDiagram
     participant APP as Spring AMQP
     participant RMQ as RabbitMQ
 
-    APP->>SM: Lấy username/password blue
-    SM-->>APP: Secret blue
+    APP->>SM: Fetch blue username/password
+    SM-->>APP: Blue secret
     APP->>RMQ: TLS + AMQP authentication
     RMQ-->>APP: Connection established
-    Note over APP,RMQ: Publisher và listener hoạt động
-    SM->>SM: Xuất bản secret green
-    Note over APP: Connection cũ chưa tự thành green
-    APP->>APP: Rolling restart / refresh đã kiểm chứng
-    APP->>SM: Lấy secret green
-    APP->>RMQ: Mở connection mới với green
-    RMQ-->>APP: Connection mới được chấp nhận
+    Note over APP,RMQ: Publishers and listeners active
+    SM->>SM: Publish green secret
+    Note over APP: Old connection does not turn green automatically
+    APP->>APP: Verified rolling restart / refresh
+    APP->>SM: Fetch green secret
+    APP->>RMQ: Open new connection with green
+    RMQ-->>APP: New connection accepted
 ~~~
 
-Đặt `RABBITMQ_PASSWORD` mới trong secret store **không bảo đảm** một process đang chạy đọc lại biến môi trường. Những connection đã được xác thực trước đó cũng không tự đổi danh tính chỉ nhờ file secret thay đổi.
+Placing a new `RABBITMQ_PASSWORD` in the secret store **does not guarantee** a running process re-reads its environment variables. Previously authenticated connections also do not switch identities simply because a secret file changed.
 
-Tùy broker và backend xác thực, một connection cũ **có thể tiếp tục hoạt động** sau khi mật khẩu cũ bị thay; nhưng khi buộc mở connection mới, credential cũ có thể bị từ chối. Không nên lấy việc message vẫn chảy trên connection cũ làm bằng chứng đợt rotation đã thành công.
+Depending on the broker and auth backend, an old connection **may keep working** after the old password is changed; however, once forced to open a new connection, old credentials may be rejected. Never treat traffic still flowing on old connections as proof that rotation succeeded.
 
-### 3.1. Các mức khôi phục cần quan sát
+### 3.1. Recovery Levels to Observe
 
-| Mức | Thành công nghĩa là gì? |
+| Level | What success means |
 | --- | --- |
-| Secret | Workload đã đọc đúng phiên bản credential mới |
-| TCP/TLS | Socket được mở và xác minh certificate/hostname hợp lệ |
-| AMQP authentication | User/token/cert có thể xác thực vào đúng virtual host |
-| Channel | Spring AMQP có thể mở channel publish/consume |
-| Topology | Exchange, queue và binding cần thiết tồn tại, đúng quyền |
-| Publisher | Message được route, kết quả confirm/return được kiểm soát |
-| Consumer | `@RabbitListener` đăng ký lại và nhận delivery |
-| Business | Message được xử lý, giao dịch dữ liệu đã commit |
+| Secret | Workload loaded the exact new credential version |
+| TCP/TLS | Socket opened and certificate/hostname verified validly |
+| AMQP authentication | User/token/cert authenticated into the right virtual host |
+| Channel | Spring AMQP can open publish/consume channels |
+| Topology | Required exchanges, queues, and bindings exist with right permissions |
+| Publisher | Messages route properly; confirm/return outcomes are handled |
+| Consumer | `@RabbitListener` re-registered and receiving deliveries |
+| Business | Messages processed and data transactions committed |
 
-**Socket mở thành công chưa phải là phục hồi nghiệp vụ.** Phải đo cả publish thành công và consumer commit sau rotation.
+**An open socket is not business recovery.** You must verify both successful publishes and consumer commits after rotation.
 
-## 4. Cửa sổ nguy hiểm nếu đổi một mật khẩu trên cùng user
+## 4. The Hazard Window When Changing One Password on the Same User
 
-Giả sử ba instance cùng đăng nhập bằng `orders_worker`:
+Suppose three instances all log in as `orders_worker`:
 
-1. RabbitMQ đổi password của `orders_worker` sang phiên bản mới.
-2. Instance A và B vẫn có connection cũ, nên có thể tiếp tục publish và consume.
-3. Instance C bị restart hoặc đứt mạng.
-4. C vẫn giữ password cũ trong environment, không mở lại AMQP connection được.
-5. Khi A/B lần lượt reconnect, các instance khác cũng có thể thất bại.
-6. Backlog tăng dù ngay sau khi đổi password hệ thống trông vẫn bình thường.
+1. RabbitMQ changes the password of `orders_worker` to a new version.
+2. Instances A and B still hold old connections, so they continue publishing and consuming.
+3. Instance C restarts or drops network connectivity.
+4. C still holds the old password in its environment and cannot reopen its AMQP connection.
+5. As A and B eventually reconnect, the remaining instances fail as well.
+6. Backlog grows even though immediately after the password change the system looked normal.
 
-Điểm nguy hiểm là **trạng thái xác thực cũ bị che bởi các connection sống lâu**. Lỗi có thể bùng phát trong một đợt failover khác, không đúng thời điểm cập nhật secret.
+The danger is that **stale authentication state is masked by long-lived connections**. Failures can erupt later during an unrelated failover rather than at secret-update time.
 
-**Không coi đổi password trước rồi “restart sau” là trình tự mặc định an toàn.** Với cùng user chỉ có một credential hợp lệ tại một thời điểm theo cấu hình cụ thể, cần cơ chế overlap/rollback riêng hoặc chấp nhận thời gian gián đoạn có kiểm soát.
+**Do not treat "change password first, restart later" as a safe default sequence.** When a single user allows only one valid credential at a time under a given configuration, you need an overlap/rollback mechanism or must accept a controlled outage window.
 
-## 5. Phương án khuyến nghị: hai danh tính chồng lấp
+## 5. Recommended Approach: Two Overlapping Identities
 
-Nếu broker và chính sách bảo mật cho phép, hãy cấp hai danh tính cho cùng workload:
+If the broker and security policy allow, provision two identities for the same workload:
 
-- **Blue:** `orders_worker_blue` đang phục vụ hệ thống.
-- **Green:** `orders_worker_green` mới, có quyền tương đương ở phạm vi tối thiểu.
-- Giữ blue còn hiệu lực trong khi các replica chuyển dần sang green.
-- Thu hồi blue sau khi mọi client đã xác minh không còn phụ thuộc.
+- **Blue:** `orders_worker_blue`, currently serving traffic.
+- **Green:** new `orders_worker_green`, with equivalent least-privilege permissions.
+- Keep blue valid while replicas transition gradually to green.
+- Revoke blue after verifying no clients still depend on it.
 
 ~~~mermaid
 flowchart TD
-    A["Blue đang chạy"] --> B["Tạo green + quyền đúng vhost"]
+    A["Blue running"] --> B["Create green + exact vhost permissions"]
     B --> C["Smoke test green"]
-    C --> D["Rollout canary"]
+    C --> D["Canary rollout"]
     D --> E{"Login, publish, consume, commit OK?"}
-    E -->|"Không"| R["Dừng rollout, rollback blue"]
-    E -->|"Có"| F["Rolling update các replica còn lại"]
-    F --> G["Kiểm tra không còn client cần blue"]
-    G --> H["Thu hồi blue"]
-    H --> I["Hậu kiểm backlog, DLQ, outbox"]
+    E -->|"No"| R["Halt rollout, rollback to blue"]
+    E -->|"Yes"| F["Rolling update remaining replicas"]
+    F --> G["Verify no clients still need blue"]
+    G --> H["Revoke blue"]
+    H --> I["Post-check backlog, DLQ, outbox"]
 ~~~
 
-Chiến lược này làm giảm rủi ro mất toàn bộ khả năng reconnect, vì blue còn tồn tại trong lúc green được thử nghiệm. Nhưng có một khoảng thời gian **hai user cùng được cấp quyền**; phải đặt lịch thu hồi và audit, không để danh tính cũ tồn tại vô hạn.
+This strategy lowers the risk of losing all reconnect capability because blue remains available while green is validated. However, during a window **two users hold permissions simultaneously**; schedule revocation and auditing rather than leaving the old identity alive indefinitely.
 
-### 5.1. Runbook blue/green
+### 5.1. Blue/Green Runbook
 
-| Giai đoạn | Hành động | Tiêu chí chuyển tiếp |
+| Phase | Action | Promotion criterion |
 | --- | --- | --- |
-| Kiểm kê | Liệt kê pod, worker, scheduled jobs, bridge, vhost, broker, secret versions | Không bỏ sót tác nhân dùng credential cũ |
-| Tạo green | Cấp user/credential mới, gán đúng permissions | Green login đúng broker/vhost |
-| Kiểm thử độc lập | Publish và consume một message thử có ID riêng | Route, ACK và business commit thành công |
-| Canary | Một replica sử dụng green | Không có auth/TLS/permission lỗi |
-| Rollout | Thay từng nhóm nhỏ, không dừng mọi consumer cùng lúc | Connection mới thực sự dùng green |
-| Xác minh | Kiểm tra backlog, confirms/returns, DLQ, logs | Tất cả workload đã chuyển |
-| Thu hồi blue | Vô hiệu hóa danh tính/secret cũ theo chính sách | Blue không mở được connection mới |
-| Hậu kiểm | Đối soát dữ liệu và hệ thống giám sát | Không có message thất lạc hoặc backlog chưa xử lý |
+| Inventory | List pods, workers, scheduled jobs, bridges, vhosts, brokers, secret versions | No actor using old credentials is missed |
+| Create green | Provision new user/credential, assign exact permissions | Green logs into right broker/vhost |
+| Isolated test | Publish and consume a test message with a unique ID | Routing, ACK, and business commit succeed |
+| Canary | One replica uses green | Zero auth/TLS/permission errors |
+| Rollout | Replace in small batches; never stop all consumers at once | New connections genuinely use green |
+| Verification | Inspect backlog, confirms/returns, DLQ, logs | All workloads migrated |
+| Revoke blue | Disable old identity/secret per policy | Blue cannot open new connections |
+| Post-check | Reconcile data and monitoring dashboards | Zero lost messages or unprocessed backlog |
 
-Nếu credential cũ đã bị lộ nghiêm trọng, ưu tiên **thu hồi khẩn cấp** theo chính sách an ninh. Khi đó có thể phải chấp nhận gián đoạn có kiểm soát; không nên kéo dài khoảng chồng lấp chỉ để cố đạt zero downtime.
+If the old credential suffered a severe compromise, prioritize **emergency revocation** per security policy. In that case, accept a controlled outage instead of extending an overlap window solely to chase zero downtime.
 
-## 6. Quyền RabbitMQ: đăng nhập được chưa phải dùng được
+## 6. RabbitMQ Permissions: Logging In Does Not Mean Full Usability
 
-RabbitMQ thường phân quyền theo **virtual host** và thao tác `configure`, `write`, `read` đối với tài nguyên. Một principal có thể xác thực thành công nhưng không có quyền làm việc trên queue hoặc exchange.
+RabbitMQ typically enforces permissions per **virtual host** and `configure`, `write`, `read` resource operations. A principal can authenticate successfully yet lack permission to touch a queue or exchange.
 
-| Tác vụ | Thao tác broker | Quyền cần kiểm chứng |
+| Task | Broker operation | Permission to verify |
 | --- | --- | --- |
-| `RabbitTemplate` publish | Ghi vào exchange | `write` trên exchange |
-| `@RabbitListener` nhận | Đọc và ACK delivery từ queue | `read` trên queue |
-| `RabbitAdmin` declare topology | Tạo/kiểm tra exchange, queue, binding | `configure` và những quyền liên quan theo thao tác |
-| DLQ replayer | Consume DLQ, publish lại vào exchange | `read` DLQ, `write` exchange đích |
-| Giám sát broker | Truy cập management/metrics | Quyền quan sát riêng |
+| `RabbitTemplate` publish | Write to exchange | `write` on exchange |
+| `@RabbitListener` receive | Read and ACK deliveries from queue | `read` on queue |
+| `RabbitAdmin` declare topology | Create/inspect exchange, queue, binding | `configure` and related permissions per operation |
+| DLQ replayer | Consume DLQ, republish to exchange | `read` on DLQ, `write` on target exchange |
+| Broker monitoring | Access management/metrics | Separate observability permissions |
 
-Tài khoản green nên có **quyền tối thiểu cần thiết**, không phải quyền quản trị toàn hệ thống. Nếu topology đã được provision bởi hạ tầng, ứng dụng có thể không cần quyền declare; lúc đó phải tránh để `RabbitAdmin` tự khai báo ngoài dự kiến.
+The green account should have **least-privilege permissions**, not system-wide admin rights. If topology is already provisioned by infrastructure, the app should not need declare permissions; prevent `RabbitAdmin` from attempting unexpected declarations.
 
-Trong smoke test cần kiểm tra:
+In smoke tests, verify:
 
-- Có vào được **đúng virtual host** không?
-- Có publish được **đúng exchange** không?
-- Message có vào đúng queue qua **binding** không?
-- Listener có consume/ACK thành công không?
-- Ứng dụng có tự declare topology không, nếu có thì quyền green đã đủ chưa?
+- Can it access the **right virtual host**?
+- Can it publish to the **right exchange**?
+- Do messages enter the right queue via **bindings**?
+- Does the listener consume and ACK successfully?
+- Does the app auto-declare topology, and if so, does green have sufficient permissions?
 
-Phân biệt **authentication failed** (không xác thực được) với **authorization failed** (đã xác thực nhưng thiếu quyền). Hai loại này cần hành động khắc phục khác nhau.
+Distinguish **authentication failed** (unable to verify identity) from **authorization failed** (authenticated, but missing permissions). These two failures require different remediation.
 
-## 7. Cấu hình Spring Boot bằng secret bên ngoài
+## 7. Configuring Spring Boot with External Secrets
 
-Ví dụ Spring Boot 3.x với `spring-boot-starter-amqp`:
+Spring Boot 3.x example with `spring-boot-starter-amqp`:
 
 ~~~yaml
 spring:
@@ -188,33 +188,33 @@ spring:
         prefetch: 20
 ~~~
 
-Giá trị `RABBITMQ_USERNAME`/`RABBITMQ_PASSWORD` phải được inject an toàn bởi môi trường chạy. Đoạn cấu hình **không** cho phép tự hot-reload mật khẩu khi Secret Manager thay đổi. Nếu process đọc environment lúc khởi động, thay secret bên ngoài thường phải đi kèm **rolling redeploy/restart** để tạo process và connection mới.
+`RABBITMQ_USERNAME`/`RABBITMQ_PASSWORD` must be securely injected by the runtime environment. This config **does not** automatically hot-reload passwords when Secret Manager updates. If a process reads environment variables at startup, changing external secrets normally requires a **rolling redeploy/restart** to spin up new processes and connections.
 
-### 7.1. Từng nguồn secret có hành vi khác nhau
+### 7.1. Different Secret Sources Behave Differently
 
-| Nguồn | Khi secret được cập nhật | Cách nạp mới |
+| Source | When the secret is updated | How to load the new one |
 | --- | --- | --- |
-| Environment variables | Environment của process đang chạy không tự đổi | Restart/redeploy process |
-| Kubernetes Secret mount dạng volume | File có thể được cập nhật theo cơ chế/khoảng trễ của Kubernetes | App cần đọc lại file và mở connection phù hợp |
-| Kubernetes Secret mount bằng `subPath` | Không có cơ chế cập nhật tự động tương đương mount thông thường | Thiết kế rollout/restart |
-| Secret Manager SDK | SDK có thể trả về secret version mới | Phải cập nhật connection authentication, không chỉ SDK cache |
-| Keystore/truststore TLS | File mới có thể đã xuất hiện | SSL context/connection mới cần nạp file |
+| Environment variables | Running process environment does not auto-update | Restart/redeploy process |
+| Kubernetes Secret mounted as volume | Files update with Kubernetes sync mechanism/delay | App must re-read file and open appropriate connection |
+| Kubernetes Secret mounted via `subPath` | Lacks automatic update behavior of normal volume mounts | Plan rollout/restart |
+| Secret Manager SDK | SDK may return new secret version | Must update connection authentication, not just SDK cache |
+| TLS keystore/truststore | New files may appear on disk | New SSL context/connection must load the files |
 
-**Không giả định** thay một file trên disk sẽ thay credential đang dùng trong JVM. Về nguyên tắc cần cả **đọc secret mới** và **chuyển sang connection mới hoặc cơ chế refresh được hỗ trợ**.
+**Never assume** overwriting a file on disk changes credentials currently active inside the JVM. In principle, you need both **reading the new secret** and **switching to a new connection or a supported refresh mechanism**.
 
-### 7.2. Restart so với refresh tại runtime
+### 7.2. Restart vs. Runtime Refresh
 
-Có hai mô hình:
+There are two models:
 
-**Rolling restart:** từng instance dừng/drain, process mới đọc secret green và tạo connection mới. Đây là đường tương đối dễ kiểm tra khi dùng password tĩnh.
+**Rolling restart:** each instance stops/drains, and the new process reads the green secret and opens a new connection. This is relatively straightforward to test with static passwords.
 
-**Dynamic credential refresh:** một credential provider/token manager lấy secret mới rồi dùng cơ chế refresh/re-authentication hoặc mở lại connection theo API thư viện. Cách này phải được xác minh với **RabbitMQ, RabbitMQ Java client và Spring AMQP version cụ thể**; không tự giả định mọi loại credential đều có thể thay trên connection đang sống.
+**Dynamic credential refresh:** a credentials provider/token manager fetches the new secret and triggers refresh/re-authentication or reopens connections using library APIs. This must be verified against your **exact RabbitMQ, RabbitMQ Java client, and Spring AMQP versions**; never assume every credential type can swap on a live connection.
 
-Đừng tùy tiện sửa password trên bean `CachingConnectionFactory` rồi cho rằng mọi channel, listener và publisher confirms sẽ chuyển nguyên tử sang identity mới. Nếu muốn hot reload, cần thiết kế và kiểm thử lifecycle đầy đủ.
+Do not arbitrarily mutate the password on a `CachingConnectionFactory` bean assuming all channels, listeners, and publisher confirms atomically transition to the new identity. If you want hot reloading, design and test the entire lifecycle thoroughly.
 
-## 8. Cấu hình topology và kiểm chứng đường gửi/nhận
+## 8. Topology Configuration and Verifying the Send/Receive Path
 
-Để smoke test sau rotation, xây một đường đi cụ thể từ exchange tới listener. Ví dụ:
+To smoke-test after rotation, build an explicit path from exchange to listener. For example:
 
 ~~~java
 package com.example.rabbit.security;
@@ -275,13 +275,13 @@ public class OrdersTopology {
 }
 ~~~
 
-Các bean trên có thể được `RabbitAdmin` khai báo nếu được cấu hình. Trong rotation, green cần quyền phù hợp để sử dụng hoặc khai báo tài nguyên. Một lỗi `PRECONDITION_FAILED` do queue argument không tương đương **không phải lỗi password**, và không thể chữa bằng việc retry authentication.
+These beans can be declared by `RabbitAdmin` if configured. During rotation, green needs appropriate permissions to use or declare resources. A `PRECONDITION_FAILED` error from inequivalent queue arguments **is not a password error** and cannot be cured by retrying authentication.
 
-Nếu đã có topology production, không redeclare queue với arguments khác chỉ để thử secret. Dùng một queue thử biệt lập hoặc kiểm tra bằng thao tác không làm thay đổi tài nguyên đang chạy.
+If production topology already exists, never redeclare queues with different arguments just to test secrets. Use an isolated test queue or verify with operations that do not alter live resources.
 
-## 9. Producer: publisher confirms không tự cứu message khi reconnect
+## 9. Producer: Publisher Confirms Do Not Automatically Rescue Messages on Reconnect
 
-Ví dụ event:
+Example event:
 
 ~~~java
 package com.example.rabbit.security;
@@ -293,16 +293,16 @@ public record OrderChanged(
 ) {}
 ~~~
 
-Khi `RabbitTemplate` gửi event rồi connection bị đóng ngay trong đợt rotation, có thể xảy ra:
+When `RabbitTemplate` sends an event and the connection closes immediately during rotation, several outcomes are possible:
 
-- Broker **chưa nhận** message.
-- Broker **đã nhận** nhưng publisher chưa thấy confirm.
-- Broker đã nhận nhưng **không route được** tới queue vì binding/permission.
-- Client bị timeout và không thể biết chắc trạng thái cuối cùng.
+- The broker **never received** the message.
+- The broker **received** it, but the publisher never saw the confirm.
+- The broker received it, yet **could not route** it to any queue due to bindings/permissions.
+- The client timed out and cannot know the final outcome with certainty.
 
-Vì vậy `convertAndSend()` trả về không exception **không đủ** để khẳng định event đã được consumer xử lý.
+Therefore, `convertAndSend()` returning without an exception is **insufficient** to conclude that a consumer processed the event.
 
-### 9.1. Ví dụ xác nhận publish
+### 9.1. Publish Confirmation Example
 
 ~~~java
 package com.example.rabbit.security;
@@ -347,35 +347,35 @@ public class ConfirmedOrderPublisher {
 
         if (cd.getReturned() != null) {
             throw new IllegalStateException(
-                    "Message không route được vào queue");
+                    "Message could not be routed to any queue");
         }
     }
 }
 ~~~
 
-Đoạn mã minh họa kiểm tra publish, chưa phải toàn bộ outbox relay. Để chuyển DTO thành JSON cần cấu hình message converter phù hợp. Đồng thời cần bật correlated confirms, publisher returns và mandatory như ví dụ YAML.
+This snippet demonstrates publish checking, not a full outbox relay. To serialize the DTO to JSON, configure an appropriate message converter. Also enable correlated confirms, publisher returns, and `mandatory` as shown in the YAML example.
 
-**Timeout của `getFuture().get(...)` tạo ra kết quả chưa chắc chắn.** Đừng phát lại bằng một `eventId` mới. Một outbox giữ event ID/payload bền vững giúp relay thử lại an toàn.
+**A `getFuture().get(...)` timeout leaves an uncertain outcome.** Never republish with a brand-new `eventId`. An outbox persisting durable event IDs and payloads lets a relay retry safely.
 
-### 9.2. Outbox bảo vệ cửa sổ trước publish
+### 9.2. Outbox Protects the Pre-Publish Window
 
-Nếu cập nhật Order DB và publish RabbitMQ là hai thao tác riêng:
+If updating the Order DB and publishing to RabbitMQ are two separate steps:
 
 ~~~text
 COMMIT orders.status = PAID
          |
-         | process bị restart vì rotation
+         | process restarts due to rotation
          v
-RabbitTemplate.publish chưa xảy ra
+RabbitTemplate.publish never happens
 ~~~
 
-Event có thể **mất hoàn toàn**. Phương án thường dùng là ghi bảng `outbox_events` trong **cùng database transaction** với thay đổi nghiệp vụ; relay đọc outbox, publish bằng `eventId` ổn định và chỉ đánh dấu đã publish sau khi quan sát xác nhận phù hợp.
+The event can be **lost completely**. The common solution is inserting into an `outbox_events` table inside the **same database transaction** as the business update; a relay reads the outbox, publishes with a stable `eventId`, and marks it published only after observing an appropriate confirmation.
 
-Nếu relay bị restart sau broker confirm nhưng trước lúc mark outbox, nó có thể publish lại. Do đó outbox hướng đến **at-least-once publish**, cần consumer chống trùng.
+If the relay restarts after broker confirm but before marking the outbox, it may republish. Thus an outbox targets **at-least-once publish** and requires consumer deduplication.
 
-## 10. Consumer: sau DB commit nhưng trước ACK
+## 10. Consumer: After DB Commit but Before ACK
 
-Listener `AcknowledgeMode.AUTO` của Spring AMQP thường ACK khi listener xử lý thành công theo cơ chế container. Nó **không giống** `autoAck=true` vô điều kiện của RabbitMQ Java client.
+Spring AMQP's `AcknowledgeMode.AUTO` listener normally ACKs when the listener succeeds per container semantics. It is **not the same** as unconditional `autoAck=true` in the RabbitMQ Java client.
 
 ~~~java
 package com.example.rabbit.security;
@@ -395,14 +395,14 @@ public class OrdersListener {
     @RabbitListener(queues = OrdersTopology.QUEUE)
     public void on(OrderChanged event) {
         service.applyOnce(event);
-        // Đợi DB transaction commit rồi listener mới return.
+        // Wait for DB transaction commit before listener returns.
     }
 }
 ~~~
 
-`IdempotentOrdersService` là service cần triển khai. Nếu app bị dừng vì rolling deployment **sau DB commit nhưng trước khi broker nhận ACK**, message có thể được redeliver sau reconnect. Consumer phải bảo vệ side effect bằng khóa ổn định.
+`IdempotentOrdersService` is the service you implement. If the app stops due to a rolling deployment **after DB commit but before the broker receives the ACK**, the message can be redelivered after reconnect. The consumer must protect side effects with a stable key.
 
-Ví dụ bảng inbox:
+Example inbox table:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -413,271 +413,271 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Cách xử lý phù hợp là **insert marker và cập nhật nghiệp vụ trong cùng DB transaction**, có unique constraint để hai consumer đồng thời không thể thực thi effect hai lần. Nếu marker đã tồn tại, return thành công mà không áp dụng lại side effect; container có thể ACK delivery trùng.
+The right approach is **inserting the marker and applying the business update in the same DB transaction**, backed by a unique constraint so two concurrent consumers cannot execute the effect twice. If the marker already exists, return normally without reapplying side effects; the container can ACK the duplicate delivery.
 
-Không dùng RabbitMQ delivery tag làm event ID. Tag thay đổi theo channel và không phù hợp làm khóa dedup xuyên reconnect/republish.
+Never use the RabbitMQ delivery tag as an event ID. Tags change per channel and are invalid as deduplication keys across reconnects or republishes.
 
-## 11. Ma trận những cửa sổ lỗi do credential rotation
+## 11. Matrix of Failure Windows During Credential Rotation
 
-| Cửa sổ | Hậu quả có thể xảy ra | Cách giảm rủi ro |
+| Window | Possible consequence | Risk mitigation |
 | --- | --- | --- |
-| W1 — DB nguồn commit, publish chưa thực hiện | Event chưa từng vào broker | Transactional outbox |
-| W2 — Publish đã gửi, confirm chưa nhận | Unknown outcome; retry có thể trùng | Cùng eventId, confirms/returns, outbox |
-| W3 — Green login thành công nhưng quyền write thiếu | Publish thất bại dù connection mở | Kiểm tra authorization trên exchange |
-| W4 — Green có quyền consume nhưng không đủ quyền declare | Listener không start/recover được | Smoke test `RabbitAdmin` và queue permissions |
-| W5 — Listener đang xử lý thì pod dừng | DB có thể rollback, delivery redeliver | ACK sau commit, transaction hợp lệ |
-| W6 — DB đã commit nhưng ACK chưa tới broker | Duplicate delivery | Inbox/idempotency |
-| W7 — Secret store đã cập nhật, app vẫn dùng blue | Reconnect sau revoke thất bại | Rolling restart và kiểm chứng connection mới |
-| W8 — TLS trust chưa cập nhật trước server cert | Handshake thất bại | Chồng lấp CA trust trước khi đổi cert |
-| W9 — Đồng loạt restart mọi consumer | Backlog và recovery storm | Rolling rollout và capacity headroom |
-| W10 — Retry liên tục khi auth sai | Kết nối không bao giờ thành công; log quá tải | Phân loại lỗi và rollback/correct secret |
+| W1 — Source DB commits, publish never executes | Event never reaches broker | Transactional outbox |
+| W2 — Publish sent, confirm never received | Unknown outcome; retry may duplicate | Same eventId, confirms/returns, outbox |
+| W3 — Green logs in but lacks write permission | Publish fails despite open connection | Verify authorization on exchange |
+| W4 — Green can consume but lacks declare permission | Listener fails to start/recover | Smoke-test `RabbitAdmin` and queue permissions |
+| W5 — Listener stops mid-processing | DB may roll back, delivery redelivers | ACK after commit, proper transactions |
+| W6 — DB commits but ACK never reaches broker | Duplicate delivery | Inbox/idempotency |
+| W7 — Secret store updated, app still uses blue | Reconnect fails after revocation | Rolling restart and verify new connections |
+| W8 — TLS trust not updated before server cert | Handshake fails | Overlap CA trust before swapping certs |
+| W9 — All consumers restart simultaneously | Backlog spike and recovery storm | Rolling rollout and capacity headroom |
+| W10 — Endless retries on bad auth | Connection never succeeds; log flood | Classify errors and rollback/fix secret |
 
-**Authentication retry khác business retry.** Nếu credential sai, việc retry cùng mật khẩu vĩnh viễn không giải quyết vấn đề. Nếu message nghiệp vụ lỗi do DB tạm thời, có thể dùng retry có giới hạn và dead-letter theo chính sách. Không đánh đồng hai cơ chế trong một vòng lặp.
+**Authentication retries differ from business retries.** If credentials are wrong, retrying the same password forever fixes nothing. If business handling fails due to a transient DB error, use bounded retries and dead-lettering per policy. Never conflate both mechanisms in one retry loop.
 
-## 12. Triển khai rolling update và drain
+## 12. Rolling Updates and Draining
 
-Một đợt rotate credential trên nhiều replica nên hạn chế số consumer bị dừng cùng lúc:
+Credential rotation across multiple replicas should limit how many consumers stop at once:
 
-1. Tạo green và smoke test từ đúng môi trường network.
-2. Cập nhật secret nguồn và trigger deployment của canary.
-3. Xác minh canary đã **mở connection mới** bằng green.
-4. Theo dõi publisher confirm, listener, queue depth và lỗi authorization.
-5. Rollout các replica còn lại theo từng nhóm.
-6. Đợi các công việc đang chạy đạt trạng thái bền vững hoặc chấp nhận redelivery an toàn.
-7. Đối chiếu số instance/connection còn dùng blue.
-8. Thu hồi blue và theo dõi hậu kiểm.
+1. Create green and smoke-test from the target network environment.
+2. Update the secret source and trigger deployment of the canary.
+3. Verify the canary **opened a new connection** with green.
+4. Monitor publisher confirms, listeners, queue depth, and authorization errors.
+5. Roll out remaining replicas in batches.
+6. Wait for in-flight tasks to reach a durable state or tolerate safe redelivery.
+7. Check how many instances/connections still use blue.
+8. Revoke blue and monitor post-rotation health.
 
-### 12.1. Trên Kubernetes
+### 12.1. On Kubernetes
 
-Các thành phần cần cân nhắc:
+Considerations include:
 
-- `Deployment` rolling strategy với `maxUnavailable`, `maxSurge`.
-- `PodDisruptionBudget` nếu có để kiểm soát gián đoạn tự nguyện.
-- `terminationGracePeriodSeconds` đủ cho listener xử lý một tác vụ có giới hạn.
-- Shutdown hook hoặc listener stop lifecycle phù hợp, không nhận thêm delivery khi đang drain.
-- Readiness/liveness đúng mục đích, tránh restart liên tục chỉ vì broker outage ngắn.
-- Cơ chế trigger rollout khi secret thay đổi nếu ứng dụng chỉ nạp environment lúc startup.
+- `Deployment` rolling strategy with `maxUnavailable` and `maxSurge`.
+- `PodDisruptionBudget` where available to control voluntary disruptions.
+- `terminationGracePeriodSeconds` long enough for listeners to finish bounded work.
+- Appropriate shutdown hooks or listener stop lifecycle so no new deliveries are accepted while draining.
+- Purpose-built readiness/liveness probes, avoiding restart loops during brief broker outages.
+- A mechanism to trigger rollout when secrets change if the app only loads environment variables at startup.
 
-**Kubernetes Secret cập nhật không mặc định restart các pod**. Environment của process đang chạy không thay đổi theo Secret update. Secret volume có thể cập nhật file, nhưng ứng dụng vẫn phải đọc lại và sử dụng credential trên connection phù hợp; mount qua `subPath` có hành vi cập nhật khác.
+**Updating a Kubernetes Secret does not restart pods by default.** A running process's environment does not update on Secret edits. Secret volume mounts may update files eventually, yet the app must still re-read them and apply credentials on appropriate connections; `subPath` mounts have different update behavior.
 
-### 12.2. Có drain cũng phải chịu được redelivery
+### 12.2. Even with Draining, Redelivery Must Be Tolerated
 
-Không thể bảo đảm mọi in-flight message đều xử lý xong trước lúc process bị kill. Ví dụ transaction DB mất 20 giây trong khi termination grace chỉ 10 giây; pod có thể bị dừng giữa chừng.
+It is impossible to guarantee every in-flight message finishes before a process is killed. For example, a DB transaction might take 20 seconds while termination grace is only 10 seconds, terminating the pod mid-flight.
 
-Một hệ thống đúng phải chịu được cả:
+A sound system must tolerate both:
 
-- DB rollback trước ACK → xử lý lại.
-- DB commit trước ACK → phát hiện duplicate và không lặp effect.
-- Publish thành công nhưng confirm chưa đến → relay thử lại từ outbox.
+- DB rollback before ACK → reprocess.
+- DB commit before ACK → detect duplicate and avoid repeating effects.
+- Publish sent before confirm arrived → relay retries from outbox.
 
-Vì vậy rotation có downtime rất thấp **không đồng nghĩa** không có duplicate delivery.
+Thus very low downtime during rotation **does not mean** zero duplicate deliveries.
 
-## 13. Token rotation và refresh tại runtime
+## 13. Token Rotation and Runtime Refresh
 
-Với token OAuth 2.0 có thời hạn, rotation có thể diễn ra thường xuyên hơn password. Kế hoạch cần:
+With time-limited OAuth 2.0 tokens, rotation happens much more often than with static passwords. The plan should:
 
-- Lấy token bằng identity provider đáng tin cậy, không hard-code vào source code.
-- Refresh **trước khi token hết hạn**, có khoảng dự phòng cho jitter và network latency.
-- Không để tất cả instance đồng loạt gọi token endpoint gây load spike.
-- Theo dõi token refresh failure riêng với RabbitMQ connection failure.
-- Kiểm tra thư viện AMQP/client và broker có hỗ trợ cập nhật credentials trên connection đang hoạt động hay phải reconnect.
-- Khi chưa có token hợp lệ, không âm thầm drop event: giữ trong outbox và phát lại sau recovery.
+- Fetch tokens from a trusted identity provider, never hardcoded in source.
+- Refresh **before token expiration**, leaving margin for jitter and network latency.
+- Prevent all instances from hitting the token endpoint simultaneously and causing a load spike.
+- Track token refresh failures separately from RabbitMQ connection failures.
+- Verify whether the AMQP client library and broker support updating credentials on active connections or require reconnecting.
+- When no valid token is available, never silently drop events: hold them in the outbox and send after recovery.
 
-Không nên khẳng định một phương thức refresh cụ thể tồn tại trong mọi phiên bản `CachingConnectionFactory` hoặc mọi auth backend. Khi dùng cơ chế runtime credentials provider, cần kiểm thử compatibility và khả năng phục hồi những channel, listener, pending publisher confirms trong phiên bản triển khai.
+Never claim a specific refresh method exists across all `CachingConnectionFactory` versions or all auth backends. When using a runtime credentials provider, test compatibility and recovery across channels, listeners, and pending publisher confirms in your actual deployment version.
 
-## 14. Luân chuyển TLS server cert, client cert và CA
+## 14. Rotating TLS Server Certs, Client Certs, and CAs
 
-**Password/token rotation và TLS certificate rotation có các thành phần khác nhau.** Thay chứng chỉ server còn liên quan hostname validation, trust chain và SSL context của client.
+**Password/token rotation and TLS certificate rotation involve different components.** Replacing server certificates also involves hostname validation, trust chains, and the client's SSL context.
 
-### 14.1. Thay CA cho broker
+### 14.1. Changing the Broker CA
 
-Một trình tự an toàn khi broker sắp sử dụng cert ký bởi CA mới:
+A safe sequence when the broker will switch to a cert signed by a new CA:
 
 ~~~text
-Giai đoạn 1: client tin CA-old
-Giai đoạn 2: client tin CA-old và CA-new
-Giai đoạn 3: broker chuyển sang server cert từ CA-new
-Giai đoạn 4: buộc client mở connection mới và xác minh TLS
-Giai đoạn 5: khi mọi client đã chuyển, bỏ CA-old
+Phase 1: clients trust CA-old
+Phase 2: clients trust both CA-old and CA-new
+Phase 3: broker switches to server cert from CA-new
+Phase 4: force clients to open new connections and verify TLS
+Phase 5: once all clients migrated, remove CA-old
 ~~~
 
-Nếu broker dùng CA mới **trước khi client tin CA đó**, connection mới có thể fail TLS handshake. Các connection TLS đang mở bằng chứng chỉ cũ có thể vẫn hoạt động trong một thời gian; như trường hợp password, điều này **che giấu rủi ro reconnect**.
+If the broker adopts the new CA **before clients trust it**, new connections fail TLS handshakes. Existing TLS connections using the old cert may stay alive for a while; just as with passwords, this **hides reconnect risk**.
 
-### 14.2. Thay client certificate (mTLS)
+### 14.2. Replacing Client Certificates (mTLS)
 
-Với mTLS, ứng dụng cần:
+For mTLS, the application needs to:
 
-1. Cấp client certificate và private key mới.
-2. Bảo đảm broker chấp nhận chain và mapping identity của certificate mới.
-3. Cập nhật keystore được bảo vệ của ứng dụng.
-4. Tạo SSL context/connection mới đã nạp cert mới hoặc dùng cơ chế reload đã kiểm chứng.
-5. Xác minh connection mới và publish/consume.
-6. Thu hồi client certificate cũ theo chính sách.
+1. Issue a new client certificate and private key.
+2. Ensure the broker accepts the chain and identity mapping of the new certificate.
+3. Update the application's protected keystore.
+4. Create a new SSL context/connection loading the new cert, or use a verified reload mechanism.
+5. Verify new connections and publish/consume flows.
+6. Revoke the old client certificate per policy.
 
-Không ghi private key hoặc nội dung keystore ra log. Không vô hiệu hostname verification hoặc certificate validation chỉ để “cho rotation chạy được”.
+Never log private keys or keystore contents. Never disable hostname verification or certificate validation just "to get rotation through".
 
-### 14.3. Phân loại lỗi TLS
+### 14.3. Classifying TLS Failures
 
-| Hiện tượng | Khả năng chính |
+| Symptom | Likely root cause |
 | --- | --- |
-| TLS handshake fail, unknown CA | Truststore chưa có CA mới |
-| Hostname mismatch | SAN/hostname hoặc DNS không phù hợp |
-| Client cert rejected | mTLS certificate, chain hoặc identity mapping không hợp lệ |
-| TLS OK nhưng AMQP auth fail | Username/password/token/vhost sai |
-| AMQP auth OK nhưng declare fail | Quyền `configure` thiếu hoặc topology xung đột |
-| Connection cũ OK nhưng mở mới fail | Secret/trust/SSL context chưa được refresh |
+| TLS handshake fails, unknown CA | Truststore lacks the new CA |
+| Hostname mismatch | SAN/hostname or DNS mismatch |
+| Client cert rejected | Invalid mTLS certificate, chain, or identity mapping |
+| TLS OK yet AMQP auth fails | Wrong username/password/token/vhost |
+| AMQP auth OK yet declare fails | Missing `configure` permission or topology conflict |
+| Old connections OK yet new ones fail | Secret/trust/SSL context has not been refreshed |
 
-## 15. Monitoring và tiêu chí hoàn thành
+## 15. Monitoring and Completion Criteria
 
-Để tránh báo “rotation thành công” quá sớm, cần đo **connection mới bằng credential nào** cùng tiến độ message:
+To avoid declaring "rotation succeeded" prematurely, measure **which credential new connections use** alongside message progress:
 
-| Chỉ số / sự kiện | Lý do cần |
+| Metric / event | Why it matters |
 | --- | --- |
-| Số connection đang hoạt động theo principal/version | Xác minh green đã tiếp quản |
-| Authentication failures | Phát hiện credential sai hoặc hết hạn |
-| Authorization failures | Phát hiện thiếu quyền queue/exchange/vhost |
-| TLS handshake failures | Phát hiện cert/CA/hostname mismatch |
-| Reconnect attempts, connection churn | Nhận biết recovery storm |
-| Listener registered/active | Biết consumer đã phục hồi |
-| Publisher confirm ACK/NACK/timeout | Phân biệt publish đã xác nhận và chưa rõ |
-| Publisher returns | Phát hiện binding/routing sai |
-| Queue ready/unacked và thời gian chờ | Đo backlog, in-flight workload |
-| Redelivery count và dedup hits | Đo tác động của rolling restart |
-| Outbox pending, oldest age | Nhận biết message còn kẹt trước publish |
-| DLQ size/oldest age | Nhận biết poison message chưa xử lý |
-| Time to first successful business commit | Đo phục hồi nghiệp vụ |
+| Active connections by principal/version | Verifies green has taken over |
+| Authentication failures | Detects wrong or expired credentials |
+| Authorization failures | Detects missing queue/exchange/vhost permissions |
+| TLS handshake failures | Detects cert/CA/hostname mismatches |
+| Reconnect attempts, connection churn | Spots recovery storms |
+| Listeners registered/active | Confirms consumers recovered |
+| Publisher confirm ACK/NACK/timeout | Separates confirmed publishes from uncertain ones |
+| Publisher returns | Detects broken bindings/routing |
+| Queue ready/unacked and wait times | Measures backlog and in-flight load |
+| Redelivery count and dedup hits | Measures rolling restart impact |
+| Outbox pending, oldest age | Identifies events stuck pre-publish |
+| DLQ size/oldest age | Identifies unhandled poison messages |
+| Time to first successful business commit | Measures business recovery |
 
-Các tên trên là **khái niệm metric**, không mặc định Spring Boot tự xuất tất cả. Nhãn nên gồm broker/vhost, workload, instance và **credential version không nhạy cảm**. Không đưa password/token vào metric labels.
+These names represent **metric concepts**—do not assume Spring Boot exports all of them out of the box. Labels should include broker/vhost, workload, instance, and **non-sensitive credential version**. Never put passwords/tokens into metric labels.
 
-### 15.1. Những điều phải đúng trước khi thu hồi blue
+### 15.1. What Must Hold True Before Revoking Blue
 
-- Các instance/công việc nền đã có version green.
-- Đã chủ động xác minh connection **mở mới** bằng green.
-- Publisher publish đúng exchange, có confirms/returns phù hợp.
-- Listener nhận và xử lý message đến DB commit.
-- Không còn phiên bản ứng dụng cũ phụ thuộc blue để reconnect.
-- Outbox/DLQ không có backlog bất thường không giải thích được.
-- Đã chừa phương án rollback hoặc xác nhận có thể thu hồi an toàn.
+- All instances/background jobs have rolled onto the green version.
+- Actively verified **newly opened** connections using green.
+- Publishers publish to the right exchange with valid confirms/returns.
+- Listeners receive and process messages through DB commit.
+- No old app instances still rely on blue to reconnect.
+- Outbox/DLQ show no unexplained abnormal backlog.
+- A rollback path is preserved or safe revocation is confirmed.
 
-Sau khi blue bị thu hồi, cần kiểm chứng **new connection bằng blue bị từ chối** và **green vẫn hoạt động**.
+After revoking blue, verify that **new connections with blue are rejected** and **green continues working**.
 
-## 16. Kịch bản kiểm thử rotation
+## 16. Rotation Test Scenarios
 
-Chỉ thực hiện trên môi trường thử nghiệm với broker, vhost và message riêng. Không áp dụng thao tác vô hiệu hóa user/cert lên production ngoài quy trình change management.
+Run only in a test environment with isolated brokers, vhosts, and messages. Never revoke live users/certs in production outside formal change management.
 
-### A. Happy path blue → green
+### A. Blue → Green Happy Path
 
-1. Tạo green user, cấp quyền tối thiểu.
-2. Kết nối thử từ đường mạng ứng dụng.
-3. Publish một event với ID thử và xác minh confirm/route.
-4. Cho listener green xử lý, ACK và ghi kết quả.
-5. Rolling deployment các replica.
-6. Xác minh green được dùng bởi tất cả instance; thu hồi blue.
+1. Create green user with least-privilege permissions.
+2. Test connectivity from the app's network path.
+3. Publish a test event and verify confirm/routing.
+4. Let the green listener process, ACK, and persist the result.
+5. Perform a rolling deployment across replicas.
+6. Confirm green is used by all instances; revoke blue.
 
-**Kỳ vọng:** luồng message tiếp tục vận hành và không còn phụ thuộc blue.
+**Expected:** message flow continues without depending on blue.
 
-### B. Secret đã đổi nhưng process chưa reload
+### B. Secret Changed but Process Not Reloaded
 
-1. Chạy pod bằng blue.
-2. Cập nhật secret trong Secret Manager/Kubernetes.
-3. Giữ process đang chạy, không restart.
-4. Xác minh vẫn có thể tồn tại connection blue.
-5. Thử mở connection mới với thông tin process thực đang giữ.
+1. Run pods on blue.
+2. Update secret in Secret Manager/Kubernetes.
+3. Leave processes running without restarting.
+4. Verify blue connections may still exist.
+5. Attempt opening a new connection using what the process actually holds.
 
-**Kỳ vọng:** nhận thấy secret store update không đồng nghĩa application/connection update.
+**Expected:** demonstrates secret store updates do not automatically update applications/connections.
 
-### C. Thu hồi blue trước khi rollout xong
+### C. Revoking Blue Before Rollout Completes
 
-1. Giữ một replica vẫn dùng blue.
-2. Thu hồi blue trong broker test.
-3. Buộc replica đó reconnect.
-4. Quan sát authentication failure và backlog.
-5. Khôi phục hoặc chuyển replica sang green đúng cách.
+1. Leave one replica still using blue.
+2. Revoke blue on the test broker.
+3. Force that replica to reconnect.
+4. Observe authentication failures and backlog growth.
+5. Restore or properly migrate the replica to green.
 
-**Kỳ vọng:** phân biệt connection cũ vẫn sống với khả năng reconnect thực sự.
+**Expected:** distinguishes surviving old connections from actual reconnect capability.
 
-### D. Green có password đúng nhưng quyền thiếu
+### D. Green Has Right Password but Missing Permissions
 
-1. Cấp user green có thể login nhưng thiếu quyền publish/consume/declare.
-2. Thử từng tác vụ.
-3. Quan sát authorization failures.
-4. Chỉ cấp lại quyền tối thiểu cần thiết, chạy lại test.
+1. Grant green login rights without publish/consume/declare permissions.
+2. Test each operation.
+3. Observe authorization failures.
+4. Grant only least-privilege permissions required and re-test.
 
-**Kỳ vọng:** connection healthy không đồng nghĩa topology/consumer healthy.
+**Expected:** healthy connection does not equal healthy topology/consumer.
 
-### E. Publish đã tới broker nhưng confirm mất
+### E. Publish Reached Broker but Confirm Was Lost
 
-1. Ghi event `E42` trong outbox.
-2. Publish rồi gây disconnect trước khi caller có confirm.
-3. Giữ trạng thái outbox có thể retry.
-4. Sau reconnect, publish lại cùng `E42`.
-5. Xác minh consumer chặn duplicate side effect.
+1. Insert event `E42` in the outbox.
+2. Publish and trigger a disconnect before the caller receives the confirm.
+3. Keep the outbox state eligible for retry.
+4. After reconnect, republish the same `E42`.
+5. Verify the consumer blocks duplicate side effects.
 
-**Kỳ vọng:** không làm mất event và không áp dụng effect trùng.
+**Expected:** zero lost events and zero duplicate effects.
 
-### F. Consumer DB commit nhưng ACK bị mất
+### F. Consumer DB Commit Succeeded but ACK Was Lost
 
-1. Consumer nhận `E43`, commit DB và marker inbox.
-2. Dừng connection trước ACK broker nhận.
-3. Cho E43 redeliver sau recovery.
-4. Xác minh marker chặn cập nhật lần hai.
+1. Consumer receives `E43`, commits DB and inbox marker.
+2. Drop connection before the broker receives ACK.
+3. Let `E43` redeliver after recovery.
+4. Verify the marker blocks a second update.
 
-**Kỳ vọng:** xử lý đúng redelivery trong rolling update.
+**Expected:** redelivery handled cleanly during rolling updates.
 
-### G. CA rollover
+### G. CA Rollover
 
-1. Cài cả CA-old và CA-new vào truststore client.
-2. Thay cert broker trong môi trường test bằng cert ký CA-new có SAN đúng.
-3. Mở connection TLS mới, xác minh auth và listener.
-4. Sau khi chuyển đủ client mới bỏ CA-old.
+1. Install both CA-old and CA-new in client truststores.
+2. Replace the test broker cert with one signed by CA-new and proper SAN.
+3. Open a new TLS connection; verify auth and listeners.
+4. Remove CA-old only after all clients migrate.
 
-**Kỳ vọng:** không có TLS handshake window bị hở.
+**Expected:** zero TLS handshake outage window.
 
-### H. Token provider lỗi
+### H. Token Provider Outage
 
-1. Giả lập provider không cấp token mới.
-2. Để token cũ gần expiry.
-3. Quan sát refresh failure và reconnect.
-4. Xác minh publisher giữ event trong outbox.
-5. Phục hồi provider, đo thời gian hoạt động trở lại.
+1. Simulate the provider failing to issue new tokens.
+2. Let the old token approach expiration.
+3. Observe refresh failures and reconnect attempts.
+4. Verify the publisher keeps events in the outbox.
+5. Restore the provider and measure recovery time.
 
-**Kỳ vọng:** token lỗi không làm mất message chưa publish.
+**Expected:** token failure does not drop unpublished messages.
 
-### I. Rolling restart so với restart đồng loạt
+### I. Rolling Restart vs. Simultaneous Restart
 
-1. Phát tải cố định và đo throughput.
-2. Dừng mọi consumer đồng thời trong test rồi đo backlog.
-3. So sánh với rolling restart từng replica.
-4. Đo thời gian bắt kịp backlog, redelivery và confirm timeout.
+1. Send constant load and measure throughput.
+2. Stop all consumers simultaneously in a test and measure backlog.
+3. Compare against a replica-by-replica rolling restart.
+4. Measure backlog catch-up time, redeliveries, and confirm timeouts.
 
-**Kỳ vọng:** thấy lợi ích của drain/capacity headroom và giới hạn của nó.
+**Expected:** demonstrates benefits of draining/capacity headroom and their limits.
 
-### J. Sai binding sau rotation
+### J. Broken Binding After Rotation
 
-1. Đăng nhập bằng green thành công.
-2. Cố tình làm sai binding trong môi trường test.
-3. Publish với mandatory/returns.
-4. Xác minh message return hoặc route failure được ghi nhận.
-5. Khôi phục topology và retry outbox.
+1. Log in as green successfully.
+2. Intentionally break a binding in the test environment.
+3. Publish with `mandatory`/returns enabled.
+4. Verify message returns or routing failure is recorded.
+5. Restore topology and retry from outbox.
 
-**Kỳ vọng:** biết phân biệt auth success với routing success.
+**Expected:** distinguishes auth success from routing success.
 
-## 17. Runbook khi rotation thất bại
+## 17. Runbook When Rotation Fails
 
-Khi rotation gây ngừng publish hoặc backlog, điều tra theo thứ tự:
+When rotation halts publishing or spikes backlog, investigate in order:
 
-1. **Khoanh vùng:** broker/vhost nào, workload nào, credential version nào?
-2. **Phân loại lỗi:** TLS handshake, authentication, authorization, topology, routing hay business handler.
-3. **Dừng rollout tiếp:** đừng lan rộng cấu hình lỗi sang mọi instance.
-4. **Giữ dữ liệu:** không xóa outbox, queue hoặc DLQ chỉ để giảm số liệu backlog.
-5. **Smoke test green:** dùng đúng network/vhost/permission của ứng dụng.
-6. **Khôi phục hoặc rollback:** quay về blue còn hiệu lực nếu an toàn, hoặc sửa green.
-7. **Giảm reconnect storm:** backoff hợp lý, tránh liveness restart loop.
-8. **Xác nhận business recovery:** publisher confirm, listener delivery và DB commit.
-9. **Đối soát trùng/mất:** theo event ID trong outbox, consumer inbox và DLQ.
-10. **Hậu kiểm:** cập nhật kế hoạch rotation, danh sách instance và thời điểm thu hồi.
+1. **Isolate:** which broker/vhost, workload, and credential version?
+2. **Classify failure:** TLS handshake, authentication, authorization, topology, routing, or business handler.
+3. **Halt further rollout:** stop spreading broken config to more instances.
+4. **Preserve data:** never purge outboxes, queues, or DLQs merely to shrink backlog numbers.
+5. **Smoke-test green:** from the app's exact network/vhost/permission context.
+6. **Recover or rollback:** fall back to still-valid blue if safe, or fix green.
+7. **Dampen reconnect storms:** apply reasonable backoff and avoid liveness restart loops.
+8. **Confirm business recovery:** publisher confirms, listener deliveries, and DB commits.
+9. **Reconcile duplicates/losses:** by event ID across outbox, consumer inbox, and DLQ.
+10. **Post-mortem:** update rotation plans, instance inventories, and revocation timing.
 
-Ví dụ log có ý nghĩa, không chứa secret:
+Example meaningful log without secrets:
 
 ~~~text
 workload=orders-consumer broker=rabbitmq.internal
@@ -693,45 +693,45 @@ credentialVersion=green-2026-11
 event=publisher_confirmed eventId=E42
 ~~~
 
-Đây là định dạng **minh họa instrumentation riêng**, không phải mọi log Spring AMQP mặc định đều có trường `credentialVersion`.
+This format **illustrates custom instrumentation**, not fields automatically present in default Spring AMQP logs (`credentialVersion` is custom).
 
-## 18. Sai lầm phổ biến và checklist
+## 18. Common Mistakes and Checklist
 
-| Sai lầm | Hậu quả | Phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Đổi password cùng user trước khi update pod | Reconnect với secret cũ thất bại | Blue/green hoặc runbook đồng bộ có kiểm chứng |
-| Coi Secret update là connection refresh | App vẫn dùng danh tính cũ | Rolling restart hoặc refresh đã kiểm thử |
-| Thấy connection đang mở rồi cho rằng đã dùng green | Connection có thể vẫn là blue | Buộc mở connection mới và xác minh |
-| Thu hồi blue ngay sau canary | Job/pod cũ không reconnect được | Kiểm kê tất cả workload |
-| Cấp green quyền quản trị quá mức | Tăng blast radius khi lộ secret | Least privilege |
-| Quên kiểm tra RabbitAdmin | Login OK nhưng declare fail | Kiểm tra configure/read/write |
-| Tắt TLS verify vì đổi CA lỗi | Rủi ro kết nối broker giả | Dual trust/hostname check |
-| Restart mọi pod cùng lúc | Queue backlog, reconnect storm | Rolling update, drain |
-| Retry publish với ID mới | Duplicate business effect | Outbox + stable event ID |
-| ACK trước DB commit | Mất side effect khi crash | Commit trước ACK |
-| Không có inbox/dedup | Redelivery gây tác dụng trùng | Unique key và transaction |
-| Xóa DLQ hoặc outbox khi lỗi | Mất dữ liệu điều tra/replay | Giữ và đối soát |
+| Rotating same user's password before updating pods | Reconnects with old secret fail | Blue/green or verified synchronized runbook |
+| Treating Secret update as connection refresh | App keeps using old identity | Rolling restart or tested refresh |
+| Seeing open connections and assuming green is active | Connections may still be blue | Force new connections and verify |
+| Revoking blue right after canary | Old jobs/pods cannot reconnect | Inventory every workload |
+| Granting green excessive admin permissions | Larger blast radius on leak | Least privilege |
+| Forgetting to check `RabbitAdmin` | Login OK yet declare fails | Check `configure/read/write` |
+| Disabling TLS verify on CA swap errors | Risk connecting to spoofed broker | Dual trust / hostname checks |
+| Restarting all pods at once | Queue backlog, reconnect storm | Rolling updates, draining |
+| Retrying publish with a new ID | Duplicate business effects | Outbox + stable event ID |
+| ACKing before DB commit | Lost side effects on crash | Commit before ACK |
+| Lacking inbox/dedup | Redelivery causes duplicate effects | Unique key and transaction |
+| Deleting DLQ or outbox during errors | Loss of audit/replay data | Preserve and reconcile |
 
-### Checklist production
+### Production Checklist
 
-- [ ] Xác định secret type, broker, vhost và tất cả workload dùng credential hiện tại.
-- [ ] Không lưu bí mật trong source, log, command history hoặc telemetry.
-- [ ] Đã có danh tính green/chiến lược overlap và rollback phù hợp chính sách.
-- [ ] Green có quyền tối thiểu, đúng exchange, queue, binding và vhost.
-- [ ] Secret mới được **nạp trong process** và **sử dụng để mở connection mới**.
-- [ ] Có canary, rolling update, drain và giám sát connection/consumer.
-- [ ] Có publisher confirms/returns, transactional outbox cho message quan trọng.
-- [ ] Consumer commit trước ACK, idempotency bảo vệ redelivery.
-- [ ] Retry connection và business retry được phân biệt; DLQ có điểm dừng.
-- [ ] TLS certificate/CA rotation không tắt xác minh certificate.
-- [ ] Có metric auth errors, broker readiness, queue depth, outbox, DLQ và duplicate suppression.
-- [ ] Đã kiểm thử mất confirm, mất ACK, secret stale, blue revoke sớm, thiếu permission và TLS mismatch.
-- [ ] Danh tính cũ chỉ bị thu hồi khi hoàn tất xác minh hoặc khi security incident đòi hỏi thu hồi khẩn.
+- [ ] Identified secret types, brokers, vhosts, and all workloads using current credentials.
+- [ ] Zero secrets stored in source, logs, command history, or telemetry.
+- [ ] Green identity/overlap strategy and rollback plan aligned with policy.
+- [ ] Green holds least-privilege permissions for exact exchanges, queues, bindings, and vhost.
+- [ ] New secret is **loaded in-process** and **used to open new connections**.
+- [ ] Canary, rolling update, draining, and connection/consumer monitoring in place.
+- [ ] Publisher confirms/returns and transactional outbox enabled for critical messages.
+- [ ] Consumer commits before ACK, with idempotency guarding redeliveries.
+- [ ] Connection retries separated from business retries; DLQ has bounded termination.
+- [ ] TLS certificate/CA rotation never disables certificate verification.
+- [ ] Metrics cover auth errors, broker readiness, queue depth, outbox, DLQ, and duplicate suppression.
+- [ ] Tested lost confirms, lost ACKs, stale secrets, early blue revocation, missing permissions, and TLS mismatches.
+- [ ] Old identity is revoked only after verification completes or when a security incident requires emergency revocation.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Luân chuyển thông tin kết nối RabbitMQ** liên quan đến ba vấn đề: **secret mới được chấp nhận**, **ứng dụng thực sự sử dụng secret đó trên connection mới**, và **message đang xử lý vẫn được bảo vệ trong khoảng ngắt kết nối**. Một thay đổi trong Secret Manager hoặc Kubernetes chưa hoàn thành rotation nếu các process còn giữ credential cũ hoặc không thể reconnect.
+**RabbitMQ connection credential rotation** comes down to three things: **the new secret is accepted**, **the application actually uses it on new connections**, and **in-flight messages stay protected across disconnects**. A change in Secret Manager or Kubernetes does not complete rotation if running processes still hold old credentials or fail to reconnect.
 
-Trong **SPRING_AMQP**, quy trình đáng tin cậy thường là **chuẩn bị green → smoke test → canary/rolling rollout → xác minh publisher, listener và kết quả nghiệp vụ → thu hồi blue**. Cơ chế `CachingConnectionFactory` và listener container giúp phục hồi connection/channel, nhưng không thể tự loại bỏ cửa sổ publish chưa confirm hoặc commit DB trước ACK. Vì thế vẫn cần **outbox, confirms/returns, consumer idempotency, retry/DLQ và giám sát đầu cuối**.
+In **SPRING_AMQP**, a reliable workflow is usually **prepare green → smoke test → canary/rolling rollout → verify publishers, listeners, and business commits → revoke blue**. `CachingConnectionFactory` and listener containers help recover connections/channels, yet cannot eliminate the unconfirmed-publish or pre-ACK-commit windows on their own. You still need **an outbox, confirms/returns, consumer idempotency, retry/DLQ, and end-to-end monitoring**.
 
-Đánh giá rotation hoàn tất bằng ba câu hỏi: **Kết nối mới sử dụng credential nào? Những message dở dang được phục hồi ra sao? Và đã chứng minh không còn workload phụ thuộc credential cũ trước khi thu hồi chưa?**
+Judge rotation complete using three questions: **Which credential do new connections use? How were in-flight messages recovered? And did we prove no workload still depends on the old credential before revoking it?**

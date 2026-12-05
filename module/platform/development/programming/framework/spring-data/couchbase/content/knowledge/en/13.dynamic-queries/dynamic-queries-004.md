@@ -1,30 +1,30 @@
-# Trường lồng nhau, tập giá trị và điều kiện tùy chọn trong Spring Data Couchbase
+# Nested Fields, Value Sets, and Optional Conditions in Spring Data Couchbase
 
-## 1. Bài toán: một API tìm kiếm, nhiều cấu trúc JSON
+## 1. The Problem: One Search API, Multiple JSON Structures
 
-Màn hình tìm kiếm đơn hàng thường cho phép kết hợp những bộ lọc rất khác nhau:
+An order search screen often supports combining very different kinds of filters:
 
-- **Trường lồng nhau:** tìm đơn có `shipping.postal_code = "700000"`.
-- **Tập giá trị:** chỉ lấy đơn có `status` nằm trong `["PAID", "SHIPPED"]`.
-- **Mảng giá trị đơn giản:** đơn có thẻ `"priority"` trong mảng `tags`.
-- **Mảng đối tượng:** đơn có *ít nhất một* dòng hàng mang SKU `"SKU-42"` và số lượng tối thiểu là 2.
-- **Điều kiện tùy chọn:** trường nào không được gửi thì không tham gia truy vấn, trong khi phạm vi `tenantId` vẫn luôn bắt buộc.
+- **Nested field:** find orders with `shipping.postal_code = "700000"`.
+- **Value set:** return only orders whose `status` is in `["PAID", "SHIPPED"]`.
+- **Array of primitives:** orders containing the `"priority"` tag in the `tags` array.
+- **Array of objects:** orders containing *at least one* line item with SKU `"SKU-42"` and a minimum quantity of 2.
+- **Optional conditions:** omitted fields do not participate in the query, while the `tenantId` scope remains mandatory.
 
-Trong chương **Truy vấn động** của **SPRING_DATA_COUCHBASE**, ta sẽ chuyển các yêu cầu trên thành truy vấn có cấu trúc, đúng nghĩa và có thể tối ưu. Đây là một phần của việc xây dựng tầng truy cập Couchbase bằng Spring Data với **document mapping**, repository, `CouchbaseTemplate` và **SQL++**; những lựa chọn về bucket/scope/collection, chỉ mục, TTL, CAS, transaction và reactive API sẽ được nhắc đến ở mức cần thiết cho bài toán lọc.
+In the **Dynamic Queries** chapter of **SPRING_DATA_COUCHBASE**, we translate these requirements into structured, semantically accurate, and optimizable queries. This is part of building a Couchbase data access layer with Spring Data using **document mapping**, repositories, `CouchbaseTemplate`, and **SQL++**; considerations around bucket/scope/collection, indexes, TTL, CAS, transactions, and reactive APIs are addressed where relevant to filtering.
 
-**Sau bài này, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt một **đối tượng JSON lồng nhau** với một **mảng JSON** và chọn đúng cách truy vấn.
-2. Hiểu sự khác nhau giữa `IN` trên một trường scalar, tìm phần tử của một mảng và `ANY ... SATISFIES` trên mảng đối tượng.
-3. Thiết kế hợp đồng rõ ràng cho `null`, chuỗi rỗng, tập rỗng, `NULL` và `MISSING`.
-4. Xây dựng truy vấn động an toàn với các mảnh SQL++ có sẵn, tham số tên, nhóm điều kiện và giới hạn truy xuất.
-5. Kiểm chứng tính đúng đắn và lựa chọn chỉ mục, đặc biệt là **array index**.
+1. Distinguish a **nested JSON object** from a **JSON array** and choose the proper query construct.
+2. Understand the differences between `IN` on a scalar field, checking membership in a primitive array, and `ANY ... SATISFIES` on an array of objects.
+3. Design clear contracts for `null`, empty strings, empty sets, `NULL`, and `MISSING`.
+4. Build safe dynamic queries using pre-authored SQL++ fragments, named parameters, condition grouping, and result limits.
+5. Verify correctness and select indexes, especially **array indexes**.
 
-> **Phiên bản:** Ví dụ sử dụng Java 17+, Spring Data Couchbase hiện đại (5.x/6.x) và Couchbase Java SDK 3.x. Những ví dụ SQL++ ghi rõ đường dẫn JSON lưu trữ; với API sinh câu truy vấn từ entity, cần kiểm tra hành vi ánh xạ tên trường theo phiên bản sử dụng.
+> **Version note:** Examples use Java 17+, modern Spring Data Couchbase (5.x/6.x), and Couchbase Java SDK 3.x. The SQL++ examples write out explicit stored JSON paths; for APIs that generate queries from entities, verify field-name mapping behavior in your target version.
 
-## 2. Dữ liệu mẫu và cách ánh xạ document
+## 2. Sample Data and Document Mapping
 
-Giả sử collection `shop.sales.orders` chứa:
+Suppose the `shop.sales.orders` collection contains:
 
 ```json
 {
@@ -44,17 +44,17 @@ Giả sử collection `shop.sales.orders` chứa:
 }
 ```
 
-Cấu trúc trên chứa **ba hình thức dữ liệu**:
+This structure contains **three data shapes**:
 
-| Đường dẫn lưu trữ | Kiểu JSON | Ý nghĩa |
+| Stored Path | JSON Type | Meaning |
 | --- | --- | --- |
-| `status` | Chuỗi | Giá trị đơn, dùng `=` hoặc `IN` |
-| `shipping.postal_code` | Chuỗi trong object lồng | Truy cập bằng đường dẫn dấu chấm |
-| `tags` | Mảng chuỗi | Kiểm tra một phần tử thuộc mảng |
-| `line_items` | Mảng object | Kiểm tra điều kiện trên *cùng một phần tử* |
-| `created_at_ms` | Số | Mốc thời gian, so sánh theo khoảng |
+| `status` | String | Scalar value, queried with `=` or `IN` |
+| `shipping.postal_code` | String inside nested object | Accessed with dot notation |
+| `tags` | Array of strings | Checks whether an element belongs to the array |
+| `line_items` | Array of objects | Checks multiple conditions on *the same element* |
+| `created_at_ms` | Number | Timestamp, compared using ranges |
 
-Một cách biểu diễn entity bằng Spring Data Couchbase:
+One way to model the entity in Spring Data Couchbase:
 
 ```java
 import java.util.List;
@@ -86,7 +86,7 @@ public class OrderDocument {
     @Field("line_items")
     private List<LineItem> lineItems;
 
-    // Constructors, getters, setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 
 class Shipping {
@@ -105,11 +105,11 @@ class LineItem {
 }
 ```
 
-`@Field` là cầu nối giữa **tên thuộc tính Java** và **khóa JSON được lưu**. Ví dụ `shippingAddress.postalCode` trong Java tương ứng với `shipping.postal_code` trong SQL++. Không tự giả định rằng tên property Java là đường dẫn SQL++ đúng khi viết câu truy vấn thủ công. `@Id` biểu diễn document key và có thể truy xuất trong SQL++ qua `META(o).id`.
+`@Field` bridges **Java property names** and **stored JSON keys**. For example, `shippingAddress.postalCode` in Java corresponds to `shipping.postal_code` in SQL++. Never assume a Java property name is a valid SQL++ path when writing manual queries. `@Id` represents the document key and can be accessed in SQL++ via `META(o).id`.
 
-## 3. Trường lồng nhau: điều kiện trên object JSON
+## 3. Nested Fields: Conditions on JSON Objects
 
-Đối với một **object** `shipping`, cách truy vấn thông thường là dùng dấu chấm:
+For a JSON **object** like `shipping`, standard dot notation is used:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -120,21 +120,21 @@ WHERE o.tenant_id = $tenantId
   AND o.shipping.postal_code = $postalCode;
 ```
 
-`$tenantId` và `$postalCode` là tham số truy vấn. Tên field `shipping.postal_code` là identifier SQL++ đã biết trước. Nếu document không có object `shipping` hoặc không có `postal_code`, truy cập đường dẫn đó thường cho giá trị `MISSING`; phép so sánh với chuỗi không trở thành `TRUE` trong `WHERE`.
+`$tenantId` and `$postalCode` are query parameters. The field path `shipping.postal_code` is a known SQL++ identifier. If a document lacks the `shipping` object or lacks `postal_code`, evaluating that path typically produces `MISSING`; comparing it with a string will not evaluate to `TRUE` in `WHERE`.
 
-### 3.1. Nested property khác mảng
+### 3.1. Nested Objects vs. Arrays
 
 ```json
 {"shipping": {"postal_code": "700000"}}
 ```
 
-Ở cấu trúc này, `shipping.postal_code` truy cập một giá trị trực tiếp. Nhưng nếu JSON là:
+In this structure, `shipping.postal_code` accesses a single scalar value directly. However, if the JSON is:
 
 ```json
 {"addresses": [{"postal_code": "700000"}, {"postal_code": "100000"}]}
 ```
 
-thì `addresses` là **mảng object**. Không được coi `addresses.postal_code` là phép kiểm tra “có một địa chỉ phù hợp”. Phải dùng toán tử mảng, chẳng hạn:
+then `addresses` is an **array of objects**. You cannot treat `addresses.postal_code` as checking "at least one matching address." You must use an array quantifier, such as:
 
 ```sql
 WHERE ANY a IN o.addresses
@@ -142,45 +142,45 @@ WHERE ANY a IN o.addresses
       END
 ```
 
-### 3.2. Trường cha không tồn tại và trường con không tồn tại
+### 3.2. Missing Parent Object vs. Missing Child Field
 
 ```sql
--- Không có object shipping hoặc không có key postal_code:
+-- Missing shipping object or missing postal_code key:
 WHERE o.shipping.postal_code IS MISSING
 
--- Có khóa postal_code với giá trị JSON null:
+-- postal_code key present with JSON null value:
 WHERE o.shipping.postal_code IS NULL
 
--- Chỉ muốn các đơn có mã bưu chính chứa một giá trị:
+-- Only orders whose postal code has a concrete value:
 WHERE o.shipping.postal_code IS VALUED
 ```
 
-Nếu cần phân biệt riêng *object cha* thiếu với *thuộc tính con* thiếu, kiểm tra `o.shipping IS MISSING` và `o.shipping.postal_code IS MISSING` thành hai điều kiện riêng. `NULL`, `MISSING` và chuỗi rỗng là ba trạng thái khác nhau.
+If you need to distinguish a missing *parent object* from a missing *child attribute*, check `o.shipping IS MISSING` and `o.shipping.postal_code IS MISSING` as two separate conditions. `NULL`, `MISSING`, and an empty string are three distinct states.
 
-## 4. Tập giá trị: phân biệt `IN` và membership trong mảng
+## 4. Value Sets: Distinguishing `IN` from Array Membership
 
-### 4.1. Một trường scalar thuộc tập cho phép
+### 4.1. A Scalar Field Belonging to an Allowed Set
 
-Ví dụ chỉ chấp nhận các đơn có trạng thái PAID hoặc SHIPPED:
+For example, accepting only orders whose status is PAID or SHIPPED:
 
 ```sql
 WHERE o.status IN ["PAID", "SHIPPED"]
 ```
 
-Đây là phép kiểm tra **giá trị ở vế trái thuộc mảng ở vế phải**, tương đương về mặt nghiệp vụ với:
+This checks whether **the left-hand scalar value is in the right-hand array**, which is semantically equivalent to:
 
 ```sql
 WHERE o.status = "PAID" OR o.status = "SHIPPED"
 ```
 
-Khi có điều kiện tenant, phải bao phủ nhóm `OR` bằng ngoặc:
+When combined with a tenant condition, wrap the `OR` group in parentheses:
 
 ```sql
 WHERE o.tenant_id = $tenantId
   AND (o.status = "PAID" OR o.status = "SHIPPED")
 ```
 
-Trong `QueryCriteria` của Spring Data Couchbase, trường không có alias phức tạp có thể biểu diễn bằng:
+In Spring Data Couchbase `QueryCriteria`, a field without complex aliasing can be expressed as:
 
 ```java
 import org.springframework.data.couchbase.core.query.Query;
@@ -190,43 +190,43 @@ Query query = Query.query(
         QueryCriteria.where("status").in("PAID", "SHIPPED"));
 ```
 
-Để thêm điều kiện phạm vi, ngày và các bộ lọc tùy chọn, tiếp tục dựng query theo các tiêu chí phù hợp. Với đường dẫn `@Field` đã đổi tên hoặc điều kiện mảng phức tạp, phải kiểm tra SQL++ mà API template thực sự sinh ra; phần 7 minh họa SQL++ tường minh bằng SDK để bảo đảm đường dẫn lồng nhau và điều kiện `ANY`.
+To add scope, date, and optional filters, continue chaining the appropriate criteria onto the query. For paths renamed via `@Field` or complex array predicates, inspect the actual SQL++ generated by the template API; Section 7 demonstrates explicit SQL++ via the SDK to guarantee nested paths and `ANY` conditions.
 
-### 4.2. Tìm một giá trị bên trong mảng chuỗi
+### 4.2. Finding a Value Inside a String Array
 
-Với document có `tags = ["priority", "mobile"]`, yêu cầu **mảng tags chứa thẻ priority** khác với yêu cầu “status thuộc tập trạng thái”.
+Given a document with `tags = ["priority", "mobile"]`, checking whether **the `tags` array contains `"priority"`** is different from checking whether "`status` belongs to a status set."
 
-Hai cách diễn đạt:
+Two ways to express this:
 
 ```sql
--- Kiểm tra mảng chứa một giá trị.
+-- Check whether an array contains a value.
 WHERE ARRAY_CONTAINS(o.tags, $tag)
 
--- Biểu thức lượng từ, hữu ích khi cần index mảng hoặc điều kiện phức tạp.
+-- Quantifier expression, useful for array indexes or complex predicates.
 WHERE ANY t IN o.tags SATISFIES t = $tag END
 ```
 
-Ở đây `$tag` là một **chuỗi đơn**, còn `o.tags` là **mảng của document**. Với `status IN $statuses`, phía bên phải `$statuses` lại là **mảng đầu vào** dùng để lọc một field scalar. Nhầm hai hướng này sẽ tạo logic không đúng.
+Here `$tag` is a **single string**, while `o.tags` is a **document array**. By contrast, in `status IN $statuses`, the right-hand side `$statuses` is an **input array** used to filter a scalar field. Confusing these two directions produces broken logic.
 
-| Nhu cầu | Biểu thức | Ý nghĩa |
+| Requirement | Expression | Meaning |
 | --- | --- | --- |
-| Trạng thái đơn nằm trong các trạng thái được chọn | `o.status IN $statuses` | **Scalar** thuộc tập đầu vào |
-| Tags của đơn chứa một nhãn yêu cầu | `ARRAY_CONTAINS(o.tags, $tag)` | **Mảng lưu trữ** chứa một giá trị |
-| Một phần tử của tags phù hợp điều kiện | `ANY t IN o.tags SATISFIES t = $tag END` | Có ít nhất một phần tử phù hợp |
-| Ít nhất một item có SKU và quantity cùng thỏa | `ANY li IN o.line_items SATISFIES ... END` | Kiểm tra đồng thời các trường trên **cùng item** |
+| Order status is in selected statuses | `o.status IN $statuses` | **Scalar** belongs to input set |
+| Order tags contain a requested label | `ARRAY_CONTAINS(o.tags, $tag)` | **Stored array** contains a value |
+| A tag element matches a condition | `ANY t IN o.tags SATISFIES t = $tag END` | At least one matching element exists |
+| At least one item matches both SKU and quantity | `ANY li IN o.line_items SATISFIES ... END` | Checks fields simultaneously on **the same item** |
 
-### 4.3. Tập đầu vào rỗng phải có hợp đồng rõ
+### 4.3. Empty Input Sets Must Have a Clear Contract
 
-Với `statuses=[]`, không được tự động suy ra rằng client muốn “tất cả trạng thái”. Hai hợp đồng phổ biến:
+Given `statuses=[]`, never assume the client meant "all statuses." Two common contracts are:
 
-- **Không truyền** `statuses` (`null` trong DTO): bỏ bộ lọc trạng thái.
-- **Truyền mảng rỗng:** hoặc từ chối với lỗi hợp lệ hóa, hoặc cố ý trả danh sách rỗng. Cần chọn và ghi trong hợp đồng API.
+- **Omitted** `statuses` (`null` in the DTO): skip the status filter.
+- **Empty array passed:** either reject with a validation error, or intentionally return an empty list. Choose one and document it in the API contract.
 
-Trong ví dụ Java cuối bài, ta chọn **từ chối tập trạng thái rỗng**. Danh sách không rỗng được kiểm tra từng giá trị, giới hạn số lượng và truyền qua named parameter `$statuses`; không ghép các giá trị thành chuỗi SQL++.
+In the complete Java example at the end of this lesson, we choose to **reject an empty status set**. A non-empty list is validated element-by-element, bounded in size, and passed via the `$statuses` named parameter; values are never concatenated into a SQL++ string.
 
-## 5. Mảng object: dùng `ANY ... SATISFIES`
+## 5. Arrays of Objects: Using `ANY ... SATISFIES`
 
-Giả sử đơn hàng có:
+Suppose an order has:
 
 ```json
 {
@@ -237,9 +237,9 @@ Giả sử đơn hàng có:
 }
 ```
 
-Yêu cầu: *tìm đơn có ít nhất một dòng hàng SKU-42 với số lượng từ 2 trở lên*.
+Requirement: *find orders containing at least one SKU-42 line item with quantity 2 or greater*.
 
-**Truy vấn đúng:**
+**Correct query:**
 
 ```sql
 WHERE ANY li IN o.line_items
@@ -247,26 +247,26 @@ WHERE ANY li IN o.line_items
       END
 ```
 
-Hai điều kiện `sku` và `quantity` được kiểm tra **trên cùng biến `li`**, tức cùng một phần tử của mảng. Dữ liệu mẫu phía trên **không khớp**: dòng có SKU-42 chỉ có quantity=1; dòng có quantity=5 lại là SKU-99.
+Both `sku` and `quantity` are checked **on the same variable `li`**, meaning the same array element. The sample document above **does not match**: the SKU-42 line has quantity=1, while the quantity=5 line has SKU-99.
 
-**Truy vấn có thể sai nghiệp vụ:**
+**Potentially wrong business query:**
 
 ```sql
 WHERE ANY li IN o.line_items SATISFIES li.sku = $sku END
   AND ANY li IN o.line_items SATISFIES li.quantity >= $minQuantity END
 ```
 
-Hai `ANY` riêng cho phép **hai phần tử khác nhau** đáp ứng mỗi điều kiện; đơn mẫu sẽ bị tính là khớp, dù không có dòng hàng nào vừa đúng SKU vừa đủ số lượng.
+Two separate `ANY` expressions allow **two different elements** to satisfy each condition independently; the sample order would match even though no single line item has both the right SKU and sufficient quantity.
 
 ### 5.1. `ANY`, `EVERY`, `ANY AND EVERY`
 
-| Biểu thức | Điều kiện đúng | Với mảng rỗng `[]` |
+| Expression | When It Evaluates to True | On Empty Array `[]` |
 | --- | --- | --- |
-| `ANY x IN arr SATISFIES P(x) END` | Có ít nhất một phần tử thỏa `P` | `FALSE` |
-| `EVERY x IN arr SATISFIES P(x) END` | Mọi phần tử đều thỏa `P` | `TRUE` |
-| `ANY AND EVERY x IN arr SATISFIES P(x) END` | Mảng không rỗng và mọi phần tử đều thỏa `P` | `FALSE` |
+| `ANY x IN arr SATISFIES P(x) END` | At least one element satisfies `P` | `FALSE` |
+| `EVERY x IN arr SATISFIES P(x) END` | Every element satisfies `P` | `TRUE` |
+| `ANY AND EVERY x IN arr SATISFIES P(x) END` | Array is non-empty and every element satisfies `P` | `FALSE` |
 
-Ví dụ muốn mọi dòng hàng có `quantity > 0` **và phải có ít nhất một dòng hàng**:
+For example, to require that every line item has `quantity > 0` **and at least one line item exists**:
 
 ```sql
 WHERE ANY AND EVERY li IN o.line_items
@@ -274,11 +274,11 @@ WHERE ANY AND EVERY li IN o.line_items
       END
 ```
 
-Không dùng `EVERY` đơn lẻ nếu điều kiện nghiệp vụ yêu cầu mảng **không được rỗng**. Với array `NULL` hoặc `MISSING`, các biểu thức có thể tạo kết quả khác `TRUE`; không đánh đồng với mảng rỗng.
+Do not use `EVERY` alone if the business rule requires the array to be **non-empty**. When the array is `NULL` or `MISSING`, these expressions may evaluate to outcomes other than `TRUE`; do not conflate them with an empty array.
 
-### 5.2. Membership lồng sâu
+### 5.2. Deeply Nested Membership
 
-Nếu mỗi `line_item` còn chứa mảng `discount_codes`:
+If each `line_item` also contains a `discount_codes` array:
 
 ```sql
 WHERE ANY li IN o.line_items
@@ -287,28 +287,28 @@ WHERE ANY li IN o.line_items
       END
 ```
 
-Truy vấn bảo đảm cả SKU và mã giảm giá thuộc **cùng một dòng hàng**. Khi truy vấn sâu hơn nhiều cấp, cần kiểm tra cấu trúc JSON thực và đo chi phí truy vấn.
+This query guarantees that both the SKU and the discount code belong to **the same line item**. When nesting multiple levels deep, inspect the real JSON structure and measure query cost.
 
-## 6. Thiết kế điều kiện tùy chọn
+## 6. Designing Optional Conditions
 
-Hãy phân biệt **trạng thái tham số của API** với **trạng thái giá trị JSON**:
+Distinguish **API parameter state** from **JSON value state**:
 
-| Tình huống | Cách hiểu đã chọn trong ví dụ | Hành động |
+| Situation | Interpretation Chosen in Example | Action |
 | --- | --- | --- |
-| `postalCode == null` | Người dùng không yêu cầu lọc theo mã bưu chính | Không thêm `WHERE` liên quan |
-| `postalCode == "  "` | Chuỗi chỉ gồm khoảng trắng được xem như chưa lọc | Không thêm điều kiện |
-| `statuses == null` | Không lọc trạng thái | Bỏ `IN` |
-| `statuses.isEmpty()` | Đầu vào không hợp lệ theo hợp đồng bài này | Trả lỗi xác thực |
-| `minQuantity == 0` | Có truyền số 0, nhưng nghiệp vụ yêu cầu số lượng từ 1 | Trả lỗi |
-| Field JSON là `null` | Key tồn tại với giá trị `NULL` | Dùng `IS NULL` khi thật sự muốn tìm |
-| Field JSON không tồn tại | Key `MISSING` | Dùng `IS MISSING` khi thật sự muốn tìm |
-| `tags == []` trong document | Mảng có mặt nhưng không có phần tử | `ANY` không tìm được phần tử phù hợp |
+| `postalCode == null` | Caller did not request postal code filtering | Do not add a `WHERE` predicate |
+| `postalCode == "  "` | Whitespace-only string treated as unfiltered | Do not add a condition |
+| `statuses == null` | No status filter | Omit `IN` |
+| `statuses.isEmpty()` | Invalid input under this lesson's contract | Return validation error |
+| `minQuantity == 0` | Zero was passed, but business rule requires quantity >= 1 | Return error |
+| JSON field is `null` | Key exists with `NULL` value | Use `IS NULL` when intentionally searching for it |
+| JSON field does not exist | Key is `MISSING` | Use `IS MISSING` when intentionally searching for it |
+| `tags == []` in document | Array is present with no elements | `ANY` finds no matching element |
 
-**Quy tắc:** khi bộ lọc là tùy chọn, kiểm tra xem **tham số đầu vào có được cung cấp hợp lệ hay không** trước khi tạo điều kiện. Không viết `field = NULL` để diễn đạt “bỏ qua bộ lọc”.
+**Rule:** when a filter is optional, check whether **the input parameter was validly supplied** before building a condition. Never write `field = NULL` to mean "ignore this filter."
 
-### 6.1. Hai phong cách dựng truy vấn động
+### 6.1. Two Styles for Building Dynamic Queries
 
-**Thêm điều kiện khi cần:** chỉ nối một đoạn `AND ...` nếu tham số hiện diện. Đây là cách dùng trong ví dụ Java ở phần 7:
+**Append conditions as needed:** only append an `AND ...` clause when the parameter is present. This is the approach used in the Java example in Section 7:
 
 ```sql
 WHERE o.tenant_id = $tenantId
@@ -316,21 +316,21 @@ WHERE o.tenant_id = $tenantId
   AND o.shipping.postal_code = $postalCode
 ```
 
-Nếu `postalCode` không có, bỏ **toàn bộ** điều kiện cuối. Ưu điểm là câu query ít điều kiện dư thừa, giúp dễ đọc và dễ lập index hơn.
+If `postalCode` is absent, drop **the entire** last condition. The advantage is fewer redundant predicates, making the query easier to read and easier to index.
 
-**Một câu query cố định có điều kiện vô hiệu hóa:**
+**A fixed query with toggleable predicates:**
 
 ```sql
 WHERE o.tenant_id = $tenantId
   AND ($postalCode IS NULL OR o.shipping.postal_code = $postalCode)
 ```
 
-Cách này có thể thuận tiện cho một số API, nhưng phải chấp nhận semantics `NULL` đã quy định và xem lại khả năng tối ưu index của nhánh `OR`. Với nhiều điều kiện tùy chọn, query cố định dễ trở nên khó tối ưu và khó phân biệt giữa “không lọc” với “muốn tìm JSON `NULL`”.
+This can be convenient for some APIs, but you must account for `NULL` semantics and inspect whether the `OR` branch degrades index optimization. With many optional filters, fixed queries quickly become hard to optimize and blur the distinction between "no filter" and "find JSON `NULL`."
 
-### 6.2. Điều kiện bắt buộc phải nằm ngoài các nhóm tùy chọn
+### 6.2. Mandatory Conditions Must Stay Outside Optional Groups
 
 ```sql
--- Đúng: tenant bao phủ cả hai nhánh.
+-- Correct: tenant covers both branches.
 WHERE o.tenant_id = $tenantId
   AND (
       o.status IN $statuses
@@ -338,13 +338,13 @@ WHERE o.tenant_id = $tenantId
   )
 ```
 
-Nếu chuyển `o.tenant_id = $tenantId` vào một nhánh `OR` duy nhất, các document của tenant khác có thể vượt qua nhánh còn lại. Khi API cho phép tổ hợp `AND`/`OR` tùy chọn, luôn xây một nhóm **điều kiện phân quyền chung** ở ngoài cùng.
+If `o.tenant_id = $tenantId` were placed inside only one `OR` branch, documents from other tenants could match the other branch. Whenever an API supports optional `AND`/`OR` combinations, always build an outer group of **mandatory authorization conditions**.
 
-## 7. Ví dụ hoàn chỉnh: dựng bộ lọc tùy chọn bằng SQL++ tham số hóa
+## 7. Complete Example: Building Optional Filters with Parameterized SQL++
 
-Ta dùng Spring Data Couchbase để lưu/đọc entity thông thường; với **điều kiện mảng có lượng từ `ANY` và nhiều alias `@Field`**, ví dụ dưới chọn Couchbase Java SDK để chủ động ghi đúng đường dẫn JSON và cấu trúc ngoặc. Kết quả SDK là `JsonObject`, không tự chạy qua Spring Data entity converter.
+We use Spring Data Couchbase for routine entity saves and reads; for **array conditions using the `ANY` quantifier and multiple `@Field` aliases**, the example below uses the Couchbase Java SDK so we explicitly control JSON paths and parenthesization. SDK results are `JsonObject` instances and do not automatically pass through Spring Data's entity converter.
 
-### 7.1. DTO bộ lọc
+### 7.1. Filter DTO
 
 ```java
 import java.util.Set;
@@ -361,15 +361,15 @@ public record OrderFilter(
 ) {}
 ```
 
-Trong hợp đồng này:
+Under this contract:
 
-- `postalCode`, `tag`, `sku` có thể vắng mặt.
-- `statuses` là một tập trạng thái **được phép**, không phải chuỗi SQL++.
-- `minItemQuantity` có thể đi kèm `sku` hoặc đứng riêng: khi đứng riêng, lọc “có ít nhất một dòng hàng với số lượng từ N”.
-- `createdFromInclusive` và `createdBeforeExclusive` là epoch milliseconds, khoảng **[từ, trước)**.
-- `tenantId` **không nằm trong DTO** vì phải lấy từ ngữ cảnh đã xác thực.
+- `postalCode`, `tag`, and `sku` may be absent.
+- `statuses` is a set of **allowed** statuses, not raw SQL++ strings.
+- `minItemQuantity` may accompany `sku` or stand alone: when standing alone, it matches "at least one line item with quantity >= N."
+- `createdFromInclusive` and `createdBeforeExclusive` are epoch milliseconds, forming **[from, before)**.
+- `tenantId` is **excluded from the DTO** because it must come from the authenticated context.
 
-### 7.2. Service dựng câu query
+### 7.2. Query-Building Service
 
 ```java
 import java.util.List;
@@ -397,16 +397,16 @@ public final class DynamicOrderSearch {
         Objects.requireNonNull(filter, "filter");
 
         if (!hasText(trustedTenantId)) {
-            throw new IllegalArgumentException("Thiếu tenant đã xác thực");
+            throw new IllegalArgumentException("Missing authenticated tenant");
         }
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit phải trong [1, 100]");
+            throw new IllegalArgumentException("limit must be in [1, 100]");
         }
         if (filter.createdFromInclusive() != null
                 && filter.createdBeforeExclusive() != null
                 && filter.createdFromInclusive()
                         >= filter.createdBeforeExclusive()) {
-            throw new IllegalArgumentException("Khoảng thời gian không hợp lệ");
+            throw new IllegalArgumentException("Invalid time range");
         }
 
         StringBuilder sql = new StringBuilder("""
@@ -421,16 +421,16 @@ public final class DynamicOrderSearch {
                 .put("tenantId", trustedTenantId)
                 .put("limit", limit);
 
-        // Scalar status thuộc danh sách các trạng thái đầu vào.
+        // Scalar status belongs to the input status list.
         if (filter.statuses() != null) {
             if (filter.statuses().isEmpty()
                     || filter.statuses().size() > ALLOWED_STATUSES.size()) {
-                throw new IllegalArgumentException("Tập trạng thái không hợp lệ");
+                throw new IllegalArgumentException("Invalid status set");
             }
             JsonArray allowed = JsonArray.create();
             for (String status : filter.statuses()) {
                 if (status == null || !ALLOWED_STATUSES.contains(status)) {
-                    throw new IllegalArgumentException("Trạng thái không hợp lệ");
+                    throw new IllegalArgumentException("Invalid status");
                 }
                 allowed.add(status);
             }
@@ -438,20 +438,20 @@ public final class DynamicOrderSearch {
             params.put("statuses", allowed);
         }
 
-        // Trường lồng nhau dạng object.
+        // Nested object field.
         if (hasText(filter.postalCode())) {
             sql.append(" AND o.shipping.postal_code = $postalCode");
             params.put("postalCode", filter.postalCode().trim());
         }
 
-        // Mảng chuỗi: ít nhất một tag đúng bằng giá trị cần tìm.
+        // String array: at least one tag equals the target value.
         if (hasText(filter.tag())) {
             sql.append(
                     " AND ANY t IN o.tags SATISFIES t = $tag END");
             params.put("tag", filter.tag().trim());
         }
 
-        // Mảng object: SKU và số lượng cùng nằm trên một line_item.
+        // Object array: SKU and quantity evaluated on the same line_item.
         if (hasText(filter.sku()) || filter.minItemQuantity() != null) {
             StringBuilder itemCondition = new StringBuilder();
 
@@ -462,7 +462,7 @@ public final class DynamicOrderSearch {
 
             if (filter.minItemQuantity() != null) {
                 if (filter.minItemQuantity() < 1) {
-                    throw new IllegalArgumentException("minItemQuantity phải >= 1");
+                    throw new IllegalArgumentException("minItemQuantity must be >= 1");
                 }
                 if (itemCondition.length() > 0) {
                     itemCondition.append(" AND ");
@@ -485,7 +485,7 @@ public final class DynamicOrderSearch {
             params.put("createdBefore", filter.createdBeforeExclusive());
         }
 
-        // Tên trường sắp xếp được cố định trong code.
+        // Sort field names are fixed in code.
         sql.append(" ORDER BY o.created_at_ms DESC, META(o).id DESC");
         sql.append(" LIMIT $limit");
 
@@ -501,18 +501,18 @@ public final class DynamicOrderSearch {
 }
 ```
 
-**Những quyết định trong ví dụ:**
+**Design decisions in this example:**
 
-1. `WHERE o.tenant_id = $tenantId` luôn xuất hiện, kể cả khi toàn bộ bộ lọc tùy chọn đều rỗng. `tenantId` chỉ lấy từ ngữ cảnh tin cậy.
-2. Các đoạn SQL++ được nối thêm đều là **chuỗi hằng do lập trình viên viết**. Giá trị `sku`, `tag`, trạng thái và thời gian được bind bằng named parameters.
-3. Danh sách trạng thái được kiểm tra hợp lệ trước khi đưa vào `JsonArray`. Đầu vào `statuses=[]` sẽ được từ chối; `statuses=null` nghĩa là không lọc.
-4. `ANY li ... SATISFIES` chỉ được thêm **một lần** khi có SKU hoặc số lượng; vì vậy hai điều kiện luôn áp dụng trên cùng một phần tử.
-5. Có `LIMIT` giới hạn 100 bản ghi và thứ tự phụ bằng `META(o).id`. Nếu cần phân trang nhiều trang, có thể bổ sung `OFFSET` hoặc thiết kế cursor; phải kiểm tra nhất quán thứ tự và chi phí.
-6. Ví dụ dùng SDK trực tiếp, vì vậy phải ánh xạ kết quả về DTO nếu API cần một kiểu Java riêng. Với thao tác CRUD theo document key, repository hoặc `CouchbaseTemplate` vẫn là lựa chọn phù hợp.
+1. `WHERE o.tenant_id = $tenantId` is always present, even when all optional filters are empty. `tenantId` comes solely from a trusted context.
+2. Appended SQL++ clauses are **developer-authored string constants**. Values for `sku`, `tag`, statuses, and timestamps are bound as named parameters.
+3. The status list is validated before being added to `JsonArray`. Input `statuses=[]` is rejected; `statuses=null` means unfiltered.
+4. `ANY li ... SATISFIES` is added **at most once** whenever SKU or quantity is supplied, ensuring both conditions evaluate on the same element.
+5. `LIMIT` caps results at 100 and `META(o).id` provides a deterministic tie-breaker. For multi-page navigation, add `OFFSET` or design a cursor; verify ordering stability and cost.
+6. Because the example uses the SDK directly, map rows to DTOs if your API expects a custom Java type. For CRUD operations by document key, repositories or `CouchbaseTemplate` remain the right fit.
 
-### 7.3. Câu SQL++ được tạo ra
+### 7.3. Generated SQL++ Statement
 
-Giả sử gọi service với `statuses = {"PAID", "SHIPPED"}`, `postalCode = "700000"`, `tag = "priority"`, `sku = "SKU-42"`, `minItemQuantity = 2`. Logic truy vấn sau khi dựng tương đương:
+Suppose the service is called with `statuses = {"PAID", "SHIPPED"}`, `postalCode = "700000"`, `tag = "priority"`, `sku = "SKU-42"`, and `minItemQuantity = 2`. The constructed query logic is:
 
 ```sql
 SELECT META(o).id AS documentId,
@@ -530,37 +530,37 @@ ORDER BY o.created_at_ms DESC, META(o).id DESC
 LIMIT $limit;
 ```
 
-Để kiểm tra cả dấu ngoặc và tham số thực tế, cần chạy thử với dữ liệu có cùng tên SKU trên nhiều dòng và dữ liệu thuộc ít nhất hai tenant. Kết quả tìm kiếm không chỉ phụ thuộc câu `WHERE`; chỉ mục SQL++, trạng thái document và mức nhất quán truy vấn cũng quyết định dữ liệu quan sát được.
+To verify both parenthesization and actual parameter binding, test with documents containing the same SKU across multiple lines and documents from at least two tenants. Search results depend not only on `WHERE`; SQL++ indexes, document state, and query scan consistency also govern what data is observed.
 
-## 8. Index cho trường lồng nhau và mảng
+## 8. Indexes for Nested Fields and Arrays
 
-Secondary index phải chỉ rõ **tên field JSON đã lưu**, không phải tên thuộc tính Java trong DTO:
+Secondary indexes must specify **stored JSON field names**, not Java property names from a DTO:
 
 ```sql
--- Khi thường lọc tenant + status + thời gian.
+-- When frequently filtering by tenant + status + time.
 CREATE INDEX ix_orders_tenant_status_created
 ON `shop`.`sales`.`orders`(
     tenant_id, status, created_at_ms
 );
 
--- Khi thường lọc tenant + mã bưu chính + thời gian.
+-- When frequently filtering by tenant + postal code + time.
 CREATE INDEX ix_orders_tenant_postal_created
 ON `shop`.`sales`.`orders`(
     tenant_id, shipping.postal_code, created_at_ms
 );
 ```
 
-Với `ANY` trên mảng, cân nhắc **array index** nếu truy vấn đủ thường xuyên và có lượng dữ liệu lớn:
+For `ANY` over arrays, consider an **array index** when queries are frequent enough and dataset size is large:
 
 ```sql
--- Index phần tử của mảng tags.
+-- Index elements of the tags array.
 CREATE INDEX ix_orders_tenant_tags
 ON `shop`.`sales`.`orders`(
     tenant_id,
     DISTINCT ARRAY t FOR t IN tags END
 );
 
--- Index SKU từ từng object trong mảng line_items.
+-- Index SKUs from each object in the line_items array.
 CREATE INDEX ix_orders_tenant_item_sku
 ON `shop`.`sales`.`orders`(
     tenant_id,
@@ -568,9 +568,9 @@ ON `shop`.`sales`.`orders`(
 );
 ```
 
-Đây là **ví dụ thiết kế ban đầu**, không bảo đảm cả truy vấn kết hợp trong phần 7 đều được index tối ưu. Các biểu thức `ANY` trong `WHERE` cần tương thích với expression của array index; khi bổ sung `quantity` vào điều kiện phần tử, có thể cần index khác hoặc thiết kế index gồm cả biểu thức phục vụ truy vấn.
+These are **initial design examples**; they do not guarantee that the combined query in Section 7 will be maximally indexed. `ANY` expressions in `WHERE` must align with the array index definition; when adding `quantity` to the element predicate, you may need a different index or an expression tailored to the query.
 
-Kiểm tra kế hoạch bằng:
+Check the execution plan with:
 
 ```sql
 EXPLAIN SELECT META(o).id
@@ -581,60 +581,60 @@ WHERE o.tenant_id = "store-01"
       END;
 ```
 
-Quan sát index được chọn, số document/index entry cần đọc, việc sử dụng array index, Fetch và Sort. Thử từng tổ hợp phổ biến: chỉ tenant, tenant + status, tenant + postal code, tenant + tag, tenant + SKU, và kết hợp tất cả. Một index tốt cho truy vấn lọc trên một nhánh chưa chắc tối ưu khi mọi bộ lọc có mặt.
+Inspect the selected index, number of documents/index entries scanned, array index usage, Fetch, and Sort. Test common combinations individually: tenant only, tenant + status, tenant + postal code, tenant + tag, tenant + SKU, and all combined. An index that performs well for one branch may not be optimal when all filters are active.
 
-Index có chi phí dung lượng và cập nhật; tránh tạo tất cả tổ hợp index một cách máy móc. TTL của document có thể làm dữ liệu biến mất giữa hai lượt tìm; các mutation cũng có thể chưa xuất hiện ngay trong chỉ mục SQL++ theo mức scan consistency mặc định. Đối với yêu cầu đọc ngay sau ghi, xem xét scan consistency thích hợp và đánh đổi độ trễ.
+Indexes incur storage and mutation costs; avoid blindly creating indexes for every combination. Document TTL can cause items to vanish between consecutive searches, and recent mutations may not yet appear in SQL++ indexes under the default scan consistency. For read-your-own-writes flows, evaluate an appropriate scan consistency level and its latency trade-off.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng `shipping.postalCode` khi document lưu `shipping.postal_code` | SQL++ đọc tên JSON, không tự suy tên Java | Kiểm tra `@Field`, JSON thật và đường dẫn SQL++ |
-| Dùng `line_items.sku = $sku` như scalar | `line_items` là mảng object | Dùng `ANY li IN ... SATISFIES ... END` |
-| Dùng hai `ANY` riêng cho SKU và quantity | Hai điều kiện có thể khớp hai item khác nhau | Ghép cả hai phép so sánh trong **cùng một** `SATISFIES` |
-| Nhầm `o.status IN $statuses` với tìm `$tag` trong `o.tags` | Hai hướng membership khác nhau | Phân biệt scalar và array ngay từ hợp đồng dữ liệu |
-| Xem `null`, chuỗi rỗng và `[]` là một | Làm thay đổi semantics của API | Quy định rõ cách xử lý từng trạng thái |
-| Bỏ điều kiện `tenant_id` khi mọi filter rỗng | Có thể lộ kết quả ngoài tenant | Giữ tenant ở mức điều kiện bắt buộc |
-| Nối tên field/giá trị request vào SQL++ | Có thể sinh identifier tùy ý và nguy cơ injection | Whitelist identifier, bind mọi giá trị |
-| Dùng `EVERY` để yêu cầu mảng không rỗng | `EVERY` trên mảng rỗng là `TRUE` | Chọn `ANY AND EVERY` nếu đúng nghiệp vụ |
-| Tạo index trên tên property Java | Index có thể không phù hợp JSON lưu trữ | Dùng field path thực và `EXPLAIN` |
-| Trang sâu với `OFFSET` lớn | Chi phí lớn và kết quả có thể thay đổi giữa các lần đọc | Giới hạn trang, dùng thứ tự ổn định, cân nhắc cursor |
+| Using `shipping.postalCode` when documents store `shipping.postal_code` | SQL++ reads JSON keys, not Java names | Verify `@Field`, real JSON, and SQL++ paths |
+| Using `line_items.sku = $sku` like a scalar | `line_items` is an array of objects | Use `ANY li IN ... SATISFIES ... END` |
+| Using two separate `ANY` clauses for SKU and quantity | The two conditions can match two different items | Put both comparisons inside **one** `SATISFIES` |
+| Confusing `o.status IN $statuses` with searching `$tag` in `o.tags` | Opposite membership directions | Distinguish scalars vs. arrays in the data contract |
+| Treating `null`, empty string, and `[]` identically | Alters API semantics | Specify handling for each state explicitly |
+| Dropping `tenant_id` when all optional filters are empty | Can expose results across tenants | Keep tenant at the mandatory predicate level |
+| Concatenating request field names or values into SQL++ | Allows arbitrary identifiers and injection risk | Allowlist identifiers, bind all values |
+| Using `EVERY` to require a non-empty array | `EVERY` on an empty array evaluates to `TRUE` | Choose `ANY AND EVERY` when business logic requires it |
+| Creating indexes on Java property names | Index may not match stored JSON | Use actual stored paths and `EXPLAIN` |
+| Deep pages with large `OFFSET` | High cost and shifting results between reads | Cap page size, use deterministic ordering, consider cursors |
 
-## 10. Kiểm thử tích hợp quan trọng
+## 10. Essential Integration Tests
 
-Để phát hiện lỗi lọc mảng và điều kiện tùy chọn, cần chuẩn bị dữ liệu thật trong Couchbase, ít nhất gồm:
+To catch array-filtering and optional-condition bugs, seed real documents in Couchbase containing at least:
 
-| Đơn | Tenant | Status | Postal | Tags | Line items | Trường hợp |
+| Order | Tenant | Status | Postal | Tags | Line Items | Test Case |
 | --- | --- | --- | --- | --- | --- | --- |
-| A | store-01 | PAID | 700000 | `["priority"]` | `[{SKU-42, 2}]` | Khớp mọi bộ lọc |
-| B | store-01 | PAID | 700000 | `["priority"]` | `[{SKU-42, 1}, {SKU-99, 5}]` | Không khớp **cùng item** với yêu cầu SKU-42, minQty=2 |
-| C | store-01 | NEW | 700000 | `[]` | `[]` | Không khớp tag/SKU |
-| D | store-01 | SHIPPED | *missing* | `["priority"]` | `[{SKU-42, 3}]` | Không khớp postal |
-| E | store-02 | PAID | 700000 | `["priority"]` | `[{SKU-42, 4}]` | Không được xuất hiện vì sai tenant |
+| A | store-01 | PAID | 700000 | `["priority"]` | `[{SKU-42, 2}]` | Matches all filters |
+| B | store-01 | PAID | 700000 | `["priority"]` | `[{SKU-42, 1}, {SKU-99, 5}]` | Fails **same-item** check for SKU-42, minQty=2 |
+| C | store-01 | NEW | 700000 | `[]` | `[]` | Fails tag/SKU filters |
+| D | store-01 | SHIPPED | *missing* | `["priority"]` | `[{SKU-42, 3}]` | Fails postal filter |
+| E | store-02 | PAID | 700000 | `["priority"]` | `[{SKU-42, 4}]` | Must not appear due to wrong tenant |
 
-Các ca kiểm thử nên bao gồm:
+Test cases should cover:
 
-1. **Không truyền bộ lọc tùy chọn:** chỉ trả đơn trong tenant hiện tại, vẫn chịu `LIMIT`.
-2. **Mỗi bộ lọc riêng:** postal, statuses, tag, SKU, minQuantity, thời gian; đối chiếu đúng các document.
-3. **Kết hợp nhiều bộ lọc:** tất cả nhánh `AND` cùng thỏa mới được trả về.
-4. **Same-element:** bản ghi B bị loại với `SKU-42` và `minQty=2` dù một dòng khác có quantity cao.
-5. **Biên thời gian:** `createdFromInclusive` được lấy khi đúng bằng mốc; `createdBeforeExclusive` bị loại khi đúng bằng mốc.
-6. **Đầu vào không hợp lệ:** `statuses=[]`, status không cho phép, `minItemQuantity=0`, khoảng thời gian đảo, `limit>100`.
-7. **JSON đa trạng thái:** `MISSING`, `NULL`, `[]` và object lồng không có trường con.
-8. **Bảo vệ tenant:** bản ghi E không xuất hiện kể cả khi mọi bộ lọc khác khớp.
-9. **Index và phân trang:** chạy `EXPLAIN`, đo thời gian trên dữ liệu đại diện và kiểm tra thứ tự ổn định.
+1. **No optional filters:** returns only orders in the current tenant, still bounded by `LIMIT`.
+2. **Each individual filter:** postal code, statuses, tag, SKU, minQuantity, and time range; verify exact matched documents.
+3. **Combined filters:** only documents satisfying all `AND` branches are returned.
+4. **Same-element match:** document B is excluded for `SKU-42` and `minQty=2` even though another line has a higher quantity.
+5. **Time boundaries:** `createdFromInclusive` is included at exact equality; `createdBeforeExclusive` is excluded at exact equality.
+6. **Invalid inputs:** `statuses=[]`, disallowed status, `minItemQuantity=0`, inverted time range, `limit>100`.
+7. **Multi-state JSON:** `MISSING`, `NULL`, `[]`, and nested objects missing child fields.
+8. **Tenant isolation:** document E never appears even when every other filter matches.
+9. **Indexes and pagination:** run `EXPLAIN`, measure latency on representative data, and verify deterministic ordering.
 
-Một lưu ý về chức năng `count`: truy vấn đếm phải dùng **chính xác cùng bộ lọc** như truy vấn lấy dữ liệu, nhưng không áp dụng `LIMIT`/`OFFSET` của trang. Trong tình huống dữ liệu bị cập nhật hoặc TTL hết hạn giữa hai truy vấn, `count` và danh sách có thể phản ánh hai thời điểm khác nhau; nếu nghiệp vụ yêu cầu snapshot nhất quán, phải thiết kế giải pháp phù hợp thay vì giả định hai câu query độc lập là một giao dịch.
+A note on `count`: a counting query must use **the exact same filters** as the data query, without the page's `LIMIT`/`OFFSET`. If data is updated or TTL expires between the two queries, `count` and the item list may reflect slightly different points in time; if business rules require a consistent snapshot, design an appropriate solution rather than assuming two independent queries form a single transaction.
 
-## 11. Bài tập tự luyện
+## 11. Practice Exercises
 
-**Bài 1 — Lựa chọn toán tử.** Viết SQL++ cho ba yêu cầu:
+**Exercise 1 — Choosing operators.** Write SQL++ for three requirements:
 
-- `status` phải thuộc `["PAID", "SHIPPED"]`.
-- `tags` phải chứa chuỗi `"mobile"`.
-- Một dòng trong `line_items` phải có SKU `"SKU-42"` và `quantity >= 2`.
+- `status` must be in `["PAID", "SHIPPED"]`.
+- `tags` must contain `"mobile"`.
+- A line in `line_items` must have SKU `"SKU-42"` and `quantity >= 2`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```sql
 WHERE o.status IN ["PAID", "SHIPPED"]
@@ -644,17 +644,17 @@ WHERE o.status IN ["PAID", "SHIPPED"]
       END
 ```
 
-**Bài 2 — Phát hiện nhầm item.** Cho `line_items = [{sku:"A", quantity:1}, {sku:"B", quantity:9}]`. Giải thích vì sao hai biểu thức `ANY` độc lập có thể báo đơn khớp yêu cầu SKU A, số lượng từ 5; sửa lại bằng một `ANY`.
+**Exercise 2 — Catching item mismatch.** Given `line_items = [{sku:"A", quantity:1}, {sku:"B", quantity:9}]`, explain why two independent `ANY` expressions would wrongly match a request for SKU A with quantity >= 5, and fix it using a single `ANY`.
 
-**Bài 3 — Hợp đồng đầu vào.** Phân tích `statuses=null`, `statuses=[]`, `statuses=["PAID"]`, `tag=" "` và `minItemQuantity=0`. Chỉ ra trường hợp nào bỏ bộ lọc, trường hợp nào hợp lệ, trường hợp nào cần trả lỗi theo ví dụ.
+**Exercise 3 — Input contract.** Analyze `statuses=null`, `statuses=[]`, `statuses=["PAID"]`, `tag=" "`, and `minItemQuantity=0`. Identify which skip the filter, which are valid, and which should return an error under the example contract.
 
-**Bài 4 — Truy vấn “mọi phần tử”.** Viết truy vấn chỉ lấy các đơn có mảng `line_items` **không rỗng** và mọi phần tử đều có `quantity > 0`. Giải thích vì sao không chọn `EVERY` đơn lẻ.
+**Exercise 4 — "Every element" query.** Write a query that returns only orders with a **non-empty** `line_items` array where every element has `quantity > 0`. Explain why `EVERY` alone is incorrect.
 
-## 12. Ghi nhớ và nguồn tra cứu
+## 12. Key Takeaways and References
 
-**Trường lồng nhau** được đọc theo đường dẫn JSON; **`IN`** kiểm tra giá trị scalar thuộc một tập; **`ANY`** kiểm tra phần tử của mảng; các điều kiện trên cùng phần tử phải nằm trong **cùng một `SATISFIES`**. Với bộ lọc tùy chọn, mỗi trạng thái đầu vào cần semantics rõ ràng trước khi dựng SQL++. Điều kiện phân quyền bắt buộc phải luôn tồn tại và mọi giá trị phải được bind bằng tham số.
+**Nested fields** are read via JSON dot paths; **`IN`** checks whether a scalar value belongs to a set; **`ANY`** checks elements of an array; and conditions on the same element must reside in **the same `SATISFIES`** clause. For optional filters, every input state requires clear semantics before building SQL++. Mandatory authorization conditions must always be present, and all values must be bound as parameters.
 
-Nguồn tài liệu:
+Documentation references:
 
 - [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/object-mapping.html).
 - [Spring Data Couchbase — QueryCriteria API](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/QueryCriteria.html).

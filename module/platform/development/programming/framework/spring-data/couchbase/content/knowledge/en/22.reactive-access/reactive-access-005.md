@@ -1,37 +1,37 @@
-# Phối hợp nhiều thao tác bằng flatMap hoặc concatMap
+# Coordinating Multiple Operations with flatMap or concatMap
 
-Trong **SPRING_DATA_COUCHBASE**, một thao tác đọc hoặc ghi đơn lẻ thường được biểu diễn bằng `Mono<Customer>`; truy vấn nhiều document trả `Flux<Customer>`. Ở lớp service, nghiệp vụ hiếm khi chỉ có một thao tác: có thể cần **đọc khách hàng → kiểm tra tenant → sửa điểm → lưu**, hoặc **đọc một danh sách ID → gọi Couchbase cho từng ID → tổng hợp kết quả**, hay **xử lý từng sự kiện theo đúng thứ tự**. Đây là lúc các toán tử Reactor như **`flatMap`**, **`concatMap`** và **`flatMapSequential`** trở nên quan trọng.
+In **SPRING_DATA_COUCHBASE**, a single read or write operation is typically represented by `Mono<Customer>`, while querying multiple documents returns `Flux<Customer>`. In the service layer, business logic rarely involves just one operation: you may need to **read customer → verify tenant → update points → save**, or **read a list of IDs → call Couchbase for each ID → aggregate results**, or **process events in strict sequence**. This is where Reactor operators such as **`flatMap`**, **`concatMap`**, and **`flatMapSequential`** become essential.
 
-Ba toán tử đều có thể biến từng phần tử đầu vào thành một publisher khác, nhưng chúng **khác nhau về mức đồng thời, thứ tự phát kết quả và đặc tính sử dụng tài nguyên**. Nếu dùng `flatMap` cho một chuỗi sự kiện phải xử lý tuần tự, kết quả có thể đến sai thứ tự và các mutation trên cùng document có thể xung đột CAS. Ngược lại, nếu dùng `concatMap` cho hàng nghìn thao tác đọc độc lập, ứng dụng có thể bỏ lỡ khả năng phục vụ nhiều yêu cầu I/O đồng thời một cách có kiểm soát.
+All three operators transform each input element into another publisher, yet they **differ in concurrency, output emission order, and resource characteristics**. Using `flatMap` on a sequence of events that must run serially can deliver out-of-order results and trigger CAS conflicts on the same document. Conversely, using `concatMap` for thousands of independent reads misses the ability to serve many concurrent I/O requests in a controlled way.
 
-Bài thuộc chương **Truy cập phản ứng**, trong module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate`/`ReactiveCouchbaseTemplate` và SQL++. Các ví dụ gắn với bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để phân biệt rõ **thứ tự trong pipeline Reactor** với **tính đúng đắn và bảo đảm nhất quán của Couchbase**.
+This lesson belongs to the **Reactive Access** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer in Spring Data using document mapping, repositories, `CouchbaseTemplate`/`ReactiveCouchbaseTemplate`, and SQL++. Examples tie into buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs to clearly separate **ordering inside a Reactor pipeline** from **Couchbase correctness and consistency guarantees**.
 
-> **Quy tắc trọng tâm:** Dùng `Mono.flatMap` để nối một bước bất đồng bộ sau một bước có kết quả; dùng `Flux.flatMap` cho nhiều thao tác **độc lập** có thể chạy đồng thời; dùng `Flux.concatMap` khi từng thao tác phải được thực hiện **theo thứ tự, không chồng lấn**. Khi muốn đồng thời nhưng phát kết quả đúng thứ tự đầu vào, cân nhắc `flatMapSequential`. Không toán tử nào tự tạo transaction nhiều document.
+> **Core rule:** Use `Mono.flatMap` to chain an asynchronous step after a value-producing step; use `Flux.flatMap` for multiple **independent** operations that can run concurrently; use `Flux.concatMap` when operations must execute **in order without overlapping**. When you want concurrency while emitting results in input order, consider `flatMapSequential`. None of these operators automatically create a multi-document transaction.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `map`, `Mono.flatMap`, `Mono.flatMapMany`, `Flux.flatMap`, `Flux.concatMap` và `Flux.flatMapSequential`.
-2. Nhận biết sự khác nhau giữa **thứ tự subscription**, **thứ tự hoàn tất I/O** và **thứ tự phát `onNext`**.
-3. Dùng `flatMap` để phối hợp **đọc → kiểm tra điều kiện → lưu** trong `ReactiveCouchbaseRepository`.
-4. Dùng tham số concurrency của `Flux.flatMap` để giới hạn số thao tác Couchbase đang diễn ra đồng thời.
-5. Chọn `concatMap` khi phải xử lý tuần tự sự kiện liên quan đến cùng một document hoặc thứ tự nghiệp vụ.
-6. Hiểu trade-off của `flatMapSequential`: inner publisher có thể hoạt động đồng thời nhưng kết quả cần được giữ/buffer để phát đúng thứ tự.
-7. Xử lý document không tồn tại, lỗi kết nối, CAS conflict, timeout và lỗi từng phần tử mà không biến lỗi thành “không có dữ liệu”.
-8. Không nhầm backpressure và `take(n)` trên Reactor với `LIMIT` ở SQL++ hoặc khả năng kiểm soát chi phí query.
-9. Nhận diện trường hợp cần idempotency, optimistic locking/CAS hoặc giao dịch thay vì chỉ đổi toán tử.
-10. Viết `StepVerifier` và integration test kiểm chứng thứ tự, mức đồng thời, kết quả mutation, index consistency và dữ liệu thực tế.
+1. Distinguish `map`, `Mono.flatMap`, `Mono.flatMapMany`, `Flux.flatMap`, `Flux.concatMap`, and `Flux.flatMapSequential`.
+2. Identify differences between **subscription order**, **I/O completion order**, and **`onNext` emission order**.
+3. Use `flatMap` to coordinate **read → validate → save** with `ReactiveCouchbaseRepository`.
+4. Use `Flux.flatMap`'s concurrency parameter to bound simultaneous in-flight Couchbase operations.
+5. Choose `concatMap` when events affecting the same document or business sequence must execute serially.
+6. Understand the trade-off of `flatMapSequential`: inner publishers can run concurrently, while results may be buffered to emit in source order.
+7. Handle missing documents, connection errors, CAS conflicts, timeouts, and per-item errors without converting failures into "no data."
+8. Avoid confusing Reactor backpressure and `take(n)` with SQL++ `LIMIT` or query cost control.
+9. Recognize when idempotency, optimistic locking/CAS, or transactions are needed rather than just swapping operators.
+10. Write `StepVerifier` and integration tests verifying ordering, concurrency, mutation outcomes, index consistency, and real data.
 
-## 2. Mô hình trực giác: một đầu vào, một publisher bên trong
+## 2. Intuitive Model: One Input, One Inner Publisher
 
-Giả sử có ba document ID:
+Suppose you have three document IDs:
 
 ```text
 c01 → c02 → c03
 ```
 
-Với mỗi ID, lời gọi `repository.findById(id)` trả về một `Mono<Customer>`. Như vậy mapper không trả ngay `Customer`, mà trả **một công việc reactive** để lấy customer.
+For each ID, `repository.findById(id)` returns a `Mono<Customer>`. Thus the mapper does not return `Customer` immediately, but rather **a reactive unit of work** to fetch the customer.
 
 ```java
 Flux<String> ids = Flux.just("c01", "c02", "c03");
@@ -39,33 +39,33 @@ Flux<String> ids = Flux.just("c01", "c02", "c03");
 Flux<Customer> customers = ids.flatMap(repository::findById);
 ```
 
-Nếu I/O cho `c03` hoàn tất trước `c01`, `flatMap` có thể phát `c03` trước. Điều này hoàn toàn hợp lệ: **`flatMap` ưu tiên phát dữ liệu sẵn sàng, không hứa giữ thứ tự đầu vào**.
+If I/O for `c03` finishes before `c01`, `flatMap` can emit `c03` first. That is completely valid: **`flatMap` prioritizes emitting ready data and does not promise to preserve input order**.
 
 ```mermaid
 flowchart LR
     A["ID c01"] --> B["findById(c01): Mono"]
     C["ID c02"] --> D["findById(c02): Mono"]
     E["ID c03"] --> F["findById(c03): Mono"]
-    B --> G["Ghép các kết quả"]
+    B --> G["Merge results"]
     D --> G
     F --> G
     G --> H["Flux<Customer>"]
 ```
 
-Cách “ghép” ở bước cuối mới là điểm khác nhau giữa ba toán tử:
+How results are "merged" at the final step is what separates the three operators:
 
-| Toán tử | Inner publishers | Thứ tự kết quả | Phù hợp |
+| Operator | Inner publishers | Output order | Best fit |
 | --- | --- | --- | --- |
-| `Flux.flatMap` | Có thể subscribe/chạy đồng thời | Có thể **khác thứ tự** đầu vào | Đọc độc lập, fan-out I/O, throughput. |
-| `Flux.concatMap` | Xử lý inner tuần tự, đợi inner trước hoàn tất mới chuyển tiếp | Giữ thứ tự theo nguồn | Chuỗi sự kiện có ràng buộc thứ tự. |
-| `Flux.flatMapSequential` | Có thể subscribe nhiều inner đồng thời | **Phát kết quả theo thứ tự đầu vào** | Nhiều I/O độc lập nhưng API cần output có thứ tự. |
-| `Mono.flatMap` | Chỉ có tối đa một giá trị từ Mono nguồn; nối sang một Mono khác | Không có bài toán reorder nhiều phần tử nguồn | Đọc → validate → save. |
+| `Flux.flatMap` | Can subscribe/run concurrently | May **differ from input order** | Independent reads, I/O fan-out, throughput. |
+| `Flux.concatMap` | Processes inners sequentially, waiting for previous to finish | Preserves source order | Ordered event sequences. |
+| `Flux.flatMapSequential` | Can subscribe multiple inners concurrently | **Emits results in input order** | Independent concurrent I/O when API requires ordered output. |
+| `Mono.flatMap` | At most one value from source Mono; chains to another Mono | No multi-element reordering issue | Read → validate → save. |
 
-**Lưu ý:** Với `Flux` mà mỗi inner có thể phát **nhiều** item, thứ tự cũng liên quan đến từng luồng con. `concatMap` phát hết một inner trước khi sang inner kế tiếp; `flatMap` có thể trộn xen kẽ item của các inner; `flatMapSequential` giữ thứ tự theo vị trí inner nhưng có thể buffer dữ liệu của inner hoàn tất sớm.
+**Note:** For `Flux` where each inner publisher can emit **multiple** items, ordering also applies across sub-streams. `concatMap` drains each inner completely before moving to the next; `flatMap` can interleave items from inners; `flatMapSequential` keeps inner sequence positions but may buffer items from inners that finish early.
 
-## 3. Mô hình dữ liệu Couchbase dùng xuyên suốt
+## 3. Couchbase Data Model Used Throughout
 
-Giả sử ứng dụng CRM dùng bucket `app`, scope `crm`, collection `customers`. Một document:
+Suppose the CRM app uses bucket `app`, scope `crm`, collection `customers`. A document:
 
 ```json
 {
@@ -77,7 +77,7 @@ Giả sử ứng dụng CRM dùng bucket `app`, scope `crm`, collection `custome
 }
 ```
 
-Couchbase còn có **document ID** riêng, ví dụ `customer::tenant-a::C001`. Entity:
+Couchbase also has a separate **document ID**, such as `customer::tenant-a::C001`. Entity:
 
 ```java
 package example.crm;
@@ -131,11 +131,11 @@ public class Customer {
         this.status = status;
     }
 
-    // Constructor nghiệp vụ và accessors khác được lược bỏ.
+    // Business constructors and other accessors omitted.
 }
 ```
 
-`@Field` dùng tên JSON đã mapping, còn method repository dùng **property Java** như `tenantId` và `loyaltyPoints`. `@Id` là khóa document; `@Version` liên quan đến optimistic locking/CAS theo cơ chế Spring Data Couchbase của phiên bản đang chạy, không tự đồng nghĩa một field JSON tên `version`.
+`@Field` specifies mapped JSON names, whereas repository methods use **Java properties** such as `tenantId` and `loyaltyPoints`. `@Id` is the document key; `@Version` relates to optimistic locking/CAS per the running Spring Data Couchbase version, not automatically a JSON field named `version`.
 
 Repository:
 
@@ -155,50 +155,50 @@ public interface CustomerRepository
 }
 ```
 
-Ví dụ trong bài giả định đã cấu hình kết nối, credentials, bucket/scope/collection và converters. Phần lớn thao tác `findById`/`save`/`delete` với ID sử dụng đường key-value; truy vấn theo field như `findByTenantIdAndStatus` thường được diễn đạt bằng SQL++ qua Query Service và secondary index.
+Examples assume connectivity, credentials, bucket/scope/collection, and converters are configured. Most `findById`/`save`/`delete` operations by ID use the key-value path; field queries such as `findByTenantIdAndStatus` typically run via SQL++ through the Query Service and secondary indexes.
 
-## 4. Trước hết: `map` không phải `flatMap`
+## 4. First: `map` Is Not `flatMap`
 
-`map` dùng để biến đổi **giá trị đồng bộ**:
+`map` transforms **a value synchronously**:
 
 ```java
 Mono<String> idMono = repository.findById(id)
     .map(Customer::getId);
 ```
 
-Hàm `Customer::getId` trả ngay `String`, nên kết quả là `Mono<String>`.
+`Customer::getId` returns `String` immediately, so the result is `Mono<String>`.
 
-Nhưng nếu mapper **trả thêm publisher**:
+However, if the mapper **returns another publisher**:
 
 ```java
 Mono<Mono<Customer>> nested = repository.findById(id)
     .map(repository::save);
 ```
 
-thì `map` không tự subscribe publisher bên trong. Kết quả là `Mono<Mono<Customer>>`; biến ngoài có thể hoàn tất khi nó **phát ra đối tượng publisher bên trong**, trong khi save chưa được tiêu thụ.
+then `map` does not subscribe to the inner publisher. The result is `Mono<Mono<Customer>>`; the outer stream can complete by **emitting the inner publisher object**, leaving the save unconsumed.
 
-Đúng ý định nối thao tác bất đồng bộ:
+Proper chaining of an asynchronous operation:
 
 ```java
 Mono<Customer> saved = repository.findById(id)
     .flatMap(repository::save);
 ```
 
-Đoạn này chỉ minh họa khác biệt kiểu; **nó chưa sửa field nào và chưa có kiểm tra quyền**. Không nên dùng nó như code update hoàn chỉnh.
+This snippet only shows the type difference; **it modifies no fields and performs no authorization check**. Do not use it as complete update code.
 
-| Hàm mapper trả về | Operator nên xem xét | Kiểu kết quả |
+| Mapper return signature | Operator to consider | Result type |
 | --- | --- | --- |
 | `Customer → String` | `map` | `Mono<String>` |
 | `Customer → Mono<Customer>` | `Mono.flatMap` | `Mono<Customer>` |
 | `Customer → Flux<Order>` | `Mono.flatMapMany` | `Flux<Order>` |
-| `String ID → Mono<Customer>` trên nguồn `Flux<String>` | `Flux.flatMap`/`concatMap` | `Flux<Customer>` |
-| `Customer → Mono<Void>` | `flatMap` kết hợp `then` nếu chỉ cần completion | Tùy hợp đồng kết quả |
+| `String ID → Mono<Customer>` over `Flux<String>` | `Flux.flatMap`/`concatMap` | `Flux<Customer>` |
+| `Customer → Mono<Void>` | `flatMap` combined with `then` if only completion matters | Depends on result contract |
 
-**Câu hỏi trước khi chọn:** “Hàm gọi tiếp theo trả giá trị Java ngay hay trả một `Publisher`?”. Nếu trả publisher, cần một operator có chức năng kết hợp publisher, không chỉ `map`.
+**Question to ask before choosing:** "Does the next function return a Java value immediately or a `Publisher`?" If it returns a publisher, you need a publisher-flattening operator, not just `map`.
 
-## 5. `Mono.flatMap`: đọc → kiểm tra → ghi
+## 5. `Mono.flatMap`: Read → Validate → Write
 
-Giả sử nhân viên chỉ được tăng điểm của customer **thuộc tenant đã xác thực**, còn customer có status khác `ACTIVE` không được cập nhật.
+Suppose staff may only update points for customers **belonging to the authenticated tenant**, and customers whose status is not `ACTIVE` cannot be updated.
 
 ```java
 import java.util.NoSuchElementException;
@@ -244,42 +244,42 @@ public class CustomerPointService {
 }
 ```
 
-Đây là quy trình **đặt điểm thành một giá trị tuyệt đối** (*set*), không phải “cộng điểm”. Việc chọn set giúp bàn về retry dễ hơn; cộng điểm là nghiệp vụ có rủi ro lặp mutation khi timeout.
+This flow **sets points to an absolute value** (*set*), rather than "adding points." Choosing set makes reasoning about retries simpler; incrementing points risks duplicate mutations upon timeout.
 
-Pipeline hoạt động theo thứ tự:
+The pipeline runs in sequence:
 
-1. `findById` trả `Mono<Customer>` cho ID.
-2. `filter` giữ entity khi tenant khớp context được server xác thực.
-3. `switchIfEmpty` biến không tồn tại hoặc không thuộc tenant thành lỗi nghiệp vụ theo chính sách 404 chung.
-4. `flatMap` chỉ được gọi khi có một `Customer`.
-5. Sau khi kiểm tra status, `save` trả `Mono<Customer>` được compose vào luồng.
-6. Subscriber nhận customer đã lưu nếu thao tác hoàn tất, hoặc nhận `onError` nếu một bước lỗi.
+1. `findById` returns `Mono<Customer>` for the ID.
+2. `filter` keeps the entity when the tenant matches the server-authenticated context.
+3. `switchIfEmpty` turns missing or cross-tenant cases into a domain error matching a unified 404 policy.
+4. `flatMap` is invoked only when a `Customer` is emitted.
+5. After checking status, `save` returns a `Mono<Customer>` composed into the stream.
+6. The subscriber receives the saved customer on completion, or `onError` if any step fails.
 
-### 5.1. Vì sao `flatMap` không tạo transaction?
+### 5.1. Why Does `flatMap` Not Create a Transaction?
 
-Giả sử một request khác sửa document giữa `findById` và `save`. Chuỗi trên **không tự khóa** document. Với `@Version`/CAS được cấu hình và dùng đúng, Spring Data Couchbase có thể phát hiện conflict thay vì ghi đè thay đổi mới; ứng dụng phải xử lý lỗi tương ứng.
+Suppose another request modifies the document between `findById` and `save`. The pipeline above **does not lock** the document. With `@Version`/CAS properly configured and used, Spring Data Couchbase can detect conflicts rather than overwriting newer changes; the application must handle the resulting error.
 
-`flatMap` đảm bảo **thứ tự các bước trong một subscription**, không đảm bảo tính nguyên tử xuyên nhiều request hay nhiều document.
+`flatMap` guarantees **step ordering within one subscription**, not atomicity across multiple requests or multiple documents.
 
-### 5.2. Không dùng `doOnNext` để thay cho bước ghi
+### 5.2. Do Not Use `doOnNext` as a Substitute for the Write Step
 
 ```java
-// Không đúng: mutation quan trọng bị tách khỏi pipeline.
+// Incorrect: critical mutation is detached from the pipeline.
 Mono<Customer> wrong = repository.findById(id)
     .doOnNext(c -> repository.save(c).subscribe());
 ```
 
-Cách này tạo một subscription phụ không được tầng gọi quản lý, dễ mất lỗi, chạy lặp khi upstream được subscribe lại và khó quản lý transaction context. Bước ghi phải nằm trong `flatMap` và được trả về như một phần của luồng.
+This creates an unmanaged side subscription, easily loses errors, re-runs if upstream is re-subscribed, and breaks transaction context propagation. The write step must live inside `flatMap` and be returned as part of the stream.
 
-### 5.3. Cập nhật có điều kiện theo CAS cần test thật
+### 5.3. Conditional Updates via CAS Require Real Testing
 
-`@Version` là một tín hiệu thiết kế optimistic locking nhưng **loại exception, mapping CAS, cách save xử lý entity mới/cũ và version** phụ thuộc release Spring Data Couchbase. Khi triển khai, phải kiểm tra bằng integration test: hai entity được đọc từ cùng version, save bản thứ nhất thành công, save bản thứ hai nhận conflict thay vì âm thầm ghi đè.
+`@Version` expresses an optimistic locking design intent, yet **the exact exception type, CAS mapping, new-vs-existing handling in `save`, and version behavior** depend on your Spring Data Couchbase release. Verify with integration tests: read two independent entities at the same version, save the first successfully, and confirm the second save hits a conflict rather than silently overwriting.
 
-## 6. `Mono.flatMapMany`: một bước đọc dẫn tới nhiều kết quả
+## 6. `Mono.flatMapMany`: One Read Leading to Many Results
 
-`Mono.flatMap` nhận một mapper trả `Mono<R>`. Nếu bước sau tạo `Flux<R>`, dùng `flatMapMany`.
+`Mono.flatMap` takes a mapper returning `Mono<R>`. When the next step produces `Flux<R>`, use `flatMapMany`.
 
-Ví dụ cần đọc một document khách hàng trước, rồi truy vấn danh sách khách hàng cùng tenant và status:
+For example, reading one customer document first, then querying all customers with the same tenant and status:
 
 ```java
 public Flux<Customer> findPeers(String sourceId) {
@@ -293,13 +293,13 @@ public Flux<Customer> findPeers(String sourceId) {
 }
 ```
 
-Đây chỉ là minh họa thao tác một-đến-nhiều; endpoint thực tế phải xác minh quyền truy cập `sourceId` trước khi sử dụng tenant của document để truy vấn. Nếu ID không tồn tại, `flatMapMany` tạo một `Flux` hoàn tất rỗng, trừ khi tầng trước chuyển empty thành lỗi.
+This merely illustrates a one-to-many step; a real endpoint must verify authorization on `sourceId` before using the document's tenant to query. If the ID does not exist, `flatMapMany` produces an empty `Flux` unless an earlier operator turned empty into an error.
 
-Cách này không tạo một transaction giữa đọc ID và truy vấn SQL++; những document phù hợp có thể thay đổi trong khoảng thời gian giữa hai operation.
+This pattern does not create a transaction between the ID read and the SQL++ query; matching documents can change between the two operations.
 
-## 7. `Flux.flatMap`: fan-out các thao tác I/O độc lập
+## 7. `Flux.flatMap`: Fan-Out of Independent I/O Operations
 
-Khi danh sách ID có nhiều phần tử, `flatMap` có thể đăng ký các publisher bên trong đồng thời, giúp che bớt thời gian chờ I/O của những lời gọi độc lập.
+When an ID list has many items, `flatMap` can subscribe to inner publishers concurrently, hiding I/O latency across independent calls.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -316,84 +316,84 @@ Flux<Customer> customers = ids.flatMap(
 );
 ```
 
-Tham số `4` giới hạn số inner publisher được `flatMap` xử lý đồng thời theo API Reactor. Nó **không** có nghĩa có đúng bốn TCP connections, bốn Query Service nodes hoặc bốn threads. Couchbase SDK vẫn tự quản lý tài nguyên I/O.
+The argument `4` limits how many inner publishers `flatMap` processes concurrently in Reactor's API. It **does not** mean exactly four TCP connections, four Query Service nodes, or four threads. The Couchbase SDK still manages I/O resources independently.
 
-### 7.1. Thứ tự kết quả có thể thay đổi
+### 7.1. Result Order Can Change
 
-Giả sử các thao tác hoàn tất như sau:
+Suppose operations complete as follows:
 
-| ID | Thời điểm kết quả sẵn sàng tương đối |
+| ID | Relative time when result is ready |
 | --- | --- |
-| `c01` | Sau 300 ms |
-| `c02` | Sau 100 ms |
-| `c03` | Sau 200 ms |
+| `c01` | After 300 ms |
+| `c02` | After 100 ms |
+| `c03` | After 200 ms |
 
-Với `flatMap` và concurrency đủ lớn, kết quả có thể là:
+With `flatMap` and sufficient concurrency, the output can be:
 
 ```text
 c02 → c03 → c01
 ```
 
-Dù đầu vào là `c01 → c02 → c03`, phát theo thứ tự I/O hoàn tất là hành vi hợp lệ. Không nên giả định `Flux.flatMap` giữ nguyên thứ tự chỉ vì dữ liệu nguồn có thứ tự.
+Even though the input is `c01 → c02 → c03`, emitting in I/O completion order is valid behavior. Never assume `Flux.flatMap` preserves order just because the source stream is ordered.
 
-### 7.2. Khi nào `flatMap` là lựa chọn tốt?
+### 7.2. When Is `flatMap` a Good Choice?
 
-- Đọc nhiều document **độc lập** theo ID, không quan trọng thứ tự trả về.
-- Gọi một số thao tác truy vấn, enrichment hoặc service I/O độc lập.
-- Batch công việc mà **mỗi item có idempotency/điều kiện cạnh tranh được xử lý riêng**.
-- Mục tiêu throughput đòi hỏi số request đang chờ cùng lúc có giới hạn đo được.
+- Reading many **independent** documents by ID when return order does not matter.
+- Calling several independent queries, enrichments, or I/O services.
+- Batch jobs where **each item has its own idempotency and concurrency handling**.
+- Throughput goals requiring a bounded number of concurrent in-flight requests.
 
-`flatMap` không phù hợp nếu nghiệp vụ đòi hỏi “xử lý sự kiện đầu trước, rồi mới xử lý sự kiện sau” trên cùng aggregate, hoặc kết quả trả về phải đúng thứ tự nhưng client không có cách khôi phục thứ tự.
+`flatMap` is unsuitable when business rules require "process the first event before the next" on the same aggregate, or when output order must match input order and the client cannot re-sort it.
 
-### 7.3. Concurrency cần giới hạn và đo
+### 7.3. Concurrency Must Be Bounded and Measured
 
 ```java
 Flux<Customer> selected = Flux.fromIterable(customerIds)
     .flatMap(repository::findById, 8);
 ```
 
-`8` chỉ là ví dụ. Chọn giá trị dựa trên:
+`8` is only an example. Choose the value based on:
 
-- Số phần tử đầu vào và mức fan-out của mỗi phần tử.
-- KV/query latency và timeout trong Couchbase SDK.
-- Throughput, giới hạn rate và tải của cluster.
-- Memory/buffering của pipeline, kích thước document và downstream.
-- Tỉ lệ lỗi tạm thời, CAS conflict, số retry và yêu cầu SLA.
+- Input count and fan-out per item.
+- KV/query latency and timeouts in the Couchbase SDK.
+- Cluster throughput, rate limits, and current load.
+- Pipeline memory/buffering, document sizes, and downstream speed.
+- Transient error rate, CAS conflicts, retry counts, and SLA targets.
 
-Không mặc định “concurrency càng lớn càng nhanh”. Với nhiều request đồng thời, quá tải Couchbase có thể làm tổng thời gian hoàn tất và số timeout **tăng**.
+Do not assume "higher concurrency is always faster." With too many simultaneous requests, overloading Couchbase can **increase** total completion time and timeouts.
 
-## 8. `Flux.concatMap`: thực thi tuần tự theo thứ tự nguồn
+## 8. `Flux.concatMap`: Sequential Execution in Source Order
 
-Với cùng danh sách ID:
+With the same ID list:
 
 ```java
 Flux<Customer> sequential = Flux.fromIterable(customerIds)
     .concatMap(repository::findById);
 ```
 
-`concatMap` đợi publisher bên trong trước hoàn tất rồi mới chuyển sang publisher kế tiếp; kết quả được phát theo thứ tự đầu vào (đối với các inner phát dữ liệu). Nếu một ID không tồn tại và `findById` trả empty, ID đó **không phát customer**, nhưng thứ tự những customer còn lại vẫn được giữ.
+`concatMap` waits for each inner publisher to complete before subscribing to the next; results emit in input order (for inners that emit data). If an ID does not exist and `findById` completes empty, that ID emits **no customer**, while the order of the remaining customers is preserved.
 
-### 8.1. Minh họa vòng đời
+### 8.1. Lifecycle Illustration
 
 ```text
-Nguồn: c01 → c02 → c03
+Source: c01 → c02 → c03
 
 concatMap:
   subscribe findById(c01)
-  chờ kết quả và hoàn tất c01
+  wait for result and completion of c01
   subscribe findById(c02)
-  chờ kết quả và hoàn tất c02
+  wait for result and completion of c02
   subscribe findById(c03)
-  chờ kết quả và hoàn tất c03
+  wait for result and completion of c03
 
-Output: c01 → c02 → c03 (nếu cả ba tồn tại)
+Output: c01 → c02 → c03 (if all three exist)
 ```
 
-Điểm quan trọng là **thứ tự thao tác**, không chỉ thứ tự output. Điều này khác với `flatMapSequential`, vốn có thể khởi động nhiều thao tác cùng lúc rồi giữ kết quả theo thứ tự để phát.
+What matters is **operation execution order**, not merely output order. This differs from `flatMapSequential`, which can start multiple operations at once and buffer results to emit in order.
 
-### 8.2. Tình huống: xử lý event theo sequence của một customer
+### 8.2. Scenario: Processing Sequenced Events for One Customer
 
-Giả sử các lệnh gửi tới cùng khách hàng:
+Suppose commands arrive for the same customer:
 
 ```text
 1. Set status = ACTIVE
@@ -401,7 +401,7 @@ Giả sử các lệnh gửi tới cùng khách hàng:
 3. Set status = DELETED
 ```
 
-Nếu tất cả cùng chạy bằng `flatMap`, từng request đọc/sửa/lưu có thể chồng lấn; thứ tự mutation thực tế không được bảo đảm và có thể xảy ra CAS conflict. Một cách diễn đạt thứ tự trong **một pipeline** là:
+If all ran concurrently via `flatMap`, read/modify/save steps could interleave; actual mutation order would not be guaranteed and CAS conflicts could occur. One way to express sequencing inside **a single pipeline** is:
 
 ```java
 record StatusCommand(String customerId, String status) {
@@ -425,59 +425,59 @@ Flux<Customer> saved = commands.concatMap(command ->
 );
 ```
 
-Đoạn này minh họa *serialization* trong **một subscription**. Nó chưa đủ an toàn cho production vì còn phải kiểm tra tenant, các trạng thái chuyển hợp lệ, quyền xóa và optimistic locking. Quan trọng hơn, **hai pipeline khác nhau** cùng thao tác customer này vẫn có thể chạy đồng thời; `concatMap` trong pipeline A không khóa các pipeline B/C hoặc các node ứng dụng khác.
+This illustrates *serialization* within **one subscription**. It is not yet production-safe because you still need tenant checks, valid state transitions, delete authorization, and optimistic locking. More importantly, **two separate pipelines** targeting the same customer can still run concurrently; `concatMap` in pipeline A does not lock pipelines B/C or other application nodes.
 
-### 8.3. Khi `concatMap` có thể làm hệ thống chậm?
+### 8.3. When Can `concatMap` Slow Down the System?
 
-Nếu mỗi ID cần 100 ms để đọc, việc đọc tuần tự hàng nghìn ID có thể có latency cao. Khi tác vụ độc lập, mức độ tuần tự không mang lại giá trị nghiệp vụ và có thể là lựa chọn kém.
+If each ID takes 100 ms to read, reading thousands sequentially incurs high total latency. When tasks are independent, serialization adds no business value and can be a poor choice.
 
-**Chọn tuần tự vì yêu cầu đúng đắn/ordering**, không chỉ để tránh phải suy nghĩ về concurrency. Nếu có thể chạy song song an toàn, hãy so sánh `flatMap` giới hạn concurrency với `concatMap` bằng benchmark đại diện.
+**Choose sequential execution for correctness/ordering needs**, not to avoid thinking about concurrency. If parallel execution is safe, compare bounded-concurrency `flatMap` against `concatMap` using representative benchmarks.
 
-## 9. `Flux.flatMapSequential`: đồng thời nhưng phát theo thứ tự
+## 9. `Flux.flatMapSequential`: Concurrent Execution with Ordered Output
 
-`flatMapSequential` dung hòa hai mục tiêu:
+`flatMapSequential` balances two goals:
 
-1. Cho phép nhiều publisher bên trong được subscribe/chạy đồng thời theo giới hạn.
-2. Phát các kết quả theo thứ tự của **các phần tử nguồn**.
+1. Allowing multiple inner publishers to be subscribed/executed concurrently up to a bound.
+2. Emitting results in the order of the **source elements**.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Customer> ordered = Flux.fromIterable(customerIds)
     .flatMapSequential(repository::findById, 8);
 ```
 
-Nếu kết quả `c03` sẵn sàng trước `c01`, operator có thể giữ `c03` trong buffer để chờ đến lượt. Điều này giúp output ổn định nhưng có thể tăng **memory và head-of-line blocking** nếu publisher đầu tiên rất chậm hoặc không hoàn tất.
+If `c03` finishes before `c01`, the operator can hold `c03` in a buffer until its turn. This keeps output order stable, but can increase **memory usage and head-of-line blocking** if the first publisher is very slow or hangs.
 
-### 9.1. Đừng xem `flatMapSequential` là công cụ serialize mutation
+### 9.1. Do Not Treat `flatMapSequential` as a Mutation Serializer
 
-Hai mutation có thể được thực hiện đồng thời rồi chỉ **phát kết quả** theo thứ tự input. Ví dụ:
+Two mutations can run concurrently while only **emitting results** in input order. Example:
 
 ```java
 Flux<Customer> results = Flux.fromIterable(commands)
     .flatMapSequential(this::applyCommand, 8);
 ```
 
-`applyCommand` trong đoạn trên là helper minh họa; nó có thể gọi Couchbase và **các command vẫn được khởi động đồng thời**. Nếu command 1 và command 2 cùng sửa một document, việc kết quả được phát 1 trước 2 **không** có nghĩa command 1 đã ghi hoàn tất trước command 2.
+`applyCommand` is an illustrative helper; it can call Couchbase and **commands still launch concurrently**. If command 1 and command 2 modify the same document, emitting result 1 before result 2 **does not** mean command 1 finished writing before command 2.
 
-Muốn đảm bảo thứ tự thực thi trong một pipeline, xem `concatMap`; muốn tính nguyên tử hoặc ngăn xung đột xuyên request, cần thêm CAS/transaction/điều phối theo key.
+To guarantee execution order within one pipeline, look to `concatMap`; to guarantee atomicity or prevent cross-request conflicts, add CAS, transactions, or key-based coordination.
 
-### 9.2. Bảng chọn nhanh
+### 9.2. Quick Selection Table
 
-| Yêu cầu | Toán tử nên xem xét |
+| Requirement | Operator to consider |
 | --- | --- |
-| Có một customer, cần thao tác bất đồng bộ tiếp theo | `Mono.flatMap` |
-| Một customer dẫn tới nhiều kết quả | `Mono.flatMapMany` |
-| Nhiều ID độc lập, thứ tự output không quan trọng | `Flux.flatMap(mapper, concurrency)` |
-| Nhiều sự kiện cần chạy lần lượt trong một luồng | `Flux.concatMap(mapper)` |
-| Nhiều I/O độc lập chạy đồng thời, output cần giữ thứ tự nguồn | `Flux.flatMapSequential(mapper, maxConcurrency)` |
-| Chỉ biến đổi field Java, không gọi I/O | `map` |
+| One customer, followed by another async operation | `Mono.flatMap` |
+| One customer leading to multiple results | `Mono.flatMapMany` |
+| Many independent IDs, output order does not matter | `Flux.flatMap(mapper, concurrency)` |
+| Multiple events needing sequential execution in one stream | `Flux.concatMap(mapper)` |
+| Independent I/O running concurrently, output must match source order | `Flux.flatMapSequential(mapper, maxConcurrency)` |
+| Transforming Java fields only, no I/O | `map` |
 
-## 10. Một ví dụ trọn vẹn: lấy khách hàng theo danh sách ID
+## 10. Complete Example: Fetching Customers by an ID List
 
-Giả sử một endpoint nhận danh sách ID của khách hàng và **phải trả kết quả theo thứ tự ID do client yêu cầu**. Đầu tiên giới hạn số ID, kiểm tra tenant rồi chọn toán tử phù hợp.
+Suppose an endpoint receives a list of customer IDs and **must return results in the order requested by the client**. First cap the ID count, check tenant access, and then pick the right operator.
 
-Một helper đọc có kiểm tra tenant:
+A read helper with tenant check:
 
 ```java
 private Mono<Customer> readForTenant(
@@ -489,9 +489,9 @@ private Mono<Customer> readForTenant(
 }
 ```
 
-Helper trả empty nếu không tồn tại hoặc không thuộc tenant. Với yêu cầu che giấu sự tồn tại document của tenant khác, đây có thể là lựa chọn phù hợp; nếu API cần trả lỗi cho từng ID, hãy xử lý empty ở lớp ngoài theo một hợp đồng được thống nhất.
+This helper returns empty if missing or belonging to another tenant. When hiding the existence of other tenants' documents is required, this can be appropriate; if the API must report per-ID errors, handle empty in the outer layer under an agreed contract.
 
-### 10.1. Nếu không cần giữ thứ tự
+### 10.1. When Order Does Not Matter
 
 ```java
 public Flux<Customer> fetchUnordered(
@@ -506,7 +506,7 @@ public Flux<Customer> fetchUnordered(
 }
 ```
 
-### 10.2. Nếu cần giữ output nhưng muốn I/O đồng thời
+### 10.2. When Output Order Matters with Concurrent I/O
 
 ```java
 public Flux<Customer> fetchOrdered(
@@ -521,11 +521,11 @@ public Flux<Customer> fetchOrdered(
 }
 ```
 
-Output giữ thứ tự **các document tìm thấy**. Những ID không tồn tại hoặc không có quyền sẽ không tạo item; vì vậy nếu API cần **mỗi ID một vị trí và trạng thái**, phải trả một kiểu kết quả như `Found`/`NotFound`/`Forbidden` đã định nghĩa, không chỉ `Flux<Customer>`.
+Output preserves the order of **found documents**. Missing or unauthorized IDs emit no items; therefore, if the API needs **a slot and status for every ID**, return a defined result type such as `Found`/`NotFound`/`Forbidden` rather than raw `Flux<Customer>`.
 
-**Quan trọng:** Các đoạn ví dụ chưa giới hạn số phần tử `ids` và chưa giới hạn độ dài ID. Ở production, validate đầu vào và đặt max IDs, timeout, rate limit theo quyền; tránh để client yêu cầu đọc hàng chục nghìn ID qua một endpoint vốn được thiết kế cho danh sách ngắn.
+**Important:** These snippets do not yet cap the size of `ids` or validate ID lengths. In production, validate inputs and enforce max IDs, timeouts, and permission-based rate limits so clients cannot trigger tens of thousands of reads through an endpoint meant for small lists.
 
-### 10.3. Nếu cần thứ tự cả việc gửi request
+### 10.3. When Request Dispatch Order Also Matters
 
 ```java
 public Flux<Customer> fetchSerial(
@@ -539,13 +539,13 @@ public Flux<Customer> fetchSerial(
 }
 ```
 
-Phương án này thường có throughput thấp hơn khi các ID độc lập, nhưng hữu ích nếu có hạn mức API chặt hoặc luồng truy cập phải diễn ra tuần tự.
+This option generally yields lower throughput for independent IDs, but helps under strict API quotas or when access must occur serially.
 
-## 11. Xử lý “không tìm thấy” và kết quả từng ID
+## 11. Handling "Not Found" and Per-ID Results
 
-`findById` thường trả `Mono.empty()` khi document không tồn tại. Nếu dùng `flatMap`/`concatMap` rồi chỉ đếm output, bạn có thể mất dấu ID nào không tìm được.
+`findById` typically returns `Mono.empty()` when a document does not exist. If you use `flatMap`/`concatMap` and only count outputs, you can lose track of which IDs were missing.
 
-Một hợp đồng đơn giản cho truy vấn theo ID:
+A simple per-ID lookup contract:
 
 ```java
 public record LookupOutcome(
@@ -556,7 +556,7 @@ public record LookupOutcome(
 }
 ```
 
-Nếu `customer` không có giá trị cho trạng thái not found, bản ghi này có thể chứa Java `null` trong field, nhưng **không phát null trực tiếp qua Reactor**. Publisher phát một `LookupOutcome` hợp lệ.
+When `customer` has no value for a not-found state, this record can hold Java `null` in its field, without **emitting null directly through Reactor**. The publisher emits a valid `LookupOutcome`.
 
 ```java
 private Mono<LookupOutcome> lookupOne(
@@ -571,7 +571,7 @@ private Mono<LookupOutcome> lookupOne(
 }
 ```
 
-Khi dùng:
+When used as:
 
 ```java
 Flux<LookupOutcome> results = Flux.fromIterable(ids)
@@ -581,25 +581,25 @@ Flux<LookupOutcome> results = Flux.fromIterable(ids)
     );
 ```
 
-sẽ có một outcome cho mỗi ID **nếu không xảy ra lỗi**. Trường `found=false` cũng có thể dùng để không tiết lộ liệu document tồn tại dưới tenant khác. Không nên gộp lỗi database thành trạng thái not found: **`onError` phải được xử lý riêng**.
+there is one outcome per ID **as long as no error occurs**. `found=false` can also avoid revealing whether the document exists under another tenant. Never merge database errors into not-found: **`onError` must be handled separately**.
 
-## 12. Xử lý lỗi: một inner bị lỗi ảnh hưởng các inner khác ra sao?
+## 12. Error Handling: How Does One Failing Inner Affect Others?
 
-`Flux.flatMap`/`concatMap` mặc định truyền lỗi upstream/inner xuống downstream. Nếu một inner publisher lỗi, pipeline có thể kết thúc bằng `onError` và hủy những inner còn hoạt động. Nhưng **cancellation không rollback thao tác Couchbase đã được gửi**.
+By default, `Flux.flatMap`/`concatMap` propagate upstream/inner errors downstream. If one inner publisher errors, the pipeline can terminate with `onError` and cancel remaining active inners. However, **cancellation does not roll back Couchbase operations already sent**.
 
-Ví dụ khi đọc hàng loạt:
+Batch read example:
 
 ```java
 Flux<Customer> customers = Flux.fromIterable(ids)
     .flatMap(repository::findById, 8);
 ```
 
-Nếu `findById` cho một ID lỗi vì mất kết nối, các item phát trước đó vẫn có thể đã được gửi; khi downstream nhận lỗi thì đó không phải bằng chứng các request khác chưa chạy.
+If `findById` for one ID fails due to a connection drop, earlier emitted items may already have been delivered; receiving an error downstream does not prove other requests never ran.
 
-### 12.1. Không dùng `onErrorResume(e -> Mono.empty())` cho mọi lỗi
+### 12.1. Do Not Use `onErrorResume(e -> Mono.empty())` for All Errors
 
 ```java
-// Anti-pattern: lỗi Couchbase biến thành ID không tìm thấy.
+// Anti-pattern: Couchbase errors become missing IDs.
 Flux<Customer> wrong = Flux.fromIterable(ids)
     .flatMap(id ->
         repository.findById(id)
@@ -608,11 +608,11 @@ Flux<Customer> wrong = Flux.fromIterable(ids)
     );
 ```
 
-Cách này khiến API báo ít document hơn mà không phân biệt lỗi query, quyền, timeout hoặc index. Với báo cáo nghiệp vụ quan trọng, đó là kết quả sai.
+This makes the API report fewer documents without distinguishing query, permission, timeout, or index failures. For critical business reports, that produces incorrect results.
 
-### 12.2. Nếu nghiệp vụ cho phép báo lỗi theo từng ID
+### 12.2. When Business Rules Allow Per-ID Error Reporting
 
-Có thể biểu diễn mỗi kết quả bằng một record chứa trạng thái thành công/thất bại, nhưng phải **ghi lỗi và không xem thất bại như thành công**. Một mẫu:
+You can represent each outcome with a record carrying success/failure state, provided you **record failures and never treat failures as successes**. Pattern:
 
 ```java
 public record ReadResult(
@@ -641,98 +641,98 @@ Flux<ReadResult> outcomes = Flux.fromIterable(ids)
     );
 ```
 
-Đây là cách **chuyển `onError` của từng inner thành dữ liệu outcome**, không phải che lỗi thành tập rỗng. Ứng dụng phải quyết định response: trả các lỗi từng ID, tạo báo cáo batch, hay đánh dấu toàn batch failed. Không trả nguyên `Throwable` cho client vì stack trace có thể chứa thông tin nội bộ; ở tầng API nên ánh xạ sang mã lỗi đã duyệt và correlation ID.
+This **converts per-inner `onError` into explicit outcome data**, rather than hiding errors as an empty set. The application decides how to respond: return per-ID errors, generate a batch report, or mark the entire batch failed. Never return raw `Throwable` objects to clients, as stack traces can expose internals; map to approved error codes and correlation IDs at the API layer.
 
-Lưu ý biểu diễn `ReadResult(id, null, null)` là “không tìm thấy”; nếu cần phân biệt not-found với unauthorized, dùng một enum/trạng thái rõ ràng theo chính sách bảo mật.
+Note that `ReadResult(id, null, null)` represents "not found"; if you must distinguish not-found from unauthorized, use an explicit status enum per security policy.
 
-### 12.3. `flatMapDelayError`/`concatMapDelayError` là lựa chọn có điều kiện
+### 12.3. `flatMapDelayError`/`concatMapDelayError` Are Conditional Choices
 
-Reactor có các biến thể trì hoãn phát lỗi cho phép các inner khác hoàn tất trong một số tình huống. Chúng **không** tạo rollback hay bảo đảm một thao tác lỗi sẽ tự retry; cần kiểm tra chữ ký, bộ nhớ và kết quả trên Reactor version đang dùng.
+Reactor offers error-delaying variants that let other inners finish in certain scenarios. They **do not** provide rollback or automatically retry failed operations; verify signatures, memory impact, and behavior on your Reactor version.
 
-Khi có mutation, việc trì hoãn lỗi còn nghĩa là **nhiều mutation khác có thể tiếp tục thành công sau lỗi đầu tiên**. Chỉ chọn nếu nghiệp vụ chấp nhận partial success và có cơ chế audit, checkpoint, retry/idempotency.
+For mutations, delaying errors means **later mutations can continue succeeding after the first failure**. Use this only if business rules accept partial success and have auditing, checkpointing, and retry/idempotency mechanisms.
 
-## 13. Batch ghi: tại sao operator không đủ cho an toàn dữ liệu?
+## 13. Batch Writes: Why Operators Are Not Enough for Data Safety
 
-Giả sử cần lưu nhiều customer độc lập:
+Suppose you need to save many independent customers:
 
 ```java
 Flux<Customer> saved = Flux.fromIterable(customersToSave)
     .flatMap(repository::save, 8);
 ```
 
-Với `flatMap`, nhiều mutation có thể được gửi đồng thời. Nếu một ghi lỗi, **không** kết luận “toàn batch thất bại và không document nào thay đổi”. Một số mutation có thể đã thành công trước lỗi, một số có thể đang chờ hoặc vừa được Couchbase xử lý.
+With `flatMap`, multiple mutations can be dispatched concurrently. If one write errors, **never** conclude "the whole batch failed and no documents changed." Some mutations may already have succeeded, while others are in flight or just processed by Couchbase.
 
-Đổi thành:
+Changing to:
 
 ```java
 Flux<Customer> serialSaved = Flux.fromIterable(customersToSave)
     .concatMap(repository::save);
 ```
 
-sẽ giới hạn việc thực thi theo thứ tự trong **pipeline này**, nhưng vẫn **không có all-or-nothing**. Khi ghi thứ ba lỗi, hai ghi đầu có thể đã commit.
+enforces sequential execution within **this pipeline**, yet still offers **no all-or-nothing guarantee**. When the third write fails, the first two may already have committed.
 
-### 13.1. Khi nào ưu tiên `concatMap` cho mutation?
+### 13.1. When to Prefer `concatMap` for Mutations?
 
-- Cập nhật **cùng một document** theo sự kiện có thứ tự, trong một pipeline duy nhất.
-- Đẩy tuần tự các message có quan hệ nhân quả sang một hệ thống khác.
-- Giới hạn số mutation đồng thời ở mức một để giảm xung đột hoặc tuân thủ một ràng buộc vận hành cụ thể.
-- Thực hiện một job “mỗi bước tiếp theo chỉ chạy khi bước trước hoàn tất thành công”.
+- Updating **the same document** across ordered events in a single pipeline.
+- Forwarding causally ordered messages sequentially to another system.
+- Capping concurrent mutations at one to reduce contention or respect an operational constraint.
+- Running a job where "each step runs only after the previous step completes successfully."
 
-Tuy vậy, ứng dụng nhiều instance vẫn có thể cùng xử lý một document; muốn bảo đảm thứ tự **toàn hệ thống** cần partitioning/serialization theo key ở tầng message/job hoặc cơ chế giao dịch/CAS thích hợp.
+Even then, multi-instance deployments can still touch the same document concurrently; to guarantee **system-wide** ordering, use key-based partitioning/serialization at the message/job layer or appropriate transactions/CAS.
 
-### 13.2. Nếu cần transaction nhiều document
+### 13.2. When Multi-Document Transactions Are Needed
 
-`flatMap`, `concatMap`, `flatMapSequential`, `Mono.when` hay `then` đều **không tự mở transaction**. Nếu yêu cầu là “ghi customer A và audit B cùng thành công hoặc cùng rollback”, phải dùng transaction API được **Couchbase SDK/Spring Data Couchbase phiên bản thực tế** hỗ trợ và đảm bảo các operation thật sự tham gia transaction đó.
+Neither `flatMap`, `concatMap`, `flatMapSequential`, `Mono.when`, nor `then` **opens a transaction**. If the requirement is "save customer A and audit B together or roll both back," use the transaction API supported by your **actual Couchbase SDK/Spring Data Couchbase version** and ensure the operations genuinely participate in that transaction.
 
-Khi audit nằm ở dịch vụ ngoài Couchbase, có thể cần outbox/saga/compensation với idempotency thay vì giả định một transaction bao trùm mọi hệ thống.
+When the audit lives in a service outside Couchbase, consider outbox/saga/compensation patterns with idempotency rather than assuming one transaction spans all systems.
 
-## 14. Chính sách retry khác nhau giữa read và write
+## 14. Different Retry Policies for Reads vs. Writes
 
-Retry thường **resubscribe upstream**. Với cold publisher, điều này có thể khiến thao tác I/O được gọi lại. Ví dụ:
+Retry typically **re-subscribes upstream**. With cold publishers, this can re-execute the I/O operation. Example:
 
 ```java
 Mono<Customer> retriedRead = repository.findById(id)
     .retry(2);
 ```
 
-Đây chỉ là ví dụ syntax; một chính sách production nên phân loại lỗi tạm thời, có backoff và giới hạn phù hợp.
+This is syntax illustration only; a production policy should classify transient errors, use backoff, and enforce bounds.
 
-Với mutation:
+For mutations:
 
 ```java
 Mono<Customer> possiblyRepeatedWrite = repository.save(customer)
     .retry(2);
 ```
 
-có thể rủi ro nếu lần ghi đầu thành công nhưng phản hồi bị timeout, hoặc lần ghi sau dựa trên entity CAS cũ. Với lệnh cộng điểm, retry còn có thể cộng lặp nếu không có idempotency.
+can be risky if the first write succeeded while the response timed out, or if a retry uses an entity with a stale CAS. For point increments, retries can double-count without idempotency.
 
-### 14.1. Set giá trị cố định khác increment
+### 14.1. Setting a Fixed Value Differs from Incrementing
 
-| Thao tác | Khi retry cần chú ý |
+| Operation | What to watch when retrying |
 | --- | --- |
-| Đọc `findById` | Thường có thể lặp an toàn về dữ liệu, nhưng phải giới hạn lỗi/tải. |
-| Set `status = ARCHIVED` | Có thể idempotent về giá trị, nhưng CAS và trạng thái mới của document vẫn quan trọng. |
-| Tăng điểm `+100` | Có thể tạo tác động kép nếu retry sau timeout. |
-| Insert-only theo ID cố định | Có thể gặp duplicate khi lần đầu thực sự thành công; cần kiểm tra trạng thái cuối. |
-| Delete theo ID | Cần quy định “đã không tồn tại” có là thành công không, và tránh xóa document ID tái sử dụng. |
-| Gửi event ra ngoài | Có nguy cơ gửi trùng, cần event ID/outbox và xử lý nhận lặp. |
+| Read `findById` | Usually data-safe to retry, but bound failures and load. |
+| Set `status = ARCHIVED` | Value may be idempotent, yet CAS and newer document state still matter. |
+| Add `+100` points | Can double-apply if retried after a timeout. |
+| Insert-only with fixed ID | May hit duplicate error when the first attempt actually succeeded; check final state. |
+| Delete by ID | Define whether "already absent" counts as success, and avoid deleting reused IDs. |
+| Emit external event | Risks duplicate delivery; requires event IDs/outbox and deduplication. |
 
-**Chọn operator không thay đổi bản chất idempotency của operation.**
+**Choosing a Reactor operator does not change an operation's inherent idempotency.**
 
-## 15. `then`, `zip` và `when`: không phải mọi phối hợp đều dùng flatMap
+## 15. `then`, `zip`, and `when`: Not Every Coordination Uses `flatMap`
 
-### 15.1. `then` khi chỉ cần bước trước hoàn tất
+### 15.1. `then` When You Only Need the Previous Step to Finish
 
 ```java
 Mono<Void> deleteThenAudit = repository.deleteById(id)
     .then(auditService.recordDeletion(id));
 ```
 
-`auditService` là dịch vụ minh họa trả `Mono<Void>`. `then` đợi publisher trước **hoàn tất bình thường** rồi mới subscribe bước audit. Nếu delete lỗi, audit không được thực hiện theo đường này.
+`auditService` is an illustrative service returning `Mono<Void>`. `then` waits for the preceding publisher to **complete normally** before subscribing to the audit step. If delete errors, the audit step does not run along this path.
 
-Tuy nhiên, delete có thể đã thành công và audit lại lỗi; pipeline không có transaction hai nguồn. Cần thiết kế audit/idempotency/outbox phù hợp.
+However, delete can succeed and audit can fail; this pipeline is not a two-resource transaction. Design appropriate audit/idempotency/outbox handling.
 
-### 15.2. `zip` cần item từ mỗi nguồn
+### 15.2. `zip` Requires an Item from Each Source
 
 ```java
 Mono<reactor.util.function.Tuple2<Customer, Customer>> pair =
@@ -742,9 +742,9 @@ Mono<reactor.util.function.Tuple2<Customer, Customer>> pair =
     );
 ```
 
-Nếu một `Mono<Customer>` hoàn tất rỗng, `Mono.zip` có thể hoàn tất rỗng mà không phát cặp. Không dùng `zip` của các publisher `Mono<Void>` như cách đảm bảo chúng đều phát giá trị; `Mono<Void>` không có payload.
+If one `Mono<Customer>` completes empty, `Mono.zip` can complete empty without emitting a pair. Do not zip `Mono<Void>` publishers to verify they all emitted values; `Mono<Void>` has no payload.
 
-### 15.3. `when` chờ các publisher hoàn tất
+### 15.3. `when` Waits for Publishers to Complete
 
 ```java
 Mono<Void> both = Mono.when(
@@ -753,11 +753,11 @@ Mono<Void> both = Mono.when(
 );
 ```
 
-`Mono.when` phối hợp completion, không phát các entity đã lưu; nó có thể subscribe hai nguồn và **không tạo transaction**. Nếu cần thứ tự, dùng `then`/`concatMap` theo bài toán. Nếu cần nguyên tử, dùng transaction thực sự.
+`Mono.when` coordinates completion without emitting the saved entities; it can subscribe to both sources and **does not create a transaction**. If ordering is required, use `then`/`concatMap` as needed. If atomicity is required, use a real transaction.
 
-### 15.4. `delayUntil` giữ kết quả bước trước
+### 15.4. `delayUntil` Preserves the Preceding Result
 
-Một mẫu khác cho “lưu xong rồi ghi audit, vẫn trả customer”:
+Another pattern for "save, then record audit, still returning customer":
 
 ```java
 Mono<Customer> savedAndAudited = repository.save(customer)
@@ -766,29 +766,29 @@ Mono<Customer> savedAndAudited = repository.save(customer)
     );
 ```
 
-`delayUntil` chờ publisher từ helper hoàn tất trước khi phát giá trị customer xuống downstream. Đây là **phối hợp completion**; nếu audit lỗi, pipeline lỗi nhưng mutation lưu có thể đã hoàn tất. `auditService.recordSaved` phải là phương thức của ứng dụng và có chính sách lỗi/idempotency rõ ràng.
+`delayUntil` waits for the helper publisher to complete before emitting the customer downstream. This is **completion coordination**; if audit errors, the pipeline errors even though the save mutation may already have completed. `auditService.recordSaved` must be an application method with clear error and idempotency policies.
 
-## 16. Backpressure, prefetch và head-of-line blocking
+## 16. Backpressure, Prefetch, and Head-of-Line Blocking
 
-Reactor truyền tín hiệu `request(n)` giữa các publisher/subscriber; tuy nhiên **backpressure không đồng nghĩa Couchbase chỉ đọc đúng n document**.
+Reactor propagates `request(n)` demand signals between publishers and subscribers; however, **backpressure does not mean Couchbase reads only n documents**.
 
-### 16.1. `flatMap` có thể buffer
+### 16.1. `flatMap` Can Buffer
 
-`Flux.flatMap` có cơ chế quản lý các inner publishers, demand và buffering. Tham số concurrency giới hạn số inner hoạt động, không phải giới hạn tổng kích thước dữ liệu được đọc từ Query Service hoặc toàn bộ memory usage.
+`Flux.flatMap` manages inner publishers, demand, and internal buffering. Its concurrency parameter bounds active inners, not total data size fetched from the Query Service or total memory consumption.
 
-Nếu mỗi inner phát nhiều item, cần xem thêm buffering/prefetch tương ứng với phiên bản Reactor và tình huống cụ thể. Đừng chỉ tăng concurrency lên 512 vì muốn tốc độ cao: nhiều inner đồng thời với document lớn có thể tiêu tốn tài nguyên đáng kể.
+If each inner emits many items, check buffering/prefetch settings for your Reactor version and scenario. Do not bump concurrency to 512 chasing speed: many concurrent inners over large documents can consume substantial resources.
 
-### 16.2. `flatMapSequential` có thể phải đợi inner đầu
+### 16.2. `flatMapSequential` Can Wait on the First Inner
 
-Giả sử inner 1 mất 10 giây, còn inner 2–100 hoàn tất sớm. `flatMapSequential` không thể phát dữ liệu các inner sau vượt qua inner 1 nếu cần giữ thứ tự nguồn. Kết quả sẵn sàng sớm có thể bị giữ lại, tạo **head-of-line blocking** và buffer.
+Suppose inner 1 takes 10 seconds while inners 2–100 finish quickly. `flatMapSequential` cannot emit later inners ahead of inner 1 while preserving source order. Early results accumulate, creating **head-of-line blocking** and buffering.
 
-Nếu output không cần thứ tự, `flatMap` có thể phù hợp hơn; nếu cần thứ tự do nghiệp vụ, cần cân nhắc giới hạn concurrency và số item.
+If output order does not matter, `flatMap` may fit better; if business rules require ordering, bound concurrency and item counts carefully.
 
-### 16.3. `concatMap` giảm chồng lấn nhưng không giải quyết query đắt
+### 16.3. `concatMap` Prevents Overlap but Does Not Fix Expensive Queries
 
-`concatMap` chỉ điều khiển **khi nào inner được subscribe**, không tự tối ưu SQL++. Một truy vấn thiếu index hoặc scan quá rộng vẫn có thể chậm. Khi inner đầu timeout, các item sau phải chờ hoặc pipeline lỗi, theo semantics operator.
+`concatMap` only controls **when each inner is subscribed**, not SQL++ efficiency. An unindexed query or overly broad scan stays slow. If the first inner times out, later items wait or the pipeline errors per operator semantics.
 
-### 16.4. `take(10)` không thay `LIMIT 10`
+### 16.4. `take(10)` Does Not Replace `LIMIT 10`
 
 ```java
 Flux<Customer> preview = repository
@@ -796,9 +796,9 @@ Flux<Customer> preview = repository
     .take(10);
 ```
 
-`take(10)` giới hạn số item phát cho downstream và có thể cancel upstream, nhưng không chứng minh Query Service đã có `LIMIT 10` hay index chỉ scan 10 document.
+`take(10)` limits items emitted downstream and can cancel upstream, yet does not prove the Query Service had `LIMIT 10` or that the index scanned only 10 documents.
 
-Với “10 khách hàng nhiều điểm nhất”, cần một truy vấn phía server:
+For "the 10 highest-point customers," you need a server-side query:
 
 ```sql
 SELECT c.*
@@ -810,20 +810,20 @@ ORDER BY c.`loyalty_points` DESC,
 LIMIT 10;
 ```
 
-Đây là SQL++ **minh họa logic**, không phải projection Spring Data Couchbase sinh nguyên văn; mapper có thể cần metadata ID/CAS/discriminator. Hãy xác minh `@Query`/template/derived `Top` hỗ trợ limit theo phiên bản và dùng `EXPLAIN` đánh giá index.
+This SQL++ **illustrates logic**, not the literal projection generated by Spring Data Couchbase; the mapper may need ID/CAS/discriminator metadata. Verify version support for limits in `@Query`/template/derived `Top` and inspect indexes with `EXPLAIN`.
 
-## 17. SQL++/index: chọn toán tử Reactor không thay đổi đường truy cập
+## 17. SQL++/Indexes: Choosing a Reactor Operator Does Not Change the Access Path
 
-Có hai kiểu truy cập khác nhau:
+Two distinct access paths exist:
 
 ```text
 repository.findById(id)               -> key-value (document ID)
-repository.findByTenantIdAndStatus()  -> SQL++ trên field JSON
+repository.findByTenantIdAndStatus()  -> SQL++ over JSON fields
 ```
 
-Lời gọi `findById` thường không cần secondary index cho điều kiện ID. Truy vấn theo tenant/status thường cần index và có query scan consistency của Query Service.
+`findById` generally needs no secondary index for the ID lookup. Tenant/status queries generally require an index and depend on Query Service scan consistency.
 
-Index tham khảo:
+Reference index:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status_code
@@ -834,9 +834,9 @@ ON `app`.`crm`.`customers`(
 );
 ```
 
-Index này chỉ là ví dụ. Trong ứng dụng thật, Spring Data có thể thêm type discriminator hoặc dùng projection khác, vì vậy phải đánh giá index theo SQL++ đã quan sát được.
+This index is an example only. In a real application, Spring Data may add a type discriminator or use a different projection, so evaluate indexes against the observed SQL++.
 
-### 17.1. Dùng `EXPLAIN` khi fan-out là query SQL++
+### 17.1. Use `EXPLAIN` When Fan-Out Uses SQL++ Queries
 
 ```sql
 EXPLAIN
@@ -848,19 +848,19 @@ ORDER BY c.`customer_code` ASC
 LIMIT 20;
 ```
 
-Kiểm tra index scan, fetch, sort, limit, dữ liệu null/missing và độ trễ. Nếu một `Flux.flatMap` tạo hàng trăm truy vấn SQL++ từ một danh sách input, tổng tải có thể cao hơn rất nhiều so với **một query set-based** có index phù hợp. Không tự động fan-out N câu truy vấn khi backend có thể xử lý một câu `IN`, `JOIN` hoặc truy vấn tổng hợp đúng nghiệp vụ.
+Inspect index scans, fetches, sorts, limits, null/missing data, and latency. If `Flux.flatMap` fires hundreds of SQL++ queries from an input list, total load can far exceed **a single set-based query** with an appropriate index. Never fan out N queries automatically when the backend can run a single `IN`, `JOIN`, or aggregate query that fits the business case.
 
-### 17.2. Ràng buộc tenant phải có ở mọi luồng
+### 17.2. Enforce Tenant Constraints in Every Flow
 
-Nếu danh sách ID do client đưa vào, cần xác thực quyền trước khi trả thông tin. `flatMap` không tự thêm tenant vào KV lookup; một ID có thể trỏ sang document của tenant khác. Tương tự, query SQL++ trên collection dùng chung phải có điều kiện tenant từ context tin cậy và kiểm tra các nhánh `OR`.
+If IDs come from a client, verify access before returning data. `flatMap` does not inject tenant checks into KV lookups; an ID can point to another tenant's document. Likewise, SQL++ queries on a shared collection must include a tenant condition from a trusted context across all `OR` branches.
 
-Không xem “dùng concatMap để chạy tuần tự” là một biện pháp phân quyền.
+Never treat "running serially with `concatMap`" as an authorization measure.
 
-## 18. Consistency, TTL và CAS khi phối hợp nhiều bước
+## 18. Consistency, TTL, and CAS Across Multi-Step Coordination
 
-### 18.1. Save hoàn tất không buộc SQL++ index thấy ngay
+### 18.1. Completed Save Does Not Force SQL++ Indexes to See It Immediately
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Customer> visible = repository.save(customer)
@@ -872,55 +872,55 @@ Flux<Customer> visible = repository.save(customer)
     );
 ```
 
-Publisher bảo đảm **bước query được nối sau khi save có kết quả**, nhưng Query Service có thể chưa thấy mutation mới nếu secondary index đang cập nhật ở mức scan consistency thường. Nếu cần read-your-own-write qua SQL++, đánh giá scan consistency phù hợp như mức tương đương `REQUEST_PLUS` khi SDK/Spring Data version hỗ trợ hoặc dùng KV read theo ID.
+The publisher ensures **the query runs after save produces a result**, yet the Query Service may not see the new mutation if the secondary index is updating asynchronously under default scan consistency. When read-your-own-write via SQL++ is required, evaluate an appropriate scan consistency such as the equivalent of `REQUEST_PLUS` where supported by your SDK/Spring Data version, or use a KV read by ID.
 
-`flatMapMany` điều khiển **thứ tự reactive**, không tự cấu hình độ mới của index.
+`flatMapMany` controls **reactive ordering**, not index freshness.
 
-### 18.2. TTL làm hai subscription có kết quả khác nhau
+### 18.2. TTL Can Cause Two Subscriptions to Return Different Results
 
-Document có TTL có thể hết hạn giữa lần đọc thứ nhất và thứ hai. Một `concatMap` đọc ID sau vài giây có thể gặp document đã biến mất dù lần đầu còn tồn tại. Khi update/save, cần kiểm tra expiration có được giữ/đặt lại thế nào trong API phiên bản thật, đặc biệt với retention hold.
+A document with TTL can expire between a first read and a second read. A `concatMap` reading an ID a few seconds later can find the document gone even though it existed earlier. On update/save, check how expiration is preserved or reset in your actual API version, especially regarding retention holds.
 
-### 18.3. CAS bảo vệ từng document, không tạo serializable job
+### 18.3. CAS Protects Individual Documents, Not Whole Jobs
 
-`@Version`/CAS hỗ trợ phát hiện xung đột cập nhật trên **một document** khi đường mutation dùng đúng điều kiện version. `concatMap` có thể giảm chồng lấn giữa các thao tác **trong cùng pipeline**, nhưng không khóa document trước:
+`@Version`/CAS helps detect update conflicts on **a single document** when mutations supply the proper version condition. `concatMap` reduces overlap between operations **within the same pipeline**, yet does not lock the document against:
 
-- Request khác trên cùng ứng dụng.
-- Worker khác hoặc instance khác.
-- Job định kỳ cập nhật hoặc xóa.
+- Other requests in the same application.
+- Other workers or application instances.
+- Scheduled update or delete jobs.
 - TTL expiration.
 
-Nếu cần xử lý sự kiện theo đúng sequence xuyên nhiều worker, phải thiết kế partition theo key, điều phối consumer, optimistic locking và/hoặc transaction, chứ không chỉ đổi toán tử.
+If events must process in strict sequence across multiple workers, design key-based partitioning, consumer coordination, optimistic locking, and/or transactions—not merely a different operator.
 
-### 18.4. Giao dịch nhiều document là cơ chế riêng
+### 18.4. Multi-Document Transactions Are a Separate Mechanism
 
-Các pipeline `flatMap`, `concatMap` và `then` là mô hình phối hợp publisher, không phải transaction manager. Với all-or-nothing nhiều document, sử dụng transaction API Couchbase SDK/Spring Data Couchbase mà **phiên bản ứng dụng thực sự hỗ trợ**, gồm context, retry, timeout và giới hạn thao tác. Không tự kết luận `@Transactional` thông thường sẽ bao trùm mọi đường reactive và SDK call.
+`flatMap`, `concatMap`, and `then` pipelines are publisher coordination patterns, not a transaction manager. For multi-document all-or-nothing guarantees, use the Couchbase SDK/Spring Data Couchbase transaction API **actually supported by your version**, including context, retries, timeouts, and operation limits. Never assume generic `@Transactional` covers every reactive and SDK call.
 
-## 19. Cancellation và timeout: hệ quả với thao tác đang chạy
+## 19. Cancellation and Timeouts: Impact on In-Flight Operations
 
-Khi một inner publisher lỗi, downstream cancel hoặc timeout, upstream có thể bị huỷ. **Huỷ subscription không phải rollback thao tác Couchbase**:
+When an inner publisher errors, downstream cancels, or a timeout fires, upstream can be cancelled. **Cancelling a subscription does not roll back a Couchbase operation**:
 
 ```text
-T0: flatMap subscribe repository.save(c01)
-T1: SDK gửi mutation tới Couchbase
-T2: downstream timeout/cancel
-T3: Couchbase có thể đã ghi thành công
-T4: client không nhận được kết quả
+T0: flatMap subscribes to repository.save(c01)
+T1: SDK sends mutation to Couchbase
+T2: downstream times out / cancels
+T3: Couchbase may already have written successfully
+T4: client receives no result
 ```
 
-Với batch dùng `flatMap`, một lỗi có thể kéo theo cancel các inner khác, nhưng không có bảo đảm những mutation trước đó chưa commit.
+In a `flatMap` batch, one error can cancel other inners, yet there is no guarantee earlier mutations did not commit.
 
-Đừng giải quyết bằng `retry()` vô hạn; thay vào đó:
+Do not fix this with unbounded `retry()`; instead:
 
-1. Ghi nhận request/job ID, document ID và loại operation.
-2. Thiết kế idempotency cho operation có thể được gửi lại.
-3. Phân loại lỗi tạm thời, CAS conflict và lỗi nghiệp vụ.
-4. Dùng retry có giới hạn và backoff khi an toàn.
-5. Sau timeout không rõ outcome, đọc trạng thái cuối qua API phù hợp trước khi hành động tiếp.
-6. Giới hạn concurrency và lưu checkpoint của batch.
+1. Log request/job ID, document ID, and operation type.
+2. Design idempotency for operations that may be retried.
+3. Classify transient errors, CAS conflicts, and business errors.
+4. Use bounded retries with backoff where safe.
+5. After an ambiguous timeout, read final state via an appropriate API before acting further.
+6. Bound concurrency and persist batch checkpoints.
 
-## 20. WebFlux: để framework sở hữu subscription
+## 20. WebFlux: Let the Framework Own the Subscription
 
-Một controller có thể trả publisher trực tiếp:
+A controller can return the publisher directly:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -946,28 +946,28 @@ public class CustomerController {
 }
 ```
 
-**Cảnh báo:** Đây là ví dụ hình dạng controller reactive, **không phải controller production an toàn**. Không lấy tenant từ path do client chọn làm căn cứ phân quyền. Trong ứng dụng thật, lấy tenant từ authentication/security context server-side, dùng DTO không lộ metadata và giới hạn query/sort/page size.
+**Warning:** This shows a reactive controller shape, **not a secure production controller**. Never use a client-supplied path variable for tenant authorization. In real applications, read the tenant from the server-side authentication/security context, map to DTOs that hide internal metadata, and bound queries, sorts, and page sizes.
 
-Controller WebFlux thường **trả** publisher để framework subscribe. Không dùng:
+WebFlux controllers normally **return** publishers so the framework subscribes. Avoid:
 
 ```java
-// Anti-pattern trong service/controller.
+// Anti-pattern in a service/controller.
 Flux<Customer> customers = repository.findByTenantIdAndStatus(
     tenantId, "ACTIVE"
 );
-customers.subscribe(); // Subscription phụ, không có owner rõ.
-return customers;       // Framework có thể subscribe lần nữa.
+customers.subscribe(); // Extra subscription with no clear owner.
+return customers;       // Framework may subscribe a second time.
 ```
 
-Nhiều subscription có thể làm cùng query chạy lặp, làm sai tracing và tăng tải Couchbase. Với mutation, hậu quả có thể nghiêm trọng hơn do ghi lặp.
+Multiple subscriptions can execute the query twice, break tracing, and increase Couchbase load. For mutations, duplicate writes cause even more severe damage.
 
-## 21. `StepVerifier`: kiểm chứng thứ tự một cách có kiểm soát
+## 21. `StepVerifier`: Verifying Ordering in a Controlled Way
 
-Project Reactor cung cấp `reactor-test` với `StepVerifier`. Để chứng minh khác biệt giữa `flatMap` và `concatMap`, có thể dùng **nguồn Reactor thuần** thay vì một database chịu ảnh hưởng latency không xác định.
+Project Reactor provides `reactor-test` with `StepVerifier`. To demonstrate differences between `flatMap` and `concatMap`, use **pure Reactor sources** rather than a database subject to unpredictable latency.
 
-### 21.1. Test `flatMap` có thể phát theo thứ tự hoàn tất
+### 21.1. Testing That `flatMap` Can Emit in Completion Order
 
-Dùng virtual time để tránh phụ thuộc thời gian thực:
+Use virtual time to avoid real-time flakiness:
 
 ```java
 import java.time.Duration;
@@ -1020,9 +1020,9 @@ class MergeOrderingTest {
 }
 ```
 
-Các khoảng trễ được chọn khác nhau để minh họa thứ tự trong **môi trường test giả lập**. Đây là bài test Reactor, không có Couchbase Server. `StepVerifier.withVirtualTime` yêu cầu xây publisher bên trong supplier như ví dụ để timer dùng virtual scheduler.
+The delays differ deliberately to illustrate ordering in a **simulated test environment**. This is a Reactor unit test without Couchbase Server. `StepVerifier.withVirtualTime` requires constructing the publisher inside the supplier as shown so timers use the virtual scheduler.
 
-### 21.2. Kiểm tra không mất lỗi
+### 21.2. Verifying Errors Are Not Lost
 
 ```java
 import reactor.core.publisher.Flux;
@@ -1044,29 +1044,29 @@ StepVerifier.create(
     .verify();
 ```
 
-Test chứng minh sau `c01`, inner cho `c02` phát lỗi nên pipeline kết thúc bằng error. Nó không chứng minh một KV mutation trước lỗi có thể rollback.
+This test proves that after `c01`, the inner for `c02` emits an error so the pipeline terminates with that error. It does not prove that a KV mutation prior to the error rolls back.
 
-### 21.3. Đừng test thứ tự `flatMap` dựa trên network latency thật
+### 21.3. Never Test `flatMap` Ordering Using Real Network Latency
 
-Một test kiểu “lần nào `c02` cũng trả trước `c01` trên cluster local” sẽ không ổn định vì latency thay đổi. Với `flatMap`, test điều kiện nghiệp vụ bằng **tập ID**, không assert thứ tự khi không có hợp đồng ordering.
+A test assuming "`c02` always returns before `c01` on my local cluster" will flake as latencies vary. For `flatMap`, assert business correctness as **an unordered set of IDs** unless an explicit ordering contract applies.
 
-Đối với `concatMap`/`flatMapSequential`, dùng virtual time/TestPublisher để test thứ tự Reactor; còn integration test Couchbase cần kiểm tra dữ liệu, CAS, mapper và consistency.
+For `concatMap`/`flatMapSequential`, use virtual time or `TestPublisher` to test Reactor ordering; use Couchbase integration tests to verify data, CAS, mapping, and consistency.
 
-## 22. Integration test với Couchbase thật
+## 22. Integration Testing Against Real Couchbase
 
-Một bài test end-to-end nên dùng bucket/scope/collection **dành riêng cho test**, có fixture ID cố định, index được tạo và mapping/discriminator tương ứng. Không dùng collection production để thử mutation hay failure.
+An end-to-end test should use a **dedicated test** bucket/scope/collection with deterministic fixture IDs, created indexes, and matching mapping/discriminators. Never test mutations or failure injections on production collections.
 
-### 22.1. Test đọc qua nhiều ID
+### 22.1. Testing Multi-ID Reads
 
-Giả sử có ba document:
+Suppose three documents exist:
 
-| ID | Tenant | Status | Điểm |
+| ID | Tenant | Status | Points |
 | --- | --- | --- | ---: |
 | `customer::tenant-a::C001` | tenant-a | ACTIVE | 10 |
 | `customer::tenant-a::C002` | tenant-a | ACTIVE | 20 |
 | `customer::tenant-b::C003` | tenant-b | ACTIVE | 30 |
 
-Ví dụ integration test theo phương thức `fetchOrdered` ở mục 10.2:
+Example integration test for `fetchOrdered` from section 10.2:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -1096,136 +1096,136 @@ void orderedFetchSkipsOtherTenant() {
 }
 ```
 
-Đoạn này giả định `service` đã inject và fixtures đã được seed; nó là **khung test**, không phải file test độc lập có thể chạy ngay. Việc không trả ID tenant-b phải đến từ **logic phân quyền thật**, không chỉ nhờ trùng hợp dữ liệu.
+This assumes `service` is injected and fixtures are seeded; it is a **test skeleton**, not a standalone runnable test file. Omitting the `tenant-b` ID must come from **real authorization logic**, not lucky fixture data.
 
-### 22.2. Test optimistic locking
+### 22.2. Testing Optimistic Locking
 
-Để kiểm tra CAS:
+To test CAS:
 
-1. Seed một document và đọc thành **hai instance entity độc lập**.
-2. Sửa và save instance A, chờ publisher hoàn tất.
-3. Sửa rồi save instance B với CAS cũ.
-4. Xác nhận hành vi xung đột phiên bản theo SDK/Spring Data Couchbase thực tế.
-5. Đọc lại bằng ID để đảm bảo kết quả cuối đúng, không âm thầm lost update.
+1. Seed a document and read it into **two independent entity instances**.
+2. Modify and save instance A, waiting for completion.
+3. Modify and attempt to save instance B with the stale CAS.
+4. Verify the version conflict behavior of your actual SDK/Spring Data Couchbase version.
+5. Re-read by ID to confirm final state without silent lost updates.
 
-Không dùng cùng một object Java mutable cho A và B vì có thể vô tình cập nhật version trên cùng instance và làm test sai mục đích.
+Do not share one mutable Java object between A and B, as that can accidentally update the version on the shared instance and invalidate the test.
 
-### 22.3. Test thứ tự mutation trong một pipeline
+### 22.3. Testing Mutation Order in One Pipeline
 
-Nếu cần chứng minh `concatMap` xử lý command theo thứ tự, dùng fixture có trạng thái chuyển hợp lệ và đọc kết quả cuối. Nhưng test này **không chứng minh thứ tự toàn hệ thống** khi có hai worker cùng xử lý document. Phải kiểm thử tải cạnh tranh/điều phối riêng cho yêu cầu đó.
+To verify `concatMap` processes commands sequentially, use fixtures with valid state transitions and inspect the final result. Remember this test **does not prove system-wide ordering** when two workers edit the document simultaneously; test concurrent load/coordination separately for that requirement.
 
-### 22.4. Test SQL++ và query index consistency
+### 22.4. Testing SQL++ and Query Index Consistency
 
-Khi dùng `findByTenantIdAndStatus`, fixture seed qua KV có thể chưa hiện trong secondary index. Nếu test yêu cầu nhìn thấy mutation vừa ghi, dùng query scan consistency hoặc cơ chế đợi có điều kiện/timeout phù hợp phiên bản, tránh `Thread.sleep(1000)` tùy tiện rồi quy mọi thất bại cho Reactor.
+When using `findByTenantIdAndStatus`, fixtures seeded via KV may not yet appear in secondary indexes. If a test requires immediate visibility of freshly written mutations, configure query scan consistency or conditional waiting with an appropriate timeout for your version rather than adding an arbitrary `Thread.sleep(1000)` and blaming Reactor for failures.
 
-Cùng lúc cần kiểm tra SQL++ thực tế, index sử dụng, `EXPLAIN` và type discriminator trong mapping. Một câu query không có index có thể lỗi hoặc chậm dù pipeline chỉ có một `flatMap`.
+Also inspect the actual SQL++, used indexes, `EXPLAIN`, and type discriminators in mapping. An unindexed query can fail or crawl even if the pipeline has only one `flatMap`.
 
-## 23. Những sai lầm thường gặp khi phối hợp publisher
+## 23. Common Mistakes When Coordinating Publishers
 
-| Sai lầm | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `map(repository::save)` | Tạo publisher lồng, inner có thể không được subscribe. | Dùng `flatMap`. |
-| `flatMap` cho command phải chạy tuần tự | Các mutation có thể chồng lấn hoặc phát sai thứ tự. | Dùng `concatMap` trong luồng, thêm CAS/điều phối khi cần. |
-| `flatMapSequential` để “serialize ghi” | Chỉ giữ thứ tự output; inner có thể chạy đồng thời. | `concatMap` nếu yêu cầu execution order. |
-| `concatMap` cho 100.000 KV read độc lập | Throughput có thể quá thấp. | `flatMap` giới hạn concurrency khi ordering không quan trọng. |
-| `flatMap` không giới hạn concurrency cho batch lớn | Gây quá tải SDK/cluster và buffering. | Đặt max concurrency và đo. |
-| Xem `concatMap` là transaction | Lỗi item sau không rollback item trước. | Dùng transaction/outbox/compensation khi cần. |
-| Dùng `onErrorResume(... -> Mono.empty())` mọi nơi | Che timeout/permission/CAS thành missing. | Phân loại lỗi, giữ outcome rõ. |
-| Dùng `retry()` mù quáng cho mutation | Nguy cơ ghi/cộng điểm/gửi event lặp. | Idempotency, CAS và retry có điều kiện. |
-| Dùng `take(10)` thay `LIMIT 10` | Query Service vẫn có thể scan nhiều. | Query-side limit + index. |
-| Dùng `collectList` trên Flux lớn | Tốn RAM và chờ toàn bộ kết quả. | Phân trang/giới hạn trên server. |
-| Đổi scheduler để “tăng tốc Couchbase” | Không tự tối ưu SQL++ hay index. | Đo I/O và planner; tránh chặn event loop. |
-| Tự `subscribe()` trong service WebFlux | Chạy lặp, lỗi mất dấu, lifecycle mơ hồ. | Return publisher. |
-| Tin `flatMap` luôn thấy ghi mới qua SQL++ | Index lag vẫn có thể xảy ra. | Query consistency hoặc KV read theo ID. |
-| Bỏ kiểm tra tenant khi fan-out ID | Có thể đọc dữ liệu chéo tenant. | Lấy tenant từ context xác thực, kiểm tra trước khi trả. |
+| `map(repository::save)` | Creates nested publisher; inner may never be subscribed. | Use `flatMap`. |
+| `flatMap` for commands that must run sequentially | Mutations can overlap or emit out of order. | Use `concatMap` in the stream; add CAS/coordination as needed. |
+| `flatMapSequential` to "serialize writes" | Only preserves output order; inners can still run concurrently. | Use `concatMap` when execution order is required. |
+| `concatMap` for 100,000 independent KV reads | Throughput can be too low. | Use bounded-concurrency `flatMap` when order does not matter. |
+| Unbounded `flatMap` for large batches | Overloads SDK/cluster and causes buffering. | Set max concurrency and measure. |
+| Treating `concatMap` as a transaction | A later item error does not roll back earlier items. | Use transactions/outbox/compensation when needed. |
+| Using `onErrorResume(... -> Mono.empty())` everywhere | Masks timeouts/permissions/CAS as missing data. | Classify errors and preserve clear outcomes. |
+| Blind `retry()` on mutations | Risks duplicate writes, double points, or duplicate events. | Add idempotency, CAS, and conditional retries. |
+| Using `take(10)` instead of `LIMIT 10` | Query Service may still scan large sets. | Apply query-side limits + indexes. |
+| Using `collectList` on a large `Flux` | Consumes RAM and waits for all results. | Paginate/limit on the server. |
+| Switching schedulers to "speed up Couchbase" | Does not optimize SQL++ or indexes. | Measure I/O and query plans; avoid blocking the event loop. |
+| Calling `subscribe()` inside a WebFlux service | Duplicate execution, lost errors, unclear lifecycle. | Return the publisher. |
+| Assuming `flatMap` always sees fresh writes in SQL++ | Index lag can still happen. | Use scan consistency or KV reads by ID. |
+| Skipping tenant checks during ID fan-out | Risks cross-tenant data reads. | Read tenant from auth context and validate before returning. |
 
-## 24. Bài tập vận dụng
+## 24. Practice Exercises
 
-### Bài A — `map` hay `flatMap`?
+### Exercise A — `map` or `flatMap`?
 
-Cho:
+Given:
 
 ```java
 Mono<Customer> customer = repository.findById(id);
 ```
 
-Cần lưu khách hàng sau khi điều chỉnh status. Nếu callback trả `repository.save(customer)`, dùng `map` hay `flatMap`?
+You need to save the customer after adjusting its status. If the callback returns `repository.save(customer)`, use `map` or `flatMap`?
 
-**Đáp án:** `flatMap`, vì `save` trả `Mono<Customer>`. Dùng `map` sẽ tạo `Mono<Mono<Customer>>` và chưa tự kết hợp inner publisher vào luồng.
+**Answer:** `flatMap`, because `save` returns `Mono<Customer>`. Using `map` produces `Mono<Mono<Customer>>` and does not flatten the inner publisher into the stream.
 
-### Bài B — Giữ thứ tự đầu ra nhưng vẫn cần concurrency
+### Exercise B — Keeping Output Order While Needing Concurrency
 
-UI gửi danh sách 20 ID và yêu cầu trả kết quả **theo thứ tự ID**, nhưng các lời gọi đọc độc lập. Chọn `flatMap`, `concatMap` hay `flatMapSequential`?
+The UI sends 20 IDs and requires results **in the requested ID order**, while the reads are independent. Pick `flatMap`, `concatMap`, or `flatMapSequential`?
 
-**Gợi ý:** `flatMapSequential` với concurrency giới hạn, vì nó cho phép các thao tác I/O độc lập hoạt động đồng thời nhưng phát kết quả theo thứ tự nguồn. Phải quyết định cách xử lý ID không tồn tại để không làm mất vị trí của chúng.
+**Hint:** `flatMapSequential` with bounded concurrency, because it lets independent I/O calls run concurrently while emitting results in source order. Decide explicitly how missing IDs are represented so positions are not silently lost.
 
-### Bài C — Thứ tự mutation thực sự
+### Exercise C — True Mutation Ordering
 
-Một document nhận ba lệnh status theo sequence; yêu cầu **lệnh sau chỉ chạy khi lệnh trước hoàn tất**. `flatMapSequential` có đủ không?
+A document receives three status commands in sequence; the requirement is **the next command runs only after the previous finishes**. Is `flatMapSequential` enough?
 
-**Đáp án:** Không, vì inner có thể chạy đồng thời. `concatMap` phù hợp để serialize trong **một pipeline**, nhưng vẫn cần CAS/điều phối xuyên worker nếu có nhiều nguồn cùng sửa document.
+**Answer:** No, because inners can run concurrently. `concatMap` serializes execution within **one pipeline**, though you still need CAS/cross-worker coordination if multiple producers update the document.
 
-### Bài D — Lỗi một phần của batch
+### Exercise D — Partial Batch Failure
 
-Một batch 100 save dùng `flatMap(repo::save, 8)` báo lỗi sau khi một số item đã phát thành công. Có thể khẳng định tất cả mutation bị rollback không?
+A batch of 100 saves using `flatMap(repo::save, 8)` errors after several items emit successfully. Can you conclude all mutations rolled back?
 
-**Đáp án:** Không. Một số mutation có thể đã commit. Phải ghi outcome từng ID, kiểm tra trạng thái, dùng idempotency và transaction nếu nghiệp vụ thực sự cần all-or-nothing theo phạm vi API hỗ trợ.
+**Answer:** No. Several mutations may have committed. Record per-ID outcomes, check state, and use idempotency or transactions if business rules truly require all-or-nothing within API limits.
 
-### Bài E — Lỗi và not found
+### Exercise E — Error vs. Not Found
 
-`findById(id)` không phát item còn `findById(otherId)` báo timeout. Có nên biến cả hai thành `Mono.empty()` không?
+`findById(id)` emits nothing while `findById(otherId)` times out. Should both become `Mono.empty()`?
 
-**Đáp án:** Không. Not found và lỗi hệ thống là hai trạng thái khác nhau; nuốt timeout sẽ khiến nghiệp vụ báo sai dữ liệu thiếu.
+**Answer:** No. Not found and system errors are distinct states; swallowing timeouts causes business logic to misreport missing data.
 
-### Bài F — Backpressure và SQL++
+### Exercise F — Backpressure and SQL++
 
-Một `Flux` query 50.000 customer được nối `take(10)`. `flatMap` có làm Couchbase chỉ quét 10 document không?
+A `Flux` querying 50,000 customers chains `.take(10)`. Does `flatMap` make Couchbase scan only 10 documents?
 
-**Đáp án:** Không. `flatMap` và `take` điều khiển pipeline Reactor; chỉ thiết kế SQL++ `LIMIT`, `ORDER BY`, filter và index phù hợp mới có thể giảm tải phía server theo mục tiêu.
+**Answer:** No. `flatMap` and `take` govern the Reactor pipeline; only proper SQL++ `LIMIT`, `ORDER BY`, filters, and indexes reduce server-side work as intended.
 
-### Bài G — Dữ liệu vừa ghi
+### Exercise G — Freshly Written Data
 
-`save` hoàn tất rồi `flatMapMany` sang `findByTenantIdAndStatus`, nhưng query chưa thấy document. Đây chắc chắn là lỗi ordering operator?
+`save` finishes and `flatMapMany` calls `findByTenantIdAndStatus`, yet the query does not see the document. Is this definitely an operator ordering bug?
 
-**Đáp án:** Không. Query Service có thể chưa nhìn thấy mutation do secondary index cập nhật trễ ở scan consistency đang dùng. Kiểm tra namespace, discriminator, index và query consistency.
+**Answer:** No. The Query Service may not see the mutation yet due to asynchronous secondary index updates under the current scan consistency. Check namespace, discriminator, index, and query consistency.
 
-### Bài H — Phân quyền
+### Exercise H — Authorization
 
-Một endpoint nhận ID bất kỳ từ client và dùng `Flux.fromIterable(ids).flatMap(repository::findById, 20)`. Vì sao code này chưa an toàn?
+An endpoint accepts arbitrary client IDs and runs `Flux.fromIterable(ids).flatMap(repository::findById, 20)`. Why is this unsafe?
 
-**Đáp án:** Nó chưa kiểm tra ID có thuộc tenant được xác thực không, cũng chưa giới hạn số ID/độ dài, quyền hay tải. Phải xác thực context và validate từng document trước khi trả kết quả.
+**Answer:** It neither verifies that IDs belong to the authenticated tenant nor bounds ID count/length, permissions, or load. Validate context and authorize each document before returning results.
 
-### Bài I — Timeout trong mutation
+### Exercise I — Timeout During Mutation
 
-Một `repository.save(customer).timeout(...)` báo timeout. Có được retry bằng cách tạo ID mới cho customer cùng nghiệp vụ ngay không?
+`repository.save(customer).timeout(...)` signals a timeout. Can you immediately retry by generating a new ID for the same business customer?
 
-**Đáp án:** Không. Ghi trước có thể đã thành công nhưng response bị mất. Dùng ID/idempotency key ổn định và kiểm tra trạng thái cuối trước khi tạo tác động mới.
+**Answer:** No. The earlier write may have succeeded with a lost response. Use deterministic IDs/idempotency keys and check final state before issuing new side effects.
 
-### Bảng kiểm trước khi đưa pipeline vào vận hành
+### Production Readiness Checklist for Pipeline Coordination
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required evidence |
 | --- | --- |
-| Mapper trả giá trị hay publisher? | `map` cho giá trị, `flatMap` cho publisher. |
-| Mỗi input có thể sinh nhiều kết quả? | `flatMapMany`/`Flux` với hợp đồng rõ. |
-| Có cần giữ thứ tự thực thi hay chỉ thứ tự output? | `concatMap` khác `flatMapSequential`. |
-| Các thao tác I/O có độc lập thật không? | Không song song hóa mutation phụ thuộc nhau. |
-| Concurrency đã được giới hạn và đo chưa? | Test/metrics theo tải Couchbase. |
-| ID không tồn tại được biểu diễn như thế nào? | Empty riêng với lỗi hệ thống. |
-| Có bắt buộc một outcome cho mỗi ID không? | Dùng record trạng thái, không chỉ lọc mất item. |
-| Error của một inner có thể để batch tiếp tục không? | Quy định partial success và audit. |
-| Retry có thể gây side effect lặp không? | Idempotency, CAS và timeout policy. |
-| Có thao tác trên cùng document từ nhiều worker không? | Điều phối theo key/CAS, không chỉ `concatMap`. |
-| Có cần atomicity nhiều document không? | Transaction/outbox, không dùng Reactor operator thay thế. |
-| Có kiểm tra tenant từ authentication không? | Không lộ document qua KV fan-out. |
-| SQL++ đã có filter, sort, limit và index chưa? | `EXPLAIN`/metrics; `take(n)` chưa đủ. |
-| Query thấy dữ liệu vừa ghi đúng yêu cầu chưa? | Scan consistency và test read-after-write. |
-| TTL và expiration ảnh hưởng kết quả không? | Kiểm tra trước/sau expiration. |
-| Service có return publisher thay vì tự subscribe không? | Lifecycle WebFlux/job rõ ràng. |
-| Đã test thứ tự với `StepVerifier` chưa? | Virtual-time/unit test và integration test. |
-| Đã kiểm tra hủy/timeout/partial failure chưa? | Không mặc định cancel rollback mutation. |
+| Does the mapper return a value or a publisher? | `map` for values, `flatMap` for publishers. |
+| Can each input produce multiple results? | `flatMapMany`/`Flux` with a clear contract. |
+| Do you need execution order or just output order? | `concatMap` vs. `flatMapSequential`. |
+| Are I/O operations truly independent? | Do not parallelize dependent mutations. |
+| Is concurrency bounded and measured? | Tests/metrics aligned with Couchbase load. |
+| How are missing IDs represented? | Separate empty from system errors. |
+| Does every ID require an outcome? | Use a status record rather than dropping items. |
+| Can an inner error allow a batch to continue? | Explicit partial-success and audit rules. |
+| Could retries duplicate side effects? | Idempotency, CAS, and timeout policy. |
+| Do multiple workers touch the same document? | Key-based coordination/CAS, not just `concatMap`. |
+| Is multi-document atomicity required? | Transactions/outbox, not Reactor operators. |
+| Is tenant verified from authentication? | No cross-tenant exposure via KV fan-out. |
+| Does SQL++ have filters, sorting, limits, and indexes? | `EXPLAIN`/metrics; `take(n)` is not enough. |
+| Do queries see fresh writes as required? | Scan consistency and read-after-write tests. |
+| Do TTL and expiration affect outcomes? | Tested before/after expiration. |
+| Do services return publishers instead of subscribing? | Clear WebFlux/job lifecycle. |
+| Is ordering tested with `StepVerifier`? | Virtual-time/unit tests and integration tests. |
+| Are cancellation/timeout/partial failures tested? | Never assume cancel rolls back mutations. |
 
-## 25. Ghi nhớ
+## 25. Summary
 
-**`Mono.flatMap`** phù hợp để nối một thao tác bất đồng bộ sau một kết quả; **`Mono.flatMapMany`** mở rộng từ một kết quả sang một luồng nhiều kết quả. Với `Flux`, **`flatMap`** cho phép các inner publisher chạy đồng thời và kết quả có thể đan xen; **`concatMap`** thực thi inner lần lượt để giữ thứ tự; **`flatMapSequential`** cho phép concurrency nhưng phát kết quả theo thứ tự nguồn, đổi lại có thể phải buffer.
+**`Mono.flatMap`** chains an asynchronous operation after one result; **`Mono.flatMapMany`** expands one result into a multi-item stream. On `Flux`, **`flatMap`** runs inner publishers concurrently and can interleave results; **`concatMap`** runs inners sequentially to preserve execution order; **`flatMapSequential`** allows concurrency while emitting results in source order at the cost of potential buffering.
 
-Trong Spring Data Couchbase, chọn operator phải đi cùng câu hỏi nghiệp vụ: thao tác độc lập hay phụ thuộc, cần thứ tự **thực thi** hay chỉ thứ tự **hiển thị**, có chấp nhận partial failure không, và có cần CAS/transaction/idempotency không. Reactive không tự sửa query thiếu index, không biến `take(n)` thành SQL++ `LIMIT`, không bảo đảm read-after-write qua secondary index, cũng không làm cancellation rollback mutation. Một pipeline tốt cần **phân quyền tenant rõ ràng, giới hạn concurrency, xử lý empty/error đúng, kiểm tra outcome, đo SQL++/index và kiểm thử trên phiên bản Couchbase thực tế**.
+In Spring Data Couchbase, operator choice must align with business questions: whether operations are independent or dependent, whether **execution** order or only **display** order matters, whether partial failures are acceptable, and whether CAS, transactions, or idempotency are required. Reactive does not fix missing indexes, turn `take(n)` into SQL++ `LIMIT`, guarantee read-after-write via secondary indexes, or roll back mutations on cancel. A sound pipeline combines **strict tenant authorization, bounded concurrency, proper empty/error handling, outcome tracking, SQL++/index verification, and testing on real Couchbase**.

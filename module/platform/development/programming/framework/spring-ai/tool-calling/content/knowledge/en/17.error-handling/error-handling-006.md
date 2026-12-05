@@ -1,151 +1,151 @@
-# Yêu cầu bổ sung dữ kiện thay vì tự đoán đối số còn thiếu
+# Asking for Missing Details Instead of Guessing Arguments
 
-Khi mô hình chuẩn bị gọi một công cụ, nó phải tạo arguments theo JSON Schema mà ứng dụng công bố. Nếu người dùng chưa cung cấp một dữ kiện cần thiết, mô hình có thể hỏi lại trước khi gọi công cụ. Tuy nhiên, nếu schema đánh dấu trường đó là bắt buộc trong khi mô hình không có căn cứ để biết giá trị, mô hình có thể tự tạo ra một giá trị có vẻ hợp lý. Spring AI cảnh báo rõ rủi ro này: trường `required` buộc mô hình cung cấp giá trị; nếu không có cách xác định, mô hình có thể bịa ra giá trị.
+When the model prepares to invoke a tool, it must construct arguments matching the JSON Schema published by the application. If the user has not supplied a necessary piece of information, the model can ask before calling the tool. However, if the schema marks that field as required while the model has no basis to know its value, the model may fabricate a plausible-looking value. Spring AI explicitly warns about this risk: a `required` field forces the model to supply a value; if it has no way to determine one, it may invent it.
 
-Vì vậy, ứng dụng cần phối hợp ba lớp: mô tả tool và chỉ dẫn hội thoại yêu cầu hỏi lại khi thiếu dữ kiện; JSON Schema phản ánh đúng khả năng bỏ qua trường; và callback/service kiểm tra đầu vào trước khi thực hiện nghiệp vụ. Không được xem một argument hợp lệ về cú pháp là bằng chứng người dùng đã cung cấp hoặc xác nhận giá trị đó.
+Therefore, the application needs to coordinate three layers: tool descriptions and conversational instructions telling the model to ask when details are missing; a JSON Schema accurately reflecting whether fields may be omitted; and callback/service validation before executing business logic. Never treat a syntactically valid argument as proof that the user supplied or confirmed that value.
 
-Bài học thuộc chương Xử lý lỗi của module Spring AI Tool Calling. Trọng tâm là cách nhận biết thông tin thiếu hoặc mơ hồ, hỏi người dùng bổ sung, sau đó mới thực thi công cụ với arguments có căn cứ.
+This lesson belongs to the Error Handling chapter of the Spring AI Tool Calling module. The focus is on recognizing missing or ambiguous information, asking the user to supply it, and only then executing the tool with grounded arguments.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ kiện thiếu, dữ kiện mơ hồ và dữ kiện sai định dạng.
-- Hiểu tác động của `required` trong JSON Schema và `@ToolParam`.
-- Viết chỉ dẫn để mô hình hỏi lại thay vì tự điền giá trị.
-- Dùng kết quả nghiệp vụ `NEEDS_CLARIFICATION` để callback chặn thực thi khi thiếu dữ kiện.
-- Phân biệt yêu cầu làm rõ với lỗi kỹ thuật cần `ToolExecutionException`.
-- Kiểm thử để bảo đảm tool không tạo side effect khi arguments chưa đầy đủ hoặc chưa được xác nhận.
+- Distinguish missing details, ambiguous details, and malformed details.
+- Understand the effect of `required` in JSON Schema and `@ToolParam`.
+- Write instructions so the model asks rather than filling in values on its own.
+- Use a `NEEDS_CLARIFICATION` business result so the callback blocks execution when details are missing.
+- Distinguish clarification requests from technical failures requiring `ToolExecutionException`.
+- Write tests ensuring tools cause no side effects when arguments are incomplete or unconfirmed.
 
-## 1. Vì sao mô hình có thể đoán một đối số còn thiếu?
+## 1. Why Might the Model Guess a Missing Argument?
 
-Giả sử người dùng nói: “Đặt lịch họp với Linh vào thứ Ba tuần sau”. Công cụ tạo cuộc họp cần email người tham dự và thời điểm bắt đầu có múi giờ. Câu nói hiện tại chưa cho biết email của Linh và có thể chưa xác định được giờ họp. Nếu tool schema yêu cầu hai trường này, mô hình phải tạo giá trị cho cả hai để hình thành tool call.
+Suppose the user says: "Schedule a meeting with Linh next Tuesday." The meeting creation tool requires the attendee's email and a start timestamp with a timezone. The current prompt does not give Linh's email and may not specify a meeting time. If the tool schema marks both fields as required, the model must generate values for both to form the tool call.
 
-Một giá trị do mô hình tạo ra có thể trông hợp lý nhưng không có căn cứ:
+A model-generated value can look plausible yet be completely ungrounded:
 
-- Mô hình có thể đoán email từ tên người tham dự.
-- Mô hình có thể tự chọn 9 giờ sáng dù người dùng chưa nói giờ.
-- Mô hình có thể hiểu “thứ Ba tuần sau” theo tuần hoặc múi giờ khác với ý người dùng.
-- Mô hình có thể chọn một địa chỉ hoặc mã khách hàng giống với dữ liệu từng thấy trong ví dụ.
+- The model might guess an email from the attendee's name.
+- The model might pick 9:00 AM even though the user never mentioned a time.
+- The model might interpret "next Tuesday" in a different week or timezone than the user intended.
+- The model might pick an address or customer ID resembling sample data it saw earlier.
 
-Nếu công cụ dùng những giá trị này để gửi lời mời, đặt lịch hoặc cập nhật dữ liệu, lỗi sẽ trở thành hành động nghiệp vụ thật. Vì vậy, không được để mô hình lấp chỗ trống bằng phỏng đoán chỉ nhằm hoàn thành schema.
+If the tool uses those values to send invitations, book calendar slots, or update records, a guess becomes a real business action. Never let the model fill gaps with guesses merely to satisfy a schema.
 
-## 2. Phân biệt dữ kiện thiếu, mơ hồ và sai định dạng
+## 2. Distinguishing Missing, Ambiguous, and Malformed Details
 
-Ba trường hợp này cần cách xử lý khác nhau:
+These three cases require different handling:
 
-| Trường hợp | Ví dụ | Hành động phù hợp |
+| Case | Example | Appropriate action |
 | --- | --- | --- |
-| Thiếu dữ kiện | “Đặt cuộc họp với Linh” nhưng chưa có email hoặc thời gian | Hỏi người dùng cung cấp trường còn thiếu. |
-| Mơ hồ | “Thứ Sáu tới” khi có thể hiểu là ngày thứ Sáu gần nhất hoặc thứ Sáu của tuần kế tiếp | Hỏi để xác nhận ngày cụ thể. |
-| Sai định dạng | Người dùng đưa giờ `25:90` hoặc email không hợp lệ | Giải thích dữ liệu chưa hợp lệ và yêu cầu nhập lại. |
-| Đã có đủ căn cứ | Email đã được người dùng nêu rõ và thời gian đã xác định kèm múi giờ | Có thể gọi tool sau khi kiểm tra các điều kiện còn lại. |
+| Missing detail | "Schedule a meeting with Linh" without an email or time | Ask the user to provide the missing field. |
+| Ambiguous | "Next Friday" when it could mean the upcoming Friday or the Friday of the following week | Ask to confirm the exact date. |
+| Malformed | User provides time `25:90` or an invalid email | Explain that the data is invalid and ask them to re-enter it. |
+| Sufficiently grounded | Email was explicitly given by the user and time is specified with timezone | Safe to invoke the tool after checking remaining conditions. |
 
-Không nên hỏi lại một dữ kiện đã có rõ ràng trong lịch sử hội thoại hoặc có thể lấy từ nguồn tin cậy mà ứng dụng được phép sử dụng. Nhưng cũng không nên suy ra một giá trị chỉ vì nó phổ biến hoặc có vẻ hợp lý. Nếu có nhiều cách hiểu ảnh hưởng đến kết quả, hãy hỏi người dùng chọn.
+Do not re-ask for information already clearly stated in the conversation history or retrievable from a trusted source the application is authorized to access. At the same time, do not infer a value simply because it is common or looks reasonable. If multiple interpretations affect the outcome, ask the user to choose.
 
-## 3. JSON Schema required không phải cơ chế hỏi người dùng
+## 3. JSON Schema `required` Is Not a Mechanism for Asking the User
 
-Spring AI tạo JSON Schema từ tham số method hoặc kiểu input của function. Theo mặc định, các tham số tool là bắt buộc. Có thể làm tham số tùy chọn bằng `@ToolParam(required = false)` hoặc `@Nullable`.
+Spring AI generates JSON Schema from method parameters or function input types. By default, tool parameters are required. You can make a parameter optional with `@ToolParam(required = false)` or `@Nullable`.
 
-Ví dụ:
+Example:
 
 ```java
 class MeetingTools {
 
-    @Tool(description = "Tạo cuộc họp theo email người tham dự và thời điểm bắt đầu")
+    @Tool(description = "Create a meeting using the attendee's email and start time")
     public MeetingResult createMeeting(
-            @ToolParam(description = "Email chính xác của người tham dự", required = false)
+            @ToolParam(description = "Exact email address of the attendee", required = false)
             String attendeeEmail,
             @ToolParam(
-                    description = "Thời điểm bắt đầu ISO-8601 có offset, ví dụ 2026-12-08T09:00:00+07:00",
+                    description = "ISO-8601 start timestamp with offset, e.g. 2026-12-08T09:00:00+07:00",
                     required = false)
             String startAt) {
-        // Kiểm tra trước khi gọi dịch vụ lịch.
+        // Validate before calling the calendar service.
         return createOnlyWhenComplete(attendeeEmail, startAt);
     }
 }
 ```
 
-Trong ví dụ, `attendeeEmail` và `startAt` là tùy chọn ở cấp JSON Schema. Điều đó chỉ cho phép mô hình bỏ qua trường khi chưa có giá trị. Hai dữ kiện vẫn bắt buộc về mặt nghiệp vụ để tạo cuộc họp; callback phải từ chối tạo cuộc họp khi chúng còn thiếu.
+In this example, `attendeeEmail` and `startAt` are optional at the JSON Schema level. That only allows the model to omit a field when no value is available yet. Both details remain mandatory from a business standpoint to create a meeting; the callback must refuse to create the meeting when either is missing.
 
-Đây là điểm cần phân biệt:
+Here is the distinction to keep in mind:
 
-- **Required trong schema:** mô hình được yêu cầu gửi trường đó khi gọi tool.
-- **Optional trong schema:** mô hình có thể bỏ trường nếu chưa có giá trị.
-- **Required trong nghiệp vụ:** service không được thực hiện tác vụ nếu thiếu dữ kiện cần thiết.
+- **Required in schema:** the model is required to send that field when invoking the tool.
+- **Optional in schema:** the model may omit the field if it does not yet have a value.
+- **Required in business logic:** the service must not perform the action if essential details are missing.
 
-Một trường có thể optional trong schema nhưng vẫn bắt buộc trong nghiệp vụ. Cách này cho phép ứng dụng nhận biết trường bị bỏ trống, trả yêu cầu làm rõ và không thực hiện hành động.
+A field can be optional in the schema while still mandatory in business logic. This allows the application to detect omitted fields, return a clarification request, and avoid performing the action.
 
-Không đánh dấu tất cả trường là optional. Chỉ dùng cách này cho dữ kiện có thể thiếu hoặc chưa xác định tại thời điểm mô hình quyết định gọi tool. Những trường có thể lấy chắc chắn từ dữ liệu người dùng hoặc nguồn đáng tin cậy vẫn có thể khai báo required. Tuy nhiên, callback luôn phải kiểm tra runtime.
+Do not mark every field optional. Use this approach only for details that may be missing or undetermined when the model decides to call the tool. Fields that can reliably be derived from user input or trusted sources can still be declared required. Either way, the callback must always validate at runtime.
 
-## 4. Viết mô tả tool để yêu cầu hỏi lại
+## 4. Writing Tool Descriptions That Instruct the Model to Ask
 
-Mô tả tool nên nêu rõ điều kiện gọi và các giá trị tuyệt đối không được tự suy đoán. Mô tả ngắn, cụ thể thường hữu ích hơn một đoạn hướng dẫn chung chung.
+Tool descriptions should state invocation preconditions and values that must never be guessed. Short, concrete descriptions are usually more effective than broad generic instructions.
 
 ```java
 @Tool(
     name = "create_meeting",
-    description = "Tạo cuộc họp sau khi đã có email chính xác của người tham dự "
-            + "và thời điểm bắt đầu rõ ràng kèm múi giờ. "
-            + "Không đoán email, giờ hoặc múi giờ. Nếu thiếu hay mơ hồ, "
-            + "hãy hỏi người dùng trước và chưa gọi công cụ."
+    description = "Create a meeting once you have the attendee's exact email "
+            + "and an explicit start timestamp with timezone. "
+            + "Do not guess the email, time, or timezone. If anything is missing or ambiguous, "
+            + "ask the user first and do not call the tool yet."
 )
 public MeetingResult createMeeting(
-        @ToolParam(description = "Email do người dùng cung cấp hoặc được xác minh từ danh bạ", required = false)
+        @ToolParam(description = "Email supplied by the user or verified from contacts", required = false)
         String attendeeEmail,
-        @ToolParam(description = "Thời điểm ISO-8601 có UTC offset; không tự chọn giờ", required = false)
+        @ToolParam(description = "ISO-8601 timestamp with UTC offset; do not choose a time yourself", required = false)
         String startAt) {
-    // Validation và thực thi được trình bày ở phần sau.
+    // Validation and execution are shown below.
 }
 ```
 
-Mô tả tham số cũng cần chỉ ra nguồn dữ liệu được chấp nhận:
+Parameter descriptions should also specify acceptable data sources:
 
-- Email phải được người dùng nêu rõ hoặc lấy từ danh bạ mà ứng dụng có quyền tra cứu.
-- Thời gian phải có ngày, giờ và múi giờ rõ ràng.
-- Nếu người dùng chỉ nêu một phần, không tự điền phần còn lại.
-- Không dùng giá trị mặc định ngầm cho dữ kiện có thể làm thay đổi hành động.
+- Email must be explicitly stated by the user or retrieved from a directory the application is authorized to query.
+- Time must include an explicit date, time of day, and timezone.
+- If the user provides only part of the information, do not fill in the rest automatically.
+- Do not apply hidden defaults for details that alter the action.
 
-Mô tả tool là hướng dẫn cho mô hình, không phải kiểm soát bảo mật. Callback vẫn phải xác thực và kiểm tra đầy đủ trước khi gọi service.
+Tool descriptions are guidance for the model, not a security control. The callback must still validate and verify everything before calling the service.
 
-## 5. Đặt quy tắc hỏi lại trong system prompt
+## 5. Setting Clarification Rules in the System Prompt
 
-Để mô hình hiểu hành vi hội thoại, hãy đưa quy tắc rõ ràng vào system message. Ví dụ:
+To help the model follow conversational rules, place clear instructions in the system message. Example:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
         .defaultSystem("""
-                Bạn là trợ lý lên lịch họp.
+                You are a meeting scheduling assistant.
 
-                Trước khi gọi create_meeting, hãy kiểm tra email người tham dự
-                và thời điểm bắt đầu có múi giờ trong yêu cầu hiện tại hoặc
-                lịch sử hội thoại đã được người dùng xác nhận.
+                Before calling create_meeting, verify the attendee's email
+                and the start timestamp with timezone from the current request or
+                user-confirmed conversation history.
 
-                Nếu thiếu hoặc mơ hồ bất kỳ dữ kiện nào, hãy hỏi người dùng
-                một câu ngắn để bổ sung. Không tự tạo email, giờ họp, ngày
-                hoặc múi giờ. Không gọi công cụ cho đến khi có đủ dữ kiện.
+                If any detail is missing or ambiguous, ask the user a brief
+                question to clarify. Do not invent an email, meeting time, date,
+                or timezone. Do not call the tool until all details are available.
 
-                Chỉ dùng thông tin đã được người dùng cung cấp rõ ràng hoặc
-                dữ liệu được ứng dụng xác minh từ nguồn tin cậy.
+                Use only information explicitly provided by the user or data
+                verified by the application from a trusted source.
                 """)
         .build();
 ```
 
-System prompt giúp mô hình lựa chọn hỏi lại trước khi gọi tool. Tuy nhiên, prompt không bảo đảm tuyệt đối mô hình luôn tuân thủ. Nhà cung cấp model có thể trả arguments thiếu, sai hoặc tự tạo giá trị. Do đó, không dùng prompt làm lớp kiểm tra cuối cùng.
+The system prompt encourages the model to ask before calling the tool. However, prompts do not guarantee strict compliance. Model providers can still return missing, invalid, or fabricated arguments. Never treat the prompt as the final validation layer.
 
-## 6. Ví dụ hội thoại: hỏi trước khi gọi tool
+## 6. Conversation Example: Asking Before Calling the Tool
 
-Người dùng:
+User:
 
-> Đặt lịch họp với Linh vào thứ Ba tuần sau.
+> Schedule a meeting with Linh next Tuesday.
 
-Trợ lý cần nhận ra dữ kiện chưa đủ và hỏi:
+The assistant should recognize that details are missing and ask:
 
-> Bạn cho mình email của Linh và giờ bắt đầu cuộc họp được không? Mình sẽ dùng múi giờ Việt Nam nếu bạn xác nhận.
+> Could you share Linh's email address and the meeting start time? I can use Vietnam time (+07:00) if you confirm.
 
-Người dùng:
+User:
 
-> Email là linh@example.com, ngày 1 tháng 12 lúc 9 giờ sáng theo giờ Việt Nam.
+> Her email is linh@example.com, December 1 at 9 AM Vietnam time.
 
-Khi ngày, giờ và múi giờ đã rõ, trợ lý mới tạo arguments đầy đủ, ví dụ:
+Once the date, time, and timezone are clear, the assistant constructs complete arguments, for example:
 
 ```json
 {
@@ -154,11 +154,11 @@ Khi ngày, giờ và múi giờ đã rõ, trợ lý mới tạo arguments đầy
 }
 ```
 
-Ví dụ ngày chỉ mang tính minh họa. Trong ứng dụng thật, hãy xác định ngày từ mốc thời gian và múi giờ rõ ràng; không sao chép ngày ví dụ vào request thực tế.
+The example date is illustrative only. In real applications, resolve dates from an explicit reference timestamp and timezone; never copy example dates into live requests.
 
-## 7. Phòng vệ ở callback: thiếu dữ kiện thì không gọi service
+## 7. Defensive Callback: Do Not Call the Service When Details Are Missing
 
-Ngay cả khi mô hình được hướng dẫn hỏi lại, callback vẫn phải kiểm tra arguments. Nếu thiếu dữ kiện, trả một kết quả nghiệp vụ có trạng thái `NEEDS_CLARIFICATION`. Kết quả này được gửi lại mô hình để nó hỏi người dùng ở lượt tiếp theo.
+Even when the model is instructed to ask, the callback must still check arguments. If details are missing, return a business result with status `NEEDS_CLARIFICATION`. This result goes back to the model so it can ask the user in the next turn.
 
 ```java
 public record MeetingResult(
@@ -169,7 +169,7 @@ public record MeetingResult(
 }
 ```
 
-Method tool có thể kiểm tra trước khi thực hiện:
+The tool method can validate before executing:
 
 ```java
 @Component
@@ -185,13 +185,13 @@ public class MeetingTools {
 
     @Tool(
         name = "create_meeting",
-        description = "Tạo cuộc họp khi có email chính xác và thời điểm bắt đầu rõ ràng. "
-                + "Không đoán giá trị bị thiếu; nếu thiếu, trả trạng thái NEEDS_CLARIFICATION."
+        description = "Create a meeting when exact email and clear start time are known. "
+                + "Do not guess missing values; if missing, return status NEEDS_CLARIFICATION."
     )
     public MeetingResult createMeeting(
-            @ToolParam(description = "Email người tham dự đã được người dùng cung cấp", required = false)
+            @ToolParam(description = "Attendee email provided by the user", required = false)
             String attendeeEmail,
-            @ToolParam(description = "Thời điểm ISO-8601 có UTC offset", required = false)
+            @ToolParam(description = "ISO-8601 timestamp with UTC offset", required = false)
             String startAt) {
 
         List<String> missing = new ArrayList<>();
@@ -207,8 +207,8 @@ public class MeetingTools {
             return new MeetingResult(
                     "NEEDS_CLARIFICATION",
                     missing,
-                    "Vui lòng cung cấp email người tham dự và thời điểm bắt đầu "
-                            + "có ngày, giờ và múi giờ rõ ràng.",
+                    "Please provide the attendee's email address and a start time "
+                            + "with an explicit date, time, and timezone.",
                     null);
         }
 
@@ -220,8 +220,8 @@ public class MeetingTools {
             return new MeetingResult(
                     "NEEDS_CLARIFICATION",
                     List.of("startAt"),
-                    "Thời điểm chưa rõ định dạng. Vui lòng cung cấp ngày, giờ "
-                            + "và UTC offset theo ISO-8601.",
+                    "Unrecognized timestamp format. Please provide date, time, "
+                            + "and UTC offset in ISO-8601 format.",
                     null);
         }
 
@@ -229,7 +229,7 @@ public class MeetingTools {
             return new MeetingResult(
                     "NEEDS_CLARIFICATION",
                     List.of("attendeeEmail"),
-                    "Email chưa hợp lệ. Vui lòng xác nhận lại địa chỉ email.",
+                    "Invalid email address. Please confirm the email address.",
                     null);
         }
 
@@ -245,113 +245,113 @@ public class MeetingTools {
 }
 ```
 
-Trong ví dụ, `EmailPolicy` là validator domain được inject từ ứng dụng. Điểm quan trọng là mọi nhánh thiếu hoặc sai định dạng đều trả về trước dòng gọi `calendarService.createMeeting(...)`. Vì thế, không có lịch họp nào được tạo khi dữ kiện chưa đủ.
+In this example, `EmailPolicy` is an application-injected domain validator. Crucially, every missing or malformed branch returns before calling `calendarService.createMeeting(...)`. Consequently, no meeting is ever scheduled with incomplete facts.
 
-Khi callback trả `NEEDS_CLARIFICATION`, `ToolCallingAdvisor` đưa kết quả về mô hình. Mô hình có thể đọc `status`, `missingFields` và `clarificationQuestion`, rồi hỏi người dùng. Sau khi người dùng trả lời, lượt hội thoại mới có thể tiếp tục với dữ kiện đã bổ sung.
+When the callback returns `NEEDS_CLARIFICATION`, `ToolCallingAdvisor` sends the result back to the model. The model can read `status`, `missingFields`, and `clarificationQuestion`, then prompt the user. Once the user replies, the next turn can proceed with the added details.
 
-Với pattern này, giữ `returnDirect = false` (mặc định) để kết quả `NEEDS_CLARIFICATION` quay lại mô hình và mô hình đặt câu hỏi. Nếu bật `returnDirect = true`, kết quả sẽ được trả thẳng cho caller; khi đó chính ứng dụng phải đọc trạng thái và hiển thị câu hỏi làm rõ, vì mô hình không còn nhận tool result.
+With this pattern, keep `returnDirect = false` (default) so `NEEDS_CLARIFICATION` returns to the model and the model asks the question. If `returnDirect = true` is enabled, the result goes straight to the caller; the application itself must then inspect the status and display the clarification question because the model never receives the tool result.
 
-## 8. Không dùng exception cho thiếu dữ kiện hội thoại bình thường
+## 8. Do Not Use Exceptions for Routine Missing Conversational Details
 
-Thiếu thông tin để hoàn thành tác vụ thường là một trạng thái nghiệp vụ có thể dự đoán, không phải lỗi kỹ thuật. Nên trả kết quả có cấu trúc để mô hình hỏi tiếp.
+Missing information needed to complete a task is typically an expected business state, not a technical error. Return a structured result so the model can ask follow-up questions.
 
-| Tình huống | Cách xử lý |
+| Scenario | Handling approach |
 | --- | --- |
-| Thiếu email người tham dự | Trả `NEEDS_CLARIFICATION`, nêu trường cần bổ sung. |
-| Ngày hoặc giờ mơ hồ | Trả `NEEDS_CLARIFICATION`, yêu cầu ngày/giờ rõ ràng. |
-| Sai định dạng ngày giờ | Trả `NEEDS_CLARIFICATION` hoặc `INVALID_ARGUMENT` với hướng dẫn sửa. |
-| Người dùng không có quyền tạo cuộc họp | Từ chối theo chính sách authorization; không hỏi để lấy thêm dữ liệu nhằm vượt quyền. |
-| Calendar service timeout | Xử lý như lỗi thực thi; dùng exception processor và retry policy phù hợp. |
-| Lỗi kết nối hoặc lỗi lập trình | Ghi nhận lỗi kỹ thuật, không giả dạng thành thiếu dữ kiện. |
+| Missing attendee email | Return `NEEDS_CLARIFICATION`, listing the missing field. |
+| Ambiguous date or time | Return `NEEDS_CLARIFICATION`, requesting an explicit date/time. |
+| Malformed date/time | Return `NEEDS_CLARIFICATION` or `INVALID_ARGUMENT` with formatting guidance. |
+| User lacks permission to create meeting | Deny per authorization policy; do not ask for extra data to bypass permissions. |
+| Calendar service timeout | Handle as an execution failure; apply an appropriate exception processor and retry policy. |
+| Connection or programming error | Record as a technical error; do not disguise it as missing details. |
 
-Nếu callback ném `IllegalArgumentException`, Spring AI có thể chuyển runtime exception thành thông báo gửi lại mô hình tùy cấu hình `ToolExecutionExceptionProcessor`. Cách đó phù hợp với một số lỗi arguments, nhưng không rõ ràng bằng kết quả nghiệp vụ có cấu trúc cho luồng hỏi đáp. Tránh gửi stack trace, SQL hoặc thông tin nội bộ về mô hình.
+If a callback throws `IllegalArgumentException`, Spring AI may convert that runtime exception into a message sent back to the model depending on `ToolExecutionExceptionProcessor` configuration. That works for some argument errors, but is less explicit than a structured business result for a Q&A clarification flow. Avoid sending stack traces, SQL, or internal details to the model.
 
-## 9. Khi nào trường nên required, khi nào nên optional?
+## 9. When Should a Field Be Required vs. Optional?
 
-Hãy quyết định dựa trên nguồn dữ liệu thực tế và hành vi mong muốn:
+Decide based on the actual data source and desired behavior:
 
-| Loại trường | Ví dụ | Schema | Kiểm tra runtime |
+| Field category | Example | Schema | Runtime check |
 | --- | --- | --- | --- |
-| Luôn có thể xác định từ yêu cầu hoặc context đáng tin cậy | Mã đơn hàng người dùng vừa nêu rõ | Có thể `required` | Kiểm tra tồn tại và quyền truy cập. |
-| Người dùng có thể chưa cung cấp | Email người tham dự | `required = false` nếu muốn cho phép hỏi lại qua callback | Thiếu thì trả `NEEDS_CLARIFICATION`. |
-| Có thể suy ra từ cấu hình server, không phải mô hình | Tenant ID, actor ID | Không đưa vào schema | Lấy từ security context/`ToolContext`. |
-| Có giá trị mặc định an toàn, được công bố rõ | Đơn vị hiển thị mặc định của tài khoản | Có thể optional | Áp dụng default từ cấu hình đáng tin cậy. |
-| Mơ hồ và ảnh hưởng kết quả | “Thứ Sáu tới”, “buổi sáng” | Optional cho đến khi rõ | Hỏi người dùng chọn giá trị cụ thể. |
+| Always determinable from request or trusted context | Order ID just stated explicitly by the user | Can be `required` | Verify existence and access rights. |
+| May not yet be supplied by the user | Attendee email | `required = false` if allowing callback-driven clarification | Return `NEEDS_CLARIFICATION` if missing. |
+| Derivable from server configuration, not the model | Tenant ID, actor ID | Omit from schema | Read from security context / `ToolContext`. |
+| Has a safe, well-documented default | Account's default display unit | Can be optional | Apply default from trusted configuration. |
+| Ambiguous and affects the outcome | "Next Friday", "in the morning" | Optional until clarified | Ask user to select a specific value. |
 
-Không dùng default để lấp dữ kiện có ý nghĩa quyết định hành động, chẳng hạn người nhận, tài khoản đích, số tiền, ngày giao hoặc địa chỉ. Default chỉ phù hợp khi đó là chính sách sản phẩm rõ ràng, có thể giải thích và người dùng đã đồng ý.
+Never use defaults to fill in action-defining details such as recipient, target account, monetary amount, delivery date, or address. Defaults are appropriate only when they reflect an explicit, explainable product policy accepted by the user.
 
-## 10. Giá trị hợp lệ về cú pháp vẫn có thể là giá trị đoán
+## 10. Syntactically Valid Values Can Still Be Guesses
 
-Callback có thể xác minh email đúng định dạng hoặc thời gian parse được, nhưng những kiểm tra đó không chứng minh người dùng đã cung cấp giá trị. Ví dụ `linh@example.com` là email hợp lệ về cú pháp; điều đó không chứng minh nó thuộc về người tên Linh trong yêu cầu.
+A callback can check that an email is well-formed or a timestamp parses cleanly, but those checks do not prove the user provided the value. For example, `linh@example.com` is syntactically valid; that does not prove it belongs to the Linh mentioned in the request.
 
-Với dữ kiện quan trọng, ứng dụng cần kiểm tra nguồn gốc giá trị:
+For critical details, the application must verify provenance:
 
-- Nếu lấy từ danh bạ, xác minh kết quả tra cứu khớp người được nhắc đến và nằm trong phạm vi quyền truy cập.
-- Nếu lấy từ lịch sử hội thoại, yêu cầu giá trị đã được người dùng nói rõ hoặc xác nhận ở lượt trước.
-- Nếu không thể xác minh nguồn, hỏi người dùng xác nhận giá trị trước khi thực hiện.
-- Với thao tác có tác động, hiển thị chính xác các arguments sẽ được dùng và yêu cầu xác nhận qua cơ chế phía ứng dụng.
+- If retrieved from a directory, verify the lookup matches the named person and lies within authorized scope.
+- If taken from conversation history, require that the user explicitly stated or confirmed the value in a prior turn.
+- If provenance cannot be verified, ask the user to confirm the value before executing.
+- For impactful operations, display the exact arguments to be used and require confirmation through an application-managed mechanism.
 
-Không thêm trường `userConfirmed: true` vào JSON Schema để mô hình tự gửi. Mô hình không thể tự cấp bằng chứng xác nhận của người dùng. Trạng thái xác nhận phải được lưu hoặc tạo bởi ứng dụng, chẳng hạn trong conversation/session state hoặc một approval record phía server.
+Do not add a `userConfirmed: true` field to the JSON Schema for the model to populate itself. The model cannot self-attest user confirmation. Confirmation state must be stored or created by the application, such as in conversation/session state or a server-side approval record.
 
-`@Tool(requiresConfirmation = true)` có thể tạm dừng vòng tool calling để ứng dụng lấy quyết định cho tool call. Confirmation phù hợp để duyệt các giá trị và hành động cụ thể trước khi chạy; nó không thay thế câu hỏi làm rõ khi arguments còn thiếu hoặc mơ hồ.
+`@Tool(requiresConfirmation = true)` can pause the tool calling loop so the application can collect a decision on the tool call. Confirmation is suitable for approving concrete values and actions before execution; it does not replace clarifying questions when arguments are missing or ambiguous.
 
-## 11. Hỏi đúng phần còn thiếu, không hỏi lại toàn bộ
+## 11. Ask Only for What Is Missing, Not Everything Again
 
-Khi thiếu một vài trường, hãy hỏi ngắn gọn và liệt kê đúng dữ kiện cần bổ sung. Không bắt người dùng nhập lại thông tin đã có.
+When a few fields are missing, ask concisely and list only the fields needed. Do not force the user to re-enter information already supplied.
 
-Ví dụ:
+Examples:
 
-| Dữ kiện đã có | Dữ kiện thiếu | Câu hỏi phù hợp |
+| Known details | Missing detail | Appropriate question |
 | --- | --- | --- |
-| Người tham dự, ngày họp | Giờ bắt đầu | “Bạn muốn họp lúc mấy giờ?” |
-| Email, giờ | Ngày cụ thể | “Bạn muốn chọn ngày nào? Cho mình ngày theo lịch cụ thể nhé.” |
-| Ngày và giờ | Múi giờ chưa rõ | “Thời gian này theo múi giờ Việt Nam hay múi giờ khác?” |
-| Đơn hàng | Địa chỉ giao mới thiếu số nhà | “Bạn bổ sung số nhà và tên đường giúp mình nhé.” |
-| Sản phẩm | Số lượng | “Bạn muốn đặt bao nhiêu sản phẩm?” |
+| Attendee, meeting date | Start time | "What time would you like to meet?" |
+| Email, time | Specific date | "Which calendar date would you like to choose?" |
+| Date and time | Unclear timezone | "Is that time in Vietnam time or another timezone?" |
+| Order | Delivery address missing street number | "Could you add the street number and street name?" |
+| Product | Quantity | "How many units would you like to order?" |
 
-Nếu có nhiều trường thiếu, có thể hỏi chúng trong một câu để giảm số lượt trao đổi. Nhưng không hỏi những dữ kiện mà ứng dụng có thể xác định an toàn từ context đã xác thực.
+If multiple fields are missing, ask for them in a single question to reduce back-and-forth turns. Do not ask for details the application can safely resolve from authenticated context.
 
-## 12. Không nhầm thiếu dữ kiện với quyền truy cập
+## 12. Do Not Confuse Missing Details with Access Permissions
 
-Một tool có thể thiếu dữ kiện nghiệp vụ hoặc người dùng không đủ quyền. Hai tình huống này không thể xử lý giống nhau:
+A tool may lack business details or the user may lack permissions. These two cases must not be handled the same way:
 
-- **Thiếu dữ kiện:** có thể hỏi người dùng bổ sung, ví dụ chưa có email người nhận.
-- **Không đủ quyền:** phải từ chối theo chính sách, ví dụ người dùng không được phép xem tài khoản của người khác.
-- **Dữ liệu không tồn tại:** trả trạng thái nghiệp vụ như `NOT_FOUND`; không tự thay bằng một ID khác.
-- **Dữ liệu không rõ:** hỏi lại; không tự chọn một đối tượng gần giống.
+- **Missing details:** ask the user to provide them, e.g., recipient email not yet supplied.
+- **Insufficient permissions:** deny per policy, e.g., user is not allowed to view another user's account.
+- **Non-existent data:** return a business status like `NOT_FOUND`; do not substitute another ID.
+- **Ambiguous data:** ask to clarify; do not silently pick a similar object.
 
-Không hỏi người dùng cung cấp `actorId`, `tenantId`, role hoặc access token. Những thông tin đó thuộc phạm vi xác thực và `ToolContext` do server quản lý. Mô hình chỉ cung cấp arguments nghiệp vụ nằm trong schema.
+Never ask the user for `actorId`, `tenantId`, roles, or access tokens. Those belong to server-managed authentication and `ToolContext`. The model supplies only business arguments declared in the schema.
 
-## 13. Tránh thực thi một phần khi batch có nhiều tool call
+## 13. Avoid Partial Execution in Multi-Tool-Call Batches
 
-Một model response có thể yêu cầu nhiều tool call cùng lúc. Nếu một tool trong batch phát hiện thiếu dữ kiện, tool đó có thể trả `NEEDS_CLARIFICATION`, nhưng những tool khác có thể đã chạy thành công. Với các thao tác có side effect, cần thiết kế để không tạo trạng thái một phần ngoài ý muốn.
+A single model response can request multiple tool calls at once. If one tool in the batch detects missing details, it can return `NEEDS_CLARIFICATION`, while other tools may already have executed successfully. For operations with side effects, design to prevent unintended partial state.
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- Không để mô hình gom nhiều thao tác phụ thuộc nhau thành các tool call song song nếu bước sau cần kết quả bước trước.
-- Với quy trình cần đủ dữ kiện trước khi thực hiện, tạo một tool nghiệp vụ điều phối tuần tự hoặc kiểm tra đầy đủ trước khi tạo side effect.
-- Dùng idempotency key cho thao tác có thể bị gọi lại sau khi người dùng bổ sung thông tin.
-- Không coi việc một tool trong batch trả `NEEDS_CLARIFICATION` là lý do tự động rollback những tool khác đã chạy.
-- Nếu cần xác nhận trước thao tác nhạy cảm, dùng cơ chế confirmation của tool; confirmation không thay thế việc hỏi dữ kiện còn thiếu.
+- Do not let the model bundle dependent operations into parallel tool calls if a later step relies on an earlier step's result.
+- For workflows needing complete details upfront, create a sequential orchestrating business tool or validate everything before triggering side effects.
+- Use idempotency keys for operations that might be re-invoked after the user supplies additional details.
+- Do not treat one tool returning `NEEDS_CLARIFICATION` in a batch as automatic rollback for other tools that already ran.
+- If confirmation is needed before sensitive actions, use tool confirmation mechanisms; confirmation does not replace asking for missing details.
 
-## 14. Kiểm thử để chứng minh mô hình không tự đoán
+## 14. Testing to Prove the Model Does Not Guess
 
-Kiểm thử không chỉ xác minh mô hình có hỏi lại trong một ví dụ. Cần xác minh callback không tạo side effect khi input thiếu, sai hoặc chưa được xác nhận.
+Tests must not only check that the model asks in a single example. They must verify the callback produces no side effects when inputs are missing, invalid, or unconfirmed.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Người dùng chưa cung cấp email | Mô hình hỏi email; không gọi tool hoặc callback trả `NEEDS_CLARIFICATION`; calendar service không được gọi. |
-| Người dùng chưa nêu giờ họp | Không tự chọn 9 giờ; hỏi người dùng. |
-| Ngày tương đối còn mơ hồ | Hỏi ngày cụ thể trước khi tạo cuộc họp. |
-| Arguments thiếu trường optional | Callback nhận null/thiếu trường và trả trạng thái cần làm rõ. |
-| Arguments chứa email hoặc ngày giờ sai định dạng | Trả hướng dẫn sửa; không gọi service. |
-| Mô hình gửi giá trị không có căn cứ nhưng hợp lệ về cú pháp | Không xem cú pháp hợp lệ là xác nhận; kiểm tra nguồn dữ liệu hoặc yêu cầu người dùng xác nhận. |
-| Arguments đầy đủ và hợp lệ | Service được gọi đúng một lần. |
-| Người dùng bổ sung thông tin ở lượt sau | Tool chỉ chạy sau khi dữ kiện được xác nhận. |
-| Service timeout | Xử lý như lỗi kỹ thuật, không hỏi người dùng nhập lại trường hợp lệ. |
-| Hai tool call trong một batch | Kiểm tra side effect từng tool và trạng thái một phần theo thiết kế. |
+| User has not provided email | Model asks for email; tool is not called or callback returns `NEEDS_CLARIFICATION`; calendar service is never invoked. |
+| User has not specified meeting time | Does not pick 9 AM automatically; asks user. |
+| Relative date is ambiguous | Asks for specific date before creating meeting. |
+| Arguments omit optional field | Callback receives null/missing field and returns clarification status. |
+| Arguments contain malformed email or date/time | Returns correction guidance; service is not called. |
+| Model sends ungrounded yet syntactically valid value | Syntax validity is not treated as confirmation; verify data provenance or ask user to confirm. |
+| Arguments complete and valid | Service is called exactly once. |
+| User supplies info in next turn | Tool executes only after details are confirmed. |
+| Service timeout | Handled as technical failure, not by asking user to re-enter valid fields. |
+| Two tool calls in one batch | Verify per-tool side effects and partial state per design. |
 
-Ví dụ unit test cho nhánh thiếu dữ kiện:
+Example unit test for the missing-details branch:
 
 ```java
 @Test
@@ -368,40 +368,40 @@ void asksForMissingEmailAndDoesNotCreateMeeting() {
 }
 ```
 
-Ví dụ kiểm thử này gọi method trực tiếp để xác minh ranh giới thực thi. Kiểm thử tích hợp với chat model giả có thể xác nhận system prompt và tool result khiến assistant tạo câu hỏi làm rõ. Kiểm thử với model/provider thật chỉ nên bổ sung để quan sát hành vi thực tế; không thay thế unit test của validation.
+This test invokes the method directly to verify the execution boundary. Integration tests with a mock chat model can confirm that the system prompt and tool result cause the assistant to generate a clarifying question. Tests against a live model/provider should supplement to observe real behavior, not replace validation unit tests.
 
-## 15. Quy trình xử lý một tool call an toàn
+## 15. Safe Tool Call Processing Workflow
 
-Khi nhận yêu cầu người dùng, hãy thực hiện theo trình tự:
+When receiving a user request, follow this sequence:
 
-1. Xác định tool cần dùng và liệt kê các arguments nghiệp vụ tối thiểu.
-2. Đọc yêu cầu hiện tại và lịch sử hội thoại để xác định dữ kiện đã được cung cấp rõ ràng.
-3. Dùng nguồn tin cậy của ứng dụng nếu có thể tra cứu dữ kiện và được phép làm vậy.
-4. Nếu thiếu hoặc mơ hồ, hỏi người dùng trước khi gọi tool.
-5. Công bố schema và mô tả tham số phản ánh đúng required/optional; không ép mô hình điền giá trị không thể biết.
-6. Trong callback, kiểm tra null, blank, định dạng, miền giá trị và tính nhất quán.
-7. Nếu thiếu dữ kiện, trả `NEEDS_CLARIFICATION` và không gọi service nghiệp vụ.
-8. Chỉ sau khi arguments hợp lệ và đủ căn cứ mới thực hiện nghiệp vụ.
-9. Phân quyền, audit và idempotency trước các thao tác có tác động.
-10. Kiểm thử cả nhánh hỏi lại và nhánh thực thi thành công.
+1. Identify the required tool and list the minimum business arguments.
+2. Read the current request and conversation history to identify explicitly supplied details.
+3. Use trusted application sources if details can and may be looked up.
+4. If anything is missing or ambiguous, ask the user before calling the tool.
+5. Publish schemas and parameter descriptions accurately reflecting required/optional; never force the model to fill unknowable values.
+6. Inside the callback, validate nulls, blanks, formats, value ranges, and consistency.
+7. If details are missing, return `NEEDS_CLARIFICATION` without invoking the business service.
+8. Execute business logic only after arguments are valid and grounded.
+9. Enforce authorization, auditing, and idempotency before impactful operations.
+10. Test both the clarification branch and the successful execution branch.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- JSON Schema hướng dẫn mô hình tạo arguments; nó không bảo đảm mô hình không đoán.
-- Spring AI mặc định coi các tham số tool là required. `@ToolParam(required = false)` hoặc `@Nullable` cho phép bỏ trường.
-- Tài liệu Spring AI cảnh báo: nếu trường required mà mô hình không có căn cứ xác định, nó có thể tự tạo giá trị.
-- Optional trong schema không có nghĩa optional trong nghiệp vụ. Callback có thể trả `NEEDS_CLARIFICATION` và dừng trước khi gọi service.
-- Dùng mô tả tool và system prompt để yêu cầu hỏi lại khi thiếu hoặc mơ hồ; luôn kiểm tra lại ở runtime.
-- Thiếu dữ kiện là trạng thái hội thoại/nghiệp vụ; lỗi hạ tầng hoặc lỗi thực thi cần exception handling riêng.
-- Giá trị hợp lệ về cú pháp không chứng minh nguồn gốc; với thao tác có tác động, xác minh dữ liệu hoặc yêu cầu xác nhận do ứng dụng quản lý.
-- Không thực hiện side effect khi arguments thiếu, sai hoặc chưa được xác nhận.
+- JSON Schema guides argument generation; it does not prevent the model from guessing.
+- Spring AI treats tool parameters as required by default. `@ToolParam(required = false)` or `@Nullable` allows omitting a field.
+- Spring AI documentation warns: if a field is required and the model has no basis to determine it, it may fabricate a value.
+- Optional in schema does not mean optional in business logic. The callback can return `NEEDS_CLARIFICATION` and stop before calling the service.
+- Use tool descriptions and the system prompt to instruct asking when details are missing or ambiguous; always re-verify at runtime.
+- Missing details are a conversational/business state; infrastructure or execution failures require separate exception handling.
+- Syntactic validity does not prove provenance; for impactful operations, verify data provenance or require application-managed confirmation.
+- Never execute side effects when arguments are missing, invalid, or unconfirmed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html)
-- [Spring AI 2.1.0 Reference — JSON Schema và Required/Optional Parameters](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html#_json_schema)
+- [Spring AI 2.1.0 Reference — JSON Schema and Required/Optional Parameters](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html#_json_schema)
 - [Spring AI 2.1.0 Reference — Exception Handling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html#_exception_handling)
 - [Spring AI API — ToolParam](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/annotation/ToolParam.html)
 - [Spring AI Reference — ChatClient](https://docs.spring.io/spring-ai/reference/2.1/api/chatclient.html)
 
-Các ví dụ dựa trên Spring AI 2.1.0. Hành vi sinh arguments còn phụ thuộc model và provider; hãy kiểm thử với endpoint triển khai thực tế, nhưng luôn giữ validation phía ứng dụng làm ranh giới cuối cùng trước khi gọi dịch vụ nghiệp vụ.
+Examples are based on Spring AI 2.1.0. Argument generation behavior also depends on the model and provider; test against your actual deployment endpoint, while always keeping application-side validation as the final boundary before calling business services.

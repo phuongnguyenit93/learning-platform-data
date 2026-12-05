@@ -1,26 +1,26 @@
-# Tham số test và production khác nhau thế nào?
+# How Do Test and Production Parameters Differ?
 
-Một ứng dụng Spring Modulith có thể cần cấu hình khác nhau khi chạy test và khi chạy production. Trong test, nhóm phát triển thường muốn khởi tạo một module riêng lẻ, thay thế dependency từ module khác bằng mock, bật log chi tiết hoặc chọn một profile dữ liệu giả lập. Trong production, ứng dụng cần khởi tạo đầy đủ các thành phần cần thiết, kết nối hạ tầng thật và áp dụng cấu hình vận hành phù hợp.
+A Spring Modulith application may need different configurations when running tests versus running in production. In tests, the development team often wants to bootstrap a single module in isolation, replace dependencies from other modules with mocks, enable verbose logging, or select a profile with mock data. In production, the application needs to initialize all required components, connect to real infrastructure, and apply appropriate operational configuration.
 
-Điều quan trọng là phân biệt cấu hình chỉ phục vụ kiểm thử với cấu hình mô tả kiến trúc và hành vi của ứng dụng. Spring Modulith cung cấp các tham số riêng cho module integration test, trong khi những quy tắc như cách phát hiện module và named interface cần nhất quán với mô hình mà ứng dụng sử dụng ở production.
+It is important to distinguish configuration that only serves testing from configuration that describes the application's architecture and behavior. Spring Modulith provides dedicated parameters for module integration tests, while rules such as module detection and named interfaces must remain consistent with the model the application uses in production.
 
-## 1. Phân biệt ba nhóm cấu hình
+## 1. Distinguishing Three Configuration Groups
 
-Khi tổ chức cấu hình, hãy chia thành ba nhóm:
+When organizing configuration, divide it into three groups:
 
-| Nhóm | Mục đích | Nơi thường khai báo |
+| Group | Purpose | Where typically declared |
 |---|---|---|
-| Cấu hình kiến trúc | Xác định module, package gốc, named interface và phụ thuộc được phép | Production sources, annotation và cấu hình ứng dụng |
-| Cấu hình test | Chọn module cần bootstrap, phạm vi dependency, mock và dữ liệu kiểm thử | Test sources, test resources và annotation trên test |
-| Cấu hình runtime | Điều khiển hành vi khi ứng dụng khởi động và phục vụ request | Production resources, environment variables hoặc secret/config của môi trường |
+| Architectural configuration | Defines modules, root packages, named interfaces, and allowed dependencies | Production sources, annotations, and application configuration |
+| Test configuration | Selects which modules to bootstrap, dependency scope, mocks, and test data | Test sources, test resources, and annotations on tests |
+| Runtime configuration | Controls behavior when the application starts up and serves requests | Production resources, environment variables, or environment secrets/config |
 
-Ví dụ, tên module, package API và quy tắc allowedDependencies mô tả kiến trúc của ứng dụng. Chúng không nên thay đổi tùy tiện giữa test và production, vì test cần xác minh chính mô hình sẽ được đóng gói để triển khai.
+For example, module names, API packages, and `allowedDependencies` rules describe the application's architecture. They should not change arbitrarily between tests and production, because tests must verify the exact model that will be packaged for deployment.
 
-Ngược lại, database URL, thông tin đăng nhập, cổng dịch vụ, endpoint giả lập và bootstrap mode của một module test có thể khác nhau theo môi trường. Những giá trị này nên được cung cấp qua profile hoặc cấu hình riêng phù hợp với vòng đời sử dụng.
+Conversely, database URLs, credentials, service ports, stub endpoints, and a module test's bootstrap mode can differ by environment. These values should be supplied via profiles or separate configuration matching their usage lifecycle.
 
-## 2. Cấu hình kiến trúc dùng chung
+## 2. Shared Architectural Configuration
 
-Spring Modulith phát hiện application module từ package gốc của lớp Spring Boot. Mặc định, các package con trực tiếp của package chứa lớp ứng dụng được xem là module. Ví dụ:
+Spring Modulith detects application modules from the root package of the Spring Boot application class. By default, direct subpackages of the package containing the application class are treated as modules. For example:
 
 ~~~text
 com.example
@@ -30,7 +30,7 @@ com.example
 └── inventory
 ~~~
 
-Các annotation như @ApplicationModule và @NamedInterface nằm trong source code và mô tả ranh giới module. Ví dụ, module billing chỉ được phụ thuộc vào named interface api của orders:
+Annotations such as `@ApplicationModule` and `@NamedInterface` reside in source code and describe module boundaries. For example, the `billing` module may only depend on the `api` named interface of `orders`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -39,19 +39,19 @@ Các annotation như @ApplicationModule và @NamedInterface nằm trong source c
 package com.example.billing;
 ~~~
 
-Quy tắc này cần có hiệu lực trong cả test và production. Nếu test dùng một mô hình module khác với mô hình trong artifact production, kết quả test có thể không phản ánh đúng cấu trúc được triển khai.
+This rule must apply in both tests and production. If tests use a different module model than the production artifact, test results may fail to reflect the structure actually deployed.
 
-Một điểm khác cần giữ thống nhất là package gốc của ứng dụng. Trong test kiến trúc, dùng cùng lớp Application làm điểm bắt đầu:
+Another thing to keep consistent is the application's root package. In architecture tests, use the same `Application` class as the starting point:
 
 ~~~java
 var modules = ApplicationModules.of(Application.class);
 ~~~
 
-Nếu test trỏ đến một lớp nằm trong package khác, mô hình module được phát hiện có thể khác với dự định. Hãy đặt lớp ứng dụng tại package gốc hợp lý và dùng cùng entry point cho các kiểm tra kiến trúc.
+If a test points to a class in a different package, the detected module model may differ from what was intended. Place the application class in the appropriate root package and use the same entry point for architectural checks.
 
-## 3. Dependency dành riêng cho test
+## 3. Test-Only Dependencies
 
-Spring Modulith cung cấp starter để tích hợp module testing với JUnit và Spring Boot. Khai báo dependency trong phạm vi test.
+Spring Modulith provides a starter to integrate module testing with JUnit and Spring Boot. Declare this dependency in the test scope.
 
 Maven:
 
@@ -71,13 +71,13 @@ dependencies {
 }
 ~~~
 
-Dependency này cung cấp các thành phần hỗ trợ như @ApplicationModuleTest và các tiện ích kiểm thử module. Vì dependency nằm trong test scope, nó không cần được đóng gói vào runtime classpath của production.
+This dependency provides supporting components such as `@ApplicationModuleTest` and module testing utilities. Because the dependency is in the test scope, it does not get packaged into the production runtime classpath.
 
-Nếu chỉ cần kiểm tra cấu trúc module bằng ApplicationModules.verify(), có thể dùng dependency chứa core API trên test classpath. Starter test phù hợp khi cần bootstrap Spring context theo phạm vi module và sử dụng các tiện ích kiểm thử chuyên biệt của Spring Modulith.
+If you only need to check module structure with `ApplicationModules.verify()`, you can use the dependency containing the core API on the test classpath. The test starter is appropriate when you need to bootstrap a Spring context scoped to a module and use Spring Modulith's specialized testing utilities.
 
-## 4. Các tham số của @ApplicationModuleTest
+## 4. Parameters of `@ApplicationModuleTest`
 
-@ApplicationModuleTest cho phép khởi tạo một application module trong phạm vi hẹp hơn một lần chạy @SpringBootTest toàn ứng dụng. Đặt test class trong package của module hoặc package con và khai báo annotation:
+`@ApplicationModuleTest` lets you initialize an application module in a narrower scope than a full-application `@SpringBootTest` run. Place the test class in the module's package or a subpackage and declare the annotation:
 
 ~~~java
 package com.example.orders;
@@ -87,21 +87,21 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 @ApplicationModuleTest
 class OrderIntegrationTests {
 
-    // Các test tích hợp cho module orders.
+    // Integration tests for the orders module.
 }
 ~~~
 
-Theo mặc định, test chạy ở chế độ STANDALONE. Spring Modulith giới hạn component scanning, auto-configuration và entity scanning vào package của module đang kiểm thử. Điều này giúp test tập trung vào trách nhiệm của module.
+By default, tests run in `STANDALONE` mode. Spring Modulith restricts component scanning, auto-configuration, and entity scanning to the package of the module under test. This keeps tests focused on the module's responsibilities.
 
-Các bootstrap mode thường dùng:
+Commonly used bootstrap modes:
 
-| Mode | Phạm vi module được khởi tạo | Khi nên dùng |
+| Mode | Scope of initialized modules | When to use |
 |---|---|---|
-| STANDALONE | Chỉ module hiện tại | Test module độc lập và mock các dependency bên ngoài |
-| DIRECT_DEPENDENCIES | Module hiện tại và các module mà nó phụ thuộc trực tiếp | Khi cần kiểm tra một luồng phối hợp trực tiếp giữa các module |
-| ALL_DEPENDENCIES | Module hiện tại và toàn bộ cây dependency của nó | Khi hành vi cần các module ở nhiều tầng phụ thuộc |
+| STANDALONE | Only the current module | Testing a module in isolation and mocking external dependencies |
+| DIRECT_DEPENDENCIES | The current module and modules it directly depends on | When needing to test a direct collaboration flow between modules |
+| ALL_DEPENDENCIES | The current module and its entire dependency tree | When behavior requires modules across multiple dependency layers |
 
-Ví dụ chạy module orders cùng các module mà nó phụ thuộc trực tiếp:
+Example running the `orders` module along with the modules it directly depends on:
 
 ~~~java
 package com.example.orders;
@@ -115,24 +115,24 @@ class OrderIntegrationTests {
 }
 ~~~
 
-Ngoài mode, annotation còn có các thuộc tính hữu ích:
+Besides `mode`, the annotation has other useful attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| mode | Chọn STANDALONE, DIRECT_DEPENDENCIES hoặc ALL_DEPENDENCIES |
-| verifyAutomatically | Tự động kiểm tra cấu trúc module; mặc định là true |
-| extraIncludes | Bổ sung module cần khởi tạo ngoài phạm vi của mode |
-| module | Chỉ rõ tên module khi test class nằm ngoài package module |
-| classes | Chỉ rõ lớp cấu hình hoặc lớp ứng dụng để bootstrap |
-| webEnvironment | Chọn môi trường web của Spring Boot test khi cần |
+| mode | Chooses `STANDALONE`, `DIRECT_DEPENDENCIES`, or `ALL_DEPENDENCIES` |
+| verifyAutomatically | Automatically verifies module structure; defaults to `true` |
+| extraIncludes | Adds modules to initialize beyond the `mode` scope |
+| module | Explicitly specifies the module name when the test class sits outside the module package |
+| classes | Explicitly specifies configuration or application classes to bootstrap |
+| webEnvironment | Selects the Spring Boot test web environment when needed |
 
-Chỉ tăng phạm vi bootstrap khi test thực sự cần những module đó. Nếu module đang kiểm thử có nhiều bean phụ thuộc vào module khác, việc liên tục thêm module vào test có thể che khuất coupling. Trong nhiều trường hợp, mock bean ở biên là lựa chọn phù hợp hơn.
+Only widen the bootstrap scope when the test genuinely needs those modules. If the module under test has many beans depending on other modules, continually adding modules to tests can hide coupling. In many cases, mocking beans at the boundary is a better choice.
 
-## 5. Mock dependency từ module khác trong test
+## 5. Mocking Dependencies from Other Modules in Tests
 
-Ở chế độ STANDALONE, Spring Modulith chỉ khởi tạo module hiện tại. Nếu một bean trong module cần inject bean của module khác, context có thể không khởi động vì dependency đó nằm ngoài phạm vi test.
+In `STANDALONE` mode, Spring Modulith initializes only the current module. If a bean in the module needs to inject a bean from another module, the context may fail to start because that dependency is outside the test scope.
 
-Ví dụ, module orders gọi một bean từ billing. Nếu test của orders không nhằm kiểm tra tích hợp với billing, có thể thay bean đó bằng mock:
+For example, the `orders` module calls a bean from `billing`. If the `orders` test is not meant to verify integration with `billing`, you can replace that bean with a mock:
 
 ~~~java
 package com.example.orders;
@@ -149,20 +149,20 @@ class OrderIntegrationTests {
 }
 ~~~
 
-Spring Boot đăng ký bean mock trong ApplicationContext của test. Module orders vẫn chạy với cấu trúc bootstrap giới hạn, còn test có thể thiết lập kết quả trả về và xác minh tương tác cần thiết. Với các phiên bản Spring Boot cũ hơn chưa có @MockitoBean, dự án có thể dùng @MockBean theo API của phiên bản đó.
+Spring Boot registers the mock bean in the test `ApplicationContext`. The `orders` module continues running with its restricted bootstrap structure, while the test can stub return values and verify required interactions. For older Spring Boot versions that do not yet have `@MockitoBean`, the project can use `@MockBean` according to that version's API.
 
-Nếu mục tiêu của test là xác nhận tích hợp thật giữa orders và billing, hãy chọn DIRECT_DEPENDENCIES hoặc ALL_DEPENDENCIES phù hợp. Không dùng mock trong test mà mục tiêu chính là kiểm chứng hành vi của chính tích hợp đó.
+If the goal of the test is to verify real integration between `orders` and `billing`, choose `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES` as appropriate. Do not use mocks in a test whose main purpose is to verify the behavior of that integration itself.
 
-Lựa chọn giữa mock và mở rộng bootstrap scope phụ thuộc vào câu hỏi test cần trả lời:
+Choosing between mocking and expanding bootstrap scope depends on the question the test needs to answer:
 
-- Test một module trong cô lập: dùng STANDALONE và mock dependency ngoài module.
-- Test một quan hệ tích hợp trực tiếp: dùng DIRECT_DEPENDENCIES.
-- Test một luồng đi qua nhiều tầng module: cân nhắc ALL_DEPENDENCIES.
-- Nếu test cần khởi tạo gần như toàn ứng dụng, xem lại liệu đó có phải module integration test hay nên là một integration test cấp ứng dụng.
+- Testing a module in isolation: use `STANDALONE` and mock cross-module dependencies.
+- Testing a direct integration relationship: use `DIRECT_DEPENDENCIES`.
+- Testing a flow spanning multiple module layers: consider `ALL_DEPENDENCIES`.
+- If a test needs to initialize nearly the entire application, re-evaluate whether it is a module integration test or should be an application-level integration test.
 
-## 6. Đặt cấu hình test trong test resources
+## 6. Placing Test Configuration in Test Resources
 
-Các giá trị chỉ phục vụ kiểm thử nên nằm trong test resources hoặc được cung cấp trực tiếp cho test. Ví dụ, file src/test/resources/application-test.yml có thể chứa cấu hình database test, endpoint giả lập và mức log:
+Values intended only for testing should live in test resources or be supplied directly to tests. For example, `src/test/resources/application-test.yml` can contain test database settings, stub endpoints, and logging levels:
 
 ~~~yaml
 spring:
@@ -179,7 +179,7 @@ logging:
     org.springframework.modulith: DEBUG
 ~~~
 
-Kích hoạt profile test cho test class khi cần:
+Activate the `test` profile on the test class when needed:
 
 ~~~java
 package com.example.orders;
@@ -194,15 +194,15 @@ class OrderIntegrationTests {
 }
 ~~~
 
-Các cấu hình này chỉ nên chứa giá trị an toàn cho môi trường test. Không sao chép mật khẩu production, token thật hoặc thông tin truy cập hạ tầng thật vào test resources.
+These configurations should only contain values safe for a test environment. Never copy production passwords, real tokens, or real infrastructure access details into test resources.
 
-Nếu cần ghi đè một property cho một test cụ thể, có thể dùng cơ chế cấu hình test của Spring Boot và Spring Test, chẳng hạn @TestPropertySource hoặc @DynamicPropertySource. Với giá trị được tạo động như cổng server giả lập, @DynamicPropertySource giúp đăng ký giá trị trong thời gian test.
+If you need to override a property for a specific test, you can use Spring Boot and Spring Test mechanisms such as `@TestPropertySource` or `@DynamicPropertySource`. For dynamically generated values such as a mock server port, `@DynamicPropertySource` helps register values during test execution.
 
-## 7. Cấu hình production nằm ở đâu?
+## 7. Where Does Production Configuration Live?
 
-Production configuration thường được đặt trong src/main/resources/application.yml và các file profile như application-prod.yml. Giá trị nhạy cảm hoặc phụ thuộc môi trường nên được truyền qua biến môi trường, secret manager hoặc hệ thống cấu hình của nền tảng triển khai.
+Production configuration is typically placed in `src/main/resources/application.yml` and profile files such as `application-prod.yml`. Sensitive or environment-dependent values should be passed via environment variables, a secret manager, or the deployment platform's configuration system.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -219,37 +219,37 @@ logging:
     org.springframework.modulith: INFO
 ~~~
 
-Các biến DATABASE_URL, DATABASE_USERNAME và DATABASE_PASSWORD được cung cấp từ môi trường chạy. Không đặt credential thật trong file được commit vào repository.
+`DATABASE_URL`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD` are supplied by the runtime environment. Do not put real credentials in files committed to the repository.
 
-Production profile cần chứa các cấu hình phục vụ ứng dụng thật: datasource, message broker, endpoint tích hợp, pool, logging, observability và các property Spring Modulith cần cho runtime. Cấu hình test như database in-memory, mock server hoặc profile test không nên được đưa vào production resources.
+Production profiles should contain configuration serving the real application: datasources, message brokers, integration endpoints, connection pools, logging, observability, and Spring Modulith properties needed at runtime. Test configurations such as in-memory databases, mock servers, or test profiles should not be included in production resources.
 
-## 8. Module detection trong test và production
+## 8. Module Detection in Tests and Production
 
-Spring Modulith mặc định phát hiện module từ các direct sub-package của package chứa lớp Spring Boot. Nếu cần thay đổi cách phát hiện, có thể cấu hình property:
+Spring Modulith detects modules by default from direct subpackages of the package containing the Spring Boot class. If you need to change how detection works, you can configure the property:
 
 ~~~properties
 spring.modulith.detection-strategy=explicitly-annotated
 ~~~
 
-Giá trị explicitly-annotated yêu cầu module được đánh dấu rõ bằng @ApplicationModule hoặc annotation @Module của jMolecules. Có thể đăng ký một implementation ApplicationModuleDetectionStrategy tùy chỉnh bằng tên lớp đầy đủ trong property này.
+The `explicitly-annotated` value requires modules to be explicitly marked with `@ApplicationModule` or jMolecules' `@Module` annotation. You can also register a custom `ApplicationModuleDetectionStrategy` implementation by its fully qualified class name in this property.
 
-Ví dụ đăng ký một strategy tùy chỉnh:
+Example registering a custom strategy:
 
 ~~~properties
 spring.modulith.detection-strategy=com.example.CustomApplicationModuleDetectionStrategy
 ~~~
 
-Điểm khác biệt quan trọng nằm ở nơi đặt custom strategy:
+The key difference lies in where the custom strategy is placed:
 
-- Nếu chỉ dùng module detection để xác minh kiến trúc hoặc tạo tài liệu trong test, implementation và registration có thể được đặt trong test sources.
-- Nếu ứng dụng dùng các thành phần Spring Modulith ở runtime, ví dụ module initialization, actuator hoặc observability, custom detection strategy cần có trong production sources để các thành phần runtime nhìn thấy cùng mô hình module.
-- Nếu test và production cần cùng một chiến lược, đặt implementation và registration trong main sources để tránh hai mô hình khác nhau.
+- If module detection is only used to verify architecture or generate documentation in tests, the implementation and registration can be placed in test sources.
+- If the application uses Spring Modulith components at runtime—such as module initialization, actuator, or observability—the custom detection strategy needs to be in production sources so runtime components observe the same module model.
+- If both tests and production need the same strategy, place the implementation and registration in main sources to avoid two diverging models.
 
-Không nên vô tình để test phát hiện module theo một convention nhưng production lại dùng convention mặc định. Nếu hai mô hình không đồng nhất, test có thể xác minh sai tập module hoặc tài liệu kiến trúc không phản ánh cấu trúc thực tế khi chạy.
+Avoid accidentally letting tests detect modules by one convention while production uses the default convention. If the two models are inconsistent, tests may verify the wrong set of modules or architectural documentation may not reflect the actual runtime structure.
 
-## 9. Phiên bản và dependency phải đồng bộ
+## 9. Versions and Dependencies Must Stay Synchronized
 
-Các artifact Spring Modulith có quan hệ phiên bản với nhau. Hãy dùng Spring Modulith BOM để quản lý version đồng bộ thay vì đặt version riêng lẻ cho từng artifact.
+Spring Modulith artifacts have interdependent versions. Use the Spring Modulith BOM to manage versions consistently instead of setting individual versions per artifact.
 
 Maven:
 
@@ -267,7 +267,7 @@ Maven:
 </dependencyManagement>
 ~~~
 
-Khi BOM đã quản lý phiên bản, dependency có thể bỏ trường version:
+Once the BOM manages versions, dependencies can omit the `version` element:
 
 ~~~xml
 <dependency>
@@ -277,7 +277,7 @@ Khi BOM đã quản lý phiên bản, dependency có thể bỏ trường versio
 </dependency>
 ~~~
 
-Gradle có thể import BOM bằng platform:
+Gradle can import the BOM via `platform`:
 
 ~~~groovy
 dependencies {
@@ -288,70 +288,70 @@ dependencies {
 }
 ~~~
 
-Chọn phiên bản Spring Modulith tương thích với dòng Spring Boot mà ứng dụng đang sử dụng. Khi nâng cấp, hãy đọc release notes và migration notes của phiên bản đích, đặc biệt nếu thay đổi annotation test, property hoặc artifact runtime.
+Choose a Spring Modulith version compatible with the Spring Boot line the application uses. When upgrading, read the release notes and migration notes for the target version, especially if test annotations, properties, or runtime artifacts change.
 
-Một số khác biệt theo phiên bản cần lưu ý:
+Several version-specific differences to keep in mind:
 
-- @ApplicationModuleTest và các bootstrap mode có thể được bổ sung thuộc tính qua các phiên bản. Kiểm tra API của đúng phiên bản dependency thay vì sao chép thuộc tính từ tài liệu của phiên bản khác.
-- Change-aware test execution được giới thiệu từ Spring Modulith 1.3 thông qua artifact spring-modulith-junit. Tính năng này có các property riêng cho việc phát hiện thay đổi và chọn test.
-- Runtime support và runtime verification có yêu cầu artifact, property và phiên bản riêng. Không giả định một property có mặt ở mọi dòng Spring Modulith.
-- Không trộn các artifact Spring Modulith từ nhiều release train trong cùng một ứng dụng.
+- `@ApplicationModuleTest` and bootstrap modes may gain attributes across versions. Check the API of your exact dependency version rather than copying attributes from another version's docs.
+- Change-aware test execution was introduced in Spring Modulith 1.3 via the `spring-modulith-junit` artifact. This feature has its own properties for change detection and test selection.
+- Runtime support and runtime verification have their own artifact, property, and version requirements. Do not assume a property exists in every Spring Modulith line.
+- Do not mix Spring Modulith artifacts from multiple release trains in the same application.
 
-## 10. Các tham số test không nên ảnh hưởng production
+## 10. Test Parameters Should Not Affect Production
 
-Một số property chỉ có ý nghĩa trong quá trình kiểm thử. Ví dụ, change-aware test execution có thể dùng các property:
+Some properties only make sense during testing. For example, change-aware test execution can use properties such as:
 
 ~~~properties
 spring.modulith.test.reference-commit=${commit-id}
 spring.modulith.test.on-no-changes=skip-all
 ~~~
 
-Property reference-commit giúp JUnit extension xác định thay đổi kể từ lần build thành công trước đó trong CI. Property on-no-changes điều khiển cách xử lý khi không phát hiện thay đổi liên quan. Đây là tham số cho test execution, không phải cấu hình ứng dụng phục vụ request.
+The `reference-commit` property helps the JUnit extension identify changes since the previous successful CI build. The `on-no-changes` property controls how to behave when no relevant changes are detected. These are parameters for test execution, not configuration for an application serving requests.
 
-Tương tự, bootstrap mode STANDALONE hoặc DIRECT_DEPENDENCIES chỉ điều khiển phạm vi ApplicationContext của @ApplicationModuleTest. Chúng không phải chế độ chạy module trong production.
+Similarly, bootstrap modes like `STANDALONE` or `DIRECT_DEPENDENCIES` only control the scope of `@ApplicationModuleTest`'s `ApplicationContext`. They are not modes for running modules in production.
 
-Để tránh rò rỉ cấu hình:
+To prevent configuration leaks:
 
-- Đặt property chỉ phục vụ test trong src/test/resources hoặc cấu hình CI.
-- Đặt test dependency trong test scope.
-- Không đưa test profile vào biến môi trường production.
-- Không đặt test-only mock hoặc test bean trong main sources.
-- Giữ các annotation và quy tắc kiến trúc trong production sources để test và runtime cùng đọc được.
+- Put test-only properties in `src/test/resources` or CI configuration.
+- Keep test dependencies in the test scope.
+- Do not pass test profiles into production environment variables.
+- Do not place test-only mocks or test beans in main sources.
+- Keep architectural annotations and rules in production sources so both tests and runtime can read them.
 
-## 11. Kiểm tra cấu hình test và production
+## 11. Reviewing Test and Production Configuration
 
-Có thể dùng bảng sau để rà soát một dự án:
+You can use the following table to audit a project:
 
-| Thành phần | Test | Production |
+| Component | Test | Production |
 |---|---|---|
-| Spring Modulith core | Có trên test classpath | Có nếu ứng dụng/runtime feature cần |
-| spring-modulith-starter-test | Test scope | Không cần |
-| spring-modulith-runtime | Có thể thêm nếu test cần kiểm tra runtime behavior | Runtime scope khi dùng runtime support |
-| @ApplicationModule và @NamedInterface | Đọc từ production sources | Có trong artifact production |
-| Custom module detection | Test sources nếu chỉ phục vụ test/docs | Production sources nếu runtime feature cần |
-| Database | In-memory, container hoặc test instance | Database của môi trường |
-| External service | Mock hoặc test container | Endpoint và credential của môi trường |
-| Logging | Có thể bật DEBUG để chẩn đoán | Mức log phù hợp vận hành |
-| Bootstrap mode | Điều khiển module integration test | Không áp dụng |
+| Spring Modulith core | Present on the test classpath | Present if application/runtime features require it |
+| spring-modulith-starter-test | Test scope | Not needed |
+| spring-modulith-runtime | Can be added if tests need to verify runtime behavior | Runtime scope when using runtime support |
+| @ApplicationModule and @NamedInterface | Read from production sources | Present in the production artifact |
+| Custom module detection | Test sources if only for tests/docs | Production sources if runtime features need it |
+| Database | In-memory, container, or test instance | Environment database |
+| External services | Mocks or test containers | Environment endpoints and credentials |
+| Logging | Can enable DEBUG for diagnostics | Operationally appropriate log level |
+| Bootstrap mode | Controls module integration tests | Not applicable |
 
-Trước khi phát hành, xác nhận rằng production artifact không phụ thuộc vào test-only library, test profile không được kích hoạt nhầm, và cấu hình module detection nhất quán với kiến trúc đã được test.
+Before releasing, verify that the production artifact does not depend on test-only libraries, test profiles are not activated accidentally, and module detection configuration matches the tested architecture.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercise
 
-1. Thêm spring-modulith-starter-test trong test scope.
-2. Tạo một @ApplicationModuleTest trong package của module orders.
-3. Chạy test ở mode STANDALONE và quan sát phạm vi bean được khởi tạo.
-4. Thay một bean dependency của module khác bằng @MockitoBean.
-5. Chạy lại với DIRECT_DEPENDENCIES và so sánh các module được bootstrap.
-6. Tạo application-test.yml với database test và mức log DEBUG cho org.springframework.modulith.
-7. Đặt datasource production trong application-prod.yml hoặc biến môi trường.
-8. Nếu dùng custom ApplicationModuleDetectionStrategy, thử đặt registration trong test sources khi chỉ xác minh; sau đó chuyển vào main sources nếu runtime feature cần cùng chiến lược.
-9. Import Spring Modulith BOM và xác nhận các artifact dùng chung một release.
-10. Kiểm tra CI chỉ truyền property test execution trong job test và production chỉ nhận cấu hình của môi trường triển khai.
+1. Add `spring-modulith-starter-test` in test scope.
+2. Create an `@ApplicationModuleTest` in the `orders` module package.
+3. Run the test in `STANDALONE` mode and observe the scope of initialized beans.
+4. Replace a bean dependency from another module with `@MockitoBean`.
+5. Re-run with `DIRECT_DEPENDENCIES` and compare which modules are bootstrapped.
+6. Create `application-test.yml` with a test database and `DEBUG` logging for `org.springframework.modulith`.
+7. Configure the production datasource in `application-prod.yml` or environment variables.
+8. If using a custom `ApplicationModuleDetectionStrategy`, try placing its registration in test sources when only verifying; then move it to main sources if runtime features need the same strategy.
+9. Import the Spring Modulith BOM and confirm artifacts share a single release.
+10. Verify that CI passes test-execution properties only in test jobs and that production only receives deployment environment configuration.
 
-Sau bài tập, bạn cần giải thích được vì sao cấu hình kiến trúc phải nhất quán giữa test và production, khi nào nên dùng từng bootstrap mode, cách đặt dependency và property theo đúng scope, và vì sao custom module detection cần nằm trong production sources khi runtime features sử dụng nó.
+After this exercise, you should be able to explain why architectural configuration must be consistent between tests and production, when to use each bootstrap mode, how to scope dependencies and properties properly, and why custom module detection must live in production sources when runtime features rely on it.
 
-## Tài liệu tham khảo
+## References
 
 - [Integration Testing Application Modules – Spring Modulith](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Fundamentals – Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

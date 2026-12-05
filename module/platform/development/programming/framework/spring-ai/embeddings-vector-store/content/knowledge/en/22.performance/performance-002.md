@@ -1,21 +1,21 @@
-# Ước lượng số vector, dung lượng lưu trữ và chi phí tạo embeddings
+# Estimating Vector Counts, Storage Capacity, and Embedding Costs
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, Spring AI dùng **EmbeddingModel** để chuyển văn bản thành vector và **VectorStore** để lưu trữ, lọc và tìm kiếm các vector theo mức tương đồng ngữ nghĩa. Khi thiết kế hệ thống, cần ước lượng quy mô dữ liệu trước khi chọn cấu hình model, cách chia chunk, loại chỉ mục và hạ tầng lưu trữ. Một bộ tài liệu gồm vài chục nghìn tệp có thể tạo ra hàng triệu vector sau khi chia nhỏ; chi phí embedding cũng phụ thuộc vào tổng token thực sự gửi đến model, bao gồm phần chồng lặp giữa các chunk và những lần phải tạo lại vector.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, Spring AI uses **EmbeddingModel** to convert text into vectors and **VectorStore** to store, filter, and search vectors by semantic similarity. When designing the system, you need to estimate data scale before choosing model configurations, chunking strategies, index types, and storage infrastructure. A corpus of tens of thousands of files can produce millions of vectors after splitting; embedding costs also depend on the total tokens actually sent to the model, including chunk overlap and re-embedding runs.
 
-Ước lượng tốt giúp trả lời ba câu hỏi vận hành: cần lưu bao nhiêu vector, cần cấp bao nhiêu dung lượng cho VectorStore và cần ngân sách bao nhiêu để tạo hoặc cập nhật embedding. Các con số ban đầu là mô hình dự báo; cần đo lại bằng dữ liệu đại diện trên đúng model, tokenizer, cấu hình chunking và loại index dự kiến triển khai.
+Good estimation helps answer three operational questions: how many vectors need to be stored, how much capacity must be provisioned for VectorStore, and what budget is needed to generate or update embeddings. Initial numbers are predictive models; you must re-measure using representative data on the exact model, tokenizer, chunking configuration, and index type planned for deployment.
 
-## 1. Theo dấu quy mô dữ liệu từ tài liệu đến vector
+## 1. Tracing Data Scale from Documents to Vectors
 
-Không nên lấy số lượng tệp làm số lượng vector. Một tài liệu có thể được chia thành nhiều chunk, mỗi chunk thường tạo một embedding riêng. Luồng dữ liệu điển hình là:
+Do not equate the number of files with the number of vectors. A single document can be split into multiple chunks, and each chunk typically generates its own embedding. A typical data flow is:
 
 ~~~text
-Tài liệu nguồn
+Source documents
     |
     v
-Trích xuất và chuẩn hóa văn bản
+Text extraction and normalization
     |
     v
-Chia chunk + metadata
+Chunking + metadata
     |
     v
 EmbeddingModel
@@ -24,112 +24,112 @@ EmbeddingModel
 VectorStore / PGvector
     |
     v
-Chỉ mục tìm kiếm vector
+Vector search index
 ~~~
 
-Với quy tắc một embedding cho mỗi chunk, số vector cần lưu gần bằng tổng số chunk được chấp nhận để ghi vào VectorStore. Tuy nhiên, phép tính cần tính đến các trường hợp:
+Under the rule of one embedding per chunk, the number of vectors to store is roughly equal to the total number of chunks accepted for writing into VectorStore. However, the calculation must account for these cases:
 
-- Tài liệu rỗng, không hợp lệ hoặc không thuộc phạm vi lập chỉ mục sẽ bị loại bỏ.
-- Các tài liệu trùng lặp hoặc chunk có cùng nội dung có thể được hợp nhất nếu chính sách dữ liệu cho phép.
-- Một chunk có thể có nhiều embedding khi ứng dụng lưu nhiều biểu diễn, chẳng hạn embedding cho các trường nội dung khác nhau.
-- Một lần truy vấn thường tạo thêm embedding cho câu hỏi, nhưng vector truy vấn có thể chỉ tồn tại tạm thời và không được tính vào số vector lưu lâu dài.
-- Khi đổi model hoặc pipeline, hệ thống có thể phải giữ đồng thời vector cũ và vector mới trong giai đoạn chuyển đổi.
+- Empty, invalid, or out-of-scope documents are excluded from indexing.
+- Duplicate documents or chunks with identical content may be consolidated if data policies allow.
+- A single chunk may have multiple embeddings when the application stores multiple representations, such as embeddings for different content fields.
+- Each query typically generates an embedding for the question, but query vectors may only exist ephemerally and are not counted toward long-term stored vectors.
+- When changing models or pipelines, the system may need to keep both old and new vectors simultaneously during the transition period.
 
-Vì vậy, hãy tách **vector lưu trữ**, **vector truy vấn tạm thời** và **vector phát sinh trong quá trình migration** thành các nhóm riêng.
+Therefore, separate **stored vectors**, **ephemeral query vectors**, and **migration vectors** into distinct categories.
 
-## 2. Ước lượng số chunk và số vector
+## 2. Estimating Chunk and Vector Counts
 
-Trước tiên cần biết số token của văn bản sau bước trích xuất, loại bỏ nội dung không cần thiết và chuẩn hóa. Gọi:
+First, determine the token count of the text after extraction, removal of unnecessary content, and normalization. Let:
 
-- \(T_i\): số token của tài liệu thứ \(i\);
-- \(L\): kích thước chunk tối đa, tính theo token;
-- \(O\): số token overlap giữa hai chunk liền kề;
-- \(S=L-O\): bước dịch chuyển giữa hai chunk.
+- \(T_i\): token count of document \(i\);
+- \(L\): maximum chunk size, measured in tokens;
+- \(O\): number of overlap tokens between two adjacent chunks;
+- \(S=L-O\): stride between two chunks.
 
-Nếu \(T_i\) không vượt quá \(L\), tài liệu tạo một chunk. Nếu dài hơn, số chunk ước lượng là:
+If \(T_i\) does not exceed \(L\), the document produces one chunk. If it is longer, the estimated number of chunks is:
 
 \[
 K_i =
 \begin{cases}
-0 & \text{nếu tài liệu không có nội dung được lập chỉ mục}\\
-1 & \text{nếu } 0 < T_i \leq L\\
-1+\left\lceil \frac{T_i-L}{L-O}\right\rceil & \text{nếu } T_i>L
+0 & \text{if the document has no indexable content}\\
+1 & \text{if } 0 < T_i \leq L\\
+1+\left\lceil \frac{T_i-L}{L-O}\right\rceil & \text{if } T_i>L
 \end{cases}
 \]
 
-Điều kiện \(0 \leq O < L\) là bắt buộc để bước dịch chuyển lớn hơn 0. Công thức mô tả cách chia cửa sổ có kích thước tối đa \(L\) và overlap \(O\); splitter thực tế có thể điều chỉnh ranh giới theo câu, đoạn, separator hoặc giới hạn token của model. Do đó, kết quả cuối cùng phải được đo bằng chính cấu hình splitter của ứng dụng.
+The condition \(0 \leq O < L\) is required so that the stride is greater than 0. The formula models sliding-window splitting with maximum size \(L\) and overlap \(O\); an actual splitter may adjust boundaries by sentence, paragraph, separator, or model token limits. Consequently, final counts must be measured using the application's actual splitter configuration.
 
-Tổng số chunk:
+Total chunk count:
 
 \[
 K_{\text{total}}=\sum_{i=1}^{D}K_i
 \]
 
-Trong đó \(D\) là số tài liệu được xử lý. Nếu mỗi chunk có một embedding được lưu và chưa áp dụng khử trùng lặp:
+Where \(D\) is the number of processed documents. If each chunk has one stored embedding and deduplication is not yet applied:
 
 \[
 N_{\text{vector}} \approx K_{\text{total}}
 \]
 
-Nếu một chunk tạo \(m_i\) vector hoặc một số chunk được loại bỏ sau khi tính toán, cần điều chỉnh theo chính sách thực tế:
+If one chunk produces \(m_i\) vectors or some chunks are discarded after computation, adjust according to actual policy:
 
 \[
 N_{\text{vector}}=\sum_i K_i \times m_i - N_{\text{deduplicated}}
 \]
 
-### Ví dụ về ảnh hưởng của chunk size và overlap
+### Example of Chunk Size and Overlap Impact
 
-Giả sử một tài liệu sau chuẩn hóa có 6.000 token, chunk size là 500 token và overlap là 80 token. Bước dịch chuyển là \(500-80=420\) token. Số chunk ước lượng:
+Suppose a normalized document has 6,000 tokens, chunk size is 500 tokens, and overlap is 80 tokens. The stride is \(500-80=420\) tokens. Estimated chunk count:
 
 \[
 K=1+\left\lceil\frac{6000-500}{420}\right\rceil=15
 \]
 
-Một tài liệu tạo khoảng 15 vector thay vì một vector. Nếu bỏ overlap khỏi phép tính, số chunk có thể bị ước lượng thấp hơn và dẫn đến thiếu dung lượng cũng như ngân sách embedding.
+One document produces roughly 15 vectors instead of one. Omitting overlap from the calculation can underestimate chunk counts and lead to under-provisioned storage and embedding budgets.
 
-| Chunk size | Overlap | Bước dịch chuyển | Chunk ước lượng cho 6.000 token |
+| Chunk size | Overlap | Stride | Estimated chunks for 6,000 tokens |
 | ---: | ---: | ---: | ---: |
-| 1.000 | 100 | 900 | 7 |
+| 1,000 | 100 | 900 | 7 |
 | 500 | 80 | 420 | 15 |
 | 300 | 60 | 240 | 25 |
 
-Chunk nhỏ thường làm tăng số vector, chi phí embedding và số lần truy xuất ứng viên. Chunk lớn có thể giảm số vector nhưng làm nội dung mỗi kết quả rộng hơn, tăng token đưa vào prompt và có thể làm giảm độ chính xác khi đoạn văn chứa nhiều chủ đề. Hãy chọn chunk size dựa trên chất lượng truy xuất và chi phí toàn pipeline, không chỉ dựa trên số vector.
+Smaller chunks generally increase vector count, embedding cost, and candidate retrieval volume. Larger chunks can reduce vector count but broaden each result's content, increase tokens passed into prompts, and potentially lower precision when passages cover multiple topics. Choose chunk size based on retrieval quality and total pipeline cost, not vector count alone.
 
-### Ước lượng từ phân phối tài liệu
+### Estimating from Document Distributions
 
-Không nên chỉ nhân số tài liệu với một giá trị trung bình nếu kích thước tài liệu phân bố quá rộng. Một tập dữ liệu có nhiều tệp ngắn nhưng một số ít tệp rất dài có thể tạo ra sai lệch lớn. Nên lấy mẫu đại diện theo loại nguồn, ngôn ngữ và định dạng, sau đó đo:
+Do not simply multiply the document count by an average value if document sizes vary widely. A dataset with many short files and a few very long files can cause substantial error. Take representative samples by source type, language, and format, then measure:
 
-- số token trung bình, trung vị, phân vị 90 và phân vị 99;
-- tỷ lệ tài liệu rỗng hoặc không thể trích xuất;
-- số chunk trung bình trên mỗi tài liệu sau khi chạy splitter;
-- tỷ lệ chunk trùng lặp và tỷ lệ tài liệu bị cập nhật;
-- số token thực tế được gửi cho EmbeddingModel.
+- mean, median, 90th percentile, and 99th percentile token counts;
+- percentage of empty or unextractable documents;
+- average chunks per document after running the splitter;
+- duplicate chunk rate and document update rate;
+- actual tokens sent to EmbeddingModel.
 
-Khi đã có dữ liệu mẫu, dùng phân phối số chunk thực tế để dự báo thay vì chỉ dùng công thức lý thuyết. Nếu chưa thể chạy toàn bộ tập dữ liệu, lấy mẫu theo từng nhóm nguồn rồi nhân theo quy mô của nhóm tương ứng.
+Once sample data is available, use the empirical chunk-count distribution to forecast rather than relying solely on theoretical formulas. If you cannot run the entire dataset yet, sample per source group and scale by each group's size.
 
-## 3. Tính dung lượng lưu vector
+## 3. Calculating Vector Storage Capacity
 
-Dung lượng vector phụ thuộc vào số chiều \(d\), kiểu lưu trữ và số vector \(N\). Với kiểu vector float32 của pgvector, phần dữ liệu vector chiếm xấp xỉ:
+Vector storage depends on dimensionality \(d\), storage type, and vector count \(N\). With pgvector's float32 `vector` type, the vector payload occupies approximately:
 
 \[
-B_{\text{vector}}=4d+8 \quad \text{byte/vector}
+B_{\text{vector}}=4d+8 \quad \text{bytes/vector}
 \]
 
-Do đó:
+Therefore:
 
 \[
 S_{\text{vector}}=N \times (4d+8)
 \]
 
-Ví dụ, embedding có 1.536 chiều cần khoảng \(4 \times 1536+8=6152\) byte cho mỗi vector. Với 1,5 triệu vector, riêng payload vector cần khoảng 9,228 GB theo đơn vị thập phân, tương đương khoảng 8,59 GiB.
+For example, a 1,536-dimensional embedding requires about \(4 \times 1536+8=6152\) bytes per vector. For 1.5 million vectors, the vector payload alone requires about 9.228 GB in decimal units, equivalent to about 8.59 GiB.
 
-Một số kiểu dữ liệu khác có kích thước phần vector khác nhau. Chẳng hạn halfvec dùng giá trị 16 bit nên phần dữ liệu chiều vector xấp xỉ \(2d+8\) byte. Giảm độ chính xác có thể giảm dung lượng và chi phí bộ nhớ, nhưng phải đánh giá ảnh hưởng đến chất lượng tìm kiếm, khoảng cách và khả năng hỗ trợ của model cùng chỉ mục. Không thay đổi kiểu lưu trữ chỉ dựa trên phép tính dung lượng.
+Other data types have different vector payload sizes. For instance, `halfvec` uses 16-bit values, so the vector dimension payload is approximately \(2d+8\) bytes. Reducing precision can lower storage and memory costs, but you must evaluate the impact on search quality, distance calculations, and model and index support. Do not change storage types based on capacity calculations alone.
 
-### Dung lượng bảng lớn hơn payload vector
+### Table Size Exceeds Vector Payload
 
-Trong ứng dụng thực tế, bảng VectorStore còn lưu ID, nội dung chunk, metadata, timestamp, thông tin nguồn và các trường phục vụ quản lý. PostgreSQL còn cần không gian cho tuple header, alignment, TOAST, chỉ mục B-tree, chỉ mục vector, WAL và các bản ghi tạm thời.
+In real applications, the VectorStore table also stores IDs, chunk content, metadata, timestamps, source info, and management fields. PostgreSQL also needs space for tuple headers, alignment, TOAST, B-tree indexes, vector indexes, WAL, and temporary records.
 
-Có thể mô hình hóa dung lượng bảng và chỉ mục chính như sau:
+Primary table and index size can be modeled as:
 
 \[
 S_{\text{primary}} \approx
@@ -137,9 +137,9 @@ N \times (B_{\text{vector}}+B_{\text{content}}+B_{\text{metadata}}+B_{\text{row}
 + S_{\text{vector-index}} + S_{\text{other-index}}
 \]
 
-Các thành phần \(B_{\text{content}}\), \(B_{\text{metadata}}\), \(B_{\text{row}}\) và dung lượng index phụ thuộc dữ liệu, schema, cách nén và cấu hình. Không có một hệ số cố định chính xác cho mọi hệ thống. Đặc biệt, chỉ mục HNSW hoặc IVFFlat có kích thước và yêu cầu bộ nhớ riêng; không thể suy ra chính xác chỉ từ số chiều vector.
+The components \(B_{\text{content}}\), \(B_{\text{metadata}}\), \(B_{\text{row}}\), and index sizes depend on data, schema, compression, and configuration. There is no single fixed multiplier valid for every system. In particular, HNSW or IVFFlat indexes have their own size and memory requirements; they cannot be derived accurately from vector dimensions alone.
 
-Với PGvector, có thể tạo một tập dữ liệu thử đủ đại diện, xây đúng loại index dự kiến rồi đo kích thước thực tế:
+With PGvector, you can create a sufficiently representative test dataset, build the exact planned index type, and measure actual size:
 
 ~~~sql
 SELECT
@@ -148,122 +148,122 @@ SELECT
     pg_size_pretty(pg_total_relation_size('public.vector_store')) AS total;
 ~~~
 
-Thay public.vector_store bằng tên bảng đã cấu hình trong ứng dụng. pg_total_relation_size bao gồm bảng, index và các thành phần liên quan như TOAST. Khi cần theo dõi tăng trưởng, lưu số đo cùng số vector, số chiều, kích thước nội dung trung bình, số trường metadata và cấu hình index tại thời điểm đo.
+Replace `public.vector_store` with the table name configured in your application. `pg_total_relation_size` includes the table, indexes, and related structures such as TOAST. When tracking growth, record measurements alongside vector count, dimensions, average content size, metadata field count, and index configuration at the time of measurement.
 
-### Dùng hệ số đo từ pilot
+### Using a Measured Amplification Factor from a Pilot
 
-Một cách dự báo hữu ích là tạo pilot với dữ liệu đại diện, sau đó tính hệ số khuếch đại:
-
-\[
-A=\frac{S_{\text{table+index đo được}}}{S_{\text{vector payload lý thuyết}}}
-\]
-
-Khi schema, kiểu vector và loại index không thay đổi nhiều, có thể dùng:
+A useful forecasting method is running a pilot with representative data, then computing an amplification factor:
 
 \[
-S_{\text{primary dự báo}} \approx
-N_{\text{vector tương lai}}\times B_{\text{vector}}\times A
+A=\frac{S_{\text{measured table+index}}}{S_{\text{theoretical vector payload}}}
 \]
 
-Hệ số \(A\) phải lấy từ pilot của chính hệ thống. Nó có thể thay đổi khi độ dài chunk, metadata, tỷ lệ cập nhật, loại index hoặc cách lưu nội dung thay đổi. Hãy đo lại sau các thay đổi lớn thay vì giữ nguyên hệ số cũ.
+When schema, vector type, and index type do not change significantly, you can use:
 
-### Phân biệt dung lượng chính, replica và backup
+\[
+S_{\text{projected primary}} \approx
+N_{\text{future vectors}}\times B_{\text{vector}}\times A
+\]
 
-Dung lượng bảng và index trên primary chưa phải toàn bộ dung lượng hạ tầng. Kế hoạch cấp phát cần tính riêng:
+The factor \(A\) must come from your own system's pilot. It can change when chunk length, metadata, update rate, index type, or content storage changes. Re-measure after major changes rather than keeping the old factor.
 
-- **Primary database:** bảng, index, WAL, không gian tạm cho vacuum, index build và migration.
-- **Replica:** mỗi replica lưu bản dữ liệu riêng; số bản sao ảnh hưởng trực tiếp đến dung lượng vật lý của cụm.
-- **Backup:** phụ thuộc chính sách full/incremental, thời gian lưu, mức thay đổi dữ liệu và khả năng nén.
-- **Kho staging hoặc generation mới:** cần thêm dung lượng nếu xây index mới song song trước khi chuyển traffic.
+### Distinguishing Primary, Replica, and Backup Storage
 
-Không cộng backup như thể mọi bản backup đều là một bản sao đầy đủ nếu hệ thống dùng incremental backup hoặc snapshot chia sẻ block. Hãy dùng số liệu của nền tảng backup để dự báo. Cũng không tính WAL là dung lượng cố định theo số vector; WAL tăng theo lượng ghi, cập nhật và thời gian giữ WAL.
+Primary table and index size is not the entire infrastructure footprint. Capacity planning must account separately for:
 
-## 4. Ước lượng chi phí tạo embeddings
+- **Primary database:** tables, indexes, WAL, temporary space for vacuum, index builds, and migrations.
+- **Replicas:** each replica stores its own copy of the data; replica count directly multiplies physical cluster storage.
+- **Backups:** depends on full/incremental policy, retention period, data churn rate, and compression.
+- **Staging or new generation space:** extra capacity needed if building a new index in parallel before shifting traffic.
 
-Với dịch vụ tính phí theo token đầu vào, chi phí embedding được tính từ số token thực sự gửi đến EmbeddingModel. Gọi:
+Do not sum backups as if every backup were a full copy if the system uses incremental backups or block-sharing snapshots. Use backup platform metrics to forecast. Likewise, do not treat WAL as a fixed size proportional to vector count; WAL grows with write volume, updates, and WAL retention duration.
 
-- \(T_{\text{ingest}}\): tổng token của các chunk gửi đi khi nạp dữ liệu;
-- \(T_{\text{retry}}\): token phát sinh từ các lần gọi lại;
-- \(T_{\text{reembed}}\): token dùng để tạo lại embedding khi nội dung hoặc model thay đổi;
-- \(T_{\text{query}}\): token của các câu truy vấn cần embedding;
-- \(P\): đơn giá cho một triệu token đầu vào.
+## 4. Estimating Embedding Generation Costs
 
-Tổng token tính phí:
+For services billed per input token, embedding cost is calculated from the tokens actually sent to EmbeddingModel. Let:
+
+- \(T_{\text{ingest}}\): total tokens of chunks sent during data ingestion;
+- \(T_{\text{retry}}\): tokens incurred from retries;
+- \(T_{\text{reembed}}\): tokens used to regenerate embeddings when content or models change;
+- \(T_{\text{query}}\): tokens of queries requiring embeddings;
+- \(P\): unit price per million input tokens.
+
+Total billable tokens:
 
 \[
 T_{\text{billable}}=
 T_{\text{ingest}}+T_{\text{retry}}+T_{\text{reembed}}+T_{\text{query}}+\cdots
 \]
 
-Chi phí ước lượng:
+Estimated cost:
 
 \[
 C_{\text{embedding}}=
-\frac{T_{\text{billable}}}{1.000.000}\times P
+\frac{T_{\text{billable}}}{1,000,000}\times P
 \]
 
-Nếu nhà cung cấp tính phí theo ký tự, request, thời gian xử lý hoặc có các mức giá khác nhau theo model, hãy thay công thức bằng đơn vị tính phí thực tế. Đơn giá phải lấy từ hợp đồng hoặc bảng giá hiện hành của nhà cung cấp tại thời điểm lập ngân sách; không cố định một mức giá vào mã nguồn.
+If a provider bills per character, per request, per processing time, or has tiered pricing by model, replace the formula with the actual billing unit. Unit prices must come from the provider's current contract or pricing sheet at budgeting time; do not hardcode a price into source code.
 
-### Tính token sau khi chia chunk
+### Calculating Tokens After Chunking
 
-Token đầu vào không nhất thiết bằng token của văn bản nguồn. Với chunk overlap, một phần nội dung được gửi lại trong nhiều chunk. Nếu chunk đủ kích thước \(L\), overlap \(O\), số chunk là \(K\), có thể ước lượng gần đúng:
+Input tokens do not necessarily equal source text tokens. With chunk overlap, portions of content are sent multiple times across chunks. If chunks have full size \(L\), overlap \(O\), and chunk count \(K\), you can roughly estimate:
 
 \[
 T_{\text{chunks}}\approx T_{\text{source}}+(K-1)\times O
 \]
 
-Công thức chỉ gần đúng vì chunk cuối có thể ngắn, splitter có thể tách theo câu hoặc đoạn, và bước làm sạch có thể thêm hoặc loại bỏ nội dung. Số đo chính xác hơn là tổng token của từng chunk sau khi splitter chạy xong.
+This formula is only approximate because the final chunk may be shorter, the splitter may break on sentences or paragraphs, and cleaning steps may add or remove content. A more accurate measurement is the sum of tokens across each chunk after the splitter finishes.
 
-Không nhân số tài liệu với token trung bình của văn bản nguồn rồi coi đó là token tính phí nếu pipeline gửi các chunk có overlap. Cũng cần tính các lần tạo lại embedding do cập nhật nội dung, thay đổi model, đổi dimension hoặc sửa pipeline.
+Do not multiply document count by average source text tokens and treat that as billable tokens if the pipeline sends overlapping chunks. Also include re-embedding runs due to content updates, model changes, dimension changes, or pipeline fixes.
 
-### Ví dụ tính ngân sách
+### Budget Calculation Example
 
-Giả sử có 100.000 tài liệu, mỗi tài liệu có trung bình 6.000 token sau trích xuất. Cấu hình chunk là 500 token và overlap 80 token. Theo phép tính ở phần trước, mỗi tài liệu tạo khoảng 15 chunk. Với 14 chunk đầy đủ và chunk cuối khoảng 120 token, tổng token được gửi cho mỗi tài liệu xấp xỉ:
-
-\[
-14\times500+120=7120 \text{ token}
-\]
-
-Tổng token cho lần nạp ban đầu:
+Suppose there are 100,000 documents, each averaging 6,000 tokens after extraction. The chunk configuration is 500 tokens with 80-token overlap. Based on the earlier calculation, each document yields about 15 chunks. With 14 full chunks and a final chunk of about 120 tokens, total tokens sent per document is approximately:
 
 \[
-T_{\text{ingest}}\approx100.000\times7120=712.000.000
+14\times500+120=7120 \text{ tokens}
 \]
 
-Giả sử dự phòng thêm 2% token cho retry và 10% token cho việc phải tạo lại embedding:
+Total tokens for initial ingestion:
 
 \[
-T_{\text{billable}}\approx712M+14,24M+71,2M=797,44M
+T_{\text{ingest}}\approx100,000\times7120=712,000,000
 \]
 
-Nếu dùng một đơn giá **giả định** là 0,10 USD cho một triệu token, chi phí embedding cho khối lượng trên là khoảng 79,74 USD. Đây chỉ là ví dụ cách tính; chưa bao gồm embedding cho truy vấn trực tuyến, thuế, chi phí nền tảng, hoặc các mức giá khác của nhà cung cấp.
+Suppose we reserve an extra 2% of tokens for retries and 10% for re-embedding:
 
-Khi lập ngân sách thật, nên tạo ít nhất ba kịch bản:
+\[
+T_{\text{billable}}\approx712\text{M}+14.24\text{M}+71.2\text{M}=797.44\text{M}
+\]
 
-| Kịch bản | Giả định | Mục đích |
+Using a **hypothetical** unit price of 0.10 USD per million tokens, the embedding cost for the volume above is about 79.74 USD. This is only a calculation example; it does not include online query embeddings, taxes, platform fees, or other provider pricing tiers.
+
+For real budgeting, create at least three scenarios:
+
+| Scenario | Assumptions | Purpose |
 | --- | --- | --- |
-| Cơ sở | Dữ liệu và tỷ lệ cập nhật theo kế hoạch | Dự toán vận hành thường kỳ |
-| Tăng trưởng | Số tài liệu, token trung bình hoặc truy vấn tăng nhanh hơn dự kiến | Xác định ngân sách và dung lượng mở rộng |
-| Migration | Phải tạo lại phần lớn hoặc toàn bộ embedding bằng model/pipeline mới | Dự trù chi phí chuyển đổi và thời gian chạy song song |
+| Baseline | Planned data volume and update rate | Routine operational budgeting |
+| Growth | Documents, average tokens, or queries grow faster than expected | Sizing scaling budget and storage headroom |
+| Migration | Most or all embeddings must be regenerated with a new model/pipeline | Budgeting transition cost and parallel run window |
 
-## 5. Tính tăng trưởng và dung lượng khi đổi model
+## 5. Accounting for Growth and Capacity During Model Changes
 
-Số vector cần cấp phát tại một thời điểm không chỉ là số vector mới nạp trong tháng. Cần tính thêm cập nhật, xóa, lưu giữ phiên bản và migration:
+The vectors requiring capacity at a given point in time are not only the new vectors ingested that month. You must also account for updates, deletions, version retention, and migrations:
 
 \[
 N_{t+1}=N_t+N_{\text{insert}}+N_{\text{replacement}}
 -N_{\text{deleted}}
 \]
 
-Nếu hệ thống giữ cả vector cũ và vector mới trong lúc chuyển model, dung lượng tạm thời có thể gần bằng tổng của hai generation. Ví dụ, migration toàn bộ từ model A sang model B có thể yêu cầu đủ chỗ cho index hiện tại, index mới đang được xây và không gian vận hành của database. Sau khi kiểm tra chất lượng và chuyển traffic, generation cũ mới được xóa theo quy trình.
+If the system retains both old and new vectors during a model transition, temporary capacity can approach the sum of both generations. For example, a full migration from model A to model B may require space for the current index, the new index being built, and database operational overhead. Only after verifying quality and shifting traffic is the old generation deleted according to procedure.
 
-Vector tạo từ hai embedding model hoặc hai cấu hình embedding khác nhau có thể thuộc hai không gian ngữ nghĩa khác nhau. Không trộn chúng vào cùng một phép tìm kiếm chỉ vì chúng có cùng số chiều. Hãy quản lý model ID, phiên bản pipeline và dimension như metadata của generation; khi thay model, tạo generation riêng hoặc có cơ chế phân tách tương đương.
+Vectors generated by two different embedding models or two different embedding configurations may belong to different semantic spaces. Do not mix them in the same search simply because they share the same dimensionality. Manage model ID, pipeline version, and dimension as generation metadata; when changing models, create a separate generation or an equivalent isolation mechanism.
 
-Kế hoạch tăng trưởng nên dựa trên tốc độ nạp dữ liệu theo ngày/tháng, tỷ lệ tài liệu thay đổi, chính sách lưu giữ, số tenant mới và số lần tái lập chỉ mục. Cần dự trù dung lượng trống cho vacuum, index build, backup restore và các đợt nạp dữ liệu lớn. Mức headroom cụ thể phải được xác định từ đặc tính workload và thời gian cần để mở rộng hạ tầng.
+Growth plans should be based on daily/monthly ingest rates, document churn rates, retention policies, new tenant onboarding, and re-indexing frequency. Reserve free space for vacuuming, index builds, backup restores, and bulk ingest bursts. Specific headroom levels must be determined from workload characteristics and the lead time required to scale infrastructure.
 
-## 6. Bộ ước lượng nhỏ bằng Java
+## 6. A Small Estimator in Java
 
-Đoạn mã sau minh họa cách tính số chunk, payload vector và chi phí token. tokenCount phải được lấy từ tokenizer phù hợp với model hoặc từ kết quả đo trên pipeline; không dùng số ký tự làm số token.
+The following snippet illustrates how to calculate chunk counts, vector payload, and token cost. `tokenCount` must come from a tokenizer matching the model or from pipeline measurements; do not substitute character counts for token counts.
 
 ~~~java
 import java.math.BigDecimal;
@@ -313,7 +313,7 @@ public final class EmbeddingCapacityEstimate {
 }
 ~~~
 
-Ví dụ gọi hàm:
+Example usage:
 
 ~~~java
 long chunks = EmbeddingCapacityEstimate.estimateChunks(6_000, 500, 80);
@@ -327,64 +327,64 @@ BigDecimal estimatedCost =
                 new BigDecimal("0.10"));
 ~~~
 
-Kết quả vectorBytes chỉ là payload vector. Muốn dự báo dung lượng database, cần nhân với hệ số đo từ pilot hoặc cộng các thành phần nội dung, metadata và index. Giá truyền vào hàm chi phí phải cùng đơn vị tiền tệ với ngân sách và phải là giá cho một triệu token theo đúng model đang sử dụng.
+The `vectorBytes` result is only the vector payload. To forecast database capacity, multiply by a measured factor from a pilot or add content, metadata, and index components. The price passed into the cost function must be in the same currency as the budget and must represent the price per million tokens for the exact model in use.
 
-## 7. Quy trình lập dự toán cho hệ thống Spring AI
+## 7. Estimation Workflow for a Spring AI System
 
-Một quy trình thực tế có thể triển khai theo các bước sau:
+A practical workflow can be executed in the following steps:
 
-1. **Lập danh mục nguồn dữ liệu:** đếm tài liệu theo loại nguồn, định dạng, tenant và trạng thái; loại trừ dữ liệu không được lập chỉ mục.
-2. **Lấy mẫu và đo token:** chạy parser và bước chuẩn hóa trên mẫu đại diện; lưu phân phối token thay vì chỉ lưu trung bình.
-3. **Chạy thử chunking:** dùng đúng splitter, chunk size, overlap và quy tắc metadata của pipeline; ghi lại số chunk và token sau chia.
-4. **Xác định model:** ghi nhận model ID, dimension, kiểu dữ liệu vector, đơn vị tính phí và giới hạn request của nhà cung cấp.
-5. **Tính vector và payload:** nhân số chunk được lưu với kích thước vector tương ứng; tách vector truy vấn tạm thời khỏi vector lưu lâu dài.
-6. **Đo pilot trên VectorStore:** nạp dữ liệu đại diện, tạo đúng index, đo dung lượng bảng và index, tốc độ ghi và thời gian xây index.
-7. **Tính chi phí:** cộng token ingest, overlap, retry, re-embedding, query và evaluation; áp dụng đơn giá đúng model.
-8. **Lập kịch bản tăng trưởng:** tính dữ liệu mới, cập nhật, xóa, migration và số generation tồn tại đồng thời.
-9. **Đối chiếu sau triển khai:** so sánh dự báo với số liệu thực tế theo ngày hoặc theo batch; cập nhật hệ số và ngân sách khi workload thay đổi.
+1. **Inventory data sources:** count documents by source type, format, tenant, and status; exclude non-indexed data.
+2. **Sample and measure tokens:** run parsers and normalization on a representative sample; store token distributions rather than averages alone.
+3. **Test chunking:** use the pipeline's exact splitter, chunk size, overlap, and metadata rules; record chunk counts and post-split tokens.
+4. **Identify the model:** record model ID, dimensions, vector data type, billing unit, and provider request limits.
+5. **Compute vectors and payload:** multiply stored chunks by the corresponding vector size; separate ephemeral query vectors from long-term stored vectors.
+6. **Run a VectorStore pilot:** load representative data, build the exact index, and measure table and index sizes, write throughput, and index build time.
+7. **Calculate costs:** sum ingest, overlap, retry, re-embedding, query, and evaluation tokens; apply the unit price for the exact model.
+8. **Build growth scenarios:** include new data, updates, deletions, migrations, and concurrent generations.
+9. **Reconcile after deployment:** compare forecasts against actual daily or per-batch metrics; update factors and budgets as workloads evolve.
 
-Nên duy trì một bảng đầu vào có thể kiểm tra lại:
+Maintain an auditable table of inputs:
 
-| Thông số | Đơn vị | Nguồn lấy |
+| Parameter | Unit | Source |
 | --- | --- | --- |
-| Số tài liệu hợp lệ | tài liệu | Kho nguồn sau lọc |
-| Token mỗi tài liệu | token | Tokenizer hoặc phép đo pipeline |
-| Chunk size / overlap | token | Cấu hình splitter |
-| Số chunk thực tế | chunk | Kết quả chạy thử |
-| Dimension và kiểu vector | chiều / kiểu | EmbeddingModel và schema VectorStore |
-| Dung lượng bảng và index | byte | Số đo pilot trên database |
-| Token tính phí | token | Thống kê request tới provider |
-| Đơn giá | tiền / triệu token hoặc đơn vị khác | Bảng giá/hợp đồng hiện hành |
-| Tỷ lệ cập nhật và migration | % hoặc số đợt | Lịch sử dữ liệu và kế hoạch sản phẩm |
+| Valid document count | documents | Source repository after filtering |
+| Tokens per document | tokens | Tokenizer or pipeline measurement |
+| Chunk size / overlap | tokens | Splitter configuration |
+| Actual chunk count | chunks | Trial run output |
+| Dimensions and vector type | dims / type | EmbeddingModel and VectorStore schema |
+| Table and index size | bytes | Database pilot measurement |
+| Billable tokens | tokens | Provider request statistics |
+| Unit price | currency / 1M tokens or other unit | Current pricing sheet/contract |
+| Update and migration rate | % or batches | Data history and product roadmap |
 
-## 8. Những yếu tố thường làm dự toán sai lệch
+## 8. Common Factors That Skew Estimates
 
-- **Dùng số tài liệu thay số chunk:** bỏ qua việc một tài liệu tạo nhiều embedding.
-- **Bỏ qua overlap:** đánh giá thấp số chunk, token và chi phí gửi tới model.
-- **Dùng số chiều không đúng:** model có thể đổi dimension hoặc ứng dụng có thể dùng kiểu lưu trữ khác.
-- **Chỉ tính payload vector:** quên nội dung chunk, metadata, row overhead, index và không gian vận hành.
-- **Dùng hệ số index chung:** HNSW, IVFFlat và các cấu hình index khác nhau có đặc tính dung lượng, RAM và thời gian xây khác nhau.
-- **Bỏ qua retry và cập nhật:** chi phí thực tế còn phát sinh sau lần ingest đầu tiên.
-- **Không dự trù migration:** có thể cần lưu hai generation trong cùng một giai đoạn.
-- **Dùng đơn giá cũ:** giá model, chính sách tính phí và hạn mức nhà cung cấp có thể thay đổi.
-- **Chỉ dựa vào trung bình:** phân phối tài liệu dài/ngắn và mức tăng trưởng theo tenant có thể làm sai số đáng kể.
+- **Using document count instead of chunk count:** overlooking that one document produces multiple embeddings.
+- **Ignoring overlap:** underestimating chunk count, tokens, and cost sent to the model.
+- **Using the wrong dimensions:** models can change dimensions or applications may use a different storage type.
+- **Counting only vector payload:** forgetting chunk content, metadata, row overhead, indexes, and operational space.
+- **Using a generic index multiplier:** HNSW, IVFFlat, and different index settings have distinct storage, RAM, and build-time profiles.
+- **Ignoring retries and updates:** real costs continue accruing after initial ingestion.
+- **Not budgeting for migrations:** two generations may need to coexist during a transition period.
+- **Using outdated unit prices:** model pricing, billing policies, and provider quotas can change.
+- **Relying solely on averages:** skewed short/long document distributions and per-tenant growth can introduce substantial error.
 
-Để kiểm soát sai lệch, hãy so sánh dự báo và thực tế ở cùng một cấp độ: số tài liệu hợp lệ, số chunk, số vector, tổng token request, dung lượng bảng, dung lượng index và chi phí provider. Khi một chỉ số lệch, truy ngược về đầu vào gây ra sai lệch thay vì chỉ tăng hệ số dự phòng.
+To control estimation drift, compare forecasts and actuals at the same granularity: valid documents, chunks, vectors, total request tokens, table size, index size, and provider cost. When a metric diverges, trace back to the causing input instead of simply inflating contingency multipliers.
 
-## 9. Checklist trước khi triển khai
+## 9. Pre-Deployment Checklist
 
-- [ ] Đã đo token sau trích xuất và chuẩn hóa trên mẫu dữ liệu đại diện.
-- [ ] Đã chạy thử chunk size và overlap để có số chunk thực tế.
-- [ ] Đã phân biệt vector lưu lâu dài, vector truy vấn tạm thời và vector migration.
-- [ ] Đã xác nhận dimension, model ID và kiểu dữ liệu vector trong schema.
-- [ ] Đã tính payload vector bằng số chiều và kiểu lưu trữ chính xác.
-- [ ] Đã đo dung lượng bảng cùng index trên pilot có dữ liệu đại diện.
-- [ ] Đã tính phần nội dung, metadata, WAL, replica, backup và không gian cho index build.
-- [ ] Đã tính token overlap, retry, re-embedding và query trong ngân sách.
-- [ ] Đã dùng đơn giá hiện hành của đúng model và đơn vị tính phí.
-- [ ] Đã lập kịch bản tăng trưởng và migration có generation song song.
-- [ ] Đã có chỉ số theo dõi số chunk, số vector, token đã dùng, dung lượng database và chi phí thực tế.
+- [ ] Measured tokens after extraction and normalization on a representative data sample.
+- [ ] Tested chunk size and overlap to obtain actual chunk counts.
+- [ ] Separated long-term stored vectors, ephemeral query vectors, and migration vectors.
+- [ ] Confirmed dimensions, model ID, and vector data type in the schema.
+- [ ] Calculated vector payload using exact dimensions and storage type.
+- [ ] Measured table and index sizes on a pilot with representative data.
+- [ ] Accounted for content, metadata, WAL, replicas, backups, and index build space.
+- [ ] Included overlap, retry, re-embedding, and query tokens in the budget.
+- [ ] Used current unit pricing for the exact model and billing unit.
+- [ ] Planned growth and migration scenarios with parallel generations.
+- [ ] Put tracking metrics in place for chunks, vectors, tokens used, database size, and actual costs.
 
-## Kết luận
+## Conclusion
 
-Ước lượng số vector bắt đầu từ số tài liệu hợp lệ, token sau chuẩn hóa và cấu hình chunking. Dung lượng cần tính cả payload vector, nội dung, metadata và index; chi phí embedding phải dựa trên token thực sự gửi đến model, bao gồm overlap, retry và tạo lại embedding. Với Spring AI và PGvector, cách đáng tin cậy là kết hợp công thức ban đầu với một pilot có cấu hình giống production, sau đó cập nhật dự báo bằng số liệu vận hành thực tế.
+Estimating vector counts begins with valid documents, normalized tokens, and chunking configuration. Storage planning must include vector payloads, content, metadata, and indexes; embedding costs must be based on tokens actually sent to the model, including overlap, retries, and re-embedding. With Spring AI and PGvector, the most reliable approach is combining initial formulas with a production-like pilot, then updating forecasts with real operational metrics.

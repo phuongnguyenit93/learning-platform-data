@@ -1,42 +1,42 @@
-# Phân biệt hàm không có đầu vào và hàm không trả dữ liệu
+# Distinguishing Functions Without Input from Functions That Return No Data
 
-Khi dùng `FunctionToolCallback`, Spring AI cho phép đưa các hàm Java vào danh sách công cụ theo đúng kiểu dữ liệu đầu vào và đầu ra của chúng. Hai trường hợp thường dễ nhầm là hàm **không có đầu vào** và hàm **không trả dữ liệu**. Trường hợp thứ nhất được biểu diễn tự nhiên bằng `Supplier<O>`; trường hợp thứ hai được biểu diễn bằng `Consumer<I>`. Chúng khác nhau ở hai đầu của hàm.
+When using `FunctionToolCallback`, Spring AI lets you add Java functions to the tool list according to their input and output data types. Two cases that are easily confused are functions **without input** and functions **that return no data**. The first case is naturally represented by `Supplier<O>`; the second case is represented by `Consumer<I>`. They differ at opposite ends of the function.
 
-Một `Supplier<O>` không nhận tham số nhưng tạo ra một giá trị. Một `Consumer<I>` nhận dữ liệu đầu vào nhưng không trả về giá trị nghiệp vụ. Nếu cần cả đầu vào lẫn đầu ra, dùng `Function<I, O>`; nếu cần cả hai đầu đều vắng mặt, có thể dùng `Supplier<Void>` hoặc bọc một `Runnable` thành supplier. Trong mọi trường hợp, `FunctionToolCallback` vẫn phải tạo phản hồi dạng chuỗi theo hợp đồng `ToolCallback` để hoàn tất giao thức tool calling.
+A `Supplier<O>` takes no parameters but produces a value. A `Consumer<I>` takes input data but returns no business value. If both input and output are needed, use `Function<I, O>`; if both ends are absent, you can use `Supplier<Void>` or wrap a `Runnable` into a supplier. In every case, `FunctionToolCallback` must still produce a string response under the `ToolCallback` contract to complete the tool calling protocol.
 
-Bài học thuộc phần FunctionToolCallback của Spring AI Tool Calling, tập trung vào việc chọn đúng kiểu hàm, tạo schema đầu vào và hiểu kết quả được chuyển về mô hình như thế nào.
+This lesson belongs to the FunctionToolCallback section of Spring AI Tool Calling, focusing on picking the right function type, generating the input schema, and understanding how results are passed back to the model.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt hàm không nhận tham số với hàm không trả giá trị.
-- Chọn `Supplier`, `Consumer`, `Function` hoặc `BiFunction` phù hợp cho một tool.
-- Tạo `FunctionToolCallback` cho tool lấy dữ liệu không cần arguments.
-- Tạo `FunctionToolCallback` cho tool nhận dữ liệu để thực hiện thao tác nhưng không trả kết quả nghiệp vụ.
-- Hiểu vai trò của `Void`, JSON Schema, `ToolContext` và `ToolCallResultConverter` trong các trường hợp này.
+- Distinguish a function taking no parameters from a function returning no value.
+- Choose `Supplier`, `Consumer`, `Function`, or `BiFunction` appropriately for a tool.
+- Create a `FunctionToolCallback` for a tool fetching data without arguments.
+- Create a `FunctionToolCallback` for a tool taking data to perform an action without returning a business result.
+- Understand the roles of `Void`, JSON Schema, `ToolContext`, and `ToolCallResultConverter` in these cases.
 
-## 1. Hai khái niệm nằm ở hai đầu khác nhau
+## 1. Two concepts at opposite ends
 
-Hãy nhìn chữ ký hàm trước khi chọn functional interface:
+Look at the function signature before choosing a functional interface:
 
-| Kiểu hàm | Đầu vào | Đầu ra | Interface Java |
+| Function type | Input | Output | Java Interface |
 | --- | --- | --- | --- |
-| Lấy trạng thái hệ thống hiện tại | Không có | Có dữ liệu trạng thái | `Supplier<Status>` |
-| Gửi một thông báo | Có yêu cầu gửi | Không có giá trị trả về | `Consumer<NotificationRequest>` |
-| Tra cứu đơn hàng theo mã | Có mã đơn | Có thông tin đơn hàng | `Function<OrderRequest, OrderInfo>` |
-| Thực hiện thao tác dựa trên input và context | Có input và `ToolContext` | Có kết quả | `BiFunction<I, ToolContext, O>` |
+| Get current system status | None | Status data | `Supplier<Status>` |
+| Send a notification | Send request | No return value | `Consumer<NotificationRequest>` |
+| Look up an order by ID | Order ID | Order info | `Function<OrderRequest, OrderInfo>` |
+| Perform an operation using input and context | Input and `ToolContext` | Result | `BiFunction<I, ToolContext, O>` |
 
-`Supplier` và `Consumer` không phải hai cách viết thay thế cho cùng một việc:
+`Supplier` and `Consumer` are not interchangeable ways of writing the same thing:
 
-- **Không có đầu vào** nói về việc hàm không cần mô hình cung cấp arguments. Hàm có thể tự đọc đồng hồ, cấu hình hoặc trạng thái hệ thống rồi trả dữ liệu.
-- **Không có đầu ra** nói về việc hàm không tạo giá trị trả về trong Java. Hàm thường thực hiện một side effect như gửi thông báo, ghi audit hoặc làm mới cache.
+- **No input** means the function does not require the model to supply arguments. The function can read the clock, configuration, or system state on its own and return data.
+- **No output** means the function produces no return value in Java. The function typically performs a side effect such as sending a notification, writing an audit log, or refreshing a cache.
 
-Một hàm có thể đồng thời không có đầu vào và không có đầu ra. Khi đó chữ ký Java thường là `Runnable`; `FunctionToolCallback` không có overload `builder` trực tiếp cho `Runnable`, nên cần bọc nó vào một kiểu được hỗ trợ, chẳng hạn `Supplier<Void>`.
+A function can simultaneously have neither input nor output. In that case the Java signature is usually `Runnable`; `FunctionToolCallback` does not have a direct `builder` overload for `Runnable`, so it needs to be wrapped in a supported type such as `Supplier<Void>`.
 
-## 2. Hàm không có đầu vào: Supplier
+## 2. Function with no input: Supplier
 
-`Supplier<T>` có một phương thức `get()` không nhận tham số và trả về một giá trị kiểu `T`. Dùng nó khi mô hình cần yêu cầu ứng dụng lấy một dữ liệu không cần arguments do mô hình tạo ra.
+`Supplier<T>` has a `get()` method that takes no parameters and returns a value of type `T`. Use it when the model needs to ask the application to fetch data that requires no model-generated arguments.
 
-Ví dụ: người dùng hỏi trạng thái hệ thống hiện tại. Service có thể tự lấy thời điểm, phiên bản ứng dụng và trạng thái các thành phần phụ thuộc:
+Example: the user asks for the current system status. The service can determine the timestamp, application version, and dependency statuses on its own:
 
 ```java
 public record SystemStatus(
@@ -59,7 +59,7 @@ public class SystemStatusService {
 }
 ```
 
-Tạo callback từ method reference có kiểu `Supplier<SystemStatus>`:
+Create a callback from a method reference of type `Supplier<SystemStatus>`:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -70,41 +70,41 @@ public class SystemToolConfiguration {
         Supplier<SystemStatus> supplier = statusService::currentStatus;
 
         return FunctionToolCallback.builder("get_system_status", supplier)
-                .description("Lấy trạng thái hiện tại của ứng dụng và thời điểm kiểm tra. "
-                        + "Dùng khi người dùng hỏi hệ thống đang hoạt động hay không.")
+                .description("Get the current status of the application and check timestamp. "
+                        + "Use when the user asks whether the system is up and running.")
                 .build();
     }
 }
 ```
 
-Overload `FunctionToolCallback.builder(name, Supplier<O>)` tạo builder có kiểu đầu vào `Void` và đầu ra `O`. Mô hình không cần gửi mã ứng dụng, tên máy chủ hay tham số giả để gọi công cụ. Schema đầu vào tương ứng với trường hợp không có dữ liệu đầu vào.
+The `FunctionToolCallback.builder(name, Supplier<O>)` overload creates a builder with input type `Void` and output type `O`. The model does not need to send an application ID, hostname, or dummy parameter to invoke the tool. The input schema corresponds to the no-input case.
 
-Đưa callback vào request:
+Pass the callback into a request:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Hệ thống inventory-api hiện có khỏe không?")
+        .user("Is the inventory-api system currently healthy?")
         .tools(systemStatusTool)
         .call()
         .content();
 ```
 
-Mô hình yêu cầu gọi `get_system_status`; Spring AI thực thi supplier; kết quả `SystemStatus` được chuyển thành chuỗi và gửi lại cho mô hình. Mô hình có thể dùng dữ liệu đó để trả lời, ví dụ ứng dụng đang `UP` và được kiểm tra tại thời điểm cụ thể.
+The model requests to call `get_system_status`; Spring AI executes the supplier; the `SystemStatus` result is converted to a string and sent back to the model. The model can use that data to answer, such as stating the application is `UP` and checked at a specific time.
 
-### Khi nào nên dùng Supplier?
+### When should you use Supplier?
 
-- Đọc thời gian hiện tại hoặc ngày làm việc hiện tại theo cấu hình server.
-- Lấy trạng thái sức khỏe của ứng dụng.
-- Lấy thông tin cấu hình công khai của phiên làm việc.
-- Lấy danh sách tác vụ đang chờ mà không cần arguments từ mô hình.
+- Reading the current time or current business date based on server configuration.
+- Fetching application health status.
+- Fetching public configuration info for the session.
+- Fetching a list of pending tasks requiring no arguments from the model.
 
-Không dùng `Supplier` chỉ vì muốn ẩn một tham số. Nếu kết quả phụ thuộc vào người dùng, tenant hoặc quyền truy cập, hãy lấy dữ liệu đó từ `ToolContext` hoặc security context phía server. Không yêu cầu mô hình tự cung cấp danh tính hay tenant.
+Do not use `Supplier` simply to hide a parameter. If the result depends on the user, tenant, or access rights, obtain that data from `ToolContext` or server-side security context. Never ask the model to supply identity or tenant itself.
 
-## 3. Hàm có đầu vào nhưng không trả dữ liệu: Consumer
+## 3. Function with input that returns no data: Consumer
 
-`Consumer<T>` có phương thức `accept(T value)`: nhận một giá trị đầu vào, thực hiện công việc và không trả về giá trị. Đây là kiểu phù hợp với thao tác có side effect nhưng không cần trả lại một đối tượng nghiệp vụ.
+`Consumer<T>` has an `accept(T value)` method: it accepts an input value, performs work, and returns no value. This type fits operations with side effects that do not need to return a business object.
 
-Ví dụ: ứng dụng nhận yêu cầu phát thông báo nội bộ:
+Example: the application receives a request to dispatch an internal notification:
 
 ```java
 public record NotificationRequest(
@@ -117,13 +117,13 @@ public record NotificationRequest(
 public class NotificationService {
 
     public void send(NotificationRequest request) {
-        // Gửi thông báo qua hệ thống nội bộ.
-        // Phần tích hợp nhà cung cấp được lược bỏ trong ví dụ.
+        // Send notification through the internal system.
+        // Provider integration is omitted in this example.
     }
 }
 ```
 
-Tạo callback bằng `Consumer<NotificationRequest>`:
+Create a callback using `Consumer<NotificationRequest>`:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -134,38 +134,38 @@ public class NotificationToolConfiguration {
         Consumer<NotificationRequest> consumer = notificationService::send;
 
         return FunctionToolCallback.builder("send_notification", consumer)
-                .description("Gửi thông báo nội bộ đến người nhận được chỉ định. "
-                        + "Chỉ dùng sau khi ứng dụng đã xác minh người gọi được phép gửi.")
+                .description("Send an internal notification to the specified recipient. "
+                        + "Use only after the application has verified the caller is allowed to send.")
                 .inputType(NotificationRequest.class)
                 .build();
     }
 }
 ```
 
-Overload `FunctionToolCallback.builder(name, Consumer<I>)` tạo builder có kiểu đầu vào `I` và kiểu đầu ra `Void`. Vì hàm cần `NotificationRequest`, builder phải biết kiểu đầu vào qua `.inputType(NotificationRequest.class)` để Spring AI tạo JSON Schema cho arguments.
+The `FunctionToolCallback.builder(name, Consumer<I>)` overload creates a builder with input type `I` and output type `Void`. Because the function needs `NotificationRequest`, the builder must know the input type via `.inputType(NotificationRequest.class)` so Spring AI can generate the JSON Schema for arguments.
 
-Mô hình có thể yêu cầu gọi tool với arguments như sau:
+The model may request to call the tool with arguments such as:
 
 ```json
 {
   "recipient": "ops-team",
-  "subject": "Bảo trì hệ thống",
-  "message": "Hệ thống sẽ bảo trì lúc 22:00."
+  "subject": "System maintenance",
+  "message": "The system will undergo maintenance at 22:00."
 }
 ```
 
-Spring AI chuyển JSON thành `NotificationRequest`, gọi `consumer.accept(request)` và chờ thao tác kết thúc hoặc phát sinh lỗi. Java không nhận được một giá trị trả về từ `Consumer`.
+Spring AI converts the JSON into `NotificationRequest`, calls `consumer.accept(request)`, and waits for the operation to finish or throw an error. Java receives no return value from `Consumer`.
 
-### Không trả dữ liệu không có nghĩa là không có phản hồi tool
+### Returning no data does not mean no tool response
 
-`ToolCallback.call(...)` có hợp đồng trả về `String`, vì giao thức hội thoại cần một tool response tương ứng với tool call. `FunctionToolCallback` dùng `ToolCallResultConverter` để chuyển giá trị hàm thành chuỗi. Với `Consumer`, giá trị Java có kiểu `Void` và thường là `null`; vì vậy không nên dựa vào nó để truyền một thông điệp nghiệp vụ có ý nghĩa cho mô hình.
+`ToolCallback.call(...)` has a contract returning `String`, because the conversation protocol requires a tool response corresponding to the tool call. `FunctionToolCallback` uses `ToolCallResultConverter` to convert the function value into a string. With `Consumer`, the Java value has type `Void` and is usually `null`; therefore, do not rely on it to convey a meaningful business message to the model.
 
-Nếu mô hình cần biết thao tác đã hoàn tất, có hai cách tốt hơn:
+If the model needs to know the operation completed, there are two better approaches:
 
-1. Dùng `Function<I, O>` và trả một receipt có cấu trúc, ví dụ `NotificationReceipt` với trạng thái `SENT` và mã giao dịch.
-2. Cung cấp `ToolCallResultConverter` riêng để chuyển kết quả `null` thành một thông điệp hoàn tất rõ ràng. Chỉ tạo thông điệp thành công sau khi hàm thực thi kết thúc mà không có lỗi.
+1. Use `Function<I, O>` and return a structured receipt, such as `NotificationReceipt` with status `SENT` and a transaction ID.
+2. Provide a custom `ToolCallResultConverter` to turn the `null` result into an explicit completion message. Only produce a success message after the function finishes without error.
 
-Ví dụ nên dùng `Function` nếu cần kết quả có thể kiểm tra:
+Example using `Function` when a verifiable result is needed:
 
 ```java
 public record NotificationReceipt(String status, String reference) {
@@ -178,22 +178,22 @@ Function<NotificationRequest, NotificationReceipt> sendAndConfirm = request -> {
 
 ToolCallback sendNotification = FunctionToolCallback
         .builder("send_notification", sendAndConfirm)
-        .description("Gửi thông báo nội bộ và trả mã xác nhận")
+        .description("Send an internal notification and return a confirmation code")
         .inputType(NotificationRequest.class)
         .build();
 ```
 
-Với cách này, mô hình nhận được kết quả xác nhận có cấu trúc thay vì một giá trị rỗng.
+With this approach, the model receives a structured confirmation result instead of an empty value.
 
-## 4. Hàm không có đầu vào và cũng không có đầu ra
+## 4. Function with neither input nor output
 
-Trong Java, `Runnable` có `run()` không nhận tham số và không trả dữ liệu. Đây là kiểu biểu diễn trực tiếp nhất cho một tác vụ không có input và output:
+In Java, `Runnable` has `run()` taking no parameters and returning no data. This is the most direct representation for a task with no input and no output:
 
 ```java
 Runnable refreshCache = cacheService::refresh;
 ```
 
-`FunctionToolCallback` cung cấp overload cho `Supplier`, `Consumer`, `Function` và `BiFunction`, nhưng không có overload trực tiếp cho `Runnable`. Có thể bọc `Runnable` thành `Supplier<Void>`:
+`FunctionToolCallback` provides overloads for `Supplier`, `Consumer`, `Function`, and `BiFunction`, but has no direct overload for `Runnable`. You can wrap `Runnable` into `Supplier<Void>`:
 
 ```java
 Supplier<Void> refreshCacheToolFunction = () -> {
@@ -203,38 +203,38 @@ Supplier<Void> refreshCacheToolFunction = () -> {
 
 ToolCallback refreshCacheTool = FunctionToolCallback
         .builder("refresh_cache", refreshCacheToolFunction)
-        .description("Làm mới cache của ứng dụng khi được quản trị viên yêu cầu")
-        .toolCallResultConverter((result, returnType) -> "Cache đã được làm mới thành công.")
+        .description("Refresh the application cache when requested by an administrator")
+        .toolCallResultConverter((result, returnType) -> "Cache refreshed successfully.")
         .build();
 ```
 
-Converter chỉ được gọi khi hàm hoàn tất và kết quả được chuyển đổi. Nếu `cacheService.refresh()` ném exception, luồng xử lý lỗi của tool sẽ được kích hoạt; không nên trả thông báo thành công trong trường hợp đó.
+The converter is only called when the function finishes and the result is being converted. If `cacheService.refresh()` throws an exception, the tool error handling flow is triggered; a success message should not be returned in that case.
 
-Trong ứng dụng thật, hãy cân nhắc trả một `ActionReceipt` thay vì `Void` nếu mô hình cần biết mã tác vụ, thời điểm hoàn tất hoặc trạng thái. Một tác vụ chạy nền có thể chỉ xác nhận đã tiếp nhận yêu cầu; không được mô tả là đã hoàn tất khi công việc vẫn đang chạy.
+In a real application, consider returning an `ActionReceipt` instead of `Void` if the model needs to know a job ID, completion timestamp, or status. A background task might only acknowledge that the request was accepted; it must not be described as finished while the work is still running.
 
-## 5. So sánh chữ ký và cách tạo callback
+## 5. Comparing signatures and callback construction
 
-Các overload chính của `FunctionToolCallback` thể hiện rõ sự khác biệt:
+The primary overloads of `FunctionToolCallback` clearly show the differences:
 
-| Java functional interface | Kiểu callback | Cần `inputType`? | Khi nào dùng |
+| Java functional interface | Callback type | Requires `inputType`? | When to use |
 | --- | --- | --- | --- |
-| `Supplier<O>` | `FunctionToolCallback<Void, O>` | Không cần khai báo kiểu request; đầu vào là `Void` | Không có arguments, có kết quả. |
-| `Consumer<I>` | `FunctionToolCallback<I, Void>` | Có, để tạo schema cho `I` | Có arguments, không có giá trị trả về. |
-| `Function<I, O>` | `FunctionToolCallback<I, O>` | Có, để tạo schema cho `I` | Có arguments và kết quả. |
-| `BiFunction<I, ToolContext, O>` | `FunctionToolCallback<I, O>` | Có, để tạo schema cho `I` | Cần arguments cùng dữ liệu context từ server. |
-| `Supplier<Void>` | `FunctionToolCallback<Void, Void>` | Đầu vào là `Void` | Không arguments và không kết quả nghiệp vụ. |
+| `Supplier<O>` | `FunctionToolCallback<Void, O>` | No need to declare a request type; input is `Void` | No arguments, has result. |
+| `Consumer<I>` | `FunctionToolCallback<I, Void>` | Yes, to generate schema for `I` | Has arguments, no return value. |
+| `Function<I, O>` | `FunctionToolCallback<I, O>` | Yes, to generate schema for `I` | Has arguments and result. |
+| `BiFunction<I, ToolContext, O>` | `FunctionToolCallback<I, O>` | Yes, to generate schema for `I` | Needs arguments along with server context data. |
+| `Supplier<Void>` | `FunctionToolCallback<Void, Void>` | Input is `Void` | No arguments and no business result. |
 
-Đừng nhầm `Void` với `void`:
+Do not confuse `Void` with `void`:
 
-- `void` là từ khóa kiểu trả về của method Java.
-- `Void` là lớp tham chiếu dùng làm tham số kiểu generic khi không có giá trị đầu vào hoặc đầu ra.
-- `null` là giá trị runtime có thể được trả về từ một biểu thức kiểu `Void`; nó không phải một đối tượng dữ liệu để mô hình sử dụng.
+- `void` is a Java method return type keyword.
+- `Void` is a reference class used as a generic type parameter when there is no input or output value.
+- `null` is a runtime value that can be returned from an expression of type `Void`; it is not a data object for the model to consume.
 
-## 6. Khi hàm không nhận arguments nhưng vẫn cần ToolContext
+## 6. When a function takes no arguments yet still needs ToolContext
 
-Không có đầu vào từ mô hình không có nghĩa công cụ không cần dữ liệu nào. Ví dụ, tool có thể cần biết tenant đang đăng nhập để lấy trạng thái tài khoản hiện tại. Dữ liệu này phải đến từ server, không phải arguments do mô hình tạo.
+Having no input from the model does not mean the tool needs no data at all. For example, a tool might need to know the currently logged-in tenant to fetch current account status. This data must come from the server, not from model-generated arguments.
 
-`Supplier<O>` không nhận `ToolContext`. Nếu cần context, dùng overload `BiFunction<I, ToolContext, O>` với `I` là `Void`:
+`Supplier<O>` does not receive `ToolContext`. If context is needed, use the `BiFunction<I, ToolContext, O>` overload with `I` as `Void`:
 
 ```java
 ToolCallback tenantStatusTool = FunctionToolCallback
@@ -243,35 +243,35 @@ ToolCallback tenantStatusTool = FunctionToolCallback
                     String tenantId = (String) toolContext.getContext().get("tenantId");
                     return tenantStatusService.getStatus(tenantId);
                 })
-        .description("Lấy trạng thái tenant hiện tại từ ngữ cảnh phiên đã xác thực")
+        .description("Get the current tenant status from the authenticated session context")
         .inputType(Void.class)
         .build();
 ```
 
-Ứng dụng truyền context khi tạo request:
+The application passes context when building the request:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Tenant hiện tại đang ở trạng thái nào?")
+        .user("What status is the current tenant in?")
         .tools(tenantStatusTool)
         .toolContext(Map.of("tenantId", authenticatedTenantId))
         .call()
         .content();
 ```
 
-`authenticatedTenantId` phải được lấy từ principal hoặc security context do server xác lập. `ToolContext` là kênh chuyển dữ liệu nội bộ đến callback; nó không tự xác thực người dùng và không thay thế kiểm tra quyền trong service.
+`authenticatedTenantId` must come from a principal or security context established by the server. `ToolContext` is an internal channel passing data to the callback; it does not authenticate the user on its own and does not replace authorization checks in the service.
 
-Tương tự, nếu thao tác không có giá trị trả về nhưng cần context, có thể dùng `BiFunction<I, ToolContext, Void>` thay cho `Consumer<I>`. Điều này giúp method nhận được actor hoặc tenant đã xác thực mà không yêu cầu mô hình gửi các giá trị đó.
+Similarly, if an operation has no return value yet needs context, you can use `BiFunction<I, ToolContext, Void>` instead of `Consumer<I>`. This lets the method receive the authenticated actor or tenant without asking the model to send those values.
 
-## 7. Schema đầu vào của Supplier và Consumer
+## 7. Input schemas of Supplier and Consumer
 
-Schema phản ánh phần input mà mô hình phải cung cấp:
+The schema reflects the input portion the model must provide:
 
-- Với `Supplier<O>`, kiểu đầu vào là `Void`; mô hình không cần điền trường nghiệp vụ nào. Mô tả tool phải nói rõ dữ liệu nào sẽ được lấy tự động.
-- Với `Consumer<I>`, schema được tạo từ `I`. Mô hình cần gửi đủ trường bắt buộc để thực hiện thao tác.
-- Với `Function<I, O>`, schema cũng được tạo từ `I`; phần `O` mô tả kết quả Java được chuyển đổi sau khi thực thi, không phải schema arguments gửi vào.
+- With `Supplier<O>`, the input type is `Void`; the model does not need to fill in any business fields. The tool description should state clearly what data will be retrieved automatically.
+- With `Consumer<I>`, the schema is generated from `I`. The model must send all required fields to execute the operation.
+- With `Function<I, O>`, the schema is also generated from `I`; `O` describes the Java result converted after execution, not an incoming argument schema.
 
-Ví dụ `NotificationRequest` tạo schema tương tự:
+For example, `NotificationRequest` produces a schema similar to:
 
 ```json
 {
@@ -285,59 +285,59 @@ Ví dụ `NotificationRequest` tạo schema tương tự:
 }
 ```
 
-Đối với tool không có input, không thêm các trường giả như `unused`, `empty` hoặc `requestId` chỉ để có JSON. Nếu cần một mã phiên hay tenant, truyền bằng `ToolContext`. Với tool có input, chỉ đưa những trường mô hình có thể và được phép quyết định vào schema.
+For a tool with no input, do not add dummy fields like `unused`, `empty`, or `requestId` just to have JSON. If a session ID or tenant is needed, pass it via `ToolContext`. For tools with input, only put fields in the schema that the model can and is allowed to decide.
 
-## 8. Vòng đời thực thi và kết quả gửi lại mô hình
+## 8. Execution lifecycle and results sent back to the model
 
-Supplier và Consumer khác nhau ở chữ ký hàm, nhưng sau khi được bọc thành `FunctionToolCallback`, chúng tham gia cùng một luồng tool calling:
+Supplier and Consumer differ in function signature, yet once wrapped as `FunctionToolCallback`, they participate in the exact same tool calling flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant M as Mô hình
+    participant U as User
+    participant M as Model
     participant A as ChatClient / ToolCallingAdvisor
     participant C as FunctionToolCallback
-    participant F as Supplier hoặc Consumer
+    participant F as Supplier or Consumer
     participant R as ToolCallResultConverter
 
-    U->>A: Câu hỏi
+    U->>A: Question
     A->>M: Prompt + tool definition
     M-->>A: Tool call + arguments
-    A->>C: Gọi callback
-    C->>F: get() hoặc accept(input)
-    F-->>C: Giá trị hoặc không có giá trị
-    C->>R: Chuyển kết quả thành String
+    A->>C: Call callback
+    C->>F: get() or accept(input)
+    F-->>C: Value or no value
+    C->>R: Convert result to String
     R-->>C: Tool response content
-    C-->>A: Kết quả tool
-    A->>M: Tool response trong hội thoại
-    M-->>A: Câu trả lời cuối
-    A-->>U: Phản hồi
+    C-->>A: Tool result
+    A->>M: Tool response in conversation
+    M-->>A: Final answer
+    A-->>U: Response
 ```
 
-`ToolCallback` có phương thức `call(String toolInput)` trả về `String`. Vì vậy, ngay cả khi hàm Java là `Consumer` và trả `Void`, Spring AI vẫn cần chuyển kết quả thực thi thành nội dung tool response. `ToolCallResultConverter` là nơi thực hiện việc chuyển đổi này; converter mặc định dùng Jackson để tuần tự hóa kết quả. Nếu cần nội dung rõ ràng, hãy trả một DTO hoặc cấu hình converter riêng.
+`ToolCallback` has a `call(String toolInput)` method returning `String`. Thus, even when the Java function is a `Consumer` returning `Void`, Spring AI still needs to convert the execution result into tool response content. `ToolCallResultConverter` performs this conversion; the default converter uses Jackson to serialize the result. If explicit content is needed, return a DTO or configure a custom converter.
 
-Mặc định, tool result được gửi lại mô hình để mô hình có thể giải thích hoặc tiếp tục xử lý. Nếu đặt `ToolMetadata.returnDirect(true)`, kết quả có thể được trả thẳng cho caller thay vì quay lại mô hình. `returnDirect` chỉ phù hợp khi kết quả cuối đã có định dạng mà ứng dụng cần; nó không biến một `Consumer` thành hàm trả dữ liệu.
+By default, the tool result is sent back to the model so the model can explain it or continue processing. If `ToolMetadata.returnDirect(true)` is set, the result can be returned directly to the caller instead of going back to the model. `returnDirect` is only appropriate when the final result already has the format the application needs; it does not turn a `Consumer` into a data-returning function.
 
-## 9. Lựa chọn an toàn cho Consumer có side effect
+## 9. Safe design choices for Consumers with side effects
 
-Consumer thường thực hiện hành động có tác động: gửi email, phát thông báo, ghi dữ liệu, xóa tệp hoặc kích hoạt quy trình. Mô hình có thể đề xuất tool call, nhưng ứng dụng phải quyết định hành động đó có được phép chạy hay không.
+Consumers commonly perform actions with impact: sending emails, pushing notifications, writing data, deleting files, or triggering workflows. The model may propose a tool call, but the application must decide whether that action is permitted to run.
 
-Với công cụ ghi dữ liệu hoặc gửi thông báo:
+For tools that write data or send notifications:
 
-- Xác thực người dùng và kiểm tra quyền ở service nghiệp vụ.
-- Không lấy actor, tenant, địa chỉ gửi hoặc quyền phê duyệt từ prompt nếu các giá trị đó phải được xác lập bởi server.
-- Kiểm tra dữ liệu đầu vào, giới hạn độ dài và loại bỏ trường không được phép.
-- Dùng idempotency key hoặc cơ chế chống gửi trùng khi retry.
-- Ghi audit cho hành động đã thực thi.
-- Yêu cầu xác nhận của người dùng trước hành động nhạy cảm hoặc khó đảo ngược.
+- Authenticate the user and enforce authorization in the business service.
+- Do not take actor, tenant, sender address, or approval rights from the prompt if those values must be established by the server.
+- Validate input data, enforce length limits, and strip disallowed fields.
+- Use an idempotency key or duplicate-prevention mechanism on retries.
+- Write audit logs for executed actions.
+- Require user confirmation before sensitive or hard-to-reverse actions.
 
-Đặc biệt, không xem việc `Consumer.accept(...)` kết thúc bình thường là bằng chứng người nhận đã đọc thông báo hoặc hệ thống bên ngoài đã hoàn tất mọi bước. Chỉ trả trạng thái mà service có thể xác nhận, ví dụ `ACCEPTED`, `QUEUED` hoặc `SENT` theo đúng ý nghĩa của API tích hợp.
+In particular, do not treat `Consumer.accept(...)` completing normally as proof that the recipient read the notification or that an external system completed all steps. Only return statuses the service can verify, such as `ACCEPTED`, `QUEUED`, or `SENT` according to the exact semantics of the integrated API.
 
-## 10. Kiểm thử hai trường hợp
+## 10. Testing both cases
 
-Kiểm thử callback trực tiếp giúp tách biệt hành vi của hàm khỏi quyết định gọi tool của mô hình.
+Testing callbacks directly separates function behavior from the model's decision to invoke a tool.
 
-Với Supplier, xác minh không cần input và kết quả được trả đúng:
+With `Supplier`, verify no input is required and the expected result is returned:
 
 ```java
 @Test
@@ -351,7 +351,7 @@ void supplierToolReturnsCurrentStatus() {
 
     ToolCallback callback = FunctionToolCallback
             .builder("get_system_status", supplier)
-            .description("Lấy trạng thái hệ thống")
+            .description("Get system status")
             .build();
 
     String result = callback.call("{}");
@@ -361,7 +361,7 @@ void supplierToolReturnsCurrentStatus() {
 }
 ```
 
-Với Consumer, xác minh input được chuyển đúng và side effect chỉ chạy một lần:
+With `Consumer`, verify input is forwarded properly and the side effect runs only once:
 
 ```java
 @Test
@@ -371,15 +371,15 @@ void consumerToolExecutesWithRequest() {
 
     ToolCallback callback = FunctionToolCallback
             .builder("send_notification", consumer)
-            .description("Gửi thông báo nội bộ")
+            .description("Send internal notification")
             .inputType(NotificationRequest.class)
             .build();
 
     callback.call("""
             {
               "recipient": "ops-team",
-              "subject": "Bảo trì",
-              "message": "Bảo trì lúc 22:00"
+              "subject": "Maintenance",
+              "message": "Maintenance at 22:00"
             }
             """);
 
@@ -388,27 +388,27 @@ void consumerToolExecutesWithRequest() {
 }
 ```
 
-Các bài kiểm thử bổ sung nên bao gồm input thiếu, sai kiểu, service ném exception, quyền bị từ chối, retry trùng và nội dung kết quả sau khi converter chạy. Với Supplier, kiểm tra rằng tool không yêu cầu arguments giả. Với Consumer, kiểm tra callback chỉ báo thành công sau khi side effect hoàn tất theo hợp đồng service.
+Additional tests should cover missing input, wrong types, service exceptions, permission denial, duplicate retries, and result content after the converter runs. For `Supplier`, verify that the tool does not require dummy arguments. For `Consumer`, verify the callback only reports success after the side effect finishes per the service contract.
 
-## 11. Quy tắc chọn nhanh
+## 11. Quick selection rules
 
-| Nhu cầu | Chọn |
+| Requirement | Choose |
 | --- | --- |
-| Không cần mô hình gửi tham số, cần trả dữ liệu hiện tại | `Supplier<O>` |
-| Cần mô hình gửi dữ liệu, chỉ thực hiện side effect | `Consumer<I>` |
-| Cần input và cần trả dữ liệu để mô hình dùng tiếp | `Function<I, O>` |
-| Cần input cùng context server và trả dữ liệu | `BiFunction<I, ToolContext, O>` |
-| Không input, không output | `Supplier<Void>` bọc tác vụ hoặc cân nhắc trả receipt |
-| Không input nhưng cần context server | `BiFunction<Void, ToolContext, O>` |
+| No parameters needed from model, needs to return current data | `Supplier<O>` |
+| Model needs to send data, only performs a side effect | `Consumer<I>` |
+| Needs input and needs to return data for the model to use next | `Function<I, O>` |
+| Needs input plus server context and returns data | `BiFunction<I, ToolContext, O>` |
+| No input, no output | `Supplier<Void>` wrapping the task, or consider returning a receipt |
+| No input, but needs server context | `BiFunction<Void, ToolContext, O>` |
 
-Điểm mấu chốt: “không có đầu vào” mô tả dữ liệu đi vào hàm; “không trả dữ liệu” mô tả giá trị đi ra từ hàm. Chọn functional interface theo đúng hai chiều này, rồi quyết định nội dung tool response mà mô hình cần nhận sau khi callback chạy.
+The key takeaway: "no input" describes data entering the function; "no data returned" describes the value leaving the function. Choose the functional interface along both of these dimensions, then decide what tool response content the model needs to receive after the callback runs.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Tool Calling và FunctionToolCallback](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI Reference — Tool Calling and FunctionToolCallback](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI API — FunctionToolCallback](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/function/FunctionToolCallback.html)
 - [Spring AI API — FunctionToolCallback.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/function/FunctionToolCallback.Builder.html)
 - [Java API — Supplier](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Supplier.html)
 - [Java API — Consumer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/function/Consumer.html)
 
-Các ví dụ theo API Spring AI 2.1.x. Khi dùng phiên bản khác, hãy đối chiếu overload `FunctionToolCallback.builder(...)` và kiểm tra cách `ToolCallResultConverter` xử lý kết quả `Void` trong phiên bản đó.
+Examples follow the Spring AI 2.1.x API. When using another version, verify the `FunctionToolCallback.builder(...)` overloads and check how `ToolCallResultConverter` handles `Void` results in that version.

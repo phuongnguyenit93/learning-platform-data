@@ -1,48 +1,48 @@
-# Chia theo tenant hoặc vùng nghiệp vụ
+# Tenant or Business-Domain Partitioning
 
-**Chia theo tenant hoặc vùng nghiệp vụ (tenant/business-domain partitioning)** là chiến lược phân phối công việc Spring Batch theo **ranh giới có ý nghĩa trong mô hình dữ liệu**, chẳng hạn tenant, cửa hàng, khu vực bán hàng, pháp nhân, loại nghiệp vụ hoặc cặp `(tenant, region)`. Thay vì cắt một bảng thành các khoảng ID thuần túy, manager xác định từng tập dữ liệu thuộc quyền xử lý của một worker, đặt thông tin đó vào `ExecutionContext` rồi khởi chạy các **worker StepExecution** độc lập. Chiến lược này đặc biệt hữu ích khi các tenant hoặc vùng có chính sách, khóa dữ liệu và giới hạn tài nguyên khác nhau.
+**Tenant/business-domain partitioning** is a strategy that distributes Spring Batch work along **meaningful boundaries in the data model**, such as tenant, store, sales region, legal entity, business type, or `(tenant, region)` pair. Rather than slicing a table into pure ID intervals, the manager identifies each dataset belonging to a worker, places that routing info into `ExecutionContext`, and launches independent **worker `StepExecution`s**. This strategy is especially useful when tenants or regions have distinct policies, data keys, and resource quotas.
 
-Bài học nằm trong chương **Partitioner** của module **SPRING_BATCH_SCALING_OPERATIONS**. Module tập trung mở rộng Spring Batch cho workload dữ liệu lớn thông qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán, đồng thời đo nút thắt, bảo đảm thread safety, retry/restart, vận hành job và lựa chọn kiến trúc theo tài nguyên thực tế. Chủ đề này nhấn mạnh **tính độc lập dữ liệu theo miền nghiệp vụ, bảo vệ ranh giới tenant, cân bằng tải khi phân bố dữ liệu lệch và restart theo một kế hoạch phân vùng ổn định**.
+This lesson belongs to the **Partitioner** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module focuses on scaling Spring Batch for large-data workloads using multi-threaded steps, parallel steps, partitioning, and distributed models, while measuring bottlenecks, ensuring thread safety, handling retries/restarts, operating jobs, and choosing resource-aligned architectures. This topic emphasizes **domain-level data independence, protecting tenant boundaries, load balancing under skewed data distributions, and restarting against a stable partitioning plan**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt partition **theo tenant**, **theo vùng nghiệp vụ**, **theo tenant kết hợp vùng** và **chia theo khóa chính**.
-2. Xác định các **bất biến về quyền sở hữu dữ liệu**: mỗi record hợp lệ thuộc đúng một partition trong snapshot và không có worker nào được ghi sang tenant khác.
-3. Thiết kế **manifest phân vùng bất biến**, ánh xạ `partitionName` với `tenantId`, `regionCode`, `snapshotId` và `batchKey`.
-4. Cài đặt `Partitioner` bằng Spring Batch 5.x và worker `@StepScope` dùng `JdbcPagingItemReader`, processor stateless, writer idempotent.
-5. Giải thích vì sao chỉ truyền `tenantId` vào `ExecutionContext` **không đủ** để bảo đảm cách ly dữ liệu và an toàn bảo mật.
-6. Chọn cách chia tiếp tenant lớn, ngăn **noisy neighbor**, điều tiết connection/API quota và đo throughput theo từng nhóm.
-7. Kiểm thử cross-tenant leakage, bản ghi chuyển vùng, tenant rỗng, retry/restart và tình huống một worker thất bại trong khi worker khác đã commit.
+1. Distinguish partitioning **by tenant**, **by business region**, **by tenant-and-region pair**, and **by primary key**.
+2. Define **data-ownership invariants**: every eligible record belongs to exactly one partition in the snapshot, and no worker ever writes into another tenant.
+3. Design an **immutable partition manifest** mapping `partitionName` to `tenantId`, `regionCode`, `snapshotId`, and `batchKey`.
+4. Implement a `Partitioner` in Spring Batch 5.x alongside a `@StepScope` worker using `JdbcPagingItemReader`, a stateless processor, and an idempotent writer.
+5. Explain why passing `tenantId` in `ExecutionContext` alone is **not enough** to guarantee data isolation and security.
+6. Sub-partition large tenants, prevent **noisy neighbor** effects, throttle connection/API quotas, and measure per-group throughput.
+7. Test cross-tenant leakage, records moving between regions, empty tenants, retries/restarts, and scenarios where one worker fails after others committed.
 
-**Tình huống xuyên suốt:** nền tảng thương mại phục vụ 80 tenant. Mỗi tenant có đơn hàng theo `north`, `central`, `south`; một số tenant có vài trăm đơn mỗi ngày, trong khi hai tenant lớn xử lý hàng triệu đơn. Job cuối ngày cần chuẩn hóa tổng tiền của tất cả tenant đã được chốt dữ liệu, nhưng không được để kết quả, log hoặc side effect của tenant A lọt sang tenant B.
+**Running scenario:** a commerce platform serves 80 tenants. Each tenant has orders across `north`, `central`, and `south`; some tenants have only a few hundred orders per day, while two large tenants process millions of orders. An end-of-day job must normalize totals for all finalized tenants without letting tenant A's outputs, logs, or side effects leak into tenant B.
 
-## 2. Ranh giới kỹ thuật và ranh giới nghiệp vụ
+## 2. Technical Boundaries vs. Business Boundaries
 
-Một **partition** trong Spring Batch là **đơn vị điều phối**: một entry trong `Map<String, ExecutionContext>` sinh ra một worker StepExecution. Nó không tự tạo isolation về database hay bảo mật. **Tenant** là ranh giới sở hữu dữ liệu và quyền truy cập; **region** là một thuộc tính nghiệp vụ có thể đại diện chi nhánh, thị trường, khu vực giao hàng hoặc đơn vị kế toán.
+A **partition** in Spring Batch is an **orchestration unit**: one entry in `Map<String, ExecutionContext>` spawns one worker `StepExecution`. It does not automatically enforce database isolation or security. **Tenant** is a data-ownership and access-control boundary; **region** is a business attribute representing a branch, market, delivery zone, or accounting unit.
 
-| Chiến lược | Khóa phân vùng | Thường phù hợp khi | Rủi ro cần xử lý |
+| Strategy | Partition Key | Usually Fits When | Risk to Manage |
 | --- | --- | --- | --- |
-| Theo tenant | `tenant_id` | Tenant độc lập, SLA/quota khác nhau | Tenant lớn hơn hẳn các tenant khác |
-| Theo vùng | `region_code` | Dữ liệu tổ chức theo khu vực, nghiệp vụ độc lập theo vùng | Một region chứa nhiều tenant; thiếu điều kiện tenant có thể lộ dữ liệu |
-| Theo cặp tenant–vùng | `(tenant_id, region_code)` | Cần cả isolation theo tenant lẫn chia nhỏ workload | Vùng thay đổi khi job đang chạy; bản ghi có thể bị xử lý hai nơi |
-| Theo business key | `(tenant_id, account_id)` hoặc nhóm khóa | Cần giữ thứ tự hoặc transaction theo tài khoản | Số nhóm quá lớn, tải giữa account không đều |
-| Tenant–vùng–bucket | `(tenant_id, region_code, bucket_id)` | Một tenant–vùng quá lớn cần nhiều worker | Thuật toán bucket phải ổn định khi restart |
+| By tenant | `tenant_id` | Tenants are independent with distinct SLAs/quotas | One tenant vastly larger than the others |
+| By region | `region_code` | Data is organized regionally and independent per region | One region spans multiple tenants; missing tenant predicate leaks data |
+| By tenant–region pair | `(tenant_id, region_code)` | Need both tenant isolation and smaller workload slices | Region changes while job runs; a record could be processed in two places |
+| By business key | `(tenant_id, account_id)` or key group | Need ordering or transactions scoped by account | Too many groups, or uneven load across accounts |
+| Tenant–region–bucket | `(tenant_id, region_code, bucket_id)` | One tenant–region is too huge and needs multiple workers | Bucketing algorithm must stay stable across restarts |
 
-**Ví dụ:** hai tenant đều có vùng `north`. Nếu reader lọc duy nhất `WHERE region_code = 'north'`, worker của tenant A có thể đọc cả record của B. Vì vậy, khi miền dữ liệu được sở hữu theo tenant, predicate phải gắn với **tenantId và regionCode**, không chỉ tên vùng.
+**Example:** two tenants both have a `north` region. If a reader filters only by `WHERE region_code = 'north'`, tenant A's worker can read B's records too. Therefore, whenever data is owned by tenant, predicates must bind **both `tenantId` and `regionCode`**, not just region name.
 
-### Một partition không phải một transaction
+### One Partition Is Not One Transaction
 
-Worker vẫn là một StepExecution có thể đọc hàng triệu record theo chunk, ví dụ 200 item/transaction. Một partition có nhiều lần commit; worker lỗi giữa chừng không thể tự động rollback những chunk đã commit trước đó. Chính sách restart và writer idempotent vì thế vẫn bắt buộc.
+A worker is still a `StepExecution` that can read millions of records in chunks, say 200 items/transaction. One partition commits many times; a worker failing mid-way cannot automatically roll back previously committed chunks. Restart policies and idempotent writers remain mandatory.
 
-## 3. Đặt mô hình trong kiến trúc Spring Batch
+## 3. Fitting the Model into Spring Batch Architecture
 
-`Partitioner.partition(gridSize)` đọc một **kế hoạch phân vùng đã chốt** và trả về map. `PartitionHandler` hoặc cấu hình partitioned manager step điều phối các worker:
+`Partitioner.partition(gridSize)` reads a **finalized partitioning plan** and returns a map. `PartitionHandler` or the partitioned manager step configuration dispatches workers:
 
 ~~~mermaid
 flowchart TD
-    S["Snapshot dữ liệu + Manifest bất biến"] --> M["Manager Step"]
+    S["Data snapshot + Immutable manifest"] --> M["Manager Step"]
     M --> P["TenantRegionPartitioner"]
     P --> A["partition001: tenant A / north"]
     P --> B["partition002: tenant A / south"]
@@ -52,64 +52,64 @@ flowchart TD
     B --> W2["Worker StepExecution 002"]
     C --> W3["Worker StepExecution 003"]
     D --> W4["Worker StepExecution 004"]
-    W1 --> DB[("Output có tenant_id")]
+    W1 --> DB[("Output with tenant_id")]
     W2 --> DB
     W3 --> DB
     W4 --> DB
 ~~~
 
-Sơ đồ là một **kế hoạch ví dụ**, không giả định mọi tenant có đủ ba vùng hay một vùng chỉ có một tenant. Các partition có thể chạy đồng thời ở nhiều thread trong cùng JVM (**local partitioning**) hoặc qua middleware đến các worker khác (**remote partitioning**).
+The diagram is an **example plan**; it does not assume every tenant has all three regions or that each region has only one tenant. Partitions can run concurrently on threads in the same JVM (**local partitioning**) or across middleware to separate workers (**remote partitioning**).
 
-**Các khái niệm cần tách bạch:**
+**Concepts to keep distinct:**
 
-- `gridSize` là số partition được đề nghị hoặc thông số điều phối tùy `Partitioner`; không mặc định bằng số tenant hay số worker.
-- **Số entry trong manifest** quyết định số partition mà implementation ở bài này tạo. Có thể nhiều hơn hoặc ít hơn `gridSize`.
-- **Thread pool/worker concurrency** quyết định số partition thực thi đồng thời, giới hạn bởi CPU/DB/API và các tác vụ cạnh tranh khác.
-- **Chunk size** là số item mỗi transaction của worker, không phải số tenant hoặc số region mỗi partition.
-- **JobRepository** lưu `JobExecution`, `StepExecution`, `ExecutionContext`; metadata của partition giúp kiểm tra và restart, nhưng không thay thế ràng buộc quyền truy cập trong DB.
+- `gridSize` is a suggested partition count or orchestration hint passed to `Partitioner`; it does not automatically equal the number of tenants or workers.
+- **Manifest entry count** dictates how many partitions this lesson's implementation creates. It may be more or fewer than `gridSize`.
+- **Thread pool / worker concurrency** dictates how many partitions run simultaneously, constrained by CPU/DB/API limits and competing workloads.
+- **Chunk size** is the number of items per worker transaction, not the number of tenants or regions per partition.
+- **`JobRepository`** persists `JobExecution`, `StepExecution`, and `ExecutionContext`; partition metadata supports inspection and restarts, but does not replace database access-control constraints.
 
-## 4. Định nghĩa bất biến: không trùng, không thiếu, không lẫn tenant
+## 4. Defining Invariants: No Duplicates, No Gaps, No Cross-Tenant Leakage
 
-Trước khi viết code, hãy xác định tập dữ liệu logic cần xử lý:
+Before writing code, formally define the logical dataset to process:
 
 ~~~text
-S = {record thuộc snapshot X, được phép xử lý trong batch B}
+S = {records belonging to snapshot X, eligible for processing in batch B}
 
 owner(record) = (tenantId, regionCode)
 
-partition(record) = đúng một entry trong manifest B
+partition(record) = exact single entry in manifest B
 ~~~
 
-Một thiết kế đúng cần các **bất biến**:
+A sound design requires these **invariants**:
 
-1. **Coverage:** mọi record hợp lệ trong snapshot được giao cho **đúng một partition**.
-2. **Non-overlap:** hai partition không cùng sở hữu một record của snapshot.
-3. **Tenant isolation:** worker của tenant A không đọc hoặc ghi record của tenant B, kể cả khi cùng `regionCode` hoặc `orderId`.
-4. **Identity stability:** tên partition, tenant, region, snapshot và quy tắc chia giữ nguyên trên các lần restart cùng JobInstance.
-5. **Replay safety:** retry/restart không tạo thêm tác động nghiệp vụ ngoài ý muốn; writer sử dụng khóa idempotency đúng phạm vi tenant.
-6. **Tenant fairness:** một tenant lớn không mặc nhiên lấy hết connection pool, API quota hoặc thời gian phục vụ các tenant nhỏ nếu SLA yêu cầu sự công bằng.
+1. **Coverage:** every eligible record in the snapshot is assigned to **exactly one partition**.
+2. **Non-overlap:** no two partitions ever own the same record in the snapshot.
+3. **Tenant isolation:** tenant A's worker never reads or writes tenant B's records, even when `regionCode` or `orderId` collides.
+4. **Identity stability:** partition names, tenants, regions, snapshot, and splitting rules stay identical across restarts of the same `JobInstance`.
+5. **Replay safety:** retries/restarts produce no extra unintended business effects; the writer uses a tenant-scoped idempotency key.
+6. **Tenant fairness:** one large tenant must not monopolize the connection pool, API quota, or service time of small tenants when SLAs demand fairness.
 
-**Tập khóa đầu vào và đầu ra phải được đối soát theo cặp `(tenantId, businessId)`**, không theo `businessId` đơn lẻ nếu mã đơn hàng có thể lặp giữa các tenant.
+**Input and output key sets must be reconciled by `(tenantId, businessId)` pairs**, not by `businessId` alone if order codes can repeat across tenants.
 
-### Region không phải lúc nào cũng là một phép chia
+### Region Is Not Always a Disjoint Partition Key
 
-Một đơn có thể vừa thuộc vùng bán hàng `north`, vừa thuộc vùng giao vận `south`. Nếu tạo partition theo cả hai loại vùng trên cùng job mà không định nghĩa **một quy tắc owner duy nhất**, đơn ấy có thể được xử lý hai lần. Hãy chọn **một dimension phân vùng chính** cho mỗi snapshot hoặc tạo **mapping record → partition** bền vững với constraint duy nhất.
+An order might belong to sales region `north` as well as shipping region `south`. If you create partitions across both region types in the same job without defining **a single unique owner rule**, that order can be processed twice. Pick **one primary partitioning dimension** per snapshot or persist a **record → partition mapping** protected by a unique constraint.
 
-Nếu nghiệp vụ muốn một record đóng góp vào nhiều vùng báo cáo, đó là **fan-out có chủ đích**, không phải non-overlap partitioning: cần xác định khóa kết quả có thêm `reportDimension` và kiểm soát double counting.
+If business requirements intentionally want one record to contribute to multiple regional reports, that is an **intentional fan-out**, not non-overlapping partitioning: you must include `reportDimension` in the output key and guard against unintended double counting.
 
-## 5. Manifest và snapshot: nền tảng để restart
+## 5. Manifest and Snapshot: The Foundation for Restarts
 
-Không nên để Partitioner truy vấn bảng tenant/vùng **đang thay đổi** mỗi khi chạy lại, rồi gán `partition0`, `partition1` theo thứ tự mới. Một tenant/vùng mới thêm vào có thể dịch chỉ số partition và làm Spring Batch hiểu sai StepExecution đã hoàn tất.
+Never have `Partitioner` query a **mutating** tenant/region table on every re-run and assign `partition0`, `partition1` in a fresh order. A newly added tenant/region can shift partition indices and cause Spring Batch to misinterpret completed `StepExecution`s.
 
-Thay vào đó, hãy **chốt một kế hoạch công việc** trước manager step:
+Instead, **finalize a work plan** before the manager step starts:
 
-1. Xác định `batchKey` và `snapshotId` cố định.
-2. Chụp hoặc stage các record nguồn cùng `tenantId`, `regionCode` đã được tính theo **quy tắc phiên bản cố định**.
-3. Liệt kê các cặp `(tenantId, regionCode)` có công việc, hoặc những vùng no-op được phép theo chính sách.
-4. Gán `partitionKey` ổn định như `p00001`, `p00002`, lưu vào bảng manifest. Tránh đặt tên bằng chuỗi tenant chưa được chuẩn hóa vì có thể trùng, chứa ký tự không an toàn hoặc tiết lộ danh tính khách hàng trong log.
-5. Công bố manifest/snapshot **bất biến**. Trong lần restart, dùng lại đúng bảng staging và manifest đó, không tính lại phân vùng từ live source.
+1. Determine fixed `batchKey` and `snapshotId`.
+2. Snapshot or stage source records together with `tenantId` and `regionCode` computed under a **fixed rule version**.
+3. List `(tenantId, regionCode)` pairs that have work, or permitted no-op regions per policy.
+4. Assign stable `partitionKey`s such as `p00001`, `p00002`, and store them in a manifest table. Avoid naming partitions with unnormalized tenant strings that could collide, contain unsafe characters, or expose customer identities in logs.
+5. Publish the **immutable** manifest/snapshot. On restart, reuse that exact staging table and manifest without recomputing partitions from the live source.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE staged_order (
@@ -145,22 +145,22 @@ CREATE TABLE normalized_order (
 );
 ~~~
 
-Trong mô hình này, một order thuộc **một tenant và một region** trong snapshot; `PRIMARY KEY(snapshot_id, tenant_id, order_id)` đảm bảo không có cùng order ở hai region trong cùng snapshot. Nếu dữ liệu thực sự cho phép một order thuộc nhiều region, phải thay đổi mô hình dữ liệu và ý nghĩa công việc trước khi áp dụng nguyên xi ràng buộc này.
+In this model, one order belongs to **one tenant and one region** per snapshot; `PRIMARY KEY(snapshot_id, tenant_id, order_id)` ensures the same order cannot appear in two regions within the same snapshot. If real data allows one order across multiple regions, change the data model and work semantics before applying this constraint verbatim.
 
-Ví dụ manifest:
+Example manifest:
 
-| partition_key | snapshot_id | tenant_id | region_code | estimated_rows |
+| `partition_key` | `snapshot_id` | `tenant_id` | `region_code` | `estimated_rows` |
 | --- | --- | --- | --- | ---: |
-| `p00001` | `snap-20261126` | `tenant-a` | `north` | 1.200.000 |
-| `p00002` | `snap-20261126` | `tenant-a` | `south` | 340.000 |
+| `p00001` | `snap-20261126` | `tenant-a` | `north` | 1,200,000 |
+| `p00002` | `snap-20261126` | `tenant-a` | `south` | 340,000 |
 | `p00003` | `snap-20261126` | `tenant-b` | `north` | 250 |
-| `p00004` | `snap-20261126` | `tenant-c` | `central` | 18.000 |
+| `p00004` | `snap-20261126` | `tenant-c` | `central` | 18,000 |
 
-**estimated_rows** chỉ là thông tin lập lịch/đo tải, không phải số item mà framework tự động đọc hoặc điều kiện để hoàn thành. Cần kiểm tra catalog và staging nhất quán **trước khi** manager bắt đầu. Nếu một tenant/vùng đã chốt có số row bằng 0, có thể không sinh partition hoặc sinh no-op có chủ đích; đừng coi rỗng là lỗi dữ liệu nếu nghiệp vụ cho phép.
+**`estimated_rows`** is strictly scheduling/load-estimation metadata, not the count the framework reads automatically or a completion condition. Verify consistency between the manifest catalog and staging **before** the manager begins. If a finalized tenant/region has 0 rows, you may omit its partition or spawn an intentional no-op; do not treat empty slices as data errors if business rules allow them.
 
-## 6. Cài đặt TenantRegionPartitioner
+## 6. Implementing TenantRegionPartitioner
 
-Trong Spring Batch 5.x, interface `org.springframework.batch.core.partition.support.Partitioner` có phương thức `partition(int gridSize)`, trả `Map<String, ExecutionContext>`. Ta đọc **manifest bất biến**, không tự tìm tenant từ bảng live.
+In Spring Batch 5.x, `org.springframework.batch.core.partition.support.Partitioner` defines `partition(int gridSize)` returning `Map<String, ExecutionContext>`. We read the **immutable manifest**, never discovering tenants from live tables.
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -227,19 +227,19 @@ public final class TenantRegionPartitioner implements Partitioner {
 }
 ~~~
 
-**Đặc điểm cần hiểu:**
+**Characteristics to understand:**
 
-- `gridSize` được kiểm tra nhưng **không quy định số entry** trong bản triển khai này. Một entry manifest tạo một partition, dù executor có ít thread hơn.
-- `partitionKey` phải được tạo bền vững trong bước chuẩn bị. `ORDER BY partition_key` cho map ổn định, nhưng **không có cam kết thứ tự thực thi hoặc hoàn tất worker**.
-- `ExecutionContext` chỉ chứa metadata nhỏ, serializable. Không nhét cả tập order hoặc credentials nhạy cảm vào đó.
-- Mọi trường `snapshotId`, `tenantId`, `regionCode` cần khác null và phải qua bước kiểm tra manifest; không được để chuỗi trống ngầm có nghĩa “mọi tenant”.
-- Nếu manifest thay đổi sau khi job chạy, một lần `partition()` khác có thể trả vùng khác; đây là **vi phạm hợp đồng snapshot** chứ không phải cơ chế Spring Batch tự sửa.
+- `gridSize` is validated but **does not dictate the entry count** in this implementation. One manifest entry produces one partition, even if the executor has fewer threads.
+- `partitionKey` must be generated durably during preparation. `ORDER BY partition_key` gives a deterministic map order, though there is **no guarantee on worker execution or completion order**.
+- `ExecutionContext` holds only small, serializable metadata. Never put entire order lists or sensitive credentials inside it.
+- `snapshotId`, `tenantId`, and `regionCode` must all be non-null and validated when building the manifest; never let an empty string implicitly mean "all tenants".
+- If the manifest changes after the job has started, a later `partition()` call can return different slices; that is a **snapshot-contract violation**, not something Spring Batch repairs automatically.
 
-Ở production, có thể thêm `manifestVersion` và checksum hoặc lưu trực tiếp ánh xạ partition bất biến trong metadata bền vững; xây dựng/kiểm tra manifest là bước riêng, không làm lại tùy ý bên trong Partitioner.
+In production, you can add `manifestVersion` and a checksum, or store the immutable partition map directly in durable metadata; building and validating the manifest is a separate step, never ad-hoc inside `Partitioner`.
 
-## 7. Reader: lọc đủ tenant, region và snapshot
+## 7. Reader: Filtering by Tenant, Region, and Snapshot
 
-Worker nhận `tenantId`, `regionCode` và `snapshotId` từ `stepExecutionContext`. Ví dụ reader dùng `JdbcPagingItemReader`, sắp xếp bằng `order_id` vốn là khóa duy nhất **trong cặp snapshot–tenant–region** theo schema đã chốt.
+The worker receives `tenantId`, `regionCode`, and `snapshotId` from `stepExecutionContext`. Example reader using `JdbcPagingItemReader`, sorted by `order_id` which is unique **within `(snapshot, tenant, region)`** per the finalized schema.
 
 ~~~java
 record StagedOrder(
@@ -290,15 +290,15 @@ JdbcPagingItemReader<StagedOrder> tenantRegionReader(
 }
 ~~~
 
-**Ba điều quan trọng nhất về cách ly dữ liệu:**
+**Three critical data-isolation points:**
 
-1. Worker truy vấn theo **cả ba khóa** `snapshot_id`, `tenant_id`, `region_code`; không chỉ theo `region_code`.
-2. `@StepScope` tạo **reader riêng theo StepExecution**, nên trạng thái paging/checkpoint của tenant A không bị chia sẻ với worker của B. Scope không tự bảo vệ các singleton service khác.
-3. `sortKeys` phải tạo **thứ tự duy nhất và ổn định** trong tập đọc; nếu cùng `order_id` được phép lặp trong một vùng, cần sort key kết hợp hoặc khóa record khác.
+1. The worker filters on **all three keys** `snapshot_id`, `tenant_id`, and `region_code`; never `region_code` alone.
+2. `@StepScope` instantiates a **separate reader per `StepExecution`**, so tenant A's paging/checkpoint state is never shared with B's worker. Scope alone does not protect shared singleton services.
+3. `sortKeys` must produce a **unique, deterministic order** over the read set; if duplicate `order_id`s are allowed inside a slice, use a composite sort key or another unique record key.
 
-`saveState(true)` chỉ hữu ích khi nguồn staging không bị thay đổi giữa các lần restart. Nếu order chuyển vùng khi job đang chạy nhưng worker đọc dữ liệu live thay vì snapshot, một record có thể bị hai worker xử lý hoặc không worker nào nhận.
+`saveState(true)` is only useful when the staging source is untouched across restarts. If an order changes regions mid-run while workers read live data instead of a snapshot, a record could be processed by two workers or missed by all.
 
-### Kiểm tra trực tiếp điều kiện SQL
+### Checking the SQL Predicate Directly
 
 ~~~sql
 SELECT order_id, gross_total
@@ -309,11 +309,11 @@ WHERE snapshot_id = :snapshot_id
 ORDER BY order_id;
 ~~~
 
-Với index `(snapshot_id, tenant_id, region_code, order_id)`, DB có thể thực hiện truy vấn vùng tương đối hiệu quả. Hãy kiểm tra execution plan trên DB thật; không khẳng định một index luôn là tối ưu cho mọi độ phân bố tenant và kiểu workload.
+With index `(snapshot_id, tenant_id, region_code, order_id)`, the DB can execute slice scans relatively efficiently. Check actual execution plans on your real database; never claim a single index is optimal for every tenant distribution and workload shape.
 
-## 8. Processor và writer: giữ tenant identity đến đầu ra
+## 8. Processor and Writer: Preserving Tenant Identity Through Output
 
-Processor nên **stateless** và giữ tenant/region trong output. Đây cũng là cách đơn giản để phát hiện phép biến đổi làm mất thông tin sở hữu:
+The processor should be **stateless** and carry tenant/region through to the output. This also provides a simple way to catch transformations that accidentally strip ownership info:
 
 ~~~java
 @Bean
@@ -333,7 +333,7 @@ ItemProcessor<StagedOrder, NormalizedOrder> normalizeOrder() {
 }
 ~~~
 
-Writer theo `@StepScope` nhận định danh tenant/region của **partition hiện tại**, kiểm tra output không mang tenant/region khác, rồi ghi theo khóa kết quả `(batch_key, tenant_id, order_id)`:
+A `@StepScope` writer receives the **current partition's** tenant/region identity, verifies that no item carries another tenant/region, and writes using output key `(batch_key, tenant_id, order_id)`:
 
 ~~~java
 @Bean
@@ -373,15 +373,15 @@ JdbcBatchItemWriter<NormalizedOrder> normalizedOrderWriter(
 }
 ~~~
 
-**Tại sao khóa chứa `tenant_id`?** Hai tenant có thể cùng một `order_id`. Nếu output chỉ dùng `order_id` làm primary key, writer của tenant B có thể ghi đè dữ liệu tenant A dù reader đã lọc đúng.
+**Why does the key include `tenant_id`?** Two tenants can share the same `order_id`. If the output uses `order_id` alone as primary key, tenant B's writer can overwrite tenant A's row even when readers filtered properly.
 
-UPSERT khiến phát lại một item không tạo thêm dòng, nhưng **không tự bảo đảm kết quả bằng nhau** nếu giá trị, region hoặc phiên bản quy tắc thay đổi. Khi cùng khóa `(batchKey, tenantId, orderId)` phát sinh ở region khác, `DO UPDATE` có thể che giấu lỗi di chuyển vùng; trong môi trường yêu cầu nghiêm ngặt, dùng version/snapshot check và **fail on mismatch** thay vì tự ghi đè.
+UPSERT prevents replayed items from creating extra rows, yet **does not automatically ensure identical values** if amounts, regions, or rule versions changed. When the same `(batchKey, tenantId, orderId)` arrives under a different region, `DO UPDATE` can mask a region-migration bug; in strict environments, check versions/snapshots and **fail on mismatch** rather than silently overwriting.
 
-Nếu nghiệp vụ cần tích lũy tiền hoặc trừ tồn kho, một lệnh `UPDATE total = total + delta` **không idempotent** khi chunk bị replay. Dùng operation ID duy nhất, kiểm tra dedup trong cùng transaction hoặc thiết kế phép ghi kết quả mang tính quyết định từ snapshot.
+If business logic accumulates balances or deducts inventory, `UPDATE total = total + delta` is **not idempotent** on chunk replay. Use a unique operation ID, transactional deduplication checks, or deterministic result writes computed from the snapshot.
 
-## 9. Ghép manager và worker Step trong local partitioning
+## 9. Wiring Manager and Worker Steps in Local Partitioning
 
-Ví dụ Spring Batch 5.x, Java 17+, với JobRepository, JdbcTemplate, DataSource và PlatformTransactionManager đã cấu hình hợp lệ:
+Spring Batch 5.x, Java 17+ example, assuming valid `JobRepository`, `JdbcTemplate`, `DataSource`, and `PlatformTransactionManager` configuration:
 
 ~~~java
 @Bean
@@ -446,52 +446,52 @@ Job tenantRegionJob(
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Manager dùng manifest hiện tại của `batchKey` và tạo một partition cho mỗi entry.
-- Mỗi worker StepExecution nhận chính xác một bộ `(snapshotId, tenantId, regionCode)` qua `ExecutionContext`.
-- Reader và writer `@StepScope` gắn với worker StepExecution, tránh chia sẻ state paging hoặc context giữa các partition.
-- `gridSize=4` không buộc Partitioner chỉ trả bốn entry; executor có bốn thread, số partition có thể lớn hơn nhiều.
-- `chunk(200)` xác định kích thước xử lý theo transaction của **mỗi** worker; không phải một transaction cho toàn tenant.
+- The manager reads the current manifest for `batchKey` and spawns one partition per entry.
+- Each worker `StepExecution` receives exactly one `(snapshotId, tenantId, regionCode)` tuple via `ExecutionContext`.
+- `@StepScope` reader and writer bind to the worker `StepExecution`, preventing shared paging state or context across partitions.
+- `gridSize=4` does not restrict `Partitioner` to returning four entries; the executor has four threads, while partition count can be much higher.
+- `chunk(200)` sets the transactional batch size for **each** worker; it is not one transaction per tenant.
 
-Đây là cấu hình **local partitioning**. Để dùng remote partitioning, cần thay cách điều phối bằng cơ chế Spring Batch Integration/PartitionHandler phù hợp, bảo đảm mọi worker truy cập snapshot và JobRepository nhất quán, và xử lý các lỗi gửi/nhận thông điệp. Không chỉ đổi `TaskExecutor` thành một connection tới broker là hoàn thành chuyển đổi.
+This is a **local partitioning** setup. To switch to remote partitioning, replace the orchestration mechanism with an appropriate Spring Batch Integration/`PartitionHandler`, ensure every worker accesses the snapshot and `JobRepository` consistently, and handle messaging delivery/ack failures. Swapping `TaskExecutor` for a broker connection alone is not a complete migration.
 
-## 10. Cách ly tenant: không chỉ là thêm WHERE tenant_id
+## 10. Tenant Isolation: More Than Just Adding WHERE tenant_id
 
-Vì một worker có thể mang dữ liệu khách hàng, **tenant isolation là yêu cầu bảo mật và correctness**, không chỉ là tối ưu query. Có nhiều lớp phòng vệ:
+Because a worker handles customer data, **tenant isolation is both a security and correctness requirement**, not just a query optimization. Apply defense in depth:
 
-| Lớp | Cơ chế | Điều cần kiểm tra |
+| Layer | Mechanism | What to Verify |
 | --- | --- | --- |
-| Manifest | Worker chỉ nhận tenant/region được job phê duyệt | Tenant thuộc batch được phép xử lý, không có partition ngoài phạm vi |
-| SQL reader | Predicate gồm `snapshot_id`, `tenant_id`, `region_code` | Không trả row ngoài owner partition |
-| Processor | Không đổi `tenantId` ngoài quy tắc nghiệp vụ rõ | Không lộ dữ liệu qua cache, log hoặc service dùng chung |
-| Writer | Kiểm tra owner của item, key kết quả gồm tenant | Không ghi chéo tenant; constraint phù hợp |
-| DB policy | Row-level security hoặc database/schema riêng theo tenant khi yêu cầu | Worker có quyền tối thiểu và policy hoạt động đúng |
-| Quan sát | Log/correlation ID đủ truy vết, hạn chế thông tin nhạy cảm | Không để PII hoặc secret tenant trong log/metrics |
+| Manifest | Workers receive only job-approved tenant/region pairs | Tenant belongs to the batch; no out-of-scope partitions |
+| SQL reader | Predicates include `snapshot_id`, `tenant_id`, `region_code` | Never returns rows outside the owner partition |
+| Processor | Never alters `tenantId` outside explicit business rules | No data leakage through caches, logs, or shared services |
+| Writer | Validates item owner; output key includes tenant | No cross-tenant writes; matching constraints |
+| DB policy | Row-level security or per-tenant DB/schema when required | Workers run with least privilege and policies hold |
+| Observability | Traceable logs/correlation IDs with sensitive fields redacted | No PII or tenant secrets in logs/metrics |
 
-**Ví dụ lỗi ngầm:** một service singleton có field `currentTenantId`, worker A đặt `tenant-a` rồi worker B đặt `tenant-b`. Khi A tiếp tục gọi service, nó có thể dùng tenant B. Cách khắc phục là **truyền tenant identity rõ ràng qua tham số**, hoặc dùng đối tượng context bất biến theo lời gọi. Không dùng field mutable toàn cục làm nguồn sự thật.
+**Subtle bug example:** a singleton service has a `currentTenantId` field; worker A sets `tenant-a`, then worker B overwrites it with `tenant-b`. When A calls the service again, it operates under tenant B. Fix this by **passing tenant identity explicitly as a parameter**, or using an immutable per-call context object. Never use global mutable fields as a source of truth.
 
-### ThreadLocal và SecurityContext
+### ThreadLocal and SecurityContext
 
-`ThreadLocal` có thể được tái sử dụng giữa các chunk/worker vì thread pool tái sử dụng thread. Nếu kiến trúc dùng tenant context trên thread, phải **thiết lập và dọn trong `try/finally`**, kiểm tra context propagation khi có async và không dùng nó thay cho câu SQL giới hạn quyền truy cập. Một lựa chọn đáng tin hơn là để tenant ID nằm trong `ExecutionContext`, input và tham số repository rõ ràng, kết hợp quyền DB tối thiểu.
+A `ThreadLocal` can linger across chunks/workers because thread pools reuse threads. If your architecture stores tenant context on threads, **set and clear it inside `try/finally`**, verify context propagation across async boundaries, and never rely on it instead of SQL access-control predicates. A more reliable pattern keeps tenant ID in `ExecutionContext`, inputs, and explicit repository parameters, paired with least-privilege DB roles.
 
-### Row-level security và connection pool
+### Row-Level Security and Connection Pools
 
-Với DB hỗ trợ row-level security, có thể thêm lớp bảo vệ độc lập. Tuy nhiên, chính sách dựa trên session variable phải xét **connection được tái sử dụng qua pool**; không để một connection mang tenant context cũ sang transaction của tenant khác. Nếu dùng PostgreSQL, thiết kế session/transaction-local context theo thời điểm transaction và connection thực, rồi có test cross-tenant. Không dùng câu `SET tenant_id` giả định mọi connection luôn gắn với một thread cố định.
+On databases supporting row-level security, you can add an independent defense layer. However, policies relying on session variables must account for **pooled connection reuse**; never let a connection carry an old tenant context into another tenant's transaction. On PostgreSQL, scope session/transaction-local settings strictly to the active transaction and connection, and add cross-tenant integration tests. Never assume `SET tenant_id` stays bound to a single thread.
 
-Nếu tenant sử dụng **database riêng**, `tenantId` trong `ExecutionContext` chưa đủ để mở được datasource; cần routing datasource được kiểm soát, cấp credential đúng tenant, cơ chế transaction phù hợp và giới hạn kết nối theo tenant. Không lưu plaintext credential vào JobParameters/ExecutionContext vì có thể được ghi trong JobRepository.
+If each tenant has a **dedicated database**, `tenantId` in `ExecutionContext` alone is not enough to open the datasource; you need controlled datasource routing, per-tenant credentials, matching transaction handling, and per-tenant connection limits. Never store plaintext credentials in `JobParameters`/`ExecutionContext` since they may be persisted in `JobRepository`.
 
-## 11. Tenant lớn, region lệch và chiến lược chia tiếp
+## 11. Large Tenants, Skewed Regions, and Sub-Splitting Strategies
 
-Với bảng ví dụ, `tenant-a/north` có 1,2 triệu row còn `tenant-b/north` chỉ có 250 row. Nếu một partition tương ứng mỗi cặp tenant–region, worker xử lý `tenant-a/north` có thể chạy lâu sau khi những worker khác đã xong, làm **mất lợi ích mở rộng**.
+In the example table, `tenant-a/north` has 1.2 million rows while `tenant-b/north` has only 250 rows. If each `(tenant, region)` pair gets one partition, the worker handling `tenant-a/north` will keep running long after all other workers finish, **erasing scaling gains**.
 
-### Cách 1 — Tạo nhiều partition nhỏ hơn số worker
+### Option 1 — Create More Small Partitions Than Workers
 
-Nếu có 50 cặp tenant–region và pool 4 thread, mỗi worker có thể lấy một vùng mới sau khi xong vùng trước. Điều này giúp giảm thời gian rảnh ở các worker nhưng vẫn không chia nhỏ **cặp lớn nhất**.
+If there are 50 `(tenant, region)` pairs and a 4-thread pool, each worker picks up a new slice as soon as it finishes the previous one. This reduces worker idle time, though it still cannot split the **single largest pair**.
 
-### Cách 2 — Chia tenant lớn theo bucket hoặc khóa chính
+### Option 2 — Sub-Split Large Tenants by Bucket or Primary Key
 
-Với một tenant–region quá nặng, có thể thêm `bucketId` vào owner:
+For an oversized `(tenant, region)`, add `bucketId` to the owner tuple:
 
 ~~~text
 owner = (tenantId, regionCode, bucketId)
@@ -502,111 +502,111 @@ tenant-a / north / bucket-2
 tenant-a / north / bucket-3
 ~~~
 
-Quy tắc `bucketId` phải **deterministic và bất biến trong snapshot**, chẳng hạn `floorMod(hash(orderId), bucketCount)`, và `bucketCount` phải được chốt cho JobInstance. Tuy nhiên, lọc SQL bằng hàm hash/modulo trên cột thường có thể khiến DB không tận dụng range index tốt; một cách hiệu quả hơn ở workload lớn là **ghi bucket_id vào bảng staging** rồi index `(snapshot_id, tenant_id, region_code, bucket_id, order_id)`.
+The `bucketId` rule must be **deterministic and immutable within the snapshot**, such as `floorMod(hash(orderId), bucketCount)`, with `bucketCount` fixed per `JobInstance`. However, filtering SQL by a hash/modulo expression on a column can prevent the DB from using range indexes effectively; for heavy workloads, a better approach is **materializing `bucket_id` into the staging table** and indexing `(snapshot_id, tenant_id, region_code, bucket_id, order_id)`.
 
-Khi chuyển sang hybrid partitioning, đổi schema manifest từ `UNIQUE(batch_key, tenant_id, region_code)` thành `UNIQUE(batch_key, tenant_id, region_code, bucket_id)` và thêm `bucketId` vào worker reader. **Không chỉ tạo hai partition cho cùng cặp tenant–region rồi giữ nguyên câu SQL**, vì khi đó cả hai worker sẽ đọc cùng toàn bộ dữ liệu.
+When moving to hybrid partitioning, update the manifest constraint from `UNIQUE(batch_key, tenant_id, region_code)` to `UNIQUE(batch_key, tenant_id, region_code, bucket_id)` and bind `bucketId` in the worker reader. **Never spawn two partitions for the same `(tenant, region)` while leaving the SQL query unchanged**, or both workers will read the entire slice.
 
-### Cách 3 — Chia theo business key cần thứ tự
+### Option 3 — Partition by Business Key Requiring Order
 
-Nếu hai giao dịch cùng tài khoản phải được xử lý có thứ tự, chia ngẫu nhiên theo `orderId` có thể đưa chúng sang hai worker và phá bất biến. Khi đó **partition theo account/merchant/customer ID** (hoặc một consistent hash ổn định của account) thường phù hợp hơn. Việc chia phải dựa trên **đơn vị có thể xử lý độc lập**, không chỉ số dòng.
+If two transactions for the same account must run sequentially, splitting arbitrarily by `orderId` can send them to different workers and violate ordering invariants. In that case, **partitioning by account/merchant/customer ID** (or a stable consistent hash of the account) is usually more suitable. Split along **units that can be processed independently**, not raw row counts alone.
 
-| Kiểu workload | Hướng chia phù hợp | Rủi ro cần cân nhắc |
+| Workload Shape | Suitable Splitting Direction | Risk to Weigh |
 | --- | --- | --- |
-| Nhiều tenant nhỏ, tải gần đều | Một tenant/partition | Overhead nếu số tenant cực lớn |
-| Mỗi tenant có vài region tương đối cân | Một tenant–region/partition | Chi phí và quy tắc owner khi vùng thay đổi |
-| Một tenant chiếm đa số dữ liệu | Tenant–region–bucket hoặc PK range trong tenant | Phải thêm predicate bucket/range thật vào reader |
-| Nhiều tenant dùng chung quota API | Nhóm theo tenant và giới hạn đồng thời theo tenant | TaskExecutor chung không tự bảo đảm fairness |
-| Nghiệp vụ cần xử lý tuần tự theo tài khoản | Partition theo account key | Cardinality cao, hotspot account lớn |
+| Many small tenants, fairly even load | One tenant / partition | Overhead if tenant count is massive |
+| Few balanced regions per tenant | One tenant–region / partition | Ownership rules and cost when regions shift |
+| One tenant dominates volume | Tenant–region–bucket or PK range within tenant | Reader must actually apply bucket/range predicates |
+| Multiple tenants share an API quota | Group by tenant and cap per-tenant concurrency | Shared `TaskExecutor` does not enforce fairness on its own |
+| Logic requires per-account sequential order | Partition by account key | High cardinality or huge hotspot accounts |
 
-## 12. Fairness, noisy neighbor và backpressure
+## 12. Fairness, Noisy Neighbors, and Backpressure
 
-**Noisy neighbor** là tình huống tenant có workload lớn chiếm phần lớn CPU, connection pool, I/O, thread hoặc API quota, khiến tenant khác bị trễ. Partitioning theo tenant tạo cơ hội quan sát và điều tiết độc lập, nhưng **không tự thực thi quota**.
+A **noisy neighbor** occurs when one tenant's heavy workload consumes most CPU, connection pool, I/O, threads, or API quota, delaying other tenants. Tenant partitioning enables per-tenant observability and throttling, yet **does not enforce quotas by itself**.
 
-Biện pháp thực tế:
+Practical controls:
 
-- **Giới hạn worker đồng thời toàn job:** pool/executor có kích thước đo được; không tạo thread vô hạn tương ứng số tenant.
-- **Giới hạn theo tenant nếu SLA yêu cầu:** phân luồng queue có trọng số, semaphore/quota, hoặc lịch chạy tenant riêng. Nếu dùng semaphore trong worker, phải release trong `finally` và không giữ lock quá thời gian cần thiết.
-- **Cân bằng thứ tự lập lịch:** ưu tiên nhóm nhỏ để giảm tail latency hoặc dùng weighted fair scheduling; thứ tự map từ Partitioner không bảo đảm một chính sách scheduling/công bằng cứng.
-- **Tách workload đòi SLA khác nhau:** một job/queue cho tenant premium và một job/queue cho tác vụ nền có thể dễ quản lý hơn gộp tất cả vào một split.
-- **Đo pool và downstream:** DB connection wait, lock, API 429, broker backlog và thời gian chờ theo tenant.
+- **Cap job-wide concurrent workers:** size pools/executors based on measurements; never spawn unbounded threads per tenant.
+- **Cap per-tenant concurrency when SLAs require:** weighted queues, semaphores/quotas, or separate tenant schedules. If using a semaphore in workers, always release in `finally` and avoid holding permits longer than needed.
+- **Schedule fairly:** prioritize smaller groups to cut tail latency or use weighted fair scheduling; map order from `Partitioner` does not guarantee strict fairness scheduling.
+- **Separate workloads with distinct SLAs:** dedicated jobs/queues for premium tenants vs. background jobs are often easier to manage than stuffing everything into one split.
+- **Monitor pools and downstreams:** DB connection wait, locks, API 429s, broker backlogs, and per-tenant queue time.
 
-Đừng đặt `gridSize=80` rồi suy ra hệ thống có **80 tenant đang chạy đồng thời**. Với thread pool 4, thông thường tối đa một số nhỏ StepExecution chạy đồng thời. Khi nhiều partition cùng dùng DB, số connection cần thiết còn phụ thuộc reader/writer/transaction/JobRepository, không chỉ số worker.
+Never set `gridSize=80` and assume **80 tenants are running concurrently**. With a 4-thread pool, only a handful of `StepExecution`s run at once. When multiple partitions hit the DB together, required connections also depend on readers, writers, transactions, and `JobRepository`—not worker count alone.
 
-## 13. Retry, rollback và restart đúng theo owner
+## 13. Retry, Rollback, and Restart by Owner
 
-Ví dụ:
+Example:
 
 ~~~text
 batchKey = settlement-20261126
 snapshotId = snap-20261126
 
-p00001 -> tenant-a / north: đã COMPLETED
-p00002 -> tenant-a / south: FAILED sau 8 chunk đã commit
-p00003 -> tenant-b / north: đã COMPLETED
+p00001 -> tenant-a / north: COMPLETED
+p00002 -> tenant-a / south: FAILED after 8 committed chunks
+p00003 -> tenant-b / north: COMPLETED
 
-Restart cùng JobInstance:
-  p00001, p00003: giữ kết quả, thường được bỏ qua theo restart policy
-  p00002: phục hồi StepExecution/checkpoint phù hợp
-  reader của p00002 vẫn chỉ đọc tenant-a / south
-  writer có idempotency theo (batchKey, tenantId, orderId)
+Restart with the same JobInstance:
+  p00001, p00003: retain results, typically skipped per restart policy
+  p00002: recover StepExecution/checkpoint appropriately
+  p00002's reader still reads only tenant-a / south
+  writer enforces idempotency on (batchKey, tenantId, orderId)
 ~~~
 
-**Những điều kiện không thể thiếu:**
+**Essential conditions:**
 
-1. Identifying JobParameters giữ nguyên khi mục tiêu là restart cùng JobInstance.
-2. `partitionKey -> (snapshotId, tenantId, regionCode)` không đổi.
-3. Nội dung snapshot và phiên bản business rule không bị thay đổi giữa các lần chạy.
-4. Reader có checkpoint phù hợp; `@StepScope` và tên ItemStream ổn định trong từng worker.
-5. Writer chịu được replay hoặc có cơ chế đối soát và bù rõ ràng.
-6. Không khởi chạy worker thứ hai trên cùng partition khi chưa xác định worker cũ đã dừng hoặc mất quyền xử lý.
+1. Identifying `JobParameters` stay unchanged when restarting the same `JobInstance`.
+2. `partitionKey -> (snapshotId, tenantId, regionCode)` stays fixed.
+3. Snapshot contents and business-rule versions do not change between runs.
+4. Reader has reliable checkpoints; `@StepScope` and `ItemStream` names stay stable in each worker.
+5. Writer tolerates replay or has explicit reconciliation and compensation.
+6. Never start a second worker on the same partition before confirming the previous worker has stopped or lost ownership.
 
-**Không tự sửa các bảng JobRepository để ép StepExecution thành COMPLETED.** Metadata là cơ sở Spring Batch quyết định restart nhưng cần đối chiếu thêm dữ liệu nghiệp vụ. Nếu một partition gặp `UNKNOWN` hay `STARTED` kéo dài sau sự cố, hãy xác minh owner thật sự và trạng thái transaction trước khi điều phối lại.
+**Never manually edit `JobRepository` tables to force a `StepExecution` to `COMPLETED`.** Metadata guides Spring Batch restarts, yet business data reconciliation is still required. If a partition stays `UNKNOWN` or `STARTED` after a crash, verify actual ownership and transaction state before re-dispatching.
 
-### Side effect ngoài transaction
+### External Non-Transactional Side Effects
 
-Một processor gọi API thanh toán hoặc gửi email có thể tạo tác động trước khi chunk rollback. Khi retry, cùng item có thể được xử lý lại. Cần **idempotency key** tại hệ thống nhận, bảng dedup, hoặc transactional outbox cho event được phát ra sau khi DB commit. Không xem processor stateless là đủ để bảo đảm *exactly-once effect* xuyên hệ thống.
+A processor calling a payment API or sending emails can produce effects before a chunk rolls back. On retry, the same item may execute again. Use **idempotency keys** at the target system, deduplication tables, or a transactional outbox for events published after DB commit. Never assume a stateless processor alone guarantees *exactly-once effects* across systems.
 
-### Một tenant lỗi có phải làm cả job thất bại?
+### Must One Failing Tenant Fail the Whole Job?
 
-Với manager split/partition theo cấu hình mặc định, trạng thái lỗi của worker có thể làm manager/job không COMPLETED. Đây là hành vi **fail-fast/fail-job** phù hợp nhiều nghiệp vụ đối soát toàn batch. Nếu yêu cầu tenant độc lập, có thể thiết kế **job riêng theo tenant**, lịch điều phối riêng hoặc cơ chế lưu kết quả từng tenant rồi tổng hợp; chỉ tiếp tục khi lỗi của một tenant được nghiệp vụ cho phép và có báo cáo chính xác. Không tự động đánh dấu một tenant lỗi là success chỉ để các tenant khác được tiếp tục.
+Under default manager split/partition configuration, a worker failure can prevent the manager/job from reaching `COMPLETED`. This **fail-fast/fail-job** behavior suits batch-wide reconciliation workflows. When tenants must fail independently, consider **per-tenant jobs**, separate dispatch schedules, or per-tenant result staging followed by aggregation; continue past a failing tenant only when business rules allow it and errors are accurately reported. Never mark a failed tenant as succeeded just to let other tenants proceed.
 
-## 14. Kiểm thử Partitioner: manifest đúng và ổn định
+## 14. Testing Partitioner: Correct and Stable Manifest Mapping
 
-Unit/integration test đầu tiên phải kiểm tra Partitioner sinh **đúng map công việc**, không dùng status job để suy đoán:
+Initial unit/integration tests should verify that `Partitioner` produces the **exact work map**, rather than inferring correctness from job status alone:
 
 ~~~java
 @Test
 void mapsFrozenManifestToStablePartitionContexts() {
     JdbcTemplate jdbc = mock(JdbcTemplate.class);
-    // Trong test thực, có thể dùng H2/PostgreSQL với bảng manifest cố định
-    // thay cho mock để kiểm tra trực tiếp SQL và thứ tự.
+    // In a real test, you can use H2/PostgreSQL with a fixed manifest table
+    // instead of a mock to test SQL and ordering directly.
 
-    // Kỳ vọng từ một manifest đã chốt:
+    // Expectations from a finalized manifest:
     // p00001 -> (snap-1, tenant-a, north)
     // p00002 -> (snap-1, tenant-a, south)
     // p00003 -> (snap-1, tenant-b, north)
     //
-    // Kiểm tra:
-    // - result.keySet() đúng 3 tên partition và thứ tự ổn định;
-    // - mọi context có snapshotId, tenantId, regionCode khác rỗng;
-    // - không có trùng (tenantId, regionCode) trong cùng batch;
-    // - gọi lại với cùng manifest trả ánh xạ giống nhau;
-    // - thay đổi gridSize không làm đổi mapping trong implementation này.
+    // Verify:
+    // - result.keySet() has the exact 3 partition names in stable order;
+    // - every context has non-empty snapshotId, tenantId, and regionCode;
+    // - no duplicate (tenantId, regionCode) within the same batch;
+    // - calling again with the same manifest returns the identical mapping;
+    // - changing gridSize does not alter the mapping in this implementation.
 }
 ~~~
 
-Đoạn trên là **khung kịch bản kiểm thử**, chưa phải unit test có assertion thực thi được. Với lớp `TenantRegionPartitioner` dùng `JdbcTemplate`, kiểm thử đơn giản và đáng tin hơn là tạo bảng manifest trong database test rồi assert trực tiếp kết quả:
+The snippet above is a **test scenario outline**, not a runnable unit test with assertions. For a `TenantRegionPartitioner` backed by `JdbcTemplate`, a simpler and more trustworthy test populates a manifest table in a test database and asserts the output directly:
 
 ~~~java
 @Test
 void frozenManifestIsMappedWithoutCrossTenantCollision() {
-    // Giả định JdbcTemplate đã được khởi tạo với database test
-    // và đã insert 3 entry thuộc cùng batchKey.
+    // Assume JdbcTemplate is initialized against the test database
+    // and 3 entries for the same batchKey have been inserted.
     Map<String, ExecutionContext> parts =
             new TenantRegionPartitioner(jdbcTemplate, "batch-test")
                     .partition(2);
 
-    assertEquals(3, parts.size()); // gridSize chỉ là hint trong ví dụ
+    assertEquals(3, parts.size()); // gridSize is only a hint in this example
     assertEquals(
             List.of("p00001", "p00002", "p00003"),
             new ArrayList<>(parts.keySet()));
@@ -622,29 +622,29 @@ void frozenManifestIsMappedWithoutCrossTenantCollision() {
 }
 ~~~
 
-Test cần tạo fixture SQL được chỉ định và dọn dữ liệu sau mỗi lượt; nếu manifest rỗng thì implementation mẫu sẽ ném `IllegalStateException`. Nên bổ sung test status/error của manager khi dữ liệu manifest sai, test tenant ID không hợp lệ và test schema constraint từ chối trùng cặp owner.
+The test should set up the SQL fixtures and clean up between runs; if the manifest is empty, the sample implementation throws `IllegalStateException`. Add tests for manager error status on malformed manifests, invalid tenant IDs, and schema constraints rejecting duplicate owner pairs.
 
-## 15. Integration test: không lọt dữ liệu giữa tenant
+## 15. Integration Testing: Zero Cross-Tenant Data Leakage
 
-Một test end-to-end trên DB cùng loại với production (ví dụ PostgreSQL qua Testcontainers) có thể tạo các record sau:
+An end-to-end test against a production-grade DB (such as PostgreSQL via Testcontainers) can populate these records:
 
-| snapshot_id | tenant_id | region_code | order_id | gross_total |
+| `snapshot_id` | `tenant_id` | `region_code` | `order_id` | `gross_total` |
 | --- | --- | --- | ---: | ---: |
-| snap-1 | tenant-a | north | 101 | 100.00 |
-| snap-1 | tenant-a | south | 102 | 150.00 |
-| snap-1 | tenant-b | north | 101 | 250.00 |
-| snap-1 | tenant-b | north | 103 | 350.00 |
-| snap-1 | tenant-c | central | 104 | 450.00 |
+| `snap-1` | `tenant-a` | `north` | 101 | 100.00 |
+| `snap-1` | `tenant-a` | `south` | 102 | 150.00 |
+| `snap-1` | `tenant-b` | `north` | 101 | 250.00 |
+| `snap-1` | `tenant-b` | `north` | 103 | 350.00 |
+| `snap-1` | `tenant-c` | `central` | 104 | 450.00 |
 
-Trong ví dụ, **hai tenant dùng chung order ID 101**. Manifest có bốn partition (A/north, A/south, B/north, C/central). Sau khi chạy:
+In this example, **two tenants share order ID 101**. The manifest has four partitions (A/north, A/south, B/north, C/central). After execution:
 
-- Output có **năm khóa `(batchKey, tenantId, orderId)`** tương ứng năm record nguồn.
-- Hai output của `orderId=101` thuộc tenant-a và tenant-b đều tồn tại với giá trị riêng.
-- Không có row của tenant-b được ghi với `tenant_id=tenant-a`.
-- Khi kiểm tra từng StepExecution theo `partitionKey`, chỉ reader đúng owner đọc những record của partition đó.
-- Lần chạy với `gridSize=1` và `gridSize=8` trên cùng snapshot, nhưng dưới **các JobInstance kiểm thử tách biệt**, cho kết quả nghiệp vụ giống nhau.
+- Output contains **five `(batchKey, tenantId, orderId)` keys** matching the five source records.
+- Both `orderId=101` outputs for `tenant-a` and `tenant-b` exist with their respective values.
+- No row from `tenant-b` is written with `tenant_id=tenant-a`.
+- Inspecting each `StepExecution` by `partitionKey` shows only the rightful owner's reader read that partition's records.
+- Runs with `gridSize=1` and `gridSize=8` on the same snapshot, under **separate test `JobInstance`s**, yield identical business outputs.
 
-### Truy vấn đối soát thiếu dữ liệu
+### Query to Reconcile Missing Data
 
 ~~~sql
 SELECT s.tenant_id, s.region_code, s.order_id
@@ -657,7 +657,7 @@ WHERE s.snapshot_id = :snapshot_id
   AND n.order_id IS NULL;
 ~~~
 
-### Truy vấn tìm kết quả ngoài snapshot
+### Query to Find Out-of-Snapshot Outputs
 
 ~~~sql
 SELECT n.tenant_id, n.order_id
@@ -670,7 +670,7 @@ WHERE n.batch_key = :batch_key
   AND s.order_id IS NULL;
 ~~~
 
-### Truy vấn phát hiện record nguồn chưa có partition owner
+### Query to Detect Source Records Without a Partition Owner
 
 ~~~sql
 SELECT s.tenant_id, s.region_code, COUNT(*) AS missing_rows
@@ -685,7 +685,7 @@ WHERE s.snapshot_id = :snapshot_id
 GROUP BY s.tenant_id, s.region_code;
 ~~~
 
-Truy vấn cuối giúp phát hiện **coverage gap**: một vùng có record nhưng không được liệt kê trong manifest. Cần kiểm tra thêm **record result khác region** hoặc sai giá trị, vì primary key chỉ chống hai dòng cùng `(batchKey, tenantId, orderId)`, không chứng minh region/net_total chính xác.
+The final query catches **coverage gaps**: a slice has records yet was omitted from the manifest. Also check for **output records with mismatched regions** or wrong values, since primary keys only block duplicate `(batchKey, tenantId, orderId)` rows rather than proving `region_code` or `net_total` accuracy.
 
 ~~~sql
 SELECT s.tenant_id, s.order_id,
@@ -703,91 +703,91 @@ WHERE s.snapshot_id = :snapshot_id
        OR n.net_total <> ROUND(s.gross_total, 2));
 ~~~
 
-Những truy vấn này giả định quy tắc chuẩn hóa là làm tròn `gross_total` tới hai chữ số như processor mẫu. Nếu processor có filter/skip hợp lệ, phải xác định tập output kỳ vọng theo chính sách, không suy ra thiếu dữ liệu chỉ từ chênh lệch COUNT.
+These queries assume the normalization rule rounds `gross_total` to two decimal places like the sample processor. When a processor legitimately filters or skips items, define the expected output set per policy instead of inferring missing rows solely from `COUNT` differences.
 
-## 16. Failure injection và thử restart
+## 16. Failure Injection and Restart Testing
 
-Một bộ test cần chủ động gây lỗi thay vì chờ race condition ngẫu nhiên:
+A test suite should deliberately inject faults rather than waiting for random race conditions:
 
-| Kịch bản | Lỗi được đưa vào | Bằng chứng cần xác minh |
+| Scenario | Injected Fault | Evidence to Verify |
 | --- | --- | --- |
-| Worker A/south fail giữa chunk | Writer ném lỗi DB tạm thời | Chunk rollback, StepExecution FAILED hoặc retry theo policy |
-| Tenant-b đã COMPLETED trước khi A/south fail | Giữ dữ liệu đầu ra B sau restart | Không xóa/ghi chồng output của B |
-| Mất tiến trình sau vài chunk commit | Worker bị dừng ở ranh giới có kiểm soát | Resume/replay an toàn, không nhân đôi tác động |
-| Manifest thay đổi sau khi job bắt đầu | Thêm tenant hoặc đổi mapping `p00002` | Quy trình snapshot phát hiện vi phạm, không quietly remap |
-| Tenant đổi region trong bảng live | Chuyển `north` sang `south` | Staging bất biến vẫn gắn owner ban đầu trong batch |
-| Processor làm mất `tenantId` | Tiêm item với tenant khác vào writer | Guard trong writer từ chối cross-partition ownership |
-| Một tenant có hàng triệu record | Tăng số bucket hoặc chia nhỏ vùng trên snapshot mới | Không trùng/thiếu, throughput và fairness được cải thiện |
+| Worker A/south fails mid-chunk | Writer throws transient DB error | Chunk rolls back; `StepExecution` `FAILED` or retried per policy |
+| `tenant-b` `COMPLETED` before A/south fails | Preserve B's outputs across restart | B's outputs are neither deleted nor overwritten |
+| Progress lost after several committed chunks | Worker stopped at a controlled boundary | Safe resume/replay with no duplicated side effects |
+| Manifest mutates after job starts | Add tenant or alter `p00002` mapping | Snapshot check detects violation instead of silently remapping |
+| Tenant moves region in live table | Change `north` to `south` | Immutable staging retains original batch owner |
+| Processor drops `tenantId` | Inject item with foreign tenant into writer | Writer guard rejects cross-partition ownership violation |
+| One tenant has millions of records | Increase buckets or sub-split on a new snapshot | Zero duplicates/omissions; improved throughput and fairness |
 
-Trong restart test, **giữ nguyên identifying JobParameters và manifest của lần chạy thất bại**. Nếu muốn thử thuật toán chia bucket khác, dùng một **batch/snapshot mới** thay vì lén đổi mapping của JobInstance đang có StepExecution cũ.
+In restart tests, **keep the failed run's identifying `JobParameters` and manifest unchanged**. To test a different bucketing scheme, use a **new batch/snapshot** rather than silently altering the mapping of a `JobInstance` that already has old `StepExecution`s.
 
-Ngoài việc assert `BatchStatus` và `ExitStatus`, cần xác minh **dữ liệu thực** cùng số transaction/rollback. Một JobExecution COMPLETED vẫn có thể là lỗi nghiệp vụ nếu SQL thiếu tenant predicate hoặc writer ghi sai khóa.
+Besides asserting `BatchStatus` and `ExitStatus`, verify **actual data** alongside transaction/rollback counts. A `COMPLETED` `JobExecution` can still represent a business bug if SQL lacked a tenant predicate or the writer used the wrong key.
 
-## 17. Đo hiệu năng và chọn kiến trúc
+## 17. Performance Benchmarking and Architecture Selection
 
-Với 80 tenant và một số tenant có nhiều vùng, `gridSize=4` không phải giá trị tối ưu mặc định. Hãy chạy các phép đo:
+With 80 tenants and some having multiple regions, `gridSize=4` is not automatically optimal. Run benchmarks:
 
-| Lần thử | Số partition | Worker pool | Điều quan sát |
-| --- | ---: | ---: | --- |
-| A | Theo tenant | 1 | Baseline, thời gian tenant lớn nhất |
-| B | Theo tenant | 4 | Nút thắt khi bốn tenant cùng truy cập DB |
-| C | Theo tenant–region | 4 | Thời gian partition chậm nhất, metadata overhead |
-| D | Theo tenant–region | 8 | Connection wait, SQL lock và API quota |
-| E | Tenant–region–bucket cho tenant lớn | 4 | Có giảm skew mà vẫn giữ isolation không? |
+| Run | Partitioning | Worker Pool | What to Observe |
+| --- | --- | ---: | --- |
+| A | By tenant | 1 | Baseline, duration of the largest tenant |
+| B | By tenant | 4 | Contention when four tenants hit DB simultaneously |
+| C | By tenant–region | 4 | Slowest partition duration, metadata overhead |
+| D | By tenant–region | 8 | Connection waits, SQL locks, and API quotas |
+| E | Tenant–region–bucket for large tenants | 4 | Does it cut skew while preserving isolation? |
 
-Theo dõi ít nhất:
+Track at minimum:
 
-- **Per tenant/region:** số record, read/write/skip, latency, retry, số partition đang chờ, thời gian hoàn tất.
+- **Per tenant/region:** record count, read/write/skip counts, latency, retries, queued partitions, completion time.
 - **Executor:** active threads, queue depth, rejected tasks, task wait time.
-- **Database:** connection pool active/wait, query plan, index scan, lock wait, deadlock, transaction/commit latency.
-- **JVM:** CPU, memory, GC pause và thread contention.
-- **Nghiệp vụ:** số record/giá trị theo tenant, số lần dedup, sự khác biệt giữa snapshot và output.
-- **Fairness:** p95 completion time theo tenant, thời gian tenant nhỏ chờ trong hàng đợi khi tenant lớn đang chạy.
+- **Database:** connection pool active/wait, query plans, index scans, lock waits, deadlocks, transaction/commit latency.
+- **JVM:** CPU, memory, GC pauses, and thread contention.
+- **Business:** per-tenant record/value totals, deduplication hits, differences between snapshot and output.
+- **Fairness:** p95 completion time per tenant, wait time of small tenants queued behind huge tenants.
 
-**Ví dụ định tính:** nếu 20 partition nhỏ mỗi vùng cần 10 giây, còn một partition lớn cần 20 phút, tăng pool từ 4 lên 16 thread có thể hầu như không rút ngắn tổng thời gian vì **partition chậm nhất** chi phối. Chia nhỏ tenant lớn theo một khóa ổn định hoặc bucket có thể hiệu quả hơn nhiều.
+**Qualitative example:** if 20 small regional partitions take 10 seconds each while one giant partition takes 20 minutes, raising the thread pool from 4 to 16 threads barely shrinks total runtime because the **slowest partition** dominates. Sub-splitting the large tenant by a stable key or bucket is far more effective.
 
-Nếu yêu cầu isolation rất cao, mỗi tenant có SLA và database riêng, có thể cân nhắc **job riêng theo tenant** thay vì một job partitioned duy nhất. Khi đó điều phối lỗi, quota và thông tin trạng thái cần thêm một tầng orchestration, nhưng ranh giới sở hữu và vận hành sẽ rõ hơn.
+When strict isolation is paramount and each tenant has dedicated SLAs and databases, consider **separate jobs per tenant** instead of one partitioned job. This adds an orchestration layer for error coordination, quotas, and status tracking, yet makes ownership and operational boundaries much clearer.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng khắc phục |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| Dữ liệu tenant B xuất hiện ở output A | Reader thiếu `tenant_id`; writer dùng khóa không chứa tenant | Truy vấn đủ owner, khóa output `(batch,tenant,businessId)`, test cross-tenant |
-| Một order được đọc ở hai vùng | Region assignment không loại trừ nhau hoặc thay đổi giữa job | Chốt owner trong staging, unique constraint và coverage test |
-| Restart bỏ qua nhầm vùng | Manifest được tạo lại, tên partition bị dịch | Giữ partitionKey mapping bất biến và JobParameters |
-| Tenant lớn khiến job chậm | Skew workload, một partition quá nặng | Chia tiếp theo bucket/range trong tenant |
-| Tăng concurrency làm tenant nhỏ trễ hơn | Noisy neighbor, cạn DB/API quota | Giới hạn per-tenant, lập lịch công bằng, đo queue wait |
-| Dữ liệu bị trùng sau retry | Writer cộng dồn hoặc side effect ngoài transaction | Idempotency key, UPSERT quyết định, transactional outbox |
-| Rò tenant context giữa thread | `ThreadLocal` không dọn, mutable singleton | Truyền tenant rõ ràng, `try/finally`, không dùng global field |
-| Worker báo COMPLETED nhưng tổng tiền sai | Processor/version thay đổi, vùng đầu vào bị chỉnh | Cố định snapshot/rules và đối soát giá trị |
-| Worker không tìm được dữ liệu khi chạy remote | Snapshot chỉ có ở một DB/máy, chưa có quyền/truy cập | Shared storage/DB hoặc staging phù hợp, kiểm tra permission |
-| Lỗi metadata khi nhiều partition | Quá nhiều StepExecution/ExecutionContext hoặc DB pool yếu | Nhóm partition, tăng hiệu quả truy vấn, đo JobRepository |
+| Tenant B's data appears in A's output | Reader lacks `tenant_id`; writer key omits tenant | Query all owner keys; key outputs by `(batch,tenant,businessId)`; test cross-tenant |
+| One order processed in two regions | Region assignment is not mutually exclusive or shifts mid-job | Pin owner in staging, enforce unique constraint and coverage tests |
+| Restart skips the wrong slice | Manifest regenerated; partition names shifted | Keep `partitionKey` mapping and `JobParameters` immutable |
+| Giant tenant slows down whole job | Workload skew; one partition overly heavy | Sub-split by bucket/range within the tenant |
+| Higher concurrency delays small tenants | Noisy neighbor; DB/API quota exhausted | Per-tenant caps, fair scheduling, measure queue wait |
+| Duplicate data after retry | Additive writer updates or non-transactional side effects | Idempotency keys, deterministic UPSERT, transactional outbox |
+| Tenant context leaks across threads | Uncleaned `ThreadLocal`, mutable singleton | Pass tenant explicitly, `try/finally`, no global mutable fields |
+| Worker `COMPLETED` with wrong totals | Processor/rule version changed or input slice mutated | Pin snapshot/rules and reconcile values |
+| Remote worker cannot find data | Snapshot exists only on one DB/host without access | Shared storage/DB or proper staging; verify permissions |
+| Metadata errors with many partitions | Too many `StepExecution`/`ExecutionContext` rows or weak DB pool | Group partitions, optimize queries, measure `JobRepository` |
 
-## 19. Bài thực hành và checklist
+## 19. Practice Lab and Checklist
 
-**Bài thực hành:** tạo một batch gồm ba tenant A, B, C; mỗi tenant có hai vùng `north` và `south`, phân bố bản ghi lệch mạnh (A/north lớn hơn các vùng khác ít nhất 100 lần). Hai tenant có cùng `orderId=42`. Dùng manifest có `partitionKey` cố định và triển khai job theo cấu trúc ở trên.
+**Practice lab:** create a batch with three tenants A, B, C, each having `north` and `south` regions and heavily skewed record counts (A/north at least 100x larger than any other slice). Give two tenants the same `orderId=42`. Use a manifest with fixed `partitionKey`s and implement the job following the structure above.
 
-Các lượt chạy:
+Test runs:
 
-1. **Đúng dữ liệu:** chạy với một worker rồi bốn worker trên cùng snapshot, so sánh `(tenantId, orderId)` và tổng tiền đã chuẩn hóa; không được mất/trùng/cross-tenant.
-2. **Sai predicate:** trong test riêng, cố tình bỏ điều kiện `tenant_id` ở reader; integration test phải **phát hiện** dữ liệu lẫn tenant, không chỉ assert `COMPLETED`.
-3. **Sai khóa output:** thử một schema chỉ có `orderId` là unique; chứng minh cùng ID của A/B gây conflict, rồi sửa khóa composite.
-4. **Lỗi và restart:** cho A/north fail sau vài chunk đã commit, các tenant khác đã COMPLETED; restart cùng JobInstance với manifest bất biến, đối soát dữ liệu cuối.
-5. **Tenant lớn:** bổ sung `bucketId` cho A/north trong **batch mới**, giữ predicate và index tương ứng, so sánh thời gian partition chậm nhất.
-6. **Isolation:** kiểm thử guard writer, quyền DB hoặc RLS nếu có, và kiểm tra context được dọn khi dùng thread pool.
-7. **Vận hành:** đo time per tenant, queue wait, DB pool, CPU, GC, retry và số lần xử lý lặp.
+1. **Data correctness:** run with one worker then four workers on the same snapshot, reconciling `(tenantId, orderId)` and normalized totals; zero omissions, duplicates, or cross-tenant leaks.
+2. **Missing predicate:** in a separate test, deliberately omit `tenant_id` from the reader; integration tests must **catch** cross-tenant contamination instead of merely asserting `COMPLETED`.
+3. **Wrong output key:** test a schema where only `orderId` is unique; demonstrate A/B ID collisions, then fix with the composite key.
+4. **Failure and restart:** fail A/north after several chunks commit while other tenants are `COMPLETED`; restart the same `JobInstance` with the immutable manifest and reconcile final outputs.
+5. **Large tenant:** add `bucketId` for A/north in a **new batch**, updating reader predicates and indexes accordingly, and compare slowest-partition runtime.
+6. **Isolation:** test writer ownership guards, DB permissions or RLS if applicable, and verify thread-pool context cleanup.
+7. **Operations:** measure per-tenant duration, queue wait, DB pool, CPU, GC, retries, and replayed item counts.
 
-### Checklist trước production
+### Pre-Production Checklist
 
-- [ ] Định nghĩa owner record rõ ràng: theo tenant, region hoặc business key; mọi record thuộc đúng một owner trong snapshot.
-- [ ] Có snapshot và manifest bất biến với `partitionKey`, `snapshotId`, `tenantId`, `regionCode`; không tái tạo mapping tùy ý khi restart.
-- [ ] Reader có predicate **tenant + region + snapshot**, thứ tự đọc ổn định và scope theo StepExecution.
-- [ ] Processor/dependency dùng chung thread-safe, không giữ mutable `currentTenant` ở singleton.
-- [ ] Writer kiểm tra owner và dùng business key có phạm vi tenant; replay không nhân đôi side effect.
-- [ ] Quyền DB/RLS/schema/datasource routing phù hợp yêu cầu cách ly; không đưa secret vào ExecutionContext.
-- [ ] Trường hợp region chuyển, tenant rỗng, tenant lớn, double ownership và manifest thiếu được test.
-- [ ] Retry/restart dùng đúng JobInstance và dữ liệu snapshot; có đối soát theo tenant trước khi báo thành công.
-- [ ] Có giới hạn executor/DB/API quota và metric fairness/noisy-neighbor.
-- [ ] Đã đo tải thật để quyết định tenant-only, tenant–region, hybrid bucket hoặc job riêng theo tenant.
+- [ ] Clearly define record ownership: by tenant, region, or business key; every record maps to exactly one owner in the snapshot.
+- [ ] Maintain an immutable snapshot and manifest with `partitionKey`, `snapshotId`, `tenantId`, and `regionCode`; never regenerate mappings ad hoc on restart.
+- [ ] Reader filters on **tenant + region + snapshot**, reads in deterministic order, and is scoped per `StepExecution`.
+- [ ] Processors and shared dependencies are thread-safe, holding no mutable `currentTenant` in singletons.
+- [ ] Writer validates ownership and uses a tenant-scoped business key; replays do not duplicate side effects.
+- [ ] DB permissions/RLS/schema/datasource routing satisfy isolation requirements; never store secrets in `ExecutionContext`.
+- [ ] Tested region changes, empty tenants, giant tenants, double ownership, and missing manifest entries.
+- [ ] Retries/restarts preserve `JobInstance` and snapshot data; reconcile per tenant before declaring success.
+- [ ] Executor/DB/API quota caps and fairness/noisy-neighbor metrics are in place.
+- [ ] Benchmarked real load to choose between tenant-only, tenant–region, hybrid buckets, or per-tenant jobs.
 
-**Ghi nhớ:** chia theo tenant hoặc vùng nghiệp vụ là cách mở rộng Spring Batch dựa trên **ranh giới sở hữu dữ liệu thực sự**, không chỉ theo số lượng record. Partitioner giúp phân công `StepExecution`; **manifest bất biến, truy vấn có đủ khóa owner, writer idempotent và kiểm soát bảo mật** mới giữ được dữ liệu đúng qua concurrent processing và retry/restart. Tối ưu hiệu năng đòi hỏi xử lý tenant lớn, fairness và tài nguyên downstream bằng số đo, không chỉ tăng số partition.
+**Remember:** tenant or business-domain partitioning scales Spring Batch along **real data-ownership boundaries**, not just record counts. `Partitioner` dispatches `StepExecution`s; **immutable manifests, full owner-key predicates, idempotent writers, and security controls** preserve correctness across concurrent runs and retries/restarts. Performance tuning requires handling giant tenants, fairness, and downstream capacity using real measurements—not merely raising partition counts.

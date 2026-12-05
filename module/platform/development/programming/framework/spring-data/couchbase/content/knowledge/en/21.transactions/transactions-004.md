@@ -1,70 +1,70 @@
-# @Transactional tại ranh giới dịch vụ và cơ chế Spring proxy
+# `@Transactional` at the Service Boundary and the Spring Proxy Mechanism
 
-Trong chương **Giao dịch** của **SPRING_DATA_COUCHBASE**, việc thêm `@Transactional` vào một method trông rất đơn giản. Tuy nhiên, annotation chỉ có ý nghĩa khi **Spring thực sự chặn được lời gọi**, **chọn đúng transaction manager** và **những thao tác Couchbase cần bảo vệ đều tham gia cùng transaction context**. Nếu một trong ba điều kiện này không đúng, ứng dụng vẫn có thể ghi thành công document thứ nhất nhưng thất bại khi ghi document thứ hai.
+In the **Transactions** chapter of **SPRING_DATA_COUCHBASE**, adding `@Transactional` to a method looks simple. However, the annotation is only meaningful when **Spring actually intercepts the call**, **selects the right transaction manager**, and **the Couchbase operations needing protection all participate in the same transaction context**. If any of these three conditions fails, the application can still commit the first document successfully yet fail when writing the second document.
 
-Bài học tập trung vào **ranh giới dịch vụ (service boundary)** và **cơ chế Spring AOP proxy**: nên đặt giao dịch ở đâu, vì sao gọi method nội bộ có thể bỏ qua interceptor, exception quyết định kết quả ra sao, và cách kiểm chứng transaction bằng dữ liệu thật. Kiến thức này gắn với Spring Data Couchbase repository, `CouchbaseTemplate`, document mapping, CAS/`@Version`, bucket/scope/collection, truy vấn SQL++, TTL và những khác biệt khi dùng reactive API.
+This lesson focuses on the **service boundary** and the **Spring AOP proxy mechanism**: where to place transactions, why internal method calls can bypass the interceptor, how exceptions determine the outcome, and how to verify transactions with real data. This knowledge connects to Spring Data Couchbase repositories, `CouchbaseTemplate`, document mapping, CAS/`@Version`, bucket/scope/collection, SQL++ queries, TTL, and differences when using the reactive API.
 
-**Thông điệp cốt lõi:** một method có `@Transactional` **chưa đủ là bằng chứng** rằng dữ liệu đã được bảo vệ bởi giao dịch nhiều document.
+**Core message:** a method annotated with `@Transactional` **is not sufficient proof** that data is protected by a multi-document transaction.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn **public application-service method** làm ranh giới cho một thao tác nghiệp vụ cần atomicity trên nhiều document.
-- Giải thích chuỗi **caller → Spring proxy → transaction interceptor → transaction manager → target method**.
-- Nhận biết khi nào `@Transactional` **không được áp dụng** do self-invocation, đối tượng không do Spring quản lý, method không thể được proxy hoặc lời gọi chuyển sang thread/context khác.
-- Phân biệt `@EnableTransactionManagement` với cấu hình **Couchbase transaction manager** và khả năng hỗ trợ giao dịch của Couchbase Server/SDK/Spring Data.
-- Dùng `@Transactional(transactionManager = "couchbaseTransactionManager")` khi cần chọn đúng manager trong ứng dụng có nhiều datastore.
-- Giải thích exception/rollback, hạn chế của `rollbackFor`/`noRollbackFor` tùy implementation Couchbase và lý do không nuốt lỗi.
-- Nhận biết khác biệt giữa giao dịch imperative, reactive `Mono`/`Flux` và callback transaction SDK.
-- Thiết kế integration test **chủ động gây lỗi sau mutation đầu tiên** để xác nhận transaction thật sự abort thay vì hoàn tất một phần.
-- Phân biệt lỗi proxy/transaction với xung đột CAS, sai keyspace, thiếu index, scan consistency và commit ambiguous.
+- Choose a **public application-service method** as the boundary for a business operation requiring atomicity across multiple documents.
+- Explain the chain **caller → Spring proxy → transaction interceptor → transaction manager → target method**.
+- Identify when `@Transactional` **is not applied** due to self-invocation, non-Spring-managed objects, non-proxyable methods, or calls crossing to another thread/context.
+- Distinguish `@EnableTransactionManagement` from configuring the **Couchbase transaction manager** and transaction support across Couchbase Server/SDK/Spring Data.
+- Use `@Transactional(transactionManager = "couchbaseTransactionManager")` when selecting the right manager in an application with multiple datastores.
+- Explain exception/rollback behavior, limitations of `rollbackFor`/`noRollbackFor` depending on the Couchbase implementation, and why not to swallow errors.
+- Recognize differences between imperative transactions, reactive `Mono`/`Flux`, and SDK callback transactions.
+- Design an integration test that **deliberately injects a failure after the first mutation** to confirm the transaction truly aborts instead of completing partially.
+- Distinguish proxy/transaction failures from CAS conflicts, wrong keyspaces, missing indexes, scan consistency issues, and ambiguous commits.
 
-## 2. Bắt đầu bằng nghiệp vụ: chuyển điểm giữa hai tài khoản
+## 2. Starting from Business Logic: Transferring Points Between Two Accounts
 
-Giả sử hai account ở bucket `appdata`, scope `loyalty`, collection `accounts`:
+Suppose two accounts reside in bucket `appdata`, scope `loyalty`, collection `accounts`:
 
 ```text
 account::tenant-a::A101  rewardPoints = 150
 account::tenant-a::A102  rewardPoints =  50
 ```
 
-Ứng dụng cần chuyển 40 điểm từ A101 sang A102. Điều kiện nghiệp vụ:
+The application needs to transfer 40 points from A101 to A102. Business conditions:
 
-- Hai account thuộc **tenant đã được ủy quyền** và có trạng thái `OPEN`.
-- Số điểm chuyển lớn hơn 0, nguồn có đủ điểm, không chuyển cho chính mình.
-- Khi chuyển **được xác nhận thành công**, nguồn có 110 điểm, đích có 90 điểm.
-- Tổng điểm hai tài khoản **vẫn là 200**.
+- Both accounts belong to an **authorized tenant** and have status `OPEN`.
+- Transfer amount is greater than 0, source has sufficient points, and source is not transferring to itself.
+- When the transfer **is confirmed successful**, source has 110 points and target has 90 points.
+- Total points across both accounts **remain 200**.
 
-Bất biến:
+Invariant:
 
 \[
-P_{\text{nguồn}} \ge 0,\qquad
-P_{\text{nguồn}}+P_{\text{đích}}=200
+P_{\text{source}} \ge 0,\qquad
+P_{\text{source}}+P_{\text{target}}=200
 \]
 
-Nếu chỉ cập nhật nguồn rồi lỗi khi cập nhật đích, hệ thống sẽ thấy 110 + 50 = 160: trạng thái vi phạm bất biến nếu thao tác đã được công bố hoàn tất.
+If only the source is updated and updating the target fails, the system sees 110 + 50 = 160: a state violating the invariant if the operation is published as completed.
 
-Mã **không có transaction**:
+Code **without a transaction**:
 
 ```java
 Account from = accounts.findById(fromKey).orElseThrow();
 Account to = accounts.findById(toKey).orElseThrow();
 
 from.setRewardPoints(from.getRewardPoints() - 40);
-accounts.save(from); // Có thể đã commit độc lập.
+accounts.save(from); // May commit independently.
 
 to.setRewardPoints(to.getRewardPoints() + 40);
-accounts.save(to);   // Có thể lỗi.
+accounts.save(to);   // May fail.
 ```
 
-Dù cả hai entity có `@Version` để kiểm tra CAS, `save(from)` thành công **không tự rollback** khi `save(to)` bị lỗi. `saveAll(List.of(from, to))` cũng không mặc nhiên tạo một transaction nhiều document.
+Even if both entities have `@Version` for CAS checks, a successful `save(from)` **does not automatically roll back** when `save(to)` fails. `saveAll(List.of(from, to))` does not implicitly create a multi-document transaction either.
 
-Đây là use case để thảo luận `@Transactional`, **nhưng phải bảo đảm annotation được thực thi thật**.
+This is the use case for discussing `@Transactional`, **provided we ensure the annotation actually executes**.
 
-## 3. Ranh giới dịch vụ là gì?
+## 3. What Is a Service Boundary?
 
-Một ứng dụng Spring thường có các tầng:
+A Spring application typically has layers:
 
 ```mermaid
 flowchart TD
@@ -75,32 +75,32 @@ flowchart TD
     D --> E
 ```
 
-**Ranh giới dịch vụ** là method biểu diễn **một lần thực hiện use case trọn vẹn**, chẳng hạn `transferPoints(command)` hoặc `reserveStock(orderId)`.
+A **service boundary** is a method representing **a complete execution of one use case**, such as `transferPoints(command)` or `reserveStock(orderId)`.
 
-Một transaction thường nên bao trùm:
+A transaction should typically encompass:
 
-1. Đọc những document cần thiết để kiểm tra điều kiện.
-2. Kiểm tra quyền truy cập và bất biến trong ngữ cảnh thích hợp.
-3. Thực hiện những mutation bắt buộc cùng commit.
-4. Ghi document idempotency/audit cần nằm trong đơn vị commit nếu nghiệp vụ yêu cầu.
-5. Kết thúc hoặc abort trước khi công bố kết quả.
+1. Reading the documents needed to check conditions.
+2. Checking access permissions and invariants within the appropriate context.
+3. Performing the mutations that must commit together.
+4. Writing idempotency/audit documents that belong in the commit unit if required by business rules.
+5. Completing or aborting before publishing the result.
 
-Không nên đặt transaction theo từng thao tác repository riêng lẻ nếu nghiệp vụ cần **cả hai mutation được commit cùng nhau**. Ngược lại, không nên mở một transaction bao trùm toàn bộ HTTP request, gồm cả gọi dịch vụ ngoài, gửi email và render response, vì nó làm transaction dài, tăng conflict và rủi ro retry side effect.
+Do not place transactions around individual repository operations if the business logic requires **both mutations to commit together**. Conversely, do not open a transaction spanning an entire HTTP request—including external service calls, sending emails, and rendering responses—as that lengthens the transaction, increases conflicts, and risks repeating side effects on retry.
 
-| Vị trí đặt `@Transactional` | Ý nghĩa | Đánh giá |
+| Where `@Transactional` Is Placed | Meaning | Assessment |
 | --- | --- | --- |
-| **Application service** thực hiện một use case | Ranh giới trùng bất biến nghiệp vụ | **Thường phù hợp nhất** |
-| Từng method `save` riêng lẻ | Mỗi lời gọi có ranh giới độc lập | Không đủ cho chuyển điểm hai account |
-| Controller cho mọi request | Có thể ôm cả xác thực, network và serialization | Thường quá rộng, khó kiểm soát |
-| Domain entity/POJO tự `new` | Không có Spring transaction proxy | Không có hiệu lực theo proxy mặc định |
-| Worker batch xử lý hàng nghìn item độc lập | Một transaction lớn dễ quá hạn | Nên chia theo bất biến, batch/checkpoint |
-| Repository fragment cho thao tác đặc biệt | Hợp lý nếu nghiệp vụ thực sự chỉ là thao tác đó | Phải hiểu nơi service phối hợp các thao tác |
+| **Application service** executing one use case | Boundary aligned with business invariant | **Usually most appropriate** |
+| Individual `save` methods | Each call has an independent boundary | Insufficient for a two-account transfer |
+| Controller for every request | May wrap auth, network, and serialization | Usually too broad, hard to control |
+| Domain entity/POJO created with `new` | No Spring transaction proxy | Ineffective under default proxying |
+| Batch worker processing thousands of independent items | One large transaction easily times out | Split by invariant, batching/checkpointing |
+| Repository fragment for a special operation | Reasonable if the business step is truly just that operation | Must be clear where the service coordinates steps |
 
-**Ranh giới tốt nhất được quyết định bởi bất biến**, không phải số lượng dòng code hay thói quen đặt annotation lên mọi class.
+**The best boundary is determined by the invariant**, not line count or a habit of putting annotations on every class.
 
-## 4. Spring AOP proxy thực thi `@Transactional` như thế nào?
+## 4. How Does the Spring AOP Proxy Execute `@Transactional`?
 
-Theo cơ chế **proxy-based transaction management** thông thường, Spring tạo một proxy bao quanh bean được quản lý. Caller phải gọi **qua proxy** thì transaction interceptor mới có cơ hội chạy.
+Under standard **proxy-based transaction management**, Spring wraps the managed bean in a proxy. The caller must invoke **through the proxy** for the transaction interceptor to run.
 
 ```mermaid
 sequenceDiagram
@@ -113,70 +113,70 @@ sequenceDiagram
 
     C->>P: transferPoints(command)
     P->>I: Intercept method
-    I->>M: Thực thi trong transaction context
-    M->>S: Gọi body của transferPoints
-    S->>DB: Đọc/ghi operation được hỗ trợ
-    DB-->>S: Kết quả mutation
-    S-->>M: Trả kết quả hoặc throw
-    M-->>I: Commit / abort theo contract
+    I->>M: Execute within transaction context
+    M->>S: Invoke body of transferPoints
+    S->>DB: Read/write supported operations
+    DB-->>S: Mutation result
+    S-->>M: Return result or throw
+    M-->>I: Commit / abort per contract
     I-->>P: Result / exception
-    P-->>C: Phản hồi
+    P-->>C: Response
 ```
 
-Ở mức ý tưởng:
+Conceptually:
 
-- **Proxy** là điểm chặn lời gọi.
-- **Interceptor** diễn giải `@Transactional` và chọn transaction manager.
-- **Transaction manager** điều phối transaction context phù hợp với datastore.
-- **Method body** chứa logic nghiệp vụ và các thao tác cần tham gia transaction.
-- **Spring Data Couchbase operations** phải thực sự hỗ trợ và tham gia context tương ứng; proxy không biến mọi lời gọi bất kỳ thành transactional.
+- **Proxy** is the interception point for the call.
+- **Interceptor** interprets `@Transactional` and selects the transaction manager.
+- **Transaction manager** coordinates the datastore-specific transaction context.
+- **Method body** contains business logic and operations needing to join the transaction.
+- **Spring Data Couchbase operations** must actually support and join the corresponding context; a proxy does not turn arbitrary calls into transactional ones.
 
-Những chi tiết implementation và callback retry của Spring Data Couchbase có thể thay đổi giữa phiên bản, nên không nên coi sơ đồ là một hợp đồng về từng internal method call.
+Implementation details and callback retry mechanics of Spring Data Couchbase can change between versions, so do not treat the diagram as a contract about every internal method call.
 
-### 4.1. Tên transaction manager
+### 4.1. Transaction Manager Name
 
-Trong các dòng Spring Data Couchbase sử dụng Spring transaction integration, tài liệu/API có lớp **`org.springframework.data.couchbase.transaction.CouchbaseCallbackTransactionManager`** và bean thường có tên **`couchbaseTransactionManager`**.
+In Spring Data Couchbase lines using Spring transaction integration, docs/APIs include the class **`org.springframework.data.couchbase.transaction.CouchbaseCallbackTransactionManager`** and the bean is commonly named **`couchbaseTransactionManager`**.
 
-Đây là những khái niệm khác nhau:
+These are distinct concepts:
 
-| Tên | Là gì? |
+| Name | What Is It? |
 | --- | --- |
-| `CouchbaseCallbackTransactionManager` | Class Java của implementation trong những phiên bản cung cấp API này |
-| `couchbaseTransactionManager` | Tên bean dùng để phân giải manager trong `@Transactional` |
-| “CouchbaseTransactionManager” | Có thể xuất hiện như tên mô tả/khái quát trong tài liệu; không được suy ra đó luôn là class import hợp lệ |
-| `@EnableTransactionManagement` | Bật phần xử lý annotation transaction bằng Spring |
-| `@Transactional` | Khai báo transaction boundary trên method/class |
+| `CouchbaseCallbackTransactionManager` | Java implementation class in versions providing this API |
+| `couchbaseTransactionManager` | Bean name used to resolve the manager in `@Transactional` |
+| "CouchbaseTransactionManager" | May appear as a descriptive/generic name in docs; do not assume it is always a valid class import |
+| `@EnableTransactionManagement` | Enables Spring's processing of transaction annotations |
+| `@Transactional` | Declares a transaction boundary on a method/class |
 
-Hãy kiểm tra **class, bean name và kiểu manager thật** trong ứng dụng ở phiên bản đang dùng; tránh thêm một bean thủ công trùng với bean đã được Spring Data/Boot cung cấp.
+Verify the **actual class, bean name, and manager type** in your application's version; avoid adding a manual bean that collides with one already provided by Spring Data/Boot.
 
-## 5. Điều kiện để annotation có hiệu lực
+## 5. Conditions for the Annotation to Take Effect
 
-Một method được gắn `@Transactional` **không đủ**. Cần đồng thời:
+Annotating a method with `@Transactional` **is not enough**. All of the following must hold simultaneously:
 
-1. **Bean được Spring quản lý**, không phải object tạo bằng `new` ngoài container.
-2. **Spring transaction management được bật** qua cấu hình phù hợp, ví dụ `@EnableTransactionManagement` hoặc auto-configuration tương ứng.
-3. **Có transaction manager phù hợp** và manager đó được chọn đúng.
-4. **Lời gọi thực sự đi qua proxy/interceptor**, không bypass do gọi nội bộ.
-5. **Method có thể được intercept** trong kiểu proxy sử dụng.
-6. **Operation Couchbase được hỗ trợ** thực sự tham gia transaction context của manager.
-7. **Server/SDK/bucket/quyền** đáp ứng khả năng giao dịch.
+1. **The bean is Spring-managed**, not an object created with `new` outside the container.
+2. **Spring transaction management is enabled** via proper configuration, e.g., `@EnableTransactionManagement` or corresponding auto-configuration.
+3. **A suitable transaction manager exists** and is properly selected.
+4. **The call actually passes through the proxy/interceptor**, without bypassing via internal calls.
+5. **The method is interceptable** under the active proxy mode.
+6. **Supported Couchbase operations** actually join the manager's transaction context.
+7. **Server/SDK/bucket/permissions** support transactional execution.
 
-Nếu thiếu bất kỳ điều kiện nào, annotation trên mã nguồn vẫn tồn tại nhưng không chứng minh atomicity.
+If any condition is missing, the annotation still sits in source code yet proves zero atomicity.
 
-### 5.1. Kiểu proxy JDK và class-based (CGLIB)
+### 5.1. JDK Dynamic Proxy vs. Class-Based Proxy (CGLIB)
 
-Trong Spring AOP:
+In Spring AOP:
 
-- **JDK dynamic proxy** thường được sử dụng khi proxy theo interface; những lời gọi cần được phơi bày qua interface proxy.
-- **Class-based proxy** thường sử dụng cơ chế tạo subclass; **final class/final method** không thể được override để intercept theo cách này.
-- Spring Boot và cấu hình `proxyTargetClass` có thể chọn cơ chế class-based; không giả định mọi ứng dụng đang dùng cùng một kiểu proxy.
-- Để mã dễ dự đoán ở nhiều phiên bản, ưu tiên **public method trên non-final Spring service bean**, được caller khác inject và gọi.
+- **JDK dynamic proxy** is typically used when proxying by interface; calls must be exposed through the proxy interface.
+- **Class-based proxy** typically uses subclass generation; **`final` classes/`final` methods** cannot be overridden to intercept this way.
+- Spring Boot and `proxyTargetClass` configuration may choose class-based proxying; do not assume every application uses the same proxy mode.
+- For predictable code across versions, prefer **public methods on non-final Spring service beans**, injected and called by other callers.
 
-Các phiên bản Spring Framework mới có hỗ trợ visibility rộng hơn cho một số method trong class-based proxy, nhưng **đừng mặc định private method hay mọi lời gọi nội bộ được intercept**.
+Newer Spring Framework versions support broader method visibility in some class-based proxy scenarios, but **never assume private methods or internal calls are intercepted**.
 
-## 6. Kích hoạt quản lý giao dịch trong Spring
+## 6. Enabling Transaction Management in Spring
 
-Ví dụ cấu hình tường minh cho một ứng dụng chủ động cấu hình Spring Data Couchbase:
+An explicit configuration example for an application configuring Spring Data Couchbase manually:
 
 ```java
 package com.example.loyalty.config;
@@ -193,11 +193,11 @@ public class RepositoryTransactionConfiguration {
 }
 ```
 
-Đoạn này chủ yếu **bật transaction interception** và giới hạn quét repository. Nó **không tự cung cấp toàn bộ** cluster, bucket, Couchbase operations hay transaction manager nếu chúng chưa được tạo từ cấu hình Spring Data/Boot khác.
+This snippet primarily **enables transaction interception** and scopes repository scanning. It **does not automatically provide everything**—cluster, bucket, Couchbase operations, or transaction manager—unless created by other Spring Data/Boot configuration.
 
-Trong Spring Boot, auto-configuration có thể đã đăng ký một số bean hạ tầng; khi sử dụng `AbstractCouchbaseConfiguration` thủ công cũng có thể tạo các bean đó tùy phiên bản. Tránh khai báo **hai bộ hạ tầng trùng nhau** chỉ để bật `@Transactional`.
+In Spring Boot, auto-configuration may already register infrastructure beans; extending `AbstractCouchbaseConfiguration` manually can also create them depending on version. Avoid declaring **two overlapping sets of infrastructure beans** just to enable `@Transactional`.
 
-Ví dụ property kết nối (môi trường thử nghiệm):
+Example connection properties (test environment):
 
 ```yaml
 spring:
@@ -210,22 +210,22 @@ spring:
       bucket-name: appdata
 ```
 
-Mật khẩu phải được cung cấp từ secret/environment, không commit giá trị thật. Keyspace, quyền truy cập metadata giao dịch và compatibility Server/SDK vẫn phải cấu hình phù hợp.
+Passwords must come from secrets/environment variables; never commit real credentials. Keyspaces, transaction metadata permissions, and Server/SDK compatibility must still be configured properly.
 
-### 6.1. Những thứ `@EnableTransactionManagement` không làm
+### 6.1. What `@EnableTransactionManagement` Does Not Do
 
-Nó không:
+It does not:
 
-- Tự tạo bucket `appdata`, scope `loyalty` hoặc collection `accounts`.
-- Tự cấp quyền RBAC hoặc quyền transaction metadata/ATR.
-- Tự tạo SQL++ index.
-- Biến transaction JPA thành giao dịch Couchbase.
-- Đưa các thao tác Java SDK chạy ngoài transaction context vào transaction.
-- Xóa bỏ sự khác nhau giữa imperative và reactive transaction infrastructure.
+- Automatically create bucket `appdata`, scope `loyalty`, or collection `accounts`.
+- Automatically grant RBAC permissions or transaction metadata/ATR permissions.
+- Automatically create SQL++ indexes.
+- Turn a JPA transaction into a Couchbase transaction.
+- Pull out-of-context Java SDK calls into a transaction.
+- Eliminate differences between imperative and reactive transaction infrastructure.
 
-## 7. Entity Couchbase và `@Version`
+## 7. Couchbase Entity and `@Version`
 
-Ví dụ entity dùng cho use case chuyển điểm:
+Example entity used for the points transfer use case:
 
 ```java
 package com.example.loyalty.domain;
@@ -306,13 +306,13 @@ public class Account {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `@Id` ánh xạ tới **document key**, ví dụ `account::tenant-a::A101`.
-- `@Scope` và `@Collection` xác định namespace trong bucket, không tự tạo collection.
-- `@Version Long` giúp Spring Data Couchbase mang CAS metadata và kiểm tra ghi đồng thời trong các operation được hỗ trợ.
-- CAS **không phải số thứ tự nghiệp vụ**; không tự tăng `version + 1`.
-- Có `@Version` không đồng nghĩa hai entity sẽ được cập nhật trong một transaction.
+- `@Id` maps to the **document key**, e.g., `account::tenant-a::A101`.
+- `@Scope` and `@Collection` specify the namespace within the bucket; they do not auto-create collections.
+- `@Version Long` lets Spring Data Couchbase carry CAS metadata and check concurrent writes in supported operations.
+- CAS **is not a business sequence number**; do not manually increment `version + 1`.
+- Having `@Version` does not mean two entities will be updated in a single transaction.
 
 Repository:
 
@@ -327,11 +327,11 @@ public interface AccountRepository
 }
 ```
 
-Khi gọi `findById(key)`, repository thường dùng KV lookup theo key. Các method query theo trường JSON thường cần SQL++ và index. Dù có manager, phải kiểm tra từng loại operation thực sự tham gia transaction integration ở phiên bản dùng.
+When calling `findById(key)`, the repository typically uses a KV lookup by key. Query methods over JSON fields typically require SQL++ and indexes. Even with a manager configured, check which operation types actually join transaction integration in your version.
 
-## 8. Mẫu chuẩn: `@Transactional` tại public service method
+## 8. Standard Pattern: `@Transactional` on a Public Service Method
 
-Đặt annotation tại method đại diện cho **toàn bộ lệnh chuyển điểm**:
+Place the annotation on the method representing **the entire transfer command**:
 
 ```java
 package com.example.loyalty.service;
@@ -360,35 +360,35 @@ public class TransferService {
 
         if (amount <= 0 || Objects.equals(sourceKey, targetKey)) {
             throw new IllegalArgumentException(
-                    "Yêu cầu chuyển điểm không hợp lệ");
+                    "Invalid points transfer request");
         }
 
         Account source = accounts.findById(sourceKey)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
-                                "Tài khoản nguồn không tồn tại"));
+                                "Source account does not exist"));
 
         Account target = accounts.findById(targetKey)
                 .orElseThrow(() ->
                         new IllegalArgumentException(
-                                "Tài khoản đích không tồn tại"));
+                                "Target account does not exist"));
 
         if (!authorizedTenantId.equals(source.getTenantId())
                 || !authorizedTenantId.equals(
                         target.getTenantId())) {
             throw new IllegalStateException(
-                    "Tài khoản không thuộc tenant được phép");
+                    "Account does not belong to an authorized tenant");
         }
 
         if (!"OPEN".equals(source.getStatus())
                 || !"OPEN".equals(target.getStatus())) {
             throw new IllegalStateException(
-                    "Tài khoản không được phép chuyển điểm");
+                    "Account is not allowed to transfer points");
         }
 
         if (source.getRewardPoints() < amount) {
             throw new IllegalStateException(
-                    "Không đủ điểm");
+                    "Insufficient points");
         }
 
         long newTarget = Math.addExact(
@@ -405,30 +405,30 @@ public class TransferService {
 }
 ```
 
-**Điều kiện quan trọng của ví dụ:**
+**Critical conditions for this example:**
 
-- `authorizedTenantId` phải được lấy từ **ngữ cảnh xác thực/ủy quyền**, không tin tenant do client tự gửi.
-- Service được Spring tạo và caller **gọi qua bean/proxy**.
-- `couchbaseTransactionManager` là bean **đúng và có hiệu lực**.
-- Phiên bản Spring Data Couchbase đang dùng hỗ trợ transaction cho đường `findById`/`save` trong phạm vi này. Nếu không, phải dùng operations/transaction SDK được tài liệu phiên bản hỗ trợ.
-- Tất cả các mutation thuộc bất biến phải tham gia **cùng** transaction context.
-- Tài khoản ở đúng collection `appdata.loyalty.accounts`; metadata, quyền và timeout đã cấu hình.
-- Nếu callback có thể retry, code không tạo side effect bên ngoài và kiểm tra lại dữ liệu trong lần chạy mới.
-- Cần có **transferId/idempotency key** nếu client có thể retry một chuyển điểm sau timeout.
+- `authorizedTenantId` must come from an **authenticated/authorized context**, never trusting a client-supplied tenant blindly.
+- The service is Spring-managed and the caller **invokes it through the bean/proxy**.
+- `couchbaseTransactionManager` is the **correct and active** bean.
+- Your Spring Data Couchbase version supports transactions for the `findById`/`save` path in this scope. Otherwise, use operations/SDK transactions documented for your version.
+- All mutations belonging to the invariant must join **the same** transaction context.
+- Accounts live in the exact `appdata.loyalty.accounts` collection; metadata, permissions, and timeouts are configured.
+- Because the callback can retry, the code produces no external side effects and re-checks data on each retry attempt.
+- A **`transferId`/idempotency key** is needed if clients may retry a transfer after a timeout.
 
-**Không suy luận atomicity chỉ từ ví dụ code**. Phải chạy integration test abort sau mutation thứ nhất trên bộ phiên bản thực tế.
+**Do not infer atomicity solely from code examples.** Run an integration test that aborts after the first mutation on your actual version stack.
 
-### 8.1. Vì sao đặt annotation ở service thay vì từng repository?
+### 8.1. Why Place the Annotation on the Service Instead of Each Repository?
 
-Nếu một method `save` được transaction hóa độc lập, hai lần `save` có thể là hai đơn vị commit riêng, không bảo vệ tổng điểm. Service boundary cho phép Spring đặt **cùng một transaction** quanh cả quá trình kiểm tra điều kiện và thay đổi hai account — với điều kiện các operations tham gia context đúng.
+If individual `save` methods were transactional on their own, two `save` calls would be two separate commit units, failing to protect total points. A service boundary lets Spring wrap **both condition checks and the two account updates inside one transaction**—provided the operations properly join the context.
 
-### 8.2. Transaction không thay thế phân quyền
+### 8.2. Transactions Do Not Replace Authorization
 
-Một transaction commit nguyên tử vẫn có thể commit **dữ liệu sai tenant** nếu service không kiểm tra quyền. Atomicity nói về **tính thống nhất của commit**, không tự chứng minh yêu cầu nghiệp vụ được phép.
+An atomically committed transaction can still commit **wrong-tenant data** if the service fails to check permissions. Atomicity concerns **the unity of the commit**, not whether the business request was authorized.
 
-## 9. Caller đúng: gọi qua bean do Spring cung cấp
+## 9. Proper Caller: Invoking Through a Spring-Provided Bean
 
-Giả sử controller hoặc service điều phối inject `TransferService`:
+Suppose a controller or coordinator service injects `TransferService`:
 
 ```java
 package com.example.loyalty.web;
@@ -451,7 +451,7 @@ public class TransferEntryPoint {
             String targetKey,
             long amount) {
 
-        // Đây là lời gọi qua reference bean được inject.
+        // This call goes through the injected bean reference.
         transfers.transfer(
                 authorizedTenantId,
                 sourceKey,
@@ -461,13 +461,13 @@ public class TransferEntryPoint {
 }
 ```
 
-Vì `TransferEntryPoint` và `TransferService` là hai bean riêng, lời gọi có thể đi qua proxy của `TransferService`. Đây là cấu trúc dễ quan sát và kiểm thử.
+Because `TransferEntryPoint` and `TransferService` are two separate beans, the call goes through `TransferService`'s proxy. This structure is easy to observe and test.
 
-Nếu cần tách input validation không có side effect ra ngoài transaction để rút ngắn thời gian giữ transaction, có thể validate định dạng command ở tầng caller. Nhưng **những điều kiện phụ thuộc trạng thái Couchbase và phải đúng tại commit** cần được kiểm tra lại **bên trong transaction**.
+If you want to isolate side-effect-free input validation outside the transaction to shorten transaction duration, you can validate command formatting at the caller layer. However, **conditions depending on Couchbase state that must hold at commit** must be checked **inside the transaction**.
 
-## 10. Bẫy self-invocation: `this.transfer()` bỏ qua proxy
+## 10. The Self-Invocation Trap: `this.transfer()` Bypasses the Proxy
 
-Đây là lỗi phổ biến nhất khi tưởng đã có giao dịch.
+This is the most common mistake when assuming a transaction is active.
 
 ```java
 @Service
@@ -479,7 +479,7 @@ public class BadTransferService {
             String targetKey,
             long amount) {
 
-        // Gọi từ method cùng object:
+        // Called from a method on the same object:
         this.transfer(tenantId, sourceKey, targetKey, amount);
     }
 
@@ -489,23 +489,23 @@ public class BadTransferService {
             String sourceKey,
             String targetKey,
             long amount) {
-        // Các mutation ở đây có thể chạy không qua interceptor.
+        // Mutations here may execute without passing through the interceptor.
     }
 }
 ```
 
-Khi `handleRequest` chạy trên object target, lời gọi `this.transfer(...)` **không đi qua proxy Spring** trong mô hình proxy-based AOP. Do đó annotation trên `transfer` không bảo đảm transaction được mở.
+When `handleRequest` runs on the target object, calling `this.transfer(...)` **does not pass through the Spring proxy** under proxy-based AOP. Therefore, the annotation on `transfer` does not guarantee a transaction is opened.
 
 ```mermaid
 flowchart LR
     A["Caller"] --> B["Proxy"]
-    B --> C["handleRequest() trên target"]
+    B --> C["handleRequest() on target"]
     C --> D["this.transfer()"]
-    D --> E["Không đi qua proxy lần nữa"]
-    E --> F["@Transactional trên transfer không được intercept"]
+    D --> E["Does not re-enter proxy"]
+    E --> F["@Transactional on transfer is not intercepted"]
 ```
 
-### 10.1. Cách sửa ưu tiên: tách thành hai bean
+### 10.1. Preferred Fix: Split into Two Beans
 
 ```java
 @Service
@@ -529,43 +529,43 @@ public class TransferCoordinator {
 }
 ```
 
-Trong cấu trúc này, `TransferCoordinator` làm điều phối còn `TransferService.transfer` là transaction boundary. Cách này thường dễ hiểu hơn self-injection hoặc cố lấy proxy hiện tại trong business code.
+In this design, `TransferCoordinator` orchestrates while `TransferService.transfer` is the transaction boundary. This is usually clearer than self-injection or trying to look up the current proxy in business code.
 
-### 10.2. Một phương án khác: đưa transaction ra method ngoài
+### 10.2. Alternative: Move the Transaction to the Outer Method
 
-Nếu `handleRequest` chính là use case và không cần phân biệt transaction của `transfer`, có thể đặt `@Transactional` **trên `handleRequest`** được caller bên ngoài gọi qua proxy. Khi đó những thao tác bên trong nó có thể tham gia transaction đang hoạt động, nhưng vẫn cần kiểm tra manager và cách Spring Data Couchbase tích hợp.
+If `handleRequest` itself is the use case and does not need a separate transaction boundary from `transfer`, you can place `@Transactional` **on `handleRequest`** called by an external caller through the proxy. Operations inside it can then participate in the active transaction, though you still must verify the manager and Spring Data Couchbase integration.
 
-### 10.3. Không sửa bằng cách tự `new` object
+### 10.3. Do Not Fix by Instantiating with `new`
 
 ```java
 TransferService service = new TransferService(repository);
-service.transfer(...); // Không phải Spring bean/proxy.
+service.transfer(...); // Not a Spring bean/proxy.
 ```
 
-Object được tạo thủ công không nhận transaction advice do Spring container tạo. Dùng dependency injection hoặc một cách cấu hình proxy có chủ đích, không tự lắp object giao dịch bằng `new`.
+A manually constructed object does not receive transaction advice from the Spring container. Use dependency injection or intentional proxy configuration, never manual instantiation via `new` for transactional objects.
 
-## 11. Những lời gọi và method không được intercept như mong đợi
+## 11. Calls and Methods That Are Not Intercepted as Expected
 
-| Tình huống | Vấn đề | Hướng xử lý |
+| Scenario | Problem | How to Handle |
 | --- | --- | --- |
-| **Self-invocation** | `this.method()` không đi qua proxy | Tách service, gọi qua bean khác |
-| `new TransferService(...)` | Object không do Spring quản lý | Dùng `@Service` và inject bean |
-| `private` method có `@Transactional` | Không phải điểm intercept phù hợp cho proxy-based AOP | Đặt annotation trên public boundary |
-| `final` method/class với class-based proxy | Không override để intercept được | Để service/method non-final hoặc cấu hình phù hợp |
-| Method được gọi từ constructor | Proxy chưa sẵn sàng | Không thực hiện workflow transaction trong constructor |
-| `@PostConstruct` gọi method transactional nội bộ | Khởi tạo bean không phải lời gọi proxy thông thường | Dùng bean khác sau khi context sẵn sàng nếu thực sự cần |
-| Annotation ở interface nhưng proxy strategy thay đổi | Việc phát hiện annotation phụ thuộc hình thức/config | Ưu tiên annotate implementation public method và test |
-| Method không nằm trên interface của JDK proxy | Caller không gọi được qua contract proxy đó | Dùng interface phù hợp hoặc class-based proxy |
-| `@Async`/thread mới | Context có thể không được truyền sang thread khác | Thiết kế giao dịch ở nơi công việc thực thi |
-| Callback SDK chạy ngoài Spring context | Không tự tham gia Spring-managed transaction | Dùng context/API phù hợp |
-| Nhiều transaction managers | Có thể chọn manager sai | Dùng qualifier rõ ràng, kiểm tra bean |
-| Exception bị bắt và nuốt | Boundary tưởng hoàn thành bình thường | Phân loại lỗi, báo/abort đúng contract |
+| **Self-invocation** | `this.method()` bypasses the proxy | Split services, call via another bean |
+| `new TransferService(...)` | Object not managed by Spring | Use `@Service` and inject bean |
+| `private` method with `@Transactional` | Not a suitable interception point for proxy-based AOP | Place annotation on public boundary |
+| `final` method/class with class-based proxy | Cannot override to intercept | Keep service/method non-final or configure properly |
+| Method called from constructor | Proxy is not ready yet | Do not run transactional workflows in constructors |
+| `@PostConstruct` calling internal transactional method | Bean initialization is not a normal proxy call | Invoke another bean after context ready if truly needed |
+| Annotation on interface when proxy strategy changes | Annotation discovery depends on proxy mode/config | Prefer annotating implementation public methods and testing |
+| Method not on JDK proxy interface | Caller cannot invoke it through that proxy contract | Expose on interface or use class-based proxy |
+| `@Async`/new thread | Context may not propagate to another thread | Establish transaction boundary where work executes |
+| SDK callback running outside Spring context | Does not automatically join Spring-managed transaction | Use appropriate context/API |
+| Multiple transaction managers | May select the wrong manager | Use explicit qualifier, verify beans |
+| Exception caught and swallowed | Boundary appears to finish normally | Classify errors, report/abort per contract |
 
-### 11.1. Ghi chú về Kotlin
+### 11.1. Note on Kotlin
 
-Class và method Kotlin mặc định thường `final`. Nếu dùng Spring AOP class-based proxy, hãy sử dụng cấu hình **kotlin-spring/all-open plugin** hoặc làm cho những method cần intercept có thể được mở theo cơ chế phù hợp. Không dựa vào một test dùng Java class để kết luận Kotlin service đang được proxy đúng.
+Kotlin classes and methods are `final` by default. If using Spring AOP class-based proxies, configure the **kotlin-spring/all-open plugin** or make methods open as appropriate. Do not rely on a Java-class test to conclude a Kotlin service is being proxied properly.
 
-### 11.2. Có thể nhìn proxy qua test
+### 11.2. Checking the Proxy via Test
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -588,43 +588,43 @@ class ProxyWiringTest {
 }
 ```
 
-Test này chứng minh bean được proxy bởi AOP, **không chứng minh interceptor transaction đúng** và **không chứng minh hai mutation rollback cùng nhau**. Có nhiều kiểu advice khác cũng tạo proxy. Cần một test dữ liệu như mục 21.
+This test proves the bean is wrapped by an AOP proxy; it **does not prove the transaction interceptor is the right one** and **does not prove two mutations roll back together**. Many other advice types also create proxies. You still need a data test as in Section 21.
 
-## 12. Chọn đúng transaction manager khi có JPA hoặc module khác
+## 12. Choosing the Right Transaction Manager with JPA or Other Modules
 
-Một ứng dụng Spring Boot có thể đồng thời dùng:
+A Spring Boot application may simultaneously use:
 
-- `CouchbaseRepository` và manager Couchbase.
-- `JpaRepository` và `JpaTransactionManager`.
-- Các thành phần transactional cho message hoặc datastore khác.
+- `CouchbaseRepository` and the Couchbase manager.
+- `JpaRepository` and `JpaTransactionManager`.
+- Transactional components for messaging or other datastores.
 
-Nếu chỉ viết:
+If you write only:
 
 ```java
 @Transactional
 public void transfer(...) {
-    // Manager nào sẽ được Spring chọn?
+    // Which manager will Spring choose?
 }
 ```
 
-Spring phải phân giải một manager theo cấu hình. Khi có nhiều candidate, có thể chọn manager không mong muốn hoặc gặp lỗi mơ hồ.
+Spring must resolve a single manager from configuration. With multiple candidates, it may pick an unintended manager or fail with ambiguity.
 
-Dùng tên bean rõ ràng khi thích hợp:
+Use an explicit bean name where appropriate:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
 public void transfer(...) {
-    // Các Couchbase operations được hỗ trợ.
+    // Supported Couchbase operations.
 }
 ```
 
-Và với nghiệp vụ chỉ thuộc RDBMS, chọn manager JPA tương ứng theo bean name thực tế, chẳng hạn `transactionManager` hoặc tên được dự án cấu hình.
+And for RDBMS-only business operations, select the corresponding JPA manager by its actual bean name, such as `transactionManager` or the project-configured name.
 
-**Không có transaction phân tán xuyên Couchbase + JPA** chỉ nhờ một annotation. Chọn Couchbase manager không làm PostgreSQL tham gia commit Couchbase; chọn JPA manager cũng không làm các mutation Couchbase rollback theo JPA.
+**There is no distributed transaction across Couchbase + JPA** from a single annotation. Selecting the Couchbase manager does not make PostgreSQL join a Couchbase commit; selecting the JPA manager does not make Couchbase mutations roll back with JPA.
 
-Một workflow xuyên datastore thường cần **nguồn sự thật**, **outbox**, **saga**, **idempotency** và đối soát theo yêu cầu nghiệp vụ.
+A cross-datastore workflow typically requires a **source of truth**, **outbox**, **saga**, **idempotency**, and reconciliation per business requirements.
 
-### 12.1. Xác minh bean trong application context
+### 12.1. Inspecting Beans in the Application Context
 
 ```java
 import java.util.Map;
@@ -641,38 +641,38 @@ public void inspectManagers(ApplicationContext context) {
 }
 ```
 
-Kết quả phụ thuộc các bean đang được tạo. Không suy ra bean tên `couchbaseTransactionManager` chỉ vì tên được tài liệu sử dụng; nếu cần, kiểm tra trong context và xác minh class/manager đúng.
+Output depends on the beans actually registered. Do not assume a bean named `couchbaseTransactionManager` exists solely because docs use that name; inspect the context and verify the exact class/manager when needed.
 
-## 13. `@Transactional` và quy tắc lỗi/rollback
+## 13. `@Transactional` and Error/Rollback Rules
 
-Trong Spring transaction thông thường, rollback mặc định thường xảy ra khi method ném **unchecked exception** (`RuntimeException` hoặc `Error`), trong khi checked exception có thể có quy tắc khác. Tuy nhiên, Spring Data Couchbase có **callback-based transaction integration**; một số dòng phiên bản mô tả các thuộc tính `rollbackFor`/`noRollbackFor` hoặc những metadata transaction khác **không được áp dụng y hệt manager JPA**.
+In standard Spring transactions, default rollback typically occurs when a method throws an **unchecked exception** (`RuntimeException` or `Error`), while checked exceptions may follow different rules. However, Spring Data Couchbase uses **callback-based transaction integration**; some version lines document that `rollbackFor`/`noRollbackFor` or certain other transaction metadata attributes **are not applied identically to JPA managers**.
 
-Vì vậy phải phân biệt:
+Therefore, distinguish:
 
-1. **Quy tắc Spring ở mức tổng quát**.
-2. **Hành vi thực sự của `CouchbaseCallbackTransactionManager`** trong phiên bản được dùng.
-3. **Lỗi transaction SDK**, gồm conflict/retry, abort và trạng thái commit chưa rõ.
+1. **General Spring rules.**
+2. **Actual behavior of `CouchbaseCallbackTransactionManager`** in your deployed version.
+3. **SDK transaction errors**, including conflicts/retries, aborts, and ambiguous commit outcomes.
 
-Đừng khẳng định `noRollbackFor = IllegalStateException.class` sẽ luôn làm Couchbase commit một phần mutation đã stage. Cũng không áp dụng máy móc `isolation = SERIALIZABLE` nếu Couchbase manager không hỗ trợ mức đó.
+Do not claim `noRollbackFor = IllegalStateException.class` will always make Couchbase commit partially staged mutations. Likewise, do not mechanically set `isolation = SERIALIZABLE` if the Couchbase manager does not support that level.
 
-### 13.1. Tránh dựa vào checked exception để điều khiển commit
+### 13.1. Avoid Relying on Checked Exceptions to Control Commit
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
 public void transfer() throws BusinessCheckedException {
-    // Stage mutation, rồi throw checked exception.
+    // Stage mutation, then throw checked exception.
 }
 ```
 
-Không nên quyết định “checked exception thì commit, unchecked thì rollback” bằng cảm tính. Cần kiểm tra compatibility của transaction integration và viết test abort theo từng loại exception nếu hợp đồng nghiệp vụ phụ thuộc vào điều này.
+Do not guess "checked exception commits, unchecked rolls back." Verify compatibility of your transaction integration and write abort tests for each exception type if your business contract depends on it.
 
-Cách đơn giản hơn là thiết kế **một lỗi nghiệp vụ bắt buộc abort** bằng exception được cơ chế transaction thực tế xử lý rõ ràng, và kiểm chứng qua integration test.
+A simpler approach is designing **mandatory business aborts** using exceptions clearly handled by the active transaction mechanism, and verifying via integration tests.
 
-### 13.2. Nuốt exception trong method làm thay đổi tín hiệu hoàn tất
+### 13.2. Swallowing Exceptions Inside the Method Alters Completion Signals
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -682,16 +682,16 @@ public void unsafeTransfer() {
         applyTargetMutation();
     } catch (RuntimeException ex) {
         logger.error("Transfer failed", ex);
-        // Lỗi bị nuốt. Method có thể kết thúc bình thường.
+        // Error is swallowed. The method may complete normally.
     }
 }
 ```
 
-Transaction infrastructure có thể thấy method body trả về bình thường, trong khi nghiệp vụ đã không hoàn tất. Tùy SDK/context, một operation có thể đã khiến transaction bị đánh dấu thất bại; nhưng **không được dựa vào sự mơ hồ đó để bảo vệ dữ liệu**.
+The transaction infrastructure may observe the method body returning normally even though the business operation did not complete. Depending on the SDK/context, an earlier failed operation might already mark the transaction failed; however, **never rely on that ambiguity to protect data**.
 
-Hãy phân loại exception ở tầng phù hợp, bảo đảm transaction abort theo API/context hỗ trợ và phát tín hiệu lỗi ra caller. Chỉ chuyển exception thành response sau khi transaction outcome đã được xử lý đúng.
+Classify exceptions at the appropriate layer, ensure the transaction aborts per supported API/context, and propagate an error signal to the caller. Only translate exceptions into responses after the transaction outcome has been properly handled.
 
-### 13.3. Return value không thay cho rollback
+### 13.3. A Return Value Does Not Replace Rollback
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -699,62 +699,62 @@ public boolean tryTransfer() {
     if (!businessCondition()) {
         return false;
     }
-    // Các mutation khác...
+    // Other mutations...
     return true;
 }
 ```
 
-`return false` tự thân là **kết thúc bình thường**, không phải một tín hiệu “rollback transaction”. Nếu không có mutation nào trước đó thì return sớm có thể phù hợp. Nếu đã stage một phần mutation, phải sử dụng cơ chế abort được hỗ trợ hoặc ném exception phù hợp, không dùng boolean để mặc định rollback.
+`return false` by itself is a **normal completion**, not a "rollback transaction" signal. If no mutations occurred earlier, returning early may be fine. If partial mutations were already staged, use a supported abort mechanism or throw an appropriate exception rather than relying on a boolean return to roll back.
 
-## 14. Callback transaction có thể được thực thi lại
+## 14. Transaction Callbacks Can Be Re-Executed
 
-Couchbase transactions có cơ chế xử lý xung đột và retry. Trong những integration sử dụng callback, phần code nghiệp vụ bên trong một transaction có thể được thực thi lại theo chính sách SDK/manager.
+Couchbase transactions include conflict-handling and retry mechanisms. In integrations using callbacks, business code inside a transaction may be executed multiple times per SDK/manager policy.
 
-Hậu quả: không đặt **tác động ngoài Couchbase không thể rollback** trực tiếp trong callback có thể retry.
+Consequence: never place **non-rollbackable side effects outside Couchbase** directly inside a retryable callback.
 
-Không nên:
+Avoid:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
 public void transferAndNotify() {
     updateAccounts();
-    emailService.sendReceipt(); // Có thể gửi trước commit hoặc bị lặp.
+    emailService.sendReceipt(); // May be sent before commit or duplicated.
 }
 ```
 
-Tương tự cần tránh:
+Similarly, avoid:
 
-- Gọi cổng thanh toán rồi giả định rollback Couchbase sẽ hoàn tiền.
-- Gửi thông điệp broker trước khi transaction commit.
-- Gọi một API bên ngoài không có idempotency key.
-- Tăng counter ở một datastore khác.
-- Sinh một mã yêu cầu mới *mỗi lần callback retry* khiến hệ thống không thể phát hiện yêu cầu trùng.
+- Calling a payment gateway assuming a Couchbase rollback will refund it.
+- Sending broker messages before the transaction commits.
+- Calling an external API without an idempotency key.
+- Incrementing a counter in another datastore.
+- Generating a fresh request ID *on every callback retry*, making duplicate requests undetectable.
 
-Một phương án phổ biến là **transactionally ghi business record và outbox event** trong cùng nguồn sự thật, rồi dispatcher gửi sự kiện sau commit theo cơ chế idempotent. Đối với nghiệp vụ cross-datastore, dùng saga/reconciliation nếu yêu cầu.
+A common pattern is **transactionally writing the business record and an outbox event** in the same source of truth, then having a dispatcher publish events post-commit idempotently. For cross-datastore workflows, use sagas/reconciliation if required.
 
-### 14.1. Idempotency xử lý retry bên ngoài transaction
+### 14.1. Idempotency Handles Retries Outside the Transaction
 
-Client có thể gửi lại lệnh chuyển điểm sau HTTP timeout. Dù transaction SDK có cơ chế retry nội bộ, **retry từ client là một lần gọi nghiệp vụ mới** nếu không có định danh ổn định.
+A client may resend a transfer command after an HTTP timeout. Even though the transaction SDK has internal retries, **a retry from the client is a new business invocation** without a stable identifier.
 
-Thiết kế:
+Design:
 
 ```text
 transferId = transfer::tenant-a::T9001
 
-Trong cùng đơn vị nghiệp vụ được bảo vệ:
-  bảo đảm transferId chỉ được ghi nhận một lần
-  trừ điểm A101
-  cộng điểm A102
-  lưu trạng thái transfer
+Within the same protected business unit:
+  ensure transferId is recorded only once
+  deduct points from A101
+  add points to A102
+  save transfer status
 ```
 
-Khi client retry cùng `transferId`, hệ thống trả lại kết quả/trạng thái đã có, không chuyển điểm thêm lần nữa. `existsById` rồi ghi không đủ để bảo vệ tính duy nhất trước nhiều request đồng thời; cần insert-only hoặc điều kiện ghi được bảo vệ trong transaction tương ứng.
+When the client retries the same `transferId`, the system returns the existing outcome/status without transferring points again. Checking `existsById` before writing is not enough against concurrent requests; use insert-only or conditional writes protected inside the corresponding transaction.
 
-## 15. Transaction context không tự truyền qua mọi luồng thực thi
+## 15. Transaction Context Does Not Automatically Propagate Across Arbitrary Execution Flows
 
-Trong các mô hình imperative truyền thống, Spring thường ràng buộc transaction context với việc thực thi trong cùng luồng theo hạ tầng của manager. Couchbase callback integration có cơ chế riêng; **không nên suy rằng context sẽ tự lan qua thread hoặc API bất kỳ**.
+In traditional imperative models, Spring typically binds transaction context to same-thread execution per the manager's infrastructure. Couchbase callback integration has its own mechanics; **do not assume context automatically propagates across arbitrary threads or APIs**.
 
-Ví dụ có nguy cơ tách khỏi context:
+Example risking context detachment:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -763,36 +763,36 @@ public void transfer() {
 
     new Thread(() -> {
         accounts.save(target);
-    }).start(); // Đừng giả định tham gia transaction ngoài thread.
+    }).start(); // Do not assume off-thread execution joins the transaction.
 }
 ```
 
-Tương tự, với `@Async` hoặc `CompletableFuture.supplyAsync(...)`, công việc có thể chạy sau khi method ngoài đã kết thúc hoặc trong thread/context khác. Đặt annotation lên method ngoài không tự kéo mutation bất đồng bộ vào cùng transaction.
+Similarly, with `@Async` or `CompletableFuture.supplyAsync(...)`, work may run after the outer method exits or on another thread/context. Annotating the outer method does not pull asynchronous mutations into the same transaction.
 
-Nếu nghiệp vụ cần nhiều operation nguyên tử, ưu tiên thực hiện chúng trong **cùng một callback/context được API transaction hỗ trợ**. Với công việc thực sự bất đồng bộ, cân nhắc transaction boundary riêng và cơ chế saga/outbox thay vì cố kéo dài context xuyên thread.
+If a business operation needs multiple atomic operations, prefer executing them inside **the same callback/context supported by the transaction API**. For genuinely asynchronous work, use separate transaction boundaries and saga/outbox mechanisms rather than trying to stretch context across threads.
 
-### 15.1. Không giữ transaction qua gọi HTTP dài
+### 15.1. Do Not Hold a Transaction Open Across Slow HTTP Calls
 
-Ví dụ:
+Example:
 
 ```text
-1. Mở transaction
-2. Gọi payment gateway (mất 4 giây)
-3. Ghi hai document
-4. Gửi email
+1. Open transaction
+2. Call payment gateway (takes 4 seconds)
+3. Write two documents
+4. Send email
 5. Commit
 ```
 
-Đây là luồng dễ làm transaction kéo dài, tăng conflict và có side effect ngoài Couchbase. Một thiết kế tốt hơn thường chia rõ:
+This flow easily prolongs the transaction, increases conflicts, and introduces external side effects outside Couchbase. A better design usually separates:
 
-- Xác nhận/giữ trạng thái nghiệp vụ ngắn trong datastore.
-- Gọi dịch vụ ngoài với idempotency key.
-- Cập nhật trạng thái hoàn tất/bù trừ theo workflow.
-- Phát sự kiện hậu commit một cách có thể retry.
+- Confirming/reserving short-lived business state in the datastore.
+- Calling external services with an idempotency key.
+- Updating completion/compensation status per workflow.
+- Emitting post-commit events in a retryable manner.
 
-## 16. Reactive `@Transactional` khác với imperative
+## 16. Reactive `@Transactional` Differs from Imperative
 
-Spring Data Couchbase có `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate` trả `Mono` hoặc `Flux`. Trong reactive, một method có thể **trả về publisher trước khi thao tác dữ liệu thật bắt đầu**; subscription mới khởi động quá trình.
+Spring Data Couchbase provides `ReactiveCouchbaseRepository`/`ReactiveCouchbaseTemplate` returning `Mono` or `Flux`. In reactive code, a method **returns a publisher before real data operations start**; subscription triggers execution.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -802,15 +802,15 @@ public Mono<Account> load(String key) {
 }
 ```
 
-Vì vậy:
+Therefore:
 
-- Transaction context cho reactive phải được gắn vào **subscription/publisher** theo cơ chế reactive transaction integration được hỗ trợ.
-- Không tự giả định `ThreadLocal` của transaction imperative là đủ cho toàn bộ pipeline reactive.
-- `Mono.when(saveA, saveB)` chỉ phối hợp kết quả các publisher; **không tự tạo transaction nhiều document**.
-- `retryWhen`/resubscribe có thể khiến mutation chạy lại: cần idempotency.
-- `block()` trong event loop có thể gây nghẽn, và không phải cách “giữ transaction sống”.
+- Reactive transaction context must be attached to the **subscription/publisher** via supported reactive transaction integration.
+- Do not assume imperative `ThreadLocal` context covers an entire reactive pipeline.
+- `Mono.when(saveA, saveB)` only coordinates publisher results; **it does not create a multi-document transaction**.
+- `retryWhen`/resubscribe can cause mutations to re-execute: idempotency is required.
+- `block()` on an event loop can cause stalling and is not a way to "keep a transaction alive."
 
-### 16.1. Ví dụ cấu trúc reactive service
+### 16.1. Reactive Service Structure Example
 
 ```java
 package com.example.loyalty.service;
@@ -838,7 +838,7 @@ public class ReactiveAccountService {
                 .one(key)
                 .switchIfEmpty(Mono.error(
                         new IllegalArgumentException(
-                                "Account không tồn tại")))
+                                "Account does not exist")))
                 .flatMap(account -> {
                     account.setStatus("SUSPENDED");
                     return template.replaceById(Account.class)
@@ -848,11 +848,11 @@ public class ReactiveAccountService {
 }
 ```
 
-Ví dụ chỉ thao tác trên **một document** để tập trung vào cơ chế phương thức reactive. Nó giả định phiên bản Spring Data Couchbase hỗ trợ interception và reactive operations tương ứng. Với nhiều document, kiểm tra **toàn bộ các publisher** được thực thi trong cùng transaction context chứ không chỉ có annotation ở method trả publisher.
+This example operates on **a single document** to focus on the reactive method mechanics. It assumes your Spring Data Couchbase version supports interception and corresponding reactive operations. For multiple documents, verify that **all participating publishers** execute inside the same transaction context rather than merely placing an annotation on a publisher-returning method.
 
 ### 16.2. `CouchbaseTransactionalOperator`
 
-Spring Data Couchbase có API **`CouchbaseTransactionalOperator`** dành cho phạm vi giao dịch được xây bằng code trong các dòng phiên bản hỗ trợ.
+Spring Data Couchbase provides the **`CouchbaseTransactionalOperator`** API for programmatic transaction scoping in supporting version lines.
 
 ```java
 import org.springframework.data.couchbase.transaction.CouchbaseTransactionalOperator;
@@ -875,15 +875,15 @@ public Mono<Account> suspendWithinOperator(
 }
 ```
 
-Đây là ví dụ về **ý tưởng dùng operator chuyên biệt**; kiểu trả về và chữ ký `execute`/cách chuyển từ publisher cần được đối chiếu Javadoc đúng phiên bản. Không được thay bằng một operator chung khác rồi giả định callback-based manager hoạt động tương đương.
+This illustrates **the concept of using the dedicated operator**; return types, `execute` signatures, and publisher conversions must be checked against your version's Javadoc. Do not swap in another generic operator assuming a callback-based manager behaves identically.
 
-### 16.3. Reactor context khác với gọi nội bộ Java
+### 16.3. Reactor Context vs. Internal Java Calls
 
-Ngay cả khi reactive transaction được cấu hình đúng, việc gọi method nội bộ từ `this` trước khi publisher được bọc có thể bỏ qua **transaction advice**. Cần bảo đảm publisher thực sự đi qua proxy hoặc được bọc bằng operator. Không trộn imperative repository calls trong reactive pipeline rồi mặc định chúng tham gia transaction reactive.
+Even when reactive transactions are configured properly, calling an internal method via `this` before the publisher is wrapped can bypass **transaction advice**. Ensure the publisher actually passes through the proxy or is wrapped by the operator. Do not mix imperative repository calls inside a reactive pipeline assuming they join the reactive transaction.
 
-## 17. Spring `@Transactional` và SDK transaction callback
+## 17. Spring `@Transactional` and SDK Transaction Callbacks
 
-Couchbase Java SDK cũng có API giao dịch độc lập với Spring:
+The Couchbase Java SDK also provides a transaction API independent of Spring:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -891,7 +891,7 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-Ví dụ ngắn cho hai document:
+Short two-document example:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -917,7 +917,7 @@ public void transferWithSdk(
         long oldTarget = target.getLong("rewardPoints");
 
         if (amount <= 0 || oldSource < amount) {
-            throw new IllegalStateException("Không đủ điểm");
+            throw new IllegalStateException("Insufficient points");
         }
 
         long newTarget = Math.addExact(oldTarget, amount);
@@ -932,28 +932,28 @@ public void transferWithSdk(
 }
 ```
 
-Ví dụ này **chỉ minh họa transaction SDK**: production cần kiểm tra tenant đã ủy quyền, trạng thái account, source/target khác nhau, idempotency và quyền truy cập. `Collection` phải trỏ đúng `appdata.loyalty.accounts`.
+This example **only illustrates SDK transactions**: production needs authorized tenant checks, account status checks, distinct source/target validation, idempotency, and access permissions. `Collection` must point to `appdata.loyalty.accounts`.
 
-Điều quan trọng:
+Key points:
 
-- `ctx.get` và `ctx.replace` là thao tác trong **cùng transaction SDK context**.
-- `repository.save(...)` gọi ở bên ngoài callback/context không tự tham gia transaction SDK.
-- Một Spring service có `@Transactional` không tự kéo mọi `cluster.collection(...).upsert(...)` thô vào Spring transaction.
-- Spring Data Couchbase có thể hỗ trợ tích hợp operations trong SDK callback theo phiên bản, nhưng phải xác minh API và kiểm thử, **không suy từ việc method Java nằm trong lambda**.
+- `ctx.get` and `ctx.replace` operate within **the same SDK transaction context**.
+- `repository.save(...)` called outside the callback/context does not automatically join the SDK transaction.
+- A Spring service with `@Transactional` does not automatically pull raw `cluster.collection(...).upsert(...)` calls into a Spring transaction.
+- Spring Data Couchbase may support integrating operations inside an SDK callback depending on version, but verify the API and test it—**do not assume it merely because a Java method sits inside a lambda**.
 
-Nếu kiến trúc chỉ cần một use case transaction đặc biệt, có thể viết một adapter transaction SDK riêng, giữ Repository cho CRUD thông thường.
+If your architecture only needs one specialized transactional use case, you can build a dedicated SDK transaction adapter while keeping Repositories for regular CRUD.
 
-## 18. Proxy không giải quyết CAS, SQL++ hoặc keyspace sai
+## 18. Proxies Do Not Fix CAS, SQL++, or Wrong Keyspaces
 
-Khi transaction đã được intercept đúng, các yêu cầu Couchbase khác vẫn tồn tại.
+Once a transaction is properly intercepted, other Couchbase requirements still apply.
 
-### 18.1. CAS và `@Version`
+### 18.1. CAS and `@Version`
 
-`@Version` cho biết entity đang mang CAS metadata của document. Nó giúp phát hiện cập nhật từ một bản cũ trong các operation được hỗ trợ, nhưng **không tự tạo atomicity nhiều document**. Nếu SDK mutation bên ngoài transaction sửa account, entity Spring Data đọc trước đó có thể mang CAS cũ; service phải tải lại và tính toán theo trạng thái mới.
+`@Version` indicates the entity carries the document's CAS metadata. It detects updates from a stale copy in supported operations, but **does not create multi-document atomicity**. If an out-of-transaction SDK mutation modifies an account, a previously read Spring Data entity will hold an outdated CAS; the service must reload and recalculate from the latest state.
 
-### 18.2. Bucket, scope, collection
+### 18.2. Bucket, Scope, Collection
 
-Repository entity có:
+A repository entity has:
 
 ```java
 @Document
@@ -962,11 +962,11 @@ Repository entity có:
 class Account { /* ... */ }
 ```
 
-Điều đó chọn `appdata.loyalty.accounts` khi bucket của ứng dụng là `appdata`. Cùng key trong một collection khác là **document khác**; một transaction trên sai collection không bảo vệ đúng bất biến, dù proxy và annotation đều chạy.
+This selects `appdata.loyalty.accounts` when the application's bucket is `appdata`. The same key in another collection is **a different document**; a transaction on the wrong collection fails to protect the intended invariant, even when both proxy and annotation run.
 
-### 18.3. SQL++ và chỉ mục
+### 18.3. SQL++ and Indexes
 
-Đọc theo key thường là KV lookup. Nhưng query theo JSON như:
+Key-based reads are typically KV lookups. However, JSON-based queries such as:
 
 ```sql
 SELECT META(a).id
@@ -975,7 +975,7 @@ WHERE a.tenantId = $tenantId
   AND a.status = "OPEN";
 ```
 
-thường cần SQL++ index phù hợp:
+typically require an appropriate SQL++ index:
 
 ```sql
 CREATE INDEX ix_accounts_tenant_status
@@ -985,94 +985,94 @@ ON `appdata`.`loyalty`.`accounts`(
 );
 ```
 
-Transaction không tự tạo index. Query độc lập có thể dùng scan consistency như `NOT_BOUNDED` hoặc `REQUEST_PLUS`; chúng **không thay thế transaction**, cũng không tự bảo vệ một quota được kiểm tra bằng `COUNT(*)` trước khi insert.
+Transactions do not auto-create indexes. Standalone queries may use scan consistency such as `NOT_BOUNDED` or `REQUEST_PLUS`; these **do not replace transactions**, nor do they protect a quota checked with `COUNT(*)` before insert.
 
-### 18.4. Bất biến theo tập có thể cần guard document
+### 18.4. Set Invariants May Need a Guard Document
 
-Nếu quy tắc là tenant chỉ có tối đa 100 reservation ACTIVE, hai request có thể cùng đếm 99 rồi tạo hai document khác key. Chỉ có transaction chưa đủ nếu mức isolation và cách nhận diện xung đột không bảo vệ predicate theo kỳ vọng. Một giải pháp là cùng đọc/cập nhật **`quota::tenant-a`** trong transaction tạo reservation, tạo điểm tranh chấp chung và bảo vệ invariant.
+If the rule is that a tenant may have at most 100 ACTIVE reservations, two requests can both count 99 and insert two documents with different keys. A transaction alone may not suffice if isolation and conflict detection do not protect the predicate as expected. One solution is to read/update **`quota::tenant-a`** inside the reservation-creation transaction, creating a shared contention point and protecting the invariant.
 
-### 18.5. TTL và durability
+### 18.5. TTL and Durability
 
-- Document có TTL có thể hết hạn độc lập; không tự cập nhật counter/quota document khác.
-- Cần kiểm tra thao tác `save`/replace giữ hay đặt lại expiration ở API cụ thể.
-- Durability là chính sách xác nhận lưu trữ, **không thay thế atomicity**.
-- Timeout/cluster topology/ATR metadata/RBAC vẫn ảnh hưởng giao dịch dù service đã có `@Transactional`.
+- Documents with TTL can expire independently; they do not automatically update another counter/quota document.
+- Verify whether `save`/replace preserves or resets expiration in your specific API.
+- Durability is a storage acknowledgment policy, **not a substitute for atomicity**.
+- Timeouts/cluster topology/ATR metadata/RBAC still affect transactions even when the service has `@Transactional`.
 
-## 19. Vì sao transaction nên ngắn?
+## 19. Why Should Transactions Be Short?
 
-Một service boundary tốt **không nên lớn hơn bất biến cần bảo vệ**.
+A good service boundary **should never be wider than the invariant it protects**.
 
-Ví dụ có hai thiết kế:
+Consider two designs:
 
 ```text
-Thiết kế A:
+Design A:
 @Transactional
-  đọc 5000 document
-  gọi external API
-  gửi email
-  cập nhật 2 account
-  tính báo cáo PDF
+  read 5,000 documents
+  call external API
+  send email
+  update 2 accounts
+  generate PDF report
   commit
 
-Thiết kế B:
-  xác thực và kiểm tra request
+Design B:
+  authenticate and validate request
   @Transactional:
-      đọc 2 account
-      kiểm tra điểm/trạng thái/tenant
-      ghi 2 account + transfer record
-  sau commit:
-      phát sự kiện qua outbox/dispatcher
-      cập nhật báo cáo bất đồng bộ
+      read 2 accounts
+      check points/status/tenant
+      write 2 accounts + transfer record
+  post-commit:
+      publish event via outbox/dispatcher
+      update report asynchronously
 ```
 
-Thiết kế B thường dễ kiểm soát hơn vì:
+Design B is typically far more manageable because:
 
-- Ít read/write set, giảm conflict.
-- Không kéo dài transaction qua network/IO ngoài.
-- Xác định retry/idempotency ở ranh giới use case.
-- Tách phần không cần atomicity khỏi phần cần bảo vệ.
-- Dễ kiểm thử rollback và đối soát khi commit chưa rõ.
+- Smaller read/write set reduces conflicts.
+- Transactions are not held open across external network/IO calls.
+- Retries/idempotency are clearly defined at the use-case boundary.
+- Parts not requiring atomicity are separated from the protected core.
+- Rollback testing and reconciliation on ambiguous commits are easier.
 
-Một transaction lâu và rộng làm tăng khả năng timeout, xung đột và chi phí điều phối. “Đặt `@Transactional` trên method lớn nhất” không phải mặc định đúng.
+Long, wide transactions increase timeout probability, contention, and coordination overhead. "Put `@Transactional` on the biggest method" is not a good default.
 
-## 20. Chẩn đoán khi `@Transactional` không có tác dụng
+## 20. Diagnosing When `@Transactional` Has No Effect
 
-| Dấu hiệu | Khả năng nguyên nhân | Kiểm tra |
+| Symptom | Possible Cause | What to Check |
 | --- | --- | --- |
-| Hai mutation vẫn hoàn tất một phần | Proxy không chạy, manager sai hoặc operation ngoài context | Integration test có lỗi giữa hai ghi |
-| Method được annotate nhưng gọi nội bộ | Self-invocation bypass proxy | Tách bean, xác minh đường gọi |
-| Unit test trực tiếp `new Service` vẫn pass | Không có container/proxy trong test | `@SpringBootTest` với bean được inject |
-| Bean `TransferService` không phải AOP proxy | Transaction advice không được cấu hình/phát hiện | Kiểm tra `@EnableTransactionManagement` và context |
-| Bean có proxy nhưng vẫn không rollback | Manager/operation integration hoặc rollback behavior sai | Kiểm tra manager, mapping, version và lỗi thực |
-| Có cả JPA và Couchbase managers | Chọn sai `TransactionManager` | Dùng qualifier, quan sát bean |
-| Exception bị bắt trong method rồi return | Interceptor không nhận tín hiệu lỗi | Propagate/abort theo contract |
-| `@Transactional` trên private/final method | Không được proxy phù hợp | Public non-final method/bean |
-| Gọi `@Async` sau khi mở transaction | Công việc chạy ngoài thread/context | Tạo transaction boundary tại nơi thực thi |
-| Đặt annotation lên method reactive nhưng không subscribe | Publisher chưa thực thi | Test subscription và transaction outcome |
-| `Mono.when` ghi một phần | Phối hợp publisher không phải transaction | Dùng reactive transaction context |
-| Callback chạy lặp và gửi email hai lần | Retry nội bộ/application retry | Outbox/idempotency |
-| Query theo JSON lỗi | Thiếu Query/Index Service/index | Kiểm tra SQL++ `EXPLAIN` |
-| Repository và SDK thấy key khác nhau | Sai bucket/scope/collection | Kiểm tra keyspace thực |
-| `@Version` conflict | CAS đã cũ | Tải lại hoặc xử lý optimistic conflict |
-| Timeout commit | Kết quả có thể chưa rõ | Đối soát theo transferId |
-| Production lỗi transaction metadata | RBAC/ATR hoặc topology khác dev | Kiểm tra quyền, timeout và cleanup |
+| Two mutations still complete partially | Proxy did not run, wrong manager, or out-of-context operation | Integration test failing between two writes |
+| Annotated method called internally | Self-invocation bypassed proxy | Split beans, trace call path |
+| Unit test instantiating `new Service` passes | No container/proxy in the test | Use `@SpringBootTest` with injected bean |
+| `TransferService` bean is not an AOP proxy | Transaction advice not configured/detected | Check `@EnableTransactionManagement` and context |
+| Bean is proxied yet does not roll back | Wrong manager/operation integration or rollback behavior | Check manager, mapping, version, and actual error |
+| Both JPA and Couchbase managers exist | Wrong `TransactionManager` selected | Use qualifier, inspect beans |
+| Exception caught in method and returned | Interceptor receives no error signal | Propagate/abort per contract |
+| `@Transactional` on private/final method | Not proxyable as configured | Public non-final method/bean |
+| Calling `@Async` after opening transaction | Work runs on another thread/context | Establish transaction boundary where execution runs |
+| Annotation on reactive method without subscribing | Publisher never executed | Test subscription and transaction outcome |
+| `Mono.when` writes partially | Publisher coordination is not a transaction | Use reactive transaction context |
+| Callback retries and sends email twice | Internal retry/application retry | Outbox/idempotency |
+| JSON query fails | Missing Query/Index Service/index | Check SQL++ `EXPLAIN` |
+| Repository and SDK see different keys | Wrong bucket/scope/collection | Check actual keyspace |
+| `@Version` conflict | Stale CAS | Reload or handle optimistic conflict |
+| Commit timeout | Outcome may be unknown | Reconcile by `transferId` |
+| Production fails transaction metadata | RBAC/ATR or topology differs from dev | Check permissions, timeouts, and cleanup |
 
-## 21. Integration test chứng minh rollback trên dữ liệu thật
+## 21. Integration Test Proving Rollback on Real Data
 
-Test phù hợp nhất phải **tạo lỗi sau mutation đầu tiên** rồi kiểm tra cả hai document vẫn ở trạng thái ban đầu.
+The best test must **cause a failure after the first mutation** and verify both documents remain in their initial state.
 
-### 21.1. Chuẩn bị dữ liệu test
+### 21.1. Preparing Test Data
 
 ```text
 account::tenant-a::A101   rewardPoints = 150
 account::tenant-a::A102   rewardPoints =  50
 ```
 
-Dùng Couchbase thử nghiệm với bucket/scope/collection đã tạo, quyền metadata phù hợp và SDK/Server tương thích. Khởi tạo lại fixture trước mỗi test để không phụ thuộc thứ tự chạy.
+Use a test Couchbase cluster with the bucket/scope/collection created, appropriate metadata permissions, and compatible SDK/Server versions. Reset fixtures before each test so tests do not depend on execution order.
 
-### 21.2. Public method chủ động abort
+### 21.2. Public Method Intentionally Aborting
 
-Ví dụ trong `TransferService` có thêm method dành **riêng cho test**:
+For example, add a **test-only** method in `TransferService`:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -1088,7 +1088,7 @@ public void subtractThenThrow(
             || !tenantId.equals(source.getTenantId())
             || source.getRewardPoints() < amount) {
         throw new IllegalArgumentException(
-                "Yêu cầu không hợp lệ");
+                "Invalid request");
     }
 
     source.setRewardPoints(
@@ -1096,14 +1096,14 @@ public void subtractThenThrow(
 
     accounts.save(source);
 
-    // Bắt buộc phát tín hiệu lỗi sau mutation đã stage:
+    // Force an error signal after the staged mutation:
     throw new IllegalStateException("FORCED_ABORT_TEST_ONLY");
 }
 ```
 
-Không đưa method cố tình gây abort vào API production. Nếu test thất bại, đó là tín hiệu cấu hình transaction hoặc đường operations đang không bảo vệ được mutation như mong đợi.
+Never expose an intentional abort method in production APIs. If the test fails, it signals that the transaction config or operation path is not protecting mutations as expected.
 
-### 21.3. Test gọi qua Spring-injected bean
+### 21.3. Test Calling Through the Spring-Injected Bean
 
 ```java
 package com.example.loyalty;
@@ -1131,7 +1131,7 @@ class TransferBoundaryIntegrationTest {
         String source = "account::tenant-a::A101";
         String target = "account::tenant-a::A102";
 
-        // Fixture đã đặt A101 = 150 và A102 = 50.
+        // Fixture set A101 = 150 and A102 = 50.
         assertThrows(
                 IllegalStateException.class,
                 () -> transfers.subtractThenThrow(
@@ -1149,115 +1149,115 @@ class TransferBoundaryIntegrationTest {
 }
 ```
 
-**Điều test chứng minh nếu pass:** khi method transactional được gọi qua bean do Spring inject, một lỗi sau mutation đầu không khiến dữ liệu nguồn bị commit như thao tác hoàn tất độc lập. Nó là bằng chứng thực nghiệm cho tổ hợp server, SDK, Spring Data, manager và repository operations đang dùng.
+**What this test proves if it passes:** when the transactional method is invoked through the Spring-injected bean, an error after the first mutation does not leave the source data committed as an independent completed write. It provides empirical evidence for the deployed combination of server, SDK, Spring Data, manager, and repository operations.
 
-**Điều test chưa chứng minh:** mọi loại query, SDK call, reactive publisher, cấu hình timeout hoặc workload concurrency đều được bảo vệ. Cần test riêng cho từng đường operations quan trọng.
+**What this test does not prove:** that every query type, SDK call, reactive publisher, timeout setting, or concurrency workload is protected. Write dedicated tests for each critical operation path.
 
-### 21.4. Thử đối chứng bỏ qua proxy
+### 21.4. Control Comparison Bypassing the Proxy
 
-Trong môi trường test, tạo một phiên bản service có self-invocation rồi quan sát chênh lệch. **Không được đặt các test này cùng fixture có rủi ro ghi bẩn mà không reset**, vì đối chứng cố tình có thể để lại dữ liệu bị trừ điểm.
+In a test environment, create a service variant with self-invocation and observe the difference. **Never share dirty-write risk fixtures without resetting**, because the control test deliberately leaves the deducted points persisted.
 
-Việc so sánh “gọi qua proxy” và “gọi trực tiếp target” giúp xác định lỗi nằm ở transaction advice hay ở hoạt động Couchbase.
+Comparing "call through proxy" vs. "call directly on target" isolates whether an issue lies in transaction advice or Couchbase execution.
 
-## 22. Kiểm thử đồng thời và trạng thái commit không rõ
+## 22. Testing Concurrency and Ambiguous Commit States
 
-Sau kiểm thử rollback, mở rộng sang các tình huống khó hơn.
+After rollback testing, expand to harder scenarios.
 
-### 22.1. Hai chuyển điểm đồng thời
+### 22.1. Two Concurrent Transfers
 
-Giả sử A101 có 100 điểm, hai request cùng muốn chuyển 70 điểm sang hai đích khác nhau.
+Suppose A101 has 100 points and two requests simultaneously want to transfer 70 points to two different targets.
 
-- Không được công bố thành công cho cả hai nếu điều đó làm nguồn âm.
-- Transaction có thể gặp conflict và retry; kiểm tra số điểm nguồn ở từng lần thực thi hợp lệ.
-- Nếu transaction retry nội bộ, side effect bên ngoài không được lặp.
-- Cần ghi nhận outcome thực tế thay vì chỉ xem request nào chạy trước trong log.
+- Never report success for both if doing so makes the source balance negative.
+- Transactions may hit conflicts and retry; verify source points on each valid execution.
+- If a transaction retries internally, external side effects must not repeat.
+- Record actual outcomes rather than relying on which request logged first.
 
-### 22.2. Commit ambiguous
+### 22.2. Ambiguous Commits
 
-Nếu client mất kết nối khi commit, kết quả có thể chưa rõ. Đừng mặc định “exception nghĩa là rollback”; cũng không tự gọi lại `transfer` với một transferId mới.
+If the client loses connectivity during commit, the outcome may be uncertain. Do not assume "exception means rollback"; do not re-call `transfer` with a new `transferId` either.
 
-Quy trình an toàn cần một **idempotency key ổn định** và đường **tra cứu/đối soát kết quả**:
+A safe workflow needs a **stable idempotency key** and a **lookup/reconciliation path**:
 
 ```text
 Request transfer T9001
     |
     v
-Transaction đang chạy
+Transaction running
     |
-    +-- COMMITTED: Trả thành công
+    +-- COMMITTED: Return success
     |
-    +-- REJECTED: Trả lỗi nghiệp vụ
+    +-- REJECTED: Return business error
     |
-    +-- UNKNOWN: Tra cứu transferId và đối soát
+    +-- UNKNOWN: Look up transferId and reconcile
                         |
-                        +-- Đã hoàn tất: Trả outcome cũ
-                        +-- Chưa hoàn tất: Retry có kiểm soát
+                        +-- Already completed: Return prior outcome
+                        +-- Not completed: Controlled retry
 ```
 
-Không thể giải quyết commit ambiguous chỉ bằng lựa chọn proxy hoặc manager.
+Ambiguous commits cannot be solved merely by choosing a proxy or manager.
 
-### 22.3. Kiểm thử các giới hạn khác
+### 22.3. Testing Other Boundaries
 
-- Gọi service dưới `@Async` rồi xác nhận transaction được tạo đúng nơi.
-- Bật đồng thời JPA/Couchbase managers, kiểm tra qualifier.
-- Dùng reactive publisher, subscribe một lần, rồi kiểm tra kết quả.
-- Thử CAS conflict khi hai update một key.
-- Tạo lỗi thiếu index cho query SQL++, phân biệt với lỗi transaction.
-- Kiểm tra TTL/expiration và thiếu quyền metadata.
-- Đo p95/p99 latency, abort rate, retry count, commit ambiguous và kích thước read/write set.
+- Invoke the service under `@Async` and confirm the transaction is created in the right place.
+- Enable both JPA/Couchbase managers and verify the qualifier.
+- Use a reactive publisher, subscribe once, and verify the result.
+- Trigger a CAS conflict with two updates to one key.
+- Trigger a missing-index error on a SQL++ query and distinguish it from transaction errors.
+- Test TTL/expiration and missing metadata permissions.
+- Measure p95/p99 latency, abort rate, retry count, ambiguous commits, and read/write set sizes.
 
-## 23. Thực hành có hướng dẫn
+## 23. Guided Practice
 
-Thực hành trên **Couchbase thử nghiệm**, không dùng document production.
+Practice on a **test Couchbase instance**, never production documents.
 
-| Bài tập | Nhiệm vụ | Tiêu chí hoàn thành |
+| Exercise | Task | Completion Criteria |
 | --- | --- | --- |
-| 1 | Vẽ đường gọi từ controller tới service | Chỉ ra đúng vị trí proxy và transaction interceptor |
-| 2 | Tạo entity `Account` có `@Version Long` | Document key và CAS mapping đúng |
-| 3 | Viết `AccountRepository` | Đọc/ghi KV cơ bản ở đúng collection |
-| 4 | Tạo `TransferService.transfer` public, có `@Transactional` | Bất biến được kiểm tra trong transaction |
-| 5 | Gọi service qua bean inject | Xác minh proxy/interception |
-| 6 | Gọi `this.transfer` từ method cùng class | Giải thích vì sao transaction advice bị bỏ qua |
-| 7 | Bật thêm JPA manager | Chọn đúng `couchbaseTransactionManager` |
-| 8 | Viết `subtractThenThrow` và integration test | Cả hai account vẫn ở trạng thái ban đầu sau abort |
-| 9 | Bắt rồi nuốt exception trong bản đối chứng | Phân tích vì sao kết thúc bình thường nguy hiểm |
-| 10 | Thử conflict CAS với hai request | Không ghi đè bản mới bằng version cũ |
-| 11 | Viết workflow reactive dùng `Mono.when` | Chứng minh nó không phải transaction, thay bằng API hỗ trợ |
-| 12 | Xây idempotency key `transferId` | Retry cùng yêu cầu không cộng/trừ hai lần |
-| 13 | Tạo derived query theo status | Kiểm tra index/scan consistency, không nhầm proxy |
-| 14 | Thiết kế outbox cho thông báo chuyển điểm | Không gửi side effect ngay trong callback có thể retry |
+| 1 | Trace the call path from controller to service | Identify the exact positions of proxy and transaction interceptor |
+| 2 | Create `Account` entity with `@Version Long` | Document key and CAS mapping work correctly |
+| 3 | Write `AccountRepository` | Basic KV read/write works in the right collection |
+| 4 | Create public `TransferService.transfer` with `@Transactional` | Invariant checked inside transaction |
+| 5 | Call service through injected bean | Verify proxy/interception |
+| 6 | Call `this.transfer` from a method in the same class | Explain why transaction advice is bypassed |
+| 7 | Enable an additional JPA manager | Explicitly select `couchbaseTransactionManager` |
+| 8 | Write `subtractThenThrow` and integration test | Both accounts remain in initial state after abort |
+| 9 | Catch and swallow the exception in a control version | Analyze why returning normally is dangerous |
+| 10 | Test CAS conflict with two requests | New copy is not overwritten by stale version |
+| 11 | Write a reactive workflow using `Mono.when` | Prove it is not a transaction, replace with supported API |
+| 12 | Implement `transferId` idempotency key | Retrying the same request does not credit/deduct twice |
+| 13 | Create a derived query by status | Check indexes/scan consistency, do not confuse with proxy |
+| 14 | Design an outbox for transfer notifications | Avoid sending side effects directly in a retryable callback |
 
-Mỗi bài tập cần trả lời: **đang kiểm tra điều kiện proxy, manager, operation hay nghiệp vụ?** Một test chỉ chứng minh proxy có tồn tại không đủ để kết luận mutation đã atomic.
+For every exercise, answer: **are we testing the proxy, manager, operation, or business condition?** A test that only proves a proxy exists is insufficient to conclude mutations are atomic.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Vì sao `@Transactional` đặt trên method Java chưa chứng minh transaction Couchbase đã hoạt động?
-2. Application service boundary nên bao gồm những bước nào của lệnh chuyển điểm?
-3. Spring proxy đóng vai trò gì trong transaction interception?
-4. Vì sao `this.transfer(...)` thường không kích hoạt `@Transactional` trên `transfer`?
-5. Tại sao gọi `new TransferService(...)` không tương đương với inject Spring bean?
-6. Khi nào `final` method hoặc Kotlin class có thể ngăn class-based proxy intercept?
-7. `@EnableTransactionManagement` có tự tạo Couchbase cluster và metadata collection không?
-8. Vì sao phải chọn `transactionManager = "couchbaseTransactionManager"` khi có thêm JPA?
-9. Có thể dùng một `@Transactional` để commit nguyên tử cả PostgreSQL và Couchbase không?
-10. Vì sao Spring Data Couchbase `rollbackFor`/`noRollbackFor` phải được kiểm tra theo version?
-11. Điều gì nguy hiểm khi bắt exception sau mutation thứ nhất rồi trả về bình thường?
-12. Vì sao `return false` không phải lệnh rollback?
-13. Gửi email trong callback transaction có thể gây lỗi nào khi callback retry?
-14. Một method `@Async` gọi bên trong transaction có tự tham gia context không?
-15. `Mono.when(saveA, saveB)` tạo ra atomic commit trên hai document không?
-16. Reactive transaction context khác gì với việc chỉ gọi method trả `Mono`?
-17. `@Version`/CAS bảo vệ điều gì, và giới hạn gì khi có hai document?
-18. SQL++ `REQUEST_PLUS` có thay thế transaction manager được không?
-19. Một test chỉ assert `AopUtils.isAopProxy(service)` chứng minh được điều gì?
-20. Vì sao test chủ động throw sau mutation đầu tiên quan trọng hơn việc kiểm tra annotation?
-21. Nếu commit timeout và outcome chưa rõ, nên xử lý transferId như thế nào?
-22. Dấu hiệu nào cho thấy transaction boundary đang quá dài hoặc ôm side effect không phù hợp?
+1. Why does placing `@Transactional` on a Java method not yet prove a Couchbase transaction is active?
+2. Which steps of a points transfer command should the application service boundary enclose?
+3. What role does the Spring proxy play in transaction interception?
+4. Why does `this.transfer(...)` usually fail to trigger `@Transactional` on `transfer`?
+5. Why is calling `new TransferService(...)` not equivalent to injecting a Spring bean?
+6. When can a `final` method or Kotlin class prevent class-based proxy interception?
+7. Does `@EnableTransactionManagement` automatically create the Couchbase cluster and metadata collection?
+8. Why must you specify `transactionManager = "couchbaseTransactionManager"` when JPA is also present?
+9. Can a single `@Transactional` atomically commit both PostgreSQL and Couchbase?
+10. Why must Spring Data Couchbase `rollbackFor`/`noRollbackFor` be checked per version?
+11. What is dangerous about catching an exception after the first mutation and returning normally?
+12. Why is `return false` not a rollback instruction?
+13. What bug can sending an email inside a transaction callback cause when the callback retries?
+14. Does an `@Async` method called inside a transaction automatically join its context?
+15. Does `Mono.when(saveA, saveB)` create an atomic commit across two documents?
+16. How does a reactive transaction context differ from merely calling a method returning `Mono`?
+17. What does `@Version`/CAS protect, and what are its limits across two documents?
+18. Can SQL++ `REQUEST_PLUS` replace a transaction manager?
+19. What does a test asserting only `AopUtils.isAopProxy(service)` actually prove?
+20. Why is a test that deliberately throws after the first mutation more important than checking annotations?
+21. If a commit times out and the outcome is unknown, how should `transferId` be handled?
+22. What signs indicate a transaction boundary is too wide or includes inappropriate side effects?
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-**`@Transactional` tại ranh giới dịch vụ chỉ bảo vệ nghiệp vụ khi method được gọi qua Spring proxy, transaction manager phù hợp được chọn, và mọi Couchbase operation cần bảo vệ thực sự tham gia cùng transaction context.** Gọi nội bộ `this.method()`, object tự tạo bằng `new`, method không thể intercept, thread mới hoặc publisher ngoài context đều có thể khiến kỳ vọng transaction không đúng.
+**`@Transactional` at a service boundary only protects business logic when the method is called through a Spring proxy, the appropriate transaction manager is selected, and every Couchbase operation needing protection truly joins the same transaction context.** Internal `this.method()` calls, objects instantiated with `new`, non-interceptable methods, new threads, or out-of-context publishers can all break transactional expectations.
 
-Đặt transaction tại **public use-case method**, giữ phạm vi ngắn, kiểm tra bất biến trong context, không nuốt lỗi và không đặt side effect ngoài Couchbase trong callback có thể retry. Phân biệt `@Version`/CAS với atomicity nhiều document; phân biệt scan consistency SQL++ với giao dịch; và luôn chọn đúng manager khi ứng dụng có nhiều datastore.
+Place transactions on **public use-case methods**, keep scopes short, check invariants inside the context, never swallow errors, and keep external side effects out of retryable callbacks. Distinguish `@Version`/CAS from multi-document atomicity; distinguish SQL++ scan consistency from transactions; and always select the right manager when an application uses multiple datastores.
 
-**Bằng chứng quyết định là integration test trên Couchbase thật:** gây lỗi sau mutation thứ nhất, gọi qua Spring-injected service, rồi đọc lại cả hai document và xác minh không có trạng thái hoàn tất một phần. Chỉ sau khi kiểm chứng rollback, conflict, idempotency và trạng thái commit chưa rõ mới nên dựa vào giao dịch để bảo vệ một bất biến nghiệp vụ quan trọng.
+**The decisive proof is an integration test on real Couchbase:** fail after the first mutation, call through the Spring-injected service, then re-read both documents and verify no partially completed state exists. Only after verifying rollback, conflicts, idempotency, and ambiguous commit states should you rely on transactions to protect a critical business invariant.

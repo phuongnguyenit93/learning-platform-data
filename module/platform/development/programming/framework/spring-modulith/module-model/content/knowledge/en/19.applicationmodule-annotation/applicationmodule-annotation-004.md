@@ -1,12 +1,12 @@
-# systemName ở cấp ứng dụng
+# `systemName` at the Application Level
 
-Một ứng dụng Spring Boot có thể chứa nhiều application module như `inventory`, `order` và `payment`. Khi Spring Modulith tạo tài liệu mô tả các module, người đọc cần biết những module đó thuộc về hệ thống nào. Thuộc tính `systemName` của `@Modulithic` cung cấp tên logic của toàn ứng dụng để sử dụng trong tài liệu được sinh ra.
+A Spring Boot application can contain multiple application modules such as `inventory`, `order`, and `payment`. When Spring Modulith generates documentation describing those modules, readers need to know which system the modules belong to. The `systemName` attribute of `@Modulithic` provides the logical name of the entire application to be used in the generated documentation.
 
-`systemName` được khai báo ở cấp lớp ứng dụng Spring Boot, không phải trên `package-info.java` của từng module. Nó mô tả danh tính của ứng dụng trong tài liệu kiến trúc; nó không đổi tên package, tên application module hoặc tên tiến trình đang chạy.
+`systemName` is declared at the Spring Boot application class level, not on the `package-info.java` of individual modules. It describes the application's identity in architectural documentation; it does not rename packages, application modules, or the running process name.
 
-## 1. Vì sao cần tên hệ thống ở cấp ứng dụng?
+## 1. Why Is a System Name Needed at the Application Level?
 
-Spring Modulith xây dựng mô hình từ cấu trúc package và các khai báo module. Ví dụ, một ứng dụng bán hàng có thể gồm:
+Spring Modulith builds its model from the package structure and module declarations. For example, an e-commerce application might consist of:
 
 ~~~text
 com.acme.shop
@@ -17,15 +17,15 @@ com.acme.shop
 └── shipping
 ~~~
 
-Các module này cùng thuộc một ứng dụng. Khi tài liệu kiến trúc được tạo, một tên hệ thống dễ hiểu giúp người đọc nhận ra phạm vi tài liệu, nhất là khi tổ chức có nhiều ứng dụng hoặc nhiều modular monolith.
+These modules belong to the same application. When architectural documentation is generated, an understandable system name helps readers recognize the scope of the documentation, especially when an organization has multiple applications or multiple modular monoliths.
 
-Tên package ứng dụng như `com.acme.shop` hữu ích cho Java và cho việc nhận diện package gốc. Tuy nhiên, package không phải lúc nào cũng là tên thân thiện mà nhóm muốn hiển thị trong tài liệu. `systemName` cho phép cung cấp tên logic riêng, ví dụ `Shop Platform`.
+An application package name like `com.acme.shop` is useful for Java and for identifying the root package. However, a package name is not always the friendly name a team wants to display in documentation. `systemName` lets you provide a dedicated logical name, such as `Shop Platform`.
 
-Thuộc tính này có ý nghĩa mô tả. Nó không thay thế cấu hình vận hành hoặc định danh kỹ thuật mà các thành phần khác của hệ thống sử dụng.
+This attribute is descriptive. It does not replace operational configuration or technical identifiers used by other parts of the system.
 
-## 2. Khai báo `systemName` bằng `@Modulithic`
+## 2. Declaring `systemName` with `@Modulithic`
 
-Đặt `@Modulithic` trên lớp ứng dụng chính, cùng với `@SpringBootApplication`:
+Place `@Modulithic` on the main application class, alongside `@SpringBootApplication`:
 
 ~~~java
 package com.acme.shop;
@@ -44,20 +44,20 @@ public class ShopApplication {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `ShopApplication` là lớp ứng dụng gốc mà Spring Modulith dùng để xây dựng mô hình.
-- `@Modulithic` khai báo các tùy chỉnh ở cấp toàn ứng dụng.
-- `systemName = "Shop Platform"` cung cấp tên logic dùng trong tài liệu được sinh ra.
-- `@SpringBootApplication` tiếp tục đảm nhiệm cấu hình và khởi chạy ứng dụng Spring Boot.
+- `ShopApplication` is the root application class that Spring Modulith uses to build the model.
+- `@Modulithic` declares application-wide customizations.
+- `systemName = "Shop Platform"` provides the logical name used in generated documentation.
+- `@SpringBootApplication` continues to handle Spring Boot application configuration and startup.
 
-`@Modulithic` có thể được sử dụng cùng `@SpringBootApplication`; hai annotation có trách nhiệm khác nhau. Một annotation mô tả cách Spring Modulith tổ chức ứng dụng, annotation còn lại cấu hình ứng dụng Spring Boot.
+`@Modulithic` can be used alongside `@SpringBootApplication`; the two annotations have distinct responsibilities. One describes how Spring Modulith organizes the application, while the other configures the Spring Boot application.
 
-Nếu không khai báo `systemName`, giá trị mặc định của thuộc tính là chuỗi rỗng. Vì vậy, nếu tài liệu cần một tên hệ thống rõ ràng, hãy khai báo một giá trị có ý nghĩa ngay trên lớp ứng dụng.
+If `systemName` is not declared, the attribute's default value is an empty string. Therefore, if the documentation needs a clear system name, declare a meaningful value directly on the application class.
 
-## 3. `systemName` thuộc về toàn ứng dụng
+## 3. `systemName` Belongs to the Entire Application
 
-Giả sử `ShopApplication` là điểm bắt đầu của ứng dụng có bốn module:
+Suppose `ShopApplication` is the entry point of an application with four modules:
 
 ~~~text
 Shop Platform
@@ -68,18 +68,18 @@ Shop Platform
 └── shipping
 ~~~
 
-`systemName` được đặt một lần ở lớp ứng dụng. Các module vẫn giữ tên và package riêng:
+`systemName` is set once on the application class. The modules still keep their own names and packages:
 
-| Thành phần | Ví dụ | Phạm vi |
+| Component | Example | Scope |
 | --- | --- | --- |
-| System name | `Shop Platform` | Toàn ứng dụng |
-| Application module | `inventory` | Một module trong ứng dụng |
-| Base package | `com.acme.shop.inventory` | Package gốc của module |
-| Module display name | Tên hiển thị riêng của module nếu được cấu hình | Một module |
+| System name | `Shop Platform` | Entire application |
+| Application module | `inventory` | One module within the application |
+| Base package | `com.acme.shop.inventory` | Root package of the module |
+| Module display name | Dedicated display name of the module if configured | One module |
 
-Không cần lặp lại cùng một `systemName` trên từng module. `@ApplicationModule` dùng để mô tả một application module, trong khi `@Modulithic` cấu hình mô hình Modulith ở cấp ứng dụng.
+There is no need to repeat the same `systemName` on each module. `@ApplicationModule` is used to describe an individual application module, whereas `@Modulithic` configures the Modulith model at the application level.
 
-Ví dụ, khai báo module vẫn có thể nằm trong `package-info.java` của package `inventory`:
+For example, the module declaration can still live in `package-info.java` of the `inventory` package:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -88,11 +88,11 @@ Ví dụ, khai báo module vẫn có thể nằm trong `package-info.java` của
 package com.acme.shop.inventory;
 ~~~
 
-Tên hệ thống là `Shop Platform`; tên hiển thị của module là `Inventory`. Hai giá trị trả lời hai câu hỏi khác nhau: tài liệu đang nói về ứng dụng nào và phần chức năng cụ thể nào đang được mô tả.
+The system name is `Shop Platform`; the module's display name is `Inventory`. The two values answer two different questions: which application the documentation is about, and which specific functional area is being described.
 
-## 4. `systemName` dùng cho tài liệu được sinh ra
+## 4. `systemName` Is Used for Generated Documentation
 
-Spring Modulith hỗ trợ tạo tài liệu từ mô hình application module. Có thể khởi tạo mô hình bằng `ApplicationModules` và dùng `Documenter` để tạo module canvas:
+Spring Modulith supports generating documentation from the application module model. You can initialize the model with `ApplicationModules` and use `Documenter` to generate module canvases:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -109,9 +109,9 @@ class ModuleDocumentation {
 }
 ~~~
 
-`ApplicationModules.of(ShopApplication.class)` đọc cấu hình Modulith trên lớp ứng dụng và xây dựng mô hình module. Tên hệ thống được khai báo bằng `systemName` là thông tin logic để tài liệu được sinh ra có thể nhận diện ứng dụng.
+`ApplicationModules.of(ShopApplication.class)` reads the Modulith configuration on the application class and builds the module model. The system name declared with `systemName` serves as logical information so generated documentation can identify the application.
 
-API `ApplicationModules` cũng cung cấp `getSystemName()` để đọc tên hệ thống nếu đã khai báo:
+The `ApplicationModules` API also provides `getSystemName()` to read the system name if declared:
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
@@ -121,26 +121,26 @@ modules.getSystemName().ifPresent(name ->
 );
 ~~~
 
-Giá trị trả về là `Optional<String>` vì `systemName` có thể chưa được khai báo. Có thể dùng cách đọc này trong công cụ nội bộ hoặc bước tạo tài liệu tùy chỉnh khi cần biết tên hệ thống từ mô hình Modulith.
+The return value is `Optional<String>` because `systemName` may not be declared. You can use this lookup in internal tooling or custom documentation steps when you need the system name from the Modulith model.
 
-`systemName` là metadata mô tả. Nó không tự tạo module, không thay đổi dependency graph và không thay thế bước kiểm chứng kiến trúc bằng `ApplicationModules.verify()`.
+`systemName` is descriptive metadata. It does not create modules automatically, does not change the dependency graph, and does not replace architectural verification with `ApplicationModules.verify()`.
 
-## 5. Phân biệt `systemName` với các tên cấu hình khác
+## 5. Distinguishing `systemName` from Other Configuration Names
 
-Một ứng dụng Spring Boot có thể có nhiều giá trị tên. Chúng có mục đích và nơi cấu hình khác nhau:
+A Spring Boot application can have multiple name values. They have different purposes and configuration locations:
 
-| Giá trị | Ví dụ | Mục đích |
+| Value | Example | Purpose |
 | --- | --- | --- |
-| `@Modulithic(systemName = ...)` | `Shop Platform` | Tên logic của ứng dụng trong tài liệu Spring Modulith |
-| `spring.application.name` | `shop-service` | Tên ứng dụng trong hệ sinh thái cấu hình và tích hợp Spring |
-| Package gốc | `com.acme.shop` | Phạm vi package để phát hiện module mặc định |
-| Module name | `inventory` | Định danh một application module trong mô hình |
-| `@ApplicationModule(displayName = ...)` | `Inventory` | Tên hiển thị của một module |
-| Artifact hoặc project name | `shop-app` | Định danh build artifact hoặc project |
+| `@Modulithic(systemName = ...)` | `Shop Platform` | Logical name of the application in Spring Modulith documentation |
+| `spring.application.name` | `shop-service` | Application name in the Spring configuration and integration ecosystem |
+| Root package | `com.acme.shop` | Package scope for default module detection |
+| Module name | `inventory` | Identifier of an application module in the model |
+| `@ApplicationModule(displayName = ...)` | `Inventory` | Display name of a module |
+| Artifact or project name | `shop-app` | Build artifact or project identifier |
 
-Các giá trị có thể giống nhau nếu nhóm muốn, nhưng chúng không tự động đồng nghĩa và không tự đồng bộ với nhau. Thay đổi `systemName` không đổi `spring.application.name`, artifact name hoặc tên package.
+These values can be the same if the team wishes, but they are not automatically synonymous and do not stay in sync automatically. Changing `systemName` does not change `spring.application.name`, the artifact name, or package names.
 
-Ví dụ, cấu hình sau vẫn có thể dùng tên kỹ thuật cho môi trường vận hành và tên thân thiện cho tài liệu:
+For example, the following configuration can still use a technical name for the operational environment and a friendly name for documentation:
 
 ~~~yaml
 spring:
@@ -156,43 +156,43 @@ public class ShopApplication {
 }
 ~~~
 
-Khi đó, `shop-service` tiếp tục là tên ứng dụng trong cấu hình Spring, còn `Shop Platform` là tên logic Spring Modulith dùng cho tài liệu.
+In this case, `shop-service` continues to be the application name in Spring configuration, while `Shop Platform` is the Spring Modulith logical name used for documentation.
 
-## 6. Chọn một `systemName` có ý nghĩa
+## 6. Choosing a Meaningful `systemName`
 
-Vì tên này phục vụ việc đọc tài liệu, hãy chọn tên mà kiến trúc sư, lập trình viên và người vận hành đều nhận ra.
+Because this name serves documentation readers, choose a name that architects, developers, and operators all recognize.
 
-Một số nguyên tắc hữu ích:
+Some useful guidelines:
 
-- Dùng tên sản phẩm hoặc hệ thống mà tổ chức đang sử dụng nhất quán.
-- Tránh dùng tên package dài nếu nó khó đọc với người không viết Java.
-- Tránh đưa phiên bản triển khai như `v2.7.4` vào tên hệ thống nếu phiên bản không phải một phần của danh tính hệ thống.
-- Giữ tên ổn định giữa các môi trường nếu các môi trường là những lần triển khai của cùng một hệ thống.
-- Nếu hai ứng dụng độc lập có tài liệu riêng, mỗi ứng dụng nên có tên logic riêng để tránh nhầm lẫn.
+- Use the product or system name that the organization uses consistently.
+- Avoid long package names if they are hard to read for non-Java readers.
+- Avoid putting deployment versions such as `v2.7.4` into the system name unless the version is part of the system's identity.
+- Keep the name stable across environments if the environments are deployments of the same system.
+- If two independent applications have separate documentation, each should have its own logical name to avoid confusion.
 
-Ví dụ:
+Examples:
 
-| Tên | Nhận xét |
+| Name | Remarks |
 | --- | --- |
-| `Shop Platform` | Dễ đọc, phù hợp tài liệu sản phẩm |
-| `Customer Portal` | Phù hợp nếu ứng dụng đại diện cho cổng khách hàng |
-| `com.acme.shop` | Chính xác về package nhưng ít thân thiện hơn trong tài liệu |
-| `shop-prod-01` | Mang chi tiết môi trường, thường không phù hợp làm tên logic ổn định |
+| `Shop Platform` | Easy to read, suitable for product documentation |
+| `Customer Portal` | Suitable if the application represents the customer portal |
+| `com.acme.shop` | Accurate as a package, but less friendly in documentation |
+| `shop-prod-01` | Carries environment details, usually unsuitable as a stable logical name |
 
-Tên cụ thể phụ thuộc cách tổ chức gọi hệ thống. Điều quan trọng là dùng một tên thống nhất và không nhầm nó với module name.
+The specific name depends on how the organization refers to the system. What matters is using a consistent name and not confusing it with a module name.
 
-## 7. Các tùy chỉnh cấp ứng dụng khác trong `@Modulithic`
+## 7. Other Application-Level Customizations in `@Modulithic`
 
-`systemName` là một trong các tùy chỉnh mà `@Modulithic` cung cấp. Những thuộc tính khác có mục đích riêng:
+`systemName` is one of the customizations provided by `@Modulithic`. Other attributes serve their own purposes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| `systemName` | Tên logic của ứng dụng dùng trong tài liệu |
-| `sharedModules` | Khai báo module được xem là shared và luôn được đưa vào bootstrap của kiểm thử tích hợp module |
-| `additionalPackages` | Bổ sung các package gốc để Spring Modulith phát hiện application module |
-| `useFullyQualifiedModuleNames` | Chọn dùng tên module đầy đủ theo package thay cho tên module cục bộ mặc định |
+| `systemName` | Logical name of the application used in documentation |
+| `sharedModules` | Declares modules treated as shared and always included in module integration test bootstrapping |
+| `additionalPackages` | Adds root packages for Spring Modulith to detect application modules |
+| `useFullyQualifiedModuleNames` | Opts into package-based fully qualified module names instead of the default local module names |
 
-Ví dụ, nếu ứng dụng có các module dùng chung cần luôn được đưa vào bootstrap của module integration tests, có thể khai báo:
+For example, if the application has shared modules that must always be included in module integration test bootstrapping, you can declare:
 
 ~~~java
 @Modulithic(
@@ -205,9 +205,9 @@ public class ShopApplication {
 }
 ~~~
 
-Trong ví dụ, `systemName` vẫn chỉ là tên hệ thống cho tài liệu. `sharedModules` điều khiển một khía cạnh khác của việc chạy kiểm thử module. Không nên thêm tên module vào `sharedModules` chỉ vì muốn nó xuất hiện trong tài liệu.
+In this example, `systemName` remains solely the system name for documentation. `sharedModules` controls a different aspect of running module tests. Do not add a module name to `sharedModules` just because you want it to appear in documentation.
 
-Nếu ứng dụng có module nằm dưới nhiều package gốc, `additionalPackages` có thể bổ sung các package gốc đó để phát hiện module:
+If the application has modules residing under multiple root packages, `additionalPackages` can add those root packages for module detection:
 
 ~~~java
 @Modulithic(
@@ -223,13 +223,13 @@ public class ShopApplication {
 }
 ~~~
 
-Trong trường hợp này, `systemName` vẫn mô tả ứng dụng Modulith tổng thể. Các package bổ sung ảnh hưởng đến phạm vi phát hiện module, không tạo ra một `systemName` riêng cho từng package gốc.
+In this case, `systemName` still describes the overall Modulith application. The additional packages affect the module detection scope; they do not create a separate `systemName` per root package.
 
-## 8. Kiểm tra cấu hình `systemName`
+## 8. Verifying the `systemName` Configuration
 
-Có thể kiểm tra cấu hình theo hai lớp:
+You can verify the configuration across two layers:
 
-**Kiểm tra metadata trong mô hình Modulith**
+**Verify metadata in the Modulith model**
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -249,9 +249,9 @@ class ModulithConfigurationTests {
 }
 ~~~
 
-Kiểm tra này xác nhận mô hình được tạo từ lớp ứng dụng có chứa system name mong đợi. Nếu tên không được khai báo, `getSystemName()` trả về `Optional.empty()`.
+This test confirms that the model built from the application class contains the expected system name. If the name is not declared, `getSystemName()` returns `Optional.empty()`.
 
-**Kiểm tra cấu trúc module**
+**Verify module structure**
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -266,41 +266,41 @@ class ModularityTests {
 }
 ~~~
 
-`verify()` kiểm tra các quy tắc kiến trúc của module, chẳng hạn dependency và ranh giới package. Nó không thay thế assertion về nội dung `systemName`; hai kiểm tra có mục đích khác nhau.
+`verify()` checks the architectural rules of the modules, such as dependencies and package boundaries. It does not replace an assertion on the `systemName` value; the two checks serve different purposes.
 
-## 9. Những nhầm lẫn thường gặp
+## 9. Common Misconceptions
 
-**Đặt `systemName` trên `@ApplicationModule`.** `systemName` là tùy chỉnh cấp ứng dụng của `@Modulithic`. `@ApplicationModule` mô tả một module riêng lẻ.
+**Placing `systemName` on `@ApplicationModule`.** `systemName` is an application-level customization on `@Modulithic`. `@ApplicationModule` describes an individual module.
 
-**Đặt annotation trên `package-info.java`.** `@Modulithic` được đặt trên lớp ứng dụng Spring Boot. `package-info.java` là nơi thường dùng để khai báo metadata của từng application module bằng `@ApplicationModule`.
+**Placing the annotation on `package-info.java`.** `@Modulithic` is placed on the Spring Boot application class. `package-info.java` is where metadata for each individual application module is typically declared with `@ApplicationModule`.
 
-**Cho rằng `systemName` đổi tên module.** Tên module vẫn được xác định từ cấu trúc và metadata module. `systemName` mô tả toàn ứng dụng trong tài liệu.
+**Assuming `systemName` renames modules.** Module names are still determined from the module structure and module metadata. `systemName` describes the whole application in documentation.
 
-**Cho rằng `systemName` đổi `spring.application.name`.** Hai thuộc tính có mục đích riêng. Thay đổi tên hệ thống cho tài liệu không tự thay đổi cấu hình Spring Boot.
+**Assuming `systemName` changes `spring.application.name`.** The two attributes have separate purposes. Changing the system name for documentation does not automatically alter Spring Boot configuration.
 
-**Cho rằng `systemName` ảnh hưởng đến phát hiện module hoặc dependency.** Nó là thông tin mô tả được dùng trong tài liệu; việc phát hiện module và kiểm tra dependency được điều khiển bởi cấu trúc package cùng các tùy chỉnh tương ứng.
+**Assuming `systemName` affects module detection or dependencies.** It is descriptive information used in documentation; module detection and dependency verification are controlled by package structure and their respective settings.
 
-**Cho rằng khai báo `systemName` thay thế kiểm thử kiến trúc.** Tên hệ thống không xác nhận module được phân chia đúng. Vẫn cần dùng `ApplicationModules.verify()` để kiểm tra ranh giới và dependency.
+**Assuming declaring `systemName` replaces architecture tests.** A system name does not confirm that modules are properly partitioned. You still need `ApplicationModules.verify()` to check boundaries and dependencies.
 
-## 10. Checklist khai báo `systemName`
+## 10. Checklist for Declaring `systemName`
 
-- [ ] Xác định tên logic mà nhóm muốn hiển thị trong tài liệu kiến trúc.
-- [ ] Đặt `@Modulithic` trên lớp ứng dụng Spring Boot.
-- [ ] Khai báo `systemName` ở cấp ứng dụng, không đặt trên package module.
-- [ ] Giữ tên module và tên hiển thị của module ở phạm vi cấu hình module.
-- [ ] Phân biệt `systemName` với `spring.application.name`, package name và artifact name.
-- [ ] Giữ tên ổn định giữa các môi trường nếu chúng thuộc cùng một hệ thống.
-- [ ] Tạo Application Module Canvas để kiểm tra tài liệu được sinh ra.
-- [ ] Có thể kiểm tra metadata bằng `ApplicationModules.getSystemName()`.
-- [ ] Tiếp tục kiểm tra cấu trúc bằng `ApplicationModules.verify()`.
+- [ ] Identify the logical name the team wants displayed in architectural documentation.
+- [ ] Place `@Modulithic` on the Spring Boot application class.
+- [ ] Declare `systemName` at the application level, not on a module package.
+- [ ] Keep module names and module display names within module-level configuration.
+- [ ] Distinguish `systemName` from `spring.application.name`, package names, and artifact names.
+- [ ] Keep the name stable across environments if they belong to the same system.
+- [ ] Generate the Application Module Canvas to inspect the resulting documentation.
+- [ ] Optionally verify the metadata with `ApplicationModules.getSystemName()`.
+- [ ] Continue verifying structure with `ApplicationModules.verify()`.
 
-## 11. Kết luận
+## 11. Conclusion
 
-`systemName` là tên logic của toàn ứng dụng mà Spring Modulith dùng trong tài liệu được sinh ra. Hãy khai báo nó bằng `@Modulithic(systemName = "...")` trên lớp ứng dụng Spring Boot. Giá trị này giúp tài liệu nhận diện hệ thống, trong khi tên package, tên module, `spring.application.name` và tên artifact tiếp tục giữ vai trò riêng.
+`systemName` is the logical name of the entire application that Spring Modulith uses in generated documentation. Declare it via `@Modulithic(systemName = "...")` on the Spring Boot application class. This value helps documentation identify the system, while package names, module names, `spring.application.name`, and artifact names continue to serve their own roles.
 
-Khi cần xác minh tên đã được đưa vào mô hình, dùng `ApplicationModules.getSystemName()`. Khi cần kiểm tra ranh giới và dependency của các module, dùng `ApplicationModules.verify()`. Hai bước này giúp phân biệt metadata mô tả ứng dụng với các quy tắc kiến trúc cần được kiểm chứng.
+When you need to verify that the name has been included in the model, use `ApplicationModules.getSystemName()`. When you need to check module boundaries and dependencies, use `ApplicationModules.verify()`. These two steps distinguish descriptive application metadata from architectural rules that must be verified.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Customizing the Application Modules Arrangement](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — `Modulithic` API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/Modulithic.html)

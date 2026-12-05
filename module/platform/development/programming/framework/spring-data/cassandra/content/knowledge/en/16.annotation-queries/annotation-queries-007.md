@@ -1,28 +1,28 @@
-# USING TTL và USING TIMESTAMP trong câu lệnh ghi
+# USING TTL and USING TIMESTAMP in Write Statements
 
-Trong **Apache Cassandra**, câu lệnh ghi CQL có thể mang theo hai thông tin thời gian rất khác nhau: **`USING TTL`** quy định thời gian một giá trị còn hiệu lực, còn **`USING TIMESTAMP`** cung cấp *write timestamp* dùng để giải quyết các phiên bản ghi cạnh tranh. Khi truy cập Cassandra bằng **Spring Data Cassandra**, ta có thể khai báo CQL trực tiếp trong **`@Query`** của repository và bind cả hai giá trị từ Java.
+In **Apache Cassandra**, a CQL write statement can carry two very different time directives: **`USING TTL`** specifies how long a written value remains alive, while **`USING TIMESTAMP`** supplies the *write timestamp* used to resolve competing write versions. When accessing Cassandra with **Spring Data Cassandra**, you can declare CQL directly in repository **`@Query`** annotations and bind both values from Java.
 
-Bài thuộc chương **Truy vấn @Query** của module **SPRING_DATA_CASSANDRA**. Ngoài cú pháp và ví dụ thực hành, bài làm rõ vì sao TTL không phải là thời gian sự kiện, vì sao write timestamp không phải cột CQL `timestamp`, cách dùng `@Modifying`, tác động của upsert/tombstone, consistency, retry và kiểm thử trên một hệ thống dữ liệu phân tán.
+This lesson belongs to the **@Query Queries** chapter of the **SPRING_DATA_CASSANDRA** module. Beyond syntax and hands-on examples, it explains why TTL is not event time, why write timestamp is not a CQL `timestamp` column, how to use `@Modifying`, and how upserts, tombstones, consistency, retries, and testing behave on a distributed data store.
 
-## 1. Hai cơ chế thời gian: giống tên nhưng khác mục đích
+## 1. Two Time Mechanisms: Similar Names, Different Purposes
 
-| Nội dung | `USING TTL` | `USING TIMESTAMP` |
+| Aspect | `USING TTL` | `USING TIMESTAMP` |
 | --- | --- | --- |
-| Ý nghĩa | Thời hạn tồn tại của những giá trị/cell được ghi | Write timestamp phục vụ phân giải phiên bản ghi |
-| Đơn vị | **Giây** | **Micro giây** tính từ Unix epoch |
-| Ví dụ | `USING TTL 86400` | `USING TIMESTAMP 1795593600000000` |
-| Tác động chính | Giá trị được ghi có thể hết hạn và trở thành tombstone | Giá trị có timestamp mới/cũ hơn có thể thắng/thua khi xung đột |
-| Có phải thời gian sự kiện? | Không | Không; trừ khi ứng dụng cố tình chọn cùng mốc, và vẫn phải hiểu rủi ro |
-| Có làm Cassandra tự chia partition theo thời gian? | Không | Không |
-| Dùng chung được? | Có, với câu `INSERT`/`UPDATE` phù hợp | Có, với câu `INSERT`/`UPDATE` phù hợp |
+| Meaning | Time-to-live for the written cell values | Write timestamp used for write conflict resolution |
+| Unit | **Seconds** | **Microseconds** since Unix epoch |
+| Example | `USING TTL 86400` | `USING TIMESTAMP 1795593600000000` |
+| Primary effect | Written values can expire and become tombstones | Writes with newer/older timestamps win/lose on conflicts |
+| Is it event time? | No | No; unless the app intentionally aligns them, with known risks |
+| Automatically partitions by time? | No | No |
+| Can both be used together? | Yes, on compatible `INSERT`/`UPDATE` statements | Yes, on compatible `INSERT`/`UPDATE` statements |
 
-Ví dụ một sự kiện được nhận lúc 10:00, cần giữ 24 giờ. `TTL = 86400` diễn đạt thời hạn tồn tại tính theo thời điểm ghi được áp dụng. Nếu ghi đồng thời với một writer khác, `TIMESTAMP` được dùng để xét các phiên bản cell nào được ưu tiên. Hai cơ chế không thay thế nhau.
+Suppose an event arrives at 10:00 and must be retained for 24 hours. `TTL = 86400` expresses how long it stays alive starting from when the write is applied. If another writer updates concurrently, `TIMESTAMP` decides which cell version takes precedence. The two mechanisms do not replace each other.
 
-**Tình huống dễ nhầm:** gửi một `TIMESTAMP` cũ không biến `TTL 86400` thành “hết hạn sau 24 giờ kể từ thời điểm sự kiện cũ”. Khi tính retention theo event time, ứng dụng phải tự tính thời gian còn lại và kiểm tra chính sách hết hạn.
+**Common pitfall:** sending an older `TIMESTAMP` does not turn `TTL 86400` into "expire 24 hours after that old event timestamp." When retention is measured from event time, the application must calculate the remaining lifetime itself and check expiration policy.
 
-## 2. Chuẩn bị schema theo truy vấn
+## 2. Schema Design Aligned with the Query
 
-Giả sử ứng dụng quản lý những sự kiện của mỗi tenant theo ngày, muốn ghi trạng thái với TTL và đọc lại lịch sử trong một partition.
+Suppose an application tracks per-tenant events by day, writes statuses with a TTL, and reads history within a single partition.
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS activity_ks
@@ -43,16 +43,16 @@ CREATE TABLE IF NOT EXISTS activity_ks.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id DESC);
 ~~~
 
-Ở đây:
+Here:
 
-- **Partition key** là cặp `(tenant_id, event_day)`: sự kiện của cùng tenant và cùng ngày thuộc cùng partition.
-- **Clustering columns** là `occurred_at` và `event_id`: xác định hàng và hỗ trợ đọc theo thứ tự thời gian trong một ngày.
-- `status` và `details` là các cột thường; chúng có thể được cập nhật qua `UPDATE` mà không thay đổi primary key.
-- `occurred_at timestamp` lưu **thời điểm sự kiện**; giá trị này **khác** write timestamp truyền bởi `USING TIMESTAMP`.
+- **Partition key** is `(tenant_id, event_day)`: events for the same tenant and day share a partition.
+- **Clustering columns** are `occurred_at` and `event_id`: uniquely identify rows and support chronological reads within a day.
+- `status` and `details` are regular columns; they can be updated via `UPDATE` without changing the primary key.
+- `occurred_at timestamp` stores the **event timestamp**; this value is **distinct from** the write timestamp passed via `USING TIMESTAMP`.
 
-Tên datacenter `dc1` và replication factor 3 chỉ để minh họa; cluster thực tế cần cấu hình replica, datacenter và consistency phù hợp. Ở production, quản lý schema bằng migration thay vì để từng instance ứng dụng tự tạo lại bảng.
+Datacenter name `dc1` and replication factor 3 are illustrative; real clusters need replica, datacenter, and consistency settings matched to topology. In production, manage schemas via migrations rather than letting app instances recreate tables.
 
-Truy vấn đọc một tenant/ngày:
+Read query for one tenant/day:
 
 ~~~sql
 SELECT occurred_at, event_id, event_type, status, details
@@ -61,11 +61,11 @@ WHERE tenant_id = ? AND event_day = ?
 LIMIT 50;
 ~~~
 
-Các dấu `?` là bind marker của CQL. Đọc theo ngày chỉ liên quan partition key; lựa chọn TTL và timestamp **không làm giảm số partition phải truy cập** khi API muốn tìm lịch sử nhiều ngày.
+The `?` markers are CQL bind placeholders. Daily reads depend on the partition key; TTL and write timestamp choices **do not reduce the number of partitions queried** when an API searches across multiple days.
 
-## 3. Cú pháp USING TTL với INSERT
+## 3. `USING TTL` Syntax with `INSERT`
 
-Giả sử một sự kiện cần tự hết hạn sau **một ngày**:
+Suppose an event should expire automatically after **one day**:
 
 ~~~sql
 INSERT INTO activity_ks.events_by_tenant_day (
@@ -75,9 +75,9 @@ INSERT INTO activity_ks.events_by_tenant_day (
 USING TTL 86400;
 ~~~
 
-`86400` là số **giây**, không phải số mili giây, cũng không phải một timestamp tuyệt đối. TTL áp dụng cho những giá trị được ghi với lệnh này theo ngữ nghĩa Cassandra; khi chúng hết hạn, Cassandra xem chúng không còn là dữ liệu sống. Dữ liệu vật lý trong SSTable thường **không được thu hồi ngay**: việc dọn dẹp tùy thuộc tombstone, compaction và trạng thái replica.
+`86400` is in **seconds**, not milliseconds and not an absolute timestamp. TTL applies to the cell values written by this statement under Cassandra semantics; once expired, Cassandra treats them as no longer live. Disk space in SSTables is usually **not reclaimed immediately**: cleanup depends on tombstones, compaction, and replica state.
 
-Có thể dùng bind marker:
+You can use a bind marker:
 
 ~~~sql
 INSERT INTO activity_ks.events_by_tenant_day (
@@ -87,17 +87,17 @@ INSERT INTO activity_ks.events_by_tenant_day (
 USING TTL ?;
 ~~~
 
-Điều này cho phép ứng dụng chọn thời gian sống có kiểm soát, thay vì ghép TTL vào chuỗi CQL từ input. **Nên validate TTL ở service**: không nhận số âm hoặc thời gian vượt chính sách nghiệp vụ, và không cho client tùy ý giữ dữ liệu vĩnh viễn khi hệ thống yêu cầu retention.
+This lets the application pass controlled lifetimes without concatenating TTL values into CQL strings. **Validate TTL in the service layer**: reject negative numbers or lifetimes exceeding business retention policies, and never let clients store data indefinitely when retention limits apply.
 
-### TTL thuộc về giá trị được ghi, không phải “ngày của partition”
+### TTL Belongs to the Written Values, Not the "Partition Day"
 
-Một partition có thể chứa nhiều hàng, và mỗi hàng chứa nhiều cell với **TTL khác nhau**. Một sự kiện mới trong ngày có thể còn hiệu lực khi sự kiện cũ hơn cùng partition đã hết TTL.
+A partition holds many rows, and each row can hold cells with **different TTLs**. A newer event on the same day can remain alive after an older event in the same partition has expired.
 
-**Time bucketing** bằng `event_day` giúp quản lý kích thước partition theo thời gian; **TTL** giúp dữ liệu hết hạn. Hai cơ chế phối hợp nhưng không đồng nghĩa. TTL không tự xóa đúng một bucket theo lịch, và time bucket không tự cấp TTL cho các hàng.
+**Time bucketing** via `event_day` bounds partition growth over time; **TTL** expires individual values. The two work together, yet are not identical. TTL does not drop whole buckets on a schedule, and time buckets do not automatically attach TTLs to rows.
 
-## 4. Cú pháp USING TTL với UPDATE
+## 4. `USING TTL` Syntax with `UPDATE`
 
-Khi chỉ muốn cập nhật `status` và cho giá trị mới hết hạn sau một giờ:
+To update only `status` and expire the new value after one hour:
 
 ~~~sql
 UPDATE activity_ks.events_by_tenant_day
@@ -109,20 +109,20 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ~~~
 
-**Thứ tự cú pháp quan trọng:** với `UPDATE`, mệnh đề `USING` đứng **trước `SET`**; với `INSERT`, mệnh đề `USING` đứng **sau `VALUES`**.
+**Clause order matters:** in `UPDATE`, `USING` comes **before `SET`**; in `INSERT`, `USING` comes **after `VALUES`**.
 
-Hành vi cần hiểu:
+Key behavior to understand:
 
-- TTL của lần update liên quan tới những **cell được ghi trong lần đó**, ở đây là `status`.
-- Các cột không được đưa vào `SET`, như `details`, không mặc nhiên được gia hạn cùng TTL.
-- Ghi lại một cell có thể thay write timestamp và thời gian sống của cell đó theo quy tắc Cassandra.
-- `UPDATE` thông thường có tính **upsert**: nó không tự bảo đảm hàng đã tồn tại. Nếu khóa chưa có, Cassandra có thể tạo dữ liệu tại khóa đó.
+- The update's TTL applies to the **cells written in that statement**, here `status`.
+- Columns not included in `SET`, such as `details`, do not automatically have their TTL extended.
+- Rewriting a cell updates its write timestamp and TTL according to Cassandra's rules.
+- A normal `UPDATE` behaves as an **upsert**: it does not verify that the row already existed. If the key does not exist, Cassandra creates the specified cells at that key.
 
-Không dùng `repository.save(entity)` rồi giả định Spring Data chỉ cập nhật một field mới thay đổi giống dirty checking của JPA. Nếu muốn TTL chỉ áp dụng cho `status`, câu CQL tường minh với `SET status = ...` cho biết rõ phạm vi hơn.
+Never call `repository.save(entity)` assuming Spring Data only updates one modified field like JPA dirty checking. When TTL should apply strictly to `status`, an explicit CQL statement with `SET status = ...` makes the scope unambiguous.
 
-### Đừng gộp TTL vào câu DELETE
+### Do Not Attach TTL to `DELETE`
 
-`DELETE` là thao tác xóa, không phải ghi giá trị với thời gian sống. CQL có thể cho phép xác định write timestamp của thao tác xóa:
+`DELETE` removes data rather than writing values with a lifetime. CQL allows specifying a write timestamp on a delete statement:
 
 ~~~sql
 DELETE FROM activity_ks.events_by_tenant_day
@@ -133,13 +133,13 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ~~~
 
-Nhưng **`USING TTL` không phải tùy chọn dùng cho `DELETE`**. Muốn cho dữ liệu tự hết hạn, đặt TTL tại thời điểm ghi phù hợp thay vì chờ đến khi xóa.
+However, **`USING TTL` is not an option on `DELETE`**. To expire data automatically, set TTL when writing the data rather than waiting until deletion.
 
-## 5. USING TIMESTAMP: timestamp của cell, không phải event time
+## 5. `USING TIMESTAMP`: Cell Write Timestamp, Not Event Time
 
-Cassandra dùng **write timestamp** để giải quyết các ghi cạnh tranh trên cùng dữ liệu. Trong cơ chế phân giải xung đột thông thường, phiên bản có timestamp cao hơn được ưu tiên; trường hợp bằng timestamp còn có các quy tắc phân giải riêng, vì thế không nên chủ động tạo xung đột timestamp bằng nhau với dữ liệu khác nhau.
+Cassandra uses **write timestamps** to resolve concurrent writes to the same cell. Under standard conflict resolution, the higher timestamp wins; ties follow specific tie-breaking rules, so never intentionally generate identical timestamps for conflicting values.
 
-Ví dụ CQL:
+Example CQL:
 
 ~~~sql
 INSERT INTO activity_ks.events_by_tenant_day (
@@ -149,21 +149,21 @@ INSERT INTO activity_ks.events_by_tenant_day (
 USING TIMESTAMP 1795593600000000;
 ~~~
 
-`1795593600000000` chỉ là **ví dụ số micro giây từ Unix epoch**, không phải “TTL” hay thời điểm sự kiện của row. Nếu không chỉ định `USING TIMESTAMP`, Cassandra/driver sử dụng cơ chế gán write timestamp theo cấu hình và phiên bản để phục vụ quá trình ghi.
+`1795593600000000` is simply an **example number of microseconds since the Unix epoch**, not a TTL or the row's event time. If `USING TIMESTAMP` is omitted, Cassandra/the driver assigns write timestamps automatically per configuration and version.
 
-So sánh hai trường thời gian:
+Comparing the time concepts:
 
-| Dữ liệu | Kiểu/ví dụ | Vai trò |
+| Data Item | Type / Example | Role |
 | --- | --- | --- |
-| `occurred_at` trong primary key | CQL `timestamp`; Java `Instant` | Xác định thời điểm sự kiện và vị trí hàng theo clustering |
-| `USING TIMESTAMP` | CQL số nguyên `bigint` ở đơn vị **micro giây** | Định thứ tự thắng/thua của các bản ghi cell cạnh tranh |
-| `USING TTL` | CQL số nguyên đơn vị **giây** | Cho giá trị được ghi hết hạn |
+| `occurred_at` in primary key | CQL `timestamp`; Java `Instant` | Records event time and orders rows in clustering order |
+| `USING TIMESTAMP` | CQL `bigint` integer in **microseconds** | Orders competing cell writes for conflict resolution |
+| `USING TTL` | CQL integer in **seconds** | Expires written cell values |
 
-Không nhầm CQL `timestamp` (thời gian được biểu diễn ở cấp độ mili giây trong driver/kiểu thời gian) với **micro giây của write timestamp**. Nếu truyền `System.currentTimeMillis()` trực tiếp làm `USING TIMESTAMP`, số đó nhỏ hơn khoảng **1.000 lần** so với giá trị micro giây ở cùng thời điểm: ghi có thể thua những ghi khác một cách khó hiểu.
+Do not confuse CQL `timestamp` (typically millisecond precision in driver/time types) with **microsecond write timestamps**. Passing `System.currentTimeMillis()` directly to `USING TIMESTAMP` yields a number roughly **1,000 times smaller** than the current microsecond epoch: your writes can silently lose to normal writes.
 
-## 6. Dùng TTL và TIMESTAMP đồng thời
+## 6. Using TTL and TIMESTAMP Together
 
-Cassandra hỗ trợ kết hợp hai tùy chọn trên một câu `INSERT` phù hợp:
+Cassandra supports combining both options on a compatible `INSERT`:
 
 ~~~sql
 INSERT INTO activity_ks.events_by_tenant_day (
@@ -173,7 +173,7 @@ INSERT INTO activity_ks.events_by_tenant_day (
 USING TTL ? AND TIMESTAMP ?;
 ~~~
 
-Với `UPDATE`:
+And on `UPDATE`:
 
 ~~~sql
 UPDATE activity_ks.events_by_tenant_day
@@ -185,25 +185,25 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ~~~
 
-Hai giá trị ở `USING` có **vai trò độc lập**. TTL là thời gian sống; timestamp là thứ tự phiên bản. Một write với timestamp cũ hơn giá trị đã lưu có thể **không thay thế** giá trị hiện hữu, kể cả khi đưa TTL dài hơn. Do đó không được hiểu rằng “gọi lại UPDATE với TTL mới sẽ chắc chắn gia hạn dữ liệu”.
+Both `USING` arguments play **independent roles**. TTL governs lifetime; timestamp governs version ordering. A write carrying an older timestamp than an already stored cell can **fail to replace** the current value, even if it supplies a longer TTL. Never assume "calling `UPDATE` with a new TTL guarantees extending the data."
 
-**Ví dụ thời điểm xảy ra và thời điểm xử lý khác nhau:**
+**Example when occurrence time and processing time differ:**
 
-~~~text
-Sự kiện thực tế xảy ra:     2026-11-24 23:58 UTC
-Hệ thống nhận và ghi:      2026-11-25 00:06 UTC
-Retention mong muốn:       7 ngày từ thời điểm xảy ra
-Write timestamp:           giá trị dùng cho phân giải ghi
-TTL cần tính:              thời gian còn lại đến hạn retention
-~~~
+```text
+Actual event occurrence:   2026-11-24 23:58 UTC
+System receives & writes:  2026-11-25 00:06 UTC
+Target retention:          7 days from occurrence time
+Write timestamp:           value used for write conflict resolution
+TTL to compute:            remaining seconds until retention deadline
+```
 
-Không gán TTL mặc định 7 ngày từ lúc nhận nếu chính sách yêu cầu hết hạn tính từ event time. Ngược lại, cũng đừng tùy tiện lấy event time làm write timestamp; dữ liệu đến muộn có thể bị ghi với timestamp thấp và thua cập nhật đã có.
+Do not apply a flat 7-day TTL from ingestion time if policy requires expiration measured from event time. Conversely, do not blindly use event time as the write timestamp either; late-arriving records would carry lower timestamps and lose to already stored updates.
 
-## 7. @Query và @Modifying trong Spring Data Cassandra
+## 7. `@Query` and `@Modifying` in Spring Data Cassandra
 
-Annotation `@Query` cho phép khai báo CQL tại repository. Với câu lệnh **thay đổi dữ liệu** như `INSERT`, `UPDATE` hoặc `DELETE`, nên dùng thêm **`@Modifying`** theo API của Spring Data Cassandra phiên bản dự án để repository xử lý câu lệnh như thao tác ghi, không phải truy vấn ánh xạ entity.
+The `@Query` annotation lets you declare CQL in a repository. For **data-modifying** statements such as `INSERT`, `UPDATE`, or `DELETE`, also annotate with **`@Modifying`** per your Spring Data Cassandra version's API so the repository executes it as a write operation rather than an entity-mapping query.
 
-Ví dụ repository thực thi **INSERT có TTL và write timestamp**:
+Repository example executing an **INSERT with TTL and write timestamp**:
 
 ~~~java
 import java.time.Instant;
@@ -239,19 +239,19 @@ public interface EventRepository
 }
 ~~~
 
-**Điểm cần đọc đúng:**
+**Important points to read carefully:**
 
-1. `?0` đến `?6` bind vào các cột theo thứ tự khai báo.
-2. `?7` là số giây TTL, dùng kiểu Java `int`.
-3. `?8` là số micro giây write timestamp, dùng kiểu Java `long`.
-4. Tham số `occurredAt` là `Instant` dành cho **cột CQL `timestamp`**, không được tự động dùng làm write timestamp.
-5. `@Modifying` không làm câu INSERT thành conditional insert. Nếu trùng primary key, Cassandra có ngữ nghĩa upsert thông thường.
+1. `?0` through `?6` bind to the listed columns in order.
+2. `?7` is the TTL in seconds, using Java `int`.
+3. `?8` is the write timestamp in microseconds, using Java `long`.
+4. `occurredAt` is an `Instant` for the **CQL `timestamp` column**; it is never automatically reused as the write timestamp.
+5. `@Modifying` does not make `INSERT` conditional. On duplicate primary keys, Cassandra performs a standard upsert.
 
-Ví dụ dùng **Java text block** nên cần Java 15+. Nếu ứng dụng sử dụng Java cũ hơn, thay bằng chuỗi nối; khi dự án dùng phiên bản Spring Data Cassandra khác, kiểm tra package/khả năng hỗ trợ của `@Modifying` và phương thức binding.
+This example uses **Java text blocks**, requiring Java 15+. On older Java versions, concatenate string literals; if using a different Spring Data Cassandra version, verify `@Modifying` package/support and binding semantics.
 
-### Entity và primary key tương ứng
+### Corresponding Entity and Primary Key
 
-Một bản mapping rút gọn đủ để hiểu kiểu ID của repository:
+An abbreviated mapping showing the repository ID type:
 
 ~~~java
 @PrimaryKeyClass
@@ -275,7 +275,7 @@ public class EventKey implements Serializable {
                       ordering = Ordering.DESCENDING)
     private UUID eventId;
 
-    // Constructor, getters/setters, equals/hashCode phù hợp.
+    // Appropriate constructor, getters/setters, equals/hashCode.
 }
 
 @Table("events_by_tenant_day")
@@ -294,13 +294,13 @@ public class EventRow {
 }
 ~~~
 
-Để biên dịch, bổ sung import cho `Serializable`, các annotation mapping, `Ordering`, `PrimaryKeyType`, constructor và accessor theo version thực tế. Với ví dụ, ứng dụng phải được cấu hình **keyspace mặc định `activity_ks`** hoặc viết tên bảng đầy đủ trong `@Query`.
+To compile, add imports for `Serializable`, mapping annotations, `Ordering`, `PrimaryKeyType`, constructors, and accessors for your version. The example also assumes a **default keyspace `activity_ks`** is configured, or that the table name is qualified in `@Query`.
 
-Chọn CQL trực tiếp tại repository ở đây giúp chủ động **TTL/timestamp và danh sách cột**, thay vì giả định `repository.save(entity)` sẽ tự dùng TTL hoặc timestamp giống nghiệp vụ yêu cầu.
+Writing CQL directly in the repository gives explicit control over **TTL/timestamp and column lists**, instead of assuming `repository.save(entity)` automatically supplies the TTL or timestamp required by business logic.
 
-## 8. @Query UPDATE chỉ ghi đúng một cột
+## 8. `@Query` `UPDATE` Writing Only One Column
 
-Nếu cần cập nhật riêng `status` (không muốn gán TTL cho `details`), viết statement rõ ràng:
+When updating only `status` (without attaching TTL to `details`), write an explicit statement:
 
 ~~~java
 public interface EventRepository
@@ -328,13 +328,13 @@ public interface EventRepository
 }
 ~~~
 
-Hai khai báo interface ở mục 7 và 8 là **hai đoạn minh họa phương thức**; trong dự án, khai báo cả hai trong **cùng một `EventRepository`**, không tạo hai interface Java trùng tên.
+The two interface declarations in sections 7 and 8 are **illustrative method snippets**; in an actual project, place both methods inside the **same `EventRepository`**, not two identically named Java interfaces.
 
-Với full primary key, câu UPDATE có mục tiêu rõ ràng. Nếu chỉ cung cấp `tenant_id` và bỏ `event_day` hoặc các clustering column, câu lệnh có thể không hợp lệ hoặc mang ý nghĩa khác mong đợi. Không dùng `ALLOW FILTERING` để sửa một câu ghi sai khóa: điều kiện ghi phải tuân thủ cú pháp CQL.
+With the full primary key, the `UPDATE` targets a single row unambiguously. Providing only `tenant_id` without `event_day` or clustering columns is invalid or behaves differently than intended. Never use `ALLOW FILTERING` to rescue a malformed write key: writes must strictly obey CQL key rules.
 
-### Khi không truyền TIMESTAMP
+### When Omitting `TIMESTAMP`
 
-Nếu nghiệp vụ chỉ cần TTL, hãy dùng bản CQL đơn giản hơn:
+If the use case only needs TTL, use the simpler CQL form:
 
 ~~~java
 @Modifying
@@ -355,11 +355,11 @@ void updateStatusWithTtl(
 );
 ~~~
 
-**Đây thường là lựa chọn dễ vận hành hơn** khi không có yêu cầu đặc biệt về client-assigned timestamp. Để driver/Cassandra quản lý write timestamp theo cấu hình nhất quán giảm rủi ro đồng hồ máy ứng dụng lệch và ghi có timestamp “nhảy” quá xa vào tương lai.
+**This is usually easier to operate** when there is no special requirement for client-assigned timestamps. Letting the driver/Cassandra manage write timestamps consistently reduces the risk of clock skew across app nodes stamping writes far into the future.
 
-## 9. Chuyển Instant thành micro giây một cách rõ ràng
+## 9. Converting `Instant` to Microseconds Explicitly
 
-Java `Instant` gồm **giây Unix epoch và phần nano giây**. `USING TIMESTAMP` cần **micro giây**. Nếu thật sự phải gán write timestamp ở tầng ứng dụng, chuyển đổi có kiểm tra tràn số:
+Java's `Instant` stores **Unix epoch seconds and nanoseconds**. `USING TIMESTAMP` requires **microseconds**. When the application truly must assign write timestamps, convert with overflow checks:
 
 ~~~java
 import java.time.Instant;
@@ -376,14 +376,14 @@ public final class WriteTimestamps {
 }
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 Instant timestampForWrite = Instant.now();
 long writeTimestampMicros =
         WriteTimestamps.toEpochMicros(timestampForWrite);
 
-// Giá trị này chỉ dùng nếu nghiệp vụ yêu cầu tự gán write timestamp.
+// Use this only if business logic explicitly requires client-assigned write timestamps.
 repository.updateStatusWithExpiry(
     3600,
     writeTimestampMicros,
@@ -395,13 +395,13 @@ repository.updateStatusWithExpiry(
 );
 ~~~
 
-**Không khuyến khích tự cấp timestamp cho mọi thao tác một cách máy móc.** Đồng hồ của nhiều instance có thể lệch nhau. Nếu một writer vô tình ghi write timestamp quá xa trong tương lai, những ghi bình thường về sau có thể thua giá trị cũ trong một thời gian dài. Đồng bộ thời gian, chính sách retry và chọn timestamp cần được xác định rõ nếu hệ thống thực sự phải kiểm soát timestamp.
+**Do not assign timestamps mechanically on every operation.** Clocks across app instances can drift. If one writer accidentally writes a timestamp far in the future, subsequent normal writes can lose to that stale value for a long time. Time synchronization, retry policies, and timestamp selection rules must be clearly defined whenever the app takes control of write timestamps.
 
-## 10. Retention theo event time và dữ liệu đến muộn
+## 10. Event-Time Retention and Late-Arriving Data
 
-Giả sử hợp đồng nghiệp vụ là **giữ sự kiện 30 ngày kể từ khi xảy ra**, không phải 30 ngày kể từ khi worker nhận được nó. Nếu sự kiện được ghi trễ hai ngày, TTL cho lần ghi phải tính theo **thời gian còn lại**.
+Suppose the business contract is **retain events for 30 days from occurrence time**, not 30 days from worker ingestion time. If an event arrives two days late, its TTL must reflect the **remaining time**.
 
-Ví dụ lớp service tính TTL gần đúng với độ phân giải giây:
+Example service helper computing TTL at second resolution:
 
 ~~~java
 import java.time.Duration;
@@ -418,29 +418,29 @@ public final class Retention {
 
         if (seconds <= 0) {
             throw new IllegalArgumentException(
-                "Sự kiện đã hết thời gian lưu giữ");
+                "Event has exceeded its retention period");
         }
         if (seconds > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("TTL vượt giới hạn");
+            throw new IllegalArgumentException("TTL exceeds maximum limit");
         }
         return Math.toIntExact(seconds);
     }
 }
 ~~~
 
-Trong triển khai thực tế cần kiểm tra mức TTL tối đa của Cassandra/version và **chính sách làm tròn** khi chỉ còn một phần giây. Clock skew giữa ứng dụng và cluster cũng có thể tạo chênh lệch nhỏ; nếu yêu cầu hạn hết hạn chính xác chặt chẽ, cần thiết kế kiểm soát bổ sung thay vì chỉ dựa vào TTL.
+In production, check your Cassandra version's maximum allowed TTL and **rounding rules** for sub-second remainders. Clock skew between app nodes and the cluster can also cause small differences; if exact expiration cutoffs are critical, add application-side filtering rather than relying solely on TTL.
 
-Nếu sự kiện đã quá hạn trước khi nhận, có thể **bỏ qua ghi**, đưa vào hàng đợi xử lý riêng hoặc ghi vào kho lưu trữ khác tùy nghiệp vụ. Không biến TTL âm thành một giá trị hợp lệ, cũng không cho phép một sự kiện cũ tái xuất hiện vô thời hạn chỉ vì mới được replay.
+If an event is already past retention upon arrival, you can **skip writing**, route it to a dead-letter/archive queue, or store it in cold storage per policy. Never convert a negative TTL into a positive value, and never allow expired historical events to live on indefinitely just because they were replayed.
 
-### Vì sao không dùng event time làm write timestamp?
+### Why Not Use Event Time as the Write Timestamp?
 
-Một sự kiện đến muộn có thể mang `occurred_at` trước thời điểm một service khác đã cập nhật cùng cell. Nếu dùng event time làm `USING TIMESTAMP`, bản ghi đến muộn **có thể thua** theo quy tắc last-write-wins ngay cả khi đây là lần xử lý mới nhất về mặt hệ thống.
+A late-arriving event may have an `occurred_at` earlier than when another service already updated the same cell. Using event time as `USING TIMESTAMP` would cause the late write to **lose** under last-write-wins even though it is the latest system action.
 
-**Event time**, **processing time**, **retention deadline** và **write timestamp** là bốn khái niệm khác nhau; chỉ gộp chúng nếu có thiết kế nghiệp vụ rõ ràng về ordering và conflict resolution.
+**Event time**, **processing time**, **retention deadline**, and **write timestamp** are four separate concepts; combine them only with an explicit design for ordering and conflict resolution.
 
-## 11. Kiểm tra TTL và write timestamp sau khi ghi
+## 11. Inspecting TTL and Write Timestamp After Writing
 
-Cassandra cung cấp các hàm hữu ích để quan sát những cột đơn giản:
+Cassandra provides built-in functions to inspect simple columns:
 
 ~~~sql
 SELECT
@@ -454,143 +454,143 @@ WHERE tenant_id = ?
   AND event_id = ?;
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `TTL(status)` trả số giây còn lại của giá trị `status` nếu có TTL áp dụng; khi không có TTL, kết quả thường là `null`.
-- `WRITETIME(status)` thể hiện write timestamp của cell `status`, ở đơn vị micro giây.
-- Các hàm này không phải phép tính cho toàn bộ entity; những cột được ghi vào các thời điểm khác nhau có thể có TTL/write timestamp khác nhau.
+- `TTL(status)` returns remaining seconds for `status` if a TTL is set; when no TTL applies, it returns `null`.
+- `WRITETIME(status)` returns the write timestamp of the `status` cell in microseconds.
+- These functions do not summarize an entire entity; columns written at different times can carry different TTLs and write timestamps.
 
-Kiểm thử có thể đi theo trình tự:
+A verification sequence:
 
-1. Tạo một event với TTL ngắn **chỉ trong môi trường thử nghiệm**, ví dụ 120 giây.
-2. Đọc `TTL(status)` ngay sau ghi; kỳ vọng giá trị gần 120 và giảm dần theo thời gian.
-3. Đọc `WRITETIME(status)`, xác minh đơn vị micro giây và giá trị tương ứng với write timestamp được yêu cầu nếu đã dùng `USING TIMESTAMP`.
-4. Thử update **chỉ cột `status`** với TTL khác, đối chiếu với `TTL(details)` để nhận thấy mỗi cột có vòng đời riêng.
-5. Thực hiện một ghi có write timestamp thấp hơn cell hiện có trong môi trường test; quan sát liệu giá trị mới có thực sự thắng không.
-6. Kiểm tra dữ liệu sau khi TTL hết hạn, đồng thời hiểu rằng giải phóng dung lượng đĩa còn phụ thuộc compaction.
+1. Write an event with a short TTL **only in a test environment**, e.g., 120 seconds.
+2. Read `TTL(status)` right after writing; expect close to 120 and decreasing over time.
+3. Read `WRITETIME(status)`, verifying microsecond scale and matching the requested value when `USING TIMESTAMP` was supplied.
+4. Update **only `status`** with a different TTL and compare against `TTL(details)` to see independent column lifetimes.
+5. Execute a test write with an older write timestamp than the existing cell to observe conflict resolution.
+6. Verify rows disappear from reads once TTL expires, keeping in mind disk space reclamation waits for compaction.
 
-Khi dùng Java Driver hoặc `CqlTemplate` để gọi hàm hệ thống, đừng nhầm `WRITETIME` của cell với ngày hiển thị của `occurred_at`. Các phép `TTL()`/`WRITETIME()` có hạn chế đối với một số cấu trúc phức hợp/collection và cột đặc biệt; ví dụ trên cố ý dùng cột scalar `status text`.
+When calling system functions via Java Driver or `CqlTemplate`, do not confuse a cell's `WRITETIME` with the `occurred_at` column. `TTL()` and `WRITETIME()` have limitations on collections/UDTs and primary key columns; the example intentionally uses scalar column `status text`.
 
-## 12. TTL mặc định của bảng và TTL trong câu ghi
+## 12. Table Default TTL vs. Per-Statement TTL
 
-Cassandra còn có table option **`default_time_to_live`**. Ví dụ:
+Cassandra also offers a table option **`default_time_to_live`**. Example:
 
 ~~~sql
 ALTER TABLE activity_ks.events_by_tenant_day
 WITH default_time_to_live = 604800;
 ~~~
 
-Đây là ví dụ chính sách mặc định **7 ngày** cho các ghi phù hợp; không nên áp dụng bừa bãi lên một bảng sản xuất. Thay đổi option có thể ảnh hưởng các ghi tương lai, nhưng **không tự cập nhật toàn bộ TTL của dữ liệu đã có**.
+This illustrates a **7-day** default policy for eligible writes; never apply it casually to a production table. Changing the option affects future writes, **not the TTL of existing rows**.
 
-So sánh:
+Comparison:
 
-| Cơ chế | Ai quyết định? | Phạm vi |
+| Mechanism | Configured By | Scope |
 | --- | --- | --- |
-| `default_time_to_live` | Cấu hình bảng | Chính sách TTL mặc định cho những ghi thuộc phạm vi áp dụng |
-| `USING TTL ...` | Câu `INSERT`/`UPDATE` | TTL tường minh cho các giá trị được ghi bởi câu đó |
-| Không dùng TTL | Câu ghi/tham số mặc định | Có thể không có TTL, trừ khi table default quy định khác |
+| `default_time_to_live` | Table schema | Default TTL policy for eligible writes |
+| `USING TTL ...` | `INSERT`/`UPDATE` statement | Explicit TTL for values written by that statement |
+| No TTL specified | Write statement / defaults | No expiration, unless table default specifies otherwise |
 
-Khi ứng dụng ghi dữ liệu quan trọng, đừng cho rằng “không truyền TTL” luôn đồng nghĩa “sống mãi”: **table default TTL** có thể đang được bật. Việc dùng TTL bằng 0 để xóa TTL hoặc override mặc định có ngữ nghĩa/ràng buộc riêng theo phiên bản và policy; hãy kiểm chứng trước khi triển khai.
+When writing critical records, never assume "omitting TTL" means "lives forever": **a table default TTL** might be active. Passing TTL `0` to clear or override a table default has version-specific rules and constraints; verify behavior before relying on it.
 
-Tương tự, không chọn TTL lớn chỉ vì muốn tránh tombstone. TTL, compaction và giữ dữ liệu là quyết định vận hành phải đo trên workload thực tế.
+Likewise, never pick huge TTLs solely to avoid tombstones. TTLs, compaction, and data retention are operational trade-offs that must be measured under real workloads.
 
-## 13. Retry, consistency và timestamp trong hệ phân tán
+## 13. Retries, Consistency, and Timestamps in Distributed Systems
 
-Giả sử một client ghi `status='READY'` với timestamp T1; client khác ghi `status='PROCESSED'` với timestamp T2. Cassandra so sánh phiên bản giá trị theo timestamp của các ghi, chứ không mặc định theo thứ tự request được ứng dụng gửi hoặc thời gian HTTP response tới client.
+Suppose one client writes `status='READY'` with timestamp T1 and another writes `status='PROCESSED'` with timestamp T2. Cassandra compares cell versions by their write timestamps—not by the order the application fired HTTP requests or received responses.
 
 ~~~text
 Writer A: status=READY,     write timestamp=T1
 Writer B: status=PROCESSED, write timestamp=T2
 
-Nếu T2 > T1: PROCESSED có thể thắng theo write timestamp.
-Nếu T2 < T1: ghi của B có thể không thay giá trị hiện tại.
-Nếu T2 = T1: quy tắc tie-break cần được xét; tránh cố ý tạo xung đột.
+If T2 > T1: PROCESSED wins by write timestamp.
+If T2 < T1: Writer B's write may not replace the current value.
+If T2 = T1: tie-break rules apply; avoid intentionally creating conflicts.
 ~~~
 
-**Consistency level** quyết định số replica phải phản hồi cho yêu cầu đọc/ghi, không biến write timestamp thành thứ tự giao dịch toàn cục. Với replication factor 3 trong một datacenter, `LOCAL_QUORUM` cần phản hồi từ đa số replica cục bộ (2/3), nhưng độ đúng còn phụ thuộc workload, lỗi và cách chọn write timestamp.
+**Consistency level** dictates how many replicas must acknowledge a read or write; it does not turn write timestamps into global transaction ordering. With replication factor 3 in one datacenter, `LOCAL_QUORUM` requires responses from a local majority (2 of 3), while correctness still depends on workload, failures, and write timestamp selection.
 
-**Timeout không khẳng định ghi chưa xảy ra.** Một request có thể đã tới một số replica trước khi client hết thời gian chờ. Retry cần cân nhắc:
+**A timeout does not prove the write never happened.** The request may have reached replicas before the client timed out. Retries must account for:
 
-- Giữ **primary key ổn định**, không phát sinh `event_id` mới cho mỗi lần retry cùng một sự kiện.
-- Nếu tự gán timestamp với mục tiêu idempotency, giữ quy tắc chọn timestamp nhất quán; nhưng không dùng cùng timestamp với hai giá trị khác nhau một cách vô tình.
-- Ghi với TTL ở nhiều thời điểm khác nhau có thể làm thay đổi thời điểm hết hạn; kiểm thử các lần replay/ghi lại.
-- Không để một timestamp quá cao “khóa” các lần cập nhật hợp lệ về sau.
-- Nếu cần conditional write/LWT, kiểm tra tính tương thích của client-supplied timestamps với loại conditional statement và Cassandra version; không mặc định kết hợp tùy ý.
+- Keeping the **primary key stable**, rather than generating a new `event_id` on each retry of the same event.
+- Applying consistent timestamp rules if assigning client timestamps for idempotency—while avoiding accidentally writing two different values with the exact same timestamp.
+- Re-writing with TTL at different moments shifts expiration deadlines; test replay and retry cases.
+- Preventing an excessively high timestamp from "locking out" valid future updates.
+- When conditional writes/LWTs are required, verify compatibility between client-supplied timestamps, conditional statements, and your Cassandra version rather than mixing them blindly.
 
-**`@Query` và `@Modifying` không cung cấp transaction ACID nhiều bảng**. Nếu cập nhật đồng thời nhiều bảng đọc denormalized, ứng dụng vẫn cần thiết kế đồng bộ, retry và reconciliation.
+**`@Query` and `@Modifying` do not provide multi-table ACID transactions.** Updating multiple denormalized read tables still requires explicit synchronization, retries, and reconciliation.
 
-## 14. Cách áp dụng trong Spring Data Cassandra
+## 14. Choosing the Right Tool in Spring Data Cassandra
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Need | Usually Suitable Choice | Reason |
 | --- | --- | --- |
-| Ghi theo entity, không cần TTL/timestamp đặc biệt | `CassandraRepository.save(...)` | Đơn giản, dùng mapping có sẵn |
-| Ghi một cột với TTL theo từng request | `@Modifying` + `@Query` UPDATE tường minh | Kiểm soát cột chịu TTL và bind giá trị |
-| INSERT với TTL và timestamp chỉ định rõ | `@Modifying` + `@Query` INSERT tường minh | Rõ mệnh đề `USING` và kiểu tham số |
-| Ghi nhiều field theo entity, cần options | `CassandraTemplate` với write options được version hỗ trợ | Tận dụng mapping và kiểm soát tùy chọn ghi |
-| CQL/statement đặc biệt, mã hóa tham số chi tiết | `CqlTemplate` hoặc Java Driver `CqlSession` | Chủ động bind, consistency, timeout, timestamp |
-| Tầng reactive | `ReactiveCassandraRepository` / `ReactiveCassandraTemplate` | Cùng ngữ nghĩa CQL, khác mô hình thực thi |
+| Save entity without custom TTL/timestamp | `CassandraRepository.save(...)` | Simple, reuses entity mapping |
+| Write a single column with per-request TTL | `@Modifying` + explicit `@Query` `UPDATE` | Controls which column gets TTL and binds parameters cleanly |
+| `INSERT` with explicit TTL and timestamp | `@Modifying` + explicit `@Query` `INSERT` | Clear `USING` clause and parameter types |
+| Write multiple entity fields with options | `CassandraTemplate` with version-supported write options | Combines entity mapping with write option control |
+| Specialized CQL or fine-grained parameter codecs | `CqlTemplate` or Java Driver `CqlSession` | Full control over binding, consistency, timeout, and timestamp |
+| Reactive stack | `ReactiveCassandraRepository` / `ReactiveCassandraTemplate` | Same CQL semantics, reactive execution model |
 
-Khi dùng `@Query` trong repository, hãy đảm bảo statement đã được tham số hóa và các giá trị đầu vào được validate. Tên bảng/cột không thể thay bằng bind marker tùy tiện; chỉ **giá trị** là đối tượng bind thông thường.
+When using `@Query` in repositories, ensure statements are parameterized and inputs validated. Table and column names cannot be replaced arbitrarily by bind markers; only **values** are bound.
 
-Một số version Spring Data Cassandra cung cấp API/annotation riêng để áp dụng TTL hoặc write timestamp trên thao tác entity. Tuy nhiên điều đó **không thay thế** việc hiểu CQL thực tế khi nghiệp vụ cần cập nhật một cột hay gán timestamp theo một quy tắc cụ thể.
+Some Spring Data Cassandra versions offer dedicated APIs/annotations for TTL or write timestamps on entity writes. Even so, they **do not replace** understanding the underlying CQL when business rules require single-column updates or custom timestamp logic.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 | --- | --- | --- |
-| Truyền TTL theo mili giây | Thời hạn lớn hơn dự định rất nhiều | TTL trong CQL là **giây** |
-| Truyền `System.currentTimeMillis()` trực tiếp làm write timestamp | Timestamp nhỏ hơn thời gian hiện tại khoảng 1.000 lần | Chuyển chính xác sang **micro giây** |
-| Nghĩ `USING TIMESTAMP` ghi vào cột `occurred_at` | Cột sự kiện và write timestamp có mục đích khác | Bind cột thời gian sự kiện riêng |
-| Dùng TTL 7 ngày cho sự kiện đến muộn khi retention theo event time | Dữ liệu tồn tại lâu hơn hợp đồng | Tính TTL còn lại đến deadline |
-| Dùng TTL cho `DELETE` | Không đúng mục đích/cú pháp CQL | Dùng TTL khi INSERT/UPDATE; DELETE có thể dùng timestamp |
-| Nghĩ TTL áp dụng cho toàn partition | Một partition có thể có nhiều cell TTL khác nhau | Kiểm tra phạm vi câu ghi và `TTL(column)` |
-| Nghĩ TIMESTAMP cao luôn tốt | Write tương lai có thể đè các ghi hợp lệ về sau | Chỉ cấp timestamp có chiến lược, đồng bộ clock |
-| Coi `@Modifying` như transaction | Nhiều ghi và read-before-write vẫn có race | Xử lý consistency, LWT đúng chỗ, reconciliation |
-| Nghĩ timeout là chắc chắn ghi thất bại | Có thể retry tạo ghi ngoài ý muốn | Dùng khóa ổn định, hiểu idempotency |
-| Đổi TTL trong UPDATE rồi mong mọi cột được gia hạn | Cột không được ghi lại không tự thay TTL | Update rõ các cột cần gia hạn |
-| Nghĩ TTL hết hạn thì disk giảm ngay | Tombstone/compaction cần thời gian | Theo dõi metrics và compaction |
-| Chọn `@Query` nhưng bỏ partition key | CQL không phù hợp data model | Ghi theo full key, thiết kế bảng theo truy vấn |
+| Passing TTL in milliseconds | Lifetime is ~1,000x longer than intended | CQL TTL is always in **seconds** |
+| Passing `System.currentTimeMillis()` as write timestamp | Timestamp is ~1,000x smaller than current micros | Convert explicitly to **microseconds** |
+| Assuming `USING TIMESTAMP` populates `occurred_at` | Event time and write timestamp serve different roles | Bind the event-time column separately |
+| Using a flat 7-day TTL for late events under event-time retention | Data stays alive past the retention contract | Compute remaining TTL until deadline |
+| Trying `USING TTL` on `DELETE` | Invalid purpose and CQL syntax | Apply TTL on `INSERT`/`UPDATE`; `DELETE` accepts `USING TIMESTAMP` |
+| Assuming TTL applies to the whole partition | One partition can contain cells with varying TTLs | Scope writes carefully and inspect `TTL(column)` |
+| Thinking higher `TIMESTAMP` is always better | Future timestamps block valid subsequent writes | Assign timestamps strategically and sync clocks |
+| Treating `@Modifying` as a transaction | Multi-writes and read-before-write still race | Handle consistency, LWTs where needed, and reconciliation |
+| Assuming a timeout means the write failed | Retries may cause duplicate writes | Use stable keys and design for idempotency |
+| Changing TTL in `UPDATE` expecting all columns to refresh | Unwritten columns keep their old TTL | Explicitly update every column needing extension |
+| Expecting disk usage to drop immediately on TTL expiry | Tombstones and compaction take time | Monitor disk, tombstones, and compaction |
+| Using `@Query` without a partition key | Violates Cassandra data model | Write by full key and design tables around queries |
 
-## 16. Quy trình kiểm thử end-to-end
+## 16. End-to-End Testing Workflow
 
-Với cluster test và Spring Data Cassandra phù hợp phiên bản:
+Using a test cluster and matching Spring Data Cassandra version:
 
-1. **Chuẩn bị schema:** tạo keyspace/bảng ở mục 2, kiểm tra replica/datacenter, không chạy các DDL phá hủy trên dữ liệu production.
-2. **Ghi bằng repository:** gọi `insertWithExpiry(...)` với một `event_id` cố định, TTL 120 giây, timestamp micro giây hợp lệ.
-3. **Đọc bằng CQL:** xác minh `status` và dùng `TTL(status)`, `WRITETIME(status)` để kiểm chứng.
-4. **Partial update:** gọi `updateStatusWithExpiry(...)` với một TTL khác và timestamp đủ mới; kiểm tra `status` thay đổi mà `details` không bị ghi lại ngoài ý muốn.
-5. **Thử ghi timestamp cũ:** cố tình dùng timestamp thấp hơn trong môi trường test, quan sát quy tắc phân giải ghi.
-6. **Kiểm tra hết hạn:** xác minh dữ liệu sống không còn được trả về sau hạn TTL; không dùng việc dung lượng đĩa chưa giảm để kết luận TTL thất bại.
-7. **Kiểm tra ranh giới thời gian:** sự kiện xảy ra sát nửa đêm UTC và đến muộn; đảm bảo `event_day` đúng partition và TTL đúng deadline retention.
-8. **Thử retry:** dùng lại khóa và thông tin ghi theo chính sách idempotency; đo xung đột timestamp và tình huống timeout.
-9. **Kiểm tra pagination:** truy vấn nhiều hàng trong partition bằng paging state, không suy ra rằng TTL hoặc timestamp sửa được partition quá lớn.
+1. **Create schema:** set up the keyspace and table from section 2, check replicas/datacenter, and never run destructive DDL on production data.
+2. **Write via repository:** call `insertWithExpiry(...)` with a fixed `event_id`, a 120-second TTL, and a valid microsecond timestamp.
+3. **Verify via CQL:** read `status` along with `TTL(status)` and `WRITETIME(status)`.
+4. **Partial update:** call `updateStatusWithExpiry(...)` with a different TTL and newer timestamp; verify `status` changes while `details` is untouched.
+5. **Test older write timestamp:** intentionally send a lower timestamp in test to observe conflict resolution.
+6. **Verify expiration:** confirm live queries no longer return the expired value after TTL elapses, without expecting immediate disk reclamation.
+7. **Test time boundaries:** simulate late events near UTC midnight; verify `event_day` targets the intended partition and TTL matches the retention deadline.
+8. **Test retries:** replay with the same key and write metadata per idempotency policy; test timestamp ties and timeout scenarios.
+9. **Test pagination:** query multiple rows within a partition using paging state, keeping in mind TTL and timestamps do not fix oversized partitions.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** `USING TTL 300` nghĩa là 300 mili giây hay 300 giây?
+**Question 1.** Does `USING TTL 300` mean 300 milliseconds or 300 seconds?
 
-**Đáp án:** 300 **giây**. TTL là thời gian sống, không phải timestamp tuyệt đối.
+**Answer:** 300 **seconds**. TTL is a duration of validity, not an absolute timestamp.
 
-**Câu 2.** `USING TIMESTAMP 1795593600000000` có tự ghi giá trị đó vào cột `occurred_at` không?
+**Question 2.** Does `USING TIMESTAMP 1795593600000000` automatically store that value in the `occurred_at` column?
 
-**Đáp án:** Không. Nó là write timestamp dùng khi phân giải ghi. Cột `occurred_at` cần được gán/bind riêng.
+**Answer:** No. That is the write timestamp used for conflict resolution. `occurred_at` must be bound separately.
 
-**Câu 3.** Khi `UPDATE ... USING TTL 3600 SET status = 'READY' ...`, liệu `details` có tự được gia hạn TTL không?
+**Question 3.** In `UPDATE ... USING TTL 3600 SET status = 'READY' ...`, does `details` also get its TTL extended?
 
-**Đáp án:** Không mặc định. TTL áp dụng cho các giá trị được ghi trong câu lệnh, ở đây là `status`.
+**Answer:** Not by default. TTL applies to the cell values written by that statement, here `status`.
 
-**Câu 4.** Tại sao replay sự kiện đến muộn không nên mặc định dùng `occurred_at` làm `USING TIMESTAMP`?
+**Question 4.** Why should replaying late events not default to using `occurred_at` as `USING TIMESTAMP`?
 
-**Đáp án:** Vì timestamp cũ có thể thua cập nhật đã lưu, bất kể replay xảy ra mới hơn ở tầng ứng dụng. Event time và write timestamp có vai trò khác nhau.
+**Answer:** Because an older timestamp can lose to an already stored update, regardless of when the replay runs. Event time and write timestamp serve different purposes.
 
-**Câu 5.** Dùng `@Query` cho INSERT/UPDATE cần chú ý annotation và binding nào?
+**Question 5.** What annotations and binding details matter when using `@Query` for `INSERT`/`UPDATE`?
 
-**Đáp án:** Dùng `@Modifying` theo version Spring Data Cassandra, bind từng giá trị vào đúng marker, đảm bảo TTL là số giây, timestamp là số micro giây, và CQL có điều kiện khóa đầy đủ.
+**Answer:** Use `@Modifying` per your Spring Data Cassandra version, bind every value to its exact marker, ensure TTL is in seconds and timestamp in microseconds, and supply full key conditions in CQL.
 
-**Câu 6.** Làm sao kiểm tra TTL thực tế của cột `status`?
+**Question 6.** How can you inspect the actual TTL of the `status` column?
 
-**Đáp án:** Dùng `TTL(status)` để quan sát số giây còn lại và `WRITETIME(status)` để kiểm tra write timestamp của cell; thử trên dữ liệu test có schema và version phù hợp.
+**Answer:** Query `TTL(status)` for remaining seconds and `WRITETIME(status)` for the cell's write timestamp on test data with matching schema and version.
 
 ---
 
-**Ghi nhớ:** **`USING TTL`** quyết định thời gian tồn tại của **giá trị được ghi**, tính bằng **giây**; **`USING TIMESTAMP`** quyết định write timestamp cho phân giải các phiên bản ghi, tính bằng **micro giây**. Trong Spring Data Cassandra, kết hợp `@Modifying` và `@Query` giúp thể hiện rõ CQL `INSERT`/`UPDATE`, nhưng vẫn cần chuẩn hóa kiểu tham số, phân biệt event time với write time, kiểm soát retry/consistency, giới hạn partition và kiểm thử bằng `TTL()`/`WRITETIME()` trước khi triển khai thực tế.
+**Key Takeaway:** **`USING TTL`** sets the lifetime of **written values** in **seconds**; **`USING TIMESTAMP`** sets the write timestamp for write conflict resolution in **microseconds**. In Spring Data Cassandra, combining `@Modifying` and `@Query` lets you express explicit `INSERT`/`UPDATE` CQL, while you must still normalize parameter units, separate event time from write time, manage retries and consistency, bound partition sizes, and verify behavior with `TTL()`/`WRITETIME()` before deploying.

@@ -1,90 +1,90 @@
-# Phân biệt hoàn thành trong JLine với hoàn thành của shell hệ điều hành
+# Distinguishing JLine Completion from OS Shell Completion
 
-Khi nhấn `Tab` trong lúc nhập lệnh, người dùng có thể thấy tên command, option, giá trị enum hoặc đường dẫn được gợi ý. Tuy nhiên, phím `Tab` không tự quyết định cơ chế nào tạo ra các gợi ý đó. Thành phần đang nhận dữ liệu bàn phím mới là yếu tố quyết định.
+When pressing `Tab` while typing a command, users may see command names, options, enum values, or paths suggested. However, the `Tab` key itself does not decide which mechanism generates those suggestions. The component currently receiving keyboard input is what makes that decision.
 
-Trong một ứng dụng Spring Shell chạy tương tác, JLine có thể đọc dòng nhập và yêu cầu Spring Shell cung cấp các completion proposal. Khi người dùng đang đứng ở dấu nhắc PowerShell, Bash hoặc Zsh để chuẩn bị khởi chạy chương trình, shell hệ điều hành lại xử lý việc hoàn thành. Hai cơ chế có thể cùng hỗ trợ một ứng dụng CLI, nhưng hoạt động ở hai thời điểm và hai phạm vi khác nhau.
+In an interactive Spring Shell application, JLine can read the input line and ask Spring Shell to provide completion proposals. When the user is at a PowerShell, Bash, or Zsh prompt preparing to launch the program, the operating system shell handles completion instead. Both mechanisms can support the same CLI application, yet they operate at different times and in different scopes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt terminal emulator, shell hệ điều hành, Spring Shell runtime và JLine.
-- Xác định thành phần nào nhận phím `Tab` trong từng giai đoạn sử dụng CLI.
-- Giải thích cách JLine hoàn thành command, option và giá trị bên trong phiên Spring Shell.
-- Giải thích cách Bash, PowerShell hoặc Zsh hoàn thành tên executable và đối số trước khi chạy chương trình.
-- Phân biệt completion provider của ứng dụng với script completion được cài trong shell hệ điều hành.
-- Nhận biết sự khác nhau giữa completion tương tác và completion khi chạy CLI theo kiểu command-line.
-- Thiết kế, cài đặt và kiểm thử completion cho đúng môi trường sử dụng.
+- Distinguish between the terminal emulator, operating system shell, Spring Shell runtime, and JLine.
+- Identify which component receives the `Tab` key at each stage of using a CLI.
+- Explain how JLine completes commands, options, and values inside a Spring Shell session.
+- Explain how Bash, PowerShell, or Zsh completes executable names and arguments before running the program.
+- Distinguish an application's completion provider from completion scripts installed in the OS shell.
+- Recognize the difference between interactive completion and completion when running a CLI in command-line mode.
+- Design, implement, and test completion for the appropriate target environment.
 
-## 1. Vì sao cần phân biệt hai cơ chế?
+## 1. Why Distinguish Between the Two Mechanisms?
 
-Giả sử nhóm phát triển có công cụ `support-cli`. Công cụ có một phiên tương tác với các command như `customer list`, `report export` và `server connect`.
+Suppose a development team maintains a tool named `support-cli`. The tool provides an interactive session with commands such as `customer list`, `report export`, and `server connect`.
 
-Người dùng có thể nhấn `Tab` ở hai vị trí khác nhau:
+Users can press `Tab` in two different places:
 
-**Trước khi ứng dụng khởi chạy**, tại dấu nhắc của shell hệ điều hành:
+**Before the application starts**, at the OS shell prompt:
 
 ```text
 PS C:\tools> support-cli --<TAB>
 ```
 
-hoặc:
+or:
 
 ```text
 $ support-cli --<TAB>
 ```
 
-Ở đây, PowerShell hoặc Bash đang phân tích dòng lệnh. Nếu shell có completion definition cho `support-cli`, nó có thể gợi ý các option khởi chạy, đường dẫn hoặc đối số mà chương trình hỗ trợ.
+Here, PowerShell or Bash is parsing the command line. If the shell has a completion definition for `support-cli`, it can suggest startup options, file paths, or arguments supported by the program.
 
-**Sau khi ứng dụng đã chạy**, tại prompt của Spring Shell:
+**After the application is running**, at the Spring Shell prompt:
 
 ```text
 support:> customer <TAB>
 ```
 
-Ở đây, tiến trình Java đang nhận input. Nếu ứng dụng dùng JLine, JLine xử lý phím `Tab` và yêu cầu Spring Shell tìm các command hoặc value phù hợp với ngữ cảnh hiện tại.
+Here, the Java process is receiving input. If the application uses JLine, JLine handles the `Tab` key and asks Spring Shell to find commands or values matching the current context.
 
-Hai tình huống có cùng thao tác bàn phím nhưng khác thành phần xử lý, nguồn dữ liệu gợi ý, quy tắc quote và cách triển khai.
+Both situations share the same keystroke, yet they differ in the handling component, suggestion data source, quoting rules, and implementation approach.
 
-## 2. Các thành phần tham gia
+## 2. Participating Components
 
-| Thành phần | Vai trò | Có tạo completion không? |
+| Component | Role | Generates completion? |
 |---|---|---|
-| Terminal emulator | Hiển thị văn bản, gửi phím bấm và dữ liệu terminal | Thường không quyết định nội dung gợi ý |
-| Shell hệ điều hành | Phân tích lệnh ở dấu nhắc hệ điều hành và khởi chạy process | Có, thông qua completion function/script hoặc cơ chế tích hợp riêng |
-| JVM và Spring Shell runtime | Quản lý command của ứng dụng và thực thi nghiệp vụ | Cung cấp metadata và nguồn gợi ý cho completion của ứng dụng |
-| JLine | Đọc dòng tương tác, chỉnh sửa input và gọi cơ chế completion trong process | Có, khi ứng dụng dùng JLine-based shell |
-| Completion provider | Tạo danh sách giá trị gợi ý theo ngữ cảnh command | Có, nhưng chỉ khi được cơ chế completion tương ứng gọi |
+| Terminal emulator | Renders text, sends keystrokes and terminal data | Usually does not decide suggestion content |
+| Operating system shell | Parses commands at the OS prompt and launches processes | Yes, via completion functions/scripts or its own integration mechanism |
+| JVM and Spring Shell runtime | Manages application commands and executes business logic | Provides metadata and suggestion sources for application completion |
+| JLine | Reads interactive lines, edits input, and invokes in-process completion | Yes, when the application uses a JLine-based shell |
+| Completion provider | Produces lists of suggested values based on command context | Yes, but only when invoked by the corresponding completion mechanism |
 
-Terminal emulator như Windows Terminal hoặc một terminal trên Linux chủ yếu chuyển phím bấm đến tiến trình đang chạy ở foreground và hiển thị kết quả. Nó không tự biết `customer list` là command Spring Shell hay `--profile` là option của ứng dụng.
+A terminal emulator such as Windows Terminal or a Linux terminal mainly forwards keystrokes to the foreground process and renders output. It does not inherently know that `customer list` is a Spring Shell command or that `--profile` is an application option.
 
-Shell hệ điều hành như PowerShell, Bash hoặc Zsh quản lý dòng lệnh dùng để khởi chạy chương trình. Khi tiến trình Java đang chạy tương tác và đọc input từ terminal, shell cha thường đang chờ tiến trình đó kết thúc. Lúc này, shell cha không phân tích từng ký tự mà người dùng nhập vào prompt `support:>`.
+An OS shell such as PowerShell, Bash, or Zsh manages the command line used to launch programs. When a Java process runs interactively and reads input from the terminal, the parent shell is typically waiting for that process to exit. At that point, the parent shell does not parse each character the user types at the `support:>` prompt.
 
-JLine hoạt động bên trong tiến trình ứng dụng. Nó đọc dòng nhập, quản lý con trỏ và lịch sử, rồi kết nối phím `Tab` với completer. Spring Shell cung cấp thông tin command và các completion proposal để JLine trình bày.
+JLine operates inside the application process. It reads the input line, manages the cursor and history, and connects the `Tab` key to a completer. Spring Shell provides command information and completion proposals for JLine to present.
 
-## 3. Hoàn thành trong JLine diễn ra như thế nào?
+## 3. How Does JLine Completion Work?
 
-Trong phiên tương tác dùng JLine, luồng cơ bản như sau:
+In an interactive session using JLine, the basic flow is as follows:
 
 ```mermaid
 flowchart TD
-    U[Người dùng nhấn Tab tại prompt Spring Shell] --> T[Terminal emulator gửi phím]
-    T --> J[JLine LineReader nhận input]
-    J --> C[Completer phân tích vị trí con trỏ và dòng hiện tại]
+    U[User presses Tab at Spring Shell prompt] --> T[Terminal emulator sends key]
+    T --> J[JLine LineReader receives input]
+    J --> C[Completer analyzes cursor position and current line]
     C --> S[Spring Shell completion integration]
-    S --> M[Command metadata, option và completion provider]
-    M --> P[Danh sách completion proposal]
+    S --> M[Command metadata, options, and completion provider]
+    M --> P[List of completion proposals]
     P --> J
-    J --> O[Hiển thị hoặc chèn candidate vào dòng nhập]
+    J --> O[Display or insert candidates into input line]
 ```
 
-Ví dụ người dùng đang nhập:
+For example, the user is typing:
 
 ```text
 support:> customer <TAB>
 ```
 
-Spring Shell có thể gợi ý các command bắt đầu bằng `customer`, chẳng hạn:
+Spring Shell can suggest commands starting with `customer`, such as:
 
 ```text
 customer list
@@ -92,41 +92,41 @@ customer find
 customer disable
 ```
 
-Khi người dùng nhập tên command và chuyển sang option:
+Once the user enters the command name and moves on to options:
 
 ```text
 support:> customer find --<TAB>
 ```
 
-completion có thể gợi ý các option đã khai báo cho command `customer find`.
+completion can suggest the options declared for the `customer find` command.
 
-Khi con trỏ đang ở vị trí value:
+When the cursor is at the value position:
 
 ```text
 support:> customer find --status <TAB>
 ```
 
-ứng dụng có thể gợi ý các trạng thái như `active`, `disabled` hoặc `pending` nếu đã cấu hình nguồn completion tương ứng.
+the application can suggest statuses such as `active`, `disabled`, or `pending` if a matching completion source has been configured.
 
-JLine chịu trách nhiệm tương tác với dòng nhập và hiển thị candidate. Spring Shell hiểu cấu trúc command, option và cung cấp thông tin phù hợp. Completion provider của ứng dụng có thể bổ sung dữ liệu nghiệp vụ như tên môi trường, mã khách hàng hoặc profile triển khai.
+JLine is responsible for interacting with the input line and displaying candidates. Spring Shell understands command and option structure and supplies the appropriate information. The application's completion provider can contribute business data such as environment names, customer IDs, or deployment profiles.
 
-## 4. Nguồn gợi ý trong Spring Shell
+## 4. Suggestion Sources in Spring Shell
 
-Completion trong ứng dụng có thể lấy dữ liệu từ nhiều nguồn:
+In-app completion can draw data from multiple sources:
 
-- **Command metadata:** tên command, alias và option được đăng ký.
-- **Kiểu dữ liệu:** các giá trị enum hoặc kiểu có tập lựa chọn xác định.
-- **Hệ thống file:** file và thư mục tại vị trí hiện tại.
-- **Dữ liệu nghiệp vụ:** môi trường, tenant, tên cluster hoặc mã tài nguyên.
-- **Trạng thái phiên:** giá trị phụ thuộc người dùng đã kết nối, đã chọn workspace hoặc đã đăng nhập.
+- **Command metadata:** registered command names, aliases, and options.
+- **Data types:** enum values or types with a defined set of choices.
+- **Filesystem:** files and directories at the current location.
+- **Business data:** environments, tenants, cluster names, or resource IDs.
+- **Session state:** values depending on the connected user, selected workspace, or login state.
 
-Ví dụ, command `deploy` có option `--environment`. Khi người dùng nhấn `Tab` tại value của option, ứng dụng có thể đề xuất `dev`, `staging` và `production`.
+For example, the `deploy` command has an `--environment` option. When the user presses `Tab` at the option's value, the application can propose `dev`, `staging`, and `production`.
 
-Trong Spring Shell 3.x, completion có thể được xây dựng qua `CompletionContext` và `CompletionProposal`. Với programmatic command registration, có thể khai báo completion cho option; với annotation model legacy, `ValueProvider` cung cấp giá trị cho option. API cụ thể tùy mô hình command và minor version.
+In Spring Shell 3.x, completion can be built via `CompletionContext` and `CompletionProposal`. With programmatic command registration, completion can be attached per option; with the legacy annotation model, `ValueProvider` supplies values for options. The exact API depends on the command model and minor version.
 
-Trong Spring Shell 4.x, completion được tổ chức ở cấp command bằng `CompletionProvider`. Tài liệu 4.x có các provider dựng sẵn như `EnumCompletionProvider`, `FileNameCompletionProvider` và `CompositeCompletionProvider`; provider tùy chỉnh có thể được đăng ký thành bean và tham chiếu từ `@Command`. Xem [tài liệu completion của Spring Shell 4.0.4](https://docs.spring.io/spring-shell/reference/commands/completion.html).
+In Spring Shell 4.x, completion is organized at the command level via `CompletionProvider`. The 4.x documentation includes built-in providers such as `EnumCompletionProvider`, `FileNameCompletionProvider`, and `CompositeCompletionProvider`; custom providers can be registered as beans and referenced from `@Command`. See the [Spring Shell 4.0.4 completion documentation](https://docs.spring.io/spring-shell/reference/commands/completion.html).
 
-Ví dụ rút gọn theo annotation model 4.x:
+Abbreviated example using the 4.x annotation model:
 
 ```java
 import java.util.List;
@@ -143,7 +143,7 @@ public class DeploymentCommands {
 
     @Command(
             name = "deploy",
-            description = "Triển khai ứng dụng",
+            description = "Deploy the application",
             completionProvider = "environmentCompletionProvider")
     public String deploy(
             @Option(longName = "environment") String environment) {
@@ -164,20 +164,20 @@ class DeploymentCompletionConfiguration {
 }
 ```
 
-Đây là ví dụ provider tĩnh để minh họa hợp đồng. Trong ứng dụng thực tế, danh sách môi trường có thể được đọc từ cấu hình hoặc một service. Provider chỉ tạo gợi ý; command vẫn phải kiểm tra môi trường có tồn tại và người dùng có quyền triển khai hay không khi thực thi.
+This is a static provider example to illustrate the contract. In a real application, the environment list may be read from configuration or a service. The provider only generates suggestions; the command must still check whether the environment exists and whether the user has permission to deploy at execution time.
 
-## 5. Hoàn thành của shell hệ điều hành hoạt động như thế nào?
+## 5. How Does OS Shell Completion Work?
 
-Shell hệ điều hành hoàn thành dòng lệnh trước khi process được khởi chạy. Mỗi shell có cơ chế đăng ký riêng:
+The OS shell completes the command line before the process is launched. Each shell has its own registration mechanism:
 
-| Shell hệ điều hành | Cơ chế phổ biến |
+| OS shell | Common mechanism |
 |---|---|
-| Bash | Completion function và `complete`, thường được nạp từ completion script |
-| Zsh | Completion function và completion definition được nạp vào hệ thống completion |
-| PowerShell | `Register-ArgumentCompleter` hoặc module cung cấp argument completer |
-| Fish | Completion definition theo cú pháp Fish |
+| Bash | Completion functions and `complete`, typically loaded from a completion script |
+| Zsh | Completion functions and completion definitions loaded into the completion system |
+| PowerShell | `Register-ArgumentCompleter` or a module supplying an argument completer |
+| Fish | Completion definitions using Fish syntax |
 
-Ví dụ, Bash có thể đăng ký một hàm để gợi ý option của executable `support-cli`:
+For example, Bash can register a function to suggest options for the `support-cli` executable:
 
 ```bash
 _support_cli_complete() {
@@ -188,267 +188,267 @@ _support_cli_complete() {
 complete -F _support_cli_complete support-cli
 ```
 
-Đây là completion function của Bash. Người dùng nạp script vào Bash; khi gõ `support-cli --` rồi nhấn `Tab`, Bash gọi hàm `_support_cli_complete` và hiển thị các option được định nghĩa.
+This is a Bash completion function. The user loads the script into Bash; when typing `support-cli --` and pressing `Tab`, Bash invokes `_support_cli_complete` and displays the defined options.
 
-Hàm trên chỉ minh họa completion tĩnh cho các option cấp executable. Nó không gọi JLine, không truy cập prompt `support:>` và không tự biết danh sách command nội bộ của Spring Shell.
+The function above only demonstrates static completion for executable-level options. It does not call JLine, cannot access the `support:>` prompt, and does not automatically know Spring Shell's internal command list.
 
-Với PowerShell, có thể đăng ký completer bằng `Register-ArgumentCompleter`. Với Zsh hoặc Fish, cần dùng định dạng completion tương ứng. Một script Bash không tự hoạt động trong PowerShell hoặc Zsh.
+For PowerShell, you can register a completer with `Register-ArgumentCompleter`. For Zsh or Fish, you must use their respective completion formats. A Bash script does not automatically work in PowerShell or Zsh.
 
-## 6. Spring Shell có thể hỗ trợ completion cho shell hệ điều hành
+## 6. Spring Shell Can Support OS Shell Completion
 
-Spring Shell 3.x phân biệt completion của phiên tương tác với completion của command-line. Trong tài liệu 3.4.1, phần interactive sử dụng completion context và proposal trong shell đang chạy; phần command-line cần tích hợp với shell hệ điều hành như Bash. Tài liệu cũng nêu hỗ trợ command-line completion hiện tại cho Bash.
+Spring Shell 3.x distinguishes interactive session completion from command-line completion. In the 3.4.1 documentation, interactive completion uses completion context and proposals inside the running shell; command-line completion requires integrating with an OS shell such as Bash. The documentation also notes current command-line completion support for Bash.
 
-Spring Shell 3.x cung cấp command tích hợp `completion` để tạo script có thể dùng với shell hệ điều hành. Tài liệu built-in command mô tả implementation Bash và cách dùng tiểu lệnh `bash`. Điều này hữu ích khi người dùng muốn được gợi ý ngay tại dấu nhắc hệ điều hành hoặc khi ứng dụng được sử dụng như một command-line tool không mở REPL.
+Spring Shell 3.x provides the built-in `completion` command to generate scripts usable with OS shells. The built-in command documentation describes the Bash implementation and how to use the `bash` subcommand. This is useful when users want suggestions directly at the OS prompt or when the application is used as a command-line tool without opening a REPL.
 
-Quy trình khái quát:
+General workflow:
 
-1. Khởi chạy ứng dụng với command tích hợp tạo completion script.
-2. Lưu script được tạo vào vị trí phù hợp với cấu hình người dùng hoặc hệ thống.
-3. Nạp script trong cấu hình Bash hoặc cài đặt theo cơ chế completion của môi trường.
-4. Mở shell mới hoặc nạp lại cấu hình.
-5. Gõ tên executable và nhấn `Tab` để kiểm tra candidate.
+1. Run the application with the built-in command that generates the completion script.
+2. Save the generated script to a location matching user or system configuration.
+3. Source the script in Bash configuration or install it according to the environment's completion mechanism.
+4. Open a new shell or reload configuration.
+5. Type the executable name and press `Tab` to verify candidates.
 
-Việc tạo script không đồng nghĩa script đã được cài vào mọi shell của máy. Người dùng vẫn cần nạp hoặc cài script theo cơ chế của shell tương ứng. Với PowerShell, Zsh hoặc Fish, hãy xác nhận phiên bản Spring Shell có hỗ trợ trực tiếp hay cần tự viết completion definition.
+Generating a script does not mean the script is automatically installed into every shell on the machine. Users still need to source or install the script according to the target shell's mechanism. For PowerShell, Zsh, or Fish, confirm whether the Spring Shell version supports them directly or whether you need to write a custom completion definition.
 
-Tham khảo [Completion trong Spring Shell 3.4.1](https://docs.spring.io/spring-shell/reference/completion.html) và [built-in completion command](https://docs.spring.io/spring-shell/reference/commands/builtin/completion.html).
+See [Completion in Spring Shell 3.4.1](https://docs.spring.io/spring-shell/reference/completion.html) and [built-in completion command](https://docs.spring.io/spring-shell/reference/commands/builtin/completion.html).
 
-## 7. So sánh JLine completion và OS shell completion
+## 7. Comparing JLine Completion and OS Shell Completion
 
-| Tiêu chí | JLine completion | OS shell completion |
+| Criterion | JLine completion | OS shell completion |
 |---|---|---|
-| Thời điểm | Sau khi ứng dụng Spring Shell đã chạy và đang nhận input | Trước khi executable hoặc command được khởi chạy |
-| Thành phần nhận `Tab` | JLine trong tiến trình Java | Bash, Zsh, PowerShell, Fish... |
-| Phạm vi hiểu cú pháp | Command và option bên trong phiên Spring Shell | Cú pháp executable và đối số mà shell bên ngoài biết |
-| Nguồn candidate | Spring Shell metadata, completion provider, trạng thái ứng dụng | Completion script, function, module hoặc chương trình hỗ trợ completion |
-| Ngữ cảnh | Prompt như `support:>` | Prompt như `$` hoặc `PS C:\>` |
-| Quy tắc quote/escape | Parser và terminal integration của ứng dụng | Quy tắc quote/escape của shell hệ điều hành |
-| Cài đặt | Dependency và cấu hình JLine/Spring Shell | Script hoặc module được nạp/cài trong shell người dùng |
-| Phạm vi nền tảng | Theo JLine và terminal được hỗ trợ | Phụ thuộc từng shell; script thường không dùng chung giữa Bash, PowerShell, Zsh và Fish |
-| Khi chạy script không tương tác | Không có thao tác nhấn `Tab` trong phiên REPL | Có thể hoàn thành khi người dùng soạn script hoặc command ở shell trước khi chạy |
+| Timing | After the Spring Shell application is running and receiving input | Before the executable or command is launched |
+| Component receiving `Tab` | JLine inside the Java process | Bash, Zsh, PowerShell, Fish, etc. |
+| Syntax understanding scope | Commands and options inside the Spring Shell session | Executable syntax and arguments known to the outer shell |
+| Candidate source | Spring Shell metadata, completion providers, application state | Completion scripts, functions, modules, or helper programs |
+| Context | Prompt such as `support:>` | Prompt such as `$` or `PS C:\>` |
+| Quoting/escaping rules | Application's parser and terminal integration | OS shell's quoting/escaping rules |
+| Setup | JLine/Spring Shell dependencies and configuration | Script or module loaded/installed in the user's shell |
+| Platform scope | Follows JLine and supported terminals | Shell-specific; scripts are usually not portable across Bash, PowerShell, Zsh, and Fish |
+| Running non-interactive scripts | No `Tab` interaction inside a REPL session | Can complete while the user composes the script or command in the shell before running |
 
-Điểm khác biệt cốt lõi là nơi diễn ra việc phân tích dòng lệnh. JLine hoạt động trong ứng dụng; OS shell hoạt động ở bên ngoài ứng dụng.
+The core difference is where command-line parsing takes place. JLine operates inside the application; the OS shell operates outside the application.
 
-## 8. Hai cơ chế có thể cùng tồn tại
+## 8. Both Mechanisms Can Coexist
 
-Một CLI được thiết kế tốt có thể cung cấp cả hai lớp completion.
+A well-designed CLI can provide both layers of completion.
 
-**Ở shell hệ điều hành:** người dùng được gợi ý tên executable, option khởi chạy, đường dẫn cấu hình hoặc tham số dùng để chọn chế độ chạy.
+**At the OS shell:** users get suggestions for the executable name, startup options, configuration paths, or arguments used to choose the execution mode.
 
-**Ở prompt Spring Shell:** người dùng được gợi ý command nghiệp vụ, option của command, giá trị enum, tên tài nguyên hoặc dữ liệu phụ thuộc trạng thái ứng dụng.
+**At the Spring Shell prompt:** users get suggestions for business commands, command options, enum values, resource names, or data dependent on application state.
 
-Ví dụ:
+Example:
 
 ```text
-# Bash hoàn thành executable và option khởi chạy
+# Bash completes the executable and startup option
 $ support-cli --config ./<TAB>
 
-# Sau khi ứng dụng chạy, JLine hoàn thành command nội bộ
+# After the application starts, JLine completes internal commands
 support:> customer <TAB>
 
-# JLine tiếp tục hoàn thành giá trị option
+# JLine continues completing option values
 support:> deploy --environment <TAB>
 ```
 
-Các dòng trên minh họa hai lớp giao tiếp. Completion script của Bash không tự động gọi completion provider bên trong REPL. Nếu muốn dùng chung danh sách candidate, nhóm phát triển cần có nguồn dữ liệu hoặc giao thức dùng chung, rồi kết nối riêng với từng cơ chế.
+These lines illustrate two interaction layers. A Bash completion script does not automatically invoke completion providers inside the REPL. To share a candidate list, the development team needs a shared data source or protocol, then wires it separately to each mechanism.
 
-Ví dụ, danh sách môi trường có thể nằm trong một service hoặc file cấu hình chung. Completion provider của JLine đọc danh sách đó trong process. Bash completion function có thể gọi một chế độ completion riêng của executable để lấy candidate. Hai adapter dùng chung dữ liệu nhưng vẫn phải xuất kết quả theo định dạng mà mỗi shell yêu cầu.
+For example, the environment list can reside in a shared service or configuration file. JLine's completion provider reads that list in-process. A Bash completion function can invoke a dedicated completion mode on the executable to fetch candidates. Both adapters share the same data while still formatting output as required by each shell.
 
-## 9. Phân biệt completion với parser và validation
+## 9. Distinguishing Completion from Parsing and Validation
 
-Completion chỉ đề xuất giá trị có thể dùng. Nó không bảo đảm giá trị đó vẫn hợp lệ khi command được thực thi.
+Completion only suggests values that may be used. It does not guarantee that a value remains valid when the command executes.
 
-Ví dụ, provider gợi ý môi trường `production`. Sau đó môi trường bị vô hiệu hóa hoặc người dùng mất quyền truy cập. Người dùng vẫn có thể nhập thủ công `production`, hoặc candidate cũ vẫn còn trong dòng lệnh. Command phải kiểm tra lại trạng thái và quyền khi chạy.
+For example, a provider suggests the `production` environment. Later, the environment is disabled or the user loses access permissions. The user can still type `production` manually, or a stale candidate may remain on the command line. The command must re-check status and permissions when running.
 
-| Cơ chế | Trả lời câu hỏi |
+| Mechanism | Question answered |
 |---|---|
-| Completion | Người dùng có thể nhập giá trị nào tiếp theo? |
-| Parser | Dòng lệnh được tách thành command, option và argument như thế nào? |
-| Conversion | Token được chuyển sang kiểu Java nào? |
-| Validation | Giá trị có thỏa constraint đầu vào không? |
-| Authorization/nghiệp vụ | Người dùng có được phép thực hiện hành động với dữ liệu hiện tại không? |
+| Completion | What values can the user enter next? |
+| Parser | How is the command line split into command, options, and arguments? |
+| Conversion | Which Java type is each token converted to? |
+| Validation | Does the value satisfy input constraints? |
+| Authorization/business logic | Is the user allowed to perform the action with the current data? |
 
-Không dùng completion làm hàng rào bảo mật. Việc một giá trị không xuất hiện trong danh sách gợi ý không ngăn người dùng nhập trực tiếp nó. Kiểm tra quyền và quy tắc nghiệp vụ phải diễn ra trong service hoặc tầng domain tương ứng.
+Do not use completion as a security boundary. Omitting a value from the suggestion list does not prevent a user from typing it directly. Permission checks and business rules must happen in the service or corresponding domain layer.
 
-## 10. Quote và escaping khác nhau giữa hai lớp
+## 10. Quoting and Escaping Differ Between the Two Layers
 
-Khi candidate chứa khoảng trắng hoặc ký tự đặc biệt, cơ chế completion phải chèn văn bản theo đúng parser của nơi nhận dòng lệnh.
+When a candidate contains spaces or special characters, the completion mechanism must insert text matching the parser of whichever layer receives the command line.
 
-Ví dụ tên file:
+For example, a file name:
 
 ```text
 monthly sales report.csv
 ```
 
-Trong prompt Spring Shell, JLine completion cần phối hợp với parser của Spring Shell để chèn candidate sao cho khi người dùng nhấn Enter, parser hiểu đó là một value duy nhất.
+At the Spring Shell prompt, JLine completion must coordinate with Spring Shell's parser to insert the candidate so that when the user presses Enter, the parser treats it as a single value.
 
-Ở dấu nhắc Bash, completion function phải tạo candidate theo quy tắc quoting và escaping của Bash. Cùng một chuỗi có thể cần cách escape khác trong Bash, PowerShell và JLine.
+At the Bash prompt, the completion function must produce candidates according to Bash's quoting and escaping rules. The exact same string may need different escaping in Bash, PowerShell, and JLine.
 
-Không sao chép chuỗi đã escape cho Bash rồi dùng trực tiếp trong JLine, hoặc ngược lại. Candidate nên biểu diễn giá trị logic; adapter của từng môi trường chịu trách nhiệm chuyển nó thành phần văn bản hợp lệ.
+Do not copy a string escaped for Bash and use it directly in JLine, or vice versa. Candidates should represent the logical value; each environment's adapter is responsible for turning it into valid text.
 
-## 11. Thiết kế completion provider hiệu quả
+## 11. Designing an Effective Completion Provider
 
-Completion thường được gọi nhiều lần khi người dùng nhấn `Tab` hoặc tiếp tục gõ. Provider cần trả kết quả nhanh và ổn định.
+Completion is often called repeatedly while the user presses `Tab` or keeps typing. A provider needs to return results quickly and reliably.
 
-Một provider tốt nên:
+A good provider should:
 
-- Dùng `CompletionContext` để hiểu command, option và phần văn bản hiện tại.
-- Chỉ truy vấn dữ liệu cần thiết cho vị trí con trỏ.
-- Giới hạn số candidate khi tập dữ liệu quá lớn.
-- Sắp xếp kết quả theo quy tắc dễ đoán.
-- Tránh gọi API từ xa chậm ở mỗi lần nhấn `Tab`.
-- Dùng cache có thời hạn khi dữ liệu thay đổi không thường xuyên.
-- Không thực hiện tác động nghiệp vụ hoặc thay đổi trạng thái.
-- Trả candidate phù hợp với parser và quy tắc escaping của môi trường.
+- Use `CompletionContext` to understand the command, option, and current text.
+- Query only the data needed for the cursor position.
+- Limit the number of candidates when the dataset is large.
+- Sort results using predictable rules.
+- Avoid slow remote API calls on every `Tab` press.
+- Use a time-bounded cache when data changes infrequently.
+- Perform no business side effects or state mutations.
+- Return candidates compatible with the environment's parser and escaping rules.
 
-Nếu có hàng chục nghìn khách hàng, không nên tải toàn bộ danh sách mỗi lần completion. Có thể lọc theo prefix hiện tại, dùng truy vấn giới hạn kết quả hoặc yêu cầu người dùng nhập thêm ký tự trước khi truy vấn.
+If there are tens of thousands of customers, do not load the entire list on every completion. Filter by the current prefix, use a bounded query, or require the user to type more characters before querying.
 
-Nếu provider gọi dịch vụ từ xa, hãy đặt timeout ngắn và xử lý lỗi. Khi nguồn dữ liệu không sẵn sàng, có thể trả danh sách rỗng hoặc tập candidate gần nhất theo chính sách đã chọn; không để một thao tác gợi ý làm treo toàn bộ phiên shell.
+If a provider calls a remote service, set a short timeout and handle errors gracefully. When the data source is unavailable, return an empty list or the latest cached candidate set according to your chosen policy; never let a suggestion lookup hang the entire shell session.
 
-## 12. Completion trong chế độ tương tác và không tương tác
+## 12. Completion in Interactive and Non-Interactive Modes
 
-JLine completion thuộc trải nghiệm nhập liệu tương tác. Khi ứng dụng chạy một command rồi thoát, hoặc đọc lệnh từ script, không có phiên nhập dòng để người dùng nhấn `Tab`.
+JLine completion belongs to the interactive input experience. When the application runs a single command and exits, or reads commands from a script, there is no line-input session for the user to press `Tab`.
 
-Ví dụ một script có thể chạy:
+For example, a script might run:
 
 ```bash
 support-cli report export --format csv --output ./reports/daily.csv
 ```
 
-Trong lúc script thực thi, ứng dụng nhận input đã được cung cấp và xử lý command. Không có completion tương tác ở thời điểm đó.
+While the script executes, the application receives the already-supplied input and processes the command. There is no interactive completion at that moment.
 
-OS shell completion vẫn hữu ích trước khi chạy script: người dùng có thể nhấn `Tab` khi soạn command trong terminal. Nhưng một khi script đã chạy, các dòng lệnh phải đầy đủ và xác định. Nếu muốn IDE hoặc công cụ tự động sinh command, nên cung cấp help, command specification hoặc chế độ xuất metadata thay vì phụ thuộc vào JLine.
+OS shell completion is still useful before running the script: users can press `Tab` while composing the command in the terminal. Once the script runs, however, command lines must be complete and deterministic. If you want IDEs or tools to auto-generate commands, provide help, command specifications, or a metadata export mode instead of relying on JLine.
 
-## 13. Lưu ý phiên bản Spring Shell
+## 13. Spring Shell Version Notes
 
 ### Spring Shell 3.x
 
-Tài liệu Spring Shell 3.4.1 mô tả hai loại completion:
+Spring Shell 3.4.1 documentation describes two kinds of completion:
 
-- Interactive completion trong shell đang chạy, sử dụng completion context và proposal. Command registration programmatic có thể gắn completion theo option; annotation model legacy sử dụng `ValueProvider` cho option value.
-- Command-line completion tích hợp với shell hệ điều hành. Tài liệu nêu hỗ trợ Bash và có built-in `completion` command để tạo script.
+- Interactive completion inside the running shell, using completion context and proposals. Programmatic command registration can attach completion per option; the legacy annotation model uses `ValueProvider` for option values.
+- Command-line completion integrated with the OS shell. The documentation notes Bash support and includes the built-in `completion` command to generate scripts.
 
-Khi dùng 3.x, cần phân biệt completion trong REPL với script được tạo để nạp vào Bash. Chúng không phải một cơ chế cài đặt.
+When using 3.x, distinguish completion inside the REPL from scripts generated to load into Bash. They are not the same setup mechanism.
 
 ### Spring Shell 4.x
 
-Trong 4.x, completion của command được tổ chức lại theo `CompletionProvider` ở cấp command. JLine-based shell hỗ trợ completion bằng phím `Tab`; provider mặc định xử lý command và option, còn provider tùy chỉnh có thể trả candidate theo ngữ cảnh.
+In 4.x, command completion is reorganized around command-level `CompletionProvider`. The JLine-based shell supports completion with the `Tab` key; the default provider handles commands and options, while custom providers can return context-aware candidates.
 
-Một thay đổi quan trọng về dependency: `spring-shell-core` không còn phụ thuộc JLine. Mặc định core sử dụng `java.io.Console`; nếu muốn trải nghiệm JLine, bao gồm completion trong JLine-based shell, cần thêm module `spring-shell-jline`. Vì vậy, chỉ nâng version core không đồng nghĩa ứng dụng vẫn có cùng trải nghiệm JLine như trước. Xem [migration guide Spring Shell 4.x](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide).
+An important dependency change: `spring-shell-core` no longer depends on JLine. By default, core uses `java.io.Console`; if you want the JLine experience, including completion in the JLine-based shell, you must add the `spring-shell-jline` module. Therefore, simply upgrading the core version does not guarantee the same JLine experience as before. See the [Spring Shell 4.x migration guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide).
 
-API completion và package cũng thay đổi giữa 3.x và 4.x. Hãy dùng tài liệu đúng minor version thay vì sao chép `ValueProvider` hoặc `CompletionProvider` từ một mô hình cũ vào dự án mới.
+Completion APIs and packages also changed between 3.x and 4.x. Always consult documentation for the exact minor version rather than copying `ValueProvider` or `CompletionProvider` from an older model into a new project.
 
-## 14. Kiểm thử JLine completion
+## 14. Testing JLine Completion
 
-Kiểm thử completion trong ứng dụng cần xác nhận cả provider lẫn cách tích hợp với dòng nhập.
+Testing in-app completion requires verifying both the provider and its integration with the input line.
 
-**Unit test provider:** gọi provider với completion context phù hợp và xác nhận danh sách candidate, thứ tự hoặc giới hạn số lượng.
+**Provider unit tests:** invoke the provider with an appropriate completion context and assert the candidate list, ordering, or result limit.
 
-**Integration test command:** khởi tạo Spring context, đăng ký command và provider, rồi xác nhận completion được gắn đúng command hoặc option.
+**Command integration tests:** initialize the Spring context, register commands and providers, and verify that completion is attached to the right command or option.
 
-**Interactive test:** dùng terminal giả lập hoặc test support phù hợp với phiên bản để gửi input có phím `Tab`, sau đó xác nhận candidate được chèn hoặc hiển thị như mong đợi.
+**Interactive tests:** use a virtual terminal or version-appropriate test support to send input containing `Tab`, then verify that candidates are inserted or displayed as expected.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-- Prefix không khớp candidate nào.
-- Chỉ có một candidate.
-- Có nhiều candidate cùng prefix.
-- Candidate có khoảng trắng hoặc ký tự cần escape.
-- Provider không có dữ liệu hoặc gặp lỗi.
-- Candidate phụ thuộc trạng thái ứng dụng.
-- Candidate đã lỗi thời nhưng người dùng vẫn nhập giá trị thủ công.
+- Prefix matching no candidates.
+- Only one matching candidate.
+- Multiple candidates sharing a prefix.
+- Candidates containing spaces or characters needing escaping.
+- Provider with no data or encountering an error.
+- Candidates depending on application state.
+- Stale candidates where the user still enters a value manually.
 
-## 15. Kiểm thử OS shell completion
+## 15. Testing OS Shell Completion
 
-Completion script phải được kiểm tra trong shell mà nó hỗ trợ. Với Bash, cần xác nhận script được nạp, hàm được đăng ký cho đúng executable và candidate được trả về theo nội dung hiện tại của dòng lệnh.
+Completion scripts must be tested in the shell they support. For Bash, verify that the script is loaded, the function is registered for the right executable, and candidates are returned based on the current command line.
 
-Các trường hợp kiểm tra:
+Test cases:
 
-- Gõ một phần tên executable.
-- Gõ prefix của option cấp executable.
-- Gõ option cần giá trị và kiểm tra candidate value nếu script hỗ trợ.
-- Kiểm tra đường dẫn có khoảng trắng.
-- Kiểm tra khi executable chưa nằm trong `PATH`.
-- Kiểm tra sau khi cài hoặc nâng cấp completion script.
-- Kiểm tra trong shell mới sau khi nạp cấu hình.
+- Typing part of the executable name.
+- Typing a prefix of an executable-level option.
+- Typing an option requiring a value and checking candidate values if supported by the script.
+- Testing paths containing spaces.
+- Testing when the executable is not yet in `PATH`.
+- Testing after installing or upgrading the completion script.
+- Testing in a fresh shell after loading configuration.
 
-Với PowerShell, kiểm tra argument completer đã được đăng ký trong phiên hoặc profile. Với Zsh và Fish, kiểm tra completion definition được nạp theo cơ chế riêng của shell đó.
+For PowerShell, verify that the argument completer is registered in the session or profile. For Zsh and Fish, verify that the completion definition is loaded according to each shell's mechanism.
 
-Không dùng test JLine để kết luận Bash completion hoạt động. Ngược lại, việc Bash gợi ý đúng option cũng không chứng minh JLine đã được cấu hình trong phiên Spring Shell.
+Do not use JLine tests to conclude that Bash completion works. Conversely, Bash suggesting the right options does not prove JLine is configured inside the Spring Shell session.
 
-## 16. Các lỗi thường gặp
+## 16. Common Errors
 
-### Nhấn `Tab` tại prompt Spring Shell nhưng không có gợi ý
+### Pressing `Tab` at the Spring Shell prompt produces no suggestions
 
-Kiểm tra ứng dụng có đang chạy JLine-based shell không, dependency JLine có mặt không, phím `Tab` có bị key binding khác chiếm không và command/provider có được đăng ký đúng không. Với Spring Shell 4.x, kiểm tra đã thêm module `spring-shell-jline` nếu muốn dùng JLine.
+Check whether the application is running a JLine-based shell, whether the JLine dependency is present, whether another key binding overrides `Tab`, and whether commands/providers are properly registered. For Spring Shell 4.x, check that the `spring-shell-jline` module has been added if you want to use JLine.
 
-### Nhấn `Tab` tại PowerShell hoặc Bash nhưng chỉ thấy file và thư mục
+### Pressing `Tab` in PowerShell or Bash only shows files and directories
 
-Shell hệ điều hành chưa có completion definition cho executable. Cần cài hoặc nạp script completion tương ứng. Completion provider trong Spring Shell không tự động đăng ký hàm vào Bash hoặc PowerShell.
+The OS shell does not yet have a completion definition for the executable. Install or load the corresponding completion script. A completion provider inside Spring Shell does not automatically register functions in Bash or PowerShell.
 
-### JLine hoạt động nhưng Bash không gợi ý command nội bộ
+### JLine works, but Bash does not suggest internal commands
 
-JLine completion chạy bên trong process. Bash cần completion script hoặc tích hợp OS shell riêng. Kiểm tra built-in `completion` command của Spring Shell 3.x nếu phiên bản và môi trường hỗ trợ.
+JLine completion runs inside the process. Bash needs its own completion script or OS shell integration. Check Spring Shell 3.x's built-in `completion` command if your version and environment support it.
 
-### Bash hoạt động nhưng PowerShell không hoạt động
+### Bash works, but PowerShell does not
 
-Script Bash không phải PowerShell argument completer. Cần viết hoặc cài module completion dành riêng cho PowerShell nếu muốn hỗ trợ shell đó.
+A Bash script is not a PowerShell argument completer. You need to write or install a dedicated completion module for PowerShell if you want to support that shell.
 
-### Candidate xuất hiện nhưng chèn sai dấu nháy
+### Candidates appear, but quotes are inserted incorrectly
 
-Kiểm tra parser và quy tắc escaping của môi trường hiện tại. Candidate được tạo cho JLine không nên tái sử dụng nguyên văn cho Bash hoặc PowerShell.
+Check the parser and escaping rules of the current environment. Candidates generated for JLine should not be reused verbatim for Bash or PowerShell.
 
-### Completion chậm hoặc làm treo prompt
+### Completion is slow or hangs the prompt
 
-Kiểm tra provider có gọi API từ xa, truy vấn không giới hạn hoặc tải toàn bộ dữ liệu không. Lọc theo prefix, giới hạn kết quả, cache phù hợp và đặt timeout.
+Check whether the provider calls a remote API, runs unbounded queries, or loads full datasets. Filter by prefix, limit results, cache appropriately, and set timeouts.
 
-### Candidate không còn hợp lệ khi thực thi
+### Candidates are no longer valid at execution time
 
-Completion chỉ là gợi ý tại một thời điểm. Thực hiện lại validation, availability và authorization khi command được gọi.
+Completion is only a point-in-time hint. Re-run validation, availability checks, and authorization when the command is invoked.
 
-## 17. Checklist lựa chọn và triển khai
+## 17. Selection and Implementation Checklist
 
-- [ ] Đã xác định người dùng cần completion tại prompt Spring Shell hay dấu nhắc hệ điều hành.
-- [ ] Đã xác định thành phần đang nhận phím `Tab`.
-- [ ] Nếu dùng JLine, đã thêm và cấu hình tích hợp JLine phù hợp với phiên bản.
-- [ ] Nếu dùng OS shell, đã chọn đúng shell đích và completion definition tương ứng.
-- [ ] Provider chỉ tạo gợi ý, không thực hiện nghiệp vụ.
-- [ ] Candidate được lọc theo command, option và prefix hiện tại.
-- [ ] Dữ liệu động có timeout, cache hoặc giới hạn kết quả phù hợp.
-- [ ] Quy tắc quote/escape đúng với parser nhận candidate.
-- [ ] Validation và authorization vẫn được thực hiện khi command chạy.
-- [ ] Có test riêng cho JLine và OS shell completion.
-- [ ] Tài liệu cài đặt completion script nêu rõ cách nạp hoặc đăng ký.
-- [ ] Đã đối chiếu API với đúng minor version Spring Shell.
+- [ ] Determined whether users need completion at the Spring Shell prompt or the OS shell prompt.
+- [ ] Identified which component receives the `Tab` key.
+- [ ] If using JLine, added and configured JLine integration matching the version.
+- [ ] If using an OS shell, selected the target shell and corresponding completion definition.
+- [ ] Provider only generates suggestions and performs no business logic.
+- [ ] Candidates are filtered by the current command, option, and prefix.
+- [ ] Dynamic data uses appropriate timeouts, caching, or result limits.
+- [ ] Quoting/escaping rules match the parser receiving the candidates.
+- [ ] Validation and authorization still run when the command executes.
+- [ ] Separate tests exist for JLine and OS shell completion.
+- [ ] Completion script installation documentation clearly states how to load or register it.
+- [ ] Verified APIs against the exact Spring Shell minor version.
 
-## 18. Tự kiểm tra
+## 18. Self-Check
 
-**Câu 1.** Khi đang ở prompt `support:>` và nhấn `Tab`, thành phần nào xử lý completion trong ứng dụng dùng JLine?
+**Question 1.** When at the `support:>` prompt and pressing `Tab`, which component handles completion in a JLine-based application?
 
-**Gợi ý trả lời:** JLine nhận phím và gọi completer; Spring Shell cung cấp metadata command và completion proposal theo ngữ cảnh.
+**Answer hint:** JLine receives the keystroke and invokes the completer; Spring Shell provides command metadata and context-aware completion proposals.
 
-**Câu 2.** Khi đang ở `PS C:\>` và nhập `support-cli --`, thành phần nào xử lý completion?
+**Question 2.** When at `PS C:\>` and typing `support-cli --`, which component handles completion?
 
-**Gợi ý trả lời:** PowerShell xử lý completion thông qua argument completer hoặc module đã đăng ký cho executable.
+**Answer hint:** PowerShell handles completion through the argument completer or module registered for the executable.
 
-**Câu 3.** Completion provider của Spring Shell có tự động cài completion vào Bash không?
+**Question 3.** Does a Spring Shell completion provider automatically install completion into Bash?
 
-**Gợi ý trả lời:** Không. Provider phục vụ completion của ứng dụng. OS shell cần completion script hoặc tích hợp riêng; Spring Shell 3.x có built-in completion command cho Bash theo tài liệu phiên bản.
+**Answer hint:** No. The provider serves in-app completion. The OS shell requires its own completion script or integration; Spring Shell 3.x includes a built-in `completion` command for Bash per its version documentation.
 
-**Câu 4.** Vì sao completion trong JLine không hoạt động khi ứng dụng chỉ chạy một command rồi thoát?
+**Question 4.** Why doesn't JLine completion work when the application runs a single command and exits?
 
-**Gợi ý trả lời:** Vì không có phiên nhập dòng tương tác để nhận phím `Tab`. Ứng dụng đang xử lý input đã được truyền vào và kết thúc.
+**Answer hint:** Because there is no interactive line-input session to receive the `Tab` key. The application processes the passed-in input and exits.
 
-**Câu 5.** Spring Shell 4.x cần lưu ý gì nếu muốn dùng JLine completion?
+**Question 5.** What should you note in Spring Shell 4.x if you want to use JLine completion?
 
-**Gợi ý trả lời:** Core không còn kéo JLine theo dependency mặc định. Cần thêm module `spring-shell-jline` để dùng JLine-based shell và completion tương ứng.
+**Answer hint:** Core no longer pulls in JLine as a default dependency. You must add the `spring-shell-jline` module to use the JLine-based shell and its completion.
 
-## Kết luận
+## Conclusion
 
-JLine completion và OS shell completion phục vụ hai giai đoạn khác nhau. JLine hoàn thành command, option và value bên trong phiên Spring Shell đang chạy. Bash, PowerShell, Zsh hoặc Fish hoàn thành executable và đối số ở dấu nhắc hệ điều hành trước khi process được khởi chạy.
+JLine completion and OS shell completion serve two distinct stages. JLine completes commands, options, and values inside a running Spring Shell session. Bash, PowerShell, Zsh, or Fish completes executables and arguments at the OS prompt before the process starts.
 
-Spring Shell có thể cung cấp metadata và provider để tạo gợi ý trong ứng dụng, đồng thời hỗ trợ tích hợp OS shell theo phiên bản và nền tảng. Hãy xác định rõ nơi nhận phím `Tab`, chọn adapter phù hợp, kiểm thử riêng từng lớp và giữ validation ở thời điểm thực thi. Khi đó, completion giúp người dùng nhập lệnh nhanh hơn mà không làm mờ ranh giới giữa ứng dụng và shell hệ điều hành.
+Spring Shell can provide metadata and providers to generate in-app suggestions while also supporting OS shell integration depending on version and platform. Clearly identify where the `Tab` key is handled, choose the right adapter, test each layer separately, and keep validation at execution time. When done properly, completion helps users enter commands faster without blurring the boundary between the application and the OS shell.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.1 — Completion](https://docs.spring.io/spring-shell/reference/completion.html)
 - [Spring Shell 3.3.4 — Built-in completion command](https://docs.spring.io/spring-shell/reference/commands/builtin/completion.html)

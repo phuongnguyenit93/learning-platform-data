@@ -1,56 +1,56 @@
-# Tạo phiên, trạng thái started và thời điểm phát hành định danh
+# Session Creation, the Started State, and Identifier Issuance Timing
 
-Trong Spring WebFlux, session được biểu diễn bằng WebSession và được truy cập theo kiểu reactive. Khi một request gọi exchange.getSession(), WebFlux cung cấp một WebSession hiện có hoặc tạo một đối tượng session mới. Việc có đối tượng WebSession trong request chưa có nghĩa dữ liệu đã được lưu vào repository hoặc session ID đã được gửi tới trình duyệt.
+In Spring WebFlux, a session is represented by `WebSession` and accessed reactively. When a request calls `exchange.getSession()`, WebFlux supplies an existing `WebSession` or creates a new session object. Having a `WebSession` object during the request does not mean data has already been persisted to the repository or that a session ID has been sent to the browser.
 
-Điểm quan trọng là trạng thái started. Một session mới thường ở trạng thái chưa started. Khi ứng dụng gọi start() hoặc thêm thuộc tính vào session, session chuyển sang trạng thái cần được duy trì. WebSessionManager lưu session ở giai đoạn hoàn tất response và dùng WebSessionIdResolver để phát hành định danh qua cookie hoặc header. Vì vậy, thời điểm phát hành ID cho client gắn với quá trình commit response, không đơn giản là thời điểm gọi getSession().
+The key distinction is the `started` state. A newly created session is normally in a non-started state. When the application calls `start()` or adds an attribute to the session, the session transitions into a state that needs to be persisted. `WebSessionManager` saves the session during response completion and uses `WebSessionIdResolver` to issue the identifier via a cookie or header. Consequently, when the ID is issued to the client is tied to the response commit phase, not simply the moment `getSession()` is called.
 
-Bài này giải thích vòng đời tạo WebSession, ý nghĩa của isStarted(), cách thay đổi thuộc tính, thời điểm lưu và phát session ID, cách đổi hoặc thu hồi ID, cùng cách kiểm thử hành vi này trong ứng dụng reactive nhiều instance.
+This lesson explains the `WebSession` creation lifecycle, the meaning of `isStarted()`, how attributes are modified, when sessions are saved and IDs are issued, how IDs are rotated or revoked, and how to test this behavior in a multi-instance reactive application.
 
-## 1. WebSession trong WebFlux khác HttpSession như thế nào?
+## 1. How does WebSession in WebFlux differ from HttpSession?
 
-Ứng dụng Spring MVC trên Servlet sử dụng HttpSession và thường tích hợp Spring Session qua SessionRepositoryFilter. Ứng dụng WebFlux sử dụng WebSession và WebSessionManager. Hai abstraction có mục tiêu tương tự nhưng thuộc hai mô hình request khác nhau.
+Spring MVC applications on Servlet use `HttpSession` and typically integrate Spring Session via `SessionRepositoryFilter`. WebFlux applications use `WebSession` and `WebSessionManager`. Both abstractions serve a similar goal, but belong to two different request models.
 
-| Thành phần | Servlet / Spring MVC | WebFlux |
+| Component | Servlet / Spring MVC | WebFlux |
 |---|---|---|
-| Abstraction session | HttpSession | WebSession |
-| Request | HttpServletRequest | ServerWebExchange |
-| Repository | SessionRepository | ReactiveSessionRepository |
-| Quản lý session trong request | SessionRepositoryFilter | WebSessionManager |
-| Định danh client | HttpSessionIdResolver | WebSessionIdResolver |
-| Truy cập session | request.getSession() | exchange.getSession() trả Mono<WebSession> |
-| Mô hình xử lý | Servlet thread-per-request truyền thống | Reactive, không chặn event loop |
+| Session abstraction | `HttpSession` | `WebSession` |
+| Request | `HttpServletRequest` | `ServerWebExchange` |
+| Repository | `SessionRepository` | `ReactiveSessionRepository` |
+| Request-level session management | `SessionRepositoryFilter` | `WebSessionManager` |
+| Client identifier | `HttpSessionIdResolver` | `WebSessionIdResolver` |
+| Accessing the session | `request.getSession()` | `exchange.getSession()` returning `Mono<WebSession>` |
+| Processing model | Traditional Servlet thread-per-request | Reactive, non-blocking event loop |
 
-WebSession cung cấp các thao tác như:
+`WebSession` provides operations such as:
 
-- getId(): lấy định danh hiện tại của session.
-- getAttributes(): truy cập map thuộc tính session.
-- isStarted(): kiểm tra session đã được bắt đầu để duy trì hay chưa.
-- start(): đánh dấu session cần được duy trì.
-- isExpired(): kiểm tra session đã hết hạn hay chưa.
-- save(): lưu session khi cần.
-- invalidate(): vô hiệu hóa session.
-- changeSessionId(): thay đổi định danh session.
-- getCreationTime(), getLastAccessTime() và getMaxIdleTime(): đọc metadata vòng đời.
-- setMaxIdleTime(Duration): đặt thời gian không hoạt động tối đa.
+- `getId()`: get the session's current identifier.
+- `getAttributes()`: access the session attribute map.
+- `isStarted()`: check whether the session has been started for persistence.
+- `start()`: mark the session as needing persistence.
+- `isExpired()`: check whether the session has expired.
+- `save()`: save the session when needed.
+- `invalidate()`: invalidate the session.
+- `changeSessionId()`: change the session identifier.
+- `getCreationTime()`, `getLastAccessTime()`, and `getMaxIdleTime()`: read lifecycle metadata.
+- `setMaxIdleTime(Duration)`: set the maximum idle time.
 
-Các thao tác repository và một số thao tác vòng đời trả về Mono hoặc được thực hiện trong reactive pipeline. Không gọi block() trong event loop để chờ session, Redis hoặc repository hoàn tất. Hãy nối các thao tác bằng map, flatMap, then và các toán tử Reactor phù hợp.
+Repository operations and several lifecycle operations return `Mono` or execute within a reactive pipeline. Do not call `block()` on the event loop to wait for the session, Redis, or repository to finish. Chain operations using `map`, `flatMap`, `then`, and appropriate Reactor operators.
 
-## 2. Các thành phần tham gia tạo và lưu WebSession
+## 2. Components involved in creating and saving WebSession
 
-Một luồng WebFlux có các thành phần chính:
+A WebFlux flow has the following main components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| ServerWebExchange | Đại diện request và response hiện tại; cung cấp getSession() |
-| WebSessionManager | Tìm session theo định danh request hoặc tạo session mới |
-| WebSessionIdResolver | Đọc ID từ request và ghi/xóa ID trong response |
-| WebSessionStore | Tạo, tải và xóa WebSession |
-| ReactiveSessionRepository | Lưu trữ session theo API reactive |
-| Session implementation | Giữ ID, metadata, thuộc tính và trạng thái started |
+| `ServerWebExchange` | Represents the current request and response; provides `getSession()` |
+| `WebSessionManager` | Finds a session by request identifier or creates a new session |
+| `WebSessionIdResolver` | Reads the ID from the request and writes/clears the ID in the response |
+| `WebSessionStore` | Creates, loads, and removes `WebSession` |
+| `ReactiveSessionRepository` | Persists sessions via a reactive API |
+| Session implementation | Holds ID, metadata, attributes, and `started` state |
 
-Spring Session cung cấp tích hợp reactive để nối WebSession với ReactiveSessionRepository. Ví dụ với Redis, cấu hình WebFlux dùng @EnableRedisWebSession và repository reactive tương ứng. Ứng dụng không cần tự đọc cookie rồi tự viết lệnh Redis trong controller.
+Spring Session provides reactive integration connecting `WebSession` to `ReactiveSessionRepository`. For example, with Redis, WebFlux configuration uses `@EnableRedisWebSession` and the corresponding reactive repository. The application does not need to manually parse cookies and write Redis commands in controllers.
 
-Sơ đồ vòng đời:
+Lifecycle diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -59,28 +59,28 @@ sequenceDiagram
     participant R as WebSessionIdResolver
     participant S as WebSessionStore
     participant P as ReactiveSessionRepository
-    C->>M: Request mang cookie/header nếu có
-    M->>R: Đọc session ID
-    R-->>M: ID hoặc không có ID
-    M->>S: Tìm session hoặc tạo session mới
+    C->>M: Request carrying cookie/header if present
+    M->>R: Read session ID
+    R-->>M: ID or no ID
+    M->>S: Find session or create new session
     S->>P: findById / createSession
-    P-->>S: Session hoặc session mới
+    P-->>S: Session or new session
     S-->>M: WebSession
-    M-->>C: Chuyển WebSession vào request pipeline
-    Note over M,P: Trước khi response commit
-    M->>P: Lưu session nếu started
-    P-->>M: Hoàn tất lưu
-    M->>R: Phát session ID
-    R-->>C: Set-Cookie hoặc response header
+    M-->>C: Pass WebSession into request pipeline
+    Note over M,P: Before response commit
+    M->>P: Save session if started
+    P-->>M: Save completes
+    M->>R: Issue session ID
+    R-->>C: Set-Cookie or response header
 ~~~
 
-Sơ đồ mô tả thứ tự khái niệm. Chi tiết implementation có thể khác theo phiên bản và repository, nhưng nguyên tắc cần nhớ là ID được gửi cho client khi session được lưu và resolver ghi định danh vào response.
+The diagram depicts the conceptual sequence. Implementation details may vary by version and repository, but the rule to remember is that the ID is sent to the client when the session is saved and the resolver writes the identifier into the response.
 
-## 3. getSession() tạo hoặc lấy session như thế nào?
+## 3. How does getSession() create or retrieve a session?
 
-Trong WebFlux, ServerWebExchange.getSession() trả về Mono<WebSession>. Khi subscribe vào pipeline, WebSessionManager tìm ID từ request thông qua resolver. Nếu ID hợp lệ và repository tìm thấy session, request sử dụng session đó. Nếu không có ID hoặc session không còn tồn tại, manager có thể tạo một WebSession mới cho request.
+In WebFlux, `ServerWebExchange.getSession()` returns `Mono<WebSession>`. When the pipeline is subscribed to, `WebSessionManager` reads the ID from the request via the resolver. If the ID is valid and the repository finds the session, the request uses that session. If no ID is present or the session no longer exists, the manager can create a new `WebSession` for the request.
 
-Ví dụ:
+Example:
 
 ~~~java
 @GetMapping("/session/status")
@@ -94,19 +94,19 @@ public Mono<Map<String, Object>> status(ServerWebExchange exchange) {
 }
 ~~~
 
-Đoạn code này lấy một WebSession để kiểm tra trạng thái. Nếu request chưa có session, manager có thể tạo một đối tượng mới. Tuy nhiên, chỉ gọi getSession() không đồng nghĩa ứng dụng đã yêu cầu duy trì session mới. Nếu session mới vẫn chưa started và không có thuộc tính, manager có thể bỏ qua việc lưu nó và không phát session ID.
+This snippet obtains a `WebSession` to check its state. If the request does not yet have a session, the manager can create a new object. However, merely calling `getSession()` does not mean the application has requested persisting a new session. If the new session remains non-started and has no attributes, the manager can skip saving it and refrain from issuing a session ID.
 
-Với session đã tồn tại, session được tải từ repository và có trạng thái hoạt động. Khi request sử dụng session hiện có, metadata như thời điểm truy cập gần nhất có thể được cập nhật theo vòng đời repository.
+For an existing session, the session is loaded from the repository in an active state. When a request uses an existing session, metadata such as the last accessed time can be updated according to the repository's lifecycle.
 
-Nếu endpoint không cần session, đừng gọi getSession() chỉ để lấy một ID hoặc ghi log. Việc tạo và tải session không cần thiết có thể gây I/O và làm tăng tải repository.
+If an endpoint does not need a session, do not call `getSession()` just to obtain an ID or log it. Unnecessary session creation and loading can cause I/O and increase repository load.
 
-## 4. Trạng thái started có ý nghĩa gì?
+## 4. What does the started state mean?
 
-Một WebSession mới thường được tạo ở trạng thái chưa started. Trạng thái này cho phép framework tạo một đối tượng session tạm trong request mà chưa phải lưu dữ liệu và phát định danh cho client.
+A newly created `WebSession` is normally created in an unstarted state. This state lets the framework create a temporary in-request session object without yet having to persist data and emit an identifier to the client.
 
-Session chuyển sang started khi ứng dụng chủ động gọi start() hoặc thêm thuộc tính vào map session. Việc thêm thuộc tính biểu thị ứng dụng muốn duy trì trạng thái qua các request.
+The session transitions to `started` when the application explicitly calls `start()` or adds an attribute to the session map. Adding an attribute indicates the application wants to retain state across requests.
 
-Ví dụ:
+Example:
 
 ~~~java
 @GetMapping("/session/start")
@@ -124,9 +124,9 @@ public Mono<Map<String, Object>> start(ServerWebExchange exchange) {
 }
 ~~~
 
-Sau start(), session được đánh dấu cần duy trì. Khi response được hoàn tất, WebSessionManager sẽ lưu session và phát ID qua resolver nếu response chưa commit.
+After `start()`, the session is marked as needing persistence. When the response completes, `WebSessionManager` saves the session and emits the ID via the resolver if the response has not yet committed.
 
-Có thể bắt đầu session bằng cách thêm thuộc tính:
+You can also start a session by adding an attribute:
 
 ~~~java
 @GetMapping("/session/preference")
@@ -139,49 +139,49 @@ public Mono<String> savePreference(ServerWebExchange exchange) {
 }
 ~~~
 
-Map thuộc tính của WebSession được quản lý để thay đổi thuộc tính có thể làm session chuyển sang started. Vì vậy, thêm thuộc tính thường là cách tự nhiên để bắt đầu session. Nếu chỉ cần tạo session rỗng theo một yêu cầu rõ ràng, gọi start() tường minh.
+`WebSession`'s attribute map is managed so that attribute mutations can transition the session to `started`. Therefore, adding an attribute is usually the natural way to start a session. If you only need to create an empty session for an explicit requirement, call `start()` explicitly.
 
-### Chưa started không có nghĩa là không có đối tượng
+### Not started does not mean there is no object
 
-Cần phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Đối tượng session tồn tại trong pipeline:** exchange.getSession() đã trả WebSession.
-- **Session started:** ứng dụng đã yêu cầu duy trì session, ví dụ bằng start() hoặc thêm thuộc tính.
-- **Session đã lưu và ID đã được phát:** repository hoàn tất lưu và resolver ghi ID vào response.
+- **A session object exists in the pipeline:** `exchange.getSession()` has returned a `WebSession`.
+- **Session is started:** the application has requested persisting the session, for instance via `start()` or adding an attribute.
+- **Session is saved and ID is issued:** the repository finishes saving and the resolver writes the ID into the response.
 
-Một session mới có thể tồn tại trong bộ nhớ của request nhưng chưa được lưu. Trạng thái started là tín hiệu về ý định duy trì, còn việc lưu và phát ID diễn ra sau đó trong vòng đời response.
+A new session can exist in memory for the request without yet being saved. The `started` state signals the intent to persist, while saving and issuing the ID take place later in the response lifecycle.
 
-## 5. Khi nào session ID thực sự được phát cho client?
+## 5. When is the session ID actually issued to the client?
 
-Đây là điểm dễ hiểu nhầm nhất khi làm việc với WebFlux.
+This is the easiest point to misunderstand when working with WebFlux.
 
-WebSessionManager thường đăng ký thao tác lưu session trước khi response được commit. Khi response bắt đầu commit, manager kiểm tra trạng thái session:
+`WebSessionManager` typically registers a session save operation before the response is committed. When the response begins committing, the manager checks the session state:
 
-- Nếu session started và còn hợp lệ, manager lưu session qua WebSessionStore/repository, sau đó gọi WebSessionIdResolver để ghi ID vào response.
-- Nếu session mới chưa started, manager không cần lưu session đó và không phát ID mới.
-- Nếu session đã hết hạn hoặc bị vô hiệu hóa, manager xử lý xóa session và resolver có thể phát cookie hết hạn để client ngừng gửi ID cũ.
+- If the session is `started` and still valid, the manager saves the session via `WebSessionStore`/repository, then calls `WebSessionIdResolver` to write the ID to the response.
+- If a new session has not been `started`, the manager does not need to save that session and does not issue a new ID.
+- If the session has expired or been invalidated, the manager handles deleting the session and the resolver can emit an expired cookie so the client stops sending the old ID.
 
-Với CookieWebSessionIdResolver, ID được phát trong header Set-Cookie. Với HeaderWebSessionIdResolver, ID được phát qua header HTTP đã cấu hình. Việc phát ID là một thao tác response, nên phải diễn ra trước khi response commit.
+With `CookieWebSessionIdResolver`, the ID is emitted in the `Set-Cookie` header. With `HeaderWebSessionIdResolver`, the ID is emitted via the configured HTTP header. Issuing the ID is a response operation, so it must occur before the response commits.
 
-Có thể mô tả theo thời gian:
+This can be described over time:
 
-| Thời điểm | Điều xảy ra | Client đã nhận ID chưa? |
+| Time | What happens | Has the client received the ID? |
 |---|---|---|
-| T0 | Request tới, resolver đọc cookie/header | Chưa |
-| T1 | getSession() tải hoặc tạo WebSession | Chưa |
-| T2 | Ứng dụng gọi start() hoặc thêm thuộc tính | Chưa |
-| T3 | Handler hoàn tất và response chuẩn bị commit | Chưa |
-| T4 | Manager lưu session vào repository | Chưa |
-| T5 | Resolver ghi Set-Cookie hoặc response header | ID được gắn vào response |
-| T6 | Response được gửi tới client | Client nhận ID nếu response tới nơi |
+| T0 | Request arrives; resolver reads cookie/header | No |
+| T1 | `getSession()` loads or creates `WebSession` | No |
+| T2 | Application calls `start()` or adds an attribute | No |
+| T3 | Handler finishes and response prepares to commit | No |
+| T4 | Manager saves the session to the repository | No |
+| T5 | Resolver writes `Set-Cookie` or response header | ID is attached to the response |
+| T6 | Response is sent to the client | Client receives the ID if the response arrives |
 
-getId() có thể trả về định danh nội bộ của WebSession trước khi response được gửi. Điều đó không có nghĩa client đã nhận ID hoặc session đã được lưu bền vững. Không trả session ID trong JSON, không ghi vào log và không tự tạo cookie thủ công từ giá trị getId().
+`getId()` can return `WebSession`'s internal identifier before the response is sent. That does not mean the client has received the ID or that the session has been durably saved. Do not return the session ID in JSON, do not write it to logs, and do not manually construct cookies from the value of `getId()`.
 
-Nếu repository lưu thất bại trước khi response commit, resolver không nên phát một ID trỏ tới session chưa lưu thành công. Lỗi lưu cần được xử lý như lỗi hạ tầng/repository và quan sát bằng log, metric phù hợp.
+If the repository fails to save before the response commits, the resolver should not emit an ID pointing to a session that was not successfully saved. Save errors must be handled as infrastructure/repository failures and observed through appropriate logs and metrics.
 
-## 6. Ví dụ hoàn chỉnh: bắt đầu session khi người dùng chọn ngôn ngữ
+## 6. Complete example: starting a session when the user selects a language
 
-Một endpoint có thể lưu lựa chọn ngôn ngữ trong WebSession:
+An endpoint can store a language preference in `WebSession`:
 
 ~~~java
 @RestController
@@ -211,52 +211,52 @@ public class PreferenceController {
 }
 ~~~
 
-Khi client gửi request đầu tiên không có session ID:
+When the client sends its first request without a session ID:
 
-1. WebSessionManager tạo WebSession mới.
-2. Controller thêm app.locale.
-3. Session chuyển sang started.
-4. Khi response commit, manager lưu session.
-5. Resolver thêm Set-Cookie vào response.
-6. Client lưu cookie và gửi lại trong request sau.
+1. `WebSessionManager` creates a new `WebSession`.
+2. The controller adds `app.locale`.
+3. The session transitions to `started`.
+4. When the response commits, the manager saves the session.
+5. The resolver adds `Set-Cookie` to the response.
+6. The client stores the cookie and sends it back on subsequent requests.
 
-Request kế tiếp có thể được định tuyến tới instance khác. Instance đó đọc cookie, tìm cùng session trong repository dùng chung và lấy lại app.locale.
+The next request can be routed to a different instance. That instance reads the cookie, looks up the same session in the shared repository, and retrieves `app.locale`.
 
-Không cần gọi session.save() trực tiếp trong controller thông thường. WebSessionManager quản lý việc lưu trước response commit. Gọi save() thủ công chỉ nên làm khi có yêu cầu cụ thể và phải hiểu tương tác với response lifecycle; không dùng nó thay cho việc thiết kế reactive pipeline đúng.
+There is no need to call `session.save()` directly in a typical controller. `WebSessionManager` manages saving before response commit. Calling `save()` manually should only be done when there is a specific requirement and you understand its interaction with the response lifecycle; do not use it as a substitute for designing a proper reactive pipeline.
 
-## 7. Nếu chỉ đọc session thì có phát ID mới không?
+## 7. If we only read the session, is a new ID issued?
 
-Hành vi phụ thuộc session hiện có hay mới và trạng thái started.
+The behavior depends on whether the session is existing or new and on its `started` state.
 
-| Tình huống | Kết quả thường gặp |
+| Situation | Typical outcome |
 |---|---|
-| Request không có ID, getSession() tạo session mới nhưng không start và không thêm thuộc tính | Session mới có thể không được lưu; không phát ID mới |
-| Request không có ID, gọi start() | Session được đánh dấu cần duy trì; được lưu và ID được phát trước commit |
-| Request không có ID, thêm thuộc tính | Session started, được lưu và ID được phát |
-| Request có ID hợp lệ, tải session hiện tại | Dùng session hiện tại; manager lưu theo chính sách repository và resolver duy trì định danh |
-| Request có ID cũ không còn session | Có thể tạo session mới; chỉ phát ID nếu session mới được started |
-| Session bị invalidate | Session bị xóa và response có thể hết hạn cookie/header ID |
+| Request has no ID; `getSession()` creates a new session without calling `start` or adding attributes | The new session may not be saved; no new ID is issued |
+| Request has no ID; calls `start()` | Session is marked for persistence; saved and ID is issued before commit |
+| Request has no ID; adds an attribute | Session is `started`, saved, and ID is issued |
+| Request has a valid ID; loads existing session | Uses existing session; manager saves per repository policy and resolver maintains identifier |
+| Request has a stale ID with no remaining session | May create a new session; issues an ID only if the new session is `started` |
+| Session is invalidated | Session is deleted and response may expire the cookie/header ID |
 
-Đối với session mới chưa started, việc chỉ gọi getSession() không nhất thiết tạo cookie mới. Điều này giúp tránh phát session cho mọi request công khai chỉ vì một controller hoặc filter gọi getSession() để kiểm tra.
+For a new, non-started session, merely calling `getSession()` does not necessarily generate a new cookie. This prevents issuing sessions for every public request just because a controller or filter calls `getSession()` to check something.
 
-Đối với session đã tồn tại, việc truy cập có thể làm mới thời điểm hoạt động hoặc TTL. Đây là một phần của idle timeout. Nếu muốn endpoint hoàn toàn không truy cập session, hãy tránh gọi exchange.getSession() và kiểm tra các filter/security repository có truy cập WebSession trước handler hay không.
+For an existing session, accessing it can refresh its last accessed timestamp or TTL. This is part of idle timeout tracking. If you want an endpoint to avoid touching sessions altogether, avoid calling `exchange.getSession()` and check whether any filters or security repositories access `WebSession` before the handler runs.
 
-## 8. Định danh session được lưu và giải quyết bằng resolver
+## 8. Session identifiers are stored and resolved by a resolver
 
-WebSessionIdResolver tách cách vận chuyển session ID khỏi repository. Hai resolver thường gặp:
+`WebSessionIdResolver` separates session ID transport from the repository. Two common resolvers are:
 
-- CookieWebSessionIdResolver: đọc ID từ cookie và phát cookie trong response.
-- HeaderWebSessionIdResolver: đọc ID từ một HTTP header và phát ID qua header response.
+- `CookieWebSessionIdResolver`: reads the ID from a cookie and emits a cookie in the response.
+- `HeaderWebSessionIdResolver`: reads the ID from an HTTP header and emits the ID via a response header.
 
-Với cookie, trình duyệt tự gửi cookie theo Domain, Path, Secure và SameSite. Cần cấu hình HttpOnly và Secure cho session cookie khi chạy HTTPS. Không đưa ID vào URL vì URL có thể xuất hiện trong lịch sử trình duyệt, proxy log, referrer và analytics.
+With cookies, the browser automatically sends the cookie according to `Domain`, `Path`, `Secure`, and `SameSite`. Configure `HttpOnly` and `Secure` for session cookies when running over HTTPS. Never put the ID in a URL, as URLs can appear in browser history, proxy logs, referrers, and analytics.
 
-Với header resolver, client phải tự lưu và gửi lại header. Cách này thường phù hợp với API client hoặc môi trường không dùng cookie jar. Tuy nhiên, header ID vẫn là bearer credential; phải bảo vệ qua TLS và không ghi giá trị vào log.
+With a header resolver, the client must store and resend the header itself. This fits API clients or environments without a cookie jar. However, an ID header remains a bearer credential; protect it over TLS and never log its value.
 
-Resolver không lưu dữ liệu session. Nó chỉ nhận diện ID trong request và ghi/xóa ID trên response. Repository mới chịu trách nhiệm lưu trạng thái session.
+The resolver does not store session data. It only extracts the ID from requests and writes/clears the ID on responses. The repository is what stores session state.
 
-### Ví dụ cấu hình Redis WebFlux
+### Example Redis WebFlux configuration
 
-Với ứng dụng reactive dùng Redis, cấu hình có thể bật Spring Session WebFlux:
+For a reactive application using Redis, configuration can enable Spring Session WebFlux:
 
 ~~~java
 @Configuration
@@ -265,15 +265,15 @@ public class ReactiveSessionConfiguration {
 }
 ~~~
 
-Ứng dụng cần ReactiveRedisConnectionFactory và các dependency Spring Session Data Redis tương thích. Cấu hình cụ thể phụ thuộc phiên bản Spring Session và Spring Boot.
+The application needs a `ReactiveRedisConnectionFactory` and compatible Spring Session Data Redis dependencies. Exact configuration depends on the Spring Session and Spring Boot versions.
 
-Trong một ứng dụng Spring Boot, auto-configuration có thể tạo các thành phần cần thiết từ starter và cấu hình Redis. Hãy dùng một cơ chế cấu hình session nhất quán, không đồng thời tự đăng ký WebSessionManager/repository trùng với auto-configuration.
+In a Spring Boot application, auto-configuration can create the necessary components from the starter and Redis configuration. Use one consistent session configuration mechanism, and do not simultaneously manually register a `WebSessionManager`/repository that collides with auto-configuration.
 
-## 9. Đổi session ID và phát ID mới
+## 9. Changing the session ID and issuing a new ID
 
-Sau khi người dùng đăng nhập hoặc thay đổi mức đặc quyền, ứng dụng có thể cần đổi session ID để giảm nguy cơ session fixation. WebSession cung cấp changeSessionId(), trả về Mono<Void>.
+After a user logs in or changes privilege levels, the application may need to rotate the session ID to reduce the risk of session fixation. `WebSession` provides `changeSessionId()`, returning `Mono<Void>`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public Mono<Void> rotateSessionId(ServerWebExchange exchange) {
@@ -282,17 +282,17 @@ public Mono<Void> rotateSessionId(ServerWebExchange exchange) {
 }
 ~~~
 
-Sau khi ID được thay đổi, manager/resolver sẽ phát ID mới trong response khi response commit theo vòng đời session. Client cần dùng ID mới cho các request tiếp theo.
+After the ID changes, the manager/resolver emits the new ID in the response when the response commits according to the session lifecycle. The client must use the new ID for subsequent requests.
 
-Nếu Spring Security đã cấu hình session fixation protection trong reactive security chain, hãy để cơ chế đó quản lý việc đổi ID. Không tự đổi ID thêm lần nữa nếu không có yêu cầu rõ ràng; kiểm thử để bảo đảm ID cũ không còn được chấp nhận theo chính sách repository.
+If Spring Security is already configured with session fixation protection in the reactive security chain, let that mechanism manage ID rotation. Do not rotate the ID a second time without a clear requirement; test to verify that the old ID is no longer accepted per repository policy.
 
-Không gửi ID mới trong body để client tự tạo cookie. Hãy để WebSessionIdResolver quản lý kênh phát hành.
+Do not send the new ID in the response body for the client to build cookies manually. Let `WebSessionIdResolver` manage the issuance channel.
 
-## 10. Invalidate session và hết hạn định danh
+## 10. Invalidating a session and expiring the identifier
 
-Đăng xuất hoặc thu hồi session cần xóa trạng thái phía repository và làm cho client ngừng gửi ID cũ. WebSession.invalidate() trả về Mono<Void>.
+Logging out or revoking a session requires deleting state on the repository side and causing the client to stop sending the old ID. `WebSession.invalidate()` returns `Mono<Void>`.
 
-Ví dụ:
+Example:
 
 ~~~java
 public Mono<Void> invalidateSession(ServerWebExchange exchange) {
@@ -301,25 +301,25 @@ public Mono<Void> invalidateSession(ServerWebExchange exchange) {
 }
 ~~~
 
-Trong luồng Spring Security, nên cấu hình logout handler và security context repository đúng cách để Authentication bị xóa và WebSession bị invalidate theo chính sách. Không chỉ xóa cookie ở client; nếu repository vẫn giữ session, một bản sao cookie cũ có thể tiếp tục được sử dụng.
+In a Spring Security flow, configure the logout handler and security context repository properly so `Authentication` is cleared and `WebSession` is invalidated according to policy. Do not only delete the cookie on the client; if the repository still holds the session, a copy of the old cookie can still be used.
 
-Khi session đã expired hoặc invalidated, resolver có thể phát lệnh hết hạn cookie hoặc xóa header ID trên response. Với cookie, lệnh hết hạn cần khớp tên, Domain và Path của cookie ban đầu. Nếu dùng header resolver, response cần loại bỏ định danh theo quy ước của resolver.
+When a session has expired or been invalidated, the resolver can emit a cookie expiration directive or remove the ID header on the response. With cookies, the expiration directive must match the `Name`, `Domain`, and `Path` of the original cookie. If using a header resolver, the response must clear the identifier according to the resolver's convention.
 
-Nếu không có session hiện tại, không nên tự tạo session mới chỉ để invalidate. Hãy xử lý trạng thái request không có session và để security/logout flow kết thúc nhất quán.
+If no current session exists, do not create a new session just to invalidate it. Handle the sessionless request state and let the security/logout flow conclude consistently.
 
-## 11. Response commit và ứng dụng streaming
+## 11. Response commit and streaming applications
 
-WebFlux có thể trả Flux hoặc streaming response như Server-Sent Events. Khi response bắt đầu commit hoặc body bắt đầu được gửi, headers thường không còn thay đổi được.
+WebFlux can return a `Flux` or streaming responses such as Server-Sent Events. Once the response begins committing or the body begins sending, headers can usually no longer be modified.
 
-Điều này có ý nghĩa trực tiếp với session ID:
+This has direct implications for session IDs:
 
-- Nếu session cần bắt đầu, hãy gọi start() hoặc thêm thuộc tính trước khi response được commit.
-- Đừng chờ một callback nền chạy sau khi handler đã trả response rồi mới tạo session.
-- Đừng thêm thuộc tính session sau khi streaming response đã flush headers.
-- Nếu cần lưu trạng thái cho một stream dài, hãy xác định rõ session được bắt đầu trước khi stream được subscribe/commit.
-- Không giả định có thể gửi một cookie mới giữa luồng response đã commit.
+- If a session needs to start, call `start()` or add an attribute before the response commits.
+- Do not wait for a background callback running after the handler has returned the response before creating the session.
+- Do not add session attributes after a streaming response has flushed its headers.
+- If state must be saved for a long-lived stream, ensure the session is started before the stream is subscribed/committed.
+- Do not assume a new cookie can be sent midway through a response stream that has already committed.
 
-Ví dụ, nếu endpoint SSE cần giữ một subscription ID trong session, hãy ghi thuộc tính trước khi tạo Flux stream:
+For example, if an SSE endpoint needs to retain a subscription ID in the session, write the attribute before constructing the `Flux` stream:
 
 ~~~java
 @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -342,21 +342,21 @@ public Mono<ResponseEntity<Flux<ServerSentEvent<String>>>> events(
 }
 ~~~
 
-Ví dụ minh họa việc bắt đầu session trước khi response stream được gửi. Trong ứng dụng thực tế, không dùng giá trị subscription cố định; tạo mã tham chiếu an toàn và xác thực quyền truy cập. Nếu stream có thời lượng dài, session cookie chỉ được phát ở response ban đầu, không thể cập nhật tùy ý sau khi headers đã commit.
+This example illustrates starting the session before the response stream is sent. In real applications, do not use a hardcoded subscription value; generate a secure reference token and verify access permissions. If a stream is long-lived, the session cookie is only emitted on the initial response and cannot be updated arbitrarily once headers have committed.
 
-## 12. Không chặn event loop khi thao tác session
+## 12. Do not block the event loop during session operations
 
-WebFlux được thiết kế để xử lý nhiều request bằng số lượng thread nhỏ và non-blocking I/O. Vì vậy, không dùng JDBC blocking hoặc gọi block() trong controller để chờ session.
+WebFlux is designed to handle many requests with a small number of threads and non-blocking I/O. Therefore, do not use blocking JDBC or call `block()` in a controller to wait for a session.
 
-Không nên:
+Avoid:
 
 ~~~java
 WebSession session = exchange.getSession().block();
 ~~~
 
-Cách này chặn thread đang xử lý reactive request và có thể gây nghẽn event loop hoặc deadlock trong một số luồng.
+This blocks the thread processing the reactive request and can stall the event loop or cause deadlocks in certain flows.
 
-Nên giữ pipeline reactive:
+Keep the pipeline reactive:
 
 ~~~java
 public Mono<String> currentLocale(ServerWebExchange exchange) {
@@ -366,45 +366,45 @@ public Mono<String> currentLocale(ServerWebExchange exchange) {
 }
 ~~~
 
-Spring Session WebFlux cần ReactiveSessionRepository. Với Redis, dùng reactive Redis integration. JDBC repository là API blocking dành cho mô hình Servlet; không đưa JdbcIndexedSessionRepository trực tiếp vào reactive event loop như thể nó là repository non-blocking đầy đủ. Nếu hệ thống bắt buộc phải gọi một dịch vụ blocking, cần cô lập công việc đó trên scheduler phù hợp và đánh giá độ trễ; việc chuyển scheduler không tự biến JDBC session repository thành tích hợp reactive đầy đủ.
+Spring Session WebFlux requires a `ReactiveSessionRepository`. With Redis, use the reactive Redis integration. A JDBC repository is a blocking API intended for the Servlet model; do not drop `JdbcIndexedSessionRepository` directly onto the reactive event loop as if it were a full non-blocking repository. If a system must call a blocking service, isolate that work on an appropriate scheduler and evaluate latency; switching schedulers does not automatically turn a JDBC session repository into a full reactive integration.
 
-## 13. Bảo mật khi tạo và phát session ID
+## 13. Security when creating and issuing session IDs
 
-Session ID là bearer credential. Người có ID hợp lệ có thể sử dụng session tương ứng. Vì vậy:
+A session ID is a bearer credential. Anyone holding a valid ID can use the corresponding session. Therefore:
 
-- Chỉ bắt đầu session khi chức năng thực sự cần duy trì trạng thái.
-- Dùng HTTPS và bật Secure cho cookie trong production.
-- Bật HttpOnly để JavaScript không đọc session cookie.
-- Chọn SameSite theo luồng điều hướng và SSO; vẫn duy trì CSRF protection phù hợp.
-- Không ghi ID vào log, trace, URL hoặc metric label.
-- Không trả ID trong JSON chỉ để debug.
-- Đổi ID sau xác thực hoặc thay đổi đặc quyền theo chính sách session fixation.
-- Invalidate session ở repository khi logout hoặc thu hồi.
-- Không dùng session attribute do client gửi trực tiếp để xác định principal.
-- Giới hạn dữ liệu lưu trong session và tránh lưu bí mật không cần thiết.
+- Only start a session when a feature genuinely needs to persist state.
+- Use HTTPS and enable `Secure` on cookies in production.
+- Enable `HttpOnly` so JavaScript cannot read the session cookie.
+- Choose `SameSite` based on navigation and SSO flows; still maintain appropriate CSRF protection.
+- Never write the ID into logs, traces, URLs, or metric labels.
+- Never return the ID in JSON merely for debugging.
+- Rotate the ID after authentication or privilege changes per session fixation policy.
+- Invalidate the session in the repository on logout or revocation.
+- Do not use a client-supplied session attribute directly to identify the principal.
+- Limit the data stored in the session and avoid storing unnecessary secrets.
 
-Không tự tạo session ID bằng UUID trong controller. Repository hoặc WebSessionStore chịu trách nhiệm tạo ID phù hợp và resolver chịu trách nhiệm phát ID. Tự quản lý ID sẽ làm tăng nguy cơ đoán được, trùng lặp, phát hành trước khi lưu hoặc không thu hồi đúng cách.
+Do not generate session IDs manually with UUIDs in controllers. The repository or `WebSessionStore` is responsible for generating appropriate IDs, and the resolver is responsible for issuing them. Managing IDs yourself increases the risk of predictability, collisions, issuing before saving, or failing to revoke properly.
 
-## 14. Kiểm thử trạng thái started và thời điểm phát ID
+## 14. Testing the started state and ID issuance timing
 
-Kiểm thử cần xác minh không chỉ giá trị isStarted() mà còn response headers và khả năng dùng lại session trong request tiếp theo.
+Tests must verify not only the value of `isStarted()`, but also response headers and the ability to reuse the session on subsequent requests.
 
-### Các ca kiểm thử cần có
+### Test cases to include
 
-| Ca kiểm thử | Hành động | Kết quả cần xác nhận |
+| Test case | Action | Result to verify |
 |---|---|---|
-| Không có cookie, chỉ gọi getSession() | Không start, không thêm thuộc tính | Không phát cookie ID mới nếu session mới vẫn chưa started |
-| Không có cookie, gọi start() | Bắt đầu session rỗng | Session được lưu và response phát ID |
-| Không có cookie, thêm thuộc tính | Đặt app.locale | Session started, được lưu và phát ID |
-| Gửi cookie hợp lệ | Gọi getSession() | Tải lại session đã lưu |
-| Request kế tiếp tới node khác | Dùng cùng cookie và repository chia sẻ | Đọc được thuộc tính đã lưu |
-| Đổi ID | Gọi changeSessionId() | Response phát ID mới; ID cũ không còn dùng theo chính sách |
-| Invalidate | Gọi invalidate() | Session bị xóa và resolver hết hạn định danh |
-| Response streaming | Bắt đầu session trước commit | Cookie xuất hiện ở response ban đầu |
-| Tạo session sau commit | Cố sửa session khi headers đã commit | Không dựa vào thao tác này để phát cookie; thiết kế phải tránh |
-| Repository lỗi | Ngắt Redis trong test | Lỗi lưu được báo rõ, không phát ID trỏ tới session chưa lưu |
+| No cookie, calling `getSession()` only | Neither call `start` nor add attributes | No new ID cookie is issued if the new session remains unstarted |
+| No cookie, calling `start()` | Start an empty session | Session is saved and response issues an ID |
+| No cookie, adding an attribute | Set `app.locale` | Session is `started`, saved, and ID is issued |
+| Sending a valid cookie | Call `getSession()` | Previously saved session is reloaded |
+| Next request to another node | Use the same cookie and shared repository | Stored attribute is read |
+| Rotate ID | Call `changeSessionId()` | Response issues new ID; old ID is no longer usable per policy |
+| Invalidate | Call `invalidate()` | Session is deleted and resolver expires the identifier |
+| Streaming response | Start session before commit | Cookie appears in the initial response |
+| Creating session after commit | Attempt to modify session after headers commit | Do not rely on this to emit cookies; design must avoid it |
+| Repository error | Disconnect Redis in test | Save failure is clearly reported; no ID pointing to an unsaved session is issued |
 
-### Ví dụ WebTestClient kiểm tra cookie
+### WebTestClient example checking the cookie
 
 ~~~java
 webTestClient.post()
@@ -415,71 +415,70 @@ webTestClient.post()
         .expectHeader().exists(HttpHeaders.SET_COOKIE);
 ~~~
 
-Đây là ví dụ cho endpoint tạo thuộc tính session và dùng CookieWebSessionIdResolver. Nếu ứng dụng dùng HeaderWebSessionIdResolver, hãy kiểm tra response header tương ứng thay vì Set-Cookie.
+This is an example for an endpoint that creates a session attribute and uses `CookieWebSessionIdResolver`. If the application uses `HeaderWebSessionIdResolver`, check the corresponding response header instead of `Set-Cookie`.
 
-Tiếp theo, lấy cookie từ response trong test và gửi lại ở request thứ hai. Xác nhận endpoint đọc được app.locale. Không ghi giá trị cookie ra console hoặc report test.
+Next, extract the cookie from the response in the test and send it back on a second request. Verify the endpoint reads `app.locale`. Do not print cookie values to the console or test reports.
 
-### Kiểm tra trường hợp chưa started
+### Testing the non-started case
 
-Tạo một endpoint test chỉ gọi exchange.getSession() và trả về isStarted() mà không gọi start() hoặc thêm thuộc tính. Gửi request không có cookie và xác nhận response không phát session cookie mới. Sau đó gọi endpoint tạo thuộc tính và xác nhận response có cookie.
+Create a test endpoint that only calls `exchange.getSession()` and returns `isStarted()` without calling `start()` or adding attributes. Send a request with no cookie and verify the response does not emit a new session cookie. Then call an endpoint that sets an attribute and verify the response contains the cookie.
 
-Test này giúp phát hiện việc một filter hoặc controller vô tình bắt đầu session cho mọi request công khai.
+This test helps detect when a filter or controller accidentally starts a session for every public request.
 
-## 15. Kiểm thử nhiều instance và repository thật
+## 15. Testing multiple instances and a real repository
 
-Một test với WebSession object giả không chứng minh dữ liệu được chia sẻ giữa các instance. Hãy dùng Redis test instance hoặc môi trường tương đương production:
+A test using a mock `WebSession` object does not prove data is shared across instances. Use a test Redis instance or a production-equivalent environment:
 
-1. Khởi động hai application context WebFlux dùng cùng ReactiveSessionRepository, namespace và resolver.
-2. Gửi request tạo session tới instance A.
-3. Nhận cookie từ response A.
-4. Gửi request tiếp theo mang cookie đó tới instance B.
-5. Xác nhận B đọc được thuộc tính session.
-6. Đổi ID hoặc invalidate ở A.
-7. Gửi lại cookie cũ tới B và xác nhận session không còn hợp lệ theo chính sách.
-8. Ngắt repository trong test và xác nhận lỗi hạ tầng được phân biệt với session không tồn tại.
+1. Start two WebFlux application contexts sharing the same `ReactiveSessionRepository`, namespace, and resolver.
+2. Send a session-creating request to instance A.
+3. Capture the cookie from A's response.
+4. Send a follow-up request carrying that cookie to instance B.
+5. Verify B reads the session attribute.
+6. Rotate the ID or invalidate on A.
+7. Resend the old cookie to B and verify the session is no longer valid per policy.
+8. Disconnect the repository in a test and verify infrastructure errors are distinguished from non-existent sessions.
 
-Cần kiểm tra cả cấu hình cookie và repository giữa các instance. Nếu namespace khác nhau, instance B sẽ không tìm thấy session dù cookie được gửi đúng. Nếu resolver khác tên cookie hoặc header, request có thể không mang định danh mà B mong đợi.
+Verify both cookie configuration and repository configuration across instances. If namespaces differ, instance B will not find the session even when the cookie is sent properly. If resolvers use different cookie or header names, requests may not carry the identifier B expects.
 
-## 16. Lỗi thường gặp khi tạo session và phát ID
+## 16. Common errors when creating sessions and issuing IDs
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| getSession() trả WebSession nhưng client không nhận cookie | Session mới chưa started | Gọi start() hoặc thêm thuộc tính nếu thực sự cần duy trì |
-| Controller thấy isStarted() là false | Chưa gọi start và chưa thêm thuộc tính | Kiểm tra luồng tạo trạng thái |
-| Có cookie nhưng request sau không đọc được session | Repository, namespace hoặc resolver không đồng nhất | So sánh cấu hình giữa instance |
-| Cookie không xuất hiện trên response streaming | Response đã commit trước khi session started | Bắt đầu session trước khi stream commit |
-| Session ID đổi nhưng client tiếp tục dùng ID cũ | Response đổi ID không tới client hoặc cookie scope không khớp | Kiểm tra Set-Cookie, Domain, Path và TLS |
-| Request công khai tạo nhiều session | Filter/controller gọi getSession và thêm thuộc tính không cần thiết | Loại bỏ session access không cần thiết |
-| WebFlux bị nghẽn khi truy cập session | Dùng API blocking hoặc gọi block() | Dùng ReactiveSessionRepository và pipeline non-blocking |
-| Repository không khả dụng nhưng bị coi là anonymous | Exception bị nuốt và chuyển thành session trống | Phân biệt lỗi hạ tầng với session không tìm thấy |
+| `getSession()` returns a `WebSession` but client receives no cookie | New session is not yet `started` | Call `start()` or add an attribute if persistence is genuinely needed |
+| Controller sees `isStarted()` as `false` | `start` was not called and no attributes were added | Inspect state initialization flow |
+| Cookie is present but next request cannot read session | Mismatched repository, namespace, or resolver | Compare configuration across instances |
+| Cookie does not appear on streaming response | Response committed before session started | Start the session before the stream commits |
+| Session ID changes but client keeps using old ID | ID-rotation response did not reach client or cookie scope mismatched | Check `Set-Cookie`, `Domain`, `Path`, and TLS |
+| Public requests create many sessions | Filter/controller calls `getSession` and adds unnecessary attributes | Remove unnecessary session access |
+| WebFlux stalls when accessing sessions | Using blocking APIs or calling `block()` | Use `ReactiveSessionRepository` and a non-blocking pipeline |
+| Unavailable repository treated as anonymous | Exception swallowed and turned into an empty session | Distinguish infrastructure errors from missing sessions |
 
-Khi điều tra, kiểm tra theo thứ tự: request có ID hay không, resolver có đọc đúng ID không, repository có tìm thấy session không, session có started không, thao tác save có hoàn tất không và response có phát header trước commit không.
+When investigating, check in order: whether the request carried an ID, whether the resolver read the ID properly, whether the repository found the session, whether the session was `started`, whether the save operation completed, and whether the response emitted the header before commit.
 
-## 17. Checklist triển khai
+## 17. Implementation checklist
 
-Trước khi đưa WebFlux session vào production, xác nhận:
+Before deploying WebFlux sessions to production, verify:
 
-- Ứng dụng dùng WebSession và WebSessionManager, không dùng Servlet HttpSession filter trong luồng WebFlux.
-- Repository là ReactiveSessionRepository phù hợp với kho dữ liệu.
-- Không gọi block() trong reactive request pipeline.
-- getSession() không bị nhầm với việc lưu session hoặc phát ID.
-- Chỉ bắt đầu session khi cần duy trì trạng thái.
-- Hiểu start() và thêm thuộc tính có thể chuyển session sang started.
-- Session được lưu trước khi response commit.
-- Resolver phát ID qua cookie hoặc header đã cấu hình.
-- Cookie có Domain, Path, Secure, HttpOnly và SameSite phù hợp.
-- Đã kiểm thử đổi ID, logout, expiration và response streaming.
-- Mọi instance dùng cùng repository, namespace và resolver.
-- Log, trace và metric không chứa session ID hoặc cookie.
-- Có kiểm thử với repository thật và nhiều instance.
+- The application uses `WebSession` and `WebSessionManager`, not Servlet `HttpSession` filters in WebFlux flows.
+- The repository is a `ReactiveSessionRepository` matching the data store.
+- `block()` is never called in the reactive request pipeline.
+- `getSession()` is not confused with saving the session or issuing an ID.
+- Sessions are started only when state genuinely needs to be persisted.
+- It is understood that `start()` and adding attributes transition the session to `started`.
+- Sessions are saved before the response commits.
+- The resolver issues IDs via the configured cookie or header.
+- Cookies have appropriate `Domain`, `Path`, `Secure`, `HttpOnly`, and `SameSite` attributes.
+- ID rotation, logout, expiration, and streaming responses have been tested.
+- All instances share the same repository, namespace, and resolver.
+- Logs, traces, and metrics contain no session IDs or cookies.
+- Tests exist against a real repository and multiple instances.
 
-Trong WebFlux, việc tạo một WebSession và việc phát hành session ID là hai thời điểm khác nhau. getSession() cung cấp đối tượng session cho reactive pipeline; start() hoặc thêm thuộc tính thể hiện ứng dụng muốn duy trì session. Trước khi response commit, WebSessionManager lưu session đã started và WebSessionIdResolver phát ID vào response. Nắm rõ ranh giới này giúp tránh tạo session không cần thiết, tránh cookie bị thiếu trong response streaming và giữ vòng đời session nhất quán giữa các instance.
+In WebFlux, creating a `WebSession` and issuing a session ID occur at two distinct points. `getSession()` supplies the session object to the reactive pipeline; `start()` or adding attributes signals that the application wants to persist the session. Before the response commits, `WebSessionManager` saves the started session and `WebSessionIdResolver` emits the ID into the response. Understanding this boundary avoids creating unnecessary sessions, prevents missing cookies in streaming responses, and keeps the session lifecycle consistent across instances.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Session — WebFlux Integration](https://docs.spring.io/spring-session/reference/web-session.html)
 - [Spring Session — ReactiveSessionRepository API](https://docs.spring.io/spring-session/reference/api/java/org/springframework/session/ReactiveSessionRepository.html)
 - [Spring Framework — WebSession API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/WebSession.html)
 - [Spring Framework — WebSessionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/session/WebSessionManager.html)
 - [Spring Framework — WebSessionIdResolver API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/web/server/session/WebSessionIdResolver.html)
-

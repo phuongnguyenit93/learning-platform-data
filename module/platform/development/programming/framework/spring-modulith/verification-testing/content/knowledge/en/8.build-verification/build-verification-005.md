@@ -1,44 +1,44 @@
-# Phân biệt lỗi compile với lỗi architectural verification
+# Distinguishing Compile Errors from Architectural Verification Errors
 
-> **Chương:** Verification trong build  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — rèn kỹ năng kiểm chứng ranh giới của ứng dụng Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc giữa module, bên cạnh `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI.
+> **Chapter:** Build Verification  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — building skills to verify Spring Modulith application boundaries using `ApplicationModules` and inter-module dependency rules, alongside `@ApplicationModuleTest`, event, database, and integration testing, and CI quality gates.
 
-## 1. Vấn đề thường gặp
+## 1. Common Problem
 
-Một pull request của ứng dụng bán hàng thêm lời gọi từ module `orders` tới `inventory.internal.StockJpaRepository`. Mã **biên dịch thành công**, nhưng job kiểm thử kiến trúc lại thất bại. Người phát triển có thể nhầm rằng “compiler bị lỗi”, hoặc nghĩ rằng có thể xóa bài test để sửa build.
+A pull request in a retail application adds a call from the `orders` module to `inventory.internal.StockJpaRepository`. The code **compiles successfully**, yet the architectural test job fails. A developer might mistakenly think “the compiler has a bug” or assume they can delete the test to fix the build.
 
-Thực chất, hai tầng kiểm tra trả lời **hai câu hỏi khác nhau**:
+In reality, the two verification layers answer **two different questions**:
 
-- **Compile:** Mã Java có hợp lệ theo cú pháp, kiểu dữ liệu và quy tắc truy cập của ngôn ngữ không?
-- **Architectural verification:** Dù mã hợp lệ với Java, các module của ứng dụng có tuân thủ ranh giới và chính sách phụ thuộc đã định nghĩa không?
+- **Compile:** Is the Java code valid according to the language's syntax, types, and access rules?
+- **Architectural verification:** Even when code is valid Java, do the application's modules comply with defined boundaries and dependency policies?
 
-Kết quả cần đạt sau bài học:
+Outcomes to achieve after this lesson:
 
-1. Phân biệt lỗi biên dịch mã ứng dụng, lỗi biên dịch mã test và lỗi do `ApplicationModules.verify()` báo.
-2. Giải thích tại sao việc Java cho phép truy cập một kiểu `public` không có nghĩa kiểu đó là API công khai của application module.
-3. Tạo hai trường hợp đối chứng: **compile FAIL** và **compile PASS nhưng architectural verification FAIL**.
-4. Nhận biết lỗi qua vị trí trong build log, báo cáo JUnit và exit code; sửa đúng nguyên nhân.
-5. Đặt hai tầng kiểm tra vào Maven/Gradle và CI mà không tạo trạng thái “xanh giả” do bỏ qua test.
+1. Distinguish application compilation errors, test compilation errors, and errors reported by `ApplicationModules.verify()`.
+2. Explain why Java allowing access to a `public` type does not mean that type is a public API of an application module.
+3. Construct two contrasting cases: **compile FAIL** and **compile PASS yet architectural verification FAIL**.
+4. Identify errors via their location in build logs, JUnit reports, and exit codes; fix the root cause properly.
+5. Integrate both verification layers into Maven/Gradle and CI without creating a “false green” state by skipping tests.
 
-## 2. Mô hình tư duy: compiler kiểm gì, Spring Modulith kiểm gì?
+## 2. Mental Model: What Does the Compiler Check vs. What Does Spring Modulith Check?
 
-| Tiêu chí | Lỗi compile | Lỗi architectural verification |
+| Criterion | Compile Error | Architectural Verification Error |
 | --- | --- | --- |
-| Thành phần phát hiện | Java compiler (`javac`) do Maven/Gradle gọi | `ApplicationModules.verify()` của Spring Modulith, thường được gọi trong JUnit test |
-| Câu hỏi được kiểm | Cú pháp, tên lớp, kiểu, method signature, Java visibility, dependency có nằm trên compile classpath? | Có chu trình module, truy cập ngoài API công bố, vi phạm `allowedDependencies` không? |
-| Ví dụ | Gọi phương thức không tồn tại hoặc import kiểu package-private từ package khác | `orders` dùng lớp `public` trong `inventory.internal` dù package đó không thuộc API module |
-| Điều kiện phát hiện | Code cần được biên dịch | Code và bài test cần biên dịch được, bài kiểm chứng cần được chạy, phạm vi module phải đúng |
-| Triệu chứng điển hình | `cannot find symbol`, `incompatible types`, `is not public` | JUnit test thất bại và báo dependency/module vi phạm |
-| Cách sửa | Sửa cú pháp, kiểu, quyền truy cập hoặc cấu hình dependency | Sửa hướng phụ thuộc, dùng API module, thay thiết kế hoặc điều chỉnh chính sách kiến trúc có chủ đích |
-| CI | Build thất bại ở compile/testCompile | Build thường thất bại ở bước test chạy `verify()` |
+| Detecting component | Java compiler (`javac`) invoked by Maven/Gradle | Spring Modulith `ApplicationModules.verify()`, typically invoked in a JUnit test |
+| Question checked | Syntax, class names, types, method signatures, Java visibility, dependencies on compile classpath? | Are there module cycles, access outside published APIs, or `allowedDependencies` violations? |
+| Example | Calling a nonexistent method or importing a package-private type from another package | `orders` uses a `public` class in `inventory.internal` even though that package is not part of the module API |
+| Detection prerequisite | Code must be compiled | Main and test code must compile, verification test must run, and module scope must be accurate |
+| Typical symptom | `cannot find symbol`, `incompatible types`, `is not public` | JUnit test fails and reports offending dependency/module |
+| How to fix | Fix syntax, types, visibility, or dependency configuration | Fix dependency direction, use module API, change design, or intentionally adjust architectural policy |
+| CI | Build fails at compile/testCompile | Build typically fails at the test step running `verify()` |
 
-Một compiler có thể xác nhận **“lớp A gọi được lớp B”**, trong khi Spring Modulith đặt thêm ràng buộc **“module sở hữu A có được phụ thuộc vào phần này của module sở hữu B hay không?”**.
+A compiler can confirm **“class A can call class B”**, whereas Spring Modulith adds the constraint **“is the module owning A allowed to depend on this part of the module owning B?”**.
 
-Phân biệt thêm: `ApplicationModules.verify()` thực hiện kiểm chứng **cấu trúc phụ thuộc từ code**, nhưng thường được kích hoạt ở **giai đoạn test của build**. Nó không phải bước kiểm tra cú pháp của Java compiler.
+Additional distinction: `ApplicationModules.verify()` performs verification of **dependency structure from code**, yet is typically triggered during the **test phase of the build**. It is not a syntax-checking step of the Java compiler.
 
-## 3. Minh họa kiến trúc ứng dụng
+## 3. Illustrating Application Architecture
 
-Giả sử Spring Boot application class ở `com.example.shop` và có hai application module `orders` và `inventory`:
+Suppose the Spring Boot application class is in `com.example.shop` and has two application modules `orders` and `inventory`:
 
 ```text
 src/main/java/com/example/shop/
@@ -53,25 +53,25 @@ src/main/java/com/example/shop/
         └── StockJpaRepository.java
 ```
 
-Với cơ chế phát hiện module mặc định của Spring Modulith, mỗi package con trực tiếp của package ứng dụng là một module. Thông thường:
+With Spring Modulith's default module detection mechanism, each direct subpackage of the application package is a module. Typically:
 
-- `com.example.shop.inventory.StockQuery` ở package gốc của module là phần có thể công bố cho module khác sử dụng.
-- `com.example.shop.inventory.internal.StockJpaRepository` là chi tiết nội bộ. Nếu class được khai báo `public`, Java có thể cho code ngoài package import; **đó vẫn có thể là một dependency sai về kiến trúc**.
-- Các named interface và cấu hình nhận diện module có thể thay đổi API công bố; vì vậy cần xem xét chính sách thực tế của ứng dụng khi diễn giải lỗi.
+- `com.example.shop.inventory.StockQuery` in the module's root package is what can be published for other modules to use.
+- `com.example.shop.inventory.internal.StockJpaRepository` is an internal detail. If the class is declared `public`, Java may allow code outside the package to import it; **it can still be an architecturally invalid dependency**.
+- Named interfaces and module detection configurations can alter the published API; therefore, consider the application's actual policy when interpreting errors.
 
 ```mermaid
 flowchart LR
-    O["orders.OrderService"] -->|"hợp lệ"| API["inventory.StockQuery — API"]
+    O["orders.OrderService"] -->|"valid"| API["inventory.StockQuery — API"]
     API --> IMP["inventory.internal.InventoryService"]
     IMP --> DB["inventory.internal.StockJpaRepository"]
-    O -. "Java có thể cho phép; Modulith có thể bác bỏ" .-> DB
+    O -. "Java may allow; Modulith may reject" .-> DB
 ```
 
-## 4. Trường hợp A: mã không qua được compiler
+## 4. Case A: Code Does Not Get Past the Compiler
 
-### 4.1. Thiếu phương thức hoặc sai kiểu dữ liệu
+### 4.1. Missing Method or Type Mismatch
 
-Giả sử lớp `StockQuery` chỉ công bố:
+Suppose `StockQuery` only publishes:
 
 ```java
 package com.example.shop.inventory;
@@ -81,7 +81,7 @@ public interface StockQuery {
 }
 ```
 
-Nhưng một developer viết:
+But a developer writes:
 
 ```java
 package com.example.shop.orders;
@@ -96,13 +96,13 @@ class OrderService {
     }
 
     boolean canOrder(String sku) {
-        // Cố ý sai: StockQuery không có phương thức available(String)
+        // Intentionally wrong: StockQuery does not have an available(String) method
         return stockQuery.available(sku);
     }
 }
 ```
 
-`javac` không tìm được phương thức có chữ ký tương ứng. Một thông báo thường gặp (chỉ minh họa, phụ thuộc compiler/version) có dạng:
+`javac` cannot find a method with a matching signature. A typical error message (illustrative only, depending on compiler/version) looks like:
 
 ```text
 error: method available in interface StockQuery cannot be applied to given types;
@@ -110,21 +110,21 @@ error: method available in interface StockQuery cannot be applied to given types
   found:    String
 ```
 
-Đây là lỗi **compile**, dù code chỉ làm việc với API module hợp lệ. Cách sửa là truyền tham số `quantity` hoặc điều chỉnh đúng hợp đồng Java. **Chưa có cơ sở để kết luận** kiến trúc module bị vi phạm.
+This is a **compile** error, even though the code only interacts with a valid module API. The fix is to pass the `quantity` argument or properly align the Java contract. **There is no basis to conclude** that module architecture was violated.
 
-### 4.2. Java visibility chặn truy cập
+### 4.2. Java Visibility Blocks Access
 
-Giả sử kiểu ở package `inventory.internal` **không có** modifier `public`:
+Suppose the type in `inventory.internal` **does not have** the `public` modifier:
 
 ```java
 package com.example.shop.inventory.internal;
 
 class StockJpaRepository {
-    // package-private, chỉ truy cập từ cùng package
+    // package-private, only accessible from the same package
 }
 ```
 
-Một lớp trong `orders` cố import kiểu đó:
+A class in `orders` tries to import that type:
 
 ```java
 package com.example.shop.orders;
@@ -132,13 +132,13 @@ package com.example.shop.orders;
 import com.example.shop.inventory.internal.StockJpaRepository;
 ```
 
-Compiler sẽ bác bỏ truy cập vì `StockJpaRepository` không public trong package đó. Đây là lỗi Java visibility, chưa cần đến quy tắc của Spring Modulith.
+The compiler rejects the access because `StockJpaRepository` is not public in that package. This is a Java visibility error, before Spring Modulith rules even come into play.
 
-**Điểm rất dễ nhầm:** Cùng một ý định sai là “`orders` truy cập nội bộ `inventory`”, nhưng kết quả phụ thuộc quyền truy cập **Java**. Nếu kiểu đích không public, compiler có thể dừng build trước; nếu kiểu đích public, compile có thể PASS và lỗi kiến trúc mới xuất hiện khi gọi `verify()`.
+**Very common point of confusion:** The same bad intent — “`orders` accesses `inventory` internals” — produces different outcomes depending on **Java** access rules. If the target type is not public, the compiler stops the build first; if the target type is public, compilation can PASS and the architectural error only surfaces when `verify()` is called.
 
-## 5. Trường hợp B: compile PASS nhưng architectural verification FAIL
+## 5. Case B: Compile PASSES Yet Architectural Verification FAILS
 
-Giả sử `inventory.internal` có kiểu `public`:
+Suppose `inventory.internal` has a `public` type:
 
 ```java
 package com.example.shop.inventory.internal;
@@ -154,7 +154,7 @@ public final class InventoryDebugCounter {
 }
 ```
 
-Code ở `orders`:
+Code in `orders`:
 
 ```java
 package com.example.shop.orders;
@@ -169,9 +169,9 @@ class OrderService {
 }
 ```
 
-Hai file trên **hợp lệ với các quy tắc truy cập Java thông thường**, nếu đều nằm trong source set/classpath được biên dịch. Nhưng `orders` đã gắn chặt vào package triển khai `inventory.internal`, vốn không phải API công bố mặc định của module `inventory`.
+The two files above **are valid under standard Java access rules**, provided both are in the compiled source set/classpath. Yet `orders` has coupled itself to the `inventory.internal` implementation package, which is not the default published API of the `inventory` module.
 
-Để phát hiện vi phạm đó, viết một bài JUnit Jupiter test ở `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
+To catch that violation, write a JUnit Jupiter test in `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
 ```java
 package com.example.shop;
@@ -188,28 +188,28 @@ class ModuleArchitectureTest {
 }
 ```
 
-Khi `verify()` phân tích các module theo chính sách mặc định và phát hiện `orders` phụ thuộc trực tiếp vào nội bộ `inventory`, nó báo vi phạm. JUnit coi bài test là FAIL; Maven/Gradle có thể làm build thất bại dù **compile trước đó đã PASS**.
+When `verify()` analyzes modules under default policy and discovers `orders` depending directly on `inventory` internals, it reports a violation. JUnit marks the test as FAILED; Maven/Gradle can fail the build even though **earlier compilation PASSED**.
 
 ```mermaid
 flowchart TD
-    SRC["Source code chứa import inventory.internal"] --> CMP{"javac"}
-    CMP -->|"Java visibility hợp lệ"| CC["Compile PASS"]
-    CC --> TEST["JUnit gọi ApplicationModules.verify()"]
-    TEST --> ARCH{"Ranh giới module hợp lệ?"}
-    ARCH -->|"Không"| FAIL["Architectural test FAIL"]
-    ARCH -->|"Có"| PASS["Architectural test PASS"]
-    CMP -->|"Sai kiểu hoặc không truy cập được"| ERR["Compile FAIL: không chạy đến test"]
+    SRC["Source code contains inventory.internal import"] --> CMP{"javac"}
+    CMP -->|"Java visibility valid"| CC["Compile PASS"]
+    CC --> TEST["JUnit calls ApplicationModules.verify()"]
+    TEST --> ARCH{"Valid module boundary?"}
+    ARCH -->|"No"| FAIL["Architectural test FAIL"]
+    ARCH -->|"Yes"| PASS["Architectural test PASS"]
+    CMP -->|"Wrong type or inaccessible"| ERR["Compile FAIL: does not reach tests"]
 ```
 
-Để sửa đúng:
+To fix properly:
 
-1. Xác định nhu cầu nghiệp vụ của `orders`, chẳng hạn hỏi có đủ tồn kho cho sản phẩm hay không.
-2. Công bố hợp đồng `StockQuery` tại package gốc `inventory`.
-3. Cho lớp thuộc `inventory.internal` triển khai hợp đồng.
-4. Chuyển `orders` sang sử dụng `StockQuery`, xóa mọi tham chiếu tới `InventoryDebugCounter`.
-5. Chạy lại architectural test cùng các bài kiểm thử nghiệp vụ liên quan.
+1. Identify the business need of `orders`, such as checking whether enough stock exists for a product.
+2. Publish the `StockQuery` contract in the `inventory` root package.
+3. Have a class in `inventory.internal` implement the contract.
+4. Switch `orders` to use `StockQuery`, removing all references to `InventoryDebugCounter`.
+5. Re-run the architectural test alongside related behavioral tests.
 
-Ví dụ caller sau sửa:
+Example caller after fixing:
 
 ```java
 package com.example.shop.orders;
@@ -229,13 +229,13 @@ class OrderService {
 }
 ```
 
-Không nên giải quyết lỗi bằng cách dời `StockJpaRepository` hay `InventoryDebugCounter` ra package gốc chỉ để `verify()` PASS: điều đó có thể biến chi tiết triển khai thành một API khó thay đổi sau này.
+Do not resolve the error by moving `StockJpaRepository` or `InventoryDebugCounter` to the root package just to make `verify()` PASS: doing so can turn an implementation detail into an API that is hard to change later.
 
-## 6. Những lỗi kiến trúc khác mà compiler không tự phát hiện
+## 6. Other Architectural Errors the Compiler Does Not Automatically Catch
 
-### 6.1. Chu trình phụ thuộc module
+### 6.1. Module Dependency Cycles
 
-Ví dụ một lớp ở `orders` gọi API của `payments`, trong khi một lớp ở `payments` lại gọi API của `orders`:
+For example, a class in `orders` calls the API of `payments`, while a class in `payments` calls the API of `orders`:
 
 ```mermaid
 flowchart LR
@@ -243,13 +243,13 @@ flowchart LR
     P --> O
 ```
 
-Miễn là các lời gọi hợp lệ theo Java và classpath, compiler vẫn có thể biên dịch. Tuy nhiên, Spring Modulith kiểm tra chu trình **giữa application module**. Khi quy tắc không có chu trình bị vi phạm, `verify()` làm architectural test FAIL.
+As long as calls are valid per Java and classpath rules, the compiler can still compile them. However, Spring Modulith checks for cycles **between application modules**. When the acyclic rule is violated, `verify()` makes the architectural test FAIL.
 
-Một số cách sửa là chỉnh hướng phụ thuộc để chỉ còn một chiều, chuyển trách nhiệm điều phối sang module thích hợp, hoặc dùng domain event khi nghiệp vụ cho phép tách rời lời gọi. Nếu dùng event, phải kiểm thử riêng việc phát, xử lý và các tình huống lỗi runtime.
+Remediation approaches include adjusting dependency direction so it becomes one-way, moving orchestration responsibility to an appropriate module, or using domain events when business requirements allow decoupled calls. When using events, you must separately test publishing, handling, and runtime failure scenarios.
 
-### 6.2. Truy cập API công khai nhưng sai `allowedDependencies`
+### 6.2. Accessing a Public API Yet Violating `allowedDependencies`
 
-Giả sử `orders` chỉ được phụ thuộc vào `inventory`, được khai báo trong `com.example.shop.orders.package-info.java`:
+Suppose `orders` is allowed to depend only on `inventory`, declared in `com.example.shop.orders.package-info.java`:
 
 ```java
 @ApplicationModule(allowedDependencies = "inventory")
@@ -258,43 +258,43 @@ package com.example.shop.orders;
 import org.springframework.modulith.ApplicationModule;
 ```
 
-Một import từ `orders` vào **API công khai** của `payments` vẫn có thể compile hoàn toàn bình thường. Nhưng nếu `payments` không nằm trong danh sách dependency cho phép, `verify()` có thể báo vi phạm policy.
+An import from `orders` to the **public API** of `payments` can still compile completely normally. Yet if `payments` is not in the allowed dependency list, `verify()` can report a policy violation.
 
-Đây là khác biệt quan trọng: **không phải cứ import một kiểu ở package gốc của module khác là hợp lệ**. Cần thỏa mãn cả API visibility của module đích và quy tắc module nguồn đã khai báo.
+This is an important distinction: **simply importing a type from another module's root package is not automatically valid**. Both the target module's API visibility and the source module's declared rules must be satisfied.
 
-### 6.3. Named interface và phạm vi quy tắc
+### 6.3. Named Interfaces and Rule Scope
 
-Một package con có thể được công bố có chủ đích thông qua `@NamedInterface`. Khi đó, Spring Modulith có thể xem các kiểu được công bố trong named interface là API thay vì là phần nội bộ. Chính sách `allowedDependencies` cũng có thể nhắc đến named interface bằng cú pháp `module::interface`.
+A subpackage can be intentionally exposed via `@NamedInterface`. When configured, Spring Modulith can treat types exposed in the named interface as API rather than internals. The `allowedDependencies` policy can also reference named interfaces using the syntax `module::interface`.
 
-Vì thế, cùng một đường import có thể hợp lệ hay không tùy cách dự án khai báo interface module. Đừng chỉ suy từ chuỗi `internal` trong tên package; hãy xét cấu trúc module **và** chính sách thực tế được `ApplicationModules` nhận diện.
+Therefore, whether a given import path is valid depends on how the project declares module interfaces. Do not infer solely from the string `internal` in a package name; examine module structure **and** the actual policy recognized by `ApplicationModules`.
 
-## 7. Phân biệt lỗi của mã ứng dụng và lỗi của mã test
+## 7. Distinguishing Application Code Errors from Test Code Errors
 
-Trong Maven và Gradle, không chỉ có một lần biên dịch:
+In Maven and Gradle, there is more than one compilation step:
 
-| Giai đoạn | Ví dụ Maven/Gradle | Khi lỗi xảy ra |
+| Phase | Maven/Gradle Example | When an Error Occurs |
 | --- | --- | --- |
-| Biên dịch mã ứng dụng | Maven `compile` / Gradle `compileJava` | Lỗi kiểu hoặc cú pháp trong `src/main/java`; test chưa thể thực thi |
-| Biên dịch mã test | Maven `test-compile` / Gradle `compileTestJava` | Lỗi import JUnit, thiếu dependency test hoặc lỗi Java trong `src/test/java` |
-| Thực thi test | Maven Surefire `test` / Gradle `test` | JUnit chạy `ModuleArchitectureTest`; `verify()` phát hiện vi phạm rồi báo FAIL |
-| Kiểm thử tích hợp tùy cấu hình | Maven Failsafe / Gradle integration test task | DB, Spring context, HTTP, messaging hoặc hệ thống khác gây lỗi runtime |
+| Main code compilation | Maven `compile` / Gradle `compileJava` | Type or syntax errors in `src/main/java`; tests cannot execute yet |
+| Test code compilation | Maven `test-compile` / Gradle `compileTestJava` | JUnit import errors, missing test dependencies, or Java errors in `src/test/java` |
+| Test execution | Maven Surefire `test` / Gradle `test` | JUnit runs `ModuleArchitectureTest`; `verify()` detects violation and reports FAIL |
+| Optional integration testing | Maven Failsafe / Gradle integration test task | DB, Spring context, HTTP, messaging, or other systems cause runtime errors |
 
-Ví dụ:
+Examples:
 
-- `ModuleArchitectureTest.java` import nhầm một package không tồn tại: **test compilation FAIL**, không chứng minh có lỗi kiến trúc.
-- `ModuleArchitectureTest` biên dịch được nhưng `ApplicationModules.verify()` báo phụ thuộc `orders → inventory.internal`: **architectural verification FAIL**.
-- `@ApplicationModuleTest` không khởi động được Spring context do thiếu bean: **module/integration test FAIL**, chưa đủ để kết luận có vi phạm tĩnh.
-- Lệnh không chạy bất kỳ test nào: **không có bằng chứng** kiến trúc đúng, dù build có thể hiển thị thành công.
+- `ModuleArchitectureTest.java` mistakenly imports a nonexistent package: **test compilation FAIL**, does not prove an architectural error.
+- `ModuleArchitectureTest` compiles yet `ApplicationModules.verify()` reports `orders → inventory.internal`: **architectural verification FAIL**.
+- `@ApplicationModuleTest` fails to start the Spring context due to a missing bean: **module/integration test FAIL**, insufficient on its own to conclude a static violation.
+- Command runs zero tests: **no evidence** that architecture is valid, even if the build displays success.
 
-Khi có nhiều lỗi cùng tồn tại, **lỗi xuất hiện sớm có thể che các lỗi ở giai đoạn sau**. Sau khi sửa lỗi compile, cần chạy lại test để biết liệu lỗi kiến trúc có tiếp tục tồn tại không.
+When multiple errors coexist, **earlier errors can mask errors in later stages**. After fixing a compile error, re-run tests to determine whether an architectural error still remains.
 
-## 8. Chạy thí nghiệm đối chứng với Maven và Gradle
+## 8. Running a Controlled Experiment with Maven and Gradle
 
-Để thấy rõ khác biệt, dùng một dự án Spring Boot đã khai báo Spring Modulith, JUnit Jupiter và đúng package gốc. Tạo `ModuleArchitectureTest` như mục 5.
+To see the difference clearly, use a Spring Boot project with Spring Modulith, JUnit Jupiter, and the proper root package declared. Create `ModuleArchitectureTest` as in section 5.
 
-### 8.1. Cấu hình hỗ trợ JUnit
+### 8.1. JUnit Support Configuration
 
-Ví dụ Maven, khi Spring Boot và Spring Modulith đã có dependency management/BOM tương thích:
+Maven example when Spring Boot and Spring Modulith already have compatible dependency management/BOM:
 
 ```xml
 <dependency>
@@ -309,7 +309,7 @@ Ví dụ Maven, khi Spring Boot và Spring Modulith đã có dependency manageme
 </dependency>
 ```
 
-Ví dụ Gradle Groovy DSL trong dự án đã quản lý phiên bản các dependency:
+Gradle Groovy DSL example in a project managing dependency versions:
 
 ```groovy
 dependencies {
@@ -322,128 +322,128 @@ tasks.named('test', Test) {
 }
 ```
 
-Maven cần Surefire hỗ trợ JUnit Platform; Gradle cần `useJUnitPlatform()`; test runtime cần Jupiter TestEngine. Nếu thiếu BOM/dependency management phù hợp, phải bổ sung phiên bản Spring Boot và Spring Modulith tương thích theo dự án.
+Maven requires Surefire support for JUnit Platform; Gradle requires `useJUnitPlatform()`; test runtime requires the Jupiter TestEngine. If a suitable BOM/dependency management is missing, add compatible Spring Boot and Spring Modulith versions for your project.
 
-### 8.2. Kịch bản 1 — Lỗi compile thật
+### 8.2. Scenario 1 — Genuine Compile Error
 
-Đưa lỗi gọi sai chữ ký `stockQuery.available(sku)` như mục 4.1 vào mã ứng dụng. Chạy:
+Introduce the wrong-signature call `stockQuery.available(sku)` from section 4.1 into application code. Run:
 
 ```bash
-# Maven: chỉ biên dịch mã chính
+# Maven: compile main source only
 ./mvnw compile
 
-# Hoặc Gradle: chỉ biên dịch mã Java chính
+# Or Gradle: compile main Java source only
 ./gradlew compileJava
 ```
 
-**Dự kiến:** Lệnh FAIL ngay trong bước biên dịch; log nói về method signature hoặc kiểu dữ liệu. Không được suy ra kết luận từ `verify()` vì test kiến trúc chưa chạy.
+**Expected:** The command FAILS right in the compilation step; logs mention method signature or data types. Do not draw conclusions from `verify()` since the architectural test has not run.
 
-### 8.3. Kịch bản 2 — Compile PASS, architectural test FAIL
+### 8.3. Scenario 2 — Compile PASSES, Architectural Test FAILS
 
-Sửa lỗi chữ ký để compiler PASS. Sau đó tạo dependency từ `orders` vào kiểu `public` nằm trong `inventory.internal` như mục 5.
+Fix the signature error so the compiler PASSES. Next, add a dependency from `orders` to a `public` type inside `inventory.internal` as in section 5.
 
 ```bash
-# Maven: mã chính có thể compile thành công
+# Maven: main code may compile successfully
 ./mvnw compile
 
-# Sau đó chạy architectural test
+# Then run the architectural test
 ./mvnw -Dtest=ModuleArchitectureTest test
 ```
 
-Hoặc Gradle:
+Or Gradle:
 
 ```bash
 ./gradlew compileJava
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ```
 
-**Dự kiến:** `compile`/`compileJava` PASS; JUnit test FAIL vì phụ thuộc xuyên ranh giới. Đây mới là **lỗi architectural verification**, không phải lỗi Java compiler.
+**Expected:** `compile`/`compileJava` PASSES; the JUnit test FAILS due to boundary-crossing dependency. This is an **architectural verification error**, not a Java compiler error.
 
-### 8.4. Kịch bản 3 — Sửa thiết kế và xác minh lại
+### 8.4. Scenario 3 — Fix the Design and Re-verify
 
-Xóa dependency trực tiếp vào `inventory.internal`, cho `orders` dùng `inventory.StockQuery`; đảm bảo các test hành vi vẫn phản ánh đúng nghiệp vụ. Chạy:
+Remove the direct dependency on `inventory.internal`, switch `orders` to use `inventory.StockQuery`, and ensure behavioral tests still reflect business logic accurately. Run:
 
 ```bash
-# Maven: chạy build qua phase verify (bao gồm Surefire test)
+# Maven: run build through verify phase (including Surefire tests)
 ./mvnw -B verify
 
-# Hoặc Gradle: chạy lifecycle verification của Java plugin
+# Or Gradle: run Java plugin verification lifecycle
 ./gradlew check
 ```
 
-**Dự kiến:** Architectural test PASS. Chạy toàn bộ test suite giúp phát hiện thêm lỗi hành vi nếu việc sửa dependency ảnh hưởng logic ứng dụng.
+**Expected:** The architectural test PASSES. Running the full test suite helps catch behavioral issues if updating the dependency affected application logic.
 
-Lưu ý: `mvn verify` là **Maven lifecycle phase**, khác với `ApplicationModules.verify()`. Gradle `check` cũng không tự gọi Spring Modulith; nó chỉ chạy bài test kiến trúc nếu task `test` hoặc task tương ứng thực sự được cấu hình và thực thi.
+Note: `mvn verify` is a **Maven lifecycle phase**, different from `ApplicationModules.verify()`. Gradle `check` also does not invoke Spring Modulith automatically; it only runs the architectural test if the `test` task or a corresponding task is actually configured and executed.
 
-## 9. Đọc log để xác định tầng lỗi
+## 9. Reading Logs to Identify the Error Layer
 
-Khi build thất bại, đừng chỉ đọc dòng cuối `BUILD FAILURE` hoặc `BUILD FAILED`. Hãy tìm giai đoạn đầu tiên báo lỗi, rồi đối chiếu bảng sau:
+When a build fails, do not just read the last line `BUILD FAILURE` or `BUILD FAILED`. Find the first stage reporting an error and cross-reference the following table:
 
-| Dấu hiệu trong log | Nên nghi ngờ điều gì? | Kiểm tra tiếp |
+| Log Clue | What to Suspect? | Check Next |
 | --- | --- | --- |
-| `maven-compiler-plugin:compile`, `Task :compileJava FAILED` | Mã Java chính không biên dịch | Đường dẫn `src/main/java`, số dòng, thông báo `javac` |
-| `maven-compiler-plugin:testCompile`, `Task :compileTestJava FAILED` | Test source không biên dịch | Import `org.junit.jupiter.api.Test`, dependencies test, API sai trong test |
-| `maven-surefire-plugin:test`, `Task :test FAILED` | Một hoặc nhiều bài test không đạt | Test class, exception, báo cáo JUnit; chưa mặc nhiên là lỗi kiến trúc |
-| `ModuleArchitectureTest.respectsModuleBoundaries()` FAIL và nêu quan hệ module sai | `verify()` phát hiện architectural violation | Module nguồn, module đích, public API, `allowedDependencies`, chu trình |
-| `@ApplicationModuleTest` thất bại do context/bean | Lỗi khởi tạo hoặc hành vi module trong runtime test | Bean configuration, test bootstrap, dependency ngoài phạm vi module |
-| Test dùng DB hoặc message broker thất bại | Integration failure | Kết nối, dữ liệu, transaction, event/consumer |
-| Lệnh kết thúc thành công nhưng 0 test | Test không được tìm thấy hoặc đã bị lọc/skip | Tên lớp, test engine, filter, source set và báo cáo |
+| `maven-compiler-plugin:compile`, `Task :compileJava FAILED` | Main Java code failed to compile | `src/main/java` path, line number, `javac` message |
+| `maven-compiler-plugin:testCompile`, `Task :compileTestJava FAILED` | Test source failed to compile | `org.junit.jupiter.api.Test` import, test dependencies, bad API usage in tests |
+| `maven-surefire-plugin:test`, `Task :test FAILED` | One or more tests did not pass | Test class, exception, JUnit reports; not automatically an architectural error |
+| `ModuleArchitectureTest.respectsModuleBoundaries()` FAILS naming an invalid module relation | `verify()` detected an architectural violation | Source module, target module, public API, `allowedDependencies`, cycles |
+| `@ApplicationModuleTest` fails due to context/bean | Module initialization or runtime test behavior error | Bean configuration, test bootstrap, dependencies outside module scope |
+| Tests using DB or message broker fail | Integration failure | Connections, data, transactions, events/consumers |
+| Command finishes successfully with 0 tests | Test not discovered or filtered/skipped | Class name, test engine, filters, source set, and reports |
 
-Ví dụ log **minh họa** của hai đường lỗi:
+Illustrative log examples of the two failure paths:
 
 ```text
-# A. Lỗi compile: test chưa chạy
+# A. Compile error: tests have not run
 Task :compileJava FAILED
 error: method available(...) cannot be applied to given types
 BUILD FAILED
 
-# B. Compile thành công, test kiến trúc thất bại
+# B. Compile succeeded, architectural test failed
 > Task :compileJava
 > Task :test FAILED
 ModuleArchitectureTest > respectsModuleBoundaries() FAILED
-  [vi phạm: orders tham chiếu inventory.internal]
+  [violation: orders references inventory.internal]
 BUILD FAILED
 ```
 
-Đây là thông điệp rút gọn để học cách đọc log, **không phải nguyên văn exception của Spring Modulith**. Kiểu lỗi và cách diễn đạt thay đổi theo phiên bản thư viện, Gradle hoặc Maven.
+These are condensed messages for learning how to read logs, **not verbatim Spring Modulith exceptions**. Error types and phrasing vary across library, Gradle, or Maven versions.
 
-### Báo cáo tìm ở đâu?
+### Where to Find Reports?
 
-- **Maven Surefire:** thường ở `target/surefire-reports/`, gồm XML và text theo tên class test.
-- **Gradle test:** thường ở `build/test-results/test/` (XML) và `build/reports/tests/test/index.html` (HTML).
+- **Maven Surefire:** usually in `target/surefire-reports/`, containing XML and text files per test class name.
+- **Gradle test:** usually in `build/test-results/test/` (XML) and `build/reports/tests/test/index.html` (HTML).
 
-Nếu log chỉ cho biết `ModuleArchitectureTest` FAIL, mở báo cáo và xem **cause** liên quan dependency. Nếu báo cáo chứa lỗi khởi tạo test hoặc `NoClassDefFoundError`, cần phân loại lại: đó có thể là classpath/configuration failure, chưa phải bằng chứng một quy tắc kiến trúc đã bị vi phạm.
+If logs only say `ModuleArchitectureTest` FAILED, open the report and inspect the dependency-related **cause**. If the report contains test initialization errors or `NoClassDefFoundError`, reclassify it: that may be a classpath/configuration failure rather than proof of an architectural rule violation.
 
-## 10. Bảng quyết định: sửa gì trước?
+## 10. Decision Table: What to Fix First?
 
-| Tình huống | Cách xử lý đầu tiên | Điều cần kiểm chứng sau đó |
+| Situation | First Action | What to Verify Afterward |
 | --- | --- | --- |
-| `cannot find symbol`, sai method signature | Sửa tên, kiểu hoặc chữ ký của Java code | `compile` PASS; chạy lại architectural test |
-| Import class package-private từ package khác | Xác định quyền truy cập Java và thiết kế API | Nếu nghiệp vụ cần giao tiếp module, dùng API phù hợp thay vì tùy tiện mở `public` |
-| Compile PASS, test nêu `orders → inventory.internal` | Loại bỏ dependency vào internal; dùng hợp đồng module | `verify()` PASS và test nghiệp vụ vẫn đúng |
-| Compile PASS, test nêu vòng `orders ↔ payments` | Sửa hướng phụ thuộc hoặc phân lại trách nhiệm | Không còn vòng, kiểm thử luồng nghiệp vụ liên quan |
-| Compile PASS, test nêu `allowedDependencies` | Đối chiếu policy và nhu cầu thực | Chỉ chỉnh policy khi đó là quyết định kiến trúc có chủ đích |
-| Test kết thúc trước khi `verify()` được gọi | Sửa lỗi test bootstrap/configuration | Test gọi đến `verify()` thật và có kết quả rõ |
-| Maven/Gradle PASS nhưng test vắng mặt | Sửa test discovery, skip/filter/task selection | Báo cáo có test đã thực thi; thử vi phạm âm tính |
+| `cannot find symbol`, wrong method signature | Fix name, type, or signature in Java code | `compile` PASSES; re-run architectural test |
+| Importing a package-private class from another package | Check Java visibility and API design | If business requires cross-module communication, use an appropriate API instead of arbitrarily making it `public` |
+| Compile PASSES, test cites `orders → inventory.internal` | Remove internal dependency; use a module contract | `verify()` PASSES and business tests remain accurate |
+| Compile PASSES, test cites cycle `orders ↔ payments` | Fix dependency direction or reassign responsibilities | Cycle is gone; test related business flows |
+| Compile PASSES, test cites `allowedDependencies` | Compare policy against actual need | Only change policy when it is an intentional architectural decision |
+| Test terminates before `verify()` is invoked | Fix test bootstrap/configuration error | Test genuinely calls `verify()` with clear outcome |
+| Maven/Gradle PASSES yet test is absent | Fix test discovery, skip/filter/task selection | Reports show test executed; test a negative violation |
 
-Quy tắc thực hành: **đọc đúng tầng lỗi trước khi sửa**. Tự động nâng visibility lên `public`, đưa repository ra API công khai hoặc vô hiệu hóa test có thể làm một bước xanh mà phá hỏng mục tiêu giữ module độc lập.
+Rule of practice: **identify the exact error layer before fixing**. Automatically raising visibility to `public`, exposing repositories in the public API, or disabling the test can turn one step green while undermining module independence.
 
-## 11. Đặt cả hai loại lỗi vào CI quality gate
+## 11. Putting Both Error Types into the CI Quality Gate
 
-Một quy trình CI cần bảo vệ cả tính hợp lệ của Java code lẫn tính hợp lệ của kiến trúc module:
+A CI pipeline must protect both Java code validity and module architecture validity:
 
 ```mermaid
 flowchart TD
-    PR["Pull request"] --> CP["Compile mã ứng dụng và test"]
-    CP -->|"FAIL"| STOP1["CI FAIL: sửa lỗi compile"]
-    CP -->|"PASS"| AT["JUnit gọi ApplicationModules.verify()"]
-    AT -->|"FAIL"| STOP2["CI FAIL: sửa vi phạm kiến trúc"]
+    PR["Pull request"] --> CP["Compile application and test code"]
+    CP -->|"FAIL"| STOP1["CI FAIL: fix compile error"]
+    CP -->|"PASS"| AT["JUnit calls ApplicationModules.verify()"]
+    AT -->|"FAIL"| STOP2["CI FAIL: fix architectural violation"]
     AT -->|"PASS"| RT["Unit / module / event / DB / integration tests"]
-    RT -->|"FAIL"| STOP3["CI FAIL: sửa lỗi hành vi hoặc tích hợp"]
-    RT -->|"PASS"| DONE["Required checks thành công"]
+    RT -->|"FAIL"| STOP3["CI FAIL: fix behavioral or integration error"]
+    RT -->|"PASS"| DONE["Required checks succeeded"]
 ```
 
-Ví dụ GitHub Actions cho dự án Maven Wrapper; phiên bản Java cần điều chỉnh theo project:
+GitHub Actions example for a Maven Wrapper project; adjust Java version to your project:
 
 ```yaml
 name: Build and architecture verification
@@ -473,91 +473,91 @@ jobs:
           if-no-files-found: warn
 ```
 
-Với Gradle Java project sử dụng Gradle Wrapper và JUnit Platform, bước build tương ứng là:
+For a Gradle Java project using Gradle Wrapper and JUnit Platform, the equivalent build step is:
 
 ```yaml
 - name: Compile and run JUnit verification
   run: ./gradlew --no-daemon check
 ```
 
-Các lệnh trên giả định project có task/plugin test thực thi `ModuleArchitectureTest` và không bỏ qua failure. Để **chặn merge**, người quản trị repository cần đặt job kiểm chứng thành *required status check* của nhánh bảo vệ. Một workflow tồn tại nhưng job không bắt buộc thì chưa tạo thành cổng merge đáng tin cậy.
+These commands assume the project has a test task/plugin executing `ModuleArchitectureTest` and does not ignore failures. To **block merging**, repository administrators must configure the verification job as a *required status check* on the protected branch. An existing workflow without a required job does not yet form a reliable merge gate.
 
-### Những nguyên nhân khiến CI “xanh giả”
+### Causes of “False Green” CI Runs
 
-- Maven chạy `-DskipTests` hoặc `-Dmaven.test.skip=true`; Gradle chạy `-x test`.
-- Test class không theo quy ước phát hiện; test engine không có hoặc Gradle chưa `useJUnitPlatform()`.
-- Cấu hình `continue-on-error: true`, `testFailureIgnore`, `ignoreFailures` hoặc script nuốt exit code làm job không phản ánh lỗi.
-- Chỉ chạy subproject không chứa bài kiểm tra kiến trúc; task test riêng không được nối vào `check`.
-- `ApplicationModules.of(...)` chọn package gốc quá hẹp, dẫn tới bỏ sót module.
-- CI chỉ chạy test theo tag và vô tình loại bỏ architectural test, hoặc có **0 test** nhưng vẫn báo thành công.
+- Maven runs `-DskipTests` or `-Dmaven.test.skip=true`; Gradle runs `-x test`.
+- Test class does not match discovery conventions; test engine is missing or Gradle lacks `useJUnitPlatform()`.
+- Settings like `continue-on-error: true`, `testFailureIgnore`, `ignoreFailures`, or scripts swallowing exit codes prevent the job from reflecting failures.
+- Running only a subproject without the architectural test; a custom test task not wired into `check`.
+- `ApplicationModules.of(...)` selects too narrow a root package, omitting modules.
+- CI filters tests by tag and accidentally excludes the architectural test, or executes **0 tests** yet still reports success.
 
-**Cách chứng minh gate:** cố ý thêm một phụ thuộc từ `orders` vào kiểu `public` trong `inventory.internal` ở nhánh thử; xác nhận riêng compile PASS, architectural test FAIL, CI job FAIL và required check không đạt. Sau khi sửa bằng API module, xác nhận test và job PASS. Không cần merge mã chứa lỗi để thực hiện phép thử này.
+**How to prove the gate:** intentionally add a dependency from `orders` to a `public` type in `inventory.internal` on a test branch; confirm compile alone PASSES, architectural test FAILS, CI job FAILS, and required check does not pass. After fixing with the module API, confirm tests and job PASS. There is no need to merge broken code to perform this check.
 
-## 12. Architectural verification chưa thay thế kiểm thử runtime
+## 12. Architectural Verification Does Not Replace Runtime Testing
 
-`ApplicationModules.verify()` bảo vệ các quan hệ phụ thuộc kiến trúc mà công cụ nhận diện. Nó **không** cho biết sự kiện được phát đúng lúc, Spring bean có khởi tạo được, database transaction có rollback hay HTTP endpoint có trả dữ liệu đúng không.
+`ApplicationModules.verify()` protects architectural dependency relationships recognized by the tool. It does **not** tell you whether events are published at the right time, Spring beans initialize properly, database transactions roll back, or HTTP endpoints return the right data.
 
-| Phép kiểm | Câu hỏi cụ thể |
+| Check | Specific Question |
 | --- | --- |
-| Java compiler | Source code hợp lệ về cú pháp, kiểu và quyền truy cập không? |
-| `ApplicationModules.verify()` | Ranh giới và quy tắc phụ thuộc giữa application module có hợp lệ không? |
-| Unit test | Logic nghiệp vụ có đúng với các trường hợp đầu vào và nhánh lỗi không? |
-| `@ApplicationModuleTest` | Module có chạy đúng trong Spring test context của nó không? |
-| Event test | Sự kiện có được phát và listener xử lý đúng trong trường hợp thành công/thất bại không? |
-| Database integration test | Repository, transaction, schema/migration và dữ liệu có hoạt động đúng không? |
-| Integration/end-to-end test | Các thành phần và hệ thống giao tiếp qua HTTP, DB, broker có hợp tác đúng không? |
+| Java compiler | Is source code valid in syntax, types, and access rules? |
+| `ApplicationModules.verify()` | Are boundaries and dependency rules between application modules valid? |
+| Unit test | Is business logic correct for input cases and error branches? |
+| `@ApplicationModuleTest` | Does the module run properly within its Spring test context? |
+| Event test | Are events published and processed properly by listeners in success/failure scenarios? |
+| Database integration test | Do repositories, transactions, schemas/migrations, and data behave properly? |
+| Integration/end-to-end test | Do components and systems communicating over HTTP, DB, and brokers collaborate properly? |
 
-Ngoài ra, phụ thuộc chỉ biểu diễn gián tiếp bằng reflection, tên lớp dạng chuỗi, gọi HTTP hoặc message broker có thể nằm ngoài khả năng suy luận từ quan hệ mã tĩnh. Do đó, một build PASS sau `verify()` có ý nghĩa là **những quy tắc kiến trúc được cấu hình và được phân tích đã đạt**, không phải bằng chứng toàn hệ thống không thể có lỗi.
+In addition, dependencies expressed only indirectly via reflection, string class names, HTTP calls, or message brokers may fall outside static code inference. Thus, a passing build after `verify()` means **the configured and analyzed architectural rules passed**, not proof that the entire system cannot have bugs.
 
-## 13. Bài thực hành: tái hiện và phân loại ba trạng thái build
+## 13. Hands-On Exercise: Reproducing and Classifying Three Build States
 
-**Bối cảnh:** Ứng dụng `ShopApplication` có `orders`, `inventory` và `ModuleArchitectureTest` như các mục trên. Chọn **một** build tool thực tế của dự án; không cần duy trì đồng thời Maven và Gradle.
+**Context:** Application `ShopApplication` has `orders`, `inventory`, and `ModuleArchitectureTest` as above. Pick **one** real build tool for the project; there is no need to maintain both Maven and Gradle simultaneously.
 
-### Nhiệm vụ A — Tạo lỗi compile
+### Task A — Produce a Compile Error
 
-1. Giữ `StockQuery.available(String, int)`, nhưng trong `orders` cố tình gọi `available(sku)`.
-2. Chạy `./mvnw compile` hoặc `./gradlew compileJava`.
-3. Ghi lại đường dẫn file, dòng lỗi và thông báo từ compiler.
-4. Sửa chữ ký lời gọi và xác nhận compile PASS.
+1. Keep `StockQuery.available(String, int)`, but in `orders` intentionally call `available(sku)`.
+2. Run `./mvnw compile` or `./gradlew compileJava`.
+3. Record the file path, line number, and compiler message.
+4. Fix the call signature and confirm compile PASSES.
 
-**Bằng chứng cần thu:** lỗi nằm ở compiler, **không** phải báo cáo violation từ `ApplicationModules.verify()`.
+**Evidence to collect:** the error comes from the compiler, **not** a violation report from `ApplicationModules.verify()`.
 
-### Nhiệm vụ B — Tạo lỗi architectural verification
+### Task B — Produce an Architectural Verification Error
 
-1. Khai báo một kiểu `public` trong `inventory.internal`.
-2. Tham chiếu kiểu đó từ lớp thuộc `orders`.
-3. Chạy `compile`/`compileJava`; xác nhận PASS.
-4. Chạy `ModuleArchitectureTest`; xác nhận FAIL với vi phạm ranh giới.
-5. Chuyển `orders` sang dùng API `StockQuery`, chạy lại test; xác nhận PASS.
+1. Declare a `public` type in `inventory.internal`.
+2. Reference that type from a class in `orders`.
+3. Run `compile`/`compileJava`; confirm PASS.
+4. Run `ModuleArchitectureTest`; confirm FAIL with a boundary violation.
+5. Switch `orders` to use the `StockQuery` API, re-run the test; confirm PASS.
 
-**Bằng chứng cần thu:** cùng một code đã compile được nhưng không qua architectural test; sửa thiết kế giải quyết vi phạm mà không tắt test.
+**Evidence to collect:** the exact same code compiled yet failed the architectural test; a design fix resolves the violation without disabling the test.
 
-### Nhiệm vụ C — Kiểm tra build gate
+### Task C — Verify the Build Gate
 
-1. Chạy lệnh build đầy đủ `./mvnw -B verify` hoặc `./gradlew check`.
-2. Kiểm tra report có `ModuleArchitectureTest` và các test cần thiết khác.
-3. Trên nhánh thử, tái tạo vi phạm nhưng giữ compiler PASS; xác nhận job CI FAIL.
-4. Sửa kiến trúc; kiểm tra unit tests, `@ApplicationModuleTest`, event/database/integration tests liên quan; xác nhận job PASS.
-5. Xác nhận job đó là required check trước khi merge.
+1. Run the full build command `./mvnw -B verify` or `./gradlew check`.
+2. Check reports for `ModuleArchitectureTest` and other required tests.
+3. On a test branch, reproduce the violation while keeping the compiler PASSING; confirm the CI job FAILS.
+4. Fix the architecture; verify related unit tests, `@ApplicationModuleTest`, event/database/integration tests; confirm the job PASSES.
+5. Confirm that job is a required check before merging.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] Phân biệt được log `compile`, `testCompile` và JUnit test failure.
-- [ ] Có ví dụ compile FAIL do Java type/signature, không gán nhầm thành lỗi kiến trúc.
-- [ ] Có ví dụ compile PASS nhưng `ApplicationModules.verify()` FAIL.
-- [ ] Có phương án sửa bằng API module hợp lệ và kiểm chứng được kết quả PASS.
-- [ ] Xác nhận bài `ModuleArchitectureTest` thật sự chạy trong Maven/Gradle và CI.
-- [ ] Không bỏ qua hoặc nuốt lỗi của compiler, architectural test hay test runtime.
-- [ ] CI phân biệt được lỗi compile với lỗi architectural test từ báo cáo/log và ngăn merge khi có lỗi.
+- [ ] Can distinguish `compile`, `testCompile`, and JUnit test failure logs.
+- [ ] Have an example of compile FAIL due to Java type/signature, without misattributing it as an architectural error.
+- [ ] Have an example of compile PASS yet `ApplicationModules.verify()` FAIL.
+- [ ] Have a fix using a valid module API and verified PASS result.
+- [ ] Confirmed `ModuleArchitectureTest` actually executes in Maven/Gradle and CI.
+- [ ] Neither compiler, architectural test, nor runtime test errors are skipped or swallowed.
+- [ ] CI distinguishes compile errors from architectural test errors via reports/logs and blocks merges on errors.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. Vì sao `public` trong Java không đồng nghĩa với API được Spring Modulith cho phép?
-2. Nếu `StockJpaRepository` là kiểu package-private và `orders` import trực tiếp, lỗi nào thường xuất hiện trước?
-3. Khi `./mvnw compile` PASS nhưng `./mvnw test` FAIL, làm sao biết đó là violation của `verify()` hay lỗi runtime của một bài test khác?
-4. Tại sao biên dịch mã test thất bại vì import `org.junit.jupiter.api.Test` sai không chứng minh kiến trúc module bị vi phạm?
-5. Compiler có thể phát hiện chu trình phụ thuộc **giữa application module** hoặc `allowedDependencies` không? Vì sao?
-6. Một build thành công nhưng không có `ModuleArchitectureTest` trong report cho phép kết luận gì về kiến trúc?
-7. Sau khi sửa dependency từ `orders` sang `inventory`, vì sao vẫn phải chạy `@ApplicationModuleTest` và các bài kiểm thử hành vi liên quan?
+1. Why is `public` in Java not synonymous with an API allowed by Spring Modulith?
+2. If `StockJpaRepository` is package-private and `orders` imports it directly, which error typically occurs first?
+3. When `./mvnw compile` PASSES yet `./mvnw test` FAILS, how do you know whether it is a `verify()` violation or a runtime failure in another test?
+4. Why does failing test compilation due to a wrong `org.junit.jupiter.api.Test` import not prove module architecture was violated?
+5. Can the compiler detect dependency cycles **between application modules** or `allowedDependencies` violations? Why or why not?
+6. What does a successful build with no `ModuleArchitectureTest` in the report allow you to conclude about architecture?
+7. After fixing a dependency from `orders` to `inventory`, why must you still run `@ApplicationModuleTest` and related behavioral tests?
 
-**Ghi nhớ:** Compile kiểm tra **Java code có hợp lệ không**; `ApplicationModules.verify()` kiểm tra **phụ thuộc giữa các application module có đúng quy tắc kiến trúc không**. Lỗi compile có thể chặn test trước khi nó chạy. Ngược lại, code compile hoàn toàn hợp lệ vẫn có thể vi phạm ranh giới module; khi JUnit chạy `verify()` trong Maven/Gradle, lỗi đó phải làm CI gate thất bại.
+**Takeaway:** Compilation checks **whether Java code is valid**; `ApplicationModules.verify()` checks **whether dependencies between application modules follow architectural rules**. Compile errors can block tests before they run. Conversely, completely valid compiled code can still violate module boundaries; when JUnit runs `verify()` in Maven/Gradle, those errors must fail the CI gate.

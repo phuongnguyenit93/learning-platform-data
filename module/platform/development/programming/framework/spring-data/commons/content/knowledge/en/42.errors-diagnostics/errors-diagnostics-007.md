@@ -1,87 +1,87 @@
-# Kiểu trả về, tham số đặc biệt hoặc từ khóa không được store hỗ trợ
+# Return type, special parameter, or keyword unsupported by the store
 
-## 1. Một abstraction dùng chung không phải cam kết hỗ trợ đồng nhất
+## 1. A shared abstraction is not a uniform support guarantee
 
-Trong chương **Lỗi và chẩn đoán** của module **SPRING_DATA_COMMONS**, một lỗi thường gặp là thấy một kiểu trả về, tham số hoặc từ khóa trong tài liệu Commons rồi dùng nó cho mọi repository.
+In the **Errors and diagnostics** chapter of the **SPRING_DATA_COMMONS** module, a common mistake is seeing a return type, parameter, or keyword in Commons documentation and using it across every repository.
 
-Spring Data Commons cung cấp các khái niệm dùng chung: Repository, CRUD, query derivation, phân trang, sắp xếp và projection. Tuy nhiên, mỗi module store phải cung cấp cách thực thi tương ứng. Một database có khả năng nào đó cũng chưa đồng nghĩa module Spring Data có thể diễn đạt khả năng ấy bằng mọi dạng query method.
+Spring Data Commons provides shared concepts: `Repository`, CRUD, query derivation, pagination, sorting, and projections. However, each store module must provide its corresponding execution path. Even when a database has a capability, it does not mean the Spring Data module can express that capability via every query method form.
 
-Cần phân biệt ba mức:
+Distinguish three levels:
 
 ~~~text
-Commons biết abstraction hoặc cú pháp
-    -> module store hỗ trợ cách thực thi đó
-    -> engine, dialect, schema và dữ liệu đáp ứng yêu cầu
+Commons recognizes the abstraction or syntax
+    -> the store module supports that execution path
+    -> the engine, dialect, schema, and data meet the requirements
 ~~~
 
-Một method có thể hợp lệ ở mức parser nhưng bị module từ chối. Một query được module tạo thành công vẫn có thể bị database từ chối khi chạy.
+A method can be valid at the parser level yet rejected by the module. A query constructed cleanly by the module can still be rejected by the database at runtime.
 
-Danh sách kiểu trả về của Commons yêu cầu đối chiếu khả năng của từng store. Danh sách keyword cũng có giới hạn tương tự. [Query return types của Commons](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html), [query keywords của Commons](https://docs.spring.io/spring-data/commons/reference/repositories/query-keywords-reference.html).
+The Commons return types list requires checking each store's capabilities. The keywords list carries similar limits. [Commons query return types](https://docs.spring.io/spring-data/commons/reference/repositories/query-return-types-reference.html), [Commons query keywords](https://docs.spring.io/spring-data/commons/reference/repositories/query-keywords-reference.html).
 
-## 2. Nhận diện đúng nhóm lỗi trước khi sửa
+## 2. Identify the right error category before fixing
 
-| Nhóm | Ví dụ | Điều cần xác định |
+| Category | Examples | What to determine |
 | --- | --- | --- |
-| Kiểu trả về | Page, Mono, Stream, projection, wrapper lồng nhau | Module có hỗ trợ hình dạng kết quả này không? |
-| Tham số đặc biệt | Pageable, Sort, Limit, ScrollPosition | Tham số được nhận diện đúng và tổ hợp có hợp lệ không? |
-| Keyword | Regex, Near, Containing, IgnoreCase | Store có dịch được keyword với property đó không? |
-| Binding | Thiếu cận Between, In nhận sai kiểu | Đủ số và đúng loại tham số bindable chưa? |
-| Property path | Sai tên field, đường nested không tồn tại | Parser có xác định đúng property không? |
-| Mapping | DTO thiếu constructor hoặc alias không khớp | Query đã chạy nhưng kết quả không tạo được object? |
-| Engine/schema | Function, operator hoặc index không có | Module đã chuyển truy vấn hợp lệ xuống đúng backend chưa? |
+| Return type | `Page`, `Mono`, `Stream`, projection, nested wrappers | Does the module support this result shape? |
+| Special parameter | `Pageable`, `Sort`, `Limit`, `ScrollPosition` | Are parameters recognized properly and is the combination valid? |
+| Keyword | `Regex`, `Near`, `Containing`, `IgnoreCase` | Can the store translate the keyword for that property? |
+| Binding | Missing `Between` bound, wrong type for `In` | Are enough bindable parameters of the right types provided? |
+| Property path | Wrong field name, nonexistent nested path | Did the parser identify the right property? |
+| Mapping | DTO missing constructor or mismatched alias | Did the query run while failing to build result objects? |
+| Engine/schema | Missing function, operator, or index | Did the module send a valid query to the right backend? |
 
-Các nhóm có thể liên quan nhưng không đồng nhất. Ví dụ:
+Categories can be related without being identical. For example:
 
-- `findByFullNameRegx` có thể là lỗi tên property do viết sai keyword.
-- `findByFullNameRegex` có thể được parser hiểu nhưng store không cung cấp cách thực thi.
-- Native SQL regex có thể chạy ở database này nhưng không ở database khác.
-- `Optional<T>` có nhiều kết quả là lỗi cardinality, không tự là kiểu trả về không được hỗ trợ.
+- `findByFullNameRegx` may be a property name error caused by misspelling the keyword.
+- `findByFullNameRegex` may be understood by the parser while the store provides no execution path for it.
+- Native SQL regex may run on one database and not on another.
+- `Optional<T>` returning multiple results is a cardinality error, not an unsupported return type by itself.
 
-Không sửa tất cả bằng cách đổi method sang trả `List`. Cách đó có thể làm mất một hợp đồng quan trọng như duy nhất, tổng số phần tử hoặc tính reactive.
+Do not fix everything by switching methods to return `List`. That can drop an important contract such as uniqueness, total element count, or reactivity.
 
-## 3. Lần theo giai đoạn lỗi
+## 3. Trace the failing stage
 
-Một đường xử lý đơn giản hóa:
+A simplified processing path:
 
 ~~~mermaid
 flowchart TD
-    A["Repository được module nào quản lý?"] --> B["Phân tích method và metadata"]
-    B --> C["Kiểm tra kiểu trả về và tham số"]
-    C --> D["Derive hoặc nhận query khai báo"]
-    D --> E["Module tạo query cho store"]
-    E --> F["Driver và engine thực thi"]
-    F --> G["Mapping/projection kết quả"]
-    G --> H["Caller nhận dữ liệu, completion hoặc lỗi"]
+    A["Which module manages the repository?"] --> B["Analyze method and metadata"]
+    B --> C["Check return type and parameters"]
+    C --> D["Derive or load declared query"]
+    D --> E["Module builds store query"]
+    E --> F["Driver and engine execute"]
+    F --> G["Map/project results"]
+    G --> H["Caller receives data, completion, or error"]
 ~~~
 
-Thứ tự chi tiết có thể khác giữa các module và phiên bản. Sơ đồ giúp xác định bằng chứng cần tìm, không phải thứ tự bắt buộc của mọi class nội bộ.
+The exact order may vary across modules and versions. The diagram helps locate what evidence to look for, rather than dictating a strict sequence of internal classes.
 
-### 3.1. Lỗi ở startup chưa chắc do kết nối database
+### 3.1. Startup failures are not always database connectivity issues
 
-Một repository có method không hợp lệ có thể làm application context không khởi động. Exception ngoài cùng có thể là lỗi tạo bean hoặc dependency; cần tìm method repository và cause có ý nghĩa ở bên trong.
+A repository with an invalid method can prevent the application context from starting. The outermost exception may be a bean creation or dependency error; find the repository method and meaningful cause inside.
 
-Chuỗi minh họa:
+Illustrative chain:
 
 ~~~text
-Không tạo được service bean
-    -> Không tạo được repository bean
-       -> Không tạo được query cho một method
-          -> Keyword, return type hoặc parameter combination bị từ chối
+Could not create service bean
+    -> Could not create repository bean
+       -> Could not create query for a method
+          -> Keyword, return type, or parameter combination rejected
 ~~~
 
-Thông báo cụ thể thay đổi theo phiên bản. Không dựa vào đúng một câu message của một bản Spring Data để phân loại mọi lỗi.
+Exact messages vary across versions. Do not rely on a single message phrasing from one Spring Data release to classify every error.
 
-### 3.2. Lỗi chỉ xuất hiện khi gọi hoặc tiêu thụ kết quả
+### 3.2. Errors that surface only on invocation or result consumption
 
-Một số lỗi bị trì hoãn tới lần gọi đầu, lúc query chạy hoặc khi result được materialize.
+Some errors are deferred until the first call, query execution, or result materialization.
 
-Với Mono/Flux/Flow, cần subscribe/collect và quan sát completion/error. Chỉ lấy được một publisher từ method không chứng minh query đã thành công.
+With `Mono`/`Flux`/`Flow`, subscribe or collect and observe completion/error. Merely obtaining a publisher from a method does not prove the query succeeded.
 
-Nếu startup qua nhưng code đọc projection mới lỗi, cần xem cả đường mapping; không mặc định quay lại sửa keyword khi query thực tế đã được chấp nhận.
+If startup passes and only projection-reading code fails, inspect the mapping path too; do not blindly revert to editing keywords when the query itself was already accepted.
 
-## 4. Mẫu domain cho các ví dụ JPA
+## 4. Sample domain for JPA examples
 
-Phần JPA dùng Jakarta Persistence trên một ứng dụng có repository/entity scanning phù hợp. Các public type được hiểu là nằm trong các file Java riêng khi triển khai.
+The JPA section uses Jakarta Persistence in an application with appropriate repository/entity scanning. Public types are understood to live in separate Java files when implemented.
 
 ~~~java
 import jakarta.persistence.Column;
@@ -127,27 +127,27 @@ public class Customer {
 }
 ~~~
 
-Trong model này:
+In this model:
 
-- Property Java là `fullName`.
-- Column vật lý là `full_name`.
-- Derived query dùng property path của domain, không dùng tên column như một tên property thay thế.
-- Query JPQL và native SQL dùng hai hệ tên khác nhau.
+- The Java property is `fullName`.
+- The physical column is `full_name`.
+- Derived queries use the domain's property paths, not column names as substitute property names.
+- JPQL queries and native SQL use two different naming systems.
 
-Các ví dụ sửa dưới đây gắn với module và kiểu query được chỉ rõ; chúng không phải interface có thể chép nguyên vẹn sang mọi store.
+The fixed examples below tie to the specified module and query style; they are not interfaces you can copy verbatim to every store.
 
-## 5. Kiểu trả về: đúng generic chưa đủ
+## 5. Return types: matching generics is not enough
 
-### 5.1. Page cần hợp đồng phân trang tương ứng
+### 5.1. `Page` requires the corresponding pagination contract
 
-Ví dụ thiếu tham số cần thiết:
+Example missing the required parameter:
 
 ~~~java
-// Method minh họa lỗi: Page query nhưng thiếu Pageable.
+// Illustrative error method: Page query missing Pageable.
 Page<Customer> findByStatus(String status);
 ~~~
 
-Trong query method phân trang tương ứng, dùng:
+In a corresponding paginated query method, use:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -161,9 +161,9 @@ public interface CustomerRepository
 }
 ~~~
 
-Page biểu diễn cả nội dung trang và metadata như tổng số phần tử. [Page API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html). Nếu mục tiêu chỉ là một đoạn dữ liệu hoặc biết còn đoạn tiếp theo, có thể chọn hình dạng khác **khi module hỗ trợ**.
+`Page` represents both page content and metadata such as total elements. [Page API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html). If the goal is only a chunk of data or knowing whether a next chunk exists, choose another shape **when supported by the module**.
 
-Ví dụ các lựa chọn JPA được khai báo bằng tên method riêng:
+Example JPA options declared with distinct method names:
 
 ~~~java
 import java.util.List;
@@ -180,66 +180,66 @@ List<Customer> findListByStatus(
 );
 ~~~
 
-Đây là các method thêm vào interface repository, không phải compilation unit độc lập. Chúng thể hiện các hợp đồng khác nhau; không đổi từ Page sang List rồi vẫn trả total giả ở tầng API.
+These are methods added to a repository interface, not standalone compilation units. They express different contracts; do not switch from `Page` to `List` and then return a fake total at the API layer.
 
-Metadata phân trang có thể cần thêm công việc count. Mức thực thi cụ thể phụ thuộc module và tình huống query; không nên khẳng định mọi lần gọi Page luôn phát đúng hai query.
+Pagination metadata may require extra count work. Exact execution behavior depends on the module and query scenario; do not assert that every `Page` call always issues two queries.
 
-### 5.2. Bọc một kiểu trong Mono không tự làm nó được hỗ trợ
+### 5.2. Wrapping a type in `Mono` does not automatically make it supported
 
-Ví dụ trên Spring Data R2DBC 3.5.0:
+Example on Spring Data R2DBC 3.5.0:
 
 ~~~java
-// Không suy rằng hình dạng này được module chấp nhận.
+// Do not assume this shape is accepted by the module.
 Mono<Page<CustomerRow>> findByStatus(
     String status, Pageable pageable
 );
 ~~~
 
-Trong phiên bản này, kiểm tra query method R2DBC từ chối kiểu thực thi Page/Slice bọc trong single-value reactive wrapper khi có Pageable. Đây là ràng buộc của module, dù Mono, Page và Pageable đều là các type có thật. [R2dbcQueryMethod 3.5.0](https://github.com/spring-projects/spring-data-relational/blob/3.5.0/spring-data-r2dbc/src/main/java/org/springframework/data/r2dbc/repository/query/R2dbcQueryMethod.java).
+In this version, R2DBC query method validation rejects executing `Page`/`Slice` wrapped in a single-value reactive wrapper alongside `Pageable`. That is a module constraint, even though `Mono`, `Page`, and `Pageable` are all real types. [R2dbcQueryMethod 3.5.0](https://github.com/spring-projects/spring-data-relational/blob/3.5.0/spring-data-r2dbc/src/main/java/org/springframework/data/r2dbc/repository/query/R2dbcQueryMethod.java).
 
-Một đường query derived phù hợp có thể trả các phần tử qua Flux và dùng count riêng nếu nghiệp vụ cần tổng số. Phần 9 trình bày cách tổ chức đó.
+A suitable derived query path can return elements via `Flux` and use a separate count if business logic needs a total. Section 9 presents how to organize that.
 
-Đổi thành `Flux<Page<CustomerRow>>` chỉ để vượt một bước kiểm tra cũng không tạo ra một hợp đồng pagination đúng. Cần chọn hình dạng được tài liệu module hỗ trợ, không tìm một lớp bọc giúp method tình cờ qua bootstrap.
+Switching to `Flux<Page<CustomerRow>>` just to slip past a check also fails to produce a valid pagination contract. Choose a shape supported by the module documentation rather than hunting for a wrapper that happens to pass bootstrap.
 
-### 5.3. Repository blocking không thành reactive nhờ đổi return type
+### 5.3. A blocking repository does not become reactive by changing the return type
 
-Nếu repository JPA đang được hạ tầng JPA quản lý, việc đổi method sang `Mono<Customer>` hoặc `Flux<Customer>` không thay driver, transaction manager và cơ chế thực thi thành R2DBC.
+If a JPA repository is managed by JPA infrastructure, changing a method to `Mono<Customer>` or `Flux<Customer>` does not turn the driver, transaction manager, and execution engine into R2DBC.
 
-Các lựa chọn phải rõ ràng:
+Choices must be explicit:
 
-- Giữ API repository theo mô hình blocking mà module hỗ trợ.
-- Chọn module reactive và driver phù hợp nếu ứng dụng thực sự chuyển mô hình.
-- Nếu có adapter ở biên ứng dụng, xem nó là một quyết định về scheduling và hợp đồng API; nó không biến JPA thành reactive store.
+- Keep the repository API under the blocking model supported by the module.
+- Choose a reactive module and appropriate driver if the application genuinely changes models.
+- If adapting at the application boundary, treat it as a scheduling and API contract decision; it does not turn JPA into a reactive store.
 
-Các họ repository reactive/coroutine được chọn theo module và khả năng hỗ trợ tương ứng. [Định nghĩa repository interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
+Reactive/coroutine repository families are chosen according to the module and corresponding support. [Defining repository interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
 
-### 5.4. Optional là hợp đồng cardinality, không phải “chọn ngẫu nhiên một bản ghi”
+### 5.4. `Optional` is a cardinality contract, not "pick one record at random"
 
-Với một query kỳ vọng nhiều nhất một kết quả, nhiều bản ghi khớp có thể làm phát sinh lỗi kích thước kết quả.
+For a query expecting at most one result, multiple matching records can raise a result-size error.
 
-Ví dụ:
+For example:
 
 ~~~java
 Optional<Customer> findByFullName(String fullName);
 ~~~
 
-Nếu nhiều khách hàng cùng tên, lỗi không chứng minh Optional bị store cấm. Cần chọn đúng hợp đồng:
+If multiple customers share a name, the error does not prove `Optional` is banned by the store. Choose the right contract:
 
-- Nếu tên phải duy nhất: kiểm tra dữ liệu và ràng buộc duy nhất cần có.
-- Nếu có thể nhiều người cùng tên: trả collection theo nghiệp vụ.
-- Nếu cần phần tử đầu theo thứ tự: dùng truy vấn giới hạn và sort xác định nếu module hỗ trợ.
+- If names must be unique: check the data and required uniqueness constraints.
+- If multiple people can share a name: return a collection per business rules.
+- If you need the first element in order: use a limited query with deterministic sorting if supported by the module.
 
-Không thêm First chỉ để che dữ liệu vi phạm một invariant duy nhất. Việc “chọn đầu tiên” thay đổi ý nghĩa của API.
+Do not add `First` merely to hide data violating a uniqueness invariant. "Picking the first" changes the meaning of the API.
 
-## 6. Tham số đặc biệt: không phải mọi đối số đều được bind vào predicate
+## 6. Special parameters: not every argument binds to a predicate
 
-Pageable, Sort hoặc Limit có vai trò điều khiển query trong những đường được hỗ trợ. Chúng không phải giá trị nghiệp vụ tương ứng với một placeholder bình thường.
+`Pageable`, `Sort`, or `Limit` play query-control roles along supported paths. They are not business values matching normal placeholders.
 
-Hạ tầng query phân biệt tham số bindable, tham số đặc biệt và tham số dynamic projection. Khi chẩn đoán binding, cần dựa vào cách hạ tầng nhận diện chứ không chỉ đếm tổng số đối số Java. [Parameter API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/Parameter.html).
+The query infrastructure separates bindable parameters, special parameters, and dynamic projection parameters. When diagnosing binding, rely on how the infrastructure classifies parameters rather than simply counting Java arguments. [Parameter API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/Parameter.html).
 
-### 6.1. Pageable và Sort không khai báo đồng thời cho cùng query method
+### 6.1. `Pageable` and `Sort` must not be declared together on the same query method
 
-Ví dụ cần sửa:
+Example to fix:
 
 ~~~java
 Page<Customer> findByStatus(
@@ -249,9 +249,9 @@ Page<Customer> findByStatus(
 );
 ~~~
 
-Pageable đã chứa Sort; hạ tầng kiểm tra query method cũng kiểm soát các khai báo tham số tương ứng. [QueryMethod 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/query/QueryMethod.java).
+`Pageable` already carries `Sort`; query method validation also enforces parameter rules accordingly. [QueryMethod 3.5.0](https://github.com/spring-projects/spring-data-commons/blob/3.5.0/src/main/java/org/springframework/data/repository/query/QueryMethod.java).
 
-Gộp ý định ở điểm gọi:
+Combine intent at the call site:
 
 ~~~java
 import org.springframework.data.domain.PageRequest;
@@ -267,11 +267,11 @@ PageRequest request = PageRequest.of(
 Page<Customer> page = repository.findByStatus("ACTIVE", request);
 ~~~
 
-Khóa id bổ sung giúp thứ tự xác định khi tên trùng nhau. Đây là đoạn gọi trong một lớp đã được inject repository, không phải một chương trình hoàn chỉnh.
+The secondary `id` sort key keeps ordering deterministic when names match. This is a call snippet inside a class with an injected repository, not a complete program.
 
-### 6.2. Pageable và Limit cũng có thể xung đột
+### 6.2. `Pageable` and `Limit` can also conflict
 
-Ví dụ tổ hợp cần loại bỏ:
+Combination example to eliminate:
 
 ~~~java
 List<Customer> findByStatus(
@@ -279,19 +279,19 @@ List<Customer> findByStatus(
 );
 ~~~
 
-Pageable đã mang kích thước giới hạn cho trang. Chọn một cơ chế phù hợp mục tiêu và khả năng module.
+`Pageable` already conveys a page size limit. Choose one mechanism fitting the goal and module capabilities.
 
-Các special parameter không được lặp tùy ý trong cùng method. Những tổ hợp như Pageable + Sort và Pageable + Limit được liệt kê là không hợp lệ trong hướng dẫn Commons. [Paging, sorting và limiting parameters](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
+Special parameters cannot be repeated arbitrarily on the same method. Combinations such as `Pageable + Sort` and `Pageable + Limit` are listed as invalid in the Commons guide. [Paging, sorting, and limiting parameters](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
 
-### 6.3. First/Top với Limit khác First/Top với Pageable
+### 6.3. `First`/`Top` with `Limit` differs from `First`/`Top` with `Pageable`
 
-Không áp dụng quy tắc “đã có giới hạn thì cấm mọi giới hạn khác”.
+Do not apply a blanket rule "once limited, forbid every other limit."
 
-- Commons mô tả First/Top không dùng cùng một Limit parameter.
-- First/Top có thể phối hợp với Pageable trong semantics được hỗ trợ: giới hạn toàn tập và phạm vi trang là hai vai trò cần hiểu đúng.
-- Module thực tế vẫn quyết định khả năng thực thi.
+- Commons notes `First`/`Top` cannot be used with a `Limit` parameter.
+- `First`/`Top` can work with `Pageable` under supported semantics: overall cap and page window are two distinct roles to understand properly.
+- The actual module still determines execution support.
 
-Ví dụ cần xem lại:
+Example to revise:
 
 ~~~java
 List<Customer> findTop10ByStatus(
@@ -299,28 +299,28 @@ List<Customer> findTop10ByStatus(
 );
 ~~~
 
-Chọn giới hạn cố định trong tên hoặc Limit parameter khi module hỗ trợ; không để cả hai mô tả cùng một quyết định một cách mâu thuẫn.
+Choose either a fixed limit in the method name or a `Limit` parameter where supported; do not let both specify the same decision redundantly or conflictingly.
 
-### 6.4. Kiểm tra đúng import và giá trị “không dùng”
+### 6.4. Check the right imports and "unused" values
 
-Đảm bảo Pageable/Sort/Limit đến từ `org.springframework.data.domain` trong các ví dụ này. Một interface cùng tên ở package khác không tự được hạ tầng Spring Data nhận diện là special parameter.
+Make sure `Pageable`/`Sort`/`Limit` come from `org.springframework.data.domain` in these examples. An identically named interface in another package will not be recognized by Spring Data as a special parameter.
 
-Khi API hỗ trợ, dùng các giá trị như `Pageable.unpaged()`, `Sort.unsorted()` hoặc `Limit.unlimited()` để biểu đạt ý định tương ứng thay vì truyền null.
+Where the API supports it, use values like `Pageable.unpaged()`, `Sort.unsorted()`, or `Limit.unlimited()` to express corresponding intent instead of passing `null`.
 
-Không phải mọi API tự viết đều xử lý unpaged giống nhau: một helper gọi offset/page size không điều kiện có thể cần tự kiểm tra trạng thái paged trước. Lỗi trong helper như vậy khác với một khả năng không được store hỗ trợ.
+Not every custom helper handles unpaged inputs identically: a helper unconditionally reading offset or page size may need to check paged state first. Bugs in such helpers differ from capabilities unsupported by the store.
 
-### 6.5. Thiếu đối số bindable sau khi loại special parameter
+### 6.5. Missing bindable argument after excluding special parameters
 
-Ví dụ với property id hợp lệ:
+Example with a valid `id` property:
 
 ~~~java
-// Between cần hai giá trị biên; Pageable không phải biên thứ hai.
+// Between requires two bound values; Pageable is not the second bound.
 List<Customer> findByIdBetween(
     Long lowerBound, Pageable pageable
 );
 ~~~
 
-Một khai báo có đủ cận sẽ có dạng:
+A declaration with both bounds looks like:
 
 ~~~java
 List<Customer> findByIdBetween(
@@ -330,27 +330,27 @@ List<Customer> findByIdBetween(
 );
 ~~~
 
-Tương tự, với In cần kiểm tra loại collection/array mà module chấp nhận. Không xem một lỗi thiếu hoặc sai kiểu bind parameter là bằng chứng toàn bộ keyword bị store cấm.
+Similarly, for `In`, check which collection/array types the module accepts. Do not treat a missing or mismatched bind parameter as proof that the entire keyword is banned by the store.
 
-## 7. Keyword được parser nhận diện nhưng store không dịch được
+## 7. Keyword recognized by the parser, but untranslatable by the store
 
-### 7.1. Ví dụ Regex trong derived query JPA
+### 7.1. `Regex` example in a JPA derived query
 
-Method minh họa:
+Illustrative method:
 
 ~~~java
 List<Customer> findByFullNameRegex(String pattern);
 ~~~
 
-Property `fullName` có thật trong model, và Regex nằm trong tập keyword Commons nhận diện. Điều đó chưa đủ để đường query derivation JPA tạo predicate regex.
+The `fullName` property really exists in the model, and `Regex` is in the Commons keyword set. That is still not enough for JPA's query derivation path to build a regex predicate.
 
-Ở Spring Data JPA 3.5.0, JpaQueryCreator chỉ xử lý những loại predicate mà implementation cung cấp; loại không được xử lý bị báo là unsupported keyword. [JpaQueryCreator 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/JpaQueryCreator.java).
+In Spring Data JPA 3.5.0, `JpaQueryCreator` only handles predicate types provided by its implementation; unhandled types are reported as unsupported keywords. [JpaQueryCreator 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/JpaQueryCreator.java).
 
-Đây là lỗi năng lực của đường query đang chọn, không phải bằng chứng field `fullName` bị viết sai.
+This is a capability limitation of the chosen query path, not evidence that `fullName` was misspelled.
 
-### 7.2. Chọn cách sửa theo ý nghĩa tìm kiếm
+### 7.2. Pick the fix according to search semantics
 
-Nếu yêu cầu thật là tìm chuỗi con không phân biệt hoa thường, một query JPA có thể là:
+If the real requirement is case-insensitive substring matching, a JPA query can be:
 
 ~~~java
 import java.util.List;
@@ -361,22 +361,22 @@ List<Customer> findByFullNameContainingIgnoreCase(
 );
 ~~~
 
-JPA có các keyword cho tìm prefix, suffix, chuỗi con và so sánh không phân biệt hoa thường trên property phù hợp. Các tham số của nhóm Containing/StartingWith/EndingWith được xử lý theo semantics của query derivation JPA, trong đó có việc escape wildcard LIKE. [JPA query methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
+JPA provides keywords for prefix, suffix, substring, and case-insensitive matching on compatible properties. Arguments in the `Containing`/`StartingWith`/`EndingWith` family are handled according to JPA query derivation semantics, including `LIKE` wildcard escaping. [JPA query methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
 
-Nhưng chuỗi con và regex không tương đương.
+However, substrings and regex are not equivalent.
 
-Ví dụ với tên `Lan`, `Lun` và `L.n`:
+Example with names `Lan`, `Lun`, and `L.n`:
 
-| Ý định | Input | Kết quả khái niệm |
+| Intent | Input | Conceptual result |
 | --- | --- | --- |
-| Tìm literal chứa chuỗi L.n | `L.n` | Chỉ giá trị có chuỗi L.n |
-| Regex dùng dấu chấm làm ký tự đại diện | `L.n` | Có thể khớp cả Lan, Lun và L.n |
+| Search for literal substring `L.n` | `L.n` | Only values containing the string `L.n` |
+| Regex using dot as a wildcard | `L.n` | Can match `Lan`, `Lun`, and `L.n` |
 
-Nếu sản phẩm thực sự yêu cầu regex, thay bằng Containing có thể làm application khởi động nhưng làm sai chức năng.
+If the product genuinely requires regex, substituting `Containing` can let the application start while producing wrong behavior.
 
-### 7.3. Nếu cần regex PostgreSQL, chọn đường query tường minh
+### 7.3. If PostgreSQL regex is needed, choose an explicit query path
 
-Một ví dụ native query JPA gắn với PostgreSQL:
+A JPA native query example targeting PostgreSQL:
 
 ~~~java
 import java.util.List;
@@ -398,21 +398,21 @@ List<Customer> findUsingPostgresRegex(
 );
 ~~~
 
-Operator `~` ở đây là regex của PostgreSQL, không phải JPQL tiêu chuẩn hay một keyword JPA được bật thêm. [Pattern matching của PostgreSQL](https://www.postgresql.org/docs/current/functions-matching.html).
+The `~` operator here is PostgreSQL's regex operator, not standard JPQL or an extra JPA keyword enabled somewhere. [PostgreSQL pattern matching](https://www.postgresql.org/docs/current/functions-matching.html).
 
-Cách sửa này có các điều kiện cần kiểm chứng:
+This fix carries conditions that must be verified:
 
-- Backend thật sự là PostgreSQL với semantics phù hợp.
-- Query select đủ dữ liệu để map entity.
-- Tham số được bind thay vì nối input trực tiếp vào SQL.
-- Pattern và cách so sánh đáp ứng hợp đồng ứng dụng.
-- Test dùng đúng engine để xác nhận hành vi.
+- The backend is truly PostgreSQL with matching semantics.
+- The query selects enough columns to map the entity.
+- Parameters are bound rather than concatenating input directly into SQL.
+- Pattern and comparison behavior meet the application contract.
+- Tests run against the right engine to confirm behavior.
 
-Đây là một lựa chọn có tính phụ thuộc store. Không đổi `nativeQuery = true` rồi xem query đó như một phương án độc lập database.
+This is a store-dependent choice. Do not toggle `nativeQuery = true` and treat the query as database-independent.
 
-### 7.4. Cùng keyword đó có thể được MongoDB hỗ trợ
+### 7.4. The same keyword can be supported by MongoDB
 
-Ví dụ một model MongoDB riêng:
+Example with a separate MongoDB model:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -438,45 +438,45 @@ public interface CustomerDocumentRepository
 }
 ~~~
 
-Spring Data MongoDB mô tả Regex được dịch sang tiêu chí regex của MongoDB. Điều này giải thích vì sao một tên method có thể hợp lệ ở module này mà không hợp lệ ở module khác. [MongoDB-specific query methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
+Spring Data MongoDB documents that `Regex` translates into MongoDB regex criteria. This explains why a method name can be valid in one module and invalid in another. [MongoDB-specific query methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
 
-Không chuyển một interface từ MongoRepository sang JpaRepository rồi mặc định toàn bộ method giữ nguyên ý nghĩa và khả năng thực thi.
+Do not switch an interface from `MongoRepository` to `JpaRepository` and assume every method retains the same semantics and executability.
 
-## 8. Keyword còn phụ thuộc loại property và cách diễn giải
+## 8. Keywords also depend on property types and interpretation
 
-Ngay khi store có hỗ trợ keyword, vẫn cần kiểm tra property tương ứng.
+Even when a store supports a keyword, you still must check the corresponding property.
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to check |
 | --- | --- |
-| IgnoreCase trên field không phải chuỗi | Module có phép so sánh phù hợp với kiểu property không? |
-| IsEmpty trên một property scalar | Keyword có yêu cầu collection không? |
-| Containing trên String và collection | Semantics là chuỗi con hay thành viên tập hợp? |
-| Near/Within | Model tọa độ, kiểu tham số, index và toán tử địa lý có phù hợp không? |
-| In | Kiểu collection/array và conversion phần tử có đúng không? |
-| Between | Có đủ hai cận và đúng kiểu so sánh không? |
-| Distinct | Đang phân biệt toàn entity hay giá trị projection nào? |
+| `IgnoreCase` on a non-string field | Does the module permit compatible comparison for that property type? |
+| `IsEmpty` on a scalar property | Does the keyword require a collection? |
+| `Containing` on `String` vs. collection | Is the semantics substring or collection membership? |
+| `Near`/`Within` | Do coordinate model, parameter types, index, and spatial operator fit? |
+| `In` | Are collection/array types and element conversion valid? |
+| `Between` | Are two bounds provided with compatible comparison types? |
+| `Distinct` | Is it distinguishing whole entities or specific projected values? |
 
-Một lỗi kiểu property khác với “module không hỗ trợ keyword trong mọi trường hợp”. Ví dụ, một keyword cho collection không tự áp dụng được cho String chỉ vì cả hai có khái niệm “rỗng” trong ngôn ngữ thông thường.
+A property-type error differs from "the module never supports this keyword." For example, a collection keyword does not automatically apply to `String` just because both have an informal notion of "empty."
 
-Đối với truy vấn địa lý, còn phải xác định đơn vị khoảng cách, thứ tự tọa độ và loại index theo store. Chỉ đổi kiểu trả về sang GeoResults không tạo ra khả năng truy vấn địa lý cho một module không cung cấp đường thực thi đó.
+For spatial queries, you must also determine distance units, coordinate order, and index type per store. Changing only the return type to `GeoResults` does not add spatial query capabilities to a module lacking that execution path.
 
-### 8.1. Phân biệt property Java và field lưu trữ
+### 8.1. Distinguish Java properties from storage fields
 
-Với entity JPA mẫu:
+With the sample JPA entity:
 
 ~~~java
 List<Customer> findByFullName(String name);
 ~~~
 
-dùng property `fullName`. Không đổi tên method sang `findByFull_name` chỉ vì column SQL là `full_name`.
+use property `fullName`. Do not rename the method to `findByFull_name` just because the SQL column is `full_name`.
 
-Ngược lại, native SQL ở ví dụ trước phải dùng tên column SQL thực tế. Query khai báo bằng ngôn ngữ khác cần tuân theo hệ tên và mapping của ngôn ngữ đó.
+Conversely, the native SQL in the earlier example must use the actual SQL column name. Queries written in another language must follow that language's naming system and mapping.
 
-Nếu property nested không tồn tại hoặc đường phân giải bị mơ hồ, hãy chẩn đoán property path trước. Một lỗi “không tìm thấy property” chưa phải dấu hiệu chắc chắn của keyword unsupported.
+If a nested property does not exist or path resolution is ambiguous, diagnose the property path first. A "property not found" error is not reliable proof of an unsupported keyword.
 
-## 9. R2DBC: tách kết quả reactive khỏi việc tự xây Page ở service
+## 9. R2DBC: separate reactive results from building `Page` in a service
 
-Ví dụ model relational dành cho R2DBC:
+Example relational model for R2DBC:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -492,7 +492,7 @@ public record CustomerRow(
 }
 ~~~
 
-Repository có các method derived riêng cho dữ liệu và count:
+Repository with separate derived methods for data and count:
 
 ~~~java
 import org.springframework.data.domain.Pageable;
@@ -511,9 +511,9 @@ public interface ReactiveCustomerRepository
 }
 ~~~
 
-R2DBC có ví dụ derived query trả Flux nhận Pageable để truyền offset và sort tới database. Điều đó khác với việc yêu cầu repository tự thực thi `Mono<Page<T>>`. [R2DBC query methods](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
+R2DBC provides examples of derived queries returning `Flux` and taking `Pageable` to forward offset and sort to the database. That differs from asking the repository itself to execute `Mono<Page<T>>`. [R2DBC query methods](https://docs.spring.io/spring-data/relational/reference/r2dbc/query-methods.html).
 
-Nếu API ứng dụng thật sự cần Page, service có thể phối hợp hai thao tác:
+If the application API genuinely needs `Page`, a service can coordinate both operations:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -534,7 +534,7 @@ public class CustomerPageReader {
 
         if (pageable == null || !pageable.isPaged()) {
             return Mono.error(new IllegalArgumentException(
-                "API này yêu cầu Pageable có giới hạn"
+                "This API requires a paged Pageable"
             ));
         }
 
@@ -553,38 +553,38 @@ public class CustomerPageReader {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `Mono<Page<CustomerRow>>` là kiểu trả về của **service tự viết**.
-- Repository vẫn dùng những query method được module hỗ trợ.
-- Thao tác count chạy sau khi đã thu thập dữ liệu.
-- Có thêm chi phí count nếu caller cần tổng số.
-- Kích thước trang, thuộc tính sort được phép và giới hạn tải cần được kiểm soát theo API ứng dụng.
+- `Mono<Page<CustomerRow>>` is the return type of the **custom service**.
+- The repository still uses query methods supported by the module.
+- The count operation runs after collecting the data.
+- Extra count overhead applies if the caller needs the total.
+- Page size, allowed sort properties, and load bounds must be controlled per application API rules.
 
-Hai query dữ liệu và count không tự tạo một snapshot nhất quán khi có ghi đồng thời. Nếu nghiệp vụ cần tính nhất quán đó, phải đánh giá transaction/isolation và semantics của backend tương ứng.
+The two data and count queries do not automatically form a consistent snapshot under concurrent writes. If business logic needs that consistency, evaluate transactions/isolation and backend semantics accordingly.
 
-Nếu chỉ cần cuộn tiếp dữ liệu, có thể chọn hợp đồng không yêu cầu total thay vì luôn tạo Page. Không lấy `content.size()` làm total của toàn bộ tập kết quả.
+If you only need to scroll further through data, choose a contract that does not require a total instead of always constructing `Page`. Do not pass `content.size()` as the total of the entire result set.
 
-## 10. @Query có thể thay đổi cả ngôn ngữ và khả năng của method
+## 10. `@Query` can change both the language and capabilities of a method
 
-Một cách sửa thường thấy là thêm `@Query` vào method có tên khó derive. Cách này chỉ đúng nếu khai báo phù hợp module và ngôn ngữ query.
+A common fix is adding `@Query` to a method whose name is hard to derive. This works only if the declaration matches the module and query language.
 
-| Module | Annotation Query thuộc package | Ngôn ngữ thường gặp |
+| Module | `Query` annotation package | Common language |
 | --- | --- | --- |
-| Spring Data JPA | `org.springframework.data.jpa.repository.Query` | JPQL hoặc native SQL khi được khai báo tương ứng |
+| Spring Data JPA | `org.springframework.data.jpa.repository.Query` | JPQL or native SQL when declared accordingly |
 | Spring Data JDBC | `org.springframework.data.jdbc.repository.query.Query` | SQL |
 | Spring Data R2DBC | `org.springframework.data.r2dbc.repository.Query` | SQL |
-| Spring Data MongoDB | `org.springframework.data.mongodb.repository.Query` | Query document theo cú pháp module |
+| Spring Data MongoDB | `org.springframework.data.mongodb.repository.Query` | Document query using module syntax |
 
-Cùng tên ngắn Query không có nghĩa các annotation có thể thay thế cho nhau.
+Having the same simple name `Query` does not mean these annotations are interchangeable.
 
-Một đoạn JPQL dùng entity/property không tự chạy như SQL R2DBC. Một đoạn JSON query MongoDB cũng không được hiểu bởi JPA chỉ vì tên method giống nhau.
+A JPQL string using entities and properties does not automatically run as R2DBC SQL. Nor is a MongoDB JSON query understood by JPA just because the method name looks similar.
 
-### 10.1. Derived query và string-based query không nhất thiết hỗ trợ cùng special parameter
+### 10.1. Derived queries and string-based queries do not necessarily support the same special parameters
 
-Trong tài liệu R2DBC được dẫn, string-based `@Query` không tự hỗ trợ pagination hoặc nhận Sort/Limit như đường query cần được viết lại tự động.
+In the cited R2DBC documentation, string-based `@Query` does not automatically support pagination or accept `Sort`/`Limit` as queries requiring automatic rewriting.
 
-Ví dụ không nên mặc định có tác dụng:
+Example not to assume works:
 
 ~~~java
 @Query("SELECT id, full_name, status FROM app_customer WHERE status = :status")
@@ -593,11 +593,11 @@ Flux<CustomerRow> readStatusRows(
 );
 ~~~
 
-Một method có thể dùng Pageable ở đường derived query nhưng không có cùng cơ chế ở đường string-based query. Đừng kết luận Pageable “bị R2DBC cấm hoàn toàn” hoặc “chắc chắn hoạt động ở mọi query”.
+A method may support `Pageable` on the derived query path without having the same mechanism on the string-based query path. Do not conclude either that `Pageable` is "completely banned in R2DBC" or that it "definitely works in every query."
 
-### 10.2. Nếu cần SQL tường minh, bind giới hạn như giá trị thường
+### 10.2. If explicit SQL is needed, bind limits as regular values
 
-Ví dụ PostgreSQL/R2DBC có thứ tự cố định:
+PostgreSQL/R2DBC example with fixed ordering:
 
 ~~~java
 import org.springframework.data.r2dbc.repository.Query;
@@ -619,33 +619,33 @@ Flux<CustomerRow> readStatusChunk(
 );
 ~~~
 
-`maxRows` và `offsetRows` là các giá trị bind bình thường trong SQL này, không phải Pageable/Limit special parameter. Caller phải kiểm tra miền giá trị, chẳng hạn maxRows dương và offsetRows không âm.
+`maxRows` and `offsetRows` are normal bound values in this SQL, not `Pageable`/`Limit` special parameters. Callers must validate value ranges, such as positive `maxRows` and non-negative `offsetRows`.
 
-Thứ tự được cố định theo id. Nếu cần sort động, không thể bind tên column như một giá trị dữ liệu thông thường rồi kỳ vọng database hiểu nó là identifier. Có thể dùng query builder/template phù hợp hoặc một tập lựa chọn sort được thiết kế rõ ràng.
+Ordering is fixed by `id`. If dynamic sorting is needed, you cannot bind a column name as a regular data parameter and expect the database to treat it as an identifier. Use an appropriate query builder/template or an explicitly designed allowlist of sort options.
 
-Các query select phải cung cấp column phù hợp mapping của model/DTO. Nếu query bỏ cột bắt buộc, lỗi materialization hoặc giá trị không mong đợi có thể xuất hiện; đó là vấn đề khác với query keyword.
+Select queries must supply columns matching the model/DTO mapping. If a query omits a required column, materialization errors or unexpected values can occur; that is a different issue from query keywords.
 
-### 10.3. Năng lực của JDBC cũng cần đọc theo phiên bản và đường query
+### 10.3. JDBC capabilities also need to be read by version and query path
 
-Spring Data JDBC có hướng dẫn riêng về query method, Page/Slice, Stream và SQL khai báo. Không áp một kết luận cũ về “JDBC không hỗ trợ kiểu X” cho mọi phiên bản mới; cũng không suy query SQL khai báo có mọi khả năng của query derived. [JDBC query methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
+Spring Data JDBC has its own guidance on query methods, `Page`/`Slice`, `Stream`, and declared SQL. Do not apply an outdated conclusion that "JDBC does not support type X" to every newer version; nor assume declared SQL has every capability of derived queries. [JDBC query methods](https://docs.spring.io/spring-data/relational/reference/jdbc/query-methods.html).
 
-Khi hỗ trợ một module học hoặc thư viện nhiều phiên bản, hãy ghi rõ phiên bản tối thiểu của khả năng đang dùng và kiểm chứng trên dependency thực tế.
+When supporting a course module or multi-version library, note the minimum version of the capability used and verify it against the actual resolved dependency.
 
-## 11. Projection, wrapper và coroutine cần hợp đồng riêng
+## 11. Projections, wrappers, and coroutines require their own contracts
 
-### 11.1. DTO không phải một lớp bọc tùy ý có thể gán vào mọi query
+### 11.1. A DTO is not an arbitrary wrapper you can slap onto any query
 
-Khi repository trả projection/DTO, hãy kiểm tra:
+When a repository returns a projection/DTO, check:
 
-- Property hoặc column query cung cấp có khớp dữ liệu cần tạo kết quả không.
-- Interface projection có accessor phù hợp không.
-- DTO constructor có được chọn và nhận đủ dữ liệu không.
-- Kiểu nullable và primitive/default có phản ánh đúng dữ liệu không.
-- Module có hỗ trợ loại projection trong đường query đang dùng không.
+- Do the properties or columns supplied by the query match the data needed to build the result?
+- Does an interface projection have matching accessors?
+- Is the DTO constructor selected and supplied with complete data?
+- Do nullable and primitive/default types accurately reflect the data?
+- Does the module support that projection style on the active query path?
 
-Lỗi tạo DTO sau khi query đã chạy không tự chứng minh kiểu List hoặc Mono ngoài cùng bị cấm.
+A DTO construction error after the query already executed does not prove the outer `List` or `Mono` type is disallowed.
 
-Ví dụ projection JPA cho model mẫu:
+JPA projection example for the sample model:
 
 ~~~java
 public interface CustomerName {
@@ -657,37 +657,37 @@ public interface CustomerName {
 List<CustomerName> findNamesByStatus(String status);
 ~~~
 
-Đây là method có tên riêng trong repository JPA phù hợp. Cần kiểm thử giá trị projection thật, không chỉ kiểm tra proxy trả về một object không null.
+This is a distinctly named method in a suitable JPA repository. Test actual projected values, not merely that the proxy returns a non-null object.
 
-Với dynamic projection, một khai báo có thể là:
+With dynamic projections, a declaration can look like:
 
 ~~~java
 <T> List<T> findByStatus(String status, Class<T> projectionType);
 ~~~
 
-Khi Class được nhận diện là tham số chọn dynamic projection, nó không còn có cùng vai trò với một giá trị bind nghiệp vụ bình thường. Nếu query cần một Class làm dữ liệu tham số, phải thiết kế signature và query theo cách module nhận diện đúng. [Projections và dynamic projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
+When `Class` is recognized as the dynamic projection selector, it no longer shares the same role as a regular business bind value. If a query needs a `Class` as parameter data, design the signature and query so the module distinguishes them properly. [Projections and dynamic projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
 
-Không đổi generic type chỉ để làm compiler im lặng rồi ép kiểu kết quả. Compiler không xác nhận query backend đã trả đủ dữ liệu cho DTO.
+Do not alter generic types just to silence the compiler and cast the result. The compiler does not verify that the backend query returned enough data for the DTO.
 
-### 11.2. Window và ScrollPosition không chỉ là tên khác của Page và Pageable
+### 11.2. `Window` and `ScrollPosition` are not just other names for `Page` and `Pageable`
 
-Window mô tả một hợp đồng scrolling. Nếu cần dùng, phải xác nhận store/version và loại query hỗ trợ scrolling tương ứng.
+`Window` describes a scrolling contract. If needed, verify that the store/version and query kind support scrolling accordingly.
 
-Thay Page thành Window trong một signature cũ không tự tạo scroll position hợp lệ. Tương tự, không đưa Pageable vào chỗ một API đòi ScrollPosition rồi xem chúng như hai wrapper có thể đổi cho nhau.
+Replacing `Page` with `Window` in an old signature does not automatically create a valid scroll position. Similarly, do not pass `Pageable` where an API expects `ScrollPosition` and treat them as interchangeable wrappers.
 
-Cần giữ nguyên ý nghĩa của API: truy cập trang có offset/total và tiếp tục từ vị trí scroll giải quyết những nhu cầu khác nhau.
+Preserve the API's intent: offset/total page access and resuming from a scroll position solve different needs.
 
-### 11.3. Stream không đồng nghĩa Flux
+### 11.3. `Stream` does not mean `Flux`
 
-Java Stream và Reactor Flux có mô hình thực thi, tài nguyên và tiêu thụ khác nhau.
+Java `Stream` and Reactor `Flux` have different execution, resource, and consumption models.
 
-Nếu store hỗ trợ Stream, việc đóng stream và vòng đời transaction/cursor phải được thực hiện đúng. Một method trả List rồi gọi `stream()` ở tầng service chỉ tạo stream trên collection đã tải; nó không chứng minh backend đang cung cấp streaming result.
+If a store supports `Stream`, stream closing and transaction/cursor lifecycles must be handled properly. A method returning `List` and calling `stream()` at the service layer only streams over an already-loaded collection; it does not prove the backend is streaming results.
 
-Đổi return type thành Flux trong repository blocking cũng không tự tạo một cursor reactive.
+Changing the return type to `Flux` in a blocking repository also does not create a reactive cursor.
 
-### 11.4. Coroutine phải dùng đường hỗ trợ coroutine thực tế
+### 11.4. Coroutines must use an actual coroutine-supported path
 
-Một mẫu interface trong module có khả năng coroutine:
+An interface pattern in a module with coroutine support:
 
 ~~~kotlin
 import kotlinx.coroutines.flow.Flow
@@ -700,115 +700,115 @@ interface CoroutineCustomerRepository :
 }
 ~~~
 
-Đây là biến thể repository cần được cấu hình cho module hỗ trợ, không phải một interface đăng ký thêm tùy ý trong ví dụ JPA.
+This is a repository variant to configure for a supporting module, not an arbitrary interface to register alongside JPA examples.
 
-Từ khóa `suspend` hoặc kiểu Flow không tự làm keyword unsupported trở thành supported, cũng không đổi ngôn ngữ của một query khai báo. Cần có dependency, discovery và hạ tầng reactive/coroutine phù hợp. [Coroutines trong Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/kotlin/coroutines.html).
+The `suspend` keyword or `Flow` type does not turn an unsupported keyword into a supported one, nor change the language of a declared query. Appropriate dependencies, discovery, and reactive/coroutine infrastructure are required. [Coroutines in Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/kotlin/coroutines.html).
 
-Nếu một Flow chỉ phát lỗi khi collect, bài test phải quan sát lỗi đó. Đừng xem việc gọi method tạo Flow thành công là bằng chứng store đã chấp nhận toàn bộ truy vấn.
+If a `Flow` only emits errors during collection, the test must observe that failure. Do not treat calling a method that returns a `Flow` as proof that the store accepted the whole query.
 
-## 12. Quy trình chẩn đoán có thể lặp lại
+## 12. Repeatable diagnostic workflow
 
-### Bước 1: Chốt module và phiên bản thực thi
+### Step 1: Lock down the executing module and version
 
-Ghi nhận:
+Record:
 
 ~~~text
 Repository interface:
 Base interface:
-Module Spring Data thực sự quản lý:
-Phiên bản Spring Data/Boot theo dependency đã resolve:
-Model và loại mapping:
+Managing Spring Data module:
+Resolved Spring Data/Boot versions:
+Model and mapping style:
 Backend/dialect:
-Method gây lỗi cùng đầy đủ generic type:
+Failing method with full generic types:
 ~~~
 
-Khi có nhiều Spring Data module, kiểm tra package scan và store binding. Một interface generic dùng chung hoặc model được gắn nhiều loại annotation có thể khiến giả định về module quản lý không đúng.
+When multiple Spring Data modules exist, check package scan and store binding. A shared generic interface or a model carrying multiple annotation kinds can invalidate assumptions about which module owns it.
 
-Đừng chẩn đoán dựa vào tên folder “jpa” hoặc chỉ dựa vào loại database. PostgreSQL có thể được truy cập qua JPA, JDBC hoặc R2DBC, với các hợp đồng repository khác nhau.
+Do not diagnose based on a folder named "jpa" or solely on the database product. PostgreSQL can be accessed via JPA, JDBC, or R2DBC, each with different repository contracts.
 
-### Bước 2: Xác định đường query
+### Step 2: Identify the query path
 
-Cần biết method được xử lý như:
+Know whether the method is processed as:
 
-- CRUD method được base implementation cung cấp.
-- Query derive từ tên.
-- Query khai báo bằng annotation hoặc named query.
-- Fragment/custom implementation.
-- Một method tự viết ở service.
+- A CRUD method supplied by the base implementation.
+- A query derived from the name.
+- A query declared via annotation or named query.
+- A fragment/custom implementation.
+- A custom service method.
 
-Một method tự viết trong fragment có thể trả wrapper do ứng dụng tạo. Điều đó không có nghĩa query method được derive tự động hỗ trợ wrapper giống hệt.
+A custom method in a fragment can return an application-constructed wrapper. That does not mean derived query methods automatically support the exact same wrapper.
 
-Nếu mong đợi custom implementation nhưng method bị đưa vào query derivation, hãy kiểm tra wiring fragment. Thêm keyword vào tên method không sửa được một fragment chưa được ghép vào repository.
+If a custom implementation was expected yet the method enters query derivation, check fragment wiring. Adding keywords to the method name will not fix a fragment that was never composed into the repository.
 
-### Bước 3: Phân tích chữ ký thành các thành phần
+### Step 3: Break the signature into components
 
-Ví dụ:
+For example:
 
 ~~~java
 Page<Customer> findByStatus(String status, Pageable pageable);
 ~~~
 
-Phân tích:
+Breakdown:
 
 ~~~text
 Return wrapper: Page
 Element type: Customer
 Subject: find
-Predicate: status bằng một giá trị
+Predicate: status equals a value
 Bindable parameter: status
 Special parameter: Pageable
 Mapping target: Customer
 ~~~
 
-Với method phức tạp hơn, liệt kê cả operator, số bindable parameter và property path. Cách này thường giúp thấy nhanh một Between thiếu cận hoặc một Pageable bị tưởng là giá trị query.
+For more complex methods, list operators, bindable parameter count, and property paths as well. This often quickly exposes a `Between` missing a bound or a `Pageable` mistaken for a query value.
 
-### Bước 4: Đọc cause có ý nghĩa và giữ thông tin gốc
+### Step 4: Read meaningful causes and preserve original context
 
-| Đầu mối trong lỗi | Hướng kiểm tra |
+| Clue in the error | Direction to inspect |
 | --- | --- |
-| Không tạo được query method | Chữ ký, keyword, query khai báo và binding |
-| Không tìm thấy property | Tên property/domain path và việc method có đáng lẽ thuộc fragment không |
-| Unsupported keyword | Keyword được module/query creator hỗ trợ |
-| Special parameter/parameter combination bị từ chối | Import, số lần xuất hiện và tổ hợp |
-| Kiểu execution/return wrapper bị từ chối | Module, blocking/reactive và generic lồng nhau |
-| Incorrect result size | Cardinality, predicate và dữ liệu |
-| Constructor/converter/materialization lỗi | DTO/entity mapping và cột được select |
-| SQL/operator/function lỗi ở server | Dialect, ngôn ngữ query, schema và capability engine |
+| Could not create query method | Signature, keywords, declared query, and binding |
+| Property not found | Property name/domain path and whether the method belonged to a fragment |
+| Unsupported keyword | Keyword support in the module/query creator |
+| Special parameter/combination rejected | Imports, occurrence count, and parameter combination |
+| Execution/return wrapper rejected | Module, blocking/reactive model, and nested generics |
+| Incorrect result size | Cardinality, predicate, and data |
+| Constructor/converter/materialization error | DTO/entity mapping and selected columns |
+| SQL/operator/function error on server | Dialect, query language, schema, and engine capability |
 
-Các mô tả trên là hướng phân loại, không phải quy tắc một exception class chỉ có duy nhất một nguyên nhân.
+These descriptions are classification guides, not a rule that one exception class maps to only one cause.
 
-Khi báo lỗi, giữ cả method, cause chain và query liên quan nếu đã có. Chỉ ghi dòng “application không chạy” sẽ làm mất bằng chứng cần cho việc sửa đúng tầng.
+When reporting errors, preserve the method, cause chain, and relevant query if available. Writing only "the application failed to run" discards the evidence needed to fix the right layer.
 
-### Bước 5: Rút gọn về một method và một fixture đủ phân biệt
+### Step 5: Reduce to one method and a sufficiently contrasting fixture
 
-Cố định module/store, dùng một property đơn giản có thật và một query nhỏ. Sau đó chỉ thay một yếu tố:
+Hold the module/store fixed, use a single real simple property and a small query. Then change only one factor at a time:
 
-1. Đổi wrapper nhưng giữ predicate.
-2. Loại special parameter xung đột.
-3. Đổi keyword theo đúng yêu cầu nghiệp vụ.
-4. Nếu cần, chuyển sang query khai báo có ngôn ngữ đúng.
-5. Cuối cùng mới mở rộng lại projection, paging và custom logic.
+1. Change the wrapper while keeping the predicate.
+2. Remove conflicting special parameters.
+3. Change the keyword to match actual business intent.
+4. If needed, switch to a declared query in the right language.
+5. Only at the end expand back to projections, paging, and custom logic.
 
-Đừng cùng lúc đổi module, schema, kiểu trả về và keyword rồi kết luận một trong các thay đổi đã sửa nguyên nhân gốc.
+Do not simultaneously change the module, schema, return type, and keyword and then conclude one of them fixed the root cause.
 
-### Bước 6: Kiểm chứng kết quả nghiệp vụ sau khi hết lỗi
+### Step 6: Verify business results after the error disappears
 
-Một context khởi động thành công chưa chứng minh query đúng.
+A context starting cleanly does not prove the query is right.
 
-Hãy quan sát:
+Observe:
 
-- Những bản ghi nào được trả.
-- Thứ tự có ổn định không.
-- Page/Slice/total có đúng nghĩa không.
-- Các field projection được map đúng không.
-- Null/empty và nhiều kết quả được xử lý đúng hợp đồng không.
-- Với reactive/coroutine, completion/error có thực sự được quan sát không.
+- Which records are returned.
+- Whether ordering is deterministic.
+- Whether `Page`/`Slice`/total make sense.
+- Whether projection fields map properly.
+- Whether null/empty and multi-result cases satisfy the contract.
+- For reactive/coroutines, whether completion/errors were actually observed.
 
-## 13. Kiểm thử để tránh biến một lỗi khởi tạo thành lỗi dữ liệu âm thầm
+## 13. Testing to avoid turning an initialization failure into a silent data bug
 
-### 13.1. Parser test chỉ chứng minh mức parser
+### 13.1. Parser tests prove only the parser level
 
-Ví dụ unit test thuần:
+Pure unit test example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -833,28 +833,28 @@ class QueryKeywordParsingTest {
 }
 ~~~
 
-Test này không khởi động JPA, không tạo CriteriaQuery và không gọi database. Nó giúp minh họa rằng parser nhận Regex chưa đủ chứng minh store thực thi được Regex.
+This test does not start JPA, build a `CriteriaQuery`, or call a database. It helps illustrate that the parser recognizing `Regex` is not enough to prove the store can execute `Regex`.
 
-Muốn kiểm tra JPA từ chối method sai, cần một context test cô lập đăng ký repository tương ứng. Muốn chứng minh native regex chạy đúng, cần test integration trên backend có operator đó.
+To verify JPA rejects an invalid method, you need an isolated context test registering the corresponding repository. To prove native regex works right, you need an integration test on a backend that has that operator.
 
-### 13.2. Tách test âm và test dương
+### 13.2. Separate negative and positive tests
 
-| Test | Mục tiêu |
+| Test | Goal |
 | --- | --- |
-| Context chỉ có repository với signature sai | Nhận đúng lỗi ở giai đoạn tạo query/cấu hình |
-| Context có signature đã sửa | Repository khởi tạo được trong module đã chọn |
-| Integration query với fixture phân biệt | Query trả đúng dữ liệu, không chỉ hết exception |
-| Mapping/projection test | Kết quả chứa đủ và đúng field |
-| Reactive/Flow test | Quan sát dữ liệu lẫn terminal condition |
-| Regression test cho API service | Giữ đúng hợp đồng total/cardinality sau khi thay chữ ký |
+| Context containing only the repository with the invalid signature | Catch the right error during query/configuration creation |
+| Context with the fixed signature | Repository initializes in the selected module |
+| Query integration test with contrasting fixture | Query returns the right data, not just avoids exceptions |
+| Mapping/projection test | Results contain all expected fields with right values |
+| Reactive/Flow test | Observe both data items and terminal conditions |
+| Regression test for service API | Preserve total/cardinality contracts after signature changes |
 
-Không đăng ký hàng loạt repository sai trong cùng một negative test rồi phụ thuộc vào lỗi nào xuất hiện đầu tiên. Thứ tự khởi tạo có thể khiến một method che lỗi của method khác.
+Do not register dozens of broken repositories in one negative test and depend on whichever error fires first. Initialization order can let one method mask another method's failure.
 
-Các method cố ý sai trong bài chỉ dùng để phân tích; khi đưa ví dụ vào dự án, giữ chúng trong fixture negative test được cô lập thay vì cùng package scan của ứng dụng đang chạy.
+Intentionally broken methods in this lesson are for analysis only; when bringing examples into a project, keep them in isolated negative-test fixtures rather than in the running application's package scan.
 
-### 13.3. Fixture phải làm lộ khác biệt semantics
+### 13.3. Fixtures must expose semantic differences
 
-Đối với ví dụ regex/containing, có thể dùng dữ liệu:
+For the regex/containing example, you can use data:
 
 ~~~text
 Lan
@@ -863,52 +863,52 @@ L.n
 Bình
 ~~~
 
-Một test chỉ có `Lan` rất khó phân biệt query regex với một cách sửa không giữ đúng ý nghĩa. Cần kiểm tra đầu vào có ký tự mang ý nghĩa riêng trong pattern hoặc wildcard nếu hợp đồng có trường hợp đó.
+A test containing only `Lan` can hardly distinguish a regex query from a fix that broke the intended semantics. Check inputs containing characters that carry special meaning in patterns or wildcards if the contract covers such cases.
 
-Đối với phân trang, dùng:
+For pagination, include:
 
-- Số bản ghi lớn hơn page size.
-- Nhiều bản ghi cùng giá trị sort chính.
-- Một khóa sort phụ ổn định.
-- Bản ghi không khớp predicate để phát hiện điều kiện lọc bị bỏ sót.
-- Trang cuối và trường hợp không có kết quả.
+- More records than the page size.
+- Multiple records sharing the primary sort value.
+- A deterministic secondary sort key.
+- Records not matching the predicate to catch dropped filter conditions.
+- The last page and empty-result cases.
 
-Đối với query một kết quả, có riêng tình huống 0, 1 và nhiều bản ghi nếu nghiệp vụ cho phép tạo fixture đó.
+For single-result queries, include separate 0-, 1-, and multi-record scenarios if business constraints allow constructing that fixture.
 
-Các ví dụ kiểm thử ở đây là hướng dẫn thiết kế; chưa có báo cáo chạy test trên một dự án cụ thể.
+The test examples here are design guidance; no test run on a specific project is reported here.
 
-## 14. Chọn cách sửa mà vẫn giữ hợp đồng
+## 14. Choose fixes that preserve contracts
 
-| Vấn đề đã xác định | Cách sửa có thể cân nhắc | Điều phải giữ |
+| Identified issue | Fixes to consider | What must be preserved |
 | --- | --- | --- |
-| Page query thiếu Pageable | Bổ sung Pageable hoặc chọn hợp đồng khác | Ý nghĩa trang và total |
-| Pageable + Sort | Đưa sort vào Pageable | Thứ tự và kích thước trang |
-| Pageable + Limit | Chọn một cơ chế theo mục tiêu | Giới hạn dữ liệu thực tế |
-| Top/First + Limit | Giữ giới hạn cố định hoặc động phù hợp | Số kết quả và cách chọn phần tử |
-| Mono<Page<T>> không được R2DBC query execution hỗ trợ | Flux theo trang và count riêng ở service nếu cần | Reactive API và semantics tổng số |
-| Keyword không có trong module | Keyword tương đương thật sự, query khai báo hoặc fragment | Predicate nghiệp vụ |
-| Engine có khả năng nhưng derived query không diễn đạt | Query/template đặc thù store | Binding, mapping và giới hạn phụ thuộc backend |
-| Projection không map được | Chỉnh field/alias/constructor đúng hợp đồng | Dữ liệu cần thiết của DTO |
-| Query đơn có nhiều kết quả | Sửa dữ liệu/invariant hoặc đổi cardinality đúng nghiệp vụ | Không che vi phạm duy nhất |
-| Fragment không được ghép | Sửa discovery/wiring | Method chạy ở implementation dự định |
+| `Page` query missing `Pageable` | Add `Pageable` or choose another contract | Page and total semantics |
+| `Pageable` + `Sort` | Put sort inside `Pageable` | Ordering and page size |
+| `Pageable` + `Limit` | Choose one mechanism per goal | Actual data limit |
+| `Top`/`First` + `Limit` | Keep either fixed or dynamic limit appropriately | Result count and selection rule |
+| `Mono<Page<T>>` unsupported by R2DBC query execution | Paged `Flux` and separate count in service if needed | Reactive API and total semantics |
+| Keyword absent in module | Truly equivalent keyword, declared query, or fragment | Business predicate |
+| Engine supports capability, derived query cannot express it | Store-specific query/template | Binding, mapping, and backend-dependency boundaries |
+| Projection fails to map | Adjust fields/aliases/constructors to match contract | Required DTO data |
+| Single-result query returns multiple rows | Fix data/invariant or adjust cardinality per business rules | Do not hide uniqueness violations |
+| Fragment not composed | Fix discovery/wiring | Method executes in the intended implementation |
 
-Nếu đã chọn fragment/template để dùng khả năng đặc thù, hãy giữ nó như một phần mở rộng có ranh giới rõ ràng. Không làm cả hệ abstraction giả vờ rằng mọi store đều hỗ trợ cùng tập operator.
+If you choose a fragment/template to use a store-specific capability, keep it as a clearly bounded extension. Do not make the entire abstraction layer pretend every store supports the same operator set.
 
-Ngược lại, cũng không cần bỏ toàn bộ repository chỉ vì một truy vấn cần custom implementation. CRUD, derived queries phổ biến, projection và các extension đặc thù có thể cùng tồn tại khi hợp đồng được phân định rõ.
+Conversely, you do not need to abandon repositories altogether just because one query needs a custom implementation. CRUD, common derived queries, projections, and specialized extensions can coexist when contracts are clearly separated.
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge self-check
 
-1. Vì sao keyword xuất hiện trong Commons chưa chứng minh module store hỗ trợ nó?
-2. Một lỗi property path khác unsupported keyword ở tầng nào?
-3. Page<Customer> thiếu Pageable cần được chẩn đoán như thế nào?
-4. Vì sao bọc Page trong Mono không tự tạo khả năng paging execution cho R2DBC?
-5. Pageable kết hợp Sort hoặc Limit có vấn đề gì?
-6. First/Top kết hợp Limit khác First/Top kết hợp Pageable ra sao?
-7. Vì sao một Between có tổng cộng hai đối số Java vẫn có thể thiếu giá trị bind?
-8. Khi nào đổi Regex thành Containing làm sai chức năng dù application đã khởi động?
-9. Thêm Query có thể đổi ngôn ngữ và khả năng query method như thế nào?
-10. Vì sao Optional có nhiều kết quả không tự là lỗi kiểu trả về unsupported?
-11. Dynamic projection ảnh hưởng vai trò của Class<T> parameter ra sao?
-12. Cần kiểm tra gì để chứng minh một cách sửa giữ đúng paging, sorting, projection và cardinality?
+1. Why does a keyword appearing in Commons not prove the store module supports it?
+2. At which layer does a property path error differ from an unsupported keyword?
+3. How should `Page<Customer>` missing `Pageable` be diagnosed?
+4. Why does wrapping `Page` in `Mono` not automatically give R2DBC paging execution support?
+5. What is wrong with combining `Pageable` with `Sort` or `Limit`?
+6. How does `First`/`Top` combined with `Limit` differ from `First`/`Top` combined with `Pageable`?
+7. Why can a `Between` method with two Java arguments total still lack a bind value?
+8. When does replacing `Regex` with `Containing` break functionality even though the application starts?
+9. How can adding `Query` change both the language and capabilities of a query method?
+10. Why is `Optional` having multiple results not an unsupported-return-type error by itself?
+11. How does dynamic projection affect the role of a `Class<T>` parameter?
+12. What checks are needed to prove a fix preserves paging, sorting, projection, and cardinality?
 
-Chẩn đoán loại lỗi này bắt đầu từ module, phiên bản, đường query và chữ ký method đầy đủ. Chọn kiểu trả về, special parameter và keyword theo khả năng thực thi của store, rồi kiểm tra kết quả nghiệp vụ giúp sửa đúng nguyên nhân thay vì chỉ làm mất exception khởi tạo.
+Diagnosing this class of errors starts from the module, version, query path, and full method signature. Choosing return types, special parameters, and keywords according to the store's execution capabilities, then verifying business results, fixes the real cause rather than merely silencing startup exceptions.

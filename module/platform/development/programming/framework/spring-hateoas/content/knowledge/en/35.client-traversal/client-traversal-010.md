@@ -1,49 +1,49 @@
-# Kiểm thử client traversal
+# Testing Client Traversal
 
-Client traversal là quá trình client bắt đầu từ một URI gốc, đọc hypermedia link trong response và lần lượt theo các relation để đến resource cần thiết. Với Spring HATEOAS, `Traverson` hỗ trợ quy trình này ở phía client: nó gửi request, khám phá link theo relation, mở rộng URI template và chuyển representation cuối thành object hoặc giá trị JSONPath.
+Client traversal is the process where a client starts from a root URI, reads hypermedia links in responses, and follows relations sequentially to reach the required resource. With Spring HATEOAS, `Traverson` supports this workflow on the client side: it sends requests, discovers links by relation, expands URI templates, and converts the final representation into an object or a JSONPath value.
 
-Kiểm thử client traversal cần xác nhận client thực sự đi theo các link server cung cấp. Một test tốt kiểm tra thứ tự request, relation được tìm thấy, query parameter được mở rộng, header `Accept` được gửi và dữ liệu cuối được đọc đúng. `MockRestServiceServer` có thể mô phỏng từng response HTTP để kiểm thử Traverson mà không cần khởi chạy server; test tích hợp với server thật giúp xác minh thêm đường đi qua controller, serializer và cấu hình hypermedia.
+Testing client traversal should verify that the client actually follows the links provided by the server. A good test verifies request ordering, discovered relations, expanded query parameters, sent `Accept` headers, and properly parsed final data. `MockRestServiceServer` can simulate each HTTP response to test Traverson without starting a server; integration tests against a real server additionally verify the path through controllers, serializers, and hypermedia configuration.
 
-## 1. Client traversal khác gọi URL trực tiếp như thế nào?
+## 1. How Does Client Traversal Differ from Calling URLs Directly?
 
-Client gọi URL trực tiếp thường biết trước cấu trúc endpoint:
+A client that calls URLs directly typically knows the endpoint structure in advance:
 
 ```java
 String url = baseUrl + "/orders/" + orderId + "/payments";
 ```
 
-Cách này khiến client phụ thuộc vào path, tên tham số và quy tắc định tuyến của server. Nếu server chuyển payments sang một service hoặc route khác, client phải được cập nhật.
+This makes the client dependent on the server's paths, parameter names, and routing rules. If the server moves payments to another service or route, the client must be updated.
 
-Client traversal bắt đầu từ API root và sử dụng relation:
+Client traversal starts from the API root and uses relations:
 
 ```text
 GET /api
-  └── rel="orders" → GET link orders
+  └── rel="orders" → GET orders link
         └── embedded order self link → GET order
-              └── rel="payments" → GET link payments
+              └── rel="payments" → GET payments link
 ```
 
-Client chỉ cần biết các relation mà nó hiểu và media type mà nó hỗ trợ. Đích cụ thể được lấy từ `href` trong từng response. Vì vậy, test nên phát hiện client nếu nó tự ghép URL hoặc bỏ qua relation do server công bố.
+The client only needs to know the relations it understands and the media type it supports. Concrete targets are obtained from the `href` in each response. Therefore, tests should catch the client if it constructs URLs manually or ignores relations published by the server.
 
-## 2. Các thành phần kiểm thử
+## 2. Testing Components
 
-Spring HATEOAS cung cấp một số API hữu ích cho client traversal:
+Spring HATEOAS provides several useful APIs for client traversal:
 
-| Thành phần | Vai trò trong client |
+| Component | Role in client |
 | --- | --- |
-| `Traverson` | Bắt đầu từ URI gốc và cấu hình media type để gửi trong `Accept` |
-| `follow(...)` | Chọn relation hoặc JSONPath trỏ đến link ở bước kế tiếp |
-| `Hop` | Tùy chỉnh một bước traversal, ví dụ query parameter hoặc header riêng |
-| `withTemplateParameters(...)` | Cung cấp giá trị để mở rộng URI template |
-| `toObject(...)` | Thực hiện traversal và chuyển response cuối thành object hoặc giá trị JSONPath |
-| `LinkDiscoverer` | Tìm link theo relation trong representation hypermedia |
-| `MockRestServiceServer` | Giả lập HTTP response và xác nhận request do Traverson gửi |
+| `Traverson` | Starts from the root URI and configures the media type to send in `Accept` |
+| `follow(...)` | Selects a relation or JSONPath pointing to the link for the next step |
+| `Hop` | Customizes a single traversal step, such as per-hop query parameters or headers |
+| `withTemplateParameters(...)` | Provides values to expand URI templates |
+| `toObject(...)` | Executes the traversal and converts the final response into an object or JSONPath value |
+| `LinkDiscoverer` | Finds links by relation in a hypermedia representation |
+| `MockRestServiceServer` | Mocks HTTP responses and verifies requests sent by Traverson |
 
-`Traverson` nằm trong package `org.springframework.hateoas.client`. Các API client được tách khỏi API server từ Spring HATEOAS 1.0; khi viết import, dùng package `client` cho `Traverson`, `Hop` và `LinkDiscoverer`.
+`Traverson` resides in the `org.springframework.hateoas.client` package. Client APIs were separated from server APIs starting in Spring HATEOAS 1.0; when writing imports, use the `client` package for `Traverson`, `Hop`, and `LinkDiscoverer`.
 
-## 3. Cấu hình Traverson cơ bản
+## 3. Basic Traverson Configuration
 
-Tạo một `Traverson` với URI gốc và media type cần trao đổi:
+Create a `Traverson` with a root URI and the media type to exchange:
 
 ```java
 import java.net.URI;
@@ -56,20 +56,20 @@ Traverson traverson = new Traverson(
         MediaTypes.HAL_JSON);
 ```
 
-`MediaTypes.HAL_JSON` yêu cầu client trao đổi representation HAL JSON. Traverson dùng media type này làm `Accept` khi gửi request. Nếu API dùng media type khác, hãy cấu hình media type tương ứng và bảo đảm client có message converter/link discoverer hỗ trợ nó.
+`MediaTypes.HAL_JSON` requests the client to exchange HAL JSON representations. Traverson uses this media type as the `Accept` header when sending requests. If the API uses another media type, configure the corresponding media type and ensure the client has message converters/link discoverers that support it.
 
-Một traversal đơn giản theo relation `orders`:
+A simple traversal following the `orders` relation:
 
 ```java
 String label = traverson.follow("orders")
         .toObject("$.label");
 ```
 
-Traverson gọi URI gốc, tìm link có relation `orders`, gửi request đến `href` của link đó rồi đánh giá JSONPath `$.label` trên representation cuối. Chuỗi `orders` là relation do API công bố, không phải tên path mà client tự suy ra.
+Traverson calls the root URI, locates the link with the `orders` relation, sends a request to that link's `href`, and then evaluates the JSONPath `$.label` on the final representation. The string `orders` is a relation published by the API, not a path name inferred by the client.
 
-## 4. Kiểm thử LinkDiscoverer độc lập
+## 4. Testing LinkDiscoverer Independently
 
-Trước khi kiểm thử cả chuỗi HTTP, có thể kiểm tra client có đọc được relation từ HAL representation hay không. `HalLinkDiscoverer` tìm link theo cấu trúc `_links`:
+Before testing the entire HTTP chain, you can check whether the client can read relations from a HAL representation. `HalLinkDiscoverer` searches for links according to the `_links` structure:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -105,21 +105,21 @@ class HalLinkDiscovererTest {
 }
 ```
 
-Test này chỉ kiểm tra việc tìm link trong một representation có sẵn. Nó không gửi request HTTP và không xác minh rằng Traverson mở rộng template hoặc theo link đúng. Hãy dùng nó cho lỗi parsing/contract đơn giản, sau đó kiểm thử traversal ở mức HTTP.
+This test only checks link lookup in an existing representation. It does not send HTTP requests and does not verify that Traverson expands templates or follows links properly. Use it for simple parsing/contract errors, then test traversal at the HTTP level.
 
-Nếu relation có thể không tồn tại, dùng `findLinkWithRel(...)` để nhận `Optional<Link>` và kiểm tra trường hợp vắng mặt. `findRequiredLinkWithRel(...)` phù hợp khi relation là bắt buộc trong contract của representation đang kiểm thử.
+If a relation may be absent, use `findLinkWithRel(...)` to get an `Optional<Link>` and test the missing-link case. `findRequiredLinkWithRel(...)` is appropriate when the relation is mandatory in the contract of the representation under test.
 
-## 5. Kiểm thử traversal bằng MockRestServiceServer
+## 5. Testing Traversal with MockRestServiceServer
 
-`MockRestServiceServer` gắn vào một `RestTemplate`, cho phép khai báo request mong đợi và response tương ứng. Có thể truyền `RestTemplate` đó cho Traverson qua `setRestOperations(...)`.
+`MockRestServiceServer` binds to a `RestTemplate`, allowing you to declare expected requests and corresponding responses. You can pass that `RestTemplate` to Traverson via `setRestOperations(...)`.
 
-Ví dụ kiểm thử một luồng nhiều bước:
+Example of testing a multi-step flow:
 
-1. Gọi API root.
-2. Theo relation `orders` và mở rộng biến `status=PAID`.
-3. Từ collection, theo self link của phần tử đầu tiên.
-4. Từ order, theo relation `payments`.
-5. Đọc `currency` từ response payments cuối cùng.
+1. Call the API root.
+2. Follow the `orders` relation and expand the variable `status=PAID`.
+3. From the collection, follow the `self` link of the first element.
+4. From the order, follow the `payments` relation.
+5. Read `currency` from the final payments response.
 
 ```java
 import java.net.URI;
@@ -224,15 +224,15 @@ class OrderTraversalClientTest {
 }
 ```
 
-`Traverson.getDefaultMessageConverters(MediaTypes.HAL_JSON)` cung cấp các converter mặc định cho media type HAL JSON. `setRestOperations(...)` cho phép dùng `RestTemplate` đã được gắn mock server. Các response được khai báo theo đúng thứ tự traversal, vì vậy `server.verify()` cũng xác nhận client đã gửi đủ request mong đợi.
+`Traverson.getDefaultMessageConverters(MediaTypes.HAL_JSON)` provides default converters for the HAL JSON media type. `setRestOperations(...)` enables using the `RestTemplate` bound to the mock server. Expectations are declared in exact traversal order, so `server.verify()` also confirms the client sent all expected requests.
 
-`MockRestServiceServer` thay request factory của `RestTemplate` để kiểm tra request và trả response giả ngay trong test. Nó không mô phỏng socket, TLS, DNS hoặc các lỗi mạng ở transport layer. Nếu cần kiểm thử các tình huống mạng thực tế hơn, cân nhắc mock web server như MockWebServer hoặc WireMock.
+`MockRestServiceServer` replaces `RestTemplate`'s request factory to inspect requests and return mock responses in-process. It does not simulate sockets, TLS, DNS, or transport-layer network failures. If you need to test more realistic network conditions, consider a mock web server such as MockWebServer or WireMock.
 
-Ví dụ dùng Java text block và `Map.of(...)`, phù hợp với Java 15 trở lên. Nếu dự án dùng Java cũ hơn, thay text block bằng chuỗi thông thường và `Map.of` bằng map mutable.
+The example uses Java text blocks and `Map.of(...)`, suitable for Java 15 and above. If your project uses an older Java version, replace text blocks with regular strings and `Map.of` with a mutable map.
 
-## 6. Kiểm thử query parameter của URI template
+## 6. Testing URI Template Query Parameters
 
-API root thường công bố link template thay vì một URL hoàn chỉnh:
+The API root often publishes a templated link instead of a complete URL:
 
 ```json
 {
@@ -245,7 +245,7 @@ API root thường công bố link template thay vì một URL hoàn chỉnh:
 }
 ```
 
-Client cung cấp giá trị khi traversal:
+The client provides values during traversal:
 
 ```java
 String result = traverson.follow("search")
@@ -256,13 +256,13 @@ String result = traverson.follow("search")
         .toObject("$.label");
 ```
 
-Khi kiểm thử, khai báo request mong đợi là URI đã mở rộng, ví dụ `/orders?status=PAID&page=0&size=20`. Không kiểm tra thứ tự query parameter nếu contract không yêu cầu thứ tự đó; URI có thể biểu diễn cùng tập tham số với thứ tự khác nhau. Nếu dùng `requestTo(...)` với chuỗi chính xác, hãy chọn cách mở rộng và encoding ổn định hoặc dùng request matcher tùy chỉnh để kiểm tra path và tập query parameter.
+When testing, declare the expected request as the expanded URI, such as `/orders?status=PAID&page=0&size=20`. Do not assert query parameter ordering unless the contract requires that specific order; a URI can represent the same parameter set in different orders. If using `requestTo(...)` with an exact string, choose deterministic expansion and encoding or use a custom request matcher to inspect the path and query parameter set.
 
-Đảm bảo tên biến trong map khớp với biến URI template server công bố. Nếu client gửi sai tên hoặc thiếu giá trị bắt buộc, request có thể không được mở rộng như mong đợi hoặc server trả lỗi. Test nên bao gồm trường hợp tham số hợp lệ, thiếu tham số và giá trị có ký tự cần URL encode.
+Make sure variable names in the map match the URI template variables published by the server. If the client sends the wrong name or omits a required value, the request may fail to expand as expected or the server may return an error. Tests should cover valid parameters, missing parameters, and values containing characters that require URL encoding.
 
-## 7. Tùy chỉnh từng Hop bằng Hop
+## 7. Customizing Individual Hops with Hop
 
-`withTemplateParameters(...)` áp dụng map tham số cho traversal. Khi mỗi bước cần tham số hoặc header khác nhau, dùng `Hop` để tùy chỉnh riêng một relation:
+`withTemplateParameters(...)` applies a parameter map to the traversal. When each step needs different parameters or headers, use `Hop` to customize a specific relation:
 
 ```java
 import static org.springframework.hateoas.client.Hop.rel;
@@ -272,7 +272,7 @@ String label = traverson
         .toObject("$.label");
 ```
 
-Có thể gắn nhiều tham số vào cùng một hop:
+Multiple parameters can be attached to the same hop:
 
 ```java
 String result = traverson.follow(rel("orders")
@@ -281,11 +281,11 @@ String result = traverson.follow(rel("orders")
         .toObject("$.label");
 ```
 
-`Hop` giúp tránh áp dụng cùng một map tham số cho mọi URI template trong toàn bộ traversal. Dùng nó khi từng relation có biến khác nhau hoặc khi cần kiểm soát request header theo bước.
+`Hop` prevents applying a single parameter map to every URI template across the entire traversal. Use it when individual relations have different variables or when you need per-step control over request headers.
 
-## 8. Kiểm thử header và xác thực theo từng bước
+## 8. Testing Headers and Authentication Per Step
 
-Traverson cho phép gắn header vào traversal bằng `withHeaders(...)`. `Hop` cũng hỗ trợ header riêng cho một bước thông qua `header(...)` hoặc `withHeaders(...)`:
+Traverson lets you attach headers to a traversal using `withHeaders(...)`. `Hop` also supports per-step headers via `header(...)` or `withHeaders(...)`:
 
 ```java
 import org.springframework.http.HttpHeaders;
@@ -298,7 +298,7 @@ String label = traverson.follow("orders")
         .toObject("$.label");
 ```
 
-Nếu API yêu cầu header riêng cho một hop:
+If the API requires a header for a specific hop:
 
 ```java
 String label = traverson.follow(rel("orders")
@@ -306,13 +306,13 @@ String label = traverson.follow(rel("orders")
         .toObject("$.label");
 ```
 
-Trong test với `MockRestServiceServer`, dùng `.andExpect(header(...))` để xác nhận header được gửi ở đúng request. Không ghi token thật vào fixture hoặc log; dùng token giả dành riêng cho test.
+In tests with `MockRestServiceServer`, use `.andExpect(header(...))` to verify that headers are sent on the right request. Never put real tokens in test fixtures or logs; use dummy tokens dedicated to tests.
 
-Nếu token chỉ được cấp cho một host, kiểm tra mọi `href` mà server công bố trước khi gửi credential. Client không nên chuyển bearer token đến một host không được tin cậy chỉ vì representation chứa link trỏ đến đó.
+If a token is issued only for one host, validate every server-published `href` before sending credentials. A client must not forward a bearer token to an untrusted host simply because a representation contains a link pointing there.
 
-## 9. Dùng JSONPath để chọn link trong embedded resource
+## 9. Using JSONPath to Select Links in Embedded Resources
 
-Không phải mọi bước traversal đều có relation trực tiếp ở cấp root. Với collection HAL, mỗi item thường nằm trong `_embedded`; client có thể dùng JSONPath để chọn self link của phần tử:
+Not every traversal step has a direct relation at the root level. For HAL collections, each item usually lives inside `_embedded`; the client can use JSONPath to pick an element's `self` link:
 
 ```java
 record OrderView(String id, String status) {
@@ -324,20 +324,20 @@ EntityModel<OrderView> order = traverson
         .toObject(new ParameterizedTypeReference<EntityModel<OrderView>>() {});
 ```
 
-Ví dụ này yêu cầu các import:
+This example requires the imports:
 
 ```java
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.hateoas.EntityModel;
 ```
 
-`follow("orders")` tìm relation `orders`; bước tiếp theo dùng JSONPath để lấy URL self của item đầu tiên; `toObject(...)` chuyển representation cuối thành `EntityModel<OrderView>`. Dùng `ParameterizedTypeReference` khi cần giữ thông tin generic mà `Class<T>` không thể biểu diễn.
+`follow("orders")` finds the `orders` relation; the next step uses JSONPath to extract the `self` URL of the first item; `toObject(...)` converts the final representation into `EntityModel<OrderView>`. Use `ParameterizedTypeReference` when you need to preserve generic type information that `Class<T>` cannot express.
 
-Nếu collection rỗng, JSONPath trỏ đến phần tử `[0]` không tìm được link. Test cần chuẩn bị dữ liệu phù hợp hoặc kiểm tra nhánh collection rỗng riêng. Không nên coi vị trí phần tử đầu tiên là một định danh nghiệp vụ ổn định; nếu cần chọn item cụ thể, hãy lọc theo dữ liệu hoặc relation có ngữ nghĩa rõ ràng.
+If the collection is empty, JSONPath pointing to element `[0]` will find no link. Tests should prepare appropriate fixtures or test the empty-collection branch separately. Do not treat the first element's position as a stable business identifier; when selecting a specific item, filter by data or a relation with clear semantics.
 
-## 10. Kiểm thử relation không tồn tại và collection rỗng
+## 10. Testing Missing Relations and Empty Collections
 
-Một traversal có thể thất bại nếu response không chứa relation mà client yêu cầu. Có thể kiểm tra representation trước bằng `LinkDiscoverer`:
+A traversal can fail if a response does not contain the relation requested by the client. You can check the representation beforehand with `LinkDiscoverer`:
 
 ```java
 import org.springframework.hateoas.client.LinkDiscoverer;
@@ -349,20 +349,20 @@ assertThat(discoverer.findLinkWithRel("payments", representation))
         .isEmpty();
 ```
 
-Trong test độc lập, `representation` là chuỗi HAL JSON của response đang kiểm tra và cần import `assertThat` từ AssertJ.
+In a standalone test, `representation` is the HAL JSON string of the response under test, and `assertThat` must be imported from AssertJ.
 
-Test nên phân biệt hai trường hợp:
+Tests should distinguish two cases:
 
-- Relation không xuất hiện vì hành động không khả dụng hoặc resource không có quan hệ đó.
-- Relation bắt buộc theo contract nhưng server vô tình bỏ sót.
+- The relation is absent because the action is unavailable or the resource has no such relationship.
+- The relation is mandatory according to the contract, but the server accidentally omitted it.
 
-Trường hợp đầu có thể là hành vi hợp lệ của domain. Trường hợp thứ hai là lỗi contract cần phát hiện. Đừng biến mọi relation thành bắt buộc nếu chúng chỉ xuất hiện trong một số trạng thái.
+The first case may be valid domain behavior. The second is a contract bug that must be caught. Do not treat every relation as mandatory if it only appears in certain states.
 
-Với `Traverson`, test missing relation nên xác nhận client không gửi request đến một URL tự suy đoán. Thay vì dựa vào một exception cụ thể có thể khác theo phiên bản, kiểm tra rõ relation trước khi traversal hoặc xác nhận request không mong đợi không được phát ra.
+With `Traverson`, missing-relation tests should verify that the client does not send a request to a guessed URL. Rather than relying on a specific exception type that might vary across versions, explicitly check for the relation before traversing or assert that no unexpected request is issued.
 
-## 11. Kiểm thử traversal với server thật
+## 11. Testing Traversal Against a Real Server
 
-`MockRestServiceServer` kiểm thử client độc lập với server. Để kiểm tra cả controller, hypermedia converter và client trong một ứng dụng Spring Boot, có thể chạy ứng dụng trên cổng ngẫu nhiên:
+`MockRestServiceServer` tests the client independently of the server. To verify controllers, hypermedia converters, and the client together in a Spring Boot application, you can start the application on a random port:
 
 ```java
 import java.net.URI;
@@ -396,26 +396,26 @@ class OrderTraversalIntegrationTest {
 }
 ```
 
-Test này gửi request HTTP thật đến ứng dụng, nên kiểm tra được link mà controller thực tế tạo ra và khả năng client theo link đó. Dữ liệu test phải được khởi tạo trước để API root, collection và item có các relation tương ứng. Nếu ứng dụng yêu cầu authentication, cấu hình security test và truyền header qua `withHeaders(...)`.
+This test sends real HTTP requests to the application, verifying both the links actually generated by controllers and the client's ability to follow them. Test data must be seeded beforehand so the API root, collection, and items expose the corresponding relations. If the application requires authentication, configure test security and pass headers via `withHeaders(...)`.
 
-`RANDOM_PORT` tránh xung đột cổng khi chạy song song. Không hard-code `localhost:8080` vì cổng thực tế do test server cấp qua `@LocalServerPort`.
+`RANDOM_PORT` avoids port conflicts during parallel runs. Do not hardcode `localhost:8080` since the actual port is assigned by the test server via `@LocalServerPort`.
 
-## 12. Phân biệt kiểm thử client và kiểm thử server
+## 12. Distinguishing Client Tests from Server Tests
 
-Hai nhóm test có mục tiêu khác nhau:
+The two test groups serve different goals:
 
-| Kiểu test | Thành phần được kiểm tra | Ví dụ |
+| Test type | Component verified | Example |
 | --- | --- | --- |
-| `LinkDiscoverer` unit test | Cách client đọc relation từ payload | Có tìm thấy `orders` trong `_links` không? |
-| Traverson + `MockRestServiceServer` | Logic traversal và request client gửi | Có theo đúng link, mở rộng template và gửi header không? |
-| `MockMvc` | Controller và response server trong Spring MVC | Server có tạo `_links` và `_embedded` đúng không? |
-| Traverson + `RANDOM_PORT` | Client đi qua API đang chạy | Client có thể đi từ root đến resource cuối qua HTTP thật không? |
+| `LinkDiscoverer` unit test | How the client reads relations from payloads | Is `orders` found inside `_links`? |
+| Traverson + `MockRestServiceServer` | Traversal logic and requests sent by the client | Does it follow the right link, expand templates, and send headers? |
+| `MockMvc` | Controllers and server responses in Spring MVC | Does the server generate `_links` and `_embedded` properly? |
+| Traverson + `RANDOM_PORT` | Client navigating the running API | Can the client go from root to the final resource over real HTTP? |
 
-Không dùng `MockMvc` như thể nó là HTTP transport cho `Traverson`: Traverson dùng `RestOperations` để gửi request HTTP. Nếu muốn kiểm thử Traverson, dùng mock `RestOperations`/`MockRestServiceServer` hoặc một server HTTP đang chạy. Dùng MockMvc riêng để kiểm tra phía server.
+Do not use `MockMvc` as if it were an HTTP transport for `Traverson`: Traverson uses `RestOperations` to send HTTP requests. To test Traverson, use a mocked `RestOperations`/`MockRestServiceServer` or a running HTTP server. Use MockMvc separately to test the server side.
 
-## 13. Kiểm tra pagination traversal
+## 13. Testing Pagination Traversal
 
-Client thường duyệt collection phân trang bằng link `next`, không tự tăng `page`:
+Clients typically navigate paginated collections using the `next` link rather than incrementing `page` manually:
 
 ```java
 String nextPageLabel = traverson.follow("orders")
@@ -423,76 +423,76 @@ String nextPageLabel = traverson.follow("orders")
         .toObject("$.label");
 ```
 
-Test nên cung cấp response đầu có link `next`, response tiếp theo có dữ liệu trang sau và xác nhận client gửi request đến đúng `href`. Khi trang cuối không có `next`, client phải dừng thay vì tự tạo URL trang tiếp theo.
+Tests should provide an initial response containing a `next` link, a subsequent response containing the next page's data, and verify that the client sends requests to the exact `href`. When the final page lacks `next`, the client must stop instead of constructing a next-page URL manually.
 
-Nếu cần thu thập mọi trang, viết vòng lặp dựa trên sự hiện diện của relation `next`. Mỗi bước đọc response mới và khám phá link tiếp theo từ response đó. Tránh tính `page + 1` trong client vì cách phân trang có thể thay đổi sang cursor hoặc token.
+If you need to collect all pages, write a loop driven by the presence of the `next` relation. Each iteration reads the new response and discovers the next link from it. Avoid computing `page + 1` in the client because pagination mechanisms may change to cursors or tokens.
 
-## 14. Kiểm tra error response và giới hạn retry
+## 14. Testing Error Responses and Bounded Retries
 
-Traversal có thể gặp lỗi HTTP ở bất kỳ hop nào: `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `429 Too Many Requests` hoặc lỗi máy chủ. Kiểm thử client nên xác định hành vi mong muốn cho từng loại lỗi.
+A traversal can encounter HTTP errors at any hop: `401 Unauthorized`, `403 Forbidden`, `404 Not Found`, `429 Too Many Requests`, or server errors. Client tests should specify the expected behavior for each error category.
 
-- Với `401`, client có thể cần làm mới credential theo cơ chế xác thực đã cấu hình.
-- Với `403`, client không nên tiếp tục gọi lại cùng hành động bằng credential không đủ quyền.
-- Với `404`, resource hoặc link có thể đã hết hiệu lực; client nên quay lại resource cha hoặc khám phá lại trạng thái.
-- Với `429` hoặc lỗi tạm thời, tôn trọng `Retry-After` nếu có và dùng backoff có giới hạn.
-- Với lỗi `5xx`, chỉ retry thao tác phù hợp; không tự động lặp command có side effect nếu chưa có idempotency.
+- For `401`, the client may need to refresh credentials via its configured authentication mechanism.
+- For `403`, the client should not keep retrying the same action with insufficient credentials.
+- For `404`, the resource or link may have become stale; the client should return to the parent resource or re-discover state.
+- For `429` or transient errors, respect `Retry-After` if present and apply bounded backoff.
+- For `5xx` errors, only retry appropriate operations; do not automatically repeat commands with side effects without idempotency.
 
-Trong `MockRestServiceServer`, có thể cấu hình response lỗi bằng `withStatus(...)` để kiểm tra exception/error handling của client. Không viết test chỉ xác nhận exception bị ném; hãy xác nhận client không tiếp tục traversal sai hoặc lặp request không an toàn.
+In `MockRestServiceServer`, you can configure error responses with `withStatus(...)` to test client exception/error handling. Do not write tests that merely assert an exception is thrown; verify that the client does not continue a broken traversal or issue unsafe repeat requests.
 
-## 15. Kiểm tra URL và bảo mật khi theo link
+## 15. Validating URLs and Security When Following Links
 
-Hypermedia giúp client không phụ thuộc route, nhưng không có nghĩa client phải tin mọi URI trong response. Nếu API có thể trả link đến host khác, client cần chính sách cho phép host/scheme trước khi gửi credential hoặc dữ liệu nhạy cảm.
+Hypermedia keeps clients independent of routes, but that does not mean a client should trust every URI in a response. If an API might return links to different hosts, the client needs a policy allowing hosts/schemes before sending credentials or sensitive data.
 
-Các điểm nên kiểm tra:
+Checks to verify:
 
-- Chỉ dùng scheme được phép, thường là HTTPS trong production.
-- Xác minh host đích theo allow-list khi credential được gửi tự động.
-- Không chuyển bearer token hoặc cookie sang origin không đáng tin.
-- Giới hạn số hop và thời gian request để tránh vòng lặp hoặc traversal kéo dài.
-- Không ghi access token, dữ liệu cá nhân hoặc query nhạy cảm vào log.
-- Xử lý redirect theo chính sách bảo mật của HTTP client.
+- Only allow permitted schemes, typically HTTPS in production.
+- Validate target hosts against an allow-list when credentials are sent automatically.
+- Do not forward bearer tokens or cookies to untrusted origins.
+- Limit hop count and request duration to avoid loops or runaway traversals.
+- Never write access tokens, personal data, or sensitive query values to logs.
+- Handle redirects according to the HTTP client's security policy.
 
-Client traversal vẫn cần timeout, connection pool và giới hạn retry như mọi HTTP client khác. Không để một link vòng lặp hoặc một server phản hồi chậm làm treo toàn bộ tiến trình xử lý.
+Client traversal still needs timeouts, connection pools, and retry limits just like any other HTTP client. Do not let a cyclic link or a slow server hang the entire processing thread.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-**Hard-code path thay vì follow relation:** test vẫn chạy dù hypermedia contract bị hỏng. Dùng relation trong response làm điểm bắt đầu cho từng bước.
+**Hardcoding paths instead of following relations:** tests continue passing even if the hypermedia contract breaks. Use relations from responses as the starting point for each step.
 
-**Quên cấu hình media type:** client gửi `Accept` không đúng hoặc không có converter HAL. Khởi tạo Traverson với media type và converter phù hợp.
+**Forgetting to configure the media type:** the client sends the wrong `Accept` header or lacks HAL converters. Initialize Traverson with the proper media type and converters.
 
-**Dùng MockMvc để thay thế HTTP transport của Traverson:** hai công cụ hoạt động ở hai tầng khác nhau. Dùng `MockRestServiceServer` hoặc server thật cho Traverson.
+**Using MockMvc as Traverson's HTTP transport:** the two tools operate at different layers. Use `MockRestServiceServer` or a real server for Traverson.
 
-**Không khai báo mọi request mong đợi:** test có thể bỏ sót request thừa hoặc sai thứ tự. Dùng `MockRestServiceServer` và gọi `verify()`.
+**Failing to declare all expected requests:** tests can miss extra or out-of-order requests. Use `MockRestServiceServer` and call `verify()`.
 
-**Giả định query parameter luôn có thứ tự cố định:** cùng một tập tham số có thể được serialize theo thứ tự khác. Kiểm tra giá trị query thay vì chuỗi URI quá chặt.
+**Assuming query parameters always have a fixed order:** the same parameter set can be serialized in different orders. Assert query values rather than overly rigid URI strings.
 
-**Dùng JSONPath đến item `[0]` mà không có fixture:** collection rỗng làm traversal thất bại. Chuẩn bị dữ liệu hoặc test riêng nhánh rỗng.
+**Using JSONPath to item `[0]` without fixtures:** empty collections cause the traversal to fail. Seed test data or test the empty branch separately.
 
-**Không phân biệt relation tùy chọn và relation bắt buộc:** link vắng mặt có thể là trạng thái hợp lệ. Ghi rõ semantics của relation trong contract.
+**Failing to distinguish optional from required relations:** an absent link may be a valid state. Document relation semantics clearly in the contract.
 
-**Theo link khác host rồi gửi credential:** có thể làm lộ token. Xác minh origin trước khi gắn header xác thực.
+**Following cross-host links and sending credentials:** can leak tokens. Verify origins before attaching authentication headers.
 
-**Tự tạo link `next`:** client bị gắn với cơ chế pagination. Theo relation `next` do server trả về và dừng khi relation không còn.
+**Constructing the `next` link manually:** couples the client to pagination mechanics. Follow the `next` relation returned by the server and stop when it is absent.
 
-## 17. Checklist kiểm thử client traversal
+## 17. Client Traversal Testing Checklist
 
-- Khởi tạo `Traverson` bằng API root và media type đúng.
-- Xác nhận `Accept` header được gửi trong từng request.
-- Dùng relation để khám phá link, không ghép URL từ path nội bộ.
-- Kiểm thử URI template với giá trị và encoding thực tế.
-- Dùng `Hop` khi từng bước cần parameter hoặc header riêng.
-- Kiểm thử nhiều hop, bao gồm link trong `_embedded`.
-- Dùng `LinkDiscoverer` để kiểm tra relation bắt buộc/tùy chọn.
-- Gắn `MockRestServiceServer` vào `RestTemplate` và cấu hình HAL converters.
-- Khai báo request theo đúng thứ tự và gọi `server.verify()`.
-- Kiểm tra pagination qua `next` và trường hợp trang cuối.
-- Kiểm tra lỗi xác thực, quyền, resource mất và lỗi tạm thời.
-- Kiểm tra origin trước khi chuyển credential sang link khác host.
-- Có ít nhất một integration test với server thật khi cần xác nhận toàn bộ luồng HTTP.
+- Initialize `Traverson` with the API root and proper media type.
+- Verify that the `Accept` header is sent on every request.
+- Use relations to discover links, not URLs constructed from internal paths.
+- Test URI templates with realistic values and encoding.
+- Use `Hop` when individual steps need separate parameters or headers.
+- Test multi-hop traversals, including links inside `_embedded`.
+- Use `LinkDiscoverer` to verify required and optional relations.
+- Bind `MockRestServiceServer` to `RestTemplate` and configure HAL converters.
+- Declare requests in exact order and call `server.verify()`.
+- Test pagination via `next` and the final-page case.
+- Test authentication errors, authorization errors, missing resources, and transient failures.
+- Verify origins before forwarding credentials to cross-host links.
+- Include at least one integration test against a real server when verifying the full HTTP flow.
 
-Kiểm thử client traversal xác nhận client sử dụng hypermedia contract như một bản đồ điều hướng do server cung cấp. Khi kết hợp `LinkDiscoverer`, `Traverson`, `MockRestServiceServer` và test tích hợp trên cổng ngẫu nhiên, nhóm phát triển có thể phát hiện lỗi relation, URI template, thứ tự hop, media type và bảo mật trước khi client phụ thuộc vào các endpoint cụ thể.
+Testing client traversal confirms that the client uses the hypermedia contract as a navigation map provided by the server. By combining `LinkDiscoverer`, `Traverson`, `MockRestServiceServer`, and integration tests on a random port, a development team can catch errors in relations, URI templates, hop ordering, media types, and security before clients become coupled to concrete endpoints.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Client-side support / Traverson](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client.traverson)
 - [Spring HATEOAS API – Traverson](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.html)

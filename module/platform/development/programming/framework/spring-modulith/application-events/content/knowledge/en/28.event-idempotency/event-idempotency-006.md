@@ -1,57 +1,57 @@
-# Kiểm tra trạng thái trước xử lý
+# Pre-processing state checks
 
-*Dùng trạng thái bền vững để quyết định event có được phép thực thi hay cần bỏ qua, chờ hoặc thử lại*
+*Using durable state to decide whether an event is permitted to execute or should be skipped, delayed, or retried*
 
-Một event listener có thể nhận cùng một application event nhiều lần do retry, resubmission, broker redelivery hoặc ứng dụng khởi động lại. Trước khi thực hiện side effect, handler thường cần biết event đã được xử lý chưa, đang được worker khác xử lý hay đang chờ retry. **Kiểm tra trạng thái trước xử lý** là bước đọc trạng thái idempotency đã lưu để chọn hành động phù hợp.
+An event listener can receive the same application event multiple times due to retries, resubmissions, broker redelivery, or application restarts. Before executing a side effect, the handler often needs to know whether the event has already been processed, is currently being handled by another worker, or is awaiting retry. A **pre-processing state check** reads persisted idempotency state to choose the appropriate action.
 
-Tuy nhiên, kết quả đọc chỉ phản ánh trạng thái tại thời điểm truy vấn. Nếu hai worker cùng đọc thấy event chưa xử lý, cả hai vẫn có thể bắt đầu công việc. Vì vậy, kiểm tra trạng thái chỉ là bước quan sát; quyền xử lý phải được giành bằng một thao tác nguyên tử như insert có unique constraint, conditional update hoặc row lock. Kết quả claim đó mới quyết định worker nào được thực hiện side effect.
+However, a read result only reflects the state at query time. If two workers both read that an event is unprocessed, both could still begin work. Therefore, checking state is only an observation step; processing rights must be acquired via an atomic operation such as an insert with a unique constraint, a conditional update, or a row lock. Only the outcome of that claim determines which worker is allowed to execute the side effect.
 
-## 1. Những câu hỏi cần trả lời trước khi xử lý event
+## 1. Questions to answer before processing an event
 
-Với mỗi event nhận được, handler cần xác định:
+For each received event, the handler must determine:
 
-- Event này đã hoàn tất trước đó chưa?
-- Một worker khác đang giữ quyền xử lý không?
-- Lần xử lý trước thất bại và có thể retry không?
-- Trạng thái `PROCESSING` đã quá hạn và cần thu hồi không?
-- Event ID có đang được dùng lại với payload khác không?
-- Consumer hiện tại có đúng là consumer sở hữu dấu idempotency này không?
+- Has this event already completed earlier?
+- Does another worker currently hold processing rights?
+- Did the previous attempt fail and is it eligible for retry?
+- Has a `PROCESSING` state expired and does it need reclamation?
+- Is the event ID being reused with a different payload?
+- Does the current consumer match the consumer that owns this idempotency record?
 
-Ví dụ module thanh toán nhận `PaymentCaptured`. Nếu event đã được ghi nhận hoàn tất, handler có thể bỏ qua. Nếu event đang được một worker khác xử lý, worker hiện tại nên dừng hoặc lên lịch thử lại. Nếu event thất bại vì lỗi mạng tạm thời và đã đến thời điểm retry, handler có thể claim lại. Nếu cùng `eventId` nhưng nội dung payload khác, cần coi đây là xung đột hợp đồng hoặc dữ liệu và đưa vào điều tra.
+For example, the payments module receives `PaymentCaptured`. If the event is already recorded as completed, the handler can skip it. If another worker is currently processing the event, the current worker should stop or schedule a retry. If the event failed due to a transient network error and the retry time has arrived, the handler can reclaim it. If the same `eventId` carries a different payload, treat it as a contract or data conflict and route it for investigation.
 
-## 2. Mô hình trạng thái xử lý
+## 2. Processing state model
 
-Một bảng idempotency có thể quản lý vòng đời của event theo consumer. Các trạng thái phổ biến:
+An idempotency table can manage an event's lifecycle per consumer. Common statuses:
 
-| Trạng thái | Ý nghĩa | Hành động khi nhận lại event |
+| Status | Meaning | Action on redelivery |
 |---|---|---|
-| `RECEIVED` | Đã ghi nhận event nhưng chưa có worker claim | Có thể thử claim để xử lý |
-| `PROCESSING` | Một worker đang giữ quyền xử lý | Không chạy song song; chờ hoặc kiểm tra lease |
-| `COMPLETED` | Side effect đã hoàn tất và được ghi nhận | Bỏ qua duplicate |
-| `RETRYABLE` | Lần trước thất bại do nguyên nhân có thể thử lại | Chỉ claim khi đã đến `next_attempt_at` |
-| `FAILED` | Lỗi không tự phục hồi hoặc đã vượt giới hạn retry | Chuyển xử lý thủ công hoặc dead-letter |
+| `RECEIVED` | Event recorded, not yet claimed by any worker | May attempt to claim for processing |
+| `PROCESSING` | A worker currently holds processing rights | Do not run concurrently; wait or check lease |
+| `COMPLETED` | Side effect has finished and been recorded | Skip duplicate |
+| `RETRYABLE` | Previous attempt failed due to a retryable cause | Claim only once `next_attempt_at` is reached |
+| `FAILED` | Non-recoverable error or retry limit exhausted | Route to manual handling or dead-letter |
 
-Không nhất thiết mọi ứng dụng phải dùng đủ các trạng thái. Một handler cập nhật read model trong transaction ngắn có thể chỉ cần ghi dấu hoàn tất nguyên tử. Với tác vụ kéo dài hoặc gọi hệ thống bên ngoài, trạng thái `PROCESSING`, lease và lịch retry giúp quản lý tiến độ rõ ràng hơn.
+Not every application needs all of these states. A handler updating a read model inside a short transaction may only need to record an atomic completion marker. For long-running tasks or external system calls, `PROCESSING`, leases, and retry schedules make progress tracking much clearer.
 
-Luồng trạng thái khái quát:
+Overview state flow:
 
 ```mermaid
 stateDiagram-v2
     [*] --> RECEIVED
-    RECEIVED --> PROCESSING: claim thành công
-    PROCESSING --> COMPLETED: side effect thành công
-    PROCESSING --> RETRYABLE: lỗi tạm thời
-    RETRYABLE --> PROCESSING: đến hạn và claim lại
-    PROCESSING --> FAILED: lỗi vĩnh viễn / hết retry
-    FAILED --> PROCESSING: thao tác phục hồi được cho phép
+    RECEIVED --> PROCESSING: claim succeeded
+    PROCESSING --> COMPLETED: side effect succeeded
+    PROCESSING --> RETRYABLE: transient error
+    RETRYABLE --> PROCESSING: due and re-claimed
+    PROCESSING --> FAILED: permanent error / retries exhausted
+    FAILED --> PROCESSING: authorized recovery action
     COMPLETED --> [*]
 ```
 
-Trạng thái phải được lưu bền vững và có quy tắc chuyển trạng thái rõ ràng. Không dùng một boolean `processed` nếu hệ thống cần phân biệt đang chạy, có thể retry và thất bại vĩnh viễn.
+States must be stored durably with explicit transition rules. Do not use a single boolean `processed` flag if the system needs to distinguish in-progress, retryable, and permanently failed work.
 
-## 3. Lưu trạng thái theo consumer và event ID
+## 3. Storing state per consumer and event ID
 
-Một event có thể được nhiều listener độc lập xử lý. Vì thế, dấu idempotency thường phải gắn với cả consumer và event ID, không chỉ event ID.
+A single event can be handled by multiple independent listeners. Thus, idempotency state typically must be keyed by both consumer and event ID, not event ID alone.
 
 ```sql
 CREATE TABLE event_processing_state (
@@ -71,22 +71,22 @@ CREATE TABLE event_processing_state (
 );
 ```
 
-Các trường quan trọng:
+Key columns:
 
-- `consumer_name` tách tiến độ của các projection/listener độc lập.
-- `event_id` định danh một lần phát event và phải giữ nguyên qua mọi lần giao lại.
-- `payload_hash` giúp phát hiện trường hợp cùng event ID nhưng payload thay đổi.
-- `status` biểu diễn trạng thái xử lý hiện tại.
-- `attempt_count` và `next_attempt_at` điều khiển retry.
-- `lease_until` xác định thời điểm quyền xử lý có thể được thu hồi nếu worker mất tích.
-- `lease_token` là số phiên tăng dần, hỗ trợ fencing worker cũ khi lease được cấp lại.
-- `completed_at` ghi thời điểm xử lý thành công.
+- `consumer_name` separates progress across independent projections/listeners.
+- `event_id` identifies a single event emission and must stay unchanged across all redeliveries.
+- `payload_hash` detects cases where the same event ID appears with a changed payload.
+- `status` represents the current processing state.
+- `attempt_count` and `next_attempt_at` control retries.
+- `lease_until` specifies when processing rights can be reclaimed if a worker disappears.
+- `lease_token` is a monotonically increasing version number supporting fencing of stale workers when a lease is reassigned.
+- `completed_at` records when processing succeeded.
 
-Hash chỉ là dấu kiểm tra nội dung; cần chọn thuật toán và cách canonicalize payload nhất quán. Nếu JSON có thứ tự field khác nhau nhưng cùng ý nghĩa, hash trên byte thô có thể khác. Có thể hash dữ liệu canonical hoặc các field nghiệp vụ quan trọng theo hợp đồng.
+The hash is purely a content verification fingerprint; choose a consistent hashing algorithm and canonicalization scheme. If JSON documents have different field ordering yet identical meaning, hashing raw bytes can produce different hashes. Hash canonicalized data or key business fields defined by the contract.
 
-## 4. Đọc trạng thái trước để chọn hành động
+## 4. Reading state first to select an action
 
-Một truy vấn đọc có thể phân loại tình huống trước khi handler cố claim:
+A read query can classify the situation before the handler attempts to claim:
 
 ```java
 public ProcessingDecision inspect(
@@ -112,27 +112,27 @@ public ProcessingDecision inspect(
 }
 ```
 
-Đây là ví dụ về cách phân loại, không phải thao tác giành quyền xử lý. Sau `inspect`, trạng thái có thể thay đổi do worker khác. Do đó, handler luôn phải thực hiện claim nguyên tử trước khi chạy side effect. Không được dựa riêng vào `SKIP_COMPLETED` hoặc `TRY_CLAIM` nếu cần bảo đảm nhất quán dưới tải đồng thời; quyết định cuối cùng phải được xác nhận trong transaction hoặc conditional update.
+This is an example of classification, not an operation that acquires processing rights. After `inspect`, another worker can change the state. Consequently, the handler must always perform an atomic claim before executing side effects. Never rely solely on `SKIP_COMPLETED` or `TRY_CLAIM` when consistency under concurrent load is required; the final decision must be confirmed inside a transaction or conditional update.
 
-## 5. Vì sao kiểm tra rồi mới ghi có race condition?
+## 5. Why checking before writing has a race condition
 
-Giả sử hai worker A và B nhận cùng event gần như đồng thời:
+Suppose two workers A and B receive the same event almost simultaneously:
 
-1. A đọc trạng thái và không tìm thấy event.
-2. B cũng đọc trạng thái và không tìm thấy event.
-3. A bắt đầu tạo hóa đơn.
-4. B cũng bắt đầu tạo hóa đơn.
-5. Cả hai cùng ghi trạng thái hoàn tất.
+1. A reads the state and finds no record for the event.
+2. B also reads the state and finds no record for the event.
+3. A begins generating an invoice.
+4. B also begins generating an invoice.
+5. Both record the completed state.
 
-Kết quả là hai side effect dù mỗi worker đều đã kiểm tra trạng thái trước xử lý. Đây là lỗi *time-of-check to time-of-use* (TOCTOU): điều kiện có thể thay đổi giữa lúc kiểm tra và lúc sử dụng.
+The result is two side effects even though both workers checked state before processing. This is a *time-of-check to time-of-use* (TOCTOU) bug: the condition can change between checking and acting.
 
-`existsById()` rồi `save()` không giải quyết được race này nếu hai câu lệnh không được bảo vệ bởi unique constraint hoặc khóa phù hợp. Cần kết hợp kiểm tra và claim bằng một thao tác nguyên tử tại database. Worker chỉ được xử lý khi claim thành công.
+`existsById()` followed by `save()` does not eliminate this race if the two statements are not protected by a unique constraint or appropriate lock. Combine checking and claiming into a single atomic database operation. A worker is permitted to process only when the claim succeeds.
 
-## 6. Claim nguyên tử bằng insert và unique constraint
+## 6. Atomic claim via insert and unique constraint
 
-Với tác vụ xử lý một lần và transaction ngắn, có thể dùng insert-if-absent. Unique key `(consumer_name, event_id)` bảo đảm chỉ một transaction tạo được dấu xử lý đầu tiên.
+For single-pass processing in a short transaction, you can use insert-if-absent. The unique key `(consumer_name, event_id)` ensures only one transaction creates the initial processing record.
 
-Ví dụ SQL theo PostgreSQL:
+PostgreSQL SQL example:
 
 ```sql
 INSERT INTO event_processing_state (
@@ -146,13 +146,13 @@ VALUES (
 ON CONFLICT (consumer_name, event_id) DO NOTHING;
 ```
 
-Ứng dụng kiểm tra số dòng được insert. Nếu một dòng được tạo, transaction hiện tại đã claim được event mới. Nếu không có dòng nào, event đã có trạng thái; đọc lại trạng thái mới nhất để quyết định bỏ qua, chờ hoặc retry. Với hệ quản trị khác, dùng cú pháp insert-if-absent tương đương và kiểm tra semantics cạnh tranh của database.
+The application checks the number of inserted rows. If one row was inserted, the current transaction claimed the new event. If zero rows were inserted, state already exists for the event; read the latest state to decide whether to skip, wait, or retry. For other database engines, use equivalent insert-if-absent syntax and verify the database's concurrency semantics.
 
-Nếu claim và cập nhật read model diễn ra trong cùng transaction, khi transaction commit thành công cả hai cùng bền vững. Nếu cập nhật read model lỗi, transaction rollback cả claim, cho phép lần giao lại thử lại. Mô hình này phù hợp với side effect nằm trong cùng database.
+If claiming and updating the read model occur in the same transaction, committing persists both atomically. If updating the read model fails, the transaction rolls back the claim as well, allowing redelivery to try again. This model fits side effects contained within the same database.
 
-## 7. Claim bằng conditional update cho retry
+## 7. Claiming via conditional update for retries
 
-Với trạng thái đã tồn tại, worker có thể claim lại khi event đang `RETRYABLE` và đã đến hạn, hoặc `PROCESSING` nhưng lease đã hết. Dùng một conditional update để chỉ một worker thắng:
+When a state record already exists, a worker can reclaim it if the event is `RETRYABLE` and due, or `PROCESSING` with an expired lease. Use a conditional update so only one worker wins:
 
 ```sql
 UPDATE event_processing_state
@@ -170,32 +170,32 @@ WHERE consumer_name = :consumer
   );
 ```
 
-Nếu số dòng cập nhật bằng một, worker đã claim thành công và phải đọc `lease_token` mới để nhận diện phiên xử lý. Nếu bằng không, trạng thái không còn đủ điều kiện hoặc worker khác đã claim trước. Sau đó, worker không được thực hiện side effect.
+If the updated row count is one, the worker claimed successfully and must read the new `lease_token` to identify this processing attempt. If zero, the state is no longer eligible or another worker claimed it first. In that case, the worker must not execute the side effect.
 
-Điều kiện thời gian cần được đánh giá theo clock thống nhất của database hoặc một nguồn thời gian được kiểm soát. Không so sánh `lease_until` từ đồng hồ máy worker khác nhau nếu độ lệch clock có thể làm hai worker cùng nghĩ lease đã hết.
+Time conditions should be evaluated against a consistent database clock or a controlled time source. Do not compare `lease_until` against clocks on different worker machines if clock skew could make two workers simultaneously believe a lease has expired.
 
-## 8. Dùng row lock hoặc optimistic locking khi phù hợp
+## 8. Using row locks or optimistic locking when appropriate
 
-Một lựa chọn khác là đọc bản ghi bằng `SELECT ... FOR UPDATE` trong transaction, kiểm tra trạng thái rồi chuyển sang `PROCESSING`. Row lock tuần tự hóa các transaction cùng thao tác trên bản ghi. Cách này dễ hiểu khi transaction ngắn, nhưng giữ lock trong lúc gọi mạng hoặc chạy tác vụ lâu sẽ làm tăng contention và có thể gây timeout.
+Another option is reading the row with `SELECT ... FOR UPDATE` inside a transaction, checking the status, and transitioning to `PROCESSING`. Row locks serialize transactions operating on the same record. This is straightforward for short transactions, but holding locks during network calls or long tasks increases contention and risks timeouts.
 
-Optimistic locking dùng cột `version` để phát hiện hai worker cùng cập nhật một trạng thái. Mỗi lần update yêu cầu version cũ; chỉ một transaction cập nhật thành công, transaction còn lại nhận conflict và phải đọc lại trạng thái. Cách này phù hợp khi xung đột hiếm và thao tác ngắn.
+Optimistic locking uses a `version` column to detect two workers updating the same state concurrently. Each update requires the prior version; only one transaction succeeds, while the other hits a conflict and must re-read the state. This works well when contention is low and operations are short.
 
-| Cơ chế | Phù hợp khi | Điểm cần chú ý |
+| Mechanism | Best suited when | Key caveat |
 |---|---|---|
-| Insert + unique constraint | Đăng ký event lần đầu và side effect trong một transaction | Phải xử lý conflict theo kết quả insert |
-| Conditional update | Claim trạng thái retry hoặc lease hết hạn | Điều kiện phải nằm trong câu lệnh update nguyên tử |
-| Pessimistic row lock | Cần đọc rồi chuyển trạng thái trong transaction ngắn | Không giữ lock trong lúc gọi dịch vụ bên ngoài |
-| Optimistic version | Xung đột ít, muốn phát hiện cập nhật cạnh tranh | Phải xử lý version conflict và đọc lại |
+| Insert + unique constraint | Registering an event for the first time with side effects in one transaction | Must handle conflict based on insert result |
+| Conditional update | Claiming retryable states or expired leases | Conditions must reside inside the atomic update statement |
+| Pessimistic row lock | Needing to read and transition state in a short transaction | Never hold locks while calling external services |
+| Optimistic version | Low conflict rates, detecting concurrent updates | Must handle version conflicts and re-read |
 
-Không có một cơ chế tối ưu cho mọi trường hợp. Chọn theo thời gian xử lý, mức cạnh tranh, khả năng của database và việc side effect có nằm trong cùng transaction hay không.
+No single mechanism is optimal for every scenario. Choose based on processing duration, contention level, database capabilities, and whether side effects share the same transaction.
 
-## 9. Xử lý trạng thái PROCESSING bị treo bằng lease
+## 9. Handling stalled PROCESSING states with leases
 
-Nếu worker claim event rồi bị dừng đột ngột, trạng thái `PROCESSING` có thể tồn tại mãi. Lease đặt thời hạn cho quyền xử lý. Khi `lease_until` đã qua, worker khác có thể claim lại bằng conditional update.
+If a worker claims an event and crashes abruptly, the `PROCESSING` state can linger forever. A lease sets an expiration time on processing rights. Once `lease_until` has passed, another worker can reclaim the event via conditional update.
 
-Lease cần dài hơn thời gian xử lý thông thường hoặc được gia hạn khi tác vụ còn hoạt động. Nếu tác vụ có thời gian không xác định, worker cần heartbeat để cập nhật lease. Không đặt lease quá ngắn vì worker đang chạy bình thường có thể bị thu hồi quyền; không đặt quá dài vì phục hồi sau crash sẽ chậm.
+The lease must be longer than typical processing duration or renewed while work remains active. For tasks of unpredictable duration, workers need heartbeats to extend the lease. Do not set the lease too short, or healthy running workers may lose ownership; do not set it too long, or crash recovery becomes slow.
 
-Chỉ kiểm tra lease chưa đủ để ngăn worker cũ tiếp tục sau khi quyền đã được cấp lại. Dùng `lease_token` tăng dần làm fencing token. Mọi cập nhật trạng thái cuối cùng phải kèm token hiện tại:
+Checking the lease alone is not enough to stop an old worker from continuing after ownership was reassigned. Use an incrementing `lease_token` as a fencing token. Every final state update must require the current token:
 
 ```sql
 UPDATE event_processing_state
@@ -209,26 +209,26 @@ WHERE consumer_name = :consumer
   AND lease_token = :leaseToken;
 ```
 
-Nếu worker cũ dùng token đã hết hiệu lực, update không thay đổi dòng nào. Với side effect bên ngoài, hệ thống đích cũng cần hỗ trợ fencing/idempotency nếu muốn ngăn worker cũ tạo tác động sau khi lease bị thu hồi; token trong database không thể tự hủy một HTTP request đã gửi.
+If an old worker uses a stale token, the update modifies zero rows. For external side effects, the target system must also support fencing/idempotency if you need to prevent an old worker from applying effects after lease revocation; a database token cannot cancel an HTTP request that was already dispatched.
 
-## 10. Ghi nhận hoàn tất và xử lý lỗi
+## 10. Recording completion and handling errors
 
-Chỉ chuyển sang `COMPLETED` sau khi side effect cần bảo vệ đã được xác nhận bền vững. Với thay đổi trong cùng database, cập nhật dữ liệu nghiệp vụ và trạng thái hoàn tất trong một transaction. Với lời gọi ngoài, cần ghi nhận kết quả có thể đối soát và dùng idempotency key của hệ thống đích.
+Transition to `COMPLETED` only after the protected side effect has been durably confirmed. For changes in the same database, update business data and completion status in a single transaction. For external calls, record reconcilable outcomes and pass an idempotency key to the target system.
 
-Khi lỗi xảy ra, phân loại rõ:
+When errors occur, classify them clearly:
 
-- Lỗi tạm thời: chuyển `RETRYABLE`, tính `next_attempt_at` theo backoff và tăng attempt count.
-- Lỗi dữ liệu hoặc hợp đồng: chuyển `FAILED` hoặc trạng thái chờ sửa dữ liệu, tránh retry vô hạn.
-- Lỗi nghiệp vụ không thể tự phục hồi: ghi lý do và chuyển cho quy trình xử lý thủ công.
-- Kết quả lời gọi ngoài không rõ ràng do timeout: tra cứu bằng request/idempotency key trước khi gửi lại.
+- Transient errors: transition to `RETRYABLE`, calculate `next_attempt_at` with backoff, and increment attempt count.
+- Data or contract errors: transition to `FAILED` or a status awaiting data correction to avoid infinite retries.
+- Non-recoverable business errors: record the reason and route to a manual handling workflow.
+- Ambiguous external call outcomes due to timeouts: query status by request/idempotency key before resending.
 
-Không đánh dấu `COMPLETED` chỉ vì handler đã nhận event hoặc đã bắt exception. Trạng thái phải phản ánh side effect thực sự đã hoàn tất. Đồng thời, không xóa bản ghi trạng thái khi chuyển sang `FAILED`; giữ lại lịch sử cần thiết để điều tra và replay có kiểm soát.
+Never mark `COMPLETED` merely because the handler received the event or caught an exception. Status must reflect actual completion of the side effect. Likewise, do not delete the state record when transitioning to `FAILED`; retain the history needed for investigation and controlled replays.
 
-## 11. Kết hợp với Spring Modulith
+## 11. Integrating with Spring Modulith
 
-Trong Spring Modulith, `@ApplicationModuleListener` thường được dùng cho listener bất đồng bộ sau commit trong transaction riêng. Event publication registry theo dõi publication cho từng listener và giữ thông tin về publication chưa hoàn tất để phục hồi theo cấu hình.
+In Spring Modulith, `@ApplicationModuleListener` is typically used for asynchronous listeners running after commit in a dedicated transaction. The Event Publication Registry tracks publications per listener and retains incomplete publication info for recovery per configuration.
 
-Một listener có thể đọc trạng thái idempotency và gọi service claim trước khi xử lý:
+A listener can inspect idempotency state and call a claiming service before processing:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -250,63 +250,63 @@ class PaymentCapturedListener {
 }
 ```
 
-`handler.handle` chịu trách nhiệm kiểm tra trạng thái, claim nguyên tử, thực hiện side effect và cập nhật kết quả. Nếu event đã `COMPLETED`, handler kết thúc an toàn. Nếu event đang được xử lý hoặc chưa đến hạn retry, handler không chạy side effect lần nữa. Nếu lỗi tạm thời, handler phải để lỗi hoặc trạng thái retry được xử lý theo chính sách đã cấu hình.
+`handler.handle` is responsible for checking state, atomically claiming, executing side effects, and updating the outcome. If the event is already `COMPLETED`, the handler exits safely. If the event is currently processing or not yet due for retry, the handler does not run the side effect again. On transient errors, the handler must let the error or retry state be handled according to the configured policy.
 
-Publication registry và bảng trạng thái idempotency có mục đích khác nhau. Registry theo dõi việc giao event đến listener; bảng trạng thái do ứng dụng quản lý tiến độ và quyền thực thi nghiệp vụ. Một publication có thể chưa được registry đánh dấu hoàn tất dù side effect đã xảy ra, vì vậy bảng idempotency giúp lần resubmit không lặp tác động.
+The publication registry and the idempotency state table serve different purposes. The registry tracks event delivery to listeners; the application-managed state table tracks business progress and execution ownership. A publication may still be incomplete in the registry even though the side effect already occurred, so the idempotency table prevents resubmissions from duplicating effects.
 
-## 12. Tách transaction claim khỏi công việc kéo dài
+## 12. Separating the claim transaction from long-running work
 
-Với tác vụ kéo dài hoặc gọi hệ thống bên ngoài, không giữ transaction database mở trong toàn bộ thời gian xử lý. Một quy trình thường dùng:
+For long-running tasks or external system calls, do not hold a database transaction open for the entire execution duration. A common workflow is:
 
-1. Transaction ngắn kiểm tra trạng thái và claim event, đặt `PROCESSING`, lease và token.
-2. Commit claim để worker khác nhìn thấy quyền xử lý.
-3. Thực hiện công việc bên ngoài bằng idempotency key ổn định.
-4. Transaction ngắn ghi kết quả `COMPLETED` hoặc `RETRYABLE`, với điều kiện lease token vẫn đúng.
+1. A short transaction checks state and claims the event, setting `PROCESSING`, lease, and token.
+2. Commit the claim so other workers see ownership.
+3. Perform the external work using a stable idempotency key.
+4. A short transaction records `COMPLETED` or `RETRYABLE`, conditional on the lease token still matching.
 
-Mô hình này yêu cầu xử lý crash ở giữa các bước. Nếu worker dừng sau khi side effect bên ngoài thành công nhưng trước khi ghi `COMPLETED`, lần claim lại có thể gọi hệ thống đích lần nữa. Vì vậy, bước gọi ngoài vẫn cần idempotency key hoặc khả năng tra cứu trạng thái. Lease giúp thu hồi công việc bị treo, còn idempotency ở hệ thống đích ngăn side effect trùng.
+This pattern requires handling crashes between steps. If a worker stops after the external side effect succeeds but before recording `COMPLETED`, a reclaim may invoke the target system again. Thus, the external call still needs an idempotency key or status lookup capability. Leases reclaim stalled work, while target-system idempotency prevents duplicate side effects.
 
-Nếu nhiều bước phải được điều phối, có thể dùng outbox hoặc process manager để lưu ý định công việc và trạng thái từng bước. Không cố gắng giữ một transaction database xuyên qua nhiều hệ thống độc lập.
+If multiple steps must be coordinated, use an outbox or process manager to record task intent and step-by-step state. Never try to span one database transaction across multiple independent systems.
 
-## 13. Kiểm thử kiểm tra trạng thái trước xử lý
+## 13. Testing pre-processing state checks
 
-Kiểm thử cần xác nhận quyết định dựa trên trạng thái và bảo đảm claim an toàn dưới cạnh tranh:
+Tests must verify state-driven decisions and ensure claiming is safe under contention:
 
-1. **Event chưa tồn tại:** trạng thái được tạo và chỉ một worker claim thành công.
-2. **Đã COMPLETED:** event được bỏ qua và side effect không chạy lại.
-3. **Đang PROCESSING:** worker thứ hai không được thực hiện side effect.
-4. **RETRYABLE chưa đến hạn:** chưa cho claim; sau thời điểm retry, một worker có thể claim.
-5. **Lease hết hạn:** một worker mới claim được và lease token tăng.
-6. **Worker cũ quay lại:** cập nhật hoàn tất với token cũ bị từ chối.
-7. **Payload conflict:** cùng event ID nhưng payload hash khác được phát hiện và chuyển điều tra.
-8. **Hai worker đồng thời:** unique constraint hoặc conditional update bảo đảm chỉ một worker thắng.
-9. **Crash giữa side effect và COMPLETED:** retry không lặp tác động nhờ idempotency key ở hệ thống đích.
-10. **Transaction rollback:** claim và thay đổi read model cùng rollback khi dùng transaction chung.
+1. **Non-existent event:** state is created and only one worker claims successfully.
+2. **Already COMPLETED:** event is skipped and the side effect does not re-run.
+3. **Currently PROCESSING:** a second worker is blocked from executing the side effect.
+4. **RETRYABLE before due time:** claiming is denied; after retry time, one worker can claim.
+5. **Expired lease:** a new worker claims successfully and the lease token increments.
+6. **Stale worker returns:** completion update with the old token is rejected.
+7. **Payload conflict:** same event ID with a differing payload hash is detected and routed for investigation.
+8. **Two concurrent workers:** unique constraint or conditional update guarantees only one worker wins.
+9. **Crash between side effect and COMPLETED:** retry does not duplicate impact thanks to target-system idempotency keys.
+10. **Transaction rollback:** claim and read-model changes roll back together when sharing a transaction.
 
-Các test cạnh tranh cần dùng database thật hoặc môi trường tích hợp có unique constraint, isolation và locking tương tự production. Mock repository không chứng minh được thao tác claim là nguyên tử. Cần kiểm thử cả thời điểm timeout, lease hết hạn và worker cũ tiếp tục chạy.
+Concurrency tests must use a real database or integration environment with unique constraints, isolation, and locking matching production. Mocking repositories cannot prove claiming is atomic. Also test timeouts, lease expiration, and returning stale workers.
 
-## 14. Quan sát và vận hành
+## 14. Observability and operations
 
-Theo dõi trạng thái giúp phát hiện event bị kẹt và phân biệt duplicate bình thường với sự cố:
+Tracking state helps detect stuck events and distinguish normal duplicates from incidents:
 
-- Số event theo `RECEIVED`, `PROCESSING`, `RETRYABLE`, `COMPLETED` và `FAILED`.
-- Tuổi lớn nhất của bản ghi `PROCESSING` và số lease hết hạn.
-- Tỷ lệ claim thành công, claim bị từ chối và conflict payload hash.
-- Attempt count, thời gian chờ retry, tỷ lệ thành công sau retry.
-- Số event bị bỏ qua vì đã hoàn tất và số lần gọi side effect ngoài.
-- Publication chưa hoàn tất trong event publication registry.
+- Event counts by `RECEIVED`, `PROCESSING`, `RETRYABLE`, `COMPLETED`, and `FAILED`.
+- Maximum age of `PROCESSING` records and count of expired leases.
+- Claim success rate, rejected claims, and payload hash conflicts.
+- Attempt counts, retry wait times, and post-retry success rates.
+- Events skipped as already completed and external side-effect invocation counts.
+- Incomplete publications in the Event Publication Registry.
 
-Log nên có `consumerName`, `eventId`, `payloadHash`, trạng thái trước/sau, `leaseToken`, attempt count, correlation ID và mã lỗi. Không ghi toàn bộ payload hoặc dữ liệu bí mật. Cảnh báo khi event ở `PROCESSING` quá lâu, retry tăng bất thường hoặc `FAILED` vượt ngưỡng.
+Logs should include `consumerName`, `eventId`, `payloadHash`, before/after statuses, `leaseToken`, attempt count, correlation ID, and error code. Do not log full payloads or secrets. Alert when events stay `PROCESSING` too long, retries spike unexpectedly, or `FAILED` counts exceed thresholds.
 
-Khi vận hành, chỉ cho phép replay hoặc reset trạng thái sau khi xác định side effect đã xảy ra đến đâu. Chuyển `COMPLETED` về `RECEIVED` một cách tùy tiện có thể tạo tác động trùng. Mọi thao tác sửa trạng thái thủ công nên có người thực hiện, lý do, event ID và dấu vết kiểm toán.
+In operations, allow replays or state resets only after verifying how far side effects have progressed. Arbitrarily resetting `COMPLETED` back to `RECEIVED` can cause duplicate impacts. Any manual state correction should record the operator, reason, event ID, and an audit trail.
 
-## 15. Những điểm cần nhớ
+## 15. Key takeaways
 
-- Đọc trạng thái trước xử lý giúp chọn hành động, nhưng kết quả đọc đơn lẻ không giành quyền xử lý và không ngăn race condition.
-- Dùng `eventId` ổn định cùng phạm vi `consumerName` để theo dõi trạng thái idempotency.
-- Claim phải nguyên tử bằng unique constraint, conditional update hoặc lock/version phù hợp.
-- Phân biệt `COMPLETED`, `PROCESSING`, `RETRYABLE` và `FAILED`; chỉ đánh dấu hoàn tất sau khi side effect đã bền vững.
-- Lease và fencing token hỗ trợ phục hồi worker bị treo, nhưng side effect ngoài vẫn cần idempotency ở hệ thống đích.
-- Spring Modulith publication registry theo dõi việc giao listener; trạng thái idempotency do ứng dụng quản lý bảo vệ tác động nghiệp vụ.
-- Kiểm thử duplicate, concurrency, lease expiry, crash giữa chừng và payload conflict.
+- Reading state before processing guides action selection, yet a read alone does not grant ownership and does not prevent race conditions.
+- Use a stable `eventId` scoped by `consumerName` to track idempotency state.
+- Claiming must be atomic via unique constraints, conditional updates, or appropriate locks/versions.
+- Distinguish `COMPLETED`, `PROCESSING`, `RETRYABLE`, and `FAILED`; mark completion only after side effects are durable.
+- Leases and fencing tokens support recovering stalled workers, yet external side effects still require target-system idempotency.
+- Spring Modulith's publication registry tracks listener delivery; application-managed idempotency state protects business effects.
+- Test duplicates, concurrency, lease expiry, mid-flight crashes, and payload conflicts.
 
-Khi handler kiểm tra trạng thái để hiểu tiến độ, claim quyền xử lý bằng thao tác nguyên tử và chỉ ghi `COMPLETED` sau khi side effect được xác nhận, ứng dụng có thể xử lý event lặp lại an toàn. Kết hợp trạng thái idempotency với event publication registry, retry và quan sát vận hành giúp giao tiếp giữa các module Spring Modulith đáng tin cậy hơn.
+When handlers inspect state to understand progress, claim execution rights atomically, and record `COMPLETED` only after side effects are confirmed, applications can handle repeated events safely. Combining idempotency state with the Event Publication Registry, retries, and operational observability makes communication across Spring Modulith modules far more reliable.

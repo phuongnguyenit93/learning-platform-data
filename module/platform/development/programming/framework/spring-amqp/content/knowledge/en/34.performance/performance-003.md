@@ -1,27 +1,27 @@
-# Tăng consumer concurrency theo năng lực hệ thống phía sau
+# Scaling Consumer Concurrency Based on Downstream Capacity
 
-Trong hệ thống dùng **RabbitMQ và Spring AMQP**, queue tồn đọng thường khiến ta nghĩ ngay: “Tăng số consumer lên là xử lý nhanh hơn”. Điều này chỉ đúng khi các consumer hiện tại **chưa khai thác hết năng lực xử lý** của ứng dụng và những hệ thống phía sau, chẳng hạn database, HTTP API, cache hoặc dịch vụ thanh toán. Nếu bottleneck là connection pool của PostgreSQL hoặc giới hạn request/giây của API đích, tăng consumer từ 8 lên 40 có thể khiến **throughput không tăng nhưng timeout, retry, redelivery và backlog tăng mạnh**.
+In a system using **RabbitMQ and Spring AMQP**, a growing queue backlog often prompts the immediate thought: "Just add more consumers to process faster." This only holds when existing consumers **have not yet exhausted the processing capacity** of the application and downstream systems, such as a database, HTTP API, cache, or payment service. If the bottleneck is PostgreSQL's connection pool or a target API's requests-per-second limit, raising consumers from 8 to 40 can leave **throughput flat while timeouts, retries, redeliveries, and backlogs surge**.
 
-Bài thuộc chương **Hiệu năng** của module **SPRING_AMQP**. Ta sẽ thực hành kết nối RabbitMQ bằng `RabbitTemplate` và `@RabbitListener`, hiểu exchange–queue–binding, phân biệt **consumer concurrency** với **prefetch**, tính ngân sách tài nguyên phía sau, đo throughput và độ trễ, rồi kết hợp publisher confirms, ACK sau commit, retry, dead-letter và quan sát hệ thống để xây luồng bất đồng bộ vừa nhanh vừa đáng tin cậy.
+This lesson belongs to the **Performance** chapter of the **SPRING_AMQP** module. We will practice connecting to RabbitMQ with `RabbitTemplate` and `@RabbitListener`, understanding exchange–queue–binding, distinguishing **consumer concurrency** from **prefetch**, sizing downstream resource budgets, measuring throughput and latency, and combining publisher confirms, post-commit ACKs, retries, dead-lettering, and observability to build asynchronous flows that are both fast and reliable.
 
-> **Nguyên tắc cốt lõi:** tăng consumer concurrency là **phân bổ thêm công việc đồng thời**. Nó **không tạo thêm** CPU, database connections, IOPS hay quota của hệ thống phụ thuộc. Giá trị concurrency đúng là giá trị có thể duy trì **tốc độ commit nghiệp vụ** trong SLO mà không làm downstream quá tải.
+> **Core principle:** increasing consumer concurrency **allocates more concurrent work**. It **does not create** extra CPU, database connections, IOPS, or downstream quotas. The right concurrency is the level that sustains **business commit rates** within SLO without overloading downstream dependencies.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ giữa số consumer, tốc độ vào queue, thời gian xử lý message và năng lực của downstream.
-2. Phân biệt **concurrency**, **prefetch**, **số replica**, **channel**, **message đang xử lý** và **message chưa ACK**.
-3. Cấu hình concurrency cố định hoặc co giãn của `SimpleMessageListenerContainer`, đồng thời hiểu điểm khác với `DirectMessageListenerContainer`.
-4. Ước lượng giới hạn concurrency từ **DB connection pool**, **HTTP rate limit**, **thread pool**, CPU, bộ nhớ và tài nguyên broker.
-5. Thiết kế benchmark tăng concurrency từng nấc dựa trên **throughput thành công, p95/p99 latency, error rate và queue age**.
-6. Nhận biết thời điểm thêm consumer không còn hiệu quả, thậm chí gây retry storm và thông lượng suy giảm.
-7. Giữ đúng ngữ nghĩa ACK, transaction, idempotency và retry/DLQ trong lúc scale.
-8. Xây dashboard, runbook và kế hoạch rollback khi consumer tăng làm hệ thống phía sau chịu tải quá mức.
+1. Explain the relationship between consumer count, queue arrival rate, message processing time, and downstream capacity.
+2. Distinguish **concurrency**, **prefetch**, **replica count**, **channels**, **messages in processing**, and **unacknowledged messages**.
+3. Configure fixed or elastic concurrency on `SimpleMessageListenerContainer`, while understanding how it differs from `DirectMessageListenerContainer`.
+4. Estimate concurrency limits from **DB connection pools**, **HTTP rate limits**, **thread pools**, CPU, memory, and broker resources.
+5. Design a step-by-step concurrency benchmark based on **successful throughput, p95/p99 latency, error rate, and queue age**.
+6. Recognize when adding consumers stops helping and instead causes retry storms and throughput degradation.
+7. Preserve ACK semantics, transactions, idempotency, and retry/DLQ behavior while scaling.
+8. Build dashboards, runbooks, and rollback plans when increased consumer concurrency overloads downstream systems.
 
-## 2. Bức tranh hệ thống: một queue, nhiều consumer, một downstream hữu hạn
+## 2. System Picture: One Queue, Many Consumers, Finite Downstream
 
-Giả sử Order Service publish `OrderPaid` vào `orders.events.exchange` với routing key `order.paid`. RabbitMQ dùng binding đưa message vào `billing.order-paid.queue`. Các `@RabbitListener` xử lý message, sau đó gọi Billing API và cập nhật database.
+Suppose Order Service publishes `OrderPaid` to `orders.events.exchange` with routing key `order.paid`. RabbitMQ routes messages via a binding into `billing.order-paid.queue`. `@RabbitListener` instances process messages, then call the Billing API and update the database.
 
 ~~~mermaid
 flowchart LR
@@ -31,282 +31,282 @@ flowchart LR
     Q --> C2["Consumer 2"]
     Q --> C3["Consumer 3"]
     Q --> CN["Consumer N"]
-    C1 --> API["Billing API<br/>quota hữu hạn"]
+    C1 --> API["Billing API<br/>finite quota"]
     C2 --> API
     C3 --> API
     CN --> API
-    API --> DB["Billing DB<br/>pool / IOPS hữu hạn"]
+    API --> DB["Billing DB<br/>finite pool / IOPS"]
 ~~~
 
-Nếu mỗi consumer chạy một handler đồng bộ, concurrency `C` xấp xỉ số **listener worker có thể thực hiện một xử lý tại cùng thời điểm**. Khi tăng `C`:
+If each consumer runs a synchronous handler, concurrency `C` approximates the number of **listener workers that can execute one processing unit at the same time**. When `C` increases:
 
-- Có nhiều message được lấy ra và xử lý song song hơn.
-- Tải đồng thời lên database/API tăng.
-- Tổng connection, thread, memory và message unacked có thể tăng.
-- Thứ tự hoàn tất message khó dự đoán hơn.
-- Khả năng duplicate hoặc retry khi downstream quá tải có thể tăng.
+- More messages are pulled and processed in parallel.
+- Concurrent load on the database/API increases.
+- Total connections, threads, memory, and unacked messages may grow.
+- Message completion order becomes less predictable.
+- Duplicates or retries when downstream overloads can increase.
 
-**Tăng consumer không làm producer hoặc exchange định tuyến nhanh hơn một cách tự động.** Nếu hạn chế nằm ở tốc độ publish, topology, queue leader, network hay broker resource alarm, phải xử lý bottleneck đó trước.
+**Adding consumers does not automatically make producers or exchange routing faster.** If the limit lies in publish speed, topology, queue leader, network, or broker resource alarms, address that bottleneck first.
 
-### 2.1. Phân biệt các đơn vị song song
+### 2.1. Distinguishing Units of Parallelism
 
-| Khái niệm | Ý nghĩa | Có luôn làm tăng business throughput? |
+| Concept | Meaning | Always Increases Business Throughput? |
 | --- | --- | --- |
-| **Consumer concurrency** | Số consumer có thể nhận/xử lý delivery đồng thời | Không, nếu downstream đã bão hòa |
-| **Prefetch** | Ngân sách delivery chưa ACK được broker cấp cho consumer | Không, tăng prefetch chủ yếu tăng số delivery ở trạng thái in-flight |
-| **Số replica** | Số process/pod ứng dụng | Có thể tăng tổng consumer và tổng kết nối tới DB/API |
-| **RabbitMQ channel** | Đường AMQP logic trong connection | Không đồng nghĩa một business worker độc lập |
-| **Unacked messages** | Delivery broker chưa nhận ACK | Không đồng nghĩa đang chạy CPU; có thể bị giữ chờ xử lý |
-| **Active DB connection** | Connection được mượn và đang dùng | Là tài nguyên hữu hạn, có thể trở thành bottleneck |
-| **HTTP in-flight requests** | Request đang chờ kết quả từ dịch vụ đích | Bị giới hạn bởi quota, pool và độ trễ |
+| **Consumer concurrency** | Number of consumers able to receive/process deliveries concurrently | No, if downstream is already saturated |
+| **Prefetch** | Budget of unacked deliveries granted by the broker to a consumer | No, raising prefetch mainly increases in-flight deliveries |
+| **Replica count** | Number of application processes/pods | Can increase total consumers and total DB/API connections |
+| **RabbitMQ channel** | Logical AMQP path inside a connection | Does not equal an independent business worker |
+| **Unacked messages** | Deliveries whose ACK the broker has not yet received | Does not mean running on CPU; may sit waiting to be processed |
+| **Active DB connections** | Connections borrowed and currently in use | Finite resource that can become a bottleneck |
+| **HTTP in-flight requests** | Requests awaiting responses from target service | Bounded by quota, pool, and latency |
 
-Cần đọc từng metric đúng phạm vi. Một queue có 2.000 unacked không chứng minh có 2.000 transaction thực sự đang chạy; phần lớn có thể chỉ **được prefetch rồi nằm chờ trong client**.
+Read each metric within its exact scope. A queue with 2,000 unacked messages does not prove 2,000 transactions are actually running; most may simply be **prefetched and waiting on the client**.
 
-## 3. Vì sao concurrency tăng không tuyến tính?
+## 3. Why Concurrency Does Not Scale Linearly
 
-Tốc độ xử lý tối đa lý tưởng của `C` worker đồng bộ, mỗi worker mất trung bình `W` giây cho một message, có thể ước lượng:
+The ideal maximum processing rate of `C` synchronous workers, each taking `W` seconds on average per message, can be approximated as:
 
 \[
 \mu_{\text{worker}} \approx \frac{C}{W}
 \]
 
-Ví dụ `C=4` và thời gian xử lý trung bình `W=0{,}2\ \text{s}`, năng lực lý tưởng khoảng `20 message/s`. Tăng lên `C=8` có thể nâng gần `40 message/s` **nếu W không đổi** và downstream còn dư năng lực.
+For example, with `C=4` and average processing time `W=0{,}2\ \text{s}`, ideal capacity is around `20 message/s`. Increasing to `C=8` can bring it close to `40 message/s` **if W stays constant** and downstream still has headroom.
 
-Nhưng khi quá nhiều consumer cùng gọi DB, thời gian xử lý có thể tăng. Giả sử:
+However, when too many consumers hit the DB together, processing time can climb. Suppose:
 
-| Consumer đồng thời | W trung bình quan sát | Tốc độ lý tưởng theo C/W |
+| Concurrent Consumers | Observed Mean W | Ideal Rate via C/W |
 | ---: | ---: | ---: |
-| 2 | 0,20 s | 10 msg/s |
-| 4 | 0,20 s | 20 msg/s |
-| 8 | 0,23 s | ~35 msg/s |
-| 12 | 0,40 s | 30 msg/s |
-| 20 | 1,10 s | ~18 msg/s |
+| 2 | 0.20 s | 10 msg/s |
+| 4 | 0.20 s | 20 msg/s |
+| 8 | 0.23 s | ~35 msg/s |
+| 12 | 0.40 s | 30 msg/s |
+| 20 | 1.10 s | ~18 msg/s |
 
-Các số liệu **minh họa một thí nghiệm**, không phải đặc tính cố định của Spring AMQP. Từ `C=8` lên `C=20`, throughput lại giảm vì `W` tăng mạnh, chẳng hạn do pool contention, database lock hay API throttling.
+These figures **illustrate a hypothetical experiment**, not a fixed property of Spring AMQP. From `C=8` to `C=20`, throughput actually drops because `W` spikes—for example due to pool contention, database locks, or API throttling.
 
-**Tăng concurrency chỉ đáng giá khi tốc độ hoàn thành nghiệp vụ tăng ổn định mà thời gian xử lý, timeout và retry vẫn trong giới hạn.**
+**Increasing concurrency is only worthwhile when business completion rate grows steadily while processing time, timeouts, and retries stay within bounds.**
 
-### 3.1. Luồng vào queue cũng quan trọng
+### 3.1. Queue Ingress Rate Matters Too
 
-Gọi:
+Let:
 
-- `λ`: tốc độ message hợp lệ **đến queue** (message/s).
-- `μ`: tốc độ message được **xử lý và hoàn tất** (message/s).
-- `B`: số message ready đang tồn đọng.
+- `λ`: rate of valid messages **arriving at the queue** (message/s).
+- `μ`: rate of messages **processed and completed** (message/s).
+- `B`: number of ready messages waiting in backlog.
 
-Mô hình gần đúng:
+Approximate model:
 
 \[
 \frac{dB}{dt} \approx \lambda-\mu
 \]
 
-Nếu `λ=150/s` và `μ=120/s`, queue tăng khoảng `30 message/s` hay `1.800 message/phút`. Tăng consumer chỉ hữu ích nếu có thể nâng `μ` bằng cách dùng capacity **còn dư** của downstream.
+If `λ=150/s` and `μ=120/s`, the queue grows by roughly `30 message/s` or `1,800 messages/minute`. Adding consumers only helps if it raises `μ` by tapping **spare** downstream capacity.
 
-Nếu downstream chịu tối đa `140/s` ổn định, việc cố tăng tới `250/s` có thể làm timeout và retry, khiến `μ` thực tế còn thấp hơn `140/s`.
+If downstream can sustain at most `140/s` stably, trying to push `250/s` can trigger timeouts and retries, driving actual `μ` even lower than `140/s`.
 
-### 3.2. Thời gian xả backlog
+### 3.2. Backlog Drain Time
 
-Nếu input và tốc độ hoàn thành ổn định, `μ>λ`:
+If arrival and completion rates are steady with `μ>λ`:
 
 \[
 T_{\text{drain}}\approx \frac{B}{\mu-\lambda}
 \]
 
-Với `B=6.000`, `λ=100/s`, `μ=160/s` thì ước lượng lý tưởng là **100 giây**. Không nên dùng công thức này như SLA cứng: retries, message sizes khác nhau, network jitter, variation trong DB và lệch phân phối làm kết quả thực khác mô hình.
+With `B=6,000`, `λ=100/s`, `μ=160/s`, the ideal estimate is **100 seconds**. Do not treat this formula as a hard SLA: retries, varying message sizes, network jitter, DB variance, and skewed distributions make actual results diverge from the model.
 
-## 4. Dùng Little's Law để ước lượng số xử lý đồng thời
+## 4. Using Little's Law to Estimate Concurrency
 
-Theo quan hệ Little trong điều kiện hệ thống đủ ổn định:
+Under Little's relationship when the system is sufficiently stable:
 
 \[
 L \approx \lambda_{\text{completed}}\times W
 \]
 
-Trong đó:
+Where:
 
-- `L`: số công việc đồng thời trung bình đang được xử lý.
-- `λ_completed`: throughput hoàn tất trung bình.
-- `W`: thời gian một công việc ở vùng xử lý đó.
+- `L`: average number of concurrent work items currently in processing.
+- `λ_completed`: average completion throughput.
+- `W`: time a work item spends in that processing stage.
 
-Ví dụ muốn xử lý `100 message/s`, một handler đồng bộ mất trung bình `0{,}15s`. Nhu cầu đồng thời trung bình lý tưởng:
+For example, to process `100 message/s` when a synchronous handler averages `0{,}15s`, the ideal average concurrency needed is:
 
 \[
 L \approx 100\times0{,}15=15
 \]
 
-Vì có dao động thời gian, nên **không nên chọn chính xác 15 rồi tuyên bố đã đạt 100/s**. Cần đo p95/p99, jitter, connection contention và thêm headroom. Quan trọng hơn, **downstream phải chịu được 100/s**. Little's Law không tạo capacity mới.
+Because durations fluctuate, **do not pick exactly 15 and declare 100/s achieved**. Measure p95/p99, jitter, and connection contention, and add headroom. More importantly, **downstream must withstand 100/s**. Little's Law creates no new capacity.
 
-### 4.1. Mean và p95/p99 không thay thế nhau
+### 4.1. Mean and p95/p99 Do Not Replace Each Other
 
-- **Mean latency** hữu ích để ước lượng đồng thời trung bình.
-- **p95/p99** giúp kiểm tra tail latency, timeout và khả năng xuất hiện queueing.
-- Chỉ dùng `C / p95` làm throughput tối đa thường quá bi quan; chỉ dùng `C / mean` làm SLA lại quá lạc quan.
-- Benchmark cần đo cả **business commit rate** và độ trễ phân vị dưới tải thật.
+- **Mean latency** is useful for estimating average concurrency.
+- **p95/p99** checks tail latency, timeouts, and queueing buildup.
+- Using `C / p95` alone as max throughput is overly pessimistic; using `C / mean` alone as an SLA is overly optimistic.
+- Benchmarks must measure both **business commit rate** and percentile latencies under realistic load.
 
-Nếu handler gọi Billing API mất p99 3 giây nhưng median 100 ms, một vài yêu cầu rất chậm có thể giữ consumer lâu và làm giảm công suất. Có thể giải quyết bằng timeout hợp lý, circuit breaker, retry có delay hoặc tách xử lý dài sang workflow riêng, thay vì chỉ tăng số consumer.
+If a handler calls the Billing API with a 3-second p99 but a 100 ms median, a few very slow requests can pin consumers for a long time and cut capacity. Solve this with sensible timeouts, circuit breakers, delayed retries, or offloading long work to a separate workflow rather than just adding consumers.
 
-## 5. Xác định bottleneck trước khi tăng concurrency
+## 5. Identify the Bottleneck Before Increasing Concurrency
 
-Một consumer handler có thể qua nhiều giai đoạn:
+A consumer handler can pass through multiple stages:
 
 ~~~mermaid
 flowchart LR
-    A["Nhận delivery"] --> B["Deserialize / validate"]
+    A["Receive delivery"] --> B["Deserialize / validate"]
     B --> C["DB read/write"]
     C --> D["HTTP downstream"]
     D --> E["DB commit"]
     E --> F["Container ACK"]
 ~~~
 
-Đo từng giai đoạn để biết thời gian nằm ở đâu.
+Time each stage to see where latency goes.
 
-| Tín hiệu | Bottleneck có thể | Kiểm tra tiếp |
+| Signal | Possible Bottleneck | What to Check Next |
 | --- | --- | --- |
-| CPU app 90–100%, GC pressure | CPU-bound serialization/computation | Profiling, heap, CPU quotas, cores |
-| Hikari pending connections tăng | DB pool thiếu hoặc query giữ connection lâu | DB active/idle/pending, SQL latency |
-| DB CPU/IOPS/locks cao | DB đã bão hòa | Query plan, indexes, transaction duration, locks |
-| HTTP 429/503 hoặc timeout tăng | Quota hoặc downstream quá tải | HTTP rate, in-flight, breaker, rate limit |
-| RabbitMQ resource alarm, publisher blocked | Broker memory/disk pressure | Node alarms, disk, memory, queue bytes |
-| Unacked tăng, ACK rate không tăng | Handler chậm, prefetch quá cao, quên ACK | Listener traces, prefetch, ACK mode |
-| Ready tăng nhưng consumer count=0 | Consumer không tồn tại | Container startup, vhost, permissions |
-| Delivery rate cao, commit rate thấp | Retry/requeue/poison loop | Redelivery, DLQ, exception classes |
+| App CPU 90–100%, GC pressure | CPU-bound serialization/computation | Profiling, heap, CPU quotas, cores |
+| Hikari pending connections rising | Undersized DB pool or queries holding connections long | DB active/idle/pending, SQL latency |
+| High DB CPU/IOPS/locks | DB saturated | Query plans, indexes, transaction duration, locks |
+| HTTP 429/503 or timeouts rising | Quota or downstream overloaded | HTTP rate, in-flight, breaker, rate limit |
+| RabbitMQ resource alarm, blocked publishers | Broker memory/disk pressure | Node alarms, disk, memory, queue bytes |
+| Unacked growing, ACK rate flat | Slow handler, prefetch too high, forgotten ACK | Listener traces, prefetch, ACK mode |
+| Ready growing but consumer count=0 | No active consumers | Container startup, vhost, permissions |
+| High delivery rate, low commit rate | Retry/requeue/poison loop | Redeliveries, DLQ, exception classes |
 
-Điểm tối ưu **không nhất thiết là tăng concurrency**. Có khi tối ưu SQL hoặc giảm N+1 query làm `W` giảm một nửa, đồng nghĩa tăng throughput mà không tạo thêm connection.
+The optimal fix **is not necessarily increasing concurrency**. Sometimes optimizing SQL or eliminating N+1 queries cuts `W` in half, increasing throughput without adding a single connection.
 
-## 6. Các giới hạn của downstream phải được tính theo *tổng* instance
+## 6. Downstream Limits Must Be Budgeted Across *All* Instances
 
-Ứng dụng chạy nhiều pod. Một cấu hình `concurrency=10` thường được hiểu là **10 consumer trong mỗi instance** đối với queue/listener tương ứng, không phải 10 consumer của toàn deployment.
+Applications run across multiple pods. A `concurrency=10` setting typically means **10 consumers per instance** for that queue/listener, not 10 consumers across the entire deployment.
 
-Nếu có `N` pod và mỗi pod có `C` consumer cùng đọc một queue:
+With `N` pods, each running `C` consumers on the same queue:
 
 \[
 C_{\text{total}}\approx N\times C
 \]
 
-Ví dụ 4 pod, mỗi pod cấu hình 8 consumer ⇒ khoảng **32 consumer đồng thời**. Tăng lên 12 consumer/pod tạo tối đa **48 worker**, và các worker này có thể cùng gọi một database/API.
+For instance, 4 pods with 8 consumers each ⇒ about **32 concurrent consumers**. Raising to 12 consumers/pod yields up to **48 workers**, all potentially hitting the same database/API.
 
-Cần phân biệt **số consumer được tạo**, **số đang làm việc thực tế** và **số resource lease đồng thời**. Một consumer có thể xử lý JSON mà chưa lấy DB connection; một handler khác có thể giữ DB connection trong lúc chờ HTTP. Đo pool usage thực thay vì mặc định 1 consumer luôn chiếm đúng 1 connection suốt toàn bộ thời gian.
+Distinguish **created consumers**, **actively working consumers**, and **concurrent resource leases**. One consumer might be parsing JSON before acquiring a DB connection; another handler might hold a DB connection while waiting on HTTP. Measure actual pool usage rather than assuming 1 consumer always holds 1 connection for its entire execution.
 
-### 6.1. Ngân sách DB connection
+### 6.1. DB Connection Budget
 
-Giả sử:
+Suppose:
 
-- Database cho phép tối đa `80` connection.
-- Dành `20` cho admin, migration, API trực tiếp và headroom.
-- Ba replica cùng sử dụng database.
-- Mỗi message đồng thời có thể giữ tối đa **một** DB connection trong phần transaction.
+- The database allows at most `80` connections.
+- Reserve `20` for admin, migrations, direct APIs, and headroom.
+- Three replicas share the database.
+- Each concurrent message can hold at most **one** DB connection during its transaction.
 
-Ngân sách lý thuyết cho mỗi replica:
+Theoretical budget per replica:
 
 \[
 C_{\text{DB,pod}} \lesssim
 \left\lfloor \frac{80-20}{3}\right\rfloor = 20
 \]
 
-Đây **không phải đề xuất đặt ngay concurrency=20**. Hikari pool, API traffic cùng JVM, thời gian giao dịch, spike và các tác vụ khác có thể cần giới hạn thấp hơn, chẳng hạn 8–12 để dành headroom.
+This is **not a recommendation to immediately set concurrency=20**. Hikari pool sizing, HTTP API traffic in the same JVM, transaction duration, bursts, and background tasks may warrant a lower cap such as 8–12 to preserve headroom.
 
-Nếu mỗi pod đặt `spring.datasource.hikari.maximum-pool-size=12`, tổng pool tối đa của ba pod là **36 connections**. Concurrency vượt 12/pod có thể vẫn chạy nếu không phải worker nào cũng dùng DB cùng lúc; nhưng khi mọi worker đồng loạt vào transaction, sẽ có thread **đợi connection**, tăng thời gian xử lý và giảm tốc độ ACK.
+If each pod sets `spring.datasource.hikari.maximum-pool-size=12`, the maximum total pool across three pods is **36 connections**. Concurrency above 12/pod can still run if not all workers hit the DB simultaneously; however, when all workers enter transactions at once, threads will **wait for connections**, raising processing duration and slowing ACKs.
 
-### 6.2. Ngân sách HTTP API phía sau
+### 6.2. Downstream HTTP API Budget
 
-Giả sử Billing API chịu ổn định **120 request/s** và mỗi message tạo **một** request. Với ba pod, phần quota công bằng khoảng `40 req/s/pod`. Nếu thời gian HTTP trung bình `0{,}25s`:
+Suppose the Billing API sustains **120 request/s** and each message sends **one** request. Across three pods, a fair share is around `40 req/s/pod`. If mean HTTP latency is `0{,}25s`:
 
 \[
 C_{\text{HTTP,pod}}\approx40\times0{,}25=10
 \]
 
-Nếu consumer chỉ làm việc gọi HTTP đồng bộ, mức đồng thời khoảng 10/pod có thể đã đủ dùng quota; nâng lên 30/pod không biến API thành 360 req/s. Tại tải cao, API bắt đầu trả 429, latency tăng, retry làm áp lực thêm.
+If the consumer only makes synchronous HTTP calls, concurrency around 10/pod may already saturate the quota; raising to 30/pod will not turn the API into 360 req/s. Under high load, the API begins returning 429s, latency climbs, and retries compound pressure.
 
-Nên có **client-side rate limiter/bulkhead** và timeout. Một con số concurrency theo pod còn phải tính các client cùng dùng API từ dịch vụ khác; không nên chiếm hết quota của tổ chức.
+Use a **client-side rate limiter/bulkhead** and timeouts. Per-pod concurrency must also account for other services sharing the same API quota; one consumer service must not starve the organization's quota.
 
-### 6.3. Capacity không chỉ là DB và HTTP
+### 6.3. Capacity Is Not Only DB and HTTP
 
-| Tài nguyên | Giới hạn đo được | Tác động khi vượt |
+| Resource | Measurable Limit | Impact When Exceeded |
 | --- | --- | --- |
-| CPU cores/container quota | CPU utilization, throttling | Handler và GC chậm, tail latency tăng |
-| Memory/heap | GC pause, object allocation, unacked body bytes | OOM, reconnect, redelivery |
-| DB pool | Active/idle/pending, acquisition timeout | Thread đứng chờ, transaction kéo dài |
-| DB server | CPU, IOPS, WAL, locks | Query chậm và deadlock |
-| HTTP pool | Max connections, pending acquire | Chờ socket, timeout |
-| HTTP quota | 429, rate-limit headers, contract | Lỗi tạm thời và retry storm |
-| Thread pool | Active, queue, rejected tasks | Listener kẹt hoặc tăng queue nội bộ |
-| RabbitMQ | Queue throughput, connections/channels, alarms | Broker block publish hoặc consumer lag |
-| External payment service | Request quota, idempotency contract | Side effect trùng hoặc bị throttled |
+| CPU cores/container quota | CPU utilization, throttling | Handlers and GC slow down, tail latency climbs |
+| Memory/heap | GC pauses, object allocation, unacked body bytes | OOM, reconnects, redeliveries |
+| DB pool | Active/idle/pending, acquisition timeout | Threads block waiting, transactions stretch |
+| DB server | CPU, IOPS, WAL, locks | Slow queries and deadlocks |
+| HTTP pool | Max connections, pending acquires | Socket waits, timeouts |
+| HTTP quota | 429, rate-limit headers, contract | Transient failures and retry storms |
+| Thread pool | Active, queued, rejected tasks | Stalled listeners or growing internal queues |
+| RabbitMQ | Queue throughput, connections/channels, alarms | Broker blocks publishers or consumer lag grows |
+| External payment service | Request quota, idempotency contract | Duplicate side effects or throttling |
 
-**Concurrency hợp lý là điểm thấp nhất của những ngưỡng đang ràng buộc luồng**, có dự phòng cho dao động và failure recovery.
+**Sensible concurrency is the lowest of the binding constraints on the flow**, with margin for variance and failure recovery.
 
-## 7. Phân biệt concurrency với prefetch trong RabbitMQ
+## 7. Distinguishing Concurrency from Prefetch in RabbitMQ
 
-`prefetch` giới hạn số delivery chưa ACK broker gửi cho consumer trước khi cần ACK tiếp theo, theo semantics RabbitMQ/AMQP 0-9-1. Trong cách dùng RabbitMQ phổ biến, QoS được áp dụng theo **consumer**; phải kiểm tra version/container nếu có cấu hình QoS khác.
+`prefetch` caps how many unacknowledged deliveries the broker sends to a consumer before further ACKs are needed, per RabbitMQ/AMQP 0-9-1 semantics. In standard RabbitMQ usage, QoS applies per **consumer**; check version/container behavior if using other QoS modes.
 
-Ví dụ:
+Example:
 
-- 4 consumer; `prefetch=20`.
-- Broker có thể giao tổng khoảng **80 message chưa ACK** cho bốn consumer.
-- Nhưng nếu mỗi consumer xử lý **một message đồng bộ tại một thời điểm**, chỉ khoảng bốn business handler đang chạy đồng thời.
+- 4 consumers; `prefetch=20`.
+- The broker can dispatch roughly **80 unacknowledged messages** across the four consumers.
+- Yet if each consumer handles **one synchronous message at a time**, only about four business handlers run concurrently.
 
-Những message còn lại có thể đang được giữ ở phía client, không còn ở trạng thái ready tại broker.
+The remaining messages sit buffered on the client side, no longer in the broker's ready state.
 
-### 7.1. Vì sao prefetch quá lớn làm quan sát khó?
+### 7.1. Why Excessive Prefetch Hurts Observability
 
-Với `C_total=40` và `prefetch=100`, có thể có hàng nghìn delivery **unacked** dù ứng dụng chỉ xử lý 40 message đồng thời. Hệ quả:
+With `C_total=40` and `prefetch=100`, thousands of **unacked** deliveries can accumulate even though the application only executes 40 messages concurrently. Consequences:
 
-- Thêm memory ở client/broker để theo dõi delivery.
-- Message có thể bị phân phối thiếu công bằng cho consumer xử lý chậm.
-- Khi pod crash, số delivery phải redeliver lớn.
-- Queue ready giảm mạnh, khiến dashboard đánh giá quá lạc quan.
-- Khi ACK theo batch, lỗi có thể ảnh hưởng nhiều delivery cùng chu kỳ.
+- Extra client/broker memory to track deliveries.
+- Unfair distribution where slow consumers hoard messages.
+- Large redelivery waves when a pod crashes.
+- Queue `ready` drops sharply, making dashboards look overly optimistic.
+- When ACKs are batched, an error can affect multiple deliveries in the same cycle.
 
-**Prefetch không phải “số worker”.** Nếu mục tiêu là tăng tốc gọi API/DB, tăng prefetch từ 20 lên 1.000 không tạo thêm handler chạy song song.
+**Prefetch is not "worker count".** If the goal is calling DB/API faster, raising prefetch from 20 to 1,000 does not create more parallel handlers.
 
-### 7.2. Cách chọn prefetch thực dụng
+### 7.2. Practical Prefetch Selection
 
-- Bắt đầu bằng một giá trị vừa phải, chẳng hạn `10–30`, khi message đồng kích thước và handler đồng bộ; đây chỉ là **điểm bắt đầu thử nghiệm**.
-- Nếu message nặng, yêu cầu latency thấp hoặc memory giới hạn, thử prefetch thấp hơn.
-- Nếu handler cực nhanh, round-trip ACK là giới hạn thực sự, prefetch có thể cần tăng nhưng phải đo.
-- Với giao dịch cần thứ tự nghiêm ngặt hoặc in-flight thấp, `prefetch=1` có thể thích hợp.
-- Kiểm tra `messages_unacked`, unfair distribution, redelivery và handler time khi thay đổi.
+- Start with a moderate value such as `10–30` when messages are uniformly sized and handlers are synchronous; this is only an **experimental starting point**.
+- If messages are heavy, low latency is required, or memory is tight, test lower prefetch values.
+- If handlers are ultra-fast so ACK round-trips become the bottleneck, prefetch may need to increase—verify by measuring.
+- For transactions requiring strict ordering or minimal in-flight state, `prefetch=1` may fit best.
+- Watch `messages_unacked`, unfair distribution, redeliveries, and handler duration when adjusting.
 
-Đừng gắn một con số “tối ưu toàn cục”. Giá trị đúng phụ thuộc message size, batch handling, network latency, loại queue, concurrency và nhu cầu ordering.
+Do not hardcode a "universal optimum". The right value depends on message size, batching, network latency, queue type, concurrency, and ordering needs.
 
-## 8. Spring AMQP có hai kiểu listener container phổ biến
+## 8. Spring AMQP's Two Common Listener Container Types
 
 ### 8.1. `SimpleMessageListenerContainer` (SMLC)
 
-SMLC có các thông số:
+SMLC exposes:
 
-- `concurrentConsumers`: số consumer tối thiểu cần duy trì.
-- `maxConcurrentConsumers`: số consumer tối đa khi dùng co giãn tự động.
-- `prefetchCount`: số delivery chưa ACK được cấp cho mỗi consumer theo cấu hình.
-- Các khoảng trigger/min interval giúp SMLC tăng/giảm consumer dựa trên **mức độ hoạt động của consumer**.
+- `concurrentConsumers`: minimum consumers to maintain.
+- `maxConcurrentConsumers`: maximum consumers when using automatic scaling.
+- `prefetchCount`: unacknowledged deliveries granted per consumer as configured.
+- Trigger/min intervals allowing SMLC to scale consumers up/down based on **consumer activity levels**.
 
-Nếu min bằng max, số consumer mục tiêu gần như cố định. Nếu min thấp hơn max, SMLC có thể điều chỉnh số consumer trong khoảng đó khi có tải/idle. **Thuật toán này không biết database của bạn đã quá tải hay chưa.** Nó đánh giá hoạt động của consumer, không phải một autoscaler theo p95 DB latency.
+If min equals max, the target consumer count is essentially fixed. If min is below max, SMLC can adjust consumer count within that range under load/idle periods. **This algorithm has no idea whether your database is overloaded.** It evaluates consumer activity, not DB p95 latency.
 
 ### 8.2. `DirectMessageListenerContainer` (DMLC)
 
-DMLC kết nối mô hình consumer và delivery callbacks theo cách khác SMLC; thông số thường dùng là:
+DMLC wires consumers and delivery callbacks differently from SMLC; common settings include:
 
-- `consumersPerQueue`: số consumer trên từng queue.
-- `prefetchCount` và các thành phần connection/executor tương ứng.
+- `consumersPerQueue`: number of consumers per queue.
+- `prefetchCount` and corresponding connection/executor components.
 
-Không chép trực tiếp logic `concurrentConsumers/maxConcurrentConsumers` của SMLC sang DMLC. DMLC phù hợp một số mô hình có nhiều queue, nhưng số thread/callback và khả năng tiêu thụ phải được đo theo workload; **consumersPerQueue** nhân với số queue liên quan có thể tạo nhiều consumer hơn dự kiến.
+Do not copy SMLC's `concurrentConsumers/maxConcurrentConsumers` logic directly to DMLC. DMLC suits certain multi-queue topologies, but thread/callback counts and consumption capacity must be measured for the workload; **consumersPerQueue** multiplied by the number of queues can create more consumers than expected.
 
-### 8.3. So sánh
+### 8.3. Comparison
 
-| Khía cạnh | SMLC | DMLC |
+| Aspect | SMLC | DMLC |
 | --- | --- | --- |
-| Cấu hình concurrency cơ bản | `concurrentConsumers`, `maxConcurrentConsumers` | `consumersPerQueue` |
-| Co giãn container | Có trigger hoạt động/idle trong khoảng min–max | Không dùng cùng cơ chế min–max của SMLC |
-| Số queue lớn | Cần xem thread/consumer/monitoring overhead | Có thể phù hợp hơn trong một số mô hình đa queue |
-| Prefetch | Có | Có |
-| ACK, retry/DLQ | Được cấu hình qua listener và error handling | Tương tự về mục tiêu, khác lifecycle nội bộ |
-| Chọn loại nào | Dựa trên workload và khả năng đo/điều chỉnh | Không mặc định “Direct luôn nhanh hơn” |
+| Basic concurrency config | `concurrentConsumers`, `maxConcurrentConsumers` | `consumersPerQueue` |
+| Container scaling | Activity/idle triggers within min–max | Does not use SMLC's min–max scaling mechanism |
+| Large queue counts | Watch thread/consumer/monitoring overhead | May fit certain multi-queue setups better |
+| Prefetch | Yes | Yes |
+| ACK, retry/DLQ | Configured via listener and error handling | Similar goals, different internal lifecycle |
+| Which to choose | Based on workload and measurability/tuning | Never assume "Direct is always faster" |
 
-Trong bài này, phần code chính dùng **SMLC** vì cung cấp cả concurrency tối thiểu và tối đa để thực hành tăng tải có kiểm soát.
+In this lesson, the main code uses **SMLC** because it offers both minimum and maximum concurrency for practicing controlled load increases.
 
-## 9. Cấu hình concurrency bằng Spring Boot
+## 9. Configuring Concurrency in Spring Boot
 
-Khi sử dụng Spring Boot 3.x với `spring-boot-starter-amqp` và SMLC, có thể bắt đầu bằng một cấu hình có giới hạn:
+Using Spring Boot 3.x with `spring-boot-starter-amqp` and SMLC, you can start with a bounded configuration:
 
 ~~~yaml
 spring:
@@ -336,18 +336,18 @@ spring:
       connection-timeout: 2s
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Mỗi instance khởi đầu với khoảng **2 consumer** cho listener factory phù hợp, có thể tăng tối đa **8 consumer** khi container nhận thấy đủ hoạt động.
-- Mỗi consumer có giới hạn prefetch 20: khi đạt 8 consumer, tổng unacked ngân sách có thể lên khoảng **160 delivery/instance**, không phải 160 business handler chạy đồng thời.
-- Pool DB tối đa 12 connection/instance. Đây **không** có nghĩa có thể dành trọn 12 connection cho listener nếu HTTP controller hoặc job trong JVM cũng dùng DB.
-- `default-requeue-rejected: false` giúp tránh vòng requeue vô hạn đối với exception đã được container xử lý thành reject, khi có DLX phù hợp; nó không thay thế phân loại lỗi và retry budget.
+- Each instance starts with about **2 consumers** for the corresponding listener factory, scaling up to **8 consumers** when the container detects sufficient activity.
+- Each consumer has prefetch 20: at 8 consumers, total unacked budget reaches roughly **160 deliveries/instance**, not 160 concurrent business handlers.
+- Max DB pool is 12 connections/instance. This does **not** mean all 12 connections belong solely to listeners if HTTP controllers or scheduled jobs in the same JVM also use the DB.
+- `default-requeue-rejected: false` avoids infinite requeue loops for exceptions handled as rejections by the container when a suitable DLX exists; it does not replace error classification and retry budgets.
 
-**Chú ý:** khi đã khai báo một custom `SimpleRabbitListenerContainerFactory` hoặc cấu hình concurrency ngay ở `@RabbitListener`, cần xác minh property nào thực sự áp dụng cho listener đó. Không giả định Spring Boot tự nhân mọi cấu hình YAML sang các factory do ứng dụng tạo thủ công.
+**Note:** once you declare a custom `SimpleRabbitListenerContainerFactory` or set concurrency directly on `@RabbitListener`, verify which properties actually apply to that listener. Do not assume Spring Boot automatically copies all YAML settings into manually created factories.
 
-### 9.1. Muốn concurrency cố định thì sao?
+### 9.1. What If You Want Fixed Concurrency?
 
-Nếu benchmark chứng minh 4 consumer/instance là mức ổn định, có thể đặt:
+If benchmarks show 4 consumers/instance is the stable level, set:
 
 ~~~yaml
 spring:
@@ -359,18 +359,18 @@ spring:
         prefetch: 10
 ~~~
 
-Việc khóa min=max hữu ích khi:
+Locking min=max helps when:
 
-- Downstream có quota nghiêm ngặt và muốn tránh container tự tăng số consumer.
-- Tải ổn định, capacity đã được kiểm chứng.
-- Cần kiểm soát số handler đồng thời cho mỗi deployment.
-- Autoscaling ở cấp pod đã quản lý tổng consumer, không muốn thêm một vòng co giãn cùng lúc.
+- Downstream has strict quotas and you want to prevent the container from adding consumers automatically.
+- Load is steady and capacity has been verified.
+- You need strict control over concurrent handlers per deployment.
+- Pod-level autoscaling already manages total consumers and you want to avoid two simultaneous scaling loops.
 
-Không chọn concurrency cố định cao hơn capacity chỉ để giảm backlog trên dashboard.
+Do not pick a fixed concurrency above downstream capacity just to shrink queue backlog on a dashboard.
 
-### 9.2. DMLC dùng thông số khác
+### 9.2. DMLC Uses Different Settings
 
-Nếu lựa chọn direct listener container:
+If choosing a direct listener container:
 
 ~~~yaml
 spring:
@@ -383,11 +383,11 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-`consumers-per-queue` áp dụng **theo mỗi queue** có liên quan. Ví dụ một listener DMLC xử lý 10 queue, đặt 3 có thể tạo nhiều consumer hơn ý định “tổng 3”. Cần kiểm tra tổng consumer/channel/thread và khả năng downstream thực tế.
+`consumers-per-queue` applies **per queue** involved. For example, if a DMLC listener covers 10 queues, setting 3 may create many more consumers than "3 total". Verify total consumers/channels/threads against actual downstream capacity.
 
-## 10. Java configuration với giới hạn concurrency và retry hữu hạn
+## 10. Java Configuration with Bounded Concurrency and Finite Retries
 
-Một factory rõ ràng giúp bài lab kiểm soát các giá trị thay vì dựa vào mặc định:
+An explicit factory lets the lab control exact values rather than relying on defaults:
 
 ~~~java
 package com.example.amqp.performance;
@@ -418,13 +418,13 @@ public class ConsumerPerformanceConfig {
         factory.setConnectionFactory(connectionFactory);
         factory.setMessageConverter(jsonMessageConverter);
 
-        // Số consumer có thể thay đổi trong khoảng 2..8.
+        // Consumer count can vary within 2..8.
         factory.setConcurrentConsumers(2);
         factory.setMaxConcurrentConsumers(8);
         factory.setPrefetchCount(20);
         factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
 
-        // Retry xử lý message khác với retry mở connection.
+        // Message processing retry is distinct from connection recovery retry.
         factory.setAdviceChain(
                 RetryInterceptorBuilder.stateless()
                         .maxAttempts(3)
@@ -438,25 +438,25 @@ public class ConsumerPerformanceConfig {
 }
 ~~~
 
-Trong ví dụ, `maxAttempts(3)` tính cả lần thử đầu; retry in-process giữ consumer thread làm việc và **có thể làm giảm throughput** khi downstream lỗi. Một giải pháp thay thế cho backoff dài là reject/route sang **delay retry queue** hoặc scheduler có budget, sau đó chuyển sang DLQ khi hết số lần thử.
+In this example, `maxAttempts(3)` includes the initial attempt; in-process retries keep the consumer thread occupied and **can reduce throughput** when downstream fails. An alternative to long in-process backoff is rejecting/routing to a **delay retry queue** or budgeted scheduler, then moving to the DLQ once attempts are exhausted.
 
-Việc tăng `maxConcurrentConsumers` không tự bảo đảm SMLC lập tức tăng lên số tối đa. Cơ chế co giãn xem xét **độ hoạt động và khoảng chờ min/trigger**, không chỉ nhìn `messages_ready`. Nếu cần concurrency ổn định để benchmark, khóa min và max ở từng nấc thử.
+Increasing `maxConcurrentConsumers` does not guarantee SMLC jumps immediately to the maximum. Its scaling logic evaluates **activity and min/trigger intervals**, not merely `messages_ready`. When you need fixed concurrency for benchmarking, pin min and max at each test step.
 
-### 10.1. Khi nào tránh dynamic concurrency của SMLC?
+### 10.1. When to Avoid SMLC Dynamic Concurrency
 
-- Khi DB chỉ cho phép một số transaction đồng thời rất rõ.
-- Khi downstream latency tăng mạnh mỗi lúc nhiều request cùng đến.
-- Khi đồng thời có Horizontal Pod Autoscaler: hai vòng scale độc lập có thể nhân tổng consumer vượt ngân sách.
-- Khi muốn kết quả load test dễ so sánh giữa các nấc `C=2,4,6,8`.
-- Khi có giới hạn rate của đối tác, dynamic concurrency không thay thế rate limiter.
+- When the DB permits only a strict number of concurrent transactions.
+- When downstream latency spikes sharply whenever many requests arrive together.
+- When a Horizontal Pod Autoscaler is also active: two independent scaling loops can multiply total consumers beyond budget.
+- When you want reproducible comparisons across load-test steps `C=2,4,6,8`.
+- When a partner enforces rate limits—dynamic concurrency does not replace a rate limiter.
 
-Dynamic scale hữu ích khi workload biến động và downstream còn dư capacity, nhưng vẫn cần **giới hạn `maxConcurrentConsumers` dựa trên tải thật**.
+Dynamic scaling helps when workloads vary and downstream still has spare capacity, provided **`maxConcurrentConsumers` is still capped based on real load**.
 
-## 11. Topology và listener minh họa
+## 11. Illustrative Topology and Listener
 
-Bài lab dùng một direct exchange, work queue durable và terminal DLQ. Mục tiêu không phải thêm thật nhiều consumer lên cùng một queue một cách vô điều kiện, mà tạo đường đi có thể **kiểm chứng publish, xử lý, ACK và xử lý lỗi**.
+The lab uses a direct exchange, a durable work queue, and a terminal DLQ. The goal is not to pile as many consumers onto one queue as possible, but to establish a path where **publishing, processing, ACK, and error handling can all be verified**.
 
-### 11.1. Exchange, queue, binding và DLX
+### 11.1. Exchange, Queue, Binding, and DLX
 
 ~~~java
 package com.example.amqp.performance;
@@ -505,7 +505,7 @@ public class BillingTopology {
 
     @Bean
     Queue billingDlq() {
-        // Terminal DLQ, không đưa thẳng về queue nguồn.
+        // Terminal DLQ, do not route directly back to the source queue.
         return QueueBuilder.durable(DLQ).build();
     }
 
@@ -518,9 +518,9 @@ public class BillingTopology {
 }
 ~~~
 
-Mỗi tên queue/exchange và binding phải được `RabbitAdmin` khai báo phù hợp với virtual host/broker đang dùng, hoặc provision bởi hệ thống bên ngoài. Nếu queue production đã tồn tại với arguments khác, redeclare có thể báo `PRECONDITION_FAILED`; không đổi topology trong khi làm load test mà không có kế hoạch.
+Every queue/exchange name and binding must be declared by `RabbitAdmin` for the active virtual host/broker, or provisioned externally. If a production queue already exists with different arguments, redeclaration can fail with `PRECONDITION_FAILED`; never alter topology casually during load tests without a plan.
 
-### 11.2. DTO có ID ổn định để chống trùng
+### 11.2. DTO with a Stable ID for Deduplication
 
 ~~~java
 package com.example.amqp.performance;
@@ -536,9 +536,9 @@ public record OrderPaid(
 ) {}
 ~~~
 
-ID nghiệp vụ phải tồn tại xuyên **publish retry**, **consumer redelivery** và **DLQ replay**. Đừng dùng RabbitMQ delivery tag làm ID vì delivery tag có phạm vi channel và thay đổi khi connection/channel được tạo lại.
+The business ID must survive across **publish retries**, **consumer redeliveries**, and **DLQ replays**. Never use a RabbitMQ delivery tag as a business ID because delivery tags are channel-scoped and reset when connections/channels recreate.
 
-### 11.3. Listener đồng bộ, commit rồi return
+### 11.3. Synchronous Listener: Commit Before Returning
 
 ~~~java
 package com.example.amqp.performance;
@@ -561,18 +561,18 @@ public class BillingOrderPaidListener {
             containerFactory = "billingListenerFactory")
     public void onOrderPaid(OrderPaid event) {
         service.applyOnce(event);
-        // Không return trước khi transaction nghiệp vụ commit.
+        // Do not return before the business transaction commits.
     }
 }
 ~~~
 
-Với `AcknowledgeMode.AUTO`, listener container sẽ ACK sau khi listener xử lý thành công theo cơ chế của container. Đây **không phải** RabbitMQ `autoAck=true` vô điều kiện. Nếu listener chỉ gửi nhiệm vụ sang `ExecutorService` rồi return, container có thể ACK **trước khi tác vụ thực sự thành công**.
+With `AcknowledgeMode.AUTO`, the listener container ACKs after the listener completes successfully per container semantics. This is **not** RabbitMQ's unconditional `autoAck=true`. If a listener merely offloads work to an `ExecutorService` and returns, the container can ACK **before the task actually succeeds**.
 
-Cần ghi nhớ: ACK sau commit vẫn có cửa sổ **DB commit thành công nhưng ACK chưa tới broker**, dẫn đến redelivery. Concurrency lớn khiến một event bị xử lý trùng hoặc cùng `orderId` được xử lý song song dễ xảy ra hơn; cần idempotency và quy tắc xử lý thứ tự.
+Remember: post-commit ACKs still leave a window where **the DB commit succeeded but the ACK has not reached the broker**, causing redelivery. Higher concurrency also makes duplicate deliveries or parallel processing of the same `orderId` more likely; enforce idempotency and ordering rules.
 
-## 12. Ví dụ bảo vệ database bằng transaction và idempotency
+## 12. Example: Protecting the Database with Transactions and Idempotency
 
-Một bảng marker với unique constraint có thể đảm bảo duplicate không thực hiện side effect lần nữa:
+A marker table with a unique constraint ensures duplicates never re-execute side effects:
 
 ~~~sql
 CREATE TABLE processed_order_events (
@@ -589,7 +589,7 @@ CREATE TABLE billing_projection (
 );
 ~~~
 
-Ví dụ dùng Spring JDBC/PostgreSQL:
+Example using Spring JDBC/PostgreSQL:
 
 ~~~java
 package com.example.amqp.performance;
@@ -618,7 +618,7 @@ public class IdempotentBillingService {
                 """, "billing-projection", event.eventId());
 
         if (marker == 0) {
-            // Message trùng: không chạy side effect lần hai.
+            // Duplicate message: do not execute side effects a second time.
             return;
         }
 
@@ -637,80 +637,80 @@ public class IdempotentBillingService {
 }
 ~~~
 
-Marker và cập nhật projection nằm trong **cùng DB transaction**. Nếu phần cập nhật ném exception, transaction phải rollback cả marker, để redelivery có cơ hội xử lý lại. `@Transactional` cần được Spring proxy áp dụng đúng; không gọi self-invocation làm bỏ qua transaction.
+Both the marker insert and projection update reside in **the same DB transaction**. If the update throws an exception, the transaction rolls back the marker as well so redelivery can retry processing. `@Transactional` must go through the Spring proxy properly; avoid self-invocation that bypasses the transaction.
 
-**Điểm quan trọng về concurrency:** hai event của **cùng order** có thể đến hoặc hoàn tất không theo thứ tự. Ví dụ projection sử dụng `order_version` để không ghi đè dữ liệu mới bằng event cũ. Nếu nghiệp vụ bắt buộc xử lý **mọi phiên bản tuần tự** (không chỉ trạng thái mới nhất), version guard đơn giản chưa đủ; cần partitioning theo key, sequencing hoặc workflow phát hiện gap.
+**Crucial concurrency note:** two events for the **same order** can arrive or finish out of order. Here the projection uses `order_version` so an older event never overwrites newer state. If business rules require processing **every version sequentially** (not just latest state), a simple version guard is insufficient; use key partitioning, sequencing, or gap-detection workflows.
 
-### 12.1. Đừng giữ DB transaction trong lúc gọi HTTP chậm nếu tránh được
+### 12.1. Avoid Holding a DB Transaction Across Slow HTTP Calls Whenever Possible
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 @Transactional
 public void process(OrderPaid event) {
     repository.saveSomething(event);
-    billingApi.callRemote(); // Có thể treo vài giây.
+    billingApi.callRemote(); // May hang for several seconds.
     repository.updateAgain(event);
 }
 ~~~
 
-Khi giữ transaction/connection qua HTTP call, thêm consumer có thể đẩy Hikari pool vào trạng thái chờ, tăng lock contention và làm throughput sụp đổ. Có thể thiết kế thành:
+Holding a transaction/connection across an HTTP call allows additional consumers to starve the Hikari pool, increase lock contention, and collapse throughput. Instead, structure it as:
 
-1. **Local transaction** lưu trạng thái công việc/inbox và outbox của bước tiếp.
-2. **Worker/relay** gọi HTTP bên ngoài transaction database dài.
-3. **Ghi trạng thái kết quả** bằng transaction ngắn.
-4. Dùng **idempotency key** ở API đích và cơ chế reconciliation khi HTTP outcome không chắc chắn.
+1. **Local transaction** persisting work/inbox state and an outbox entry for the next step.
+2. **Worker/relay** making the HTTP call outside long DB transactions.
+3. **Short transaction** recording the outcome state.
+4. **Idempotency key** on the target API plus reconciliation when the HTTP outcome is uncertain.
 
-Không giả định mọi workflow có thể cắt nhỏ một cách nguyên tử. Với tác vụ quan trọng như thanh toán, cần hợp đồng nghiệp vụ về trạng thái và bù trừ, không chỉ đổi annotation.
+Do not assume every workflow can be split atomically. For critical operations like payments, define business contracts for state transitions and compensation rather than merely toggling annotations.
 
-## 13. Ngân sách tổng khi vừa tăng pod vừa tăng concurrency
+## 13. Combined Budget When Scaling Both Pods and Concurrency
 
-Nếu deployment sử dụng autoscaling:
+If the deployment uses autoscaling:
 
 ~~~text
 Replica count × consumers per replica
         ↓
-Số listener đồng thời
+Concurrent listener count
         ↓
 DB connections / HTTP requests / CPU load
 ~~~
 
-Ví dụ:
+Example:
 
-| Giai đoạn | Replicas | Consumer mỗi replica | Tổng consumer |
+| Stage | Replicas | Consumers per Replica | Total Consumers |
 | --- | ---: | ---: | ---: |
 | Baseline | 2 | 4 | 8 |
-| Chỉ tăng consumer | 2 | 8 | 16 |
-| Chỉ tăng replicas | 4 | 4 | 16 |
-| Tăng cả hai | 4 | 8 | 32 |
-| HPA đột ngột lên 8 pods | 8 | 8 | 64 |
+| Scale consumers only | 2 | 8 | 16 |
+| Scale replicas only | 4 | 4 | 16 |
+| Scale both | 4 | 8 | 32 |
+| Sudden HPA surge to 8 pods | 8 | 8 | 64 |
 
-Nếu quota API chỉ chịu 20 request đồng thời và chưa có bulkhead toàn hệ thống, giai đoạn cuối có thể gây 429/timeout hàng loạt. **Hai chiều scale không độc lập về tác động**, dù có thể được cấu hình độc lập.
+If the API quota only supports 20 concurrent requests and there is no system-wide bulkhead, the final stage can trigger widespread 429s and timeouts. **The two scaling dimensions are not independent in impact**, even though configured separately.
 
-### 13.1. Công thức ngân sách thực dụng
+### 13.1. Practical Budgeting Formula
 
-Giả sử:
+Let:
 
-- `R` là số replica tối đa có thể có trong một đợt autoscaling.
-- `C` là mức consumer tối đa mỗi replica.
-- `D_db` là ngân sách DB connection dành riêng cho workload.
-- `q_db` là số DB connection đồng thời tối đa mà một business handler có thể nắm giữ trong tình huống cần bảo vệ.
+- `R` be the maximum replicas possible during an autoscaling event.
+- `C` be the maximum consumers per replica.
+- `D_db` be the DB connection budget dedicated to this workload.
+- `q_db` be the maximum concurrent DB connections a business handler can hold in worst-case protection scenarios.
 
-Một giới hạn bảo thủ:
+A conservative bound:
 
 \[
 R\times C\times q_{\mathrm{db}}\le D_{\mathrm{db}}
 \]
 
-Đây là **bound thiết kế**, không phải mô hình chính xác cho mọi code path. Nếu handler lấy/nhả DB connection từng đoạn, mức dùng thực có thể thấp hơn; nhưng nếu nhiều handler đồng loạt vào DB, bound giúp tránh oversubscription nghiêm trọng.
+This is a **design bound**, not an exact model of every code path. If handlers acquire and release DB connections intermittently, actual usage may be lower; however, when many handlers hit the DB together, this bound prevents severe oversubscription.
 
-Với HTTP API, nếu mỗi message sinh một request, nên giới hạn **tốc độ gọi** và **số request in-flight** độc lập với concurrency. Rate limit `120 req/s` không thể được giải quyết bằng việc tạo 64 listener; phải kiểm soát rate/retry.
+For HTTP APIs, if each message issues a request, limit **request rate** and **in-flight requests** independently of concurrency. A `120 req/s` rate limit cannot be solved by spinning up 64 listeners; you must control rate and retries.
 
-### 13.2. Bulkhead và rate limiting
+### 13.2. Bulkheads and Rate Limiting
 
-Bulkhead là giới hạn số thao tác đồng thời tới một dependency, giúp bảo vệ hệ thống phía sau khi tổng listener tăng. Có thể dùng `Semaphore`, bounded HTTP connection pool hoặc thư viện resilience có bulkhead/rate limiter.
+A bulkhead caps concurrent operations against a dependency, protecting downstream systems when total listeners grow. Use a `Semaphore`, bounded HTTP connection pool, or resilience library providing bulkheads/rate limiters.
 
-Ví dụ **chỉ minh họa một bulkhead cục bộ theo process**:
+Example **illustrating only a per-process local bulkhead**:
 
 ~~~java
 import java.util.concurrent.Semaphore;
@@ -742,36 +742,36 @@ public final class BillingApiBulkhead {
 }
 ~~~
 
-`BillingApi` và `DownstreamBusyException` là interface/exception ứng dụng cần định nghĩa. Đây là **limit theo JVM**, không phải quota phân tán: 4 pods × 8 permit cho phép tối đa **32 request in-flight**. Nếu API có quota toàn hệ thống, phải điều chỉnh theo replica tối đa hoặc dùng rate limiter phân tán phù hợp.
+`BillingApi` and `DownstreamBusyException` are application-defined types. This is a **per-JVM limit**, not a distributed quota: 4 pods × 8 permits allows up to **32 in-flight requests**. If the API enforces a global system quota, adjust per max replicas or use an appropriate distributed rate limiter.
 
-Không chặn vô hạn trong listener chờ semaphore: nó giữ consumer thread, làm unacked tăng và có thể gây timeout. Timeout hoặc từ chối có kiểm soát cần đi vào **retry có backoff**/delay queue chứ không busy-loop.
+Never block indefinitely inside a listener waiting on a semaphore: it pins the consumer thread, inflates unacked counts, and risks timeouts. Timeouts or controlled rejections should route to **backoff retries**/delay queues rather than busy-looping.
 
-## 14. Đo đúng throughput và saturation
+## 14. Measuring Throughput and Saturation Accurately
 
-Dưới đây là bộ metric cần thiết khi thử tăng concurrency:
+Essential metrics when testing higher concurrency:
 
-| Metric | Nguồn | Diễn giải |
+| Metric | Source | Interpretation |
 | --- | --- | --- |
-| Queue `messages_ready` | RabbitMQ | Backlog còn chờ |
-| Queue `messages_unacknowledged` | RabbitMQ | Delivery đã giao nhưng chưa ACK |
-| Consumer count | RabbitMQ | Số consumer đăng ký, **không chắc** số đang xử lý |
-| Delivery, ACK, redelivery rate | RabbitMQ | Hoạt động transport; không thay thế business commit |
-| Handler success/commit per second | Ứng dụng | Throughput hữu ích |
-| Handler duration p50/p95/p99 | Micrometer/APM | Latency và tail khi saturation |
-| DB pool active/idle/pending | HikariCP | Lỗi chờ connection |
-| DB query latency, locks, CPU/IOPS | Database | Tình trạng bottleneck thật |
-| HTTP 429/5xx/timeout, p95 | API client/downstream | Quota và overload |
-| Thread pool active/queued/rejected | JVM | Worker bị nghẽn |
-| CPU throttling/GC/OOM | Container/JVM | Giới hạn process |
-| Outbox pending/oldest age | Producer | Event chưa xác nhận publish |
-| DLQ length và retry counts | Broker + ứng dụng | Lỗi tăng khi áp lực lớn |
-| Business event age | Ứng dụng | SLO đầu cuối |
+| Queue `messages_ready` | RabbitMQ | Pending backlog |
+| Queue `messages_unacknowledged` | RabbitMQ | Delivered but not yet ACKed |
+| Consumer count | RabbitMQ | Registered consumers, **not necessarily** actively processing |
+| Delivery, ACK, redelivery rate | RabbitMQ | Transport activity; does not replace business commits |
+| Handler success/commit per second | Application | Useful throughput |
+| Handler duration p50/p95/p99 | Micrometer/APM | Latency and tail under saturation |
+| DB pool active/idle/pending | HikariCP | Connection wait contention |
+| DB query latency, locks, CPU/IOPS | Database | Actual bottleneck state |
+| HTTP 429/5xx/timeout, p95 | API client/downstream | Quota and overload |
+| Thread pool active/queued/rejected | JVM | Blocked workers |
+| CPU throttling/GC/OOM | Container/JVM | Process limits |
+| Outbox pending/oldest age | Producer | Unconfirmed events |
+| DLQ length and retry counts | Broker + application | Errors rising under pressure |
+| Business event age | Application | End-to-end SLO |
 
-Metric Spring/Micrometer thực tế phụ thuộc phiên bản và cấu hình observation. Một số metric có thể phải instrument thủ công. Không tuyên bố mọi tên metric minh họa dưới đây được Spring Boot tự xuất.
+Actual Spring/Micrometer metrics depend on version and observation setup. Some metrics may need manual instrumentation. Do not assume every illustrative metric name below is exported automatically by Spring Boot.
 
-### 14.1. PromQL ví dụ cho queue và DB pool
+### 14.1. Example PromQL for Queue and DB Pool
 
-Nếu sử dụng RabbitMQ Prometheus `/metrics/detailed` và có các family/labels phù hợp:
+If using RabbitMQ Prometheus `/metrics/detailed` with matching metric families/labels:
 
 ~~~promql
 rabbitmq_detailed_queue_messages_ready{
@@ -779,7 +779,7 @@ rabbitmq_detailed_queue_messages_ready{
 }
 ~~~
 
-Tốc độ ACK ở queue (cần kiểm tra counter thực của exporter):
+Queue ACK rate (verify exact exporter counter name):
 
 ~~~promql
 rate(
@@ -789,7 +789,7 @@ rate(
 )
 ~~~
 
-Metric HikariCP khi được export sang Prometheus có thể gồm:
+HikariCP metrics exported to Prometheus may include:
 
 ~~~promql
 hikaricp_connections_active{pool="HikariPool-1"}
@@ -797,113 +797,113 @@ hikaricp_connections_active{pool="HikariPool-1"}
 hikaricp_connections_pending{pool="HikariPool-1"}
 ~~~
 
-Nhãn `pool` có thể khác theo cấu hình dự án. Đừng so sánh một queue cụ thể với toàn bộ DB pool nếu nhiều service dùng chung mà không phân tách workload.
+The `pool` label may vary by project configuration. Do not compare one specific queue against an entire DB pool shared by multiple services without isolating workloads.
 
-### 14.2. Chọn biểu đồ so sánh cùng một trục thời gian
+### 14.2. Align Charts on the Same Time Axis
 
-Dashboard nên hiển thị đồng thời:
+Dashboards should display simultaneously:
 
-1. `C_total`, pod count và consumer count.
+1. `C_total`, pod count, and consumer count.
 2. RabbitMQ ready/unacked.
-3. Business commits per second và p95/p99 latency.
-4. Hikari active/pending và DB query p95.
-5. HTTP request rate, 429/5xx và p95 latency.
-6. Redelivery, retry, DLQ và duplicate suppression.
-7. CPU/GC và broker alarms.
+3. Business commits per second and p95/p99 latency.
+4. Hikari active/pending and DB query p95.
+5. HTTP request rate, 429/5xx, and p95 latency.
+6. Redeliveries, retries, DLQ, and duplicate suppression.
+7. CPU/GC and broker alarms.
 
-Nếu tăng consumer làm ACK rate tăng 5% nhưng DB p99 tăng gấp ba, HTTP 429 tăng và DLQ nhiều hơn, không nên coi đó là cải thiện có giá trị.
+If increasing consumers raises ACK rate by 5% while tripling DB p99, increasing HTTP 429s, and growing the DLQ, that is not a worthwhile improvement.
 
-## 15. Quy trình benchmark theo từng nấc concurrency
+## 15. Step-by-Step Concurrency Benchmark Procedure
 
-Một bài test có ý nghĩa phải kiểm soát **input workload**, **size distribution**, **consumer replicas**, **prefetch**, **DB/API capacity** và thời điểm đo. Tránh thay concurrency, prefetch, số pod và SQL cùng lúc vì không biết thay đổi nào gây kết quả.
+A meaningful test must control **input workload**, **size distribution**, **consumer replicas**, **prefetch**, **DB/API capacity**, and measurement timing. Avoid changing concurrency, prefetch, pod count, and SQL together because you won't know which change caused the result.
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-1. Chọn một môi trường tương tự production về tài nguyên, không thử trên queue production đang có đơn hàng thật.
-2. Đo baseline hiện tại: throughput, latency p95/p99, ready/unacked, DLQ, DB/API saturation.
-3. Sử dụng một tập dữ liệu đa dạng: message nhỏ/lớn, một số key nóng, phần trăm retry dự kiến.
-4. Đảm bảo producer tạo được input ổn định; ghi `eventId` duy nhất cho từng event mới.
-5. Thiết lập một SLO minh họa, ví dụ: 99% event hoàn tất trong 10 giây, business error rate dưới 0,1%.
-6. Quy định tiêu chí rollback: DB pending connections liên tục, 429 tăng, p99 vượt ngưỡng hoặc DLQ bất thường.
+1. Use an environment matching production resources; never experiment on a production queue carrying live orders.
+2. Capture current baseline: throughput, p95/p99 latency, ready/unacked, DLQ, DB/API saturation.
+3. Use a diverse dataset: small/large messages, hot keys, expected retry percentage.
+4. Ensure the producer generates steady input, assigning a unique `eventId` to each new event.
+5. Define an illustrative SLO, e.g.: 99% of events complete within 10 seconds, business error rate under 0.1%.
+6. Define rollback criteria: sustained DB pending connections, rising 429s, p99 breaching threshold, or abnormal DLQ growth.
 
-### 15.2. Tăng theo bậc, giữ biến khác cố định
+### 15.2. Step Up Gradually While Holding Other Variables Fixed
 
-Ví dụ với hai pod cố định, `prefetch=10`:
+Example with two fixed pods, `prefetch=10`:
 
-| Lần đo | Consumer/pod | Tổng consumer | Mục tiêu |
+| Run | Consumers/Pod | Total Consumers | Goal |
 | --- | ---: | ---: | --- |
 | A | 2 | 4 | Baseline |
-| B | 4 | 8 | Kiểm tra throughput tăng và p95 ổn |
-| C | 6 | 12 | Tìm dấu hiệu contention |
-| D | 8 | 16 | Kiểm tra điểm bão hòa |
-| E | 10 | 20 | Chỉ khi downstream còn capacity |
+| B | 4 | 8 | Verify throughput scales and p95 stays stable |
+| C | 6 | 12 | Watch for early contention signs |
+| D | 8 | 16 | Probe saturation point |
+| E | 10 | 20 | Only if downstream still has capacity |
 
-Giữ mỗi nấc đủ lâu để vượt qua warm-up, JIT, connection pool initialization, load burst và timeout dài. Khi cần benchmark chính xác, đặt min=max trong SMLC để tránh auto-scale làm số consumer thay đổi bất ngờ.
+Hold each step long enough to clear warm-up, JIT, connection pool initialization, load bursts, and long timeouts. For clean benchmarks, set min=max in SMLC so autoscaling does not shift consumer counts unexpectedly.
 
-### 15.3. Phiếu ghi kết quả ví dụ
+### 15.3. Sample Result Sheet
 
-| C tổng | Commit/s | Handler p95 | DB pool pending | HTTP 429 | Nhận định |
+| Total C | Commit/s | Handler p95 | DB Pool Pending | HTTP 429 | Assessment |
 | ---: | ---: | ---: | ---: | ---: | --- |
-| 4 | 30 | 180 ms | 0 | 0 | Còn dư capacity |
-| 8 | 58 | 200 ms | 0 | 0 | Cải thiện tốt |
-| 12 | 72 | 310 ms | 1 | 0 | Bắt đầu contention |
-| 16 | 73 | 700 ms | 9 | 4/s | Gần bão hòa, không nên tăng |
-| 20 | 65 | 1.600 ms | 17 | 15/s | Thoái hóa do overload |
+| 4 | 30 | 180 ms | 0 | 0 | Spare capacity remains |
+| 8 | 58 | 200 ms | 0 | 0 | Good improvement |
+| 12 | 72 | 310 ms | 1 | 0 | Contention begins |
+| 16 | 73 | 700 ms | 9 | 4/s | Near saturation, do not increase |
+| 20 | 65 | 1,600 ms | 17 | 15/s | Degradation from overload |
 
-**Các số liệu chỉ minh họa.** Ở đây có thể chọn **8–12 consumer tổng** tùy SLO và headroom, không chọn 20 chỉ vì con số lớn. Với một SLO p95 nhỏ, 8 có thể là lựa chọn tốt hơn 12.
+**Numbers are illustrative only.** Here you might choose **8–12 total consumers** depending on SLO and headroom, not 20 just for a bigger number. With a tight p95 SLO, 8 may be better than 12.
 
-### 15.4. Đánh giá bằng *goodput*, không chỉ delivery rate
+### 15.4. Evaluate by *Goodput*, Not Just Delivery Rate
 
-- **Delivery throughput**: số message broker giao cho consumer.
-- **ACK throughput**: số message được broker xác nhận; có thể bao gồm những duplicate đã được bỏ qua.
-- **Business goodput**: số event hợp lệ mới được xử lý và **commit thành công**, không trùng.
-- **Retry rate**: công việc lại phải làm do lỗi tạm thời hoặc poison.
-- **Business latency**: thời gian nguồn tạo event tới khi kết quả bền vững.
+- **Delivery throughput**: messages delivered by the broker to consumers.
+- **ACK throughput**: messages acknowledged to the broker; may include skipped duplicates.
+- **Business goodput**: new valid events processed and **successfully committed**, deduplicated.
+- **Retry rate**: repeated work due to transient errors or poison messages.
+- **Business latency**: time from source event creation until persistent result.
 
-Mục tiêu là tăng **goodput** mà giữ latency/error/SLO, không phải tăng số lần broker giao cùng một message.
+The goal is raising **goodput** within latency/error/SLO bounds, not increasing how many times the broker delivers the same message.
 
-## 16. Khi concurrency phải giảm thay vì tăng
+## 16. When Concurrency Should Be Reduced Instead of Increased
 
-Sau benchmark hoặc trong incident, hãy **giảm** concurrency nếu thấy:
+After benchmarking or during an incident, **reduce** concurrency if you see:
 
-- Hikari pending threads/connection acquisition timeout tăng liên tục.
-- Downstream 429/503/timeout tăng.
-- DB lock wait, deadlock, CPU hoặc IOPS bão hòa.
-- Handler p95/p99 tăng mạnh khi số consumer mới không mang thêm commits.
-- Redelivery, retry và DLQ tăng, cùng event lỗi nhiều lần.
-- JVM memory/GC hoặc RabbitMQ unacked bytes tăng bất thường.
-- Thuật toán tăng consumer làm cạnh tranh với service front-end dùng chung DB.
+- Hikari pending threads or connection acquisition timeouts rising steadily.
+- Downstream 429/503/timeouts increasing.
+- DB lock waits, deadlocks, CPU, or IOPS saturated.
+- Handler p95/p99 surging while additional consumers add no commits.
+- Redeliveries, retries, and DLQ growing, with the same events failing repeatedly.
+- JVM memory/GC or RabbitMQ unacked bytes climbing abnormally.
+- Consumer scaling competing with front-end services sharing the same DB.
 
-Việc giảm concurrency có thể **tăng goodput** vì mỗi message ít phải chờ lock/connection và hệ thống phục hồi ổn định. Nên có điểm rollback đã thử nghiệm, ví dụ quay từ 12 về 8 consumer/pod khi pool pending và 429 vượt guardrail.
+Lowering concurrency can **increase goodput** because each message spends less time waiting on locks/connections and the system stabilizes. Maintain a tested rollback point—for example reverting from 12 to 8 consumers/pod when pending connections and 429s cross guardrails.
 
-## 17. Concurrency và thứ tự xử lý message
+## 17. Concurrency and Message Processing Ordering
 
-Một queue RabbitMQ có thứ tự lưu trữ/định tuyến nhất định, nhưng khi có nhiều consumer và nhiều delivery in-flight, **thứ tự hoàn tất xử lý không còn được bảo đảm như khi chỉ có một consumer tuần tự**.
+A RabbitMQ queue maintains a certain storage/routing order, but with multiple consumers and multiple in-flight deliveries, **completion order is no longer guaranteed as with a single sequential consumer**.
 
-Ví dụ:
+Example:
 
 ~~~text
 Queue: OrderEvent(version=1) → OrderEvent(version=2)
 
-Consumer A nhận version=1 → gọi API chậm 2 giây
-Consumer B nhận version=2 → DB commit sau 100 ms
+Consumer A receives version=1 → slow 2-second API call
+Consumer B receives version=2 → DB commit after 100 ms
 
-Kết quả hoàn tất: version=2 trước version=1
+Completion order: version=2 before version=1
 ~~~
 
-Nếu handler cập nhật state trực tiếp mà không có guard, version=1 có thể **ghi đè** version=2. Điều này không phải lỗi RabbitMQ: song song hóa đã thay đổi thứ tự hoàn tất.
+If the handler overwrites state blindly without a guard, version=1 can **clobber** version=2. This is not a RabbitMQ bug: parallelization changed completion order.
 
-Có những chiến lược:
+Strategies include:
 
-1. **Chấp nhận xử lý out-of-order** nếu nghiệp vụ có thể xử lý bằng version guard hoặc commutative operation.
-2. **Partition theo business key**, bảo đảm mọi event cùng `orderId` đi vào cùng partition queue, với consumer tuần tự phù hợp.
-3. **Single Active Consumer** trên từng queue khi cần một consumer active tại một thời điểm.
-4. **`prefetch=1` và concurrency=1** khi muốn giảm in-flight/đơn giản hóa thứ tự, chấp nhận giới hạn throughput.
-5. **Sử dụng idempotency và event version** để chống redelivery và event cũ tới muộn.
+1. **Tolerate out-of-order execution** when business logic supports version guards or commutative operations.
+2. **Partition by business key**, ensuring all events for the same `orderId` enter the same partition queue with an appropriate sequential consumer.
+3. **Single Active Consumer** per queue when only one active consumer is allowed at a time.
+4. **`prefetch=1` and concurrency=1** when minimizing in-flight state/simplifying order, accepting the throughput cap.
+5. **Use idempotency and event versions** to guard against redeliveries and stale late arrivals.
 
-### 17.1. Khi không thể tăng consumer trên một queue
+### 17.1. When You Cannot Scale Consumers on One Queue
 
-Một queue dùng Single Active Consumer có thể có nhiều consumer đã đăng ký, nhưng broker chỉ chọn **một active consumer**. Tăng số pod standby **không tăng khả năng xử lý đồng thời trên queue đó**. Nếu cần tăng throughput mà vẫn giữ thứ tự theo entity, có thể chia thành nhiều queue theo khóa ổn định:
+A Single Active Consumer queue can have multiple registered consumers, but the broker selects only **one active consumer**. Adding standby pods **does not raise concurrent throughput on that queue**. To scale throughput while preserving per-entity ordering, shard into multiple queues by a stable key:
 
 ~~~mermaid
 flowchart LR
@@ -915,50 +915,50 @@ flowchart LR
     Q2 --> C2["Active consumer 2"]
 ~~~
 
-Đây là **chiến lược partition của ứng dụng/routing**, không phải việc chỉ đổi `concurrency` của một listener. Cần quản lý route key, thay đổi số partition và phân phối key nóng để tránh một queue vẫn bão hòa trong khi queue khác rỗng.
+This is an **application/routing partitioning strategy**, not just changing a listener's `concurrency`. You must manage routing keys, partition count changes, and hot-key skew so one partition does not saturate while others sit empty.
 
-**Không tăng concurrency vượt yêu cầu thứ tự nghiệp vụ.** Goodput cao hơn nhưng state sai không phải cải thiện hiệu năng.
+**Never scale concurrency past business ordering requirements.** Higher goodput with corrupted state is not a performance win.
 
-## 18. ACK, retry và dead-letter khi tăng tải
+## 18. ACK, Retry, and Dead-Lettering Under Higher Load
 
-Tăng số consumer làm số delivery đồng thời tăng, kéo theo nhiều cửa sổ lỗi:
+More consumers mean more concurrent deliveries, widening failure windows:
 
-- Consumer có thể bị kill giữa transaction.
-- DB đã commit nhưng ACK chưa tới broker.
-- API đã nhận request nhưng caller timeout.
-- Publisher gửi thành công nhưng confirm bị mất.
-- Nhiều consumer cùng gặp DB lock/429 và retry đồng loạt.
+- A consumer may be killed mid-transaction.
+- DB commits, yet the ACK never reaches the broker.
+- The API accepted the request, yet the caller timed out.
+- The publisher sent successfully, yet the confirm was lost.
+- Many consumers hit DB locks/429s simultaneously and retry in lockstep.
 
-### 18.1. ACK sau commit và idempotency
+### 18.1. Post-Commit ACK and Idempotency
 
-`AcknowledgeMode.AUTO` trong Spring listener container ACK sau khi listener xử lý thành công theo cơ chế container. Handler cần hoàn tất transaction **trước khi return**. Khi DB commit thành công nhưng connection/channels chết trước ACK, broker có thể redeliver cùng event.
+`AcknowledgeMode.AUTO` in Spring listener containers ACKs after the listener finishes successfully per container behavior. Handlers must finish transactions **before returning**. When the DB commits but the connection/channel drops before ACK, the broker can redeliver the same event.
 
-Để tránh business effect trùng:
+To prevent duplicate business effects:
 
-1. Producer gắn `eventId` ổn định.
-2. Consumer lưu marker độc nhất theo `(consumerName,eventId)`.
-3. Marker và side effect commit cùng database transaction.
-4. Message trùng được nhận diện, bỏ qua side effect nhưng vẫn kết thúc xử lý thành công.
-5. Nếu effect nằm ở HTTP/payment bên ngoài DB, dùng idempotency key được đích hỗ trợ và đối soát unknown outcome.
+1. The producer attaches a stable `eventId`.
+2. The consumer stores a unique marker keyed by `(consumerName, eventId)`.
+3. Marker and side effect commit in the same database transaction.
+4. Duplicates are detected, side effects skipped, and processing still finishes cleanly.
+5. If side effects hit external HTTP/payment APIs outside the DB, use an idempotency key supported by the target and reconcile unknown outcomes.
 
-Concurrency càng lớn, khả năng hai consumer cùng cố xử lý một ID hoặc cùng order càng phải được kiểm soát bằng **ràng buộc ở storage**, không chỉ bằng một `ConcurrentHashMap` trong JVM.
+As concurrency rises, the chance of two consumers concurrently attempting to process the same ID or order must be controlled via **storage constraints**, not merely an in-JVM `ConcurrentHashMap`.
 
-### 18.2. Retry có thể nhân tải downstream
+### 18.2. Retries Can Multiply Downstream Load
 
-Giả sử 100 message/s, 20% request thất bại tạm thời, mỗi message lỗi được thử tối đa ba lần. Số request HTTP thực có thể tăng đáng kể so với 100/s, dù arrival rate chỉ 100 message/s. Nếu retry không có backoff hoặc tất cả consumers retry đồng bộ, lỗi quá tải có thể tự khuếch đại.
+Suppose 100 message/s arrive, 20% fail transiently, and each failed message retries up to three times. Actual HTTP requests can rise substantially above 100/s even though arrival rate is still 100 message/s. Without backoff—or if all consumers retry in sync—overload failures amplify themselves.
 
-Phân biệt:
+Distinguish:
 
-- **Connection recovery**: listener không còn connection hợp lệ tới broker.
-- **Business retry**: handler đã nhận message nhưng DB/API lỗi.
-- **Publish retry**: producer chưa có confirm đáng tin cậy.
-- **Dead-letter**: broker chuyển message lỗi theo cấu hình DLX/queue policy.
+- **Connection recovery**: listener lost its broker connection.
+- **Business retry**: handler received the message, but DB/API failed.
+- **Publish retry**: producer lacks a reliable confirm.
+- **Dead-letter**: broker routes failing messages per DLX/queue policy.
 
-Không tạo vô hạn vòng `basic.nack(requeue=true)` để “cho mọi message một cơ hội nữa”. Với các lỗi permanent, nên reject có điểm dừng và đưa message vào terminal DLQ hoặc luồng điều tra. Với các lỗi transient kéo dài, delay retry/backoff giúp giảm áp lực thay vì giữ consumer thread busy-loop.
+Never build infinite `basic.nack(requeue=true)` loops to "give every message another try". For permanent errors, reject cleanly and route to a terminal DLQ or investigation flow. For extended transient errors, delayed retries/backoff relieve pressure instead of spinning consumer threads in busy loops.
 
-### 18.3. Publisher confirms/returns không thay thế consumer ACK
+### 18.3. Publisher Confirms/Returns Do Not Replace Consumer ACKs
 
-Cấu hình producer minh họa:
+Illustrative producer configuration:
 
 ~~~yaml
 spring:
@@ -969,235 +969,235 @@ spring:
       mandatory: true
 ~~~
 
-- Confirm ACK thuộc chặng **publisher → broker**.
-- Return giúp nhận biết publish không route được khi mandatory áp dụng.
-- Consumer ACK thuộc chặng **broker → listener**.
-- DB commit là kết quả **nghiệp vụ**.
+- Confirm ACK covers **publisher → broker**.
+- Return detects unroutable publishes when mandatory applies.
+- Consumer ACK covers **broker → listener**.
+- DB commit is the **business** outcome.
 
-Một queue có depth nhỏ không chứng minh publisher không bị chặn vì resource alarm hay binding bị sai. Theo dõi **outbox pending age** cùng confirms/returns và business goodput.
+Low queue depth does not prove publishers aren't blocked by resource alarms or broken bindings. Monitor **outbox pending age** alongside confirms/returns and business goodput.
 
-## 19. Autoscaling dựa trên năng lực thật của hệ thống
+## 19. Autoscaling Grounded in Real System Capacity
 
-Có thể điều chỉnh concurrency trong container, số pod hoặc cả hai. Điều quan trọng là **tổng consumer không vượt ngân sách downstream**.
+You can tune container concurrency, pod count, or both. What matters is that **total consumers never exceed downstream budgets**.
 
-### 19.1. Một công thức khởi đầu cho horizontal scaling
+### 19.1. A Starting Formula for Horizontal Scaling
 
-Nếu đo được mỗi pod xử lý bền vững `g` event/s ở một cấu hình consumer cố định, và có mục tiêu `λ_target`, số pod tối thiểu lý tưởng:
+If each pod sustainably processes `g` event/s at a fixed consumer setting and the target rate is `λ_target`, ideal minimum pods:
 
 \[
 R_{\text{needed}}\approx
 \left\lceil \frac{\lambda_{\text{target}}}{g}\right\rceil
 \]
 
-Đây chỉ là ước lượng khi có capacity tăng tuyến tính; quota DB/API dùng chung có thể khiến `g` **giảm** khi tăng pod. Giá trị `R_needed` phải bị chặn bằng `R_max` suy ra từ downstream, không chỉ từ CPU hoặc queue length.
+This assumes linear scaling; shared DB/API quotas can cause `g` to **drop** as pods grow. `R_needed` must be capped by `R_max` derived from downstream capacity, not solely from CPU or queue length.
 
-Ví dụ một pod ở `C=4` xử lý ổn định `50 event/s`, nhu cầu `150/s` có thể gợi ý 3 pod. Nhưng nếu API đích chỉ cho toàn hệ thống `120 request/s`, ba pod **không thể** duy trì `150/s` bất kể worker khỏe đến đâu; cần giảm input/đổi kiến trúc/thỏa thuận quota.
+For example, if one pod at `C=4` handles `50 event/s`, a `150/s` target suggests 3 pods. Yet if the target API only permits `120 request/s` system-wide, three pods **cannot** sustain `150/s` regardless of worker health; you must reduce ingress, redesign, or raise quotas.
 
-### 19.2. Queue depth là chỉ báo trễ, không phải bộ điều khiển đủ thông minh
+### 19.2. Queue Depth Is a Lagging Signal, Not a Smart Controller
 
-Autoscaling chỉ theo ready messages dễ gây vấn đề:
+Autoscaling solely on ready messages easily causes trouble:
 
-- Pod mới chưa warm-up, connection pool chưa sẵn sàng.
-- Sự cố downstream khiến backlog tăng; autoscaler tăng pod và làm downstream lỗi nặng hơn.
-- Consumer đang unacked rất nhiều nên ready giảm, dù business progress không tăng.
-- Một batch theo lịch tạo backlog dự kiến, autoscaler phản ứng quá nhanh rồi scale down ngay.
-- Khi nhiều pod rút xuống, message unacked được giao lại, gây spike retry.
+- New pods are not warmed up and connection pools aren't ready.
+- A downstream outage grows the backlog; the autoscaler adds pods and worsens the outage.
+- Consumers hold large unacked batches so `ready` drops even though business progress stalls.
+- A scheduled batch creates expected backlog; the autoscaler reacts too fast and immediately scales back down.
+- When pods scale down, unacked messages are redelivered, spiking retries.
 
-Nếu dùng KEDA/HPA hoặc cơ chế tương tự, nên kiểm tra hỗ trợ/metric thực, giới hạn replica tối đa theo downstream, đặt stabilization/cooldown và có guardrail theo error rate, latency và resource saturation.
+If using KEDA/HPA or similar tools, verify actual metric behavior, cap max replicas by downstream budget, configure stabilization/cooldown windows, and add guardrails on error rate, latency, and resource saturation.
 
-### 19.3. Circuit breaker và backpressure không thể chỉ trông vào scale
+### 19.3. Circuit Breakers and Backpressure Cannot Rely on Scaling Alone
 
-Một API đang trả 429 liên tục cần **giảm tốc độ request**, không tăng worker. Các phương án gồm:
+An API returning constant 429s needs **lower request rates**, not more workers. Options include:
 
-- Rate limiter theo quota toàn hệ thống hoặc per-tenant.
-- Bulkhead giới hạn in-flight request.
-- Timeout và circuit breaker để tránh giữ thread quá lâu.
-- Delay retry queue, không requeue ngay.
-- Admission control từ phía producer hoặc outbox relay.
-- Tách workload ưu tiên cao/thấp thành queue khác với ngân sách concurrency riêng.
+- System-wide or per-tenant rate limiters.
+- Bulkheads capping in-flight requests.
+- Timeouts and circuit breakers to avoid pinning threads indefinitely.
+- Delay retry queues instead of immediate requeue.
+- Admission control at the producer or outbox relay.
+- Splitting high/low priority workloads into separate queues with dedicated concurrency budgets.
 
-Khi đã có hàng đợi ở broker, thường **không cần tạo thêm hàng đợi vô hạn ở memory của ứng dụng**. Dùng RabbitMQ như bộ đệm có giám sát, rồi xử lý ở tốc độ downstream chịu được.
+When the broker already buffers messages, you generally **do not need another unbounded in-memory queue inside the app**. Use RabbitMQ as a monitored buffer and drain at the rate downstream can sustain.
 
-## 20. Kịch bản kiểm thử tăng concurrency
+## 20. Concurrency Testing Scenarios
 
-Các thí nghiệm dưới đây nên chạy trong staging với broker, queue, database và API giả lập tương đương production, có dữ liệu riêng và công cụ đo. Không tăng concurrency trên production dựa vào suy đoán mà chưa có guardrail.
+Run these experiments in staging with broker, queues, database, and mock APIs matching production, isolated data, and instrumentation. Never raise production concurrency on guesswork without guardrails.
 
-### Kịch bản A — tăng concurrency khi downstream còn rảnh
+### Scenario A — Raising Concurrency While Downstream Has Headroom
 
-1. Đặt SMLC `concurrency=2` và `max-concurrency=2`.
-2. Gửi tải ổn định, đo business commits/s, p95, DB pool và ready queue.
-3. Tăng lên 4, sau đó 6 với cùng prefetch và số pod.
-4. So sánh throughput và tail latency sau khi warm-up.
+1. Set SMLC `concurrency=2` and `max-concurrency=2`.
+2. Send steady load; measure business commits/s, p95, DB pool, and ready queue.
+3. Step up to 4, then 6, keeping prefetch and pod count fixed.
+4. Compare throughput and tail latency after warm-up.
 
-**Kỳ vọng:** throughput tăng khi downstream có capacity; độ trễ và error rate vẫn trong SLO.
+**Expected:** throughput rises while downstream has capacity; latency and error rate remain within SLO.
 
-### Kịch bản B — saturation database
+### Scenario B — Database Saturation
 
-1. Dùng database test với pool size giới hạn.
-2. Tăng consumer qua ngân sách connection.
-3. Quan sát `hikaricp_connections_pending`, acquisition timeouts, DB CPU/locks.
-4. Đo commit rate ở mỗi mức.
-5. Giảm về mức trước saturation.
+1. Use a test database with a constrained pool size.
+2. Raise consumers past the connection budget.
+3. Watch `hikaricp_connections_pending`, acquisition timeouts, DB CPU/locks.
+4. Measure commit rate at each step.
+5. Step back down below saturation.
 
-**Kỳ vọng:** học cách nhận ra điểm tăng concurrency không còn đem thêm goodput.
+**Expected:** learn to spot the point where extra consumers yield zero additional goodput.
 
-### Kịch bản C — HTTP API giới hạn tốc độ
+### Scenario C — Rate-Limited HTTP API
 
-1. Thiết lập Billing API test quota, ví dụ 120 request/s.
-2. Tăng consumer nhưng giữ request rate không vượt quota bằng limiter phù hợp.
-3. Thử tắt limiter trong môi trường an toàn, quan sát 429/timeout và retry.
-4. Khôi phục limiter, đo goodput và queue age.
+1. Give the test Billing API a quota, e.g., 120 request/s.
+2. Increase consumers while capping request rate with an appropriate limiter.
+3. Briefly disable the limiter in a safe test, observing 429s/timeouts and retries.
+4. Re-enable the limiter and measure goodput and queue age.
 
-**Kỳ vọng:** concurrency không thay thế rate limiting.
+**Expected:** concurrency does not replace rate limiting.
 
-### Kịch bản D — thay prefetch nhưng giữ concurrency
+### Scenario D — Varying Prefetch at Fixed Concurrency
 
-1. Giữ `C=8` và payload distribution cố định.
-2. Thử `prefetch=1`, `10`, `50` rồi so sánh.
-3. Đo ready, unacked, memory, fairness và ACK/commit rate.
-4. Dừng tăng khi unacked/memory tăng mà goodput không cải thiện.
+1. Fix `C=8` and payload distribution.
+2. Test `prefetch=1`, `10`, `50` and compare.
+3. Measure ready, unacked, memory, fairness, and ACK/commit rate.
+4. Stop increasing once unacked/memory climb without goodput gains.
 
-**Kỳ vọng:** thấy prefetch không đồng nghĩa số handler đang chạy.
+**Expected:** see that prefetch does not equal active handler count.
 
-### Kịch bản E — scale pod và scale consumer cùng lúc
+### Scenario E — Scaling Pods and Consumers Simultaneously
 
-1. Baseline 2 pod × 4 consumer.
-2. Thử 4 pod × 4 consumer, rồi 4 pod × 8.
-3. Quan sát **tổng** database connections, HTTP in-flight và error rate.
-4. Đưa về mức nằm trong ngân sách tổng.
+1. Baseline 2 pods × 4 consumers.
+2. Test 4 pods × 4 consumers, then 4 pods × 8.
+3. Observe **total** DB connections, HTTP in-flight, and error rates.
+4. Return within the combined budget.
 
-**Kỳ vọng:** hiểu mức concurrency thực là tích của số replica và consumer/pod.
+**Expected:** understand that effective concurrency is replicas × consumers/pod.
 
-### Kịch bản F — downstream chậm đột ngột
+### Scenario F — Sudden Downstream Slowdown
 
-1. Đặt Billing API test trả lời chậm hoặc 503.
-2. Quan sát listener latency, unacked, retries và queue ready.
-3. Kiểm tra container dynamic concurrency có thể tăng tải trong khoảng min–max không.
-4. Giới hạn concurrency/rate, bật backoff/circuit breaker.
-5. Khôi phục API và đo thời gian xả backlog.
+1. Inject slow responses or 503s into the test Billing API.
+2. Watch listener latency, unacked, retries, and queue ready.
+3. Check whether dynamic container concurrency escalates load across min–max.
+4. Cap concurrency/rate and enable backoff/circuit breaker.
+5. Restore API and measure backlog drain time.
 
-**Kỳ vọng:** khi dependency hỏng, **giảm áp lực** thường tốt hơn tăng số worker.
+**Expected:** when a dependency degrades, **shedding pressure** usually outperforms adding workers.
 
-### Kịch bản G — mất ACK sau DB commit
+### Scenario G — Lost ACK After DB Commit
 
-1. Consumer nhận `E42`, commit marker inbox và projection.
-2. Mô phỏng connection chết trước ACK broker nhận.
-3. Cho E42 redeliver sau recovery.
-4. Xác minh unique constraint không cho lặp side effect.
+1. Consumer receives `E42`, commits inbox marker and projection.
+2. Simulate connection drop before the broker receives the ACK.
+3. Let E42 redeliver after recovery.
+4. Verify unique constraints prevent duplicate side effects.
 
-**Kỳ vọng:** scale không làm mất tính idempotent.
+**Expected:** scaling never breaks idempotency.
 
-### Kịch bản H — poison message khi nhiều consumer
+### Scenario H — Poison Messages with Multiple Consumers
 
-1. Gửi message sai schema hoặc business invariant.
-2. Cho listener retry hữu hạn và reject không requeue.
-3. Xác minh message vào terminal DLQ.
-4. Kiểm tra delivery rate, retry rate và goodput của message hợp lệ.
-5. Replay có chọn lọc sau khi sửa lỗi.
+1. Send a message violating schema or business invariants.
+2. Let the listener retry finitely and reject without requeue.
+3. Verify the message lands in the terminal DLQ.
+4. Check delivery rate, retry rate, and goodput of valid messages.
+5. Selectively replay after fixing the bug.
 
-**Kỳ vọng:** tăng consumer không tạo vòng requeue vô hạn.
+**Expected:** higher concurrency does not trigger infinite requeue loops.
 
-### Kịch bản I — thứ tự cùng business key
+### Scenario I — Ordering per Business Key
 
-1. Publish version 1 và 2 của cùng `orderId`.
-2. Với `concurrency>1`, cố tình làm handler version 1 chậm.
-3. Quan sát khả năng version 2 commit trước.
-4. Kiểm tra version guard hoặc partition/SAC ngăn state bị ghi đè sai.
+1. Publish versions 1 and 2 of the same `orderId`.
+2. With `concurrency>1`, intentionally delay the version 1 handler.
+3. Observe version 2 committing first.
+4. Verify version guard or partitioning/SAC prevents invalid state overwrites.
 
-**Kỳ vọng:** throughput cao vẫn giữ đúng invariant nghiệp vụ.
+**Expected:** higher throughput preserves business invariants.
 
-### Kịch bản J — kiểm tra consumer count và backlog khi SAC
+### Scenario J — Consumer Count and Backlog Under SAC
 
-1. Tạo queue SAC trong staging.
-2. Chạy nhiều consumer trên cùng queue.
-3. Kiểm tra chỉ một active consumer nhận delivery.
-4. Thử tăng consumer và đo throughput.
-5. Nếu cần, thử partition queue theo key trong bài riêng.
+1. Create an SAC queue in staging.
+2. Run multiple consumers against the same queue.
+3. Verify only one active consumer receives deliveries.
+4. Try adding consumers and measure throughput.
+5. If needed, test key-partitioned queues in a separate exercise.
 
-**Kỳ vọng:** không đánh đồng nhiều consumer đã đăng ký với nhiều worker thực sự hoạt động.
+**Expected:** never equate many registered consumers with many active workers.
 
-### Kịch bản K — thử autoscaling khi backlog tăng vì lỗi downstream
+### Scenario K — Autoscaling During Backlog Caused by Downstream Errors
 
-1. Tạo backlog do API đích tạm lỗi.
-2. Quan sát hệ thống autoscaling dựa trên queue depth.
-3. Kiểm tra số pod/concurrency có vượt ngân sách DB/API không.
-4. Áp dụng max replicas, limiter và stabilization phù hợp.
-5. Khôi phục API và đo drain time.
+1. Build a backlog by making the target API fail temporarily.
+2. Observe queue-depth-based autoscaling.
+3. Check whether pod/concurrency counts breach DB/API budgets.
+4. Apply max replicas, limiters, and proper stabilization.
+5. Restore API and measure drain time.
 
-**Kỳ vọng:** autoscaler không tự khuếch đại overload.
+**Expected:** autoscalers do not amplify overloads.
 
-### Kịch bản L — benchmark sau khi tối ưu SQL
+### Scenario L — Benchmarking After SQL Optimization
 
-1. Giữ số consumer cố định và đo baseline.
-2. Tối ưu SQL/indexing bằng quy trình DB độc lập.
-3. Đo lại mean/p95 processing time và goodput.
-4. Chỉ sau đó tăng concurrency từng nấc.
-5. Kiểm tra liệu bottleneck đã chuyển sang API/network chưa.
+1. Hold consumer count fixed and measure baseline.
+2. Optimize SQL/indexing via an independent DB tuning pass.
+3. Re-measure mean/p95 processing time and goodput.
+4. Only then step concurrency up gradually.
+5. Check whether the bottleneck moved to API/network.
 
-**Kỳ vọng:** tối ưu handler trước giúp tăng throughput an toàn hơn chỉ tăng concurrency.
+**Expected:** optimizing handlers first scales throughput more safely than simply raising concurrency.
 
-## 21. Runbook khi tăng concurrency làm hệ thống xấu đi
+## 21. Runbook When Raising Concurrency Degrades the System
 
-Giả sử vừa nâng `concurrency=4` lên `12`, sau đó p99 latency tăng, queue unacked lớn, Billing API trả 429 và DLQ có message mới.
+Suppose `concurrency=4` was raised to `12`, after which p99 latency spiked, queue unacked grew large, Billing API returned 429s, and new messages entered the DLQ.
 
-Thứ tự xử lý:
+Response order:
 
-1. **Dừng rollout/tăng scale tiếp.** Ghi lại cấu hình trước và sau: pod count, consumer/pod, prefetch, retry.
-2. **Xác định điểm nghẽn:** DB pool pending? API quota? CPU/GC? broker alarm? Queue leader throughput?
-3. **Giảm về cấu hình an toàn trước đó** nếu guardrail đã vượt, ví dụ 4 consumer/pod.
-4. **Giới hạn request tới downstream** bằng bulkhead/rate limiter/backoff; không phát retry ồ ạt.
-5. **Giữ outbox và queue còn nguyên**, không purge để làm dashboard đẹp.
-6. **Kiểm tra DLQ** và poison events; không replay trước khi xác định nguyên nhân.
-7. **Đối soát ACK/commit và duplicate** vì nhiều message có thể redeliver trong lúc restart.
-8. **Theo dõi phục hồi:** HTTP 429 giảm, DB pending về bình thường, business goodput tăng, queue age giảm.
-9. **Chạy lại benchmark kiểm soát** với một biến duy nhất thay đổi.
-10. **Cập nhật runbook và ngân sách concurrency** dựa trên capacity quan sát được.
+1. **Halt further rollout/scaling.** Record before and after configs: pod count, consumers/pod, prefetch, retry settings.
+2. **Locate the choke point:** DB pool pending? API quota? CPU/GC? Broker alarm? Queue leader throughput?
+3. **Roll back to the prior safe setting** if guardrails were breached, e.g., 4 consumers/pod.
+4. **Throttle downstream requests** using bulkheads/rate limiters/backoff; avoid flooding retries.
+5. **Keep outboxes and queues intact**—never purge just to make dashboards look clean.
+6. **Inspect the DLQ** and poison events; do not replay before identifying root cause.
+7. **Reconcile ACKs/commits and duplicates** because many messages may redeliver during restarts.
+8. **Monitor recovery:** HTTP 429s drop, DB pending returns to normal, business goodput rises, queue age falls.
+9. **Re-run controlled benchmarks** changing only one variable at a time.
+10. **Update runbooks and concurrency budgets** from observed capacity.
 
-**Cách tính toán sau incident:** không chọn mức concurrency đã đạt throughput cao nhất trong một khoảng 30 giây ngắn ngủi. Chọn mức **duy trì được** throughput/latency và có headroom cho spike, retry, rolling restart và sự cố một replica.
+**Post-incident sizing rule:** never pick the concurrency that hit the highest throughput during a brief 30-second burst. Pick the level that **sustains** throughput/latency with headroom for spikes, retries, rolling restarts, and single-replica failures.
 
-## 22. Sai lầm phổ biến
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Queue tăng thì tăng consumer vô hạn | Downstream bão hòa, throughput giảm | Xác định bottleneck và ngân sách |
-| Coi `prefetch=100` là 100 handler song song | Unacked tăng, đánh giá sai capacity | Tách prefetch khỏi concurrency |
-| Chỉ tính consumer mỗi pod | Tổng consumer vượt DB/API quota | Tính `replicas × consumer/pod` |
-| Tin auto-scale SMLC biết DB đang bận | Consumer tăng dựa trên activity dù DB chậm | Đặt max theo downstream, giám sát saturation |
-| Dùng Hikari pool quá lớn cho mỗi replica | Tổng DB connections vượt giới hạn | Tính pool budget trên tất cả instances |
-| Giữ DB transaction trong lúc HTTP chậm | Lock/connection bị giữ lâu | Tách workflow, outbox và idempotency |
-| Retry ngay sau 429 vô hạn | Tạo retry storm | Rate limiter, backoff có điểm dừng |
-| Chỉ đo RabbitMQ delivery rate | Poison requeue làm số đẹp giả | Đo business goodput và commit |
-| Không đo p95/p99 | Tail latency/SLO xấu dù average tốt | Theo dõi percentiles và error budgets |
-| Tăng consumer trên queue SAC | Nhiều standby nhưng throughput không tăng | Partition theo key hoặc đổi semantics |
-| Quên thứ tự hoàn tất khi song song | Event cũ ghi đè event mới | Version guard, partition/sequencing |
-| ACK trước commit vì muốn nhanh | Crash gây mất side effect | ACK sau transaction, dùng idempotency |
-| Không có DLQ terminal | Poison loop hoặc message bị drop | Retry hữu hạn, DLX/DLQ đã kiểm tra |
-| HPA chỉ theo queue ready | Overload downstream thì càng scale | Giới hạn replicas, kết hợp guardrails |
+| Queue grows → scale consumers without bound | Downstream saturates, throughput drops | Identify bottleneck and budget |
+| Treating `prefetch=100` as 100 parallel handlers | Unacked grows, capacity misread | Separate prefetch from concurrency |
+| Counting consumers per pod only | Total consumers breach DB/API quota | Calculate `replicas × consumers/pod` |
+| Assuming SMLC autoscaling knows DB is busy | Consumers scale on activity despite slow DB | Cap max per downstream, monitor saturation |
+| Oversized Hikari pool per replica | Total DB connections exceed server limit | Budget pools across all instances |
+| Holding DB transactions across slow HTTP calls | Locks/connections held too long | Split workflow, outbox, and idempotency |
+| Retrying immediately on 429 forever | Triggers retry storms | Rate limiter, bounded backoff |
+| Measuring only RabbitMQ delivery rate | Poison requeues fake high numbers | Measure business goodput and commits |
+| Ignoring p95/p99 | Tail latency/SLO fails despite good average | Track percentiles and error budgets |
+| Adding consumers to an SAC queue | Extra standbys add zero throughput | Partition by key or change semantics |
+| Forgetting completion ordering under parallelism | Old event overwrites new event | Version guards, partitioning/sequencing |
+| ACKing before commit for speed | Crashes lose side effects | ACK after transaction, use idempotency |
+| Missing a terminal DLQ | Poison loops or dropped messages | Bounded retries, tested DLX/DLQ |
+| HPA scaling purely on ready queue | Scales up right into overloaded downstream | Cap replicas, combine with guardrails |
 
-## 23. Checklist áp dụng production
+## 23. Production Readiness Checklist
 
-- [ ] Đã định nghĩa business SLO, throughput mục tiêu và giới hạn error/retry.
-- [ ] Biết backlog đến từ producer spike, mất consumer, broker hay downstream.
-- [ ] Đã đo baseline goodput, handler mean/p95/p99, queue ready/unacked.
-- [ ] Đã đo DB pool active/pending, query latency, CPU/IOPS và locks.
-- [ ] Đã đo HTTP rate, 429/5xx, timeout, in-flight và quota thực.
-- [ ] Có ngân sách tổng `R_max × C_max`, không chỉ max consumers/pod.
-- [ ] Đã chọn SMLC/DMLC và thông số concurrency phù hợp với khả năng API được dùng.
-- [ ] Prefetch được chọn qua load test, không dùng để giả lập concurrency.
-- [ ] Có backpressure/bulkhead/rate limiter cho dependency dễ quá tải.
-- [ ] Listener ACK sau business commit, không return trước công việc async chưa hoàn tất.
-- [ ] Consumer có eventId, unique marker và xử lý out-of-order phù hợp nghiệp vụ.
-- [ ] Retry có giới hạn; terminal DLQ được khai báo và kiểm thử trên đúng broker/vhost.
-- [ ] Producer dùng confirms/returns và outbox khi không thể mất event.
-- [ ] Không có auto-scale trên hai chiều gây vượt capacity khi spike.
-- [ ] Đã benchmark từng nấc với một biến thay đổi, có ngưỡng rollback.
-- [ ] Có dashboard business goodput, p95/p99, queue age, downstream saturation và DLQ.
-- [ ] Đã diễn tập DB pool saturation, HTTP 429, ACK lost, poison, ordering và autoscaling.
-- [ ] Có runbook giảm concurrency an toàn khi downstream bắt đầu quá tải.
+- [ ] Defined business SLOs, target throughput, and error/retry budgets.
+- [ ] Can tell whether backlog comes from producer spikes, lost consumers, broker, or downstream.
+- [ ] Measured baseline goodput, handler mean/p95/p99, and queue ready/unacked.
+- [ ] Measured DB pool active/pending, query latency, CPU/IOPS, and locks.
+- [ ] Measured HTTP rate, 429/5xx, timeouts, in-flight count, and actual quota.
+- [ ] Budgeted total `R_max × C_max`, not just max consumers/pod.
+- [ ] Selected SMLC/DMLC and concurrency parameters matching the container API used.
+- [ ] Chosen prefetch via load tests, not as a stand-in for concurrency.
+- [ ] Added backpressure/bulkheads/rate limiters for overload-prone dependencies.
+- [ ] Listener ACKs after business commit and never returns before async work finishes.
+- [ ] Consumer uses `eventId`, unique markers, and business-appropriate out-of-order handling.
+- [ ] Retries are bounded; terminal DLQ is declared and tested on the target broker/vhost.
+- [ ] Producer uses confirms/returns and an outbox whenever events must not be lost.
+- [ ] No uncoordinated two-dimensional autoscaling that exceeds capacity during bursts.
+- [ ] Benchmarked step-by-step changing one variable at a time, with rollback thresholds.
+- [ ] Dashboards cover business goodput, p95/p99, queue age, downstream saturation, and DLQ.
+- [ ] Rehearsed DB pool saturation, HTTP 429, lost ACKs, poison messages, ordering, and autoscaling.
+- [ ] Documented a runbook to safely lower concurrency when downstream begins overloading.
 
-## 24. Tài liệu tham khảo và tổng kết
+## 24. References and Summary
 
-Các tài liệu nên đối chiếu với phiên bản Spring AMQP, Spring Boot và RabbitMQ đang triển khai:
+Verify references against the exact Spring AMQP, Spring Boot, and RabbitMQ versions deployed:
 
 - [Spring AMQP Reference — Listener Container](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html)
 - [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/)
@@ -1206,10 +1206,8 @@ Các tài liệu nên đối chiếu với phiên bản Spring AMQP, Spring Boot
 - [RabbitMQ Monitoring](https://www.rabbitmq.com/docs/monitoring)
 - [RabbitMQ Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
 
-**Tăng consumer concurrency** chỉ có giá trị khi ứng dụng và downstream còn năng lực xử lý. Trong **SPRING_AMQP**, SMLC có thể điều chỉnh consumer trong khoảng min–max, còn DMLC dùng `consumersPerQueue`; cả hai đều chịu giới hạn **database pool, API quota, CPU, memory, queue type và yêu cầu thứ tự nghiệp vụ**. Prefetch điều khiển delivery chưa ACK, **không phải** số business handler đồng thời.
+**Scaling consumer concurrency** only pays off when both the application and downstream systems still have processing capacity. In **SPRING_AMQP**, SMLC adjusts consumers between min and max while DMLC uses `consumersPerQueue`; both remain constrained by **database pools, API quotas, CPU, memory, queue types, and business ordering requirements**. Prefetch controls unacknowledged deliveries, **not** concurrent business handlers.
 
-Một quy trình tối ưu đúng gồm: **đo baseline → tìm bottleneck → tính ngân sách toàn deployment → tăng concurrency từng nấc → kiểm tra goodput/p95/p99/error rate → giữ headroom → chuẩn bị rollback**. Phải đồng thời duy trì publisher confirms, ACK sau commit, idempotency, retry và terminal DLQ để thông lượng cao hơn **không làm mất hoặc xử lý trùng message**.
+A sound optimization workflow follows: **measure baseline → locate bottleneck → budget entire deployment → step up concurrency → verify goodput/p95/p99/error rates → preserve headroom → prepare rollback**. Simultaneously maintain publisher confirms, post-commit ACKs, idempotency, bounded retries, and a terminal DLQ so higher throughput **never drops or duplicates business effects**.
 
-Câu hỏi cuối cùng không phải “đã tạo được bao nhiêu consumer?”, mà là **“Hệ thống đã xử lý và commit thêm bao nhiêu event hợp lệ mỗi giây, với độ trễ và lỗi trong SLO, trong khi database/API vẫn còn khả năng phục hồi khi có sự cố?”**
-
-
+The ultimate question is not "how many consumers did we spin up?", but **"How many more valid events per second did the system process and commit within latency and error SLOs while databases and APIs remained resilient under failure?"**

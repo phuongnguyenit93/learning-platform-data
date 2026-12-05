@@ -1,30 +1,30 @@
-# Kiểm chứng kết thúc phiên trên các nút và kết nối liên quan
+# Verifying session termination across nodes and related connections
 
-Trong ứng dụng Spring Session chạy trên nhiều instance, đăng xuất chỉ hoàn tất khi trạng thái phiên đã bị thu hồi ở kho dùng chung và mọi request tiếp theo trên các instance đều không thể dùng session ID cũ để khôi phục trạng thái xác thực. Với ứng dụng có remember-me, cần xử lý thêm credential dài hạn. Với ứng dụng có WebSocket hoặc kết nối kéo dài, cần đóng các kết nối đã được mở bằng phiên đó.
+In a Spring Session application running across multiple instances, logout is only complete when session state is revoked in the shared store and subsequent requests on all instances can no longer use the old session ID to restore authentication state. For applications with remember-me, long-lived credentials must also be handled. For applications with WebSockets or long-lived connections, connections opened under that session must be closed as well.
 
-Một response logout trả về `200` hoặc xóa cookie trên trình duyệt chưa đủ chứng minh phiên đã kết thúc ở mọi nơi. Cần kiểm tra trạng thái trong repository, xác minh session ID cũ trên một instance khác, kiểm tra remember-me token và kiểm tra các kết nối gắn với phiên. Đồng thời phải hiểu giới hạn: request đã tải session trước khi logout có thể vẫn đang chạy; thao tác invalidate không tự hủy ngược mọi công việc đã được cấp quyền.
+A logout response returning `200` or deleting a browser cookie is not enough to prove the session ended everywhere. You must check repository state, verify the old session ID on another instance, check remember-me tokens, and check connections tied to the session. At the same time, understand the boundary: requests that already loaded the session before logout may still be running; invalidation does not retroactively undo already-authorized work.
 
-## 1. “Kết thúc phiên” gồm những trạng thái nào?
+## 1. What states make up "session termination"?
 
-Một phiên đăng nhập có thể liên quan đến nhiều thành phần:
+A login session can involve multiple components:
 
-| Thành phần | Trạng thái cần kết thúc | Cách kiểm chứng |
+| Component | State to terminate | How to verify |
 |---|---|---|
-| Session repository | Session ID không còn khôi phục được phiên hợp lệ | Tìm theo ID qua repository hoặc gửi request với cookie cũ |
-| Session cookie | Trình duyệt được yêu cầu xóa cookie | Kiểm tra `Set-Cookie` có `Max-Age=0` hoặc `Expires` trong quá khứ, đúng name/domain/path |
-| SecurityContext | Authentication không còn được khôi phục từ phiên đã thu hồi | Request kế tiếp phải là anonymous hoặc bị từ chối |
-| Remember-me | Credential dài hạn bị xóa hoặc thu hồi theo cơ chế đã chọn | Kiểm tra cookie, persistent token store hoặc xác minh token thất bại |
-| WebSocket | Kết nối được mở dưới phiên đó bị đóng hoặc bị chặn quyền gửi/nhận | Kiểm tra registry và trạng thái socket ở node sở hữu kết nối |
-| SSE/stream/long polling | Luồng đang mở bị đóng hoặc không tiếp tục phát dữ liệu bảo vệ | Kiểm tra client nhận kết thúc stream và server giải phóng tài nguyên |
-| Request đang chạy | Công việc nhạy cảm không vượt qua điểm kiểm tra quyền sau logout | Kiểm thử race condition tại các bước ghi dữ liệu quan trọng |
+| Session repository | Session ID can no longer restore a valid session | Look up by ID via repository or send a request with the old cookie |
+| Session cookie | Browser is instructed to delete the cookie | Inspect `Set-Cookie` for `Max-Age=0` or past `Expires` with exact name/domain/path |
+| SecurityContext | `Authentication` is no longer restored from the revoked session | Subsequent requests must be anonymous or rejected |
+| Remember-me | Long-lived credential cleared or revoked per chosen mechanism | Check cookie, persistent token store, or verify token rejection |
+| WebSocket | Connections opened under that session are closed or blocked from sending/receiving | Check registry and socket state on the node owning the connection |
+| SSE/stream/long polling | Open streams are closed or stop emitting protected data | Verify client receives stream termination and server releases resources |
+| In-flight requests | Sensitive work does not pass post-logout authorization checks | Test race conditions at critical write steps |
 
-Các trạng thái trên có quan hệ nhưng không đồng nhất. Ví dụ, cookie đã bị xóa không chứng minh session record đã bị xóa. Session record đã bị xóa cũng không tự động đóng một WebSocket đã được xác thực từ trước.
+These states are related but not identical. For example, a cleared cookie does not prove the session record was deleted. Nor does a deleted session record automatically close a previously authenticated WebSocket.
 
-## 2. Luồng logout trong Spring Session và Spring Security
+## 2. Logout flow in Spring Session and Spring Security
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request/response để `HttpSession` được quản lý bởi Spring Session. Khi Spring Security xử lý logout, các logout handler có thể xóa SecurityContext, invalidate session và xóa cookie. Lệnh `HttpSession.invalidate()` được chuyển thành thao tác xóa phiên qua repository.
+In a Servlet application, `SessionRepositoryFilter` wraps requests/responses so `HttpSession` is managed by Spring Session. When Spring Security processes logout, logout handlers clear `SecurityContext`, invalidate the session, and clear cookies. Calling `HttpSession.invalidate()` translates into deleting the session via the repository.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 sequenceDiagram
@@ -33,20 +33,20 @@ sequenceDiagram
     participant S as Spring Session repository
     participant T as Remember-me store
     participant N2 as Instance B
-    B->>N1: POST /logout với SESSION và remember-me
-    N1->>N1: Xóa SecurityContext
-    N1->>S: Invalidate/xóa session ID
-    N1->>T: Thu hồi persistent remember-me token (nếu dùng)
-    N1-->>B: Xóa session cookie và remember-me cookie
-    B->>N2: Request mới với cookie session cũ
-    N2->>S: Tìm session ID cũ
-    S-->>N2: Không có session hợp lệ
-    N2-->>B: Anonymous / 401 / redirect login
+    B->>N1: POST /logout with SESSION and remember-me
+    N1->>N1: Clear SecurityContext
+    N1->>S: Invalidate/delete session ID
+    N1->>T: Revoke persistent remember-me token (if used)
+    N1-->>B: Clear session cookie and remember-me cookie
+    B->>N2: New request with old session cookie
+    N2->>S: Look up old session ID
+    S-->>N2: No valid session
+    N2-->>B: Anonymous / 401 / login redirect
 ```
 
-Sơ đồ mô tả kết quả mong muốn. Chi tiết handler phụ thuộc cấu hình Spring Security, loại remember-me và repository. Với nhiều instance, điểm quyết định là mọi instance phải đọc cùng trạng thái đã bị thu hồi.
+The diagram illustrates the desired outcome. Handler details depend on Spring Security configuration, remember-me type, and repository. With multiple instances, the decisive factor is that every instance reads the same revoked state.
 
-Ví dụ cấu hình logout mặc định:
+Example default logout configuration:
 
 ```java
 @Bean
@@ -65,40 +65,40 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là ví dụ cho ứng dụng Servlet dùng cookie tên `SESSION` và remember-me cookie tên `remember-me`. Nếu đã đổi cookie name, domain hoặc path, phải điều chỉnh cấu hình xóa cookie tương ứng. `deleteCookies` phát chỉ thị xóa ở response; việc invalidate session và thu hồi remember-me token phải được xử lý ở server. Khi bật remember-me qua Spring Security, cơ chế logout tích hợp có thể gọi `RememberMeServices` để xóa cookie/token. Nếu thay thế logout handlers, hãy bảo đảm không bỏ sót bước này.
+This example is for a Servlet application using cookie name `SESSION` and remember-me cookie name `remember-me`. If you changed cookie names, domain, or path, adjust cookie deletion configuration accordingly. `deleteCookies` emits the deletion directive on the response; session invalidation and remember-me token revocation must be handled on the server. When remember-me is enabled via Spring Security, built-in logout can invoke `RememberMeServices` to clear the cookie/token. If replacing logout handlers, ensure this step is not omitted.
 
-Logout nên dùng POST và giữ CSRF protection cho ứng dụng xác thực bằng cookie. Không dùng GET để thực hiện thao tác thay đổi trạng thái.
+Logout should use `POST` and keep CSRF protection enabled for cookie-authenticated applications. Never use `GET` for state-changing operations.
 
-## 3. Session store dùng chung là điều kiện để logout có hiệu lực trên mọi node
+## 3. A shared session store is required for cluster-wide logout
 
-Giả sử load balancer phân phối request giữa instance A và B. Người dùng đăng nhập ở A, sau đó request khác được xử lý ở B. Nếu A và B dùng session store riêng, B không thể thấy session do A tạo; nếu mỗi node có bản sao session cục bộ, B có thể tiếp tục tin dữ liệu cũ sau logout.
+Suppose a load balancer distributes requests between instances A and B. A user logs in on A, and subsequent requests are served by B. If A and B use separate session stores, B cannot see sessions created by A; if each node keeps local session copies, B may continue trusting stale data after logout.
 
-Với Spring Session phân tán, các instance phải thống nhất:
+With distributed Spring Session, instances must align on:
 
-- Cùng Redis database/cluster hoặc cùng database JDBC.
-- Cùng namespace và tên bảng/schema session.
-- Cùng cách đọc session ID từ cookie/header.
-- Cùng serializer và phiên bản dữ liệu tương thích.
-- Cùng chính sách timeout, principal mapping và bảo mật.
-- Không có cache cục bộ giữ session đã thu hồi mà không có cơ chế invalidation.
+- The same Redis database/cluster or the same JDBC database.
+- The same session namespace and table/schema names.
+- The same way of reading session IDs from cookies/headers.
+- Compatible serializers and data versions.
+- The same timeout, principal mapping, and security policies.
+- No local cache holding revoked sessions without an invalidation mechanism.
 
-Sticky session có thể giảm số lần request đổi node nhưng không chứng minh logout toàn cụm. Một node có thể restart, failover hoặc load balancer có thể chuyển request sang node khác. Kiểm thử phải cố ý gửi request sau logout đến một instance khác.
+Sticky sessions can reduce cross-node hops, but they do not prove cluster-wide logout. A node can restart, fail over, or the load balancer may route a request to another node. Tests must deliberately send post-logout requests to a different instance.
 
-## 4. Kiểm chứng session ID cũ trên một node khác
+## 4. Verifying the old session ID on another node
 
-Đây là kiểm tra quan trọng nhất của logout phân tán:
+This is the most important test for distributed logout:
 
-1. Đăng nhập và giữ lại session cookie.
-2. Gửi request được bảo vệ tới instance A, xác nhận người dùng đã xác thực.
-3. Gửi logout tới instance A hoặc B, xác nhận response hoàn tất.
-4. Giữ bản sao cookie cũ trong test client; không để client tự xóa cookie khiến test mất khả năng kiểm tra ID cũ.
-5. Gửi request tới endpoint được bảo vệ trên instance khác bằng cookie cũ.
-6. Xác nhận request không còn principal đã đăng nhập và không truy cập được tài nguyên.
-7. Nếu dùng repository API trực tiếp trong test, xác nhận `findById(oldSessionId)` không trả session hợp lệ.
+1. Log in and retain the session cookie.
+2. Send a protected request to instance A and verify the user is authenticated.
+3. Send logout to instance A or B and verify the response completes.
+4. Keep a copy of the old cookie in the test client; do not let the client automatically delete the cookie and lose the ability to test the old ID.
+5. Send a request to a protected endpoint on another instance using the old cookie.
+6. Verify the request no longer has a logged-in principal and cannot access the resource.
+7. If using the repository API directly in tests, verify `findById(oldSessionId)` returns no valid session.
 
-Không chỉ kiểm tra browser cookie jar. Khi test client tự động nhận `Set-Cookie` để xóa cookie, request tiếp theo sẽ không gửi ID cũ và test không chứng minh được repository đã thu hồi session.
+Do not inspect only the browser cookie jar. When a test client automatically processes `Set-Cookie` to delete the cookie, the next request stops sending the old ID and the test fails to prove the repository revoked the session.
 
-Ví dụ test minh họa với `MockMvc` khi có thể định tuyến request tới hai base URL/node riêng:
+Illustrative `MockMvc` test example when requests can be routed to two separate base URLs/nodes:
 
 ```java
 MockHttpSession loginSession = loginOnNodeA();
@@ -111,18 +111,18 @@ mockMvcNodeB.perform(get("/api/me").session(loginSession))
     .andExpect(status().isUnauthorized());
 ```
 
-Đoạn mã là khung minh họa; `MockHttpSession` native của container không phải lúc nào cũng mô phỏng đầy đủ cookie/session ID của Spring Session. Với kiểm thử phân tán thực tế, nên dùng HTTP client giữ cookie thô, hai ứng dụng test instance cùng repository và một cách chọn node rõ ràng. Kết quả mong đợi có thể là `401`, redirect login hoặc một response anonymous tùy security configuration.
+This snippet is an illustrative skeleton; container-native `MockHttpSession` does not always fully simulate Spring Session cookies/session IDs. For true distributed testing, use an HTTP client holding raw cookies, two test application instances sharing the repository, and explicit node routing. Expected results may be `401`, a login redirect, or an anonymous response depending on security configuration.
 
-## 5. SessionDestroyedEvent và các sự kiện vòng đời
+## 5. SessionDestroyedEvent and lifecycle events
 
-Spring Session có các application event liên quan đến vòng đời phiên, thường gồm:
+Spring Session provides application events related to session lifecycle, typically including:
 
-- `SessionCreatedEvent`: session được tạo.
-- `SessionDeletedEvent`: session bị xóa chủ động.
-- `SessionExpiredEvent`: session hết hạn.
-- `SessionDestroyedEvent`: kiểu sự kiện cha cho các sự kiện hủy phiên.
+- `SessionCreatedEvent`: session created.
+- `SessionDeletedEvent`: session explicitly deleted.
+- `SessionExpiredEvent`: session expired.
+- `SessionDestroyedEvent`: parent event type for session destruction events.
 
-Ứng dụng có thể lắng nghe sự kiện để dọn tài nguyên hoặc ghi nhận metric:
+Applications can listen for these events to clean up resources or record metrics:
 
 ```java
 @Component
@@ -141,33 +141,33 @@ class SessionLifecycleListener {
 }
 ```
 
-`LocalConnectionRegistry` trong ví dụ là thành phần do ứng dụng xây dựng để theo dõi các kết nối trên node hiện tại. API và event support cụ thể cần kiểm tra theo loại repository và phiên bản Spring Session. Không phải mọi implementation hoặc mọi cách xóa dữ liệu trực tiếp trong database đều phát đủ event. Nếu quản trị viên chạy SQL `DELETE` bên ngoài repository, application event có thể không được phát.
+`LocalConnectionRegistry` in this example is an application-built component tracking connections on the current node. Exact APIs and event support depend on the repository type and Spring Session version. Not every implementation or every direct database deletion emits every event. If an administrator runs SQL `DELETE` outside the repository, application events may not fire.
 
-Sự kiện giúp kích hoạt cleanup, nhưng request kế tiếp vẫn phải được bảo vệ bằng trạng thái session repository và kiểm tra xác thực. Không dùng event listener làm lớp authorization duy nhất.
+Events help trigger cleanup, but subsequent requests must still be protected by session repository state and authentication checks. Never use an event listener as the sole authorization layer.
 
-## 6. Phạm vi của event: local, distributed và khả năng bị mất
+## 6. Event scope: local, distributed, and potential loss
 
-Một application event trong Spring `ApplicationContext` thường được phát trong tiến trình đã thực hiện thao tác. Để mọi node nhận được sự kiện, repository cần cơ chế truyền thông báo phân tán hoặc ứng dụng cần một kênh broadcast riêng.
+An application event in a Spring `ApplicationContext` is normally published inside the process that performed the operation. For all nodes to receive the event, the repository needs a distributed notification mechanism or the application needs its own broadcast channel.
 
-Với Redis repository có hỗ trợ keyspace notifications, các instance có thể subscribe các thông báo liên quan đến expiration/deletion theo cấu hình. Tuy nhiên, hành vi cụ thể phụ thuộc implementation, topology Redis, cấu hình `notify-keyspace-events`, subscription và phiên bản. JDBC repository có thể phát event trong tiến trình thực hiện thao tác; không nên giả định một event cục bộ tự động được phát đến mọi JVM.
+With Redis repositories supporting keyspace notifications, instances can subscribe to expiration/deletion notifications per configuration. However, exact behavior depends on implementation, Redis topology, `notify-keyspace-events` configuration, subscriptions, and version. JDBC repositories may publish events inside the process executing the operation; do not assume a local event is automatically broadcast to every JVM.
 
-Redis Pub/Sub và keyspace notifications là cơ chế thông báo, không phải event log bền vững. Subscriber offline có thể bỏ lỡ event. Trong Redis Cluster hoặc dịch vụ managed, cần xác minh subscription nhận được thông báo từ các node/primary liên quan. Vì vậy:
+Redis Pub/Sub and keyspace notifications are notification mechanisms, not durable event logs. Offline subscribers can miss events. In Redis Cluster or managed services, verify subscriptions receive notifications from the relevant nodes/primaries. Therefore:
 
-- Dùng repository state để quyết định một session ID còn hợp lệ hay không.
-- Dùng event để đóng kết nối và dọn tài nguyên phụ trợ.
-- Nếu cần broadcast đến mọi node, dùng cơ chế pub/sub hoặc message broker phù hợp với topology.
-- Làm cho handler idempotent để nhận event lặp không gây lỗi.
-- Có đối soát định kỳ để tìm kết nối hoặc index mồ côi nếu yêu cầu vận hành cần.
+- Use repository state to decide whether a session ID is still valid.
+- Use events to close connections and clean up auxiliary resources.
+- When broadcasting to all nodes is required, use a pub/sub mechanism or message broker suited to your topology.
+- Make handlers idempotent so duplicate events cause no errors.
+- Schedule periodic reconciliation to find orphaned connections or indexes if operational requirements demand it.
 
-Không giả định event được phát đúng một lần, đúng ngay thời điểm timeout hoặc chắc chắn đến mọi node.
+Do not assume events are delivered exactly once, at the exact moment of timeout, or guaranteed to reach every node.
 
-## 7. Đóng WebSocket khi HTTP session bị hủy
+## 7. Closing WebSockets when an HTTP session is destroyed
 
-WebSocket là kết nối dài hạn. Sau handshake, một kết nối có thể tiếp tục tồn tại dù cookie session đã bị xóa ở trình duyệt. Việc xóa cookie không tự đóng socket đã được mở trước đó. Nếu ứng dụng dùng WebSocket với xác thực dựa trên HTTP session, cần liên kết WebSocket connection với session ID và đóng các connection tương ứng khi session bị hủy.
+WebSockets are long-lived connections. After the handshake, a connection can remain open even after the session cookie is deleted in the browser. Deleting the cookie does not automatically close an already-open socket. If an application uses WebSockets authenticated via HTTP sessions, bind WebSocket connections to the session ID and close corresponding connections when the session is destroyed.
 
-Spring Session có hỗ trợ tích hợp vòng đời HTTP session với WebSocket trong các cấu hình messaging tương ứng. Tùy phiên bản, có thể dùng các thành phần tích hợp WebSocket của Spring Session để theo dõi session connect/disconnect và phản ứng khi session destroyed. Nếu tự quản lý, cần một registry ánh xạ session ID tới các WebSocket connection trên từng node.
+Spring Session supports integrating the HTTP session lifecycle with WebSockets in the corresponding messaging configurations. Depending on version, you can use Spring Session's WebSocket integration components to track session connect/disconnect and react to session destruction. If managing it yourself, maintain a registry mapping session IDs to WebSocket connections on each node.
 
-Mô hình registry đơn giản:
+Simple registry model:
 
 ```java
 interface LocalConnectionRegistry {
@@ -177,136 +177,136 @@ interface LocalConnectionRegistry {
 }
 ```
 
-Khi nhận `SessionDestroyedEvent`, node đóng mọi WebSocket connection cục bộ được gắn với session ID đó. Với nhiều node, event hoặc lệnh đóng cần được truyền đến node sở hữu connection. Connection object thường chỉ tồn tại trong bộ nhớ của node đang giữ socket, vì vậy một node khác không thể trực tiếp gọi `close()` trên object đó.
+Upon receiving `SessionDestroyedEvent`, a node closes all local WebSocket connections bound to that session ID. Across multiple nodes, the event or close command must reach the node owning the connection. Connection objects typically exist only in the memory of the node holding the socket, so another node cannot directly invoke `close()` on that object.
 
-Đóng socket cần có timeout và xử lý lỗi. Nếu socket đã đóng hoặc client mất kết nối, cleanup phải vẫn an toàn. Không ghi token hoặc session ID dạng rõ vào log; dùng mã định danh đã che hoặc correlation ID.
+Closing sockets requires timeouts and error handling. If a socket is already closed or the client disconnected, cleanup must still remain safe. Never log plaintext tokens or session IDs; use masked identifiers or correlation IDs.
 
-## 8. SSE, streaming và long polling
+## 8. SSE, streaming, and long polling
 
-Server-Sent Events (SSE), streaming HTTP và long polling cũng có thể tiếp tục truyền dữ liệu sau khi request ban đầu đã được xác thực. Xóa session không tự động thu hồi mọi response body đang được stream.
+Server-Sent Events (SSE), HTTP streaming, and long polling can also continue sending data after the initial request was authenticated. Deleting a session does not automatically abort every response body currently streaming.
 
-Một số cách xử lý:
+Approaches to handle this:
 
-- Gắn stream với principal/session ID và giữ handle để server có thể đóng stream khi logout.
-- Kiểm tra trạng thái phiên hoặc quyền trước khi phát các sự kiện nhạy cảm tiếp theo.
-- Dùng timeout ngắn và yêu cầu client mở lại kết nối bằng credential hiện còn hợp lệ.
-- Khi nhận logout/revocation event, hủy publisher hoặc đóng response stream trên node sở hữu kết nối.
-- Bảo đảm cleanup giải phóng subscription, buffer và tài nguyên liên quan.
+- Bind streams to a principal/session ID and retain handles so the server can close streams on logout.
+- Check session status or permissions before emitting subsequent sensitive events.
+- Use short timeouts and require clients to reopen connections with still-valid credentials.
+- When receiving a logout/revocation event, cancel publishers or close response streams on the node owning the connection.
+- Ensure cleanup releases subscriptions, buffers, and related resources.
 
-Không dựa vào việc client đóng tab hoặc xóa cookie để bảo vệ dữ liệu stream. Server phải có cơ chế dừng phát dữ liệu khi quyền truy cập không còn hợp lệ.
+Do not rely on clients closing tabs or deleting cookies to protect streaming data. The server must have a mechanism to stop emitting data when access is no longer valid.
 
-## 9. Request đang chạy tại thời điểm logout
+## 9. In-flight requests at logout time
 
-Một race condition quan trọng xuất hiện khi request A đã tải session và xác thực thành công, trong khi request B thực hiện logout cùng session:
+An important race condition occurs when request A has already loaded the session and authenticated successfully while request B executes logout on the same session:
 
-1. Request A đọc session và SecurityContext vào đầu request.
-2. Request B invalidate session trong repository.
-3. Request A vẫn giữ bản context đã tải trong bộ nhớ của request.
-4. Request A tiếp tục xử lý và có thể hoàn thành thao tác sau logout.
+1. Request A reads the session and `SecurityContext` at the start of the request.
+2. Request B invalidates the session in the repository.
+3. Request A still holds the loaded context in request memory.
+4. Request A continues processing and may finish the operation after logout.
 
-Invalidate session thường ngăn các request mới khôi phục session ID cũ. Nó không thể tự động thu hồi Authentication đã được một request đang chạy tải trước đó. Vì vậy, nếu yêu cầu bảo mật là “sau logout không một thao tác nhạy cảm nào được commit”, ứng dụng cần kiểm tra thêm tại ranh giới nghiệp vụ quan trọng.
+Session invalidation stops new requests from restoring the old session ID. It cannot automatically revoke an `Authentication` already loaded earlier by an in-flight request. Thus, if the security requirement is "no sensitive operation may commit after logout," the application must add checks at critical business boundaries.
 
-Các lựa chọn thiết kế có thể gồm:
+Design options can include:
 
-- Kiểm tra trạng thái phiên/revocation version ngay trước thao tác ghi nhạy cảm.
-- Dùng version hoặc generation của phiên/người dùng và từ chối nếu version đã thay đổi.
-- Dùng transaction/locking ở kho nghiệp vụ để đồng bộ thao tác logout với hành động đang thực hiện.
-- Giữ request ngắn, tránh chạy tác vụ nền dài với SecurityContext đã sao chép.
-- Khi khởi chạy tác vụ nền, truyền danh tính và quyền theo hợp đồng riêng; kiểm tra lại quyền khi tác vụ thực hiện, không mặc định context cũ còn hiệu lực.
+- Checking session state/revocation version right before sensitive writes.
+- Using a session/user version or generation and rejecting if the version changed.
+- Using transactions/locking in the business store to synchronize logout with in-progress actions.
+- Keeping requests short and avoiding long background tasks carrying copied `SecurityContext` instances.
+- When launching background work, pass identity and authorization under an explicit contract; re-check permissions when the task executes instead of assuming the old context remains valid.
 
-Không phải ứng dụng nào cũng cần hủy mọi request đã bắt đầu. Hãy định nghĩa rõ logout có hiệu lực với request mới, kết nối kéo dài hay cả các giao dịch đang chạy. Với thao tác chuyển tiền, đổi quyền hoặc dữ liệu nhạy cảm, cần chính sách nhất quán mạnh hơn so với một trang đọc thông thường.
+Not every application needs to abort every started request. Explicitly define whether logout applies to new requests, long-lived connections, or in-flight transactions as well. For fund transfers, permission changes, or sensitive data, apply stricter consistency policies than for ordinary read pages.
 
-## 10. Remember-me và các credential dài hạn
+## 10. Remember-me and long-lived credentials
 
-Remember-me cookie là credential riêng với session cookie. Sau khi session bị invalidate, một remember-me token còn hiệu lực có thể xác thực lại người dùng và tạo session mới. Vì vậy, nếu người dùng chọn “đăng xuất khỏi thiết bị này”, ứng dụng phải xác định có cần xóa remember-me cookie/token hay không. Nếu người dùng chọn “đăng xuất khỏi tất cả thiết bị”, thường cần thu hồi các persistent remember-me token của người dùng cùng với các session tương ứng.
+A remember-me cookie is a separate credential from the session cookie. After a session is invalidated, a still-valid remember-me token can re-authenticate the user and create a new session. Therefore, if a user chooses "log out of this device," the application must decide whether to delete the remember-me cookie/token. If the user chooses "log out of all devices," you typically must revoke the user's persistent remember-me tokens alongside the corresponding sessions.
 
-Với `PersistentTokenRepository`, Spring Security cung cấp cơ chế xóa token theo người dùng, ví dụ `removeUserTokens(username)`. Với token-based remember-me, cần xem xét khóa ký, thời hạn và cơ chế thu hồi bổ sung. Chỉ xóa session trong Redis/JDBC không làm token remember-me biến mất.
+With `PersistentTokenRepository`, Spring Security provides per-user token deletion, such as `removeUserTokens(username)`. With token-based remember-me, evaluate signing keys, lifetimes, and additional revocation mechanisms. Deleting sessions in Redis/JDBC alone does not make remember-me tokens vanish.
 
-Access token JWT cũng là credential riêng. Invalidate Spring Session không tự làm JWT đã phát hành mất hiệu lực nếu resource server xác minh chữ ký offline. Nếu hệ thống dùng JWT, cần expiry ngắn, denylist/introspection hoặc một cơ chế revocation phù hợp khi yêu cầu logout phải có hiệu lực tức thời.
+JWT access tokens are also separate credentials. Invalidating Spring Session does not automatically invalidate already-issued JWTs if resource servers verify signatures offline. If the system uses JWTs, use short expiries, denylists/introspection, or an appropriate revocation mechanism when immediate logout enforcement is required.
 
-## 11. Đăng xuất một thiết bị và đăng xuất mọi thiết bị
+## 11. Single-device logout and all-device logout
 
-Hai hành vi cần chính sách khác nhau:
+The two behaviors require different policies:
 
-| Hành vi | Thao tác phía server | Credential phía client |
+| Behavior | Server-side action | Client-side credential |
 |---|---|---|
-| Logout thiết bị hiện tại | Invalidate session hiện tại; thu hồi remember-me token/series của thiết bị nếu dùng persistent tokens | Xóa session cookie và remember-me cookie của thiết bị đó |
-| Logout mọi thiết bị | Tìm session theo principal index và thu hồi tất cả; xóa persistent remember-me tokens; phát lệnh đóng connection | Mỗi client xóa cookie khi nhận được thông báo hoặc ở request tiếp theo; server vẫn phải từ chối credential cũ |
-| Khóa tài khoản/đổi mật khẩu | Thu hồi session và remember-me token theo chính sách; có thể tăng revocation version | Các cookie còn lưu không được chấp nhận |
+| Log out current device | Invalidate current session; revoke device remember-me token/series if using persistent tokens | Clear that device's session cookie and remember-me cookie |
+| Log out all devices | Look up sessions by principal index and revoke all; delete persistent remember-me tokens; issue connection close commands | Each client clears cookies upon notification or on next request; server must still reject old credentials |
+| Lock account / change password | Revoke sessions and remember-me tokens per policy; optionally increment revocation version | Any retained cookies are rejected |
 
-Cookie của thiết bị khác không thể bị server xóa trực tiếp nếu thiết bị không nhận response. Điều cần bảo đảm là cookie cũ không còn giúp khôi phục phiên hoặc tự động đăng nhập. Client có thể xóa cookie khi nhận push notification hoặc khi request tiếp theo bị từ chối.
+Cookies on other devices cannot be deleted directly by the server if those devices do not receive a response. What must be guaranteed is that old cookies can no longer restore sessions or auto-login. Clients can delete cookies upon receiving a push notification or when their next request is rejected.
 
-Nếu dùng principal index, hãy xác thực principal từ SecurityContext hiện tại hoặc từ thao tác quản trị đã phân quyền. Không cho client truyền username tùy ý để xóa phiên của người khác.
+When using the principal index, verify the principal from the current `SecurityContext` or an authorized administrative action. Never let clients pass an arbitrary username to delete another user's sessions.
 
-## 12. Kiểm thử nhiều node và kết nối liên quan
+## 12. Testing multiple nodes and related connections
 
-Một bộ kiểm thử tích hợp nên dùng ít nhất hai instance ứng dụng cùng repository và cùng cấu hình bảo mật. Các bước đề xuất:
+An integration test suite should run at least two application instances sharing the same repository and security configuration. Recommended steps:
 
-1. Đăng nhập qua instance A và nhận session cookie.
-2. Gửi request đã xác thực qua instance B bằng cookie đó; xác nhận principal được khôi phục.
-3. Mở WebSocket hoặc SSE qua instance B và ghi nhận connection/session mapping.
-4. Gửi logout qua instance A.
-5. Kiểm tra session ID cũ không khôi phục được qua A lẫn B.
-6. Gửi lại cookie cũ trực tiếp tới endpoint bảo vệ ở cả hai instance; xác nhận request không còn xác thực.
-7. Kiểm tra remember-me token đã bị thu hồi theo lựa chọn logout.
-8. Xác nhận WebSocket/SSE trên node sở hữu connection được đóng hoặc không còn phát dữ liệu bảo vệ.
-9. Kiểm tra event bị lặp hoặc subscriber reconnect không gây lỗi cleanup.
-10. Chạy race test: request A tạm dừng sau khi tải context; request B logout; sau đó cho A tiếp tục và xác nhận hành vi đúng với chính sách nghiệp vụ đã định nghĩa.
-11. Tắt một node trong quá trình logout và xác nhận request sau khi node phục hồi vẫn đọc trạng thái thu hồi từ kho dùng chung.
-12. Kiểm tra lỗi kết nối repository và event transport; không báo logout hoàn tất nếu thao tác thu hồi cốt lõi thất bại.
+1. Log in through instance A and obtain the session cookie.
+2. Send an authenticated request through instance B with that cookie; verify the principal is restored.
+3. Open a WebSocket or SSE connection through instance B and verify the connection/session mapping.
+4. Send logout through instance A.
+5. Verify the old session ID cannot be restored through either A or B.
+6. Resend the old cookie directly to protected endpoints on both instances; verify the request is no longer authenticated.
+7. Verify remember-me tokens were revoked according to the logout option.
+8. Verify WebSocket/SSE connections on the owning node are closed or stop emitting protected data.
+9. Verify duplicate events or subscriber reconnects do not cause cleanup errors.
+10. Run a race test: pause request A after loading context; log out via request B; resume A and verify behavior matches the defined business policy.
+11. Shut down one node during logout and verify requests after recovery still read revoked state from the shared store.
+12. Test repository connection failures and event transport failures; never report logout complete if core revocation failed.
 
-Với kiểm thử, có thể dùng Testcontainers cho Redis/JDBC và chạy hai application context trên port riêng. Dùng HTTP client giữ cookie thô để kiểm tra ID cũ sau logout. Với WebSocket, kiểm tra cả trạng thái server-side và việc client nhận close frame hoặc không còn nhận message. Với SSE, kiểm tra stream kết thúc và publisher được dispose.
+For testing, you can use Testcontainers for Redis/JDBC and start two application contexts on separate ports. Use an HTTP client holding raw cookies to test the old ID after logout. For WebSockets, verify both server-side state and that the client receives a close frame or stops receiving messages. For SSE, verify the stream terminates and the publisher is disposed.
 
-## 13. Chẩn đoán sự cố logout không đồng nhất
+## 13. Diagnosing inconsistent logout issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Logout ở A nhưng B vẫn chấp nhận session | Hai node dùng repository/namespace khác nhau hoặc B có cache stale | So sánh connection, namespace, serializer và cache invalidation |
-| Cookie bị xóa nhưng session vẫn tồn tại | Chỉ xóa cookie, chưa invalidate server-side session | Kiểm tra `HttpSession.invalidate()` và repository delete |
-| Session đã xóa nhưng tự đăng nhập lại | Remember-me token còn hiệu lực | Kiểm tra `RememberMeServices`, cookie và persistent token store |
-| WebSocket vẫn gửi dữ liệu sau logout | Connection không gắn với session hoặc event không đến node sở hữu socket | Kiểm tra registry, event transport và close handling |
-| SSE tiếp tục phát nội dung riêng tư | Stream không kiểm tra revocation hoặc không có cancellation hook | Kiểm tra publisher lifecycle và quyền trước mỗi message |
-| Một số request đang chạy hoàn tất sau logout | Request đã tải context trước khi session bị invalidate | Xác định yêu cầu race semantics và thêm kiểm tra ở điểm commit nghiệp vụ |
-| Logout mọi thiết bị chỉ thu hồi một số session | Principal index thiếu hoặc cleanup một phần bị lỗi | Kiểm tra index, từng kết quả delete và retry |
-| Event logout bị mất khi node restart | Dùng application event/Pub/Sub không bền vững | Bổ sung broker/outbox hoặc tác vụ đối soát |
-| Cookie cũ vẫn được browser gửi | Cookie xóa sai domain/path hoặc có cookie trùng tên | Kiểm tra toàn bộ `Set-Cookie` và cookie scope |
+| Logged out on A but B still accepts session | Two nodes use different repositories/namespaces or B has stale cache | Compare connections, namespaces, serializers, and cache invalidation |
+| Cookie deleted yet session still exists | Only deleted cookie without invalidating server-side session | Check `HttpSession.invalidate()` and repository deletion |
+| Session deleted yet auto-logs back in | Remember-me token remains valid | Check `RememberMeServices`, cookies, and persistent token store |
+| WebSocket keeps sending data after logout | Connection not bound to session or event did not reach socket-owning node | Check registry, event transport, and close handling |
+| SSE keeps emitting private content | Stream does not check revocation or lacks a cancellation hook | Check publisher lifecycle and permissions before each message |
+| Some in-flight requests finish after logout | Request loaded context before session invalidation | Define race semantics and add checks at business commit points |
+| Log out all devices revokes only some sessions | Missing principal index or partial cleanup failed | Check index, individual delete outcomes, and retries |
+| Logout event lost during node restart | Using non-durable application events/Pub/Sub | Add a broker/outbox or reconciliation job |
+| Browser keeps sending old cookie | Wrong cookie domain/path on delete or duplicate cookie names | Inspect all `Set-Cookie` headers and cookie scopes |
 
-Log và metric nên giúp trả lời: session ID đã bị thu hồi ở repository chưa, node nào xử lý logout, event nào được phát/nhận, connection nào đã đóng và thao tác remember-me nào đã bị thu hồi. Không ghi nguyên session ID, remember-me token, access token hoặc cookie vào log. Dùng hash/identifier đã che và correlation ID.
+Logs and metrics should help answer: was the session ID revoked in the repository, which node handled logout, which events were published/received, which connections were closed, and which remember-me credentials were revoked. Never log raw session IDs, remember-me tokens, access tokens, or cookies. Use masked hashes/identifiers and correlation IDs.
 
-## 14. Hành vi khi kho dữ liệu hoặc event transport gặp lỗi
+## 14. Behavior when the data store or event transport fails
 
-Nếu repository không truy cập được trong lúc logout, ứng dụng không nên trả thông báo chắc chắn đã đăng xuất trong khi session phía server có thể còn hiệu lực. Có thể trả lỗi phù hợp, ghi nhận trạng thái chưa hoàn tất và cho phép retry. Thiết kế retry cần idempotent: xóa một session đã không còn tồn tại nên vẫn được xem là trạng thái mục tiêu đã đạt.
+If the repository is unreachable during logout, the application should not return a definitive "logged out" confirmation while the server-side session may still remain valid. Return an appropriate error, record the incomplete state, and allow retries. Design retries to be idempotent: deleting a session that no longer exists should still count as having reached the target state.
 
-Nếu session đã bị xóa nhưng event transport bị lỗi, request mới vẫn phải bị từ chối vì repository là nguồn trạng thái chính. Tuy nhiên, WebSocket/SSE trên node khác có thể còn mở. Cần cơ chế bổ sung như heartbeat kiểm tra session/revocation version, message broker broadcast hoặc periodic reconciliation để đóng connection còn sót.
+If the session was deleted but the event transport failed, new requests must still be rejected because the repository is the primary source of truth. However, WebSockets/SSE on other nodes may remain open. Add supplementary mechanisms such as heartbeats checking session/revocation version, message broker broadcasts, or periodic reconciliation to close lingering connections.
 
-Với thao tác logout mọi thiết bị, có thể có kết quả một phần: một số session đã bị xóa nhưng một số thao tác thất bại. Hãy ghi lại các ID/series cần retry bằng định danh đã che, báo kết quả chính xác và không khôi phục các session đã thu hồi. Nếu yêu cầu all-or-nothing, cần thiết kế transaction hoặc revocation epoch ở tầng dữ liệu phù hợp thay vì giả định nhiều lệnh Redis/JDBC riêng lẻ tự tạo thành một giao dịch toàn cụm.
+With log out all devices, partial outcomes can happen: some sessions were deleted while other deletes failed. Record the IDs/series needing retry using masked identifiers, report the outcome accurately, and never restore already-revoked sessions. If all-or-nothing semantics are required, design data-layer transactions or revocation epochs rather than assuming multiple separate Redis/JDBC commands form a cluster-wide atomic transaction.
 
-## 15. Checklist xác nhận logout hoàn tất
+## 15. Checklist for verifying complete logout
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing condition |
 |---|---|
-| Repository | Session ID cũ không khôi phục được phiên hợp lệ |
-| Instance khác | Request có cookie cũ bị coi là anonymous hoặc bị từ chối |
-| SecurityContext | Không còn được khôi phục từ session đã thu hồi |
-| Session cookie | Response xóa đúng cookie name/domain/path |
-| Remember-me | Cookie và token bị xóa/thu hồi theo chính sách |
-| WebSocket | Kết nối gắn với session được đóng trên node sở hữu nó |
-| SSE/stream | Không tiếp tục phát dữ liệu cần xác thực sau khi revocation có hiệu lực |
-| Request đồng thời | Hành vi đã được định nghĩa và kiểm thử tại điểm commit nghiệp vụ |
-| Event | Listener idempotent; mất event không làm request mới chấp nhận session cũ |
-| Observability | Có log/metric không chứa credential để điều tra trạng thái thu hồi |
+| Repository | Old session ID cannot restore a valid session |
+| Other instance | Requests with the old cookie are treated as anonymous or rejected |
+| SecurityContext | No longer restored from the revoked session |
+| Session cookie | Response clears the exact cookie name/domain/path |
+| Remember-me | Cookie and token cleared/revoked per policy |
+| WebSocket | Connections bound to the session are closed on their owning node |
+| SSE/stream | Stops emitting authenticated data once revocation takes effect |
+| Concurrent requests | Behavior is defined and tested at business commit points |
+| Events | Listeners are idempotent; dropped events do not allow new requests to accept old sessions |
+| Observability | Credential-free logs/metrics exist to investigate revocation state |
 
-## 16. Quy trình triển khai thực tế
+## 16. Practical implementation workflow
 
-1. Xác định tất cả credential gắn với người dùng: session cookie, remember-me token và access token nếu có.
-2. Dùng session repository dùng chung và xác nhận mọi node cùng đọc trạng thái.
-3. Cấu hình Spring Security logout để clear SecurityContext, invalidate session và gọi remember-me logout.
-4. Xóa cookie theo đúng tên, domain và path đã phát.
-5. Đăng ký listener cho session destroyed/expired nếu cần dọn tài nguyên.
-6. Theo dõi WebSocket/SSE theo session ID và truyền lệnh đóng đến node sở hữu connection.
-7. Định nghĩa cách xử lý request đã bắt đầu trước logout và kiểm tra quyền lại ở điểm ghi nhạy cảm nếu cần.
-8. Kiểm thử logout qua node A và xác minh cookie cũ trên node B, cùng với remember-me và kết nối dài hạn.
-9. Thiết kế retry, idempotency và reconciliation cho lỗi repository hoặc event transport.
-10. Theo dõi tỷ lệ logout thất bại, session còn tồn tại, connection chưa đóng và lỗi thu hồi token.
+1. Identify all credentials attached to the user: session cookies, remember-me tokens, and access tokens if any.
+2. Use a shared session repository and verify all nodes read the same state.
+3. Configure Spring Security logout to clear `SecurityContext`, invalidate the session, and invoke remember-me logout.
+4. Clear cookies with the exact name, domain, and path that were issued.
+5. Register listeners for session destroyed/expired events if resource cleanup is needed.
+6. Track WebSockets/SSE by session ID and propagate close commands to connection-owning nodes.
+7. Define how to handle requests started before logout and re-check permissions at sensitive write points if needed.
+8. Test logout through node A and verify the old cookie against node B, along with remember-me and long-lived connections.
+9. Design retries, idempotency, and reconciliation for repository or event transport failures.
+10. Monitor logout failure rates, lingering sessions, unclosed connections, and token revocation errors.
 
-Kết thúc phiên trên hệ thống nhiều node là một quy trình gồm thu hồi trạng thái server-side, xóa credential phía client, xử lý remember-me và đóng các kết nối kéo dài. Repository dùng chung bảo đảm request mới trên node khác không thể khôi phục session đã bị xóa; event và registry giúp dọn WebSocket/SSE; kiểm tra tại điểm commit xử lý race của request đang chạy. Khi kiểm thử từng lớp riêng và kết hợp, ứng dụng có thể chứng minh logout có hiệu lực trong phạm vi chính sách đã định nghĩa.
+Terminating a session in a multi-node system is a process spanning server-side state revocation, client-side credential cleanup, remember-me handling, and closing long-lived connections. A shared repository ensures new requests on other nodes cannot restore deleted sessions; events and registries help clean up WebSockets/SSE; commit-point checks handle races from in-flight requests. By testing each layer individually and together, an application can prove logout takes effect within its defined policy boundaries.

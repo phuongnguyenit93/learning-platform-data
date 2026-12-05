@@ -1,21 +1,21 @@
-# Vai trò RepresentationModel
+# Role of RepresentationModel
 
-Trong một API REST có hypermedia, phản hồi cần biểu diễn cả dữ liệu tài nguyên lẫn các liên kết cho phép client tiếp tục điều hướng. Spring HATEOAS cung cấp `RepresentationModel` làm lớp cơ sở cho những mô hình biểu diễn như vậy. Lớp này quản lý tập hợp liên kết và cung cấp API để thêm, truy vấn hoặc loại bỏ liên kết; lớp con quyết định dữ liệu nghiệp vụ nào xuất hiện trong phần thân phản hồi.
+In a hypermedia-enabled REST API, a response needs to represent both resource data and the links that allow the client to continue navigating. Spring HATEOAS provides `RepresentationModel` as the base class for such representation models. This class manages the collection of links and provides an API to add, query, or remove links; the subclass decides which business data appears in the response body.
 
-`RepresentationModel` thuộc gói `org.springframework.hateoas`. Nó không phải entity JPA, repository hay controller. Vai trò của nó nằm ở ranh giới HTTP: chuyển dữ liệu của ứng dụng thành một biểu diễn có thể mang liên kết hypermedia. Nhờ vậy, mô hình miền có thể tiếp tục tập trung vào nghiệp vụ, còn mô hình biểu diễn chịu trách nhiệm về cấu trúc mà client nhìn thấy.
+`RepresentationModel` belongs to the `org.springframework.hateoas` package. It is not a JPA entity, repository, or controller. Its role lies at the HTTP boundary: transforming application data into a representation that can carry hypermedia links. As a result, the domain model can stay focused on business logic, while the representation model is responsible for the structure the client sees.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích trách nhiệm của `RepresentationModel` trong kiến trúc Spring HATEOAS.
-- Hiểu tham số generic tự tham chiếu và lợi ích của API fluent.
-- Tạo một mô hình biểu diễn riêng bằng cách kế thừa `RepresentationModel`.
-- Thêm, kiểm tra và loại bỏ liên kết theo quan hệ.
-- Chọn giữa `RepresentationModel`, `EntityModel`, `CollectionModel` và `PagedModel`.
-- Đưa mô hình vào controller và hiểu cách nó được tuần tự hóa thành HAL.
+- Explain the responsibility of `RepresentationModel` in the Spring HATEOAS architecture.
+- Understand the self-referential generic parameter and the benefits of a fluent API.
+- Create a custom representation model by extending `RepresentationModel`.
+- Add, inspect, and remove links by relation.
+- Choose between `RepresentationModel`, `EntityModel`, `CollectionModel`, and `PagedModel`.
+- Return the model from a controller and understand how it is serialized into HAL.
 
-## 1. RepresentationModel đứng ở đâu trong kiến trúc?
+## 1. Where does RepresentationModel sit in the architecture?
 
-Một endpoint thường lấy dữ liệu từ service hoặc repository, sau đó tạo phản hồi HTTP. Với REST thông thường, controller có thể trả entity hoặc DTO. Khi cần hypermedia, ứng dụng tạo một mô hình biểu diễn có liên kết trước khi trả kết quả:
+An endpoint typically retrieves data from a service or repository, then constructs an HTTP response. In standard REST, a controller might return an entity or DTO. When hypermedia is needed, the application creates a representation model with links before returning the result:
 
 ```mermaid
 flowchart LR
@@ -28,41 +28,41 @@ flowchart LR
     F --> G[HAL JSON response]
 ```
 
-Mỗi phần có một trách nhiệm riêng:
+Each part has a distinct responsibility:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Entity hoặc domain object | Giữ dữ liệu và quy tắc nghiệp vụ của ứng dụng. |
-| DTO hoặc representation class | Chọn dữ liệu được công bố trong API và cách đặt tên trường. |
-| `RepresentationModel` | Cung cấp khả năng gắn các liên kết hypermedia vào biểu diễn. |
-| `Link` | Mô tả một quan hệ và URI đích, cùng metadata liên quan nếu có. |
-| Controller | Điều phối request và trả mô hình biểu diễn qua HTTP. |
-| HAL hoặc định dạng hypermedia khác | Quy định cách mô hình và liên kết được tuần tự hóa trên wire. |
+| Entity or domain object | Holds the application's data and business rules. |
+| DTO or representation class | Selects the data exposed in the API and how fields are named. |
+| `RepresentationModel` | Provides the ability to attach hypermedia links to the representation. |
+| `Link` | Describes a relation and target URI, along with related metadata if any. |
+| Controller | Coordinates requests and returns the representation model over HTTP. |
+| HAL or other hypermedia format | Defines how the model and links are serialized on the wire. |
 
-Điểm quan trọng là `RepresentationModel` quản lý liên kết, còn dữ liệu cụ thể do lớp con hoặc kiểu wrapper cung cấp. Bản thân lớp cơ sở không tự biết tài nguyên nào đang được biểu diễn và không tự tìm endpoint để tạo URL. Ứng dụng phải tạo các `Link` phù hợp rồi gắn vào mô hình.
+The key point is that `RepresentationModel` manages links, while the specific data is provided by a subclass or wrapper type. The base class itself does not know which resource is being represented and does not automatically discover endpoints to build URLs. The application must construct the appropriate `Link` instances and attach them to the model.
 
-## 2. Cấu trúc và generic tự tham chiếu
+## 2. Structure and self-referential generic
 
-Khai báo khái quát của lớp có dạng:
+The general declaration of the class has the form:
 
 ```java
 public abstract class RepresentationModel<T extends RepresentationModel<T>> {
-    // Quản lý các Link gắn với biểu diễn
+    // Manages Links attached to the representation
 }
 ```
 
-Tham số `T` bị ràng buộc là một kiểu kế thừa `RepresentationModel<T>`. Đây là mẫu generic tự tham chiếu (*self-referential generic*). Khi tạo lớp riêng, ta truyền chính lớp đó làm tham số:
+The parameter `T` is bounded to a type extending `RepresentationModel<T>`. This is the *self-referential generic* pattern. When creating a custom class, you pass that class itself as the type argument:
 
 ```java
 public class OrderRepresentation
         extends RepresentationModel<OrderRepresentation> {
-    // Các trường dữ liệu của biểu diễn đơn hàng
+    // Data fields of the order representation
 }
 ```
 
-Nhờ kiểu tự tham chiếu, các phương thức thêm hoặc loại bỏ liên kết có thể trả về kiểu mô hình cụ thể. Ví dụ, khi `add(...)` được gọi trên `OrderRepresentation`, kiểu kết quả vẫn là `OrderRepresentation`; mã gọi có thể tiếp tục dùng API của lớp con mà không phải ép kiểu từ `RepresentationModel<?>`.
+Thanks to the self-referential type, methods that add or remove links can return the concrete model type. For example, when `add(...)` is called on `OrderRepresentation`, the return type remains `OrderRepresentation`; calling code can continue using the subclass API without casting from `RepresentationModel<?>`.
 
-Đây là thiết kế phục vụ API fluent. Nó giúp các lớp mô hình có thể nối tiếp thao tác:
+This design supports a fluent API. It allows model classes to chain operations:
 
 ```java
 import java.math.BigDecimal;
@@ -79,11 +79,11 @@ representation
         .add(ordersLink);
 ```
 
-`RepresentationModel` là lớp trừu tượng. Thông thường bạn dùng một trong hai hướng: tạo lớp con để kiểm soát dữ liệu biểu diễn, hoặc dùng các lớp có sẵn như `EntityModel<T>` để bọc đối tượng hiện hữu.
+`RepresentationModel` is an abstract class. Typically you use one of two approaches: create a subclass to control the representation data, or use built-in classes like `EntityModel<T>` to wrap an existing object.
 
-## 3. Tạo lớp biểu diễn riêng
+## 3. Creating a custom representation class
 
-Giả sử hệ thống quản lý đơn hàng có dữ liệu `Order` với mã, trạng thái và tổng tiền. Ta có thể tạo một representation class kế thừa `RepresentationModel`:
+Suppose an order management system has `Order` data with an id, status, and total amount. You can create a representation class extending `RepresentationModel`:
 
 ```java
 import java.math.BigDecimal;
@@ -117,18 +117,18 @@ public class OrderRepresentation
 }
 ```
 
-Lớp này có hai nhóm nội dung:
+This class has two groups of content:
 
-- Các trường `id`, `status`, `total` mô tả dữ liệu đơn hàng được công bố.
-- Các liên kết được kế thừa từ `RepresentationModel` mô tả nơi client có thể điều hướng hoặc hành động tiếp theo.
+- The `id`, `status`, and `total` fields describe the exposed order data.
+- The links inherited from `RepresentationModel` describe where the client can navigate or what action to take next.
 
-Không cần tự khai báo một trường `List<Link>` hay viết getter/setter để quản lý liên kết. Lớp cơ sở đã cung cấp cơ chế này. Khi serializer hypermedia phù hợp được cấu hình, các liên kết sẽ được đưa vào phần cấu trúc dành cho link của định dạng được chọn.
+There is no need to declare a `List<Link>` field yourself or write getters/setters to manage links. The base class already provides this mechanism. When an appropriate hypermedia serializer is configured, the links are placed into the link structure of the chosen format.
 
-Một representation class cũng có thể chứa dữ liệu đã tính toán hoặc được tổng hợp từ nhiều nguồn. Ví dụ, `displayStatus` có thể là nhãn thân thiện với người dùng, còn `total` được lấy từ phép tính của service. Nhờ tách riêng lớp biểu diễn, API không nhất thiết phải công bố nguyên trạng mọi thuộc tính của entity.
+A representation class can also contain computed data or data aggregated from multiple sources. For example, `displayStatus` can be a user-friendly label, while `total` comes from a service calculation. By separating the representation class, the API does not have to expose every attribute of the entity as-is.
 
-## 4. Thêm liên kết vào mô hình
+## 4. Adding links to the model
 
-`RepresentationModel` cung cấp phương thức `add(...)` để gắn một hoặc nhiều `Link`. Ứng dụng thường tạo link bằng `WebMvcLinkBuilder` để liên kết bám theo mapping của controller.
+`RepresentationModel` provides the `add(...)` method to attach one or more `Link` instances. Applications commonly build links with `WebMvcLinkBuilder` so that links stay aligned with controller mappings.
 
 ```java
 import org.springframework.hateoas.Link;
@@ -151,9 +151,9 @@ OrderRepresentation model = new OrderRepresentation(orderId, "PENDING", total);
 model.add(selfLink, ordersLink);
 ```
 
-`withSelfRel()` tạo quan hệ `self`, tức liên kết tới chính tài nguyên đang được biểu diễn. `withRel("orders")` tạo quan hệ có tên `orders`, thường dùng để điều hướng tới tập hợp đơn hàng. Chuỗi quan hệ phải mang ý nghĩa ổn định trong hợp đồng API.
+`withSelfRel()` creates a `self` relation, which is the link to the resource currently being represented. `withRel("orders")` creates a relation named `orders`, typically used to navigate to the collection of orders. Relation strings must carry stable meaning within the API contract.
 
-Một controller có thể xây mô hình và trả trực tiếp:
+A controller can build the model and return it directly:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -217,46 +217,46 @@ public class OrderController {
 }
 ```
 
-Đây là ví dụ minh họa ranh giới controller và representation; `OrderService` là thành phần của ứng dụng cung cấp các phương thức `findById`, `findAll` và `cancel` tương ứng.
+This example illustrates the boundary between the controller and the representation; `OrderService` is an application component providing the corresponding `findById`, `findAll`, and `cancel` methods.
 
-Liên kết `cancel` chỉ được thêm khi trạng thái đơn hàng là `PENDING`. Client có thể đọc quan hệ này để quyết định có hiển thị thao tác hủy hay không. Server vẫn phải kiểm tra trạng thái và quyền truy cập khi nhận request, vì việc một liên kết xuất hiện không phải là cơ chế bảo mật.
+The `cancel` link is added only when the order status is `PENDING`. The client can inspect this relation to decide whether to display the cancel action. The server must still validate state and access permissions when receiving a request, because the presence of a link is not a security mechanism.
 
-## 5. Đọc và thay đổi tập hợp liên kết
+## 5. Reading and modifying the link collection
 
-Ngoài `add`, `RepresentationModel` cung cấp các thao tác để truy vấn hoặc điều chỉnh liên kết. Một số phương thức thường dùng:
+Beyond `add`, `RepresentationModel` provides operations to query or modify links. Some commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `add(Link...)` | Thêm một hoặc nhiều liên kết vào mô hình. |
-| `add(Iterable<Link>)` | Thêm các liên kết từ một tập hợp. |
-| `getLinks()` | Lấy tập hợp liên kết hiện có dưới dạng `Links`. |
-| `getLink(String rel)` | Tìm liên kết theo quan hệ; kết quả là `Optional<Link>`. |
-| `hasLink(String rel)` | Kiểm tra mô hình có liên kết mang quan hệ đã cho hay không. |
-| `hasLinks()` | Kiểm tra mô hình có ít nhất một liên kết hay không. |
-| `removeLinks(String rel)` | Loại bỏ liên kết theo quan hệ. |
-| `removeLinks()` | Loại bỏ toàn bộ liên kết khỏi mô hình. |
+| `add(Link...)` | Adds one or more links to the model. |
+| `add(Iterable<Link>)` | Adds links from an iterable collection. |
+| `getLinks()` | Retrieves the current collection of links as `Links`. |
+| `getLink(String rel)` | Looks up a link by relation; returns `Optional<Link>`. |
+| `hasLink(String rel)` | Checks whether the model has a link with the given relation. |
+| `hasLinks()` | Checks whether the model has at least one link. |
+| `removeLinks(String rel)` | Removes links matching the relation. |
+| `removeLinks()` | Removes all links from the model. |
 
-Ví dụ kiểm tra khả năng và xử lý liên kết:
+Example of checking capability and handling links:
 
 ```java
 if (model.hasLink("cancel")) {
     model.getLink("cancel").ifPresent(link -> {
-        // Có thể ghi nhận hoặc xử lý URI của thao tác hủy.
+        // Can log or process the cancellation operation URI.
         System.out.println(link.getHref());
     });
 }
 
-// Khi cần dựng lại quan hệ theo trạng thái mới:
+// When rebuilding relations according to the new state:
 model.removeLinks("cancel");
 ```
 
-`getLinks()` hữu ích khi cần duyệt hoặc biến đổi toàn bộ tập hợp. Với logic nghiệp vụ, nên ưu tiên kiểm tra theo quan hệ thay vì dựa vào vị trí của link trong danh sách. Thứ tự liên kết không phải hợp đồng điều hướng của client; tên relation mới là khóa ngữ nghĩa.
+`getLinks()` is useful when you need to iterate over or transform the entire collection. For business logic, prefer checking by relation rather than relying on the position of a link in the list. Link order is not a client navigation contract; the relation name is the semantic key.
 
-Trong trường hợp cần thêm link có điều kiện, có thể kiểm tra điều kiện trước khi gọi `add`, như ví dụ `cancel` ở trên. Cách này giúp biểu diễn phản ánh trạng thái nghiệp vụ hiện tại và tránh đưa ra hành động mà ứng dụng không hỗ trợ tại thời điểm tạo phản hồi.
+When links need to be added conditionally, you can check the condition before calling `add`, as in the `cancel` example above. This keeps the representation aligned with the current business state and avoids advertising actions that the application does not support at the time the response is created.
 
-## 6. RepresentationModel và các lớp mô hình có sẵn
+## 6. RepresentationModel and built-in model classes
 
-Spring HATEOAS xây dựng một số kiểu mô hình phổ biến trên `RepresentationModel`:
+Spring HATEOAS builds several common model types on top of `RepresentationModel`:
 
 ```mermaid
 classDiagram
@@ -281,14 +281,14 @@ classDiagram
     CollectionModel <|-- PagedModel
 ```
 
-| Kiểu | Dùng khi nào? | Quan hệ với `RepresentationModel` |
+| Type | When to use? | Relationship to `RepresentationModel` |
 |---|---|---|
-| `RepresentationModel<T>` | Cần lớp biểu diễn riêng với dữ liệu và liên kết do ứng dụng định nghĩa. | Lớp cơ sở trừu tượng. |
-| `EntityModel<T>` | Muốn bọc một đối tượng hiện có và gắn link mà không tạo lớp con. | Mô hình đơn tài nguyên. |
-| `CollectionModel<T>` | Muốn biểu diễn tập hợp các mô hình phần tử và liên kết cấp collection. | Mô hình tập hợp. |
-| `PagedModel<T>` | Muốn biểu diễn tập hợp có metadata trang và liên kết điều hướng trang. | Mở rộng mô hình collection. |
+| `RepresentationModel<T>` | Need a custom representation class with application-defined data and links. | Abstract base class. |
+| `EntityModel<T>` | Want to wrap an existing object and attach links without creating a subclass. | Single-resource model. |
+| `CollectionModel<T>` | Want to represent a collection of element models and collection-level links. | Collection model. |
+| `PagedModel<T>` | Want to represent a collection with page metadata and pagination links. | Extends collection model. |
 
-Ví dụ `EntityModel`:
+`EntityModel` example:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -303,7 +303,7 @@ EntityModel<Order> model = EntityModel.of(
 );
 ```
 
-Ví dụ `CollectionModel`:
+`CollectionModel` example:
 
 ```java
 import org.springframework.hateoas.CollectionModel;
@@ -318,11 +318,11 @@ CollectionModel<EntityModel<Order>> collection = CollectionModel.of(
 );
 ```
 
-Hãy chọn kiểu đơn giản nhất đáp ứng cấu trúc API. Nếu chỉ cần bọc entity và thêm liên kết, `EntityModel` thường ngắn gọn. Nếu cần trường API được chọn lọc, tên trường khác domain hoặc logic biểu diễn riêng, kế thừa `RepresentationModel` tạo ra ranh giới rõ ràng. Với tập hợp và trang, dùng các kiểu tương ứng để giữ metadata và liên kết ở đúng cấp.
+Choose the simplest type that satisfies the API structure. If you only need to wrap an entity and add links, `EntityModel` is usually concise. If you need curated API fields, field names different from the domain, or custom presentation logic, extending `RepresentationModel` establishes a clear boundary. For collections and pages, use the corresponding types to keep metadata and links at the right level.
 
-## 7. Quan hệ liên kết và biểu diễn HAL
+## 7. Link relations and HAL representation
 
-`RepresentationModel` lưu các đối tượng `Link`, trong đó mỗi link mô tả một quan hệ (`rel`) và đích URI (`href`). Ví dụ:
+`RepresentationModel` stores `Link` objects, where each link describes a relation (`rel`) and target URI (`href`). For example:
 
 ```java
 Link self = Link.of("https://api.example.com/orders/42").withSelfRel();
@@ -330,9 +330,9 @@ Link orders = Link.of("https://api.example.com/orders").withRel("orders");
 model.add(self, orders);
 ```
 
-Với endpoint Spring MVC, `linkTo(methodOn(...))` thường phù hợp hơn việc viết URI cố định vì nó tạo liên kết dựa trên mapping. `Link.of(...)` vẫn hữu ích khi đích đến là URI ngoài ứng dụng hoặc được lấy từ một nguồn khác.
+For Spring MVC endpoints, `linkTo(methodOn(...))` is generally preferable to hardcoding URIs because it derives links from mappings. `Link.of(...)` remains useful when the target is a URI outside the application or obtained from another source.
 
-Khi ứng dụng thương lượng HAL JSON, một `OrderRepresentation` có thể được tuần tự hóa thành:
+When the application negotiates HAL JSON, an `OrderRepresentation` may be serialized as:
 
 ```json
 {
@@ -353,26 +353,26 @@ Khi ứng dụng thương lượng HAL JSON, một `OrderRepresentation` có th�
 }
 ```
 
-Trong HAL, `_links` là vùng chứa liên kết. Client tìm `cancel` theo quan hệ thay vì tự ghép URI `/orders/{id}/cancellation`. Nếu trạng thái đổi và server bỏ link `cancel`, client hiểu thao tác đó hiện không được cung cấp. Nếu cần biểu diễn liên kết đến một tài nguyên khác, hãy đặt tên relation theo ngữ nghĩa mà client có thể hiểu và duy trì ổn định.
+In HAL, `_links` is the container for links. The client looks up `cancel` by relation instead of constructing the `/orders/{id}/cancellation` URI itself. If the state changes and the server omits the `cancel` link, the client understands that the operation is currently unavailable. When representing a link to another resource, name the relation with semantics that clients can understand and keep stable.
 
-Một quan hệ có thể xuất hiện nhiều lần nếu biểu diễn có nhiều link cùng relation. HAL có thể tuần tự hóa trường hợp này thành một mảng link. Vì vậy, client nên xử lý quan hệ theo quy tắc của media type và không giả định mọi relation luôn chỉ có một URI.
+A relation can appear multiple times if the representation has multiple links with the same relation. HAL can serialize this case as an array of links. Therefore, clients should handle relations according to the media type rules and not assume every relation always has only a single URI.
 
-`RepresentationModel` không ép buộc ứng dụng phải dùng HAL. Định dạng cuối cùng phụ thuộc converter và media type được cấu hình. HAL thường được chọn bằng `Accept: application/hal+json`; nếu API hỗ trợ định dạng hypermedia khác, serializer tương ứng quyết định cách biểu diễn link.
+`RepresentationModel` does not force the application to use HAL. The final format depends on the configured converters and media types. HAL is typically selected via `Accept: application/hal+json`; if the API supports another hypermedia format, the corresponding serializer determines how links are represented.
 
-## 8. Metadata của Link và affordance
+## 8. Link metadata and affordances
 
-Một link cơ bản chứa quan hệ và URI. Spring HATEOAS còn hỗ trợ metadata mô tả liên kết, ví dụ tiêu đề, kiểu media, ngôn ngữ hoặc profile. Các metadata này có thể giúp client hiểu mục đích và cách xử lý đích đến.
+A basic link contains a relation and a URI. Spring HATEOAS also supports metadata describing the link, such as title, media type, language, or profile. This metadata can help clients understand the purpose and how to handle the target.
 
 ```java
 Link help = Link.of("https://api.example.com/docs/orders")
         .withRel("help")
-        .withTitle("Hướng dẫn đơn hàng")
+        .withTitle("Order guide")
         .withType("text/html");
 
 model.add(help);
 ```
 
-Ngoài metadata của link, Spring HATEOAS hỗ trợ affordance để mô tả hành động gắn với tài nguyên, chẳng hạn phương thức HTTP hoặc dữ liệu đầu vào của thao tác. `RepresentationModel` là nơi chứa link mà affordance có thể được gắn vào; việc tạo affordance dựa trên mapping controller và được xuất ra theo định dạng hypermedia hỗ trợ nó.
+In addition to link metadata, Spring HATEOAS supports affordances to describe actions associated with a resource, such as the HTTP method or input payload for the operation. `RepresentationModel` holds the links to which affordances can be attached; affordance creation is based on controller mappings and rendered according to a hypermedia format that supports them.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -386,13 +386,13 @@ Link self = linkTo(methodOn(OrderController.class).one(orderId))
 model.add(self);
 ```
 
-Đoạn code minh họa cách gắn mô tả hành động vào link `self`. Trong ứng dụng thực tế, chỉ thêm affordance khi thao tác khả dụng và cấu hình media type hỗ trợ việc tuần tự hóa affordance. HAL JSON cơ bản chủ yếu biểu diễn `_links`; nếu client cần biểu mẫu thao tác, hãy cân nhắc HAL-FORMS và kiểm thử metadata form theo hợp đồng.
+The snippet illustrates how to attach an action description to the `self` link. In a real application, only add an affordance when the operation is available and configure a media type that supports serializing affordances. Plain HAL JSON mainly represents `_links`; if clients need action forms, consider HAL-FORMS and test form metadata against the contract.
 
-Affordance không gọi endpoint và không thay thế kiểm tra bảo mật. Server vẫn phải xác thực người dùng, phân quyền, kiểm tra trạng thái và xác thực dữ liệu khi request thực sự đến.
+Affordances do not invoke endpoints and do not replace security checks. The server must still authenticate users, check authorization, validate state, and validate input when the actual request arrives.
 
-## 9. Tổ chức việc tạo mô hình bằng assembler và processor
+## 9. Organizing model creation with assemblers and processors
 
-Khi nhiều endpoint cần biểu diễn cùng một loại tài nguyên, không nên lặp việc tạo trường và link trong mọi controller. `RepresentationModelAssembler<T, D>` chuyển đối tượng miền `T` thành mô hình biểu diễn `D`. Assembler thường là nơi thích hợp để tạo một `RepresentationModel` riêng hoặc `EntityModel`.
+When multiple endpoints need to represent the same type of resource, avoid duplicating field mapping and link creation across every controller. `RepresentationModelAssembler<T, D>` converts a domain object `T` into a representation model `D`. An assembler is usually the right place to build a custom `RepresentationModel` or an `EntityModel`.
 
 ```java
 import org.springframework.hateoas.server.RepresentationModelAssembler;
@@ -423,48 +423,48 @@ public class OrderAssembler
 }
 ```
 
-Nếu cần bổ sung liên kết dùng chung sau khi mô hình đã được tạo, `RepresentationModelProcessor<T>` có thể xử lý các mô hình thuộc kiểu `T` trước khi trả ra. Ví dụ, processor có thể thêm một liên kết trợ giúp chung cho mọi `OrderRepresentation`. Hãy dùng processor cho quy tắc xuyên suốt nhiều nơi; giữ các link phụ thuộc trạng thái của từng entity trong assembler hoặc lớp tạo mô hình để tránh phân tán logic nghiệp vụ.
+If you need to add shared links after the model has been constructed, `RepresentationModelProcessor<T>` can process models of type `T` before they are returned. For example, a processor can add a common help link to every `OrderRepresentation`. Use processors for cross-cutting rules; keep state-dependent links for individual entities inside the assembler or model builder to avoid scattering business logic.
 
-## 10. Những điều RepresentationModel không đảm nhiệm
+## 10. What RepresentationModel does not handle
 
-`RepresentationModel` giải quyết việc gắn link vào một biểu diễn. Nó không thay thế các trách nhiệm khác của ứng dụng:
+`RepresentationModel` solves attaching links to a representation. It does not replace other application responsibilities:
 
-- **Không truy vấn dữ liệu:** repository hoặc service vẫn lấy entity và tính toán nghiệp vụ.
-- **Không tự tạo link từ tên trường:** ứng dụng hoặc assembler phải định nghĩa quan hệ và URI.
-- **Không quyết định quyền truy cập:** ẩn một link không ngăn client gọi URI đã biết.
-- **Không định nghĩa toàn bộ HTTP contract:** controller vẫn quyết định status code, header, request mapping và xử lý lỗi.
-- **Không tự chọn mọi định dạng:** converter, cấu hình hypermedia và content negotiation quyết định cách tuần tự hóa.
-- **Không thay thế DTO/domain model:** nó bổ sung khả năng hypermedia cho lớp biểu diễn, không phải nơi đặt quy tắc nghiệp vụ cốt lõi.
+- **Does not query data:** repositories or services still fetch entities and perform business calculations.
+- **Does not auto-generate links from field names:** the application or assembler must define relations and URIs.
+- **Does not enforce access permissions:** hiding a link does not prevent a client from calling a known URI.
+- **Does not define the entire HTTP contract:** controllers still determine status codes, headers, request mappings, and error handling.
+- **Does not choose every format automatically:** converters, hypermedia configuration, and content negotiation decide how serialization works.
+- **Does not replace DTOs/domain models:** it adds hypermedia capability to the representation layer, and is not the place for core business rules.
 
-Việc giữ ranh giới này giúp mã nguồn dễ kiểm soát. Domain object có thể được dùng trong service và persistence; representation class có thể thay đổi theo nhu cầu của API mà không kéo theo thay đổi schema cơ sở dữ liệu.
+Maintaining this boundary keeps the codebase manageable. Domain objects can be used in services and persistence; representation classes can evolve with API needs without forcing database schema changes.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common mistakes and how to handle them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Cho entity JPA kế thừa `RepresentationModel` | Domain layer phụ thuộc trực tiếp vào thư viện web và hypermedia. | Tạo representation riêng hoặc bọc bằng `EntityModel`. |
-| Quên tham số generic tự tham chiếu | API fluent có thể trả kiểu cha hoặc không khớp ràng buộc generic. | Dùng `extends RepresentationModel<ConcreteRepresentation>`. |
-| Nghĩ rằng kế thừa lớp cơ sở tự sinh link | Phản hồi có dữ liệu nhưng thiếu `_links`. | Chủ động thêm `Link` bằng assembler hoặc controller. |
-| Dùng URL cố định trong mọi mô hình | Mapping đổi có thể làm link lỗi thời. | Dùng `linkTo(methodOn(...))` cho endpoint nội bộ. |
-| Client dựa vào thứ tự link | Hành vi có thể hỏng khi link được thêm hoặc sắp xếp lại. | Tra cứu bằng relation. |
-| Dùng link như cơ chế phân quyền | Request trực tiếp vẫn có thể tới endpoint. | Kiểm tra quyền và trạng thái ở server. |
-| Dùng lớp cơ sở cho collection hoặc page | Mất cấu trúc phần tử hoặc metadata trang chuyên biệt. | Chọn `CollectionModel` hoặc `PagedModel`. |
+| Making a JPA entity extend `RepresentationModel` | The domain layer depends directly on web and hypermedia libraries. | Create a separate representation class or wrap with `EntityModel`. |
+| Forgetting the self-referential generic parameter | Fluent API calls may return the parent type or fail generic bounds. | Use `extends RepresentationModel<ConcreteRepresentation>`. |
+| Assuming extending the base class auto-generates links | Responses contain data but are missing `_links`. | Explicitly add `Link` instances via an assembler or controller. |
+| Using hardcoded URLs across all models | Mapping changes can make links stale. | Use `linkTo(methodOn(...))` for internal endpoints. |
+| Clients relying on link ordering | Behavior can break when links are added or reordered. | Look up links by relation. |
+| Using links as an authorization mechanism | Direct requests can still reach the endpoint. | Validate permissions and state on the server. |
+| Using the base class for collections or pages | Loses element structure or dedicated page metadata. | Choose `CollectionModel` or `PagedModel`. |
 
-## 12. Quy trình xây dựng RepresentationModel
+## 12. Workflow for building a RepresentationModel
 
-Khi thiết kế một biểu diễn hypermedia mới, có thể làm theo trình tự sau:
+When designing a new hypermedia representation, you can follow this sequence:
 
-1. Xác định dữ liệu nghiệp vụ nào được công bố trong phản hồi.
-2. Chọn `EntityModel` nếu chỉ cần bọc đối tượng; tạo lớp con `RepresentationModel` nếu cần DTO và cấu trúc riêng.
-3. Khai báo generic tự tham chiếu bằng chính kiểu biểu diễn cụ thể.
-4. Xác định các quan hệ cần thiết như `self`, `orders`, `cancel` và ý nghĩa của từng quan hệ.
-5. Tạo link theo mapping controller bằng `linkTo(methodOn(...))` hoặc dùng URI ngoài khi có lý do phù hợp.
-6. Thêm liên kết theo trạng thái và khả năng nghiệp vụ; dùng assembler để tái sử dụng quy tắc tạo mô hình.
-7. Trả mô hình từ controller và kiểm thử dữ liệu, relation, media type cũng như các trạng thái có/không có link.
+1. Identify which business data is exposed in the response.
+2. Choose `EntityModel` if you only need to wrap an object; create a `RepresentationModel` subclass if you need a dedicated DTO and custom structure.
+3. Declare the self-referential generic using the concrete representation type itself.
+4. Identify the required relations such as `self`, `orders`, `cancel` and the meaning of each relation.
+5. Build links from controller mappings using `linkTo(methodOn(...))`, or use an external URI when there is an appropriate reason.
+6. Add links based on state and business capabilities; use an assembler to reuse model-building rules.
+7. Return the model from the controller and test the data, relations, media type, and states with/without links.
 
-`RepresentationModel` là nền tảng chung để Spring HATEOAS gắn hypermedia vào dữ liệu API. Khi dùng đúng vai trò của nó, ứng dụng có thể thiết kế biểu diễn độc lập với entity, đặt liên kết theo ý nghĩa nghiệp vụ và giúp client khám phá tài nguyên qua quan hệ thay vì phụ thuộc vào cấu trúc URL được mã hóa sẵn.
+`RepresentationModel` is the common foundation for Spring HATEOAS to attach hypermedia to API data. When used in its proper role, an application can design representations independently of entities, define links by business meaning, and let clients discover resources through relations rather than depending on hardcoded URL structures.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Representation Models](https://docs.spring.io/spring-hateoas/reference/server/representation-models.html)
 - [Spring HATEOAS – Building links](https://docs.spring.io/spring-hateoas/reference/server/links.html)

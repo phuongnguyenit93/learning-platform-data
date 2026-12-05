@@ -1,27 +1,27 @@
-# Phân biệt `permitAll` với việc bỏ kiểm tra CSRF
+# Distinguishing `permitAll` from Disabling CSRF Checks
 
-> **Chương:** Phạm vi kiểm tra CSRF  
-> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — phòng vệ HTTP và trình duyệt bằng Spring Security trên Servlet và Reactive, cùng các lớp CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và session.  
-> **Ý chính:** `permitAll` là quyết định **phân quyền**. Kiểm tra CSRF là quyết định **phòng vệ request**. Hai quyết định này độc lập, nên request công khai vẫn có thể phải gửi CSRF token.
+> **Chapter:** CSRF Protection Scope  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — HTTP and browser protection in Spring Security on Servlet and Reactive, covering CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and sessions.  
+> **Key Idea:** `permitAll` is an **authorization** decision. CSRF checking is a **request protection** decision. These two decisions are independent, so public requests can still be required to submit a CSRF token.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Hoàn thành bài này, người học có thể:
+Upon completing this lesson, you will be able to:
 
-1. Phân biệt rõ `authorizeHttpRequests(...permitAll())` hoặc `authorizeExchange(...permitAll())` với `csrf(...ignoringRequestMatchers(...))`, `requireCsrfProtectionMatcher(...)` và `csrf.disable()`.
-2. Giải thích vì sao POST vào endpoint cho phép người chưa đăng nhập truy cập vẫn có thể trả `403 Forbidden` do CSRF.
-3. Thiết kế form đăng ký, form đăng nhập, thao tác công khai và webhook mà không vô tình bỏ lớp CSRF của browser.
-4. Cấu hình và kiểm thử đúng sự tách biệt giữa authorization và CSRF trên cả Spring MVC/Servlet lẫn Spring WebFlux/Reactive.
-5. Chẩn đoán các tình huống 401, 403, chuyển hướng đăng nhập hoặc CORS preflight lỗi theo nguồn từ chối thực tế.
-6. Tránh dùng `web.ignoring()`, `/public/**` hoặc `csrf.disable()` như cách chữa lỗi tạm thời khi client chưa gửi token.
+1. Clearly distinguish `authorizeHttpRequests(...permitAll())` or `authorizeExchange(...permitAll())` from `csrf(...ignoringRequestMatchers(...))`, `requireCsrfProtectionMatcher(...)`, and `csrf.disable()`.
+2. Explain why a POST to an endpoint open to unauthenticated users can still return `403 Forbidden` due to CSRF.
+3. Design registration forms, login forms, public actions, and webhooks without accidentally stripping browser CSRF layers.
+4. Properly configure and test the separation between authorization and CSRF on both Spring MVC/Servlet and Spring WebFlux/Reactive.
+5. Diagnose 401s, 403s, login redirects, and failed CORS preflights by identifying the actual rejecting component.
+6. Avoid using `web.ignoring()`, `/public/**`, or `csrf.disable()` as temporary workarounds when clients fail to send tokens.
 
-## 2. Vì sao `permitAll` không có nghĩa “bỏ qua bảo mật”?
+## 2. Why Does `permitAll` Not Mean "Bypass Security"?
 
-Spring Security xử lý request qua một **security filter chain**. Trong chain, các filter có nhiệm vụ riêng, chẳng hạn CSRF, authentication, authorization, security headers và quản lý security context.
+Spring Security processes requests through a **security filter chain**. Within that chain, individual filters serve distinct duties—such as CSRF, authentication, authorization, security headers, and security context management.
 
-Với Servlet, `AuthorizationFilter` thực thi quy tắc cho phép truy cập đã khai báo qua `authorizeHttpRequests`. Với WebFlux, các thành phần tương ứng làm việc trong `SecurityWebFilterChain`. Cấu hình `permitAll` cho biết request được phép đi qua **bước phân quyền** mà không cần có quyền đăng nhập tương ứng; nó không yêu cầu các bộ lọc khác ngừng hoạt động.
+In Servlet, `AuthorizationFilter` enforces access rules declared via `authorizeHttpRequests`. In WebFlux, equivalent components operate inside `SecurityWebFilterChain`. Configuring `permitAll` means the request is allowed past the **authorization step** without requiring logged-in authorities; it does not tell other filters to stand down.
 
-Ví dụ:
+Example:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -30,92 +30,92 @@ http.authorizeHttpRequests(auth -> auth
 );
 ```
 
-`POST /register` là thao tác **công khai về quyền truy cập**: khách chưa có tài khoản phải gửi được yêu cầu đăng ký. Tuy nhiên, nếu CSRF đang bật và request dùng POST, `CsrfFilter` vẫn có thể từ chối vì thiếu hoặc sai CSRF token. Đây là hành vi đúng, không phải mâu thuẫn.
+`POST /register` is **public in terms of access control**: visitors without an account must be able to submit a registration request. Yet if CSRF is enabled and the request uses POST, `CsrfFilter` can still reject it for a missing or invalid CSRF token. That is intended behavior, not a contradiction.
 
-Đặt hai câu hỏi độc lập:
+Ask two independent questions:
 
-- **Authorization:** Chủ thể hiện tại có được phép gọi endpoint không? `permitAll` trả lời “có” ở bước phân quyền, kể cả khi không đăng nhập.
-- **CSRF:** Với request này, Spring Security có yêu cầu token chứng minh request thuộc luồng hợp lệ không? Nếu có, token thiếu/sai vẫn khiến request bị từ chối.
+- **Authorization:** Is the current principal allowed to invoke the endpoint? `permitAll` answers "yes" at the authorization step, even when unauthenticated.
+- **CSRF:** For this request, does Spring Security require a token proving the request came from a legitimate flow? If yes, a missing or invalid token still rejects the request.
 
-### 2.1. Sơ đồ luồng xử lý
+### 2.1. Processing Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Được security chain nào xử lý?"}
-    B --> C{"CSRF có bật và matcher yêu cầu token?"}
-    C -- "Không" --> F["Đi tiếp qua các kiểm tra khác"]
-    C -- "Có" --> D{"CSRF token hợp lệ?"}
-    D -- "Không" --> E["Bị CSRF từ chối, thường HTTP 403"]
-    D -- "Có" --> F
-    F --> G{"Quy tắc authorization khớp permitAll?"}
-    G -- "Có" --> H["Được qua bước phân quyền"]
-    G -- "Không" --> I{"Đã xác thực và có quyền?"}
-    I -- "Không" --> J["401 / 403 / redirect tùy cấu hình"]
-    I -- "Có" --> H
-    H --> K["Controller/handler và quy tắc nghiệp vụ"]
+    A["HTTP request"] --> B{"Handled by a security chain?"}
+    B --> C{"Is CSRF enabled and does matcher require token?"}
+    C -- "No" --> F["Proceed through other checks"]
+    C -- "Yes" --> D{"Is CSRF token valid?"}
+    D -- "No" --> E["Rejected by CSRF, typically HTTP 403"]
+    D -- "Yes" --> F
+    F --> G{"Does authorization rule match permitAll?"}
+    G -- "Yes" --> H["Passes authorization step"]
+    G -- "No" --> I{"Authenticated and authorized?"}
+    I -- "No" --> J["401 / 403 / redirect per configuration"]
+    I -- "Yes" --> H
+    H --> K["Controller/handler and business rules"]
 ```
 
-Sơ đồ là mô hình khái niệm của các quyết định. Thứ tự và phản hồi cụ thể phụ thuộc các filter và entry point được cấu hình; ví dụ CORS hoặc HTTP firewall có thể chặn request trước các bước trên. Trong chuỗi filter Servlet thông dụng, `CsrfFilter` có thể chặn request trước khi `AuthorizationFilter` áp dụng `permitAll`.
+This diagram is a conceptual decision model. Exact ordering and responses depend on configured filters and entry points; for example, CORS or the HTTP firewall may reject requests ahead of these steps. In a typical Servlet filter chain, `CsrfFilter` runs and can block requests before `AuthorizationFilter` evaluates `permitAll`.
 
-**Không được suy luận rằng request đã khớp `permitAll` thì sẽ không đi qua `CsrfFilter` hoặc `CsrfWebFilter`.**
+**Never infer that a request matching `permitAll` skips `CsrfFilter` or `CsrfWebFilter`.**
 
-## 3. Bốn thao tác dễ bị nhầm với nhau
+## 3. Four Mechanisms Commonly Confused
 
-| Cấu hình | Tác động lên authorization | Tác động lên CSRF | Khi nào dùng |
+| Configuration | Effect on Authorization | Effect on CSRF | When to Use |
 |---|---|---|---|
-| `permitAll()` | Cho phép request qua bước phân quyền | **Không đổi** matcher, token repository hoặc CSRF filter | Trang đăng ký, đăng nhập, tài nguyên công khai, điểm nhận webhook |
-| Servlet `csrf.ignoringRequestMatchers(exactMatcher)` | **Không đổi** quyền truy cập | Loại request khớp matcher khỏi kiểm tra token | Webhook có chữ ký hoặc API bearer-only đã chứng minh hợp đồng xác thực |
-| `csrf.requireCsrfProtectionMatcher(custom)` | **Không đổi** quyền truy cập | **Thay thế** quy tắc quyết định request phải có token | Yêu cầu phạm vi đặc biệt, có kiểm thử đầy đủ |
-| `csrf.disable()` | **Không tự cấp** quyền | Tắt cơ chế CSRF của **chain đó** | Chain thực sự chỉ nhận credential máy–máy/bearer, không nhận cookie của browser |
+| `permitAll()` | Allows request past authorization check | **Does not change** matcher, token repository, or CSRF filter | Registration pages, login, public resources, webhook entry points |
+| Servlet `csrf.ignoringRequestMatchers(exactMatcher)` | **Does not change** access permissions | Excludes matching requests from token checks | Signed webhooks or bearer-only APIs with proven auth contracts |
+| `csrf.requireCsrfProtectionMatcher(custom)` | **Does not change** access permissions | **Replaces** the rule deciding which requests require a token | Special scope needs backed by comprehensive tests |
+| `csrf.disable()` | **Does not grant** access by itself | Disables CSRF mechanism for **that chain** | Isolated chains strictly accepting machine-to-machine/bearer credentials, never browser cookies |
 
-Hai thao tác khác cũng cần hiểu đúng:
+Two other mechanisms also require clear understanding:
 
-- `authenticated()`, `hasRole(...)` hay `hasAuthority(...)` **không thay thế CSRF**. Trình duyệt nạn nhân có thể tự gửi cookie xác thực; request CSRF vẫn có thể đạt authentication/authorization.
-- `web.ignoring()` hoặc cách cấu hình bỏ qua **toàn bộ Spring Security filter chain** khác `permitAll`. Khi bỏ qua chain, các filter Spring Security như CSRF và bổ sung security headers của chain không được áp dụng ở đường đó. Với nội dung công khai vẫn cần các lớp bảo vệ, nên ưu tiên cấp quyền bằng `permitAll` trong chain.
+- `authenticated()`, `hasRole(...)`, or `hasAuthority(...)` **do not replace CSRF**. A victim's browser can automatically attach authentication cookies; a CSRF request can still pass authentication and authorization.
+- `web.ignoring()` or configurations bypassing **the entire Spring Security filter chain** differ from `permitAll`. Bypassing the chain skips other Spring Security filters such as CSRF and security headers on that path. For public content that still benefits from protection layers, prefer granting access via `permitAll` inside the chain.
 
-### 3.1. Phân biệt tính “công khai” và tính “an toàn trước CSRF”
+### 3.1. Distinguishing "Public" from "Safe Against CSRF"
 
-Một endpoint công khai có thể thay đổi trạng thái:
+A public endpoint can mutate state:
 
-- `POST /register` tạo tài khoản.
-- `POST /login` tạo hoặc thay đổi phiên đăng nhập.
-- `POST /newsletter/subscribe` ghi nhận đăng ký nhận thư.
-- `POST /contact/send` gửi email hoặc tạo ticket.
-- `POST /password/reset/request` phát sinh email đặt lại mật khẩu.
-- `POST /integrations/payment-events` nhận sự kiện từ đối tác.
+- `POST /register` creates an account.
+- `POST /login` creates or alters a login session.
+- `POST /newsletter/subscribe` records a mailing-list subscription.
+- `POST /contact/send` sends an email or creates a support ticket.
+- `POST /password/reset/request` triggers a password-reset email.
+- `POST /integrations/payment-events` receives partner events.
 
-Việc không bắt người dùng đăng nhập **không tự trả lời** endpoint có nên kiểm tra CSRF hay không. Với form trình duyệt, thường giữ CSRF; với webhook server-to-server có chữ ký và không dùng credential browser, có thể miễn CSRF đúng method/route rồi bắt buộc xác minh chữ ký.
+Not requiring a user to log in **does not answer** whether an endpoint should enforce CSRF. For browser forms, keep CSRF; for signed server-to-server webhooks that use no browser credentials, exempt CSRF on the exact method/route and enforce signature verification.
 
-CSRF không phải cơ chế chống spam, bot, tài khoản tự động hoặc lạm dụng API nói chung. Form công khai thường còn cần rate limit, CAPTCHA khi phù hợp, xác minh email và kiểm soát nghiệp vụ. Các lớp này bổ sung nhau.
+CSRF is not an anti-spam, anti-bot, automated-signup, or general API-abuse mechanism. Public forms often also require rate limiting, CAPTCHAs where appropriate, email verification, and business controls. These layers complement each other.
 
-## 4. Quy tắc CSRF mặc định và phạm vi của matcher
+## 4. Default CSRF Rules and Matcher Scope
 
-Trong cấu hình web thông dụng khi CSRF bật, Spring Security mặc định **không yêu cầu** CSRF token với `GET`, `HEAD`, `TRACE`, `OPTIONS`; các method còn lại như `POST`, `PUT`, `PATCH`, `DELETE` phải có token hợp lệ nếu không được miễn trừ.
+In typical web setups with CSRF enabled, Spring Security by default **does not require** a CSRF token for `GET`, `HEAD`, `TRACE`, and `OPTIONS`; remaining methods like `POST`, `PUT`, `PATCH`, and `DELETE` require a valid token unless exempted.
 
-| Request | Authorization có thể là | CSRF theo matcher mặc định |
+| Request | Possible Authorization | CSRF Under Default Matcher |
 |---|---|---|
-| `GET /register` | `permitAll` | Không cần token |
-| `POST /register` | `permitAll` | **Cần token** |
-| `GET /login` | `permitAll` | Không cần token |
-| `POST /login` | `permitAll` | **Cần token** |
-| `GET /public/articles` | `permitAll` | Không cần token |
-| `POST /public/feedback` | `permitAll` | **Cần token** |
-| `POST /api/orders` | `authenticated` | **Cần token** nếu không miễn trừ |
-| `POST /integrations/payment-events` | `permitAll` ở bước authorization | **Cần token** nếu không khai báo ngoại lệ |
-| `OPTIONS /api/orders` | Có thể cần xử lý CORS | Không cần CSRF theo method mặc định |
+| `GET /register` | `permitAll` | No token required |
+| `POST /register` | `permitAll` | **Token required** |
+| `GET /login` | `permitAll` | No token required |
+| `POST /login` | `permitAll` | **Token required** |
+| `GET /public/articles` | `permitAll` | No token required |
+| `POST /public/feedback` | `permitAll` | **Token required** |
+| `POST /api/orders` | `authenticated` | **Token required** unless exempted |
+| `POST /integrations/payment-events` | `permitAll` at authorization step | **Token required** unless exemption declared |
+| `OPTIONS /api/orders` | May require CORS handling | No CSRF required by default method rule |
 
-Lưu ý: **GET phải được thiết kế là thao tác an toàn**, không làm thay đổi trạng thái nghiệp vụ. Nếu `GET /users/42/deactivate` lại vô hiệu hóa tài khoản, đó là lỗi thiết kế cần sửa sang method thích hợp. Đừng coi việc GET không cần CSRF token là lý do cho phép action nhạy cảm trên GET.
+Note: **GET must be designed as a safe operation**, producing no business state changes. If `GET /users/42/deactivate` deactivates an account, that is a design bug to fix using an appropriate method. Never treat GET's lack of CSRF requirement as an excuse to expose sensitive actions over GET.
 
-## 5. Ví dụ Servlet: form đăng ký công khai vẫn cần CSRF
+## 5. Servlet Example: Public Registration Form Still Needs CSRF
 
-Giả sử ứng dụng Spring MVC có:
+Suppose a Spring MVC application exposes:
 
-- `GET /register`: hiển thị form, cho phép người chưa đăng nhập truy cập.
-- `POST /register`: tiếp nhận đăng ký, cho phép người chưa đăng nhập nhưng cần CSRF token.
-- `POST /account/email`: sửa email bằng session đã đăng nhập, cần cả quyền và CSRF.
-- `GET /public/articles`: đọc nội dung công khai.
+- `GET /register`: displays the form, accessible to unauthenticated visitors.
+- `POST /register`: accepts registration, open to unauthenticated visitors yet requiring a CSRF token.
+- `POST /account/email`: updates email using a logged-in session, requiring both authority and CSRF.
+- `GET /public/articles`: reads public content.
 
-Cấu hình:
+Configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -138,45 +138,45 @@ class SecurityConfig {
                 .anyRequest().authenticated())
             .formLogin(Customizer.withDefaults());
 
-        // Không tắt CSRF và không miễn trừ /register.
+        // Do not disable CSRF and do not exempt /register.
         return http.build();
     }
 }
 ```
 
-**Kết quả:** `POST /register` không cần principal đã đăng nhập để được phân quyền, nhưng phải gửi CSRF token hợp lệ. `POST /account/email` cần session hợp lệ, quyền nghiệp vụ thích hợp và CSRF token. Ví dụ giả định chưa cấu hình phân quyền cụ thể theo vai trò; `authenticated()` chỉ bảo đảm đã đăng nhập.
+**Outcome:** `POST /register` does not need a logged-in principal for authorization, yet it must submit a valid CSRF token. `POST /account/email` needs a valid session, proper business permissions, and a CSRF token. This example omits role-specific rules; `authenticated()` only guarantees login.
 
-### 5.1. Cấp CSRF token cho form công khai
+### 5.1. Issuing CSRF Tokens to Public Forms
 
-Một form chưa đăng nhập vẫn có thể lấy CSRF token. Trong ứng dụng Spring MVC server-rendered, Spring Security có thể cung cấp `CsrfToken` để view tạo hidden field; với template Thymeleaf dùng tích hợp phù hợp, form POST thường được chèn input token tự động. Có thể minh họa tương đương:
+An unauthenticated form can still obtain a CSRF token. In server-rendered Spring MVC apps, Spring Security exposes `CsrfToken` so views can render a hidden field; with proper Thymeleaf integration, POST forms typically get the hidden token input injected automatically. Equivalently:
 
 ```html
 <form method="post" action="/register">
   <input type="hidden"
          name="_csrf"
-         value="GIÁ_TRỊ_TOKEN_ĐƯỢC_SERVER_RENDER">
+         value="SERVER_RENDERED_TOKEN_VALUE">
   <input type="email" name="email" required>
-  <button type="submit">Đăng ký</button>
+  <button type="submit">Register</button>
 </form>
 ```
 
-Giá trị trong ví dụ là **placeholder**, phải được server render từ token hợp lệ gắn với ngữ cảnh request/session. Không hard-code một CSRF token chung cho mọi khách.
+The value in this snippet is a **placeholder** that must be server-rendered from a valid token bound to the request/session context. Never hard-code a shared CSRF token across all visitors.
 
-Nếu client là SPA gửi JSON, cần một cơ chế cấp token và cho client gửi qua custom header tương ứng với `CsrfTokenRepository` và cách xử lý token hiện hành. Với các phiên bản Spring Security có cơ chế deferred token và bảo vệ BREACH, không giả định cứ sao chép giá trị cookie sang header là tương thích với mọi cấu hình; kiểm thử luồng nhận và gửi token thực tế.
+If the client is an SPA submitting JSON, provide a mechanism to issue the token and send it in a custom header matching your `CsrfTokenRepository` and active request handler. On Spring Security versions using deferred tokens and BREACH protection, do not assume copying a cookie value into a header works across every configuration; test the actual token retrieval and submission flow.
 
-### 5.2. Vì sao POST login cũng cần cân nhắc CSRF?
+### 5.2. Why Does POST Login Also Need CSRF Consideration?
 
-`POST /login` thường cho phép người chưa đăng nhập nhưng có thể **tạo phiên đăng nhập**. Login CSRF có thể khiến nạn nhân được đăng nhập vào tài khoản do kẻ tấn công kiểm soát, sau đó vô tình lưu dữ liệu hoặc thực hiện tác vụ dưới sai tài khoản.
+`POST /login` is normally open to unauthenticated users yet **creates a login session**. Login CSRF can force a victim to sign into an attacker-controlled account, causing them to inadvertently save data or act under the wrong account.
 
-Khi bật CSRF, form login chuẩn của Spring Security tuân theo cơ chế token phù hợp. Đừng tắt CSRF cho `/login` chỉ vì authorization khai báo `permitAll` hoặc vì request bắt đầu trong trạng thái anonymous.
+When CSRF is enabled, Spring Security's standard form login enforces token checks appropriately. Never disable CSRF on `/login` merely because authorization is `permitAll` or because the request starts anonymous.
 
-Tương tự, logout nên dùng method thay đổi trạng thái thích hợp, thường là POST với CSRF token. Không dùng logout bằng GET như cách vượt kiểm tra CSRF.
+Similarly, logout should use an appropriate state-changing method—typically POST with a CSRF token. Do not use GET-based logout as a way to bypass CSRF checks.
 
-## 6. Ví dụ Servlet: webhook cần cả `permitAll` và CSRF exemption
+## 6. Servlet Example: Webhooks Need Both `permitAll` and a CSRF Exemption
 
-Giả sử nhà cung cấp thanh toán gửi `POST /integrations/payment-events` với chữ ký HMAC. Request không có user session, không có CSRF token và cần đến logic xác minh chữ ký của ứng dụng.
+Suppose a payment provider sends `POST /integrations/payment-events` with an HMAC signature. The request has no user session, no CSRF token, and needs to reach the application's signature-verification logic.
 
-Nếu chỉ viết:
+If you write only:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -186,12 +186,12 @@ http.authorizeHttpRequests(auth -> auth
 );
 ```
 
-thì CSRF mặc định **vẫn yêu cầu token cho POST** và có thể trả 403 trước khi controller kịp xác minh chữ ký. Để chấp nhận webhook từ máy chủ đối tác, cần quyết định **hai việc riêng biệt**:
+default CSRF **still requires a token for POST** and may return 403 before the controller ever verifies the signature. To accept partner-server webhooks, you must make **two separate decisions**:
 
-1. Cho phép POST đúng route đi đến điểm kiểm tra chữ ký về mặt authorization.
-2. Miễn CSRF token **chỉ cho POST đúng route** vì request được xác thực bằng chữ ký riêng, không dựa trên session cookie.
+1. Permit POST on the exact route at authorization so it can reach the signature check.
+2. Exempt CSRF tokens **only for POST on that exact route** because the request is authenticated by its own signature rather than session cookies.
 
-Ví dụ cấu hình Servlet:
+Servlet configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -222,40 +222,40 @@ SecurityFilterChain webhookAndBrowserChain(HttpSecurity http)
 }
 ```
 
-Mặc dù matcher `paymentWebhookPost` được dùng ở **cả hai nơi**, mỗi nơi có tác dụng riêng: một nơi loại yêu cầu CSRF, một nơi cho phép tiếp cận handler để xác minh chữ ký. Với ứng dụng dùng context path/servlet mapping khác, cần chọn matcher tương thích và kiểm thử giá trị `getServletPath()` thực tế.
+Although `paymentWebhookPost` is passed to **both** places, each has a distinct effect: one waives CSRF token validation, while the other permits reaching the handler to verify the signature. In apps with custom context paths or servlet mappings, use a compatible matcher and test real `getServletPath()` values.
 
-**Bắt buộc:** handler webhook phải kiểm tra chữ ký trên nội dung đúng hợp đồng, timestamp, chống replay, tenant và idempotency **trước khi ghi dữ liệu**. `permitAll` cộng với CSRF exemption không phải một cơ chế xác thực webhook.
+**Mandatory:** the webhook handler must verify the signature per the partner contract, timestamp, replay protection, tenant, and idempotency **before writing any data**. `permitAll` plus a CSRF exemption is not a webhook authentication mechanism.
 
-Không dùng:
+Do not use:
 
 ```java
-// Sai nếu có API web dùng session dưới /api hoặc form công khai:
+// Wrong if session-based web APIs under /api or public forms exist:
 http.csrf(csrf -> csrf.ignoringRequestMatchers("/**"));
 
-// Cũng sai trong chain có session browser:
+// Also wrong on a chain handling browser sessions:
 http.csrf(csrf -> csrf.disable());
 ```
 
-### 6.1. Ma trận hành vi của ví dụ
+### 6.1. Behavior Matrix for the Example
 
-| Request | Authorization | CSRF | Điều còn phải kiểm tra |
+| Request | Authorization | CSRF | What Still Must Be Checked |
 |---|---|---|---|
-| `GET /register`, anonymous | `permitAll` | Không yêu cầu | Render trang |
-| `POST /register`, anonymous, thiếu token | `permitAll` | **Bị chặn** | Không tạo tài khoản |
-| `POST /register`, anonymous, token hợp lệ | `permitAll` | Qua CSRF | Validate dữ liệu, chống lạm dụng |
-| `POST /integrations/payment-events`, thiếu token | `permitAll` | **Được miễn** | Xác minh chữ ký, replay, quyền nghiệp vụ |
-| Cùng webhook, chữ ký sai | `permitAll` | Được miễn | **Bị verifier từ chối** |
-| `PUT /integrations/payment-events`, thiếu token | Không khớp rule permitAll POST | **Không được miễn** | Vẫn theo chính sách CSRF/authorization |
-| `POST /integrations/payment-events/test`, thiếu token | Không khớp rule permitAll POST | **Không được miễn** | Route khác |
-| `POST /account/email`, session hợp lệ, thiếu token | `authenticated` | **Bị chặn** | Không đổi email |
+| `GET /register`, anonymous | `permitAll` | Not required | Render page |
+| `POST /register`, anonymous, no token | `permitAll` | **Blocked** | Do not create account |
+| `POST /register`, anonymous, valid token | `permitAll` | Passes CSRF | Validate payload, abuse controls |
+| `POST /integrations/payment-events`, no token | `permitAll` | **Exempt** | Verify signature, replay, business rules |
+| Same webhook, invalid signature | `permitAll` | Exempt | **Rejected by verifier** |
+| `PUT /integrations/payment-events`, no token | Misses POST permitAll rule | **Not exempt** | Subject to default CSRF/authorization |
+| `POST /integrations/payment-events/test`, no token | Misses POST permitAll rule | **Not exempt** | Different route |
+| `POST /account/email`, valid session, no token | `authenticated` | **Blocked** | Do not change email |
 
-Điểm cốt lõi là cùng một request có thể **qua bước phân quyền mà không qua CSRF**, hoặc **được miễn CSRF mà vẫn bị từ chối authentication/authorization hoặc xác minh nghiệp vụ**.
+The essential point is that the same request can **pass authorization yet fail CSRF**, or **be CSRF-exempt yet fail authentication/authorization or business validation**.
 
-## 7. Reactive WebFlux: `permitAll` và `CsrfWebFilter` cũng độc lập
+## 7. Reactive WebFlux: `permitAll` and `CsrfWebFilter` Are Also Independent
 
-Với Spring WebFlux, `authorizeExchange(...permitAll())` cho phép truy cập ở bước authorization nhưng không tắt `CsrfWebFilter`. Kể cả khi `POST /register` là công khai, matcher CSRF mặc định vẫn yêu cầu token.
+In Spring WebFlux, `authorizeExchange(...permitAll())` permits access at the authorization step without turning off `CsrfWebFilter`. Even when `POST /register` is public, the default CSRF matcher still requires a token.
 
-### 7.1. WebFlux: công khai quyền truy cập, giữ CSRF
+### 7.1. WebFlux: Public Access, CSRF Retained
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -270,16 +270,16 @@ SecurityWebFilterChain browserWebFlux(ServerHttpSecurity http) {
             .pathMatchers(HttpMethod.GET, "/register").permitAll()
             .pathMatchers(HttpMethod.POST, "/register").permitAll()
             .anyExchange().authenticated())
-        // Không disable CSRF; dùng mặc định của WebFlux.
+        // Do not disable CSRF; keep WebFlux default.
         .build();
 }
 ```
 
-Kết quả: anonymous GET /register có thể hiển thị form; anonymous POST /register thiếu token thường nhận 403 do CSRF. Trong WebFlux, token có thể được cung cấp qua `Mono<CsrfToken>` trên exchange/Model tùy cách xây view và repository; phải bảo đảm form hoặc SPA thực sự lấy và gửi token hợp lệ.
+Result: anonymous `GET /register` renders the form; anonymous `POST /register` without a token typically returns 403 due to CSRF. In WebFlux, tokens can be exposed via `Mono<CsrfToken>` on the exchange/model depending on your view and repository setup; verify the form or SPA actually retrieves and submits a valid token.
 
-### 7.2. WebFlux: webhook miễn CSRF đúng route
+### 7.2. WebFlux: Exact-Route CSRF-Exempt Webhook
 
-Trong Reactive, dùng `ServerWebExchangeMatcher` để thay quy tắc yêu cầu CSRF bằng biểu thức “method không an toàn **và không phải POST webhook**”.
+In Reactive, use `ServerWebExchangeMatcher` to replace the CSRF requirement rule with "unsafe method **and not the webhook POST**."
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -324,22 +324,22 @@ SecurityWebFilterChain mixedWebFlux(ServerHttpSecurity http) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `POST /register` vẫn cần CSRF token dù `permitAll`.
-- `POST /integrations/payment-events` được miễn token, nhưng phải xác minh chữ ký và chống replay trong logic webhook.
-- `PUT /integrations/payment-events` vẫn cần CSRF token, vì không khớp ngoại lệ.
-- Các endpoint khác dùng session/WebSession vẫn được CSRF bảo vệ.
+- `POST /register` still requires a CSRF token despite `permitAll`.
+- `POST /integrations/payment-events` skips the token, yet must verify signature and replay rules in webhook logic.
+- `PUT /integrations/payment-events` still requires a CSRF token because it misses the exemption.
+- Other endpoints using sessions/`WebSession` remain CSRF-protected.
 
-Không sao chép API `ignoringRequestMatchers` của Servlet sang WebFlux rồi cho rằng cả hai DSL giống nhau. `requireCsrfProtectionMatcher` ở WebFlux **thay thế quy tắc yêu cầu CSRF mặc định**, nên code đã giữ đúng tập method an toàn; nếu quên phần này, các POST khác có thể bị miễn ngoài ý muốn.
+Do not copy Servlet's `ignoringRequestMatchers` API onto WebFlux assuming identical DSLs. WebFlux's `requireCsrfProtectionMatcher` **replaces the default CSRF requirement rule**, so the code explicitly preserves the safe-method set; forgetting this would accidentally exempt other POSTs.
 
-## 8. `permitAll`, `authenticated` và `web.ignoring()`: lựa chọn nào cho tài nguyên công khai?
+## 8. `permitAll`, `authenticated`, and `web.ignoring()`: Which Fits Public Resources?
 
-### 8.1. `permitAll` phù hợp với đường công khai vẫn qua security chain
+### 8.1. `permitAll` Fits Public Paths That Still Traverse the Security Chain
 
-Có thể dùng cho `GET /register`, `GET /assets/site.css` hoặc GET tài liệu công khai. Trong khi không yêu cầu đăng nhập để đọc, những response này vẫn có thể hưởng lợi từ chính sách security headers của Spring Security.
+Suitable for `GET /register`, `GET /assets/site.css`, or public GET documents. While requiring no login to read, those responses still benefit from Spring Security's security headers policy.
 
-Ví dụ Servlet:
+Servlet example:
 
 ```java
 http.authorizeHttpRequests(auth -> auth
@@ -348,60 +348,60 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().authenticated());
 ```
 
-Không dùng `web.ignoring()` như một cách tổng quát cho mọi URL công khai, vì nó loại cả các filter khác của Spring Security. Với static resources, quyết định bỏ qua cả chain chỉ nên đưa ra sau khi hiểu hệ quả với security headers, CORS và chính sách triển khai.
+Do not use `web.ignoring()` as a blanket rule for all public URLs, since it skips all other Spring Security filters. Even for static resources, bypassing the entire chain should only be chosen after understanding the impact on security headers, CORS, and deployment policies.
 
-### 8.2. `authenticated` không phải CSRF protection
+### 8.2. `authenticated` Is Not CSRF Protection
 
-Đổi `permitAll` thành `authenticated` trên một endpoint dùng session **không bảo vệ CSRF**. Website độc hại có thể khiến browser của user đã đăng nhập gửi request có cookie hợp lệ. Authorization “đã đăng nhập” vẫn có thể qua, nhưng nếu thiếu CSRF token cần được `CsrfFilter` chặn.
+Switching `permitAll` to `authenticated` on a session-based endpoint **does not prevent CSRF**. A malicious website can cause a logged-in user's browser to send a request carrying valid cookies. The "logged-in" authorization check passes, so `CsrfFilter` must still block it if the CSRF token is missing.
 
-Ví dụ `POST /account/email` phải cần **cả** authentication, quyền sửa tài khoản và CSRF token. Với chức năng quan trọng còn có thể yêu cầu xác thực lại hoặc MFA.
+For instance, `POST /account/email` needs **all three**: authentication, permission to edit the account, and a CSRF token. Sensitive actions may additionally require re-authentication or MFA.
 
-### 8.3. `permitAll` không xác minh chữ ký webhook
+### 8.3. `permitAll` Does Not Verify Webhook Signatures
 
-Cho phép `POST /integrations/payment-events` qua authorization chỉ để handler có cơ hội xác minh chữ ký. Nếu handler nhận JSON rồi cập nhật thanh toán mà không xác minh nguồn gửi, cấu hình là **không an toàn** dù CSRF bật hay tắt.
+Letting `POST /integrations/payment-events` past authorization only gives the handler a chance to check the signature. If the handler accepts JSON and updates payment state without verifying the sender, the setup is **insecure** whether CSRF is enabled or disabled.
 
-Một webhook đúng thiết kế gồm đúng route/method, kiểm tra chữ ký trên raw body theo hợp đồng đối tác, timestamp, chống replay, idempotency và kiểm tra merchant/tenant/order.
+A properly designed webhook enforces exact route/method, raw-body signature verification per partner contract, timestamps, replay protection, idempotency, and merchant/tenant/order validation.
 
-### 8.4. `csrf.disable()` chỉ có thể hợp lý ở chain độc lập
+### 8.4. `csrf.disable()` Is Only Justifiable on Isolated Chains
 
-Một chain dành riêng `/api/m2m/**` **chỉ** nhận bearer header hoặc mTLS và không nhận session/cookie fallback có thể không cần CSRF. Khi đó tắt CSRF chỉ cho chain đó là một quyết định có cơ sở. Browser chain vẫn giữ CSRF.
+A dedicated `/api/m2m/**` chain accepting **only** bearer headers or mTLS with no session/cookie fallback may not need CSRF. Disabling CSRF solely for that chain is then a sound decision. The browser chain retains CSRF.
 
-Không suy ra “stateless” là “không có CSRF”: một JWT được truyền qua cookie và server dùng để xác thực vẫn là credential browser tự gửi, dù không sử dụng HttpSession.
+Never equate "stateless" with "no CSRF": a JWT carried in a cookie and used by the server for authentication is still a browser-auto-sent credential, even without `HttpSession`.
 
-## 9. Vì sao endpoint `permitAll` vẫn báo 403?
+## 9. Why Does a `permitAll` Endpoint Still Return 403?
 
-Khi một POST công khai trả 403, nên hỏi **thành phần nào tạo ra response**, thay vì chỉ đọc dòng `permitAll` và kết luận cấu hình hỏng.
+When a public POST returns 403, ask **which component produced the response** rather than reading `permitAll` and assuming configuration is broken.
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| Anonymous `POST /register` trả 403, GET /register hoạt động | Thiếu hoặc sai CSRF token | So sánh POST không token / token sai / token đúng |
-| `POST /register` có token đúng vẫn 403 | Authorization rule khác, handler/service, filter tùy chỉnh | Xác minh request match và nguồn 403 |
-| `POST /integrations/payment-events` trả 403 | Chưa miễn CSRF hoặc verifier/authorization từ chối | Kiểm tra matcher method/path và log filter |
-| API mobile dùng bearer trả lỗi CSRF | Request vào browser chain hoặc không được miễn | Kiểm tra `securityMatcher`, thứ tự chain và đường dẫn sau proxy |
-| Request redirect 302 tới login | Đi vào form-login chain hoặc thiếu authentication | Kiểm tra chain, entry point, path |
-| Preflight OPTIONS bị từ chối | CORS hoặc authentication được cấu hình sai | Kiểm tra origin, method, headers và CORS xử lý trước auth |
-| POST path đặc biệt bị chặn | HTTP firewall hoặc URL normalization | Kiểm tra `StrictHttpFirewall` và đường dẫn thực tế |
-| 403 dù đã gửi CSRF token | Token khác session, token stale, header sai, phân quyền | So sánh token repository, session, request handler và authorization |
+| Anonymous `POST /register` returns 403, `GET /register` works | Missing or invalid CSRF token | Compare POST with no token / bad token / valid token |
+| `POST /register` with valid token still returns 403 | Another auth rule, handler/service, or custom filter | Check request matching and 403 source |
+| `POST /integrations/payment-events` returns 403 | Missing CSRF exemption or verifier/authorization rejection | Check method/path matcher and filter logs |
+| Bearer mobile API returns CSRF error | Request entered browser chain or missed exemption | Check `securityMatcher`, chain order, and post-proxy path |
+| Request gets 302 redirect to login | Entered form-login chain or missing authentication | Check chain selection, entry point, and path |
+| OPTIONS preflight rejected | Misconfigured CORS or authentication | Check origin, method, headers, and CORS before auth |
+| POST to special path blocked | HTTP firewall or URL normalization | Check `StrictHttpFirewall` and actual path |
+| 403 even with CSRF token sent | Token from different session, stale token, wrong header, authorization | Compare token repository, session, request handler, and authorization |
 
-Một status `403` **không đủ** để khẳng định lỗi CSRF. Spring Security có thể từ chối vì thiếu quyền, firewall hoặc một filter khác.
+A `403` status alone **is not enough** to prove a CSRF error. Spring Security can deny requests due to missing authorities, firewall rules, or custom filters.
 
-### 9.1. CORS và CSRF là hai cơ chế khác nhau
+### 9.1. CORS and CSRF Are Different Mechanisms
 
-CORS quyết định script ở origin khác có thể đọc response hoặc gửi một số request cần preflight. Một HTML form cross-site có thể gửi request mà không cần đọc response, nên CORS không thay thế CSRF.
+CORS determines whether scripts on another origin can read responses or send certain preflighted requests. A cross-site HTML form can submit a request without needing to read the response, so CORS never replaces CSRF.
 
-Preflight thường là `OPTIONS`, không mang credential người dùng, và mặc định không yêu cầu CSRF. Cho phép OPTIONS bằng `permitAll` không tự tạo ra CORS headers đúng. Cần cấu hình CORS theo origin, method, header và credential thực tế, thường xử lý CORS trước lớp security đòi authentication.
+Preflights are typically `OPTIONS`, carry no user credentials, and require no CSRF token by default. Permitting `OPTIONS` with `permitAll` does not emit valid CORS headers on its own. Configure CORS with actual origins, methods, headers, and credentials, typically executing CORS ahead of credential-requiring security layers.
 
-### 9.2. Cookie, SameSite và các security headers
+### 9.2. Cookies, SameSite, and Security Headers
 
-Cookie `SameSite=Lax` hoặc `Strict` có thể giảm một số request cross-site mang cookie, nhưng “same-site” không đồng nghĩa “same-origin”; subdomain, ngữ cảnh điều hướng và thiết kế ứng dụng vẫn phải được xét.
+`SameSite=Lax` or `Strict` cookies reduce certain cross-site cookie transmissions, yet "same-site" does not mean "same-origin"; subdomains, navigation contexts, and application design still matter.
 
-`HttpOnly` làm JS không đọc cookie trực tiếp, nhưng browser vẫn có thể tự gửi cookie. `Secure` và HSTS giúp bảo vệ việc dùng HTTPS; CSP giảm một số nguy cơ tải/chạy script ngoài ý muốn; HTTP firewall chặn URL bất thường. Không cơ chế nào trong số đó biến `permitAll` thành CSRF exemption hoặc thay thế CSRF token cho mọi endpoint dùng session.
+`HttpOnly` stops JS from reading cookies directly, but browsers still attach them automatically. `Secure` and HSTS enforce HTTPS usage; CSP reduces certain unwanted script execution risks; the HTTP firewall blocks malformed URLs. None of these turns `permitAll` into a CSRF exemption or replaces CSRF tokens on session-backed endpoints.
 
-## 10. Kiểm thử Servlet: public POST và CSRF là hai quyết định độc lập
+## 10. Testing Servlet: Public POST and CSRF Are Two Separate Decisions
 
-Giả sử bộ test đã tích hợp Spring Security vào `MockMvc`, có `GET /register` trả 200 và `POST /register` trả 201 khi dữ liệu hợp lệ. Test `spring-security-test` cho phép sử dụng `csrf()`.
+Assume tests wire Spring Security into `MockMvc`, `GET /register` returns 200, and `POST /register` returns 201 on valid input. `spring-security-test` provides `csrf()`.
 
-### 10.1. Anonymous POST vẫn bị chặn khi thiếu CSRF
+### 10.1. Anonymous POST Is Still Blocked Without CSRF
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -439,24 +439,24 @@ void anonymousCannotPostRegistrationWithInvalidCsrf() throws Exception {
 }
 ```
 
-Các test này giả định controller chấp nhận dữ liệu và trả 201. Nếu ứng dụng còn các trường bắt buộc hoặc trả 200/204, phải xây test fixture đúng nghiệp vụ. Đảm bảo test thật sự đi qua security filter chain; gọi controller trực tiếp không chứng minh được CSRF.
+These tests assume the controller accepts the input and returns 201. If your app requires additional fields or returns 200/204, adjust the fixture accordingly. Ensure tests pass through the real security filter chain; calling the controller directly proves nothing about CSRF.
 
-**Ý nghĩa:** `permitAll` cho người chưa đăng nhập đi qua bước authorization; chỉ request có token hợp lệ mới đi đến nghiệp vụ tạo tài khoản. Một thử nghiệm chỉ kiểm tra 403 mà không có test dương với token đúng vẫn chưa đủ để loại trừ lỗi handler/authorization.
+**Meaning:** `permitAll` lets unauthenticated users pass authorization; only requests with a valid token reach account-creation logic. Testing only 403 without a valid-token positive test fails to rule out handler or authorization bugs.
 
-### 10.2. Kiểm thử exemption webhook theo hai chiều
+### 10.2. Testing Webhook Exemptions in Both Directions
 
-Với `POST /integrations/payment-events`:
+For `POST /integrations/payment-events`:
 
-1. Gửi request **không có CSRF token** nhưng có chữ ký webhook hợp lệ, timestamp còn hiệu lực và event mới; phải đến được logic xử lý.
-2. Gửi chữ ký sai hoặc body đã bị thay đổi sau ký; phải bị verifier từ chối, không thay đổi trạng thái.
-3. Gửi `PUT` cùng path hoặc `POST` đến path gần giống; không thuộc CSRF exemption.
-4. Gửi `POST /register` không token; phải vẫn bị CSRF chặn. Điều này bắt lỗi miễn trừ quá rộng.
+1. Send a request **without a CSRF token** but with a valid webhook signature, fresh timestamp, and new event; it must reach processing logic.
+2. Send an invalid signature or a body modified after signing; it must be rejected by the verifier with no state changes.
+3. Send `PUT` to the same path or `POST` to a lookalike path; neither may fall under the CSRF exemption.
+4. Send `POST /register` without a token; it must still be blocked by CSRF. This catches overly broad exemptions.
 
-Để test webhook có ý nghĩa, đừng chỉ kiểm tra response 2xx/4xx. Quan sát rõ chữ ký đã được xác minh và service nghiệp vụ chỉ chạy khi hợp lệ.
+To make webhook tests meaningful, don't only assert 2xx/4xx status codes. Explicitly verify that signature validation ran and business services executed only when valid.
 
-## 11. Kiểm thử Reactive với `WebTestClient`
+## 11. Testing Reactive with `WebTestClient`
 
-Giả định WebTestClient đã gắn các filter Spring Security và handler `POST /register` trả 201 khi hợp lệ.
+Assume `WebTestClient` is wired with Spring Security filters and `POST /register` returns 201 when valid.
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
@@ -482,40 +482,40 @@ void reactiveAnonymousPostWithCsrfCanProceed() {
 }
 ```
 
-Trong ứng dụng thật, cần đặt `Content-Type` và body đúng dạng handler sử dụng; ví dụ chỉ minh họa việc thêm/bớt CSRF token. WebTestClient test bảo vệ thực tế phải gắn đúng `SecurityWebFilterChain`; nếu không, kết quả không chứng minh cách `permitAll` và `CsrfWebFilter` phối hợp.
+In real apps, set `Content-Type` and body matching what the handler expects; this example merely demonstrates adding/omitting the CSRF token. Real protection tests with `WebTestClient` must include the actual `SecurityWebFilterChain`; otherwise results prove nothing about how `permitAll` and `CsrfWebFilter` interact.
 
-Test webhook WebFlux cần bao phủ cùng tập trường hợp: POST đúng route không token nhưng chữ ký hợp lệ đi tiếp, chữ ký sai bị từ chối, PUT hoặc POST path gần giống không được miễn và POST /register vẫn cần CSRF.
+WebFlux webhook tests must cover the same set: exact-route POST without a token but with a valid signature proceeds, bad signatures are rejected, PUT or lookalike POST paths are not exempted, and `POST /register` still requires CSRF.
 
-## 12. Các hiểu lầm phổ biến
+## 12. Common Misconceptions
 
-**“`permitAll` nghĩa là endpoint không được bảo vệ.”** Sai. Nó chỉ cho phép qua bước phân quyền; CSRF, security headers, CORS và các filter khác trong chain vẫn có hiệu lực.
+**"`permitAll` means the endpoint is unprotected."** False. It only permits passing authorization; CSRF, security headers, CORS, and other filters in the chain still apply.
 
-**“Cứ POST mà chưa đăng nhập thì khỏi CSRF.”** Sai. Form đăng ký và form login là các ví dụ về thao tác công khai vẫn có thể cần CSRF. Việc có cần token và cấp token ra sao phải xuất phát từ mô hình client và credential.
+**"Any unauthenticated POST needs no CSRF."** False. Registration and login forms are examples of public actions that still need CSRF. Whether tokens are needed and how they are issued depends on the client and credential model.
 
-**“Webhook bị 403, chỉ cần `permitAll`.”** Chưa đủ. POST webhook vẫn bị matcher CSRF mặc định yêu cầu token. Nếu webhook dùng xác minh riêng độc lập với browser, cần ngoại lệ CSRF hẹp cùng verifier chữ ký.
+**"Webhook got 403, so just add `permitAll`."** Not enough. A webhook POST is still checked by the default CSRF matcher. If the webhook uses independent non-browser verification, add a narrow CSRF exemption alongside a signature verifier.
 
-**“CSRF exemption tức là webhook an toàn.”** Sai. Bỏ token CSRF mà không kiểm tra chữ ký, thời gian, replay và quyền của event làm endpoint dễ bị giả mạo.
+**"A CSRF exemption means the webhook is safe."** False. Dropping CSRF tokens without verifying signatures, timestamps, replays, and event permissions leaves the endpoint open to spoofing.
 
-**“`authenticated` đã chống CSRF.”** Sai. Trình duyệt nạn nhân có thể tự gửi session cookie vào request từ trang độc hại; CSRF token kiểm tra thêm nguồn gốc luồng hợp lệ.
+**"`authenticated` already blocks CSRF."** False. A victim's browser automatically attaches session cookies to requests from malicious sites; CSRF tokens additionally verify legitimate flow origin.
 
-**“Tắt CSRF vì form AJAX bị 403.”** Không đúng hướng nếu AJAX dùng cookie session. Cần sửa cơ chế cấp/gửi token hoặc matcher, không bỏ bảo vệ.
+**"Disable CSRF because AJAX forms get 403."** Wrong fix if AJAX uses session cookies. Fix token issuance/submission or matcher config rather than dropping protection.
 
-**“`web.ignoring` giống `permitAll`.”** Sai. `web.ignoring` loại request khỏi Spring Security filter chain; `permitAll` vẫn để request đi qua chain.
+**"`web.ignoring` is the same as `permitAll`."** False. `web.ignoring` bypasses the Spring Security filter chain altogether; `permitAll` keeps requests inside the chain.
 
-**“OPTIONS phải được miễn CSRF để CORS chạy.”** OPTIONS nằm trong nhóm method mặc định không cần token. CORS phải được cấu hình riêng; `permitAll` một mình không tạo đủ CORS response.
+**"OPTIONS must be exempted from CSRF for CORS to work."** OPTIONS is already in the default safe-method group needing no token. CORS must be configured separately; `permitAll` alone does not emit CORS headers.
 
-## 13. Bài tập tình huống tổng hợp
+## 13. Comprehensive Scenario Exercise
 
-Một ứng dụng bán hàng có:
+An e-commerce app has:
 
-- `GET /register`: hiển thị form chưa đăng nhập.
-- `POST /register`: tạo tài khoản.
-- `POST /login`: đăng nhập bằng session cookie.
-- `POST /api/web/orders`: browser session tạo đơn.
-- `POST /integrations/payment-events`: server thanh toán gửi webhook ký HMAC.
-- `POST /api/m2m/orders`: mobile gửi bearer token trong `Authorization`.
+- `GET /register`: displays form for unauthenticated visitors.
+- `POST /register`: creates an account.
+- `POST /login`: logs in using a session cookie.
+- `POST /api/web/orders`: browser session creates an order.
+- `POST /integrations/payment-events`: payment server sends HMAC-signed webhook.
+- `POST /api/m2m/orders`: mobile sends bearer token in `Authorization`.
 
-Đội phát triển viết:
+The development team writes:
 
 ```java
 http
@@ -526,33 +526,33 @@ http
         .anyRequest().authenticated());
 ```
 
-**Câu hỏi:** Cấu hình trên có rủi ro gì và nên sửa thế nào?
+**Question:** What risks exist in this configuration and how should it be fixed?
 
-**Phân tích:**
+**Analysis:**
 
-1. `permitAll` cho phép truy cập trang/form, nhưng không yêu cầu tắt CSRF. `POST /register` và `POST /login` nên được bảo vệ CSRF theo luồng trình duyệt.
-2. `POST /api/web/orders` dùng session cookie và thay đổi trạng thái, vì vậy tắt CSRF toàn chain là nguy hiểm.
-3. `POST /integrations/payment-events` có thể vừa `permitAll` về authorization để đến verifier, vừa được miễn CSRF **đúng method/path**. Verifier HMAC, timestamp, chống replay và idempotency phải từ chối sự kiện giả.
-4. `POST /api/m2m/orders` chỉ có thể miễn CSRF nếu server xác thực duy nhất bằng bearer header, không chấp nhận cookie/session fallback. Có thể tách một security chain bearer-only riêng.
-5. Bổ sung test public POST token thiếu/sai/đúng, browser order có/không token, webhook có chữ ký đúng/sai và mobile cookie-only bị từ chối.
+1. `permitAll` grants access to pages/forms, but does not require disabling CSRF. `POST /register` and `POST /login` should keep browser-flow CSRF protection.
+2. `POST /api/web/orders` uses session cookies and mutates state, so disabling CSRF chain-wide is dangerous.
+3. `POST /integrations/payment-events` can combine authorization `permitAll` to reach the verifier with an **exact method/path** CSRF exemption. An HMAC, timestamp, anti-replay, and idempotency verifier must reject forged events.
+4. `POST /api/m2m/orders` can skip CSRF only if the server authenticates strictly via bearer headers with zero cookie/session fallback. Split a dedicated bearer-only security chain.
+5. Add tests for public POSTs with missing/invalid/valid tokens, browser orders with/without tokens, webhooks with valid/invalid signatures, and cookie-only rejections on mobile endpoints.
 
-Một bản sửa phù hợp có **browser chain giữ CSRF**, chỉ thêm ngoại lệ hẹp cho webhook đã được xác minh. Nhánh m2m bearer-only nên có chain và hợp đồng xác thực riêng nếu cần miễn CSRF. Mọi request vẫn cần authentication/authorization tương ứng với nghiệp vụ.
+A proper fix keeps **CSRF enabled on the browser chain**, adding only a narrow exemption for the verified webhook. The M2M bearer-only branch should have its own chain and authentication contract if exempted from CSRF. Every request still requires appropriate authentication/authorization for business operations.
 
-## 14. Checklist review
+## 14. Review Checklist
 
-- [ ] Đã phân biệt rõ **authorization** và **CSRF protection** trong thiết kế endpoint.
-- [ ] Không suy diễn `permitAll` đồng nghĩa bỏ qua `CsrfFilter`/`CsrfWebFilter`.
-- [ ] Các POST công khai từ browser (đăng ký, login, form) được xem xét CSRF đúng mô hình.
-- [ ] CSRF mặc định vẫn bảo vệ POST/PUT/PATCH/DELETE trong browser-session chain.
-- [ ] Nếu có webhook, `permitAll` chỉ mở đường đến verifier; CSRF exemption hẹp và xác minh chữ ký bắt buộc.
-- [ ] Nếu có API bearer-only, đã chứng minh không nhận cookie fallback trước khi tắt CSRF trên chain chuyên dụng.
-- [ ] Không dùng `/public/**` hoặc `/api/**` làm ngoại lệ mặc định thiếu kiểm kê.
-- [ ] Không dùng `web.ignoring()` thay cho `permitAll` nếu cần giữ các Spring Security filters và headers.
-- [ ] Các matcher của security chain và matcher CSRF được đánh giá độc lập, đúng method và route.
-- [ ] Servlet dùng đúng API `HttpSecurity`/`RequestMatcher`; Reactive dùng `ServerHttpSecurity`/`ServerWebExchangeMatcher`.
-- [ ] Có test anonymous POST thiếu/sai/đúng CSRF token, cùng test webhook có/không chữ ký.
-- [ ] Có test chứng minh các route khác ngoài ngoại lệ vẫn chịu CSRF.
-- [ ] Đã phân biệt 401, 403, login redirect và CORS preflight bằng log/filter trace.
-- [ ] Đã rà soát CORS, SameSite, CSP, HSTS, HTTP firewall và session theo vai trò riêng.
+- [ ] **Authorization** and **CSRF protection** are clearly separated in endpoint design.
+- [ ] `permitAll` is never assumed to bypass `CsrfFilter`/`CsrfWebFilter`.
+- [ ] Public browser POSTs (registration, login, forms) evaluate CSRF appropriately for their model.
+- [ ] Default CSRF still protects POST/PUT/PATCH/DELETE in the browser-session chain.
+- [ ] For webhooks, `permitAll` only opens the path to the verifier; CSRF exemption is narrow and signature checks are mandatory.
+- [ ] For bearer-only APIs, absence of cookie fallback is proven before disabling CSRF on a dedicated chain.
+- [ ] `/public/**` or `/api/**` are never used as uninventoried default exemptions.
+- [ ] `web.ignoring()` is not substituted for `permitAll` when Spring Security filters and headers must remain active.
+- [ ] Security chain matchers and CSRF matchers are evaluated independently with exact methods and routes.
+- [ ] Servlet uses proper `HttpSecurity`/`RequestMatcher`; Reactive uses `ServerHttpSecurity`/`ServerWebExchangeMatcher`.
+- [ ] Tests cover anonymous POSTs with missing/invalid/valid CSRF tokens, plus webhooks with and without valid signatures.
+- [ ] Tests prove routes outside exemptions remain protected by CSRF.
+- [ ] 401, 403, login redirects, and CORS preflights are distinguished via logs/filter traces.
+- [ ] CORS, SameSite, CSP, HSTS, HTTP firewall, and sessions are reviewed in their respective roles.
 
-**Ghi nhớ:** **`permitAll` chỉ có nghĩa “được phép truy cập ở bước phân quyền”.** Nó không có nghĩa “request được bỏ kiểm tra CSRF”. Với browser form hãy giữ token; với webhook đã có xác minh riêng hãy kết hợp authorization phù hợp và ngoại lệ CSRF chính xác; với bearer-only API hãy tách ranh giới xác thực và kiểm thử. Đây là nguyên tắc nhất quán trên cả Servlet và Reactive.
+**Remember:** **`permitAll` means only "allowed past the authorization step."** It does not mean "exempted from CSRF checks." Keep tokens for browser forms; combine appropriate authorization with exact CSRF exemptions for independently verified webhooks; and isolate authentication boundaries and tests for bearer-only APIs. This principle holds consistently across both Servlet and Reactive stacks.

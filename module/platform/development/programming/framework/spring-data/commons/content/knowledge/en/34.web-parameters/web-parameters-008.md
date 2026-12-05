@@ -1,14 +1,14 @@
-# DomainClassConverter để chuyển ID thành entity
+# DomainClassConverter for Converting an ID to an Entity
 
-## 1. Bài toán trong chương Tham số web
+## 1. The Problem in the Web Parameters Chapter
 
-Giả sử ứng dụng có endpoint đọc sản phẩm:
+Suppose an application has an endpoint for reading a product:
 
 ```http
 GET /products/42
 ```
 
-Giá trị `42` trong URL là chuỗi. Controller cần một đối tượng sản phẩm được lưu trong kho dữ liệu. Cách viết quen thuộc là nhận ID rồi tra cứu:
+The value `42` in the URL is a string. The controller needs a product object stored in the data store. The familiar approach is accepting the ID and looking it up:
 
 ```java
 @GetMapping("/products/{id}")
@@ -17,7 +17,7 @@ public ProductView detail(@PathVariable("id") Long id) {
 }
 ```
 
-`productService` và `ProductView` trong đoạn trên là thành phần của ứng dụng. Trong những trường hợp tra cứu đơn giản, Spring Data có thể thực hiện bước chuyển đổi ngay khi Spring MVC chuẩn bị tham số:
+`productService` and `ProductView` above are application components. For simple lookup cases, Spring Data can perform the conversion step as Spring MVC prepares the parameter:
 
 ```java
 @GetMapping("/products/{id}")
@@ -26,80 +26,80 @@ public ProductView detail(@PathVariable("id") Product product) {
 }
 ```
 
-Thành phần hỗ trợ cơ chế đó là `DomainClassConverter`, thuộc package:
+The component enabling that mechanism is `DomainClassConverter`, belonging to the package:
 
 ```java
 org.springframework.data.repository.support.DomainClassConverter
 ```
 
-Converter nhận đầu vào có thể chuyển sang kiểu ID của một domain class, rồi sử dụng repository của domain class để tra cứu đối tượng. Đây là chức năng của **SPRING_DATA_COMMONS**, được mô tả trong [API của DomainClassConverter](https://docs.spring.io/spring-data/jpa/reference/data-commons/3.5/api/java/org/springframework/data/repository/support/DomainClassConverter.html).
+The converter accepts an input convertible to a domain class's ID type, then uses that domain class's repository to look up the object. This is a feature of **SPRING_DATA_COMMONS**, described in the [DomainClassConverter API](https://docs.spring.io/spring-data/jpa/reference/data-commons/3.5/api/java/org/springframework/data/repository/support/DomainClassConverter.html).
 
-Trong tên bài, “entity” là đối tượng domain được repository quản lý. Khái niệm này không chỉ dành cho JPA. Khả năng lưu trữ, ánh xạ định danh và thực thi truy vấn vẫn thuộc module dữ liệu cụ thể.
+In the lesson title, "entity" refers to a domain object managed by a repository. This concept is not exclusive to JPA. Storage capability, identifier mapping, and query execution still belong to the specific data module.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích hai bước chuyển chuỗi thành ID, rồi ID thành entity.
-- Cấu hình tích hợp MVC và repository cần thiết.
-- Dùng domain object trong `@PathVariable` hoặc `@RequestParam`.
-- Phân biệt lỗi định dạng ID với tài nguyên không tồn tại.
-- Chọn giữa converter và service nhận ID khi cần phân quyền, tenant hoặc transaction rõ ràng.
+- Explain the two steps: converting a string to an ID, then an ID to an entity.
+- Configure the necessary MVC integration and repository.
+- Use a domain object in `@PathVariable` or `@RequestParam`.
+- Distinguish malformed ID errors from nonexistent resources.
+- Choose between the converter and a service accepting an ID when explicit authorization, tenancy, or transaction boundaries are needed.
 
-## 2. Cơ chế: chuyển kiểu và tra cứu là hai bước khác nhau
+## 2. Mechanism: Type Conversion and Lookup Are Two Distinct Steps
 
-Với repository quản lý `Product` có ID kiểu `Long`, luồng chính có thể hình dung như sau:
+With a repository managing `Product` whose ID type is `Long`, the main flow can be visualized as follows:
 
 ```text
 GET /products/42
         |
         v
-Spring MVC lấy giá trị path variable: "42"
+Spring MVC extracts path variable value: "42"
         |
         v
-Hạ tầng conversion nhận kiểu đích: Product
+Conversion infrastructure receives target type: Product
         |
         v
-Metadata repository xác định kiểu ID: Long
+Repository metadata identifies ID type: Long
         |
         v
-ConversionService chuyển "42" -> 42L
+ConversionService converts "42" -> 42L
         |
         v
-Repository thực hiện tra cứu theo ID
+Repository performs lookup by ID
         |
         v
-Product hoặc kết quả không tìm thấy
+Product or not-found result
         |
         v
-MVC kiểm tra yêu cầu của tham số
+MVC checks parameter requirement
         |
         v
-Gọi phương thức controller nếu binding thành công
+Invoke controller method if binding succeeds
 ```
 
-`DomainClassConverter` tham gia hạ tầng conversion của Spring. Nó khác với resolver chuyên tạo `Pageable`: ở đây tham số vẫn là một path variable hoặc request parameter được MVC đọc, nhưng kiểu đích cần chuyển đổi là domain class.
+`DomainClassConverter` participates in Spring's conversion infrastructure. It differs from the resolver dedicated to creating `Pageable`: here the parameter is still a path variable or request parameter read by MVC, while the target conversion type is a domain class.
 
-Có thể dùng đoạn giả mã sau để ghi nhớ ý tưởng; đây không phải bản cài đặt framework:
+You can use the following pseudocode to remember the idea; this is not the framework implementation:
 
 ```java
 Long id = conversionService.convert(rawValue, Long.class);
 Product product = productRepository.findById(id).orElse(null);
 ```
 
-Implementation Commons 3.5 sử dụng metadata repository, `ConversionService` và lớp trung gian `RepositoryInvoker`; khi thao tác tìm theo ID không có kết quả, nhánh chuyển sang entity trả `null`. Xem [mã nguồn chính thức của DomainClassConverter](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/support/DomainClassConverter.java).
+The Commons 3.5 implementation uses repository metadata, `ConversionService`, and the intermediate `RepositoryInvoker` helper; when the ID lookup yields no result, the entity conversion branch returns `null`. See the [official DomainClassConverter source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.x/src/main/java/org/springframework/data/repository/support/DomainClassConverter.java).
 
-Ba hệ quả thực tế:
+Three practical consequences:
 
-1. **Chuyển đổi có thể phát sinh truy cập dữ liệu.** Đây không chỉ là thao tác parse chuỗi trong bộ nhớ.
-2. **Kiểu ID được lấy từ metadata.** Controller không quyết định ID là `Long`, `UUID` hay kiểu khác chỉ bằng tên biến.
-3. **Controller chạy sau bước resolve tham số.** Nếu chuyển đổi thất bại, breakpoint trong thân controller có thể chưa được chạm tới.
+1. **Conversion can trigger data access.** This is not merely in-memory string parsing.
+2. **The ID type comes from metadata.** The controller does not decide whether the ID is `Long`, `UUID`, or another type based solely on variable name.
+3. **The controller runs after parameter resolution.** If conversion fails, a breakpoint inside the controller body may never be hit.
 
-Kết quả truy vấn là domain object theo hợp đồng của repository. Với JPA, trạng thái managed hay detached phụ thuộc persistence context và transaction đang hoạt động; không phải thuộc tính do converter bảo đảm.
+The query result is a domain object according to the repository's contract. With JPA, whether it is managed or detached depends on the active persistence context and transaction; that is not a property guaranteed by the converter.
 
-## 3. Điều kiện để sử dụng
+## 3. Prerequisites for Use
 
-### 3.1. Web support phải hoạt động
+### 3.1. Web Support Must Be Active
 
-Với ứng dụng Spring MVC cấu hình thủ công, có thể kích hoạt bằng:
+For a manually configured Spring MVC application, you can enable it with:
 
 ```java
 package example.catalog;
@@ -115,15 +115,15 @@ public class CatalogWebConfiguration {
 }
 ```
 
-Class cấu hình phải được nạp vào application context phục vụ MVC. Các controller và repository cũng phải được ứng dụng đăng ký.
+The configuration class must be loaded into the application context serving MVC. Controllers and repositories must also be registered by the application.
 
-Annotation web support đăng ký tích hợp giúp MVC chuyển request parameter hoặc path variable sang domain type. Cách kích hoạt cùng điều kiện repository được nêu trong [tài liệu web support của Commons](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
+The web support annotation registers integration that helps MVC convert request parameters or path variables to domain types. Activation and repository requirements are stated in the [Commons web support documentation](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions-web.html).
 
-Nếu ứng dụng Spring Boot trên Servlet stack đã được auto-configuration thiết lập Spring Data web support, thường không cần thêm cấu hình kích hoạt thủ công. Không thêm `@EnableWebMvc` chỉ để dùng converter trong Boot; cần giữ cách quản lý MVC nhất quán với ứng dụng. Bài học này tập trung vào đường xử lý MVC, không giả định cấu hình đó áp dụng nguyên trạng cho WebFlux.
+If a Spring Boot application on the Servlet stack already has Spring Data web support configured by auto-configuration, manual activation configuration is usually unnecessary. Do not add `@EnableWebMvc` just to use the converter in Boot; keep MVC management consistent with the application. This lesson focuses on the MVC processing path and does not assume that configuration applies verbatim to WebFlux.
 
-### 3.2. Phải có repository phù hợp
+### 3.2. A Suitable Repository Must Exist
 
-Ví dụ dùng hợp đồng chung:
+The example uses the common contract:
 
 ```java
 package example.catalog;
@@ -138,15 +138,15 @@ public interface ProductRepository extends CrudRepository<Product, Long> {
 }
 ```
 
-Tài liệu web support hiện nêu repository cần triển khai `CrudRepository` để đủ điều kiện được converter phát hiện. Dùng hợp đồng này giúp thể hiện rõ thao tác tìm theo ID mà ví dụ dựa vào.
+Current web support documentation states that the repository must implement `CrudRepository` to be eligible for discovery by the converter. Using this contract makes the ID lookup operation the example relies on explicit.
 
-Không chỉ khai báo một class `Product` là đủ. Module lưu trữ phải tạo repository bean với metadata domain và ID đúng. Việc bật web support không tự cấu hình cơ sở dữ liệu hoặc sinh repository khi phần persistence còn thiếu.
+Merely declaring a `Product` class is not enough. The storage module must create the repository bean with the right domain and ID metadata. Enabling web support does not automatically configure a database or generate repositories when persistence configuration is missing.
 
-Phương thức `findByIdAndTenantId` trong ví dụ là truy vấn riêng của ứng dụng. Converter không tự chọn nó chỉ vì nó tồn tại; phần sau dùng phương thức này để minh họa tra cứu có phạm vi qua service.
+The `findByIdAndTenantId` method in the example is an application-specific query. The converter does not automatically choose it simply because it exists; a later section uses this method to illustrate scoped lookup through a service.
 
-### 3.3. Ví dụ domain cụ thể với JPA
+### 3.3. Concrete Domain Example with JPA
 
-Để các đoạn mã có một mô hình xuyên suốt, ví dụ sau chọn JPA và ID được ứng dụng gán:
+To give the code snippets a consistent model throughout, the following example chooses JPA and application-assigned IDs:
 
 ```java
 package example.catalog;
@@ -189,13 +189,13 @@ public class Product {
 }
 ```
 
-Ứng dụng thực hành vẫn cần dependency JPA tương thích, cấu hình persistence, quét entity và repository, cùng dữ liệu mẫu. Constructor trên nhận ID trực tiếp vì ví dụ không cấu hình cơ chế sinh ID.
+A working practice application still needs compatible JPA dependencies, persistence configuration, entity and repository scanning, and sample data. The constructor above takes an ID directly because the example does not configure ID generation.
 
-Các annotation `jakarta.persistence` là lựa chọn của ví dụ JPA. Khi dùng MongoDB hoặc JDBC, phải thay bằng mô hình và mapping phù hợp. Hợp đồng chuyển định danh sang domain object của Commons vẫn cần được đánh giá cùng khả năng của module đó.
+The `jakarta.persistence` annotations are a choice for the JPA example. When using MongoDB or JDBC, replace them with the appropriate model and mapping. Commons's identifier-to-domain-object conversion contract still needs to be evaluated alongside that module's capabilities.
 
-## 4. Dùng trong controller và trả DTO
+## 4. Using in Controllers and Returning DTOs
 
-### 4.1. DTO phản hồi
+### 4.1. Response DTO
 
 ```java
 package example.catalog;
@@ -208,11 +208,11 @@ public record ProductView(Long id, String name) {
 }
 ```
 
-Ví dụ dùng Java record để biểu diễn dữ liệu đọc. DTO chỉ công bố `id` và `name`; trường `tenantId` vẫn phục vụ phạm vi dữ liệu bên trong ứng dụng.
+The example uses a Java record to represent read data. The DTO only exposes `id` and `name`; the `tenantId` field remains for internal data scoping within the application.
 
-Converter giải quyết **đầu vào** của controller. Việc chuyển entity sang DTO response là quyết định riêng, giúp hợp đồng HTTP không phụ thuộc trực tiếp vào toàn bộ mô hình persistence.
+The converter resolves the controller's **input**. Converting an entity to a response DTO is a separate decision, keeping the HTTP contract from depending directly on the entire persistence model.
 
-### 4.2. Path variable và request parameter
+### 4.2. Path Variables and Request Parameters
 
 ```java
 package example.catalog;
@@ -239,26 +239,26 @@ public class ProductController {
 }
 ```
 
-Hai request minh họa:
+Two illustrative requests:
 
 ```http
 GET /products/42
 GET /products/lookup?id=42
 ```
 
-Chúng đều cung cấp một định danh để chuyển sang `Product`. Mapping tĩnh `/lookup` diễn đạt endpoint tra cứu bằng query parameter; mapping `/{id}` diễn đạt định danh trong đường dẫn.
+Both supply an identifier to convert to `Product`. The static mapping `/lookup` expresses a lookup endpoint using a query parameter; the `/{id}` mapping expresses an identifier in the path.
 
-Viết rõ tên trong `@PathVariable("id")` và `@RequestParam("id")` giúp quan hệ với request dễ đọc, đồng thời tránh phụ thuộc vào việc suy tên tham số Java từ cấu hình biên dịch.
+Writing names explicitly in `@PathVariable("id")` and `@RequestParam("id")` makes the relationship to the request easy to read and avoids relying on inferring Java parameter names from compiler settings.
 
-Controller không inject repository, nhưng truy vấn vẫn tồn tại trong luồng xử lý. Khi đọc mã, phải nhìn cả chữ ký tham số để nhận diện truy cập dữ liệu này.
+The controller does not inject a repository, yet a query still occurs in the processing flow. When reading code, inspect parameter signatures as well to recognize this data access.
 
-Hai phương thức trên là ví dụ cho trường hợp tìm thấy dữ liệu. Hành vi khi không tìm thấy cần được thiết kế như phần 6, đặc biệt vì các tham số hiện để `required` theo mặc định.
+Both methods above illustrate the found-data case. Not-found behavior must be designed as in Section 6, especially because these parameters are currently `required` by default.
 
-## 5. Converter luôn tra cứu theo định danh nào?
+## 5. Which Identifier Does the Converter Always Look Up By?
 
-Tên path variable không quyết định thuộc tính dùng để tìm dữ liệu.
+The path variable name does not determine which property is used to find the data.
 
-Ví dụ:
+Example:
 
 ```java
 @GetMapping("/products/by-code/{code}")
@@ -267,9 +267,9 @@ public ProductView byCode(@PathVariable("code") Product product) {
 }
 ```
 
-Đoạn này không tự gọi `findByCode`. Với `ProductRepository` quản lý `Product` và ID kiểu `Long` ở trên, chuỗi trong `code` vẫn phải chuyển được sang `Long` và được dùng làm ID.
+This snippet does not automatically call `findByCode`. With `ProductRepository` managing `Product` and ID type `Long` above, the string in `code` must still be convertible to `Long` and is used as the ID.
 
-Nếu muốn tra cứu mã nghiệp vụ như `SKU-001`, hãy nhận chuỗi rồi gọi service sử dụng truy vấn theo mã:
+If you want to look up by a business code such as `SKU-001`, accept the string and call a service using a code-based query:
 
 ```java
 @GetMapping("/products/by-code/{code}")
@@ -278,49 +278,49 @@ public ProductView byCode(@PathVariable("code") String code) {
 }
 ```
 
-Đây là phương án thay thế, không đăng ký đồng thời hai phương thức cùng mapping. `productService` và `findByBusinessCode` là thành phần ứng dụng cần triển khai.
+This is an alternative option; do not register two methods with the same mapping at the same time. `productService` and `findByBusinessCode` are application components to implement.
 
-Cũng không cần trường định danh trong Java luôn mang tên `id`. Nếu domain có thuộc tính `pk` được đánh dấu là định danh và một thuộc tính thông thường tên `id`, thao tác CRUD `findById` nhắm vào định danh `pk`. Quy tắc phương thức dành riêng này được giải thích trong [tài liệu defining query methods](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
+Nor must the identifier field in Java always be named `id`. If the domain has a property `pk` marked as the identifier and an ordinary property named `id`, the CRUD `findById` operation targets the `pk` identifier. This reserved method rule is explained in the [defining query methods documentation](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
 
-Phân biệt ba thứ:
+Distinguish three things:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Tên biến HTTP, như `id` hoặc `code` | Xác định giá trị được lấy từ request |
-| Kiểu ID trong metadata repository | Xác định cách chuyển kiểu và định danh dùng cho CRUD |
-| Derived query, như `findByCode` | Diễn đạt truy vấn ứng dụng chọn gọi tường minh |
+| HTTP variable name, such as `id` or `code` | Identifies the value extracted from the request |
+| ID type in repository metadata | Determines how conversion works and which identifier CRUD uses |
+| Derived query, such as `findByCode` | Expresses a query the application chooses to invoke explicitly |
 
-Thay tên tham số HTTP không làm converter tự chuyển từ CRUD sang derived query, Query by Example hoặc projection.
+Renaming an HTTP parameter does not make the converter switch automatically from CRUD to a derived query, Query by Example, or projection.
 
-## 6. ID sai định dạng và entity không tồn tại
+## 6. Malformed IDs and Nonexistent Entities
 
-### 6.1. Các trường hợp không giống nhau
+### 6.1. Cases That Are Not Identical
 
-Giả sử repository có ID kiểu `Long`:
+Suppose the repository has ID type `Long`:
 
-| Tình huống | Điều xảy ra | Quyết định cần có |
+| Scenario | What happens | Decision needed |
 | --- | --- | --- |
-| `/products/42`, có sản phẩm | Chuyển được ID và tra cứu có kết quả | Chuyển entity sang response phù hợp |
-| `/products/abc` | Không chuyển được chuỗi sang `Long` | Trả lỗi đầu vào theo cơ chế xử lý exception |
-| `/products/999`, không có sản phẩm | Chuyển ID thành công nhưng lookup không có kết quả | Xác định chính sách tài nguyên không tồn tại |
-| Không gửi `id` cho `/products/lookup` | Thiếu request parameter bắt buộc | Xử lý lỗi thiếu tham số |
-| Gọi `/products` nhưng chỉ khai báo `/{id}` | Không có segment để khớp mapping đó | Phụ thuộc các mapping khác của ứng dụng |
+| `/products/42`, product exists | Converts ID and lookup succeeds | Map entity to appropriate response |
+| `/products/abc` | Cannot convert string to `Long` | Return input error via exception handling mechanism |
+| `/products/999`, no product | Converts ID successfully but lookup finds nothing | Define nonexistent resource policy |
+| Omitting `id` for `/products/lookup` | Missing required request parameter | Handle missing parameter error |
+| Calling `/products` when only `/{id}` is declared | No segment to match that mapping | Depends on other mappings in the application |
 
-`CrudRepository.findById` trả `Optional.empty()` khi không tìm thấy đối tượng. Đó là kết quả lookup, không phải quyết định HTTP. Xem [hợp đồng findById](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
+`CrudRepository.findById` returns `Optional.empty()` when the object is not found. That is a lookup result, not an HTTP decision. See the [findById contract](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html).
 
-### 6.2. Vì sao không tự có 404?
+### 6.2. Why Doesn't 404 Happen Automatically?
 
-Converter không tự ném một exception mang nghĩa nghiệp vụ “sản phẩm không tồn tại”. Với implementation đã mô tả, kết quả không tìm thấy có thể trở thành `null`.
+The converter does not automatically throw a business-meaning exception saying "product does not exist". With the implementation described, a not-found result can become `null`.
 
-MVC còn kiểm tra yêu cầu của tham số sau conversion. Tham số `@PathVariable` hoặc `@RequestParam` bắt buộc có thể bị từ chối trước khi controller được gọi nếu conversion tạo ra `null`. Tài liệu [type conversion của MVC](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/typeconversion.html) mô tả việc kiểm tra giá trị thiếu sau chuyển đổi.
+MVC also checks parameter requirements after conversion. A required `@PathVariable` or `@RequestParam` parameter can be rejected before the controller is invoked if conversion produces `null`. The [MVC type conversion documentation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/typeconversion.html) describes checking for missing values after conversion.
 
-Cụ thể, ở Spring Framework 6.2, `MissingPathVariableException` có trạng thái `400` khi giá trị đã có nhưng trở thành `null` sau conversion. Exception do tên path variable không khớp template là tình huống khác. Xem [mã nguồn MissingPathVariableException 6.2](https://raw.githubusercontent.com/spring-projects/spring-framework/6.2.x/spring-web/src/main/java/org/springframework/web/bind/MissingPathVariableException.java).
+Specifically, in Spring Framework 6.2, `MissingPathVariableException` has status `400` when the value was present yet became `null` after conversion. An exception caused by a path variable name not matching the template is a different situation. See [MissingPathVariableException 6.2 source code](https://raw.githubusercontent.com/spring-projects/spring-framework/6.2.x/spring-web/src/main/java/org/springframework/web/bind/MissingPathVariableException.java).
 
-Vì vậy, không viết hợp đồng API dựa trên giả định rằng “ID không tìm thấy qua converter luôn trả 404”. HTTP status thực tế còn chịu ảnh hưởng của phiên bản Framework, annotation và exception handler trong ứng dụng.
+Therefore, do not write an API contract assuming "an ID not found via the converter always returns 404". Actual HTTP status is also affected by Framework version, annotations, and exception handlers in the application.
 
-### 6.3. Xử lý null tường minh tại endpoint đơn giản
+### 6.3. Explicit Null Handling in a Simple Endpoint
 
-Khi chấp nhận lookup tự động nhưng muốn quyết định `404` ngay tại controller, có thể dùng một chữ ký thay thế:
+When accepting automatic lookup while wanting to decide `404` directly in the controller, you can use an alternative signature:
 
 ```java
 @GetMapping("/{id}")
@@ -335,51 +335,51 @@ public ResponseEntity<ProductView> detail(
 }
 ```
 
-Import bổ sung:
+Additional import:
 
 ```java
 import org.springframework.http.ResponseEntity;
 ```
 
-Chữ ký này thay cho phương thức `detail` ở phần 4. Với đường dẫn đã khớp mapping, controller chấp nhận kết quả chuyển đổi `null` và tự trả `404`.
+This signature replaces the `detail` method in Section 4. For paths matching the mapping, the controller accepts a `null` conversion result and returns `404` itself.
 
-Cần giữ các phân biệt sau:
+Keep the following distinctions in mind:
 
-- `required = false` không làm `/products` tự khớp với `/products/{id}`.
-- ID sai định dạng vẫn có thể làm conversion thất bại; đây không phải trường hợp lookup trả `null`.
-- Exception do mất kết nối hoặc truy vấn lỗi không nên được đổi hàng loạt thành `404`.
-- Chính sách tenant và quyền đọc vẫn chưa được bổ sung chỉ bằng việc xử lý `null`.
+- `required = false` does not make `/products` match `/products/{id}`.
+- A malformed ID can still fail conversion; that is not a case where lookup returns `null`.
+- Exceptions caused by lost connections or failed queries should not be turned wholesale into `404`.
+- Tenancy policies and read permissions are still not added merely by handling `null`.
 
-Cũng có thể thiết kế xử lý tập trung, nhưng phải phân biệt đúng exception và ngữ cảnh. Ánh xạ mọi lỗi binding thành “không tìm thấy sản phẩm” sẽ che khuất lỗi request hoặc lỗi cấu hình.
+Centralized handling can also be designed, but it must properly distinguish exceptions and context. Mapping every binding error to "product not found" hides request errors or configuration errors.
 
-## 7. Khi cần nhận ID và tra cứu qua service
+## 7. When Accepting the ID and Querying via a Service Is Needed
 
-### 7.1. Converter không tự áp dụng phạm vi nghiệp vụ
+### 7.1. The Converter Does Not Automatically Apply Business Scope
 
-Trong hệ thống có nhiều tenant, ID hợp lệ không đủ để cho phép đọc tài nguyên. Cần giới hạn truy vấn theo tenant đã xác thực.
+In a multi-tenant system, a valid ID is not enough to allow reading a resource. The query must be scoped to the authenticated tenant.
 
-Repository ở phần 3 có cả `findById` kế thừa và `findByIdAndTenantId` do ứng dụng khai báo. Chữ ký `@PathVariable Product product` không làm converter tự chọn phương thức thứ hai.
+The repository in Section 3 has both the inherited `findById` and the application-declared `findByIdAndTenantId`. The signature `@PathVariable Product product` does not make the converter choose the second method automatically.
 
-Điều tương tự áp dụng cho:
+The same applies to:
 
-- Điều kiện tài nguyên chưa bị xóa mềm.
-- Điều kiện trạng thái nghiệp vụ cho phép xem.
-- Quyền sở hữu của người dùng hiện tại.
-- Quan hệ giữa tài nguyên con và tài nguyên cha trong URL.
+- Checking that the resource is not soft-deleted.
+- Business status conditions permitting viewing.
+- Ownership by the current user.
+- Relationship between a child resource and parent resource in the URL.
 
-Ví dụ:
+Example:
 
 ```http
 GET /shops/7/products/42
 ```
 
-Nếu MVC chuyển `42` thành một `Product`, điều đó chưa chứng minh sản phẩm thuộc shop `7`. Ứng dụng phải kiểm tra quan hệ hoặc truy vấn với cả hai định danh.
+If MVC converts `42` into a `Product`, that does not prove the product belongs to shop `7`. The application must verify the relationship or query with both identifiers.
 
-Các bộ lọc persistence đã được cấu hình riêng có thể ảnh hưởng kết quả lookup, nhưng đó là hành vi của ứng dụng hoặc provider; converter không tự suy ra chúng từ cấu trúc URL.
+Separately configured persistence filters may affect lookup results, but that is application or provider behavior; the converter does not infer them from the URL structure.
 
-### 7.2. Service truy vấn theo tenant
+### 7.2. Service Querying by Tenant
 
-Một phương án tường minh dùng repository đã khai báo:
+An explicit approach using the declared repository:
 
 ```java
 package example.catalog;
@@ -408,9 +408,9 @@ public class ProductQueryService {
 }
 ```
 
-Ví dụ này tiếp tục sử dụng JPA, có transaction manager và hạ tầng transaction phù hợp. Service trả DTO sau khi đã áp dụng phạm vi dữ liệu.
+This example continues using JPA, with a transaction manager and appropriate transaction infrastructure. The service returns a DTO after applying data scoping.
 
-Controller có thể nhận ID rồi gọi service:
+The controller can accept the ID and call the service:
 
 ```java
 package example.catalog;
@@ -449,82 +449,82 @@ public class ScopedProductController {
 }
 ```
 
-Đây là **phương án thay thế controller trước**, không đăng ký đồng thời hai controller có cùng mapping. `CurrentTenant` là hợp đồng ứng dụng phải triển khai bằng một bean lấy tenant từ ngữ cảnh đã xác thực. Không dùng giá trị tenant tùy ý do client gửi làm bằng chứng quyền truy cập.
+This is an **alternative to the previous controller**; do not register two controllers with the same mapping simultaneously. `CurrentTenant` is an application contract that must be implemented by a bean retrieving the tenant from the authenticated context. Do not use an arbitrary tenant value sent by the client as proof of access rights.
 
-Trong phương án này:
+In this approach:
 
-1. MVC chuyển chuỗi sang `Long`, chưa tự tải `Product`.
-2. Controller lấy tenant hợp lệ của request.
-3. Service truy vấn theo cả ID và tenant.
-4. Kết quả có dữ liệu thành `200`; `Optional.empty()` được controller biểu diễn thành `404`.
+1. MVC converts the string to `Long`, without loading `Product` yet.
+2. The controller obtains the valid tenant for the request.
+3. The service queries by both ID and tenant.
+4. A present result becomes `200`; `Optional.empty()` is represented by the controller as `404`.
 
-Việc dùng `404` cho tài nguyên ngoài phạm vi là chính sách minh họa. Nếu ứng dụng cần phân biệt `403` với `404`, hãy thiết kế điều kiện kiểm tra và hợp đồng lỗi riêng.
+Returning `404` for an out-of-scope resource is an illustrative policy. If the application needs to distinguish `403` from `404`, design separate checks and error contracts.
 
-## 8. Transaction, lazy loading và ghi dữ liệu
+## 8. Transactions, Lazy Loading, and Writing Data
 
-### 8.1. Lookup có thể xảy ra trước transaction của service
+### 8.1. Lookup May Occur Before the Service's Transaction
 
-Với chữ ký nhận entity qua converter, thứ tự thường là:
+With a signature receiving an entity via the converter, the order is typically:
 
 ```text
-MVC resolve tham số
-    -> converter lookup entity
-    -> gọi controller
-    -> controller gọi service
-    -> bắt đầu transaction của service nếu có
+MVC resolves parameter
+    -> converter looks up entity
+    -> invoke controller
+    -> controller calls service
+    -> start service transaction if any
 ```
 
-Một annotation `@Transactional` trên phương thức service được gọi sau đó không tự kéo lookup đã xảy ra trước đó vào cùng transaction.
+A `@Transactional` annotation on a service method called later does not retroactively pull the earlier lookup into the same transaction.
 
-Repository hoặc một transaction đang tồn tại có thể tạo phạm vi riêng cho lookup. Với JPA, cơ chế mở persistence context trong request cũng có thể làm thay đổi thời gian entity còn gắn với context. Không nên suy ra trạng thái này chỉ từ chữ ký controller.
+The repository or an existing transaction may establish its own scope for the lookup. With JPA, open-session-in-view style persistence context handling during the request can also alter how long the entity remains attached to the context. Do not infer that state from the controller signature alone.
 
-Nếu cần tải quan hệ, kiểm tra quyền và chuyển DTO trong cùng ranh giới transaction, cách service nhận ID thường dễ kiểm soát hơn.
+If you need to load associations, check permissions, and map to a DTO within the same transaction boundary, having the service accept the ID is usually easier to control.
 
-### 8.2. Entity được resolve chưa bảo đảm toàn bộ đồ thị đã tải
+### 8.2. A Resolved Entity Does Not Guarantee the Whole Graph Is Loaded
 
-Ví dụ controller truy cập `product.getCategory().getName()` có thể:
+For example, a controller accessing `product.getCategory().getName()` can:
 
-- Phát sinh truy vấn bổ sung khi quan hệ được tải trễ.
-- Thất bại nếu persistence context cần thiết không còn hoạt động.
-- Làm chi phí endpoint phụ thuộc cách serialize domain object.
+- Trigger additional queries when associations are lazily loaded.
+- Fail if the required persistence context is no longer active.
+- Make endpoint cost depend on how the domain object gets serialized.
 
-Các tình huống trên thuộc cơ chế persistence và thiết kế truy vấn, không được converter giải quyết. Chọn fetch plan hoặc projection phù hợp tại tầng dữ liệu, rồi chuyển thành response DTO trong phạm vi đã xác định.
+These situations belong to persistence mechanics and query design, not something solved by the converter. Choose an appropriate fetch plan or projection at the data layer, then convert to a response DTO within the defined scope.
 
-Không dựa vào việc Jackson serialize entity để quyết định dữ liệu nào được tải hoặc được phép công bố.
+Do not rely on Jackson serializing an entity to decide what data is loaded or permitted to be exposed.
 
-### 8.3. Đọc được entity không đồng nghĩa đã cập nhật dữ liệu
+### 8.3. Reading an Entity Does Not Mean Updating Data
 
-Converter thực hiện tra cứu để tạo tham số. Nó không tự gọi `save`, không kiểm tra toàn bộ bất biến nghiệp vụ và không biến một đối tượng đầu vào thành lệnh cập nhật.
+The converter performs a lookup to supply a parameter. It does not call `save`, validate all business invariants, or turn an input object into an update command.
 
-Với endpoint ghi, thường nên nhận ID và DTO yêu cầu, rồi để service:
+For write endpoints, it is usually better to accept an ID and a request DTO, then let the service:
 
-1. Tải tài nguyên trong đúng phạm vi.
-2. Kiểm tra quyền và trạng thái nghiệp vụ.
-3. Áp dụng thay đổi trong transaction phù hợp.
-4. Lưu theo hợp đồng module và xử lý kiểm soát đồng thời nếu cần.
+1. Load the resource within the right scope.
+2. Check permissions and business state.
+3. Apply changes inside an appropriate transaction.
+4. Save according to the module contract and handle concurrency control if needed.
 
-Entity đã đọc trước đó không bảo đảm vẫn mới ở thời điểm ghi. Nếu hệ thống dùng optimistic locking hoặc cơ chế tương đương, cần giữ quy tắc version ở lớp nghiệp vụ và persistence.
+An entity read earlier is not guaranteed to still be fresh at write time. If the system uses optimistic locking or an equivalent mechanism, enforce versioning rules at the business and persistence layers.
 
-Các trường auditing cũng không tự được điền chỉ vì converter vừa tải entity. Auditing thuộc cấu hình và vòng đời ghi dữ liệu của module tương ứng.
+Auditing fields are also not populated merely because the converter loaded the entity. Auditing belongs to the configuration and write lifecycle of the corresponding module.
 
-## 9. ID tùy chỉnh, DTO và các abstraction liên quan
+## 9. Custom IDs, DTOs, and Related Abstractions
 
-### 9.1. Kiểu ID phải chuyển đổi được
+### 9.1. The ID Type Must Be Convertible
 
-Với `Long` hoặc `UUID`, cần request có định dạng mà conversion service của ứng dụng chấp nhận. Với một kiểu ID do ứng dụng định nghĩa, ví dụ `ProductKey`, phải có:
+For `Long` or `UUID`, the request needs a format accepted by the application's conversion service. For an application-defined ID type, such as `ProductKey`, you must have:
 
-- Mapping ID tương thích với module lưu trữ.
-- Repository khai báo đúng kiểu ID.
-- Converter hoặc formatter đọc được biểu diễn HTTP sang kiểu ID đó.
+- An ID mapping compatible with the storage module.
+- A repository declaring the right ID type.
+- A converter or formatter able to read the HTTP representation into that ID type.
 
-Ví dụ sau chỉ minh họa phần chuyển kiểu ID cho một mô hình thay thế:
+The following example only illustrates ID type conversion for an alternative model:
 
 ```java
 public record ProductKey(java.util.UUID value) {
 }
 ```
 
-Đăng ký vào MVC thông qua cấu hình:
+Registering into MVC via configuration:
 
 ```java
 import java.util.UUID;
@@ -546,92 +546,92 @@ class ProductKeyWebConfiguration implements WebMvcConfigurer {
 }
 ```
 
-Đoạn này không biến mô hình JPA dùng `Long` ở phần trước thành mô hình dùng `ProductKey`. Để sử dụng thật, domain mapping và repository phải được thiết kế nhất quán với ID tùy chỉnh, và module được chọn phải hỗ trợ cách ánh xạ đó.
+This snippet does not turn the JPA model using `Long` from earlier into a model using `ProductKey`. For real use, domain mapping and repository must be designed consistently with the custom ID, and the chosen module must support that mapping.
 
-Chỉ đăng ký converter vào một conversion service không được MVC sử dụng sẽ không giải quyết đầu vào controller. Việc tùy biến conversion của MVC được mô tả trong [tài liệu type conversion](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/typeconversion.html).
+Registering a converter into a conversion service not used by MVC will not resolve controller inputs. Customizing MVC conversion is described in the [type conversion documentation](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/typeconversion.html).
 
-### 9.2. DomainClassConverter không phải bộ máy mapping tổng quát
+### 9.2. DomainClassConverter Is Not a General-Purpose Mapping Engine
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Suitable mechanism |
 | --- | --- |
-| Đọc ID và tìm domain object bằng repository | `DomainClassConverter` trong tình huống phù hợp |
-| Đọc JSON yêu cầu vào DTO | HTTP message conversion và binding body |
-| Kiểm tra DTO đầu vào | Validation cùng quy tắc nghiệp vụ |
-| Lấy một phần dữ liệu theo projection | Truy vấn repository hỗ trợ projection |
-| Truy vấn theo ví dụ | Query by Example do ứng dụng chủ động dựng |
-| Chuyển entity thành response | Mapper hoặc hàm chuyển DTO của ứng dụng |
+| Read an ID and find a domain object via repository | `DomainClassConverter` in suitable scenarios |
+| Read request JSON into a DTO | HTTP message conversion and body binding |
+| Validate input DTO | Validation alongside business rules |
+| Fetch a subset of data via projection | Repository query supporting projections |
+| Query by example | Query by Example explicitly built by the application |
+| Convert entity to response | Application mapper or DTO conversion function |
 
-Viết `@PathVariable("id") ProductView view` không làm converter tự biết phải tải `Product` rồi áp dụng hàm `ProductView.from`. Kiểu đích thông thường phải là domain class mà repository quản lý; DTO response không tự trở thành domain type.
+Writing `@PathVariable("id") ProductView view` does not teach the converter to load `Product` and then apply `ProductView.from`. The target type normally must be a domain class managed by a repository; a response DTO does not automatically become a domain type.
 
-Tương tự, converter không chọn derived query tùy ý và không làm mọi store có cùng khả năng truy vấn. Spring Data Commons cung cấp abstraction dùng chung, còn ứng dụng phải áp dụng đúng hợp đồng của repository và kho dữ liệu thực tế.
+Similarly, the converter does not pick arbitrary derived queries and does not give every store identical query capabilities. Spring Data Commons provides the shared abstraction, while the application must apply the contract of the actual repository and data store.
 
-## 10. Chi phí tra cứu và khả năng quan sát
+## 10. Lookup Cost and Observability
 
-Một tham số entity có thể ẩn thao tác truy vấn trong giai đoạn binding. Với controller nhận nhiều domain object, cần tính cả các lookup trước khi vào thân phương thức.
+An entity parameter can hide a query operation during binding. For a controller accepting multiple domain objects, account for all lookups occurring before entering the method body.
 
-Không cam kết rằng mỗi chuyển đổi luôn tương ứng đúng một câu SQL hoặc một request tới kho dữ liệu. Cache, persistence context và implementation repository có thể ảnh hưởng số lần truy cập vật lý. Điều cần nhớ là conversion có thể dẫn tới thao tác đọc repository và phải được tính vào chi phí endpoint.
+Do not promise that every conversion always corresponds to exactly one SQL statement or one request to the data store. Caching, persistence contexts, and repository implementations can affect the number of physical accesses. What to remember is that conversion can lead to repository read operations and must be accounted for in endpoint cost.
 
-Với yêu cầu xử lý nhiều ID, service nhận danh sách ID có thể tổ chức truy vấn theo lô, chẳng hạn dùng thao tác phù hợp với `findAllById`, thay vì phụ thuộc vào nhiều lần chuyển entity rời rạc.
+When handling multiple IDs, a service receiving a list of IDs can organize batch queries, such as using an operation suitable for `findAllById`, instead of relying on multiple separate entity conversions.
 
-Khi quan sát hành vi:
+When observing behavior:
 
-- Đặt breakpoint hoặc log ở tầng repository để thấy lookup trước controller.
-- Phân biệt lỗi parse ID, kết quả lookup rỗng và exception truy cập dữ liệu.
-- Xem các truy vấn phát sinh khi tạo DTO hoặc serialize response.
-- Kiểm tra phạm vi tenant tại truy vấn thực tế, không chỉ ở URL.
+- Set a breakpoint or log at the repository layer to see lookups happening before the controller.
+- Distinguish ID parsing errors, empty lookup results, and data access exceptions.
+- Inspect additional queries triggered when building DTOs or serializing responses.
+- Verify tenant scoping on the actual query, not just in the URL.
 
-Converter không thay thế việc đo chi phí truy vấn, thiết kế index hoặc chọn projection hiệu quả.
+The converter does not replace measuring query cost, designing indexes, or choosing efficient projections.
 
-## 11. Thực hành và lựa chọn cách triển khai
+## 11. Practice and Choosing an Implementation Approach
 
-### 11.1. Tập dữ liệu minh họa
+### 11.1. Illustrative Dataset
 
-Chuẩn bị dữ liệu trong môi trường học:
+Prepare data in a learning environment:
 
-| ID | Tenant | Tên |
+| ID | Tenant | Name |
 | --- | --- | --- |
-| `42` | `7` | Bàn phím |
-| `43` | `8` | Chuột |
+| `42` | `7` | Keyboard |
+| `43` | `8` | Mouse |
 
-Giả định không có sản phẩm ID `999`. Với từng phương án controller, quan sát riêng:
+Assume there is no product with ID `999`. With each controller approach, observe separately:
 
-| Request | Điều cần xác minh |
+| Request | What to verify |
 | --- | --- |
-| `GET /products/42` | Chuyển được ID; lookup xảy ra trước thân controller nhận entity |
-| `GET /products/abc` | Lỗi chuyển sang `Long`; không coi là lookup không tìm thấy |
-| `GET /products/999` | So sánh tham số bắt buộc với phương án chấp nhận `null` và trả `404` |
-| `GET /products/lookup?id=42` | Request parameter cũng có thể dùng chuyển đổi domain |
-| `GET /products/lookup` | Hành vi thiếu tham số bắt buộc |
-| `GET /products/43`, tenant hiện tại là `7` | Phương án service có phạm vi không trả dữ liệu tenant `8` |
+| `GET /products/42` | ID converts; lookup occurs before the body of the entity-receiving controller |
+| `GET /products/abc` | Error converting to `Long`; do not treat as lookup not found |
+| `GET /products/999` | Compare required parameter with the approach accepting `null` and returning `404` |
+| `GET /products/lookup?id=42` | Request parameters can also use domain conversion |
+| `GET /products/lookup` | Behavior when required parameter is missing |
+| `GET /products/43`, current tenant is `7` | Scoped service approach does not return tenant `8`'s data |
 
-Chỉ đăng ký một phương án controller cho mỗi mapping khi thực hành. Có thể dùng HTTP client và quan sát log repository; không cần giả định controller được gọi ở mọi trường hợp lỗi.
+Register only one controller approach per mapping when practicing. You can use an HTTP client and inspect repository logs; do not assume the controller is invoked in every error case.
 
-Nếu dùng kiểm tra MVC với context tối thiểu, cần bảo đảm web support, metadata repository và các bean cần thiết thực sự có mặt. Chỉ dựng controller trực tiếp rồi gọi phương thức Java không kiểm tra được conversion của request.
+If using MVC tests with a minimal context, ensure web support, repository metadata, and needed beans are actually present. Instantiating the controller directly and calling the Java method does not test request conversion.
 
-### 11.2. Khi nào nên dùng converter?
+### 11.2. When Should You Use the Converter?
 
-| Tình huống | Lựa chọn thường dễ kiểm soát |
+| Scenario | Usually easier-to-control choice |
 | --- | --- |
-| Trang đọc đơn giản, lookup theo ID là đủ và quyền truy cập đã được xử lý phù hợp | Có thể dùng domain parameter |
-| API cần tenant, quan hệ cha/con hoặc điều kiện xóa mềm | Nhận ID, truy vấn có phạm vi qua service |
-| Cần kiểm soát rõ `404`, `403` và lỗi nghiệp vụ | Service nhận ID cùng chính sách lỗi tường minh |
-| Endpoint cập nhật nhiều bước | Service quản lý transaction và kiểm tra trạng thái |
-| Domain có quan hệ tải trễ hoặc response cần projection riêng | Truy vấn và chuyển DTO trong phạm vi được thiết kế |
-| Xử lý nhiều ID hoặc cần tối ưu truy vấn theo lô | Service tổ chức truy vấn tập hợp |
+| Simple read page where ID lookup suffices and access rights are already handled properly | Can use domain parameter |
+| API requiring tenant, parent/child relationship, or soft-delete conditions | Accept ID, perform scoped query via service |
+| Need explicit control over `404`, `403`, and business errors | Service accepting ID with explicit error policy |
+| Multi-step update endpoint | Service managing transactions and state checks |
+| Domain with lazy associations or response needing custom projection | Query and map to DTO within designed scope |
+| Processing multiple IDs or needing batch query optimization | Service orchestrating collection queries |
 
-Sử dụng converter là một lựa chọn giảm mã tra cứu cho trường hợp phù hợp. Quyết định nên dựa trên phạm vi dữ liệu, hợp đồng lỗi và ranh giới transaction của endpoint.
+Using the converter is an option to reduce lookup boilerplate in fitting situations. The decision should be based on data scope, error contract, and transaction boundaries of the endpoint.
 
-## 12. Lỗi thường gặp và cách suy luận
+## 12. Common Pitfalls and How to Reason About Them
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | How to handle |
 | --- | --- | --- |
-| Không chuyển được chuỗi sang domain class | Web support chưa hoạt động, thiếu repository hoặc metadata không phù hợp | Kiểm tra cấu hình MVC và repository được đăng ký |
-| ID tùy chỉnh luôn bị từ chối | Thiếu converter cho kiểu ID hoặc MVC không dùng conversion service đã tùy biến | Đăng ký chuyển kiểu ID đúng hạ tầng MVC |
-| Controller không được gọi khi ID không tồn tại | Conversion tạo `null` nhưng tham số vẫn bắt buộc | Thiết kế xử lý `null` hoặc dùng service nhận ID |
-| Kỳ vọng `404` nhưng nhận lỗi binding | Đang dựa vào mặc định của Framework thay vì hợp đồng tài nguyên | Xử lý lỗi tài nguyên tường minh |
-| Đổi biến thành `code` nhưng không tìm theo mã nghiệp vụ | Converter vẫn dùng định danh repository | Gọi truy vấn theo mã qua service |
-| Đọc được dữ liệu tenant khác | Lookup chỉ dựa vào ID, thiếu phạm vi đã xác thực | Truy vấn theo ID và tenant hoặc cơ chế kiểm soát tương đương |
-| Truy cập quan hệ gây lỗi hoặc nhiều truy vấn | Entity chưa có đồ thị dữ liệu phù hợp với response | Chọn fetch plan hoặc projection, tạo DTO trong phạm vi phù hợp |
-| Nhận entity rồi thay đổi nhưng dữ liệu không được lưu như kỳ vọng | Nhầm conversion với luồng cập nhật persistence | Tổ chức thao tác ghi qua service và transaction |
+| Cannot convert string to domain class | Web support not active, missing repository, or mismatched metadata | Check MVC configuration and registered repositories |
+| Custom ID is always rejected | Missing converter for ID type or MVC does not use the customized conversion service | Register ID conversion into the right MVC infrastructure |
+| Controller is not called when ID does not exist | Conversion returns `null` while parameter is still required | Design `null` handling or use a service accepting ID |
+| Expecting `404` but getting binding error | Relying on Framework default instead of resource contract | Handle resource errors explicitly |
+| Renaming variable to `code` does not look up by business code | Converter still uses repository identifier | Call code-based query via service |
+| Reading another tenant's data | Lookup uses only ID, missing authenticated scope | Query by ID and tenant or equivalent access control |
+| Accessing associations causes errors or extra queries | Entity lacks a data graph suited to the response | Choose fetch plan or projection, build DTO within proper scope |
+| Receiving entity and mutating it does not save data as expected | Confusing conversion with persistence update flow | Organize writes through service and transaction |
 
-Khi đọc chữ ký `@PathVariable Product product`, hãy kiểm tra bốn câu hỏi: giá trị HTTP được chuyển sang kiểu ID nào, repository nào được gọi, phạm vi dữ liệu được áp dụng ở đâu và kết quả không tồn tại được biểu diễn ra sao? Trả lời được chúng giúp sử dụng `DomainClassConverter` đúng vai trò trong Spring Data Commons.
+When reading a `@PathVariable Product product` signature, check four questions: what ID type is the HTTP value converted to, which repository is called, where is data scope enforced, and how is a nonexistent result represented? Answering them helps use `DomainClassConverter` in its proper role within Spring Data Commons.

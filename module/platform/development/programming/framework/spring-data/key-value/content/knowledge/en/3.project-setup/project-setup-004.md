@@ -1,24 +1,24 @@
-# Phân biệt thư viện spring-data-keyvalue với starter của kho dữ liệu cụ thể
+# Distinguishing spring-data-keyvalue from a Specific Data Store Starter
 
-Khi khởi tạo một ứng dụng dùng Spring Data KeyValue, cần xác định rõ bạn đang cần **hạ tầng trừu tượng KeyValue** hay cần **kết nối tới một kho dữ liệu cụ thể**. Hai nhu cầu này liên quan với nhau nhưng không phải cùng một loại dependency. Thư viện `spring-data-keyvalue` cung cấp API và hạ tầng chung để làm việc với dữ liệu dạng khóa–giá trị; Spring Boot starter của một kho dữ liệu cụ thể tập hợp các dependency và cấu hình tích hợp cần thiết cho backend đó.
+When initializing an application using Spring Data KeyValue, you need to clearly determine whether you need the **KeyValue abstraction infrastructure** or a **connection to a specific data store**. These two needs are related, but they are not the same kind of dependency. The `spring-data-keyvalue` library provides the common API and infrastructure for working with key–value data; a Spring Boot starter for a specific data store bundles the dependencies and integration configuration required for that backend.
 
-Trong module **SPRING_DATA_KEY_VALUE**, bạn sẽ học entity, keyspace, `KeyValueTemplate`, repository, adapter và cách lưu dữ liệu bằng `Map`. Vì vậy, bước chọn dependency cần giúp bạn hiểu được lớp trừu tượng mà ứng dụng sử dụng, backend nào thực sự lưu dữ liệu và phần cấu hình nào do Spring Boot tự động đảm nhiệm.
+In the **SPRING_DATA_KEY_VALUE** module, you will learn entities, keyspaces, `KeyValueTemplate`, repositories, adapters, and how to store data using `Map`. Therefore, the dependency selection step should help you understand which abstraction layer the application uses, which backend actually stores the data, and which parts of the configuration Spring Boot handles automatically.
 
-## 1. Hai loại dependency giải quyết hai vấn đề khác nhau
+## 1. Two Dependency Types Solving Two Different Problems
 
-### 1.1. `spring-data-keyvalue` là thư viện của Spring Data
+### 1.1. `spring-data-keyvalue` Is a Spring Data Library
 
-`spring-data-keyvalue` là artifact thuộc hệ sinh thái Spring Data. Nó cung cấp các thành phần nền tảng cho mô hình key-value, chẳng hạn:
+`spring-data-keyvalue` is an artifact in the Spring Data ecosystem. It provides the foundational components for the key–value model, such as:
 
-- `KeyValueTemplate` và các API thao tác dữ liệu thông qua abstraction KeyValue.
-- Hợp đồng `KeyValueAdapter` để kết nối abstraction với cơ chế lưu trữ cụ thể.
-- Metadata ánh xạ đối tượng miền, định danh và keyspace.
-- Hạ tầng repository và các thành phần hỗ trợ truy vấn theo khả năng của adapter.
-- Adapter dựa trên `Map`, hữu ích cho thực hành và kiểm thử trong bộ nhớ.
+- `KeyValueTemplate` and APIs for manipulating data through the KeyValue abstraction.
+- The `KeyValueAdapter` contract to bridge the abstraction with a specific storage mechanism.
+- Mapping metadata for domain objects, identifiers, and keyspaces.
+- Repository infrastructure and query support components according to the adapter's capabilities.
+- A `Map`-based adapter, useful for in-memory exercises and testing.
 
-Artifact này là thư viện Java được đưa vào classpath của ứng dụng. Bản thân nó không cài đặt một máy chủ Redis, không tạo ra một dịch vụ lưu trữ từ xa và không tự quyết định nơi dữ liệu được lưu. Khi sử dụng adapter Map, dữ liệu nằm trong bộ nhớ của tiến trình ứng dụng; khi sử dụng backend khác, cần có adapter và các thành phần tích hợp tương ứng.
+This artifact is a Java library added to the application's classpath. By itself, it does not install a Redis server, does not create a remote storage service, and does not decide where data is persisted. When using the Map adapter, data resides in the application process's memory; when using another backend, the corresponding adapter and integration components are required.
 
-Dependency Maven của thư viện có tọa độ:
+The library's Maven dependency coordinates are:
 
 ```xml
 <dependency>
@@ -27,7 +27,7 @@ Dependency Maven của thư viện có tọa độ:
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -35,13 +35,13 @@ dependencies {
 }
 ```
 
-Các ví dụ trên giả định dự án đã có cơ chế quản lý phiên bản tương thích, chẳng hạn Spring Boot dependency management hoặc Spring Data BOM. Nếu dự án độc lập và không dùng BOM, cần khai báo phiên bản phù hợp thay vì để dependency thiếu version.
+These examples assume the project already has a compatible version management mechanism, such as Spring Boot dependency management or the Spring Data BOM. If the project is standalone and does not use a BOM, declare a compatible version instead of leaving the dependency unversioned.
 
-### 1.2. Spring Boot starter là gói dependency theo công nghệ lưu trữ
+### 1.2. A Spring Boot Starter Is a Dependency Bundle for a Storage Technology
 
-Spring Boot starter là dependency tiện ích tập hợp những thư viện thường cần khi tích hợp một công nghệ. Starter theo backend thường đưa vào classpath module Spring Data tương ứng, driver hoặc client cần thiết và các dependency liên quan. Khi có Spring Boot auto-configuration tương ứng, Boot có thể tạo các bean kết nối và cấu hình mặc định dựa trên classpath cùng cấu hình ứng dụng.
+A Spring Boot starter is a convenience dependency that bundles the libraries commonly needed when integrating a technology. A backend-specific starter typically brings onto the classpath the corresponding Spring Data module, required driver or client, and related dependencies. When the corresponding Spring Boot auto-configuration is present, Boot can create connection beans and default configurations based on the classpath and application configuration.
 
-Ví dụ, nếu ứng dụng cần Redis, dependency thường dùng là `spring-boot-starter-data-redis`:
+For example, if the application needs Redis, the commonly used dependency is `spring-boot-starter-data-redis`:
 
 ```xml
 <dependency>
@@ -50,7 +50,7 @@ Ví dụ, nếu ứng dụng cần Redis, dependency thường dùng là `spring
 </dependency>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```groovy
 dependencies {
@@ -58,41 +58,41 @@ dependencies {
 }
 ```
 
-Starter này đưa Spring Data Redis và các thành phần client cần thiết vào ứng dụng theo cấu hình phiên bản Spring Boot đang dùng. Nó hướng tới việc tích hợp Redis; nó không phải tên khác của `spring-data-keyvalue`.
+This starter brings Spring Data Redis and the necessary client components into the application according to the Spring Boot version in use. It targets Redis integration; it is not an alias for `spring-data-keyvalue`.
 
-Starter cũng không tự cung cấp một máy chủ Redis đang chạy. Ứng dụng vẫn cần một Redis instance có thể truy cập được, cùng cấu hình kết nối phù hợp với môi trường.
+The starter also does not provide a running Redis server on its own. The application still requires a reachable Redis instance, along with connection settings appropriate for the environment.
 
-## 2. Quan hệ giữa artifact, module Spring Data và starter
+## 2. Relationship Between Artifacts, Spring Data Modules, and Starters
 
-Có thể phân biệt ba lớp như sau:
+The three layers can be distinguished as follows:
 
-| Thành phần | Ví dụ | Trách nhiệm chính |
+| Component | Example | Primary Responsibility |
 |---|---|---|
-| Thư viện hạ tầng chung | `spring-data-keyvalue` | Cung cấp abstraction KeyValue, template, metadata, adapter contract và hạ tầng repository liên quan. |
-| Module Spring Data theo backend | `spring-data-redis` | Tích hợp các abstraction Spring Data với Redis và cung cấp API đặc thù cho Redis. |
-| Spring Boot starter theo backend | `spring-boot-starter-data-redis` | Tập hợp dependency cho tích hợp Redis và kết nối với cơ chế auto-configuration của Spring Boot. |
+| Common infrastructure library | `spring-data-keyvalue` | Provides the KeyValue abstraction, template, metadata, adapter contract, and related repository infrastructure. |
+| Backend-specific Spring Data module | `spring-data-redis` | Integrates Spring Data abstractions with Redis and provides Redis-specific APIs. |
+| Backend-specific Spring Boot starter | `spring-boot-starter-data-redis` | Bundles dependencies for Redis integration and connects with Spring Boot auto-configuration. |
 
-Starter thường kéo module Spring Data tương ứng vào theo dependency bắc cầu. Một module backend cũng có thể phụ thuộc vào các module Spring Data dùng chung. Vì vậy, khi thêm starter, bạn có thể đã có `spring-data-keyvalue` trong dependency graph mà không cần tự thêm một bản khác với phiên bản tùy chọn.
+A starter typically pulls in the corresponding Spring Data module as a transitive dependency. A backend module may also depend on shared Spring Data modules. Therefore, when adding a starter, you may already have `spring-data-keyvalue` in the dependency graph without needing to add another copy with an arbitrary version.
 
-Mối quan hệ này không có nghĩa mọi starter đều dùng KeyValue. Mỗi starter phục vụ một công nghệ và mô hình dữ liệu cụ thể. Chẳng hạn, starter JPA hướng tới cơ sở dữ liệu quan hệ; starter MongoDB hướng tới document database; starter Redis hướng tới Redis. Hãy chọn theo backend và API mà ứng dụng thực sự sử dụng.
+This relationship does not mean every starter uses KeyValue. Each starter serves a specific technology and data model. For instance, the JPA starter targets relational databases; the MongoDB starter targets document databases; the Redis starter targets Redis. Choose based on the backend and APIs the application actually uses.
 
-## 3. Chọn dependency theo mục tiêu của ứng dụng
+## 3. Choosing Dependencies Based on Application Goals
 
-| Mục tiêu | Dependency nên xem xét | Lý do |
+| Goal | Dependency to Consider | Reason |
 |---|---|---|
-| Học abstraction KeyValue hoặc tự dựng ví dụ dùng Map | `org.springframework.data:spring-data-keyvalue` | Cần các API và hạ tầng KeyValue; không cần dịch vụ lưu trữ bên ngoài cho ví dụ Map. |
-| Dùng Redis làm backend trong ứng dụng Spring Boot | `org.springframework.boot:spring-boot-starter-data-redis` | Cần Spring Data Redis, client và tích hợp cấu hình của Boot cho Redis. |
-| Tích hợp một backend có Spring Data module và starter riêng | Starter Spring Boot tương ứng với backend đó | Cần module dữ liệu, driver/client và auto-configuration theo công nghệ được chọn. |
-| Xây adapter riêng cho một kho key-value | `spring-data-keyvalue` cùng dependency của backend hoặc adapter tự xây dựng | Cần hợp đồng và hạ tầng chung, đồng thời phải cung cấp phần triển khai giao tiếp backend. |
-| Chỉ cần thao tác Redis bằng API đặc thù | Starter Redis và API của Spring Data Redis | Dùng API phù hợp với Redis, chẳng hạn template hoặc repository của module Redis. |
+| Learn the KeyValue abstraction or build Map-based examples | `org.springframework.data:spring-data-keyvalue` | Needs the KeyValue APIs and infrastructure; no external storage service is required for Map examples. |
+| Use Redis as a backend in a Spring Boot application | `org.springframework.boot:spring-boot-starter-data-redis` | Needs Spring Data Redis, a client, and Boot configuration integration for Redis. |
+| Integrate a backend that has its own Spring Data module and starter | The Spring Boot starter corresponding to that backend | Needs the data module, driver/client, and auto-configuration for the chosen technology. |
+| Build a custom adapter for a key–value store | `spring-data-keyvalue` plus backend dependencies or custom adapter code | Needs the shared contract and infrastructure, while providing the backend communication implementation. |
+| Work with Redis using Redis-specific APIs only | Redis starter and Spring Data Redis APIs | Uses Redis-tailored APIs, such as the Redis module's template or repositories. |
 
-Không có một starter chung có thể thay thế mọi starter của backend. Starter phải gắn với công nghệ lưu trữ cụ thể vì mỗi backend có driver, cách kết nối, cấu hình và khả năng khác nhau.
+There is no single generic starter that replaces all backend starters. Starters must be tied to a specific storage technology because each backend has different drivers, connection mechanisms, configuration properties, and capabilities.
 
-### 3.1. Khi chỉ cần thư viện KeyValue và Map
+### 3.1. When Only the KeyValue Library and Map Are Needed
 
-Trong các bài học hoặc test cô lập, adapter Map giúp quan sát cách lưu trữ theo keyspace và key mà không phải cài đặt một dịch vụ ngoài. Trong trường hợp này, dependency `spring-data-keyvalue` là điểm bắt đầu phù hợp.
+In lessons or isolated tests, the Map adapter lets you observe storage by keyspace and key without installing an external service. In this case, the `spring-data-keyvalue` dependency is the right starting point.
 
-Ví dụ cấu hình repository Map:
+Example Map repository configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -104,23 +104,23 @@ class KeyValueConfiguration {
 }
 ```
 
-Package cần trỏ tới nơi khai báo repository của ứng dụng. Cấu hình cụ thể phụ thuộc phiên bản Spring Data và cách khởi tạo application context.
+The package must point to where the application's repositories are declared. Exact configuration depends on the Spring Data version and how the application context is initialized.
 
-Adapter Map giữ dữ liệu trong bộ nhớ của ứng dụng. Dữ liệu có thể mất khi tiến trình dừng hoặc khởi động lại; vì thế không xem Map adapter mặc định là giải pháp lưu trữ bền vững cho production.
+The Map adapter keeps data in application memory. Data can be lost when the process stops or restarts; therefore, do not treat the default Map adapter as a durable production storage solution.
 
-### 3.2. Khi cần Redis làm backend
+### 3.2. When Redis Is Needed as the Backend
 
-Nếu ứng dụng cần dữ liệu được lưu trong Redis, hãy thêm starter Redis của Spring Boot. Starter đưa các thành phần tích hợp Redis vào classpath; sau đó bạn cấu hình địa chỉ, cổng, thông tin xác thực và các tùy chọn phù hợp với môi trường.
+If the application needs data stored in Redis, add Spring Boot's Redis starter. The starter places the Redis integration components on the classpath; you then configure the host, port, credentials, and options appropriate for the environment.
 
-Spring Data Redis cung cấp các API riêng cho Redis, đồng thời hỗ trợ mô hình repository key-value. Bạn cần chọn API theo nhu cầu: dùng template Redis khi cần điều khiển các kiểu dữ liệu và lệnh của Redis; dùng repository khi muốn truy cập đối tượng miền qua abstraction repository. Các API chung của Spring Data KeyValue có thể xuất hiện trong dependency graph thông qua module backend, nhưng backend Redis vẫn quyết định khả năng lưu trữ, truy vấn và tính nhất quán thực tế.
+Spring Data Redis provides Redis-specific APIs while also supporting the key–value repository model. Choose the API according to your needs: use the Redis template when you need control over Redis data types and commands; use repositories when you want to access domain objects through the repository abstraction. Common Spring Data KeyValue APIs may appear in the dependency graph through the backend module, but the Redis backend still determines the actual storage, querying, and consistency characteristics.
 
-Ví dụ, một ứng dụng có thể sử dụng starter Redis trong `pom.xml` và khai báo cấu hình kết nối ở file cấu hình Spring Boot. Tên property cụ thể cần đối chiếu với phiên bản Spring Boot mà dự án đang dùng; không sao chép cấu hình của một phiên bản khác mà chưa kiểm tra.
+For example, an application can include the Redis starter in `pom.xml` and declare connection settings in the Spring Boot configuration file. Exact property names must be checked against the Spring Boot version your project uses; do not copy configuration from another version without verifying.
 
-## 4. Quản lý phiên bản tương thích
+## 4. Managing Compatible Versions
 
-Spring Boot quản lý nhiều dependency thông qua dependency management. Nếu dự án dùng Spring Boot parent hoặc import `spring-boot-dependencies`, thông thường bạn không cần ghi version riêng cho starter và các thư viện Spring Data được Boot quản lý.
+Spring Boot manages many dependencies through dependency management. If a project uses the Spring Boot parent or imports `spring-boot-dependencies`, you normally do not need to specify separate versions for starters and Boot-managed Spring Data libraries.
 
-Ví dụ Maven khi dự án đã dùng Spring Boot parent:
+Maven example when the project already uses the Spring Boot parent:
 
 ```xml
 <parent>
@@ -136,7 +136,7 @@ Ví dụ Maven khi dự án đã dùng Spring Boot parent:
         <artifactId>spring-data-keyvalue</artifactId>
     </dependency>
 
-    <!-- Chỉ thêm khi ứng dụng thực sự dùng Redis. -->
+    <!-- Add only when the application actually uses Redis. -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-data-redis</artifactId>
@@ -144,9 +144,9 @@ Ví dụ Maven khi dự án đã dùng Spring Boot parent:
 </dependencies>
 ```
 
-Đây là ví dụ minh họa cách khai báo dependency; `${spring-boot.version}` phải được thay bằng phiên bản Spring Boot mà dự án đã chọn. Nếu ứng dụng chỉ dùng Redis và không trực tiếp làm việc với API của `spring-data-keyvalue`, hãy bắt đầu bằng starter Redis rồi kiểm tra dependency graph trước khi thêm khai báo trực tiếp.
+This is an example illustrating how to declare dependencies; `${spring-boot.version}` must be replaced with the Spring Boot version chosen for your project. If the application only uses Redis and does not work directly with `spring-data-keyvalue` APIs, start with the Redis starter and check the dependency graph before adding a direct declaration.
 
-Với Gradle khi đã áp dụng Spring Boot dependency management:
+With Gradle when Spring Boot dependency management is applied:
 
 ```groovy
 dependencies {
@@ -155,27 +155,27 @@ dependencies {
 }
 ```
 
-Nếu không dùng Spring Boot dependency management, hãy dùng Spring Data BOM hoặc quản lý các phiên bản Spring Data theo cùng một release train. Tránh tự ghép một phiên bản `spring-data-keyvalue` mới với một module backend cũ, vì các module Spring Data thường được phát hành và kiểm thử theo bộ phiên bản tương thích.
+If you are not using Spring Boot dependency management, use the Spring Data BOM or manage Spring Data versions under the same release train. Avoid manually pairing a newer `spring-data-keyvalue` version with an older backend module, because Spring Data modules are released and tested as compatible version sets.
 
-Một số nguyên tắc thực tế:
+Some practical rules:
 
-- Ưu tiên phiên bản do Spring Boot hoặc Spring Data BOM quản lý.
-- Không đặt version thủ công cho từng module Spring Data nếu BOM đã quản lý chúng.
-- Không thêm `spring-data-commons`, `spring-data-keyvalue` hoặc module backend ở các phiên bản khác nhau chỉ để xử lý lỗi compile mà chưa hiểu nguyên nhân.
-- Nếu nâng cấp Spring Boot, kiểm tra lại các override version và dependency bắc cầu đã được thêm trước đó.
-- Chỉ khai báo trực tiếp thư viện mà mã nguồn của bạn phụ thuộc vào khi cần thể hiện rõ dependency compile; vẫn để BOM quản lý version.
+- Prefer versions managed by Spring Boot or the Spring Data BOM.
+- Do not set manual versions for individual Spring Data modules if a BOM already manages them.
+- Do not add `spring-data-commons`, `spring-data-keyvalue`, or a backend module at mismatched versions just to work around a compile error without understanding the cause.
+- When upgrading Spring Boot, review any version overrides and transitive dependencies added earlier.
+- Declare a library your source code depends on directly only when you need to make the compile dependency explicit; still let the BOM manage the version.
 
-## 5. Kiểm tra dependency graph
+## 5. Inspecting the Dependency Graph
 
-Sau khi thêm dependency, hãy xác nhận module nào thực sự được đưa vào ứng dụng và phiên bản nào đang được chọn. Việc này đặc biệt hữu ích khi starter đã kéo `spring-data-keyvalue` vào theo dependency bắc cầu.
+After adding dependencies, verify which modules are actually brought into the application and which versions are selected. This is especially useful when a starter already pulls `spring-data-keyvalue` in transitively.
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=org.springframework.data:spring-data-keyvalue
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -183,49 +183,49 @@ Với Gradle:
   --configuration runtimeClasspath
 ```
 
-Kết quả giúp bạn trả lời:
+The output helps you answer:
 
-1. `spring-data-keyvalue` có trong classpath hay chưa?
-2. Nó được khai báo trực tiếp hay được kéo vào bởi một dependency khác?
-3. Phiên bản nào đã được chọn sau khi giải quyết dependency?
-4. Có dependency nào yêu cầu một phiên bản khác dẫn tới xung đột hay không?
+1. Is `spring-data-keyvalue` on the classpath?
+2. Is it declared directly or pulled in by another dependency?
+3. Which version was selected after dependency resolution?
+4. Is any dependency requesting a different version that causes a conflict?
 
-Nếu dependency không xuất hiện, hãy kiểm tra cấu hình build, scope hoặc configuration đang truy vấn. Nếu có nhiều đường dẫn dependency, hãy xác định thành phần nào yêu cầu từng phiên bản và dùng BOM hoặc dependency constraints để giải quyết một cách nhất quán.
+If the dependency does not appear, check the build configuration, scope, or configuration being queried. If there are multiple dependency paths, identify which component requests each version and use a BOM or dependency constraints to resolve them consistently.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common Misconceptions
 
-**Coi `spring-data-keyvalue` là starter.** Đây là thư viện Spring Data. Nó không tự mang ý nghĩa rằng một backend cụ thể đã được cấu hình và sẵn sàng kết nối.
+**Treating `spring-data-keyvalue` as a starter.** It is a Spring Data library. It does not by itself imply that a specific backend has been configured and is ready to connect.
 
-**Cho rằng thêm thư viện KeyValue sẽ tạo Redis server.** Dependency chỉ thêm mã thư viện vào ứng dụng. Redis là dịch vụ riêng cần được triển khai và có thể truy cập.
+**Assuming adding the KeyValue library creates a Redis server.** A dependency only adds library code to the application. Redis is a separate service that must be deployed and reachable.
 
-**Thêm starter Redis nhưng kỳ vọng nó hoạt động như Map adapter.** Redis là backend riêng, có cấu hình kết nối và ngữ nghĩa lưu trữ riêng. Việc sử dụng Redis không đồng nghĩa với việc ứng dụng đang dùng Map.
+**Adding the Redis starter while expecting it to behave like the Map adapter.** Redis is a separate backend with its own connection configuration and storage semantics. Using Redis does not mean the application is using Map.
 
-**Thêm cả thư viện lõi và starter rồi tự ghim hai phiên bản khác nhau.** Starter có thể đã kéo module lõi theo dependency bắc cầu. Hãy kiểm tra dependency graph và để BOM quản lý phiên bản tương thích.
+**Adding both the core library and a starter and pinning two different versions.** The starter may already pull in the core module transitively. Check the dependency graph and let the BOM manage compatible versions.
 
-**Cho rằng mọi starter đều cung cấp cùng API.** Starter tích hợp công nghệ cụ thể. API và khả năng của Redis, MongoDB hay một backend khác không thể suy ra chỉ từ tên gọi chung “Spring Data”.
+**Assuming all starters provide the same API.** Starters integrate specific technologies. The APIs and capabilities of Redis, MongoDB, or another backend cannot be inferred merely from the shared "Spring Data" name.
 
-**Dùng Map adapter như một kho bền vững.** Map phù hợp để học và thử nghiệm trong bộ nhớ. Dữ liệu mặc định không được bảo đảm tồn tại sau khi tiến trình kết thúc.
+**Using the Map adapter as a durable store.** Map is suited for learning and in-memory experimentation. Data is not guaranteed to survive after the process terminates by default.
 
-## 7. Quy trình chọn dependency cho một dự án mới
+## 7. Workflow for Choosing Dependencies in a New Project
 
-Hãy thực hiện theo trình tự sau trước khi bắt đầu viết repository hoặc service:
+Follow this sequence before starting to write repositories or services:
 
-1. **Xác định mục tiêu lưu trữ.** Bạn chỉ muốn học API KeyValue bằng Map hay cần một backend chạy độc lập như Redis?
-2. **Chọn abstraction phù hợp.** Nếu cần template và repository theo mô hình KeyValue, xác định API của Spring Data KeyValue mà mã nguồn sẽ sử dụng.
-3. **Chọn module hoặc starter theo backend.** Nếu dùng Redis trong Spring Boot, thêm starter Redis. Với backend khác, chọn starter và module tương ứng.
-4. **Kiểm tra dependency management.** Xác nhận dự án đang dùng Spring Boot BOM hoặc Spring Data BOM tương thích.
-5. **Kiểm tra dependency graph.** Xác định `spring-data-keyvalue` đã được kéo vào hay chưa và phiên bản được chọn.
-6. **Cấu hình backend và xác minh kết nối.** Với dịch vụ bên ngoài, kiểm tra endpoint, thông tin xác thực và khả năng truy cập; với Map, xác minh adapter và repository được khởi tạo.
-7. **Kiểm tra đặc tính lưu trữ.** Xác định dữ liệu có bền vững hay không, giới hạn truy vấn và hành vi khi ứng dụng khởi động lại.
+1. **Identify the storage goal.** Do you only want to learn the KeyValue API with Map, or do you need a standalone backend such as Redis?
+2. **Choose the appropriate abstraction.** If you need template and repositories following the KeyValue model, identify the Spring Data KeyValue APIs your source code will use.
+3. **Select the module or starter by backend.** If using Redis in Spring Boot, add the Redis starter. For another backend, choose the corresponding starter and module.
+4. **Verify dependency management.** Confirm the project uses a compatible Spring Boot BOM or Spring Data BOM.
+5. **Inspect the dependency graph.** Determine whether `spring-data-keyvalue` is already pulled in and which version was selected.
+6. **Configure the backend and verify connectivity.** For external services, verify endpoints, credentials, and reachability; for Map, verify the adapter and repositories initialize.
+7. **Verify storage characteristics.** Determine whether data is durable, what the query limitations are, and how the application behaves on restart.
 
-## 8. Bài tập củng cố
+## 8. Reinforcement Exercises
 
-**Bài 1 — Chỉ dùng Map:** tạo một ứng dụng nhỏ có entity `Product`, cấu hình Map repository và thực hiện lưu, tìm, cập nhật, xóa. Liệt kê dependency trực tiếp và giải thích vì sao không cần starter Redis.
+**Exercise 1 — Map Only:** Create a small application with a `Product` entity, configure a Map repository, and perform save, find, update, and delete operations. List the direct dependencies and explain why the Redis starter is not needed.
 
-**Bài 2 — Chuyển sang Redis:** thêm starter Redis, cấu hình kết nối tới một Redis instance và xác định Spring Data Redis cùng `spring-data-keyvalue` xuất hiện trong dependency graph như thế nào. Phân biệt các bean do auto-configuration tạo với repository mà ứng dụng khai báo.
+**Exercise 2 — Switching to Redis:** Add the Redis starter, configure a connection to a Redis instance, and observe how Spring Data Redis and `spring-data-keyvalue` appear in the dependency graph. Distinguish beans created by auto-configuration from repositories declared by the application.
 
-**Bài 3 — So sánh dependency:** ghi lại các thư viện được kéo vào ở hai cấu hình Map và Redis. Giải thích thành phần nào thuộc Spring Data KeyValue, thành phần nào thuộc module Redis, thành phần nào thuộc Spring Boot và thành phần nào là client/driver.
+**Exercise 3 — Comparing Dependencies:** Record the libraries pulled in under both the Map and Redis configurations. Explain which components belong to Spring Data KeyValue, which belong to the Redis module, which belong to Spring Boot, and which are the client/driver.
 
-**Bài 4 — Kiểm tra phiên bản:** cố ý kiểm tra dependency tree khi có override version, nhận diện đường dẫn gây xung đột, rồi đưa cấu hình về một bộ phiên bản được BOM quản lý.
+**Exercise 4 — Checking Versions:** Intentionally inspect the dependency tree when a version override is present, identify the conflicting path, and then return the configuration to a BOM-managed version set.
 
-Sau các bài tập, bạn cần có thể giải thích vì sao `spring-data-keyvalue` và `spring-boot-starter-data-redis` có vai trò khác nhau, khi nào mỗi dependency cần được khai báo và cách xác minh phiên bản thực tế mà build đang sử dụng. Đây là cơ sở để thiết lập dự án Spring Data KeyValue đúng với mục tiêu lưu trữ và tránh nhầm lẫn giữa abstraction, backend và cơ chế tự động cấu hình của Spring Boot.
+After these exercises, you should be able to explain why `spring-data-keyvalue` and `spring-boot-starter-data-redis` have different roles, when each dependency should be declared, and how to verify the actual versions used by the build. This is the basis for setting up a Spring Data KeyValue project aligned with your storage goals and avoiding confusion between abstraction, backend, and Spring Boot auto-configuration.

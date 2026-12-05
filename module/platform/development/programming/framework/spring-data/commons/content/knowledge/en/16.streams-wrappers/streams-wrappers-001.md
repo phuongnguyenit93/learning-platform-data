@@ -1,31 +1,31 @@
-# Stream<T>, xử lý lười và tài nguyên cơ sở dữ liệu
+# Stream<T>, Lazy Evaluation, and Database Resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một phương thức repository trả về `Stream<T>` có thể cho phép ứng dụng xử lý kết quả lần lượt, nhưng đồng thời giữ tài nguyên của kho dữ liệu trong suốt quá trình đọc. Thiết kế đúng cần trả lời ba câu hỏi: dữ liệu được đọc khi nào, ai đóng stream và tài nguyên còn hợp lệ đến thời điểm nào.
+A repository method returning `Stream<T>` can allow an application to process results incrementally, while simultaneously holding data store resources throughout the read operation. A sound design needs to answer three questions: when is the data read, who closes the stream, and until when do the resources remain valid.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt stream từ một collection với stream do truy vấn repository cung cấp.
-- Giải thích xử lý lười của pipeline Java và giới hạn của khái niệm này ở tầng cơ sở dữ liệu.
-- Tiêu thụ và đóng stream trong phạm vi tài nguyên, transaction phù hợp.
-- Nhận diện những thao tác làm tăng bộ nhớ hoặc kéo dài thời gian giữ connection.
-- Chọn cách xử lý theo khả năng thực tế của module Spring Data đang sử dụng.
+- Distinguish a stream created from a collection from a stream provided by a repository query.
+- Explain lazy evaluation of a Java pipeline and the limits of that concept at the database layer.
+- Consume and close streams within an appropriate resource and transaction scope.
+- Identify operations that increase memory usage or prolong connection retention.
+- Choose an approach based on the actual capabilities of the Spring Data module in use.
 
-Bài thuộc chương **Luồng và wrapper** của module **SPRING_DATA_COMMONS**. Trọng tâm là hợp đồng repository và cách sử dụng kiểu trả về dùng chung. Những chi tiết về JPA, cursor hay driver được nêu rõ theo phạm vi; Commons không làm mọi kho dữ liệu có cùng hành vi.
+This lesson belongs to the **Streams and Wrappers** chapter of the **SPRING_DATA_COMMONS** module. The focus is on the repository contract and how to use shared return types. Details specific to JPA, cursors, or drivers are noted within their respective scope; Commons does not make every data store behave identically.
 
-## 1. Stream là một pipeline xử lý, không phải một danh sách
+## 1. A Stream Is a Processing Pipeline, Not a List
 
-`java.util.stream.Stream<T>` biểu diễn một chuỗi phần tử đi qua các phép biến đổi. Nó không phải collection để truy cập ngẫu nhiên theo chỉ số hay duyệt đi duyệt lại.
+`java.util.stream.Stream<T>` represents a sequence of elements flowing through transformations. It is not a collection for random access by index or repeated traversal.
 
-Cần phân biệt hai cách nhận stream:
+It is important to distinguish between two ways of obtaining a stream:
 
 ```java
 List<Invoice> invoices = repository.findByTenantId(tenantId);
 Stream<Invoice> stream = invoices.stream();
 ```
 
-và:
+and:
 
 ```java
 Stream<Invoice> stream =
@@ -33,33 +33,33 @@ Stream<Invoice> stream =
                 tenantId, "OPEN", currency);
 ```
 
-Trong đoạn đầu, repository đã trả về một `List`. Việc gọi `stream()` chỉ tạo pipeline trên dữ liệu của danh sách đó; nó không biến truy vấn vừa chạy thành một cursor đọc dần.
+In the first snippet, the repository has already returned a `List`. Calling `stream()` only creates a pipeline over that list's data; it does not turn the executed query into an incremental cursor.
 
-Trong đoạn sau, phương thức repository được khai báo trả `Stream<Invoice>`. Khi module hỗ trợ, việc duyệt có thể sử dụng cơ chế đọc tăng dần của store. Không phải mọi module Spring Data đều hỗ trợ kiểu trả về này. Xem [hợp đồng streaming query của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-streaming).
+In the second snippet, the repository method is declared to return `Stream<Invoice>`. When the module supports it, iteration can use the store's incremental reading mechanism. Not every Spring Data module supports this return type. See [Spring Data Commons streaming query contract](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.query-streaming).
 
-### 1.1. Những kiểu trông gần nhau nhưng có hợp đồng khác nhau
+### 1.1. Similar-Looking Types with Different Contracts
 
-| Kiểu hoặc cách tạo | Ý nghĩa cần hiểu |
+| Type or creation pattern | Meaning to understand |
 | --- | --- |
-| `List<T>` | Kết quả là một collection; có thể duyệt lại danh sách |
-| `list.stream()` | Pipeline Java trên collection đã nhận |
-| Repository trả `Stream<T>` | Kết quả có thể gắn với tài nguyên truy vấn; người dùng phải quản lý đóng |
-| `Streamable<T>` | Abstraction tiện ích của Spring Data cho kết quả có thể duyệt; tên gọi không bảo đảm cursor cơ sở dữ liệu |
-| `Flux<T>` từ repository reactive | Hợp đồng reactive riêng, cần module và hạ tầng reactive tương ứng |
+| `List<T>` | The result is a collection; the list can be traversed again |
+| `list.stream()` | Java pipeline over an already-received collection |
+| Repository returning `Stream<T>` | The result may be backed by query resources; the caller must manage closing |
+| `Streamable<T>` | Spring Data utility abstraction for iterable results; the name does not guarantee a database cursor |
+| `Flux<T>` from a reactive repository | Separate reactive contract requiring the corresponding reactive module and infrastructure |
 
-Không suy ra đặc tính streaming ở database chỉ từ việc một đối tượng có phương thức `stream()`. Cần xem cả kiểu trả về của query method lẫn implementation phía sau.
+Do not infer database streaming characteristics solely from the fact that an object has a `stream()` method. You must check both the query method's return type and the underlying implementation.
 
-## 2. Xử lý lười diễn ra ở tầng nào?
+## 2. At Which Layer Does Lazy Evaluation Happen?
 
-Một pipeline thường có ba phần:
+A pipeline typically has three parts:
 
 ```text
-Nguồn dữ liệu
+Data source
     → intermediate operations: filter, map, limit...
     → terminal operation: forEach, collect, reduce, findFirst...
 ```
 
-Ví dụ thuần Java:
+Pure Java example:
 
 ```java
 import java.util.stream.Stream;
@@ -68,49 +68,49 @@ Stream<String> pipeline = Stream.of("a", "bb", "ccc")
         .filter(value -> value.length() >= 2)
         .map(String::toUpperCase);
 
-// Chưa có yêu cầu duyệt pipeline ở đây.
+// No request to traverse the pipeline yet.
 
 try (Stream<String> values = pipeline) {
     values.forEach(System.out::println);
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 BB
 CCC
 ```
 
-Các intermediate operation mô tả việc xử lý. Khi terminal operation bắt đầu tiêu thụ, pipeline mới thực hiện phần tính toán cần thiết trên nguồn. `limit` là intermediate operation có thể cắt ngắn; `findFirst` là terminal operation có thể kết thúc sớm. Đây là ngữ nghĩa của Java Stream, trình bày trong [tài liệu package java.util.stream](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/package-summary.html).
+Intermediate operations describe the processing. Only when the terminal operation begins consuming does the pipeline perform the necessary computation on the source. `limit` is an intermediate operation that can short-circuit; `findFirst` is a terminal operation that can terminate early. These are the semantics of Java Streams, described in the [java.util.stream package documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/package-summary.html).
 
-### 2.1. Lazy pipeline không có nghĩa là chưa truy cập database
+### 2.1. A Lazy Pipeline Does Not Mean the Database Has Not Been Accessed
 
-Với stream từ repository, có ít nhất hai mốc khác nhau:
+With a stream from a repository, there are at least two distinct milestones:
 
-1. Gọi repository để tạo hoặc thực thi truy vấn, nhận một nguồn kết quả.
-2. Duyệt nguồn kết quả và áp dụng pipeline Java.
+1. Calling the repository to create or execute the query and receive a result source.
+2. Traversing the result source and applying the Java pipeline.
 
-Store, persistence provider và driver quyết định thời điểm gửi truy vấn, mở cursor, tải batch đầu hoặc buffer dữ liệu. Không có quy tắc chung rằng SQL chỉ được gửi khi gọi `forEach`.
+The store, persistence provider, and driver decide when to send the query, open a cursor, fetch the initial batch, or buffer data. There is no universal rule that SQL is only sent when `forEach` is called.
 
-Vì vậy, ngay cả khi chưa gọi terminal operation, stream đã nhận vẫn có thể đang sở hữu tài nguyên cần được đóng.
+Therefore, even before a terminal operation is invoked, a received stream may already hold resources that must be closed.
 
-### 2.2. Đọc từng phần tử ở Java không đồng nghĩa mỗi phần tử là một lượt mạng
+### 2.2. Reading Element by Element in Java Does Not Mean One Network Round Trip per Element
 
-Giả sử ứng dụng gọi xử lý lần lượt 10.000 hóa đơn. Driver có thể tải nhiều hàng trong một lần rồi cung cấp chúng cho Java từng hàng một.
+Suppose the application processes 10,000 invoices sequentially. The driver may fetch multiple rows in a single batch and then supply them to Java one row at a time.
 
-Cần phân biệt:
+You must distinguish between:
 
-- Số phần tử mà pipeline đã xử lý.
-- Số hàng driver đã tải vào buffer.
-- Số hàng database đã phải đọc hoặc sắp xếp.
-- Số lượt trao đổi mạng.
+- The number of elements the pipeline has processed.
+- The number of rows the driver has loaded into its buffer.
+- The number of rows the database had to read or sort.
+- The number of network round trips.
 
-Bốn con số này có thể khác nhau rất nhiều. Một pipeline chỉ xử lý mười phần tử không chứng minh rằng database chỉ làm công việc tương ứng với mười hàng.
+These four numbers can differ significantly. A pipeline processing only ten elements does not prove that the database only performed work corresponding to ten rows.
 
-## 3. Quy tắc sở hữu: nhận stream tài nguyên thì phải đóng
+## 3. Ownership Rule: If You Receive a Resource-Backed Stream, You Must Close It
 
-Stream truy vấn có thể bao bọc cursor và tài nguyên đặc thù của store. Cách sử dụng mặc định nên là `try-with-resources`:
+A query stream may wrap a cursor and store-specific resources. The default usage pattern should be `try-with-resources`:
 
 ```java
 try (Stream<Invoice> invoices =
@@ -121,13 +121,13 @@ try (Stream<Invoice> invoices =
 }
 ```
 
-Phạm vi `try` biểu thị rõ nơi được phép tiêu thụ và nơi kết thúc quyền sở hữu tài nguyên. Khi đóng stream, hạ tầng có cơ hội giải phóng tài nguyên truy vấn; việc trả connection về pool còn phụ thuộc phạm vi transaction và cơ chế quản lý connection.
+The `try` scope clearly indicates where consumption is permitted and where resource ownership ends. When the stream closes, the infrastructure gets the chance to release query resources; returning the connection to the pool still depends on the transaction scope and connection management mechanism.
 
-### 3.1. Terminal operation không thay thế close()
+### 3.1. A Terminal Operation Does Not Replace close()
 
-Đọc hết bằng `forEach`, tính `count`, hay nhận kết quả từ `findFirst` không tự tạo một lệnh `close()` cho mọi nguồn stream.
+Consuming everything with `forEach`, computing `count`, or retrieving a result from `findFirst` does not automatically invoke `close()` for every stream source.
 
-Ví dụ cần quản lý đóng dù chỉ lấy một phần tử:
+Example requiring close management even when taking only one element:
 
 ```java
 try (Stream<Invoice> invoices =
@@ -139,45 +139,45 @@ try (Stream<Invoice> invoices =
 }
 ```
 
-Trường hợp không có hóa đơn phù hợp cũng đi qua cùng cơ chế đóng. Không nên bỏ `try-with-resources` chỉ vì nghĩ kết quả sẽ rỗng hoặc pipeline thường kết thúc sớm.
+Cases with no matching invoices also go through the same close mechanism. Do not omit `try-with-resources` simply because you assume the result will be empty or the pipeline usually finishes early.
 
-Java Stream triển khai `AutoCloseable`; stream có nguồn tài nguyên cần được đóng sau sử dụng. Xem [hợp đồng Stream của Java](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html).
+Java `Stream` implements `AutoCloseable`; streams backed by resources must be closed after use. See [Java's Stream contract](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Stream.html).
 
-### 3.2. Exception không được làm mất bước giải phóng tài nguyên
+### 3.2. Exceptions Must Not Bypass Resource Release
 
-Nếu `process` ném exception, `try-with-resources` vẫn thực hiện đóng stream khi thoát khối. Đóng stream xử lý vòng đời nguồn dữ liệu; nó không chứng minh công việc nghiệp vụ đã hoàn tất.
+If `process` throws an exception, `try-with-resources` still closes the stream when exiting the block. Closing the stream handles the data source lifecycle; it does not mean the business operation succeeded.
 
-Đừng chỉ đặt `close()` ở dòng cuối của đường thành công:
+Do not place `close()` only at the end of the happy path:
 
 ```java
-// Không phù hợp với stream nắm giữ tài nguyên:
+// Not suitable for a resource-backed stream:
 Stream<Invoice> invoices =
         repository.findByTenantIdAndStatusAndCurrencyOrderByIdAsc(
                 tenantId, "OPEN", currency);
 
-invoices.forEach(this::process); // Nếu lỗi, dòng close bên dưới bị bỏ qua.
+invoices.forEach(this::process); // If an error occurs, the close call below is skipped.
 invoices.close();
 ```
 
-### 3.3. Một stream chỉ dùng cho một lần tiêu thụ
+### 3.3. A Stream Can Only Be Consumed Once
 
-Sau khi đã thực hiện terminal operation, không sử dụng lại cùng pipeline:
+After a terminal operation has been executed, do not reuse the same pipeline:
 
 ```java
-// Sai về vòng đời sử dụng:
+// Incorrect usage lifecycle:
 long total = invoices.count();
 invoices.forEach(this::process);
 ```
 
-Nếu cần cả số lượng và xử lý kết quả, hãy thiết kế một lượt xử lý phù hợp hoặc dùng truy vấn đếm riêng. Hai truy vấn độc lập còn cần được xét về tính nhất quán khi dữ liệu thay đổi.
+If you need both the count and result processing, design a suitable single-pass workflow or use a separate count query. Two independent queries also need to be evaluated for consistency when data changes.
 
-Không xem một biến `Stream<T>` là một collection được cache để chia sẻ cho nhiều nơi.
+Do not treat a `Stream<T>` variable as a cached collection to be shared across multiple places.
 
-## 4. Ví dụ: xuất hóa đơn trong một phạm vi tài nguyên rõ ràng
+## 4. Example: Exporting Invoices Within a Clear Resource Scope
 
-Phần này minh họa một ứng dụng **Spring Data JPA imperative** đã có cấu hình repository, transaction manager và entity `Invoice`. Java dùng mức ngôn ngữ 17 để khai báo record.
+This section illustrates an **imperative Spring Data JPA** application with configured repository, transaction manager, and `Invoice` entity. Java uses language level 17 to declare a record.
 
-Mô hình nghiệp vụ:
+Domain model:
 
 ```text
 Invoice
@@ -188,9 +188,9 @@ Invoice
 └── amount: BigDecimal
 ```
 
-Giả sử entity được mapping hợp lệ, có getter tương ứng và các thuộc tính cần xuất không null. Query chỉ lấy hóa đơn `OPEN` của đúng tenant và loại tiền đã chọn.
+Assume the entity is validly mapped, has corresponding getters, and the exported properties are non-null. The query fetches only `OPEN` invoices for the specified tenant and currency.
 
-### 4.1. Khai báo query method
+### 4.1. Declaring the Query Method
 
 ```java
 import java.util.stream.Stream;
@@ -206,11 +206,11 @@ public interface InvoiceRepository extends Repository<Invoice, Long> {
 }
 ```
 
-`Repository` là abstraction chung. Cách tạo truy vấn và cách cấp stream do module JPA thực hiện trong ví dụ này.
+`Repository` is the common abstraction. How the query is generated and how the stream is provided are handled by the JPA module in this example.
 
-Bộ lọc nằm trong query method, còn `OrderByIdAsc` xác định thứ tự của nguồn kết quả. Không dựa vào thứ tự lưu trữ tự nhiên để quyết định thứ tự xuất.
+Filters reside in the query method, while `OrderByIdAsc` defines the ordering of the result source. Do not rely on natural storage order to determine export order.
 
-### 4.2. Tách dữ liệu xuất khỏi entity
+### 4.2. Decoupling Export Data from the Entity
 
 ```java
 import java.math.BigDecimal;
@@ -229,9 +229,9 @@ public record InvoiceLine(
 }
 ```
 
-DTO chỉ chứa các giá trị cần xuất. Không đưa proxy quan hệ lazy vào DTO rồi kỳ vọng nó còn đọc được sau khi persistence context đã kết thúc.
+The DTO contains only the values needed for export. Do not put lazy association proxies into a DTO and expect them to remain readable after the persistence context has ended.
 
-### 4.3. Tiêu thụ bên trong service
+### 4.3. Consuming Inside a Service
 
 ```java
 import java.util.Objects;
@@ -270,35 +270,35 @@ public class InvoiceExportService {
 }
 ```
 
-Hợp đồng của ví dụ:
+Contract of the example:
 
-- Tenant được xác định bởi tầng ứng dụng và truyền vào truy vấn.
-- Caller gọi service qua Spring bean có transaction interception hoạt động.
-- `sink` xử lý đồng bộ từng DTO trước khi trả quyền điều khiển.
-- Service sở hữu stream repository và đóng nó.
-- Caller sở hữu tài nguyên của `sink`, chẳng hạn writer của tệp xuất.
-- Lỗi từ `sink` được truyền ra; ví dụ không âm thầm bỏ qua một hóa đơn.
+- The tenant is determined by the application layer and passed into the query.
+- The caller invokes the service through a Spring bean with active transaction interception.
+- `sink` processes each DTO synchronously before returning control.
+- The service owns the repository stream and closes it.
+- The caller owns the resources of `sink`, such as an export file writer.
+- Errors from `sink` propagate out; the example does not silently skip an invoice.
 
-`forEachOrdered` sử dụng thứ tự gặp phần tử của stream nếu có. Nguồn ví dụ đã khai báo sắp xếp theo id; không dùng toán tử Java để thay thế yêu cầu sắp xếp trong truy vấn.
+`forEachOrdered` respects the stream's encounter order if one exists. The example source declares sorting by id; do not use Java operators to replace the query's sorting requirement.
 
-Đây là cấu trúc vòng đời, không phải bảo đảm rằng mọi lần xuất lớn đều dùng bộ nhớ cố định. Tác động của entity và persistence context được xét ở phần sau.
+This is a lifecycle structure, not a guarantee that every large export uses constant memory. The impact of entities and the persistence context is examined in a later section.
 
-## 5. Transaction phải bao trùm lúc tiêu thụ, không chỉ lúc tạo stream
+## 5. The Transaction Must Cover Consumption, Not Just Stream Creation
 
-Với JPA trong ví dụ trên, service giữ transaction trong khi mở, duyệt và đóng stream:
+With JPA in the example above, the service holds the transaction while opening, traversing, and closing the stream:
 
 ```text
-Bắt đầu transaction
-    → gọi repository
-    → nhận stream
-    → duyệt, ánh xạ, đưa dữ liệu sang sink
-    → đóng stream
-Kết thúc transaction
+Begin transaction
+    → call repository
+    → receive stream
+    → traverse, map, pass data to sink
+    → close stream
+End transaction
 ```
 
-Query method do ứng dụng khai báo trong Spring Data JPA không tự có toàn bộ cấu hình transaction mặc định của các phương thức CRUD kế thừa. Đặt ranh giới tại service giúp biểu thị đơn vị công việc. Xem [transactionality của Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
+Application-declared query methods in Spring Data JPA do not automatically inherit all default transaction configurations of inherited CRUD methods. Placing the boundary at the service expresses the unit of work. See [Spring Data JPA transactionality](https://docs.spring.io/spring-data/jpa/reference/jpa/transactions.html).
 
-### 5.1. Bẫy trả stream ra ngoài service
+### 5.1. Pitfall: Returning a Stream Outside the Service
 
 ```java
 @Transactional(readOnly = true)
@@ -309,16 +309,16 @@ public Stream<Invoice> openInvoices(String tenantId, String currency) {
 }
 ```
 
-Nếu transaction của lời gọi này là transaction ngoài cùng, nó kết thúc khi phương thức trả về. Caller nhận một pipeline chưa tiêu thụ nhưng nguồn dữ liệu có thể không còn hợp lệ lúc caller bắt đầu duyệt.
+If this call's transaction is the outermost transaction, it ends when the method returns. The caller receives an unconsumed pipeline, while the data source may no longer be valid when the caller starts iterating.
 
-Đặt `@Transactional` chỉ trên phương thức repository cũng không tự mở rộng transaction đến hết quá trình caller sử dụng đối tượng trả về.
+Placing `@Transactional` only on the repository method also does not automatically extend the transaction until the caller finishes using the returned object.
 
-Một API cố ý chuyển quyền sở hữu stream cho caller vẫn có thể được thiết kế, nhưng phải quy định cả phạm vi tài nguyên lẫn transaction cần duy trì. Chỉ thêm chú thích “caller phải close” chưa giải quyết vòng đời transaction.
+An API that intentionally transfers stream ownership to the caller can still be designed, but it must specify both the resource scope and the transaction that needs to be maintained. Merely adding a comment saying "caller must close" does not solve the transaction lifecycle.
 
-### 5.2. Bẫy trả pipeline từ một khối đã đóng
+### 5.2. Pitfall: Returning a Pipeline from a Closed Block
 
 ```java
-// Sai: nguồn đã bị đóng trước khi caller tiêu thụ.
+// Wrong: the source is closed before the caller consumes it.
 public Stream<InvoiceLine> openLines(
         String tenantId, String currency) {
 
@@ -332,63 +332,63 @@ public Stream<InvoiceLine> openLines(
 }
 ```
 
-`map` không tách dữ liệu khỏi nguồn ngay lập tức. Đối tượng trả về vẫn phụ thuộc pipeline vừa bị đóng.
+`map` does not immediately detach data from the source. The returned object still depends on the pipeline that has just been closed.
 
-Nếu cần trả dữ liệu độc lập khỏi nguồn, có thể materialize một tập kết quả **đã giới hạn phù hợp** thành DTO bên trong phạm vi tài nguyên. Với dữ liệu lớn, cân nhắc xử lý đồng bộ qua callback hoặc chia công việc thành các cửa sổ.
+If you need to return data independent of the source, you can materialize an **appropriately bounded** result set into DTOs inside the resource scope. For large datasets, consider synchronous processing via a callback or splitting the work into windows.
 
-### 5.3. Annotation cần được thực thi bởi hạ tầng Spring
+### 5.3. Annotations Must Be Enforced by Spring Infrastructure
 
-Trong chế độ proxy thông thường, việc một phương thức trong cùng đối tượng gọi trực tiếp phương thức khác của nó không tự tạo transaction interception mới.
+In standard proxy mode, one method on the same object directly calling another method on itself does not trigger new transaction interception.
 
-Ví dụ, thêm `@Transactional` lên `exportOpen` rồi gọi `this.exportOpen(...)` từ một phương thức không có transaction không tạo ra cùng hiệu quả như lời gọi qua proxy.
+For example, adding `@Transactional` to `exportOpen` and then calling `this.exportOpen(...)` from a non-transactional method does not produce the same effect as calling through the proxy.
 
-Cần bảo đảm cấu hình transaction hoạt động và lời gọi đi qua ranh giới bean phù hợp. Xem [cách Spring thực thi @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+Ensure transaction configuration is active and calls cross the appropriate bean boundary. See [how Spring applies @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-## 6. Pipeline Java không tự trở thành truy vấn của store
+## 6. Java Pipelines Do Not Automatically Become Store Queries
 
-Xét hai ý định:
+Consider two intents:
 
 ```java
-// Query đã giới hạn theo tenant, trạng thái và loại tiền.
+// Query already restricted by tenant, status, and currency.
 repository.findByTenantIdAndStatusAndCurrencyOrderByIdAsc(
         tenantId, "OPEN", currency);
 ```
 
-và:
+and:
 
 ```java
-// Giả sử đây là stream của một query có phạm vi rộng hơn.
+// Suppose this is a stream from a broader-scoped query.
 invoices.filter(invoice -> "OPEN".equals(invoice.getStatus()))
         .filter(invoice -> currency.equals(invoice.getCurrency()))
         .limit(100);
 ```
 
-Các lambda trong `filter` chạy trong pipeline Java. Spring Data không tự dịch chúng thành predicate của derived query hay JPQL.
+The lambdas in `filter` run inside the Java pipeline. Spring Data does not automatically translate them into derived query or JPQL predicates.
 
-Với cách thứ hai, ứng dụng có thể phải nhận nhiều hóa đơn rồi mới tìm được 100 hóa đơn phù hợp. Driver cũng có thể đã tải thêm dữ liệu trước khi pipeline dừng.
+With the second approach, the application might have to receive many invoices before finding 100 matching ones. The driver may also have fetched additional data before the pipeline stops.
 
-| Yêu cầu | Nên biểu diễn ở đâu khi store hỗ trợ? |
+| Requirement | Where should it be expressed when the store supports it? |
 | --- | --- |
-| Phạm vi tenant | Điều kiện truy vấn |
-| Trạng thái hóa đơn | Điều kiện truy vấn |
-| Chỉ lấy một số cột | Projection hoặc lựa chọn trường của query |
-| Thứ tự kết quả | Sắp xếp của query |
-| Giới hạn số kết quả | Cơ chế limit/paging được module hỗ trợ |
-| Chuyển dữ liệu sang định dạng xuất | Tầng ứng dụng sau khi đọc |
+| Tenant scope | Query condition |
+| Invoice status | Query condition |
+| Selecting only certain columns | Query projection or field selection |
+| Result ordering | Query sorting |
+| Limiting result count | Module-supported limit/paging mechanism |
+| Transforming data to export format | Application layer after reading |
 
-Đẩy điều kiện phù hợp xuống store giúp giảm dữ liệu phải truyền. Chuyển định dạng, mã hóa nội dung hoặc ghép một giá trị trình bày vẫn có thể là trách nhiệm hợp lý của pipeline Java.
+Pushing appropriate conditions down to the store reduces the data transferred. Format conversion, content encoding, or assembling a presentation value can still be legitimate responsibilities of the Java pipeline.
 
-Không dùng filter ở Java như ranh giới cách ly tenant. Việc truy vấn đúng phạm vi ngay từ nguồn còn tránh đưa dữ liệu tenant khác vào tiến trình xử lý.
+Do not use Java-side filtering as a tenant isolation boundary. Querying the exact scope directly at the source also avoids bringing another tenant's data into the processing flow.
 
-### 6.1. limit ở Java và giới hạn query là hai việc khác nhau
+### 6.1. Java limit and Query Limiting Are Different Things
 
-`stream.limit(100)` giới hạn số phần tử tiếp tục đi qua pipeline. Nó không mang hợp đồng “đặt giới hạn 100 vào truy vấn database”.
+`stream.limit(100)` limits the number of elements that continue through the pipeline. It does not carry a contract of "put a limit of 100 on the database query".
 
-Nếu nghiệp vụ chỉ cần một số lượng nhỏ, dùng cách giới hạn được module hỗ trợ ngay ở query. Không tự ghép mọi kiểu tham số `Limit`, `Pageable` hoặc keyword vào mọi store mà chưa xác định hợp đồng tương ứng.
+If the business logic only needs a small count, use the limiting mechanism supported by the module directly in the query. Do not blindly combine `Limit`, `Pageable`, or query keywords across all stores without verifying their respective contracts.
 
-### 6.2. sorted ở Java không tạo index cho database
+### 6.2. Java sorted Does Not Create a Database Index
 
-Gọi:
+Calling:
 
 ```java
 invoices.sorted(Comparator.comparing(Invoice::getAmount))
@@ -396,22 +396,22 @@ invoices.sorted(Comparator.comparing(Invoice::getAmount))
         .forEach(this::process);
 ```
 
-có thể phải tiêu thụ và giữ nhiều phần tử để biết 100 hóa đơn nhỏ nhất trong toàn bộ nguồn. Thao tác trông ngắn gọn nhưng không còn đặc tính xử lý từng hàng với bộ đệm nhỏ.
+may have to consume and retain many elements in order to determine the 100 smallest invoices in the entire source. The operation looks concise, but it loses row-by-row processing with a small buffer.
 
-Nếu cần tìm 100 hóa đơn nhỏ nhất, hãy biểu diễn yêu cầu sort và limit ở query, rồi đánh giá index cùng kế hoạch thực thi phù hợp.
+If you need the 100 smallest invoices, express the sort and limit requirements in the query, and evaluate appropriate indexes and execution plans.
 
-## 7. Streaming không tự bảo đảm bộ nhớ O(1)
+## 7. Streaming Does Not Automatically Guarantee O(1) Memory
 
-Cần xem bộ nhớ tại nhiều tầng:
+Memory must be examined across multiple layers:
 
-| Tầng | Ví dụ dữ liệu được giữ |
+| Layer | Examples of retained data |
 | --- | --- |
-| Driver | Batch dữ liệu hoặc buffer của result set |
-| Persistence provider | Entity được quản lý và thông tin phục vụ persistence context |
-| Pipeline | Trạng thái của thao tác như `sorted`, `distinct` |
-| Ứng dụng | Danh sách gom kết quả, buffer xuất, hàng đợi công việc |
+| Driver | Data batches or result set buffers |
+| Persistence provider | Managed entities and persistence context tracking metadata |
+| Pipeline | Stateful operations such as `sorted`, `distinct` |
+| Application | Collected lists, export buffers, work queues |
 
-### 7.1. Gom tất cả kết quả sẽ làm mất lợi ích ở đầu ra
+### 7.1. Collecting All Results Defeats the Benefit at the Output
 
 ```java
 try (Stream<Invoice> invoices = openQuery()) {
@@ -419,129 +419,129 @@ try (Stream<Invoice> invoices = openQuery()) {
 }
 ```
 
-Nguồn có thể được đọc tăng dần, nhưng biến `all` vẫn giữ toàn bộ phần tử. Nếu mục tiêu là xuất một tệp lớn, tiêu thụ trực tiếp từng dòng thường phù hợp hơn việc tạo một danh sách khổng lồ.
+The source may be read incrementally, yet the `all` variable still holds all elements. If the goal is exporting a large file, consuming row by row directly is usually more suitable than building a massive list.
 
-`openQuery()` ở đoạn minh họa đại diện cho phương thức mở query có hợp đồng tài nguyên đã xác định; nó không phải API có sẵn của Spring Data.
+`openQuery()` in the illustrative snippet represents a query-opening method with a defined resource contract; it is not a built-in Spring Data API.
 
-### 7.2. Entity JPA có thể được persistence context giữ lại
+### 7.2. JPA Entities May Be Retained by the Persistence Context
 
-Trong luồng đọc entity, việc ứng dụng không thêm entity vào `List` chưa chứng minh entity đã được loại khỏi bộ nhớ. Persistence context có thể tiếp tục quản lý chúng trong thời gian transaction tồn tại.
+When streaming entities, the fact that the application does not add entities to a `List` does not prove those entities have been removed from memory. The persistence context may continue managing them for the lifetime of the transaction.
 
-Các hướng thiết kế cần cân nhắc theo provider:
+Design directions to consider depending on the provider:
 
-- Query trả DTO hoặc scalar projection được hỗ trợ, tránh materialize entity không cần thiết.
-- Chia công việc thành các đơn vị có phạm vi persistence context hữu hạn.
-- Dùng API cursor/stream và cấu hình đọc phù hợp của provider khi cần.
+- Query for supported DTOs or scalar projections, avoiding unnecessary entity materialization.
+- Split work into units with a bounded persistence context scope.
+- Use provider-appropriate cursor/stream APIs and read configurations when needed.
 
-Không rải `clear()` hay detach tùy ý vào một transaction đang có công việc khác. Việc thay đổi trạng thái quản lý entity phải gắn với thiết kế cụ thể, đặc biệt khi còn thay đổi chưa được flush.
+Do not arbitrarily scatter `clear()` or detach calls inside a transaction that has other ongoing work. Changing entity management state must align with a specific design, especially when unflushed changes exist.
 
-### 7.3. Fetch size không đồng nghĩa giới hạn tổng kết quả
+### 7.3. Fetch Size Does Not Mean Total Result Limit
 
-Fetch size thường liên quan đến cách driver lấy dữ liệu theo đợt; nó không có nghĩa query chỉ được trả tối đa bấy nhiêu hàng.
+Fetch size generally relates to how the driver retrieves data in batches; it does not mean the query can return at most that many rows.
 
-Hiệu lực của cấu hình phụ thuộc database, driver và provider. Không có một giá trị fetch size chung mà Commons bảo đảm sẽ bật streaming hiệu quả trên mọi hệ thống.
+Configuration effectiveness depends on the database, driver, and provider. There is no universal fetch size value that Commons guarantees will enable efficient streaming across all systems.
 
-Cần quan sát lượng bộ nhớ, tốc độ đọc và thời gian giữ connection thực tế thay vì chỉ kiểm tra chữ ký `Stream<T>`.
+Observe actual memory usage, read throughput, and connection hold time instead of merely checking the `Stream<T>` signature.
 
-## 8. Thread, parallel và reactive là những quyết định khác
+## 8. Threads, Parallelism, and Reactive Are Different Decisions
 
-Một stream truy vấn imperative thường được tiêu thụ theo luồng gọi đồng bộ. Chuyển sang parallel không tự tạo nhiều cursor độc lập hoặc chia query cho database.
+An imperative query stream is normally consumed synchronously on the calling thread. Switching to parallel does not automatically create multiple independent cursors or split the query for the database.
 
 ```java
-// Không dùng như một cách mặc định để tăng tốc truy vấn JPA.
+// Do not use as a default way to speed up JPA queries.
 invoices.parallel().forEach(this::process);
 ```
 
-Với JPA, persistence context và transaction gắn với ngữ cảnh thực thi cần được giữ đúng. Xử lý entity ở các thread ngoài phạm vi phù hợp có thể gây lỗi hoặc hành vi không an toàn.
+With JPA, the persistence context and transaction are bound to the execution context and must be preserved properly. Processing entities on threads outside the appropriate scope can cause errors or unsafe behavior.
 
-Tương tự, chuyển một stream đang mở sang executor rồi để service trả về làm tách quá trình duyệt khỏi phạm vi đã mở tài nguyên.
+Similarly, handing an open stream off to an executor and letting the service return detaches traversal from the scope where the resource was opened.
 
-Nếu công việc cần chạy nền, hãy thiết kế để worker mở và tiêu thụ truy vấn trong phạm vi tài nguyên của chính nó. Nếu cần xử lý CPU song song, có thể tách các batch DTO hữu hạn rồi xử lý độc lập, đồng thời kiểm soát kích thước hàng đợi.
+If work needs to run in the background, design the worker to open and consume the query within its own resource scope. If parallel CPU processing is needed, you can split finite DTO batches and process them independently while controlling queue size.
 
-`Stream<T>` của Java cũng không cung cấp hợp đồng backpressure hay I/O không chặn như một repository reactive. Việc bọc stream blocking vào kiểu reactive không tự thay driver và nguồn truy vấn thành reactive.
+Java `Stream<T>` also does not provide a backpressure contract or non-blocking I/O like a reactive repository. Wrapping a blocking stream into a reactive type does not automatically turn the driver and query source into reactive ones.
 
-## 9. Transaction dài và nguồn tiêu thụ chậm
+## 9. Long Transactions and Slow Consumers
 
-Giả sử một lần xuất có 300.000 dòng, còn `sink` gửi từng dòng qua một dịch vụ mạng chậm. Stream có thể giữ tài nguyên truy vấn trong suốt thời gian chờ.
+Suppose an export has 300,000 rows, and `sink` sends each row over a slow network service. The stream can keep query resources open for the entire wait duration.
 
-Các chi phí cần đánh giá từ thiết kế này:
+Costs to evaluate from this design:
 
-- Connection có thể bị giữ lâu, làm giảm số connection còn phục vụ request khác.
-- Transaction kéo dài có thể tăng chi phí quản lý phiên bản hoặc ảnh hưởng khóa, tùy database và isolation.
-- Cursor hoặc transaction có thể hết thời gian chờ trước khi xử lý xong.
-- Lỗi ở dòng gần cuối làm việc khởi động lại toàn bộ trở nên đắt.
+- Connections can be held for a long time, reducing the number of connections available for other requests.
+- Long-running transactions can increase version management overhead or affect locks, depending on the database and isolation level.
+- The cursor or transaction may time out before processing finishes.
+- A failure near the last row makes restarting from scratch expensive.
 
-`readOnly = true` là một phần cấu hình transaction, không phải cam kết rằng transaction không giữ tài nguyên hoặc dữ liệu luôn là một snapshot bất biến.
+`readOnly = true` is a transaction configuration setting, not a guarantee that the transaction holds no resources or that data is always an immutable snapshot.
 
-Khi công việc cần nghỉ giữa các đợt, tiếp tục sau lỗi hoặc tách khỏi tốc độ của client, có thể dùng các trang/cửa sổ hữu hạn. Keyset scrolling là một lựa chọn khi module hỗ trợ và thứ tự đáp ứng yêu cầu. Cách này cần thiết kế mốc tiếp tục; nó không tự xuất hiện từ một Java Stream.
+When work needs pauses between batches, resumption after failure, or decoupling from client speed, finite pages/windows can be used. Keyset scrolling is an option when the module supports it and ordering meets requirements. This approach requires designing a resumption checkpoint; it does not appear automatically from a Java Stream.
 
-Sự khác nhau cốt lõi:
+The core difference:
 
 ```text
-Stream tài nguyên:
-    giữ một nguồn đang mở trong lúc duyệt
+Resource stream:
+    keeps a source open during traversal
 
-Đọc theo cửa sổ:
-    nhận một nhóm hữu hạn
-    → kết thúc phạm vi đọc của nhóm
-    → xử lý
-    → đọc nhóm tiếp theo
+Windowed reading:
+    fetch a finite batch
+    → end the batch read scope
+    → process
+    → fetch next batch
 ```
 
-Mỗi cách có yêu cầu nhất quán và chi phí riêng; chọn theo đơn vị công việc thực tế.
+Each approach has its own consistency requirements and costs; choose according to the actual unit of work.
 
-## 10. Lỗi giữa chừng: đóng tài nguyên và khôi phục nghiệp vụ
+## 10. Mid-Stream Failures: Resource Closing and Business Recovery
 
-Giả sử service đã chuyển 700 dòng sang tệp rồi dòng 701 gặp lỗi chuyển đổi.
+Suppose the service has transferred 700 rows to a file and row 701 encounters a conversion error.
 
-`try-with-resources` bảo đảm thực hiện bước đóng khi thoát phạm vi. Nhưng 700 dòng đã ghi không tự biến mất chỉ vì transaction database rollback.
+`try-with-resources` guarantees that closing executes upon exiting the scope. However, the 700 already-written rows do not disappear simply because the database transaction rolls back.
 
-Tương tự, nếu `sink` đã gọi một dịch vụ ngoài, transaction JPA không tự hoàn tác tác động ở dịch vụ đó.
+Similarly, if `sink` has called an external service, a JPA transaction does not automatically undo the effect on that service.
 
-Cần phân biệt:
+You must distinguish between:
 
-| Vấn đề | Điều cần thiết kế |
+| Concern | What must be designed |
 | --- | --- |
-| Giải phóng nguồn truy vấn | Đóng stream đúng phạm vi |
-| Hoàn tất tệp xuất | Cơ chế tệp tạm, đánh dấu hoàn tất hoặc thay thế kết quả phù hợp |
-| Gửi lại sau lỗi | Khóa idempotency hoặc cách nhận diện phần tử đã xử lý |
-| Tiếp tục một tác vụ lớn | Checkpoint và thứ tự ổn định theo cơ chế đọc được chọn |
-| Đọc lại cùng tập dữ liệu | Yêu cầu về mốc thời gian, snapshot hoặc isolation |
+| Releasing query resources | Closing the stream in the right scope |
+| Finalizing an export file | Temporary file mechanism, completion marker, or appropriate result replacement |
+| Retrying after failure | Idempotency keys or a way to identify already-processed elements |
+| Resuming a large job | Checkpoints and stable ordering matching the chosen reading mechanism |
+| Re-reading the same dataset | Requirements for point-in-time, snapshot, or isolation |
 
-Không mặc định retry toàn bộ pipeline là an toàn. Lần truy vấn sau có thể nhìn thấy dữ liệu khác, còn đầu ra trước lỗi vẫn tồn tại.
+Do not assume retrying the entire pipeline is safe by default. A subsequent query may see different data, while pre-error output still exists.
 
-Đây cũng là lý do ví dụ `Consumer<InvoiceLine>` cần hợp đồng rõ: nó xử lý đồng bộ, nhưng việc hoàn tác đầu ra là trách nhiệm của quy trình xuất.
+This is also why the `Consumer<InvoiceLine>` example needs a clear contract: it processes synchronously, while undoing output is the responsibility of the export workflow.
 
-## 11. Khả năng chung và chi tiết theo loại kho dữ liệu
+## 11. Common Capabilities vs. Data Store-Specific Details
 
-| Ngữ cảnh | Điều có thể dùng từ bài này | Điều cần xác định riêng |
+| Context | What can be applied from this lesson | What must be verified separately |
 | --- | --- | --- |
-| Repository imperative hỗ trợ `Stream<T>` | Quyền sở hữu stream, đóng tài nguyên và một lần tiêu thụ | Cách thực thi query và tài nguyên nền |
-| Spring Data JPA | Ranh giới service và transaction trong ví dụ | Provider, driver, fetch behavior, persistence context |
-| Spring Data MongoDB imperative | Có query method trả Stream đọc và chuyển đổi khi duyệt | Vòng đời cursor, session và cấu hình phù hợp |
-| Module không hỗ trợ query trả Stream | Các kiến thức pipeline Java vẫn hữu ích | Chọn return type hoặc API đọc được module hỗ trợ |
-| Repository reactive | Thiết kế vòng đời theo API reactive | Subscription, cancellation và hạ tầng reactive của module |
+| Imperative repository supporting `Stream<T>` | Stream ownership, resource closing, and single consumption | Query execution mechanics and underlying resources |
+| Spring Data JPA | Service and transaction boundaries in the example | Provider, driver, fetch behavior, persistence context |
+| Imperative Spring Data MongoDB | Supports query methods returning Stream that read and convert during traversal | Cursor lifecycle, session, and appropriate configuration |
+| Module not supporting Stream-returning queries | Java pipeline knowledge remains useful | Choosing a return type or reading API supported by the module |
+| Reactive repository | Lifecycle design according to reactive APIs | Subscription, cancellation, and the module's reactive infrastructure |
 
-Spring Data MongoDB có ví dụ query method `Stream<Person> findAllBy()` để đọc và chuyển đổi phần tử khi duyệt. Đây là khả năng của module cụ thể, không phải bằng chứng rằng mọi repository đều dùng cùng cơ chế. Xem [query methods của Spring Data MongoDB](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
+Spring Data MongoDB has an example query method `Stream<Person> findAllBy()` to read and convert elements during traversal. This is a capability of that specific module, not proof that every repository uses the same mechanism. See [Spring Data MongoDB query methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
 
-Không mang yêu cầu transaction của ví dụ JPA áp dụng nguyên xi cho mọi document store. Ngược lại, không vì một store có thể dùng cursor ngoài transaction kiểu JPA mà bỏ qua transaction cần thiết trong ứng dụng JPA.
+Do not apply the JPA example's transaction requirement verbatim to every document store. Conversely, do not omit the required transaction in a JPA application just because another store can use cursors outside a JPA-style transaction.
 
-## 12. Thực hành quan sát vòng đời
+## 12. Practicing Lifecycle Observation
 
-Các tình huống dưới đây giúp phân biệt việc pipeline cho ra kết quả với việc tài nguyên được quản lý đúng.
+The scenarios below help distinguish between a pipeline producing output and resources being managed properly.
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Query không trả phần tử | Phạm vi đóng vẫn được thực hiện |
-| Đọc hết kết quả | Tài nguyên truy vấn được giải phóng sau khi thoát phạm vi |
-| Chỉ gọi `findFirst` | Stream vẫn được đóng dù còn dữ liệu chưa tiêu thụ |
-| Callback ném exception | Bước đóng vẫn chạy, lỗi không bị nuốt |
-| Service trả stream rồi transaction kết thúc | Xác định lỗi vòng đời khi bắt đầu duyệt ở caller |
-| Chuyển sang `collect(toList())` với dữ liệu lớn | Phân biệt nguồn đọc dần với bộ nhớ đầu ra |
-| Sink xử lý chậm | Theo dõi thời gian giữ connection và transaction |
-| Truy cập quan hệ từ entity trong `map` | Quan sát truy vấn phụ và dữ liệu bị tải thêm |
+| Query returns no elements | Close scope still executes |
+| Reading all results | Query resources are released after exiting scope |
+| Calling only `findFirst` | Stream is still closed even with unconsumed data remaining |
+| Callback throws an exception | Close step still runs, error is not swallowed |
+| Service returns stream and transaction ends | Identify lifecycle error when caller begins traversal |
+| Switching to `collect(toList())` on large data | Distinguish incremental source from output memory |
+| Slow-processing sink | Monitor connection and transaction hold duration |
+| Accessing entity associations in `map` | Observe secondary queries and extra loaded data |
 
-### 12.1. Mô phỏng cơ chế close bằng Java thuần
+### 12.1. Simulating the Close Mechanism in Plain Java
 
 ```java
 import java.util.Optional;
@@ -561,59 +561,59 @@ System.out.println(first.orElseThrow()); // 10
 System.out.println(closed.get());        // true
 ```
 
-Ví dụ cho thấy `onClose` được gọi khi stream được đóng. Nó minh họa cấu trúc tài nguyên, không chứng minh một driver database đã đóng cursor đúng cách.
+This example shows `onClose` being invoked when the stream is closed. It illustrates the resource structure, not proof that a database driver has closed a cursor properly.
 
-Hợp đồng các close handler nằm trong [BaseStream.onClose và BaseStream.close](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/BaseStream.html). Với tích hợp database, cần quan sát bằng công cụ của provider, driver hoặc connection pool phù hợp.
+The contract for close handlers is defined in [BaseStream.onClose and BaseStream.close](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/BaseStream.html). For database integration, observe using appropriate provider, driver, or connection pool tools.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-### Câu 1: Chuyển List thành Stream
+### Question 1: Converting a List to a Stream
 
-Ứng dụng gọi repository trả `List<Invoice>`, sau đó gọi `list.stream()`. Việc này có giúp database trả dữ liệu qua cursor thay cho danh sách vừa nhận không?
+An application calls a repository returning `List<Invoice>`, then calls `list.stream()`. Does this make the database return data via a cursor instead of the received list?
 
-**Trả lời:** Không. Pipeline được tạo trên collection đã có. Muốn dùng streaming query phải có API và implementation của module hỗ trợ.
+**Answer:** No. The pipeline is created over an already-fetched collection. To use a streaming query, you must have an API and implementation from a supporting module.
 
-### Câu 2: Chưa có terminal operation
+### Question 2: No Terminal Operation Yet
 
-Đã nhận stream từ repository nhưng chưa gọi `forEach`. Có thể bỏ qua đóng vì “chưa chạy query” không?
+A stream has been received from a repository, but `forEach` has not been called yet. Can closing be skipped because "the query hasn't run yet"?
 
-**Trả lời:** Không. Lazy của pipeline Java không bảo đảm chưa mở tài nguyên database. Stream đã nhận cần nằm trong phạm vi quản lý đóng.
+**Answer:** No. Java pipeline laziness does not guarantee database resources have not been opened. A received stream must be inside a close-management scope.
 
-### Câu 3: Chỉ lấy phần tử đầu tiên
+### Question 3: Taking Only the First Element
 
-`findFirst()` đã trả kết quả. Có còn cần `try-with-resources` không?
+`findFirst()` has already returned a result. Is `try-with-resources` still needed?
 
-**Trả lời:** Có với stream tài nguyên. Kết thúc sớm việc tiêu thụ không thay thế việc đóng nguồn.
+**Answer:** Yes, for resource-backed streams. Early termination of consumption does not replace closing the source.
 
-### Câu 4: Service có @Transactional
+### Question 4: Service with @Transactional
 
-Service transactional trả về `Stream<Invoice>`; controller mới duyệt. Annotation đó đã đủ chưa?
+A transactional service returns `Stream<Invoice>`, and the controller iterates over it. Is that annotation sufficient?
 
-**Trả lời:** Chưa. Nếu transaction kết thúc khi service trả về thì quá trình duyệt diễn ra ngoài phạm vi cần thiết. Hãy tiêu thụ bên trong đơn vị công việc hoặc thiết kế rõ phạm vi mà caller duy trì.
+**Answer:** No. If the transaction ends when the service returns, iteration happens outside the required scope. Consume inside the unit of work or explicitly design the scope the caller maintains.
 
-### Câu 5: Giới hạn 100 dòng
+### Question 5: Limiting to 100 Rows
 
-Pipeline `filter(...).limit(100)` có cam kết query database chỉ đọc 100 hàng phù hợp không?
+Does the pipeline `filter(...).limit(100)` guarantee the database query only reads 100 matching rows?
 
-**Trả lời:** Không. Filter và limit đang chạy ở Java; store có thể phải cung cấp nhiều dữ liệu hơn. Đặt điều kiện và giới hạn phù hợp tại query khi được hỗ trợ.
+**Answer:** No. Filter and limit are running in Java; the store may have to supply far more data. Express appropriate conditions and limits at the query level when supported.
 
-### Câu 6: Không giữ List là đủ tiết kiệm bộ nhớ?
+### Question 6: Is Not Holding a List Enough to Save Memory?
 
-Ứng dụng chỉ `forEach` entity nên có thể khẳng định bộ nhớ không tăng theo số hàng không?
+If an application only runs `forEach` over entities, can it assert that memory will not grow with the number of rows?
 
-**Trả lời:** Không. Cần xem buffer của driver, persistence context, trạng thái pipeline và dữ liệu mà callback giữ lại.
+**Answer:** No. You must account for driver buffers, the persistence context, pipeline state, and data retained by the callback.
 
-### Câu 7: Rollback và đầu ra ngoài database
+### Question 7: Rollback and External Output
 
-Dòng 701 lỗi sau khi 700 dòng đã được gửi sang hệ thống khác. Transaction rollback có tự xóa 700 dòng đó không?
+Row 701 fails after 700 rows were already sent to another system. Does a transaction rollback automatically delete those 700 rows?
 
-**Trả lời:** Không. Đóng stream và rollback database không tự hoàn tác tác động bên ngoài. Quy trình cần chính sách khôi phục hoặc idempotency riêng.
+**Answer:** No. Closing the stream and rolling back the database do not automatically undo external effects. The workflow needs its own recovery or idempotency policy.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- Stream từ repository có thể gắn với tài nguyên đang mở; dùng phạm vi đóng rõ ràng.
-- Tính lười của pipeline không xác định toàn bộ thời điểm query hoặc cách driver tải dữ liệu.
-- Tiêu thụ trong khi tài nguyên và transaction cần thiết còn hiệu lực.
-- Đặt điều kiện, sort, projection và giới hạn ở tầng truy vấn khi phù hợp; pipeline Java không tự được dịch thành query.
-- Đánh giá bộ nhớ ở cả driver, persistence context, pipeline và đầu ra.
-- Chọn streaming, đọc theo cửa sổ hoặc reactive theo khả năng module và yêu cầu của tác vụ.
+- A stream from a repository may be backed by open resources; use an explicit close scope.
+- Pipeline laziness does not determine the exact query execution time or how the driver fetches data.
+- Consume while the required resources and transaction are still active.
+- Place filters, sorting, projections, and limits at the query layer when appropriate; Java pipelines are not automatically translated into queries.
+- Evaluate memory across the driver, persistence context, pipeline, and output.
+- Choose streaming, windowed reading, or reactive approaches based on module capabilities and task requirements.

@@ -1,21 +1,21 @@
-# Link là gì?
+# What is a Link?
 
-Trong REST API có hypermedia, một tài nguyên không chỉ trả về dữ liệu mà còn có thể chỉ ra những tài nguyên liên quan và các đường đi tiếp theo. Spring HATEOAS biểu diễn những mối quan hệ đó bằng Link. Mỗi link cung cấp một URI đích cùng relation mô tả ý nghĩa của mối quan hệ giữa tài nguyên hiện tại và tài nguyên đích.
+In a REST API with hypermedia, a resource not only returns data but can also point to related resources and next navigation paths. Spring HATEOAS represents these relationships using a Link. Each link provides a target URI along with a relation that describes the meaning of the relationship between the current resource and the target resource.
 
-Ví dụ, response của một đơn hàng có thể chứa link self để trỏ đến chính đơn hàng, link customer để dẫn đến khách hàng, link items để xem các dòng hàng và link cancel khi hành động hủy đang khả dụng. Client đọc relation để hiểu link có ý nghĩa gì rồi theo href để điều hướng.
+For example, an order response might contain a `self` link pointing to the order itself, a `customer` link leading to the customer, an `items` link to view line items, and a `cancel` link when the cancel action is available. The client reads the relation to understand what the link means and follows the `href` to navigate.
 
-Bài học này giới thiệu khái niệm Link, cấu trúc href và relation, các metadata thường gặp, relation chuẩn và relation tùy chỉnh, cách tạo Link bằng Spring HATEOAS, cách gắn link vào representation model và những giới hạn cần hiểu khi thiết kế hợp đồng hypermedia.
+This lesson introduces the Link concept, the structure of `href` and relation, common metadata, standard and custom relations, how to create a Link with Spring HATEOAS, how to attach links to a representation model, and the limitations to understand when designing a hypermedia contract.
 
-## 1. Link trong hypermedia là gì?
+## 1. What is a Link in hypermedia?
 
-Link là một mối quan hệ được công bố từ một tài nguyên đến một đích. Trong một biểu diễn hypermedia, link giúp client khám phá API từ response hiện tại thay vì phải biết trước mọi URL.
+A link is a published relationship from one resource to a target. In a hypermedia representation, links help the client discover the API from the current response instead of having to know every URL in advance.
 
-Một link cơ bản có hai thành phần:
+A basic link has two components:
 
-- **href**: URI của tài nguyên hoặc đích mà client có thể truy cập.
-- **rel (relation)**: tên quan hệ mô tả ý nghĩa của link đối với tài nguyên hiện tại.
+- **href**: the URI of the resource or target that the client can access.
+- **rel (relation)**: the relation name describing the meaning of the link with respect to the current resource.
 
-Ví dụ, tài nguyên đơn hàng có link:
+For example, an order resource has links:
 
 ~~~json
 {
@@ -35,55 +35,55 @@ Ví dụ, tài nguyên đơn hàng có link:
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- self trỏ đến chính đơn hàng ORD-42.
-- customer chỉ ra tài nguyên khách hàng liên quan.
-- items chỉ ra tập hợp các dòng hàng của đơn hàng.
+- `self` points to order ORD-42 itself.
+- `customer` indicates the related customer resource.
+- `items` indicates the collection of line items of the order.
 
-Client không cần tự ghép chuỗi "/orders/" với mã đơn hoặc tự đoán endpoint khách hàng. Nó đọc relation và theo href mà server cung cấp.
+The client does not need to concatenate the string `"/orders/"` with the order ID or guess the customer endpoint. It reads the relation and follows the `href` provided by the server.
 
-Link không phải dữ liệu nghiệp vụ như trạng thái, tổng tiền hay tên khách hàng. Nó là thông tin điều hướng và quan hệ giữa các tài nguyên. Một response có thể chứa cả dữ liệu và link, nhưng hai phần có vai trò khác nhau.
+A link is not business data such as status, total amount, or customer name. It is navigation information and relationships between resources. A response can contain both data and links, but the two parts have different roles.
 
-## 2. Hai thành phần cốt lõi: href và rel
+## 2. Two core components: href and rel
 
-### 2.1. href xác định đích
+### 2.1. href identifies the target
 
-href là URI mà client có thể sử dụng để truy cập đích của link. URI có thể là:
+`href` is the URI that the client can use to access the link target. A URI can be:
 
-- Absolute URI, ví dụ https://api.example.com/orders/ORD-42.
-- Relative URI, ví dụ /orders/ORD-42.
-- URI template, ví dụ /orders{?status,page,size}.
+- Absolute URI, for example https://api.example.com/orders/ORD-42.
+- Relative URI, for example /orders/ORD-42.
+- URI template, for example /orders{?status,page,size}.
 
-Absolute URI chứa scheme và authority; relative URI được phân giải theo URI cơ sở của response hoặc ngữ cảnh client. Cả hai đều có thể xuất hiện trong API, tùy cách triển khai và cấu hình máy chủ.
+An absolute URI includes scheme and authority; a relative URI is resolved against the base URI of the response or client context. Both can appear in an API, depending on implementation and server configuration.
 
-Không nên mặc định mọi link luôn là URL tuyệt đối. Ứng dụng có thể sử dụng relative URI, context path hoặc reverse proxy. Client cần xử lý URI theo chuẩn và ngữ cảnh response thay vì tự nối chuỗi.
+Do not assume every link is always an absolute URL. An application may use relative URIs, a context path, or a reverse proxy. The client needs to handle URIs according to standards and the response context rather than concatenating strings manually.
 
-### 2.2. rel mô tả ý nghĩa của mối quan hệ
+### 2.2. rel describes the meaning of the relationship
 
-Relation cho biết link có ý nghĩa gì đối với tài nguyên đang được biểu diễn. Ví dụ:
+A relation tells what the link means for the resource being represented. For example:
 
-| Relation | Ý nghĩa thường gặp |
+| Relation | Common meaning |
 |---|---|
-| self | Tài nguyên hiện tại |
-| collection | Tập hợp chứa tài nguyên |
-| item | Một phần tử của tập hợp |
-| next | Trang hoặc phần kết quả tiếp theo |
-| prev | Trang hoặc phần kết quả trước |
-| first | Trang đầu tiên |
-| last | Trang cuối cùng |
-| profile | Tài liệu mô tả profile của tài nguyên |
-| describedby | Tài liệu mô tả tài nguyên hoặc đích liên quan |
-| customer | Quan hệ nghiệp vụ do API định nghĩa |
-| cancel | Hành động hủy được API công bố |
+| self | The current resource |
+| collection | The collection containing the resource |
+| item | An element of the collection |
+| next | The next page or slice of results |
+| prev | The previous page or slice of results |
+| first | The first page |
+| last | The last page |
+| profile | A document describing the resource profile |
+| describedby | A document describing the resource or related target |
+| customer | A business relationship defined by the API |
+| cancel | A cancel action published by the API |
 
-Các relation chuẩn được đăng ký trong IANA Link Relation Types. API cũng có thể sử dụng relation mở rộng theo miền nghiệp vụ. Relation tùy chỉnh cần có tên ổn định, rõ nghĩa và được ghi nhận trong hợp đồng API để các client có thể hiểu nhất quán.
+Standard relations are registered in the IANA Link Relation Types. An API can also use extension relations tailored to the business domain. Custom relations need stable, meaningful names and should be documented in the API contract so clients can understand them consistently.
 
-Relation không phải tên method Java hoặc tên endpoint. Ví dụ, relation customer có thể dẫn đến /customers/CUS-7 hôm nay và một URI khác trong phiên bản triển khai tương lai. Client dựa vào ý nghĩa customer để tìm link, không dựa vào cấu trúc đường dẫn.
+A relation is not a Java method name or an endpoint name. For example, the `customer` relation might lead to /customers/CUS-7 today and a different URI in a future deployment version. The client relies on the `customer` meaning to find the link, not on the path structure.
 
-## 3. Relation chuẩn và relation tùy chỉnh
+## 3. Standard relations and custom relations
 
-Spring HATEOAS cung cấp IanaLinkRelations cho các relation chuẩn. Dùng hằng số thay vì viết chuỗi giúp tránh lỗi chính tả và làm rõ ý nghĩa:
+Spring HATEOAS provides IanaLinkRelations for standard relations. Using constants instead of string literals helps avoid typos and clarifies meaning:
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -100,9 +100,9 @@ Link next = Link.of(
 );
 ~~~
 
-Một số relation chuẩn thường dùng gồm SELF, COLLECTION, ITEM, NEXT, PREV, FIRST, LAST, PROFILE và DESCRIBEDBY. Danh sách hằng số có thể phụ thuộc phiên bản Spring HATEOAS; hãy kiểm tra API của phiên bản mà dự án đang dùng.
+Some commonly used standard relations include SELF, COLLECTION, ITEM, NEXT, PREV, FIRST, LAST, PROFILE, and DESCRIBEDBY. The list of constants may depend on the Spring HATEOAS version; check the API of the version your project is using.
 
-Khi API cần relation riêng theo nghiệp vụ, có thể dùng tên tùy chỉnh:
+When an API needs its own domain-specific relation, a custom name can be used:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -119,34 +119,34 @@ Link cancel = Link.of(
 );
 ~~~
 
-Relation tùy chỉnh phải thể hiện một ý nghĩa có thể hiểu được từ góc nhìn client. Nên chọn tên theo khái niệm nghiệp vụ và giữ ổn định qua các lần thay đổi implementation.
+Custom relations must express a meaning understandable from the client's perspective. Choose names based on business concepts and keep them stable across implementation changes.
 
-Nếu cần relation mở rộng có khả năng định danh toàn cầu, có thể dùng URI relation theo quy ước của Web Linking. Trong HAL, CURIE có thể giúp rút gọn URI relation dài thành dạng compact relation. CURIE là cơ chế ánh xạ tên rút gọn tới URI; nó không thay thế href của link.
+If an extension relation needs to be globally identifiable, a URI relation can be used according to Web Linking conventions. In HAL, CURIEs can help shorten long relation URIs into a compact relation form. A CURIE is a mechanism for mapping a short name to a URI; it does not replace the link's `href`.
 
-## 4. Các metadata thường gặp của Link
+## 4. Common Link metadata
 
-Ngoài href và rel, một link có thể mang metadata bổ sung. Tùy định dạng hypermedia, các thuộc tính này giúp client hiểu thêm về đích hoặc cách sử dụng link.
+Besides `href` and `rel`, a link can carry additional metadata. Depending on the hypermedia format, these attributes help the client learn more about the target or how to use the link.
 
-| Metadata | Ý nghĩa |
+| Metadata | Meaning |
 |---|---|
-| title | Nhãn hoặc mô tả ngắn cho link |
-| type | Media type dự kiến của tài nguyên đích |
-| hreflang | Ngôn ngữ của tài nguyên đích |
-| deprecation | URI mô tả thông tin về việc relation hoặc link đã bị đánh dấu deprecated |
-| name | Tên phân biệt link khi có nhiều link cùng relation |
-| profile | URI tham chiếu profile mô tả ngữ nghĩa của tài nguyên |
-| templated | Cho biết href là URI template cần được điền biến |
+| title | Short label or description for the link |
+| type | Expected media type of the target resource |
+| hreflang | Language of the target resource |
+| deprecation | URI describing information about the relation or link being marked deprecated |
+| name | Name distinguishing a link when multiple links share the same relation |
+| profile | URI referencing a profile that describes the resource semantics |
+| templated | Indicates that `href` is a URI template requiring variable substitution |
 
-Ví dụ HAL:
+HAL example:
 
 ~~~json
 {
   "_links": {
     "manual": {
       "href": "/docs/orders",
-      "title": "Hướng dẫn đơn hàng",
+      "title": "Order guide",
       "type": "text/html",
-      "hreflang": "vi"
+      "hreflang": "en"
     },
     "search": {
       "href": "/orders{?status,page,size}",
@@ -156,13 +156,13 @@ Ví dụ HAL:
 }
 ~~~
 
-title hữu ích cho giao diện hiển thị link. type cho client biết media type dự kiến của đích, nhưng không bảo đảm server sẽ luôn trả đúng định dạng đó. hreflang mô tả ngôn ngữ của tài nguyên liên quan. templated cho biết client cần mở rộng URI template bằng các biến phù hợp trước khi gửi request.
+`title` is useful for UIs displaying the link. `type` informs the client of the expected media type of the target, though it does not guarantee the server will always return that exact format. `hreflang` describes the language of the related resource. `templated` indicates the client needs to expand the URI template with appropriate variables before sending the request.
 
-Metadata giúp làm rõ hợp đồng, nhưng không thay thế việc đọc response thực tế hoặc xử lý lỗi HTTP. Đích của link vẫn có thể thay đổi trạng thái hoặc không còn truy cập được khi client theo link.
+Metadata helps clarify the contract, but it does not replace reading the actual response or handling HTTP errors. The link target can still change state or become inaccessible when the client follows the link.
 
-## 5. Tạo Link bằng Spring HATEOAS
+## 5. Creating a Link with Spring HATEOAS
 
-Spring HATEOAS cung cấp lớp org.springframework.hateoas.Link để mô hình hóa liên kết. Có thể tạo Link trực tiếp từ URI và relation:
+Spring HATEOAS provides the `org.springframework.hateoas.Link` class to model links. You can create a Link directly from a URI and a relation:
 
 ~~~java
 import org.springframework.hateoas.Link;
@@ -179,32 +179,32 @@ Link customer = Link.of(
 );
 ~~~
 
-Có thể tạo Link trước rồi thiết lập relation:
+You can create a Link first and then set the relation:
 
 ~~~java
 Link cancel = Link.of("/orders/ORD-42/cancellation")
     .withRel("cancel");
 ~~~
 
-Spring HATEOAS cung cấp các phương thức biến đổi Link như withRel(...), withSelfRel(), withTitle(...), withType(...), withHreflang(...), withDeprecation(...), withName(...) và withProfile(...). Các phương thức này tạo ra Link với metadata được cập nhật, vì vậy có thể dùng theo phong cách fluent.
+Spring HATEOAS provides Link transformation methods such as `withRel(...)`, `withSelfRel()`, `withTitle(...)`, `withType(...)`, `withHreflang(...)`, `withDeprecation(...)`, `withName(...)`, and `withProfile(...)`. These methods return a Link with updated metadata, so they can be used in a fluent style.
 
-Ví dụ:
+Example:
 
 ~~~java
 Link documentation = Link.of("/docs/orders")
     .withRel("describedby")
-    .withTitle("Tài liệu API đơn hàng")
+    .withTitle("Order API documentation")
     .withType("text/html")
-    .withHreflang("vi");
+    .withHreflang("en");
 ~~~
 
-Link là value object dùng trong representation. Sau khi tạo, hãy sử dụng kết quả trả về từ các phương thức with... khi cần giữ phiên bản link đã được bổ sung metadata.
+`Link` is a value object used in representations. After creation, use the returned result from the `with...` methods when you need to keep the version of the link with added metadata.
 
-## 6. Tạo URI từ ánh xạ controller
+## 6. Building URIs from controller mappings
 
-Trong ứng dụng Spring MVC, nên dùng WebMvcLinkBuilder để tạo link từ mapping controller. Cách này giảm phụ thuộc vào chuỗi URL viết thủ công.
+In a Spring MVC application, you should use `WebMvcLinkBuilder` to build links from controller mappings. This reduces reliance on manually written URL strings.
 
-Ví dụ controller:
+Controller example:
 
 ~~~java
 @RestController
@@ -213,22 +213,22 @@ public class OrderController {
 
     @GetMapping("/{id}")
     public EntityModel<OrderRepresentation> one(@PathVariable UUID id) {
-        // Trả representation đơn hàng
+        // Return order representation
     }
 
     @GetMapping
     public CollectionModel<EntityModel<OrderRepresentation>> all() {
-        // Trả tập hợp đơn hàng
+        // Return order collection
     }
 
     @PostMapping("/{id}/cancellation")
     public ResponseEntity<Void> cancel(@PathVariable UUID id) {
-        // Thực hiện hủy đơn hàng
+        // Perform order cancellation
     }
 }
 ~~~
 
-Tạo link self và link orders:
+Creating `self` and `orders` links:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -243,7 +243,7 @@ Link orders = linkTo(
 ).withRel("orders");
 ~~~
 
-Tạo link cancel:
+Creating a `cancel` link:
 
 ~~~java
 Link cancel = linkTo(
@@ -251,17 +251,17 @@ Link cancel = linkTo(
 ).withRel("cancel");
 ~~~
 
-methodOn(...) tạo lời gọi controller giả lập để Spring HATEOAS đọc metadata mapping và tham số URI. Nó không thực thi logic nghiệp vụ của handler. linkTo(...) sử dụng thông tin mapping đó để tạo URI builder; withSelfRel() hoặc withRel(...) xác định relation.
+`methodOn(...)` creates a proxy controller invocation so Spring HATEOAS can read the mapping metadata and URI parameters. It does not execute the handler's business logic. `linkTo(...)` uses that mapping information to create a URI builder; `withSelfRel()` or `withRel(...)` specifies the relation.
 
-Nếu mapping đổi từ /orders/{id} sang một cấu trúc khác, link được tạo từ controller mapping có thể theo thay đổi đó mà không phải cập nhật từng chuỗi URL được viết thủ công.
+If a mapping changes from `/orders/{id}` to a different structure, links generated from controller mappings can follow that change without having to update every manually written URL string.
 
-Đối với Spring WebFlux, dùng WebFluxLinkBuilder và tạo link trong reactive pipeline. Không dùng WebMvcLinkBuilder trong ứng dụng WebFlux chỉ vì tên API có vẻ tương tự.
+For Spring WebFlux, use `WebFluxLinkBuilder` and build links within the reactive pipeline. Do not use `WebMvcLinkBuilder` in a WebFlux application just because the API name looks similar.
 
-## 7. Gắn Link vào representation model
+## 7. Attaching Links to a representation model
 
-Link thường được gắn vào một lớp kế thừa RepresentationModel, chẳng hạn EntityModel hoặc model tự định nghĩa.
+Links are typically attached to a class extending `RepresentationModel`, such as `EntityModel` or a custom model.
 
-Ví dụ với EntityModel:
+Example with `EntityModel`:
 
 ~~~java
 OrderRepresentation body = new OrderRepresentation(
@@ -281,7 +281,7 @@ if (order.canCancel()) {
 }
 ~~~
 
-EntityModel chứa nội dung OrderRepresentation và các link. Với model tự định nghĩa:
+`EntityModel` holds the `OrderRepresentation` content and the links. With a custom model:
 
 ~~~java
 public class OrderModel extends RepresentationModel<OrderModel> {
@@ -304,7 +304,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ~~~
 
-Có thể thêm link:
+Links can be added:
 
 ~~~java
 OrderModel model = new OrderModel(order.getId(), order.getStatus());
@@ -317,13 +317,13 @@ if (order.canCancel()) {
 }
 ~~~
 
-Các link có thể được thêm ngay khi tạo model hoặc sau đó bằng add(...). Một tài nguyên thường có một self link; có thể có nhiều link khác nhau với relation khác nhau. Khi có nhiều link cùng relation, hãy đặt name hoặc dùng cấu trúc phù hợp với media type nếu hợp đồng cần phân biệt chúng.
+Links can be added when creating the model or afterward using `add(...)`. A resource usually has one `self` link; it can have multiple links with different relations. When there are multiple links with the same relation, set `name` or use a structure appropriate for the media type if the contract needs to distinguish them.
 
-## 8. Link trong HAL JSON
+## 8. Links in HAL JSON
 
-HAL là một định dạng hypermedia được Spring HATEOAS hỗ trợ. Trong HAL JSON, các link được biểu diễn bên dưới thuộc tính _links.
+HAL is a hypermedia format supported by Spring HATEOAS. In HAL JSON, links are represented under the `_links` property.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -347,27 +347,27 @@ Ví dụ:
 }
 ~~~
 
-Client có thể tìm link theo relation:
+Clients can look up links by relation:
 
-- Đọc _links.self.href để xác định URI của đơn hàng.
-- Đọc _links.customer.href để truy cập khách hàng.
-- Đọc _links.cancel.href nếu hành động hủy được công bố.
+- Read `_links.self.href` to determine the order's URI.
+- Read `_links.customer.href` to access the customer.
+- Read `_links.cancel.href` if the cancel action is published.
 
-Nếu controller công bố HAL JSON, client có thể gửi Accept: application/hal+json. Spring HATEOAS và message converter sẽ chuyển representation model thành định dạng tương ứng.
+If the controller produces HAL JSON, clients can send `Accept: application/hal+json`. Spring HATEOAS and the message converter will serialize the representation model into the corresponding format.
 
-HAL cũng hỗ trợ URI template. Ví dụ search relation có thể cung cấp href dạng /orders{?status,page,size} cùng thuộc tính templated: true. Client cần mở rộng template bằng các biến truy vấn phù hợp trước khi gọi endpoint.
+HAL also supports URI templates. For example, a `search` relation can provide an `href` such as `/orders{?status,page,size}` along with the `templated: true` property. The client needs to expand the template with appropriate query variables before calling the endpoint.
 
-## 9. Link và hành động khả dụng
+## 9. Links and available actions
 
-Một link cơ bản mô tả relation và URI đích. Nó không tự mô tả đầy đủ HTTP method, request body, schema đầu vào hoặc tất cả điều kiện để thực hiện thao tác.
+A basic link describes a relation and a target URI. It does not by itself fully describe the HTTP method, request body, input schema, or all conditions for executing the operation.
 
-Ví dụ relation cancel cho biết server công bố một đường dẫn hủy đơn. Nhưng chỉ từ href và rel, client không thể luôn suy ra chắc chắn thao tác cần POST hay PATCH hoặc cần gửi trường nào trong request body.
+For example, the `cancel` relation indicates that the server publishes a cancellation path. However, from `href` and `rel` alone, the client cannot always determine with certainty whether the operation requires POST or PATCH or which fields must be sent in the request body.
 
-Nếu cần mô tả thao tác phong phú hơn, Spring HATEOAS có cơ chế affordance. Affordance bổ sung thông tin về thao tác có thể thực hiện tại một link và có thể được biểu diễn bởi media type hỗ trợ, chẳng hạn HAL-FORMS.
+If richer operation descriptions are needed, Spring HATEOAS provides the affordance mechanism. Affordances add information about operations that can be performed on a link and can be rendered by supporting media types, such as HAL-FORMS.
 
-Dù có affordance, server vẫn phải kiểm tra lại quyền và điều kiện nghiệp vụ khi nhận request. Link chỉ phản ánh khả năng được công bố tại thời điểm response được tạo; client có thể đang giữ một response cũ.
+Even with affordances, the server must still re-check permissions and business conditions when receiving a request. A link only reflects the capability advertised at the time the response was generated; the client may be holding a stale response.
 
-Ví dụ, assembler chỉ thêm cancel khi trạng thái hiện tại cho phép:
+For example, the assembler only adds `cancel` when the current state permits it:
 
 ~~~java
 if (order.canCancel()) {
@@ -378,37 +378,37 @@ if (order.canCancel()) {
 }
 ~~~
 
-Endpoint cancel vẫn cần kiểm tra lại trạng thái và quyền trước khi thay đổi đơn hàng. Việc link xuất hiện không phải là giấy phép thực thi.
+The `cancel` endpoint still needs to re-verify the state and permissions before modifying the order. The presence of a link is not an authorization to execute.
 
-## 10. Link và HTTP Link header
+## 10. Link and HTTP Link header
 
-Cần phân biệt Link model của Spring HATEOAS với HTTP Link header.
+It is important to distinguish the Spring HATEOAS `Link` model from the HTTP `Link` header.
 
-- Spring HATEOAS Link là đối tượng Java dùng để xây dựng representation hypermedia.
-- HTTP Link header là một header của thông điệp HTTP, được định nghĩa trong Web Linking, có cú pháp riêng để truyền quan hệ link ở tầng header.
-- HAL JSON thường biểu diễn các link trong body dưới _links.
+- Spring HATEOAS `Link` is a Java object used to build hypermedia representations.
+- The HTTP `Link` header is an HTTP message header, defined in Web Linking, with its own syntax for conveying link relationships at the header level.
+- HAL JSON typically represents links in the body under `_links`.
 
-Cả hai cùng diễn đạt quan hệ giữa tài nguyên và đích, nhưng vị trí truyền và cách tiêu thụ khác nhau. Việc ứng dụng dùng Spring HATEOAS Link không có nghĩa response tự động phát ra HTTP Link header. Nếu hợp đồng cần header, ứng dụng phải cấu hình hoặc tạo header tương ứng.
+Both express relationships between a resource and a target, but their transmission location and consumption differ. Using Spring HATEOAS `Link` in an application does not mean the response automatically emits an HTTP `Link` header. If the contract requires the header, the application must configure or construct the corresponding header explicitly.
 
-## 11. Thiết kế relation ổn định
+## 11. Designing stable relations
 
-Relation là một phần hợp đồng công khai. Client có thể dựa vào relation để tìm đúng link ngay cả khi URI thay đổi.
+A relation is part of the public contract. Clients can rely on the relation to find the right link even when the URI changes.
 
-Một số nguyên tắc:
+Some principles:
 
-1. Chọn relation theo ý nghĩa nghiệp vụ hoặc chuẩn IANA phù hợp.
-2. Giữ cách viết relation ổn định giữa các response và phiên bản API.
-3. Không dùng tên method Java, tên class hoặc tên bảng dữ liệu làm relation nếu chúng không phản ánh ngữ nghĩa API.
-4. Không yêu cầu client tự tạo URL từ mã tài nguyên.
-5. Chỉ công bố link hành động khi hành động thực sự có thể được xem xét trong ngữ cảnh hiện tại.
-6. Ghi nhận relation tùy chỉnh trong tài liệu API, nhất là khi nhiều client độc lập cần hiểu relation đó.
-7. Khi relation cũ cần thay thế, có kế hoạch chuyển tiếp và thông tin deprecation rõ ràng.
+1. Choose relations based on business semantics or appropriate IANA standards.
+2. Keep relation spelling consistent across responses and API versions.
+3. Do not use Java method names, class names, or database table names as relations if they do not reflect API semantics.
+4. Do not require clients to construct URLs from resource IDs.
+5. Only publish action links when the action can actually be considered in the current context.
+6. Document custom relations in the API documentation, especially when multiple independent clients need to understand them.
+7. When an old relation needs to be replaced, have a clear migration plan and deprecation information.
 
-Ví dụ, relation orders có thể ổn định trong khi URI tập hợp thay đổi. Client chỉ cần tìm relation orders từ response hiện tại rồi theo href mới.
+For example, the `orders` relation can remain stable while the collection URI changes. The client simply looks up the `orders` relation from the current response and follows the new `href`.
 
-## 12. Kiểm thử Link
+## 12. Testing Links
 
-Kiểm thử hypermedia nên xác nhận cả relation và href. Với Spring MVC, MockMvc có thể kiểm tra cấu trúc HAL JSON:
+Hypermedia tests should verify both the relation and the `href`. With Spring MVC, `MockMvc` can verify the HAL JSON structure:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -419,7 +419,7 @@ mockMvc.perform(get("/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.customer.href").exists());
 ~~~
 
-Nếu đơn hàng không thể hủy, xác nhận link cancel không xuất hiện:
+If the order cannot be canceled, verify that the `cancel` link does not appear:
 
 ~~~java
 mockMvc.perform(get("/orders/{id}", deliveredOrderId)
@@ -429,7 +429,7 @@ mockMvc.perform(get("/orders/{id}", deliveredOrderId)
     .andExpect(jsonPath("$._links.cancel").doesNotExist());
 ~~~
 
-Có thể kiểm thử Link object riêng:
+You can test the `Link` object directly:
 
 ~~~java
 Link link = Link.of("/orders/ORD-42", IanaLinkRelations.SELF);
@@ -438,37 +438,37 @@ assertThat(link.getHref()).isEqualTo("/orders/ORD-42");
 assertThat(link.getRel()).isEqualTo(IanaLinkRelations.SELF);
 ~~~
 
-Nên kiểm tra relation và phần URI có ý nghĩa thay vì khóa cứng host tuyệt đối trong tất cả test. Host, scheme, context path hoặc reverse proxy có thể thay đổi theo môi trường. Với link template, kiểm tra cả href và thuộc tính templated.
+Prefer checking the relation and the meaningful part of the URI instead of hardcoding the absolute host in all tests. Host, scheme, context path, or reverse proxy may vary across environments. For template links, check both `href` and the `templated` attribute.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Chỉ cung cấp href mà không có relation có ý nghĩa | Client khó hiểu link dẫn đến loại tài nguyên hoặc quan hệ nào | Chọn relation rõ ràng |
-| Dùng relation tùy chỉnh không ổn định | Client phụ thuộc vào cách đặt tên thay đổi liên tục | Xác định relation như hợp đồng API |
-| Tự nối chuỗi URL ở client | Client phụ thuộc cấu trúc endpoint | Theo href server cung cấp |
-| Cho rằng link cancel mô tả HTTP method | Client có thể gọi sai method hoặc thiếu request body | Dùng hợp đồng hoặc affordance phù hợp |
-| Công bố link là đã cấp quyền | Request cũ hoặc giả mạo có thể được gửi | Kiểm tra lại quyền và trạng thái tại endpoint |
-| Dùng WebMvcLinkBuilder cho WebFlux | Không phù hợp với request context của reactive stack | Dùng WebFluxLinkBuilder |
-| Nghĩ Link object tự phát HTTP Link header | Hợp đồng header không được tạo như mong đợi | Cấu hình header riêng nếu cần |
-| Không kiểm thử link tùy chọn | Response có thể công bố hành động sai trạng thái | Kiểm thử cả trường hợp link xuất hiện và vắng mặt |
+| Providing only `href` without a meaningful relation | Client struggles to understand what resource type or relationship the link points to | Choose a clear relation |
+| Using unstable custom relations | Clients depend on naming that changes frequently | Treat relations as part of the API contract |
+| Concatenating URL strings on the client | Client becomes coupled to endpoint structure | Follow the `href` provided by the server |
+| Assuming a `cancel` link describes the HTTP method | Client may call the wrong method or omit the request body | Use an appropriate contract or affordances |
+| Treating link publication as authorization | Stale or forged requests may be sent | Re-check permissions and state at the endpoint |
+| Using `WebMvcLinkBuilder` for WebFlux | Incompatible with the reactive stack's request context | Use `WebFluxLinkBuilder` |
+| Assuming a `Link` object automatically emits an HTTP `Link` header | Expected header contract is not produced | Configure the header separately if needed |
+| Not testing optional links | Response may advertise actions in the wrong state | Test both presence and absence of links |
 
-## 14. Quy trình tạo Link
+## 14. Link creation workflow
 
-Khi thiết kế một representation có hypermedia, có thể đi theo trình tự:
+When designing a hypermedia representation, you can follow this sequence:
 
-1. Xác định tài nguyên hiện tại và các tài nguyên hoặc hành động liên quan.
-2. Chọn relation chuẩn hoặc relation tùy chỉnh có ý nghĩa.
-3. Tạo href từ controller mapping hoặc URI builder phù hợp.
-4. Bổ sung metadata như title, type, hreflang hoặc deprecation khi hợp đồng cần.
-5. Gắn link vào RepresentationModel, EntityModel hoặc CollectionModel.
-6. Chỉ công bố link tùy chọn khi trạng thái và quyền hiện tại cho phép.
-7. Dùng affordance nếu client cần mô tả thao tác chi tiết hơn href và relation.
-8. Kiểm thử relation, href, metadata và trường hợp link không khả dụng.
+1. Identify the current resource and related resources or actions.
+2. Choose standard relations or meaningful custom relations.
+3. Build `href` from controller mappings or an appropriate URI builder.
+4. Add metadata such as `title`, `type`, `hreflang`, or `deprecation` when required by the contract.
+5. Attach links to `RepresentationModel`, `EntityModel`, or `CollectionModel`.
+6. Publish optional links only when the current state and permissions allow.
+7. Use affordances if clients need operation descriptions more detailed than `href` and relation.
+8. Test relations, `href`, metadata, and cases where links are unavailable.
 
-Link là nền tảng điều hướng của API hypermedia. Khi relation thể hiện ngữ nghĩa rõ ràng và href được tạo từ cấu hình server, client có thể khám phá tài nguyên theo response mà không phụ thuộc vào cấu trúc URL nội bộ. Kết hợp Link với representation model và affordance giúp API công bố các quan hệ và hành động theo một hợp đồng có thể tiến hóa.
+Links are the navigation foundation of a hypermedia API. When relations express clear semantics and `href` values are generated from server configuration, clients can discover resources from the response without depending on internal URL structures. Combining `Link` with representation models and affordances enables the API to publish relationships and actions under an evolvable contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Link API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/Link.html)
@@ -476,4 +476,3 @@ Link là nền tảng điều hướng của API hypermedia. Khi relation thể 
 - [IanaLinkRelations API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/IanaLinkRelations.html)
 - [Web Linking – RFC 8288](https://www.rfc-editor.org/rfc/rfc8288)
 - [URI Template – RFC 6570](https://www.rfc-editor.org/rfc/rfc6570)
-

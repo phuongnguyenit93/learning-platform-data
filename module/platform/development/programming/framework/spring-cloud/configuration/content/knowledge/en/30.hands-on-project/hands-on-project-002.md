@@ -1,31 +1,31 @@
-# Thử nhiều profile và label rồi giải thích giá trị được chọn
+# Testing Multiple Profiles and Labels and Explaining the Selected Values
 
-Trong Spring Cloud Config, cùng một ứng dụng có thể nhận các giá trị khác nhau tùy profile và label mà client yêu cầu. Profile chọn nhóm cấu hình theo môi trường hoặc chức năng; label chọn phiên bản của repository, thường là branch, tag hoặc commit Git. Khi nhiều file cùng khai báo một property, thứ tự ưu tiên của các PropertySource quyết định giá trị cuối cùng.
+In Spring Cloud Config, the same application can receive different values depending on the profile and label requested by the client. A profile selects a configuration group by environment or feature; a label selects a repository version, typically a Git branch, tag, or commit. When multiple files declare the same property, the precedence order of the PropertySources determines the final value.
 
-Bài thực hành này dựng một Git config repository cho ứng dụng `orders-service`, tạo hai label `main` và `release-v1`, sau đó gọi Config Server với các tổ hợp profile `dev`, `mysql`, `dev,mysql` và `mysql,dev`. Bạn sẽ đọc response, xác định PropertySource thắng, so sánh giá trị giữa các label và xác minh client đang dùng đúng cấu hình.
+This lab sets up a Git config repository for the `orders-service` application, creates two labels `main` and `release-v1`, and calls Config Server with the profile combinations `dev`, `mysql`, `dev,mysql`, and `mysql,dev`. You will inspect the responses, identify the winning PropertySource, compare values across labels, and verify that the client is using the right configuration.
 
-Mục tiêu không chỉ là làm cho request trả HTTP 200. Sau mỗi lần gọi, bạn cần giải thích được: client đã yêu cầu application/profile/label nào, Config Server đã đọc revision nào, property source nào có độ ưu tiên cao nhất và vì sao giá trị cuối cùng được chọn.
+The goal is not just getting an HTTP 200 response. After each call, you should be able to explain: which application/profile/label the client requested, which revision Config Server read, which property source has the highest precedence, and why the final value was selected.
 
-Sau bài thực hành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Tạo repository cấu hình Git với file dùng chung, file theo application và file theo profile.
-- Tạo và phân biệt branch, tag làm label cho Config Server.
-- Gọi Environment endpoint với một profile, nhiều profile và nhiều label khác nhau.
-- Đọc `name`, `profiles`, `label`, `version` và `propertySources` trong response.
-- Giải thích quy tắc profile cuối cùng có độ ưu tiên cao hơn khi có nhiều active profile.
-- Giải thích vì sao file riêng cho application có thể ghi đè file dùng chung.
-- Xác minh giá trị được bind trong Config Client.
-- Phân biệt thay đổi nội dung trên cùng label với thay đổi label client đang yêu cầu.
-- Ghi lại bằng chứng để người khác có thể tái lập kết quả.
+- Create a Git configuration repository with shared, per-application, and per-profile files.
+- Create and distinguish branches and tags used as Config Server labels.
+- Call the Environment endpoint with a single profile, multiple profiles, and different labels.
+- Read `name`, `profiles`, `label`, `version`, and `propertySources` in the response.
+- Explain the rule that the last profile has higher precedence when multiple profiles are active.
+- Explain why an application-specific file can override a shared file.
+- Verify the bound values in a Config Client.
+- Distinguish content changes on the same label from changing the label a client requests.
+- Document evidence so others can reproduce the results.
 
-## 1. Bài toán và kiến trúc lab
+## 1. Problem Statement and Lab Architecture
 
-Một nhóm phát triển có ứng dụng `orders-service`. Ứng dụng chạy với cấu hình dùng chung, cấu hình theo profile và cấu hình riêng của ứng dụng. Nhóm duy trì hai phiên bản cấu hình:
+A development team has an `orders-service` application. The application runs with shared configuration, profile-specific configuration, and application-specific configuration. The team maintains two configuration versions:
 
-- `main`: cấu hình đang phát triển.
-- `release-v1`: cấu hình đã được chốt cho một bản phát hành.
+- `main`: configuration under active development.
+- `release-v1`: configuration frozen for a release.
 
-Ứng dụng cần lấy cấu hình từ Config Server. Ta sẽ kiểm tra cùng một property `demo.timeout` qua nhiều profile và label để quan sát precedence.
+The application needs to fetch configuration from Config Server. We will inspect the same property `demo.timeout` across multiple profiles and labels to observe precedence.
 
 ~~~mermaid
 flowchart LR
@@ -37,25 +37,25 @@ flowchart LR
     B --> R["Runtime endpoint / actuator"]
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Vai trò trong lab |
+| Component | Role in Lab |
 |---|---|
-| Git config repository | Lưu `application*.yml` và `orders-service*.yml` |
-| Branch `main` | Cấu hình đang phát triển |
-| Branch `release-v1` | Một nhánh có giá trị khác để so sánh |
-| Tag `config-v1.0` | Mốc cấu hình bất biến cho release |
-| Config Server | Đọc Git và cung cấp Environment endpoint |
-| Config Client | Yêu cầu cấu hình theo application/profile/label |
-| `DemoProperties` | Nhận giá trị đã bind để xác minh runtime |
+| Git config repository | Stores `application*.yml` and `orders-service*.yml` |
+| Branch `main` | Configuration under active development |
+| Branch `release-v1` | A branch with different values for comparison |
+| Tag `config-v1.0` | Immutable configuration milestone for a release |
+| Config Server | Reads Git and exposes the Environment endpoint |
+| Config Client | Requests configuration by application/profile/label |
+| `DemoProperties` | Receives bound values for runtime verification |
 
-Bạn có thể dùng Config Server và Config Client hiện có trong môi trường thực hành. Các ví dụ dưới đây dùng Config Server tại `http://localhost:8888`.
+You can use the Config Server and Config Client already available in your lab environment. The examples below use Config Server at `http://localhost:8888`.
 
-## 2. Chuẩn bị Git config repository
+## 2. Prepare the Git Config Repository
 
-Tạo thư mục repository riêng, ví dụ `C:/lab/config-repo` trên Windows hoặc `/work/config-repo` trên Linux/macOS.
+Create a separate repository directory, for example `C:/lab/config-repo` on Windows or `/work/config-repo` on Linux/macOS.
 
-Cấu trúc file:
+File structure:
 
 ~~~text
 config-repo/
@@ -67,16 +67,16 @@ config-repo/
 └── orders-service-mysql.yml
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `application.yml`: cấu hình dùng chung cho mọi ứng dụng và profile.
-- `application-dev.yml`: cấu hình dùng chung cho profile `dev`.
-- `application-mysql.yml`: cấu hình dùng chung cho profile `mysql`.
-- `orders-service.yml`: cấu hình riêng cho `orders-service`.
-- `orders-service-dev.yml`: cấu hình riêng cho `orders-service` khi có profile `dev`.
-- `orders-service-mysql.yml`: cấu hình riêng cho `orders-service` khi có profile `mysql`.
+- `application.yml`: shared configuration for all applications and profiles.
+- `application-dev.yml`: shared configuration for the `dev` profile.
+- `application-mysql.yml`: shared configuration for the `mysql` profile.
+- `orders-service.yml`: configuration specific to `orders-service`.
+- `orders-service-dev.yml`: configuration specific to `orders-service` when the `dev` profile is active.
+- `orders-service-mysql.yml`: configuration specific to `orders-service` when the `mysql` profile is active.
 
-Tạo từng file với nội dung sau.
+Create each file with the following contents.
 
 **application.yml**
 
@@ -142,11 +142,11 @@ demo:
     url: jdbc:mysql://mysql.internal:3306/orders
 ~~~
 
-Các giá trị `message`, `timeout` và `source` được cố ý khai báo trùng giữa nhiều file. Chúng giúp ta nhìn thấy file nào thắng. Những thuộc tính chỉ xuất hiện ở một nguồn như `demo.service-name` hoặc `demo.datasource.url` cho thấy property source có thể bổ sung key mà không ghi đè toàn bộ cấu trúc cấu hình.
+The values `message`, `timeout`, and `source` are intentionally declared across multiple files. They let us see which file wins. Properties appearing in only one source, such as `demo.service-name` or `demo.datasource.url`, show that a property source can add keys without overwriting the entire configuration structure.
 
-## 3. Tạo hai label có nội dung khác nhau
+## 3. Create Two Labels with Different Contents
 
-Khởi tạo branch `main`, commit bộ cấu hình ban đầu:
+Initialize the `main` branch and commit the baseline configuration:
 
 ~~~powershell
 Set-Location C:/lab/config-repo
@@ -155,17 +155,17 @@ git add .
 git commit -m "Add baseline orders configuration"
 ~~~
 
-Nếu Git phiên bản cũ chưa hỗ trợ `git init -b`, chạy `git init`, sau đó đổi tên branch hiện tại thành `main`.
+If an older Git version does not support `git init -b`, run `git init`, then rename the current branch to `main`.
 
-Tạo branch `release-v1` từ snapshot hiện tại:
+Create the `release-v1` branch from the current snapshot:
 
 ~~~powershell
 git switch -c release-v1
 ~~~
 
-Trên branch `release-v1`, thay đổi các giá trị để có thể nhận ra label này trong response.
+On the `release-v1` branch, modify values so this label can be recognized in the response.
 
-Trong **application.yml**:
+In **application.yml**:
 
 ~~~yaml
 demo:
@@ -177,7 +177,7 @@ demo:
     platform: generic
 ~~~
 
-Trong **orders-service.yml**:
+In **orders-service.yml**:
 
 ~~~yaml
 demo:
@@ -187,7 +187,7 @@ demo:
   service-name: orders-service
 ~~~
 
-Trong **orders-service-dev.yml**:
+In **orders-service-dev.yml**:
 
 ~~~yaml
 demo:
@@ -197,7 +197,7 @@ demo:
   profile-marker: orders-dev-release-v1
 ~~~
 
-Trong **orders-service-mysql.yml**:
+In **orders-service-mysql.yml**:
 
 ~~~yaml
 demo:
@@ -208,9 +208,9 @@ demo:
     url: jdbc:mysql://mysql.internal:3306/orders
 ~~~
 
-Các file `application-dev.yml` và `application-mysql.yml` giữ nguyên so với `main`. Điều này giúp phân biệt giá trị lấy từ file theo application/profile với giá trị kế thừa từ file dùng chung.
+Keep `application-dev.yml` and `application-mysql.yml` unchanged compared to `main`. This helps distinguish values read from application/profile-specific files from values inherited from shared files.
 
-Commit branch release và tạo tag:
+Commit the release branch and create a tag:
 
 ~~~powershell
 git add .
@@ -218,13 +218,13 @@ git commit -m "Prepare release v1 configuration"
 git tag config-v1.0
 ~~~
 
-Quay lại `main`:
+Switch back to `main`:
 
 ~~~powershell
 git switch main
 ~~~
 
-Kiểm tra branch, tag và commit:
+Inspect branches, tags, and commits:
 
 ~~~powershell
 git branch --list
@@ -232,9 +232,9 @@ git tag --list
 git log --oneline --decorate -5
 ~~~
 
-Kết quả mong đợi có branch `main`, branch `release-v1` và tag `config-v1.0`. Branch `release-v1` và tag `config-v1.0` cùng trỏ tới commit release vừa tạo. Tag là mốc thuận tiện để tái lập cấu hình; branch có thể tiếp tục thay đổi khi có commit mới.
+The expected output includes branch `main`, branch `release-v1`, and tag `config-v1.0`. Branch `release-v1` and tag `config-v1.0` both point to the release commit just created. A tag is a convenient milestone for reproducing configuration; a branch can continue changing with new commits.
 
-Nếu đang dùng repository từ xa, push cả branch và tag:
+If using a remote repository, push both branches and the tag:
 
 ~~~powershell
 git push origin main
@@ -242,13 +242,13 @@ git push origin release-v1
 git push origin config-v1.0
 ~~~
 
-## 4. Cấu hình Config Server đọc repository
+## 4. Configure Config Server to Read the Repository
 
-Config Server cần Git URI trỏ tới repository lab và default label được đặt rõ ràng là `main`.
+Config Server needs a Git URI pointing to the lab repository and a default label explicitly set to `main`.
 
-Đảm bảo hai ứng dụng dùng Spring Cloud BOM tương thích với phiên bản Spring Boot. Config Server cần dependency `spring-cloud-config-server`; Config Client cần `spring-cloud-starter-config`. Ứng dụng client trong ví dụ còn dùng `spring-boot-starter-web` cho endpoint `/config-view` và `spring-boot-starter-actuator` để kiểm tra Environment/refresh. Để tránh lệch phiên bản thư viện, không tự gán version riêng cho từng starter khi đã quản lý bằng BOM.
+Ensure both applications use a Spring Cloud BOM compatible with the Spring Boot version. Config Server requires the `spring-cloud-config-server` dependency; Config Client requires `spring-cloud-starter-config`. The client application in this example also uses `spring-boot-starter-web` for the `/config-view` endpoint and `spring-boot-starter-actuator` for checking Environment/refresh. To avoid library version mismatches, do not specify individual starter versions when managed by the BOM.
 
-Ví dụ **application.yml** của Config Server:
+Example **application.yml** for Config Server:
 
 ~~~yaml
 server:
@@ -266,9 +266,9 @@ spring:
           clone-on-start: true
 ~~~
 
-Đổi `uri` thành đường dẫn repository thực tế của bạn. Nếu dùng Git server từ xa, thay bằng HTTPS hoặc SSH URI và cấu hình credential qua secret/environment theo chính sách của môi trường.
+Change `uri` to your actual repository path. If using a remote Git server, replace it with an HTTPS or SSH URI and configure credentials via secrets/environment variables according to your environment policy.
 
-Ứng dụng Config Server phải bật server:
+The Config Server application must enable the server:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -288,17 +288,17 @@ public class ConfigServerApplication {
 }
 ~~~
 
-Khởi động Config Server và kiểm tra log clone repository. Khi server sẵn sàng, gọi thử:
+Start Config Server and inspect the repository clone logs. Once the server is ready, test a call:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev/main"
 ~~~
 
-Response cần có `name` là `orders-service`, profile chứa `dev`, label là `main` và các property source từ repository. Nếu request không tìm thấy dữ liệu, kiểm tra Git URI, quyền đọc repository, branch label và tên file trước khi tiếp tục.
+The response should have `name` set to `orders-service`, profiles containing `dev`, `label` set to `main`, and the property sources from the repository. If the request returns no data, check the Git URI, repository read permissions, branch label, and filenames before proceeding.
 
-## 5. Đọc Environment response trước khi chạy client
+## 5. Read the Environment Response Before Running the Client
 
-Gọi lần lượt các URL sau:
+Call the following URLs in sequence:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev/main"
@@ -307,31 +307,31 @@ curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev,
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/mysql,dev/main"
 ~~~
 
-Một response Environment thường có các trường:
+An Environment response typically includes these fields:
 
-| Trường | Cần quan sát |
+| Field | What to Observe |
 |---|---|
-| `name` | Application mà server đã resolve |
-| `profiles` | Các profile được áp dụng |
-| `label` | Label được yêu cầu/resolve |
-| `version` | Revision Git nếu backend cung cấp |
-| `propertySources` | Danh sách nguồn theo thứ tự ưu tiên |
+| `name` | Application resolved by the server |
+| `profiles` | Profiles applied |
+| `label` | Requested/resolved label |
+| `version` | Git revision if provided by the backend |
+| `propertySources` | List of sources in precedence order |
 
-Mở rộng response và tìm `demo.message`, `demo.timeout`, `demo.source`. Không chỉ đọc giá trị cuối cùng: hãy xem thuộc tính đó xuất hiện trong những PropertySource nào và nguồn nào đứng trước.
+Inspect the response and locate `demo.message`, `demo.timeout`, and `demo.source`. Do not just read the final value: check which PropertySources contain the property and which source appears first.
 
-Trong Environment response, PropertySource đứng trước có độ ưu tiên cao hơn nguồn đứng sau. Với repository mặc định, các file cụ thể cho application và profile được đưa lên trước các file dùng chung. Khi có nhiều active profile, profile đứng cuối có độ ưu tiên cao hơn profile đứng trước.
+In an Environment response, a PropertySource appearing earlier has higher precedence than one appearing later. With the default repository, application- and profile-specific files appear ahead of shared files. When multiple profiles are active, the last profile has higher precedence than earlier profiles.
 
-## 6. Thử từng profile trên label main
+## 6. Test Each Profile on the `main` Label
 
-Gọi profile `dev`:
+Call the `dev` profile:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev/main"
 ~~~
 
-Giá trị mong đợi:
+Expected values:
 
-| Property | Giá trị được chọn | Nguồn |
+| Property | Selected Value | Source |
 |---|---|---|
 | `demo.message` | `orders-dev` | `orders-service-dev.yml` |
 | `demo.timeout` | `800ms` | `orders-service-dev.yml` |
@@ -339,17 +339,17 @@ Giá trị mong đợi:
 | `demo.release` | `main` | `application.yml` |
 | `demo.datasource.platform` | `generic` | `application.yml` |
 
-Giải thích: `orders-service-dev.yml` vừa khớp application vừa khớp profile, nên có ưu tiên cao hơn `application-dev.yml`, `orders-service.yml` và `application.yml`. Thuộc tính không được khai báo ở nguồn ưu tiên cao hơn có thể được kế thừa từ nguồn thấp hơn.
+Explanation: `orders-service-dev.yml` matches both the application and the profile, so it has higher precedence than `application-dev.yml`, `orders-service.yml`, and `application.yml`. Properties not declared in higher-precedence sources can be inherited from lower-precedence sources.
 
-Gọi profile `mysql`:
+Call the `mysql` profile:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/mysql/main"
 ~~~
 
-Giá trị mong đợi:
+Expected values:
 
-| Property | Giá trị được chọn | Nguồn |
+| Property | Selected Value | Source |
 |---|---|---|
 | `demo.message` | `orders-mysql` | `orders-service-mysql.yml` |
 | `demo.timeout` | `1200ms` | `orders-service-mysql.yml` |
@@ -357,19 +357,19 @@ Giá trị mong đợi:
 | `demo.datasource.platform` | `mysql` | `application-mysql.yml` |
 | `demo.datasource.url` | `jdbc:mysql://mysql.internal:3306/orders` | `orders-service-mysql.yml` |
 
-`demo.datasource.platform` không có trong file riêng `orders-service-mysql.yml`, vì vậy giá trị từ `application-mysql.yml` vẫn có thể được dùng. `demo.datasource.url` chỉ có trong file riêng của ứng dụng, nên được bổ sung từ nguồn đó.
+`demo.datasource.platform` is not present in the service-specific `orders-service-mysql.yml`, so the value from `application-mysql.yml` can still be used. `demo.datasource.url` exists only in the application-specific file, so it is supplied from that source.
 
-## 7. Thử nhiều profile và đảo thứ tự profile
+## 7. Test Multiple Profiles and Reverse Profile Order
 
-Đây là phần quan trọng của bài lab. Gọi với `dev,mysql`:
+This is the key part of the lab. Call with `dev,mysql`:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev,mysql/main"
 ~~~
 
-Với quy tắc profile của Spring Boot, profile cuối trong danh sách có độ ưu tiên cao hơn. Do đó `mysql` thắng `dev` đối với các key trùng nhau.
+By Spring Boot profile rules, the last profile in the list has higher precedence. Therefore `mysql` overrides `dev` for conflicting keys.
 
-Thứ tự PropertySource mong đợi từ cao xuống thấp trong repository mặc định là:
+The expected PropertySource order from highest to lowest in the default repository is:
 
 1. `orders-service-mysql.yml`
 2. `application-mysql.yml`
@@ -378,9 +378,9 @@ Thứ tự PropertySource mong đợi từ cao xuống thấp trong repository m
 5. `orders-service.yml`
 6. `application.yml`
 
-Các giá trị được chọn:
+Selected values:
 
-| Property | Giá trị | Nguồn thắng |
+| Property | Value | Winning Source |
 |---|---|---|
 | `demo.message` | `orders-mysql` | `orders-service-mysql.yml` |
 | `demo.timeout` | `1200ms` | `orders-service-mysql.yml` |
@@ -388,15 +388,15 @@ Các giá trị được chọn:
 | `demo.profile-marker` | `orders-dev` | `orders-service-dev.yml` |
 | `demo.release` | `main` | `application.yml` |
 
-Chú ý `demo.profile-marker` chỉ được khai báo ở các file profile tương ứng. Vì `orders-service-dev.yml` vẫn nằm trong danh sách property source, thuộc tính đó có thể tồn tại dù `mysql` là profile có ưu tiên cao hơn đối với những key trùng nhau.
+Notice that `demo.profile-marker` is declared only in the `dev`-profile files. Because `orders-service-dev.yml` remains in the property source list, that property can still exist even though `mysql` has higher precedence for conflicting keys.
 
-Bây giờ đảo thứ tự profile:
+Now reverse the profile order:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/mysql,dev/main"
 ~~~
 
-Thứ tự ưu tiên mong đợi:
+Expected precedence order:
 
 1. `orders-service-dev.yml`
 2. `application-dev.yml`
@@ -405,9 +405,9 @@ Thứ tự ưu tiên mong đợi:
 5. `orders-service.yml`
 6. `application.yml`
 
-Các key trùng nhau nay lấy từ file profile `dev` của `orders-service`:
+Conflicting keys now come from the `dev` profile file of `orders-service`:
 
-| Property | Giá trị | Nguồn thắng |
+| Property | Value | Winning Source |
 |---|---|---|
 | `demo.message` | `orders-dev` | `orders-service-dev.yml` |
 | `demo.timeout` | `800ms` | `orders-service-dev.yml` |
@@ -415,25 +415,25 @@ Các key trùng nhau nay lấy từ file profile `dev` của `orders-service`:
 | `demo.profile-marker` | `orders-dev` | `orders-service-dev.yml` |
 | `demo.release` | `main` | `application.yml` |
 
-Tại sao `demo.datasource.platform` vẫn là `mysql`? Vì file `application-dev.yml` không khai báo key này. Nguồn `application-mysql.yml` vẫn bổ sung giá trị dù `dev` là profile ưu tiên cao nhất. Precedence quyết định giá trị của từng key, không loại bỏ toàn bộ PropertySource thấp hơn.
+Why is `demo.datasource.platform` still `mysql`? Because `application-dev.yml` does not declare this key. The `application-mysql.yml` source still supplies the value even though `dev` is the highest-precedence profile. Precedence resolves each key individually; it does not discard lower-precedence PropertySources entirely.
 
-Nếu response của phiên bản đang dùng có thứ tự khác với bảng, hãy dùng `propertySources` thực tế làm bằng chứng và kiểm tra version/release train, repository implementation và cấu hình search locations. Không kết luận từ tên file nếu chưa kiểm tra response.
+If the response from your version has a different order than the table, use the actual `propertySources` as evidence and check the version/release train, repository implementation, and search locations configuration. Do not draw conclusions from filenames without inspecting the response.
 
-## 8. So sánh label main và release-v1
+## 8. Compare `main` and `release-v1` Labels
 
-Gọi cùng profile `dev` với label `main`:
+Call the same `dev` profile with the `main` label:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev/main"
 ~~~
 
-Sau đó gọi label `release-v1`:
+Then call the `release-v1` label:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev/release-v1"
 ~~~
 
-So sánh:
+Comparison:
 
 | Property | `dev/main` | `dev/release-v1` |
 |---|---|---|
@@ -442,50 +442,50 @@ So sánh:
 | `demo.source` | `orders-service-dev.yml` | `orders-service-dev.yml` |
 | `demo.release` | `main` | `release-v1` |
 
-Tên PropertySource có thể giống nhau vì hai label chứa cùng tên file. Giá trị và `version` mới cho biết server đã đọc nội dung từ revision nào. Kiểm tra trường `label` và `version` trong response để xác minh.
+PropertySource names may look identical because both labels contain the same filenames. The values and `version` tell you which revision the server read. Check the `label` and `version` fields in the response to verify.
 
-Gọi thêm tag:
+Also test the tag:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev/config-v1.0"
 ~~~
 
-Vì tag `config-v1.0` trỏ tới commit của `release-v1` tại thời điểm tạo tag, kết quả cấu hình phải giống nội dung release đó. Nếu branch `release-v1` được commit thêm sau khi tạo tag, branch có thể thay đổi nhưng tag vẫn trỏ tới commit cũ.
+Because tag `config-v1.0` points to the `release-v1` commit at the time the tag was created, the resulting configuration must match that release content. If additional commits are made to branch `release-v1` after creating the tag, the branch may change while the tag still points to the old commit.
 
-### Label có vai trò gì?
+### What Role Does a Label Play?
 
-- Branch phù hợp cho cấu hình đang được phát triển và có thể thay đổi theo commit.
-- Tag phù hợp cho mốc cấu hình được phát hành và cần tái lập.
-- Commit ID xác định một revision cụ thể, hữu ích khi cần điều tra hoặc rollback chính xác.
-- Default label được Config Server sử dụng khi request không nêu label, theo cấu hình server.
+- A branch is suitable for configuration under active development that can change with new commits.
+- A tag is suitable for released configuration milestones that need to be reproducible.
+- A commit ID identifies a specific revision, useful for investigation or exact rollback.
+- The default label is used by Config Server when the request does not specify a label, according to server configuration.
 
-Trong lab, default label được đặt là `main`, nên request `/orders-service/dev` tương đương việc yêu cầu cấu hình trên default label đó. Hãy kiểm tra `default-label` của Config Server nếu kết quả không như mong đợi.
+In this lab, the default label is set to `main`, so requesting `/orders-service/dev` is equivalent to requesting configuration on that default label. Check Config Server's `default-label` if the result differs from expectations.
 
-## 9. Thử label mặc định và label không tồn tại
+## 9. Test the Default Label and a Non-Existent Label
 
-Gọi không truyền label:
+Call without passing a label:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev"
 ~~~
 
-Nếu Config Server đặt `default-label: main`, kết quả phải tương ứng với `/orders-service/dev/main`.
+If Config Server sets `default-label: main`, the output must match `/orders-service/dev/main`.
 
-Thử một label không tồn tại:
+Try a non-existent label:
 
 ~~~powershell
 curl.exe --include "http://localhost:8888/orders-service/dev/no-such-label"
 ~~~
 
-Quan sát HTTP status và body lỗi. Không nên tự động cho rằng server sẽ quay về `main`. Hành vi lỗi phụ thuộc backend, server version và cách cấu hình xử lý label; mục tiêu của bài là nhận ra request không đọc được revision mong muốn và điều tra rõ nguyên nhân.
+Observe the HTTP status and error body. Do not automatically assume the server falls back to `main`. Error behavior depends on the backend, server version, and label handling configuration; the point of this exercise is to recognize that the request could not read the intended revision and investigate the root cause.
 
-Không dùng label không tồn tại như một cách fallback trong production nếu chưa thiết kế rõ. Fallback ngầm có thể khiến client khởi động với cấu hình của một release khác.
+Do not rely on non-existent labels as a fallback mechanism in production unless explicitly designed. Implicit fallbacks can cause clients to boot with configuration from a different release.
 
-## 10. Nối Config Client vào Config Server
+## 10. Connect the Config Client to Config Server
 
-Trong ứng dụng `orders-service`, khai báo tên ứng dụng, profile, label và Config Server URI.
+In `orders-service`, declare the application name, profiles, label, and Config Server URI.
 
-Ví dụ **application.yml** của client:
+Example client **application.yml**:
 
 ~~~yaml
 spring:
@@ -511,13 +511,13 @@ management:
       show-values: when-authorized
 ~~~
 
-`spring.config.import` là cơ chế Config Data của Spring Boot. Trong lab, import không có tiền tố `optional:` để ứng dụng báo lỗi startup nếu không lấy được remote config bắt buộc. Nếu mục tiêu là thử chế độ degraded, có thể đổi thành `optional:configserver:...` nhưng phải chuẩn bị local default và hiểu rằng ứng dụng có thể chạy mà không nhận được remote properties.
+`spring.config.import` is Spring Boot's Config Data mechanism. In the lab, the import omits the `optional:` prefix so the application fails at startup if mandatory remote configuration cannot be fetched. If your goal is to test degraded mode, you can switch to `optional:configserver:...`, but you must provide local defaults and understand that the application may start without receiving remote properties.
 
-`spring.cloud.config.label` chọn label mà client gửi tới server. Để thử label khác, đổi thành `release-v1` hoặc `config-v1.0`, sau đó restart client để bảo đảm request bootstrap dùng label mới.
+`spring.cloud.config.label` chooses the label the client sends to the server. To test another label, change it to `release-v1` or `config-v1.0`, then restart the client to ensure the bootstrap fetch uses the new label.
 
-### Bind cấu hình vào bean
+### Bind Configuration to a Bean
 
-Ví dụ dùng `@ConfigurationProperties`:
+Example using `@ConfigurationProperties`:
 
 ~~~java
 import java.time.Duration;
@@ -532,11 +532,11 @@ public class DemoProperties {
     private String source;
     private String release;
 
-    // Bổ sung getter và setter cho các field.
+    // Add getters and setters for the fields.
 }
 ~~~
 
-Đăng ký scan:
+Register scanning:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -556,7 +556,7 @@ public class OrdersServiceApplication {
 }
 ~~~
 
-Tạo một endpoint chỉ hiển thị các thuộc tính không nhạy cảm của lab:
+Create an endpoint exposing only the non-sensitive lab properties:
 
 ~~~java
 import java.util.Map;
@@ -585,21 +585,21 @@ public class ConfigViewController {
 }
 ~~~
 
-Gọi endpoint:
+Call the endpoint:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8080/config-view"
 ~~~
 
-Giá trị trả về phải khớp với kết quả dự đoán từ Environment endpoint của Config Server cho application/profile/label tương ứng. Nếu khác, kiểm tra thêm property source local, biến môi trường, system property và trạng thái refresh của client.
+The returned values must match the prediction from Config Server's Environment endpoint for the corresponding application/profile/label. If they differ, also check local property sources, environment variables, system properties, and the client's refresh state.
 
-Lưu ý: `Duration.toString()` thường hiển thị dạng ISO-8601, ví dụ `PT0.8S` thay cho chuỗi cấu hình `800ms`. So sánh thời lượng tương đương hoặc định dạng lại trước khi đối chiếu văn bản.
+Note: `Duration.toString()` typically formats values in ISO-8601, such as `PT0.8S` instead of the configured string `800ms`. Compare equivalent durations or reformat them before doing text comparisons.
 
-## 11. Ma trận thử nghiệm tổng hợp
+## 11. Comprehensive Test Matrix
 
-Chạy các request và ghi kết quả thực tế vào bảng:
+Run the requests and record the actual results in the table:
 
-| Application | Profile | Label | `demo.message` dự kiến | `demo.timeout` dự kiến |
+| Application | Profile | Label | Expected `demo.message` | Expected `demo.timeout` |
 |---|---|---|---|---|
 | orders-service | `dev` | `main` | orders-dev | 800ms |
 | orders-service | `mysql` | `main` | orders-mysql | 1200ms |
@@ -608,26 +608,26 @@ Chạy các request và ghi kết quả thực tế vào bảng:
 | orders-service | `dev` | `release-v1` | orders-dev-release-v1 | 900ms |
 | orders-service | `dev` | `config-v1.0` | orders-dev-release-v1 | 900ms |
 
-Với mỗi dòng, lưu lại:
+For each row, record:
 
-- URL đã gọi.
+- The URL called.
 - HTTP status.
 - `name`, `profiles`, `label`, `version`.
-- Thứ tự `propertySources`.
-- Giá trị cuối cùng của `demo.message` và `demo.timeout`.
-- File/PropertySource cung cấp giá trị thắng.
-- Giải thích vì sao nguồn đó có precedence cao nhất.
+- The order of `propertySources`.
+- Final values of `demo.message` and `demo.timeout`.
+- The file/PropertySource supplying the winning value.
+- Explanation of why that source has the highest precedence.
 
-Nếu có khác biệt với bảng dự kiến, ghi lại kết quả thực tế trước rồi tìm nguyên nhân. Kiểm tra branch/tag đã push hoặc có trong clone của Config Server, file có đúng tên, và `propertySources` trả về có đúng thứ tự.
+If there is a discrepancy from the expected table, record the actual output first and then investigate the cause. Verify that the branch/tag was pushed or exists in Config Server's clone, filenames are exact, and `propertySources` are returned in the expected order.
 
-## 12. Phân biệt nhiều profile với nhiều label
+## 12. Distinguishing Multiple Profiles from Multiple Labels
 
-Hai khái niệm này điều khiển hai chiều khác nhau:
+These two concepts control two different dimensions:
 
-- Nhiều profile: yêu cầu Config Server ghép các cấu hình theo nhiều profile, ví dụ `dev,mysql`.
-- Nhiều label: yêu cầu client thử hoặc lấy cấu hình từ nhiều revision label, tùy phiên bản Spring Cloud Config và cách bật tính năng.
+- Multiple profiles: instructs Config Server to combine configurations across multiple profiles, such as `dev,mysql`.
+- Multiple labels: instructs the client to try or fetch configuration from multiple revision labels, depending on the Spring Cloud Config version and feature configuration.
 
-Trong lab chính, ta gửi từng label riêng để kết quả rõ ràng và dễ tái lập. Có thể mở rộng sang danh sách label:
+In the main lab, we pass a single label per request so results are clear and easy to reproduce. You can extend this to a list of labels:
 
 ~~~yaml
 spring:
@@ -636,15 +636,15 @@ spring:
       label: feature,main
 ~~~
 
-Theo hành vi mặc định trước Spring Cloud Config 4.2.0, client thử lần lượt các label cho tới khi một label được chấp nhận. Từ 4.2.0, nếu bật `spring.cloud.config.send-all-labels=true` và cả client lẫn server đều dùng phiên bản hỗ trợ, client có thể gửi danh sách label trong một request để server trả property sources từ các label đó. Mặc định `send-all-labels` là `false`.
+Under the default behavior prior to Spring Cloud Config 4.2.0, the client tries labels sequentially until one is accepted. Starting in 4.2.0, if `spring.cloud.config.send-all-labels=true` is enabled and both client and server run supported versions, the client can send the label list in a single request so the server returns property sources from those labels. By default, `send-all-labels` is `false`.
 
-Không bật `send-all-labels` một cách độc lập khi Config Server đang chạy phiên bản cũ. Hãy kiểm tra compatibility của cả client và server theo tài liệu release train đang dùng. Nếu cần kiểm chứng một label cụ thể, gọi URL có label riêng vẫn là cách đơn giản và dễ đọc nhất.
+Do not enable `send-all-labels` unilaterally when Config Server is running an older version. Check compatibility for both client and server in the release train documentation you are using. When verifying a specific label, calling a URL with a single explicit label remains the simplest and easiest-to-read approach.
 
-## 13. Thử thay đổi cấu hình và refresh client
+## 13. Modify Configuration and Refresh the Client
 
-Thử một thay đổi trên branch `main`, ví dụ đổi `demo.timeout` trong `orders-service-dev.yml` từ `800ms` thành `700ms`.
+Try a change on the `main` branch, such as changing `demo.timeout` in `orders-service-dev.yml` from `800ms` to `700ms`.
 
-Commit thay đổi:
+Commit the change:
 
 ~~~powershell
 git switch main
@@ -652,158 +652,157 @@ git add orders-service-dev.yml
 git commit -m "Tune dev timeout"
 ~~~
 
-Gọi Config Server lại:
+Query Config Server again:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev/main"
 ~~~
 
-Nếu server trả giá trị mới, Git backend đã nhìn thấy commit mới. Client đang chạy có thể vẫn giữ giá trị cũ cho tới khi được refresh.
+If the server returns the new value, the Git backend has picked up the new commit. A running client may still hold the old value until refreshed.
 
-Gửi refresh cục bộ nếu client đã expose và bảo vệ Actuator endpoint:
+Send a local refresh if the client has exposed and secured the Actuator endpoint:
 
 ~~~powershell
 curl.exe --request POST "http://localhost:8080/actuator/refresh"
 ~~~
 
-Sau đó kiểm tra lại `/config-view`. Nếu bean dùng `@RefreshScope` hoặc cơ chế rebinding phù hợp, giá trị có thể được cập nhật theo cấu hình mới. Một singleton giữ field đã bind lúc khởi tạo không tự động thay giá trị chỉ vì Environment thay đổi.
+Then check `/config-view` again. If the bean uses `@RefreshScope` or an appropriate rebinding mechanism, the value can update to the new configuration. A plain singleton holding fields bound at startup does not automatically change values just because the Environment changes.
 
-Nếu thay đổi `spring.cloud.config.label` từ `main` sang `release-v1`, hãy restart client để thực hiện bootstrap fetch với label mới. Đừng nhầm việc thay nội dung trên cùng branch với việc chuyển sang một label khác.
+If you change `spring.cloud.config.label` from `main` to `release-v1`, restart the client to perform a bootstrap fetch with the new label. Do not confuse changing contents on the same branch with switching to a different label.
 
-Trong hệ thống nhiều instance, Spring Cloud Bus có thể phát refresh event tới nhiều client. Hãy xác minh từng instance đã fetch và áp dụng thành công; response thành công của publisher không chứng minh tất cả instance đã đổi giá trị.
+In multi-instance deployments, Spring Cloud Bus can broadcast a refresh event to multiple clients. Verify that every instance fetched and applied the update successfully; a successful response from the publisher does not prove every instance updated its values.
 
-## 14. Câu hỏi thực hành và lời giải thích cần nộp
+## 14. Practice Questions and Required Explanations
 
-Trả lời bằng bằng chứng từ response, không chỉ ghi một giá trị.
+Answer using evidence from the responses, not just a single value.
 
-**Câu 1.** Với profile `dev,mysql` và label `main`, vì sao `demo.timeout` là `1200ms`?
+**Question 1.** With profile `dev,mysql` and label `main`, why is `demo.timeout` equal to `1200ms`?
 
-Gợi ý: xác định file profile cụ thể của `orders-service`, sau đó so sánh thứ tự profile `dev` và `mysql`.
+Hint: identify the profile-specific files for `orders-service`, then compare the order of profiles `dev` and `mysql`.
 
-**Câu 2.** Đổi profile thành `mysql,dev` thì giá trị `demo.timeout` là bao nhiêu? Vì sao?
+**Question 2.** If you change the profile to `mysql,dev`, what is the value of `demo.timeout`? Why?
 
-Gợi ý: profile cuối có ưu tiên cao hơn. Tìm PropertySource đầu tiên có chứa key này.
+Hint: the last profile has higher precedence. Find the first PropertySource containing this key.
 
-**Câu 3.** Với `dev,mysql`, tại sao `demo.profile-marker` vẫn có thể lấy từ `orders-service-dev.yml` dù `mysql` có ưu tiên cao hơn?
+**Question 3.** With `dev,mysql`, why can `demo.profile-marker` still come from `orders-service-dev.yml` even though `mysql` has higher precedence?
 
-Gợi ý: một nguồn ưu tiên thấp vẫn có thể cung cấp key mà nguồn ưu tiên cao hơn không khai báo.
+Hint: a lower-precedence source can still supply keys not declared by higher-precedence sources.
 
-**Câu 4.** Vì sao `dev/main` và `dev/release-v1` có cùng tên PropertySource nhưng giá trị timeout khác nhau?
+**Question 4.** Why do `dev/main` and `dev/release-v1` have the same PropertySource names yet different timeout values?
 
-Gợi ý: tên file không xác định nội dung revision; kiểm tra `label` và `version`.
+Hint: filenames do not determine revision contents; inspect `label` and `version`.
 
-**Câu 5.** `dev/release-v1` và `dev/config-v1.0` có kết quả giống nhau trong lab không? Điều kiện nào làm chúng khác nhau?
+**Question 5.** Do `dev/release-v1` and `dev/config-v1.0` produce the same results in the lab? Under what condition would they differ?
 
-Gợi ý: branch có thể tiếp tục nhận commit; tag giữ nguyên commit mà nó trỏ tới.
+Hint: a branch can continue receiving commits; a tag stays on the commit it points to.
 
-**Câu 6.** Nếu Config Server trả timeout mới nhưng `/config-view` vẫn hiển thị giá trị cũ, cần kiểm tra những gì?
+**Question 6.** If Config Server returns the new timeout but `/config-view` still shows the old value, what should you check?
 
-Gợi ý: client refresh, property source local, bean binding và `@RefreshScope`.
+Hint: client refresh, local property sources, bean binding, and `@RefreshScope`.
 
-**Câu 7.** Nếu request bỏ label, Config Server dùng label nào? Bằng chứng nào xác nhận điều đó?
+**Question 7.** If a request omits the label, which label does Config Server use? What evidence confirms this?
 
-Gợi ý: xem `default-label` trong Config Server và trường `label` trong response.
+Hint: check `default-label` in Config Server and the `label` field in the response.
 
-**Câu 8.** Nếu profile `mysql` không có `demo.message`, giá trị đó có biến mất không?
+**Question 8.** If the `mysql` profile lacks `demo.message`, does that value disappear?
 
-Gợi ý: property source thấp hơn vẫn có thể cung cấp key chưa được nguồn cao hơn khai báo.
+Hint: lower-precedence property sources can still provide keys not declared by higher-precedence sources.
 
-## 15. Bảng giải thích mẫu
+## 15. Sample Explanation Table
 
-Một lời giải tốt cần trình bày được cả thứ tự và nguồn của từng key:
+A good answer presents both the order and the source of each key:
 
-| Request | Nguồn ưu tiên cao nhất | `demo.timeout` | Lý do |
+| Request | Highest-Precedence Source | `demo.timeout` | Reason |
 |---|---|---|---|
 | `dev/main` | `orders-service-dev.yml` | `800ms` | App-specific + profile-specific |
 | `mysql/main` | `orders-service-mysql.yml` | `1200ms` | App-specific + profile-specific |
-| `dev,mysql/main` | `orders-service-mysql.yml` | `1200ms` | `mysql` là profile cuối |
-| `mysql,dev/main` | `orders-service-dev.yml` | `800ms` | `dev` là profile cuối |
-| `dev/release-v1` | `orders-service-dev.yml` trên label release | `900ms` | Cùng tên file nhưng nội dung revision khác |
+| `dev,mysql/main` | `orders-service-mysql.yml` | `1200ms` | `mysql` is the last profile |
+| `mysql,dev/main` | `orders-service-dev.yml` | `800ms` | `dev` is the last profile |
+| `dev/release-v1` | `orders-service-dev.yml` on release label | `900ms` | Same filename, different revision content |
 
-Đối với các property khác, tìm nguồn thắng riêng cho từng key. Không kết luận rằng cả một PropertySource thắng cho mọi thuộc tính; nó chỉ thắng khi chứa key đang được tra cứu và có ưu tiên cao hơn các nguồn khác chứa cùng key.
+For other properties, identify the winning source per key. Never conclude that a single PropertySource wins for every property; it wins only when it contains the requested key and outranks other sources containing that key.
 
-## 16. Troubleshooting khi kết quả không khớp
+## 16. Troubleshooting Mismatched Results
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| HTTP 404 hoặc lỗi đọc label | Branch/tag chưa có trong remote hoặc sai label | `git branch`, `git tag`, kiểm tra URI |
-| `demo.timeout` luôn là 5s | Chỉ có file dùng chung được nạp | Kiểm tra tên file và `propertySources` |
-| Profile `dev,mysql` không chọn mysql | Thứ tự profile request khác dự kiến hoặc server/repository khác | Xem trường `profiles` và danh sách PropertySource |
-| `release-v1` vẫn trả nội dung cũ | Config Server clone chưa thấy commit mới hoặc label không đúng | Kiểm tra Git revision và server log |
-| Config Server đúng nhưng client cũ | Client chưa refresh hoặc bean không hỗ trợ cập nhật | Kiểm tra refresh result, Environment và bean |
-| Client lấy giá trị local | Environment variable/system property/local file ghi đè | Kiểm tra `/actuator/env/{property}` |
-| Một số instance khác revision | Các instance fetch ở thời điểm khác nhau hoặc refresh không đồng đều | Ghi nhận label/version trên từng instance |
-| Tag và branch cho kết quả khác | Branch đã tiến thêm commit sau khi tag được tạo | So sánh commit ID |
+| HTTP 404 or label read error | Branch/tag missing in remote or wrong label | `git branch`, `git tag`, check URI |
+| `demo.timeout` is always `5s` | Only the shared base file was loaded | Check filenames and `propertySources` |
+| Profile `dev,mysql` does not select mysql | Request profile order differs from expected or different server/repo | Check `profiles` field and PropertySource list |
+| `release-v1` still returns old content | Config Server clone has not seen new commit or wrong label | Check Git revision and server logs |
+| Config Server is correct but client is stale | Client has not refreshed or bean does not support updates | Check refresh output, Environment, and bean |
+| Client picks local value | Environment variable/system property/local file overrides it | Check `/actuator/env/{property}` |
+| Some instances show different revisions | Instances fetched at different times or inconsistent refresh | Record label/version on each instance |
+| Tag and branch give different results | Branch received new commits after the tag was created | Compare commit IDs |
 
-Một số lưu ý:
+Notes to keep in mind:
 
-- Đảm bảo Config Server trỏ đúng repository.
-- Dùng label tường minh trong URL khi kiểm tra.
-- Không dựa vào branch mặc định nếu chưa cấu hình `default-label`.
-- Không dùng `optional:configserver:` khi muốn startup fail nếu remote config thiếu.
-- Không log hoặc chia sẻ toàn bộ Environment nếu có secret.
-- Bảo vệ `/actuator/env`, `/actuator/configprops` và các endpoint refresh.
-- Không commit password, token hoặc private key vào Git config repository.
+- Ensure Config Server points to the right repository.
+- Use explicit labels in URLs when testing.
+- Do not rely on default branches unless `default-label` is configured.
+- Do not use `optional:configserver:` if startup must fail when remote config is missing.
+- Do not log or share the full Environment if secrets are present.
+- Protect `/actuator/env`, `/actuator/configprops`, and refresh endpoints.
+- Never commit passwords, tokens, or private keys to the Git config repository.
 
-## 17. Mở rộng: kiểm tra precedence với một property mới
+## 17. Extension: Testing Precedence with a New Property
 
-Thêm một property `demo.banner` với giá trị khác nhau trong ba file:
+Add a `demo.banner` property with different values across three files:
 
-Trong **application.yml**:
+In **application.yml**:
 
 ~~~yaml
 demo:
   banner: shared-banner
 ~~~
 
-Trong **application-dev.yml**:
+In **application-dev.yml**:
 
 ~~~yaml
 demo:
   banner: dev-banner
 ~~~
 
-Trong **orders-service-dev.yml**:
+In **orders-service-dev.yml**:
 
 ~~~yaml
 demo:
   banner: orders-dev-banner
 ~~~
 
-Commit thay đổi vào `main`, sau đó gọi:
+Commit the changes to `main`, then call:
 
 ~~~powershell
 curl.exe --fail --silent --show-error "http://localhost:8888/orders-service/dev/main"
 ~~~
 
-Giải thích vì sao `demo.banner` là `orders-dev-banner`. Sau đó xóa key này khỏi `orders-service-dev.yml`, gọi lại và quan sát giá trị chuyển sang nguồn profile dùng chung. Tiếp tục xóa khỏi `application-dev.yml` và quan sát fallback về `application.yml`.
+Explain why `demo.banner` is `orders-dev-banner`. Next, remove this key from `orders-service-dev.yml`, call again, and observe the value switch to the shared profile source. Then remove it from `application-dev.yml` and observe the fallback to `application.yml`.
 
-Thí nghiệm này cho thấy precedence hoạt động theo từng key. Khi nguồn cao nhất không khai báo property, Spring Environment tiếp tục tìm ở nguồn kế tiếp.
+This experiment demonstrates that precedence operates per key. When the highest-precedence source does not declare a property, Spring Environment continues searching subsequent sources.
 
-## 18. Checklist hoàn thành lab
+## 18. Lab Completion Checklist
 
-- [ ] Tạo Git repository có đủ file dùng chung, theo application và theo profile.
-- [ ] Tạo branch `main` và `release-v1`.
-- [ ] Tạo tag `config-v1.0` từ commit release.
-- [ ] Config Server đọc đúng repository và default label.
-- [ ] Gọi Environment endpoint cho profile `dev` và `mysql`.
-- [ ] Gọi Environment endpoint cho `dev,mysql` và `mysql,dev`.
-- [ ] Ghi lại thứ tự `propertySources` cho mỗi request.
-- [ ] Xác định giá trị `demo.message` và `demo.timeout` được chọn.
-- [ ] So sánh `main`, `release-v1` và `config-v1.0`.
-- [ ] Kiểm tra `label` và `version` trong response.
-- [ ] Bind giá trị vào `DemoProperties` trong Config Client.
-- [ ] Xác minh runtime qua `/config-view`.
-- [ ] Thử thay đổi cấu hình trên cùng label và refresh client.
-- [ ] Phân biệt refresh nội dung với thay đổi label client yêu cầu.
-- [ ] Giải thích các kết quả dựa trên property source và precedence.
-- [ ] Giữ secret ngoài repository và bảo vệ Actuator endpoint.
+- [ ] Created a Git repository with shared, per-application, and per-profile files.
+- [ ] Created branches `main` and `release-v1`.
+- [ ] Created tag `config-v1.0` from the release commit.
+- [ ] Config Server reads the right repository and default label.
+- [ ] Called the Environment endpoint for profiles `dev` and `mysql`.
+- [ ] Called the Environment endpoint for `dev,mysql` and `mysql,dev`.
+- [ ] Recorded the order of `propertySources` for each request.
+- [ ] Identified the selected values of `demo.message` and `demo.timeout`.
+- [ ] Compared `main`, `release-v1`, and `config-v1.0`.
+- [ ] Verified `label` and `version` in the responses.
+- [ ] Bound values into `DemoProperties` in the Config Client.
+- [ ] Verified runtime output via `/config-view`.
+- [ ] Tested modifying configuration on the same label and refreshing the client.
+- [ ] Distinguished refreshing content from changing the label requested by the client.
+- [ ] Explained the results based on property sources and precedence.
+- [ ] Kept secrets out of the repository and secured Actuator endpoints.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Spring Cloud Config — Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html): application/profile/label và quy tắc precedence giữa các profile.
-- [Spring Cloud Config — Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import, cách client chọn application/profile/label và hỗ trợ nhiều label.
-- [Spring Cloud Config — Quickstart](https://docs.spring.io/spring-cloud-config/docs/current/reference/html/quickstart.html): ví dụ cấu hình Config Server và Config Client.
+- [Spring Cloud Config — Environment Repository](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html): application/profile/label resolution and profile precedence rules.
+- [Spring Cloud Config — Client](https://docs.spring.io/spring-cloud-config/reference/client.html): Config Data import, how clients choose application/profile/label, and multi-label support.
+- [Spring Cloud Config — Quickstart](https://docs.spring.io/spring-cloud-config/docs/current/reference/html/quickstart.html): Config Server and Config Client configuration examples.
 
-Kết quả của bài lab cần chỉ ra được vì sao cùng một property thay đổi khi đổi profile, đảo thứ tự profile hoặc chuyển label. Hãy dựa vào Environment response, `propertySources` và revision để giải thích; sau đó đối chiếu với bean trong Config Client. Khi phân biệt rõ profile quyết định nhóm cấu hình, label quyết định phiên bản repository và PropertySource quyết định giá trị thắng, bạn có thể tái lập và giải thích cấu hình đang chạy thay vì chỉ đoán từ file YAML.
-
+Your lab results must explain why the same property changes when switching profiles, reversing profile order, or changing labels. Base your explanation on the Environment response, `propertySources`, and revision, then cross-check with the bean in the Config Client. Once you clearly distinguish that profiles choose configuration groups, labels choose repository versions, and PropertySources determine winning values, you can reproduce and explain running configurations rather than guessing from YAML files.

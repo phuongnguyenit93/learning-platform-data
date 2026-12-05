@@ -1,36 +1,36 @@
-# Chuẩn bị Neo4j bằng Docker, bản cài cục bộ hoặc Aura
+# Preparing Neo4j with Docker, Local Installation, or Aura
 
-Để phát triển ứng dụng Spring Data Neo4j, trước tiên cần có một Neo4j DBMS đang chạy, một database có thể truy cập, tài khoản hợp lệ và địa chỉ kết nối Bolt. Có ba cách chuẩn bị môi trường thường gặp: chạy Neo4j bằng Docker, cài Neo4j trên máy hoặc dùng Neo4j Aura trên cloud. Cả ba cách đều có thể được Spring Data Neo4j truy cập thông qua Neo4j Java Driver; khác nhau chủ yếu ở cách vận hành, địa chỉ kết nối, bảo mật và việc quản lý dữ liệu.
+To develop a Spring Data Neo4j application, you first need a running Neo4j DBMS, an accessible database, valid credentials, and a Bolt connection address. There are three common ways to prepare this environment: running Neo4j with Docker, installing Neo4j locally on your machine, or using Neo4j Aura in the cloud. All three options can be accessed by Spring Data Neo4j through Neo4j Java Driver; they differ mainly in operations, connection addresses, security, and data management.
 
-Bài này hướng dẫn tạo môi trường phục vụ học tập và phát triển, kết nối thử bằng Neo4j Browser hoặc Cypher Shell, rồi cấu hình ứng dụng Spring Boot. Các ví dụ dùng database mặc định **neo4j**. Khi triển khai thực tế, hãy chọn phiên bản Neo4j còn được hỗ trợ và tương thích với phiên bản Spring Boot/Spring Data Neo4j của dự án. Nên khóa phiên bản image hoặc phiên bản cài đặt cụ thể trong môi trường dùng chung để các thành viên không vô tình chạy các bản khác nhau.
+This lesson walks through setting up an environment for learning and development, testing the connection with Neo4j Browser or Cypher Shell, and configuring the Spring Boot application. The examples use the default **neo4j** database. For real-world deployments, choose a Neo4j version that is still supported and compatible with your project's Spring Boot/Spring Data Neo4j version. Pin a specific image tag or installation version in shared environments so team members do not accidentally run different versions.
 
-## Chọn cách chạy Neo4j
+## Choosing How to Run Neo4j
 
-| Cách chạy | Phù hợp khi | Điểm cần chuẩn bị |
+| Option | Best For | What to Prepare |
 |---|---|---|
-| Docker | Muốn khởi tạo và xóa môi trường phát triển nhanh, dễ tái tạo | Docker Engine hoặc Docker Desktop, cổng host còn trống, volume lưu dữ liệu |
-| Neo4j Desktop hoặc cài Neo4j Server | Muốn quản lý DBMS trực tiếp trên máy, học cách vận hành instance cục bộ | Bộ cài phù hợp hệ điều hành, cấu hình database và mật khẩu |
-| Neo4j Aura | Muốn dùng database được quản lý trên cloud, không tự vận hành máy chủ Neo4j | Tài khoản Aura, instance đang hoạt động, URI, username/password và kết nối mạng |
+| Docker | Fast creation, teardown, and reproducible development environments | Docker Engine or Docker Desktop, free host ports, data storage volumes |
+| Neo4j Desktop or local Neo4j Server | Managing DBMSs directly on your machine and learning local instance operations | Installer matching your OS, database setup, and password |
+| Neo4j Aura | Using a cloud-managed database without operating a Neo4j server yourself | Aura account, running instance, URI, username/password, and network connectivity |
 
-Với người mới học Spring Data Neo4j, Docker là lựa chọn thuận tiện để cả nhóm dùng cùng một cấu hình. Neo4j Desktop phù hợp khi muốn thao tác trực quan với nhiều DBMS cục bộ. Aura hữu ích khi ứng dụng cần kết nối tới một database từ xa hoặc khi nhóm không muốn tự quản lý máy chủ.
+For learners new to Spring Data Neo4j, Docker is a convenient choice so the whole team uses the same setup. Neo4j Desktop fits well when you want a visual interface for multiple local DBMS instances. Aura is useful when the application needs to connect to a remote database or when the team prefers not to manage servers directly.
 
-Dù chọn cách nào, hãy ghi lại bốn thông tin kết nối: URI, username, password và database name. URI thường dùng giao thức Bolt hoặc giao thức Neo4j có định tuyến. Không nhầm địa chỉ giao diện web của Neo4j Browser với địa chỉ Bolt mà ứng dụng Java sử dụng.
+Whichever option you choose, record four connection details: URI, username, password, and database name. The URI typically uses the Bolt protocol or the Neo4j routing protocol. Do not confuse the Neo4j Browser web interface URL with the Bolt address used by the Java application.
 
-## Chuẩn bị bằng Docker Compose
+## Preparing with Docker Compose
 
-Docker Compose mô tả database cùng các cổng và volume trong một file cấu hình. Khi cần tạo lại môi trường, nhóm chỉ cần dùng cùng cấu hình và phiên bản image.
+Docker Compose describes the database along with its ports and volumes in a single configuration file. Whenever the environment needs to be recreated, the team only needs the same configuration and image version.
 
-Tạo một thư mục làm việc riêng, ví dụ **neo4j-local**, rồi đặt hai file sau trong thư mục đó.
+Create a dedicated working directory, such as **neo4j-local**, and place the following two files inside it.
 
-File **.env** chứa mật khẩu dùng riêng cho môi trường local:
+The **.env** file holds the password used only for the local environment:
 
 ~~~dotenv
 NEO4J_PASSWORD=ChangeThis_Local_Only_2026
 ~~~
 
-Đổi giá trị mẫu thành mật khẩu mạnh của bạn. Không commit file **.env** lên Git; thêm file này vào **.gitignore** của dự án hoặc lưu nó ở thư mục cấu hình local bên ngoài repository.
+Change the sample value to your own strong password. Do not commit the **.env** file to Git; add it to your project's **.gitignore** or store it in a local config directory outside the repository.
 
-Tạo file **compose.yaml**:
+Create the **compose.yaml** file:
 
 ~~~yaml
 services:
@@ -52,9 +52,9 @@ volumes:
   neo4j_logs:
 ~~~
 
-Ví dụ dùng dòng Neo4j 5 Community để minh họa. Hãy kiểm tra phiên bản tương thích với stack Spring Boot đang dùng; với dự án dài hạn, nên khóa cả tag phiên bản cụ thể thay vì để tag trôi theo thời gian. Hai cổng được bind vào loopback **127.0.0.1**, nên chỉ các tiến trình trên máy host truy cập được qua các cổng này. Volume **neo4j_data** giữ dữ liệu sau khi container dừng hoặc được tạo lại. Volume log giữ log của DBMS.
+This example uses the Neo4j 5 Community line for illustration. Check version compatibility with your Spring Boot stack; for long-lived projects, pin a specific version tag rather than letting the tag float over time. Both ports are bound to the **127.0.0.1** loopback address, so only processes on the host machine can access them. The **neo4j_data** volume preserves data after the container stops or is recreated. The logs volume stores DBMS logs.
 
-Khởi động từ thư mục chứa **compose.yaml**:
+Start the service from the directory containing **compose.yaml**:
 
 ~~~bash
 docker compose up -d
@@ -62,30 +62,30 @@ docker compose ps
 docker compose logs -f neo4j
 ~~~
 
-Lệnh đầu tải image nếu máy chưa có và chạy container ở chế độ nền. Lệnh thứ hai cho biết container đã chạy hay chưa; lệnh thứ ba theo dõi log để xem quá trình khởi động hoặc lỗi cấu hình. Chờ DBMS khởi động xong trước khi kết nối từ ứng dụng.
+The first command pulls the image if it is not yet on your machine and starts the container in detached mode. The second shows whether the container is running; the third follows the logs to inspect startup progress or configuration errors. Wait for the DBMS to finish starting before connecting from your application.
 
-Mở Neo4j Browser tại địa chỉ **http://localhost:7474**. Đăng nhập bằng:
+Open Neo4j Browser at **http://localhost:7474**. Sign in with:
 
 - Username: **neo4j**
-- Password: giá trị **NEO4J_PASSWORD** trong file **.env**
+- Password: the **NEO4J_PASSWORD** value in the **.env** file
 
-Trong Browser, chạy truy vấn đơn giản:
+In Browser, run a simple query:
 
 ~~~cypher
 RETURN 1 AS ready;
 ~~~
 
-Nếu kết quả trả về **ready = 1**, giao diện Browser đã thực thi được truy vấn trên database.
+If the result returns **ready = 1**, the Browser interface can execute queries against the database.
 
-Có thể kiểm tra từ Cypher Shell bên trong container:
+You can also test from Cypher Shell inside the container:
 
 ~~~bash
 docker compose exec neo4j cypher-shell -u neo4j
 ~~~
 
-Cypher Shell sẽ yêu cầu mật khẩu. Nhập giá trị **NEO4J_PASSWORD**, sau đó chạy **RETURN 1 AS ready;** và thoát bằng lệnh **:exit**. Cách này giúp phân biệt lỗi đăng nhập hoặc trạng thái DBMS với lỗi cấu hình kết nối của ứng dụng Java.
+Cypher Shell will prompt for a password. Enter the **NEO4J_PASSWORD** value, then run **RETURN 1 AS ready;** and exit with **:exit**. This helps distinguish login failures or DBMS issues from Java application connection configuration errors.
 
-Các lệnh quản lý thường dùng:
+Common management commands:
 
 ~~~bash
 docker compose stop
@@ -95,79 +95,79 @@ docker compose logs --tail=100 neo4j
 docker compose down
 ~~~
 
-Lệnh **docker compose down** dừng và xóa container, nhưng giữ named volume nên dữ liệu vẫn còn cho lần chạy sau. Chỉ dùng lệnh dưới đây khi chủ động muốn xóa cả dữ liệu local:
+The **docker compose down** command stops and removes the container while keeping named volumes, so data remains intact for the next run. Only use the command below when you intentionally want to delete local data as well:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-Lệnh **down -v** xóa volume do Compose quản lý, bao gồm dữ liệu database trong ví dụ này. Hãy chắc chắn dữ liệu không còn cần thiết trước khi chạy.
+The **down -v** command deletes volumes managed by Compose, including database data in this example. Make sure the data is no longer needed before running it.
 
-Nếu ứng dụng Spring Boot cũng chạy trong một container thuộc cùng Compose network, địa chỉ host của Neo4j là tên service **neo4j** và cổng **7687**, ví dụ **bolt://neo4j:7687**. Trong container, **localhost** trỏ về chính container ứng dụng, không phải container Neo4j. Nếu ứng dụng chạy trực tiếp trên máy host, dùng **bolt://localhost:7687**.
+If the Spring Boot application also runs inside a container on the same Compose network, Neo4j's host address is the service name **neo4j** and port **7687**, for example **bolt://neo4j:7687**. Inside a container, **localhost** points to the application container itself, not the Neo4j container. If the application runs directly on the host machine, use **bolt://localhost:7687**.
 
-## Cài Neo4j trên máy cục bộ
+## Installing Neo4j Locally
 
-Có thể chạy Neo4j bằng Neo4j Desktop hoặc cài Neo4j Server theo hệ điều hành. Desktop cung cấp giao diện để tạo DBMS, chọn phiên bản, khởi động database và mở Neo4j Browser. Cài đặt Server phù hợp khi muốn làm quen với cách vận hành DBMS như một dịch vụ hoặc tiến trình độc lập.
+You can run Neo4j via Neo4j Desktop or install Neo4j Server for your operating system. Desktop provides a GUI to create DBMS instances, select versions, start databases, and open Neo4j Browser. Installing Server directly is suitable when you want to become familiar with operating the DBMS as a standalone service or process.
 
-### Dùng Neo4j Desktop
+### Using Neo4j Desktop
 
-1. Tải và cài Neo4j Desktop từ trang phân phối chính thức của Neo4j.
-2. Tạo một project để gom các DBMS phục vụ bài học.
-3. Tạo DBMS mới, chọn phiên bản Neo4j phù hợp với ứng dụng.
-4. Đặt mật khẩu cho người dùng **neo4j** và lưu ở nơi an toàn.
-5. Khởi động DBMS, sau đó mở Neo4j Browser từ giao diện Desktop.
-6. Chạy **RETURN 1 AS ready;** để xác nhận database phản hồi.
+1. Download and install Neo4j Desktop from Neo4j's official distribution page.
+2. Create a project to group the DBMS instances for your lessons.
+3. Create a new DBMS and select a Neo4j version compatible with your application.
+4. Set a password for the **neo4j** user and store it safely.
+5. Start the DBMS, then open Neo4j Browser from the Desktop interface.
+6. Run **RETURN 1 AS ready;** to confirm the database responds.
 
-Với DBMS cục bộ, URI Bolt thường là **bolt://localhost:7687**, nếu bạn giữ cổng mặc định và ứng dụng chạy trên cùng máy. Nếu đã đổi cổng hoặc địa chỉ listen, hãy dùng giá trị tương ứng trong cấu hình DBMS.
+With a local DBMS, the Bolt URI is usually **bolt://localhost:7687** if you keep the default port and run the application on the same machine. If you changed the port or listen address, use the corresponding value from the DBMS configuration.
 
-### Dùng Neo4j Server
+### Using Neo4j Server
 
-Sau khi cài gói Neo4j Server, hãy làm theo hướng dẫn của đúng phiên bản và hệ điều hành. Với cài đặt mới, lệnh đặt mật khẩu ban đầu thường được chạy trước lần khởi động DBMS đầu tiên:
+After installing the Neo4j Server package, follow the instructions for your exact version and operating system. For a fresh installation, the command to set the initial password is usually run before starting the DBMS for the first time:
 
 ~~~bash
 neo4j-admin dbms set-initial-password "YourStrongPassword"
 ~~~
 
-Sau đó khởi động DBMS bằng cơ chế phù hợp với cách cài đặt. Trên môi trường có script quản lý dịch vụ, có thể dùng lệnh **neo4j start**, **neo4j status** và **neo4j stop** nếu các script đó có trong PATH và được cấu hình cho hệ thống.
+Then start the DBMS using the mechanism appropriate for your installation. In environments with service management scripts, you can use **neo4j start**, **neo4j status**, and **neo4j stop** if those scripts are in PATH and configured for the system.
 
-Kết nối bằng Cypher Shell:
+Connect with Cypher Shell:
 
 ~~~bash
 cypher-shell -a bolt://localhost:7687 -u neo4j
 ~~~
 
-Nhập mật khẩu khi được yêu cầu rồi chạy:
+Enter the password when prompted, then run:
 
 ~~~cypher
 RETURN 1 AS ready;
 ~~~
 
-Lệnh đặt mật khẩu ban đầu không phải cách thay mật khẩu cho một database đã khởi tạo và đang sử dụng. Khi DBMS đã có dữ liệu, hãy đổi mật khẩu bằng quy trình quản trị người dùng được Neo4j hỗ trợ. Cũng cần lưu ý rằng việc đổi biến môi trường khởi tạo của một container không tự động thay mật khẩu đã lưu trong volume dữ liệu hiện có.
+The initial password command is not the way to change the password of an already initialized and active database. Once the DBMS already has data, change the password through Neo4j's supported user administration workflow. Also note that changing a container's initialization environment variable does not automatically change the password already stored in an existing data volume.
 
-Nếu ứng dụng chạy trên máy khác, cần cấu hình địa chỉ listen, cổng, firewall và mã hóa kết nối theo hướng dẫn bảo mật của Neo4j. Không mở Bolt trực tiếp ra Internet khi chưa có xác thực, TLS và chính sách mạng phù hợp.
+If the application runs on a different machine, configure the listen address, port, firewall, and encrypted connection according to Neo4j's security guide. Do not expose Bolt directly to the Internet without authentication, TLS, and proper network policies.
 
-## Chuẩn bị database trên Neo4j Aura
+## Preparing a Database on Neo4j Aura
 
-Neo4j Aura là dịch vụ database đồ thị được quản lý trên cloud. Người dùng tạo instance từ trang quản trị Aura, còn Neo4j vận hành hạ tầng của database. Cách này thuận tiện khi máy phát triển không muốn cài hoặc chạy DBMS local.
+Neo4j Aura is a cloud-managed graph database service. You create an instance from the Aura console, while Neo4j operates the underlying database infrastructure. This is convenient when your development machine should not install or run a local DBMS.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Đăng nhập hoặc tạo tài khoản Neo4j Aura.
-2. Tạo một database instance và chọn loại dịch vụ, khu vực triển khai cùng cấu hình phù hợp nhu cầu.
-3. Đợi instance chuyển sang trạng thái sẵn sàng.
-4. Lưu username, mật khẩu ban đầu và URI kết nối được trang quản trị cung cấp.
-5. Mở Aura Query hoặc Neo4j Browser theo hướng dẫn của instance và chạy **RETURN 1 AS ready;**.
-6. Kiểm tra chính sách network access hoặc IP allowlist nếu kết nối từ ứng dụng bị chặn.
+1. Sign in or create a Neo4j Aura account.
+2. Create a database instance and choose the service tier, deployment region, and configuration suited to your needs.
+3. Wait for the instance to transition to the ready state.
+4. Save the username, initial password, and connection URI provided by the console.
+5. Open Aura Query or Neo4j Browser as guided by the instance and run **RETURN 1 AS ready;**.
+6. Check network access policies or the IP allowlist if connections from your application are blocked.
 
-URI của Aura thường có dạng **neo4j+s://INSTANCE_ID.databases.neo4j.io**. Hãy sao chép URI thực tế từ trang chi tiết instance, không tự đoán hostname. Tiền tố **neo4j+s** yêu cầu kết nối Bolt có TLS và định tuyến; giữ nguyên scheme do Aura cung cấp. Không thay bằng **bolt://** hoặc tắt xác minh TLS để né lỗi chứng chỉ.
+An Aura URI typically looks like **neo4j+s://INSTANCE_ID.databases.neo4j.io**. Copy the actual URI from the instance details page; do not guess the hostname. The **neo4j+s** prefix requires a Bolt connection with TLS and routing; keep the scheme provided by Aura. Do not replace it with **bolt://** or disable TLS verification to bypass certificate errors.
 
-Aura cấp thông tin xác thực riêng cho instance. Hãy lưu mật khẩu trong secret manager hoặc biến môi trường của máy chạy ứng dụng. Không đưa mật khẩu, URI chứa thông tin bí mật hay file credential vào Git, ảnh chụp màn hình hoặc log. Nếu cần chia sẻ database cho thành viên khác, cấp quyền theo cơ chế người dùng và vai trò được hỗ trợ thay vì dùng chung tài khoản quản trị.
+Aura issues instance-specific credentials. Store the password in a secret manager or environment variable on the machine running the application. Do not place passwords, URIs containing secrets, or credential files in Git, screenshots, or logs. If you need to share the database with other team members, grant permissions through supported users and roles rather than sharing an administrator account.
 
-## Cấu hình Spring Boot kết nối Neo4j
+## Configuring Spring Boot to Connect to Neo4j
 
-Spring Data Neo4j sử dụng Neo4j Java Driver để giao tiếp với DBMS. Với Spring Boot, dependency starter giúp cấu hình driver và các thành phần Spring Data tương thích theo dependency management của Spring Boot.
+Spring Data Neo4j uses Neo4j Java Driver to communicate with the DBMS. With Spring Boot, the starter dependency configures the driver and compatible Spring Data components according to Spring Boot's dependency management.
 
-Với Maven, thêm dependency sau vào **pom.xml**:
+With Maven, add the following dependency to **pom.xml**:
 
 ~~~xml
 <dependency>
@@ -176,7 +176,7 @@ Với Maven, thêm dependency sau vào **pom.xml**:
 </dependency>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~kotlin
 dependencies {
@@ -184,9 +184,9 @@ dependencies {
 }
 ~~~
 
-Khi dự án dùng Spring Boot dependency management hoặc Spring Boot plugin, không tự ý ghim một phiên bản Neo4j Java Driver riêng nếu không có lý do tương thích rõ ràng. Starter sẽ chọn các phiên bản Spring Data Neo4j và driver được quản lý cùng dòng Spring Boot. Nếu dự án không dùng dependency management của Spring Boot, cần quản lý phiên bản các thành phần Spring Data và driver theo ma trận tương thích của chúng.
+When the project uses Spring Boot dependency management or the Spring Boot plugin, do not arbitrarily pin a separate Neo4j Java Driver version without a clear compatibility reason. The starter selects the Spring Data Neo4j and driver versions managed for that Spring Boot line. If the project does not use Spring Boot dependency management, manage the Spring Data and driver component versions according to their compatibility matrix.
 
-Trong **src/main/resources/application.yml**, khai báo cấu hình kết nối:
+In **src/main/resources/application.yml**, declare the connection configuration:
 
 ~~~yaml
 spring:
@@ -200,18 +200,18 @@ spring:
       database: ${NEO4J_DATABASE:neo4j}
 ~~~
 
-Ý nghĩa các thuộc tính:
+Meaning of each property:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| **spring.neo4j.uri** | URI Bolt hoặc URI Neo4j mà driver dùng để kết nối |
-| **spring.neo4j.authentication.username** | Tài khoản đăng nhập Neo4j |
-| **spring.neo4j.authentication.password** | Mật khẩu của tài khoản |
-| **spring.data.neo4j.database** | Database mà Spring Data Neo4j sử dụng |
+| **spring.neo4j.uri** | Bolt or Neo4j URI used by the driver to connect |
+| **spring.neo4j.authentication.username** | Neo4j login username |
+| **spring.neo4j.authentication.password** | Password for the account |
+| **spring.data.neo4j.database** | Database used by Spring Data Neo4j |
 
-Giá trị URI mặc định trong ví dụ là DBMS local được expose ở cổng Bolt mặc định. Password không có giá trị mặc định; ứng dụng cần nhận **NEO4J_PASSWORD** từ môi trường. Khi dùng Aura, thay URI bằng URI **neo4j+s://...** của instance và đặt username/password tương ứng. Khi ứng dụng chạy trong cùng Docker Compose network, đặt URI thành **bolt://neo4j:7687**.
+The default URI value in the example assumes a local DBMS exposed on the default Bolt port. Password has no default value; the application must receive **NEO4J_PASSWORD** from the environment. When using Aura, replace the URI with the instance's **neo4j+s://...** URI and set the matching username/password. When the application runs on the same Docker Compose network, set the URI to **bolt://neo4j:7687**.
 
-Ví dụ thiết lập biến môi trường trên PowerShell trước khi chạy ứng dụng:
+Example setting environment variables in PowerShell before running the application:
 
 ~~~powershell
 $env:NEO4J_URI = "bolt://localhost:7687"
@@ -221,7 +221,7 @@ $env:NEO4J_DATABASE = "neo4j"
 ./mvnw spring-boot:run
 ~~~
 
-Trên macOS hoặc Linux, có thể export biến môi trường trong terminal:
+On macOS or Linux, you can export environment variables in the terminal:
 
 ~~~bash
 export NEO4J_URI="bolt://localhost:7687"
@@ -231,13 +231,13 @@ export NEO4J_DATABASE="neo4j"
 ./mvnw spring-boot:run
 ~~~
 
-Thay giá trị mật khẩu bằng thông tin thực tế của môi trường đang dùng. Không lưu mật khẩu thật trong file cấu hình được commit. Với môi trường triển khai, dùng secret manager hoặc cơ chế quản lý secret của nền tảng chạy ứng dụng.
+Replace the password value with the actual credentials for your environment. Do not store real passwords in committed configuration files. For deployment environments, use a secret manager or the secret management mechanism of your runtime platform.
 
-Spring Boot thường tự cấu hình Neo4j Driver, Neo4jClient và repository scanning dựa trên cấu hình và package ứng dụng. Chỉ khai báo cấu hình bổ sung như **@EnableNeo4jRepositories** khi cần tùy chỉnh package quét hoặc cấu trúc ứng dụng; không cần thêm annotation này một cách máy móc cho dự án tiêu chuẩn.
+Spring Boot typically auto-configures Neo4j Driver, Neo4jClient, and repository scanning based on your configuration and application packages. Only declare extra configuration such as **@EnableNeo4jRepositories** when you need to customize scan packages or application structure; there is no need to add this annotation mechanically to a standard project.
 
-## Kiểm tra kết nối từ ứng dụng
+## Verifying Connectivity from the Application
 
-Trước khi xây dựng entity và repository, hãy xác nhận ứng dụng có thể gửi truy vấn tới database. Có thể dùng Neo4jClient bean do Spring Boot tự cấu hình:
+Before building entities and repositories, verify that the application can send queries to the database. You can use the Neo4jClient bean auto-configured by Spring Boot:
 
 ~~~java
 import org.springframework.boot.ApplicationArguments;
@@ -268,66 +268,65 @@ public class Neo4jConnectionCheck implements ApplicationRunner {
 }
 ~~~
 
-Khi ứng dụng khởi động, Spring inject Neo4jClient đã được cấu hình. Client chạy truy vấn đọc đơn giản trên database được chọn trong cấu hình Spring Data Neo4j. Trong ứng dụng thực tế, có thể chuyển kiểm tra này thành health indicator hoặc integration test thay vì chạy ở mọi lần khởi động.
+When the application starts, Spring injects the configured Neo4jClient. The client runs a simple read query against the database selected in the Spring Data Neo4j configuration. In a real application, you can turn this check into a health indicator or integration test instead of running it on every startup.
 
-Sau khi kiểm tra kết nối thành công, có thể dùng Browser để xác nhận database và dữ liệu:
+After verifying the connection succeeds, you can use Browser to confirm the database and data:
 
 ~~~cypher
 RETURN 1 AS ready;
 SHOW DATABASES;
 ~~~
 
-Nếu có quyền truy cập database mặc định, truy vấn đầu tiên xác nhận thực thi Cypher; truy vấn thứ hai liệt kê các database mà tài khoản được phép xem. Kết quả phụ thuộc quyền của tài khoản và cấu hình DBMS.
+If you have access to the default database, the first query confirms Cypher execution; the second query lists the databases the account is permitted to view. Output depends on the account's privileges and DBMS configuration.
 
-## Chọn URI kết nối đúng môi trường
+## Choosing the Right Connection URI per Environment
 
-| Môi trường | URI thường dùng | Ghi chú |
+| Environment | Typical URI | Notes |
 |---|---|---|
-| Docker, ứng dụng chạy trên host | **bolt://localhost:7687** | Cổng Bolt phải được publish ra host |
-| Docker, ứng dụng cùng Compose network | **bolt://neo4j:7687** | **neo4j** là tên service trong ví dụ Compose |
-| Neo4j Desktop hoặc Server trên cùng máy | **bolt://localhost:7687** | Dùng cổng thực tế nếu đã thay đổi |
-| Neo4j Aura | **neo4j+s://INSTANCE_ID.databases.neo4j.io** | Dùng URI được Aura cấp và giữ TLS |
+| Docker, application running on host | **bolt://localhost:7687** | The Bolt port must be published to the host |
+| Docker, application on the same Compose network | **bolt://neo4j:7687** | **neo4j** is the service name in the Compose example |
+| Neo4j Desktop or Server on the same machine | **bolt://localhost:7687** | Use the actual port if changed |
+| Neo4j Aura | **neo4j+s://INSTANCE_ID.databases.neo4j.io** | Use the URI issued by Aura and keep TLS enabled |
 
-**bolt://** thường phù hợp với DBMS local trong máy phát triển. **neo4j://** sử dụng cơ chế định tuyến của driver. Các scheme có hậu tố **+s** yêu cầu mã hóa TLS và xác minh chứng chỉ; hậu tố **+ssc** có hành vi chấp nhận chứng chỉ tự ký và chỉ nên cân nhắc trong tình huống kiểm thử được kiểm soát. Với Aura, sử dụng URI TLS được cung cấp sẵn.
+**bolt://** is usually appropriate for a local DBMS on a development machine. **neo4j://** uses the driver's routing mechanism. Schemes with the **+s** suffix require TLS encryption and certificate verification; the **+ssc** suffix accepts self-signed certificates and should only be considered in controlled testing scenarios. With Aura, use the provided TLS URI.
 
-Nếu ứng dụng chạy trên cloud hoặc một máy khác với DBMS local, địa chỉ **localhost** sẽ trỏ về máy chạy ứng dụng. Hãy dùng hostname có thể phân giải từ môi trường đó và cấu hình mạng tương ứng. Việc mở cổng trên máy host không tự động làm database có thể truy cập từ Internet.
+If the application runs in the cloud or on a different machine from a local DBMS, **localhost** refers to the machine running the application. Use a hostname resolvable from that environment and configure networking accordingly. Opening a port on the host machine does not automatically make the database reachable from the Internet.
 
-## Xử lý lỗi kết nối thường gặp
+## Troubleshooting Common Connection Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 |---|---|---|
-| Connection refused | DBMS chưa khởi động, sai cổng hoặc cổng chưa được publish | Kiểm tra trạng thái container/DBMS, log và mapping cổng |
-| Authentication failed | Sai username/password hoặc mật khẩu đã đổi | Xác thực lại bằng Browser hoặc Cypher Shell; cập nhật secret ứng dụng |
-| Ứng dụng trong container không kết nối được **localhost:7687** | **localhost** trỏ về container ứng dụng | Dùng hostname service, ví dụ **neo4j**, trong cùng Compose network |
-| Aura không kết nối được | Sai URI, instance chưa sẵn sàng, network access chưa cho phép hoặc lỗi TLS | Sao chép lại URI từ Aura, kiểm tra trạng thái instance và chính sách mạng; giữ TLS |
-| Không tìm thấy database | Tên database trong cấu hình sai hoặc tài khoản không có quyền | Kiểm tra **spring.data.neo4j.database** và quyền của user |
-| Container chạy lại nhưng đăng nhập vẫn dùng mật khẩu cũ | Volume dữ liệu đã khởi tạo trước đó | Đổi mật khẩu bằng quy trình quản trị Neo4j; biến **NEO4J_AUTH** chỉ khởi tạo mật khẩu cho dữ liệu mới |
-| Port already allocated | Một tiến trình khác đã chiếm cổng 7474 hoặc 7687 | Dừng tiến trình đang dùng cổng hoặc đổi cổng host trong Compose |
+| Connection refused | DBMS is not started, wrong port, or port not published | Check container/DBMS status, logs, and port mappings |
+| Authentication failed | Wrong username/password or password was changed | Re-verify via Browser or Cypher Shell; update application secrets |
+| Application in container cannot reach **localhost:7687** | **localhost** points to the application container | Use the service hostname, such as **neo4j**, on the same Compose network |
+| Cannot connect to Aura | Wrong URI, instance not ready, network access blocked, or TLS error | Re-copy the URI from Aura, check instance status and network policy; keep TLS enabled |
+| Database not found | Wrong database name in config or account lacks permissions | Check **spring.data.neo4j.database** and user privileges |
+| Container restarted but login still uses old password | Data volume was initialized earlier | Change the password via Neo4j admin workflow; **NEO4J_AUTH** only sets the password for fresh data |
+| Port already allocated | Another process is already occupying port 7474 or 7687 | Stop the process using the port or change the host port in Compose |
 
-Khi điều tra lỗi, nên kiểm tra theo thứ tự: DBMS có chạy không, cổng có lắng nghe không, có đăng nhập được bằng công cụ Neo4j không, URI từ ứng dụng có trỏ đúng máy và cổng không, cuối cùng mới kiểm tra cấu hình Spring Boot. Cách này giúp khoanh vùng lỗi ở tầng vận hành, mạng, xác thực hay ứng dụng.
+When investigating errors, check in order: whether the DBMS is running, whether the port is listening, whether you can log in using a Neo4j tool, whether the URI from the application points to the right host and port, and finally the Spring Boot configuration. This isolates issues at the operations, network, authentication, or application layer.
 
-## Nguyên tắc bảo mật cho môi trường phát triển và triển khai
+## Security Principles for Development and Deployment Environments
 
-- Đổi mật khẩu khởi tạo và không dùng chung mật khẩu mẫu giữa các môi trường.
-- Không commit password, file **.env**, credential hoặc URI có chứa bí mật.
-- Chỉ publish cổng Neo4j ra địa chỉ cần thiết. Với database local, bind vào loopback như ví dụ Docker Compose.
-- Dùng TLS khi kết nối qua mạng không tin cậy. Với Aura, giữ URI TLS do dịch vụ cung cấp.
-- Cấp user và quyền tối thiểu cần thiết cho ứng dụng; tránh dùng tài khoản quản trị cho mọi workload nếu mô hình vận hành hỗ trợ user riêng.
-- Không tắt xác thực hoặc mở database công khai để khắc phục nhanh lỗi kết nối.
-- Dùng volume hoặc cơ chế lưu trữ bền vững cho database local; sao lưu dữ liệu quan trọng trước khi xóa hoặc nâng cấp môi trường.
-- Pin phiên bản Neo4j và kiểm tra tương thích với Spring Boot/Spring Data Neo4j trước khi nâng cấp.
+- Change initial passwords and do not reuse sample passwords across environments.
+- Never commit passwords, **.env** files, credentials, or URIs containing secrets.
+- Only publish Neo4j ports to necessary addresses. For local databases, bind to loopback as shown in the Docker Compose example.
+- Use TLS when connecting over untrusted networks. With Aura, keep the TLS URI provided by the service.
+- Grant the application a user with the least required privileges; avoid using the admin account for all workloads if your operational model supports dedicated users.
+- Never disable authentication or open the database publicly as a quick fix for connection errors.
+- Use volumes or persistent storage for local databases; back up important data before deleting or upgrading environments.
+- Pin the Neo4j version and verify compatibility with Spring Boot/Spring Data Neo4j before upgrading.
 
-## Bài tập thực hành
+## Hands-On Exercise
 
-Thực hiện lần lượt các bước sau để xác nhận môi trường đã sẵn sàng:
+Follow these steps in order to confirm your environment is ready:
 
-1. Chọn Docker, Neo4j Desktop/Server hoặc Aura và tạo một database có thể truy cập.
-2. Đăng nhập bằng Neo4j Browser hoặc Cypher Shell, chạy **RETURN 1 AS ready;**.
-3. Ghi lại URI, username, database name và nơi lưu secret; không đưa password vào Git.
-4. Thêm **spring-boot-starter-data-neo4j** vào ứng dụng Spring Boot.
-5. Khai báo các thuộc tính **spring.neo4j** và **spring.data.neo4j.database** bằng biến môi trường.
-6. Chạy ứng dụng và thực hiện kiểm tra kết nối qua Neo4jClient.
-7. Nếu ứng dụng và Neo4j cùng chạy bằng Docker Compose, thử cấu hình URI bằng tên service thay cho **localhost**.
+1. Choose Docker, Neo4j Desktop/Server, or Aura and create an accessible database.
+2. Sign in with Neo4j Browser or Cypher Shell and run **RETURN 1 AS ready;**.
+3. Record the URI, username, database name, and where secrets are stored; do not put the password in Git.
+4. Add **spring-boot-starter-data-neo4j** to your Spring Boot application.
+5. Declare the **spring.neo4j** and **spring.data.neo4j.database** properties using environment variables.
+6. Run the application and perform a connection check via Neo4jClient.
+7. If the application and Neo4j both run via Docker Compose, try configuring the URI with the service name instead of **localhost**.
 
-Bạn đã hoàn thành bước chuẩn bị khi DBMS ở trạng thái sẵn sàng, truy vấn Cypher chạy được bằng công cụ Neo4j và ứng dụng Spring Boot mở được kết nối với đúng database. Khi đó có thể tiếp tục khai báo node entity, relationship, repository và các truy vấn Cypher trong tầng dữ liệu của ứng dụng.
-
+You have completed the setup step when the DBMS is ready, Cypher queries execute in Neo4j tools, and the Spring Boot application opens a connection to the right database. From there, you can proceed to declaring node entities, relationships, repositories, and Cypher queries in the application's data layer.

@@ -1,95 +1,95 @@
-# Ứng dụng không kết nối được Kubernetes API
+# Application Cannot Connect to the Kubernetes API
 
-Trong chương **Chẩn đoán sự cố** của **SPRING_CLOUD_KUBERNETES**, bài học này hướng dẫn tìm nguyên nhân ứng dụng Spring không truy cập được Kubernetes API. Mục tiêu là xác định tầng lỗi bằng bằng chứng từ đúng tiến trình hoặc Pod, rồi sửa đúng cấu hình, đường mạng, chứng chỉ, danh tính hoặc quyền truy cập.
+In the **Troubleshooting** chapter of **SPRING_CLOUD_KUBERNETES**, this lesson guides you through finding why a Spring application cannot access the Kubernetes API. The goal is to pinpoint the failing layer using evidence from the right process or Pod, then fix the configuration, network path, certificate, identity, or access permissions.
 
-Thông báo “không kết nối được” thường gộp nhiều tình huống khác nhau. Không phân giải được hostname, không thiết lập được TCP, TLS thất bại, token bị từ chối và RBAC không cho phép đọc tài nguyên cần những cách xử lý khác nhau.
+A "cannot connect" message often lumps together different situations. Failure to resolve a hostname, failure to establish TCP, TLS failure, rejected tokens, and RBAC denying resource reads each require different remedies.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân loại lỗi trước khi đổi cấu hình hoặc quyền.
-- Kiểm tra endpoint, CA và ServiceAccount của đúng workload.
-- Thực hiện một request chẩn đoán không in token hay dữ liệu Secret.
-- Phân biệt thành công của công cụ kiểm tra với thành công của Kubernetes client trong ứng dụng.
-- Xác minh khôi phục ở đúng thao tác DiscoveryClient, ConfigMap, Secret hoặc Configuration Watcher đang cần dùng.
+- Classify the error before changing configuration or permissions.
+- Inspect the endpoint, CA, and ServiceAccount of the exact workload.
+- Run a diagnostic request without printing tokens or Secret data.
+- Distinguish the success of a diagnostic tool from the success of the Kubernetes client inside the application.
+- Verify recovery on the exact DiscoveryClient, ConfigMap, Secret, or Configuration Watcher operation in use.
 
-## 1. Xác định lỗi dừng ở tầng nào
+## 1. Identify Which Layer the Error Stops At
 
-Đường truy cập thông thường:
+Typical access path:
 
 ```mermaid
 flowchart LR
-    C[Cấu hình client] --> D[Phân giải tên nếu dùng DNS]
-    D --> N[Đường mạng và TCP]
-    N --> T[TLS và danh tính server]
-    T --> A[Xác thực client]
-    A --> R[Phân quyền thao tác]
-    R --> O[Đọc tài nguyên hoặc mở watch]
-    O --> U[Ứng dụng sử dụng kết quả]
+    C[Client configuration] --> D[Name resolution if using DNS]
+    D --> N[Network path and TCP]
+    N --> T[TLS and server identity]
+    T --> A[Client authentication]
+    A --> R[Operation authorization]
+    R --> O[Read resources or open watch]
+    O --> U[Application consumes result]
 ```
 
-Các tầng có thể chịu tác động của proxy hoặc service mesh. Dùng sơ đồ để chọn phép kiểm tra tiếp theo, không coi mọi lỗi là vấn đề socket.
+These layers can be affected by a proxy or service mesh. Use the diagram to choose the next check rather than treating every error as a socket issue.
 
-| Dấu hiệu | Nhánh điều tra đầu tiên |
+| Symptom | First investigation branch |
 | --- | --- |
-| `UnknownHostException`, không phân giải được tên | Hostname hiệu lực, DNS và search domain |
-| `Connection refused` | Địa chỉ/cổng, endpoint có lắng nghe, proxy hoặc đường chuyển tiếp |
-| Connect timeout | Route, NetworkPolicy, firewall, CNI, proxy hoặc control plane |
-| Read timeout sau khi kết nối | Thao tác API, proxy, quá tải hoặc timeout của client |
-| `SSLHandshakeException`, `PKIX path building failed` | Chuỗi tin cậy, CA và cấu hình TLS thực tế |
-| Hostname/SAN không khớp | Host/IP trong URL và danh tính trên chứng chỉ |
-| HTTP 401 từ Kubernetes API | Credential thiếu, không hợp lệ, hết hạn hoặc audience không phù hợp |
-| HTTP 403 với danh tính đã xác định | Quyền trên verb, API group, resource và namespace |
-| HTTP 404 | Đường dẫn, loại tài nguyên, API version hoặc đối tượng không tồn tại |
-| HTTP 429 hoặc 5xx | Đã có phản hồi HTTP; điều tra giới hạn tải, server hoặc tầng trung gian |
+| `UnknownHostException`, unable to resolve name | Effective hostname, DNS, and search domain |
+| `Connection refused` | Address/port, whether the endpoint is listening, proxy, or forwarding path |
+| Connect timeout | Route, NetworkPolicy, firewall, CNI, proxy, or control plane |
+| Read timeout after connecting | API operation, proxy, overload, or client timeout |
+| `SSLHandshakeException`, `PKIX path building failed` | Trust chain, CA, and actual TLS configuration |
+| Hostname/SAN mismatch | Host/IP in URL and identity on the certificate |
+| HTTP 401 from Kubernetes API | Missing, invalid, expired credentials, or mismatched audience |
+| HTTP 403 with identified identity | Permissions on verb, API group, resource, and namespace |
+| HTTP 404 | Path, resource kind, API version, or object does not exist |
+| HTTP 429 or 5xx | HTTP response received; investigate rate limits, server, or intermediary layer |
 
-Một mã HTTP chỉ có ý nghĩa khi biết bên nào trả nó. Proxy doanh nghiệp, gateway hoặc mesh có thể trả 403/502 trước khi request tới API server. Đối chiếu endpoint, peer, certificate và phản hồi đã che dữ liệu để nhận diện đúng bên trả lời.
+An HTTP status code is only meaningful when you know which party returned it. A corporate proxy, gateway, or mesh can return 403/502 before the request reaches the API server. Cross-check the endpoint, peer, certificate, and redacted response to identify the actual responder.
 
-HTTP 403 cũng không tự chứng minh token của ServiceAccount đã được chấp nhận: request không có credential có thể bị xử lý như danh tính anonymous. Cần xác định danh tính trong lỗi có cấu trúc hoặc audit được phép truy cập.
+HTTP 403 does not by itself prove the ServiceAccount token was accepted: a request without credentials may be handled as an anonymous identity. Determine the identity from the structured error or accessible audit logs.
 
-## 2. Tìm đúng thành phần đang gọi API
+## 2. Find the Exact Component Calling the API
 
-Spring Cloud Kubernetes hỗ trợ các implementation discovery sử dụng Fabric8, Kubernetes Java Client và HTTP DiscoveryClient. Với nhánh HTTP, ứng dụng có thể gọi DiscoveryServer, còn DiscoveryServer mới là thành phần gọi Kubernetes API. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes supports discovery implementations using Fabric8, the Kubernetes Java Client, and HTTP DiscoveryClient. With the HTTP branch, the application may call DiscoveryServer, while DiscoveryServer is the component calling the Kubernetes API. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Ví dụ:
+For example:
 
 ```text
-Nhánh trực tiếp:
-orders → Kubernetes client trong orders → Kubernetes API
+Direct branch:
+orders → Kubernetes client in orders → Kubernetes API
 
-Nhánh discovery qua HTTP:
+Discovery over HTTP branch:
 orders → DiscoveryServer → Kubernetes API
 
-Nhánh cấu hình qua volume:
-Kubernetes/kubelet → file mount → orders
+Configuration via volume branch:
+Kubernetes/kubelet → mounted files → orders
 
-Nhánh cập nhật cấu hình:
+Configuration update branch:
 Configuration Watcher → Kubernetes API
-Configuration Watcher → đường refresh của orders
+Configuration Watcher → orders refresh endpoint
 ```
 
-Với nhánh HTTP, thêm RBAC cho ServiceAccount của `orders` không chữa được lỗi quyền của DiscoveryServer. Với watcher, cần phân biệt watcher không đọc được API với watcher đọc được API nhưng không gửi được refresh tới ứng dụng.
+With the HTTP branch, adding RBAC for `orders`'s ServiceAccount does not fix permission errors on DiscoveryServer. With the watcher, separate the case where the watcher cannot read the API from the case where the watcher can read the API but cannot send refresh requests to the application.
 
-Bắt đầu bằng ba câu hỏi:
+Start with three questions:
 
-1. Thành phần nào thực hiện request thất bại?
-2. Nó chạy trong Pod, máy phát triển hay hệ thống ngoài cluster?
-3. Tính năng đang dùng có thực sự cần truy cập Kubernetes API từ thành phần đó không?
+1. Which component makes the failing request?
+2. Does it run in a Pod, on a developer machine, or in an out-of-cluster system?
+3. Does the feature in use actually need Kubernetes API access from that component?
 
-Ứng dụng chỉ đọc Secret/ConfigMap được mount và gọi Service bằng DNS có thể không cần Kubernetes client riêng. Không thêm token hoặc quyền API chỉ để làm mất một lỗi do tính năng không cần thiết được bật.
+An application that only reads mounted Secrets/ConfigMaps and calls Services via DNS may not need its own Kubernetes client. Do not add tokens or API permissions just to silence an error caused by an unnecessary feature being enabled.
 
-Ghi đúng phiên bản Spring Boot, Spring Cloud, Spring Cloud Kubernetes và client phụ thuộc. Một lỗi `NoSuchMethodError` hoặc auto-configuration không tạo được client cần được điều tra ở dependency/cấu hình; chưa có bằng chứng để sửa mạng.
+Record the exact versions of Spring Boot, Spring Cloud, Spring Cloud Kubernetes, and client dependencies. A `NoSuchMethodError` or auto-configuration failure to create the client should be investigated in dependencies/configuration; there is no evidence yet to change networking.
 
-## 3. Thu bằng chứng tối thiểu từ workload
+## 3. Collect Minimal Evidence from the Workload
 
-Ví dụ thực hành dùng namespace `api-lab`, ứng dụng `orders` và container cùng tên. Chỉ chạy các lệnh với workload thuộc phạm vi được giao.
+The hands-on examples use the `api-lab` namespace, the `orders` application, and a container of the same name. Only run commands against workloads within your assigned scope.
 
-Trên máy vận hành có kubectl, chọn Pod cụ thể:
+On an operator machine with kubectl, select a specific Pod:
 
 ```powershell
 $ns = 'api-lab'
 $podsJson = kubectl -n $ns get pods -l app=orders -o json
 if ($LASTEXITCODE -ne 0) {
-    throw 'Không đọc được danh sách Pod'
+    throw 'Failed to read Pod list'
 }
 
 $pods = $podsJson | ConvertFrom-Json
@@ -98,7 +98,7 @@ $selectedPod = $pods.items |
     Select-Object -First 1
 
 if ($null -eq $selectedPod) {
-    throw 'Không có Pod phù hợp'
+    throw 'No matching Pod found'
 }
 
 $podName = $selectedPod.metadata.name
@@ -115,90 +115,90 @@ $podName = $selectedPod.metadata.name
 $selectedPod.spec.containers | Select-Object name, image
 ```
 
-`PodAutomountSetting` không được đặt không đồng nghĩa chắc chắn token đang có: cần xem ServiceAccount, admission, volume và mount thực tế của container.
+`PodAutomountSetting` not being set does not guarantee a token is present: check the ServiceAccount, admission, volumes, and actual container mounts.
 
-Hồ sơ ban đầu nên có:
+The initial record should include:
 
 ```text
-Thời điểm lỗi và lần hoạt động cuối:
+Time of failure and last healthy time:
 Namespace / Pod UID / container / node:
-Image và phiên bản client:
-Tính năng thất bại:
-Host, port và path đã che thông tin nhạy cảm:
-Lớp exception sâu nhất:
-HTTP status nếu có:
-ServiceAccount và phạm vi tài nguyên cần đọc:
-Thay đổi gần nhất về image, policy, token, CA, proxy hoặc cluster:
+Image and client version:
+Failing feature:
+Redacted host, port, and path:
+Deepest exception class:
+HTTP status if any:
+ServiceAccount and resource scope required:
+Most recent change to image, policy, token, CA, proxy, or cluster:
 ```
 
-Không thu bằng cách dump toàn bộ environment, kubeconfig, Java system properties hoặc HTTP header. Các nguồn đó có thể chứa token, mật khẩu proxy và khóa riêng.
+Do not collect evidence by dumping the entire environment, kubeconfig, Java system properties, or HTTP headers. Those sources can contain tokens, proxy passwords, and private keys.
 
-Cần đọc cause chain, không dừng ở `BeanCreationException`. Ví dụ:
+Read the cause chain rather than stopping at `BeanCreationException`. For example:
 
 ```text
 BeanCreationException
-  → lỗi tạo nguồn cấu hình
-  → lỗi request Kubernetes client
+  → config source creation failure
+  → Kubernetes client request failure
   → SSLHandshakeException
-  → lỗi xác minh chuỗi chứng chỉ
+  → certificate chain verification failure
 ```
 
-Đường lỗi này chỉ hướng tới TLS; tăng quyền RBAC chưa giải quyết tầng đang thất bại.
+This error path points solely toward TLS; expanding RBAC permissions will not fix the failing layer.
 
-## 4. Kiểm tra endpoint và nguồn cấu hình client
+## 4. Inspect the Endpoint and Client Configuration Sources
 
-### 4.1. Client đang dùng URL nào?
+### 4.1. Which URL Is the Client Using?
 
-Xác định scheme, hostname/IP, port và base path hiệu lực. Đặc biệt kiểm tra các trường hợp:
+Determine the effective scheme, hostname/IP, port, and base path. Check especially for:
 
-- URL trỏ `localhost` bên trong container.
-- Địa chỉ cluster cũ được giữ trong image hoặc cấu hình triển khai.
-- Kubeconfig của máy phát triển bị mount vào workload.
-- Tham số JVM hoặc biến môi trường ghi đè cấu hình dự kiến.
-- Client đi qua proxy ngoài ý muốn.
-- Ứng dụng ngoài cluster đang dùng địa chỉ chỉ có ý nghĩa trong cluster.
+- URL pointing to `localhost` inside the container.
+- An old cluster address baked into the image or deployment configuration.
+- A developer machine's kubeconfig mounted into the workload.
+- JVM flags or environment variables overriding the expected configuration.
+- Client routing through an unintended proxy.
+- An out-of-cluster application using an address meaningful only inside the cluster.
 
-`localhost` của Pod không phải API server. Cổng 8080 hoặc 443 chỉ có ý nghĩa theo endpoint thực tế; không thay cổng theo phỏng đoán.
+A Pod's `localhost` is not the API server. Port 8080 or 443 is only meaningful for the actual endpoint; do not swap ports by guessing.
 
-Với Fabric8, tài liệu mô tả thứ tự nguồn cấu hình gồm system properties, environment, kubeconfig rồi dữ liệu ServiceAccount/CA được mount. Các biến như `KUBERNETES_MASTER` thuộc cấu hình Fabric8; cần đối chiếu đúng phiên bản và cách ứng dụng tạo client. [Cấu hình Fabric8 Kubernetes Client](https://github.com/fabric8io/kubernetes-client#configuring-the-client).
+For Fabric8, the documentation describes a configuration source order including system properties, environment, kubeconfig, and then mounted ServiceAccount/CA data. Variables such as `KUBERNETES_MASTER` belong to Fabric8 configuration; verify against the exact version and how the application constructs the client. [Configuring Fabric8 Kubernetes Client](https://github.com/fabric8io/kubernetes-client#configuring-the-client).
 
-Kubernetes Java Client có logic dựng client riêng, trong đó có đường in-cluster. Không giả định mọi biến cấu hình Fabric8 sẽ điều khiển implementation khác. [ClientBuilder của Kubernetes Java Client](https://github.com/kubernetes-client/java/blob/master/util/src/main/java/io/kubernetes/client/util/ClientBuilder.java).
+The Kubernetes Java Client has its own client-building logic, including an in-cluster path. Do not assume all Fabric8 configuration variables control a different implementation. [Kubernetes Java Client ClientBuilder](https://github.com/kubernetes-client/java/blob/master/util/src/main/java/io/kubernetes/client/util/ClientBuilder.java).
 
-Khi code tự truyền cấu hình vào builder, phải kiểm tra cấu hình được truyền đó. Một thứ tự auto-configuration trong tài liệu không bảo đảm code tùy chỉnh đang dùng nó.
+When code passes configuration directly into a builder, inspect the configuration being passed. A documented auto-configuration order does not guarantee custom code uses it.
 
-### 4.2. Trong Pod và ngoài cluster là hai môi trường khác nhau
+### 4.2. In-Pod and Out-of-Cluster Are Two Different Environments
 
-Trong Pod, Kubernetes cung cấp địa chỉ API qua các biến dịch vụ và dữ liệu ServiceAccount tại vị trí đã mount. Địa chỉ DNS `kubernetes.default.svc` cũng thường dùng để tìm Service API.
+Inside a Pod, Kubernetes provides the API address via service variables and ServiceAccount data at the mounted location. The DNS name `kubernetes.default.svc` is also commonly used to locate the API Service.
 
-Tuy nhiên, tài liệu Kubernetes lưu ý không bảo đảm mọi cluster có certificate hợp lệ cho hostname DNS này; endpoint phải khớp danh tính server được cấu hình. [Truy cập API từ Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/).
+However, Kubernetes documentation notes that not every cluster is guaranteed to have a valid certificate for this DNS hostname; the endpoint must match the configured server identity. [Accessing the API from a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/).
 
-Ở máy phát triển, kiểm tra endpoint được công bố, VPN/private network, CA và cơ chế đăng nhập tương ứng. Địa chỉ ClusterIP hoặc tên `.svc` không mặc nhiên truy cập được từ laptop.
+On a developer machine, check the published endpoint, VPN/private network, CA, and the corresponding login mechanism. A ClusterIP or `.svc` name is not reachable by default from a laptop.
 
-Không sao chép token của Pod ra máy cá nhân để biến một vấn đề đường mạng thành một luồng credential khó quản lý. Với truy cập ngoài cluster, dùng danh tính và kubeconfig theo cơ chế đã cấp của môi trường.
+Do not copy a Pod's token to a personal machine and turn a network-path issue into a hard-to-manage credential flow. For out-of-cluster access, use the identity and kubeconfig provisioned for that environment.
 
-### 4.3. Chỉ ghi thông tin cấu hình đã chọn
+### 4.3. Log Only Selected Configuration Details
 
-Nếu thêm log chẩn đoán trong ứng dụng, chỉ cho phép các trường như client implementation, endpoint đã loại credential/query nhạy cảm, namespace, đường dẫn CA và loại nguồn credential.
+If you add diagnostic logging in the application, allow only fields such as client implementation, endpoint with credentials/sensitive query parameters stripped, namespace, CA path, and credential source type.
 
-Đường dẫn CA hoặc token giúp xác định cấu hình; nội dung token, key, kubeconfig và URL chứa user/password không được ghi vào log.
+The CA or token path helps verify configuration; token contents, keys, kubeconfig, and URLs containing user/password must never be logged.
 
-## 5. Thực hiện một request chẩn đoán từ đúng container
+## 5. Run a Diagnostic Request from the Right Container
 
-### 5.1. Chọn ngữ cảnh kiểm tra
+### 5.1. Choose the Test Context
 
-Ưu tiên kiểm tra từ container ứng dụng nếu đã có công cụ phù hợp. Một debug container có thể chia sẻ mạng với Pod nhưng không có cùng environment, mount, CA hoặc credential. Một debug Pod mới còn có thể khác label, ServiceAccount, node và policy áp dụng.
+Prefer testing from the application container if suitable tools are already present. A debug container may share the Pod's network but not its environment, mounts, CA, or credentials. A new debug Pod may also differ in labels, ServiceAccount, node, and applied policies.
 
-Nếu image không có shell hoặc curl, đó là thiếu công cụ chẩn đoán, không phải bằng chứng API lỗi. Dùng công cụ được phê duyệt và ghi rõ phần ngữ cảnh nào giống hoặc khác ứng dụng; không cài tùy tiện vào container đang phục vụ.
+If the image lacks a shell or curl, that is a missing diagnostic tool, not proof of an API failure. Use an approved tool and clearly record which parts of the context match or differ from the application; do not arbitrarily install packages into a serving container.
 
-Lệnh mở shell minh họa:
+Example command to open a shell:
 
 ```powershell
 kubectl -n $ns exec -it $podName -c orders -- sh
 ```
 
-Các lệnh ở bước tiếp theo chạy trong shell Linux của container, không phải trong PowerShell.
+The commands in the following steps run inside the container's Linux shell, not in PowerShell.
 
-### 5.2. Kiểm tra khả năng đọc file mà không in credential
+### 5.2. Check File Readability Without Printing Credentials
 
 ```sh
 sa_dir=/var/run/secrets/kubernetes.io/serviceaccount
@@ -210,15 +210,15 @@ test -r "$sa_dir/ca.crt" && test -s "$sa_dir/ca.crt" &&
   printf 'ca_file=readable_nonempty\n'
 ```
 
-Đây là vị trí thông thường. Nếu workload dùng projected volume hoặc cấu hình client ở đường dẫn riêng, kiểm tra đường dẫn thật mà client đọc.
+This is the standard location. If the workload uses a projected volume or configures the client at a custom path, check the actual path the client reads.
 
-File tồn tại chưa chứng minh token còn hiệu lực hoặc CA đúng. Nó chỉ loại được một nhóm lỗi mount, đường dẫn và permission.
+File existence does not prove the token is still valid or the CA is right. It only rules out a class of mount, path, and permission errors.
 
-### 5.3. Gửi GET tới một tài nguyên không bí mật đã biết
+### 5.3. Send a GET to a Known Non-Secret Resource
 
-Điều kiện của phép thử: có ConfigMap `orders` trong `api-lab`, client dự kiến đọc được nó và container có curl hỗ trợ đọc header qua stdin.
+Preconditions for this test: ConfigMap `orders` exists in `api-lab`, the client is expected to read it, and the container has curl supporting reading headers from stdin.
 
-Đoạn lệnh dưới không in token, không đặt token vào đối số curl và bỏ phần body phản hồi:
+The snippet below does not print the token, does not put the token in curl arguments, and discards the response body:
 
 ```sh
 set +x
@@ -268,186 +268,186 @@ probe_rc=$?
 printf 'curl_exit=%s\n' "$probe_rc"
 ```
 
-Các mức timeout là lựa chọn của bài thực hành. Không bật shell tracing, curl verbose hoặc trace khi đang truyền Authorization.
+The timeout values are choices for this lab exercise. Do not enable shell tracing, curl verbose, or trace while passing Authorization.
 
-Curl hỗ trợ `--header @-` để nhận header từ stdin, cùng các chỉ số thời gian và mã phản hồi qua `--write-out`. Kiểm tra phiên bản curl trong công cụ thực hành nếu một tùy chọn không được hỗ trợ. [Tài liệu curl](https://curl.se/docs/manpage.html).
+Curl supports `--header @-` to read headers from stdin, along with timing metrics and response code via `--write-out`. Check the curl version in your lab tooling if an option is unsupported. [curl documentation](https://curl.se/docs/manpage.html).
 
-Script dùng endpoint in-cluster từ biến dịch vụ, không chứng minh Kubernetes client Java đang dùng cùng endpoint. Nó cũng vẫn có thể chịu cấu hình proxy qua environment; so sánh với đường thực tế của ứng dụng.
+The script uses the in-cluster endpoint from service variables and does not prove the Java Kubernetes client is using the same endpoint. It can also still be affected by proxy configuration in the environment; compare against the application's actual path.
 
-### 5.4. Diễn giải kết quả mà không kết luận quá mức
+### 5.4. Interpret Results Without Over-Concluding
 
-- `http=200` cho request này là bằng chứng request GET đã thành công với ngữ cảnh thử.
-- `http=403` đưa điều tra sang danh tính và quyền, hoặc bên trung gian trả lỗi.
-- `http=401` cần kiểm tra credential và cơ chế xác thực.
-- `http=404` cần kiểm tra namespace, tên đối tượng và path; chưa phải thành công nghiệp vụ.
-- `http=000` thường chưa có phản hồi HTTP cuối cùng; đọc lỗi stderr và `curl_exit`.
+- `http=200` for this request is evidence that the GET request succeeded in the test context.
+- `http=403` directs the investigation to identity and permissions, or an intermediary returning the error.
+- `http=401` requires checking credentials and the authentication mechanism.
+- `http=404` requires checking namespace, object name, and path; it is not business-level success.
+- `http=000` usually means no final HTTP response was received; inspect stderr and `curl_exit`.
 
-Không có `--fail` trong ví dụ, nên curl có thể thoát 0 khi server trả 401 hoặc 403. Phải lưu cả mã curl và mã HTTP.
+Without `--fail` in the example, curl can exit 0 when the server returns 401 or 403. Record both the curl exit code and the HTTP code.
 
-Các mốc thời gian là thời gian tích lũy từ đầu transfer. Nếu đi qua proxy, peer hoặc mốc TCP có thể thuộc kết nối tới proxy. Nếu dùng địa chỉ IP, thời gian DNS thấp không chứng minh DNS của hostname mà Java client đang dùng hoạt động.
+The timestamps are cumulative times from the start of the transfer. If routed through a proxy, the peer or TCP time may belong to the connection to the proxy. If an IP address is used, a low DNS time does not prove DNS works for the hostname the Java client uses.
 
-Một GET thành công không chứng minh đã được quyền LIST/WATCH, không chứng minh Secret đọc được và không chứng minh luồng cập nhật hoạt động lâu dài.
+A successful GET does not prove LIST/WATCH permissions exist, does not prove Secrets are readable, and does not prove a long-lived update stream works.
 
-## 6. Nếu lỗi ở DNS, TCP hoặc đường mạng
+## 6. If the Error Is in DNS, TCP, or the Network Path
 
-### 6.1. DNS chỉ liên quan khi request dùng hostname
+### 6.1. DNS Only Matters When the Request Uses a Hostname
 
-Kiểm tra hostname thật của client. Trong container có công cụ tương ứng:
+Check the client's actual hostname. Inside a container with appropriate tools:
 
 ```sh
 cat /etc/resolv.conf
 getent hosts kubernetes.default.svc
 ```
 
-Nếu không có getent, dùng công cụ phân giải tên đã được phê duyệt. Nếu client dùng hostname riêng, phải thử hostname đó; phân giải được `kubernetes.default.svc` chưa chứng minh hostname khác hoạt động.
+If `getent` is unavailable, use an approved name-resolution tool. If the client uses a custom hostname, test that hostname; resolving `kubernetes.default.svc` does not prove another hostname works.
 
-Đối chiếu nameserver, search domain, `dnsPolicy` và `dnsConfig` của Pod. Cluster domain không bắt buộc phải là `cluster.local`; không ghép tên dài theo một giá trị mặc định chưa kiểm chứng. [Chẩn đoán DNS trong Kubernetes](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/).
+Cross-check nameservers, search domains, `dnsPolicy`, and `dnsConfig` on the Pod. The cluster domain does not have to be `cluster.local`; do not construct FQDNs by assuming an unverified default. [Debugging DNS Resolution in Kubernetes](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/).
 
-Nếu probe bằng IP thành công còn client dùng hostname báo UnknownHost, ưu tiên nhánh DNS. Nếu client vốn dùng IP, một lỗi CoreDNS quan sát được có thể là vấn đề riêng, chưa chắc là nguyên nhân request đó thất bại.
+If a probe by IP succeeds while the client using a hostname reports UnknownHost, prioritize the DNS branch. If the client uses an IP, an observed CoreDNS error may be a separate issue and not necessarily the cause of that request failing.
 
-### 6.2. Đường mạng phải đi từ đúng Pod tới đúng đích
+### 6.2. The Network Path Must Go from the Exact Pod to the Exact Destination
 
-Từ máy vận hành:
+From the operator machine:
 
 ```powershell
 kubectl -n $ns get networkpolicy
 kubectl -n default get service kubernetes -o wide
 ```
 
-Đọc policy chọn Pod theo label, các điều kiện egress, port và đích thực tế. API Service có thể công bố một cổng rồi chuyển tiếp tới cổng control plane khác; điều tra đường Service và endpoint theo môi trường.
+Read policies selecting the Pod by labels, egress rules, ports, and actual destinations. The API Service may expose one port and forward to another control plane port; investigate the Service and endpoint path for your environment.
 
-Không có một manifest allow-list IP/cổng dùng đúng cho mọi cluster. Cách áp dụng policy trước hoặc sau việc viết lại địa chỉ phụ thuộc triển khai mạng/Service. [NetworkPolicy và việc viết lại địa chỉ](https://kubernetes.io/docs/concepts/services-networking/network-policies/#behavior-of-to-and-from-selectors).
+There is no single IP/port allow-list manifest that fits every cluster. Whether policies apply before or after address rewriting depends on the network/Service implementation. [NetworkPolicies and address translation behavior](https://kubernetes.io/docs/concepts/services-networking/network-policies/#behavior-of-to-and-from-selectors).
 
-Các điểm cần đối chiếu:
+Items to verify:
 
-- Egress của Pod ứng dụng có bị giới hạn không?
-- Nếu dùng DNS, đường tới dịch vụ DNS có được phép không?
-- Firewall, security group hoặc mạng private của control plane có cho phép đường truy cập đó không?
-- CNI, kube-proxy hoặc cơ chế thay thế có chuyển tiếp Service đúng không?
-- Service mesh có chặn egress, yêu cầu quy tắc đích hoặc can thiệp TLS không?
-- Lỗi có chỉ xuất hiện trên một node hoặc một nhóm Pod không?
+- Is egress from the application Pod restricted?
+- If using DNS, is traffic to the DNS service permitted?
+- Do firewalls, security groups, or the control plane's private network allow that access path?
+- Does the CNI, kube-proxy, or its replacement forward the Service properly?
+- Does a service mesh block egress, require destination rules, or intercept TLS?
+- Does the error occur only on one node or one subset of Pods?
 
-Một policy chỉ cho phép cổng nghiệp vụ 8080 không tự cho phép gọi API trên đường HTTPS. Ngược lại, mở API không sửa được DNS nếu Pod vẫn không được gửi truy vấn tên.
+A policy allowing only business port 8080 does not automatically allow API calls over HTTPS. Conversely, opening the API path will not fix DNS if the Pod still cannot send name queries.
 
-So sánh Pod cùng workload trên các node khác nhau có thể giúp khoanh vùng. Ghi đúng UID, node và thời điểm; một Pod đã bị thay thế không phải cùng đối tượng quan sát.
+Comparing Pods of the same workload across different nodes can help isolate the problem. Record the exact UID, node, and time; a replaced Pod is not the same observed object.
 
-### 6.3. Proxy và NO_PROXY
+### 6.3. Proxy and NO_PROXY
 
-Kiểm tra proxy ở môi trường tiến trình, cấu hình JVM và HTTP client thực tế. Đừng in toàn bộ giá trị proxy nếu URL chứa credential.
+Inspect proxy settings in the process environment, JVM configuration, and actual HTTP client. Do not print full proxy values if the URL contains credentials.
 
-Nếu request nội bộ đi qua proxy ngoài cluster, có thể nhận timeout, lỗi CONNECT, HTTP 407 hoặc certificate của proxy. Đó không phải cùng đường với request trực tiếp.
+If an internal request goes through an out-of-cluster proxy, you may see timeouts, CONNECT errors, HTTP 407, or the proxy's certificate. That is not the same path as a direct request.
 
-Chọn các mục bypass đúng hostname/IP và định dạng mà client hỗ trợ. Một số client không xử lý CIDR hoặc wildcard giống nhau; cấu hình Java `http.nonProxyHosts` cũng không có cùng cú pháp với mọi biến `NO_PROXY`.
+Choose bypass entries matching the hostname/IP and format supported by the client. Different clients handle CIDRs or wildcards differently; Java's `http.nonProxyHosts` also does not share identical syntax with every `NO_PROXY` variable.
 
-Sau sửa, chứng minh request đi theo đường dự kiến. Không dùng `NO_PROXY=*` trên toàn ứng dụng làm cách chữa chung, vì nó thay đổi cả những kết nối khác cần proxy.
+After fixing, prove the request takes the expected path. Do not set `NO_PROXY=*` application-wide as a blanket fix, because it alters other connections that genuinely need the proxy.
 
-## 7. Nếu lỗi ở TLS
+## 7. If the Error Is in TLS
 
-TLS phải xác minh được danh tính API server trước khi token được dùng cho thao tác Kubernetes. Một lỗi trust hoặc SAN không được chữa bằng cách cấp thêm quyền.
+TLS must verify the API server's identity before the token is used for Kubernetes operations. A trust or SAN error cannot be fixed by granting more permissions.
 
-| Lỗi | Cần đối chiếu |
+| Error | What to verify |
 | --- | --- |
-| Không tìm thấy hoặc không đọc được CA file | Mount, đường dẫn cấu hình và user chạy tiến trình |
-| Không xây được chuỗi tin cậy | Đúng CA của cluster, intermediate và cấu hình trust của client |
-| Hostname/SAN không khớp | Host/IP trong URL và certificate mà đích trình bày |
-| Certificate hết hạn hoặc chưa có hiệu lực | Thời gian máy, hạn certificate và quy trình thay cert |
-| TLS handshake bị ngắt | Proxy/mesh, giao thức, cipher, certificate và phía server |
-| Curl có `--cacert` chạy được nhưng Java PKIX lỗi | CA có thực sự được Java client đang dùng nạp hay không |
+| CA file not found or unreadable | Mount, configuration path, and process user |
+| Unable to build trust chain | Correct cluster CA, intermediates, and client trust configuration |
+| Hostname/SAN mismatch | Host/IP in URL and certificate presented by the target |
+| Certificate expired or not yet valid | System clock, certificate validity dates, and rotation process |
+| TLS handshake aborted | Proxy/mesh, protocol, ciphers, certificate, and server side |
+| Curl with `--cacert` works but Java PKIX fails | Whether the CA is actually loaded by the Java client in use |
 
-Có thể kiểm tra khả năng parse CA bằng công cụ đã có, không cần đọc token:
+You can check CA parsing using available tools without reading the token:
 
 ```sh
 openssl x509 -in /var/run/secrets/kubernetes.io/serviceaccount/ca.crt -noout -subject -issuer -dates
 ```
 
-Lệnh chỉ kiểm tra certificate trong file, chưa chứng minh server đang dùng đúng chuỗi đó. Một bundle có nhiều certificate cũng cần được đánh giá đầy đủ theo cấu hình.
+This command only inspects the certificate in the file; it does not prove the server uses that exact chain. A bundle with multiple certificates must also be evaluated completely according to configuration.
 
-Trong Java, không đồng nhất truststore mặc định của JVM với CA được cấu hình riêng cho Kubernetes client. HTTP client được khởi tạo bằng code tùy chỉnh có thể không dùng file CA mà bạn vừa kiểm tra bằng curl.
+In Java, do not equate the JVM's default truststore with a CA configured specifically for the Kubernetes client. An HTTP client initialized by custom code may not use the CA file you just checked with curl.
 
-Không dùng `trustCerts=true`, tắt hostname verification hoặc curl `-k` làm cấu hình khôi phục. Các thay đổi đó bỏ qua bước xác minh cần thiết và có thể làm một đường sai trông như hoạt động.
+Do not use `trustCerts=true`, disable hostname verification, or use curl `-k` as a recovery configuration. Those changes bypass required verification and can make a broken path look like it works.
 
-Nếu endpoint đã đổi hoặc CA cluster được thay, sửa nguồn cấu hình đúng và xác minh lại sau rollout hoặc tái tạo client theo cơ chế ứng dụng. Đừng chỉ thêm một certificate bất kỳ nhìn thấy trên đường proxy vào truststore để dập lỗi.
+If the endpoint changed or the cluster CA rotated, fix the authoritative configuration source and re-verify after rollout or client recreation according to the application's mechanism. Do not blindly add an arbitrary certificate seen on a proxy path into the truststore to silence the error.
 
-## 8. Nếu lỗi ở xác thực ServiceAccount
+## 8. If the Error Is in ServiceAccount Authentication
 
-### 8.1. Kiểm tra danh tính và mount
+### 8.1. Check Identity and Mount
 
-ServiceAccount của Pod phải đúng với chủ thể đã được cấp quyền. Không chỉ đọc ServiceAccount trong manifest gốc; kiểm tra Pod đang chạy.
+The Pod's ServiceAccount must match the subject granted permissions. Do not just read the ServiceAccount in the source manifest; inspect the running Pod.
 
-Ví dụ PowerShell tiếp nối phần inventory:
+PowerShell example continuing the inventory section:
 
 ```powershell
 $saName = $selectedPod.spec.serviceAccountName
 kubectl -n $ns get serviceaccount $saName -o "custom-columns=NAME:.metadata.name,AUTOMOUNT:.automountServiceAccountToken"
 ```
 
-Xem cả cài đặt trên Pod, ServiceAccount và mount thực tế của container. Một volume được khai báo nhưng không mount vào container ứng dụng chưa cung cấp credential cho tiến trình đó.
+Check the settings on the Pod, the ServiceAccount, and the actual container mounts. A declared volume that is not mounted into the application container does not provide credentials to that process.
 
-Nếu `automountServiceAccountToken=false` là chủ ý và ứng dụng không cần gọi API, giải pháp có thể là bỏ tính năng gọi API không cần thiết. Nếu ứng dụng cần API, cấp đúng projected token/mount và đường dẫn client theo thiết kế; không tự động mở rộng mọi workload.
+If `automountServiceAccountToken=false` is intentional and the application does not need to call the API, the solution may be disabling the unnecessary API-calling feature. If the application does need the API, provide the right projected token/mount and client path by design; do not automatically broaden every workload.
 
-### 8.2. Token tồn tại vẫn có thể không dùng được
+### 8.2. An Existing Token Can Still Be Unusable
 
-Các nguyên nhân HTTP 401 cần xem:
+HTTP 401 causes to check:
 
-- Client không gửi token hoặc đọc nhầm file.
-- Token đã hết hạn.
-- Token được cấp cho audience khác, chẳng hạn một dịch vụ ngoài Kubernetes.
-- Issuer hoặc cấu hình xác minh không phù hợp.
-- Token ràng buộc với Pod/đối tượng không còn hợp lệ.
-- Thời gian hệ thống sai.
-- Một giá trị token tĩnh ghi đè đường đọc token được xoay vòng.
+- Client does not send the token or reads the wrong file.
+- Token has expired.
+- Token was issued for a different audience, such as a service outside Kubernetes.
+- Issuer or verification configuration mismatch.
+- Token is bound to a Pod/object that is no longer valid.
+- System clock is skewed.
+- A static token value overrides the rotated token file path.
 
-Projected ServiceAccount token có thời hạn và được kubelet xoay vòng trước khi hết hạn. Ứng dụng cần dùng cơ chế credential tương thích với việc cập nhật đó. [ServiceAccount và token projection](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Projected ServiceAccount tokens have an expiration and are rotated by kubelet before expiring. The application needs a credential mechanism compatible with those updates. [ServiceAccounts and token projection](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Không chữa lỗi rotation bằng cách tạo token quản trị không hết hạn. Cũng không gửi JWT tới website giải mã hoặc đưa token vào ticket để nhờ phân tích. Khi cần xem claim, xử lý tại môi trường được phép và chỉ chia sẻ kết luận đã che dữ liệu.
+Do not fix rotation failures by creating non-expiring admin tokens. Also never send JWTs to decoding websites or paste tokens into tickets for analysis. When inspecting claims is needed, handle it in an authorized environment and share only redacted conclusions.
 
-### 8.3. Lúc khởi động chạy được, sau một thời gian báo 401
+### 8.3. Works at Startup, Returns 401 Later
 
-Đây là mẫu lỗi đáng chú ý:
+This is a notable failure pattern:
 
 ```text
-Token trên volume đã được thay
-    nhưng client vẫn giữ chuỗi token cũ
-    hoặc một override tĩnh vẫn được ưu tiên
-    → request sau đó bị từ chối
+Token on volume was replaced
+    but client still holds the old token string
+    or a static override still takes precedence
+    → subsequent requests are rejected
 ```
 
-Kiểm tra credential provider thực tế, đường dẫn file và code khởi tạo client. Không kết luận thư viện “không hỗ trợ rotation” chỉ từ tên dependency; đường dựng client và phiên bản cụ thể mới quyết định hành vi.
+Inspect the actual credential provider, file path, and client initialization code. Do not conclude a library "does not support rotation" from the dependency name alone; the specific client construction path and version determine behavior.
 
-Nếu restart giúp chạy lại một thời gian, đó là bằng chứng hỗ trợ giả thuyết về trạng thái hoặc credential cache, chưa phải một giải pháp lâu dài. Sau sửa, kiểm tra qua chu kỳ xoay token theo điều kiện môi trường hoặc bằng phép thử có kiểm soát.
+If restarting restores access temporarily, that supports a state or credential-caching hypothesis rather than being a long-term fix. After fixing, verify across a token rotation cycle under environment conditions or via a controlled test.
 
-## 9. Nếu đã tới API nhưng bị từ chối quyền
+## 9. If Requests Reach the API but Permission Is Denied
 
-### 9.1. Kiểm tra đúng bốn chiều
+### 9.1. Check All Four Dimensions
 
-Quyền cần khớp:
+Permissions must match:
 
 ```text
-Danh tính:  system:serviceaccount:api-lab:orders
+Identity:  system:serviceaccount:api-lab:orders
 Verb:      get / list / watch ...
-API group: "" hoặc discovery.k8s.io ...
+API group: "" or discovery.k8s.io ...
 Resource:  configmaps / services / endpointslices ...
-Phạm vi:   namespace cụ thể hoặc cluster
+Scope:     specific namespace or cluster
 ```
 
-Một GET ConfigMap theo tên có thể thành công nhưng lần LIST ban đầu của informer bị 403. Một Role trong `api-lab` có thể không đáp ứng client được cấu hình LIST trên tất cả namespace.
+A GET on a named ConfigMap may succeed while an informer's initial LIST returns 403. A Role in `api-lab` may not satisfy a client configured to LIST across all namespaces.
 
-Bảng tham khảo theo chức năng:
+Reference table by function:
 
-| Chức năng thực tế | Resource cần kiểm tra |
+| Actual function | Resource to check |
 | --- | --- |
-| Đọc ConfigMap bằng API | `configmaps`, core API group |
-| Đọc Secret bằng API | `secrets`, core API group; chỉ khi chủ ý bật đường đọc này |
-| Discovery | `services` cùng `endpoints` hoặc `endpointslices` theo implementation |
-| EndpointSlice | API group `discovery.k8s.io`, không phải core group |
-| Đọc health/metadata từ Pod | Chỉ kiểm tra/cấp `pods` nếu tính năng thực sự yêu cầu |
-| Watcher hoặc leader election | Kiểm tra riêng theo controller và tính năng đang bật |
+| Read ConfigMap via API | `configmaps`, core API group |
+| Read Secret via API | `secrets`, core API group; only when this read path is intentionally enabled |
+| Discovery | `services` plus `endpoints` or `endpointslices` depending on implementation |
+| EndpointSlice | API group `discovery.k8s.io`, not core group |
+| Read Pod health/metadata | Only check/grant `pods` if the feature actually requires it |
+| Watcher or leader election | Check separately per controller and enabled feature |
 
-Chọn verb theo request thật. Không dùng bảng này để cấp tất cả quyền cho mọi ứng dụng.
+Select verbs based on real requests. Do not use this table to grant all permissions to every application.
 
-### 9.2. Xác minh quyền bằng impersonation khi được phép
+### 9.2. Verify Permissions via Impersonation When Permitted
 
-Tài khoản vận hành cần có quyền impersonate để chạy các ví dụ:
+The operator account needs impersonation rights to run these examples:
 
 ```powershell
 kubectl auth can-i get configmap/orders -n api-lab --as=system:serviceaccount:api-lab:orders
@@ -457,11 +457,11 @@ kubectl auth can-i watch configmaps -n api-lab --as=system:serviceaccount:api-la
 kubectl auth can-i list endpointslices.discovery.k8s.io -n api-lab --as=system:serviceaccount:api-lab:orders
 ```
 
-Nếu hệ thống cấp quyền dựa trên group, việc giả lập cần phản ánh cả group phù hợp và có quyền impersonate tương ứng. Kết quả `can-i` là bằng chứng bổ sung về authorization, không chứng minh đường mạng của Pod hoặc token thực tế hợp lệ.
+If permissions are granted via groups, impersonation must reflect the appropriate groups and have corresponding impersonation rights. A `can-i` result is supplementary authorization evidence; it does not prove the Pod's network path or actual token is valid.
 
-### 9.3. Ví dụ quyền chỉ cho luồng ConfigMap của bài
+### 9.3. Permission Example for This Lesson's ConfigMap Flow Only
 
-Manifest dưới dành cho client cần GET/LIST/WATCH ConfigMap trong `api-lab`; không phải bộ quyền đầy đủ cho discovery hay theo dõi Secret.
+The manifest below is for a client needing GET/LIST/WATCH on ConfigMaps in `api-lab`; it is not a full permission set for discovery or Secret watching.
 
 ```yaml
 apiVersion: v1
@@ -495,221 +495,221 @@ roleRef:
   name: orders-config-reader
 ```
 
-Workload phải thực sự chọn `serviceAccountName: orders`. RoleBinding tới một ServiceAccount đúng tên ở namespace khác không gán quyền cho danh tính của bài.
+The workload must actually select `serviceAccountName: orders`. A RoleBinding to a same-named ServiceAccount in another namespace does not grant permissions to this lesson's identity.
 
-RBAC dùng các đối tượng Role/ClusterRole và binding để xác định quyền. Nếu giới hạn LIST/WATCH bằng `resourceNames`, request còn phải có field selector phù hợp; không giả định mọi informer tự gửi selector đó. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+RBAC uses Role/ClusterRole and binding objects to define permissions. When restricting LIST/WATCH with `resourceNames`, requests also require a matching field selector; do not assume every informer sends that selector automatically. [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Nếu nhu cầu chỉ ở một namespace, ưu tiên khớp cấu hình client với phạm vi đó. Không đổi thành ClusterRoleBinding quyền rộng chỉ để che một lựa chọn all-namespaces ngoài ý muốn.
+If the requirement is in a single namespace, prefer aligning the client configuration with that scope. Do not switch to a broad ClusterRoleBinding just to mask an unintended all-namespaces setting.
 
-Quyền `list` hoặc `watch` trên Secret có thể lộ dữ liệu bí mật cho chủ thể được cấp. Không gộp Secret vào Role ConfigMap vì tiện sửa lỗi.
+Granting `list` or `watch` on Secrets can expose secret data to the granted subject. Do not merge Secrets into a ConfigMap Role merely for convenience when fixing an error.
 
-## 10. Curl thành công nhưng ứng dụng Java vẫn lỗi
+## 10. Curl Succeeds but the Java Application Still Fails
 
-Đây là một kết quả có ích: nó thu hẹp điều tra nhưng không loại được mọi khác biệt.
+This is a useful result: it narrows the investigation without ruling out every difference.
 
-| So sánh | Vì sao có thể khác |
+| Comparison | Why it may differ |
 | --- | --- |
-| URL của curl và client | Override, kubeconfig, DNS hoặc base path khác |
-| Nguồn CA | Curl được truyền `--cacert`, Java client có thể dùng cấu hình khác |
-| Credential | Curl đọc token mới từ file, client có thể giữ token tĩnh |
-| Proxy | Curl và HTTP client Java có cách lấy cấu hình hoặc bypass khác nhau |
-| Danh tính | Shell chạy trong container khác hoặc dùng file khác |
-| Namespace và resource | Probe GET một ConfigMap, ứng dụng LIST Service/EndpointSlice ở phạm vi khác |
-| Thời gian | Request ngắn thành công, watch bị proxy đóng sau idle timeout |
-| Cấu hình client | Bean do Spring tạo khác với client tự dựng trong đoạn test |
-| Giao thức/connection pool | TLS, HTTP/2, pool cũ hoặc cấu hình transport khác |
+| URL of curl vs client | Different override, kubeconfig, DNS, or base path |
+| CA source | Curl was passed `--cacert`; the Java client may use a different configuration |
+| Credentials | Curl reads the fresh token from file; the client may hold a static token |
+| Proxy | Curl and the Java HTTP client obtain configuration or bypasses differently |
+| Identity | Shell ran in a different container or used different files |
+| Namespace and resource | Probe did GET on one ConfigMap; app did LIST on Service/EndpointSlice in another scope |
+| Timing | Short request succeeds; watch is closed by proxy after idle timeout |
+| Client configuration | Spring-created bean differs from a hand-built client in a test snippet |
+| Protocol/connection pool | Different TLS, HTTP/2, stale pool, or transport settings |
 
-Trình tự tiếp theo:
+Next sequence:
 
-1. Đối chiếu cấu hình hiệu lực đã che credential.
-2. Dùng chính client bean hoặc đường gọi của tính năng đang lỗi để thực hiện một thao tác nhỏ phù hợp.
-3. Ghi loại request, namespace, status và cause chain.
-4. Kiểm tra request duy trì hoặc watch nếu tính năng cần nó.
-5. Xác minh trạng thái của ứng dụng sau thao tác.
+1. Cross-check the effective configuration with credentials redacted.
+2. Use the actual client bean or failing feature's call path to perform a small appropriate operation.
+3. Record request type, namespace, status, and cause chain.
+4. Check sustained requests or watches if the feature needs them.
+5. Verify application state after the operation.
 
-Không tạo một client mới bằng cấu hình khác rồi dùng thành công của nó để tuyên bố client đang chạy đã được sửa. Không đóng client bean dùng chung chỉ để kết thúc một phép kiểm tra ngắn.
+Do not create a new client with different configuration and use its success to claim the running client is fixed. Do not close a shared client bean merely to finish a short check.
 
-Thành công của kubectl trên máy quản trị còn ít tương đồng hơn: nó có thể dùng credential quản trị, endpoint ngoài cluster và đường VPN khác. `kubectl proxy` cũng dùng danh tính của chính proxy; nó không kiểm tra trực tiếp token ServiceAccount mà ứng dụng đang dùng.
+Success of `kubectl` on an admin machine has even less parity: it may use admin credentials, an out-of-cluster endpoint, and a different VPN path. `kubectl proxy` also uses the proxy's own identity; it does not directly test the ServiceAccount token the application uses.
 
-## 11. Khôi phục có giới hạn và kiểm tra sau sửa
+## 11. Bounded Recovery and Post-Fix Verification
 
-### 11.1. Retry không thay thế sửa nguyên nhân
+### 11.1. Retries Do Not Replace Fixing the Root Cause
 
-Dùng backoff, jitter và giới hạn tốc độ cho lỗi tạm thời. Đối với 429, tôn trọng hướng dẫn chờ của server nếu có. Ghi loại lỗi với số lượng nhãn metric có giới hạn để nhận ra vòng thử lại quá dày.
+Use backoff, jitter, and rate limiting for transient errors. For 429, respect the server's wait guidance if provided. Record error types with a bounded set of metric labels to spot tight retry loops.
 
-Không retry nóng cùng credential đã bị từ chối hoặc cùng request sai phạm vi. Nếu lỗi cần thay đổi quyền hoặc cấu hình, báo trạng thái cần can thiệp và kiểm tra lại có kiểm soát.
+Do not hot-retry rejected credentials or out-of-scope requests. If an error requires permission or configuration changes, report an actionable state and re-verify in a controlled manner.
 
-Phân biệt:
+Distinguish between:
 
-- Connect timeout: chưa hoàn tất kết nối theo ngân sách.
-- Read timeout: có thể đã kết nối nhưng không nhận dữ liệu đúng hạn.
-- Watch kết thúc theo thời lượng được yêu cầu: có thể là hành vi bình thường.
-- Watch bị gián đoạn sớm hoặc lặp liên tục: điều tra mạng, proxy, server và client.
-- `410 Gone` khi tiếp tục watch: mốc lịch sử không còn được phục vụ; cần xử lý dựng lại nền theo hợp đồng LIST–WATCH, không gọi đó là lỗi TLS hoặc DNS.
+- Connect timeout: connection was not established within budget.
+- Read timeout: may have connected, but data did not arrive in time.
+- Watch ending after the requested duration: may be normal behavior.
+- Watch breaking early or looping continuously: investigate network, proxy, server, and client.
+- `410 Gone` when resuming a watch: the history point is no longer served; rebuild state per the LIST–WATCH contract rather than calling it a TLS or DNS error.
 
-Không tăng mọi timeout để làm lỗi ít xuất hiện. Cần biết thao tác nào cần nhanh, thao tác nào là stream dài và tầng trung gian giới hạn thời gian ra sao.
+Do not raise every timeout just to make errors appear less often. Know which operations must be fast, which are long-lived streams, and how intermediaries enforce timeouts.
 
-### 11.2. Điều kiện khôi phục ở tính năng thật
+### 11.2. Recovery Criteria on the Real Feature
 
-Sau mỗi thay đổi, xác minh lại tối thiểu:
+After every change, verify at minimum:
 
-1. Đúng Pod và đúng danh tính đang dùng endpoint dự kiến.
-2. TLS xác minh đầy đủ, không có cấu hình bỏ qua kiểm tra.
-3. Thao tác GET/LIST/WATCH cần thiết hoạt động trong đúng phạm vi.
-4. Tính năng Spring sử dụng được kết quả, không chỉ log hết lỗi.
-5. Lỗi không trở lại khi client phải mở kết nối mới hoặc credential được xoay vòng.
+1. The right Pod and right identity are using the expected endpoint.
+2. TLS verifies fully, with no check-bypass configuration.
+3. Required GET/LIST/WATCH operations work in the right scope.
+4. The Spring feature consumes the result, not merely that errors stop appearing in logs.
+5. Errors do not return when the client must open a new connection or credentials rotate.
 
-Các ví dụ kiểm tra đầu cuối:
+End-to-end verification examples:
 
-| Tính năng | Bằng chứng cần thêm sau khi API truy cập được |
+| Feature | Additional evidence needed after API becomes reachable |
 | --- | --- |
-| DiscoveryClient | Lấy được tập instance mong muốn theo namespace/selector |
-| Spring Cloud LoadBalancer | Request thực tế chọn và gọi được instance hợp lệ |
-| ConfigMap qua API | Ứng dụng đọc và áp dụng giá trị thử không nhạy cảm |
-| Secret qua API | Tài nguyên sử dụng credential xác thực được; không in Secret |
-| Configuration Watcher | Controller quan sát thay đổi và ứng dụng đích nhận, áp dụng cập nhật |
-| Health/metadata Pod | Dữ liệu được lấy bởi đúng client với phạm vi cần thiết |
+| DiscoveryClient | Expected instance set retrieved for the namespace/selector |
+| Spring Cloud LoadBalancer | Actual request selects and invokes a valid instance |
+| ConfigMap via API | Application reads and applies a non-sensitive test value |
+| Secret via API | Resource authenticates using the credential; never print the Secret |
+| Configuration Watcher | Controller observes the change and target app receives and applies the update |
+| Pod health/metadata | Data is retrieved by the right client with the required scope |
 
-API đọc được Service không chứng minh đường dữ liệu từ ứng dụng tới Pod đích hoạt động. Lỗi gọi một service nghiệp vụ sau discovery có thể thuộc một đường mạng khác.
+Being able to read a Service from the API does not prove the data path from the application to the target Pod works. An error calling a business service after discovery may belong to a different network path.
 
-Nếu cấu hình API là bắt buộc khi khởi động, chọn hành vi fail-fast hoặc chờ có giới hạn theo yêu cầu triển khai. Nếu đã có bản dữ liệu hợp lệ, quyết định tiếp tục phục vụ trong ngân sách stale cần được đặt rõ. Không dùng việc liveness liên tục restart mọi replica như cơ chế chữa sự cố API dùng chung.
+If API configuration is mandatory at startup, choose fail-fast or bounded waiting according to deployment requirements. If a valid dataset already exists, decisions on continuing to serve within a stale budget must be explicit. Do not rely on liveness probes continuously restarting all replicas as a workaround for a shared API outage.
 
-## 12. Thực hành bằng các tình huống phân biệt
+## 12. Practice Through Discriminating Scenarios
 
-### 12.1. Chuẩn bị môi trường thử
+### 12.1. Prepare the Test Environment
 
-Dùng cluster và namespace riêng, một ứng dụng Spring đã có tính năng đọc ConfigMap qua client được xác định, và quyền vận hành phù hợp.
+Use a dedicated cluster and namespace, a Spring application with a ConfigMap-reading feature through an identified client, and appropriate operator permissions.
 
-Nếu namespace và ConfigMap thử chưa tồn tại, người thực hành có thể chuẩn bị:
+If the test namespace and ConfigMap do not exist yet, the practitioner can prepare them:
 
 ```powershell
 kubectl create namespace api-lab
 kubectl -n api-lab create configmap orders --from-literal=demo.message=hello
 ```
 
-Không chạy các lệnh tạo lại nếu tài nguyên đã có hoặc do controller khác quản lý. Triển khai ứng dụng thử bằng image của bài thực hành, ServiceAccount `orders` và Role phù hợp. Manifest ứng dụng phụ thuộc image và phiên bản đã chọn, không được thay bằng image của một công cụ kiểm tra rồi coi là cùng môi trường.
+Do not run creation commands again if the resources already exist or are managed by another controller. Deploy the test application using the lab image, ServiceAccount `orders`, and an appropriate Role. The application manifest depends on the chosen image and version; do not substitute a diagnostic tool image and treat it as the same environment.
 
-Với mỗi tình huống, giữ baseline đã hoạt động, thay một yếu tố trên bản thử, thu bằng chứng rồi hoàn tác theo nguồn triển khai. Không thử phá certificate, quyền hoặc policy trên workload đang phục vụ ngoài phạm vi.
+For each scenario, keep a working baseline, change one factor on the test instance, collect evidence, and then revert according to the deployment source. Never test breaking certificates, permissions, or policies on out-of-scope serving workloads.
 
-### 12.2. Tình huống A: endpoint bị ghi đè
+### 12.2. Scenario A: Endpoint Overridden
 
-Bằng chứng:
+Evidence:
 
 ```text
-Ứng dụng: Connection refused tới 127.0.0.1:8080
-Probe từ cùng container tới endpoint in-cluster: GET ConfigMap thành công
-ServiceAccount và quyền GET: phù hợp
+Application: Connection refused to 127.0.0.1:8080
+Probe from same container to in-cluster endpoint: ConfigMap GET succeeded
+ServiceAccount and GET permissions: appropriate
 ```
 
-Giả thuyết ưu tiên là client Java chọn endpoint khác. Kiểm tra override, kubeconfig, fallback hoặc code builder thay vì sửa RBAC.
+The primary hypothesis is that the Java client picked a different endpoint. Check overrides, kubeconfig, fallbacks, or builder code instead of changing RBAC.
 
-Sau sửa, xác nhận URL hiệu lực của client ứng dụng trùng đường đã chọn và tính năng thực đọc được ConfigMap. Không kết luận chỉ từ việc một biến môi trường đã được xóa; có thể còn nguồn ưu tiên cao hơn.
+After fixing, confirm the application client's effective URL matches the chosen path and the real feature reads the ConfigMap. Do not conclude solely from deleting one environment variable; a higher-precedence source may still exist.
 
-### 12.3. Tình huống B: GET được nhưng LIST bị 403
+### 12.3. Scenario B: GET Works but LIST Gets 403
 
-Bằng chứng:
+Evidence:
 
 ```text
 GET /api/v1/namespaces/api-lab/configmaps/orders: 200
-Client khởi tạo informer: LIST configmaps bị 403
+Client starting informer: LIST configmaps returns 403
 can-i get: yes
 can-i list: no
 ```
 
-Đường mạng và TLS đã hoạt động cho request thành công. Thiếu quyền LIST là giả thuyết phù hợp với dấu hiệu, miễn là request bị từ chối đến từ đúng danh tính và scope đã đối chiếu.
+The network path and TLS already work for the successful request. Missing LIST permission matches the symptom, provided the denied request comes from the verified identity and scope.
 
-Sửa Role theo nhu cầu thực hoặc thay cách đọc nguồn nếu thiết kế chỉ cần GET. Nếu tính năng cần watch, kiểm tra cả WATCH. Không cấp cluster-admin để làm cả ba phép kiểm tra thành công.
+Update the Role per actual need or change the read method if the design only needs GET. If the feature requires watching, check WATCH as well. Do not grant cluster-admin just to make all three checks succeed.
 
-Sau sửa, thực hiện một thay đổi ConfigMap thử và xác minh client/ứng dụng nhận được cập nhật theo cơ chế đã cấu hình.
+After fixing, make a test ConfigMap change and verify the client/application receives the update via the configured mechanism.
 
-### 12.4. Tình huống C: curl được, Java báo PKIX
+### 12.4. Scenario C: Curl Works, Java Reports PKIX
 
-Bằng chứng:
+Evidence:
 
 ```text
-Curl dùng CA mount: thành công
+Curl using mounted CA: succeeded
 Java Kubernetes client: PKIX path building failed
-Không có phản hồi HTTP của thao tác Java
+No HTTP response on the Java operation
 ```
 
-Kiểm tra CA thực tế mà client Java nạp và code tạo HTTP client. Có thể file đúng đang mount nhưng cấu hình không được áp dụng vào bean dùng thật.
+Check which CA the Java client actually loads and the HTTP client creation code. The right file may be mounted while the configuration is not applied to the bean actually in use.
 
-Sửa trust theo danh tính cluster dự kiến. Phép kiểm tra đạt phải là Java client hoạt động khi xác minh TLS vẫn bật, không phải sau khi bật trust-all.
+Fix trust according to the expected cluster identity. The passing check must be the Java client working with TLS verification still enabled, not after enabling trust-all.
 
-### 12.5. Tình huống D: restart chỉ chữa được tạm thời
+### 12.5. Scenario D: Restart Only Fixes It Temporarily
 
-Bằng chứng:
+Evidence:
 
 ```text
-Khởi động: đọc ConfigMap thành công
-Sau một khoảng thời gian: request trả 401
-Token projected vẫn tồn tại và được cập nhật
-Restart: lại chạy được trong một khoảng thời gian
+Startup: ConfigMap read succeeded
+After some time: requests return 401
+Projected token still exists and is updated
+Restart: works again for some time
 ```
 
-Kiểm tra cơ chế đọc lại token, override tĩnh và vòng đời client. Không dùng lịch restart như kết luận cuối.
+Check the token reload mechanism, static overrides, and client lifecycle. Do not treat scheduled restarts as a final resolution.
 
-Sau sửa, quan sát qua sự kiện rotation có kiểm soát hoặc chu kỳ credential phù hợp với môi trường. Xác nhận chính client đang hoạt động tiếp tục gọi API mà không cần khởi động lại để đọc token mới.
+After fixing, observe across a controlled rotation event or a credential cycle suited to the environment. Confirm the active client continues calling the API without needing a restart to pick up the new token.
 
-### 12.6. Tình huống E: debug Pod được, ứng dụng timeout
+### 12.6. Scenario E: Debug Pod Works, Application Times Out
 
-Bằng chứng:
+Evidence:
 
 ```text
-Debug Pod trong api-lab truy cập API được
-Pod orders bị connect timeout
-Hai Pod khác label, node hoặc trạng thái mesh
+Debug Pod in api-lab can reach the API
+orders Pod hits connect timeout
+The two Pods differ in labels, node, or mesh state
 ```
 
-Kết quả chưa loại được NetworkPolicy hoặc đường node của ứng dụng. Đối chiếu label selector, egress, DNS, proxy và mesh của workload thật.
+The result does not rule out NetworkPolicy or the application's node path. Cross-check label selectors, egress, DNS, proxy, and mesh on the real workload.
 
-Phép thử tốt hơn giữ ngữ cảnh mạng sát ứng dụng và ghi rõ khác biệt về credential/mount. Không lấy thành công của debug Pod làm lý do loại bỏ toàn bộ nhánh mạng.
+A better test keeps the network context close to the application and documents differences in credentials/mounts. Never use a debug Pod's success to dismiss the entire networking branch.
 
-## 13. Runbook chẩn đoán và báo cáo kết quả
+## 13. Diagnostic Runbook and Result Report
 
-Một thứ tự xử lý thực dụng:
+A practical execution order:
 
-1. Xác định tiến trình gọi API và thao tác bị lỗi.
-2. Ghi endpoint, identity, scope và cause chain đã che dữ liệu.
-3. Thực hiện probe có giới hạn từ ngữ cảnh phù hợp.
-4. Chọn nhánh DNS/TCP, TLS, authentication hoặc authorization theo bằng chứng.
-5. Sửa một nguyên nhân cụ thể ở nguồn cấu hình có thẩm quyền.
-6. Kiểm tra lại bằng client và tính năng đang gặp lỗi.
-7. Quan sát đủ để phát hiện lỗi kết nối mới, watch hoặc rotation quay lại.
+1. Identify the process calling the API and the failing operation.
+2. Record the endpoint, identity, scope, and redacted cause chain.
+3. Run a bounded probe from an appropriate context.
+4. Select the DNS/TCP, TLS, authentication, or authorization branch based on evidence.
+5. Fix one specific root cause in the authoritative configuration source.
+6. Re-verify using the failing client and feature.
+7. Observe long enough to catch recurring errors on new connections, watches, or rotation.
 
-Mẫu báo cáo:
+Report template:
 
 ```text
 Workload / namespace / Pod UID / container / node:
-Thành phần gọi API và phiên bản client:
-Tính năng cùng thao tác thất bại:
-Endpoint và namespace đích đã xác minh:
-Danh tính dự kiến và danh tính được xác nhận:
-Cause chain hoặc HTTP status:
+API-calling component and client version:
+Failing feature and operation:
+Verified target endpoint and namespace:
+Expected identity and confirmed identity:
+Cause chain or HTTP status:
 
-Phép kiểm tra từ Pod:
-    đường thực hiện và điểm khác với tiến trình ứng dụng
-    curl exit / HTTP status / thời gian
-    kết luận có thể rút ra và giới hạn
+Check from Pod:
+    execution path and differences from application process
+    curl exit / HTTP status / timings
+    conclusions that can be drawn and limitations
 
-Nguyên nhân được xác nhận:
-Thay đổi cụ thể:
-Kết quả client ứng dụng sau sửa:
-Kết quả tính năng đầu cuối:
-Kết quả khi mở kết nối mới hoặc qua rotation:
-Phạm vi chưa được kiểm chứng:
+Confirmed root cause:
+Specific change:
+Application client result after fix:
+End-to-end feature result:
+Result on new connections or across rotation:
+Unverified scope:
 ```
 
-Một kết luận tốt là: “Client Fabric8 trong Pod orders bị override endpoint sang loopback. Sau khi sửa nguồn override, client dùng endpoint cluster được xác minh TLS và LIST/WATCH ConfigMap trong api-lab hoạt động; ứng dụng đã nhận thay đổi thử.”
+A good conclusion looks like: "The Fabric8 client in Pod orders had its endpoint overridden to loopback. After fixing the override source, the client uses the TLS-verified cluster endpoint, LIST/WATCH on ConfigMaps in api-lab works, and the application received the test change."
 
-Kết luận “kubectl trên laptop chạy được nên API không lỗi” chưa giải thích được sự cố của Pod. Tương tự, “đã cấp quyền lớn hơn và hết lỗi” chưa xác định đầy đủ nguyên nhân hoặc giới hạn quyền cần giữ lại.
+A conclusion like "kubectl on my laptop works so the API is fine" does not explain the Pod's failure. Likewise, "granted broader permissions and the error went away" neither fully identifies the root cause nor preserves the required permission boundaries.
 
-Câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Vì sao 401 và 403 không được xử lý bằng cùng một thay đổi RBAC?
-- Vì sao cần biết HTTP response đến từ API server hay proxy?
-- Curl GET ConfigMap thành công đã chứng minh informer có quyền WATCH chưa?
-- Nếu Java báo PKIX còn curl dùng CA mount thành công, cần so sánh cấu hình nào?
-- Một debug container cùng Pod có chắc dùng cùng token và trust với ứng dụng không?
-- Vì sao restart giúp tạm thời có thể là dấu hiệu token bị giữ tĩnh?
-- Nếu ứng dụng chỉ đọc file mount, trước khi cấp quyền API cần kiểm tra điều gì?
+- Why are 401 and 403 not resolved by the same RBAC change?
+- Why do you need to know whether an HTTP response came from the API server or a proxy?
+- Does a successful curl GET on a ConfigMap prove an informer has WATCH permission?
+- If Java reports PKIX while curl succeeds with the mounted CA, which configurations should you compare?
+- Is a debug container in the same Pod guaranteed to use the same token and trust configuration as the application?
+- Why can a temporary fix from restarting be a sign of a statically cached token?
+- If an application only reads mounted files, what should you check before granting API permissions?

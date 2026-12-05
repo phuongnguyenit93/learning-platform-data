@@ -1,22 +1,22 @@
-# Xử lý không theo thứ tự
+# Out-of-Order Processing
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một ứng dụng Spring Modulith, producer có thể phát `OrderPaid` trước `OrderRefunded`, nhưng module `reporting` hoặc `loyalty` **không được mặc định giả định rằng sẽ xử lý xong `OrderPaid` trước `OrderRefunded`**. Listener bất đồng bộ, transaction riêng, xử lý cạnh tranh và việc phát lại một publication thất bại có thể khiến một sự kiện cũ được xử lý muộn hơn một sự kiện mới.
+In a Spring Modulith application, a producer may publish `OrderPaid` before `OrderRefunded`, yet the `reporting` or `loyalty` module **must never assume by default that it will finish processing `OrderPaid` before `OrderRefunded`**. Asynchronous listeners, separate transactions, concurrent execution, and resubmitting a failed publication can cause an older event to be processed later than a newer one.
 
-Bài này thuộc chương **Đảm bảo tin cậy** của **SPRING_MODULITH_APPLICATION_EVENTS**, với mục tiêu tổ chức giao tiếp giữa các module qua application events, giảm phụ thuộc và bảo vệ ranh giới nghiệp vụ. Chủ đề trực tiếp là **xử lý không theo thứ tự (out-of-order event processing)**. Bên cạnh publisher và listener, bài liên hệ xử lý sau commit, Event Publication Registry, retry, idempotency, kiểm thử và khả năng quan sát quá trình giao sự kiện.
+This lesson belongs to the **Event Delivery Reliability** chapter of **SPRING_MODULITH_APPLICATION_EVENTS**, aimed at organizing inter-module communication via application events, reducing coupling, and protecting business boundaries. The direct topic is **out-of-order event processing**. Alongside publishers and listeners, this lesson connects after-commit processing, the Event Publication Registry, retries, idempotency, testing, and observability of event delivery.
 
-Sau bài học, bạn cần phân biệt **thứ tự phát**, **thứ tự commit**, **thứ tự nhận** và **thứ tự hoàn tất**; nhận diện một event cũ nhưng được giao lại là gì; lựa chọn giữa **ledger cộng dồn**, **version + conditional update**, **buffer chờ event thiếu**, **state machine guard** và **reconciliation**; đồng thời thiết kế kiểm thử chứng minh consumer không ghi lùi trạng thái.
+After this lesson, you should distinguish **publish order**, **commit order**, **receive order**, and **completion order**; recognize what an older redelivered event looks like; choose among **additive ledgers**, **version + conditional updates**, **buffering for missing events**, **state machine guards**, and **reconciliation**; and design tests proving consumers never regress state backward.
 
-## 1. Thế nào là xử lý event không theo thứ tự?
+## 1. What Is Out-of-Order Event Processing?
 
-Xét vòng đời của một đơn hàng:
+Consider the lifecycle of an order:
 
-1. `OrderPlaced` — đơn được tạo, `aggregateVersion = 1`.
-2. `OrderPaid` — đơn được xác nhận thanh toán, `aggregateVersion = 2`.
-3. `OrderRefunded` — đơn được xác nhận hoàn tiền, `aggregateVersion = 3`.
+1. `OrderPlaced` — order created, `aggregateVersion = 1`.
+2. `OrderPaid` — payment confirmed, `aggregateVersion = 2`.
+3. `OrderRefunded` — refund confirmed, `aggregateVersion = 3`.
 
-Đây là **thứ tự chuyển trạng thái nghiệp vụ mong muốn**. Module nguồn `orders` sở hữu ý nghĩa của các transition và phải bảo vệ các điều kiện xảy ra của chúng. Nhưng một module khác, ví dụ `reporting`, có thể nhận hoặc hoàn tất phản ứng theo thứ tự `3 → 2`, đặc biệt khi event số 2 bị lỗi rồi retry.
+This is the **intended business state transition order**. The source module `orders` owns the semantics of these transitions and must enforce their preconditions. However, another module, such as `reporting`, may receive or complete reactions in the order `3 → 2`, especially when event 2 fails and gets retried.
 
 ~~~mermaid
 sequenceDiagram
@@ -26,20 +26,20 @@ sequenceDiagram
 
     Orders->>Registry: OrderPaid (v2)
     Orders->>Registry: OrderRefunded (v3)
-    Registry-->>Reporting: Giao OrderPaid (v2)
-    Reporting--xRegistry: Lỗi tạm thời, chưa hoàn tất
-    Registry-->>Reporting: Giao OrderRefunded (v3)
-    Reporting->>Reporting: Xử lý v3
+    Registry-->>Reporting: Deliver OrderPaid (v2)
+    Reporting--xRegistry: Transient error, incomplete
+    Registry-->>Reporting: Deliver OrderRefunded (v3)
+    Reporting->>Reporting: Process v3
     Registry-->>Reporting: Resubmit OrderPaid (v2)
-    Note over Reporting: V2 đến sau V3
+    Note over Reporting: V2 arrives after V3
 ~~~
 
-Sơ đồ minh họa một **khả năng xảy ra**, không khẳng định Spring Modulith luôn đảo thứ tự. Dù các event được phát tuần tự, trình tự thực thi của asynchronous listener và retry không nhất thiết duy trì quan hệ tuần tự đó.
+This diagram illustrates a **possible occurrence**, not claiming Spring Modulith always reverses order. Even when events are emitted sequentially, asynchronous listener execution and retries do not necessarily preserve that sequential order.
 
-Nếu consumer chỉ viết:
+If a consumer merely writes:
 
 ~~~java
-// Sai khi không có quy tắc bảo vệ thứ tự:
+// Wrong without ordering protection rules:
 void on(OrderPaid event) {
     projection.setStatus("PAID");
 }
@@ -49,119 +49,119 @@ void on(OrderRefunded event) {
 }
 ~~~
 
-thì sau khi xử lý `OrderRefunded(v3)`, lần nhận muộn `OrderPaid(v2)` có thể ghi lùi trạng thái projection thành `PAID`. Người dùng sẽ nhìn thấy đơn “đã thanh toán” dù nguồn đã ghi nhận hoàn tiền.
+then after processing `OrderRefunded(v3)`, a late delivery of `OrderPaid(v2)` can regress the projection status back to `PAID`. Users will see the order as “paid” even though the source recorded a refund.
 
-### Tại sao lỗi này nghiêm trọng?
+### Why Is This Bug Severe?
 
-- Dashboard doanh thu có thể tính sai vì cập nhật trạng thái cũ ghi đè trạng thái mới.
-- Module `loyalty` có thể cộng điểm sau khi điểm đã bị thu hồi.
-- Module `tickets` có thể phát hành lại vé đã hủy.
-- Module `notifications` có thể gửi email “thanh toán thành công” rất muộn, sau email “đã hoàn tiền”.
-- Một consumer nhận lại event có thể tạo **tác động bên ngoài không thể rollback**, kể cả khi database của nó có trạng thái đúng.
+- Revenue dashboards can miscalculate because stale state updates overwrite newer ones.
+- The `loyalty` module might credit points after points were already revoked.
+- The `tickets` module might reissue a cancelled ticket.
+- The `notifications` module might send a “payment succeeded” email very late, after the “refunded” email.
+- A consumer re-receiving an event can cause **non-rollbackable external effects**, even if its database holds the right state.
 
-Vì vậy, xử lý out-of-order không chỉ là sắp xếp danh sách theo thời gian. Đó là bài toán **đảm bảo tính đúng đắn của hiệu ứng consumer** khi lịch giao và xử lý không trùng với thứ tự nghiệp vụ.
+Therefore, handling out-of-order is not simply sorting a list by time. It is the problem of **ensuring correctness of consumer effects** when delivery and processing schedules diverge from business order.
 
-## 2. Bốn thứ tự cần phân biệt
+## 2. Four Orders to Distinguish
 
-Một event có thể đi qua nhiều mốc khác nhau. Không nên gom tất cả thành khái niệm “thứ tự event”.
+An event passes through multiple distinct points. Do not lump them all into “event order”.
 
-| Loại thứ tự | Nguồn xác định | Có thể bị đảo hoặc khác nhau? |
+| Order type | Determined by | Can it be reversed or differ? |
 | --- | --- | --- |
-| **Thứ tự nghiệp vụ/aggregate** | Quy tắc state transition của module nguồn, thường kèm version hoặc sequence | Cần được producer bảo vệ khi có ghi đồng thời |
-| **Thứ tự publish** | Thời điểm gọi `ApplicationEventPublisher.publishEvent(...)` | Có thể khác thứ tự commit giữa các transaction cạnh tranh |
-| **Thứ tự transaction commit** | Transaction manager/database xác nhận commit thành công | Hai transaction đồng thời không nhất thiết commit theo thứ tự chúng bắt đầu |
-| **Thứ tự consumer nhận/hoàn tất** | Scheduler, executor, listener, lỗi, retry và transaction consumer | Có thể khác publish và commit; mỗi listener có lịch riêng |
+| **Business / aggregate order** | State transition rules of the source module, usually with version or sequence | Must be protected by the producer under concurrent writes |
+| **Publish order** | When `ApplicationEventPublisher.publishEvent(...)` is called | Can differ from commit order across competing transactions |
+| **Transaction commit order** | Transaction manager / database confirming commit | Two concurrent transactions do not necessarily commit in start order |
+| **Consumer receive / completion order** | Schedulers, executors, listeners, failures, retries, and consumer transactions | Can differ from publish and commit; each listener has its own timeline |
 
-Với một luồng có nhiều consumer, `reporting` có thể hoàn tất `v3` trước `v2`, trong khi `notifications` hoàn tất `v2` trước `v3`. **Không có một đồng hồ hoàn tất chung cho mọi module**.
+In a multi-consumer flow, `reporting` might finish `v3` before `v2`, while `notifications` finishes `v2` before `v3`. **There is no single shared completion clock across all modules.**
 
 ~~~mermaid
 flowchart LR
-    Source["orders: lịch sử nguồn<br/>v1 → v2 → v3"] --> Dispatch["Spring application events<br/>Sau commit"]
+    Source["orders: source history<br/>v1 → v2 → v3"] --> Dispatch["Spring application events<br/>After commit"]
     Dispatch --> Loyalty["loyalty<br/>v2 → v3"]
     Dispatch --> Reporting["reporting<br/>v3 → v2 (retry)"]
-    Dispatch --> Notifications["notifications<br/>v2, v3 với độ trễ riêng"]
+    Dispatch --> Notifications["notifications<br/>v2, v3 with independent latency"]
 ~~~
 
-**`occurredAt` không phải bộ bảo đảm thứ tự.** Timestamp chỉ là thời điểm được producer hoặc nguồn bên ngoài ghi nhận; hai event có thể trùng độ phân giải thời gian, các máy có thể lệch đồng hồ, và một transaction có thể commit sau transaction bắt đầu muộn hơn. Nếu thứ tự là bất biến nghiệp vụ, cần **sequence/version được duy trì nhất quán bởi producer** chứ không chỉ `Instant.now()`.
+**`occurredAt` is not an ordering guarantee.** Timestamps only reflect when the producer or external source recorded the event; two events can share timestamp resolution, clocks can skew across machines, and one transaction can commit after a transaction that started later. If order is a business invariant, use a **sequence/version consistently maintained by the producer** rather than just `Instant.now()`.
 
-## 3. Vì sao Spring Modulith có thể gặp out-of-order?
+## 3. Why Can Spring Modulith Encounter Out-of-Order Events?
 
-Spring application events là cơ chế trong một ứng dụng, không phải mặc nhiên là queue có thứ tự toàn cục. Một số nguyên nhân phổ biến:
+Spring application events are an in-application mechanism, not a globally ordered queue by default. Common causes include:
 
-### 3.1 Listener bất đồng bộ
+### 3.1 Asynchronous Listeners
 
-`@ApplicationModuleListener` là tiện ích Spring Modulith tổ chức phản ứng sau commit, bất đồng bộ và trong transaction riêng. Khi hai event được publish gần nhau, chúng có thể được xử lý ở các luồng khác nhau hoặc cùng thời gian. Thời gian chạy, contention database và lịch executor có thể khiến event đến sau hoàn tất trước.
+`@ApplicationModuleListener` is a Spring Modulith convenience for organizing after-commit, asynchronous reactions in dedicated transactions. When two events are published close together, they can execute on different threads or concurrently. Runtime duration, database contention, and executor scheduling can cause the later event to finish first.
 
 ~~~text
-T1 commit OrderPaid(v2)     → executor bắt đầu handler v2: mất 800 ms
-T2 commit OrderRefunded(v3) → executor bắt đầu handler v3: mất 20 ms
+T1 commits OrderPaid(v2)     → executor starts handler v2: takes 800 ms
+T2 commits OrderRefunded(v3) → executor starts handler v3: takes 20 ms
 
-Kết quả: handler v3 hoàn tất trước handler v2.
+Result: handler v3 finishes before handler v2.
 ~~~
 
-Không được dựa vào tên phương thức listener, thứ tự import Java hoặc thứ tự commit của các transaction consumer để suy ra tất cả sẽ chạy đúng thứ tự nghiệp vụ.
+Never rely on listener method names, Java import order, or consumer transaction commit order to assume everything runs in strict business order.
 
-### 3.2 Retry hoặc resubmit publication cũ
+### 3.2 Retrying or Resubmitting Old Publications
 
-Sau khi transaction nguồn commit, một consumer có thể gặp lỗi. Khi có **Event Publication Registry** với storage và cơ chế resubmit phù hợp, publication chưa hoàn tất có thể được phát lại. Trong thời gian đó các publication mới vẫn có thể được xử lý.
+After the source transaction commits, a consumer may encounter an error. When the **Event Publication Registry** is configured with durable storage and resubmission, an incomplete publication can be redelivered while newer publications continue processing normally.
 
 ~~~text
-10:00:00  OrderPaid(v2) đã commit, reporting lỗi
-10:00:02  OrderRefunded(v3) đã commit, reporting xử lý được
-10:01:00  OrderPaid(v2) được resubmit
+10:00:00  OrderPaid(v2) committed, reporting failed
+10:00:02  OrderRefunded(v3) committed, reporting succeeded
+10:01:00  OrderPaid(v2) resubmitted
 ~~~
 
-Nếu consumer cập nhật projection bằng “event đến cuối cùng thắng”, `v2` sẽ ghi đè `v3`. Cơ chế retry **tăng độ tin cậy giao lại**, nhưng không tự bảo vệ thứ tự nghiệp vụ.
+If the consumer updates projections on a “last arriving event wins” basis, `v2` overwrites `v3`. Retries **improve redelivery reliability**, but do not preserve business order by themselves.
 
-### 3.3 Ghi đồng thời ở producer
+### 3.3 Concurrent Writes at the Producer
 
-Hai request có thể cùng đọc một aggregate ở trạng thái cũ, cùng phát event, rồi cạnh tranh commit. Nếu producer không có **optimistic locking**, **pessimistic locking**, constraint hoặc một cơ chế serialize theo aggregate, ngay cả thứ tự trạng thái nguồn cũng có thể mơ hồ.
+Two requests can read an aggregate in the same old state, emit events, and race to commit. Without **optimistic locking**, **pessimistic locking**, constraints, or per-aggregate serialization at the producer, even source state order becomes ambiguous.
 
-Gắn `aggregateVersion = 2` bằng cách tăng biến cục bộ **không đủ** khi hai transaction có thể cùng ghi version 2. Version phải được cấp và ghi **cùng giao dịch** với transition nghiệp vụ, có kiểm soát cạnh tranh và retry khi conflict.
+Assigning `aggregateVersion = 2` by incrementing a local variable is **insufficient** when two transactions can both write version 2. Versions must be allocated and persisted **in the same transaction** as the business transition, with concurrency checks and conflict retries.
 
-### 3.4 Các con đường phân phối khác nhau
+### 3.4 Multiple Distribution Paths
 
-Trong một ứng dụng thực tế, consumer có thể nhận event từ listener trong JVM, một adapter tích hợp hoặc một luồng replay. Nếu nhiều đường đưa cùng event đến consumer, hoặc message đi qua broker/queue ngoài, thứ tự giao còn phụ thuộc cấu hình từng đường và cách phân vùng. Không suy ra rằng event internal Spring Modulith mặc nhiên có thứ tự như một partition Kafka hay một hàng đợi xử lý tuần tự.
+In a real application, a consumer may receive events from an in-JVM listener, an integration adapter, or a replay pipeline. If multiple paths bring the same event to a consumer, or messages pass through external brokers/queues, delivery order depends on each path’s configuration and partitioning. Do not infer that internal Spring Modulith events are ordered like a Kafka partition or a strict FIFO queue.
 
-### 3.5 Khác biệt về độ dài tác vụ
+### 3.5 Differences in Task Duration
 
-Một event đòi hỏi cập nhật báo cáo phức tạp có thể xử lý lâu hơn event sau đó chỉ cần đổi trạng thái. Ngay cả khi listener được gọi theo thứ tự, **thứ tự commit hiệu ứng** có thể khác nếu mỗi phản ứng chạy trong transaction độc lập.
+An event triggering a complex report update may take longer than a subsequent event that merely flips a status. Even if listeners are invoked in order, **effect commit order** can diverge when each reaction runs in an independent transaction.
 
-## 4. Out-of-order không đồng nghĩa duplicate
+## 4. Out-of-Order Does Not Mean Duplicate
 
-Hai vấn đề này liên quan nhưng cần hai lớp bảo vệ khác nhau.
+These two issues are related but require two distinct layers of defense.
 
-| Tình huống | Ví dụ | Câu hỏi cần giải quyết |
+| Situation | Example | Question to resolve |
 | --- | --- | --- |
-| **Duplicate** | `OrderPaid(E2, v2)` được giao hai lần | Tác động của cùng event có được làm nhiều lần không? |
-| **Out-of-order** | `OrderRefunded(E3, v3)` được xử lý trước `OrderPaid(E2, v2)` | Consumer có áp dụng sai transition hoặc bỏ lỡ tác động cần thiết không? |
-| **Gap** | Consumer đã xử lý `v1`, nhận `v3` nhưng chưa thấy `v2` | Có được phép áp dụng `v3` mà thiếu `v2` không? |
-| **Concurrent handling** | Hai worker cùng nhận `v2` hoặc `v3` | Có bảo vệ race condition trong database không? |
-| **Stale event** | Consumer đang ở `v3`, nhận `v2` muộn | Có bỏ qua hoặc điều tra mà không ghi lùi không? |
-| **Conflicting events** | Hai event cùng `orderId`, cùng `version` nhưng payload khác | Producer/contract có vi phạm tính nhất quán không? |
+| **Duplicate** | `OrderPaid(E2, v2)` delivered twice | Will the effect of the same event be applied more than once? |
+| **Out-of-order** | `OrderRefunded(E3, v3)` processed before `OrderPaid(E2, v2)` | Will the consumer apply a wrong transition or miss a required effect? |
+| **Gap** | Consumer processed `v1`, receives `v3` without seeing `v2` | Is it allowed to apply `v3` while missing `v2`? |
+| **Concurrent handling** | Two workers simultaneously receive `v2` or `v3` | Are database race conditions guarded against? |
+| **Stale event** | Consumer is at `v3`, receives `v2` late | Is it ignored or investigated without regressing state? |
+| **Conflicting events** | Two events with same `orderId` and `version` but different payloads | Did the producer/contract violate consistency? |
 
-**Idempotency theo `eventId` giải quyết duplicate**, nhưng không tự giải quyết out-of-order. Ngược lại, quy tắc “chỉ nhận version tăng” có thể ngăn ghi lùi trạng thái, nhưng vẫn có thể **bỏ sót một khoản tiền hoặc một side effect** nếu event bị bỏ qua chỉ vì tới muộn.
+**Idempotency on `eventId` solves duplicates**, but does not solve out-of-order delivery. Conversely, a “only accept increasing version” rule prevents state regression, yet can **miss a monetary amount or side effect** if an event is skipped solely for arriving late.
 
-Phải xác định rõ consumer đang xây dựng **projection ảnh chụp trạng thái cuối** hay xử lý **từng tác động độc lập**.
+You must decide clearly whether the consumer builds a **latest-state snapshot projection** or processes **individual independent effects**.
 
-## 5. Chọn chiến lược theo đặc tính nghiệp vụ
+## 5. Choosing a Strategy by Business Characteristics
 
-Không có một giải pháp duy nhất thích hợp cho tất cả event.
+No single solution fits every event.
 
-| Loại phản ứng | Ví dụ | Hướng thiết kế |
+| Reaction type | Example | Design direction |
 | --- | --- | --- |
-| **Projection snapshot** | Đồng bộ trạng thái hiện tại, số tiền đã hoàn lũy kế | Conditional update theo version mới hơn, nếu snapshot đủ thông tin |
-| **Delta không thể bỏ sót** | Cộng/trừ doanh thu theo mỗi giao dịch | Ledger idempotent cho từng event hoặc áp dụng sequence liền kề |
-| **State machine** | `PAID → REFUNDED`, `ISSUED → CANCELLED` | Validate transition và version; không ghi lùi |
-| **Tác dụng không thể hoàn tác** | Gửi vé, email, gọi nhà cung cấp bên ngoài | Kiểm tra trạng thái hiện tại, idempotency và quy trình compensation/reconciliation |
-| **Xử lý tuần tự nghiêm ngặt** | Mỗi event là một bước bắt buộc phải hoàn tất trước bước tiếp | Serialize theo aggregate hoặc orchestration rõ ràng |
-| **Báo cáo có thể tái tạo** | Dashboard xây từ dữ liệu nguồn | Lưu cursor/version và có quy trình đối soát, rebuild |
+| **Snapshot projection** | Sync current status, cumulative refunded total | Conditional update on newer version, if snapshot holds full info |
+| **Unmissable delta** | Add/subtract revenue per transaction | Idempotent ledger per event or contiguous sequence application |
+| **State machine** | `PAID → REFUNDED`, `ISSUED → CANCELLED` | Validate transition and version; never regress |
+| **Irreversible effect** | Issue ticket, send email, call external provider | Check current state, idempotency, and compensation/reconciliation workflow |
+| **Strict sequential processing** | Each event is a mandatory step before the next | Serialize per aggregate or explicit orchestration |
+| **Rebuildable reports** | Dashboard derived from source data | Track cursor/version and provide reconciliation/rebuild jobs |
 
-Câu hỏi đầu tiên nên là: **Nếu nhận event version 3 trước version 2, có đủ thông tin để tạo ra kết quả đúng mà không cần version 2 không?** Nếu có, một snapshot mới hơn có thể thay thế snapshot cũ. Nếu không, phải giữ lại event đến sớm hoặc xử lý nó như một đơn vị tác động độc lập, không được âm thầm bỏ qua.
+The first question should be: **If event version 3 arrives before version 2, is there enough information to produce the right result without version 2?** If yes, a newer snapshot can supersede an older one. If not, you must retain early arrivals or process them as independent effect units—never silently drop them.
 
-## 6. Thiết kế contract có version để bảo vệ thứ tự
+## 6. Designing Versioned Contracts to Protect Ordering
 
-Một contract có thể chứa **version tăng dần theo aggregate**. Với ví dụ `orders`, hai event công khai có thể là:
+A contract can include a **monotonically increasing per-aggregate version**. In the `orders` example, two public events could be:
 
 ~~~java
 package com.example.shop.orders.events;
@@ -199,45 +199,45 @@ public record OrderRefunded(
 ) {}
 ~~~
 
-Các contract này được module `orders` sở hữu. Các field có vai trò:
+These contracts are owned by the `orders` module. Field roles:
 
-| Field | Ý nghĩa | Phòng tránh lỗi gì? |
+| Field | Meaning | What error does it prevent? |
 | --- | --- | --- |
-| `eventId` | Định danh một occurrence nghiệp vụ | Phát hiện cùng event được giao lại |
-| `orderId` | Khóa aggregate nguồn | Tách dòng xử lý và version theo từng đơn |
-| `paymentId` / `refundId` | Định danh giao dịch thực tế | Đối chiếu nghiệp vụ, xử lý callback lặp |
-| `aggregateVersion` | Số thứ tự chuyển trạng thái nhất quán của aggregate | Nhận diện event cũ, event mới và khoảng trống |
-| `paidAmount` / `refundedAmount` | Snapshot giá trị của tác động nghiệp vụ | Xây ledger hoặc bút toán tài chính |
-| `currency` | Đơn vị tiền | Tránh cộng các khoản tiền khác đơn vị |
-| `occurredAt` | Thời điểm nguồn tạo event theo contract | Truy vết và đo độ trễ, **không** làm khóa thứ tự |
+| `eventId` | Identifies one business occurrence | Detects redelivery of the same event |
+| `orderId` | Source aggregate key | Isolates processing and versions per order |
+| `paymentId` / `refundId` | Actual transaction identifier | Business reconciliation, handling repeated callbacks |
+| `aggregateVersion` | Consistent aggregate state transition sequence | Identifies stale events, newer events, and gaps |
+| `paidAmount` / `refundedAmount` | Snapshot value of the business effect | Building ledgers or financial entries |
+| `currency` | Currency unit | Prevents mixing amounts across currencies |
+| `occurredAt` | Source creation time per contract | Tracing and latency measurement, **not** an ordering key |
 
-### Version có thực sự đáng tin không?
+### Is the Version Truly Reliable?
 
-Version phải được producer **cấp phát tuần tự theo cùng aggregate**, bảo vệ trong transaction nguồn. Một phương án là lock aggregate khi đọc, cập nhật trạng thái và version rồi publish event **trong cùng transaction**. Một phương án khác là dùng optimistic locking với retry transaction thất bại và phát lại event chỉ cho transition cuối cùng được commit.
+Versions must be **sequentially allocated per aggregate** by the producer, guarded within the source transaction. One approach is locking the aggregate on read, updating state and version, and publishing the event **in the same transaction**. Another is optimistic locking with failed transaction retries, emitting events only for the ultimately committed transition.
 
-Ví dụ thuật toán producer, không phải API Spring Modulith:
+Illustrative producer algorithm (not a Spring Modulith API):
 
 ~~~text
 BEGIN T1
-  lock Order(orderId) hoặc kiểm soát optimistic version
-  xác nhận transition nghiệp vụ hợp lệ
-  version mới = version đã lưu + 1
-  lưu trạng thái và version mới trong T1
-  publish Event(orderId, version mới, ...)
+  lock Order(orderId) or check optimistic version
+  validate legal business transition
+  new version = stored version + 1
+  save new state and version in T1
+  publish Event(orderId, new version, ...)
 COMMIT T1
 ~~~
 
-Nếu transaction rollback, cả trạng thái/version và publication bền vững cùng T1 (khi registry được cấu hình phù hợp) phải rollback. **Đừng lấy giá trị `@Version` JPA trước khi Hibernate thực sự cập nhật làm bảo đảm version sau commit** nếu chưa xác minh thời điểm tăng version/flush của provider. Nên có một quy ước cấp version rõ ràng và integration test với database thật.
+If the transaction rolls back, both state/version and durable publications in T1 (when the registry is properly configured) must roll back. **Do not read a JPA `@Version` before Hibernate actually flushes/updates as a post-commit version guarantee** without verifying your provider’s version-increment timing. Maintain an explicit version allocation rule and run integration tests against a real database.
 
-### Version là theo aggregate, không phải toàn hệ thống
+### Versions Are Per-Aggregate, Not System-Wide
 
-`OrderPaid(orderId=A, v2)` và `OrderPaid(orderId=B, v2)` hoàn toàn có thể cùng version. Consumer phải so version trong phạm vi **`orderId`**. Không so một counter toàn cục không có trong contract, cũng không dùng `eventId` UUID để suy ra trình tự.
+`OrderPaid(orderId=A, v2)` and `OrderPaid(orderId=B, v2)` can perfectly well share version 2. Consumers must compare versions scoped by **`orderId`**. Never compare against a global counter missing from the contract, nor use `eventId` UUIDs to infer sequence.
 
-Nếu chỉ một phần event của aggregate được công bố cho consumer, version có thể **nhảy số** do các transition khác không liên quan. Khi cần áp dụng tuần tự, hãy quyết định dùng **sequence dành riêng cho event stream đó** hoặc cho consumer truy xuất snapshot công khai; không giả định mọi version thiếu đều là event phải nhận.
+If only a subset of an aggregate’s events are published to a consumer, versions may **skip numbers** due to unrelated transitions. When sequential application is needed, either publish a **dedicated sequence for that event stream** or expose a public snapshot query for the consumer; never assume every missing version number is an event the consumer must receive.
 
-## 7. Chiến lược A — Latest snapshot wins, nhưng phải dùng version
+## 7. Strategy A — Latest Snapshot Wins, Using Version
 
-Khi consumer chỉ cần **trạng thái mới nhất** của một aggregate và mỗi event chứa **snapshot đầy đủ**, consumer có thể áp dụng phiên bản lớn nhất. Ví dụ `OrderStateSnapshotChanged` chứa:
+When a consumer only needs the **latest state** of an aggregate and each event carries a **complete snapshot**, the consumer can apply the highest version. For example, `OrderStateSnapshotChanged` contains:
 
 ~~~java
 package com.example.shop.orders.events;
@@ -258,11 +258,11 @@ public record OrderStateSnapshotChanged(
 ) {}
 ~~~
 
-Ví dụ này giả định `currentStatus`, `paidTotal`, `refundedTotal` được tính và đưa vào event tại **cùng phiên bản trạng thái nguồn**, không phải lấy rời rạc qua API không có snapshot nhất quán.
+This example assumes `currentStatus`, `paidTotal`, and `refundedTotal` are computed and placed into the event at the **exact same source state version**, not fetched piecemeal through non-atomic APIs.
 
-Khi `OrderStateSnapshotChanged(v3)` đến trước `v2`, `reporting` có thể cập nhật ngay snapshot v3. Khi v2 đến muộn, consumer nhận ra **version thấp hơn** và bỏ qua cập nhật để không ghi lùi.
+When `OrderStateSnapshotChanged(v3)` arrives before `v2`, `reporting` can immediately update to the v3 snapshot. When v2 arrives late, the consumer sees a **lower version** and skips the update to avoid regressing state.
 
-Câu lệnh SQL minh họa cho một row đã tồn tại:
+Illustrative SQL for an existing row:
 
 ~~~sql
 UPDATE reporting_order_state
@@ -275,34 +275,34 @@ WHERE order_id = :order_id
   AND last_version < :incoming_version;
 ~~~
 
-Điều kiện `last_version < :incoming_version` cần được thực hiện **nguyên tử ở database**, không tách thành một `SELECT` rồi `UPDATE` không có khóa. Với row chưa tồn tại, cần upsert/insert có kiểm soát xung đột và cùng nguyên tắc version, chẳng hạn dùng cú pháp `ON CONFLICT` riêng của database.
+The condition `last_version < :incoming_version` must execute **atomically in the database**, never split into an unlocked `SELECT` followed by an `UPDATE`. For non-existent rows, use conflict-safe upsert/insert preserving the same version rule, such as database-specific `ON CONFLICT` syntax.
 
-### Vì sao version quan trọng hơn timestamp?
+### Why Version Matters More Than Timestamp
 
-Giả sử v3 xử lý lúc 11:00:05, v2 được retry lúc 11:01:00. Nếu dùng **thời gian nhận gần nhất thắng**, v2 trở thành “mới hơn” một cách sai lầm. Nhưng so version thì `2 < 3` cho thấy v2 là trạng thái cũ, nên không được ghi đè.
+Suppose v3 runs at 11:00:05 and v2 retries at 11:01:00. With **latest arrival time wins**, v2 would wrongly look “newer”. Comparing versions shows `2 < 3`, proving v2 is stale so it does not overwrite.
 
-### Điều kiện để latest-wins là an toàn
+### Conditions for Latest-Wins to Be Safe
 
-- Event chứa **đủ snapshot** để tái tạo trạng thái consumer cần, không chỉ một delta.
-- Version được cấp đáng tin cậy theo aggregate và phản ánh thứ tự trạng thái nguồn.
-- Consumer chỉ cần **trạng thái cuối**; không có yêu cầu phải thực hiện riêng mọi tác động trung gian.
-- Update có điều kiện/version là nguyên tử khi nhiều consumer thread cùng ghi.
-- Có cách sửa chữa khi một event mới nhất bị mất hoặc không thể áp dụng, ví dụ reconciliation.
+- Events contain a **full snapshot** sufficient to reconstruct the consumer’s state, not merely a delta.
+- Versions are reliably assigned per aggregate reflecting source state order.
+- The consumer needs only **final state**, with no requirement to execute each intermediate side effect individually.
+- Version-conditional updates are atomic under concurrent consumer threads.
+- A repair path (such as reconciliation) exists if the newest event is lost or unapplicable.
 
-**Phản ví dụ:** nếu `v2` là “cộng 100.000 đồng doanh thu” và `v3` là “trừ 30.000 đồng hoàn tiền”, **chỉ giữ v3** sẽ bỏ mất khoản cộng 100.000 đồng. Đó không phải projection snapshot; phải dùng chiến lược delta khác.
+**Counter-example:** if `v2` means “add 100,000 VND revenue” and `v3` means “subtract 30,000 VND refund”, **keeping only v3** loses the +100,000 VND. That is not a snapshot projection; use a delta strategy instead.
 
-## 8. Chiến lược B — Ledger độc lập, tác động cộng dồn có tính giao hoán
+## 8. Strategy B — Independent Ledger with Commutative Additive Effects
 
-Đối với điểm thưởng hoặc doanh thu phát sinh từ từng giao dịch, đôi khi **thứ tự đến không cần quyết định tổng cuối** nếu từng tác động có thể biểu diễn bằng bút toán độc lập và áp dụng theo phép cộng đúng quy tắc.
+For loyalty points or transaction-derived revenue, **arrival order sometimes does not dictate the final sum** if each effect can be represented as an independent ledger entry applied with proper additive rules.
 
-Ví dụ một payment +100 điểm, một refund -30 điểm:
+For example, payment +100 points and refund -30 points:
 
 ~~~text
-Áp dụng paid(+100) rồi refund(-30) = +70
-Áp dụng refund(-30) rồi paid(+100) = +70
+Apply paid(+100) then refund(-30) = +70
+Apply refund(-30) then paid(+100) = +70
 ~~~
 
-Phép cộng có tính **giao hoán** về mặt số học, nhưng điều kiện nghiệp vụ không tự giao hoán. Nếu “không được trừ điểm khi chưa có điểm”, “không cho số dư âm” hoặc “refund không vượt paid” là bất biến thực thi ở thời điểm ghi, thì thứ tự vẫn quan trọng. Cần thiết kế chính sách tạm giữ/chờ, hoặc một ledger cho phép bút toán âm có đối soát.
+Addition is **arithmetically commutative**, but business preconditions are not automatically commutative. If “cannot deduct points before points exist”, “no negative balance”, or “refund cannot exceed paid” are invariants enforced at write time, order still matters. You must design a hold/pending policy or a ledger permitting temporary negative entries backed by reconciliation.
 
 ~~~sql
 CREATE TABLE loyalty_event_ledger (
@@ -315,50 +315,50 @@ CREATE TABLE loyalty_event_ledger (
 );
 ~~~
 
-Ý tưởng:
+Idea:
 
 ~~~text
 on OrderPaid(E2):
-    ghi ledger(E2, +100) nếu E2 chưa tồn tại
+    write ledger(E2, +100) if E2 does not exist yet
 
 on OrderRefunded(E3):
-    ghi ledger(E3, -30) nếu E3 chưa tồn tại
+    write ledger(E3, -30) if E3 does not exist yet
 
-số điểm phát sinh = SUM(points_delta) theo chính sách
+accrued points = SUM(points_delta) per policy
 ~~~
 
-`source_event_id` bảo vệ **duplicate event**, còn `refundId` hoặc khóa nghiệp vụ khác có thể cần thêm ràng buộc để phòng producer phát **nhiều eventId cho cùng refund**.
+`source_event_id` guards against **duplicate events**, while `refundId` or another business key may require an extra constraint to stop the producer from emitting **multiple eventIds for the same refund**.
 
-Nếu áp dụng theo ledger, event cũ đến sau không được phép thay thế một snapshot mới bằng “trạng thái đã thanh toán”. Nó chỉ bổ sung **bút toán đã có căn cứ nghiệp vụ**, theo quy tắc kế toán/điểm đã định nghĩa.
+When using a ledger, a late older event must never overwrite a newer status snapshot back to “paid”. It merely appends **a justified business entry** per accounting/point rules.
 
-### Trường hợp ledger không được tùy tiện bỏ qua thứ tự
+### When a Ledger Must Not Arbitrarily Ignore Order
 
-Đối với vé, việc “phát hành vé” và “hủy vé” không thể coi như hai phép cộng số học độc lập. Nếu event hủy đến trước phát hành, consumer cần tránh phát hành lại vé sau đó. Tương tự, email đã gửi không thể được trừ bằng “email -1”. Khi side effect **không giao hoán** hoặc **không đảo ngược**, phải dùng state machine, version/fencing, hoặc quy trình chờ/đối soát.
+For tickets, “issue ticket” and “cancel ticket” cannot be treated like independent arithmetic additions. If a cancel event arrives before issuance, the consumer must avoid issuing the ticket afterward. Likewise, a sent email cannot be undone via “email -1”. When side effects are **non-commutative** or **irreversible**, use state machines, version/fencing, or wait/reconciliation workflows.
 
-## 9. Chiến lược C — Áp dụng tuần tự theo version và buffer khi có gap
+## 9. Strategy C — Sequential Application by Version and Buffering Gaps
 
-Một consumer có thể yêu cầu **không bỏ qua bất kỳ transition nào**. Ví dụ một process manager cần nhìn thấy `OrderPaid(v2)` trước khi có thể xử lý `OrderRefunded(v3)`.
+A consumer may require **never skipping any transition**. For instance, a process manager must observe `OrderPaid(v2)` before processing `OrderRefunded(v3)`.
 
-Consumer duy trì `lastAppliedVersion` **cho từng aggregate**:
+The consumer maintains `lastAppliedVersion` **per aggregate**:
 
-- Nếu `incomingVersion == lastAppliedVersion + 1`: được phép áp dụng event kế tiếp.
-- Nếu `incomingVersion <= lastAppliedVersion`: kiểm tra trùng/stale và xử lý an toàn, không ghi lùi.
-- Nếu `incomingVersion > lastAppliedVersion + 1`: có **gap**; không áp dụng ngay nếu bước trước là điều kiện cần thiết.
+- If `incomingVersion == lastAppliedVersion + 1`: eligible to apply as the next event.
+- If `incomingVersion <= lastAppliedVersion`: check duplicate/stale and handle safely without regressing.
+- If `incomingVersion > lastAppliedVersion + 1`: there is a **gap**; do not apply immediately if predecessors are required.
 
 ~~~mermaid
 flowchart TD
-    Start["Nhận event E với aggregateVersion = v"] --> Lock["Lock state của orderId"]
-    Lock --> Compare{"So với lastAppliedVersion"}
-    Compare -->|"v = last + 1"| Apply["Áp dụng event trong transaction"]
-    Apply --> Update["Ghi lastAppliedVersion = v"]
-    Update --> Drain["Kiểm tra pending event version kế tiếp"]
-    Compare -->|"v <= last"| Old["Xác minh duplicate/stale, không ghi lùi"]
-    Compare -->|"v > last + 1"| Pending["Lưu pending hoặc báo lỗi để retry"]
-    Pending --> Wait["Phát hiện gap, đối soát, chờ event thiếu"]
+    Start["Receive event E with aggregateVersion = v"] --> Lock["Lock state of orderId"]
+    Lock --> Compare{"Compare with lastAppliedVersion"}
+    Compare -->|"v = last + 1"| Apply["Apply event in transaction"]
+    Apply --> Update["Save lastAppliedVersion = v"]
+    Update --> Drain["Check pending event for next version"]
+    Compare -->|"v <= last"| Old["Verify duplicate/stale, do not regress"]
+    Compare -->|"v > last + 1"| Pending["Save pending or fail for retry"]
+    Pending --> Wait["Detect gap, reconcile, await missing event"]
     Drain --> Lock
 ~~~
 
-Một bảng state và bảng pending có thể có dạng:
+A state table and pending table might look like:
 
 ~~~sql
 CREATE TABLE consumer_order_cursor (
@@ -378,50 +378,50 @@ CREATE TABLE pending_order_event (
 );
 ~~~
 
-Đây là schema **minh họa**. Với hệ thống thật, cần cân nhắc version của schema, encoding của payload, retention, chỉ mục, bảo mật và việc **không lưu dữ liệu nhạy cảm** không cần thiết.
+This is an **illustrative** schema. In production, consider schema versioning, payload encoding, retention, indexing, security, and **avoiding unnecessary storage of sensitive data**.
 
-### Khi nhận version bị thiếu
+### When a Missing Version Is Detected
 
-Giả sử cursor đang ở `v1`, consumer nhận `v3`. Hai cách xử lý hợp lệ nhưng có trách nhiệm khác nhau:
+Suppose the cursor is at `v1` and the consumer receives `v3`. Two valid handling approaches exist with different responsibilities:
 
-**Cách 1 — Giữ publication chưa hoàn tất:** ném một lỗi có phân loại `MissingPredecessor` hoặc trả về đường xử lý lỗi để publication của listener còn dang dở, sau đó retry khi `v2` đã xử lý. Cần retry có **backoff**, tránh lặp quá nhanh và giới hạn thời gian chờ. Nếu `v2` không bao giờ xuất hiện, phải cảnh báo và điều tra, không treo vô hạn.
+**Option 1 — Leave publication incomplete:** throw a classified `MissingPredecessor` error or fail so the listener publication stays incomplete, then retry once `v2` finishes. Use retries with **backoff** to avoid hot-looping and bound wait durations. If `v2` never arrives, alert and investigate rather than spinning forever.
 
-**Cách 2 — Nhận trách nhiệm vào inbox/pending bền vững:** consumer **ghi event v3 vào bảng pending trong transaction riêng**, sau đó trả về thành công cho listener. Từ thời điểm này, **ứng dụng consumer phải bảo đảm có worker/quy trình phục hồi pending**; registry có thể coi publication đã hoàn tất. Nếu pending chỉ nằm trong bộ nhớ hoặc không có worker phục hồi, việc “ACK rồi để đó” sẽ làm mất khả năng xử lý.
+**Option 2 — Accept ownership into a durable inbox/pending store:** the consumer **writes `v3` into the pending table in its own transaction**, then returns success to the listener. From this moment, **the consumer application must guarantee a worker/recovery job drains pending items**; the registry may view the publication as completed. If pending lives only in memory or lacks a drain worker, “ACK and forget” loses processing capability.
 
-Điều quan trọng: `pending` phải được ghi **trước** khi consumer công bố đã tiếp nhận trách nhiệm. Không được log “đã cache event” rồi return trong khi không có storage bền vững.
+Crucially, `pending` must be persisted **before** the consumer reports acceptance. Never log “event cached” and return without durable storage.
 
-### Thuật toán áp dụng tuần tự có khóa
+### Locked Sequential Application Algorithm
 
 ~~~text
-BEGIN transaction consumer T2
+BEGIN consumer transaction T2
   lock consumer_order_cursor(orderId)
 
-  nếu eventId đã APPLIED:
-      COMMIT, kết thúc idempotent
+  if eventId already APPLIED:
+      COMMIT, exit idempotently
 
-  nếu incomingVersion = lastAppliedVersion + 1:
-      kiểm tra transition nghiệp vụ
-      ghi hiệu ứng + dấu APPLIED theo eventId
-      tăng lastAppliedVersion
-      thử drain pending theo version liền kề
-  nếu incomingVersion > lastAppliedVersion + 1:
-      ghi PENDING bền vững hoặc thất bại có chủ đích để retry
-  nếu incomingVersion <= lastAppliedVersion:
-      xác minh event thực sự đã xử lý;
-      nếu không có dấu vết, phát cảnh báo dữ liệu không nhất quán
+  if incomingVersion = lastAppliedVersion + 1:
+      validate business transition
+      write effect + APPLIED marker for eventId
+      increment lastAppliedVersion
+      attempt to drain contiguous pending versions
+  if incomingVersion > lastAppliedVersion + 1:
+      write durable PENDING or fail intentionally to retry
+  if incomingVersion <= lastAppliedVersion:
+      verify event was actually processed;
+      if no trace exists, raise data inconsistency alert
 
-COMMIT transaction consumer T2
+COMMIT consumer transaction T2
 ~~~
 
-Đây là pseudocode, không phải API có sẵn của Spring Modulith. Transaction lock và unique constraint là phần quan trọng khi hai listener thread xử lý **cùng `orderId`**. Nếu chỉ so version trên bộ nhớ rồi ghi bằng hai thread, cả hai có thể vượt qua kiểm tra và gây lỗi.
+This is pseudocode, not a built-in Spring Modulith API. Transaction locks and unique constraints are critical when two listener threads handle **the same `orderId`**. Checking versions in memory before writing on two threads allows both to pass validation and corrupt state.
 
-### Một bẫy của gap detection
+### A Gap Detection Trap
 
-Nếu event stream chỉ gồm `OrderPaid(v2)` và `OrderRefunded(v5)`, các version v3/v4 có thể thuộc transition **không phát event cho consumer này**. Khi đó consumer áp dụng quy tắc `last + 1` một cách máy móc sẽ treo mãi. Hãy dùng **sequence chuyên biệt cho stream consumer cần**, công bố tất cả event liên quan, hoặc chuyển sang snapshot/cách đối soát phù hợp.
+If the event stream only emits `OrderPaid(v2)` and `OrderRefunded(v5)`, versions v3/v4 might belong to transitions **that emit no event for this consumer**. A consumer rigidly enforcing `last + 1` will hang forever. Use a **dedicated sequence for the stream that consumer needs**, publish all relevant events, or switch to snapshots/reconciliation.
 
-## 10. Chiến lược D — State machine guard, không ghi lùi trạng thái
+## 10. Strategy D — State Machine Guard, Never Regressing State
 
-Với một projection hoặc quy trình phát hành vé, có thể giới hạn các transition hợp lệ:
+For a projection or ticket-issuance flow, valid transitions can be constrained:
 
 ~~~text
 CREATED → PAID → REFUNDED
@@ -429,9 +429,9 @@ CREATED → PAID → REFUNDED
    └────→ CANCELLED
 ~~~
 
-Khi nhận `OrderPaid(v2)` sau `OrderRefunded(v3)`, consumer không được chuyển `REFUNDED → PAID` chỉ vì handler nhận event cũ. State machine guard kiểm tra **trạng thái hiện tại** và **version hợp lệ**.
+When receiving `OrderPaid(v2)` after `OrderRefunded(v3)`, the consumer must not transition `REFUNDED → PAID` just because a handler received an older event. A state machine guard verifies **current state** and **valid version**.
 
-Ví dụ Java minh họa cho một projection **chỉ phản ánh trạng thái**, không tự phát hành side effect:
+Illustrative Java example for a projection that **only reflects state**, without emitting external side effects:
 
 ~~~java
 enum OrderState {
@@ -442,7 +442,7 @@ final class OrderProjection {
     private OrderState state;
     private long lastVersion;
 
-    // Method giả định gọi khi row đã được khóa trong transaction consumer.
+    // Method assumes row is already locked in consumer transaction.
     void applyPaid(long incomingVersion) {
         if (incomingVersion <= lastVersion) {
             return;
@@ -469,36 +469,36 @@ final class OrderProjection {
 }
 ~~~
 
-Lớp minh họa này **không tự đủ an toàn cho concurrent processing**: cần lock/optimistic concurrency và transaction khi đọc-ghi `OrderProjection`; cần phân loại duplicate, gap, dữ liệu sai và khi nào retry. Nó cũng cố ý giả định **mỗi version liền kề có event tương ứng**. Nếu không có giả định đó, cần chỉnh thiết kế sequence.
+This illustrative class is **not sufficient alone for concurrent processing**: you need locking/optimistic concurrency and transactions around reading/writing `OrderProjection`, plus classification of duplicates, gaps, bad data, and retry eligibility. It also deliberately assumes **every contiguous version has a corresponding event**. Without that assumption, adjust the sequencing design.
 
-Không nên biến mọi transition không hợp lệ thành retry vô hạn. Ví dụ `OrderRefunded` đến khi đơn `CANCELLED` vì producer phát event trái quy tắc thì phải điều tra hoặc chuyển sang đường sửa dữ liệu, không chỉ chạy lại liên tục.
+Do not turn every invalid transition into infinite retries. For example, `OrderRefunded` arriving for a `CANCELLED` order due to a producer rule violation requires investigation or data repair rather than blind repetition.
 
-### Side effect không thể đảo ngược
+### Irreversible Side Effects
 
-Với module `tickets`, `TicketIssued` sau `TicketCancelled` không chỉ làm sai một trường trạng thái: nó có thể tạo mã vé và gửi cho khách. Cần lưu dấu **effect key** (`reservationId` hoặc `eventId`), kiểm tra trạng thái nghiệp vụ ngay trước side effect, có fencing/version và chính sách xử lý khi thao tác ngoài database đã xảy ra. Nếu yêu cầu “không bao giờ phát hành sau khi hủy” là bất biến mạnh, có thể cần điều phối đồng bộ hoặc workflow chuyên dụng thay vì chỉ đăng ký hai listener async.
+In a `tickets` module, `TicketIssued` arriving after `TicketCancelled` does more than corrupt a status column: it could generate a ticket code and send it to the customer. Persist an **effect key** (`reservationId` or `eventId`), re-check business status immediately prior to the side effect, enforce fencing/versions, and define policies for external actions already taken. If “never issue after cancel” is a strict invariant, synchronous coordination or a dedicated workflow may be needed instead of two independent async listeners.
 
-## 11. Chiến lược E — Serialize theo aggregate, nhưng phải rõ phạm vi
+## 11. Strategy E — Serialize by Aggregate, With Clear Scope
 
-Một cách giảm out-of-order là chỉ cho **một luồng xử lý** cập nhật consumer state của **cùng `orderId`** tại một thời điểm.
+One way to reduce out-of-order execution is permitting only **one processing thread** to update consumer state for **the same `orderId`** at a time.
 
-Những lựa chọn tùy hạ tầng:
+Infrastructure options:
 
-- **Lock database theo `orderId`** hoặc optimistic concurrency khi áp dụng event.
-- **Keyed executor/queue**: các event cùng aggregate đi qua cùng một worker hoặc partition có thứ tự.
-- **Broker có partition theo khóa aggregate** nếu đã externalize event; phải kiểm tra semantics thực tế khi retry và consumer rebalance.
-- **Workflow/process manager** điều phối các bước liên quan chặt chẽ.
+- **Database lock on `orderId`** or optimistic concurrency when applying events.
+- **Keyed executor/queue**: events sharing an aggregate key route to the same worker or ordered partition.
+- **Broker partitioned by aggregate key** when events are externalized; verify actual semantics during retries and consumer rebalances.
+- **Workflow/process manager** coordinating tightly coupled steps.
 
-Quan trọng: **serialize execution không tự phục hồi đúng thứ tự nếu event v2 bị thiếu hoặc được resubmit sau v3**. Một worker tuần tự vẫn có thể nhận chuỗi `v3, v2` và áp dụng sai nếu không có version/transition guard. Vì vậy serialize thường cần đi cùng **kiểm soát version, idempotency và cơ chế gap/recovery**.
+Crucially: **serialized execution does not restore order if `v2` is missing or resubmitted after `v3`**. A single-threaded worker can still receive `v3, v2` and apply them wrongly without version/transition guards. Thus serialization usually needs to pair with **version control, idempotency, and gap/recovery handling**.
 
-Không nên cấu hình toàn hệ thống chỉ dùng một thread để “giải quyết thứ tự” vì sẽ tạo nút thắt cổ chai. Mục tiêu là **tuần tự theo aggregate cần bảo vệ**, cho phép các `orderId` độc lập xử lý song song.
+Never configure the entire application to use a single global thread to “solve ordering”, as that creates a bottleneck. The goal is **per-aggregate serialization where protection is needed**, allowing independent `orderId`s to run in parallel.
 
-## 12. Spring Modulith: publish, after commit và registry trong bài toán thứ tự
+## 12. Spring Modulith: Publish, After-Commit, and the Registry in Ordering Problems
 
-Producer phát event bằng `ApplicationEventPublisher` khi transaction nguồn đang hoạt động. Consumer thường dùng `@ApplicationModuleListener` để phản ứng sau commit, bất đồng bộ và trong transaction riêng.
+The producer publishes events via `ApplicationEventPublisher` inside an active source transaction. Consumers typically use `@ApplicationModuleListener` to react after commit, asynchronously, in dedicated transactions.
 
-### Producer và contract công khai
+### Producer and Public Contracts
 
-Một cấu trúc package minh họa:
+Illustrative package layout:
 
 ~~~text
 com.example.shop
@@ -517,14 +517,14 @@ com.example.shop
         └── OrderProjectionListener.java
 ~~~
 
-Trong `orders/events/package-info.java`:
+In `orders/events/package-info.java`:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.example.shop.orders.events;
 ~~~
 
-Trong `reporting/package-info.java`:
+In `reporting/package-info.java`:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -533,9 +533,9 @@ Trong `reporting/package-info.java`:
 package com.example.shop.reporting;
 ~~~
 
-Đây là cách bảo vệ **phụ thuộc mã nguồn**. Annotation `@NamedInterface` hoặc `allowedDependencies` không làm event được giao đúng thứ tự, không tạo hàng đợi và không thay thế idempotency.
+This protects **source-code dependencies**. `@NamedInterface` or `allowedDependencies` does not order event delivery, create queues, or replace idempotency.
 
-### Consumer có hai handler và một policy xử lý chung
+### Consumer with Two Handlers and a Shared Processing Policy
 
 ~~~java
 package com.example.shop.reporting.internal;
@@ -578,76 +578,76 @@ class OrderProjectionListener {
 }
 ~~~
 
-`OrderProjectionProcessor` là service **minh họa** của `reporting`, không phải API Spring Modulith. Hai method phải chọn đúng một trong các chiến lược đã trình bày: snapshot versioned, ledger, hoặc ordered state machine. Ví dụ này sử dụng **tác động delta theo event**, nên **không được chỉ bỏ qua event cũ dựa vào version nếu vẫn cần ghi khoản tiền của event đó**.
+`OrderProjectionProcessor` is an **illustrative** service inside `reporting`, not a Spring Modulith API. Both methods must implement one of the strategies presented: versioned snapshot, ledger, or ordered state machine. Because this example passes **per-event delta amounts**, **do not skip an older event purely by version if its monetary amount still needs to be recorded**.
 
-Với `@ApplicationModuleListener`, mỗi handler phản ứng trong một transaction consumer riêng theo cơ chế annotation chuẩn. Một handler thất bại không rollback được transaction nguồn đã commit. Nếu consumer cần tự lưu pending hoặc ledger, mọi thao tác đọc khóa, chống trùng và ghi hiệu ứng phải được tổ chức nguyên tử trong transaction xử lý phù hợp.
+With `@ApplicationModuleListener`, each handler reacts in a separate consumer transaction per standard annotation mechanics. One failing handler cannot roll back the already committed source transaction. If the consumer persists pending items or ledger entries, lock reads, deduplication checks, and effect writes must be atomic within the processing transaction.
 
-### Registry giúp giao lại, không thay thế thứ tự nghiệp vụ
+### The Registry Assists Redelivery, Not Business Ordering
 
-**Event Publication Registry** của Spring Modulith giúp theo dõi publication dành cho các transactional listener được hỗ trợ. Với repository bền vững đã cấu hình và việc publish trong transaction nguồn phù hợp, publication có thể được ghi cùng transaction với dữ liệu nguồn. Nếu listener không hoàn tất, hệ thống có thể phát hiện và **resubmit** theo chiến lược vận hành.
+Spring Modulith’s **Event Publication Registry** tracks publications for supported transactional listeners. With a configured durable repository and proper source-transaction publishing, publications can be saved atomically with source data. If a listener does not finish, the system can detect and **resubmit** per operational strategy.
 
 ~~~mermaid
 flowchart TD
-    T1["T1 commit OrderPaid v2"] --> Pub2["Publication v2 cho reporting"]
-    T2["T2 commit OrderRefunded v3"] --> Pub3["Publication v3 cho reporting"]
-    Pub2 --> Fail2["Handler v2 lỗi, publication chưa hoàn tất"]
-    Pub3 --> Success3["Handler v3 được gọi"]
-    Fail2 --> Retry2["Resubmit v2 sau đó"]
-    Success3 --> Policy["Policy ordering của consumer"]
+    T1["T1 commits OrderPaid v2"] --> Pub2["Publication v2 for reporting"]
+    T2["T2 commits OrderRefunded v3"] --> Pub3["Publication v3 for reporting"]
+    Pub2 --> Fail2["Handler v2 fails, publication incomplete"]
+    Pub3 --> Success3["Handler v3 invoked"]
+    Fail2 --> Retry2["Resubmit v2 later"]
+    Success3 --> Policy["Consumer ordering policy"]
     Retry2 --> Policy
-    Policy --> Correct["Không ghi lùi hoặc bỏ sót tác động"]
+    Policy --> Correct["No state regression or missed effects"]
 ~~~
 
-Registry có thể giúp khôi phục **lần giao chưa hoàn tất**, nhưng không cung cấp một hợp đồng chung rằng các event cùng aggregate luôn được giao đúng version hoặc commit theo thứ tự mong muốn. Khi có retry, **v2 có thể được xử lý muộn hơn v3**. Consumer vẫn phải thực hiện version guard, gap handling, idempotency hoặc ledger phù hợp.
+The registry helps recover **incomplete deliveries**, yet provides no universal contract that events for the same aggregate always deliver in version order or commit in desired order. When retries happen, **v2 may be processed later than v3**. Consumers still must implement version guards, gap handling, idempotency, or ledgers.
 
-Ngoài ra, registry **không bảo đảm exactly-once side effect**. Consumer có thể ghi hiệu ứng rồi crash trước khi completion của publication được lưu. Một lần resubmit của **cùng eventId** phải không nhân đôi tác dụng.
+Furthermore, the registry **does not guarantee exactly-once side effects**. A consumer can commit an effect and crash before publication completion is saved. Resubmitting **the same eventId** must not duplicate effects.
 
-### Hai đường phục hồi phải được theo dõi tách biệt
+### Two Recovery Paths Must Be Monitored Separately
 
-| Trường hợp | Ai giữ trách nhiệm? | Cần theo dõi gì? |
+| Case | Who owns responsibility? | What to monitor? |
 | --- | --- | --- |
-| Listener ném lỗi trước khi nhận trách nhiệm xử lý | Registry nếu configured/persisted | Publication chưa hoàn tất, retry/error |
-| Consumer ghi event vào inbox/pending bền vững rồi return thành công | Chính consumer | Pending age, gap, worker drain, dead-letter/reconciliation |
-| Consumer commit effect nhưng registry chưa ghi completion | Cả registry và consumer | Resubmit + idempotency |
-| Contract sai khiến không thể áp dụng | Quy trình xử lý lỗi có kiểm soát | Sự kiện độc, cảnh báo, manual repair |
+| Listener throws before accepting ownership | Registry if configured/persisted | Incomplete publications, retries/errors |
+| Consumer writes event to durable inbox/pending then returns success | Consumer itself | Pending age, gaps, drain worker, dead-letter/reconciliation |
+| Consumer commits effect before registry saves completion | Both registry and consumer | Resubmission + idempotency |
+| Contract invalid and unapplicable | Controlled error handling workflow | Poison events, alerts, manual repair |
 
-Không nên vừa **ACK registry** vừa giữ event chỉ trong `ConcurrentHashMap`: nếu JVM dừng, pending biến mất trong khi registry có thể không còn publication chưa hoàn tất để replay.
+Never **ACK the registry** while holding the event only in an in-memory `ConcurrentHashMap`: if the JVM stops, pending state vanishes while the registry no longer has an incomplete publication to replay.
 
-## 13. Thiết kế transaction và idempotency tránh race condition
+## 13. Transaction and Idempotency Design to Prevent Race Conditions
 
-Một implementation out-of-order đúng về mặt ý tưởng vẫn có thể sai khi có hai thread xử lý cùng `orderId`.
+A conceptually sound out-of-order implementation can still fail when two threads handle the same `orderId`.
 
-Giả sử `lastAppliedVersion = 1`; hai thread đồng thời nhận `v2` và `v3`:
+Suppose `lastAppliedVersion = 1`; two threads concurrently receive `v2` and `v3`:
 
 ~~~text
-Thread A đọc last = 1, định áp dụng v2
-Thread B đọc last = 1, thấy gap ở v3
-Thread A ghi v2 và commit
-Thread B cần re-check hoặc lưu v3 pending rồi drain đúng lúc
+Thread A reads last = 1, intends to apply v2
+Thread B reads last = 1, sees gap at v3
+Thread A writes v2 and commits
+Thread B must re-check or persist v3 pending and drain timely
 ~~~
 
-Nếu thread B kiểm tra trước khi thread A commit và chỉ bỏ qua v3 mà không có pending/retry, v3 có thể **mất tác động** dù event đã được “nhận”.
+If thread B checks before thread A commits and simply discards `v3` without pending/retry, `v3` can **lose its effect** even though the event was “received”.
 
-### Mô hình ghi nguyên tử
+### Atomic Write Pattern
 
-Với ordered delta consumer, một transaction xử lý có thể bao gồm:
+For an ordered delta consumer, a processing transaction may include:
 
-1. Khóa row cursor của `orderId` hoặc dùng optimistic CAS.
-2. Tra khóa idempotency cho `(consumerName, eventId)`.
-3. So version với cursor **ở trạng thái đã được khóa**.
-4. Nếu đủ predecessor và transition hợp lệ, ghi tác động và advance cursor trong cùng transaction.
-5. Nếu thiếu, ghi pending bền vững **hoặc** trả lỗi có chủ đích để registry giữ publication chưa hoàn tất.
-6. Commit; một worker drain/reconciliation có nhiệm vụ theo dõi pending sau đó.
+1. Lock the `orderId` cursor row or use optimistic CAS.
+2. Check the idempotency key for `(consumerName, eventId)`.
+3. Compare version against the cursor **while holding the lock**.
+4. If predecessors exist and transition is valid, write effect and advance cursor in the same transaction.
+5. If missing, persist durable `PENDING` **or** fail deliberately so the registry keeps the publication incomplete.
+6. Commit; a drain/reconciliation worker tracks pending items afterward.
 
-Cần xử lý concurrency với **unique constraint** và retry transaction khi gặp conflict. Chỉ `synchronized` trong một instance JVM có thể không đủ khi có nhiều instance ứng dụng hoặc nhiều tiến trình triển khai.
+Handle concurrency with **unique constraints** and transaction retries on conflicts. `synchronized` in a single JVM instance is insufficient across multiple app instances or rolling deployments.
 
-### Đừng trộn duplicate key với order key
+### Do Not Mix Duplicate Keys with Order Keys
 
-`eventId` dùng để chống **cùng occurrence** được xử lý lại. `aggregateVersion` dùng để quyết định **trình tự trạng thái**. `paymentId`/`refundId` dùng để chống **trùng nghiệp vụ nguồn**. Mỗi khóa giải một vấn đề khác nhau; không nên dùng `orderId` làm khóa duy nhất cho ledger của cả vòng đời, vì một đơn có nhiều event hợp lệ.
+`eventId` prevents **reprocessing the same occurrence**. `aggregateVersion` determines **state sequence**. `paymentId`/`refundId` guards against **source business duplicates**. Each key solves a distinct problem; never use `orderId` as a unique key for a lifecycle ledger, because one order legitimately emits many events.
 
-## 14. Những chiến lược dễ sai
+## 14. Error-Prone Strategies
 
-### Sai 1 — “Event đến cuối cùng là mới nhất”
+### Pitfall 1 — “Last Arriving Event Is Latest”
 
 ~~~java
 void on(OrderPaid event) {
@@ -655,64 +655,64 @@ void on(OrderPaid event) {
 }
 ~~~
 
-Không có version/guard, một event cũ được retry có thể viết đè trạng thái mới. Luôn định nghĩa cách nhận diện **cũ/mới theo aggregate**, hoặc bảo đảm mỗi delta được ghi như bút toán riêng.
+Without a version/guard, a retried older event can overwrite newer state. Always define **per-aggregate staleness detection**, or ensure each delta records as an independent ledger entry.
 
-### Sai 2 — “Có timestamp nên cứ sort theo occurredAt”
+### Pitfall 2 — “We Have a Timestamp, Just Sort by occurredAt”
 
-`occurredAt` không nhất thiết phản ánh thứ tự transaction commit, có thể bị trùng, lệch đồng hồ hoặc thay đổi nghĩa giữa các nguồn. Dùng sequence/version đáng tin cậy; timestamp phục vụ truy vết và đo độ trễ.
+`occurredAt` does not necessarily reflect transaction commit order, can collide, suffer clock skew, or vary in meaning across sources. Use a reliable sequence/version; use timestamps for tracing and latency measurement.
 
-### Sai 3 — “Version nhỏ hơn thì bỏ qua tất cả”
+### Pitfall 3 — “Skip Everything With a Lower Version”
 
-Với **snapshot toàn phần**, bỏ qua bản cũ có thể đúng. Với **delta**, bỏ qua v2 sau khi v3 đã được áp dụng có thể bỏ sót doanh thu, điểm hoặc bút toán bắt buộc. Phải phân loại consumer trước khi chọn policy.
+For **full snapshots**, skipping older versions can be right. For **deltas**, skipping v2 after v3 ran can lose revenue, points, or mandatory entries. Classify your consumer before picking a policy.
 
-### Sai 4 — “Idempotency là đủ”
+### Pitfall 4 — “Idempotency Is Enough”
 
-Unique `eventId` chỉ chống nhận trùng. Nó không bảo đảm `OrderRefunded` phải đến sau `OrderPaid`, không phát hiện gap và không bảo vệ state machine nếu event khác nhau nhưng đến sai thứ tự.
+Unique `eventId` only prevents duplicate delivery processing. It does not ensure `OrderRefunded` runs after `OrderPaid`, detect gaps, or guard state machines when distinct events arrive out of order.
 
-### Sai 5 — “Registry giữ thứ tự”
+### Pitfall 5 — “The Registry Preserves Order”
 
-Registry phục vụ theo dõi publication chưa hoàn tất và khôi phục. Retry event cũ có thể xảy ra sau khi event mới được xử lý. Không tự suy luận registry là một ordered durable queue toàn cục.
+The registry tracks incomplete publications and supports recovery. Retries of older events can run after newer events finish. Never assume the registry acts as a globally ordered durable queue.
 
-### Sai 6 — “Nhận gap thì return thành công, rồi tính sau”
+### Pitfall 6 — “Return Success on Gap and Figure It Out Later”
 
-Nếu consumer chỉ giữ event trong memory rồi trả thành công, JVM crash có thể làm mất event mà registry không còn retry. Chỉ ACK khi consumer **đã chuyển trách nhiệm sang storage bền vững có đường xử lý tiếp** hoặc thực sự hoàn tất tác động.
+If a consumer keeps an event only in memory and returns success, a JVM crash loses the event while the registry stops retrying. Only ACK when the consumer **has transferred ownership to durable storage with a drain path** or actually completed the effect.
 
-### Sai 7 — “Serialize một thread là giải quyết xong”
+### Pitfall 7 — “Single-Thread Serialization Solves Everything”
 
-Một worker đơn luồng có thể vẫn nhận v3 trước v2. Cần version/gap/reconciliation và chống trùng dù chỉ có một thread.
+A single-threaded worker can still receive v3 before v2. Version/gap/reconciliation and deduplication remain necessary even with one thread.
 
-### Sai 8 — “Tạo bút toán hoàn tiền trước khi payment là sai tuyệt đối”
+### Pitfall 8 — “Recording a Refund Entry Before Payment Is Always Wrong”
 
-Đối với ledger **phép cộng giao hoán**, một bút toán refund âm có thể được lưu trước paid để cuối cùng hội tụ đúng, **nếu bất biến nghiệp vụ cho phép trạng thái tạm thời đó**. Với chính sách không cho điểm âm hoặc side effect không đảo ngược, phải chờ/điều phối. Không có một luật chung áp cho mọi miền nghiệp vụ.
+For **commutatively additive** ledgers, recording a negative refund entry before payment can still converge accurately, **if business invariants allow that temporary state**. Under rules forbidding negative points or irreversible effects, you must wait/coordinate. No single rule governs every domain.
 
-### Sai 9 — “Consumer hỏi thẳng repository nội bộ của producer cho nhanh”
+### Pitfall 9 — “Consumer Queries Producer’s Internal Repository Directly for Speed”
 
-Điều này phá ranh giới Spring Modulith và có thể đọc một trạng thái khác với snapshot mà event mô tả. Nếu cần tái đồng bộ, dùng **public query API** hoặc snapshot event được module nguồn công bố có chủ đích, không truy cập `orders.internal`.
+This breaks Spring Modulith boundaries and may read a state inconsistent with the snapshot described by the event. For resynchronization, use a **public query API** or intentionally published snapshot events—never touch `orders.internal`.
 
-## 15. Kiểm thử out-of-order: đừng phụ thuộc vào timing ngẫu nhiên
+## 15. Testing Out-of-Order: Never Depend on Random Timing
 
-Cần kiểm thử **logic xử lý thuần**, **transaction/data concurrency** và **phân phối thực tế** bằng các tầng riêng. Một test chỉ publish `v2` rồi đợi `v3` trong luồng bình thường có thể không bao giờ tạo race condition cần tìm.
+Test **pure handling logic**, **transaction/data concurrency**, and **actual delivery** in separate layers. A test that merely publishes `v2` and awaits `v3` in a happy path may never trigger the race condition you need to catch.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Kịch bản | Đầu vào | Kỳ vọng |
+| Scenario | Input | Expectation |
 | --- | --- | --- |
-| **Đúng thứ tự** | v1 → v2 → v3 | Projection/ledger cuối đúng |
-| **Đảo thứ tự** | v1 → v3 → v2 | Không ghi lùi, không bỏ sót tác động |
-| **Giao trùng** | v1 → v2 → v2 → v3 | v2 chỉ có một hiệu ứng |
-| **Gap không bao giờ được lấp** | v1 → v3 | Pending còn dấu vết, có cảnh báo/reconciliation |
-| **Retry event cũ** | Hoàn tất v3 rồi resubmit v2 | Không ghi lùi trạng thái, ledger vẫn đúng |
-| **Hai event cùng version khác payload** | `v2-A` và `v2-B` | Phát hiện vi phạm version/contract, không ghi đè mù quáng |
-| **Hai thread cùng eventId** | v2 được xử lý đồng thời | Unique constraint ngăn nhân đôi tác dụng |
-| **Hai thread khác version** | v2 và v3 cạnh tranh lock | Cấu trúc khóa/CAS bảo vệ cursor và dữ liệu |
-| **Rollback consumer** | Lỗi giữa insert inbox và update projection | Không có trạng thái “đã xử lý” giả nếu chưa commit hiệu ứng |
-| **Source rollback** | Producer publish trong T1 rồi rollback | Listener AFTER_COMMIT không xử lý transition chưa commit |
-| **Crash trước registry completion** | Effect đã commit, publication chưa hoàn tất | Resubmit idempotent, không nhân đôi |
-| **Pending bị bỏ quên** | Một gap tồn đọng quá SLA | Metric và cảnh báo kích hoạt |
+| **In order** | v1 → v2 → v3 | Final projection/ledger is accurate |
+| **Reversed order** | v1 → v3 → v2 | No state regression, no missed effects |
+| **Duplicate delivery** | v1 → v2 → v2 → v3 | v2 produces only one effect |
+| **Permanent gap** | v1 → v3 | Pending trace remains, alert/reconciliation triggers |
+| **Stale event retry** | Complete v3 then resubmit v2 | No status regression, ledger remains accurate |
+| **Two events same version, different payload** | `v2-A` and `v2-B` | Version/contract violation detected, no blind overwrite |
+| **Two threads, same eventId** | v2 handled concurrently | Unique constraint prevents double effects |
+| **Two threads, different versions** | v2 and v3 contend for lock | Locking/CAS protects cursor and data |
+| **Consumer rollback** | Failure between inbox insert and projection update | No false “processed” marker without committed effect |
+| **Source rollback** | Producer publishes in T1 then rolls back | `AFTER_COMMIT` listener ignores uncommitted transition |
+| **Crash before registry completion** | Effect committed, publication incomplete | Resubmit is idempotent, no duplication |
+| **Forgotten pending** | Gap ages past SLA | Metrics and alerts fire |
 
-### Kiểm thử core ordering độc lập Spring
+### Unit-Testing Core Ordering Independently of Spring
 
-Với logic version guard trong consumer, có thể test trực tiếp bằng JUnit mà không phụ thuộc executor.
+Version-guard logic in a consumer can be tested directly with JUnit without depending on executors.
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -742,7 +742,7 @@ class OrderProjectionOrderingTest {
 
         projection.applyPaid(2);
         projection.applyRefunded(3);
-        projection.applyPaid(2); // Retry event cũ.
+        projection.applyPaid(2); // Retry of old event.
 
         assertThat(projection.status())
                 .isEqualTo(OrderState.REFUNDED);
@@ -751,182 +751,181 @@ class OrderProjectionOrderingTest {
 }
 ~~~
 
-`OrderProjection`, `OrderState`, `version()` và `status()` là domain test fixture minh họa: hiện thực theo policy của consumer, không phải class từ Spring Modulith. Trong bài test ở mục 10, có thể thêm các getter cần thiết hoặc tạo fixture riêng. Mục đích là **ép xử lý sai thứ tự một cách xác định**, không phụ thuộc lịch thread.
+`OrderProjection`, `OrderState`, `version()`, and `status()` are illustrative domain test fixtures implemented per consumer policy, not Spring Modulith classes. In the section 10 example, add necessary getters or create a dedicated fixture. The goal is **deterministically forcing out-of-order execution**, independent of thread scheduling.
 
-### Kiểm thử integration Spring Modulith
+### Spring Modulith Integration Testing
 
-Có thể dùng `@ApplicationModuleTest`, `PublishedEvents`, `Scenario` và `ApplicationModules.verify()` tùy phiên bản/dependency của dự án.
+Use `@ApplicationModuleTest`, `PublishedEvents`, `Scenario`, and `ApplicationModules.verify()` according to your project’s versions/dependencies.
 
-Cần ít nhất:
+Verify at minimum:
 
-1. Producer phát event đúng contract và version trong một transaction nguồn **thực sự commit**.
-2. Listener `@ApplicationModuleListener` chạy hậu commit; dữ liệu consumer được ghi trong transaction riêng.
-3. Một consumer lỗi sau commit để lại publication chưa hoàn tất khi registry bền vững đã cấu hình.
-4. Event mới hơn hoàn tất trước; publication cũ được resubmit và policy ordering xử lý đúng.
-5. Trùng `eventId` và xử lý song song được chống bằng database constraint.
-6. Không truy cập package nội bộ của `orders`, kiểm chứng bằng `ApplicationModules.verify()`.
+1. Producer emits events with the right contract and version inside a source transaction that **actually commits**.
+2. `@ApplicationModuleListener` runs after commit; consumer writes in its own transaction.
+3. A post-commit consumer error leaves an incomplete publication when a durable registry is configured.
+4. A newer event completes first; the older publication is resubmitted and the ordering policy handles it properly.
+5. Duplicate `eventId` and concurrent execution are guarded by database constraints.
+6. No internal packages of `orders` are accessed, verified via `ApplicationModules.verify()`.
 
-**Tránh hai bẫy:** test `@Transactional` thường tự rollback nên listener AFTER_COMMIT không chạy; `Thread.sleep(100)` cố định không bảo đảm async đã hoàn tất. Hãy dùng transaction commit thật và chờ điều kiện nghiệp vụ có timeout.
+**Avoid two traps:** `@Transactional` tests auto-roll back so `AFTER_COMMIT` listeners do not run; fixed `Thread.sleep(100)` does not prove async completion. Use real committed transactions and await business conditions with timeouts.
 
-### Kiểm thử cạnh tranh bằng database thật
+### Concurrency Testing Against a Real Database
 
-Một in-memory mock của repository khó phát hiện race `SELECT exists` rồi insert ở hai transaction. Dùng database tương đương production để chạy nhiều transaction cùng `orderId`, kiểm tra lock, unique constraint, optimistic conflicts, deadlock retry và kết quả cuối. Không kết luận “an toàn khi chạy song song” chỉ vì test tuần tự pass.
+An in-memory repository mock rarely catches a `SELECT exists` then insert race across two transactions. Use a production-equivalent database running multiple concurrent transactions for the same `orderId` to verify locks, unique constraints, optimistic conflicts, deadlock retries, and final state. Never conclude “concurrently safe” merely because sequential tests pass.
 
-## 16. Quan sát và xử lý sự cố out-of-order
+## 16. Observing and Troubleshooting Out-of-Order Incidents
 
-Một hệ thống có retry nhưng không có quan sát version/gap sẽ khó phân biệt **consumer chậm bình thường** với **sự kiện thất lạc hoặc xử lý sai thứ tự**.
+A system with retries but no visibility into versions/gaps struggles to distinguish **a normally slow consumer** from **lost or out-of-order events**.
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| `eventId`, `eventType`, `orderId` | Tra cứu từng occurrence và aggregate |
-| `aggregateVersion` hoặc `streamSequence` | So với cursor của consumer |
-| `lastAppliedVersion` | Biết consumer hiện ở đâu |
-| `receivedAt`, `processedAt`, `occurredAt` | Phân tích độ trễ và lịch giao lại |
-| `outOfOrderDetected` | Số lần nhận version không phải version tiếp theo |
-| `gapPendingCount`, `oldestGapAge` | Công việc chờ predecessor và thời gian tồn đọng |
-| `staleIgnored` | Số event cũ đã bị ngăn ghi lùi |
-| `duplicateSuppressed` | Số lần cùng eventId bị xử lý lại |
-| `publicationIncomplete` | Publication chưa hoàn tất trong registry |
-| `resubmitAttempt`, `errorCategory` | Lần retry và nguyên nhân thất bại |
-| `reconciliationRun`, `reconciliationMismatch` | Khả năng tự sửa khác biệt với nguồn |
+| `eventId`, `eventType`, `orderId` | Look up individual occurrences and aggregates |
+| `aggregateVersion` or `streamSequence` | Compare against consumer cursor |
+| `lastAppliedVersion` | See where the consumer currently stands |
+| `receivedAt`, `processedAt`, `occurredAt` | Analyze latency and redelivery timeline |
+| `outOfOrderDetected` | Count of arrivals not matching the next expected version |
+| `gapPendingCount`, `oldestGapAge` | Work awaiting predecessors and backlog age |
+| `staleIgnored` | Count of older events blocked from regressing state |
+| `duplicateSuppressed` | Count of repeated `eventId` deliveries skipped |
+| `publicationIncomplete` | Incomplete publications in the registry |
+| `resubmitAttempt`, `errorCategory` | Retry attempts and failure reasons |
+| `reconciliationRun`, `reconciliationMismatch` | Self-healing discrepancies detected against source |
 
-`eventId` là dữ liệu phù hợp để tra log hoặc tracing, **không nên làm label metric có cardinality vô hạn**. Với số lượng aggregate lớn, log chi tiết có sampling/quy tắc lưu trữ và chính sách bảo vệ dữ liệu cá nhân; metric aggregate theo module, handler, event type và outcome.
+`eventId` belongs in logs or traces, **not in unbounded-cardinality metric labels**. For large aggregate volumes, apply sampling/retention rules and PII protection to detailed logs; aggregate metrics by module, handler, event type, and outcome.
 
-### Quy trình điều tra ví dụ
+### Example Investigation Runbook
 
-Người dùng báo rằng đơn `O-100` đã hoàn tiền nhưng báo cáo vẫn ở `PAID`:
+A user reports that order `O-100` was refunded, yet the report still shows `PAID`:
 
-1. Xác nhận trạng thái nguồn từ public API của `orders`, cùng version đã commit.
-2. Tra `OrderRefunded` và `OrderPaid` theo `orderId`, `eventId`, `aggregateVersion`.
-3. Kiểm tra registry cho **publication của reporting**, không chỉ trạng thái publication của loyalty.
-4. Xem cursor `lastAppliedVersion`, inbox/pending và lịch xử lý thực tế của reporting.
-5. Xác định đó là stale overwrite, gap chưa lấp, duplicate, lỗi dữ liệu hay consumer chưa chạy.
-6. Trước khi resubmit, xác nhận idempotency và xem effect nào đã commit.
-7. Khi cần, đối soát/rebuild projection từ snapshot công khai hoặc lịch sử sự kiện có thẩm quyền.
-8. Xác nhận trạng thái cuối, đóng pending và cảnh báo chỉ sau khi dữ liệu đã đúng.
+1. Confirm the source state via `orders`’s public API, along with the committed version.
+2. Look up `OrderRefunded` and `OrderPaid` by `orderId`, `eventId`, and `aggregateVersion`.
+3. Inspect the registry specifically for **`reporting`’s publication**, not just `loyalty`’s publication status.
+4. Check `reporting`’s `lastAppliedVersion` cursor, inbox/pending rows, and actual execution timeline.
+5. Determine whether it was a stale overwrite, unfilled gap, duplicate, data error, or an unexecuted consumer.
+6. Before resubmitting, confirm idempotency and inspect which effects already committed.
+7. When necessary, reconcile/rebuild the projection from a public snapshot or authoritative event history.
+8. Verify final state, closing pending records and alerts only after data is accurate.
 
-Không “chữa” bằng cách cập nhật thủ công cột status rồi bỏ qua ledger/cursor: lần retry tiếp theo có thể lại làm sai projection nếu policy ordering vẫn lỗi.
+Never “patch” by manually updating the status column while ignoring the ledger/cursor: the next retry can re-corrupt the projection if the ordering policy remains broken.
 
-## 17. Đối soát (reconciliation) khi không thể tin vào thứ tự đã nhận
+## 17. Reconciliation When Received Order Cannot Be Trusted
 
-Dù có version và registry, một consumer vẫn cần cách **phục hồi khi thiếu event lâu ngày**, khi schema thay đổi hoặc khi có bug cũ đã tạo projection sai. Reconciliation là việc so sánh trạng thái consumer với nguồn có thẩm quyền và sửa khác biệt theo chính sách rõ ràng.
+Even with versioning and a registry, a consumer still needs a way to **recover from long-missing events**, schema changes, or past bugs that skewed projections. Reconciliation compares consumer state against the authoritative source and repairs discrepancies under an explicit policy.
 
-Một workflow minh họa:
+An illustrative workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Định kỳ hoặc có cảnh báo gap"] --> B["Lấy snapshot công khai của orders"]
-    B --> C["So version nguồn với consumer cursor"]
-    C --> D{"Có khác biệt?"}
-    D -->|"Không"| E["Ghi nhận trạng thái hội tụ"]
-    D -->|"Có"| F{"Consumer là snapshot hay ledger?"}
-    F -->|"Snapshot"| G["Cập nhật bằng version guard, không ghi lùi"]
-    F -->|"Ledger"| H["Tìm thiếu bút toán và đối soát theo giao dịch"]
-    G --> I["Xác nhận lại sau cập nhật"]
+    A["Periodic or on gap alert"] --> B["Fetch public snapshot from orders"]
+    B --> C["Compare source version with consumer cursor"]
+    C --> D{"Any discrepancy?"}
+    D -->|"No"| E["Record converged state"]
+    D -->|"Yes"| F{"Snapshot or ledger consumer?"}
+    F -->|"Snapshot"| G["Update with version guard, never regress"]
+    F -->|"Ledger"| H["Find missing entries and reconcile per transaction"]
+    G --> I["Re-verify after update"]
     H --> I
 ~~~
 
-**Snapshot projection** có thể cập nhật lại bằng trạng thái mới nhất và source version, với kiểm soát concurrency. **Ledger tài chính/điểm** thường không được “đặt lại tổng” mà không có dấu vết; cần so từng giao dịch, thêm bút toán điều chỉnh có audit trail hoặc replay theo nguồn đúng. Không tự coi “cập nhật cho bằng tổng ở orders” là đủ cho lịch sử kế toán.
+**Snapshot projections** can be refreshed using latest state and source version under concurrency control. **Financial/loyalty ledgers** usually must not simply “reset total” without an audit trail; compare transaction by transaction, append audited adjustment entries, or replay from the authoritative source. Never assume “force-matching the sum in orders” suffices for accounting history.
 
-Reconciliation nên dùng **public query contract** mà producer công bố, hoặc dữ liệu sự kiện có thẩm quyền; không phá modular boundary bằng cách import `orders.internal.OrderRepository`. Cũng phải tránh tạo vòng phụ thuộc module khi tổ chức adapter đối soát.
+Reconciliation should use a **public query contract** published by the producer, or authoritative event records—never break modular boundaries by importing `orders.internal.OrderRepository`. Also avoid introducing circular module dependencies when structuring reconciliation adapters.
 
-## 18. Bài thực hành: hoàn tiền đến trước thanh toán
+## 18. Hands-On Exercise: Refund Arrives Before Payment
 
-### Bối cảnh
+### Context
 
-Ứng dụng bán vé có bốn module:
+A ticketing application has four modules:
 
-- `payments`: xác nhận thanh toán và hoàn tiền, phát `PaymentCompleted`, `PaymentRefunded`.
-- `tickets`: phát hành hoặc hủy vé theo trạng thái payment.
-- `loyalty`: cộng điểm hoặc ghi điều chỉnh hoàn tiền.
-- `reporting`: xây projection doanh thu và trạng thái giao dịch.
+- `payments`: confirms payments and refunds, emits `PaymentCompleted`, `PaymentRefunded`.
+- `tickets`: issues or cancels tickets based on payment status.
+- `loyalty`: awards points or records refund adjustments.
+- `reporting`: builds revenue and transaction status projections.
 
-`payments` sở hữu thứ tự version cho từng `paymentId` hoặc `reservationId` phù hợp miền nghiệp vụ. Giả định phiên bản `v2` là thanh toán thành công và `v3` là hoàn tiền.
+`payments` owns the version sequence per `paymentId` or `reservationId` as appropriate for the domain. Assume `v2` is payment completion and `v3` is refund.
 
-### Yêu cầu
+### Requirements
 
-1. **Contract:** thiết kế event có `eventId`, aggregate ID, version/sequence, payment/refund ID, số tiền, currency và `occurredAt`. Định nghĩa rõ aggregate nào cấp version.
-2. **Producer:** publish trong transaction nguồn sau transition hợp lệ, cấp version nguyên tử với cập nhật dữ liệu; không phát lại occurrence mới cho cùng callback.
-3. **Consumer snapshot:** thử gửi `PaymentRefunded(v3)` trước `PaymentCompleted(v2)`. Nếu payload chứa snapshot đầy đủ, reporting chỉ giữ version mới hơn và không ghi lùi.
-4. **Consumer delta:** triển khai ledger doanh thu/điểm với khóa idempotency, gửi v3 trước v2 rồi xác nhận tổng cuối đúng theo chính sách.
-5. **Consumer stateful:** với tickets, xây state machine hoặc pending gap để tránh phát hành lại sau khi đã hủy.
-6. **Gap:** consumer ở v1 nhận v3; lưu pending bền vững hoặc làm publication chưa hoàn tất, sau đó đưa v2 đến và drain theo thứ tự.
-7. **Retry:** giả lập lỗi khi xử lý v2, cho v3 được xử lý trước hoặc lưu pending; resubmit v2 và xác nhận không tạo hiệu ứng trùng.
-8. **Concurrency:** chạy hai transaction cùng xử lý một aggregate, kiểm tra unique constraint, row lock hoặc optimistic CAS.
-9. **Registry:** cấu hình kho publication bền vững phù hợp phiên bản Spring Modulith; kiểm tra nhánh listener còn pending và hoàn tất.
-10. **Observability:** hiển thị lastAppliedVersion, gap age, stale ignored, duplicate suppressed và incomplete publications.
-11. **Reconciliation:** làm projection sai có chủ đích, sau đó đọc snapshot công khai để sửa đúng mà không ghi lùi.
-12. **Kiểm thử ranh giới:** dùng `ApplicationModules.verify()` để kiểm tra consumer không import nội bộ module nguồn.
+1. **Contract:** design events with `eventId`, aggregate ID, version/sequence, payment/refund ID, amount, currency, and `occurredAt`. Clearly define which aggregate assigns versions.
+2. **Producer:** publish inside the source transaction after a valid transition, allocating version atomically with data updates; never re-emit new occurrences for the same callback.
+3. **Snapshot consumer:** test sending `PaymentRefunded(v3)` before `PaymentCompleted(v2)`. If payloads carry full snapshots, `reporting` retains only the newer version and never regresses.
+4. **Delta consumer:** implement the revenue/points ledger with idempotency keys, deliver v3 before v2, and verify the final total is accurate per policy.
+5. **Stateful consumer:** in `tickets`, build a state machine or pending gap mechanism to avoid reissuing tickets after cancellation.
+6. **Gap:** consumer at v1 receives v3; persist durable pending or leave publication incomplete, then deliver v2 and drain in order.
+7. **Retry:** simulate an error processing v2, let v3 run first or buffer pending; resubmit v2 and verify no duplicate effects.
+8. **Concurrency:** run two transactions concurrently for the same aggregate, verifying unique constraints, row locks, or optimistic CAS.
+9. **Registry:** configure a durable publication store suitable for your Spring Modulith version; inspect pending and completed listener branches.
+10. **Observability:** expose `lastAppliedVersion`, gap age, stale ignored, duplicate suppressed, and incomplete publications.
+11. **Reconciliation:** intentionally corrupt the projection, then read the public snapshot to repair it without regressing state.
+12. **Boundary test:** use `ApplicationModules.verify()` to ensure consumers never import source module internals.
 
-### Dữ liệu thực nghiệm
+### Experimental Matrix
 
-| Thứ tự đưa vào consumer | Kỳ vọng projection snapshot | Kỳ vọng ledger delta |
+| Order fed to consumer | Expected snapshot projection | Expected delta ledger |
 | --- | --- | --- |
-| v2 → v3 | Giữ trạng thái v3 | Có hai bút toán đúng |
-| v3 → v2 | Không ghi lùi từ v3 về v2 | Có hai bút toán đúng khi cả hai hợp lệ |
-| v3 → v2 → v2 | Không ghi lùi, không xử lý trùng | Không có bút toán v2 thứ hai |
-| v3, thiếu v2 vĩnh viễn | Cần kiểm tra snapshot/version đầy đủ | Không được coi là đủ tác động; cảnh báo gap hoặc đối soát |
-| v2 xử lý thành công, registry chưa ghi completion | Resubmit không làm thay đổi sai trạng thái | Không ghi thêm bút toán |
-| v2/v3 xử lý cạnh tranh | DB/version guard tránh ghi đè bất hợp lệ | Unique constraint, transaction đảm bảo đúng số bút toán |
+| v2 → v3 | Keeps v3 state | Holds both valid entries |
+| v3 → v2 | Does not regress from v3 to v2 | Holds both entries when both are valid |
+| v3 → v2 → v2 | No regression, no duplicate processing | No second v2 entry |
+| v3, v2 permanently missing | Requires full snapshot/version check | Must not be treated as complete; alert gap or reconcile |
+| v2 succeeded, registry missing completion | Resubmit causes no wrong state change | No extra entry written |
+| v2/v3 processed concurrently | DB/version guard prevents invalid overwrite | Unique constraint and transaction ensure exact entry count |
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-**1. Vì sao `OrderPaid(v2)` có thể được xử lý sau `OrderRefunded(v3)`?**
+**1. Why can `OrderPaid(v2)` be processed after `OrderRefunded(v3)`?**
 
-Vì listener chạy bất đồng bộ, transaction consumer có thời gian khác nhau, hoặc publication v2 gặp lỗi rồi được resubmit sau khi v3 đã xử lý. Spring Modulith không tự cung cấp thứ tự hoàn tất toàn cục cho các listener.
+Because listeners run asynchronously, consumer transactions take varying times, or publication v2 fails and gets resubmitted after v3 already completed. Spring Modulith does not provide global completion ordering across listeners by itself.
 
-**2. Có nên luôn bỏ qua event version nhỏ hơn `lastAppliedVersion`?**
+**2. Should events with versions lower than `lastAppliedVersion` always be ignored?**
 
-Không. Với snapshot đầy đủ, việc bỏ qua bản cũ có thể đúng. Với delta, mỗi event có tác động độc lập và cần được ghi trong ledger; chỉ bỏ qua vì version thấp có thể khiến thiếu tác động.
+No. For full snapshots, ignoring older versions can be right. For deltas, each event carries an independent effect that must enter the ledger; skipping solely on low version can drop effects.
 
-**3. Vì sao `occurredAt` không thay thế được version?**
+**3. Why can `occurredAt` not replace version numbers?**
 
-Vì timestamp không nhất thiết phản ánh thứ tự commit, có thể trùng hoặc lệch đồng hồ, và không cung cấp một thứ tự nghiệp vụ tin cậy theo aggregate.
+Because timestamps do not necessarily reflect commit order, can collide or suffer clock skew, and do not provide a reliable per-aggregate business sequence.
 
-**4. Nếu gặp v3 khi cursor đang ở v1, vì sao không return thành công sau khi lưu vào Map trong RAM?**
+**4. If v3 arrives when cursor is v1, why not return success after saving to an in-memory `Map`?**
 
-Vì JVM có thể dừng và mất Map, trong khi registry có thể đã xem handler hoàn tất. Nếu chuyển trách nhiệm sang consumer, pending phải bền vững và có cơ chế drain/recovery.
+Because the JVM can crash and lose the `Map`, while the registry already considers the handler done. If transferring responsibility to the consumer, pending storage must be durable and backed by a drain/recovery mechanism.
 
-**5. Registry có bảo đảm v2 được xử lý trước v3 không?**
+**5. Does the Registry guarantee v2 is processed before v3?**
 
-Không. Registry lưu dấu và hỗ trợ xử lý lại publication chưa hoàn tất theo cấu hình, nhưng consumer cần tự xử lý version, gap, idempotency và trạng thái nghiệp vụ.
+No. The registry persists markers and assists reprocessing incomplete publications per config, but consumers must handle versioning, gaps, idempotency, and business state themselves.
 
-**6. Có thể đạt đúng tổng điểm khi refund được ghi trước paid không?**
+**6. Can you reach the right total points when a refund is recorded before payment?**
 
-Có thể nếu các bút toán là delta giao hoán và chính sách cho phép trạng thái trung gian; nếu có điều kiện “không được trừ khi chưa có khoản cộng” thì phải lưu chờ hoặc điều phối thứ tự.
+Yes, if entries are commutative deltas and policy permits intermediate states; under a rule forbidding deductions before credits exist, you must buffer or coordinate ordering.
 
-**7. Thế nào là giải pháp an toàn cho side effect không thể hoàn tác?**
+**7. What is a safe solution for irreversible side effects?**
 
-Xác định bất biến nghiệp vụ, dùng idempotency và state guard/fencing trước side effect, kiểm soát concurrency, lưu yêu cầu bền vững và có quy trình reconciliation/compensation khi cần. Không chỉ đổi thứ tự xử lý trên một thread rồi cho rằng đã đủ.
+Define business invariants, enforce idempotency and state guards/fencing prior to the side effect, control concurrency, persist requests durably, and provide reconciliation/compensation workflows when needed. Never just serialize on a single thread and assume that suffices.
 
-## 19. Checklist thiết kế xử lý không theo thứ tự
+## 19. Out-of-Order Processing Design Checklist
 
-- [ ] Phân biệt thứ tự nghiệp vụ, publish, commit, nhận và hoàn tất consumer.
-- [ ] Không giả định `@ApplicationModuleListener` bảo đảm thứ tự hoàn tất.
-- [ ] Producer sở hữu quy tắc transition và cấp version/sequence đáng tin cậy trong transaction.
-- [ ] Có cơ chế kiểm soát cạnh tranh khi cập nhật cùng aggregate.
-- [ ] Phân biệt event ID, aggregate ID, business reference và aggregate version.
-- [ ] Không dùng `occurredAt` làm khóa thứ tự duy nhất.
-- [ ] Xác định consumer là snapshot, delta ledger hay stateful process manager.
-- [ ] Chỉ dùng latest-version-wins khi snapshot đủ thông tin và được apply bằng update nguyên tử.
-- [ ] Không bỏ qua delta cần thiết chỉ vì version thấp.
-- [ ] Có idempotency bền vững theo event/handler hoặc khóa hiệu ứng.
-- [ ] Với ordered handler, có cách xử lý version gap và predecessor bị thiếu.
-- [ ] Không ACK rồi chỉ lưu pending trong bộ nhớ.
-- [ ] Có worker drain, timeout, retry/backoff và cảnh báo cho pending bền vững.
-- [ ] Có state machine guard hoặc fencing cho side effect không giao hoán.
-- [ ] Không xem serialize một thread là bảo đảm đủ mọi loại thứ tự.
-- [ ] Hiểu Event Publication Registry hỗ trợ khôi phục, không tự bảo đảm strict ordering hoặc exactly-once.
-- [ ] Có test đảo thứ tự, duplicate, gap, concurrency và crash trước completion.
-- [ ] Có telemetry cho version, gap age, stale/duplicate và incomplete publications.
-- [ ] Có quy trình reconciliation từ hợp đồng công khai của module nguồn.
-- [ ] Giữ ranh giới Spring Modulith, không gọi repository nội bộ module nguồn.
+- [ ] Distinguish business, publish, commit, consumer receive, and completion orders.
+- [ ] Do not assume `@ApplicationModuleListener` guarantees completion order.
+- [ ] Producer owns transition rules and reliable per-aggregate version/sequence allocation inside transactions.
+- [ ] Concurrency control exists when updating the same aggregate.
+- [ ] Separate event ID, aggregate ID, business reference, and aggregate version.
+- [ ] Never use `occurredAt` as the sole ordering key.
+- [ ] Identify whether the consumer is a snapshot, delta ledger, or stateful process manager.
+- [ ] Use latest-version-wins only when snapshots are complete and applied via atomic updates.
+- [ ] Never drop required deltas merely due to a lower version.
+- [ ] Have durable idempotency per event/handler or effect key.
+- [ ] For ordered handlers, handle version gaps and missing predecessors.
+- [ ] Never ACK while keeping pending items only in memory.
+- [ ] Have a drain worker, timeouts, retry/backoff, and alerts for durable pending items.
+- [ ] Have state machine guards or fencing for non-commutative side effects.
+- [ ] Do not treat single-thread serialization as sufficient for all ordering issues.
+- [ ] Understand the Event Publication Registry assists recovery, not strict ordering or exactly-once.
+- [ ] Have tests for reversed order, duplicates, gaps, concurrency, and crashes before completion.
+- [ ] Have telemetry for versions, gap age, stale/duplicates, and incomplete publications.
+- [ ] Have a reconciliation workflow backed by the source module’s public contract.
+- [ ] Preserve Spring Modulith boundaries; never call source module internal repositories.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Xử lý không theo thứ tự** là khả năng một consumer nhận hoặc hoàn tất một event cũ **sau** event mới, dù module nguồn đã công bố các transition nghiệp vụ theo thứ tự. Trong Spring Modulith, listener hậu commit bất đồng bộ và cơ chế retry/resubmit từ Event Publication Registry là những lý do thực tế khiến tình huống này phải được thiết kế ngay từ đầu.
+**Out-of-order processing** is the possibility that a consumer receives or completes an older event **after** a newer event, even when the source module emitted transitions sequentially. In Spring Modulith, asynchronous after-commit listeners and Event Publication Registry retries/resubmissions are practical reasons this must be designed for from day one.
 
-Không có một mẹo “sort theo timestamp” hay một annotation duy nhất giải quyết được mọi trường hợp. **Snapshot đầy đủ** có thể dùng *latest-version-wins* với update nguyên tử. **Delta nghiệp vụ** cần ledger idempotent hoặc xử lý đủ predecessor. **State machine và side effect không đảo ngược** cần transition guard, version/fencing, điều phối hoặc đối soát. Với gap, phải lưu pending bền vững hoặc giữ publication chưa hoàn tất để retry có kiểm soát.
+No “sort by timestamp” trick or single annotation solves every case. **Full snapshots** can use *latest-version-wins* with atomic updates. **Business deltas** need idempotent ledgers or full predecessor processing. **State machines and irreversible side effects** need transition guards, versioning/fencing, orchestration, or reconciliation. For gaps, persist pending state durably or keep publications incomplete for controlled retries.
 
-Một hệ thống đáng tin cậy không phải hệ thống “không bao giờ gặp event đến sai thứ tự”, mà là hệ thống **phát hiện được sự bất thường, không ghi sai trạng thái, không làm trùng tác động, không làm mất công việc đang chờ và có thể hội tụ lại đúng nghiệp vụ**. Những tính chất đó đến từ contract rõ ràng, transaction, version, idempotency, kiểm thử nghịch cảnh và quan sát theo từng module.
-
+A reliable system is not one that “never receives events out of order”, but one that **detects anomalies, never regresses state, never duplicates effects, never loses pending work, and converges back to business truth**. Those properties come from clear contracts, transactions, versioning, idempotency, adversarial testing, and per-module observability.

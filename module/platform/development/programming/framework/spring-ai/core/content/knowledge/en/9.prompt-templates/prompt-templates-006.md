@@ -1,97 +1,97 @@
-# Sử dụng mẫu qua các hàm cấu hình system và user của ChatClient
+# Using Templates via ChatClient's System and User Configuration Methods
 
-Khi tạo prompt bằng `ChatClient`, ứng dụng thường cần hai phần nội dung: chỉ dẫn định hướng cách trợ lý làm việc và yêu cầu cụ thể của người dùng. Spring AI cung cấp các hàm `.system(...)` và `.user(...)` để tạo hai message này. Khi nội dung có biến thay đổi theo từng request, có thể dùng dạng nhận `Consumer` để khai báo mẫu cùng các tham số thay thế.
+When building prompts with `ChatClient`, an application typically needs two parts of content: instructions guiding how the assistant works and the user's specific request. Spring AI provides `.system(...)` and `.user(...)` methods to create these two messages. When content includes variables that change per request, you can use the overloads accepting a `Consumer` to declare the template along with its replacement parameters.
 
-Cách làm này giúp tách câu chữ cố định khỏi dữ liệu nghiệp vụ, giữ đúng vai trò của từng message và tái sử dụng mẫu trong nhiều lần gọi. Bài học tập trung vào API fluent của `ChatClient` trong Spring AI.
+This approach separates fixed wording from business data, preserves the proper role of each message, and enables template reuse across many calls. This lesson focuses on the fluent API of `ChatClient` in Spring AI.
 
-## 1. System và user có trách nhiệm khác nhau
+## 1. System and User Have Different Responsibilities
 
-Một prompt chat thường gồm nhiều message có vai trò riêng:
+A chat prompt typically contains multiple messages with distinct roles:
 
-- **System message** chứa chỉ dẫn do ứng dụng kiểm soát: vai trò trợ lý, phạm vi nhiệm vụ, giọng điệu, quy tắc trả lời và các giới hạn cần tuân thủ.
-- **User message** chứa yêu cầu hiện tại và dữ liệu mà ứng dụng chuyển từ người dùng hoặc hệ thống nghiệp vụ.
+- **System message** holds application-controlled instructions: the assistant's role, task scope, tone, response rules, and constraints to obey.
+- **User message** holds the current request and data passed by the application from the user or business system.
 
-Ví dụ, một trợ lý hỗ trợ kỹ thuật có thể nhận system message “Bạn là trợ lý Java. Giải thích rõ ràng, đưa ví dụ ngắn và nêu giới hạn khi thiếu dữ kiện”, còn user message là “Giải thích dependency injection trong Spring”.
+For example, a technical support assistant might receive the system message "You are a Java assistant. Explain clearly, give short examples, and state limitations when facts are missing", while the user message is "Explain dependency injection in Spring".
 
-Tách hai vai trò giúp ứng dụng kiểm soát chỉ dẫn nền và thay đổi câu hỏi theo từng lần gọi. Tuy vậy, role không phải ranh giới bảo mật tuyệt đối: nội dung trong user message vẫn có thể chứa prompt injection. Quyền truy cập dữ liệu và quyền thực hiện hành động phải được kiểm tra ở tầng ứng dụng.
+Separating both roles lets the application control baseline instructions while varying the question per call. However, roles are not an absolute security boundary: content in the user message can still contain prompt injection. Data access permissions and action authorization must be verified at the application layer.
 
-## 2. Dùng chuỗi trực tiếp khi không có biến
+## 2. Using a Direct String When There Are No Variables
 
-Nếu message không cần tham số thay thế, truyền chuỗi trực tiếp vào hàm tương ứng:
+If a message needs no replacement parameters, pass a string directly to the corresponding method:
 
 ```java
 String answer = chatClient.prompt()
-        .system("Bạn là trợ lý Java. Trả lời bằng tiếng Việt và đưa ví dụ khi phù hợp.")
-        .user("Spring Bean là gì?")
+        .system("You are a Java assistant. Respond in Vietnamese and include examples when appropriate.")
+        .user("What is a Spring Bean?")
         .call()
         .content();
 ```
 
-`system(String)` thêm system message cho lần gọi hiện tại; `user(String)` thêm user message. Đây là lựa chọn đơn giản cho nội dung cố định. Khi cần chèn dữ liệu như tên sản phẩm, ngôn ngữ, cấp độ người đọc hoặc câu hỏi, dùng overload nhận lambda để khai báo template và tham số.
+`system(String)` adds a system message for the current call; `user(String)` adds a user message. This is a simple choice for fixed content. When you need to insert data such as product name, language, reader level, or question, use the lambda-accepting overloads to declare the template and parameters.
 
-## 3. Dùng Consumer spec để khai báo template
+## 3. Using Consumer Specs to Declare Templates
 
-Các hàm `.system(...)` và `.user(...)` có overload nhận `Consumer` tương ứng với `SystemSpec` và `UserSpec`. Bên trong lambda, gọi `.text(...)` để khai báo nội dung mẫu, sau đó dùng `.param(...)` hoặc `.params(...)` để cung cấp giá trị cho placeholder.
+The `.system(...)` and `.user(...)` methods have overloads that accept a `Consumer` for `SystemSpec` and `UserSpec` respectively. Inside the lambda, call `.text(...)` to declare the template content, then use `.param(...)` or `.params(...)` to provide values for placeholders.
 
-Ví dụ với user message:
+Example with a user message:
 
 ```java
 String answer = chatClient.prompt()
         .user(user -> user
-                .text("Giải thích {concept} cho người học ở cấp độ {level}.")
+                .text("Explain {concept} for a learner at the {level} level.")
                 .param("concept", "dependency injection")
-                .param("level", "mới bắt đầu"))
+                .param("level", "beginner"))
         .call()
         .content();
 ```
 
-Template có hai placeholder là `{concept}` và `{level}`. Các lệnh `.param(...)` cung cấp giá trị tương ứng. Khi render, Spring AI tạo nội dung user message hoàn chỉnh trước khi gửi prompt đến model.
+The template has two placeholders: `{concept}` and `{level}`. The `.param(...)` calls provide the corresponding values. At render time, Spring AI builds the complete user message content before sending the prompt to the model.
 
-Có thể truyền nhiều tham số dưới dạng map:
+You can pass multiple parameters as a map:
 
 ```java
 import java.util.Map;
 
 Map<String, Object> values = Map.of(
         "concept", "Spring Bean",
-        "level", "trung cấp"
+        "level", "intermediate"
 );
 
 String answer = chatClient.prompt()
         .user(user -> user
-                .text("Trình bày {concept} ở mức {level}, kèm một ví dụ Java.")
+                .text("Present {concept} at the {level} level, accompanied by a Java example.")
                 .params(values))
         .call()
         .content();
 ```
 
-`param(name, value)` thuận tiện khi có ít biến; `params(map)` phù hợp khi dữ liệu đã có trong một map. Tên placeholder phải khớp với key được truyền vào. Hãy bảo đảm tất cả biến cần thiết đều có giá trị trước khi gọi model.
+`param(name, value)` is convenient when there are few variables; `params(map)` fits when data is already in a map. Placeholder names must match the supplied keys. Make sure all required variables have values before calling the model.
 
-## 4. Dùng template cho system message
+## 4. Using Templates for the System Message
 
-System message cũng có thể chứa biến. Điều này hữu ích khi chỉ dẫn nền thay đổi theo tenant, ngôn ngữ, lĩnh vực hoặc chính sách đã được ứng dụng xác định:
+The system message can also contain variables. This is useful when baseline instructions vary by tenant, language, domain, or application-determined policy:
 
 ```java
 String answer = chatClient.prompt()
         .system(system -> system
-                .text("Bạn là trợ lý của bộ phận {department}. Trả lời bằng {language}; đối tượng đọc là {audience}.")
-                .param("department", "hỗ trợ kỹ thuật")
-                .param("language", "tiếng Việt")
-                .param("audience", "lập trình viên mới"))
+                .text("You are an assistant for the {department} department. Respond in {language}; the target audience is {audience}.")
+                .param("department", "technical support")
+                .param("language", "Vietnamese")
+                .param("audience", "junior developers"))
         .user(user -> user
-                .text("Hãy giải thích {topic} và nêu một ví dụ thực tế.")
+                .text("Please explain {topic} and give one practical example.")
                 .param("topic", "Spring Boot auto-configuration"))
         .call()
         .content();
 ```
 
-Ở đây, system template mô tả cách trợ lý phải trả lời; user template chứa chủ đề cần giải thích. Hai nhóm biến được khai báo trong spec riêng của từng message. Việc đặt cùng tên biến trong hai spec không khiến giá trị tự động dùng chung; hãy truyền tham số cho đúng spec chứa placeholder.
+Here, the system template describes how the assistant must answer; the user template holds the topic to explain. The two groups of variables are declared inside each message's own spec. Using the same variable name in both specs does not automatically share the value; pass parameters to each spec that contains the placeholder.
 
-Không nên đưa nội dung tùy ý do người dùng gửi vào system template. Các biến của system message nên đến từ cấu hình hoặc dữ liệu đã được ứng dụng xác thực, ví dụ ngôn ngữ được hỗ trợ hay tên bộ phận mà người dùng có quyền truy cập.
+Do not put arbitrary user-submitted content into a system template. System message variables should come from configuration or application-verified data, such as supported languages or a department name the user is authorized to access.
 
-## 5. Kết hợp system template và user template trong service
+## 5. Combining System and User Templates in a Service
 
-Một service có thể đóng gói lời gọi để controller không phải biết chi tiết cách tạo prompt:
+A service can encapsulate the call so controllers do not need to know prompt construction details:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -109,11 +109,11 @@ class DocumentationAssistant {
     String explain(String audience, String topic, String language) {
         return chatClient.prompt()
                 .system(system -> system
-                        .text("Bạn là trợ lý tài liệu kỹ thuật. Viết cho {audience}, dùng {language}, không tự bịa API.")
+                        .text("You are a technical documentation assistant. Write for {audience}, use {language}, and do not invent APIs.")
                         .param("audience", audience)
                         .param("language", language))
                 .user(user -> user
-                        .text("Giải thích chủ đề {topic}. Nêu khái niệm, ví dụ và lỗi thường gặp.")
+                        .text("Explain the topic {topic}. Cover the concept, an example, and common pitfalls.")
                         .param("topic", topic))
                 .call()
                 .content();
@@ -121,37 +121,37 @@ class DocumentationAssistant {
 }
 ```
 
-Service nhận các giá trị đã được controller hoặc tầng nghiệp vụ kiểm tra. Ví dụ này cho thấy hai template có thể được tạo trong cùng một request nhưng vẫn giữ đúng vai trò. Trong ứng dụng thật, cần giới hạn `audience` và `language` theo tập giá trị được hỗ trợ, đồng thời kiểm tra độ dài và nội dung của `topic`.
+The service receives values already validated by the controller or business layer. This example shows how two templates can be created within the same request while keeping their roles intact. In a real application, restrict `audience` and `language` to supported values, and validate the length and content of `topic`.
 
-## 6. Cách hoạt động của placeholder
+## 6. How Placeholders Work
 
-Spring AI sử dụng template renderer để thay các placeholder bằng tham số đã cung cấp. Cú pháp mặc định thường dùng dấu ngoặc nhọn, ví dụ `{name}`. Với mỗi template:
+Spring AI uses a template renderer to replace placeholders with supplied parameters. Default syntax typically uses curly braces, such as `{name}`. For each template:
 
-1. Khai báo chuỗi mẫu qua `.text(...)`.
-2. Xác định placeholder cần thay thế.
-3. Cung cấp từng giá trị bằng `.param(...)` hoặc một map bằng `.params(...)`.
-4. ChatClient render nội dung message rồi kết hợp message vào prompt gửi đi.
+1. Declare the template string via `.text(...)`.
+2. Identify placeholders to replace.
+3. Provide individual values with `.param(...)` or a map with `.params(...)`.
+4. `ChatClient` renders the message content and includes the message in the outgoing prompt.
 
-Ví dụ:
+For example:
 
 ```java
 .user(user -> user
-        .text("Đơn hàng {orderId} có trạng thái {status}.")
+        .text("Order {orderId} has status {status}.")
         .params(Map.of(
                 "orderId", order.getId(),
                 "status", order.getStatus()
         )))
 ```
 
-Template chỉ thay thế giá trị; nó không tự truy vấn hoặc xác thực dữ liệu. `order` phải được tải sau khi ứng dụng kiểm tra người dùng có quyền xem đơn đó. Nên chuyển giá trị sang dạng chuỗi rõ ràng, nhất quán, đặc biệt với ngày giờ, tiền tệ, đơn vị đo và enum.
+Templates only substitute values; they do not query or validate data on their own. `order` must be loaded after the application verifies that the user is allowed to view that order. Convert values into clear, consistent string representations, especially for dates/times, currencies, units of measurement, and enums.
 
-Nếu template có dấu ngoặc nhọn theo nghĩa đen, chẳng hạn ví dụ JSON hoặc nội dung mã nguồn, các dấu đó có thể bị renderer hiểu là placeholder. Hãy chọn cách biểu diễn hoặc cấu hình template renderer phù hợp với phiên bản Spring AI đang dùng; không giả định mọi dấu `{...}` trong template đều được giữ nguyên như văn bản.
+If a template contains literal curly braces, such as JSON examples or source code snippets, those braces may be interpreted as placeholders by the renderer. Choose a representation or configure a template renderer appropriate for your Spring AI version; do not assume every `{...}` in a template is preserved literally as text.
 
-## 7. Dùng tài nguyên template và tổ chức mẫu có thể tái sử dụng
+## 7. Using Template Resources and Organizing Reusable Templates
 
-Với prompt dài hoặc nội dung cần được biên tập độc lập với Java, có thể lưu template trong resource của ứng dụng và nạp nó qua các API hỗ trợ `Resource` của `SystemSpec`/`UserSpec` ở phiên bản Spring AI tương ứng. Cách này giúp quản lý prompt như tài nguyên có phiên bản, dễ review thay đổi và kiểm thử nội dung.
+For long prompts or content that needs to be edited independently of Java code, you can store templates in application resources and load them through the `Resource`-supporting APIs of `SystemSpec`/`UserSpec` in the corresponding Spring AI version. This allows prompts to be managed as versioned resources, making changes easy to review and content easy to test.
 
-Ví dụ cấu trúc resource:
+Example resource structure:
 
 ```text
 src/main/resources/prompts/
@@ -159,83 +159,83 @@ src/main/resources/prompts/
   support-user.st
 ```
 
-Một template user có thể chứa nội dung:
+A user template might contain:
 
 ```text
-Khách hàng hỏi: {question}
-Dữ liệu đơn hàng đã xác minh: {orderData}
-Hãy giải thích trạng thái và bước tiếp theo.
+Customer asks: {question}
+Verified order data: {orderData}
+Please explain the status and next steps.
 ```
 
-Khi dùng resource, cần bảo đảm file tồn tại trong classpath, encoding đúng và tham số được truyền đầy đủ. Cú pháp gọi cụ thể có thể khác theo phiên bản; đối chiếu API reference của Spring AI mà dự án đang sử dụng.
+When using resources, ensure the file exists on the classpath, uses the proper encoding, and receives all parameters. Exact method signatures may vary by version; consult the Spring AI API reference for the version your project uses.
 
-Với mẫu dùng chung cho nhiều service, có thể tạo một thành phần chuyên trách xây dựng prompt hoặc cấu hình `ChatClient` với các mặc định phù hợp. Tránh sao chép cùng một system template vào nhiều nơi vì các bản sao có thể lệch nhau theo thời gian.
+For templates shared across multiple services, create a dedicated prompt-building component or configure `ChatClient` with suitable defaults. Avoid copying the same system template into multiple places because copies tend to drift over time.
 
-## 8. Phân biệt template của từng request và nội dung mặc định
+## 8. Distinguishing Per-Request Templates from Default Content
 
-`system(...)` và `user(...)` trong chuỗi `.prompt()` cấu hình message cho lần gọi đang xây dựng. `ChatClient.Builder` cũng có các hàm cấu hình mặc định như `defaultSystem(...)` và `defaultUser(...)` để áp dụng nội dung chung cho client.
+`system(...)` and `user(...)` in the `.prompt()` chain configure messages for the call currently being built. `ChatClient.Builder` also provides default configuration methods such as `defaultSystem(...)` and `defaultUser(...)` to apply shared content for the client.
 
-Chọn phạm vi theo mục đích:
+Choose the scope based on purpose:
 
-| Phạm vi | Khi sử dụng | Ví dụ |
+| Scope | When to Use | Example |
 | --- | --- | --- |
-| Mặc định của client | Nội dung nền dùng cho nhiều request | Vai trò trợ lý và phong cách trả lời chung |
-| System của request | Chỉ dẫn thay đổi theo tác vụ hoặc ngữ cảnh | Đối tượng đọc, ngôn ngữ hoặc quy tắc của một use case |
-| User của request | Câu hỏi và dữ liệu riêng của lần gọi | Nội dung người dùng, mã đơn, tài liệu cần tóm tắt |
+| Client default | Baseline content shared across many requests | Assistant role and general response style |
+| Request system | Instructions that vary by task or context | Audience, language, or rules for a specific use case |
+| Request user | Question and data specific to the call | User content, order ID, document to summarize |
 
-Hãy xác định rõ client có system/user mặc định nào trước khi thêm message ở cấp request. Khi nội dung mặc định và nội dung riêng cùng được áp dụng, cần kiểm tra thứ tự và cách ghép message theo API/version đang dùng; không giả định hai đoạn văn bản luôn được nối theo một cách nhất định.
+Check whether the client already has default system/user content before adding request-level messages. When both default content and per-request content apply, verify message ordering and combination behavior for your API/version; do not assume two text segments are always concatenated in a single fixed way.
 
-## 9. Lỗi thường gặp khi dùng template
+## 9. Common Errors When Using Templates
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Resolution |
 | --- | --- | --- |
-| Placeholder không được thay | Tên trong `.text(...)` khác key trong `.param(...)` | So khớp chính tả và chữ hoa/thường của tên biến |
-| Thiếu tham số | Quên truyền một biến hoặc map không có key | Kiểm tra dữ liệu trước khi render và bổ sung giá trị cần thiết |
-| Prompt chứa giá trị `null` ngoài ý muốn | Dữ liệu nghiệp vụ thiếu hoặc chưa chuẩn hóa | Kiểm tra null, chọn giá trị mặc định hợp lệ hoặc yêu cầu bổ sung |
-| JSON/mã nguồn bị hiểu nhầm là placeholder | Dùng `{}` làm ký tự literal trong template | Điều chỉnh template hoặc renderer theo cú pháp hỗ trợ |
-| System message thay đổi ngoài ý muốn | Chèn dữ liệu người dùng vào biến chỉ dẫn nền | Chỉ lấy biến system từ cấu hình/dữ liệu đã xác thực |
-| Prompt quá dài | Chèn tài liệu hoặc lịch sử không giới hạn | Giới hạn kích thước, rút gọn hoặc truy xuất phần liên quan |
-| Kết quả không đúng nghiệp vụ | Nghĩ rằng template bảo đảm model tuân thủ và trả lời chính xác | Xác thực response và áp dụng quy tắc nghiệp vụ ở backend |
+| Placeholder is not replaced | Name in `.text(...)` differs from key in `.param(...)` | Match exact spelling and casing of variable names |
+| Missing parameter | Forgot to pass a variable or map lacks the key | Validate data before rendering and supply required values |
+| Prompt contains unintended `null` | Business data missing or unnormalized | Check for null, pick a valid default, or require input |
+| JSON/code mistaken for placeholder | Using `{}` as literal characters in the template | Adjust the template or renderer according to supported syntax |
+| System message changes unexpectedly | User data inserted into baseline instruction variable | Source system variables only from verified config/data |
+| Prompt is too long | Inserting unbounded documents or history | Bound size, trim, or retrieve relevant excerpts |
+| Result violates business rules | Assuming templates guarantee model compliance and accuracy | Validate responses and enforce business rules in the backend |
 
-Khi gặp lỗi render, xử lý tại ứng dụng trước khi gửi request đến provider. Không retry liên tục một template thiếu biến vì mỗi lần gọi đều có thể phát sinh thêm chi phí nếu request đã được gửi.
+When a rendering error occurs, handle it in the application before sending a request to the provider. Do not blindly retry a template with missing variables because each call can incur extra cost if a request has already been sent.
 
-## 10. Bảo mật và quản lý phiên bản prompt
+## 10. Security and Prompt Versioning
 
-Template là một phần logic ứng dụng và cần được quản lý như mã nguồn:
+Templates are part of application logic and must be managed like source code:
 
-- Review thay đổi system template vì nó ảnh hưởng hành vi chung của trợ lý.
-- Đặt phiên bản cho template quan trọng để so sánh kết quả giữa các lần phát hành.
-- Không nhúng API key, token, mật khẩu hoặc bí mật vào template.
-- Chỉ chèn dữ liệu mà người dùng hiện tại có quyền truy cập.
-- Giới hạn độ dài tham số và loại bỏ dữ liệu không cần thiết trước khi render.
-- Xem nội dung user và tài liệu được chèn vào là dữ liệu không đáng tin cậy; không để chúng cấp quyền hoặc thay đổi chính sách của ứng dụng.
-- Không log nguyên văn prompt nếu có thể chứa thông tin cá nhân hoặc bí mật kinh doanh.
+- Review system template changes because they affect overall assistant behavior.
+- Version important templates to compare results across releases.
+- Never embed API keys, tokens, passwords, or secrets in templates.
+- Insert only data the current user is authorized to access.
+- Limit parameter lengths and strip unnecessary data before rendering.
+- Treat user input and inserted documents as untrusted data; never let them grant permissions or override application policies.
+- Do not log prompts verbatim if they might contain personal information or business secrets.
 
-Có thể ghi nhận ID template, phiên bản, model, correlation ID và kết quả kiểm tra đầu ra để truy vết. Nếu cần lưu prompt thực tế, phải có mục đích, quyền truy cập và thời hạn lưu rõ ràng.
+You can log template ID, version, model, correlation ID, and output validation results for traceability. If actual prompts must be stored, define clear purpose, access controls, and retention limits.
 
-## 11. Kiểm thử template
+## 11. Testing Templates
 
-Nên kiểm tra việc tạo prompt mà không cần gọi model thật cho mọi unit test. Có thể kiểm tra dữ liệu đầu vào và nội dung đã render qua thành phần xây dựng prompt hoặc mock `ChatModel`/`ChatClient` phù hợp.
+Prompt creation should be tested without calling a real model in unit tests. You can verify input data and rendered content through your prompt-building component or an appropriate `ChatModel`/`ChatClient` mock.
 
-Các trường hợp nên có:
+Cases to cover:
 
-1. Giá trị thông thường được thay đúng placeholder.
-2. Thiếu tham số bắt buộc được phát hiện trước khi gửi request.
-3. Giá trị rỗng, null, Unicode và ký tự đặc biệt được xử lý đúng.
-4. Dữ liệu chứa dấu ngoặc nhọn hoặc đoạn JSON không làm hỏng template.
-5. System template chỉ nhận giá trị từ nguồn được phép.
-6. Template dài không vượt giới hạn đầu vào đã định.
+1. Normal values substitute the right placeholders.
+2. Missing required parameters are detected before sending the request.
+3. Empty strings, nulls, Unicode, and special characters are handled properly.
+4. Data containing curly braces or JSON snippets does not break the template.
+5. System templates only accept values from permitted sources.
+6. Long templates do not exceed defined input limits.
 
-Integration test với model thật nên tập trung vào hành vi quan trọng như ngôn ngữ, cấu trúc và các ràng buộc nghiệp vụ. Do model có tính không tất định, không nên yêu cầu câu trả lời giống hệt từng ký tự chỉ vì template giống nhau.
+Integration tests against a real model should focus on key behaviors such as language, structure, and business constraints. Because models are non-deterministic, do not require character-for-character identical answers just because the template is identical.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. `.system(...)` và `.user(...)` biểu diễn hai vai trò nào trong prompt?
-2. Khi nào nên dùng overload nhận `String`, khi nào nên dùng overload nhận `Consumer`?
-3. `.param(...)` và `.params(...)` khác nhau ở cách cung cấp dữ liệu như thế nào?
-4. Vì sao biến trong system template cần được kiểm soát chặt hơn biến trong user template?
-5. Điều gì có thể xảy ra nếu template chứa JSON literal với dấu ngoặc nhọn?
-6. Khi nào nên đặt nội dung trong cấu hình mặc định của client và khi nào nên đặt ở cấp request?
-7. Vì sao template không thay thế bước kiểm tra quyền truy cập và xác thực kết quả model?
+1. Which two roles in a prompt do `.system(...)` and `.user(...)` represent?
+2. When should you use the `String` overload, and when should you use the `Consumer` overload?
+3. How do `.param(...)` and `.params(...)` differ in how they supply data?
+4. Why do variables in a system template need stricter control than variables in a user template?
+5. What can happen if a template contains JSON literals with curly braces?
+6. When should content be placed in the client's default configuration versus at the request level?
+7. Why do templates not replace access-control checks and model output validation?
 
-Khi sử dụng template qua các hàm system và user của `ChatClient`, hãy giữ chỉ dẫn nền và dữ liệu yêu cầu ở đúng vai trò, khai báo placeholder rõ ràng, truyền đủ tham số đã xác thực và kiểm thử nội dung render trước khi đưa lời gọi vào vận hành.
+When using templates through `ChatClient`'s `system` and `user` methods, keep baseline instructions and request data in their proper roles, declare placeholders clearly, pass complete validated parameters, and test rendered content before putting calls into production.

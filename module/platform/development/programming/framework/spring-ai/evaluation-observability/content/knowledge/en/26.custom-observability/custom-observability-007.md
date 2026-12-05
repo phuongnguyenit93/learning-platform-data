@@ -1,133 +1,133 @@
-# Kiểm tra overhead của instrumentation bổ sung
+# Measuring the Overhead of Additional Instrumentation
 
-## 1. Vì sao phải đo chi phí của instrumentation?
+## 1. Why Must We Measure the Cost of Instrumentation?
 
-Instrumentation giúp quan sát ứng dụng Spring AI: request đi qua retrieval nào, model nào được gọi, tool nào thất bại, evaluator mất bao lâu và chi phí token thay đổi ra sao. Tuy nhiên, mỗi observation, span, metric, log và lần export đều tiêu tốn tài nguyên.
+Instrumentation gives visibility into a Spring AI application: which retrieval path a request took, which model was called, which tool failed, how long an evaluator took, and how token usage shifted. Yet every observation, span, metric, log, and export consumes resources.
 
-Một span mới có thể cần đọc clock, tạo object, gắn attributes, duy trì context, ghi vào processor queue và serialize khi export. Một metric label mới có thể tạo thêm hàng nghìn time series. Một custom observation đặt trong vòng lặp từng token có thể tạo lượng span lớn hơn nhiều so với một span ở cấp model operation.
+A new span may require reading a clock, allocating objects, attaching attributes, maintaining context, writing to a processor queue, and serializing on export. A new metric label can spawn thousands of time series. A custom observation placed inside a per-token loop can generate far more spans than a single span at the model-operation level.
 
-Bài **“Kiểm tra overhead của instrumentation bổ sung”** thuộc chương **Quan sát tùy chỉnh** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, tiêu chí relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+The lesson **“Measuring the Overhead of Additional Instrumentation”** belongs to the **Custom Observability** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. This module covers evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and testing RAG/tool calling; while tracking metrics, traces, cost, and latency to pinpoint causes of degradation across prompt, model, and pipeline versions.
 
-Mục tiêu là đo được phần chi phí do instrumentation tạo ra, tách nó khỏi chi phí model/provider, xác định điểm instrument hợp lý và đặt ngân sách overhead trước khi triển khai rộng.
+The goal is to measure the overhead introduced by instrumentation itself, isolate it from model/provider latency, pick sensible instrumentation boundaries, and set an overhead budget before rolling out broadly.
 
-## 2. Instrumentation overhead gồm những gì?
+## 2. What Does Instrumentation Overhead Consist Of?
 
-Không nên chỉ đo thời gian gọi một API instrumentation. Overhead xuất hiện ở nhiều nơi:
+Do not measure only the time spent calling an instrumentation API. Overhead shows up across multiple dimensions:
 
-| Nhóm chi phí | Thành phần | Biểu hiện |
+| Cost category | Components | Symptoms |
 | --- | --- | --- |
-| CPU | Tạo observation/span, đọc clock, xử lý context, serialize | CPU tăng, throughput giảm |
-| Allocation | Span, event, attribute map, string, batch object | Allocation rate và GC tăng |
-| Threading | Queue, context propagation, exporter worker | Thread contention, scheduling |
-| Network | Export OTLP, TLS, HTTP/gRPC, payload | Egress và network latency tăng |
-| Memory | SDK queue, Collector queue, registry series | Heap/direct memory tăng |
-| Storage | Log, trace index, metric series, retention | Ingestion/storage cost tăng |
-| Cardinality | Nhiều label/tag có giá trị duy nhất | Time series và index tăng nhanh |
-| Latency | Synchronous handler/export hoặc lock contention | p95/p99 request tăng |
+| CPU | Creating observations/spans, clock reads, context handling, serialization | Higher CPU, lower throughput |
+| Allocation | Spans, events, attribute maps, strings, batch objects | Higher allocation rate and GC pressure |
+| Threading | Queues, context propagation, exporter workers | Thread contention, scheduling delays |
+| Network | OTLP export, TLS, HTTP/gRPC, payloads | Higher egress and network latency |
+| Memory | SDK queues, Collector queues, registry series | Higher heap/direct memory |
+| Storage | Logs, trace indexes, metric series, retention | Higher ingestion/storage costs |
+| Cardinality | High-uniqueness labels/tags | Rapid time-series and index growth |
+| Latency | Synchronous handlers/exports or lock contention | Higher p95/p99 request latency |
 
-Instrumentation có thể tăng allocation nhưng không làm p95 tăng đáng kể nếu export bất đồng bộ và heap còn dư. Ngược lại, chỉ một handler đồng bộ chậm cũng có thể kéo latency request tăng mạnh dù số span ít.
+Instrumentation might increase allocations without noticeably raising p95 if exporting is asynchronous and heap has headroom. Conversely, a single slow synchronous handler can spike request latency even when span counts are tiny.
 
-Vì vậy, đánh giá cần đo nhiều chiều cùng lúc: latency, throughput, CPU, allocation, GC, memory, network, queue và dữ liệu được backend nhận.
+Therefore, evaluation must measure multiple dimensions together: latency, throughput, CPU, allocation, GC, memory, network, queues, and data received by the backend.
 
-## 3. Phân biệt chi phí tạo observation và chi phí export
+## 3. Distinguishing Observation Creation Cost from Export Cost
 
-Để biết phần nào tạo overhead, tách pipeline thành các chế độ thử nghiệm:
+To see where overhead comes from, split the pipeline into test modes:
 
-| Chế độ | Instrumentation | Export | Mục đích |
+| Mode | Instrumentation | Export | Purpose |
 | --- | --- | --- | --- |
-| A. Baseline | Tắt custom instrumentation | Không | Mốc tham chiếu |
-| B. Local recording | Tạo observation/span | Không gửi ra ngoài hoặc dùng in-memory test exporter | Đo chi phí tạo và ghi nhận |
-| C. Async export | Tạo span và gửi qua SDK exporter | Có queue/worker, chưa tính backend đầy đủ | Đo chi phí export phía ứng dụng |
-| D. Full pipeline | SDK + Collector + backend | Toàn bộ đường dữ liệu | Đo chi phí thực tế và khả năng chịu tải |
-| E. Sampling | Instrumentation đầy đủ, chỉ export tỷ lệ chọn | Có sampling policy | Đo trade-off giữa coverage và overhead |
+| A. Baseline | Custom instrumentation disabled | None | Reference baseline |
+| B. Local recording | Observations/spans created | Not sent externally or sent to an in-memory test exporter | Measure creation and recording cost |
+| C. Async export | Spans created and sent via SDK exporter | Queue/worker active, excluding full backend impact | Measure application-side export cost |
+| D. Full pipeline | SDK + Collector + backend | Complete data path | Measure real-world cost and capacity |
+| E. Sampling | Full instrumentation, exporting only selected ratio | Sampling policy active | Measure trade-off between coverage and overhead |
 
-Các chế độ phải giữ nguyên business logic và workload. Nếu chế độ A bỏ cả bước xử lý nghiệp vụ hoặc thay model call thì kết quả không còn là so sánh overhead instrumentation.
+Every mode must preserve identical business logic and workloads. If Mode A skips business processing or alters the model call, the comparison no longer measures instrumentation overhead.
 
-Khi so sánh, cần biết SDK vẫn tạo span nhưng sampler bỏ export hay hoàn toàn không tạo span. Hai trường hợp có chi phí khác nhau.
+When comparing, check whether the SDK still creates spans that the sampler drops before export, or skips creating spans altogether. The two cases have different costs.
 
-## 4. Thiết kế benchmark có đối chứng
+## 4. Designing a Controlled Benchmark
 
-Một benchmark tốt giữ các yếu tố khác ổn định:
+A sound benchmark holds other factors constant:
 
-1. Dùng cùng application build, JVM flags, JDK, CPU/memory limit và dataset.
-2. Dùng cùng model/provider profile hoặc mock provider có latency cố định nếu chỉ đo phần instrumentation.
-3. Giữ request mix, concurrency, payload size và số tool/retrieval operations giống nhau.
-4. Warm up JVM để JIT compilation và cache không làm lệch kết quả.
-5. Chạy baseline và instrumented theo thứ tự luân phiên hoặc ngẫu nhiên để giảm ảnh hưởng nhiệt độ/tải nền.
-6. Lặp lại nhiều vòng, ghi median và phân vị thay vì chỉ lấy một lần chạy.
-7. Đo cả khi hệ thống ổn định và khi có burst.
-8. Tách test có exporter/backend khỏi test chỉ đo SDK.
-9. Lưu version của application, instrumentation, SDK, Collector và sampling policy.
-10. Không thay đổi đồng thời prompt, model, retrieval hoặc rubric trong cùng benchmark.
+1. Use the exact same application build, JVM flags, JDK, CPU/memory limits, and dataset.
+2. Use the same model/provider profile, or a fixed-latency mock provider when isolating instrumentation overhead.
+3. Keep request mix, concurrency, payload sizes, and retrieval/tool call counts identical.
+4. Warm up the JVM so JIT compilation and caches do not skew numbers.
+5. Run baseline and instrumented modes in alternating or randomized order to reduce thermal/background-load bias.
+6. Repeat across multiple runs and report medians and percentiles instead of a single run.
+7. Measure both steady state and traffic bursts.
+8. Separate tests with an exporter/backend from tests isolating the SDK.
+9. Record application, instrumentation, SDK, Collector, and sampling policy versions.
+10. Never change prompts, models, retrieval, or rubrics inside the same benchmark.
 
-Nên chạy tối thiểu ba loại workload:
+Run at least three workload profiles:
 
-- **Light path:** request ngắn, ít span, ít context.
-- **Typical path:** RAG với embedding, vector search, generation và một evaluator.
-- **Heavy path:** context dài, nhiều retrieved documents, tool calls và evaluation.
+- **Light path:** short request, few spans, minimal context.
+- **Typical path:** RAG with embedding, vector search, generation, and one evaluator.
+- **Heavy path:** long context, many retrieved documents, tool calls, and evaluation.
 
-Một instrumentation có thể gần như miễn phí với light path nhưng tạo allocation đáng kể trong heavy path.
+Instrumentation that looks nearly free on the light path may cause substantial allocation on the heavy path.
 
-## 5. Chọn workload đại diện cho Spring AI
+## 5. Choosing Representative Workloads for Spring AI
 
-Đối với module này, workload nên bao gồm các operation thường gặp:
+For this module, workloads should cover common operations:
 
-| Operation | Thành phần cần instrument | Điều cần giữ cố định |
+| Operation | Component to instrument | Variables to hold constant |
 | --- | --- | --- |
 | Chat generation | ChatModel observation | Model, prompt, token limit |
-| Embedding | EmbeddingModel observation | Số input, dimension, batch size |
-| Retrieval | VectorStore/custom retriever | Index, top-k, filter |
+| Embedding | EmbeddingModel observation | Input count, dimensions, batch size |
+| Retrieval | VectorStore/custom retriever | Index, top-k, filters |
 | Tool calling | Tool selection/execution | Tool schema, response size |
 | Evaluation | Relevancy/FactChecking evaluator | Rubric, judge model, dataset |
-| Result persistence | Database operation | Schema, transaction, index |
+| Result persistence | Database operation | Schema, transaction, indexes |
 | Streaming | Stream lifecycle | Token count, first-token latency, cancellation rate |
 
-Nếu dùng provider thật, model latency và network jitter có thể che khuất vài microseconds hoặc milliseconds instrumentation. Để đo chi phí của code instrumentation, dùng fake/mock model có response ổn định; sau đó chạy thêm benchmark tích hợp với provider thật để đánh giá tổng thể.
+With a live provider, model latency and network jitter can mask microseconds or milliseconds of instrumentation overhead. To measure instrumentation code cost, use a fake/mock model with deterministic latency; then run an integration benchmark with a real provider to assess end-to-end impact.
 
-Không dùng một mock provider để kết luận overhead production cuối cùng. Mock giúp cô lập chi phí, còn full pipeline mới cho thấy tác động end-to-end.
+Never draw final production overhead conclusions solely from a mock provider. Mocks isolate code cost; the full pipeline reveals end-to-end impact.
 
-## 6. Các chỉ số phải thu thập
+## 6. Metrics to Collect
 
-### Latency và throughput
+### Latency and Throughput
 
 - request p50, p95, p99;
-- time-to-first-token và stream duration;
-- throughput request/second;
-- model/retrieval/evaluator duration;
-- queue wait và exporter duration.
+- time-to-first-token and stream duration;
+- throughput in requests/second;
+- model/retrieval/evaluator durations;
+- queue wait and exporter duration.
 
-### CPU và bộ nhớ
+### CPU and Memory
 
-- process CPU và container CPU;
+- process CPU and container CPU;
 - heap used/committed;
-- allocation bytes/second hoặc bytes/request;
-- GC count, pause time và allocation pressure;
-- direct buffer/native memory;
-- số thread và thread contention.
+- allocation bytes/second or bytes/request;
+- GC count, pause times, and allocation pressure;
+- direct buffers/native memory;
+- thread counts and thread contention.
 
-### Telemetry pipeline
+### Telemetry Pipeline
 
 - spans created/second;
 - spans exported/second;
 - events/attributes per span;
 - average serialized span size;
-- SDK queue utilization và dropped spans;
-- Collector accepted/refused/sent/failed;
+- SDK queue utilization and dropped spans;
+- Collector accepted/refused/sent/failed counts;
 - backend ingest latency.
 
-### Chi phí lưu trữ và network
+### Storage and Network Cost
 
 - outbound bytes/second;
 - export requests/second;
 - metric series count;
 - log/trace ingestion volume;
-- backend storage growth và retention cost.
+- backend storage growth and retention cost.
 
-Không có một metric duy nhất phản ánh toàn bộ instrumentation overhead. Ví dụ, spans exported tăng có thể do request rate tăng chứ không phải instrumentation mỗi request nặng hơn. Luôn chuẩn hóa theo request hoặc operation.
+No single metric captures all instrumentation overhead. For example, more exported spans might reflect higher request volume rather than heavier per-request instrumentation. Always normalize per request or per operation.
 
-## 7. Công thức tính overhead
+## 7. Overhead Formulas
 
-Với một metric mà giá trị tăng là xấu (latency, CPU, allocation):
+For metrics where higher values are worse (latency, CPU, allocation):
 
 ```text
 relative_overhead_percent =
@@ -136,7 +136,7 @@ relative_overhead_percent =
     × 100
 ```
 
-Với throughput, chiều tăng thường là tốt; tính mức suy giảm:
+For throughput, where higher is better, measure the drop:
 
 ```text
 throughput_drop_percent =
@@ -145,9 +145,9 @@ throughput_drop_percent =
     × 100
 ```
 
-Ví dụ:
+Example:
 
-| Metric | Baseline | Instrumented | Thay đổi |
+| Metric | Baseline | Instrumented | Change |
 | --- | ---: | ---: | ---: |
 | API p95 | 180 ms | 188 ms | +4.44% |
 | CPU | 42% | 45% | +7.14% |
@@ -155,15 +155,15 @@ Ví dụ:
 | Throughput | 500 req/s | 490 req/s | -2% |
 | GC pause p99 | 8 ms | 9 ms | +12.5% |
 
-Các số liệu là ví dụ giả định. Với latency, nên ghi cả absolute delta (8 ms) và relative delta (4.44%). Khi baseline gần 0, phần trăm có thể gây hiểu nhầm; dùng absolute delta và phân vị phù hợp.
+These numbers are illustrative. For latency, report both the absolute delta (8 ms) and the relative delta (4.44%). When the baseline is near 0, percentages can mislead; rely on absolute deltas and appropriate percentiles.
 
-Không cộng phần trăm overhead của CPU, latency và allocation thành một con số chung. Chúng có đơn vị và tác động khác nhau.
+Never add CPU, latency, and allocation overhead percentages into a single combined number. They have different units and different operational impacts.
 
-## 8. Đo overhead ở cấp request và cấp operation
+## 8. Measuring Overhead at Request Level and Operation Level
 
-Đo toàn API giúp biết tác động người dùng, nhưng không chỉ ra custom observation nào tốn chi phí.
+Measuring only the overall API shows user impact, but does not identify which custom observation is expensive.
 
-Có thể phân rã một request:
+Break down a request:
 
 ```mermaid
 flowchart TD
@@ -182,15 +182,15 @@ flowchart TD
     H --> J
 ```
 
-Đo span count trên mỗi request, số attributes mỗi span và payload bytes. Nếu một request tạo 60 spans trong khi chỉ có 6 operation nghiệp vụ, hãy kiểm tra instrumentation có bị lặp hoặc tạo span quá chi tiết không.
+Measure spans per request, attributes per span, and payload bytes. If a request creates 60 spans for just 6 business operations, check for duplicate instrumentation or overly granular spans.
 
-Đừng instrument từng getter, từng token hoặc từng vòng lặp nhỏ nếu không có mục tiêu điều tra rõ ràng. Span nên phản ánh operation có ý nghĩa và thời gian đủ lớn để phân tích.
+Do not instrument individual getters, individual tokens, or tight loops without a clear investigative goal. Spans should represent meaningful operations long enough to analyze.
 
-## 9. Custom Observation trong Spring
+## 9. Custom Observations in Spring
 
-Spring Boot thường cung cấp ObservationRegistry đã được cấu hình qua auto-configuration. Có thể inject registry để tạo custom observation cho operation chưa được framework/provider instrument đầy đủ.
+Spring Boot usually provides an `ObservationRegistry` configured via auto-configuration. You can inject this registry to create custom observations for operations not yet fully instrumented by the framework or provider.
 
-Ví dụ instrument một bước retrieval:
+Example instrumenting a retrieval step:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -226,129 +226,129 @@ public class InstrumentedRetriever {
 }
 ```
 
-Đây là ví dụ minh họa. Tên service và SearchRequest/SearchResult là kiểu của ứng dụng. Chỉ tạo custom observation nếu operation chưa được instrument tự động hoặc cần thêm một ranh giới nghiệp vụ có ý nghĩa. Nếu framework đã tạo span cho cùng operation, thêm một span nữa có thể làm trace bị trùng và tăng chi phí.
+This is an illustrative example. Service names and `SearchRequest`/`SearchResult` are application types. Only create a custom observation if the operation is not already auto-instrumented or if you need a meaningful business boundary. If the framework already emits a span for the same operation, adding another span duplicates trace data and increases cost.
 
-Không gắn câu hỏi, prompt, document content, user ID hoặc request ID vào low-cardinality key. Chỉ thêm metadata có tập giá trị nhỏ và được kiểm soát.
+Never attach questions, prompts, document content, user IDs, or request IDs to low-cardinality keys. Only add metadata with a small, controlled set of values.
 
-## 10. Chọn span granularity hợp lý
+## 10. Choosing Sensible Span Granularity
 
-Span quá thô không đủ thông tin để điều tra; span quá nhỏ làm tăng số lượng và chi phí.
+Spans that are too coarse lack investigative detail; spans that are too fine inflate volume and cost.
 
-| Mức instrument | Ví dụ | Khuyến nghị |
+| Instrumentation level | Example | Recommendation |
 | --- | --- | --- |
-| Request | API chat hoặc RAG request | Nên có |
-| Model operation | ChatModel call, embedding call | Nên có |
-| Retrieval operation | Vector search, reranking | Nên có nếu giúp phân tích |
-| Tool execution | Gọi tool có latency/failure riêng | Nên có |
-| Evaluation job | Judge call, result persistence | Nên có |
-| Mỗi token | Một span cho từng token streaming | Tránh trong phần lớn hệ thống |
-| Mỗi attribute access | Span cho getter nhỏ | Không nên |
-| Mỗi document | Span cho từng document nếu top-k lớn | Chỉ khi cần điều tra đặc biệt |
+| Request | Chat or RAG API request | Recommended |
+| Model operation | ChatModel call, embedding call | Recommended |
+| Retrieval operation | Vector search, reranking | Recommended if useful for analysis |
+| Tool execution | Tool call with distinct latency/failures | Recommended |
+| Evaluation job | Judge call, result persistence | Recommended |
+| Per token | One span per streaming token | Avoid in most systems |
+| Per attribute access | Span for a tiny getter | Do not do |
+| Per document | Span per document when top-k is large | Only for special debugging |
 
-Với streaming, dùng một span cho lifecycle của generation/stream và metrics cho token count, time-to-first-token, cancellation. Không tạo span cho từng token nếu không có nhu cầu phân tích đặc biệt.
+For streaming, use one span for the generation/stream lifecycle and metrics for token count, time-to-first-token, and cancellation. Do not create a span for every token unless you have a specialized diagnostic need.
 
-## 11. Cardinality cũng là một loại overhead
+## 11. Cardinality Is Also a Form of Overhead
 
-Metric labels có tập giá trị lớn tạo nhiều time series. Ví dụ tag model với vài model profile có cardinality thấp; tag request ID có giá trị mới cho mỗi request.
+Metric labels with large value sets create many time series. For example, tagging `model` with a few model profiles has low cardinality; tagging `request_id` creates a new value on every request.
 
-| Attribute/tag | Nơi phù hợp | Lưu ý |
+| Attribute/tag | Appropriate place | Notes |
 | --- | --- | --- |
-| provider | Metric + span | Tập giá trị nhỏ |
-| model_profile | Metric + span | Kiểm soát alias |
-| operation | Metric + span | Tập operation hữu hạn |
+| provider | Metric + span | Small value set |
+| model_profile | Metric + span | Controlled aliases |
+| operation | Metric + span | Finite operation set |
 | outcome | Metric + span | success/error/timeout |
-| prompt_version | Span/result store | Metric label chỉ khi tập version được giới hạn |
-| trace_id | Trace/log | Không dùng metric label |
-| request_id | Log/result store | Không dùng metric label |
-| document_id | Trace hoặc secured result reference | Tránh metric label |
-| Prompt/response text | Không nên lưu mặc định | Nhạy cảm, payload lớn |
+| prompt_version | Span/result store | Metric label only if version set is bounded |
+| trace_id | Trace/log | Never a metric label |
+| request_id | Log/result store | Never a metric label |
+| document_id | Trace or secured result reference | Avoid as metric label |
+| Prompt/response text | Do not store by default | Sensitive, large payload |
 
-Cardinality tăng làm memory registry, scrape payload, ingestion CPU và storage index tăng. Overhead có thể xuất hiện ở Prometheus/backend dù CPU của application gần như không đổi.
+Rising cardinality increases registry memory, scrape payload sizes, ingestion CPU, and storage index size. Overhead can appear in Prometheus or the backend even when application CPU barely changes.
 
-## 12. Đo chi phí của exporter riêng biệt
+## 12. Measuring Exporter Cost Separately
 
-Exporter có thể chạy bất đồng bộ, nhưng không miễn phí. Nó sử dụng worker threads, queue, serialization, compression, TLS và network.
+An exporter may run asynchronously, yet it is not free. It consumes worker threads, queues, serialization, compression, TLS, and network bandwidth.
 
-Thiết kế phép đo theo từng lớp:
+Design layered measurements:
 
-1. Tạo span nhưng dùng in-memory exporter.
-2. Bật OTLP exporter với Collector local.
-3. Bật batch processor và queue như cấu hình gần production.
-4. Gửi Collector tới backend thực tế hoặc staging.
-5. So sánh CPU, allocation, queue wait, export duration, network bytes và drop.
+1. Create spans using an in-memory exporter.
+2. Enable the OTLP exporter against a local Collector.
+3. Enable batch processors and queues configured near production settings.
+4. Send from Collector to a real or staging backend.
+5. Compare CPU, allocation, queue wait, export duration, network bytes, and drops.
 
-Nếu exporter bật làm request p95 tăng mạnh, kiểm tra có synchronous processor/handler, forceFlush trên request path, lock contention hoặc queue backpressure hay không.
+If enabling the exporter spikes request p95, check for synchronous processors/handlers, `forceFlush` on the request path, lock contention, or queue backpressure.
 
-Không gọi forceFlush sau mỗi request. Flush thường xuyên làm mất lợi ích batching và tăng network overhead. Dùng lifecycle shutdown hoặc cơ chế flush được thiết kế cho batch boundary.
+Never call `forceFlush` after every request. Frequent flushing defeats batching and drives up network overhead. Rely on lifecycle shutdown or flush hooks designed for batch boundaries.
 
-## 13. Sampling: giảm chi phí nhưng vẫn giữ coverage
+## 13. Sampling: Reducing Cost While Keeping Coverage
 
-Sampling có thể giảm lượng trace được export, nhưng không nhất thiết loại bỏ toàn bộ chi phí instrumentation. Head sampler thường quyết định sớm ở lúc tạo trace; SDK vẫn cần một số thao tác tạo context và kiểm tra sampler.
+Sampling reduces exported trace volume, though it does not necessarily eliminate all instrumentation cost. Head samplers usually decide early at trace creation; the SDK still performs context handling and sampler checks.
 
-Các lựa chọn:
+Options:
 
-- **Always-on:** phù hợp local/test hoặc lưu lượng thấp.
-- **Parent-based ratio:** giữ quyết định sampling từ trace cha và lấy một tỷ lệ trace mới.
-- **Tail sampling:** Collector quyết định giữ trace sau khi quan sát các span; cần bộ nhớ và thời gian chờ để gom đủ trace.
-- **Error/latency-biased policy:** ưu tiên trace lỗi hoặc chậm nếu pipeline hỗ trợ.
-- **Evaluation sampling:** chọn một phần request để chạy judge; đây là sampling workload đánh giá, khác trace sampling.
+- **Always-on:** suitable for local/testing or low traffic.
+- **Parent-based ratio:** preserves the parent trace's sampling decision and samples a fraction of new traces.
+- **Tail sampling:** the Collector decides whether to keep a trace after observing its spans; requires memory and wait time to buffer full traces.
+- **Error/latency-biased policy:** prioritizes error or slow traces when supported by the pipeline.
+- **Evaluation sampling:** selects a subset of requests for judging; this is evaluation workload sampling, distinct from trace sampling.
 
-Không dùng trace sampling để giảm evaluation jobs nếu hai mục tiêu khác nhau. Một request có thể không được export trace nhưng vẫn cần được evaluator chấm, hoặc ngược lại.
+Do not use trace sampling to throttle evaluation jobs when their goals differ. A request whose trace is unsampled may still need to be scored by an evaluator, and vice versa.
 
-Đo đồng thời coverage và overhead ở các tỷ lệ sampling khác nhau, ví dụ 100%, 25%, 10% và 1%. Kiểm tra lỗi hiếm có còn được giữ đủ để điều tra không.
+Measure coverage and overhead together across multiple sampling rates, such as 100%, 25%, 10%, and 1%. Verify that rare errors are still captured frequently enough for investigation.
 
-## 14. Tách instrumentation overhead khỏi model latency
+## 14. Separating Instrumentation Overhead from Model Latency
 
-Model provider thường chiếm phần lớn thời gian của request. Nếu đo end-to-end mà không phân rã span, overhead instrumentation có thể bị che khuất.
+Model providers usually dominate total request latency. Measuring end-to-end without decomposing spans can hide instrumentation overhead.
 
-Ví dụ:
+Example:
 
-- generation latency: 1.200 ms;
+- generation latency: 1,200 ms;
 - retrieval: 90 ms;
-- custom instrumentation và local processing: 2 ms;
-- export async: 4 ms CPU ở worker ngoài request path.
+- custom instrumentation and local processing: 2 ms;
+- async export: 4 ms CPU on an off-request-path worker.
 
-Nếu chỉ nhìn tổng latency 1.292 ms, khó nhận ra phần instrumentation. Dùng controlled mock model có latency ổn định hoặc so sánh hai chế độ trong cùng workload để đo delta.
+Looking only at 1,292 ms total latency makes the instrumentation share hard to spot. Use a controlled mock model with steady latency, or compare modes on the exact same workload to measure the delta.
 
-Ngược lại, không bỏ qua overhead ở tải cao. Một span thêm 0,1 ms có thể nhỏ trên một request nhưng trở thành lượng CPU đáng kể khi có hàng nghìn request/giây.
+Conversely, never ignore overhead at high throughput. Adding 0.1 ms per span looks tiny on one request, yet becomes significant CPU at thousands of requests per second.
 
-## 15. Dùng JFR và profiler để tìm allocation/CPU hotspots
+## 15. Using JFR and Profilers to Find Allocation and CPU Hotspots
 
-Java Flight Recorder (JFR) giúp quan sát CPU samples, allocation, GC, lock contention, thread park và socket activity.
+Java Flight Recorder (JFR) captures CPU samples, allocations, GC, lock contention, thread parks, and socket activity.
 
-Quy trình:
+Workflow:
 
-1. Chạy workload baseline.
-2. Thu JFR trong cùng cửa sổ benchmark.
-3. Bật custom instrumentation và chạy lại cùng workload.
-4. So sánh stack traces xuất hiện trong observation handler, span processor, attribute encoding, exporter và serialization.
-5. Tìm allocation tăng ở map/list/string/byte buffer.
-6. Kiểm tra lock contention và thread scheduling.
-7. Xác nhận bằng một lần chạy lặp lại.
+1. Run the baseline workload.
+2. Capture a JFR recording over the benchmark window.
+3. Enable custom instrumentation and rerun the exact same workload.
+4. Compare stack traces appearing in observation handlers, span processors, attribute encoding, exporters, and serialization.
+5. Spot increased allocations in maps, lists, strings, and byte buffers.
+6. Inspect lock contention and thread scheduling.
+7. Confirm findings with a repeat run.
 
-Profiler có overhead riêng. Dùng cùng cấu hình profiling cho baseline và instrumented run, hoặc đo một lượt không profiler để xác nhận kết quả cuối. Không so số liệu có profiler với số liệu không profiler như hai phép đo tương đương.
+Profilers add their own overhead. Use identical profiling settings for baseline and instrumented runs, or run an unprofiled pass to confirm final numbers. Never compare profiled numbers against unprofiled numbers as equivalent measurements.
 
-JFR hữu ích để tìm vị trí tốn tài nguyên; nó không thay thế load test end-to-end.
+JFR excels at locating resource hotspots; it does not replace an end-to-end load test.
 
-## 16. Microbenchmark và load test trả lời hai câu hỏi khác nhau
+## 16. Microbenchmarks and Load Tests Answer Different Questions
 
-| Phương pháp | Trả lời | Giới hạn |
+| Method | Answers | Limitations |
 | --- | --- | --- |
-| JMH microbenchmark | Một thao tác tạo observation/attribute tốn bao nhiêu ns/op và allocation/op? | Không đại diện toàn bộ Spring request |
-| Integration test | Observation/span có được tạo và export đúng không? | Không đủ tải để đo p99 |
-| Load test | Throughput/latency/CPU thay đổi thế nào dưới tải? | Khó cô lập từng method |
-| Soak test | Queue, memory và storage tăng theo thời gian không? | Tốn thời gian chạy |
-| Production canary | Overhead trên workload thật ra sao? | Cần rollout và rollback an toàn |
+| JMH microbenchmark | How many ns/op and allocations/op does creating an observation/attribute cost? | Does not represent a full Spring request |
+| Integration test | Are observations/spans created and exported properly? | Insufficient load to measure p99 |
+| Load test | How do throughput, latency, and CPU shift under load? | Hard to isolate individual methods |
+| Soak test | Do queues, memory, and storage leak or grow over time? | Time-consuming to run |
+| Production canary | What is the overhead on live traffic? | Requires safe rollout and rollback |
 
-Dùng JMH cho đoạn code thuần như tạo observation hoặc xây attribute map. Dùng load test để quyết định có thể triển khai instrumentation trên service thật hay không.
+Use JMH for pure code paths like creating observations or building attribute maps. Use load tests to decide whether instrumentation is safe to deploy to a live service.
 
-Không benchmark method rất nhỏ bằng một vòng lặp tự viết rồi kết luận; JIT có thể tối ưu bỏ thao tác, dead-code elimination và constant folding làm số liệu sai. Dùng harness phù hợp cho microbenchmark.
+Never benchmark tiny methods using a naive hand-written loop; JIT optimizations, dead-code elimination, and constant folding will skew the numbers. Use an appropriate harness for microbenchmarks.
 
-## 17. Ví dụ bảng benchmark có kiểm soát
+## 17. Example Controlled Benchmark Table
 
-Giả sử chạy cùng workload 200 request/giây, 20 phút, warm-up 5 phút và 3 lần lặp. Kết quả minh họa:
+Suppose we run the same 200 req/s workload for 20 minutes with a 5-minute warm-up and 3 repetitions. Illustrative results:
 
-| Chế độ | API p95 | CPU | Allocation/request | Spans/request | Export drops |
+| Mode | API p95 | CPU | Allocation/request | Spans/request | Export drops |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Baseline | 210 ms | 38% | 105 KB | 0 | 0 |
 | Local recording | 212 ms | 39% | 116 KB | 8 | 0 |
@@ -356,51 +356,51 @@ Giả sử chạy cùng workload 200 request/giây, 20 phút, warm-up 5 phút v�
 | Full Collector | 216 ms | 42% | 121 KB | 8 | 0 |
 | Full + 10% sampling | 212 ms | 39% | 113 KB | 8 created / ~0.8 exported | 0 |
 
-Đây là số liệu giả định để minh họa cách đọc bảng. Cần xác định spans/request là created hay exported. Với sampling, hai đại lượng khác nhau.
+These figures are hypothetical to illustrate reading the table. Clarify whether `Spans/request` counts created or exported spans; under sampling, those two numbers differ.
 
-Nếu API p95 tăng 6 ms nhưng SLO còn dư 100 ms, overhead có thể chấp nhận được; tuy nhiên CPU và allocation cũng cần xem dưới peak load và soak test. Không quyết định chỉ bằng một bảng.
+If API p95 increases by 6 ms while the SLO still has 100 ms of headroom, the overhead may be acceptable; however, CPU and allocation must still be checked under peak load and soak testing. Never decide from a single table alone.
 
-## 18. Đặt instrumentation budget
+## 18. Setting an Instrumentation Budget
 
-Một team có thể định nghĩa ngân sách cho instrumentation:
+A team can define an internal budget for instrumentation:
 
-| Chỉ số | Ví dụ budget nội bộ |
+| Indicator | Example internal budget |
 | --- | --- |
-| API p95 regression | Không quá 2–3% ở workload chuẩn |
-| CPU increase | Không quá 5% tương đối |
-| Allocation/request | Không tăng quá 10% nếu không có lợi ích rõ |
-| Dropped spans | Trong ngân sách đã định, ưu tiên 0 ở tải bình thường |
-| Queue utilization | Không tăng liên tục trong steady state |
-| Telemetry delivery freshness | Nằm trong cửa sổ vận hành |
-| Cardinality | Giữ trong giới hạn backend đã thống nhất |
+| API p95 regression | No more than 2–3% on standard workload |
+| CPU increase | No more than 5% relative |
+| Allocation/request | No more than 10% increase without clear benefit |
+| Dropped spans | Within defined budget, ideally 0 under normal load |
+| Queue utilization | Must not grow continuously in steady state |
+| Telemetry delivery freshness | Within operational window |
+| Cardinality | Within agreed backend limits |
 
-Đây chỉ là ví dụ, không phải tiêu chuẩn chung. Budget cần xuất phát từ SLO hiện có, capacity, chi phí backend và giá trị điều tra mà instrumentation mang lại.
+These are examples, not universal standards. Budgets must derive from your existing SLOs, capacity headroom, backend costs, and the diagnostic value instrumentation provides.
 
-Một custom span có thể đáng chi phí nếu giúp phát hiện lỗi production khó tái hiện. Ngược lại, hàng chục attributes không được query hoặc sử dụng có thể bỏ đi.
+A custom span can be worth its cost if it helps diagnose hard-to-reproduce production bugs. Conversely, dozens of attributes that nobody queries or uses can be removed.
 
-## 19. Phân tích overhead theo từng chiều
+## 19. Analyzing Overhead Across Dimensions
 
-Khi kết quả xấu đi, đọc theo symptom:
+When numbers regress, diagnose by symptom:
 
-| Symptom | Khả năng | Hướng điều tra |
+| Symptom | Likely cause | Investigation path |
 | --- | --- | --- |
-| CPU tăng, latency ổn định | Serialization/attribute processing | JFR CPU profile |
-| Allocation và GC tăng | Nhiều span/event/string | JFR allocation, span count |
-| p99 tăng mạnh | Synchronous handler hoặc contention | Thread/lock profile |
-| Queue tăng | Exporter chậm hơn producer | Export throughput, backend latency |
-| Drops tăng | Queue capacity hoặc backend outage | SDK/Collector queue |
-| Backend cost tăng | Cardinality hoặc payload lớn | Series count, bytes/span |
-| Chỉ heavy RAG chậm | Context/attributes quá lớn | Payload size và operation count |
-| Streaming chậm | Per-token instrumentation hoặc blocking | Stream lifecycle/profile |
-| Metrics endpoint nặng | Quá nhiều meter/series | Registry size, scrape payload |
+| CPU rises, latency stays flat | Serialization/attribute processing | JFR CPU profile |
+| Allocation and GC rise | Excessive spans/events/strings | JFR allocations, span count |
+| p99 spikes sharply | Synchronous handler or contention | Thread/lock profile |
+| Queue grows | Exporter slower than producer | Export throughput, backend latency |
+| Drops rise | Queue capacity or backend outage | SDK/Collector queues |
+| Backend cost rises | Cardinality or large payloads | Series count, bytes/span |
+| Only heavy RAG slows down | Oversized context/attributes | Payload size and operation counts |
+| Streaming slows down | Per-token instrumentation or blocking | Stream lifecycle/profile |
+| Metrics endpoint heavy | Too many meters/series | Registry size, scrape payload |
 
-Luôn kiểm tra số request và số operation. Nếu traffic tăng gấp đôi, CPU tăng gấp đôi không nhất thiết là instrumentation regression.
+Always check request counts and operation counts. If traffic doubles, doubled CPU is not necessarily an instrumentation regression.
 
-## 20. Dashboard và PromQL minh họa
+## 20. Illustrative Dashboards and PromQL
 
-Metric names dưới đây là ví dụ do ứng dụng hoặc exporter định nghĩa. Cần thay theo registry thực tế.
+The metric names below are examples defined by an application or exporter. Substitute names matching your actual registry.
 
-**CPU process:**
+**Process CPU:**
 
 ```promql
 avg_over_time(process_cpu_usage[5m])
@@ -417,19 +417,19 @@ histogram_quantile(
 )
 ```
 
-**Allocation rate nếu có JVM allocation metric:**
+**Allocation rate (if JVM allocation metrics are available):**
 
 ```promql
 rate(jvm_gc_memory_allocated_bytes_total[5m])
 ```
 
-**Số span export thất bại ở Collector** (tên series tùy phiên bản):
+**Collector failed span exports** (series name depends on version):
 
 ```promql
 sum(rate(otelcol_exporter_send_failed_spans[5m]))
 ```
 
-**Span count trên mỗi request** nếu app có metric tương ứng:
+**Spans per request** (if the app exposes the corresponding metric):
 
 ```promql
 sum(rate(app_ai_spans_created_total[5m]))
@@ -437,79 +437,79 @@ sum(rate(app_ai_spans_created_total[5m]))
 clamp_min(sum(rate(http_server_requests_seconds_count[5m])), 1)
 ```
 
-Dashboard nên hiển thị baseline và instrumented cohort theo application/instrumentation version, nhưng tránh dùng request ID, trace ID hoặc checksum làm labels.
+Dashboards should compare baseline and instrumented cohorts by application/instrumentation version, while avoiding request IDs, trace IDs, or checksums as labels.
 
-## 21. Kiểm tra overhead trong production bằng canary
+## 21. Verifying Overhead in Production with a Canary
 
-Sau khi benchmark staging đạt, rollout theo từng bước:
+Once staging benchmarks pass, roll out incrementally:
 
-1. Deploy instrumentation mới trên một nhóm canary nhỏ.
-2. Giữ cùng model/prompt/retrieval version nếu mục tiêu là đo instrumentation.
-3. So sánh latency, throughput, CPU, allocation, GC và exporter drops với control cohort.
-4. Kiểm tra trace coverage, span count và backend ingestion cost.
-5. Tăng tỷ lệ nếu overhead nằm trong budget.
-6. Rollback instrumentation nếu SLO bị ảnh hưởng hoặc queue/drop vượt ngưỡng.
-7. Lưu version và kết quả benchmark để lần sau so sánh.
+1. Deploy the new instrumentation to a small canary group.
+2. Keep model/prompt/retrieval versions identical if your goal is to measure instrumentation.
+3. Compare latency, throughput, CPU, allocation, GC, and exporter drops against the control cohort.
+4. Check trace coverage, span counts, and backend ingestion cost.
+5. Expand rollout if overhead stays within budget.
+6. Roll back instrumentation if SLOs suffer or queues/drops exceed thresholds.
+7. Save versions and benchmark results for future comparisons.
 
-Nếu traffic canary và control khác phân bố, cần stratify theo operation, model profile, token volume và region. Không kết luận instrumentation chậm chỉ vì canary tình cờ nhận nhiều prompt dài.
+If canary and control traffic differ in distribution, stratify by operation, model profile, token volume, and region. Never blame instrumentation for slowness simply because the canary happened to receive longer prompts.
 
-## 22. Bảo mật và chất lượng dữ liệu khi tối ưu
+## 22. Security and Data Quality When Optimizing
 
-Giảm overhead không nên làm mất semantics hoặc đưa dữ liệu nhạy cảm vào nơi không cần thiết.
+Reducing overhead must never sacrifice semantics or leak sensitive data into inappropriate places.
 
-- Không lưu toàn bộ prompt/completion để tránh tạo attribute lớn.
-- Không đưa user/document/request ID vào metric labels.
-- Giữ các field cần cho correlation nhưng dùng trace/log có kiểm soát.
-- Không xóa span error quan trọng chỉ để giảm volume mà không đánh giá ảnh hưởng điều tra.
-- Sampling phải có version và coverage metric.
-- Không thay unit/meaning của metric tại chỗ khi tối ưu.
-- Kiểm tra redaction trước khi gửi telemetry tới backend bên ngoài.
+- Do not store full prompts/completions to avoid creating large attributes.
+- Do not put user/document/request IDs into metric labels.
+- Keep fields needed for correlation in controlled traces/logs.
+- Do not strip critical error spans just to cut volume without assessing diagnostic impact.
+- Sampling policies must be versioned and accompanied by coverage metrics.
+- Do not change a metric's unit or meaning in place while optimizing.
+- Verify redaction before sending telemetry to external backends.
 
-Một instrumentation nhẹ nhưng ghi sai usage hoặc che mất lỗi sẽ gây hại hơn một instrumentation có overhead nhỏ nhưng đo đúng.
+Lightweight instrumentation that misreports usage or hides errors does more harm than instrumentation with modest overhead that measures accurately.
 
-## 23. Checklist hoàn thành phép đo
+## 23. Measurement Completion Checklist
 
-- [ ] Baseline và instrumented build dùng cùng business logic.
-- [ ] JVM, hardware/container limits và workload được giữ ổn định.
-- [ ] Có warm-up và nhiều lần lặp.
-- [ ] Đo p50/p95/p99, throughput, CPU và allocation.
-- [ ] Đo GC, heap, threads và network.
-- [ ] Đếm spans/request, attributes/span và payload bytes.
-- [ ] Đo SDK queue, exporter, Collector và backend.
-- [ ] Tách created spans khỏi sampled/exported spans.
-- [ ] Kiểm tra cardinality và storage cost.
-- [ ] Có profiling evidence cho hotspot lớn.
-- [ ] So sánh với instrumentation budget.
-- [ ] Có canary và rollback plan.
-- [ ] Lưu application/SDK/Collector/instrumentation versions.
+- [ ] Baseline and instrumented builds run identical business logic.
+- [ ] JVM, hardware/container limits, and workload are held constant.
+- [ ] Warm-up and multiple repetitions are included.
+- [ ] p50/p95/p99, throughput, CPU, and allocation are measured.
+- [ ] GC, heap, threads, and network are measured.
+- [ ] Spans/request, attributes/span, and payload bytes are counted.
+- [ ] SDK queues, exporter, Collector, and backend are measured.
+- [ ] Created spans are tracked separately from sampled/exported spans.
+- [ ] Cardinality and storage costs are verified.
+- [ ] Profiling evidence exists for major hotspots.
+- [ ] Results are compared against the instrumentation budget.
+- [ ] Canary and rollback plans are ready.
+- [ ] Application/SDK/Collector/instrumentation versions are recorded.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-1. **Baseline:** thiết kế benchmark cho endpoint RAG với 200 request/giây.
-2. **Isolation:** tạo bốn chế độ baseline, local recording, async exporter và full Collector.
-3. **Span granularity:** một request tạo 80 spans. Xác định span nào trùng hoặc quá nhỏ.
-4. **Observation:** thêm custom Observation quanh retrieval và đo span count.
-5. **Cardinality:** dự đoán tác động khi thêm request ID vào metric tag.
-6. **Allocation:** JFR cho thấy String/Map allocation tăng sau instrumentation. Đề xuất cách giảm.
-7. **Sampling:** so sánh 100%, 25%, 10% sampling về CPU, coverage và storage.
-8. **Exporter:** mô phỏng Collector chậm và đo queue/drop.
-9. **Streaming:** so sánh một span cho stream lifecycle với một span cho mỗi token.
-10. **Microbenchmark:** xác định đoạn code nào phù hợp JMH và đoạn nào phải dùng load test.
-11. **Overhead math:** baseline p95 150 ms, instrumented p95 156 ms. Tính absolute và relative overhead.
-12. **Budget:** đặt instrumentation budget dựa trên SLO và capacity.
-13. **Canary:** thiết kế control/canary cohort để không nhầm khác biệt traffic với overhead.
-14. **Profiler:** chọn JFR events để điều tra CPU, allocation và lock contention.
-15. **Review:** quyết định bỏ một custom span nếu nó không được sử dụng trong dashboard hay incident runbook.
+1. **Baseline:** design a benchmark for a RAG endpoint at 200 requests/second.
+2. **Isolation:** set up four modes: baseline, local recording, async exporter, and full Collector.
+3. **Span granularity:** a single request emits 80 spans. Identify which spans are redundant or overly fine-grained.
+4. **Observation:** add a custom Observation around retrieval and measure span counts.
+5. **Cardinality:** predict the impact of adding request ID to a metric tag.
+6. **Allocation:** JFR shows String/Map allocations rising after instrumentation. Propose ways to reduce them.
+7. **Sampling:** compare 100%, 25%, and 10% sampling on CPU, coverage, and storage.
+8. **Exporter:** simulate a slow Collector and measure queue buildup and drops.
+9. **Streaming:** compare one span per stream lifecycle against one span per token.
+10. **Microbenchmark:** determine which code fits JMH vs. which requires a load test.
+11. **Overhead math:** baseline p95 is 150 ms, instrumented p95 is 156 ms. Compute absolute and relative overhead.
+12. **Budget:** define an instrumentation budget grounded in SLOs and capacity.
+13. **Canary:** design control/canary cohorts so traffic differences are not mistaken for overhead.
+14. **Profiler:** choose JFR events to investigate CPU, allocation, and lock contention.
+15. **Review:** decide to remove a custom span if it is unused in dashboards and incident runbooks.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, metrics và tracing integration.
-- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer MeterRegistry, meter và exporter.
-- [Spring Framework – Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation API và custom instrumentation.
-- [Micrometer Observation – Concepts](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, handlers, conventions và context.
-- [OpenTelemetry – Trace SDK](https://opentelemetry.io/docs/specs/otel/trace/sdk/): span processor, sampling và exporter behavior.
-- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queue, retry và exporter pipeline.
-- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-api.html): profiling CPU, allocation, GC và runtime events.
-- [JMH](https://openjdk.org/projects/code-tools/jmh/): microbenchmark harness cho JVM.
+- [Spring Boot – Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry, metrics, and tracing integration.
+- [Spring Boot – Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer MeterRegistry, meters, and exporters.
+- [Spring Framework – Observability](https://docs.spring.io/spring-framework/reference/integration/observability.html): Observation API and custom instrumentation.
+- [Micrometer Observation – Concepts](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, handlers, conventions, and context.
+- [OpenTelemetry – Trace SDK](https://opentelemetry.io/docs/specs/otel/trace/sdk/): span processors, sampling, and exporter behavior.
+- [OpenTelemetry Collector – Resiliency](https://opentelemetry.io/docs/collector/resiliency/): queues, retries, and exporter pipelines.
+- [Java Flight Recorder](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-api.html): profiling CPU, allocation, GC, and runtime events.
+- [JMH](https://openjdk.org/projects/code-tools/jmh/): microbenchmark harness for the JVM.
 
-> **Ghi chú kiểm chứng:** Các metric app.ai.*, budget, benchmark table và ví dụ Observation trong bài là hướng dẫn minh họa. Tên metric JVM/Collector, cấu hình exporter và API phụ thuộc phiên bản Spring Boot, Micrometer, OpenTelemetry SDK/Collector và JDK. Hãy xác minh API theo dependency thực tế, chạy benchmark có đối chứng trong staging và ghi lại môi trường đo. Bài viết là hướng dẫn đo overhead, chưa phải kết quả benchmark của hệ thống thực tế.
+> **Verification Note:** The `app.ai.*` metrics, budgets, benchmark tables, and Observation examples in this guide are illustrative. JVM/Collector metric names, exporter configurations, and APIs depend on your Spring Boot, Micrometer, OpenTelemetry SDK/Collector, and JDK versions. Verify APIs against your actual dependencies, run controlled benchmarks in staging, and document the test environment. This article is an overhead measurement guide, not benchmark output from a live system.

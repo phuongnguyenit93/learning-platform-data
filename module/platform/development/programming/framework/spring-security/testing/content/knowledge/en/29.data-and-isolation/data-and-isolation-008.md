@@ -1,105 +1,105 @@
-# Kiểm tra truy cập tài nguyên của người dùng hoặc tenant khác
+# Testing Access to Another User's or Tenant's Resources
 
-## 1. Bài toán: đăng nhập đúng vẫn có thể đọc nhầm dữ liệu người khác
+## 1. Problem: Properly Logged-In Users Can Still Read Someone Else's Data
 
-Một API trả về tài liệu theo mã định danh:
+An API returns a document by identifier:
 
 ```http
 GET /api/documents/101 HTTP/1.1
-Authorization: Bearer <access-token-cua-alice>
+Authorization: Bearer <alices-access-token>
 ```
 
-Nếu controller chỉ kiểm tra rằng người gọi **đã đăng nhập**, rồi dùng `repository.findById(101)`, Alice có thể thay `101` bằng mã của Bob hoặc của một tenant khác. Đây là lỗi kiểm soát truy cập ở cấp đối tượng, thường được gọi là **Broken Object Level Authorization (BOLA)** hoặc **Insecure Direct Object Reference (IDOR)**. Việc có một ID khó đoán, JWT hợp lệ hay role `USER` không tự bảo đảm quyền đối với **từng tài nguyên**.
+If the controller only checks that the caller **is logged in** and then calls `repository.findById(101)`, Alice can swap `101` for Bob's ID or another tenant's ID. This is an object-level access control flaw, commonly known as **Broken Object Level Authorization (BOLA)** or **Insecure Direct Object Reference (IDOR)**. Having an unpredictable ID, a valid JWT, or `ROLE_USER` does not automatically guarantee permission for **each individual resource**.
 
-Trong hệ thống nhiều tenant, lỗi có thể xảy ra ở hai ranh giới độc lập:
+In multi-tenant systems, flaws can happen across two independent boundaries:
 
-- **Ranh giới người sở hữu:** Alice và Bob thuộc cùng tenant, nhưng một tài liệu chỉ cho phép chủ sở hữu đọc.
-- **Ranh giới tenant:** Alice của tenant `alpha` không được đọc bản ghi thuộc tenant `beta`, kể cả khi trùng mã user, email, role hoặc có scope đọc tài liệu.
+- **Owner boundary:** Alice and Bob belong to the same tenant, yet a document allows only its owner to read it.
+- **Tenant boundary:** Alice in tenant `alpha` must never read records belonging to tenant `beta`, even when matching user ID, email, role, or having the document read scope.
 
-Bài học thuộc chương **Dữ liệu và cô lập** trong module **SPRING_SECURITY_TESTING**. Ta sẽ kiểm chứng chính sách truy cập dữ liệu bằng `spring-security-test`, `MockMvc` và `WebTestClient`, các danh tính giả lập qua `SecurityContext`, `@WithMockUser`, JWT/OAuth2/OIDC, cùng các tình huống HTTP **401/403/404/200**. Trọng tâm không chỉ là “API trả lỗi”, mà còn là **không đọc, sửa, xóa hoặc tiết lộ dữ liệu của người dùng/tenant khác**.
+This lesson belongs to the **Data and Isolation** chapter in the **SPRING_SECURITY_TESTING** module. We will verify data access policies using `spring-security-test`, `MockMvc`, and `WebTestClient`, mocked identities via `SecurityContext`, `@WithMockUser`, JWT/OAuth2/OIDC, along with HTTP **401/403/404/200** scenarios. The focus is not only "the API returns an error", but also **never reading, modifying, deleting, or disclosing another user's or tenant's data**.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định quyền truy cập ở **cấp bản ghi** thay vì chỉ kiểm tra role/scope chung.
-2. Viết truy vấn luôn có `tenantId` và `ownerSubject` khi chính sách yêu cầu cả hai.
-3. Dựng các fixture Alice/Bob và tenant alpha/beta để test truy cập chéo.
-4. Giải thích khi nào từ chối bằng `403 Forbidden`, khi nào trả `404 Not Found` để hạn chế lộ sự tồn tại.
-5. Kiểm thử Servlet bằng `MockMvc` với `jwt()` và Reactive bằng `WebTestClient.mutateWith(mockJwt())`.
-6. Kiểm tra **tác động dữ liệu thực** sau PUT/PATCH/DELETE, không dừng ở status code.
-7. Phân biệt mock authentication với kiểm chứng chữ ký JWT, tenant claim và ánh xạ quyền qua decoder thực.
-8. Thiết kế test database/fixture để các test không lẫn dữ liệu hoặc phụ thuộc thứ tự chạy.
+1. Enforce access control at the **record level** instead of only checking broad roles/scopes.
+2. Write queries that always include `tenantId` and `ownerSubject` when policy requires both.
+3. Build Alice/Bob and alpha/beta tenant fixtures to test cross-access.
+4. Explain when to deny with `403 Forbidden` versus returning `404 Not Found` to limit existence disclosure.
+5. Test Servlet apps via `MockMvc` with `jwt()` and Reactive apps via `WebTestClient.mutateWith(mockJwt())`.
+6. Verify **actual data impact** after PUT/PATCH/DELETE, not stopping at status codes.
+7. Distinguish mock authentication from real JWT signature verification, tenant claims, and authority mapping through a real decoder.
+8. Design test databases/fixtures so tests never mix data or depend on execution order.
 
-## 2. Mô hình ví dụ và hợp đồng phân quyền
+## 2. Example Model and Authorization Contract
 
-Xét hệ thống quản lý tài liệu. Mỗi bản ghi có những trường tối thiểu:
+Consider a document management system. Each record has minimal fields:
 
-| ID | Tenant | Người sở hữu (`ownerSubject`) | Tên tài liệu |
+| ID | Tenant | Owner (`ownerSubject`) | Document Title |
 |---|---|---|---|
 | `101` | `alpha` | `alice` | `alpha-alice-plan` |
 | `102` | `alpha` | `bob` | `alpha-bob-budget` |
 | `201` | `beta` | `alice` | `beta-alice-contract` |
 | `202` | `beta` | `carol` | `beta-carol-notes` |
 
-Ở đây có **hai người cùng subject `alice` nhưng thuộc hai tenant khác nhau**. Dữ liệu này được chọn có chủ đích: nếu truy vấn chỉ kiểm tra `ownerSubject = alice` mà quên tenant, phép thử phải phát hiện lỗi.
+Here **two users share subject `alice` across two different tenants**. This dataset is chosen deliberately: if a query checks only `ownerSubject = alice` and forgets the tenant, the test will catch the bug.
 
-Giả sử chính sách của `GET /api/documents/{id}` là:
+Suppose the policy for `GET /api/documents/{id}` is:
 
-- Người gọi phải có JWT đã được xác thực.
-- Authentication phải có authority `SCOPE_docs:read`.
-- JWT phải mang `sub` và `tenant_id` có giá trị hợp lệ, được lấy từ nguồn tin cậy.
-- Chỉ được đọc tài liệu có **`document.tenantId = principal.tenant_id` và `document.ownerSubject = principal.sub`**.
-- Với tài liệu không tồn tại **hoặc** tồn tại nhưng không thuộc phạm vi được đọc, trả `404` theo chính sách che giấu sự tồn tại.
-- Khi chưa được xác thực: `401`. Khi đã xác thực nhưng thiếu scope hoặc claim danh tính bắt buộc: `403`.
+- Caller must present an authenticated JWT.
+- `Authentication` must hold authority `SCOPE_docs:read`.
+- JWT must carry valid `sub` and `tenant_id` values from a trusted source.
+- Only documents where **`document.tenantId = principal.tenant_id` and `document.ownerSubject = principal.sub`** may be read.
+- For nonexistent documents **or** existing documents outside the allowed scope, return `404` per an existence-hiding policy.
+- When unauthenticated: `401`. When authenticated yet missing the scope or required identity claim: `403`.
 
-### 2.1. Ma trận quyền mong đợi
+### 2.1. Expected Permission Matrix
 
-| Người gọi | Tenant claim | Authority | ID yêu cầu | Kết quả |
+| Caller | Tenant Claim | Authority | Requested ID | Outcome |
 |---|---|---|---|---|
 | Alice | `alpha` | `SCOPE_docs:read` | `101` | 200 |
-| Alice | `alpha` | `SCOPE_docs:read` | `102` | 404: tài liệu Bob cùng tenant |
-| Alice | `alpha` | `SCOPE_docs:read` | `201` | 404: Alice ở tenant khác |
+| Alice | `alpha` | `SCOPE_docs:read` | `102` | 404: Bob's document in same tenant |
+| Alice | `alpha` | `SCOPE_docs:read` | `201` | 404: Alice in another tenant |
 | Alice | `beta` | `SCOPE_docs:read` | `201` | 200 |
 | Bob | `alpha` | `SCOPE_docs:read` | `102` | 200 |
 | Bob | `alpha` | `SCOPE_docs:read` | `101` | 404 |
-| Alice | `alpha` | `SCOPE_profile` | `101` | 403: thiếu scope |
-| Alice | thiếu `tenant_id` | `SCOPE_docs:read` | `101` | 403: danh tính không đủ thông tin |
+| Alice | `alpha` | `SCOPE_profile` | `101` | 403: missing scope |
+| Alice | missing `tenant_id` | `SCOPE_docs:read` | `101` | 403: incomplete identity info |
 | Anonymous | — | — | `101` | 401 |
-| Alice | `alpha` | `SCOPE_docs:read` | `999` | 404: tài liệu không tồn tại |
+| Alice | `alpha` | `SCOPE_docs:read` | `999` | 404: nonexistent document |
 
-Đây là **hợp đồng minh họa của ứng dụng**, không phải quy tắc HTTP cố định của mọi hệ thống. Một API khác có thể trả `403` khi người dùng đã xác thực nhưng không có quyền đọc một tài nguyên. Tuy nhiên, nên có chính sách nhất quán, không vô tình để status/body/thời gian phản hồi tiết lộ tài liệu ngoài phạm vi.
+This is an **illustrative application contract**, not a fixed HTTP rule for all systems. Another API might return `403` when an authenticated user lacks access to a resource. Regardless, maintain a consistent policy and never let status, body, or response timing leak out-of-scope documents.
 
-### 2.2. Authorization gồm nhiều lớp, không phải một if
+### 2.2. Authorization Has Multiple Layers, Not One `if`
 
 ```mermaid
 flowchart TD
-    A["GET /api/documents/{id}"] --> B{"Có Authentication hợp lệ?"}
-    B -->|Không| U["401 Unauthorized"]
-    B -->|Có| C{"Có SCOPE_docs:read?"}
-    C -->|Không| F["403 Forbidden"]
-    C -->|Có| D{"sub và tenant_id tin cậy, hợp lệ?"}
-    D -->|Không| F
-    D -->|Có| E["Truy vấn ID + tenant_id + ownerSubject"]
-    E -->|Không tìm thấy| N["404 Not Found"]
-    E -->|Có bản ghi đúng phạm vi| O["200 và dữ liệu được phép"]
+    A["GET /api/documents/{id}"] --> B{"Valid Authentication?"}
+    B -->|No| U["401 Unauthorized"]
+    B -->|Yes| C{"Has SCOPE_docs:read?"}
+    C -->|No| F["403 Forbidden"]
+    C -->|Yes| D{"Trusted, valid sub and tenant_id?"}
+    D -->|No| F
+    D -->|Yes| E["Query ID + tenant_id + ownerSubject"]
+    E -->|Not found| N["404 Not Found"]
+    E -->|Record in scope| O["200 and permitted data"]
 ```
 
-Một role/scope chỉ là bước kiểm soát **chức năng**. Truy vấn có phạm vi tenant và owner mới kiểm soát **đối tượng cụ thể**. Phép thử cần kiểm chứng cả hai.
+A role/scope only controls **functional capability**. A tenant- and owner-scoped query controls the **specific object**. Tests must verify both.
 
-## 3. Tenant identity phải đến từ nguồn được tin cậy
+## 3. Tenant Identity Must Come from a Trusted Source
 
-Ở ví dụ này, danh tính được lấy từ authentication JWT:
+In this example, identity is read from the JWT authentication:
 
 ```java
 String subject = jwt.getSubject();
 Object tenantClaim = jwt.getClaim("tenant_id");
 ```
 
-Giá trị `tenant_id` chỉ đáng tin khi:
+The `tenant_id` value is only trustworthy when:
 
-1. Request đã đi qua Resource Server, chữ ký/token hợp lệ được xác minh theo issuer, audience, thời gian và quy tắc của ứng dụng.
-2. Claim được phát hành hoặc ánh xạ bởi nguồn định danh đáng tin, không được ghi đè bằng input tùy ý của người gọi.
-3. Nếu ứng dụng cho phép **chuyển tenant đang hoạt động**, việc chuyển tenant phải kiểm tra membership/role thực tế; không chỉ tin một ID tenant do browser gửi.
-4. Ánh xạ `sub` sang user nội bộ phải xét đúng phạm vi định danh; trong nhiều hệ thống, cần cặp `(issuer, subject)` để tránh nhầm người dùng giữa các issuer.
+1. The request passed through the Resource Server, verifying signature/token validity against issuer, audience, timestamps, and app rules.
+2. The claim is issued or mapped by a trusted identity source and cannot be overridden by arbitrary caller input.
+3. If the app permits **switching the active tenant**, switching checks real membership/roles—never trusting a browser-supplied tenant ID alone.
+4. Mapping `sub` to an internal user respects the identity scope; many systems require the `(issuer, subject)` pair to avoid colliding users across issuers.
 
 **Anti-pattern:**
 
@@ -107,20 +107,20 @@ Giá trị `tenant_id` chỉ đáng tin khi:
 @GetMapping("/api/documents/{id}")
 DocumentView read(@PathVariable Long id,
                   @RequestHeader("X-Tenant-Id") String tenantId) {
-    // Sai nếu X-Tenant-Id có thể do client tùy ý chọn!
+    // Wrong if X-Tenant-Id can be freely chosen by the client!
     return repository.findByIdAndTenantId(id, tenantId)
         .map(DocumentView::from)
         .orElseThrow();
 }
 ```
 
-Header `X-Tenant-Id` có thể hữu ích như **yêu cầu lựa chọn tenant**, nhưng không phải bằng chứng người gọi được phép truy cập tenant đó. Nếu sử dụng header, server phải đối chiếu lựa chọn với các tenant mà principal thực sự được cấp quyền, hoặc dùng tenant đã được xác lập từ authentication đáng tin.
+The `X-Tenant-Id` header can be useful as a **tenant selection request**, not proof that the caller may access that tenant. When using a header, the server must cross-check the selection against the tenants the principal is truly granted, or derive the tenant from trusted authentication.
 
-Trong `spring-security-test`, helper `jwt()` hoặc `mockJwt()` có thể đặt claim `tenant_id` tùy ý để tạo fixture. Vì thế các phép thử dùng mock **không tự chứng minh claim của token thật đã được phát hành và xác minh đúng**. Cần bổ sung test decoder/token thực ở mức tích hợp.
+In `spring-security-test`, `jwt()` or `mockJwt()` helpers can set any `tenant_id` claim to build fixtures. Therefore mock tests **do not prove real token claims were properly issued and verified**. Add integration-level decoder/real-token tests.
 
-## 4. Sai lầm thường gặp: tra cứu theo ID rồi mới xét chủ sở hữu
+## 4. Common Mistake: Looking Up by ID Before Checking Ownership
 
-Mẫu code dễ dẫn đến IDOR:
+Code pattern that leads to IDOR:
 
 ```java
 Document doc = repository.findById(id)
@@ -130,9 +130,9 @@ Document doc = repository.findById(id)
 return new DocumentView(doc.getId(), doc.getTitle());
 ```
 
-Dù endpoint đã có `.authenticated()` hoặc `hasAuthority("SCOPE_docs:read")`, code vẫn chưa xét tenant và owner.
+Even if the endpoint has `.authenticated()` or `hasAuthority("SCOPE_docs:read")`, the code ignores tenant and owner.
 
-Một cải tiến nhưng còn nhiều rủi ro:
+An improvement that still carries risk:
 
 ```java
 Document doc = repository.findById(id)
@@ -146,9 +146,9 @@ if (!doc.getTenantId().equals(tenantFromJwt)
 return new DocumentView(doc.getId(), doc.getTitle());
 ```
 
-Cách này có thể chặn response trái phép nếu kiểm tra cẩn thận, nhưng đã **tải một bản ghi ngoài phạm vi** vào application trước khi xét quyền. Các bước logging, cache, event hoặc mapping sai vị trí có thể khiến dữ liệu lộ ra. Với list/search/update/delete, việc phân quyền ở tầng ứng dụng sau truy vấn còn dễ bỏ sót.
+This can block unauthorized responses if checked carefully, yet it **loaded an out-of-scope record** into the application before evaluating permissions. Logging, caching, events, or misplaced mapping can still leak the data. For list/search/update/delete paths, post-query app-layer checks are even easier to miss.
 
-**Ưu tiên mô hình truy vấn đã gắn phạm vi người dùng/tenant ngay từ đầu.**
+**Prefer queries scoped to the user/tenant from the start.**
 
 ```java
 Optional<Document> document =
@@ -156,14 +156,14 @@ Optional<Document> document =
         id, tenantId, subject);
 ```
 
-Nếu không thỏa đồng thời cả ba điều kiện, repository không trả bản ghi cho service. Đối với hệ thống có phân cấp quyền hoặc policy phức tạp, có thể cần predicate/specification động, row-level security ở database hoặc tầng policy chuyên dụng. Dù dùng kỹ thuật nào, test vẫn phải chứng minh **đọc chéo tenant và đọc chéo owner bị từ chối**.
+Unless all three conditions match simultaneously, the repository never returns the record to the service. For systems with role hierarchies or complex policies, you may need dynamic predicates/specifications, database row-level security, or a dedicated policy layer. Regardless of technique, tests must prove **cross-tenant and cross-owner reads are denied**.
 
-## 5. Ví dụ Servlet + JPA: kiểm tra quyền ngay trong truy vấn
+## 5. Servlet + JPA Example: Enforcing Permissions Inside the Query
 
-Đây là ứng dụng mẫu độc lập dùng Spring Boot 3, Java 17+, Spring MVC, Spring Security 6 và Spring Data JPA. Có thể sử dụng H2/Testcontainers làm database kiểm thử.
+This standalone sample uses Spring Boot 3, Java 17+, Spring MVC, Spring Security 6, and Spring Data JPA. H2 or Testcontainers can serve as the test database.
 
 ```kotlin
-// build.gradle.kts — các dependency liên quan
+// build.gradle.kts — relevant dependencies
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-web")
     implementation("org.springframework.boot:spring-boot-starter-security")
@@ -177,7 +177,7 @@ dependencies {
 }
 ```
 
-### 5.1. Entity và repository
+### 5.1. Entity and Repository
 
 ```java
 @Entity
@@ -224,9 +224,9 @@ interface DocumentRepository extends JpaRepository<Document, Long> {
 }
 ```
 
-Spring Data JPA có thể tạo truy vấn từ tên method. Khi làm việc với schema thực, cần index phù hợp với mẫu truy vấn (`tenant_id`, `owner_subject`, `id`) và cân nhắc unique/primary key theo mô hình tenant. **Không** mặc định `id` luôn duy nhất toàn hệ thống nếu dữ liệu thực dùng khóa tổng hợp (`tenant_id`, `id`).
+Spring Data JPA derives the query from the method name. On a real schema, add indexes matching query patterns (`tenant_id`, `owner_subject`, `id`) and evaluate unique/primary keys for your tenant model. **Never** assume `id` is globally unique if production data uses a composite key `(tenant_id, id)`.
 
-### 5.2. Service xác minh claim và chỉ trả tài liệu trong phạm vi
+### 5.2. Service Verifying Claims and Returning Only In-Scope Documents
 
 ```java
 @Service
@@ -260,16 +260,16 @@ class DocumentAccessService {
 record DocumentView(Long id, String title) {}
 ```
 
-Quy tắc ở đây cố ý **fail closed**:
+The rule here intentionally **fails closed**:
 
-- `tenant_id` thiếu, rỗng hoặc không phải `String` → không truy cập dữ liệu.
-- `sub` thiếu hoặc rỗng → không truy cập dữ liệu.
-- Chỉ query bằng cả `id`, `tenantId`, `ownerSubject`.
-- DTO chỉ chứa những trường được phép trả; không trả toàn bộ entity chứa tenant/owner hoặc dữ liệu mật ngoài nhu cầu.
+- Missing, blank, or non-`String` `tenant_id` → no data access.
+- Missing or blank `sub` → no data access.
+- Query strictly by `id`, `tenantId`, and `ownerSubject` together.
+- DTO returns only permitted fields; never expose full entities with tenant/owner or unneeded sensitive fields.
 
-`AccessDeniedException` có thể được xử lý thành 403 qua Spring Security exception handling trong filter chain. Nếu dự án sử dụng `@ControllerAdvice` riêng hoặc thay exception mapping, test phải theo hợp đồng thực tế.
+`AccessDeniedException` is translated to 403 by Spring Security exception handling in the filter chain. If the project uses a custom `@ControllerAdvice` or custom exception mapping, tests must reflect the real contract.
 
-### 5.3. Controller và SecurityFilterChain
+### 5.3. Controller and SecurityFilterChain
 
 ```java
 @RestController
@@ -321,17 +321,17 @@ class DocumentSecurityConfig {
 }
 ```
 
-Các package/import tiêu biểu: `jakarta.persistence.*`, `org.springframework.data.jpa.repository.JpaRepository`, `org.springframework.security.oauth2.jwt.Jwt`, `org.springframework.security.access.AccessDeniedException`, `org.springframework.security.core.annotation.AuthenticationPrincipal`, `org.springframework.security.config.annotation.web.builders.HttpSecurity`, `org.springframework.security.web.SecurityFilterChain`, `org.springframework.security.config.http.SessionCreationPolicy`, `org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer`, `org.springframework.http.HttpMethod/ResponseEntity`, các annotation Spring MVC và `java.util.Optional`.
+Typical packages/imports: `jakarta.persistence.*`, `org.springframework.data.jpa.repository.JpaRepository`, `org.springframework.security.oauth2.jwt.Jwt`, `org.springframework.security.access.AccessDeniedException`, `org.springframework.security.core.annotation.AuthenticationPrincipal`, `org.springframework.security.config.annotation.web.builders.HttpSecurity`, `org.springframework.security.web.SecurityFilterChain`, `org.springframework.security.config.http.SessionCreationPolicy`, `org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer`, `org.springframework.http.HttpMethod/ResponseEntity`, Spring MVC annotations, and `java.util.Optional`.
 
-Bản minh họa tắt CSRF cho **API stateless chỉ dùng bearer token**; ứng dụng sử dụng session/cookie hoặc browser phải đánh giá CSRF riêng, không sao chép máy móc.
+The illustration disables CSRF for a **stateless Bearer-token-only API**; apps using sessions/cookies or browsers must evaluate CSRF separately rather than copying blindly.
 
-**Điểm rất quan trọng:** `SCOPE_docs:read` chỉ giải quyết quyền *đọc chức năng tài liệu*, còn `findByIdAndTenantIdAndOwnerSubject` giải quyết quyền *đọc bản ghi nào*. Một phép thử scope thành công không thay thế được phép thử ranh giới tenant/owner.
+**Crucial point:** `SCOPE_docs:read` only addresses *functional permission to read documents*, whereas `findByIdAndTenantIdAndOwnerSubject` enforces *which specific record may be read*. Passing a scope test never substitutes for testing tenant/owner boundaries.
 
-## 6. Dựng fixture dữ liệu có thể phân biệt mọi trường hợp
+## 6. Building Data Fixtures That Distinguish Every Case
 
-Một bộ test tốt không chỉ có “Alice sở hữu một bản ghi”. Nó cần **đặt các ID khác nhau giữa hai owner và hai tenant**, đồng thời dùng cùng subject ở hai tenant để phát hiện truy vấn thiếu điều kiện.
+A good test suite does not only have "Alice owns a record". It **places distinct IDs across two owners and two tenants**, and reuses the same subject across two tenants to catch queries missing predicates.
 
-### 6.1. Seed bốn tài liệu trước mỗi test
+### 6.1. Seeding Four Documents Before Each Test
 
 ```java
 @Autowired
@@ -354,9 +354,9 @@ void seedDocuments() {
 }
 ```
 
-Trong ví dụ này dùng H2 database test riêng và fixture được khởi tạo trước mỗi ca. Với test chạy song song, không nên `deleteAll()` trên một database chung, vì test này có thể xóa dữ liệu test khác. Có thể dùng schema/database riêng cho test, Testcontainers riêng theo lớp, transaction isolation phù hợp hoặc quy trình seed/cleanup không xung đột. Không dùng dữ liệu production làm fixture.
+This example uses an isolated H2 test database with fixtures seeded before each test. For parallel tests, avoid calling `deleteAll()` on a shared database because one test could wipe another test's data. Use separate test schemas/databases, per-class Testcontainers, appropriate transaction isolation, or non-conflicting seed/cleanup flows. Never use production data as fixtures.
 
-### 6.2. Tạo RequestPostProcessor JWT cho từng danh tính
+### 6.2. Creating a JWT RequestPostProcessor per Identity
 
 ```java
 private static RequestPostProcessor reader(
@@ -370,9 +370,9 @@ private static RequestPostProcessor reader(
 }
 ```
 
-`jwt()` từ `SecurityMockMvcRequestPostProcessors` tạo JWT authentication giả lập gắn vào mock Servlet request. Nó giúp tập trung test authorization. Nó **không gọi `JwtDecoder`**, không xác minh chữ ký, `iss`, `aud`, `exp` hoặc tính trung thực của `tenant_id`.
+`jwt()` from `SecurityMockMvcRequestPostProcessors` attaches a mock JWT authentication to the mock Servlet request, letting tests focus on authorization. It **does not call `JwtDecoder`** and does not verify signatures, `iss`, `aud`, `exp`, or the authenticity of `tenant_id`.
 
-Vì `DocumentSecurityConfig` có bật Resource Server JWT, test context cũng cần một bean `JwtDecoder` hoặc cấu hình decoder/JWK set hợp lệ để khởi tạo filter chain. Có thể cấp decoder chỉ dành cho test và không cho phép nó xác minh token thực:
+Because `DocumentSecurityConfig` enables Resource Server JWT, the test context still needs a `JwtDecoder` bean or valid decoder/JWK set configuration to initialize the filter chain. You can provide a test-only decoder that rejects real tokens:
 
 ```java
 @TestConfiguration
@@ -388,11 +388,11 @@ class DenyAllTestJwtDecoder {
 }
 ```
 
-Khi viết `@SpringBootTest` ở phần sau, import cấu hình này trong test context (ví dụ `@Import(DenyAllTestJwtDecoder.class)`). Phép thử `with(jwt())` vẫn tạo authentication giả lập mà không đi qua decoder; tuy nhiên bearer token thật sẽ bị test decoder này từ chối. **Không đưa bean này vào cấu hình production.**
+When writing `@SpringBootTest` below, import this configuration in the test context (e.g., `@Import(DenyAllTestJwtDecoder.class)`). Tests using `with(jwt())` still construct mock authentication bypassing the decoder, whereas real bearer tokens will be rejected by this test decoder. **Never include this bean in production configuration.**
 
-## 7. MockMvc: kiểm chứng truy cập của từng owner và tenant
+## 7. MockMvc: Verifying Access for Each Owner and Tenant
 
-Ví dụ sau giả định context đã nạp `DocumentSecurityConfig`, repository JPA, service, controller và test decoder; test database được cấu hình riêng.
+The following example assumes the context loads `DocumentSecurityConfig`, the JPA repository, service, controller, and test decoder, with an isolated test database.
 
 ```java
 @SpringBootTest
@@ -530,39 +530,39 @@ class DocumentIsolationMvcTest {
 }
 ```
 
-Các static imports trong Servlet test: `SecurityMockMvcRequestPostProcessors.jwt`, `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`. Các kiểu khác: `RequestPostProcessor`, `SimpleGrantedAuthority`, `MockMvc`, `@BeforeEach`, `@Test`, `@Import`, `@SpringBootTest` và `@AutoConfigureMockMvc`. Với Spring Boot 3, dùng `jakarta.servlet` cho Servlet API.
+Static imports in the Servlet test: `SecurityMockMvcRequestPostProcessors.jwt`, `MockMvcRequestBuilders.get`, `MockMvcResultMatchers.status/jsonPath`. Other types: `RequestPostProcessor`, `SimpleGrantedAuthority`, `MockMvc`, `@BeforeEach`, `@Test`, `@Import`, `@SpringBootTest`, and `@AutoConfigureMockMvc`. On Spring Boot 3, use `jakarta.servlet` for Servlet APIs.
 
-### 7.1. Hai test có giá trị đặc biệt
+### 7.1. Two Particularly Valuable Tests
 
-**Alice alpha đọc tài liệu của Bob alpha:** kiểm tra chính sách owner; chỉ so tenant không đủ.
+**Alice alpha reading Bob alpha's document:** tests the owner policy; checking tenant alone is not enough.
 
-**Alice alpha đọc tài liệu của Alice beta:** kiểm tra chính sách tenant; chỉ so subject không đủ.
+**Alice alpha reading Alice beta's document:** tests the tenant policy; checking subject alone is not enough.
 
-Nếu bỏ một trong hai, implementation lỗi vẫn có thể qua hết các test còn lại. Việc tạo dữ liệu Alice ở cả alpha và beta là kỹ thuật fixture quan trọng để phát hiện truy vấn chỉ lọc `ownerSubject`.
+Dropping either one lets a buggy implementation pass the remaining tests. Seeding Alice in both `alpha` and `beta` is an essential fixture technique to catch queries filtering only on `ownerSubject`.
 
-### 7.2. Vì sao cần 404 cho cả “không có” và “không được xem”?
+### 7.2. Why Return 404 for Both "Missing" and "Not Permitted"?
 
-Theo contract minh họa, Alice không được biết tài liệu `102` có tồn tại hay không. Test kiểm tra status cho ID `102` và `999` đều là 404. Nếu hệ thống trả 403 cho ID `102` nhưng 404 cho ID `999`, caller có thể suy ra tài liệu `102` tồn tại dù không xem được.
+Per our illustrative contract, Alice should not learn whether document `102` exists. The test checks that both ID `102` and `999` return 404. If the system returned 403 for `102` and 404 for `999`, a caller could infer document `102` exists despite lacking read permission.
 
-Chính sách 404 chỉ **hạn chế tiết lộ sự tồn tại**, không bảo đảm đã loại bỏ mọi side channel. Cần xem thêm response body, header, thời gian phản hồi và cache. Với API có hợp đồng công khai trả 403 cho forbidden resource, có thể chấp nhận lựa chọn đó sau khi đánh giá rủi ro, miễn test nêu rõ chính sách.
+A 404 policy only **reduces existence disclosure**, without guaranteeing all side channels are eliminated. Check response bodies, headers, timing, and caches as well. For APIs whose public contract explicitly returns 403 for forbidden resources, that choice can be accepted after risk assessment, provided tests document the policy clearly.
 
-### 7.3. Kiểm chứng bộ lọc và dữ liệu là hai việc khác nhau
+### 7.3. Verifying Filters and Verifying Data Are Two Separate Tasks
 
-- Test `authenticatedWithoutReadScopeIsForbidden` chủ yếu kiểm tra tầng **SecurityFilterChain**.
-- Test truy cập chéo owner/tenant kiểm tra tầng **service/repository**.
-- Test anonymous 401 kiểm tra authentication entry point.
-- Test title của bản ghi hợp lệ giúp khẳng định service đọc **đúng dữ liệu**, không chỉ trả 200 rỗng.
+- `authenticatedWithoutReadScopeIsForbidden` primarily tests the **`SecurityFilterChain`** layer.
+- Cross-owner/cross-tenant access tests verify the **service/repository** layer.
+- The anonymous 401 test verifies the authentication entry point.
+- Checking the valid record's title confirms the service read the **right data**, not just returned an empty 200.
 
-`@WithMockUser(username = "alice")` hữu ích khi policy lấy user từ `Authentication.getName()` và role đơn giản. Tuy nhiên, `@WithMockUser` **không tự dựng JWT chứa `tenant_id`**. Nếu controller dùng `@AuthenticationPrincipal Jwt` như ví dụ, `@WithMockUser` không thay thế được `jwt()`. Cần chọn helper có **đúng loại principal** mà ứng dụng thực sự đọc.
+`@WithMockUser(username = "alice")` is useful when policies only read `Authentication.getName()` and simple roles. However, `@WithMockUser` **does not construct a JWT containing `tenant_id`**. When the controller takes `@AuthenticationPrincipal Jwt` as in this example, `@WithMockUser` cannot replace `jwt()`. Pick the helper matching the **exact principal type** the app actually reads.
 
-## 8. Không chỉ GET: PUT/PATCH/DELETE phải kiểm tra cả hậu quả dữ liệu
+## 8. Beyond GET: PUT/PATCH/DELETE Must Also Verify Data Integrity
 
-IDOR/BOLA thường xuất hiện ở thao tác ghi, không chỉ ở thao tác đọc. Một API có thể trả `403` hoặc `404` nhưng đã thay đổi dữ liệu **trước khi kiểm tra quyền**. Vì vậy một test tốt cần xác nhận **database không bị biến đổi**.
+IDOR/BOLA frequently happens on write operations, not just reads. An API might return `403` or `404` while having already modified data **before checking permissions**. Thus a good test must verify **the database was not modified**.
 
-### 8.1. Anti-pattern “ghi trước, kiểm tra sau”
+### 8.1. Anti-Pattern: "Write First, Check Later"
 
 ```java
-// Sai: thay đổi bản ghi trước rồi mới kiểm tra quyền.
+// Wrong: modifies the record first and checks permissions afterward.
 Document doc = repository.findById(id).orElseThrow();
 doc.setTitle(requestedTitle);
 repository.save(doc);
@@ -573,11 +573,11 @@ if (!doc.getTenantId().equals(tenant)
 }
 ```
 
-Dù exception có làm rollback trong một transaction cụ thể, kiểu code này tạo cơ hội cho side effect trước khi kiểm tra: publish event, gửi message, audit sai, external HTTP call hoặc một đoạn code chạy ngoài transaction. Không dựa vào rollback ngầm để hợp thức hóa thứ tự kiểm tra này.
+Even if the exception triggers rollback inside a specific transaction, this pattern opens the door to side effects before authorization: publishing events, sending messages, inaccurate audits, outbound HTTP calls, or code running outside the transaction. Never rely on implicit rollback to justify checking permissions after writing.
 
-### 8.2. Ghi theo điều kiện quyền ngay trong câu lệnh
+### 8.2. Enforce Permissions Inside the Write Statement Itself
 
-Một cách kiểm soát chặt là dùng conditional update đã được scope:
+A tight control uses a scoped conditional update:
 
 ```java
 interface DocumentRepository extends JpaRepository<Document, Long> {
@@ -616,13 +616,13 @@ void renameDocument(Long id, String newTitle,
 }
 ```
 
-Nhánh `updated == 0` gộp “không có bản ghi” và “không thuộc phạm vi” theo chính sách 404. Một câu update có đủ predicate tenant/owner cũng làm giảm rủi ro **check-then-act race** giữa việc đọc quyền và thực hiện ghi.
+The `updated == 0` branch unifies "record missing" and "out of scope" under the 404 policy. A single update statement containing tenant/owner predicates also reduces **check-then-act race** risks between reading permissions and writing.
 
-Tương tự với delete: dùng delete theo khóa **kèm tenant và owner**, sau đó kiểm tra affected rows. Nếu hệ thống hỗ trợ chia sẻ tài liệu, nhóm quyền, admin tenant hoặc owner chuyển nhượng, predicate cần thể hiện đúng policy của những vai trò đó thay vì luôn gắn cứng owner.
+Do the same for deletes: delete by key **plus tenant and owner**, then inspect affected rows. If the system supports document sharing, permission groups, tenant admins, or ownership transfers, the predicates must reflect those role policies rather than hardcoding owner-only everywhere.
 
-### 8.3. Test cả response lẫn trạng thái sau request
+### 8.3. Assert Both the Response and Post-Request State
 
-Giả sử ứng dụng có endpoint `PATCH /api/documents/102`. Test cần đọc bản ghi từ repository **sau** request để xác nhận dữ liệu Bob không thay đổi:
+Suppose the app exposes `PATCH /api/documents/102`. The test must read the record back from the repository **after** the request to confirm Bob's data did not change:
 
 ```java
 @Test
@@ -641,25 +641,25 @@ void aliceCannotRenameBobsDocument() throws Exception {
 }
 ```
 
-Đây là test **bổ sung khi endpoint PATCH đã được triển khai**; cấu hình hiện tại mới chỉ minh họa GET, vì vậy cần thêm matcher `PATCH`, controller/service, và JSON request handling đúng policy trước khi chạy. Với API dùng JWT Bearer stateless, có thể tắt CSRF theo quyết định bảo mật rõ ràng; nếu dùng cookie/session, test còn phải xử lý CSRF riêng.
+This is an **additional test once the PATCH endpoint is implemented**; the current config only illustrates GET, so add the `PATCH` matcher, controller/service, and JSON request handling matching policy before running. For stateless JWT Bearer APIs, CSRF may be disabled per an explicit security decision; if using cookies/sessions, tests must handle CSRF too.
 
-Test tác động dữ liệu cũng cần cho **DELETE** (bản ghi vẫn tồn tại) và **POST tạo tài nguyên** (không cho phép tạo bản ghi cho tenant khác bằng cách gửi `tenantId` trong body).
+Data-impact tests are equally needed for **DELETE** (record still exists) and **POST resource creation** (must not allow creating a record for another tenant by passing `tenantId` in the body).
 
-## 9. Kiểm thử danh sách, tìm kiếm và thao tác hàng loạt
+## 9. Testing Lists, Searches, and Bulk Operations
 
-Một endpoint đọc chi tiết đã được bảo vệ không đủ nếu những đường đi khác vẫn trả dữ liệu chéo tenant:
+Protecting a detail endpoint is insufficient if other paths still return cross-tenant data:
 
-- `GET /api/documents` trả danh sách.
-- `GET /api/documents/search?q=...` tìm theo từ khóa.
-- `GET /api/documents/export` xuất CSV/Excel.
-- `GET /api/documents/{id}/attachments` truy cập tệp đính kèm.
-- `POST /api/documents/batch` lấy hoặc sửa nhiều ID.
-- Endpoint GraphQL hoặc WebSocket cho cùng loại tài nguyên.
-- Cache/read-model, audit trail và event-driven projection.
+- `GET /api/documents` listing records.
+- `GET /api/documents/search?q=...` keyword search.
+- `GET /api/documents/export` CSV/Excel export.
+- `GET /api/documents/{id}/attachments` accessing attachments.
+- `POST /api/documents/batch` fetching or updating multiple IDs.
+- GraphQL or WebSocket endpoints for the same resource type.
+- Caches/read-models, audit trails, and event-driven projections.
 
-### 9.1. Danh sách phải lọc trước phân trang
+### 9.1. Lists Must Filter Before Pagination
 
-Ví dụ đúng về mặt ý tưởng:
+Conceptually sound example:
 
 ```java
 Page<Document> findByTenantIdAndOwnerSubject(
@@ -669,25 +669,25 @@ Page<Document> findByTenantIdAndOwnerSubject(
 );
 ```
 
-Nếu code gọi `findAll(pageable)` rồi mới lọc ở Java, trang có thể thiếu bản ghi hợp lệ, total count sai hoặc rò thông tin qua pagination. Với multi-tenancy, phần **count query** cũng phải dùng đúng predicate quyền.
+If code calls `findAll(pageable)` and filters in Java afterward, pages may omit valid records, total counts will be wrong, or pagination metadata will leak information. In multi-tenancy, the **count query** must apply the same permission predicates.
 
-### 9.2. Batch phải lọc từng ID
+### 9.2. Batch Endpoints Must Filter Every Individual ID
 
-Một request có thể chứa `[101, 102, 201]`. Với Alice alpha, kết quả chỉ được chứa tài liệu 101, hoặc toàn request phải bị từ chối nếu hợp đồng API áp dụng atomic authorization. Test cần xác nhận **không có bản ghi 102/201** trong body, metadata, log, event hoặc download.
+A request might supply `[101, 102, 201]`. For Alice alpha, the result must include only document `101`, or reject the entire request if the API contract mandates atomic authorization. Tests must confirm **neither record `102` nor `201`** appears in the body, metadata, logs, events, or downloads.
 
-Không chỉ kiểm tra status 200 cho batch. Cần kiểm tra chính xác tập ID trả về và chính sách khi người dùng đưa vào ID ngoài phạm vi.
+Do not check only HTTP 200 for batch calls. Assert the exact set of returned IDs and the policy when the user includes an out-of-scope ID.
 
-### 9.3. Cache phải có khóa đủ ngữ cảnh
+### 9.3. Cache Keys Must Carry Full Context
 
-Nếu cache dùng key duy nhất `documentId` nhưng dữ liệu/response phụ thuộc tenant và quyền người gọi, có thể xuất hiện cross-tenant leakage do cache. Thiết kế cache phải cân nhắc `tenantId`, subject/permission hoặc phân tầng cache phù hợp. Test chuyển tuần tự Alice → Bob → Alice với cùng ID/đường dẫn có thể phát hiện lỗi cache dùng sai dữ liệu.
+If a cache uses only `documentId` as the key while responses depend on the caller's tenant and permissions, cache-driven cross-tenant leakage can occur. Cache design must account for `tenantId`, subject/permissions, or proper cache partitioning. Tests alternating Alice → Bob → Alice on the same ID/path can catch cache-key bugs serving stale data.
 
-## 10. Reactive: áp dụng cùng chính sách với WebTestClient
+## 10. Reactive: Applying the Same Policy with WebTestClient
 
-Ở Spring WebFlux, HTTP security dùng `SecurityWebFilterChain`, còn repository có thể trả `Mono`/`Flux`. **Quy tắc tenant và owner không đổi** khi chuyển sang Reactive; chỉ thay cách khai báo pipeline và test client.
+In Spring WebFlux, HTTP security uses `SecurityWebFilterChain`, and repositories can return `Mono`/`Flux`. **Tenant and owner rules stay identical** when moving to Reactive; only pipeline declarations and the test client change.
 
-### 10.1. Repository và service Reactive minh họa
+### 10.1. Illustrative Reactive Repository and Service
 
-Nếu ứng dụng dùng Spring Data R2DBC, phương thức repository có thể trả `Mono<DocumentRow>`:
+If the app uses Spring Data R2DBC, the repository method can return `Mono<DocumentRow>`:
 
 ```java
 interface ReactiveDocumentRepository
@@ -698,7 +698,7 @@ interface ReactiveDocumentRepository
 }
 ```
 
-`DocumentRow` ở đây đại diện bản ghi đã map với bảng tài liệu trong R2DBC, có các getter `getId()`/`getTitle()`; cần khai báo entity mapping `@Table`, `@Id` và các trường tương ứng theo driver của dự án. Đây là phiên bản riêng với entity JPA ở mục 5.
+Here `DocumentRow` represents a row mapped to the documents table in R2DBC with `getId()`/`getTitle()` getters; define `@Table`, `@Id`, and fields matching your driver. This is separate from the JPA entity in section 5.
 
 ```java
 @Service
@@ -754,9 +754,9 @@ class ReactiveDocumentController {
 }
 ```
 
-Điểm quan trọng là **truy vấn có phạm vi ngay từ repository**. Đừng gọi `findById(id)` rồi `filter(...)` sau khi đã chuyển entity sang DTO hoặc phát sinh side effect.
+The key point is **scoping the query at the repository**. Never call `findById(id)` and `filter(...)` after transforming the entity to a DTO or triggering side effects.
 
-### 10.2. SecurityWebFilterChain minh họa
+### 10.2. Illustrative `SecurityWebFilterChain`
 
 ```java
 @Configuration
@@ -785,7 +785,7 @@ class ReactiveDocumentSecurityConfig {
 }
 ```
 
-Trong test dùng `mockJwt()`, application context vẫn phải cung cấp `ReactiveJwtDecoder` hoặc cấu hình JWKS phù hợp để Spring khởi tạo security filter chain. Có thể dùng test bean trả lỗi cho bearer thật, tương tự Servlet:
+In tests using `mockJwt()`, the application context must still supply a `ReactiveJwtDecoder` or matching JWKS config so Spring can initialize the security filter chain. You can provide a test bean rejecting real bearer tokens, just like in Servlet:
 
 ```java
 @TestConfiguration
@@ -799,9 +799,9 @@ class DenyAllReactiveTestJwtDecoder {
 }
 ```
 
-Không dùng bean decoder chỉ dành cho test trong production. Để kiểm tra header Bearer và xác minh JWT thực sự, tạo test tích hợp khác với decoder tin cậy khóa ký thử nghiệm.
+Never use test-only decoder beans in production. To test Bearer headers and real JWT verification, write a separate integration test with a decoder trusting test signing keys.
 
-### 10.3. WebTestClient với danh tính khác nhau ở từng request
+### 10.3. WebTestClient with Distinct Identities per Request
 
 ```java
 @SpringBootTest(
@@ -814,7 +814,7 @@ class ReactiveDocumentIsolationTest {
     @Autowired
     WebTestClient client;
 
-    // Fixture R2DBC cần có cùng dữ liệu:
+    // R2DBC fixtures must contain the same data:
     // 101: alpha/alice; 102: alpha/bob;
     // 201: beta/alice; 202: beta/carol.
 
@@ -890,11 +890,11 @@ class ReactiveDocumentIsolationTest {
 }
 ```
 
-Các kiểu/hàm liên quan: `WebTestClient`, `@SpringBootTest`, `@AutoConfigureWebTestClient`, `@Import`, `ReactiveJwtDecoder`, `Mono`; static import `SecurityMockServerConfigurers.mockJwt`.
+Related types/functions: `WebTestClient`, `@SpringBootTest`, `@AutoConfigureWebTestClient`, `@Import`, `ReactiveJwtDecoder`, `Mono`; static import `SecurityMockServerConfigurers.mockJwt`.
 
-Ví dụ test **giả định đã seed database R2DBC** với cùng bốn tài liệu. Cần thêm fixture rõ ràng (migration/test SQL hoặc `@BeforeEach` sử dụng repository reactive) khi đưa vào dự án. Nếu viết setup bằng `repository.deleteAll().thenMany(repository.saveAll(...)).then().block()`, chỉ dùng `block()` ở **test setup thread**, không gọi `block()` trong WebFlux handler hoặc event-loop.
+The test **assumes the R2DBC database is already seeded** with the same four documents. Add explicit fixture seeding (migrations/test SQL or `@BeforeEach` using the reactive repository) when integrating into a project. If writing setup via `repository.deleteAll().thenMany(repository.saveAll(...)).then().block()`, call `block()` only on the **test setup thread**, never inside WebFlux handlers or event-loop threads.
 
-Khi tự tạo client từ application context thay vì Boot autoconfiguration, hãy `apply(springSecurity())`:
+When building the client directly from the application context instead of Boot autoconfiguration, call `apply(springSecurity())`:
 
 ```java
 WebTestClient client = WebTestClient
@@ -903,44 +903,44 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-`mockJwt()` chỉ gắn authentication vào **mock WebFlux exchange**. Nếu chạy `@SpringBootTest(webEnvironment = RANDOM_PORT)` qua HTTP thật, mock authentication trong JVM test không tự đi theo TCP; hãy gửi bearer token ký thật và cấu hình `ReactiveJwtDecoder` phù hợp.
+`mockJwt()` attaches authentication only to a **mock WebFlux exchange**. When running `@SpringBootTest(webEnvironment = RANDOM_PORT)` over real HTTP, JVM-side mock authentication does not cross TCP; send a real signed bearer token and configure the matching `ReactiveJwtDecoder`.
 
-## 11. Các phiên đăng nhập và SecurityContext không tự giải quyết tenant isolation
+## 11. Login Sessions and SecurityContext Do Not Automatically Enforce Tenant Isolation
 
-`spring-security-test` có nhiều cách dựng authentication. Cần chọn đúng helper theo principal ứng dụng thực sự đọc:
+`spring-security-test` offers several ways to construct authentication. Choose the helper matching the principal your app actually reads:
 
-| Tình huống | Servlet | Reactive | Giới hạn |
+| Scenario | Servlet | Reactive | Limitation |
 |---|---|---|---|
-| User/role đơn giản | `@WithMockUser`, `with(user(...))` | `mockUser()` | Không tự có tenant claim của JWT |
-| JWT resource server | `with(jwt())` | `mockJwt()` | Bỏ qua JWT decoder, chữ ký, issuer/audience thực |
-| OAuth2 Login | `with(oauth2Login())` | `mockOAuth2Login()` | Không chạy authorization-code flow |
-| OIDC Login | `with(oidcLogin())` | `mockOidcLogin()` | Không xác minh ID Token/UserInfo qua network |
-| Authentication tùy biến | `with(authentication(...))` / `securityContext(...)` | `mockAuthentication(...)` | Phải tự đặt principal/authorities nhất quán |
-| JWT bearer thật | `Authorization: Bearer ...` + `JwtDecoder` | Header bearer + `ReactiveJwtDecoder` | Có kiểm chứng decoder/token khi cấu hình đầy đủ |
+| Simple user/role | `@WithMockUser`, `with(user(...))` | `mockUser()` | Does not provide JWT tenant claims automatically |
+| JWT resource server | `with(jwt())` | `mockJwt()` | Bypasses real JWT decoder, signature, issuer/audience |
+| OAuth2 Login | `with(oauth2Login())` | `mockOAuth2Login()` | Does not run authorization-code flow |
+| OIDC Login | `with(oidcLogin())` | `mockOidcLogin()` | Does not verify ID Token/UserInfo over the network |
+| Custom Authentication | `with(authentication(...))` / `securityContext(...)` | `mockAuthentication(...)` | Must manually construct consistent principal/authorities |
+| Real bearer JWT | `Authorization: Bearer ...` + `JwtDecoder` | Bearer header + `ReactiveJwtDecoder` | Verifies decoder/token when fully configured |
 
-Các case cần có trong chiến lược test:
+Cases to include in your test strategy:
 
-1. **Test nhanh object authorization** với JWT/OIDC/OAuth2 mock: kiểm tra tenant/owner filter và quyền ứng dụng.
-2. **Test token và identity mapping thực:** issuer/audience hợp lệ, token thiếu/sai kiểu tenant, subject, chữ ký, scope mapping; các token lỗi cần bị từ chối trước service.
-3. **Test database thật:** truy vấn có giữ điều kiện tenant/owner không, kể cả với list, update, delete, joins và count?
-4. **Test dữ liệu người dùng khác:** bất kỳ đường đi nào cũng không được lộ tài liệu, metadata hoặc side effect ngoài phạm vi.
+1. **Fast object authorization tests** with mock JWT/OIDC/OAuth2: verify tenant/owner filters and app permissions.
+2. **Real token and identity mapping tests:** valid issuer/audience, missing/wrong-type tenant, subject, signature, scope mapping; invalid tokens must be rejected before reaching the service.
+3. **Real database tests:** do queries preserve tenant/owner predicates across list, update, delete, joins, and counts?
+4. **Other-user data tests:** no code path may expose out-of-scope documents, metadata, or side effects.
 
-Với OIDC login, `sub` từ ID Token và thông tin user có thể không tương ứng trực tiếp với `Jwt` resource server. Ứng dụng phải xác lập một chính sách ánh xạ identity/tenant rõ ràng; không tùy tiện dùng `getEmail()` làm owner key vì email có thể thay đổi và không nhất thiết duy nhất.
+With OIDC login, `sub` from an ID Token and user attributes may not correspond directly to a resource server `Jwt`. Applications must establish an explicit identity/tenant mapping policy; never arbitrarily use `getEmail()` as an owner key since email can change and is not guaranteed unique.
 
-## 12. Test isolation: tránh test PASS vì dữ liệu cũ hoặc thứ tự chạy
+## 12. Test Isolation: Prevent Tests from Passing Due to Stale Data or Run Order
 
-Một phép thử BOLA có thể báo 404 **vì tài liệu không có trong database**, chứ không phải vì tenant/owner đúng là bị chặn. Để tránh false positive, cần:
+A BOLA test can return 404 **because the document is absent from the database**, rather than because tenant/owner access was properly blocked. To avoid false positives:
 
-- Seed **trước ca** tài liệu của Bob và beta ở những ID đã biết.
-- Xác nhận fixture tồn tại (qua repository hoặc truy vấn test-only) khi mục tiêu là kiểm tra 404 đối với tài liệu ngoài phạm vi.
-- Dùng positive control: Bob alpha có thể đọc ID `102`; Alice beta có thể đọc `201`.
-- Không đặt toàn bộ test dưới một `@WithMockUser` mang quyền admin, nếu cần có anonymous/ordinary user.
-- Không cho test dữ liệu dùng chung tùy tiện giữa các lớp chạy parallel.
-- Test sau ghi/xóa phải xác nhận trạng thái repository, chứ không chỉ status HTTP.
+- Seed Bob's and `beta`'s documents at known IDs **before the test**.
+- Confirm the fixture exists (via repository or test-only query) when testing 404 for out-of-scope documents.
+- Include positive controls: Bob `alpha` can read ID `102`; Alice `beta` can read `201`.
+- Never place all tests under a single admin `@WithMockUser` when anonymous or ordinary users must be tested.
+- Never arbitrarily share test data across classes running in parallel.
+- Tests for writes/deletes must assert repository state, not just HTTP status.
 
-### 12.1. Vì sao positive control là bắt buộc?
+### 12.1. Why Are Positive Controls Mandatory?
 
-Xem test:
+Look at this test:
 
 ```java
 mvc.perform(get("/api/documents/102")
@@ -948,7 +948,7 @@ mvc.perform(get("/api/documents/102")
     .andExpect(status().isNotFound());
 ```
 
-Nếu fixture chưa seed tài liệu `102`, test vẫn có thể PASS dù service bỏ qua mọi kiểm tra owner. Bổ sung:
+If document `102` was never seeded, this test still passes even if the service skips every owner check. Add:
 
 ```java
 assertThat(repository.findById(102L)).isPresent();
@@ -962,41 +962,41 @@ mvc.perform(get("/api/documents/102")
     .andExpect(status().isNotFound());
 ```
 
-Như vậy test chứng minh **tài liệu tồn tại và người sở hữu được truy cập, nhưng người ngoài phạm vi không được truy cập**.
+Now the test proves **the document exists and its owner can access it, while anyone outside that scope cannot**.
 
-### 12.2. Chọn cơ chế cô lập dữ liệu phù hợp
+### 12.2. Choosing the Right Data Isolation Mechanism
 
-| Cơ chế | Ưu điểm | Giới hạn cần chú ý |
+| Mechanism | Advantages | Limitations to Watch |
 |---|---|---|
-| H2 in-memory DB riêng cho test | Nhanh, seed đơn giản | Có thể khác dialect và isolation với DB production |
-| Testcontainers với DB tương đồng production | Phát hiện lỗi query, schema, RLS sát hơn | Khởi động chậm hơn, cần kiểm soát parallel fixtures |
-| `@Transactional` ở test | Có thể rollback dữ liệu seed trong cùng transaction | Với live server/thread khác, transaction test có thể không bao phủ request |
-| `@Sql` seed/cleanup | Dữ liệu rõ ràng, tách khỏi logic ứng dụng | Phải kiểm soát thứ tự, schema và transactional mode |
-| Dataset độc lập per test/tenant | Hạn chế test ảnh hưởng lẫn nhau | Cần dọn dữ liệu và quản lý ID/unique key |
+| Dedicated H2 in-memory DB for tests | Fast, simple seeding | Dialect and isolation may differ from production DB |
+| Testcontainers with production-like DB | Catches query, schema, and RLS bugs accurately | Slower startup; must coordinate parallel fixtures |
+| `@Transactional` on tests | Rolls back seeded data within the same transaction | With live servers/other threads, test transactions may not wrap requests |
+| `@Sql` seed/cleanup | Explicit data separated from app logic | Must manage ordering, schema, and transactional mode |
+| Independent dataset per test/tenant | Minimizes cross-test interference | Must clean up data and manage IDs/unique keys |
 
-Đối với `@SpringBootTest(webEnvironment = RANDOM_PORT)`, HTTP server xử lý request trên thread/transaction khác test. Không giả định `@Transactional` trên method test sẽ rollback mọi thay đổi do server đã commit. Trong một test ghi thực, nên kiểm tra DB và cleanup theo cơ chế độc lập.
+With `@SpringBootTest(webEnvironment = RANDOM_PORT)`, the HTTP server handles requests on different threads/transactions from the test. Never assume `@Transactional` on a test method rolls back server-committed changes. In real write tests, verify DB state and clean up via an independent mechanism.
 
-### 12.3. Kiểm tra thứ tự user/tenant luân phiên
+### 12.3. Alternating User/Tenant Order Checks
 
-Một regression test tốt có thể chạy các request theo thứ tự: Alice alpha → Bob alpha → Alice beta → Alice alpha. Cách này dễ phát hiện cache key thiếu tenant, SecurityContext rò rỉ qua thread pool hoặc fixture bị chia sẻ mutable. Dù vậy, cũng nên giữ **mỗi test độc lập** để không phụ thuộc test runner chạy theo thứ tự nào.
+A strong regression test can issue requests in alternating order: Alice `alpha` → Bob `alpha` → Alice `beta` → Alice `alpha`. This easily catches cache keys missing tenant, `SecurityContext` leaking across thread pools, or shared mutable fixtures. Even so, keep **each test independent** so outcomes never rely on the test runner's execution order.
 
-## 13. Những rủi ro ngoài response JSON
+## 13. Risks Beyond the JSON Response
 
-### 13.1. Lộ thông tin qua status, size hoặc timing
+### 13.1. Information Disclosure via Status, Size, or Timing
 
-Việc trả 404 cho tài liệu ngoài phạm vi giúp giảm một kênh suy đoán, nhưng response vẫn có thể lộ thông tin nếu:
+Returning 404 for out-of-scope documents closes one enumeration channel, yet responses can still leak information if:
 
-- JSON lỗi chứa tên tài liệu hoặc owner.
-- Header `ETag`, `Last-Modified` hoặc `Content-Length` khác biệt theo bản ghi bị cấm.
-- API trả total count, ID kế tiếp, gợi ý autocomplete hoặc vị trí trong phân trang.
-- Cache thay đổi hành vi tùy có/không có tài liệu bí mật.
-- Thời gian xử lý khác biệt có hệ thống giữa “không tồn tại” và “không được phép”.
+- Error JSON includes the document title or owner.
+- `ETag`, `Last-Modified`, or `Content-Length` headers differ for forbidden records.
+- APIs return total counts, next IDs, autocomplete suggestions, or pagination offsets.
+- Caches alter behavior depending on whether a restricted document exists.
+- Processing time differs systematically between "does not exist" and "not permitted".
 
-Không nên biến unit test thành phép đo side-channel timing kém ổn định; cần đánh giá rủi ro có chủ đích và kết hợp các test bảo mật/phân tích phù hợp.
+Do not turn unit tests into brittle timing side-channel measurements; assess risks deliberately and pair with appropriate security testing/analysis.
 
-### 13.2. Mass assignment khi client gửi owner/tenant trong body
+### 13.2. Mass Assignment When Clients Send Owner/Tenant in the Body
 
-Một payload có thể cố tình đặt chủ sở hữu hoặc tenant khác:
+A payload may intentionally specify another owner or tenant:
 
 ```json
 {
@@ -1006,63 +1006,63 @@ Một payload có thể cố tình đặt chủ sở hữu hoặc tenant khác:
 }
 ```
 
-Nếu API tạo tài liệu cho user thông thường, server phải **gán tenant/owner từ nguồn danh tính được phép**, không lấy trực tiếp hai trường này từ payload mà không kiểm tra quyền. Với admin hoặc thao tác chuyển sở hữu, phải có endpoint/policy rõ ràng và test trường hợp âm tính.
+When an API creates documents for regular users, the server must **assign tenant/owner from the authorized identity source**, never copying those two fields directly from the payload without authorization checks. For admin actions or ownership transfers, define explicit endpoints/policies and test negative cases.
 
-### 13.3. Database Row-Level Security và service account
+### 13.3. Database Row-Level Security and Service Accounts
 
-Nếu sử dụng PostgreSQL Row-Level Security (RLS), cần test với **database role và session setting tương ứng production**. Test dùng superuser hoặc role `BYPASSRLS` có thể bỏ qua chính sách. RLS là lớp phòng vệ bổ sung; không thay thế việc kiểm thử security filter, service và query.
+When using PostgreSQL Row-Level Security (RLS), test with the **database role and session settings matching production**. Tests running as superuser or a `BYPASSRLS` role bypass the policy. RLS is a defense-in-depth layer; it does not replace testing security filters, services, and queries.
 
-Đối với admin có quyền xem nhiều người dùng nhưng vẫn bị giới hạn tenant, không dùng query “bỏ mọi filter” chỉ vì có `ROLE_ADMIN`. Nên định nghĩa rõ `TENANT_ADMIN` (được xem trong tenant hiện hành) khác `GLOBAL_SUPPORT` (quyền truy cập đặc biệt có kiểm soát), và test cả hai ranh giới.
+For admins permitted to view multiple users within a single tenant, never drop all filters simply because `ROLE_ADMIN` is present. Clearly separate `TENANT_ADMIN` (scoped to the active tenant) from `GLOBAL_SUPPORT` (tightly controlled special access), and test both boundaries.
 
-## 14. Các lỗi thường gặp và hướng chẩn đoán
+## 14. Common Bugs and Troubleshooting Guide
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hướng xử lý/test |
+| Symptom | Likely Cause | Fix / Test |
 |---|---|---|
-| Alice đọc được tài liệu Bob | Chỉ kiểm tra `authenticated()` hoặc tenant, quên owner | Query/test thêm `ownerSubject` |
-| Alice alpha đọc được tài liệu Alice beta | Query chỉ kiểm tra subject | Thêm `tenantId` vào mọi đường đọc/ghi |
-| Test 404 PASS dù code sai | Dữ liệu ID khác không tồn tại trong fixture | Dùng positive control xác nhận owner đọc được |
-| Có JWT nhưng trả 403 | Thiếu `SCOPE_docs:read` hoặc tenant claim | Tách test scope và test identity claim |
-| Anonymous trả 302 thay vì 401 | Form/OAuth2 entry point đang được bật | Test theo security chain thực tế |
-| Test @WithMockUser không cấp tenant | Principal không phải Jwt, không có claims | Dùng `jwt()`/`mockJwt()` hoặc identity fixture đúng loại |
-| Mock JWT PASS nhưng token production bị từ chối | Mock bỏ qua decoder/chữ ký/audience | Test token ký thử nghiệm qua `JwtDecoder` |
-| GET an toàn nhưng PATCH đổi tài liệu khác | Update không có predicate tenant/owner hoặc check quá muộn | Conditional update + assert DB không đổi |
-| List có trang rỗng nhưng total count lộ | Lọc sau khi phân trang | Lọc ngay trong query và count query |
-| API trả 404 nhưng log/event chứa dữ liệu cấm | Side effect xảy ra trước kiểm tra quyền | Di chuyển authorization trước side effect |
-| Tenant được lấy từ `X-Tenant-Id` tùy ý | Tin input không xác thực quyền membership | Kiểm tra tenant claim hoặc membership nguồn tin cậy |
-| Cache dùng chung ID gây lộ dữ liệu | Key không chứa tenant/permission context | Test request luân phiên và sửa cache policy |
-| `RANDOM_PORT` không nhận mockJwt | Mock exchange không truyền authentication qua TCP | Gửi bearer token thật qua HTTP |
-| Các test thất bại ngẫu nhiên | Fixture dùng chung DB/context, chạy parallel | Cô lập seed/schema và rollback/cleanup phù hợp |
+| Alice can read Bob's document | Checked only `authenticated()` or tenant, forgot owner | Add `ownerSubject` to query and tests |
+| Alice `alpha` can read Alice `beta`'s document | Query checked only subject | Add `tenantId` to every read/write path |
+| 404 test passes despite buggy code | Document ID missing from fixture | Add positive control confirming owner can read |
+| JWT present yet returns 403 | Missing `SCOPE_docs:read` or tenant claim | Separate scope tests from identity claim tests |
+| Anonymous returns 302 instead of 401 | Form/OAuth2 entry point enabled | Test against the real security chain |
+| `@WithMockUser` test has no tenant | Principal is not a `Jwt`, lacks claims | Use `jwt()`/`mockJwt()` or the matching identity fixture |
+| Mock JWT passes yet production token is rejected | Mock skips decoder/signature/audience | Test signed test tokens via `JwtDecoder` |
+| GET is safe yet PATCH modifies another record | Update lacked tenant/owner predicates or checked too late | Conditional update + assert DB unchanged |
+| List page is empty yet total count leaks | Filtered after pagination | Filter inside both data and count queries |
+| API returns 404 yet logs/events hold restricted data | Side effects occurred before authorization check | Move authorization before side effects |
+| Tenant arbitrarily read from `X-Tenant-Id` | Trusted input without verifying membership | Validate tenant claim or trusted membership store |
+| Cache keyed only by ID leaks data | Key omits tenant/permission context | Test alternating requests and fix cache key policy |
+| `RANDOM_PORT` ignores `mockJwt` | Mock exchange authentication does not cross TCP | Send a real bearer token over HTTP |
+| Tests fail intermittently | Shared DB/context fixtures under parallel runs | Isolate seeds/schemas and apply proper rollback/cleanup |
 
-## 15. Bài thực hành tổng hợp
+## 15. Comprehensive Practice Exercise
 
-Dựa trên bảng tài liệu ở mục 2, triển khai và kiểm thử ít nhất:
+Based on the document table in section 2, implement and verify at least:
 
-1. **Happy path:** Alice alpha có `SCOPE_docs:read` đọc ID 101 → 200, body đúng title.
-2. **Cùng tenant, khác owner:** Alice alpha đọc ID 102 → 404; Bob alpha đọc 102 → 200.
-3. **Khác tenant, cùng subject:** Alice alpha đọc 201 → 404; Alice beta đọc 201 → 200.
-4. **Khác tenant, khác owner:** Bob alpha đọc 202 → 404; Carol beta đọc 202 → 200.
-5. **Không tồn tại:** Alice alpha đọc 999 → 404; so sánh hợp đồng lỗi với 102/201.
-6. **Thiếu authentication:** anonymous → 401 với Bearer entry point.
-7. **Thiếu scope:** Alice alpha có `SCOPE_profile` nhưng không có `SCOPE_docs:read` → 403.
-8. **Claim sai hoặc thiếu:** `tenant_id` rỗng, number hoặc không có; `sub` rỗng → không cấp quyền.
-9. **PATCH vượt quyền:** Alice alpha cố sửa ID 102 hoặc 201 → bị từ chối, bản ghi không đổi.
-10. **DELETE vượt quyền:** Alice alpha cố xóa ID 102 hoặc 201 → bị từ chối, bản ghi vẫn tồn tại.
-11. **Tạo bản ghi giả tenant:** payload yêu cầu tenant beta khi principal thuộc alpha → bị từ chối hoặc được gán tenant alpha theo contract; không tạo dữ liệu cho beta trái phép.
-12. **Reactive:** lặp lại các phép thử owner và tenant với `WebTestClient.mutateWith(mockJwt())`.
-13. **Token thật:** dùng decoder và JWT ký bằng khóa thử nghiệm để kiểm tra issuer, audience, `tenant_id` và authority mapping, không dùng token production.
-14. **DB integration:** test với database tương đồng production, bao gồm list/pagination, count, update/delete, join và cache.
+1. **Happy path:** Alice `alpha` with `SCOPE_docs:read` reads ID `101` → 200, body matches title.
+2. **Same tenant, different owner:** Alice `alpha` reads ID `102` → 404; Bob `alpha` reads `102` → 200.
+3. **Different tenant, same subject:** Alice `alpha` reads `201` → 404; Alice `beta` reads `201` → 200.
+4. **Different tenant, different owner:** Bob `alpha` reads `202` → 404; Carol `beta` reads `202` → 200.
+5. **Nonexistent:** Alice `alpha` reads `999` → 404; compare error contract with `102`/`201`.
+6. **Missing authentication:** anonymous → 401 with Bearer entry point.
+7. **Missing scope:** Alice `alpha` with `SCOPE_profile` but not `SCOPE_docs:read` → 403.
+8. **Invalid or missing claims:** empty, numeric, or missing `tenant_id`; empty `sub` → denied.
+9. **Unauthorized PATCH:** Alice `alpha` attempts to update ID `102` or `201` → denied, record unchanged.
+10. **Unauthorized DELETE:** Alice `alpha` attempts to delete ID `102` or `201` → denied, record still exists.
+11. **Spoofed tenant on creation:** payload requests tenant `beta` while principal belongs to `alpha` → denied or assigned tenant `alpha` per contract; never creates data in `beta` without authorization.
+12. **Reactive:** repeat owner and tenant checks with `WebTestClient.mutateWith(mockJwt())`.
+13. **Real tokens:** use a decoder and JWTs signed with test keys to test issuer, audience, `tenant_id`, and authority mapping—never production tokens.
+14. **DB integration:** test on a production-like database covering list/pagination, counts, updates/deletes, joins, and caches.
 
-### Checklist trước khi đánh dấu PASS
+### Checklist Before Marking PASS
 
-- [ ] Dữ liệu fixture của Bob và tenant beta thực sự tồn tại.
-- [ ] Người sở hữu hợp lệ có thể đọc tài liệu của chính mình.
-- [ ] Người khác cùng tenant không đọc được nếu policy là owner-only.
-- [ ] Cùng subject nhưng tenant khác vẫn bị cô lập.
-- [ ] Dữ liệu không tồn tại và ngoài phạm vi tuân theo cùng chính sách 404/403 đã chọn.
-- [ ] Thiếu scope hoặc claim định danh dẫn đến từ chối, không fallback sang tenant mặc định có đặc quyền.
-- [ ] Không có cập nhật/xóa, event, log nhạy cảm hoặc metadata ngoài phạm vi.
-- [ ] Fixture và SecurityContext không phụ thuộc thứ tự test hoặc tài nguyên dùng chung.
-- [ ] Kết quả của test mock JWT không bị đánh đồng với việc xác minh token thật.
-- [ ] Mọi API phụ (list, search, export, attachment, batch) có cùng chính sách tenant/owner.
+- [ ] Bob's and tenant `beta`'s fixture records actually exist.
+- [ ] Valid owners can read their own documents.
+- [ ] Another user in the same tenant cannot read if policy is owner-only.
+- [ ] Same subject in a different tenant remains isolated.
+- [ ] Nonexistent and out-of-scope records follow the same chosen 404/403 policy.
+- [ ] Missing scopes or identity claims result in denial, never falling back to a privileged default tenant.
+- [ ] Zero out-of-scope updates/deletes, events, sensitive logs, or leaked metadata.
+- [ ] Fixtures and `SecurityContext` have no test-order dependencies or shared mutable resources.
+- [ ] Mock JWT test outcomes are never equated with real token verification.
+- [ ] Every secondary API (list, search, export, attachments, batch) enforces the same tenant/owner policy.
 
-**Tiêu chí hoàn thành:** Bộ test phải chứng minh **authentication hợp lệ và scope đúng vẫn chưa đủ**; ứng dụng chỉ trả tài nguyên khi người gọi thỏa **đúng cả tenant lẫn quyền trên đối tượng**. Những ca truy cập chéo người dùng, chéo tenant, cùng subject ở tenant khác và cập nhật/xóa trái phép đều phải bị chặn; test cần kiểm chứng cả **phản hồi HTTP** lẫn **tính toàn vẹn của dữ liệu**. Với `MockMvc` và `WebTestClient`, phải chỉ rõ phạm vi của danh tính JWT/OAuth2/OIDC giả lập và bổ sung kiểm thử decoder/database thực khi cần khẳng định toàn bộ cơ chế bảo vệ.
+**Completion criteria:** The test suite must prove **valid authentication and valid scope are still insufficient**; the application returns resources only when the caller satisfies **both tenant and object-level permissions**. Cross-user access, cross-tenant access, same-subject-in-another-tenant access, and unauthorized updates/deletes must all be blocked; tests must verify both **HTTP responses** and **data integrity**. With `MockMvc` and `WebTestClient`, clearly state the scope of mocked JWT/OAuth2/OIDC identities and add real decoder/database tests when proving end-to-end protection.

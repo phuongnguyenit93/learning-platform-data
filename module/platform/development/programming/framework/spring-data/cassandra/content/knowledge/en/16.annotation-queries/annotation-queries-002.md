@@ -1,33 +1,33 @@
-# Gắn tham số theo vị trí và tên trong truy vấn @Query của Spring Data Cassandra
+# Positional and Named Parameter Binding in Spring Data Cassandra @Query
 
-Trong **Spring Data Cassandra**, annotation `@Query` cho phép khai báo trực tiếp câu lệnh CQL trên phương thức của `CassandraRepository`. Tuy nhiên, một câu CQL thường chứa giá trị đến từ API hoặc tầng nghiệp vụ: mã tenant, ngày, mã đơn hàng, mốc thời gian. **Gắn tham số (parameter binding)** là cách đưa các giá trị này vào truy vấn mà không tự ghép chuỗi CQL.
+In **Spring Data Cassandra**, the `@Query` annotation lets you declare a CQL statement directly on a `CassandraRepository` method. However, a CQL query usually depends on values from an API or business layer: a tenant ID, date, order ID, or timestamp. **Parameter binding** is the mechanism for passing those values into the query without concatenating CQL strings manually.
 
-Bài thuộc chương **Truy vấn @Query** trong module **SPRING_DATA_CASSANDRA**. Trọng tâm là hai dạng được hỗ trợ bởi truy vấn chuỗi của repository:
+This lesson belongs to the **@Query Queries** chapter in the **SPRING_DATA_CASSANDRA** module. The focus is on the two forms supported by repository string queries:
 
-- **Theo vị trí (index-based):** `?0`, `?1`, `?2` — tham chiếu tham số Java theo chỉ số bắt đầu từ **0**.
-- **Theo tên (named):** `:tenantId`, `:eventDay` — ánh xạ đến tham số được khai báo tên, thường qua `@Param`.
+- **Positional (index-based):** `?0`, `?1`, `?2` — references Java method parameters by **0-based** index.
+- **Named:** `:tenantId`, `:eventDay` — maps to named parameters, typically via `@Param`.
 
-Ta sẽ so sánh với bind marker của **Java driver/CqlTemplate**, tạo repository cho partition key ghép, giải thích cách Spring Data chuyển đổi kiểu và xem xét lỗi binding, tính bảo mật, hiệu năng và giới hạn truy vấn Cassandra. Ví dụ hướng tới Spring Data Cassandra hiện đại với Java driver 4.x; hãy kiểm chứng chính xác chữ ký API theo phiên bản dự án.
+We will compare these with **Java driver/CqlTemplate** bind markers, build a repository for a composite partition key, explain how Spring Data converts types, and examine binding errors, security, performance, and Cassandra query limitations. The examples target modern Spring Data Cassandra with Java driver 4.x; always verify exact API signatures against your project's versions.
 
-## 1. Vì sao cần bind tham số thay vì nối chuỗi?
+## 1. Why Bind Parameters Instead of Concatenating Strings?
 
-Giả sử ứng dụng có endpoint lấy sự kiện của tenant `shop-42` trong ngày `2026-11-25`. Cách dựng CQL bằng nối chuỗi thường khó kiểm soát:
+Suppose an application has an endpoint to fetch events for tenant `shop-42` on `2026-11-25`. Building CQL by string concatenation is hard to control:
 
 ```java
-// Không nên làm: input bên ngoài bị đưa trực tiếp vào cú pháp CQL.
+// Avoid this: external input is injected directly into CQL syntax.
 String cql = "SELECT * FROM commerce.events_by_tenant_day " +
     "WHERE tenant_id = '" + tenantId + "' " +
     "AND event_day = '" + eventDay + "'";
 ```
 
-Cách này có những vấn đề:
+This approach causes several problems:
 
-1. Phải tự chuyển đổi và escape từng kiểu giá trị, dễ sai với dấu nháy đơn, ngày giờ và UUID.
-2. Tạo nguy cơ **CQL injection** nếu các giá trị không đáng tin cậy bị ghép vào cấu trúc truy vấn.
-3. Làm mã nguồn khó đọc và khó đổi thứ tự điều kiện.
-4. Dễ làm mất lợi ích của cơ chế xử lý/bind giá trị kiểu an toàn ở Spring Data và driver.
+1. You have to convert and escape every value type manually, which is error-prone for single quotes, dates/times, and UUIDs.
+2. It introduces **CQL injection** risks if untrusted values are spliced into the query structure.
+3. It makes source code harder to read and harder to reorder conditions.
+4. It easily bypasses the type-safe value handling and binding mechanisms provided by Spring Data and the driver.
 
-Với `@Query`, câu CQL được giữ cố định, còn tham số đi theo cơ chế binding:
+With `@Query`, the CQL text remains fixed while parameters flow through the binding mechanism:
 
 ```java
 @Query("SELECT * FROM events_by_tenant_day " +
@@ -35,25 +35,25 @@ Với `@Query`, câu CQL được giữ cố định, còn tham số đi theo c�
 List<TenantEvent> findByDay(String tenantId, LocalDate eventDay);
 ```
 
-Framework phân tích `?0` và `?1`, sau đó áp dụng các giá trị tham số vào câu lệnh thực thi. Trong kiến trúc thực tế, lớp mapping và driver xử lý loại dữ liệu/marker phù hợp, thay vì để developer tự chèn giá trị thành literal CQL.
+The framework parses `?0` and `?1`, then applies the parameter values to the executed statement. At runtime, the mapping layer and driver handle the appropriate data types and markers instead of having developers embed values as CQL literals.
 
 ```mermaid
 flowchart LR
-    A["Repository method + đối số Java"] --> B["@Query: phân tích placeholder"]
+    A["Repository method + Java arguments"] --> B["@Query: parse placeholders"]
     B --> C["Spring Data mapping / conversion"]
     C --> D["Java driver: CQL + bind values"]
     D --> E["Cassandra coordinator"]
-    E --> F["Replica theo partition key"]
+    E --> F["Replicas by partition key"]
 ```
 
-**Quan trọng:** Binding chỉ giúp truyền **giá trị dữ liệu** an toàn, không biến một truy vấn thiếu partition key thành truy vấn được Cassandra hỗ trợ hiệu quả.
+**Important:** Binding only passes **data values** safely; it does not turn a query missing a partition key into one that Cassandra can execute efficiently.
 
-## 2. Chuẩn bị schema: partition key ghép và entity
+## 2. Schema Setup: Composite Partition Key and Entity
 
-Để thấy rõ việc bind nhiều tham số, dùng một bảng phục vụ truy vấn “sự kiện của một tenant trong một ngày”:
+To illustrate binding multiple parameters, consider a table serving "events for a tenant on a specific day":
 
 ```sql
--- Giả sử keyspace commerce đã tồn tại với RF và topology thích hợp.
+-- Assume the commerce keyspace already exists with an appropriate RF and topology.
 CREATE TABLE commerce.events_by_tenant_day (
     tenant_id text,
     event_day date,
@@ -76,19 +76,19 @@ INSERT INTO commerce.events_by_tenant_day (
 );
 ```
 
-Cấu trúc khóa:
+Key structure:
 
-| Cột | Vai trò | Kiểu Java tương ứng |
+| Column | Role | Corresponding Java Type |
 | --- | --- | --- |
-| `tenant_id` | Thành phần 1 của **partition key ghép** | `String` |
-| `event_day` | Thành phần 2 của **partition key ghép** | `LocalDate` |
+| `tenant_id` | Part 1 of the **composite partition key** | `String` |
+| `event_day` | Part 2 of the **composite partition key** | `LocalDate` |
 | `occurred_at` | Clustering column 1 | `Instant` |
 | `event_id` | Clustering column 2 | `UUID` |
-| `event_type`, `payload` | Cột dữ liệu thường | `String` |
+| `event_type`, `payload` | Regular data columns | `String` |
 
-**Hai thành phần partition key phải cùng xuất hiện** trong những truy vấn được thiết kế để đọc một partition. `occurred_at` là clustering column đầu tiên; có thể thêm điều kiện thời gian hợp lệ sau khi đã xác định đầy đủ partition.
+**Both partition key components must appear together** in queries designed to read a single partition. `occurred_at` is the first clustering column, so valid time-range conditions can be added once the full partition is identified.
 
-### 2.1. Lớp khóa Java
+### 2.1. Java Key Class
 
 ```java
 import java.io.Serializable;
@@ -151,9 +151,9 @@ public class TenantEventKey implements Serializable {
 }
 ```
 
-`@PrimaryKeyClass` là kiểu **full primary key** gồm cả partition key và clustering columns. Đối với truy vấn liệt kê nhiều sự kiện trong một ngày, chỉ cần hai giá trị thuộc **partition key ghép**.
+`@PrimaryKeyClass` represents the **full primary key**, containing both the partition key and clustering columns. For queries listing multiple events on a given day, only the two values belonging to the **composite partition key** are needed.
 
-### 2.2. Entity được ánh xạ
+### 2.2. Mapped Entity
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -185,13 +185,13 @@ public class TenantEvent {
 }
 ```
 
-Ví dụ giả định ứng dụng cấu hình keyspace mặc định là `commerce` (chẳng hạn `spring.cassandra.keyspace-name: commerce`). Khi đó truy vấn `FROM events_by_tenant_day` tham chiếu đúng bảng. Nếu session không có keyspace mặc định, cần dùng tên đầy đủ `commerce.events_by_tenant_day` trong CQL.
+The examples assume the application configures `commerce` as its default keyspace (for instance, `spring.cassandra.keyspace-name: commerce`). Then `FROM events_by_tenant_day` resolves to the right table. If the session has no default keyspace, use the qualified name `commerce.events_by_tenant_day` in CQL.
 
-## 3. Gắn tham số theo vị trí: `?0`, `?1` và `?2`
+## 3. Positional Binding: `?0`, `?1`, and `?2`
 
-Trong `org.springframework.data.cassandra.repository.Query`, các placeholder `?0`, `?1`, ... được hỗ trợ cho truy vấn chuỗi. Chỉ số là **zero-based**, dựa trên thứ tự những tham số bind được của phương thức repository.
+In `org.springframework.data.cassandra.repository.Query`, placeholders `?0`, `?1`, ... are supported for string queries. Indices are **zero-based**, following the order of bindable parameters on the repository method.
 
-### 3.1. Ví dụ hai tham số
+### 3.1. Two-Parameter Example
 
 ```java
 import java.time.LocalDate;
@@ -211,14 +211,14 @@ public interface TenantEventRepository
 }
 ```
 
-Bảng ánh xạ:
+Mapping table:
 
-| Placeholder trong `@Query` | Đối số phương thức | Kiểu Java | Cột CQL |
+| Placeholder in `@Query` | Method Argument | Java Type | CQL Column |
 | --- | --- | --- | --- |
-| `?0` | Tham số thứ nhất: `tenantId` | `String` | `tenant_id text` |
-| `?1` | Tham số thứ hai: `eventDay` | `LocalDate` | `event_day date` |
+| `?0` | First parameter: `tenantId` | `String` | `tenant_id text` |
+| `?1` | Second parameter: `eventDay` | `LocalDate` | `event_day date` |
 
-Lời gọi:
+Invocation:
 
 ```java
 List<TenantEvent> events = repository.findRecentInDay(
@@ -227,11 +227,11 @@ List<TenantEvent> events = repository.findRecentInDay(
 );
 ```
 
-CQL về mặt logic được thực thi theo hai giá trị trên, không phải phép nối Java string. `LIMIT 50` là một giới hạn cố định trong câu truy vấn; tên method không cần trùng tên các cột CQL vì `@Query` đã chỉ định câu lệnh.
+Logically, the CQL runs with these two bound values rather than Java string concatenation. `LIMIT 50` is a fixed cap in the query; the method name does not need to match CQL column names because `@Query` supplies the statement explicitly.
 
-### 3.2. Thứ tự xuất hiện trong CQL có thể khác thứ tự đối số
+### 3.2. Order of Appearance in CQL Can Differ from Parameter Order
 
-Ví dụ sau cũng hợp lệ:
+The following is also valid:
 
 ```java
 @Query("SELECT * FROM events_by_tenant_day " +
@@ -241,11 +241,11 @@ List<TenantEvent> findDayByPositional(
 );
 ```
 
-`?1` vẫn tham chiếu **tham số thứ hai**, `?0` vẫn tham chiếu **tham số thứ nhất**. Không phải marker đầu tiên xuất hiện trong chuỗi luôn là `?0`; con số sau `?` mới xác định vị trí Java được tham chiếu.
+`?1` still refers to the **second parameter**, and `?0` still refers to the **first parameter**. The first marker appearing in the string does not have to be `?0`; the number after `?` determines which Java argument position is referenced.
 
-Tuy nhiên, thay đổi **thứ tự khai báo các tham số Java** mà quên cập nhật marker sẽ khiến tham số bị bind sai. Đặc biệt nguy hiểm nếu các cột đều kiểu `String`: lỗi có thể không xuất hiện khi compile nhưng câu truy vấn trả sai dữ liệu.
+However, changing the **declaration order of Java parameters** without updating the markers will bind parameters to the wrong columns. This is especially dangerous when multiple columns have type `String`: compilation succeeds, yet the query silently returns wrong data.
 
-### 3.3. Ví dụ ba tham số với điều kiện clustering
+### 3.3. Three-Parameter Example with a Clustering Condition
 
 ```java
 import java.time.Instant;
@@ -262,23 +262,23 @@ List<TenantEvent> findSince(
 );
 ```
 
-Cấu trúc này phù hợp vì:
+This structure works well because:
 
-1. `tenant_id` và `event_day` cùng xác định một partition.
-2. `occurred_at` là clustering column đầu tiên nên có thể giới hạn theo thời gian trong partition đó.
-3. `LIMIT 50` tránh trả số hàng không giới hạn từ partition lớn.
+1. `tenant_id` and `event_day` together identify a single partition.
+2. `occurred_at` is the first clustering column, so time filtering within that partition is valid.
+3. `LIMIT 50` avoids returning an unbounded number of rows from a large partition.
 
-**Không dùng `?3`** khi phương thức chỉ có ba tham số bind được. Một placeholder vượt phạm vi có thể khiến repository tạo query thất bại khi khởi tạo hoặc thực thi.
+**Never use `?3`** when the method only has three bindable parameters. An out-of-bounds placeholder can cause repository query creation to fail at startup or execution.
 
-## 4. Gắn tham số theo tên: `:name` và `@Param`
+## 4. Named Binding: `:name` and `@Param`
 
-Một lựa chọn thường dễ bảo trì hơn là gắn bằng **tên logic** thay vì số. Spring Data Cassandra hỗ trợ named parameters cho truy vấn chuỗi `@Query`. `@Param` được import từ:
+An often more maintainable alternative is binding by **logical name** instead of position. Spring Data Cassandra supports named parameters in string `@Query` statements. `@Param` is imported from:
 
 ```java
 import org.springframework.data.repository.query.Param;
 ```
 
-Ví dụ đầy đủ:
+Complete example:
 
 ```java
 import java.time.LocalDate;
@@ -299,14 +299,14 @@ public interface TenantEventRepository
 }
 ```
 
-Ở đây:
+Here:
 
-- `:tenant` trong CQL tương ứng `@Param("tenant")`, **không** cần trùng tên biến Java `tenantId`.
-- `:day` tương ứng `@Param("day")`.
-- `@Param` được Spring Data repository query framework đọc, không phải một cột trong entity.
-- String `"tenant"` trong `@Param` là **tên tham số**, không phải tên bảng hay tên cột CQL.
+- `:tenant` in CQL corresponds to `@Param("tenant")`, and does **not** need to match the Java variable name `tenantId`.
+- `:day` corresponds to `@Param("day")`.
+- `@Param` is read by the Spring Data repository query framework, not as a column on the entity.
+- The string `"tenant"` inside `@Param` is a **parameter name**, not a CQL table or column name.
 
-### 4.1. Ưu điểm khi sắp lại thứ tự method
+### 4.1. Advantage When Reordering Method Parameters
 
 ```java
 @Query("SELECT * FROM events_by_tenant_day " +
@@ -317,9 +317,9 @@ List<TenantEvent> findDayNamed(
 );
 ```
 
-Dù `eventDay` được đặt trước `tenantId`, ý nghĩa của `:day` và `:tenant` **không thay đổi**, vì Spring Data liên kết theo `@Param` chứ không theo thứ tự các đối số Java. Đây là lợi ích khi refactor những method có nhiều tham số cùng kiểu.
+Even though `eventDay` now comes before `tenantId`, the meanings of `:day` and `:tenant` **do not change**, because Spring Data matches by `@Param` rather than Java argument position. This helps when refactoring methods that have multiple parameters of the same type.
 
-### 4.2. Dùng tham số có tên cho thời gian
+### 4.2. Using Named Parameters for Time Bounds
 
 ```java
 import java.time.Instant;
@@ -337,11 +337,11 @@ List<TenantEvent> findSinceNamed(
 );
 ```
 
-Tham số `fromTime` là tên logic của giá trị `Instant`; cột thực vẫn tên `occurred_at`. Đặt tên tham số theo ý nghĩa nghiệp vụ giúp tránh lỗi và cải thiện khả năng đọc mã nguồn.
+`fromTime` is the logical name of the `Instant` value; the underlying column is still `occurred_at`. Naming parameters after their business meaning prevents mix-ups and improves readability.
 
-### 4.3. Không nhầm tên tham số với tên thuộc tính entity
+### 4.3. Do Not Confuse Parameter Names with Entity Property Names
 
-Ví dụ entity có thuộc tính `key` chứa `tenantId` và `eventDay`, nhưng CQL chứa `tenant_id` và `event_day`. Trong `@Query`:
+For example, the entity has a `key` property containing `tenantId` and `eventDay`, while CQL has columns `tenant_id` and `event_day`. In `@Query`:
 
 ```java
 @Query("SELECT * FROM events_by_tenant_day " +
@@ -352,56 +352,56 @@ List<TenantEvent> search(
 );
 ```
 
-Ba tên đang đóng ba vai trò khác nhau:
+Three names play three distinct roles:
 
-| Ngữ cảnh | Tên | Được ai xử lý? |
+| Context | Name | Handled By |
 | --- | --- | --- |
-| Cột lưu trữ | `tenant_id` | CQL/Cassandra schema |
+| Storage column | `tenant_id` | CQL/Cassandra schema |
 | Bind parameter | `:tenant` | Spring Data query binding |
-| Biến Java | `tenantId` | Java method invocation |
+| Java variable | `tenantId` | Java method invocation |
 
-Không cần đặt cả ba tên giống nhau. Tuy vậy, quy ước đặt tên rõ ràng, nhất quán giúp tránh nhầm lẫn về lâu dài.
+All three names do not need to be identical. Even so, a clear, consistent naming convention prevents long-term confusion.
 
-### 4.4. Có bắt buộc dùng `@Param` không?
+### 4.4. Is `@Param` Mandatory?
 
-Cơ chế repository của Spring Data có thể suy ra tên parameter từ thông tin tên do Java compiler cung cấp, chẳng hạn khi bật `-parameters` ở những phiên bản hỗ trợ. Nhưng khi muốn một ví dụ **độc lập với cấu hình compile** và rõ hợp đồng binding, nên khai báo `@Param("...")` tường minh cho named parameters.
+Spring Data's repository infrastructure can infer parameter names from Java compiler metadata—for instance when `-parameters` is enabled in supported versions. Still, if you want code that is **independent of compiler flags** with an explicit binding contract, declare `@Param("...")` explicitly for named parameters.
 
-Không giả định tên biến Java luôn được giữ đầy đủ sau khi biên dịch. Tránh phụ thuộc vào thông tin debug/compiler nếu dự án chưa kiểm soát cấu hình build.
+Do not assume Java variable names are always preserved after compilation. Avoid relying on debug/compiler metadata unless your project strictly controls its build configuration.
 
-## 5. So sánh nhanh: positional và named parameters
+## 5. Quick Comparison: Positional vs. Named Parameters
 
-| Tiêu chí | `?0`, `?1` theo vị trí | `:name` cùng `@Param` |
+| Criterion | Positional `?0`, `?1` | Named `:name` with `@Param` |
 | --- | --- | --- |
-| Cách tham chiếu | Chỉ số zero-based của đối số Java. | Tên logic gắn với tham số. |
-| Ví dụ | `tenant_id = ?0` | `tenant_id = :tenant` |
-| Khả năng đổi thứ tự tham số | Phải cập nhật index nếu đổi thứ tự. | Có thể giữ nguyên query nếu `@Param` vẫn đúng. |
-| Độ rõ với nhiều tham số cùng kiểu | Dễ nhầm khi method dài. | Dễ đọc hơn trong các query phức tạp. |
-| Cần import `@Param`? | Không. | Nên có `org.springframework.data.repository.query.Param`. |
-| Có tự tạo index/partition? | Không. | Không. |
-| Có thể dùng cho giá trị dữ liệu? | Có. | Có. |
-| Có thể dùng làm tên bảng/cột? | Không. | Không. |
+| Reference style | Zero-based index of Java argument. | Logical name attached to parameter. |
+| Example | `tenant_id = ?0` | `tenant_id = :tenant` |
+| Reordering parameters | Must update indices if parameter order changes. | Query can stay unchanged if `@Param` stays accurate. |
+| Clarity with multiple same-type params | Easy to mix up in long methods. | Easier to read in complex queries. |
+| Requires importing `@Param`? | No. | Recommended: `org.springframework.data.repository.query.Param`. |
+| Automatically creates index/partition? | No. | No. |
+| Can bind data values? | Yes. | Yes. |
+| Can bind table/column names? | No. | No. |
 
-**Khuyến nghị thực hành:** Method có một hoặc hai tham số rất ổn định có thể dùng `?0`/`?1`. Với nhiều tham số, nhiều điều kiện hoặc khi hay refactor chữ ký method, tên `:tenant`/`:day` rõ ràng hơn. Quan trọng nhất là **chọn một quy ước nhất quán trong dự án**.
+**Practical recommendation:** Methods with one or two very stable parameters can use `?0`/`?1`. With more parameters, multiple conditions, or frequent signature refactoring, `:tenant`/`:day` names are clearer. Most importantly, **adopt one consistent convention across the project**.
 
-## 6. Đừng nhầm `@Query` với bind marker ở Java driver
+## 6. Do Not Confuse `@Query` with Java Driver Bind Markers
 
-Một lỗi hay gặp là thấy CQL có dấu `?` rồi áp dụng trực tiếp cách viết ở driver vào annotation repository.
+A common mistake is seeing `?` in raw CQL and trying to write driver-style placeholders directly inside repository annotations.
 
-| Tầng API | Ví dụ | Cách xác định đối số |
+| API Layer | Example | How Arguments Are Matched |
 | --- | --- | --- |
-| Spring Data Cassandra `@Query` | `tenant_id = ?0` | Tham số Java số 0 của repository method. |
-| Spring Data Cassandra `@Query` | `tenant_id = :tenant` | Parameter được ánh xạ tên `tenant`, thường qua `@Param`. |
-| Java driver 4.x `PreparedStatement` | `tenant_id = ? AND event_day = ?` | Các bind marker theo thứ tự trong CQL/prepared statement. |
-| Java driver 4.x, named CQL marker | `tenant_id = :tenant` | Tên marker trong prepared statement và API bind tương ứng. |
+| Spring Data Cassandra `@Query` | `tenant_id = ?0` | 0th Java parameter of the repository method. |
+| Spring Data Cassandra `@Query` | `tenant_id = :tenant` | Parameter mapped to name `tenant`, typically via `@Param`. |
+| Java driver 4.x `PreparedStatement` | `tenant_id = ? AND event_day = ?` | Positional bind markers in order within the CQL/prepared statement. |
+| Java driver 4.x, named CQL marker | `tenant_id = :tenant` | Marker name in the prepared statement and corresponding bind API. |
 
-Ví dụ Java driver với marker `?`, **không phải repository `@Query`**:
+Java driver example using `?` markers—**not a repository `@Query`**:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
 import com.datastax.oss.driver.api.core.cql.PreparedStatement;
 import java.time.LocalDate;
 
-// session là bean dùng chung, được Spring quản lý.
+// session is a shared bean managed by Spring.
 PreparedStatement prepared = session.prepare(
     "SELECT * FROM commerce.events_by_tenant_day " +
     "WHERE tenant_id = ? AND event_day = ? LIMIT 50"
@@ -412,29 +412,29 @@ session.execute(
 );
 ```
 
-Ở tầng driver, `?` là một placeholder được gắn giá trị khi thực thi prepared statement; nó **không có chữ số `0` hay `1` theo cú pháp repository**. Vì vậy:
+At the driver layer, `?` is a placeholder bound when executing the prepared statement; it **does not carry digits like `0` or `1` as in repository syntax**. Therefore:
 
-- Với repository `@Query`, ưu tiên ví dụ được Spring Data Cassandra tài liệu hóa như `?0`, `?1`.
-- Với `CqlTemplate` hoặc driver chuẩn bị CQL, dùng cú pháp marker được API đó hỗ trợ, chẳng hạn `?` và các cơ chế binding tương ứng.
-- Không áp dụng quy tắc `?1` là “tham số đầu tiên” của Spring Data JPA vào Cassandra; trong `@Query` của Cassandra, `?0` mới là tham số đầu tiên.
+- For repository `@Query`, follow the documented Spring Data Cassandra placeholders such as `?0`, `?1`.
+- For `CqlTemplate` or driver-prepared CQL, use the marker syntax supported by that API, such as `?` and its corresponding binding methods.
+- Do not apply Spring Data JPA's rule where `?1` means the "first parameter" to Cassandra; in Cassandra `@Query`, `?0` is the first parameter.
 
-Hai tầng API khác nhau về **cách đặt placeholder trong source Java**, dù cuối cùng đều gửi CQL và các giá trị tới Cassandra.
+The two API layers differ in **how placeholders are written in Java source**, even though both ultimately send CQL and bound values to Cassandra.
 
-## 7. Binding kiểu dữ liệu: UUID, LocalDate, Instant và giá trị nghiệp vụ
+## 7. Binding Data Types: UUID, LocalDate, Instant, and Business Values
 
-Cassandra có các kiểu dữ liệu CQL như `uuid`, `date`, `timestamp`, `text`, `decimal`. Khi bind tham số, cần cung cấp **kiểu Java tương thích** và để Spring Data/driver xử lý chuyển đổi theo metadata mapping, codec hoặc converter được đăng ký.
+Cassandra uses CQL types such as `uuid`, `date`, `timestamp`, `text`, and `decimal`. When binding parameters, supply a **compatible Java type** and let Spring Data/the driver handle conversion through mapping metadata, codecs, or registered converters.
 
-Với bảng `events_by_tenant_day`:
+For `events_by_tenant_day`:
 
-| CQL | Java thường dùng | Lưu ý |
+| CQL | Typical Java Type | Notes |
 | --- | --- | --- |
-| `tenant_id text` | `String` | Không tự ghép dấu nháy đơn. |
-| `event_day date` | `java.time.LocalDate` | Biểu diễn **ngày**, không có múi giờ. |
-| `occurred_at timestamp` | `java.time.Instant` | Biểu diễn thời điểm; cần xác định quy tắc múi giờ đầu vào. |
-| `event_id uuid` | `java.util.UUID` | Không nên truyền chuỗi UUID không hợp lệ nếu type yêu cầu UUID. |
-| `payload text` | `String` | Bind nguyên dữ liệu, không chèn vào CQL. |
+| `tenant_id text` | `String` | Do not add single quotes manually. |
+| `event_day date` | `java.time.LocalDate` | Represents a **date** without a time zone. |
+| `occurred_at timestamp` | `java.time.Instant` | Represents a point in time; define input time-zone conversion rules clearly. |
+| `event_id uuid` | `java.util.UUID` | Do not pass invalid UUID strings when a `UUID` type is expected. |
+| `payload text` | `String` | Bound as data, never interpolated into CQL syntax. |
 
-Ví dụ bind định danh UUID của một bản ghi:
+Example binding a record's UUID identifier:
 
 ```java
 import java.time.Instant;
@@ -459,17 +459,17 @@ public interface TenantEventRepository
 }
 ```
 
-Bốn bind parameters ở đây tương ứng **full primary key**, nên query định vị một hàng cụ thể. Trong khi đó, `findRecentInDay` chỉ bind **partition key** để trả nhiều hàng.
+The four bind parameters here match the **full primary key**, so the query pinpoints one specific row. By contrast, `findRecentInDay` binds only the **partition key** to return multiple rows.
 
-Nếu ứng dụng lưu enum dưới một mã CQL text ổn định (ví dụ `"created"`), hãy thiết kế converter rõ ràng. Một enum Java không tự có kiểu `ENUM` bên Cassandra. Cần quyết định mã lưu trữ, cách xử lý giá trị không nhận diện và tính tương thích giữa các phiên bản.
+If your application stores an enum as a stable CQL text code (e.g., `"created"`), design an explicit converter. A Java enum does not map automatically to a native Cassandra `ENUM` type. Decide on the persisted codes, handling of unrecognized values, and cross-version compatibility.
 
-**Lưu ý null:** Không phải mọi biểu thức `WHERE column = null` đều có ý nghĩa như truy vấn SQL quan hệ; CQL hạn chế giá trị null trong key và điều kiện. Cần validate các thành phần partition key trước khi gọi repository, thay vì chỉ dựa vào binder.
+**Note on null:** `WHERE column = null` does not behave like relational SQL; CQL restricts null values in keys and filter conditions. Validate partition key components before calling the repository rather than relying on the binder.
 
-## 8. Tham số đặc biệt như Pageable và QueryOptions
+## 8. Special Parameters Like Pageable and QueryOptions
 
-Ngoài giá trị dùng trong `WHERE`, Spring Data nhận diện những tham số điều khiển truy vấn như `Pageable` và `QueryOptions` ở những API/phiên bản hỗ trợ. Chúng không phải lúc nào cũng được tính là **bind value** khi xây query.
+In addition to values used in `WHERE`, Spring Data recognizes query-control parameters such as `Pageable` and `QueryOptions` in supported APIs/versions. These are not counted as **bind values** when constructing the query.
 
-Ví dụ theo ý tưởng đọc có phân trang:
+Conceptual paged-read example:
 
 ```java
 import java.time.LocalDate;
@@ -491,21 +491,21 @@ public interface TenantEventRepository
 }
 ```
 
-Trong trường hợp này, `?0` và `?1` tham chiếu `tenantId` và `eventDay`; `pageable` là tham số điều khiển paging, **không phải một cột CQL cần so sánh trong `WHERE`**. Cần kiểm tra phiên bản Spring Data Cassandra và API phân trang thực tế đang dùng.
+In this case, `?0` and `?1` refer to `tenantId` and `eventDay`; `pageable` controls paging and **is not a CQL column compared in `WHERE`**. Check your exact Spring Data Cassandra version and paging APIs in use.
 
-Cassandra dùng **paging state** chứ không có `OFFSET` tùy ý như nhiều RDBMS. Một page là phần tiếp theo của truy vấn đã định; dữ liệu có thể thay đổi giữa các page, vì vậy paging không tạo snapshot nhất quán.
+Cassandra uses **paging state** rather than arbitrary `OFFSET` as in many RDBMSs. Each page is a continuation of the previous query; underlying data can change between pages, so paging does not provide a consistent snapshot.
 
-Đối với `QueryOptions`, tài liệu Spring Data Cassandra quy định có thể truyền nó cho method repository để áp dụng thiết lập request. Khi kết hợp với string `@Query`, cần phân biệt:
+For `QueryOptions`, Spring Data Cassandra documentation allows passing it to a repository method to apply request settings. When combining it with a string `@Query`, distinguish clearly between:
 
-- Bind parameter: giá trị của tenant, ngày, UUID, mốc thời gian.
-- Query option: consistency, page size và thiết lập request được phiên bản API hỗ trợ.
-- `LIMIT` trong CQL: **số hàng tối đa** query trả về, không phải kích thước của page trao đổi.
+- Bind parameters: values for tenant, date, UUID, or timestamp.
+- Query options: consistency, page size, and request settings supported by the API version.
+- `LIMIT` in CQL: the **maximum total rows** returned by the query, not the transport page/fetch size.
 
-Không tự thêm `?2` để bind toàn bộ object `QueryOptions` vào `WHERE`.
+Do not add `?2` to bind an entire `QueryOptions` object into `WHERE`.
 
-## 9. Value expressions (SpEL) là cú pháp nâng cao, không phải binding mặc định
+## 9. Value Expressions (SpEL) Are Advanced Syntax, Not Default Binding
 
-Spring Data Cassandra có hỗ trợ **expression parameters** cho string-based repository queries trong các phiên bản tương ứng. Khi thật sự cần biểu thức trên đối số Java, có các dạng thường gặp như:
+Spring Data Cassandra supports **expression parameters** for string-based repository queries in matching versions. When you genuinely need an expression over Java arguments, common forms look like:
 
 ```java
 import java.util.List;
@@ -520,7 +520,7 @@ List<TenantEvent> byExpression(
 );
 ```
 
-Hoặc tham chiếu theo chỉ số trong biểu thức:
+Or index-based reference in an expression:
 
 ```java
 @Query("SELECT * FROM events_by_tenant_day " +
@@ -530,74 +530,74 @@ List<TenantEvent> byIndexedExpression(
 );
 ```
 
-Ý tưởng của SpEL: tính **một giá trị** từ parameter/expression rồi bind nó vào truy vấn. Nó khác với `?0` hoặc `:tenant` thông thường. Khả năng hỗ trợ, ngữ cảnh biểu thức và quy tắc parse cụ thể phụ thuộc phiên bản Spring Data, nên phải xác nhận bằng integration test trên version đang chạy.
+The idea behind SpEL is to compute **a value** from parameters/expressions and bind it into the query. It differs from plain `?0` or `:tenant`. Exact support, expression context, and parsing rules depend on the Spring Data version, so verify them with an integration test on your target version.
 
-**Không sử dụng SpEL để ghép tùy ý tên bảng, tên cột hoặc đoạn CQL được cung cấp từ bên ngoài.** Khi không cần chuyển đổi/đánh giá biểu thức, `?0` và `:name` dễ đọc và an toàn hơn.
+**Never use SpEL to dynamically assemble externally supplied table names, column names, or CQL fragments.** When no expression evaluation is needed, `?0` and `:name` are simpler and safer.
 
-## 10. Bảo mật: bind value không phải bind identifier
+## 10. Security: Bind Values, Never Bind Identifiers
 
-Các kiểu placeholder trong bài dùng cho **giá trị**, ví dụ:
+The placeholders covered here apply to **values**, for example:
 
 ```sql
--- Ý tưởng CQL với marker giá trị.
+-- Conceptual CQL with value markers.
 SELECT * FROM commerce.events_by_tenant_day
 WHERE tenant_id = :tenant AND event_day = :day;
 ```
 
-Không thể chuyển marker thành tên bảng hoặc tên cột:
+You cannot turn a marker into a table name or column name:
 
 ```sql
--- Không phải cách hợp lệ để parameterize identifier:
+-- Not a valid way to parameterize identifiers:
 SELECT * FROM :table WHERE :column = :value;
 ```
 
-Khi ứng dụng cần chọn một bảng trong số vài bảng biết trước, hãy chọn tên từ **danh sách cho phép** và render identifier đúng cách, chẳng hạn với `CqlIdentifier` trong code driver thích hợp. Không nhận nguyên tên bảng/column hay nguyên câu CQL từ request rồi nối trực tiếp vào `@Query`.
+When an application must choose among a small set of known tables, pick the name from an **allowlist** and render the identifier safely, such as with `CqlIdentifier` in appropriate driver code. Never accept raw table/column names or raw CQL from a request and append them to `@Query`.
 
-Ví dụ phân biệt rõ:
+Clear distinction:
 
-- **Tốt:** `tenant_id = :tenant`, giá trị tenant do binder kiểm soát.
-- **Không tốt:** `"FROM " + request.getParameter("table")`.
-- **Không tốt:** để client tự chỉ định `ALLOW FILTERING` hoặc phần `WHERE` bất kỳ nhằm vượt thiết kế bảng.
+- **Good:** `tenant_id = :tenant`, where the tenant value is controlled by the binder.
+- **Bad:** `"FROM " + request.getParameter("table")`.
+- **Bad:** letting clients inject `ALLOW FILTERING` or arbitrary `WHERE` clauses to bypass table design.
 
-Một binding hợp lệ về kỹ thuật cũng không có nghĩa request được phép truy cập dữ liệu đó. Ứng dụng multi-tenant cần kiểm tra **quyền nghiệp vụ** để chắc chắn người dùng HTTP được phép đọc `tenantId` đã chọn; quyền `SELECT` ở Cassandra thường áp dụng theo bảng/keyspace, không tự kiểm tra từng tenant.
+Even a technically valid binding does not mean the caller is authorized to read that data. Multi-tenant applications must enforce **business authorization** to confirm the HTTP user may read the requested `tenantId`; Cassandra's `SELECT` permissions usually apply at the table/keyspace level and do not isolate tenants automatically.
 
-## 11. Các lỗi thường gặp với @Query parameter binding
+## 11. Common Mistakes with @Query Parameter Binding
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách sửa |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| `?1` tham chiếu tham số đầu tiên | Hiểu nhầm index bắt đầu từ 1 như một số framework khác. | Dùng `?0` cho tham số Java đầu tiên. |
-| `?2` được dùng nhưng method chỉ có hai bind args | Index vượt phạm vi. | Bổ sung tham số cần thiết hoặc sửa index. |
-| Đổi thứ tự đối số, query trả dữ liệu sai | `?0`/`?1` không được đổi theo chữ ký mới. | Cập nhật marker hoặc dùng named parameter. |
-| `:day` không bind được | `@Param("eventDay")` không trùng tên `day`. | Đổi `@Param("day")` hoặc placeholder thành `:eventDay`. |
-| Bỏ `@Param` rồi build ở CI bị lỗi | Không có metadata tên method parameter đúng như dự kiến. | Khai báo `@Param` hoặc kiểm soát cấu hình `-parameters`. |
-| Dùng `@Param` import nhầm package | Annotation không được repository framework nhận diện. | Dùng `org.springframework.data.repository.query.Param`. |
-| Viết `?` trần trong repository `@Query` rồi mong như driver | Lẫn cú pháp string query của Spring Data với bind marker driver. | Dùng `?0`/`?1` hoặc `:name` theo cú pháp hỗ trợ. |
-| Tham số là `String` nhưng CQL yêu cầu `uuid` | Kiểu dữ liệu bind không khớp. | Dùng `UUID` hoặc converter tương ứng. |
-| CQL sai dù binding đúng | Thiếu một phần composite partition key hay lọc theo non-key. | Thiết kế truy vấn theo khóa và schema, không sửa bằng bind syntax. |
-| Truy vấn nhiều hàng gây timeout | Partition lớn và thiếu `LIMIT`/paging. | Giới hạn số hàng và kiểm soát kích thước partition. |
-| Lỗi xác thực/quyền khi query | Cassandra role thiếu `SELECT` trên bảng. | Kiểm tra quyền thay vì thay cú pháp marker. |
-| Mã CQL chứa `:name` bên trong string literal | Nhầm giá trị chuỗi cố định với placeholder. | Đặt placeholder ở vị trí giá trị bind; dùng dấu nháy đúng ngữ cảnh. |
+| `?1` expected to refer to the first parameter | Misunderstanding 1-based indexing from other frameworks. | Use `?0` for the first Java parameter. |
+| `?2` used when method only has two bind args | Index out of range. | Add the missing parameter or fix the index. |
+| Arguments reordered, query returns wrong data | `?0`/`?1` not updated to match new signature. | Update markers or switch to named parameters. |
+| `:day` fails to bind | `@Param("eventDay")` does not match `day`. | Change to `@Param("day")` or rename placeholder to `:eventDay`. |
+| Removing `@Param` breaks CI build | Method parameter name metadata not available as expected. | Declare `@Param` explicitly or manage `-parameters`. |
+| `@Param` imported from wrong package | Annotation ignored by repository framework. | Import `org.springframework.data.repository.query.Param`. |
+| Bare `?` written in repository `@Query` expecting driver behavior | Confusing Spring Data string-query syntax with driver markers. | Use `?0`/`?1` or `:name` per supported syntax. |
+| Parameter is `String` while CQL expects `uuid` | Mismatched bind data type. | Use `UUID` or an appropriate converter. |
+| CQL fails despite valid binding | Missing part of composite partition key or filtering non-key column. | Fix the query/schema around keys rather than tweaking bind syntax. |
+| Query returning many rows times out | Large partition without `LIMIT`/paging. | Cap row counts and control partition size. |
+| Authentication/authorization error on query | Cassandra role lacks `SELECT` on table. | Fix database permissions instead of changing marker syntax. |
+| CQL contains `:name` inside a string literal | Mistaking a literal string for a placeholder. | Place placeholders in value positions; quote literals properly. |
 
-Để debug, nên nhìn lần lượt theo bốn tầng:
+To debug, inspect four layers in order:
 
 ```mermaid
 flowchart TB
-    A{"Tên @Query và placeholder đúng?"}
-    A -->|"Không"| B["Sửa ?0 / ?1 hoặc :name / @Param"]
-    A -->|"Có"| C{"Kiểu Java ↔ CQL tương thích?"}
-    C -->|"Không"| D["Kiểm tra UUID, date, timestamp, converter"]
-    C -->|"Có"| E{"WHERE phù hợp partition key?"}
-    E -->|"Không"| F["Thiết kế lại bảng hoặc truy vấn"]
-    E -->|"Có"| G["Kiểm tra CL, paging, quyền và tải cluster"]
+    A{"Are @Query and placeholders correct?"}
+    A -->|"No"| B["Fix ?0 / ?1 or :name / @Param"]
+    A -->|"Yes"| C{"Are Java ↔ CQL types compatible?"}
+    C -->|"No"| D["Check UUID, date, timestamp, converters"]
+    C -->|"Yes"| E{"Does WHERE match the partition key?"}
+    E -->|"No"| F["Redesign table or query"]
+    E -->|"Yes"| G["Check CL, paging, permissions, and cluster load"]
 ```
 
-Thay `?0` thành `:tenant` **không** sửa lỗi Cassandra do partition key thiết kế sai; hai cú pháp chỉ khác cách định danh tham số.
+Changing `?0` to `:tenant` will **not** fix a Cassandra error caused by a bad partition key; the two syntaxes only differ in how parameters are referenced.
 
-## 12. Kiểm tra tích hợp theo cả hai kiểu binding
+## 12. Integration Testing Both Binding Styles
 
-Một bài test nên chứng minh rằng positional và named queries trả **cùng bộ dữ liệu**, không lẫn tenant hoặc ngày.
+A test should prove that positional and named queries return the **same dataset** without leaking across tenants or days.
 
-### 12.1. Chuẩn bị dữ liệu ở các partition khác nhau
+### 12.1. Seed Data Across Different Partitions
 
 ```sql
 INSERT INTO commerce.events_by_tenant_day
@@ -616,9 +616,9 @@ VALUES ('shop-99', '2026-11-25', '2026-11-25T09:00:00Z',
         33333333-3333-3333-3333-333333333333, 'CREATED');
 ```
 
-### 12.2. So sánh kết quả hai method
+### 12.2. Comparing Results of Both Methods
 
-Với repository chứa `findRecentInDay` và `findDayNamed` của các ví dụ trước:
+Given a repository containing both `findRecentInDay` and `findDayNamed` from earlier examples:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -654,50 +654,50 @@ class TenantEventQueryIntegrationTest {
 }
 ```
 
-Đây là ví dụ kiểm tra tích hợp, giả định Spring context, repository và keyspace đã được cấu hình và dữ liệu mẫu có thể truy cập. Các phương thức `findRecentInDay` và `findDayNamed` cần được gộp vào **cùng một interface repository** trong code chạy thực tế. Nếu test chạy chung database với những tác vụ khác, nên dùng keyspace/dữ liệu test riêng và kiểm tra bằng tập ID xác định, không chỉ so sánh `size()`.
+This integration test example assumes the Spring context, repository, and keyspace are configured and sample data is accessible. In real code, `findRecentInDay` and `findDayNamed` belong in the **same repository interface**. If tests share a database with other suites, use an isolated test keyspace/data and assert specific IDs rather than comparing `size()` alone.
 
-### 12.3. Những kiểm tra nên bổ sung
+### 12.3. Additional Checks to Include
 
-1. **Đổi thứ tự parameter method dùng named binding:** giữ `@Param` đúng, xác minh query vẫn trả cùng partition.
-2. **Mã ngày không tồn tại:** kết quả rỗng, không tự lẫn dữ liệu của ngày khác.
-3. **Binding UUID và Instant:** kiểm tra kiểu dữ liệu và giá trị round-trip.
-4. **Sai tên `@Param`:** bảo đảm bài test bắt lỗi lúc tạo query/execute, không để trôi vào production.
-5. **Thiếu partition key:** xác minh Cassandra từ chối hoặc yêu cầu một access path khác, không thay bằng `ALLOW FILTERING` vô kiểm soát.
-6. **LIMIT và paging:** dữ liệu vượt 50 hàng, xác minh không tải toàn bộ kết quả ngoài ý muốn.
-7. **Tải phân bố không đều:** đo truy vấn của tenant nóng để đánh giá partition size và latency, không chỉ syntax.
-8. **Bảo mật:** bảo đảm người dùng API không thể tự đổi `tenantId` nhằm đọc dữ liệu tenant khác.
+1. **Reordered parameters with named binding:** keep `@Param` correct and verify the query still reads the same partition.
+2. **Non-existent date:** returns an empty list without mixing in data from another day.
+3. **UUID and Instant binding:** verify round-trip types and values.
+4. **Mismatched `@Param` name:** ensure a test catches the error at query creation/execution rather than letting it reach production.
+5. **Missing partition key:** verify Cassandra rejects it or requires a proper access path, without masking it behind unchecked `ALLOW FILTERING`.
+6. **LIMIT and paging:** with more than 50 rows, verify the entire dataset is not loaded unintentionally.
+7. **Skewed load:** measure queries on hot tenants to evaluate partition size and latency, not just syntax.
+8. **Security:** verify an API caller cannot alter `tenantId` to read another tenant's data.
 
-Một test chỉ mock repository không chứng minh chuỗi CQL thực tế được parse/bind đúng; cần **ít nhất một integration test** với Cassandra tương ứng phiên bản dự án khi dùng cú pháp query mới.
+Mock-only repository tests do not prove that CQL strings parse and bind properly; keep **at least one integration test** against the target Cassandra version whenever introducing new query syntax.
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-**Tình huống A — Sai index:** Phương thức `findDay(String tenantId, LocalDate eventDay)` dùng `WHERE tenant_id = ?1 AND event_day = ?0`. Điều gì xảy ra? Khi nào lỗi có thể bị phát hiện ngay, và khi nào chỉ trả sai dữ liệu?
+**Scenario A — Wrong index:** Method `findDay(String tenantId, LocalDate eventDay)` uses `WHERE tenant_id = ?1 AND event_day = ?0`. What happens? When is the bug caught immediately, and when does it silently return wrong data?
 
-**Tình huống B — Đổi thứ tự parameter:** Một method dùng `:tenant` và `:day`, nhưng developer muốn đảo thứ tự tham số Java để tiện gọi. Cần thay đổi những gì trong `@Query` và `@Param`?
+**Scenario B — Reordering parameters:** A method uses `:tenant` and `:day`, and a developer wants to swap the Java parameter order for caller convenience. What must change in `@Query` and `@Param`?
 
-**Tình huống C — Thiếu tên:** Query dùng `WHERE tenant_id = :tenant` nhưng method khai báo `@Param("tenantId") String tenantId`. Hãy sửa một trong hai bên để binding hoạt động.
+**Scenario C — Missing name:** The query uses `WHERE tenant_id = :tenant`, but the method declares `@Param("tenantId") String tenantId`. Fix one side so binding works.
 
-**Tình huống D — Driver và repository:** Tại sao `@Query("... WHERE tenant_id = ?0")` không có cú pháp marker giống `session.prepare("... WHERE tenant_id = ?")`?
+**Scenario D — Driver vs. repository:** Why does `@Query("... WHERE tenant_id = ?0")` use different marker syntax from `session.prepare("... WHERE tenant_id = ?")`?
 
-**Tình huống E — Khóa ghép:** Entity ánh xạ bảng có `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`. Chỉ dùng `WHERE tenant_id = :tenant` có đủ chưa? Có thể khắc phục bằng đổi từ `:tenant` sang `?0` không?
+**Scenario E — Composite key:** The entity maps a table with `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`. Is `WHERE tenant_id = :tenant` alone sufficient? Can switching `:tenant` to `?0` fix it?
 
-**Tình huống F — An toàn:** Ứng dụng cho phép client gửi nguyên tên bảng và muốn dùng `:tableName` trong `FROM :tableName`. Vì sao không đúng? Cần làm gì nếu ứng dụng phải chọn giữa hai bảng hợp lệ?
+**Scenario F — Security:** An application lets clients send a table name and wants to use `:tableName` in `FROM :tableName`. Why is this invalid? What should you do if the application must pick between two valid tables?
 
-**Tình huống G — Paging:** API đọc danh sách sự kiện của một tenant/ngày. Khác biệt giữa thêm `LIMIT 50` và thiết lập page size 50 là gì?
+**Scenario G — Paging:** An API reads events for a tenant/day. What is the difference between adding `LIMIT 50` and setting a page size of 50?
 
-**Đáp án gợi ý:**
+**Suggested Answers:**
 
-1. Các giá trị bị hoán đổi: một giá trị ngày có thể bind vào cột text và tenant vào cột date. Có thể lỗi kiểu lúc thực thi; nếu các kiểu tương thích nhau, có thể âm thầm trả sai kết quả.
-2. Giữ đúng `@Param("tenant")` và `@Param("day")` trên đối số tương ứng; truy vấn `:tenant`/`:day` không nhất thiết phải đổi.
-3. Hoặc dùng `@Param("tenant")`, hoặc đổi placeholder sang `:tenantId`.
-4. Repository sử dụng trình phân tích placeholder của Spring Data; driver dùng marker CQL trong prepared statement.
-5. Chưa: thiếu `event_day` để định vị full partition key; đổi cú pháp bind không bổ sung điều kiện CQL còn thiếu.
-6. Bind parameter chỉ là giá trị, không phải identifier. Chọn tên bảng từ whitelist và dựng câu query cố định/identifier an toàn.
-7. `LIMIT` giới hạn **tổng** số hàng câu query trả; page size điều chỉnh lượng dữ liệu truyền/fetch theo từng trang.
+1. Values are swapped: a date is bound to the text column and the tenant string to the date column. This can throw a type error at runtime; if the column types happen to match, it silently returns wrong results.
+2. Keep `@Param("tenant")` and `@Param("day")` on their respective arguments; the `:tenant`/`:day` query does not need to change.
+3. Either change the annotation to `@Param("tenant")` or rename the placeholder to `:tenantId`.
+4. Repositories use Spring Data's placeholder parser; the driver uses CQL bind markers in prepared statements.
+5. No: `event_day` is missing to identify the full partition key; changing bind syntax does not supply the missing CQL filter.
+6. Bind parameters only hold values, never identifiers. Pick the table name from an allowlist and build a fixed query/safe identifier.
+7. `LIMIT` caps the **total** rows returned by the query; page size controls how many rows are fetched/transferred per network page.
 
-**Ghi nhớ:** Trong **Spring Data Cassandra**, `@Query` hỗ trợ **`?0`/`?1` theo chỉ số zero-based** và **`:name` kết hợp `@Param`** cho truy vấn chuỗi. Cả hai là cách gắn **giá trị**, không thay đổi quy tắc partition key, consistency hoặc quyền truy cập. Hãy giữ CQL tĩnh, chọn tên method/parameter rõ ràng, bind đúng kiểu, và kiểm thử trên schema Cassandra thật.
+**Key Takeaway:** In **Spring Data Cassandra**, `@Query` supports **zero-based positional `?0`/`?1`** and **named `:name` with `@Param`** for string queries. Both bind **values** only and do not alter partition key rules, consistency, or access control. Keep CQL static, name methods and parameters clearly, bind matching types, and test against a real Cassandra schema.
 
-### Tài liệu đối chiếu
+### Reference Documentation
 
 - [Spring Data Cassandra — `@Query` API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/Query.html)
 - [Spring Data Cassandra — StringBasedCassandraQuery](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/query/StringBasedCassandraQuery.html)

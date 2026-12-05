@@ -1,121 +1,121 @@
-# Propagation qua message hoặc event boundary
+# Propagation Across Message or Event Boundaries
 
-## 1. Vì sao trace context phải đi cùng message?
+## 1. Why Must Trace Context Travel with Messages?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, các application module có thể phối hợp qua lời gọi API hoặc domain event. Ví dụ, module `ordering` phát `OrderPlaced`; module `notification` nhận sự kiện để gửi email; module `reporting` cập nhật dữ liệu thống kê. Khi mọi xử lý nằm trong cùng một call stack, tracing thường có thể giữ quan hệ cha/con giữa các span.
+In a Spring Boot application using **Spring Modulith**, application modules can collaborate through API calls or domain events. For example, the `ordering` module publishes `OrderPlaced`; the `notification` module receives the event to send an email; and the `reporting` module updates statistical data. When all processing executes within the same call stack, tracing can usually maintain parent/child relationships between spans.
 
-Khi công việc đi qua một **ranh giới thực thi**, tình huống thay đổi:
+When work crosses an **execution boundary**, the situation changes:
 
-- Listener chạy trên executor thread khác.
-- Event được gửi qua Kafka, RabbitMQ hoặc một broker.
-- Message được consumer xử lý trong tiến trình khác.
-- Event được externalize, retry hoặc xử lý lại sau khi ứng dụng khởi động lại.
+- A listener runs on a different executor thread.
+- An event is sent through Kafka, RabbitMQ, or another broker.
+- A message is processed by a consumer in another process.
+- An event is externalized, retried, or reprocessed after an application restart.
 
-Thread mới không tự có `ThreadLocal` của thread cũ; tiến trình khác cũng không thể đọc bộ nhớ của tiến trình gửi. Nếu trace context không được truyền, consumer vẫn có thể xử lý message nhưng span của nó bắt đầu thành một trace độc lập hoặc không có quan hệ với trace ban đầu.
+A new thread does not automatically inherit the old thread's `ThreadLocal`; another process cannot read the sending process's memory either. If trace context is not propagated, the consumer may still process the message, yet its span will start an independent trace or lack any link to the original trace.
 
-**Propagation** là việc mang ngữ cảnh trace qua ranh giới đó. Với message boundary, trace context thường được **inject vào message headers** ở phía producer và **extract từ headers** ở phía consumer. Với event bất đồng bộ trong cùng tiến trình, context có thể cần được capture/restore qua executor thread. Hai cơ chế có liên quan nhưng không giống nhau.
+**Propagation** is the act of carrying trace context across that boundary. Across a message boundary, trace context is typically **injected into message headers** on the producer side and **extracted from headers** on the consumer side. For asynchronous in-process events, context may need to be captured/restored across executor threads. These two mechanisms are related but not identical.
 
-Bài học thuộc chương **Micrometer tracing** của `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Mục tiêu của module là tài liệu hóa ranh giới application module và quan sát tương tác khi hệ thống Spring Boot vận hành, bao gồm module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Micrometer tracing** chapter of `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. The module's goal is to document application module boundaries and observe interactions while a Spring Boot system runs, including the module graph, Actuator, event metrics, tracing, and context propagation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt propagation qua thread với propagation qua message/process boundary.
-2. Mô tả vai trò của Micrometer Tracing `Propagator`, trace context và message headers.
-3. Giải thích W3C Trace Context với `traceparent`, `tracestate` và baggage.
-4. Hiểu producer span, consumer span và quan hệ trace giữa chúng.
-5. Chọn cách tích hợp tự động của framework messaging hoặc cách inject/extract thủ công khi thật sự cần.
-6. Áp dụng context propagation cho Spring Modulith application event và listener bất đồng bộ.
-7. Phân biệt trace continuity với Event Publication Registry, retry, delivery guarantee và idempotency.
-8. Kiểm chứng end-to-end và chẩn đoán trường hợp message được xử lý nhưng trace bị đứt.
+1. Distinguish thread propagation from propagation across message/process boundaries.
+2. Describe the roles of Micrometer Tracing `Propagator`, trace context, and message headers.
+3. Explain W3C Trace Context with `traceparent`, `tracestate`, and baggage.
+4. Understand producer spans, consumer spans, and the trace relationships between them.
+5. Choose automatic messaging framework integration or manual inject/extract when genuinely required.
+6. Apply context propagation to Spring Modulith application events and asynchronous listeners.
+7. Distinguish trace continuity from the Event Publication Registry, retries, delivery guarantees, and idempotency.
+8. Verify end-to-end and diagnose cases where messages are processed but traces break.
 
-## 2. Hai loại boundary cần xử lý khác nhau
+## 2. Two Different Boundary Types to Handle
 
-Trước khi cấu hình, hãy xác định công việc vượt qua ranh giới nào.
+Before configuring anything, identify which boundary the work crosses.
 
-| Boundary | Ví dụ | Cách truyền context phù hợp |
+| Boundary | Examples | Appropriate Propagation Approach |
 | --- | --- | --- |
-| **Thread boundary trong cùng tiến trình** | `@ApplicationModuleListener`, `@Async`, `Executor`. | Capture/restore Micrometer context qua executor, ví dụ `ContextPropagatingTaskDecorator`. |
-| **Message boundary trong cùng tiến trình** | Hàng đợi nội bộ hoặc message abstraction có producer/consumer. | Gắn context vào carrier/headers theo instrumentation messaging; không chỉ dựa vào `ThreadLocal`. |
-| **Process/service boundary** | Kafka, RabbitMQ, HTTP, cloud queue. | Inject trace context vào headers ở sender và extract ở receiver bằng propagator/instrumentation. |
-| **Retry hoặc replay về sau** | Publication được xử lý lại sau lỗi hoặc sau restart. | Có thể là execution mới; dùng correlation ID nghiệp vụ để liên kết lịch sử, không giả định trace gốc còn active. |
+| **In-process thread boundary** | `@ApplicationModuleListener`, `@Async`, `Executor`. | Capture/restore Micrometer context across the executor, e.g., `ContextPropagatingTaskDecorator`. |
+| **In-process message boundary** | Internal queue or message abstraction with producer/consumer. | Attach context to carrier/headers per messaging instrumentation; do not rely solely on `ThreadLocal`. |
+| **Process/service boundary** | Kafka, RabbitMQ, HTTP, cloud queues. | Inject trace context into headers on the sender and extract on the receiver via propagator/instrumentation. |
+| **Later retry or replay** | A publication reprocessed after an error or restart. | May be a fresh execution; use business correlation IDs to link history rather than assuming the original trace is still active. |
 
 ~~~mermaid
 flowchart TB
-    A["Application event / message được phát"]
-    B{"Ranh giới thực thi?"}
-    C["Cùng tiến trình, thread khác"]
+    A["Application event / message published"]
+    B{"Execution boundary?"}
+    C["Same process, different thread"]
     D["Message / process boundary"]
     E["Capture / restore context<br/>TaskDecorator / executor"]
     F["Inject trace context<br/>message headers"]
-    G["Restore current context<br/>trên worker thread"]
-    H["Extract context<br/>tại consumer"]
-    I["Tạo span consumer"]
+    G["Restore current context<br/>on worker thread"]
+    H["Extract context<br/>at consumer"]
+    I["Create consumer span"]
     A --> B
     B --> C --> E --> G --> I
     B --> D --> F --> H --> I
 ~~~
 
-Không nên dùng `ContextPropagatingTaskDecorator` như giải pháp duy nhất cho Kafka hoặc RabbitMQ: decorator chỉ bao bọc task trong cùng tiến trình, không tự ghi `traceparent` vào message. Ngược lại, chỉ thêm message headers không giải quyết một executor nội bộ không được cấu hình propagation.
+Do not use `ContextPropagatingTaskDecorator` as the sole solution for Kafka or RabbitMQ: a decorator only wraps tasks inside the same process and does not write `traceparent` into messages. Conversely, simply adding message headers does not solve an internal executor that lacks propagation configuration.
 
-## 3. Trace context chứa những gì?
+## 3. What Does Trace Context Contain?
 
-Một trace được tạo từ các span. Mỗi span có định danh riêng và có thể liên hệ với span cha. Để tiếp tục trace qua ranh giới, producer truyền đủ context cần thiết để consumer biết trace nào đang được tiếp nối.
+A trace is built from spans. Each span has its own identifier and can link to a parent span. To continue a trace across a boundary, the producer transfers enough context for the consumer to know which trace is being continued.
 
-| Thành phần | Ý nghĩa |
+| Element | Meaning |
 | --- | --- |
-| **Trace ID** | Định danh chung của một trace; các span liên quan có thể dùng cùng trace ID. |
-| **Span ID** | Định danh của một span cụ thể, ví dụ producer span. |
-| **Parent span ID** | Thông tin quan hệ cha/con dùng để dựng cây span. |
-| **Trace flags** | Các cờ context, thường bao gồm trạng thái sampled. |
-| **Trace state** | Thông tin bổ sung theo vendor/tracing system nếu được sử dụng. |
-| **Baggage** | Các key/value được chủ đích truyền qua nhiều hop; không phải dữ liệu xác thực. |
+| **Trace ID** | Shared identifier of a trace; related spans can share the same trace ID. |
+| **Span ID** | Identifier of a specific span, e.g., the producer span. |
+| **Parent span ID** | Parent/child linkage information used to construct the span tree. |
+| **Trace flags** | Context flags, typically including the sampled state. |
+| **Trace state** | Additional vendor/tracing-system information if used. |
+| **Baggage** | Key/value pairs intentionally propagated across hops; not authentication data. |
 
 ### 3.1. W3C Trace Context
 
-W3C Trace Context định nghĩa các HTTP header chuẩn:
+W3C Trace Context defines standard HTTP headers:
 
-- **`traceparent`:** mang version, trace ID, parent ID và trace flags.
-- **`tracestate`:** mang thông tin vendor-specific tùy chọn.
+- **`traceparent`:** carries version, trace ID, parent ID, and trace flags.
+- **`tracestate`:** carries optional vendor-specific information.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 tracestate: vendor=value
 ~~~
 
-Các giá trị trên chỉ để minh họa cấu trúc; không phải trace ID của một request thực tế. `traceparent` giúp consumer tiếp tục đúng trace và biết span nào là parent theo context được truyền. `tracestate` có thể được giữ hoặc cập nhật theo quy tắc của tracing implementation.
+The values above illustrate structure only, not a real request's trace ID. `traceparent` lets the consumer continue the right trace and know which span is the parent per the propagated context. `tracestate` can be preserved or updated according to the tracing implementation's rules.
 
-### 3.2. Baggage khác trace context như thế nào?
+### 3.2. How Does Baggage Differ from Trace Context?
 
-**Trace context** là metadata cần thiết để liên kết span. **Baggage** là dữ liệu ứng dụng muốn chuyển tiếp qua các hop, chẳng hạn một phân loại được cho phép. Không nên đưa mọi thuộc tính request vào baggage.
+**Trace context** is the metadata needed to link spans. **Baggage** is application data meant to be forwarded across hops, such as an approved classification. Do not put every request attribute into baggage.
 
-| Dữ liệu | Có nên truyền? | Lý do |
+| Data | Should It Be Propagated? | Reason |
 | --- | --- | --- |
-| Trace ID / parent ID / flags | Có, qua propagator. | Cần cho quan hệ trace. |
-| Baggage key đã được phê duyệt | Có thể. | Hữu ích khi nhiều service cần một giá trị ngữ cảnh nhỏ, ổn định. |
-| `orderId` | Cân nhắc, thường dùng correlation field/log hoặc span attribute. | Giá trị có cardinality cao; không tự động biến nó thành baggage. |
-| Email, số điện thoại, token, thông tin thanh toán | Không truyền qua baggage mặc định. | Rủi ro riêng tư và bảo mật. |
-| Role/tenant dùng để cấp quyền | Không dùng trace header làm nguồn quyết định quyền. | Trace context không phải cơ chế xác thực/ủy quyền. |
+| Trace ID / parent ID / flags | Yes, via propagator. | Required for trace relationships. |
+| Approved baggage key | Possibly. | Useful when multiple services need a small, stable contextual value. |
+| `orderId` | Consider carefully; typically a correlation field/log or span attribute. | High cardinality; do not turn it into baggage automatically. |
+| Email, phone number, token, payment details | Do not propagate via baggage by default. | Privacy and security risks. |
+| Role/tenant used for authorization | Never use trace headers as an authorization source. | Trace context is not an authentication/authorization mechanism. |
 
-Trace headers có thể đến từ client hoặc message bên ngoài và phải được xem là dữ liệu không đáng tin cậy. Không dùng `traceparent`, baggage hay `tracestate` để quyết định quyền truy cập, tenant isolation hoặc xác thực message.
+Trace headers may originate from external clients or messages and must be treated as untrusted input. Never use `traceparent`, baggage, or `tracestate` to make access-control, tenant-isolation, or message-authentication decisions.
 
 ## 4. Micrometer Tracing `Propagator`
 
-Micrometer Tracing định nghĩa abstraction `Propagator` để truyền trace context mà không buộc code nghiệp vụ phụ thuộc trực tiếp vào Brave hoặc OpenTelemetry.
+Micrometer Tracing defines the `Propagator` abstraction to transmit trace context without forcing business code to depend directly on Brave or OpenTelemetry.
 
-Hai thao tác chính:
+Two main operations:
 
-| Thao tác | Phía | Mục đích |
+| Operation | Side | Purpose |
 | --- | --- | --- |
-| `inject(...)` | Producer/sender | Ghi context của span hiện hành vào carrier, ví dụ message headers. |
-| `extract(...)` | Consumer/receiver | Đọc context từ carrier để tạo span có quan hệ với trace đã truyền. |
+| `inject(...)` | Producer/sender | Writes the current span's context into a carrier, e.g., message headers. |
+| `extract(...)` | Consumer/receiver | Reads context from the carrier to create spans linked to the propagated trace. |
 
-Một carrier có thể là map, HTTP request/response, Kafka headers hoặc kiểu dữ liệu riêng của broker. Propagator không cần biết nội dung nghiệp vụ của message; nó chỉ làm việc với carrier và các getter/setter được cung cấp.
+A carrier can be a map, HTTP request/response, Kafka headers, or a broker-specific type. The propagator does not need to understand the message's business payload; it only interacts with the carrier and the supplied getter/setter.
 
-### 4.1. Luồng producer
+### 4.1. Producer Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -124,16 +124,16 @@ sequenceDiagram
     participant PR as Propagator
     participant H as Message headers
     participant B as Broker
-    P->>T: tạo producer span
+    P->>T: create producer span
     T-->>P: span context
     P->>PR: inject(context, carrier, setter)
-    PR->>H: ghi traceparent / tracestate
-    P->>B: gửi message + headers
+    PR->>H: write traceparent / tracestate
+    P->>B: send message + headers
 ~~~
 
-Producer span mô tả hoạt động gửi message. Context được inject thường là context của producer span đang active, để span phía consumer có thể liên kết với đúng bước gửi.
+The producer span describes the message send operation. The injected context is typically the context of the active producer span, so the consumer-side span links to that exact send step.
 
-### 4.2. Luồng consumer
+### 4.2. Consumer Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -142,22 +142,22 @@ sequenceDiagram
     participant PR as Propagator
     participant T as Tracer
     participant C as Consumer
-    B->>C: nhận message
+    B->>C: receive message
     C->>PR: extract(carrier, getter)
     PR-->>C: span builder / extracted context
-    C->>T: tạo consumer span từ context
+    C->>T: create consumer span from context
     T-->>C: consumer span
-    C->>C: xử lý nghiệp vụ trong scope
-    C->>T: kết thúc span
+    C->>C: run business logic inside scope
+    C->>T: end span
 ~~~
 
-Consumer không tự tin vào trace ID được gửi đến để thực hiện nghiệp vụ bảo mật. Nó chỉ dùng context đã extract để liên kết telemetry; việc xác thực message phải dựa trên cơ chế của broker, chữ ký hoặc hệ thống identity phù hợp.
+The consumer does not trust an incoming trace ID to perform security-sensitive actions. It only uses the extracted context to link telemetry; message authentication must rely on broker mechanisms, signatures, or an appropriate identity system.
 
-## 5. Ví dụ inject/extract với carrier dạng Map
+## 5. Inject/Extract Example with a Map Carrier
 
-Khi framework messaging chưa có instrumentation tương ứng hoặc cần tích hợp một transport riêng, có thể dùng `Propagator` với một carrier đơn giản. Ví dụ dưới đây tập trung vào **cơ chế API**; phần gửi/nhận thực tế phải thay bằng Kafka, RabbitMQ hoặc message client đang dùng.
+When a messaging framework lacks matching instrumentation or you need to integrate a custom transport, you can use `Propagator` with a simple carrier. The example below focuses on the **API mechanics**; actual send/receive logic must use Kafka, RabbitMQ, or your messaging client.
 
-### 5.1. Producer: inject context vào headers
+### 5.1. Producer: Injecting Context into Headers
 
 ~~~java
 package com.example.shop.messaging;
@@ -197,16 +197,16 @@ class MessageTraceHeaders {
 }
 ~~~
 
-Điểm cần chú ý:
+Points to note:
 
-1. `Tracer.currentSpan()` có thể trả `null` nếu không có span hiện hành.
-2. Chỉ inject khi có context phù hợp; message vẫn có thể được gửi khi không có trace hiện hành.
-3. Carrier `Map` chỉ là ví dụ. Với Kafka, phải chuyển các cặp key/value thành Kafka headers theo API broker; với RabbitMQ, dùng message properties/headers.
-4. Không tự đặt header `traceparent` bằng cách nối chuỗi trace ID. Propagator chịu trách nhiệm định dạng và inject theo propagation type đã cấu hình.
+1. `Tracer.currentSpan()` may return `null` when no span is active.
+2. Inject only when a valid context exists; messages can still be sent without an active trace.
+3. A `Map` carrier is just an illustration. For Kafka, convert key/value pairs into Kafka headers via the broker API; for RabbitMQ, use message properties/headers.
+4. Never assemble a `traceparent` header by concatenating trace ID strings yourself. The propagator handles formatting and injection according to the configured propagation type.
 
-Trong ứng dụng thực tế, producer instrumentation thường tạo producer span trước, mở scope cho span đó rồi gọi `createHeaders()` khi gửi message. Khi đó context được inject là context của hoạt động gửi, không chỉ là context HTTP bất kỳ.
+In a real application, producer instrumentation usually creates a producer span first, opens a scope for that span, and then calls `createHeaders()` when sending the message. That way, the injected context represents the send operation rather than just an arbitrary HTTP context.
 
-### 5.2. Consumer: extract và tạo span
+### 5.2. Consumer: Extracting and Creating a Span
 
 ~~~java
 package com.example.shop.messaging;
@@ -248,19 +248,19 @@ class MessageTraceConsumer {
 }
 ~~~
 
-Ví dụ cho thấy ý nghĩa của extraction và scope. Trong ứng dụng thật, phải xem cách tracer/bridge đang cấu hình tạo span khi extracted context không có hoặc không hợp lệ, và chọn chính sách xử lý lỗi phù hợp. Không nên bắt mọi exception rồi bỏ qua, vì điều đó có thể làm broker đánh dấu message thành công dù nghiệp vụ thất bại.
+This example demonstrates extraction and scoping. In a real application, check how your configured tracer/bridge handles span creation when extracted context is missing or invalid, and pick an appropriate error-handling policy. Never catch and swallow all exceptions, as that could cause the broker to mark a message as successfully processed despite a business failure.
 
-**Quan trọng:** Đây là ví dụ tích hợp mức thấp. Nếu Spring Kafka, Spring AMQP hoặc một framework đã tự động tạo producer/consumer observations và inject/extract headers, không thêm đoạn manual này song song. Làm cả hai có thể tạo span trùng hoặc propagation hai lần.
+**Important:** This is a low-level integration example. If Spring Kafka, Spring AMQP, or another framework already creates producer/consumer observations and injects/extracts headers automatically, do not run this manual snippet alongside it. Doing both can create duplicate spans or double-propagate headers.
 
-## 6. Ưu tiên instrumentation của messaging framework
+## 6. Prefer Messaging Framework Instrumentation
 
-Với transport phổ biến, lựa chọn đầu tiên thường là dùng observation/tracing support có sẵn trong framework. Framework biết cách tạo producer/consumer observation, làm việc với header API của broker và liên kết context theo phiên bản được hỗ trợ.
+For mainstream transports, the first choice should be the observation/tracing support built into the framework. The framework knows how to create producer/consumer observations, work with the broker's header API, and link contexts for supported versions.
 
 ### 6.1. Spring Kafka
 
-Spring Kafka có hỗ trợ Micrometer Observation cho producer và listener container ở các phiên bản hiện đại. Khi bật observation, instrumentation có thể tạo span cho thao tác gửi/nhận và truyền trace context qua Kafka headers khi tracing được cấu hình.
+Modern versions of Spring Kafka support Micrometer Observation for producers and listener containers. When observation is enabled, instrumentation can create spans for send/receive operations and propagate trace context over Kafka headers when tracing is configured.
 
-Ví dụ cấu hình khái niệm với Spring Kafka 3.x:
+Conceptual configuration example for Spring Kafka 3.x:
 
 ~~~java
 @Configuration
@@ -288,40 +288,40 @@ class KafkaObservationConfiguration {
 }
 ~~~
 
-Đây là ví dụ cấu hình phần observation, không phải toàn bộ cấu hình Kafka: broker, serializer/deserializer, group ID và error handler vẫn cần được thiết lập theo ứng dụng. Tên API và mặc định cần đối chiếu phiên bản Spring Kafka thực tế. Với các phiên bản/framework cũ, observation có thể chưa được hỗ trợ hoặc cấu hình khác.
+This configures only the observation aspect, not the full Kafka setup: brokers, serializers/deserializers, group IDs, and error handlers still need application-specific configuration. Verify API names and defaults against your exact Spring Kafka version. On older versions/frameworks, observation may not be supported or may be configured differently.
 
-Sau khi bật, kiểm tra:
+After enabling it, verify:
 
-- Producer span có được tạo khi gửi message không?
-- Trace headers có xuất hiện trên message đã gửi không?
-- Consumer span có liên kết với producer context không?
-- Consumer error được ghi nhận và xử lý theo retry/DLQ policy ra sao?
+- Is a producer span created when sending a message?
+- Do trace headers appear on the sent message?
+- Does the consumer span link to the producer context?
+- Are consumer errors recorded and handled according to retry/DLQ policy?
 
-Không tự thêm `traceparent` bằng tay nếu instrumentation của Kafka đã đảm nhiệm propagation.
+Do not add `traceparent` manually if Kafka instrumentation already handles propagation.
 
 ### 6.2. Spring AMQP / RabbitMQ
 
-Spring AMQP cũng có hỗ trợ Micrometer Observation cho các thao tác template và listener container trong các phiên bản tương ứng. Khi bật, `RabbitTemplate` và listener container có thể tạo observation cho send/receive. Cần kiểm tra tài liệu của phiên bản Spring AMQP đang dùng để biết thuộc tính bật observation, cấu hình listener factory và các dependency tracing cần thiết.
+Spring AMQP also supports Micrometer Observation for template operations and listener containers in matching versions. When enabled, `RabbitTemplate` and listener containers can create send/receive observations. Consult the documentation for your exact Spring AMQP version for properties to enable observation, listener factory configuration, and required tracing dependencies.
 
-Điểm chung với Kafka là **framework phải có cơ hội nhìn thấy cả producer và consumer**. Nếu chỉ instrument producer mà listener phía consumer không được instrument, trace có thể dừng ở broker. Nếu consumer chạy ở service khác, context phải được truyền qua message headers và được extract ở service đó.
+Just like Kafka, **the framework must be able to observe both producer and consumer**. If you instrument only the producer while the consumer listener is uninstrumented, the trace can stop at the broker. If the consumer runs in a separate service, context must be sent via message headers and extracted in that service.
 
-### 6.3. Tại sao không nên tự làm propagation khi framework đã làm?
+### 6.3. Why Avoid Manual Propagation When the Framework Already Handles It?
 
-- Tránh tạo hai producer spans cho một lần gửi.
-- Tránh inject header hai lần hoặc ghi đè context không đúng.
-- Tôn trọng quy ước của framework về batch, retry và consumer records.
-- Giảm code phụ thuộc vào cấu trúc header nội bộ của broker.
-- Dễ nâng cấp cùng phiên bản framework và Micrometer.
+- Avoid creating two producer spans for a single send.
+- Avoid injecting headers twice or overwriting context improperly.
+- Respect framework conventions around batching, retries, and consumer records.
+- Reduce code coupled to internal broker header structures.
+- Simplify upgrading alongside framework and Micrometer releases.
 
-Chỉ tự viết adapter `Propagator` khi transport không được instrument, framework không hỗ trợ trường hợp cần thiết hoặc có một yêu cầu tích hợp đặc thù đã được kiểm chứng.
+Write custom `Propagator` adapters only when a transport lacks instrumentation, the framework does not cover your case, or there is a verified special integration requirement.
 
-## 7. Spring Modulith application event: cùng tiến trình và qua broker
+## 7. Spring Modulith Application Events: In-Process vs. Over a Broker
 
-Không phải mọi application event đều đi qua message broker. Cần phân biệt hai tình huống.
+Not every application event passes through a message broker. Distinguish the two situations.
 
-### 7.1. Event nội bộ tiến trình
+### 7.1. In-Process Events
 
-Giả sử `ordering` phát `OrderPlaced` và `notification` dùng `@ApplicationModuleListener`. Đây là application event trong cùng ứng dụng Spring:
+Suppose `ordering` publishes `OrderPlaced` and `notification` uses `@ApplicationModuleListener`. This is an application event inside the same Spring application:
 
 ~~~java
 package com.example.shop.notification;
@@ -335,35 +335,35 @@ class OrderNotificationListener {
 
     @ApplicationModuleListener
     void on(OrderPlaced event) {
-        // Xử lý thông báo.
+        // Handle notification.
     }
 }
 ~~~
 
-`@ApplicationModuleListener` là shortcut cho listener chạy bất đồng bộ, theo transaction phase sau commit và trong transaction riêng theo semantics của Spring Modulith. Nó **không tự biến event nội bộ thành một message đi qua broker**.
+`@ApplicationModuleListener` is a shortcut for an asynchronous listener running after transaction commit and in a new transaction under Spring Modulith semantics. It **does not automatically turn an internal event into a message crossing a broker**.
 
-Khi listener chuyển sang executor thread khác, cần truyền context qua thread boundary. Với executor do ứng dụng tự cấu hình, có thể dùng:
+When the listener switches to another executor thread, context must cross the thread boundary. For a custom-configured executor, you can use:
 
 ~~~java
 executor.setTaskDecorator(new ContextPropagatingTaskDecorator());
 ~~~
 
-và bảo đảm Micrometer Context Propagation có trên classpath, listener thật sự sử dụng executor đó, async processing được bật theo cấu hình. Cách này capture/restore context trong cùng tiến trình; không inject `traceparent` vào một message không tồn tại.
+and ensure Micrometer Context Propagation is on the classpath, the listener actually uses that executor, and async processing is enabled in configuration. This captures/restores context within the same process; it does not inject `traceparent` into a non-existent message.
 
-### 7.2. Event được externalize qua broker
+### 7.2. Events Externalized Over a Broker
 
-Nếu event được chuyển ra một hệ thống messaging, producer/consumer trở thành hai đầu của message boundary. Khi đó cần instrumentation của adapter/broker hoặc `Propagator` inject/extract trace context vào headers.
+If an event is forwarded to a messaging system, producer and consumer become the two ends of a message boundary. You then need adapter/broker instrumentation or a `Propagator` injecting/extracting trace context into headers.
 
 ~~~mermaid
 flowchart LR
-    subgraph AppA["Ứng dụng A"]
+    subgraph AppA["Application A"]
         O["ordering"]
         P["Event publisher"]
         S["Messaging producer"]
         O --> P --> S
     end
     H["Broker headers<br/>traceparent / tracestate"]
-    subgraph AppB["Ứng dụng B"]
+    subgraph AppB["Application B"]
         R["Messaging consumer"]
         N["notification"]
         R --> N
@@ -371,23 +371,23 @@ flowchart LR
     S --> H --> R
 ~~~
 
-Spring Modulith có các cơ chế hỗ trợ externalization event qua integration tương ứng. Việc cấu hình externalization, transaction và publication registry là phần riêng của messaging/event architecture; **trace propagation không tự cấu hình externalization**. Hãy xác định rõ adapter nào thực hiện publish và consumer nào nhận event, rồi kiểm tra propagation ở đúng hai đầu.
+Spring Modulith provides mechanisms to support event externalization via corresponding integrations. Configuring externalization, transactions, and the publication registry belongs to the messaging/event architecture; **trace propagation does not configure externalization by itself**. Clearly identify which adapter publishes and which consumer receives the event, then verify propagation on both ends.
 
-### 7.3. Event Publication Registry và trace context là hai chuyện khác nhau
+### 7.3. Event Publication Registry and Trace Context Are Two Separate Concerns
 
-Event Publication Registry theo dõi trạng thái publication tới transactional listener và hỗ trợ xử lý lại các publication chưa hoàn tất theo cấu hình. Registry giúp giải quyết khía cạnh **reliability/visibility của event processing**.
+The Event Publication Registry tracks publication status to transactional listeners and supports retrying incomplete publications as configured. The registry addresses **reliability/visibility of event processing**.
 
-Trace context giúp liên kết **các span của một luồng xử lý**. Nếu một publication được retry sau restart, lần thực thi mới có thể xảy ra khi trace ban đầu không còn active. Không nên giả định retry phải mang parent span của HTTP request gốc.
+Trace context connects **spans belonging to an execution flow**. If a publication is retried after a restart, the new execution may occur when the original trace is no longer active. Do not assume a retry must carry the original HTTP request's parent span.
 
-Nên giữ một correlation ID nghiệp vụ ổn định (ví dụ `orderId`) trong payload hoặc log metadata đã được phê duyệt để tìm các lần thử liên quan. Correlation ID này khác trace ID và không thay thế trace context chuẩn.
+Keep a stable business correlation ID (such as `orderId`) in the payload or approved log metadata to locate related attempts. This correlation ID is distinct from a trace ID and does not replace standard trace context.
 
-## 8. W3C propagation và cấu hình Spring Boot
+## 8. W3C Propagation and Spring Boot Configuration
 
-### 8.1. Chọn propagation format
+### 8.1. Choosing a Propagation Format
 
-Micrometer Tracing có thể dùng các propagation type được bridge hỗ trợ, phổ biến gồm W3C Trace Context và B3. W3C sử dụng `traceparent`/`tracestate`; B3 có định dạng header riêng. Các service trong cùng một luồng phải thống nhất hoặc có cấu hình chuyển đổi tương thích.
+Micrometer Tracing can use propagation types supported by the bridge, commonly W3C Trace Context and B3. W3C uses `traceparent`/`tracestate`; B3 has its own header format. Services in the same flow must align or configure compatible translation.
 
-Ví dụ cấu hình Spring Boot cho W3C (hãy xác nhận property theo dòng Boot cụ thể):
+Example Spring Boot configuration for W3C (verify properties for your specific Boot line):
 
 ~~~yaml
 management:
@@ -398,11 +398,11 @@ management:
       probability: 1.0
 ~~~
 
-Giá trị sampling `1.0` phù hợp môi trường dev/test nhỏ. Production cần chọn sampling theo lưu lượng và chi phí. Nếu các service dùng propagation type khác nhau mà không có hỗ trợ chuyển đổi, consumer có thể không extract được parent context.
+A sampling value of `1.0` fits small dev/test environments. Production should select sampling based on traffic and cost. If services use different propagation types without translation support, the consumer may fail to extract the parent context.
 
-### 8.2. Baggage chỉ nên khai báo khi có mục đích rõ
+### 8.2. Declare Baggage Only with Clear Purpose
 
-Ví dụ một ứng dụng cần chuyển tiếp một phân loại đã được phê duyệt:
+Example where an application needs to forward an approved classification:
 
 ~~~yaml
 management:
@@ -415,26 +415,26 @@ management:
           - tenant-tier
 ~~~
 
-Đây là ví dụ property theo Spring Boot tracing configuration; tên và hỗ trợ cần đối chiếu phiên bản. Baggage remote field có thể được đưa vào headers để truyền qua các hop; correlation field có thể được đưa vào MDC/log context nếu logging integration hỗ trợ.
+These are illustrative properties from Spring Boot tracing configuration; verify names and support for your version. Baggage remote fields can be placed in headers to travel across hops; correlation fields can be populated into MDC/log context if logging integration supports it.
 
-Không thêm `tenant-id`, user ID hoặc dữ liệu nhạy cảm một cách mặc định. Nếu có nhu cầu truyền tenant context, phải xem xét threat model, quyền truy cập, masking và chính sách lưu trữ. Baggage là metadata telemetry, không phải bằng chứng user đã được xác thực cho tenant đó.
+Do not add `tenant-id`, user IDs, or sensitive data by default. If propagating tenant context is required, evaluate your threat model, access controls, masking, and storage policies. Baggage is telemetry metadata, not proof that a user is authenticated for that tenant.
 
-### 8.3. Không copy toàn bộ request context vào message
+### 8.3. Do Not Copy Entire Request Contexts into Messages
 
-Message payload nên mang dữ liệu nghiệp vụ cần cho consumer. Trace headers nên mang dữ liệu tracing. Baggage chỉ mang các giá trị được cho phép. Tránh copy toàn bộ HTTP headers sang message vì có thể mang theo:
+Message payloads should carry the business data needed by the consumer. Trace headers should carry tracing data. Baggage carries only permitted values. Avoid copying all HTTP headers into messages, as that can leak:
 
-- Authorization token hoặc cookie.
-- Thông tin cá nhân.
-- Header nội bộ không có ý nghĩa ở consumer.
-- Dữ liệu có cardinality cao hoặc quá lớn.
+- Authorization tokens or cookies.
+- Personal information.
+- Internal headers meaningless to the consumer.
+- High-cardinality or oversized data.
 
-Giữ ranh giới rõ giúp message gọn, giảm rủi ro rò rỉ và tránh nhầm telemetry metadata với business contract.
+Keeping boundaries clean keeps messages lean, reduces leak risks, and avoids confusing telemetry metadata with business contracts.
 
-## 9. Batch, fan-out và retry: không phải lúc nào cũng là một cây đơn giản
+## 9. Batching, Fan-Out, and Retries: Not Always a Simple Tree
 
-### 9.1. Fan-out một event thành nhiều message
+### 9.1. Fan-Out of One Event into Multiple Messages
 
-Một producer có thể phát một event tới nhiều consumer. Mỗi consumer có thể có span riêng, cùng liên hệ với context producer. Điều này tạo nhiều nhánh telemetry:
+A producer can emit an event to multiple consumers. Each consumer can have its own span linked to the producer context. This creates multiple telemetry branches:
 
 ~~~mermaid
 flowchart TB
@@ -447,78 +447,78 @@ flowchart TB
     P --> C
 ~~~
 
-Sơ đồ chỉ minh họa quan hệ logic; cách biểu diễn parent/child hoặc span links tùy messaging instrumentation và semantics của batch/fan-out. Không tự tạo quan hệ cha/con bằng cách gán cùng một trace ID nếu không có parent context hợp lệ.
+The diagram illustrates logical relationships; whether they are represented as parent/child or span links depends on messaging instrumentation and batch/fan-out semantics. Never fabricate parent/child relationships by assigning the same trace ID without valid parent context.
 
-### 9.2. Batch consumer
+### 9.2. Batch Consumers
 
-Consumer có thể nhận nhiều message trong một lần poll. Một span xử lý batch không nhất thiết có thể có một parent duy nhất đại diện đúng cho mọi message. Instrumentation có thể dùng span links hoặc semantics riêng cho batch. Ưu tiên cơ chế của framework và OpenTelemetry/Micrometer integration thay vì tự gán parent từ message đầu tiên cho toàn batch.
+A consumer may receive multiple messages in a single poll. A single batch-processing span cannot necessarily have a single parent accurately representing every message. Instrumentation may use span links or batch-specific semantics. Prefer framework and OpenTelemetry/Micrometer integration mechanisms rather than arbitrarily assigning the first message's parent to the entire batch.
 
-### 9.3. Retry và dead-letter queue
+### 9.3. Retries and Dead-Letter Queues
 
-Retry có thể phát sinh nhiều lần thực thi:
+Retries can generate multiple executions:
 
 ~~~text
 Producer trace P-1
   └── Message M
 
-Consumer attempt 1: lỗi
-Consumer attempt 2: lỗi
-Consumer attempt 3: thành công
+Consumer attempt 1: failed
+Consumer attempt 2: failed
+Consumer attempt 3: succeeded
 ~~~
 
-Mỗi lần thử có thể tạo span riêng. Nếu retry xảy ra trong cùng một tiến trình và context được giữ, chúng có thể được liên kết theo cách instrumentation định nghĩa. Nếu retry diễn ra sau restart, từ scheduler hoặc DLQ redrive, không mặc định trace gốc còn active.
+Each attempt can create its own span. If retries occur inside the same process and context is preserved, they can be linked as defined by instrumentation. If retries occur after a restart, from a scheduler, or via DLQ redrive, do not assume the original trace is still active.
 
-Hãy dùng các trường riêng:
+Use distinct fields:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| Trace ID / span ID | Liên kết telemetry của một execution/trace. |
-| Message ID | Nhận diện một message trong hệ thống messaging. |
-| Correlation ID nghiệp vụ | Liên hệ các bước hoặc lần thử thuộc cùng một giao dịch nghiệp vụ. |
-| Attempt number | Phân biệt lần xử lý/retry nếu hệ thống có ghi nhận. |
+| Trace ID / span ID | Links telemetry for a single execution/trace. |
+| Message ID | Identifies a single message in the messaging system. |
+| Business correlation ID | Links steps or attempts belonging to the same business transaction. |
+| Attempt number | Distinguishes processing/retry attempts if recorded by the system. |
 
-Không dùng một trường thay cho tất cả. `messageId` hoặc `orderId` không phải trace ID; trace ID cũng không phải khóa idempotency.
+Never overload one field for everything. Neither `messageId` nor `orderId` is a trace ID; nor is a trace ID an idempotency key.
 
-## 10. Kiểm chứng end-to-end
+## 10. End-to-End Verification
 
-### 10.1. Kịch bản thực hành
+### 10.1. Hands-On Scenario
 
-Tạo một luồng đặt hàng:
+Build an ordering flow:
 
-1. Client gọi HTTP endpoint tạo đơn hàng trong ứng dụng A.
-2. Module `ordering` lưu đơn và phát `OrderPlaced`.
-3. Adapter gửi event qua broker.
-4. Consumer trong ứng dụng B nhận message.
-5. Module `notification` gửi thông báo hoặc ghi nhận kết quả.
+1. A client calls an order-creation HTTP endpoint in application A.
+2. The `ordering` module saves the order and publishes `OrderPlaced`.
+3. An adapter sends the event over a broker.
+4. A consumer in application B receives the message.
+5. The `notification` module sends a notification or records the result.
 
-Trong môi trường thử nghiệm, cấu hình instrumentation và tracing backend ở cả producer lẫn consumer. Gửi một message có `messageId` và `orderId` giả lập, không dùng dữ liệu khách hàng thật.
+In a test environment, configure instrumentation and a tracing backend on both producer and consumer. Send a message with synthetic `messageId` and `orderId` values; do not use real customer data.
 
-### 10.2. Checklist phía producer
+### 10.2. Producer-Side Checklist
 
-- Có producer observation/span cho thao tác publish/send không?
-- Propagator có inject `traceparent` hoặc propagation header tương ứng không?
-- Header có được broker adapter serialize và lưu cùng message không?
-- Có vô tình ghi đè context bằng header rỗng hoặc context từ một request khác không?
-- Sampling flag có được giữ đúng không?
+- Is a producer observation/span created for the publish/send operation?
+- Does the propagator inject `traceparent` or the matching propagation header?
+- Does the broker adapter serialize and store the headers with the message?
+- Is context accidentally overwritten by empty headers or context from another request?
+- Is the sampling flag preserved properly?
 
-### 10.3. Checklist phía consumer
+### 10.3. Consumer-Side Checklist
 
-- Consumer instrumentation có bật không?
-- Header có đến nguyên vẹn sau broker không?
-- Propagator có extract đúng format không?
-- Consumer span có dùng extracted context hoặc span link phù hợp không?
-- Nếu context không có, hệ thống có xử lý như một root/new trace theo chính sách không?
-- Exception có được ghi nhận và trả về cơ chế retry/DLQ phù hợp không?
+- Is consumer instrumentation enabled?
+- Do headers arrive intact through the broker?
+- Does the propagator extract the right format?
+- Does the consumer span use the extracted context or a suitable span link?
+- If context is absent, does the system start a root/new trace per policy?
+- Are exceptions recorded and routed to the appropriate retry/DLQ mechanism?
 
-### 10.4. Kiểm tra message headers
+### 10.4. Checking Message Headers
 
-Với môi trường dev, có thể log **tên header propagation đã được cấu hình** và trạng thái có/không của chúng, nhưng tránh log toàn bộ header tùy ý. Không ghi authorization token, cookie hoặc baggage nhạy cảm.
+In dev environments, you can log the **configured propagation header names** and their presence/absence, while avoiding logging arbitrary full headers. Never log authorization tokens, cookies, or sensitive baggage.
 
-W3C message có thể mang `traceparent` và `tracestate`; nếu dùng B3 thì tên header khác. Không kiểm tra cứng `traceparent` khi cấu hình đang dùng B3. Hãy đọc danh sách fields từ propagation implementation hoặc cấu hình đã chọn.
+W3C messages may carry `traceparent` and `tracestate`; if using B3, header names differ. Do not hard-code checks for `traceparent` when configured for B3. Inspect the field list from the propagation implementation or chosen configuration.
 
-### 10.5. Đối chiếu trace trong backend
+### 10.5. Inspecting the Trace in the Backend
 
-Trace kỳ vọng có thể có:
+The expected trace may look like:
 
 ~~~text
 Trace: POST /orders
@@ -529,142 +529,142 @@ Trace: POST /orders
                 └── notification module-entry span
 ~~~
 
-Đây là hình dạng minh họa cho một message và một consumer. Tên span, parent/child hoặc link phụ thuộc framework, batch semantics, thời điểm gửi/nhận và cách tracing backend hiển thị. Nếu listener xử lý sau commit hoặc retry về sau, trace có thể được nối theo context được lưu hoặc xuất hiện như execution khác.
+This is an illustrative shape for one message and one consumer. Exact span names, parent/child structures, or links depend on frameworks, batch semantics, send/receive timing, and how the tracing backend renders them. If the listener executes after commit or retries later, the trace may connect via stored context or appear as a separate execution.
 
-### 10.6. Kiểm tra Actuator liên quan
+### 10.6. Related Actuator Checks
 
 ~~~bash
-# Module graph runtime, không phải trace data.
+# Runtime module graph, not trace data.
 curl -s http://localhost:8080/actuator/modulith
 
 # Event publication counters.
 curl -s http://localhost:8080/actuator/metrics/module.events.published
 
-# Các meter đã đăng ký.
+# Registered meters.
 curl -s http://localhost:8080/actuator/metrics
 ~~~
 
-Không có endpoint Actuator mặc định trả toàn bộ distributed traces chỉ vì đã bật Micrometer Tracing. Traces được tìm trong backend đã cấu hình. Counter `module.events.published` xác nhận hoạt động phát event được instrument, không xác nhận consumer hoàn tất.
+There is no default Actuator endpoint returning all distributed traces simply because Micrometer Tracing is enabled. Traces are queried in the configured backend. The `module.events.published` counter confirms event publishing is instrumented, not that the consumer succeeded.
 
-## 11. Phân biệt propagation với reliability
+## 11. Distinguishing Propagation from Reliability
 
-Propagation đảm bảo **ngữ cảnh tracing được truyền**. Nó không đảm bảo message được giao ít nhất một lần, đúng một lần hoặc xử lý thành công.
+Propagation ensures **tracing context is transferred**. It does not guarantee at-least-once delivery, exactly-once delivery, or successful processing.
 
-| Khía cạnh | Cơ chế thường liên quan | Câu hỏi được trả lời |
+| Aspect | Typically Involved Mechanism | Question Answered |
 | --- | --- | --- |
-| Trace continuity | Micrometer `Propagator`, W3C/B3 headers, messaging instrumentation. | Span producer và consumer liên hệ như thế nào? |
-| Thread context | `ContextPropagatingTaskDecorator`, executor context snapshot. | Observation hiện hành có được giữ khi đổi thread? |
-| Event publication tracking | Spring Modulith Event Publication Registry. | Publication tới transactional listener đã hoàn tất chưa? |
-| Delivery/retry | Broker acknowledgement, retry policy, DLQ, durable queue. | Message được giao lại hoặc giữ lại thế nào khi lỗi? |
-| Idempotency | Business key, deduplication store, transaction design. | Xử lý lặp có gây tác dụng phụ lặp không? |
-| Business correlation | `orderId`, `messageId`, correlation key đã được kiểm soát. | Các lần xử lý có cùng thuộc một giao dịch nghiệp vụ không? |
+| Trace continuity | Micrometer `Propagator`, W3C/B3 headers, messaging instrumentation. | How do producer and consumer spans relate? |
+| Thread context | `ContextPropagatingTaskDecorator`, executor context snapshot. | Is the active observation preserved across thread switches? |
+| Event publication tracking | Spring Modulith Event Publication Registry. | Have publications to transactional listeners completed? |
+| Delivery/retry | Broker acknowledgements, retry policies, DLQs, durable queues. | How are messages redelivered or retained on failure? |
+| Idempotency | Business keys, deduplication stores, transaction design. | Does duplicate processing cause duplicate side effects? |
+| Business correlation | `orderId`, `messageId`, governed correlation keys. | Do executions belong to the same business transaction? |
 
-Spring Modulith Event Publication Registry có thể theo dõi publication và hỗ trợ phục hồi những publication chưa hoàn tất theo cấu hình. Nhưng nếu một publication được resubmit sau khi process restart, không thể giả định request HTTP ban đầu vẫn có current span. Cần correlation ID nghiệp vụ để tìm các execution liên quan.
+Spring Modulith's Event Publication Registry can track publications and help recover incomplete ones per configuration. However, if a publication is resubmitted after a process restart, you cannot assume the original HTTP request still has an active span. You need a business correlation ID to find related executions.
 
-**Trace continuity không phải exactly-once delivery.** Ngược lại, message được xử lý thành công cũng không chứng minh trace headers đã được truyền đúng.
+**Trace continuity is not exactly-once delivery.** Conversely, successful message processing does not prove trace headers were propagated properly.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Pitfalls and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Producer có span nhưng consumer bắt đầu trace mới | Trace header không được inject, không được lưu trên message hoặc consumer không extract đúng. | Kiểm tra instrumentation producer/consumer, carrier và propagation type. |
-| Không thấy `traceparent` | Đang dùng B3 hoặc propagation format khác; không có span hiện hành; instrumentation chưa bật. | Kiểm tra cấu hình propagator và current span, không giả định mọi hệ thống dùng W3C. |
-| Có header nhưng trace ID khác | Header bị ghi đè, consumer tạo root span hoặc framework không nhận diện carrier. | So sánh header tại producer và consumer, kiểm tra extraction. |
-| Listener async trong cùng app mất trace | Executor thread không được truyền context. | Dùng `ContextPropagatingTaskDecorator` trên đúng executor. |
-| Trace ID có nhưng không thấy consumer span | Consumer instrumentation/handler/exporter/sampling có vấn đề. | Kiểm tra consumer span lifecycle và backend. |
-| Một message tạo hai producer spans | Manual instrumentation chạy song song với framework auto-instrumentation. | Chọn một đường instrument, bỏ phần trùng. |
-| Batch trace có quan hệ cha/con khó hiểu | Một batch có nhiều message và nhiều parent context. | Dùng framework semantics/span links; không tự chọn parent tùy tiện. |
-| Retry sau restart không cùng trace | Lần retry là execution mới, trace gốc đã kết thúc. | Dùng correlation ID/message ID; không ép parent trace cũ nếu không còn context hợp lệ. |
-| Trace headers mất sau broker | Adapter không preserve headers, serializer/filter loại bỏ header. | Kiểm tra broker record properties và mapping headers của adapter. |
-| Baggage quá lớn hoặc lộ dữ liệu | Propagate quá nhiều request metadata. | Allowlist baggage, giới hạn kích thước, loại bỏ thông tin nhạy cảm. |
-| Consumer chạy nhưng publication vẫn chưa hoàn tất | Exception, transaction rollback hoặc registry chưa đánh dấu hoàn thành. | Kiểm tra transaction listener, registry và retry policy. |
-| Trace có đầy đủ nhưng event bị xử lý lặp | Reliability/idempotency là vấn đề khác propagation. | Kiểm tra acknowledgement, retry, deduplication và idempotent handler. |
+| Producer has a span, but consumer starts a new trace | Trace header not injected, dropped by message serialization, or consumer failed to extract. | Check producer/consumer instrumentation, carrier, and propagation type. |
+| No `traceparent` visible | Using B3 or another format; no active span; instrumentation disabled. | Check propagator configuration and active span; do not assume every system uses W3C. |
+| Header exists, but trace ID differs | Header overwritten, consumer starts root span, or framework misses carrier. | Compare headers at producer and consumer; inspect extraction. |
+| In-app async listener loses trace | Executor thread did not receive context. | Apply `ContextPropagatingTaskDecorator` to the exact executor. |
+| Trace ID exists, consumer span missing | Issue with consumer instrumentation/handler/exporter/sampling. | Inspect consumer span lifecycle and backend. |
+| One message produces two producer spans | Manual instrumentation running alongside framework auto-instrumentation. | Choose one instrumentation path and remove duplication. |
+| Batch trace shows confusing parent/child links | A batch contains multiple messages and multiple parent contexts. | Rely on framework semantics/span links; do not pick an arbitrary parent. |
+| Retry after restart has a different trace | Retry is a fresh execution; original trace already ended. | Use correlation ID/message ID; do not force an expired parent context. |
+| Trace headers lost across broker | Adapter drops headers or serializer/filter strips headers. | Inspect broker record properties and adapter header mapping. |
+| Baggage too large or leaking data | Propagating excessive request metadata. | Allowlist baggage, cap size, and strip sensitive information. |
+| Consumer runs, yet publication remains incomplete | Exception, transaction rollback, or registry not marking completion. | Check transactional listener, registry, and retry policy. |
+| Complete trace exists, yet event processed twice | Reliability/idempotency is separate from propagation. | Check acknowledgements, retries, deduplication, and idempotent handlers. |
 
-### Quy trình chẩn đoán theo thứ tự
+### Step-by-Step Diagnostic Order
 
-Khi consumer không nối được trace, kiểm tra lần lượt:
+When a consumer fails to join a trace, check sequentially:
 
-1. Producer có span active tại thời điểm gửi không?
-2. Framework messaging có tạo producer observation/span không?
-3. Propagator đã inject fields vào carrier chưa?
-4. Broker adapter có giữ các header đó không?
-5. Consumer nhận đúng header và dùng cùng propagation format không?
-6. Consumer instrumentation có extract context trước khi xử lý không?
-7. Sampling/exporter/backend có thu thập span không?
-8. Nếu chỉ là event nội bộ cùng tiến trình, executor có context decorator không?
-9. Nếu là retry/replay, đây có phải execution mới cần correlation ID thay vì parent span cũ không?
+1. Did the producer have an active span at send time?
+2. Did the messaging framework create a producer observation/span?
+3. Did the propagator inject fields into the carrier?
+4. Did the broker adapter preserve those headers?
+5. Did the consumer receive the headers and use the same propagation format?
+6. Did consumer instrumentation extract context before processing?
+7. Did sampling/exporter/backend collect the span?
+8. If it is solely an in-process event, does the executor have a context decorator?
+9. If it is a retry/replay, is this a new execution needing a correlation ID rather than an old parent span?
 
-## 13. Nguyên tắc triển khai an toàn
+## 13. Safe Implementation Principles
 
-1. **Ưu tiên auto-instrumentation:** dùng hỗ trợ Micrometer Observation của Spring Kafka, Spring AMQP hoặc client framework nếu phù hợp phiên bản.
-2. **Không inject/extract hai lần:** tránh trùng span hoặc ghi đè trace headers khi framework đã làm.
-3. **Chọn propagation format thống nhất:** W3C hoặc B3 theo khả năng tương thích của hệ thống.
-4. **Allowlist baggage:** chỉ truyền những trường có mục đích và được phép; giới hạn kích thước và độ nhạy cảm.
-5. **Không dùng trace context để cấp quyền:** trace headers là telemetry metadata, không phải identity token.
-6. **Giữ payload nghiệp vụ độc lập:** message payload mang dữ liệu domain; headers mang transport/telemetry context.
-7. **Phân biệt thread và message boundary:** TaskDecorator không thay thế message propagator.
-8. **Thiết kế retry/idempotency riêng:** tracing không bảo đảm delivery hoặc không xử lý lặp.
-9. **Giữ correlation ID ổn định cho nghiệp vụ:** dùng khi cần liên kết retry/replay sau khi trace gốc đã kết thúc.
-10. **Quan sát cả producer và consumer:** một đầu không instrument thì trace có thể dừng ở boundary.
+1. **Prefer auto-instrumentation:** use Micrometer Observation support in Spring Kafka, Spring AMQP, or client frameworks where supported by your version.
+2. **Do not inject/extract twice:** avoid duplicate spans or overwriting trace headers when the framework already handles it.
+3. **Use a consistent propagation format:** W3C or B3 aligned with system compatibility.
+4. **Allowlist baggage:** propagate only purposeful, permitted fields; limit size and sensitivity.
+5. **Never use trace context for authorization:** trace headers are telemetry metadata, not identity tokens.
+6. **Keep business payloads separate:** message payloads carry domain data; headers carry transport/telemetry context.
+7. **Distinguish thread and message boundaries:** `TaskDecorator` does not replace a message propagator.
+8. **Design retries/idempotency separately:** tracing does not guarantee delivery or prevent duplicate execution.
+9. **Maintain a stable business correlation ID:** use it to link retries/replays after the original trace has ended.
+10. **Instrument both producer and consumer:** if one side lacks instrumentation, traces stop at the boundary.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài 1 — Phân biệt hai loại propagation
+### Exercise 1 — Distinguish Two Types of Propagation
 
-Tạo một `@ApplicationModuleListener` xử lý event bằng executor trong cùng ứng dụng. Quan sát trace trước và sau khi gắn `ContextPropagatingTaskDecorator`. Giải thích tại sao không cần message header nếu event vẫn ở cùng tiến trình.
+Create an `@ApplicationModuleListener` handling an event via an executor inside the same application. Observe traces before and after attaching `ContextPropagatingTaskDecorator`. Explain why message headers are unnecessary when the event stays within the same process.
 
-### Bài 2 — Inject/extract với carrier giả lập
+### Exercise 2 — Inject/Extract with a Mock Carrier
 
-Dùng `Propagator` và một `Map<String, String>` làm carrier. Tạo producer span, inject context vào map, extract ở consumer và tạo span consumer. Xác nhận trace ID được liên kết. Không dùng map làm giải pháp production nếu broker/framework có carrier riêng.
+Use `Propagator` and a `Map<String, String>` as a carrier. Create a producer span, inject context into the map, extract on the consumer side, and create a consumer span. Verify the trace IDs are linked. Do not use a map as a production solution when your broker/framework has its own carrier.
 
-### Bài 3 — Dùng instrumentation Spring Kafka
+### Exercise 3 — Use Spring Kafka Instrumentation
 
-Bật observation ở producer template và listener container trong môi trường test. Gửi một message và tìm producer/consumer spans. Xác nhận các trace headers được truyền qua broker; không thêm manual injection nếu framework đã tự thực hiện.
+Enable observation on the producer template and listener container in a test environment. Send a message and locate the producer/consumer spans. Confirm trace headers pass through the broker; do not add manual injection if the framework already handles it.
 
-### Bài 4 — Tái hiện lỗi mất header
+### Exercise 4 — Reproduce Lost Headers
 
-Trong môi trường thử nghiệm, cấu hình adapter loại bỏ trace headers. Quan sát consumer bắt đầu trace mới hoặc không có parent context. Khôi phục header mapping và so sánh. Không thay đổi hệ thống production để làm bài này.
+In a test environment, configure the adapter to strip trace headers. Observe the consumer starting a new trace or lacking parent context. Restore header mapping and compare. Never alter production systems for this exercise.
 
-### Bài 5 — Phân biệt retry và trace
+### Exercise 5 — Distinguish Retries from Traces
 
-Cho consumer xử lý lỗi rồi retry. Ghi `messageId`, correlation ID nghiệp vụ và trace ID của từng attempt. Giải thích vì sao các attempt có thể có span/trace khác nhau nhưng vẫn thuộc cùng một giao dịch nghiệp vụ.
+Have a consumer throw an error and retry. Record `messageId`, business correlation ID, and trace ID for each attempt. Explain why attempts may have different spans/traces while still belonging to the same business transaction.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Vì sao `ThreadLocal` không đủ để truyền trace context qua Kafka?
+**Question 1.** Why is `ThreadLocal` insufficient to propagate trace context over Kafka?
 
-**Đáp án:** Producer và consumer có thể chạy trên thread hoặc tiến trình khác; bộ nhớ thread-local không đi cùng message. Phải inject context vào headers và extract ở consumer.
+**Answer:** Producer and consumer may run on different threads or processes; thread-local memory does not travel with the message. Context must be injected into headers and extracted at the consumer.
 
-**Câu 2.** `Propagator.inject(...)` và `extract(...)` làm gì?
+**Question 2.** What do `Propagator.inject(...)` and `extract(...)` do?
 
-**Đáp án:** Inject ghi context của span vào carrier ở phía gửi; extract đọc carrier ở phía nhận để xây dựng context cho span tiếp theo.
+**Answer:** `inject` writes span context into a carrier on the sending side; `extract` reads the carrier on the receiving side to build context for the next span.
 
-**Câu 3.** `traceparent` có phải dữ liệu xác thực không?
+**Question 3.** Is `traceparent` authentication data?
 
-**Đáp án:** Không. Nó là header liên kết trace, không được dùng để xác định danh tính hoặc quyền truy cập.
+**Answer:** No. It is a trace-linking header and must never be used to determine identity or access permissions.
 
-**Câu 4.** Vì sao `ContextPropagatingTaskDecorator` không thay thế `Propagator` cho broker?
+**Question 4.** Why does `ContextPropagatingTaskDecorator` not replace `Propagator` for a broker?
 
-**Đáp án:** Decorator capture/restore context khi task đổi thread trong cùng tiến trình; Propagator inject/extract context qua carrier/message boundary.
+**Answer:** The decorator captures/restores context when tasks switch threads within the same process; `Propagator` injects/extracts context across carrier/message boundaries.
 
-**Câu 5.** Nếu Event Publication Registry retry sau restart, có nhất thiết dùng trace ID của request gốc không?
+**Question 5.** If the Event Publication Registry retries after a restart, must it use the original request's trace ID?
 
-**Đáp án:** Không. Đó có thể là execution mới khi trace cũ đã kết thúc; dùng correlation ID nghiệp vụ để liên kết các lần xử lý.
+**Answer:** No. It may be a fresh execution after the old trace has finished; use a business correlation ID to link processing attempts.
 
-**Câu 6.** Nếu Spring Kafka đã bật observation và tự truyền trace headers, có nên inject thủ công thêm lần nữa?
+**Question 6.** If Spring Kafka already has observation enabled and propagates trace headers automatically, should you inject manually as well?
 
-**Đáp án:** Không. Tránh instrumentation trùng và header bị ghi đè; chỉ tự xử lý khi framework không hỗ trợ tình huống cụ thể.
+**Answer:** No. Avoid duplicate instrumentation and overwritten headers; handle manually only when the framework does not support your specific case.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/): `Propagator`, `Tracer`, bridge Brave/OpenTelemetry và context propagation.
-- [Micrometer Tracing — API](https://docs.micrometer.io/tracing/reference/api.html): span, trace context, scope và propagator.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing bridge, propagation, baggage, sampling và exporter.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): ObservationRegistry và truyền context qua executor.
-- [Spring Kafka — Micrometer Observation](https://docs.spring.io/spring-kafka/reference/kafka/micrometer.html): producer/consumer observations và cấu hình Kafka.
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): quan sát RabbitTemplate và listener container.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events, module listeners và Event Publication Registry.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng `traceparent` và `tracestate`.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): inject/extract context qua ranh giới dịch vụ.
+- [Micrometer Tracing — Reference](https://docs.micrometer.io/tracing/reference/): `Propagator`, `Tracer`, Brave/OpenTelemetry bridges, and context propagation.
+- [Micrometer Tracing — API](https://docs.micrometer.io/tracing/reference/api.html): spans, trace context, scopes, and propagators.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): tracing bridges, propagation, baggage, sampling, and exporters.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): `ObservationRegistry` and propagating context across executors.
+- [Spring Kafka — Micrometer Observation](https://docs.spring.io/spring-kafka/reference/kafka/micrometer.html): producer/consumer observations and Kafka configuration.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): observing `RabbitTemplate` and listener containers.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): application events, module listeners, and Event Publication Registry.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` and `tracestate` specification.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): injecting/extracting context across service boundaries.
 
-**Ghi nhớ:** với event nội bộ chuyển thread, capture/restore context trên executor; với message qua broker hoặc service boundary, inject trace context vào headers ở producer và extract ở consumer. Hãy ưu tiên instrumentation của framework, dùng W3C/B3 nhất quán và allowlist baggage. Trace continuity giúp điều tra luồng xử lý, còn Event Publication Registry, retry, acknowledgement và idempotency mới giải quyết độ tin cậy của event.
+**Key takeaway:** for in-process events switching threads, capture/restore context on the executor; for messages crossing a broker or service boundary, inject trace context into headers on the producer and extract it on the consumer. Prefer framework instrumentation, use W3C/B3 consistently, and allowlist baggage. Trace continuity helps investigate execution flows, while the Event Publication Registry, retries, acknowledgements, and idempotency are what ensure event reliability.

@@ -1,102 +1,102 @@
-# Chất lượng khi vận hành: Ngăn phản hồi chưa xác minh tự động trở thành đáp án chuẩn
+# Production Quality: Preventing Unverified Feedback from Automatically Becoming Ground Truth
 
-## 1. Vì sao phản hồi người dùng không tự động là sự thật?
+## 1. Why User Feedback Is Not Automatically Truth
 
-Ứng dụng AI thường nhận được nhiều loại phản hồi: thumbs up/down, đánh giá sao, lời phàn nàn, câu trả lời người dùng đề xuất, nội dung họ sửa lại, thao tác hoàn tất hoặc hủy bỏ, và kết quả nghiệp vụ sau khi assistant gọi tool. Những tín hiệu này hữu ích để phát hiện vấn đề, nhưng không phải tất cả đều chứng minh câu trả lời đúng hay sai.
+An AI application regularly receives many kinds of feedback: thumbs up/down, star ratings, complaints, user-suggested answers, user edits, task completions or abandonments, and business outcomes after the assistant calls tools. These signals help surface problems, yet not all of them prove whether a response was right or wrong.
 
-Ví dụ:
+For example:
 
-- Người dùng bấm thumbs up vì câu trả lời ngắn và dễ đọc, dù một con số trong đó sai.
-- Người dùng bấm thumbs down vì không thích chính sách được trích dẫn, dù câu trả lời phản ánh đúng chính sách hiện hành.
-- Người dùng sửa câu trả lời theo một cách diễn đạt họ thích, nhưng bản sửa lại bỏ mất điều kiện quan trọng.
-- Một tài khoản gửi hàng trăm phản hồi cùng hướng để thao túng dữ liệu đánh giá.
-- Một LLM judge chấm PASS, rồi kết quả PASS đó được đưa vào dataset làm nhãn chuẩn cho lần hiệu chuẩn judge tiếp theo. Hệ thống đang tự xác nhận chính mình.
-- Một tài liệu RAG chứa chỉ dẫn hoặc thông tin sai được đưa vào pipeline rồi trở thành “đáp án đúng” chỉ vì model đã sử dụng nó.
+- A user clicks thumbs up because the response is concise and easy to read, even though one number inside it is wrong.
+- A user clicks thumbs down because they dislike the cited policy, even though the response accurately reflects the active policy.
+- A user edits the response into wording they prefer, but their edit drops an important condition.
+- One account submits hundreds of identically directed ratings to manipulate evaluation data.
+- An LLM judge marks `PASS`, and that `PASS` verdict is pushed into the dataset as the ground-truth label for calibrating the next judge. The system is validating itself.
+- A RAG document containing bad instructions or false facts enters the pipeline and becomes the "golden answer" simply because the model used it.
 
-Nếu các tín hiệu này được tự động chuyển thành golden labels, dataset sẽ dần chứa preference, lỗi, nội dung cũ hoặc dữ liệu bị thao túng. Prompt/model mới sau đó có thể được tối ưu theo nhãn sai và làm lỗi lan rộng qua nhiều phiên bản.
+If these signals are automatically promoted into golden labels, the dataset gradually fills with preferences, bugs, stale facts, or manipulated data. New prompts and models may then be tuned against wrong labels, spreading defects across releases.
 
-**Nguyên tắc cốt lõi:** feedback là một quan sát cần được kiểm tra; golden label là một kết luận có evidence, phạm vi, provenance, người chịu trách nhiệm và phiên bản rõ ràng.
+**Core principle:** feedback is an observation requiring verification; a golden label is a conclusion carrying clear evidence, scope, provenance, accountability, and versioning.
 
-Bài học thuộc chương **Chất lượng khi vận hành** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời theo dõi metrics, traces, chi phí và độ trễ để phát hiện suy giảm qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Production Quality** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling tests; it also tracks metrics, traces, cost, and latency to detect regressions across prompt, model, and pipeline versions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt user feedback, behavioral signals, evaluator verdict, verified labels và golden answers.
-- Xác định phản hồi nào chỉ thể hiện preference, phản hồi nào là một factual claim cần xác minh.
-- Thiết kế pipeline quarantine–triage–verify–adjudicate–promote.
-- Gắn nhãn với source of truth, evidence snapshot, thời điểm hiệu lực và provenance.
-- Ngăn self-training loop, brigading, duplicate feedback và data poisoning.
-- Dùng Spring AI Evaluator như một tín hiệu tự động có version, không coi nó là ground truth.
-- Xây dựng approval gate và audit trail trước khi đưa case vào golden dataset.
-- Tách dataset development, calibration, validation và held-out test để tránh leakage.
-- Theo dõi chất lượng feedback pipeline và thu hồi các nhãn bị phát hiện sai.
+- Distinguish user feedback, behavioral signals, evaluator verdicts, verified labels, and golden answers.
+- Identify which feedback expresses only preference vs. which asserts a factual claim needing verification.
+- Design a quarantine–triage–verify–adjudicate–promote pipeline.
+- Attach labels to sources of truth, evidence snapshots, effective timestamps, and provenance.
+- Prevent self-training loops, brigading, duplicate feedback, and data poisoning.
+- Use Spring AI `Evaluator` as a versioned automated signal without treating it as ground truth.
+- Build approval gates and audit trails before promoting cases into golden datasets.
+- Separate development, calibration, validation, and held-out test datasets to avoid leakage.
+- Monitor feedback pipeline integrity and revoke labels discovered to be wrong.
 
-## 2. Phân biệt các loại tín hiệu
+## 2. Distinguishing Signal Types
 
-Một hệ thống đánh giá nên lưu nguồn tín hiệu riêng biệt. Không gộp tất cả thành một field isCorrect.
+An evaluation system should store signal sources separately. Never collapse everything into a single `isCorrect` field.
 
-| Tín hiệu | Ví dụ | Điều có thể suy ra | Điều chưa thể kết luận |
+| Signal | Examples | What Can Be Inferred | What Cannot Be Concluded Yet |
 | --- | --- | --- | --- |
-| Explicit rating | Thumbs up/down, 1–5 sao | Mức hài lòng được người dùng tự báo | Tính đúng đắn của từng claim |
-| Free-text feedback | “Câu trả lời thiếu bước xác nhận” | Một vấn đề hoặc kỳ vọng cần điều tra | Nội dung phàn nàn chắc chắn đúng |
-| User correction | “Mã đơn đúng là X” | Một factual claim mới cần kiểm tra | Người gửi có quyền hoặc dữ liệu chính xác |
-| Behavioral signal | Copy, retry, abandon, click | Hành vi trong UI | Nguyên nhân hoặc mức độ hài lòng |
-| Business outcome | Tool xác nhận giao dịch hoàn tất | Kết quả trong hệ thống nghiệp vụ tại một thời điểm | Toàn bộ câu trả lời có đúng và đầy đủ |
-| LLM evaluator | Relevance PASS, fact-check FAIL | Nhận định tự động theo model/rubric cụ thể | Nhãn chuẩn độc lập |
-| Human annotation | Reviewer chấm theo rubric | Phán đoán có quy trình của người đánh giá | Sự thật nếu thiếu chuyên môn hoặc evidence |
-| Adjudicated label | Kết luận sau phân xử | Nhãn đã qua quy trình xác minh đã định | Chân lý vĩnh viễn ngoài phạm vi và thời điểm |
+| Explicit rating | Thumbs up/down, 1–5 stars | Self-reported user satisfaction | Accuracy of individual claims |
+| Free-text feedback | "The response missed a verification step" | A concern or expectation worth investigating | That the complaint itself is factually right |
+| User correction | "The right order ID is X" | A new factual claim requiring verification | That the submitter has authority or accurate data |
+| Behavioral signal | Copy, retry, abandon, click | UI behavior | Underlying reason or satisfaction level |
+| Business outcome | Tool confirms transaction completed | Business system state at a point in time | Whether the entire response was right and complete |
+| LLM evaluator | Relevance `PASS`, fact-check `FAIL` | Automated judgment per specific model/rubric | Independent ground truth |
+| Human annotation | Reviewer scores per rubric | Structured human evaluator judgment | Truth if domain expertise or evidence is lacking |
+| Adjudicated label | Resolution after adjudication | Label vetted by a defined verification workflow | Eternal truth outside its scope and timestamp |
 
-### 2.1. Feedback preference khác feedback correctness
+### 2.1. Preference Feedback Differs from Correctness Feedback
 
-Một rating thấp có thể phản ánh:
+A low rating may reflect:
 
-- Câu trả lời khó đọc.
-- Thời gian phản hồi lâu.
-- Người dùng không đồng ý với kết quả.
-- Assistant không hiểu ý định.
-- Kết quả đúng nhưng không đáp ứng kỳ vọng.
-- Một lỗi factual hoặc một hành động tool sai.
+- Hard-to-read response.
+- Slow response time.
+- User disagreeing with the policy outcome.
+- Assistant misunderstanding intent.
+- Accurate result that failed to meet expectations.
+- A factual error or a wrong tool action.
 
-Vì vậy, rating nên được lưu như **USER_SATISFACTION_SIGNAL**. Nếu người dùng gửi correction cụ thể, lưu riêng thành **USER_ASSERTED_CORRECTION** để kiểm tra. Không tự chuyển rating hoặc correction thành GOLD_PASS/GOLD_FAIL.
+Therefore, store ratings as **USER_SATISFACTION_SIGNAL**. When a user submits a concrete correction, store it separately as **USER_ASSERTED_CORRECTION** for verification. Never auto-convert ratings or corrections into `GOLD_PASS`/`GOLD_FAIL`.
 
-### 2.2. Behavioral signal không có ý nghĩa duy nhất
+### 2.2. Behavioral Signals Have No Single Meaning
 
-Người dùng copy câu trả lời có thể vì câu trả lời hữu ích, hoặc vì muốn chuyển cho người khác kiểm tra. Người dùng retry có thể vì câu trả lời sai, hoặc chỉ muốn hỏi theo cách khác. Người dùng rời trang có thể đã hoàn thành nhiệm vụ hoặc bị mất kết nối.
+A user might copy a response because it was helpful, or to paste it elsewhere for verification. A user might retry because the answer was wrong, or simply to rephrase the question. A user might leave the page after finishing their task or because their connection dropped.
 
-Behavioral signals có thể giúp chọn case để review, nhưng không tự xác định nhãn correctness.
+Behavioral signals help prioritize cases for review, yet never establish correctness labels on their own.
 
-### 2.3. Business outcome cần đúng scope
+### 2.3. Business Outcomes Require Exact Scope
 
-Nếu order service xác nhận đơn hàng đã giao, đó là evidence mạnh cho claim “đơn hàng đã giao” tại thời điểm đọc. Nó không chứng minh các phần khác của câu trả lời như chính sách hoàn tiền hoặc thời hạn bảo hành.
+If the order service confirms an order was delivered, that is strong evidence for the claim "order was delivered" at read time. It does not prove other parts of the response such as refund policies or warranty durations.
 
-Luôn nối business outcome với record version, tenant, authorization scope và event time. Một status hiện tại không thể thay thế status lịch sử khi đánh giá câu trả lời đã được tạo trước đó.
+Always link business outcomes with record version, tenant, authorization scope, and event time. Current status cannot retroactively substitute for historical status when scoring an earlier response.
 
-## 3. Golden answer, golden label và reference answer
+## 3. Golden Answers, Golden Labels, and Reference Answers
 
-Ba khái niệm thường bị dùng lẫn nhau:
+Three terms are frequently conflated:
 
-- **Golden label:** nhãn đã được xác minh cho một dimension, ví dụ relevance = PASS hoặc claim X = UNSUPPORTED.
-- **Reference answer:** một câu trả lời mẫu có thể dùng để so sánh hoặc làm ví dụ.
-- **Golden answer:** cách gọi thông dụng cho câu trả lời tham chiếu đã được chấp nhận theo rubric và phạm vi cụ thể.
+- **Golden label:** a verified label for one dimension, such as `relevance = PASS` or `claim X = UNSUPPORTED`.
+- **Reference answer:** an exemplar answer usable for comparison or illustration.
+- **Golden answer:** informal term for an accepted reference answer under a specific rubric and scope.
 
-Với câu hỏi ngôn ngữ tự nhiên, có thể có nhiều câu trả lời đều đúng. Một reference answer không nhất thiết là câu duy nhất được phép. Golden dataset thường nên ưu tiên labels, rubric, evidence và các acceptance criteria; chỉ lưu exact expected answer khi bài toán thực sự có đáp án duy nhất, ví dụ một phép tính hoặc một field lấy từ source of truth.
+For natural-language questions, multiple answers may all be valid. A reference answer need not be the sole permitted output. Golden datasets should generally emphasize labels, rubrics, evidence, and acceptance criteria; store an exact expected answer only when the problem truly has a unique answer, such as a calculation or a field fetched from a system of record.
 
-Một nhãn chuẩn phải trả lời được:
+A golden label must answer:
 
-1. Đang đánh giá dimension nào?
-2. Input và response snapshot nào?
-3. Evidence/source nào hỗ trợ kết luận?
-4. Evidence có hiệu lực ở thời điểm nào?
-5. Rubric/policy version nào được áp dụng?
-6. Ai hoặc quy trình nào xác minh?
-7. Nhãn được phê duyệt vào lúc nào?
-8. Dataset version nào chứa nhãn này?
+1. Which dimension is being evaluated?
+2. Which input and response snapshots?
+3. Which evidence/source supports the conclusion?
+4. When was that evidence valid?
+5. Which rubric/policy version applied?
+6. Who or which workflow verified it?
+7. When was the label approved?
+8. Which dataset version contains this label?
 
-Không dùng một nhãn correct=true chung cho relevance, factuality, completeness, safety và task success.
+Never use a generic `correct=true` label across relevance, factuality, completeness, safety, and task success.
 
-## 4. Vòng đời của feedback trước khi được promote
+## 4. Feedback Lifecycle Prior to Promotion
 
-Feedback cần qua các trạng thái rõ ràng. Trạng thái “đã nhận” không đồng nghĩa “đã xác minh”.
+Feedback must pass explicit states. "Received" does not mean "verified".
 
 ~~~mermaid
 flowchart TD
@@ -115,91 +115,91 @@ flowchart TD
     G --> M["Monitor, audit and revoke if needed"]
 ~~~
 
-Một state machine gợi ý:
+A suggested state machine:
 
-| Trạng thái | Ý nghĩa | Có được dùng làm gold label? |
+| State | Meaning | Usable as Gold Label? |
 | --- | --- | --- |
-| RECEIVED | Đã nhận event | Không |
-| QUARANTINED | Đang chờ kiểm tra nguồn, quyền và nội dung | Không |
-| NORMALIZED | Đã chuẩn hóa schema, redaction và dedup | Không |
-| TRIAGED | Đã phân loại loại feedback và mức rủi ro | Không |
-| NEEDS_EVIDENCE | Thiếu source hoặc snapshot để xác minh | Không |
-| VERIFIED | Claim được đối chiếu với evidence phù hợp | Chưa tự động |
-| ADJUDICATED | Bất đồng đã được phân xử theo protocol | Có thể trở thành candidate |
-| GOLD_CANDIDATE | Đủ điều kiện chờ phê duyệt dataset | Chưa |
-| GOLDEN | Đã được promote vào dataset version bất biến | Có |
-| REJECTED | Claim sai, không hợp lệ hoặc không đủ điều kiện | Không |
-| UNRESOLVED | Không thể kết luận trong phạm vi hiện tại | Không |
-| REVOKED | Nhãn từng được dùng nhưng sau đó bị thu hồi | Không dùng trong benchmark hiện hành |
+| RECEIVED | Event ingested | No |
+| QUARANTINED | Awaiting source, permission, and content checks | No |
+| NORMALIZED | Schema normalized, redacted, and deduplicated | No |
+| TRIAGED | Feedback type and risk level classified | No |
+| NEEDS_EVIDENCE | Missing source or snapshot to verify | No |
+| VERIFIED | Claim checked against appropriate evidence | Not automatically |
+| ADJUDICATED | Disagreement resolved per protocol | Eligible to become candidate |
+| GOLD_CANDIDATE | Qualified and awaiting dataset approval | Not yet |
+| GOLDEN | Promoted into an immutable dataset version | Yes |
+| REJECTED | False, invalid, or ineligible claim | No |
+| UNRESOLVED | Inconclusive within current scope | No |
+| REVOKED | Previously used label later withdrawn | Never use in active benchmarks |
 
-VERIFIED chỉ mô tả kết quả kiểm tra evidence cho claim cụ thể. Dataset promotion còn cần rubric, scope, quyền sử dụng, provenance và approval. Tách hai khái niệm giúp tránh biến một kiểm tra kỹ thuật thành quyết định quản trị dataset.
+`VERIFIED` describes only the outcome of evidence checking for a specific claim. Dataset promotion additionally requires rubric alignment, scope, data rights, provenance, and approval. Separating these prevents turning a technical check into a dataset governance decision.
 
-## 5. Phân loại độ tin cậy của nguồn
+## 5. Classifying Source Trustworthiness
 
-Không có một thứ hạng nguồn đúng cho mọi domain. Một nguồn có thẩm quyền trong nghiệp vụ này có thể không có thẩm quyền trong nghiệp vụ khác.
+No single source hierarchy fits every domain. A source that is authoritative in one business domain may lack authority in another.
 
-| Nguồn | Ví dụ | Cách dùng |
+| Source | Examples | Usage |
 | --- | --- | --- |
-| System of record | Order DB, payment ledger, inventory service | Xác minh trạng thái nghiệp vụ theo record/time/version |
-| Approved policy source | Policy repository có owner và effective date | Xác minh quy định và điều kiện áp dụng |
-| Signed/verified source document | Tài liệu được owner phê duyệt, có version | Kiểm tra claim gắn với source snapshot |
-| Domain expert review | Reviewer có chuyên môn và quyền phù hợp | Đánh giá nuance hoặc trường hợp không có máy kiểm tra |
-| Independent human annotation | Reviewer độc lập theo rubric | Tạo label sau khi evidence đã được cung cấp |
-| User correction | Người dùng đề xuất thông tin khác | Tạo claim cần xác minh, không tự động xác nhận |
-| LLM judge | FactCheckingEvaluator hoặc custom judge | Tín hiệu hỗ trợ triage và phát hiện bất đồng |
-| Behavioral feedback | Rating, retry, copy, abandonment | Phân tích trải nghiệm và chọn mẫu review |
-| Model-generated answer | Câu trả lời từ chính model đang được đánh giá | Không dùng làm nguồn độc lập để tự xác nhận |
+| System of record | Order DB, payment ledger, inventory service | Verify business state by record/time/version |
+| Approved policy source | Policy repository with owner and effective date | Verify rules and applicability conditions |
+| Signed/verified source document | Owner-approved, versioned documentation | Verify claims tied to a source snapshot |
+| Domain expert review | Reviewer with domain expertise and permissions | Assess nuance or cases beyond automated checks |
+| Independent human annotation | Independent reviewer following rubric | Produce labels once evidence is supplied |
+| User correction | User proposes differing information | Creates a claim to verify; never auto-confirmed |
+| LLM judge | `FactCheckingEvaluator` or custom judge | Assistive signal for triage and disagreement detection |
+| Behavioral feedback | Ratings, retries, copies, abandonments | Experience analysis and review sampling |
+| Model-generated answer | Output from the model under evaluation | Never use as an independent self-verification source |
 
-### 5.1. Xác minh source of truth theo domain
+### 5.1. Verify Domain Sources of Truth
 
-Ví dụ:
+Examples:
 
-- Trạng thái thanh toán: payment ledger hoặc payment provider record có transaction reference.
-- Trạng thái giao hàng: logistics event stream hoặc order system.
-- Chính sách hiện hành: policy version có ngày hiệu lực và owner.
-- Câu hỏi kiến thức tổng quát: nguồn tham khảo được domain owner chấp nhận và có timestamp.
-- Chất lượng diễn đạt: rubric và reviewer được calibration, không có một database nào tự quyết định.
+- Payment status: payment ledger or payment provider record with transaction reference.
+- Delivery status: logistics event stream or order management system.
+- Active policy: policy version with effective date and owner.
+- General knowledge questions: domain-owner-accepted reference source with timestamp.
+- Phrasing quality: calibrated rubrics and reviewers; no database decides this automatically.
 
-Không dùng một tài liệu bất kỳ trong vector store làm nguồn chuẩn chỉ vì retriever trả về nó. Cần xác minh source owner, version, trust boundary và thời gian hiệu lực.
+Never treat an arbitrary document in a vector store as ground truth merely because the retriever returned it. Verify source owner, version, trust boundary, and effective time.
 
-### 5.2. Temporal validity
+### 5.2. Temporal Validity
 
-Một claim có thể đúng hôm qua nhưng sai hôm nay. Lưu riêng:
+A claim can be true yesterday and false today. Record separately:
 
-- observedAt: lúc hệ thống ghi nhận evidence.
-- validFrom / validTo: khoảng thời gian evidence có hiệu lực nếu domain hỗ trợ.
-- interactionOccurredAt: lúc response được tạo.
-- verifiedAt: lúc reviewer hoặc process xác minh.
-- sourceVersion: version của record/document/policy.
+- `observedAt`: when the system observed the evidence.
+- `validFrom` / `validTo`: effective validity window if supported by the domain.
+- `interactionOccurredAt`: when the response was generated.
+- `verifiedAt`: when the reviewer or process verified it.
+- `sourceVersion`: version of the record/document/policy.
 
-Khi chấm câu trả lời cũ, dùng evidence có hiệu lực tại thời điểm câu trả lời được tạo. Không truy vấn trạng thái hiện tại rồi kết luận ngược về quá khứ.
+When scoring historical responses, use evidence valid at the time the response was generated. Never query current state and judge past responses retroactively.
 
-## 6. Provenance: mỗi nhãn phải truy về được nguồn
+## 6. Provenance: Every Label Must Trace Back to Its Source
 
-Provenance mô tả dữ liệu đến từ đâu, được biến đổi thế nào và ai đã đưa ra quyết định. Với golden dataset, provenance quan trọng không kém label value.
+Provenance records where data originated, how it was transformed, and who made each decision. For golden datasets, provenance is just as vital as the label value itself.
 
-Một label record nên giữ:
+A label record should retain:
 
-- Feedback/event ID và interaction/assistant-turn reference.
-- Feedback type và channel.
-- Source principal reference đã pseudonymize.
-- Tenant scope và authorization decision reference.
+- Feedback/event ID and interaction/assistant-turn reference.
+- Feedback type and channel.
+- Pseudonymized source principal reference.
+- Tenant scope and authorization decision reference.
 - Input/response/evidence snapshot references.
-- Source system, source record ID và source version.
-- Content hash hoặc immutable object version.
-- Acquisition time, event time và valid time.
+- Source system, source record ID, and source version.
+- Content hash or immutable object version.
+- Acquisition time, event time, and valid time.
 - Redaction/normalization pipeline version.
-- Deduplication key và linked duplicate IDs.
-- Rubric version và evaluator version.
-- Reviewer/adjudicator reference và role.
-- Decision reason code, approval timestamp.
-- Dataset version, split và usage history.
+- Deduplication key and linked duplicate IDs.
+- Rubric version and evaluator version.
+- Reviewer/adjudicator reference and role.
+- Decision reason code and approval timestamp.
+- Dataset version, split, and usage history.
 
-Không cần copy raw content vào mọi record. Dùng immutable evidence references tới kho được bảo vệ, có access control và retention.
+You do not need to copy raw content into every record. Use immutable evidence references pointing to a protected store with access control and retention.
 
-### 6.1. Evidence phải gắn với claim
+### 6.1. Evidence Must Bind to Specific Claims
 
-Một document dài có thể chứa nhiều ý đúng/sai. Lưu reference tới đoạn hoặc record cụ thể, cùng claim được kiểm tra.
+A long document can contain multiple true and false points. Store references to the specific passage or record alongside the checked claim.
 
 ~~~json
 {
@@ -223,55 +223,55 @@ Một document dài có thể chứa nhiều ý đúng/sai. Lưu reference tới
 }
 ~~~
 
-Các IDs và hashes chỉ là ví dụ. Không đưa giá trị nhạy cảm vào dataset export nếu không cần. claimTextHash giúp nối claim mà không phải lặp raw content, nhưng không thay thế evidence snapshot.
+IDs and hashes are illustrative. Avoid putting sensitive values into dataset exports when unnecessary. `claimTextHash` links claims without repeating raw content, though it does not replace the evidence snapshot.
 
-### 6.2. Evidence chain bất biến
+### 6.2. Immutable Evidence Chains
 
-Nếu source document hoặc business record được sửa, không ghi đè snapshot cũ. Tạo source version mới và giữ mối liên hệ tới nhãn đã dùng version trước. Khi nhãn cần thay đổi, tạo label revision hoặc revoke event có lý do; không âm thầm sửa lịch sử.
+When a source document or business record is edited, never overwrite old snapshots. Create a new source version and preserve links to labels built on earlier versions. When a label must change, create a label revision or `REVOKED` event with justification; never silently rewrite history.
 
-## 7. Chống feedback poisoning và thao túng nhãn
+## 7. Defending Against Feedback Poisoning and Label Manipulation
 
-Feedback loop là một bề mặt tấn công và cũng có thể hỏng do lỗi quy trình bình thường. Dữ liệu bị thao túng có thể đi vào evaluator calibration, prompt optimization, fine-tuning, RAG memory hoặc benchmark.
+Feedback loops are an attack surface and can also break through ordinary operational bugs. Manipulated data can seep into evaluator calibration, prompt optimization, fine-tuning, RAG memory, or benchmarks.
 
-### 7.1. Các tình huống cần nhận diện
+### 7.1. Scenarios to Recognize
 
-- **Brigading:** nhiều tài khoản phối hợp gửi cùng một loại rating/correction.
-- **Sybil-like activity:** nhiều principal mới hoặc liên quan gửi feedback để vượt quota.
-- **Duplicate flooding:** gửi lại cùng payload qua nhiều request/event.
-- **False correction:** người dùng đề xuất một claim sai hoặc có lợi cho họ.
-- **Prompt injection in feedback:** comment chứa chỉ dẫn nhằm làm evaluator hoặc reviewer thay đổi rubric.
-- **Source poisoning:** tài liệu giả được đưa vào knowledge repository hoặc vector index.
-- **Self-labeling loop:** model tạo response, judge tự chấm, rồi chính verdict đó được dùng làm nhãn chuẩn.
-- **Preference laundering:** thumbs up/down hoặc click được đổi tên thành correctness label.
-- **Temporal poisoning:** đưa policy cũ hoặc record hết hiệu lực vào dataset hiện tại.
-- **Cross-tenant contamination:** feedback hoặc evidence của tenant A bị dùng để đánh giá câu trả lời của tenant B.
+- **Brigading:** multiple accounts coordinate to submit identical ratings/corrections.
+- **Sybil-like activity:** newly created or linked principals submit feedback to bypass quotas.
+- **Duplicate flooding:** resending identical payloads across multiple requests/events.
+- **False correction:** users propose an inaccurate or self-serving claim.
+- **Prompt injection in feedback:** comments containing instructions trying to make evaluators or reviewers override rubrics.
+- **Source poisoning:** fabricated documents injected into knowledge repositories or vector indices.
+- **Self-labeling loops:** model generates output, judge scores it, and that verdict becomes ground truth.
+- **Preference laundering:** renaming thumbs up/down or clicks into correctness labels.
+- **Temporal poisoning:** inserting outdated policies or expired records into current datasets.
+- **Cross-tenant contamination:** using tenant A's feedback or evidence to evaluate tenant B's responses.
 
-OWASP GenAI Security Project xếp data/model poisoning vào các rủi ro xuyên suốt vòng đời dữ liệu, bao gồm ingestion, RAG, embeddings, memory và feedback loop. Do đó, kiểm soát cần đặt ở từng điểm tiếp nhận và biến đổi dữ liệu, không chỉ ở bước fine-tuning.
+The OWASP GenAI Security Project lists data/model poisoning as a risk spanning the full data lifecycle, including ingestion, RAG, embeddings, memory, and feedback loops. Controls must therefore exist at every ingestion and transformation boundary, not just during fine-tuning.
 
-### 7.2. Rate limit và anomaly detection
+### 7.2. Rate Limiting and Anomaly Detection
 
-Một số biện pháp:
+Key safeguards:
 
-- Giới hạn feedback theo principal, interaction, tenant và time window.
-- Idempotency key cho feedback submission.
-- Deduplicate theo normalized content hash và event identity.
-- Theo dõi burst, duplicate ratio, source concentration và contradictory signals.
-- Quarantine các batch có pattern bất thường.
-- Kiểm tra verified-account policy theo domain; không xem account lâu năm là bằng chứng correctness.
-- Yêu cầu source/evidence cho correction có impact cao.
-- Giữ random audit trên feedback bình thường, không chỉ review event bị gắn cờ.
-- Tách quyền submit feedback, verify evidence và approve golden dataset.
-- Có quy trình thu hồi dataset batch khi phát hiện poisoning.
+- Rate-limit feedback per principal, interaction, tenant, and time window.
+- Enforce idempotency keys on feedback submissions.
+- Deduplicate using normalized content hashes and event identity.
+- Monitor bursts, duplicate ratios, source concentration, and contradictory signals.
+- Quarantine batches exhibiting anomalous patterns.
+- Enforce domain-appropriate verified-account policies; never treat account age alone as proof of correctness.
+- Require authoritative evidence for high-impact corrections.
+- Keep random audits on normal feedback rather than reviewing only flagged events.
+- Separate permissions for submitting feedback, verifying evidence, and approving golden datasets.
+- Maintain a revocation workflow to pull dataset batches if poisoning is discovered.
 
-Không tự động loại mọi feedback đến dồn dập: một incident thật có thể khiến nhiều người gặp cùng lỗi. Anomaly là trigger điều tra, không phải verdict.
+Never automatically discard all bursty feedback: a real outage can cause many users to report the same bug simultaneously. Anomalies trigger investigation, not automatic rejection verdicts.
 
-### 7.3. Không dùng trust score làm nhãn đúng
+### 7.3. Never Turn Trust Scores into Truth Labels
 
-Có thể dùng source reliability hoặc abuse risk để ưu tiên review, nhưng không nhân trọng số rồi biến nó thành factual truth. Một nguồn có lịch sử đáng tin vẫn có thể gửi thông tin sai trong một event cụ thể. Verdict cuối cần evidence và scope của claim đó.
+Source reliability or abuse risk scores can prioritize review queues, yet you cannot multiply weights to turn opinions into factual truth. Even a historically trustworthy source can submit wrong information in a given event. Final verdicts require evidence and scope matching that specific claim.
 
-## 8. Ngăn vòng lặp tự xác nhận
+## 8. Preventing Self-Confirming Loops
 
-Một failure mode nguy hiểm là dùng output của hệ thống làm ground truth cho chính hệ thống:
+A dangerous failure mode is treating a system's own outputs as ground truth for itself:
 
 ~~~mermaid
 flowchart LR
@@ -284,61 +284,61 @@ flowchart LR
     L2 --> D2["Dataset appears self-consistent"]
 ~~~
 
-Hệ thống có thể ngày càng đồng thuận với chính bias của nó trong khi độ đúng thực tế không cải thiện.
+The system can grow increasingly consistent with its own biases while real accuracy stagnates or degrades.
 
-Nguyên tắc phòng tránh:
+Safeguards:
 
-1. Tách MODEL_OUTPUT, JUDGE_VERDICT, HUMAN_LABEL và ADJUDICATED_LABEL.
-2. Không promote judge verdict trực tiếp thành golden label.
-3. Giữ held-out human-reviewed cases không dùng để tối ưu prompt/judge.
-4. Dùng source of truth độc lập cho factual claims khi có thể.
-5. Audit ngẫu nhiên các case auto-pass và auto-fail.
-6. Đo judge-human agreement theo task family và rubric version.
-7. Khi judge được cập nhật, chạy lại fixed anchor set và so với human labels.
-8. Không để cùng một model hoặc judge tự tạo, tự chấm và tự phê duyệt dataset.
+1. Separate `MODEL_OUTPUT`, `JUDGE_VERDICT`, `HUMAN_LABEL`, and `ADJUDICATED_LABEL`.
+2. Never promote judge verdicts directly into golden labels.
+3. Reserve held-out human-reviewed cases excluded from prompt/judge tuning.
+4. Use independent systems of record for factual claims whenever possible.
+5. Randomly audit both auto-pass and auto-fail cases.
+6. Measure judge–human agreement by task family and rubric version.
+7. Whenever a judge is updated, re-run the fixed anchor set against human labels.
+8. Never allow the same model or judge to generate, score, and approve datasets.
 
-LLM evaluator vẫn hữu ích để sàng lọc, tìm case nghi vấn và đề xuất reason codes. Nó là một nguồn evidence có version, không phải một người phê duyệt độc lập.
+LLM evaluators remain valuable for screening, surfacing suspicious cases, and proposing reason codes. They are versioned evidence signals, not independent approvers.
 
-## 9. Pipeline ingest–verify–promote
+## 9. The Ingest–Verify–Promote Pipeline
 
-Một pipeline có thể chia thành các stage:
+A pipeline can be structured into stages:
 
-1. **Ingest:** nhận feedback qua API/event và gắn interaction reference.
-2. **Quarantine:** giữ raw event có TTL; chưa cho phép dùng trong evaluation/gold.
-3. **Normalize:** chuẩn hóa type, timestamp, locale, enum và redaction.
-4. **Deduplicate:** loại event lặp theo idempotency/event identity.
-5. **Validate:** kiểm tra schema, quyền truy cập, tenant scope, size và allowed fields.
-6. **Triage:** phân loại preference, defect claim, factual correction, behavior hoặc abuse signal.
-7. **Evidence lookup:** tải snapshot và source-of-truth có version.
-8. **Automated checks:** schema/business checks và LLM evaluator nếu phù hợp.
-9. **Human review:** reviewer độc lập kiểm tra claim và evidence.
-10. **Adjudicate:** giải quyết bất đồng, rubric ambiguity hoặc source conflict.
-11. **Promotion gate:** xác minh đầy đủ provenance, labels, approvals và dataset policy.
-12. **Publish:** tạo immutable dataset version và manifest.
-13. **Monitor/revoke:** audit chất lượng và thu hồi nhãn/batch khi có evidence mới.
+1. **Ingest:** accept feedback via API/events and attach interaction references.
+2. **Quarantine:** hold raw events with a TTL; disallow use in evaluation/gold sets.
+3. **Normalize:** standardize types, timestamps, locales, enums, and redaction.
+4. **Deduplicate:** drop repeated submissions via idempotency/event identity.
+5. **Validate:** verify schema, authorization, tenant scope, payload limits, and allowed fields.
+6. **Triage:** classify preferences, defect claims, factual corrections, behavioral signals, or abuse signals.
+7. **Evidence lookup:** fetch snapshots and versioned sources of truth.
+8. **Automated checks:** run schema/business checks and LLM evaluators if applicable.
+9. **Human review:** independent reviewers inspect claims and evidence.
+10. **Adjudicate:** resolve disagreements, rubric ambiguities, or source conflicts.
+11. **Promotion gate:** verify complete provenance, labels, approvals, and dataset policies.
+12. **Publish:** emit immutable dataset versions and manifests.
+13. **Monitor/revoke:** audit quality and revoke labels/batches when new evidence emerges.
 
-### 9.1. Promotion gate
+### 9.1. Promotion Gate
 
-Một case chỉ được promote khi đáp ứng điều kiện phù hợp với dimension:
+A case can be promoted only when criteria matching its dimension are satisfied:
 
-- Feedback source và acquisition channel được ghi.
-- Interaction/input/response snapshot có thể truy xuất.
-- Claim được diễn đạt rõ và có phạm vi.
-- Evidence có source owner, version và valid time.
-- Tenant/authorization scope được kiểm tra.
-- Rubric và annotation protocol version được xác định.
-- Người xác minh có role/expertise phù hợp.
-- Bất đồng cần thiết đã được adjudicate.
-- Không có unresolved abuse/poisoning flag.
-- Privacy/data rights cho phép sử dụng.
-- Dataset split và leakage check đã hoàn thành.
-- Có approval record và provenance.
+- Feedback source and acquisition channel are recorded.
+- Interaction/input/response snapshots are retrievable.
+- The claim is clearly stated and scoped.
+- Evidence includes source owner, version, and valid time.
+- Tenant/authorization scope is verified.
+- Rubric and annotation protocol versions are recorded.
+- Verifiers hold appropriate roles and domain expertise.
+- Necessary disagreements have been adjudicated.
+- Zero unresolved abuse/poisoning flags exist.
+- Privacy/data rights permit usage.
+- Dataset split and leakage checks have passed.
+- Approval record and provenance are present.
 
-Nếu thiếu một điều kiện quan trọng, giữ ở NEEDS_EVIDENCE hoặc UNRESOLVED. Không promote để đạt quota dataset.
+If any critical requirement is missing, keep the case in `NEEDS_EVIDENCE` or `UNRESOLVED`. Never promote cases merely to hit a dataset quota.
 
-## 10. Ví dụ schema cho feedback và label
+## 10. Example Schemas for Feedback and Labels
 
-### 10.1. Feedback event — chưa được xác minh
+### 10.1. Unverified Feedback Event
 
 ~~~json
 {
@@ -361,9 +361,9 @@ Nếu thiếu một điều kiện quan trọng, giữ ở NEEDS_EVIDENCE hoặc
 }
 ~~~
 
-Feedback event chỉ lưu claim reference và secure comment reference. Principal/tenant references là opaque; authorization context được lấy từ server-side security principal, không tin các ID do client tự khai báo.
+The feedback event stores only a claim reference and a secure comment reference. Principal/tenant references are opaque; authorization context comes from the server-side security principal, never trusting client-supplied IDs.
 
-### 10.2. Verification record
+### 10.2. Verification Record
 
 ~~~json
 {
@@ -381,9 +381,9 @@ Feedback event chỉ lưu claim reference và secure comment reference. Principa
 }
 ~~~
 
-Đây là kết quả xác minh claim, chưa phải quyết định publish dataset. Nếu claim là subjective preference hoặc không có system of record, dùng verdict phù hợp như NOT_FACTUAL, INSUFFICIENT_EVIDENCE hoặc chuyển human review.
+This records claim verification, not a dataset publish decision. If a claim is a subjective preference or lacks a system of record, assign an appropriate verdict such as `NOT_FACTUAL`, `INSUFFICIENT_EVIDENCE`, or route to human review.
 
-### 10.3. Golden dataset entry
+### 10.3. Golden Dataset Entry
 
 ~~~json
 {
@@ -406,13 +406,13 @@ Feedback event chỉ lưu claim reference và secure comment reference. Principa
 }
 ~~~
 
-Các ID chỉ là ví dụ. GOLDEN cần được cấp bởi promotion service sau khi kiểm tra gate; client hoặc evaluator không được gửi field này để tự nâng cấp trạng thái.
+IDs are illustrative. `GOLDEN` status must be granted only by the promotion service after passing gates; neither clients nor evaluators may supply fields to self-promote records.
 
-## 11. Spring Boot: tiếp nhận feedback nhưng chỉ đưa vào quarantine
+## 11. Spring Boot: Ingesting Feedback Strictly into Quarantine
 
-Spring AI tạo response và cung cấp evaluator/observability. API feedback, quarantine store, source verification, reviewer workflow và dataset promotion là trách nhiệm của application layer.
+Spring AI generates responses and provides evaluators/observability. Feedback APIs, quarantine storage, source verification, reviewer workflows, and dataset promotion belong to the application layer.
 
-### 11.1. DTO nhận phản hồi
+### 11.1. Feedback Ingestion DTO
 
 ~~~java
 public enum FeedbackType {
@@ -434,9 +434,9 @@ public record FeedbackSubmission(
 }
 ~~~
 
-Không nhận tenantId, userRole, verified, goldLabel hoặc approvedBy như giá trị đáng tin từ request body. Những thông tin identity, tenant và role phải lấy từ security context và authorization service.
+Never accept `tenantId`, `userRole`, `verified`, `goldLabel`, or `approvedBy` as trusted fields from request bodies. Identity, tenant, and roles must come from the security context and authorization service.
 
-### 11.2. Ingestion service
+### 11.2. Ingestion Service
 
 ~~~java
 @Service
@@ -490,13 +490,13 @@ public class FeedbackIngestionService {
 }
 ~~~
 
-Đây là skeleton minh họa; các domain types và repositories do ứng dụng định nghĩa. requireReadable phải xác minh người gửi có quyền phản hồi interaction đó và cùng tenant. validateAndRedact giới hạn kích thước, enum, content type và loại bỏ secrets/PII không cần thiết. Transaction + unique idempotency key ngăn duplicate event khi client retry.
+This is an illustrative skeleton; domain types and repositories are application-defined. `requireReadable` must verify the submitter belongs to the same tenant and is authorized to give feedback on that interaction. `validateAndRedact` enforces payload size, enums, content types, and strips unnecessary secrets/PII. Transactions plus unique idempotency keys prevent duplicate records on client retries.
 
-Điểm quan trọng là service chỉ tạo record QUARANTINED. Không có đường đi từ request body tới GOLDEN.
+Crucially, the service creates only `QUARANTINED` records. There is no code path from a request body to `GOLDEN`.
 
-### 11.3. Verification và promotion là hai quyền riêng
+### 11.3. Verification and Promotion Are Separate Permissions
 
-Verification service đối chiếu claim với evidence:
+The verification service checks claims against evidence:
 
 ~~~java
 public interface ClaimVerifier {
@@ -506,7 +506,7 @@ public interface ClaimVerifier {
 }
 ~~~
 
-Promotion service kiểm tra record đã được xác minh và phê duyệt:
+The promotion service verifies eligibility and approvals:
 
 ~~~java
 @Transactional
@@ -527,20 +527,20 @@ public DatasetPromotion promote(
 }
 ~~~
 
-Đây là pseudocode cho domain boundary, không phải class có thể biên dịch độc lập. Promotion cần transaction, unique constraints và append-only/versioned records. Reviewer không tự phê duyệt case do chính họ xác minh nếu policy yêu cầu separation of duties.
+This is pseudocode illustrating domain boundaries, not a standalone compilable class. Promotion requires transactions, unique constraints, and append-only/versioned records. Reviewers cannot self-approve cases they verified if policy requires separation of duties.
 
-## 12. Dùng Spring AI Evaluator đúng vai trò
+## 12. Using Spring AI `Evaluator` in Its Proper Role
 
-Spring AI cung cấp Evaluator, RelevancyEvaluator và FactCheckingEvaluator. Chúng hữu ích để đánh giá response theo input và context; kết quả cần lưu như automated signal cùng model, prompt và evaluator version.
+Spring AI provides `Evaluator`, `RelevancyEvaluator`, and `FactCheckingEvaluator`. They are valuable for assessing responses against inputs and context; store their outputs as automated signals alongside model, prompt, and evaluator versions.
 
-Một workflow có thể:
+A workflow can:
 
-1. Lấy input, response và retrieved context snapshot của interaction.
-2. Tạo EvaluationRequest với userText, context dưới dạng List<Content> và responseContent.
-3. Chạy RelevancyEvaluator hoặc FactCheckingEvaluator phù hợp.
-4. Lưu EvaluationResponse.isPass() cùng evaluator model/prompt/rubric version.
-5. So sánh với verified labels trên calibration set.
-6. Route disagreement hoặc insufficient evidence sang human review.
+1. Load the interaction's input, response, and retrieved context snapshot.
+2. Construct an `EvaluationRequest` with `userText`, context as `List<Content>`, and `responseContent`.
+3. Run `RelevancyEvaluator` or `FactCheckingEvaluator` as appropriate.
+4. Persist `EvaluationResponse.isPass()` with evaluator model/prompt/rubric versions.
+5. Compare against verified labels on the calibration set.
+6. Route disagreements or insufficient evidence to human review.
 
 ~~~java
 EvaluationRequest request = new EvaluationRequest(
@@ -559,101 +559,101 @@ automatedSignalRepository.save(
                 judgePromptVersion));
 ~~~
 
-Đây là ví dụ theo API Spring AI 2.1.0; retrievedContext() cần cung cấp List<Content> tương ứng. isPass() là verdict của evaluator trong phạm vi context được đưa vào. Nó không xác minh source có thẩm quyền, không chứng minh context đúng và không tự cấp quyền promotion.
+This example follows the Spring AI 2.1.0 API; `retrievedContext()` must supply the corresponding `List<Content>`. `isPass()` is the evaluator's verdict scoped strictly to the supplied context. It neither verifies source authority, proves the context accurate, nor authorizes promotion.
 
-### 12.1. Tách fact-check signal và authoritative verification
+### 12.1. Separate Fact-Check Signals from Authoritative Verification
 
-Nếu FactCheckingEvaluator báo PASS, điều đó có nghĩa judge thấy response được context hỗ trợ theo evaluator prompt. Cần kiểm tra source context đã được xác minh hay chưa. Với claim nghiệp vụ, gọi source-of-truth adapter hoặc yêu cầu domain reviewer xác nhận.
+When `FactCheckingEvaluator` reports `PASS`, it means the judge found the response supported by the given context under the evaluator prompt. You must still verify whether the source context itself is verified. For business claims, call a system-of-record adapter or require domain reviewer confirmation.
 
-### 12.2. Tách preference evaluation
+### 12.2. Separate Preference Evaluation
 
-RelevancyEvaluator không đo satisfaction; thumbs up/down cũng không thay thế relevance. Giữ các dimension riêng để tránh nhầm “người dùng thích” với “nội dung đúng”.
+`RelevancyEvaluator` does not measure satisfaction, and thumbs up/down do not substitute for relevance. Keep dimensions separate to avoid confusing "users liked it" with "content is accurate".
 
-## 13. Kiểm soát dataset và tránh leakage
+## 13. Governing Datasets and Preventing Leakage
 
-Một golden dataset có thể bị nhiễm ngay cả khi từng label riêng lẻ có vẻ hợp lý.
+A golden dataset can still be compromised even when individual labels look reasonable.
 
-### 13.1. Tách các dataset theo mục đích
+### 13.1. Separate Datasets by Purpose
 
-- **Feedback inbox:** mọi feedback mới, kể cả chưa xác minh.
-- **Review queue:** case đã triage và chờ reviewer.
-- **Calibration set:** case có nhãn tin cậy để hiệu chuẩn evaluator/reviewer.
-- **Development set:** case được phép dùng để phát triển prompt/model.
-- **Validation set:** case dùng để chọn candidate và threshold.
-- **Held-out test set:** case được bảo vệ, chỉ dùng đánh giá cuối theo policy.
-- **Golden regression set:** case lỗi đã xác minh, được version hóa để ngăn lỗi quay lại.
+- **Feedback inbox:** all new feedback, including unverified items.
+- **Review queue:** triaged cases awaiting reviewers.
+- **Calibration set:** trusted labeled cases for calibrating evaluators/reviewers.
+- **Development set:** cases permitted for prompt/model iteration.
+- **Validation set:** cases used to select candidates and tune thresholds.
+- **Held-out test set:** protected cases reserved strictly for final evaluation per policy.
+- **Golden regression set:** verified failure cases, versioned to prevent regressions.
 
-Không đồng nghĩa mọi feedback đều phải đi vào các tập này. Chỉ case đủ điều kiện mới được promote theo mục đích cụ thể.
+Not every piece of feedback belongs in these sets. Only eligible cases may be promoted to specific target sets.
 
-### 13.2. Ngăn leakage giữa các split
+### 13.2. Preventing Leakage Across Splits
 
-Khi chia dataset, kiểm tra:
+When partitioning datasets, verify:
 
-- Cùng conversation hoặc assistant turn không xuất hiện ở nhiều split.
-- Near-duplicate prompt/response/correction không lọt qua split khác.
-- Cùng document hoặc source record không làm lộ answer trong held-out test.
-- Các phiên bản của một case không bị tách sang train và test.
-- Feedback đã dùng để sửa prompt không xuất hiện như test case chưa từng thấy.
-- Reviewer/evaluator calibration examples không bị dùng làm final test một cách âm thầm.
+- The same conversation or assistant turn never appears in multiple splits.
+- Near-duplicate prompts, responses, or corrections do not leak across splits.
+- The same document or source record does not leak answers into the held-out test set.
+- Different versions of the same case are not split across train and test.
+- Feedback already used to fix a prompt never appears as an unseen test case.
+- Reviewer/evaluator calibration examples are never silently reused as final tests.
 
-Có thể group split theo conversation, user/account pseudonymous group, source document, business entity hoặc time window tùy bài toán. Không dùng random row split nếu các rows có quan hệ phụ thuộc.
+Group splits by conversation, pseudonymous user/account group, source document, business entity, or time window depending on the problem. Never use random row splits when rows share dependencies.
 
-### 13.3. Golden benchmark phải có release version
+### 13.3. Golden Benchmarks Require Release Versions
 
-Mỗi lần publish dataset tạo version bất biến:
+Every dataset publication produces an immutable version:
 
-- Dataset version và parent version.
-- Case IDs và record versions.
+- Dataset version and parent version.
+- Case IDs and record versions.
 - Inclusion/exclusion summary.
-- Rubric và policy versions.
+- Rubric and policy versions.
 - Source/evidence manifest.
 - Reviewer/adjudicator approvals.
-- Split assignment.
-- Content hash và build timestamp.
-- Change log: added, corrected, revoked cases.
+- Split assignments.
+- Content hash and build timestamp.
+- Change log: added, corrected, and revoked cases.
 
-Không sửa trực tiếp một version đang được benchmark. Tạo version mới và giữ quan hệ lineage.
+Never mutate a version currently serving as a benchmark. Publish a new version while maintaining lineage.
 
-## 14. Thu hồi nhãn và xử lý khi phát hiện poisoning
+## 14. Revoking Labels and Handling Discovered Poisoning
 
-Golden label không có nghĩa là không bao giờ thay đổi. Khi evidence mới chứng minh nhãn sai hoặc source bị compromise:
+A golden label does not mean a label that can never change. When new evidence proves a label wrong or a source compromised:
 
-1. Dừng promotion của batch/dataset version liên quan.
-2. Quarantine feedback records có cùng source, actor pattern, ingestion batch hoặc evidence lineage.
-3. Xác định các golden cases bị ảnh hưởng bằng provenance graph.
-4. Tạo REVOKED event với reason và timestamp; không xóa audit history.
-5. Tạo dataset version mới loại các case không còn hợp lệ hoặc thay nhãn sau adjudication.
-6. Xác định benchmark, prompt tuning, evaluator calibration hoặc model release nào đã dùng các case đó.
-7. Chạy lại evaluation cần thiết và đánh dấu các kết quả cũ đã bị ảnh hưởng.
-8. Sửa source validation, permissions, rate limits hoặc review protocol.
-9. Thêm adversarial regression cases và theo dõi tái diễn.
+1. Halt promotions for the affected batch/dataset version.
+2. Quarantine feedback records sharing the source, actor pattern, ingestion batch, or evidence lineage.
+3. Identify all impacted golden cases via the provenance graph.
+4. Emit a `REVOKED` event with reason and timestamp; never delete audit history.
+5. Publish a new dataset version removing invalid cases or updating labels after adjudication.
+6. Identify which benchmarks, prompt tuning runs, evaluator calibrations, or model releases consumed those cases.
+7. Re-run necessary evaluations and flag impacted historical reports.
+8. Harden source validation, permissions, rate limits, or review protocols.
+9. Add adversarial regression cases and monitor for recurrence.
 
-Nếu một source document bị phát hiện giả, cần truy theo lineage của chunk, embedding, retrieval snapshots và evaluation cases đã dùng document đó. Chỉ xóa file hiện tại không đủ để thu hồi các bản sao đã được đưa vào dataset.
+If a source document is found to be fabricated, trace the lineage of chunks, embeddings, retrieval snapshots, and evaluation cases built from it. Deleting the current file alone does not purge copies already promoted into datasets.
 
-## 15. Metrics cho feedback trust pipeline
+## 15. Metrics for the Feedback Trust Pipeline
 
-Các metric dưới đây là ví dụ do ứng dụng tự định nghĩa:
+The metrics below are application-defined examples:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| ai_feedback_received_total | Feedback events đã nhận theo type/channel |
-| ai_feedback_quarantined_total | Tổng số events đã được đưa vào quarantine |
-| ai_feedback_quarantine_backlog | Gauge số events hiện đang ở trạng thái quarantine |
-| ai_feedback_duplicate_total | Duplicate submissions bị chặn |
-| ai_feedback_rejected_total | Events bị từ chối theo reason |
-| ai_feedback_triaged_total | Events đã được phân loại |
-| ai_feedback_verified_total | Claims đã được kiểm tra evidence |
-| ai_feedback_needs_evidence_total | Claims thiếu evidence |
-| ai_feedback_adjudicated_total | Cases đã adjudicate |
-| ai_feedback_promoted_total | Cases được promote vào dataset |
-| ai_feedback_revoked_total | Golden labels bị thu hồi |
-| ai_feedback_source_anomaly_total | Source/channel có pattern bất thường |
-| ai_feedback_review_queue_age_seconds | Tuổi case chờ review |
-| ai_feedback_provenance_missing_total | Case thiếu provenance bắt buộc |
+| ai_feedback_received_total | Feedback events received by type/channel |
+| ai_feedback_quarantined_total | Total events placed into quarantine |
+| ai_feedback_quarantine_backlog | Gauge of events currently in quarantine |
+| ai_feedback_duplicate_total | Blocked duplicate submissions |
+| ai_feedback_rejected_total | Events rejected by reason |
+| ai_feedback_triaged_total | Triaged events |
+| ai_feedback_verified_total | Claims checked against evidence |
+| ai_feedback_needs_evidence_total | Claims lacking evidence |
+| ai_feedback_adjudicated_total | Adjudicated cases |
+| ai_feedback_promoted_total | Cases promoted into datasets |
+| ai_feedback_revoked_total | Revoked golden labels |
+| ai_feedback_source_anomaly_total | Sources/channels showing anomalous patterns |
+| ai_feedback_review_queue_age_seconds | Age of cases awaiting review |
+| ai_feedback_provenance_missing_total | Cases missing required provenance |
 
-Dùng labels có cardinality thấp như feedback type, channel, state, reason category, source class và dataset version đang active. Không dùng user ID, interaction ID, raw comment, document ID hoặc claim text làm metric labels.
+Use low-cardinality labels such as feedback type, channel, state, reason category, source class, and active dataset version. Never use user ID, interaction ID, raw comments, document ID, or claim text as metric labels.
 
-### 15.1. Promotion rate
+### 15.1. Promotion Rate
 
 ~~~promql
 sum(rate(ai_feedback_promoted_total[1d]))
@@ -661,17 +661,17 @@ sum(rate(ai_feedback_promoted_total[1d]))
 sum(rate(ai_feedback_received_total[1d]))
 ~~~
 
-Đây là tỷ lệ promote theo event rate trong cùng cửa sổ, không phải tỷ lệ correctness. Một promotion rate thấp có thể phản ánh gate nghiêm ngặt hoặc thiếu reviewer capacity; cần xem cùng backlog và rejection reasons.
+This measures promotion ratio by event rate over the same window, not correctness rate. A low promotion rate may reflect strict gates or limited reviewer capacity; read alongside backlog and rejection reasons.
 
-### 15.2. Quarantine backlog
+### 15.2. Quarantine Backlog
 
 ~~~promql
 sum(ai_feedback_quarantine_backlog)
 ~~~
 
-ai_feedback_quarantined_total là counter số event đã đi vào quarantine; ai_feedback_quarantine_backlog là gauge trạng thái hiện tại. Dùng gauge để hiển thị backlog và counter để đo lưu lượng vào quarantine.
+`ai_feedback_quarantined_total` is a counter of events that entered quarantine; `ai_feedback_quarantine_backlog` is a gauge of current state. Use the gauge for live backlog and the counter for quarantine inflow.
 
-### 15.3. Provenance completeness
+### 15.3. Provenance Completeness
 
 ~~~promql
 sum(rate(ai_feedback_provenance_missing_total[1h]))
@@ -679,172 +679,172 @@ sum(rate(ai_feedback_provenance_missing_total[1h]))
 sum(rate(ai_feedback_promoted_total[1h]))
 ~~~
 
-Tỷ lệ này nên bằng 0 theo promotion policy. Nếu không có promoted cases trong cửa sổ, hiển thị không đủ dữ liệu; không chia cho 0.
+By promotion policy, this ratio should be 0. When zero cases were promoted in the window, display insufficient data rather than dividing by zero.
 
-### 15.4. Theo dõi source concentration
+### 15.4. Monitoring Source Concentration
 
-Tạo aggregate theo source class/channel và phát hiện khi một nguồn hoặc cohort chiếm tỷ trọng bất thường trong feedback/promotion. Phân tích chi tiết principal và suspected abuse trong secure analytics, không đưa định danh cá nhân vào metric labels.
+Aggregate by source class/channel and detect when one source or cohort accounts for an unusual share of feedback or promotions. Perform detailed principal and suspected-abuse analysis in secure analytics; never put personal identifiers into metric labels.
 
-## 16. Dashboard và cảnh báo
+## 16. Dashboards and Alerts
 
-Dashboard nên có các nhóm:
+Dashboards should organize around these groups:
 
-| Nhóm | Nội dung |
+| Group | Contents |
 | --- | --- |
-| Intake | Received, type/channel mix, duplicate, invalid schema |
+| Intake | Received, type/channel mix, duplicates, invalid schemas |
 | Trust & verification | Quarantine, verified, needs evidence, rejected, source anomalies |
 | Human workflow | Queue age, review throughput, adjudication/disagreement |
 | Dataset promotion | Gold candidates, promoted, revoked, dataset version changes |
 | Integrity | Provenance completeness, source concentration, temporal validity |
-| Quality impact | Judge-human disagreement, benchmark changes, affected releases |
+| Quality impact | Judge–human disagreement, benchmark shifts, affected releases |
 
-Cảnh báo khi:
+Alert when:
 
-- Feedback volume tăng bất thường hoặc một source/channel chiếm tỷ trọng đột biến.
-- Duplicate/contradictory feedback tăng mạnh.
-- Feedback chưa xác minh được dùng trong prompt tuning hoặc dataset build.
-- Promotion xảy ra khi thiếu source snapshot hoặc approval.
-- Dataset version thay đổi mà không có manifest.
-- Golden label bị revoke nhưng benchmark/report cũ chưa được đánh dấu affected.
-- Reviewer queue quá hạn khiến case được auto-promote để giảm backlog.
-- LLM judge và human-reviewed labels bất đồng tăng theo cohort.
-- Cross-tenant reference hoặc unauthorized evidence access xuất hiện.
+- Feedback volume spikes unusually or a single source/channel dominates suddenly.
+- Duplicate or contradictory feedback surges.
+- Unverified feedback enters prompt tuning or dataset builds.
+- A promotion occurs without a source snapshot or approval.
+- A dataset version changes without a manifest.
+- A golden label is revoked while historical benchmarks/reports remain unmarked as affected.
+- Review queues exceed SLAs, tempting auto-promotion to clear backlogs.
+- Judge–human disagreement rises within a cohort.
+- Cross-tenant references or unauthorized evidence accesses appear.
 
-Không cảnh báo chỉ theo raw volume. Một đợt incident thật có thể tạo feedback tăng mạnh; cần kết hợp rate, source diversity, content similarity và verified outcomes.
+Never alert solely on raw volume. A real production incident legitimately drives higher feedback volume; combine rates, source diversity, content similarity, and verified outcomes.
 
-## 17. Quyền hạn và separation of duties
+## 17. Permissions and Separation of Duties
 
-Một bảng quyền đơn giản:
+A concise permission matrix:
 
-| Role | Quyền |
+| Role | Permissions |
 | --- | --- |
-| Feedback submitter | Gửi feedback cho interaction mà họ có quyền truy cập |
-| Triage worker | Normalize, deduplicate, phân loại và route |
-| Automated evaluator | Tạo automated signals có version |
-| Evidence verifier | Đối chiếu claim với source/evidence |
-| Human reviewer | Annotation theo rubric |
-| Adjudicator | Phân xử bất đồng và ghi final reviewed label |
-| Dataset approver | Phê duyệt promotion theo policy |
-| Dataset publisher | Tạo immutable dataset version |
-| Auditor | Đọc provenance và audit log theo quyền |
+| Feedback submitter | Submit feedback for interactions they can access |
+| Triage worker | Normalize, deduplicate, classify, and route |
+| Automated evaluator | Emit versioned automated signals |
+| Evidence verifier | Check claims against sources/evidence |
+| Human reviewer | Annotate per rubric |
+| Adjudicator | Resolve disagreements and record final reviewed labels |
+| Dataset approver | Approve promotions per policy |
+| Dataset publisher | Publish immutable dataset versions |
+| Auditor | Read provenance and audit logs per authorization |
 
-Với case high-impact, người submit, người verify và người approve nên tách biệt theo policy. Service account của evaluator không được có quyền publish golden dataset. Dataset publisher chỉ nhận các records đã qua gate.
+For high-impact cases, submitter, verifier, and approver should be separate under policy. Evaluator service accounts must never hold permissions to publish golden datasets. The dataset publisher accepts only records that passed the gate.
 
-## 18. Các lỗi thường gặp
+## 18. Common Pitfalls
 
-| Lỗi | Hậu quả | Kiểm soát |
+| Mistake | Consequence | Control |
 | --- | --- | --- |
-| Thumbs up thành GOLD_PASS | Preference bị hiểu thành correctness | Lưu signal type riêng |
-| User correction tự động thay expected answer | Claim sai hoặc malicious đi vào gold | Verify bằng source hoặc adjudication |
-| LLM judge tự tạo gold label | Self-confirmation loop | Human-reviewed calibration và promotion gate |
-| Lấy model output làm reference answer | Dataset học lại lỗi của model | Evidence độc lập và provenance |
-| Dùng current record để chấm response cũ | Temporal label sai | Snapshot và valid time |
-| Tài liệu RAG không rõ owner thành source chuẩn | Source poisoning | Source trust policy và verification |
-| Duplicate feedback được đếm nhiều lần | Một actor chi phối dataset | Idempotency và dedup |
-| Chỉ review case bị gắn cờ | Bỏ sót false negatives | Random audit |
-| Reviewer tự approve case của mình | Conflict of interest | Separation of duties |
-| Cùng conversation xuất hiện train/test | Data leakage | Group split và duplicate detection |
-| Sửa nhãn tại chỗ | Mất audit history | Append-only revision và revoke event |
-| Metric backlog dùng counter như gauge | Dashboard sai | Export state gauge đúng nghĩa |
+| Treating thumbs up as `GOLD_PASS` | Preferences mistaken for correctness | Store signal types separately |
+| User corrections auto-replacing expected answers | False or malicious claims enter gold sets | Verify via sources or adjudication |
+| LLM judge creating golden labels | Self-confirmation loop | Human-reviewed calibration and promotion gates |
+| Using model outputs as reference answers | Dataset reinforces model errors | Independent evidence and provenance |
+| Scoring old responses with current records | Wrong temporal labels | Snapshots and valid-time checks |
+| Unowned RAG docs treated as ground truth | Source poisoning | Source trust policies and verification |
+| Counting duplicate feedback multiple times | Single actor skews dataset | Idempotency and deduplication |
+| Reviewing only flagged cases | Misses false negatives | Random audits |
+| Reviewer self-approving own cases | Conflict of interest | Separation of duties |
+| Same conversation in train and test | Data leakage | Group splits and near-duplicate detection |
+| Mutating labels in place | Destroys audit trail | Append-only revisions and revoke events |
+| Treating backlog counters as gauges | Broken dashboards | Export true state gauges |
 
-## 19. Quy trình triển khai end-to-end
+## 19. End-to-End Implementation Workflow
 
-1. Định nghĩa feedback taxonomy: satisfaction, correction, defect, behavior và business outcome.
-2. Tạo feedback API có authentication, tenant authorization và idempotency.
-3. Lưu mọi submission ở trạng thái QUARANTINED.
-4. Redact, normalize, validate schema và deduplicate.
-5. Phân loại preference signal với factual claim.
-6. Lưu interaction, prompt/model, RAG và tool snapshots bằng secure references.
-7. Xác định source of truth theo domain và valid time.
-8. Chạy deterministic checks và LLM evaluator như automated signals.
-9. Route case cần thiết tới independent human review.
-10. Adjudicate bất đồng và ghi reason/evidence.
-11. Kiểm tra promotion policy, provenance, privacy, rights và dataset split.
-12. Approve và publish immutable dataset version.
-13. Monitor source concentration, poisoning signals, queue và promotion.
-14. Audit ngẫu nhiên các case đã được auto-triage hoặc auto-verify.
-15. Thu hồi labels/batches khi phát hiện source compromise hoặc verdict sai.
-16. Re-run benchmark, prompt/model evaluation và release impact assessment.
+1. Define the feedback taxonomy: satisfaction, correction, defect, behavioral, and business outcomes.
+2. Build the feedback API with authentication, tenant authorization, and idempotency.
+3. Persist every submission in `QUARANTINED` state.
+4. Redact, normalize, validate schemas, and deduplicate.
+5. Separate preference signals from factual claims.
+6. Store interaction, prompt/model, RAG, and tool snapshots via secure references.
+7. Define domain-specific sources of truth and valid times.
+8. Run deterministic checks and LLM evaluators as automated signals.
+9. Route qualifying cases to independent human review.
+10. Adjudicate disagreements and record rationales/evidence.
+11. Enforce promotion policies, provenance, privacy, rights, and dataset splits.
+12. Approve and publish immutable dataset versions.
+13. Monitor source concentration, poisoning signals, queues, and promotions.
+14. Randomly audit auto-triaged or auto-verified cases.
+15. Revoke labels/batches whenever source compromise or wrong verdicts emerge.
+16. Re-run benchmarks, prompt/model evaluations, and release impact assessments.
 
-## 20. Checklist kiểm thử production
+## 20. Production Testing Checklist
 
-| Kịch bản | Kết quả cần xác minh |
+| Scenario | Expected Verification |
 | --- | --- |
-| User gửi thumbs up | Chỉ tạo satisfaction signal, không tạo golden label |
-| User gửi correction | Tạo factual claim ở trạng thái quarantine |
-| Client gửi approvedBy hoặc goldLabel | Server bỏ qua/từ chối field không được phép |
-| Duplicate idempotency key | Không tạo feedback record thứ hai |
-| User truy cập interaction tenant khác | Authorization từ chối |
-| Feedback comment chứa prompt injection | Nội dung được coi là untrusted data |
-| LLM judge PASS nhưng source snapshot sai | Case không được promote chỉ từ judge |
-| Business record thay đổi sau interaction | Evaluation dùng snapshot/valid time phù hợp |
-| Hai reviewers bất đồng | Tạo adjudication task |
-| Feedback burst từ một cohort | Anomaly alert và quarantine review |
-| Một source document bị thu hồi | Tìm được các cases phụ thuộc qua provenance |
-| Evidence thiếu hoặc hết retention | NEEDS_EVIDENCE/UNRESOLVED, không lấy source hiện tại thay thế |
-| Dataset split có near duplicates | Leakage check phát hiện |
-| Golden label bị xác định sai | Tạo REVOKED event và dataset version mới |
-| Reviewer tự submit và approve | Promotion policy chặn conflict of interest |
-| Metric backlog | Dùng gauge trạng thái hiện tại |
-| Feedback pipeline bị lỗi | Không làm hỏng response path của user |
-| Dataset publish duplicate | Immutable version/idempotency ngăn publish lặp |
+| User submits thumbs up | Creates only a satisfaction signal, never a golden label |
+| User submits a correction | Creates a factual claim in `QUARANTINED` state |
+| Client sends `approvedBy` or `goldLabel` | Server ignores or rejects disallowed fields |
+| Duplicate idempotency key | Does not create a second feedback record |
+| User accesses another tenant's interaction | Authorization rejects the request |
+| Feedback comment contains prompt injection | Content treated strictly as untrusted data |
+| LLM judge `PASS` while source snapshot is wrong | Case cannot be promoted on judge verdict alone |
+| Business record changes after interaction | Evaluation uses matching snapshot/valid time |
+| Two reviewers disagree | Adjudication task created |
+| Feedback burst from one cohort | Anomaly alert and quarantine review triggered |
+| Source document is withdrawn | Dependent cases located via provenance |
+| Evidence missing or past retention | `NEEDS_EVIDENCE`/`UNRESOLVED`; current source not substituted |
+| Dataset splits contain near-duplicates | Leakage check catches overlap |
+| Golden label found to be wrong | `REVOKED` event emitted and new dataset version built |
+| Reviewer submits and tries to self-approve | Promotion policy blocks conflict of interest |
+| Backlog metric | Uses a gauge for current state |
+| Feedback pipeline fails | Never breaks the user response path |
+| Duplicate dataset publish | Immutable versioning/idempotency blocks duplicate publish |
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercises
 
-### Bài 1. Phân loại feedback
+### Exercise 1. Classifying Feedback
 
-Tạo 20 feedback events gồm thumbs up/down, free text, correction, retry và business outcome. Gán mỗi event vào preference signal, factual claim hoặc behavioral signal. Giải thích loại nào không thể tự tạo correctness label.
+Create 20 feedback events covering thumbs up/down, free text, corrections, retries, and business outcomes. Map each event to preference signal, factual claim, or behavioral signal. Explain which types cannot produce correctness labels directly.
 
-### Bài 2. Xây feedback quarantine API
+### Exercise 2. Building a Feedback Quarantine API
 
-Tạo endpoint nhận feedback với authenticated principal, interaction authorization, idempotency và redaction. Xác minh mọi record mới có state QUARANTINED.
+Implement a feedback endpoint with authenticated principals, interaction authorization, idempotency, and redaction. Verify every new record enters `QUARANTINED` state.
 
-### Bài 3. Verify claim bằng source of truth
+### Exercise 3. Verifying Claims Against a System of Record
 
-Tạo case người dùng sửa trạng thái đơn hàng. So claim với order record snapshot có revision và valid time. Lưu verification record và source reference.
+Create a case where a user corrects an order status. Check the claim against an order record snapshot carrying revision and valid time. Store the verification record and source reference.
 
-### Bài 4. Human promotion gate
+### Exercise 4. Human Promotion Gate
 
-Tạo workflow reviewer → adjudicator → dataset approver. Kiểm tra reviewer không thể tự phê duyệt case của mình và case thiếu evidence không được promote.
+Build a reviewer → adjudicator → dataset approver workflow. Verify reviewers cannot self-approve their own cases and cases lacking evidence cannot be promoted.
 
-### Bài 5. Phát hiện feedback poisoning
+### Exercise 5. Detecting Feedback Poisoning
 
-Sinh một burst feedback trùng lặp hoặc nhiều correction mâu thuẫn. Kiểm tra rate limit, dedup, anomaly signal và quarantine. Đảm bảo anomaly không tự động kết luận feedback là sai.
+Generate a burst of duplicate feedback or conflicting corrections. Verify rate limits, deduplication, anomaly signals, and quarantine. Confirm anomalies do not automatically mark feedback false.
 
-### Bài 6. Ngăn self-labeling loop
+### Exercise 6. Preventing Self-Labeling Loops
 
-Tạo một LLM judge verdict và một human-adjudicated label khác nhau. Xác minh judge verdict vẫn là automated signal, không ghi đè human label hoặc trở thành gold.
+Create a differing LLM judge verdict and human-adjudicated label. Verify the judge verdict remains an automated signal and never overwrites human labels or becomes gold.
 
-### Bài 7. Dataset lineage và revoke
+### Exercise 7. Dataset Lineage and Revocation
 
-Publish một dataset version, sau đó phát hiện source document đã bị compromise. Tìm các cases phụ thuộc, revoke labels và tạo version mới có change log.
+Publish a dataset version, then simulate discovering a compromised source document. Locate dependent cases, revoke their labels, and publish a new version with a change log.
 
-### Bài 8. Kiểm tra leakage
+### Exercise 8. Checking Leakage
 
-Tạo các records cùng conversation/source document và thử random row split. Sau đó dùng group split và near-duplicate detection để xác minh các records liên quan không nằm ở train và held-out test cùng lúc.
+Create records sharing a conversation or source document and test a random row split. Then apply group splitting and near-duplicate detection to confirm related records never span train and held-out test together.
 
-## 22. Tổng kết
+## 22. Summary
 
-Ngăn phản hồi chưa xác minh tự động trở thành đáp án chuẩn là yêu cầu về chất lượng dữ liệu và integrity của toàn bộ vòng đời AI:
+Preventing unverified feedback from automatically becoming ground truth is a data-quality and integrity requirement across the entire AI lifecycle:
 
-- User rating, free-text, correction và behavior signals có ý nghĩa khác nhau; không tự động là correctness labels.
-- Golden label phải gắn với dimension, evidence, source version, valid time, rubric và provenance.
-- Feedback mới đi vào quarantine, sau đó normalize, deduplicate, triage và verify.
-- LLM evaluator tạo automated signal có version; không tự phê duyệt nhãn chuẩn.
-- Human review và adjudication xử lý claim khó, bất đồng và rủi ro cao.
-- Promotion gate kiểm tra evidence, quyền sử dụng, separation of duties và dataset lineage.
-- Chống poisoning bằng rate limit, anomaly detection, source validation, random audit và khả năng revoke.
-- Giữ các dataset splits riêng; tránh leakage theo conversation, user, document, entity và thời gian.
-- Dataset versions bất biến giúp tái hiện benchmark và điều tra ảnh hưởng.
-- Spring AI cung cấp Evaluator; feedback workflow, evidence verification và golden dataset governance do application xây dựng.
-- Khi phát hiện nhãn sai, revoke có provenance và tạo version mới thay vì sửa lịch sử âm thầm.
+- User ratings, free text, corrections, and behavioral signals mean different things; none are automatically correctness labels.
+- Golden labels must bind to dimensions, evidence, source versions, valid times, rubrics, and provenance.
+- Incoming feedback enters quarantine before normalization, deduplication, triage, and verification.
+- LLM evaluators emit versioned automated signals; they never self-approve golden labels.
+- Human review and adjudication handle hard claims, disagreements, and high-risk cases.
+- Promotion gates verify evidence, usage rights, separation of duties, and dataset lineage.
+- Defend against poisoning via rate limits, anomaly detection, source validation, random audits, and revocation capability.
+- Separate dataset splits; prevent leakage across conversations, users, documents, entities, and time.
+- Immutable dataset versions support reproducible benchmarks and impact analysis.
+- Spring AI provides `Evaluator`; feedback workflows, evidence verification, and golden dataset governance are built by the application.
+- When wrong labels are discovered, revoke with provenance and publish a new version instead of silently altering history.
 
-Một feedback event chỉ trở thành dữ liệu chuẩn khi hệ thống có thể giải thích ai gửi, họ đang khẳng định điều gì, evidence nào hỗ trợ, ai xác minh, rubric nào được áp dụng và dataset version nào đã sử dụng nó. Quy trình này giúp feedback cải thiện hệ thống mà không biến sai lầm hoặc thao túng thành chuẩn mới.
+A feedback event becomes benchmark truth only when the system can explain who sent it, what they asserted, which evidence supports it, who verified it, which rubric applied, and which dataset version consumed it. This discipline lets feedback improve the system without turning mistakes or manipulation into the new standard.
 
-## Tài liệu tham khảo
+## References
 
-- [OWASP GenAI Security Project — LLM05:2026 Data and Model Poisoning](https://genai.owasp.org/llm2026/llm052026-data-and-model-poisoning/): poisoning trong ingestion, RAG, embeddings, memory và feedback loops; provenance, validation, human oversight, rate limits và data versioning.
-- [OWASP AI Exchange — General Controls: Limit the Effects of Unwanted Behaviour](https://owaspai.org/go/limitunwanted): feedback loops và recursive pollution khi model outputs đi vào dữ liệu của model tương lai.
-- [TensorFlow Extended — TensorFlow Data Validation](https://www.tensorflow.org/tfx/guide/tfdv): schema-based validation, anomaly detection, training-serving skew và drift detection.
-- [OWASP Cheat Sheet — LLM Prompt Injection Prevention](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html): coi retrieved content, tool output và conversation history là dữ liệu không tin cậy; kiểm tra action và quyền ở application layer.
-- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): Evaluator, EvaluationRequest, RelevancyEvaluator và FactCheckingEvaluator.
+- [OWASP GenAI Security Project — LLM05:2026 Data and Model Poisoning](https://genai.owasp.org/llm2026/llm052026-data-and-model-poisoning/): poisoning across ingestion, RAG, embeddings, memory, and feedback loops; provenance, validation, human oversight, rate limits, and data versioning.
+- [OWASP AI Exchange — General Controls: Limit the Effects of Unwanted Behaviour](https://owaspai.org/go/limitunwanted): feedback loops and recursive pollution when model outputs feed future model data.
+- [TensorFlow Extended — TensorFlow Data Validation](https://www.tensorflow.org/tfx/guide/tfdv): schema-based validation, anomaly detection, training-serving skew, and drift detection.
+- [OWASP Cheat Sheet — LLM Prompt Injection Prevention](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html): treating retrieved content, tool output, and conversation history as untrusted data; validating actions and permissions at the application layer.
+- [Spring AI Reference — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `RelevancyEvaluator`, and `FactCheckingEvaluator`.

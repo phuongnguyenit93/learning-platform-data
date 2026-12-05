@@ -1,32 +1,32 @@
-# ScenarioTestBootstrapper và kiểm thử event flow trong Spring Modulith
+# ScenarioTestBootstrapper and Testing Event Flows in Spring Modulith
 
-## 1. Vì sao cần kiểm thử cả một luồng sự kiện?
+## 1. Why Test an Entire Event Flow?
 
-Trong ứng dụng Spring Modulith, một use case có thể phát domain event để một thành phần khác xử lý sau. Ví dụ `order` nhận yêu cầu đặt hàng, ghi dữ liệu và phát `OrderRequested`; listener tiếp nhận event sau khi transaction commit, xử lý nghiệp vụ rồi phát `OrderHandled`. Việc kiểm tra duy nhất `OrderRequested` đã được phát **chưa đủ** chứng minh listener đã chạy hay cập nhật dữ liệu đúng, đặc biệt khi xử lý bất đồng bộ.
+In a Spring Modulith application, a use case may publish a domain event for another component to process afterward. For example, `order` accepts a request, persists data, and emits `OrderRequested`; a listener picks up the event after transaction commit, executes business logic, and emits `OrderHandled`. Merely checking that `OrderRequested` was published is **not enough** to prove the listener ran or updated data properly, especially under asynchronous processing.
 
-Tên **ScenarioTestBootstrapper** trong đề bài mô tả nhu cầu *khởi tạo bài kiểm thử dựa trên kịch bản sự kiện*. Trong API công khai của Spring Modulith, không có annotation hoặc bootstrap mode chuẩn tên `@ScenarioTestBootstrapper`. Công cụ được tài liệu và Javadoc công bố là **`org.springframework.modulith.test.Scenario`**, một DSL dùng làm tham số của phương thức JUnit khi lớp test có `@ApplicationModuleTest`. `Scenario` giúp khai báo **tác nhân khởi phát (stimulus) → điều kiện mong đợi → chờ đợi → assertion → dọn dữ liệu**.
+The name **ScenarioTestBootstrapper** in the topic title describes the need to *bootstrap tests around event-driven scenarios*. In Spring Modulith's public API, there is no standard annotation or bootstrap mode named `@ScenarioTestBootstrapper`. The tool documented in references and Javadoc is **`org.springframework.modulith.test.Scenario`**, a DSL injected as a JUnit method parameter in classes annotated with `@ApplicationModuleTest`. `Scenario` lets you express **stimulus → expected outcome → wait condition → assertion → cleanup**.
 
-Bài thuộc chương **ApplicationModuleTest** của học phần **SPRING_MODULITH_VERIFICATION_TESTING**: rèn kỹ năng xác minh ranh giới module qua `ApplicationModules`, kiểm thử `@ApplicationModuleTest`, event, database và tích hợp, kết hợp quality gate CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **ApplicationModuleTest** chapter of the **SPRING_MODULITH_VERIFICATION_TESTING** curriculum: building skills to verify module boundaries via `ApplicationModules`, test with `@ApplicationModuleTest`, verify events, databases, and integrations, and set up CI quality gates to prevent invalid dependencies and regressions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `PublishedEvents` với `Scenario` và chọn công cụ theo mục tiêu kiểm thử.
-- Viết `scenario.publish(...)` và `scenario.stimulate(...)`, chờ event đúng ID hoặc chờ trạng thái database thay đổi.
-- Hiểu tác động của **transaction mới** lên `@TransactionalEventListener`, listener bất đồng bộ và rollback của test.
-- Đặt timeout, kiểm chứng trường hợp không có event, dọn dữ liệu và chẩn đoán test chờ quá hạn.
-- Chọn phạm vi module phù hợp cho luồng event xuyên module và đưa kiểm chứng vào CI.
+- Distinguish `PublishedEvents` from `Scenario` and pick the right tool for the testing goal.
+- Write `scenario.publish(...)` and `scenario.stimulate(...)` to wait for matching-ID events or database state changes.
+- Understand how **new transactions** affect `@TransactionalEventListener`, asynchronous listeners, and test rollbacks.
+- Configure timeouts, assert event non-arrival, clean up data, and diagnose timed-out tests.
+- Choose the appropriate module scope for cross-module event flows and integrate verification into CI.
 
-## 2. Ba khái niệm thường bị nhầm
+## 2. Three Frequently Confused Concepts
 
-| Khái niệm | API chính thức | Kiểm chứng điều gì? |
+| Concept | Official API | What does it verify? |
 | --- | --- | --- |
-| **Bootstrap module** | `@ApplicationModuleTest` cùng `BootstrapMode` | Bean nào thuộc module mục tiêu và các dependency được khởi tạo trong context? |
-| **Ghi nhận event đã phát** | `PublishedEvents`/`AssertablePublishedEvents` | Event có được publish trong quá trình test, với nội dung mong đợi không? |
-| **Kiểm thử event flow** | `Scenario` | Sau một hành động/event đầu vào, event kết quả hoặc trạng thái mong đợi có xuất hiện **trong thời hạn chờ** không? |
+| **Module bootstrap** | `@ApplicationModuleTest` with `BootstrapMode` | Which beans from the target module and dependencies initialize in the context? |
+| **Capturing published events** | `PublishedEvents`/`AssertablePublishedEvents` | Was the event published during the test with the expected payload? |
+| **Testing event flows** | `Scenario` | After a stimulus action/event, does the resulting event or state appear **within the wait timeout**? |
 
-`Scenario` **không thay thế** `@ApplicationModuleTest`: bài test vẫn phải có application context, listener và transaction manager cần thiết. `Scenario` cũng **không tự tạo** database, message broker hay các module ngoài phạm vi đã chọn.
+`Scenario` **does not replace** `@ApplicationModuleTest`: the test still needs the required application context, listeners, and transaction manager. `Scenario` also **does not automatically create** databases, message brokers, or modules outside the selected scope.
 
-Một luồng đơn giản:
+A simple flow:
 
 ```mermaid
 sequenceDiagram
@@ -35,7 +35,7 @@ sequenceDiagram
     participant DB as Database
     participant Listener as OrderEventHandler
     Test->>UseCase: stimulate(requestOrder)
-    UseCase->>DB: INSERT order (trong transaction)
+    UseCase->>DB: INSERT order (in transaction)
     UseCase-->>Listener: publish OrderRequested
     Note over DB,Listener: Transaction commit
     Listener->>DB: INSERT order_receipt (async)
@@ -43,11 +43,11 @@ sequenceDiagram
     Test->>DB: assert receiptExists(orderId)
 ```
 
-Để sơ đồ đúng trong môi trường thực, listener phải được nạp, cơ chế event phải được cấu hình và transaction phải commit; các phần sau triển khai chi tiết các điều kiện đó.
+For this diagram to hold in a real environment, the listener must be loaded, event processing must be configured, and the transaction must commit; the sections below work through each requirement in detail.
 
-## 3. Cấu trúc một kịch bản `Scenario`
+## 3. Structure of a `Scenario` Test
 
-Spring Modulith cho phép inject `Scenario` trực tiếp vào tham số phương thức `@Test`:
+Spring Modulith allows injecting `Scenario` directly as a `@Test` method parameter:
 
 ```java
 package com.example.shop.order;
@@ -61,19 +61,19 @@ class OrderEventFlowTests {
 
     @Test
     void eventFlow(Scenario scenario) {
-        // Khai báo stimulus, kết quả mong đợi và bước verify ở đây.
+        // Declare stimulus, expected outcome, and verification step here.
     }
 }
 ```
 
-Quy trình chung có bốn phần:
+The general flow has four parts:
 
-1. **Stimulus:** `scenario.publish(event)` để phát một event đầu vào, hoặc `scenario.stimulate(() -> service.method())` để thực thi một use case thực tế.
-2. **Tùy biến thực thi:** đặt timeout qua `andWaitAtMost(Duration)` hoặc cấu hình Awaitility chi tiết qua `customize(...)`; tùy chọn `andCleanup(...)` để dọn dữ liệu sau khi Scenario kết thúc.
-3. **Kỳ vọng:** `andWaitForEventOfType(Event.class)`/`forEventOfType(...)` để chờ event, hoặc `andWaitForStateChange(...)`/`forStateChange(...)` để quan sát state.
-4. **Kết thúc và xác minh:** `toArriveAndVerify(...)`, `toArrive()`, `andVerify(...)` hoặc `notToArrive()` tùy loại kỳ vọng. Việc chạy thực sự bắt đầu khi gọi phương thức kết thúc thích hợp.
+1. **Stimulus:** `scenario.publish(event)` to publish an input event, or `scenario.stimulate(() -> service.method())` to invoke a real use case.
+2. **Execution tuning:** set timeouts via `andWaitAtMost(Duration)` or customize Awaitility details via `customize(...)`; optionally add `andCleanup(...)` to clean up data after the Scenario completes.
+3. **Expectation:** `andWaitForEventOfType(Event.class)`/`forEventOfType(...)` to wait for an event, or `andWaitForStateChange(...)`/`forStateChange(...)` to observe state.
+4. **Terminal check and verification:** `toArriveAndVerify(...)`, `toArrive()`, `andVerify(...)`, or `notToArrive()` depending on the expectation type. Execution actually begins when the terminal method is invoked.
 
-Ví dụ rút gọn để đọc cấu trúc (các type nghiệp vụ sẽ được định nghĩa trong phần thực hành):
+A concise snippet to read the structure (business types will be defined in the hands-on section):
 
 ```java
 scenario.stimulate(() -> workflow.request(orderId, "SKU-01"))
@@ -85,15 +85,15 @@ scenario.stimulate(() -> workflow.request(orderId, "SKU-01"))
         });
 ```
 
-Điểm quan trọng là predicate `matching(...)` phải ràng buộc **correlation ID** (`orderId`) của kịch bản. Nếu chỉ chờ `OrderHandled.class`, một event từ test hoặc xử lý khác có thể khiến bài kiểm thử xanh sai.
+Crucially, the `matching(...)` predicate must bind the scenario's **correlation ID** (`orderId`). Waiting only on `OrderHandled.class` could let an event from another test or operation falsely pass the test.
 
-## 4. Chuẩn bị ví dụ chạy được: JDBC, transaction và listener bất đồng bộ
+## 4. Preparing a Runnable Example: JDBC, Transactions, and Async Listeners
 
-Để quan sát rõ luồng *event → transaction commit → listener → dữ liệu → event kết quả*, ví dụ sử dụng **một module `order`** và database H2 dành cho test. Việc đặt listener cùng module giúp demo chạy trong `STANDALONE`; chuyển listener sang module khác sẽ được bàn ở phần 9.
+To clearly observe *event → transaction commit → listener → data → result event*, the example uses **a single `order` module** and an H2 test database. Keeping the listener in the same module lets the demo run in `STANDALONE`; moving the listener to another module is covered in section 9.
 
-Giả định môi trường: Java 17+, Spring Boot 3.x, Spring Modulith 1.x tương thích, JUnit Jupiter, AssertJ. Với Spring Boot 4/Spring Modulith 2.x, cần đối chiếu BOM, starter và Javadoc của stack thực tế trước khi sao chép dependency.
+Environment assumptions: Java 17+, Spring Boot 3.x, compatible Spring Modulith 1.x, JUnit Jupiter, AssertJ. With Spring Boot 4 / Spring Modulith 2.x, verify the BOM, starters, and Javadoc of your actual stack before copying dependencies.
 
-### 4.1. Cấu trúc mã nguồn
+### 4.1. Source structure
 
 ```text
 src/
@@ -112,11 +112,11 @@ src/
     └── resources/schema.sql
 ```
 
-Với cấu trúc module mặc định, `order.internal` là package con nội bộ **trong module `order`**, không phải một module độc lập.
+Under the default module structure, `order.internal` is an internal sub-package **within the `order` module**, not an independent module.
 
-### 4.2. Dependency cần có
+### 4.2. Required dependencies
 
-Một phần các dependency Maven của ví dụ (phiên bản được quản lý bởi BOM tương thích):
+Relevant Maven dependencies for the example (versions managed by a compatible BOM):
 
 ```xml
 <dependency>
@@ -140,7 +140,7 @@ Một phần các dependency Maven của ví dụ (phiên bản được quản 
 </dependency>
 ```
 
-`spring-boot-starter-jdbc` cùng H2 cung cấp `JdbcTemplate`, datasource và transaction manager phù hợp cho demo. `Scenario` dùng cơ chế transaction; vì vậy ví dụ có một database test thật và không phụ thuộc vào một transaction manager giả định không tồn tại. Với dự án Spring Data JPA, có thể dùng transaction manager và repository do stack JPA cấu hình, kèm migration/schema thích hợp.
+`spring-boot-starter-jdbc` plus H2 supplies `JdbcTemplate`, a datasource, and a suitable transaction manager for the demo. `Scenario` uses transactions, so the example includes a real test database rather than assuming a nonexistent transaction manager. For Spring Data JPA projects, use the transaction manager and repositories configured by the JPA stack along with appropriate migrations/schemas.
 
 File `src/test/resources/schema.sql`:
 
@@ -156,9 +156,9 @@ CREATE TABLE order_receipts (
 );
 ```
 
-Trong ví dụ mặc định với một datasource H2 nhúng và Spring Boot SQL initialization, `schema.sql` được nạp khi context test khởi tạo. Nếu dự án tắt SQL initialization hoặc dùng datasource ngoài, cần cấu hình `spring.sql.init.mode`, migration và dọn schema theo môi trường tương ứng.
+In a default setup with an embedded H2 datasource and Spring Boot SQL initialization, `schema.sql` runs when the test context initializes. If SQL initialization is disabled or an external datasource is used, configure `spring.sql.init.mode`, migrations, and schema cleanup accordingly.
 
-### 4.3. Application configuration và event type
+### 4.3. Application configuration and event types
 
 File `ShopApplication.java`:
 
@@ -196,9 +196,9 @@ import java.util.UUID;
 public record OrderHandled(UUID orderId, String sku) {}
 ```
 
-Hai event đều mang `orderId` làm correlation ID để tránh nhầm với event từ đơn hàng khác.
+Both events carry `orderId` as a correlation ID to avoid confusion with events from other orders.
 
-### 4.4. Use case ghi dữ liệu và phát event
+### 4.4. Use case persisting data and publishing an event
 
 File `OrderWorkflow.java`:
 
@@ -234,9 +234,9 @@ public class OrderWorkflow {
 }
 ```
 
-`@Transactional` bảo đảm ghi đơn hàng và phát event trong cùng lượt xử lý giao dịch. Listener sử dụng `@TransactionalEventListener(AFTER_COMMIT)` sẽ được kích hoạt **sau khi giao dịch thành công**; nếu transaction rollback, listener kiểu này không được gọi theo đường xử lý sau commit.
+`@Transactional` ensures writing the order and publishing the event occur within the same transaction. A listener using `@TransactionalEventListener(AFTER_COMMIT)` triggers **after the transaction succeeds**; if the transaction rolls back, an after-commit listener is not invoked.
 
-### 4.5. Listener xử lý sau commit trên luồng khác
+### 4.5. Listener executing after commit on another thread
 
 File `order/internal/OrderAsyncConfiguration.java`:
 
@@ -286,9 +286,9 @@ class OrderEventHandler {
 }
 ```
 
-Đây là **listener thuộc chính module `order`** để ví dụ tập trung vào cơ chế `Scenario`. `@EnableAsync` cho phép `@Async` thực thi sau commit trên executor; trong hệ thống thật nên cấu hình executor có giới hạn tài nguyên, giám sát lỗi và cơ chế xử lý lại khi cần. Đoạn listener ghi dữ liệu trước khi publish event kết quả, nên khi `OrderHandled` xuất hiện, bài test có thể kiểm tra bản ghi receipt đã tồn tại.
+This is a **listener inside the `order` module itself** so the example stays focused on `Scenario`. `@EnableAsync` lets `@Async` run after commit on an executor; in real systems, configure a bounded executor, error monitoring, and retry mechanisms as needed. The listener writes data before emitting the result event, so once `OrderHandled` arrives, the test can verify the receipt row exists.
 
-### 4.6. Read model dùng để quan sát trạng thái
+### 4.6. Read model for observing state
 
 File `OrderReadModel.java`:
 
@@ -317,9 +317,9 @@ public class OrderReadModel {
 }
 ```
 
-`hasReceipt(...)` trả về `boolean`, phù hợp với tiêu chí state change: `Scenario` coi `true` là kết quả đủ để kết thúc chờ. Trong code production, read model có thể dùng repository, projection hoặc API truy vấn riêng.
+`hasReceipt(...)` returns a `boolean`, fitting state-change checks: `Scenario` treats `true` as sufficient to stop waiting. In production code, read models may use repositories, projections, or dedicated query APIs.
 
-## 5. Bài test 1: chờ event kết quả và kiểm tra payload
+## 5. Test 1: Waiting for the Result Event and Verifying Payload
 
 File `src/test/java/com/example/shop/order/OrderEventFlowTests.java`:
 
@@ -376,24 +376,24 @@ class OrderEventFlowTests {
 }
 ```
 
-Hai test dùng chung lớp vì đều kiểm chứng **module `order`** nhưng có hai loại tiêu chí hoàn thành khác nhau:
+Both tests share the same class because both verify the **`order` module**, using two different completion criteria:
 
-1. `waitsForHandledEventAndVerifiesDatabase`: `stimulate(...)` gọi use case thật trong transaction do `Scenario` điều phối, chờ `OrderHandled` có đúng `orderId`, rồi xác nhận payload và dữ liệu đã ghi.
-2. `waitsForDatabaseStateChange`: không cần event kết quả; poll `readModel.hasReceipt(orderId)` cho đến khi trả về `true` trong thời hạn chờ.
+1. `waitsForHandledEventAndVerifiesDatabase`: `stimulate(...)` invokes the real use case inside a `Scenario`-managed transaction, waits for `OrderHandled` with the matching `orderId`, then asserts the payload and persisted data.
+2. `waitsForDatabaseStateChange`: requires no result event; polls `readModel.hasReceipt(orderId)` until it returns `true` within the timeout.
 
-`andCleanup(...)` xóa bản ghi theo đúng `orderId` sau khi scenario kết thúc, giúp các lần chạy không phụ thuộc vào dữ liệu từ test trước. Khi triển khai thật, cleanup cần bao phủ đầy đủ dữ liệu phát sinh, kể cả publication log hoặc bảng liên quan; với luồng có khả năng xử lý trễ sau timeout, cần cô lập test database hoặc chặn/dọn tác vụ còn chạy trước khi kết thúc toàn bộ test suite.
+`andCleanup(...)` deletes records for that specific `orderId` after the scenario ends, keeping subsequent runs independent of prior test data. In production suites, cleanup should cover all generated rows, including publication logs or related tables; for flows that may finish late after a timeout, isolate the test database or await/drain background tasks before shutting down the test suite.
 
-**Tại sao không dùng `Thread.sleep(1000)`?** Thời gian xử lý bất đồng bộ trên CI khác máy cá nhân. `Scenario` dùng điều kiện hoàn thành cụ thể với timeout, cho phép test thành công ngay khi có bằng chứng, và thất bại rõ ràng khi điều kiện không đạt trong giới hạn đã đặt.
+**Why avoid `Thread.sleep(1000)`?** Asynchronous execution timing on CI differs from a local laptop. `Scenario` uses explicit completion conditions with a timeout, letting tests pass immediately once evidence arrives and fail clearly if conditions are not met in time.
 
-## 6. `publish(...)` và `stimulate(...)`: hai cách khởi phát khác nhau
+## 6. `publish(...)` vs. `stimulate(...)`: Two Different Ways to Trigger
 
-| API | Hành động | Trường hợp phù hợp |
+| API | Action | When it fits |
 | --- | --- | --- |
-| `scenario.publish(new OrderRequested(...))` | Phát trực tiếp event đầu vào trong transaction do Scenario quản lý | Tập trung kiểm tra **listener phản ứng với event** |
-| `scenario.stimulate(() -> workflow.request(...))` | Gọi bean/use case thật; có thể phát nhiều event trong quá trình xử lý | Kiểm tra **chuỗi từ nghiệp vụ khởi phát đến kết quả cuối** |
-| `scenario.stimulate(() -> service.methodReturningValue())` | Gọi use case và giữ giá trị trả về cho các bước verify phù hợp | Kiểm tra cả kết quả lời gọi và hệ quả sự kiện/trạng thái |
+| `scenario.publish(new OrderRequested(...))` | Directly publishes an input event inside a Scenario-managed transaction | Focusing on **how a listener reacts to an event** |
+| `scenario.stimulate(() -> workflow.request(...))` | Calls a real bean/use case; may emit multiple events during execution | Verifying **the chain from business trigger to final outcome** |
+| `scenario.stimulate(() -> service.methodReturningValue())` | Calls a use case and retains its return value for downstream verification | Verifying both the return value and event/state consequences |
 
-Ví dụ chỉ kiểm tra listener, không đi qua `OrderWorkflow`:
+Example testing only the listener, bypassing `OrderWorkflow`:
 
 ```java
 @Test
@@ -409,15 +409,15 @@ void handlerReactstoPublishedRequest(Scenario scenario) {
 }
 ```
 
-Đoạn này là **phương thức bổ sung vào cùng lớp `OrderEventFlowTests`** ở phần 5, vì nó dùng `deleteOrder(...)` và bean đã có trong lớp đó. `OrderEventHandler` chỉ ghi bảng `order_receipts` nên việc không có dòng trong `orders` không gây lỗi với schema minh họa. Trong ứng dụng có khóa ngoại hoặc quy tắc dữ liệu khác, cần thiết lập fixture phù hợp trước khi phát event trực tiếp.
+This snippet is an **additional method inside the same `OrderEventFlowTests` class** from section 5, reusing `deleteOrder(...)` and its injected beans. `OrderEventHandler` only inserts into `order_receipts`, so the absence of a row in `orders` causes no error under the sample schema. In applications with foreign keys or stricter constraints, set up appropriate fixtures before publishing events directly.
 
-Khi mục tiêu là chứng minh cả quy tắc nghiệp vụ tạo đơn hàng, hãy dùng `stimulate(...)` thay vì bỏ qua use case bằng `publish(...)`.
+When the goal is proving order-creation business rules as well, use `stimulate(...)` instead of bypassing the use case with `publish(...)`.
 
-## 7. Kiểm thử trường hợp không phát event và kiểm soát timeout
+## 7. Testing Non-Arrival of Events and Controlling Timeouts
 
-`Scenario` hỗ trợ kết thúc bằng `notToArrive()` để khẳng định **không xuất hiện event phù hợp trong khoảng chờ**. Đây là kiểm thử ranh giới thời gian, không phải bằng chứng event sẽ không bao giờ xuất hiện sau đó.
+`Scenario` supports ending with `notToArrive()` to assert that **no matching event appears within the wait window**. This checks a time-bounded window, not a mathematical proof that the event will never arrive afterward.
 
-Ví dụ minh họa một quy tắc nghiệp vụ giả định: event `OrderHandled` không được phát khi request bị bộ lọc cố ý loại bỏ. Đoạn code sau chỉ chạy sau khi ứng dụng có **nhánh nghiệp vụ thật sự bỏ qua request**; ví dụ listener ở phần 4 luôn xử lý mọi `OrderRequested`, nên không thể dùng nguyên đoạn này với listener đó:
+The example below illustrates a hypothetical business rule: `OrderHandled` is not emitted when a request is intentionally filtered out. This snippet only works once the application has a **real business branch skipping the request**; the listener in section 4 handles every `OrderRequested`, so this snippet cannot run unchanged against that listener:
 
 ```java
 scenario.publish(new OrderRequested(orderId, "SKU-BLOCKED"))
@@ -427,38 +427,38 @@ scenario.publish(new OrderRequested(orderId, "SKU-BLOCKED"))
         .notToArrive();
 ```
 
-Nếu muốn chứng minh không phát event sau một request bị từ chối **trước khi publish**, có thể dùng `PublishedEvents` cùng assertion về exception của use case, thay vì biến một exception đầu vào thành một kịch bản chờ vô nghĩa.
+If you want to prove no event is emitted when a request is rejected **before publishing**, use `PublishedEvents` alongside an exception assertion on the use case rather than turning an input validation error into a pointless wait scenario.
 
-Chọn timeout dựa trên đặc tính của hệ thống và hạ tầng test: thời hạn quá ngắn tạo test flaky; quá dài làm pipeline chậm khi có lỗi. `andWaitAtMost(Duration)` đặt giới hạn riêng cho scenario, còn `customize(...)` cho phép cấu hình điều kiện Awaitility chi tiết. Trong dự án có nhiều scenario, có thể khai báo `ScenarioCustomizer` trên JUnit extension để đặt chính sách mặc định thống nhất, sau đó chỉ override những trường hợp thực sự khác biệt.
+Choose timeouts based on system behavior and test infrastructure: too short causes flakiness; too long slows down failing pipelines. `andWaitAtMost(Duration)` sets a per-scenario bound, while `customize(...)` tunes underlying Awaitility settings. In projects with many scenarios, register a `ScenarioCustomizer` on the JUnit extension to define a consistent default policy, overriding only genuine exceptions.
 
-## 8. Transaction, rollback và dữ liệu test: điểm quan trọng nhất
+## 8. Transactions, Rollbacks, and Test Data: The Crucial Details
 
-Spring Modulith thực hiện stimulus của `Scenario` **trong một transaction mới** để kích hoạt các transactional event listener. Điều này có các hệ quả:
+Spring Modulith executes a `Scenario` stimulus **in a new transaction** so transactional event listeners fire. This has several implications:
 
-- `@TransactionalEventListener(phase = AFTER_COMMIT)` được kích hoạt khi transaction của stimulus **commit thành công**; nếu rollback, listener AFTER_COMMIT không chạy theo đường thông thường.
-- `@Async` có thể khiến listener chạy ở một thread khác; transaction context của thread gốc **không tự truyền** sang thread mới. Nếu listener cần nhiều câu lệnh ghi có tính nguyên tử, hãy tạo transaction riêng cho phần xử lý đó.
-- Dữ liệu được ghi trong transaction của `Scenario` **không được tự động rollback bởi transaction của phương thức JUnit test**, ngay cả khi lớp test được gắn `@Transactional`. Tài liệu khuyên dùng `andCleanup(...)` để dọn những thay đổi đã commit.
-- Việc dùng H2 hay Testcontainers phải đáp ứng schema, khóa ngoại, isolation và listener transaction của ứng dụng; chỉ có annotation test là chưa đủ để database tự xuất hiện.
+- `@TransactionalEventListener(phase = AFTER_COMMIT)` triggers when the stimulus transaction **commits successfully**; on rollback, after-commit listeners do not run through the commit path.
+- `@Async` can run the listener on another thread; the original thread's transaction context **does not automatically propagate** to the new thread. If the listener needs atomic multi-statement writes, start a dedicated transaction for that handler.
+- Data written during a `Scenario` transaction **is not automatically rolled back by the JUnit test method's transaction**, even if the test class carries `@Transactional`. Documentation recommends using `andCleanup(...)` to clean up committed changes.
+- Using H2 or Testcontainers must satisfy the application's schema, foreign keys, isolation, and listener transactions; test annotations alone will not conjure up a database.
 
 ```mermaid
 flowchart LR
     T[Test method] --> S[Scenario stimulus]
-    S --> TX1[Transaction mới: ghi orders]
+    S --> TX1[New transaction: insert orders]
     TX1 --> C[COMMIT]
     C --> L[AFTER_COMMIT listener]
-    L --> TX2[Thread/ghi receipt]
+    L --> TX2[Thread/insert receipt]
     TX2 --> A[Publish OrderHandled]
-    A --> W[Scenario thỏa kỳ vọng]
+    A --> W[Scenario expectation met]
     W --> CL[Cleanup test data]
 ```
 
-**Lỗi thường gặp:** ghi dữ liệu test trong transaction của phương thức `@Test`, rồi chờ listener `AFTER_COMMIT` mà transaction chưa commit. Listener không được kích hoạt đúng như kỳ vọng, test chờ đến timeout. Dùng `Scenario.stimulate(...)` hoặc `Scenario.publish(...)` để stimulus có transaction riêng và hoàn tất trước bước chờ; đồng thời tránh dựa vào rollback tự động của test.
+**Common pitfall:** writing test data inside the `@Test` method's transaction, then waiting for an `AFTER_COMMIT` listener before that transaction commits. The listener never fires as expected, and the test times out. Use `Scenario.stimulate(...)` or `Scenario.publish(...)` so the stimulus gets its own transaction that completes before waiting, and avoid relying on automatic test rollbacks.
 
-Một failure khác xảy ra khi listener ném exception trên executor bất đồng bộ: event kết quả không được phát và scenario báo timeout. Khi đó cần kiểm tra log executor, exception handler, transaction commit và SQL statement của listener, không chỉ tăng timeout.
+Another failure mode happens when a listener throws an exception on an async executor: the result event is never emitted and the scenario times out. Inspect executor logs, exception handlers, transaction commits, and listener SQL statements instead of merely raising timeouts.
 
-## 9. Event flow xuyên module và giới hạn bootstrap
+## 9. Cross-Module Event Flows and Bootstrap Limits
 
-Trong ứng dụng thật, listener thường nằm ở **module khác**. Giả sử `order` phát `OrderRequested`, còn module `notification` nhận event và phát `OrderNotified`:
+In real applications, listeners often live in **another module**. Suppose `order` emits `OrderRequested`, while `notification` consumes it and emits `OrderNotified`:
 
 ```mermaid
 flowchart LR
@@ -466,9 +466,9 @@ flowchart LR
     N -- OrderNotified --> O
 ```
 
-Nếu lớp test nằm trong package `order` và chỉ dùng `@ApplicationModuleTest` mặc định, bootstrap mode là **`STANDALONE`**, nên listener ở `notification` không được khởi tạo. `Scenario` không tự động nạp module nhận event. Muốn kiểm thử **việc phát event từ `order`** thì `PublishedEvents` có thể là đủ; muốn kiểm thử **listener `notification` thực sự xử lý**, phải đưa module chứa listener vào context hoặc viết một bài test khác đặt ngay trong module đó.
+If the test class sits in `order` with default `@ApplicationModuleTest`, the bootstrap mode is **`STANDALONE`**, so listeners in `notification` do not initialize. `Scenario` does not automatically load event-consuming modules. To test **event publication from `order`**, `PublishedEvents` may suffice; to test **the `notification` listener actually processing it**, include the listener's module in context or write a separate test placed inside that module.
 
-Ví dụ nạp thêm module `notification` theo tên logic:
+Example adding `notification` by logical name:
 
 ```java
 package com.example.shop.order;
@@ -478,55 +478,55 @@ import org.springframework.modulith.test.Scenario;
 
 @ApplicationModuleTest(extraIncludes = "notification")
 class OrderNotificationFlowTests {
-    // @Test(Scenario scenario) với stimulus và kỳ vọng OrderNotified.
+    // @Test(Scenario scenario) with stimulus and OrderNotified expectation.
 }
 ```
 
-`extraIncludes = "notification"` giả định mô hình ứng dụng thật có module tên logic `notification`. Ở chiều `notification → order` (notification tham chiếu API/event của order), việc chọn `ALL_DEPENDENCIES` trên test thuộc `order` **không tự thêm** `notification`, vì đó là chiều phụ thuộc ngược. Nếu phụ thuộc trực tiếp hợp lệ từ module mục tiêu sang module listener, `DIRECT_DEPENDENCIES` có thể phù hợp; nếu không, cần `extraIncludes` hoặc bài test tích hợp riêng.
+`extraIncludes = "notification"` assumes the real application model contains a module named `notification`. In the `notification → order` direction (`notification` references `order`'s API/events), setting `ALL_DEPENDENCIES` on an `order` test **does not automatically add** `notification`, because that dependency points the opposite way. If a valid direct dependency exists from the target module to the listener module, `DIRECT_DEPENDENCIES` may work; otherwise use `extraIncludes` or a separate integration test.
 
-Một lựa chọn khác là đặt bài test trong package `notification` và dùng `scenario.publish(new OrderRequested(...))` để kiểm tra **hành vi riêng** của listener thông qua public event contract. Khi đó có thể cần bootstrap dependency hợp lệ, datasource và các cấu hình adapter mà listener sử dụng. Tránh gọi thẳng vào class nằm trong `order.internal` hoặc `notification.internal` từ module khác để sửa lỗi test.
+Another option is placing the test in the `notification` package and using `scenario.publish(new OrderRequested(...))` to test **the listener's own behavior** via the public event contract. That may require bootstrapping valid dependencies, datasources, and adapter configs used by the listener. Avoid reaching into `order.internal` or `notification.internal` from another module just to make tests pass.
 
-**Chọn ranh giới theo câu hỏi cần trả lời:** event source có phát đúng không, consumer có xử lý đúng không, hay chuỗi tích hợp có hoàn tất không. Mỗi câu hỏi có phạm vi test riêng và tiêu chí assertion phù hợp.
+**Choose boundaries by the question being asked:** Did the event source publish accurately, did the consumer handle it properly, or did the end-to-end chain complete? Each question has its own test scope and assertion criteria.
 
-## 10. So sánh `PublishedEvents`, `Scenario` và integration test qua broker
+## 10. Comparing `PublishedEvents`, `Scenario`, and Broker Integration Tests
 
-| Mục tiêu | Công cụ thích hợp | Giới hạn cần nhớ |
+| Goal | Suitable tool | Limitations to remember |
 | --- | --- | --- |
-| Xác minh event nguồn được publish đúng loại/ID | `PublishedEvents` trong `@ApplicationModuleTest` | Chưa chứng minh consumer xử lý |
-| Chờ event kết quả từ listener bất đồng bộ | `Scenario` + `andWaitForEventOfType(...)` | Listener phải được nạp; event kết quả phải thực sự được publish |
-| Chờ thay đổi database/trạng thái đọc được | `Scenario` + `andWaitForStateChange(...)` | Cần transaction, datasource và cách cô lập fixture đúng |
-| Xác minh không xuất hiện event trong khoảng ngắn | `Scenario` + `notToArrive()` | Chỉ khẳng định trong timeout; không bảo đảm vắng mặt mãi mãi |
-| Xác minh broker/Kafka/RabbitMQ thực, retry, serialization | Test tích hợp với hạ tầng thật hoặc Testcontainers | Scenario trong Spring context không tự thay thế kiểm thử network/broker |
-| Kiểm tra ranh giới và phụ thuộc giữa module | `ApplicationModules.verify()` | Là kiểm chứng cấu trúc, không kiểm chứng trạng thái runtime của event flow |
+| Verify source event is published with expected type/ID | `PublishedEvents` in `@ApplicationModuleTest` | Does not prove consumer processing |
+| Wait for result event from async listener | `Scenario` + `andWaitForEventOfType(...)` | Listener must be loaded; result event must actually be published |
+| Wait for readable database/state change | `Scenario` + `andWaitForStateChange(...)` | Requires proper transactions, datasource, and fixture isolation |
+| Verify no event appears within a short window | `Scenario` + `notToArrive()` | Only asserts within the timeout; does not guarantee permanent absence |
+| Verify real Kafka/RabbitMQ broker, retries, serialization | Integration test with real infra or Testcontainers | In-context `Scenario` does not replace network/broker testing |
+| Verify module boundaries and dependencies | `ApplicationModules.verify()` | Structural verification, not runtime validation of event flows |
 
-Khi ứng dụng dùng event publication registry của Spring Modulith hoặc externalization ra message broker, cần test riêng cả **độ bền của publication**, retry/idempotency và hợp đồng message. Một bài `Scenario` chạy xanh trong context chỉ chứng minh các tiêu chí mà nó đã quan sát được trong môi trường test.
+When an application uses Spring Modulith's event publication registry or externalizes events to a message broker, also write dedicated tests for **publication durability**, retries/idempotency, and message contracts. A passing in-context `Scenario` test only proves the criteria observed inside the test environment.
 
-## 11. Chẩn đoán lỗi `Scenario` và giảm flaky test
+## 11. Diagnosing `Scenario` Errors and Reducing Flaky Tests
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và sửa |
+| Symptom | Possible cause | How to inspect and fix |
 | --- | --- | --- |
-| JUnit không inject được `Scenario` | Thiếu Modulith test starter/extension, test không dùng `@ApplicationModuleTest` | Kiểm tra dependency, import `org.springframework.modulith.test.Scenario`, annotation và bản framework |
-| Context lỗi thiếu transaction manager | Không cấu hình JDBC/JPA transaction infrastructure | Cung cấp datasource/transaction manager phù hợp; `Scenario` cần transaction cho stimulus |
-| `@TransactionalEventListener` không chạy | Event phát không trong transaction hoặc chưa commit | Dùng `Scenario.publish`/`stimulate`; đọc log transaction và phase listener |
-| Scenario timeout dù có event khác | `matching(...)` sai correlation ID, loại event không đúng | Log event, kiểm tra payload/ID và thứ tự publish |
-| Listener không chạy trong `STANDALONE` | Listener thuộc application module khác không được bootstrap | Chọn `extraIncludes`, mode hợp lệ hoặc test trong module consumer |
-| CI flaky | `Thread.sleep`, timeout quá thấp, executor quá tải, dữ liệu từ test trước | Dùng chờ theo điều kiện, timeout hợp lý và fixture riêng theo UUID |
-| Database còn dữ liệu sau test | Stimulus commit trong transaction mới | Dùng `andCleanup`, xóa các bảng liên quan hoặc dùng database cô lập |
-| Listener throw exception nhưng test chỉ timeout | Lỗi async không được đưa vào thread JUnit | Kiểm tra executor exception handler/log và thêm assertion về trạng thái/error event |
-| Test xanh nhưng broker thực lỗi | Chỉ kiểm chứng event trong context | Bổ sung integration test qua broker thật/Testcontainers |
-| CI báo vi phạm module | Consumer phụ thuộc sai API nội bộ hoặc quy tắc module | Sửa cấu trúc dependency, không chữa bằng timeout hoặc mode rộng hơn |
+| JUnit cannot inject `Scenario` | Missing Modulith test starter/extension, or test lacks `@ApplicationModuleTest` | Check dependencies, import `org.springframework.modulith.test.Scenario`, annotations, and framework version |
+| Context fails due to missing transaction manager | JDBC/JPA transaction infrastructure not configured | Provide matching datasource/transaction manager; `Scenario` needs transactions for stimuli |
+| `@TransactionalEventListener` never fires | Event published outside a transaction or never committed | Use `Scenario.publish`/`stimulate`; inspect transaction logs and listener phase |
+| Scenario times out despite other events arriving | `matching(...)` wrong correlation ID, or wrong event type | Log events, verify payload/IDs, and check publication order |
+| Listener does not run in `STANDALONE` | Listener lives in another unloaded application module | Use `extraIncludes`, valid mode, or test inside the consumer module |
+| Flaky CI runs | `Thread.sleep`, timeout too short, overloaded executor, leftover data | Use condition-based waiting, reasonable timeouts, and per-UUID fixtures |
+| Database retains rows after test | Stimulus committed in a new transaction | Use `andCleanup`, clean related tables, or isolate test databases |
+| Listener throws exception yet test only times out | Async exception not surfaced to JUnit thread | Inspect executor exception handler/logs and assert state or error events |
+| Test passes yet real broker fails | Only verified in-context events | Add real broker / Testcontainers integration tests |
+| CI reports module boundary violation | Consumer depends on internal API or forbidden module rule | Fix dependency structure rather than widening timeouts or modes |
 
-Để quan sát module bootstrap, bật:
+To observe module bootstrapping, enable:
 
 ```properties
 logging.level.org.springframework.modulith=DEBUG
 ```
 
-Khi điều tra async listener, bật log có chọn lọc cho package nghiệp vụ/transaction, ghi correlation ID nhưng không log dữ liệu nhạy cảm. Với một scenario timeout, cần biết **stimulus đã chạy chưa**, **transaction đã commit chưa**, **listener có được đăng ký không**, **listener có ném lỗi không**, rồi mới đánh giá điều kiện chờ.
+When investigating async listeners, selectively enable logs for business/transaction packages, logging correlation IDs without sensitive payloads. For a scenario timeout, determine **whether the stimulus ran**, **whether the transaction committed**, **whether the listener registered**, and **whether the listener threw an exception** before adjusting wait conditions.
 
-## 12. Bảo vệ event flow và kiến trúc trong CI
+## 12. Protecting Event Flows and Architecture in CI
 
-Bộ kiểm thử event flow nên bao gồm ít nhất: một test cho event nguồn đúng hợp đồng, một test listener thành công (event kết quả hoặc trạng thái bền vững), một test cho nhánh lỗi quan trọng, và một bài xác minh ranh giới module. Bài kiến trúc có thể viết:
+An event-flow test suite should include at least: one test checking the source event contract, one test verifying successful listener execution (result event or durable state), one test for a critical failure branch, and one module boundary verification test. The architecture test can look like:
 
 ```java
 package com.example.shop;
@@ -543,24 +543,24 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` kiểm tra quy tắc phụ thuộc và ranh giới module ở mức cấu trúc. `@ApplicationModuleTest` cũng có khả năng xác minh kiến trúc mặc định qua `verifyAutomatically`, nhưng bài riêng giúp CI báo lỗi kiến trúc rõ ràng ngay cả khi chỉ chọn một nhóm integration test.
+`ApplicationModules.verify()` enforces dependency rules and module boundaries structurally. `@ApplicationModuleTest` also defaults to verifying architecture via `verifyAutomatically`, yet a separate test ensures CI reports architectural errors clearly even when only a subset of integration tests runs.
 
-Với Maven/Gradle, chạy các bài JUnit qua stage test phù hợp; khi test event flow cần H2 hoặc Testcontainers, bảo đảm runner đã có datasource, schema và tài nguyên thích hợp. Nên giới hạn độ dài timeout, áp dụng correlation ID riêng từng test, cô lập dữ liệu và kiểm tra các lỗi async để tránh pipeline xanh sai hoặc treo lâu. Nếu chạy song song, đảm bảo các fixture không dùng chung khóa và không tranh chấp executor/broker không kiểm soát được.
+With Maven/Gradle, run JUnit tests in the appropriate test stage; when event-flow tests require H2 or Testcontainers, ensure runners provide the necessary datasource, schema, and resources. Keep timeouts bounded, assign unique correlation IDs per test, isolate data, and monitor async errors to prevent false positives or hanging pipelines. If running tests in parallel, ensure fixtures do not share keys or contend uncontrollably over executors/brokers.
 
-## 13. Bài tập tự thực hành
+## 13. Practice Exercises
 
-1. Chạy ví dụ ở phần 4 và xác minh rằng event `OrderHandled` chỉ xuất hiện **sau** khi ghi receipt. Thử sửa listener để phát event trước khi ghi database; quan sát vì sao assertion trên dữ liệu có thể phát hiện sai thứ tự.
-2. Thay kịch bản `stimulate(...)` bằng `publish(...)` và giải thích phần use case nào không còn được kiểm tra.
-3. Viết thêm bài test chờ một trạng thái `Optional<OrderReceipt>` thay cho `boolean`, hoặc dùng predicate khi có điều kiện đặc thù. Đảm bảo dữ liệu đọc ra chỉ thuộc `orderId` đang kiểm tra.
-4. Tạo nhánh nghiệp vụ không phát `OrderHandled`; dùng `notToArrive()` và giải thích giới hạn chứng minh của một khoảng chờ 1 giây.
-5. Chuyển listener sang module `notification`. So sánh test `STANDALONE` thuộc `order`, test có `extraIncludes = "notification"` và test đặt trong module `notification`.
-6. Tắt transaction manager hoặc làm lỗi schema H2 để thấy sự khác biệt giữa lỗi bootstrap, lỗi stimulus và lỗi timeout.
-7. Cho listener ném exception khi xử lý một SKU; bổ sung cách quan sát lỗi từ async executor thay vì chỉ tăng timeout.
-8. Cố tình tạo phụ thuộc vào package `internal` của module khác; chạy `ApplicationModules.verify()` trên CI, rồi giải thích vì sao `Scenario` xanh không hợp thức hóa cấu trúc sai.
+1. Run the section 4 example and confirm `OrderHandled` appears only **after** the receipt is written. Try editing the listener to publish the event before the database insert; observe how asserting on persisted state catches the out-of-order bug.
+2. Replace `stimulate(...)` with `publish(...)` and explain which part of the use case is no longer verified.
+3. Add a test waiting on an `Optional<OrderReceipt>` state instead of `boolean`, or use a predicate for a custom condition. Ensure queries read only rows for the tested `orderId`.
+4. Add a business branch that does not publish `OrderHandled`; use `notToArrive()` and explain the proof limits of a 1-second wait window.
+5. Move the listener into a `notification` module. Compare a `STANDALONE` test in `order`, a test with `extraIncludes = "notification"`, and a test placed inside `notification`.
+6. Disable the transaction manager or break the H2 schema to see the difference between bootstrap failures, stimulus failures, and timeout failures.
+7. Have the listener throw an exception for a specific SKU; add observability for async executor failures instead of merely increasing timeouts.
+8. Intentionally depend on another module's `internal` package; run `ApplicationModules.verify()` in CI and explain why a green `Scenario` test does not legitimize an invalid structure.
 
-**Ghi nhớ:** “ScenarioTestBootstrapper” là tên mô tả bài học; Spring Modulith cung cấp **`Scenario`** để kiểm thử *stimulus → event/state mong đợi* trong `@ApplicationModuleTest`. Chọn phạm vi module để listener được nạp, sử dụng transaction đúng thời điểm, có điều kiện chờ thay cho `Thread.sleep`, kiểm tra correlation ID và dọn dữ liệu sau mỗi kịch bản. Kết hợp test event flow, persistence và `ApplicationModules.verify()` trong CI để ngăn hồi quy cả hành vi lẫn kiến trúc.
+**Takeaway:** "ScenarioTestBootstrapper" is a descriptive lesson title; Spring Modulith provides **`Scenario`** to test *stimulus → expected event/state* inside `@ApplicationModuleTest`. Scope modules so listeners load, manage transactions intentionally, replace `Thread.sleep` with wait conditions, filter by correlation ID, and clean up data after every scenario. Combine event-flow tests, persistence tests, and `ApplicationModules.verify()` in CI to prevent both behavioral and architectural regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith Reference — Integration Testing Application Modules / Defining Integration Test Scenarios](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith API — `Scenario`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html)

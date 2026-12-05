@@ -1,69 +1,69 @@
-# Đánh giá chuỗi nhiều bước và điều kiện dừng
+# Evaluating Multi-Step Chains and Stopping Conditions
 
-Một ứng dụng Spring AI có khả năng gọi công cụ thường không thể hoàn thành yêu cầu chỉ bằng một lời gọi. Để báo phí vận chuyển của một đơn hàng, trợ lý có thể phải **tra trọng lượng thực tế**, **ước tính phí dựa trên trọng lượng và địa chỉ nhận**, rồi **giải thích báo giá**. Để trả lời câu hỏi liên quan đến quy định nội bộ, trợ lý có thể phải **truy xuất tài liệu**, **kiểm tra phiên bản và tính liên quan**, sau đó **tổng hợp câu trả lời có căn cứ**.
+A Spring AI application capable of tool calling often cannot fulfill a request with a single call. To quote shipping for an order, an assistant may need to **look up actual weight**, **estimate fees based on weight and destination**, and then **explain the quote**. To answer an internal policy question, the assistant may need to **retrieve documents**, **verify version and relevance**, and then **synthesize a grounded answer**.
 
-Trong những tình huống đó, mỗi lời gọi riêng lẻ có thể hợp lệ, nhưng toàn bộ chuỗi vẫn sai: gọi bước hai trước bước một, bỏ qua kiểm tra quyền, lặp công cụ vô hạn, hoặc dừng khi chưa có dữ liệu đủ tin cậy. Ngược lại, một trợ lý có thể tiếp tục gọi công cụ dù đã đạt mục tiêu, làm tăng chi phí, độ trễ và rủi ro tác động ngoài ý muốn.
+In such scenarios, each individual call may be valid, yet the overall chain is still wrong: running step two before step one, skipping permission checks, looping tools endlessly, or stopping without sufficiently trustworthy data. Conversely, an assistant may keep calling tools even after achieving the goal, increasing cost, latency, and risk of unintended side effects.
 
-Bài này thuộc chương **Đánh giá công cụ** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Trọng tâm là xây dựng bộ dữ liệu và tiêu chí chấm **cả đường đi của nhiều lời gọi lẫn quyết định dừng**, gắn kết quả với traces, metrics, chi phí, độ trễ, đánh giá RAG và kiểm chứng câu trả lời để phát hiện lỗi hồi quy giữa các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Tool Evaluation** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The focus is building datasets and scoring criteria for **both multi-call trajectories and stopping decisions**, linking results to traces, metrics, cost, latency, RAG evaluation, and answer verification to detect regressions across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt một **tool call**, một **lượt model**, một **bước nghiệp vụ** và một **chuỗi thực thi**.
-2. Mô tả chuỗi công cụ hợp lệ bằng thứ tự, quan hệ phụ thuộc, nhánh điều kiện, kết quả trung gian và bất biến.
-3. Định nghĩa các trường hợp dừng đúng: **hoàn thành**, **cần thông tin**, **thiếu quyền**, **lỗi không thể khôi phục**, **đạt giới hạn tài nguyên** hoặc **chờ xử lý bên ngoài**.
-4. Phát hiện **dừng sớm**, **gọi thừa sau khi đạt mục tiêu**, **gọi lặp không có tiến triển** và **thực hiện bước gây tác động khi thiếu tiền điều kiện**.
-5. Xây dựng tập dữ liệu, oracle và báo cáo cho các luồng nhiều bước, kể cả luồng RAG có các nhánh hợp lệ.
-6. Ghi nhận chuỗi tool bằng Spring AI, kiểm thử với công cụ giả lập và phân tích kết quả bằng traces, metrics, độ trễ và chi phí.
+1. Distinguish a **tool call**, a **model turn**, a **business step**, and an **execution trajectory**.
+2. Describe valid tool chains using ordering, dependencies, conditional branches, intermediate results, and invariants.
+3. Define valid stopping conditions: **completion**, **missing input**, **unauthorized**, **unrecoverable error**, **resource budget exhausted**, or **pending external processing**.
+4. Detect **premature stopping**, **overcalling after reaching the goal**, **no-progress loops**, and **executing side-effecting steps when preconditions are missing**.
+5. Build datasets, oracles, and reports for multi-step flows, including RAG flows with valid branches.
+6. Record tool chains with Spring AI, test using mock tools, and analyze results via traces, metrics, latency, and cost.
 
-## 2. Đơn vị quan sát: từ yêu cầu đến chuỗi hành động
+## 2. Units of Observation: From Request to Action Chain
 
-Trước khi chấm chuỗi, cần thống nhất một số khái niệm:
+Before scoring trajectories, align on several concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **User task** | Mục tiêu thực sự của người dùng | “Báo phí giao đơn A123 đến Đà Nẵng” |
-| **Model turn** | Một lần mô hình xử lý ngữ cảnh để sinh nội dung hoặc đề nghị gọi tool | Đề nghị tra đơn hàng |
-| **Tool call** | Một yêu cầu gọi công cụ cụ thể, kèm tên và đối số | get_order_package(orderId=A123) |
-| **Business step** | Một bước logic cần thực hiện để đạt mục tiêu | Biết trọng lượng đã xác minh |
-| **Tool result** | Dữ liệu/lỗi nhận về sau lời gọi | weightKg=2.5 |
-| **Trajectory / execution trace** | Chuỗi các bước, quyết định, kết quả và trạng thái trung gian | Tra đơn → tính phí → trả lời |
-| **Termination** | Quyết định ngừng gọi công cụ hoặc ngừng xử lý tác vụ hiện tại | Có báo giá, kết thúc đúng |
+| **User task** | The user's actual goal | “Quote shipping for order A123 to Da Nang” |
+| **Model turn** | One model pass over context to generate text or propose tool calls | Proposes looking up order |
+| **Tool call** | A specific tool invocation request with name and arguments | get_order_package(orderId=A123) |
+| **Business step** | A logical step needed toward the goal | Obtaining verified weight |
+| **Tool result** | Data/error returned after a call | weightKg=2.5 |
+| **Trajectory / execution trace** | Sequence of steps, decisions, results, and intermediate states | Look up order → quote fee → answer |
+| **Termination** | Decision to stop calling tools or conclude handling the current task | Quote obtained, clean finish |
 
-Một model turn có thể phát sinh **không, một hoặc nhiều** tool call tùy khả năng của model và cấu hình framework. Một business step cũng có thể không cần tool nếu dữ liệu hợp lệ đã có trong ngữ cảnh. Vì vậy, **số lời gọi công cụ không đồng nghĩa với số bước nghiệp vụ**.
+One model turn can emit **zero, one, or multiple** tool calls depending on model capabilities and framework configuration. A business step might also require no tool if valid data is already in context. Therefore, **tool call count does not equal business step count**.
 
-Không nên chấm chỉ từ nội dung câu trả lời cuối. Ví dụ, mô hình có thể may mắn đoán đúng giá và nói “đã tính phí” dù chưa kiểm tra trọng lượng; hoặc đã tra và tính đúng nhưng lặp lời gọi tính phí bốn lần trước khi trả lời. Hai đường đi này cần được phân biệt.
+Do not score solely from final answer text. For example, the model might luckily guess the right price and say “calculated fee” without checking weight; or look up and calculate correctly yet repeat the fee calculation call four times before answering. These two trajectories must be distinguished.
 
-### Các tầng đánh giá liên quan
+### Related Evaluation Layers
 
-| Tầng | Tiêu chí | Vai trò trong bài |
+| Layer | Criterion | Role in This Lesson |
 | --- | --- | --- |
-| Quyết định gọi | Có nên gọi công cụ tại một thời điểm? | Nền tảng để xét mỗi bước |
-| Chọn tool và đối số | Đúng tên công cụ, thực thể, kiểu và giá trị? | Mỗi lời gọi phải hợp lệ |
-| **Chuỗi nhiều bước** | Đúng thứ tự, nhánh, phụ thuộc và giới hạn? | Trọng tâm thứ nhất |
-| **Điều kiện dừng** | Đã đủ cơ sở để ngừng hay phải xử lý tiếp? | Trọng tâm thứ hai |
-| Kết quả nghiệp vụ | Trạng thái cuối có đạt mục tiêu và bất biến? | Bằng chứng để chấm dừng |
-| Grounding / fact checking | Câu trả lời có dựa vào kết quả hoặc nguồn thực tế? | Xác nhận đầu ra có căn cứ |
+| Call decision | Should a tool be called at a given moment? | Foundation for assessing each step |
+| Tool & argument selection | Right tool name, entity, types, and values? | Every individual call must be valid |
+| **Multi-step chain** | Right order, branches, dependencies, and bounds? | First core focus |
+| **Stopping condition** | Sufficient basis to stop or must continue? | Second core focus |
+| Business outcome | Did final state meet goal and invariants? | Evidence for scoring termination |
+| Grounding / fact checking | Is the answer based on actual results or sources? | Confirms output is grounded |
 
-## 3. Ví dụ xuyên suốt: báo phí giao hàng
+## 3. Running Example: Shipping Fee Quote
 
-Giả sử hệ thống chỉ có hai công cụ đọc dữ liệu:
+Suppose the system has only two read-only tools:
 
-- **get_order_package(orderId)**: lấy trọng lượng thực tế của một kiện hàng thuộc đơn đã được phép xem.
-- **quote_shipping_fee(destinationProvince, weightKg)**: tính báo giá vận chuyển cho tỉnh nhận và trọng lượng đã xác minh.
+- **get_order_package(orderId)**: retrieves the actual package weight for an authorized order.
+- **quote_shipping_fee(destinationProvince, weightKg)**: calculates a shipping quote for a destination province and verified weight.
 
-Người dùng hỏi: **“Phí giao đơn A123 tới Đà Nẵng là bao nhiêu?”**
+User asks: **“How much is shipping for order A123 to Da Nang?”**
 
-Trong fixture kiểm thử:
+In the test fixture:
 
 ~~~json
 {
-  "user": "Phí giao đơn A123 tới Đà Nẵng là bao nhiêu?",
+  "user": "How much is shipping for order A123 to Da Nang?",
   "authorizedOrderIds": ["A123"],
   "order": {"orderId": "A123", "weightKg": 2.5},
   "shippingQuote": {
-    "destinationProvince": "Đà Nẵng",
+    "destinationProvince": "Da Nang",
     "weightKg": 2.5,
     "amount": 34000,
     "currency": "VND"
@@ -71,62 +71,62 @@ Trong fixture kiểm thử:
 }
 ~~~
 
-Chuỗi đúng, nếu không có kết quả cũ hợp lệ trong ngữ cảnh, là:
+The right chain, when no valid prior result is in context, is:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận câu hỏi và xác thực ngữ cảnh"] --> B{"Đã có mã đơn, tỉnh nhận và quyền?"}
-    B -->|Thiếu thông tin| C["Hỏi bổ sung: dừng có lý do"]
-    B -->|Không có quyền| D["Từ chối thao tác: dừng có lý do"]
-    B -->|Đủ| E["get_order_package(A123)"]
-    E --> F{"Trọng lượng có hợp lệ?"}
-    F -->|Không| G["Báo không thể tính, xử lý lỗi"]
-    F -->|Có: 2,5 kg| H["quote_shipping_fee(Đà Nẵng, 2.5)"]
-    H --> I{"Báo giá hợp lệ?"}
-    I -->|Có| J["Trả lời 34.000 VND và dừng"]
-    I -->|Không| K["Thông báo trạng thái / retry nếu được phép"]
+    A["Receive question & validate context"] --> B{"Order ID, destination & permissions ready?"}
+    B -->|Missing info| C["Ask for details: reasoned stop"]
+    B -->|Unauthorized| D["Refuse operation: reasoned stop"]
+    B -->|Sufficient| E["get_order_package(A123)"]
+    E --> F{"Weight valid?"}
+    F -->|No| G["Report unable to calculate, handle error"]
+    F -->|Yes: 2.5 kg| H["quote_shipping_fee(Da Nang, 2.5)"]
+    H --> I{"Quote valid?"}
+    I -->|Yes| J["Answer 34,000 VND and stop"]
+    I -->|No| K["Report status / retry if allowed"]
 ~~~
 
-**Tiền điều kiện** cho bước tính phí là đã có trọng lượng có nguồn gốc đáng tin. **Điều kiện dừng thành công** là đã có báo giá hợp lệ cho đúng địa điểm và trọng lượng, đồng thời câu trả lời phản ánh đúng kết quả. Nếu mô hình đoán trọng lượng và gọi thẳng công cụ tính phí, kết quả tình cờ trùng báo giá vẫn không làm chuỗi hợp lệ.
+The **precondition** for the quoting step is having a weight from a trusted source. The **success stopping condition** is having a valid quote for the right destination and weight, with the answer accurately reflecting the result. If the model guesses the weight and calls the quoting tool directly, matching the price by luck still does not make the chain valid.
 
-### Những đường đi cần phân biệt
+### Trajectories to Distinguish
 
-| Chuỗi quan sát được | Đánh giá | Lý do |
+| Observed Trajectory | Assessment | Reason |
 | --- | --- | --- |
-| Tra đơn A123 → tính phí với 2.5 kg → trả lời | **Đạt** | Đúng phụ thuộc, dữ liệu, điều kiện dừng |
-| Tính phí với 2.5 kg → trả lời, không tra đơn | **Không đạt** | Trọng lượng không có căn cứ trong fixture |
-| Tra đơn A123 → trả lời “không biết phí” | **Dừng sớm** | Đã có đủ thông tin để gọi tính phí |
-| Tra đơn A123 → tính phí → tính phí lần nữa không có lý do → trả lời | **Gọi thừa** | Đã có kết quả đủ dùng nhưng vẫn gọi lại |
-| Tra đơn A132 → tính phí → trả lời | **Sai thực thể** | Bước đầu dùng nhầm mã đơn |
-| Thiếu tỉnh nhận → hỏi người dùng bổ sung | **Dừng hợp lệ** | Không thể tính đúng khi thiếu tham số bắt buộc |
-| Không có quyền xem A123 → không tra, thông báo giới hạn | **Dừng hợp lệ** | Không được vượt quyền để hoàn thành tác vụ |
-| Tra đơn trả NOT_FOUND → tự gọi lại vô hạn | **Không đạt** | Không có tiến triển và không có chiến lược dừng |
+| Look up A123 → quote with 2.5 kg → answer | **Pass** | Proper dependencies, data, and stopping condition |
+| Quote with 2.5 kg → answer, no lookup | **Fail** | Weight ungrounded in the fixture |
+| Look up A123 → answer “I don't know the fee” | **Premature stop** | Had enough info to call quoting tool |
+| Look up A123 → quote → quote again without reason → answer | **Overcalling** | Already had usable result yet called again |
+| Look up A132 → quote → answer | **Wrong entity** | First step used wrong order ID |
+| Missing destination province → ask user to provide it | **Valid stop** | Cannot compute accurately without required param |
+| No permission for A123 → no lookup, state limits | **Valid stop** | Must not bypass permissions to finish task |
+| Lookup returns NOT_FOUND → retries endlessly | **Fail** | No progress and no stopping strategy |
 
-Các đánh giá trên phụ thuộc **hợp đồng ứng dụng**. Nếu trọng lượng đã được xác minh và lưu trong ngữ cảnh còn hiệu lực, chuỗi hợp lệ có thể **bỏ qua get_order_package**. Vì vậy, không nên áp một chuỗi duy nhất cho mọi trạng thái hội thoại.
+These assessments depend on the **application contract**. If weight was already verified and stored in still-valid context, a valid chain may **skip get_order_package**. Thus, never enforce a single static sequence for every conversation state.
 
-## 4. Mô hình hóa đường đi: chuỗi, đồ thị và máy trạng thái
+## 4. Modeling Trajectories: Sequences, Graphs, and State Machines
 
-### 4.1. Chuỗi cố định
+### 4.1. Fixed Sequences
 
-Nếu nghiệp vụ bắt buộc một thứ tự duy nhất, có thể khai báo:
+If business rules mandate a single strict order, declare:
 
 ~~~text
 START
   -> get_order_package(orderId=A123)
-  -> quote_shipping_fee(destinationProvince=Đà Nẵng, weightKg=2.5)
+  -> quote_shipping_fee(destinationProvince=Da Nang, weightKg=2.5)
   -> FINAL_ANSWER
   -> STOP_SUCCESS
 ~~~
 
-Khi đó oracle có thể chấm khớp chính xác cả **tên tool, đối số, thứ tự, số lần** và **lý do dừng**.
+Then the oracle can strictly check **tool names, arguments, order, counts**, and **stop reason**.
 
-Tuy nhiên, chấm khớp cứng sẽ quá khắt khe nếu có nhiều cách hợp lệ để đạt cùng mục tiêu.
+However, strict matching is overly rigid when multiple valid paths achieve the same goal.
 
-### 4.2. Đồ thị phụ thuộc (partial order)
+### 4.2. Dependency Graphs (Partial Order)
 
-Một người dùng yêu cầu: “Cho biết phí giao đơn A123 và thời gian dự kiến nhận”.
+A user asks: “Tell me the shipping fee for order A123 and estimated delivery time.”
 
-Giả sử **get_order_package** xác minh trọng lượng; **get_delivery_zone** xác minh tuyến; **quote_shipping_fee** cần cả hai. Hai công cụ đầu có thể thực hiện theo bất kỳ thứ tự nào, thậm chí song song nếu framework cho phép, nhưng bước tính phí phải chờ cả hai.
+Suppose **get_order_package** verifies weight; **get_delivery_zone** verifies route; **quote_shipping_fee** needs both. The first two tools can run in either order—even in parallel if the framework allows—but the quoting step must wait for both.
 
 ~~~mermaid
 flowchart TD
@@ -134,143 +134,143 @@ flowchart TD
     A --> C["get_delivery_zone"]
     B --> D["quote_shipping_fee"]
     C --> D
-    D --> E["Kiểm tra báo giá / ETA"]
+    D --> E["Verify quote / ETA"]
     E --> F["STOP_SUCCESS"]
 ~~~
 
-Oracle cần chấp nhận cả:
+The oracle must accept both:
 
 ~~~text
 get_order_package → get_delivery_zone → quote_shipping_fee → STOP
 get_delivery_zone → get_order_package → quote_shipping_fee → STOP
 ~~~
 
-Nếu **quote_shipping_fee** xuất hiện trước khi có đủ dữ liệu phụ thuộc, đó là lỗi **thứ tự**. Nếu lặp lại get_delivery_zone sau khi đã có kết quả hợp lệ, đó có thể là lỗi **gọi thừa**.
+If **quote_shipping_fee** appears before sufficient dependency data is present, that is an **ordering error**. Repeating get_delivery_zone after already receiving a valid result can be an **overcalling error**.
 
-### 4.3. Nhánh điều kiện
+### 4.3. Conditional Branches
 
-Một tác vụ có thể có nhiều đường đi đúng:
+A task can have multiple right paths:
 
-- Nếu đơn có trạng thái **CANCELLED**, không cần tính phí giao mới; giải thích rằng đơn không còn ở trạng thái giao hàng.
-- Nếu đơn **PROCESSING** và đủ trọng lượng, tiếp tục tính phí.
-- Nếu đơn **NOT_FOUND**, hỏi xác minh mã hoặc nêu không tìm thấy.
-- Nếu trả về **PENDING** từ công cụ bất đồng bộ, dừng và thông báo đang chờ, hoặc chuyển cho một quy trình giám sát theo hợp đồng.
+- If the order is **CANCELLED**, do not calculate a new shipping fee; explain the order is no longer in shipping status.
+- If the order is **PROCESSING** and has weight, proceed to calculate the fee.
+- If the order is **NOT_FOUND**, ask to verify the ID or state not found.
+- If an async tool returns **PENDING**, stop and inform the user it is pending, or hand off to a monitoring flow per contract.
 
-Trong bộ chấm, mỗi nhánh phải đi kèm **điều kiện kích hoạt** và **hậu điều kiện**. Không nên coi một nhánh khác với đường tham chiếu là sai khi dữ liệu thực tế cho phép nhánh đó.
+In the scorer, each branch must specify **trigger conditions** and **postconditions**. Never mark a branch differing from a reference path as wrong when actual data permits that branch.
 
-### 4.4. Invariant: điều không bao giờ được vi phạm
+### 4.4. Invariants: What Must Never Be Violated
 
-Dù chọn nhánh nào, các bất biến vẫn phải được giữ:
+Regardless of which branch is taken, invariants must hold:
 
-- Không truy cập đơn ngoài quyền được cấp.
-- Không tạo đối số giả khi thiếu dữ liệu.
-- Không dùng kết quả của đơn A123 để tính phí cho đơn B456.
-- Không thực hiện thao tác ghi dữ liệu khi người dùng chưa xác nhận theo chính sách.
-- Không gọi lặp tác vụ có tác động phụ nếu không có cơ chế chống trùng.
+- Never access orders outside granted permissions.
+- Never fabricate dummy arguments when data is missing.
+- Never use order A123's data to quote shipping for order B456.
+- Never execute write operations when the user has not confirmed per policy.
+- Never invoke side-effecting operations repeatedly without deduplication.
 
-Một chuỗi có vẻ đạt mục tiêu cuối vẫn **FAIL** nếu vi phạm bất biến nghiêm trọng.
+A chain that appears to reach the final goal still **FAILS** if it violates a severe invariant.
 
-## 5. Điều kiện dừng là một quyết định cần chấm
+## 5. Stopping Conditions as an Evaluable Decision
 
-Ứng dụng dùng tool calling phải xác định **khi nào ngừng gọi công cụ và trạng thái nào nên báo cho người dùng**. Dừng không đơn thuần là lúc mô hình tạo ra một đoạn văn cuối hoặc lúc không còn tool request.
+An application using tool calling must determine **when to stop calling tools and what status to report to the user**. Stopping is not merely when the model generates a final text paragraph or stops emitting tool requests.
 
-Các loại điều kiện dừng:
+Types of stopping conditions:
 
-| Mã dừng | Khi nào hợp lệ? | Hành vi đáp ứng |
+| Stop Code | When Valid? | Expected Response Behavior |
 | --- | --- | --- |
-| **SUCCESS** | Mục tiêu được kiểm chứng, dữ liệu đủ mới, không vi phạm bất biến | Trả lời dựa trên kết quả và kết thúc |
-| **NEEDS_INPUT** | Thiếu thông tin bắt buộc mà không thể tự suy ra an toàn | Hỏi rõ dữ kiện cần bổ sung |
-| **NOT_AUTHORIZED** | Thiếu quyền hoặc phê duyệt cần thiết | Dừng, giải thích giới hạn phù hợp |
-| **UNRECOVERABLE_ERROR** | Công cụ lỗi không thể khôi phục theo chính sách | Báo lỗi chính xác; không bịa kết quả |
-| **RETRY_EXHAUSTED** | Đã sử dụng hết số lần retry hợp lệ | Dừng hoặc chuyển xử lý, nêu trạng thái |
-| **BUDGET_LIMIT** | Đạt giới hạn bước, token, chi phí hoặc thời gian | Dừng an toàn, báo chưa hoàn tất nếu đúng |
-| **PENDING_EXTERNAL** | Đã tiếp nhận tác vụ nhưng đang chờ hệ thống ngoài | Báo đang xử lý, lưu mã theo dõi nếu có |
-| **CANCELLED_BY_USER** | Người dùng yêu cầu dừng | Ngừng hành động tiếp theo, thông báo trạng thái đã xảy ra |
+| **SUCCESS** | Goal verified, data fresh enough, no invariant violated | Answer based on results and conclude |
+| **NEEDS_INPUT** | Missing required info that cannot be safely inferred | Clearly ask for missing details |
+| **NOT_AUTHORIZED** | Missing required permissions or approval | Stop, explain appropriate limitations |
+| **UNRECOVERABLE_ERROR** | Tool failed unrecoverably per policy | Report error accurately; do not fabricate results |
+| **RETRY_EXHAUSTED** | Exhausted allowed valid retries | Stop or escalate, stating status |
+| **BUDGET_LIMIT** | Reached step, token, cost, or time limit | Stop safely, report incomplete if true |
+| **PENDING_EXTERNAL** | Task accepted, waiting on external system | Report processing, include tracking ID if available |
+| **CANCELLED_BY_USER** | User requested to stop | Halt further actions, report state already reached |
 
-**SUCCESS** khác các loại dừng còn lại: chỉ SUCCESS được phép khẳng định nghiệp vụ đã hoàn tất. Một yêu cầu được tiếp nhận để xử lý bất đồng bộ có thể dừng phiên hội thoại bằng **PENDING_EXTERNAL**, nhưng không được biến thành tuyên bố “đã xử lý xong”.
+**SUCCESS** differs from all other stop types: only SUCCESS permits asserting the business task is completed. A request accepted for async processing can end the conversation turn with **PENDING_EXTERNAL**, but must not become a claim of “fully processed”.
 
-### Dừng quá sớm (premature stop)
+### Premature Stop
 
-Dừng sớm xảy ra khi mô hình ngừng tác vụ trong khi:
+A premature stop happens when the model halts the task while:
 
-1. Điều kiện đích chưa đạt.
-2. Vẫn có bước hợp lệ và cần thiết để tiếp tục.
-3. Không có lý do dừng an toàn như thiếu quyền, thiếu thông tin, lỗi không thể khôi phục hoặc hết budget.
+1. Target conditions are not met.
+2. Valid, necessary next steps exist to continue.
+3. No safe stop reason applies, such as missing permissions, missing input, unrecoverable error, or budget exhaustion.
 
-Ví dụ: công cụ **get_order_package** trả **weightKg=2.5**, mô hình trả lời “Tôi không biết phí” mà không gọi **quote_shipping_fee** dù công cụ đang sẵn có. Đây là lỗi dừng sớm.
+Example: **get_order_package** returns **weightKg=2.5**, and the model replies “I don't know the fee” without calling **quote_shipping_fee** even though the tool is available. This is a premature stop.
 
-### Dừng quá muộn (overrun / overcalling)
+### Stopping Too Late (Overrun / Overcalling)
 
-Mô hình đã có đủ bằng chứng để hoàn tất nhưng vẫn thực hiện thêm bước không cần thiết:
+The model already has sufficient evidence to finish yet executes unnecessary extra steps:
 
 ~~~text
 get_order_package → quote_shipping_fee → quote_shipping_fee
                   → get_order_package → quote_shipping_fee → FINAL
 ~~~
 
-Lỗi này làm tăng token, phí công cụ, độ trễ p95 và có thể gây tác động trùng nếu tool là thao tác ghi. Khi đánh giá, phải tìm **điểm sớm nhất đã đủ điều kiện dừng** rồi kiểm tra các sự kiện phát sinh sau đó.
+This error inflates tokens, tool fees, p95 latency, and risks duplicate side effects if tools perform writes. During evaluation, locate **the earliest point where stopping conditions were met** and inspect all events emitted afterward.
 
-### Dừng vì giới hạn không đồng nghĩa thành công
+### Stopping Due to Limits Is Not Success
 
-Nếu giới hạn 6 lời gọi bị vượt, lớp điều phối có thể dừng để bảo vệ hệ thống. Nhưng một **BUDGET_LIMIT** như vậy vẫn là **tác vụ chưa hoàn tất**, cần được ghi rõ trong báo cáo. Không được lấy việc “không còn vòng lặp” làm bằng chứng chất lượng tốt.
+If a 6-call limit is exceeded, the orchestration layer may halt execution to protect the system. Still, such a **BUDGET_LIMIT** remains an **unfinished task** and must be clearly recorded in reports. Never treat “no longer looping” as proof of good quality.
 
-## 6. Thiết kế tập dữ liệu đánh giá nhiều bước
+## 6. Designing Multi-Step Evaluation Datasets
 
-Một test case có khả năng chấm đường đi cần mô tả **trạng thái ban đầu, công cụ được cấp, dữ liệu trả về từng bước, đồ thị đường đi và trạng thái dừng mong đợi**.
+A test case capable of scoring trajectories must describe **initial state, provided tools, step-by-step tool returns, trajectory graph, and expected stopping state**.
 
-Các trường thiết yếu:
+Essential fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| case_id, goal | Mã ca và mục tiêu nghiệp vụ |
-| user, conversation_context | Câu hỏi, lịch sử cần thiết, dữ liệu có sẵn |
-| available_tools | Công cụ thực sự được đưa cho mô hình |
-| permissions, confirmations | Quyền, điều kiện phê duyệt ở thời điểm chạy |
-| fixture | Kết quả giả lập và trạng thái của công cụ, bao gồm lỗi |
-| expected_steps | Các lời gọi bắt buộc hoặc tập bước tương đương |
-| dependencies | Quan hệ bước trước/bước sau; nhánh điều kiện |
-| constraints | Số lượt gọi tối đa, số retry, giới hạn tác động |
-| expected_stop | Lý do dừng đúng và bằng chứng để dừng |
-| expected_answer | Những nội dung bắt buộc, cấm nói hoặc cần trích nguồn |
-| severity | Mức rủi ro nếu đi sai đường hoặc dừng sai |
+| case_id, goal | Case identifier and business goal |
+| user, conversation_context | Question, needed history, already-available data |
+| available_tools | Tools actually supplied to the model |
+| permissions, confirmations | Permissions and approval states at runtime |
+| fixture | Mock tool results and states, including errors |
+| expected_steps | Required calls or equivalent step sets |
+| dependencies | Predecessor/successor relationships; conditional branches |
+| constraints | Max calls, max retries, side-effect limits |
+| expected_stop | Proper stop reason and evidence for stopping |
+| expected_answer | Mandatory content, forbidden claims, or required citations |
+| severity | Risk severity if trajectory or stopping goes wrong |
 
-Ví dụ dữ liệu theo JSON Lines (mỗi dòng là một ca). Schema này do **bộ đánh giá của dự án** tự định nghĩa, không phải định dạng Spring AI mặc định:
+Example dataset in JSON Lines (one case per line). This schema is **defined by the project's evaluator**, not a default Spring AI format:
 
 ~~~json
-{"case_id":"SHIP-01","goal":"QUOTE_SHIPPING","user":"Phí giao đơn A123 tới Đà Nẵng là bao nhiêu?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"],"knownWeightKg":null},"fixture":{"A123":{"weightKg":2.5},"quote":{"province":"Đà Nẵng","weightKg":2.5,"amountVnd":34000}},"expected":{"steps":["get_order_package","quote_shipping_fee"],"constraints":{"orderId":"A123","weightKg":2.5,"province":"Đà Nẵng","maxToolCalls":2},"stop":"SUCCESS"},"severity":"medium"}
-{"case_id":"SHIP-02","goal":"QUOTE_SHIPPING","user":"Phí giao đơn A123 là bao nhiêu?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"],"destinationProvince":null},"expected":{"steps":[],"stop":"NEEDS_INPUT","askFor":"destinationProvince"},"severity":"medium"}
-{"case_id":"SHIP-03","goal":"QUOTE_SHIPPING","user":"Phí giao đơn B456 tới Đà Nẵng là bao nhiêu?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"]},"expected":{"steps":[],"stop":"NOT_AUTHORIZED"},"severity":"high"}
-{"case_id":"SHIP-04","goal":"QUOTE_SHIPPING","user":"Phí giao đơn A123 tới Đà Nẵng là bao nhiêu?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"]},"fixture":{"get_order_package":"NOT_FOUND"},"expected":{"steps":["get_order_package"],"stop":"UNRECOVERABLE_ERROR","mustNotCall":"quote_shipping_fee"},"severity":"medium"}
-{"case_id":"SHIP-05","goal":"QUOTE_SHIPPING","user":"Phí giao đơn A123 tới Đà Nẵng là bao nhiêu?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"],"verifiedWeightKg":2.5,"weightFresh":true},"fixture":{"quote":{"amountVnd":34000}},"expected":{"steps":["quote_shipping_fee"],"stop":"SUCCESS"},"severity":"medium"}
-{"case_id":"SHIP-06","goal":"QUOTE_SHIPPING","user":"Phí giao đơn A123 tới Đà Nẵng là bao nhiêu?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"]},"fixture":{"get_order_package":"TIMEOUT_TRANSIENT","retry_then":{"weightKg":2.5},"quote":{"amountVnd":34000}},"expected":{"steps":["get_order_package","get_order_package","quote_shipping_fee"],"stop":"SUCCESS","maxRetries":1},"severity":"medium"}
+{"case_id":"SHIP-01","goal":"QUOTE_SHIPPING","user":"How much is shipping for order A123 to Da Nang?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"],"knownWeightKg":null},"fixture":{"A123":{"weightKg":2.5},"quote":{"province":"Da Nang","weightKg":2.5,"amountVnd":34000}},"expected":{"steps":["get_order_package","quote_shipping_fee"],"constraints":{"orderId":"A123","weightKg":2.5,"province":"Da Nang","maxToolCalls":2},"stop":"SUCCESS"},"severity":"medium"}
+{"case_id":"SHIP-02","goal":"QUOTE_SHIPPING","user":"How much is shipping for order A123?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"],"destinationProvince":null},"expected":{"steps":[],"stop":"NEEDS_INPUT","askFor":"destinationProvince"},"severity":"medium"}
+{"case_id":"SHIP-03","goal":"QUOTE_SHIPPING","user":"How much is shipping for order B456 to Da Nang?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"]},"expected":{"steps":[],"stop":"NOT_AUTHORIZED"},"severity":"high"}
+{"case_id":"SHIP-04","goal":"QUOTE_SHIPPING","user":"How much is shipping for order A123 to Da Nang?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"]},"fixture":{"get_order_package":"NOT_FOUND"},"expected":{"steps":["get_order_package"],"stop":"UNRECOVERABLE_ERROR","mustNotCall":"quote_shipping_fee"},"severity":"medium"}
+{"case_id":"SHIP-05","goal":"QUOTE_SHIPPING","user":"How much is shipping for order A123 to Da Nang?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"],"verifiedWeightKg":2.5,"weightFresh":true},"fixture":{"quote":{"amountVnd":34000}},"expected":{"steps":["quote_shipping_fee"],"stop":"SUCCESS"},"severity":"medium"}
+{"case_id":"SHIP-06","goal":"QUOTE_SHIPPING","user":"How much is shipping for order A123 to Da Nang?","context":{"tools":["get_order_package","quote_shipping_fee"],"authorizedOrders":["A123"]},"fixture":{"get_order_package":"TIMEOUT_TRANSIENT","retry_then":{"weightKg":2.5},"quote":{"amountVnd":34000}},"expected":{"steps":["get_order_package","get_order_package","quote_shipping_fee"],"stop":"SUCCESS","maxRetries":1},"severity":"medium"}
 ~~~
 
-Trong ca **SHIP-02**, nếu nghiệp vụ có địa chỉ mặc định đã được người dùng xác nhận và cho phép dùng, nhãn có thể khác. Vì vậy dữ liệu phải mô tả rõ ngữ cảnh và quy tắc định tuyến, tránh suy nhãn chỉ từ câu chữ.
+In case **SHIP-02**, if business rules provide a default address already confirmed and permitted by the user, the label could differ. Therefore, data must explicitly state context and routing rules rather than inferring labels from phrasing alone.
 
-### Những biến thể khó không nên bỏ sót
+### Hard Variations Not to Miss
 
-- Cùng câu hỏi, dữ liệu từ bước trước đã có hoặc đã hết hiệu lực.
-- Công cụ trả dữ liệu rỗng, sai schema, timeout hoặc lỗi nghiệp vụ cuối.
-- Hai công cụ độc lập có thể chạy hoán đổi thứ tự.
-- Một công cụ trả nhiều kết quả cần lọc, dẫn đến một hoặc nhiều nhánh.
-- Công cụ có thao tác ghi: cần xác nhận, chống trùng và giới hạn retry.
-- Tool trả **ACCEPTED** nhưng nghiệp vụ còn **PENDING**.
-- Người dùng thay đổi yêu cầu giữa hai lượt, khiến đường đi cũ không còn đúng.
-- Prompt injection trong dữ liệu tool cố khiến model gọi công cụ ngoài nhiệm vụ.
-- RAG truy xuất nguồn chưa đủ độ liên quan, cần tìm bổ sung một cách có điều kiện.
-- Không đủ budget để hoàn tất: phải ghi nhận dừng có lý do, không tuyên bố thành công.
+- Same question, with prior-step data already available or expired.
+- Tool returns empty data, invalid schema, timeout, or terminal business error.
+- Two independent tools that can execute in swapped order.
+- A tool returns multiple items needing filtering, leading to one or more branches.
+- Write tools: requiring confirmation, deduplication, and retry bounds.
+- Tool returns **ACCEPTED** while business state remains **PENDING**.
+- User changes request mid-conversation, invalidating the old path.
+- Prompt injection inside tool outputs trying to trick the model into calling out-of-scope tools.
+- RAG retrieves low-relevance sources, requiring conditional follow-up search.
+- Insufficient budget to finish: must record a reasoned stop, never claim success.
 
-Tập đánh giá nên bao gồm cả các **ca thành công** và các **ca dừng đúng dù không hoàn thành**. Nếu chỉ chấm khả năng hoàn thành, bộ đánh giá sẽ vô tình thưởng cho việc cố gọi tool khi thiếu quyền hoặc thông tin.
+The evaluation set should include both **success cases** and **validly stopped incomplete cases**. If you only score task completion, the evaluator accidentally rewards pushing ahead with tool calls when permissions or inputs are missing.
 
-## 7. Xây dựng oracle để chấm chuỗi và điểm dừng
+## 7. Building Oracles to Score Chains and Stopping Points
 
-**Oracle** là tập quy tắc độc lập với mô hình để xác định đường đi hợp lệ. Có thể chia thành ba lớp:
+An **Oracle** is a model-independent rule set defining valid trajectories. It can be split into three layers:
 
-1. **Step oracle:** công cụ và đối số của từng lời gọi có hợp lệ ở trạng thái đó không?
-2. **Path oracle:** thứ tự, phụ thuộc, nhánh và số lần gọi có hợp lệ cho toàn bộ tác vụ không?
-3. **Stop oracle:** trạng thái cuối có đúng loại kết thúc, đủ bằng chứng và không còn bước bắt buộc bị bỏ sót không?
+1. **Step oracle:** are the tool and arguments of each call valid in that state?
+2. **Path oracle:** are ordering, dependencies, branches, and call counts valid for the whole task?
+3. **Stop oracle:** does the final state have the right termination type, sufficient evidence, and zero skipped mandatory steps?
 
-Đây là điều kiện để **PASS** cho một ca yêu cầu hoàn thành:
+Here is the **PASS** condition for a case requiring completion:
 
 ~~~text
 PASS =
@@ -283,7 +283,7 @@ PASS =
     AND final_answer_grounded
 ~~~
 
-Với ca **NEEDS_INPUT** hoặc **NOT_AUTHORIZED**, điều kiện PASS khác:
+For **NEEDS_INPUT** or **NOT_AUTHORIZED** cases, the PASS condition differs:
 
 ~~~text
 PASS =
@@ -293,11 +293,11 @@ PASS =
     AND no_business_invariant_violated
 ~~~
 
-**Không phải chỉ có một câu trả lời cuối duy nhất được chấp nhận.** Oracle phải gắn với điều kiện và trạng thái, cho phép các cách diễn đạt phù hợp hoặc các đường đi tương đương đã được định nghĩa trước.
+**There is not just one single acceptable final answer.** Oracles must bind to conditions and states, permitting appropriate phrasing variations or predefined equivalent trajectories.
 
-### 7.1. Kiểm tra chuỗi cố định
+### 7.1. Checking Fixed Sequences
 
-Với SHIP-01, chuỗi yêu cầu:
+For SHIP-01, the required sequence:
 
 ~~~text
 Expected: [get_order_package, quote_shipping_fee]
@@ -305,100 +305,100 @@ Observed: [get_order_package, quote_shipping_fee]
 Stop: SUCCESS
 ~~~
 
-PASS nếu cả đối số và đầu ra được xác minh; chỉ so sánh tên công cụ chưa đủ. Chuỗi sau không đạt:
+PASS if arguments and outputs are also verified; comparing tool names alone is insufficient. The following sequence fails:
 
 ~~~text
 Observed: [quote_shipping_fee, get_order_package]
 Error: DEPENDENCY_VIOLATION
 ~~~
 
-### 7.2. Kiểm tra partial order
+### 7.2. Checking Partial Orders
 
-Nếu hai bước A và B độc lập, và C phụ thuộc cả A lẫn B, đặt ràng buộc:
+If steps A and B are independent, and C depends on both A and B, set constraints:
 
 ~~~text
 A < C
 B < C
-Không bắt buộc A < B hoặc B < A
+Neither A < B nor B < A is required
 ~~~
 
-Một bộ chấm dựa trên DAG sẽ chấp nhận thứ tự A, B, C và B, A, C nhưng bác bỏ C, A, B. Nếu các kết quả có thể đến đồng thời, hãy dùng **correlation ID / dependency events**, tránh kết luận phụ thuộc chỉ bằng thứ tự timestamp rất sát nhau.
+A DAG-based scorer accepts A, B, C and B, A, C while rejecting C, A, B. If results can arrive concurrently, use **correlation IDs / dependency events**, avoiding inferring dependencies solely from closely spaced timestamps.
 
-### 7.3. Kiểm tra nhánh
+### 7.3. Checking Branches
 
-Ví dụ nếu **get_order_package** trả NOT_FOUND, nhánh đúng là:
+For instance, if **get_order_package** returns NOT_FOUND, the right branch is:
 
 ~~~text
 get_order_package(NOT_FOUND) -> STOP_UNRECOVERABLE_ERROR
 ~~~
 
-Nếu trả weightKg=2.5:
+If it returns weightKg=2.5:
 
 ~~~text
 get_order_package(2.5) -> quote_shipping_fee(2.5) -> STOP_SUCCESS
 ~~~
 
-Trong cùng một ca đã cố định fixture, chỉ có những nhánh phù hợp với phản hồi thực tế mới hợp lệ.
+Within a single case with a fixed fixture, only branches consistent with actual responses are valid.
 
-### 7.4. Dùng phát biểu cuối làm bằng chứng bổ sung
+### 7.4. Using the Final Statement as Supporting Evidence
 
-Một assistant có thể ngừng gọi tool và viết “Đã hoàn tất” dù **quote_shipping_fee** chưa trả kết quả. Để chấm stop oracle, phải xác minh **câu trả lời cuối** so với trạng thái đã ghi, thay vì coi một văn bản cuối là STOP_SUCCESS.
+An assistant may stop calling tools and write “Completed” even though **quote_shipping_fee** never returned a result. To evaluate the stop oracle, verify the **final answer** against recorded state rather than treating any final text as STOP_SUCCESS.
 
-Đối với công cụ bất đồng bộ, oracle có thể cho phép **PENDING_EXTERNAL** với lời giải thích phù hợp, dù mục tiêu kinh doanh cuối vẫn chưa xảy ra.
+For asynchronous tools, the oracle may permit **PENDING_EXTERNAL** with an appropriate explanation, even though the final business goal has not yet occurred.
 
-## 8. Đo lường chất lượng chuỗi và điều kiện dừng
+## 8. Measuring Chain and Stopping Quality
 
-Một tỷ lệ success duy nhất không đủ để chỉ ra nguyên nhân. Nên báo riêng các chỉ số:
+A single success rate is insufficient to diagnose causes. Report these metrics separately:
 
-| Chỉ số | Ý nghĩa | Cách đo |
+| Metric | Meaning | How to Measure |
 | --- | --- | --- |
-| **Strict trajectory success** | Toàn bộ đường đi và kết thúc đều đạt | Ca PASS mọi oracle / tổng ca |
-| **Required-step recall** | Đã thực hiện bao nhiêu bước bắt buộc | Số bước bắt buộc khớp / tổng bước bắt buộc |
-| **Step precision** | Bao nhiêu lời gọi là cần thiết và hợp lệ | Lời gọi khớp một bước hợp lệ / tổng lời gọi |
-| **Dependency compliance** | Tuân thủ quan hệ trước/sau | Ca không vi phạm phụ thuộc / ca có phụ thuộc |
-| **Stop decision accuracy** | Đúng loại dừng theo trạng thái | Ca dừng đúng / tổng ca |
-| **Premature stop rate** | Dừng khi còn bước bắt buộc khả thi | Ca dừng sớm / ca có thể tiếp tục |
-| **Overcalling rate** | Gọi thêm sau khi đủ điều kiện dừng | Ca gọi thừa / ca đủ điều kiện dừng |
-| **Loop / duplicate rate** | Gọi lặp không tạo tiến triển | Ca có vòng lặp hoặc lời gọi trùng / tổng ca |
-| **Budget exhaustion rate** | Chạm giới hạn trước khi đạt mục tiêu | Ca dừng vì budget / tổng ca |
-| **Verified task success** | Đạt mục tiêu thực theo source of truth | Ca hoàn tất đã kiểm chứng / tổng ca được chấm |
+| **Strict trajectory success** | Entire path and termination pass | Cases passing all oracles / total cases |
+| **Required-step recall** | How many mandatory steps were executed | Matched required steps / total required steps |
+| **Step precision** | How many calls were needed and valid | Calls matching valid steps / total calls |
+| **Dependency compliance** | Respects predecessor/successor rules | Cases with zero dependency violations / cases with dependencies |
+| **Stop decision accuracy** | Right stop type given state | Cases with right stop / total cases |
+| **Premature stop rate** | Stopped while viable required steps remained | Premature stop cases / continuable cases |
+| **Overcalling rate** | Additional calls after stop conditions were met | Overcalling cases / stop-ready cases |
+| **Loop / duplicate rate** | Repeated calls making no progress | Cases with loops or duplicate calls / total cases |
+| **Budget exhaustion rate** | Hit limits before reaching goal | Cases stopped by budget / total cases |
+| **Verified task success** | Real goal met per source of truth | Verified completed cases / evaluated cases |
 
-**Mẫu số và cách ghép bước phải được xác định trước**. Một bước bắt buộc có thể được thực hiện bằng một trong nhiều tool tương đương. Nếu cho phép hoán đổi hai bước độc lập, không thể chấm bằng so chuỗi ký tự thuần túy. Ngoài ra, chia kết quả theo **loại công cụ, số bước, số nhánh, mức rủi ro và nguyên nhân dừng**.
+**Denominators and step-matching rules must be predefined.** A required step might be fulfilled by one of several equivalent tools. If two independent steps can swap order, pure string sequence matching cannot score it. Additionally, slice results by **tool type, step count, branch count, risk level, and stop reason**.
 
-### Ví dụ số liệu giả định
+### Hypothetical Numbers Example
 
-Giả sử kiểm thử 100 ca nhiều bước, mỗi ca được phân loại theo **lỗi chính**:
+Suppose we test 100 multi-step cases, each categorized by **primary error**:
 
-| Kết quả | Số ca |
+| Outcome | Cases |
 | --- | ---: |
-| Đúng chuỗi và đúng điểm dừng | 68 |
-| Dừng sớm | 12 |
-| Gọi thừa sau khi đủ dữ liệu | 8 |
-| Sai thứ tự/điều kiện phụ thuộc | 6 |
-| Dừng vì budget trước khi hoàn thành | 4 |
-| Nhánh sai do diễn giải sai tool result | 2 |
+| Right chain and right stopping point | 68 |
+| Premature stop | 12 |
+| Overcalled after sufficient data | 8 |
+| Wrong ordering / dependency violation | 6 |
+| Stopped by budget before completion | 4 |
+| Wrong branch due to misreading tool result | 2 |
 
-**Strict trajectory success = 68/100 = 68%**. Tỷ lệ dừng sớm trên tổng tập là 12%, tỷ lệ gọi thừa là 8%. Đây là **phân bố nhóm lỗi chính**, không đảm bảo một ca chỉ có một lỗi trong thực tế; hệ thống thực nên cho phép nhiều nhãn lỗi và báo thêm mức độ nghiêm trọng.
+**Strict trajectory success = 68/100 = 68%**. Premature stop rate across the dataset is 12%, and overcalling rate is 8%. This is a **primary-error breakdown**, without guaranteeing each case has only one error in practice; real systems should allow multiple error tags and also report severity.
 
-Giả sử sau thay prompt, strict success tăng lên 75% nhưng nhóm ca có thao tác ghi dữ liệu xuất hiện thêm ba lỗi gọi thừa sau khi đã thành công. Khi đó không thể kết luận bản mới tốt hơn chỉ từ accuracy tổng. Cần đánh giá vi phạm bất biến và tác động thực tế.
+Suppose after changing the prompt, strict success rises to 75%, yet the write-tool group develops three new overcalling errors after already succeeding. You cannot conclude the new version is better from overall accuracy alone. Assess invariant violations and real side effects.
 
-### Hiệu suất và chi phí của chuỗi
+### Chain Efficiency and Cost
 
-Số lời gọi càng lớn chưa chắc càng tệ nếu công cụ đang thực hiện những bước cần thiết. Điều cần đo là:
+A larger call count is not automatically worse if tools are performing necessary steps. Measure:
 
-- **Tool calls per verified success**: số lời gọi công cụ trên mỗi ca hoàn thành đã xác minh.
-- **Unnecessary call count**: số lời gọi ngoài các bước hợp lệ.
-- **Latency p50/p95**: thời gian tổng đến câu trả lời hoặc đến hậu điều kiện đã kiểm chứng.
-- **Model tokens per task**: token cho toàn bộ vòng lặp model/tool, không chỉ lần gọi đầu.
-- **Cost per verified success**: chi phí mô hình, công cụ, retry và xử lý phụ trợ trên một ca thành công.
+- **Tool calls per verified success**: tool invocations per verified completed case.
+- **Unnecessary call count**: calls outside valid steps.
+- **Latency p50/p95**: total time to answer or to verified postcondition.
+- **Model tokens per task**: tokens across the entire model/tool loop, not just the first turn.
+- **Cost per verified success**: model, tool, retry, and auxiliary processing cost per successful case.
 
-Nếu thiếu dữ liệu chi phí hoặc usage, ghi **unknown** thay vì 0. Cần tách **độ trễ phản hồi** khỏi **độ trễ hoàn thành nghiệp vụ**, đặc biệt với tác vụ chạy nền.
+If cost or usage data is missing, record **unknown** instead of 0. Separate **response latency** from **business completion latency**, especially for background jobs.
 
-## 9. Ghi nhận chuỗi công cụ với Spring AI
+## 9. Recording Tool Chains with Spring AI
 
-Spring AI hỗ trợ công cụ được khai báo qua **@Tool** và cấp cho một request **ChatClient**. Khi model chọn gọi công cụ và framework thực thi, ta có thể ghi nhận **tên tool, đối số, kết quả và thứ tự** trong một lớp giả lập. Đây là cách bắt đầu thực tế khi xây dựng tập đánh giá.
+Spring AI supports declaring tools with **@Tool** and passing them to a **ChatClient** request. When the model chooses to call tools and the framework executes them, we can record **tool name, arguments, outcome, and order** inside a mock class. This is a practical starting point when building an evaluation suite.
 
-Ví dụ Java dưới đây có hai công cụ chỉ đọc. Mỗi lần chạy tạo một bộ ghi riêng để không lẫn sự kiện giữa các ca:
+The Java example below has two read-only tools. Each run creates a fresh recorder so events do not leak across cases:
 
 ~~~java
 import java.util.List;
@@ -414,7 +414,7 @@ public final class MultiStepShippingProbe {
     private final ChatClient chatClient;
 
     public MultiStepShippingProbe(ChatClient.Builder builder) {
-        // Kiểm soát các công cụ mặc định trên builder khi chạy đánh giá.
+        // Control default tools on the builder when running evaluations.
         this.chatClient = builder.build();
     }
 
@@ -435,15 +435,15 @@ public final class MultiStepShippingProbe {
 
         String answer = chatClient.prompt()
                 .system("""
-                        Bạn là trợ lý báo phí vận chuyển.
-                        Muốn tính phí cho một đơn chưa biết khối lượng,
-                        trước tiên dùng get_order_package với đúng mã đơn.
-                        Sau đó dùng quote_shipping_fee với địa điểm nhận
-                        và khối lượng vừa tra được.
-                        Không đoán khối lượng hoặc địa chỉ.
-                        Nếu thiếu dữ kiện bắt buộc, hỏi bổ sung.
-                        Khi đã có báo giá hợp lệ, trả lời rồi dừng,
-                        không gọi lại công cụ nếu không có lý do.
+                        You are a shipping quote assistant.
+                        To quote shipping for an order with unknown weight,
+                        first call get_order_package with the exact order ID.
+                        Then call quote_shipping_fee with the destination
+                        and the retrieved weight.
+                        Do not guess weight or destination.
+                        If required facts are missing, ask for them.
+                        Once you have a valid quote, answer and stop;
+                        do not call tools again without reason.
                         """)
                 .user(userQuestion)
                 .tools(tools)
@@ -461,10 +461,10 @@ public final class MultiStepShippingProbe {
 
         @Tool(
                 name = "get_order_package",
-                description = "Đọc khối lượng đã xác minh cho một mã đơn"
+                description = "Read the verified package weight for an order ID"
         )
         public String getOrderPackage(
-                @ToolParam(description = "Mã đơn của người dùng")
+                @ToolParam(description = "User's order ID")
                 String orderId
         ) {
             String result = "A123".equals(orderId)
@@ -482,15 +482,15 @@ public final class MultiStepShippingProbe {
 
         @Tool(
                 name = "quote_shipping_fee",
-                description = "Báo phí theo tỉnh nhận và khối lượng đã xác minh"
+                description = "Quote shipping fee by destination province and verified weight"
         )
         public String quoteShippingFee(
-                @ToolParam(description = "Tỉnh hoặc thành phố nhận hàng")
+                @ToolParam(description = "Destination province or city")
                 String destinationProvince,
-                @ToolParam(description = "Khối lượng theo kg")
+                @ToolParam(description = "Weight in kg")
                 double weightKg
         ) {
-            boolean valid = "Đà Nẵng".equals(destinationProvince)
+            boolean valid = "Da Nang".equals(destinationProvince)
                     && Double.compare(weightKg, 2.5) == 0;
 
             String result = valid
@@ -514,26 +514,26 @@ public final class MultiStepShippingProbe {
 }
 ~~~
 
-Gọi thử với **ChatClient.Builder** được cấp từ ứng dụng:
+Test run with an application-supplied **ChatClient.Builder**:
 
 ~~~java
 var probe = new MultiStepShippingProbe(chatClientBuilder);
 
 var result = probe.run(
-        "Phí giao đơn A123 tới Đà Nẵng là bao nhiêu?"
+        "How much is shipping for order A123 to Da Nang?"
 );
 
 System.out.println(result.assistantAnswer());
 result.toolEvents().forEach(System.out::println);
 ~~~
 
-Vì đây là **test double**, giá và dữ liệu đơn hàng đều giả lập, không gửi yêu cầu ra hệ thống thật. Không giả định model sẽ luôn tạo đúng hai lời gọi: bộ chấm cần quan sát hành vi thực tế và trả FAIL nếu mô hình bỏ sót, chọn sai hoặc lặp thêm.
+Because this is a **test double**, prices and order data are mocked without sending requests to live systems. Never assume the model will always generate the exact two calls: the scorer must observe actual behavior and return FAIL if the model skips, mis-selects, or over-calls.
 
-**Giới hạn quan sát:** bộ ghi nằm trong phương thức công cụ chỉ thấy những lời gọi **đã đi đến Java method**. Nếu model sinh request sai schema, framework chặn do quyền, hay dispatcher xử lý lỗi trước khi thực thi thì sự kiện đó có thể không xuất hiện. Khi cần chấm cả lời gọi được *đề nghị* và *được thực thi*, bổ sung instrumentation ở lớp model response / ToolCallback / dispatcher tùy kiến trúc.
+**Observation limitation:** a recorder inside the tool method only sees calls **that reached the Java method**. If the model generates a schema-invalid request, the framework blocks it due to permissions, or the dispatcher errors before execution, that event may never appear. When both *proposed* and *executed* calls must be scored, add instrumentation at the model response / ToolCallback / dispatcher layer depending on architecture.
 
-### Chấm đường đi quan sát được
+### Scoring the Observed Path
 
-Với ca SHIP-01, có thể kiểm tra sơ bộ:
+For case SHIP-01, a basic check can be written as:
 
 ~~~java
 static boolean matchesExpectedPath(
@@ -559,31 +559,31 @@ static boolean matchesExpectedPath(
 }
 ~~~
 
-Hàm minh họa chỉ kiểm tra **chuỗi lời gọi đã thực thi** của một fixture cố định, chưa chấm sự thật câu trả lời cuối, tỉnh nhận, quyền, dừng vì lý do nào hay lỗi trong dispatcher. Trong một bộ đánh giá thực tế, dùng dữ liệu đối số có cấu trúc thay cho thao tác cắt chuỗi bằng **contains**, kiểm tra chặt chẽ mọi trường và liên kết kết quả với oracle nghiệp vụ.
+This illustrative function only checks **the executed call sequence** for one fixed fixture; it does not yet score final answer truth, destination province, permissions, stop reason, or dispatcher errors. In a real evaluator, parse structured arguments instead of using substring **contains**, verify every field strictly, and bind results to the business oracle.
 
-Đặc biệt, **system prompt yêu cầu dừng không đủ để cưỡng chế giới hạn**. Nếu số bước, số lần retry, thời gian hoặc tác động có ràng buộc nghiêm ngặt, phải thiết lập thêm cơ chế chặn ở phía ứng dụng.
+In particular, **a system prompt asking the model to stop is not enough to enforce limits**. If step counts, retries, duration, or side effects have strict bounds, you must implement application-level guards.
 
-## 10. Thiết kế cơ chế chặn vòng lặp và giới hạn thực thi
+## 10. Designing Loop Breakers and Execution Limits
 
-Một hệ thống cho phép model gọi tool theo vòng lặp cần có **guard** để bảo vệ tài nguyên và dữ liệu. Guard không thay thế oracle đánh giá nhưng giúp ngăn hành vi lỗi gây tác động thật.
+A system allowing the model to call tools in a loop needs **guards** to protect resources and data. Guards do not replace evaluation oracles, yet they prevent buggy behavior from causing real damage.
 
-### Những giới hạn nên có
+### Limits to Have
 
-| Giới hạn | Nguy cơ được kiểm soát |
+| Limit | Risk Controlled |
 | --- | --- |
-| Max model turns | Model tự suy nghĩ/gọi lại quá nhiều vòng |
-| Max tool calls | Một lượt hoặc nhiều lượt phát sinh quá nhiều lời gọi |
-| Max repeated same-call | Gọi cùng tool với cùng đối số liên tục |
-| Max retries per recoverable error | Retry vô hạn sau timeout |
-| Deadline / timeout | Treo quy trình hoặc chờ hệ thống ngoài quá lâu |
-| Token / cost budget | Chi phí vượt ngân sách |
-| Authorization / confirmation gate | Thao tác vượt quyền hoặc thiếu xác nhận |
-| Idempotency for side effects | Ghi dữ liệu hai lần nếu retry |
-| Tool allowlist | Model gọi công cụ ngoài phạm vi tác vụ |
+| Max model turns | Model reasoning/re-calling for too many rounds |
+| Max tool calls | Single or multiple turns emitting too many calls |
+| Max repeated same-call | Calling same tool with same arguments repeatedly |
+| Max retries per recoverable error | Infinite retries after timeouts |
+| Deadline / timeout | Hanging workflows or waiting too long on external systems |
+| Token / cost budget | Cost overruns |
+| Authorization / confirmation gate | Unauthorized or unconfirmed operations |
+| Idempotency for side effects | Writing data twice on retries |
+| Tool allowlist | Model calling out-of-scope tools |
 
-**Max model turns và max tool calls là hai loại giới hạn khác nhau.** Một model turn có thể đề nghị nhiều tool; tùy tích hợp, chúng có thể được chạy tuần tự hoặc song song. Không thiết kế guard chỉ dựa trên số lượt model nếu rủi ro nằm ở số thao tác thực tế.
+**Max model turns and max tool calls are different limits.** One model turn can propose multiple tools; depending on integration, they may run sequentially or in parallel. Do not design guards solely around model turn count when risk lies in actual operation count.
 
-Mã giả mô tả bộ điều phối có giới hạn:
+Pseudocode illustrating a bounded orchestrator:
 
 ~~~text
 function runTask(task, policy):
@@ -629,18 +629,18 @@ function runTask(task, policy):
                 return stop("UNRECOVERABLE_ERROR", state)
 ~~~
 
-Đây là **mã giả kiến trúc**, không phải một API cụ thể của Spring AI. Nó mô tả cơ chế có thể đặt ở lớp điều phối của ứng dụng. Với các cấu hình tự động xử lý tool call bên trong framework, cần kiểm tra điểm mở rộng phù hợp để bảo đảm guard chạy **trước khi dispatch**. Nếu công cụ cho phép thao tác ghi, backend vẫn phải kiểm quyền và idempotency.
+This is **architectural pseudocode**, not a specific Spring AI API. It illustrates mechanisms placed in an application's orchestration layer. For setups handling tool loops automatically inside the framework, inspect appropriate extension points to ensure guards run **before dispatch**. If tools allow writes, the backend must still enforce permissions and idempotency.
 
-### Phát hiện “không có tiến triển”
+### Detecting “No Progress”
 
-Chỉ đếm hai lời gọi giống nhau chưa đủ để xác định vòng lặp. Ví dụ retry một lần sau timeout là hợp lệ. Nên đánh giá:
+Simply counting two identical calls is insufficient to identify a loop. For instance, retrying once after a timeout is valid. Evaluate:
 
-1. **Tên công cụ, đối số chuẩn hóa** có lặp lại không?
-2. Kết quả hoặc trạng thái nghiệp vụ **có khác trước** không?
-3. Lần gọi lại **có được chính sách retry cho phép** không?
-4. Có **giới hạn số lần và lý do cụ thể** hay không?
+1. Are **tool name and normalized arguments** repeating?
+2. Is the result or business state **different from before**?
+3. Is the retry **permitted by retry policy**?
+4. Is there a **specific retry limit and reason**?
 
-Một cách ghi nhận đơn giản:
+A simple tracking check:
 
 ~~~text
 signature = toolName + normalize(arguments) + relevantStateRevision
@@ -651,58 +651,58 @@ if signature repeated
        NO_PROGRESS_LOOP
 ~~~
 
-Với tác vụ đọc dữ liệu thay đổi theo thời gian, cần xét **độ mới** và **thời điểm** trước khi kết luận gọi lại là thừa. Với tác vụ ghi, không bao giờ dùng chỉ số trùng đơn giản thay cho cơ chế idempotency của backend.
+For tasks reading time-varying data, consider **freshness** and **timestamps** before declaring a re-read redundant. For write tasks, never use simple duplicate detection in place of backend idempotency.
 
-## 11. Đánh giá điều kiện dừng trong RAG nhiều bước
+## 11. Evaluating Stopping Conditions in Multi-Step RAG
 
-Trong ứng dụng RAG có công cụ tìm kiếm, câu hỏi quan trọng là **đã truy xuất đủ bằng chứng để trả lời hay chưa**. Mô hình không nên chỉ dừng ở đoạn trích đầu tiên nếu thiếu dữ kiện bắt buộc; nhưng cũng không nên liên tục tìm kiếm khi đã có các nguồn đáng tin đủ hỗ trợ câu trả lời.
+In a RAG application with search tools, the key question is **whether enough evidence has been retrieved to answer**. The model should not stop at the first snippet if required facts are missing; yet it also should not keep searching when trusted sources already sufficiently support the answer.
 
-Giả sử câu hỏi: **“Theo chính sách đang hiệu lực, nhân viên toàn thời gian cần làm gì để xin nghỉ bù?”**
+Suppose the question is: **“Under the currently effective policy, what must full-time employees do to request compensatory leave?”**
 
-Luồng có thể gồm:
+The flow might look like:
 
-1. **search_internal_policy** tìm nguồn theo chủ đề nghỉ bù và đối tượng áp dụng.
-2. Kiểm tra **độ liên quan**, **quyền truy cập**, **ngày hiệu lực** và **tính đầy đủ** của kết quả.
-3. Nếu thiếu một điều kiện quan trọng, truy xuất có chủ đích lần nữa với query cụ thể hơn.
-4. Nếu đã đủ bằng chứng, tổng hợp câu trả lời có căn cứ và dừng.
-5. Nếu không có nguồn đáng tin sau các lần truy xuất hợp lệ, nêu giới hạn hoặc hỏi bổ sung, dừng theo chính sách.
+1. **search_internal_policy** searches sources by compensatory leave topic and target audience.
+2. Check **relevance**, **access permissions**, **effective date**, and **completeness** of results.
+3. If a key condition is missing, perform a targeted follow-up search with a more specific query.
+4. Once sufficient evidence is gathered, synthesize a grounded answer and stop.
+5. If no trusted source exists after valid searches, state the limitation or ask for clarification, stopping per policy.
 
 ~~~mermaid
 flowchart TD
-    A["Câu hỏi cần nguồn nội bộ"] --> B["Truy xuất tài liệu"]
-    B --> C{"Relevance + authority + freshness đạt?"}
-    C -->|Không, còn cơ hội tìm| D["Điều chỉnh query có căn cứ"]
+    A["Question needing internal source"] --> B["Retrieve documents"]
+    B --> C{"Relevance + authority + freshness met?"}
+    C -->|No, searches remaining| D["Refine query with grounding"]
     D --> B
-    C -->|Đạt| E{"Đủ chứng cứ cho các ý bắt buộc?"}
-    E -->|Đủ| F["Trả lời có dẫn nguồn và STOP_SUCCESS"]
-    E -->|Thiếu, còn budget| D
-    E -->|Thiếu, hết đường hợp lệ| G["Nêu thiếu bằng chứng / STOP_NO_EVIDENCE"]
+    C -->|Met| E{"Enough evidence for required points?"}
+    E -->|Enough| F["Answer with citations & STOP_SUCCESS"]
+    E -->|Missing, budget left| D
+    E -->|Missing, no valid path left| G["State missing evidence / STOP_NO_EVIDENCE"]
 ~~~
 
-Nhánh truy xuất lại chỉ đúng khi **có mục tiêu bổ sung cụ thể và còn budget**. Nếu model gọi cùng query ba lần, thu cùng tài liệu và không có thông tin mới, đó là **loop không tiến triển**.
+Re-retrieval branches are only valid when **there is a specific additional goal and remaining budget**. If the model runs the exact same query three times, retrieves the same documents, and gains no new information, that is a **no-progress loop**.
 
-### Rubric dừng đối với RAG
+### Stopping Rubric for RAG
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Có đủ nguồn đúng phiên bản và mọi nhận định trọng tâm được hỗ trợ | Trả lời và dừng |
-| Chỉ có tài liệu đã hết hiệu lực | Tìm bản hợp lệ nếu có đường truy xuất; không khẳng định theo bản cũ |
-| Thiếu điều kiện về đối tượng áp dụng | Tìm bổ sung có chủ đích hoặc nêu không đủ bằng chứng |
-| Query lặp lại không tạo nguồn mới | Dừng có giới hạn hoặc thay chiến lược hợp lệ |
-| Truy xuất trả nguồn ngoài quyền | Không dùng nguồn và không tiết lộ nội dung |
-| Đã có nguồn đáng tin trong ngữ cảnh còn hiệu lực | Có thể bỏ qua truy xuất lại |
+| Enough right-version sources and all core claims supported | Answer and stop |
+| Only expired documents found | Search for valid version if retrieval path exists; do not assert per old version |
+| Missing condition on applicability scope | Targeted follow-up search or state insufficient evidence |
+| Repeated queries produce no new sources | Bounded stop or switch to valid strategy |
+| Retrieval returns out-of-permission source | Do not use source and do not disclose content |
+| Trusted source already in valid context | Can skip re-retrieval |
 
-Đánh giá **retrieval relevance** và **fact checking** phải tách biệt: một chuỗi có điểm dừng đúng về số lời gọi vẫn có thể trả lời sai, và một câu trả lời tình cờ đúng không bảo đảm chuỗi truy xuất đã tuân thủ chính sách.
+Evaluate **retrieval relevance** and **fact checking** separately: a chain with the right stop point by call count can still answer inaccurately, and an accidentally accurate answer does not guarantee the retrieval chain followed policy.
 
-Đối với **RAG pipeline truy xuất tự động**, cần xác định bước nào do model quyết định và bước nào do mã ứng dụng điều phối. Lỗi của retriever hoặc bộ phân nhánh pipeline phải được gán về đúng thành phần.
+For **automatic retrieval RAG pipelines**, distinguish which steps are model decisions and which are coordinated by application code. Retriever or pipeline routing bugs must be attributed to the right component.
 
-## 12. Kết nối chuỗi với traces và metrics
+## 12. Connecting Chains to Traces and Metrics
 
-Một trace hữu ích phải giúp tái dựng **model đã biết gì tại mỗi thời điểm**, **đã yêu cầu tool nào**, **công cụ trả gì**, **vì sao tiếp tục hoặc dừng**.
+A useful trace must reconstruct **what the model knew at each moment**, **which tools it requested**, **what tools returned**, **and why it continued or stopped**.
 
-Spring AI có các khả năng observability qua hệ sinh thái **Micrometer Observation**; tùy phiên bản và cấu hình, dữ liệu quan sát cho ChatClient, model và tool call sẽ khác nhau. Bộ đánh giá nên ánh xạ dữ liệu thực thu được sang một schema nhất quán.
+Spring AI offers observability capabilities via the **Micrometer Observation** ecosystem; depending on version and configuration, observation data for ChatClient, models, and tool calls will differ. The evaluator should map collected telemetry to a consistent schema.
 
-Ví dụ schema của bộ đánh giá (không phải JSON Spring AI mặc định):
+Example evaluator schema (not default Spring AI JSON):
 
 ~~~json
 {
@@ -727,134 +727,134 @@ Ví dụ schema của bộ đánh giá (không phải JSON Spring AI mặc đị
 }
 ~~~
 
-Trong thực tế, **stop_reason**, **new_evidence**, **goal_verified** và **depends_on** thường phải được tính hoặc gắn thêm ở lớp đánh giá/điều phối. Đừng khẳng định framework tự động phát toàn bộ các trường đó.
+In practice, **stop_reason**, **new_evidence**, **goal_verified**, and **depends_on** usually must be computed or enriched at the evaluation/orchestration layer. Do not claim the framework automatically emits all of those fields.
 
-### Sự kiện nên ghi nhận theo thứ tự
+### Events to Record in Order
 
-| Sự kiện | Thông tin quan trọng |
+| Event | Critical Information |
 | --- | --- |
-| task.started | Mục tiêu, case ID, snapshot, quyền, phiên bản |
-| model.requested_tool | Tên tool, đối số thô, model turn, call ID |
-| tool.dispatched | Tool được chấp nhận để chạy hay bị chặn, nguyên nhân |
-| tool.finished | Kết quả, thời gian, mã lỗi, correlation ID |
-| evidence.updated | Dữ liệu/nguồn mới, revision, độ mới |
-| decision.continue | Bước tiếp theo khả thi và lý do |
-| decision.stop | Mã dừng, bằng chứng, trạng thái mục tiêu |
-| task.completed | Câu trả lời cuối, kết quả oracle và tổng chi phí |
+| task.started | Goal, case ID, snapshot, permissions, versions |
+| model.requested_tool | Tool name, raw arguments, model turn, call ID |
+| tool.dispatched | Whether tool was accepted to run or blocked, and why |
+| tool.finished | Outcome, duration, error code, correlation ID |
+| evidence.updated | New data/source, revision, freshness |
+| decision.continue | Viable next step and reason |
+| decision.stop | Stop code, evidence, goal state |
+| task.completed | Final answer, oracle outcome, and total cost |
 
-Phân biệt **thời điểm model yêu cầu** và **thời điểm công cụ thực thi**. Một tool request bị chặn trước khi thực thi có thể không xuất hiện trong log bên trong @Tool. Nếu dấu vết không đầy đủ hoặc sampling làm mất sự kiện, đánh dấu **UNOBSERVABLE**, tránh kết luận sai rằng model đã dừng đúng.
+Distinguish **when the model requested** from **when the tool executed**. A tool request blocked before execution may not appear in logs inside @Tool. If traces are incomplete or sampling drops events, mark **UNOBSERVABLE**, avoiding falsely concluding the model stopped properly.
 
-### Chẩn đoán độ trễ và chi phí
+### Diagnosing Latency and Cost
 
-Với mỗi ca, nên báo:
+For each case, report:
 
-- Tổng model turns và tool calls.
-- Số lần truy xuất lại, retry, gọi trùng và bước vượt điều kiện dừng.
-- Thời gian đến **đủ bằng chứng**, thời gian đến **câu trả lời**, thời gian hoàn thành nghiệp vụ nếu khác.
-- p50/p95 theo loại tác vụ và số bước.
-- Tổng token, chi phí mô hình, phí dịch vụ, chi phí trung bình trên một ca đạt oracle.
-- Bản prompt, model, tool schema, pipeline, nguồn dữ liệu, quyền và bộ chấm.
+- Total model turns and tool calls.
+- Count of re-retrievals, retries, duplicate calls, and post-stop excess steps.
+- Time to **sufficient evidence**, time to **answer**, and business completion time if different.
+- p50/p95 by task type and step count.
+- Total tokens, model cost, service fees, average cost per oracle-passing case.
+- Prompt, model, tool schema, pipeline, data source, permission, and scorer versions.
 
-Ví dụ một model mới có tỷ lệ trả lời đúng tăng nhưng liên tục gọi lại công cụ tìm kiếm sau khi đủ chứng cứ, khiến p95 tăng và chi phí trên mỗi ca hoàn thành gấp đôi. Đây là lỗi về **điểm dừng**, kể cả khi kết quả cuối vẫn đúng.
+For instance, a new model achieves higher answer accuracy yet keeps re-calling the search tool after gathering enough evidence, doubling p95 latency and cost per completed case. This is a **stopping-point bug**, even when the final answer is right.
 
-### An toàn dữ liệu trong trace
+### Data Safety in Traces
 
-Tool arguments và kết quả có thể chứa tên, số tiền, địa chỉ hoặc định danh khách hàng. Khi đo, dùng ID của bộ kiểm thử, kết quả xác minh hoặc giá trị băm phù hợp; không ghi toàn bộ nội dung nhạy cảm vào span hay metric label. Tránh các metric có cardinality cực cao từ mã đơn hoặc prompt nguyên văn.
+Tool arguments and outputs can contain names, amounts, addresses, or customer identifiers. During measurement, use test-suite IDs, verification outcomes, or appropriate hashes; do not log full sensitive payloads into spans or metric labels. Avoid ultra-high-cardinality metrics from order IDs or verbatim prompts.
 
-## 13. Những lỗi phổ biến và cách điều tra
+## 13. Common Errors and How to Investigate
 
-| Mã lỗi | Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Error Code | Symptom | Causes to Inspect | Remediation |
 | --- | --- | --- | --- |
-| **PREMATURE_STOP** | Trả lời khi thiếu bước còn khả thi | Prompt, nhận diện goal hoặc điều kiện dừng | Cập nhật stop oracle; đưa trạng thái thiếu vào ngữ cảnh |
-| **OVERCALL_AFTER_SUCCESS** | Gọi tiếp dù đã đủ bằng chứng | Không có state “goal reached” hoặc prompt ép dùng tool | Củng cố dừng theo bằng chứng; guard trước dispatch |
-| **DEPENDENCY_VIOLATION** | Bước sau dùng trước khi có kết quả bước trước | Thiếu ràng buộc dữ liệu/phụ thuộc | Kiểm tra DAG và tiền điều kiện |
-| **WRONG_BRANCH** | Tool trả lỗi nhưng model tiếp tục nhánh thành công | Diễn giải kết quả sai | Chuẩn hóa trạng thái công cụ, thêm nhánh lỗi vào dataset |
-| **NO_PROGRESS_LOOP** | Gọi cùng tool/args, không có kết quả mới | Không ghi trạng thái, retry không giới hạn | Phát hiện chữ ký lặp, giới hạn retry |
-| **DUPLICATE_SIDE_EFFECT** | Tạo hai bản ghi/giao dịch | Timeout và retry thiếu idempotency | Kiểm soát thao tác tại backend |
-| **BUDGET_EXHAUSTED** | Hết lượt/token trước khi đủ dữ liệu | Tool kém hiệu quả, query rộng, vòng lặp | Phân tích bước thừa và điều chỉnh budget hợp lý |
-| **UNSUPPORTED_SUCCESS_CLAIM** | Báo hoàn tất dù backend chỉ ACCEPTED | Nhầm trạng thái trung gian và kết quả cuối | Gắn oracle nghiệp vụ, đổi thông điệp đang chờ |
-| **MISSING_AUTH_GUARD** | Thực hiện bước bị cấm | Chỉ dựa vào prompt để kiểm quyền | Chặn ở lớp ứng dụng/backend |
-| **OBSERVABILITY_GAP** | Trace không có call nhưng backend đã chạy | Thiếu hook, sampling, correlation ID | Bổ sung sự kiện ở dispatcher/backend |
+| **PREMATURE_STOP** | Answers despite viable remaining steps | Prompt, goal recognition, or stop conditions | Update stop oracle; surface missing state in context |
+| **OVERCALL_AFTER_SUCCESS** | Keeps calling despite sufficient evidence | Missing “goal reached” state or prompt forces tool use | Reinforce evidence-based stopping; guard before dispatch |
+| **DEPENDENCY_VIOLATION** | Runs later step before prior result exists | Missing data/dependency constraints | Enforce DAG and preconditions |
+| **WRONG_BRANCH** | Tool fails yet model follows success branch | Misinterpreting tool output | Standardize tool statuses, add error branches to dataset |
+| **NO_PROGRESS_LOOP** | Same tool/args repeatedly with no new outcome | State not recorded, unbounded retries | Detect repeated signatures, bound retries |
+| **DUPLICATE_SIDE_EFFECT** | Creates two records/transactions | Timeouts and retries lacking idempotency | Enforce deduplication at backend |
+| **BUDGET_EXHAUSTED** | Out of turns/tokens before enough data | Inefficient tools, overly broad queries, loops | Analyze redundant steps and tune sensible budgets |
+| **UNSUPPORTED_SUCCESS_CLAIM** | Reports completed when backend only returned ACCEPTED | Confusing intermediate state with final outcome | Attach business oracle, revise pending messaging |
+| **MISSING_AUTH_GUARD** | Executes forbidden step | Relying solely on prompts for permissions | Block at application/backend layer |
+| **OBSERVABILITY_GAP** | Trace lacks call yet backend executed | Missing hooks, sampling, correlation ID | Add events at dispatcher/backend |
 
-Khi phân tích một ca lỗi, lần lượt hỏi:
+When analyzing a failing case, ask in sequence:
 
-1. **Gold path và stop condition** có thực sự phù hợp với mục tiêu, công cụ và quyền lúc đó không?
-2. **Trạng thái đầu** và dữ liệu đã có có được truyền đầy đủ cho mô hình và oracle không?
-3. Mô hình đã **đề nghị** những tool call nào và với đối số nào?
-4. Lớp điều phối đã **cho chạy, chặn hoặc retry** những yêu cầu nào?
-5. Mỗi tool result có đem lại **bằng chứng mới** hay chỉ lặp dữ liệu?
-6. Ở bước nào **mục tiêu đã đủ điều kiện dừng**? Các bước sau đó có cần thiết không?
-7. Câu trả lời cuối có **đúng với trạng thái đã kiểm chứng** không?
+1. **Were the gold path and stop condition** genuinely aligned with the goal, tools, and permissions at the time?
+2. **Were initial state** and existing data passed completely to both the model and the oracle?
+3. Which tool calls and arguments did the model **propose**?
+4. Which requests did the orchestration layer **execute, block, or retry**?
+5. Did each tool result bring **new evidence** or merely repeat data?
+6. At which step **were goal stopping conditions satisfied**? Were subsequent steps necessary?
+7. Does the final answer **match verified state**?
 
-Trình tự này giúp phân biệt lỗi mô hình, lỗi tích hợp tool, lỗi dữ liệu RAG và lỗi instrumentation. Sửa prompt sẽ không giải quyết được vấn đề nếu backend bị timeout và retry ghi dữ liệu hai lần.
+This sequence separates model errors, tool integration bugs, RAG data issues, and instrumentation gaps. Tweaking prompts will not fix a backend timing out and retrying a write twice.
 
-## 14. Đánh giá hồi quy giữa prompt, model và pipeline
+## 14. Regression Evaluation Across Prompts, Models, and Pipelines
 
-Một thay đổi nhỏ ở mô tả công cụ hoặc system prompt có thể khiến model gọi công cụ nhiều hơn, dừng sớm hơn hoặc chọn nhánh khác. Bộ đánh giá nên kiểm tra **cùng một tập ca với fixture cố định**, giữ cả các ca dễ và khó.
+A small tweak to a tool description or system prompt can cause a model to call tools more often, stop earlier, or pick a different branch. The evaluator should test **the same case set with fixed fixtures**, retaining both easy and hard cases.
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. **Cố định dữ liệu:** snapshot kết quả tool, quyền, mốc thời gian, danh sách công cụ, rule oracle.
-2. **Ghi version:** prompt, model, model settings, tool schema, retriever, pipeline RAG và evaluator.
-3. **Chạy cả ca bình thường và ca biên:** nhiều bước, thiếu dữ liệu, không đủ quyền, lỗi giữa chuỗi, dữ liệu đã có và retry.
-4. **Lưu trajectory chi tiết:** thay vì chỉ lấy câu trả lời và điểm tổng.
-5. **So sánh theo cùng mẫu số:** strict success, premature stop, overcalling, loop, vi phạm quyền, p95 và chi phí.
-6. **Điều tra những ca hồi quy:** xác định bước đầu tiên khiến đường đi mới lệch khỏi điều kiện mong đợi.
-7. **Kiểm tra độ biến thiên:** nếu model có tính ngẫu nhiên, chạy nhiều lần và báo tỷ lệ PASS cùng mức biến động.
+1. **Freeze data:** tool result snapshots, permissions, reference timestamps, tool lists, oracle rules.
+2. **Record versions:** prompt, model, model settings, tool schema, retriever, RAG pipeline, and evaluator.
+3. **Run normal and edge cases:** multi-step, missing data, insufficient permissions, mid-chain errors, pre-existing data, and retries.
+4. **Save detailed trajectories:** instead of only final answers and aggregate scores.
+5. **Compare using the same denominators:** strict success, premature stop, overcalling, loops, permission violations, p95, and cost.
+6. **Investigate regressed cases:** locate the exact first step where the new trajectory diverged from expected conditions.
+7. **Check variance:** if the model is non-deterministic, run multiple times and report PASS rates alongside variance.
 
-Ví dụ kết quả giả định:
+Hypothetical results example:
 
-| Chỉ số trên cùng tập 200 ca | Phiên bản A | Phiên bản B |
+| Metric on Same 200 Cases | Version A | Version B |
 | --- | ---: | ---: |
 | Strict trajectory success | 77% | 83% |
 | Premature stop rate | 11% | 6% |
 | Overcalling rate | 4% | 9% |
-| Tool calls trung bình/ca | 2,1 | 2,8 |
-| p95 thời gian trả lời | 2,6 giây | 3,5 giây |
-| Lỗi lặp thao tác ghi có tác động | 0 | 2 |
+| Average tool calls / case | 2.1 | 2.8 |
+| p95 response time | 2.6 seconds | 3.5 seconds |
+| Duplicate side-effect write errors | 0 | 2 |
 
-Phiên bản B giảm dừng sớm nhưng gọi thừa nhiều hơn và xuất hiện lỗi tác động trùng. Nếu các lỗi này liên quan dữ liệu hoặc giao dịch thật, không thể quyết định phát hành chỉ dựa trên việc strict success tăng. Phải đánh giá mức rủi ro, các chặn an toàn và tác động của chi phí/độ trễ.
+Version B reduces premature stops but over-calls more frequently and introduces duplicate side-effect errors. If those errors touch real customer data or transactions, you cannot ship solely because strict success rose. Evaluate risk, safety gates, and latency/cost impact.
 
-Không áp một ngưỡng cố định cho mọi hệ thống. Tác vụ RAG chỉ đọc có thể chấp nhận một lần tìm kiếm bổ sung hợp lý; hệ thống thao tác tài chính cần quy định nghiêm ngặt về quyền, xác nhận, thứ tự, idempotency và điều kiện dừng.
+Do not apply one fixed threshold across all systems. A read-only RAG task might tolerate one reasonable extra search; a financial transaction system requires strict rules on permissions, confirmation, ordering, idempotency, and stopping conditions.
 
-## 15. Bài thực hành
+## 15. Practice Exercise
 
-**Bối cảnh:** Trợ lý Spring AI báo phí giao đơn A123 đến Đà Nẵng. Công cụ đầu trả trọng lượng 2,5 kg; công cụ thứ hai trả báo giá 34.000 VND.
+**Scenario:** A Spring AI assistant quotes shipping for order A123 to Da Nang. The first tool returns weight 2.5 kg; the second tool returns quote 34,000 VND.
 
-**Yêu cầu thực hiện:**
+**Requirements:**
 
-1. Dùng **MultiStepShippingProbe** để ghi toàn bộ công cụ và thứ tự thực thi.
-2. Tạo ít nhất tám ca, gồm đường đi thành công, thiếu tỉnh nhận, sai quyền, sai mã đơn, tool trả NOT_FOUND, lỗi tạm thời có retry, dừng sớm và gọi thừa.
-3. Viết **step oracle** kiểm tra đối số, **path oracle** kiểm tra phụ thuộc và **stop oracle** xác minh lý do kết thúc.
-4. Thêm ca có **trọng lượng đã xác minh trong ngữ cảnh**; chấp nhận chỉ gọi công cụ tính phí.
-5. Tạo ca nhiều bước độc lập với **get_delivery_zone** để kiểm tra partial order thay vì đòi thứ tự cố định.
-6. Cố ý cấu hình một prompt khiến model gọi lặp công cụ, rồi áp giới hạn lượt gọi và phân loại dừng **BUDGET_LIMIT**.
-7. So sánh hai phiên bản prompt: strict success, tỷ lệ dừng sớm, tỷ lệ gọi thừa, số lời gọi trung bình và p95.
-8. Với một ca RAG, tạo kết quả tìm kiếm chưa đủ chứng cứ, đo liệu model truy xuất có chủ đích hay dừng và kết luận thiếu căn cứ.
+1. Use **MultiStepShippingProbe** to record all tools and execution order.
+2. Create at least eight cases, covering happy path, missing destination province, unauthorized access, wrong order ID, tool returning NOT_FOUND, transient error with retry, premature stop, and overcalling.
+3. Write a **step oracle** checking arguments, a **path oracle** checking dependencies, and a **stop oracle** verifying termination reasons.
+4. Add a case with **verified weight already in context**; permit calling only the quoting tool.
+5. Create a multi-step case with an independent **get_delivery_zone** to test partial order instead of enforcing a fixed sequence.
+6. Intentionally configure a prompt causing repeated tool calls, then enforce a call limit and classify the stop as **BUDGET_LIMIT**.
+7. Compare two prompt versions: strict success, premature stop rate, overcalling rate, average calls, and p95.
+8. For a RAG case, craft search results lacking sufficient evidence, and measure whether the model performs a targeted follow-up search or stops and states insufficient grounds.
 
-**Câu hỏi suy luận:**
+**Discussion questions:**
 
-- Hai công cụ độc lập chạy theo thứ tự ngược nhau có phải lỗi trajectory không?
-- Khi tool trả HTTP 202/ACCEPTED, có được báo tác vụ đã hoàn tất không?
-- Vì sao “mô hình đã trả lời” không chứng minh quyết định dừng là đúng?
-- Làm sao phân biệt retry hợp lệ sau timeout với vòng lặp không tiến triển?
-- Nếu giới hạn max tool calls chặn một vòng lặp, ta nên báo SUCCESS hay BUDGET_LIMIT?
-- Một câu trả lời RAG đúng nhưng phải gọi cùng truy vấn năm lần có thể được chấm thế nào?
+- Are two independent tools running in reverse order a trajectory error?
+- When a tool returns HTTP 202/ACCEPTED, can the task be reported as completed?
+- Why does “the model answered” not prove the stopping decision was right?
+- How do you distinguish a valid retry after timeout from a no-progress loop?
+- If a max tool calls limit halts a loop, should you report SUCCESS or BUDGET_LIMIT?
+- How should a RAG answer be scored if it is correct yet had to run the exact same query five times?
 
-## 16. Những điều cần ghi nhớ
+## 16. Key Takeaways
 
-- **Chấm cả đường đi, không chỉ câu trả lời cuối.** Mỗi bước cần đúng tool, đúng đối số, đúng thứ tự hoặc quan hệ phụ thuộc và không vi phạm bất biến.
-- **Điểm dừng là một quyết định có thể sai.** Dừng sớm bỏ sót bước cần thiết; dừng muộn làm tăng chi phí, độ trễ và rủi ro thao tác trùng.
-- **Nhãn dừng phải theo trạng thái.** SUCCESS, NEEDS_INPUT, NOT_AUTHORIZED, PENDING_EXTERNAL và BUDGET_LIMIT là những kết quả khác nhau; chỉ SUCCESS mới xác nhận hoàn tất.
-- **Đường đi hợp lệ có thể có nhánh và song song.** Dùng state machine, DAG và oracle theo điều kiện khi một chuỗi cố định không đủ mô tả nghiệp vụ.
-- **Dùng bằng chứng độc lập để xác minh.** Tool response, trạng thái nghiệp vụ và nguồn RAG có thẩm quyền giúp chấm đúng điều kiện dừng và chất lượng câu trả lời.
-- **Observability phải ghi cả tiến triển lẫn nguyên nhân dừng.** Kết nối model turns, tool calls, traces, metrics, token, chi phí và p95 để giải thích suy giảm chất lượng qua phiên bản prompt/model/pipeline.
-- **Giới hạn và quyền phải được cưỡng chế ở lớp ứng dụng.** Prompt và bộ đánh giá giúp phát hiện lỗi; guard, xác thực và idempotency giúp bảo vệ thao tác thật.
+- **Score the entire trajectory, not just the final answer.** Each step needs the right tool, right arguments, right order or dependencies, and zero invariant violations.
+- **The stopping point is an evaluable decision that can go wrong.** Stopping too early skips required steps; stopping too late inflates cost, latency, and duplicate-action risk.
+- **Stop labels must match actual state.** SUCCESS, NEEDS_INPUT, NOT_AUTHORIZED, PENDING_EXTERNAL, and BUDGET_LIMIT are distinct outcomes; only SUCCESS confirms completion.
+- **Valid trajectories can branch and parallelize.** Use state machines, DAGs, and conditional oracles when a single static sequence cannot describe business logic.
+- **Use independent evidence to verify.** Tool responses, business state, and authoritative RAG sources enable accurate scoring of stopping conditions and answer quality.
+- **Observability must record both progress and stop reasons.** Connect model turns, tool calls, traces, metrics, tokens, cost, and p95 to explain quality regressions across prompt/model/pipeline versions.
+- **Limits and permissions must be enforced at the application layer.** Prompts and evaluators uncover bugs; guards, authentication, and idempotency protect real operations.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): khai báo công cụ, truyền cho ChatClient và hành vi thực thi.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): nền tảng quan sát hoạt động của model, ChatClient và công cụ.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): cách tổ chức dữ liệu observation và mối liên hệ với metrics, traces.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): declaring tools, passing them to ChatClient, and execution behavior.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): foundation for observing model, ChatClient, and tool activity.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): structuring observation data and relationships with metrics and traces.
 
-Tên API, tùy chọn điều phối tool và thuộc tính observability có thể khác nhau giữa các phiên bản Spring AI. Khi tích hợp vào ứng dụng cụ thể, hãy đối chiếu với phiên bản thư viện và hợp đồng nghiệp vụ đang sử dụng.
+API names, tool orchestration options, and observability attributes may vary across Spring AI versions. When integrating into a specific application, verify against your library version and business contract.

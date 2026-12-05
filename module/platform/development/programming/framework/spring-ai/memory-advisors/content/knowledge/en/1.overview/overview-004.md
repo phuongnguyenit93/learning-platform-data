@@ -1,215 +1,215 @@
-# Advisor là gì và vai trò trong vòng đời yêu cầu ChatClient
+# What an Advisor Is and Its Role in the ChatClient Request Lifecycle
 
-> **Phạm vi bài học:** Spring AI, trọng tâm là cơ chế Advisor của **ChatClient** và cách cơ chế này tạo điểm mở rộng để quản lý ngữ cảnh hội thoại. Bài này đặt nền tảng cho việc sử dụng **ChatMemory**, **ChatMemoryRepository**, các Memory Advisor và, khi cần, **Vector Store** để ghi nhớ thông tin theo ngữ nghĩa.
+> **Lesson scope:** Spring AI, focusing on **ChatClient**'s Advisor mechanism and how it provides an extension point for managing conversation context. This lesson lays the foundation for using **ChatMemory**, **ChatMemoryRepository**, Memory Advisors, and, when needed, a **Vector Store** to remember information semantically.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Advisor giải quyết vấn đề gì và vì sao nó nằm ở lớp ChatClient thay vì trong bản thân mô hình ngôn ngữ.
-- Mô tả vòng đời một yêu cầu ChatClient: xây dựng yêu cầu, chạy chuỗi Advisor, gọi mô hình, xử lý phản hồi và trả kết quả.
-- Phân biệt xử lý trước/sau lời gọi, thứ tự thực thi Advisor, dữ liệu hội thoại và ngữ cảnh kỹ thuật.
-- Gắn Memory Advisor vào ChatClient, chỉ định conversation ID và giải thích nơi lịch sử được đọc/ghi.
-- Nhận diện các giới hạn thường gặp về streaming, cách ly dữ liệu người dùng, độ trễ, chi phí token và tính nhất quán.
+- Explain what problem an Advisor solves and why it lives in the ChatClient layer rather than inside the language model itself.
+- Describe the lifecycle of a ChatClient request: building the request, running the Advisor chain, calling the model, processing the response, and returning the result.
+- Distinguish pre/post-call processing, Advisor execution order, conversation data, and technical context.
+- Attach a Memory Advisor to ChatClient, specify a conversation ID, and explain where history is read/written.
+- Identify common limitations regarding streaming, user data isolation, latency, token cost, and consistency.
 
-## 2. Advisor là gì?
+## 2. What Is an Advisor?
 
-Trong Spring AI, **Advisor** là một thành phần mở rộng quy trình xử lý yêu cầu và phản hồi của **ChatClient**. Mỗi Advisor có thể nhận yêu cầu trước khi gửi đến mô hình, chuẩn bị hoặc điều chỉnh thông tin cho lời gọi tiếp theo, và xử lý phản hồi khi lời gọi đi ngược trở lại qua chuỗi.
+In Spring AI, an **Advisor** is a component that extends **ChatClient**'s request and response processing pipeline. Each Advisor can receive the request before it is sent to the model, prepare or adjust information for the next call, and process the response as the call returns back through the chain.
 
-Hãy hình dung một ứng dụng có chức năng trợ lý học tập. Người dùng lần lượt hỏi:
+Imagine an application with a study-assistant feature. A user asks in sequence:
 
-1. “Tôi đang học Spring AI.”
-2. “Vậy tôi nên bắt đầu từ khái niệm nào?”
+1. "I am learning Spring AI."
+2. "So which concept should I start with?"
 
-Câu thứ hai chứa từ “vậy”, nên để trả lời đúng ngữ cảnh, hệ thống cần biết nội dung trước đó. Mô hình không tự duy trì trạng thái cho mọi người dùng giữa các yêu cầu API độc lập. Ứng dụng cần quyết định **lưu những thông điệp nào**, **truy xuất cho cuộc hội thoại nào** và **đưa phần lịch sử nào vào lần gọi tiếp theo**. Memory Advisor là nơi đóng gói công việc này quanh ChatClient.
+The second sentence contains the word "so", so to answer in context, the system needs to know the prior content. Models do not automatically maintain state for every user across independent API requests. The application must decide **which messages to store**, **which conversation to retrieve for**, and **which portion of history to include in the next call**. A Memory Advisor encapsulates this work around ChatClient.
 
-Cơ chế Advisor không dành riêng cho bộ nhớ. Nó cũng có thể hỗ trợ quan sát độ trễ, chuẩn bị ngữ cảnh truy xuất tài liệu (RAG), áp dụng chính sách, điều chỉnh prompt hoặc xử lý kết quả. Điểm chung là chúng tham gia **quy trình gọi ChatClient** thông qua hợp đồng của Advisor.
+The Advisor mechanism is not exclusive to memory. It can also support latency observability, preparing document retrieval context (RAG), enforcing policies, adjusting prompts, or post-processing results. What they share is participation in the **ChatClient invocation pipeline** through the Advisor contract.
 
-| Thành phần | Vai trò chính | Có tự nhớ lịch sử hội thoại không? |
+| Component | Main Role | Does It Remember Conversation History on Its Own? |
 | --- | --- | --- |
-| **ChatClient** | API cấp ứng dụng để tạo prompt, cấu hình lời gọi và nhận kết quả từ ChatModel. | Không tự bảo đảm lưu lịch sử qua các yêu cầu độc lập. |
-| **ChatModel** | Giao tiếp với mô hình AI, xử lý yêu cầu sinh phản hồi. | Mỗi lời gọi phụ thuộc dữ liệu được gửi đến và khả năng của provider. |
-| **Advisor** | Can thiệp vào quy trình trước và/hoặc sau khi gọi mô hình; kết hợp nhiều hành vi theo chuỗi. | Chỉ khi Advisor được thiết kế để làm việc đó. |
-| **ChatMemory** | API lưu, lấy và xóa thông điệp theo cuộc hội thoại. | Có, trong phạm vi cấu hình của ứng dụng. |
-| **ChatMemoryRepository** | Lớp lưu trữ các thông điệp phía sau ChatMemory. | Phụ thuộc loại repository và cơ chế lưu trữ. |
-| **Vector Store** | Lưu embedding và truy xuất thông tin tương tự về ngữ nghĩa. | Có thể làm nền cho bộ nhớ ngữ nghĩa, nhưng không mặc nhiên thay thế lịch sử tuần tự. |
+| **ChatClient** | Application-level API for building prompts, configuring calls, and receiving results from ChatModel. | Does not automatically guarantee history persistence across independent requests. |
+| **ChatModel** | Communicates with the AI model and processes response-generation requests. | Each call depends on the data sent to it and the provider's capabilities. |
+| **Advisor** | Intercepts the pipeline before and/or after calling the model; composes multiple behaviors in a chain. | Only when the Advisor is designed to do so. |
+| **ChatMemory** | API for storing, retrieving, and clearing messages per conversation. | Yes, within the bounds of the application's configuration. |
+| **ChatMemoryRepository** | Storage layer backing ChatMemory messages. | Depends on the repository type and storage mechanism. |
+| **Vector Store** | Stores embeddings and retrieves semantically similar information. | Can underpin semantic memory, but does not inherently replace sequential history. |
 
-**Ý chính:** Advisor là **cơ chế tích hợp hành vi**; ChatMemory và các kho dữ liệu là **nơi quản lý nội dung ghi nhớ**. Một Advisor có thể dùng ChatMemory, nhưng bản thân thuật ngữ Advisor không đồng nghĩa với bộ nhớ.
+**Key point:** An Advisor is a **behavior integration mechanism**; ChatMemory and data stores are **where remembered content is managed**. An Advisor may use ChatMemory, but the term Advisor itself is not synonymous with memory.
 
-## 3. Advisor nằm ở đâu trong vòng đời ChatClient?
+## 3. Where Does an Advisor Sit in the ChatClient Lifecycle?
 
-Giả sử ứng dụng khai báo hai Advisor: **A** để đo thời gian và **B** để bổ sung lịch sử hội thoại. Khi ứng dụng gửi yêu cầu, các Advisor tạo thành một chuỗi bao quanh lời gọi bên dưới.
+Suppose an application declares two Advisors: **A** to measure timing and **B** to attach conversation history. When the application sends a request, the Advisors form a chain wrapping the underlying call.
 
 ~~~mermaid
 flowchart TD
-    U["Ứng dụng nhận câu hỏi và conversation ID"]
-    C["ChatClient tạo request từ prompt và cấu hình"]
-    A1["Advisor A: xử lý trước"]
-    B1["Advisor B: lấy lịch sử, chuẩn bị prompt"]
-    M["ChatModel / nhà cung cấp mô hình"]
-    B2["Advisor B: xử lý phản hồi, cập nhật bộ nhớ"]
-    A2["Advisor A: ghi nhận thời gian"]
-    R["ChatClient trả kết quả cho ứng dụng"]
+    U["Application receives question and conversation ID"]
+    C["ChatClient builds request from prompt and config"]
+    A1["Advisor A: pre-processing"]
+    B1["Advisor B: fetch history, prepare prompt"]
+    M["ChatModel / model provider"]
+    B2["Advisor B: process response, update memory"]
+    A2["Advisor A: record duration"]
+    R["ChatClient returns result to application"]
 
     U --> C --> A1 --> B1 --> M
     M --> B2 --> A2 --> R
 ~~~
 
-Sơ đồ mô tả **luồng logic**: mỗi Advisor được quyền thực hiện công việc trước khi chuyển tiếp và sau khi nhận kết quả. Vị trí, thời điểm ghi bộ nhớ và những trường dữ liệu được thay đổi phụ thuộc cách triển khai cụ thể của Advisor.
+The diagram depicts the **logical flow**: each Advisor is permitted to perform work before forwarding and after receiving the result. The exact position, timing of memory writes, and modified data fields depend on the specific Advisor implementation.
 
-### 3.1. Tám bước của một yêu cầu
+### 3.1. Eight Steps of a Request
 
-1. **Ứng dụng xác định ngữ cảnh nghiệp vụ:** ai đang hỏi, thuộc tenant nào, cuộc hội thoại nào, chính sách nào áp dụng. Các thông tin này phải được xác thực ở phía máy chủ.
-2. **Tạo lời gọi ChatClient:** thiết lập system/user message, cấu hình mô hình, tham số tùy chọn và các Advisor mặc định hoặc dành riêng cho yêu cầu hiện tại.
-3. **Khởi tạo chuỗi Advisor:** ChatClient sắp xếp và thực thi các Advisor tương ứng với kiểu gọi đồng bộ hoặc streaming.
-4. **Xử lý chiều đi:** Advisor có thể đọc tham số, truy xuất bộ nhớ, thêm thông điệp, bổ sung tài liệu hoặc đo thời gian.
-5. **Gọi mô hình:** khi chuỗi tiếp tục đến điểm cuối, ChatModel nhận prompt đã được chuẩn bị và gọi provider.
-6. **Nhận kết quả:** câu trả lời của mô hình quay lại qua các Advisor theo chiều ngược.
-7. **Xử lý chiều về:** Advisor có thể ghi thông điệp mới vào bộ nhớ, bổ sung thông tin theo dõi hoặc xử lý lỗi theo hợp đồng hỗ trợ.
-8. **Trả kết quả:** ứng dụng nhận nội dung và/hoặc metadata thông qua API của ChatClient.
+1. **Application establishes business context:** who is asking, which tenant, which conversation, and which policies apply. This information must be verified server-side.
+2. **Build the ChatClient call:** configure system/user messages, model settings, optional parameters, and default or request-specific Advisors.
+3. **Initialize the Advisor chain:** ChatClient orders and executes the Advisors corresponding to synchronous or streaming invocation.
+4. **Outbound processing:** an Advisor can read parameters, retrieve memory, append messages, inject documents, or measure timing.
+5. **Call the model:** when the chain reaches the end, ChatModel receives the prepared prompt and invokes the provider.
+6. **Receive the result:** the model's response flows back through the Advisors in reverse order.
+7. **Inbound processing:** an Advisor can write new messages to memory, add observability metadata, or handle errors per its supported contract.
+8. **Return the result:** the application receives content and/or metadata via ChatClient's API.
 
-Ví dụ với chuỗi A rồi B:
+Example with chain A then B:
 
 ~~~text
-Chiều đi:    A.before -> B.before -> ChatModel
-Chiều về:    ChatModel -> B.after -> A.after
+Outbound:   A.before -> B.before -> ChatModel
+Inbound:    ChatModel -> B.after -> A.after
 ~~~
 
-Đây là **cơ chế bao lồng**: Advisor bên ngoài bao quanh Advisor bên trong. Điều đó ảnh hưởng đến việc đo thời gian, thao tác với prompt và việc dữ liệu nào đã có sẵn ở từng điểm.
+This is a **nested wrapping mechanism**: outer Advisors wrap inner Advisors. That affects timing measurements, prompt mutations, and what data is already available at each point.
 
-### 3.2. Thứ tự Advisor quyết định kết quả
+### 3.2. Advisor Order Determines the Outcome
 
-Advisor có thứ tự thực thi (thường biểu diễn qua phương thức **getOrder()**). Theo cơ chế sắp xếp thông dụng của Spring AI, giá trị thứ tự nhỏ hơn sẽ chạy sớm hơn ở chiều yêu cầu; chiều phản hồi quay về theo thứ tự ngược.
+Advisors have an execution order (typically expressed via the **getOrder()** method). Under Spring AI's standard ordering convention, a smaller order value runs earlier on the request path; the response path unwinds in reverse order.
 
-Chẳng hạn:
+For example:
 
-| Advisor | Order | Chiều yêu cầu | Chiều phản hồi |
+| Advisor | Order | Request Path | Response Path |
 | --- | ---: | --- | --- |
-| A – ghi nhận thời gian | 0 | Trước B | Sau B |
-| B – bộ nhớ hội thoại | 10 | Sau A | Trước A |
+| A – timing | 0 | Before B | After B |
+| B – conversation memory | 10 | After A | Before A |
 
-Nếu A bao ngoài B, thời gian mà A đo thường bao gồm thao tác bộ nhớ bên trong B và lời gọi mô hình. Nếu đặt A ở trong B, thời gian đo có thể không bao gồm một phần công việc đọc/ghi bộ nhớ của B.
+If A wraps outside B, the duration measured by A typically includes B's internal memory operations and the model call. If A is placed inside B, the measured time may exclude part of B's memory read/write work.
 
-**Không mặc định rằng các Advisor có thể tùy ý hoán đổi.** Ví dụ, Advisor kiểm tra quyền truy cập cần chạy trước khi cho phép một Advisor truy xuất dữ liệu nhạy cảm; Advisor đo thời gian ở phía ngoài cần thấy toàn bộ thời gian của công việc phía trong. Khi ghép nhiều Advisor, phải xét thứ tự, dữ liệu dùng chung và từng kiểu gọi.
+**Do not assume Advisors can be swapped arbitrarily.** For instance, an access-control Advisor must run before allowing an Advisor to retrieve sensitive data; an outer timing Advisor needs to observe the entire duration of inner work. When combining multiple Advisors, consider ordering, shared data, and each invocation mode.
 
-### 3.3. Advisor có thể không chuyển tiếp
+### 3.3. An Advisor Can Choose Not to Forward
 
-Một Advisor thường gọi bước kế tiếp trong chuỗi. Tuy nhiên, một triển khai có thể chủ động trả kết quả sớm, từ chối yêu cầu hoặc ném lỗi khi vi phạm điều kiện. Trong trường hợp này, những Advisor phía sau và lời gọi mô hình có thể không diễn ra. Vì vậy, khi tự viết Advisor, cần biết rõ điều kiện nào cho phép dừng chuỗi và bảo đảm ứng dụng xử lý phản hồi/lỗi đúng cách.
+An Advisor usually invokes the next step in the chain. However, an implementation may proactively return an early result, reject the request, or throw an error when a condition is violated. In that case, downstream Advisors and the model call may not run at all. Therefore, when writing a custom Advisor, be clear about which conditions allow halting the chain and ensure the application handles the response/error properly.
 
-## 4. Hai hướng xử lý: call và stream
+## 4. Two Execution Paths: call and stream
 
-ChatClient thường được dùng theo hai hình thức:
+ChatClient is commonly used in two forms:
 
 ~~~java
 String answer = chatClient.prompt()
-    .user("Giải thích khái niệm Advisor")
+    .user("Explain the Advisor concept")
     .call()
     .content();
 ~~~
 
-Ở luồng **call**, ứng dụng đợi kết quả hoàn chỉnh rồi sử dụng. Một custom Advisor phục vụ luồng này có thể thực hiện hành vi trước và sau lời gọi đồng bộ.
+In the **call** path, the application waits for the complete result before using it. A custom Advisor serving this path can perform behavior before and after the synchronous call.
 
 ~~~java
 Flux<String> chunks = chatClient.prompt()
-    .user("Giải thích khái niệm Advisor")
+    .user("Explain the Advisor concept")
     .stream()
     .content();
 ~~~
 
-Ở luồng **stream**, ứng dụng nhận dữ liệu dần theo một reactive stream. Việc thực thi thường diễn ra khi có subscription, có thể kết thúc bình thường, lỗi hoặc bị hủy giữa chừng.
+In the **stream** path, the application receives data incrementally via a reactive stream. Execution typically occurs upon subscription and may complete normally, error out, or be canceled mid-stream.
 
-Trong API Advisor hiện đại của Spring AI, hai hợp đồng quan trọng là:
+In Spring AI's modern Advisor API, two important contracts are:
 
-- **CallAdvisor:** xử lý một yêu cầu đồng bộ qua phương thức **adviseCall(...)**, chuyển tiếp bằng **CallAdvisorChain.nextCall(...)** và nhận đối tượng phản hồi của ChatClient.
-- **StreamAdvisor:** xử lý luồng qua **adviseStream(...)**, chuyển tiếp bằng **StreamAdvisorChain.nextStream(...)** và làm việc với **Flux** phản hồi.
+- **CallAdvisor:** handles a synchronous request via **adviseCall(...)**, forwards via **CallAdvisorChain.nextCall(...)**, and receives the ChatClient response object.
+- **StreamAdvisor:** handles streaming via **adviseStream(...)**, forwards via **StreamAdvisorChain.nextStream(...)**, and works with a **Flux** of responses.
 
-Một triển khai chỉ hỗ trợ **CallAdvisor** không tự nhiên cung cấp cùng hành vi cho **stream()**. Khi yêu cầu cả hai chế độ, cần chọn Advisor hỗ trợ cả hai hoặc triển khai luồng tương ứng. Đặc biệt, đừng giả định rằng hủy stream giữa chừng sẽ sinh ra một câu trả lời hoàn chỉnh để lưu vào bộ nhớ; điều này phụ thuộc chính sách và cách triển khai.
+An implementation that only supports **CallAdvisor** does not automatically provide the same behavior for **stream()**. When both modes are required, pick an Advisor that supports both or implement the corresponding streaming path. In particular, do not assume that canceling a stream mid-way produces a complete answer to store in memory; this depends on policy and implementation.
 
-> **Lưu ý phiên bản:** Tên interface và chữ ký API Advisor có thay đổi giữa các thế hệ Spring AI. Ví dụ Java trong bài minh họa kiểu API sử dụng **CallAdvisor** và **StreamAdvisor**. Khi làm việc trong dự án thực tế, đối chiếu tài liệu với đúng phiên bản Spring AI đang dùng.
+> **Version note:** Advisor interface names and API signatures have evolved across Spring AI generations. The Java examples in this lesson illustrate the API style using **CallAdvisor** and **StreamAdvisor**. When working in a real project, cross-check the documentation for your exact Spring AI version.
 
-## 5. Request, response và context: ba thứ dễ nhầm lẫn
+## 5. Request, Response, and Context: Three Things Easily Confused
 
-Advisor có thể tiếp cận một đối tượng yêu cầu của ChatClient và trả về một đối tượng phản hồi của ChatClient. Các cấu trúc đó chứa thông tin cần thiết để tiếp tục xử lý, bao gồm dữ liệu prompt và **context** dành cho quá trình thực thi Advisor.
+An Advisor can access a ChatClient request object and return a ChatClient response object. Those structures hold the information needed to continue processing, including prompt data and the **context** intended for Advisor execution.
 
-Cần phân biệt:
+Distinguish between:
 
-1. **Thông điệp gửi đến mô hình:** system/user/assistant messages hoặc prompt sau khi được chuẩn bị. Nội dung này mới tác động trực tiếp đến câu trả lời và thường chiếm token.
-2. **Context của Advisor:** metadata và tham số trao đổi trong quy trình xử lý của ChatClient, ví dụ conversation ID. Một giá trị ở context **không tự động trở thành** nội dung prompt nếu không có thành phần chuyển nó vào prompt.
-3. **Lịch sử lưu trữ:** thông điệp nằm trong ChatMemoryRepository hoặc nguồn lưu trữ khác giữa các lần gọi. Chúng chỉ được sử dụng cho lần gọi mới khi có cơ chế chọn và đưa chúng vào yêu cầu.
+1. **Messages sent to the model:** system/user/assistant messages or the prepared prompt. Only this content directly influences the answer and typically consumes tokens.
+2. **Advisor context:** metadata and parameters exchanged within ChatClient's processing pipeline, such as conversation ID. A value in context **does not automatically become** prompt content unless a component moves it into the prompt.
+3. **Stored history:** messages sitting in ChatMemoryRepository or another store between calls. They are only used for a new call when a mechanism selects and inserts them into the request.
 
-Ví dụ, một conversation ID có giá trị **course-room-42** không phải là nội dung mà mô hình bắt buộc phải đọc. Đó là **khóa** để Memory Advisor truy xuất đúng nhóm thông điệp. Muốn hệ thống nhớ cuộc hội thoại, cần sử dụng khóa nhất quán, cấu hình Memory Advisor, và duy trì kho lưu trữ phù hợp.
+For example, a conversation ID value like **course-room-42** is not content the model must read. It is a **key** for the Memory Advisor to retrieve the right message group. To make the system remember the conversation, you must use a consistent key, configure a Memory Advisor, and maintain an appropriate repository.
 
-Sự phân biệt này giúp tránh hai lỗi:
+This distinction helps avoid two mistakes:
 
-- Chỉ gắn conversation ID vào metadata rồi mặc định mô hình đã có lịch sử.
-- Tự sao chép toàn bộ lịch sử vào user message trong khi Memory Advisor cũng thêm lịch sử, làm trùng prompt và tăng token.
+- Simply attaching a conversation ID to metadata and assuming the model already has the history.
+- Manually copying the entire history into the user message while a Memory Advisor also appends history, duplicating the prompt and inflating tokens.
 
-## 6. Memory Advisor sử dụng cơ chế Advisor như thế nào?
+## 6. How Does a Memory Advisor Use the Advisor Mechanism?
 
-Đây là trường hợp trực tiếp của module **SPRING_AI_MEMORY_ADVISORS**: dùng Advisor để quản lý ngữ cảnh hội thoại quanh ChatClient.
+This is the direct use case of the **SPRING_AI_MEMORY_ADVISORS** module: using an Advisor to manage conversation context around ChatClient.
 
-Một vòng lặp hội thoại điển hình:
+A typical conversation loop:
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant User as Người dùng
-    participant App as Ứng dụng
+    participant User as User
+    participant App as Application
     participant Advisor as Memory Advisor
     participant Mem as ChatMemory
     participant Repo as ChatMemoryRepository
     participant Model as ChatModel
 
-    User->>App: Gửi câu hỏi + conversation ID
+    User->>App: Send question + conversation ID
     App->>Advisor: ChatClient request
-    Advisor->>Mem: Lấy lịch sử theo conversation ID
-    Mem->>Repo: Đọc các thông điệp đã lưu
-    Repo-->>Mem: Lịch sử
-    Mem-->>Advisor: Lịch sử được chọn
-    Advisor->>Model: Prompt có ngữ cảnh phù hợp
-    Model-->>Advisor: Phản hồi
-    Advisor->>Mem: Thêm thông điệp cần ghi nhớ
-    Mem->>Repo: Lưu / áp dụng chính sách cửa sổ
-    Advisor-->>App: Kết quả
-    App-->>User: Trả lời
+    Advisor->>Mem: Retrieve history by conversation ID
+    Mem->>Repo: Read stored messages
+    Repo-->>Mem: History
+    Mem-->>Advisor: Selected history
+    Advisor->>Model: Prompt with relevant context
+    Model-->>Advisor: Response
+    Advisor->>Mem: Add messages to remember
+    Mem->>Repo: Save / apply window policy
+    Advisor-->>App: Result
+    App-->>User: Answer
 ~~~
 
-Sơ đồ thể hiện ý tưởng tổng quát cho một lượt hỏi–đáp hoàn chỉnh. Một số triển khai có thể khác ở thứ tự ghi thông điệp, cách lọc lịch sử, cách xử lý lỗi và cách lưu phản hồi khi streaming.
+The diagram illustrates the general idea for one complete Q&A turn. Specific implementations may differ in message write order, history filtering, error handling, and saving responses during streaming.
 
-### 6.1. Vai trò từng thành phần
+### 6.1. Role of Each Component
 
-**ChatMemory** cung cấp giao diện thao tác trên các thông điệp theo cuộc hội thoại. Ứng dụng hoặc Advisor có thể thêm, lấy hoặc xóa dữ liệu thông qua giao diện này.
+**ChatMemory** provides an interface for operating on messages per conversation. The application or an Advisor can add, retrieve, or clear data through this interface.
 
-**ChatMemoryRepository** là nơi lưu trữ mà ChatMemory sử dụng. Một repository trong RAM thuận tiện cho ví dụ, nhưng khi tiến trình dừng thì dữ liệu không còn; repository có lưu trữ bền vững phù hợp hơn cho dịch vụ thực tế.
+**ChatMemoryRepository** is the storage used by ChatMemory. An in-RAM repository is convenient for examples, but data is lost when the process stops; a durable repository is better suited for real services.
 
-**MessageWindowChatMemory** là ví dụ về chính sách bộ nhớ theo cửa sổ. Tham số **maxMessages** giới hạn số **thông điệp**, không phải số “lượt” hỏi–đáp và cũng không phải giới hạn token. Hai thông điệp user và assistant thường tương ứng một lượt, nhưng số lượng thực tế có thể khác khi xuất hiện các loại message khác.
+**MessageWindowChatMemory** is an example of a windowed memory policy. The **maxMessages** parameter caps the number of **messages**, not the number of Q&A "turns" and not a token limit. Two messages—user and assistant—usually correspond to one turn, though the actual count can differ when other message types appear.
 
-**Memory Advisor** kết nối hai thế giới: nhìn thấy yêu cầu ChatClient, lấy phần bộ nhớ liên quan để chuẩn bị prompt, rồi cập nhật bộ nhớ theo thiết kế của Advisor.
+**Memory Advisor** bridges the two worlds: it observes the ChatClient request, fetches the relevant memory portion to prepare the prompt, and then updates memory according to the Advisor's design.
 
-### 6.2. Ba hướng tích hợp bộ nhớ thường gặp
+### 6.2. Three Common Memory Integration Approaches
 
-| Hướng | Cách cung cấp ngữ cảnh | Phù hợp khi | Giới hạn cần lưu ý |
+| Approach | How Context Is Provided | Best Suited When | Limitations to Note |
 | --- | --- | --- | --- |
-| **MessageChatMemoryAdvisor** | Đưa lịch sử dưới dạng các message của hội thoại. | Chatbot cần tham chiếu các lượt gần đây và giữ vai trò người nói. | Số message/token tăng khi cuộc hội thoại dài; cần chính sách cửa sổ. |
-| **PromptChatMemoryAdvisor** | Đưa nội dung bộ nhớ vào phần văn bản prompt theo cơ chế của Advisor. | Tình huống cần biểu diễn lịch sử dưới dạng khối văn bản. | Ranh giới vai trò có thể kém rõ hơn; cần tránh xem văn bản lịch sử là chỉ thị đáng tin cậy. |
-| **VectorStoreChatMemoryAdvisor** | Truy xuất thông tin tương tự về ngữ nghĩa từ Vector Store. | Muốn nhắc lại chi tiết liên quan từ nội dung đã có, kể cả không nằm trong các lượt gần nhất. | Kết quả phụ thuộc embedding, chiến lược truy xuất, lọc quyền truy cập và chất lượng dữ liệu; không bảo đảm đúng trình tự thời gian. |
+| **MessageChatMemoryAdvisor** | Injects history as structured conversation messages. | A chatbot needs to reference recent turns and preserve speaker roles. | Message/token count grows as conversations lengthen; requires a window policy. |
+| **PromptChatMemoryAdvisor** | Inserts memory content into prompt text according to the Advisor's mechanism. | Scenarios requiring history represented as a text block. | Role boundaries may be less distinct; avoid treating history text as trusted instructions. |
+| **VectorStoreChatMemoryAdvisor** | Retrieves semantically similar information from a Vector Store. | Recalling relevant details from existing content, even outside recent turns. | Results depend on embeddings, retrieval strategy, access-control filtering, and data quality; chronological order is not guaranteed. |
 
-Các lớp Advisor và khả năng hỗ trợ cụ thể cần được kiểm tra theo phiên bản Spring AI của dự án. Trong thực tế có thể kết hợp lịch sử gần nhất với truy xuất ngữ nghĩa, nhưng phải có chiến lược loại bỏ trùng lặp, ưu tiên thông tin mới và giới hạn token.
+Specific Advisor classes and capabilities must be checked against your project's Spring AI version. In practice, recent history can be combined with semantic retrieval, provided there is a strategy for deduplication, prioritizing fresh info, and bounding tokens.
 
-### 6.3. Cửa sổ hội thoại khác truy xuất ngữ nghĩa
+### 6.3. Conversation Window vs. Semantic Retrieval
 
-Giả sử một cuộc trò chuyện kéo dài 100 thông điệp. Ở thông điệp thứ 5, người dùng cho biết họ muốn ví dụ bằng Java; ở thông điệp thứ 99, họ hỏi “hãy nhắc lại ngôn ngữ ví dụ tôi đã chọn”.
+Suppose a conversation spans 100 messages. On message 5, the user states they want examples in Java; on message 99, they ask "remind me which example language I chose".
 
-- Với cửa sổ gần nhất 20 thông điệp, chi tiết ở thông điệp thứ 5 có thể không còn trong prompt. Việc có lưu nguyên bản trong repository hay không phụ thuộc chính sách bộ nhớ; đừng nhầm “không có trong prompt” với “đã bị xóa khỏi mọi nơi”.
-- Với bộ nhớ ngữ nghĩa, thông tin ở thông điệp thứ 5 có thể được truy xuất nếu nó đã được lưu và truy vấn đủ tương đồng. Tuy nhiên, truy xuất tương đồng có thể bỏ sót, lấy nhầm hoặc trả về thông tin đã lỗi thời.
+- With a window of the 20 most recent messages, the detail from message 5 may no longer be in the prompt. Whether the original remains in the repository depends on the memory policy; do not confuse "not in the prompt" with "deleted everywhere".
+- With semantic memory, the information from message 5 may be retrieved if it was stored and the query is sufficiently similar. However, similarity retrieval can miss, pull the wrong snippet, or return outdated information.
 
-Do đó, không nên dùng Vector Store như một sổ cái chuẩn cho trạng thái nghiệp vụ cần độ chính xác tuyệt đối. Với các giá trị quan trọng như quyền, số dư hoặc cấu hình hiện hành, hãy truy vấn nguồn dữ liệu có thẩm quyền.
+Therefore, do not use a Vector Store as an authoritative ledger for business state requiring absolute accuracy. For critical values such as permissions, balances, or current configuration, query the authoritative data source.
 
-## 7. Ví dụ hoàn chỉnh: gắn MessageChatMemoryAdvisor với ChatClient
+## 7. Complete Example: Attaching MessageChatMemoryAdvisor to ChatClient
 
-Ví dụ dưới đây minh họa một ứng dụng Spring Boot có ChatModel đã được cấu hình. Ứng dụng dùng repository trong bộ nhớ cho mục đích học tập, một cửa sổ 20 message và conversation ID được truyền vào từng yêu cầu.
+The example below illustrates a Spring Boot application with an already configured ChatModel. The app uses an in-memory repository for learning purposes, a 20-message window, and a conversation ID passed on each request.
 
-### 7.1. Cấu hình bộ nhớ và ChatClient
+### 7.1. Configuring Memory and ChatClient
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -248,14 +248,14 @@ public class AssistantConfiguration {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- **ChatMemoryRepository** giữ các thông điệp cho ví dụ. Dữ liệu mất khi ứng dụng khởi động lại; nếu chạy nhiều instance, mỗi instance có thể có lịch sử khác nhau.
-- **MessageWindowChatMemory** áp dụng chiến lược giữ tối đa số thông điệp trong cửa sổ đã cấu hình.
-- **defaultAdvisors(...)** đưa Memory Advisor vào các lời gọi qua ChatClient này, giúp logic bộ nhớ được tái sử dụng.
-- **ChatClient.Builder** được Spring AI cung cấp khi dự án có cấu hình ChatModel và starter tương ứng. Cần có dependency Spring AI phù hợp với provider đang sử dụng.
+- **ChatMemoryRepository** holds messages for the example. Data is lost on application restart; when running multiple instances, each instance may hold different histories.
+- **MessageWindowChatMemory** applies the policy of retaining up to the configured number of messages in the window.
+- **defaultAdvisors(...)** attaches the Memory Advisor to calls through this ChatClient, allowing memory logic to be reused.
+- **ChatClient.Builder** is provided by Spring AI when the project has a ChatModel configuration and corresponding starter. A Spring AI dependency matching your provider is required.
 
-### 7.2. Gửi yêu cầu theo conversation ID
+### 7.2. Sending Requests by Conversation ID
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -274,11 +274,11 @@ public class LearningAssistant {
     public String ask(String conversationId, String question) {
         if (conversationId == null || conversationId.isBlank()) {
             throw new IllegalArgumentException(
-                    "conversationId khong duoc rong");
+                    "conversationId must not be blank");
         }
         if (question == null || question.isBlank()) {
             throw new IllegalArgumentException(
-                    "question khong duoc rong");
+                    "question must not be blank");
         }
 
         return chatClient.prompt()
@@ -291,39 +291,39 @@ public class LearningAssistant {
 }
 ~~~
 
-Phần quan trọng nhất là lời gọi **advisors(spec -> spec.param(...))**. Nó cung cấp khóa để Memory Advisor biết đang thao tác với hội thoại nào. Cùng một **conversationId** ở các lần gọi cho phép truy xuất chuỗi lịch sử tương ứng.
+The most important part is the call **advisors(spec -> spec.param(...))**. It supplies the key so the Memory Advisor knows which conversation it is operating on. Passing the same **conversationId** across calls allows retrieving the corresponding history sequence.
 
-**Conversation ID cần được kiểm soát từ máy chủ.** Trong ứng dụng nhiều người dùng, không nên tin hoàn toàn conversation ID do trình duyệt gửi lên: trước khi gọi ChatClient phải kiểm tra người dùng hiện tại có quyền truy cập cuộc hội thoại đó hay không, và cần chiến lược đặt khóa hoặc cách ly theo tenant.
+**Conversation IDs must be controlled by the server.** In multi-user applications, never blindly trust a conversation ID sent by the browser: before calling ChatClient, verify that the current user has access to that conversation, and establish a keying or tenant-isolation strategy.
 
-### 7.3. Quan sát qua ba lượt hỏi
+### 7.3. Observing Across Three Turns
 
-Ví dụ giả định ứng dụng gọi:
+Suppose the application calls:
 
 ~~~java
-assistant.ask("session-alice", "Tôi muốn học Spring AI bằng Java.");
-assistant.ask("session-alice", "Tôi vừa nói muốn học bằng ngôn ngữ nào?");
-assistant.ask("session-bob", "Tôi vừa nói muốn học bằng ngôn ngữ nào?");
+assistant.ask("session-alice", "I want to learn Spring AI with Java.");
+assistant.ask("session-alice", "Which language did I just say I want to learn with?");
+assistant.ask("session-bob", "Which language did I just say I want to learn with?");
 ~~~
 
-Kỳ vọng về **ngữ cảnh được cung cấp**:
+Expected **context provided**:
 
-| Lời gọi | Lịch sử theo khóa | Điều hệ thống có thể sử dụng |
+| Call | History by Key | What the System Can Use |
 | --- | --- | --- |
-| Alice, lượt 1 | Chưa có | Chỉ thông điệp hiện tại. |
-| Alice, lượt 2 | Có thông điệp lượt 1 | Chi tiết “bằng Java” ở lượt trước. |
-| Bob, lượt 1 | Không có lịch sử của Alice | Không được suy ra sở thích của Alice từ bộ nhớ của Bob. |
+| Alice, turn 1 | None yet | Only the current message. |
+| Alice, turn 2 | Contains turn 1 message | The detail "with Java" from the previous turn. |
+| Bob, turn 1 | Does not have Alice's history | Must not infer Alice's preference from Bob's memory. |
 
-Mô hình có thể diễn đạt câu trả lời khác nhau ở mỗi lần thử, vì vậy cách kiểm chứng chính xác hơn là **xem các message được đưa vào prompt hoặc truy xuất bộ nhớ** trong môi trường kiểm thử có kiểm soát. Tránh kết luận tính đúng đắn chỉ dựa trên một chuỗi câu trả lời được tạo ngẫu nhiên.
+The model may phrase its answer differently on each run, so a more accurate verification method is to **inspect the messages injected into the prompt or retrieved from memory** in a controlled test environment. Avoid concluding correctness based solely on one randomly generated response string.
 
-### 7.4. Thêm Advisor tùy từng lời gọi
+### 7.4. Adding Advisors Per Call
 
-Ngoài cấu hình mặc định của ChatClient, có thể gắn Advisor cho một yêu cầu cụ thể qua **prompt().advisors(...)**. Ví dụ trong cùng một hệ thống, chỉ một số loại yêu cầu mới cần truy xuất ngữ nghĩa. Khi đó, tổ chức danh sách Advisor và context theo loại yêu cầu sẽ giúp giới hạn chi phí và dữ liệu được truy cập.
+Beyond ChatClient's default configuration, you can attach an Advisor for a specific request via **prompt().advisors(...)**. For example, within the same system, only certain request types may require semantic retrieval. Organizing the Advisor list and context by request type helps bound cost and accessed data.
 
-Đừng đăng ký lặp cùng một Memory Advisor ở cả cấu hình mặc định và từng lời gọi nếu mục đích chỉ là ghi nhớ một lần. Điều đó có thể dẫn đến truy xuất hoặc chèn thông tin trùng nhau, tùy cơ chế thực thi và phiên bản.
+Do not register the same Memory Advisor twice in both the default configuration and per-call configuration if the goal is to remember once. Doing so can cause duplicate retrieval or insertion depending on the execution mechanism and version.
 
-## 8. Tự viết một Advisor: đo độ trễ cho call()
+## 8. Writing a Custom Advisor: Measuring Latency for call()
 
-Hiểu cách tự viết Advisor giúp nhìn rõ nguyên lý chuỗi. Ví dụ **LatencyAdvisor** dưới đây đo thời gian của phần xử lý bên trong nó. Nó không đọc nội dung prompt, câu trả lời hay lịch sử người dùng.
+Understanding how to write a custom Advisor clarifies the chain principle. The **LatencyAdvisor** example below measures the duration of processing inside it. It does not read prompt contents, answers, or user history.
 
 ~~~java
 import org.slf4j.Logger;
@@ -365,7 +365,7 @@ public final class LatencyAdvisor implements CallAdvisor {
 }
 ~~~
 
-Đăng ký cùng Memory Advisor:
+Registering alongside the Memory Advisor:
 
 ~~~java
 @Bean
@@ -377,129 +377,129 @@ ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
 }
 ~~~
 
-Trong ví dụ, **getOrder() = 0** cho LatencyAdvisor khiến nó thường chạy ở lớp ngoài so với Advisor có order lớn hơn. Muốn kết luận chính xác khoảng thời gian đo bao gồm phần nào, cần xác nhận order của các Advisor đã đăng ký trong phiên bản thực tế.
+In this example, **getOrder() = 0** on LatencyAdvisor typically makes it run in an outer layer relative to Advisors with a higher order value. To determine exactly what the measured interval covers, verify the order of all registered Advisors in your actual version.
 
-**Vì sao dùng try/finally?** Nếu phần gọi phía trong ném exception, đoạn finally vẫn được thực thi để ghi nhận thời gian. Tuy nhiên, đây chỉ là mã cho **call()**. Với **stream()**, cần một StreamAdvisor riêng và đo trong vòng đời reactive stream (bao gồm hoàn thành, lỗi hoặc hủy). Chỉ đo lúc xây dựng Flux sẽ không phản ánh đúng thời gian sinh phản hồi.
+**Why use try/finally?** If an inner call throws an exception, the `finally` block still executes to record the duration. However, this code only covers **call()**. For **stream()**, a separate StreamAdvisor is required to measure across the reactive stream lifecycle (including completion, error, or cancellation). Measuring only when constructing the Flux will not reflect the true response-generation time.
 
-Có thể mở rộng thành Advisor phân loại lỗi, bổ sung nhãn thống kê hoặc làm giàu context; nhưng khi log không nên ghi nguyên văn câu hỏi, lịch sử hay thông tin cá nhân nếu không có lý do và chính sách dữ liệu rõ ràng.
+You can extend Advisors to classify errors, attach metric tags, or enrich context; however, when logging, do not record verbatim questions, history, or personal data without clear justification and data policy compliance.
 
-## 9. Những quyết định quan trọng khi kết hợp nhiều Advisor
+## 9. Key Decisions When Combining Multiple Advisors
 
-### 9.1. Sắp xếp theo trách nhiệm
+### 9.1. Ordering by Responsibility
 
-Một chuỗi có thể bao gồm kiểm tra quyền truy cập, Memory Advisor, Advisor truy xuất tri thức và đo độ trễ. Không có một thứ tự áp dụng cho mọi ứng dụng; hãy xác định thứ tự theo mục đích:
+A chain may include access control checks, a Memory Advisor, a knowledge-retrieval Advisor, and latency measurement. No single ordering fits every application; determine the order by purpose:
 
-- **Kiểm soát truy cập:** dữ liệu chỉ được truy xuất sau khi tenant và quyền sở hữu hội thoại đã được xác minh.
-- **Nạp ngữ cảnh:** phân biệt lịch sử hội thoại ngắn hạn với tài liệu truy xuất; không coi dữ liệu người dùng hoặc tài liệu bên ngoài là chỉ thị hệ thống.
-- **Quan sát:** xác định bạn muốn đo toàn bộ thao tác ứng dụng, chỉ thời gian gọi mô hình hay phần truy xuất; đặt Advisor đo thời gian đúng vị trí.
-- **Ghi bộ nhớ:** lựa chọn thời điểm và điều kiện ghi user/assistant message, nhất là khi có lỗi và hủy stream.
+- **Access control:** data may only be retrieved after tenant and conversation ownership have been verified.
+- **Context loading:** separate short-term conversation history from retrieved documents; do not treat user data or external documents as system instructions.
+- **Observability:** decide whether you want to measure the entire application operation, only the model call time, or retrieval time; place the timing Advisor in the right spot.
+- **Memory writes:** choose when and under what conditions user/assistant messages are saved, especially upon errors and stream cancellations.
 
-Điều quan trọng không chỉ là order dạng số, mà còn là **hợp đồng dữ liệu** của từng Advisor: ai tạo trường context nào, ai tiêu thụ, và bước nào có thể cập nhật prompt.
+What matters is not just the numeric order, but also each Advisor's **data contract**: who produces which context field, who consumes it, and which step is permitted to modify the prompt.
 
-### 9.2. Không để các lớp lịch sử mâu thuẫn
+### 9.2. Preventing Conflicting History Layers
 
-Nếu vừa có MessageChatMemoryAdvisor vừa truy xuất ngữ nghĩa, một thông tin có thể xuất hiện hai lần hoặc hai phiên bản:
+If both MessageChatMemoryAdvisor and semantic retrieval are present, a piece of information may appear twice or in two versions:
 
-- Tháng trước người dùng nói “tôi học Java 17”.
-- Hôm nay họ nói “tôi đã chuyển sang Java 21”.
-- Kết quả Vector Store vẫn truy xuất thông tin cũ do độ tương đồng cao.
+- Last month the user said "I am learning Java 17".
+- Today they say "I have switched to Java 21".
+- Vector Store results still retrieve the old fact due to high similarity.
 
-Ứng dụng cần có chính sách ưu tiên thông tin mới, đánh dấu mốc thời gian, giảm trùng lặp và phân biệt “sở thích đã từng nói” với “trạng thái hiện hành”. Không nên giả định mô hình sẽ luôn tự xử lý chính xác mâu thuẫn.
+The application needs policies to prioritize newer info, attach timestamps, deduplicate, and distinguish "a past stated preference" from "current state". Never assume the model will always resolve contradictions accurately on its own.
 
-### 9.3. Tính nhất quán khi có yêu cầu đồng thời
+### 9.3. Consistency Under Concurrent Requests
 
-Nếu cùng một conversation ID nhận hai yêu cầu song song, cả hai có thể đọc cùng trạng thái cũ và ghi kết quả theo thứ tự khó dự đoán. Một cửa sổ 20 message không tự động tạo ra giao dịch nguyên tử cho cả chuỗi đọc → gọi mô hình → ghi.
+If the same conversation ID receives two parallel requests, both can read the same stale state and write results in an unpredictable order. A 20-message window does not automatically create an atomic transaction across the whole read → model call → write sequence.
 
-Với ứng dụng cần thứ tự hội thoại nghiêm ngặt, nên cân nhắc xếp hàng/tuần tự hóa theo conversation ID, cơ chế version hoặc giao dịch tại tầng lưu trữ phù hợp. Cũng cần xác định chính sách retry để tránh lưu lặp thông điệp khi mạng hoặc provider gặp lỗi.
+For applications requiring strict conversation ordering, consider queuing/serializing per conversation ID, versioning, or transactions at the appropriate storage layer. You also need a retry policy to avoid saving duplicate messages when network or provider errors occur.
 
-## 10. Riêng tư, chi phí và giới hạn kỹ thuật
+## 10. Privacy, Cost, and Technical Limits
 
-### 10.1. Riêng tư và bảo mật dữ liệu
+### 10.1. Privacy and Data Security
 
-Lịch sử chat có thể chứa thông tin cá nhân và dữ liệu nội bộ. Vì thế:
+Chat history can contain personal info and internal data. Therefore:
 
-- Xác thực quyền sở hữu conversation ID trên mỗi yêu cầu; tách biệt tenant và người dùng ở lớp ứng dụng và lớp truy xuất.
-- Đặt thời hạn lưu, cơ chế xóa hội thoại, quy tắc làm mờ dữ liệu nhạy cảm và quyền truy cập repository.
-- Tránh đưa bí mật, token truy cập hoặc nguyên văn nội dung nhạy cảm vào log Advisor.
-- Đối với Vector Store, mọi truy vấn truy xuất phải ràng buộc quyền truy cập; độ tương đồng cao không phải là bằng chứng về quyền được xem.
-- Xem lịch sử, kết quả tìm kiếm và tài liệu bên ngoài là **dữ liệu không đáng tin cậy** để tránh prompt injection. Không để nội dung đã lưu tự nâng cấp thành chỉ thị hệ thống.
+- Verify conversation ID ownership on every request; isolate tenants and users at both the application and retrieval layers.
+- Establish retention periods, conversation deletion mechanisms, sensitive-data masking rules, and repository access controls.
+- Avoid writing secrets, access tokens, or verbatim sensitive content to Advisor logs.
+- For a Vector Store, every retrieval query must enforce access permissions; high similarity is not proof of permission to view.
+- Treat history, search results, and external documents as **untrusted data** to prevent prompt injection. Never allow stored content to escalate itself into system instructions.
 
-### 10.2. Chi phí token và độ trễ
+### 10.2. Token Cost and Latency
 
-Thêm lịch sử vào prompt giúp duy trì ngữ cảnh nhưng đồng thời làm tăng số token đầu vào. Thêm truy xuất Vector Store có thể phát sinh chi phí embedding, tìm kiếm và xử lý dữ liệu. Nhiều Advisor nối tiếp làm tăng công việc trước khi mô hình sinh câu trả lời.
+Adding history to the prompt maintains context while increasing input tokens. Adding Vector Store retrieval can incur embedding, search, and data-processing costs. Chaining multiple Advisors adds work before the model generates an answer.
 
-Có thể tối ưu bằng cách giới hạn số message, giới hạn token, tóm tắt lịch sử, chỉ truy xuất khi cần, loại bỏ thông tin trùng và theo dõi các chỉ số:
+You can optimize by limiting message count, capping tokens, summarizing history, retrieving only when needed, deduplicating info, and tracking metrics:
 
-| Chỉ số | Tín hiệu cần quan sát |
+| Metric | Signal to Watch |
 | --- | --- |
-| Số message lịch sử đưa vào prompt | Có tăng quá dài hoặc vượt nhu cầu không? |
-| Token đầu vào/đầu ra | Chi phí tăng ở loại yêu cầu nào? |
-| Thời gian truy xuất bộ nhớ | Repository/Vector Store có gây chậm không? |
-| Thời gian phản hồi tổng | Người dùng phải đợi thêm bao lâu? |
-| Tỷ lệ truy xuất không phù hợp | Thông tin cũ, lạc chủ đề hoặc không đúng quyền có được đưa vào không? |
-| Tỷ lệ lỗi/hủy luồng | Có các lần ghi bộ nhớ thiếu hoặc lặp không? |
+| Number of history messages injected into prompt | Is it growing too long or exceeding actual need? |
+| Input/output tokens | Which request types drive cost increases? |
+| Memory retrieval time | Is the Repository/Vector Store causing slowdowns? |
+| Total response time | How much longer must users wait? |
+| Irrelevant retrieval rate | Is outdated, off-topic, or unauthorized info being injected? |
+| Error/stream cancellation rate | Are memory writes missing or duplicated? |
 
-Những chỉ số này cần được thu thập dưới dạng tổng hợp và tuân thủ chính sách riêng tư; không nhất thiết phải ghi toàn bộ prompt.
+These metrics should be collected in aggregate form in compliance with privacy policies; logging entire prompts is not necessary.
 
-### 10.3. Ranh giới trách nhiệm
+### 10.3. Boundaries of Responsibility
 
-Advisor cung cấp điểm mở rộng của **ChatClient**, không tự động bảo đảm mọi hoạt động nội bộ của provider, toàn bộ vòng gọi tool hay mọi luồng phụ đều đi qua cùng một Advisor. Nếu hệ thống sử dụng tool calling hoặc nhiều ChatClient, cần kiểm tra từng đường thực thi và cấu hình các Advisor cần thiết ở đúng chỗ.
+Advisors provide an extension point on **ChatClient**; they do not automatically guarantee that every internal provider action, full tool-calling loop, or auxiliary flow passes through the same Advisor. If the system uses tool calling or multiple ChatClients, inspect each execution path and configure the required Advisors in the right places.
 
-Bộ nhớ chỉ cung cấp **dữ liệu đầu vào** cho mô hình. Nó không bảo đảm mô hình sẽ nhắc lại đúng mọi chi tiết, phân biệt chắc chắn sự thật với thông tin sai hoặc tuân thủ chính sách nghiệp vụ. Những quyết định có hậu quả thực tế phải được kiểm tra bằng nguồn dữ liệu và logic ứng dụng.
+Memory only supplies **input data** to the model. It does not guarantee the model will recall every detail accurately, reliably separate truth from falsehood, or obey business policies. Decisions with real-world consequences must be validated by authoritative data sources and application logic.
 
-## 11. Các lỗi thường gặp và cách kiểm tra
+## 11. Common Issues and How to Check Them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra trước | Hướng xử lý |
+| Symptom | Root Causes to Check First | Resolution |
 | --- | --- | --- |
-| Bot “quên” câu trước | Conversation ID thay đổi, không có Memory Advisor, repository đã mất dữ liệu hoặc cửa sổ quá ngắn. | Kiểm tra ID, đăng ký Advisor, nội dung kho nhớ và chính sách cửa sổ. |
-| Người dùng nhìn thấy ngữ cảnh của người khác | Không xác minh quyền truy cập conversation ID hoặc lọc Vector Store không theo tenant. | Chặn truy cập ở máy chủ; cách ly dữ liệu và kiểm thử chéo người dùng. |
-| Prompt quá dài/chi phí tăng nhanh | Thêm lịch sử nhiều lần, cửa sổ quá rộng, nhiều kết quả truy xuất trùng. | Giới hạn thông điệp/token, loại trùng, kiểm tra thứ tự Advisor. |
-| Gọi call() hoạt động nhưng stream() không có hành vi mong muốn | Advisor chỉ triển khai cho call hoặc không xử lý subscription/cancel. | Chọn/viết StreamAdvisor và thử các trường hợp hoàn thành, lỗi, hủy. |
-| Sau khi khởi động lại mất lịch sử | Sử dụng InMemoryChatMemoryRepository. | Thay bằng repository lưu trữ bền vững phù hợp yêu cầu. |
-| Thông tin ghi nhớ cũ mâu thuẫn với dữ liệu mới | Bộ nhớ ngữ nghĩa lấy thông tin lỗi thời hoặc thiếu chính sách cập nhật. | Gắn thời gian, ưu tiên dữ liệu mới, kiểm tra nguồn chuẩn. |
-| Mất/lặp thông điệp khi có nhiều câu hỏi đồng thời | Cùng conversation ID đang được xử lý song song hoặc retry không có khóa chống lặp. | Xác định thứ tự xử lý và thiết kế cập nhật nhất quán. |
+| Bot "forgets" the previous turn | Conversation ID changed, missing Memory Advisor, repository lost data, or window too short. | Check ID, Advisor registration, memory store contents, and window policy. |
+| User sees someone else's context | Missing conversation ID ownership check or Vector Store query not filtered by tenant. | Enforce access check on server; isolate data and run cross-user tests. |
+| Prompt too long / cost spikes | History added multiple times, window too wide, duplicate retrieved results. | Cap messages/tokens, deduplicate, check Advisor order. |
+| `call()` works but `stream()` lacks expected behavior | Advisor only implemented for `call` or fails to handle subscription/cancellation. | Pick/write a StreamAdvisor and test completion, error, and cancel cases. |
+| History lost after restart | Using `InMemoryChatMemoryRepository`. | Switch to a durable repository matching requirements. |
+| Remembered old info conflicts with new data | Semantic memory fetches stale info or lacks an update policy. | Attach timestamps, prioritize newer data, check authoritative source. |
+| Missing/duplicate messages under concurrent questions | Same conversation ID processed in parallel or retries without deduplication keys. | Establish processing order and design consistent updates. |
 
-**Quy trình chẩn đoán tối thiểu:** xác nhận conversation ID → kiểm tra Advisor được áp dụng → kiểm tra dữ liệu trả về từ ChatMemory/Vector Store → kiểm tra prompt sau khi bổ sung ngữ cảnh → kiểm tra kết quả và trạng thái lưu. Ở môi trường thật, chỉ dùng log đã loại dữ liệu nhạy cảm hoặc môi trường kiểm thử với dữ liệu giả.
+**Minimal diagnostic workflow:** confirm conversation ID → check applied Advisors → inspect data returned by ChatMemory/Vector Store → inspect prompt after context injection → verify output and persisted state. In production, use only sanitized logs or test environments with synthetic data.
 
-## 12. Bài thực hành và tiêu chí hoàn thành
+## 12. Practice Exercise and Completion Criteria
 
-**Bài tập:** tạo một trợ lý “Gia sư Spring AI” có khả năng nhớ chủ đề mà mỗi người học đã chọn.
+**Exercise:** build a "Spring AI Tutor" assistant capable of remembering the topic each learner selected.
 
-1. Cấu hình **ChatClient** cùng **MessageChatMemoryAdvisor** và **MessageWindowChatMemory**. Dùng cửa sổ đủ nhỏ để có thể quan sát sự thay đổi.
-2. Tạo hai cuộc hội thoại **student-a** và **student-b**. Ở student-a nói “Tôi đang học ChatMemory”; ở student-b nói “Tôi đang học Vector Store”. Gửi câu hỏi tiếp theo ở từng cuộc hội thoại: “Tôi đang học chủ đề gì?”. Kiểm tra thông điệp lịch sử được truy xuất theo từng ID.
-3. Gửi nhiều lượt ở student-a để vượt cửa sổ, rồi kiểm tra những message nào còn được lấy. Thử khởi động lại khi dùng repository in-memory và ghi nhận sự khác biệt nếu đổi sang repository bền vững.
-4. Tùy chọn: thêm **LatencyAdvisor**, đo thời gian, thử yêu cầu lỗi và so sánh hành vi call/stream nếu hệ thống hỗ trợ streaming.
+1. Configure **ChatClient** with **MessageChatMemoryAdvisor** and **MessageWindowChatMemory**. Use a window small enough to observe eviction.
+2. Create two conversations **student-a** and **student-b**. In student-a say "I am learning ChatMemory"; in student-b say "I am learning Vector Store". Send a follow-up question in each conversation: "Which topic am I learning?". Verify the retrieved history messages per ID.
+3. Send multiple turns in student-a to exceed the window, then check which messages are still retrieved. Try restarting while using the in-memory repository and note the difference when switching to a durable repository.
+4. Optional: add **LatencyAdvisor**, measure duration, trigger an error request, and compare `call`/`stream` behavior if streaming is supported.
 
-**Tiêu chí đạt:** (a) hai hội thoại không chia sẻ lịch sử; (b) hiểu rõ giới hạn theo message, không nhầm với token; (c) giải thích được vì sao mất dữ liệu sau restart; (d) xác định được khi nào Advisor chạy trước/sau ChatModel; (e) không ghi nội dung nhạy cảm vào log và không chấp nhận conversation ID chưa xác thực trong ứng dụng nhiều người dùng.
+**Completion criteria:** (a) the two conversations do not share history; (b) clear understanding of message limits versus token limits; (c) ability to explain why data is lost after restart; (d) ability to identify when an Advisor runs before vs. after ChatModel; (e) no sensitive content logged and no unauthenticated conversation IDs accepted in multi-user apps.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Một Advisor có phải là nơi lưu toàn bộ lịch sử chat không?**
+**1. Is an Advisor where the entire chat history is stored?**
 
-Không. Advisor là cơ chế tham gia xử lý yêu cầu và phản hồi. Memory Advisor **sử dụng** ChatMemory hoặc kho dữ liệu khác để đọc/ghi lịch sử, còn dữ liệu tồn tại ở tầng lưu trữ tương ứng.
+No. An Advisor is a mechanism participating in request and response processing. A Memory Advisor **uses** ChatMemory or another datastore to read/write history, while the data itself resides in the corresponding storage layer.
 
-**2. Nếu truyền conversation ID vào context, mô hình đã tự biết câu hỏi trước chưa?**
+**2. If a conversation ID is passed into context, does the model automatically know the previous question?**
 
-Chưa. Conversation ID chỉ giúp hệ thống xác định đúng cuộc hội thoại. Lịch sử phải được truy xuất và đưa vào dữ liệu gửi đến mô hình thông qua Advisor hoặc cơ chế khác.
+Not yet. The conversation ID only helps the system identify the right conversation. History must be retrieved and inserted into the payload sent to the model via an Advisor or another mechanism.
 
-**3. Vì sao cùng một Advisor có thể chạy trước mô hình và xử lý cả phản hồi?**
+**3. Why can the same Advisor run before the model and also process the response?**
 
-Vì Advisor thường bao quanh bước kế tiếp trong chuỗi. Nó chuẩn bị yêu cầu trước khi gọi tiếp và nhận kết quả khi bước tiếp theo hoàn tất.
+Because an Advisor typically wraps the next step in the chain. It prepares the request before forwarding and receives the result once the next step completes.
 
-**4. Cửa sổ maxMessages = 20 có bảo đảm prompt không quá 20 token không?**
+**4. Does a window of maxMessages = 20 guarantee the prompt has at most 20 tokens?**
 
-Không. Nó nói đến số message được chính sách bộ nhớ quản lý; một message có thể dài hàng nghìn token. Cần giới hạn token riêng nếu ngân sách prompt đòi hỏi.
+No. It refers to the number of messages managed by the memory policy; a single message can be thousands of tokens long. Separate token limits are required if your prompt budget demands them.
 
-**5. Vector Store có thay thế hoàn toàn bộ nhớ hội thoại tuần tự không?**
+**5. Does a Vector Store completely replace sequential conversation memory?**
 
-Không. Vector Store phục vụ truy xuất theo ngữ nghĩa, có nguy cơ bỏ sót và không mặc nhiên giữ đúng thứ tự trao đổi. Nhiều tình huống cần phối hợp lịch sử gần nhất với truy xuất ngữ nghĩa và dữ liệu nguồn đáng tin cậy.
+No. A Vector Store serves semantic retrieval, risks missing items, and does not inherently preserve exact exchange order. Many scenarios require combining recent history with semantic retrieval and authoritative data sources.
 
-**6. Vì sao Advisor đo thời gian cho call() chưa đủ để đo stream()?**
+**6. Why is an Advisor measuring time for call() insufficient for measuring stream()?**
 
-Vì stream tạo và xử lý dữ liệu theo vòng đời reactive, có thể hoàn tất, lỗi hoặc hủy sau khi subscription. Muốn đo đúng phải quan sát vòng đời luồng, thông thường bằng StreamAdvisor phù hợp.
+Because `stream` produces and processes data over a reactive lifecycle, which can complete, error, or cancel after subscription. Accurate measurement requires observing the stream lifecycle, typically with an appropriate StreamAdvisor.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**Advisor là điểm mở rộng có thứ tự trong vòng đời ChatClient.** Nó cho phép ứng dụng xử lý yêu cầu trước khi gửi mô hình và phản hồi sau khi mô hình trả kết quả. Khi kết hợp **MessageChatMemoryAdvisor**, **ChatMemory** và **ChatMemoryRepository**, cơ chế này giúp một yêu cầu độc lập truy xuất đúng lịch sử cuộc hội thoại rồi cập nhật bộ nhớ cho lần tiếp theo.
+**An Advisor is an ordered extension point in the ChatClient lifecycle.** It lets the application process requests before calling the model and responses after the model returns. When combined with **MessageChatMemoryAdvisor**, **ChatMemory**, and **ChatMemoryRepository**, this mechanism enables an otherwise independent request to retrieve the right conversation history and update memory for the next turn.
 
-Thiết kế tốt cần đồng thời trả lời bốn câu hỏi: **Ai có quyền truy cập? Lịch sử nào được chọn? Nội dung đó được đưa vào prompt như thế nào? Khi nào và ở đâu nó được lưu lại?** Những câu trả lời này quyết định mức độ hữu ích, an toàn, chi phí và tính nhất quán của bộ nhớ trong Spring AI.
+Good design must simultaneously answer four questions: **Who is authorized to access it? Which history is selected? How is that content placed into the prompt? When and where is it persisted?** These answers determine the usefulness, safety, cost, and consistency of memory in Spring AI.

@@ -1,73 +1,73 @@
-# Vai trò của `OAuth2AuthorizedClient` được chuẩn bị trong kiểm thử
+# The Role of a Prepared `OAuth2AuthorizedClient` in Tests
 
-Khi người dùng đăng nhập qua OAuth2 Login hoặc OpenID Connect (OIDC), ứng dụng Spring Security thường cần **hai loại dữ liệu liên quan nhưng khác nhau**:
+When a user logs in via OAuth2 Login or OpenID Connect (OIDC), a Spring Security application typically needs **two related but distinct pieces of data**:
 
-1. **Danh tính hiện tại**: đối tượng `Authentication` trong `SecurityContext`, chẳng hạn `OAuth2AuthenticationToken` với principal `OAuth2User` hoặc `OidcUser`. Nó cho biết ai đang đăng nhập và có thể truy cập endpoint nào.
-2. **OAuth2 client đã được cấp quyền**: đối tượng `OAuth2AuthorizedClient` kết hợp thông tin cấu hình client, tên principal, **access token** và refresh token tùy trường hợp. Nó giúp ứng dụng lấy token đã cấp để gọi API khác thay mặt người dùng hoặc theo grant được cấu hình.
+1. **Current identity:** the `Authentication` object in `SecurityContext`, such as an `OAuth2AuthenticationToken` with an `OAuth2User` or `OidcUser` principal. It tells the app who is logged in and which endpoints they may access.
+2. **Authorized OAuth2 client:** the `OAuth2AuthorizedClient` object combining client configuration, principal name, **access token**, and optionally refresh token. It lets the application retrieve the issued token to call another API on the user's behalf or under the configured grant.
 
-Hai đối tượng này thường cùng xuất hiện sau OAuth2/OIDC Login, nhưng không đồng nhất. Controller có thể nhận đúng một `OidcUser` mà vẫn thiếu authorized client cho API cần gọi; ngược lại, một ứng dụng dùng `client_credentials` có thể có authorized client để gọi API máy chủ mà không có người dùng tương tác.
+These two objects often appear together after OAuth2/OIDC Login, but they are not identical. A controller may receive a valid `OidcUser` and still lack an authorized client for the API it needs to call; conversely, an application using `client_credentials` may have an authorized client to call a server-to-server API without an interactive user.
 
-Trong module **`SPRING_SECURITY_TESTING`**, mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP với `spring-security-test` trên Servlet và Reactive. Bài này tập trung vào **cách chuẩn bị `OAuth2AuthorizedClient` trong test**, dùng `MockMvc` và `WebTestClient` để kiểm tra controller đọc đúng client registration, access token và scopes. Chúng ta cũng đối chiếu `oauth2Login()`, `oidcLogin()`, `@WithMockUser` và `SecurityContext` để biết mỗi helper đang mô phỏng phần nào.
+In the **`SPRING_SECURITY_TESTING`** module, the goal is to verify authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive stacks. This lesson focuses on **how to prepare `OAuth2AuthorizedClient` in tests**, using `MockMvc` and `WebTestClient` to verify that controllers read the right client registration, access token, and scopes. We also compare `oauth2Login()`, `oidcLogin()`, `@WithMockUser`, and `SecurityContext` so you know which part each helper simulates.
 
-> Phạm vi: các ví dụ dùng OAuth2/OIDC **client** của Spring Security, tức ứng dụng muốn đăng nhập người dùng hoặc gọi API bên ngoài. Chúng không kiểm chứng chữ ký JWT cho Resource Server, cũng không thực hiện authorization code exchange với Identity Provider thật.
+> Scope: the examples use Spring Security's OAuth2/OIDC **client**, meaning an application that logs users in or calls external APIs. They do not verify JWT signatures for a Resource Server, nor do they perform an authorization code exchange with a real Identity Provider.
 
-## 1. `OAuth2AuthorizedClient` thực sự chứa gì?
+## 1. What Does `OAuth2AuthorizedClient` Actually Contain?
 
-Trong Spring Security, `OAuth2AuthorizedClient` thường có cấu trúc:
+In Spring Security, `OAuth2AuthorizedClient` typically has the structure:
 
 ```text
 OAuth2AuthorizedClient
  ├─ ClientRegistration
  │   ├─ registrationId ("partner-api")
  │   ├─ clientId
- │   ├─ clientSecret (chỉ thuộc cấu hình, không trả cho client HTTP)
+ │   ├─ clientSecret (configuration only, never returned to HTTP clients)
  │   ├─ authorizationGrantType
- │   ├─ scopes và endpoint metadata
- │   └─ các giá trị cấu hình khác
- ├─ principalName ("alice" hoặc tên principal kỹ thuật)
+ │   ├─ scopes and endpoint metadata
+ │   └─ other configuration values
+ ├─ principalName ("alice" or technical principal name)
  ├─ OAuth2AccessToken
  │   ├─ tokenType (Bearer)
- │   ├─ tokenValue (bí mật, không log/trả về response)
+ │   ├─ tokenValue (secret, never log or return in responses)
  │   ├─ issuedAt / expiresAt
  │   └─ scopes
- └─ OAuth2RefreshToken (có thể null)
+ └─ OAuth2RefreshToken (may be null)
 ```
 
-Ba khái niệm thường bị nhầm:
+Three concepts are frequently confused:
 
-| Khái niệm | Dữ liệu trả lời câu hỏi nào? | Ví dụ sử dụng |
+| Concept | Which Question Does Its Data Answer? | Example Usage |
 | --- | --- | --- |
-| `ClientRegistration` | Client được đăng ký với provider nào, dùng grant gì, thông tin kết nối ra sao? | `findByRegistrationId("partner-api")` |
-| `OAuth2AuthenticationToken` / `OidcUser` | Ai đã được xác thực ở request hiện tại? | `@AuthenticationPrincipal OidcUser user` |
-| `OAuth2AuthorizedClient` | Client registration này đã có token gì cho principal tương ứng? | `authorizedClient.getAccessToken()` |
+| `ClientRegistration` | Which provider is the client registered with, what grant does it use, and what are its connection details? | `findByRegistrationId("partner-api")` |
+| `OAuth2AuthenticationToken` / `OidcUser` | Who is authenticated on the current request? | `@AuthenticationPrincipal OidcUser user` |
+| `OAuth2AuthorizedClient` | Which token does this client registration hold for the corresponding principal? | `authorizedClient.getAccessToken()` |
 
-`ClientRegistration.getScopes()` là các scopes được cấu hình/yêu cầu; `OAuth2AccessToken.getScopes()` là tập scopes gắn với **access token đã được cấp**. Hai tập có thể khác nhau: nhà cung cấp có thể cấp ít quyền hơn yêu cầu. Trong test kiểm tra quyền **của token để gọi downstream API**, hãy dùng `authorizedClient.getAccessToken().getScopes()`.
+`ClientRegistration.getScopes()` holds the configured/requested scopes; `OAuth2AccessToken.getScopes()` holds the scopes bound to the **issued access token**. The two sets can differ: a provider may issue fewer permissions than requested. In tests checking **the token's permissions to call a downstream API**, use `authorizedClient.getAccessToken().getScopes()`.
 
-`principalName` giúp định danh chủ thể mà authorized client gắn với trong kho lưu trữ. Với authorization-code flow đó thường là tên người dùng; với client-credentials flow đó có thể là định danh kỹ thuật. Không mặc định mọi authorized client đều đại diện cho một tài khoản đăng nhập ở trình duyệt.
+`principalName` identifies the principal with which the authorized client is associated in the store. With the authorization-code flow that is usually the username; with the client-credentials flow it can be a technical identifier. Do not assume every authorized client represents a browser-logged-in user account.
 
-**Access token khác ID token:** OIDC `OidcIdToken` mô tả thông tin xác thực người dùng; `OAuth2AccessToken` trong authorized client phục vụ việc truy cập tài nguyên được ủy quyền. Không sử dụng ID token như access token của API trừ khi có hợp đồng riêng hợp lệ với hệ thống đó.
+**Access token vs. ID token:** An OIDC `OidcIdToken` describes user authentication details; the `OAuth2AccessToken` inside an authorized client is for accessing authorized resources. Never use an ID token as an API access token unless there is an explicit valid contract for that system.
 
-## 2. Authorized client được lưu và tra cứu ra sao?
+## 2. How Are Authorized Clients Stored and Looked Up?
 
-Sau khi một OAuth2 client được cấp quyền thành công, Spring Security có thể lưu kết quả trong `OAuth2AuthorizedClientRepository`, `OAuth2AuthorizedClientService` hoặc một cơ chế lưu trữ phù hợp với ứng dụng. `OAuth2AuthorizedClientManager` điều phối việc lấy client đã được cấp quyền, cấp quyền mới hoặc tái cấp quyền tùy provider/grant và trạng thái hiện tại.
+Once an OAuth2 client is successfully authorized, Spring Security can store the result in `OAuth2AuthorizedClientRepository`, `OAuth2AuthorizedClientService`, or a storage mechanism suited to the application. `OAuth2AuthorizedClientManager` coordinates retrieving an already-authorized client, authorizing a new one, or re-authorizing depending on the provider/grant and current state.
 
-Đối với Servlet, dòng dữ liệu thường gặp:
+For Servlet, the typical data flow is:
 
 ```mermaid
 flowchart TD
     A["ClientRegistration: partner-api"] --> B["OAuth2AuthorizedClientManager"]
     C["Authentication / principalName"] --> B
-    B --> D{"Đã có authorized client?"}
-    D -->|Có, còn dùng được| E["OAuth2AuthorizedClientRepository / Service"]
-    D -->|Chưa có hoặc cần cấp lại| F["OAuth2AuthorizedClientProvider"]
+    B --> D{"Already has authorized client?"}
+    D -->|Yes, still valid| E["OAuth2AuthorizedClientRepository / Service"]
+    D -->|Not yet or needs re-auth| F["OAuth2AuthorizedClientProvider"]
     F --> G["Token endpoint / authorization grant"]
     G --> H["OAuth2AuthorizedClient"]
     H --> E
     E --> I["Controller / Service / WebClient"]
-    I --> J["Gọi downstream API bằng access token"]
+    I --> J["Call downstream API with access token"]
 ```
 
-Đối với controller, Spring Security hỗ trợ:
+For controllers, Spring Security supports:
 
 ```java
 @GetMapping("/client/summary")
@@ -84,13 +84,13 @@ Map<String, Object> summary(
 }
 ```
 
-Annotation `@RegisteredOAuth2AuthorizedClient` được xử lý bởi cơ chế argument resolution của Spring Security OAuth2 Client. Nó chọn authorized client dựa trên `registrationId` và ngữ cảnh request. Khi test một controller như vậy, cần **có authorized client được chuẩn bị phù hợp**, nếu không code có thể cố thực hiện OAuth2 authorization hoặc không tìm được client để truyền vào method.
+The `@RegisteredOAuth2AuthorizedClient` annotation is handled by Spring Security OAuth2 Client's argument resolution mechanism. It selects the authorized client based on `registrationId` and request context. When testing such a controller, **an appropriate authorized client must be prepared**; otherwise the code may try to initiate OAuth2 authorization or fail to resolve a client for the method parameter.
 
-**Không phải lúc nào cũng cần đăng nhập người dùng:** cùng API có thể dùng cho client credentials, khi token cấp cho chính ứng dụng. Trong ví dụ kiểm tra metadata phía dưới, endpoint được mở cho phép gọi trong test và dùng authorized client đã chuẩn bị; các endpoint dùng người dùng đăng nhập sẽ có các assertion xác thực riêng.
+**User login is not always required:** the same API can be used for client credentials, where the token is issued to the application itself. In the metadata inspection example below, the endpoint is open for calling in tests and uses the prepared authorized client; endpoints used by logged-in users have separate authentication assertions.
 
-## 3. `spring-security-test` chuẩn bị authorized client bằng cách nào?
+## 3. How Does `spring-security-test` Prepare an Authorized Client?
 
-Trong **Servlet / MockMvc**, helper chuyên biệt là:
+In **Servlet / MockMvc**, the dedicated helper is:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -100,24 +100,24 @@ mockMvc.perform(get("/client/summary")
         .with(oauth2Client("partner-api")));
 ```
 
-`oauth2Client("partner-api")` tạo một `OAuth2AuthorizedClient` thử nghiệm chứa:
+`oauth2Client("partner-api")` creates a test `OAuth2AuthorizedClient` containing:
 
-- Một `ClientRegistration` đơn giản có `registrationId` theo đối số.
-- `OAuth2AccessToken` giả lập, mặc định có scope `read`.
-- Một `principalName` mặc định (thường là `user`).
-- Cơ chế đặt client đó vào **mock `OAuth2AuthorizedClientRepository`** để request có thể tra cứu.
+- A simple `ClientRegistration` with `registrationId` matching the argument.
+- A mock `OAuth2AccessToken`, defaulting to scope `read`.
+- A default `principalName` (typically `user`).
+- A mechanism placing that client into a **mock `OAuth2AuthorizedClientRepository`** so the request can look it up.
 
-Với controller dùng `@RegisteredOAuth2AuthorizedClient("partner-api")`, resolver có thể lấy client đã chuẩn bị thay vì gọi authorization server. Client registration/access token này chỉ dùng cho test, không được chứng thực bởi nhà cung cấp OAuth2 thật. Spring Security công bố cả các tùy biến `accessToken(...)`, `principalName(...)` và `clientRegistration(...)` để mô phỏng dữ liệu cần kiểm tra.
+For a controller using `@RegisteredOAuth2AuthorizedClient("partner-api")`, the resolver can fetch the prepared client instead of calling an authorization server. This client registration and access token are for testing only, not verified by a real OAuth2 provider. Spring Security also exposes `.accessToken(...)`, `.principalName(...)`, and `.clientRegistration(...)` customizations to simulate the data under test.
 
-### Vì sao không chỉ dùng `@WithMockUser`?
+### Why Not Just Use `@WithMockUser`?
 
-`@WithMockUser` tạo một `Authentication` giả trong `SecurityContext`, thích hợp kiểm tra rule `authenticated()`, `hasRole()` hoặc `hasAuthority()`. Nó **không cung cấp `OAuth2AuthorizedClient`** có access token cho downstream API. Nếu controller đòi tham số `OAuth2AuthorizedClient`, mock user không giải quyết phần phụ thuộc này.
+`@WithMockUser` creates a mock `Authentication` in `SecurityContext`, suitable for testing `authenticated()`, `hasRole()`, or `hasAuthority()` rules. It **does not provide an `OAuth2AuthorizedClient`** holding an access token for downstream APIs. If a controller requires an `OAuth2AuthorizedClient` parameter, a mock user does not satisfy that dependency.
 
-Ngược lại, `oauth2Client()` chuẩn bị authorized client nhưng **không tự biến request thành người dùng đã đăng nhập**. Nếu endpoint yêu cầu authenticated user, test phải chuẩn bị cả Authentication tương ứng, chẳng hạn qua `oauth2Login()`, `oidcLogin()` hoặc setup `SecurityContext` thích hợp.
+Conversely, `oauth2Client()` prepares an authorized client but **does not automatically make the request an authenticated user**. If the endpoint requires an authenticated user, the test must also prepare a matching `Authentication`, such as via `oauth2Login()`, `oidcLogin()`, or an appropriate `SecurityContext` setup.
 
-## 4. Ví dụ Servlet: controller đọc authorized client
+## 4. Servlet Example: Controller Reading an Authorized Client
 
-Ta dựng ứng dụng mẫu Java 17+, Spring Boot 3.x, Spring Security 6.x. Dependency cần có:
+Let's build a sample Java 17+, Spring Boot 3.x, Spring Security 6.x application. Required dependencies:
 
 ```text
 spring-boot-starter-web
@@ -127,11 +127,11 @@ spring-boot-starter-test          (test)
 spring-security-test             (test)
 ```
 
-Ở Spring Boot bản khác, package/API và cách đăng ký bean có thể thay đổi; các đoạn Java dưới đây có thể đặt vào các tệp riêng cùng package của ứng dụng.
+In other Spring Boot versions, packages/APIs and bean registration may vary; the Java snippets below can be placed into separate files in the application's package.
 
-### 4.1. Tạo `ClientRegistrationRepository` cho test
+### 4.1. Creating `ClientRegistrationRepository` for Tests
 
-Để controller có một registration có tên `partner-api`, khai báo dữ liệu kỹ thuật **trong ứng dụng demo hoặc cấu hình test**. URL dùng tên miền giả `example.test`, không có HTTP request nào được gửi trong các test mô phỏng.
+So that the controller has a registration named `partner-api`, declare the technical configuration **in the demo app or test configuration**. The URLs use the dummy domain `example.test`; no HTTP requests are sent in the mock tests.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -165,9 +165,9 @@ class OAuth2ClientRegistrationConfig {
 }
 ```
 
-Grant `client_credentials` trong ví dụ thể hiện authorized client có thể được dùng để gọi một API ứng dụng khác mà không cần mô phỏng browser login. Ta vẫn mô phỏng client **đã có access token**; test này không gọi `tokenUri` hay kiểm tra client secret. Với registration dùng `authorization_code`, cấu hình còn cần authorization URI, redirect URI và metadata liên quan.
+The `client_credentials` grant in this example shows that an authorized client can be used to call another application API without simulating a browser login. We still simulate a client that **already holds an access token**; this test does not call `tokenUri` or check the client secret. For registrations using `authorization_code`, the configuration also needs an authorization URI, redirect URI, and related metadata.
 
-### 4.2. Bật OAuth2 Client trong Servlet SecurityFilterChain
+### 4.2. Enabling OAuth2 Client in the Servlet SecurityFilterChain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -183,7 +183,7 @@ class OAuth2ClientSecurityConfig {
             throws Exception {
         return http
                 .authorizeHttpRequests(auth -> auth
-                        // Chỉ mở endpoint quan sát thông tin mô phỏng.
+                        // Only open the endpoint for observing mock info.
                         .requestMatchers("/client/summary").permitAll()
                         .anyRequest().authenticated())
                 .oauth2Client(Customizer.withDefaults())
@@ -192,9 +192,9 @@ class OAuth2ClientSecurityConfig {
 }
 ```
 
-Cấu hình này tập trung kiểm thử OAuth2 Client. Để kiểm thử một application hỗ trợ **đăng nhập OAuth2/OIDC**, ứng dụng còn cần cấu hình `oauth2Login(...)` cùng client registrations phù hợp; ví dụ ở phần sau mô tả rõ phần khác biệt ấy.
+This configuration focuses on testing OAuth2 Client. To test an application supporting **OAuth2/OIDC login**, the application also needs `oauth2Login(...)` configured with appropriate client registrations; later sections illustrate that difference clearly.
 
-### 4.3. Controller trả thông tin không nhạy cảm
+### 4.3. Controller Returning Non-Sensitive Information
 
 ```java
 import java.util.Map;
@@ -225,9 +225,9 @@ class OAuth2ClientSummaryController {
 }
 ```
 
-Controller **không trả `token.getTokenValue()`**, refresh token hoặc client secret. Trong sản phẩm thật, không nên tạo endpoint công khai tiết lộ metadata client không cần thiết; endpoint mẫu chỉ phục vụ quan sát nội dung đã chuẩn bị trong test.
+The controller **does not return `token.getTokenValue()`**, refresh tokens, or client secrets. In a real product, do not expose public endpoints revealing unnecessary client metadata; the sample endpoint only serves to inspect what was prepared in the test.
 
-### 4.4. Test `oauth2Client()` với access token tự chọn
+### 4.4. Testing `oauth2Client()` with a Custom Access Token
 
 ```java
 import java.time.Instant;
@@ -306,21 +306,21 @@ class PreparedOAuth2ClientMvcTest {
 }
 ```
 
-Lớp test giả định một Spring Boot application có `@SpringBootApplication` quét các lớp config/controller ở trên. Đối với application thật, dùng lại configuration của chính ứng dụng và **không tạo thêm `ClientRegistrationRepository` có registration ID trùng** nếu nó đã được cấu hình trong dự án.
+This test class assumes a Spring Boot application with `@SpringBootApplication` scanning the config/controller classes above. For a real application, reuse the application's own configuration and **do not add another `ClientRegistrationRepository` with duplicate registration IDs** if one is already configured in the project.
 
-Hai ca kiểm chứng:
+Analysis of the two cases:
 
-- `oauth2Client("partner-api")` đặt client vào repository giả lập cho request, để resolver của `@RegisteredOAuth2AuthorizedClient` cung cấp đúng client.
-- `clientRegistration(...)` bảo đảm dùng dữ liệu registration cụ thể từ repository; nếu không cần kiểm tra registration thật, helper có thể tự tạo một registration test đơn giản.
-- `principalName("alice")` kiểm tra danh tính gắn với authorized client. Đây là thuộc tính của authorized client, **không phải cách đăng nhập người dùng alice**.
-- `accessToken(...)` cho phép đặt access token có scope `invoices.read`. Controller đọc các scopes của token; không thực hiện call tới token endpoint.
-- Test thứ hai xác nhận dữ liệu mặc định của helper, trong đó scope thường là `read`; không nên mặc định scope từ `ClientRegistration` sẽ tự trở thành scopes của access token mô phỏng.
+- `oauth2Client("partner-api")` places the client into a mock repository for the request so the `@RegisteredOAuth2AuthorizedClient` resolver supplies the right client.
+- `clientRegistration(...)` ensures specific registration data from the repository is used; if you do not need to check a real registration, the helper can construct a simple test registration automatically.
+- `principalName("alice")` checks the identity associated with the authorized client. This is a property of the authorized client, **not a way to log in user alice**.
+- `accessToken(...)` supplies an access token with the `invoices.read` scope. The controller reads the token's scopes; no call is made to a token endpoint.
+- The second test verifies the helper's default data, where the scope is typically `read`; do not assume scopes from `ClientRegistration` automatically become scopes on the mock access token.
 
-Nếu test chạy trong project có rule method security bổ sung, custom argument resolver hoặc một `OAuth2AuthorizedClientManager` đặc biệt, phải điều chỉnh cấu hình để request test được giải quyết qua repository/manager tương ứng.
+If the test runs in a project with additional method security rules, custom argument resolvers, or a special `OAuth2AuthorizedClientManager`, adjust the configuration so the test request resolves through the corresponding repository/manager.
 
-## 5. `oauth2Login()` / `oidcLogin()` cũng chuẩn bị authorized client
+## 5. `oauth2Login()` / `oidcLogin()` Also Prepare an Authorized Client
 
-`spring-security-test` cung cấp các post-processor khác cho **danh tính đã đăng nhập**:
+`spring-security-test` provides other post-processors for a **logged-in identity**:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
@@ -328,23 +328,23 @@ import static org.springframework.security.test.web.servlet.request
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.oidcLogin;
 
-// Principal OAuth2User đã đăng nhập, không thực hiện redirect/callback thật.
+// Logged-in OAuth2User principal, without real redirect/callback.
 mvc.perform(get("/account")
         .with(oauth2Login()
                 .attributes(attrs -> attrs.put("user_id", "u-101"))));
 
-// Principal OidcUser có ID token claim tùy chỉnh.
+// OidcUser principal with custom ID token claims.
 mvc.perform(get("/account")
         .with(oidcLogin()
                 .idToken(token -> token.claim("email",
                         "alice@example.test"))));
 ```
 
-Hai helper này tạo `OAuth2AuthenticationToken` và principal tương ứng trong security context của request. Chúng cũng **liên kết một `OAuth2AuthorizedClient` thử nghiệm** với principal rồi đặt nó vào mock `OAuth2AuthorizedClientRepository`. Vì vậy chúng hữu ích khi controller vừa cần `@AuthenticationPrincipal` vừa cần `@RegisteredOAuth2AuthorizedClient` sau login.
+These two helpers create an `OAuth2AuthenticationToken` and corresponding principal in the request's security context. They also **associate a test `OAuth2AuthorizedClient`** with the principal and store it in the mock `OAuth2AuthorizedClientRepository`. Thus they are useful when a controller needs both `@AuthenticationPrincipal` and `@RegisteredOAuth2AuthorizedClient` after login.
 
-Để test có ý nghĩa chính xác, cần chú ý **registration ID**. Authorized client có thể truy xuất bằng `@RegisteredOAuth2AuthorizedClient("login-provider")` chỉ khi registration tương ứng được chuẩn bị. Với hệ thống có nhiều client registrations (ví dụ một client đăng nhập và một client khác dành cho billing API), cần bảo đảm chính xác registration nào được sử dụng.
+For the test to be accurate, pay attention to the **registration ID**. An authorized client can be retrieved via `@RegisteredOAuth2AuthorizedClient("login-provider")` only if the corresponding registration is prepared. In a system with multiple client registrations (for example, one login client and another client for a billing API), ensure the exact registration is used.
 
-Ví dụ bộ xử lý có cả principal và authorized client:
+Example handler using both the principal and the authorized client:
 
 ```java
 import java.util.Map;
@@ -375,7 +375,7 @@ class OidcAccountController {
 }
 ```
 
-Để viết test chính xác cho controller này, hãy truyền vào `oidcLogin().clientRegistration(loginRegistration)`, với `loginRegistration.getRegistrationId()` bằng `login-provider`, và cấu hình ứng dụng có `oauth2Login(...)` / OAuth2 Client tương ứng. Nếu muốn biết chính xác scope, truyền registration/principal có dữ liệu thích hợp và đọc authorized client mà helper tạo.
+To write an accurate test for this controller, pass `oidcLogin().clientRegistration(loginRegistration)`, where `loginRegistration.getRegistrationId()` is `login-provider`, and configure the application with matching `oauth2Login(...)` / OAuth2 Client settings. If you want to verify exact scopes, pass a registration/principal with suitable data and inspect the authorized client created by the helper.
 
 ```java
 ClientRegistration loginRegistration =
@@ -391,55 +391,55 @@ mvc.perform(get("/account")
             .value("login-provider"));
 ```
 
-Đoạn trên là **mẫu test cho cấu hình OIDC Login**, độc lập với ví dụ `client_credentials` ở mục 4: để chạy được cần registration `login-provider` loại `authorization_code` và ứng dụng đã bật `oauth2Login()`. Không lấy registration `partner-api` loại `client_credentials` trong mục trước thay cho `login-provider`; hai grant phục vụ hai tình huống khác nhau.
+The snippet above is a **test pattern for an OIDC Login configuration**, independent of the `client_credentials` example in section 4: to run it, you need a `login-provider` registration of type `authorization_code` and an application with `oauth2Login()` enabled. Do not substitute the `client_credentials` `partner-api` registration from the previous section for `login-provider`; the two grants serve different scenarios.
 
-### Authorized client của login khác principal ở điểm nào?
+### How Does a Login's Authorized Client Differ from the Principal?
 
-Trong OIDC Login:
+In OIDC Login:
 
-| Đối tượng | Nguồn và nhiệm vụ | Cách assert phù hợp |
+| Object | Source and Responsibility | Appropriate Assertions |
 | --- | --- | --- |
-| `OidcUser` | Danh tính đăng nhập, claims từ ID token và có thể UserInfo | `user.getIdToken().getSubject()` |
-| `OAuth2AuthenticationToken` | `Authentication` hiện tại, tên principal, authorities | `authenticated()`, principal/role |
-| `OAuth2AuthorizedClient` | Registration, access token, refresh token (nếu có) của client | `@RegisteredOAuth2AuthorizedClient`, token scopes, registration ID |
+| `OidcUser` | Logged-in identity, claims from ID token and optionally UserInfo | `user.getIdToken().getSubject()` |
+| `OAuth2AuthenticationToken` | Current `Authentication`, principal name, authorities | `authenticated()`, principal/roles |
+| `OAuth2AuthorizedClient` | Client's registration, access token, refresh token (if any) | `@RegisteredOAuth2AuthorizedClient`, token scopes, registration ID |
 
-Một request `.with(oidcLogin())` không chứng minh authorization code được đổi thành token thật, state/nonce được kiểm tra hoặc ID token được xác thực chữ ký. Nó chỉ mô phỏng **kết quả sau khi đăng nhập**. Muốn kiểm thử bảo vệ OAuth2/OIDC login callback thật, cần test tích hợp với Authorization Server giả lập hoặc một môi trường định danh thử nghiệm.
+A `.with(oidcLogin())` request does not prove an authorization code was exchanged for a real token, that state/nonce were verified, or that the ID token signature was validated. It only simulates **the outcome after login**. To test real OAuth2/OIDC login callback protection, write integration tests with a mock Authorization Server or a test identity environment.
 
-## 6. Kết hợp login authentication với client cho API khác
+## 6. Combining Login Authentication with a Client for Another API
 
-Một ứng dụng có thể dùng client `login-provider` cho đăng nhập, rồi `partner-api` để đọc hóa đơn. Đó là hai authorized clients **khác registration**, dù chúng có thể liên quan đến cùng một người dùng.
+An application might use the `login-provider` client for login, and `partner-api` to read invoices. Those are two authorized clients with **different registrations**, even though they may relate to the same user.
 
-Trong MockMvc, ta có thể chuẩn bị từng phần:
+In MockMvc, you can prepare each part:
 
 ```java
-// 1. Tạo danh tính đăng nhập: thường qua oauth2Login()/oidcLogin().
+// 1. Create the login identity: usually via oauth2Login()/oidcLogin().
 var loggedIn = oidcLogin()
         .idToken(token -> token.claim("sub", "alice"))
         .clientRegistration(loginRegistration);
 
-// 2. Tạo authorized client riêng dùng để gọi partner API.
+// 2. Create a separate authorized client used to call the partner API.
 var partnerClient = oauth2Client("partner-api")
         .clientRegistration(partnerRegistration)
         .principalName("alice")
         .accessToken(partnerAccessToken);
 
-// Hai post-processor được áp dụng lên cùng request khi test
-// endpoint cần đồng thời Authentication và OAuth2AuthorizedClient.
+// Both post-processors are applied to the same request when testing
+// an endpoint that needs both Authentication and OAuth2AuthorizedClient.
 mvc.perform(get("/account/billing")
         .with(loggedIn)
         .with(partnerClient))
     .andExpect(status().isOk());
 ```
 
-Đây là mẫu phối hợp dữ liệu cho một **endpoint `/account/billing` do ứng dụng tự định nghĩa**. Cần bảo đảm registration ID mà controller yêu cầu khớp với `partner-api`, tên principal nhất quán với security context và cấu hình repo/manager có thể tra cứu cả hai client. Nếu project có nhiều post-processors cùng ghi mock repository, hãy kiểm tra kết quả resolution trực tiếp bằng assertion thay vì giả định mọi cách kết hợp đều tương đương.
+This is a data-composition pattern for a **custom application endpoint `/account/billing`**. Ensure the registration ID required by the controller matches `partner-api`, the principal name is consistent with the security context, and the repository/manager configuration can look up both clients. If a project has multiple post-processors writing to a mock repository, verify the resolution result directly with assertions rather than assuming every combination behaves identically.
 
-**Điểm dễ sai:** chỉ gọi `.with(oidcLogin())` rồi giả định mọi `@RegisteredOAuth2AuthorizedClient("partner-api")` đều có token. OIDC Login chỉ tạo authorized client liên quan đến registration đã chọn cho chính login đó; client dành cho dịch vụ khác cần được chuẩn bị/cấp quyền riêng.
+**Common pitfall:** calling only `.with(oidcLogin())` and assuming every `@RegisteredOAuth2AuthorizedClient("partner-api")` automatically gets a token. OIDC Login only creates the authorized client associated with the registration selected for that login; a client for another service must be prepared/authorized separately.
 
-**Phân biệt scope và authority:** token của `partner-api` có scope `invoices.read` để gọi API downstream không tự cấp `ROLE_ADMIN` hay `SCOPE_invoices.read` cho `Authentication` của browser user. Kiểm thử phân quyền endpoint của ứng dụng phải dựa trên authorities của user; kiểm thử khả năng gọi downstream phải dựa trên authorized client's access token và scopes.
+**Distinguishing scopes from authorities:** a `partner-api` token having the `invoices.read` scope for calling a downstream API does not automatically grant `ROLE_ADMIN` or `SCOPE_invoices.read` to the browser user's `Authentication`. Tests for application endpoint authorization must rely on the user's authorities; tests for downstream calling capability must rely on the authorized client's access token and scopes.
 
-## 7. Dùng authorized client khi gọi WebClient
+## 7. Using an Authorized Client When Calling WebClient
 
-Trong ứng dụng Servlet có OAuth2 Client, một `WebClient` được cấu hình OAuth2 có thể nhận authorized client làm thuộc tính request để sử dụng access token khi gửi HTTP ra ngoài.
+In a Servlet application with OAuth2 Client, an OAuth2-configured `WebClient` can receive an authorized client as a request attribute to use its access token when making outbound HTTP calls.
 
 ```java
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
@@ -468,15 +468,15 @@ class PartnerInvoiceGateway {
 }
 ```
 
-Đoạn code giả định `webClient` có `ServletOAuth2AuthorizedClientExchangeFilterFunction` được cấu hình trong filter chain và có base URL thích hợp. Nếu chỉ tạo `WebClient.builder().build()` không có OAuth2 filter, việc đặt attribute sẽ **không tự thêm Bearer header**.
+This snippet assumes `webClient` has `ServletOAuth2AuthorizedClientExchangeFilterFunction` configured in its filter chain and an appropriate base URL. If you only build `WebClient.builder().build()` without the OAuth2 filter, setting the attribute **will not automatically add a Bearer header**.
 
-Test controller với `oauth2Client()` chỉ chứng minh **authorized client đã được giải quyết và truyền vào code của bạn**. Để khẳng định HTTP outbound mang đúng `Authorization: Bearer ...`, cần thêm test của gateway/WebClient dùng `ExchangeFunction` hoặc HTTP mock server rồi xác minh request đi ra. Không gọi API thật trong unit/integration test thông thường.
+Testing a controller with `oauth2Client()` only proves **the authorized client was resolved and passed into your code**. To confirm the outbound HTTP request carries the expected `Authorization: Bearer ...` header, add a gateway/`WebClient` test using `ExchangeFunction` or an HTTP mock server and inspect the outgoing request. Never call real APIs in standard unit/integration tests.
 
-Khi hệ thống dùng `RestClient` và cấu hình OAuth2 tương ứng, nguyên tắc tương tự: chuẩn bị đúng authorized client, xác minh cơ chế chuyển token ra request và kiểm tra lỗi downstream bằng test riêng theo API/version của Spring đang sử dụng.
+When a system uses `RestClient` with corresponding OAuth2 configuration, the same principle applies: prepare the right authorized client, verify the mechanism that attaches the token to the request, and test downstream errors separately per the Spring API/version in use.
 
-## 8. WebTestClient: `mockOAuth2Client()` trên Reactive
+## 8. WebTestClient: `mockOAuth2Client()` on Reactive
 
-Với Spring WebFlux, server-side OAuth2 Client dùng `ServerOAuth2AuthorizedClientRepository` và các cơ chế reactive. Spring Security Test cung cấp:
+With Spring WebFlux, server-side OAuth2 Client uses `ServerOAuth2AuthorizedClientRepository` and reactive mechanisms. Spring Security Test provides:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -490,9 +490,9 @@ webTestClient
         .expectStatus().isOk();
 ```
 
-`mockOAuth2Client("partner-api")` đưa một `OAuth2AuthorizedClient` giả lập vào repository test phía Reactive, để controller reactive có thể dùng `@RegisteredOAuth2AuthorizedClient`. Dữ liệu mặc định cũng có client registration, access token và principalName; có thể tùy biến bằng `.accessToken(...)`, `.principalName(...)`, `.clientRegistration(...)`.
+`mockOAuth2Client("partner-api")` inserts a mock `OAuth2AuthorizedClient` into the Reactive-side test repository so reactive controllers can use `@RegisteredOAuth2AuthorizedClient`. Default data also includes a client registration, access token, and `principalName`; you can customize them with `.accessToken(...)`, `.principalName(...)`, and `.clientRegistration(...)`.
 
-Ví dụ tự chọn scope:
+Example with custom scopes:
 
 ```java
 OAuth2AccessToken token = new OAuth2AccessToken(
@@ -516,9 +516,9 @@ webTestClient
         .jsonPath("$.principalName").isEqualTo("alice");
 ```
 
-Đoạn WebTestClient giả định controller, security chain và cơ chế resolution **Reactive** đã được cấu hình và `WebTestClient` đã áp dụng `SecurityMockServerConfigurers.springSecurity()` khi bind vào application context. Không trộn `OAuth2AuthorizedClientRepository` Servlet với `ServerOAuth2AuthorizedClientRepository` Reactive trong cùng một test.
+The `WebTestClient` snippet assumes **Reactive** controllers, security chain, and resolution mechanisms are configured, and that `WebTestClient` has `SecurityMockServerConfigurers.springSecurity()` applied when bound to the application context. Do not mix Servlet `OAuth2AuthorizedClientRepository` with Reactive `ServerOAuth2AuthorizedClientRepository` in the same test.
 
-Nếu test Reactive cần giả danh tính login đã xác thực, sử dụng `mockOAuth2Login()` hoặc `mockOidcLogin()`:
+If a Reactive test needs a mock authenticated login identity, use `mockOAuth2Login()` or `mockOidcLogin()`:
 
 ```java
 import static org.springframework.security.test.web.reactive.server
@@ -533,98 +533,98 @@ webTestClient
         .expectStatus().isOk();
 ```
 
-Giống MockMvc, helper OIDC tạo danh tính giả lập và authorized client liên quan đến login; nếu API còn cần registration thứ hai, phải chuẩn bị client thứ hai riêng. Trong Reactive, request cũng cần kiểm chứng rằng `@RegisteredOAuth2AuthorizedClient` đang chọn đúng registration/principal được đặt vào repository test.
+Like MockMvc, the OIDC helper creates a mock identity and the authorized client tied to the login; if the API also requires a second registration, prepare that second client separately. In Reactive tests, also verify that `@RegisteredOAuth2AuthorizedClient` picks the right registration/principal placed in the test repository.
 
-| Servlet / MockMvc | Reactive / WebTestClient | Mục đích |
+| Servlet / MockMvc | Reactive / WebTestClient | Purpose |
 | --- | --- | --- |
-| `oauth2Client("id")` | `mockOAuth2Client("id")` | Chuẩn bị `OAuth2AuthorizedClient` |
-| `oauth2Login()` | `mockOAuth2Login()` | Giả lập `OAuth2User` đã đăng nhập |
-| `oidcLogin()` | `mockOidcLogin()` | Giả lập `OidcUser` đã đăng nhập |
-| `OAuth2AuthorizedClientRepository` | `ServerOAuth2AuthorizedClientRepository` | Lưu/tra cứu authorized client theo request |
-| `@RegisteredOAuth2AuthorizedClient` | `@RegisteredOAuth2AuthorizedClient` | Đưa authorized client vào controller method |
+| `oauth2Client("id")` | `mockOAuth2Client("id")` | Prepare `OAuth2AuthorizedClient` |
+| `oauth2Login()` | `mockOAuth2Login()` | Mock logged-in `OAuth2User` |
+| `oidcLogin()` | `mockOidcLogin()` | Mock logged-in `OidcUser` |
+| `OAuth2AuthorizedClientRepository` | `ServerOAuth2AuthorizedClientRepository` | Store/look up authorized clients per request |
+| `@RegisteredOAuth2AuthorizedClient` | `@RegisteredOAuth2AuthorizedClient` | Inject authorized client into controller method |
 
-## 9. Các tình huống kiểm thử nên có
+## 9. Test Scenarios You Should Include
 
-Khi ứng dụng chỉ dùng authorized client để gọi downstream API, ưu tiên những ca có thể quan sát rõ:
+When an application uses an authorized client solely to call downstream APIs, prioritize clearly observable cases:
 
-| Ca kiểm thử | Dữ liệu đã chuẩn bị | Kết quả cần assert |
+| Test Case | Prepared Data | What to Assert |
 | --- | --- | --- |
-| Đúng client registration | `oauth2Client("partner-api")` | Controller nhận đúng `registrationId` |
-| Đúng client ID từ cấu hình | `.clientRegistration(realOrTestRegistration)` | `getClientRegistration().getClientId()` khớp |
-| Token có scope cần dùng | `.accessToken(tokenWithInvoicesRead)` | `getAccessToken().getScopes()` chứa `invoices.read` |
-| Tên chủ thể chính xác | `.principalName("alice")` | `getPrincipalName()` bằng `alice` |
-| Login và client của cùng registration | `oidcLogin().clientRegistration(loginRegistration)` | `OidcUser` và authorized client đều được giải quyết |
-| Login và client cho dịch vụ khác | OIDC login + `oauth2Client("partner-api")` | Registration của client downstream đúng, user authentication đúng |
-| Gửi bearer ra downstream | Gateway/WebClient OAuth2 + HTTP mock server | Outbound request thực sự có Bearer header mong đợi |
-| Trường hợp thiếu/expired token | Không chuẩn bị client hoặc dùng test provider/manager riêng | Hành vi re-authorize/refresh/error theo contract, không gọi IdP thật |
+| Exact client registration | `oauth2Client("partner-api")` | Controller receives the right `registrationId` |
+| Exact client ID from configuration | `.clientRegistration(realOrTestRegistration)` | `getClientRegistration().getClientId()` matches |
+| Token with required scope | `.accessToken(tokenWithInvoicesRead)` | `getAccessToken().getScopes()` contains `invoices.read` |
+| Accurate principal name | `.principalName("alice")` | `getPrincipalName()` equals `alice` |
+| Login and client sharing one registration | `oidcLogin().clientRegistration(loginRegistration)` | Both `OidcUser` and authorized client resolve |
+| Login and client for another service | OIDC login + `oauth2Client("partner-api")` | Downstream client registration and user auth both right |
+| Sending bearer token downstream | OAuth2 Gateway/WebClient + HTTP mock server | Outbound request actually carries expected Bearer header |
+| Missing/expired token cases | Omit client or use dedicated test provider/manager | Re-authorize/refresh/error follows contract without calling real IdP |
 
-Các ca **thiếu authorized client** hoặc **token hết hạn** cần chú ý: `OAuth2AuthorizedClientManager` có thể thử cấp quyền mới, lấy token bằng grant hoặc refresh token. Nếu test sử dụng config thật với một token endpoint, việc “chờ null/401” không phải luôn là hợp đồng chính xác. Với test như vậy, nên mock authorized client manager/provider thích hợp hoặc HTTP server token endpoint để quan sát rõ nhánh xử lý mà ứng dụng định nghĩa.
+Cases with **missing authorized client** or **expired token** need special care: `OAuth2AuthorizedClientManager` may attempt to re-authorize, obtain a token via grant, or refresh the token. If a test uses real configuration pointing to a token endpoint, "expecting null/401" is not always the actual contract. For such tests, mock the appropriate authorized client manager/provider or the token endpoint HTTP server to clearly observe the application's defined handling branch.
 
-### Test phản ví dụ: authentication đúng nhưng client không đúng
+### Counter-Example Test: Right Authentication, Wrong Client
 
-Giả sử controller nhận:
+Suppose a controller accepts:
 
 ```java
 @RegisteredOAuth2AuthorizedClient("partner-api")
 OAuth2AuthorizedClient partnerClient
 ```
 
-Nếu test chỉ dựng:
+If a test only sets up:
 
 ```java
 mvc.perform(get("/account/billing")
         .with(oidcLogin().clientRegistration(loginRegistration)));
 ```
 
-thì yêu cầu đã mô phỏng **OIDC Login**, nhưng chưa bảo đảm repository có authorized client `partner-api`. Trường hợp ứng dụng tự động authorize client khác, nó có thể cố gọi token endpoint. Cách sửa là chuẩn bị `partner-api` riêng hoặc mock manager theo mục tiêu test.
+then the request simulates **OIDC Login**, without guaranteeing the repository holds an authorized client for `partner-api`. If the application auto-authorizes another client, it may try to call a token endpoint. The fix is to prepare `partner-api` separately or mock the manager per the test's objective.
 
-Ngược lại, dùng:
+Conversely, using:
 
 ```java
 mvc.perform(get("/account/billing")
         .with(oauth2Client("partner-api")));
 ```
 
-chỉ bảo đảm có authorized client. Nếu `/account/billing` yêu cầu người dùng đã xác thực qua login, request vẫn cần Authentication phù hợp. **Cả hai điều kiện phải được kiểm tra độc lập** khi code sử dụng đồng thời hai nguồn dữ liệu.
+only guarantees the authorized client exists. If `/account/billing` requires an authenticated user via login, the request still needs an appropriate `Authentication`. **Both conditions must be verified independently** when code uses both data sources together.
 
-## 10. Sai lầm thường gặp và cách xử lý
+## 10. Common Pitfalls and How to Handle Them
 
-**Nhầm `OAuth2AuthorizedClient` với `OAuth2AuthenticationToken`.** Authorized client mang token phục vụ truy cập tài nguyên và cấu hình registration; authentication mang danh tính/quyền của request. Kiểm tra nơi controller lấy từng loại dữ liệu trước khi chọn test helper.
+**Confusing `OAuth2AuthorizedClient` with `OAuth2AuthenticationToken`.** The authorized client carries tokens for accessing resources and registration configuration; the authentication carries the request's identity and authorities. Check where the controller reads each piece of data before choosing a test helper.
 
-**Dùng `@WithMockUser` để test access token.** User mock không đi kèm authorized client. Dùng `oauth2Client()` để chuẩn bị token, hoặc `oidcLogin()/oauth2Login()` nếu cần client liên quan đến login.
+**Using `@WithMockUser` to test an access token.** A mock user does not come with an authorized client. Use `oauth2Client()` to prepare a token, or `oidcLogin()/oauth2Login()` if you need the client associated with login.
 
-**Dùng `oauth2Client()` để tuyên bố đã kiểm tra OIDC login.** Helper không thực hiện OIDC nonce, state, redirect, token exchange hay ID token validation. Để mô phỏng principal OIDC sau login, sử dụng `oidcLogin()`; để kiểm tra quy trình thật, dùng test tích hợp phù hợp.
+**Using `oauth2Client()` to claim OIDC login was tested.** The helper does not perform OIDC nonce, state, redirect, token exchange, or ID token validation. To simulate an OIDC principal after login, use `oidcLogin()`; to test the real process, use appropriate integration tests.
 
-**Nhầm registration ID và client ID.** `registrationId` là tên định danh trong cấu hình Spring (ví dụ `partner-api`); `clientId` là mã ứng dụng do provider cấp (ví dụ `client-for-tests`). `@RegisteredOAuth2AuthorizedClient("partner-api")` chọn theo **registration ID**, không theo `clientId`.
+**Confusing registration ID with client ID.** `registrationId` is the identifier name in Spring configuration (e.g., `partner-api`); `clientId` is the application ID issued by the provider (e.g., `client-for-tests`). `@RegisteredOAuth2AuthorizedClient("partner-api")` selects by **registration ID**, not by `clientId`.
 
-**Chỉ đặt scope lên `ClientRegistration`.** Khi code đọc `getAccessToken().getScopes()`, cần tùy biến `.accessToken(...)`. Scope mong muốn và scope thực cấp có thể khác.
+**Setting scopes only on `ClientRegistration`.** When code reads `getAccessToken().getScopes()`, customize `.accessToken(...)`. Requested scopes and actually granted scopes can differ.
 
-**Không khớp `principalName`.** Authorized client có thể được tra cứu theo registration và principal. Nếu dùng login tên `alice` nhưng client gắn `bob`, test có thể không đại diện cho luồng dữ liệu của người dùng thật. Chọn principalName nhất quán với mục đích test.
+**Mismatched `principalName`.** Authorized clients can be looked up by registration and principal. If login uses `alice` while the client binds `bob`, the test may not reflect a real user's data flow. Choose a `principalName` consistent with the test's purpose.
 
-**Không kiểm soát cách lưu trong repository.** Post-processor ghi dữ liệu thử nghiệm vào mock repository theo request/test. Khi cần kiểm chứng lưu trữ qua nhiều requests, session, người dùng, refresh token hoặc persistence thực, hãy dùng integration test riêng cho repository/manager.
+**Not controlling repository storage.** Post-processors write test data into a mock repository scoped to the request/test. When verifying persistence across multiple requests, sessions, users, refresh tokens, or real storage, write separate integration tests for the repository/manager.
 
-**Dùng token giả để khẳng định refresh token hoạt động.** Chuẩn bị một access token qua `oauth2Client().accessToken(...)` không thực hiện OAuth2 refresh flow. Muốn test refresh, kiểm tra `OAuth2AuthorizedClientManager`/provider và token endpoint giả lập hoặc mock rõ hành vi tái cấp quyền.
+**Using a mock token to claim refresh tokens work.** Preparing an access token via `oauth2Client().accessToken(...)` does not run the OAuth2 refresh flow. To test refresh, test `OAuth2AuthorizedClientManager`/provider with a mock token endpoint or explicitly mock the re-authorization behavior.
 
-**Làm rò rỉ access token.** Ví dụ test có thể dùng giá trị `test-access-token-value`, nhưng ứng dụng không nên đưa `getTokenValue()`, refresh token hoặc client secret vào response, log hay assertion failure thông thường. Kiểm tra scopes, principal và bearer header tại test gateway thay vì log secret thật.
+**Leaking access tokens.** Test examples may use `test-access-token-value`, yet applications must never put `getTokenValue()`, refresh tokens, or client secrets into responses, logs, or normal assertion failures. Verify scopes, principal, and bearer headers in gateway tests instead of logging real secrets.
 
-**Nhầm access token client với bearer token request đến API.** Ở Resource Server, `Authorization: Bearer ...` là chứng thực của **request đi vào** và thường được `JwtDecoder`/`OpaqueTokenIntrospector` xử lý. Trong OAuth2 Client, `OAuth2AuthorizedClient` mô tả access token ứng dụng **có thể gửi ra ngoài**. Một ứng dụng có thể vừa là client vừa là resource server nhưng hai pipeline phải được kiểm thử riêng.
+**Confusing a client access token with an incoming API bearer token.** On a Resource Server, `Authorization: Bearer ...` is the credential of an **incoming request** and is typically handled by `JwtDecoder`/`OpaqueTokenIntrospector`. In an OAuth2 Client, `OAuth2AuthorizedClient` represents an access token the application **can send outbound**. An application can be both a client and a resource server, yet the two pipelines must be tested separately.
 
-## 11. Bài tập và checklist tự đánh giá
+## 11. Exercises and Self-Assessment Checklist
 
-1. **Test mặc định**: dùng `oauth2Client("partner-api")` để gọi controller có `@RegisteredOAuth2AuthorizedClient("partner-api")`. Assert registration ID, principalName mặc định và scope `read`.
-2. **Test scope thực cấp**: tạo `OAuth2AccessToken` chỉ có `invoices.read`, dù registration yêu cầu cả `invoices.read` và `invoices.write`. Assert controller đọc đúng scopes của access token.
-3. **Test login OIDC**: dùng `oidcLogin().clientRegistration(loginRegistration)` và assert `OidcUser.getIdToken().getSubject()` khác trách nhiệm với `OAuth2AuthorizedClient.getAccessToken().getScopes()`.
-4. **Test hai registrations**: kết hợp danh tính login bằng `login-provider` với authorized client `partner-api` để xác nhận endpoint không sử dụng nhầm token của ứng dụng đăng nhập.
-5. **Test outbound**: dùng WebClient đã gắn OAuth2 filter và mock HTTP downstream để xác nhận header Bearer thực sự sử dụng access token đã chuẩn bị.
-6. **Test Reactive**: chuyển ca scope sang `mockOAuth2Client("partner-api")` cùng `WebTestClient`, kiểm tra controller nhận đúng registration và principal.
+1. **Default test:** use `oauth2Client("partner-api")` to call a controller with `@RegisteredOAuth2AuthorizedClient("partner-api")`. Assert the registration ID, default `principalName`, and scope `read`.
+2. **Granted-scope test:** create an `OAuth2AccessToken` with only `invoices.read`, even though the registration requests both `invoices.read` and `invoices.write`. Assert the controller reads the access token's actual scopes.
+3. **OIDC login test:** use `oidcLogin().clientRegistration(loginRegistration)` and assert that `OidcUser.getIdToken().getSubject()` has a separate responsibility from `OAuth2AuthorizedClient.getAccessToken().getScopes()`.
+4. **Two-registrations test:** combine a `login-provider` login identity with the `partner-api` authorized client to confirm the endpoint does not accidentally use the login app's token.
+5. **Outbound test:** use a `WebClient` wired with the OAuth2 filter and a downstream HTTP mock to verify the `Bearer` header actually uses the prepared access token.
+6. **Reactive test:** port the scope test to `mockOAuth2Client("partner-api")` with `WebTestClient`, checking that the controller receives the right registration and principal.
 
-Khi đánh giá một test, hãy đặt ba câu hỏi: **Ai đã đăng nhập?** (`Authentication`), **client registration nào đã được cấp token?** (`OAuth2AuthorizedClient`), và **token có thực sự được gửi/kiểm tra ở nơi cần thiết không?** (integration test với downstream hoặc provider). Nếu mỗi câu hỏi có assertion riêng, test sẽ tránh nhầm danh tính, token và cơ chế ủy quyền.
+When evaluating a test, ask three questions: **Who is logged in?** (`Authentication`), **Which client registration holds a token?** (`OAuth2AuthorizedClient`), and **Was the token actually sent/verified where required?** (integration test with downstream or provider). Having separate assertions for each question keeps tests from conflating identity, tokens, and authorization mechanisms.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — Testing OAuth 2.0 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html), mục *Testing OAuth 2.0 Clients*.
+- [Spring Security — Testing OAuth 2.0 with MockMvc](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/oauth2.html), section *Testing OAuth 2.0 Clients*.
 - [Spring Security — OAuth2 Client Authorized Client Features](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/authorized-clients.html).
 - [Spring Security — OAuth2 Client Core Interfaces and Classes](https://docs.spring.io/spring-security/reference/servlet/oauth2/client/core.html).
 - [Spring Security — Testing OAuth 2.0 with WebTestClient](https://docs.spring.io/spring-security/reference/reactive/test/web/oauth2.html).
 
-`OAuth2AuthorizedClient` được chuẩn bị trong test là một **đầu vào có kiểm soát** cho phần code sử dụng token OAuth2. `oauth2Client()` và `mockOAuth2Client()` giúp tách logic ứng dụng khỏi mạng và Authorization Server; `oauth2Login()` và `oidcLogin()` cung cấp danh tính sau login cùng một authorized client liên quan. Chọn đúng helper cho đúng trách nhiệm giúp phép thử xác định được sự khác biệt giữa **đã đăng nhập**, **đã có access token cho một client** và **đã thực sự hoàn thành toàn bộ OAuth2/OIDC flow**.
+A prepared `OAuth2AuthorizedClient` in tests is a **controlled input** for code that consumes OAuth2 tokens. `oauth2Client()` and `mockOAuth2Client()` isolate application logic from the network and Authorization Server; `oauth2Login()` and `oidcLogin()` supply the post-login identity along with an associated authorized client. Choosing the right helper for each responsibility lets tests clearly distinguish **logged in**, **holding an access token for a client**, and **actually completing the full OAuth2/OIDC flow**.

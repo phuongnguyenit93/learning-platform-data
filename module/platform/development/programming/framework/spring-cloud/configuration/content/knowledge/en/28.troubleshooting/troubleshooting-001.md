@@ -1,34 +1,34 @@
-# Không có `spring.config.import` hoặc Config Client không được kích hoạt
+# Missing `spring.config.import` or Config Client Not Enabled
 
-Khi ứng dụng Spring Boot không nhận cấu hình từ Spring Cloud Config Server, cần xác định trước Config Client có được kích hoạt hay không. Với Spring Boot 2.4 trở lên, cách tích hợp mặc định là đưa `configserver:` vào `spring.config.import`. Chỉ khai báo `spring.cloud.config.uri` không thay thế bước import này. Nếu ứng dụng dùng cơ chế Config First Bootstrap cũ, bootstrap phải được bật riêng và địa chỉ Config Server phải có sẵn trong `bootstrap.yml` hoặc biến môi trường.
+When a Spring Boot application does not receive configuration from Spring Cloud Config Server, you first need to determine whether the Config Client is actually enabled. For Spring Boot 2.4 and later, the default integration method is to include `configserver:` in `spring.config.import`. Simply declaring `spring.cloud.config.uri` does not replace this import step. If the application uses the legacy Config First Bootstrap mechanism, bootstrap must be enabled separately and the Config Server address must be available in `bootstrap.yml` or environment variables.
 
-Hai tình huống thường bị nhầm lẫn:
+Two situations are often confused:
 
-- **Config Client chưa được kích hoạt:** dependency không có trên runtime classpath, `spring.cloud.config.enabled=false`, thiếu `spring.config.import` trong Config Data mode, hoặc legacy bootstrap chưa được bật.
-- **Config Client đã chạy nhưng không lấy được cấu hình:** import đã được xử lý, nhưng URL, DNS, port, credential, TLS, application name, profile, label hoặc Config Server/backend có vấn đề.
+- **Config Client is not enabled yet:** the dependency is missing from the runtime classpath, `spring.cloud.config.enabled=false`, `spring.config.import` is missing in Config Data mode, or legacy bootstrap has not been enabled.
+- **Config Client ran but failed to fetch configuration:** the import was processed, but there is an issue with the URL, DNS, port, credentials, TLS, application name, profile, label, or Config Server/backend.
 
-Phân biệt hai nhóm này giúp tránh thay đổi mạng hoặc Config Server khi ứng dụng chưa hề gửi request, và tránh thêm dependency/flag khi client đã chạy nhưng bị cấu hình sai.
+Distinguishing between these two groups avoids changing network settings or the Config Server when the application has not sent any request at all, and avoids adding dependencies or flags when the client is already running but misconfigured.
 
-## 1. Hiểu hai cách kích hoạt Config Client
+## 1. Understand the Two Ways to Enable Config Client
 
-Spring Cloud Config Client có hai cách nạp cấu hình chính. Hãy chọn một cách theo phiên bản và kiến trúc ứng dụng.
+Spring Cloud Config Client has two main ways to load configuration. Choose one according to your application's version and architecture.
 
-| Cách | Cơ chế | Cấu hình kích hoạt |
+| Approach | Mechanism | Activation Configuration |
 |---|---|---|
-| Config Data Import | Spring Boot đọc `spring.config.import` trong giai đoạn Config Data và gọi Config Server | `spring.config.import=optional:configserver:` hoặc `configserver:` |
-| Legacy Config First Bootstrap | Bootstrap context được khởi tạo trước Application Context và nạp remote property source | Bật bootstrap bằng `spring.cloud.bootstrap.enabled=true` hoặc `spring-cloud-starter-bootstrap`; đặt URI trong `bootstrap.yml` |
+| Config Data Import | Spring Boot reads `spring.config.import` during the Config Data phase and calls Config Server | `spring.config.import=optional:configserver:` or `configserver:` |
+| Legacy Config First Bootstrap | Bootstrap context is initialized before the Application Context and loads remote property sources | Enable bootstrap with `spring.cloud.bootstrap.enabled=true` or `spring-cloud-starter-bootstrap`; set the URI in `bootstrap.yml` |
 
-Với Spring Boot 2.4 trở lên, Config Data Import là cách mặc định được Spring Cloud khuyến nghị. Không cần `bootstrap.yml` và không cần `spring-cloud-starter-bootstrap` chỉ để dùng `spring.config.import`. Spring Boot trước 2.4 chưa có Config Data import theo cách này; dùng cơ chế bootstrap tương thích với phiên bản Spring Cloud đang chạy.
+With Spring Boot 2.4 and later, Config Data Import is the default approach recommended by Spring Cloud. Neither `bootstrap.yml` nor `spring-cloud-starter-bootstrap` is needed just to use `spring.config.import`. Spring Boot versions prior to 2.4 do not support Config Data import in this way; use the bootstrap mechanism compatible with the Spring Cloud version in use.
 
-Legacy Bootstrap là cơ chế tương thích cũ. Nếu chọn cách này, phải bật bootstrap rõ ràng. Chỉ có `spring-cloud-starter-config` trên classpath không tự bật legacy bootstrap trong các release hiện hành.
+Legacy Bootstrap is an older compatibility mechanism. If you choose this approach, bootstrap must be enabled explicitly. Simply having `spring-cloud-starter-config` on the classpath does not automatically enable legacy bootstrap in current releases.
 
-## 2. Kiểm tra dependency của Config Client
+## 2. Check the Config Client Dependency
 
-Ứng dụng cần dependency `org.springframework.cloud:spring-cloud-starter-config`. Đây là starter kéo Config Client vào runtime classpath.
+The application requires the `org.springframework.cloud:spring-cloud-starter-config` dependency. This is the starter that pulls Config Client onto the runtime classpath.
 
 ### Maven
 
-Khai báo Spring Cloud BOM tương thích với Spring Boot đang dùng:
+Declare the Spring Cloud BOM compatible with the Spring Boot version in use:
 
 ```xml
 <dependencyManagement>
@@ -51,7 +51,7 @@ Khai báo Spring Cloud BOM tương thích với Spring Boot đang dùng:
 </dependencies>
 ```
 
-Không tự chọn version của starter tách rời khỏi release train. Dùng bảng tương thích Spring Boot/Spring Cloud, import đúng BOM và tránh trộn các version Spring Cloud khác release train trong cùng runtime.
+Do not pick a starter version independently of the release train. Use the Spring Boot/Spring Cloud compatibility matrix, import the right BOM, and avoid mixing Spring Cloud versions from different release trains in the same runtime.
 
 ### Gradle
 
@@ -61,29 +61,29 @@ dependencies {
 }
 ```
 
-Nếu dùng Gradle dependency management plugin hoặc Spring dependency management, import Spring Cloud BOM tương ứng để quản lý version như Maven.
+If using the Gradle dependency management plugin or Spring dependency management, import the corresponding Spring Cloud BOM to manage versions just like Maven.
 
-### Xác minh dependency thực sự có trên runtime classpath
+### Verify the Dependency Is Actually on the Runtime Classpath
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.cloud:spring-cloud-starter-config,org.springframework.cloud:spring-cloud-config-client
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Kiểm tra dependency ở module tạo executable JAR/container, không chỉ ở parent POM hoặc module khác. Một dependency được khai báo trong `dependencyManagement` nhưng không được thêm vào `dependencies` thì chưa có mặt trong ứng dụng. Nếu dependency có scope `test` hoặc `provided`, nó có thể không xuất hiện trong runtime artifact.
+Check the dependency in the module that produces the executable JAR/container, not just in a parent POM or another module. A dependency declared in `dependencyManagement` without being added to `dependencies` is not yet present in the application. If a dependency has `test` or `provided` scope, it may not appear in the runtime artifact.
 
-Nếu không thấy `spring-cloud-config-client` trong dependency tree, Config Client không thể xử lý `configserver:` import. Kiểm tra dependency exclusion, version conflict và cách đóng gói fat JAR.
+If `spring-cloud-config-client` is not visible in the dependency tree, Config Client cannot process the `configserver:` import. Check dependency exclusions, version conflicts, and fat JAR packaging.
 
-## 3. Cấu hình tối thiểu bằng `spring.config.import`
+## 3. Minimal Configuration with `spring.config.import`
 
-Spring Boot 2.4 trở lên cung cấp Config Data API thông qua `spring.config.import`. Đây là cách mặc định được Spring Cloud Config khuyến nghị để nạp cấu hình từ Config Server.
+Spring Boot 2.4 and later provide the Config Data API through `spring.config.import`. This is the default way recommended by Spring Cloud Config to load configuration from Config Server.
 
 ### `application.yml`
 
@@ -102,7 +102,7 @@ spring.application.name=order-service
 spring.config.import=optional:configserver:http://config.internal:8888
 ```
 
-Nếu bỏ địa chỉ sau `configserver:`, Config Client mặc định gọi `http://localhost:8888`:
+If you omit the address after `configserver:`, Config Client defaults to calling `http://localhost:8888`:
 
 ```yaml
 spring:
@@ -110,9 +110,9 @@ spring:
     import: "optional:configserver:"
 ```
 
-Địa chỉ được ghi trực tiếp trong import có ưu tiên hơn `spring.cloud.config.uri`. Vì vậy, nếu file có `spring.config.import: configserver:http://localhost:8888` nhưng biến môi trường `SPRING_CLOUD_CONFIG_URI` trỏ sang một host khác, client vẫn dùng URL trong import.
+An address written directly in the import takes precedence over `spring.cloud.config.uri`. Therefore, if a file has `spring.config.import: configserver:http://localhost:8888` while the `SPRING_CLOUD_CONFIG_URI` environment variable points to a different host, the client still uses the URL in the import.
 
-### Phân biệt `optional` và import bắt buộc
+### Distinguish `optional` from Required Import
 
 ```yaml
 spring:
@@ -120,7 +120,7 @@ spring:
     import: "optional:configserver:http://config.internal:8888"
 ```
 
-`optional:` cho phép ứng dụng tiếp tục khởi động nếu Config Server không thể được kết nối hoặc nguồn cấu hình tùy chọn không có. Đây vẫn là một lần import Config Server; nó không tắt Config Client.
+`optional:` allows the application to continue starting if Config Server cannot be reached or the optional config source does not exist. This is still a Config Server import; it does not disable Config Client.
 
 ```yaml
 spring:
@@ -128,13 +128,13 @@ spring:
     import: "configserver:http://config.internal:8888"
 ```
 
-Không có `optional:` nghĩa là Config Server là nguồn bắt buộc. Nếu không lấy được cấu hình, ứng dụng dừng khởi động. Cách này phù hợp khi ứng dụng không thể chạy an toàn nếu thiếu cấu hình từ xa, chẳng hạn endpoint hoặc credential bắt buộc.
+Without `optional:`, Config Server is a required source. If configuration cannot be fetched, the application halts startup. This is appropriate when the application cannot run safely without remote configuration, such as required endpoints or credentials.
 
-Không dùng `optional:` để che giấu lỗi kết nối trong production. Nếu ứng dụng có thể khởi động mà thiếu một số cấu hình, phải có default an toàn và validation ngăn ứng dụng chạy khi thiếu giá trị bắt buộc.
+Do not use `optional:` to hide connectivity errors in production. If an application can start without certain configuration values, it must have safe defaults and validation that prevents the application from running when required values are missing.
 
-## 4. Lỗi “No spring.config.import set” có nghĩa gì?
+## 4. What Does the “No spring.config.import set” Error Mean?
 
-Khi Config Client có trên classpath nhưng ứng dụng không khai báo import trong Config Data mode, Spring Cloud có thể dừng startup với thông báo tương tự:
+When Config Client is on the classpath but the application does not declare an import in Config Data mode, Spring Cloud may halt startup with a message similar to:
 
 ```text
 No spring.config.import property has been defined
@@ -144,48 +144,48 @@ Add a spring.config.import=configserver: property to your configuration.
 If configuration is not required add spring.config.import=optional:configserver: instead.
 ```
 
-Thông báo này cho biết dependency Config Client được phát hiện nhưng không tìm thấy khai báo `configserver:` cần thiết. Nó chưa chứng minh Config Server bị down.
+This message indicates that the Config Client dependency was detected, but the required `configserver:` declaration was not found. It does not prove that Config Server is down.
 
-Hướng xử lý:
+How to handle it:
 
-1. Nếu ứng dụng cần Config Server, thêm `spring.config.import=configserver:` hoặc `optional:configserver:` với URL phù hợp.
-2. Nếu ứng dụng dùng legacy bootstrap, xác nhận bootstrap thực sự được bật và không trộn hai cách nạp cấu hình.
-3. Nếu ứng dụng không cần Config Server ở môi trường đó, cân nhắc bỏ starter khỏi module hoặc cấu hình riêng cho môi trường đó theo cơ chế được phiên bản đang dùng hỗ trợ.
-4. Không chỉ tắt import check để làm ứng dụng khởi động nếu vẫn cần remote configuration; việc bỏ qua kiểm tra không tạo ra property source từ xa.
+1. If the application needs Config Server, add `spring.config.import=configserver:` or `optional:configserver:` with the appropriate URL.
+2. If the application uses legacy bootstrap, confirm that bootstrap is actually enabled and that the two configuration loading approaches are not mixed.
+3. If the application does not need Config Server in that environment, consider removing the starter from the module or configuring that environment specifically according to what the version in use supports.
+4. Do not merely disable the import check just to make the application start if remote configuration is still needed; skipping the check does not create remote property sources.
 
-Một số release cũ có gợi ý thuộc tính `spring.cloud.config.import-check.enabled=false` để tắt bước kiểm tra. Đây chỉ là tắt guard của phiên bản tương ứng, không phải cách cấu hình Config Server và không chứng minh client đã được kích hoạt đúng. Kiểm tra tài liệu đúng release train trước khi dùng; ưu tiên khai báo import rõ ràng.
+Some older releases suggest the property `spring.cloud.config.import-check.enabled=false` to disable the check step. This only disables that version's guard; it is not a way to configure Config Server and does not prove the client was enabled properly. Check the documentation for your exact release train before using it; prefer declaring the import explicitly.
 
-## 5. Đặt import ở đâu để Spring Boot đọc được?
+## 5. Where to Place the Import So Spring Boot Reads It
 
-Config Client cần biết phải gọi Config Server trước khi có thể nhận cấu hình từ Config Server. Do đó, `spring.config.import` phải nằm trong một nguồn cấu hình cục bộ hoặc nguồn bootstrap đã có sẵn tại thời điểm Config Data được xử lý.
+Config Client needs to know it must call Config Server before it can receive configuration from Config Server. Therefore, `spring.config.import` must reside in a local configuration source or a bootstrap source already available at the time Config Data is processed.
 
-Các vị trí phù hợp:
+Suitable locations:
 
 - `src/main/resources/application.yml`.
 - `src/main/resources/application.properties`.
-- File cấu hình ngoài JAR được truyền qua `spring.config.location` hoặc `spring.config.additional-location`.
-- Biến môi trường `SPRING_CONFIG_IMPORT`.
-- Tham số JVM/command line tương ứng.
+- An external config file outside the JAR passed via `spring.config.location` or `spring.config.additional-location`.
+- The `SPRING_CONFIG_IMPORT` environment variable.
+- Corresponding JVM/command-line arguments.
 
-Ví dụ biến môi trường:
+Environment variable example:
 
 ```bash
 SPRING_CONFIG_IMPORT=optional:configserver:http://config.internal:8888
 SPRING_APPLICATION_NAME=order-service
 ```
 
-Các vị trí không thể tự kích hoạt lần nạp đầu:
+Locations that cannot trigger the initial load on their own:
 
-- `spring.config.import` chỉ tồn tại trong repository Git mà Config Server phục vụ.
-- `spring.config.import` nằm trong một file remote mà chỉ có thể đọc sau khi Config Client đã kết nối.
-- Một file profile-specific không được profile nào kích hoạt.
-- Một file ngoài JAR không nằm trong search path của Spring Boot.
+- `spring.config.import` existing only in the Git repository served by Config Server.
+- `spring.config.import` placed in a remote file that can only be read after Config Client has connected.
+- A profile-specific file that is not activated by any profile.
+- An external file outside the JAR that is not in Spring Boot's search path.
 
-Đây là vòng phụ thuộc: muốn đọc cấu hình từ xa thì phải biết địa chỉ và cơ chế import từ trước. Hãy giữ các thông tin tối thiểu như import, Config Server URL và thông tin xác thực ban đầu ở nguồn local/secret injection.
+This is a dependency cycle: to read remote configuration, you must already know the address and import mechanism beforehand. Keep minimal information such as the import, Config Server URL, and initial authentication credentials in local sources or secret injection.
 
-### Kiểm tra YAML có đúng cấu trúc
+### Check That the YAML Structure Is Correct
 
-Đúng:
+Correct:
 
 ```yaml
 spring:
@@ -193,7 +193,7 @@ spring:
     import: "optional:configserver:http://config.internal:8888"
 ```
 
-Sai do đặt nhầm cấp:
+Incorrect due to wrong nesting level:
 
 ```yaml
 spring:
@@ -202,19 +202,19 @@ spring:
       import: "optional:configserver:http://config.internal:8888"
 ```
 
-Thuộc tính phải là `spring.config.import`, không phải `spring.cloud.config.import`.
+The property must be `spring.config.import`, not `spring.cloud.config.import`.
 
-Nếu dùng `application.properties`, kiểm tra chính tả và dấu phân cách:
+If using `application.properties`, check spelling and delimiters:
 
 ```properties
 spring.config.import=optional:configserver:http://config.internal:8888
 ```
 
-Không đặt giá trị import thành một key tùy ý như `config.import` hoặc `spring.cloud.config.uri` rồi mong Config Data tự kích hoạt.
+Do not set the import value under an arbitrary key like `config.import` or `spring.cloud.config.uri` and expect Config Data to activate automatically.
 
-## 6. Cấu hình application name, profile và label
+## 6. Configure Application Name, Profile, and Label
 
-Sau khi import được kích hoạt, Config Client cần xác định tài nguyên mà nó yêu cầu từ Config Server.
+Once the import is enabled, Config Client needs to specify the resource it is requesting from Config Server.
 
 ```yaml
 spring:
@@ -231,27 +231,27 @@ spring:
       label: main
 ```
 
-Các giá trị mặc định:
+Default values:
 
-| Selector | Giá trị mặc định |
+| Selector | Default Value |
 |---|---|
-| Application | `${spring.application.name}`, nếu thiếu thì dùng `application` |
-| Profile | Active profiles của Spring Environment; nếu không có thì `default` |
-| Label | Default label do Config Server/repository quy định |
+| Application | `${spring.application.name}`, falling back to `application` if missing |
+| Profile | Active profiles from the Spring Environment; `default` if none are set |
+| Label | Default label defined by Config Server/repository |
 
-Có thể ghi đè selector bằng `spring.cloud.config.name`, `spring.cloud.config.profile` và `spring.cloud.config.label`. Tên ứng dụng không nên bắt đầu bằng tiền tố dành riêng `application-`, vì có thể gây nhầm khi Config Server phân giải property source.
+You can override selectors with `spring.cloud.config.name`, `spring.cloud.config.profile`, and `spring.cloud.config.label`. The application name should not start with the reserved `application-` prefix, as this can cause confusion when Config Server resolves property sources.
 
-Kiểm tra file trong repository có đúng quy ước, ví dụ `order-service.yml`, `order-service-prod.yml` và `application.yml`. Nếu client dùng sai application name hoặc profile, request có thể tới Config Server thành công nhưng không trả các khóa mà nhóm đang tìm.
+Check that files in the repository follow the convention, for example `order-service.yml`, `order-service-prod.yml`, and `application.yml`. If the client uses the wrong application name or profile, the request may reach Config Server successfully without returning the keys the team is looking for.
 
-### Một số request tới Config Server khi startup là bình thường
+### Multiple Requests to Config Server at Startup Are Normal
 
-Với Config Data import, Spring Boot có thể gọi Config Server trước với profile `default`, sau đó gọi lại với các active profile sau khi đã xử lý cấu hình có thể kích hoạt profile. Vì vậy, log có hai hoặc nhiều request không tự động là lỗi lặp vô hạn. Đối chiếu application/profile/label trong từng request.
+With Config Data import, Spring Boot may call Config Server first with the `default` profile, and then call again with the active profiles after processing configuration that may activate profiles. Therefore, seeing two or more requests in the logs does not automatically indicate an infinite loop bug. Compare the application/profile/label in each request.
 
-## 7. Nếu dùng Legacy Config First Bootstrap
+## 7. If Using Legacy Config First Bootstrap
 
-Với cơ chế legacy, không dùng `spring.config.import` làm bước kích hoạt. Phải bật bootstrap trước khi Config Client đọc `bootstrap.yml`.
+With the legacy mechanism, `spring.config.import` is not used as the activation step. Bootstrap must be enabled before Config Client reads `bootstrap.yml`.
 
-Có thể thêm dependency:
+You can add the dependency:
 
 ```xml
 <dependency>
@@ -260,13 +260,13 @@ Có thể thêm dependency:
 </dependency>
 ```
 
-Hoặc bật bằng system property/biến môi trường:
+Or enable it via system property/environment variable:
 
 ```bash
 SPRING_CLOUD_BOOTSTRAP_ENABLED=true
 ```
 
-Trong `bootstrap.yml`:
+In `bootstrap.yml`:
 
 ```yaml
 spring:
@@ -280,15 +280,15 @@ spring:
       label: main
 ```
 
-Property `spring.cloud.bootstrap.enabled=true` cần có sẵn ở system property hoặc environment variable để bootstrap được kích hoạt đủ sớm. Nếu chỉ đặt nó trong `application.yml`, file đó có thể được đọc sau thời điểm bootstrap cần biết cờ này.
+The `spring.cloud.bootstrap.enabled=true` property must be available as a system property or environment variable so bootstrap is enabled early enough. If it is only placed in `application.yml`, that file may be read after the point when bootstrap needs to know this flag.
 
-Trong legacy mode, `bootstrap.yml` cung cấp các thuộc tính tối thiểu để kết nối. Nếu Config Client đang chạy Config Data mode, `bootstrap.yml` không được tự đọc chỉ vì file tồn tại; cần chuyển sang legacy bootstrap một cách có chủ đích.
+In legacy mode, `bootstrap.yml` provides the minimal properties required to connect. If Config Client is running in Config Data mode, `bootstrap.yml` is not read automatically just because the file exists; switching to legacy bootstrap must be done intentionally.
 
-Không nên thêm `spring-cloud-starter-bootstrap` vào mọi dự án chỉ để khắc phục lỗi thiếu import. Hãy xác định mode hiện tại và chỉ dùng bootstrap khi cần tương thích với kiến trúc legacy.
+Do not add `spring-cloud-starter-bootstrap` to every project just to work around a missing import error. Determine the current mode and only use bootstrap when compatibility with a legacy architecture is required.
 
-## 8. Nếu dùng Discovery First Lookup
+## 8. If Using Discovery First Lookup
 
-Discovery First cho phép client tìm Config Server qua service registry thay vì cố định URL. Trong Config Data mode, vẫn cần khai báo import:
+Discovery First lets the client locate Config Server through a service registry instead of hardcoding a URL. In Config Data mode, you still need to declare the import:
 
 ```yaml
 spring:
@@ -303,15 +303,15 @@ spring:
         service-id: configserver
 ```
 
-Discovery Client implementation, ví dụ Eureka hoặc Consul, phải có trên classpath và registry address phải được cấu hình. `spring.cloud.config.discovery.enabled` mặc định là `false`; service ID mặc định là `configserver`.
+A Discovery Client implementation, such as Eureka or Consul, must be on the classpath and the registry address must be configured. `spring.cloud.config.discovery.enabled` defaults to `false`; the default service ID is `configserver`.
 
-Nếu Config Server đăng ký bằng service ID khác, cập nhật `spring.cloud.config.discovery.service-id` cho khớp. Kiểm tra registry có instance healthy và client có thể resolve service ID đó.
+If Config Server registers under a different service ID, update `spring.cloud.config.discovery.service-id` to match. Verify the registry has healthy instances and the client can resolve that service ID.
 
-Discovery First thêm một network round trip để tra cứu service registration trước khi gọi Config Server. Nếu service registry không sẵn sàng, client có thể không tìm thấy Config Server dù Config Server vẫn đang chạy. Phân biệt lỗi discovery với lỗi Config Server HTTP.
+Discovery First adds a network round trip to look up the service registration before calling Config Server. If the service registry is unavailable, the client may fail to find Config Server even though Config Server is running. Distinguish discovery errors from Config Server HTTP errors.
 
-## 9. Kiểm tra Config Client có bị tắt không
+## 9. Check Whether Config Client Is Disabled
 
-`spring.cloud.config.enabled` là cờ bật/tắt remote configuration và mặc định là `true`.
+`spring.cloud.config.enabled` is the flag that enables/disables remote configuration and defaults to `true`.
 
 ```yaml
 spring:
@@ -320,29 +320,29 @@ spring:
       enabled: true
 ```
 
-Kiểm tra tất cả nguồn có thể ghi đè cờ này:
+Check all sources that can override this flag:
 
-- `application.yml` và `application-<profile>.yml`.
-- Biến môi trường `SPRING_CLOUD_CONFIG_ENABLED`.
+- `application.yml` and `application-<profile>.yml`.
+- The `SPRING_CLOUD_CONFIG_ENABLED` environment variable.
 - JVM system property `-Dspring.cloud.config.enabled=false`.
 - Command-line option `--spring.cloud.config.enabled=false`.
-- Config import/profile-specific documents và cấu hình bootstrap trong legacy mode.
+- Config import/profile-specific documents and bootstrap configuration in legacy mode.
 
-Nếu cờ cuối cùng là `false`, Config Client không thực hiện remote configuration theo cấu hình đó. Đừng nhầm `health.config.enabled=false` với `spring.cloud.config.enabled=false`: cờ `health.config.enabled` chỉ tắt Config Client Health Indicator, không có nghĩa là tắt việc nạp cấu hình từ xa.
+If the final effective flag is `false`, Config Client does not perform remote configuration according to that setting. Do not confuse `health.config.enabled=false` with `spring.cloud.config.enabled=false`: the `health.config.enabled` flag only disables the Config Client Health Indicator, not remote configuration loading.
 
-Nếu một số profile không dùng Config Server, hãy xác định rõ chiến lược:
+If certain profiles do not use Config Server, define a clear strategy:
 
-- Tách dependency khỏi artifact/module không cần Config Client.
-- Dùng import `optional:configserver:` nếu vẫn chấp nhận thử kết nối nhưng không yêu cầu server phải có.
-- Dùng cấu hình disable theo môi trường nếu release đang dùng hỗ trợ đúng luồng Config Data đó; xác minh bằng log và test rằng không phát request remote.
+- Separate the dependency from artifacts/modules that do not need Config Client.
+- Use `optional:configserver:` import if attempting to connect is acceptable without requiring the server to be available.
+- Use per-environment disabling configuration if the release in use properly supports that Config Data flow; verify via logs and tests that no remote requests are issued.
 
-Không để một `spring.cloud.config.enabled=false` vô tình nằm trong file chung hoặc biến môi trường của production.
+Do not leave an accidental `spring.cloud.config.enabled=false` in a shared file or production environment variable.
 
-## 10. Kiểm tra URL và kết nối sau khi import đã được kích hoạt
+## 10. Check URL and Connectivity After Import Is Enabled
 
-Config Client mặc định giả định Config Server ở `http://localhost:8888`. Server chỉ thực sự lắng nghe tại địa chỉ đó nếu cấu hình/triển khai đặt port tương ứng. `localhost` bên trong container là chính container đó, không phải host hay container Config Server khác.
+Config Client defaults to assuming Config Server is at `http://localhost:8888`. The server only listens at that address if the configuration/deployment binds that port. Inside a container, `localhost` refers to that container itself, not the host or another Config Server container.
 
-Đối chiếu:
+Verify:
 
 ```yaml
 spring:
@@ -350,17 +350,17 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Kiểm tra DNS và TCP từ chính môi trường chạy Config Client. Ví dụ trong container hoặc pod, `config-server` phải phân giải được tới service/host mà ứng dụng có thể truy cập.
+Check DNS and TCP from the actual environment where Config Client runs. For example, inside a container or pod, `config-server` must resolve to a service/host reachable by the application.
 
-Gọi trực tiếp endpoint Config Server để phân biệt lỗi client với lỗi server:
+Call the Config Server endpoint directly to separate client issues from server issues:
 
 ```bash
 curl -i http://config-server:8888/order-service/prod/main
 ```
 
-Nếu Config Server dùng context path hoặc gateway prefix, URL trong import phải chứa đúng prefix đó. Nếu server yêu cầu HTTP Basic, OAuth2 hoặc client TLS, Config Client phải có credential/certificate tương ứng.
+If Config Server uses a context path or gateway prefix, the URL in the import must include that exact prefix. If the server requires HTTP Basic, OAuth2, or client TLS, Config Client must have the corresponding credentials/certificates.
 
-Ví dụ HTTP Basic:
+HTTP Basic example:
 
 ```yaml
 spring:
@@ -372,11 +372,11 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD}
 ```
 
-Không đưa password/token vào Git hoặc command line dễ bị lưu trong process listing. Dùng secret manager hoặc biến môi trường do nền tảng quản lý.
+Do not put passwords/tokens into Git or on a command line that can easily be captured in process listings. Use a secret manager or platform-managed environment variables.
 
-## 11. Timeout, fail-fast và retry
+## 11. Timeout, Fail-Fast, and Retry
 
-Nếu Config Server là nguồn bắt buộc, dùng import không có `optional:` để startup thất bại khi không lấy được cấu hình. Nếu muốn retry khi server tạm thời không sẵn sàng, bật retry theo phiên bản:
+If Config Server is a required source, use an import without `optional:` so startup fails when configuration cannot be fetched. If you want to retry when the server is temporarily unavailable, enable retry according to your version:
 
 ```yaml
 spring:
@@ -393,21 +393,21 @@ spring:
       request-read-timeout: 5000
 ```
 
-Với Config Data import, bỏ `optional:` đã tạo hành vi fail nếu Config Server không thể được truy cập. `spring.cloud.config.fail-fast` vẫn được dùng trong một số cấu hình retry và legacy bootstrap. Tài liệu Spring Cloud Config 5.1 cho biết retry dùng hỗ trợ của Spring Framework, không cần Spring Retry dependency bổ sung; trước 5.1, retry tích hợp dựa trên Spring Retry. Kiểm tra đúng release train trước khi thêm dependency.
+With Config Data import, omitting `optional:` already produces the behavior of failing if Config Server is unreachable. `spring.cloud.config.fail-fast` is still used in some retry and legacy bootstrap configurations. Spring Cloud Config 5.1 documentation notes that retry uses Spring Framework's built-in support and does not require an additional Spring Retry dependency; prior to 5.1, built-in retry relied on Spring Retry. Check your exact release train before adding dependencies.
 
-Nếu `spring.config.import` nằm trong file profile-specific, các tham số retry có thể cần truyền dưới dạng query parameter trên import URI theo tài liệu phiên bản tương ứng:
+If `spring.config.import` is placed in a profile-specific file, retry parameters may need to be passed as query parameters on the import URI according to the documentation for your version:
 
 ```properties
 spring.config.import=configserver:https://config.internal:8888?fail-fast=true&max-attempts=10&initial-interval=1000&max-interval=5000&multiplier=1.5
 ```
 
-Retry chỉ xử lý lỗi tạm thời. Nó không khắc phục URL sai, `401/403`, application name sai, label không tồn tại hoặc lỗi YAML trong repository.
+Retry only handles transient failures. It will not fix a wrong URL, `401/403`, a wrong application name, a non-existent label, or YAML syntax errors in the repository.
 
-## 12. Kiểm tra bằng log và Actuator
+## 12. Inspect Using Logs and Actuator
 
-### Bật log tạm thời
+### Temporarily Enable Logging
 
-Trong lúc điều tra, có thể tăng log level cho Config Client và Config Data:
+During investigation, you can raise log levels for Config Client and Config Data:
 
 ```yaml
 logging:
@@ -416,96 +416,96 @@ logging:
     org.springframework.boot.context.config: TRACE
 ```
 
-Log giúp xác nhận Config Data resolver có nhận `configserver:` import, URI nào được dùng, profile nào được yêu cầu và request kết thúc ra sao. `TRACE` có thể tạo nhiều log; chỉ bật trong thời gian ngắn, giới hạn quyền truy cập log và không ghi credential/header nhạy cảm.
+Logs help confirm whether the Config Data resolver picked up the `configserver:` import, which URI was used, which profiles were requested, and how the request completed. `TRACE` can generate heavy logging; enable it only briefly, restrict log access, and avoid logging sensitive credentials/headers.
 
-### Kiểm tra `/actuator/env`
+### Check `/actuator/env`
 
-Nếu ứng dụng có Actuator và endpoint được expose/bảo vệ, kiểm tra property source `configserver:`:
+If the application has Actuator and the endpoint is exposed/secured, check for a `configserver:` property source:
 
 ```bash
 curl -sS http://localhost:8080/actuator/env
 ```
 
-Nếu có property source `configserver:...`, client đã nạp ít nhất một nguồn cấu hình từ xa. Nếu không có, quay lại kiểm tra dependency, import, enablement flag, log startup và request network.
+If a `configserver:...` property source is present, the client loaded at least one remote configuration source. If not, go back and check dependencies, import, enablement flags, startup logs, and network requests.
 
-`/actuator/env` có thể cho thấy Config Server đã được gọi nhưng giá trị mong muốn vẫn vắng mặt do sai application/profile/label hoặc file repository. Endpoint này phản ánh Environment của client, không chỉ response thô từ Config Server.
+`/actuator/env` may show that Config Server was called while the expected value is still absent due to a wrong application/profile/label or repository file. This endpoint reflects the client's Environment, not just the raw response from Config Server.
 
-Theo mặc định, Actuator chỉ expose `health` qua HTTP. Muốn dùng `env`, phải expose rõ ràng và bảo vệ endpoint bằng authentication/authorization; giữ sanitization cho password, token và secret.
+By default, Actuator only exposes `health` over HTTP. To use `env`, you must expose it explicitly and protect the endpoint with authentication/authorization; keep sanitization enabled for passwords, tokens, and secrets.
 
-## 13. Ma trận chẩn đoán nhanh
+## 13. Quick Diagnostic Matrix
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh/sửa |
+| Symptom | Common Cause | How to Verify / Fix |
 |---|---|---|
-| Startup báo `No spring.config.import property has been defined` | Config Client có trên classpath nhưng thiếu `configserver:` import trong Config Data mode | Thêm `spring.config.import=optional:configserver:` hoặc import bắt buộc |
-| Đã có `spring.cloud.config.uri` nhưng vẫn báo thiếu import | URI chỉ đặt địa chỉ, không kích hoạt Config Data import | Thêm `spring.config.import=configserver:` |
-| Có `bootstrap.yml` nhưng remote config không được nạp | Legacy bootstrap chưa bật; file bootstrap không được đọc trong Config Data mode | Bật `spring.cloud.bootstrap.enabled` đúng thời điểm hoặc chuyển sang Config Data import |
-| Có `spring.config.import` nhưng không có request | Thiếu starter, `spring.cloud.config.enabled=false`, import nằm sai file/profile hoặc URI không được resolve | Kiểm tra runtime dependency, effective properties và Config Data logs |
-| App khởi động nhưng không thấy remote property source | Import có `optional:`, server unreachable hoặc không trả property source mong muốn | Kiểm tra log, gọi trực tiếp Config Server, kiểm tra `/actuator/env` |
-| Request đi `localhost:8888` trong container | Import không có URL và dùng default localhost | Trỏ tới DNS/service name có thể truy cập từ container |
-| Client gọi đúng server nhưng nhận 404 | Sai application/profile/label, context path hoặc server backend không tìm thấy resource | Kiểm tra endpoint `/{application}/{profile}/{label}` và repository |
-| Nhận 401/403 | Credential/token/certificate hoặc quyền đọc Config Server sai | Kiểm tra auth và TLS; không retry vô hạn |
-| Discovery First không tìm thấy Config Server | Thiếu DiscoveryClient, discovery disabled hoặc service ID sai | Bật discovery, kiểm tra registry và `service-id` |
-| Local profile không cần Config Server nhưng startup vẫn gọi | Import ở file chung hoặc dependency được bật cho mọi profile | Thiết kế import theo profile hoặc disable/remove client đúng môi trường |
-| Nhiều request trong startup | Config Data nạp default profile rồi nạp active profiles | Đối chiếu profile; đây có thể là hành vi bình thường |
-| Remote config được nạp nhưng giá trị không như mong đợi | Application/profile/label sai hoặc local property source override | Kiểm tra `/actuator/env/{property}` và thứ tự PropertySource |
-| `spring.cloud.config.enabled=false` nhưng vẫn thấy lỗi import | Cấu hình được áp dụng quá muộn hoặc hành vi phụ thuộc version/import resolver | Kiểm tra đúng release, import-check và log; đừng dựa vào cờ ở remote config |
+| Startup reports `No spring.config.import property has been defined` | Config Client is on the classpath but `configserver:` import is missing in Config Data mode | Add `spring.config.import=optional:configserver:` or a required import |
+| `spring.cloud.config.uri` is set but missing-import error still occurs | URI only sets the address; it does not enable Config Data import | Add `spring.config.import=configserver:` |
+| `bootstrap.yml` exists but remote config is not loaded | Legacy bootstrap is not enabled; bootstrap files are not read in Config Data mode | Enable `spring.cloud.bootstrap.enabled` early enough or migrate to Config Data import |
+| `spring.config.import` is present but no requests are made | Missing starter, `spring.cloud.config.enabled=false`, import in wrong file/profile, or unresolved URI | Check runtime dependencies, effective properties, and Config Data logs |
+| App starts up but no remote property source appears | Import uses `optional:`, server is unreachable, or it returns no expected property sources | Check logs, call Config Server directly, inspect `/actuator/env` |
+| Requests go to `localhost:8888` inside a container | Import has no URL and falls back to default localhost | Point to a DNS/service name reachable from inside the container |
+| Client calls the right server but receives 404 | Wrong application/profile/label, context path, or server backend cannot find the resource | Check `/{application}/{profile}/{label}` endpoint and repository |
+| Receives 401/403 | Wrong credentials/token/certificate or insufficient read permissions on Config Server | Check auth and TLS; do not retry indefinitely |
+| Discovery First cannot find Config Server | Missing DiscoveryClient, discovery disabled, or wrong service ID | Enable discovery, verify registry and `service-id` |
+| Local profile does not need Config Server yet startup still calls it | Import is in a shared file or dependency is enabled for all profiles | Structure imports per profile or disable/remove client per environment |
+| Multiple requests during startup | Config Data loads the `default` profile then reloads with active profiles | Compare profiles; this can be normal behavior |
+| Remote config is loaded but values do not match expectations | Wrong application/profile/label or local property source override | Check `/actuator/env/{property}` and PropertySource precedence |
+| `spring.cloud.config.enabled=false` yet import error still appears | Configuration applied too late or version/import-resolver specific behavior | Check exact release behavior, import-check, and logs; do not rely on flag in remote config |
 
-## 14. Quy trình kiểm tra từ đầu đến cuối
+## 14. End-to-End Verification Procedure
 
-Thực hiện tuần tự trên đúng artifact và đúng môi trường gặp lỗi:
+Follow these steps in order against the exact artifact and environment experiencing the issue:
 
-1. **Xác định version:** ghi Spring Boot, Spring Cloud release train và version thực tế của `spring-cloud-config-client`.
-2. **Kiểm tra dependency:** xác nhận `spring-cloud-starter-config` có trong runtime classpath.
-3. **Chọn mode:** Config Data Import hay legacy Config First Bootstrap; không dựa vào file `bootstrap.yml` nếu bootstrap chưa được bật.
-4. **Kiểm tra import:** xác nhận `spring.config.import` có trong local Config Data và có prefix `configserver:`; xác định optional hay required.
-5. **Kiểm tra enablement:** xác nhận `spring.cloud.config.enabled` không bị đặt `false` ngoài ý muốn.
-6. **Kiểm tra selectors:** xác nhận application name, active profile và label.
-7. **Kiểm tra URL:** xác nhận import URI hoặc `spring.cloud.config.uri`, context path, DNS, port và TLS.
-8. **Kiểm tra server độc lập:** gọi endpoint Config Server trực tiếp với application/profile/label tương ứng.
-9. **Kiểm tra startup logs:** xác nhận resolver, request, response và lỗi cụ thể.
-10. **Kiểm tra Environment:** nếu đã expose Actuator an toàn, xác nhận property source `configserver:` và giá trị hiệu lực.
-11. **Kiểm tra nhiều replica:** đối chiếu artifact, env var, profile và import của từng pod/instance.
-12. **Kiểm thử lại:** khởi động sạch với đúng cấu hình triển khai và xác nhận không còn cảnh báo/lỗi import.
+1. **Identify versions:** note Spring Boot, Spring Cloud release train, and the actual `spring-cloud-config-client` version.
+2. **Check dependencies:** confirm `spring-cloud-starter-config` is on the runtime classpath.
+3. **Select mode:** Config Data Import or legacy Config First Bootstrap; do not rely on `bootstrap.yml` unless bootstrap is enabled.
+4. **Check import:** confirm `spring.config.import` is present in local Config Data with the `configserver:` prefix; determine optional vs. required.
+5. **Check enablement:** confirm `spring.cloud.config.enabled` is not unintentionally set to `false`.
+6. **Check selectors:** confirm application name, active profiles, and label.
+7. **Check URL:** confirm import URI or `spring.cloud.config.uri`, context path, DNS, port, and TLS.
+8. **Check server independently:** call the Config Server endpoint directly with the matching application/profile/label.
+9. **Check startup logs:** verify the resolver, request, response, and specific errors.
+10. **Check Environment:** if Actuator is safely exposed, confirm the `configserver:` property source and effective values.
+11. **Check multiple replicas:** compare artifacts, env vars, profiles, and imports across pods/instances.
+12. **Retest:** perform a clean startup with the exact deployment configuration and confirm import warnings/errors are gone.
 
-## 15. Checklist cấu hình chuẩn
+## 15. Standard Configuration Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing Condition |
 |---|---|
-| Runtime dependency | `spring-cloud-starter-config` có trên classpath chạy thật |
-| BOM | Spring Cloud BOM tương thích với Spring Boot và không trộn release train |
-| Config mode | Chọn Config Data Import hoặc Legacy Bootstrap rõ ràng |
-| Import | `spring.config.import` có `configserver:` ở nguồn local nếu dùng Config Data |
-| Optional policy | `optional:` chỉ dùng khi remote config thực sự có thể thiếu |
-| Config enabled | `spring.cloud.config.enabled` không bị tắt ngoài ý muốn |
-| Legacy bootstrap | Bootstrap được bật qua starter hoặc system property/env var; `bootstrap.yml` chứa URI |
-| URL | Host, port, scheme, context path truy cập được từ workload |
-| Application | `spring.application.name` khớp file cấu hình; tránh tiền tố `application-` |
-| Profile | Active profiles đúng với cấu hình trên Config Server |
-| Label | Label đúng branch/tag/commit hoặc server default |
-| Authentication | Credential/token/certificate có sẵn trước khi Config Data import chạy |
-| Discovery | Có DiscoveryClient và service ID đúng nếu dùng Discovery First |
-| Logs | Có thể xác nhận resolver và request mà không lộ secret |
-| Actuator | `/env` chỉ expose nội bộ, có phân quyền và sanitization |
+| Runtime dependency | `spring-cloud-starter-config` is on the actual runtime classpath |
+| BOM | Spring Cloud BOM is compatible with Spring Boot and does not mix release trains |
+| Config mode | Config Data Import or Legacy Bootstrap is chosen explicitly |
+| Import | `spring.config.import` includes `configserver:` in a local source when using Config Data |
+| Optional policy | `optional:` is used only when remote config can genuinely be absent |
+| Config enabled | `spring.cloud.config.enabled` is not unintentionally disabled |
+| Legacy bootstrap | Bootstrap is enabled via starter or system property/env var; `bootstrap.yml` contains URI |
+| URL | Host, port, scheme, and context path are reachable from the workload |
+| Application | `spring.application.name` matches config files; avoid `application-` prefix |
+| Profile | Active profiles match configuration on Config Server |
+| Label | Label matches branch/tag/commit or server default |
+| Authentication | Credentials/token/certificate are available before Config Data import runs |
+| Discovery | DiscoveryClient is present and service ID is correct if using Discovery First |
+| Logs | Resolver and requests can be verified without exposing secrets |
+| Actuator | `/env` is exposed internally only, with authorization and sanitization |
 
-## 16. Nguyên tắc cần ghi nhớ
+## 16. Key Principles to Remember
 
-- Với Spring Boot 2.4 trở lên, `spring.config.import=configserver:` là cách mặc định để kích hoạt Config Client.
-- `spring.cloud.config.uri` chỉ cung cấp địa chỉ; nó không thay thế `spring.config.import` trong Config Data mode.
-- `optional:configserver:` vẫn thực hiện import nhưng cho phép ứng dụng khởi động nếu remote Config Server không sẵn sàng.
-- Không cần `bootstrap.yml` cho Config Data Import.
-- Legacy Config First cần bootstrap được bật trước khi bootstrap configuration được đọc.
-- `spring-cloud-starter-config` phải có trên runtime classpath và Spring Cloud BOM phải tương thích.
-- `spring.cloud.config.enabled=false` tắt remote configuration; `health.config.enabled=false` chỉ tắt health indicator.
-- `spring.config.import` phải có sẵn ở local Config Data; không thể chỉ khai báo trong repository mà nó cần tải.
-- Config Data có thể gọi server với `default` profile rồi gọi lại với active profiles; nhiều request startup có thể là bình thường.
-- Nếu Config Client đã gọi server nhưng không thấy property mong muốn, kiểm tra application/profile/label và local override thay vì tiếp tục sửa import.
-- Sau khi khắc phục, xác minh property source `configserver:` trên đúng client instance và kiểm tra giá trị cuối cùng trong Environment.
+- For Spring Boot 2.4 and later, `spring.config.import=configserver:` is the default way to enable Config Client.
+- `spring.cloud.config.uri` only provides the address; it does not replace `spring.config.import` in Config Data mode.
+- `optional:configserver:` still performs the import but allows the application to start if the remote Config Server is unavailable.
+- `bootstrap.yml` is not needed for Config Data Import.
+- Legacy Config First requires bootstrap to be enabled before bootstrap configuration is read.
+- `spring-cloud-starter-config` must be on the runtime classpath and the Spring Cloud BOM must be compatible.
+- `spring.cloud.config.enabled=false` disables remote configuration; `health.config.enabled=false` only disables the health indicator.
+- `spring.config.import` must be available in local Config Data; it cannot be declared only inside the repository it is supposed to fetch.
+- Config Data may call the server with the `default` profile and then again with active profiles; multiple startup requests can be normal.
+- If Config Client already called the server but expected properties are missing, check application/profile/label and local overrides instead of continuing to edit the import.
+- After fixing the issue, verify the `configserver:` property source on the exact client instance and check the final values in the Environment.
 
-Chẩn đoán lỗi thiếu `spring.config.import` bắt đầu bằng việc xác định Config Client có nằm trên runtime classpath và ứng dụng đang dùng Config Data hay legacy bootstrap. Sau đó kiểm tra import local, cờ enablement, URL và selectors. Khi phân biệt được “client chưa được kích hoạt” với “client đã gọi server nhưng không lấy được đúng dữ liệu”, quá trình xử lý sẽ ngắn hơn và tránh thay đổi sai tầng.
+Diagnosing a missing `spring.config.import` error starts with verifying whether Config Client is on the runtime classpath and whether the application uses Config Data or legacy bootstrap. Next, check the local import, enablement flags, URL, and selectors. Once you separate “client not enabled” from “client called server but failed to retrieve the right data,” troubleshooting becomes much shorter and avoids changing the wrong layer.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config Client — Config Data Import và Legacy Bootstrap](https://docs.spring.io/spring-cloud-config/reference/client.html)
-- [Spring Cloud Config — Quick Start, dependency và client setup](https://docs.spring.io/spring-cloud-config/reference/quickstart.html)
-- [Spring Boot — Externalized Configuration và Config Data](https://docs.spring.io/spring-boot/reference/features/external-config.html)
+- [Spring Cloud Config Client — Config Data Import and Legacy Bootstrap](https://docs.spring.io/spring-cloud-config/reference/client.html)
+- [Spring Cloud Config — Quick Start, Dependencies, and Client Setup](https://docs.spring.io/spring-cloud-config/reference/quickstart.html)
+- [Spring Boot — Externalized Configuration and Config Data](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Cloud — Compatibility Verification](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/spring-cloud-commons.html)

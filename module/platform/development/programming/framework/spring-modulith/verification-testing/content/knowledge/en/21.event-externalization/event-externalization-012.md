@@ -1,30 +1,30 @@
-# Test consumer bằng contract fixture
+# Testing consumers with contract fixtures
 
-Một producer Spring Modulith externalize `OrderAcceptedV1` ra Kafka. Consumer `fulfillment` được triển khai độc lập và phải xử lý bản ghi đó. Một bài test tạo trực tiếp `new OrderAcceptedV1(...)` rồi gọi service có thể xanh, nhưng vẫn bỏ sót các lỗi ở **wire contract**: tên field không khớp, timestamp sai định dạng, header version thiếu, serializer thay đổi hoặc message chứa một field mới khiến consumer từ chối.
+A Spring Modulith producer externalizes `OrderAcceptedV1` to Kafka. The `fulfillment` consumer is deployed independently and must process that record. A test that directly constructs `new OrderAcceptedV1(...)` and calls a service may pass while still missing **wire contract** bugs: mismatched field names, wrong timestamp formats, missing version headers, changed serializers, or a message containing a new field that causes the consumer to reject it.
 
-**Contract fixture** là một mẫu thông điệp đã được chốt theo hợp đồng giao tiếp — thường ở dạng JSON, Avro/Protobuf binary kèm schema, hoặc một tập payload và metadata. **Test consumer bằng contract fixture** nghĩa là đưa chính representation đó qua đường giải mã/dispatch của consumer rồi xác minh **dữ liệu được hiểu đúng, nghiệp vụ được gọi đúng và thông điệp không hợp lệ bị xử lý có kiểm soát**.
+A **contract fixture** is a sample message locked to an integration contract—typically in JSON, binary Avro/Protobuf with a schema, or a pair of payload and metadata. **Testing consumers with contract fixtures** means feeding that exact representation through the consumer's decoding/dispatch path and verifying **the data is understood accurately, business logic is invoked properly, and invalid messages are handled in a controlled way**.
 
-Bài nằm trong chương **Externalization** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Học phần chú trọng `ApplicationModules.verify()`, dependency rules, `@ApplicationModuleTest`, kiểm thử event, database và integration, kết hợp quality gate CI để ngăn hồi quy. Phạm vi bài này tập trung vào **kiểm thử consumer bằng bộ fixture có nguồn gốc và version rõ**, không lặp lại chi tiết triển khai producer registry, retry hay idempotency.
+This lesson sits in the **Externalization** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` module. The module emphasizes `ApplicationModules.verify()`, dependency rules, `@ApplicationModuleTest`, event, database, and integration testing, paired with CI quality gates to prevent regressions. The scope here focuses on **testing consumers with versioned, provenance-tracked fixtures**, without repeating producer registry, retry, or idempotency implementation details.
 
-## 1. Tiêu chí hoàn thành của một consumer contract test
+## 1. Completion criteria for a consumer contract test
 
-Với topic `orders.accepted.v1`, consumer phải trả lời được:
+For topic `orders.accepted.v1`, the consumer must answer:
 
-| Câu hỏi | Bằng chứng |
+| Question | Evidence |
 | --- | --- |
-| Có đọc được payload v1 đã công bố? | Parse fixture v1 thành DTO đúng giá trị |
-| Field bắt buộc thiếu thì sao? | Từ chối trước khi thực hiện side effect |
-| Một field optional mới xuất hiện? | Xử lý theo compatibility policy đã thỏa thuận |
-| Event type/version không hỗ trợ? | Từ chối hoặc route tới handler khác; không diễn giải nhầm |
-| Kafka header/key có được consumer đọc đúng? | Test dispatch với `ConsumerRecord` và test broker |
-| Handler có gọi đúng nghiệp vụ? | Assert lời gọi/side effect ứng với dữ liệu fixture |
-| Deserialize/validate lỗi có bị ACK như đã xử lý? | Kiểm listener/error handler với integration test |
+| Can it read the published v1 payload? | Parses v1 fixture into DTO with exact values |
+| What if a required field is missing? | Rejects before executing any side effects |
+| What if a new optional field appears? | Handles per agreed compatibility policy |
+| What if event type/version is unsupported? | Rejects or routes to another handler; never misinterprets |
+| Does the consumer read Kafka headers/keys properly? | Dispatch test with `ConsumerRecord` and broker test |
+| Does the handler invoke the right business logic? | Asserts calls/side effects match fixture data |
+| Do deserialization/validation errors get ACKed as processed? | Verify listener/error handler with integration tests |
 
-**Contract test không tự chứng minh broker đã giao message theo SLA hoặc consumer đã chống xử lý trùng.** Đây là các bất biến riêng, có thể thêm test tích hợp khi cần; trọng tâm đầu tiên là **message đã công bố có còn được consumer hiểu đúng hay không**.
+**Contract tests do not by themselves prove the broker delivered messages per SLA or that the consumer prevents duplicate processing.** Those are separate invariants covered by additional integration tests when needed; the primary focus first is **whether published messages are still understood correctly by the consumer**.
 
-## 2. Producer và consumer phải thống nhất *wire contract*
+## 2. Producer and consumer must agree on the *wire contract*
 
-Giả sử producer có kiểu:
+Suppose the producer defines:
 
 ```java
 // Producer: com.example.shop.orders.OrderAcceptedV1
@@ -38,27 +38,27 @@ public record OrderAcceptedV1(
 ) {}
 ```
 
-Đây là ví dụ mã nguồn rút gọn; import Java và `org.springframework.modulith.events.Externalized` cần được khai báo trong project producer.
+This is an abbreviated code example; Java imports and `org.springframework.modulith.events.Externalized` must be declared in the producer project.
 
-**Contract phía ngoài JVM** được định nghĩa cụ thể như sau:
+The **out-of-JVM contract** is defined specifically as follows:
 
-| Thành phần | Hợp đồng v1 của ví dụ |
+| Component | Example v1 contract |
 | --- | --- |
 | Topic | `orders.accepted.v1` |
-| Header `eventType` | UTF-8 string `orders.accepted.v1` |
-| Key | `orderId` dạng UUID string, **nếu adapter được cấu hình như vậy** |
-| Value | JSON object UTF-8 |
-| Field bắt buộc | `eventId`, `orderId`, `totalMinorUnits`, `currency`, `occurredAt` |
-| `totalMinorUnits` | Số nguyên dương, không tính bằng floating point |
-| `currency` | Một mã tiền tệ mà consumer hỗ trợ, ví dụ `VND` |
-| `occurredAt` | RFC 3339/ISO-8601 timestamp có offset, có thể chuyển thành `Instant` |
-| Compatibility | Trong cùng v1, consumer cho phép **field bổ sung không bắt buộc**, nhưng không cho phép thiếu/đổi nghĩa field bắt buộc |
+| `eventType` header | UTF-8 string `orders.accepted.v1` |
+| Key | `orderId` as UUID string, **if the adapter is configured that way** |
+| Value | UTF-8 JSON object |
+| Required fields | `eventId`, `orderId`, `totalMinorUnits`, `currency`, `occurredAt` |
+| `totalMinorUnits` | Positive integer, never floating point |
+| `currency` | A currency code supported by the consumer, e.g., `VND` |
+| `occurredAt` | RFC 3339/ISO-8601 timestamp with offset, convertible to `Instant` |
+| Compatibility | Within v1, consumer allows **optional additive fields**, yet forbids missing or changed-meaning required fields |
 
-Những quy ước này là **hợp đồng minh họa**, không phải mặc định của Spring Modulith/Kafka adapter. Ví dụ `@Externalized` riêng lẻ **không tự đảm bảo Kafka key là `orderId` hoặc header `eventType` tồn tại**. Fixture và test phải xuất phát từ **cấu hình producer thực tế**.
+These conventions are an **illustrative contract**, not defaults of Spring Modulith/Kafka adapters. For instance, `@Externalized` alone **does not guarantee the Kafka key is `orderId` or that an `eventType` header exists**. Fixtures and tests must originate from the **actual producer configuration**.
 
 ```mermaid
 flowchart LR
-    P["Producer Spring Modulith"] --> W["Kafka record<br/>key, headers, value"]
+    P["Spring Modulith producer"] --> W["Kafka record<br/>key, headers, value"]
     W --> F["Approved contract fixture"]
     F --> D["Consumer decoder"]
     D --> V["Validation"]
@@ -66,11 +66,11 @@ flowchart LR
     H --> A["Assertion"]
 ```
 
-Đừng thay `W` bằng cách instantiate trực tiếp DTO consumer: một DTO Java có field đúng tên không chứng minh representation từ producer thật đúng JSON/header tương ứng.
+Never replace `W` by instantiating the consumer DTO directly: a Java DTO with matching field names does not prove the real producer emits the matching JSON/headers.
 
-## 3. Tổ chức bộ fixture có version và nguồn gốc
+## 3. Organizing versioned, provenance-tracked fixtures
 
-Trong **dự án consumer**, có thể chuẩn bị:
+In the **consumer project**, you can organize:
 
 ```text
 src/test/resources/contracts/orders/
@@ -87,21 +87,21 @@ src/test/java/com/example/fulfillment/
 └── OrderAcceptedKafkaIT.java
 ```
 
-**Những đường dẫn trên là cấu trúc ví dụ cho người học.** Bài Markdown hiện tại chỉ trình bày **nội dung fixture và code test**, không tạo các file phụ trong repository học liệu.
+**The paths above are an example structure for learners.** This Markdown lesson presents **fixture contents and test code only**, without creating extra files in the learning-material repository.
 
-Các fixture nên được:
+Fixtures should be:
 
-1. **Xuất từ serialized producer message** hoặc xác nhận bằng contract test của producer; không tự đoán format.
-2. Lưu trong version control với tên có version/intent rõ.
-3. Review bởi cả producer và consumer owner khi thay đổi hợp đồng.
-4. Giữ các mẫu cũ còn được hỗ trợ để phát hiện breaking change.
-5. Không chứa dữ liệu người dùng thực, secret, token hoặc PII không cần thiết.
+1. **Exported from serialized producer messages** or verified by producer contract tests; never guessed.
+2. Stored in version control with clear version/intent names.
+3. Reviewed by both producer and consumer owners when contracts change.
+4. Retained for older supported versions to catch breaking changes.
+5. Free of real user data, secrets, tokens, or unnecessary PII.
 
-Một fixture được tự viết bằng tay vẫn hữu ích cho negative tests, nhưng **fixture golden** cần có bằng chứng nó thực sự đại diện cho message mà producer có thể phát.
+Hand-authored fixtures remain useful for negative tests, yet **golden fixtures** need proof they genuinely represent messages the producer can emit.
 
-## 4. Fixture v1 hợp lệ: JSON payload nguyên văn
+## 4. Valid v1 fixture: verbatim JSON payload
 
-Nội dung giả định của `accepted-v1.valid.json`:
+Expected content of `accepted-v1.valid.json`:
 
 ```json
 {
@@ -113,20 +113,20 @@ Nội dung giả định của `accepted-v1.valid.json`:
 }
 ```
 
-Payload này là **giá trị message**, không phải toàn bộ `ConsumerRecord`. Trong Kafka, topic, key và headers được lưu riêng. Đối với test đầy đủ, cần kiểm **value fixture và metadata fixture**:
+This payload is the **message value**, not the entire `ConsumerRecord`. In Kafka, topic, key, and headers are stored separately. For complete tests, verify both **value fixtures and metadata fixtures**:
 
 ```text
 topic     = orders.accepted.v1
 key       = 63dc31a5-2a8d-4abc-88c8-c7d85aae8abc
 header    = eventType: orders.accepted.v1 (UTF-8 bytes)
-value     = bytes của accepted-v1.valid.json (UTF-8)
+value     = bytes of accepted-v1.valid.json (UTF-8)
 ```
 
-Đừng đặt metadata giả vào trong JSON rồi tin rằng broker sẽ tự chuyển nó thành key/headers. Test harness phải tạo bản ghi theo đúng transport format đang dùng.
+Do not stuff fake metadata inside JSON and assume the broker automatically promotes it into keys/headers. The test harness must construct records matching the real transport format.
 
-## 5. Fixture tiến hóa trong cùng v1: thêm field optional
+## 5. Evolving fixture within v1: adding an optional field
 
-Giả sử producer bắt đầu thêm `salesChannel` nhưng vẫn giữ các field và ngữ nghĩa v1:
+Suppose the producer begins adding `salesChannel` while keeping v1 fields and semantics intact:
 
 ```json
 {
@@ -139,15 +139,15 @@ Giả sử producer bắt đầu thêm `salesChannel` nhưng vẫn giữ các fi
 }
 ```
 
-Đây là `accepted-v1.additive.json`. Chính sách của ví dụ: consumer v1 **bỏ qua field lạ** mà vẫn xử lý những field bắt buộc. Đây là **một lựa chọn compatibility được công bố**, không phải quy tắc mặc định cho mọi hệ thống.
+This is `accepted-v1.additive.json`. The example's policy: consumer v1 **ignores unfamiliar fields** while processing required ones. This is a **declared compatibility choice**, not a universal default across all systems.
 
-Nếu hợp đồng yêu cầu strict schema và từ chối mọi field chưa biết, test đúng sẽ **từ chối fixture additive**, đồng thời producer phải phối hợp nâng version. Quan trọng là **test khớp policy thực tế**, không ép `ignoreUnknown=true` vô điều kiện cho mọi domain.
+If a contract enforces strict schemas rejecting any unknown field, the proper test will **reject the additive fixture**, and the producer must coordinate a version bump. What matters is **matching tests to real policy**, never forcing `ignoreUnknown=true` unconditionally for every domain.
 
-**Không đồng nhất thêm field với thay đổi vô hại:** một field bổ sung có thể làm lộ PII hoặc thay đổi nghĩa dữ liệu. Producer vẫn cần review field mới và hợp đồng công bố, dù consumer bỏ qua được.
+**Never equate adding fields with harmless changes:** an added field can expose PII or alter data meaning. Producers still need to review new fields and published contracts even when consumers can ignore them.
 
-## 6. Bộ fixture âm: có chủ ý và có expected outcome
+## 6. Negative fixture suite: intentional and with expected outcomes
 
-### 6.1. Thiếu `eventId`
+### 6.1. Missing `eventId`
 
 `accepted-v1.missing-event-id.json`:
 
@@ -160,9 +160,9 @@ Nếu hợp đồng yêu cầu strict schema và từ chối mọi field chưa b
 }
 ```
 
-**Expected:** deserialize có thể tạo Java record với `eventId=null` tùy cấu hình Jackson; **validation phải từ chối**. Đừng dựa vào niềm tin rằng mọi Jackson version tự ném exception khi thiếu record component.
+**Expected:** deserialization may construct the Java record with `eventId=null` depending on Jackson config; **validation must reject it**. Do not rely on assuming every Jackson version throws on missing record components.
 
-### 6.2. Amount không hợp lệ
+### 6.2. Invalid amount
 
 `accepted-v1.invalid-amount.json`:
 
@@ -176,9 +176,9 @@ Nếu hợp đồng yêu cầu strict schema và từ chối mọi field chưa b
 }
 ```
 
-**Expected:** parse có thể thành công, nhưng **business input validation** từ chối trước khi tạo fulfillment action.
+**Expected:** parsing may succeed, yet **business input validation** rejects before triggering any fulfillment action.
 
-### 6.3. Đổi tên một field bắt buộc
+### 6.3. Renamed required field
 
 `accepted-v1.renamed-field.json`:
 
@@ -192,22 +192,22 @@ Nếu hợp đồng yêu cầu strict schema và từ chối mọi field chưa b
 }
 ```
 
-**Expected:** field `totalMinorUnits` bị mất. Với Java primitive `long`, một cấu hình parser có thể gán mặc định `0`. Validation `totalMinorUnits > 0` phải bắt được thay vì lặng lẽ tạo phiếu giao hàng 0 đồng.
+**Expected:** `totalMinorUnits` is missing. With Java primitive `long`, a parser config may default it to `0`. Validation `totalMinorUnits > 0` must catch this instead of silently creating a 0-VND shipment order.
 
-### 6.4. JSON hỏng cú pháp
+### 6.4. Malformed JSON syntax
 
-`accepted-v1.malformed.json` (cố tình không hợp lệ):
+`accepted-v1.malformed.json` (intentionally invalid):
 
 ```text
 {"eventId": "de528cbe-c045-4ec9-8ae4-2471ff858a11",
  "orderId": "63dc31a5-2a8d-4abc-88c8-c7d85aae8abc",
 ```
 
-**Expected:** lỗi parse, không gọi domain handler. Consumer error handler phải quyết định retry/quarantine/DLT theo policy; **không được ACK như đã xử lý thành công** chỉ vì test parser trả exception.
+**Expected:** parse error; domain handler is never invoked. The consumer error handler must decide retry/quarantine/DLT per policy; **never ACK as successfully processed** just because the test parser threw an exception.
 
-## 7. Consumer DTO không phụ thuộc Java class của producer
+## 7. Consumer DTOs do not depend on producer Java classes
 
-Trong ứng dụng fulfillment, contract được định nghĩa độc lập:
+In the fulfillment application, the contract is defined independently:
 
 ```java
 // com/example/fulfillment/contracts/OrderAcceptedV1.java
@@ -227,13 +227,13 @@ public record OrderAcceptedV1(
 ) {}
 ```
 
-`@JsonIgnoreProperties(ignoreUnknown = true)` thể hiện **compatibility policy của ví dụ**, chỉ cho phép field additive **trong cùng event type/version đã được chấp thuận**. Nó không tự làm một message v2 tương thích, không kiểm dữ liệu không âm, và không xác thực nguồn event.
+`@JsonIgnoreProperties(ignoreUnknown = true)` expresses the **example's compatibility policy**, permitting additive fields **only within the approved event type/version**. It does not make a v2 message compatible, check non-negativity, or authenticate event sources.
 
-Không import `com.example.shop.orders.internal.OrderEntity` từ producer. Hai ứng dụng giao tiếp qua **wire contract**; nếu dùng thư viện hợp đồng chung thì nó phải có version rõ và không rò model nội bộ.
+Never import `com.example.shop.orders.internal.OrderEntity` from the producer. Two applications communicate over the **wire contract**; if a shared contract library is used, it must have clear versioning and leak no internal models.
 
-## 8. Decoder: kiểm event type trước, dữ liệu sau
+## 8. Decoder: verify event type first, data second
 
-Một decoder nhỏ giúp kiểm thử tách khỏi broker:
+A small decoder allows testing decoupled from the broker:
 
 ```java
 // com/example/fulfillment/OrderAcceptedWireDecoder.java
@@ -284,18 +284,18 @@ public final class OrderAcceptedWireDecoder {
 }
 ```
 
-**Điểm kiểm chứng:**
+**Verification points:**
 
-- Unknown `eventType` bị từ chối **trước** khi giải mã thành loại sự kiện sai.
-- Parser và validator là **hai bước riêng**: JSON hợp lệ về cú pháp vẫn có thể vi phạm hợp đồng nghiệp vụ.
-- Error message không in toàn payload hoặc các trường cá nhân.
-- `ObjectMapper` phải được cấu hình với `JavaTimeModule` để đọc `Instant`, như Spring Boot thường làm khi có module Jackson Java Time thích hợp; trong test chúng ta cấu hình tường minh.
+- Unknown `eventType` is rejected **before** decoding as the wrong event type.
+- Parsing and validation are **two distinct steps**: syntactically valid JSON can still violate the business contract.
+- Error messages do not print entire payloads or personal fields.
+- `ObjectMapper` must be configured with `JavaTimeModule` to read `Instant`, as Spring Boot normally does when Jackson's Java Time module is present; in tests we configure it explicitly.
 
-Nếu event dùng CloudEvents, Avro hoặc Protobuf, thay decoder bằng implementation đúng format; **đừng ép payload binary thành JSON string** chỉ để reuse test ở đây.
+If events use CloudEvents, Avro, or Protobuf, replace the decoder with an implementation for that exact format; **never force binary payloads into JSON strings** just to reuse the test pattern here.
 
-## 9. Test parser bằng fixture thực thay vì khởi tạo DTO
+## 9. Testing the parser with real fixtures instead of constructing DTOs
 
-JUnit 5 test đọc file nguyên văn từ `src/test/resources`:
+JUnit 5 test reading files verbatim from `src/test/resources`:
 
 ```java
 // com/example/fulfillment/OrderAcceptedWireDecoderTest.java
@@ -356,13 +356,13 @@ class OrderAcceptedWireDecoderTest {
 }
 ```
 
-Đây là ví dụ **có thể đưa vào dự án consumer** sau khi tạo các fixture theo nội dung ở phần 4–6 và thêm JUnit/Jackson dependencies. `getResourceAsStream` yêu cầu đường dẫn đúng classpath; file không tồn tại khiến test fail rõ, không tự dùng dữ liệu fallback che lỗi.
+This is an example **ready to adapt into a consumer project** after creating the fixtures from sections 4–6 and adding JUnit/Jackson dependencies. `getResourceAsStream` requires exact classpath paths; missing files fail loudly rather than falling back to hide bugs.
 
-**Đừng tạo DTO Java trong test rồi serialize nó để làm dữ liệu đầu vào duy nhất.** Khi consumer model và serializer của test giống nhau, hai bên có thể mắc cùng một lỗi đổi tên field và test vẫn xanh. Fixture được chốt **độc lập từ hợp đồng producer** giúp phát hiện drift.
+**Never construct a Java DTO in a test and serialize it as your only test input.** When the test shares the same consumer model and serializer, both can suffer the exact same field-rename bug and tests stay green. Fixtures locked **independently from the producer contract** catch drift.
 
-## 10. Negative tests: parse lỗi phải bị phát hiện
+## 10. Negative tests: parse failures must be caught
 
-Trong chính class `OrderAcceptedWireDecoderTest`, bổ sung:
+Inside the same `OrderAcceptedWireDecoderTest` class, add:
 
 ```java
 @Test
@@ -404,21 +404,21 @@ void rejectsAbsentEventTypeHeader() throws Exception {
 }
 ```
 
-Tất cả các test này **dùng dữ liệu wire từ fixture**, không dựng DTO bằng constructor. Chúng có thể phát hiện ba lớp lỗi:
+All of these tests **use wire data from fixtures**, never constructing DTOs via constructors. They catch three classes of bugs:
 
-- JSON không parse được.
-- JSON parse được nhưng vi phạm **semantic validation**.
-- Payload có hình dạng giống v1 nhưng **message type/version khác**.
+- Unparseable JSON.
+- Parseable JSON that violates **semantic validation**.
+- Payloads shaped like v1 yet carrying a **different message type/version**.
 
-**Vì sao không chỉ dùng `ObjectMapper.readValue(...)` để assert exception?** Một số lỗi như `eventId` thiếu hoặc `long` không có giá trị có thể được Jackson chuyển thành `null`/`0` theo cấu hình. Nếu consumer chỉ parse mà không validate, test sẽ xanh giả.
+**Why not just assert `ObjectMapper.readValue(...)` throws?** Errors such as missing `eventId` or missing `long` fields can be defaulted by Jackson to `null`/`0` depending on config. If the consumer only parses without validating, tests produce false passes.
 
-### Cần strict schema thì làm thêm gì?
+### What extra steps if a strict schema is required?
 
-Ví dụ dùng `@JsonIgnoreProperties(ignoreUnknown = true)` nên intentionally chấp nhận field `salesChannel`. Nếu producer phải gửi đúng một tập field và consumer muốn **cấm ép kiểu** (ví dụ `"125000"` string thành `long`), cần thêm schema validation hoặc cấu hình Jackson coercion phù hợp với phiên bản. **Đừng tự kết luận từ Java type rằng mọi JSON scalar không đúng kiểu sẽ bị từ chối**.
+This example uses `@JsonIgnoreProperties(ignoreUnknown = true)` and therefore intentionally accepts `salesChannel`. If the producer must send an exact field set and the consumer wants to **forbid type coercion** (e.g., string `"125000"` coerced to `long`), add schema validation or version-appropriate Jackson coercion configuration. **Never infer from Java types alone that every mistyped JSON scalar is rejected.**
 
-## 11. Test đến tận hành vi consumer, không dừng ở decoder
+## 11. Test all the way to consumer behavior, don't stop at the decoder
 
-Consumer cần biến contract thành hành động. Dùng một interface nhỏ cho xử lý nghiệp vụ để test lời gọi:
+The consumer must turn the contract into action. Use a small business-processing interface to test the invocation:
 
 ```java
 // com/example/fulfillment/FulfillmentPort.java
@@ -463,13 +463,13 @@ public class OrderAcceptedConsumer {
 }
 ```
 
-`FulfillmentPort` phải có một implementation trong ứng dụng thật. `schedule(...)` ở đây chỉ là **cổng nghiệp vụ** để quan sát đúng dữ liệu mà consumer truyền đi; việc lưu DB, xử lý nhận lại hoặc gọi transport khác phải được kiểm ở test của implementation tương ứng.
+`FulfillmentPort` needs a real implementation in the live application. `schedule(...)` here is solely the **business port** to observe the exact arguments passed by the consumer; DB writes, redelivery handling, or downstream transport calls must be tested on that implementation.
 
-**Điểm thiết kế quan trọng:** decoder chạy **trước** `fulfillment.schedule(...)`. Khi fixture sai contract, không được tạo shipment hoặc một side effect một phần.
+**Important design point:** the decoder runs **before** `fulfillment.schedule(...)`. When a fixture breaks the contract, no shipment or partial side effect may be created.
 
-## 12. Mockito test: fixture dẫn đến đúng lời gọi nghiệp vụ
+## 12. Mockito test: fixture drives the exact business call
 
-Ví dụ test class độc lập, cùng sử dụng `accepted-v1.valid.json`:
+Standalone test class example, reusing `accepted-v1.valid.json`:
 
 ```java
 // com/example/fulfillment/OrderAcceptedConsumerTest.java
@@ -536,13 +536,13 @@ class OrderAcceptedConsumerTest {
 }
 ```
 
-Test thứ nhất chứng minh không chỉ parse được nhưng còn **truyền đúng eventId/orderId/amount/currency** đến cổng xử lý. Test thứ hai chứng minh lỗi contract **không tạo side effect** ở boundary này.
+The first test proves not only parsing succeeds, but also **passing the exact `eventId`/`orderId`/`amount`/`currency`** to the processing port. The second proves contract errors **create zero side effects** at this boundary.
 
-Tuy nhiên, Mockito chỉ quan sát lời gọi tới `FulfillmentPort`. Nó **không chứng minh DB đã commit, Kafka offset đã ACK đúng hoặc tác vụ idempotent**. Những điều này cần integration test với implementation/transaction thật nếu thuộc SLA.
+However, Mockito observes only the call to `FulfillmentPort`. It **does not prove DB commit, right Kafka offset ACK, or task idempotency**. Those require integration tests with real implementations/transactions if covered by SLAs.
 
-## 13. Fixture gồm header: test chính đường Kafka listener
+## 13. Fixtures including headers: testing the Kafka listener path itself
 
-Đường thực tế thường là:
+The real path is typically:
 
 ```mermaid
 flowchart LR
@@ -552,7 +552,7 @@ flowchart LR
     V --> F["FulfillmentPort"]
 ```
 
-Một listener wrapper minh họa:
+An illustrative listener wrapper:
 
 ```java
 // com/example/fulfillment/OrderAcceptedKafkaListener.java
@@ -588,23 +588,23 @@ public class OrderAcceptedKafkaListener {
 
         consumer.consume(record.value(), eventType);
 
-        // Chỉ chạy khi consumer.consume() return thành công.
+        // Runs only when consumer.consume() returns normally.
         acknowledgment.acknowledge();
     }
 }
 ```
 
-Đây là **listener mẫu với manual acknowledgement**. Để chạy, phải cấu hình listener container manual ACK mode tương thích, consumer deserializer cho value là `String`, tắt auto-commit nếu policy yêu cầu manual acknowledgement, và có implementation thật của `FulfillmentPort`. `acknowledge()` được gọi sau khi `consume(...)` trả về, nhưng điều đó **không tự chứng minh** business DB commit nếu port triển khai bất đồng bộ hoặc tự nuốt exception.
+This is a **sample listener with manual acknowledgement**. To run, configure a compatible manual ACK mode on the listener container, a `String` value deserializer, disable auto-commit if policy requires manual acknowledgement, and provide a real `FulfillmentPort` implementation. `acknowledge()` runs after `consume(...)` returns, though that **does not prove** business DB commit if the port executes asynchronously or swallows exceptions.
 
-Nếu source event không có header `eventType` mà quy ước phiên bản nằm trong topic/envelope, **hãy sửa adapter và fixture theo hợp đồng thực tế**, không thêm header giả trong test để làm xanh.
+If source events lack an `eventType` header and instead encode version in the topic/envelope, **adapt the adapter and fixtures to match the real contract**, never adding fake headers in tests just to turn them green.
 
-## 14. Unit test Kafka listener với `ConsumerRecord` dựng từ fixture
+## 14. Unit testing the Kafka listener with a `ConsumerRecord` built from fixtures
 
-Không cần broker để kiểm extraction của header:
+You do not need a broker to test header extraction:
 
 ```java
-// Thân test trong cùng package com.example.fulfillment
-// với Mockito mock, import các class Kafka tương ứng.
+// Test body in package com.example.fulfillment
+// with Mockito mocks and corresponding Kafka imports.
 String payload = read("accepted-v1.valid.json");
 
 var record = new ConsumerRecord<String, String>(
@@ -630,9 +630,9 @@ verify(fulfillment).schedule(
 verify(ack).acknowledge();
 ```
 
-Trong đoạn này `read(...)`, `consumer`, `fulfillment` thuộc fixture/helper và mock ở phần 12. Các imports bổ sung là `org.apache.kafka.clients.consumer.ConsumerRecord`, `org.springframework.kafka.support.Acknowledgment` và `java.nio.charset.StandardCharsets`. Đây là **thân phương thức test**, không phải Java class độc lập.
+In this snippet `read(...)`, `consumer`, and `fulfillment` come from section 12's fixtures/helpers and mocks. Additional imports are `org.apache.kafka.clients.consumer.ConsumerRecord`, `org.springframework.kafka.support.Acknowledgment`, and `java.nio.charset.StandardCharsets`. This is a **test method body**, not a standalone Java class.
 
-Ca lỗi metadata tương ứng:
+Corresponding metadata error case:
 
 ```java
 var record = new ConsumerRecord<String, String>(
@@ -653,151 +653,151 @@ assertThrows(IllegalArgumentException.class,
 verifyNoInteractions(fulfillment, ack);
 ```
 
-**Kết luận hợp lệ:** listener đọc đúng header; event type v2 không bị diễn giải nhầm thành v1; lỗi contract không dẫn đến gọi business port hoặc manual ACK trong method này.
+**Valid conclusions:** the listener reads the header accurately; event type v2 is not misread as v1; contract errors neither call the business port nor trigger manual ACK in this method.
 
-**Kết luận chưa hợp lệ:** Kafka consumer group thực sự redeliver, offset chưa commit hoặc DLT hoạt động. Để xác minh những việc đó, chạy broker integration test với error handler/container đúng.
+**Invalid conclusions:** the Kafka consumer group actually redelivers, the offset remained uncommitted, or DLT routing works. To verify those, run broker integration tests with the real error handler/container.
 
-## 15. Kiểm tra cả topic/key chứ không chỉ payload
+## 15. Check topic/key too, not just payload
 
-Một fixture contract thường có **hai phần**:
+A contract fixture usually has **two parts**:
 
-1. **Payload fixture**: `accepted-v1.valid.json` được decoder đọc.
-2. **Metadata contract**: topic, key, headers, encoding và schema ID nếu có.
+1. **Payload fixture**: `accepted-v1.valid.json` read by the decoder.
+2. **Metadata contract**: topic, key, headers, encoding, and schema ID if any.
 
-| Thuộc tính | Unit test ở consumer | Integration test |
+| Attribute | Consumer unit test | Integration test |
 | --- | --- | --- |
-| JSON fields | Deserialize fixture và assert giá trị | Đọc value thật từ broker |
-| Event type/version | Truyền header vào decoder; assert từ chối v2 | Kiểm record headers thật |
-| Topic | Test config/handler mapping | Publish vào đúng topic, consumer nhận |
-| Key | Tạo `ConsumerRecord` có key đã duyệt | Kiểm producer route/key hoặc consumer record |
-| Encoding | Dùng UTF-8 fixture bytes | Broker/deserializer dùng format thực |
-| Timestamp | Parse về `Instant` đúng | Kiểm wire timestamp/offset |
+| JSON fields | Deserialize fixture and assert values | Read real value from broker |
+| Event type/version | Pass header to decoder; assert v2 rejected | Inspect real record headers |
+| Topic | Test config/handler mapping | Publish to right topic, consumer receives |
+| Key | Build `ConsumerRecord` with approved key | Verify producer route/key or consumer record |
+| Encoding | Use UTF-8 fixture bytes | Broker/deserializer uses real format |
+| Timestamp | Parse to right `Instant` | Inspect wire timestamp/offset |
 
-Trong ví dụ listener, **Kafka key không được business processor sử dụng**. Nếu thiết kế cần bắt buộc `record.key() == event.orderId().toString()` để bảo vệ ordering hoặc chống message routing nhầm, cần có validation tường minh và negative test. **Đừng viết một assertion về key rồi tuyên bố runtime đã kiểm key nếu listener thực tế bỏ qua nó**.
+In the example listener, **the Kafka key is not used by the business processor**. If design requires enforcing `record.key() == event.orderId().toString()` to guard ordering or prevent misrouted messages, add explicit validation and negative tests. **Never assert a key in tests and claim runtime checks it if the listener actually ignores it.**
 
-Tương tự, nếu schema ID nằm ở header theo Avro/Protobuf, fixture phải ghi nhận metadata đó; test chỉ JSON body không thể kiểm schema registry negotiation.
+Similarly, if schema IDs ride in headers for Avro/Protobuf, fixtures must capture that metadata; JSON-body-only tests cannot verify schema registry negotiation.
 
-## 16. Contract fixture nên được đối chiếu với producer thế nào?
+## 16. How should contract fixtures be reconciled with the producer?
 
-Một quy trình có thể áp dụng giữa hai repository:
+A workflow applicable across two repositories:
 
 ```text
 Producer PR:
-  sửa event serializer/mapping
+  updates event serializer/mapping
   |
   v
-  producer contract test tạo wire message/candidate snapshot
+  producer contract test produces wire message/candidate snapshot
   |
   v
-  kiểm version, field, topic, headers/key
+  verifies version, fields, topic, headers/key
   |
   v
-  review và phê duyệt candidate fixture
+  reviews and approves candidate fixture
   |
   v
 Consumer CI:
-  chạy các fixture đang hỗ trợ
+  runs supported fixtures
   |
   v
   valid/additive accepted; invalid/breaking rejected
 ```
 
-Các điểm cần bảo đảm:
+Points to guarantee:
 
-- **Fixture có provenance:** phiên bản producer/contract/schema, ngày duyệt, destination và serialization.
-- **Không tự ghi đè golden fixture** mỗi khi test fail. Nếu test tự cập nhật snapshot rồi PASS, nó có thể che breaking change.
-- Producer và consumer owner **thống nhất compatibility**. Thêm field optional không đồng nghĩa consumer chấp nhận mọi cách thay kiểu hoặc đổi nghĩa.
-- Nếu schema thực tế là Avro/Protobuf, fixture cần **binary representation và schema/version** phù hợp thay vì copy một JSON không phản ánh transport.
-- Với contract file chứa dữ liệu giả, **không dùng tài khoản/email/token thực**.
+- **Fixture provenance:** producer/contract/schema version, approval date, destination, and serialization.
+- **Never auto-overwrite golden fixtures** whenever a test fails. If a test auto-updates snapshots and passes, it hides breaking changes.
+- Producer and consumer owners **agree on compatibility**. Adding optional fields does not mean consumers accept arbitrary type changes or altered meanings.
+- If the real format is Avro/Protobuf, fixtures need the right **binary representation and schema/version** instead of copying JSON that misrepresents the transport.
+- For contract files with mock data, **never use real user accounts, emails, or tokens**.
 
-Một thay đổi fixture phải được review như **thay đổi giao diện tích hợp**, không xem như update test data vô hại.
+Fixture changes must be reviewed as **integration interface changes**, never dismissed as harmless test-data tweaks.
 
-## 17. Mức tương thích: ma trận expected result
+## 17. Compatibility levels: expected outcome matrix
 
-| Trường hợp | Payload fixture | Header type | Kết quả mong đợi |
+| Case | Payload fixture | Type header | Expected outcome |
 | --- | --- | --- | --- |
-| V1 chuẩn | `valid.json` | v1 | **Accept** |
-| V1 thêm optional field | `additive.json` | v1 | **Accept**, bỏ qua field mới theo policy |
-| Thiếu `eventId` | `missing-event-id.json` | v1 | **Reject** |
-| Amount âm | `invalid-amount.json` | v1 | **Reject** |
-| Đổi tên field bắt buộc | `renamed-field.json` | v1 | **Reject** |
-| JSON sai cú pháp | `malformed.json` | v1 | **Reject** |
-| V1 payload nhưng header v2 | `valid.json` | v2 | **Reject/route to v2**, không gọi v1 handler |
-| Không có type header | `valid.json` | absent | **Reject** theo contract ví dụ |
+| Standard V1 | `valid.json` | v1 | **Accept** |
+| V1 with added optional field | `additive.json` | v1 | **Accept**, ignore new field per policy |
+| Missing `eventId` | `missing-event-id.json` | v1 | **Reject** |
+| Negative amount | `invalid-amount.json` | v1 | **Reject** |
+| Renamed required field | `renamed-field.json` | v1 | **Reject** |
+| Syntax-broken JSON | `malformed.json` | v1 | **Reject** |
+| V1 payload with v2 header | `valid.json` | v2 | **Reject/route to v2**, do not invoke v1 handler |
+| Missing type header | `valid.json` | absent | **Reject** per example contract |
 
-**Expected result là một phần của contract test.** Không viết test “miễn không exception” rồi kết luận hợp đồng được kiểm. Với fixture lỗi, phải chứng minh **lỗi xảy ra ở đúng lớp và không có business action**.
+**Expected outcomes are part of the contract test.** Never write tests asserting only "did not throw" and claim the contract is verified. For error fixtures, prove **the failure happens at the right layer with zero business actions**.
 
-Nếu consumer hỗ trợ song song v1/v2, thiết kế dispatcher chọn **đúng decoder theo version** thay vì cho v1 decoder “thử parse” mọi message đến topic.
+If a consumer supports v1 and v2 side by side, design a dispatcher picking the **right decoder per version** rather than letting the v1 decoder "try parsing" every message arriving on the topic.
 
-## 18. Broker integration: fixture thật đi qua container
+## 18. Broker integration: real fixtures flowing through a container
 
-Unit tests trên chỉ kiểm decoder/handler/listener method. Để kiểm cấu hình consumer chạy thật:
+The unit tests above test only decoder/handler/listener methods. To verify the real consumer setup:
 
 ```text
 Given:
-  Kafka Testcontainers (hoặc broker kiểm thử tương đương)
-  topic orders.accepted.v1 đã tạo
-  Spring Kafka listener container đang chạy
-  consumer group/test database được cô lập
-  fixture v1 được lưu nguyên byte từ source contract
+  Kafka Testcontainers (or equivalent test broker)
+  topic orders.accepted.v1 created
+  Spring Kafka listener container running
+  isolated consumer group/test database
+  v1 fixture stored byte-for-byte from source contract
 
 When:
-  producer test gửi raw UTF-8 JSON fixture
-  với eventType=v1, key theo hợp đồng
+  test producer sends raw UTF-8 JSON fixture
+  with eventType=v1 and contract key
 
 Then:
-  consumer fulfillment ghi đúng business state
-  eventId/orderId/amount/occurredAt không bị biến đổi
-  lỗi không xuất hiện ở deserializer/error handler
+  fulfillment consumer writes the right business state
+  eventId/orderId/amount/occurredAt remain unaltered
+  no errors appear in deserializer/error handler
 
 When:
-  gửi fixture missing-event-id/invalid-amount/malformed
+  missing-event-id/invalid-amount/malformed fixtures are sent
 
 Then:
-  không tạo fulfillment action
-  error handler áp dụng retry/quarantine/DLT theo policy
-  không ACK message như đã xử lý thành công
+  no fulfillment action is created
+  error handler applies retry/quarantine/DLT per policy
+  message is NOT ACKed as successfully processed
 ```
 
-Chỉ khi dùng **broker thật + Spring listener thật + serializer/converter thật**, bài test mới phát hiện được lỗi ở cấu hình deserializer, topic, header converter, error handler hoặc ACK mode. Một `ConsumerRecord` tạo bằng constructor **không chứng minh broker integration**.
+Only by running **real broker + real Spring listener + real serializer/converter** do tests catch misconfigured deserializers, topics, header converters, error handlers, or ACK modes. Constructing a `ConsumerRecord` in code **does not prove broker integration**.
 
-### Một bẫy của test dữ liệu âm
+### A pitfall of negative data tests
 
-Nếu listener reject một malformed message nhưng error handler retry vô hạn trên cùng partition, những fixture hợp lệ phía sau có thể bị chặn. Dùng test topic/consumer group riêng và cấu hình error flow có thể quan sát; kiểm rằng **đường xử lý lỗi không làm mất hoặc mắc kẹt các message hợp lệ** theo policy.
+If the listener rejects a malformed message while the error handler retries infinitely on the same partition, valid fixtures behind it can get blocked. Use isolated test topics/consumer groups and observable error flows; verify the **error path neither drops nor stalls valid messages** per policy.
 
-## 19. Idempotency/replay: chỉ kiểm ở mức phù hợp contract
+## 19. Idempotency/replay: test at the right contract level
 
-Fixture v1 có `eventId` ổn định. Khi gửi lại cùng payload, consumer có thể nhận lại nó do producer retry hoặc broker redelivery.
+The v1 fixture has a stable `eventId`. When the same payload is resent, the consumer can receive it again due to producer retries or broker redeliveries.
 
-Đối với suite **contract fixture**, cần ít nhất xác nhận:
+For the **contract fixture** suite, verify at minimum:
 
-1. Decoder luôn giữ **cùng `eventId`** cho cùng bytes.
-2. Handler nhận cùng thông tin ở lần đọc lại.
-3. Không tạo event ID mới trong bước deserialize/dispatch.
+1. The decoder always preserves the **same `eventId`** for the same bytes.
+2. The handler receives identical data on re-reads.
+3. No fresh event ID is minted during deserialization/dispatch.
 
-Nếu consumer ghi DB, cần một **integration test riêng** kiểm nhận lại cùng event không nhân đôi side effect. Điều đó thuộc **idempotency của consumer**, không được suy ra từ parser test. Tương tự, thứ tự sự kiện giữa nhiều aggregate cần test ordering/replay riêng khi nghiệp vụ yêu cầu.
+If the consumer writes to a DB, a **separate integration test** must verify that re-receiving the same event does not duplicate side effects. That belongs to **consumer idempotency**, never inferred from parser tests. Likewise, event ordering across multiple aggregates needs dedicated ordering/replay tests when business rules require it.
 
-Mục tiêu bài này là tạo **bộ fixture kiểm được hợp đồng**; không mở rộng sang một hệ thống inbox/retry đầy đủ.
+This lesson's goal is building a **fixture suite verifying contracts**, without expanding into a full inbox/retry system.
 
-## 20. Bảo vệ ranh giới Spring Modulith và CI
+## 20. Protecting Spring Modulith boundaries and CI
 
-Ở producer Spring Modulith, `@ApplicationModuleTest`/`PublishedEvents` có thể chứng minh application event được phát. **Nó không thay thế consumer fixture tests**, vì `PublishedEvents` quan sát object JVM, không phải JSON/header/binary representation mà consumer nhận.
+In a Spring Modulith producer, `@ApplicationModuleTest`/`PublishedEvents` can prove an application event was emitted. **It does not replace consumer fixture tests**, because `PublishedEvents` observes JVM objects rather than the JSON/header/binary representation received by consumers.
 
-Ở cùng một modular monolith, chạy:
+Inside a modular monolith, run:
 
 ```java
-// Test kiến trúc trong ứng dụng Spring Modulith:
+// Architecture test inside the Spring Modulith app:
 @Test
 void moduleGraphIsValid() {
     ApplicationModules.of(ShopApplication.class).verify();
 }
 ```
 
-Đoạn test trên cần các imports tương ứng và root application class có thật. Nó kiểm quy tắc module dependency/named interface/`allowedDependencies` được khai báo, **không** kiểm consumer đọc JSON chính xác.
+This test requires the matching imports and a real root application class. It checks declared module dependency/named interface/`allowedDependencies` rules, **not** whether consumers read JSON properly.
 
-Với consumer là **ứng dụng riêng**, producer `ApplicationModules.verify()` không quét module graph hoặc code consumer. Consumer cần **test contract và integration của chính nó**, còn producer cần schema/serialization contract tests để cả hai phía cùng bảo vệ một giao diện giao tiếp.
+When the consumer is a **separate application**, the producer's `ApplicationModules.verify()` does not scan the consumer's module graph or code. The consumer needs its **own contract and integration tests**, while the producer needs schema/serialization contract tests so both sides protect the shared interface.
 
-Quality gate đề xuất:
+Suggested quality gate:
 
 ```text
 Producer CI                         Consumer CI
@@ -814,64 +814,64 @@ Broker routing/headers             Listener/header dispatch tests
                    Release gate
 ```
 
-Đảm bảo **fixture tests thực sự chạy trong CI**, không bị `skipTests`, test filter hay `@Disabled` bỏ qua. Với Maven/Gradle, gắn suite cần thiết vào job release và báo rõ lỗi nào do **contract**, lỗi nào do **broker infrastructure**.
+Ensure **fixture tests actually execute in CI**, never bypassed by `skipTests`, test filters, or `@Disabled`. With Maven/Gradle, attach the necessary suites to release jobs and clearly separate **contract** errors from **broker infrastructure** errors.
 
-## 21. Checklist trước khi coi consumer contract đã được kiểm chứng
+## 21. Checklist before considering a consumer contract verified
 
-| Hạng mục | Bằng chứng phải có |
+| Item | Required evidence |
 | --- | --- |
-| Fixture đại diện cho bytes producer thật? | Golden capture, producer serialization test hoặc phê duyệt chung |
-| Hợp đồng có version và owner? | Tài liệu/schema và change review |
-| Có valid fixture? | Exact IDs, amount, currency và timestamp được assert |
-| Có additive fixture? | Kết quả khớp policy unknown-field |
-| Có fixture thiếu field bắt buộc? | Validation reject; không làm business action |
-| Có fixture wrong type/version? | Dispatch reject hoặc route đúng handler |
-| Có malformed/invalid payload? | Lỗi được phân loại, không ACK thành công giả |
-| Có kiểm topic/key/header? | `ConsumerRecord`/broker metadata tests |
-| Có test handler sau decode? | Verify đúng argument/business result |
-| Có broker integration với converter thật? | Testcontainers/broker test PASS |
-| Fixture không chứa dữ liệu nhạy cảm? | Review data classification |
-| Producer và consumer cùng chấp thuận thay đổi? | Contract review và CI gate |
+| Do fixtures represent real producer bytes? | Golden captures, producer serialization tests, or joint approval |
+| Do contracts have versions and owners? | Docs/schemas and change reviews |
+| Is there a valid fixture? | Exact IDs, amount, currency, and timestamp asserted |
+| Is there an additive fixture? | Result matches unknown-field policy |
+| Is there a fixture missing required fields? | Validation rejects; zero business actions |
+| Is there a wrong type/version fixture? | Dispatch rejects or routes to right handler |
+| Is there a malformed/invalid payload fixture? | Error classified, never falsely ACKed |
+| Are topic/key/headers checked? | `ConsumerRecord`/broker metadata tests |
+| Is the handler after decoding tested? | Verify exact arguments/business results |
+| Is there broker integration with real converters? | Testcontainers/broker tests pass |
+| Are fixtures free of sensitive data? | Data classification review |
+| Do producer and consumer both approve changes? | Contract reviews and CI gates |
 
-**Chốt phạm vi:** không cần đưa toàn bộ hệ thống fulfillment/analytics vào unit test của decoder. Chỉ đưa các phần cần thiết để chứng minh **một message theo hợp đồng được hiểu đúng và được chuyển tới nghiệp vụ với giá trị chính xác**.
+**Scope lock:** there is no need to pull the entire fulfillment/analytics system into decoder unit tests. Include only what is needed to prove **a contract-compliant message is understood accurately and delivered to business logic with exact values**.
 
-## 22. Bài tập ngắn có đáp án
+## 22. Short exercises with answers
 
-**Bài 1.** Test consumer tạo `new OrderAcceptedV1(...)` rồi gọi service, tất cả PASS. Producer sau đó đổi tên JSON field `totalMinorUnits` thành `amountMinorUnits`. Vì sao test không phát hiện?
+**Exercise 1.** A consumer test constructs `new OrderAcceptedV1(...)` and calls the service; everything passes. Later, the producer renames JSON field `totalMinorUnits` to `amountMinorUnits`. Why didn't the test catch it?
 
-**Đáp án:** Test bỏ qua **wire deserialization**. Dùng golden JSON fixture với field cũ, decoder validation và negative fixture đổi tên để bắt mismatch.
+**Answer:** The test bypassed **wire deserialization**. Use golden JSON fixtures with the original fields, decoder validation, and renamed-field negative fixtures to catch mismatches.
 
-**Bài 2.** JSON thiếu `eventId`, Jackson vẫn tạo record có `eventId=null`. Test nên kiểm gì?
+**Exercise 2.** JSON omits `eventId`, yet Jackson constructs the record with `eventId=null`. What should the test check?
 
-**Đáp án:** Semantic validation phải **reject**; đồng thời assert không có lời gọi `FulfillmentPort` hoặc business side effect.
+**Answer:** Semantic validation must **reject** it; simultaneously assert zero calls to `FulfillmentPort` or business side effects.
 
-**Bài 3.** Producer bổ sung `salesChannel` optional trong v1, consumer sử dụng `@JsonIgnoreProperties(ignoreUnknown = true)`. Có chắc đây là thay đổi an toàn?
+**Exercise 3.** The producer adds optional `salesChannel` in v1, and the consumer uses `@JsonIgnoreProperties(ignoreUnknown = true)`. Is this guaranteed to be a safe change?
 
-**Đáp án:** Consumer có thể tiếp tục parse theo policy, nhưng producer vẫn phải review schema/version, ý nghĩa field và data exposure. **Parse PASS không tự chứng minh thay đổi được phép công bố**.
+**Answer:** The consumer can keep parsing per policy, yet the producer must still review schema/version, field semantics, and data exposure. **Passing parsing does not prove a change is authorized for publication.**
 
-**Bài 4.** Payload có hình dạng v1 nhưng header `eventType=orders.accepted.v2`. Có nên cho v1 decoder parse thử?
+**Exercise 4.** A payload has v1 shape yet header `eventType=orders.accepted.v2`. Should the v1 decoder try parsing it?
 
-**Đáp án:** Không theo contract ví dụ. Cần **reject hoặc dispatcher v2**; tránh diễn giải hai ngữ nghĩa khác nhau bằng sự giống nhau ngẫu nhiên của JSON fields.
+**Answer:** Not under the example contract. Either **reject or dispatch to v2**; avoid conflating two different semantics based on accidental similarity of JSON fields.
 
-**Bài 5.** Mockito test tạo `ConsumerRecord` với header đúng và listener ACK, nhưng production listener không đọc được Kafka message. Thiếu loại test nào?
+**Exercise 5.** A Mockito test constructs a `ConsumerRecord` with the right header and the listener ACKs, yet the production listener fails to read Kafka messages. Which test is missing?
 
-**Đáp án:** **Broker integration test** với deserializer, converter, topic, consumer group và error handler thật.
+**Answer:** **Broker integration tests** with the real deserializer, converter, topic, consumer group, and error handler.
 
-**Bài 6.** Một fixture golden được cập nhật tự động mỗi lần CI fail. Nguy cơ là gì?
+**Exercise 6.** A golden fixture is automatically overwritten every time CI fails. What is the risk?
 
-**Đáp án:** Breaking change có thể bị “chấp nhận” âm thầm. Golden fixture cần provenance, review và phê duyệt producer/consumer; không tự overwrite khi contract test fail.
+**Answer:** Breaking changes can be silently "accepted." Golden fixtures need provenance, review, and producer/consumer approval; never auto-overwrite when contract tests fail.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Test consumer bằng contract fixture** kiểm đúng ranh giới mà external event đi qua: **bytes và metadata đã công bố → decoder/validator → business handler**. Một Java DTO do test tự instantiate hoặc `PublishedEvents` phía producer chưa đủ để chứng minh consumer hiểu đúng wire contract.
+**Testing consumers with contract fixtures** verifies the exact boundary external events cross: **published bytes and metadata → decoder/validator → business handler**. A test-instantiated Java DTO or producer-side `PublishedEvents` is insufficient to prove consumers understand the wire contract.
 
-Hãy giữ một bộ fixture **có version, nguồn gốc, dữ liệu giả và expected outcome rõ**: valid v1, additive cùng version, missing/renamed field, invalid values, malformed payload và wrong event type. Kiểm decoder bằng JUnit, kiểm business dispatch bằng mock/fixture, rồi chạy broker integration để chứng minh listener, headers và error handling hoạt động thật.
+Maintain a fixture suite with **clear versions, provenance, mock data, and explicit expected outcomes**: valid v1, same-version additive, missing/renamed fields, invalid values, malformed payloads, and wrong event types. Test the decoder with JUnit, test business dispatch with mocks/fixtures, and run broker integration tests to prove listeners, headers, and error handling work for real.
 
-Trong `SPRING_MODULITH_VERIFICATION_TESTING`, producer `ApplicationModules.verify()` và `@ApplicationModuleTest` bảo vệ module graph và event source, còn **consumer contract fixture tests** bảo vệ giao diện liên hệ thống. Kết hợp chúng trong **quality gate CI** giúp phát hiện schema drift và hồi quy trước khi phát hành.
+In `SPRING_MODULITH_VERIFICATION_TESTING`, producer `ApplicationModules.verify()` and `@ApplicationModuleTest` protect the module graph and event source, while **consumer contract fixture tests** protect the inter-system interface. Combining them in **CI quality gates** catches schema drift and regressions before release.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Application Events và Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
+- [Spring Modulith — Application Events and Externalization](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring for Apache Kafka — Reference](https://docs.spring.io/spring-kafka/reference/)
 - [Spring Framework — Application Events](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html)

@@ -1,64 +1,64 @@
-# Kiểm thử toàn trình với nền tảng OSB tương thích
+# End-to-End Testing with an OSB-Compatible Platform
 
-Một service broker có thể vượt qua unit test nhưng vẫn không hoạt động đúng khi được đăng ký vào Cloud Foundry hoặc một platform tương thích Open Service Broker API (OSB API). Lỗi thực tế thường nằm ở ranh giới giữa các thành phần: catalog không đúng schema, platform gửi một field khác với giả định của broker, response bất đồng bộ thiếu operation ID, `last_operation` trả trạng thái không nhất quán, credentials binding không được phân phối tới ứng dụng hoặc deprovision để lại tài nguyên ở provider.
+A service broker may pass unit tests yet still malfunction when registered with Cloud Foundry or an Open Service Broker API (OSB API)–compatible platform. Real-world bugs often live at boundaries between components: a catalog violates the schema, the platform sends a field differently from what the broker assumes, an async response lacks an operation ID, `last_operation` returns an inconsistent state, binding credentials are not delivered to the app, or deprovisioning leaves behind provider resources.
 
-Kiểm thử toàn trình (end-to-end testing) xác minh luồng thật từ platform tới broker, từ broker tới backing service và ngược lại. Một kịch bản hoàn chỉnh không chỉ kiểm tra HTTP status; nó phải chứng minh platform nhận đúng kết quả, broker lưu đúng trạng thái và provider thực sự tạo, cập nhật, liên kết hoặc thu hồi tài nguyên theo yêu cầu.
+End-to-end (E2E) testing verifies real flows from the platform to the broker, from the broker to the backing service, and back. A complete scenario does more than check HTTP status codes; it proves the platform receives the right outcomes, the broker persists accurate state, and the provider actually creates, updates, binds, or revokes resources on demand.
 
-Trong module `SPRING_CLOUD_SERVICE_BROKER`, mục tiêu là xây dựng service broker theo OSB API bằng Spring Cloud, hỗ trợ catalog, service plan, provision, update, bind, unbind, deprovision, xử lý bất đồng bộ, idempotency và bảo mật. Bài học này hướng dẫn tổ chức môi trường kiểm thử, đăng ký broker vào platform, chạy lifecycle thật, xác minh kết quả ở nhiều lớp và dọn dẹp dữ liệu sau test.
+In the `SPRING_CLOUD_SERVICE_BROKER` module, the objective is building an OSB API service broker with Spring Cloud supporting catalogs, service plans, provision, update, bind, unbind, deprovision, async processing, idempotency, and security. This lesson covers organizing the test environment, registering the broker with the platform, running real lifecycles, verifying outcomes across multiple layers, and cleaning up data afterward.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt unit test, component/contract test, integration test và end-to-end test.
-- Chuẩn bị platform OSB tương thích, broker, provider sandbox và dữ liệu test cô lập.
-- Kiểm tra catalog và đăng ký broker với Cloud Foundry hoặc platform tương đương.
-- Thực hiện đầy đủ provision, update, bind, fetch binding, unbind và deprovision.
-- Kiểm thử cả thao tác đồng bộ lẫn bất đồng bộ và polling `last_operation`.
-- Kiểm tra idempotency, lỗi validation, timeout, retry và quyền tenant.
-- Xác minh trạng thái trên platform, broker database và backing service.
-- Thu thập log/metric theo correlation ID và dọn dẹp tài nguyên an toàn.
+- Distinguish unit tests, component/contract tests, integration tests, and end-to-end tests.
+- Prepare an OSB-compatible platform, broker, provider sandbox, and isolated test data.
+- Verify the catalog and register the broker with Cloud Foundry or an equivalent platform.
+- Execute full provision, update, bind, fetch binding, unbind, and deprovision flows.
+- Test both synchronous and asynchronous operations along with `last_operation` polling.
+- Test idempotency, validation errors, timeouts, retries, and tenant permissions.
+- Verify state across the platform, broker database, and backing service.
+- Collect logs/metrics by correlation ID and safely clean up resources.
 
-## 1. Kiểm thử toàn trình khác gì kiểm thử handler?
+## 1. How Is End-to-End Testing Different from Handler Testing?
 
-Unit test thường gọi trực tiếp một class hoặc service và thay provider bằng mock. Integration test kiểm tra nhiều thành phần thật cùng hoạt động, ví dụ HTTP endpoint của broker, database và provider adapter. End-to-end test đưa request qua platform tương thích OSB, để platform thực hiện giao thức như một consumer thực tế.
+Unit tests typically call a class or service directly while mocking the provider. Integration tests verify multiple real components working together, such as the broker HTTP endpoints, database, and provider adapter. End-to-end tests drive requests through an OSB-compatible platform so the platform exercises the protocol just like a real consumer.
 
-| Loại kiểm thử | Phạm vi | Câu hỏi cần trả lời |
+| Test Type | Scope | Question to Answer |
 |---|---|---|
-| Unit test | Một hàm/class, dependency thường được mock | Logic validate, mapping, state transition có đúng không? |
-| Component test | Một module broker hoặc provider adapter | Handler và repository phối hợp đúng không? |
-| Contract test | Request/response đối chiếu OSB API và contract provider | Schema, status code, header và field có đúng giao thức không? |
-| Integration test | Broker + database + provider sandbox/fake server | Transaction, credentials và side effect có hoạt động đúng không? |
-| End-to-end test | Platform OSB + broker + provider + ứng dụng consumer | Người vận hành có thể dùng service từ platform và ứng dụng có kết nối thật không? |
+| Unit test | Single function/class, dependencies usually mocked | Are validation, mapping, and state transition logic accurate? |
+| Component test | Single broker module or provider adapter | Do handlers and repositories collaborate properly? |
+| Contract test | Requests/responses checked against OSB API and provider contracts | Do schemas, status codes, headers, and fields conform to the protocol? |
+| Integration test | Broker + database + provider sandbox/fake server | Do transactions, credentials, and side effects work properly? |
+| End-to-end test | OSB platform + broker + provider + consumer application | Can operators consume the service from the platform and does the app actually connect? |
 
-Không nên thay thế toàn bộ các lớp test bằng E2E. E2E chậm hơn, phụ thuộc môi trường và khó khoanh vùng lỗi. Dùng unit/contract test để phát hiện lỗi sớm, rồi dùng một tập E2E có chọn lọc để xác nhận các luồng quan trọng trên platform thật.
+Do not replace all other test layers with E2E. E2E is slower, environment-dependent, and harder to pinpoint failures in. Use unit/contract tests to catch bugs early, then run a selective E2E suite to confirm critical flows on a real platform.
 
-### 1.1. Những gì một E2E test cần chứng minh
+### 1.1. What an E2E Test Must Prove
 
-Với một service instance, cần kiểm tra ít nhất ba góc nhìn:
+For a service instance, verify at least three perspectives:
 
-1. **Platform:** platform nhận response đúng, hiển thị service instance/binding đúng trạng thái và cho phép ứng dụng sử dụng.
-2. **Broker:** broker lưu instance, operation, binding, revision và ownership đúng; response theo OSB API nhất quán.
-3. **Provider:** tài nguyên thực tế đã được tạo/cập nhật/xóa; credentials hoạt động và quyền truy cập đúng.
+1. **Platform:** the platform receives accurate responses, displays the service instance/binding in the right state, and allows applications to use it.
+2. **Broker:** the broker persists instances, operations, bindings, revisions, and ownership accurately; OSB API responses remain consistent.
+3. **Provider:** real resources were created/updated/deleted; credentials work and permissions match.
 
-Chỉ kiểm tra `cf services` thấy instance tồn tại chưa chứng minh database đã được tạo. Chỉ kiểm tra database tồn tại cũng chưa chứng minh platform đã ghi nhận operation thành công hoặc ứng dụng nhận được credentials.
+Merely checking `cf services` to see that an instance exists does not prove a database was created. Checking only that the database exists does not prove the platform recorded the operation as succeeded or that the app received credentials.
 
-## 2. Kiến trúc môi trường kiểm thử
+## 2. Test Environment Architecture
 
-Một môi trường E2E tối thiểu gồm:
+A minimal E2E environment consists of:
 
-| Thành phần | Vai trò | Cấu hình test cần có |
+| Component | Role | Required Test Configuration |
 |---|---|---|
-| OSB-compatible platform | Consumer gửi request catalog/lifecycle tới broker | Org/space hoặc project riêng; quyền đăng ký broker và tạo service. |
-| Spring Cloud Service Broker | Thực hiện OSB API | Bản build được kiểm thử, endpoint HTTPS, authentication và log. |
-| Broker database | Lưu instance, operation, binding và idempotency | Database riêng, có thể reset theo test run. |
-| Provider sandbox | Tạo tài nguyên thật hoặc tài nguyên giả lập có trạng thái | Account/project/namespace riêng, quota giới hạn và API credentials test. |
-| Test application | Consumer nhận binding credentials | App nhỏ có health endpoint và thao tác kết nối tới backing service. |
-| Test runner | Khởi tạo, điều phối và xác minh kịch bản | Lưu run ID, resource IDs và kết quả assert. |
+| OSB-compatible platform | Consumer sending catalog/lifecycle requests to broker | Dedicated org/space or project; permissions to register brokers and create services. |
+| Spring Cloud Service Broker | Implements the OSB API | Build under test, HTTPS endpoint, authentication, and logging. |
+| Broker database | Stores instances, operations, bindings, and idempotency | Dedicated database, resettable per test run. |
+| Provider sandbox | Provisions real or stateful simulated resources | Dedicated account/project/namespace, bounded quotas, and test API credentials. |
+| Test application | Consumer receiving binding credentials | Lightweight app with a health endpoint and backing-service connection check. |
+| Test runner | Initializes, orchestrates, and asserts scenarios | Records run IDs, resource IDs, and assertion outcomes. |
 
 ```mermaid
 flowchart LR
-    T[Test runner / Operator] -->|CLI hoặc API| P[OSB-compatible platform]
+    T[Test runner / Operator] -->|CLI or API| P[OSB-compatible platform]
     P -->|OSB API + auth| B[Spring Cloud Service Broker]
     B --> DB[(Broker database)]
     B -->|Provider API| S[Provider sandbox]
@@ -69,94 +69,94 @@ flowchart LR
     T -->|Read operation/audit| DB
 ```
 
-### 2.1. Tách môi trường test khỏi production
+### 2.1. Separating Test Environments from Production
 
-Không chạy E2E với service instance, database, namespace hoặc credentials production. Một test có thể deprovision tài nguyên hoặc cố tình gửi parameters sai; nếu target nhầm production, hậu quả có thể nghiêm trọng.
+Never run E2E against production service instances, databases, namespaces, or credentials. A test may deprovision resources or intentionally send invalid parameters; targeting production by mistake can have severe consequences.
 
-Nên có:
+Maintain:
 
-- Platform foundation hoặc org/space riêng cho test.
-- Broker registration và database riêng.
-- Provider project/account/namespace riêng với quota giới hạn.
-- Credentials có quyền tối thiểu, chỉ dùng cho tài nguyên test.
-- Domain/route test không nhận traffic người dùng thật.
-- Chính sách TTL/cleanup cho tài nguyên test bị bỏ dở.
+- Dedicated test platform foundation or org/space.
+- Dedicated broker registration and database.
+- Dedicated provider project/account/namespace with capped quotas.
+- Least-privilege credentials scoped strictly to test resources.
+- Test domains/routes receiving no live user traffic.
+- TTL/cleanup policies for abandoned test resources.
 
-Đặt nhãn theo test run, ví dụ `e2e-run-2026-11-27-01`, trên resource provider nếu hỗ trợ. Dùng prefix riêng cho instance/binding để dễ tìm và cleanup.
+Tag provider resources with a test run label, such as `e2e-run-2026-11-27-01`, if supported. Prefix instance/binding names so they are easy to locate and clean up.
 
-### 2.2. Ghi nhận phiên bản và cấu hình
+### 2.2. Recording Versions and Configuration
 
-Mỗi lần chạy E2E cần ghi lại:
+Every E2E run should record:
 
-- Phiên bản OSB API mà platform gửi trong `X-Broker-API-Version`.
-- Phiên bản ứng dụng broker và Spring Cloud Open Service Broker.
-- Platform/foundation và phiên bản CLI.
-- Service ID, plan ID và catalog snapshot.
-- Provider endpoint/region hoặc sandbox identifier, không ghi secret.
-- Test run ID, thời gian bắt đầu và kết quả cuối.
+- The OSB API version sent by the platform in `X-Broker-API-Version`.
+- Broker application version and Spring Cloud Open Service Broker version.
+- Platform/foundation and CLI versions.
+- Service ID, plan ID, and catalog snapshot.
+- Provider endpoint/region or sandbox identifier, without recording secrets.
+- Test run ID, start time, and final outcome.
 
-Khi một test chỉ thất bại trên một platform version, các thông tin này giúp tái hiện lỗi và phân biệt lỗi tương thích với lỗi logic broker.
+When a test fails on only one platform version, this metadata helps reproduce the issue and separate compatibility bugs from broker logic bugs.
 
-## 3. Chuẩn bị broker trước khi đăng ký
+## 3. Preparing the Broker Before Registration
 
-Trước khi platform kết nối broker, xác minh broker có thể khởi động và cung cấp endpoint ổn định.
+Before connecting the platform to the broker, verify the broker starts cleanly and exposes stable endpoints.
 
-Checklist chuẩn bị:
+Preparation checklist:
 
-1. Cấu hình database broker và migration schema.
-2. Cấu hình provider sandbox credentials qua secret manager/environment an toàn.
-3. Bật HTTPS với certificate mà platform tin cậy.
-4. Cấu hình authentication cho platform, ví dụ HTTP Basic hoặc mTLS theo platform hỗ trợ.
-5. Kiểm tra endpoint `/v2/catalog` trả response hợp lệ.
-6. Kiểm tra log không ghi password, token hoặc response credentials nguyên vẹn.
-7. Xác minh health/readiness endpoint không tiết lộ thông tin nội bộ.
-8. Đảm bảo callback/egress tới provider sandbox hoạt động.
+1. Configure the broker database and schema migrations.
+2. Configure provider sandbox credentials via a secret manager or secure environment variables.
+3. Enable HTTPS with a certificate trusted by the platform.
+4. Configure platform authentication, such as HTTP Basic or mTLS as supported by the platform.
+5. Verify `/v2/catalog` returns a valid response.
+6. Confirm logs never record passwords, tokens, or raw credential responses.
+7. Confirm health/readiness endpoints expose no internal details.
+8. Ensure callback/egress connectivity to the provider sandbox works.
 
-Broker phải xử lý `X-Broker-API-Version` theo phiên bản OSB API hỗ trợ. Không nên chỉ dựa vào việc endpoint trả `200 OK`; cần kiểm tra catalog có service/plan ID ổn định, capability đúng và schema response đúng.
+The broker must handle `X-Broker-API-Version` per supported OSB API versions. Do not rely solely on returning `200 OK`; verify the catalog has stable service/plan IDs, accurate capabilities, and valid response schemas.
 
-## 4. Đăng ký broker vào platform
+## 4. Registering the Broker with the Platform
 
-Với Cloud Foundry, người vận hành có thể đăng ký service broker bằng CLI. Cú pháp cơ bản:
+With Cloud Foundry, an operator can register a service broker using the CLI. Basic syntax:
 
 ```bash
 cf create-service-broker e2e-broker broker-user broker-password https://broker-e2e.example.test
 ```
 
-Trong đó:
+Where:
 
-- `e2e-broker` là tên broker registration trong Cloud Foundry.
-- `broker-user` và `broker-password` là credentials dùng để platform gọi broker.
-- URL là endpoint broker có thể truy cập qua HTTPS.
+- `e2e-broker` is the broker registration name in Cloud Foundry.
+- `broker-user` and `broker-password` are credentials the platform uses to call the broker.
+- The URL is the broker endpoint reachable over HTTPS.
 
-Không gõ password production hoặc để lộ password trong shell history. Với môi trường tự động, lấy secret từ secret store và dùng cơ chế chạy lệnh bảo vệ output theo chính sách CI.
+Never type production passwords or leave passwords in shell history. In automated environments, retrieve secrets from a secret store and mask command output per CI policy.
 
-Sau khi đăng ký, kiểm tra broker:
+After registration, inspect the broker:
 
 ```bash
 cf service-brokers
 ```
 
-Cho phép org/space sử dụng service offering nếu platform yêu cầu enable access:
+Grant orgs/spaces access to the service offering if the platform requires enabling access:
 
 ```bash
 cf enable-service-access postgresql
 ```
 
-Tên service ở đây phải khớp `name` trong catalog. Một số platform hoặc phiên bản Cloud Foundry có cách quản lý access khác; hãy dùng đúng lệnh/cơ chế của môi trường E2E.
+The service name here must match `name` in the catalog. Some platforms or Cloud Foundry versions manage access differently; use the exact command/mechanism for your E2E environment.
 
-### 4.1. Kiểm tra catalog từ góc nhìn platform
+### 4.1. Inspecting the Catalog from the Platform's Perspective
 
-Platform gọi `GET /v2/catalog` và dùng catalog để hiển thị offering/plan. Kiểm tra:
+The platform calls `GET /v2/catalog` and uses the catalog to display offerings/plans. Verify:
 
-- `service_id` và `plan_id` là ID ổn định, không đổi giữa các lần restart broker.
-- `name`, `description` và metadata phù hợp với offering.
-- `bindable` phản ánh khả năng binding thực tế.
-- `plans` có đúng các plan broker hỗ trợ.
-- `requires` và `dashboard_client` chỉ xuất hiện khi phù hợp.
-- `instances_retrievable`, `bindings_retrievable`, `allow_context_updates` hoặc các capability khác phản ánh đúng implementation.
-- Các field/feature không hỗ trợ không được công bố sai.
+- `service_id` and `plan_id` are stable IDs that do not change across broker restarts.
+- `name`, `description`, and metadata fit the offering.
+- `bindable` reflects actual binding capability.
+- `plans` contains the exact plans supported by the broker.
+- `requires` and `dashboard_client` appear only when appropriate.
+- `instances_retrievable`, `bindings_retrievable`, `allow_context_updates`, and other capabilities reflect actual implementation.
+- Unsupported fields/features are never falsely advertised.
 
-Ví dụ catalog rút gọn:
+Simplified catalog example:
 
 ```json
 {
@@ -164,13 +164,13 @@ Ví dụ catalog rút gọn:
     {
       "id": "postgres-service-id",
       "name": "postgresql",
-      "description": "PostgreSQL cho ứng dụng test",
+      "description": "PostgreSQL for test applications",
       "bindable": true,
       "plans": [
         {
           "id": "postgres-standard-plan-id",
           "name": "standard",
-          "description": "Plan kiểm thử tiêu chuẩn"
+          "description": "Standard test plan"
         }
       ]
     }
@@ -178,119 +178,119 @@ Ví dụ catalog rút gọn:
 }
 ```
 
-ID trong ví dụ chỉ minh họa. Khi E2E, dùng ID thật trong catalog của broker và assert platform nhìn thấy đúng service/plan.
+IDs in the example are illustrative. In E2E, use real IDs from the broker's catalog and assert the platform displays the right services/plans.
 
-### 4.2. Xác minh authentication
+### 4.2. Verifying Authentication
 
-Thử request tới broker với credentials hợp lệ và không hợp lệ. Platform phải truy cập được catalog/lifecycle theo quyền đã cấu hình; request không xác thực phải bị từ chối. Không kiểm tra authentication chỉ bằng một request catalog, vì endpoint mutation và endpoint polling cũng phải đi qua security policy đúng.
+Send requests to the broker with both valid and invalid credentials. The platform must be able to access catalog/lifecycle endpoints per configured permissions; unauthenticated requests must be rejected. Do not verify authentication with only a catalog request, because mutation endpoints and polling endpoints must also enforce the right security policies.
 
-## 5. Kịch bản provision end-to-end
+## 5. End-to-End Provisioning Scenarios
 
-Provision là điểm bắt đầu vòng đời service instance. Với Cloud Foundry, lệnh CLI cơ bản:
+Provisioning starts the service instance lifecycle. With Cloud Foundry, the basic CLI command is:
 
 ```bash
 cf create-service postgresql standard orders-db-e2e
 ```
 
-Cloud Controller gọi broker theo OSB API. Broker kiểm tra service/plan/parameters, tạo tài nguyên ở provider và trả response.
+Cloud Controller calls the broker per the OSB API. The broker validates service/plan/parameters, provisions the resource at the provider, and returns a response.
 
-### 5.1. Provision đồng bộ
+### 5.1. Synchronous Provisioning
 
-Nếu broker hoàn tất trong request và platform chấp nhận xử lý đồng bộ, response thành công thường là `201 Created`. E2E cần xác minh:
+If the broker finishes within the request and the platform accepts synchronous handling, the success response is typically `201 Created`. E2E must verify:
 
-1. CLI/platform báo tạo service thành công.
-2. `cf service orders-db-e2e` hiển thị trạng thái sẵn sàng.
-3. Broker database có đúng một instance record gắn với platform instance ID.
-4. Provider sandbox có đúng một tài nguyên tương ứng.
-5. Resource được gắn tenant/ownership/run ID đúng.
-6. Không có secret bị ghi vào log hoặc response không liên quan.
+1. The CLI/platform reports service creation succeeded.
+2. `cf service orders-db-e2e` shows a ready status.
+3. The broker database contains exactly one instance record linked to the platform instance ID.
+4. The provider sandbox contains exactly one corresponding resource.
+5. The resource carries accurate tenant/ownership/run ID labels.
+6. No secrets were written to logs or unrelated responses.
 
-### 5.2. Provision bất đồng bộ
+### 5.2. Asynchronous Provisioning
 
-Nếu request có `accepts_incomplete=true` và broker cần thời gian xử lý, broker trả `202 Accepted` và có thể kèm `operation`. Platform tiếp tục polling `last_operation`.
+If the request carries `accepts_incomplete=true` and the broker needs processing time, the broker returns `202 Accepted` optionally accompanied by `operation`. The platform then polls `last_operation`.
 
-E2E cần xác minh:
+E2E must verify:
 
-- Broker lưu operation trước khi trả `202`.
-- Response có operation ID nếu implementation dùng field này.
-- `last_operation` trả `in progress` khi worker chưa hoàn tất.
-- `Retry-After` hợp lý nếu broker cung cấp.
-- Khi provider hoàn tất, operation chuyển sang `succeeded`.
-- Khi lỗi vĩnh viễn, operation kết thúc `failed` và mô tả an toàn.
-- Polling không kích hoạt thêm provider create call.
-- Instance state và provider state khớp với operation cuối.
+- The broker persists the operation before returning `202`.
+- Response includes an operation ID if the implementation uses that field.
+- `last_operation` returns `in progress` while the worker is running.
+- `Retry-After` is reasonable if provided by the broker.
+- When the provider completes, the operation transitions to `succeeded`.
+- On permanent failure, the operation finishes as `failed` with a safe description.
+- Polling does not trigger extra provider create calls.
+- Instance state and provider state match the final operation.
 
-Các giá trị `in progress`, `succeeded`, `failed` là giá trị OSB API; state nội bộ như `QUEUED`, `RUNNING`, `RETRY_WAIT` hoặc `RECONCILING` phải được ánh xạ phù hợp.
+`in progress`, `succeeded`, and `failed` are OSB API values; internal states such as `QUEUED`, `RUNNING`, `RETRY_WAIT`, or `RECONCILING` must map appropriately.
 
-### 5.3. Kiểm tra idempotency provision
+### 5.3. Verifying Provisioning Idempotency
 
-Gửi lại cùng request/instance identity theo cách platform có thể retry, ví dụ mô phỏng mất response sau khi broker đã commit. Broker không được tạo thêm database hoặc instance record thứ hai.
+Resend the exact same request/instance identity the way a platform retries—for instance, simulating a dropped response after the broker committed. The broker must not create a second database or instance record.
 
-Kiểm tra:
+Verify:
 
-- Cùng `instance_id` và cùng ý định trả kết quả nhất quán.
-- Cùng ID nhưng parameters/service/plan xung đột được xử lý theo hợp đồng, thường trả conflict.
-- Provider resource chỉ được tạo một lần hoặc được reconcile về một resource duy nhất.
-- Operation cũ được tra cứu đúng; không trả trạng thái operation khác.
+- Same `instance_id` and same intent return consistent results.
+- Same ID with conflicting parameters/service/plan is handled per contract, typically returning conflict.
+- Provider resources are created only once or reconciled to a single resource.
+- The existing operation is looked up accurately; never return another operation's state.
 
-Không tạo hai request song song trên cùng instance chỉ để “thử idempotency” nếu broker chưa có cơ chế khóa; hãy chạy trong môi trường test có thể quan sát và dọn dẹp.
+Do not launch two parallel requests on the same instance just to "try idempotency" if the broker lacks locking; run in a test environment that can observe and clean up outcomes.
 
-## 6. Kiểm thử update
+## 6. Testing Updates
 
-Nếu service/plan công bố hỗ trợ update, kiểm tra lệnh update qua platform. Với Cloud Foundry CLI, cú pháp thường có dạng:
+If a service/plan advertises update support, test update commands through the platform. With the Cloud Foundry CLI, syntax typically looks like:
 
 ```bash
 cf update-service orders-db-e2e -p large
 ```
 
-Các tùy chọn parameters phụ thuộc CLI và service offering. Dùng `cf help update-service` và tài liệu của service trong môi trường đang test.
+Parameter options depend on the CLI and service offering. Consult `cf help update-service` and the service's documentation in the test environment.
 
-Kịch bản cần bao gồm:
+Scenarios should include:
 
-1. Update hợp lệ trong cùng service, đổi plan hoặc parameters được hỗ trợ.
-2. Update không hợp lệ, ví dụ plan không tồn tại hoặc parameters ngoài giới hạn.
-3. Update khi instance đang có operation khác.
-4. Update bất đồng bộ và polling `last_operation`.
-5. Provider timeout sau khi nhận request; broker phải reconcile trước khi retry.
-6. Update lặp cùng ý định; không áp dụng side effect nhiều lần.
-7. Update thất bại giữa chừng; xác minh instance vẫn active, degraded hoặc cần reconciliation đúng với thực tế.
+1. Valid update within the same service, changing plans or supported parameters.
+2. Invalid update, such as a non-existent plan or out-of-bounds parameters.
+3. Update while the instance has another active operation.
+4. Asynchronous update and polling `last_operation`.
+5. Provider timeout after receiving the request; broker must reconcile before retrying.
+6. Repeated update with identical intent; side effects are not applied twice.
+7. Mid-flight update failure; verify the instance remains active, degraded, or needing reconciliation matching reality.
 
-Sau update, kiểm tra đồng thời:
+After updating, verify simultaneously:
 
-- Platform hiển thị plan/configuration mới hoặc trạng thái lỗi phù hợp.
-- Broker lưu revision và parameters đích đã được xác nhận.
-- Provider thực sự có cấu hình mới.
-- Ứng dụng đang sử dụng dịch vụ vẫn hoạt động nếu loại update cam kết không gián đoạn.
+- The platform displays the new plan/configuration or an appropriate error status.
+- The broker saves the confirmed target revision and parameters.
+- The provider actually has the updated configuration.
+- Applications using the service stay operational if the update type promises zero downtime.
 
-Nếu offering không hỗ trợ update, test phải xác nhận platform/broker từ chối đúng cách thay vì âm thầm thay đổi tài nguyên.
+If the offering does not support updates, tests must confirm the platform/broker rejects updates properly rather than silently mutating resources.
 
-## 7. Kiểm thử binding và phân phối credentials
+## 7. Testing Binding and Credential Delivery
 
-Binding xác nhận ứng dụng có thể sử dụng tài nguyên đã provision. Với Cloud Foundry:
+Binding proves applications can consume provisioned resources. With Cloud Foundry:
 
 ```bash
 cf bind-service orders-api orders-db-e2e
 cf restage orders-api
 ```
 
-Cloud Controller gửi request create binding tới broker. Broker tạo credentials và trả response; platform phân phối dữ liệu cho ứng dụng, thường qua `VCAP_SERVICES`.
+Cloud Controller sends a create-binding request to the broker. The broker generates credentials and returns the response; the platform injects the data into the application, typically via `VCAP_SERVICES`.
 
-### 7.1. Xác minh binding response
+### 7.1. Verifying Binding Responses
 
-Kiểm tra:
+Verify:
 
-- Binding ID duy nhất và liên kết đúng instance.
-- Response có `credentials` theo schema broker đã tài liệu hóa.
-- `binding_existed`/response status phù hợp với binding mới hoặc binding đã tồn tại theo model framework.
-- Binding có đúng consumer context và parameters.
-- Credentials không chứa quyền vượt quá nhu cầu ứng dụng.
-- Broker lưu binding record và provider principal/permission tương ứng.
+- Binding ID is unique and linked to the right instance.
+- Response includes `credentials` matching the documented broker schema.
+- `binding_existed`/response status matches a new vs. pre-existing binding per framework model.
+- Binding carries the right consumer context and parameters.
+- Credentials grant no excessive privileges beyond the app's needs.
+- Broker persists the binding record and corresponding provider principal/permissions.
 
-### 7.2. Xác minh ứng dụng nhận credentials
+### 7.2. Verifying the Application Receives Credentials
 
-Ứng dụng test nên có health check hoặc một endpoint nội bộ chỉ trả trạng thái kết nối, không trả credentials. Sau restage, xác minh app đọc đúng binding và kết nối tới backing service.
+The test app should expose a health check or internal endpoint returning only connection status—never credentials. After restaging, confirm the app reads the right binding and connects to the backing service.
 
-Ví dụ các bước CLI:
+Example CLI steps:
 
 ```bash
 cf app orders-api
@@ -298,17 +298,17 @@ cf env orders-api
 cf logs orders-api --recent
 ```
 
-`cf env` có thể hiển thị secret. Chỉ dùng trong môi trường được kiểm soát; không lưu output nguyên bản vào CI artifact hoặc ticket. Ứng dụng không được log toàn bộ `VCAP_SERVICES`.
+`cf env` can display secrets. Use it only in controlled environments; never store raw output in CI artifacts or tickets. Applications must never log full `VCAP_SERVICES`.
 
-### 7.3. Binding lặp và binding xung đột
+### 7.3. Repeated Bindings and Conflicting Bindings
 
-Kiểm tra cùng `binding_id`/ý định được retry không tạo user hoặc Secret trùng. Nếu cùng binding ID nhưng parameters khác, broker cần phát hiện xung đột và không ghi đè binding cũ một cách âm thầm.
+Verify that retrying the same `binding_id`/intent creates no duplicate users or secrets. If the same binding ID arrives with differing parameters, the broker must detect the conflict instead of silently overwriting the old binding.
 
-Nếu catalog công bố `bindings_retrievable: true`, kiểm thử endpoint fetch binding và xác minh response chứa đúng thông tin binding theo hợp đồng. Nếu capability không được công bố, platform không nên giả định endpoint fetch được hỗ trợ.
+If the catalog advertises `bindings_retrievable: true`, test the fetch binding endpoint and confirm the response contains the right binding data per contract. If the capability is unadvertised, the platform should not assume fetch is supported.
 
-## 8. Kiểm thử unbind và deprovision
+## 8. Testing Unbind and Deprovision
 
-Unbind xóa quan hệ binding và credentials gắn với consumer; deprovision xóa service instance và tài nguyên tương ứng. Hai thao tác không được nhầm lẫn.
+Unbinding removes the binding relationship and credentials tied to a consumer; deprovisioning deletes the service instance and its underlying resources. The two operations must never be confused.
 
 ### 8.1. Unbind
 
@@ -317,14 +317,14 @@ cf unbind-service orders-api orders-db-e2e
 cf restage orders-api
 ```
 
-Xác minh:
+Verify:
 
-- Platform không còn binding của ứng dụng.
-- Broker đánh dấu binding đã thu hồi hoặc xóa record theo retention policy.
-- Provider credential/principal của binding bị revoke nếu không còn consumer dùng.
-- Service instance vẫn tồn tại.
-- Ứng dụng sau restage không còn nhận binding cũ.
-- Binding khác của cùng service instance vẫn hoạt động.
+- The platform no longer shows the binding on the app.
+- The broker marks the binding revoked or deletes the record per retention policy.
+- The binding's provider credential/principal is revoked if no longer used by any consumer.
+- The service instance still exists.
+- After restaging, the app no longer receives the old binding.
+- Other bindings on the same service instance continue working.
 
 ### 8.2. Deprovision
 
@@ -332,76 +332,76 @@ Xác minh:
 cf delete-service orders-db-e2e
 ```
 
-Cloud Controller gọi deprovision theo OSB API. Xác minh:
+Cloud Controller calls deprovision per the OSB API. Verify:
 
-- Platform hiển thị service instance đã bị xóa.
-- Broker operation kết thúc `succeeded` hoặc trạng thái lỗi phù hợp.
-- Provider xác nhận tài nguyên không còn tồn tại.
-- Binding còn sót được xử lý theo chính sách; không để credentials hoạt động ngoài dự kiến.
-- Broker giữ tombstone/audit đủ để xử lý request lặp nếu cần.
-- Resource của tenant/instance khác không bị xóa nhầm.
+- The platform shows the service instance has been deleted.
+- The broker operation finishes as `succeeded` or an appropriate error state.
+- The provider confirms the resource no longer exists.
+- Remaining bindings are handled per policy; no unexpected active credentials remain.
+- The broker retains enough tombstone/audit state to handle repeated requests if needed.
+- Other tenants'/instances' resources are not deleted by mistake.
 
-### 8.3. Deprovision lặp
+### 8.3. Repeated Deprovision
 
-Gửi lại yêu cầu deprovision trong một kịch bản có kiểm soát. Broker cần xử lý theo semantics OSB API và provider, không tạo side effect nguy hiểm. Nếu provider trả `NotFound`, xác minh resource identity và trạng thái mong muốn trước khi coi thao tác đã hoàn tất.
+Re-send a deprovision request in a controlled scenario. The broker must handle it according to OSB API and provider semantics without dangerous side effects. If the provider returns `NotFound`, verify resource identity and desired state before treating the operation as complete.
 
-## 9. Kiểm thử catalog và capability
+## 9. Testing Catalog and Capabilities
 
-Catalog là hợp đồng để platform biết service có thể làm gì. E2E nên kiểm tra cả dữ liệu catalog lẫn hành vi thực tế.
+The catalog is the contract telling the platform what a service can do. E2E tests should verify both catalog data and real behavior.
 
-| Capability/field | Kiểm tra |
+| Capability/Field | Verification |
 |---|---|
-| `bindable` | Platform chỉ cho phép bind khi service/plan hỗ trợ. |
-| `plans` | Platform hiển thị đúng plan; ID không thay đổi bất ngờ. |
-| `requires` | Các capability như `syslog_drain`, `route_forwarding` được công bố đúng với handler. |
-| `instances_retrievable` | Chỉ công bố khi endpoint fetch instance được triển khai đúng. |
-| `bindings_retrievable` | Chỉ công bố khi endpoint fetch binding được hỗ trợ. |
-| `allow_context_updates` | Chỉ bật khi broker thực sự xử lý update context theo hợp đồng. |
-| `plan_updateable` | Chỉ bật khi update plan được hỗ trợ theo semantics OSB. |
-| `maintenance_info` | Metadata maintenance phản ánh version/description hợp lệ nếu dùng. |
+| `bindable` | Platform allows binding only when the service/plan supports it. |
+| `plans` | Platform displays the right plans; IDs do not shift unexpectedly. |
+| `requires` | Capabilities like `syslog_drain`, `route_forwarding` are published matching handlers. |
+| `instances_retrievable` | Published only when the fetch instance endpoint is properly implemented. |
+| `bindings_retrievable` | Published only when the fetch binding endpoint is supported. |
+| `allow_context_updates` | Enabled only when the broker handles context updates per contract. |
+| `plan_updateable` | Enabled only when plan updates are supported per OSB semantics. |
+| `maintenance_info` | Maintenance metadata reflects valid versions/descriptions when used. |
 
-Không bật capability chỉ để platform hiển thị nút thao tác. Một capability sai có thể khiến platform gọi endpoint mà broker không hỗ trợ hoặc tạo ra trạng thái không nhất quán.
+Never enable a capability merely to make the platform render an action button. A false capability can cause the platform to call unimplemented endpoints or create inconsistent state.
 
-## 10. Kiểm thử lỗi, bảo mật và quyền tenant
+## 10. Testing Errors, Security, and Tenant Permissions
 
-E2E cần có negative path, không chỉ happy path.
+E2E suites need negative paths, not just happy paths.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Thiếu/sai broker credentials | Request bị từ chối; không có side effect. |
-| Tenant không có quyền với instance | Không đọc hoặc thay đổi tài nguyên tenant khác. |
-| `service_id`/`plan_id` không hợp lệ | Lỗi giao thức phù hợp; không gọi provider. |
-| Parameters sai schema | Request bị từ chối trước side effect. |
-| Provider trả `429`/`503` | Retry có giới hạn, backoff và tôn trọng `Retry-After`. |
-| Provider timeout sau khi nhận lệnh | Reconciliation trước retry; không tạo tài nguyên trùng. |
-| Worker restart giữa operation | Operation tiếp tục từ trạng thái bền vững. |
-| Platform gửi request lặp | Idempotency trả kết quả nhất quán. |
-| Polling `last_operation` liên tục | Không phát sinh provider side effect mới. |
-| Credentials bị revoke | Consumer không thể tiếp tục truy cập bằng secret cũ. |
-| Request vượt quyền | Audit ghi nhận; không lộ dữ liệu của tenant khác. |
+| Missing/invalid broker credentials | Request rejected; zero side effects. |
+| Tenant unauthorized for instance | Cannot read or modify another tenant's resources. |
+| Invalid `service_id`/`plan_id` | Appropriate protocol error; provider not called. |
+| Parameters violate schema | Request rejected before side effects. |
+| Provider returns `429`/`503` | Bounded retries, backoff, and `Retry-After` respected. |
+| Provider times out after receiving command | Reconcile before retry; no duplicate resources created. |
+| Worker restarts mid-operation | Operation resumes from durable state. |
+| Platform sends repeated request | Idempotency returns consistent results. |
+| Continuous `last_operation` polling | Triggers no new provider side effects. |
+| Revoked credentials | Consumer can no longer connect with old secrets. |
+| Unauthorized request | Audited; leaks no other tenant's data. |
 
-Không đưa secret thật vào test report. Với negative test, kiểm tra cả HTTP response, broker audit và provider state để bảo đảm request bị từ chối trước khi tạo tài nguyên.
+Never include real secrets in test reports. For negative tests, inspect the HTTP response, broker audit logs, and provider state to prove the request was rejected before creating resources.
 
-## 11. Xác minh trạng thái ở ba lớp
+## 11. Verifying State Across All Three Layers
 
-Một E2E assertion nên kết hợp các bằng chứng:
+An E2E assertion should combine evidence from all three layers:
 
-| Luồng | Platform | Broker | Provider |
+| Flow | Platform | Broker | Provider |
 |---|---|---|---|
-| Provision | Instance xuất hiện và ready | Instance + operation đúng | Database/resource tồn tại |
-| Update | Platform hiển thị plan/config mới | Revision và operation đúng | Resource thực tế có cấu hình mới |
-| Bind | App có binding | Binding record đúng | Principal/permission hoạt động |
-| Fetch binding | Platform lấy được dữ liệu nếu capability bật | Response mapping đúng | Credentials/resource vẫn hợp lệ |
-| Unbind | Binding biến mất khỏi app | Binding được thu hồi | Credentials riêng của binding bị revoke |
-| Deprovision | Instance biến mất | Operation/tombstone đúng | Resource bị xóa |
+| Provision | Instance appears and is ready | Instance + operation accurate | Database/resource exists |
+| Update | Platform shows new plan/config | Revision and operation accurate | Actual resource has new config |
+| Bind | App receives binding | Binding record accurate | Principal/permissions work |
+| Fetch binding | Platform retrieves data if capability enabled | Response mapping accurate | Credentials/resource remain valid |
+| Unbind | Binding disappears from app | Binding revoked | Binding-specific credentials revoked |
+| Deprovision | Instance disappears | Operation/tombstone accurate | Resource deleted |
 
-Nếu một lớp không thể truy vấn trực tiếp, cần một tín hiệu thay thế đáng tin cậy, ví dụ provider audit API hoặc health check từ consumer. Không dùng một log “success” duy nhất làm bằng chứng cho toàn bộ trạng thái.
+If one layer cannot be queried directly, use a reliable proxy signal such as a provider audit API or a consumer health check. Never rely on a single `"success"` log line as proof of end-to-end state.
 
-## 12. Thiết kế test data và cleanup
+## 12. Designing Test Data and Cleanup
 
-E2E test tạo tài nguyên có chi phí và có thể tồn tại sau khi test runner bị dừng. Mỗi test run nên quản lý resource inventory của riêng nó.
+E2E tests create billable resources that can outlive an aborted test runner. Each test run should track its own resource inventory.
 
-Một test manifest nội bộ có thể ghi:
+An internal test manifest might record:
 
 ```json
 {
@@ -415,105 +415,105 @@ Một test manifest nội bộ có thể ghi:
 }
 ```
 
-Đây là dữ liệu điều phối test, không phải OSB payload. Có thể bổ sung instance ID, binding ID và provider resource ID nhưng không lưu credentials.
+This is test orchestration metadata, not an OSB payload. You can include instance IDs, binding IDs, and provider resource IDs, but never store credentials.
 
-### 12.1. Cleanup theo thứ tự
+### 12.1. Ordered Cleanup
 
-1. Dừng hoặc scale down test application nếu cần.
-2. Unbind từng binding đã tạo.
-3. Xác minh credentials riêng đã bị revoke.
-4. Deprovision service instance.
-5. Xác minh provider resource đã bị xóa.
-6. Xóa app, route và dữ liệu platform test nếu không còn cần.
-7. Giữ test report và audit đã làm sạch; xóa secret/test artifact nhạy cảm.
+1. Stop or scale down test applications if needed.
+2. Unbind every created binding.
+3. Verify dedicated credentials have been revoked.
+4. Deprovision the service instance.
+5. Verify the provider resource has been deleted.
+6. Delete test apps, routes, and platform test data if no longer needed.
+7. Retain sanitized test reports and audits; wipe sensitive secrets/test artifacts.
 
-Không xóa database broker trước khi hoàn tất cleanup provider; nếu xóa operation/instance record quá sớm, broker có thể mất thông tin để thu hồi tài nguyên. Với test thất bại, cleanup cần tra cứu provider resource bằng run ID/ownership tag trước khi xóa.
+Never wipe the broker database before completing provider cleanup; deleting operation/instance records too early strips the broker of the information needed to revoke resources. On failed tests, cleanup should look up provider resources by run ID or ownership tags before deleting.
 
-### 12.2. Cleanup phải idempotent
+### 12.2. Cleanup Must Be Idempotent
 
-Test runner có thể chạy cleanup nhiều lần. Mỗi bước cần kiểm tra resource có tồn tại và thuộc đúng run ID trước khi xóa. Không xóa resource chỉ dựa trên prefix chung nếu có thể trùng với dữ liệu của người dùng khác.
+A test runner may invoke cleanup multiple times. Each step must check whether the resource exists and belongs to the right run ID before deleting. Never delete resources solely by a broad prefix if that could collide with another user's data.
 
-## 13. Tự động hóa E2E trong CI/CD
+## 13. Automating E2E in CI/CD
 
-Không nhất thiết chạy toàn bộ E2E sau mỗi commit. Có thể phân tầng:
+Running full E2E on every commit is unnecessary. Tier your suites:
 
-| Khi nào | Bộ kiểm thử |
+| When | Test Suite |
 |---|---|
-| Mỗi commit | Unit, component và contract test nhanh. |
-| Pull request hoặc merge | Integration với database/provider fake và một số lifecycle test. |
-| Nightly hoặc trước release | E2E trên platform sandbox với provider sandbox thật. |
-| Thay đổi OSB/Spring/platform version | Compatibility suite tập trung vào catalog, request/response, async và lifecycle. |
+| Every commit | Fast unit, component, and contract tests. |
+| Pull request or merge | Integration tests with database/fake providers and selected lifecycle tests. |
+| Nightly or pre-release | E2E on a sandbox platform with a real provider sandbox. |
+| OSB/Spring/platform version upgrade | Compatibility suite focused on catalog, request/response, async, and lifecycle. |
 
-CI cần:
+CI should:
 
-- Provision platform/broker test environment theo cách lặp lại được.
-- Lấy credentials từ secret store, không lưu trong repository.
-- Đăng ký broker và enable service access.
-- Chạy test với run ID duy nhất.
-- Thu thập log/trace đã làm sạch khi thất bại.
-- Luôn chạy cleanup trong bước cuối, kể cả khi test fail hoặc timeout.
-- Báo cáo platform version, broker build, test case và resource còn sót.
+- Provision platform/broker test environments reproducibly.
+- Fetch credentials from a secret store, never storing them in the repository.
+- Register the broker and enable service access.
+- Run tests with a unique run ID.
+- Collect sanitized logs/traces on failure.
+- Always run cleanup as a final step, even when tests fail or time out.
+- Report platform version, broker build, test cases, and any leftover resources.
 
-Nếu môi trường platform dùng chung, tránh test song song trên cùng service instance ID hoặc tên resource. Dùng namespace/org/space riêng theo worker hoặc test run.
+If sharing a platform environment, avoid parallel tests targeting the same service instance ID or resource name. Use isolated namespaces/orgs/spaces per worker or test run.
 
-## 14. Quan sát và chẩn đoán khi E2E thất bại
+## 14. Observability and Diagnostics When E2E Fails
 
-Một request lifecycle có thể đi qua platform, broker, worker và provider. Cần giữ các ID liên kết:
+A lifecycle request traverses the platform, broker, workers, and provider. Preserve correlation identifiers across them:
 
-- Platform instance ID và binding ID.
+- Platform instance ID and binding ID.
 - Broker operation ID.
 - Provider request/resource ID.
-- Test run ID và correlation ID.
-- Tenant/org/space đã được xác minh.
+- Test run ID and correlation ID.
+- Verified tenant/org/space.
 
-Metric nên theo dõi tỷ lệ provision/update/bind/unbind/deprovision thành công, thời gian operation, số lần polling, retry count, provider latency, operation bị treo và resource cleanup thất bại.
+Metrics should track provision/update/bind/unbind/deprovision success rates, operation durations, poll counts, retry counts, provider latencies, stalled operations, and failed resource cleanups.
 
-Khi test fail, phân loại theo điểm lỗi:
+When a test fails, triage by failure point:
 
-1. Platform không gọi broker: kiểm tra registration, URL, TLS, authentication và network.
-2. Broker nhận request nhưng trả lỗi: kiểm tra schema/version, validation, authorization và catalog capability.
-3. Broker trả `202` nhưng không hoàn tất: kiểm tra outbox, queue, worker, lease và `last_operation`.
-4. Broker báo thành công nhưng provider không có resource: kiểm tra provider adapter và transaction boundary.
-5. Binding thành công nhưng app không kết nối: kiểm tra credentials schema, environment distribution, network và TLS.
-6. Deprovision thành công nhưng resource còn tồn tại: kiểm tra provider delete semantics, async worker và reconciliation.
+1. Platform never calls the broker: check registration, URL, TLS, authentication, and networking.
+2. Broker receives the request but returns an error: check schema/version, validation, authorization, and catalog capabilities.
+3. Broker returns `202` but never completes: check outbox, queue, workers, leases, and `last_operation`.
+4. Broker reports success but provider lacks the resource: check the provider adapter and transaction boundaries.
+5. Binding succeeds but app cannot connect: check credentials schema, environment injection, networking, and TLS.
+6. Deprovision succeeds but resources remain: check provider delete semantics, async workers, and reconciliation.
 
-Không ghi log request/response có credentials nguyên vẹn. Test report cần mô tả lỗi bằng mã đã chuẩn hóa và thông tin correlation, không chứa password/token.
+Never log raw requests/responses containing credentials. Test reports should describe errors using standardized codes and correlation metadata without passwords or tokens.
 
-## 15. Ma trận E2E tối thiểu
+## 15. Minimal E2E Matrix
 
-| Nhóm | Kịch bản | Assertion chính |
+| Group | Scenario | Key Assertions |
 |---|---|---|
-| Registration | Đăng ký broker, xác thực, catalog | Platform đọc được catalog và đúng capability. |
-| Provision | Sync thành công | Platform, broker và provider đều xác nhận instance. |
-| Provision | Async thành công | `202`, operation ID, polling và terminal state đúng. |
-| Provision | Request lặp | Không tạo resource/instance trùng. |
-| Update | Thành công và thất bại | Revision/provider state khớp kết quả operation. |
-| Binding | Tạo binding và app connect | Credentials đúng, app truy cập được provider. |
-| Binding | Fetch khi capability bật | Response fetch đúng binding. |
-| Binding | Request lặp/xung đột | Idempotent hoặc conflict đúng semantics. |
-| Unbind | Thu hồi một binding | Binding/credentials tương ứng bị thu hồi, instance còn. |
-| Deprovision | Xóa instance | Platform, broker và provider đều phản ánh đã xóa. |
-| Error | Auth, validation, quota, provider 429/timeout | Không side effect sai; retry/reconcile đúng. |
-| Isolation | Tenant A truy cập instance tenant B | Request bị từ chối, audit có ghi nhận. |
-| Recovery | Broker/worker restart | Operation tiếp tục hoặc reconcile, không tạo trùng. |
-| Cleanup | Test bị dừng giữa chừng | Resource theo run ID được tìm và thu hồi an toàn. |
+| Registration | Broker registration, auth, catalog | Platform reads catalog with accurate capabilities. |
+| Provision | Synchronous success | Platform, broker, and provider all confirm the instance. |
+| Provision | Asynchronous success | `202`, operation ID, polling, and terminal state accurate. |
+| Provision | Repeated request | Creates no duplicate resources/instances. |
+| Update | Success and failure | Revisions/provider state match operation outcome. |
+| Binding | Create binding and app connect | Accurate credentials, app reaches provider. |
+| Binding | Fetch when capability enabled | Fetch response matches binding. |
+| Binding | Repeated/conflicting requests | Idempotency or conflict follows semantics. |
+| Unbind | Revoke one binding | Corresponding binding/credentials revoked, instance remains. |
+| Deprovision | Delete instance | Platform, broker, and provider reflect deletion. |
+| Errors | Auth, validation, quota, provider 429/timeout | No bad side effects; proper retry/reconciliation. |
+| Isolation | Tenant A accesses Tenant B instance | Request rejected, audit recorded. |
+| Recovery | Broker/worker restart | Operation resumes or reconciles without duplicates. |
+| Cleanup | Aborted mid-run test | Resources matching run ID found and safely reclaimed. |
 
-## 16. Ví dụ một kịch bản kiểm thử toàn trình
+## 16. Example End-to-End Test Scenario
 
-Một test run kiểm tra PostgreSQL offering từ lúc platform đăng ký broker tới khi deprovision:
+A test run exercises a PostgreSQL offering from broker registration through deprovisioning:
 
-1. Khởi động broker với database test và provider sandbox.
-2. Đăng ký broker vào platform, xác minh catalog có `postgresql/standard`.
-3. Tạo service instance `orders-db-e2e`.
-4. Chờ platform báo ready; xác minh provider database và broker instance record.
-5. Tạo app `orders-api-e2e`, bind với `orders-db-e2e`.
-6. Restage app và chạy health check thực hiện một truy vấn database đơn giản.
-7. Nếu plan hỗ trợ update, đổi cấu hình hợp lệ và xác minh provider state/revision.
-8. Unbind app; restage và xác minh binding credential không còn được phân phối.
-9. Deprovision service instance và xác minh provider resource đã bị xóa.
-10. Lưu test report đã làm sạch và chạy cleanup kiểm tra lần cuối.
+1. Start the broker with a test database and provider sandbox.
+2. Register the broker with the platform and verify the catalog lists `postgresql/standard`.
+3. Create service instance `orders-db-e2e`.
+4. Wait for the platform to report ready; verify the provider database and broker instance record.
+5. Create app `orders-api-e2e` and bind it to `orders-db-e2e`.
+6. Restage the app and run a health check executing a simple database query.
+7. If the plan supports updates, apply a valid configuration change and verify provider state/revision.
+8. Unbind the app; restage and confirm binding credentials are no longer injected.
+9. Deprovision the service instance and verify the provider resource is deleted.
+10. Save sanitized test reports and run a final verification cleanup.
 
-Ví dụ lệnh Cloud Foundry minh họa:
+Illustrative Cloud Foundry commands:
 
 ```bash
 cf create-service postgresql standard orders-db-e2e
@@ -528,42 +528,42 @@ cf delete-service orders-db-e2e
 cf delete orders-api-e2e -f
 ```
 
-Lệnh push và các tùy chọn phụ thuộc buildpack, runtime và CLI version. Trong pipeline thực tế, test runner cần chờ trạng thái từng lệnh và kiểm tra lỗi trước khi chạy bước tiếp theo. Không chạy cleanup mù quáng nếu tên resource không được xác nhận thuộc test run hiện tại.
+Push commands and flags depend on buildpacks, runtimes, and CLI versions. In a real pipeline, the test runner must await each command's completion and check errors before proceeding. Never run blind cleanup if resource names are not confirmed to belong to the current test run.
 
-## 17. Những lỗi kiểm thử thường gặp
+## 17. Common Testing Pitfalls
 
-- **Chỉ test broker trực tiếp bằng curl:** bỏ qua cách platform tạo request và xử lý response.
-- **Chỉ kiểm tra HTTP 2xx:** không xác minh provider resource hoặc app connectivity.
-- **Không test async:** operation có thể bị treo dù sync test thành công.
-- **Polling kích hoạt side effect:** `last_operation` không còn là endpoint đọc trạng thái.
-- **Không test duplicate request:** platform retry có thể tạo tài nguyên trùng.
-- **Dùng provider mock cho toàn bộ E2E:** không phát hiện khác biệt network, auth, quota và semantics provider thật.
-- **Dùng production credentials:** test có thể thay đổi hoặc xóa tài nguyên thật.
-- **Không kiểm tra fetch binding capability:** platform có thể gọi endpoint không được hỗ trợ.
-- **Không phân biệt unbind và deprovision:** test vô tình xóa service instance khi chỉ muốn xóa binding.
-- **Không cleanup khi test fail:** tạo chi phí và gây nhiễu các lần chạy sau.
-- **Không gắn correlation ID:** khó tìm request liên quan giữa platform, broker và provider.
-- **Lưu log chứa secret:** test artifact trở thành nguồn rò rỉ credentials.
+- **Testing the broker only directly via curl:** skips how the platform builds requests and processes responses.
+- **Checking only HTTP 2xx:** fails to verify provider resources or application connectivity.
+- **Skipping async tests:** operations can stall even when sync tests pass.
+- **Polling triggering side effects:** `last_operation` stops being a read-only status endpoint.
+- **Skipping duplicate request tests:** platform retries can spawn duplicate resources.
+- **Using mocked providers for all E2E:** misses network, auth, quota, and real provider semantic differences.
+- **Using production credentials:** tests can mutate or delete real resources.
+- **Skipping fetch binding capability checks:** platforms might call unsupported endpoints.
+- **Confusing unbind and deprovision:** tests accidentally delete service instances when intending only to remove a binding.
+- **Skipping cleanup on test failure:** incurs costs and pollutes subsequent runs.
+- **Omitting correlation IDs:** makes tracing requests across platform, broker, and provider difficult.
+- **Archiving logs containing secrets:** test artifacts become credential leak sources.
 
-## 18. Checklist trước khi kết luận E2E PASS
+## 18. Checklist Before Concluding E2E PASS
 
-- [ ] Broker được đăng ký trên đúng platform test và xác thực thành công.
-- [ ] Catalog, service ID, plan ID và capability đúng với implementation.
-- [ ] Provision sync/async được kiểm tra theo khả năng offering.
-- [ ] `last_operation` trả đúng state và không tạo side effect.
-- [ ] Update được kiểm tra hoặc được từ chối đúng nếu không hỗ trợ.
-- [ ] Binding tạo credentials đúng và ứng dụng consumer kết nối thành công.
-- [ ] Fetch binding được kiểm tra nếu `bindings_retrievable` bật.
-- [ ] Binding retry/xung đột được xử lý idempotent.
-- [ ] Unbind không deprovision nhầm service instance.
-- [ ] Deprovision xóa đúng tài nguyên provider.
-- [ ] Negative tests xác minh authentication, authorization và tenant isolation.
-- [ ] Provider timeout/retry/reconciliation và worker restart được kiểm tra.
-- [ ] Platform, broker database và provider state khớp nhau.
-- [ ] Log/trace/report không chứa credentials.
-- [ ] Cleanup hoàn tất hoặc mọi resource còn lại được liệt kê rõ.
-- [ ] Test report lưu platform/broker/provider version và test run ID.
+- [ ] Broker registered on the right test platform and authenticated successfully.
+- [ ] Catalog, service IDs, plan IDs, and capabilities match implementation.
+- [ ] Sync/async provisioning tested per offering capabilities.
+- [ ] `last_operation` returns accurate states without side effects.
+- [ ] Updates tested or properly rejected if unsupported.
+- [ ] Binding generates valid credentials and consumer app connects successfully.
+- [ ] Fetch binding tested when `bindings_retrievable` is enabled.
+- [ ] Binding retries/conflicts handled idempotently.
+- [ ] Unbinding never accidentally deprovisions the service instance.
+- [ ] Deprovisioning deletes the exact provider resource.
+- [ ] Negative tests verify authentication, authorization, and tenant isolation.
+- [ ] Provider timeouts/retries/reconciliation and worker restarts are tested.
+- [ ] Platform, broker database, and provider states align.
+- [ ] Logs/traces/reports contain zero credentials.
+- [ ] Cleanup is complete or any remaining resources are explicitly listed.
+- [ ] Test reports record platform/broker/provider versions and the test run ID.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử toàn trình với platform OSB tương thích xác minh service broker hoạt động đúng trong luồng sử dụng thực tế, từ catalog và đăng ký broker tới provision, update, binding, unbind và deprovision. Một E2E test đáng tin cậy cần kiểm tra response của platform, state trong broker và tài nguyên thực tế ở provider; đồng thời bao gồm async polling, idempotency, lỗi, bảo mật và cleanup. Khi môi trường được cô lập, test run có định danh, credentials được bảo vệ và kết quả được đối chiếu ở cả ba lớp, nhóm phát triển có thể phát hiện sớm lỗi tương thích giao thức và giảm rủi ro khi triển khai broker lên platform thật.
+End-to-end testing with an OSB-compatible platform verifies a service broker operates properly in real usage flows—from catalog and broker registration to provision, update, bind, unbind, and deprovision. A trustworthy E2E suite inspects platform responses, broker state, and real provider resources while covering async polling, idempotency, errors, security, and cleanup. When environments are isolated, test runs carry identifiers, credentials are protected, and outcomes are cross-checked across all three layers, teams catch protocol compatibility bugs early and reduce risk when deploying brokers to real platforms.

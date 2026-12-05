@@ -1,41 +1,41 @@
-# Đánh dấu count, exists, delete và chọn kiểu kết quả phù hợp
+# Marking count, exists, delete and Choosing the Right Return Type
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi viết Cypher tùy chỉnh trong repository Spring Data Neo4j (SDN), phương thức không phải lúc nào cũng trả về một danh sách node. Có lúc ứng dụng chỉ cần biết có bao nhiêu node thỏa điều kiện, có tồn tại kết quả hay không, hoặc cần xóa node và relationship phù hợp. Kiểu kết quả của phương thức phải thể hiện đúng mục đích truy vấn để tầng service xử lý rõ ràng.
+When writing custom Cypher in a Spring Data Neo4j (SDN) repository, a method does not always return a list of nodes. Sometimes the application only needs to know how many nodes match a condition, whether any result exists, or needs to delete matching nodes and relationships. A method's return type must express the exact query intent so the service layer can handle it clearly.
 
-SDN hỗ trợ các cờ `count`, `exists` và `delete` trên `@Query`. Bài học này giải thích cách dùng chúng, cách chọn `long`, `boolean`, `void`, entity, collection hoặc projection, và cách phân biệt cờ `count` với thuộc tính `countQuery` dùng cho phân trang. Bạn cũng sẽ học cách kiểm soát truy vấn xóa và transaction để tránh tác động nhầm lên graph.
+SDN supports the `count`, `exists`, and `delete` flags on `@Query`. This lesson explains how to use them, how to choose among `long`, `boolean`, `void`, entities, collections, or projections, and how to distinguish the `count` flag from the `countQuery` attribute used for pagination. You will also learn how to control delete queries and transactions to avoid unintended effects on the graph.
 
-## 1. Chọn kiểu kết quả trước khi viết truy vấn
+## 1. Choose the Return Type Before Writing the Query
 
-Trước khi viết Cypher, hãy xác định repository method cần trả lời câu hỏi nào:
+Before writing Cypher, clarify which question the repository method needs to answer:
 
-| Nhu cầu | Kết quả mong đợi | Kiểu Java thường dùng |
+| Requirement | Expected Result | Common Java Type |
 |---|---|---|
-| Đọc một entity có thể không tồn tại | Không hoặc một entity | `Optional<Customer>` |
-| Đọc nhiều entity | Danh sách có thể rỗng | `List<Customer>` |
-| Đếm số entity phù hợp | Một số đếm | `long` hoặc `Long` |
-| Kiểm tra có ít nhất một kết quả | Đúng hoặc sai | `boolean` hoặc `Boolean` |
-| Xóa dữ liệu, không cần thông tin sau xóa | Không có giá trị trả về | `void` |
-| Trả dữ liệu trình bày hoặc báo cáo | Một tập trường được chọn | Projection hoặc DTO |
-| Trả danh sách có phân trang và tổng số phần tử | Trang kết quả cùng metadata | `Page<Customer>` |
+| Reading an entity that may not exist | Zero or one entity | `Optional<Customer>` |
+| Reading multiple entities | Potentially empty list | `List<Customer>` |
+| Counting matching entities | A numeric count | `long` or `Long` |
+| Checking if at least one result exists | True or false | `boolean` or `Boolean` |
+| Deleting data with no post-delete return data needed | No return value | `void` |
+| Returning presentation or reporting data | A selected set of fields | Projection or DTO |
+| Returning a paginated list with total element count | Result page with metadata | `Page<Customer>` |
 
-Không nên dùng `List<Customer>` chỉ để đếm số lượng rồi gọi `size()`. Cách đó buộc ứng dụng tải toàn bộ kết quả về bộ nhớ. Tương tự, không nên tải entity chỉ để kiểm tra tồn tại nếu database có thể trả lời câu hỏi bằng một phép kiểm tra existence.
+Do not use `List<Customer>` just to count elements by calling `size()`. That forces the application to load all results into memory. Similarly, do not load an entity solely to check existence if the database can answer the question with an existence check.
 
-Ví dụ dưới đây dùng node `Customer` có các property `id`, `email`, `status` và `name`. Repository được khai báo như sau:
+The examples below use a `Customer` node with properties `id`, `email`, `status`, and `name`. The repository is declared as follows:
 
 ```java
 public interface CustomerRepository
         extends Neo4jRepository<Customer, String> {
-    // Các phương thức truy vấn được khai báo ở những phần tiếp theo.
+    // Query methods are declared in the following sections.
 }
 ```
 
-Các ví dụ dùng tham số Cypher có tên như `$status` và liên kết chúng với tham số Java bằng `@Param`. Hãy truyền giá trị đầu vào qua tham số thay vì ghép trực tiếp chuỗi vào câu lệnh.
+The examples use named Cypher parameters such as `$status` and bind them to Java parameters using `@Param`. Always pass input values via parameters instead of concatenating strings directly into the statement.
 
-## 2. Đánh dấu truy vấn đếm bằng count
+## 2. Marking Count Queries with count
 
-Khi chỉ cần số lượng node phù hợp, khai báo `@Query` với `count = true` và dùng kiểu số làm kết quả:
+When only the number of matching nodes is needed, declare `@Query` with `count = true` and use a numeric return type:
 
 ```java
 @Query(
@@ -47,9 +47,9 @@ Khi chỉ cần số lượng node phù hợp, khai báo `@Query` với `count =
 long countCustomersByStatus(@Param("status") String status);
 ```
 
-Truy vấn Cypher trả về một giá trị đếm. Cờ `count = true` đánh dấu phương thức là truy vấn count projection để SDN xử lý kết quả theo mục đích đếm. Kiểu `long` phù hợp cho số lượng có thể lớn; có thể dùng `Long` nếu cần biểu diễn giá trị có thể null theo hợp đồng của ứng dụng.
+The Cypher query returns a count value. The `count = true` flag marks the method as a count projection query so SDN handles the result as a count. The `long` type suits potentially large counts; you can use `Long` if the application contract needs to represent a nullable value.
 
-Nếu một node có thể xuất hiện nhiều lần do truy vấn đi qua nhiều relationship, hãy đếm node duy nhất:
+If a node can appear multiple times because the query traverses multiple relationships, count distinct nodes:
 
 ```java
 @Query(
@@ -62,30 +62,30 @@ long countDistinctCustomersInGroup(
         @Param("groupName") String groupName);
 ```
 
-`count(c)` đếm số lần biểu thức `c` xuất hiện trong tập kết quả. Nếu cùng một khách hàng khớp nhiều đường đi, số đếm có thể lớn hơn số khách hàng duy nhất. `count(DISTINCT c)` phù hợp khi nghiệp vụ hỏi số node khách hàng khác nhau.
+`count(c)` counts how many times the expression `c` appears in the result set. If the same customer matches multiple paths, the count may exceed the number of unique customers. `count(DISTINCT c)` is appropriate when the business question asks for the number of distinct customer nodes.
 
-### Derived count query và custom count query
+### Derived Count Queries and Custom Count Queries
 
-Nếu điều kiện có thể diễn đạt bằng tên phương thức, derived query thường ngắn gọn hơn:
+If the condition can be expressed through a method name, derived queries are usually more concise:
 
 ```java
 long countByStatus(String status);
 ```
 
-Dùng `@Query(count = true)` khi cần tự viết điều kiện Cypher, ví dụ có traversal graph hoặc quy tắc lọc đặc thù. Hai cách có cùng mục tiêu nhưng khác cách mô tả truy vấn.
+Use `@Query(count = true)` when you need to write custom Cypher conditions, such as graph traversals or specialized filtering rules. Both approaches share the same goal while differing in how the query is expressed.
 
-Không nên tải danh sách rồi tự đếm:
+Avoid loading a list just to count its elements:
 
 ```java
-// Không phù hợp nếu chỉ cần số lượng:
+// Unsuitable if only the count is needed:
 long count = customerRepository.findByStatus("ACTIVE").size();
 ```
 
-Phương thức count để database tính toán và chỉ trả về số đếm, giảm dữ liệu truyền về ứng dụng.
+A count method lets the database compute the total and return only the count, reducing data transferred to the application.
 
-## 3. Đánh dấu truy vấn kiểm tra tồn tại bằng exists
+## 3. Marking Existence Queries with exists
 
-Khi câu hỏi nghiệp vụ chỉ là “có ít nhất một khách hàng với email này không?”, dùng `exists = true` và kiểu trả về boolean:
+When the business question is simply "does at least one customer with this email exist?", use `exists = true` and a boolean return type:
 
 ```java
 @Query(
@@ -96,15 +96,15 @@ Khi câu hỏi nghiệp vụ chỉ là “có ít nhất một khách hàng vớ
 boolean existsCustomerByEmail(@Param("email") String email);
 ```
 
-Cờ `exists = true` yêu cầu SDN xử lý truy vấn như một existence projection. Kết quả thể hiện có hay không có kết quả phù hợp, thay vì hydrate toàn bộ entity khách hàng.
+The `exists = true` flag instructs SDN to process the query as an existence projection. The result indicates whether a matching result exists rather than hydrating the entire customer entity.
 
-Có thể dùng derived query khi điều kiện đơn giản:
+You can use a derived query when the condition is simple:
 
 ```java
 boolean existsByEmail(String email);
 ```
 
-Dùng custom query khi việc xác định tồn tại cần duyệt graph:
+Use a custom query when checking existence requires graph traversal:
 
 ```java
 @Query(
@@ -118,13 +118,13 @@ boolean isCustomerMemberOfGroup(
         @Param("groupId") String groupId);
 ```
 
-Một phép kiểm tra tồn tại thường không cần trả về entity. Trả về `boolean` giúp API thể hiện đúng ý nghĩa và tránh tạo object graph không cần thiết.
+An existence check normally does not need to return an entity. Returning `boolean` expresses the exact intent in the API and avoids constructing unnecessary object graphs.
 
-Không nên viết một phương thức trả về `Optional<Customer>` rồi chỉ gọi `isPresent()` nếu ứng dụng không cần dữ liệu khách hàng. Nếu cần cả kiểm tra và thông tin entity, hãy đọc entity bằng `Optional<Customer>`; nếu chỉ cần câu trả lời đúng/sai, dùng existence query.
+Do not write a method returning `Optional<Customer>` only to call `isPresent()` if the application does not need the customer data. If you need both the check and entity details, fetch the entity with `Optional<Customer>`; if you only need a true/false answer, use an existence query.
 
-## 4. Đánh dấu truy vấn xóa bằng delete
+## 4. Marking Delete Queries with delete
 
-Với custom Cypher dùng để xóa node hoặc relationship, đặt `delete = true` trên `@Query`. Ví dụ xóa một khách hàng theo ID cùng toàn bộ relationship gắn với node đó:
+For custom Cypher that deletes nodes or relationships, set `delete = true` on `@Query`. For example, deleting a customer by ID along with all relationships attached to that node:
 
 ```java
 @Query(
@@ -136,16 +136,16 @@ void deleteCustomerAndRelationships(
         @Param("customerId") String customerId);
 ```
 
-Câu lệnh Cypher chịu trách nhiệm xác định dữ liệu cần xóa. Cờ `delete = true` đánh dấu phương thức là delete query để SDN xử lý theo loại thao tác này. Nếu không cần dữ liệu trả về sau xóa, `void` là kiểu kết quả rõ ràng.
+The Cypher statement determines which data gets deleted. The `delete = true` flag marks the method as a delete query so SDN handles it according to that operation type. When no data is needed after deletion, `void` is a clear return type.
 
-### DELETE và DETACH DELETE khác nhau
+### DELETE and DETACH DELETE Differ
 
-Neo4j không cho xóa node còn relationship gắn với nó bằng `DELETE` thông thường. Có hai tình huống:
+Neo4j does not permit deleting a node that still has relationships attached using plain `DELETE`. There are two scenarios:
 
-- `DELETE r`: xóa một relationship được khớp, giữ nguyên hai node ở hai đầu.
-- `DETACH DELETE c`: xóa node `c` cùng tất cả relationship gắn trực tiếp với node đó.
+- `DELETE r`: deletes a matched relationship while keeping both endpoint nodes.
+- `DETACH DELETE c`: deletes node `c` along with all relationships directly attached to that node.
 
-Ví dụ chỉ xóa liên kết theo dõi giữa một khách hàng và một sản phẩm:
+Example deleting only the follow link between a customer and a product:
 
 ```java
 @Query(
@@ -159,15 +159,15 @@ void removeFollowRelationship(
         @Param("productId") String productId);
 ```
 
-Hai node `Customer` và `Product` vẫn tồn tại; chỉ cạnh `FOLLOWS` được xóa.
+Both `Customer` and `Product` nodes remain; only the `FOLLOWS` edge is deleted.
 
-Ngược lại, xóa node bằng `DETACH DELETE` sẽ xóa mọi relationship gắn với node đó, kể cả relationship không được nêu trong pattern `MATCH`. Các node lân cận không tự động bị xóa. Ví dụ, khi xóa một khách hàng, các node `Order` vẫn tồn tại nếu câu lệnh chỉ xóa khách hàng và các relationship nối đến đơn hàng.
+Conversely, deleting a node with `DETACH DELETE` removes every relationship attached to that node, including relationships not mentioned in the `MATCH` pattern. Neighboring nodes are not automatically deleted. For instance, deleting a customer leaves `Order` nodes intact if the statement only deletes the customer and the relationships connecting to orders.
 
-Hãy chọn đúng phạm vi xóa theo quy tắc nghiệp vụ. Nếu một node được nhiều quy trình hoặc aggregate khác tham chiếu, việc xóa detach có thể làm mất những liên kết mà các quy trình đó cần.
+Choose the deletion scope according to business rules. If a node is referenced by multiple workflows or other aggregates, detach-deleting it can destroy links needed by those workflows.
 
-### Kiểm soát phạm vi xóa
+### Controlling Deletion Scope
 
-Trước khi đưa delete query vào repository, hãy kiểm tra pattern và điều kiện:
+Before placing a delete query into a repository, verify the pattern and conditions:
 
 ```cypher
 MATCH (c:Customer)
@@ -175,7 +175,7 @@ WHERE c.status = $status
 RETURN c.id, c.email
 ```
 
-Chạy truy vấn đọc để xác nhận tập node khớp, rồi mới thay bằng câu lệnh xóa có cùng điều kiện:
+Run the read query to confirm the matched node set before switching to a delete statement with the same conditions:
 
 ```cypher
 MATCH (c:Customer)
@@ -183,20 +183,20 @@ WHERE c.status = $status
 DETACH DELETE c
 ```
 
-Tránh viết truy vấn xóa thiếu điều kiện khi nghiệp vụ chỉ định xóa một nhóm dữ liệu. Một câu lệnh `MATCH (n) DETACH DELETE n` có thể xóa toàn bộ graph và chỉ phù hợp cho môi trường test hoặc thao tác quản trị được kiểm soát.
+Avoid writing unconstrained delete queries when the business rule targets a specific subset of data. A statement like `MATCH (n) DETACH DELETE n` can wipe the entire graph and is only suitable for test environments or tightly controlled administrative operations.
 
-Nếu cần số lượng node và relationship đã xóa để ghi audit hoặc trả báo cáo, đừng mặc định rằng `void` hoặc một entity return type sẽ cung cấp số đếm. Hãy thiết kế một custom repository fragment dùng `Neo4jClient` hoặc Neo4j Java Driver để đọc kết quả/counters của transaction và ánh xạ thành một kiểu số cụ thể. Khi dùng Driver trực tiếp, cần quản lý transaction phù hợp; thao tác Driver tự tạo session không tự tham gia Spring transaction.
+If you need the count of deleted nodes and relationships for auditing or reporting, do not assume `void` or an entity return type will supply those counts. Design a custom repository fragment using `Neo4jClient` or the Neo4j Java Driver to read transaction summary counters and map them to a numeric return type. When using the Driver directly, manage transactions appropriately; Driver operations creating their own sessions do not automatically participate in Spring transactions.
 
-## 5. Phân biệt count với countQuery
+## 5. Distinguishing count from countQuery
 
-Hai cấu hình này phục vụ hai mục đích khác nhau:
+These two settings serve different purposes:
 
-| Cấu hình | Mục đích | Kiểu phương thức thường dùng |
+| Setting | Purpose | Common Method Return Type |
 |---|---|---|
-| `@Query(count = true)` | Thực thi custom query như một phép đếm độc lập | `long` hoặc `Long` |
-| `@Query(countQuery = "...")` | Cung cấp câu Cypher đếm tổng số phần tử cho custom finder trả về `Page<T>` | `Page<T>` |
+| `@Query(count = true)` | Executes a custom query as a standalone count | `long` or `Long` |
+| `@Query(countQuery = "...")` | Supplies the Cypher query counting total elements for a custom finder returning `Page<T>` | `Page<T>` |
 
-Ví dụ, một trang khách hàng cần có cả danh sách hiện tại và tổng số khách hàng phù hợp. Custom query phải xử lý phân trang bằng `$skip` và `$limit`, đồng thời cung cấp count query riêng:
+For example, a customer listing page needs both the current page of items and the total matching customer count. The custom query must handle pagination with `$skip` and `$limit`, and also supply a separate count query:
 
 ```java
 @Query(
@@ -214,9 +214,9 @@ Page<Customer> findCustomerPageByStatus(
         Pageable pageable);
 ```
 
-`Page<Customer>` chứa dữ liệu trang hiện tại và metadata như tổng phần tử, tổng số trang. SDN cần chạy count query để biết tổng số phần tử chính xác. Nếu query duyệt qua relationship có thể làm một node xuất hiện nhiều lần, cả truy vấn lấy dữ liệu và count query phải xử lý trùng theo đúng ý nghĩa nghiệp vụ, chẳng hạn dùng `DISTINCT` hoặc gom relationship phù hợp.
+`Page<Customer>` contains the current page data and metadata such as total elements and total pages. SDN needs to run the count query to determine the exact total element count. If the query traverses relationships that could cause a node to appear multiple times, both the data query and the count query must handle duplicates consistently with business semantics, such as using `DISTINCT` or collecting relationships appropriately.
 
-Nếu chỉ cần biết có trang tiếp theo hay không, `Slice<Customer>` thường đủ dùng. Slice không cần biết tổng số phần tử hoặc tổng số trang, vì vậy không cần count query riêng. Với custom query, vẫn phải có thứ tự ổn định và các placeholder `$skip`, `$limit` để SDN áp dụng phân trang:
+If you only need to know whether a next page exists, `Slice<Customer>` is usually sufficient. A slice does not need the total element count or total page count, so no separate count query is required. With custom queries, you still need a stable ordering and the `$skip` and `$limit` placeholders so SDN can apply pagination:
 
 ```java
 @Query(
@@ -231,26 +231,26 @@ Slice<Customer> findCustomerSliceByStatus(
         Pageable pageable);
 ```
 
-Với custom query, mệnh đề `ORDER BY` cần được viết ngay trong Cypher; SDN không lấy thông tin sắp xếp từ `Pageable` để chèn vào câu lệnh này. Hãy truyền một `Pageable` không kèm sort và dùng thứ tự ổn định trong query, chẳng hạn thêm ID làm tiêu chí phụ khi tên có thể trùng. Với derived finder trả về `Page<T>` hoặc `Slice<T>`, Spring Data có thể tạo truy vấn phân trang từ tên phương thức. Yêu cầu tự khai báo `$skip`, `$limit` và `countQuery` ở trên áp dụng cho custom query.
+With custom queries, the `ORDER BY` clause should be written directly in Cypher; SDN does not automatically take sorting information from `Pageable` and inject it into this statement. Pass an unsorted `Pageable` and use a deterministic order in the query, such as adding ID as a tiebreaker when names may duplicate. For derived finders returning `Page<T>` or `Slice<T>`, Spring Data can generate paginated queries from the method name. The requirement to declare `$skip`, `$limit`, and `countQuery` above applies to custom queries.
 
-## 6. Chọn kiểu kết quả cho custom Cypher
+## 6. Choosing Return Types for Custom Cypher
 
-Không phải custom query nào cũng cần entity. Chọn kiểu trả về theo dữ liệu mà tầng gọi thực sự sử dụng:
+Not every custom query needs an entity. Choose the return type based on what the calling layer actually uses:
 
-### Entity và Optional
+### Entity and Optional
 
-Nếu query trả về node được ánh xạ thành entity:
+If the query returns a node mapped to an entity:
 
 ```java
 @Query("MATCH (c:Customer {id: $id}) RETURN c")
 Optional<Customer> findCustomerGraphById(@Param("id") String id);
 ```
 
-Dùng `Optional<Customer>` khi node có thể không tồn tại. Nếu nghiệp vụ bảo đảm có đúng một node, có thể dùng kiểu entity trực tiếp theo hợp đồng và cách xử lý lỗi của ứng dụng.
+Use `Optional<Customer>` when the node might not exist. If the business rule guarantees exactly one node exists, you can use the entity type directly according to the application's contract and error-handling strategy.
 
 ### Collection
 
-Nếu truy vấn trả về nhiều node:
+If the query returns multiple nodes:
 
 ```java
 @Query("MATCH (c:Customer) WHERE c.status = $status RETURN c")
@@ -258,11 +258,11 @@ List<Customer> findCustomersByStatus(
         @Param("status") String status);
 ```
 
-Danh sách rỗng thể hiện không có khách hàng phù hợp. Không cần bọc `List<Customer>` trong `Optional` chỉ để biểu diễn trường hợp không có phần tử.
+An empty list represents no matching customers. There is no need to wrap `List<Customer>` in `Optional` just to express an empty result.
 
-### Projection hoặc DTO
+### Projection or DTO
 
-Nếu màn hình chỉ cần một số property, hãy trả về projection thay vì hydrate toàn bộ entity:
+If a screen only needs a few properties, return a projection instead of hydrating the full entity:
 
 ```java
 public interface CustomerSummary {
@@ -279,28 +279,28 @@ List<CustomerSummary> findCustomerSummaries(
         @Param("status") String status);
 ```
 
-Tên alias trong `RETURN` cần khớp với property/getter mà projection cung cấp. Cách này phù hợp với báo cáo hoặc API đọc chỉ cần một góc nhìn dữ liệu.
+Alias names in `RETURN` must match the properties/getters exposed by the projection. This works well for reports or read APIs needing only a focused view of the data.
 
-### Giá trị vô hướng
+### Scalar Values
 
-Khi Cypher trả một scalar như số, chuỗi hoặc boolean, kiểu Java phải tương thích với giá trị đó. Ví dụ, query `RETURN count(c)` cần kiểu số; query trả `c.email` cần kiểu chuỗi. Không khai báo `Customer` nếu câu lệnh chỉ trả một scalar.
+When Cypher returns a scalar such as a number, string, or boolean, the Java type must be compatible with that value. For instance, `RETURN count(c)` needs a numeric type; returning `c.email` needs a string type. Do not declare `Customer` if the statement only returns a scalar.
 
-| Cypher trả về | Kiểu Java thường dùng |
+| Cypher Returns | Common Java Type |
 |---|---|
-| Node `c` | `Customer` hoặc `List<Customer>` |
-| Một giá trị đếm | `long` hoặc `Long` |
-| Một giá trị đúng/sai | `boolean` hoặc `Boolean` |
-| Một chuỗi `c.email` | `String` |
-| Các cột được alias | Projection hoặc DTO tương ứng |
-| Kết quả không cần đọc lại | `void` cho thao tác xóa |
+| Node `c` | `Customer` or `List<Customer>` |
+| A count value | `long` or `Long` |
+| A boolean value | `boolean` or `Boolean` |
+| A string `c.email` | `String` |
+| Aliased columns | Corresponding projection or DTO |
+| No result needed | `void` for delete operations |
 
-Nếu query trả nhiều dòng nhưng method khai báo một giá trị đơn, hãy kiểm tra cardinality hoặc thêm quy tắc chọn kết quả rõ ràng. Đừng dựa vào thứ tự ngẫu nhiên của graph để chọn một record.
+If a query returns multiple rows while the method declares a single-value type, inspect cardinality or add an explicit selection rule. Do not rely on arbitrary graph iteration order to pick a single record.
 
-## 7. Transaction và custom query
+## 7. Transactions and Custom Queries
 
-Custom query có thể đọc hoặc ghi dữ liệu tùy câu Cypher. SDN không thể luôn suy luận ý định của mọi query tùy chỉnh, đặc biệt khi query gọi procedure hoặc chứa logic động. Vì vậy, custom query thường được xem là có khả năng ghi theo mặc định.
+Custom queries can read or write data depending on the Cypher statement. SDN cannot always infer the intent of every custom query, especially when the query invokes procedures or contains dynamic logic. Consequently, custom queries are generally treated as potentially write-capable by default.
 
-Nếu một phương thức chỉ đọc, có thể đánh dấu ranh giới transaction read-only:
+If a method is read-only, you can mark a read-only transaction boundary:
 
 ```java
 @Transactional(readOnly = true)
@@ -309,7 +309,7 @@ public List<CustomerSummary> getActiveCustomerSummaries() {
 }
 ```
 
-Với một nghiệp vụ gồm nhiều thao tác cần thành công hoặc rollback cùng nhau, đặt `@Transactional` tại service method bao quanh các lời gọi repository:
+For a business operation containing multiple steps that must succeed or roll back together, place `@Transactional` on the service method wrapping the repository calls:
 
 ```java
 @Service
@@ -323,33 +323,33 @@ public class CustomerMaintenanceService {
 
     @Transactional
     public void removeInactiveCustomer(String customerId) {
-        // Kiểm tra quy tắc nghiệp vụ và quyền xóa.
+        // Check business rules and deletion permissions.
         customerRepository.deleteCustomerAndRelationships(customerId);
-        // Các thao tác ghi khác của cùng nghiệp vụ có thể đặt ở đây.
+        // Other write operations for the same business flow can go here.
     }
 }
 ```
 
-Không dùng `readOnly = true` cho transaction có thao tác xóa hoặc cập nhật. Nếu service gọi nhiều repository trong cùng nghiệp vụ, transaction ở tầng service giúp những thao tác đó tham gia cùng ranh giới nguyên tử của Spring.
+Do not use `readOnly = true` on transactions containing delete or update operations. When a service invokes multiple repositories within the same business flow, a service-layer transaction brings those operations under Spring's shared atomic boundary.
 
-Với thao tác đọc trên Neo4j cluster, read-only transaction còn giúp hệ thống định tuyến truy vấn đọc đến thành phần phù hợp của cluster. Hãy đánh dấu đúng các luồng chỉ đọc và không đánh dấu nhầm thao tác có `MERGE`, `SET`, `CREATE` hoặc `DELETE`.
+For read operations on a Neo4j cluster, read-only transactions also help route read queries to appropriate cluster members. Label read-only flows accurately and avoid mistakenly marking operations containing `MERGE`, `SET`, `CREATE`, or `DELETE` as read-only.
 
-## 8. Kiểm thử count, exists và delete
+## 8. Testing count, exists, and delete
 
-Kiểm thử repository nên bao phủ cả kết quả bình thường và trường hợp biên.
+Repository tests should cover both normal cases and edge cases.
 
-| Phương thức | Dữ liệu kiểm thử | Kỳ vọng |
+| Method | Test Data | Expectation |
 |---|---|---|
-| Count theo status | 3 khách hàng ACTIVE | Trả về `3L` |
-| Count distinct qua relationship | Một khách hàng khớp nhiều đường đi | Đếm một node nếu dùng `DISTINCT` |
-| Exists theo email | Email có node phù hợp | `true` |
-| Exists theo email | Email không có node | `false` |
-| Delete relationship | Hai node và một cạnh nối chúng | Cạnh bị xóa, hai node còn lại |
-| Detach delete node | Một node có nhiều cạnh | Node và các cạnh gắn trực tiếp bị xóa |
-| Page custom query | Nhiều node hơn kích thước trang | Đúng nội dung trang và tổng số phần tử |
-| Slice custom query | Có trang tiếp theo | Trả về metadata `hasNext` chính xác |
+| Count by status | 3 ACTIVE customers | Returns `3L` |
+| Count distinct across relationships | One customer matching multiple paths | Counts one node when using `DISTINCT` |
+| Exists by email | Email with a matching node | `true` |
+| Exists by email | Email with no matching node | `false` |
+| Delete relationship | Two nodes and one edge connecting them | Edge deleted, both nodes remain |
+| Detach delete node | One node with multiple edges | Node and directly attached edges deleted |
+| Page custom query | More nodes than page size | Accurate page content and total element count |
+| Slice custom query | Next page exists | Accurate `hasNext` metadata returned |
 
-Ví dụ kiểm thử count và exists:
+Example test for count and exists:
 
 ```java
 @DataNeo4jTest
@@ -360,48 +360,48 @@ class CustomerQueryProjectionTest {
 
     @Test
     void shouldCountAndCheckCustomerExistence() {
-        // Tạo và lưu một số Customer với status khác nhau.
-        // Xác nhận countCustomersByStatus("ACTIVE") trả số mong đợi.
-        // Xác nhận existsCustomerByEmail(email) trả true với email có thật.
-        // Xác nhận existsCustomerByEmail("missing@example.com") trả false.
+        // Create and save several Customer entities with different statuses.
+        // Verify countCustomersByStatus("ACTIVE") returns the expected count.
+        // Verify existsCustomerByEmail(email) returns true for an existing email.
+        // Verify existsCustomerByEmail("missing@example.com") returns false.
     }
 }
 ```
 
-Ví dụ kiểm thử xóa cần đọc lại graph bằng query độc lập sau khi gọi phương thức delete. Không chỉ xác nhận method không ném exception; cần kiểm tra node hoặc relationship thực sự đã bị xóa và các node lân cận còn lại đúng như thiết kế.
+Deletion tests should re-query the graph independently after calling the delete method. Do not merely assert that the method throws no exception; verify that the target node or relationship was actually deleted and neighboring nodes remain intact as designed.
 
-Với delete query, hãy có test cho trường hợp ID không tồn tại và trường hợp node có nhiều loại relationship. Những test này giúp phát hiện truy vấn xóa rộng hơn dự kiến.
+For delete queries, include tests for non-existent IDs and nodes with multiple relationship types. These tests help catch delete queries whose scope is broader than intended.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Dùng `List<Customer>` chỉ để đếm | Tải toàn bộ entity về ứng dụng | Dùng count query trả kiểu số |
-| Dùng entity để kiểm tra tồn tại | Nạp dữ liệu không cần thiết | Dùng `exists = true` hoặc derived `existsBy...` |
-| Đánh dấu `count = true` nhưng return type là entity | Hợp đồng kiểu kết quả không khớp mục tiêu count | Dùng kiểu số và Cypher trả giá trị đếm |
-| Dùng `count(c)` khi node có thể lặp qua nhiều relationship | Đếm record thay vì node duy nhất | Dùng `count(DISTINCT c)` |
-| Nhầm `countQuery` với `count = true` | Dùng truy vấn đếm độc lập như projection method | Dùng `countQuery` cho tổng số phần tử của Page |
-| Dùng `DELETE c` khi node còn relationship | Neo4j từ chối xóa node có cạnh gắn vào | Dùng `DETACH DELETE` nếu nghiệp vụ muốn xóa các cạnh đó |
-| Dùng `DETACH DELETE` chỉ để bỏ một cạnh | Xóa cả các relationship khác của node | Match cạnh và `DELETE r` |
-| Xóa node mà không giới hạn pattern | Tác động đến nhiều dữ liệu hơn dự kiến | Xác định điều kiện và kiểm tra tập khớp trước |
-| Dùng Page cho custom query nhưng thiếu skip/limit/countQuery | Trang hoặc tổng số trang không chính xác | Khai báo `$skip`, `$limit` và countQuery |
-| Đánh dấu transaction đọc cho query có ghi | Giao dịch không phù hợp với thao tác thực tế | Dùng transaction ghi hoặc để Spring quản lý theo service |
+| Using `List<Customer>` just to count | Loads all entities into the application | Use a count query returning a numeric type |
+| Using an entity to check existence | Unnecessary data loading | Use `exists = true` or derived `existsBy...` |
+| Marking `count = true` with an entity return type | Result type contract does not match count goal | Use a numeric type and Cypher returning a count |
+| Using `count(c)` when nodes repeat across relationships | Counts records instead of unique nodes | Use `count(DISTINCT c)` |
+| Confusing `countQuery` with `count = true` | Using standalone count as a projection method | Use `countQuery` for total elements in a Page |
+| Using `DELETE c` when the node has relationships | Neo4j refuses to delete a node with attached edges | Use `DETACH DELETE` if business rules intend to delete those edges |
+| Using `DETACH DELETE` just to remove one edge | Deletes all other relationships on the node | Match the edge and use `DELETE r` |
+| Deleting nodes without constraining the pattern | Affects more data than intended | Define conditions and verify matched set first |
+| Using Page on a custom query without skip/limit/countQuery | Incorrect page items or total pages | Declare `$skip`, `$limit`, and `countQuery` |
+| Marking a write query with a read-only transaction | Transaction mode conflicts with actual write operation | Use a writable transaction or let Spring manage it at the service layer |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. Khi nào nên dùng `@Query(count = true)` thay vì tải danh sách rồi gọi `size()`?
-2. Cờ `exists = true` phù hợp với kiểu trả về nào?
-3. Khác biệt giữa `count = true` và `countQuery` là gì?
-4. Vì sao `count(DISTINCT c)` có thể đúng hơn `count(c)` khi truy vấn đi qua relationship?
-5. Khi nào nên dùng `DELETE r` và khi nào nên dùng `DETACH DELETE c`?
-6. Vì sao delete query thường dùng `void` nếu ứng dụng không cần kết quả sau xóa?
-7. Custom query trả về `Page<T>` cần chuẩn bị những phần nào trong Cypher?
-8. Vì sao một custom query chỉ đọc nên được đánh dấu read-only khi phù hợp?
-9. Cần kiểm tra điều gì sau khi chạy một delete query để bảo đảm phạm vi xóa đúng?
+1. When should you use `@Query(count = true)` instead of loading a list and calling `size()`?
+2. Which return type fits the `exists = true` flag?
+3. What is the difference between `count = true` and `countQuery`?
+4. Why can `count(DISTINCT c)` be more accurate than `count(c)` when a query traverses relationships?
+5. When should you use `DELETE r` versus `DETACH DELETE c`?
+6. Why do delete queries typically return `void` when the application needs no post-delete result?
+7. What Cypher parts must be prepared when a custom query returns `Page<T>`?
+8. Why should a read-only custom query be marked read-only when appropriate?
+9. What should you check after running a delete query to verify the deletion scope was right?
 
-Hãy tạo ba phương thức repository: một phương thức đếm khách hàng theo trạng thái, một phương thức kiểm tra khách hàng có tồn tại theo email và một phương thức xóa relationship theo hai ID. Dùng `@Query` với các cờ tương ứng, chọn kiểu trả về phù hợp và viết integration test cho cả trường hợp có dữ liệu lẫn không có dữ liệu. Sau đó mở rộng truy vấn danh sách thành `Page<Customer>`, bổ sung `$skip`, `$limit` và `countQuery`, rồi so sánh với `Slice<Customer>`.
+Create three repository methods: one counting customers by status, one checking customer existence by email, and one deleting a relationship by two IDs. Use `@Query` with the corresponding flags, choose suitable return types, and write integration tests covering both matching and empty data cases. Next, expand a list query into `Page<Customer>` by adding `$skip`, `$limit`, and `countQuery`, then compare it with `Slice<Customer>`.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Query annotation API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/repository/query/Query.html)
 - [Spring Data Neo4j — Custom queries](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)

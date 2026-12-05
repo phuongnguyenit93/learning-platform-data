@@ -1,26 +1,26 @@
-# Thử client traversal
+# Trying Client Traversal
 
-## Mục tiêu dự án
+## Project Goals
 
-Trong dự án này, bạn sẽ xây một client Java dùng Spring HATEOAS Traverson để điều hướng một REST API theo các link mà server công bố. Client bắt đầu từ một URI entry point, tìm relation orders, tải collection và tiếp tục theo self link của item đầu tiên trong collection.
+In this project, you will build a Java client using Spring HATEOAS Traverson to navigate a REST API via links advertised by the server. The client starts from an entry point URI, looks up the `orders` relation, loads the collection, and continues by following the `self` link of the first item in the collection.
 
-Mục tiêu là để client khám phá API qua hypermedia. Client chỉ cần biết URI entry point ban đầu và các relation thuộc hợp đồng API; nó không tự ghép đường dẫn như /api/orders/101 để gọi một đơn hàng cụ thể.
+The goal is for the client to discover the API via hypermedia. The client only needs to know the initial entry point URI and the relations defined by the API contract; it never manually builds paths like `/api/orders/101` to call a specific order.
 
-Sau khi hoàn thành, bạn có thể:
+After completion, you will be able to:
 
-- Tạo API root công bố relation tới collection.
-- Tạo collection HAL với relation được đặt tên rõ ràng.
-- Dùng Traverson để theo một hoặc nhiều relation.
-- Dùng JSONPath để chọn self link của item nhúng.
-- Deserialize representation có generic bằng ParameterizedTypeReference.
-- Kiểm thử client traversal qua HTTP thật với random port.
-- Nhận biết những chỗ client vẫn phụ thuộc vào hợp đồng relation và media type.
+- Create an API root exposing relations to collections.
+- Create a HAL collection with clearly named relations.
+- Use Traverson to follow one or more relations.
+- Use JSONPath to select the self link of an embedded item.
+- Deserialize generic representations using `ParameterizedTypeReference`.
+- Test client traversal over real HTTP using a random port.
+- Recognize where clients still depend on relation and media type contracts.
 
-## Bài toán
+## Problem Statement
 
-Một cửa hàng cung cấp API đơn hàng. Server có các endpoint đọc collection và item, nhưng client không nên biết trước route của từng endpoint.
+A store exposes an orders API. The server has collection and item read endpoints, yet clients should not know each endpoint's route in advance.
 
-Hãy xây luồng sau:
+Build the following flow:
 
 ~~~text
 API entry point
@@ -29,24 +29,24 @@ API entry point
     v
 Orders collection
     |
-    | self link của item đầu tiên trong _embedded.orders
+    | self link of first item in _embedded.orders
     v
 Order item
 ~~~
 
-Client phải thực hiện các bước bằng links trong response:
+The client must execute the steps using links in responses:
 
-1. Gọi URI entry point.
-2. Tìm relation orders và theo href của nó.
-3. Nhận collection representation.
-4. Tìm self link của item đầu tiên trong embedded relation orders.
-5. Theo self link đó và deserialize order item.
+1. Call the entry point URI.
+2. Find the `orders` relation and follow its href.
+3. Receive the collection representation.
+4. Find the `self` link of the first item in the embedded `orders` relation.
+5. Follow that `self` link and deserialize the order item.
 
-Nếu server đổi đường dẫn collection hoặc item nhưng giữ các relation và entry point, client vẫn có thể tiếp tục điều hướng.
+If the server changes the collection or item paths while preserving the relations and entry point, the client can still continue navigating.
 
-## Chuẩn bị dự án
+## Project Setup
 
-Tạo một ứng dụng Spring Boot dùng Java 17 trở lên và Spring MVC. Dùng Spring Boot dependency management để chọn các phiên bản tương thích:
+Create a Spring Boot application using Java 17 or higher and Spring MVC. Use Spring Boot dependency management to select compatible versions:
 
 ~~~gradle
 dependencies {
@@ -57,7 +57,7 @@ dependencies {
 }
 ~~~
 
-Tạo package ví dụ:
+Create an example package:
 
 ~~~text
 com.example.orders
@@ -74,11 +74,11 @@ com.example.orders
   OrderTraversalClientTest.java
 ~~~
 
-Dự án dùng một ứng dụng để chạy API và một client component để gọi API qua HTTP. Integration test khởi động server trên cổng ngẫu nhiên rồi tạo Traverson với URI root tương ứng. Cách này kiểm tra cả việc tạo HAL ở server lẫn việc client thực sự khám phá và theo links.
+The project uses one application to run the API and a client component to call the API over HTTP. The integration test boots the server on a random port and creates Traverson with the corresponding root URI. This verifies both HAL generation on the server and real link discovery and traversal by the client.
 
-## Bước 1: Tạo dữ liệu đơn hàng
+## Step 1: Create Order Data
 
-Tạo enum trạng thái:
+Create the status enum:
 
 ~~~java
 package com.example.orders;
@@ -90,7 +90,7 @@ public enum OrderStatus {
 }
 ~~~
 
-Tạo domain record:
+Create the domain record:
 
 ~~~java
 package com.example.orders;
@@ -105,7 +105,7 @@ public record Order(
 }
 ~~~
 
-Tạo DTO dùng trong representation:
+Create the DTO used in representations:
 
 ~~~java
 package com.example.orders;
@@ -123,9 +123,9 @@ public record OrderResponse(
 }
 ~~~
 
-Annotation Relation khai báo relation dùng khi nhúng các item vào HAL collection. Trong bài này, collection relation là orders, vì vậy client có thể tìm item trong đường dẫn JSONPath $._embedded.orders.
+The `Relation` annotation declares the relations used when embedding items into a HAL collection. In this lesson, the collection relation is `orders`, so the client can locate items via the JSONPath `$._embedded.orders`.
 
-Service dùng dữ liệu mẫu trong bộ nhớ:
+The service uses in-memory sample data:
 
 ~~~java
 package com.example.orders;
@@ -168,9 +168,9 @@ public class OrderService {
 }
 ~~~
 
-## Bước 2: Tạo assembler cho item resource
+## Step 2: Create the Assembler for Item Resources
 
-Assembler chuyển Order thành EntityModel và thêm self link dựa trên controller mapping:
+The assembler converts `Order` into an `EntityModel` and adds a `self` link based on controller mappings:
 
 ~~~java
 package com.example.orders;
@@ -203,13 +203,13 @@ public class OrderModelAssembler
 }
 ~~~
 
-Client sẽ không gọi trực tiếp mapping này bằng một URI tự ghép. Nó sẽ lấy href của self link từ representation được server trả về.
+The client will not call this mapping directly with a manually constructed URI. It will extract the `self` link's `href` from the representation returned by the server.
 
-## Bước 3: Tạo API root
+## Step 3: Create the API Root
 
-API root là điểm bắt đầu mà client được cấu hình sẵn. Nó không cần liệt kê toàn bộ endpoint; chỉ cần công bố các quan hệ cấp cao mà client có thể khám phá.
+The API root is the starting point preconfigured on the client. It does not need to list every endpoint; it only needs to advertise high-level relations that clients can discover.
 
-Tạo representation model cho root:
+Create the representation model for the root:
 
 ~~~java
 package com.example.orders;
@@ -220,7 +220,7 @@ public class ApiRoot extends RepresentationModel<ApiRoot> {
 }
 ~~~
 
-Tạo controller:
+Create the controller:
 
 ~~~java
 package com.example.orders;
@@ -245,11 +245,11 @@ public class ApiRootController {
 }
 ~~~
 
-Relation orders trỏ tới collection resource. Nếu sau này collection chuyển từ /api/orders sang /store/orders, chỉ cần mapping controller và link builder được cập nhật; client vẫn bắt đầu bằng relation orders.
+The `orders` relation points to the collection resource. If the collection later moves from `/api/orders` to `/store/orders`, only the controller mapping and link builder update; the client still starts from the `orders` relation.
 
-## Bước 4: Tạo controller cho collection và item
+## Step 4: Create the Controller for Collection and Item
 
-Controller cung cấp hai endpoint:
+The controller provides two endpoints:
 
 ~~~java
 package com.example.orders;
@@ -307,9 +307,9 @@ public class OrderController {
 }
 ~~~
 
-Collection có relation self của chính nó. Mỗi item được tạo qua assembler có self link riêng. Annotation Relation trên OrderResponse khiến embedded collection được công bố dưới key orders.
+The collection has its own `self` relation. Each item produced via the assembler has its own `self` link. The `Relation` annotation on `OrderResponse` causes the embedded collection to be published under the `orders` key.
 
-Tạo class khởi động:
+Create the startup class:
 
 ~~~java
 package com.example.orders;
@@ -326,16 +326,16 @@ public class OrderApiApplication {
 }
 ~~~
 
-## Bước 5: Quan sát các representation HAL
+## Step 5: Observe HAL Representations
 
-Khởi động server và gọi API root:
+Start the server and call the API root:
 
 ~~~bash
 curl -i -H "Accept: application/hal+json" \
   http://localhost:8080/
 ~~~
 
-Response có dạng:
+The response looks like:
 
 ~~~http
 HTTP/1.1 200
@@ -350,16 +350,16 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Client chỉ biết URI root. Nó khám phá collection qua relation orders.
+The client only knows the root URI. It discovers the collection via the `orders` relation.
 
-Gọi collection để quan sát embedded items:
+Call the collection to inspect embedded items:
 
 ~~~bash
 curl -i -H "Accept: application/hal+json" \
   http://localhost:8080/api/orders
 ~~~
 
-Response rút gọn:
+Abbreviated response:
 
 ~~~json
 {
@@ -386,13 +386,13 @@ Response rút gọn:
 }
 ~~~
 
-Trong response thực tế, collection chứa cả ba đơn hàng mẫu. Mỗi item có self link riêng. Client sẽ tìm self link này trong embedded relation orders rồi theo href được cung cấp.
+In the real response, the collection contains all three sample orders. Each item has its own `self` link. The client will locate this `self` link inside the embedded `orders` relation and follow the provided href.
 
-## Bước 6: Viết client dùng Traverson
+## Step 6: Write the Client Using Traverson
 
-Traverson nhận URI entry point và media type mà client muốn sử dụng. Nó gửi request với Accept tương ứng, tìm relation trong representation hiện tại và theo href tới representation tiếp theo.
+Traverson takes an entry point URI and the media type the client wishes to use. It sends requests with the matching `Accept` header, looks up relations in the current representation, and follows hrefs to the next representation.
 
-Tạo OrderTraversalClient:
+Create `OrderTraversalClient`:
 
 ~~~java
 package com.example.orders;
@@ -441,20 +441,20 @@ public class OrderTraversalClient {
 }
 ~~~
 
-Phương thức findOrders() theo relation orders và deserialize collection thành CollectionModel<EntityModel<OrderResponse>>. ParameterizedTypeReference giữ lại generic type để message converter biết cấu trúc đích.
+The `findOrders()` method follows the `orders` relation and deserializes the collection into `CollectionModel<EntityModel<OrderResponse>>`. `ParameterizedTypeReference` retains generic type information so the message converter knows the target structure.
 
-Phương thức findFirstOrder() thực hiện hai hop:
+The `findFirstOrder()` method performs two hops:
 
-1. follow("orders") tải collection được API root công bố.
-2. follow("$._embedded.orders[0]._links.self.href") đọc self href của item đầu tiên trong collection và tải item đó.
+1. `follow("orders")` loads the collection advertised by the API root.
+2. `follow("$._embedded.orders[0]._links.self.href")` reads the `self` href of the first item in the collection and fetches that item.
 
-JSONPath ở hop thứ hai bắt đầu bằng ký tự $. Traverson dùng nó để tìm URI trong representation hiện tại. Nó không yêu cầu client biết item endpoint là /api/orders/{id}.
+The JSONPath in the second hop begins with `$`. Traverson uses it to locate a URI within the current representation. It does not require the client to know that the item endpoint is `/api/orders/{id}`.
 
-Client vẫn biết một số phần của hợp đồng: relation orders, embedded relation orders và media type HAL JSON. Hypermedia không loại bỏ mọi kiến thức về hợp đồng; nó loại bỏ sự phụ thuộc vào việc tự ghép các URI cụ thể.
+The client still knows certain parts of the contract: the `orders` relation, the embedded `orders` relation, and the HAL JSON media type. Hypermedia does not eliminate all contract knowledge; it eliminates dependence on manually assembling concrete URIs.
 
-## Bước 7: Kiểm thử traversal qua HTTP thật
+## Step 7: Test Traversal Over Real HTTP
 
-Dùng Spring Boot test với random port để server khởi động trên cổng do test environment cấp. Traverson gọi server qua HTTP thật thay vì gọi controller trực tiếp:
+Use a Spring Boot test with a random port so the server starts on a test-environment-assigned port. Traverson calls the server over real HTTP instead of invoking controllers directly:
 
 ~~~java
 package com.example.orders;
@@ -494,90 +494,90 @@ class OrderTraversalClientTest {
 }
 ~~~
 
-Test chỉ tạo URI của entry point bằng cổng ngẫu nhiên. Client tìm collection và item qua links. Assertion cuối xác nhận item nhận được có self link trỏ tới đúng đơn hàng.
+The test only builds the entry point URI using the random port. The client finds the collection and item through links. The final assertion verifies that the received item has a `self` link pointing to the right order.
 
-Traverson mặc định dùng RestTemplate cùng các message converter phù hợp với media type được truyền vào constructor. Nếu ứng dụng cần authentication header, timeout hoặc cấu hình HTTP client riêng, có thể truyền RestOperations tùy chỉnh bằng setRestOperations(...) và thêm request headers cho traversal bằng withHeaders(...).
+By default, Traverson uses `RestTemplate` with message converters matching the media types passed to its constructor. If an application needs authentication headers, timeouts, or custom HTTP client configuration, you can pass custom `RestOperations` via `setRestOperations(...)` and add request headers for traversal via `withHeaders(...)`.
 
-## Bước 8: Chạy và quan sát
+## Step 8: Run and Observe
 
-Khởi động ứng dụng:
+Start the application:
 
 ~~~bash
 ./gradlew bootRun
 ~~~
 
-Chạy integration test:
+Run the integration test:
 
 ~~~bash
 ./gradlew test --tests "com.example.orders.OrderTraversalClientTest"
 ~~~
 
-Khi test pass, client đã đi từ root tới collection rồi tới item bằng hai relation/href được server công bố. Không có đoạn code nào trong OrderTraversalClient ghép URI của collection hoặc item.
+When the test passes, the client has navigated from root to collection and then to item using two server-advertised relations/hrefs. No code in `OrderTraversalClient` constructs collection or item URIs.
 
-## Bước 9: Thử thay đổi route
+## Step 9: Try Changing the Route
 
-Thay class-level mapping trong OrderController:
+Change the class-level mapping in `OrderController`:
 
 ~~~java
 @RequestMapping("/store/orders")
 ~~~
 
-Không sửa ApiRootController, OrderTraversalClient hoặc JSONPath traversal. Chạy lại integration test.
+Do not edit `ApiRootController`, `OrderTraversalClient`, or the JSONPath traversal. Re-run the integration test.
 
-Mong đợi:
+Expected outcome:
 
-- API root vẫn công bố relation orders.
-- Href của relation orders tự đổi theo mapping mới.
-- Self link của từng item cũng đổi theo mapping mới.
-- Client vẫn tìm collection và item bằng cùng các relation.
+- The API root still exposes the `orders` relation.
+- The href of the `orders` relation automatically updates to the new mapping.
+- Each item's `self` link also updates to the new mapping.
+- The client still locates the collection and item using the same relations.
 
-Đây là lợi ích thực tế của client traversal: client dựa vào quan hệ mà server công bố, không phụ thuộc vào đường dẫn được mã hóa trong source code.
+This is the practical benefit of client traversal: clients rely on server-advertised relations rather than paths hardcoded in source code.
 
-## Tiêu chí hoàn thành
+## Completion Criteria
 
-- [ ] Ứng dụng khởi động với Spring MVC và Spring HATEOAS.
-- [ ] GET / trả API root với relation orders.
-- [ ] GET collection trả HAL JSON có embedded relation orders.
-- [ ] Mỗi item trong collection có self link.
-- [ ] OrderTraversalClient dùng Traverson với MediaTypes.HAL_JSON.
-- [ ] Client tải collection bằng follow("orders").
-- [ ] Client tải item bằng JSONPath tới embedded self href.
-- [ ] Generic response được deserialize bằng ParameterizedTypeReference.
-- [ ] Integration test chạy qua random HTTP port và pass.
-- [ ] Đổi mapping collection không cần sửa client traversal.
+- [ ] The application starts with Spring MVC and Spring HATEOAS.
+- [ ] `GET /` returns the API root with the `orders` relation.
+- [ ] `GET` collection returns HAL JSON with the embedded `orders` relation.
+- [ ] Each item in the collection has a `self` link.
+- [ ] `OrderTraversalClient` uses `Traverson` with `MediaTypes.HAL_JSON`.
+- [ ] The client loads the collection with `follow("orders")`.
+- [ ] The client loads the item via JSONPath to the embedded `self` href.
+- [ ] Generic responses are deserialized with `ParameterizedTypeReference`.
+- [ ] The integration test runs over a random HTTP port and passes.
+- [ ] Changing the collection mapping requires no client traversal changes.
 
-## Thử thách mở rộng
+## Extension Challenges
 
-Sau khi hoàn thành luồng cơ bản, hãy mở rộng:
+After completing the basic flow, extend it:
 
-1. Thêm relation customer vào mỗi order và dùng Traverson theo relation này để tải customer.
-2. Thêm search relation có URI template, sau đó dùng Hop và withTemplateParameters(...) để truyền filter.
-3. Thêm pagination và cho client theo next relation cho tới khi hết trang.
-4. Truyền Authorization header bằng withHeaders(...) và xác minh traversal hoạt động với endpoint được bảo vệ.
-5. Thay HAL bằng một media type hypermedia khác được server hỗ trợ, rồi cấu hình Traverson với media type tương ứng.
-6. Thêm test khi collection rỗng để client xử lý trường hợp không có embedded item mà không giả định index 0 luôn tồn tại.
+1. Add a `customer` relation to each order and use Traverson to follow it and load the customer.
+2. Add a `search` relation with a URI template, then use `Hop` and `withTemplateParameters(...)` to pass filters.
+3. Add pagination and have the client follow the `next` relation until no more pages remain.
+4. Pass an `Authorization` header with `withHeaders(...)` and verify traversal works against protected endpoints.
+5. Replace HAL with another server-supported hypermedia media type, and configure Traverson with that media type.
+6. Add a test when the collection is empty so the client handles having no embedded items without assuming index 0 always exists.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-- **Traverson không tìm thấy relation:** kiểm tra API root có công bố đúng relation và client đang yêu cầu media type phù hợp.
-- **Không thấy embedded key orders:** kiểm tra Relation annotation và tên collection relation trong JSON HAL.
-- **JSONPath không tìm thấy self href:** kiểm tra response collection có item và mỗi item có self link.
-- **Không deserialize được generic model:** dùng ParameterizedTypeReference thay cho Class thô.
-- **Client vẫn ghép URI item:** dùng JSONPath hop để lấy self href từ embedded resource.
-- **Test không kết nối được server:** dùng RANDOM_PORT và LocalServerPort; không dùng MockMvc cho Traverson vì Traverson thực hiện HTTP request thật.
-- **Client nhận media type không mong muốn:** tạo Traverson với MediaTypes.HAL_JSON và kiểm tra server trả Content-Type tương thích.
-- **Collection rỗng gây lỗi index:** kiểm tra collection có phần tử trước khi thực hiện hop JSONPath tới item đầu tiên.
-- **Route thay đổi làm client hỏng:** tìm chỗ client đang tự ghép URL; chỉ giữ URI entry point làm cấu hình ban đầu.
+- **Traverson cannot find the relation:** check that the API root exposes the right relation and the client requests the appropriate media type.
+- **Missing embedded key `orders`:** check the `Relation` annotation and collection relation name in HAL JSON.
+- **JSONPath cannot find `self` href:** check that the collection response has items and each item has a `self` link.
+- **Cannot deserialize generic models:** use `ParameterizedTypeReference` instead of raw `Class`.
+- **Client still builds item URIs:** use a JSONPath hop to extract `self` href from the embedded resource.
+- **Test cannot connect to server:** use `RANDOM_PORT` and `LocalServerPort`; do not use MockMvc for Traverson because Traverson executes real HTTP requests.
+- **Client receives an unexpected media type:** construct Traverson with `MediaTypes.HAL_JSON` and verify the server returns a compatible `Content-Type`.
+- **Empty collection causes index error:** check that the collection has elements before performing a JSONPath hop to the first item.
+- **Route change breaks the client:** find where the client still builds URLs manually; keep only the entry point URI as initial configuration.
 
-## Kết quả cần nộp
+## Deliverables
 
-Hoàn thành API root, collection và item endpoints; assembler tạo self links; client Traverson; và integration test dùng random port. Ghi lại response HAL của root và collection, kết quả test traversal tới item, cùng một lần đổi mapping mà không sửa client.
+Complete the API root, collection, and item endpoints; the assembler generating `self` links; the Traverson client; and the random-port integration test. Capture HAL responses for the root and collection, traversal test results to the item, and one mapping change without modifying the client.
 
-Trong phần mô tả ngắn, giải thích mỗi hop đã dùng relation hoặc JSONPath nào, client biết URI nào từ cấu hình ban đầu, và vì sao việc theo href giúp client ít phụ thuộc vào cấu trúc route của server.
+In a brief write-up, explain which relation or JSONPath each hop used, which URI the client knew from initial configuration, and why following hrefs reduces client coupling to server route structures.
 
-Client traversal là cách hiện thực hóa HATEOAS ở phía tiêu thụ API. Khi bắt đầu từ entry point và theo relation đến từng tài nguyên, client để server dẫn đường bằng hypermedia links. Traverson hỗ trợ tự động hóa chuỗi request đó, còn integration test chứng minh luồng điều hướng hoạt động qua HTTP thật.
+Client traversal is how HATEOAS is realized on the API consumer side. By starting from an entry point and following relations to each resource, the client lets the server guide the way with hypermedia links. Traverson helps automate that request chain, while integration tests prove the navigation flow works over real HTTP.
 
-## Tài liệu tham khảo
+## References
 
 - Spring HATEOAS Reference Documentation, Traverson: https://docs.spring.io/spring-hateoas/docs/current/reference/html/#client.traverson
 - Spring HATEOAS API, Traverson: https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/client/Traverson.html

@@ -1,140 +1,140 @@
-# Lấy vị trí tiếp theo bằng Window.positionAt
+# Obtaining the Next Position with Window.positionAt
 
-## 1. Vị trí tiếp tục phải xuất phát từ phần tử nào?
+## 1. Which element should the continuation position come from?
 
-Scrolling chia một tập kết quả có thứ tự thành các cửa sổ dữ liệu. Sau khi đọc một cửa sổ, ứng dụng cần biết bắt đầu lần đọc tiếp theo từ đâu. Với Spring Data Commons, `Window<T>` cung cấp nội dung, thông tin còn dữ liệu và phương thức `positionAt` để lấy vị trí gắn với một phần tử trong cửa sổ.
+Scrolling splits an ordered result set into data windows. After reading a window, the application needs to know where to start the next read. In Spring Data Commons, `Window<T>` provides the content, whether more data remains, and the `positionAt` method to obtain the position associated with an element in the window.
 
-Mẫu thường dùng là:
+The commonly used pattern is:
 
 ```java
 ScrollPosition next = window.positionAt(window.size() - 1);
 ```
 
-Mẫu này chỉ đúng khi cửa sổ không rỗng và ứng dụng muốn tiếp tục sau phần tử cuối của cửa sổ. Nếu mới xử lý thành công một phần cửa sổ, checkpoint có thể phải lấy ở phần tử khác.
+This pattern is only correct when the window is non-empty and the application wants to continue after the last element of the window. If only part of the window has been successfully processed, the checkpoint may need to be taken at a different element.
 
-Bài học tập trung vào quan hệ giữa chỉ số trong Window, ScrollPosition và trạng thái xử lý. Đây là abstraction chung của Commons; mô-đun kho dữ liệu quyết định khả năng query scrolling, cách tạo vị trí offset hoặc keyset và những kiểu kết quả được hỗ trợ.
+This lesson focuses on the relationship between the index inside Window, ScrollPosition, and processing state. These are shared Commons abstractions; the data store module determines scroll query capability, how offset or keyset positions are built, and which result types are supported.
 
-Các ví dụ repository giả định mô-đun và phiên bản dự án hỗ trợ derived query trả Window với loại ScrollPosition tương ứng. Mapping entity và tích hợp kho dữ liệu vẫn phải được cấu hình đúng.
+Repository examples assume the project's module and version support derived queries returning Window with the corresponding ScrollPosition type. Entity mapping and data store integration still must be configured properly.
 
-## 2. Hợp đồng cốt lõi của positionAt
+## 2. Core contract of positionAt
 
-Với overload nhận chỉ số, hình dạng sử dụng là:
+With the overload accepting an index, the usage form is:
 
 ```java
 ScrollPosition position = window.positionAt(index);
 ```
 
-Các kiểu `Window` và `ScrollPosition` thuộc `org.springframework.data.domain`.
+The `Window` and `ScrollPosition` types belong to `org.springframework.data.domain`.
 
-Phương thức nhận một chỉ số hợp lệ của phần tử **bên trong Window hiện tại** và trả ScrollPosition gắn với phần tử ấy. Chỉ số bắt đầu từ 0.
+The method accepts a valid index of an element **inside the current Window** and returns the ScrollPosition associated with that element. Indexing starts at 0.
 
 ```text
 0 <= index < window.size()
 ```
 
-Bốn điều cần giữ rõ:
+Four things to keep clear:
 
-1. Đối số là chỉ số cục bộ của cửa sổ, không phải id entity.
-2. Đối số không phải offset toàn cục của toàn bộ tập dữ liệu.
-3. Kết quả là một ScrollPosition, không phải số thứ tự của trang tiếp theo.
-4. Lấy vị trí không tự gọi repository để đọc cửa sổ mới.
+1. The argument is the window's local index, not an entity id.
+2. The argument is not a global offset across the entire dataset.
+3. The result is a ScrollPosition, not the number of the next page.
+4. Obtaining the position does not call the repository to read a new window.
 
-Ứng dụng phải truyền vị trí vừa nhận vào một lời gọi query phù hợp để tiếp tục.
+The application must pass the received position into an appropriate query call to continue.
 
-### 2.1. Tiếp tục theo quy tắc loại trừ phần tử mốc
+### 2.1. Continuing under exclusive marker semantics
 
-Scrolling dùng vị trí như mốc đã đi qua. Với cùng query, sort và cơ chế scrolling phù hợp, lần đọc tiếp tục sau phần tử gắn với mốc, thay vì cố ý trả lại chính phần tử mốc.
+Scrolling uses a position as an already-passed marker. With the same query, sort, and appropriate scrolling mechanism, the next read continues after the element associated with the marker, rather than intentionally returning the marker element itself again.
 
-Nếu cửa sổ hiện tại là `[A, B, C]`:
+If the current window is `[A, B, C]`:
 
-| Vị trí lấy từ | Ý nghĩa tiếp tục |
+| Position taken from | Continuation meaning |
 | --- | --- |
-| `positionAt(0)` | Sau A; B và C vẫn có thể nằm trong lần đọc tiếp |
-| `positionAt(1)` | Sau B; C vẫn chưa được vượt qua |
-| `positionAt(2)` | Sau C; thích hợp nếu đã xử lý cả cửa sổ |
+| `positionAt(0)` | After A; B and C can still appear in the next read |
+| `positionAt(1)` | After B; C has not been passed yet |
+| `positionAt(2)` | After C; appropriate if the whole window has been processed |
 
-Đây là lý do không chọn ngẫu nhiên một vị trí chỉ vì muốn “sang cửa sổ tiếp theo”. Phải biết phần nào của cửa sổ đã được tiêu thụ theo hợp đồng xử lý.
+This is why you do not pick a position arbitrarily just to "go to the next window". You must know which part of the window has been consumed under the processing contract.
 
-### 2.2. Không tự cộng thêm một bước vào vị trí trả về
+### 2.2. Do not manually add one step to the returned position
 
-Vị trí đã biểu đạt mốc mà cơ chế scrolling biết cách tiếp tục sau nó. Nếu ứng dụng tự cộng offset hoặc tự sửa khóa để bỏ thêm một phần tử, có thể làm mất dữ liệu.
+The position already expresses the marker that the scrolling mechanism knows how to continue after. If the application manually adds to an offset or modifies keys to skip one more element, it can lose data.
 
-Hãy truyền ScrollPosition do Window cung cấp theo đúng loại mà query method nhận, thay vì tự biến nó thành số trang hoặc id kế tiếp.
+Pass the ScrollPosition provided by Window in the exact type accepted by the query method, rather than turning it into a page number or a next id yourself.
 
-## 3. Chỉ số cục bộ không phải vị trí toàn cục
+## 3. Local index is not global position
 
-Giả sử kết quả có thứ tự là A, B, C, D, E, F và mỗi cửa sổ trả ba phần tử.
+Suppose the ordered result is A, B, C, D, E, F and each window returns three elements.
 
-| Cửa sổ | Chỉ số cục bộ | Phần tử | Vị trí offset của phần tử trong ví dụ |
+| Window | Local index | Element | Offset position of element in example |
 | --- | --- | --- | --- |
-| Thứ nhất | 0 | A | 0 |
-| Thứ nhất | 1 | B | 1 |
-| Thứ nhất | 2 | C | 2 |
-| Thứ hai | 0 | D | 3 |
-| Thứ hai | 1 | E | 4 |
-| Thứ hai | 2 | F | 5 |
+| First | 0 | A | 0 |
+| First | 1 | B | 1 |
+| First | 2 | C | 2 |
+| Second | 0 | D | 3 |
+| Second | 1 | E | 4 |
+| Second | 2 | F | 5 |
 
-Ở cửa sổ thứ hai, `positionAt(2)` vẫn nhận số 2, nhưng vị trí offset được tạo phải gắn với F ở vị trí toàn cục 5 trong ví dụ.
+In the second window, `positionAt(2)` still takes the number 2, yet the created offset position must tie to F at global position 5 in the example.
 
-Ứng dụng không cần tự tính `offset + index` rồi đưa tổng đó vào `positionAt`. Cơ chế tạo Window đã chịu trách nhiệm liên hệ phần tử với vị trí nguồn.
+The application does not need to calculate `offset + index` manually and pass that sum to `positionAt`. The Window creation mechanism is already responsible for linking an element to its source position.
 
-Cũng không được đưa `F.getId()` vào overload nhận index chỉ vì id tình cờ là một số nhỏ. Định danh và chỉ số thuộc hai miền ý nghĩa khác nhau.
+Nor may you pass `F.getId()` to the index overload simply because id happens to be a small number. Identifier and index belong to two different semantic domains.
 
-### 3.1. Size thực tế khác giới hạn tối đa
+### 3.1. Actual size differs from maximum limit
 
-Nếu query giới hạn 50 phần tử nhưng cửa sổ cuối chỉ có 7, phần tử cuối có chỉ số 6. Dùng hằng số 49 sẽ vượt phạm vi.
+If a query limits to 50 elements yet the last window only has 7, the last element has index 6. Using the constant 49 will go out of bounds.
 
 ```java
 int lastIndex = window.size() - 1;
 ScrollPosition afterLast = window.positionAt(lastIndex);
 ```
 
-Đoạn này cần kiểm tra `window.isEmpty()` trước. Với cửa sổ rỗng, size bằng 0 và lastIndex bằng -1; không có phần tử nào để lấy vị trí.
+This snippet must check `window.isEmpty()` first. For an empty window, size is 0 and lastIndex is -1; there is no element from which to obtain a position.
 
-Nếu mô-đun đọc dư dữ liệu để xác định `hasNext`, phần tử đọc dư không nhất thiết nằm trong nội dung Window công khai. Không dùng giới hạn hoặc số hàng nội bộ để tạo một chỉ số ngoài Window.
+If a module reads an extra element to determine `hasNext`, that lookahead element is not necessarily inside the public Window content. Do not use the limit or internal row count to construct an index outside the Window.
 
-## 4. Vị trí ban đầu và vị trí của phần tử đầu không giống nhau
+## 4. Initial position and position of the first element are not the same
 
-Với scrolling theo offset, Spring Data Commons có cách biểu đạt điểm bắt đầu:
+For offset-based scrolling, Spring Data Commons has a way to express the starting point:
 
 ```java
 OffsetScrollPosition start = ScrollPosition.offset();
 ```
 
-Điểm bắt đầu này chưa biểu đạt việc đã đi qua phần tử nào. Nó khác:
+This starting point does not yet represent having passed any element. It differs from:
 
 ```java
 OffsetScrollPosition afterFirst = ScrollPosition.offset(0);
 ```
 
-Trong quy tắc tiếp tục loại trừ phần tử mốc, offset 0 đã biểu đạt vị trí của phần tử đầu. Tiếp tục từ đó sẽ đi sau phần tử đầu, không phải bắt đầu lại từ nó.
+Under exclusive marker continuation rules, offset 0 already expresses the position of the first element. Continuing from it moves after the first element, rather than starting from it.
 
-Vì vậy, nếu muốn đọc từ đầu, không thay `ScrollPosition.offset()` bằng `ScrollPosition.offset(0)` chỉ vì quen với page number bắt đầu từ 0.
+Therefore, if you want to read from the beginning, do not replace `ScrollPosition.offset()` with `ScrollPosition.offset(0)` merely from being used to 0-based page numbers.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Vị trí offset ban đầu | Chưa đi qua phần tử nào |
-| Vị trí offset của phần tử 0 | Phần tử đầu đã là mốc tiếp tục |
-| Page number 0 | Yêu cầu trang đầu trong mô hình Pageable |
+| Initial offset position | No element passed yet |
+| Offset position of element 0 | First element is already the continuation marker |
+| Page number 0 | Request for the first page in the Pageable model |
 
-Đây là các abstraction khác nhau. Không chuyển đổi máy móc giữa chúng chỉ bằng một số nguyên.
+These are different abstractions. Do not mechanically convert between them using just an integer.
 
-Với keyset, cũng cần dùng vị trí ban đầu của cơ chế keyset, chẳng hạn `ScrollPosition.keyset()`, thay vì tự dựng một bộ khóa giả không thuộc hợp đồng dữ liệu.
+With keyset, you must also use the initial position of the keyset mechanism, such as `ScrollPosition.keyset()`, rather than constructing a fake keyset outside the data contract.
 
-## 5. Ví dụ đọc các cửa sổ offset
+## 5. Example reading offset windows
 
-Giả sử entity `EventRecord` có các thuộc tính:
+Assume an `EventRecord` entity has the following properties:
 
-| Thuộc tính | Kiểu minh họa | Vai trò |
+| Property | Illustrative type | Role |
 | --- | --- | --- |
-| `id` | Long | Định danh duy nhất |
-| `tenantId` | Long | Phạm vi dữ liệu |
-| `status` | String | Bộ lọc trạng thái |
-| `occurredAt` | Instant | Thời điểm sự kiện dùng để sắp xếp |
+| `id` | Long | Unique identifier |
+| `tenantId` | Long | Data scope |
+| `status` | String | Status filter |
+| `occurredAt` | Instant | Event timestamp used for sorting |
 
-Ví dụ giả định khóa sort có giá trị và thứ tự tăng dần theo `occurredAt`, rồi `id`. Mapping entity phụ thuộc mô-đun.
+The example assumes sort keys are populated and ordered ascending by `occurredAt`, then `id`. Entity mapping depends on the module.
 
-Repository cho cơ chế offset:
+Repository for the offset mechanism:
 
 ```java
 import org.springframework.data.domain.OffsetScrollPosition;
@@ -152,9 +152,9 @@ public interface EventRecordRepository
 }
 ```
 
-Từ khóa giới hạn trong ví dụ xác định số phần tử tối đa của mỗi cửa sổ theo khả năng query method mà mô-đun hỗ trợ. Nó không nói toàn bộ bộ lọc chỉ có tối đa 50 sự kiện.
+The limit keyword in the example defines the maximum number of elements per window per the query method capabilities supported by the module. It does not state that the entire filter has at most 50 events.
 
-Vòng lặp minh họa dùng Java 17 trở lên:
+Illustrative loop using Java 17 or newer:
 
 ```java
 import java.util.Objects;
@@ -191,7 +191,7 @@ public final class EventWindowReader {
             if (window.isEmpty()) {
                 if (window.hasNext()) {
                     throw new IllegalStateException(
-                            "Không có phần tử để lấy vị trí tiếp tục");
+                            "No element available to obtain a continuation position");
                 }
                 return;
             }
@@ -209,7 +209,7 @@ public final class EventWindowReader {
 
             if (!(afterLast instanceof OffsetScrollPosition next)) {
                 throw new IllegalStateException(
-                        "Query offset nhận loại vị trí không phù hợp");
+                        "Offset query received an incompatible position type");
             }
             position = next;
         }
@@ -217,25 +217,25 @@ public final class EventWindowReader {
 }
 ```
 
-Ngữ cảnh truy cập phải xác định tenant được phép đọc. Chỉ truyền một tenantId không thay thế kiểm tra quyền của ứng dụng.
+Access context must establish the tenant permitted to be read. Simply passing a tenantId does not replace application permission checks.
 
-### 5.1. Tại sao phải giữ lại position mới?
+### 5.1. Why must the new position be retained?
 
-`positionAt` trả một giá trị; nó không tự thay biến position của service. Nếu tiếp tục gọi repository với position cũ, chương trình có thể đọc lại cùng cửa sổ.
+`positionAt` returns a value; it does not mutate the service's position variable on its own. If you keep calling the repository with the old position, the program may re-read the same window.
 
-Lệnh gán `position = next` là bước chuyển trạng thái của vòng lặp. Việc có một Window mới trong bộ nhớ không tự làm lần query sau tiến lên.
+The assignment `position = next` is the loop's state transition step. Having a new Window in memory does not automatically advance the subsequent query.
 
-### 5.2. Tại sao kiểm tra loại vị trí?
+### 5.2. Why check the position type?
 
-`Window.positionAt(int)` trả abstraction `ScrollPosition`, còn query method ví dụ nhận `OffsetScrollPosition`. Mã không nên ép mọi vị trí thành offset mà không biết query đã dùng cơ chế nào.
+`Window.positionAt(int)` returns the `ScrollPosition` abstraction, whereas the example query method accepts `OffsetScrollPosition`. Code should not force every position to offset without knowing which mechanism the query used.
 
-Kiểm tra loại giữ rõ hợp đồng giữa loader và người gọi. Nếu triển khai dùng keyset, cần dùng query và trạng thái keyset tương ứng, không trộn hai loại vị trí.
+Type checking keeps the contract between loader and caller explicit. If an implementation uses keyset, use the corresponding keyset query and state; do not mix the two position types.
 
-Vòng lặp này coi cửa sổ rỗng nhưng báo còn dữ liệu là tình trạng không thể tiếp tục theo hợp đồng của nó: không có phần tử hợp lệ để gọi positionAt. Một giao thức tùy chỉnh cho phép các đoạn rỗng phải cung cấp cách tiến lên rõ ràng, không tự suy ra từ chỉ số -1.
+This loop treats an empty window that still reports more data as an uncontinuable state under its contract: there is no valid element on which to call positionAt. A custom protocol allowing empty segments must provide an explicit way to advance, rather than inferring from index -1.
 
-## 6. Với keyset, vị trí chứa khóa chứ không phải số thứ tự
+## 6. With keyset, the position holds keys rather than a sequence number
 
-Một query method tương ứng có thể nhận `KeysetScrollPosition` trong mô-đun hỗ trợ:
+A corresponding query method can accept `KeysetScrollPosition` in a supporting module:
 
 ```java
 Window<EventRecord>
@@ -245,92 +245,92 @@ findFirst50ByTenantIdAndStatusOrderByOccurredAtAscIdAsc(
         KeysetScrollPosition position);
 ```
 
-Đây là biến thể dùng `org.springframework.data.domain.KeysetScrollPosition`. Điểm bắt đầu là vị trí keyset ban đầu; các vị trí sau được lấy từ Window do đường keyset tạo ra.
+This is the variant using `org.springframework.data.domain.KeysetScrollPosition`. The starting point is the initial keyset position; subsequent positions are obtained from the Window produced by the keyset path.
 
-Giả sử phần tử cuối đã xử lý có:
+Suppose the last processed element has:
 
 ```text
 occurredAt = 2026-01-10T10:00:00Z
 id = 103
 ```
 
-Với thứ tự tăng dần theo hai khóa, ý tưởng điều kiện tiếp tục là:
+With ascending order over the two keys, the idea of the continuation condition is:
 
 ```text
 occurredAt > lastOccurredAt
 OR (occurredAt = lastOccurredAt AND id > lastId)
 ```
 
-Điều kiện này còn phải kết hợp với tenant, trạng thái và mọi bộ lọc của query. Đây là diễn giải cho thứ tự cụ thể trong ví dụ, không phải công thức để ứng dụng tự dựng cursor cho mọi kho dữ liệu.
+This condition must still be combined with tenant, status, and any query filters. This is an explanation for the specific ordering in the example, not a formula for the application to hand-build cursors for arbitrary data stores.
 
-Nếu hướng sort hoặc số khóa thay đổi, điều kiện tiếp tục cũng thay đổi. Vì vậy, lấy vị trí từ `window.positionAt(...)` giúp ứng dụng dùng metadata mà implementation đã gắn với phần tử, thay vì tự giả định chỉ cần tăng id.
+If sort directions or key counts change, the continuation condition changes as well. Therefore, obtaining the position from `window.positionAt(...)` lets the application use metadata the implementation attached to the element, rather than assuming incrementing id alone suffices.
 
-Offset và keyset cùng dùng chỉ số cục bộ khi gọi positionAt, nhưng nội dung ScrollPosition khác nhau. Một index bằng 2 không có nghĩa vị trí keyset sẽ là số 2.
+Offset and keyset both use local index when calling positionAt, yet the ScrollPosition content differs. An index of 2 does not mean the keyset position will be the number 2.
 
-Vị trí keyset cũng không tự cho biết tổng số phần tử hoặc “đây là trang thứ mấy” trong toàn bộ tập kết quả.
+A keyset position also does not indicate total element count or "which page number this is" across the whole result set.
 
-## 7. Có vị trí hợp lệ khác với còn cửa sổ tiếp theo
+## 7. Having a valid position differs from having a next window
 
-`positionAt` gắn với một phần tử hiện diện. `hasNext()` cho biết metadata về khả năng còn phần dữ liệu phía sau theo lần đọc hiện tại. Hai câu hỏi này độc lập.
+`positionAt` is tied to a present element. `hasNext()` provides metadata about whether more data may follow per the current read. These two questions are independent.
 
-| Trạng thái Window | Có thể lấy vị trí của phần tử? | Cách dùng thông thường |
+| Window state | Can obtain an element's position? | Typical usage |
 | --- | --- | --- |
-| Không rỗng, hasNext true | Có, với chỉ số hợp lệ | Xử lý rồi lấy mốc để đọc tiếp |
-| Không rỗng, hasNext false | Vẫn có vị trí của các phần tử hiện diện | Có thể lưu checkpoint; thường không cần query tiếp ngay |
-| Rỗng | Không có phần tử để gọi positionAt | Dừng hoặc xử lý theo giao thức nguồn |
+| Non-empty, hasNext true | Yes, with a valid index | Process then take marker to read further |
+| Non-empty, hasNext false | Still has positions of present elements | Can save checkpoint; usually no need to query immediately |
+| Empty | No element to call positionAt | Stop or handle per source protocol |
 
-Một Window cuối có ba phần tử vẫn cho phép lấy vị trí của phần tử thứ ba. Việc không còn dữ liệu ở thời điểm đọc không làm phần tử đó mất vị trí.
+A final Window with three elements still allows obtaining the position of the third element. Having no more data at read time does not strip that element of its position.
 
-Nếu API trả token tiếp tục cho người dùng, có thể chọn không trả token khi `hasNext` false. Nếu một job cần checkpoint của phần tử cuối đã hoàn thành, nó có thể vẫn cần lưu vị trí ấy. Đây là hai chính sách sử dụng metadata khác nhau.
+If an API returns a continuation token to users, it may choose not to return a token when `hasNext` is false. If a job needs a checkpoint of the last completed element, it may still need to store that position. These are two different policies for using metadata.
 
-### 7.1. Window rỗng không tạo ra một checkpoint mới
+### 7.1. An empty Window does not produce a new checkpoint
 
-Không có phần tử nghĩa là không có “phần tử cuối” để biến thành vị trí. Không dùng `positionAt(0)`, `positionAt(-1)` hoặc một id giả để thay thế.
+Having no elements means there is no "last element" to turn into a position. Do not use `positionAt(0)`, `positionAt(-1)`, or a fake id as a substitute.
 
-Nếu job đã có checkpoint từ trước, một lần đọc rỗng có thể giữ nguyên checkpoint và ghi trạng thái hoàn thành riêng. Nếu chưa xử lý phần tử nào, trạng thái ban đầu vẫn khác với mốc của phần tử đầu.
+If a job already has a prior checkpoint, an empty read can keep the existing checkpoint and record completion status separately. If no element has been processed yet, the initial state remains distinct from the marker of the first element.
 
-Với nguồn có thay đổi, kết quả rỗng hoặc hasNext false phản ánh lần đọc ấy, không khẳng định sẽ không bao giờ có dữ liệu mới trong tương lai. Hành vi một lần quét và hành vi theo dõi dữ liệu mới cần được thiết kế riêng.
+With a mutable source, an empty result or hasNext false reflects that read, not an assertion that new data will never arrive in the future. One-shot scan behavior and continuous tailing behavior must be designed separately.
 
-## 8. Vị trí chỉ có ý nghĩa trong hợp đồng query tương ứng
+## 8. Position is only meaningful within the corresponding query contract
 
-Một cursor không phải địa chỉ chung có thể đưa vào bất kỳ truy vấn nào. Nó cần được hiểu cùng:
+A cursor is not a universal address that can be fed into any query. It must be interpreted together with:
 
-- Phạm vi tenant hoặc người dùng được phép xem.
-- Các bộ lọc như status, khoảng thời gian hoặc loại sự kiện.
-- Thứ tự và hướng của các khóa sort.
-- Cơ chế offset hoặc keyset.
-- Cách mô-đun ánh xạ dữ liệu và trích khóa vị trí.
+- Tenant or user scope permitted to be viewed.
+- Filters such as status, time range, or event type.
+- Order and directions of sort keys.
+- Offset or keyset mechanism.
+- How the module maps data and extracts position keys.
 
-Ví dụ cửa sổ trước được đọc với `status = NEW`, nhưng lần sau dùng cùng cursor với `status = DONE`. Hai lần đang đi trên hai tập kết quả khác nhau. Vị trí không tự chứng minh rằng lần đọc thứ hai là phần tiếp theo của lần đầu.
+For example, the previous window was read with `status = NEW`, yet the next call uses the same cursor with `status = DONE`. The two calls are traversing two different result sets. A position does not prove on its own that the second read is the continuation of the first.
 
-Tương tự, đổi `occurredAt ASC, id ASC` thành `occurredAt DESC, id DESC` không chỉ thay cách trình bày. Nó thay định nghĩa đi trước và đi sau trong hành trình scrolling.
+Similarly, changing `occurredAt ASC, id ASC` to `occurredAt DESC, id DESC` does not merely change presentation. It changes what before and after mean along the scrolling journey.
 
-### 8.1. Giữ trạng thái tìm kiếm riêng với trạng thái vị trí
+### 8.1. Keep search state separate from position state
 
-Ứng dụng có thể giữ một mô tả phiên tìm kiếm gồm bộ lọc và sort, còn cursor chỉ là phần tiến độ bên trong phiên đó. Nếu cho phép đổi bộ lọc, cần quy định rõ có bắt đầu lại hay dùng một cơ chế chuyển đổi được thiết kế riêng.
+The application can keep a search session description containing filters and sort, with the cursor merely representing progress within that session. If changing filters is allowed, specify clearly whether to restart or use a specially designed transition mechanism.
 
-Không nên tái sử dụng cursor cũ chỉ vì kiểu Java của nó vẫn là ScrollPosition. Kiểu đúng là điều kiện cần, chưa đủ để có đúng ngữ nghĩa query.
+Do not reuse an old cursor simply because its Java type is still ScrollPosition. The right type is a necessary condition, not sufficient for right query semantics.
 
-### 8.2. Khóa sort phải đáp ứng yêu cầu của mô-đun
+### 8.2. Sort keys must meet module requirements
 
-Với keyset, implementation cần các giá trị khóa để tạo điều kiện tiếp tục. Những đường triển khai yêu cầu khóa non-null phải được cung cấp dữ liệu thỏa điều kiện ấy.
+With keyset, the implementation needs key values to build the continuation condition. Execution paths requiring non-null keys must be supplied data satisfying that condition.
 
-Nếu query trả projection, cần kiểm tra projection có đủ các thuộc tính mà mô-đun cần để trích vị trí. Chỉ hiển thị tên sự kiện không có nghĩa query có thể thiếu toàn bộ khóa sort mà vẫn tạo được cursor đúng.
+If a query returns a projection, verify the projection contains all properties the module needs to extract positions. Displaying only the event name does not mean the query can omit all sort keys and still create a valid cursor.
 
-Không đợi đến lúc gọi positionAt rồi tự bù một giá trị khóa bằng null hoặc 0. Vấn đề phải được giải quyết ở hợp đồng dữ liệu và cơ chế mapping được hỗ trợ.
+Do not wait until calling positionAt and try to fill a missing key value with null or 0. The issue must be resolved in the data contract and supported mapping mechanism.
 
-## 9. Ánh xạ nội dung không được làm lệch chỉ số với vị trí
+## 9. Content mapping must not misalign indices with positions
 
-### 9.1. Map một-một và giữ nguyên thứ tự
+### 9.1. One-to-one mapping preserving order
 
-Window có phép `map` để tạo Window của kiểu khác. Khi chỉ ánh xạ một-một qua API đó, metadata vị trí được giữ cùng cửa sổ theo hợp đồng ánh xạ:
+Window allows `map` to create a Window of another type. When mapping one-to-one through that API, position metadata is preserved with the window per the mapping contract:
 
 ```java
 Window<EventView> views = window.map(event ->
         new EventView(event.getId(), event.getOccurredAt()));
 ```
 
-`EventView` là DTO của ứng dụng, ví dụ một record dùng Java 17 trở lên:
+`EventView` is an application DTO, for example a record using Java 17 or newer:
 
 ```java
 import java.time.Instant;
@@ -339,45 +339,45 @@ public record EventView(Long id, Instant occurredAt) {
 }
 ```
 
-Vị trí vẫn gắn với cùng thứ tự phần tử nguồn. Bản thân việc map sang DTO không biến một Window offset thành Window keyset hoặc ngược lại.
+Positions remain bound to the same source element ordering. Mapping to a DTO itself does not turn an offset Window into a keyset Window or vice versa.
 
-Tuy nhiên, ánh xạ sau khi đã lấy dữ liệu khác với chọn projection ngay trong repository. Nếu projection được dùng ở query keyset, vẫn phải đáp ứng yêu cầu trích khóa của mô-đun.
+However, mapping after fetching data differs from selecting a projection directly in the repository. If a projection is used in a keyset query, it still must satisfy the module's key-extraction requirements.
 
-### 9.2. Lọc hoặc sắp xếp lại một List là tình huống khác
+### 9.2. Filtering or re-sorting a List is a different situation
 
-Giả sử Window nguồn có các id `[101, 102, 103]`. Giao diện bỏ phần tử 102 và chỉ giữ `[101, 103]`.
+Suppose the source Window has ids `[101, 102, 103]`. The UI drops element 102 and keeps only `[101, 103]`.
 
-Nếu lấy `filtered.size() - 1`, giá trị là 1. Nhưng gọi `window.positionAt(1)` trên Window nguồn trả vị trí của 102, không phải 103.
+If you take `filtered.size() - 1`, the value is 1. Yet calling `window.positionAt(1)` on the source Window returns the position of 102, not 103.
 
-Đây là lỗi trộn hai hệ chỉ số. Tương tự, nếu sắp xếp lại List nội dung rồi dùng vị trí thứ tự mới trên Window cũ, cursor có thể không gắn với phần tử mà chương trình tưởng đang chọn.
+This is the mistake of mixing two index systems. Similarly, if you re-sort the content List and then use the new order's index on the old Window, the cursor may not match the element the program thinks it is selecting.
 
-Nếu bộ lọc xác định tập kết quả thực sự cần duyệt, nên đưa điều kiện vào query phù hợp. Nếu đó chỉ là quy tắc trình bày và ứng dụng vẫn coi toàn bộ cửa sổ nguồn đã được tiêu thụ, cursor phải dựa trên phần nguồn đã tiêu thụ, không dựa trên số phần tử đang hiển thị.
+If a filter defines the actual result set to traverse, push the condition into the appropriate query. If it is purely a presentation rule and the application still considers the entire source window consumed, the cursor must be based on the consumed source portion, not on the number of displayed elements.
 
-### 9.3. Đừng tự dựng Window mới với metadata không tương ứng
+### 9.3. Do not build a new Window yourself with mismatched metadata
 
-Một custom implementation phải gắn position với đúng phần tử và đúng index. Sao chép List nhưng dùng lại một hàm vị trí vốn được xây cho thứ tự khác có thể tạo cursor sai dù các đối tượng kết quả trông hợp lệ.
+A custom implementation must attach positions to the right elements and right indices. Copying a List while reusing a position function built for a different order can produce wrong cursors even though the result objects look valid.
 
-Để kiểm chứng, cần đối chiếu phần tử ở index i với vị trí nguồn mà lần đọc tiếp theo sẽ dùng, không chỉ xác minh List có đủ số phần tử.
+To verify, compare the element at index i with the source position the next read will use, rather than only verifying the List has enough elements.
 
-## 10. Checkpoint phải phản ánh phần đã xử lý thành công
+## 10. Checkpoints must reflect successfully processed parts
 
-### 10.1. Đã tải không có nghĩa đã hoàn thành
+### 10.1. Loaded does not mean completed
 
-Giả sử Window có `[A, B, C]`:
+Suppose a Window has `[A, B, C]`:
 
-1. A được xử lý và ghi nhận thành công.
-2. Xử lý B thất bại.
-3. C chưa được xử lý.
+1. A is processed and recorded as successful.
+2. Processing B fails.
+3. C has not been processed yet.
 
-Nếu đã lưu `positionAt(2)` ngay khi tải xong Window, lần chạy lại bắt đầu sau C và có thể bỏ qua cả B lẫn C.
+If `positionAt(2)` was saved right after loading the Window, a rerun starts after C and may skip both B and C.
 
-Checkpoint an toàn theo tiến độ lúc này chỉ có thể đi qua A, nếu thành công của A đã được ghi nhận theo hợp đồng. Vị trí cần lấy là `positionAt(0)`.
+A progress-safe checkpoint at this point can only pass A, assuming A's success has been recorded under the contract. The position to take is `positionAt(0)`.
 
-Vì vậy, mẫu lấy phần tử cuối chỉ áp dụng sau khi toàn bộ phần tương ứng đã được xác nhận hoàn thành, hoặc sau khi một transaction của cả lô đã commit thành công.
+Therefore, the last-element pattern only applies after the entire corresponding chunk is confirmed complete, or after a batch transaction commits successfully.
 
-### 10.2. Mô hình checkpoint từng phần tử
+### 10.2. Per-element checkpointing model
 
-Mã minh họa ở tầng ứng dụng có thể có dạng:
+Illustrative application-layer code may look like:
 
 ```java
 for (int index = 0; index < window.size(); index++) {
@@ -390,173 +390,173 @@ for (int index = 0; index < window.size(); index++) {
 }
 ```
 
-`processAndCommit` và `checkpointStore` là các hợp đồng do ứng dụng thiết kế, không phải phương thức có sẵn của Commons. Ví dụ giả định một lỗi sẽ dừng luồng thay vì bị bỏ qua rồi tiếp tục nâng checkpoint.
+`processAndCommit` and `checkpointStore` are application-designed contracts, not built-in Commons methods. The example assumes an error stops the flow rather than being ignored while continuing to advance the checkpoint.
 
-Sau khi xử lý thành công nhưng trước khi lưu checkpoint vẫn có một khoảng mà tiến trình có thể dừng. Lần chạy lại có thể xử lý lặp phần tử đã tạo hiệu ứng.
+After processing succeeds yet before saving the checkpoint, there is still a window in which the process could stop. A rerun may re-process an element that already produced side effects.
 
-Nếu lưu checkpoint trước hiệu ứng, lại có nguy cơ bỏ sót. Chỉ gọi positionAt không tạo ra bảo đảm exactly-once. Cần chính sách transaction, idempotency hoặc cơ chế phối hợp ghi phù hợp với các hệ thống thực tế.
+If the checkpoint is saved before the side effect, there is conversely a risk of omission. Calling positionAt alone does not create an exactly-once guarantee. You need transaction policies, idempotency, or write coordination mechanisms appropriate for real systems.
 
-### 10.3. Xử lý song song cần một tiền tố hoàn thành liên tục
+### 10.3. Parallel processing requires a contiguous completed prefix
 
-Giả sử C hoàn thành trước B do các handler chạy song song. Không được lưu vị trí của C chỉ vì nó là phần tử hoàn thành có index lớn nhất.
+Suppose C finishes before B because handlers run in parallel. You must not save C's position merely because it is the completed element with the highest index.
 
-Một checkpoint tiến lên qua C có nghĩa toàn bộ phần trước và đến C đã được chấp nhận hoàn thành. Nếu B còn lỗi hoặc chưa chạy, vị trí ấy sẽ vượt qua một khoảng chưa xử lý.
+A checkpoint advancing past C means everything before and up to C has been accepted as complete. If B is still failing or has not run, that position would jump over an unprocessed gap.
 
-Cần theo dõi phần tiền tố liên tục đã hoàn thành trong thứ tự query, không chỉ chọn id lớn nhất hoặc tác vụ hoàn thành cuối cùng. Với sort nhiều khóa, id lớn nhất cũng chưa chắc là phần tử cuối trong thứ tự đang duyệt.
+You must track the contiguous completed prefix in query order, rather than picking the highest id or last-completed task. With multi-key sorts, the largest id is not necessarily the last element in the traversal order either.
 
-### 10.4. Không bỏ qua lỗi handler một cách ngầm định
+### 10.4. Do not silently ignore handler errors
 
-Nếu hệ thống có chính sách chấp nhận bỏ qua một sự kiện lỗi, trạng thái đó phải được ghi nhận rõ theo hợp đồng xử lý. Không đơn giản bắt mọi exception, tiếp tục đến cuối Window rồi đánh dấu cả Window đã xử lý thành công.
+If the system has a policy allowing a failed event to be skipped, that state must be explicitly recorded per the processing contract. Do not simply catch all exceptions, continue to the end of the Window, and mark the entire Window as successfully processed.
 
-Lựa chọn cursor là một phần của tiến độ đã xác nhận, không phải công cụ che lỗi xử lý.
+Cursor selection is part of confirmed progress, not a tool for hiding processing errors.
 
-## 11. Tập dữ liệu thay đổi có thể làm vị trí không đủ để duyệt đầy đủ
+## 11. Mutable datasets can make positions insufficient for complete traversal
 
-### 11.1. Offset chịu ảnh hưởng khi tập phù hợp bị co lại
+### 11.1. Offset is affected when the matching set shrinks
 
-Giả sử bộ lọc là status NEW và dữ liệu ban đầu có A, B, C, D, E, F. Cửa sổ đầu trả A, B, C với các vị trí offset tương ứng.
+Suppose the filter is status NEW and initial data has A, B, C, D, E, F. The first window returns A, B, C with corresponding offset positions.
 
-Nếu handler đổi A, B, C sang DONE và các thay đổi đã được thấy ở lần query sau, tập NEW còn D, E, F. Tiếp tục bằng offset sau ba phần tử có thể bỏ qua cả D, E, F vì ba vị trí đầu của tập hiện tại đã khác.
+If the handler changes A, B, C to DONE and the changes are visible in the next query, the NEW set has D, E, F left. Continuing with an offset after three elements can skip D, E, F because the first three positions of the current set have changed.
 
-Trong tình huống này, việc gọi `positionAt(window.size() - 1)` có thể hoàn toàn đúng với Window đã đọc. Sai lầm nằm ở việc kỳ vọng một vị trí số lượng vẫn diễn đạt cùng tiến độ sau khi tập phù hợp đã bị thay đổi.
+In this situation, calling `positionAt(window.size() - 1)` may be completely right for the read Window. The mistake lies in expecting a count-based position to express the same progress after the matching set was altered.
 
-### 11.2. Keyset có lợi khi khóa ổn định nhưng không phải snapshot
+### 11.2. Keyset helps when keys are stable, yet is not a snapshot
 
-Một đường keyset theo khóa không đổi có thể tiếp tục bằng điều kiện sau khóa của C mà không cần bỏ qua ba hàng theo số lượng. Điều này có thể phù hợp hơn với một số tác vụ vừa đọc vừa đổi trạng thái.
+A keyset path over immutable keys can continue with a condition after C's keys without skipping three rows by count. This can fit certain read-and-mutate-status jobs better.
 
-Tuy nhiên, keyset không tự đóng băng dữ liệu. Nếu khóa sort của một bản ghi thay đổi hoặc có bản ghi mới được thêm vào vùng khóa đã đi qua, một lần quét vẫn có thể không mang ý nghĩa “tất cả dữ liệu ở mọi thời điểm”.
+However, keyset does not freeze data on its own. If a record's sort key changes or a new record is added into the already-traversed key region, a single scan still may not carry the meaning "all data at all times".
 
-Cần xác định yêu cầu của tác vụ: duyệt một snapshot, duyệt một tập định danh đã chốt, xử lý dữ liệu đủ điều kiện tại thời điểm đọc hay liên tục theo dõi dữ liệu mới. Mỗi yêu cầu có thiết kế nhất quán khác nhau.
+You must identify the task's requirement: traversing a snapshot, traversing a fixed set of identifiers, processing eligible data at read time, or continuously tailing new data. Each requirement has a different consistency design.
 
-### 11.3. Transaction của từng handler chưa bao trùm toàn bộ hành trình
+### 11.3. Per-handler transactions do not span the entire journey
 
-Mỗi sự kiện có thể được xử lý trong một transaction riêng. Điều đó không tự làm toàn bộ các cửa sổ cùng quan sát một snapshot hoặc làm checkpoint nguyên tử với mọi hiệu ứng bên ngoài.
+Each event may be processed in its own transaction. That does not automatically make all windows observe a single snapshot or make checkpoints atomic with all external side effects.
 
-Khi cần bảo đảm mạnh hơn, phải thiết kế ranh giới transaction và cơ chế lưu tiến độ tương ứng. Không suy ra các bảo đảm ấy chỉ từ việc repository trả Window.
+When stronger guarantees are needed, transaction boundaries and progress persistence mechanisms must be designed accordingly. Do not infer those guarantees merely because the repository returns a Window.
 
-## 12. Lưu và trao đổi vị trí tiếp tục
+## 12. Storing and exchanging continuation positions
 
-### 12.1. Không dùng toString làm hợp đồng lưu trữ
+### 12.1. Do not use toString as a storage contract
 
-Một ScrollPosition có thể có biểu diễn chuỗi hữu ích khi chẩn đoán. Không nên mặc định `toString()` là định dạng lưu bền hoặc token API có thể đọc lại ổn định qua các phiên bản.
+A ScrollPosition may have a string representation useful for diagnostics. Do not assume `toString()` is a persistent storage format or API token that can be reliably parsed across versions.
 
-Nếu cần lưu checkpoint hoặc trả cursor ra ngoài, ứng dụng phải có định dạng và adapter tương ứng với khả năng của phiên bản, mô-đun và chiến lược scrolling đã chọn.
+If checkpoints must be saved or cursors returned externally, the application must have a format and adapter matching the capabilities of the chosen version, module, and scrolling strategy.
 
-### 12.2. Thông tin cần ràng buộc với cursor
+### 12.2. Information to bind to the cursor
 
-Một hợp đồng lưu tiến độ có thể cần:
+A progress-storage contract may need:
 
-| Thành phần | Lý do |
+| Component | Reason |
 | --- | --- |
-| Phiên bản định dạng | Xử lý thay đổi cấu trúc token hoặc model |
-| Loại vị trí | Phân biệt offset với keyset |
-| Phạm vi dữ liệu | Không áp cursor sang tenant hoặc tập được phép xem khác |
-| Bộ lọc hoặc định danh phiên tìm kiếm | Giữ cùng tập kết quả |
-| Mô tả sort | Giữ cùng thứ tự và hướng |
-| Giá trị vị trí | Offset hoặc các khóa cần cho bước tiếp tục |
-| Trạng thái xử lý | Phân biệt đang đọc, đã hoàn thành hoặc cần thử lại |
+| Format version | Handle structural changes to tokens or models |
+| Position type | Distinguish offset from keyset |
+| Data scope | Prevent applying cursor to another tenant or viewable set |
+| Filter or search session identifier | Keep the same result set |
+| Sort description | Keep the same order and directions |
+| Position value | Offset or keys needed for the continuation step |
+| Processing state | Distinguish reading, completed, or needs retry |
 
-Đây là dữ liệu thuộc thiết kế ứng dụng, không phải schema token chuẩn của Commons.
+This is application-design data, not a standard Commons token schema.
 
-Các khóa thời gian và định danh cần giữ đúng kiểu và độ chính xác. Ví dụ làm mất độ chính xác của một mốc thời gian trong quá trình chuyển đổi có thể làm điều kiện keyset không còn tương ứng với phần tử mốc.
+Timestamp and identifier keys must preserve exact types and precision. For example, losing precision on a timestamp during conversion can make the keyset condition no longer correspond to the marker element.
 
-Cursor đầu vào vẫn phải được kiểm tra theo phạm vi truy cập hiện tại; việc có một vị trí đọc không tự cấp quyền sang tenant hoặc bộ lọc khác.
+An incoming cursor still must be validated against current access scope; having a read position does not grant access to another tenant or filter.
 
-### 12.3. Không tự tái tạo thiếu khóa
+### 12.3. Do not reconstruct missing keys yourself
 
-Nếu vị trí keyset cần nhiều khóa, không chỉ lưu id rồi giả định đủ để đọc tiếp theo `occurredAt, id`. Cũng không thay giá trị khóa bị thiếu bằng mặc định để làm query chạy được.
+If a keyset position needs multiple keys, do not store only id and assume it suffices to continue reading by `occurredAt, id`. Nor should you fill a missing key value with a default just to make the query run.
 
-Nên dùng cơ chế biểu đạt và dựng vị trí được phiên bản hỗ trợ, với một adapter có trách nhiệm rõ. Nếu token cũ không còn tương thích hợp đồng sort mới, phải có chính sách xử lý thay vì âm thầm diễn giải lại.
+Use position-expression and construction mechanisms supported by your version, with an adapter carrying clear responsibility. If an old token is no longer compatible with a new sort contract, have an explicit handling policy rather than silently reinterpreting it.
 
-## 13. Các lỗi thường gặp khi dùng positionAt
+## 13. Common mistakes when using positionAt
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| Bỏ mất phần tử đầu | Dùng offset 0 thay vị trí ban đầu | Phân biệt initial với mốc của phần tử 0 |
-| Lỗi chỉ số ở cửa sổ cuối | Dùng giới hạn 50 thay size thực tế | Kiểm tra rỗng, dùng size trừ 1 |
-| Đọc lại cùng Window | Không gán hoặc không truyền position mới | Đối chiếu vị trí đầu vào từng lần gọi |
-| Bỏ qua B và C sau khi B lỗi | Checkpoint phần tử cuối quá sớm | Gắn checkpoint với hoàn thành được xác nhận |
-| Cursor chỉ đúng ở cửa sổ đầu | Trộn index cục bộ với offset toàn cục | Đối số của positionAt luôn theo Window hiện tại |
-| Lỗi ép kiểu vị trí | Trộn keyset và offset | Giữ đúng kiểu của query method |
-| Map hoặc filter xong cursor lệch | Dùng chỉ số của List đã đổi trên Window nguồn | Giữ ánh xạ phần tử-vị trí đúng thứ tự |
-| Đổi filter rồi kết quả khó hiểu | Cursor cũ thuộc tập query khác | Giữ hoặc kiểm tra mô tả query cùng cursor |
-| Bỏ sót khi xử lý NEW thành DONE | Offset chạy trên tập đang co lại | Đánh giá lại chiến lược scrolling và nhất quán |
-| HasNext false nhưng sau đó có dữ liệu mới | Hiểu metadata một lần đọc là trạng thái vĩnh viễn | Phân biệt quét hiện tại với theo dõi dữ liệu mới |
+| Misses first element | Used offset 0 instead of initial position | Distinguish initial from element 0's marker |
+| Index error on last window | Used limit 50 instead of actual size | Check emptiness, use size minus 1 |
+| Re-reads same Window | Did not assign or pass new position | Compare input position on each call |
+| Skips B and C after B fails | Checkpointed last element too early | Tie checkpoint to confirmed completion |
+| Cursor only works on first window | Mixed local index with global offset | Argument to positionAt is always relative to current Window |
+| Position type cast error | Mixed keyset and offset | Keep the query method's exact type |
+| Cursor drifts after map or filter | Used modified List's index on source Window | Keep element-to-position mapping in order |
+| Confusing results after changing filter | Old cursor belongs to different query set | Keep or validate query description with cursor |
+| Skips items when updating NEW to DONE | Offset running over a shrinking set | Re-evaluate scrolling strategy and consistency |
+| HasNext false yet new data arrives later | Mistook single-read metadata for permanent state | Distinguish current scan from tailing new data |
 
-Khi chẩn đoán, cần đối chiếu bộ lọc, sort, loại vị trí, kích thước Window và phần tử mốc thực tế. Không cần phụ thuộc tên lớp proxy nội bộ để giải thích phần lớn các lỗi này.
+When diagnosing, compare filter, sort, position type, Window size, and actual marker element. You do not need to rely on internal proxy class names to explain most of these errors.
 
-## 14. Các ca kiểm chứng trong dự án thực tế
+## 14. Verification cases in real projects
 
-| Ca | Điều cần bảo vệ |
+| Case | What to guard against |
 | --- | --- |
-| Kết quả ban đầu rỗng | Không gọi positionAt khi không có phần tử |
-| Chỉ có một phần tử | Index cuối là 0, không phải 1 |
-| Cửa sổ cuối ngắn hơn giới hạn | Chọn index theo size thực tế |
-| Nhiều cửa sổ trên dữ liệu ổn định | Không mất hoặc lặp phần tử ngoài ý định |
-| Cửa sổ thứ hai trở đi | Chỉ số vẫn bắt đầu từ 0, vị trí nguồn vẫn đúng |
-| Tiếp tục từ index giữa | Đúng phần sau mốc, không tự vượt toàn bộ Window |
-| Window cuối không rỗng | Vẫn có vị trí hợp lệ để lưu checkpoint |
-| Offset initial so với offset 0 | Không bỏ phần tử đầu ngoài ý muốn |
-| Nhiều giá trị occurredAt bằng nhau | Khóa phụ tạo thứ tự và mốc tiếp tục đúng |
-| Query trả projection | Có đủ dữ liệu để mô-đun trích vị trí |
-| Handler lỗi giữa cửa sổ | Checkpoint không vượt phần chưa xác nhận |
-| Lưu checkpoint thất bại | Không đánh dấu hoàn thành ngầm; hành vi thử lại được xác định |
-| Xử lý song song | Chỉ tiến qua tiền tố đã hoàn thành |
-| Đổi bộ lọc hoặc sort | Không tái dùng cursor trái hợp đồng |
-| Đọc và đổi trạng thái trong cùng job | Không bỏ qua dữ liệu vì tập phù hợp thay đổi |
+| Empty initial result | Do not call positionAt when there are no elements |
+| Single element only | Last index is 0, not 1 |
+| Final window shorter than limit | Pick index using actual size |
+| Multiple windows on stable data | No unintended lost or duplicated elements |
+| Second window onward | Index still starts at 0, source position remains accurate |
+| Continuing from middle index | Exactly what follows marker, does not skip entire Window |
+| Non-empty final Window | Still has valid positions for saving checkpoints |
+| Initial offset vs offset 0 | Does not unintentionally drop first element |
+| Multiple equal occurredAt values | Secondary key produces right order and continuation marker |
+| Query returning projection | Has enough data for module to extract position |
+| Handler fails mid-Window | Checkpoint does not advance past unconfirmed items |
+| Checkpoint save fails | Does not implicitly mark complete; retry behavior defined |
+| Parallel processing | Advances only past contiguous completed prefix |
+| Changing filter or sort | Does not reuse cursor against contract |
+| Reading and mutating status in same job | Does not skip data because matching set changes |
 
-Một Window được dựng sẵn có thể giúp kiểm chứng logic chọn index hoặc tiến độ handler. Nó không chứng minh query scrolling của mô-đun đã ánh xạ khóa, offset và giới hạn đúng trên kho dữ liệu.
+A pre-built Window can help verify index-selection logic or handler progress. It does not prove the module's scroll query mapped keys, offsets, and limits correctly against the data store.
 
-Các đặc tính đó cần kiểm chứng tích hợp với module và dữ liệu đại diện. Đặc biệt, nếu mọi thời điểm đều khác nhau hoặc số phần tử luôn ít hơn giới hạn, chưa đủ để phát hiện lỗi khóa phụ và bước chuyển qua nhiều cửa sổ.
+Those properties require integration verification with the module and representative data. In particular, if all timestamps differ or element counts are always smaller than the limit, tests are not sufficient to catch secondary-key bugs and multi-window transitions.
 
-Không nên dùng riêng số lần gọi repository để kết luận mọi phần tử đã được xử lý. Cần đối chiếu danh tính, thứ tự và trạng thái hoàn thành của dữ liệu quan sát được.
+Do not use repository call counts alone to conclude every element was processed. Compare identities, ordering, and completion states of observed data.
 
-## 15. Quy trình dùng positionAt trong một luồng đọc
+## 15. Workflow for using positionAt in a read loop
 
-1. **Chọn query và chiến lược scrolling được hỗ trợ.** Giữ bộ lọc và sort rõ ràng.
-2. **Khởi tạo bằng vị trí ban đầu đúng loại.** Không nhầm initial với một mốc phần tử đã tồn tại.
-3. **Đọc Window và kiểm tra rỗng.** Không tính index cuối trước khi biết có phần tử.
-4. **Xử lý phần dữ liệu cần tiêu thụ.** Ghi nhận thành công theo hợp đồng của tác vụ.
-5. **Chọn index của phần tử cuối đã được xác nhận trong tiền tố.** Nếu cả Window thành công, thường là size trừ 1.
-6. **Lấy ScrollPosition bằng positionAt.** Không tự cộng thêm offset hoặc khóa.
-7. **Lưu checkpoint hoặc truyền vị trí cho query tiếp theo.** Giữ đúng kiểu và ngữ cảnh query.
-8. **Dùng hasNext để quyết định đọc tiếp trong lượt hiện tại.** Phân biệt metadata này với checkpoint bền và trạng thái dữ liệu tương lai.
-9. **Xử lý thay đổi và thử lại có chủ đích.** Không coi vị trí đọc là bảo đảm exactly-once hoặc snapshot.
+1. **Choose a supported query and scrolling strategy.** Keep filters and sort explicit.
+2. **Initialize with the initial position of the right type.** Do not confuse initial with an existing element's marker.
+3. **Read the Window and check emptiness.** Do not compute the last index before knowing elements exist.
+4. **Process the data portion to consume.** Record success per the task's contract.
+5. **Select the index of the last confirmed element in the prefix.** If the whole Window succeeded, usually size minus 1.
+6. **Obtain the ScrollPosition via positionAt.** Do not manually add offsets or keys.
+7. **Save the checkpoint or pass the position to the next query.** Preserve the right type and query context.
+8. **Use hasNext to decide whether to continue reading in the current pass.** Distinguish this metadata from persistent checkpoints and future data states.
+9. **Handle mutations and retries intentionally.** Do not treat a read position as an exactly-once or snapshot guarantee.
 
-## 16. Tình huống tự đánh giá
+## 16. Self-assessment scenarios
 
-### A. Cửa sổ cuối có 7 phần tử
+### A. Final window has 7 elements
 
-Query giới hạn 50 phần tử. Người viết luôn gọi `positionAt(49)` sau khi xử lý, kể cả ở cửa sổ cuối chỉ có 7 phần tử.
+The query limits to 50 elements. The author always calls `positionAt(49)` after processing, even on the final window that has only 7 elements.
 
-Xác định chỉ số đúng và điều kiện cần kiểm tra trước khi tính chỉ số. Giải thích vì sao giới hạn query không phải size của mọi Window.
+Identify the right index and the condition to check before computing the index. Explain why query limit is not the size of every Window.
 
-### B. Không thấy phần tử đầu
+### B. First element missing
 
-Chương trình bắt đầu bằng `ScrollPosition.offset(0)` vì cho rằng số 0 luôn biểu thị bắt đầu từ đầu.
+The program starts with `ScrollPosition.offset(0)` assuming the number 0 always means starting from the beginning.
 
-Phân biệt vị trí ban đầu với vị trí của phần tử đầu. Nêu cách kiểm chứng để phát hiện phần tử bị bỏ qua.
+Distinguish the initial position from the position of the first element. State how to test to catch the skipped element.
 
-### C. Checkpoint trước khi xử lý
+### C. Checkpoint before processing
 
-Window có A, B, C. Job lưu vị trí sau C ngay khi tải xong, sau đó thất bại ở B.
+Window has A, B, C. The job saves the position after C as soon as loading finishes, then fails at B.
 
-Giải thích nguy cơ bỏ sót khi chạy lại. Xác định vị trí có thể lưu nếu chỉ A đã hoàn thành và chính sách cần có cho khoảng giữa hiệu ứng với lưu checkpoint.
+Explain the risk of omission upon rerun. Identify which position can be saved if only A completed and what policy is needed for the gap between side effects and saving the checkpoint.
 
-### D. Chỉ số sau khi lọc
+### D. Index after filtering
 
-Window gốc có `[101, 102, 103]`, List hiển thị sau lọc có `[101, 103]`. Chương trình gọi `window.positionAt(filtered.size() - 1)`.
+Source Window has `[101, 102, 103]`, filtered display List has `[101, 103]`. The program calls `window.positionAt(filtered.size() - 1)`.
 
-Chỉ ra phần tử mà vị trí thực sự gắn vào. Đề xuất cách giữ đúng quan hệ giữa dữ liệu nguồn đã tiêu thụ và cursor.
+Point out which element the position actually binds to. Propose how to keep the right relationship between consumed source data and cursor.
 
-### E. Đọc NEW rồi đổi thành DONE
+### E. Reading NEW then changing to DONE
 
-Job dùng offset, đọc một cửa sổ NEW và đổi toàn bộ chúng sang DONE trước khi gọi tiếp. Một số sự kiện NEW còn lại không được xử lý.
+A job uses offset, reads a window of NEW items, and changes all of them to DONE before calling again. Some remaining NEW events are never processed.
 
-Giải thích cách tập phù hợp bị co lại làm vị trí số lượng mất ý nghĩa mong muốn. Đánh giá những điều cần giữ ổn định nếu chuyển sang keyset hoặc một chiến lược khác.
+Explain how a shrinking matching set causes count-based positions to lose their intended meaning. Evaluate what must remain stable if switching to keyset or another strategy.
 
-### F. Tác vụ C hoàn thành trước B
+### F. Task C finishes before B
 
-Ba phần tử được xử lý song song. A và C xong nhưng B còn lỗi; hệ thống muốn lưu vị trí của C vì đó là index lớn nhất đã hoàn thành.
+Three elements are processed in parallel. A and C finish while B is still failing; the system wants to save C's position because it is the largest completed index.
 
-Giải thích vì sao checkpoint cần một tiền tố hoàn thành liên tục và cách suy nghĩ đúng về tiến độ trong thứ tự query.
+Explain why a checkpoint needs a contiguous completed prefix and how to reason properly about progress in query order.

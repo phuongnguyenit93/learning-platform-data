@@ -1,34 +1,34 @@
-# PasswordEncoder và kiểm tra mật khẩu mà không so khớp chuỗi hash cố định
+# PasswordEncoder and Verifying Passwords Without Matching a Fixed Hash String
 
-## 1. Vì sao một bài kiểm thử mật khẩu có thể sai dù ứng dụng đúng?
+## 1. Why Can a Password Test Fail Even When the Application Is Correct?
 
-Xét một đoạn kiểm thử có vẻ hợp lý:
+Consider a test snippet that looks reasonable at first glance:
 
 ~~~java
 PasswordEncoder encoder = new BCryptPasswordEncoder();
 String encoded = encoder.encode("correct-password");
 
-// Cách kiểm thử không phù hợp:
-assertThat(encoded).isEqualTo("$2a$10$motChuoiHashBCryptCoDinh...");
+// Inappropriate way to test:
+assertThat(encoded).isEqualTo("$2a$10$someFixedBCryptHashString...");
 ~~~
 
-Bài test này phụ thuộc vào **một chuỗi hash cụ thể**. Với BCrypt, mỗi lần mã hóa một mật khẩu, bộ mã hóa thông thường tạo **salt ngẫu nhiên**. Do đó, hai lần gọi `encode("correct-password")` có thể tạo hai hash khác nhau dù cả hai đều hợp lệ và đều khớp cùng mật khẩu. Nếu so sánh nguyên chuỗi đầu ra với một giá trị cố định, test có thể thất bại chỉ vì salt thay đổi.
+This test depends on **a single specific hash string**. With BCrypt, each time a password is encoded, the encoder normally generates a **random salt**. Consequently, two calls to `encode("correct-password")` can produce two different hashes even though both are valid and both match the same password. Comparing the full output string against a fixed value can fail simply because the salt changed.
 
-Điều ứng dụng thực sự cần xác nhận là: **mật khẩu do người dùng nhập có khớp với hash đang lưu hay không?** Spring Security cung cấp `PasswordEncoder.matches(rawPassword, encodedPassword)` để thực hiện kiểm tra này.
+What the application actually needs to verify is: **does the password entered by the user match the stored hash?** Spring Security provides `PasswordEncoder.matches(rawPassword, encodedPassword)` to perform this check.
 
-Bài học thuộc chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun hướng tới xác minh xác thực, phân quyền và bảo vệ HTTP thật bằng `spring-security-test` trên ứng dụng Servlet và Reactive, bao gồm `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và JWT/OAuth2/OIDC giả lập. Trong bài này, ta tập trung kiểm thử `PasswordEncoder` và cách kết quả ảnh hưởng tới `DaoAuthenticationProvider`, sau đó đối chiếu với kiểm thử HTTP.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. The module aims to verify real authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications, including `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and simulated JWT/OAuth2/OIDC. In this lesson, we focus on testing `PasswordEncoder` and how its behavior affects `DaoAuthenticationProvider`, then compare with HTTP testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích sự khác nhau giữa mật khẩu thô, hash lưu trữ, salt và phép so khớp.
-- Kiểm tra `encode(...)`/`matches(...)` dựa trên **hành vi**, không phụ thuộc hash cố định.
-- Viết test cho mật khẩu đúng, sai, dữ liệu Unicode và hai lần encode có salt khác nhau.
-- Sử dụng `DelegatingPasswordEncoder` với định dạng `{id}hash`; hiểu vai trò của `upgradeEncoding(...)` khi thay đổi chính sách mật khẩu.
-- Xác minh `DaoAuthenticationProvider` sử dụng bộ mã hóa đã cấu hình, rồi kiểm chứng luồng HTTP với `MockMvc`/`WebTestClient`.
+- Explain the difference between a raw password, a stored hash, a salt, and matching.
+- Test `encode(...)`/`matches(...)` based on **behavior**, without relying on fixed hashes.
+- Write tests for valid passwords, wrong passwords, Unicode inputs, and two encodings with different salts.
+- Use `DelegatingPasswordEncoder` with the `{id}hash` format and understand the role of `upgradeEncoding(...)` when changing password policies.
+- Verify that `DaoAuthenticationProvider` uses the configured encoder, then verify the HTTP flow with `MockMvc`/`WebTestClient`.
 
-## 2. Hợp đồng của PasswordEncoder
+## 2. The PasswordEncoder Contract
 
-Trong Spring Security, giao diện `org.springframework.security.crypto.password.PasswordEncoder` cung cấp ba thao tác chính:
+In Spring Security, the `org.springframework.security.crypto.password.PasswordEncoder` interface provides three primary operations:
 
 ~~~java
 public interface PasswordEncoder {
@@ -42,48 +42,48 @@ public interface PasswordEncoder {
 }
 ~~~
 
-| Phương thức | Đầu vào | Kết quả và mục đích |
+| Method | Input | Output and Purpose |
 | --- | --- | --- |
-| `encode(rawPassword)` | Mật khẩu thô | Tạo hash để lưu, có thể chứa thông tin salt và tham số thuật toán |
-| `matches(rawPassword, encodedPassword)` | Mật khẩu thô người dùng nhập và **hash đã lưu** | `true` nếu mật khẩu hợp lệ với hash; `false` nếu không khớp đối với định dạng được encoder hỗ trợ |
-| `upgradeEncoding(encodedPassword)` | Hash hiện có | Cho biết hash có nên được tạo lại theo chính sách mã hóa hiện tại hay không |
+| `encode(rawPassword)` | Raw password | Produces a hash for storage, potentially embedding salt and algorithm parameters |
+| `matches(rawPassword, encodedPassword)` | Raw password entered by the user and **stored hash** | `true` if the password matches the hash; `false` if it does not match for formats supported by the encoder |
+| `upgradeEncoding(encodedPassword)` | Existing hash | Indicates whether the hash should be re-encoded under the current encoding policy |
 
-`PasswordEncoder` phục vụ **băm mật khẩu theo một chiều**, không cung cấp thao tác giải mã để khôi phục mật khẩu từ hash. Trong quy trình đăng nhập, mã nguồn phải truyền mật khẩu **thô** vào tham số thứ nhất của `matches(...)` và giá trị hash **được lưu từ trước** vào tham số thứ hai.
+`PasswordEncoder` performs **one-way password hashing**; it provides no decryption method to recover the password from a hash. During login, code must pass the **raw** password as the first argument to `matches(...)` and the **previously stored** hash as the second argument.
 
-Ví dụ kiểm tra đúng:
+Example of a proper check:
 
 ~~~java
 PasswordEncoder encoder = new BCryptPasswordEncoder();
 
 String rawPassword = "correct-password";
-String storedHash = encoder.encode(rawPassword); // Giả lập giá trị lưu DB.
+String storedHash = encoder.encode(rawPassword); // Simulates a value stored in the database.
 
 boolean allowed = encoder.matches("correct-password", storedHash); // true
 boolean denied = encoder.matches("wrong-password", storedHash);    // false
 ~~~
 
-Không viết `encoder.matches(encoder.encode(input), storedHash)`: tham số thứ nhất phải là **mật khẩu thô**, không phải hash mới. Cũng không dùng `encoder.encode(input).equals(storedHash)` để kiểm tra đăng nhập. Các cách này có thể từ chối mật khẩu đúng khi thuật toán dùng salt ngẫu nhiên.
+Never write `encoder.matches(encoder.encode(input), storedHash)`: the first argument must be the **raw password**, not a newly generated hash. Likewise, never use `encoder.encode(input).equals(storedHash)` to verify login. Both approaches will reject valid passwords whenever the algorithm uses a random salt.
 
-## 3. BCrypt, salt và lý do hash không cố định
+## 3. BCrypt, Salts, and Why Hashes Are Not Fixed
 
-BCrypt là một thuật toán băm mật khẩu có cơ chế salt và tham số chi phí tính toán (*work factor*). Salt giúp hai tài khoản dùng cùng mật khẩu không nhất thiết có cùng hash; độ khó tính toán khiến việc thử nhiều mật khẩu trở nên tốn kém hơn. BCrypt cũng thiết kế để có thể điều chỉnh chi phí theo năng lực phần cứng.
+BCrypt is a password-hashing algorithm with salting and a configurable computational cost (*work factor*). Salting ensures two accounts with the same password do not necessarily share the same hash; computational cost makes brute-forcing many candidate passwords expensive. BCrypt is also designed so its cost can be tuned as hardware improves.
 
 ~~~mermaid
 flowchart TD
-    A["Mật khẩu thô: correct-password"] --> B["BCryptPasswordEncoder.encode"]
-    B --> C["Tạo salt ngẫu nhiên cho lần encode này"]
-    C --> D["BCrypt với work factor đã cấu hình"]
-    D --> E["Hash A: lưu cùng dữ liệu salt/chi phí"]
-    A --> F["Một lần encode khác"]
-    F --> G["Salt khác"]
-    G --> H["Hash B: có thể khác Hash A"]
+    A["Raw password: correct-password"] --> B["BCryptPasswordEncoder.encode"]
+    B --> C["Generate random salt for this encode call"]
+    C --> D["BCrypt with configured work factor"]
+    D --> E["Hash A: stores salt and cost metadata"]
+    A --> F["Another encode call"]
+    F --> G["Different salt"]
+    G --> H["Hash B: can differ from Hash A"]
     E --> I["matches(correct-password, Hash A) = true"]
     H --> J["matches(correct-password, Hash B) = true"]
 ~~~
 
-Một chuỗi BCrypt thông thường có phần nhận dạng phiên bản, tham số chi phí và dữ liệu băm/salt được mã hóa. Đừng giả định toàn bộ cấu trúc hoặc prefix chi tiết luôn giống nhau giữa các thuật toán, phiên bản và cấu hình.
+A typical BCrypt string contains a version identifier, a cost parameter, and the encoded salt/hash data. Do not assume the full internal structure or detailed prefix is always identical across algorithms, versions, and configurations.
 
-Hai điều có thể cùng đúng:
+Two statements can both be true at the same time:
 
 ~~~text
 hashA != hashB
@@ -91,30 +91,30 @@ matches("correct-password", hashA) == true
 matches("correct-password", hashB) == true
 ~~~
 
-Vì vậy, **giá trị hash không phải kết quả mong đợi cố định** trong kiểm thử hành vi. Giá trị mong đợi chính là `matches(...)` trả đúng `true` hoặc `false`.
+Therefore, **the hash string itself is not a fixed expected value** in behavioral tests. The true expected behavior is that `matches(...)` returns `true` or `false` accurately.
 
-> Các ví dụ trong bài sử dụng mật khẩu giả dành riêng cho test. Ứng dụng thật cần quản lý mật khẩu, cấu hình encoder và thông tin xác thực theo chính sách bảo mật; không ghi mật khẩu thô hoặc header Authorization vào log.
+> The examples in this lesson use dummy passwords strictly for testing. Real applications must manage passwords, encoder configuration, and credentials according to security policy; never write raw passwords or Authorization headers to logs.
 
-## 4. Ma trận kiểm thử PasswordEncoder
+## 4. PasswordEncoder Test Matrix
 
-Trước khi viết test, hãy tách các trường hợp quan trọng:
+Before writing tests, separate the important cases:
 
-| Tình huống | Thiết lập | Assertion đúng |
+| Scenario | Setup | Proper Assertion |
 | --- | --- | --- |
-| Mật khẩu đúng | `storedHash = encoder.encode(raw)` | `encoder.matches(raw, storedHash)` là `true` |
-| Mật khẩu sai | Sử dụng lại hash của mật khẩu đúng | `encoder.matches(wrongRaw, storedHash)` là `false` |
-| Mật khẩu cùng nội dung được encode hai lần | Gọi `encode(raw)` hai lần | Mỗi hash đều phải xác minh được cùng `raw`; với BCrypt thông thường hash có salt khác nhau |
-| Hash tồn tại từ lần chạy trước hoặc từ database | Dùng hash do hệ thống lưu từ trước | Một encoder tương thích vẫn xác minh được mật khẩu thô |
-| Mật khẩu có Unicode hoặc khoảng trắng | Encode rồi kiểm tra lại đúng chuỗi | `matches(...)` không tự đổi nội dung, bỏ dấu hoặc `trim()` |
-| Mật khẩu bị thay đổi một ký tự | Dùng hash của chuỗi gốc | Kết quả `false` |
-| Hash dùng thuật toán/chi phí cũ | Dùng encoder phù hợp với định dạng cũ | Sau xác minh thành công, cân nhắc `upgradeEncoding(...)` |
-| Hash hỏng hoặc không thuộc định dạng hỗ trợ | Gọi decoder với dữ liệu không hợp lệ | Xử lý an toàn theo hợp đồng triển khai; có thể trả `false` hoặc báo lỗi định dạng |
+| Valid password | `storedHash = encoder.encode(raw)` | `encoder.matches(raw, storedHash)` is `true` |
+| Wrong password | Reuse the hash of the valid password | `encoder.matches(wrongRaw, storedHash)` is `false` |
+| Same password encoded twice | Call `encode(raw)` twice | Each hash must verify the same `raw`; with BCrypt, the hashes typically have different salts |
+| Existing hash from a previous run or database | Use a previously stored hash | A compatible encoder still verifies the raw password |
+| Password with Unicode or spaces | Encode then verify the exact same string | `matches(...)` does not silently alter characters, strip accents, or `trim()` |
+| Password altered by one character | Use the hash of the original string | Result is `false` |
+| Hash using an older algorithm or cost | Use an encoder compatible with the old format | After successful verification, consider `upgradeEncoding(...)` |
+| Corrupted hash or unsupported format | Invoke decoder/matcher with invalid data | Handled safely per implementation contract; may return `false` or report format errors |
 
-Trong test xác thực thật, ta nên tạo hash động từ mật khẩu đã biết và kiểm tra các tính chất của nó. Trường hợp cần cố định một hash đầu vào để kiểm thử **tương thích dữ liệu cũ** là ngoại lệ có chủ đích: test đó đang xác minh khả năng đọc định dạng lưu trữ cũ, chứ không assert rằng `encode(...)` mới phải trả về đúng chuỗi cố định.
+In real authentication tests, generate hashes dynamically from known passwords and assert their properties. Fixing an input hash intentionally to test **legacy data compatibility** is a deliberate exception: that test verifies the ability to read an old storage format, not that a fresh `encode(...)` call returns that fixed string.
 
-## 5. Kiểm thử BCryptPasswordEncoder bằng JUnit 5
+## 5. Testing BCryptPasswordEncoder with JUnit 5
 
-Đoạn sau là một lớp test độc lập, dùng JUnit Jupiter và AssertJ. Dependency cung cấp `BCryptPasswordEncoder` là Spring Security Crypto, thường đã nằm trong `spring-boot-starter-security`.
+The following is a standalone test class using JUnit Jupiter and AssertJ. The dependency providing `BCryptPasswordEncoder` is Spring Security Crypto, which is usually already included via `spring-boot-starter-security`.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -152,7 +152,7 @@ class PasswordEncoderComponentTest {
         String firstHash = encoder.encode(raw);
         String secondHash = encoder.encode(raw);
 
-        // BCrypt tạo salt mới cho mỗi lần encode.
+        // BCrypt generates a new salt for each encode call.
         assertThat(firstHash).isNotEqualTo(secondHash);
         assertThat(encoder.matches(raw, firstHash)).isTrue();
         assertThat(encoder.matches(raw, secondHash)).isTrue();
@@ -192,15 +192,15 @@ class PasswordEncoderComponentTest {
 }
 ~~~
 
-Điểm quan trọng là mọi assertion thành công đều gọi `matches(raw, storedHash)`. Hash được tạo **ngay trong test** để test không phụ thuộc vào salt do lần chạy trước sinh ra.
+The key point is that every success assertion calls `matches(raw, storedHash)`. Hashes are generated **inside the test** so the test never depends on a salt generated by an earlier run.
 
-Kiểm thử `firstHash != secondHash` phản ánh cách BCrypt tạo salt ngẫu nhiên. Về mặt toán học, xác suất hai lần dùng trùng salt là rất nhỏ nhưng không tuyệt đối bằng không; nếu hệ thống đặt yêu cầu kiểm thử không phụ thuộc xác suất, có thể bỏ assertion về hai chuỗi khác nhau và chỉ kiểm tra cả hai hash đều khớp.
+Asserting `firstHash != secondHash` reflects how BCrypt generates random salts. Mathematically, the probability of two calls picking the exact same salt is tiny but non-zero; if your system requires tests with zero probabilistic dependence, you can omit the inequality assertion and assert only that both hashes match.
 
-Test Unicode hoặc khoảng trắng không có nghĩa mọi ứng dụng nên cho phép mọi định dạng mật khẩu. Nó chứng minh encoder xử lý **đúng chuỗi đầu vào được truyền vào**. Quy tắc chuẩn hóa, độ dài tối đa và kiểm tra mật khẩu của hệ thống nên được quy định riêng và kiểm thử độc lập; không tự động `trim()` mật khẩu khi xác thực nếu chính sách không yêu cầu.
+Testing Unicode or whitespace does not mean every application should allow arbitrary password formats. It proves the encoder processes the **exact input string passed to it**. Normalization rules, maximum lengths, and password strength checks should be specified and tested independently; never automatically `trim()` passwords during authentication unless policy explicitly requires it.
 
-## 6. Sử dụng DelegatingPasswordEncoder và tiền tố {id}
+## 6. Using DelegatingPasswordEncoder and the {id} Prefix
 
-Ứng dụng có thể thay đổi thuật toán hoặc chi phí băm theo thời gian. Spring Security cung cấp `DelegatingPasswordEncoder` để chọn đúng bộ mã hóa dựa trên tiền tố nhận dạng thuật toán:
+Applications may change hashing algorithms or costs over time. Spring Security provides `DelegatingPasswordEncoder` to choose the right encoder based on an algorithm identifier prefix:
 
 ~~~text
 {bcrypt}<bcrypt-hash>
@@ -208,9 +208,9 @@ Test Unicode hoặc khoảng trắng không có nghĩa mọi ứng dụng nên c
 {argon2}<argon2-hash>
 ~~~
 
-Đây là cú pháp mô tả; dữ liệu sau tiền tố phụ thuộc từng encoder. Không tự ghép chuỗi như thế này trong code sản xuất nếu bộ mã hóa đã chịu trách nhiệm sinh định dạng lưu trữ.
+This is illustrative syntax; the payload after the prefix depends on each encoder. Never manually concatenate strings like this in production code when the encoder is already responsible for producing the storage format.
 
-Thông thường, có thể tạo encoder mặc định:
+Typically, you can create the default encoder:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -228,9 +228,9 @@ class PasswordConfiguration {
 }
 ~~~
 
-Trong cấu hình Spring Security phổ biến hiện nay, encoder do `PasswordEncoderFactories.createDelegatingPasswordEncoder()` tạo sẽ mã hóa mật khẩu mới bằng BCrypt, kèm prefix `{bcrypt}`. Khi `matches(...)`, nó dùng `{id}` trong hash đã lưu để chọn encoder tương ứng.
+In common modern Spring Security setups, the encoder returned by `PasswordEncoderFactories.createDelegatingPasswordEncoder()` encodes new passwords with BCrypt and attaches the `{bcrypt}` prefix. When calling `matches(...)`, it uses the `{id}` in the stored hash to pick the matching encoder.
 
-Ví dụ kiểm thử không phụ thuộc toàn bộ hash:
+Example test that does not depend on the entire hash:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -257,40 +257,40 @@ class DelegatingPasswordEncoderTest {
 }
 ~~~
 
-Assertion `startsWith("{bcrypt}")` kiểm tra **chính sách cấu hình thuật toán** hiện tại của factory. Nếu một ngày dự án cố ý chuyển thuật toán mã hóa mặc định, hãy cập nhật test chính sách cùng cấu hình. Đừng yêu cầu toàn bộ hash phía sau `{bcrypt}` cố định.
+Asserting `startsWith("{bcrypt}")` verifies the factory's current **algorithm policy**. If the project deliberately switches its default encoding algorithm later, update the policy test alongside the configuration. Never require the entire hash after `{bcrypt}` to be fixed.
 
-### Khi dữ liệu cũ không có {id}
+### When Legacy Data Lacks {id}
 
-Một hash BCrypt thuần thường bắt đầu bằng marker của BCrypt thay vì `{bcrypt}`. Nếu gửi hash không có tiền tố vào một `DelegatingPasswordEncoder` mặc định, encoder có thể không xác định được ID và báo lỗi. Những cách xử lý phù hợp tùy tình huống:
+A plain BCrypt hash usually starts with a BCrypt marker rather than `{bcrypt}`. Passing an unprefixed hash to a default `DelegatingPasswordEncoder` can prevent the encoder from identifying the ID and cause an error. Appropriate remedies depend on the situation:
 
-- Di chuyển dữ liệu lưu trữ cũ sang định dạng có `{id}` đúng với thuật toán ban đầu, sau khi xác minh nguồn gốc hash.
-- Xây dựng cơ chế tương thích được kiểm soát cho dữ liệu cũ, rồi loại bỏ khi chuyển đổi hoàn tất.
-- Sau đăng nhập thành công, tạo lại hash theo chính sách hiện tại nếu cần.
+- Migrate legacy stored hashes to include the `{id}` matching their original algorithm after verifying hash provenance.
+- Introduce a controlled compatibility fallback for legacy data, and remove it once migration is complete.
+- Re-encode hashes under the current policy after a successful login if needed.
 
-Không nên sửa lỗi bằng cách mặc định xem mọi hash không nhận diện được là mật khẩu thô hoặc tự động cho phép đăng nhập. Nếu sử dụng cơ chế fallback, phải kiểm thử những định dạng được phép một cách tường minh.
+Never fix this by defaulting unrecognized hashes to plaintext passwords or automatically allowing login. If using a fallback mechanism, test the permitted formats explicitly.
 
-### Nâng cấp chi phí mã hóa
+### Upgrading Encoding Cost
 
-`upgradeEncoding(...)` là tín hiệu gợi ý hash hiện tại có nên nâng cấp theo encoder đang cấu hình. Chẳng hạn, một hash BCrypt được tạo với work factor thấp hơn có thể cần được băm lại với chi phí mới. Việc mã hóa lại chỉ thực hiện được khi ứng dụng có mật khẩu thô hợp lệ, ví dụ **sau khi người dùng đăng nhập thành công**.
+`upgradeEncoding(...)` signals whether an existing hash should be upgraded according to the currently configured encoder. For example, a BCrypt hash created with a lower work factor may need re-hashing at a higher cost. Re-encoding is only possible when the application has the valid raw password, such as **right after a user logs in successfully**.
 
 ~~~java
 PasswordEncoder encoder = new BCryptPasswordEncoder(12);
 
-// storedHash: mật khẩu đã băm trước đây, được lấy từ kho lưu trữ.
+// storedHash: previously hashed password retrieved from storage.
 if (encoder.matches(rawPassword, storedHash)
         && encoder.upgradeEncoding(storedHash)) {
     String upgradedHash = encoder.encode(rawPassword);
-    // Lưu upgradedHash theo cơ chế cập nhật an toàn của ứng dụng.
+    // Save upgradedHash using the application's secure update mechanism.
 }
 ~~~
 
-Đoạn trên minh họa nhánh xử lý, không phải một chương trình độc lập vì `rawPassword` và `storedHash` đến từ luồng ứng dụng. Không tăng work factor tùy ý trong mọi lần chạy test; chi phí băm cao có thể làm tăng đáng kể thời gian chạy. Chọn mức phù hợp với tài nguyên và chính sách vận hành.
+This snippet illustrates the handling branch rather than a standalone program, since `rawPassword` and `storedHash` come from the application flow. Do not arbitrarily raise the work factor in every test run; high hashing cost can significantly slow down test execution. Pick a level suited to your resources and operational policy.
 
-## 7. Kiểm thử PasswordEncoder khi được DaoAuthenticationProvider sử dụng
+## 7. Testing PasswordEncoder When Used by DaoAuthenticationProvider
 
-Kiểm thử `PasswordEncoder` trực tiếp chỉ chứng minh `encode/matches` hoạt động đúng. Trong ứng dụng Servlet, `DaoAuthenticationProvider` thường gọi `UserDetailsService` để lấy hash và gọi `PasswordEncoder.matches(...)` để quyết định xác thực. Cần có một bài test đi qua provider để phát hiện lỗi **dùng sai encoder**, lưu sai định dạng hoặc chuyển nhầm mật khẩu.
+Testing `PasswordEncoder` directly only proves `encode/matches` works properly. In a Servlet application, `DaoAuthenticationProvider` calls `UserDetailsService` to fetch the hash and `PasswordEncoder.matches(...)` to decide authentication. You need a test going through the provider to catch bugs like **wiring the wrong encoder**, storing the wrong format, or passing the wrong password.
 
-Ví dụ sau dùng Spring Security thật, không mock `PasswordEncoder`:
+The following example uses real Spring Security without mocking `PasswordEncoder`:
 
 ~~~java
 import java.util.List;
@@ -363,17 +363,17 @@ class PasswordAuthenticationComponentTest {
 }
 ~~~
 
-Ở `setUp()`, hash được tạo động, cùng thuật toán và định dạng với cấu hình xác thực. `DaoAuthenticationProvider` nhận mật khẩu thô từ token chưa xác thực rồi tự kiểm tra bằng encoder. Test không cần biết giá trị hash, nhưng vẫn kiểm chứng được kết quả xác thực thực và authorities.
+In `setUp()`, the hash is generated dynamically using the exact same algorithm and format as the authentication configuration. `DaoAuthenticationProvider` takes the raw password from the unauthenticated token and verifies it using the encoder. The test never needs to know the hash value, yet it verifies both real authentication and authorities.
 
-> Ví dụ sử dụng constructor `DaoAuthenticationProvider(UserDetailsService)` của các phiên bản Spring Security hiện đại. Với bản cũ dùng API khởi tạo khác, cần điều chỉnh phần tạo provider theo phiên bản dự án.
+> The example uses the `DaoAuthenticationProvider(UserDetailsService)` constructor from modern Spring Security versions. For older versions with a different construction API, adjust provider creation to match your project version.
 
-**Khi nào nên mock PasswordEncoder?** Nếu đang kiểm tra riêng điều phối của một lớp tự viết, mock có thể hữu ích để xác nhận lớp truyền đúng tham số vào `matches(...)`. Tuy nhiên, mock kiểu `when(matches(any(), any())).thenReturn(true)` khiến test đăng nhập thành công ngay cả khi mật khẩu sai, không có ý nghĩa để khẳng định BCrypt hoặc cấu hình xác thực hoạt động. Với mục tiêu bài này, ưu tiên encoder thật.
+**When should you mock PasswordEncoder?** If you are testing only the orchestration of a custom class you wrote, mocking can help confirm that the class passes the right arguments to `matches(...)`. However, mocking like `when(matches(any(), any())).thenReturn(true)` makes login tests pass even with a wrong password, proving nothing about BCrypt or authentication configuration. For this lesson's goal, prefer a real encoder.
 
-## 8. Đưa kiểm thử đến tầng HTTP bằng spring-security-test
+## 8. Taking Tests to the HTTP Layer with spring-security-test
 
-Trong ứng dụng **Servlet**, kiểm thử qua `MockMvc` sẽ phát hiện thêm các lỗi như filter không được kích hoạt, sai `AuthenticationManager`, sai encoder được inject hoặc endpoint được mở ngoài ý muốn.
+In a **Servlet** application, testing through `MockMvc` catches additional bugs such as inactive filters, the wrong `AuthenticationManager`, the wrong injected encoder, or inadvertently exposed endpoints.
 
-Giả sử ứng dụng Spring Boot có `SecurityFilterChain` bật HTTP Basic; `/api/profile` tồn tại và yêu cầu đăng nhập; test context có tài khoản `lan` với password hash được tạo bằng encoder cùng cấu hình và mật khẩu thô `correct-password`. Khi đó:
+Suppose a Spring Boot application has a `SecurityFilterChain` enabling HTTP Basic; `/api/profile` exists and requires authentication; and the test context has user `lan` with a password hash created by the same configured encoder from raw password `correct-password`. Then:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -412,13 +412,13 @@ class PasswordHttpSecurityTest {
 }
 ~~~
 
-Đây là mẫu test tích hợp **phụ thuộc endpoint và cấu hình ứng dụng**; cần cung cấp các bean thực và test users như giả định. HTTP Basic thông thường trả `401 Unauthorized` khi mật khẩu không hợp lệ. Với form login có thể xảy ra chuyển hướng; cơ chế xác thực hoặc `AuthenticationEntryPoint` tùy chỉnh có thể dẫn đến mã HTTP khác. `403 Forbidden` thường phản ánh vấn đề phân quyền khi người dùng đã xác thực, hoặc các điều kiện bảo mật khác như CSRF.
+This is an integration test pattern **dependent on endpoints and application configuration**; you must provide real beans and test users as assumed. Standard HTTP Basic returns `401 Unauthorized` for invalid passwords. Form login may trigger redirects; custom authentication mechanisms or `AuthenticationEntryPoint` implementations can produce other HTTP codes. `403 Forbidden` usually reflects an authorization failure once authenticated, or other security conditions like CSRF.
 
-`@WithMockUser` và `user(...)` của `spring-security-test` cho phép kiểm tra endpoint với một `Authentication` đã được dựng sẵn. **Chúng bỏ qua bước kiểm tra mật khẩu thật.** Một test dùng `@WithMockUser(username = "lan")` có thể qua ngay cả khi dữ liệu hash trong hệ thống sai hoặc `PasswordEncoder` chưa được đăng ký đúng.
+`@WithMockUser` and `user(...)` from `spring-security-test` allow testing endpoints with a pre-built `Authentication`. **They bypass real password verification.** A test using `@WithMockUser(username = "lan")` can pass even if the stored hash is broken or `PasswordEncoder` is misregistered.
 
-### Với ứng dụng Reactive
+### With Reactive Applications
 
-Trong WebFlux, việc xác thực tên người dùng/mật khẩu có thể dùng `UserDetailsRepositoryReactiveAuthenticationManager` phối hợp với `ReactiveUserDetailsService` và `PasswordEncoder`. Kiểm thử qua `WebTestClient` giúp xác nhận request HTTP đi qua chuỗi bảo mật Reactive đã cấu hình:
+In WebFlux, username/password authentication can use `UserDetailsRepositoryReactiveAuthenticationManager` together with `ReactiveUserDetailsService` and `PasswordEncoder`. Testing with `WebTestClient` confirms HTTP requests pass through the configured Reactive security chain:
 
 ~~~java
 webTestClient.get()
@@ -429,38 +429,38 @@ webTestClient.get()
         .expectStatus().isUnauthorized();
 ~~~
 
-Đoạn này là phần thân của một bài test có `webTestClient` được gắn với ứng dụng Reactive, endpoint và HTTP Basic đã được cấu hình. Các tiện ích giả lập của `spring-security-test` dành cho WebFlux vẫn có ích để kiểm tra quyền, nhưng nếu muốn khẳng định `PasswordEncoder` thật được dùng, cần gửi dữ liệu đăng nhập qua cơ chế xác thực thực của ứng dụng.
+This snippet is the body of a test whose `webTestClient` is bound to a Reactive application with the endpoint and HTTP Basic configured. `spring-security-test` simulation utilities for WebFlux remain useful for testing permissions, but to confirm a real `PasswordEncoder` is in use, send credentials through the application's actual authentication mechanism.
 
-### JWT, OAuth2 và OIDC có dùng PasswordEncoder không?
+### Do JWT, OAuth2, and OIDC Use PasswordEncoder?
 
-`PasswordEncoder` chủ yếu phục vụ xác thực **mật khẩu được lưu dưới dạng hash**. Trong resource server xác minh JWT, `JwtDecoder` và validator chịu trách nhiệm xác minh token, chứ không tự động so khớp mật khẩu người dùng với hash từ `UserDetailsService`. Tương tự, các tiện ích `jwt()`, `oauth2Login()` và `oidcLogin()` giả lập ngữ cảnh người dùng/token để kiểm thử phân quyền; chúng không chứng minh bước xác thực mật khẩu hoặc luồng giao thức thật đã hoạt động.
+`PasswordEncoder` is primarily for authenticating **passwords stored as hashes**. In a resource server verifying JWTs, `JwtDecoder` and validators verify the token rather than matching a user password against a `UserDetailsService` hash. Similarly, `jwt()`, `oauth2Login()`, and `oidcLogin()` simulate user/token context for authorization testing; they do not prove that password verification or real protocol flows work.
 
-## 9. Những lỗi thường gặp
+## 9. Common Pitfalls
 
-**So sánh nguyên chuỗi BCrypt hash với một giá trị cố định.** Salt ngẫu nhiên có thể khiến `encode(...)` trả hash khác ở mỗi lần gọi. Test nên dựa vào `matches(...)`, trừ trường hợp chủ đích kiểm tra khả năng đọc một định dạng dữ liệu cũ.
+**Comparing a BCrypt hash string against a fixed constant.** Random salting can make `encode(...)` return a different hash on every call. Tests should rely on `matches(...)`, unless intentionally verifying compatibility with a legacy data format.
 
-**Hash lại mật khẩu nhập vào rồi so sánh bằng equals.** `encode(input).equals(storedHash)` có thể trả `false` dù mật khẩu đúng. Thay bằng `matches(input, storedHash)`.
+**Re-hashing the entered password and comparing with equals.** `encode(input).equals(storedHash)` can return `false` even for the right password. Use `matches(input, storedHash)` instead.
 
-**Truyền nhầm thứ tự tham số matches.** Hàm nhận mật khẩu thô trước, hash lưu trữ sau. Đảo vị trí có thể làm việc xác thực thất bại hoặc gây lỗi định dạng.
+**Passing arguments to matches in the wrong order.** The method takes the raw password first and the stored hash second. Swapping them breaks authentication or triggers format errors.
 
-**Không dùng cùng cấu hình encoder cho đăng ký và đăng nhập.** Dữ liệu được lưu ở định dạng này nhưng luồng xác thực dùng encoder khác hoặc thiếu `{id}` cần thiết sẽ khiến người dùng hợp lệ bị từ chối. Kiểm tra cả nhánh tạo hash và nhánh xác thực trong test tích hợp.
+**Using different encoder configurations for registration and login.** Storing hashes in one format while authenticating with another encoder or without required `{id}` prefixes causes valid users to be rejected. Test both the hash-creation branch and the authentication branch in integration tests.
 
-**Mock PasswordEncoder luôn trả true.** Một test như vậy không phát hiện được mật khẩu sai, hash không hợp lệ hoặc cấu hình encoder lỗi. Chỉ mock khi mục tiêu là kiểm tra một tương tác riêng, không phải chứng minh tính đúng của xác thực.
+**Mocking PasswordEncoder to always return true.** Such a test cannot detect wrong passwords, malformed hashes, or broken encoder configuration. Mock only when verifying a specific interaction, never to prove authentication correctness.
 
-**Dùng @WithMockUser để kết luận mật khẩu đã được kiểm tra.** Annotation này tạo sẵn `SecurityContext` cho kiểm thử phân quyền và bỏ qua mã xác thực mật khẩu. Dùng provider thật hoặc gửi yêu cầu HTTP với Basic/form login phù hợp.
+**Using @WithMockUser to conclude passwords are checked.** This annotation pre-populates `SecurityContext` for authorization testing and skips password verification code. Use a real provider or send HTTP requests with Basic/form login as appropriate.
 
-**Ghi password thô hoặc toàn bộ header Basic vào log.** Dữ liệu test nên dùng bí mật giả; log không nên chứa credentials thật. Test có thể xác minh thông điệp lỗi không vô tình trả mật khẩu.
+**Logging raw passwords or full Basic headers.** Test data should use dummy secrets; logs must never contain real credentials. Tests can also assert that error messages do not accidentally echo passwords.
 
-**Tăng work factor quá cao cho mọi test.** Mỗi lần gọi `encode/matches` BCrypt đều tiêu tốn CPU. Dùng encoder thật cho những test có giá trị kiểm chứng bảo mật, chọn chi phí phù hợp và không tạo hàng trăm phép băm không cần thiết trong test setup.
+**Setting the work factor too high for all tests.** Every BCrypt `encode/matches` call consumes CPU. Use the real encoder where security verification matters, choose a sensible cost, and avoid hundreds of unnecessary hashes in test setup.
 
-**Tự động loại bỏ khoảng trắng hoặc sửa chữ hoa/chữ thường.** Thay đổi chuỗi mật khẩu trước khi `matches(...)` có thể làm sai hợp đồng đăng nhập hoặc gây hành vi bất ngờ. Nếu ứng dụng có chính sách xử lý đầu vào cụ thể, hãy kiểm chứng chính sách đó riêng.
+**Silently trimming whitespace or altering case.** Modifying password strings before `matches(...)` can break the login contract or cause surprising behavior. If the application has a specific input-handling policy, verify that policy explicitly.
 
-## 10. Bài thực hành
+## 10. Practice Exercises
 
-1. Viết một test gọi `BCryptPasswordEncoder.encode("same-password")` hai lần. Kiểm chứng mỗi hash đều cho `matches("same-password", hash) == true`, rồi giải thích vì sao không cần lưu sẵn hash mẫu trong assertion.
-2. Dùng `PasswordEncoderFactories.createDelegatingPasswordEncoder()` tạo hash đăng ký và lưu nó vào `InMemoryUserDetailsManager`. Viết hai test qua `DaoAuthenticationProvider`: mật khẩu đúng được xác thực, mật khẩu sai nhận `BadCredentialsException`.
-3. Viết một test với mật khẩu có dấu và khoảng trắng đầu/cuối. Thử thay đổi một ký tự hoặc bỏ một khoảng trắng, rồi xác minh `matches(...)` từ chối.
-4. Giả lập dữ liệu BCrypt cũ được mã hóa với mức chi phí thấp hơn. Dùng `upgradeEncoding(...)` để xác định có cần nâng cấp và giải thích lúc nào có thể tạo hash mới.
-5. Kiểm tra một endpoint bảo vệ bằng `MockMvc` sử dụng `httpBasic(...)`. Thay test đó bằng `@WithMockUser` và nêu lý do test sau không phát hiện được cấu hình `PasswordEncoder` sai.
+1. Write a test that calls `BCryptPasswordEncoder.encode("same-password")` twice. Verify that each hash yields `matches("same-password", hash) == true`, then explain why assertions do not need a pre-stored sample hash.
+2. Use `PasswordEncoderFactories.createDelegatingPasswordEncoder()` to create a registration hash and store it in `InMemoryUserDetailsManager`. Write two tests through `DaoAuthenticationProvider`: a correct password authenticates, and a wrong password throws `BadCredentialsException`.
+3. Write a test using a password with diacritics and leading/trailing spaces. Change one character or drop one space, then verify `matches(...)` rejects it.
+4. Simulate legacy BCrypt data encoded with a lower cost factor. Use `upgradeEncoding(...)` to determine whether an upgrade is needed and explain when a new hash can safely be generated.
+5. Test a protected endpoint with `MockMvc` using `httpBasic(...)`. Replace it with `@WithMockUser` and explain why the second test fails to catch a misconfigured `PasswordEncoder`.
 
-Khi kiểm thử mật khẩu trong Spring Security, tiêu chí quan trọng là **mật khẩu đúng được chấp nhận, mật khẩu sai bị từ chối và định dạng hash có thể được xác minh theo cấu hình**. Lấy hành vi của `matches(...)` làm chuẩn giúp bộ kiểm thử ổn định trước salt ngẫu nhiên và vẫn phát hiện được các lỗi thực sự trong luồng xác thực.
+When testing passwords in Spring Security, the core criteria are **valid passwords are accepted, wrong passwords are rejected, and hash formats can be verified under the active configuration**. Anchoring tests on `matches(...)` keeps your test suite resilient to random salts while still catching real bugs in the authentication pipeline.

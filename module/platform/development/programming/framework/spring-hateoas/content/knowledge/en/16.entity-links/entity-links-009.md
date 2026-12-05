@@ -1,22 +1,22 @@
-# Kiểm thử EntityLinks
+# Testing EntityLinks
 
-`EntityLinks` là abstraction của Spring HATEOAS dùng để tạo liên kết đến resource theo kiểu entity và định danh của nó. Thay vì tham chiếu trực tiếp một controller và handler như `WebMvcLinkBuilder`, code có thể yêu cầu link đến item hoặc collection bằng class của resource. Cách này giúp assembler tập trung vào mô hình tài nguyên mà không phụ thuộc chặt vào tên controller.
+`EntityLinks` is a Spring HATEOAS abstraction used to create links to resources by entity type and identifier. Instead of directly referencing a controller and handler like `WebMvcLinkBuilder`, code can request a link to an item or collection using the resource's class. This lets assemblers focus on the resource model without tightly coupling to controller names.
 
-Vì link được suy ra từ mapping của controller, kiểm thử `EntityLinks` cần xác nhận cả hai điều: mapping được khai báo đúng để thư viện tìm thấy resource, và link tạo ra có URI/relation đúng như hợp đồng API. Kiểm thử unit với mock hữu ích để kiểm tra assembler gọi đúng abstraction; kiểm thử tích hợp với Spring context mới xác nhận được `EntityLinks` thật có thể phân giải mapping của ứng dụng.
+Because links are derived from controller mappings, testing `EntityLinks` must verify two things: that mappings are declared properly so the library finds the resource, and that generated links have the expected URIs and relations under the API contract. Unit tests with mocks help verify that an assembler calls the abstraction properly; integration tests with a Spring context confirm that real `EntityLinks` can resolve the application's mappings.
 
-## 1. EntityLinks làm gì?
+## 1. What does EntityLinks do?
 
-`EntityLinks` nằm trong package `org.springframework.hateoas.server`. Các thao tác phổ biến gồm:
+`EntityLinks` resides in the `org.springframework.hateoas.server` package. Common operations include:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 | --- | --- |
-| `linkToItemResource(Order.class, id)` | Tạo link đến một order cụ thể theo định danh |
-| `linkToCollectionResource(Order.class)` | Tạo link đến collection order |
-| `linkToSearchResource(Order.class, searchName, ...)` | Tạo link đến search resource được công bố cho kiểu resource, nếu controller có mapping tương ứng |
+| `linkToItemResource(Order.class, id)` | Creates a link to a specific order by identifier |
+| `linkToCollectionResource(Order.class)` | Creates a link to the orders collection |
+| `linkToSearchResource(Order.class, searchName, ...)` | Creates a link to a search resource exposed for the resource type, if the controller has a matching mapping |
 
-Các phương thức này trả về một `LinkBuilder`. Có thể gắn relation bằng `withSelfRel()` hoặc `withRel(...)`, rồi thêm link vào `EntityModel`, `CollectionModel` hoặc kiểu kế thừa `RepresentationModel`.
+These methods return a `LinkBuilder`. You can attach a relation with `withSelfRel()` or `withRel(...)`, then add the link to an `EntityModel`, `CollectionModel`, or a subtype of `RepresentationModel`.
 
-Ví dụ:
+Example:
 
 ```java
 Link item = entityLinks
@@ -28,11 +28,11 @@ Link collection = entityLinks
         .withRel("orders");
 ```
 
-`EntityLinks` thường được triển khai bởi `ControllerEntityLinks`, thành phần dò mapping controller để tìm nơi công bố resource. Controller cần chỉ rõ kiểu resource mà nó expose bằng `@ExposesResourceFor`.
+`EntityLinks` is commonly implemented by `ControllerEntityLinks`, which scans controller mappings to find where resources are exposed. Controllers must specify which resource type they expose using `@ExposesResourceFor`.
 
-## 2. Khai báo controller để EntityLinks tìm mapping
+## 2. Declaring a controller so EntityLinks finds mappings
 
-Ví dụ controller công bố resource `Order` tại `/orders`:
+Example controller exposing the `Order` resource at `/orders`:
 
 ```java
 import java.util.UUID;
@@ -66,13 +66,13 @@ class OrderController {
 }
 ```
 
-`@ExposesResourceFor(Order.class)` khai báo controller này đại diện cho resource `Order`. Mapping ở cấp lớp xác định đường dẫn collection; mapping item và path variable cung cấp đường dẫn đến một order cụ thể. Đây là thông tin để `ControllerEntityLinks` liên kết kiểu `Order` với endpoint tương ứng.
+`@ExposesResourceFor(Order.class)` declares that this controller represents the `Order` resource. The class-level mapping defines the collection path; the item mapping and path variable provide the path to a specific order. This metadata allows `ControllerEntityLinks` to associate the `Order` type with the corresponding endpoints.
 
-Trong ví dụ đầy đủ, cần import `java.util.List` và định nghĩa `Order`, `OrderService` theo ứng dụng. Các phương thức trả entity chỉ nhằm minh họa mapping; API thực tế thường trả DTO hoặc hypermedia representation để kiểm soát dữ liệu công khai.
+In a complete example, import `java.util.List` and define `Order` and `OrderService` for your application. Methods returning entities directly only illustrate mappings; real APIs typically return DTOs or hypermedia representations to control exposed data.
 
-## 3. Cấu hình HATEOAS trong test context
+## 3. Configuring HATEOAS in the test context
 
-Khi dùng Spring Boot với starter HATEOAS, cấu hình tự động thường đăng ký hạ tầng hypermedia cho ứng dụng. Nếu cấu hình Spring thuần, có thể bật hỗ trợ hypermedia bằng `@EnableHypermediaSupport`:
+When using Spring Boot with the HATEOAS starter, auto-configuration usually registers the hypermedia infrastructure for the application. In plain Spring configuration, you can enable hypermedia support with `@EnableHypermediaSupport`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -85,11 +85,11 @@ class HateoasConfiguration {
 }
 ```
 
-Kiểm thử tích hợp nên khởi tạo context có controller được đánh dấu `@ExposesResourceFor` và cấu hình HATEOAS tương ứng. Nếu chỉ mock `EntityLinks`, test không kiểm tra được việc phát hiện mapping, cách ghép path hoặc cấu hình thực tế.
+Integration tests should boot a context containing controllers annotated with `@ExposesResourceFor` and the corresponding HATEOAS configuration. If you only mock `EntityLinks`, tests cannot verify mapping discovery, path assembly, or actual configuration.
 
-## 4. Kiểm thử link item và collection bằng EntityLinks thật
+## 4. Testing item and collection links with real EntityLinks
 
-Với ứng dụng Spring Boot, có thể dùng `@SpringBootTest` để inject `EntityLinks` thật:
+In a Spring Boot application, you can use `@SpringBootTest` to inject a real `EntityLinks` bean:
 
 ```java
 import java.net.URI;
@@ -139,13 +139,13 @@ class EntityLinksIntegrationTest {
 }
 ```
 
-Các assertion kiểm tra relation và path thay vì cố định toàn bộ host, scheme hoặc port. Khi test chạy trong request context, URI có thể chứa origin của môi trường test; khi không có request context, cách tạo URI còn phụ thuộc cấu hình link builder. Nếu hợp đồng yêu cầu link tuyệt đối, hãy bổ sung assertion cho `uri.isAbsolute()`, scheme và host trong một test có base URI được cấu hình rõ ràng.
+The assertions check the relation and path rather than hardcoding the full host, scheme, or port. When tests run inside a request context, URIs may include the test environment's origin; without a request context, URI construction also depends on link builder configuration. If the contract requires absolute links, add assertions for `uri.isAbsolute()`, scheme, and host in a test with an explicitly configured base URI.
 
-Ví dụ giả định ứng dụng đã khởi tạo bean `EntityLinks`, controller `OrderController` và kiểu `Order`. Nếu test không tìm thấy mapping, hãy kiểm tra controller có nằm trong component scan/test context và có `@ExposesResourceFor(Order.class)` hay không.
+The example assumes the application initializes an `EntityLinks` bean, `OrderController`, and the `Order` type. If the test cannot find the mapping, verify that the controller is within component scan/test context and annotated with `@ExposesResourceFor(Order.class)`.
 
-## 5. Kiểm thử EntityLinks qua assembler
+## 5. Testing EntityLinks through an assembler
 
-Trong ứng dụng, assembler thường dùng `EntityLinks` để tạo link cho representation:
+In applications, assemblers commonly use `EntityLinks` to build links for representations:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -176,16 +176,16 @@ class OrderModelAssembler {
 }
 ```
 
-Có thể kiểm thử assembler theo hai mức:
+You can test the assembler at two levels:
 
-- Unit test mock `EntityLinks` để xác nhận assembler yêu cầu đúng resource type và ID, sau đó thêm các link nhận được vào model.
-- Integration test dùng `EntityLinks` thật để xác nhận mapping controller được phát hiện và URI được dựng đúng.
+- Unit tests mock `EntityLinks` to confirm the assembler requests the right resource type and ID, then adds the returned links to the model.
+- Integration tests use real `EntityLinks` to confirm controller mappings are discovered and URIs are built accurately.
 
-Hai mức test trả lời hai câu hỏi khác nhau. Unit test nhanh và cô lập, nhưng mock có thể được cấu hình trả về URI đúng ngay cả khi mapping thật bị sai. Integration test xác minh cấu hình và mapping thực tế, nhưng cần khởi tạo Spring context.
+These two test levels answer different questions. Unit tests are fast and isolated, yet mocks can be stubbed to return valid-looking URIs even when real mappings are broken. Integration tests verify actual configuration and mappings, at the cost of starting a Spring context.
 
-## 6. Unit test assembler với mock EntityLinks
+## 6. Unit testing an assembler with mocked EntityLinks
 
-Nếu chỉ muốn kiểm tra logic chuyển đổi của assembler, có thể mock `EntityLinks` và `LinkBuilder`. Ví dụ dùng Mockito:
+If you only want to verify the assembler's conversion logic, you can mock `EntityLinks` and `LinkBuilder`. Example using Mockito:
 
 ```java
 import java.util.UUID;
@@ -231,13 +231,13 @@ class OrderModelAssemblerTest {
 }
 ```
 
-`OrderFixture.orderWithId(...)` là fixture của dự án, cần tạo một order có đúng ID. Test này xác nhận assembler gọi `linkToItemResource` với `Order.class` và ID tương ứng, rồi gắn link `self` vào model. Do `EntityLinks` và `LinkBuilder` đều là mock, test này không xác nhận controller mapping thực tế.
+`OrderFixture.orderWithId(...)` is a project fixture that creates an order with the given ID. This test confirms the assembler calls `linkToItemResource` with `Order.class` and the matching ID, then attaches the `self` link to the model. Because both `EntityLinks` and `LinkBuilder` are mocks, this test does not verify actual controller mappings.
 
-Khi dùng Mockito với phiên bản Spring HATEOAS khác, cần kiểm tra kiểu trả về `LinkBuilder` trong dependency của dự án. Nếu API hoặc generic type thay đổi theo phiên bản, hãy điều chỉnh khai báo mock theo chữ ký thực tế thay vì ép kiểu không an toàn.
+When using Mockito across different Spring HATEOAS versions, check the exact return type of `LinkBuilder` in your project's dependencies. If APIs or generic types vary by version, adjust mock declarations to match the real signatures instead of using unsafe casts.
 
-## 7. Kiểm thử response HAL bằng MockMvc
+## 7. Testing HAL responses with MockMvc
 
-Kiểm thử `EntityLinks` ở mức context xác nhận URI builder, còn kiểm thử controller xác nhận link xuất hiện đúng trong response sau khi serialize. Với Spring MVC, dùng `MockMvc`:
+Testing `EntityLinks` at the context level verifies the URI builder, while testing the controller verifies that links appear properly in the serialized response. With Spring MVC, use `MockMvc`:
 
 ```java
 import java.util.UUID;
@@ -275,28 +275,28 @@ class OrderControllerHateoasTest {
 }
 ```
 
-Test cần có dữ liệu order tương ứng và service trả về resource đó. Nếu ứng dụng dùng database thật, có thể chuẩn bị dữ liệu trong fixture hoặc test setup; nếu dùng mock service, cấu hình service trả đúng order. Kiểm thử này đi qua controller, assembler, `EntityLinks` và HAL serializer nên phát hiện được lỗi ở nhiều lớp tích hợp.
+The test requires matching order data and a service that returns that resource. If the application uses a real database, prepare data via fixtures or test setup; if using a mocked service, stub the service to return the expected order. This test exercises the controller, assembler, `EntityLinks`, and HAL serializer, catching integration issues across multiple layers.
 
-## 8. Các trường hợp cần kiểm tra
+## 8. Cases to verify
 
-Một bộ test tốt cho `EntityLinks` nên bao phủ các tình huống sau:
+A thorough test suite for `EntityLinks` should cover the following scenarios:
 
-| Trường hợp | Điều cần xác nhận |
+| Scenario | What to assert |
 | --- | --- |
-| Item link | URI chứa đúng mapping item và ID |
-| Collection link | URI trỏ đến mapping collection, không gắn ID item |
-| Relation | `self` hoặc relation nghiệp vụ có giá trị đúng |
-| Controller exposure | Controller được đánh dấu `@ExposesResourceFor` cho đúng class |
-| Mapping thay đổi | Link mới phản ánh mapping thực tế sau khi cập nhật controller |
-| Context path | URI có prefix triển khai đúng nếu ứng dụng dùng context path |
-| HAL serialization | Link xuất hiện tại đúng vị trí `_links` trong response |
-| Resource không tồn tại | Endpoint xử lý 404 hoặc phản hồi theo chính sách API; không nhầm lỗi dữ liệu với lỗi dựng link |
+| Item link | URI contains the right item mapping and ID |
+| Collection link | URI points to the collection mapping without an item ID appended |
+| Relation | `self` or domain relation has the expected value |
+| Controller exposure | Controller is annotated with `@ExposesResourceFor` for the exact class |
+| Mapping changes | Updated links reflect the actual mapping after updating the controller |
+| Context path | URI includes the expected deployment prefix if the application uses a context path |
+| HAL serialization | Links appear under the proper `_links` location in the response |
+| Non-existent resource | Endpoint handles 404 or responds per API policy; do not confuse data errors with link-building errors |
 
-Nếu controller được đặt dưới `/api/v2/orders`, hãy kiểm tra link có prefix đó thay vì chỉ kiểm tra `/orders`. Nếu ứng dụng chạy sau reverse proxy, hãy kiểm thử forwarded headers theo cấu hình triển khai để link không lộ host nội bộ.
+If the controller is mounted under `/api/v2/orders`, assert that links include that prefix rather than only checking `/orders`. If the application runs behind a reverse proxy, test forwarded headers according to your deployment configuration so links do not expose internal hosts.
 
-## 9. Kiểm thử collection và item không cùng một loại link
+## 9. Testing that collection and item are distinct link types
 
-Một lỗi dễ gặp là tạo đúng link item nhưng dùng nhầm nó làm link collection. Có thể viết test riêng cho hai phương thức:
+A common mistake is generating a valid item link and mistakenly using it as a collection link. You can write a dedicated test for both methods:
 
 ```java
 @Test
@@ -316,33 +316,33 @@ void itemAndCollectionLinksHaveDifferentPaths() {
 }
 ```
 
-Test này xác nhận hai loại link được tạo từ hai API khác nhau và trỏ đến đúng cấp tài nguyên. Nếu mapping item của ứng dụng không dùng `/{id}` hoặc collection có prefix khác, cập nhật assertion theo hợp đồng thực tế.
+This test confirms that both link types are created from their respective APIs and point to the right resource level. If your application's item mapping does not use `/{id}` or the collection has a different prefix, update assertions to match the actual contract.
 
-## 10. Lỗi thường gặp khi kiểm thử EntityLinks
+## 10. Common pitfalls when testing EntityLinks
 
-**Chỉ mock EntityLinks rồi kết luận mapping đúng:** mock không chạy `ControllerEntityLinks`, vì vậy không phát hiện controller thiếu `@ExposesResourceFor` hoặc mapping sai. Hãy có ít nhất một integration test với bean thật.
+**Mocking EntityLinks and concluding mappings are valid:** mocks do not run `ControllerEntityLinks`, so they will not catch a controller missing `@ExposesResourceFor` or having a broken mapping. Include at least one integration test with the real bean.
 
-**Controller không nằm trong test context:** `EntityLinks` không tìm thấy controller nếu controller không được component scan hoặc không được import vào context. Kiểm tra cấu hình test và package scan.
+**Controller missing from the test context:** `EntityLinks` cannot find a controller if it is excluded from component scanning or not imported into the test context. Check test configuration and package scans.
 
-**Thiếu `@ExposesResourceFor`:** nếu controller không khai báo resource class, implementation mặc định có thể không biết controller đại diện cho kiểu entity nào. Đặt annotation trên controller phù hợp.
+**Missing `@ExposesResourceFor`:** if a controller does not declare its resource class, the default implementation cannot know which entity type the controller represents. Place the annotation on the appropriate controller.
 
-**So sánh toàn bộ URL tuyệt đối trong mọi môi trường:** host, port và scheme có thể khác giữa local, CI và production. Khi kiểm thử mapping, so sánh path và relation; chỉ kiểm tra origin khi test đã cấu hình base URI rõ ràng.
+**Comparing full absolute URLs across all environments:** host, port, and scheme may differ across local, CI, and production environments. When testing mappings, compare path and relation; only assert origin when the test explicitly configures a base URI.
 
-**Chỉ kiểm tra link tồn tại:** link có thể tồn tại nhưng sai ID hoặc sai relation. Xác nhận path, path variable và relation cụ thể.
+**Checking only that a link exists:** a link may exist yet carry the wrong ID or wrong relation. Assert the specific path, path variable, and relation.
 
-**Nhầm lỗi endpoint với lỗi link builder:** nếu `EntityLinks` tạo link đúng nhưng request theo link trả 404, kiểm tra handler mapping và dữ liệu riêng. Hai vấn đề cần assertion riêng.
+**Confusing endpoint errors with link builder errors:** if `EntityLinks` builds the right link but following that link returns 404, inspect handler mappings and data separately. These two concerns require separate assertions.
 
-## 11. Checklist kiểm thử
+## 11. Testing checklist
 
-- Controller khai báo `@ExposesResourceFor` với đúng kiểu resource.
-- HATEOAS được cấu hình trong Spring test context.
-- `EntityLinks` thật được inject trong integration test.
-- Item link chứa đúng ID và mapping.
-- Collection link trỏ đến collection endpoint.
-- Relation được gắn đúng và ổn định.
-- Assembler unit test xác nhận gọi đúng `EntityLinks` API.
-- MockMvc test xác nhận link được serialize trong HAL response.
-- Assertion tránh phụ thuộc host/port khi không cần kiểm tra origin.
-- Có kiểm thử riêng cho context path hoặc reverse proxy nếu ứng dụng triển khai theo mô hình đó.
+- Controller declares `@ExposesResourceFor` with the right resource type.
+- HATEOAS is configured in the Spring test context.
+- Real `EntityLinks` is injected in integration tests.
+- Item links contain the right ID and mapping.
+- Collection links point to the collection endpoint.
+- Relations are attached accurately and remain stable.
+- Assembler unit tests verify calls to the expected `EntityLinks` APIs.
+- MockMvc tests verify links are serialized in HAL responses.
+- Assertions avoid depending on host/port when origin is not under test.
+- Dedicated tests cover context paths or reverse proxies if deployed behind them.
 
-Kiểm thử `EntityLinks` cần xác nhận mối nối giữa kiểu resource, controller mapping và URI hypermedia mà client nhận được. Kết hợp unit test cho assembler với integration test dùng `EntityLinks` thật và kiểm thử HAL response sẽ giúp phát hiện cả lỗi logic dựng model lẫn lỗi cấu hình mapping trong ứng dụng Spring HATEOAS.
+Testing `EntityLinks` must verify the connection between resource types, controller mappings, and the hypermedia URIs clients receive. Combining unit tests for assemblers with integration tests using real `EntityLinks` and HAL response assertions catches both model-assembly bugs and mapping configuration errors in Spring HATEOAS applications.

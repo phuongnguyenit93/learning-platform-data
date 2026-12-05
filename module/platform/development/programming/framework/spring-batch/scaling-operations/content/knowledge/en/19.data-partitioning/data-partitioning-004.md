@@ -1,85 +1,85 @@
-# Chia theo file hoặc object
+# Partitioning by File or Object
 
-## 1. Bài toán: mỗi file hoặc object là một đơn vị công việc
+## 1. The Problem: Each File or Object as a Unit of Work
 
-Một pipeline Spring Batch phải nhập 3.000 file CSV từ hệ thống kế toán mỗi đêm. Nếu dùng một reader đọc lần lượt toàn bộ file, job có thể mất nhiều giờ dù máy còn CPU và database chưa bão hòa. Một hướng mở rộng tự nhiên là **chia dữ liệu theo file**: gán một hoặc nhiều file cho một partition và cho các worker xử lý những partition khác nhau.
+A Spring Batch pipeline must import 3,000 CSV files from an accounting system every night. If a single reader reads every file sequentially, the job can take hours even while the machine has spare CPU and the database is nowhere near saturation. A natural scaling direction is **file-based partitioning**: assigning one or more files to a partition and letting workers process distinct partitions concurrently.
 
-Với object storage như Amazon S3, Azure Blob Storage hoặc Google Cloud Storage, đơn vị có thể là **object** được nhận diện bởi bucket/container, key và phiên bản hoặc một định danh nội dung bất biến. Mô hình tương tự file, nhưng phát sinh thêm yêu cầu về quyền truy cập, network, thay đổi object và quản lý snapshot đầu vào.
+With object storage such as Amazon S3, Azure Blob Storage, or Google Cloud Storage, the unit can be an **object** identified by bucket/container, key, and version or an immutable content identifier. The model resembles local files, while adding requirements around access permissions, networking, object mutability, and input snapshot management.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, lựa chọn này phục vụ mục tiêu mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và xử lý phân tán. Hiệu quả cần được đánh giá bằng throughput, nút thắt tài nguyên, tính an toàn đa luồng, retry/restart và **độ chính xác của dữ liệu**, không chỉ số worker.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, this option serves the goal of scaling Spring Batch for large-data workloads via multi-threaded steps, parallel steps, partitioning, and distributed processing. Effectiveness must be judged by throughput, resource bottlenecks, thread safety, retry/restart behavior, and **data accuracy**, not merely by worker count.
 
-**Ý tưởng cốt lõi:** một `Partitioner` tạo các `ExecutionContext` khác nhau, mỗi context chỉ tới một file/object hoặc một nhóm file/object **không chồng lấn**. Mỗi worker `StepExecution` đọc đúng tập dữ liệu được giao, còn manager tổng hợp kết quả.
+**Core idea:** a `Partitioner` produces distinct `ExecutionContext`s, each pointing to a **non-overlapping** file/object or group of files/objects. Each worker `StepExecution` reads its exact assigned subset, and the manager aggregates the results.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn khi nào partition theo file/object tốt hơn một reader tuần tự hay multi-threaded step.
-2. Mô tả contract đầu vào: manifest, object key/version, checksum, kích thước và ownership.
-3. Dùng `MultiResourcePartitioner` hoặc `Partitioner` tùy biến cùng `@StepScope`/`ExecutionContext`.
-4. Phân biệt **số partition** với **số partition thực thi đồng thời**.
-5. Cân bằng file nhỏ/file lớn, tránh xử lý trùng, thực hiện restart an toàn.
-6. Chuyển từ local partitioning sang remote partitioning mà không nhầm local path với một URI truy cập được từ mọi worker.
+1. Decide when file/object partitioning outperforms a sequential reader or a multi-threaded step.
+2. Define the input contract: manifest, object key/version, checksum, size, and ownership.
+3. Use `MultiResourcePartitioner` or a custom `Partitioner` together with `@StepScope`/`ExecutionContext`.
+4. Distinguish **partition count** from **concurrently executing partitions**.
+5. Balance small vs. large files, prevent duplicate processing, and perform safe restarts.
+6. Transition from local partitioning to remote partitioning without mistaking a local path for a URI reachable by every worker.
 
-## 2. File, object và partition khác nhau thế nào?
+## 2. How Do Files, Objects, and Partitions Differ?
 
-| Khái niệm | Ví dụ | Điều cần phân biệt |
+| Concept | Example | Key distinction |
 | --- | --- | --- |
-| File trong filesystem | `/data/invoices/2026-11-26/part-001.csv` | Có thể chỉ truy cập được tại một host hoặc một shared mount |
-| Object storage object | `s3://finance-import/2026-11-26/part-001.csv` | Bucket + key chỉ vị trí logic; có thể bị overwrite nếu không khóa phiên bản |
-| Object version / immutable identifier | S3 `versionId` hoặc immutable object key | Cần pin nội dung cụ thể cho restart |
-| Partition | `file-001` kèm `ExecutionContext` chỉ tới input | Là đơn vị Spring Batch quản lý, không đồng nghĩa luôn đúng một file |
-| Worker `StepExecution` | `fileWorkerStep:file-001` | Trạng thái, counts và checkpoint riêng cho partition |
-| `gridSize` | `gridSize(4)` | Hint phân chia công việc; **không mặc nhiên bằng số file hoặc số worker** |
+| Filesystem file | `/data/invoices/2026-11-26/part-001.csv` | May only be reachable on one host or a shared mount |
+| Object storage object | `s3://finance-import/2026-11-26/part-001.csv` | Bucket + key identify a logical location; can be overwritten unless version-locked |
+| Object version / immutable identifier | S3 `versionId` or immutable object key | Must be pinned to exact content for restarts |
+| Partition | `file-001` with `ExecutionContext` pointing to input | Unit managed by Spring Batch; does not always mean strictly one file |
+| Worker `StepExecution` | `fileWorkerStep:file-001` | Dedicated status, counts, and checkpoint for the partition |
+| `gridSize` | `gridSize(4)` | Hint for splitting work; **does not automatically equal file count or worker count** |
 
-Một partition có thể chứa **một file**, **một object**, **nhiều file nhỏ**, hoặc một **vùng byte/record** của file lớn nếu định dạng hỗ trợ tách an toàn. Chọn đơn vị partition dựa trên tính độc lập, chi phí xử lý và khả năng restart.
+A single partition can contain **one file**, **one object**, **multiple small files**, or a **byte/record range** of a large file if the format supports safe splitting. Choose the partition unit based on independence, processing cost, and restartability.
 
-### Tại sao không nhất thiết dùng parallel steps?
+### Why Not Always Use Parallel Steps?
 
-Các file đều cần thực hiện cùng pipeline `read → process → write`, chỉ khác dữ liệu nguồn. Nếu tạo thủ công một flow và một step cho từng file, cấu hình job sẽ phình to và khó tự động điều chỉnh khi số file thay đổi. **Partitioning** cho phép tái sử dụng cùng một worker step, tạo nhiều `StepExecution` với input context khác nhau.
+All files run through the same `read → process → write` pipeline, differing only in source data. Manually creating one flow and one step per file bloats job configuration and makes adapting to changing file counts awkward. **Partitioning** reuses a single worker step, spawning multiple `StepExecution`s with distinct input contexts.
 
 ```mermaid
 flowchart TB
-    M["Manifest đầu vào bất biến"] --> P["Partitioner"]
+    M["Immutable input manifest"] --> P["Partitioner"]
     P --> C1["Context: file/object A"]
     P --> C2["Context: file/object B"]
     P --> C3["Context: file/object C"]
     C1 --> W1["Worker StepExecution A"]
     C2 --> W2["Worker StepExecution B"]
     C3 --> W3["Worker StepExecution C"]
-    W1 --> DB[("DB / output có idempotency")]
+    W1 --> DB[("DB / idempotent output")]
     W2 --> DB
     W3 --> DB
     W1 --> AG["Partition manager / aggregator"]
     W2 --> AG
     W3 --> AG
-    AG --> J["Job tiếp tục khi điều kiện hoàn tất đạt"]
+    AG --> J["Job proceeds when completion criteria are met"]
 ```
 
-Sơ đồ không hàm ý ba worker chạy đồng thời trong mọi cấu hình; executor, `PartitionHandler`, số partition và quota hạ tầng quyết định concurrency thực tế.
+The diagram does not imply three workers run concurrently in every configuration; the executor, `PartitionHandler`, partition count, and infrastructure quotas determine actual concurrency.
 
-## 3. Khi nào chọn chiến lược chia theo file/object?
+## 3. When Should You Choose File/Object Partitioning?
 
-| Workload | Chiến lược nên cân nhắc | Lý do |
+| Workload | Strategy to consider | Reason |
 | --- | --- | --- |
-| 500 file có kích thước gần tương đương, xử lý độc lập | Một file → một partition | Dễ lập danh sách, theo dõi và restart |
-| 100.000 file vài KB | Gộp nhiều file thành một partition | Giảm số `StepExecution`/task và chi phí mở file |
-| 3 file, mỗi file hàng trăm GB | Chia theo range/row group nếu định dạng cho phép | Một file/partition tạo quá ít concurrency |
-| File CSV có field chứa newline được quote | Tránh cắt byte tùy ý | Dễ rơi giữa một record và làm hỏng parser |
-| File `.gz` thông thường | Một file/partition hoặc đổi sang dạng splittable | Stream gzip phổ biến không thể nhảy byte tùy ý để giải nén độc lập |
-| Parquet/ORC có row groups hoặc dữ liệu phân vùng sẵn | Cân nhắc chia theo đơn vị block/row group hợp lệ | Tránh scan cả object nếu thư viện hỗ trợ đọc theo vùng |
-| Dữ liệu chỉ gồm những bảng DB lớn, không có file độc lập | Chia theo ID/range/key | File/object partitioning không phải cách phân chia tự nhiên |
-| Hai bộ dữ liệu có logic nghiệp vụ khác nhau | Parallel steps/flows | Chạy hai pipeline khác trách nhiệm, không phải các partition của cùng worker step |
+| 500 roughly equal-sized files, independent processing | One file → one partition | Easy to list, track, and restart |
+| 100,000 tiny files of a few KB each | Group multiple files into one partition | Reduces `StepExecution`/task count and file-open overhead |
+| 3 files, each hundreds of GB | Split by range/row group if format allows | One file/partition yields too little concurrency |
+| CSV files with quoted fields containing newlines | Avoid arbitrary byte slicing | Easy to slice mid-record and break the parser |
+| Standard `.gz` files | One file/partition or convert to splittable format | Conventional gzip streams cannot seek arbitrarily to decompress independently |
+| Parquet/ORC with row groups or pre-partitioned data | Consider splitting by valid block/row-group units | Avoids scanning the entire object when the library supports range reads |
+| Data consists solely of large DB tables, no independent files | Partition by ID/range/key | File/object partitioning is not the natural split |
+| Two datasets with different business logic | Parallel steps/flows | Runs two pipelines with different responsibilities, not partitions of the same worker step |
 
-**Điều kiện quan trọng:** partition phải **không bỏ sót và không chồng lấn**. Với mỗi input logical record cần xác định nó thuộc partition nào, và writer phải xử lý được tình huống replay sau khi worker/manager gặp lỗi.
+**Critical requirement:** partitions must **neither omit nor overlap**. For every logical input record, it must be clear which partition owns it, and the writer must handle replays after a worker or manager failure.
 
-## 4. Khóa đầu vào: đừng chỉ liệt kê folder rồi chạy
+## 4. Locking Down Inputs: Don't Just List a Folder and Run
 
-### 4.1. Dùng một manifest bất biến
+### 4.1. Use an Immutable Manifest
 
-Liệt kê `*.csv` ngay tại thời điểm worker chạy có thể khiến hai worker nhìn thấy tập file khác nhau nếu nhà cung cấp tiếp tục upload/đổi tên. Tốt hơn là tạo một **manifest của đợt chạy** trước khi bắt đầu partitioning.
+Listing `*.csv` right when workers run can cause two workers to see different file sets if a provider is still uploading or renaming files. It is much safer to create a **run manifest** before partitioning begins.
 
-Ví dụ manifest minh họa:
+Illustrative manifest example:
 
 ```json
 {
@@ -102,40 +102,40 @@ Ví dụ manifest minh họa:
 }
 ```
 
-Các checksum `example-*` chỉ là placeholder minh họa, **không phải digest hợp lệ**. Manifest thật cần chứa checksum được tạo và kiểm chứng đúng thuật toán, hoặc version bất biến phù hợp.
+The `example-*` checksums are illustrative placeholders only, **not valid digests**. A real manifest must store properly computed and verified checksums or appropriate immutable versions.
 
-Quy trình nên có:
+Recommended workflow:
 
-1. Nguồn ghi file/object vào vùng tạm, chỉ công bố khi upload hoàn tất.
-2. Bước chuẩn bị liệt kê input, kiểm tra schema/size/duplicate keys, chọn quy tắc sắp xếp.
-3. Ghi manifest bất biến, đặt ID/version riêng và persist ở nơi bền vững, có phân quyền.
-4. Truyền **manifest ID/URI** làm identifying `JobParameter` thích hợp; không đưa hàng nghìn file vào JobParameters.
-5. `Partitioner` đọc **cùng một manifest** khi job chạy và restart; không tự scan lại folder đang thay đổi.
-6. Mỗi `ExecutionContext` chỉ giữ thông tin nhỏ: file path/object key/version, partition ID, checkpoint tương ứng.
+1. Producer writes files/objects to a staging prefix and publishes only after upload completes.
+2. A preparation step enumerates inputs, validates schema/size/duplicate keys, and fixes a deterministic sort order.
+3. Write an immutable manifest with a dedicated ID/version and persist it in durable, access-controlled storage.
+4. Pass the **manifest ID/URI** as an identifying `JobParameter`; never stuff thousands of files into `JobParameters`.
+5. `Partitioner` reads **the exact same manifest** during initial execution and restarts; never re-scan a mutable folder.
+6. Each `ExecutionContext` stores only compact metadata: file path/object key/version, partition ID, and corresponding checkpoints.
 
-**Không đổi thứ tự manifest khi restart.** Với partition name đánh số `file-00001`, nếu đầu vào thứ nhất thay từ file A sang file B, Spring Batch có thể gắn checkpoint của A vào B vì tên partition không đổi. Tên partition phải ổn định gắn với cùng đơn vị công việc suốt vòng đời JobInstance.
+**Never alter manifest ordering on restart.** With numbered partition names like `file-00001`, if the first input switches from file A to file B, Spring Batch will apply A's checkpoint to B because the partition name stayed the same. Partition names must remain stably bound to the same unit of work throughout the `JobInstance` lifecycle.
 
-### 4.2. Object key và object version
+### 4.2. Object Keys and Object Versions
 
-Một object ở `s3://bucket/key` không nhất thiết có nội dung bất biến. Khi source overwrite cùng key, worker restart có thể đọc dữ liệu khác. Vì vậy:
+An object at `s3://bucket/key` does not inherently have immutable content. When the source overwrites the same key, a restarted worker could read different data. Therefore:
 
-- Khi storage hỗ trợ, **pin version ID** hoặc immutable object generation.
-- Nếu không có versioning, dùng quy ước **immutable key** và ngăn overwrite trong chính sách upload.
-- Ghi nhận size, checksum tin cậy hoặc metadata verification để phát hiện đầu vào đã thay.
-- Không dùng **ETag như SHA-256 hay MD5 toàn bộ object** một cách mặc định. Ví dụ S3 ETag của multipart upload hoặc một số chế độ mã hóa **không phải MD5 toàn object**.
-- Nếu input thay đổi sau khi một partition đã commit, **không restart âm thầm** như thể dữ liệu vẫn giống cũ; cần báo lỗi và quyết định một JobInstance mới/correction workflow.
+- When storage supports it, **pin the version ID** or immutable object generation.
+- If versioning is unavailable, enforce **immutable keys** and block overwrites via upload policies.
+- Record size, trusted checksums, or verification metadata to detect altered inputs.
+- Do not assume **ETag equals a full-object SHA-256 or MD5**. For instance, S3 ETags for multipart uploads or certain encryption modes **are not full-object MD5s**.
+- If input changes after a partition has committed, **do not silently restart** as though the data were unchanged; fail explicitly and trigger a new `JobInstance` or correction workflow.
 
-Với S3, kết quả đọc phiên bản cụ thể còn phụ thuộc permission `GetObjectVersion` nếu sử dụng version ID. Với GCS/Azure, dùng cơ chế generation/version tương ứng của nhà cung cấp; không giả định tất cả dịch vụ dùng chung tên field.
+With S3, reading a specific version also requires the `GetObjectVersion` permission when using version IDs. With GCS/Azure, use the provider's corresponding generation/version mechanism; never assume all providers share identical field names.
 
-## 5. Tạo partition theo file với MultiResourcePartitioner
+## 5. Partitioning Files with MultiResourcePartitioner
 
-Spring Batch cung cấp `MultiResourcePartitioner`, nhận một mảng `Resource[]` rồi tạo **một partition cho mỗi resource**. Mỗi partition có `ExecutionContext` chứa tên/vị trí file theo một key (mặc định `fileName`); định danh partition có dạng `partition0`, `partition1`, ...
+Spring Batch provides `MultiResourcePartitioner`, which takes a `Resource[]` array and creates **one partition per resource**. Each partition gets an `ExecutionContext` containing the filename/location under a key (`fileName` by default); partition identifiers take the form `partition0`, `partition1`, ...
 
-**Chi tiết dễ nhầm:** phương thức `MultiResourcePartitioner.partition(int gridSize)` **bỏ qua `gridSize`**. Nếu truyền 250 resource, nó có thể tạo 250 partition dù `gridSize(4)`; việc **chạy đồng thời** vẫn phụ thuộc `PartitionHandler` và executor. Muốn gộp 250 file thành bốn nhóm, phải có `Partitioner` tùy biến.
+**Commonly misunderstood detail:** `MultiResourcePartitioner.partition(int gridSize)` **ignores `gridSize`**. If you pass 250 resources, it creates 250 partitions even with `gridSize(4)`; **concurrent execution** still depends on `PartitionHandler` and the executor. To bundle 250 files into four groups, you need a custom `Partitioner`.
 
-### 5.1. Cấu hình resource partitioner
+### 5.1. Configuring the Resource Partitioner
 
-Ví dụ cho file đã được chuẩn bị trên filesystem và có thể truy cập từ worker **cùng JVM/host**:
+Example for files already staged on a filesystem accessible to workers in **the same JVM/host**:
 
 ```java
 @Bean("invoiceFilePartitioner")
@@ -149,11 +149,11 @@ Partitioner invoiceFilePartitioner(
 }
 ```
 
-Ví dụ này giúp hiểu API; **không nên dựa vào wildcard scan động để restart production**. Trong hệ thống thật, nguồn `Resource[]` nên được dựng từ manifest đã chốt và được kiểm tra trùng lặp, có quy tắc sắp xếp ổn định và xác minh file không đổi.
+This example helps explain the API; **do not rely on dynamic wildcard scanning for production restarts**. In a real system, `Resource[]` should be constructed from a frozen manifest, checked for duplicates, sorted deterministically, and verified unchanged.
 
-### 5.2. StepScope đọc file thuộc partition
+### 5.2. @StepScope Reader for a Partition's File
 
-`ExecutionContext` của từng worker partition được bind khi worker bắt đầu bằng SpEL. Với reader dành cho CSV, khai báo `@StepScope` để mỗi `StepExecution` có reader instance riêng:
+Each worker partition's `ExecutionContext` is bound via SpEL when the worker starts. For a CSV reader, declare `@StepScope` so every `StepExecution` gets its own reader instance:
 
 ```java
 @Bean("invoiceFileReader")
@@ -174,17 +174,17 @@ FlatFileItemReader<Invoice> invoiceFileReader(
 }
 ```
 
-Đoạn code dành cho **Spring Batch 5.x và cú pháp builder tương ứng**; import, `Invoice` record và dependency được lược bỏ. `@StepScope` yêu cầu step scope được đăng ký (Spring Batch/Spring Boot configuration thông thường hỗ trợ). StepScope là **theo StepExecution**, không phải tạo bean riêng cho mỗi `Thread` của multi-threaded step.
+This code targets **Spring Batch 5.x and its builder syntax**; imports, the `Invoice` record, and dependencies are omitted. `@StepScope` requires step scope registration (standard Spring Batch/Spring Boot configuration provides this). StepScope is **per StepExecution**, not per `Thread` in a multi-threaded step.
 
-**Cần xác minh kiểu giá trị thực:** `MultiResourcePartitioner` ghi thông tin filename dưới dạng chuỗi, và Spring có thể chuyển chuỗi resource location thành `Resource` thông qua property conversion. Tùy đường dẫn và cách tạo `Resource[]`, sử dụng `String fileName` rồi chuyển sang `FileSystemResource`/`UrlResource` rõ ràng có thể dễ kiểm soát hơn. Hãy kiểm thử với đúng các URI của môi trường, đặc biệt Windows/Linux và filesystem mount.
+**Verify actual value types:** `MultiResourcePartitioner` stores the filename as a string, and Spring can convert a resource location string into a `Resource` via property conversion. Depending on paths and how `Resource[]` is built, injecting `String fileName` and explicitly creating `FileSystemResource`/`UrlResource` can offer tighter control. Test with real environment URIs, especially across Windows/Linux and filesystem mounts.
 
-Một reader có state được checkpoint cần hỗ trợ `ItemStream` đúng; `FlatFileItemReader` hỗ trợ trạng thái dòng khi được cấu hình phù hợp. Không tắt `saveState` tùy ý nếu yêu cầu restart tại vị trí đã commit.
+A checkpointed stateful reader must properly implement `ItemStream`; `FlatFileItemReader` supports line-count state when configured appropriately. Do not disable `saveState` arbitrarily if restarts must resume from the last committed position.
 
-## 6. Partitioner tùy biến từ manifest để giữ identity ổn định
+## 6. Custom Partitioner from a Manifest for Stable Identity
 
-`MultiResourcePartitioner` thuận tiện nhưng khi có object storage, manifest gộp nhóm, ID nghiệp vụ hoặc cần kiểm tra version, hãy tự triển khai `Partitioner`.
+`MultiResourcePartitioner` is convenient, but when dealing with object storage, grouped manifests, business IDs, or version checks, implement a custom `Partitioner`.
 
-**Mẫu thiết kế:** mỗi entry trong manifest có ID duy nhất và bất biến; `Partitioner` chỉ chuyển entry thành `ExecutionContext`, không đọc toàn bộ nội dung file.
+**Design pattern:** each manifest entry has a unique, immutable ID; `Partitioner` simply turns each entry into an `ExecutionContext` without reading file contents.
 
 ```java
 record ManifestFile(String partitionId, String absolutePath) {}
@@ -215,11 +215,11 @@ final class FrozenManifestPartitioner implements Partitioner {
 }
 ```
 
-Ở đây `gridSize` là hint của framework nhưng **partitioner tự quyết định số partition**. Nếu manifest có 12 file, phương thức tạo 12 context, không chia được nội dung của một file thành bốn chỉ vì `gridSize=4`.
+Here `gridSize` is a framework hint, while **the partitioner itself decides the partition count**. If the manifest has 12 files, the method creates 12 contexts—it cannot split a single file's contents into four just because `gridSize=4`.
 
-Trong production, danh sách `ManifestFile` phải được đọc từ **manifest bất biến đã xác minh** (manifest ID là JobParameter), không hard-code trong mã. Các ID ví dụ `file-00001` phải được giữ ổn định; có thể dùng ID được gán khi tạo manifest hoặc giá trị được tạo deterministically từ identity object. Nếu ID dựa trên hash key, phải tránh collision và ký tự gây vấn đề trong tên step.
+In production, the `ManifestFile` list must be loaded from a **verified immutable manifest** (with manifest ID as a `JobParameter`), not hardcoded. IDs such as `file-00001` must stay stable; use IDs assigned when creating the manifest or deterministically derived from object identity. If IDs are derived from hashed keys, prevent collisions and characters that cause issues in step names.
 
-### 6.1. Dùng path từ context với reader riêng
+### 6.1. Using the Context Path in a Dedicated Reader
 
 ```java
 @Bean
@@ -240,17 +240,17 @@ FlatFileItemReader<Invoice> invoiceReaderFromManifest(
 }
 ```
 
-**Phạm vi đường dẫn:** `FileSystemResource` phù hợp với file local/shared mount; nó **không tự mở URI S3/Azure/GCS**. Với object storage, cần một resource/reader adapter được hỗ trợ hoặc SDK client, và reader phải thực hiện đúng checkpoint/close/seek hoặc reopen trên phiên bản object đã khóa.
+**Path scope:** `FileSystemResource` suits local/shared-mount files; it **cannot directly open S3/Azure/GCS URIs**. For object storage, use a supported resource/reader adapter or SDK client, and ensure the reader handles checkpoint/close/seek or reopens against the pinned object version.
 
-### 6.2. Ưu tiên context nhỏ
+### 6.2. Keep Contexts Small
 
-Không đưa toàn bộ manifest, list hàng trăm nghìn file, raw credential hoặc payload dữ liệu vào mỗi `ExecutionContext`. Context được persist trong `JobRepository` và cần có serializer/giới hạn kích thước tương ứng. Nên lưu `manifestId`, `partitionId`, `objectKey`, `versionId`, `size`, `offset` hoặc reference nhỏ gọn. Secret được cấp qua identity/secret provider ở runtime, không persist.
+Never place an entire manifest, lists of hundreds of thousands of files, raw credentials, or data payloads inside each `ExecutionContext`. Contexts are persisted in `JobRepository` and subject to serialization and size limits. Store compact references such as `manifestId`, `partitionId`, `objectKey`, `versionId`, `size`, or `offset`. Supply secrets at runtime via an identity/secret provider, never persisted.
 
-## 7. Ghép partitioner vào một step chạy cục bộ
+## 7. Wiring the Partitioner into a Local Step
 
-Ví dụ sau dùng **Spring Batch 5.x** với `StepBuilder`, `ThreadPoolTaskExecutor` và cùng một worker step. Reader `@StepScope` đọc file từ context; writer nghiệp vụ phải được khai báo riêng và xử lý idempotent.
+The following example uses **Spring Batch 5.x** with `StepBuilder`, `ThreadPoolTaskExecutor`, and a shared worker step. The `@StepScope` reader loads the file from context; the business writer must be declared separately and handle writes idempotently.
 
-### 7.1. Worker step
+### 7.1. Worker Step
 
 ```java
 @Bean("invoiceFileWorkerStep")
@@ -269,9 +269,9 @@ Step invoiceFileWorkerStep(
 }
 ```
 
-Ở đây, `chunk(100)` là tối đa 100 item/chunk, **không** phải 100 partition hoặc 100 thread. Writer phải dùng `invoiceId`/`sourceVersion` hoặc khóa nghiệp vụ phù hợp để tránh ghi trùng khi một partition retry/restart. Reader step-scoped tách vị trí đọc của mỗi `StepExecution`.
+Here `chunk(100)` means at most 100 items per chunk—**not** 100 partitions or 100 threads. The writer must use `invoiceId`/`sourceVersion` or an appropriate business key to prevent duplicate writes when a partition retries/restarts. The step-scoped reader isolates the read position per `StepExecution`.
 
-### 7.2. Partition manager step
+### 7.2. Partition Manager Step
 
 ```java
 @Bean("filePartitionExecutor")
@@ -300,291 +300,291 @@ Step invoiceFileManagerStep(
 }
 ```
 
-Ví dụ này dùng `MultiResourcePartitioner` ở mục 5 nếu inject `invoiceFilePartitioner`, và có thể đổi sang `FrozenManifestPartitioner` nếu thay bean tương ứng. Với `MultiResourcePartitioner`, `gridSize=4` **không giới hạn số file/partition được sinh**. `ThreadPoolTaskExecutor` có tối đa bốn worker xử lý các partition **cục bộ** trong một JVM; 20 task chờ không phải 20 partition đang chạy.
+This example uses `MultiResourcePartitioner` from section 5 when injecting `invoiceFilePartitioner`, and can switch to `FrozenManifestPartitioner` by swapping the bean. With `MultiResourcePartitioner`, `gridSize=4` **does not limit the number of files/partitions created**. `ThreadPoolTaskExecutor` runs up to four workers **locally** inside one JVM; 20 queued tasks do not mean 20 concurrently running partitions.
 
-**Lưu ý API theo phiên bản:** Mẫu `chunk(100, transactionManager)` áp dụng Spring Batch 5.x. Ở Spring Batch 6.x, chunk builder và package của một số hạ tầng đã thay đổi (ví dụ có dạng `chunk(100).transactionManager(transactionManager)`); hãy đối chiếu dependency và documentation trước khi copy code. Bản chất `Partitioner → ExecutionContext → worker StepExecution` vẫn giữ nguyên.
+**API version note:** `chunk(100, transactionManager)` applies to Spring Batch 5.x. In Spring Batch 6.x, chunk builder signatures and certain infrastructure packages changed (e.g., `chunk(100).transactionManager(transactionManager)`); verify dependencies and documentation before copying code. The `Partitioner → ExecutionContext → worker StepExecution` flow remains unchanged.
 
-### 7.3. Một file lớn khác gì nhiều file nhỏ?
+### 7.3. How Does One Huge File Differ from Many Small Files?
 
-`MultiResourcePartitioner` tạo một partition mỗi resource, nên một file 40 GB cùng 99 file 10 MB có thể khiến **một worker trở thành critical path**. Thêm worker pool lớn không giúp file 40 GB hoàn thành nhanh nếu nó vẫn là một partition đơn lẻ. Cần xem mục 9 về balancing và khả năng tách an toàn file lớn.
+`MultiResourcePartitioner` creates one partition per resource, so one 40 GB file alongside 99 files of 10 MB can make **a single worker the critical path**. Growing the worker thread pool will not finish the 40 GB file any faster if it remains a single partition. See section 9 on load balancing and safely splitting large files.
 
-## 8. Local partitioning so với remote partitioning
+## 8. Local Partitioning vs. Remote Partitioning
 
-| Tiêu chí | Local partitioning | Remote partitioning |
+| Criterion | Local partitioning | Remote partitioning |
 | --- | --- | --- |
-| Worker chạy ở đâu? | Các thread trong một JVM/ứng dụng | Các tiến trình hoặc node khác |
-| Cách phân công | `TaskExecutorPartitionHandler` | Middleware/adapter và `PartitionHandler` remote |
-| Truy cập file local | Có thể dùng path chung trong cùng host | Không bảo đảm worker khác host nhìn thấy path đó |
-| Input object storage | Mỗi worker dùng storage client phù hợp | Mỗi worker cần endpoint, IAM/credential và network |
-| Metadata | `JobRepository` theo mô hình Spring Batch | Cần thiết kế quyền và truy cập repository theo kiến trúc remote |
-| Recovery | `StepExecution`/checkpoint trên cùng hạ tầng | Thêm lỗi broker, worker timeout và correlation |
-| Giới hạn scaling | CPU/RAM/IOPS của một JVM/host | Nhiều node, nhưng phụ thuộc broker, DB và object storage |
+| Where do workers run? | Threads in a single JVM/application | Separate processes or nodes |
+| Dispatch mechanism | `TaskExecutorPartitionHandler` | Middleware/adapters and a remote `PartitionHandler` |
+| Local file access | Can use shared local paths on the same host | Other hosts are not guaranteed to see that path |
+| Object storage input | Each worker uses an appropriate storage client | Every worker needs endpoints, IAM/credentials, and network access |
+| Metadata | `JobRepository` per Spring Batch model | Must design repository permissions and access for remote architecture |
+| Recovery | `StepExecution`/checkpoints on the same infrastructure | Adds broker failures, worker timeouts, and correlation |
+| Scaling ceiling | CPU/RAM/IOPS of a single JVM/host | Multiple nodes, still bounded by broker, DB, and object storage |
 
-Ví dụ **không nên làm**: manager trên host A đưa `/tmp/orders-001.csv` vào context, worker trên host B nhận partition rồi cố mở cùng đường dẫn. `/tmp` của hai máy không phải cùng file. Các phương án hợp lệ:
+Example of **what not to do**: the manager on host A puts `/tmp/orders-001.csv` into the context, and a worker on host B picks up the partition and tries to open that path. `/tmp` on two machines is not the same file. Valid options:
 
-- Đặt file ở **shared filesystem** có mount path nhất quán và quyền truy cập đúng.
-- Tải file về worker theo **object key + version ID** trước khi xử lý, ghi local staging riêng và xóa khi hoàn tất.
-- Dùng reader streaming qua SDK/object protocol, hỗ trợ retry/seek/checkpoint theo contract.
+- Store files on a **shared filesystem** with consistent mount paths and proper permissions.
+- Download the file to the worker by **object key + version ID** prior to processing, write to local worker staging, and clean up afterward.
+- Stream directly via an SDK/object protocol reader supporting retry/seek/checkpoint per contract.
 
-Khi chuyển sang remote partitioning, không tự gửi Java `Resource` hoặc stream đang mở qua message. Gửi **định danh nhỏ, có thể serialize** và cho worker tự mở đúng đối tượng theo storage contract. Không đặt credential trong `ExecutionContext` hay message.
+When moving to remote partitioning, never send a Java `Resource` or an open stream over messages. Send **small, serializable identifiers** and let each worker open the target object under the storage contract. Never place credentials in `ExecutionContext` or messages.
 
-## 9. Cân bằng tải: số file không bằng lượng công việc
+## 9. Load Balancing: File Count Does Not Equal Workload
 
-Giả sử 100 file có kích thước khác nhau:
+Suppose 100 files vary widely in size:
 
-| Nhóm | Số file | Kích thước mỗi file | Tổng dung lượng |
+| Group | File count | Size per file | Total size |
 | --- | ---: | ---: | ---: |
-| Nhỏ | 80 | 5 MB | 400 MB |
-| Trung bình | 18 | 200 MB | 3.600 MB |
-| Lớn | 2 | 10 GB | 20 GB |
-| **Tổng** | **100** | — | **~24 GB** |
+| Small | 80 | 5 MB | 400 MB |
+| Medium | 18 | 200 MB | 3,600 MB |
+| Large | 2 | 10 GB | 20 GB |
+| **Total** | **100** | — | **~24 GB** |
 
-Nếu mỗi file là một partition, đa số partition nhỏ hoàn tất sớm nhưng hai file 10 GB chiếm worker lâu. `gridSize(16)` không tự chia hai file 10 GB thành 16 phần.
+If each file is one partition, most small partitions finish quickly while the two 10 GB files tie up workers for a long time. `gridSize(16)` will not automatically split the two 10 GB files into 16 parts.
 
-### 9.1. Gộp nhiều file nhỏ vào một partition
+### 9.1. Grouping Multiple Small Files into One Partition
 
-Với 50.000 file vài KB, mỗi file/partition có thể tạo quá nhiều `StepExecution`, transaction metadata và open/close file overhead. Giải pháp:
+With 50,000 tiny files of a few KB each, one partition per file generates excessive `StepExecution`s, transaction metadata, and file open/close overhead. Solution:
 
-1. Sắp xếp manifest theo ID bất biến.
-2. Gom các file thành nhóm có tổng bytes hoặc số record ước lượng tương đương.
-3. Mỗi partition giữ **groupId** và manifest URI, thay vì cả nghìn đường dẫn trong `ExecutionContext`.
-4. Worker xử lý nhóm theo thứ tự **deterministic** để checkpoint/restart rõ ràng.
-5. Đặt số group nhiều hơn số worker một chút để có cơ hội cân bằng nhưng không quá nhiều tới mức metadata trở thành bottleneck.
+1. Sort the manifest by immutable ID.
+2. Pack files into groups with roughly equal total bytes or estimated record counts.
+3. Have each partition store a **groupId** and manifest URI instead of thousands of paths in `ExecutionContext`.
+4. Have the worker process the group in **deterministic** order so checkpoints and restarts remain clean.
+5. Pick slightly more groups than workers to allow dynamic balancing without creating so many that metadata becomes the bottleneck.
 
-Ví dụ 50.000 file nhỏ chia thành 200 groups, executor 8 worker; **200 partitions** là số đơn vị có checkpoint, còn tối đa **8 worker** hoạt động cùng lúc tại pool này.
+For example, 50,000 tiny files grouped into 200 groups on an 8-worker executor: **200 partitions** are checkpointed work units, while at most **8 workers** execute concurrently in the pool.
 
-### 9.2. Chia một file/object lớn
+### 9.2. Splitting a Single Large File/Object
 
-Chỉ nên chia một file thành nhiều partition khi parser và format hỗ trợ. Ví dụ:
+Only split a file into multiple partitions when the parser and format explicitly support it. For example:
 
-- **Parquet/ORC:** row groups/stripes là đơn vị chia có ngữ nghĩa rõ nếu thư viện đọc hỗ trợ.
-- **CSV line-based đơn giản:** phải xác định ranh giới record, xử lý header, encoding, newline và các field quoted có newline. **Không** cắt byte bất kỳ rồi gọi `readLine` mà chưa chứng minh ranh giới record hợp lệ.
-- **JSON lines:** có thể chia theo record boundary nếu từng dòng độc lập; cần kiểm tra encoding và định dạng thực.
-- **Gzip stream truyền thống:** không giả định có thể seek tới byte offset bất kỳ để giải nén; có thể chia từ trước khi nén hoặc dùng định dạng hỗ trợ block.
-- **Large object storage:** HTTP range GET chỉ cung cấp byte range; **không tự biến** range thành đơn vị record hợp lệ.
+- **Parquet/ORC:** row groups/stripes are semantically clean split units when supported by the reader library.
+- **Simple line-based CSV:** you must determine record boundaries and account for headers, encoding, newlines, and quoted fields containing newlines. **Never** slice at arbitrary byte offsets and call `readLine` without proving valid record boundaries.
+- **JSON Lines:** can be split on record boundaries when each line is self-contained; verify encoding and actual formatting.
+- **Traditional gzip streams:** do not assume you can seek to an arbitrary byte offset to decompress; split before compression or use a block-splittable format.
+- **Large object storage:** HTTP range GET only gives byte ranges; it **does not turn** a byte range into valid record boundaries.
 
-Nếu phải hỗ trợ ranges, context nên chứa `startOffset`, `endOffsetExclusive` cùng version và checksum; reader phải có logic skip/align, không bỏ sót hay lặp record ở biên. Test với Unicode nhiều byte, quoted fields, line endings, object multipart và record cuối file.
+If you must support byte ranges, the context should carry `startOffset`, `endOffsetExclusive`, version, and checksum; the reader must implement skip/align logic without dropping or duplicating boundary records. Test thoroughly with multi-byte Unicode, quoted fields, varied line endings, multipart objects, and the trailing record at EOF.
 
-### 9.3. Ước lượng theo thời gian thay vì bytes
+### 9.3. Estimating by Time Instead of Bytes
 
-Hai file 100 MB chưa chắc tốn thời gian bằng nhau: file A parse CSV đơn giản, file B phải gọi API cho từng dòng. Nếu có thống kê lịch sử, cân bằng theo `estimatedProcessingSeconds` hoặc số record và mức xử lý nghiệp vụ. Chú ý skew theo tenant/customer/địa bàn, tránh tập trung partition nặng lên một worker.
+Two 100 MB files do not necessarily take equal time: file A does simple CSV parsing while file B calls an external API per row. When historical metrics exist, balance by `estimatedProcessingSeconds` or record count weighted by business cost. Watch for skew by tenant, customer, or region, and avoid piling heavy partitions onto one worker.
 
-## 10. Checkpoint, retry và restart theo partition
+## 10. Checkpoints, Retries, and Restarts per Partition
 
-### 10.1. Một partition có trạng thái riêng
+### 10.1. Each Partition Owns Separate State
 
-Khi `Partitioner` trả về các entry như `file-00001`, `file-00002`, Spring Batch tạo các `StepExecution` tương ứng với metadata và `ExecutionContext` riêng. Khi worker xử lý chunk có checkpoint, trạng thái reader được cập nhật theo commit/stream semantics của step.
+When `Partitioner` returns entries like `file-00001` and `file-00002`, Spring Batch creates corresponding `StepExecution`s with isolated metadata and `ExecutionContext`s. As workers process checkpointed chunks, reader state updates per step commit/stream semantics.
 
-Ví dụ:
+Example:
 
 ```text
 JobInstance: nightlyInvoiceImport(manifestId=M-2026-11-26)
 
 fileWorkerStep:file-00001 -> COMPLETED (a.csv)
-fileWorkerStep:file-00002 -> FAILED    (b.csv, đã commit một phần)
+fileWorkerStep:file-00002 -> FAILED    (b.csv, partially committed)
 fileWorkerStep:file-00003 -> COMPLETED (c.csv)
 
-Restart cùng JobInstance:
-- Partition completed thường không cần chạy lại theo cơ chế mặc định.
-- Partition failed được thực hiện lại từ checkpoint hợp lệ.
-- Manifest file/order/version phải vẫn như lần chạy đầu.
+Restarting the same JobInstance:
+- Completed partitions generally do not re-run under default behavior.
+- Failed partition resumes from its valid checkpoint.
+- Manifest files/ordering/versions must match the initial run.
 ```
 
-Không suy ra “không cần xử lý lại” chỉ từ cờ `COMPLETED` nếu nghiệp vụ yêu cầu rebuild toàn bộ snapshot. Với `allowStartIfComplete`, custom restart policy hoặc một JobInstance khác, hành vi có thể khác.
+Do not assume "no reprocessing needed" solely from a `COMPLETED` flag if business rules demand rebuilding the full snapshot. Behavior also differs with `allowStartIfComplete`, custom restart policies, or launching a new `JobInstance`.
 
-### 10.2. Reader có state không đồng nghĩa exactly-once
+### 10.2. Stateful Readers Do Not Guarantee Exactly-Once
 
-Giả sử worker đã commit 1.000 invoices, sau đó crash trước khi cập nhật hoặc xác nhận trạng thái của thao tác ngoài DB. Sau restart, một số item có thể được xử lý lại. `JobRepository` cung cấp cơ sở checkpoint, nhưng **không cam kết exactly-once end-to-end** với file, API hoặc hệ thống đích không tham gia cùng transaction.
+Suppose a worker commits 1,000 invoices and then crashes before updating or acknowledging external non-DB state. Upon restart, some items may be reprocessed. `JobRepository` provides checkpoint persistence, **not end-to-end exactly-once guarantees** across files, APIs, or sinks outside the same transaction.
 
-Nên:
+Recommended practices:
 
-- Sử dụng unique key/upsert ở sink, ví dụ `invoiceId + sourceVersion`.
-- Đặt transaction boundary rõ ở writer; tránh side effect không idempotent trong processor.
-- Dùng idempotency key cho HTTP API hoặc outbox khi cần phát sự kiện.
-- Đối soát tổng số record theo manifest và business keys, không chỉ `readCount`/`writeCount`.
-- Test crash trước/sau commit, thiếu nguồn, file thay đổi, lỗi parse và worker bị kill giữa file.
+- Use unique keys/upserts at the sink, such as `invoiceId + sourceVersion`.
+- Establish clear transaction boundaries in the writer; avoid non-idempotent side effects inside processors.
+- Use idempotency keys for HTTP APIs or a transactional outbox for emitting events.
+- Reconcile total records against the manifest and business keys, not just `readCount`/`writeCount`.
+- Test crashes before/after commit, missing inputs, mutated files, parse failures, and killing workers mid-file.
 
-### 10.3. Rủi ro đổi nội dung và thứ tự manifest
+### 10.3. Risks of Mutating Manifest Content or Order
 
-| Thay đổi giữa hai lần chạy | Hệ quả có thể xảy ra | Chính sách |
+| Change between runs | Possible consequence | Policy |
 | --- | --- | --- |
-| Object key bị overwrite | Đọc dữ liệu mới bằng checkpoint cũ | Pin version hoặc fail khi fingerprint không khớp |
-| Có file mới trong folder | Partition set không còn giống lần đầu | Giữ manifest bất biến; file mới thuộc batch khác |
-| Manifest sắp xếp lại | Partition `file-00001` trỏ file khác | Cố định ID mapping, không đổi thứ tự |
-| File bị xóa | Partition failed không thể restart | Phục hồi đúng phiên bản hoặc báo thất bại |
-| Worker restart với schema mới | Parse sai hoặc số dòng checkpoint không khớp | Version hóa schema/reader; test migration |
-| Two partitions cùng ghi một invoiceId | Ghi đè/trùng | Dedup theo khóa nghiệp vụ hoặc thiết kế ownership rõ |
-| Reader `saveState(false)` | Mất checkpoint chi tiết của reader | Chỉ dùng khi có chiến lược reprocess idempotent khác |
+| Object key overwritten | Reads new data with old checkpoint | Pin version or fail on fingerprint mismatch |
+| New file arrives in folder | Partition set differs from first run | Keep manifest immutable; new files belong to the next batch |
+| Manifest reordered | `file-00001` points to a different file | Freeze ID mapping, never reorder |
+| File deleted | Failed partition cannot restart | Restore exact version or fail loudly |
+| Worker restarts with new schema | Parse errors or checkpoint line mismatch | Version schemas/readers; test migrations |
+| Two partitions write the same invoiceId | Overwrites/duplicates | Deduplicate by business key or enforce clean ownership |
+| Reader `saveState(false)` | Loses fine-grained reader checkpoint | Only use when backed by another idempotent reprocessing strategy |
 
-### 10.4. PartitionNameProvider khi số lượng lớn
+### 10.4. PartitionNameProvider at Scale
 
-Spring Batch có `PartitionNameProvider` để cung cấp tên partition khi restart mà không cần tính lại toàn bộ context đắt đỏ. Nếu custom Partitioner triển khai giao diện này, tên trả về **phải khớp chính xác** với tên do `partition(...)` tạo ra. Nó giúp giảm chi phí tạo lại partition ở một số kịch bản, **không cho phép đổi mapping sang file khác**.
+Spring Batch provides `PartitionNameProvider` to supply partition names on restart without re-running an expensive `partition()` computation. If a custom Partitioner implements this interface, returned names **must match** those originally generated by `partition(...)`. It reduces partition recreation overhead in certain scenarios, **without permitting changes to file mappings**.
 
-Dù sử dụng provider, hệ thống vẫn cần bảo đảm **manifest bất biến**, không để dữ liệu mới chen vào một đợt chạy cũ.
+Even when using this provider, the system must still enforce an **immutable manifest**, preventing new data from slipping into an existing run.
 
-## 11. An toàn đa luồng và isolation giữa worker
+## 11. Thread Safety and Isolation Between Workers
 
-Local partitioning tạo nhiều `StepExecution`, không phải chỉ chia một reader singleton rồi cho các thread gọi `read()` lẫn nhau.
+Local partitioning creates multiple `StepExecution`s rather than letting threads race on `read()` of a single shared singleton reader.
 
-| Thành phần | Cách thiết kế |
+| Component | Design approach |
 | --- | --- |
-| `ItemReader` | `@StepScope`; mỗi StepExecution có instance/state/offset riêng |
-| `ItemProcessor` | Ưu tiên stateless; nếu shared bean, phải thread-safe |
-| `ItemWriter` | Không dùng chung mutable file handle/transaction state; idempotent theo khóa |
-| `ExecutionContext` | Thông tin input/checkpoint theo partition; không dùng như concurrent global map |
-| `DataSource` / clients | Dùng pool và client thread-safe; không chia một `Connection`/`EntityManager` giữa worker |
-| File output | Mỗi partition ghi file tạm riêng; bước merge xuất bản sau khi tất cả thành công |
-| Object storage client | Mỗi worker truy cập đúng object/version; token cấp qua identity/secret provider |
-| JobRepository | Metadata cập nhật đồng thời; dimension pool/DB capacity theo số partition chạy |
+| `ItemReader` | `@StepScope`; each StepExecution has its own instance/state/offset |
+| `ItemProcessor` | Prefer stateless; if singleton shared bean, must be thread-safe |
+| `ItemWriter` | Never share mutable file handles or transaction state; idempotent by key |
+| `ExecutionContext` | Per-partition input/checkpoint metadata; never treat as a global concurrent map |
+| `DataSource` / clients | Use thread-safe pools and clients; never share a `Connection`/`EntityManager` across workers |
+| File output | Each partition writes its own temp file; a merge step publishes after all succeed |
+| Object storage client | Each worker accesses its assigned object/version; tokens supplied via identity/secret provider |
+| JobRepository | Concurrent metadata updates; size DB pool/capacity for active partitions |
 
-**`@StepScope` không phải per-thread scope chung.** Nó tạo bean theo `StepExecution`; nhờ mỗi partition có StepExecution riêng, reader có thể giữ state độc lập. Nếu một partition lại bật multi-threaded step bên trong, reader step-scoped **vẫn có thể bị nhiều thread của cùng partition truy cập**, tùy phiên bản Spring Batch. Không kết luận thread safety chỉ từ annotation.
+**`@StepScope` is not a general per-thread scope.** It binds beans to `StepExecution`; because each partition gets its own StepExecution, readers hold independent state. If a partition enables a multi-threaded step internally, a step-scoped reader **can still be accessed concurrently by threads within that partition**, depending on Spring Batch version. Never deduce thread safety from an annotation alone.
 
-## 12. Bảo mật và quyền truy cập object storage
+## 12. Security and Object Storage Access Control
 
-Khi worker mở một URI object, không gửi access key/secret qua `ExecutionContext`, `JobParameters` hay message. Dùng identity runtime, IAM/workload identity hoặc secret manager phù hợp, với quyền tối thiểu.
+When workers open object URIs, never pass access keys or secrets through `ExecutionContext`, `JobParameters`, or messages. Use runtime identity, IAM/workload identity, or a secret manager with least privilege.
 
-| Thành phần | Quyền tối thiểu nên xét |
+| Component | Least-privilege scope to consider |
 | --- | --- |
-| Manager manifest discovery | Được list/đọc vùng manifest và metadata input theo policy |
-| Worker | Chỉ được đọc object/prefix/version được phân công, quyền decrypt nếu KMS yêu cầu |
-| Writer | Quyền ghi đúng bucket/container/table output, không quyền xóa mọi object |
-| Operator | Đọc logs/metrics và manifest đã hạn chế dữ liệu nhạy cảm |
-| Cleanup service | Quyền xóa staging theo retention, không dùng credential của mọi worker |
+| Manager manifest discovery | List/read manifest prefix and input metadata per policy |
+| Worker | Read only assigned objects/prefixes/versions, plus KMS decrypt if required |
+| Writer | Write only to target output bucket/container/table; no wildcard delete |
+| Operator | Read logs/metrics and sanitized manifests without sensitive payloads |
+| Cleanup service | Delete staging files per retention policy; never reuse broad worker credentials |
 
-Cũng cần:
+Also enforce:
 
-- TLS endpoint và hostname verification.
-- Giới hạn network egress, thời gian chờ SDK, retries có backoff, connection pools.
-- Không log full object payload hoặc signed URL chứa token.
-- Kiểm tra object path traversal khi chuyển key/filename từ manifest sang local path.
-- Xác minh checksum/version trước khi xử lý; không tin file chỉ vì tên giống.
-- Theo dõi cloud request cost, throttling và quota khi tăng worker.
+- TLS endpoints and hostname verification.
+- Network egress controls, SDK timeouts, retries with backoff, and bounded connection pools.
+- Never log full object payloads or signed URLs containing credentials.
+- Guard against path traversal when mapping manifest keys/filenames to local staging paths.
+- Verify checksums/versions before processing; never trust a file based solely on name.
+- Monitor cloud request costs, throttling, and API quotas when scaling workers.
 
-**Object URI không phải chứng từ quyền sở hữu:** user hoặc bên cấp file có thể đặt key chứa tên đặc biệt, ký tự Unicode hoặc tên trùng. Phải validate manifest và chuẩn hóa cách ánh xạ key thành partition ID, log path và local staging path.
+**An object URI is not proof of clean input:** upstream providers can create keys with special characters, Unicode quirks, or duplicate names. Validate the manifest and sanitize how keys map to partition IDs, log paths, and local staging paths.
 
-## 13. Benchmark: tìm trần throughput và mức chia hợp lý
+## 13. Benchmarking: Finding Throughput Ceilings and Reasonable Splits
 
-Một job xử lý **600 GB** input từ object storage trong 2 giờ. Khi chia theo file, performance không chỉ phụ thuộc vào số file mà còn băng thông object storage, CPU parse, DB writer, chi phí mở kết nối, kích thước partition và độ lệch thời gian giữa partition.
+A job must process **600 GB** of input from object storage within 2 hours. When partitioning by file, performance depends not only on file count, but also object storage bandwidth, CPU parsing, DB writers, connection setup overhead, partition sizing, and runtime skew across partitions.
 
-**Số liệu sau hoàn toàn giả định** để minh họa cách chọn cấu hình:
+**The following numbers are purely hypothetical** to illustrate configuration tuning:
 
-| Executor workers | Số partition | Tổng thời gian | Throughput trung bình | Nhận xét |
+| Executor workers | Partitions | Total time | Average throughput | Notes |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | 120 | 240 phút | 2,5 GB/phút | Baseline |
-| 4 | 120 | 78 phút | ~7,7 GB/phút | Tăng tốc rõ |
-| 8 | 120 | 49 phút | ~12,2 GB/phút | Tối ưu tiếp |
-| 16 | 120 | 47 phút | ~12,8 GB/phút | Gần chạm trần DB/network |
-| 32 | 120 | 57 phút | ~10,5 GB/phút | Contention/retry/GC tăng |
+| 1 | 120 | 240 minutes | 2.5 GB/min | Baseline |
+| 4 | 120 | 78 minutes | ~7.7 GB/min | Clear speedup |
+| 8 | 120 | 49 minutes | ~12.2 GB/min | Further improvement |
+| 16 | 120 | 47 minutes | ~12.8 GB/min | Approaching DB/network ceiling |
+| 32 | 120 | 57 minutes | ~10.5 GB/min | Contention/retries/GC increase |
 
-Dù kết quả minh họa cho thấy tám worker hợp lý, **không thể áp số này cho mọi hạ tầng**. Nếu còn một file 200 GB chưa chia được, nó có thể giữ một worker rất lâu và làm giảm lợi ích tổng.
+Even though the illustration shows eight workers performing well, **you cannot copy this number to every infrastructure**. If an unsplittable 200 GB file remains, it will keep one worker busy for a long time and limit overall gains.
 
-### 13.1. Bộ metric cần thu thập
+### 13.1. Metrics to Collect
 
-- Tổng `JobExecution` duration, thời gian manager step và worker partition step.
-- Thời gian **mỗi partition**, bytes/s, records/s, số input IDs duy nhất.
-- `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount` theo StepExecution.
-- Pool active threads, queue depth, rejection, CPU, heap/GC.
-- DB connection active/pending, write latency, locks/deadlocks.
-- Object GET/HEAD/List latency, request count, error/throttling, network bytes.
-- Số partition thất bại, restart count, checkpoint lag, dữ liệu output trùng.
-- **Straggler ratio:** partition chậm nhất / median partition duration.
+- Total `JobExecution` duration, manager step duration, and worker partition step duration.
+- **Per-partition** duration, bytes/s, records/s, and unique input ID count.
+- `readCount`, `writeCount`, `filterCount`, `skipCount`, and `commitCount` per StepExecution.
+- Pool active threads, queue depth, rejections, CPU, and heap/GC.
+- DB active/pending connections, write latency, and locks/deadlocks.
+- Object GET/HEAD/List latency, request counts, throttling/errors, and network bytes.
+- Failed partition count, restart count, checkpoint lag, and duplicate output records.
+- **Straggler ratio:** slowest partition / median partition duration.
 
-### 13.2. Quy trình đánh giá
+### 13.2. Evaluation Workflow
 
-1. Chạy baseline một worker với **manifest cố định** và dữ liệu đại diện.
-2. Đo thời gian từng file và xây histogram sizes/durations, xác định file cực lớn.
-3. Dùng fixed executor 2 → 4 → 8; giữ nguyên input/chunk size và benchmark lặp nhiều lượt.
-4. Thử grouping các file nhỏ, hoặc tách file lớn khi có format support; phân biệt thay đổi partition strategy với thay đổi concurrency.
-5. Đo timeout, API/storage throttling, DB locks, retries; nếu đã bão hòa, không tăng worker tiếp.
-6. Thử worker crash giữa file và restart cùng manifest; đối soát checksum và output.
-7. Chọn cấu hình đạt deadline với **headroom** và khả năng phục hồi, thay vì chọn số thread tối đa.
+1. Run a single-worker baseline with a **fixed manifest** and representative data.
+2. Measure per-file duration, build size/duration histograms, and spot outlier giant files.
+3. Scale a fixed executor from 2 → 4 → 8; keep inputs and chunk size constant and repeat runs.
+4. Test grouping small files, or splitting giant files where the format allows; separate partition-strategy changes from concurrency changes.
+5. Watch for timeouts, API/storage throttling, DB locks, and retries; once saturated, stop adding workers.
+6. Test killing a worker mid-file and restarting with the same manifest; reconcile checksums and outputs.
+7. Pick a configuration that meets the deadline with **headroom** and clean recoverability rather than maxing out threads.
 
-## 14. Case study: 30.000 object mỗi đêm
+## 14. Case Study: 30,000 Objects Every Night
 
-Một nhà bán lẻ có 30.000 object JSON Lines, dung lượng mỗi object từ 50 KB tới 10 GB. Dữ liệu ở object storage, worker Spring Batch chạy trên nhiều pod. Nếu mỗi object tạo một partition, metadata rất nhiều và phần lớn partition hoàn tất cực nhanh; một số object lớn chiếm worker quá lâu.
+A retailer receives 30,000 JSON Lines objects nightly, ranging from 50 KB to 10 GB each. Data lives in object storage, and Spring Batch workers run across multiple pods. Creating one partition per object creates massive metadata overhead where most partitions finish instantly while a few giant objects monopolize workers.
 
-**Thiết kế đề xuất:**
+**Proposed design:**
 
-1. Có một bước chuẩn bị tạo manifest bất biến cho một `businessBatchId`, lưu bucket/key/version/size/checksum.
-2. Gom khoảng 29.900 object nhỏ thành các nhóm theo tổng bytes hoặc thời gian ước lượng, ví dụ 300 nhóm; không nhất thiết một object = một partition.
-3. Với object lớn, chỉ tách range nếu có chỉ mục record hoặc parser chứng minh được ranh giới JSONL hợp lệ; nếu không, để nguyên một object/partition và đánh giá lại định dạng input.
-4. Mỗi partition context chứa `manifestId`, `groupId` hoặc `objectKey` và `versionId`; worker tự mở object qua SDK với identity đã cấp.
-5. Dùng remote partitioning nếu cần xử lý trên nhiều pod, giới hạn số worker đồng thời theo CPU/DB/network quota.
-6. Writer upsert theo khóa nghiệp vụ, output staging theo business batch ID; publish chỉ sau khi các partition hoàn tất và đối soát.
-7. Khi worker chết giữa object, restart cùng manifest/version và checkpoint đã commit; nếu input thay đổi thì fail thay vì im lặng đọc phiên bản mới.
-8. Giám sát duration per partition, stragglers, disk/network, retries và unique records.
+1. A preparation step builds an immutable manifest for a `businessBatchId`, recording bucket/key/version/size/checksum.
+2. Group ~29,900 small objects by total bytes or estimated duration into, say, 300 groups; one object does not have to equal one partition.
+3. For giant objects, split by range only if a record index or parser proves valid JSONL boundaries; otherwise keep one object per partition and revisit upstream file sizing.
+4. Each partition context holds `manifestId`, `groupId` or `objectKey`, and `versionId`; workers open objects via SDK using runtime identity.
+5. Use remote partitioning if scaling across multiple pods, capping concurrent workers by CPU/DB/network quotas.
+6. Writers upsert by business key into output staging keyed by business batch ID; publish only after all partitions complete and reconcile.
+7. If a worker dies mid-object, restart using the exact manifest/version and committed checkpoint; fail if the input mutated rather than silently reading a newer version.
+8. Monitor per-partition duration, stragglers, disk/network, retries, and unique record counts.
 
-**Kết quả mong đợi:** hệ thống tận dụng đồng thời nhiều worker mà không tạo một Job/Step riêng cho mỗi object, không lưu secret trong metadata và vẫn có khả năng điều tra partition nào lỗi.
+**Expected outcome:** the system utilizes multiple concurrent workers without generating a separate Job/Step per object, keeps secrets out of metadata, and retains clear observability to investigate any failing partition.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Nhầm lẫn | Điều đúng cần ghi nhớ |
+| Misconception | What to remember instead |
 | --- | --- |
-| “`gridSize(4)` nghĩa luôn chỉ có bốn file/partition.” | `MultiResourcePartitioner` bỏ qua `gridSize`; nó tạo một partition cho mỗi resource. |
-| “Một file = một worker thread.” | Số partition và concurrency khác nhau; executor/handler quyết định số worker. |
-| “Tất cả worker remote đọc được `/tmp/a.csv` của manager.” | Local path không tự chia sẻ giữa host/pod. |
-| “Restart chỉ cần list folder lại.” | Danh sách có thể đổi; cần manifest và partition identity bất biến. |
-| “Key `s3://bucket/a.csv` luôn chứa cùng dữ liệu.” | Key có thể bị overwrite; pin version hoặc immutable key. |
-| “S3 ETag luôn là MD5 toàn object.” | Multipart upload/mã hóa có thể làm ETag không phải MD5 toàn object. |
-| “Tăng gridSize sẽ tự chia file 10 GB.” | Muốn chia record/range phải có `Partitioner` và reader hỗ trợ biên dữ liệu. |
-| “CSV cứ cắt byte theo kích thước đều được.” | Quoted newline, encoding và record boundary có thể khiến mất/trùng dữ liệu. |
-| “`@StepScope` làm mọi bean thread-safe.” | Chỉ tạo scope theo StepExecution; shared component vẫn phải an toàn. |
-| “Reader hỗ trợ checkpoint nên writer chắc chắn exactly-once.” | Side effect, rollback và replay vẫn cần idempotency/transaction. |
-| “Đưa toàn bộ manifest vào ExecutionContext là tiện.” | Có thể làm metadata phình to, khó serialize và tăng rủi ro dữ liệu nhạy cảm. |
-| “30.000 file nhỏ thì nên tạo 30.000 thread.” | Cần group file nhỏ và bounded concurrency. |
-| “Partition đã COMPLETED luôn cần chạy lại khi restart.” | Theo mặc định completed partitions thường được nhận diện và không chạy lại. |
+| "`gridSize(4)` means there are always only four files/partitions." | `MultiResourcePartitioner` ignores `gridSize`; it creates one partition per resource. |
+| "One file = one worker thread." | Partition count and concurrency are separate; executor/handler decide worker concurrency. |
+| "All remote workers can read the manager's `/tmp/a.csv`." | Local paths are not automatically shared across hosts/pods. |
+| "Restarting just means listing the folder again." | File listings can change; use an immutable manifest and stable partition identities. |
+| "Key `s3://bucket/a.csv` always holds the same data." | Keys can be overwritten; pin version IDs or enforce immutable keys. |
+| "An S3 ETag is always the full-object MD5." | Multipart uploads and encryption can prevent ETags from being full-object MD5s. |
+| "Increasing `gridSize` automatically splits a 10 GB file." | Splitting records/ranges requires a `Partitioner` and reader aware of data boundaries. |
+| "CSV files can always be sliced evenly by byte offset." | Quoted newlines, encoding, and record boundaries can drop or duplicate records. |
+| "`@StepScope` makes every bean thread-safe." | It only scopes per StepExecution; shared components must still be thread-safe. |
+| "A checkpointable reader guarantees exactly-once writes." | Side effects, rollbacks, and replays still require idempotency/transactions. |
+| "Putting the whole manifest into `ExecutionContext` is convenient." | Bloats metadata, hurts serialization, and increases sensitive-data exposure. |
+| "30,000 small files need 30,000 threads." | Group small files and bound concurrency. |
+| "COMPLETED partitions always re-run on restart." | By default, completed partitions are recognized and skipped on restart. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Có 500 file trong `Resource[]`, dùng `MultiResourcePartitioner` và `gridSize(8)`. Có bao nhiêu partition được tạo?
+**Question 1.** `Resource[]` has 500 files, using `MultiResourcePartitioner` and `gridSize(8)`. How many partitions are created?
 
-*Gợi ý:* Theo API của `MultiResourcePartitioner`, một partition cho mỗi resource: khoảng 500 partition; `gridSize` bị bỏ qua bởi implementation này. Executor có thể chỉ chạy tám worker đồng thời nếu được giới hạn tám.
+*Hint:* Per `MultiResourcePartitioner`'s API, one partition per resource: 500 partitions; `gridSize` is ignored by this implementation. The executor may still run at most eight workers concurrently if capped at eight.
 
-**Câu 2.** Vì sao sau restart không nên scan lại folder để tạo partition từ các file mới nhất?
+**Question 2.** Why should you not re-scan a folder after a restart to create partitions from the latest files?
 
-*Gợi ý:* Tập file/thứ tự và nội dung có thể đã đổi, gây mapping checkpoint sai hoặc xử lý trùng/bỏ sót. Dùng manifest bất biến và identity ổn định.
+*Hint:* The file set, ordering, and contents may have changed, breaking checkpoint mappings or causing duplicates/omissions. Use an immutable manifest and stable identities.
 
-**Câu 3.** Worker local đọc `FileSystemResource("/tmp/data.csv")` bình thường. Khi chuyển remote worker sang pod khác, điều gì có thể xảy ra?
+**Question 3.** A local worker reads `FileSystemResource("/tmp/data.csv")` fine. What happens when moving to a remote worker on another pod?
 
-*Gợi ý:* Pod khác không có file đó. Phải có shared mount, object storage hoặc cơ chế truyền/download file, với version và quyền đúng.
+*Hint:* The other pod does not have that file. You need a shared mount, object storage, or a file transfer/download step with proper versioning and permissions.
 
-**Câu 4.** Một object gzip lớn 50 GB có thể chia thành 50 byte ranges và giải nén độc lập không?
+**Question 4.** Can a 50 GB standard gzip object be split into 50 byte ranges and decompressed independently?
 
-*Gợi ý:* Không mặc định. Gzip stream thông thường không hỗ trợ tùy ý bắt đầu ở byte giữa stream; cần định dạng splittable, indexed chunks hoặc chia trước khi nén.
+*Hint:* Not by default. Standard gzip streams do not support seeking into arbitrary mid-stream byte offsets; use a splittable format, indexed chunks, or split before compression.
 
-**Câu 5.** Nếu worker đã commit 1.000 bản ghi rồi crash trước khi metadata được xác nhận, tại sao reprocess có thể gây ghi trùng?
+**Question 5.** If a worker commits 1,000 records and crashes before metadata is acknowledged, why can reprocessing cause duplicate writes?
 
-*Gợi ý:* Database side effect và checkpoint/ack có thể không nằm trong một transaction. Writer phải idempotent và có unique key.
+*Hint:* External side effects and checkpoint/ack may not share the same transaction. Writers must be idempotent and backed by unique keys.
 
-**Câu 6.** Một file 40 GB chạy lâu trong khi 100 file 10 MB đã xong. Tăng executor từ 8 lên 32 có chắc giúp không?
+**Question 6.** One 40 GB file runs for a long time after 100 files of 10 MB have finished. Will bumping the executor from 8 to 32 threads necessarily help?
 
-*Gợi ý:* Không. File lớn vẫn là một partition/critical path; cần chia an toàn file đó hoặc tối ưu logic/định dạng, thay vì chỉ tăng thread.
+*Hint:* No. The large file remains a single partition/critical path; safely split that file or optimize its format/processing instead of merely adding threads.
 
-## 17. Checklist trước khi production
+## 17. Pre-Production Checklist
 
-- [ ] Chọn đơn vị partition theo file, object, group hay record range có cơ sở đo lường.
-- [ ] Có manifest bất biến, định danh partition ổn định, object version/checksum hoặc immutable key.
-- [ ] Không có file/object chồng lấn giữa partition; tổng dữ liệu được bao phủ đầy đủ.
-- [ ] `ExecutionContext` nhỏ, serializable, không chứa secret, signed URL dài hạn hay payload.
-- [ ] Reader `@StepScope` nhận đúng input; writer có transaction/idempotency.
-- [ ] Cấu hình `PartitionHandler`/executor bounded, hiểu rõ `gridSize` và số partition sinh ra.
-- [ ] Local/remote workers thực sự đọc được URI/input tương ứng, không phụ thuộc path local của manager.
-- [ ] Object storage IAM, TLS, checksum/ETag/version và retries được kiểm soát.
-- [ ] File lớn và file nhỏ có chính sách balancing; không cắt byte khi chưa hiểu record boundary.
-- [ ] Đã đo per-partition duration, throughput, CPU/DB/network/GC, storage throttling.
-- [ ] Đã test fail/restart cùng manifest và phát hiện input bị thay đổi.
-- [ ] Có đối soát dữ liệu đầu vào–đầu ra theo business key và chính sách skip/filter.
-- [ ] Có runbook xử lý straggler, file missing, schema mismatch, checksum sai và dead-letter nếu remote transport yêu cầu.
-- [ ] Chỉ chuyển sang nhiều node khi local scaling đã bộc lộ giới hạn thực và hạ tầng đủ observability.
+- [ ] Partition unit (file, object, group, or record range) chosen based on measurements.
+- [ ] Immutable manifest, stable partition identifiers, and object version/checksum or immutable keys in place.
+- [ ] Zero file/object overlap across partitions; entire dataset fully covered.
+- [ ] `ExecutionContext` is compact, serializable, and free of secrets, long-lived signed URLs, or payloads.
+- [ ] `@StepScope` reader receives exact inputs; writer enforces transactions/idempotency.
+- [ ] `PartitionHandler`/executor bounded, with clear understanding of `gridSize` vs. generated partition count.
+- [ ] Local/remote workers can genuinely access their URIs/inputs without relying on manager-local paths.
+- [ ] Object storage IAM, TLS, checksum/ETag/version checks, and retries are verified.
+- [ ] Large and small files have balancing policies; never byte-slice without verified record boundaries.
+- [ ] Measured per-partition duration, throughput, CPU/DB/network/GC, and storage throttling.
+- [ ] Tested failure/restart with the same manifest and detection of mutated inputs.
+- [ ] Input-to-output reconciliation by business key and clear skip/filter accounting.
+- [ ] Runbook covers stragglers, missing files, schema mismatches, bad checksums, and dead-letters if required by remote transport.
+- [ ] Scale out across multiple nodes only after local scaling reveals true limits and observability is solid.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning SPI, `Partitioner`, `TaskExecutorPartitionHandler` và context binding.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): cấu hình Java partitioned step và xử lý cục bộ.
-- [Spring Batch — MultiResourcePartitioner API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/partition/support/MultiResourcePartitioner.html): mỗi resource tạo một partition, `gridSize` bị bỏ qua.
-- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` và `stepExecutionContext`.
-- [Spring Batch — Restarting a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint/`ItemStream` và restart.
-- [Amazon S3 — Checking Object Integrity](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html): checksum và trường hợp ETag không phải MD5 toàn object.
-- [Amazon S3 — Object Versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html): khóa nội dung object theo version.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): partitioning SPI, `Partitioner`, `TaskExecutorPartitionHandler`, and context binding.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): Java partitioned step configuration and local execution.
+- [Spring Batch — MultiResourcePartitioner API](https://docs.spring.io/spring-batch/reference/api/org/springframework/batch/core/partition/support/MultiResourcePartitioner.html): creates one partition per resource; `gridSize` is ignored.
+- [Spring Batch — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html): `@StepScope` and `stepExecutionContext`.
+- [Spring Batch — Restarting a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/restart.html): checkpoint/`ItemStream` and restart behavior.
+- [Amazon S3 — Checking Object Integrity](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html): checksums and cases where ETag is not a full-object MD5.
+- [Amazon S3 — Object Versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Versioning.html): locking object content by version.
 
-**Điểm cần nhớ:** chia theo file/object đạt hiệu quả khi mỗi partition được xác định rõ, bất biến trong suốt JobInstance và có cách xử lý/khôi phục độc lập. Số file, `gridSize` và số worker là ba đại lượng khác nhau. Hãy chọn đơn vị partition theo workload và record boundary, dùng manifest + version để restart đúng, đặt giới hạn concurrency theo CPU/DB/storage, và luôn đối soát dữ liệu sau lỗi.
+**Key takeaway:** File/object partitioning works well when each partition is clearly defined, immutable throughout the `JobInstance`, and independently processable and recoverable. File count, `gridSize`, and worker count are three distinct quantities. Choose partition units based on workload and record boundaries, use manifests + versions for safe restarts, cap concurrency according to CPU/DB/storage capacity, and always reconcile data after failures.

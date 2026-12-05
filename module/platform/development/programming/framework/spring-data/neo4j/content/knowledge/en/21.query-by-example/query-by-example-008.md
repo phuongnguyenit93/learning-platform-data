@@ -1,21 +1,21 @@
-# Giới hạn điều kiện lồng nhau, collection và truy vấn relationship
+# Limitations with Nested Conditions, Collections, and Relationship Queries
 
-Query by Example (QBE) giúp tạo truy vấn từ một đối tượng mẫu (*probe*) mà không phải viết Cypher cho các điều kiện đơn giản. Tuy nhiên, probe không phải là một bộ mô tả đầy đủ cho mọi biểu thức graph. Khi điều kiện đi sâu qua nhiều relationship, kiểm tra phần tử bên trong collection hoặc cần nhóm logic `AND`/`OR` phức tạp, QBE có giới hạn cần hiểu rõ.
+Query by Example (QBE) helps generate queries from a sample object (*probe*) without writing Cypher for simple conditions. However, a probe is not a complete descriptor for every graph expression. When conditions traverse deeply across multiple relationships, inspect elements inside collections, or require complex `AND`/`OR` logic grouping, QBE has clear limitations that must be understood.
 
-Bài học thuộc module **SPRING_DATA_NEO4J**, tập trung xây dựng tầng dữ liệu đồ thị qua node entity, relationship, repository và Cypher. Ví dụ dùng `Person`, `Movie`, thuộc tính danh sách `genres` và relationship `ACTED_IN` để phân biệt property lồng nhau, collection lưu trên node và collection node liên kết trong graph.
+This lesson belongs to the **SPRING_DATA_NEO4J** module, focusing on building the graph data layer via node entities, relationships, repositories, and Cypher. The examples use `Person`, `Movie`, the list property `genres`, and the `ACTED_IN` relationship to distinguish nested properties, collections stored on a node, and collections of linked nodes in the graph.
 
-## 1. QBE biểu diễn điều gì?
+## 1. What Does QBE Express?
 
-QBE có bốn thành phần chính:
+QBE has four main components:
 
-- **Probe:** đối tượng mẫu chứa các giá trị muốn dùng làm điều kiện.
-- **ExampleMatcher:** quy định cách so khớp, xử lý null, bỏ qua property và cấu hình riêng cho từng property.
-- **Example:** kết hợp probe với matcher để tạo yêu cầu tìm kiếm.
-- **Fluent query:** cho phép bổ sung sort, limit, projection, page hoặc slice khi thực thi.
+- **Probe:** the sample object containing the values to use as criteria.
+- **ExampleMatcher:** defines how matching works, null handling, ignored properties, and per-property configuration.
+- **Example:** combines the probe with the matcher to create a search request.
+- **Fluent query:** lets you add sort, limit, projection, page, or slice during execution.
 
-Với repository SDN, có thể dùng `findAll(Example)` hoặc `findBy(Example, queryFunction)` khi repository hỗ trợ `QueryByExampleExecutor`.
+With an SDN repository, you can use `findAll(Example)` or `findBy(Example, queryFunction)` when the repository supports `QueryByExampleExecutor`.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 Person probe = new Person();
@@ -25,23 +25,23 @@ Example<Person> example = Example.of(probe);
 List<Person> people = personRepository.findAll(example);
 ```
 
-Probe ở đây có một property được đặt là `name`; các property tham chiếu khác vẫn `null` và mặc định bị bỏ qua. QBE tạo điều kiện theo giá trị của probe và quy tắc mặc định của store.
+Here, the probe has one property set, `name`; other reference properties remain `null` and are ignored by default. QBE generates conditions based on the probe's values and the store's default rules.
 
-## 2. Các quy tắc mặc định ảnh hưởng đến probe
+## 2. Default Rules Affecting Probes
 
-QBE mặc định chỉ đưa các property có giá trị vào điều kiện. Property `null` thường bị bỏ qua. Các kiểu primitive như `int`, `long` hoặc `boolean` luôn có giá trị mặc định (`0`, `false`), nên có thể vô tình trở thành điều kiện nếu không được bỏ qua rõ ràng.
+By default, QBE only includes properties that have values in the condition. `null` properties are usually ignored. Primitive types like `int`, `long`, or `boolean` always have default values (`0`, `false`), so they may accidentally become conditions if not explicitly ignored.
 
-| Giá trị trong probe | Hành vi mặc định thường gặp |
+| Value in probe | Typical default behavior |
 |---|---|
-| `name = "Keanu"` | Đưa điều kiện so khớp tên vào query |
-| `born = null` với `Integer` | Bỏ qua property `born` |
-| `born = 1964` | So khớp giá trị số chính xác |
-| `active = false` với `boolean` | Giá trị primitive vẫn được xem là điều kiện |
-| `tags = null` | Bỏ qua property `tags` |
+| `name = "Keanu"` | Includes name matching condition in the query |
+| `born = null` with `Integer` | Ignores `born` property |
+| `born = 1964` | Exact numeric match |
+| `active = false` with `boolean` | Primitive value is still treated as a condition |
+| `tags = null` | Ignores `tags` property |
 
-Với các trường tìm kiếm tùy chọn, nên dùng wrapper như `Integer`, `Long`, `Boolean` thay vì primitive để biểu diễn được trạng thái “không lọc theo trường này”. Nếu entity có field không thuộc điều kiện tìm kiếm như ID hoặc relationship collection, hãy loại trừ nó bằng `withIgnorePaths(...)`.
+For optional search fields, use wrappers such as `Integer`, `Long`, or `Boolean` instead of primitives so you can represent the "do not filter on this field" state. If an entity has fields that do not belong to the search criteria, such as ID or relationship collections, exclude them with `withIgnorePaths(...)`.
 
-Ví dụ:
+Example:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
@@ -50,36 +50,36 @@ ExampleMatcher matcher = ExampleMatcher.matching()
 Example<Person> example = Example.of(probe, matcher);
 ```
 
-Điều này giúp probe tập trung vào các property scalar cần tìm, tránh việc vô tình đưa ID hoặc quan hệ vào điều kiện.
+This keeps the probe focused on the scalar properties being searched, avoiding accidentally pulling IDs or relationships into the condition.
 
-## 3. Property lồng nhau và điều kiện logic lồng nhau là hai việc khác nhau
+## 3. Nested Properties and Nested Logic Conditions Are Two Different Things
 
-Tài liệu QBE cho phép cấu hình matcher theo property path, ví dụ `address.city`, nếu mô hình và store hỗ trợ property path đó. Điều này có nghĩa ta có thể chỉ định cách so khớp cho một property con.
+QBE documentation allows configuring a matcher by property path, such as `address.city`, if the model and store support that property path. This means you can specify how a child property is matched.
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
     .withMatcher("address.city", match -> match.startsWith().ignoreCase());
 ```
 
-Tuy nhiên, khả năng chỉ định matcher cho một property path không có nghĩa QBE hỗ trợ mọi cấu trúc điều kiện lồng nhau. QBE không cung cấp bộ dựng tổng quát cho biểu thức logic như:
+However, being able to specify a matcher for a property path does not mean QBE supports all nested condition structures. QBE does not provide a general builder for logic expressions such as:
 
 ```text
 name = 'Keanu'
 OR (born = 1964 AND status = 'ACTIVE')
 ```
 
-`matching()` kết hợp các điều kiện được khai báo theo kiểu AND; `matchingAny()` kết hợp các điều kiện thành OR ở cùng một mức. QBE không biểu diễn trực tiếp nhóm ngoặc tùy ý như `(A OR B) AND (C OR D)`, hoặc một nhóm con `A OR (B AND C)`.
+`matching()` combines declared conditions with AND; `matchingAny()` combines conditions with OR at the same level. QBE does not directly express arbitrary parenthesized groups such as `(A OR B) AND (C OR D)`, or a subgroup `A OR (B AND C)`.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish between:
 
-- **Property path:** đường dẫn tới property được mapping, ví dụ `address.city`, nếu được hỗ trợ.
-- **Nhóm logic:** cách kết hợp nhiều predicate bằng ngoặc, AND và OR tùy ý. Đây là khả năng QBE bị giới hạn.
+- **Property path:** a path to a mapped property, such as `address.city`, when supported.
+- **Logic grouping:** combining multiple predicates with arbitrary parentheses, AND, and OR. This is where QBE is limited.
 
-Trong SDN, một field `@Relationship` trỏ tới node khác là quan hệ graph. Không nên mặc định nó tương đương một object value lồng nhau như `address.city`; truy vấn đi qua relationship cần được kiểm tra riêng và thường nên diễn đạt bằng Cypher khi cần kiểm soát rõ.
+In SDN, a `@Relationship` field pointing to another node is a graph relationship. Do not assume it is equivalent to a nested value object like `address.city`; queries traversing relationships should be tested separately and are usually best expressed with Cypher when explicit control is needed.
 
-## 4. matching() và matchingAny() không tạo được nhóm ngoặc tùy ý
+## 4. matching() and matchingAny() Cannot Create Arbitrary Parenthesized Groups
 
-`ExampleMatcher.matching()` là chế độ mặc định: các property có giá trị trong probe phải cùng khớp. Ví dụ:
+`ExampleMatcher.matching()` is the default mode: populated properties in the probe must all match together. Example:
 
 ```java
 Person probe = new Person();
@@ -92,7 +92,7 @@ Example<Person> example = Example.of(
 );
 ```
 
-Ý nghĩa gần tương đương:
+Roughly equivalent meaning:
 
 ```cypher
 MATCH (p:Person)
@@ -101,14 +101,14 @@ WHERE p.name = 'Keanu Reeves'
 RETURN p;
 ```
 
-`matchingAny()` yêu cầu khớp ít nhất một trong các điều kiện có trong probe:
+`matchingAny()` requires matching at least one of the conditions present in the probe:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAny();
 Example<Person> example = Example.of(probe, matcher);
 ```
 
-Ý nghĩa gần tương đương:
+Roughly equivalent meaning:
 
 ```cypher
 MATCH (p:Person)
@@ -117,31 +117,31 @@ WHERE p.name = 'Keanu Reeves'
 RETURN p;
 ```
 
-Không thể dùng một probe duy nhất để biểu diễn chính xác biểu thức `name = ? OR (born = ? AND status = ?)` vì matcher chỉ chọn cách kết hợp chung cho các điều kiện, không cho định nghĩa các nhóm con độc lập.
+You cannot use a single probe to accurately express `name = ? OR (born = ? AND status = ?)` because the matcher only picks a single overall combination mode for the conditions and does not allow defining independent subgroups.
 
-Khi yêu cầu nghiệp vụ có nhóm logic lồng nhau, hãy chuyển sang `@Query` với Cypher rõ ràng hoặc xây dựng truy vấn động bằng `Neo4jClient`.
+When business requirements involve nested logic groups, switch to `@Query` with explicit Cypher or build dynamic queries with `Neo4jClient`.
 
-## 5. Collection property trên node khác với collection relationship
+## 5. Collection Properties on a Node Differ from Relationship Collections
 
-Trong mô hình Neo4j, cần phân biệt hai loại collection:
+In the Neo4j model, distinguish between two kinds of collections:
 
-1. **Collection property:** một property dạng mảng trên node, ví dụ `genres: ["Sci-Fi", "Action"]` hoặc `tags: ["award-winning", "classic"]`.
-2. **Collection relationship:** danh sách node liên kết qua relationship, ví dụ `Person.actedIn` chứa nhiều `Movie` qua `ACTED_IN`.
+1. **Collection property:** an array property on a node, such as `genres: ["Sci-Fi", "Action"]` or `tags: ["award-winning", "classic"]`.
+2. **Relationship collection:** a list of nodes linked via relationships, such as `Person.actedIn` holding multiple `Movie` instances via `ACTED_IN`.
 
-Hai loại collection có ngữ nghĩa lưu trữ khác nhau. QBE không phải công cụ tổng quát để diễn đạt mọi phép kiểm tra phần tử, lượng từ hoặc traversal trên collection.
+These two kinds of collections have different storage semantics. QBE is not a general-purpose tool for expressing arbitrary element checks, quantifiers, or traversals over collections.
 
-| Trường hợp | Ví dụ | Câu hỏi cần diễn đạt |
+| Case | Example | Question to express |
 |---|---|---|
-| Scalar property | `Movie.title` | Tiêu đề bằng hoặc chứa chuỗi nào? |
-| Collection property | `Movie.genres` | Danh sách có đúng bằng mẫu hay có chứa một phần tử? |
-| Relationship collection | `Person.actedIn` | Người đó có liên kết tới phim nào? |
-| Relationship properties | `ACTED_IN.roles` | Cạnh có vai diễn cụ thể nào? |
+| Scalar property | `Movie.title` | Does the title equal or contain a string? |
+| Collection property | `Movie.genres` | Does the list equal the sample or contain an element? |
+| Relationship collection | `Person.actedIn` | Is the person linked to which movies? |
+| Relationship properties | `ACTED_IN.roles` | Does the edge have specific roles? |
 
-QBE có thể phù hợp với các điều kiện property đơn giản. Khi cần hỏi “collection có chứa phần tử X không?”, “có ít nhất một relationship thỏa điều kiện không?” hoặc “mọi phần tử đều thỏa điều kiện?”, Cypher thể hiện rõ hơn và tránh nhầm phép so khớp chính xác với phép kiểm tra thành viên.
+QBE can fit simple property conditions. When you need to ask "does the collection contain element X?", "is there at least one relationship satisfying a condition?", or "do all elements satisfy a condition?", Cypher expresses it more clearly and avoids confusing exact matching with membership checks.
 
-## 6. Collection property: không nhầm so khớp toàn bộ với chứa phần tử
+## 6. Collection Properties: Do Not Confuse Whole-Collection Matching with Element Containment
 
-Giả sử `Movie` có một property danh sách `genres`:
+Suppose `Movie` has a list property `genres`:
 
 ```java
 @Node("Movie")
@@ -156,12 +156,12 @@ public class Movie {
 }
 ```
 
-Một probe có `genres = List.of("Sci-Fi")` không nên được hiểu mặc định là “tìm mọi phim có chứa genre Sci-Fi”. Đó là hai yêu cầu khác nhau:
+A probe with `genres = List.of("Sci-Fi")` should not be assumed by default to mean "find all movies containing genre Sci-Fi". Those are two different requirements:
 
-- **So khớp collection:** so sánh giá trị collection theo khả năng mapping và quy tắc của store.
-- **Kiểm tra membership:** tìm node mà một phần tử trong collection bằng giá trị cần tìm.
+- **Collection matching:** comparing the collection value according to the mapping capabilities and store rules.
+- **Membership check:** finding nodes where an element inside the collection equals the target value.
 
-Để tìm phim có chứa một genre, Cypher diễn đạt trực tiếp:
+To find movies containing a genre, Cypher expresses it directly:
 
 ```cypher
 MATCH (m:Movie)
@@ -170,7 +170,7 @@ RETURN m
 ORDER BY m.title;
 ```
 
-Để yêu cầu phim có cả hai genre:
+To require a movie to have both genres:
 
 ```cypher
 MATCH (m:Movie)
@@ -179,7 +179,7 @@ WHERE 'Sci-Fi' IN m.genres
 RETURN m;
 ```
 
-Để yêu cầu có ít nhất một trong hai genre:
+To require at least one of the two genres:
 
 ```cypher
 MATCH (m:Movie)
@@ -188,11 +188,11 @@ WHERE 'Sci-Fi' IN m.genres
 RETURN m;
 ```
 
-Các phép `IN`, AND và OR trên cho thấy rõ semantics của collection. Nếu cần exact matching toàn bộ property collection bằng QBE, hãy xác minh hành vi của phiên bản SDN và kiểu property cụ thể; đừng dùng nó thay cho membership query.
+The `IN`, AND, and OR operations above clearly show collection semantics. If you need exact whole-property matching on a collection using QBE, verify your SDN version's behavior and the specific property type; do not use it in place of a membership query.
 
-## 7. Relationship collection: probe không phải truy vấn traversal tổng quát
+## 7. Relationship Collections: A Probe Is Not a General Traversal Query
 
-Xét entity `Person` có nhiều phim đã tham gia:
+Consider a `Person` entity with many acted-in movies:
 
 ```java
 @Node("Person")
@@ -210,16 +210,16 @@ public class Person {
 }
 ```
 
-`actedIn` không phải một property mảng chuỗi trên node `Person`; nó biểu diễn các relationship tới node `Movie`. Khi tạo probe:
+`actedIn` is not a string array property on the `Person` node; it represents relationships to `Movie` nodes. When creating a probe:
 
 ```java
 Person probe = new Person();
 probe.setName("Keanu Reeves");
 ```
 
-QBE phù hợp để tìm theo các property scalar như `name` và `born`. Nếu muốn dùng probe này để yêu cầu “Person đã tham gia một Movie có title chứa Matrix”, đó là điều kiện traversal qua `ACTED_IN`, không phải một phép so khớp scalar đơn giản trên node gốc.
+QBE fits searching by scalar properties like `name` and `born`. If you want to express "Person who acted in a Movie whose title contains Matrix", that is a traversal condition across `ACTED_IN`, not a simple scalar match on the root node.
 
-Với probe chỉ tìm theo thông tin người, nên bỏ qua relationship collection:
+When the probe only searches by person information, ignore the relationship collection:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
@@ -229,11 +229,11 @@ Example<Person> example = Example.of(probe, matcher);
 List<Person> people = personRepository.findAll(example);
 ```
 
-Không nên đặt một `Movie` mẫu vào `actedIn` rồi giả định QBE sẽ tự tạo pattern `(:Person)-[:ACTED_IN]->(:Movie)` với các điều kiện tùy ý trên node đích. Hợp đồng QBE chung không cung cấp bộ dựng graph traversal, cardinality và quantifier cho collection relationship.
+Do not put a sample `Movie` into `actedIn` and assume QBE will automatically generate a `(:Person)-[:ACTED_IN]->(:Movie)` pattern with arbitrary conditions on the target node. The general QBE contract does not provide a graph traversal, cardinality, and quantifier builder for relationship collections.
 
-## 8. Truy vấn relationship bằng Cypher khi cần chính xác
+## 8. Querying Relationships with Cypher When Precision Is Needed
 
-Nếu yêu cầu là tìm người tham gia một phim có tiêu đề chứa chuỗi đầu vào, hãy viết pattern rõ ràng:
+If the requirement is to find people who acted in a movie whose title contains an input string, write the pattern explicitly:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -242,9 +242,9 @@ RETURN DISTINCT p
 ORDER BY p.name;
 ```
 
-`DISTINCT p` quan trọng vì một người có thể khớp nhiều phim và xuất hiện trên nhiều dòng trung gian. Truy vấn trả về mỗi người một lần.
+`DISTINCT p` is important because one person can match multiple movies and appear on multiple intermediate rows. The query returns each person once.
 
-Có thể khai báo trong repository:
+You can declare it in the repository:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -259,13 +259,13 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-Đây là truy vấn chuyên biệt cho relationship. Nếu entity `Person` cần materialize thêm các relationship khác, hãy kiểm tra dữ liệu được trả về và yêu cầu mapping của SDN; truy vấn custom phải cung cấp cấu trúc phù hợp với kiểu kết quả mà repository khai báo.
+This is a dedicated query for relationships. If the `Person` entity needs to materialize additional relationships, check the returned data and SDN mapping requirements; custom queries must return a structure matching the result type declared by the repository.
 
-## 9. Kết hợp nhiều điều kiện động trên node và relationship
+## 9. Combining Multiple Dynamic Conditions on Nodes and Relationships
 
-Một màn hình tìm kiếm có thể có các trường tùy chọn: tên người, năm sinh, tiêu đề phim và vai diễn. Đây là điều kiện phức tạp hơn một probe QBE đơn giản vì có nhiều nguồn dữ liệu và có thể cần logic `EXISTS`.
+A search screen may have optional fields: person name, birth year, movie title, and role. This condition is more complex than a simple QBE probe because it spans multiple data sources and may need `EXISTS` logic.
 
-Ví dụ Cypher với tham số tùy chọn:
+Example Cypher with optional parameters:
 
 ```cypher
 MATCH (p:Person)
@@ -284,52 +284,52 @@ RETURN p
 ORDER BY p.name, p.personId;
 ```
 
-Truy vấn trên:
+The query above:
 
-- Bỏ qua điều kiện tên nếu `namePart` là `null`.
-- Bỏ qua điều kiện năm sinh nếu `born` là `null`.
-- Dùng `EXISTS` để kiểm tra có ít nhất một relationship `ACTED_IN` dẫn tới phim phù hợp.
-- Dùng `EXISTS` thứ hai để kiểm tra có ít nhất một credit chứa vai diễn cần tìm.
-- Trả về mỗi node `Person` một lần vì mỗi node gốc chỉ xuất hiện một lần từ `MATCH (p:Person)`; các relationship được kiểm tra bên trong `EXISTS`.
+- Skips the name condition if `namePart` is `null`.
+- Skips the birth year condition if `born` is `null`.
+- Uses `EXISTS` to check whether there is at least one `ACTED_IN` relationship leading to a matching movie.
+- Uses a second `EXISTS` to check whether there is at least one credit containing the target role.
+- Returns each `Person` node once because each root node appears only once from `MATCH (p:Person)`; relationships are checked inside `EXISTS`.
 
-Ví dụ minh họa cách thể hiện điều kiện động bằng Cypher; trong repository thật, khai báo các tham số tương ứng và xác thực giá trị đầu vào ở service. Nếu `credit.roles` có thể `null`, biểu thức `$role IN credit.roles` không khớp khi property không có giá trị.
+This example illustrates how to express dynamic conditions in Cypher; in a real repository, declare the corresponding parameters and validate input values in the service. If `credit.roles` can be `null`, the expression `$role IN credit.roles` does not match when the property has no value.
 
-## 10. Trường hợp nested property path
+## 10. Nested Property Path Cases
 
-QBE và `ExampleMatcher` có thể nhận property path như `address.city` để cấu hình cách so khớp một property con trong mô hình có mapping tương ứng:
+QBE and `ExampleMatcher` can accept a property path such as `address.city` to configure how a child property is matched in a model with corresponding mapping:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matching()
     .withMatcher("address.city", match -> match.contains().ignoreCase());
 ```
 
-Điều này không đồng nghĩa mọi object lồng nhau hoặc mọi quan hệ graph đều được hỗ trợ tự động. Cần xác định `address` trong mô hình Java được SDN ánh xạ như loại property nào:
+This does not mean every nested object or every graph relationship is automatically supported. You need to determine what kind of property `address` is mapped as by SDN in the Java model:
 
-- Nếu là một cấu trúc property được mapping hỗ trợ, property path có thể dùng được tùy phiên bản và kiểu dữ liệu.
-- Nếu `address` là node liên kết qua `@Relationship`, điều kiện `address.city` thực chất cần traversal qua relationship.
-- Nếu cần nhiều bước relationship, nhiều nhánh hoặc điều kiện trên property của cạnh, hãy dùng Cypher tường minh.
+- If it is a property structure supported by the mapping, the property path may work depending on the version and data type.
+- If `address` is a linked node via `@Relationship`, the condition `address.city` actually requires traversing a relationship.
+- If multiple relationship steps, multiple branches, or conditions on edge properties are needed, use explicit Cypher.
 
-Không nên chỉ nhìn cú pháp `address.city` trong ExampleMatcher rồi kết luận QBE hỗ trợ mọi nested graph query.
+Do not look at `address.city` syntax in ExampleMatcher and conclude that QBE supports every nested graph query.
 
-## 11. Khi nào QBE phù hợp, khi nào nên chuyển sang Cypher?
+## 11. When Does QBE Fit, and When Should You Switch to Cypher?
 
-| Yêu cầu | QBE | Cypher / @Query |
+| Requirement | QBE | Cypher / @Query |
 |---|---|---|
-| Tìm `Person` theo tên chính xác | Phù hợp | Có thể dùng nhưng thường không cần |
-| Tìm chuỗi bắt đầu/kết thúc/chứa | Phù hợp nếu matcher và store hỗ trợ | Dùng khi cần điều khiển hàm và collation rõ ràng |
-| Kết hợp các property scalar bằng AND | Phù hợp | Có thể dùng |
-| Kết hợp các property scalar bằng OR cùng mức | `matchingAny()` | Có thể dùng |
-| Biểu thức `(A OR B) AND C` | Không biểu diễn trực tiếp | Phù hợp |
-| Kiểm tra một phần tử nằm trong property array | Không có toán tử membership tổng quát qua probe | Phù hợp với `IN` |
-| Tìm qua `ACTED_IN` tới `Movie` | Không nên dựa vào probe collection | Phù hợp với `MATCH` hoặc `EXISTS` |
-| Kiểm tra property của relationship | Không phải use case QBE đơn giản | Phù hợp với biến relationship trong Cypher |
-| Nhiều bước traversal và aggregation | Không phù hợp | Phù hợp |
+| Find `Person` by exact name | Suitable | Usable, though usually unnecessary |
+| Search strings starting with/ending with/containing | Suitable if supported by matcher and store | Use when explicit function and collation control is needed |
+| Combine scalar properties with AND | Suitable | Usable |
+| Combine scalar properties with same-level OR | `matchingAny()` | Usable |
+| Expression `(A OR B) AND C` | Not directly expressible | Suitable |
+| Check if an element is inside an array property | No general membership operator via probe | Suitable with `IN` |
+| Search across `ACTED_IN` to `Movie` | Should not rely on probe collections | Suitable with `MATCH` or `EXISTS` |
+| Check relationship properties | Not a simple QBE use case | Suitable with relationship variables in Cypher |
+| Multi-step traversals and aggregations | Not suitable | Suitable |
 
-Một quy tắc thực tế: dùng QBE khi điều kiện chủ yếu là các property đơn giản của entity gốc và cách kết hợp là AND/OR cùng mức. Dùng Cypher khi câu hỏi bắt đầu nói về “có ít nhất một”, “tất cả”, “không có”, “trên relationship nào”, hoặc các nhóm điều kiện có ngoặc.
+A practical rule: use QBE when conditions are primarily simple properties of the root entity and the combination is same-level AND/OR. Use Cypher when the question starts talking about "at least one", "all", "none", "on which relationship", or parenthesized condition groups.
 
-## 12. Kiểm soát QBE bằng Fluent API
+## 12. Controlling QBE with the Fluent API
 
-Sau khi tạo `Example`, fluent API cho phép sắp xếp, giới hạn, phân trang hoặc chiếu kết quả:
+After creating an `Example`, the fluent API lets you sort, limit, paginate, or project results:
 
 ```java
 Example<Person> example = Example.of(
@@ -347,51 +347,51 @@ Page<PersonSummary> page = personRepository.findBy(
 );
 ```
 
-Fluent API giúp xử lý kết quả QBE, nhưng không mở rộng khả năng biểu diễn predicate. `page`, `sortBy`, `limit`, `as` và `project` điều khiển cách lấy/trả kết quả; chúng không biến QBE thành một bộ dựng truy vấn Cypher tổng quát cho nested group hoặc graph traversal.
+The fluent API helps shape QBE results, but does not extend predicate expressiveness. `page`, `sortBy`, `limit`, `as`, and `project` control how results are fetched/returned; they do not turn QBE into a general-purpose Cypher query builder for nested groups or graph traversals.
 
-## 13. Lỗi thường gặp
+## 13. Common Errors
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Error | Consequence | Resolution |
 |---|---|---|
-| Dùng primitive cho trường tìm kiếm tùy chọn | Giá trị mặc định như `0` hoặc `false` trở thành điều kiện | Dùng wrapper hoặc bỏ qua path rõ ràng |
-| Quên ignore ID hoặc relationship collection | Probe vô tình ràng buộc thêm property không mong muốn | Dùng `withIgnorePaths(...)` |
-| Hiểu `matchingAny()` là nhóm OR tùy ý | Không tạo được biểu thức logic có ngoặc | Dùng Cypher cho nhóm điều kiện phức tạp |
-| Dùng `address.city` và nghĩ rằng mọi relationship đều được duyệt | Nhầm property path với graph traversal | Kiểm tra mapping; dùng `MATCH` nếu là relationship |
-| Đặt `List<String>` vào probe để tìm một phần tử | Có thể thành so khớp collection thay vì membership | Dùng Cypher `$value IN n.listProperty` |
-| Đặt `List<Movie>` vào probe để tìm phim liên quan | Mong đợi semantics traversal/any/all không được QBE đảm bảo | Dùng `EXISTS { MATCH ... }` |
-| Bỏ `DISTINCT` khi MATCH qua relationship | Một entity gốc có thể xuất hiện nhiều lần | Dùng `RETURN DISTINCT root` hoặc `EXISTS` |
-| Dùng QBE cho điều kiện property của relationship | Không biểu đạt rõ property cạnh và hướng cạnh | Dùng pattern Cypher có biến relationship |
-| Cho rằng fluent API khắc phục giới hạn predicate | Query vẫn bị giới hạn ở biểu thức QBE | Chuyển sang `@Query` hoặc `Neo4jClient` |
+| Using primitives for optional search fields | Default values like `0` or `false` become conditions | Use wrappers or explicitly ignore the path |
+| Forgetting to ignore ID or relationship collections | Probe accidentally constrains unwanted properties | Use `withIgnorePaths(...)` |
+| Treating `matchingAny()` as arbitrary OR grouping | Cannot build parenthesized logic expressions | Use Cypher for complex condition groups |
+| Using `address.city` assuming all relationships are traversed | Confusing property paths with graph traversals | Check mapping; use `MATCH` if it is a relationship |
+| Putting `List<String>` in a probe to search for one element | May become whole-collection matching instead of membership | Use Cypher `$value IN n.listProperty` |
+| Putting `List<Movie>` in a probe to find related movies | Expecting traversal/any/all semantics not guaranteed by QBE | Use `EXISTS { MATCH ... }` |
+| Omitting `DISTINCT` when matching across relationships | A root entity can appear multiple times | Use `RETURN DISTINCT root` or `EXISTS` |
+| Using QBE for relationship property conditions | Cannot clearly express edge properties and edge direction | Use a Cypher pattern with a relationship variable |
+| Assuming the fluent API overcomes predicate limits | Query remains limited to QBE expressions | Switch to `@Query` or `Neo4jClient` |
 
-## 14. Checklist trước khi chọn QBE
+## 14. Checklist Before Choosing QBE
 
-- Xác định các điều kiện nằm trên property của node gốc hay trên node/relationship liên quan.
-- Dùng wrapper cho filter tùy chọn; tránh primitive có giá trị mặc định không mong muốn.
-- Xác định AND hay OR cùng mức; nếu cần nhóm ngoặc, chuyển sang Cypher.
-- Phân biệt property path lồng nhau với traversal qua `@Relationship`.
-- Phân biệt collection property dạng array với collection relationship.
-- Không giả định QBE có toán tử contains-element, any/all hoặc relationship existence.
-- Bỏ qua ID và relationship fields khỏi probe nếu chúng không phải điều kiện tìm kiếm.
-- Kiểm tra hành vi string matcher theo SDN version và store.
-- Dùng `DISTINCT` hoặc `EXISTS` khi truy vấn graph có nguy cơ nhân bản node gốc.
-- Kiểm thử với entity không có relationship, collection rỗng/null và nhiều relationship cùng khớp.
+- Determine whether conditions lie on root node properties or on related nodes/relationships.
+- Use wrappers for optional filters; avoid primitives with unwanted default values.
+- Determine same-level AND or OR; if parenthesized grouping is needed, switch to Cypher.
+- Distinguish nested property paths from traversals across `@Relationship`.
+- Distinguish array-style collection properties from relationship collections.
+- Do not assume QBE has contains-element, any/all, or relationship-existence operators.
+- Ignore ID and relationship fields from the probe if they are not search criteria.
+- Verify string matcher behavior per SDN version and store.
+- Use `DISTINCT` or `EXISTS` when graph queries risk duplicating root nodes.
+- Test with entities having no relationships, empty/null collections, and multiple matching relationships.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercise
 
-1. Tạo probe `Person` chỉ có `name`; tìm người bằng `Example.of(probe)`.
-2. Thêm `born` kiểu `Integer`, dùng `matching()` và giải thích vì sao kết quả phải thỏa cả tên lẫn năm sinh.
-3. Dùng `matchingAny()` và so sánh với `matching()`.
-4. Thêm field `actedIn` dạng `List<Movie>`; dùng `withIgnorePaths("actedIn")` để chỉ tìm theo property của người.
-5. Tạo `Movie.genres` dạng `List<String>`; viết Cypher tìm phim có chứa một genre bằng toán tử `IN`.
-6. Viết truy vấn tìm `Person` có ít nhất một relationship `ACTED_IN` tới phim có tiêu đề chứa chuỗi đầu vào bằng `EXISTS`.
-7. Viết biểu thức `(name CONTAINS ? OR born = ?) AND status = 'ACTIVE'`; giải thích vì sao QBE không thể mô tả nhóm ngoặc này bằng một matcher.
-8. Viết lại yêu cầu trên bằng `@Query` và tham số có tên.
-9. So sánh `RETURN p` với `RETURN DISTINCT p` khi một người tham gia nhiều phim.
-10. Dùng Fluent API để phân trang một Example scalar và chỉ ra phần nào của query được điều khiển bởi fluent API.
+1. Create a `Person` probe with only `name`; find people using `Example.of(probe)`.
+2. Add `born` of type `Integer`, use `matching()`, and explain why results must satisfy both name and birth year.
+3. Use `matchingAny()` and compare it with `matching()`.
+4. Add an `actedIn` field of type `List<Movie>`; use `withIgnorePaths("actedIn")` to search only by person properties.
+5. Create `Movie.genres` of type `List<String>`; write Cypher to find movies containing a genre using the `IN` operator.
+6. Write a query finding `Person` nodes with at least one `ACTED_IN` relationship to a movie whose title contains an input string using `EXISTS`.
+7. Write the expression `(name CONTAINS ? OR born = ?) AND status = 'ACTIVE'`; explain why QBE cannot describe this parenthesized group with a single matcher.
+8. Rewrite the requirement above using `@Query` and named parameters.
+9. Compare `RETURN p` with `RETURN DISTINCT p` when a person acts in multiple movies.
+10. Use the Fluent API to paginate a scalar Example and identify which part of the query is controlled by the fluent API.
 
-Khi hoàn thành, bạn cần phân biệt được property lồng nhau với nhóm logic lồng nhau, collection property với collection relationship, và điều kiện scalar với graph traversal. QBE giúp tạo nhanh truy vấn đơn giản từ probe; khi nghiệp vụ cần kiểm tra phần tử trong collection hoặc điều kiện trên relationship, Cypher cho phép mô tả chính xác node, cạnh, hướng và logic cần tìm.
+Upon completion, you should be able to distinguish nested properties from nested logic groups, collection properties from relationship collections, and scalar conditions from graph traversals. QBE helps quickly build simple queries from probes; when business logic requires checking elements inside collections or conditions on relationships, Cypher lets you precisely describe the nodes, edges, directions, and logic needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Query by Example](https://docs.spring.io/spring-data/neo4j/reference/query-by-example.html)
 - [Spring Data Neo4j — Custom queries and relationships](https://docs.spring.io/spring-data/neo4j/reference/appendix/custom-queries.html)

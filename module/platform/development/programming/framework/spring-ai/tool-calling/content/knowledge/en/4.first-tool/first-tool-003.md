@@ -1,37 +1,37 @@
-# Đưa công cụ vào một yêu cầu ChatClient
+# Passing Tools into a ChatClient Request
 
-`ChatClient` là API fluent của Spring AI để xây dựng prompt và gửi yêu cầu đến `ChatModel`. Khi cần dữ liệu nghiệp vụ hoặc cần thực hiện một hành động, ứng dụng có thể đưa các công cụ vào đúng yêu cầu bằng `.tools(...)`. Mô hình nhìn thấy tên, mô tả và schema đầu vào của công cụ; ứng dụng giữ phần thực thi thông qua `ToolCallback` và các service nghiệp vụ.
+`ChatClient` is Spring AI's fluent API for building prompts and sending requests to `ChatModel`. When business data is needed or an action must be performed, the application can pass tools into the exact request using `.tools(...)`. The model sees the tool's name, description, and input schema; the application retains execution through `ToolCallback` and business services.
 
-Bài học này sử dụng một ví dụ tra cứu tồn kho. Người dùng hỏi số lượng của một mã hàng; mô hình quyết định có cần gọi `checkInventory` hay không; ứng dụng thực thi công cụ trong phạm vi tenant đã xác thực rồi gửi kết quả cho mô hình để tạo câu trả lời. Cách tích hợp này minh họa trách nhiệm cốt lõi của Spring AI: mô hình yêu cầu, ứng dụng xác thực và thực thi.
+This lesson uses an inventory lookup example. The user asks for the quantity of a product code; the model decides whether to call `checkInventory`; the application executes the tool within the authenticated tenant scope and returns the result to the model to generate the response. This integration illustrates Spring AI's core division of responsibilities: the model requests, and the application validates and executes.
 
-## 1. Từ một prompt thông thường đến prompt có công cụ
+## 1. From a Regular Prompt to a Prompt with Tools
 
-Một yêu cầu `ChatClient` thông thường chỉ gửi nội dung hội thoại đến mô hình:
+A regular `ChatClient` request only sends conversation content to the model:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Giải thích mã hàng SKU-42 dùng để làm gì.")
+        .user("Explain what product code SKU-42 is used for.")
         .call()
         .content();
 ```
 
-Mô hình chỉ có thể suy luận từ prompt và kiến thức đã học. Nếu câu hỏi cần số lượng tồn kho hiện tại, nó không thể tự truy cập cơ sở dữ liệu nội bộ. Ta cần mô tả một công cụ để mô hình có thể yêu cầu ứng dụng truy vấn dịch vụ tồn kho:
+The model can only reason from the prompt and its pre-trained knowledge. If the question requires current stock levels, it cannot query the internal database itself. We need to describe a tool so the model can ask the application to query the inventory service:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Hiện còn bao nhiêu sản phẩm SKU-42 trong kho?")
+        .user("How many units of SKU-42 are currently in stock?")
         .tools(inventoryTools)
         .call()
         .content();
 ```
 
-`.tools(inventoryTools)` đưa các công cụ được định nghĩa trong `inventoryTools` vào phạm vi của yêu cầu này. Spring AI chuyển định nghĩa công cụ cho mô hình. Nếu mô hình chọn gọi một công cụ, Spring AI điều phối callback, nhận kết quả, bổ sung kết quả vào lịch sử trao đổi và tiếp tục gọi mô hình để lấy câu trả lời cuối cùng.
+`.tools(inventoryTools)` puts the tools defined in `inventoryTools` into the scope of this request. Spring AI forwards the tool definitions to the model. If the model chooses to call a tool, Spring AI orchestrates the callback, receives the result, appends the result to the conversation history, and continues calling the model to get the final answer.
 
-Điểm quan trọng là mô hình không được cấp kết nối database hay quyền gọi trực tiếp `InventoryService`. Nó chỉ trả về một yêu cầu gọi công cụ cùng các đối số. Mã trong ứng dụng mới là nơi thực thi thao tác.
+The key point is that the model is never given a database connection or permission to call `InventoryService` directly. It only returns a tool call request along with arguments. Application code is where the operation is executed.
 
-## 2. Khai báo công cụ bằng @Tool
+## 2. Declaring a Tool with @Tool
 
-Ví dụ dưới đây định nghĩa công cụ đọc số lượng tồn kho. `@Tool` cung cấp tên và mô tả để mô hình hiểu khi nào nên sử dụng; tham số Java trở thành schema đầu vào.
+The example below defines a tool to read inventory quantity. `@Tool` provides the name and description so the model understands when to use it; Java parameters become the input schema.
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -50,10 +50,10 @@ public class InventoryTools {
 
     @Tool(
         name = "checkInventory",
-        description = "Tra cứu số lượng có thể bán của một mã hàng trong kho của tenant hiện tại. Dùng khi người dùng hỏi về tồn kho hiện tại."
+        description = "Look up the available quantity of a product in the current tenant's inventory. Use when the user asks about current stock."
     )
     public InventoryResult checkInventory(
-            @ToolParam(description = "Mã SKU chính xác của sản phẩm") String sku,
+            @ToolParam(description = "Exact product SKU code") String sku,
             ToolContext toolContext) {
 
         String tenantId = (String) toolContext.getContext().get("tenantId");
@@ -62,13 +62,13 @@ public class InventoryTools {
 }
 ```
 
-`InventoryService` và `InventoryResult` là kiểu của ứng dụng. Service nên trả về một kết quả nghiệp vụ nhỏ, rõ nghĩa, chẳng hạn SKU, số lượng có thể bán và thời điểm cập nhật. Không nên trả về toàn bộ entity database hoặc các trường nội bộ không cần cho câu trả lời.
+`InventoryService` and `InventoryResult` are application types. The service should return a small, clear business result, such as SKU, sellable quantity, and update timestamp. Avoid returning full database entities or internal fields unnecessary for the answer.
 
-`ToolContext` là tham số đặc biệt do Spring AI truyền khi thực thi. Nó không phải tham số do mô hình sinh ra và không được đưa vào JSON schema mà mô hình nhìn thấy. Ở ví dụ này, `sku` là dữ liệu mô hình được phép đề xuất; `tenantId` là ngữ cảnh tin cậy do ứng dụng cung cấp.
+`ToolContext` is a special parameter passed by Spring AI at execution time. It is not a parameter generated by the model and is not included in the JSON schema seen by the model. In this example, `sku` is data the model is allowed to propose; `tenantId` is trusted context supplied by the application.
 
-### Viết mô tả và schema dễ dùng
+### Writing Usable Descriptions and Schemas
 
-Spring AI tạo JSON Schema từ chữ ký phương thức. Với ví dụ trên, schema có dạng khái quát như sau:
+Spring AI generates a JSON Schema from the method signature. For the example above, the schema takes roughly this form:
 
 ```json
 {
@@ -76,31 +76,31 @@ Spring AI tạo JSON Schema từ chữ ký phương thức. Với ví dụ trên
   "properties": {
     "sku": {
       "type": "string",
-      "description": "Mã SKU chính xác của sản phẩm"
+      "description": "Exact product SKU code"
     }
   },
   "required": ["sku"]
 }
 ```
 
-`@ToolParam` cho phép mô tả định dạng, miền giá trị và trạng thái bắt buộc của tham số. Mặc định, tham số được xem là bắt buộc. Nếu một giá trị có thể vắng mặt, hãy khai báo rõ:
+`@ToolParam` lets you describe the format, value domain, and required status of a parameter. By default, parameters are considered required. If a value may be absent, declare it explicitly:
 
 ```java
 @Tool(
-    description = "Tìm sản phẩm theo tên hoặc mã SKU"
+    description = "Search products by name or SKU code"
     )
 public List<ProductSummary> searchProducts(
-        @ToolParam(description = "Từ khóa tìm kiếm", required = false) String keyword,
-        @ToolParam(description = "Mã SKU chính xác nếu người dùng đã cung cấp", required = false) String sku) {
+        @ToolParam(description = "Search keyword", required = false) String keyword,
+        @ToolParam(description = "Exact SKU code if provided by the user", required = false) String sku) {
     return productService.search(keyword, sku);
 }
 ```
 
-Chỉ đánh dấu tham số là optional khi service thực sự xử lý được trường hợp đó. Nếu mô hình bị buộc cung cấp một giá trị mà người dùng chưa hề nói, nó có thể đoán. Mô tả công cụ nên trả lời được ba câu hỏi: công cụ làm gì, dùng trong tình huống nào và đối số cần theo định dạng nào.
+Only mark parameters as optional when the service genuinely handles that case. If the model is forced to supply a value the user never mentioned, it may guess. The tool description should answer three questions: what the tool does, in what situation to use it, and what format the arguments need to follow.
 
-## 3. Đưa công cụ vào ChatClient
+## 3. Supplying Tools to ChatClient
 
-Với Spring Boot, ứng dụng thường inject `ChatClient.Builder`, sau đó tạo `ChatClient` trong service. Công cụ cũng được inject như một Spring bean để nó sử dụng được các service nghiệp vụ.
+With Spring Boot, applications typically inject `ChatClient.Builder` and build `ChatClient` inside a service. Tools are also injected as Spring beans so they can use business services.
 
 ```java
 import java.util.Map;
@@ -122,7 +122,7 @@ public class InventoryAssistant {
 
     public String answer(String question, String authenticatedTenantId) {
         return chatClient.prompt()
-                .system("Trả lời dựa trên dữ liệu công cụ khi câu hỏi cần tồn kho hiện tại. Nếu không có dữ liệu, hãy nói rõ.")
+                .system("Answer based on tool data when the question requires current inventory. If data is unavailable, state that clearly.")
                 .user(question)
                 .tools(inventoryTools)
                 .toolContext(Map.of("tenantId", authenticatedTenantId))
@@ -132,47 +132,47 @@ public class InventoryAssistant {
 }
 ```
 
-`authenticatedTenantId` trong ví dụ là giá trị lấy từ principal hoặc ngữ cảnh bảo mật đã xác thực ở tầng web/service. Trong ứng dụng thực tế, không lấy tenant từ nội dung câu hỏi, prompt hay đối số do mô hình tạo. Nếu một request không có tenant hợp lệ, ứng dụng phải từ chối trước khi gửi yêu cầu hoặc trước khi thực thi công cụ.
+`authenticatedTenantId` in the example is a value obtained from the authenticated principal or security context in the web/service layer. In a real application, never take the tenant from the question text, prompt, or model-generated arguments. If a request has no valid tenant, the application must reject it before sending the request or before executing the tool.
 
-Khi muốn công cụ chỉ tồn tại cho một nghiệp vụ, truyền nó bằng `.tools(...)` ngay tại request như trên. Spring AI cũng hỗ trợ `defaultTools(...)` khi xây dựng client để cung cấp các công cụ dùng chung cho nhiều request. Chỉ đưa các công cụ thực sự phù hợp vào mặc định; công cụ có quyền ghi dữ liệu, thanh toán hoặc xóa dữ liệu nên được cấp theo từng luồng và theo chính sách quyền hạn.
+When you want a tool to exist only for one business flow, pass it via `.tools(...)` directly on the request as above. Spring AI also supports `defaultTools(...)` when building the client to supply shared tools across multiple requests. Only include truly appropriate tools in defaults; tools with permissions to write data, make payments, or delete data should be granted per flow and according to authorization policies.
 
-## 4. @Tool, ToolCallback và ToolDefinition phối hợp ra sao?
+## 4. How Do @Tool, ToolCallback, and ToolDefinition Work Together?
 
-`@Tool` là cách khai báo tiện lợi ở tầng phương thức. Khi nhận một instance có các phương thức được đánh dấu, Spring AI tạo các `ToolCallback` tương ứng. `ToolCallback` là abstraction thống nhất chứa định nghĩa công cụ và logic thực thi.
+`@Tool` is a convenient method-level declaration. When given an instance with annotated methods, Spring AI creates the corresponding `ToolCallback` instances. `ToolCallback` is the unified abstraction containing the tool definition and execution logic.
 
-Ba thành phần có trách nhiệm khác nhau:
+The three components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `@Tool` và `@ToolParam` | Khai báo tên, mô tả và schema của phương thức công cụ |
-| `ToolDefinition` | Biểu diễn tên, mô tả và JSON Schema mà mô hình nhận được |
-| `ToolCallback` | Nhận đối số đã được mô hình tạo và gọi logic thực thi của ứng dụng |
+| `@Tool` and `@ToolParam` | Declare the name, description, and schema of the tool method |
+| `ToolDefinition` | Represent the name, description, and JSON Schema received by the model |
+| `ToolCallback` | Receive model-generated arguments and invoke application execution logic |
 
-Có thể yêu cầu Spring AI tạo callback tường minh bằng `ToolCallbacks.from(...)`:
+You can ask Spring AI to create callbacks explicitly using `ToolCallbacks.from(...)`:
 
 ```java
 ToolCallback[] callbacks = ToolCallbacks.from(inventoryTools);
 ```
 
-Ứng dụng cũng có thể tự tạo `MethodToolCallback` hoặc `FunctionToolCallback` khi cần đăng ký động, bọc một function hoặc kiểm soát schema và metadata ở mức thấp hơn. Với một công cụ phương thức thông thường, `@Tool` thường là điểm bắt đầu dễ đọc nhất.
+Applications can also create `MethodToolCallback` or `FunctionToolCallback` manually when dynamic registration, wrapping a function, or lower-level control over schema and metadata is needed. For a standard method-based tool, `@Tool` is usually the most readable starting point.
 
-Một `ToolCallback` tùy chỉnh triển khai hai nhóm hành vi: cung cấp `ToolDefinition`/metadata cho Spring AI và xử lý `call(...)` để thực thi. Chữ ký callback có thể nhận JSON đầu vào cùng `ToolContext`. Dù dùng callback tạo tự động hay tự triển khai, mã thực thi vẫn phải gọi service nghiệp vụ và kiểm tra quyền.
+A custom `ToolCallback` implements two groups of behavior: providing `ToolDefinition`/metadata to Spring AI and handling `call(...)` for execution. The callback signature can receive JSON input along with `ToolContext`. Whether using auto-generated callbacks or custom implementations, execution code must still call business services and check permissions.
 
-## 5. Điều gì xảy ra khi gọi .call()?
+## 5. What Happens When Calling .call()?
 
-Khi ứng dụng gọi `.call()`, Spring AI bắt đầu một chu trình có thể gồm nhiều lượt trao đổi giữa mô hình và công cụ:
+When the application calls `.call()`, Spring AI initiates a cycle that may involve multiple exchanges between the model and tools:
 
-1. `ChatClient` gửi prompt cùng định nghĩa các công cụ đã đăng ký đến `ChatModel`.
-2. Mô hình trả lời bằng nội dung văn bản hoặc yêu cầu gọi một hay nhiều công cụ.
-3. Nếu có tool call, bộ điều phối của Spring AI tìm `ToolCallback` tương ứng và chuyển các đối số đến callback.
-4. Callback chạy logic ứng dụng và trả kết quả.
-5. Spring AI đưa kết quả công cụ vào lịch sử hội thoại và gửi lịch sử đó lại cho mô hình.
-6. Mô hình có thể yêu cầu thêm công cụ hoặc tạo câu trả lời cuối cùng.
-7. Khi chu trình kết thúc, `.content()` trả về nội dung văn bản của câu trả lời cho caller.
+1. `ChatClient` sends the prompt along with the definitions of registered tools to `ChatModel`.
+2. The model responds with text content or requests to call one or more tools.
+3. If there are tool calls, Spring AI's orchestrator locates the matching `ToolCallback` and passes the arguments to the callback.
+4. The callback runs application logic and returns the result.
+5. Spring AI appends the tool result to the conversation history and sends that history back to the model.
+6. The model may request additional tools or generate the final answer.
+7. When the cycle completes, `.content()` returns the text content of the answer to the caller.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant API as Controller / Service
     participant CC as ChatClient
     participant Model as ChatModel
@@ -180,45 +180,45 @@ sequenceDiagram
     participant Callback as ToolCallback
     participant Domain as InventoryService
 
-    User->>API: Hỏi tồn kho SKU-42
+    User->>API: Ask inventory for SKU-42
     API->>CC: prompt + tools + ToolContext
-    CC->>Model: Prompt và tool definitions
+    CC->>Model: Prompt and tool definitions
     Model-->>CC: ToolCall(checkInventory, sku)
-    CC->>Manager: Điều phối tool call
-    Manager->>Callback: Gọi callback với arguments + ToolContext
+    CC->>Manager: Orchestrate tool call
+    Manager->>Callback: Invoke callback with arguments + ToolContext
     Callback->>Domain: findAvailability(tenantId, sku)
     Domain-->>Callback: InventoryResult
-    Callback-->>Manager: Kết quả công cụ
+    Callback-->>Manager: Tool output
     Manager-->>CC: Tool response
-    CC->>Model: Lịch sử có kết quả công cụ
-    Model-->>CC: Câu trả lời cuối cùng
+    CC->>Model: History with tool result
+    Model-->>CC: Final answer
     CC-->>API: content()
-    API-->>User: Số lượng tồn kho
+    API-->>User: Stock quantity
 ```
 
-Với luồng `ChatClient` thông thường, ứng dụng không cần tự đọc tool call rồi gọi callback bằng tay. `ToolCallingManager` đảm nhiệm việc tìm và thực thi callback; advisor điều phối chu trình này tùy theo phiên bản Spring AI. Ở các bản mới, `ToolCallingAdvisor` là thành phần trong advisor chain của `ChatClient`. Tên và cấu hình chi tiết có thể khác giữa các major version, vì vậy cần đối chiếu tài liệu đúng với dependency đang dùng.
+In the standard `ChatClient` flow, the application does not need to manually read tool calls and invoke callbacks by hand. `ToolCallingManager` handles locating and executing callbacks; an advisor orchestrates this cycle depending on the Spring AI version. In newer versions, `ToolCallingAdvisor` is part of `ChatClient`'s advisor chain. Exact names and configuration details may differ between major versions, so check the documentation matching your project's dependencies.
 
-## 6. Một yêu cầu có thể gọi nhiều công cụ
+## 6. One Request Can Invoke Multiple Tools
 
-Mô hình có thể yêu cầu nhiều công cụ trong một lượt nếu câu hỏi cần nhiều nguồn dữ liệu. Ví dụ, câu hỏi "Đơn hàng ORD-42 đã được gửi chưa và còn thiếu sản phẩm nào?" có thể cần một công cụ đọc đơn hàng và một công cụ đọc tồn kho.
+The model can request multiple tools in a single turn if the question requires multiple data sources. For example, the question "Has order ORD-42 been shipped and which items are still missing?" might require an order-reading tool and an inventory-reading tool.
 
-Spring AI liên kết từng yêu cầu gọi với callback theo tên công cụ, thực thi từng yêu cầu và đưa các kết quả trở lại lịch sử. Ứng dụng cần bảo đảm từng callback kiểm tra quyền trên đúng tài nguyên. Nếu các thao tác độc lập và phiên bản/provider hỗ trợ, chúng có thể được thực thi theo chiến lược phù hợp; không nên giả định thứ tự hoàn tất luôn giống thứ tự mô hình yêu cầu.
+Spring AI matches each call request to a callback by tool name, executes each request, and adds the results back into the history. The application must ensure each callback checks permissions on the target resource. If operations are independent and the version/provider supports it, they may be executed according to an appropriate strategy; do not assume completion order always matches the order the model requested.
 
-Khi mô hình nhận kết quả, nó có thể quyết định gọi thêm công cụ. Vì vậy một câu `.call().content()` có thể che giấu nhiều vòng tool call ở bên trong. Hãy giới hạn số vòng, thời gian thực thi và chi phí nếu ứng dụng cho phép các chuỗi hành động dài.
+When the model receives results, it may decide to call further tools. Therefore, a single `.call().content()` statement can hide multiple rounds of tool calls underneath. Limit the number of rounds, execution time, and cost if the application allows long action chains.
 
-## 7. Phân biệt dữ liệu mô hình gửi và ToolContext
+## 7. Distinguishing Model-Sent Data from ToolContext
 
-Có hai luồng dữ liệu đi vào công cụ:
+Two data streams enter a tool:
 
-- **Tool arguments:** các trường trong schema mà mô hình có thể tạo, ví dụ `sku` hoặc `orderId`.
-- **ToolContext:** dữ liệu ứng dụng gắn vào request, ví dụ `tenantId`, `userId`, correlation ID hoặc request scope đã xác thực.
+- **Tool arguments:** fields in the schema that the model can generate, such as `sku` or `orderId`.
+- **ToolContext:** application data attached to the request, such as `tenantId`, `userId`, correlation ID, or authenticated request scope.
 
-`ToolContext` không được gửi cho mô hình. Công cụ có thể đọc nó qua tham số `ToolContext` để áp dụng phạm vi dữ liệu đúng tenant:
+`ToolContext` is not sent to the model. The tool can read it via the `ToolContext` parameter to apply proper tenant data scoping:
 
 ```java
-@Tool(description = "Đọc thông tin khách hàng trong tenant hiện tại")
+@Tool(description = "Read customer information in the current tenant")
 public CustomerSummary getCustomer(
-        @ToolParam(description = "ID khách hàng") Long customerId,
+        @ToolParam(description = "Customer ID") Long customerId,
         ToolContext toolContext) {
 
     String tenantId = (String) toolContext.getContext().get("tenantId");
@@ -226,46 +226,46 @@ public CustomerSummary getCustomer(
 }
 ```
 
-Việc truyền `tenantId` qua `ToolContext` giúp tránh để mô hình tự quyết định tenant. Tuy nhiên, bản thân `ToolContext` không tự xác thực hay cấp quyền. Service vẫn phải kiểm tra người dùng có quyền đọc khách hàng đó, tenant có khớp và bản ghi có tồn tại hay không. Cũng không đưa token, mật khẩu hoặc credential vào context nếu callback không thực sự cần chúng.
+Passing `tenantId` via `ToolContext` avoids letting the model decide the tenant itself. However, `ToolContext` alone does not authenticate or authorize anything. The service must still verify whether the user has permission to read that customer, whether the tenant matches, and whether the record exists. Also avoid placing tokens, passwords, or credentials into context if the callback does not genuinely need them.
 
-## 8. Xử lý lỗi và công cụ có side effect
+## 8. Handling Errors and Tools with Side Effects
 
-Callback có thể gặp lỗi nghiệp vụ như không tìm thấy SKU, hoặc lỗi hạ tầng như timeout khi gọi dịch vụ tồn kho. Ứng dụng cần quyết định lỗi nào có thể trả về cho mô hình dưới dạng kết quả có kiểm soát và lỗi nào phải được ném lên để tầng gọi xử lý.
+A callback can encounter business errors such as SKU not found, or infrastructure errors such as a timeout when calling the inventory service. The application needs to decide which errors can be returned to the model as controlled results and which must be thrown for the calling layer to handle.
 
-Ví dụ kết quả lỗi nghiệp vụ:
+Example business error result:
 
 ```json
 {
   "ok": false,
   "code": "SKU_NOT_FOUND",
-  "message": "Không tìm thấy mã hàng được yêu cầu."
+  "message": "The requested product SKU was not found."
 }
 ```
 
-Không trả stack trace, SQL, token hay dữ liệu nội bộ trong kết quả công cụ. Có thể tùy chỉnh `ToolExecutionExceptionProcessor` để chuyển exception thành thông điệp an toàn hoặc ném exception cho caller. Hành vi mặc định và property cấu hình xử lý lỗi thay đổi theo phiên bản; hãy kiểm tra tài liệu tương ứng thay vì dựa vào giả định.
+Do not return stack traces, SQL, tokens, or internal data in tool results. You can customize `ToolExecutionExceptionProcessor` to convert exceptions into safe messages or throw exceptions to the caller. Default behavior and error-handling configuration properties vary across versions; consult the corresponding documentation rather than relying on assumptions.
 
-Với công cụ chỉ đọc, như tra cứu tồn kho, rủi ro side effect thấp hơn. Với công cụ tạo đơn hàng, gửi email, hoàn tiền hoặc xóa dữ liệu, cần thêm kiểm tra quyền, giới hạn giá trị, xác nhận người dùng trước hành động quan trọng và idempotency key ở tầng nghiệp vụ. `tool_call_id` chỉ liên kết một lần gọi của mô hình; nó không thay thế idempotency key và không chứng minh người dùng đã đồng ý.
+With read-only tools, such as inventory lookup, side-effect risk is lower. With tools that create orders, send emails, issue refunds, or delete data, add permission checks, value limits, user confirmation before critical actions, and idempotency keys at the business layer. `tool_call_id` only correlates a single model call; it does not replace an idempotency key and does not prove user consent.
 
-Có thể dùng `returnDirect` khi kết quả công cụ cần trả thẳng cho caller thay vì gửi lại mô hình để diễn giải. Chỉ chọn cách này khi ứng dụng chủ ý muốn kết thúc vòng suy luận tại kết quả công cụ; mặc định, kết quả được gửi lại mô hình để tạo câu trả lời tự nhiên.
+You can use `returnDirect` when the tool result should be returned straight to the caller instead of being sent back to the model for interpretation. Only choose this option when the application intentionally wants to end the reasoning loop at the tool result; by default, results are sent back to the model to generate a natural response.
 
-## 9. Kiểm thử tích hợp ChatClient và công cụ
+## 9. Integration Testing ChatClient and Tools
 
-Không nên chỉ kiểm tra rằng mô hình đã trả về một đoạn văn bản. Hãy kiểm tra cả việc công cụ có được đưa vào request, callback có được gọi đúng và quyền truy cập có được áp dụng.
+Do not test only that the model returned a piece of text. Test that the tool is attached to the request, the callback is invoked properly, and access permissions are enforced.
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Hỏi dữ liệu hiện tại | Callback được gọi và câu trả lời dùng kết quả callback |
-| Câu hỏi không cần công cụ | Công cụ không bị gọi ngoài ý muốn |
-| Thiếu hoặc sai SKU | Schema/validation hoặc service trả lỗi nghiệp vụ có kiểm soát |
-| Tenant khác | Service từ chối truy cập dữ liệu ngoài tenant |
-| Callback timeout | Lỗi được chuyển đúng theo chính sách, không lộ chi tiết nội bộ |
-| Nhiều tool call | Mỗi callback nhận đúng đối số và kết quả tương ứng |
-| Công cụ ghi dữ liệu | Có kiểm tra quyền, xác nhận và idempotency phù hợp |
-| Công cụ không được cấp cho request | Mô hình không thể thực thi callback đó |
+| Question requiring live data | Callback is invoked and the answer uses the callback result |
+| Question not needing a tool | Tool is not invoked unnecessarily |
+| Missing or invalid SKU | Schema/validation or service returns a controlled business error |
+| Different tenant | Service denies access to out-of-tenant data |
+| Callback timeout | Error is handled per policy without leaking internal details |
+| Multiple tool calls | Each callback receives the right arguments and returns its corresponding result |
+| Data-writing tool | Appropriate permission checks, confirmation, and idempotency exist |
+| Tool not granted to request | Model cannot execute that callback |
 
-Có thể unit test `InventoryTools` bằng cách mock `InventoryService`, truyền `ToolContext` chứa tenant thử nghiệm và xác minh service nhận đúng tenant cùng SKU. Integration test cho `ChatClient` nên dùng model giả hoặc stub provider để kiểm tra chu trình tool call mà không phát sinh chi phí hay thao tác lên dữ liệu thật.
+You can unit test `InventoryTools` by mocking `InventoryService`, passing a `ToolContext` containing a test tenant, and verifying the service receives the right tenant and SKU. Integration tests for `ChatClient` should use a mock model or stub provider to test the tool call cycle without incurring costs or mutating real data.
 
-Ví dụ unit test ở mức phương thức:
+Method-level unit test example:
 
 ```java
 Map<String, Object> context = Map.of("tenantId", "tenant-test");
@@ -277,36 +277,36 @@ verify(inventoryService).findAvailability("tenant-test", "SKU-42");
 assertThat(result).isNotNull();
 ```
 
-Đoạn test minh họa việc truyền ngữ cảnh và đối số đến service; constructor của `ToolContext`, kiểu kết quả và cách mock phụ thuộc phiên bản Spring AI cùng cấu trúc ứng dụng.
+This test snippet illustrates passing context and arguments to the service; the `ToolContext` constructor, result types, and mocking approach depend on the Spring AI version and application structure.
 
-## 10. Các lỗi tích hợp thường gặp
+## 10. Common Integration Issues
 
-| Biểu hiện | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 | --- | --- | --- |
-| Mô hình không gọi công cụ | Tool chưa được thêm vào request, mô tả mơ hồ hoặc model/provider không hỗ trợ tool calling | Kiểm tra `.tools(...)`, mô tả và khả năng của model |
-| Không tìm thấy callback | Tên tool trùng, callback chưa được tạo hoặc đăng ký sai | Kiểm tra tên trong `ToolDefinition` và tập callback của request |
-| Đối số không phân tích được | Schema và kiểu dữ liệu không rõ hoặc JSON không hợp lệ | Kiểm tra `@ToolParam`, required/optional và kiểu tham số |
-| Công cụ truy vấn sai tenant | Lấy tenant từ arguments hoặc context chưa được xác thực | Truyền tenant từ principal đáng tin cậy và kiểm tra trong service |
-| Kết quả không phù hợp câu hỏi | Tool trả quá nhiều, thiếu đơn vị hoặc không có thời điểm dữ liệu | Thiết kế DTO kết quả rõ nghĩa, có đơn vị và timestamp |
-| Vòng gọi kéo dài | Công cụ trả kết quả không đủ hoặc prompt không giới hạn hành vi | Giới hạn vòng gọi, timeout và kích thước kết quả |
+| Model does not call the tool | Tool was not added to the request, description is vague, or model/provider lacks tool calling support | Check `.tools(...)`, description, and model capabilities |
+| Callback not found | Duplicate tool name, callback not created, or misregistered | Check names in `ToolDefinition` and the request's callback set |
+| Arguments fail to parse | Unclear schema/data types or invalid JSON | Check `@ToolParam`, required/optional settings, and parameter types |
+| Tool queries wrong tenant | Tenant taken from arguments or context unauthenticated | Pass tenant from a trusted principal and verify inside the service |
+| Result does not fit the question | Tool returns too much data, lacks units, or lacks data timestamp | Design a meaningful result DTO with units and timestamp |
+| Prolonged call loop | Tool returns insufficient results or prompt fails to bound behavior | Limit call rounds, timeouts, and result size |
 
-## 11. Checklist trước khi đưa vào ứng dụng
+## 11. Pre-Production Checklist
 
-- [ ] Phương thức công cụ có `@Tool` và mô tả rõ mục đích sử dụng.
-- [ ] Từng tham số có kiểu, mô tả và required/optional phù hợp.
-- [ ] Công cụ được truyền vào đúng request qua `.tools(...)` hoặc được cấu hình mặc định có chủ đích.
-- [ ] Logic thực thi nằm trong service nghiệp vụ và có thể kiểm thử độc lập.
-- [ ] Danh tính, tenant và quyền lấy từ ngữ cảnh tin cậy của ứng dụng.
-- [ ] Dùng `ToolContext` cho dữ liệu không cần gửi đến mô hình.
-- [ ] Lỗi được xử lý an toàn; kết quả không chứa bí mật hoặc dữ liệu nội bộ.
-- [ ] Công cụ có side effect được bảo vệ bằng xác nhận và idempotency phù hợp.
-- [ ] Đã kiểm thử trường hợp không gọi tool, gọi một tool, gọi nhiều tool và lỗi callback.
-- [ ] Đã xác nhận provider/model đang dùng hỗ trợ tool calling.
+- [ ] Tool method has `@Tool` and a clear description of its intended use.
+- [ ] Each parameter has an appropriate type, description, and required/optional setting.
+- [ ] Tools are passed to the right requests via `.tools(...)` or intentionally configured as defaults.
+- [ ] Execution logic resides in business services and can be tested independently.
+- [ ] Identity, tenant, and permissions come from the application's trusted context.
+- [ ] `ToolContext` is used for data that does not need to be sent to the model.
+- [ ] Errors are handled safely; results contain no secrets or internal data.
+- [ ] Tools with side effects are protected by confirmation and proper idempotency.
+- [ ] Cases tested include no tool call, single tool call, multiple tool calls, and callback errors.
+- [ ] Confirmed the active provider/model supports tool calling.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [Spring AI — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
-- [Spring AI — Tool Calling bản hiện hành](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI — Current Tool Calling Reference](https://docs.spring.io/spring-ai/reference/api/tools.html)
 
-Khi tích hợp, hãy đối chiếu cú pháp với phiên bản Spring AI đang được khai báo trong ứng dụng. Ý tưởng không đổi: `ChatClient` đưa định nghĩa công cụ vào yêu cầu, mô hình quyết định có cần gọi, `ToolCallback` thực thi trong ứng dụng và kết quả được đưa trở lại chu trình hội thoại.
+When integrating, match the exact syntax to the Spring AI version declared in your application. The core idea stays the same: `ChatClient` puts tool definitions into the request, the model decides whether a call is needed, `ToolCallback` executes inside the application, and the result is fed back into the conversation loop.

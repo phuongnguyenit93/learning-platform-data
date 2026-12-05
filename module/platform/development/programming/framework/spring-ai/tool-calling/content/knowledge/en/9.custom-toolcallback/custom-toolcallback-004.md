@@ -1,30 +1,30 @@
-# Truyền ngữ cảnh và áp dụng chính sách tại thời điểm thực thi
+# Passing Context and Enforcing Runtime Policies
 
-Một custom `ToolCallback` cho phép ứng dụng kiểm soát toàn bộ quá trình thực thi công cụ. Khi mô hình yêu cầu một tool, Spring AI chuyển JSON arguments đến callback; nếu request có `ToolContext`, callback cũng nhận được ngữ cảnh do ứng dụng cung cấp. Từ hai nguồn này, ứng dụng có thể xác định **ai đang gọi**, **đang yêu cầu thao tác nào**, **trên tài nguyên nào** và **chính sách hiện tại có cho phép thực thi hay không**.
+A custom `ToolCallback` gives the application full control over the tool execution process. When the model requests a tool, Spring AI forwards the JSON arguments to the callback; if the request includes a `ToolContext`, the callback also receives the context provided by the application. From these two sources, the application can determine **who is calling**, **which operation is being requested**, **on which resource**, and **whether current policy allows execution**.
 
-Bài học dùng ví dụ tra cứu tồn kho theo tenant. Mô hình chỉ được đề xuất SKU và mã kho. Danh tính người dùng, tenant và request ID được ứng dụng lấy từ phiên đã xác thực rồi truyền qua `ToolContext`; policy service truy vấn quyền hiện hành khi callback chạy. Custom callback kiểm tra ngữ cảnh, phân tích arguments, gọi policy service ở thời điểm thực thi và chỉ sau khi được phép mới gọi dịch vụ nghiệp vụ.
+This lesson uses a tenant-scoped inventory lookup example. The model may only propose the SKU and warehouse code. The user identity, tenant, and request ID are retrieved by the application from the authenticated session and passed through `ToolContext`; the policy service queries current permissions when the callback runs. The custom callback validates the context, parses the arguments, invokes the policy service at execution time, and calls the business service only after authorization succeeds.
 
-## 1. Vì sao cần kiểm tra chính sách tại thời điểm thực thi?
+## 1. Why Enforce Policy at Execution Time?
 
-Tool definition mô tả công cụ nào có thể được mô hình yêu cầu và cấu trúc arguments mà mô hình phải gửi. Nó không phải cơ chế xác thực hoặc cấp quyền. Một mô hình có thể tạo arguments hợp lệ theo schema nhưng vẫn yêu cầu đọc tài nguyên thuộc tenant khác, truy cập bản ghi mà người dùng không sở hữu hoặc thực hiện hành động không còn được phép.
+A tool definition describes which tool the model may request and the structure of the arguments the model must send. It is not an authentication or authorization mechanism. A model can generate schema-valid arguments that still ask to read a resource belonging to another tenant, access a record the user does not own, or perform an action that is no longer allowed.
 
-Quyền có thể thay đổi sau khi prompt được tạo: tài khoản bị khóa, vai trò bị thu hồi, bản ghi chuyển chủ sở hữu, hạn mức đã hết hoặc trạng thái nghiệp vụ thay đổi. Vì vậy, kiểm tra quyền khi chỉ tạo danh sách tool hoặc trước khi gửi prompt là chưa đủ. Callback phải kiểm tra lại chính sách ngay trước thao tác nghiệp vụ.
+Permissions can change after a prompt is created: an account may be locked, a role revoked, a record transferred to another owner, a quota exhausted, or a business state changed. Therefore, checking permissions only when assembling the tool list or before sending the prompt is insufficient. The callback must re-evaluate policy right before the business operation.
 
-Có ba lớp trách nhiệm nên được tách bạch:
+Three layers of responsibility should be kept distinct:
 
-| Lớp | Dữ liệu | Trách nhiệm |
+| Layer | Data | Responsibility |
 | --- | --- | --- |
-| Tool definition | Tên, mô tả, JSON Schema | Hướng dẫn mô hình tạo yêu cầu có cấu trúc |
-| Tool arguments | Giá trị do mô hình tạo, như `sku`, `warehouseCode` | Mô tả tài nguyên hoặc hành động mà mô hình muốn yêu cầu |
-| ToolContext và policy | Danh tính, tenant, quyền, request scope do ứng dụng xác thực | Xác định yêu cầu có được phép thực thi tại thời điểm gọi hay không |
+| Tool definition | Name, description, JSON Schema | Guides the model to generate structured requests |
+| Tool arguments | Model-generated values, such as `sku`, `warehouseCode` | Describes the resource or action the model wants to request |
+| ToolContext and policy | Application-authenticated identity, tenant, permissions, request scope | Determines whether the request is permitted to execute at invocation time |
 
-Ẩn một tool khỏi prompt hoặc không đăng ký tool cho một request giúp giảm khả năng mô hình yêu cầu nó. Tuy nhiên, kiểm tra trong callback vẫn là ranh giới bảo vệ cuối cùng trước service nghiệp vụ.
+Hiding a tool from the prompt or omitting a tool from a request reduces the likelihood that the model requests it. However, checks inside the callback remain the final guard boundary before the business service.
 
-## 2. ToolContext mang dữ liệu không gửi cho mô hình
+## 2. ToolContext Carries Data Not Sent to the Model
 
-`ToolContext` thuộc package `org.springframework.ai.chat.model`. Nó bọc một map ngữ cảnh được truyền cùng request đến công cụ. Spring AI gửi tool definitions cho mô hình; context được chuyển trực tiếp đến callback tại thời điểm thực thi và không xuất hiện trong JSON arguments mà mô hình tạo.
+`ToolContext` belongs to the `org.springframework.ai.chat.model` package. It wraps a context map passed alongside the request to the tool. Spring AI sends tool definitions to the model; the context is passed directly to the callback at execution time and does not appear in the JSON arguments generated by the model.
 
-Ví dụ, ứng dụng có thể tạo một đối tượng danh tính bất biến từ principal đã xác thực:
+For example, the application can construct an immutable identity object from the authenticated principal:
 
 ```java
 public record ToolExecutionIdentity(
@@ -34,51 +34,51 @@ public record ToolExecutionIdentity(
 }
 ```
 
-`ToolExecutionIdentity` là kiểu của ứng dụng. `subjectId`, `tenantId` và `requestId` phải được lấy từ authentication/session hoặc một dịch vụ danh tính đáng tin cậy. Không tạo đối tượng này bằng cách sao chép các trường `userId`, `tenantId` hay `role` do mô hình gửi trong arguments. Không dùng danh sách quyền chụp tại lúc tạo prompt làm nguồn quyết định cuối cùng; policy nên đọc trạng thái quyền hiện hành tại lúc callback thực thi.
+`ToolExecutionIdentity` is an application-defined type. `subjectId`, `tenantId`, and `requestId` must be obtained from authentication/session state or a trusted identity service. Do not construct this object by copying `userId`, `tenantId`, or `role` fields sent by the model in arguments. Do not rely on a permission snapshot captured when building the prompt as the final authority; policy should read current authorization state when the callback executes.
 
-Ở tầng ứng dụng, tạo context từ principal đã xác thực rồi gắn vào request:
+At the application layer, construct the context from the authenticated principal and attach it to the request:
 
 ```java
 ToolExecutionIdentity caller = identityFactory.from(authentication, requestId);
 
 String answer = chatClient.prompt()
-        .user("Kiểm tra tồn kho SKU-42 tại kho HCM-01.")
+        .user("Check inventory for SKU-42 at warehouse HCM-01.")
         .tools(inventoryLookupCallback)
         .toolContext(Map.of("caller", caller))
         .call()
         .content();
 ```
 
-Đối tượng `authentication` ở đây là danh tính đã được Spring Security xác thực. `identityFactory` chuyển thông tin cần thiết thành một context nhỏ, chỉ chứa dữ liệu mà tool thực sự cần. Tránh truyền toàn bộ `Authentication`, HTTP request, session object hoặc credential vào context.
+Here, `authentication` is the identity authenticated by Spring Security. `identityFactory` extracts the needed information into a minimal context containing only the data the tool truly needs. Avoid passing the entire `Authentication`, HTTP request, session object, or credentials into the context.
 
-`ToolContext` cung cấp một map không thể sửa đổi qua `getContext()`. Tuy nhiên, map bất biến không tự làm cho các object lồng bên trong trở nên bất biến. Dùng record, immutable DTO và collection bất biến để tránh thay đổi ngữ cảnh ngoài ý muốn.
+`ToolContext` provides an unmodifiable map via `getContext()`. However, an unmodifiable map does not automatically make nested objects immutable. Use records, immutable DTOs, and immutable collections to prevent unintended context mutation.
 
-## 3. Thiết kế custom ToolCallback
+## 3. Designing a Custom ToolCallback
 
-`ToolCallback` là hợp đồng chung giữa định nghĩa công cụ và hành vi thực thi. Một implementation tùy chỉnh cần cung cấp:
+`ToolCallback` is the common contract between tool definition and execution behavior. A custom implementation needs to provide:
 
-- `getToolDefinition()` trả về tên, mô tả và input schema mà mô hình nhìn thấy.
-- `call(String toolInput)` xử lý JSON arguments khi không có context.
-- `call(String toolInput, ToolContext toolContext)` xử lý JSON arguments cùng context của request.
-- `getToolMetadata()` có thể được ghi đè nếu cần cấu hình metadata như `returnDirect`; nếu không, dùng giá trị mặc định của interface.
+- `getToolDefinition()` returning the name, description, and input schema seen by the model.
+- `call(String toolInput)` handling JSON arguments when no context is present.
+- `call(String toolInput, ToolContext toolContext)` handling JSON arguments together with the request context.
+- `getToolMetadata()` may be overridden if you need metadata settings like `returnDirect`; otherwise, the interface default is used.
 
-Ví dụ schema của công cụ tra cứu tồn kho:
+Example schema for an inventory lookup tool:
 
 ```java
 private static final ToolDefinition DEFINITION = ToolDefinition.builder()
         .name("lookup_inventory")
-        .description("Tra cứu số lượng tồn kho của SKU tại một kho. Chỉ dùng khi người dùng hỏi số lượng hàng hiện tại.")
+        .description("Look up inventory quantity for an SKU at a warehouse. Use only when the user asks for current stock levels.")
         .inputSchema("""
             {
               "type": "object",
               "properties": {
                 "sku": {
                   "type": "string",
-                  "description": "Mã SKU chính xác của sản phẩm"
+                  "description": "Exact product SKU code"
                 },
                 "warehouseCode": {
                   "type": "string",
-                  "description": "Mã kho cần tra cứu"
+                  "description": "Warehouse code to look up"
                 }
               },
               "required": ["sku", "warehouseCode"],
@@ -88,11 +88,11 @@ private static final ToolDefinition DEFINITION = ToolDefinition.builder()
         .build();
 ```
 
-Schema chỉ có `sku` và `warehouseCode`. Không đưa `tenantId`, `subjectId`, role hay permission vào schema vì mô hình không phải nguồn có thẩm quyền đối với những giá trị này.
+The schema contains only `sku` and `warehouseCode`. Do not put `tenantId`, `subjectId`, roles, or permissions into the schema because the model is not an authoritative source for those values.
 
-## 4. Kiểm tra context, arguments và policy trước khi gọi service
+## 4. Validating Context, Arguments, and Policy Before Calling the Service
 
-Ta tách policy thành một interface để callback không phải tự chứa toàn bộ quy tắc phân quyền:
+We extract policy into an interface so the callback does not have to embed all authorization rules itself:
 
 ```java
 public interface ToolExecutionPolicy {
@@ -104,23 +104,23 @@ public interface ToolExecutionPolicy {
 }
 ```
 
-Implementation của policy có thể gọi Spring Security, dịch vụ authorization, tenant resolver hoặc policy engine của hệ thống. Ví dụ, với action `inventory:read`, policy kiểm tra người dùng có quyền đọc kho tương ứng và kho đó thuộc tenant đang hoạt động.
+The policy implementation can invoke Spring Security, an authorization service, a tenant resolver, or the system's policy engine. For example, for the `inventory:read` action, the policy verifies that the user has permission to read the specified warehouse and that the warehouse belongs to the active tenant.
 
-Luồng trong callback nên theo thứ tự:
+The flow inside the callback should follow this order:
 
-1. Xác nhận context tồn tại và chứa danh tính hợp lệ.
-2. Parse JSON arguments thành DTO.
-3. Kiểm tra dữ liệu đầu vào và chuẩn hóa định dạng.
-4. Kết hợp danh tính trong context với resource/action trong arguments.
-5. Đánh giá policy tại thời điểm thực thi.
-6. Chỉ khi được phép mới gọi service nghiệp vụ.
-7. Ghi audit decision và chuyển kết quả thành chuỗi JSON an toàn.
+1. Verify that context exists and contains a valid identity.
+2. Parse JSON arguments into a DTO.
+3. Validate input data and normalize formats.
+4. Combine the identity in context with the resource/action in arguments.
+5. Evaluate policy at execution time.
+6. Only when permitted, invoke the business service.
+7. Record the audit decision and serialize the result into a safe JSON string.
 
-Không gọi service trước rồi mới kiểm tra quyền. Cũng không chỉ kiểm tra một role chung; policy cần đánh giá resource cụ thể, tenant cụ thể và hành động cụ thể.
+Do not call the service first and check permissions afterward. Nor should you check only a coarse role; policy should evaluate the specific resource, specific tenant, and specific action.
 
-## 5. Ví dụ custom callback hoàn chỉnh
+## 5. Complete Custom Callback Example
 
-Ví dụ dưới đây dùng Jackson để parse arguments, `ToolContext` để nhận danh tính tin cậy và `ToolExecutionPolicy` để quyết định quyền. Các kiểu `InventoryService`, `InventoryResult`, `InventoryLookupRequest`, `ToolExecutionIdentity` và `ToolExecutionPolicy` là các kiểu do ứng dụng định nghĩa.
+The example below uses Jackson to parse arguments, `ToolContext` to receive trusted identity, and `ToolExecutionPolicy` to enforce permissions. `InventoryService`, `InventoryResult`, `InventoryLookupRequest`, `ToolExecutionIdentity`, and `ToolExecutionPolicy` are application-defined types.
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -156,7 +156,7 @@ public class InventoryLookupCallback implements ToolCallback {
         this.inventoryService = inventoryService;
         this.definition = ToolDefinition.builder()
                 .name("lookup_inventory")
-                .description("Tra cứu số lượng tồn kho của SKU tại một kho.")
+                .description("Look up inventory quantity for an SKU at a warehouse.")
                 .inputSchema("""
                     {
                       "type": "object",
@@ -209,38 +209,38 @@ public class InventoryLookupCallback implements ToolCallback {
             log.warn("Invalid arguments for tool requestId={}", requestId);
             throw new ToolExecutionException(
                     definition,
-                    new IllegalArgumentException("Đối số công cụ không hợp lệ."));
+                    new IllegalArgumentException("Invalid tool arguments."));
         }
         catch (IllegalArgumentException ex) {
             log.warn("Invalid tool values for requestId={}", requestId);
             throw new ToolExecutionException(
                     definition,
-                    new IllegalArgumentException("Đối số công cụ không hợp lệ."));
+                    new IllegalArgumentException("Invalid tool arguments."));
         }
         catch (AccessDeniedException ex) {
             log.warn("Tool access denied requestId={}", requestId);
             throw new ToolExecutionException(
                     definition,
-                    new AccessDeniedException("Không có quyền truy cập dữ liệu được yêu cầu."));
+                    new AccessDeniedException("Access denied to the requested data."));
         }
         catch (Exception ex) {
             log.error("Tool execution failed requestId={}", requestId, ex);
             throw new ToolExecutionException(
                     definition,
-                    new IllegalStateException("Không thể thực hiện công cụ lúc này."));
+                    new IllegalStateException("Unable to execute the tool at this time."));
         }
     }
 
     private ToolExecutionIdentity requireCaller(ToolContext context) {
         if (context == null) {
-            throw new AccessDeniedException("Thiếu ngữ cảnh xác thực.");
+            throw new AccessDeniedException("Missing authentication context.");
         }
 
         Object value = context.getContext().get(CALLER_KEY);
         if (!(value instanceof ToolExecutionIdentity caller)
                 || caller.subjectId() == null
                 || caller.tenantId() == null) {
-            throw new AccessDeniedException("Ngữ cảnh người gọi không hợp lệ.");
+            throw new AccessDeniedException("Invalid caller context.");
         }
 
         return caller;
@@ -250,19 +250,19 @@ public class InventoryLookupCallback implements ToolCallback {
         if (request == null
                 || request.sku() == null || request.sku().isBlank()
                 || request.warehouseCode() == null || request.warehouseCode().isBlank()) {
-            throw new IllegalArgumentException("Thiếu SKU hoặc mã kho.");
+            throw new IllegalArgumentException("Missing SKU or warehouse code.");
         }
     }
 }
 ```
 
-Callback không lưu caller hoặc tenant vào field. Mỗi lần gọi nhận context riêng từ request, nhờ đó cùng một bean singleton có thể phục vụ nhiều request đồng thời mà không trộn dữ liệu người dùng.
+The callback does not store caller or tenant in fields. Each invocation receives its own context from the request, allowing a single singleton bean to serve concurrent requests without mixing user data.
 
-Trong ví dụ, lỗi gửi cho framework dùng thông điệp đã được kiểm soát. Chi tiết exception gốc được ghi ở log nội bộ. Với hệ thống production, nên phân loại lỗi nghiệp vụ rõ ràng hơn và chỉ ghi dữ liệu cần thiết; không ghi nguyên văn arguments nếu chúng có thể chứa thông tin cá nhân hoặc bí mật.
+In the example, errors sent to the framework use controlled messages. Original exception details are recorded in internal logs. In production systems, classify business errors more granularly and log only necessary fields; never log raw arguments verbatim if they could contain personal data or secrets.
 
-## 6. Tạo context từ danh tính đã xác thực
+## 6. Building Context from an Authenticated Identity
 
-Ứng dụng nên xây dựng `ToolExecutionIdentity` ở tầng đã biết principal, tenant và quyền. Ví dụ dưới đây minh họa cách truyền context từ một service điều phối:
+The application should construct `ToolExecutionIdentity` at the layer that already knows the principal, tenant, and permissions. The following example demonstrates passing context from an orchestrating service:
 
 ```java
 public String askInventoryQuestion(
@@ -283,38 +283,38 @@ public String askInventoryQuestion(
 }
 ```
 
-`identityFactory` phải xác minh tenant và ánh xạ authorities từ nguồn xác thực. Nếu tenant đến từ header hoặc URL, cần đối chiếu tenant đó với quyền của principal trước khi tạo context. Không được tin một tenant ID chỉ vì nó xuất hiện trong request.
+`identityFactory` must verify the tenant and map authorities from the authentication source. If the tenant comes from a header or URL, cross-check that tenant against the principal's permissions before creating the context. Never trust a tenant ID solely because it appears in the request.
 
-Tránh lấy danh tính trực tiếp trong callback từ `SecurityContextHolder` nếu luồng thực thi có thể chuyển thread hoặc chạy bất đồng bộ. Truyền context tường minh giúp ranh giới giữa request và tool dễ kiểm tra hơn. Nếu hệ thống có yêu cầu propagation security context riêng, hãy cấu hình và kiểm thử cơ chế đó một cách chủ đích.
+Avoid reading identity directly inside the callback from `SecurityContextHolder` if execution may switch threads or run asynchronously. Passing context explicitly makes the boundary between request and tool easier to verify and test. If the system has specific security-context propagation requirements, configure and test that mechanism intentionally.
 
-## 7. Chính sách cần đánh giá những gì?
+## 7. What Should Policy Evaluate?
 
-Policy service nhận danh tính tin cậy và hành động/tài nguyên mà tool arguments yêu cầu. Một quyết định có thể dựa trên nhiều điều kiện:
+The policy service receives the trusted identity and the action/resource requested by tool arguments. A decision can depend on multiple conditions:
 
-| Nhóm kiểm tra | Ví dụ |
+| Check Group | Example |
 | --- | --- |
-| Danh tính | Principal đã xác thực, tài khoản còn hoạt động |
-| Tenant | Người gọi thuộc tenant sở hữu kho hoặc dữ liệu |
-| Permission | Có quyền `inventory:read` hoặc `inventory:adjust` |
-| Resource-level access | Kho hoặc sản phẩm nằm trong phạm vi được cấp |
-| Trạng thái nghiệp vụ | Kho đang hoạt động, đơn hàng chưa khóa |
-| Hạn mức | Số lần gọi, quota hoặc giới hạn số bản ghi |
-| Thời điểm | Quyền còn hiệu lực, thao tác chỉ được phép trong khung giờ |
-| Phê duyệt | Hành động ghi dữ liệu có approval hợp lệ và chưa hết hạn |
+| Identity | Principal is authenticated, account is active |
+| Tenant | Caller belongs to the tenant owning the warehouse or data |
+| Permission | Has `inventory:read` or `inventory:adjust` permission |
+| Resource-level access | Warehouse or product falls within the granted scope |
+| Business state | Warehouse is active, order is not locked |
+| Quota | Call count, quota, or record limit |
+| Timing | Permission is still valid, operation only allowed within time window |
+| Approval | Write action has a valid, unexpired approval |
 
-Phân biệt quyền đọc và quyền thay đổi. Một principal được xem tồn kho không có nghĩa họ được điều chỉnh số lượng hoặc chuyển kho. Với thao tác ghi, policy nên kiểm tra cả trạng thái tài nguyên và điều kiện nghiệp vụ trước khi thực thi.
+Distinguish read permission from write permission. A principal permitted to view inventory is not automatically allowed to adjust quantities or transfer stock. For write operations, policy should verify both resource state and business conditions before execution.
 
-### Kiểm tra lại quyền ngay trước side effect
+### Re-Checking Permissions Right Before Side Effects
 
-Với thao tác có side effect, khoảng thời gian từ lúc tạo prompt đến lúc callback chạy có thể đủ dài để quyền hoặc trạng thái tài nguyên thay đổi. Kiểm tra lại authorization ngay trước lệnh ghi và thực hiện cập nhật trong transaction phù hợp.
+For operations with side effects, the interval between prompt creation and callback execution may be long enough for permissions or resource state to change. Re-verify authorization immediately before the write command and perform the update inside an appropriate transaction.
 
-Nếu cần người dùng xác nhận, approval phải gắn với hành động đã chuẩn hóa: loại thao tác, tài nguyên, giá trị thay đổi, tenant, người duyệt và thời hạn. Callback xác minh approval ở thời điểm thực thi và đánh dấu token/approval đã dùng để tránh replay. Không coi một câu trong prompt như “tôi đồng ý” là bằng chứng xác nhận đáng tin cậy.
+If user confirmation is required, the approval must be bound to the normalized action: operation type, resource, change value, tenant, approver, and expiration time. The callback verifies the approval at execution time and marks the token/approval as consumed to prevent replay. Never treat a phrase in the prompt such as "I agree" as trustworthy proof of confirmation.
 
-## 8. Kết hợp ToolContext với dynamic policy
+## 8. Combining ToolContext with Dynamic Policy
 
-`ToolContext` mang dữ liệu đầu vào cho policy, còn policy service quyết định cho phép hay từ chối. Không nên nhúng toàn bộ logic authorization vào schema hoặc mô tả tool. Cũng không nên lưu một boolean như `isAdmin=true` trong context rồi bỏ qua kiểm tra; hãy truyền danh tính và dữ liệu cần thiết để policy có thể đưa ra quyết định.
+`ToolContext` carries input data for policy, while the policy service decides allow or deny. Do not embed authorization logic into the tool schema or description. Nor should you store a boolean like `isAdmin=true` in context and skip checks; pass the identity and required metadata so policy can make the decision.
 
-Ví dụ policy service:
+Example policy service:
 
 ```java
 @Service
@@ -332,7 +332,7 @@ public class InventoryToolPolicy implements ToolExecutionPolicy {
             String action,
             String warehouseCode) {
 
-        // Truy vấn quyền hiện hành theo subject/tenant/action/resource.
+        // Query current permissions by subject/tenant/action/resource.
         boolean allowed = authorization.isAllowed(
                 caller.subjectId(),
                 caller.tenantId(),
@@ -340,23 +340,23 @@ public class InventoryToolPolicy implements ToolExecutionPolicy {
                 warehouseCode);
 
         if (!allowed) {
-            throw new AccessDeniedException("Không có quyền thực hiện thao tác này.");
+            throw new AccessDeniedException("Not authorized to perform this operation.");
         }
     }
 }
 ```
 
-Policy service nên là nơi thống nhất các quy tắc truy cập mà những entry point khác cũng sử dụng. Nếu có nhiều custom callback, cùng gọi một policy service sẽ tránh việc mỗi tool tự diễn giải role hoặc tenant theo cách khác nhau.
+The policy service should serve as a unified home for access rules shared by other entry points as well. When you have multiple custom callbacks, calling a shared policy service prevents each tool from interpreting roles or tenants differently.
 
-### Hạn chế quyền theo từng request
+### Restricting Permissions Per Request
 
-Đưa callback vào `.tools(...)` theo từng request để chỉ cung cấp những công cụ phù hợp với nghiệp vụ hiện tại. `defaultTools(...)` thích hợp cho công cụ dùng chung, ít rủi ro và có thể xuất hiện ở mọi request. Công cụ ghi dữ liệu hoặc có quyền cao nên được cấp rõ ràng theo request.
+Pass callbacks to `.tools(...)` per request so only tools appropriate for the current workflow are provided. `defaultTools(...)` is suitable for shared, low-risk tools that can appear on every request. Write tools or high-privilege tools should be granted explicitly per request.
 
-Spring AI 2.x có `ToolCallbackResolver` để phân giải tool theo tên trong những tình huống động. Resolution fallback mặc định tắt. Nếu bật `spring.ai.tools.resolution.fallback.enabled=true`, một tool có thể được resolver tìm thấy và thực thi dù request không đính kèm callback đó. Chỉ bật khi kiểm soát đầy đủ danh sách resolver; dù dùng cách nào, callback vẫn phải kiểm tra policy ở thời điểm thực thi.
+Spring AI 2.x has `ToolCallbackResolver` to resolve tools by name in dynamic scenarios. Resolution fallback is disabled by default. If you enable `spring.ai.tools.resolution.fallback.enabled=true`, a tool may be located by the resolver and executed even when the request did not attach that callback. Only enable it when you have full control over the resolver registry; either way, the callback must still enforce policy at execution time.
 
-## 9. Xử lý lỗi và quyết định có trả lỗi cho mô hình hay không
+## 9. Handling Errors and Deciding Whether to Return Errors to the Model
 
-Khi custom callback thất bại, hãy ném `ToolExecutionException` với `ToolDefinition` tương ứng và nguyên nhân. `ToolExecutionExceptionProcessor` quyết định chuyển lỗi thành chuỗi cho mô hình hoặc ném exception để caller xử lý.
+When a custom callback fails, throw `ToolExecutionException` with the corresponding `ToolDefinition` and cause. `ToolExecutionExceptionProcessor` decides whether to convert the error into a string for the model or throw the exception for the caller to handle.
 
 ```java
 @Bean
@@ -366,52 +366,52 @@ ToolExecutionExceptionProcessor toolExecutionExceptionProcessor() {
             throw denied;
         }
         return """
-            {"ok":false,"code":"TOOL_EXECUTION_FAILED","message":"Không thể xử lý yêu cầu công cụ."}
+            {"ok":false,"code":"TOOL_EXECUTION_FAILED","message":"Unable to process the tool request."}
             """;
     };
 }
 ```
 
-Đây là ví dụ processor toàn ứng dụng: lỗi quyền bị ném lên để tầng bảo mật xử lý; lỗi khác trả về mã chung, không lộ exception nội bộ. Nếu hệ thống dùng OAuth2, cần giữ nguyên hành vi ném lại `ClientAuthorizationException` để quy trình refresh/ủy quyền có thể hoạt động.
+This is an application-wide processor example: authorization errors are rethrown so the security layer handles them; other errors return a generic code without exposing internal exceptions. If the system uses OAuth2, preserve the behavior of rethrowing `ClientAuthorizationException` so refresh/authorization flows can work.
 
-Processor mặc định có thể gửi message của `RuntimeException` về mô hình; checked exception và `Error` được ném lại. Có thể cấu hình `spring.ai.tools.throw-exception-on-error=true` để yêu cầu ném lỗi cho caller. Hãy chọn chính sách dựa trên loại lỗi: lỗi đầu vào có thể trả về mô hình để hỏi lại, còn lỗi xác thực/ủy quyền hoặc lỗi hạ tầng nhạy cảm thường cần được xử lý ở tầng ứng dụng.
+The default processor may send the message of a `RuntimeException` back to the model; checked exceptions and `Error` are rethrown. You can configure `spring.ai.tools.throw-exception-on-error=true` to require throwing errors to the caller. Choose a policy based on error type: input errors may be returned to the model so it can retry, whereas authentication/authorization errors or sensitive infrastructure failures usually need to be handled at the application layer.
 
-Không trả stack trace, SQL, tên bảng, token, thông tin xác thực, policy nội bộ hoặc chi tiết hệ thống trong error response. Mô hình chỉ cần mã lỗi và thông điệp đã được kiểm soát để giải thích hoặc hỏi người dùng.
+Never return stack traces, SQL, table names, tokens, credentials, internal policies, or system details in the error response. The model only needs a controlled error code and message to explain the issue or ask the user.
 
-## 10. Audit và quan sát quyết định thực thi
+## 10. Auditing and Observing Execution Decisions
 
-Khi callback chạy, cần có dấu vết để trả lời được ai yêu cầu thao tác nào, policy nào đã được đánh giá và kết quả ra sao. Một audit event nên ghi những trường tối thiểu:
+When a callback runs, there must be a trail answering who requested which action, which policy was evaluated, and what the outcome was. An audit event should record at least these fields:
 
-- `requestId` hoặc correlation ID.
-- Tên tool và action nghiệp vụ.
-- `subjectId` và `tenantId` đã được xác thực.
-- Định danh tài nguyên cần truy cập.
-- Quyết định `ALLOW` hoặc `DENY` và mã lý do.
-- Policy/version được áp dụng nếu hệ thống có versioning.
-- Thời điểm, thời lượng và kết quả thực thi.
+- `requestId` or correlation ID.
+- Tool name and business action.
+- Authenticated `subjectId` and `tenantId`.
+- Identifier of the resource being accessed.
+- `ALLOW` or `DENY` decision and reason code.
+- Applied policy/version if the system uses versioning.
+- Timestamp, duration, and execution outcome.
 
-Không ghi nguyên văn tool arguments hoặc result vào log mặc định. Chúng có thể chứa dữ liệu cá nhân, thông tin tài khoản hoặc dữ liệu nhạy cảm. Nếu cần ghi payload để debug, phải có cơ chế che dữ liệu, kiểm soát quyền đọc log và thời hạn lưu trữ.
+Do not log raw tool arguments or results in default logs. They may contain personal data, account details, or sensitive information. If payloads must be logged for debugging, enforce data masking, log access control, and retention limits.
 
-Spring AI phát ra Micrometer observation cho tool call với tên observation `spring.ai.tool`, bao gồm tên tool, metadata, thời lượng và tracing context khi có tracer. Việc đưa arguments/results vào span attributes là tùy chọn và mặc định tắt vì lý do nhạy cảm. Audit authorization nên được ghi riêng ở lớp policy/application để có đủ subject, tenant và quyết định nghiệp vụ.
+Spring AI emits a Micrometer observation for tool calls named `spring.ai.tool`, including tool name, metadata, duration, and tracing context when a tracer is present. Including arguments/results in span attributes is optional and disabled by default for sensitivity reasons. Authorization audits should be recorded separately in the policy/application layer so they include full subject, tenant, and business decisions.
 
-## 11. Kiểm thử custom ToolCallback và policy
+## 11. Testing Custom ToolCallback and Policy
 
-Kiểm thử nên xác minh cả kết quả và việc service có bị gọi hay không. Trong các trường hợp bị từ chối, assertion quan trọng là không có lệnh nghiệp vụ nào được thực thi.
+Tests should verify both the return value and whether the service was invoked. In denied scenarios, the critical assertion is that no business command was executed.
 
-| Trường hợp | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Context hợp lệ, policy cho phép | Service được gọi đúng tenant/resource và trả JSON kết quả |
-| Context null hoặc thiếu caller | Từ chối trước khi gọi policy/service |
-| Caller thuộc tenant khác | Policy từ chối; không đọc dữ liệu tenant khác |
-| Quyền bị thu hồi sau khi tạo prompt | Callback đánh giá lại và từ chối ở thời điểm thực thi |
-| JSON sai hoặc thiếu trường | Báo lỗi arguments an toàn; không gọi service |
-| SKU/kho không tồn tại | Trả lỗi nghiệp vụ đã chuẩn hóa |
-| Hạn mức đã hết | Policy/quota service từ chối trước side effect |
-| Approval thiếu, hết hạn hoặc đã dùng | Từ chối thao tác ghi |
-| Nhiều request đồng thời khác tenant | Context từng request không bị trộn |
-| Service phụ thuộc bị lỗi | Log nội bộ có correlation ID; response không lộ chi tiết |
+| Valid context, policy allows | Service is called with the right tenant/resource and returns result JSON |
+| Null context or missing caller | Rejected before calling policy/service |
+| Caller belongs to another tenant | Policy denies; no data from another tenant is read |
+| Permission revoked after prompt creation | Callback re-evaluates and denies at execution time |
+| Malformed JSON or missing fields | Safe argument error reported; service is not called |
+| SKU/warehouse does not exist | Normalized business error returned |
+| Quota exhausted | Policy/quota service denies before side effect |
+| Approval missing, expired, or already used | Write operation rejected |
+| Concurrent requests across different tenants | Per-request contexts do not mix |
+| Dependent service fails | Internal log includes correlation ID; response leaks no details |
 
-Ví dụ kiểm thử ý tưởng với Mockito:
+Conceptual test example with Mockito:
 
 ```java
 @Test
@@ -434,42 +434,42 @@ void shouldNotCallServiceWhenPolicyDeniesAccess() {
 }
 ```
 
-Đây là kiểm thử ranh giới callback; phần setup mock, kiểu `InventoryLookupRequest` và cách tạo callback cần điều chỉnh theo dự án. Nên có integration test qua `ChatClient` để xác nhận ToolContext được truyền từ request đến callback, nhưng unit test vẫn cần kiểm tra policy độc lập để tránh phụ thuộc vào quyết định của mô hình.
+This is a callback boundary test; mock setup, `InventoryLookupRequest` type, and callback instantiation should be adapted to your project. Include integration tests through `ChatClient` to confirm `ToolContext` flows from the request to the callback, while keeping unit tests to verify policy independently of the model's decisions.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Rủi ro | Cách sửa |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Để mô hình tự gửi tenant/user/role | Mô hình có thể yêu cầu truy cập tenant hoặc danh tính khác | Lấy danh tính từ principal và truyền qua ToolContext |
-| Chỉ kiểm tra quyền lúc đăng ký tool | Quyền có thể thay đổi trước khi callback chạy | Kiểm tra lại trong callback trước service |
-| Lưu caller vào field của callback singleton | Request đồng thời có thể dùng nhầm danh tính | Dùng context của từng lần gọi, không lưu state theo request |
-| Chỉ dựa vào việc ẩn tool | Tool vẫn có thể được gọi qua resolver hoặc cấu hình khác | Thực thi policy ở callback và kiểm soát resolver |
-| Dùng role chung thay cho kiểm tra resource | Người dùng có quyền rộng hơn phạm vi cần thiết | Kiểm tra action + tenant + resource cụ thể |
-| Gửi exception gốc cho mô hình | Lộ dữ liệu nội bộ hoặc thông tin bảo mật | Chuẩn hóa mã lỗi và thông điệp |
-| Ghi toàn bộ arguments vào log | Có thể rò rỉ PII hoặc bí mật | Ghi metadata tối thiểu, che payload |
-| Tin map bất biến là mọi object đều bất biến | Object lồng có thể bị thay đổi | Dùng record và collection bất biến |
+| Letting the model send tenant/user/role | The model can request access to another tenant or identity | Obtain identity from the principal and pass via ToolContext |
+| Checking permissions only when registering tools | Permissions can change before the callback runs | Re-check inside the callback before calling the service |
+| Storing caller in a singleton callback field | Concurrent requests can use the wrong identity | Use per-call context and never store per-request state |
+| Relying solely on hiding tools | Tools may still be invoked via resolver or other config | Enforce policy in the callback and control the resolver |
+| Using a coarse role instead of resource checks | Users get broader access than required | Check specific action + tenant + resource |
+| Sending raw exceptions to the model | Leaks internal data or security details | Standardize error codes and messages |
+| Logging full arguments | May leak PII or secrets | Log minimal metadata and mask payloads |
+| Assuming an unmodifiable map makes all objects immutable | Nested objects can still be mutated | Use records and immutable collections |
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Tool definition chỉ chứa dữ liệu mô hình cần biết; không chứa identity, tenant hay quyền.
-- [ ] Danh tính và tenant được tạo từ nguồn xác thực đáng tin cậy.
-- [ ] `ToolContext` được truyền theo từng request và không lưu vào field dùng chung.
-- [ ] Context sử dụng record/DTO bất biến.
-- [ ] Callback parse và validate arguments trước khi gọi service.
-- [ ] Policy được đánh giá tại thời điểm thực thi trên action và resource cụ thể.
-- [ ] Kiểm tra quyền được thực hiện trước mọi side effect.
-- [ ] Hành động ghi có approval/idempotency khi nghiệp vụ yêu cầu.
-- [ ] `ToolExecutionException` và processor không làm lộ thông tin nội bộ.
-- [ ] Resolver fallback và danh sách tool được cấu hình có chủ đích.
-- [ ] Audit event có request ID, subject, tenant, action và decision.
-- [ ] Kiểm thử context thiếu, tenant sai, quyền bị thu hồi, JSON sai và request đồng thời.
+- [ ] Tool definition contains only data the model needs to know; no identity, tenant, or permissions.
+- [ ] Identity and tenant are created from a trusted authentication source.
+- [ ] `ToolContext` is passed per request and never stored in shared fields.
+- [ ] Context uses immutable records/DTOs.
+- [ ] Callback parses and validates arguments before calling the service.
+- [ ] Policy is evaluated at execution time for the specific action and resource.
+- [ ] Permission checks occur before any side effect.
+- [ ] Write actions have approval/idempotency when required by business rules.
+- [ ] `ToolExecutionException` and the processor do not leak internal information.
+- [ ] Resolver fallback and tool lists are configured intentionally.
+- [ ] Audit events include request ID, subject, tenant, action, and decision.
+- [ ] Tests cover missing context, wrong tenant, revoked permissions, malformed JSON, and concurrent requests.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/reference.html) (bản SNAPSHOT; trang ghi rõ bản ổn định hiện hành là 2.1.0)
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/index.html) (bản SNAPSHOT; đối chiếu API với bản ổn định 2.1.0 khi triển khai)
+- [Spring AI 2.1 — Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/reference.html) (SNAPSHOT build; the page notes that the current stable release is 2.1.0)
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/index.html) (SNAPSHOT build; cross-check API against stable 2.1.0 when implementing)
 - [ToolCallback API — Spring AI 2.1](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/ToolCallback.html)
 - [ToolContext API — Spring AI 2.1](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/model/ToolContext.html)
 - [ToolExecutionException API — Spring AI 2.1](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/execution/ToolExecutionException.html)
 
-Custom `ToolCallback` là nơi ứng dụng kiểm soát chính xác việc chuyển từ yêu cầu của mô hình sang hành động nghiệp vụ. Hãy giữ schema cho arguments mà mô hình được phép đề xuất, truyền danh tính tin cậy qua `ToolContext`, rồi đánh giá policy trên từng hành động và tài nguyên ngay trước khi thực thi. Cách tổ chức này giúp các công cụ dùng chung một vòng điều phối của Spring AI mà vẫn tuân theo quyền truy cập và trạng thái nghiệp vụ hiện tại.
+A custom `ToolCallback` is where the application precisely controls the transition from a model request to a business action. Keep the schema strictly for arguments the model is allowed to propose, pass trusted identity through `ToolContext`, and evaluate policy on each action and resource right before execution. This organization lets tools share a single Spring AI orchestration loop while still obeying current access permissions and business state.
